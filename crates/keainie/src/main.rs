@@ -246,7 +246,12 @@ fn pick_runtime(home: &Home, wanted: Option<&str>) -> Result<keainie_wine::WineR
     let mut usable = rts.into_iter().filter(|r| !r.info().needs_rosetta || host.rosetta);
     let found = match wanted {
         Some(id) => usable.find(|r| r.info().id == id),
-        None => usable.next(),
+        // 没指定时优先用默认运行时，没装默认的就用第一个能用的。
+        None => {
+            let all: Vec<_> = usable.collect();
+            let i = all.iter().position(|r| r.info().id == keainie_wine::pins::DEFAULT).unwrap_or(0);
+            all.into_iter().nth(i)
+        }
     };
     found.with_context(|| {
         let why = if problems.is_empty() { String::new() } else { format!("（{}）", problems.join("；")) };

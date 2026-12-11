@@ -23,7 +23,8 @@ pub const OFFICIAL_PREFIX: &str = "https://github.com/Gcenx/macOS_Wine_builds/re
 /// Keainie 自建 Wine 的下载地址前缀（CI 推送 `wine-cx*` 标签时发布，见 .github/workflows/wine.yml）。
 pub const KEAINIE_PREFIX: &str = "https://github.com/LexZeon/keainie/releases/download/wine-cx";
 
-pub const DEFAULT: &str = "wine-stable-11.0_1";
+/// 默认运行时：Keainie Wine（DXMT + msync，ADR 0013、0016）。装它时会先装好它依赖的官方构建。
+pub const DEFAULT: &str = "keainie-wine-cx26.3.0-k1";
 
 pub const PINS: &[Pin] = &[
     Pin {
@@ -44,10 +45,24 @@ pub const PINS: &[Pin] = &[
         note: "Wine 开发版：更新，对新游戏可能更好，未经长期验证",
         deps_from: None,
     },
+    Pin {
+        id: "keainie-wine-cx26.3.0-k1",
+        version: "cx26.3.0-k1",
+        url: "https://github.com/LexZeon/keainie/releases/download/wine-cx26.3.0-k1/keainie-wine-cx26.3.0-k1.tar.xz",
+        sha256: "8ab2d39666b0e71be6ec1b2ed023b117dc154d0b3ca104803485d51a39b2d410",
+        size_bytes: 78_252_952,
+        note: "Keainie Wine：从 CrossOver 26.3.0 的 LGPL 源码自建（基于 Wine 11.0），支持 DXMT（D3D10/11 → Metal）和 msync",
+        deps_from: Some("wine-stable-11.0_1"),
+    },
 ];
 
 pub fn find(id: &str) -> Option<&'static Pin> {
     PINS.iter().find(|p| p.id == id)
+}
+
+/// 装这个运行时一共要下载多少字节（包括它依赖的官方构建）。
+pub fn download_bytes(pin: &Pin) -> u64 {
+    pin.size_bytes + pin.deps_from.and_then(find).map(|d| d.size_bytes).unwrap_or(0)
 }
 
 #[cfg(test)]
@@ -57,6 +72,9 @@ mod tests {
     #[test]
     fn pins_are_well_formed() {
         assert!(find(DEFAULT).is_some());
+        let k = find("keainie-wine-cx26.3.0-k1").unwrap();
+        assert_eq!(download_bytes(k), 78_252_952 + 185_303_032);
+        assert_eq!(download_bytes(find("wine-stable-11.0_1").unwrap()), 185_303_032);
         for p in PINS {
             match p.deps_from {
                 None => assert!(p.url.starts_with(OFFICIAL_PREFIX), "{}", p.id),

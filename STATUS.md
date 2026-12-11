@@ -29,3 +29,4 @@
 | 2026-12-11 | msync 保持默认（实测比 wineserver 快 4.5～105 倍）；B2 验证后 Keainie Wine 设为默认运行时 | [ADR 0013](docs/adr/0013-msync-default-measured.md) |
 | 2026-12-11 | Rosetta 之后：macOS 28 之前留在 x86_64，同时为原生 ARM64 做准备；要不要申请苹果的 entitlement 交给用户决定 | [ADR 0014](docs/adr/0014-post-rosetta-strategy.md) |
 | 2026-12-11 | 运行时带齐 Mono 和 Gecko 时就启用；旧环境补跑 wineboot -u；env create 等后台进程退出 | [ADR 0015](docs/adr/0015-enable-mono-gecko.md) |
+| 2026-12-11 | 预编译 Keainie Wine（wine-cx26.3.0-k1）钉进 pins 并设为默认；env create 不指定时用默认运行时 | [ADR 0016](docs/adr/0016-keainie-wine-default.md) |

@@ -37,13 +37,14 @@ keainie doctor --json
 ## 运行时
 
 ```bash
-keainie runtime available --json   # 可以装的版本（钉死的官方构建），default 为 true 的是默认
-keainie runtime install --json     # 装默认版本；也可以给 id，比如 wine-devel-11.23
+keainie runtime available --json   # 可以装的版本（都钉死了版本和 sha256），default 为 true 的是默认
+keainie runtime install --json     # 装默认版本（Keainie Wine）；也可以给 id，比如 wine-stable-11.0_1
 keainie runtime list --json        # 已装好的
 ```
 
-- `runtime install` 从 Gcenx/macOS_Wine_builds 的 GitHub 发布页下载（WineHQ 维基推荐的官方 macOS 构建，
-  约 180–220 MB），核对大小和 sha256，不通过就删掉下载的文件并报错。重复运行是安全的。
+- 默认的 Keainie Wine 是本项目从 CrossOver 的 LGPL 源码自建的（带 DXMT 需要的接口和 msync），从本仓库的 GitHub 发布页下载
+  （约 75 MB）。它不带第三方依赖库、Mono 和 Gecko，安装时先装官方构建（Gcenx/macOS_Wine_builds，WineHQ 维基推荐，
+  约 177 MB），再从里面复制。两份都核对大小和 sha256，不通过就删掉下载的文件并报错。重复运行是安全的。本机从零装完约 22 秒。
 - **成功的判定**：JSON 里 `state` 为 `installed` 或 `already-installed`，之后 `doctor` 的 `wine-runtime` 项为 `ok: true`。
 - 这些构建是 x86_64 程序，没装 Rosetta 2 时 `wine-runtime` 会提示先装 Rosetta（用户本人做）。
 
@@ -55,7 +56,7 @@ keainie env list --json
 keainie run <名字> <程序路径> [参数…]          # 日志写到 ~/.keainie/logs/
 ```
 
-- `env create` 约 15 秒，初始化输出写在 `~/.keainie/logs/<名字>-init.log`。运行时带着 Wine 要求的那个版本的
+- `env create` 约 15 秒（刚装好运行时后的第一个环境约 22 秒），不给 `--runtime` 时用默认运行时，初始化输出写在 `~/.keainie/logs/<名字>-init.log`。运行时带着 Wine 要求的那个版本的
   .NET（Mono）和网页控件（Gecko）时就启用（官方构建和 Keainie Wine 都带），缺哪个禁用哪个；`runtime list --json` 的
   `features.mono`、`features.gecko` 说明有没有。旧环境第一次 `run` 时会自动补做设置（多 5～10 秒，只一次）。
 
@@ -66,9 +67,9 @@ keainie component install dxmt --json        # DXMT v0.81（钉死版本，核�
 keainie env set <名字> --graphics auto        # auto：能用 DXMT 就用，否则 wined3d；也可以写 dxmt、wined3d
 ```
 
-- 官方 Wine 构建只能用 wined3d，在 macOS 上 D3D11 程序基本跑不起来。DXMT 需要 Keainie 自建的 Wine
-  （`runtime list` 里标着「支持 DXMT」的运行时）。预编译版还没发布，`doctor` 的 `graphics-dxmt` 项会说明现状。
-- 从源码构建 Keainie Wine 是开发者步骤（`scripts/build-wine.sh`，要 Homebrew 的 bison、pkgconf、mingw-w64，约 30 分钟），
+- 官方 Wine 构建只能用 wined3d，在 macOS 上 D3D11 程序基本跑不起来。DXMT 需要 Keainie Wine（默认运行时；
+  `runtime list --json` 里 `features.dxmt_hooks` 和 `features.dllpath_prepend` 都为 true）。新环境的图形默认就是 `auto`。
+- 从源码构建 Keainie Wine 只有开发者需要（平常用预编译版）（`scripts/build-wine.sh`，要 Homebrew 的 bison、pkgconf、mingw-w64，约 30 分钟），
   不要替用户自动跑。
 - `run` 会等程序结束；退出码不为 0 时报错并给出日志路径。程序的窗口会直接出现在 Mac 桌面上。
   程序崩溃时不弹对话框：崩溃信息和调用栈写在日志里，`run` 返回非零退出码。

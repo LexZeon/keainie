@@ -92,9 +92,11 @@ pub fn run(home: &Home) -> Report {
                 by: FixBy::Agent,
                 command: Some("keainie runtime install".into()),
                 note: format!(
-                    "从官方发布页下载钉死版本的 Wine（{}，约 {} MB）并核对 sha256",
+                    "下载钉死版本的 Wine（默认 {}，连同它依赖的官方构建共约 {} MB）并核对 sha256",
                     keainie_wine::pins::DEFAULT,
-                    keainie_wine::pins::find(keainie_wine::pins::DEFAULT).map(|p| p.size_bytes >> 20).unwrap_or(0)
+                    keainie_wine::pins::find(keainie_wine::pins::DEFAULT)
+                        .map(|p| keainie_wine::pins::download_bytes(p) >> 20)
+                        .unwrap_or(0)
                 ),
             },
         ),
@@ -124,10 +126,16 @@ pub fn run(home: &Home) -> Report {
             "graphics-dxmt",
             Level::Recommended,
             "没有支持 DXMT 的运行时：D3D10/11 游戏只能用 wined3d，基本跑不起来",
-            Fix {
-                by: FixBy::Agent,
-                command: None,
-                note: "需要 Keainie 从 CrossOver 源码自建的 Wine（scripts/build-wine.sh），预编译版还没发布".into(),
+            {
+                let k = keainie_wine::pins::PINS.iter().find(|p| p.deps_from.is_some());
+                Fix {
+                    by: FixBy::Agent,
+                    command: k.map(|p| format!("keainie runtime install {}", p.id)),
+                    note: format!(
+                        "装 Keainie 从 CrossOver LGPL 源码自建的 Wine（预编译版，连同依赖的官方构建共约 {} MB，核对 sha256）",
+                        k.map(|p| keainie_wine::pins::download_bytes(p) >> 20).unwrap_or(0)
+                    ),
+                }
             },
         ),
     });

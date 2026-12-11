@@ -17,17 +17,18 @@ Keainie 只是管理器：Wine、图形翻译层等组件都由它从各自的�
 ## 进度
 
 早期开发中。现在已经能装好 Wine、建隔离环境、运行 64 位和 32 位的 Windows 程序（有窗口）。
-D3D11 通过 DXMT 走 Metal 已经在本机跑通，但需要自己从源码构建 Keainie 的 Wine（预编译版还没发布），**还没有拿真实游戏测过**。
+D3D11 通过 DXMT 走 Metal 已经在本机跑通：默认安装的就是 Keainie 自建的 Wine（预编译版），装好 DXMT 组件即可，
+**还没有拿真实游戏测过**。
 
 | 功能 | 状态 |
 |---|---|
 | `keainie doctor [--json]`：本机自检，说明缺什么、该谁去补 | 可用，本机实测 |
 | 环境配置、运行时发现（含 Mach-O 架构识别） | 可用，有单元测试 |
-| `keainie runtime install`：从官方发布页下载钉死版本的 Wine，核对 sha256 | 可用，本机实测（17 秒装完） |
+| `keainie runtime install`：下载钉死版本的 Wine，核对 sha256 | 可用，本机实测：默认的 Keainie Wine 连同依赖的官方构建，从零 22 秒装完 |
 | `keainie env create` / `run`：建隔离环境、运行程序 | 可用，本机实测：64 位、32 位命令行程序和记事本窗口 |
 | .NET（Mono）、网页控件（Gecko） | 能用：运行时自带 Wine 要求的版本，64 位和 32 位都实测通过（docs/research/mono-gecko.md） |
 | 音视频解码（GStreamer） | 还没有 |
-| 自建 Wine（`scripts/build-wine.sh`，CrossOver 26.3.0 源码 + 补丁）：带 msync 和 DXMT 需要的接口 | 本机构建通过（约 654 MB）；CI 构建和预编译版还没做 |
+| 自建 Wine（`scripts/build-wine.sh`，CrossOver 26.3.0 源码 + 补丁）：带 msync 和 DXMT 需要的接口 | 可用：CI 构建并发布预编译版（[wine-cx26.3.0-k1](https://github.com/LexZeon/keainie/releases/tag/wine-cx26.3.0-k1)，75 MB，附 CrossOver 源码），是默认运行时 |
 | `keainie component install dxmt`、图形后端 `dxmt` / `auto` | 本机实测：D3D11 特性级别 11_0，64 位和 32 位都通过（[数据](docs/research/graphics-m2.md)） |
 | D3D9、D3D12、Steam、界面、MCP | 未开始，见 [路线图](docs/ROADMAP.md) |
 
