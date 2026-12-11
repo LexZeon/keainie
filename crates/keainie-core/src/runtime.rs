@@ -111,4 +111,7 @@ pub trait Runtime {
 
     /// 停掉环境里所有正在运行的程序（删除环境前用）。没有在运行的也算成功。
     fn stop_env(&self, home: &Home, cfg: &EnvConfig) -> Result<()>;
+
+    /// 等环境里的程序和后台进程都退出（不主动结束它们）。超过 `limit` 还有在运行的就返回错误。
+    fn wait_idle(&self, home: &Home, cfg: &EnvConfig, limit: std::time::Duration) -> Result<()>;
 }

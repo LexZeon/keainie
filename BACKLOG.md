@@ -5,8 +5,7 @@
 
 | 编号 | 项 | 收益 | 工作量 | 比值 | 状态 |
 |---|---|---|---|---|---|
-| B23 | 下次重新发布 Keainie Wine 时一起修：发布包 SOURCE.txt 里的提交号是乱码（wine.yml 的 `$GITHUB_SHA）` 被 bash 3.2 当成变量名，已改成 `${GITHUB_SHA}`）。最低系统版本的问题已解决（ADR 0022） | 1 | 2 | 0.5 | 待做（随下次 Wine 发布） |
-| B21 | 32 位 x87 浮点在 Rosetta 下慢：Wine 自己的 32 位 DLL 改用 SSE（ADR 0023，本机实测 d3dx9 快 200～380 倍）。剩下：发布 Keainie Wine k2（顺带 B23），用 CI 产物复测，钉进 pins 设为默认；已有环境怎么换到 k2 | 4 | 2 | 2.0 | 进行中（等 CI 发布） |
+| B25 | bgfx 32 位在 k2（32 位 SSE）上平均低约 0.7%（40.88 → 40.59）：逐个 DLL 在 k1、k2 之间换着测，找出是哪个、为什么 | 1 | 2 | 0.5 | 待做 |
 | B19 | macOS 28 测试版（预计 2027 年 6 月）出来后，实测 x86_64 Keainie Wine 还能不能跑，弄清「老游戏」例外怎么界定 | 5 | 1 | — | 等 2027 年 6 月 |
 | B18 | 为原生 ARM64 做准备：运行时记录架构，DXMT 按架构选 `aarch64-*` 目录；跟踪上游 Wine ARM64 macOS 和 FEX，CrossOver 27 源码一发布就评估 | 4 | 3 | 1.3 | 待做（真机运行要等 entitlement，见 NEEDS_YOU） |
 | B16 | 出图：轻负载时窗口模式被限在约 120 fps（主屏 280 Hz）。查全屏、游戏模式、CAMetalLayer 设置（重负载减半的原因已查明，见 B22） | 3 | 3 | 1.0 | 待做 |
@@ -34,3 +33,5 @@
 - B22 Keainie 版 DXMT 发布并设为默认：CI（dxmt.yml）用自己的 Wine 发布版加最小开发包构建（ADR 0020），dxmt-v0.81-k1；CI 包实测窗口 56 → 98 fps，32 位 25 → 41；已装官方版的继续能用（ADR 0021）：9b8532f
 - 最低系统定为 macOS 15（Keainie Wine 和 DXMT 实际都要求 15.0，doctor 原来写 13）（ADR 0022）：9b8532f
 - B10 `keainie env delete`：先停掉环境里的程序（wineserver -k），再移到废纸篓（/usr/bin/trash，能放回）；运行时不可用时要 --force；清理了 smoke、smoke2、dx、dxw、b13new（ADR 0024）：cbac4f3
+- B21 Keainie Wine 的 32 位部分改用 SSE 浮点（ADR 0023）：32 位 d3dx9 矩阵运算快 200～380 倍，msvcrt 数学函数快 9～25 倍；k2 发布并设为默认，doctor 加 runtime-current，env set 换运行时前等旧 wineserver 退出：本轮提交
+- B23 k2 发布包 SOURCE.txt 的提交号正确，最低系统 15.0 编译链接都生效：本轮提交

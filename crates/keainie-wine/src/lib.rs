@@ -350,10 +350,18 @@ impl Runtime for WineRuntime {
             .stderr(Stdio::null())
             .status()
             .with_context(|| format!("运行 {} 失败", server.display()))?;
-        // -w：等服务端真正退出（没有在运行就立即返回）。
-        let mut wait = Command::new(&server);
+        self.wait_idle(home, cfg, Duration::from_secs(30)).context("等待环境里的程序退出失败")
+    }
+
+    fn wait_idle(&self, home: &Home, cfg: &EnvConfig, limit: Duration) -> Result<()> {
+        let prefix = EnvConfig::prefix_dir(&home.env_dir(&cfg.name)?);
+        if !prefix.is_dir() {
+            return Ok(());
+        }
+        // -w：等服务端退出（程序都结束后它还会留几秒）；没有在运行就立即返回。
+        let mut wait = Command::new(self.info.entry.with_file_name("wineserver"));
         wait.env("WINEPREFIX", &prefix).arg("-w").stdout(Stdio::null()).stderr(Stdio::null());
-        run_to_end(&mut wait, Duration::from_secs(30)).context("等待环境里的程序退出失败")
+        run_to_end(&mut wait, limit)
     }
 
     fn launch(&self, home: &Home, cfg: &EnvConfig, req: &LaunchRequest) -> Result<Child> {

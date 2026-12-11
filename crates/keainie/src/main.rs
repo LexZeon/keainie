@@ -192,6 +192,14 @@ fn real_main() -> Result<ExitCode> {
             if graphics.is_none() && runtime.is_none() {
                 bail!("要给 --graphics <后端> 或 --runtime <id>");
             }
+            // 换运行时前等旧的 wineserver 退出：程序结束后它还会留几秒，这时用新运行时启动的程序会连到旧的服务端
+            // （实测同一个 Wine 慢约 3%；版本不同时会直接报协议不匹配）。还有程序在运行就不换。
+            if runtime.as_deref().is_some_and(|r| r != cfg.runtime) {
+                if let Ok(old) = pick_runtime(&home, Some(&cfg.runtime)) {
+                    old.wait_idle(&home, &cfg, std::time::Duration::from_secs(15))
+                        .with_context(|| format!("环境 {name} 里还有程序在运行，先关掉它们再换运行时"))?;
+                }
+            }
             let changed = apply_env_set(&mut cfg, graphics, runtime.as_deref());
             if !changed.is_empty() {
                 cfg.save(&dir)?;

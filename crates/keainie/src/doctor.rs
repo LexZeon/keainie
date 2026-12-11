@@ -65,7 +65,9 @@ pub fn run(home: &Home) -> Report {
     });
 
     let (runtimes, problems) = keainie_wine::discover(home, host.rosetta);
-    let usable: Vec<_> = runtimes.iter().filter(|r| !r.info().needs_rosetta || host.rosetta).collect();
+    let mut usable: Vec<_> = runtimes.iter().filter(|r| !r.info().needs_rosetta || host.rosetta).collect();
+    // 默认运行时排在最前面：报告和下面的检查都以它为准（新环境也默认用它）。
+    usable.sort_by_key(|r| r.info().id != keainie_wine::pins::DEFAULT);
     checks.push(match (usable.first(), runtimes.first()) {
         (Some(rt), _) => {
             let i = rt.info();
@@ -102,6 +104,10 @@ pub fn run(home: &Home) -> Report {
             },
         ),
     });
+
+    if let Some(c) = runtime_current_check(home, &usable) {
+        checks.push(c);
+    }
 
     // D3D10/11 游戏要靠 DXMT；官方 Wine 构建只有 wined3d，在 macOS 上只能给到特性级别 9_3。
     let dxmt = keainie_wine::components::installed_dxmt(home);
@@ -228,4 +234,39 @@ pub fn print_human(r: &Report) {
     } else {
         println!("结论：还不能用（{missing} 项必需条件没通过）");
     }
+}
+
+/// 默认运行时有没有装上；装上了的话，哪些环境还在用别的运行时。没有任何能用的运行时时不报（上面的检查会报）。
+fn runtime_current_check(home: &Home, usable: &[&keainie_wine::WineRuntime]) -> Option<Check> {
+    let default = keainie_wine::pins::DEFAULT;
+    if usable.is_empty() {
+        return None;
+    }
+    if !usable.iter().any(|r| r.info().id == default) {
+        return Some(Check::fail(
+            "runtime-current",
+            Level::Recommended,
+            format!("默认运行时已更新到 {default}，还没装"),
+            Fix {
+                by: FixBy::Agent,
+                command: Some("keainie runtime install".into()),
+                note: "装好后新建的环境用它；已有环境不会自动换，要换用 keainie env set <名字> --runtime <id>（由用户决定）"
+                    .into(),
+            },
+        ));
+    }
+    let (envs, _) = keainie_core::env::list(home);
+    let older: Vec<&str> = envs.iter().filter(|e| e.runtime != default).map(|e| e.name.as_str()).collect();
+    Some(Check::pass(
+        "runtime-current",
+        Level::Recommended,
+        if older.is_empty() {
+            format!("默认运行时 {default} 已装好")
+        } else {
+            format!(
+                "默认运行时 {default} 已装好；环境 {} 还在用别的运行时，要换的话用 keainie env set <名字> --runtime {default}",
+                older.join("、")
+            )
+        },
+    ))
 }
