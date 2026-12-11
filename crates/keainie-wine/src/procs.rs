@@ -56,10 +56,29 @@ pub fn exec_path(data: &[u8]) -> Option<String> {
 
 /// 可执行文件在 `dir` 下面的进程的 pid（比如某个运行时里的 wine、wineserver）。
 pub fn running_from(dir: &Path) -> Vec<u32> {
-    sys::all_pids()
-        .into_iter()
-        .filter(|pid| sys::procargs(*pid).and_then(|d| exec_path(&d)).is_some_and(|p| Path::new(&p).starts_with(dir)))
-        .collect()
+    // 内核给出映像的实际位置；管理根可以是用户指向外接盘的链接。
+    let dir = dir.canonicalize().unwrap_or_else(|_| dir.to_owned());
+    matching_images(&dir, sys::all_pids(), sys::image_path)
+}
+
+fn matching_images(
+    dir: &Path,
+    ids: impl IntoIterator<Item = u32>,
+    mut image: impl FnMut(u32) -> Option<PathBuf>,
+) -> Vec<u32> {
+    ids.into_iter().filter(|pid| image(*pid).is_some_and(|p| p.starts_with(dir))).collect()
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn image_result(buf: &[u8], reported: i32) -> Option<PathBuf> {
+    use std::os::unix::ffi::OsStrExt;
+    let len = usize::try_from(reported).ok()?;
+    let bytes = buf.get(..len)?;
+    let path = bytes.strip_suffix(&[0]).or_else(|| (buf.get(len) == Some(&0)).then_some(bytes))?;
+    if !path.starts_with(b"/") || path.contains(&0) {
+        return None;
+    }
+    Some(PathBuf::from(std::ffi::OsStr::from_bytes(path)))
 }
 
 fn has_prefix(env: &[String], prefix: &Path) -> bool {
@@ -193,6 +212,7 @@ mod sys {
     extern "C" {
         // libproc（在 libSystem 里）
         fn proc_listallpids(buffer: *mut c_void, buffersize: c_int) -> c_int;
+        fn proc_pidpath(pid: c_int, buffer: *mut c_void, buffersize: u32) -> c_int;
         fn kill(pid: c_int, sig: c_int) -> c_int;
         fn __error() -> *mut c_int;
         fn sysctl(
@@ -243,6 +263,16 @@ mod sys {
         }
     }
 
+    /// 迁移运行时只需要映像路径。看不到或进程已经退出时返回 None。
+    pub fn image_path(pid: u32) -> Option<std::path::PathBuf> {
+        let pid = c_int::try_from(pid).ok()?;
+        // macOS SDK 的 PROC_PIDPATHINFO_MAXSIZE 为 4 * MAXPATHLEN。
+        let mut buf = [0u8; 4 * 1024];
+        // SAFETY: buf 是可写缓冲区，大小与传给 libproc 的字节数一致。
+        let n = unsafe { proc_pidpath(pid, buf.as_mut_ptr().cast(), buf.len() as u32) };
+        super::image_result(&buf, n)
+    }
+
     pub fn procargs(pid: u32) -> Option<Vec<u8>> {
         let mut mib = [CTL_KERN, KERN_PROCARGS2, pid as c_int];
         let mut size = 0usize;
@@ -270,6 +300,9 @@ mod sys {
         false
     }
     pub fn kill9(_pid: u32) {}
+    pub fn image_path(_pid: u32) -> Option<std::path::PathBuf> {
+        None
+    }
     pub fn procargs(_pid: u32) -> Option<Vec<u8>> {
         None
     }
@@ -344,6 +377,29 @@ mod tests {
         }
         d.extend_from_slice(b"\0ptr_munge=\0");
         d
+    }
+
+    #[test]
+    fn migration_uses_only_image_paths() {
+        use std::os::unix::ffi::OsStrExt;
+        let root = Path::new(std::ffi::OsStr::from_bytes(b"/runtime-\xff"));
+        let ids = [12, 34, 56, 78];
+        let matches = matching_images(root, ids, |pid| match pid {
+            12 => Some(root.join("bin/wine")),
+            34 => Some(PathBuf::from("/other/bin/wine")),
+            56 => Some(PathBuf::from(std::ffi::OsStr::from_bytes(b"/runtime-\xff2/bin/wine"))),
+            _ => None, // 已退出或没有查看权限
+        });
+        assert_eq!(matches, [12]);
+        let raw = b"/test-\xff/bin/wine\0";
+        assert_eq!(image_result(raw, (raw.len() - 1) as i32).unwrap().as_os_str().as_bytes(), &raw[..raw.len() - 1]);
+        for len in [-1, 0, 4097] {
+            assert!(image_result(raw, len).is_none());
+        }
+        assert_eq!(image_result(raw, raw.len() as i32), image_result(raw, (raw.len() - 1) as i32));
+        assert!(image_result(b"/unterminated", 13).is_none());
+        assert!(image_result(b"/inside\0extra\0", 13).is_none());
+        assert!(image_result(b"x", 1).is_none());
     }
 
     #[test]
