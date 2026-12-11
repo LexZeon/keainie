@@ -27,6 +27,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: ${{ github.event_name == 'push' && '0' || '1' }}
+
+      - name: 发布标签必须指向 main 历史中的提交
+        if: github.event_name == 'push'
+        run: git merge-base --is-ancestor HEAD refs/remotes/origin/main
 
       - name: Rosetta 2（configure 要运行 x86_64 测试程序；只检查，不在这里安装）
         run: /usr/bin/arch -x86_64 /usr/bin/true
@@ -101,7 +106,7 @@ jobs:
   # 只有推送 wine-cx* 标签时才发布；这个作业能写仓库，但不运行构建脚本，只把构建作业的产物传到发布页
   release:
     needs: build
-    if: startsWith(github.ref, 'refs/tags/wine-cx')
+    if: github.event_name == 'push' && github.event.deleted == false && startsWith(github.ref, 'refs/tags/wine-cx')
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
@@ -123,7 +128,9 @@ jobs:
         run: |
           (cd "$RUNNER_TEMP/release" && sha256sum -c "$NAME.tar.xz.sha256")
           # 源码包再按构建脚本里钉死的 sha256 核对一次：发布说明写了「和构建时用的是同一个文件」（LGPL 对应源码）
-          eval "$(grep -E '^CX_(VERSION|SHA256)=' scripts/build-wine.sh)"
+          CX_VERSION=$(sed -n 's/^CX_VERSION=//p' scripts/build-wine.sh)
+          CX_SHA256=$(sed -n 's/^CX_SHA256=//p' scripts/build-wine.sh)
+          [[ "$CX_VERSION" =~ ^[0-9]+([.][0-9]+)*$ && "$CX_SHA256" =~ ^[0-9a-f]{64}$ ]] || exit 1
           sources="$RUNNER_TEMP/release/crossover-sources-$CX_VERSION.tar.gz"
           echo "$CX_SHA256  $sources" | sha256sum -c -
           src="CX_VERSION=$CX_VERSION CX_SHA256=$CX_SHA256"
@@ -143,6 +150,6 @@ jobs:
           音视频解码（winegstreamer）要 GStreamer：不打包在这里，用 \`keainie component install gstreamer\`
           从 GStreamer 官网下载钉死版本的安装包，解开到本机（不装进系统，不要密码）。
           EOF
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/notes.md" \
+          gh release create "$GITHUB_REF_NAME" --verify-tag --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/notes.md" \
             "$RUNNER_TEMP/release/$NAME.tar.xz" "$RUNNER_TEMP/release/$NAME.tar.xz.sha256" \
             "$sources"

@@ -27,6 +27,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: ${{ github.event_name == 'push' && '0' || '1' }}
+
+      - name: 发布标签必须指向 main 历史中的提交
+        if: github.event_name == 'push'
+        run: git merge-base --is-ancestor HEAD refs/remotes/origin/main
 
       - name: Rosetta 2（LLVM 和 Wine 的构建工具是 x86_64 的；只检查，不在这里安装）
         run: /usr/bin/arch -x86_64 /usr/bin/true
@@ -96,7 +101,7 @@ jobs:
   # 只有推送 dxmt-* 标签时才发布；这个作业能写仓库，但不运行构建脚本，只把构建作业的产物传到发布页
   release:
     needs: build
-    if: startsWith(github.ref, 'refs/tags/dxmt-')
+    if: github.event_name == 'push' && github.event.deleted == false && startsWith(github.ref, 'refs/tags/dxmt-')
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
@@ -124,6 +129,6 @@ jobs:
           对应源码：本页附件 *-source.tar.gz（打过补丁的 DXMT，含子模块），构建脚本 scripts/build-dxmt.sh（提交 ${GITHUB_SHA}）。
           包里还有静态链接的 LLVM（Apache-2.0 WITH LLVM-exception）和 DXMT 自带的 DXBCParser（MIT），许可证全文在包里。
           EOF
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/notes.md" \
+          gh release create "$GITHUB_REF_NAME" --verify-tag --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/notes.md" \
             "$RUNNER_TEMP/release/$NAME.tar.xz" "$RUNNER_TEMP/release/$NAME.tar.xz.sha256" \
             "$RUNNER_TEMP/release/$NAME-source.tar.gz" "$RUNNER_TEMP/release/$NAME-source.tar.gz.sha256"
