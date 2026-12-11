@@ -12,6 +12,7 @@
 
 pub mod components;
 pub mod features;
+pub mod folders;
 pub mod gstreamer;
 pub mod install;
 pub mod pins;
@@ -483,7 +484,11 @@ impl Runtime for WineRuntime {
         // 结束初始化的会话（约 0.2 秒，注册表照常存盘）：它的桌面进程是在写 Retina 之前启动的，
         // 会话没结束时接着运行的程序拿到的是旧的屏幕大小（Retina 屏上报成一半，实测 1280x720 而不是 2560x1440）。
         // 自己等它退出要 3.5 秒。
-        self.stop_env(home, cfg)
+        self.stop_env(home, cfg)?;
+        // 文稿、下载等文件夹不链到 Mac 上的真实文件夹，存档留在环境里（ADR 0040）。会话结束后再改。
+        let prefix = EnvConfig::prefix_dir(&home.env_dir(&cfg.name)?);
+        folders::unlink_host_folders(&prefix).context("把用户文件夹换成环境里的文件夹失败")?;
+        Ok(())
     }
 
     fn upgrade_env(&self, home: &Home, cfg: &mut EnvConfig) -> Result<bool> {

@@ -75,6 +75,8 @@ keainie run <名字> <程序路径> [参数…]          # 日志写到 ~/.keain
   DPI 96（开着的话 Windows 程序白白多画 4 倍像素）。以前建的环境开着 Retina、DPI 是 96（只有一半大）。换了主屏或者是以前建的，
   `doctor` 的 `display-dpi` 会列出来；改不改由用户决定（游戏的界面大小会跟着变），一般 `--retina` 和 `--dpi` 一起改。
   要先关掉环境里的程序，下次启动程序时生效。
+- 新环境的文稿、下载、音乐、图片、视频是环境里的文件夹（游戏存档跟着环境走，删环境时一起进废纸篓）；
+  以前建的环境链到 Mac 上的同名文件夹，不会自动改。Wine 不是安全沙盒，`Z:` 盘就是整个 Mac 文件系统。
 - Windows 用户名：运行时支持时（`features.user_name`，Keainie Wine k5 起）新环境是 `user`，`env create --username <名字>` 可以换；
   以前建的环境是 crossover，不会自动改（存档在 `C:\users\crossover`）。建好以后不能改；换到不支持的运行时会被拒绝。
 - `--shell`：打开后屏幕底部、Dock 上方有一条 Windows 任务栏，开始菜单里是环境里装好的程序，运行中的程序有按钮；

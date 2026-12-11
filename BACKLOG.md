@@ -15,7 +15,7 @@
 | B40 | 真实的 Chromium 界面启动器（Epic、EA app、Ubisoft Connect、Battle.net）实测，通过的加进默认名单。一般的 CEF 程序已经用 cefclient 验证（同样的问题，同样的修法）；启动器安装时多半要接受许可协议，等用户要用时由用户装 | 3 | 3 | 1.0 | 等用户要用某个启动器 |
 | B43 | M5 第一步：Windows 任务栏和开始菜单。`env set --shell` 和补丁 0004 做完（ADR 0037），剩下：随 k5 发布、钉进默认运行时后实测 | 4 | 2 | 2.0 | 进行中：等 k5 |
 | B44 | Keainie Wine k5：补丁 0004（外壳）、0005（用户名，B33）；k4 发布、钉好以后再打标签，不和 k4 抢 CI | 3 | 1 | 3.0 | 等 k4 |
-| B45 | 隔离：环境里的 `Documents`、`Downloads`、`Music`、`Pictures`（可能还有 `Videos`）是指向 Mac 上真实文件夹的链接（Wine 默认），Windows 程序能读写用户的文稿；README 说的是「隔离环境」。查清链接什么时候建、怎么关（winetricks sandbox 的做法），新环境默认不链接还是可选，旧环境不动 | 4 | 2 | 2.0 | 待做 |
+| B46 | 换运行时会换用户目录：CrossOver 系（crossover）和官方 Wine（Mac 用户名）之间换，环境里另建一个用户目录，原来的存档找不到（B45 实测：k3 环境换到 wine-stable 后多了 `C:\users\lexzeon`）。按环境实际的用户目录（注册表 `ProfileImagePath`）和目标运行时会用的名字比较，不一样就拒绝 | 3 | 1 | 3.0 | 待做 |
 | B12 | M3 启动器 / Steam | — | — | — | 顾问一直没回复；按授权自主推进，先做 B30 |
 
 ## 已完成
@@ -55,3 +55,4 @@
 - B41 README 的「进度」和路线图跟上现状（D3D9、Retina/DPI、程序重启、Steam、Chromium 程序；M2 完成、M3 进行中、M4 部分完成）：本轮提交
 - B42 `keainie mcp`（本机 stdio，10 个工具，调用自己的 `--json` 子命令，不能删环境；ADR 0038）：本轮提交。后续：`keainie connect`（写 Claude 的配置，用户本人运行）、局域网 Bearer
 - B33 Windows 用户名按环境设（补丁 0005、`env create --username`、换运行时防护；ADR 0039）：本轮提交，随 k5 发布
+- B45 新环境的文稿、下载等文件夹留在环境里，不链到 Mac 上的真实文件夹；README 写明不是安全沙盒（ADR 0040）：本轮提交
