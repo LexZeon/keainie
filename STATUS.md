@@ -137,3 +137,4 @@
 | 2026-12-11 | B80（用户重点）全屏实测：带标题栏、和屏幕一样大的窗口底部被切掉（就是 CS2 的情况）；无边框盖满屏幕是真全屏（盖住菜单栏和 Dock）；独占全屏对声明 DPI 感知的程序是原生分辨率，对不声明的会把屏幕临时切成 1280×720。决定：游戏里选「全屏窗口化」，Keainie 不改游戏设置、不打补丁；启动设置窗口和 README 写明。B78 启动设置窗口界面实测通过，修了两处。顾问巡检：STATUS「当前」已更新 | [ADR 0080](docs/adr/0080-fullscreen-findings.md) |
 | 2026-12-11 | 顾问审查 9e3b37b（独占全屏时程序崩了显示器能不能恢复）：程序被 kill -9 时 2 秒内恢复；只有 wineserver 死了时程序卡住、显示器一直停在 1 倍的 1280×720。keainie run 加看守：wineserver 没了而程序还在，就结束这个环境里剩下的进程，实测 5 秒恢复并说明原因；README 写了手动恢复办法 | [ADR 0081](docs/adr/0081-wineserver-guard.md) |
 | 2026-12-11 | B76 准备：绝区零下载安装完（83 GB，StateFlags 4）。HoYoKProtect.sys 在 games/ZenlessZoneZero Game/ 下面，原来的检查认不出；加「只提醒」一类（inspect、open、steam sync 都提醒，照样能用），不提任何绕过 | [ADR 0082](docs/adr/0082-remind-only-anti-cheat.md) |
+| 2026-12-11 | B76：steam sync 给 CS2 和绝区零建了启动器（绝区零带 HoYoKProtect 提醒）。用绝区零的启动器按正常流程启动：Steam 弹出「Grab a controller and kick back!」提示（只有 OK），还没有绝区零的进程。Windows 版 Steam 的窗口不在电脑操作能授权的 App 里，点不了，也不用脚本绕过；写进 NEEDS_YOU 4（附封号风险提醒），后台看着它的进程 | — |
