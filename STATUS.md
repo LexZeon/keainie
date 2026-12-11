@@ -156,3 +156,4 @@
 | 2026-12-11 | 搭了和 Codex 沟通的桥（桌面上的 codex-沟通桥，不进仓库），派出第一批 26 题（12 题查丢数据、隐私、崩溃，6 个默认关的原型，4 题补测试，3 题审查，1 题查 CrossOver 字样）；登记在 docs/codex-tasks.md。第一份成品 T-004（PE 节表不完整时报错）复核后合并 | [登记表](docs/codex-tasks.md) |
 | 2026-12-11 | 复核并合并 Codex 第一批 7 份成品（解压只留普通文件、删除前逐段检查不经过链接、日志和诊断补抹凭证、快捷方式和 Mach-O 边界、VDF 和 .reg 截断报错、看守只结束 Wine 进程、启动器注释不写参数），测试 136→168 项。T-002 改成根目录本身可以是链接；诊断不再抹键盘和代码页 | [ADR 0094](docs/adr/0094-codex-first-batch-merge.md) |
 | 2026-12-11 | 复核并合并 Codex 第二批 6 份：Steam 库清单读不全时不删启动器、MCP 逐个参数校验、路径按实际位置选盘、自定义 WINEPREFIX 冲突时报错，两个默认关的原型（diagnose --explain、Option 当 Alt / Command 当 Ctrl）；测试 168→197 项。T-009、014、015、016 和已合入的改动冲突，退回 Codex 基于新 main 重做 | [登记表](docs/codex-tasks.md) |
+| 2026-12-11 | 合并 Codex 的 T-024（启动设置不再把 110 这类 DPI 改成最近一档、窗口关了不再启动）和 T-017（`env share`/`env unshare` 共享文件夹原型，默认不共享）；测试 197→202 项。T-014 v2 新加 7 个依赖、T-020 和已合并的开关冲突，按 ADR 0095 退回 | [ADR 0095](docs/adr/0095-no-new-crates-for-prototypes.md) |
