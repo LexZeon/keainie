@@ -38,4 +38,4 @@
 - B9b、B9c GStreamer 组件：component install gstreamer（pkgutil 解开、ditto 只留 x86_64、预建插件索引），启动时自动设环境变量，doctor 加 media 检查：41679a5
 - B28 下载缓存：运行时和组件装好后删掉下载包；加 `keainie cache clean`（本机清出 680 MB）：48b75a4
 - B20 RpcSs 40 秒：根本原因是两个 services.exe；env create 改用不带参数的 wineboot，14～16 秒 → 约 7 秒（ADR 0029）：fe07a18
-- B9a Keainie Wine k3 带 winegstreamer，钉成默认，发布包复测通过：本轮提交
+- B9a Keainie Wine k3 带 winegstreamer，钉成默认，发布包复测通过：db669e5
