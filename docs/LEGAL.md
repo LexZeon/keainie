@@ -8,6 +8,8 @@ Keainie 的目标是「能跑 Windows 游戏，但没有版权冲突」。做法
 
 - 只放本项目自己写的代码和文档，统一用 MIT 许可证。
 - 例外：`patches/wine/` 里对 Wine 源码的补丁、`patches/dxmt/` 里对 DXMT 源码（v0.81 起为 LGPL）的补丁，改的都是 LGPL 代码，按 **LGPL-2.1-or-later** 发布。
+- 自建 DXMT 的发布包（`scripts/build-dxmt.sh`）里除了 DXMT（LGPL），还有静态链接的 LLVM（Apache-2.0 WITH LLVM-exception）和
+  DXMT 源码自带的 DXBCParser（微软以 MIT 许可开源的代码，不是 Windows 的系统文件）。许可证全文随包附上，发布页附带对应的源码包。
 - Rust 依赖只允许 MIT、Apache-2.0、BSD、ISC、Zlib、Unicode-3.0 许可证，由 `cargo deny check licenses` 在 CI 里强制检查（见 `deny.toml`）。
 
 ## 仓库里绝对不能放什么

@@ -1,10 +1,11 @@
 #!/bin/bash
 # 从钉死的 DXMT 源码加 patches/dxmt/ 的补丁，构建 Keainie 版 DXMT（LGPL-2.1-or-later）。
 #
-# 用法：scripts/build-dxmt.sh <工作目录> <Wine 构建目录>
+# 用法：scripts/build-dxmt.sh <工作目录> <Wine>
 #   工作目录：放 LLVM、DXMT 的源码、中间文件和产物，要约 3 GB 空间。
-#   Wine 构建目录：scripts/build-wine.sh 留下的 <工作目录>/build（要里面的 winebuild、ntdll.so、winemac.so、
-#                  libwinecrt0.a 等）。DXMT 的 winemetal.so 链接的就是这份 Wine。
+#   Wine：两种都行，DXMT 的 winemetal.so 链接的就是这份 Wine 的 ntdll.so、winemac.so。
+#     - scripts/build-wine.sh 留下的构建目录 <工作目录>/build；
+#     - scripts/build-wine-devkit.sh 拼出的开发包 <工作目录>/devkit（CI 用这个，不用整个重编 Wine）。
 #
 # 需要：Xcode 和它的 Metal 工具链（xcodebuild -downloadComponent MetalToolchain）；Homebrew 的 meson、ninja、cmake、
 # mingw-w64；Rosetta 2（LLVM 的构建工具是 x86_64 的）。
@@ -22,7 +23,7 @@ LLVM_SHA=8dfdcc7b7bf66834a761bd8de445840ef68e4d1a
 export MACOSX_DEPLOYMENT_TARGET=15.0
 
 work=${1:?工作目录}
-wine_build=${2:?Wine 构建目录}
+wine_build=${2:?Wine 构建目录或开发包}
 mkdir -p "$work"
 work=$(cd "$work" && pwd)
 wine_build=$(cd "$wine_build" && pwd)
@@ -31,8 +32,15 @@ name="keainie-dxmt-$DXMT_VERSION-$KEAINIE_REV"
 
 log() { printf '\n==> %s\n' "$*"; }
 
-for f in tools/winebuild/winebuild dlls/ntdll/ntdll.so dlls/winemac.drv/winemac.so; do
-    [ -e "$wine_build/$f" ] || { echo "Wine 构建目录里没有 $f" >&2; exit 1; }
+if [ -x "$wine_build/bin/winebuild" ]; then
+    wine_opt="-Dwine_install_path=$wine_build"
+    need=(bin/winebuild lib/wine/x86_64-unix/ntdll.so lib/wine/x86_64-unix/winemac.so)
+else
+    wine_opt="-Dwine_build_path=$wine_build"
+    need=(tools/winebuild/winebuild dlls/ntdll/ntdll.so dlls/winemac.drv/winemac.so)
+fi
+for f in "${need[@]}"; do
+    [ -e "$wine_build/$f" ] || { echo "$wine_build 里没有 $f" >&2; exit 1; }
 done
 if ! xcrun metal --version >/dev/null 2>&1; then
     [ -d /Applications/Xcode.app ] && export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
@@ -93,12 +101,12 @@ stage="$work/stage"
 rm -rf -- "$work/build64" "$work/build32" "$stage"
 log "构建 64 位"
 (cd "$src" && meson setup --cross-file build-win64.txt --buildtype release --prefix="$stage" \
-    -Dnative_llvm_path="$llvm" -Dwine_build_path="$wine_build" "$work/build64")
+    -Dnative_llvm_path="$llvm" "$wine_opt" "$work/build64")
 meson compile -C "$work/build64"
 meson install --strip -C "$work/build64"
 log "构建 32 位"
 (cd "$src" && meson setup --cross-file build-win32.txt --buildtype release --prefix="$stage" \
-    -Dwine_build_path="$wine_build" "$work/build32")
+    "$wine_opt" "$work/build32")
 meson compile -C "$work/build32"
 meson install --strip -C "$work/build32"
 
@@ -113,6 +121,27 @@ done
 # meson 的 --strip 对 macOS 的 .so 不去局部符号（多 20 MB），这里补上。
 strip -x "$dist/x86_64-unix/winemetal.so"
 cp "$src/LICENSE" "$src/LICENSE.OLD" "$src/COPYING.LIB" "$dist/"
+# winemetal.so 静态链接了 LLVM；DXMT 源码里还带着微软以 MIT 许可开源的 DXBCParser。两者的许可证也随包附上。
+cp "$work/llvm-src/llvm/LICENSE.TXT" "$dist/LICENSE-LLVM.txt"
+cat > "$dist/THIRD-PARTY.txt" <<'TXT'
+本包里的二进制还包含：
+
+- LLVM 15.0.7（静态链接进 x86_64-unix/winemetal.so）：Apache License 2.0 with LLVM Exceptions，全文见 LICENSE-LLVM.txt。
+- DXBCParser（DXMT 源码 libs/DXBCParser/）：Copyright (c) Microsoft Corporation，MIT 许可证：
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the Software without restriction, including without limitation the
+rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit
+persons to whom the Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or substantial portions of the
+Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE
+WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
+COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
+OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+TXT
 {
     echo "Keainie DXMT $DXMT_VERSION-$KEAINIE_REV"
     echo "源码：https://github.com/3Shain/dxmt 提交 $DXMT_SHA（$DXMT_VERSION）"

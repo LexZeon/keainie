@@ -33,3 +33,4 @@
 | 2026-12-11 | bgfx 作为真实引擎标准测试；32 位 x87 慢 8 倍记为 Rosetta 限制（B21）；DXMT 窗口出图重负载减半，B16 上调 | [ADR 0017](docs/adr/0017-bgfx-benchmark.md) |
 | 2026-12-11 | DXMT 窗口吞吐量减半的根因是帧延迟 0 被当成 0 帧；补丁 patches/dxmt/0001，DXMT 改为在 CI 上自建（B22） | [ADR 0018](docs/adr/0018-build-dxmt-in-ci.md) |
 | 2026-12-11 | 本机构建 DXMT（scripts/build-dxmt.sh），补丁实测窗口重负载 50 → 94 fps；发布仍走 CI；最低 macOS 15.0 | [ADR 0019](docs/adr/0019-local-dxmt-build.md) |
+| 2026-12-11 | DXMT 的 CI（dxmt.yml）用自己的 Keainie Wine 发布版加 26 秒编出的最小开发包，不用别人的 Wine 二进制 | [ADR 0020](docs/adr/0020-wine-devkit-for-dxmt.md) |

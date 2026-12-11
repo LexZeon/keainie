@@ -1,0 +1,101 @@
+# 从钉死的 DXMT 源码加 patches/dxmt/ 构建 Keainie 版 DXMT（scripts/build-dxmt.sh），打包成 tar.xz。
+# 手动触发时只上传构建产物；推送 dxmt-* 标签时发布到 GitHub Releases，同时附上打过补丁的完整源码包（LGPL）。
+# 链接用的 Wine 是我们自己发布的 Keainie Wine，加上 scripts/build-wine-devkit.sh 从同一份 CrossOver 源码编出的
+# winebuild 和导入库，不用别人的二进制，也不用整个重编 Wine。
+name: dxmt
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["dxmt-*"]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 120
+    env:
+      # 和 crates/keainie-wine/src/pins.rs 的默认运行时一致
+      WINE_URL: https://github.com/LexZeon/keainie/releases/download/wine-cx26.3.0-k1/keainie-wine-cx26.3.0-k1.tar.xz
+      WINE_SHA256: 8ab2d39666b0e71be6ec1b2ed023b117dc154d0b3ca104803485d51a39b2d410
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Rosetta 2（LLVM 和 Wine 的构建工具是 x86_64 的；只检查，不在这里安装）
+        run: /usr/bin/arch -x86_64 /usr/bin/true
+
+      - name: Metal 工具链
+        run: |
+          xcodebuild -version
+          xcrun metal --version || { xcodebuild -downloadComponent MetalToolchain && xcrun metal --version; }
+
+      - name: 构建工具
+        run: brew install -q meson ninja cmake bison mingw-w64
+
+      - name: LLVM 缓存的键（LLVM 的提交和最低系统版本）
+        run: echo "LLVM_KEY=$(grep -E '^(LLVM_SHA|export MACOSX_DEPLOYMENT_TARGET)=' scripts/build-dxmt.sh | shasum | cut -c1-16)" >> "$GITHUB_ENV"
+
+      - uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/dxmt/llvm-install
+          key: llvm15-x86_64-${{ env.LLVM_KEY }}
+
+      - name: Keainie Wine（我们自己的发布版）
+        run: |
+          curl -fL --retry 3 --proto =https -o "$RUNNER_TEMP/wine.tar.xz" "$WINE_URL"
+          echo "$WINE_SHA256  $RUNNER_TEMP/wine.tar.xz" | shasum -a 256 -c -
+          mkdir -p "$RUNNER_TEMP/wine" && tar -xJf "$RUNNER_TEMP/wine.tar.xz" -C "$RUNNER_TEMP/wine"
+          echo "WINE_RELEASE=$(dirname "$(dirname "$(find "$RUNNER_TEMP/wine" -path '*/bin/wine' | head -1)")")" >> "$GITHUB_ENV"
+
+      - name: Wine 开发包（winebuild 和导入库）
+        run: scripts/build-wine-devkit.sh "$RUNNER_TEMP/wine-devkit" "$WINE_RELEASE"
+
+      - name: 构建 DXMT
+        run: scripts/build-dxmt.sh "$RUNNER_TEMP/dxmt" "$RUNNER_TEMP/wine-devkit/devkit"
+
+      - name: 打包
+        run: |
+          work="$RUNNER_TEMP/dxmt"
+          cd "$work/dist"
+          name=$(ls)
+          mkdir -p "$name/patches"
+          cp "$GITHUB_WORKSPACE"/patches/dxmt/*.patch "$GITHUB_WORKSPACE/patches/dxmt/README.md" "$name/patches/"
+          echo "构建：scripts/build-dxmt.sh、.github/workflows/dxmt.yml（仓库 LexZeon/keainie，提交 $GITHUB_SHA）" >> "$name/SOURCE.txt"
+          case "$GITHUB_REF" in
+            refs/tags/*) asset="keainie-$GITHUB_REF_NAME" ;;
+            *) asset="$name-dev" ;;
+          esac
+          tar -cJf "$RUNNER_TEMP/$asset.tar.xz" "$name"
+          # 对应源码：打过补丁的 DXMT（含子模块），去掉 .git
+          tar --exclude .git -czf "$RUNNER_TEMP/$asset-source.tar.gz" -C "$work" dxmt-src
+          cd "$RUNNER_TEMP" && shasum -a 256 "$asset.tar.xz" "$asset-source.tar.gz" | tee "$asset.tar.xz.sha256"
+          stat -f '%z %N' "$asset.tar.xz" "$asset-source.tar.gz"
+          echo "NAME=$asset" >> "$GITHUB_ENV"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.NAME }}
+          path: |
+            ${{ runner.temp }}/${{ env.NAME }}.tar.xz
+            ${{ runner.temp }}/${{ env.NAME }}.tar.xz.sha256
+
+      - name: 发布
+        if: startsWith(github.ref, 'refs/tags/dxmt-')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cat > "$RUNNER_TEMP/notes.md" <<EOF
+          Keainie 版 DXMT：DXMT（https://github.com/3Shain/dxmt ，LGPL-2.1-or-later）的官方源码，加上 Keainie 的补丁。
+          需要 Keainie Wine（\`keainie runtime install\` 的默认运行时），用 \`keainie component install dxmt\` 安装。
+
+          补丁（patches/dxmt/，包里也有一份）：
+          - 0001：IDXGIDevice1::SetMaximumFrameLatency(0) 按文档恢复默认的 3 帧。原来当成 0 帧，CPU 和 GPU 串行，
+            受影响的程序（比如用 bgfx 的）窗口里慢一半。实测见 docs/research/bgfx-d3d11.md。
+
+          对应源码：本页附件 *-source.tar.gz（打过补丁的 DXMT，含子模块），构建脚本 scripts/build-dxmt.sh（提交 ${GITHUB_SHA}）。
+          包里还有静态链接的 LLVM（Apache-2.0 WITH LLVM-exception）和 DXMT 自带的 DXBCParser（MIT），许可证全文在包里。
+          EOF
+          gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/notes.md" \
+            "$RUNNER_TEMP/$NAME.tar.xz" "$RUNNER_TEMP/$NAME.tar.xz.sha256" "$RUNNER_TEMP/$NAME-source.tar.gz"
