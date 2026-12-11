@@ -14,7 +14,7 @@
 | B56 | `env set --runtime` 从新版换回旧版（wineboot 不会降级）时提示或要求 `--force`；顺带把 main.rs 里跑到 apply_env_set 上面的注释挪回去（顾问 4） | 3 | 1 | 3.0 | 待做 |
 | B57 | Gcenx 的构建在 AGENTS.md、pins.rs、README 里改叫「社区维护、WineHQ 维基指向的构建」，不叫「官方」（顾问 4） | 3 | 1 | 3.0 | 待做 |
 | B58 | CI 加固：smoke.yml、ci.yml 加 `permissions: contents: read`，wine.yml、dxmt.yml 的写权限只给发布那一步；checkout 钉到提交哈希；cargo-deny 加 advisories、bans；加 rust-toolchain.toml；upload-artifact 把源码包一起上传（公开仓库的 Actions 产物也算分发）（顾问 4） | 4 | 2 | 2.0 | 待做 |
-| B50c | 双击 exe 第三步：其他类型的分派（.msi `msiexec /i`、.msp `/p`、.bat/.cmd `cmd /c`、.lnk 按 MS-SHLLINK、.chm `hh`、.reg 先给人看再确认、.scr 默认不运行、.iso 用 hdiutil 挂载找 setup、压缩包里的 exe 解压并运行、.appx/.msix/.dll/.sys/.inf 用人话说明为什么不能运行）。在 `keainie open` 上做 | 4 | 2 | 2.0 | 待做 |
+| B50c | 双击 exe 第三步剩下的：.reg 先给人看改了什么再确认导入（Keainie.app 里弹窗）；.iso 用 hdiutil 挂载、找 setup.exe/autorun.inf；压缩包（.zip .7z .rar）解压到哪里、找里面的 exe（第一批 .msi .msp .bat .cmd .lnk .chm 已做，ADR 0053） | 3 | 2 | 1.5 | 待做 |
 | B50d | Windows 版 Steam 当成一个 Mac 应用：~/Applications/Keainie/ 下放「Steam（Windows）」，有图标，在 Dock、启动台里点一下就打开（背后是 `keainie run steam …`）。用户的需求（顾问转述原话）：「Mac 上的 Steam 能直接下载 Windows 的 Steam 游戏……显示由我们运行」，本质和双击 exe 一样。不改 Mac 版 Steam 本身（违反 Steam 用户协议，也违反我们不改别人程序的规矩）。依赖 B50b | 4 | 1 | 4.0 | 待做 |
 | B50e | Steam 每装好一个游戏（读 steamapps/appmanifest_*.acf，文本格式），在 ~/Applications/Keainie/ 下生成一个启动图标，启动台、聚焦搜索都能打开；启动走 Windows 版 Steam 的 `steam://rungameid/<appid>`，正版验证、成就、云存档照常。界面上写明：下载和更新在 Windows 版 Steam 里做，带反作弊的不支持，只能玩自己拥有的游戏。依赖 B50b | 5 | 2 | 2.5 | 待做 |
 | B50f | （可选，用户打开开关才做）用 Mac 版 Steam 官方的「添加非 Steam 游戏」把这些启动图标加进 Mac 版 Steam 的库，显示「开始游戏」按钮，点了由 Keainie 运行。直接写 userdata/*/config/shortcuts.vdf 只能在 Mac 版 Steam 退出时写、先备份，并且先在「等用户」里请用户同意；不写文件就教用户手动添加。依赖 B50e | 3 | 2 | 1.5 | 等 B50e |
@@ -84,3 +84,4 @@
 - B44 k5 发布、钉进默认（任务栏、按环境设用户名、D3D12 管线统计查询）；B43 任务栏随 k5 实测正常；D3D11 性能和 k4 一样（ADR 0050）：本轮提交
 - B50b Keainie.app：在访达里双击 exe 就用 keainie open 运行；进度窗口、出错弹窗、下载的程序第一次打开前确认；LSHandlerRank Owner，装好就是 exe 的默认打开程序（ADR 0051）：本轮提交
 - B70 官方运行时不再留成 .app 包：装时把 Wine Stable.app 改名成 Wine Stable，已装的用 runtime install 顺带改名并取消登记，doctor 查 runtime-bundle（ADR 0052）；Keainie.app 最低系统改成 macOS 15，README 写明只能从源码装：本轮提交
+- B50c 第一批：keainie open 和 Keainie.app 打开 .msi .msp .bat .cmd .chm 和环境里的 .lnk（MS-SHLLINK 净室解析），驱动、商店应用包、屏幕保护程序说明原因；MCP open 改成用 keainie open 启动（ADR 0053）：本轮提交

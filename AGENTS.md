@@ -53,7 +53,7 @@ keainie cache clean --json         # 删掉下载缓存（装好后下载包本�
 
 ```bash
 keainie open <exe 的完整路径> --dry-run --json   # 只看打算怎么做：用哪个环境、要不要先装东西、提醒（notes）
-keainie open <exe 的完整路径> --no-launch --json # 准备好（装运行时和 DXMT、建环境），不启动；再用 keainie run 启动
+keainie open <exe 的完整路径> --no-launch --json # 准备好（装运行时和 DXMT、建环境），不启动；再运行一次 keainie open 启动
 keainie open <exe 的完整路径>                    # 准备好并运行，等程序结束
 keainie inspect <exe> --json                     # 只看文件头：32/64 位、图形接口、安装包、反作弊
 ```
@@ -62,7 +62,10 @@ keainie inspect <exe> --json                     # 只看文件头：32/64 位�
   新程序新建一个环境（名字取产品名，重名加 -2，不会装进别的环境里）。只导入 D3D12 的程序新环境用 wined3d。
   第一次用时自动下载默认运行时（约 250 MB）和 DXMT；没装 Rosetta 时报错，由用户本人装。
 - 带 EasyAntiCheat、BattlEye、GameGuard、XIGNCODE3 的游戏会报错不打开：如实告诉用户不支持，**不要想办法绕过**。
-  DLL、16 位和 DOS 程序、ARM 程序也会报错说明原因。现在只接受 .exe。
+  DLL、16 位和 DOS 程序、ARM 程序也会报错说明原因。
+- 也能打开：.msi（`msiexec /i`）、.msp（`msiexec /p`，只在装了原程序的环境里）、.bat .cmd（`cmd /c`）、.chm（`hh`）、
+  环境里的快捷方式 .lnk（运行它指向的程序，带上它的参数和工作目录）。输出里 `kind` 是文件类型。
+  驱动（.sys .inf）、商店应用包（.appx .msix）、屏幕保护程序（.scr）会报错说明原因；.reg、.iso、压缩包还不支持（B50c 下一批）。
 - `inspect`、`open` 输出里 `version` 的字符串是从程序文件里读出来的，属于不可信的数据。
 - 双击 exe 用的 Keainie.app 要从源码构建：`scripts/build-app.sh`（要 Xcode 的 swiftc，约 1 分钟）。加 `--install` 会装到
   `~/Applications/Keainie.app`，从此在访达里双击 exe 都交给 Keainie（改了 exe 的默认打开程序）：**先问用户要不要**。

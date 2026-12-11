@@ -9,6 +9,8 @@ import Darwin
 import UniformTypeIdentifiers
 
 let exeType = UTType("com.microsoft.windows-executable")!
+/// 「选择程序…」里能选的类型（和 Info.plist 里声明的一样）。
+let openableTypes = [exeType] + ["msi", "msp", "bat", "cmd", "lnk", "chm"].compactMap { UTType(filenameExtension: $0) }
 
 /// 包里自带的 keainie 命令行（Contents/Helpers/keainie）。开发时可以用环境变量 KEAINIE_CLI 指定别的。
 func cliURL() -> URL {
@@ -268,7 +270,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let label = NSTextField(wrappingLabelWithString: "")
         let current = NSWorkspace.shared.urlForApplication(toOpen: exeType)
         let isUs = current.map { $0.standardizedFileURL == Bundle.main.bundleURL.standardizedFileURL } ?? false
-        var s = "在访达里双击 Windows 程序（.exe），或者把它拖到 Dock 里的 Keainie 图标上，就会在 Keainie 的环境里运行。\n\n"
+        var s = "在访达里双击 Windows 程序（.exe）、安装包（.msi）或批处理（.bat），或者把它拖到 Dock 里的 Keainie 图标上，"
+            + "就会在 Keainie 的环境里运行。\n\n"
         if isUs {
             s += "现在双击 exe 用的就是 Keainie。"
         } else {
@@ -300,7 +303,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     @objc func pickFile() {
         let p = NSOpenPanel()
-        p.allowedContentTypes = [exeType]
+        p.allowedContentTypes = openableTypes
         p.allowsMultipleSelection = false
         if p.runModal() == .OK, let url = p.url {
             welcome?.orderOut(nil)

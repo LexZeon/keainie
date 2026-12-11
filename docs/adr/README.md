@@ -56,3 +56,4 @@
 | [0050](0050-k5-default.md) | Keainie Wine k5 设为默认运行时 | 已采纳 |
 | [0051](0051-keainie-app.md) | Keainie.app：在访达里双击 exe 就运行 | 已采纳 |
 | [0052](0052-runtime-not-an-app.md) | 官方运行时不再留成 .app 包 | 已采纳 |
+| [0053](0053-open-other-file-types.md) | keainie open 和 Keainie.app 打开其他类型的文件 | 已采纳 |

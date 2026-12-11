@@ -1,5 +1,7 @@
-//! `keainie open <程序>`：给一个 exe，自动选环境和图形后端，第一次用时自动装运行时和 DXMT，然后运行
-//! （B50a，ADR 0047）。以后双击 exe（Keainie.app）背后就是这个命令。
+//! `keainie open <文件>`：给一个 exe，自动选环境和图形后端，第一次用时自动装运行时和 DXMT，然后运行
+//! （B50a，ADR 0047）。双击 exe（Keainie.app）背后就是这个命令。
+//! 也能打开 .msi、.msp（msiexec）、.bat、.cmd（cmd /c）、.chm（hh）和环境里的快捷方式 .lnk（B50c，ADR 0053）；
+//! 不能运行的类型（驱动、商店应用包、屏幕保护程序……）用人话说明原因。
 //!
 //! 选环境：程序就在某个环境里的，用那个环境；以前用 open 打开过的，用当时新建的环境；
 //! 都不是的（下载的安装程序、Mac 上的绿色版游戏）新建一个环境，名字取产品名，一个程序一个环境。
@@ -7,14 +9,63 @@
 use std::path::{Path, PathBuf};
 
 use anyhow::{bail, Context, Result};
+use keainie_core::lnk::{self, Shortcut};
 use keainie_core::pe::{self, Exe, Inspection};
-use keainie_core::{env, EnvConfig, GraphicsBackend, Home, Runtime};
+use keainie_core::{env, winpath, EnvConfig, GraphicsBackend, Home, Runtime};
 use serde::Serialize;
+
+/// 文件类型，决定怎么运行。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Kind {
+    /// 直接运行（.exe，还有 .com：大多是 DOS 程序，会说明原因）
+    Exe,
+    /// `msiexec /i`
+    Msi,
+    /// `msiexec /p`
+    Msp,
+    /// `cmd /c`（.bat、.cmd）
+    Batch,
+    /// `hh`（帮助文档）
+    Chm,
+    /// 快捷方式：运行它指向的程序
+    Lnk,
+}
+
+/// 按扩展名分类；不能运行的说明原因。
+pub fn kind_of(path: &Path) -> Result<Kind> {
+    let ext = path.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+    Ok(match ext.as_str() {
+        "exe" | "com" => Kind::Exe,
+        "msi" => Kind::Msi,
+        "msp" => Kind::Msp,
+        "bat" | "cmd" => Kind::Batch,
+        "chm" => Kind::Chm,
+        "lnk" => Kind::Lnk,
+        "scr" => bail!(
+            "这是屏幕保护程序（.scr）。它其实就是 exe，常被用来伪装病毒，所以不直接打开；\
+             确定来源可靠的话，用 keainie run <环境> <文件> /s 运行"
+        ),
+        "dll" | "ocx" => bail!("这是 DLL（给别的程序用的库），不能单独运行"),
+        "sys" | "drv" => bail!("这是 Windows 的驱动程序，Wine 加载不了驱动（要驱动的反作弊、加密狗、虚拟光驱都不行）"),
+        "inf" => bail!("这是驱动或组件的安装说明（.inf），Wine 里装不了驱动"),
+        "cpl" => bail!("这是控制面板项（.cpl），现在不能直接打开"),
+        "appx" | "msix" | "appxbundle" | "msixbundle" => {
+            bail!("这是 Microsoft Store 的应用包，Wine 不支持；找一下这个程序的普通安装版（exe 或 msi）")
+        }
+        "reg" => bail!("注册表文件（.reg）还不能直接打开：导入前要先给你看里面改了什么，这一步还没做"),
+        "iso" | "img" => bail!("光盘镜像还不能直接打开：先在访达里双击挂载，再打开里面的 setup.exe"),
+        "zip" | "7z" | "rar" | "cab" => bail!("压缩包还不能直接打开：先解压，再打开里面的 exe"),
+        "" => bail!("{} 没有扩展名，不知道是什么文件", path.display()),
+        other => bail!("不认识 .{other} 文件：Keainie 能打开 .exe、.msi、.msp、.bat、.cmd、.lnk、.chm"),
+    })
+}
 
 #[derive(Debug, Serialize)]
 pub struct Plan {
-    /// 程序在 Mac 上的完整路径。
+    /// 打开的文件在 Mac 上的完整路径。
     pub program: PathBuf,
+    pub kind: Kind,
     pub env: String,
     /// existing：用已有的环境；create：要新建；created：刚新建好。
     pub env_state: &'static str,
@@ -28,27 +79,75 @@ pub struct Plan {
     pub install_dxmt: bool,
     /// 给用户看的提醒。
     pub notes: Vec<String>,
-    pub inspection: Inspection,
+    /// 程序文件的分析（exe 和快捷方式指向的程序才有）。
+    pub inspection: Option<Inspection>,
+    /// 快捷方式的内容。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shortcut: Option<Shortcut>,
+    /// 快捷方式指向的程序在 Mac 上的路径。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub target: Option<PathBuf>,
 }
 
-/// 看程序、选环境，不改任何东西。
+/// 实际要运行的命令。
+pub struct Launch {
+    pub program: String,
+    pub args: Vec<String>,
+    /// None：程序所在的文件夹。
+    pub cwd: Option<PathBuf>,
+}
+
+/// 看文件、选环境，不改任何东西。
 pub fn plan(home: &Home, path: &Path) -> Result<Plan> {
     let program = path.canonicalize().with_context(|| format!("找不到 {}", path.display()))?;
     if !program.is_file() {
         bail!("{} 不是文件", program.display());
     }
-    let ext = program.extension().map(|e| e.to_string_lossy().to_ascii_lowercase());
-    if ext.as_deref() != Some("exe") {
-        bail!("现在只能打开 .exe 程序（{} 不是）", program.display());
-    }
-    let inspection = pe::inspect(&program)?;
-    let pe = refuse(&inspection)?;
-    let apis = &inspection.graphics_apis;
+    let kind = kind_of(&program)?;
+    let mut notes = Vec::new();
+    let inside = env_containing(home, &program);
+    let (mut shortcut, mut target) = (None, None);
+    let inspection = match kind {
+        Kind::Exe => Some(pe::inspect(&program)?),
+        Kind::Lnk => {
+            let s = lnk::read(&program)?;
+            let Some(cfg) = &inside else {
+                bail!(
+                    "这是 Windows 快捷方式{}。它不在 Keainie 的环境里，不知道指的是哪个环境的盘：请打开环境里的那个程序",
+                    s.target.as_deref().map(|t| format!("，指向 {t}")).unwrap_or_default()
+                );
+            };
+            let t = shortcut_target(home, cfg, &program, &s)?;
+            if kind_of(&t).ok() != Some(Kind::Exe) {
+                bail!("这个快捷方式指向的不是程序：{}", t.display());
+            }
+            let i = pe::inspect(&t)?;
+            (shortcut, target) = (Some(s), Some(t));
+            Some(i)
+        }
+        Kind::Msi => {
+            notes.push("这是 Windows Installer 安装包：用 msiexec 装进这个环境".into());
+            None
+        }
+        Kind::Msp => {
+            if inside.is_none() && !opened_before(home, &program) {
+                bail!("这是 Windows Installer 补丁（.msp），要打在装了原程序的环境里：keainie run <环境> msiexec /p <补丁的 Windows 路径>");
+            }
+            notes.push("这是 Windows Installer 补丁：用 msiexec 打补丁".into());
+            None
+        }
+        Kind::Batch => {
+            notes.push("这是批处理文件：会运行里面写的命令，没有窗口时输出写在日志里".into());
+            None
+        }
+        Kind::Chm => None,
+    };
+    let pe = inspection.as_ref().map(refuse).transpose()?;
+    let apis = inspection.as_ref().map(|i| i.graphics_apis.clone()).unwrap_or_default();
     let has = |api: &str| apis.contains(&api);
     // 只用 D3D12 的程序要 wined3d（DXMT 的 dxgi 和 Wine 的 D3D12 配不上，ADR 0042）；
     // 同时导入 D3D11 的，大多能在游戏设置里选 DirectX 11，按 auto 走 DXMT 更快。
     let d3d12_only = has("d3d12") && !has("d3d11") && !has("d3d10");
-    let mut notes = Vec::new();
     if has("d3d12") {
         notes.push(
             "这个程序用 D3D12：现在只支持到功能级别 11_0，启动就要求 12_0 的游戏会报错".to_string()
@@ -59,20 +158,23 @@ pub fn plan(home: &Home, path: &Path) -> Result<Plan> {
                 },
         );
     }
-    if !pe.gui() {
-        notes.push("这是命令行程序：没有窗口，输出写在日志里".into());
-    }
-    if inspection.uninstaller {
-        notes.push("看名字是卸载程序：会把程序从这个环境里删掉".into());
-    } else if let Some(kind) = pe.installer {
-        notes.push(format!("这是安装程序（{}）：程序会装进这个环境", installer_name(kind)));
-    } else if inspection.named_like_installer {
-        notes.push("看名字是安装程序：程序会装进这个环境".into());
+    if let (Some(pe), Some(i)) = (pe, &inspection) {
+        if !pe.gui() {
+            notes.push("这是命令行程序：没有窗口，输出写在日志里".into());
+        }
+        if i.uninstaller {
+            notes.push("看名字是卸载程序：会把程序从这个环境里删掉".into());
+        } else if let Some(kind) = pe.installer {
+            notes.push(format!("这是安装程序（{}）：程序会装进这个环境", installer_name(kind)));
+        } else if i.named_like_installer {
+            notes.push("看名字是安装程序：程序会装进这个环境".into());
+        }
     }
 
-    let found = env_containing(home, &program).map(|cfg| (cfg, "inside-env")).or_else(|| {
+    let found = inside.map(|cfg| (cfg, "inside-env")).or_else(|| {
         env::list(home).0.into_iter().find(|c| c.opened_from.as_deref() == Some(&program)).map(|c| (c, "opened-before"))
     });
+    let dotnet = pe.is_some_and(|p| p.dotnet);
     let host = keainie_core::HostInfo::probe(home.root());
     let dxmt_installed = keainie_wine::components::installed_dxmt(home).is_some();
     let plan = match found {
@@ -87,11 +189,12 @@ pub fn plan(home: &Home, path: &Path) -> Result<Plan> {
                     cfg.name
                 ));
             }
-            if pe.dotnet && !f.mono {
+            if dotnet && !f.mono {
                 notes.push(format!("这是 .NET 程序，运行时 {} 没带 Mono，可能打不开", cfg.runtime));
             }
             Plan {
                 program,
+                kind,
                 env_state: "existing",
                 reason,
                 runtime: cfg.runtime.clone(),
@@ -101,6 +204,8 @@ pub fn plan(home: &Home, path: &Path) -> Result<Plan> {
                 env: cfg.name,
                 notes,
                 inspection,
+                shortcut,
+                target,
             }
         }
         None => {
@@ -110,8 +215,9 @@ pub fn plan(home: &Home, path: &Path) -> Result<Plan> {
                 bail!("要先装 Rosetta 2：请用户本人在「终端」里运行 softwareupdate --install-rosetta（要同意苹果的许可协议）");
             }
             Plan {
-                env: new_env_name(home, &inspection),
+                env: new_env_name(home, &program, inspection.as_ref()),
                 program,
+                kind,
                 env_state: "create",
                 reason: "new",
                 runtime: runtime.to_string(),
@@ -121,10 +227,58 @@ pub fn plan(home: &Home, path: &Path) -> Result<Plan> {
                 install_dxmt: !dxmt_installed && !d3d12_only,
                 notes,
                 inspection,
+                shortcut,
+                target,
             }
         }
     };
     Ok(plan)
+}
+
+impl Plan {
+    /// 在环境里实际运行的命令。`prefix` 是环境的 Wine 前缀（还没建好时按默认的 Z: 盘换算路径）。
+    pub fn launch(&self, prefix: &Path) -> Result<Launch> {
+        let win = || {
+            winpath::to_windows(prefix, &self.program)
+                .with_context(|| format!("换算不出 {} 的 Windows 路径", self.program.display()))
+        };
+        let here = self.program.parent().map(Path::to_path_buf);
+        let utf8 =
+            |p: &Path| p.to_str().map(str::to_string).with_context(|| format!("路径不是 UTF-8：{}", p.display()));
+        let tool = |program: &str, args: Vec<String>| Launch { program: program.into(), args, cwd: here.clone() };
+        Ok(match self.kind {
+            Kind::Exe => Launch { program: utf8(&self.program)?, args: vec![], cwd: None },
+            Kind::Msi => tool("msiexec", vec!["/i".into(), win()?]),
+            Kind::Msp => tool("msiexec", vec!["/p".into(), win()?]),
+            Kind::Batch => tool("cmd", vec!["/c".into(), win()?]),
+            Kind::Chm => tool("hh", vec![win()?]),
+            Kind::Lnk => {
+                let s = self.shortcut.as_ref().context("没有快捷方式的内容")?;
+                let target = self.target.as_deref().context("没有快捷方式指向的程序")?;
+                let cwd = s.working_dir.as_deref().and_then(|w| winpath::to_mac(prefix, w)).filter(|d| d.is_dir());
+                Launch {
+                    program: utf8(target)?,
+                    args: s.arguments.as_deref().map(lnk::split_args).unwrap_or_default(),
+                    cwd,
+                }
+            }
+        })
+    }
+}
+
+/// 快捷方式指向的程序在 Mac 上的路径：完整路径按环境的盘符换算；没有完整路径时用相对路径（相对于快捷方式所在的文件夹）。
+fn shortcut_target(home: &Home, cfg: &EnvConfig, link: &Path, s: &Shortcut) -> Result<PathBuf> {
+    let prefix = EnvConfig::prefix_dir(&home.env_dir(&cfg.name)?);
+    let mac = match (&s.target, &s.relative_path) {
+        (Some(t), _) => winpath::to_mac(&prefix, t).with_context(|| format!("快捷方式指向 {t}，不是本机的盘"))?,
+        (None, Some(r)) => link.parent().context("快捷方式没有上级目录")?.join(r.replace('\\', "/")),
+        (None, None) => bail!("读不出这个快捷方式指向哪里（可能是安装程序建的「通告式」快捷方式）"),
+    };
+    mac.canonicalize().with_context(|| format!("快捷方式指向的 {} 不存在", s.target.as_deref().unwrap_or("程序")))
+}
+
+fn opened_before(home: &Home, program: &Path) -> bool {
+    env::list(home).0.iter().any(|c| c.opened_from.as_deref() == Some(program))
 }
 
 /// 准备好环境：装运行时和 DXMT、新建环境。`quiet` 时不打印下载进度（给 --json 用）。
@@ -157,7 +311,20 @@ pub fn prepare(home: &Home, plan: &mut Plan, quiet: bool) -> Result<()> {
 }
 
 pub fn print_plan(plan: &Plan) {
-    println!("程序：{}（{}）", plan.program.display(), describe(&plan.inspection));
+    let what = match (plan.kind, &plan.inspection) {
+        (Kind::Msi, _) => "Windows Installer 安装包".to_string(),
+        (Kind::Msp, _) => "Windows Installer 补丁".to_string(),
+        (Kind::Batch, _) => "批处理文件".to_string(),
+        (Kind::Chm, _) => "帮助文档".to_string(),
+        (Kind::Lnk, Some(i)) => format!(
+            "快捷方式 → {}，{}",
+            plan.shortcut.as_ref().and_then(|s| s.target.as_deref()).unwrap_or("?"),
+            describe(i)
+        ),
+        (_, Some(i)) => describe(i),
+        (_, None) => "?".to_string(),
+    };
+    println!("程序：{}（{what}）", plan.program.display());
     let state = match plan.env_state {
         "create" => "新建",
         "created" => "刚建好",
@@ -257,9 +424,9 @@ fn env_containing(home: &Home, program: &Path) -> Option<EnvConfig> {
 }
 
 /// 新环境的名字：产品名或文件名，去掉 setup、版本号这类词，只留字母、数字和 -；重名时加 -2、-3。
-fn new_env_name(home: &Home, i: &Inspection) -> String {
-    let product = i.pe().and_then(|p| p.product()).map(slug).filter(|s| !s.is_empty());
-    let stem = i.path.file_stem().map(|s| slug(&s.to_string_lossy())).filter(|s| !s.is_empty());
+fn new_env_name(home: &Home, path: &Path, i: Option<&Inspection>) -> String {
+    let product = i.and_then(|i| i.pe()).and_then(|p| p.product()).map(slug).filter(|s| !s.is_empty());
+    let stem = path.file_stem().map(|s| slug(&s.to_string_lossy())).filter(|s| !s.is_empty());
     let base = product.or(stem).unwrap_or_else(|| "app".into());
     let taken = |n: &str| home.env_dir(n).map(|d| d.join(env::CONFIG_FILE).exists()).unwrap_or(true);
     if !taken(&base) {
@@ -300,6 +467,83 @@ fn is_version(w: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn file_kinds() {
+        let k = |name: &str| kind_of(Path::new(name));
+        assert_eq!(k("/a/Setup.EXE").unwrap(), Kind::Exe);
+        assert_eq!(k("/a/x.msi").unwrap(), Kind::Msi);
+        assert_eq!(k("/a/x.MSP").unwrap(), Kind::Msp);
+        assert_eq!(k("/a/run.bat").unwrap(), Kind::Batch);
+        assert_eq!(k("/a/run.cmd").unwrap(), Kind::Batch);
+        assert_eq!(k("/a/help.chm").unwrap(), Kind::Chm);
+        assert_eq!(k("/a/Steam.lnk").unwrap(), Kind::Lnk);
+        for (name, why) in [
+            ("x.scr", "屏幕保护"),
+            ("x.dll", "DLL"),
+            ("x.sys", "驱动"),
+            ("x.inf", "驱动"),
+            ("x.msix", "Store"),
+            ("x.reg", "注册表"),
+            ("x.iso", "光盘"),
+            ("x.zip", "压缩包"),
+            ("x.txt", "不认识 .txt"),
+            ("README", "没有扩展名"),
+        ] {
+            let e = k(name).unwrap_err().to_string();
+            assert!(e.contains(why), "{name}: {e}");
+        }
+    }
+
+    #[test]
+    fn launch_commands_per_kind() {
+        let plan = |kind: Kind, program: &str| Plan {
+            program: PathBuf::from(program),
+            kind,
+            env: "e".into(),
+            env_state: "existing",
+            reason: "opened-before",
+            runtime: "r".into(),
+            graphics: GraphicsBackend::Auto,
+            install_runtime: None,
+            install_dxmt: false,
+            notes: vec![],
+            inspection: None,
+            shortcut: None,
+            target: None,
+        };
+        // 不存在的前缀：按默认的 Z: 换算
+        let prefix = Path::new("/nonexistent-keainie-prefix");
+        let l = plan(Kind::Msi, "/Users/a/Down loads/x.msi").launch(prefix).unwrap();
+        assert_eq!(
+            (l.program.as_str(), l.args.clone()),
+            ("msiexec", vec!["/i".into(), r"Z:\Users\a\Down loads\x.msi".to_string()])
+        );
+        assert_eq!(l.cwd, Some(PathBuf::from("/Users/a/Down loads")));
+        let l = plan(Kind::Msp, "/p/x.msp").launch(prefix).unwrap();
+        assert_eq!(l.args, ["/p", r"Z:\p\x.msp"]);
+        let l = plan(Kind::Batch, "/g/run.bat").launch(prefix).unwrap();
+        assert_eq!((l.program.as_str(), l.args.clone()), ("cmd", vec!["/c".into(), r"Z:\g\run.bat".to_string()]));
+        let l = plan(Kind::Chm, "/g/h.chm").launch(prefix).unwrap();
+        assert_eq!((l.program.as_str(), l.args.clone()), ("hh", vec![r"Z:\g\h.chm".to_string()]));
+        let l = plan(Kind::Exe, "/g/game.exe").launch(prefix).unwrap();
+        assert_eq!((l.program.as_str(), l.args.len(), l.cwd), ("/g/game.exe", 0, None));
+        let mut p = plan(Kind::Lnk, "/e/prefix/drive_c/users/Public/Desktop/G.lnk");
+        p.target = Some(PathBuf::from("/e/prefix/drive_c/G/g.exe"));
+        p.shortcut = Some(Shortcut {
+            target: Some(r"C:\G\g.exe".into()),
+            working_dir: Some(r"C:\nowhere".into()),
+            arguments: Some(r#"-a "b c""#.into()),
+            ..Default::default()
+        });
+        let l = p.launch(prefix).unwrap();
+        assert_eq!(
+            (l.program.as_str(), l.args.clone()),
+            ("/e/prefix/drive_c/G/g.exe", vec!["-a".into(), "b c".to_string()])
+        );
+        // 工作目录不存在时用程序所在的文件夹
+        assert_eq!(l.cwd, None);
+    }
 
     #[test]
     fn env_names_come_from_the_product() {

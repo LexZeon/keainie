@@ -43,6 +43,36 @@
 				<string>com.microsoft.windows-executable</string>
 			</array>
 		</dict>
+		<dict>
+			<!-- 系统没有给这些类型定义 UTI（都是 dyn.*），按扩展名声明；Mac 上一般没有别的程序打开它们，Default 就够了（ADR 0053） -->
+			<key>CFBundleTypeName</key>
+			<string>Windows 安装包、批处理和快捷方式</string>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>LSHandlerRank</key>
+			<string>Default</string>
+			<key>CFBundleTypeExtensions</key>
+			<array>
+				<string>msi</string>
+				<string>msp</string>
+				<string>bat</string>
+				<string>cmd</string>
+				<string>lnk</string>
+			</array>
+		</dict>
+		<dict>
+			<!-- .chm 用户可能装了 Mac 上的阅读器：只出现在「打开方式」里，不抢默认 -->
+			<key>CFBundleTypeName</key>
+			<string>Windows 帮助文档</string>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>LSHandlerRank</key>
+			<string>Alternate</string>
+			<key>CFBundleTypeExtensions</key>
+			<array>
+				<string>chm</string>
+			</array>
+		</dict>
 	</array>
 </dict>
 </plist>

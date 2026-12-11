@@ -44,9 +44,10 @@ Keainie（可爱捏）：在 Apple 芯片的 Mac 上运行 Windows 游戏和软�
   keainie run <环境> <程序> [参数…]         在环境里启动程序（当前目录是程序所在的文件夹，和在 Windows 里双击一样）
   keainie inspect <exe> [--json]          看 Windows 程序的文件头：32/64 位、窗口还是命令行、用哪种图形接口、
                                           是不是安装包、旁边有没有反作弊
-  keainie open <exe> [--dry-run] [--no-launch] [--json]
+  keainie open <文件> [--dry-run] [--no-launch] [--json]
                                           打开 Windows 程序：程序在哪个环境里就用哪个环境，新程序新建一个环境
                                           （名字取产品名），按导入表选图形后端，第一次用时自动装运行时和 DXMT。
+                                          也能打开 .msi .msp（msiexec）、.bat .cmd（cmd /c）、.chm（hh）、环境里的 .lnk。
                                           --dry-run 只说打算怎么做；--no-launch 准备好环境但不启动。
                                           --json 要和这两个之一一起用。带 EasyAntiCheat、BattlEye 的游戏不打开
   keainie mcp                             在 stdin/stdout 上提供 MCP 服务（给 Claude 这类客户端用）：
@@ -386,10 +387,12 @@ fn real_main() -> Result<ExitCode> {
             if json {
                 println!("{}", serde_json::to_string_pretty(&plan)?);
             } else if !dry_run && !no_launch {
-                let program = plan.program.to_str().context("程序路径不是 UTF-8")?.to_string();
-                run_program(&home, &plan.env, &program, &[])?;
+                let prefix = EnvConfig::prefix_dir(&home.env_dir(&plan.env)?);
+                let l = plan.launch(&prefix)?;
+                let args: Vec<&str> = l.args.iter().map(String::as_str).collect();
+                run_program_in(&home, &plan.env, &l.program, &args, l.cwd)?;
             } else if no_launch {
-                println!("环境 {} 准备好了：keainie run {} '{}'", plan.env, plan.env, plan.program.display());
+                println!("环境 {} 准备好了，再运行一次 keainie open '{}' 就会启动", plan.env, plan.program.display());
             }
             Ok(ExitCode::SUCCESS)
         }
@@ -632,6 +635,17 @@ fn env_delete(home: &Home, name: &str, force: bool) -> Result<&'static str> {
 }
 
 fn run_program(home: &Home, name: &str, program: &str, args: &[&str]) -> Result<()> {
+    run_program_in(home, name, program, args, None)
+}
+
+/// `cwd` 为 None 时，当前目录是程序所在的文件夹。
+fn run_program_in(
+    home: &Home,
+    name: &str,
+    program: &str,
+    args: &[&str],
+    cwd: Option<std::path::PathBuf>,
+) -> Result<()> {
     let dir = home.env_dir(name)?;
     let mut cfg = EnvConfig::load(&dir).with_context(|| format!("没有环境 {name}"))?;
     let rt = pick_runtime(home, Some(&cfg.runtime))?;
@@ -644,7 +658,7 @@ fn run_program(home: &Home, name: &str, program: &str, args: &[&str]) -> Result<
     let req = LaunchRequest {
         program: program.to_string(),
         args: args.iter().map(|s| s.to_string()).collect(),
-        cwd: program_dir(&prefix, program),
+        cwd: cwd.or_else(|| program_dir(&prefix, program)),
         log: Some(log.clone()),
     };
     let graphics = rt.resolve_graphics(home, &cfg)?;
@@ -686,13 +700,7 @@ fn run_program(home: &Home, name: &str, program: &str, args: &[&str]) -> Result<
 /// 只认完整路径：Mac 上的路径，或者 `C:\…` 这样的 Windows 路径（按环境的 dosdevices 找到 Mac 上的位置）。
 /// `notepad`、相对路径这类返回 None，当前目录不变。
 fn program_dir(prefix: &std::path::Path, program: &str) -> Option<std::path::PathBuf> {
-    let b = program.as_bytes();
-    let path = if b.len() > 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && matches!(b[2], b'\\' | b'/') {
-        let drive = program[..2].to_ascii_lowercase();
-        prefix.join("dosdevices").join(drive).join(program[3..].replace('\\', "/"))
-    } else {
-        std::path::PathBuf::from(program)
-    };
+    let path = keainie_core::winpath::to_mac(prefix, program).unwrap_or_else(|| std::path::PathBuf::from(program));
     if !path.is_absolute() || !path.is_file() {
         return None;
     }

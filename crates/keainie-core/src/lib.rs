@@ -9,10 +9,12 @@ pub mod display;
 pub mod env;
 pub mod graphics;
 pub mod host;
+pub mod lnk;
 pub mod macho;
 pub mod paths;
 pub mod pe;
 pub mod runtime;
+pub mod winpath;
 
 pub use check::{Check, Fix, FixBy, Level, Report};
 pub use env::{EnvConfig, SyncMode};

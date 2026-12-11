@@ -1,0 +1,333 @@
+//! Windows 快捷方式（.lnk）：读出目标路径、参数和工作目录（B50c，ADR 0053）。
+//!
+//! 按微软公开的 [MS-SHLLINK] 规范净室实现，只读这几项：文件头（ShellLinkHeader）、LinkInfo 里的本地路径
+//! （LocalBasePath + CommonPathSuffix，有 Unicode 版时用 Unicode 版）、StringData 里的相对路径、工作目录和参数。
+//! 不解析 IDList（壳层的项目标识）和 ExtraData；MSI 的「通告式快捷方式」没有 LinkInfo，读不出目标。
+//! 文件来自用户下载的东西，属于不可信的数据：每次读都检查边界，读不懂就报错，不会越界或者 panic。
+
+use std::path::Path;
+
+use anyhow::{bail, Context, Result};
+use serde::Serialize;
+
+/// 快捷方式文件最大 1 MB（正常的只有几百字节）。
+const MAX_SIZE: u64 = 1 << 20;
+const HEADER_SIZE: usize = 0x4C;
+const LINK_CLSID: [u8; 16] = [0x01, 0x14, 0x02, 0, 0, 0, 0, 0, 0xC0, 0, 0, 0, 0, 0, 0, 0x46];
+
+// LinkFlags
+const HAS_ID_LIST: u32 = 0x1;
+const HAS_LINK_INFO: u32 = 0x2;
+const HAS_NAME: u32 = 0x4;
+const HAS_RELATIVE_PATH: u32 = 0x8;
+const HAS_WORKING_DIR: u32 = 0x10;
+const HAS_ARGUMENTS: u32 = 0x20;
+const HAS_ICON_LOCATION: u32 = 0x40;
+const IS_UNICODE: u32 = 0x80;
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct Shortcut {
+    /// 目标的完整 Windows 路径，比如 `C:\Program Files (x86)\Steam\steam.exe`。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub target: Option<String>,
+    /// 相对于快捷方式所在文件夹的路径（没有完整路径时用）。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub relative_path: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub working_dir: Option<String>,
+    /// 参数，是一整个命令行字符串（Windows 的写法），用 [`split_args`] 拆开。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub arguments: Option<String>,
+}
+
+pub fn read(path: &Path) -> Result<Shortcut> {
+    let len = std::fs::metadata(path).with_context(|| format!("读不了 {}", path.display()))?.len();
+    if len > MAX_SIZE {
+        bail!("{} 有 {len} 字节，不像快捷方式", path.display());
+    }
+    parse(&std::fs::read(path).with_context(|| format!("读不了 {}", path.display()))?)
+}
+
+pub fn parse(data: &[u8]) -> Result<Shortcut> {
+    let bad = || anyhow::anyhow!("不是 Windows 快捷方式，或者文件损坏了");
+    if data.len() < HEADER_SIZE || u32_at(data, 0) != Some(HEADER_SIZE as u32) || data[4..20] != LINK_CLSID {
+        return Err(bad());
+    }
+    let flags = u32_at(data, 0x14).ok_or_else(bad)?;
+    let mut pos = HEADER_SIZE;
+    if flags & HAS_ID_LIST != 0 {
+        let size = u16_at(data, pos).ok_or_else(bad)? as usize;
+        pos = pos.checked_add(2 + size).filter(|p| *p <= data.len()).ok_or_else(bad)?;
+    }
+    let mut s = Shortcut::default();
+    if flags & HAS_LINK_INFO != 0 {
+        let size = u32_at(data, pos).ok_or_else(bad)? as usize;
+        let end = pos.checked_add(size).filter(|e| *e <= data.len()).ok_or_else(bad)?;
+        s.target = link_info_path(&data[pos..end]);
+        pos = end;
+    }
+    let unicode = flags & IS_UNICODE != 0;
+    for flag in [HAS_NAME, HAS_RELATIVE_PATH, HAS_WORKING_DIR, HAS_ARGUMENTS, HAS_ICON_LOCATION] {
+        if flags & flag == 0 {
+            continue;
+        }
+        let count = u16_at(data, pos).ok_or_else(bad)? as usize;
+        let bytes = if unicode { count * 2 } else { count };
+        let start = pos + 2;
+        let end = start.checked_add(bytes).filter(|e| *e <= data.len()).ok_or_else(bad)?;
+        let text = if unicode { utf16(&data[start..end]) } else { ansi(&data[start..end]) };
+        // 有的程序（包括 Wine）把结尾的 NUL 也算进长度
+        let text = text.trim_end_matches('\0').to_string();
+        let slot = match flag {
+            HAS_RELATIVE_PATH => &mut s.relative_path,
+            HAS_WORKING_DIR => &mut s.working_dir,
+            HAS_ARGUMENTS => &mut s.arguments,
+            _ => &mut None,
+        };
+        if !text.is_empty() {
+            *slot = Some(text);
+        }
+        pos = end;
+    }
+    Ok(s)
+}
+
+/// LinkInfo 结构里的本地路径：LocalBasePath + CommonPathSuffix。只有网络路径或者读不懂时返回 None。
+fn link_info_path(li: &[u8]) -> Option<String> {
+    let header = u32_at(li, 4)? as usize;
+    let flags = u32_at(li, 8)?;
+    // VolumeIDAndLocalBasePath
+    if flags & 1 == 0 || header < 0x1C {
+        return None;
+    }
+    let (base, suffix) = if header >= 0x24 {
+        let (b, s) = (u32_at(li, 0x1C)? as usize, u32_at(li, 0x20)? as usize);
+        (cstr16(li, b)?, cstr16(li, s).unwrap_or_default())
+    } else {
+        (cstr8(li, u32_at(li, 0x10)? as usize)?, cstr8(li, u32_at(li, 0x18)? as usize).unwrap_or_default())
+    };
+    let path = base + &suffix;
+    (!path.is_empty()).then_some(path)
+}
+
+fn u16_at(d: &[u8], at: usize) -> Option<u16> {
+    Some(u16::from_le_bytes(d.get(at..at.checked_add(2)?)?.try_into().ok()?))
+}
+
+fn u32_at(d: &[u8], at: usize) -> Option<u32> {
+    Some(u32::from_le_bytes(d.get(at..at.checked_add(4)?)?.try_into().ok()?))
+}
+
+/// 以 NUL 结尾的单字节字符串（系统代码页；这里按 UTF-8 读，读不懂的字符换成 �）。
+fn cstr8(d: &[u8], at: usize) -> Option<String> {
+    let rest = d.get(at..)?;
+    let end = rest.iter().position(|b| *b == 0)?;
+    Some(ansi(&rest[..end]))
+}
+
+/// 以 NUL 结尾的 UTF-16LE 字符串。
+fn cstr16(d: &[u8], at: usize) -> Option<String> {
+    let rest = d.get(at..)?;
+    let units: Vec<u16> =
+        rest.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes(*c)).take_while(|u| *u != 0).collect();
+    // 没有结尾的 NUL 就是坏的
+    if units.len() * 2 + 2 > rest.len() {
+        return None;
+    }
+    Some(String::from_utf16_lossy(&units))
+}
+
+fn utf16(d: &[u8]) -> String {
+    let units: Vec<u16> = d.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes(*c)).collect();
+    String::from_utf16_lossy(&units)
+}
+
+fn ansi(d: &[u8]) -> String {
+    String::from_utf8_lossy(d).into_owned()
+}
+
+/// 按 Windows 程序拆命令行的规则（CommandLineToArgvW）把一个命令行拆成参数：空白分隔，双引号里的空白不分隔；
+/// 2n 个反斜杠加引号 → n 个反斜杠，引号起开关作用；2n+1 个反斜杠加引号 → n 个反斜杠和一个字面引号；其他反斜杠照原样。
+pub fn split_args(line: &str) -> Vec<String> {
+    let mut args = Vec::new();
+    let mut cur = String::new();
+    let mut in_arg = false;
+    let mut quoted = false;
+    let mut chars = line.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' => {
+                let mut n = 1;
+                while chars.peek() == Some(&'\\') {
+                    chars.next();
+                    n += 1;
+                }
+                in_arg = true;
+                if chars.peek() == Some(&'"') {
+                    cur.extend(std::iter::repeat_n('\\', n / 2));
+                    if n % 2 == 1 {
+                        chars.next();
+                        cur.push('"');
+                    }
+                } else {
+                    cur.extend(std::iter::repeat_n('\\', n));
+                }
+            }
+            '"' => {
+                in_arg = true;
+                // 引号里连着两个引号算一个字面引号
+                if quoted && chars.peek() == Some(&'"') {
+                    chars.next();
+                    cur.push('"');
+                } else {
+                    quoted = !quoted;
+                }
+            }
+            c if c.is_whitespace() && !quoted => {
+                if in_arg {
+                    args.push(std::mem::take(&mut cur));
+                    in_arg = false;
+                }
+            }
+            c => {
+                in_arg = true;
+                cur.push(c);
+            }
+        }
+    }
+    if in_arg {
+        args.push(cur);
+    }
+    args
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn u16s(s: &str) -> Vec<u8> {
+        s.encode_utf16().flat_map(|u| u.to_le_bytes()).collect()
+    }
+
+    /// 按规范拼一个快捷方式：可选 IDList、LinkInfo（ANSI 或 Unicode 路径）、StringData。
+    fn build(target: Option<&str>, unicode_info: bool, strings: &[(u32, &str)], unicode: bool) -> Vec<u8> {
+        let mut flags = HAS_ID_LIST;
+        if target.is_some() {
+            flags |= HAS_LINK_INFO;
+        }
+        if unicode {
+            flags |= IS_UNICODE;
+        }
+        for (f, _) in strings {
+            flags |= f;
+        }
+        let mut d = vec![0u8; HEADER_SIZE];
+        d[0..4].copy_from_slice(&(HEADER_SIZE as u32).to_le_bytes());
+        d[4..20].copy_from_slice(&LINK_CLSID);
+        d[0x14..0x18].copy_from_slice(&flags.to_le_bytes());
+        // 随便一段 IDList
+        d.extend_from_slice(&6u16.to_le_bytes());
+        d.extend_from_slice(&[4, 0, 0xAA, 0xBB, 0, 0]);
+        if let Some(t) = target {
+            let header: u32 = if unicode_info { 0x24 } else { 0x1C };
+            let volume = [0x10u8, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 0x10, 0, 0, 0];
+            let mut body = Vec::new();
+            body.extend_from_slice(&volume);
+            let vol_off = header;
+            let base_off = vol_off + volume.len() as u32;
+            body.extend_from_slice(t.as_bytes());
+            body.push(0);
+            let suffix_off = header + body.len() as u32;
+            body.push(0);
+            let (mut ubase, mut usuffix) = (0, 0);
+            if unicode_info {
+                ubase = header + body.len() as u32;
+                body.extend(u16s(t));
+                body.extend([0, 0]);
+                usuffix = header + body.len() as u32;
+                body.extend([0, 0]);
+            }
+            let size = header + body.len() as u32;
+            for v in [size, header, 1, vol_off, base_off, 0, suffix_off] {
+                d.extend_from_slice(&v.to_le_bytes());
+            }
+            if unicode_info {
+                d.extend_from_slice(&ubase.to_le_bytes());
+                d.extend_from_slice(&usuffix.to_le_bytes());
+            }
+            d.extend(body);
+        }
+        let mut sorted = strings.to_vec();
+        sorted.sort_by_key(|(f, _)| *f);
+        for (_, s) in sorted {
+            if unicode {
+                let with_nul = format!("{s}\0");
+                d.extend_from_slice(&(with_nul.encode_utf16().count() as u16).to_le_bytes());
+                d.extend(u16s(&with_nul));
+            } else {
+                d.extend_from_slice(&(s.len() as u16).to_le_bytes());
+                d.extend_from_slice(s.as_bytes());
+            }
+        }
+        d.extend_from_slice(&0u32.to_le_bytes());
+        d
+    }
+
+    #[test]
+    fn reads_target_working_dir_and_arguments() {
+        let d = build(
+            Some(r"C:\Program Files (x86)\Steam\steam.exe"),
+            false,
+            &[(HAS_NAME, ""), (HAS_WORKING_DIR, r"C:\Program Files (x86)\Steam"), (HAS_ARGUMENTS, "-silent")],
+            true,
+        );
+        let s = parse(&d).unwrap();
+        assert_eq!(s.target.as_deref(), Some(r"C:\Program Files (x86)\Steam\steam.exe"));
+        assert_eq!(s.working_dir.as_deref(), Some(r"C:\Program Files (x86)\Steam"));
+        assert_eq!(s.arguments.as_deref(), Some("-silent"));
+        assert_eq!(s.relative_path, None);
+    }
+
+    #[test]
+    fn prefers_unicode_paths_and_reads_ansi_strings() {
+        let d = build(Some(r"D:\游戏\启动.exe"), true, &[(HAS_RELATIVE_PATH, r"..\game.exe")], false);
+        let s = parse(&d).unwrap();
+        assert_eq!(s.target.as_deref(), Some(r"D:\游戏\启动.exe"));
+        assert_eq!(s.relative_path.as_deref(), Some(r"..\game.exe"));
+    }
+
+    #[test]
+    fn no_link_info_means_no_target() {
+        let s = parse(&build(None, false, &[(HAS_ARGUMENTS, "/x")], true)).unwrap();
+        assert_eq!(s.target, None);
+        assert_eq!(s.arguments.as_deref(), Some("/x"));
+    }
+
+    #[test]
+    fn damaged_files_are_errors_not_panics() {
+        let d = build(Some(r"C:\a\b.exe"), true, &[(HAS_WORKING_DIR, r"C:\a"), (HAS_ARGUMENTS, "x y")], true);
+        assert!(parse(b"not a link").is_err());
+        for n in 0..d.len() {
+            let _ = parse(&d[..n]);
+        }
+        for i in 0..d.len() {
+            for v in [0x00, 0xFF, 0x7F] {
+                let mut m = d.clone();
+                m[i] = v;
+                let _ = parse(&m);
+            }
+        }
+    }
+
+    #[test]
+    fn splits_like_windows() {
+        assert_eq!(split_args(""), Vec::<String>::new());
+        assert_eq!(split_args("  -a  b "), ["-a", "b"]);
+        assert_eq!(split_args(r#"-path "C:\Program Files\x" -n"#), ["-path", r"C:\Program Files\x", "-n"]);
+        assert_eq!(split_args(r#"a\\"b c" d"#), [r"a\b c", "d"]);
+        assert_eq!(split_args(r#"a\"b"#), [r#"a"b"#]);
+        assert_eq!(split_args(r"C:\dir\ x"), [r"C:\dir\", "x"]);
+        assert_eq!(split_args(r#""""#), [""]);
+        assert_eq!(split_args(r#""a""b""#), [r#"a"b"#]);
+    }
+}

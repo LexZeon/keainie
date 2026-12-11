@@ -51,6 +51,7 @@ pub struct CliOutput {
 /// 真正执行子命令的部分；测试里换成假的。
 pub trait Runner {
     fn cli(&self, args: &[String]) -> Result<CliOutput>;
+    /// 在后台运行 keainie 的一个子命令（`run …` 或 `open …`），等它报告「已启动」或者结束。`env` 只用来给日志起名。
     fn launch(&self, env: &str, args: &[String]) -> Result<Value>;
 }
 
@@ -130,7 +131,11 @@ fn call(id: Value, params: &Value, runner: &dyn Runner) -> Value {
                 Ok(out.stdout.trim().to_string())
             }
         }
-        Invocation::Launch { env, args } => Ok(runner.launch(&env, &args)?.to_string()),
+        Invocation::Launch { env, args } => {
+            let mut cli = vec!["run".to_string(), env.clone()];
+            cli.extend(args);
+            Ok(runner.launch(&env, &cli)?.to_string())
+        }
         Invocation::Open { path } => {
             let args = ["open", &path, "--no-launch", "--json"].map(String::from);
             let out = runner.cli(&args)?;
@@ -139,8 +144,8 @@ fn call(id: Value, params: &Value, runner: &dyn Runner) -> Value {
             }
             let plan: Value = serde_json::from_str(out.stdout.trim()).context("keainie open 的输出不是 JSON")?;
             let env = plan["env"].as_str().context("keainie open 没有给出环境")?.to_string();
-            let program = plan["program"].as_str().context("keainie open 没有给出程序路径")?.to_string();
-            let mut launched = runner.launch(&env, &[program])?;
+            // 再用 open 启动（环境已经准备好）：.msi、.bat、快捷方式这些的运行方式由 open 决定
+            let mut launched = runner.launch(&env, &["open".to_string(), path])?;
             launched["open"] = plan;
             Ok(launched.to_string())
         }
@@ -323,12 +328,12 @@ fn tools() -> Vec<Value> {
             }, "required": ["path"] },
             "annotations": read_only }),
         json!({ "name": "open", "title": "打开 Windows 程序",
-            "description": "用户只给了一个 exe（下载的安装程序、游戏）时用这个：程序在哪个环境里就用哪个环境，以前打开过的用同一个环境，\
+            "description": "用户只给了一个 exe（下载的安装程序、游戏）时用这个，也能打开 .msi、.msp、.bat、.cmd、.chm 和环境里的快捷方式 .lnk：程序在哪个环境里就用哪个环境，以前打开过的用同一个环境，\
                             新程序新建一个环境（名字取产品名）；按导入表选图形后端；第一次用时自动下载运行时（约 250 MB）和 DXMT。\
                             然后像 run 一样在后台启动，返回进程号、日志路径，open 里是选了哪个环境和提醒（notes）。\
-                            带 EasyAntiCheat、BattlEye 反作弊的游戏、DLL、16 位程序、ARM 程序会报错说明原因。",
+                            带 EasyAntiCheat、BattlEye 反作弊的游戏、DLL、16 位程序、ARM 程序、驱动、商店应用包会报错说明原因。",
             "inputSchema": { "type": "object", "properties": {
-                "path": { "type": "string", "description": "exe 在 Mac 上的完整路径" },
+                "path": { "type": "string", "description": "文件在 Mac 上的完整路径" },
             }, "required": ["path"] },
             "annotations": download }),
         json!({ "name": "run", "title": "启动程序",
@@ -373,7 +378,7 @@ impl Runner for SelfRunner {
         let out_path = self.logs.join(format!("mcp-run-{env}-{millis}.log"));
         let out = std::fs::File::create(&out_path)?;
         let mut cmd = Command::new(&self.exe);
-        cmd.arg("run").arg(env).args(args).stdin(Stdio::null()).stdout(out.try_clone()?).stderr(out);
+        cmd.args(args).stdin(Stdio::null()).stdout(out.try_clone()?).stderr(out);
         // 自己一个进程组：MCP 客户端退出、结束服务端时，已经启动的游戏不跟着被结束。
         #[cfg(unix)]
         std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
@@ -444,10 +449,8 @@ mod tests {
                 CliOutput { success: true, stdout: "{\"ok\":true}\n".into(), stderr: String::new() }
             })
         }
-        fn launch(&self, env: &str, args: &[String]) -> Result<Value> {
-            let mut v = vec!["run".to_string(), env.to_string()];
-            v.extend(args.iter().cloned());
-            self.calls.borrow_mut().push(v);
+        fn launch(&self, _env: &str, args: &[String]) -> Result<Value> {
+            self.calls.borrow_mut().push(args.to_vec());
             Ok(json!({ "state": "running" }))
         }
     }
@@ -549,7 +552,7 @@ mod tests {
         let calls = fake.calls.borrow();
         let s = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
         assert_eq!(calls[0], s(&["open", "/Users/me/Downloads/Setup Game.exe", "--no-launch", "--json"]));
-        assert_eq!(calls[1], s(&["run", "game", "/Users/me/Downloads/Setup Game.exe"]));
+        assert_eq!(calls[1], s(&["open", "/Users/me/Downloads/Setup Game.exe"]));
         assert_eq!(calls[2], s(&["inspect", "/x/y.exe", "--json"]));
         // open 失败（比如带反作弊）：不启动，错误原样返回
         let failing = Fake { fail: true, ..Default::default() };
