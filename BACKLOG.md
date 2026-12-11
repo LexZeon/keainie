@@ -11,7 +11,11 @@
 | B16 | 出图 120 fps 上限：原生 Metal 程序同样是 120（窗口、盖满屏幕、开关垂直同步、display link 都一样），是 macOS 合成器的限制，不是 Keainie 的问题。剩下：前台应用、原生全屏时会不会解除（要有人点窗口，见 graphics-m2.md 的手动测法） | 2 | 1 | — | 等手动验证 |
 | B11 | CI 冒烟：在 CI 上用 Keainie Wine 跑 `cmd` 和探针 | 2 | 2 | 1.0 | 待做 |
 | B6 | 依赖库从源码构建，不再借用官方构建的 dylib | 3 | 4 | 0.8 | 待做 |
-| B12 | M3 启动器 / Steam | — | — | — | 等顾问对 M3/M4/M5 推迟的意见 |
+| B34 | Retina 模式下 Windows 仍按 96 DPI 画，窗口和字只有一半大（Steam 登录窗口 700x440 像素只占 350x220 点）。Retina 开着时把 DPI 设成 192，或者默认关 Retina；先测几个程序再定 | 4 | 1 | 4.0 | 待做 |
+| B32 | `keainie run` 把 Steam 更新后的重启（旧进程退出码 42，新进程接着跑）当成失败；启动器类程序要能等到会话里的程序都结束，或者认这个退出码 | 2 | 1 | 2.0 | 待做 |
+| B33 | Windows 用户名固定是 crossover（CrossOver 的 advapi32 改动）：Keainie Wine 补丁改成中性的名字，随下一个运行时版本发布 | 2 | 1 | 2.0 | 待做 |
+| B31 | Steam 登录窗口全黑：GPU 路径在 DXMT 上建不了交换链（ANGLE D3D11），软件路径画不进窗口；查 CEF 的画面输出在 Wine Mac 驱动上哪一步断了，对照 CrossOver（docs/research/steam.md） | 5 | 3 | 1.7 | 待做 |
+| B12 | M3 启动器 / Steam | — | — | — | 顾问一直没回复；按授权自主推进，先做 B30 |
 
 ## 已完成
 
@@ -39,3 +43,4 @@
 - B28 下载缓存：运行时和组件装好后删掉下载包；加 `keainie cache clean`（本机清出 680 MB）：48b75a4
 - B20 RpcSs 40 秒：根本原因是两个 services.exe；env create 改用不带参数的 wineboot，14～16 秒 → 约 7 秒（ADR 0029）：fe07a18
 - B9a Keainie Wine k3 带 winegstreamer，钉成默认，发布包复测通过：db669e5
+- B30 Steam 可行性：装、自更新正常，登录窗口全黑（docs/research/steam.md，ADR 0032）：本轮提交

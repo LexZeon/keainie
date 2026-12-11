@@ -34,3 +34,4 @@
 | [0028](0028-download-cache.md) | 下载缓存：装好就删下载包，另加 cache clean | 已采纳 |
 | [0029](0029-plain-wineboot-init.md) | 新环境用不带参数的 wineboot 初始化，不再等会话结束 | 已采纳 |
 | [0030](0030-present-cap-is-macos.md) | 出图 120 fps 上限归为 macOS 的限制，Keainie 不做绕过 | 已采纳 |
+| [0032](0032-steam-feasibility.md) | M3 先从 Steam 开始，不等顾问；登录窗口全黑列为下一项 | 已采纳 |
