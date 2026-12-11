@@ -1,0 +1,14 @@
+# 架构决定记录（ADR）
+
+每个技术决定一条，编号递增，写清楚背景、决定和后果。决定被推翻时不删旧记录，写一条新的并在旧的里标「已被 NNNN 取代」。
+
+| 编号 | 决定 | 状态 |
+|---|---|---|
+| [0001](0001-compat-layer-main-line.md) | 兼容层（Wine）为主线，QEMU 虚拟机可选，自写 VMM 暂停 | 用户决定 |
+| [0002](0002-self-built-wine-from-crossover-source.md) | 从 CrossOver 的 LGPL 源码自建 Wine 运行时 | 已采纳 |
+| [0003](0003-dllpath-prepend-for-per-env-dxmt.md) | 用补丁 `WINEDLLPATH_PREPEND` 按环境启用 DXMT | 已采纳 |
+| [0004](0004-auto-graphics-prefers-dxmt.md) | 图形后端 `auto`：能用 DXMT 就用，否则 wined3d | 已采纳 |
+| [0005](0005-disable-mono-gecko-at-launch.md) | 启动程序时默认禁用 Mono/Gecko | 已采纳 |
+| [0006](0006-advisor-channel-github.md) | 和顾问的往来改走 GitHub issue | 已采纳 |
+| [0007](0007-loop-process-files.md) | 自主循环的工作文件：BACKLOG、STATUS、ADR、docs/stuck | 已采纳 |
+| [0008](0008-d3d9-stays-on-wined3d.md) | D3D9 暂时留在 wined3d | 已采纳 |

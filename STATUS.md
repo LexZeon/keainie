@@ -1,0 +1,24 @@
+# 状态
+
+## 顾问消息
+
+- 最后处理到的顾问事件：`db44a545-5ddb-45f6-bec9-484f65f2d474`（2026-12-11T03:06:56Z，「用户澄清了真正的目标…」），
+  之后的消息被系统扣住了，读不到（见 [ADR 0006](docs/adr/0006-advisor-channel-github.md)）。
+- GitHub 往来：issue #1，最后读到的评论：无。
+
+## 当前
+
+- 主线：M2 图形。Keainie Wine + DXMT 本机跑通；等 CI 复现构建（B1），然后发布预编译版（B2）。
+
+## 决定和进展（每个决定一行，新的在下面）
+
+| 日期 | 内容 | 记录 |
+|---|---|---|
+| 2026-12-11 | 兼容层为主线，虚拟机可选，自写 VMM 暂停 | [ADR 0001](docs/adr/0001-compat-layer-main-line.md) |
+| 2026-12-11 | 从 CrossOver 26.3.0 LGPL 源码自建 Wine | [ADR 0002](docs/adr/0002-self-built-wine-from-crossover-source.md)，3921e7a |
+| 2026-12-11 | `WINEDLLPATH_PREPEND` 补丁，按环境启用 DXMT | [ADR 0003](docs/adr/0003-dllpath-prepend-for-per-env-dxmt.md)，3921e7a |
+| 2026-12-11 | 图形后端 `auto` 优先 DXMT | [ADR 0004](docs/adr/0004-auto-graphics-prefers-dxmt.md)，3921e7a |
+| 2026-12-11 | 启动时默认禁用 Mono/Gecko，防止自动更新卡住 | [ADR 0005](docs/adr/0005-disable-mono-gecko-at-launch.md)，3921e7a |
+| 2026-12-11 | 顾问往来改走 GitHub issue | [ADR 0006](docs/adr/0006-advisor-channel-github.md) |
+| 2026-12-11 | 自主循环的工作文件 | [ADR 0007](docs/adr/0007-loop-process-files.md) |
+| 2026-12-11 | D3D9 暂时留在 wined3d（实测 SM3.0，约 3000 fps；官方 Wine 32 位偶发启动崩溃） | [ADR 0008](docs/adr/0008-d3d9-stays-on-wined3d.md) |

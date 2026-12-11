@@ -100,6 +100,20 @@ M2 Max / macOS 27.2.1，Keainie Wine（CrossOver 26.3.0 源码 + 补丁 0001）+
   弹窗没人点就一直卡着。现在启动时默认带 `WINEDLLOVERRIDES=mscoree,mshtml=`，和初始化时一致。
 - 去掉 PE 文件里的 DWARF 调试段后，运行时从 1.4 GB 降到 654 MB（官方构建 682 MB）。
 
+## D3D9（本机实测，2026-12-11）
+
+DXMT 只管 D3D10/11，D3D9 仍走 Wine 自己的 d3d9 → wined3d（OpenGL）。用 `tools/d3d9-probe`（固定管线画旋转三角形，
+读回后台缓冲，1280x720，不等垂直同步）测：
+
+| | 显卡（wined3d 按 GL 能力猜） | 着色器版本 | 64 位 | 32 位（WoW64） |
+|---|---|---|---|---|
+| 官方 Wine | GeForce 6800 | VS/PS 3.0 | 3025 fps，读回正确 | 4 次里 2 次在启动时崩溃（页错误在 Wine 的 32 位系统 DLL 里，和 D3D9 无关），成功的 2425、2766 fps |
+| Keainie Wine | GeForce 8800 GTX | VS/PS 3.0 | 3199 fps，读回正确 | 4 次全部成功，3035～3137 fps |
+
+结论（[ADR 0008](../adr/0008-d3d9-stays-on-wined3d.md)）：D3D9 暂时留在 wined3d，不另找方案；等真实 D3D9 游戏测过再定。
+DXVK-macOS 的 d3d9 停在 v1.10.3（2023），只作为以后的备选。
+崩溃时 Wine 的调试器会等人点对话框，`keainie run` 跟着卡住，这一点单独处理（BACKLOG B13）。
+
 ## 决定（自主决定，2026-12-11）
 
 1. **P0：Keainie 自己的 Wine 运行时**，从 CrossOver 26.3.0 的官方 LGPL 源码构建。一次同时拿到 msync 和

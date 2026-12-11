@@ -87,6 +87,7 @@ static HRESULT compile(pD3DCompile fn, const char *entry, const char *target, ID
 int main(int argc, char **argv)
 {
     double seconds = argc > 1 ? atof(argv[1]) : 5.0;
+    setvbuf(stdout, NULL, _IONBF, 0); /* 卡住时也能看到已经走到哪一步 */
     HINSTANCE inst = GetModuleHandleW(NULL);
     WNDCLASSW wc = {0};
     wc.lpfnWndProc = DefWindowProcW;
