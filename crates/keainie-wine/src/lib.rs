@@ -522,9 +522,13 @@ impl WineRuntime {
 
     fn command(&self, home: &Home, cfg: &EnvConfig) -> Result<Command> {
         let env_dir = home.env_dir(&cfg.name)?;
-        self.data_drive(home, &EnvConfig::prefix_dir(&env_dir))?;
+        let prefix = EnvConfig::prefix_dir(&env_dir);
+        if cfg.env.get("WINEPREFIX").is_some_and(|p| Path::new(p) != prefix) {
+            bail!("环境变量 WINEPREFIX 和所选环境不一致，请从环境的自定义变量中移除 WINEPREFIX");
+        }
+        self.data_drive(home, &prefix)?;
         let mut cmd = Command::new(&self.info.entry);
-        cmd.env("WINEPREFIX", EnvConfig::prefix_dir(&env_dir));
+        cmd.env("WINEPREFIX", &prefix);
         if std::env::var_os("WINEDEBUG").is_none() {
             cmd.env("WINEDEBUG", DEFAULT_WINEDEBUG);
         }
@@ -906,6 +910,136 @@ mod tests {
         assert!(version_lower(&[8, 0], &[8, 0, 2]));
         assert!(!version_lower(&[11], &[11, 0]) && !version_lower(&[11, 0], &[11]));
         assert!(!version_lower(&[11, 0], &[10, 9]));
+    }
+
+    fn recording_runtime(entry: PathBuf) -> WineRuntime {
+        WineRuntime {
+            info: RuntimeInfo {
+                id: "fixture".into(),
+                kind: RuntimeKind::Wine,
+                version: "test".into(),
+                entry,
+                archs: vec![],
+                needs_rosetta: false,
+                source: "test".into(),
+                features: Features::default(),
+            },
+        }
+    }
+
+    #[test]
+    fn conflicting_custom_prefix_is_reported_before_launch() {
+        let home = Home::at(std::env::temp_dir().join(format!("keainie-prefix-test-{}", std::process::id())));
+        let rt = recording_runtime(home.root().join("record"));
+        let mut cfg = EnvConfig::new("game", "fixture").unwrap();
+        cfg.env.insert("WINEPREFIX".into(), home.root().join("other").display().to_string());
+        assert!(rt.command(&home, &cfg).is_err());
+        cfg.env
+            .insert("WINEPREFIX".into(), EnvConfig::prefix_dir(&home.env_dir("game").unwrap()).display().to_string());
+        assert!(rt.command(&home, &cfg).is_ok());
+    }
+
+    #[test]
+    fn launch_records_the_effective_environment() {
+        use std::os::unix::fs::PermissionsExt;
+        // 三次独立的测试进程，避免修改并行用例看到的环境变量。
+        let sample = "KEAINIE_TEST_WINEDEBUG_SCOPE";
+        let Ok(mode) = std::env::var(sample) else {
+            for mode in ["default", "process", "config"] {
+                let mut child = Command::new(std::env::current_exe().unwrap());
+                child.env_clear().env("PATH", "/usr/bin:/bin").env("TMPDIR", std::env::temp_dir()).env(sample, mode);
+                if mode != "default" {
+                    child.env("WINEDEBUG", "-all,+loaddll");
+                }
+                assert!(child
+                    .args(["--exact", "tests::launch_records_the_effective_environment"])
+                    .status()
+                    .unwrap()
+                    .success());
+            }
+            return;
+        };
+        let root = std::env::temp_dir().join(format!("keainie-launch-vars-{}", std::process::id()));
+        std::fs::create_dir(&root).unwrap();
+        let root = root.canonicalize().unwrap();
+        let home = Home::at(&root);
+        let mut cfg = EnvConfig::new("game", "fixture").unwrap();
+        let prefix = EnvConfig::prefix_dir(&home.env_dir(&cfg.name).unwrap());
+        let cwd = prefix.join("drive_c/Games");
+        std::fs::create_dir_all(&cwd).unwrap();
+        let file = root.join("record-args");
+        std::fs::write(
+            &file,
+            r#"#!/bin/sh
+printf '实际变量=<%s>|<%s>|<%s>\n' "$WINEDEBUG" "$WINEPREFIX" "$WINEDLLOVERRIDES"
+printf '图形路径=<%s>\n' "$WINEDLLPATH_PREPEND"
+printf '实际参数=<%s>\n' "$@"
+pwd
+"#,
+        )
+        .unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let mut rt = recording_runtime(file);
+        let debug = match mode.as_str() {
+            "default" => DEFAULT_WINEDEBUG,
+            "process" => "-all,+loaddll",
+            "config" => {
+                cfg.env.insert("WINEDEBUG".into(), "-all,+seh".into());
+                cfg.env.insert("WINEDLLOVERRIDES".into(), "fixture=n".into());
+                "-all,+seh"
+            }
+            _ => unreachable!(),
+        };
+        let dlls = if mode == "config" { "fixture=n" } else { "mscoree,mshtml=" };
+        let log = home.logs().join("launch.log");
+        let mut req = LaunchRequest {
+            program: "Sample Game.exe".into(),
+            args: vec!["one argument".into()],
+            cwd: Some(cwd.clone()),
+            log: Some(log.clone()),
+        };
+        assert!(rt.launch(&home, &cfg, &req).unwrap().wait().unwrap().success());
+        let text = std::fs::read_to_string(&log).unwrap();
+        assert!(text.contains(&format!("WINEDEBUG：{debug}\n")));
+        assert!(text.contains(&format!("实际变量=<{debug}>|<{}>|<{dlls}>", prefix.display())));
+        assert!(text.contains("实际参数=<Sample Game.exe>\n实际参数=<one argument>\n"));
+        assert!(text.lines().any(|line| line == cwd.to_str().unwrap()));
+        assert!(text.contains("图形 wined3d（设置是 auto）"));
+        cfg.graphics = GraphicsBackend::Dxmt;
+        assert!(rt.resolve_graphics(&home, &cfg).is_err());
+        rt.info.features.dxmt_hooks = true;
+        rt.info.features.dllpath_prepend = true;
+        assert!(rt.resolve_graphics(&home, &cfg).is_err());
+        let pin = components::find("dxmt").unwrap();
+        let dxmt = home.components().join(pin.id);
+        std::fs::create_dir_all(dxmt.join("x86_64-windows")).unwrap();
+        let manifest = components::ComponentManifest {
+            id: pin.id.into(),
+            version: pin.version.into(),
+            source: "test".into(),
+            sha256: pin.sha256.into(),
+        };
+        std::fs::write(dxmt.join(components::MANIFEST_FILE), serde_json::to_vec(&manifest).unwrap()).unwrap();
+        assert_eq!(rt.resolve_graphics(&home, &cfg).unwrap(), GraphicsBackend::Dxmt);
+        cfg.graphics = GraphicsBackend::Auto;
+        assert_eq!(rt.resolve_graphics(&home, &cfg).unwrap(), GraphicsBackend::Dxmt);
+        assert_eq!(rt.graphics_env(&home, &cfg).unwrap(), [("WINEDLLPATH_PREPEND".into(), dxmt.display().to_string())]);
+        for leader in [dxmt.to_str().unwrap(), "custom-graphics"] {
+            if leader == "custom-graphics" {
+                cfg.env.insert("WINEDLLPATH_PREPEND".into(), leader.into());
+            }
+            std::fs::write(&log, "").unwrap();
+            assert!(rt.launch(&home, &cfg, &req).unwrap().wait().unwrap().success());
+            let text = std::fs::read_to_string(&log).unwrap();
+            assert!(text.contains(&format!("图形路径=<{leader}>")));
+        }
+        cfg.graphics = GraphicsBackend::DxvkMoltenvk;
+        assert!(rt.resolve_graphics(&home, &cfg).is_err());
+        cfg.graphics = GraphicsBackend::Wined3d;
+        req.cwd = None;
+        req.log = None;
+        assert!(rt.launch(&home, &cfg, &req).unwrap().wait().unwrap().success());
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
