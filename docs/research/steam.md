@@ -33,7 +33,26 @@
   - Windows 里的用户名是 `crossover`：CrossOver 的改动（advapi32 的 GetUserName 固定返回它，设 `CX_REPORT_REAL_USERNAME` 才返回真名）。
   - Retina 模式下 Windows 仍按 96 DPI 画，窗口和字只有一半大（Steam 登录窗口 700x440 像素在屏幕上只有 350x220 点，记事本的字也很小）。
 
+## 公开资料里的线索（2026-12-11 查）
+- Wine bug 53802（Steam 新登录界面在 macOS 上全黑）：Gcenx 发现是禁用了 libglesv2 造成的，说 Wine 7.0 起不禁用就正常。
+  我们没有禁用它，不是这个原因。
+- CodeWeavers 的 Steam 提示：在 Steam 设置 → 界面里关掉 GPU 加速渲染可以缓解黑窗口。这和 `-cef-disable-gpu` 是一回事，
+  我们试过，还是黑的。
+- CrossOver 的 Wine 源码里几乎没有针对 Steam 的处理（只有 Mac 驱动里一个应用名单），它对 Steam 的设置在不开源的配置里。
+
+## 排查计划（B31）
+Chromium 的画面由 GPU 进程（关掉 GPU 时是「显示合成器」进程）画到浏览器进程的窗口上，是跨进程的。
+Wine 的 Mac 驱动对跨进程往窗口上画支持有限，这是最可疑的方向。
+1. 写一个列窗口的小工具：顶层窗口和子窗口的类名、样式（是不是分层窗口 WS_EX_LAYERED）、属于哪个进程，看登录窗口的结构。
+2. 看 `-cef-in-process-gpu -cef-disable-gpu` 时 GPU 进程是不是真的没有单独起来（cef_log、进程列表）。
+3. 用 WINEDEBUG（+win、+bitblt 等）看画面是从哪个进程、用什么方式（BitBlt、UpdateLayeredWindow、交换链）送到窗口的。
+4. 找一个公开的、可以重新分发的 CEF 示例程序（CEF 官方自动构建）做对照，排除 Steam 自己的因素。
+
 ## 结论
 装、更新、网络都没问题，卡在 Steam 界面（CEF）的画面输出上：GPU 路径在 DXMT 上建不了交换链，软件路径画不到窗口里。
 下一步（B31）：查 Chromium 在 Windows 上把画面送进窗口的方式（DirectComposition、分层窗口、子窗口）在 Wine 的 Mac 驱动上哪一步断了，
 对照 CrossOver 对 Steam 的处理。
+
+## 来源
+- [Wine bug 53802：Steam - new Login UI renders as a black screen](https://list.winehq.org/archives/list/wine-bugs@list.winehq.org/thread/FCXLWSDUG5NQCJGB52VE7NNBWZRTZTJM)
+- [CodeWeavers：Mitigation to some Steam issues on Mac](https://www.codeweavers.com/compatibility/crossover/tips/steam%E2%80%8B%E2%80%8B%E2%80%8B/mitigation-to-some-steam-issues-on-mac)
