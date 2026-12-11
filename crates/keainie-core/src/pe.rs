@@ -520,6 +520,9 @@ pub struct Inspection {
     pub exe: Exe,
     /// 认出来的反作弊：EasyAntiCheat、BattlEye、nProtect GameGuard、XIGNCODE3。
     pub anti_cheat: Vec<&'static str>,
+    /// 只提醒、不拒绝的反作弊（HoYoKProtect，ADR 0082）：在 Wine 里能不能玩、会不会被封号都不确定，让用户自己决定。
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub anti_cheat_remind: Vec<&'static str>,
     /// exe 所在文件夹里认出来的光盘防拷贝（SafeDisc、SecuROM……）：只用来提示，见 [`copy_protection`]。
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub copy_protection: Vec<&'static str>,
@@ -556,6 +559,7 @@ pub fn inspect(path: &Path) -> Result<Inspection> {
     Ok(Inspection {
         path: path.to_path_buf(),
         anti_cheat: anti_cheat(path),
+        anti_cheat_remind: path.parent().map(anti_cheat_remind).unwrap_or_default(),
         copy_protection: path.parent().map(|d| copy_protection(d, 0)).unwrap_or_default(),
         named_like_installer: !uninstaller && ["setup", "install"].iter().any(|w| stem.contains(w)),
         uninstaller,
@@ -648,6 +652,38 @@ pub fn copy_protection(dir: &Path, depth: u32) -> Vec<&'static str> {
         }
     }
     ORDER.iter().zip(found).filter(|(_, f)| *f).map(|(o, _)| *o).collect()
+}
+
+/// 只提醒的反作弊（ADR 0082）：在 `dir` 和它下面三层里找这些驱动文件。
+/// 米哈游的游戏在 Steam 上是启动器（HoYoPlay 的 HYP.exe）在安装目录、游戏和驱动在 `games/<游戏> Game/` 下面，
+/// 所以要往下找，不是往上找。
+pub fn anti_cheat_remind(dir: &Path) -> Vec<&'static str> {
+    /// （文件名小写，哪个反作弊）
+    const MARKERS: &[(&str, &str)] = &[("hoyokprotect.sys", "HoYoKProtect")];
+    fn walk(dir: &Path, depth: u32, budget: &mut u32, found: &mut Vec<&'static str>) {
+        let Ok(rd) = std::fs::read_dir(dir) else { return };
+        for e in rd.flatten() {
+            if *budget == 0 {
+                return;
+            }
+            *budget -= 1;
+            let name = e.file_name().to_string_lossy().to_ascii_lowercase();
+            let Ok(t) = e.file_type() else { continue };
+            if t.is_dir() {
+                if depth < 3 {
+                    walk(&e.path(), depth + 1, budget, found);
+                }
+            } else if let Some((_, which)) = MARKERS.iter().find(|(m, _)| *m == name) {
+                if !found.contains(which) {
+                    found.push(which);
+                }
+            }
+        }
+    }
+    let mut found = Vec::new();
+    // 最多看 20000 个条目：大游戏的资源文件夹很深很大，只是找驱动不用全扫
+    walk(dir, 0, &mut 20_000, &mut found);
+    found
 }
 
 pub fn anti_cheat(path: &Path) -> Vec<&'static str> {
@@ -1091,6 +1127,32 @@ mod tests {
         std::fs::write(&deep, Fake::default().build()).unwrap();
         assert!(inspect(&deep).unwrap().copy_protection.is_empty());
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn finds_remind_only_anti_cheat_below_the_launcher() {
+        // 绝区零的 Steam 版：启动器 HYP.exe 在安装目录，驱动在 games/ZenlessZoneZero Game/ 下面
+        let root = std::env::temp_dir().join(format!("keainie-pe-remind-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let game = root.join("games").join("ZenlessZoneZero Game");
+        std::fs::create_dir_all(&game).unwrap();
+        std::fs::write(game.join("HoYoKProtect.sys"), b"driver").unwrap();
+        let launcher = root.join("HYP.exe");
+        std::fs::write(&launcher, Fake::default().build()).unwrap();
+        let exe = game.join("ZenlessZoneZero.exe");
+        std::fs::write(&exe, Fake::default().build()).unwrap();
+        assert_eq!(anti_cheat_remind(&root), ["HoYoKProtect"]);
+        assert_eq!(anti_cheat_remind(&game), ["HoYoKProtect"]);
+        // 不算会拒绝的那一类；inspect 两个 exe 都带上提醒
+        assert!(anti_cheat(&launcher).is_empty() && anti_cheat(&exe).is_empty());
+        assert_eq!(inspect(&launcher).unwrap().anti_cheat_remind, ["HoYoKProtect"]);
+        assert_eq!(inspect(&exe).unwrap().anti_cheat_remind, ["HoYoKProtect"]);
+        // 太深的不找（只看三层）
+        let deep = root.join("x");
+        std::fs::create_dir_all(deep.join("a/b/c/d")).unwrap();
+        std::fs::write(deep.join("a/b/c/d/HoYoKProtect.sys"), b"").unwrap();
+        assert!(anti_cheat_remind(&deep).is_empty());
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

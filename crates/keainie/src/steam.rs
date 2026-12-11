@@ -40,6 +40,9 @@ pub struct Game {
     pub exe: Option<PathBuf>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub anti_cheat: Vec<&'static str>,
+    /// 只提醒的反作弊（HoYoKProtect，ADR 0082）：照样建启动器，同步时专门提醒一句。
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub anti_cheat_remind: Vec<&'static str>,
 }
 
 #[derive(Debug, Serialize)]
@@ -183,7 +186,17 @@ fn read_manifest(lib: &Path, acf: &Path) -> Option<Manifest> {
     let exe = main_exe(&dir, &[&name, installdir]);
     // 只看文件夹里有没有反作弊的文件，不要求 exe 能解析；没找到主程序时看安装目录本身
     let anti_cheat = keainie_core::pe::anti_cheat(&exe.clone().unwrap_or_else(|| dir.join("_.exe")));
-    Some(Manifest::Installed(Game { appid, name, dir, exe, anti_cheat }))
+    let anti_cheat_remind = keainie_core::pe::anti_cheat_remind(&dir);
+    Some(Manifest::Installed(Game { appid, name, dir, exe, anti_cheat, anti_cheat_remind }))
+}
+
+/// 只提醒的反作弊的提示（ADR 0082）：只说风险，不提任何绕过的办法（docs/LEGAL.md）。
+pub fn remind_note(game: &str, found: &[&str]) -> String {
+    format!(
+        "{game} 带 {} 反作弊（内核驱动）：在 Wine 里能不能进游戏、会不会被当成异常封号，现在都不确定。\
+         Keainie 不做任何绕过；第一次登录前请自己决定要不要冒这个险",
+        found.join("、")
+    )
 }
 
 /// 只留字母和数字的小写，比较名字用。
@@ -336,6 +349,9 @@ pub fn sync(home: &Home, env: &str, folder: &Path, keainie: &Path, dry_run: bool
             continue;
         };
         let app = folder.join(format!("{name}.app"));
+        if !g.anti_cheat_remind.is_empty() {
+            report.notes.push(remind_note(&g.name, &g.anti_cheat_remind));
+        }
         if dry_run {
             report.created.push(item(Some(app), None));
             continue;
@@ -523,6 +539,32 @@ mod tests {
         assert_eq!((exe(0), exe(1), exe(2)), ("hl2.exe".into(), "portal2.exe".into(), "Shooter.exe".into()));
         assert_eq!(games[2].anti_cheat, ["EasyAntiCheat"]);
         assert!(games[0].anti_cheat.is_empty());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn remind_only_anti_cheat_still_gets_a_launcher_and_a_warning() {
+        let root = std::env::temp_dir().join(format!("keainie-steam-remind-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (home, prefix) = fake(&root);
+        // 绝区零的 Steam 版：HoYoPlay 启动器在安装目录，游戏和 HoYoKProtect 驱动在 games/ 下面
+        let apps = prefix.join("drive_c/Program Files (x86)/Steam/steamapps");
+        std::fs::write(apps.join("appmanifest_4162040.acf"), acf(4162040, "Zenless Zone Zero", "ZZZ", 4)).unwrap();
+        let dir = apps.join("common/ZZZ");
+        std::fs::create_dir_all(dir.join("games/ZenlessZoneZero Game")).unwrap();
+        for f in
+            ["HYP.exe", "games/ZenlessZoneZero Game/ZenlessZoneZero.exe", "games/ZenlessZoneZero Game/HoYoKProtect.sys"]
+        {
+            std::fs::write(dir.join(f), b"MZ").unwrap();
+        }
+        let zzz = installed(&prefix).into_iter().find(|g| g.appid == 4162040).unwrap();
+        assert!(zzz.anti_cheat.is_empty());
+        assert_eq!(zzz.anti_cheat_remind, ["HoYoKProtect"]);
+        let folder = root.join("Applications/Keainie");
+        let r = sync(&home, "st", &folder, Path::new("/opt/keainie"), true, false).unwrap();
+        assert!(r.created.iter().any(|i| i.appid == 4162040), "只提醒，照样建启动器");
+        let note = r.notes.iter().find(|n| n.contains("HoYoKProtect")).expect("要有专门的提醒");
+        assert!(note.contains("Zenless Zone Zero") && note.contains("封号") && note.contains("不做任何绕过"), "{note}");
         std::fs::remove_dir_all(&root).unwrap();
     }
 

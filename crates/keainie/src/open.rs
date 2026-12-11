@@ -298,6 +298,10 @@ pub fn plan(home: &Home, path: &Path, unpack: bool, env: Option<&str>) -> Result
     if let Some(i) = inspection.as_ref().filter(|i| !i.copy_protection.is_empty()) {
         notes.push(copy_protection_note(&i.copy_protection, kind == Kind::Iso));
     }
+    if let Some(i) = inspection.as_ref().filter(|i| !i.anti_cheat_remind.is_empty()) {
+        let name = i.path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+        notes.push(crate::steam::remind_note(&name, &i.anti_cheat_remind));
+    }
     if let (Some(pe), Some(i)) = (pe, &inspection) {
         if !pe.gui() {
             notes.push("这是命令行程序：没有窗口，输出写在日志里".into());

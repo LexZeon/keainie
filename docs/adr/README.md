@@ -85,3 +85,4 @@
 | [0079](0079-machine-readable-launch-events.md) | 启动程序时输出机器可读的事件行，不再匹配中文提示 | 已采纳 |
 | [0080](0080-fullscreen-findings.md) | 全屏：用游戏自己的「全屏窗口化」，Keainie 不改游戏设置、不给 Wine 打补丁 | 已采纳 |
 | [0081](0081-wineserver-guard.md) | `keainie run` 看着 wineserver：它意外退出时结束环境里卡住的程序，显示器才能还原 | 已采纳 |
+| [0082](0082-remind-only-anti-cheat.md) | HoYoKProtect 这类反作弊「只提醒」：照样建启动器，专门说清风险 | 已采纳 |
