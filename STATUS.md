@@ -2,7 +2,8 @@
 
 ## 顾问消息
 
-- 最后处理到的顾问事件：2026-12-11 顾问审过 7cf7828（B68）：短用户名时 Windows 写法的 Users 路径会漏，改成不管名字多长 Users 后面一段都换、都查（ADR 0073 补充）。会话消息里没有事件 id，按内容记。
+- 最后处理到的顾问事件：2026-12-11 顾问审过 e630e2d（B61）：share/wine 所有环境共用，建议只读；绝区零只按普通流程、HoYoKProtect 加「只提醒」、登录前提醒封号风险（记进 B76）。会话消息里没有事件 id，按内容记。
+- 再之前：2026-12-11 顾问审过 7cf7828（B68）：短用户名时 Windows 写法的 Users 路径会漏，改成不管名字多长 Users 后面一段都换、都查（ADR 0073 补充）。会话消息里没有事件 id，按内容记。
 - 再之前：2026-12-11 顾问审过 19c7628（哈希核对一致），给 B75（CS2 实测）四点建议：-insecure 启动选项（改用户 Steam 里的设置，先问用户）、先看磁盘（剩 160 GB）、每 5 秒记 StateFlags（在记）、VAC 认不出要提醒（已加，ADR 0070 第 6 点）。会话消息里没有事件 id，按内容记。
 - 再之前：2026-12-11 顾问对 50c2263（B58）的审查：发布说明里还叫「官方 Wine 构建」、发布前按 CX_SHA256 核对源码包，两点都落实（ADR 0071 补充）；B73 的意见（升 node24 大版本排前面，Dependabot 只开 github-actions）记进 BACKLOG，Dependabot 等用户同意（NEEDS_YOU 4）。会话消息里没有事件 id，按内容记。
 - 再之前：2026-12-11 顾问对 da7ecfa 的审查：读到写了一半的 appmanifest 会被当成卸载，改成按文件名的 appid 当「在忙」只留不删（ADR 0070 补充）。会话消息里没有事件 id，按内容记。
@@ -119,3 +120,4 @@
 | 2026-12-11 | 顾问审查 7cf7828：bench.sh 不管用户名多长，Users 后面那一段（Mac、Windows、\\?\unix 写法）都换成 <隐藏>，最后的检查也查；自测加了两个字母用户名的样例，两种弄坏的副本都被抓到 | [ADR 0073](docs/adr/0073-bench-report.md) |
 | 2026-12-11 | B71：`keainie open` 打开 .iso（看光盘根目录和下一层）或 exe（看旁边）时认出 SafeDisc、SecuROM、StarForce、LaserLock、TAGES 的标记文件，提示「要装 Windows 驱动，可能启动不了，Keainie 不做任何绕过」，建议找商店重新发行的版本；只提示不拒绝。文件名逐个对过维基百科和 BinaryObjectScanner（MIT）的源码。CI：ae0f3f9 的 ci 和 dxmt 手动构建是 GitHub 的 macOS arm64 机器排不上被取消，不是代码问题 | [ADR 0074](docs/adr/0074-disc-copy-protection-hint.md) |
 | 2026-12-11 | B61：新环境不再把整个 Mac 磁盘映射成 Z:，运行环境外的程序时只把它所在的文件夹映射成 Y:、X:……；Z: 改指向运行时的 share/wine（只删 Z: 时网页控件卡在下载 Gecko 的窗口，查 Wine 源码：Gecko、Mono 都要盘符路径）。全新环境冒烟 required 9 项全过，光盘、.vbs、.reg 实测通过；旧环境不动。共享文件夹另做（B61b）。用户要求测绝区零（B76），已把安装请求转给 Windows 版 Steam，等用户点安装 | [ADR 0075](docs/adr/0075-no-whole-disk-z-drive.md) |
+| 2026-12-11 | 顾问审查 e630e2d：运行时的 share/wine（新环境的 Z:，所有环境共用）在让 Z: 指向它之前设成只读，只锁这一个文件夹（整个锁上访达就移不到废纸篓）；实测 Wine 装好以后从不往运行时里写，k5 锁上后冒烟 9 项全过；doctor 加 runtime-data-readonly | [ADR 0075](docs/adr/0075-no-whole-disk-z-drive.md) |

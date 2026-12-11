@@ -41,7 +41,10 @@ fn install_impl(home: &Home, pin: &Pin, quiet: bool, direct: bool) -> Result<Out
             }
             return Ok(Outcome::AlreadyInstalled(dest));
         }
-        bail!("{} 已存在，但和钉死的版本对不上；确认不需要后删掉这个目录再装", dest.display());
+        bail!(
+            "{} 已存在，但和钉死的版本对不上；确认不需要后删掉这个目录再装（里面的 share/wine 是只读的，先 chmod -R u+w）",
+            dest.display()
+        );
     }
 
     // 依赖库、Mono 和 Gecko 来自 Gcenx 构建：先确保它装好了（已装好时这一步只是核对）。

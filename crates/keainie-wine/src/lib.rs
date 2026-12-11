@@ -389,6 +389,10 @@ impl WineRuntime {
         let data = root.join("share/wine");
         if data.is_dir() {
             keainie_core::winpath::set_data_drive(prefix, &data, &home.runtimes())?;
+            // 所有环境共用这份数据：设成只读，一个环境里的程序经 Z: 改不了别的环境要加载的 Gecko、Mono（顾问审查 e630e2d）
+            if data_writable(&data) {
+                lock_data(&data)?;
+            }
         }
         Ok(())
     }
@@ -582,6 +586,38 @@ impl Runtime for WineRuntime {
     }
 }
 
+/// 运行时的数据文件夹（`share/wine`）还能不能写：只看它自己的权限（[`lock_data`] 最后才改它）。
+pub fn data_writable(data: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::symlink_metadata(data).is_ok_and(|m| m.permissions().mode() & 0o222 != 0)
+}
+
+/// 把运行时的数据文件夹连同里面的文件、文件夹都去掉写权限（ADR 0075 补充）。符号链接不动。先改里面的，
+/// 最后改它自己，中途失败下次还会重来。已经只读时什么也不做，返回 false。
+/// Wine 运行时不往这里写（实测所有装好的运行时，安装以后都没有改动过的文件）。删运行时前要先 `chmod -R u+w`。
+pub fn lock_data(data: &Path) -> Result<bool> {
+    use std::os::unix::fs::PermissionsExt;
+    fn strip(p: &Path) -> Result<()> {
+        let m = std::fs::symlink_metadata(p)?;
+        if m.file_type().is_symlink() {
+            return Ok(());
+        }
+        if m.is_dir() {
+            for e in std::fs::read_dir(p)? {
+                strip(&e?.path())?;
+            }
+        }
+        let mut perm = m.permissions();
+        perm.set_mode(perm.mode() & !0o222);
+        std::fs::set_permissions(p, perm).with_context(|| format!("改不了 {} 的权限", p.display()))
+    }
+    if !data_writable(data) {
+        return Ok(false);
+    }
+    strip(data)?;
+    Ok(true)
+}
+
 /// `wine --version` 的输出里的版本号：`wine-11.0` → `[11, 0]`，`wine-10.0 (Staging)`、`wine-11.0-rc2` 只取数字部分。
 /// 看不懂的返回 None（B56，ADR 0063）。
 pub fn wine_version(text: &str) -> Option<Vec<u32>> {
@@ -631,6 +667,45 @@ fn run_to_end(cmd: &mut Command, limit: Duration) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn runtime_data_becomes_read_only() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = std::env::temp_dir().join(format!("keainie-rodata-{}", std::process::id()));
+        let data = root.join("rt/share/wine");
+        std::fs::create_dir_all(data.join("gecko")).unwrap();
+        std::fs::write(data.join("gecko/xul.dll"), b"x").unwrap();
+        assert!(data_writable(&data));
+        assert!(lock_data(&data).unwrap());
+        assert!(!data_writable(&data));
+        // 文件改不了，文件夹里加不了、删不了东西
+        assert!(std::fs::write(data.join("gecko/xul.dll"), b"evil").is_err());
+        assert!(std::fs::write(data.join("gecko/new.dll"), b"evil").is_err());
+        assert!(std::fs::remove_file(data.join("gecko/xul.dll")).is_err());
+        assert_eq!(std::fs::read(data.join("gecko/xul.dll")).unwrap(), b"x");
+        // 已经是只读就不再动；运行时最外层还能整个移走（移到废纸篓）
+        assert!(!lock_data(&data).unwrap());
+        std::fs::rename(root.join("rt"), root.join("moved")).unwrap();
+        // 清理：先恢复可写
+        for e in walk(&root.join("moved")) {
+            let mut perm = std::fs::symlink_metadata(&e).unwrap().permissions();
+            perm.set_mode(perm.mode() | 0o200);
+            std::fs::set_permissions(&e, perm).unwrap();
+        }
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    fn walk(dir: &Path) -> Vec<PathBuf> {
+        let mut out = vec![dir.to_path_buf()];
+        for e in std::fs::read_dir(dir).unwrap().flatten() {
+            if e.file_type().unwrap().is_dir() {
+                out.extend(walk(&e.path()));
+            } else {
+                out.push(e.path());
+            }
+        }
+        out
+    }
 
     #[test]
     fn wine_versions() {

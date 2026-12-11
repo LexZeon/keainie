@@ -111,6 +111,9 @@ pub fn run(home: &Home) -> Report {
     if let Some(c) = runtime_current_check(home, &usable) {
         checks.push(c);
     }
+    if let Some(c) = runtime_data_check(&usable) {
+        checks.push(c);
+    }
     if let Some(c) = bundle_check(home) {
         checks.push(c);
     }
@@ -352,6 +355,38 @@ fn runtime_current_check(home: &Home, usable: &[&keainie_wine::WineRuntime]) -> 
         );
     }
     Some(Check::pass("runtime-current", Level::Recommended, msg))
+}
+
+/// 运行时的 share/wine（新环境里的 Z: 盘，所有环境共用）应该是只读的（ADR 0075 补充）。在用它的环境里运行
+/// 任何程序时 Keainie 会自动改成只读，所以一般只有刚装好、还没用过的运行时会不过。
+fn runtime_data_check(usable: &[&keainie_wine::WineRuntime]) -> Option<Check> {
+    let data = |rt: &keainie_wine::WineRuntime| rt.info().entry.parent()?.parent().map(|r| r.join("share/wine"));
+    let all: Vec<_> =
+        usable.iter().filter_map(|rt| Some((rt.info().id.clone(), data(rt)?))).filter(|(_, d)| d.is_dir()).collect();
+    if all.is_empty() {
+        return None;
+    }
+    let writable: Vec<_> = all.iter().filter(|(_, d)| keainie_wine::data_writable(d)).collect();
+    Some(match writable.first() {
+        None => Check::pass(
+            "runtime-data-readonly",
+            Level::Recommended,
+            "运行时的 share/wine（新环境里的 Z: 盘）都是只读的",
+        ),
+        Some((_, d)) => Check::fail(
+            "runtime-data-readonly",
+            Level::Recommended,
+            format!(
+                "运行时 {} 的 share/wine 还能写：一个环境里的程序经 Z: 盘能改别的环境要加载的 Gecko、Mono",
+                writable.iter().map(|(id, _)| id.as_str()).collect::<Vec<_>>().join("、")
+            ),
+            Fix {
+                by: FixBy::Agent,
+                command: Some(format!("chmod -R a-w '{}'", d.display())),
+                note: "在用它的环境里运行一次程序也会自动改成只读；Wine 不往这里写".into(),
+            },
+        ),
+    })
 }
 
 /// 音视频解码：默认运行时要有 winegstreamer，还要装 GStreamer 组件（ADR 0027）。没有能用的运行时时只给信息。

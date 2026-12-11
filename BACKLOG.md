@@ -12,7 +12,7 @@
 | B74 | Dependabot 只对 github-actions 开版本更新（每月一组 PR，不自动合并，CI 过了审完再合）：等用户本人同意（NEEDS_YOU 4）（ADR 0072） | 2 | 1 | 2.0 | 等用户同意 |
 | B50f | （可选，用户打开开关才做）用 Mac 版 Steam 官方的「添加非 Steam 游戏」把这些启动图标加进 Mac 版 Steam 的库，显示「开始游戏」按钮，点了由 Keainie 运行。直接写 userdata/*/config/shortcuts.vdf 只能在 Mac 版 Steam 退出时写、先备份，并且先在「等用户」里请用户同意；不写文件就教用户手动添加。依赖 B50e | 3 | 2 | 1.5 | 等用户同意（NEEDS_YOU 3）；不同意就只写手动添加的说明 |
 | B60 | 安装包装完以后（按产品名建环境、按导入表选图形后端已在 B50a 做了），在 ~/Applications/Keainie/ 下生成 Mac 应用入口（图标从 exe 里取）；.iso 用 hdiutil 挂载找 setup，压缩包里的 exe「解压并运行」。在 `keainie open` 上做 | 4 | 3 | 1.3 | 待做 |
-| B76 | 用户重点：测绝区零（Steam appid 4162040，免费，D3D11，75 GB＋进游戏约 5 GB；反作弊 HoYoKProtect，GamingOnLinux 说 Proton 下能玩）。在用户已登录的 Windows 版 Steam 里装（用户点安装、同意 HoYoverse 的协议、登录 HoYoverse 账号），装好建启动器、启动到登录界面，记 StateFlags、画面、反作弊的反应；反作弊报错就停，不反复试，不绕过。磁盘只够装它和 CS2 中的一个，CS2（B75）往后放 | 5 | 2 | 2.5 | 等用户点安装 |
+| B76 | 用户重点：测绝区零（Steam appid 4162040，免费，D3D11，75 GB＋进游戏约 5 GB；反作弊 HoYoKProtect，GamingOnLinux 说 Proton 下能玩）。在用户已登录的 Windows 版 Steam 里装（用户点安装、同意 HoYoverse 的协议、登录 HoYoverse 账号），装好建启动器、启动到登录界面，记 StateFlags、画面、反作弊的反应；反作弊报错、要装驱动、闪退就停，记下现象，不反复试，不改文件、不加参数、不改注册表绕过；装好后看游戏文件夹里 HoYoKProtect 的文件名，加进「只提醒」（像 VAC），实测后再定拒绝还是提醒；用户第一次登录前一句话说清封号风险（顾问审查 e630e2d）。磁盘只够装它和 CS2 中的一个，CS2（B75）往后放 | 5 | 2 | 2.5 | 等用户点安装 |
 | B61b | 共享文件夹（B61 后续，ADR 0075）：新环境没有整盘 Z: 以后，把 Mac 上的文件交给 Windows 程序要放到程序旁边或 C 盘。做一个固定的共享文件夹映射成盘符（放哪、叫什么要定），或者 `keainie open <文件> --with <程序>` 把文件所在的文件夹映射好再交给程序 | 3 | 2 | 1.5 | 待做 |
 | B62 | 用户看得见的 CrossOver、CodeWeavers 字样（`wine --version`、版本资源、注册表键名、窗口标题、崩溃对话框）换成中性说法，来源说明只留在 SOURCE.txt 和文档里（LEGAL.md 承诺不用 CrossOver 商标）（顾问 3b） | 4 | 3 | 1.3 | 待做 |
 | B63 | 出错时用人话说明原因；`keainie diagnose` 打包日志（脱敏）（顾问 1）；同时让 `keainie open` 加 `--events` 输出机器可读的事件（比如 `{"event":"launched"}`），Keainie.app 认这一行，不再匹配中文输出「已启动（」（顾问审查 B50b） | 3 | 2 | 1.5 | 待做 |
@@ -100,4 +100,4 @@
 - B73：四个 action 升到 node24 的最新版本（checkout v7.0.1、cache v6.1.0、upload-artifact v7.0.2、download-artifact v8.0.2），哈希用 ls-remote 和 API 核对（ADR 0072）：19c7628
 - B68：`scripts/bench.sh` 跑冒烟、图形探针和 bgfx-bench，写不含隐私的报告（去隐私有自测，CI 跑）；中英文「硬件测试报告」issue 模板；本机完整跑 4 分 22 秒（ADR 0073）：7cf7828；Windows 写法的短用户名路径也去掉：a1c45ce
 - B71：`keainie open` 认出 SafeDisc、SecuROM、StarForce、LaserLock、TAGES 的标记文件（光盘根目录和下一层、exe 旁边），提示可能启动不了，只提示不拒绝、不提绕过；文件名按维基百科和 BinaryObjectScanner 的公开源码核实（ADR 0074）：713e857
-- B61：新环境删掉整盘的 Z:，环境外的程序只映射它所在的文件夹（Y: 往前），Z: 改指向运行时的 share/wine（Gecko、Mono 要盘符路径）；冒烟 required 全过，光盘、.vbs、.reg 实测（ADR 0075）：本轮提交
+- B61：新环境删掉整盘的 Z:，环境外的程序只映射它所在的文件夹（Y: 往前），Z: 改指向运行时的 share/wine（Gecko、Mono 要盘符路径）；冒烟 required 全过，光盘、.vbs、.reg 实测（ADR 0075）：e630e2d；运行时的 share/wine 设成只读（顾问审查）：本轮提交
