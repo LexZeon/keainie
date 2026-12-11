@@ -18,6 +18,7 @@ pub mod regfile;
 pub mod runlog;
 pub mod runtime;
 pub mod sha256;
+pub mod share;
 pub mod vdf;
 pub mod winpath;
 

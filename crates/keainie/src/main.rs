@@ -57,6 +57,9 @@ Keainie（可爱捏）：在 Apple 芯片的 Mac 上运行 Windows 游戏和软�
                                           下次启动程序时生效
                                           --runtime 换到 Wine 版本更低的运行时要加 --force：Wine 会用旧版把环境重写一遍，
                                           可能出怪问题，想用旧版最好新建环境
+  keainie env share <环境> <Mac 文件夹> [盘符] [--json]
+                                          把选定的文件夹作为可读写的 Windows 盘符，默认从 G: 选空盘，可选 G: 到 Y:。
+  keainie env unshare <环境> <盘符> [--json] 取消该共享，文件保留在 Mac 上。
   keainie env delete <名字> [--force] [--json]
                                           删除环境：先停掉里面的程序，再整个移到废纸篓（可以在访达里放回）；
                                           运行时不可用、没法确认程序都停了时要加 --force
@@ -412,6 +415,33 @@ fn real_main() -> Result<ExitCode> {
                     cfg.graphics.id(),
                     cfg.dpi
                 );
+            }
+            Ok(ExitCode::SUCCESS)
+        }
+        ["env", "share", name, folder, rest @ ..] if rest.len() <= 1 => {
+            let user = std::env::var_os("HOME").filter(|v| !v.is_empty()).context("无法确定 Mac 用户主目录")?;
+            let change = keainie_core::share::share(
+                &home,
+                std::path::Path::new(&user),
+                name,
+                std::path::Path::new(folder),
+                rest.first().copied(),
+            )?;
+            if json {
+                println!("{}", serde_json::to_string(&change)?);
+            } else {
+                println!("环境 {name} 的 {} 共享文件夹 {folder}，程序可以读写其中的文件", change.drive);
+            }
+            Ok(ExitCode::SUCCESS)
+        }
+        ["env", "unshare", name, drive] => {
+            let change = keainie_core::share::unshare(&home, name, drive)?;
+            if json {
+                println!("{}", serde_json::to_string(&change)?);
+            } else if change.state == "absent" {
+                println!("环境 {name} 的 {} 没有共享", change.drive);
+            } else {
+                println!("环境 {name} 的 {} 已取消共享，Mac 上的文件仍在原处", change.drive);
             }
             Ok(ExitCode::SUCCESS)
         }
