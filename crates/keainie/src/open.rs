@@ -1,6 +1,7 @@
 //! `keainie open <文件>`：给一个 exe，自动选环境和图形后端，第一次用时自动装运行时和 DXMT，然后运行
 //! （B50a，ADR 0047）。双击 exe（Keainie.app）背后就是这个命令。
 //! 也能打开 .msi、.msp（msiexec）、.bat、.cmd（交给 Wine，ADR 0054）、.chm（hh）和环境里的快捷方式 .lnk（B50c，ADR 0053）；
+//! 光盘映像 .iso 先挂载，再运行光盘的安装程序（ADR 0057）；
 //! 不能运行的类型（驱动、商店应用包、屏幕保护程序……）用人话说明原因。
 //!
 //! 选环境：程序就在某个环境里的，用那个环境；以前用 open 打开过的，用当时新建的环境；
@@ -12,6 +13,8 @@ use anyhow::{bail, Context, Result};
 use keainie_core::lnk::{self, Shortcut};
 use keainie_core::pe::{self, Exe, Inspection};
 use keainie_core::{env, winpath, EnvConfig, GraphicsBackend, Home, Runtime};
+
+use crate::disc::{self, Disc};
 use serde::Serialize;
 
 /// 文件类型，决定怎么运行。
@@ -31,6 +34,8 @@ pub enum Kind {
     Chm,
     /// 快捷方式：运行它指向的程序
     Lnk,
+    /// 光盘映像：只读挂载，运行 autorun.inf 指定的程序或者 setup.exe（Wine 自己把它接成光驱盘）
+    Iso,
 }
 
 /// 按扩展名分类；不能运行的说明原因。
@@ -43,6 +48,7 @@ pub fn kind_of(path: &Path) -> Result<Kind> {
         "bat" | "cmd" => Kind::Batch,
         "chm" => Kind::Chm,
         "lnk" => Kind::Lnk,
+        "iso" => Kind::Iso,
         "scr" => bail!(
             "这是屏幕保护程序（.scr）。它其实就是 exe，常被用来伪装病毒，所以不直接打开；\
              确定来源可靠的话，用 keainie run <环境> <文件> /s 运行"
@@ -55,10 +61,10 @@ pub fn kind_of(path: &Path) -> Result<Kind> {
             bail!("这是 Microsoft Store 的应用包，Wine 不支持；找一下这个程序的普通安装版（exe 或 msi）")
         }
         "reg" => bail!("注册表文件（.reg）还不能直接打开：导入前要先给你看里面改了什么，这一步还没做"),
-        "iso" | "img" => bail!("光盘镜像还不能直接打开：先在访达里双击挂载，再打开里面的 setup.exe"),
+        "img" => bail!("这是 .img 映像，格式不一定是光盘映像：先在访达里双击试着挂载，挂上了再打开里面的 setup.exe"),
         "zip" | "7z" | "rar" | "cab" => bail!("压缩包还不能直接打开：先解压，再打开里面的 exe"),
         "" => bail!("{} 没有扩展名，不知道是什么文件", path.display()),
-        other => bail!("不认识 .{other} 文件：Keainie 能打开 .exe、.msi、.msp、.bat、.cmd、.lnk、.chm"),
+        other => bail!("不认识 .{other} 文件：Keainie 能打开 .exe、.msi、.msp、.bat、.cmd、.lnk、.chm、.iso"),
     })
 }
 
@@ -85,9 +91,12 @@ pub struct Plan {
     /// 快捷方式的内容。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub shortcut: Option<Shortcut>,
-    /// 快捷方式指向的程序在 Mac 上的路径。
+    /// 快捷方式指向的程序、光盘上要运行的程序在 Mac 上的路径。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub target: Option<PathBuf>,
+    /// 光盘映像挂载在哪里、运行光盘上的哪个程序。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub disc: Option<Disc>,
 }
 
 /// 实际要运行的命令。
@@ -98,7 +107,7 @@ pub struct Launch {
     pub cwd: Option<PathBuf>,
 }
 
-/// 看文件、选环境，不改任何东西。
+/// 看文件、选环境，不改任何东西（光盘映像例外：要先只读挂载，才能看光盘上有什么）。
 pub fn plan(home: &Home, path: &Path) -> Result<Plan> {
     let program = path.canonicalize().with_context(|| format!("找不到 {}", path.display()))?;
     if !program.is_file() {
@@ -107,7 +116,7 @@ pub fn plan(home: &Home, path: &Path) -> Result<Plan> {
     let kind = kind_of(&program)?;
     let mut notes = Vec::new();
     let inside = env_containing(home, &program);
-    let (mut shortcut, mut target) = (None, None);
+    let (mut shortcut, mut target, mut disc) = (None, None, None);
     let inspection = match kind {
         Kind::Exe => {
             if is_dos_com(&program) {
@@ -147,6 +156,20 @@ pub fn plan(home: &Home, path: &Path) -> Result<Plan> {
             None
         }
         Kind::Chm => None,
+        Kind::Iso => {
+            let d = disc::find_program(&disc::mount(&program)?)?;
+            if kind_of(&d.program).ok() != Some(Kind::Exe) {
+                bail!("光盘指定的安装程序不是 exe：{}。在访达里打开光盘，再打开里面的程序", d.program.display());
+            }
+            let i = pe::inspect(&d.program)?;
+            notes.push(format!(
+                "光盘映像已挂载在 {}，Wine 里是一个光驱盘。装好以后不用了，在访达里推出；装到一半要下一张盘时，在访达里推出这张、双击下一张挂上",
+                d.mount.display()
+            ));
+            target = Some(d.program.clone());
+            disc = Some(d);
+            Some(i)
+        }
     };
     let pe = inspection.as_ref().map(refuse).transpose()?;
     let apis = inspection.as_ref().map(|i| i.graphics_apis.clone()).unwrap_or_default();
@@ -212,6 +235,7 @@ pub fn plan(home: &Home, path: &Path) -> Result<Plan> {
                 inspection,
                 shortcut,
                 target,
+                disc,
             }
         }
         None => {
@@ -221,7 +245,8 @@ pub fn plan(home: &Home, path: &Path) -> Result<Plan> {
                 bail!("要先装 Rosetta 2：请用户本人在「终端」里运行 softwareupdate --install-rosetta（要同意苹果的许可协议）");
             }
             Plan {
-                env: new_env_name(home, &program, inspection.as_ref()),
+                // 光盘的安装程序的产品名常是 InstallShield 这类通用名字，用映像的文件名
+                env: new_env_name(home, &program, inspection.as_ref().filter(|_| kind != Kind::Iso)),
                 program,
                 kind,
                 env_state: "create",
@@ -235,6 +260,7 @@ pub fn plan(home: &Home, path: &Path) -> Result<Plan> {
                 inspection,
                 shortcut,
                 target,
+                disc,
             }
         }
     };
@@ -257,6 +283,11 @@ impl Plan {
             Kind::Msi => tool("msiexec", vec!["/i".into(), win()?]),
             Kind::Msp => tool("msiexec", vec!["/p".into(), win()?]),
             Kind::Chm => tool("hh", vec![win()?]),
+            // 和 Windows 的自动播放一样，在光盘根目录运行
+            Kind::Iso => {
+                let d = self.disc.as_ref().context("没有光盘的内容")?;
+                Launch { program: utf8(&d.program)?, args: d.args.clone(), cwd: Some(d.mount.clone()) }
+            }
             Kind::Lnk => {
                 let s = self.shortcut.as_ref().context("没有快捷方式的内容")?;
                 let target = self.target.as_deref().context("没有快捷方式指向的程序")?;
@@ -333,6 +364,11 @@ pub fn print_plan(plan: &Plan) {
         (Kind::Lnk, Some(i)) => format!(
             "快捷方式 → {}，{}",
             plan.shortcut.as_ref().and_then(|s| s.target.as_deref()).unwrap_or("?"),
+            describe(i)
+        ),
+        (Kind::Iso, Some(i)) => format!(
+            "光盘映像 → {}，{}",
+            plan.disc.as_ref().map(|d| d.program.display().to_string()).unwrap_or_default(),
             describe(i)
         ),
         (_, Some(i)) => describe(i),
@@ -492,6 +528,7 @@ mod tests {
         assert_eq!(k("/a/run.cmd").unwrap(), Kind::Batch);
         assert_eq!(k("/a/help.chm").unwrap(), Kind::Chm);
         assert_eq!(k("/a/Steam.lnk").unwrap(), Kind::Lnk);
+        assert_eq!(k("/a/Game Disc.ISO").unwrap(), Kind::Iso);
         for (name, why) in [
             ("x.scr", "屏幕保护"),
             ("x.dll", "DLL"),
@@ -499,7 +536,7 @@ mod tests {
             ("x.inf", "驱动"),
             ("x.msix", "Store"),
             ("x.reg", "注册表"),
-            ("x.iso", "光盘"),
+            ("x.img", "映像"),
             ("x.zip", "压缩包"),
             ("x.txt", "不认识 .txt"),
             ("README", "没有扩展名"),
@@ -525,6 +562,7 @@ mod tests {
             inspection: None,
             shortcut: None,
             target: None,
+            disc: None,
         };
         // 不存在的前缀：按默认的 Z: 换算
         let prefix = Path::new("/nonexistent-keainie-prefix");
@@ -558,6 +596,19 @@ mod tests {
         );
         // 工作目录不存在时用程序所在的文件夹
         assert_eq!(l.cwd, None);
+        // 光盘：运行光盘上的程序，带 autorun.inf 的参数，在光盘根目录运行
+        let mut p = plan(Kind::Iso, "/Users/a/Game Disc.iso");
+        p.disc = Some(Disc {
+            mount: "/Volumes/GAMEDISC".into(),
+            program: "/Volumes/GAMEDISC/Setup/SETUP.EXE".into(),
+            args: vec!["/auto".into()],
+            autorun: true,
+        });
+        let l = p.launch(prefix).unwrap();
+        assert_eq!(
+            (l.program.as_str(), l.args.clone(), l.cwd),
+            ("/Volumes/GAMEDISC/Setup/SETUP.EXE", vec!["/auto".to_string()], Some(PathBuf::from("/Volumes/GAMEDISC")))
+        );
     }
 
     #[test]

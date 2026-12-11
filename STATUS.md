@@ -89,3 +89,4 @@
 | 2026-12-11 | 顾问审查 6a2a85c：批处理不再自己拼 cmd /c（路径带 & ^ 会被拆开，本机复现），直接交给 Wine（源码核实它包成 cmd /s/c 带引号），三个特殊路径都运行正确；DOS .com 说明原因。cf07668 的 CI 和冒烟测试通过（冒烟从头装运行时，验证了去掉 .app） | [ADR 0054](docs/adr/0054-batch-files-through-wine.md) |
 | 2026-12-11 | B50d 启动器：keainie launcher 把环境里的程序做成 ~/Applications/Keainie 下的 Mac 应用，图标从 exe 里取（pe::icon）。实测记事本启动器点开能运行、环境删了会弹窗说明；给用户的 steam 环境建了「Steam（Windows）」（没有打开），聚焦搜索找得到 | [ADR 0055](docs/adr/0055-mac-launchers.md) |
 | 2026-12-11 | 顾问审查 52d28bd：launcher delete 先取消登记再移走，改用 /usr/bin/trash（和 env delete 一样，系统处理重名、能放回原处）。用系统启动的临时 App 实测：没有完全磁盘访问权限时 ls ~/.Trash 被挡，但 rename、trash、keainie launcher delete 都成功 | [ADR 0056](docs/adr/0056-launcher-delete-via-trash.md) |
+| 2026-12-11 | B50c 第二批 .iso：keainie open 只读挂载光盘映像，运行 autorun.inf 的 open= 或 setup.exe。实测 Wine 自己把它接成 D: 光驱（GetDriveType 5、卷标对），带 /auto 参数、当前目录 D:\；程序开着时在访达里换盘接到同一个 D:；Keainie.app 只在「打开方式」里 | [ADR 0057](docs/adr/0057-open-iso.md) |

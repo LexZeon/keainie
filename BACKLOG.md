@@ -14,7 +14,7 @@
 | B56 | `env set --runtime` 从新版换回旧版（wineboot 不会降级）时提示或要求 `--force`；顺带把 main.rs 里跑到 apply_env_set 上面的注释挪回去（顾问 4） | 3 | 1 | 3.0 | 待做 |
 | B57 | Gcenx 的构建在 AGENTS.md、pins.rs、README 里改叫「社区维护、WineHQ 维基指向的构建」，不叫「官方」（顾问 4） | 3 | 1 | 3.0 | 待做 |
 | B58 | CI 加固：smoke.yml、ci.yml 加 `permissions: contents: read`，wine.yml、dxmt.yml 的写权限只给发布那一步；checkout 钉到提交哈希；cargo-deny 加 advisories、bans；加 rust-toolchain.toml；upload-artifact 把源码包一起上传（公开仓库的 Actions 产物也算分发）（顾问 4） | 4 | 2 | 2.0 | 待做 |
-| B50c | 双击 exe 第三步剩下的：.reg 先给人看改了什么再确认导入（Keainie.app 里弹窗）；.iso 用 hdiutil 挂载、找 setup.exe/autorun.inf；压缩包（.zip .7z .rar）解压到哪里、找里面的 exe（第一批 .msi .msp .bat .cmd .lnk .chm 已做，ADR 0053） | 3 | 2 | 1.5 | 待做 |
+| B50c | 双击 exe 第三步剩下的：.reg 先给人看改了什么再确认导入（Keainie.app 里弹窗）；压缩包（.zip .7z .rar）解压到哪里、找里面的 exe（第一批 .msi .msp .bat .cmd .lnk .chm 已做，ADR 0053；.iso 已做，ADR 0057） | 3 | 2 | 1.5 | 待做 |
 | B50e | Steam 每装好一个游戏（读 steamapps/appmanifest_*.acf，文本格式），在 ~/Applications/Keainie/ 下生成一个启动图标，启动台、聚焦搜索都能打开；启动走 Windows 版 Steam 的 `steam://rungameid/<appid>`，正版验证、成就、云存档照常。界面上写明：下载和更新在 Windows 版 Steam 里做，带反作弊的不支持，只能玩自己拥有的游戏。用 `keainie launcher`（ADR 0055）做：启动器的程序是 steam.exe 加参数 `steam://rungameid/<appid>`，图标取游戏 exe 的；launcher create 要先支持参数 | 5 | 2 | 2.5 | 待做 |
 | B50f | （可选，用户打开开关才做）用 Mac 版 Steam 官方的「添加非 Steam 游戏」把这些启动图标加进 Mac 版 Steam 的库，显示「开始游戏」按钮，点了由 Keainie 运行。直接写 userdata/*/config/shortcuts.vdf 只能在 Mac 版 Steam 退出时写、先备份，并且先在「等用户」里请用户同意；不写文件就教用户手动添加。依赖 B50e | 3 | 2 | 1.5 | 等 B50e |
 | B60 | 安装包装完以后（按产品名建环境、按导入表选图形后端已在 B50a 做了），在 ~/Applications/Keainie/ 下生成 Mac 应用入口（图标从 exe 里取）；.iso 用 hdiutil 挂载找 setup，压缩包里的 exe「解压并运行」。在 `keainie open` 上做 | 4 | 3 | 1.3 | 待做 |
@@ -87,3 +87,4 @@
 - 顾问审查 B50c：批处理改成直接交给 Wine（cmd /c 拆错带 & ^ 的路径），DOS 的 .com 说明原因（ADR 0054）：本轮提交
 - B50d 启动器：keainie launcher create/list/delete，把环境里的程序做成 ~/Applications/Keainie/<名字>.app（程序的图标、后台启动、失败弹窗），给用户的 steam 环境建了「Steam（Windows）」（ADR 0055）：本轮提交
 - 顾问审查 B50d：launcher delete 改用 /usr/bin/trash、先取消登记；实测没有完全磁盘访问权限时也能移进废纸篓（ADR 0056）：本轮提交
+- B50c 第二批 .iso：keainie open 挂载光盘映像（已挂着的直接用），运行 autorun.inf 指定的程序或 setup.exe，Wine 自己接成光驱盘；Keainie.app 在「打开方式」里认 .iso（ADR 0057）：本轮提交

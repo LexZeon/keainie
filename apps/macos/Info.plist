@@ -73,6 +73,19 @@
 				<string>chm</string>
 			</array>
 		</dict>
+		<dict>
+			<!-- 光盘映像：访达双击还是系统自己挂载（多张盘的游戏换盘时要这样）；「打开方式」里选 Keainie 才挂载并运行安装程序（ADR 0057） -->
+			<key>CFBundleTypeName</key>
+			<string>光盘映像</string>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>LSHandlerRank</key>
+			<string>Alternate</string>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>public.iso-image</string>
+			</array>
+		</dict>
 	</array>
 </dict>
 </plist>

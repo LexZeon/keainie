@@ -328,7 +328,7 @@ fn tools() -> Vec<Value> {
             }, "required": ["path"] },
             "annotations": read_only }),
         json!({ "name": "open", "title": "打开 Windows 程序",
-            "description": "用户只给了一个 exe（下载的安装程序、游戏）时用这个，也能打开 .msi、.msp、.bat、.cmd、.chm 和环境里的快捷方式 .lnk：程序在哪个环境里就用哪个环境，以前打开过的用同一个环境，\
+            "description": "用户只给了一个 exe（下载的安装程序、游戏）时用这个，也能打开 .msi、.msp、.bat、.cmd、.chm、光盘映像 .iso（先挂载，再运行光盘的安装程序）和环境里的快捷方式 .lnk：程序在哪个环境里就用哪个环境，以前打开过的用同一个环境，\
                             新程序新建一个环境（名字取产品名）；按导入表选图形后端；第一次用时自动下载运行时（约 250 MB）和 DXMT。\
                             然后像 run 一样在后台启动，返回进程号、日志路径，open 里是选了哪个环境和提醒（notes）。\
                             带 EasyAntiCheat、BattlEye 反作弊的游戏、DLL、16 位程序、ARM 程序、驱动、商店应用包会报错说明原因。",

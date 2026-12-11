@@ -2,6 +2,7 @@
 //!
 //! 每个子命令都可以重复运行；给 agent 用的子命令都有 `--json`。
 
+mod disc;
 mod doctor;
 mod launcher;
 mod mcp;
@@ -48,7 +49,7 @@ Keainie（可爱捏）：在 Apple 芯片的 Mac 上运行 Windows 游戏和软�
   keainie open <文件> [--dry-run] [--no-launch] [--json]
                                           打开 Windows 程序：程序在哪个环境里就用哪个环境，新程序新建一个环境
                                           （名字取产品名），按导入表选图形后端，第一次用时自动装运行时和 DXMT。
-                                          也能打开 .msi .msp（msiexec）、.bat .cmd、.chm（hh）、环境里的 .lnk。
+                                          也能打开 .msi .msp（msiexec）、.bat .cmd、.chm（hh）、环境里的 .lnk、光盘映像 .iso（挂载后运行安装程序）。
                                           --dry-run 只说打算怎么做；--no-launch 准备好环境但不启动。
                                           --json 要和这两个之一一起用。带 EasyAntiCheat、BattlEye 的游戏不打开
   keainie launcher create <环境> <程序> [--name <名字>] [--json]

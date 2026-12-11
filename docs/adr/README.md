@@ -60,3 +60,4 @@
 | [0054](0054-batch-files-through-wine.md) | 批处理直接交给 Wine 运行，不自己拼 cmd /c | 已采纳 |
 | [0055](0055-mac-launchers.md) | 启动器：把环境里的程序做成 Mac 应用 | 已采纳 |
 | [0056](0056-launcher-delete-via-trash.md) | 删启动器也用 /usr/bin/trash | 已采纳 |
+| [0057](0057-open-iso.md) | 打开光盘映像：挂载，运行光盘的安装程序 | 已采纳 |
