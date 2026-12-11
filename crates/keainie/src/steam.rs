@@ -133,7 +133,14 @@ pub fn scan(prefix: &Path) -> Scan {
                 Some(Manifest::Busy(id)) => {
                     s.busy.insert(id);
                 }
-                Some(Manifest::Gone) | None => {}
+                Some(Manifest::Gone) => {}
+                // 读不了、解析不了（Steam 正在重写，读到一半）：按文件名的 appid 当成「在忙」，只留不删、不建
+                None => {
+                    let id = name.strip_prefix("appmanifest_").and_then(|n| n.strip_suffix(".acf"));
+                    if let Some(id) = id.and_then(|n| n.parse::<u32>().ok()) {
+                        s.busy.insert(id);
+                    }
+                }
             }
         }
     }
@@ -596,6 +603,20 @@ mod tests {
         assert!(folder.join("Portal 2.app").exists());
         assert!(r.notes.iter().any(|n| n.contains(r"D:\") && n.contains("不删")), "{:?}", r.notes);
         std::os::unix::fs::symlink(root.join("lib2"), prefix.join("dosdevices/d:")).unwrap();
+
+        // Steam 正在重写 manifest，读到一半（解析不了）：从文件名取 appid，只留不删、不建（顾问审查 da7ecfa）
+        let full = acf(70, "Half-Life: Source", "Half-Life", 4);
+        std::fs::write(apps.join("appmanifest_70.acf"), &full[..full.len() / 2]).unwrap();
+        std::fs::write(apps.join("appmanifest_51.acf"), "\"AppState\"\n{\n\t\"appid\"\t\"51\"").unwrap();
+        std::fs::write(apps.join("appmanifest_52.acf"), [0xff, 0xfe, 0x00]).unwrap();
+        let r = sync(&home, "st", &folder, k, false, true).unwrap();
+        assert!(r.removed.is_empty(), "{:?}", names(&r.removed));
+        assert!(r.created.is_empty(), "{:?}", names(&r.created));
+        assert!(folder.join("Half-Life - Source.app").exists());
+        assert!(read_record(&home, "st").contains(&70));
+        for f in ["appmanifest_51.acf", "appmanifest_52.acf"] {
+            std::fs::remove_file(apps.join(f)).unwrap();
+        }
 
         // 卸载中（2048）：算卸载
         std::fs::write(apps.join("appmanifest_70.acf"), acf(70, "Half-Life: Source", "Half-Life", 2048)).unwrap();

@@ -24,6 +24,11 @@
 4. 同步在环境目录的 `steam-launchers.lock` 上加 flock（`std::fs::File::lock`，Rust 1.89 起有，MSRV 1.91），一次一个；
    `steam-launchers.txt` 先写临时文件再改名。
 
+## 补充（顾问审查 da7ecfa）
+5. 文件名是 `appmanifest_<数字>.acf` 但读不了、解析不了的（Steam 下载、更新时频繁重写 manifest，同步可能正好读到写了一半的文件），
+   按文件名里的 appid 当成「在忙」：只留不删、不建。测试：把 manifest 截成一半、只有开头、不是 UTF-8 的字节，
+   改之前启动器被移走（测试失败），改之后留着。
+
 ## 测量和验证
 - 新测试 `updating_and_unreachable_libraries`：1026 时启动器和记录都留着；第一次下载中（1026、没有启动器）不建；
   D: 盘的映射拿掉后不删、提示里有 D:\；2048 时移走；installdir 为 `/tmp`、`../x`、`a/../../b` 都不算游戏。

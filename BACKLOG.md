@@ -95,4 +95,4 @@
 - B54：LEGAL.md 加 GStreamer 一节（不分发、子包清单、可能受专利限制的解码器只在明确安装时装）；doctor 提示里写明专利；DYLD_PRINT_LIBRARIES 实测 glib 只有一份，libintl 两份版本不同、571 个库全是两级命名空间（ADR 0067）：93f4a60
 - B53：补丁 0003 把 --in-process-gpu 插在程序名后面（带 ` -- ` 的命令行原来会失效），新探针 tools/cmdline-probe 改前 3 条失败、改后 64/32 位 5 条全过（ADR 0068），随 k6 发布（B72）：4117cf2
 - B50e：`keainie steam sync` 给 Windows 版 Steam 装好的游戏建启动器（steam://rungameid，图标取游戏的，反作弊不建，卸载移走），运行 Steam 时每 20 秒自动同步，用户删掉的不重建；新的 VDF 解析器（ADR 0069）：d90031b
-- B50e 审查修订：更新中、库没接上时不删启动器，installdir 只接受普通文件夹名，同步加锁（ADR 0070）：本轮提交
+- B50e 审查修订：更新中、库没接上时不删启动器，installdir 只接受普通文件夹名，同步加锁（ADR 0070）：da7ecfa；读到写了一半的 manifest 只留不删：本轮提交
