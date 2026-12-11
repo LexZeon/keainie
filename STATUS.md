@@ -2,7 +2,7 @@
 
 ## 顾问消息
 
-- 最后处理到的顾问事件：顾问对 c05dcf6 的回复（B87 两条建议：函数表先填记序号的桩；不读微软 WDF 源码），已落实进 ADR 0085、0087
+- 最后处理到的顾问事件：顾问对 c628a5f 的回复（B88 参数里的凭证要抹掉，两道），已落实进 ADR 0088
 - 再之前：2026-12-11 顾问审过 9e3b37b（B80、B78）：要求测独占全屏时程序崩溃的情况、README 写手动恢复（已做，80350fe，ADR 0081）。之后没有新消息（13:04 查过）。
 - 再之前：2026-12-11 顾问审过 649f884（B77）：三个小问题记成 B81，全屏线索记进 B80。
 - 再之前：顾问审过 52941c8：要求查清 remove 检查为什么没拦住 k5、核对 k5 完整（已做：检查没算错，但补了「配置读不了就不删」；k5 逐文件对过发布包）。
@@ -146,3 +146,4 @@
 | 2026-12-11 | 顾问审 15bcf32：短用户名在 Windows 写法的路径里会漏。diagnose 加上和 bench.sh 一样的规则，Users 后面那一段不管多长都换掉，补了测试 | [ADR 0083](docs/adr/0083-diagnose-report.md) |
 | 2026-12-11 | B86：探针加 HID 列表实测 DualSense，Wine 默认原样只有 DirectInput 认得到。环境加手柄模式，默认写 `WineBus\Devices\054c Hidraw=0` 映射成 XInput（实测槽 0 有了、报文 64→15 字节），`env set --gamepad raw` 改回原样；写设置时环境空着就重启会话立即生效；运行时没 SDL 写原样；diagnose 带上手柄模式 | [ADR 0086](docs/adr/0086-gamepad-mode.md) |
 | 2026-12-11 | B87 开始（用户：「按照通用原则做」）。只读导入表：ntoskrnl 179、HAL 1、WDFLDR 4；Wine 缺 7 个、stub 29 个，没有 WDFLDR.SYS，上游 Wine 和 Valve 的 Proton 也都没有。社区两份 wdfldr（直接返回成功／空表只填一项）不用。分两步补通用接口，顾问提的第五条边界（不读微软 WDF 源码）补进 ADR 0085 | [ADR 0087](docs/adr/0087-anti-cheat-driver-kernel-apis.md) |
+| 2026-12-11 | B88（通用原则）：运行日志开头写启动记录（程序、参数、设置、WINEDEBUG），结尾写退出码和时长；默认 WINEDEBUG 改成 -all,err+all，实测冷启动 1.69→1.70 秒、热启动 0.67→0.67 秒；参数里的凭证按顾问的规则写之前就抹掉，diagnose 再抹一遍，并把长日志的启动记录放在前面 | [ADR 0088](docs/adr/0088-run-log-header-and-errors.md) |

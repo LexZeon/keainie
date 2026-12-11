@@ -15,6 +15,7 @@ pub mod macho;
 pub mod paths;
 pub mod pe;
 pub mod regfile;
+pub mod runlog;
 pub mod runtime;
 pub mod sha256;
 pub mod vdf;

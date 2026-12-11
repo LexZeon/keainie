@@ -14,7 +14,7 @@ const LINE_CHARS: usize = 400;
 /// 每个日志只读最后这么多字节：Wine 的日志可能有几百 MB。
 const TAIL_BYTES: u64 = 512 * 1024;
 /// 这些前缀的环境变量照原样写：都是 Wine、图形层、Keainie 自己的开关。别的（可能是令牌、账号）只写名字。
-const SHOWN_VARS: &[&str] = &["WINE", "DXVK", "DXMT", "MTL_", "MVK_", "KEAINIE", "VKD3D"];
+use keainie_core::runlog::SHOWN_VARS;
 
 /// 抹掉隐私：Mac 的用户目录、用户名、电脑名、邮箱、Steam 账号、IP 地址。
 /// 宁可多抹：报告是要贴到公开的 issue 里的。
@@ -95,7 +95,8 @@ impl Redactor {
         for (w, label) in &self.words {
             out = replace_word(&out, w, label);
         }
-        numbers(&steam_accounts(&user_dirs(&out)))
+        // 第二道保险：参数里的登录凭证（运行日志写的时候已经抹过一次，B88）
+        numbers(&steam_accounts(&user_dirs(&keainie_core::runlog::hide_text(&out))))
     }
 }
 
@@ -312,6 +313,15 @@ pub fn report(home: &Home, r: &Redactor, input: &Input) -> (String, Vec<String>)
         let lines = tail_lines(&path, LOG_LINES);
         let _ =
             writeln!(s, "\n### {}（{}，{}，最后 {} 行）", r.apply(&name), size(meta.len()), age(&meta), lines.len());
+        // 开头的启动记录（跑的是什么、什么设置）：日志长的话最后几行里看不到它
+        let head = head_lines(&path);
+        if !head.is_empty() && lines.first() != head.first() {
+            for l in &head {
+                s.push_str(&r.apply(l));
+                s.push('\n');
+            }
+            s.push_str("……\n");
+        }
         for l in &lines {
             s.push_str(&r.apply(l));
             s.push('\n');
@@ -411,6 +421,15 @@ fn age(meta: &std::fs::Metadata) -> String {
 }
 
 /// 文件最后 `n` 行；太长的行截断。
+/// 日志开头的启动记录（B88）；没有就是空的。只读开头 4 KB。
+fn head_lines(path: &Path) -> Vec<String> {
+    let Ok(f) = std::fs::File::open(path) else { return Vec::new() };
+    let mut buf = Vec::new();
+    let _ = f.take(4096).read_to_end(&mut buf);
+    let text = String::from_utf8_lossy(&buf);
+    keainie_core::runlog::read_header(&text).map(|v| v.into_iter().map(str::to_string).collect()).unwrap_or_default()
+}
+
 pub fn tail_lines(path: &Path, n: usize) -> Vec<String> {
     let Ok(mut f) = std::fs::File::open(path) else { return Vec::new() };
     let len = f.metadata().map(|m| m.len()).unwrap_or(0);
@@ -598,7 +617,16 @@ mod tests {
         // 7 个日志：只要最新的 5 个；每个只要最后 150 行
         for i in 0..7u64 {
             let p = home.logs().join(format!("game-{i}.log"));
-            let text: String = (0..200).map(|n| format!("log{i} line {n} /Users/alice/x\n")).collect();
+            let mut text: String = (0..200).map(|n| format!("log{i} line {n} /Users/alice/x\n")).collect();
+            if i == 6 {
+                // 开头的启动记录（这里假装第一道没抹到），程序自己又把命令行打了一遍
+                let head = format!(
+                    "{}\n程序：C:\\Games\\game.exe\n参数：-AUTH_PASSWORD=leak123 --ticket TK999\n{}\n",
+                    keainie_core::runlog::HEADER_START,
+                    keainie_core::runlog::HEADER_END
+                );
+                text = head + &text + "cmdline: game.exe -AUTH_PASSWORD=leak456 -epicusername=Alice2\n";
+            }
             std::fs::write(&p, text).unwrap();
             let t = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_800_000_000 + i * 60);
             std::fs::File::options().write(true).open(&p).unwrap().set_modified(t).unwrap();
@@ -612,7 +640,12 @@ mod tests {
         };
         let (text, logs) = report(&home, &r(), &input);
         assert_eq!(logs, ["game-6.log", "game-5.log", "game-4.log", "game-3.log", "game-2.log"]);
-        assert!(text.contains("log6 line 199") && text.contains("log6 line 50 ") && !text.contains("log6 line 49 "));
+        assert!(text.contains("log6 line 199") && text.contains("log6 line 51 ") && !text.contains("log6 line 50 "));
+        // 日志长，最后 150 行里没有开头的启动记录：单独放在前面
+        assert!(text.contains(keainie_core::runlog::HEADER_START) && text.contains("程序：C:\\Games\\game.exe"));
+        for leak in ["leak123", "TK999", "leak456", "Alice2"] {
+            assert!(!text.contains(leak), "{leak} 漏进了报告");
+        }
         assert!(!text.contains("log1 line"), "旧日志不放进来");
         assert!(!text.contains("/Users/alice") && !text.contains("alice/"), "{text}");
         assert!(

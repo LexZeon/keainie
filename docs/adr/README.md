@@ -91,3 +91,4 @@
 | [0085](0085-zzz-anti-cheat-driver-fails.md) | 绝区零实测：反作弊驱动加载失败后闪退；提示改成「现在玩不了」，停在这里 | 已采纳 |
 | [0086](0086-gamepad-mode.md) | PlayStation 手柄默认映射成 XInput 手柄，按环境可以改回原样（`--gamepad raw`） | 已采纳 |
 | [0087](0087-anti-cheat-driver-kernel-apis.md) | B87 调查：上游 Wine 和 Proton 都没有 WDFLDR；不用社区「直接返回成功」的桩，分两步补通用内核接口 | 已采纳 |
+| [0088](0088-run-log-header-and-errors.md) | 运行日志写明程序、参数、设置和退出码，默认打开 Wine 的 err；参数里的凭证写之前就抹掉 | 已采纳 |

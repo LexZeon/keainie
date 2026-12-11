@@ -14,7 +14,6 @@
 | B60 | 安装包装完以后（按产品名建环境、按导入表选图形后端已在 B50a 做了），在 ~/Applications/Keainie/ 下生成 Mac 应用入口（图标从 exe 里取）；.iso 用 hdiutil 挂载找 setup，压缩包里的 exe「解压并运行」。在 `keainie open` 上做 | 4 | 3 | 1.3 | 待做 |
 | B80b | 用户重点（B80 的后半）：像虚拟机那样整块 Windows 桌面全屏（Wine 的虚拟桌面 explorer /desktop，配 B70 的 Windows 外壳更像「有界面的 Windows」）：先实测虚拟桌面窗口能不能 macOS 原生全屏、分辨率跟不跟屏幕、性能有没有损失，再定要不要做成环境设置 | 4 | 3 | 1.3 | 待做 |
 | B86 | **用户重点**：手柄和键盘都能用，系统层面做（不按游戏逐个调）。已做（ADR 0086）：PlayStation 手柄默认经 SDL 映射成 XInput 手柄（实测 XInput 槽 0 有了），`env set --gamepad raw` 改回原样；运行时没 SDL 时写原样。还要做：按键逐个验证（等用户按）；对比 Steam Input 开关、看 joy.cpl；SDL 模式下厂商号仍是 054c，自己解析 DualSense 报文的游戏会不会读错要找游戏实测；手柄模式和键盘的 Option→Alt、Command→Ctrl（macdrv 的 Left/RightOptionIsAlt、Left/RightCommandIsCtrl，默认关）放进 B78 的设置窗口；Steam「Grab a controller」提示怎么不打扰用户；弹「输入监控」授权框要用户点（NEEDS_YOU） | 5 | 2 | 2.5 | 待做（进行中） |
-| B88 | 通用原则（用户：「要看看为什么不能运行一些软件，然后按照通用性原则改进」）：现在运行日志里没有程序名、参数、退出码，而且默认 `WINEDEBUG=-all` 把 Wine 的 err 也关了，查不出程序为什么起不来（扫过用户环境的日志确认）。每个运行日志开头写一段：时间、程序、参数、运行时、图形后端、关键设置；结尾写退出码和运行时长；默认打开 `err` 级别（量一下对启动时间和日志大小的影响，变慢就回退）；diagnose 和以后的「为什么没跑起来」提示直接读这些 | 4 | 2 | 2.0 | 待做 |
 | B87 | 绝区零的 HoYoKProtect 驱动在 Wine 里加载失败（1114，ADR 0085）。用户 2026-12-11 同意「按照通用原则做」。调查（ADR 0087）：Wine 没有 WDFLDR.SYS（上游和 Valve 的 Proton 也没有），ntoskrnl 缺 7 个、stub 29 个。分两步：① ntoskrnl 补缺的和有公开文档的 stub；② wdfldr.sys 给完整函数表，每项记序号、返回失败，看驱动实际调哪些，再照公开文档实现。每步出一个运行时（k6 起，B72）按正常流程重测，报错就停。不用社区「直接返回成功」的桩，不读微软的 WDF 源码；序号对函数名的来源还没定 | 3 | 5 | 0.6 | 进行中（第一步） |
 | B85 | 补丁 0003 按特征认 Chromium 程序：浏览器进程的 exe 旁边有 `chrome_elf.dll` 或 `libcef.dll` 就加 `--in-process-gpu`，名单只留作例外（Epic、EA、育碧、战网的启动器都是 Chromium，逐个登记跟不上）。和 B72 一起发 k6（ADR 0084） | 4 | 2 | 2.0 | 待做 |
 | B61b | 共享文件夹（B61 后续，ADR 0075）：新环境没有整盘 Z: 以后，把 Mac 上的文件交给 Windows 程序要放到程序旁边或 C 盘。做一个固定的共享文件夹映射成盘符（放哪、叫什么要定），或者 `keainie open <文件> --with <程序>` 把文件所在的文件夹映射好再交给程序 | 3 | 2 | 1.5 | 待做 |
@@ -35,6 +34,7 @@
 
 ## 已完成
 
+- B88：运行日志开头写启动记录、结尾写退出码，默认打开 Wine 的 err（启动时间不变），参数里的凭证写之前就抹掉，diagnose 再抹一遍（ADR 0088）
 - B63 的一部分：`keainie diagnose`，抹掉隐私的诊断文件（ADR 0083）
 - B76（用户重点，测绝区零）：下载安装 83 GB；HoYoKProtect 只提醒（ADR 0082，70188ae）；HoYoPlay 白屏修好（ADR 0084，6024acd）；游戏出画面后反作弊驱动加载失败、闪退，按约定停下，提示改成「现在玩不了」（ADR 0085）
 

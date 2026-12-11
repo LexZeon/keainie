@@ -122,6 +122,10 @@ pub fn pending_settings(from: u32) -> impl Iterator<Item = &'static PrefixSettin
 }
 
 /// 环境里的 Retina、DPI、外壳和配置不一样的那几项，写成 `reg add` 参数。
+/// 默认的 Wine 调试输出：只留 err（Wine 自己认定的错误），查程序为什么没跑起来要靠它；fixme、trace 都关。
+/// 实测打开 err 对启动时间没有影响（冷启动 1.69→1.70 秒、热启动 0.67→0.67 秒），日志多一两行（B88，ADR 0088）。
+pub const DEFAULT_WINEDEBUG: &str = "-all,err+all";
+
 /// `sdl`：运行时带 libSDL2。没有 SDL 时手柄只能原样（关掉原样模式手柄会整个消失），按原样写。
 pub fn config_adds(cfg: &EnvConfig, sdl: bool) -> Vec<Vec<String>> {
     let mut adds = Vec::new();
@@ -426,6 +430,44 @@ impl WineRuntime {
         Ok(true)
     }
 
+    /// 运行日志的开头：时间、程序、参数（抹掉凭证）、设置、WINEDEBUG（B88，ADR 0088）。
+    fn log_header(&self, home: &Home, cfg: &EnvConfig, req: &LaunchRequest) -> String {
+        use keainie_core::runlog;
+        let graphics = match self.resolve_graphics(home, cfg) {
+            Ok(g) if g == cfg.graphics => g.id().to_string(),
+            Ok(g) => format!("{}（设置是 {}）", g.id(), cfg.graphics.id()),
+            Err(_) => cfg.graphics.id().to_string(),
+        };
+        let on = |b: bool| if b { "开" } else { "关" };
+        let settings = format!(
+            "运行时 {}，环境 {}，图形 {graphics}，同步 {}，AVX {}，Retina {}，DPI {}，外壳 {}，手柄 {}",
+            self.info.id,
+            cfg.name,
+            serde_json::to_value(cfg.sync).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default(),
+            if cfg.advertise_avx { "声明" } else { "不声明" },
+            on(cfg.retina),
+            cfg.dpi,
+            on(cfg.shell),
+            if cfg.gamepad_raw { "原样" } else { "XInput" },
+        );
+        let winedebug = cfg
+            .env
+            .get("WINEDEBUG")
+            .cloned()
+            .or_else(|| std::env::var("WINEDEBUG").ok())
+            .unwrap_or_else(|| DEFAULT_WINEDEBUG.to_string());
+        let cwd = req.cwd.as_ref().map(|d| d.display().to_string());
+        runlog::header(&runlog::Header {
+            when: &runlog::now_text(),
+            program: &req.program,
+            args: &req.args,
+            cwd: cwd.as_deref(),
+            settings: &settings,
+            vars: &cfg.env,
+            winedebug: &winedebug,
+        })
+    }
+
     /// 运行时带 libSDL2（winebus 靠它把手柄映射成 XInput，ADR 0086）。
     fn sdl(&self) -> bool {
         self.info
@@ -460,7 +502,7 @@ impl WineRuntime {
         let mut cmd = Command::new(&self.info.entry);
         cmd.env("WINEPREFIX", EnvConfig::prefix_dir(&env_dir));
         if std::env::var_os("WINEDEBUG").is_none() {
-            cmd.env("WINEDEBUG", "-all");
+            cmd.env("WINEDEBUG", DEFAULT_WINEDEBUG);
         }
         let gst = if self.info.features.gstreamer { components::installed_gstreamer(home) } else { None };
         for (k, v) in launch_env(cfg, &self.info.features, gst.as_deref()) {
@@ -647,7 +689,15 @@ impl Runtime for WineRuntime {
             if let Some(parent) = log.parent() {
                 std::fs::create_dir_all(parent)?;
             }
-            let f = std::fs::File::create(log).with_context(|| format!("创建日志 {} 失败", log.display()))?;
+            // 追加方式打开：程序退出后还在运行的进程（wineserver、子进程）和 keainie 写的结尾都接在文件末尾，谁也不盖掉谁
+            let mut f = std::fs::File::options()
+                .create(true)
+                .append(true)
+                .open(log)
+                .with_context(|| format!("创建日志 {} 失败", log.display()))?;
+            use std::io::Write as _;
+            f.write_all(self.log_header(home, cfg, req).as_bytes())
+                .with_context(|| format!("写日志 {} 失败", log.display()))?;
             cmd.stdout(f.try_clone()?).stderr(f);
         }
         cmd.spawn().with_context(|| format!("启动 {} 失败", self.info.entry.display()))

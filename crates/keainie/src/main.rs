@@ -945,6 +945,7 @@ fn run_program_in(
     let graphics = rt.resolve_graphics(home, &cfg)?;
     // 启动前已经在运行的同名进程（比如另一个实例）不算接手的进程。
     let before = keainie_wine::procs::instances(&prefix, program);
+    let started = std::time::Instant::now();
     let mut child = rt.launch(home, &cfg, &req)?;
     println!("已启动（进程 {}，图形后端 {}），日志：{}", child.id(), graphics.id(), log.display());
     if events {
@@ -963,6 +964,7 @@ fn run_program_in(
     done.store(true, std::sync::atomic::Ordering::SeqCst);
     // 被信号结束的才可能是看守动的手；正常结束时不等看守（它下一轮自己停）
     if status.code().is_none() && guard.join().unwrap_or(false) {
+        end_log(&log, "Wine 的后台服务（wineserver）意外退出，Keainie 结束了环境里剩下的程序", started);
         bail!(
             "Wine 的后台服务（wineserver）意外退出了，程序没法再运行。Keainie 已经结束了环境 {name} 里剩下的程序\
              （不然全屏的游戏会一直占着屏幕）。再启动一次试试；反复出现的话请带上日志开 issue。日志：{}",
@@ -985,6 +987,7 @@ fn run_program_in(
             next = new_instances();
         }
         if next.is_empty() {
+            end_log(&log, &format!("退出码 {code}"), started);
             bail!("程序退出码 {code}，日志：{}", log.display());
         }
         let pids = next.iter().map(|p| p.to_string()).collect::<Vec<_>>().join("、");
@@ -994,12 +997,23 @@ fn run_program_in(
             next = new_instances();
         }
         println!("接手的进程已经结束（拿不到它的退出码；它继承了输出的话也写在同一个日志里）");
+        end_log(&log, &format!("退出码 {code}，同名的新进程接手，它也结束了（拿不到它的退出码）"), started);
+    } else {
+        end_log(&log, "退出码 0", started);
     }
     // Steam 退出了：最后再同步一次（期间装好、卸载的都算上）
     if let Some(sync) = steam_sync {
         sync();
     }
     Ok(())
+}
+
+/// 运行日志的结尾一行：怎么退出的、运行了多久（B88，ADR 0088）。追加写，写不进去不影响结果。
+fn end_log(log: &std::path::Path, outcome: &str, started: std::time::Instant) {
+    use std::io::Write as _;
+    if let Ok(mut f) = std::fs::File::options().append(true).open(log) {
+        let _ = f.write_all(keainie_core::runlog::footer(outcome, started.elapsed().as_secs_f64()).as_bytes());
+    }
 }
 
 /// 程序是 Windows 版 Steam 的 steam.exe（Windows 路径或 Mac 路径都行）。
@@ -1096,6 +1110,7 @@ fn import_reg(home: &Home, plan: &open::Plan, yes: bool, expect: Option<&str>, j
     std::fs::OpenOptions::new().write(true).create_new(true).open(&copy)?.write_all(&bytes)?;
     let win = keainie_core::winpath::to_windows(&prefix, &copy).context("副本没有对应的 Windows 路径");
     let log = home.logs().join(format!("{}-{}.log", plan.env, unix_millis()));
+    let started = std::time::Instant::now();
     let status = win.and_then(|win| {
         let req = LaunchRequest {
             program: "reg".into(),
@@ -1105,6 +1120,10 @@ fn import_reg(home: &Home, plan: &open::Plan, yes: bool, expect: Option<&str>, j
         };
         Ok(rt.launch(home, &cfg, &req)?.wait()?)
     });
+    if let Ok(s) = &status {
+        let code = s.code().map(|c| c.to_string()).unwrap_or_else(|| "无（被信号终止）".into());
+        end_log(&log, &format!("退出码 {code}"), started);
+    }
     let _ = std::fs::remove_file(&copy);
     let status = status?;
     if !status.success() {

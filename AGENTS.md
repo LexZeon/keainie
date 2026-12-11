@@ -107,6 +107,7 @@ keainie env set <名字> --retina off --json    # Wine 的 Retina 模式（新�
 keainie env set <名字> --shell on --json      # Windows 任务栏和开始菜单（默认关；要 Keainie Wine k5 起）
 keainie env set <名字> --gamepad raw --json   # PlayStation 手柄照原样交给游戏（默认 xinput：映射成 XInput 手柄，ADR 0086）
 keainie run <名字> <程序路径> [--] [参数…]     # 日志写到 ~/.keainie/logs/；-- 后面原样交给程序（ADR 0078）
+                                               # 日志开头是启动记录（程序、参数、设置），结尾是退出码；参数里的凭证已抹掉（ADR 0088）
 ```
 
 - `env create` 约 7 秒（刚装好运行时后的第一个环境会慢几秒），不给 `--runtime` 时用默认运行时，初始化输出写在 `~/.keainie/logs/<名字>-init.log`。运行时带着 Wine 要求的那个版本的
