@@ -37,7 +37,8 @@ D3D11 通过 DXMT 走 Metal 已经在本机跑通：默认安装的就是 Keaini
 | 程序自己重启（比如 Steam 更新后） | `keainie run` 认出同名的新进程接手，等它结束，不误报失败 |
 | Steam（Windows 版） | 能装能更新：官方安装包静默安装 2 秒，首次自动更新约 30 秒。登录窗口全黑的原因已查明（Chromium 跨进程往窗口上画），修复随 Keainie Wine k4 发布；**登录和买游戏要用户本人**，登录后的主窗口和游戏还没测（[数据](docs/research/steam.md)） |
 | Chromium 做界面的程序（CEF、Electron） | 同样的黑窗口问题；在参数里加 `--in-process-gpu` 就好，k4 起由 Steam 等程序启动的会按名单自动加（见 AGENTS.md） |
-| D3D12、界面、MCP | 未开始，见 [路线图](docs/ROADMAP.md) |
+| Windows 任务栏和开始菜单（`env set --shell on`） | 本机实测：在 Mac 桌面上显示，不影响程序看到的屏幕和分辨率（[数据](docs/research/shell.md)）；要 Keainie Wine k5 起（还没发布） |
+| D3D12、原生界面、MCP | 未开始，见 [路线图](docs/ROADMAP.md) |
 
 ## 做不到的事（如实说明）
 

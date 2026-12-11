@@ -59,6 +59,7 @@ keainie env delete <名字> --json              # 先停掉里面的程序，再
 keainie env set <名字> --avx on --json        # 向程序声明 AVX/AVX2（新环境默认 off）
 keainie env set <名字> --dpi 192 --json       # Windows 的 DPI（新环境默认 192；以前建的是 96，窗口和字只有一半大）
 keainie env set <名字> --retina off --json    # Wine 的 Retina 模式（新环境按主屏定：Retina 屏开，普通显示器关）
+keainie env set <名字> --shell on --json      # Windows 任务栏和开始菜单（默认关；要 Keainie Wine k5 起）
 keainie run <名字> <程序路径> [参数…]          # 日志写到 ~/.keainie/logs/
 ```
 
@@ -74,6 +75,8 @@ keainie run <名字> <程序路径> [参数…]          # 日志写到 ~/.keain
   DPI 96（开着的话 Windows 程序白白多画 4 倍像素）。以前建的环境开着 Retina、DPI 是 96（只有一半大）。换了主屏或者是以前建的，
   `doctor` 的 `display-dpi` 会列出来；改不改由用户决定（游戏的界面大小会跟着变），一般 `--retina` 和 `--dpi` 一起改。
   要先关掉环境里的程序，下次启动程序时生效。
+- `--shell`：打开后屏幕底部、Dock 上方有一条 Windows 任务栏，开始菜单里是环境里装好的程序，运行中的程序有按钮；
+  程序都关掉后它也退出。运行时要 `features.shell_taskbar` 为 true，否则报错。要先关掉环境里的程序，下次启动程序时生效。
 - `env delete` 只在用户要删时用：环境里有用户装的游戏和存档。它不直接删，移到废纸篓，在访达里能放回；倒废纸篓由用户自己决定。
   环境的运行时不可用时会拒绝（没法确认里面的程序都停了），要用户确认没有程序在运行后才能加 `--force`。
 

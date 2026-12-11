@@ -88,6 +88,12 @@ pub struct EnvConfig {
     /// 已经写进环境的 DPI。和 `dpi` 不一样时（比如刚用 `env set --dpi` 改过），启动程序前运行时会写进去。
     #[serde(default = "default_dpi")]
     pub dpi_applied: u32,
+    /// Windows 外壳：Mac 屏幕底部出一条 Windows 任务栏，有开始菜单，环境里的程序在上面有按钮（ADR 0037）。默认关。
+    #[serde(default)]
+    pub shell: bool,
+    /// 已经写进环境的外壳设置。环境里没写过等于关。
+    #[serde(default)]
+    pub shell_applied: bool,
 }
 
 impl EnvConfig {
@@ -108,6 +114,8 @@ impl EnvConfig {
             // retina 默认开着，所以新环境默认 192。
             dpi: RETINA_DPI,
             dpi_applied: DEFAULT_DPI,
+            shell: false,
+            shell_applied: false,
         })
     }
 
@@ -197,6 +205,7 @@ mod tests {
         assert_eq!((cfg.dpi, cfg.dpi_applied), (DEFAULT_DPI, DEFAULT_DPI));
         // 也没有 retina_applied：以前建环境时都写过 Retina 开
         assert!(cfg.retina && cfg.retina_applied);
+        assert!(!cfg.shell && !cfg.shell_applied);
         std::fs::remove_dir_all(home.root()).unwrap();
     }
 

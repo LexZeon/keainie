@@ -40,3 +40,4 @@
 | [0034](0034-run-follows-restart.md) | `keainie run` 认出同名新进程接手（程序自己重启），等它结束 | 已采纳 |
 | [0035](0035-chromium-in-process-gpu.md) | Chromium 程序的 GPU 放在浏览器进程里做（Steam 黑窗口），由 Keainie Wine 加 `--in-process-gpu` | 已采纳 |
 | [0036](0036-retina-follows-main-display.md) | 新环境的 Retina 模式和 DPI 按主屏定；`env set --retina` | 已采纳 |
+| [0037](0037-windows-shell-without-virtual-desktop.md) | Windows 外壳（任务栏、开始菜单）直接放在 Mac 桌面上，不建虚拟桌面；`env set --shell` | 已采纳 |

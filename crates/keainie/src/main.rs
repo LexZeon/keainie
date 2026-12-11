@@ -22,8 +22,10 @@ Keainie（可爱捏）：在 Apple 芯片的 Mac 上运行 Windows 游戏和软�
   keainie cache clean [--json]            删掉下载缓存（下载包装好后本来就会删；这个清以前留下的）
   keainie env list [--json]               列出环境
   keainie env create <名字> [--runtime <id>] [--graphics <后端>] [--avx on|off] [--retina on|off] [--dpi <96～480>]
+                    [--shell on|off]
                                           新建一个隔离环境（一个游戏或启动器一份）；Retina 和 DPI 按主屏定
-  keainie env set <名字> [--graphics <后端>] [--runtime <id>] [--avx on|off] [--retina on|off] [--dpi <96～480>] [--json]
+  keainie env set <名字> [--graphics <后端>] [--runtime <id>] [--avx on|off] [--retina on|off] [--dpi <96～480>]
+                  [--shell on|off] [--json]
                                           改环境的图形后端、运行时（要先装好）、是否向程序声明 AVX/AVX2、Retina 或 DPI。
                                           --avx 新环境默认 off：程序走 SSE 代码，在 Rosetta 下快得多（.NET 浮点快 79%，
                                           x264 编码快 38%）；程序报「需要 AVX」「CPU 不支持」时改成 on
@@ -31,6 +33,8 @@ Keainie（可爱捏）：在 Apple 芯片的 Mac 上运行 Windows 游戏和软�
                                           窗口和字只有一半大，要改成 192 由用户决定。下次启动程序时生效
                                           --retina 新环境按主屏定：Retina 屏开（DPI 192），普通显示器关（DPI 96，
                                           不白白多画 4 倍像素）；换了主屏时可以改，一般和 --dpi 一起改。下次启动程序时生效
+                                          --shell 默认 off；on 时屏幕底部出一条 Windows 任务栏（开始菜单里是装好的程序，
+                                          运行中的程序有按钮），程序都关掉后它也退出。下次启动程序时生效
   keainie env delete <名字> [--force] [--json]
                                           删除环境：先停掉里面的程序，再整个移到废纸篓（可以在访达里放回）；
                                           运行时不可用、没法确认程序都停了时要加 --force
@@ -99,6 +103,9 @@ fn real_main() -> Result<ExitCode> {
                     }
                     if f.dxmt() {
                         feats.push("DXMT");
+                    }
+                    if f.shell_taskbar {
+                        feats.push("Windows 外壳");
                     }
                     let feats =
                         if feats.is_empty() { String::new() } else { format!("  支持 {}", feats.join("、")) };
@@ -195,29 +202,41 @@ fn real_main() -> Result<ExitCode> {
                 Some(id) => Some(pick_runtime(&home, Some(id))?.info().id.clone()),
                 None => None,
             };
-            let avx = avx_opt(rest)?;
-            let retina = on_off(rest, "--retina")?;
-            let dpi = opt(rest, "--dpi")?.map(keainie_core::env::parse_dpi).transpose()?;
-            if graphics.is_none() && runtime.is_none() && avx.is_none() && retina.is_none() && dpi.is_none() {
-                bail!("要给 --graphics <后端>、--runtime <id>、--avx on|off、--retina on|off 或 --dpi <96～480>");
+            let want = EnvChanges {
+                graphics,
+                runtime: runtime.as_deref(),
+                avx: avx_opt(rest)?,
+                retina: on_off(rest, "--retina")?,
+                dpi: opt(rest, "--dpi")?.map(keainie_core::env::parse_dpi).transpose()?,
+                shell: on_off(rest, "--shell")?,
+            };
+            if want.is_empty() {
+                bail!(
+                    "要给 --graphics <后端>、--runtime <id>、--avx on|off、--retina on|off、--dpi <96～480> 或 --shell on|off"
+                );
             }
             // 换运行时或 AVX 设置前等旧的 wineserver 退出：程序结束后它还会留几秒。
             // - 换运行时：这时启动的程序会连到旧的服务端（实测同一个 Wine 慢约 3%；版本不同时直接报协议不匹配）。
             // - 换 AVX：IsProcessorFeaturePresent 和异常时保存哪些寄存器（XState）由会话里第一个进程填写，
             //   旧会话没结束时新程序的 cpuid 和它们对不上（实测 cpuid 说有 AVX，IsProcessorFeaturePresent 说没有）。
             // - 换 DPI、Retina：每个进程启动时读一次，旧会话里的程序（比如桌面进程 explorer）还按旧的画。
+            // - 换外壳：任务栏是会话的桌面进程，旧会话里还是原来的样子。
             // 还有程序在运行就不改。
-            let new_session = runtime.as_deref().is_some_and(|r| r != cfg.runtime)
-                || avx.is_some_and(|a| a != cfg.advertise_avx)
-                || retina.is_some_and(|r| r != cfg.retina)
-                || dpi.is_some_and(|d| d != cfg.dpi);
+            let new_session = want.runtime.is_some_and(|r| r != cfg.runtime)
+                || want.avx.is_some_and(|a| a != cfg.advertise_avx)
+                || want.retina.is_some_and(|r| r != cfg.retina)
+                || want.dpi.is_some_and(|d| d != cfg.dpi)
+                || want.shell.is_some_and(|s| s != cfg.shell);
             if new_session {
                 if let Ok(old) = pick_runtime(&home, Some(&cfg.runtime)) {
                     old.wait_idle(&home, &cfg, std::time::Duration::from_secs(15))
                         .with_context(|| format!("环境 {name} 里还有程序在运行，先关掉它们再改"))?;
                 }
             }
-            let changed = apply_env_set(&mut cfg, graphics, runtime.as_deref(), avx, retina, dpi);
+            let changed = apply_env_set(&mut cfg, &want);
+            if cfg.shell && (changed.contains(&"shell") || changed.contains(&"runtime")) {
+                check_shell(&pick_runtime(&home, Some(&cfg.runtime))?, &cfg)?;
+            }
             if !changed.is_empty() {
                 cfg.save(&dir)?;
             }
@@ -232,14 +251,16 @@ fn real_main() -> Result<ExitCode> {
                         "advertise_avx": cfg.advertise_avx,
                         "retina": cfg.retina,
                         "dpi": cfg.dpi,
+                        "shell": cfg.shell,
                     })
                 );
             } else {
                 let what = if changed.is_empty() { "没有改动" } else { "改好了" };
                 let avx = if cfg.advertise_avx { "声明" } else { "不声明" };
                 let retina = if cfg.retina { "开" } else { "关" };
+                let shell = if cfg.shell { "，Windows 外壳开" } else { "" };
                 println!(
-                    "环境 {name} {what}：运行时 {}，图形后端 {}，{avx} AVX，Retina {retina}，DPI {}",
+                    "环境 {name} {what}：运行时 {}，图形后端 {}，{avx} AVX，Retina {retina}，DPI {}{shell}",
                     cfg.runtime,
                     cfg.graphics.id(),
                     cfg.dpi
@@ -283,6 +304,7 @@ fn real_main() -> Result<ExitCode> {
                 for e in &envs {
                     let avx = if e.advertise_avx { "" } else { "  不声明 AVX" };
                     let retina = if e.retina { "开" } else { "关" };
+                    let avx = if e.shell { format!("{avx}  Windows 外壳") } else { avx.to_string() };
                     println!(
                         "{}  运行时 {}  图形 {}  Retina {retina}  DPI {}{avx}",
                         e.name,
@@ -338,36 +360,68 @@ fn on_off(rest: &[&str], key: &str) -> Result<Option<bool>> {
     }
 }
 
-/// 按 `env set` 的参数改环境配置，返回改了哪些项（"graphics"、"runtime"、"advertise_avx"、"retina"、"dpi"）；
-/// 值没变的不算。Retina 和 DPI 只改配置，下次启动程序前运行时再写进环境。
-fn apply_env_set(
-    cfg: &mut EnvConfig,
+/// 开着 Windows 外壳的环境，运行时要带补丁 0004：没有它的话 explorer 不会在 Mac 桌面上显示任务栏，
+/// 设置等于没生效（Wine 原来的做法要建虚拟桌面，会把显示器合成一个、让程序以为分辨率真的变了，不用，ADR 0037）。
+fn check_shell(rt: &keainie_wine::WineRuntime, cfg: &EnvConfig) -> Result<()> {
+    let info = rt.info();
+    if cfg.shell && !info.features.shell_taskbar {
+        bail!(
+            "运行时 {} 不支持 Windows 外壳（要 Keainie Wine k5 起；runtime list --json 里 features.shell_taskbar 为 true 的才行）",
+            info.id
+        );
+    }
+    Ok(())
+}
+
+/// `env set` 要改的项；`None` 是不改。
+#[derive(Default)]
+struct EnvChanges<'a> {
     graphics: Option<GraphicsBackend>,
-    runtime: Option<&str>,
+    runtime: Option<&'a str>,
     avx: Option<bool>,
     retina: Option<bool>,
     dpi: Option<u32>,
-) -> Vec<&'static str> {
+    shell: Option<bool>,
+}
+
+impl EnvChanges<'_> {
+    fn is_empty(&self) -> bool {
+        self.graphics.is_none()
+            && self.runtime.is_none()
+            && self.avx.is_none()
+            && self.retina.is_none()
+            && self.dpi.is_none()
+            && self.shell.is_none()
+    }
+}
+
+/// 按 `env set` 的参数改环境配置，返回改了哪些项（"graphics"、"runtime"、"advertise_avx"、"retina"、"dpi"、"shell"）；
+/// 值没变的不算。Retina、DPI、外壳只改配置，下次启动程序前运行时再写进环境。
+fn apply_env_set(cfg: &mut EnvConfig, want: &EnvChanges) -> Vec<&'static str> {
     let mut changed = Vec::new();
-    if let Some(g) = graphics.filter(|g| *g != cfg.graphics) {
+    if let Some(g) = want.graphics.filter(|g| *g != cfg.graphics) {
         cfg.graphics = g;
         changed.push("graphics");
     }
-    if let Some(r) = runtime.filter(|r| *r != cfg.runtime) {
+    if let Some(r) = want.runtime.filter(|r| *r != cfg.runtime) {
         cfg.runtime = r.to_string();
         changed.push("runtime");
     }
-    if let Some(a) = avx.filter(|a| *a != cfg.advertise_avx) {
+    if let Some(a) = want.avx.filter(|a| *a != cfg.advertise_avx) {
         cfg.advertise_avx = a;
         changed.push("advertise_avx");
     }
-    if let Some(r) = retina.filter(|r| *r != cfg.retina) {
+    if let Some(r) = want.retina.filter(|r| *r != cfg.retina) {
         cfg.retina = r;
         changed.push("retina");
     }
-    if let Some(d) = dpi.filter(|d| *d != cfg.dpi) {
+    if let Some(d) = want.dpi.filter(|d| *d != cfg.dpi) {
         cfg.dpi = d;
         changed.push("dpi");
+    }
+    if let Some(s) = want.shell.filter(|s| *s != cfg.shell) {
+        cfg.shell = s;
+        changed.push("shell");
     }
     changed
 }
@@ -418,9 +472,13 @@ fn env_create(home: &Home, name: &str, rest: &[&str]) -> Result<()> {
     if let Some(r) = on_off(rest, "--retina")? {
         cfg.retina = r;
     }
+    if let Some(s) = on_off(rest, "--shell")? {
+        cfg.shell = s;
+    }
     if let Some(d) = opt(rest, "--dpi")? {
         cfg.dpi = keainie_core::env::parse_dpi(d)?;
     }
+    check_shell(&rt, &cfg)?;
     rt.init_env(home, &mut cfg)?;
     // 初始化成功后才写配置：配置文件存在就代表环境可用。
     cfg.save(&dir)?;
@@ -524,24 +582,41 @@ mod tests {
     fn env_set_reports_only_real_changes() {
         let mut cfg = EnvConfig::new("t", "keainie-wine-cx26.3.0-k1").unwrap();
         let g = cfg.graphics;
-        // 新环境默认不声明 AVX（ADR 0026）
-        assert!(!cfg.advertise_avx);
+        // 新环境默认不声明 AVX（ADR 0026），外壳默认关（ADR 0037）
+        assert!(!cfg.advertise_avx && !cfg.shell);
         // 值没变：不算改动
-        assert!(apply_env_set(&mut cfg, Some(g), Some("keainie-wine-cx26.3.0-k1"), Some(false), Some(true), Some(192))
-            .is_empty());
-        assert_eq!(apply_env_set(&mut cfg, None, Some("keainie-wine-cx26.3.0-k2"), None, None, None), vec!["runtime"]);
+        let same = EnvChanges {
+            graphics: Some(g),
+            runtime: Some("keainie-wine-cx26.3.0-k1"),
+            avx: Some(false),
+            retina: Some(true),
+            dpi: Some(192),
+            shell: Some(false),
+        };
+        assert!(apply_env_set(&mut cfg, &same).is_empty());
+        let runtime = EnvChanges { runtime: Some("keainie-wine-cx26.3.0-k2"), ..Default::default() };
+        assert_eq!(apply_env_set(&mut cfg, &runtime), vec!["runtime"]);
         assert_eq!(cfg.runtime, "keainie-wine-cx26.3.0-k2");
-        assert_eq!(apply_env_set(&mut cfg, Some(GraphicsBackend::Wined3d), None, None, None, None), vec!["graphics"]);
+        let graphics = EnvChanges { graphics: Some(GraphicsBackend::Wined3d), ..Default::default() };
+        assert_eq!(apply_env_set(&mut cfg, &graphics), vec!["graphics"]);
         assert_eq!(cfg.graphics, GraphicsBackend::Wined3d);
-        assert_eq!(apply_env_set(&mut cfg, None, None, Some(true), None, None), vec!["advertise_avx"]);
+        assert_eq!(
+            apply_env_set(&mut cfg, &EnvChanges { avx: Some(true), ..Default::default() }),
+            vec!["advertise_avx"]
+        );
         assert!(cfg.advertise_avx);
         // DPI 只改想要的值，写进环境的事留给下次启动前（dpi_applied 不动）
         let applied = cfg.dpi_applied;
-        assert_eq!(apply_env_set(&mut cfg, None, None, None, None, Some(144)), vec!["dpi"]);
+        assert_eq!(apply_env_set(&mut cfg, &EnvChanges { dpi: Some(144), ..Default::default() }), vec!["dpi"]);
         assert_eq!((cfg.dpi, cfg.dpi_applied), (144, applied));
         // Retina 也一样：只改配置
         let applied = cfg.retina_applied;
-        assert_eq!(apply_env_set(&mut cfg, None, None, None, Some(false), Some(96)), vec!["retina", "dpi"]);
+        let display = EnvChanges { retina: Some(false), dpi: Some(96), ..Default::default() };
+        assert_eq!(apply_env_set(&mut cfg, &display), vec!["retina", "dpi"]);
         assert_eq!((cfg.retina, cfg.retina_applied), (false, applied));
+        // 外壳也是
+        assert_eq!(apply_env_set(&mut cfg, &EnvChanges { shell: Some(true), ..Default::default() }), vec!["shell"]);
+        assert!(cfg.shell && !cfg.shell_applied);
+        assert!(EnvChanges::default().is_empty());
     }
 }

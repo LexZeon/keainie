@@ -1,0 +1,97 @@
+From: Keainie contributors
+Subject: [PATCH] explorer: Show the taskbar on the host's desktop, keep it on mode changes.
+
+The shell (taskbar and start menu) is only shown on a virtual desktop: on the
+host's own desktop explorer docks the tray icons in the host instead. The Mac
+driver has no virtual desktop window, and turning one on changes what programs
+see: the monitors are merged into one, the work area no longer leaves out the
+menu bar and the Dock, and a program that changes the display mode is told the
+screen really has the new size, so a full-screen game draws in one corner.
+
+With this patch a desktop that is named "shell" (EnableShell) but has no size
+shows the full taskbar on the host's desktop, along the bottom of the primary
+monitor's work area, so it stays clear of the menu bar and the Dock. Programs
+see the same monitors, work area and display modes as without the shell.
+
+The taskbar was also hidden when a program changed the display mode
+(WM_DISPLAYCHANGE), because show_systray is off whenever the taskbar is on.
+It now stays and moves to the new work area.
+
+License: LGPL-2.1-or-later, the same as the file it changes.
+---
+--- a/programs/explorer/systray.c	2026-12-11 06:26:39
++++ b/programs/explorer/systray.c	2026-12-11 06:26:39
+@@ -112,6 +112,7 @@
+ static BOOL enable_taskbar; /* show full taskbar, with dedicated systray area */
+ static BOOL show_systray; /* show a standalone systray window */
+ static BOOL enable_dock; /* allow systray icons to be docked in the host systray */
++static BOOL taskbar_on_root; /* Keainie: full taskbar on the host's own desktop, in the primary work area */
+ static BOOL no_tray_items; /* hide the systray and all systray icons */
+ 
+ static int icon_cx, icon_cy, tray_width, tray_height;
+@@ -1061,6 +1062,7 @@
+ 
+ static void do_show_systray(void)
+ {
++    RECT area;
+     SIZE size;
+     NONCLIENTMETRICSW ncm;
+     HFONT font;
+@@ -1089,10 +1091,19 @@
+     ReleaseDC( 0, hdc );
+     DeleteObject( font );
+ 
+-    tray_width = GetSystemMetrics( SM_CXSCREEN );
++    SetRect( &area, 0, 0, GetSystemMetrics( SM_CXSCREEN ), GetSystemMetrics( SM_CYSCREEN ) );
++    if (taskbar_on_root)
++    {
++        /* keep clear of the host's menu bar and dock */
++        MONITORINFO info = {.cbSize = sizeof(info)};
++        POINT origin = {0, 0};
++
++        if (GetMonitorInfoW( MonitorFromPoint( origin, MONITOR_DEFAULTTOPRIMARY ), &info )) area = info.rcWork;
++    }
++    tray_width = area.right - area.left;
+     tray_height = max( icon_cy, size.cy );
+     start_button_width = size.cx;
+-    SetWindowPos( tray_window, 0, 0, GetSystemMetrics( SM_CYSCREEN ) - tray_height,
++    SetWindowPos( tray_window, 0, area.left, area.bottom - tray_height,
+                   tray_width, tray_height, SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW );
+     sync_taskbar_buttons();
+ }
+@@ -1105,8 +1116,10 @@
+         return handle_incoming((HWND)wparam, (COPYDATASTRUCT *)lparam);
+ 
+     case WM_DISPLAYCHANGE:
+-        if (!show_systray) do_hide_systray();
+-        else if (!nb_displayed && !enable_taskbar) do_hide_systray();
++        /* Keainie: the taskbar stays when a program changes the display mode */
++        if (enable_taskbar) do_show_systray();
++        else if (!show_systray) do_hide_systray();
++        else if (!nb_displayed) do_hide_systray();
+         else do_show_systray();
+         break;
+ 
+@@ -1213,12 +1226,21 @@
+     icon_cx = GetSystemMetrics( SM_CXSMICON ) + 2*ICON_BORDER;
+     icon_cy = GetSystemMetrics( SM_CYSMICON ) + 2*ICON_BORDER;
+ 
+-    if (arg_using_root)
++    if (arg_using_root && !arg_enable_shell)
+     {
+         show_systray = arg_show_systray;
+         enable_taskbar = FALSE;
+         enable_dock = TRUE;
+     }
++    else if (arg_using_root)
++    {
++        /* Keainie: the shell on the host's desktop, without a virtual desktop */
++        TRACE( "keainie: taskbar on the host desktop\n" );
++        show_systray = FALSE;
++        enable_taskbar = TRUE;
++        enable_dock = FALSE;
++        taskbar_on_root = TRUE;
++    }
+     else
+     {
+         show_systray = arg_show_systray && !arg_enable_shell;

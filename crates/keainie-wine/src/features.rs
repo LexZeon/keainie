@@ -12,11 +12,14 @@ pub fn probe(entry: &Path) -> Features {
     let ntdll = std::fs::read(unix.join("ntdll.so")).unwrap_or_default();
     let winemac = std::fs::read(unix.join("winemac.so")).unwrap_or_default();
     let (mono, gecko) = addons(entry);
-    let kernelbase = entry
-        .parent()
-        .and_then(Path::parent)
-        .and_then(|root| std::fs::read(root.join("lib/wine/x86_64-windows/kernelbase.dll")).ok())
-        .unwrap_or_default();
+    let windows_file = |name: &str| {
+        entry
+            .parent()
+            .and_then(Path::parent)
+            .and_then(|root| std::fs::read(root.join("lib/wine/x86_64-windows").join(name)).ok())
+            .unwrap_or_default()
+    };
+    let kernelbase = windows_file("kernelbase.dll");
     Features {
         msync: contains(&ntdll, b"WINEMSYNC\0"),
         dxmt_hooks: contains(&winemac, b"_macdrv_functions\0"),
@@ -26,11 +29,16 @@ pub fn probe(entry: &Path) -> Features {
         gstreamer: unix.join("winegstreamer.so").is_file(),
         // 补丁 0003 读的注册表键名（UTF-16）
         in_process_gpu: contains(&kernelbase, &utf16le(IN_PROCESS_GPU_KEY)),
+        // 补丁 0004 在 explorer 里加的一行日志
+        shell_taskbar: contains(&windows_file("explorer.exe"), SHELL_TASKBAR_MARK),
     }
 }
 
 /// 补丁 0003（patches/wine/）在 kernelbase 里读的注册表键。
 const IN_PROCESS_GPU_KEY: &str = r"Software\Keainie\InProcessGpu";
+
+/// 补丁 0004（patches/wine/）在 explorer 里的日志文字。
+const SHELL_TASKBAR_MARK: &[u8] = b"keainie: taskbar on the host desktop";
 
 fn utf16le(s: &str) -> Vec<u8> {
     s.encode_utf16().flat_map(u16::to_le_bytes).collect()
@@ -120,6 +128,10 @@ mod tests {
         assert!(!probe(&entry).in_process_gpu);
         std::fs::write(win64.join("kernelbase.dll"), utf16le(r"..Software\Keainie\InProcessGpu..")).unwrap();
         assert!(probe(&entry).in_process_gpu);
+        // explorer 里有补丁 0004 的日志文字才算
+        assert!(!probe(&entry).shell_taskbar);
+        std::fs::write(win64.join("explorer.exe"), b"..keainie: taskbar on the host desktop\n..").unwrap();
+        assert!(probe(&entry).shell_taskbar);
         std::fs::remove_dir_all(&root).unwrap();
     }
 

@@ -99,9 +99,12 @@ pub fn pending_settings(from: u32) -> impl Iterator<Item = &'static PrefixSettin
     PREFIX_SETTINGS.iter().filter(move |s| s.rev > from)
 }
 
-/// 环境里的 Retina、DPI 和配置不一样的那几项，写成 `reg add` 参数。
-pub fn display_adds(cfg: &EnvConfig) -> Vec<Vec<String>> {
+/// 环境里的 Retina、DPI、外壳和配置不一样的那几项，写成 `reg add` 参数。
+pub fn config_adds(cfg: &EnvConfig) -> Vec<Vec<String>> {
     let mut adds = Vec::new();
+    if cfg.shell_applied != cfg.shell {
+        adds.push(shell_args(cfg.shell));
+    }
     if cfg.retina_applied != cfg.retina {
         adds.push(retina_args(cfg.retina));
     }
@@ -109,6 +112,13 @@ pub fn display_adds(cfg: &EnvConfig) -> Vec<Vec<String>> {
         adds.push(dpi_args(cfg.dpi));
     }
     adds
+}
+
+/// Windows 外壳的开关：程序默认进的桌面。叫 `shell` 的桌面带任务栏和开始菜单（Wine 的 explorer 认这个名字）；
+/// Mac 驱动没有虚拟桌面，所以它不是一个窗口，而是屏幕底部的任务栏。`Default` 和没写一样。
+pub fn shell_args(on: bool) -> Vec<String> {
+    let desktop = if on { "shell" } else { "Default" };
+    ["reg", "add", r"HKCU\Software\Wine\Explorer", "/v", "Desktop", "/d", desktop, "/f"].map(String::from).into()
 }
 
 /// 把 DPI 写进环境的命令参数（和 winecfg 写的是同一个值）。
@@ -357,16 +367,17 @@ impl WineRuntime {
 
     /// `cfg.dpi` 和已经写进环境的不一样时写进去。写了返回 true，调用方负责保存配置。
     /// Wine 的每个进程启动时读一次 DPI，所以只对之后启动的程序生效。
-    /// 把改过的 Retina、DPI 设置写进环境（一次 `reg import`），返回有没有写。
-    fn apply_display(&self, home: &Home, cfg: &mut EnvConfig, log_path: &Path) -> Result<bool> {
-        let adds = display_adds(cfg);
+    /// 把改过的 Retina、DPI、外壳设置写进环境（一次 `reg import`），返回有没有写。
+    fn apply_config(&self, home: &Home, cfg: &mut EnvConfig, log_path: &Path) -> Result<bool> {
+        let adds = config_adds(cfg);
         if adds.is_empty() {
             return Ok(false);
         }
         self.import_reg(home, cfg, &adds, log_path)
-            .with_context(|| format!("写入 Retina、DPI 设置失败，日志：{}", log_path.display()))?;
+            .with_context(|| format!("写入 Retina、DPI、外壳设置失败，日志：{}", log_path.display()))?;
         cfg.retina_applied = cfg.retina;
         cfg.dpi_applied = cfg.dpi;
+        cfg.shell_applied = cfg.shell;
         Ok(true)
     }
 
@@ -458,9 +469,13 @@ impl Runtime for WineRuntime {
         if cfg.dpi != keainie_core::env::DEFAULT_DPI {
             batch.push(dpi_args(cfg.dpi));
         }
+        if cfg.shell {
+            batch.push(shell_args(true));
+        }
         self.import_reg(home, cfg, &batch, &log_path)?;
         cfg.retina_applied = cfg.retina;
         cfg.dpi_applied = cfg.dpi;
+        cfg.shell_applied = cfg.shell;
         // 结束初始化的会话（约 0.2 秒，注册表照常存盘）：它的桌面进程是在写 Retina 之前启动的，
         // 会话没结束时接着运行的程序拿到的是旧的屏幕大小（Retina 屏上报成一半，实测 1280x720 而不是 2560x1440）。
         // 自己等它退出要 3.5 秒。
@@ -468,15 +483,15 @@ impl Runtime for WineRuntime {
     }
 
     fn upgrade_env(&self, home: &Home, cfg: &mut EnvConfig) -> Result<bool> {
-        if cfg.prefix_rev >= latest_prefix_rev() && display_adds(cfg).is_empty() {
+        if cfg.prefix_rev >= latest_prefix_rev() && config_adds(cfg).is_empty() {
             return Ok(false);
         }
         std::fs::create_dir_all(home.logs())?;
         let log_path = home.logs().join(format!("{}-upgrade.log", cfg.name));
         let before = cfg.prefix_rev;
         self.apply_settings(home, cfg, &log_path, None)?;
-        let display = self.apply_display(home, cfg, &log_path)?;
-        Ok(cfg.prefix_rev != before || display)
+        let config = self.apply_config(home, cfg, &log_path)?;
+        Ok(cfg.prefix_rev != before || config)
     }
 
     fn stop_env(&self, home: &Home, cfg: &EnvConfig) -> Result<()> {
@@ -663,12 +678,21 @@ mod tests {
     fn display_changes_are_written_together() {
         let mut cfg = EnvConfig::new("g", "r").unwrap();
         (cfg.retina_applied, cfg.dpi_applied) = (cfg.retina, cfg.dpi);
-        assert!(display_adds(&cfg).is_empty());
+        assert!(config_adds(&cfg).is_empty());
         // 换到普通显示器：Retina 关、DPI 96，两项一起写
         (cfg.retina, cfg.dpi) = (false, 96);
-        assert_eq!(display_adds(&cfg), vec![retina_args(false), dpi_args(96)]);
+        assert_eq!(config_adds(&cfg), vec![retina_args(false), dpi_args(96)]);
         cfg.retina_applied = false;
-        assert_eq!(display_adds(&cfg), vec![dpi_args(96)]);
+        assert_eq!(config_adds(&cfg), vec![dpi_args(96)]);
+        // 外壳：开和关都是写同一个值，能合进 reg import
+        cfg.dpi_applied = 96;
+        cfg.shell = true;
+        assert_eq!(config_adds(&cfg), vec![shell_args(true)]);
+        assert_eq!(
+            reg_add_entry(&shell_args(true)).unwrap(),
+            "[HKEY_CURRENT_USER\\Software\\Wine\\Explorer]\r\n\"Desktop\"=\"shell\"\r\n"
+        );
+        assert!(shell_args(false).contains(&"Default".to_string()));
     }
 
     #[test]
