@@ -194,6 +194,9 @@ pub fn plan(home: &Home, path: &Path, unpack: bool) -> Result<Plan> {
         }
         Kind::Archive => {
             let u = archive::unpack(&program, unpack)?;
+            if u.size > archive::BIG {
+                notes.push(format!("解压出来约 {}，要一会儿", archive::human(u.size)));
+            }
             let inspection = match (&u.program, u.extracted) {
                 (Some(p), true) => {
                     let i = pe::inspect(p)?;

@@ -5,6 +5,8 @@
 //! - 有密码的压缩包：没有终端时 tar 自己重试后失败（错误里有 passphrase）；
 //! - Windows 上做的 zip 文件名常是本地代码页（简体中文是 GBK）、没有 UTF-8 标记：不加参数时解压失败
 //!   （Illegal byte sequence），加 `--options hdrcharset=CP936` 就对了。7z、RAR 的文件名本来就是 Unicode。
+//! - tar 不会把压缩包的「从网上下载」标记（com.apple.quarantine）传给解出来的文件（访达的归档实用工具会传）。
+//!   不补上的话，压缩包里夹带的 Mac 程序、脚本解出来就没有 Gatekeeper 检查了，所以解压后照样写上（顾问审查 9651f0b）。
 
 use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
@@ -31,7 +33,12 @@ pub struct Unpacked {
     /// zip 文件名用的 Windows 代码页（不是 UTF-8 时才有）。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub charset: Option<String>,
+    /// 解压出来的总大小（字节，按压缩包里写的；已经解压好的是 0）。
+    pub size: u64,
 }
+
+/// 解压出来超过这么大时提醒一句。
+pub const BIG: u64 = 20 << 30;
 
 /// 准备压缩包：解压过的（文件夹里有记号）直接用；`extract` 为 false 时只看目录不解压。
 pub fn unpack(archive: &Path, extract: bool) -> Result<Unpacked> {
@@ -40,15 +47,54 @@ pub fn unpack(archive: &Path, extract: bool) -> Result<Unpacked> {
         return found(dest, &stem, None);
     }
     let charset = zip_charset(archive)?;
+    let (entries, size) = list(archive, charset.as_deref())?;
+    // 压缩炸弹、磁盘快满：按压缩包里写的大小先算一下（预览时就能说）
+    let parent = archive.parent().context("压缩包没有上级目录")?;
+    if let Some(free) = free_space(parent) {
+        if size > free / 10 * 9 {
+            bail!(
+                "{} 解压出来要 {}，{} 所在的磁盘只剩 {}：先腾出空间再打开",
+                archive.display(),
+                human(size),
+                parent.display(),
+                human(free)
+            );
+        }
+    }
     if !extract {
-        let (_, rel) = strip_root(&list(archive, charset.as_deref())?);
+        let (_, rel) = strip_root(&entries);
         let dest = free_dest(archive)?;
         let candidates = choose(&rel, &stem);
         let program = (candidates.len() == 1).then(|| dest.join(&candidates[0]));
-        return Ok(Unpacked { dest, program, extracted: false, candidates: exes(&rel), charset });
+        return Ok(Unpacked { dest, program, extracted: false, candidates: exes(&rel), charset, size });
     }
     let dest = extract_to(archive, charset.as_deref())?;
-    found(dest, &stem, charset)
+    Ok(Unpacked { size, ..found(dest, &stem, charset)? })
+}
+
+/// 给人看的大小。
+pub fn human(bytes: u64) -> String {
+    if bytes >= 1 << 30 {
+        format!("{:.1} GB", bytes as f64 / (1u64 << 30) as f64)
+    } else {
+        format!("{} MB", bytes.div_ceil(1 << 20))
+    }
+}
+
+/// 文件夹所在磁盘的剩余空间（`df -Pk`）；读不出来时返回 None，不挡解压。
+fn free_space(dir: &Path) -> Option<u64> {
+    let out = Command::new("/bin/df").arg("-Pk").arg(dir).stdin(Stdio::null()).output().ok()?;
+    df_available(&String::from_utf8_lossy(&out.stdout))
+}
+
+/// `df -Pk` 输出里的剩余 KB：「使用率%」那一列前面那个数。设备名、挂载点里可能有空格，不按列号数。
+fn df_available(text: &str) -> Option<u64> {
+    let line = text.lines().nth(1)?;
+    let words: Vec<&str> = line.split_whitespace().collect();
+    let pct = words
+        .iter()
+        .position(|w| w.len() > 1 && w.ends_with('%') && w[..w.len() - 1].bytes().all(|b| b.is_ascii_digit()))?;
+    words.get(pct.checked_sub(1)?)?.parse::<u64>().ok().map(|kb| kb * 1024)
 }
 
 /// 解压好的文件夹里找程序。
@@ -63,7 +109,7 @@ fn found(dest: PathBuf, stem: &str, charset: Option<String>) -> Result<Unpacked>
         }
         _ => None,
     };
-    Ok(Unpacked { dest, program, extracted: true, candidates: exes(&rel), charset })
+    Ok(Unpacked { dest, program, extracted: true, candidates: exes(&rel), charset, size: 0 })
 }
 
 fn stem(archive: &Path) -> String {
@@ -84,17 +130,41 @@ fn tar(charset: Option<&str>) -> Command {
     c
 }
 
-/// 压缩包里的文件（不含文件夹），按 `/` 分隔。
-fn list(archive: &Path, charset: Option<&str>) -> Result<Vec<String>> {
-    let out = tar(charset).arg("-tf").arg(archive).output().context("运行 tar 失败")?;
+/// 压缩包里的文件（不含文件夹，按 `/` 分隔）和解压出来的总大小。
+fn list(archive: &Path, charset: Option<&str>) -> Result<(Vec<String>, u64)> {
+    let out = tar(charset).arg("-tvf").arg(archive).output().context("运行 tar 失败")?;
     if !out.status.success() {
         bail!("{}", failure(archive, &out.stderr));
     }
-    Ok(String::from_utf8_lossy(&out.stdout)
-        .lines()
-        .filter(|l| !l.is_empty() && !l.ends_with('/'))
-        .map(str::to_string)
-        .collect())
+    let mut size = 0u64;
+    let mut names = Vec::new();
+    for (bytes, name) in String::from_utf8_lossy(&out.stdout).lines().filter_map(parse_tv) {
+        size = size.saturating_add(bytes);
+        if !name.ends_with('/') {
+            names.push(name);
+        }
+    }
+    Ok((names, size))
+}
+
+/// `tar -tv` 的一行：权限、链接数、属主、属组、大小、月、日、时间（或年份），然后是名字；
+/// 符号链接后面有 ` -> 目标`，硬链接有 ` link to 目标`。
+fn parse_tv(line: &str) -> Option<(u64, String)> {
+    let mut rest = line;
+    let mut fields = Vec::with_capacity(8);
+    for _ in 0..8 {
+        rest = rest.trim_start();
+        let end = rest.find(char::is_whitespace)?;
+        fields.push(&rest[..end]);
+        rest = &rest[end..];
+    }
+    let mut name = rest.strip_prefix(' ')?;
+    match fields[0].chars().next()? {
+        'l' => name = name.split_once(" -> ").map_or(name, |(n, _)| n),
+        'h' => name = name.split_once(" link to ").map_or(name, |(n, _)| n),
+        _ => {}
+    }
+    Some((fields[4].parse().ok()?, name.to_string()))
 }
 
 /// zip 的文件名不是 UTF-8 时用哪个代码页。
@@ -116,13 +186,16 @@ fn zip_charset(archive: &Path) -> Result<Option<String>> {
 }
 
 /// 用户在 Mac 上设置的语言里，第一个有 Windows 本地代码页的（和 Windows 按系统区域定代码页一样）；都没有用 437。
+/// iconv 认得这些名字（`iconv -l`）。
 fn codepage_for(langs: &[&str]) -> &'static str {
     langs
         .iter()
         .find_map(|l| {
             let l = l.to_ascii_lowercase();
             let is = |p: &str| l == p || l.starts_with(&format!("{p}-"));
-            if is("zh-hant") || is("zh-tw") || is("zh-hk") || is("zh-mo") {
+            let any = |ps: &[&str]| ps.iter().any(|p| is(p));
+            // Windows 按区域用的 OEM 代码页（zip 文件名用它）；英语排在前面的双语用户，跳过英语看下一个语言
+            if any(&["zh-hant", "zh-tw", "zh-hk", "zh-mo"]) {
                 Some("CP950")
             } else if is("zh") {
                 Some("CP936")
@@ -130,6 +203,18 @@ fn codepage_for(langs: &[&str]) -> &'static str {
                 Some("CP932")
             } else if is("ko") {
                 Some("CP949")
+            } else if any(&["ru", "uk", "be", "bg"]) {
+                Some("CP866")
+            } else if any(&["pl", "cs", "sk", "hu", "sl", "hr", "ro", "bs"]) {
+                Some("CP852")
+            } else if any(&["de", "fr", "es", "it", "pt", "nl", "ca", "da", "sv", "nb", "no", "nn", "fi", "is"]) {
+                Some("CP850")
+            } else if is("tr") {
+                Some("CP857")
+            } else if is("el") {
+                Some("CP737")
+            } else if is("he") {
+                Some("CP862")
             } else {
                 None
             }
@@ -181,10 +266,43 @@ fn extract_to(archive: &Path, charset: Option<&str>) -> Result<PathBuf> {
         }
         None => std::fs::rename(&staging, &dest)?,
     }
+    // 压缩包带着「从网上下载」的标记的话，原样写到解出来的每个文件、文件夹和链接本身上（-s 不顺着链接写到外面）
+    if let Err(e) = copy_quarantine(archive, &dest) {
+        let _ = std::fs::remove_dir_all(&dest);
+        return Err(e);
+    }
     let meta = std::fs::metadata(archive)?;
     let marker = serde_json::json!({ "archive": archive, "size": meta.len(), "modified": mtime(&meta) });
     std::fs::write(dest.join(MARKER), marker.to_string())?;
     Ok(dest)
+}
+
+const QUARANTINE: &str = "com.apple.quarantine";
+
+/// 把压缩包的 quarantine 值写到 `dest` 和里面的所有东西上；压缩包没有就不写。写不上时报错（解出来的会删掉）。
+fn copy_quarantine(archive: &Path, dest: &Path) -> Result<()> {
+    let Some(value) = quarantine(archive) else { return Ok(()) };
+    let out = Command::new("/usr/bin/xattr")
+        .args(["-w", "-r", "-s", QUARANTINE, &value])
+        .arg(dest)
+        .stdin(Stdio::null())
+        .output()
+        .context("运行 xattr 失败")?;
+    if !out.status.success() {
+        bail!(
+            "给解出来的文件加不上「从网上下载」的标记（{}），为了安全不保留解出来的文件",
+            String::from_utf8_lossy(&out.stderr).trim()
+        );
+    }
+    Ok(())
+}
+
+/// 文件的 quarantine 值（不顺着符号链接）。
+fn quarantine(path: &Path) -> Option<String> {
+    let out =
+        Command::new("/usr/bin/xattr").args(["-s", "-p", QUARANTINE]).arg(path).stdin(Stdio::null()).output().ok()?;
+    let v = String::from_utf8(out.stdout).ok()?.trim_end_matches('\n').to_string();
+    (out.status.success() && !v.is_empty()).then_some(v)
 }
 
 fn mtime(meta: &std::fs::Metadata) -> u64 {
@@ -361,7 +479,11 @@ mod tests {
         assert_eq!(codepage_for(&["zh-HK", "en"]), "CP950");
         assert_eq!(codepage_for(&["ja-JP"]), "CP932");
         assert_eq!(codepage_for(&["ko-KR", "zh-Hans"]), "CP949");
-        assert_eq!(codepage_for(&["en-US", "fr-FR"]), "CP437");
+        assert_eq!(codepage_for(&["en-US", "fr-FR"]), "CP850");
+        assert_eq!(codepage_for(&["en-GB", "ru-RU"]), "CP866");
+        assert_eq!(codepage_for(&["pl"]), "CP852");
+        assert_eq!(codepage_for(&["pt-BR"]), "CP850");
+        assert_eq!(codepage_for(&["en-US", "en-GB"]), "CP437");
         // 前缀要完整：jam 不是日语
         assert_eq!(codepage_for(&["jam"]), "CP437");
     }
@@ -386,13 +508,27 @@ mod tests {
                 .status()
                 .unwrap();
             assert!(ok.success());
+            // 带上「从网上下载」的标记
+            let q = "0083;6760a1b2;Safari;";
+            assert!(Command::new("/usr/bin/xattr")
+                .args(["-w", QUARANTINE, q])
+                .arg(&archive)
+                .status()
+                .unwrap()
+                .success());
             let preview = unpack(&archive, false).unwrap();
             assert!(!preview.extracted && !preview.dest.exists(), "{name}");
+            assert_eq!(preview.size, 2 + 2 + 1, "{name}");
             assert_eq!(preview.program, Some(preview.dest.join("Game.exe")), "{name}");
             let done = unpack(&archive, true).unwrap();
             assert!(done.extracted);
             assert_eq!(done.program.as_deref(), Some(done.dest.join("Game.exe").canonicalize().unwrap().as_path()));
             assert!(done.dest.join("Data/x.dat").is_file(), "顶层文件夹被拿出来了");
+            for p in
+                [done.dest.clone(), done.dest.join("Game.exe"), done.dest.join("Data"), done.dest.join("Data/x.dat")]
+            {
+                assert_eq!(quarantine(&p).as_deref(), Some(q), "{}", p.display());
+            }
             assert_eq!(done.candidates, ["Game.exe"]);
             // 再打开：用同一个文件夹
             let again = unpack(&archive, true).unwrap();
@@ -404,6 +540,30 @@ mod tests {
         assert!(dests.iter().any(|n| n == "Game Pack") && dests.iter().any(|n| n == "Game Pack 2"), "{dests:?}");
         assert!(!dests.iter().any(|n| n.to_string_lossy().contains("unpacking")));
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn listing_and_space() {
+        assert_eq!(
+            parse_tv("-rwxr-xr-x  0 501    0      145509 Dec 11 09:07 My Game/Game.exe"),
+            Some((145509, "My Game/Game.exe".into()))
+        );
+        // 名字里的空格原样保留，旧文件显示年份
+        assert_eq!(parse_tv("-rw-r--r--  0 0      0           5 Jan  2  2019 a  b.txt"), Some((5, "a  b.txt".into())));
+        assert_eq!(parse_tv("drwxr-xr-x  0 0      0           0 Dec 11 09:07 My Game/"), Some((0, "My Game/".into())));
+        assert_eq!(
+            parse_tv("lrwxr-xr-x  0 0      0           0 Dec 11 09:15 My Game/link.exe -> Game.exe"),
+            Some((0, "My Game/link.exe".into()))
+        );
+        assert_eq!(parse_tv("garbage"), None);
+        let df = "Filesystem     1024-blocks      Used Available Capacity  Mounted on\n/dev/disk3s1   482797652 283116372 175086264    62%    /System/Volumes/Data\n";
+        assert_eq!(df_available(df), Some(175086264 * 1024));
+        // 设备名、挂载点带空格
+        let df = "Filesystem 1024-blocks Used Available Capacity Mounted on\nmap auto home 100 50 40 56% /Volumes/My Disk 2\n";
+        assert_eq!(df_available(df), Some(40 * 1024));
+        assert_eq!(df_available(""), None);
+        assert_eq!(human(5), "1 MB");
+        assert_eq!(human(25 << 30), "25.0 GB");
     }
 
     #[test]

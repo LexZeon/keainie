@@ -92,3 +92,4 @@
 | 2026-12-11 | B50c 第二批 .iso：keainie open 只读挂载光盘映像，运行 autorun.inf 的 open= 或 setup.exe。实测 Wine 自己把它接成 D: 光驱（GetDriveType 5、卷标对），带 /auto 参数、当前目录 D:\；程序开着时在访达里换盘接到同一个 D:；Keainie.app 只在「打开方式」里 | [ADR 0057](docs/adr/0057-open-iso.md) |
 | 2026-12-11 | 顾问审查 b607a42：open --dry-run/--no-launch 结束时推出这次挂上的光盘（Keainie.app 确认框点取消不再留盘，实测确认框出来时盘已推出）；程序不能运行时也推出；测试 mounts_a_real_image 在 CI 的 macos-15 上实际挂载一次。防拷贝识别记成 B71 | [ADR 0058](docs/adr/0058-eject-after-preview.md) |
 | 2026-12-11 | B50c 第三批压缩包：keainie open 解压 .zip .7z .rar 到旁边的同名文件夹再运行里面的程序（预览不解压，再打开不重复解压）。实测 7z、GBK 文件名的 zip（按 Mac 语言选 CP936，访达会乱码的这里对了）、有密码的 zip、有两个程序的 zip，以及经 Keainie.app 打开 zip | [ADR 0059](docs/adr/0059-open-archives.md) |
+| 2026-12-11 | 顾问审查 9651f0b（安全）：解压后把压缩包的「从网上下载」标记原样写到解出来的每一项上，压缩包里的 Mac 程序不再绕过 Gatekeeper；解压前查空间（4 MB 内存盘实测拒绝 11 MB 的包）；zip 代码页补上俄语、西欧、中欧等 | [ADR 0060](docs/adr/0060-archive-quarantine-and-space.md) |

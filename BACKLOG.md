@@ -91,3 +91,4 @@
 - B50c 第二批 .iso：keainie open 挂载光盘映像（已挂着的直接用），运行 autorun.inf 指定的程序或 setup.exe，Wine 自己接成光驱盘；Keainie.app 在「打开方式」里认 .iso（ADR 0057）：本轮提交
 - 顾问审查 b607a42：预览和 --no-launch 结束时推出这次挂上的光盘、程序不能运行时也推出；加了在 CI（macos-15）上真的挂载映像的测试（ADR 0058）：本轮提交
 - B50c 第三批压缩包：keainie open 用系统 tar 解压 .zip .7z .rar 到旁边的文件夹（只有一个顶层文件夹时拿出来、记号防重复解压），挑里面的程序运行；中文 zip 按 Mac 的语言选代码页；Keainie.app 认 zip、7z（Alternate）和 rar（ADR 0059）：本轮提交
+- 顾问审查 9651f0b：解出来的文件带上压缩包的 quarantine（xattr -w -r -s）；解压前按 tar -tv 的大小查剩余空间；zip 代码页补上 866/852/850 等（ADR 0060）：本轮提交
