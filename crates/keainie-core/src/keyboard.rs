@@ -6,7 +6,11 @@ const ALTERNATE: u64 = 0x0008_0000;
 
 /// Option 键现在是不是按着。读不到（比如没有图形界面的会话）时当没按。
 pub fn option_held() -> bool {
-    sys::flags() & ALTERNATE != 0
+    option_from_flags(sys::flags())
+}
+
+fn option_from_flags(flags: u64) -> bool {
+    flags & ALTERNATE != 0
 }
 
 #[cfg(target_os = "macos")]
@@ -35,8 +39,10 @@ mod sys {
 #[cfg(test)]
 mod tests {
     #[test]
-    fn no_key_is_held_while_testing() {
-        // 跑测试时没人按键盘；这里主要确认能调用、不会崩
-        assert!(!super::option_held());
+    fn option_is_independent_of_other_modifiers() {
+        for other in [0, 1, 0x0002_0000, 0x0010_0000] {
+            assert!(!super::option_from_flags(other));
+            assert!(super::option_from_flags(other | super::ALTERNATE));
+        }
     }
 }

@@ -168,19 +168,34 @@ const LSREGISTER: &str =
     "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister";
 
 /// 已经装好的运行时还是应用包的话：先在系统里取消它的登记，再改名，最后改 manifest 里的入口。
-fn unbundle_installed(dir: &Path, mut m: RuntimeManifest) -> Result<()> {
+fn unbundle_installed(dir: &Path, m: RuntimeManifest) -> Result<()> {
+    unbundle_if_idle(
+        dir,
+        m,
+        |dir| !crate::procs::running_from(dir).is_empty(),
+        |app| {
+            let _ = Command::new(LSREGISTER).arg("-u").arg(app).stdout(Stdio::null()).stderr(Stdio::null()).status();
+        },
+    )
+}
+
+fn unbundle_if_idle(
+    dir: &Path,
+    mut m: RuntimeManifest,
+    busy: impl FnOnce(&Path) -> bool,
+    unregister: impl FnOnce(&Path),
+) -> Result<()> {
     if !is_bundled(&m.entry) {
         return Ok(());
     }
-    if !crate::procs::running_from(dir).is_empty() {
+    if busy(dir) {
         bail!("运行时 {} 里有程序在运行：等它们结束后再运行一次，就会把它改成普通目录", m.id);
     }
     let bundle = m.entry.components().position(|c| c.as_os_str().to_string_lossy().ends_with(".app"));
     if let Some(n) = bundle {
         let app: PathBuf = m.entry.components().take(n + 1).collect();
         // 取消登记失败（比如系统里本来就没登记）不影响后面
-        let _ =
-            Command::new(LSREGISTER).arg("-u").arg(dir.join(app)).stdout(Stdio::null()).stderr(Stdio::null()).status();
+        unregister(&dir.join(app));
     }
     m.entry = unbundle(dir, &m.entry)?;
     let mut text = serde_json::to_string_pretty(&m)?;
@@ -722,7 +737,7 @@ mod tests {
     }
 
     #[test]
-    fn installed_bundles_are_fixed_once() {
+    fn only_idle_bundles_are_migrated_once() {
         let root = tmp("installed");
         let home = Home::at(root.clone());
         let dir = home.runtimes().join("rt");
@@ -739,13 +754,25 @@ mod tests {
         };
         std::fs::write(dir.join(MANIFEST_FILE), serde_json::to_string(&m).unwrap()).unwrap();
         assert_eq!(bundled_runtimes(&home), vec!["rt".to_string()]);
-        unbundle_installed(&dir, m).unwrap();
+        assert!(unbundle_if_idle(&dir, m.clone(), |_| true, |_| panic!("运行时在用时不要取消登记")).is_err());
+        unbundle_if_idle(
+            &dir,
+            m,
+            |path| {
+                assert_eq!(path, dir);
+                false
+            },
+            |app| {
+                assert_eq!(app, dir.join("W.app"));
+            },
+        )
+        .unwrap();
         let m = RuntimeManifest::load(&dir).unwrap();
         assert_eq!(m.entry, PathBuf::from("W/Contents/Resources/wine/bin/wine"));
         assert!(dir.join(&m.entry).is_file());
         assert!(bundled_runtimes(&home).is_empty());
         // 再来一次什么都不做
-        unbundle_installed(&dir, m).unwrap();
+        unbundle_if_idle(&dir, m, |_| panic!("已经迁移过"), |_| panic!("不应重复取消登记")).unwrap();
         std::fs::remove_dir_all(&root).unwrap();
     }
 
