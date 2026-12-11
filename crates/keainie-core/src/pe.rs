@@ -263,16 +263,15 @@ fn headers(src: &dyn Src) -> Result<std::result::Result<Headers<'_>, Exe>> {
 
     let mut sections = Vec::new();
     let sect_off = opt_off + opt_size as u64;
-    if let Some(table) = src.at(sect_off, nsect * 40) {
-        for s in table.as_chunks::<40>().0 {
-            let name = String::from_utf8_lossy(&s[..8]).trim_end_matches('\0').to_string();
-            sections.push(Section {
-                name,
-                va: le32(s, 12).unwrap_or(0),
-                raw_size: le32(s, 16).unwrap_or(0),
-                raw_ptr: le32(s, 20).unwrap_or(0),
-            });
-        }
+    let table = src.at(sect_off, nsect * 40).context("节表不完整")?;
+    for s in table.as_chunks::<40>().0 {
+        let name = String::from_utf8_lossy(&s[..8]).trim_end_matches('\0').to_string();
+        sections.push(Section {
+            name,
+            va: le32(s, 12).unwrap_or(0),
+            raw_size: le32(s, 16).unwrap_or(0),
+            raw_ptr: le32(s, 20).unwrap_or(0),
+        });
     }
     let img = Image { src, sections, headers_size, image_base, pe32 };
     Ok(Ok(Headers { img, machine, characteristics, subsystem, dirs }))
@@ -1063,6 +1062,37 @@ mod tests {
         assert!(matches!(parse_bytes(&dos).unwrap(), Exe::Ne));
         assert!(parse_bytes(b"#!/bin/sh\necho hi\n").is_err());
         assert!(parse_bytes(b"MZ").is_err());
+    }
+
+    #[test]
+    fn rejects_an_incomplete_section_table() {
+        for pe64 in [false, true] {
+            let b = Fake { pe64, ..Default::default() }.build();
+            let pe_off = le32(&b, 0x3c).unwrap() as usize;
+            let opt_size = usize::from(le16(&b, pe_off + 20).unwrap());
+            let table = pe_off + 24 + opt_size;
+            for end in table..table + 40 {
+                assert!(parse_bytes(&b[..end]).is_err(), "截到 {end} 字节");
+                assert!(icon_bytes(&b[..end]).is_err());
+            }
+            assert!(matches!(parse_bytes(&b), Ok(Exe::Pe(_))));
+        }
+    }
+
+    #[test]
+    fn preserves_fields_across_100000_header_variations() {
+        let mut b = Fake::default().build();
+        let coff = le32(&b, 0x3c).unwrap() as usize + 4;
+        let mut state = 0x50_45_32_u32;
+        for _ in 0..100_000 {
+            state = state.wrapping_mul(1664525).wrapping_add(1013904223);
+            let subsystem = (state >> 16) as u16;
+            let dll = state & 1 != 0;
+            put16(&mut b, coff + 20 + 68, subsystem);
+            put16(&mut b, coff + 18, if dll { 0x2022 } else { 0x0022 });
+            let info = pe(&b);
+            assert_eq!((info.subsystem, info.dll), (subsystem, dll));
+        }
     }
 
     /// 坏文件不能让解析 panic：把好文件截断在每个长度、把每个字节改掉都试一遍。
