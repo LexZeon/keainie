@@ -47,8 +47,18 @@ jobs:
             ~/.keainie/components
           key: keainie-installed-${{ hashFiles('crates/keainie-wine/src/pins.rs', 'crates/keainie-wine/src/components.rs') }}
 
+      # 步骤超时算失败：后面的诊断和上传日志照样运行（整个作业被取消的话日志会丢）
       - name: 冒烟测试
+        timeout-minutes: 25
+        env:
+          SMOKE_TIMEOUT: "120"
         run: scripts/smoke.sh target/release/keainie smoke
+
+      - name: 失败时看还有哪些进程
+        if: failure()
+        run: |
+          ps -axo pid,etime,stat,command | grep -iE "wine|keainie|\.exe" | grep -v grep || true
+          ls -la ~/.keainie/logs/ || true
 
       - name: 失败时上传日志
         if: failure()

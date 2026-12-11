@@ -5,12 +5,15 @@
 # 前提：探针已经编好（target/<探针>/，用 tools/<探针>/build.sh；要 mingw-w64）。
 # 必过的探针失败时退出码为 1；图形探针（要 Metal）只报告，不算失败（GitHub 的 macOS 虚拟机没有 GPU）。
 # 跑完把环境移到废纸篓（keainie env delete）。
+# 每个探针最多等 SMOKE_TIMEOUT 秒（默认 300）。
 set -u
 k=${1:?keainie 可执行文件}
 env_name=${2:-smoke}
 root=$(cd "$(dirname "$0")/.." && pwd)
 t="$root/target"
 fail=0
+probe_timeout=${SMOKE_TIMEOUT:-300}
+stamp() { echo "== $(date '+%H:%M:%S') $*"; }
 
 # 超时：macOS 没有 timeout 命令，用 perl 的 alarm（超时退出码 142）
 with_timeout() { perl -e 'alarm shift; exec @ARGV' "$@"; }
@@ -21,7 +24,7 @@ run_probe() {
     shift 3
     local start end out code log status
     start=$(date +%s)
-    out=$(with_timeout 300 "$k" run "$env_name" "$@" 2>&1)
+    out=$(with_timeout "$probe_timeout" "$k" run "$env_name" "$@" 2>&1)
     code=$?
     end=$(date +%s)
     log=$(printf '%s\n' "$out" | grep -o '/[^ ]*\.log' | head -1)
@@ -34,6 +37,8 @@ run_probe() {
     printf '%-4s %-28s 退出码 %-4s %3ss %s\n' "$status" "$name" "$code" "$((end - start))" \
         "$([ -n "$log" ] && grep -ahE 'RESULT|fps=' "$log" | tr -d '\r' | tr '\n' ' ' | cut -c1-90)"
     if [ "$status" = bad ]; then
+        [ "$code" -eq 142 ] && echo "    （超时 ${probe_timeout} 秒）"
+        [ -n "$out" ] && printf '%s\n' "$out" | tail -5 | sed 's/^/    > /'
         [ -n "$log" ] && tail -20 "$log" | tr -d '\r' | sed 's/^/    | /'
         [ "$required" -eq 1 ] && fail=1
     fi
@@ -41,22 +46,23 @@ run_probe() {
     return 0
 }
 
-echo "== 运行时和组件"
+stamp "运行时和组件"
 "$k" runtime install --json || fail=1
 "$k" component install dxmt --json || fail=1
-echo "== 自检"
+stamp "自检"
 "$k" doctor --json | python3 -I -c 'import json,sys; d=json.load(sys.stdin); print("available", d["available"]); [print(("ok  " if c["ok"] else "bad ") + c["id"] + "：" + c.get("summary","")) for c in d["checks"]]' || true
 
-echo "== 新环境"
+stamp "新环境"
 "$k" env delete "$env_name" --json >/dev/null 2>&1
 start=$(date +%s)
 if ! with_timeout 300 "$k" env create "$env_name"; then
-    tail -30 "$HOME/.keainie/logs/$env_name-init.log" 2>/dev/null
+    echo "env create 失败或超时，初始化日志最后 40 行："
+    tail -40 "$HOME/.keainie/logs/$env_name-init.log" 2>/dev/null | tr -d '\r'
     exit 1
 fi
 echo "env create：$(( $(date +%s) - start )) 秒"
 
-echo "== 探针"
+stamp "探针"
 run_probe 1 0 "cmd /c echo" cmd /c echo smoke-ok
 for a in x86_64 i686; do
     run_probe 1 0 "cpu-probe-$a" "$t/cpu-probe/cpu-probe-$a.exe"
