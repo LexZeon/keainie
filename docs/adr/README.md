@@ -100,3 +100,4 @@
 | [0094](0094-codex-first-batch-merge.md) | Codex 成品的合并办法（只打测试应失败、整份应通过、读实现、一题一提交）；管理根目录本身可以是链接；诊断不再抹 -keyboard、--codepage | 已采纳 |
 | [0095](0095-no-new-crates-for-prototypes.md) | 默认关着的原型不为它新加依赖（T-014 退回去掉 rustix）；成品先 rebase 到最新 main 再交（T-020 退回） | 已采纳 |
 | [0096](0096-b62-neutral-runtime-labels.md) | B62：补丁 0009 去掉用户看得见的 CrossOver、CodeWeavers 字样（k7 起）；Mac 进程名不带「Windows」；更正 ADR 0091 的残留清单（`wine --version` 里其实没有） | 已采纳 |
+| [0097](0097-b80b-whole-desktop-deferred.md) | B80b（整块 Windows 桌面放进一个 Mac 窗口）暂缓：Mac 驱动要跨进程画进同一窗口，估计改 1300～2800 行；T-016 的开关不合并 | 已采纳 |
