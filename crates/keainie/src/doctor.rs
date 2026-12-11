@@ -152,6 +152,8 @@ pub fn run(home: &Home) -> Report {
         ),
     });
 
+    checks.push(media_check(home, usable.first().copied()));
+
     let gib = 1024 * 1024 * 1024;
     checks.push(match host.free_disk_bytes {
         Some(b) if b / gib >= RECOMMENDED_FREE_GIB => {
@@ -269,4 +271,44 @@ fn runtime_current_check(home: &Home, usable: &[&keainie_wine::WineRuntime]) -> 
             )
         },
     ))
+}
+
+/// 音视频解码：默认运行时要有 winegstreamer，还要装 GStreamer 组件（ADR 0027）。没有能用的运行时时只给信息。
+fn media_check(home: &Home, default_rt: Option<&keainie_wine::WineRuntime>) -> Check {
+    use keainie_wine::components;
+    let Some(rt) = default_rt else {
+        return Check::pass("media", Level::Info, "还没有能用的运行时，先装运行时");
+    };
+    let id = &rt.info().id;
+    if !rt.info().features.gstreamer {
+        return Check::pass(
+            "media",
+            Level::Info,
+            format!(
+                "运行时 {id} 还不带 winegstreamer：游戏里的视频（过场动画）放不了，Keainie Wine 的下一个版本会带上"
+            ),
+        );
+    }
+    let pin = components::find("gstreamer");
+    match components::installed_gstreamer(home) {
+        Some(_) => Check::pass(
+            "media",
+            Level::Recommended,
+            format!("视频和音频解码可以用（运行时 {id}，组件 {}）", pin.map(|p| p.id).unwrap_or_default()),
+        ),
+        None => Check::fail(
+            "media",
+            Level::Recommended,
+            format!("运行时 {id} 能解码视频，但还没装 GStreamer 组件：游戏的过场动画、视频放不了"),
+            Fix {
+                by: FixBy::Agent,
+                command: Some("keainie component install gstreamer".into()),
+                note: format!(
+                    "从 GStreamer 官网下载钉死版本的安装包（约 {} MB，核对 sha256），解开到 Keainie 自己的目录（约 180 MB），\
+                     不装进系统、不要密码；装的时候建插件索引约 1 分钟",
+                    pin.map(|p| p.size_bytes >> 20).unwrap_or(0)
+                ),
+            },
+        ),
+    }
 }

@@ -49,9 +49,20 @@ GST_REGISTRY_FORK=no
 - 第一次运行要 25 秒：GStreamer 扫描插件、建索引；之后每次 0.1～0.2 秒。装组件时就该先建好索引。
 - MP4 会打印一条 `gst_video_info_from_caps: assertion 'gst_caps_is_fixed (caps)' failed`，不影响结果。
 
+## 做成组件以后（B9b、B9c）
+- `keainie component install gstreamer`：下载 157 MB（核对 sha256），`pkgutil --expand-full` 解开，
+  `ditto --arch x86_64` 合并 9 个子包、只留 x86_64（不到 1 秒），装好后 177 MB；再用组件里的 gst-inspect
+  （x86_64，在 Rosetta 下跑，在进程里扫）建插件索引。本机从下载到装完 60 秒，重复运行立即返回。
+- 都是 macOS 自带的工具（pkgutil、ditto），不需要 Xcode 命令行工具。x86_64 的库本来就没签名，Rosetta 下不需要。
+- 索引里记着插件的绝对路径，所以在组件的最终位置建。建好以后 Wine 直接用，不会重建：
+  第一次放视频从 25 秒变成 1 秒。
+- 运行时有 winegstreamer（`features.gstreamer`）又装了组件时，启动程序自动设 `DYLD_FALLBACK_LIBRARY_PATH`
+  （组件的 lib，加上系统默认的 /usr/local/lib:/usr/lib）、`GST_PLUGIN_SYSTEM_PATH_1_0`、`GST_REGISTRY_1_0`、
+  `GST_PLUGIN_SCANNER_1_0`。
+- 用官方构建（wine-stable-11.0_1）复测，环境里不手动设任何变量：MP4、WMV，64/32 位各 3 次，12/12 通过，每次约 1 秒。
+
 ## 方案（ADR 0027）
 1. Keainie Wine 构建时带上 winegstreamer：用 devel 包里的头文件配置（本机脚本和 CI 都要），发布 k3。
-2. `keainie component install gstreamer`：从官方地址下载运行时包（钉死版本和 sha256），`pkgutil --expand-full` 解开，
-   合并上面那几个子包、只留 x86_64，放到 `~/.keainie/components/gstreamer-1.28.9/`，再建好插件索引。
-3. 启动程序时，装了组件、运行时又有 winegstreamer 就设上面的环境变量（官方构建也能用）。
+2. `keainie component install gstreamer`（已完成）。
+3. 启动程序时自动设环境变量，`doctor` 加 `media` 检查（已完成，官方构建已经能用）。
 4. 用 Keainie Wine 复测，32 位 WMV 的偶发崩溃要查清楚。

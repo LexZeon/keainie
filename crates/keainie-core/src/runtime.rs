@@ -76,6 +76,8 @@ pub struct Features {
     pub mono: bool,
     /// 带着这份 Wine 要求的那个版本的 Gecko（`share/wine/gecko/`，64 位和 32 位都有），网页控件要用。
     pub gecko: bool,
+    /// 有 winegstreamer（音视频解码），还要装 GStreamer 组件才能用。
+    pub gstreamer: bool,
 }
 
 impl Features {

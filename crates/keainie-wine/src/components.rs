@@ -1,4 +1,4 @@
-//! 组件：按环境启用的第三方开源部件（目前是 DXMT）。
+//! 组件：按环境启用的第三方开源部件（DXMT、GStreamer）。
 //!
 //! 和运行时一样，只从项目官方发布页下载钉死的版本，核对大小和 sha256，装在 `components/<id>/` 下，
 //! 带一份 `keainie-component.json`。仓库里不放它们的二进制。
@@ -23,6 +23,8 @@ pub const MANIFEST_FILE: &str = "keainie-component.json";
 pub const DXMT: &str = "keainie-dxmt-v0.81-k1";
 /// DXMT 官方发布的同一版本，留着对比用；已经装了它的环境在装上 Keainie 版之前继续用它。
 pub const DXMT_UPSTREAM: &str = "dxmt-v0.81";
+/// GStreamer：音视频解码（LGPL）。官方 macOS 通用安装包，解开后只留 Wine 要用的部分（见 gstreamer.rs、ADR 0027）。
+pub const GSTREAMER: &str = "gstreamer-1.28.9";
 
 pub const COMPONENTS: &[Pin] = &[
     Pin {
@@ -43,11 +45,37 @@ pub const COMPONENTS: &[Pin] = &[
         note: "DXMT：D3D10/11 直接翻译到 Metal（LGPL-2.1），官方版（窗口里有帧延迟的 bug，见 patches/dxmt/）",
         deps_from: None,
     },
+    Pin {
+        id: GSTREAMER,
+        version: "1.28.9",
+        url: "https://gstreamer.freedesktop.org/data/pkg/osx/1.28.9/gstreamer-1.0-1.28.9-universal.pkg",
+        sha256: "05d27c8e9b4374bbcf1788cf1604bb4b1a4bdcbdc13bc37b67d3a225c8aa86a6",
+        size_bytes: 157_001_006,
+        note: "GStreamer：音视频解码（LGPL），游戏的过场动画、视频要它；官方 macOS 安装包，解开后只留要用的部分（约 180 MB），不装进系统",
+        deps_from: None,
+    },
 ];
 
-/// 命令行里可以只写 `dxmt`，指向当前钉死的版本。
+fn is_gstreamer(pin: &Pin) -> bool {
+    pin.id.starts_with("gstreamer-")
+}
+
+/// 装全了才有的文件。
+fn marker(pin: &Pin) -> &'static str {
+    if is_gstreamer(pin) {
+        crate::gstreamer::MARKER
+    } else {
+        "x86_64-windows"
+    }
+}
+
+/// 命令行里可以只写 `dxmt`、`gstreamer`，指向当前钉死的版本。
 pub fn find(id: &str) -> Option<&'static Pin> {
-    let id = if id == "dxmt" { DXMT } else { id };
+    let id = match id {
+        "dxmt" => DXMT,
+        "gstreamer" => GSTREAMER,
+        other => other,
+    };
     COMPONENTS.iter().find(|p| p.id == id)
 }
 
@@ -64,7 +92,12 @@ pub fn installed(home: &Home, pin: &Pin) -> Option<PathBuf> {
     let dir = home.components().join(pin.id);
     let text = std::fs::read_to_string(dir.join(MANIFEST_FILE)).ok()?;
     let m: ComponentManifest = serde_json::from_str(&text).ok()?;
-    (m.sha256 == pin.sha256 && dir.join("x86_64-windows").is_dir()).then_some(dir)
+    (m.sha256 == pin.sha256 && dir.join(marker(pin)).exists()).then_some(dir)
+}
+
+/// 装好的 GStreamer 组件目录。
+pub fn installed_gstreamer(home: &Home) -> Option<PathBuf> {
+    find(GSTREAMER).and_then(|p| installed(home, p))
 }
 
 pub fn install(home: &Home, pin: &Pin, quiet: bool) -> Result<Outcome> {
@@ -83,6 +116,28 @@ pub fn install(home: &Home, pin: &Pin, quiet: bool) -> Result<Outcome> {
         std::fs::remove_dir_all(&staging).with_context(|| format!("清理 {} 失败", staging.display()))?;
     }
     std::fs::create_dir_all(&staging)?;
+    let m = ComponentManifest {
+        id: pin.id.into(),
+        version: pin.version.into(),
+        source: pin.url.into(),
+        sha256: pin.sha256.into(),
+    };
+    let mut manifest = serde_json::to_string_pretty(&m)?;
+    manifest.push('\n');
+    if is_gstreamer(pin) {
+        let root = staging.join("root");
+        crate::gstreamer::unpack(&archive, pin.version, &staging, &root)?;
+        std::fs::rename(&root, &dest)
+            .with_context(|| format!("把 {} 改名为 {} 失败", root.display(), dest.display()))?;
+        let _ = std::fs::remove_dir_all(&staging);
+        // 索引里记着插件的绝对路径，所以在最终位置建；清单最后写，有清单才算装好。
+        if !quiet {
+            eprintln!("正在建 GStreamer 插件索引（一次性，约 1 分钟）…");
+        }
+        crate::gstreamer::build_registry(&dest)?;
+        std::fs::write(dest.join(MANIFEST_FILE), manifest)?;
+        return Ok(Outcome::Installed(dest));
+    }
     let status = Command::new("/usr/bin/tar")
         .arg("-xf")
         .arg(&archive)
@@ -95,15 +150,7 @@ pub fn install(home: &Home, pin: &Pin, quiet: bool) -> Result<Outcome> {
     }
     // 发布包里有一层版本目录（v0.81/），取包含 x86_64-windows 的那一层。
     let inner = find_arch_root(&staging).context("解压出的文件里没有 x86_64-windows 目录")?;
-    let m = ComponentManifest {
-        id: pin.id.into(),
-        version: pin.version.into(),
-        source: pin.url.into(),
-        sha256: pin.sha256.into(),
-    };
-    let mut text = serde_json::to_string_pretty(&m)?;
-    text.push('\n');
-    std::fs::write(inner.join(MANIFEST_FILE), text)?;
+    std::fs::write(inner.join(MANIFEST_FILE), manifest)?;
     std::fs::rename(&inner, &dest).with_context(|| format!("把 {} 改名为 {} 失败", inner.display(), dest.display()))?;
     let _ = std::fs::remove_dir_all(&staging);
     Ok(Outcome::Installed(dest))
@@ -113,7 +160,7 @@ pub fn install(home: &Home, pin: &Pin, quiet: bool) -> Result<Outcome> {
 pub fn installed_dxmt(home: &Home) -> Option<(&'static Pin, PathBuf)> {
     let default = find(DXMT)?;
     std::iter::once(default)
-        .chain(COMPONENTS.iter().filter(|p| p.id != DXMT))
+        .chain(COMPONENTS.iter().filter(|p| p.id != DXMT && !is_gstreamer(p)))
         .find_map(|p| installed(home, p).map(|dir| (p, dir)))
 }
 
@@ -215,11 +262,13 @@ mod tests {
     #[test]
     fn pins_are_well_formed() {
         assert_eq!(find("dxmt").map(|p| p.id), Some(DXMT));
+        assert_eq!(find("gstreamer").map(|p| p.id), Some(GSTREAMER));
         for p in COMPONENTS {
-            // 只从官方渠道下载：DXMT 的发布页，或者本项目 CI 构建的发布页
+            // 只从官方渠道下载：DXMT 的发布页、本项目 CI 构建的发布页、GStreamer 官网
             assert!(
                 p.url.starts_with("https://github.com/3Shain/dxmt/releases/download/")
-                    || p.url.starts_with("https://github.com/LexZeon/keainie/releases/download/dxmt-"),
+                    || p.url.starts_with("https://github.com/LexZeon/keainie/releases/download/dxmt-")
+                    || p.url.starts_with("https://gstreamer.freedesktop.org/data/pkg/osx/"),
                 "{}",
                 p.id
             );

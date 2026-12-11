@@ -18,6 +18,7 @@ pub fn probe(entry: &Path) -> Features {
         dllpath_prepend: contains(&ntdll, b"WINEDLLPATH_PREPEND\0"),
         mono,
         gecko,
+        gstreamer: unix.join("winegstreamer.so").is_file(),
     }
 }
 

@@ -12,6 +12,7 @@
 
 pub mod components;
 pub mod features;
+pub mod gstreamer;
 pub mod install;
 pub mod pins;
 
@@ -248,7 +249,8 @@ impl WineRuntime {
         if std::env::var_os("WINEDEBUG").is_none() {
             cmd.env("WINEDEBUG", "-all");
         }
-        for (k, v) in launch_env(cfg, &self.info.features) {
+        let gst = if self.info.features.gstreamer { components::installed_gstreamer(home) } else { None };
+        for (k, v) in launch_env(cfg, &self.info.features, gst.as_deref()) {
             cmd.env(k, v);
         }
         Ok(cmd)
@@ -258,7 +260,9 @@ impl WineRuntime {
 /// 按环境配置和运行时的能力算出要设的环境变量。单独拿出来是为了能测试。
 ///
 /// 这些变量名来自各 Wine 分支和 Rosetta 的公开说明，是否生效取决于具体构建，以 docs/research 的实测为准。
-pub fn launch_env(cfg: &EnvConfig, features: &Features) -> Vec<(String, String)> {
+///
+/// `gst` 是装好的 GStreamer 组件目录（运行时有 winegstreamer 时才传），设上让 winegstreamer 找到它的变量。
+pub fn launch_env(cfg: &EnvConfig, features: &Features, gst: Option<&Path>) -> Vec<(String, String)> {
     // 运行时缺 Mono（.NET）或 Gecko（网页控件）时禁用对应的 DLL：初始化和运行时升级后的自动更新都会
     // 弹窗问要不要下载它们，弹窗没人点就一直卡着。带齐了就不禁用，.NET 程序和网页控件都能用。
     let mut out: Vec<(String, String)> = Vec::new();
@@ -275,6 +279,9 @@ pub fn launch_env(cfg: &EnvConfig, features: &Features) -> Vec<(String, String)>
     // 比 SSE 慢得多（docs/research/rosetta-avx.md）。所以新环境默认不声明（ADR 0026）。
     // 关的时候明确设成 0，免得调用 keainie 的终端里设过的值漏进来。
     out.push(("ROSETTA_ADVERTISE_AVX".into(), if cfg.advertise_avx { "1" } else { "0" }.into()));
+    if let Some(dir) = gst {
+        out.extend(gstreamer::launch_vars(dir));
+    }
     // 用户为单个环境设的变量放在最后，可以覆盖上面的默认值。
     for (k, v) in &cfg.env {
         out.retain(|(ek, _)| ek != k);
@@ -429,7 +436,7 @@ mod tests {
         let bare = Features::default();
         let pair = |k: &str, v: &str| (k.to_string(), v.to_string());
         assert_eq!(
-            launch_env(&cfg, &bare),
+            launch_env(&cfg, &bare, None),
             vec![
                 pair("WINEDLLOVERRIDES", "mscoree,mshtml="),
                 pair("WINEMSYNC", "1"),
@@ -437,18 +444,21 @@ mod tests {
             ]
         );
         cfg.advertise_avx = true;
-        assert!(launch_env(&cfg, &bare).contains(&pair("ROSETTA_ADVERTISE_AVX", "1")));
+        assert!(launch_env(&cfg, &bare, None).contains(&pair("ROSETTA_ADVERTISE_AVX", "1")));
+        let with_gst = launch_env(&cfg, &bare, Some(Path::new("/g")));
+        assert!(with_gst.contains(&pair("GST_REGISTRY_1_0", "/g/registry-x86_64.bin")));
+        cfg.advertise_avx = false;
         cfg.sync = SyncMode::Server;
         cfg.advertise_avx = false;
         assert_eq!(
-            launch_env(&cfg, &bare),
+            launch_env(&cfg, &bare, None),
             vec![pair("WINEDLLOVERRIDES", "mscoree,mshtml="), pair("ROSETTA_ADVERTISE_AVX", "0")]
         );
         cfg.sync = SyncMode::Esync;
         cfg.env.insert("WINEESYNC".into(), "0".into());
         cfg.env.insert("WINEDLLOVERRIDES".into(), "mscoree=n".into());
         assert_eq!(
-            launch_env(&cfg, &bare),
+            launch_env(&cfg, &bare, None),
             vec![pair("ROSETTA_ADVERTISE_AVX", "0"), pair("WINEDLLOVERRIDES", "mscoree=n"), pair("WINEESYNC", "0")]
         );
     }
@@ -458,7 +468,7 @@ mod tests {
         let cfg = EnvConfig::new("g", "r").unwrap();
         let with = |mono, gecko| Features { mono, gecko, ..Features::default() };
         let overrides =
-            |f: Features| launch_env(&cfg, &f).into_iter().find(|(k, _)| k == "WINEDLLOVERRIDES").map(|(_, v)| v);
+            |f: Features| launch_env(&cfg, &f, None).into_iter().find(|(k, _)| k == "WINEDLLOVERRIDES").map(|(_, v)| v);
         assert_eq!(overrides(with(true, true)), None);
         assert_eq!(overrides(with(false, true)).as_deref(), Some("mscoree="));
         assert_eq!(overrides(with(true, false)).as_deref(), Some("mshtml="));
