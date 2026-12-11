@@ -14,7 +14,9 @@
 | B39 | Keainie Wine k4：Chromium 程序的浏览器进程加 `--in-process-gpu`（ADR 0035，Steam 黑窗口）名单写进环境设置，构建、测试、发布 | 5 | 3 | 1.7 | 进行中：k4 在 CI 上构建（B33 不等，以后再发） |
 | B40 | 真实的 Chromium 界面启动器（Epic、EA app、Ubisoft Connect、Battle.net）实测，通过的加进默认名单。一般的 CEF 程序已经用 cefclient 验证（同样的问题，同样的修法）；启动器安装时多半要接受许可协议，等用户要用时由用户装 | 3 | 3 | 1.0 | 等用户要用某个启动器 |
 | B43 | M5 第一步：Windows 任务栏和开始菜单。`env set --shell` 和补丁 0004 做完（ADR 0037），剩下：随 k5 发布、钉进默认运行时后实测 | 4 | 2 | 2.0 | 进行中：等 k5 |
-| B44 | Keainie Wine k5：补丁 0004（外壳）、0005（用户名，B33）；k4 发布、钉好以后再打标签，不和 k4 抢 CI | 3 | 1 | 3.0 | 等 k4 |
+| B44 | Keainie Wine k5：补丁 0004（外壳）、0005（用户名，B33）、0006（D3D12 管线统计查询，B47）；k4 发布、钉好以后再打标签，不和 k4 抢 CI | 3 | 1 | 3.0 | 等 k4 |
+| B48 | 用 DXMT 的环境（新环境默认 auto）里 D3D12 也能用：DXMT 的 dxgi 没有 Wine 的私有接口，Wine 的 d3d12 拿不到显卡（research/d3d12.md）。办法待查：d3d12 自己加载 Wine 的 dxgi 取显卡和建交换链，或者 DXMT 的 dxgi 把 D3D12 的请求转给 Wine 的 dxgi | 5 | 3 | 1.7 | 待做 |
+| B49 | D3D12 绘制吞吐只有 DXMT D3D11 的 1/4～1/5（1600 次绘制 315 对 1649 fps）：分析 vkd3d + MoltenVK 每次绘制的开销在哪里，能不能用 MoltenVK 的设置或者 vkd3d 的选项改善 | 4 | 3 | 1.3 | 待做 |
 | B12 | M3 启动器 / Steam | — | — | — | 顾问一直没回复；按授权自主推进，先做 B30 |
 
 ## 已完成
@@ -56,3 +58,4 @@
 - B33 Windows 用户名按环境设（补丁 0005、`env create --username`、换运行时防护；ADR 0039）：本轮提交，随 k5 发布
 - B45 新环境的文稿、下载等文件夹留在环境里，不链到 Mac 上的真实文件夹；README 写明不是安全沙盒（ADR 0040）：本轮提交
 - B46 换运行时会换用户目录的（官方 Wine 和 CrossOver 系之间）`env set` 拒绝，doctor 单独列出（ADR 0041）：本轮提交
+- B47 D3D12 实测：k3 上跑不起来的两个原因查清；补丁 0006 补上 MoltenVK 缺的管线统计查询，bgfx 的 D3D12 能跑（ADR 0042，research/d3d12.md）：本轮提交，随 k5 发布

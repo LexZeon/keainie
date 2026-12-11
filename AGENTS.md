@@ -96,6 +96,8 @@ keainie env set <名字> --graphics auto        # auto：能用 DXMT 就用，�
   `runtime list --json` 里 `features.dxmt_hooks` 和 `features.dllpath_prepend` 都为 true）。新环境的图形默认就是 `auto`。
 - 默认的 DXMT 是本项目 CI 从 DXMT 官方源码加 `patches/dxmt/` 构建的（修了窗口里慢一半的帧延迟 bug）。以前装过官方版
   `dxmt-v0.81` 的，装上 Keainie 版之前环境继续用官方版；`doctor` 的 `graphics-dxmt` 会提示换（`fix.by` 为 agent）。
+- D3D12：要 Keainie Wine k5 起，环境用 `--graphics wined3d`（DXMT 的 dxgi 和 Wine 的 D3D12 还配不上）。功能级别只到 11_0，
+  启动就报「需要 D3D12 功能级别 12_0」「DirectX 12 not supported」的游戏现在跑不了，如实告诉用户。
 - 从源码构建 Keainie Wine 只有开发者需要（平常用预编译版）（`scripts/build-wine.sh`，要 Homebrew 的 bison、pkgconf、mingw-w64，约 30 分钟），
   不要替用户自动跑。
 - 从源码构建带 Keainie 补丁的 DXMT 也只有开发者需要（`scripts/build-dxmt.sh`，要 Xcode 和它的 Metal 工具链、Homebrew 的

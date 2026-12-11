@@ -1,0 +1,72 @@
+From: Keainie contributors
+Subject: [PATCH] vkd3d: Emulate pipeline statistics queries when Vulkan lacks them.
+
+D3D12 requires pipeline statistics queries, so applications create a
+D3D12_QUERY_HEAP_TYPE_PIPELINE_STATISTICS heap without checking for support.
+MoltenVK does not support VK_QUERY_TYPE_PIPELINE_STATISTICS, vkCreateQueryPool()
+returns VK_ERROR_FEATURE_NOT_PRESENT and CreateQueryHeap() fails. Engines that
+ignore the failure (bgfx does: it begins a pipeline statistics query on every
+command list) then pass a NULL heap to BeginQuery() and crash.
+
+When the pool cannot be created for that reason, create the heap without a
+Vulkan query pool. BeginQuery() and EndQuery() do nothing for such a heap, so
+its results never become available and ResolveQueryData() writes zeros for them,
+the same as for a query that was never issued. Applications use these counters
+for profiling; zeros do not change what they draw.
+
+License: LGPL-2.1-or-later, the same as the files it changes.
+---
+--- a/libs/vkd3d/libs/vkd3d/command.c
++++ b/libs/vkd3d/libs/vkd3d/command.c
+@@ -5762,6 +5762,10 @@
+     TRACE("iface %p, heap %p, type %#x, index %u.\n", iface, heap, type, index);
+ 
+     vk_procs = &list->device->vk_procs;
++
++    /* Keainie: emulated pipeline statistics heap, see d3d12_query_heap_create(). */
++    if (query_heap->vk_query_pool == VK_NULL_HANDLE)
++        return;
+ 
+     d3d12_command_list_end_current_render_pass(list);
+ 
+@@ -5791,6 +5795,10 @@
+     TRACE("iface %p, heap %p, type %#x, index %u.\n", iface, heap, type, index);
+ 
+     vk_procs = &list->device->vk_procs;
++
++    /* Keainie: the result stays unavailable, so ResolveQueryData() writes zeros. */
++    if (query_heap->vk_query_pool == VK_NULL_HANDLE)
++        return;
+ 
+     d3d12_command_list_end_current_render_pass(list);
+ 
+--- a/libs/vkd3d/libs/vkd3d/resource.c
++++ b/libs/vkd3d/libs/vkd3d/resource.c
+@@ -4541,6 +4541,8 @@
+ 
+     TRACE("iface %p, name %s.\n", iface, debugstr_w(name, heap->device->wchar_size));
+ 
++    if (heap->vk_query_pool == VK_NULL_HANDLE)
++        return S_OK;
+     return vkd3d_set_vk_object_name(heap->device, (uint64_t)heap->vk_query_pool,
+             VK_DEBUG_REPORT_OBJECT_TYPE_QUERY_POOL_EXT, name);
+ }
+@@ -4652,7 +4654,17 @@
+         return hr;
+     }
+ 
+-    if ((vr = VK_CALL(vkCreateQueryPool(device->vk_device, &pool_info, NULL, &object->vk_query_pool))) < 0)
++    if ((vr = VK_CALL(vkCreateQueryPool(device->vk_device, &pool_info, NULL, &object->vk_query_pool))) < 0
++            && desc->Type == D3D12_QUERY_HEAP_TYPE_PIPELINE_STATISTICS && vr == VK_ERROR_FEATURE_NOT_PRESENT)
++    {
++        /* Keainie: D3D12 requires pipeline statistics queries, but MoltenVK does not
++         * support them. Create the heap without a Vulkan query pool; the queries are
++         * never marked as available, so ResolveQueryData() writes zeros for them. */
++        FIXME_ONCE("keainie: pipeline statistics queries are not supported, results will be zero.\n");
++        object->vk_query_pool = VK_NULL_HANDLE;
++        vr = VK_SUCCESS;
++    }
++    if (vr < 0)
+     {
+         WARN("Failed to create Vulkan query pool, vr %d.\n", vr);
+         vkd3d_private_store_destroy(&object->private_store);
