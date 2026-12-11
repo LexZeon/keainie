@@ -52,7 +52,8 @@ D3D11 通过 DXMT 走 Metal 已经在本机跑通：默认安装的就是 Keaini
 - **DirectX 12** 游戏：开源翻译方案在 macOS 上还很不成熟，不承诺能跑。
 - **依赖 Rosetta 2**：x64 游戏靠它转译。苹果说 macOS 27 之后会收紧 Rosetta（[Apple 公告](https://developer.apple.com/news/?id=w5ngl9k2)），
   长期替代路线在研究中。
-- **不是安全沙盒**：Windows 程序和你本人一样能读写 Mac 上的文件（Wine 的 `Z:` 盘就是整个 Mac 文件系统）。
+- **不是安全沙盒**：Windows 程序和你本人一样能读写 Mac 上的文件。新环境不再把整个 Mac 磁盘映射成 `Z:` 盘，只映射要运行的程序所在的文件夹（[ADR 0075](docs/adr/0075-no-whole-disk-z-drive.md)），
+  程序不会顺手看到整个磁盘；但 Wine 有不经过盘符的路径写法，有意读写的程序挡不住。以前建的环境 `Z:` 还是整个磁盘。
   新环境的文稿、下载等文件夹虽然不再链到 Mac 上的同名文件夹，也只是不让存档乱放，不是防护。只运行你信任的程序。
 - 不是所有 Windows 软件都能在兼容层里运行。需要真正 Windows 的软件，以后可以用可选的虚拟机（需要你自己的 Windows 许可证）。
 

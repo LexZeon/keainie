@@ -1,6 +1,9 @@
-//! 环境里的 Windows 路径和 Mac 路径互相换算，按环境的 `dosdevices`（`c:` → `../drive_c`、`z:` → `/`）。
+//! 环境里的 Windows 路径和 Mac 路径互相换算，按环境的 `dosdevices`（`c:` → `../drive_c`，旧环境还有 `z:` → `/`）。
+//! 新环境没有整盘的 `z:`，环境外的程序要用时只把它所在的文件夹映射成一个盘符（ADR 0075）。
 
 use std::path::{Path, PathBuf};
+
+use anyhow::{bail, Context, Result};
 
 /// `C:\Program Files\x.exe` 这样的 Windows 路径换成 Mac 路径（不检查文件在不在）。不是盘符开头的返回 None。
 pub fn to_mac(prefix: &Path, win: &str) -> Option<PathBuf> {
@@ -15,13 +18,16 @@ pub fn to_mac(prefix: &Path, win: &str) -> Option<PathBuf> {
 }
 
 /// Mac 路径换成这个环境里的 Windows 路径：找目标包含它的、最长的那个盘符。环境还没建好（没有 `dosdevices`）时
-/// 按 Wine 的默认设置用 `Z:`（指向 `/`）。`mac` 要是绝对路径，最好先 canonicalize。
+/// 按 Wine 的默认设置用 `Z:`（指向 `/`）；建好了但没有盘符包含它时返回 None（新环境没有 `z:`，先用 [`map_folder`]）。
+/// `mac` 要是绝对路径，最好先 canonicalize。
 pub fn to_windows(prefix: &Path, mac: &Path) -> Option<String> {
     if !mac.is_absolute() {
         return None;
     }
     let mut best: Option<(usize, String, PathBuf)> = None;
-    if let Ok(rd) = std::fs::read_dir(prefix.join("dosdevices")) {
+    let dosdevices = prefix.join("dosdevices");
+    let built = dosdevices.is_dir();
+    if let Ok(rd) = std::fs::read_dir(&dosdevices) {
         for e in rd.flatten() {
             let name = e.file_name().to_string_lossy().to_ascii_lowercase();
             let b = name.as_bytes();
@@ -39,10 +45,77 @@ pub fn to_windows(prefix: &Path, mac: &Path) -> Option<String> {
     }
     let (drive, rest) = match best {
         Some((_, drive, rest)) => (drive, rest),
-        None => ("Z:".to_string(), mac.strip_prefix("/").ok()?.to_path_buf()),
+        None if !built => ("Z:".to_string(), mac.strip_prefix("/").ok()?.to_path_buf()),
+        None => return None,
     };
     let parts: Vec<String> = rest.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect();
     Some(format!("{drive}\\{}", parts.join("\\")))
+}
+
+/// 新环境初始化完删掉 Wine 默认建的 `z:` → `/`（整个 Mac 文件系统，ADR 0075）。只删指向 `/` 的，
+/// 用户自己改过的 `z:` 不动。删了返回 true。
+pub fn remove_root_drive(prefix: &Path) -> Result<bool> {
+    let z = prefix.join("dosdevices").join("z:");
+    match std::fs::read_link(&z) {
+        Ok(target) if target == Path::new("/") => {
+            std::fs::remove_file(&z).with_context(|| format!("删不掉 {}", z.display()))?;
+            Ok(true)
+        }
+        _ => Ok(false),
+    }
+}
+
+/// 新环境的 `z:` 指向运行时的 `share/wine`（ADR 0075）：Wine 找 Gecko（mshtml）、Mono（mscoree）时要求它们的文件夹
+/// 换算出来带盘符（`GetFinalPathNameByHandle` 的结果第 6 个字符是 `:`），旧环境靠 `z:` → `/` 满足。
+/// `z:` 不存在、或者指向 `runtimes` 下面另一份运行时时改成指向 `data`，改了返回 true；指向 `/`（旧环境）
+/// 或者别的地方（用户自己设的）不动。环境还没建好时什么也不做。
+pub fn set_data_drive(prefix: &Path, data: &Path, runtimes: &Path) -> Result<bool> {
+    let dosdevices = prefix.join("dosdevices");
+    if !dosdevices.is_dir() {
+        return Ok(false);
+    }
+    let data = data.canonicalize().with_context(|| format!("找不到运行时的数据文件夹 {}", data.display()))?;
+    let z = dosdevices.join("z:");
+    match std::fs::read_link(&z) {
+        Ok(t) if t == data => return Ok(false),
+        Ok(t) if t != Path::new("/") && runtimes.canonicalize().is_ok_and(|r| t.starts_with(r)) => {
+            std::fs::remove_file(&z).with_context(|| format!("删不掉 {}", z.display()))?;
+        }
+        Ok(_) => return Ok(false),
+        Err(_) if std::fs::symlink_metadata(&z).is_ok() => return Ok(false),
+        Err(_) => {}
+    }
+    std::os::unix::fs::symlink(&data, &z).with_context(|| format!("建不了 {}", z.display()))?;
+    Ok(true)
+}
+
+/// 让环境里的程序看得到 `folder`：已经有盘符包含它（`c:`、旧环境的 `z:`、外接卷）就什么也不做，返回 None；
+/// 否则把它映射成一个新盘符（从 `Y:` 往前找空的，`D:`～`F:` 这类靠前的留给 Wine 自己挂的外接卷和光盘），
+/// 返回盘符。映射一直留着，下次运行同一个文件夹里的程序用同一个盘符。环境还没建好（没有 `dosdevices`）时什么也不做。
+pub fn map_folder(prefix: &Path, folder: &Path) -> Result<Option<char>> {
+    let dosdevices = prefix.join("dosdevices");
+    if !dosdevices.is_dir() {
+        return Ok(None);
+    }
+    let folder = folder.canonicalize().with_context(|| format!("找不到文件夹 {}", folder.display()))?;
+    if !folder.is_dir() {
+        bail!("{} 不是文件夹", folder.display());
+    }
+    if to_windows(prefix, &folder).is_some() {
+        return Ok(None);
+    }
+    for c in (b'g'..=b'y').rev() {
+        let link = dosdevices.join(format!("{}:", c as char));
+        if std::fs::symlink_metadata(&link).is_ok() {
+            continue;
+        }
+        std::os::unix::fs::symlink(&folder, &link).with_context(|| format!("建不了盘符 {}", link.display()))?;
+        return Ok(Some(c.to_ascii_uppercase() as char));
+    }
+    bail!(
+        "环境里 G:～Y: 的盘符都用完了，没法再映射 {}：在环境的 dosdevices 文件夹里删掉用不上的盘符链接，或者把程序放进环境里",
+        folder.display()
+    )
 }
 
 #[cfg(test)]
@@ -85,6 +158,81 @@ mod tests {
         // 还没建好的环境按默认的 Z:
         assert_eq!(to_windows(&root.join("none"), Path::new("/a/b.bat")).as_deref(), Some(r"Z:\a\b.bat"));
         assert_eq!(to_windows(&prefix, Path::new("relative")), None);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+    #[test]
+    fn new_envs_map_only_the_folders_they_need() {
+        let root = std::env::temp_dir().join(format!("keainie-winpath-map-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let prefix = root.join("prefix");
+        let dd = prefix.join("dosdevices");
+        std::fs::create_dir_all(prefix.join("drive_c")).unwrap();
+        std::fs::create_dir_all(&dd).unwrap();
+        std::os::unix::fs::symlink("../drive_c", dd.join("c:")).unwrap();
+        std::os::unix::fs::symlink("/", dd.join("z:")).unwrap();
+        // 只删指向 / 的 z:；删了以后再删一次什么也不做
+        assert!(remove_root_drive(&prefix).unwrap());
+        assert!(std::fs::symlink_metadata(dd.join("z:")).is_err());
+        assert!(!remove_root_drive(&prefix).unwrap());
+        std::os::unix::fs::symlink("/Volumes", dd.join("z:")).unwrap();
+        assert!(!remove_root_drive(&prefix).unwrap(), "z: 不指向 / 时是用户自己设的，不动");
+        std::fs::remove_file(dd.join("z:")).unwrap();
+        // 没有盘符包含的路径换算不出来，不再假装有 Z:
+        let downloads = root.join("Down loads");
+        std::fs::create_dir_all(downloads.join("sub")).unwrap();
+        let downloads = downloads.canonicalize().unwrap();
+        assert_eq!(to_windows(&prefix, &downloads.join("s.msi")), None);
+        // 程序所在的文件夹映射成一个盘符，从 Y: 往前排；y: 被占了（比如外接卷）就用 X:
+        std::os::unix::fs::symlink("/Volumes", dd.join("y:")).unwrap();
+        assert_eq!(map_folder(&prefix, &downloads).unwrap(), Some('X'));
+        assert_eq!(to_windows(&prefix, &downloads.join("s.msi")).as_deref(), Some(r"X:\s.msi"));
+        // 同一个文件夹和它下面的文件夹不再加盘符
+        assert_eq!(map_folder(&prefix, &downloads).unwrap(), None);
+        assert_eq!(map_folder(&prefix, &downloads.join("sub")).unwrap(), None);
+        assert_eq!(to_windows(&prefix, &downloads.join("sub/a.exe")).as_deref(), Some(r"X:\sub\a.exe"));
+        // 环境里的文件夹本来就在 C: 里
+        assert_eq!(map_folder(&prefix, &prefix.join("drive_c")).unwrap(), None);
+        // 别的文件夹用下一个空的盘符
+        let games = root.join("Games");
+        std::fs::create_dir_all(&games).unwrap();
+        assert_eq!(map_folder(&prefix, &games).unwrap(), Some('W'));
+        // 不存在的文件夹报错
+        assert!(map_folder(&prefix, &root.join("missing")).is_err());
+        // 旧环境（z: 指向 /）什么都包含，不加盘符；还没建好的环境（没有 dosdevices）也不加
+        std::os::unix::fs::symlink("/", dd.join("z:")).unwrap();
+        let other = root.join("Other");
+        std::fs::create_dir_all(&other).unwrap();
+        assert_eq!(map_folder(&prefix, &other).unwrap(), None);
+        assert_eq!(map_folder(&root.join("none"), &other).unwrap(), None);
+        assert!(!root.join("none").exists());
+        // 新环境的 Z: 指向运行时的 share/wine（Gecko、Mono 要用盘符路径找）；换了运行时跟着改，
+        // 旧环境的 z: → / 和用户自己设的 z: 不动
+        std::fs::remove_file(dd.join("z:")).unwrap();
+        let runtimes = root.join("runtimes");
+        let (k4, k5) = (runtimes.join("k4/share/wine"), runtimes.join("k5/share/wine"));
+        std::fs::create_dir_all(&k4).unwrap();
+        std::fs::create_dir_all(&k5).unwrap();
+        assert!(set_data_drive(&prefix, &k4, &runtimes).unwrap());
+        assert_eq!(std::fs::read_link(dd.join("z:")).unwrap(), k4.canonicalize().unwrap());
+        assert!(!set_data_drive(&prefix, &k4, &runtimes).unwrap());
+        assert!(set_data_drive(&prefix, &k5, &runtimes).unwrap());
+        assert_eq!(std::fs::read_link(dd.join("z:")).unwrap(), k5.canonicalize().unwrap());
+        assert_eq!(to_windows(&prefix, &k5.canonicalize().unwrap().join("gecko")).as_deref(), Some(r"Z:\gecko"));
+        std::fs::remove_file(dd.join("z:")).unwrap();
+        std::os::unix::fs::symlink("/", dd.join("z:")).unwrap();
+        assert!(!set_data_drive(&prefix, &k5, &runtimes).unwrap());
+        assert_eq!(std::fs::read_link(dd.join("z:")).unwrap(), Path::new("/"));
+        std::fs::remove_file(dd.join("z:")).unwrap();
+        std::os::unix::fs::symlink(&games, dd.join("z:")).unwrap();
+        assert!(!set_data_drive(&prefix, &k5, &runtimes).unwrap());
+        assert!(!set_data_drive(&root.join("none"), &k5, &runtimes).unwrap());
+        // 盘符用完了报错
+        std::fs::remove_file(dd.join("z:")).unwrap();
+        for c in b'd'..=b'v' {
+            std::os::unix::fs::symlink("/Volumes", dd.join(format!("{}:", c as char))).unwrap();
+        }
+        let err = map_folder(&prefix, &other).unwrap_err().to_string();
+        assert!(err.contains("盘符"), "{err}");
         std::fs::remove_dir_all(&root).unwrap();
     }
 }

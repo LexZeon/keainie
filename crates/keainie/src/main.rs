@@ -950,8 +950,11 @@ fn import_reg(home: &Home, plan: &open::Plan, yes: bool, expect: Option<&str>, j
         cfg.save(&dir)?;
     }
     let prefix = EnvConfig::prefix_dir(&dir);
-    std::fs::create_dir_all(home.cache())?;
-    let copy = home.cache().join(format!("reg-import-{}-{}.reg", std::process::id(), unix_millis()));
+    // 副本放进环境的 C 盘（C:\windows\temp）：新环境没有整盘的 Z:，放在缓存文件夹里 Wine 看不到（ADR 0075）
+    let temp = prefix.join("drive_c/windows/temp");
+    std::fs::create_dir_all(&temp)?;
+    let temp = temp.canonicalize()?;
+    let copy = temp.join(format!("reg-import-{}-{}.reg", std::process::id(), unix_millis()));
     std::fs::OpenOptions::new().write(true).create_new(true).open(&copy)?.write_all(&bytes)?;
     let win = keainie_core::winpath::to_windows(&prefix, &copy).context("副本没有对应的 Windows 路径");
     let log = home.logs().join(format!("{}-{}.log", plan.env, unix_millis()));

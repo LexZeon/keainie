@@ -383,8 +383,19 @@ impl WineRuntime {
     }
 
     /// 运行这个运行时的程序：带上环境的 WINEPREFIX 和按配置算出的环境变量。
+    /// 新环境的 Z: 指向这份运行时的 share/wine（换了运行时跟着改；旧环境的 Z: → / 不动，ADR 0075）。
+    fn data_drive(&self, home: &Home, prefix: &Path) -> Result<()> {
+        let Some(root) = self.info.entry.parent().and_then(Path::parent) else { return Ok(()) };
+        let data = root.join("share/wine");
+        if data.is_dir() {
+            keainie_core::winpath::set_data_drive(prefix, &data, &home.runtimes())?;
+        }
+        Ok(())
+    }
+
     fn command(&self, home: &Home, cfg: &EnvConfig) -> Result<Command> {
         let env_dir = home.env_dir(&cfg.name)?;
+        self.data_drive(home, &EnvConfig::prefix_dir(&env_dir))?;
         let mut cmd = Command::new(&self.info.entry);
         cmd.env("WINEPREFIX", EnvConfig::prefix_dir(&env_dir));
         if std::env::var_os("WINEDEBUG").is_none() {
@@ -484,6 +495,11 @@ impl Runtime for WineRuntime {
         // 文稿、下载等文件夹不链到 Mac 上的真实文件夹，存档留在环境里（ADR 0040）。会话结束后再改。
         let prefix = EnvConfig::prefix_dir(&home.env_dir(&cfg.name)?);
         folders::unlink_host_folders(&prefix).context("把用户文件夹换成环境里的文件夹失败")?;
+        // 不把整个 Mac 文件系统映射成 Z:，环境外的程序要用时只映射它所在的文件夹；
+        // Z: 改成指向运行时的 share/wine，Gecko、Mono 靠它找到（ADR 0075）
+        if keainie_core::winpath::remove_root_drive(&prefix)? {
+            self.data_drive(home, &prefix)?;
+        }
         Ok(())
     }
 
@@ -529,6 +545,17 @@ impl Runtime for WineRuntime {
     }
 
     fn launch(&self, home: &Home, cfg: &EnvConfig, req: &LaunchRequest) -> Result<Child> {
+        // 新环境没有整盘的 Z:：Mac 上的程序（比如下载的安装包）和工作目录要先有盘符（ADR 0075）。
+        // 先映射工作目录（光盘根目录），程序多半就在它下面，不用再占一个盘符。
+        let prefix = EnvConfig::prefix_dir(&home.env_dir(&cfg.name)?);
+        let program = Path::new(&req.program);
+        let folders =
+            req.cwd.iter().map(PathBuf::as_path).chain(program.is_absolute().then(|| program.parent()).flatten());
+        for f in folders {
+            if let Some(letter) = keainie_core::winpath::map_folder(&prefix, f)? {
+                eprintln!("（环境 {} 里把 {} 映射成 {letter}: 盘）", cfg.name, f.display());
+            }
+        }
         let graphics = self.graphics_env(home, cfg)?;
         let mut cmd = self.command(home, cfg)?;
         // 用户在环境里自己设的同名变量优先。
@@ -540,6 +567,9 @@ impl Runtime for WineRuntime {
         cmd.arg(&req.program).args(&req.args);
         if let Some(dir) = &req.cwd {
             cmd.current_dir(dir);
+        } else if std::env::current_dir().ok().and_then(|d| keainie_core::winpath::to_windows(&prefix, &d)).is_none() {
+            // 继承来的当前文件夹（比如终端所在的文件夹）环境里看不到：从 C 盘开始，不为它映射盘符
+            cmd.current_dir(prefix.join("drive_c"));
         }
         if let Some(log) = &req.log {
             if let Some(parent) = log.parent() {

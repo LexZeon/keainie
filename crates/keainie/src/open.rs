@@ -394,6 +394,10 @@ impl Plan {
     /// 在环境里实际运行的命令。`prefix` 是环境的 Wine 前缀（还没建好时按默认的 Z: 盘换算路径）。
     pub fn launch(&self, prefix: &Path) -> Result<Launch> {
         let win = || {
+            // 新环境没有整盘的 Z:，文件所在的文件夹先映射成盘符（ADR 0075）
+            if let Some(dir) = self.program.parent() {
+                winpath::map_folder(prefix, dir)?;
+            }
             winpath::to_windows(prefix, &self.program)
                 .with_context(|| format!("换算不出 {} 的 Windows 路径", self.program.display()))
         };

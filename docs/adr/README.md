@@ -78,3 +78,4 @@
 | [0072](0072-actions-node24.md) | GitHub action 升到 Node 24 的大版本 | 已采纳 |
 | [0073](0073-bench-report.md) | 硬件测试报告：scripts/bench.sh 和「硬件测试报告」issue 模板 | 已采纳 |
 | [0074](0074-disc-copy-protection-hint.md) | 认出光盘防拷贝时提示「游戏可能启动不了」 | 已采纳 |
+| [0075](0075-no-whole-disk-z-drive.md) | 新环境不再把整个 Mac 磁盘映射成 Z: | 已采纳 |
