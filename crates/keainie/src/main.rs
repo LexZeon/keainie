@@ -21,9 +21,10 @@ Keainie（可爱捏）：在 Apple 芯片的 Mac 上运行 Windows 游戏和软�
 
 用法：
   keainie doctor [--json]                 自检：这台 Mac 能不能用、还差什么
-  keainie diagnose [--out <文件>] [--json]
+  keainie diagnose [--out <文件>] [--explain] [--json]
                                           生成诊断报告（自检、运行时、环境设置、最近的日志），抹掉用户名、
                                           电脑名、邮箱、Steam 账号和 IP，开 issue 时附上；默认写在 ~/.keainie/diagnose/
+                                          --explain 附上常见报错的中文说明
   keainie runtime list [--json]           列出已安装的运行时
   keainie runtime available [--json]      列出可以安装的运行时（钉死的版本）
   keainie runtime install [<id>] [--json] 从钉死的发布页下载并安装运行时，核对 sha256（默认稳定版）
@@ -131,6 +132,23 @@ fn event_line(kind: &str, fields: serde_json::Value) -> String {
     v.to_string()
 }
 
+fn diagnose_options(rest: &[&str]) -> Result<(Option<std::path::PathBuf>, bool)> {
+    let mut out = None;
+    let mut explain = false;
+    let mut args = rest.iter().copied();
+    while let Some(arg) = args.next() {
+        match arg {
+            "--explain" => explain = true,
+            "--out" => {
+                let path = args.next().filter(|p| *p != "--explain").context("--out 后面要跟文件路径")?;
+                out.get_or_insert_with(|| std::path::PathBuf::from(path));
+            }
+            _ => bail!("diagnose 不认识 {arg}（只有 --out <文件>、--explain、--json）"),
+        }
+    }
+    Ok((out, explain))
+}
+
 fn real_main() -> Result<ExitCode> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let Parsed { json, events, pos, rest: passthrough } = Parsed::new(&args);
@@ -163,15 +181,8 @@ fn real_main() -> Result<ExitCode> {
             Ok(if report.available { ExitCode::SUCCESS } else { ExitCode::from(1) })
         }
         ["diagnose", rest @ ..] => {
-            let mut i = 0;
-            while i < rest.len() {
-                if rest[i] != "--out" {
-                    bail!("diagnose 不认识 {}（只有 --out <文件>、--json）", rest[i]);
-                }
-                i += 2;
-            }
-            let out = opt(rest, "--out")?.map(std::path::PathBuf::from);
-            let (path, logs) = diagnose::run(&home, out)?;
+            let (out, explain) = diagnose_options(rest)?;
+            let (path, logs) = diagnose::run(&home, out, explain)?;
             if json {
                 println!("{}", serde_json::to_string_pretty(&serde_json::json!({ "path": path, "logs": logs }))?);
             } else {
@@ -1162,6 +1173,22 @@ fn unix_millis() -> u128 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn diagnose_switch_defaults_off_and_combines_with_output() {
+        assert_eq!(diagnose_options(&[]).unwrap(), (None, false));
+        for options in [["--explain", "--out", "report.txt"], ["--out", "report.txt", "--explain"]] {
+            assert_eq!(diagnose_options(&options).unwrap(), (Some("report.txt".into()), true));
+        }
+        assert!(diagnose_options(&["--out", "--explain"]).is_err());
+        assert!(diagnose_options(&["--unexpected"]).is_err());
+    }
+
+    #[test]
+    fn diagnose_documents_the_optional_explanation() {
+        let usage = HELP.lines().find(|line| line.trim_start().starts_with("keainie diagnose ")).unwrap();
+        assert!(usage.contains("[--explain]"));
+    }
 
     #[test]
     fn double_dash_ends_keainie_options() {

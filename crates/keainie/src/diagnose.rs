@@ -1,5 +1,7 @@
 //! `keainie diagnose`：把自检、运行时、环境设置和最近的日志打成一个文本文件，抹掉隐私，方便附进 issue（B63，ADR 0083）。
 
+mod explain;
+
 use std::fmt::Write as _;
 use std::io::{Read, Seek, SeekFrom, Write as _};
 use std::path::{Path, PathBuf};
@@ -223,7 +225,7 @@ pub struct Input<'a> {
 }
 
 /// 拼出整份报告，返回报告和放进去的日志文件名。
-pub fn report(home: &Home, r: &Redactor, input: &Input) -> (String, Vec<String>) {
+pub fn report(home: &Home, r: &Redactor, input: &Input, explain: bool) -> (String, Vec<String>) {
     let mut s = String::new();
     let _ = writeln!(s, "Keainie 诊断报告（keainie {}，{}）", input.version, input.when);
     s.push_str(
@@ -249,6 +251,7 @@ pub fn report(home: &Home, r: &Redactor, input: &Input) -> (String, Vec<String>)
         s.push_str("（没有日志）\n");
     }
     let mut names = Vec::new();
+    let mut notes = Vec::new();
     for (path, meta) in logs {
         let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         let lines = tail_lines(&path, LOG_LINES, r);
@@ -267,7 +270,27 @@ pub fn report(home: &Home, r: &Redactor, input: &Input) -> (String, Vec<String>)
             s.push_str(l);
             s.push('\n');
         }
+        if explain {
+            let mut seen = Vec::new();
+            for hint in lines.iter().filter_map(|l| explain::hint(l)) {
+                if !seen.contains(&hint) {
+                    seen.push(hint);
+                    notes.push(format!("- {}　{hint}", r.apply(&name)));
+                }
+            }
+        }
         names.push(name);
+    }
+    if explain {
+        s.push_str("\n## 可能的原因\n");
+        if notes.is_empty() {
+            s.push_str("最近的日志片段中没有识别到已知报错。\n");
+        } else {
+            s.push_str("以下线索来自最近的日志片段，同一日志中重复的报错只列一次。\n");
+            for note in notes {
+                let _ = writeln!(s, "{note}");
+            }
+        }
     }
     (s, names)
 }
@@ -412,13 +435,13 @@ pub fn write(path: &Path, text: &str) -> Result<()> {
 
 /// 生成报告写到 `out`（默认 `~/.keainie/diagnose/keainie-diagnose-<时间>.txt`），返回路径和放进去的日志。
 /// 默认不放桌面：命令行和 Keainie.app 写桌面、下载文件夹会弹系统的权限窗口。
-pub fn run(home: &Home, out: Option<PathBuf>) -> Result<(PathBuf, Vec<String>)> {
+pub fn run(home: &Home, out: Option<PathBuf>, explain: bool) -> Result<(PathBuf, Vec<String>)> {
     let doctor = crate::doctor::human(&crate::doctor::run(home));
     let when = output("/bin/date", &["+%Y-%m-%d %H:%M:%S"]).unwrap_or_default();
     let input = Input { version: env!("CARGO_PKG_VERSION"), when: &when, doctor: &doctor, runtimes: &runtimes(home) };
     let mut r = Redactor::for_this_mac();
     r.add_steam_users(home);
-    let (text, logs) = report(home, &r, &input);
+    let (text, logs) = report(home, &r, &input, explain);
     let stamp: String = when.chars().filter(char::is_ascii_digit).collect();
     let stamp = if stamp.len() == 14 { format!("{}-{}", &stamp[..8], &stamp[8..]) } else { "now".into() };
     let path = out.unwrap_or_else(|| home.root().join("diagnose").join(format!("keainie-diagnose-{stamp}.txt")));
@@ -608,7 +631,7 @@ mod tests {
             doctor: "✓ apple-silicon /Users/alice",
             runtimes: "k4",
         };
-        let (text, logs) = report(&home, &r(), &input);
+        let (text, logs) = report(&home, &r(), &input, false);
         assert_eq!(logs, ["game-6.log", "game-5.log", "game-4.log", "game-3.log", "game-2.log"]);
         assert!(text.contains("log6 line 199") && text.contains("log6 line 51 ") && !text.contains("log6 line 50 "));
         // 日志长，最后 150 行里没有开头的启动记录：单独放在前面
@@ -624,6 +647,25 @@ mod tests {
         assert!(!text.contains("Alice Smith") && text.contains("Windows 用户名 自定义"), "{text}");
         assert!(text.contains("~/Downloads/Game.exe") && text.contains("✓ apple-silicon ~"));
         std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn report_only_appends_explanations_when_requested() {
+        let root = std::env::temp_dir().join(format!("keainie-diag-explain-{}", std::process::id()));
+        let home = Home::at(root.clone());
+        std::fs::create_dir_all(home.logs()).unwrap();
+        let line = "0024:err:module:import_dll Library example.dll (which is needed by demo.exe) not found";
+        std::fs::write(home.logs().join("sample.log"), format!("{line}\n{line}\n")).unwrap();
+        let input = Input { version: "test", when: "now", doctor: "ok", runtimes: "sample" };
+        let (plain, logs) = report(&home, &r(), &input, false);
+        let (explained, explained_logs) = report(&home, &r(), &input, true);
+        std::fs::remove_dir_all(root).unwrap();
+        assert_eq!(logs, explained_logs);
+        assert!(!plain.contains("## 可能的原因"));
+        let extra = explained.strip_prefix(&plain).unwrap();
+        assert!(extra.contains("## 可能的原因"));
+        assert!(extra.contains("sample.log") && extra.matches("找不到需要的 DLL").count() == 1);
+        assert!(!extra.contains("example.dll"), "说明只使用固定提示");
     }
 
     #[test]
