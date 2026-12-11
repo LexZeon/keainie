@@ -100,6 +100,16 @@ pub const PINS: &[Pin] = &[
                简单的 D3D12 程序能跑（图形后端用 wined3d）",
         deps_from: Some("wine-stable-11.0_1"),
     },
+    Pin {
+        id: "keainie-wine-cx26.3.0-k6",
+        version: "cx26.3.0-k6",
+        url: "https://github.com/LexZeon/keainie/releases/download/wine-cx26.3.0-k6/keainie-wine-cx26.3.0-k6.tar.xz",
+        sha256: "e6df4594423bcd1180806ab7b6e1a868b1b5d5291b3e21608748b4374108c44d",
+        size_bytes: 78_967_260,
+        note: "Keainie Wine：从 CrossOver 26.3.0 的 LGPL 源码自建（基于 Wine 11.0），在 k5 的基础上：Chromium 程序按 exe 旁边的特征文件认，\
+               命令行里有 \" -- \" 时也不黑屏；带上游 Wine 移植来的 23 个内核接口（驱动用；还残留 CrossOver 字样，k7 去掉）",
+        deps_from: Some("wine-stable-11.0_1"),
+    },
 ];
 
 pub fn find(id: &str) -> Option<&'static Pin> {
