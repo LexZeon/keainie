@@ -53,12 +53,15 @@ keainie runtime list --json        # 已装好的
 ```bash
 keainie env create <名字> [--runtime <id>]   # 重复运行不会破坏已有环境
 keainie env list --json
+keainie env set <名字> --runtime <id> --json   # 换运行时（要先 runtime install）；也可以 --graphics
 keainie run <名字> <程序路径> [参数…]          # 日志写到 ~/.keainie/logs/
 ```
 
 - `env create` 约 15 秒（刚装好运行时后的第一个环境约 22 秒），不给 `--runtime` 时用默认运行时，初始化输出写在 `~/.keainie/logs/<名字>-init.log`。运行时带着 Wine 要求的那个版本的
   .NET（Mono）和网页控件（Gecko）时就启用（官方构建和 Keainie Wine 都带），缺哪个禁用哪个；`runtime list --json` 的
   `features.mono`、`features.gecko` 说明有没有。旧环境第一次 `run` 时会自动补做设置（多 5～10 秒，只一次）。
+- 默认运行时出了新版本时，已有的环境不会自动换（免得能玩的游戏突然出问题）：`runtime install` 装上新版本以后，
+  用 `env set <名字> --runtime <新 id>` 换；换完第一次运行时 Wine 会自己更新环境，多几秒。`env list --json` 的 `runtime` 是现在用的。
 
 ## 图形（D3D10/11）
 

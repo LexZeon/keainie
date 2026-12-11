@@ -22,7 +22,9 @@ Keainie（可爱捏）：在 Apple 芯片的 Mac 上运行 Windows 游戏和软�
   keainie env list [--json]               列出环境
   keainie env create <名字> [--runtime <id>] [--graphics <后端>]
                                           新建一个隔离环境（一个游戏或启动器一份）
-  keainie env set <名字> --graphics <后端>  改环境的图形后端
+  keainie env set <名字> [--graphics <后端>] [--runtime <id>] [--json]
+                                          改环境的图形后端或运行时（运行时要先装好；
+                                          同一个 Wine 换版本时，下次运行 Wine 会自己更新环境，多几秒）
   keainie run <环境> <程序> [参数…]         在环境里启动程序
 
 图形后端：auto（默认：能用 DXMT 就用，否则 wined3d）、dxmt（D3D10/11 → Metal）、wined3d（Wine 自带，走 OpenGL）。
@@ -175,14 +177,36 @@ fn real_main() -> Result<ExitCode> {
         ["env", "set", name, rest @ ..] => {
             let dir = home.env_dir(name)?;
             let mut cfg = EnvConfig::load(&dir).with_context(|| format!("没有环境 {name}"))?;
-            let g = opt(rest, "--graphics")?.context("要给 --graphics <后端>")?;
-            let g = GraphicsBackend::parse(g).with_context(|| format!("不认识的图形后端 {g}"))?;
-            if cfg.graphics == g {
-                println!("环境 {name} 的图形后端已经是 {}，没有改动", g.id());
-            } else {
-                cfg.graphics = g;
+            let graphics = match opt(rest, "--graphics")? {
+                Some(g) => Some(GraphicsBackend::parse(g).with_context(|| format!("不认识的图形后端 {g}"))?),
+                None => None,
+            };
+            // 运行时必须已经装好、在这台机器上能用；不能用就报错，不改配置。
+            let runtime = match opt(rest, "--runtime")? {
+                Some(id) => Some(pick_runtime(&home, Some(id))?.info().id.clone()),
+                None => None,
+            };
+            if graphics.is_none() && runtime.is_none() {
+                bail!("要给 --graphics <后端> 或 --runtime <id>");
+            }
+            let changed = apply_env_set(&mut cfg, graphics, runtime.as_deref());
+            if !changed.is_empty() {
                 cfg.save(&dir)?;
-                println!("环境 {name} 的图形后端改为 {}", g.id());
+            }
+            if json {
+                println!(
+                    "{}",
+                    serde_json::json!({
+                        "name": name,
+                        "changed": changed,
+                        "runtime": cfg.runtime,
+                        "graphics": cfg.graphics.id(),
+                    })
+                );
+            } else if changed.is_empty() {
+                println!("环境 {name} 没有改动（运行时 {}，图形后端 {}）", cfg.runtime, cfg.graphics.id());
+            } else {
+                println!("环境 {name} 改好了：运行时 {}，图形后端 {}", cfg.runtime, cfg.graphics.id());
             }
             Ok(ExitCode::SUCCESS)
         }
@@ -233,6 +257,20 @@ fn report_install(id: &str, outcome: &keainie_wine::install::Outcome, json: bool
 }
 
 /// 取 `--key value` 形式的选项。
+/// 按 `env set` 的参数改环境配置，返回改了哪些项（"graphics"、"runtime"）；值没变的不算。
+fn apply_env_set(cfg: &mut EnvConfig, graphics: Option<GraphicsBackend>, runtime: Option<&str>) -> Vec<&'static str> {
+    let mut changed = Vec::new();
+    if let Some(g) = graphics.filter(|g| *g != cfg.graphics) {
+        cfg.graphics = g;
+        changed.push("graphics");
+    }
+    if let Some(r) = runtime.filter(|r| *r != cfg.runtime) {
+        cfg.runtime = r.to_string();
+        changed.push("runtime");
+    }
+    changed
+}
+
 fn opt<'a>(rest: &[&'a str], key: &str) -> Result<Option<&'a str>> {
     match rest.iter().position(|a| *a == key) {
         None => Ok(None),
@@ -306,4 +344,21 @@ fn run_program(home: &Home, name: &str, program: &str, args: &[&str]) -> Result<
 
 fn unix_millis() -> u128 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn env_set_reports_only_real_changes() {
+        let mut cfg = EnvConfig::new("t", "keainie-wine-cx26.3.0-k1").unwrap();
+        let g = cfg.graphics;
+        // 值没变：不算改动
+        assert!(apply_env_set(&mut cfg, Some(g), Some("keainie-wine-cx26.3.0-k1")).is_empty());
+        assert_eq!(apply_env_set(&mut cfg, None, Some("keainie-wine-cx26.3.0-k2")), vec!["runtime"]);
+        assert_eq!(cfg.runtime, "keainie-wine-cx26.3.0-k2");
+        assert_eq!(apply_env_set(&mut cfg, Some(GraphicsBackend::Wined3d), None), vec!["graphics"]);
+        assert_eq!(cfg.graphics, GraphicsBackend::Wined3d);
+    }
 }
