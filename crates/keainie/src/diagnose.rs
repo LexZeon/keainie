@@ -95,7 +95,7 @@ impl Redactor {
         for (w, label) in &self.words {
             out = replace_word(&out, w, label);
         }
-        numbers(&steam_accounts(&out))
+        numbers(&steam_accounts(&user_dirs(&out)))
     }
 }
 
@@ -172,6 +172,36 @@ fn emails(s: &str) -> String {
             }
         }
         i += 1;
+    }
+    out.push_str(&s[last..]);
+    out
+}
+
+/// 斜杠后面 `Users\<一段>`、`Users/<一段>` 的那一段，不管多长都换掉：用户名不到 3 个字符时不按名字换，
+/// 但 Wine 的路径（`Z:\Users\al\…`、`\\?\unix\Users\al\…`）里还是有它。和 bench.sh 的规则一样（ADR 0073）。
+fn user_dirs(s: &str) -> String {
+    let (lower, b) = (s.to_ascii_lowercase(), s.as_bytes());
+    let sep = |c: u8| c == b'/' || c == b'\\';
+    let (mut out, mut last, mut from) = (String::with_capacity(s.len()), 0, 0);
+    while let Some(off) = lower[from..].find("users") {
+        let p = from + off;
+        let q = p + "users".len();
+        from = q;
+        if p == 0 || !sep(b[p - 1]) || q >= b.len() || !sep(b[q]) {
+            continue;
+        }
+        let start = q + 1;
+        let mut end = start;
+        while end < b.len() && !sep(b[end]) && !b[end].is_ascii_whitespace() && !matches!(b[end], b'"' | b'\'') {
+            end += 1;
+        }
+        // 已经换成占位符的（<用户名>）不再换
+        if end > start && b[start] != b'<' {
+            out.push_str(&s[last..start]);
+            out.push_str("<用户名>");
+            last = end;
+            from = end;
+        }
     }
     out.push_str(&s[last..]);
     out
@@ -541,6 +571,13 @@ mod tests {
     fn short_usernames_are_not_redacted_everywhere() {
         let r = Redactor::new(Path::new("/Users/al"), "al", &[]);
         assert_eq!(r.apply("/Users/al/x al"), "~/x al");
+        // 名字再短，Windows 写法的用户文件夹也要换掉（和 ADR 0073 的 bench.sh 一样，顾问审查 15bcf32）
+        assert_eq!(r.apply(r"Z:\Users\al\x"), r"Z:\Users\<用户名>\x");
+        assert_eq!(r.apply(r"\\?\unix\Users\al\x"), r"\\?\unix\Users\<用户名>\x");
+        assert_eq!(
+            r.apply(r#"C:\users\bo "D:/USERS/cy/a" users/x Users"#),
+            r#"C:\users\<用户名> "D:/USERS/<用户名>/a" users/x Users"#
+        );
     }
 
     #[test]
