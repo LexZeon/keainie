@@ -162,6 +162,30 @@ DXMT 源码（v0.81，只读）：presenter 把 CAMetalLayer 的 `displaySyncEna
 上限来自 macOS 的显示和合成这一层，不是 DXMT 的问题。上一轮为什么能超过 280，没能复现出条件。
 所以出图帧率只能作参考，不能用来比较翻译层的快慢（[ADR 0010](../adr/0010-offscreen-throughput-for-perf-comparisons.md)）。
 
+### 原生 Metal 程序也是 120（B16，2026-12-11）
+
+用 `tools/metal-present`（不经过 Wine 的原生 Metal 程序，CAMetalLayer 清屏后立刻出图）在同一台机器上测，
+主屏 AW2726DL 的显示模式是 280 Hz（`CGDisplayModeGetRefreshRate` 280.0，刷新间隔 3.6 毫秒，不是可变刷新率）：
+
+| 条件（arm64 原生，3～4 秒） | fps | 等 `nextDrawable` 的时间 |
+|---|---|---|
+| 窗口 640x360，垂直同步关 / 开 | 120.0 / 120.0 | 97～98% |
+| 加一个要求 280 Hz 的 display link（`preferredFrameRateRange`） | 120.0 | 97～98% |
+| drawable 2 个 / 3 个 | 120.0 / 120.0 | 98% |
+| 盖满主屏的无边框窗口（2560x1440），垂直同步关 / 开 | 120.0 / 120.0 | 97% |
+| x86_64 版（Rosetta），垂直同步关 / 开 | 120.0 / 120.0 | 95～96% |
+| 包成 .app 用 `open` 启动 | 120.0 | 97% |
+
+开着垂直同步也只有 120，说明合成器给这些窗口的刷新就是 120 Hz，和 DXMT、Wine、Rosetta 都无关，Keainie 这一侧没有可改的地方。
+这些测试里程序都**没有成为前台应用**（`NSApp.isActive` 为 0：从命令行或 `open` 启动的程序，macOS 14 起抢不到焦点）。
+还没测的两种情况要有人点一下窗口：前台应用的窗口、系统的原生全屏（单独的空间，可能直接上屏）。手动测法：
+
+```bash
+tools/metal-present/build.sh
+open -n --stdout /tmp/mp.txt target/metal-present/MetalPresent.app --args 10 0 3 0 640 360 0
+# 窗口出来后马上点它一下，10 秒后看 /tmp/mp.txt 的 fps 和 active_at_end
+```
+
 D3D11 探针新增**离屏吞吐量**：同样的画法画进离屏纹理，不调用 Present，最多 3 帧在途。这个数和显示器、合成器都无关：
 
 | Keainie Wine + DXMT，1280x720 | 出图 fps | 离屏 fps（3 次） |
