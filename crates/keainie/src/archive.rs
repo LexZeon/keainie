@@ -8,7 +8,9 @@
 //! - tar 不会把压缩包的「从网上下载」标记（com.apple.quarantine）传给解出来的文件（访达的归档实用工具会传）。
 //!   不补上的话，压缩包里夹带的 Mac 程序、脚本解出来就没有 Gatekeeper 检查了，所以解压后照样写上（顾问审查 9651f0b）。
 
-use std::io::IsTerminal;
+use std::fs;
+use std::io::{ErrorKind, IsTerminal, Write};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -103,9 +105,10 @@ fn found(dest: PathBuf, stem: &str, charset: Option<String>) -> Result<Unpacked>
     let picks = choose(&rel, stem);
     let program = match picks.as_slice() {
         [one] => {
+            let root = dest.canonicalize()?;
             let p = dest.join(one).canonicalize()?;
             // 符号链接不能指到文件夹外面
-            Some(p).filter(|p| p.starts_with(dest.canonicalize().unwrap_or_default()))
+            Some(p).filter(|p| p.starts_with(&root))
         }
         _ => None,
     };
@@ -116,7 +119,7 @@ fn stem(archive: &Path) -> String {
     archive
         .file_stem()
         .map(|s| s.to_string_lossy().into_owned())
-        .filter(|s| !s.is_empty())
+        .filter(|s| !matches!(s.as_str(), "" | "." | ".."))
         .unwrap_or_else(|| "解压".into())
 }
 
@@ -132,19 +135,45 @@ fn tar(charset: Option<&str>) -> Command {
 
 /// 压缩包里的文件（不含文件夹，按 `/` 分隔）和解压出来的总大小。
 fn list(archive: &Path, charset: Option<&str>) -> Result<(Vec<String>, u64)> {
-    let out = tar(charset).arg("-tvf").arg(archive).output().context("运行 tar 失败")?;
+    let out = tar(charset).args(["--numeric-owner", "-tvf"]).arg(archive).output().context("运行 tar 失败")?;
     if !out.status.success() {
         bail!("{}", failure(archive, &out.stderr));
     }
     let mut size = 0u64;
     let mut names = Vec::new();
-    for (bytes, name) in String::from_utf8_lossy(&out.stdout).lines().filter_map(parse_tv) {
-        size = size.saturating_add(bytes);
-        if !name.ends_with('/') {
+    for line in std::str::from_utf8(&out.stdout).context("读不懂压缩包里的文件名")?.lines() {
+        let (bytes, name) = parse_tv(line).context("读不懂压缩包的目录，未解压")?;
+        if !line.starts_with(['-', 'd']) {
+            bail!("压缩包里有链接或特殊文件，请用其他解压软件检查内容");
+        }
+        let name = relative_name(&name)?;
+        if line.starts_with('-') {
+            if name.is_empty() {
+                bail!("压缩包里有空文件名");
+            }
+            size = size.saturating_add(bytes);
             names.push(name);
         }
     }
     Ok((names, size))
+}
+
+/// 预览和解压接受同样的相对路径。系统 tar 在列目录时也会用反斜杠转义不可打印的字符。
+fn relative_name(name: &str) -> Result<String> {
+    let parts: Vec<_> = name.split('/').filter(|s| !s.is_empty() && *s != ".").collect();
+    let drive = parts.first().is_some_and(|s| {
+        let bytes = s.as_bytes();
+        bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':'
+    });
+    if name.starts_with('/')
+        || name.contains('\\')
+        || name.chars().any(char::is_control)
+        || parts.contains(&"..")
+        || drive
+    {
+        bail!("压缩包里的路径不是普通相对路径，未解压");
+    }
+    Ok(parts.join("/"))
 }
 
 /// `tar -tv` 的一行：权限、链接数、属主、属组、大小、月、日、时间（或年份），然后是名字；
@@ -239,42 +268,102 @@ fn failure(archive: &Path, stderr: &[u8]) -> String {
 /// 再改成压缩包的名字；重名时加 2、3。
 fn extract_to(archive: &Path, charset: Option<&str>) -> Result<PathBuf> {
     let parent = archive.parent().context("压缩包没有上级目录")?;
-    let staging = parent.join(format!(".{}.keainie-unpacking", stem(archive)));
-    if staging.exists() {
-        // 上次解到一半被打断留下的
-        std::fs::remove_dir_all(&staging).with_context(|| format!("删不掉 {}", staging.display()))?;
+    // 只清理由这次调用独占创建的目录，其他解压任务和上次中断的目录都不能动。
+    let staging = create_staging(parent)?;
+    let result = extract_owned(archive, charset, &staging);
+    let cleanup = fs::remove_dir_all(&staging);
+    match result {
+        Ok(dest) => {
+            cleanup?;
+            Ok(dest)
+        }
+        Err(err) => Err(err),
     }
-    std::fs::create_dir(&staging).with_context(|| format!("在 {} 里建不了文件夹（只读的位置？）", parent.display()))?;
+}
+
+fn create_staging(parent: &Path) -> Result<PathBuf> {
+    for n in 0..1000 {
+        let path = parent.join(format!(".keainie-unpacking-{}-{n}", std::process::id()));
+        match fs::DirBuilder::new().mode(0o700).create(&path) {
+            Ok(()) => return Ok(path),
+            Err(e) if e.kind() == ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e).with_context(|| format!("在 {} 里建不了临时目录", parent.display())),
+        }
+    }
+    bail!("临时目录重名太多，未解压")
+}
+
+fn extract_owned(archive: &Path, charset: Option<&str>, staging: &Path) -> Result<PathBuf> {
+    let tree = staging.join("files");
+    fs::create_dir(&tree)?;
     if std::io::stderr().is_terminal() {
         eprintln!("解压 {} ……", archive.display());
     }
-    let out = tar(charset).arg("-xf").arg(archive).arg("-C").arg(&staging).output().context("运行 tar 失败")?;
+    let out = tar(charset)
+        .args([
+            "--no-same-owner",
+            "--no-same-permissions",
+            "--no-mac-metadata",
+            "--no-xattrs",
+            "--no-acls",
+            "--no-fflags",
+            "-xf",
+        ])
+        .arg(archive)
+        .arg("-C")
+        .arg(&tree)
+        .output()
+        .context("运行 tar 失败")?;
     if !out.status.success() {
-        let _ = std::fs::remove_dir_all(&staging);
         bail!("{}", failure(archive, &out.stderr));
     }
-    let children: Vec<_> = std::fs::read_dir(&staging)?.flatten().collect();
-    let single_dir = match children.as_slice() {
-        [one] if one.file_type().is_ok_and(|t| t.is_dir()) => Some(one.path()),
-        _ => None,
+    check_extracted_types(&tree)?;
+    let children: Vec<_> = fs::read_dir(&tree)?.collect::<std::io::Result<_>>()?;
+    let root = match children.as_slice() {
+        [one] if one.file_type()?.is_dir() => one.path(),
+        _ => tree,
     };
-    let dest = free_dest(archive)?;
-    match single_dir {
-        Some(d) => {
-            std::fs::rename(&d, &dest)?;
-            std::fs::remove_dir(&staging)?;
-        }
-        None => std::fs::rename(&staging, &dest)?,
-    }
-    // 压缩包带着「从网上下载」的标记的话，原样写到解出来的每个文件、文件夹和链接本身上（-s 不顺着链接写到外面）
-    if let Err(e) = copy_quarantine(archive, &dest) {
-        let _ = std::fs::remove_dir_all(&dest);
-        return Err(e);
-    }
-    let meta = std::fs::metadata(archive)?;
+    // 在发布前独占创建记号。交给文件系统判断同名，兼容大小写和 Unicode 等价的卷。
+    let meta = fs::metadata(archive)?;
     let marker = serde_json::json!({ "archive": archive, "size": meta.len(), "modified": mtime(&meta) });
-    std::fs::write(dest.join(MARKER), marker.to_string())?;
-    Ok(dest)
+    fs::File::create_new(root.join(MARKER))
+        .context("不能创建解压记号，压缩包可能已有同名文件")?
+        .write_all(marker.to_string().as_bytes())?;
+    copy_quarantine(archive, &root)?;
+    for dest in destinations(archive)? {
+        match fs::create_dir(&dest) {
+            Ok(()) => {
+                if let Err(err) = fs::rename(&root, &dest) {
+                    let _ = fs::remove_dir(&dest);
+                    return Err(err.into());
+                }
+                return Ok(dest);
+            }
+            Err(e) if e.kind() == ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e.into()),
+        }
+    }
+    bail!("{} 旁边同名的文件夹太多了", archive.display())
+}
+
+/// 解压后的真实条目也要检查，不能只依赖 tar 面向人的目录输出。
+fn check_extracted_types(root: &Path) -> Result<()> {
+    let mut dirs = vec![root.to_owned()];
+    while let Some(dir) = dirs.pop() {
+        if !fs::symlink_metadata(&dir)?.is_dir() {
+            bail!("解压结果里有非目录的路径");
+        }
+        for entry in fs::read_dir(dir)? {
+            let entry = entry?;
+            let meta = fs::symlink_metadata(entry.path())?;
+            if meta.is_dir() {
+                dirs.push(entry.path());
+            } else if !meta.is_file() || meta.nlink() != 1 {
+                bail!("解压结果里有链接或特殊文件，未保留解压结果");
+            }
+        }
+    }
+    Ok(())
 }
 
 const QUARANTINE: &str = "com.apple.quarantine";
@@ -311,21 +400,28 @@ fn mtime(meta: &std::fs::Metadata) -> u64 {
 
 /// 压缩包旁边还没被占用的文件夹名：`<名字>`、`<名字> 2`……
 fn free_dest(archive: &Path) -> Result<PathBuf> {
+    destinations(archive)?
+        .find(|p| fs::symlink_metadata(p).is_err_and(|e| e.kind() == ErrorKind::NotFound))
+        .with_context(|| format!("{} 旁边同名的文件夹太多了", archive.display()))
+}
+
+fn destinations(archive: &Path) -> Result<impl Iterator<Item = PathBuf> + '_> {
     let parent = archive.parent().context("压缩包没有上级目录")?;
     let stem = stem(archive);
-    (1..100)
-        .map(|k| parent.join(if k == 1 { stem.clone() } else { format!("{stem} {k}") }))
-        .find(|p| !p.exists())
-        .with_context(|| format!("{} 旁边同名的文件夹太多了", archive.display()))
+    Ok((1..100).map(move |k| parent.join(if k == 1 { stem.clone() } else { format!("{stem} {k}") })))
 }
 
 /// 以前从同一个压缩包（路径、大小、修改时间都一样）解出来的文件夹。
 fn already_unpacked(archive: &Path) -> Option<PathBuf> {
-    let parent = archive.parent()?;
-    let stem = stem(archive);
-    let meta = std::fs::metadata(archive).ok()?;
-    (1..100).map(|k| parent.join(if k == 1 { stem.clone() } else { format!("{stem} {k}") })).find(|d| {
-        let Ok(text) = std::fs::read_to_string(d.join(MARKER)) else { return false };
+    let meta = fs::metadata(archive).ok()?;
+    destinations(archive).ok()?.find(|d| {
+        let marker = d.join(MARKER);
+        if !fs::symlink_metadata(d).is_ok_and(|m| m.is_dir())
+            || !fs::symlink_metadata(&marker).is_ok_and(|m| m.is_file() && m.nlink() == 1)
+        {
+            return false;
+        }
+        let Ok(text) = fs::read_to_string(marker) else { return false };
         let Ok(v) = serde_json::from_str::<serde_json::Value>(&text) else { return false };
         v["archive"].as_str().map(Path::new) == Some(archive)
             && v["size"].as_u64() == Some(meta.len())
@@ -564,6 +660,76 @@ mod tests {
         assert_eq!(df_available(""), None);
         assert_eq!(human(5), "1 MB");
         assert_eq!(human(25 << 30), "25.0 GB");
+    }
+
+    #[test]
+    fn expects_relative_names() {
+        for invalid in ["..", "/", "D:", "a\\b"] {
+            assert!(relative_name(invalid).is_err());
+        }
+        for name in ["A/游戏.exe", "a/Été.exe", "a/E\u{301}te\u{301}.exe"] {
+            assert_eq!(relative_name(name).unwrap(), name);
+        }
+        assert_eq!(relative_name("./folder/./file").unwrap(), "folder/file");
+    }
+
+    #[test]
+    fn files_only_in_the_published_tree() {
+        let dir = std::env::temp_dir().join(format!("keainie-types-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let regular = dir.join("notes");
+        fs::write(&regular, "readme").unwrap();
+        assert!(check_extracted_types(&dir).is_ok());
+        let alias = dir.join("copy");
+        std::os::unix::fs::symlink("notes", &alias).unwrap();
+        assert!(check_extracted_types(&dir).is_err());
+        fs::remove_file(&alias).unwrap();
+        fs::hard_link(&regular, &alias).unwrap();
+        assert!(check_extracted_types(&dir).is_err());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn reserves_names_using_the_volume_rules() {
+        let dir = std::env::temp_dir().join(format!("keainie-names-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        fs::create_dir(dir.join("Été")).unwrap();
+        // 卷可能区分大小写或规范化。按实际能否打开同一目录来判断，而不是猜卷的格式。
+        for spelling in ["Été", "été", "E\u{301}te\u{301}"] {
+            let expected = if dir.join(spelling).is_dir() { format!("{spelling} 2") } else { spelling.to_owned() };
+            assert_eq!(free_dest(&dir.join(format!("{spelling}.zip"))).unwrap(), dir.join(expected));
+        }
+        fs::remove_dir_all(dir).unwrap();
+        assert_eq!(stem(Path::new("...zip")), "解压");
+    }
+
+    #[test]
+    fn keeps_files_owned_by_someone_else() {
+        let dir = std::env::temp_dir().join(format!("keainie-owned-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let archive = dir.join("Example.zip");
+        let source = dir.join("source");
+        std::fs::create_dir(&source).unwrap();
+        std::fs::write(source.join(MARKER), b"readme").unwrap();
+        let previous = dir.join(".Example.keainie-unpacking");
+        std::fs::create_dir(&previous).unwrap();
+        std::fs::write(previous.join("readme.txt"), b"keep").unwrap();
+        let status = Command::new(TAR)
+            .args(["--format", "zip", "-cf"])
+            .arg(&archive)
+            .arg("-C")
+            .arg(&source)
+            .arg(MARKER)
+            .status()
+            .unwrap();
+        assert!(status.success());
+        let result = unpack(&archive, true);
+        let kept = std::fs::read(previous.join("readme.txt")).ok();
+        let published = dir.join("Example").exists();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(result.is_err(), "压缩包中的普通文件不能被缓存记号覆盖");
+        assert_eq!(kept.as_deref(), Some(b"keep".as_slice()));
+        assert!(!published, "记号写失败时不应留下部分结果");
     }
 
     #[test]
