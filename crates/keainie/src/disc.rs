@@ -49,18 +49,35 @@ pub fn eject(mount: &Path) -> Result<()> {
     run("/usr/sbin/diskutil", &["eject", m]).map(drop).with_context(|| format!("推出不了 {}", mount.display()))
 }
 
+/// 找不到安装程序时保留光盘，供用户在访达里选择；已经选好程序后，规划失败则推出本次挂载。
+pub fn with_program<T>(
+    mount: &Path,
+    newly_mounted: bool,
+    eject: impl FnOnce(&Path) -> Result<()>,
+    make_plan: impl FnOnce(Disc) -> Result<T>,
+) -> Result<T> {
+    let disc = Disc { newly_mounted, ..find_program(mount)? };
+    make_plan(disc).inspect_err(|_| {
+        if newly_mounted {
+            if let Err(err) = eject(mount) {
+                eprintln!("警告：{err:#}");
+            }
+        }
+    })
+}
+
 /// 找光盘的安装程序：先看 autorun.inf 的 `open=`（64 位的 `[autorun.amd64]` 优先），再找根目录的 setup.exe、install.exe、autorun.exe。
 pub fn find_program(root: &Path) -> Result<Disc> {
     let disc =
         |program, args, autorun| Disc { mount: root.to_path_buf(), program, args, autorun, newly_mounted: false };
-    if let Some(inf) = child_ci(root, "autorun.inf") {
+    if let Some(inf) = on_disc(root, "autorun.inf") {
         let text = decode(&std::fs::read(&inf).with_context(|| format!("读不了 {}", inf.display()))?);
         if let Some((program, args)) = inf_open(&text).and_then(|v| resolve(root, &v)) {
             return Ok(disc(program, args, true));
         }
     }
     for name in ["setup.exe", "install.exe", "autorun.exe"] {
-        if let Some(p) = child_ci(root, name).filter(|p| p.is_file()) {
+        if let Some(p) = on_disc(root, name) {
             return Ok(disc(p, vec![], false));
         }
     }
@@ -295,6 +312,44 @@ mod tests {
         std::fs::remove_file(root.join("SETUP.EXE")).unwrap();
         assert!(find_program(&root).unwrap_err().to_string().contains("没找到安装程序"));
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn setup_is_used_when_autorun_is_a_directory() {
+        let root = std::env::temp_dir().join(format!("keainie-disc-setup-{}", std::process::id()));
+        std::fs::create_dir(&root).unwrap();
+        std::fs::create_dir(root.join("AUTORUN.INF")).unwrap();
+        std::fs::write(root.join("Setup.Exe"), b"MZ").unwrap();
+        let result = find_program(&root);
+        std::fs::remove_dir_all(&root).unwrap();
+        let d = result.unwrap();
+        assert!(!d.autorun && d.program.ends_with("Setup.Exe"));
+    }
+
+    #[test]
+    fn a_failed_plan_ejects_only_its_own_mount_after_selecting_a_program() {
+        let root = std::env::temp_dir().join(format!("keainie-disc-plan-{}", std::process::id()));
+        std::fs::create_dir(&root).unwrap();
+        let ejections = std::cell::Cell::new(0);
+        let record_eject = |mount: &Path| {
+            assert_eq!(mount, root);
+            ejections.set(ejections.get() + 1);
+            Ok(())
+        };
+        let fail = |_: Disc| -> Result<()> { bail!("测试环境缺少运行时") };
+
+        assert!(with_program(&root, true, record_eject, fail).is_err());
+        assert_eq!(ejections.get(), 0); // 没有安装程序时供用户在访达里选。
+        std::fs::write(root.join("Setup.exe"), b"MZ").unwrap();
+        assert!(with_program(&root, false, record_eject, fail).is_err());
+        assert_eq!(ejections.get(), 0); // 早已挂着的盘归用户。
+        let program = with_program(&root, true, record_eject, Ok).unwrap();
+        assert!(program.newly_mounted && program.program.ends_with("Setup.exe"));
+        assert_eq!(ejections.get(), 0);
+        let err = with_program(&root, true, record_eject, fail).unwrap_err();
+        assert_eq!(err.to_string(), "测试环境缺少运行时");
+        assert_eq!(ejections.get(), 1);
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     /// 真的挂载一个映像：确认 diskutil image attach 在这个 macOS 上能用（CI 是 macos-15），已经挂着的不再挂一份。

@@ -160,15 +160,32 @@ pub fn plan(home: &Home, path: &Path, unpack: bool, env: Option<&str>) -> Result
         bail!("{} 不是文件", program.display());
     }
     let kind = kind_of(&program)?;
+    if env.is_some() && kind != Kind::Reg {
+        bail!("--env 只用于 .reg；在指定的环境里运行程序用 keainie run <环境> <程序>");
+    }
+    if kind == Kind::Iso {
+        let (mount, newly_mounted) = disc::mount(&program)?;
+        return disc::with_program(&mount, newly_mounted, disc::eject, |d| {
+            plan_file(home, program, kind, unpack, env, Some(d))
+        });
+    }
+    plan_file(home, program, kind, unpack, env, None)
+}
+
+fn plan_file(
+    home: &Home,
+    program: PathBuf,
+    kind: Kind,
+    unpack: bool,
+    env: Option<&str>,
+    disc: Option<Disc>,
+) -> Result<Plan> {
     let mut notes = Vec::new();
     let inside = env_containing(home, &program);
     if kind == Kind::Reg {
         return reg_plan(home, program, env, inside);
     }
-    if env.is_some() {
-        bail!("--env 只用于 .reg；在指定的环境里运行程序用 keainie run <环境> <程序>");
-    }
-    let (mut shortcut, mut target, mut disc, mut unpacked) = (None, None, None, None);
+    let (mut shortcut, mut target, mut unpacked) = (None, None, None);
     let inspection = match kind {
         Kind::Exe => {
             if is_dos_com(&program) {
@@ -214,23 +231,12 @@ pub fn plan(home: &Home, path: &Path, unpack: bool, env: Option<&str>) -> Result
         }
         Kind::Chm => None,
         Kind::Iso => {
-            let (mount, newly_mounted) = disc::mount(&program)?;
-            // 找不到程序时光盘留着：错误信息让用户在访达里打开它
-            let d = Disc { newly_mounted, ..disc::find_program(&mount)? };
-            let checked = (|| {
-                if kind_of(&d.program).ok() != Some(Kind::Exe) {
-                    bail!("光盘指定的安装程序不是 exe：{}。在访达里打开光盘，再打开里面的程序", d.program.display());
-                }
-                let i = pe::inspect(&d.program)?;
-                refuse(&i)?;
-                Ok(i)
-            })();
-            // 不能运行（反作弊、ARM 程序……）：这次挂上的推出，不留一个用不上的盘
-            let mut i = checked.inspect_err(|_| {
-                if newly_mounted {
-                    let _ = disc::eject(&mount);
-                }
-            })?;
+            let d = disc.as_ref().context("没有找到已挂载的光盘")?;
+            if kind_of(&d.program).ok() != Some(Kind::Exe) {
+                bail!("光盘指定的安装程序不是 exe：{}", d.program.display());
+            }
+            let mut i = pe::inspect(&d.program)?;
+            refuse(&i)?;
             // 防拷贝的文件常在光盘根目录或下一层（TAGES 的驱动在 NT\、Sys\ 里），不一定在安装程序旁边
             for p in pe::copy_protection(&d.mount, 1) {
                 if !i.copy_protection.contains(&p) {
@@ -242,7 +248,6 @@ pub fn plan(home: &Home, path: &Path, unpack: bool, env: Option<&str>) -> Result
                 d.mount.display()
             ));
             target = Some(d.program.clone());
-            disc = Some(d);
             Some(i)
         }
         Kind::Reg => unreachable!("上面已经处理"),
