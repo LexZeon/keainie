@@ -350,6 +350,14 @@ pub fn sync(home: &Home, env: &str, folder: &Path, keainie: &Path, dry_run: bool
             Err(e) => report.skipped.push(item(None, Some(format!("建不了：{e:#}")))),
         }
     }
+    // EasyAntiCheat、BattlEye 这类认得出来的不建；Steam 自己的 VAC 没有单独的文件，认不出来，照常建。
+    // 只提醒，不做任何绕过（docs/LEGAL.md）；只在这一轮建了新启动器时说一次，自动同步不会反复提醒
+    if !report.created.is_empty() {
+        report.notes.push(
+            "多人游戏可能带 Steam 的 VAC 这类认不出来的反作弊：在 Wine 里联网对战可能被当成异常，有风险，用不用自己决定（Keainie 不做任何绕过）"
+                .to_string(),
+        );
+    }
     // 有库访问不了时，那里的游戏看不到，不能当成卸载：这一轮只建不删
     let can_remove = scan.missing_libraries.is_empty();
     if !can_remove {
@@ -534,6 +542,10 @@ mod tests {
 
         let r = sync(&home, "st", &folder, k, false, true).unwrap();
         assert_eq!(names(&r.created), ["Half-Life: Source", "Portal 2"]);
+        // 建了新启动器时提醒一次：VAC 这类没有单独文件的反作弊认不出来（顾问审查 19c7628）
+        assert!(dry.notes.iter().chain(&r.notes).filter(|n| n.contains("VAC")).count() == 2, "{:?}", r.notes);
+        let again = sync(&home, "st", &folder, k, false, true).unwrap();
+        assert!(again.created.is_empty() && again.notes.iter().all(|n| !n.contains("VAC")), "{:?}", again.notes);
         assert_eq!(names(&r.skipped), ["Shooter"]);
         assert!(r.skipped[0].reason.as_deref().unwrap().contains("EasyAntiCheat"));
         let hl = folder.join("Half-Life - Source.app");

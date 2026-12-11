@@ -10,6 +10,7 @@
 | B71 | 光盘防拷贝识别（顾问审查 b607a42）：打开 .iso 时看光盘上有没有 SafeDisc、SecuROM、StarForce 这类要靠 Windows 驱动的防拷贝的标记文件，有就提示「Wine 加载不了驱动，装得上但游戏可能启动不了」；只提示，不拒绝安装，绝不绕过（免 CD 补丁不在范围内，LEGAL.md）；标记文件名按公开资料逐个核实，不凭记忆 | 2 | 1 | 2.0 | 待做 |
 | B69 | 显卡逆向这条线（给 KosmicKrisp、Asahi 贡献）：按 docs/reverse-engineering-policy.md，只做黑盒（公开的 Metal API 测行为，Apple 的显卡相关程序一律不反汇编，ADR 0049），每开始一项先写 ADR；排在主线之后（用户同意，ADR 0048） | 3 | 5 | 0.6 | 等主线 |
 | B72 | 发布 Keainie Wine k6：带上 B53 改过的补丁 0003（ADR 0068），最好和 B62 一起；推 `wine-cx26.3.0-k6` 标签让 CI 构建，钉进 pins.rs（sha256），用 cefclient、cmdline-probe、冒烟测试复测后再定为默认 | 3 | 2 | 1.5 | 待做 |
+| B75 | **用户重点**：用 Counter-Strike 2（CS:GO 的后继，appid 730，免费，用户同意用它测试）在用户的 Windows 版 Steam 里实测：装的过程中每隔几秒记 appmanifest 的 StateFlags（核对顾问说的 1026，ADR 0070），装好后 `keainie steam sync` 建启动器、点启动器能否进到主菜单；不进 VAC 服务器、不改账号设置、不买东西，遇到许可协议停下问用户。顾问建议：启动选项加 `-insecure`（不加载 VAC，只能进本地服务器；要用户同意，测完删不删也问用户），测「练习 / 和机器人对战」；每 5 秒带时间记 StateFlags，首次安装不一定有 1026，以后 Steam 推更新时再记；VAC 没有单独的文件、认不出，照常建启动器，在 steam sync 的提示里加一句「在线对战有风险，自己决定」（只提示，不绕过） | 5 | 2 | 2.5 | 下一项 |
 | B74 | Dependabot 只对 github-actions 开版本更新（每月一组 PR，不自动合并，CI 过了审完再合）：等用户本人同意（NEEDS_YOU 4）（ADR 0072） | 2 | 1 | 2.0 | 等用户同意 |
 | B50f | （可选，用户打开开关才做）用 Mac 版 Steam 官方的「添加非 Steam 游戏」把这些启动图标加进 Mac 版 Steam 的库，显示「开始游戏」按钮，点了由 Keainie 运行。直接写 userdata/*/config/shortcuts.vdf 只能在 Mac 版 Steam 退出时写、先备份，并且先在「等用户」里请用户同意；不写文件就教用户手动添加。依赖 B50e | 3 | 2 | 1.5 | 等用户同意（NEEDS_YOU 3）；不同意就只写手动添加的说明 |
 | B60 | 安装包装完以后（按产品名建环境、按导入表选图形后端已在 B50a 做了），在 ~/Applications/Keainie/ 下生成 Mac 应用入口（图标从 exe 里取）；.iso 用 hdiutil 挂载找 setup，压缩包里的 exe「解压并运行」。在 `keainie open` 上做 | 4 | 3 | 1.3 | 待做 |
