@@ -2,6 +2,7 @@
 //!
 //! 只做字节查找，不调用 `nm` 之类的开发工具（用户机器上不一定装了 Xcode 命令行工具）。
 
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
 use keainie_core::Features;
@@ -9,35 +10,30 @@ use keainie_core::Features;
 /// `entry` 是 `…/bin/wine`。找不到文件的能力一律当作没有。
 pub fn probe(entry: &Path) -> Features {
     let Some(unix) = unix_dir(entry) else { return Features::default() };
-    let ntdll = std::fs::read(unix.join("ntdll.so")).unwrap_or_default();
-    let winemac = std::fs::read(unix.join("winemac.so")).unwrap_or_default();
+    let windows = unix.with_file_name("x86_64-windows");
+    let [msync, dllpath_prepend] = file_markers(&unix.join("ntdll.so"), [b"WINEMSYNC\0", b"WINEDLLPATH_PREPEND\0"]);
+    let [dxmt_hooks] = file_markers(&unix.join("winemac.so"), [b"_macdrv_functions\0"]);
+    // 补丁 0003 的注册表键与 Chromium 文件名都按 UTF-16LE 存在同一文件里。
+    let [in_process_gpu, in_process_gpu_auto] = file_markers(
+        &windows.join("kernelbase.dll"),
+        [&utf16le(IN_PROCESS_GPU_KEY), &utf16le(IN_PROCESS_GPU_AUTO_MARK)],
+    );
+    let [shell_taskbar] = file_markers(&windows.join("explorer.exe"), [SHELL_TASKBAR_MARK]);
+    let [user_name, crossover_user] =
+        file_markers(&windows.join("advapi32.dll"), [&utf16le(USER_NAME_VAR), b"CX_REPORT_REAL_USERNAME\0"]);
     let (mono, gecko) = addons(entry);
-    let windows_file = |name: &str| {
-        entry
-            .parent()
-            .and_then(Path::parent)
-            .and_then(|root| std::fs::read(root.join("lib/wine/x86_64-windows").join(name)).ok())
-            .unwrap_or_default()
-    };
-    let kernelbase = windows_file("kernelbase.dll");
-    let advapi32 = windows_file("advapi32.dll");
     Features {
-        msync: contains(&ntdll, b"WINEMSYNC\0"),
-        dxmt_hooks: contains(&winemac, b"_macdrv_functions\0"),
-        dllpath_prepend: contains(&ntdll, b"WINEDLLPATH_PREPEND\0"),
+        msync,
+        dxmt_hooks,
+        dllpath_prepend,
         mono,
         gecko,
         gstreamer: unix.join("winegstreamer.so").is_file(),
-        // 补丁 0003 读的注册表键名（UTF-16）
-        in_process_gpu: contains(&kernelbase, &utf16le(IN_PROCESS_GPU_KEY)),
-        // 补丁 0003 按特征认 Chromium 时找的文件名（UTF-16），k6 起
-        in_process_gpu_auto: contains(&kernelbase, &utf16le(IN_PROCESS_GPU_AUTO_MARK)),
-        // 补丁 0004 在 explorer 里加的一行日志
-        shell_taskbar: contains(&windows_file("explorer.exe"), SHELL_TASKBAR_MARK),
-        // 补丁 0005 在 advapi32 里读的环境变量名（UTF-16）
-        user_name: contains(&advapi32, &utf16le(USER_NAME_VAR)),
-        // CrossOver 写死用户名的地方读这个变量（ASCII）
-        crossover_user: contains(&advapi32, b"CX_REPORT_REAL_USERNAME\0"),
+        in_process_gpu,
+        in_process_gpu_auto,
+        shell_taskbar,
+        user_name,
+        crossover_user,
     }
 }
 
@@ -106,6 +102,36 @@ pub fn unix_dir(entry: &Path) -> Option<PathBuf> {
     let root = entry.parent()?.parent()?;
     let dir = root.join("lib/wine/x86_64-unix");
     dir.is_dir().then_some(dir)
+}
+
+const MARKER_CHUNK: usize = 8 * 1024;
+
+fn file_markers<const N: usize>(path: &Path, needles: [&[u8]; N]) -> [bool; N] {
+    std::fs::File::open(path).and_then(|file| read_markers(file, needles)).unwrap_or([false; N])
+}
+
+/// 每次保留最长标记长度减一的尾部。即使已找到全部标记也读到 EOF，保持读错时整文件结果作废的行为。
+fn read_markers<const N: usize>(mut reader: impl Read, needles: [&[u8]; N]) -> io::Result<[bool; N]> {
+    let overlap = needles.iter().map(|s| s.len()).max().unwrap_or(0).saturating_sub(1);
+    let mut buffer = vec![0; MARKER_CHUNK + overlap];
+    let mut tail = 0;
+    let mut found = [false; N];
+    loop {
+        let count = match reader.read(&mut buffer[tail..tail + MARKER_CHUNK]) {
+            Ok(0) => return Ok(found),
+            Ok(n) => n,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e),
+        };
+        let end = tail + count;
+        for (hit, needle) in found.iter_mut().zip(needles) {
+            if !*hit && contains(&buffer[..end], needle) {
+                *hit = true;
+            }
+        }
+        tail = overlap.min(end);
+        buffer.copy_within(end - tail..end, 0);
+    }
 }
 
 fn contains(haystack: &[u8], needle: &[u8]) -> bool {
@@ -314,5 +340,63 @@ mod tests {
         std::fs::create_dir_all(share.join("gecko/wine-gecko-2.47.4-x86")).unwrap();
         assert_eq!(addons(&entry), (true, true));
         std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    struct ShortReads<'a> {
+        input: &'a [u8],
+        limit: usize,
+        bytes: usize,
+        max_request: usize,
+        interrupt_once: bool,
+        fail_at_eof: bool,
+    }
+
+    impl Read for ShortReads<'_> {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            self.max_request = self.max_request.max(buf.len());
+            if std::mem::take(&mut self.interrupt_once) {
+                return Err(io::ErrorKind::Interrupted.into());
+            }
+            if self.input.is_empty() && self.fail_at_eof {
+                return Err(io::Error::other("synthetic read error"));
+            }
+            let request = self.limit.min(buf.len());
+            let bytes = self.input.read(&mut buf[..request])?;
+            self.bytes += bytes;
+            Ok(bytes)
+        }
+    }
+
+    #[test]
+    fn short_reads_match_whole_file_results_and_read_each_byte_once() {
+        let wide = utf16le("探测");
+        let needles: [&[u8]; 3] = [b"ABC\0", &wide, b"ABSENT"];
+        for limit in 1..=8 {
+            for prefix in 0..=8 {
+                let mut file = vec![0x77; prefix];
+                file.extend_from_slice(b"ABC\0");
+                file.extend_from_slice(&wide);
+                file.extend_from_slice(b"ABC");
+                let expected = needles.map(|n| contains(&file, n));
+                let mut reader = ShortReads {
+                    input: &file,
+                    limit,
+                    bytes: 0,
+                    max_request: 0,
+                    interrupt_once: true,
+                    fail_at_eof: false,
+                };
+                assert_eq!(read_markers(&mut reader, needles).unwrap(), expected);
+                assert_eq!(reader.bytes, file.len());
+                assert_eq!(reader.max_request, MARKER_CHUNK);
+            }
+        }
+    }
+
+    #[test]
+    fn a_late_error_discards_even_a_complete_set_of_matches() {
+        let reader =
+            ShortReads { input: b"ABC", limit: 1, bytes: 0, max_request: 0, interrupt_once: false, fail_at_eof: true };
+        assert!(read_markers(reader, [b"ABC"]).is_err());
     }
 }
