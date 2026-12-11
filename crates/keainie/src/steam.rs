@@ -550,7 +550,7 @@ mod tests {
         assert!(r.skipped[0].reason.as_deref().unwrap().contains("EasyAntiCheat"));
         let hl = folder.join("Half-Life - Source.app");
         let script = std::fs::read_to_string(hl.join("Contents/MacOS/launch")).unwrap();
-        assert!(script.contains(r"'C:\Program Files (x86)\Steam\steam.exe' 'steam://rungameid/70'"), "{script}");
+        assert!(script.contains(r"'C:\Program Files (x86)\Steam\steam.exe' -- 'steam://rungameid/70'"), "{script}");
 
         // 再同步一次：都已经有了
         let r = sync(&home, "st", &folder, k, false, true).unwrap();

@@ -103,7 +103,7 @@ keainie env set <名字> --avx on --json        # 向程序声明 AVX/AVX2（新
 keainie env set <名字> --dpi 192 --json       # Windows 的 DPI（新环境默认 192；以前建的是 96，窗口和字只有一半大）
 keainie env set <名字> --retina off --json    # Wine 的 Retina 模式（新环境按主屏定：Retina 屏开，普通显示器关）
 keainie env set <名字> --shell on --json      # Windows 任务栏和开始菜单（默认关；要 Keainie Wine k5 起）
-keainie run <名字> <程序路径> [参数…]          # 日志写到 ~/.keainie/logs/
+keainie run <名字> <程序路径> [--] [参数…]     # 日志写到 ~/.keainie/logs/；-- 后面原样交给程序（ADR 0078）
 ```
 
 - `env create` 约 7 秒（刚装好运行时后的第一个环境会慢几秒），不给 `--runtime` 时用默认运行时，初始化输出写在 `~/.keainie/logs/<名字>-init.log`。运行时带着 Wine 要求的那个版本的

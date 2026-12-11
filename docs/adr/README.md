@@ -81,3 +81,4 @@
 | [0075](0075-no-whole-disk-z-drive.md) | 新环境不再把整个 Mac 磁盘映射成 Z: | 已采纳 |
 | [0076](0076-one-line-install-and-icon.md) | 一句话安装，Keainie.app 装进「应用程序」并带原创图标 | 已采纳 |
 | [0077](0077-launcher-settings-before-launch.md) | 启动器两种启动：双击直接启动，按住 Option 双击先看启动设置 | 已采纳 |
+| [0078](0078-run-double-dash.md) | `keainie run` 用 `--` 隔开程序的参数 | 已采纳 |

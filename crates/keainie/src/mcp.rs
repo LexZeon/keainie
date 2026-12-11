@@ -234,12 +234,12 @@ fn invocation(tool: &str, a: &Map<String, Value>) -> Result<Invocation> {
             match a.get("args") {
                 None | Some(Value::Null) => {}
                 Some(Value::Array(items)) => {
+                    // 程序的参数放在 -- 后面，原样交给程序，带 --json 也不会被 keainie 当成自己的（ADR 0078）
+                    if !items.is_empty() {
+                        args.push("--".into());
+                    }
                     for item in items {
-                        let s = item.as_str().context("args 里只能是字符串")?;
-                        if s == "--json" {
-                            bail!("args 里不能有 --json（keainie 会把它当成自己的参数）");
-                        }
-                        args.push(s.to_string());
+                        args.push(item.as_str().context("args 里只能是字符串")?.to_string());
                     }
                 }
                 Some(_) => bail!("args 要是字符串数组"),
@@ -577,7 +577,7 @@ mod tests {
         assert_eq!(calls[1], s(&["env", "set", "game", "--avx", "on", "--shell", "off", "--dpi", "192", "--json"]));
         assert_eq!(calls[2], s(&["runtime", "install", "--json"]));
         assert_eq!(calls[3], s(&["env", "create", "game", "--graphics", "dxmt", "--username", "pat"]));
-        assert_eq!(calls[4], s(&["run", "game", "C:\\Game\\game.exe", "-windowed"]));
+        assert_eq!(calls[4], s(&["run", "game", "C:\\Game\\game.exe", "--", "-windowed"]));
     }
 
     #[test]
@@ -666,7 +666,6 @@ mod tests {
             r#"env_set","arguments":{"name":"game","avx":"yes"}"#,
             r#"env_create","arguments":{}"#,
             r#"run","arguments":{"env":"game"}"#,
-            r#"run","arguments":{"env":"game","program":"x.exe","args":["--json"]}"#,
             r#"open","arguments":{}"#,
             r#"open","arguments":{"path":"Downloads/x.exe"}"#,
             r#"open","arguments":{"path":"--dry-run"}"#,

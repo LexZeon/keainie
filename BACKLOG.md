@@ -17,7 +17,6 @@
 | B61b | 共享文件夹（B61 后续，ADR 0075）：新环境没有整盘 Z: 以后，把 Mac 上的文件交给 Windows 程序要放到程序旁边或 C 盘。做一个固定的共享文件夹映射成盘符（放哪、叫什么要定），或者 `keainie open <文件> --with <程序>` 把文件所在的文件夹映射好再交给程序 | 3 | 2 | 1.5 | 待做 |
 | B62 | 用户看得见的 CrossOver、CodeWeavers 字样（`wine --version`、版本资源、注册表键名、窗口标题、崩溃对话框）换成中性说法，来源说明只留在 SOURCE.txt 和文档里（LEGAL.md 承诺不用 CrossOver 商标）（顾问 3b） | 4 | 3 | 1.3 | 待做 |
 | B63 | 出错时用人话说明原因；`keainie diagnose` 打包日志（脱敏）（顾问 1）；同时让 `keainie open` 加 `--events` 输出机器可读的事件（比如 `{"event":"launched"}`），Keainie.app 认这一行，不再匹配中文输出「已启动（」（顾问审查 B50b） | 3 | 2 | 1.5 | 待做 |
-| B64 | `run` 的程序参数里不能带 `--json`（被当成 keainie 自己的参数）：用 `--` 分隔 keainie 的参数和程序参数（顾问 4） | 3 | 2 | 1.5 | 待做 |
 | B65 | 方便接手：llms.txt、docs/ai-loop.md、justfile、PR 模板；STATUS.md 的「等用户」小节已加。CLAUDE.md 已加（用户同意，ADR 0048）（顾问 6） | 2 | 2 | 1.0 | 待做 |
 | B66 | 顾问调研（待核实）：Khronos 2026-11-25 宣布 MoltenVK 只维护、不再加新功能，接班的是 Mesa 的 KosmicKrisp（Vulkan 1.4，基于 Metal 4，要 macOS 26 起）。核实后 Vulkan 路线（D3D9 的 DXVK、D3D12 的 vkd3d，B48、B49）按 KosmicKrisp 评估；DXVK 候选 Sikarugir-App/dxvk v3.2.1（Zlib）（顾问 5） | 4 | 2 | 2.0 | 待做 |
 | B25 | bgfx 32 位在 k2（32 位 SSE）上平均低约 0.7%（40.88 → 40.59）：逐个 DLL 在 k1、k2 之间换着测，找出是哪个、为什么 | 1 | 2 | 0.5 | 待做 |
@@ -103,4 +102,5 @@
 - B71：`keainie open` 认出 SafeDisc、SecuROM、StarForce、LaserLock、TAGES 的标记文件（光盘根目录和下一层、exe 旁边），提示可能启动不了，只提示不拒绝、不提绕过；文件名按维基百科和 BinaryObjectScanner 的公开源码核实（ADR 0074）：713e857
 - B61：新环境删掉整盘的 Z:，环境外的程序只映射它所在的文件夹（Y: 往前），Z: 改指向运行时的 share/wine（Gecko、Mono 要盘符路径）；冒烟 required 全过，光盘、.vbs、.reg 实测（ADR 0075）：e630e2d；运行时的 share/wine 设成只读（顾问审查）：938a38e；`runtime remove` 先解锁再移到废纸篓、copy_addons 先解锁写完锁回（B79）：52941c8、8f7ceda
 - B77 一句话安装＋「应用程序」里的原创图标（ADR 0076）：649f884、48eaf7b；B81 顾问审查的三条收尾（main 包裹防截断、Rosetta 提前提醒、不强行退出正在运行的 Keainie）：52ff3ee。
-- B78 启动器两种启动（ADR 0077）：本轮提交；启动设置窗口的图形界面实测、显示帧率（Metal HUD）等用户退出 CS2 后做。以后：B77b 下载预先构建好的 Keainie.app，不用装 Xcode 命令行工具和 Rust
+- B64 `run` 用 `--` 隔开程序的参数（ADR 0078）：本轮提交。
+- B78 启动器两种启动（ADR 0077）：b13cccd；启动设置窗口的图形界面实测、显示帧率（Metal HUD）等用户退出 CS2 后做。以后：B77b 下载预先构建好的 Keainie.app，不用装 Xcode 命令行工具和 Rust

@@ -29,4 +29,4 @@
   启动命令行程序 1.5 秒拿到退出码，记事本 2.2 秒返回 running，服务端退出后记事本还在）；
   官方 MCP inspector（@modelcontextprotocol/inspector 2.19.0 的 CLI）列工具、调用 env_list、env_set 正常。
 - 工具调用按顺序处理，一个长的调用（装 GStreamer 约 1 分钟）期间不回别的请求。先不管。
-- `run` 的程序参数里不能有 `--json`（keainie 的命令行会把它当成自己的参数），会报错。
+- `run` 的程序参数里不能有 `--json`（keainie 的命令行会把它当成自己的参数），会报错。（已被 ADR 0078 取代：程序的参数放在 `--` 后面，可以带 `--json`。）

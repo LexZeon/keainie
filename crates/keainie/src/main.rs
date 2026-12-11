@@ -49,7 +49,8 @@ Keainie（可爱捏）：在 Apple 芯片的 Mac 上运行 Windows 游戏和软�
   keainie env delete <名字> [--force] [--json]
                                           删除环境：先停掉里面的程序，再整个移到废纸篓（可以在访达里放回）；
                                           运行时不可用、没法确认程序都停了时要加 --force
-  keainie run <环境> <程序> [参数…]         在环境里启动程序（当前目录是程序所在的文件夹，和在 Windows 里双击一样）
+  keainie run <环境> <程序> [--] [参数…]    在环境里启动程序（当前目录是程序所在的文件夹，和在 Windows 里双击一样）；
+                                          -- 后面的参数原样交给程序，程序的参数里有 --json 这类时用
   keainie inspect <exe> [--json]          看 Windows 程序的文件头：32/64 位、窗口还是命令行、用哪种图形接口、
                                           是不是安装包、旁边有没有反作弊
   keainie open <文件> [--dry-run] [--no-launch] [--json]
@@ -89,10 +90,35 @@ fn main() -> ExitCode {
     }
 }
 
+/// 命令行参数：第一个 `--` 以前是 keainie 自己的（`--json` 放在哪儿都行），以后的原样交给程序，
+/// 连 `--json`、`--` 也是（只有 `run` 用，ADR 0078）。
+struct Parsed<'a> {
+    json: bool,
+    pos: Vec<&'a str>,
+    rest: Option<Vec<&'a str>>,
+}
+
+impl<'a> Parsed<'a> {
+    fn new(args: &'a [String]) -> Self {
+        let (own, rest) = match args.iter().position(|a| a == "--") {
+            Some(i) => (&args[..i], Some(args[i + 1..].iter().map(String::as_str).collect())),
+            None => (args, None),
+        };
+        Parsed {
+            json: own.iter().any(|a| a == "--json"),
+            pos: own.iter().map(String::as_str).filter(|a| *a != "--json").collect(),
+            rest,
+        }
+    }
+}
+
 fn real_main() -> Result<ExitCode> {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let json = args.iter().any(|a| a == "--json");
-    let pos: Vec<&str> = args.iter().map(String::as_str).filter(|a| *a != "--json").collect();
+    let Parsed { json, pos, rest: passthrough } = Parsed::new(&args);
+    if passthrough.is_some() && pos.first() != Some(&"run") {
+        bail!("只有 run 认 --（-- 后面的参数原样交给程序）");
+    }
+    let passthrough = passthrough.unwrap_or_default();
     let home = Home::resolve()?;
 
     match pos.as_slice() {
@@ -379,7 +405,8 @@ fn real_main() -> Result<ExitCode> {
             Ok(ExitCode::SUCCESS)
         }
         ["run", name, program, rest @ ..] => {
-            run_program(&home, name, program, rest)?;
+            let all: Vec<&str> = rest.iter().chain(&passthrough).copied().collect();
+            run_program(&home, name, program, &all)?;
             Ok(ExitCode::SUCCESS)
         }
         ["launcher", "create", env, program, rest @ ..] => {
@@ -1027,6 +1054,29 @@ fn unix_millis() -> u128 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn double_dash_ends_keainie_options() {
+        let s = |v: &[&str]| v.iter().map(|a| a.to_string()).collect::<Vec<_>>();
+        // 没有 --：--json 在哪儿都是 keainie 自己的
+        let a = s(&["run", "game", "x.exe", "--json", "-w"]);
+        let p = Parsed::new(&a);
+        assert!(p.json);
+        assert_eq!(p.pos, ["run", "game", "x.exe", "-w"]);
+        assert!(p.rest.is_none());
+        // -- 后面原样交给程序，连 --json、第二个 -- 也是
+        let a = s(&["run", "game", "x.exe", "-a", "--", "--json", "--", "b"]);
+        let p = Parsed::new(&a);
+        assert!(!p.json);
+        assert_eq!(p.pos, ["run", "game", "x.exe", "-a"]);
+        assert_eq!(p.rest.unwrap(), ["--json", "--", "b"]);
+        // -- 前面的 --json 还是 keainie 的
+        let a = s(&["run", "--json", "game", "x.exe", "--"]);
+        let p = Parsed::new(&a);
+        assert!(p.json);
+        assert_eq!(p.pos, ["run", "game", "x.exe"]);
+        assert_eq!(p.rest.unwrap(), [] as [&str; 0]);
+    }
 
     #[test]
     fn steam_client_names() {

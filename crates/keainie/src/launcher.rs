@@ -323,7 +323,11 @@ fn sh_quote(s: &str) -> String {
 fn launch_script(home: &Home, t: &Target, keainie: &Path) -> String {
     let (env, program) = (t.env, t.program);
     let log = home.logs().join(format!("launcher-{env}.log"));
-    let args: String = t.args.iter().map(|a| format!(" {}", sh_quote(a))).collect();
+    // 程序的参数放在 -- 后面，原样交给程序（ADR 0078）
+    let mut args: String = t.args.iter().map(|a| format!(" {}", sh_quote(a))).collect();
+    if !args.is_empty() {
+        args.insert_str(0, " --");
+    }
     format!(
         r#"#!/bin/sh
 # Keainie 生成的启动器（ADR 0055）：在环境 {env} 里运行 {program_comment}
@@ -463,7 +467,7 @@ mod tests {
         let s = create(&home, &folder, &steam, Some("Half-Life"), k).unwrap();
         let script = std::fs::read_to_string(s.app.join("Contents/MacOS/launch")).unwrap();
         assert!(
-            script.contains(r#""$K" run 'game' 'C:\G & G\game.exe' 'steam://rungameid/70' 'it'\''s' >"#),
+            script.contains(r#""$K" run 'game' 'C:\G & G\game.exe' -- 'steam://rungameid/70' 'it'\''s' >"#),
             "{script}"
         );
         let found = list(&folder);
@@ -488,7 +492,7 @@ mod tests {
         assert_eq!(updated, vec!["Half-Life".to_string(), "My <Game>".to_string()]);
         let script = std::fs::read_to_string(&half).unwrap();
         assert!(script.contains("K='/Applications/Keainie.app/Contents/Helpers/keainie'"), "{script}");
-        assert!(script.contains("'steam://rungameid/70' 'it'\\''s'") && script.contains("option-held"), "{script}");
+        assert!(script.contains("-- 'steam://rungameid/70' 'it'\\''s'") && script.contains("option-held"), "{script}");
         assert_eq!(plist("Half-Life"), before);
         assert_eq!(std::fs::read_to_string(folder.join("Other.app/Contents/Info.plist")).unwrap(), "<plist/>");
         std::fs::remove_dir_all(&root).unwrap();
