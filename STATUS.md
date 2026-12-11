@@ -59,3 +59,4 @@
 | 2026-12-11 | B33 重新估计：用户名 crossover 写死在 advapi32 和 shell32 两处，直接改名会让已有环境的存档找不到，要按环境设、还要防换运行时，工作量 1 → 3，不进 k4。k4 只带 Steam 的修复（补丁 0003），推标签在 CI 上构建发布 | [ADR 0035](docs/adr/0035-chromium-in-process-gpu.md) |
 | 2026-12-11 | B36 Wine 的 Retina 模式不看屏幕、一律按 2 倍画（源码确认），普通显示器上白白多画 4 倍像素：新环境按主屏缩放系数定 Retina 和 DPI，加 `env set --retina on|off`，doctor 按主屏提示。顺带修好新环境建好后马上运行的程序拿到旧屏幕大小（1280x720 → 2560x1440）：建完结束初始化会话，`env create` 6.82～6.91 → 7.12～7.30 秒 | [ADR 0036](docs/adr/0036-retina-follows-main-display.md) |
 | 2026-12-11 | B40 一般的 CEF 程序：官方示例浏览器 cefclient（Chromium 156）不加参数、只关 GPU 时网页区域都是黑的，加 `--in-process-gpu` 正常，和 Steam 一样；`keainie run` 直接启动的写进 AGENTS.md（参数里加），`runtime list` 新增 `features.in_process_gpu`。k4 第一次构建没拿到 GitHub 的 macOS 运行器（容量不足），已重跑 | [ADR 0035](docs/adr/0035-chromium-in-process-gpu.md) |
+| 2026-12-11 | B41 README「进度」和路线图跟上现状（AGENTS.md 以它为准，之前还写着 Steam、D3D9 未开始）；按路线图补了 B43（M5 虚拟桌面窗口）、B42（M6 MCP） | — |

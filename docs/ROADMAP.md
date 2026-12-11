@@ -8,9 +8,9 @@
 |---|---|---|
 | M0 骨架 | Rust 工作区、Runtime 接口、环境配置、`doctor --json`、版权规则、CI | 完成 |
 | M1 运行时 | 从官方渠道安装 Wine（钉死版本和 sha256，见 research/wine-macos-builds.md）；`env create` / `run` 实测跑通一个 x64 程序 | 完成（2026-12-11 实测）。遗留：Mono/Gecko/GStreamer 组件、msync |
-| M2 图形 | P0：从 CrossOver 26 的 LGPL 源码构建 Keainie 自己的 Wine（带 msync 和 DXMT 需要的接口）；P1：DXMT（D3D10/11 → Metal）；P2：DXVK-macOS 兜底。见 research/graphics-m2.md | 进行中：P0、P1 本机跑通（D3D11 特性级别 11_0），下一步 CI 构建和发布 Keainie Wine、拿真实游戏测 |
-| M3 启动器 | 一键装 Windows 版 Steam（从 Valve 官方下载）、按游戏的配置档、手柄 | 未开始 |
-| M4 性能 | msync、AVX 声明、性能核优先、帧时间监控、可复现的跑分（与 CrossOver、Whisky 等对比，如实公布） | 未开始 |
+| M2 图形 | P0：从 CrossOver 26 的 LGPL 源码构建 Keainie 自己的 Wine（带 msync 和 DXMT 需要的接口）；P1：DXMT（D3D10/11 → Metal）；P2：DXVK-macOS 兜底。见 research/graphics-m2.md | P0、P1 完成：CI 构建并发布 Keainie Wine（k1～k3，k4 构建中）和 Keainie 版 DXMT，D3D11 特性级别 11_0，bgfx 真实引擎测过；D3D9 走 wined3d。下一步：用户的真实游戏 |
+| M3 启动器 | 一键装 Windows 版 Steam（从 Valve 官方下载）、按游戏的配置档、手柄 | 进行中：Steam 能装能更新，登录窗口的黑屏查明并修好（k4）；登录要用户本人，之后测主窗口和游戏 |
+| M4 性能 | msync、AVX 声明、性能核优先、帧时间监控、可复现的跑分（与 CrossOver、Whisky 等对比，如实公布） | 部分完成：msync、AVX 默认不声明、32 位 SSE 浮点、DXMT 帧延迟修复、Retina 按主屏；还没有帧时间监控和对比跑分 |
 | M5 界面 | 「虚拟系统」窗口（Wine 虚拟桌面）→ 原生 Mac 界面：环境列表、游戏库、设置 | 未开始 |
 | M6 Claude 控制 | MCP（stdio + 局域网 Bearer）、`share`、`connect`、launchd 自启自愈 | 未开始 |
 | M7 可选虚拟机 | QEMU + HVF 运行时，给有 Windows 许可证或兼容层跑不了的软件用（见 research/qemu-hvf-m2.md） | 未开始 |

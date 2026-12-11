@@ -14,6 +14,8 @@
 | B33 | Windows 用户名固定是 crossover（CrossOver 的 advapi32 `GetUserName` 和 shell32 `%USERPROFILE%` 两处写死，wineboot 再写进注册表）。直接改名会让已有环境 `C:\users\crossover` 下的存档找不到，所以要按环境设：补丁按「注册表 → 启动时的环境变量 → crossover」取名，新环境（运行时支持时）用中性的名字，旧环境不变，换到不支持的运行时要拦住。随后面的运行时版本发布 | 2 | 3 | 0.7 | 待做 |
 | B39 | Keainie Wine k4：Chromium 程序的浏览器进程加 `--in-process-gpu`（ADR 0035，Steam 黑窗口）名单写进环境设置，构建、测试、发布 | 5 | 3 | 1.7 | 进行中：k4 在 CI 上构建（B33 不等，以后再发） |
 | B40 | 真实的 Chromium 界面启动器（Epic、EA app、Ubisoft Connect、Battle.net）实测，通过的加进默认名单。一般的 CEF 程序已经用 cefclient 验证（同样的问题，同样的修法）；启动器安装时多半要接受许可协议，等用户要用时由用户装 | 3 | 3 | 1.0 | 等用户要用某个启动器 |
+| B43 | M5 第一步「虚拟系统」窗口：一个环境开成一整块 Windows 桌面（Wine 虚拟桌面，带任务栏和开始菜单的话更好），`keainie desktop <环境>` 或 `env set --desktop`；先调研 Wine 11 的虚拟桌面和 explorer 外壳能做到什么 | 4 | 2 | 2.0 | 待做 |
+| B42 | M6 第一步：`keainie mcp`（stdio），把 doctor、runtime、env、run 做成 MCP 工具，让 Claude 直接管环境；只做本机 stdio，局域网和 `connect` 以后再说 | 4 | 3 | 1.3 | 待做 |
 | B12 | M3 启动器 / Steam | — | — | — | 顾问一直没回复；按授权自主推进，先做 B30 |
 
 ## 已完成
@@ -50,3 +52,4 @@
 - B37 CI 上的图形探针：会让 GitHub 的 macOS 运行器失联（“lost communication”），CI 不跑，图形回归靠本机（ADR 0031）：2cf1b96
 - B31 Steam 登录窗口全黑：原因是 Chromium 的 GPU 进程跨进程往浏览器进程的窗口上画，Wine Mac 驱动不支持；加 `--in-process-gpu` 验证通过（ADR 0035，实现见 B39）：cc76050
 - B36 普通显示器上 Wine 的 Retina 模式一律按 2 倍画（源码确认）：新环境按主屏缩放系数定 Retina 和 DPI，加 `env set --retina`，doctor 提示对不上的环境；顺带修好新环境建好后马上运行的程序拿到旧屏幕大小（ADR 0036）：341c6a0
+- B41 README 的「进度」和路线图跟上现状（D3D9、Retina/DPI、程序重启、Steam、Chromium 程序；M2 完成、M3 进行中、M4 部分完成）：本轮提交
