@@ -47,3 +47,4 @@
 | [0041](0041-runtime-switch-keeps-profile.md) | 换运行时不能换用户目录：CrossOver 系和官方 Wine 之间不让换 | 已采纳 |
 | [0042](0042-d3d12-via-vkd3d-moltenvk.md) | D3D12 先走 Wine 自带的 vkd3d → MoltenVK；补上 MoltenVK 缺的管线统计查询 | 已采纳 |
 | [0043](0043-m3-plus-compatible.md) | 兼容 M3 及以后的芯片、尽量用满性能；只能在真机上验证的专门优化推迟 | 已采纳 |
+| [0044](0044-mcp-program-output-untrusted.md) | MCP 里程序的输出和日志标为不可信的数据 | 已采纳 |
