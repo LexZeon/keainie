@@ -90,6 +90,42 @@ pub fn dpi_args(dpi: u32) -> Vec<String> {
     args
 }
 
+/// 写 Retina 设置的命令参数。
+pub fn retina_args(on: bool) -> Vec<String> {
+    let mut args: Vec<String> =
+        ["reg", "add", r"HKCU\Software\Wine\Mac Driver", "/v", "RetinaMode", "/d"].map(String::from).into();
+    args.push(if on { "y" } else { "n" }.into());
+    args.push("/f".into());
+    args
+}
+
+/// 把一条 `reg add <键> /v <名字> [/t REG_SZ|REG_DWORD] /d <值> /f` 转成 .reg 文件里的一段；别的形式返回 None。
+/// 新建环境时几次注册表写入合成一次 `reg import`：每启动一次 Wine 的程序约 0.45 秒（B35）。
+pub fn reg_add_entry<S: AsRef<str>>(args: &[S]) -> Option<String> {
+    let a: Vec<&str> = args.iter().map(|s| s.as_ref()).collect();
+    let (key, rest) = match a.as_slice() {
+        ["reg", "add", key, rest @ ..] => (*key, rest),
+        _ => return None,
+    };
+    let (name, kind, data) = match rest {
+        ["/v", name, "/d", data, "/f"] => (*name, "REG_SZ", *data),
+        ["/v", name, "/t", kind, "/d", data, "/f"] => (*name, *kind, *data),
+        _ => return None,
+    };
+    let root = match key.split_once('\\') {
+        Some(("HKCU", sub)) => format!("HKEY_CURRENT_USER\\{sub}"),
+        Some(("HKLM", sub)) => format!("HKEY_LOCAL_MACHINE\\{sub}"),
+        _ => return None,
+    };
+    let quote = |s: &str| s.replace('\\', "\\\\").replace('"', "\\\"");
+    let value = match kind {
+        "REG_SZ" => format!("\"{}\"", quote(data)),
+        "REG_DWORD" => format!("dword:{:08x}", data.parse::<u32>().ok()?),
+        _ => return None,
+    };
+    Some(format!("[{root}]\r\n\"{}\"={value}\r\n", quote(name)))
+}
+
 /// 运行时缺 Mono 或 Gecko 时要禁用的 DLL。缺了还不禁用，Wine 会弹窗问要不要下载，弹窗没人点就一直卡着。
 pub fn addon_overrides(f: &Features) -> Option<&'static str> {
     match (f.mono, f.gecko) {
@@ -224,7 +260,16 @@ impl WineRuntime {
 
     /// 把 `cfg.prefix_rev` 之后的固定设置逐版写进环境，每写完一版就更新 `cfg.prefix_rev`。
     /// `fresh`：环境刚用 `wineboot --init` 初始化过，标着 `done_by_init` 的设置不用再做。
-    fn apply_settings(&self, home: &Home, cfg: &mut EnvConfig, log_path: &Path, fresh: bool) -> Result<()> {
+    /// `batch` 不为空时是新建环境：`reg add` 形式的设置不单独运行，放进 `batch`，由调用方合成一次导入
+    /// （所以新建环境时，注册表设置和其他设置之间不能依赖先后顺序）。
+    fn apply_settings(
+        &self,
+        home: &Home,
+        cfg: &mut EnvConfig,
+        log_path: &Path,
+        mut batch: Option<&mut Vec<Vec<String>>>,
+    ) -> Result<()> {
+        let fresh = batch.is_some();
         let log = std::fs::OpenOptions::new()
             .create(true)
             .append(true)
@@ -236,7 +281,11 @@ impl WineRuntime {
                 // 版本号只能一版一版往上走：停在这里，换了带齐 Mono 和 Gecko 的运行时后再接着做。
                 break;
             }
-            if !(fresh && s.done_by_init) {
+            if fresh && s.done_by_init {
+                // 初始化已经做了
+            } else if let Some(b) = batch.as_deref_mut().filter(|_| reg_add_entry(s.args).is_some()) {
+                b.push(s.args.iter().map(|a| a.to_string()).collect());
+            } else {
                 let mut cmd = self.command(home, cfg)?;
                 cmd.args(s.args).stdout(log.try_clone()?).stderr(log.try_clone()?);
                 run_to_end(&mut cmd, Duration::from_secs(300)).with_context(|| {
@@ -246,6 +295,32 @@ impl WineRuntime {
             cfg.prefix_rev = s.rev;
         }
         Ok(())
+    }
+
+    /// 把几条 `reg add` 合成一个 .reg 文件，用一次 `reg import` 写进环境。
+    fn import_reg(&self, home: &Home, cfg: &EnvConfig, adds: &[Vec<String>], log_path: &Path) -> Result<()> {
+        let mut text = String::from("Windows Registry Editor Version 5.00\r\n");
+        for a in adds {
+            let entry = reg_add_entry(a).with_context(|| format!("不是能合并的注册表写入：{}", a.join(" ")))?;
+            text.push_str("\r\n");
+            text.push_str(&entry);
+        }
+        // 放在环境自己的 C 盘里，用 C: 路径传给 reg：不依赖 Z: 盘的映射，路径里有空格也没关系。
+        let prefix = EnvConfig::prefix_dir(&home.env_dir(&cfg.name)?);
+        let dir = prefix.join("drive_c/windows/temp");
+        std::fs::create_dir_all(&dir)?;
+        let file = dir.join("keainie-init.reg");
+        std::fs::write(&file, text).with_context(|| format!("写入 {} 失败", file.display()))?;
+        let log = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(log_path)
+            .with_context(|| format!("打开日志 {} 失败", log_path.display()))?;
+        let mut cmd = self.command(home, cfg)?;
+        cmd.args(["reg", "import", r"C:\windows\temp\keainie-init.reg"]).stdout(log.try_clone()?).stderr(log);
+        let done = run_to_end(&mut cmd, Duration::from_secs(60));
+        let _ = std::fs::remove_file(&file);
+        done.with_context(|| format!("导入注册表设置失败，日志：{}", log_path.display()))
     }
 
     /// `cfg.dpi` 和已经写进环境的不一样时写进去。写了返回 true，调用方负责保存配置。
@@ -347,19 +422,16 @@ impl Runtime for WineRuntime {
         to_log(&mut boot)?;
         run_to_end(&mut boot, Duration::from_secs(300))
             .with_context(|| format!("wineboot 初始化环境失败，日志：{}", log_path.display()))?;
-        let retina = if cfg.retina { "y" } else { "n" };
-        let mut reg = self.command(home, cfg)?;
-        to_log(&mut reg)?;
-        run_to_end(
-            reg.args(["reg", "add", r"HKCU\Software\Wine\Mac Driver", "/v", "RetinaMode", "/d", retina, "/f"]),
-            Duration::from_secs(60),
-        )
-        .context("写入 Retina 设置失败")?;
+        // Retina、固定设置里的注册表项、DPI 合成一次导入（每多启动一次 Wine 的程序约多 0.45 秒，B35）。
+        let mut batch = vec![retina_args(cfg.retina)];
         cfg.prefix_rev = 0;
-        self.apply_settings(home, cfg, &log_path, true)?;
+        self.apply_settings(home, cfg, &log_path, Some(&mut batch))?;
         // 新建的 C 盘里没有设过 DPI，是 Wine 的默认 96。
-        cfg.dpi_applied = keainie_core::env::DEFAULT_DPI;
-        self.apply_dpi(home, cfg, &log_path)?;
+        if cfg.dpi != keainie_core::env::DEFAULT_DPI {
+            batch.push(dpi_args(cfg.dpi));
+        }
+        self.import_reg(home, cfg, &batch, &log_path)?;
+        cfg.dpi_applied = cfg.dpi;
         // 不用等初始化留下的后台进程退出：只有一个服务管理器时，接着运行程序不会撞上 RPC 服务的超时。
         Ok(())
     }
@@ -371,7 +443,7 @@ impl Runtime for WineRuntime {
         std::fs::create_dir_all(home.logs())?;
         let log_path = home.logs().join(format!("{}-upgrade.log", cfg.name));
         let before = cfg.prefix_rev;
-        self.apply_settings(home, cfg, &log_path, false)?;
+        self.apply_settings(home, cfg, &log_path, None)?;
         let dpi = self.apply_dpi(home, cfg, &log_path)?;
         Ok(cfg.prefix_rev != before || dpi)
     }
@@ -522,6 +594,31 @@ mod tests {
         let addons = pending_settings(1).next().unwrap();
         assert_eq!(addons.args, ["wineboot", "-u"]);
         assert!(addons.needs_addons && addons.done_by_init);
+    }
+
+    #[test]
+    fn reg_adds_become_reg_file_entries() {
+        assert_eq!(
+            reg_add_entry(&retina_args(true)).unwrap(),
+            "[HKEY_CURRENT_USER\\Software\\Wine\\Mac Driver]\r\n\"RetinaMode\"=\"y\"\r\n"
+        );
+        assert_eq!(
+            reg_add_entry(&dpi_args(192)).unwrap(),
+            "[HKEY_CURRENT_USER\\Control Panel\\Desktop]\r\n\"LogPixels\"=dword:000000c0\r\n"
+        );
+        // 字符串里的反斜杠和引号要转义
+        let odd = ["reg", "add", r"HKLM\Software\X", "/v", "P", "/d", r#"C:\a "b""#, "/f"];
+        assert_eq!(
+            reg_add_entry(&odd).unwrap(),
+            "[HKEY_LOCAL_MACHINE\\Software\\X]\r\n\"P\"=\"C:\\\\a \\\"b\\\"\"\r\n"
+        );
+        // 不认识的形式不合并
+        assert!(reg_add_entry(&["wineboot", "-u"]).is_none());
+        assert!(reg_add_entry(&["reg", "add", r"HKCU\X", "/v", "N", "/t", "REG_DWORD", "/d", "big", "/f"]).is_none());
+        // 固定设置里所有 reg add 都能合并（新建环境时它们走一次导入）
+        for s in PREFIX_SETTINGS.iter().filter(|s| s.args.first() == Some(&"reg")) {
+            assert!(reg_add_entry(s.args).is_some(), "{}", s.what);
+        }
     }
 
     #[test]

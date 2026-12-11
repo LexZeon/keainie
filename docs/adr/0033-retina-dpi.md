@@ -17,5 +17,6 @@
   用户在 winecfg 里自己改过的值也不会被盖掉。
 
 ## 后果
-- `env create` 多约 0.45 秒（多一次 `wine reg add`）。以后把初始化时的几次注册表写入合成一次（B35）。
+- `env create` 多约 0.45 秒（多一次 `wine reg add`）。B35 把初始化时的三次注册表写入合成一次 `reg import`，
+  `env create` 从 7.74～7.77 秒降到 6.82～6.91 秒，比加 DPI 之前（7.35～7.39 秒）还快。
 - 主屏不是 Retina 时要不要开 Retina 模式，还没验证（B36）。

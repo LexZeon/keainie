@@ -50,3 +50,5 @@
 | 2026-12-11 | B30 Steam 可行性：Valve 官方安装器静默装 2 秒、自更新 30 秒正常；登录窗口（CEF）全黑，GPU 路径在 DXMT 上建不了交换链；记下 B31～B34 | [ADR 0032](docs/adr/0032-steam-feasibility.md) |
 | 2026-12-11 | B34 新环境 DPI 跟着 Retina 设成 192：窗口和字和 Mac 上一样大（以前只有一半），D3D 帧率不变；旧环境不自动改，doctor 提示，`env set --dpi` | [ADR 0033](docs/adr/0033-retina-dpi.md) |
 | 2026-12-11 | B11 CI 冒烟测试在 GitHub 的虚拟机上卡死（25 分钟步骤超时也没结束它，可能整台虚拟机卡住）：改成每个阶段一步、图形探针只在手动运行时跑 | [ADR 0031](docs/adr/0031-ci-smoke.md) |
+| 2026-12-11 | B11 分阶段后 CI 冒烟测试通过（必过的探针，运行 48788257589，全程不到 4 分钟）；图形探针另记 B37 | [ADR 0031](docs/adr/0031-ci-smoke.md) |
+| 2026-12-11 | B35 新建环境时 Retina、关崩溃对话框、DPI 三次注册表写入合成一次 `reg import`：`env create` 7.74～7.77 → 6.82～6.91 秒 | [ADR 0033](docs/adr/0033-retina-dpi.md) |
