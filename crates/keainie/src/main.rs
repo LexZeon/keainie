@@ -3,6 +3,7 @@
 //! 每个子命令都可以重复运行；给 agent 用的子命令都有 `--json`。
 
 mod archive;
+mod diagnose;
 mod disc;
 mod doctor;
 mod launcher;
@@ -20,6 +21,9 @@ Keainie（可爱捏）：在 Apple 芯片的 Mac 上运行 Windows 游戏和软�
 
 用法：
   keainie doctor [--json]                 自检：这台 Mac 能不能用、还差什么
+  keainie diagnose [--out <文件>] [--json]
+                                          生成诊断报告（自检、运行时、环境设置、最近的日志），抹掉用户名、
+                                          电脑名、邮箱、Steam 账号和 IP，开 issue 时附上；默认写在 ~/.keainie/diagnose/
   keainie runtime list [--json]           列出已安装的运行时
   keainie runtime available [--json]      列出可以安装的运行时（钉死的版本）
   keainie runtime install [<id>] [--json] 从钉死的发布页下载并安装运行时，核对 sha256（默认稳定版）
@@ -154,6 +158,26 @@ fn real_main() -> Result<ExitCode> {
             }
             // 不可用时退出码为 1，方便脚本判断；JSON 里的 available 是同一个结论。
             Ok(if report.available { ExitCode::SUCCESS } else { ExitCode::from(1) })
+        }
+        ["diagnose", rest @ ..] => {
+            let mut i = 0;
+            while i < rest.len() {
+                if rest[i] != "--out" {
+                    bail!("diagnose 不认识 {}（只有 --out <文件>、--json）", rest[i]);
+                }
+                i += 2;
+            }
+            let out = opt(rest, "--out")?.map(std::path::PathBuf::from);
+            let (path, logs) = diagnose::run(&home, out)?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&serde_json::json!({ "path": path, "logs": logs }))?);
+            } else {
+                println!("诊断报告写好了：{}", path.display());
+                println!("里面有自检结果、运行时和环境的设置、最近 {} 个日志的最后几行。", logs.len());
+                println!("已经抹掉了用户名、电脑名、邮箱、Steam 账号和 IP 地址；发出去之前请自己打开看一遍。");
+                println!("开 issue 时把这个文件拖进输入框就能附上。在访达里显示：open -R '{}'", path.display());
+            }
+            Ok(ExitCode::SUCCESS)
         }
         ["runtime", "list"] => {
             let host = keainie_core::HostInfo::probe(home.root());

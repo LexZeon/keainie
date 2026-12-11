@@ -13,12 +13,12 @@
 | B50f | （可选，用户打开开关才做）用 Mac 版 Steam 官方的「添加非 Steam 游戏」把这些启动图标加进 Mac 版 Steam 的库，显示「开始游戏」按钮，点了由 Keainie 运行。直接写 userdata/*/config/shortcuts.vdf 只能在 Mac 版 Steam 退出时写、先备份，并且先在「等用户」里请用户同意；不写文件就教用户手动添加。依赖 B50e | 3 | 2 | 1.5 | 等用户同意（NEEDS_YOU 3）；不同意就只写手动添加的说明 |
 | B60 | 安装包装完以后（按产品名建环境、按导入表选图形后端已在 B50a 做了），在 ~/Applications/Keainie/ 下生成 Mac 应用入口（图标从 exe 里取）；.iso 用 hdiutil 挂载找 setup，压缩包里的 exe「解压并运行」。在 `keainie open` 上做 | 4 | 3 | 1.3 | 待做 |
 | B80b | 用户重点（B80 的后半）：像虚拟机那样整块 Windows 桌面全屏（Wine 的虚拟桌面 explorer /desktop，配 B70 的 Windows 外壳更像「有界面的 Windows」）：先实测虚拟桌面窗口能不能 macOS 原生全屏、分辨率跟不跟屏幕、性能有没有损失，再定要不要做成环境设置 | 4 | 3 | 1.3 | 待做 |
-| B86 | **用户重点**：手柄和键盘都能用，系统层面做（不按游戏逐个调）：同时支持两种输入的游戏，接上手柄就能用手柄、键盘鼠标照样能用。先实测 Wine 在 Mac 上认不认手柄（winebus 走 IOHID/SDL，XInput、DirectInput、Steam Input 各一遍），再看 Steam「Grab a controller」提示怎么不打扰用户。用户接了手柄供测试 | 5 | 3 | 1.7 | 待做 |
+| B86 | **用户重点**：手柄和键盘都能用，系统层面做（不按游戏逐个调）：同时支持两种输入的游戏，接上手柄就能用手柄、键盘鼠标照样能用。先实测 Wine 在 Mac 上认不认手柄（winebus 走 IOHID/SDL，XInput、DirectInput、Steam Input 各一遍），再看 Steam「Grab a controller」提示怎么不打扰用户。用户接了 DualSense（USB）供测试。已查：k4、k5 带 libSDL2；DualSense 默认走原始 HID（winebus 的 prefer_hidraw），只有 DirectInput 认得到、XInput 认不到；`WineBus\Devices\054c` 写 `Hidraw=0` 改走 SDL 后 XInput 槽 0 有了，按键还没验证（等用户按）。顾问倾向：默认走 SDL，启动设置里加按环境保存的「手柄原始模式」开关（DualSense 自适应扳机等，游戏自己支持时用）；要实测 SDL 映射后厂商号还是 054c 时，自己解析 DualSense 报文的游戏（Unity Input System 等）会不会读错。键盘：macdrv 的 Left/RightOptionIsAlt、Left/RightCommandIsCtrl 默认都是关，放进 B78 的设置窗口。还要对比 Steam Input 开关、看 joy.cpl；弹「输入监控」授权框要用户点（NEEDS_YOU） | 5 | 3 | 1.7 | 待做（进行中） |
 | B87 | （用户决定前不做）绝区零的 HoYoKProtect 驱动在 Wine 里加载失败（`initDriver Failed: Error [4,1114,0]`，随后 MHYPBase.dll 崩溃，ADR 0085）。可以像 Proton 那样补 Wine 的 ntoskrnl 内核接口让驱动正常加载（不是绕过），但封号风险没人能保证，要用户本人点头 | 3 | 4 | 0.8 | 等用户决定 |
 | B85 | 补丁 0003 按特征认 Chromium 程序：浏览器进程的 exe 旁边有 `chrome_elf.dll` 或 `libcef.dll` 就加 `--in-process-gpu`，名单只留作例外（Epic、EA、育碧、战网的启动器都是 Chromium，逐个登记跟不上）。和 B72 一起发 k6（ADR 0084） | 4 | 2 | 2.0 | 待做 |
 | B61b | 共享文件夹（B61 后续，ADR 0075）：新环境没有整盘 Z: 以后，把 Mac 上的文件交给 Windows 程序要放到程序旁边或 C 盘。做一个固定的共享文件夹映射成盘符（放哪、叫什么要定），或者 `keainie open <文件> --with <程序>` 把文件所在的文件夹映射好再交给程序 | 3 | 2 | 1.5 | 待做 |
 | B62 | 用户看得见的 CrossOver、CodeWeavers 字样（`wine --version`、版本资源、注册表键名、窗口标题、崩溃对话框）换成中性说法，来源说明只留在 SOURCE.txt 和文档里（LEGAL.md 承诺不用 CrossOver 商标）（顾问 3b） | 4 | 3 | 1.3 | 待做 |
-| B63 | 出错时用人话说明原因；`keainie diagnose` 打包日志（脱敏）（顾问 1）。`--events` 事件行已做（ADR 0079） | 3 | 2 | 1.5 | 待做 |
+| B63 | 出错时用人话说明原因；Keainie.app 菜单里「生成诊断报告」、MCP 加 diagnose 工具（顾问 1）。`--events` 已做（ADR 0079），`keainie diagnose` 已做（ADR 0083） | 3 | 2 | 1.5 | 待做 |
 | B65 | 方便接手：llms.txt、docs/ai-loop.md、justfile、PR 模板；STATUS.md 的「等用户」小节已加。CLAUDE.md 已加（用户同意，ADR 0048）（顾问 6） | 2 | 2 | 1.0 | 待做 |
 | B66 | 顾问调研（待核实）：Khronos 2026-11-25 宣布 MoltenVK 只维护、不再加新功能，接班的是 Mesa 的 KosmicKrisp（Vulkan 1.4，基于 Metal 4，要 macOS 26 起）。核实后 Vulkan 路线（D3D9 的 DXVK、D3D12 的 vkd3d，B48、B49）按 KosmicKrisp 评估；DXVK 候选 Sikarugir-App/dxvk v3.2.1（Zlib）（顾问 5） | 4 | 2 | 2.0 | 待做 |
 | B25 | bgfx 32 位在 k2（32 位 SSE）上平均低约 0.7%（40.88 → 40.59）：逐个 DLL 在 k1、k2 之间换着测，找出是哪个、为什么 | 1 | 2 | 0.5 | 待做 |
@@ -34,6 +34,7 @@
 
 ## 已完成
 
+- B63 的一部分：`keainie diagnose`，抹掉隐私的诊断文件（ADR 0083）
 - B76（用户重点，测绝区零）：下载安装 83 GB；HoYoKProtect 只提醒（ADR 0082，70188ae）；HoYoPlay 白屏修好（ADR 0084，6024acd）；游戏出画面后反作弊驱动加载失败、闪退，按约定停下，提示改成「现在玩不了」（ADR 0085）
 
 - 自建 Wine + DXMT，D3D11 本机跑通：3921e7a

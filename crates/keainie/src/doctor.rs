@@ -221,9 +221,13 @@ fn gpu_summary(g: &keainie_core::host::GpuInfo) -> String {
     format!("显卡 {}{cores}{metal}{generation}", g.model)
 }
 
-pub fn print_human(r: &Report) {
+/// 自检结果的文字版（`keainie doctor` 打印的、`keainie diagnose` 放进报告的）。
+pub fn human(r: &Report) -> String {
+    use std::fmt::Write as _;
+    let mut s = String::new();
     let h = &r.host;
-    println!(
+    let _ = writeln!(
+        s,
         "Keainie 自检（{} · {} 性能核 + {} 效率核 · {} GB · macOS {}）",
         h.chip,
         h.performance_cores,
@@ -237,24 +241,30 @@ pub fn print_human(r: &Report) {
             (false, Level::Required) => "✗",
             (false, _) => "!",
         };
-        println!("  {mark} {:<14} {}", c.id, c.summary);
+        let _ = writeln!(s, "  {mark} {:<14} {}", c.id, c.summary);
         if let Some(fix) = &c.fix {
             let who = match fix.by {
                 FixBy::User => "需要你本人",
                 FixBy::Agent => "可以自动处理",
             };
             match &fix.command {
-                Some(cmd) => println!("      → {who}：{}。命令：{cmd}", fix.note),
-                None => println!("      → {who}：{}", fix.note),
+                Some(cmd) => writeln!(s, "      → {who}：{}。命令：{cmd}", fix.note),
+                None => writeln!(s, "      → {who}：{}", fix.note),
             }
+            .ok();
         }
     }
     let missing = r.checks.iter().filter(|c| c.level == Level::Required && !c.ok).count();
     if r.available {
-        println!("结论：可以使用");
+        let _ = writeln!(s, "结论：可以使用");
     } else {
-        println!("结论：还不能用（{missing} 项必需条件没通过）");
+        let _ = writeln!(s, "结论：还不能用（{missing} 项必需条件没通过）");
     }
+    s
+}
+
+pub fn print_human(r: &Report) {
+    print!("{}", human(r));
 }
 
 /// 环境的 Retina、DPI 和主屏对不上的：开着 Retina、DPI 还是 96 的（以前建的，窗口和字只有一半大）；

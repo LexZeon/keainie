@@ -57,6 +57,7 @@ keainie open <exe 的完整路径> --no-launch --json # 准备好（装运行时
 keainie open <exe 的完整路径>                    # 准备好并运行，等程序结束
 keainie open --events <exe 的完整路径>           # 同上，程序启动后另外输出一行 {"event":"launched",…}（ADR 0079）
 keainie inspect <exe> --json                     # 只看文件头：32/64 位、图形接口、安装包、反作弊
+keainie diagnose --json                          # 诊断报告（抹掉隐私）写进 ~/.keainie/diagnose/，输出 {path, logs}；用户要报问题时用
 ```
 
 - 用户只给了一个 exe（下载的安装程序、绿色版游戏）时用 `open`：程序在哪个环境里就用哪个环境，以前打开过的用同一个环境，

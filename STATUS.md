@@ -141,3 +141,4 @@
 | 2026-12-11 | B76：steam sync 给 CS2 和绝区零建了启动器（绝区零带 HoYoKProtect 提醒）。用绝区零的启动器按正常流程启动：Steam 弹出「Grab a controller and kick back!」提示（只有 OK），还没有绝区零的进程。Windows 版 Steam 的窗口不在电脑操作能授权的 App 里，点不了，也不用脚本绕过；写进 NEEDS_YOU 4（附封号风险提醒），后台看着它的进程 | — |
 | 2026-12-11 | B76：用户点掉提示后 HoYoPlay 启动器白屏（DXMT 不支持跨进程交换链）。把 HYP.exe 登记进 InProcessGpu（环境设置第 4 版），重开后启动器正常显示；按特征自动认记成 B85。用户要手柄和键盘都能用（系统层面），记成 B86（重点） | [ADR 0084](docs/adr/0084-hoyoplay-in-process-gpu.md) |
 | 2026-12-11 | B76 收尾：用户点 Start Game，游戏出了画面（DXMT），约 6 秒后 HoYoKProtect 驱动加载失败（initDriver Failed 1114），MHYPBase.dll 崩溃，12 秒退出。按约定停下不重试；提示改成「现在玩不了」；让驱动在 Wine 里加载记成 B87，等用户决定 | [ADR 0085](docs/adr/0085-zzz-anti-cheat-driver-fails.md) |
+| 2026-12-11 | B63 一部分：`keainie diagnose` 生成抹掉隐私的诊断文件（自检、运行时、环境、最新 5 个日志的最后 150 行），本机实测 1.8 秒、隐私词 0 命中。B86 初查：DualSense 默认只有 DirectInput，Hidraw=0 改走 SDL 后 XInput 认到，等用户按键验证。顾问补充的 1114 含义和 B87 边界写进 ADR 0085 | [ADR 0083](docs/adr/0083-diagnose-report.md) |

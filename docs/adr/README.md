@@ -86,5 +86,6 @@
 | [0080](0080-fullscreen-findings.md) | 全屏：用游戏自己的「全屏窗口化」，Keainie 不改游戏设置、不给 Wine 打补丁 | 已采纳 |
 | [0081](0081-wineserver-guard.md) | `keainie run` 看着 wineserver：它意外退出时结束环境里卡住的程序，显示器才能还原 | 已采纳 |
 | [0082](0082-remind-only-anti-cheat.md) | HoYoKProtect 这类反作弊「只提醒」：照样建启动器，专门说清风险 | 已采纳 |
+| [0083](0083-diagnose-report.md) | `keainie diagnose`：一个抹掉隐私的诊断文件，开 issue 时附上 | 已采纳 |
 | [0084](0084-hoyoplay-in-process-gpu.md) | HoYoPlay 启动器登记进「浏览器进程里做 GPU」，修白屏 | 已采纳 |
 | [0085](0085-zzz-anti-cheat-driver-fails.md) | 绝区零实测：反作弊驱动加载失败后闪退；提示改成「现在玩不了」，停在这里 | 已采纳 |
