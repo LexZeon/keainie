@@ -38,4 +38,4 @@
 - B23 k2 发布包 SOURCE.txt 的提交号正确，最低系统 15.0 编译链接都生效：c7c1ba4
 - B26 实测 Rosetta 的 AVX：不声明也能执行，声明后 AVX 路径比 SSE 慢（x264 编码 1.19 → 1.94 秒）；env set --avx on/off，改之前等旧会话结束（ADR 0025）：6b653f0
 - B27 用真实 JIT（.NET 10）测声明 AVX 的代价：标量浮点慢 44%，新环境默认不声明，env create 也能给 --avx（ADR 0026）：0a592ad
-- B9b、B9c GStreamer 组件：component install gstreamer（pkgutil 解开、ditto 只留 x86_64、预建插件索引），启动时自动设环境变量，doctor 加 media 检查：本轮提交
+- B9b、B9c GStreamer 组件：component install gstreamer（pkgutil 解开、ditto 只留 x86_64、预建插件索引），启动时自动设环境变量，doctor 加 media 检查：41679a5
