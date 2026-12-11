@@ -70,3 +70,4 @@
 | [0064](0064-gcenx-not-official.md) | Gcenx 的 Wine 构建不叫「官方」 | 已采纳 |
 | [0065](0065-doctor-gpu.md) | doctor 的 host 报显卡 | 已采纳 |
 | [0066](0066-more-windows-file-types.md) | exe 之外更多的 Windows 文件：.vbs 能运行，其他说明原因 | 已采纳 |
+| [0067](0067-gstreamer-legal-and-dylibs.md) | GStreamer 的法律说明，和 libintl、glib 加载几份的实测 | 已采纳 |

@@ -173,7 +173,9 @@ keainie component install gstreamer --json   # GStreamer 1.28.9 官方 macOS 包
 ```
 
 - 游戏的过场动画、视频（Media Foundation、DirectShow、WMV）要运行时带 winegstreamer，再装这个组件。
-  默认的 Keainie Wine（k3 起）带 winegstreamer；`doctor` 的 `media` 项为 `ok: false` 时 `fix.by` 为 agent，直接装组件。
+  默认的 Keainie Wine（k3 起）带 winegstreamer；`doctor` 的 `media` 项为 `ok: false` 时 `fix.by` 为 agent，可以直接装组件，
+  但装之前用一句话告诉用户：里面有 H.264、AAC、WMV 这类在部分国家和地区可能受专利限制的解码器（`fix.note` 里有这句，LEGAL.md）。
+  `keainie open`、`env create` 不会自动装它。
   还在用旧运行时（k1、k2）的环境放不了视频：`runtime-current` 会列出来，换不换由用户决定（`env set <名字> --runtime <默认 id>`）。
 - 安装不用密码、不装进系统：用系统自带的 `pkgutil` 解开官方安装包，只取要用的部分（不要 GPL 的子包），
   只留 x86_64，再建插件索引（约 1 分钟，只一次）。成功的判定：`state` 为 `installed` 或 `already-installed`，

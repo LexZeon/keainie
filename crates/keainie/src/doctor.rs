@@ -388,7 +388,8 @@ fn media_check(home: &Home, default_rt: Option<&keainie_wine::WineRuntime>) -> C
                 command: Some("keainie component install gstreamer".into()),
                 note: format!(
                     "从 GStreamer 官网下载钉死版本的安装包（约 {} MB，核对 sha256），解开到 Keainie 自己的目录（约 180 MB），\
-                     不装进系统、不要密码；装的时候建插件索引约 1 分钟",
+                     不装进系统、不要密码；装的时候建插件索引约 1 分钟。里面有 H.264、AAC、WMV 这类在部分国家和地区\
+                     可能受专利限制的解码器，装之前告诉用户（docs/LEGAL.md）",
                     pin.map(|p| p.size_bytes >> 20).unwrap_or(0)
                 ),
             },

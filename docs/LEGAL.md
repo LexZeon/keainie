@@ -31,6 +31,21 @@ Keainie 的目标是「能跑 Windows 游戏，但没有版权冲突」。做法
 - 发布包里不带第三方依赖库（gnutls、freetype、MoltenVK 等），安装时从钉死的 Gcenx 构建复制到用户本机，
   我们不重新分发它们（[ADR 0012](adr/0012-release-wine-without-third-party-libs.md)）。
 
+## GStreamer 组件（视频和音频解码）
+
+游戏的过场动画、视频要靠 Wine 的 winegstreamer 和 GStreamer（[ADR 0027](adr/0027-gstreamer-component.md)）。
+
+- 我们不分发 GStreamer：仓库和 Keainie Wine 的发布包里都没有它。用户运行 `keainie component install gstreamer` 时，
+  在用户机器上从 GStreamer 官网下载钉死版本的 macOS 安装包，核对 sha256，用系统的 `pkgutil` 解开到 `~/.keainie/components/`。
+- 只取这些子包（`crates/keainie-wine/src/gstreamer.rs` 的 `SUBPACKAGES`）：base-system、base-crypto、core、system、playback、
+  codecs、codecs-restricted、libav、effects。不要 GPL 的 codecs-gpl、codecs-gpl-restricted。
+- codecs-restricted 和 libav（FFmpeg 的解码器，LGPL）里有 H.264、AAC、WMV 这类在部分国家和地区可能受专利限制的解码器。
+  所以只在明确安装时才装：`keainie open`、`env create` 都不会自动装；`doctor` 只提示可以装，提示里写明这一点，
+  agent 装之前要告诉用户。
+- Keainie Wine 的 winegstreamer 按 `@rpath` 找 GStreamer 的库（不指向 `/Library` 里用户自己装的 GStreamer），
+  启动时用 `DYLD_FALLBACK_LIBRARY_PATH` 指向组件。运行时（gnutls 用）和 GStreamer（glib 用）各带一份版本不同的 libintl，
+  所有库都用两级命名空间，各用各的；glib 只有 GStreamer 那一份（实测见 [ADR 0067](adr/0067-gstreamer-legal-and-dylibs.md)）。
+
 ## 净室规则
 
 - 只依据公开文档（微软官方文档、规范）和程序可观察的外部行为来实现。

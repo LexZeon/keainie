@@ -10,7 +10,6 @@
 | B71 | 光盘防拷贝识别（顾问审查 b607a42）：打开 .iso 时看光盘上有没有 SafeDisc、SecuROM、StarForce 这类要靠 Windows 驱动的防拷贝的标记文件，有就提示「Wine 加载不了驱动，装得上但游戏可能启动不了」；只提示，不拒绝安装，绝不绕过（免 CD 补丁不在范围内，LEGAL.md）；标记文件名按公开资料逐个核实，不凭记忆 | 2 | 1 | 2.0 | 待做 |
 | B69 | 显卡逆向这条线（给 KosmicKrisp、Asahi 贡献）：按 docs/reverse-engineering-policy.md，只做黑盒（公开的 Metal API 测行为，Apple 的显卡相关程序一律不反汇编，ADR 0049），每开始一项先写 ADR；排在主线之后（用户同意，ADR 0048） | 3 | 5 | 0.6 | 等主线 |
 | B53 | 补丁 0003 把 ` --in-process-gpu` 加在命令行末尾，命令行里有 ` -- ` 时会失效：改成插在程序路径后面（注意带引号的路径），加测试；随下一个 Keainie Wine（顾问 3c） | 3 | 1 | 3.0 | 待做 |
-| B54 | LEGAL.md 补 GStreamer 一节：组件在用户机器上从官网下载、我们不分发，子包清单（不要 codecs-gpl）；codecs-restricted、libav 里有可能受专利限制的解码器，只在明确 install 时装，doctor 只提示；用 DYLD_PRINT_LIBRARIES 确认 libintl、glib 只加载一份（顾问 3d） | 3 | 1 | 3.0 | 待做 |
 | B58 | CI 加固：smoke.yml、ci.yml 加 `permissions: contents: read`，wine.yml、dxmt.yml 的写权限只给发布那一步；checkout 钉到提交哈希；cargo-deny 加 advisories、bans；加 rust-toolchain.toml；upload-artifact 把源码包一起上传（公开仓库的 Actions 产物也算分发）（顾问 4） | 4 | 2 | 2.0 | 待做 |
 | B50e | Steam 每装好一个游戏（读 steamapps/appmanifest_*.acf，文本格式），在 ~/Applications/Keainie/ 下生成一个启动图标，启动台、聚焦搜索都能打开；启动走 Windows 版 Steam 的 `steam://rungameid/<appid>`，正版验证、成就、云存档照常。界面上写明：下载和更新在 Windows 版 Steam 里做，带反作弊的不支持，只能玩自己拥有的游戏。用 `keainie launcher`（ADR 0055）做：启动器的程序是 steam.exe 加参数 `steam://rungameid/<appid>`，图标取游戏 exe 的；launcher create 要先支持参数 | 5 | 2 | 2.5 | 待做 |
 | B50f | （可选，用户打开开关才做）用 Mac 版 Steam 官方的「添加非 Steam 游戏」把这些启动图标加进 Mac 版 Steam 的库，显示「开始游戏」按钮，点了由 Keainie 运行。直接写 userdata/*/config/shortcuts.vdf 只能在 Mac 版 Steam 退出时写、先备份，并且先在「等用户」里请用户同意；不写文件就教用户手动添加。依赖 B50e | 3 | 2 | 1.5 | 等 B50e |
@@ -92,5 +91,6 @@
 - 顾问审查 403777d：.reg 有看不懂的行就不导入；预览带 sha256，--yes 要 --expect-sha256，导入核对过的副本；MCP confirm 要带 sha256；补 Active Setup、ShellExecuteHooks、BHO、KnownDLLs 等提醒；Keainie.app 的「导入」实际点过（ADR 0062）：本轮提交
 - B56：env set --runtime 换到 Wine 版本更低的运行时要 --force（wineboot 发现 wine.inf 不一样就重跑，旧版会覆盖占位 DLL、留下新版才有的 DLL 的占位文件）；同版本的构建之间不拦；MCP 不传 --force（ADR 0063）：本轮提交
 - B57：Gcenx 的 Wine 构建不叫「官方」，统一叫「Gcenx 构建」（社区维护的上游 Wine），对比时叫「上游 Wine」；runtime list 的 source 从 official: 改成 pinned:（ADR 0064）：本轮提交
-- B67：doctor --json 的 host.gpu 报显卡型号、核数、Metal 版本、驱动代号（只有 doctor 查，0.45 秒），解析加测试（ADR 0065）：本轮提交
-- B50g：.vbs 用 wscript 运行；.vbe .jse .wsf .hta .pif .msu ClickOnce 说明原因（实测和源码确认 Wine 运行不了），.js 不登记；.reg 改 Default，.rar 留 Alternate；README 加双击支持表（ADR 0066）：本轮提交
+- B67：doctor --json 的 host.gpu 报显卡型号、核数、Metal 版本、驱动代号（只有 doctor 查，0.45 秒），解析加测试（ADR 0065）：7cf8996
+- B50g：.vbs 用 wscript 运行；.vbe .jse .wsf .hta .pif .msu ClickOnce 说明原因（实测和源码确认 Wine 运行不了），.js 不登记；.reg 改 Default，.rar 留 Alternate；README 加双击支持表（ADR 0066）：11c25c3
+- B54：LEGAL.md 加 GStreamer 一节（不分发、子包清单、可能受专利限制的解码器只在明确安装时装）；doctor 提示里写明专利；DYLD_PRINT_LIBRARIES 实测 glib 只有一份，libintl 两份版本不同、571 个库全是两级命名空间（ADR 0067）：本轮提交
