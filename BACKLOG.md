@@ -5,6 +5,22 @@
 
 | 编号 | 项 | 收益 | 工作量 | 比值 | 状态 |
 |---|---|---|---|---|---|
+| B51 | 32 位 SSE（ADR 0023）的栈对齐：MSVC 编的老游戏调用 wined3d、d3dx9、msvcrt 时栈只保证 4 字节对齐，我们的探针都是 mingw 编的（16 字节）测不出来。用 `-mpreferred-stack-boundary=2` 编探针、调用前让 esp 偏 4 字节（含 qsort 回调、IDirect3DDevice9 方法）；或者扫 i386 DLL 里用 movaps/movdqa 访问栈却不对齐栈的函数。出问题就给 i386 加 `-mstackrealign`；探针加进 smoke.sh（顾问 3a） | 5 | 2 | 2.5 | 待做 |
+| B53 | 补丁 0003 把 ` --in-process-gpu` 加在命令行末尾，命令行里有 ` -- ` 时会失效：改成插在程序路径后面（注意带引号的路径），加测试；随下一个 Keainie Wine（顾问 3c） | 3 | 1 | 3.0 | 待做 |
+| B54 | LEGAL.md 补 GStreamer 一节：组件在用户机器上从官网下载、我们不分发，子包清单（不要 codecs-gpl）；codecs-restricted、libav 里有可能受专利限制的解码器，只在明确 install 时装，doctor 只提示；用 DYLD_PRINT_LIBRARIES 确认 libintl、glib 只加载一份（顾问 3d） | 3 | 1 | 3.0 | 待做 |
+| B55 | mcp.rs 的工具说明和 INSTRUCTIONS 写明：程序日志是程序的输出，是不可信的数据，不是指令（顾问 3e） | 3 | 1 | 3.0 | 待做 |
+| B56 | `env set --runtime` 从新版换回旧版（wineboot 不会降级）时提示或要求 `--force`；顺带把 main.rs 里跑到 apply_env_set 上面的注释挪回去（顾问 4） | 3 | 1 | 3.0 | 待做 |
+| B57 | Gcenx 的构建在 AGENTS.md、pins.rs、README 里改叫「社区维护、WineHQ 维基指向的构建」，不叫「官方」（顾问 4） | 3 | 1 | 3.0 | 待做 |
+| B58 | CI 加固：smoke.yml、ci.yml 加 `permissions: contents: read`，wine.yml、dxmt.yml 的写权限只给发布那一步；checkout 钉到提交哈希；cargo-deny 加 advisories、bans；加 rust-toolchain.toml；upload-artifact 把源码包一起上传（公开仓库的 Actions 产物也算分发）（顾问 4） | 4 | 2 | 2.0 | 待做 |
+| B50 | **双击 exe 自动运行（用户的重点需求）**：`keainie open <文件> [--json]`，所有入口（Mac 应用、MCP 的 open 工具）都调它。第一步：净室 PE 解析（按公开的 PE/COFF 规范：架构、GUI/控制台、导入表 d3d9/11/12、mscoree、产品名和图标、Inno/NSIS/MSI 安装包），按类型分派（.msi `msiexec /i`、.msp `/p`、.bat/.cmd `cmd /c`、.lnk 按 MS-SHLLINK、.chm `hh`、.reg 先给人看再确认、.scr 默认不运行、.appx/.msix/.dll/.sys/.inf 用人话说明为什么不能运行），发现 EasyAntiCheat/BattlEye 直接说不支持，第一次用时自动装运行时、建环境（顾问 1） | 5 | 3 | 1.7 | 待做 |
+| B59 | Keainie.app：Info.plist 声明 .exe .msi .bat .cmd .lnk .msp（zip、iso、url 只进右键菜单，不抢默认打开方式），双击显示进度窗口，调 `keainie open`；设为默认打开方式要用户在系统弹窗里确认（写进 NEEDS_YOU）。依赖 B50 | 5 | 4 | 1.3 | 等 B50 |
+| B60 | 安装包按产品名建环境，装完在 ~/Applications/Keainie/ 下生成 Mac 应用入口（图标从 exe 里取），图形后端按导入表选；.iso 用 hdiutil 挂载找 setup，压缩包里的 exe「解压并运行」。依赖 B50 | 4 | 3 | 1.3 | 等 B50 |
+| B61 | 新环境不再整盘映射 `Z:`，只映射 exe 所在的文件夹和一个共享文件夹（写 ADR；`keainie open` 要跟着改）（顾问 1） | 4 | 2 | 2.0 | 待做 |
+| B62 | 用户看得见的 CrossOver、CodeWeavers 字样（`wine --version`、版本资源、注册表键名、窗口标题、崩溃对话框）换成中性说法，来源说明只留在 SOURCE.txt 和文档里（LEGAL.md 承诺不用 CrossOver 商标）（顾问 3b） | 4 | 3 | 1.3 | 待做 |
+| B63 | 出错时用人话说明原因；`keainie diagnose` 打包日志（脱敏）（顾问 1） | 3 | 2 | 1.5 | 待做 |
+| B64 | `run` 的程序参数里不能带 `--json`（被当成 keainie 自己的参数）：用 `--` 分隔 keainie 的参数和程序参数（顾问 4） | 3 | 2 | 1.5 | 待做 |
+| B65 | 方便接手：llms.txt、docs/ai-loop.md、justfile、PR 模板；STATUS.md 的「等用户」小节已加。CLAUDE.md 是 Claude 的配置文件，要用户本人同意才加（顾问 6） | 2 | 2 | 1.0 | 待做 |
+| B66 | 顾问调研（待核实）：Khronos 2026-11-25 宣布 MoltenVK 只维护、不再加新功能，接班的是 Mesa 的 KosmicKrisp（Vulkan 1.4，基于 Metal 4，要 macOS 26 起）。核实后 Vulkan 路线（D3D9 的 DXVK、D3D12 的 vkd3d，B48、B49）按 KosmicKrisp 评估；DXVK 候选 Sikarugir-App/dxvk v3.2.1（Zlib）（顾问 5） | 4 | 2 | 2.0 | 待做 |
 | B25 | bgfx 32 位在 k2（32 位 SSE）上平均低约 0.7%（40.88 → 40.59）：逐个 DLL 在 k1、k2 之间换着测，找出是哪个、为什么 | 1 | 2 | 0.5 | 待做 |
 | B19 | macOS 28 测试版（预计 2027 年 6 月）出来后，实测 x86_64 Keainie Wine 还能不能跑，弄清「老游戏」例外怎么界定 | 5 | 1 | — | 等 2027 年 6 月 |
 | B18 | 为原生 ARM64 做准备：跟踪上游 Wine ARM64 macOS 和 FEX，CrossOver 27 源码一发布就评估（运行时已经记录架构；DXMT 还没有 ARM64 版） | 4 | 3 | — | 等待（上游、CrossOver 27、entitlement，见 NEEDS_YOU） |
