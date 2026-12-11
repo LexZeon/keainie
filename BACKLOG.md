@@ -36,4 +36,4 @@
 - B21 Keainie Wine 的 32 位部分改用 SSE 浮点（ADR 0023）：32 位 d3dx9 矩阵运算快 200～380 倍，msvcrt 数学函数快 9～25 倍；k2 发布并设为默认，doctor 加 runtime-current，env set 换运行时前等旧 wineserver 退出：40df37d、c7c1ba4
 - B23 k2 发布包 SOURCE.txt 的提交号正确，最低系统 15.0 编译链接都生效：c7c1ba4
 - B26 实测 Rosetta 的 AVX：不声明也能执行，声明后 AVX 路径比 SSE 慢（x264 编码 1.19 → 1.94 秒）；env set --avx on/off，改之前等旧会话结束（ADR 0025）：6b653f0
-- B27 用真实 JIT（.NET 10）测声明 AVX 的代价：标量浮点慢 44%，新环境默认不声明，env create 也能给 --avx（ADR 0026）：本轮提交
+- B27 用真实 JIT（.NET 10）测声明 AVX 的代价：标量浮点慢 44%，新环境默认不声明，env create 也能给 --avx（ADR 0026）：0a592ad
