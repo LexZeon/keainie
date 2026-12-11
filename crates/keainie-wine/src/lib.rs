@@ -335,6 +335,27 @@ impl Runtime for WineRuntime {
         Ok(cfg.prefix_rev != before)
     }
 
+    fn stop_env(&self, home: &Home, cfg: &EnvConfig) -> Result<()> {
+        let prefix = EnvConfig::prefix_dir(&home.env_dir(&cfg.name)?);
+        if !prefix.is_dir() {
+            return Ok(());
+        }
+        let server = self.info.entry.with_file_name("wineserver");
+        // -k：结束这个环境的 wineserver 和它管的所有进程。没有在运行时它返回非零，不算错。
+        let _ = Command::new(&server)
+            .env("WINEPREFIX", &prefix)
+            .arg("-k")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .with_context(|| format!("运行 {} 失败", server.display()))?;
+        // -w：等服务端真正退出（没有在运行就立即返回）。
+        let mut wait = Command::new(&server);
+        wait.env("WINEPREFIX", &prefix).arg("-w").stdout(Stdio::null()).stderr(Stdio::null());
+        run_to_end(&mut wait, Duration::from_secs(30)).context("等待环境里的程序退出失败")
+    }
+
     fn launch(&self, home: &Home, cfg: &EnvConfig, req: &LaunchRequest) -> Result<Child> {
         let graphics = self.graphics_env(home, cfg)?;
         let mut cmd = self.command(home, cfg)?;

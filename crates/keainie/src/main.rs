@@ -4,7 +4,7 @@
 
 mod doctor;
 
-use std::process::ExitCode;
+use std::process::{Command, ExitCode};
 
 use anyhow::{bail, Context, Result};
 use keainie_core::{env, EnvConfig, GraphicsBackend, Home, LaunchRequest, Runtime};
@@ -25,6 +25,9 @@ Keainie（可爱捏）：在 Apple 芯片的 Mac 上运行 Windows 游戏和软�
   keainie env set <名字> [--graphics <后端>] [--runtime <id>] [--json]
                                           改环境的图形后端或运行时（运行时要先装好；
                                           同一个 Wine 换版本时，下次运行 Wine 会自己更新环境，多几秒）
+  keainie env delete <名字> [--force] [--json]
+                                          删除环境：先停掉里面的程序，再整个移到废纸篓（可以在访达里放回）；
+                                          运行时不可用、没法确认程序都停了时要加 --force
   keainie run <环境> <程序> [参数…]         在环境里启动程序
 
 图形后端：auto（默认：能用 DXMT 就用，否则 wined3d）、dxmt（D3D10/11 → Metal）、wined3d（Wine 自带，走 OpenGL）。
@@ -210,6 +213,17 @@ fn real_main() -> Result<ExitCode> {
             }
             Ok(ExitCode::SUCCESS)
         }
+        ["env", "delete", name, rest @ ..] => {
+            let state = env_delete(&home, name, rest.contains(&"--force"))?;
+            if json {
+                println!("{}", serde_json::json!({ "name": name, "state": state }));
+            } else if state == "absent" {
+                println!("没有环境 {name}，没有改动");
+            } else {
+                println!("环境 {name} 已移到废纸篓（需要的话可以在访达里放回）");
+            }
+            Ok(ExitCode::SUCCESS)
+        }
         ["env", "list"] => {
             let (envs, problems) = env::list(&home);
             if json {
@@ -316,6 +330,30 @@ fn env_create(home: &Home, name: &str, rest: &[&str]) -> Result<()> {
     Ok(())
 }
 
+/// 删除环境：先停掉环境里的程序，再把整个环境目录移到废纸篓（不直接删，装在里面的游戏可以找回来）。
+/// 返回 "absent"（本来就没有）或 "trashed"。
+fn env_delete(home: &Home, name: &str, force: bool) -> Result<&'static str> {
+    let dir = home.env_dir(name)?;
+    if !dir.exists() {
+        return Ok("absent");
+    }
+    let stopped = EnvConfig::load(&dir).and_then(|cfg| pick_runtime(home, Some(&cfg.runtime))?.stop_env(home, &cfg));
+    if let Err(e) = stopped {
+        if !force {
+            bail!("没法先停掉环境 {name} 里的程序（{e:#}）；确认里面没有程序在运行后，加 --force 再删");
+        }
+    }
+    let status = Command::new("/usr/bin/trash")
+        .arg(&dir)
+        .stdin(std::process::Stdio::null())
+        .status()
+        .context("运行 /usr/bin/trash 失败")?;
+    if !status.success() || dir.exists() {
+        bail!("把 {} 移到废纸篓失败（trash 退出码 {status}），没有删除任何文件", dir.display());
+    }
+    Ok("trashed")
+}
+
 fn run_program(home: &Home, name: &str, program: &str, args: &[&str]) -> Result<()> {
     let dir = home.env_dir(name)?;
     let mut cfg = EnvConfig::load(&dir).with_context(|| format!("没有环境 {name}"))?;
@@ -349,6 +387,15 @@ fn unix_millis() -> u128 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn deleting_a_missing_env_is_a_no_op() {
+        let tmp = std::env::temp_dir().join(format!("keainie-envdel-{}", std::process::id()));
+        let home = Home::at(tmp.clone());
+        assert_eq!(env_delete(&home, "nothing-here", false).unwrap(), "absent");
+        assert!(env_delete(&home, "../escape", false).is_err());
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
 
     #[test]
     fn env_set_reports_only_real_changes() {

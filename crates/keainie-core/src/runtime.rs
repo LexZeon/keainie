@@ -108,4 +108,7 @@ pub trait Runtime {
 
     /// 在环境里启动一个程序，立即返回子进程，不等它结束。
     fn launch(&self, home: &Home, cfg: &EnvConfig, req: &LaunchRequest) -> Result<Child>;
+
+    /// 停掉环境里所有正在运行的程序（删除环境前用）。没有在运行的也算成功。
+    fn stop_env(&self, home: &Home, cfg: &EnvConfig) -> Result<()>;
 }

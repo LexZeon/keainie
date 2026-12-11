@@ -12,7 +12,6 @@
 | B16 | 出图：轻负载时窗口模式被限在约 120 fps（主屏 280 Hz）。查全屏、游戏模式、CAMetalLayer 设置（重负载减半的原因已查明，见 B22） | 3 | 3 | 1.0 | 待做 |
 | B9 | GStreamer 音视频组件 | 3 | 3 | 1.0 | 待做 |
 | B20 | 查清 Keainie Wine 在会话收尾时 RpcSs 起不来的根本原因（初始化后马上运行要多等 40 秒；现在靠 env create 等 wineserver 退出绕开）。游戏启动器连着启动游戏时可能也会撞上 | 2 | 2 | 1.0 | 待做 |
-| B10 | `keainie env delete`，清理测试环境（现有测试环境：smoke、smoke2、dx、dxw、b13new、kw） | 1 | 1 | 1.0 | 待做 |
 | B11 | CI 冒烟：在 CI 上用 Keainie Wine 跑 `cmd` 和探针 | 2 | 2 | 1.0 | 待做 |
 | B6 | 依赖库从源码构建，不再借用官方构建的 dylib | 3 | 4 | 0.8 | 待做 |
 | B12 | M3 启动器 / Steam | — | — | — | 等顾问对 M3/M4/M5 推迟的意见 |
@@ -34,3 +33,4 @@
 - B22（一部分）本机构建 DXMT（scripts/build-dxmt.sh，280 秒）并实测：窗口重负载 50 → 94 fps，32 位 23.5 → 39.3，其他不变；KEAINIE_DXMT 开发开关（ADR 0019）：13a8b63
 - B22 Keainie 版 DXMT 发布并设为默认：CI（dxmt.yml）用自己的 Wine 发布版加最小开发包构建（ADR 0020），dxmt-v0.81-k1；CI 包实测窗口 56 → 98 fps，32 位 25 → 41；已装官方版的继续能用（ADR 0021）：9b8532f
 - 最低系统定为 macOS 15（Keainie Wine 和 DXMT 实际都要求 15.0，doctor 原来写 13）（ADR 0022）：9b8532f
+- B10 `keainie env delete`：先停掉环境里的程序（wineserver -k），再移到废纸篓（/usr/bin/trash，能放回）；运行时不可用时要 --force；清理了 smoke、smoke2、dx、dxw、b13new：本轮提交

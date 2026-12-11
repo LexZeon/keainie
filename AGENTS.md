@@ -54,6 +54,7 @@ keainie runtime list --json        # 已装好的
 keainie env create <名字> [--runtime <id>]   # 重复运行不会破坏已有环境
 keainie env list --json
 keainie env set <名字> --runtime <id> --json   # 换运行时（要先 runtime install）；也可以 --graphics
+keainie env delete <名字> --json              # 先停掉里面的程序，再整个移到废纸篓（state：trashed / absent）
 keainie run <名字> <程序路径> [参数…]          # 日志写到 ~/.keainie/logs/
 ```
 
@@ -62,6 +63,8 @@ keainie run <名字> <程序路径> [参数…]          # 日志写到 ~/.keain
   `features.mono`、`features.gecko` 说明有没有。旧环境第一次 `run` 时会自动补做设置（多 5～10 秒，只一次）。
 - 默认运行时出了新版本时，已有的环境不会自动换（免得能玩的游戏突然出问题）：`runtime install` 装上新版本以后，
   用 `env set <名字> --runtime <新 id>` 换；换完第一次运行时 Wine 会自己更新环境，多几秒。`env list --json` 的 `runtime` 是现在用的。
+- `env delete` 只在用户要删时用：环境里有用户装的游戏和存档。它不直接删，移到废纸篓，在访达里能放回；倒废纸篓由用户自己决定。
+  环境的运行时不可用时会拒绝（没法确认里面的程序都停了），要用户确认没有程序在运行后才能加 `--force`。
 
 ## 图形（D3D10/11）
 
