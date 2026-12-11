@@ -24,9 +24,10 @@ pub const OFFICIAL_PREFIX: &str = "https://github.com/Gcenx/macOS_Wine_builds/re
 pub const KEAINIE_PREFIX: &str = "https://github.com/LexZeon/keainie/releases/download/wine-cx";
 
 /// 默认运行时：Keainie Wine（DXMT + msync，ADR 0013、0016；k2 起 32 位部分用 SSE 做浮点，ADR 0023；
-/// k3 起带 winegstreamer，装上 GStreamer 组件就能放视频，ADR 0027；k4 起 Chromium 程序的窗口不再是黑的，ADR 0035）。
+/// k3 起带 winegstreamer，装上 GStreamer 组件就能放视频，ADR 0027；k4 起 Chromium 程序的窗口不再是黑的，ADR 0035；
+/// k5 起有 Windows 任务栏（ADR 0037）、按环境设 Windows 用户名（ADR 0039）、简单的 D3D12 程序能跑（ADR 0042））。
 /// 装它时会先装好它依赖的官方构建。已有环境不会自动换到新版本，用 `env set --runtime` 换。
-pub const DEFAULT: &str = "keainie-wine-cx26.3.0-k4";
+pub const DEFAULT: &str = "keainie-wine-cx26.3.0-k5";
 
 pub const PINS: &[Pin] = &[
     Pin {
@@ -86,6 +87,17 @@ pub const PINS: &[Pin] = &[
                32 位部分用 SSE 做浮点；带 winegstreamer；Steam 等 Chromium 做界面的程序窗口不再是黑的",
         deps_from: Some("wine-stable-11.0_1"),
     },
+    Pin {
+        id: "keainie-wine-cx26.3.0-k5",
+        version: "cx26.3.0-k5",
+        url: "https://github.com/LexZeon/keainie/releases/download/wine-cx26.3.0-k5/keainie-wine-cx26.3.0-k5.tar.xz",
+        sha256: "c9a31fbe8c33ec7a3177a765cc268d3d6fe4650f6dc1215dae202480e11e1c02",
+        size_bytes: 78_953_060,
+        note: "Keainie Wine：从 CrossOver 26.3.0 的 LGPL 源码自建（基于 Wine 11.0），支持 DXMT（D3D10/11 → Metal）和 msync；\
+               32 位部分用 SSE 做浮点；带 winegstreamer；Chromium 程序窗口不黑；有 Windows 任务栏、可以按环境设 Windows 用户名、\
+               简单的 D3D12 程序能跑（图形后端用 wined3d）",
+        deps_from: Some("wine-stable-11.0_1"),
+    },
 ];
 
 pub fn find(id: &str) -> Option<&'static Pin> {
@@ -106,7 +118,7 @@ mod tests {
         assert!(find(DEFAULT).is_some());
         let k = find("keainie-wine-cx26.3.0-k1").unwrap();
         assert_eq!(download_bytes(k), 78_252_952 + 185_303_032);
-        assert_eq!(download_bytes(find(DEFAULT).unwrap()), 78_958_520 + 185_303_032);
+        assert_eq!(download_bytes(find(DEFAULT).unwrap()), 78_953_060 + 185_303_032);
         assert_eq!(download_bytes(find("wine-stable-11.0_1").unwrap()), 185_303_032);
         for p in PINS {
             match p.deps_from {

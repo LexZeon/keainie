@@ -53,3 +53,4 @@
 | [0047](0047-keainie-open.md) | `keainie open`：给一个 exe 就能运行 | 已采纳 |
 | [0048](0048-gpu-reverse-engineering-line.md) | 显卡逆向这条线：规矩先写下来，排在主线之后 | 已采纳 |
 | [0049](0049-gpu-re-black-box-only.md) | 显卡逆向只做黑盒：Apple 的显卡相关程序一律不反汇编 | 已采纳 |
+| [0050](0050-k5-default.md) | Keainie Wine k5 设为默认运行时 | 已采纳 |

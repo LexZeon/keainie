@@ -33,10 +33,8 @@
 | B6 | 依赖库从源码构建，不再借用官方构建的 dylib | 3 | 4 | 0.8 | 待做 |
 | B38 | 在没有可用 GPU 的 macOS 虚拟机里跑 D3D 探针，整台虚拟机失联（GitHub 运行器，ADR 0031）：用本机 Virtualization.framework 的 macOS 虚拟机复现，分清是 wined3d 还是 DXMT，能的话让它报错退出而不是拖死系统 | 1 | 3 | 0.3 | 待做 |
 | B40 | 真实的 Chromium 界面启动器（Epic、EA app、Ubisoft Connect、Battle.net）实测，通过的加进默认名单。一般的 CEF 程序已经用 cefclient 验证（同样的问题，同样的修法）；启动器安装时多半要接受许可协议，等用户要用时由用户装 | 3 | 3 | 1.0 | 等用户要用某个启动器 |
-| B43 | M5 第一步：Windows 任务栏和开始菜单。`env set --shell` 和补丁 0004 做完（ADR 0037），剩下：随 k5 发布、钉进默认运行时后实测 | 4 | 2 | 2.0 | 进行中：等 k5 |
-| B44 | Keainie Wine k5：补丁 0004（外壳）、0005（用户名，B33）、0006（D3D12 管线统计查询，B47）；k4 已发布、钉好，可以打标签了 | 3 | 1 | 3.0 | 待做 |
 | B48 | 用 DXMT 的环境（新环境默认 auto）里 D3D12 也能用：DXMT 的 dxgi 没有 Wine 的私有接口，Wine 的 d3d12 拿不到显卡（research/d3d12.md）。办法待查：d3d12 自己加载 Wine 的 dxgi 取显卡和建交换链，或者 DXMT 的 dxgi 把 D3D12 的请求转给 Wine 的 dxgi | 5 | 3 | 1.7 | 待做 |
-| B49 | D3D12 绘制吞吐只有 DXMT D3D11 的 1/4～1/5（1600 次绘制 315 对 1649 fps）：分析 vkd3d + MoltenVK 每次绘制的开销在哪里，能不能用 MoltenVK 的设置或者 vkd3d 的选项改善 | 4 | 3 | 1.3 | 待做 |
+| B49 | D3D12 绘制吞吐只有 DXMT D3D11 的 1/4～1/5（1600 次绘制 315 对 1649 fps）：分析 vkd3d + MoltenVK 每次绘制的开销在哪里，能不能用 MoltenVK 的设置或者 vkd3d 的选项改善；顺带查窗口模式为什么在 k5 上是 120 fps（屏幕刷新率，本地补丁版测是 254） | 4 | 3 | 1.3 | 待做 |
 | B12 | M3 启动器 / Steam | — | — | — | 顾问一直没回复；按授权自主推进，先做 B30 |
 
 ## 已完成
@@ -84,3 +82,4 @@
 - B51 32 位栈对齐：Wine 本来就用 `-mpreferred-stack-boundary=2`，702 个文件扫描 0 个漏对齐，歪着栈调用 msvcrt、ucrtbase、msvcr100、d3dx9、D3D9 全部正常，Rosetta 对没对齐的 SSE 访问不报错；不加 -mstackrealign；探针进 smoke.sh（ADR 0046）：本轮提交
 - B50a `keainie open <exe>` 和 `keainie inspect`：自己写的 PE 解析（架构、导入表、版本信息、安装包标记），自动选环境（程序在哪个环境里、以前打开过、新建）、按导入表选图形后端、第一次用时自动装运行时和 DXMT，反作弊、DLL、16 位、ARM 程序说明原因不打开；`run` 的当前目录改成程序的文件夹；MCP 加 inspect、open（ADR 0047）：本轮提交
 - 顾问审查 B50a：uninstall.exe 不再当成安装程序（加 uninstaller）；冒烟测试加「inspect 解析默认运行时里所有 exe 和 dll」（1415 个，0 个不对）；逆向规矩收紧成只做黑盒（ADR 0049）：本轮提交
+- B44 k5 发布、钉进默认（任务栏、按环境设用户名、D3D12 管线统计查询）；B43 任务栏随 k5 实测正常；D3D11 性能和 k4 一样（ADR 0050）：本轮提交
