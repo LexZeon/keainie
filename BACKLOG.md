@@ -7,14 +7,15 @@
 | 编号 | 项 | 收益 | 工作量 | 比值 | 状态 |
 |---|---|---|---|---|---|
 | B69 | 显卡逆向这条线（给 KosmicKrisp、Asahi 贡献）：按 docs/reverse-engineering-policy.md，只做黑盒（公开的 Metal API 测行为，Apple 的显卡相关程序一律不反汇编，ADR 0049），每开始一项先写 ADR；排在主线之后（用户同意，ADR 0048） | 3 | 5 | 0.6 | 等主线 |
-| B72 | 发布 Keainie Wine k6：带上 B53 改过的补丁 0003（ADR 0068）、B85 的按特征认 Chromium（ADR 0089）、B87 第一步的 ntoskrnl 接口；推 `wine-cx26.3.0-k6` 标签让 CI 构建，钉进 pins.rs（sha256），用 cmdline-probe、冒烟测试复测后再定为默认 | 3 | 2 | 1.5 | 待做（等 B87 第一步） |
+| B72 | 发布 Keainie Wine k6：带上补丁 0003 新版（ADR 0068、0089）和 0007（ADR 0090）；推 `wine-cx26.3.0-k6` 标签让 CI 构建，钉进 pins.rs（sha256），用 cmdline-probe、手柄探针、冒烟测试复测后再定为默认 | 4 | 2 | 2.0 | 待做 |
 | B75 | **用户重点**：用 Counter-Strike 2（CS:GO 的后继，appid 730，免费，用户同意用它测试）在用户的 Windows 版 Steam 里实测：装的过程中每隔几秒记 appmanifest 的 StateFlags（核对顾问说的 1026，ADR 0070），装好后 `keainie steam sync` 建启动器、点启动器能否进到主菜单；不进 VAC 服务器、不改账号设置、不买东西，遇到许可协议停下问用户。顾问建议：启动选项加 `-insecure`（不加载 VAC，只能进本地服务器；要用户同意，测完删不删也问用户），测「练习 / 和机器人对战」；每 5 秒带时间记 StateFlags，首次安装不一定有 1026，以后 Steam 推更新时再记；VAC 没有单独的文件、认不出，照常建启动器，在 steam sync 的提示里加一句「在线对战有风险，自己决定」（只提示，不绕过） | 5 | 2 | 2.5 | 下一项 |
 | B74 | Dependabot 只对 github-actions 开版本更新（每月一组 PR，不自动合并，CI 过了审完再合）：等用户本人同意（NEEDS_YOU 4）（ADR 0072） | 2 | 1 | 2.0 | 等用户同意 |
 | B50f | （可选，用户打开开关才做）用 Mac 版 Steam 官方的「添加非 Steam 游戏」把这些启动图标加进 Mac 版 Steam 的库，显示「开始游戏」按钮，点了由 Keainie 运行。直接写 userdata/*/config/shortcuts.vdf 只能在 Mac 版 Steam 退出时写、先备份，并且先在「等用户」里请用户同意；不写文件就教用户手动添加。依赖 B50e | 3 | 2 | 1.5 | 等用户同意（NEEDS_YOU 3）；不同意就只写手动添加的说明 |
 | B60 | 安装包装完以后（按产品名建环境、按导入表选图形后端已在 B50a 做了），在 ~/Applications/Keainie/ 下生成 Mac 应用入口（图标从 exe 里取）；.iso 用 hdiutil 挂载找 setup，压缩包里的 exe「解压并运行」。在 `keainie open` 上做 | 4 | 3 | 1.3 | 待做 |
 | B80b | 用户重点（B80 的后半）：像虚拟机那样整块 Windows 桌面全屏（Wine 的虚拟桌面 explorer /desktop，配 B70 的 Windows 外壳更像「有界面的 Windows」）：先实测虚拟桌面窗口能不能 macOS 原生全屏、分辨率跟不跟屏幕、性能有没有损失，再定要不要做成环境设置 | 4 | 3 | 1.3 | 待做 |
 | B86 | **用户重点**：手柄和键盘都能用，系统层面做（不按游戏逐个调）。已做（ADR 0086）：PlayStation 手柄默认经 SDL 映射成 XInput 手柄（实测 XInput 槽 0 有了），`env set --gamepad raw` 改回原样；运行时没 SDL 时写原样。还要做：按键逐个验证（等用户按）；对比 Steam Input 开关、看 joy.cpl；SDL 模式下厂商号仍是 054c，自己解析 DualSense 报文的游戏会不会读错要找游戏实测；手柄模式和键盘的 Option→Alt、Command→Ctrl（macdrv 的 Left/RightOptionIsAlt、Left/RightCommandIsCtrl，默认关）放进 B78 的设置窗口；Steam「Grab a controller」提示怎么不打扰用户；弹「输入监控」授权框要用户点（NEEDS_YOU） | 5 | 2 | 2.5 | 待做（进行中） |
-| B87 | 绝区零的 HoYoKProtect 驱动在 Wine 里加载失败（1114，ADR 0085）。用户 2026-12-11 同意「按照通用原则做」。调查（ADR 0087）：Wine 没有 WDFLDR.SYS（上游和 Valve 的 Proton 也没有），ntoskrnl 缺 7 个、stub 29 个。分两步：① ntoskrnl 补缺的和有公开文档的 stub；② wdfldr.sys 给完整函数表，每项记序号、返回失败，看驱动实际调哪些，再照公开文档实现。每步出一个运行时（k6 起，B72）按正常流程重测，报错就停。不用社区「直接返回成功」的桩，不读微软的 WDF 源码；序号对函数名的来源还没定 | 3 | 5 | 0.6 | 进行中（第一步） |
+| B89 | 本机或 CI 编 Wine 自带的测试（构建时关掉了），先编 ntoskrnl 的驱动测试（tests/driver.c）验证补丁 0007 和以后的 wdfldr；要么给 wine-dev.sh 加「只编某个模块的测试」，要么在 CI 里单独开测试构建 | 3 | 3 | 1.0 | 待做 |
+| B87 | 绝区零的 HoYoKProtect 驱动在 Wine 里加载失败（1114，ADR 0085）。用户同意「按照通用原则做」。目标是「Wine 能加载 KMDF 驱动」这类通用能力。第一步已做（ADR 0090）：从上游移植 23 个内核接口（补丁 0007）。下一步（第二步）：wdfldr.sys 给完整函数表、每项记序号和参数并返回失败，看驱动实际调哪些，按参数对照公开签名认（ADR 0087），再照文档实现；7 个上游也没有的函数等看到调用再补。要先定怎么观察：按正常流程要用户点 Start Game；单独加载驱动更快，但不是正常流程，先问顾问 | 3 | 5 | 0.6 | 进行中（第二步） |
 | B61b | 共享文件夹（B61 后续，ADR 0075）：新环境没有整盘 Z: 以后，把 Mac 上的文件交给 Windows 程序要放到程序旁边或 C 盘。做一个固定的共享文件夹映射成盘符（放哪、叫什么要定），或者 `keainie open <文件> --with <程序>` 把文件所在的文件夹映射好再交给程序 | 3 | 2 | 1.5 | 待做 |
 | B62 | 用户看得见的 CrossOver、CodeWeavers 字样（`wine --version`、版本资源、注册表键名、窗口标题、崩溃对话框）换成中性说法，来源说明只留在 SOURCE.txt 和文档里（LEGAL.md 承诺不用 CrossOver 商标）（顾问 3b） | 4 | 3 | 1.3 | 待做 |
 | B63 | 出错时用人话说明原因；Keainie.app 菜单里「生成诊断报告」、MCP 加 diagnose 工具（顾问 1）。`--events` 已做（ADR 0079），`keainie diagnose` 已做（ADR 0083） | 3 | 2 | 1.5 | 待做 |

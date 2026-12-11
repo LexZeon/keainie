@@ -93,3 +93,4 @@
 | [0087](0087-anti-cheat-driver-kernel-apis.md) | B87 调查：上游 Wine 和 Proton 都没有 WDFLDR；不用社区「直接返回成功」的桩，分两步补通用内核接口 | 已采纳 |
 | [0088](0088-run-log-header-and-errors.md) | 运行日志写明程序、参数、设置和退出码，默认打开 Wine 的 err；参数里的凭证写之前就抹掉 | 已采纳 |
 | [0089](0089-chromium-by-files-and-local-pe-builds.md) | 补丁 0003 按特征文件认 Chromium 程序（名单只当例外）；`scripts/wine-dev.sh` 在本机重编 Windows 侧模块测补丁 | 已采纳 |
+| [0090](0090-ntoskrnl-backport-from-upstream.md) | B87 第一步：从上游 Wine 移植 23 个内核接口（补丁 0007，逐条署名），不带把物理地址当虚拟地址的半桩 | 已采纳 |

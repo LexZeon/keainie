@@ -13,3 +13,4 @@
 | 0004-explorer-taskbar-on-host-desktop | 桌面名是 `shell`、没有尺寸时，在 Mac 桌面上显示完整的任务栏（主屏工作区底边），不建虚拟桌面；程序改分辨率后任务栏不再被藏起来（ADR 0037） |
 | 0005-advapi32-shell32-user-name-from-keainie | Windows 用户名取环境变量 `KEAINIE_USERNAME`（不合法或没设时还是 CrossOver 写死的 crossover），shell32 的用户目录跟着它（ADR 0039） |
 | 0006-vkd3d-emulate-pipeline-statistics-queries | Vulkan 不支持管线统计查询（MoltenVK）时，D3D12 的管线统计查询堆照样建出来，结果全是 0；原来建堆失败，不检查的程序（bgfx）拿空指针调 `BeginQuery` 崩溃（ADR 0042） |
+| 0007-ntoskrnl-kernel-apis-from-upstream-wine | 从上游 Wine（12.0 开发版）移植 23 个内核接口的实现或桩：进程、线程查询（PsGetProcessImageFileName、PsGetThreadProcess、PsGetProcessPeb 等）、主令牌引用、MDL 映射、物理内存范围等，作者和上游提交号写在补丁开头；不带上游把物理地址当虚拟地址返回的 MmGetVirtualForPhysical 半桩（ADR 0090） |
