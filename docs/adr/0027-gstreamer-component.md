@@ -18,3 +18,5 @@ Wine 的 Media Foundation、DirectShow、WMV 解码都靠 winegstreamer + GStrea
 - 组件下载约 157 MB，解开后只留 x86_64 大约 180 MB。
 - 可行性已用官方构建实测（docs/research/gstreamer-media.md）：H.264/AAC、WMV2/WMA2，64/32 位都能解出完整画面和声音；
   官方 Wine 11.0 的 32 位 WMV 偶发崩溃，要在 Keainie Wine 上复测。
+- Keainie Wine 的 winegstreamer.so 按 `@rpath` 链接 GStreamer，不加 `/Library/Frameworks/GStreamer.framework` 的 rpath：
+  用户自己装的另一个版本不会和组件里的插件混用。GStreamer 的库不打包进 Keainie Wine。本机构建实测 32 位 WMV 20/20 通过。

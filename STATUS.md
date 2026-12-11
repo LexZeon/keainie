@@ -43,4 +43,4 @@
 | 2026-12-11 | 新环境默认不向程序声明 AVX：.NET 10 实测声明后标量浮点慢 44%、Vector<T> 慢 48%，不声明时接近原生 arm64；要求 AVX 的程序用 --avx on；已有环境不改 | [ADR 0026](docs/adr/0026-avx-off-by-default.md) |
 | 2026-12-11 | 音视频解码用 GStreamer 官方 macOS 包做组件（pkgutil 解开，不装进 /Library，不要密码）；可行性已实测：MP4(H.264/AAC)、WMV 在 64/32 位都能解码 | [ADR 0027](docs/adr/0027-gstreamer-component.md) |
 | 2026-12-11 | GStreamer 组件做好：component install gstreamer（60 秒装完，预建插件索引）；启动时自动设环境变量；doctor 加 media 检查 | [ADR 0027](docs/adr/0027-gstreamer-component.md) |
-| 2026-12-11 | Keainie Wine 带上 winegstreamer（链接 GStreamer 1.28.9 官方包，不打包它的库，不加系统框架的 rpath）；下载包装好后就删，加 cache clean | [ADR 0027](docs/adr/0027-gstreamer-component.md) |
+| 2026-12-11 | Keainie Wine 带上 winegstreamer（链接 GStreamer 1.28.9 官方包，不打包它的库，不加系统框架的 rpath）；下载包装好后就删，加 cache clean | [ADR 0027](docs/adr/0027-gstreamer-component.md)、[0028](docs/adr/0028-download-cache.md) |
