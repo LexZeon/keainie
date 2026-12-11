@@ -18,10 +18,16 @@ use crate::launcher::{self, Target};
 
 /// 不是游戏的「应用」：Steamworks Common Redistributables（VC++、DirectX 这些运行库的安装包）。
 const NOT_GAMES: &[u32] = &[228980];
-/// StateFlags 里的「已完整安装」。
+/// StateFlags 里的「已完整安装」。更新、下载时这一位会清掉（比如 1026 = 1024 更新已开始 + 2 要更新），
+/// 那时游戏还在，不能当成卸载（顾问审查 d90031b）。
 const FULLY_INSTALLED: u32 = 4;
+/// 「未安装」「卸载中」：只有带这两位、或者 manifest 文件没了，才算卸载。
+const UNINSTALLED: u32 = 1;
+const UNINSTALLING: u32 = 2048;
 /// 环境目录里记录自动建过哪些游戏的启动器。
 const RECORD: &str = "steam-launchers.txt";
+/// 同一个环境的同步一次只做一个（环境目录里，flock）。
+const LOCK: &str = "steam-launchers.lock";
 
 #[derive(Debug, Clone, Serialize)]
 pub struct Game {
@@ -58,6 +64,20 @@ pub struct Report {
     pub removed: Vec<Item>,
     /// 没建的：带反作弊、名字被占用、用户删过……
     pub skipped: Vec<Item>,
+    /// 要让用户知道的，比如某个库没接上、这一轮不删启动器。
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<String>,
+}
+
+/// 扫描各个库的结果。
+#[derive(Debug, Default)]
+pub struct Scan {
+    /// 装好了的游戏（按名字排序）。
+    pub games: Vec<Game>,
+    /// 还在但正在更新、下载、校验的：已有的启动器留着，不新建。
+    pub busy: BTreeSet<u32>,
+    /// libraryfolders.vdf 里列出、但现在访问不了的库（Windows 路径）。
+    pub missing_libraries: Vec<String>,
 }
 
 /// 环境里的 steam.exe（Mac 路径）。
@@ -69,63 +89,94 @@ pub fn steam_exe(prefix: &Path) -> Option<PathBuf> {
 }
 
 /// Steam 的各个库的 steamapps 目录：Steam 自己的，加上 libraryfolders.vdf 里列出的（换算成 Mac 路径，去重）。
-fn libraries(prefix: &Path, steam_dir: &Path) -> Vec<PathBuf> {
+/// 第二个返回值是列出了但访问不了的库（外接硬盘、网络盘没接上，或者盘符没有映射）。
+fn libraries(prefix: &Path, steam_dir: &Path) -> (Vec<PathBuf>, Vec<String>) {
     let mut out = vec![steam_dir.join("steamapps")];
+    let mut missing = Vec::new();
     let text = std::fs::read_to_string(steam_dir.join("steamapps/libraryfolders.vdf")).unwrap_or_default();
     if let Some(v) = vdf::parse(&text) {
         let folders = v.get("libraryfolders").map(vdf::Value::items).unwrap_or_default();
         for (_, f) in folders {
-            if let Some(mac) = f.str("path").and_then(|p| winpath::to_mac(prefix, p)) {
-                out.push(mac.join("steamapps"));
+            let Some(path) = f.str("path") else { continue };
+            match winpath::to_mac(prefix, path).map(|m| m.join("steamapps")).filter(|m| m.is_dir()) {
+                Some(dir) => out.push(dir),
+                None => missing.push(path.to_string()),
             }
         }
     }
     let mut seen = BTreeSet::new();
     out.retain(|p| p.is_dir() && seen.insert(p.canonicalize().unwrap_or_else(|_| p.clone())));
-    out
+    (out, missing)
 }
 
 /// 装好了的游戏（按名字排序）。
-pub fn installed(prefix: &Path) -> Vec<Game> {
-    let Some(steam) = steam_exe(prefix) else { return Vec::new() };
-    let mut games = Vec::new();
-    for lib in libraries(prefix, steam.parent().unwrap_or(prefix)) {
+#[cfg(test)]
+fn installed(prefix: &Path) -> Vec<Game> {
+    scan(prefix).games
+}
+
+/// 扫描各个库里的 appmanifest。
+pub fn scan(prefix: &Path) -> Scan {
+    let mut s = Scan::default();
+    let Some(steam) = steam_exe(prefix) else { return s };
+    let (libs, missing) = libraries(prefix, steam.parent().unwrap_or(prefix));
+    s.missing_libraries = missing;
+    for lib in libs {
         let Ok(rd) = std::fs::read_dir(&lib) else { continue };
         for e in rd.flatten() {
             let name = e.file_name().to_string_lossy().into_owned();
             if !(name.starts_with("appmanifest_") && name.ends_with(".acf")) {
                 continue;
             }
-            if let Some(g) = read_manifest(&lib, &e.path()) {
-                games.push(g);
+            match read_manifest(&lib, &e.path()) {
+                Some(Manifest::Installed(g)) => s.games.push(g),
+                Some(Manifest::Busy(id)) => {
+                    s.busy.insert(id);
+                }
+                Some(Manifest::Gone) | None => {}
             }
         }
     }
-    games.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()).then(a.appid.cmp(&b.appid)));
-    games.dedup_by_key(|g| g.appid);
-    games
+    s.games.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()).then(a.appid.cmp(&b.appid)));
+    s.games.dedup_by_key(|g| g.appid);
+    let installed: BTreeSet<u32> = s.games.iter().map(|g| g.appid).collect();
+    s.busy.retain(|id| !installed.contains(id));
+    s
 }
 
-fn read_manifest(lib: &Path, acf: &Path) -> Option<Game> {
+enum Manifest {
+    Installed(Game),
+    /// 在，但没装完（更新、下载、校验……）
+    Busy(u32),
+    /// 标着「未安装」「卸载中」
+    Gone,
+}
+
+fn read_manifest(lib: &Path, acf: &Path) -> Option<Manifest> {
     let text = std::fs::read_to_string(acf).ok()?;
     let v = vdf::parse(&text)?;
     let app = v.get("AppState")?;
     let appid: u32 = app.str("appid")?.trim().parse().ok()?;
     let flags: u32 = app.str("StateFlags").and_then(|f| f.trim().parse().ok()).unwrap_or(0);
     let installdir = app.str("installdir")?;
-    if flags & FULLY_INSTALLED == 0 || NOT_GAMES.contains(&appid) || installdir.is_empty() || installdir.contains("..")
-    {
+    // installdir 只能是一层或几层普通的文件夹名：绝对路径会让 join 换掉前面的路径，.. 会跑到库外面
+    let plain = !installdir.is_empty()
+        && Path::new(installdir).components().all(|c| matches!(c, std::path::Component::Normal(_)));
+    if NOT_GAMES.contains(&appid) || !plain {
         return None;
+    }
+    if flags & (UNINSTALLED | UNINSTALLING) != 0 {
+        return Some(Manifest::Gone);
+    }
+    let dir = lib.join("common").join(installdir);
+    if flags & FULLY_INSTALLED == 0 || !dir.is_dir() {
+        return Some(Manifest::Busy(appid));
     }
     let name = app.str("name").filter(|n| !n.trim().is_empty()).unwrap_or(installdir).trim().to_string();
-    let dir = lib.join("common").join(installdir);
-    if !dir.is_dir() {
-        return None;
-    }
     let exe = main_exe(&dir, &[&name, installdir]);
     // 只看文件夹里有没有反作弊的文件，不要求 exe 能解析；没找到主程序时看安装目录本身
     let anti_cheat = keainie_core::pe::anti_cheat(&exe.clone().unwrap_or_else(|| dir.join("_.exe")));
-    Some(Game { appid, name, dir, exe, anti_cheat })
+    Some(Manifest::Installed(Game { appid, name, dir, exe, anti_cheat }))
 }
 
 /// 只留字母和数字的小写，比较名字用。
@@ -221,7 +272,11 @@ fn read_record(home: &Home, env: &str) -> BTreeSet<u32> {
 
 fn write_record(home: &Home, env: &str, ids: &BTreeSet<u32>) -> Result<()> {
     let text: String = ids.iter().map(|id| format!("{id}\n")).collect();
-    std::fs::write(record_path(home, env)?, text)?;
+    // 先写临时文件再改名：写到一半出错或者被打断，原来的记录还在
+    let path = record_path(home, env)?;
+    let tmp = path.with_extension("txt.tmp");
+    std::fs::write(&tmp, text)?;
+    std::fs::rename(&tmp, &path)?;
     Ok(())
 }
 
@@ -230,6 +285,9 @@ fn write_record(home: &Home, env: &str, ids: &BTreeSet<u32>) -> Result<()> {
 pub fn sync(home: &Home, env: &str, folder: &Path, keainie: &Path, dry_run: bool, auto: bool) -> Result<Report> {
     let env_dir = home.env_dir(env)?;
     EnvConfig::load(&env_dir).with_context(|| format!("没有环境 {env}"))?;
+    // 后台线程、Steam 退出时、手动 steam sync 可能同时跑：排队，一次一个（锁在函数返回时放开）
+    let lock = std::fs::OpenOptions::new().create(true).write(true).truncate(false).open(env_dir.join(LOCK))?;
+    lock.lock().context("等不到 Steam 启动器同步的锁")?;
     let prefix = EnvConfig::prefix_dir(&env_dir);
     let Some(steam) = steam_exe(&prefix) else {
         bail!("环境 {env} 里没有装 Windows 版 Steam（找不到 Program Files (x86)\\Steam\\steam.exe）");
@@ -238,13 +296,14 @@ pub fn sync(home: &Home, env: &str, folder: &Path, keainie: &Path, dry_run: bool
     let steam = steam.canonicalize().unwrap_or(steam);
     let steam_win = winpath::to_windows(&prefix, &steam).context("换算不出 steam.exe 的 Windows 路径")?;
     let mut report = Report { env: env.into(), steam: steam_win.clone(), dry_run, ..Default::default() };
-    let games = installed(&prefix);
+    let scan = scan(&prefix);
+    let games = &scan.games;
     let ours: Vec<launcher::Launcher> =
         launcher::list(folder).into_iter().filter(|l| l.env == env && l.steam_app.is_some()).collect();
     let mut record = read_record(home, env);
     let mut wanted = BTreeSet::new();
 
-    for g in &games {
+    for g in games {
         let item =
             |app: Option<PathBuf>, reason: Option<String>| Item { appid: g.appid, name: g.name.clone(), app, reason };
         if !g.anti_cheat.is_empty() {
@@ -284,9 +343,23 @@ pub fn sync(home: &Home, env: &str, folder: &Path, keainie: &Path, dry_run: bool
             Err(e) => report.skipped.push(item(None, Some(format!("建不了：{e:#}")))),
         }
     }
+    // 有库访问不了时，那里的游戏看不到，不能当成卸载：这一轮只建不删
+    let can_remove = scan.missing_libraries.is_empty();
+    if !can_remove {
+        report.notes.push(format!(
+            "Steam 的库 {} 现在访问不了（外接硬盘、网络盘没接上？），这一轮不删启动器",
+            scan.missing_libraries.join("、")
+        ));
+    }
     for l in ours.iter().filter(|l| l.steam_app.is_some_and(|id| !wanted.contains(&id))) {
         let id = l.steam_app.unwrap_or_default();
         let gone = Item { appid: id, name: l.name.clone(), app: Some(l.app.clone()), reason: None };
+        // 正在更新、下载的：游戏还在，启动器留着
+        if scan.busy.contains(&id) || !can_remove {
+            record.insert(id);
+            report.kept.push(gone);
+            continue;
+        }
         if !dry_run {
             if let Err(e) = launcher::delete(folder, &l.name) {
                 report
@@ -308,7 +381,10 @@ pub fn sync(home: &Home, env: &str, folder: &Path, keainie: &Path, dry_run: bool
 pub fn signature(prefix: &Path) -> Vec<(PathBuf, Option<SystemTime>, u64)> {
     let Some(steam) = steam_exe(prefix) else { return Vec::new() };
     let mut out = Vec::new();
-    for lib in libraries(prefix, steam.parent().unwrap_or(prefix)) {
+    let (libs, missing) = libraries(prefix, steam.parent().unwrap_or(prefix));
+    // 库接上、拔掉也算变化
+    out.extend(missing.into_iter().map(|m| (PathBuf::from(m), None, 0)));
+    for lib in libs {
         let Ok(rd) = std::fs::read_dir(&lib) else { continue };
         for e in rd.flatten() {
             let name = e.file_name().to_string_lossy().into_owned();
@@ -330,6 +406,10 @@ pub fn print(r: &Report, quiet_when_unchanged: bool) {
     }
     for i in &r.removed {
         println!("「{}」已经卸载，{verb}把它的启动器移到废纸篓", i.name);
+    }
+    // 自动同步只在库有变化时才跑，库没接上的提示不会反复出现
+    for n in &r.notes {
+        println!("{n}");
     }
     if quiet_when_unchanged && r.created.is_empty() && r.removed.is_empty() {
         return;
@@ -480,6 +560,78 @@ mod tests {
         let r = sync(&home, "st", &folder, k, true, false).unwrap();
         assert_eq!(r.created.len(), 1);
         assert!(r.created[0].app.as_ref().unwrap().ends_with("Other（Steam）.app"));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// 顾问审查 d90031b：更新时 StateFlags 没有「已完整安装」位，不能当成卸载；库没接上时不删；installdir 不能是绝对路径。
+    #[test]
+    fn updating_and_unreachable_libraries() {
+        let root = std::env::temp_dir().join(format!("keainie-steam-upd-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (home, prefix) = fake(&root);
+        let folder = root.join("Applications/Keainie");
+        let k = Path::new("/opt/keainie");
+        let apps = prefix.join("drive_c/Program Files (x86)/Steam/steamapps");
+        let names = |items: &[Item]| items.iter().map(|i| i.name.clone()).collect::<Vec<_>>();
+        sync(&home, "st", &folder, k, false, true).unwrap();
+        assert!(folder.join("Half-Life - Source.app").exists() && folder.join("Portal 2.app").exists());
+
+        // 更新中（1026 = 1024 + 2，没有 4）：启动器留着，不算卸载
+        std::fs::write(apps.join("appmanifest_70.acf"), acf(70, "Half-Life: Source", "Half-Life", 1026)).unwrap();
+        let r = sync(&home, "st", &folder, k, false, true).unwrap();
+        assert!(r.removed.is_empty(), "{:?}", names(&r.removed));
+        assert!(folder.join("Half-Life - Source.app").exists());
+        assert!(names(&r.kept).contains(&"Half-Life - Source".to_string()));
+        assert!(read_record(&home, "st").contains(&70));
+        // 第一次下载中（没有启动器）：不建
+        std::fs::write(apps.join("appmanifest_50.acf"), acf(50, "New", "New", 1026)).unwrap();
+        std::fs::create_dir_all(apps.join("common/New")).unwrap();
+        let r = sync(&home, "st", &folder, k, true, true).unwrap();
+        assert!(r.created.is_empty());
+
+        // 第二个库（D:）没接上：那里的游戏找不到，但不删启动器，说明原因
+        std::fs::remove_file(prefix.join("dosdevices/d:")).unwrap();
+        let r = sync(&home, "st", &folder, k, false, true).unwrap();
+        assert!(r.removed.is_empty(), "{:?}", names(&r.removed));
+        assert!(folder.join("Portal 2.app").exists());
+        assert!(r.notes.iter().any(|n| n.contains(r"D:\") && n.contains("不删")), "{:?}", r.notes);
+        std::os::unix::fs::symlink(root.join("lib2"), prefix.join("dosdevices/d:")).unwrap();
+
+        // 卸载中（2048）：算卸载
+        std::fs::write(apps.join("appmanifest_70.acf"), acf(70, "Half-Life: Source", "Half-Life", 2048)).unwrap();
+        let r = sync(&home, "st", &folder, k, false, true).unwrap();
+        assert_eq!(names(&r.removed), ["Half-Life - Source"]);
+        assert!(!read_record(&home, "st").contains(&70));
+
+        // installdir 是绝对路径、带 ..：不算游戏
+        for bad in ["/tmp", "../x", "a/../../b"] {
+            std::fs::write(apps.join("appmanifest_60.acf"), acf(60, "Bad", bad, 4)).unwrap();
+            assert!(installed(&prefix).iter().all(|g| g.appid != 60), "{bad}");
+        }
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// 后台线程、Steam 退出时、手动 steam sync 可能同时跑：每个游戏只建一个启动器，记录不丢。
+    #[test]
+    fn concurrent_syncs() {
+        let root = std::env::temp_dir().join(format!("keainie-steam-conc-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (home, _) = fake(&root);
+        let folder = root.join("Applications/Keainie");
+        for _ in 0..5 {
+            let _ = std::fs::remove_dir_all(&folder);
+            let _ = std::fs::remove_file(record_path(&home, "st").unwrap());
+            std::thread::scope(|s| {
+                for _ in 0..6 {
+                    s.spawn(|| sync(&home, "st", &folder, Path::new("/opt/keainie"), false, true).unwrap());
+                }
+            });
+            let mut apps: Vec<String> =
+                std::fs::read_dir(&folder).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into()).collect();
+            apps.sort();
+            assert_eq!(apps, ["Half-Life - Source.app", "Portal 2.app"]);
+            assert_eq!(read_record(&home, "st"), BTreeSet::from([70, 620]));
+        }
         std::fs::remove_dir_all(&root).unwrap();
     }
 

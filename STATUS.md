@@ -2,7 +2,8 @@
 
 ## 顾问消息
 
-- 最后处理到的顾问事件：2026-12-11 顾问转达用户的提醒「记得不止exe，还要类似的」，建议补 .vbs/.vbe/.wsf、
+- 最后处理到的顾问事件：2026-12-11 顾问对 d90031b（B50e，Steam 启动器）的审查：两点要改（更新时 StateFlags 没有 4 被当成卸载；库没接上时全删）、两点小问题（installdir 绝对路径；同步可能同时跑），全部落实（ADR 0070）；B50f 要用户本人同意，写进 NEEDS_YOU 3。会话消息里没有事件 id，按内容记。
+- 再之前：2026-12-11 顾问转达用户的提醒「记得不止exe，还要类似的」，建议补 .vbs/.vbe/.wsf、
   .msu、ClickOnce、.hta、.pif 和一张支持情况表：记成 B50g（用户重点，下一轮做）。会话消息里没有事件 id，按内容记。
 - 再之前：顾问对 403777d（.reg）的审查，全部落实（ADR 0062）。
 - 再之前：2026-12-11 15:13 前后送到的「顾问补发」（代替 03:06 以后所有没收到的消息）。各条已记进 BACKLOG（B50～B66）。转述的用户决定：B2（发布）本来就做完了；M3 以后的芯片推迟，用户本人确认，
@@ -11,7 +12,7 @@
 
 ## 等用户
 
-- 不急：要不要加入 Apple Developer Program（2027 年中之前定；Keainie.app 要发给别人用时需要它签名和公证，B50b）；可选：去 DXMT 的 Discord 报告帧延迟 bug。
+- 不急：要不要加入 Apple Developer Program（2027 年中之前定；Keainie.app 要发给别人用时需要它签名和公证，B50b）；可选：去 DXMT 的 Discord 报告帧延迟 bug；可选：要不要把 Steam 游戏加进 Mac 版 Steam 的库（B50f，改 shortcuts.vdf）。
 - GitHub 往来：issue #1，最后读到的评论：无。
 
 ## 当前
@@ -104,3 +105,4 @@
 | 2026-12-11 | B54：LEGAL.md 补 GStreamer 一节；doctor 的 media 提示写明 H.264、AAC、WMV 解码器在部分地区可能受专利限制，装之前告诉用户。DYLD_PRINT_LIBRARIES 实测放视频的进程里 glib 只有一份；libintl 运行时和组件各一份（版本不同），所有库都是两级命名空间，不冲突 | [ADR 0067](docs/adr/0067-gstreamer-legal-and-dylibs.md) |
 | 2026-12-11 | B53：补丁 0003 的 --in-process-gpu 改插在程序名后面，命令行里有 ` -- ` 时也起作用。新探针 tools/cmdline-probe：k5 上 3 条失败，只重编 kernelbase 后 64/32 位 5 条全过。补丁要等 k6 发布才带上（B72） | [ADR 0068](docs/adr/0068-in-process-gpu-after-program.md) |
 | 2026-12-11 | B50e：`keainie steam sync <环境>` 给 Windows 版 Steam 装好的游戏各建一个 Mac 启动器（运行 steam://rungameid，图标取游戏的，带反作弊的不建，卸载的移到废纸篓）；在 Keainie 里运行 Steam 时每 20 秒自动同步，用户删掉的不建回来。假 Steam 实测：装好后 16 秒出现启动器，没变化时同步 7 毫秒 | [ADR 0069](docs/adr/0069-steam-game-launchers.md) |
+| 2026-12-11 | 顾问审查 d90031b 落实：Steam 更新、下载中的游戏不再当成卸载（只有 manifest 没了、或标着未安装/卸载中才移走启动器）；有库访问不了时只建不删并说明；installdir 只接受普通文件夹名；同步加 flock 排队、记录先写临时文件再改名。并发测试加锁前必坏、加锁后稳定通过。B50f 写进 NEEDS_YOU 等用户本人同意 | [ADR 0070](docs/adr/0070-steam-sync-safety.md) |
