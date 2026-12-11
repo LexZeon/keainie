@@ -1,0 +1,58 @@
+# 冒烟测试：在 GitHub 的 macOS（Apple 芯片）虚拟机上装默认运行时，建新环境，跑一组探针（scripts/smoke.sh）。
+# 测的是用户实际拿到的东西：钉死的默认运行时和组件，从发布页下载。
+name: smoke
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "crates/**"
+      - "tools/**"
+      - "scripts/smoke.sh"
+      - ".github/workflows/smoke.yml"
+      - "Cargo.lock"
+  schedule:
+    # 每周一次：运行器的 macOS 镜像会更新，钉死的运行时也可能因此出问题
+    - cron: "17 3 * * 1"
+
+jobs:
+  smoke:
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Rosetta 2（运行时是 x86_64 程序；只检查，不在这里安装）
+        run: /usr/bin/arch -x86_64 /usr/bin/true
+
+      - name: 编译探针用的 mingw-w64
+        run: |
+          brew install -q mingw-w64
+          echo "$(brew --prefix mingw-w64)/bin" >> "$GITHUB_PATH"
+
+      - name: 构建 keainie
+        run: cargo build --release --locked
+
+      - name: 编译探针
+        run: |
+          for p in cpu-probe mshtml-probe crash-probe d3d9-probe d3d11-probe; do tools/$p/build.sh > /dev/null; done
+          ls target/*-probe/
+
+      # 装好的运行时和组件（下载包装好后就删了，所以缓存装好的目录）。钉死的版本变了，键就变。
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.keainie/runtimes
+            ~/.keainie/components
+          key: keainie-installed-${{ hashFiles('crates/keainie-wine/src/pins.rs', 'crates/keainie-wine/src/components.rs') }}
+
+      - name: 冒烟测试
+        run: scripts/smoke.sh target/release/keainie smoke
+
+      - name: 失败时上传日志
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: keainie-logs
+          path: ~/.keainie/logs/
