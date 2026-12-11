@@ -6,7 +6,9 @@
 //! 每个 Wine 进程的 unix 环境里有 `WINEPREFIX`（由 keainie 设好、一路继承），argv[0] 是 Windows 程序路径。
 //! 用 `sysctl(KERN_PROCARGS2)` 读：同一用户的进程允许读，只是几次系统调用。
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 
 /// 从程序路径（unix 或 Windows 形式）取不带 `.exe` 的小写文件名，用来比较是不是同一个程序。
 pub fn exe_stem(path: &str) -> String {
@@ -71,6 +73,96 @@ pub fn instances(prefix: &Path, program: &str) -> Vec<u32> {
         .collect()
 }
 
+/// 这个进程是不是这个环境的 wineserver。
+pub fn is_server(exec: &str, env: &[String], prefix: &Path) -> bool {
+    let want = format!("WINEPREFIX={}", prefix.display());
+    Path::new(exec).file_name().is_some_and(|n| n == "wineserver") && env.contains(&want)
+}
+
+/// 这个环境的 wineserver 的 pid（没有在运行就是 None）。
+pub fn server_pid(prefix: &Path) -> Option<u32> {
+    sys::all_pids().into_iter().find(|pid| {
+        sys::procargs(*pid).is_some_and(|d| {
+            let exec = exec_path(&d).unwrap_or_default();
+            parse_procargs(&d).is_some_and(|(_, env)| is_server(&exec, &env, prefix))
+        })
+    })
+}
+
+/// 这个环境里的所有 Wine 进程（unix 环境里 `WINEPREFIX` 是这个前缀的），不含 keainie 自己。
+pub fn in_prefix(prefix: &Path) -> Vec<u32> {
+    let want = format!("WINEPREFIX={}", prefix.display());
+    let me = std::process::id();
+    sys::all_pids()
+        .into_iter()
+        .filter(|pid| *pid != me)
+        .filter(|pid| sys::procargs(*pid).and_then(|d| parse_procargs(&d)).is_some_and(|(_, env)| env.contains(&want)))
+        .collect()
+}
+
+/// 进程还在不在。
+pub fn alive(pid: u32) -> bool {
+    sys::alive(pid)
+}
+
+/// 用 SIGKILL 结束进程。
+pub fn kill(pid: u32) {
+    sys::kill9(pid);
+}
+
+/// 看守的循环（为了能测试，扫描、查活、等待都由调用方给）：程序还活着，而这个环境的 wineserver 起来以后又没了、
+/// 连续 3 次都没有新的，就返回 true。程序结束或者 `done` 置位时返回 false。
+pub fn guard_loop(
+    child: u32,
+    done: &AtomicBool,
+    mut find_server: impl FnMut() -> Option<u32>,
+    mut is_alive: impl FnMut(u32) -> bool,
+    mut sleep: impl FnMut(),
+) -> bool {
+    let (mut server, mut misses) = (None, 0);
+    loop {
+        if done.load(Ordering::SeqCst) || !is_alive(child) {
+            return false;
+        }
+        match server {
+            Some(p) if is_alive(p) => misses = 0,
+            _ => match find_server() {
+                Some(p) => (server, misses) = (Some(p), 0),
+                // 还没见过服务端（刚启动、或者读不到进程信息）时什么也不做
+                None if server.is_some() => {
+                    misses += 1;
+                    if misses >= 3 {
+                        return true;
+                    }
+                }
+                None => {}
+            },
+        }
+        sleep();
+    }
+}
+
+/// wineserver 看守（ADR 0081）：wineserver 意外退出后，这个环境里的程序没法再运行，却可能卡着不退出。
+/// 独占全屏的游戏这时会一直占着显示器：屏幕停在游戏切过去的低分辨率、被 Wine 接管。
+/// 后台每 2 秒看一次；发现这种情况就结束这个环境里剩下的所有进程（macOS 随之把显示器还原），返回 true。
+pub fn guard_server(prefix: PathBuf, child: u32, done: Arc<AtomicBool>) -> std::thread::JoinHandle<bool> {
+    std::thread::spawn(move || {
+        let dead = guard_loop(
+            child,
+            &done,
+            || server_pid(&prefix),
+            alive,
+            || std::thread::sleep(std::time::Duration::from_secs(2)),
+        );
+        if dead && !done.load(Ordering::SeqCst) {
+            for pid in in_prefix(&prefix) {
+                kill(pid);
+            }
+        }
+        dead
+    })
+}
+
 #[cfg(target_os = "macos")]
 mod sys {
     use std::os::raw::{c_int, c_uint, c_void};
@@ -78,6 +170,8 @@ mod sys {
     extern "C" {
         // libproc（在 libSystem 里）
         fn proc_listallpids(buffer: *mut c_void, buffersize: c_int) -> c_int;
+        fn kill(pid: c_int, sig: c_int) -> c_int;
+        fn __error() -> *mut c_int;
         fn sysctl(
             name: *mut c_int,
             namelen: c_uint,
@@ -111,6 +205,21 @@ mod sys {
         }
     }
 
+    const SIGKILL: c_int = 9;
+    const EPERM: c_int = 1;
+
+    pub fn alive(pid: u32) -> bool {
+        // SAFETY: 信号 0 只检查进程在不在、能不能发信号，不发任何信号；errno 读的是本线程的。
+        unsafe { kill(pid as c_int, 0) == 0 || *__error() == EPERM }
+    }
+
+    pub fn kill9(pid: u32) {
+        if pid > 1 {
+            // SAFETY: 只给 pid > 1 的进程发 SIGKILL（调用方只传这个环境里的 Wine 进程）。
+            unsafe { kill(pid as c_int, SIGKILL) };
+        }
+    }
+
     pub fn procargs(pid: u32) -> Option<Vec<u8>> {
         let mut mib = [CTL_KERN, KERN_PROCARGS2, pid as c_int];
         let mut size = 0usize;
@@ -134,6 +243,10 @@ mod sys {
     pub fn all_pids() -> Vec<u32> {
         Vec::new()
     }
+    pub fn alive(_pid: u32) -> bool {
+        false
+    }
+    pub fn kill9(_pid: u32) {}
     pub fn procargs(_pid: u32) -> Option<Vec<u8>> {
         None
     }
@@ -142,6 +255,62 @@ mod sys {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::cell::{Cell, RefCell};
+
+    /// 按「第几次看」给出 wineserver 和程序活没活着，跑看守的循环。
+    fn run_guard(server_at: &[Option<u32>], child_alive_ticks: u32, done_at: Option<u32>) -> (bool, u32) {
+        let tick = Cell::new(0u32);
+        let found = RefCell::new(server_at.to_vec());
+        let done = AtomicBool::new(false);
+        let killed = guard_loop(
+            7,
+            &done,
+            || {
+                let i = tick.get() as usize;
+                found.borrow().get(i).copied().flatten()
+            },
+            |pid| {
+                let i = tick.get() as usize;
+                if pid == 7 {
+                    return tick.get() < child_alive_ticks;
+                }
+                // 服务端：这一轮的扫描结果里还是它，就算活着
+                found.borrow().get(i).copied().flatten() == Some(pid)
+            },
+            || {
+                tick.set(tick.get() + 1);
+                if done_at == Some(tick.get()) {
+                    done.store(true, Ordering::SeqCst);
+                }
+            },
+        );
+        (killed, tick.get())
+    }
+
+    #[test]
+    fn guard_kills_only_after_the_server_died_under_a_live_program() {
+        // 服务端起来以后死了，程序还活着：连续 3 次看不到才动手
+        let (killed, ticks) = run_guard(&[None, Some(50), Some(50), None, None, None, None], 100, None);
+        assert!(killed);
+        assert_eq!(ticks, 5);
+        // 程序先正常结束：服务端随后退出不算
+        assert!(!run_guard(&[Some(50), Some(50), None, None, None, None], 2, None).0);
+        // 主线程说结束了（child.wait 返回）
+        assert!(!run_guard(&[Some(50), None, None, None, None, None], 100, Some(1)).0);
+        // 一直没找到服务端（读不到进程信息）：不动手
+        assert!(!run_guard(&[None; 8], 8, None).0);
+        // 服务端换了一个（新的起来了）：接着看新的
+        assert!(!run_guard(&[Some(50), None, Some(60), Some(60), Some(60), Some(60)], 6, None).0);
+    }
+
+    #[test]
+    fn finds_the_server_of_one_prefix() {
+        let env = |p: &str| vec![format!("WINEPREFIX={p}"), "HOME=/Users/a".to_string()];
+        assert!(is_server("/rt/bin/wineserver", &env("/e/game/prefix"), Path::new("/e/game/prefix")));
+        assert!(!is_server("/rt/bin/wineserver", &env("/e/steam/prefix"), Path::new("/e/game/prefix")));
+        assert!(!is_server("/rt/bin/wine", &env("/e/game/prefix"), Path::new("/e/game/prefix")));
+        assert!(!is_server("/rt/bin/wineserver", &env("/e/game/prefix2"), Path::new("/e/game/prefix")));
+    }
 
     fn procargs(argv: &[&str], env: &[&str]) -> Vec<u8> {
         let mut d = (argv.len() as i32).to_ne_bytes().to_vec();

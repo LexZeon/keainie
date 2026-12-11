@@ -135,3 +135,4 @@
 | 2026-12-11 | B64（顾问 4）：`keainie run <环境> <程序> -- <参数…>`，-- 后面原样交给程序（--json 也能传）；只有 run 认 --。MCP 的 run 工具和启动器脚本都在程序参数前加 --。本机实测 cmd 收到 `got --json -- end` | [ADR 0078](docs/adr/0078-run-double-dash.md) |
 | 2026-12-11 | B63 一部分（顾问审查 B50b）：run、open 加 --events，程序启动后输出一行 {"event":"launched",…}；Keainie.app、MCP 认这一行，不再匹配中文「已启动（」。本机 CLI、真 MCP 实测通过；app 进度窗口实测等用户退出 CS2 | [ADR 0079](docs/adr/0079-machine-readable-launch-events.md) |
 | 2026-12-11 | B80（用户重点）全屏实测：带标题栏、和屏幕一样大的窗口底部被切掉（就是 CS2 的情况）；无边框盖满屏幕是真全屏（盖住菜单栏和 Dock）；独占全屏对声明 DPI 感知的程序是原生分辨率，对不声明的会把屏幕临时切成 1280×720。决定：游戏里选「全屏窗口化」，Keainie 不改游戏设置、不打补丁；启动设置窗口和 README 写明。B78 启动设置窗口界面实测通过，修了两处。顾问巡检：STATUS「当前」已更新 | [ADR 0080](docs/adr/0080-fullscreen-findings.md) |
+| 2026-12-11 | 顾问审查 9e3b37b（独占全屏时程序崩了显示器能不能恢复）：程序被 kill -9 时 2 秒内恢复；只有 wineserver 死了时程序卡住、显示器一直停在 1 倍的 1280×720。keainie run 加看守：wineserver 没了而程序还在，就结束这个环境里剩下的进程，实测 5 秒恢复并说明原因；README 写了手动恢复办法 | [ADR 0081](docs/adr/0081-wineserver-guard.md) |

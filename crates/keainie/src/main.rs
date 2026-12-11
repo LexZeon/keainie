@@ -909,7 +909,19 @@ fn run_program_in(
     let _ = std::io::stdout().flush();
     // Windows 版 Steam：运行期间装好的游戏自动建启动器（B50e，ADR 0069）
     let steam_sync = is_steam_client(program).then(|| watch_steam(home, name, &prefix)).flatten();
+    // wineserver 意外退出时程序会卡着不退出，独占全屏的游戏还会一直占着显示器：后台看着（ADR 0081）
+    let done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let guard = keainie_wine::procs::guard_server(prefix.clone(), child.id(), done.clone());
     let status = child.wait()?;
+    done.store(true, std::sync::atomic::Ordering::SeqCst);
+    // 被信号结束的才可能是看守动的手；正常结束时不等看守（它下一轮自己停）
+    if status.code().is_none() && guard.join().unwrap_or(false) {
+        bail!(
+            "Wine 的后台服务（wineserver）意外退出了，程序没法再运行。Keainie 已经结束了环境 {name} 里剩下的程序\
+             （不然全屏的游戏会一直占着屏幕）。再启动一次试试；反复出现的话请带上日志开 issue。日志：{}",
+            log.display()
+        );
+    }
     if !status.success() {
         let code = status.code().map(|c| c.to_string()).unwrap_or_else(|| "无（被信号终止）".into());
         // 有的程序启动一个同名的新进程接手，自己以非零退出码结束（Steam 更新后重启，退出码 42）。
