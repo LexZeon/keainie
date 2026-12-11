@@ -4,6 +4,11 @@ name: smoke
 
 on:
   workflow_dispatch:
+    inputs:
+      gpu:
+        description: "也跑图形探针（D3D9/D3D11；在 GitHub 的虚拟机上可能卡死整个作业，见 ADR 0031）"
+        type: boolean
+        default: false
   push:
     branches: [main]
     paths:
@@ -19,7 +24,7 @@ on:
 jobs:
   smoke:
     runs-on: macos-15
-    timeout-minutes: 60
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
 
@@ -47,12 +52,29 @@ jobs:
             ~/.keainie/components
           key: keainie-installed-${{ hashFiles('crates/keainie-wine/src/pins.rs', 'crates/keainie-wine/src/components.rs') }}
 
-      # 步骤超时算失败：后面的诊断和上传日志照样运行（整个作业被取消的话日志会丢）
-      - name: 冒烟测试
-        timeout-minutes: 25
+      # 每个阶段一个步骤：一步完成时它的日志就保存下来，整个作业卡死时也能看出卡在哪一步。
+      # 步骤超时算失败：后面的诊断和上传日志照样运行。
+      - name: 装运行时和组件、自检
+        timeout-minutes: 10
+        run: scripts/smoke.sh target/release/keainie smoke setup
+
+      - name: 新建环境
+        timeout-minutes: 8
+        run: scripts/smoke.sh target/release/keainie smoke env
+
+      - name: 必过的探针
+        timeout-minutes: 10
         env:
           SMOKE_TIMEOUT: "120"
-        run: scripts/smoke.sh target/release/keainie smoke
+        run: scripts/smoke.sh target/release/keainie smoke required
+
+      - name: 图形探针（手动运行时可选）
+        if: github.event_name == 'workflow_dispatch' && inputs.gpu
+        timeout-minutes: 8
+        continue-on-error: true
+        env:
+          SMOKE_TIMEOUT: "60"
+        run: scripts/smoke.sh target/release/keainie smoke gpu
 
       - name: 失败时看还有哪些进程
         if: failure()
