@@ -14,3 +14,4 @@
 | 0005-advapi32-shell32-user-name-from-keainie | Windows 用户名取环境变量 `KEAINIE_USERNAME`（不合法或没设时还是 CrossOver 写死的 crossover），shell32 的用户目录跟着它（ADR 0039） |
 | 0006-vkd3d-emulate-pipeline-statistics-queries | Vulkan 不支持管线统计查询（MoltenVK）时，D3D12 的管线统计查询堆照样建出来，结果全是 0；原来建堆失败，不检查的程序（bgfx）拿空指针调 `BeginQuery` 崩溃（ADR 0042） |
 | 0007-ntoskrnl-kernel-apis-from-upstream-wine | 从上游 Wine（12.0 开发版）移植 23 个内核接口的实现或桩：进程、线程查询（PsGetProcessImageFileName、PsGetThreadProcess、PsGetProcessPeb 等）、主令牌引用、MDL 映射、物理内存范围等，作者和上游提交号写在补丁开头；不带上游把物理地址当虚拟地址返回的 MmGetVirtualForPhysical 半桩（ADR 0090） |
+| 0008-ntoskrnl-real-kernel-module-list | 驱动查内核模块列表（ZwQuerySystemInformation 的 SystemModuleInformation 和 Ex）时，报驱动宿主进程里真正加载的模块：先 ntoskrnl.exe，再 HAL，再其他驱动（包括 Wine 自己的），真实的基址、大小和 Windows 路径；原来是 ntdll 编的三个假模块（上游 bug 50208）。用户态程序不受影响；`tools/kmodlist-probe` 检查（ADR 0093） |

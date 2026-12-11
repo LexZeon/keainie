@@ -1,0 +1,190 @@
+From: Keainie contributors
+Subject: [PATCH] ntoskrnl.exe: Report the kernel modules that are really loaded.
+
+Drivers call ZwQuerySystemInformation(SystemModuleInformation) or
+SystemModuleInformationEx to find ntoskrnl and their own image: they look up
+an entry by name and then read its headers at ImageBaseAddress, or compare a
+code address against an entry's range. Wine's ntdll answers both classes with a
+fixed list of three made-up modules (ntoskrnl.exe, hal.dll, mountmgr.sys at
+0x10000000, 0x10200000, 0x10400000, size 0x200000), so the base points at
+memory that holds nothing, the sizes do not match, and the calling driver is
+not listed at all (upstream bug 50208).
+
+This patch answers the two classes in ntoskrnl.exe itself, for callers in the
+driver host, from the process's own loader list: ntoskrnl.exe first, then the
+HAL if it is loaded, then every other loaded image with the native subsystem
+(drivers, Wine's own drivers included) in load order. Each entry carries the
+module's real base, SizeOfImage and full Windows path; the Ex class also
+carries the checksum, time stamp and preferred base from the image headers.
+Each winedevice process has its own set of modules, so a driver sees the
+kernel modules of the process it runs in. User-mode callers of
+NtQuerySystemInformation are unchanged.
+
+Nothing is made up: no module that is not loaded, no kernel-style addresses,
+and Wine's own drivers are not hidden.
+
+License: LGPL-2.1-or-later, the same as the files it changes.
+---
+--- a/dlls/ntoskrnl.exe/ntoskrnl.c
++++ b/dlls/ntoskrnl.exe/ntoskrnl.c
+@@ -4067,6 +4067,132 @@
+     return ldr;
+ }
+ 
++static HMODULE ntoskrnl_module;
++
++/* Kernel-mode images (native subsystem), such as drivers; Wine's own drivers
++ * are listed like any other. */
++static BOOL is_native_image( const LDR_DATA_TABLE_ENTRY *mod )
++{
++    IMAGE_NT_HEADERS *nt = RtlImageNtHeader( mod->DllBase );
++
++    return nt && nt->OptionalHeader.Subsystem == IMAGE_SUBSYSTEM_NATIVE;
++}
++
++static void fill_module_info( RTL_PROCESS_MODULE_INFORMATION *info, const LDR_DATA_TABLE_ENTRY *mod,
++                              WORD index )
++{
++    ANSI_STRING str;
++    char *ptr;
++
++    memset( info, 0, sizeof(*info) );
++    info->MappedBaseAddress = mod->DllBase;
++    info->ImageBaseAddress = mod->DllBase;
++    info->ImageSize = mod->SizeOfImage;
++    info->Flags = mod->Flags;
++    info->LoadOrderIndex = index;
++    info->LoadCount = mod->LoadCount;
++    str.Length = 0;
++    str.MaximumLength = sizeof(info->Name) - 1;
++    str.Buffer = (char *)info->Name;
++    RtlUnicodeStringToAnsiString( &str, &mod->FullDllName, FALSE );
++    info->Name[str.Length] = 0;
++    ptr = strrchr( str.Buffer, '\\' );
++    info->NameOffset = ptr ? ptr - str.Buffer + 1 : 0;
++}
++
++/* SystemModuleInformation(Ex) as seen by drivers: the kernel modules that are
++ * really loaded in this driver host, with their real bases and sizes.  Each
++ * winedevice process has its own set, so a driver sees the modules of the
++ * process it runs in.  ntoskrnl comes first and the HAL second, as on Windows;
++ * the rest follow in load order. */
++static NTSTATUS query_kernel_modules( SYSTEM_INFORMATION_CLASS class, void *info, ULONG size,
++                                      ULONG *ret_size )
++{
++    HMODULE hal = GetModuleHandleW( L"hal.dll" );
++    const LDR_DATA_TABLE_ENTRY **mods;
++    LIST_ENTRY *mark, *entry;
++    ULONG count = 0, total = 0, len, i, pass;
++    NTSTATUS status = STATUS_SUCCESS;
++    ULONG_PTR magic;
++
++    LdrLockLoaderLock( 0, NULL, &magic );
++    mark = &NtCurrentTeb()->Peb->LdrData->InLoadOrderModuleList;
++    for (entry = mark->Flink; entry != mark; entry = entry->Flink) total++;
++    if (!(mods = malloc( total * sizeof(*mods) )))
++    {
++        LdrUnlockLoaderLock( 0, magic );
++        return STATUS_NO_MEMORY;
++    }
++    /* ntoskrnl first, then the HAL, then the other kernel-mode images in load order */
++    for (pass = 0; pass < 3; pass++)
++    {
++        for (entry = mark->Flink; entry != mark; entry = entry->Flink)
++        {
++            const LDR_DATA_TABLE_ENTRY *mod = CONTAINING_RECORD( entry, LDR_DATA_TABLE_ENTRY, InLoadOrderLinks );
++            BOOL take;
++
++            if (pass == 0) take = mod->DllBase == ntoskrnl_module;
++            else if (pass == 1) take = hal && mod->DllBase == hal;
++            else take = mod->DllBase != ntoskrnl_module && mod->DllBase != hal && is_native_image( mod );
++            if (take && count < total) mods[count++] = mod;
++        }
++    }
++
++    if (class == SystemModuleInformation)
++    {
++        RTL_PROCESS_MODULES *list = info;
++
++        len = offsetof( RTL_PROCESS_MODULES, Modules[count] );
++        if (len <= size)
++        {
++            list->ModulesCount = count;
++            for (i = 0; i < count; i++) fill_module_info( &list->Modules[i], mods[i], i );
++        }
++        else status = STATUS_INFO_LENGTH_MISMATCH;
++    }
++    else
++    {
++        RTL_PROCESS_MODULE_INFORMATION_EX *list = info;
++
++        len = count * sizeof(*list) + sizeof(list->NextOffset);
++        if (len <= size)
++        {
++            for (i = 0; i < count; i++)
++            {
++                IMAGE_NT_HEADERS *nt = RtlImageNtHeader( mods[i]->DllBase );
++
++                memset( &list[i], 0, sizeof(list[i]) );
++                list[i].NextOffset = sizeof(*list);
++                fill_module_info( &list[i].BaseInfo, mods[i], i );
++                if (nt)
++                {
++                    list[i].ImageCheckSum = nt->OptionalHeader.CheckSum;
++                    list[i].TimeDateStamp = nt->FileHeader.TimeDateStamp;
++                    list[i].DefaultBase = (void *)(ULONG_PTR)nt->OptionalHeader.ImageBase;
++                }
++            }
++            list[count].NextOffset = 0;
++        }
++        else status = STATUS_INFO_LENGTH_MISMATCH;
++    }
++    LdrUnlockLoaderLock( 0, magic );
++    free( mods );
++
++    if (ret_size) *ret_size = len;
++    return status;
++}
++
++/***********************************************************************
++ *           NtQuerySystemInformation   (NTOSKRNL.EXE.@)
++ */
++NTSTATUS WINAPI ntoskrnl_NtQuerySystemInformation( SYSTEM_INFORMATION_CLASS class, void *info,
++                                                   ULONG size, ULONG *ret_size )
++{
++    if (class == SystemModuleInformation || class == SystemModuleInformationEx)
++        return query_kernel_modules( class, info, size, ret_size );
++    return NtQuerySystemInformation( class, info, size, ret_size );
++}
++
+ /* convert PE image VirtualAddress to Real Address */
+ static inline void *get_rva( HMODULE module, DWORD va )
+ {
+@@ -4972,6 +5098,7 @@
+     {
+     case DLL_PROCESS_ATTACH:
+         DisableThreadLibraryCalls( inst );
++        ntoskrnl_module = inst;
+ #if defined(__i386__) || defined(__x86_64__)
+         handler = RtlAddVectoredExceptionHandler( TRUE, vectored_handler );
+ #endif
+--- a/dlls/ntoskrnl.exe/ntoskrnl.exe.spec
++++ b/dlls/ntoskrnl.exe/ntoskrnl.exe.spec
+@@ -822,7 +822,7 @@
+ @ stdcall NtQueryInformationToken(long long ptr long ptr)
+ @ stub NtQueryQuotaInformationFile
+ @ stdcall NtQuerySecurityObject(long long ptr long ptr)
+-@ stdcall NtQuerySystemInformation(long ptr long ptr)
++@ stdcall NtQuerySystemInformation(long ptr long ptr) ntoskrnl_NtQuerySystemInformation
+ @ stdcall NtQuerySystemInformationEx(long ptr long ptr long ptr)
+ @ stdcall NtQueryVolumeInformationFile(long ptr ptr long long)
+ @ stdcall NtReadFile(long long ptr ptr ptr ptr long ptr ptr)
+@@ -1497,7 +1497,7 @@
+ @ stdcall -private ZwQuerySecurityObject(long long ptr long ptr) NtQuerySecurityObject
+ @ stdcall -private ZwQuerySymbolicLinkObject(long ptr ptr) NtQuerySymbolicLinkObject
+ @ stdcall -private ZwQuerySystemEnvironmentValueEx(ptr ptr ptr ptr ptr) NtQuerySystemEnvironmentValueEx
+-@ stdcall -private ZwQuerySystemInformation(long ptr long ptr) NtQuerySystemInformation
++@ stdcall -private ZwQuerySystemInformation(long ptr long ptr) ntoskrnl_NtQuerySystemInformation
+ @ stdcall -private ZwQuerySystemInformationEx(long ptr long ptr long ptr) NtQuerySystemInformationEx
+ @ stdcall -private ZwQueryTimerResolution(ptr ptr ptr) NtQueryTimerResolution
+ @ stdcall ZwQueryValueKey(long ptr long ptr long ptr) NtQueryValueKey
