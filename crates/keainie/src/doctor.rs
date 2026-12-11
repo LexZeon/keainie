@@ -1,6 +1,6 @@
 //! `keainie doctor`：这台 Mac 能不能用、还差什么、该谁去补。
 
-use keainie_core::{Check, Fix, FixBy, Home, HostInfo, Level, Report, Runtime};
+use keainie_core::{Check, Fix, FixBy, Home, HostInfo, Level, Report, Runtime, RuntimeInfo};
 
 /// 最低系统版本。默认运行时 Keainie Wine 和 DXMT（官方版和 Keainie 版）的二进制都要求 macOS 15.0（otool 看 minos），
 /// 更旧的系统上 Wine 根本启动不了（ADR 0022）。15 也是苹果现在还在出安全更新的最旧版本。
@@ -11,6 +11,17 @@ pub fn run(home: &Home) -> Report {
     let mut host = HostInfo::probe(home.root());
     // 显卡只在这里查（约 0.45 秒），--json 的 host.gpu 给测试报告比较不同芯片用（B67）
     host.gpu = keainie_core::host::probe_gpu();
+    let (runtimes, problems) = keainie_wine::discover(home, host.rosetta);
+    report(home, host, runtimes.iter().map(|r| r.info()), &problems, keainie_core::display::main_display_scale)
+}
+
+fn report<'a>(
+    home: &Home,
+    host: HostInfo,
+    runtimes: impl Iterator<Item = &'a RuntimeInfo>,
+    problems: &[String],
+    scale: impl FnOnce() -> Option<f64>,
+) -> Report {
     let mut checks = Vec::new();
 
     checks.push(if host.apple_silicon {
@@ -64,19 +75,17 @@ pub fn run(home: &Home) -> Report {
         )
     });
 
-    let (runtimes, problems) = keainie_wine::discover(home, host.rosetta);
-    let mut usable: Vec<_> = runtimes.iter().filter(|r| !r.info().needs_rosetta || host.rosetta).collect();
+    let mut runtimes = runtimes.peekable();
+    let first = runtimes.peek().copied();
+    let mut usable: Vec<_> = runtimes.filter(|r| !r.needs_rosetta || host.rosetta).collect();
     // 默认运行时排在最前面：报告和下面的检查都以它为准（新环境也默认用它）。
-    usable.sort_by_key(|r| r.info().id != keainie_wine::pins::DEFAULT);
-    checks.push(match (usable.first(), runtimes.first()) {
-        (Some(rt), _) => {
-            let i = rt.info();
-            Check::pass("wine-runtime", Level::Required, format!("Wine 运行时 {}：{}", i.id, i.version))
-        }
+    usable.sort_by_key(|r| r.id != keainie_wine::pins::DEFAULT);
+    checks.push(match (usable.first(), first) {
+        (Some(i), _) => Check::pass("wine-runtime", Level::Required, format!("Wine 运行时 {}：{}", i.id, i.version)),
         (None, Some(rt)) => Check::fail(
             "wine-runtime",
             Level::Required,
-            format!("找到 Wine 运行时 {}，但它要 Rosetta 2 才能运行", rt.info().id),
+            format!("找到 Wine 运行时 {}，但它要 Rosetta 2 才能运行", rt.id),
             Fix {
                 by: FixBy::User,
                 command: Some("softwareupdate --install-rosetta".into()),
@@ -105,10 +114,24 @@ pub fn run(home: &Home) -> Report {
         ),
     });
 
-    if let Some(c) = dpi_check(home) {
-        checks.push(c);
+    let (envs, errors) = keainie_core::env::list(home);
+    checks.push(if errors.is_empty() {
+        Check::pass("env-config", Level::Recommended, format!("读到 {} 个环境配置", envs.len()))
+    } else {
+        Check::fail(
+            "env-config",
+            Level::Recommended,
+            format!("环境配置读取失败：{}", errors.join("；")),
+            Fix {
+                by: FixBy::User, command: None, note: "请检查提示中的配置文件，先备份再修复".into()
+            },
+        )
+    });
+    checks.push(logs_check(home));
+    if !envs.is_empty() {
+        checks.push(Check::pass("display-dpi", Level::Info, dpi_summary(&envs, scale())));
     }
-    if let Some(c) = runtime_current_check(home, &usable) {
+    if let Some(c) = runtime_current_check(home, &usable, &envs) {
         checks.push(c);
     }
     if let Some(c) = runtime_data_check(&usable) {
@@ -121,7 +144,7 @@ pub fn run(home: &Home) -> Report {
     // D3D10/11 游戏要靠 DXMT；上游 Wine 的构建只有 wined3d，在 macOS 上只能给到特性级别 9_3。
     let dxmt = keainie_wine::components::installed_dxmt(home);
     let dxmt_default = keainie_wine::components::find("dxmt");
-    let dxmt_rt = usable.iter().find(|r| r.info().features.dxmt());
+    let dxmt_rt = usable.iter().find(|r| r.features.dxmt());
     let dxmt_fix =
         |note: String| Fix { by: FixBy::Agent, command: Some("keainie component install dxmt".into()), note };
     let dxmt_size = dxmt_default.map(|p| p.size_bytes >> 20).unwrap_or(0);
@@ -129,7 +152,7 @@ pub fn run(home: &Home) -> Report {
         (Some(rt), Some((pin, _))) if Some(pin.id) == dxmt_default.map(|p| p.id) => Check::pass(
             "graphics-dxmt",
             Level::Recommended,
-            format!("D3D10/11 可以走 DXMT（运行时 {}，组件 {}）", rt.info().id, pin.id),
+            format!("D3D10/11 可以走 DXMT（运行时 {}，组件 {}）", rt.id, pin.id),
         ),
         (Some(_), Some((pin, _))) => Check::fail(
             "graphics-dxmt",
@@ -140,7 +163,7 @@ pub fn run(home: &Home) -> Report {
         (Some(rt), None) => Check::fail(
             "graphics-dxmt",
             Level::Recommended,
-            format!("运行时 {} 支持 DXMT，但还没装 DXMT 组件", rt.info().id),
+            format!("运行时 {} 支持 DXMT，但还没装 DXMT 组件", rt.id),
             dxmt_fix(format!("从 Keainie 的发布页下载钉死版本的 DXMT（官方源码加补丁，约 {dxmt_size} MB）并核对 sha256")),
         ),
         (None, _) => Check::fail(
@@ -267,17 +290,44 @@ pub fn print_human(r: &Report) {
     print!("{}", human(r));
 }
 
+/// 自检不创建目录或试写文件。首次使用时检查最近的已有父目录。
+fn logs_check(home: &Home) -> Check {
+    use std::ffi::{c_char, c_int, CString};
+    use std::os::unix::ffi::OsStrExt;
+    extern "C" {
+        fn access(path: *const c_char, mode: c_int) -> c_int;
+    }
+    const WRITE_AND_SEARCH: c_int = 2 | 1;
+    let logs = home.logs();
+    let writable = keainie_core::paths::check_managed_path(home.root(), &logs).is_ok()
+        && logs.ancestors().find_map(|dir| match std::fs::metadata(dir) {
+            Ok(m) => {
+                Some(
+                    m.is_dir()
+                        && CString::new(dir.as_os_str().as_bytes()).is_ok_and(|path| {
+                            // path 在调用期间有效；access 只查询当前用户的权限，不修改目录。
+                            unsafe { access(path.as_ptr(), WRITE_AND_SEARCH) == 0 }
+                        }),
+                )
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            Err(_) => Some(false),
+        }) == Some(true);
+    if writable {
+        Check::pass("logs-writable", Level::Required, "当前用户可写入并访问日志目录或其上级目录")
+    } else {
+        Check::fail(
+            "logs-writable",
+            Level::Required,
+            format!("无法在 {} 写入日志", logs.display()),
+            Fix { by: FixBy::User, command: None, note: "请检查日志目录的位置和写入权限".into() },
+        )
+    }
+}
+
 /// 环境的 Retina、DPI 和主屏对不上的：开着 Retina、DPI 还是 96 的（以前建的，窗口和字只有一半大）；
 /// 主屏是普通显示器却开着 Retina 的（白白多画 4 倍像素）；主屏是 Retina 却关着的（发糊）。
 /// 不自动改（游戏的界面会跟着变），只提示。
-fn dpi_check(home: &Home) -> Option<Check> {
-    let (envs, _) = keainie_core::env::list(home);
-    if envs.is_empty() {
-        return None;
-    }
-    Some(Check::pass("display-dpi", Level::Info, dpi_summary(&envs, keainie_core::display::main_display_scale())))
-}
-
 fn dpi_summary(envs: &[keainie_core::EnvConfig], scale: Option<f64>) -> String {
     use keainie_core::env::{DEFAULT_DPI, RETINA_DPI};
     let names = |want: &dyn Fn(&keainie_core::EnvConfig) -> bool| {
@@ -317,12 +367,12 @@ fn dpi_summary(envs: &[keainie_core::EnvConfig], scale: Option<f64>) -> String {
 }
 
 /// 默认运行时有没有装上；装上了的话，哪些环境还在用别的运行时。没有任何能用的运行时时不报（上面的检查会报）。
-fn runtime_current_check(home: &Home, usable: &[&keainie_wine::WineRuntime]) -> Option<Check> {
+fn runtime_current_check(home: &Home, usable: &[&RuntimeInfo], envs: &[keainie_core::EnvConfig]) -> Option<Check> {
     let default = keainie_wine::pins::DEFAULT;
     if usable.is_empty() {
         return None;
     }
-    if !usable.iter().any(|r| r.info().id == default) {
+    if !usable.iter().any(|r| r.id == default) {
         return Some(Check::fail(
             "runtime-current",
             Level::Recommended,
@@ -335,16 +385,14 @@ fn runtime_current_check(home: &Home, usable: &[&keainie_wine::WineRuntime]) -> 
             },
         ));
     }
-    let (envs, _) = keainie_core::env::list(home);
-    let default_rt = usable.iter().find(|r| r.info().id == default)?;
+    let default_rt = usable.iter().find(|r| r.id == default)?;
     let user = std::env::var("USER").ok();
     // 换了会换用户目录的（上游 Wine 和 CrossOver 系之间，B46）单独说：env set 会拒绝
     let (mut older, mut stuck) = (Vec::new(), Vec::new());
     for e in envs.iter().filter(|e| e.runtime != default) {
         let prefix = home.env_dir(&e.name).map(|d| keainie_core::EnvConfig::prefix_dir(&d));
-        let moves = prefix
-            .ok()
-            .and_then(|p| keainie_wine::profile::would_change(&p, &default_rt.info().features, e, user.as_deref()));
+        let moves =
+            prefix.ok().and_then(|p| keainie_wine::profile::would_change(&p, &default_rt.features, e, user.as_deref()));
         if moves.is_some() {
             stuck.push(e.name.as_str())
         } else {
@@ -369,10 +417,10 @@ fn runtime_current_check(home: &Home, usable: &[&keainie_wine::WineRuntime]) -> 
 
 /// 运行时的 share/wine（新环境里的 Z: 盘，所有环境共用）应该是只读的（ADR 0075 补充）。在用它的环境里运行
 /// 任何程序时 Keainie 会自动改成只读，所以一般只有刚装好、还没用过的运行时会不过。
-fn runtime_data_check(usable: &[&keainie_wine::WineRuntime]) -> Option<Check> {
-    let data = |rt: &keainie_wine::WineRuntime| rt.info().entry.parent()?.parent().map(|r| r.join("share/wine"));
+fn runtime_data_check(usable: &[&RuntimeInfo]) -> Option<Check> {
+    let data = |rt: &RuntimeInfo| rt.entry.parent()?.parent().map(|r| r.join("share/wine"));
     let all: Vec<_> =
-        usable.iter().filter_map(|rt| Some((rt.info().id.clone(), data(rt)?))).filter(|(_, d)| d.is_dir()).collect();
+        usable.iter().filter_map(|rt| Some((rt.id.clone(), data(rt)?))).filter(|(_, d)| d.is_dir()).collect();
     if all.is_empty() {
         return None;
     }
@@ -400,13 +448,13 @@ fn runtime_data_check(usable: &[&keainie_wine::WineRuntime]) -> Option<Check> {
 }
 
 /// 音视频解码：默认运行时要有 winegstreamer，还要装 GStreamer 组件（ADR 0027）。没有能用的运行时时只给信息。
-fn media_check(home: &Home, default_rt: Option<&keainie_wine::WineRuntime>) -> Check {
+fn media_check(home: &Home, default_rt: Option<&RuntimeInfo>) -> Check {
     use keainie_wine::components;
     let Some(rt) = default_rt else {
         return Check::pass("media", Level::Info, "还没有能用的运行时，先装运行时");
     };
-    let id = &rt.info().id;
-    if !rt.info().features.gstreamer {
+    let id = &rt.id;
+    if !rt.features.gstreamer {
         return Check::pass(
             "media",
             Level::Info,
@@ -445,7 +493,224 @@ fn media_check(home: &Home, default_rt: Option<&keainie_wine::WineRuntime>) -> C
 #[cfg(test)]
 mod tests {
     use super::*;
-    use keainie_core::EnvConfig;
+    use keainie_core::{EnvConfig, Features, RuntimeKind};
+    use keainie_wine::{components, pins::DEFAULT};
+    use std::fs;
+    use std::os::unix::fs::PermissionsExt;
+
+    struct Root(Home);
+
+    impl Drop for Root {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(self.0.root());
+        }
+    }
+
+    fn root(tag: &str) -> Root {
+        let dir = std::env::temp_dir().join(format!("keainie-doctor-{tag}-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        Root(Home::at(dir))
+    }
+
+    fn host() -> HostInfo {
+        HostInfo {
+            apple_silicon: true,
+            translated: false,
+            chip: "test".into(),
+            performance_cores: 4,
+            efficiency_cores: 2,
+            logical_cpus: 6,
+            memory_bytes: 16 << 30,
+            macos_version: "15.0".into(),
+            macos_build: "test".into(),
+            rosetta: true,
+            free_disk_bytes: Some(50 << 30),
+            gpu: Some(keainie_core::host::GpuInfo { model: "test".into(), ..Default::default() }),
+        }
+    }
+
+    fn runtime(home: &Home, id: &str) -> RuntimeInfo {
+        RuntimeInfo {
+            id: id.into(),
+            kind: RuntimeKind::Wine,
+            version: "test".into(),
+            entry: home.runtimes().join(id).join("bin/wine"),
+            archs: vec!["x86_64".into()],
+            needs_rosetta: true,
+            source: "test".into(),
+            features: Features { dxmt_hooks: true, dllpath_prepend: true, gstreamer: true, ..Default::default() },
+        }
+    }
+
+    fn inspect(home: &Home, runtimes: &[RuntimeInfo]) -> Report {
+        report(home, host(), runtimes.iter(), &[], || Some(2.0))
+    }
+
+    fn check<'a>(r: &'a Report, id: &str, ok: bool) -> &'a Check {
+        let c = r.checks.iter().find(|c| c.id == id).unwrap_or_else(|| panic!("缺少 {id}"));
+        assert_eq!(c.ok, ok, "{c:?}");
+        assert_eq!(c.fix.is_none(), ok, "{c:?}");
+        c
+    }
+
+    #[test]
+    fn empty_root_needs_runtime_only() {
+        let dir = root("empty");
+        let r = inspect(&dir.0, &[]);
+        assert!(!r.available);
+        let fix = check(&r, "wine-runtime", false).fix.as_ref().unwrap();
+        assert_eq!(fix.by, FixBy::Agent);
+        assert_eq!(fix.command.as_deref(), Some("keainie runtime install"));
+        assert_eq!(check(&r, "media", true).level, Level::Info);
+        assert!(!r.checks.iter().any(|c| c.id == "runtime-current"));
+        check(&r, "logs-writable", true);
+        assert!(!dir.0.logs().exists());
+    }
+
+    #[test]
+    fn host_limits_and_missing_probes() {
+        let dir = root("host");
+        let rt = runtime(&dir.0, DEFAULT);
+        let good = inspect(&dir.0, std::slice::from_ref(&rt));
+        assert!(good.available);
+        for id in ["apple-silicon", "macos", "rosetta", "wine-runtime", "disk", "cpu-memory", "gpu"] {
+            check(&good, id, true);
+        }
+        assert!(!good.checks.iter().any(|c| c.id == "native"));
+        assert!(check(&good, "gpu", true).summary.contains("test"));
+
+        let mut h = host();
+        h.apple_silicon = false;
+        h.translated = true;
+        h.macos_version = "14.9".into();
+        h.rosetta = false;
+        h.free_disk_bytes = Some((50 << 30) - 1);
+        h.gpu = None;
+        h.memory_bytes = 0;
+        let bad = report(&dir.0, h.clone(), std::iter::once(&rt), &[], || None);
+        assert!(!bad.available);
+        for id in ["apple-silicon", "macos", "rosetta", "wine-runtime", "native", "disk"] {
+            check(&bad, id, false);
+        }
+        assert_eq!(check(&bad, "wine-runtime", false).fix.as_ref().unwrap().by, FixBy::User);
+        assert!(check(&bad, "gpu", true).summary.contains("读不出"));
+        assert!(check(&bad, "cpu-memory", true).summary.contains("内存 0 GB"));
+        h.free_disk_bytes = None;
+        let unknown = report(&dir.0, h, std::iter::empty(), &[], || None);
+        assert_eq!(check(&unknown, "disk", true).level, Level::Info);
+    }
+
+    #[test]
+    fn old_runtime_is_usable_but_not_current() {
+        let dir = root("old");
+        let home = &dir.0;
+        let old = runtime(home, "keainie-wine-cx26.3.0-k2");
+        EnvConfig::new("game", &old.id).unwrap().save(&home.env_dir("game").unwrap()).unwrap();
+        let r = inspect(home, std::slice::from_ref(&old));
+        assert!(r.available);
+        check(&r, "wine-runtime", true);
+        assert_eq!(check(&r, "runtime-current", false).level, Level::Recommended);
+        let r = inspect(home, &[old, runtime(home, DEFAULT)]);
+        assert!(check(&r, "wine-runtime", true).summary.contains(DEFAULT));
+        assert!(check(&r, "runtime-current", true).summary.contains("game"));
+    }
+
+    #[test]
+    fn malformed_config_does_not_hide_valid_env() {
+        let dir = root("env");
+        let home = &dir.0;
+        EnvConfig::new("game", DEFAULT).unwrap().save(&home.env_dir("game").unwrap()).unwrap();
+        let rt = [runtime(home, DEFAULT)];
+        check(&inspect(home, &rt), "env-config", true);
+        let broken = home.env_dir("broken").unwrap();
+        fs::create_dir(&broken).unwrap();
+        fs::write(broken.join(keainie_core::env::CONFIG_FILE), "{").unwrap();
+        let r = inspect(home, &rt);
+        assert!(r.available);
+        assert!(check(&r, "env-config", false).summary.contains("broken"));
+        assert!(check(&r, "display-dpi", true).summary.contains("匹配"));
+    }
+
+    #[test]
+    fn logs_must_be_a_writable_directory() {
+        let dir = root("logs");
+        let home = &dir.0;
+        let rt = [runtime(home, DEFAULT)];
+        let logs = home.logs();
+        fs::create_dir(&logs).unwrap();
+        check(&inspect(home, &rt), "logs-writable", true);
+        for mode in [0o555, 0o003] {
+            fs::set_permissions(&logs, fs::Permissions::from_mode(mode)).unwrap();
+            // 普通用户与 root 的实际权限可能不同；在合成目录验证内核的结果。
+            let probe = logs.join("fixture");
+            let can_write = fs::OpenOptions::new().write(true).create_new(true).open(&probe).is_ok();
+            let r = inspect(home, &rt);
+            assert_eq!(r.available, can_write);
+            assert_eq!(check(&r, "logs-writable", can_write).level, Level::Required);
+            fs::set_permissions(&logs, fs::Permissions::from_mode(0o700)).unwrap();
+            if can_write {
+                fs::remove_file(probe).unwrap();
+            }
+        }
+        fs::remove_dir(&logs).unwrap();
+        fs::write(&logs, "test").unwrap();
+        check(&inspect(home, &rt), "logs-writable", false);
+    }
+
+    #[test]
+    fn shared_data_and_legacy_bundle() {
+        let dir = root("data");
+        let home = &dir.0;
+        let rt = [runtime(home, DEFAULT)];
+        let base = home.runtimes().join(DEFAULT);
+        let data = base.join("share/wine");
+        fs::create_dir_all(&data).unwrap();
+        let manifest = base.join(keainie_core::runtime::MANIFEST_FILE);
+        let write = |entry: &str| {
+            let m = serde_json::json!({
+                "id": DEFAULT, "kind": "wine", "version": "test", "source": "test", "sha256": "", "entry": entry
+            });
+            fs::write(&manifest, m.to_string()).unwrap();
+        };
+        write("Wine.app/Contents/Resources/wine/bin/wine");
+        let r = inspect(home, &rt);
+        check(&r, "runtime-bundle", false);
+        check(&r, "runtime-data-readonly", false);
+        write("bin/wine");
+        fs::set_permissions(data, fs::Permissions::from_mode(0o555)).unwrap();
+        let r = inspect(home, &rt);
+        assert!(!r.checks.iter().any(|c| c.id == "runtime-bundle"));
+        check(&r, "runtime-data-readonly", true);
+    }
+
+    #[test]
+    fn components_need_markers_alongside_manifests() {
+        let dir = root("components");
+        let home = &dir.0;
+        let rt = [runtime(home, DEFAULT)];
+        for (name, id, marker) in
+            [("dxmt", "graphics-dxmt", "x86_64-windows"), ("gstreamer", "media", keainie_wine::gstreamer::MARKER)]
+        {
+            let pin = components::find(name).unwrap();
+            let base = home.components().join(pin.id);
+            fs::create_dir_all(&base).unwrap();
+            let m = serde_json::json!({
+                "id": pin.id, "version": pin.version, "source": pin.url, "sha256": pin.sha256
+            });
+            fs::write(base.join(components::MANIFEST_FILE), m.to_string()).unwrap();
+            let r = inspect(home, &rt);
+            assert_eq!(check(&r, id, false).fix.as_ref().unwrap().by, FixBy::Agent);
+            if name == "dxmt" {
+                fs::create_dir(base.join(marker)).unwrap();
+                fs::write(base.join(marker).join("d3d11.dll"), b"fixture").unwrap();
+            } else {
+                fs::create_dir_all(base.join("lib")).unwrap();
+                fs::write(base.join(marker), b"fixture").unwrap();
+                fs::write(base.join(keainie_wine::gstreamer::REGISTRY), b"fixture").unwrap();
+            }
+            assert_eq!(check(&inspect(home, &rt), id, true).level, Level::Recommended);
+        }
+    }
 
     #[test]
     fn dpi_hints_follow_the_main_display() {
