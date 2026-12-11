@@ -5,6 +5,8 @@
 
 | 编号 | 项 | 收益 | 工作量 | 比值 | 状态 |
 |---|---|---|---|---|---|
+| B67 | `doctor` 的 `host` 报 GPU：型号、核数、支持的 Metal 版本（`system_profiler SPDisplaysDataType -json`），不同芯片的测试结果才能比（M3+ 手册） | 3 | 1 | 3.0 | 待做 |
+| B68 | `scripts/bench.sh`：跑冒烟和图形测试，输出带芯片信息、不含隐私的报告；GitHub「硬件测试报告」issue 模板，让有 M3 以后 Mac 的人能贡献结果（M3+ 手册） | 4 | 2 | 2.0 | 待做 |
 | B51 | 32 位 SSE（ADR 0023）的栈对齐：MSVC 编的老游戏调用 wined3d、d3dx9、msvcrt 时栈只保证 4 字节对齐，我们的探针都是 mingw 编的（16 字节）测不出来。用 `-mpreferred-stack-boundary=2` 编探针、调用前让 esp 偏 4 字节（含 qsort 回调、IDirect3DDevice9 方法）；或者扫 i386 DLL 里用 movaps/movdqa 访问栈却不对齐栈的函数。出问题就给 i386 加 `-mstackrealign`；探针加进 smoke.sh（顾问 3a） | 5 | 2 | 2.5 | 待做 |
 | B53 | 补丁 0003 把 ` --in-process-gpu` 加在命令行末尾，命令行里有 ` -- ` 时会失效：改成插在程序路径后面（注意带引号的路径），加测试；随下一个 Keainie Wine（顾问 3c） | 3 | 1 | 3.0 | 待做 |
 | B54 | LEGAL.md 补 GStreamer 一节：组件在用户机器上从官网下载、我们不分发，子包清单（不要 codecs-gpl）；codecs-restricted、libav 里有可能受专利限制的解码器，只在明确 install 时装，doctor 只提示；用 DYLD_PRINT_LIBRARIES 确认 libintl、glib 只加载一份（顾问 3d） | 3 | 1 | 3.0 | 待做 |
