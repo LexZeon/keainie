@@ -14,6 +14,8 @@ set -euo pipefail
 CX_VERSION=26.3.0
 CX_SHA256=ac99c8ca4b3848f3e81784135f023df266b61c2345726ea55a50b3e030dd6872
 CX_URL="https://media.codeweavers.com/pub/crossover/source/crossover-sources-$CX_VERSION.tar.gz"
+# 32 位 PE 部分（i386_CFLAGS）用 SSE 做浮点运算，不用 x87：Rosetta 下 x87 慢几十到几百倍，老游戏常调用的 d3dx9 矩阵运算、
+# msvcrt 的数学函数都在这一侧（ADR 0023，docs/research/x87-rosetta.md）。Mac 上的 32 位程序都跑在 Rosetta 下，SSE2 一定有。
 # 最低系统版本：编译、链接都要带上（只在 configure 时设，make 时就会用 CI 机器的默认值）。和 DXMT 一样定为 15.0（ADR 0022）。
 export MACOSX_DEPLOYMENT_TARGET=15.0
 
@@ -83,6 +85,7 @@ if [ ! -f "$build/Makefile" ]; then
         CPPFLAGS="-I$deps/include" \
         LDFLAGS="-L$deps/lib -Wl,-rpath,@loader_path/ -Wl,-rpath,@loader_path/../../" \
         x86_64_CC=x86_64-w64-mingw32-gcc i386_CC=i686-w64-mingw32-gcc \
+        i386_CFLAGS="-g -O2 -msse2 -mfpmath=sse" \
         BISON="$bison" \
         FREETYPE_CFLAGS="-I$deps/include/freetype2" FREETYPE_LIBS="-L$deps/lib -lfreetype" \
         GNUTLS_CFLAGS="-I$deps/include" GNUTLS_LIBS="-L$deps/lib -lgnutls" \

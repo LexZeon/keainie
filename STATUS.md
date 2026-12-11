@@ -36,3 +36,4 @@
 | 2026-12-11 | DXMT 的 CI（dxmt.yml）用自己的 Keainie Wine 发布版加 26 秒编出的最小开发包，不用别人的 Wine 二进制 | [ADR 0020](docs/adr/0020-wine-devkit-for-dxmt.md) |
 | 2026-12-11 | 默认 DXMT 组件换成 Keainie 版（dxmt-v0.81-k1，CI 构建发布）；CI 包实测窗口 56 → 98 fps，32 位 25 → 41；已装官方版的继续能用 | [ADR 0021](docs/adr/0021-keainie-dxmt-default.md) |
 | 2026-12-11 | 最低系统版本定为 macOS 15：Keainie Wine 和 DXMT 实际都要求 15.0，doctor 原来写 13；build-wine.sh 编译链接都带上 15.0 | [ADR 0022](docs/adr/0022-min-macos-15.md) |
+| 2026-12-11 | Keainie Wine 的 32 位部分改用 SSE 做浮点运算：d3dx9 矩阵运算快 200～380 倍，msvcrt 数学函数快 9～25 倍，结果一致；随 k2 发布 | [ADR 0023](docs/adr/0023-wine-i386-sse-math.md) |
