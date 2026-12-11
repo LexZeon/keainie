@@ -271,7 +271,8 @@ pub fn launch_env(cfg: &EnvConfig, features: &Features) -> Vec<(String, String)>
         SyncMode::Server => {}
     }
     // Rosetta 2 不管声不声明都能执行 AVX/AVX2 指令，这个变量只决定 cpuid 报不报 AVX。声明了，要求 AVX 的
-    // 游戏才肯启动；但按 cpuid 选代码路径的程序会走 AVX 路径，在 Rosetta 下比 SSE 路径慢（docs/research/rosetta-avx.md）。
+    // 游戏才肯启动；但按 cpuid 选代码的程序（.NET 的 JIT、视频编解码）会改用 VEX 编码的指令，在 Rosetta 下
+    // 比 SSE 慢得多（docs/research/rosetta-avx.md）。所以新环境默认不声明（ADR 0026）。
     // 关的时候明确设成 0，免得调用 keainie 的终端里设过的值漏进来。
     out.push(("ROSETTA_ADVERTISE_AVX".into(), if cfg.advertise_avx { "1" } else { "0" }.into()));
     // 用户为单个环境设的变量放在最后，可以覆盖上面的默认值。
@@ -432,9 +433,11 @@ mod tests {
             vec![
                 pair("WINEDLLOVERRIDES", "mscoree,mshtml="),
                 pair("WINEMSYNC", "1"),
-                pair("ROSETTA_ADVERTISE_AVX", "1")
+                pair("ROSETTA_ADVERTISE_AVX", "0")
             ]
         );
+        cfg.advertise_avx = true;
+        assert!(launch_env(&cfg, &bare).contains(&pair("ROSETTA_ADVERTISE_AVX", "1")));
         cfg.sync = SyncMode::Server;
         cfg.advertise_avx = false;
         assert_eq!(

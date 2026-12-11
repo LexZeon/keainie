@@ -42,7 +42,9 @@ pub struct EnvConfig {
     pub sync: SyncMode,
     /// Retina 屏按实际像素渲染，而不是按点数放大。
     pub retina: bool,
-    /// 让 Rosetta 向游戏声明支持 AVX/AVX2（需要系统支持，见 docs/research）。
+    /// 让 Rosetta 向程序声明支持 AVX/AVX2。新环境默认不声明：Rosetta 下 AVX 代码比 SSE 慢很多
+    /// （.NET 的标量浮点慢 44%），只有检查到没有 AVX 就拒绝启动的程序才需要打开（ADR 0026，docs/research/rosetta-avx.md）。
+    /// 旧配置里都显式存着这个值，改默认不影响已有环境。
     pub advertise_avx: bool,
     /// 额外的环境变量，按游戏调参用。
     #[serde(default)]
@@ -63,7 +65,7 @@ impl EnvConfig {
             graphics: GraphicsBackend::Auto,
             sync: SyncMode::Auto,
             retina: true,
-            advertise_avx: true,
+            advertise_avx: false,
             env: BTreeMap::new(),
             prefix_rev: 0,
         })

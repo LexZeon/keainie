@@ -1,7 +1,7 @@
 # 0025 默认向程序声明 AVX，每个环境可以关
 
 - 日期：2026-12-11
-- 状态：已采纳（自主决定）
+- 状态：已采纳（自主决定）；「默认声明」被 [ADR 0026](0026-avx-off-by-default.md) 取代，开关保留
 
 ## 背景
 `ROSETTA_ADVERTISE_AVX=1` 让 Rosetta 2 的 cpuid 报 AVX/AVX2/FMA/F16C/BMI。Keainie 从一开始就默认设它，但没测过代价。
