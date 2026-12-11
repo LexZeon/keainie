@@ -3,6 +3,7 @@
 //! 每个子命令都可以重复运行；给 agent 用的子命令都有 `--json`。
 
 mod doctor;
+mod launcher;
 mod mcp;
 mod open;
 
@@ -50,6 +51,11 @@ Keainie（可爱捏）：在 Apple 芯片的 Mac 上运行 Windows 游戏和软�
                                           也能打开 .msi .msp（msiexec）、.bat .cmd、.chm（hh）、环境里的 .lnk。
                                           --dry-run 只说打算怎么做；--no-launch 准备好环境但不启动。
                                           --json 要和这两个之一一起用。带 EasyAntiCheat、BattlEye 的游戏不打开
+  keainie launcher create <环境> <程序> [--name <名字>] [--json]
+                                          把环境里的程序做成 Mac 应用 ~/Applications/Keainie/<名字>.app（带程序的图标），
+                                          在启动台、聚焦搜索、Dock 里点一下就运行。名字默认取产品名
+  keainie launcher list [--json]          列出 Keainie 建的启动器
+  keainie launcher delete <名字> [--json]  把启动器移到废纸篓（不影响环境和程序）
   keainie mcp                             在 stdin/stdout 上提供 MCP 服务（给 Claude 这类客户端用）：
                                           自检、装运行时和组件、建环境、改设置、启动程序；不能删环境
 
@@ -343,6 +349,51 @@ fn real_main() -> Result<ExitCode> {
         }
         ["run", name, program, rest @ ..] => {
             run_program(&home, name, program, rest)?;
+            Ok(ExitCode::SUCCESS)
+        }
+        ["launcher", "create", env, program, rest @ ..] => {
+            let mut i = 0;
+            while i < rest.len() {
+                if rest[i] != "--name" {
+                    bail!("launcher create 不认识 {}（只有 --name <名字>、--json）", rest[i]);
+                }
+                i += 2;
+            }
+            let name = opt(rest, "--name")?;
+            let keainie = std::env::current_exe()?.canonicalize()?;
+            let l = launcher::create(&home, &launcher::dir()?, env, program, name, &keainie)?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&l)?);
+            } else {
+                println!(
+                    "已建好启动器 {}{}：在启动台、聚焦搜索里找「{}」，或者把它拖到 Dock 上",
+                    l.app.display(),
+                    if l.icon { "" } else { "（程序里没有图标，用的是默认图标）" },
+                    l.name
+                );
+            }
+            Ok(ExitCode::SUCCESS)
+        }
+        ["launcher", "list"] => {
+            let all = launcher::list(&launcher::dir()?);
+            if json {
+                println!("{}", serde_json::to_string_pretty(&all)?);
+            } else if all.is_empty() {
+                println!("还没有启动器：keainie launcher create <环境> <程序>");
+            } else {
+                for l in all {
+                    println!("{}  环境 {}  {}", l.name, l.env, l.program);
+                }
+            }
+            Ok(ExitCode::SUCCESS)
+        }
+        ["launcher", "delete", name] => {
+            let to = launcher::delete(&launcher::dir()?, name)?;
+            if json {
+                println!("{}", serde_json::json!({ "name": name, "state": "trashed", "trash": to }));
+            } else {
+                println!("已把启动器「{name}」移到废纸篓：{}", to.display());
+            }
             Ok(ExitCode::SUCCESS)
         }
         ["inspect", path] => {

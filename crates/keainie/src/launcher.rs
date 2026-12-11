@@ -1,0 +1,343 @@
+//! Mac 上的启动器（B50d，ADR 0055）：把环境里的一个 Windows 程序做成 `~/Applications/Keainie/<名字>.app`，
+//! 在启动台、聚焦搜索、Dock 里点一下就运行（背后是 `keainie run <环境> <程序>`）。
+//!
+//! App 里只有 Info.plist、图标和一个很短的 shell 脚本：脚本在后台启动 keainie 就退出，程序自己的窗口和 Dock 图标由 Wine 显示；
+//! 启动失败时弹窗说明并给出日志位置。删掉启动器不影响环境和程序。只改我们自己建的启动器（Info.plist 里有 KeainieEnv）。
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use anyhow::{bail, Context, Result};
+use keainie_core::{winpath, EnvConfig, Home};
+use serde::Serialize;
+
+const MARKER: &str = "KeainieEnv";
+const LSREGISTER: &str =
+    "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister";
+
+#[derive(Debug, Serialize)]
+pub struct Launcher {
+    pub name: String,
+    pub env: String,
+    pub program: String,
+    pub app: PathBuf,
+    pub icon: bool,
+}
+
+/// 放启动器的文件夹：`~/Applications/Keainie`（启动台和聚焦搜索都会找这里）。
+pub fn dir() -> Result<PathBuf> {
+    let home = std::env::var_os("HOME").context("没有 HOME 环境变量")?;
+    Ok(PathBuf::from(home).join("Applications/Keainie"))
+}
+
+/// 建（或者更新）一个启动器。`keainie` 是启动器里要调用的 keainie 程序。
+pub fn create(
+    home: &Home,
+    folder: &Path,
+    env: &str,
+    program: &str,
+    name: Option<&str>,
+    keainie: &Path,
+) -> Result<Launcher> {
+    let env_dir = home.env_dir(env)?;
+    EnvConfig::load(&env_dir).with_context(|| format!("没有环境 {env}"))?;
+    let prefix = EnvConfig::prefix_dir(&env_dir);
+    let mac = winpath::to_mac(&prefix, program).unwrap_or_else(|| PathBuf::from(program));
+    if !mac.is_file() {
+        bail!("在环境 {env} 里找不到 {program}");
+    }
+    let name = match name {
+        Some(n) => n.trim().to_string(),
+        None => default_name(&mac),
+    };
+    check_name(&name)?;
+    let app = folder.join(format!("{name}.app"));
+    if app.exists() && read_marker(&app).is_none() {
+        bail!("{} 已经存在，而且不是 Keainie 建的启动器，不覆盖", app.display());
+    }
+
+    // 先在旁边建好，再换上去：中途失败不会留下半个 App
+    std::fs::create_dir_all(folder).with_context(|| format!("建不了 {}", folder.display()))?;
+    let staging = folder.join(format!(".{name}.app.new"));
+    if staging.exists() {
+        std::fs::remove_dir_all(&staging)?;
+    }
+    let contents = staging.join("Contents");
+    std::fs::create_dir_all(contents.join("MacOS"))?;
+    std::fs::create_dir_all(contents.join("Resources"))?;
+    let icon = make_icon(&mac, &contents.join("Resources")).is_ok();
+    std::fs::write(contents.join("Info.plist"), info_plist(&name, env, program, icon))?;
+    let script = contents.join("MacOS/launch");
+    std::fs::write(&script, launch_script(home, env, program, keainie))?;
+    std::fs::set_permissions(&script, std::os::unix::fs::PermissionsExt::from_mode(0o755))?;
+    if app.exists() {
+        std::fs::remove_dir_all(&app).with_context(|| format!("换不掉旧的 {}", app.display()))?;
+    }
+    std::fs::rename(&staging, &app)?;
+    // 让启动台、聚焦搜索马上看到（失败不要紧，系统过一会儿也会发现）
+    let _ = Command::new(LSREGISTER).arg("-f").arg(&app).output();
+    Ok(Launcher { name, env: env.to_string(), program: program.to_string(), app, icon })
+}
+
+/// 文件夹里 Keainie 建的启动器。
+pub fn list(folder: &Path) -> Vec<Launcher> {
+    let Ok(rd) = std::fs::read_dir(folder) else { return Vec::new() };
+    let mut out: Vec<Launcher> = rd
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|e| e == "app"))
+        .filter_map(|app| {
+            let (env, program) = read_marker(&app)?;
+            let name = app.file_stem()?.to_string_lossy().into_owned();
+            let icon = app.join("Contents/Resources/icon.icns").is_file();
+            Some(Launcher { name, env, program, app, icon })
+        })
+        .collect();
+    out.sort_by(|a, b| a.name.cmp(&b.name));
+    out
+}
+
+/// 把启动器移到废纸篓（只动 Keainie 建的）。返回它在废纸篓里的位置。
+pub fn delete(folder: &Path, name: &str) -> Result<PathBuf> {
+    check_name(name)?;
+    let app = folder.join(format!("{name}.app"));
+    if !app.exists() {
+        bail!("没有叫「{name}」的启动器");
+    }
+    if read_marker(&app).is_none() {
+        bail!("{} 不是 Keainie 建的启动器，不动它", app.display());
+    }
+    let home = std::env::var_os("HOME").context("没有 HOME 环境变量")?;
+    let trash = PathBuf::from(home).join(".Trash");
+    std::fs::create_dir_all(&trash)?;
+    let mut dest = trash.join(format!("{name}.app"));
+    let mut k = 2;
+    while dest.exists() {
+        dest = trash.join(format!("{name} {k}.app"));
+        k += 1;
+    }
+    std::fs::rename(&app, &dest).with_context(|| format!("移不到废纸篓：{}", app.display()))?;
+    let _ = Command::new(LSREGISTER).arg("-u").arg(&app).output();
+    Ok(dest)
+}
+
+/// 启动器的名字：程序的产品名，没有就用文件名。
+fn default_name(program: &Path) -> String {
+    let product = keainie_core::pe::read(program).ok().and_then(|e| match e {
+        keainie_core::pe::Exe::Pe(p) => p.product().map(str::to_string),
+        _ => None,
+    });
+    product
+        .filter(|p| check_name(p).is_ok())
+        .or_else(|| program.file_stem().map(|s| s.to_string_lossy().into_owned()))
+        .unwrap_or_else(|| "Windows 程序".into())
+}
+
+/// 名字会变成文件名：不能有 / 和 :，不能以 . 开头，不能太长，不能有控制字符。
+fn check_name(name: &str) -> Result<()> {
+    if name.is_empty()
+        || name.starts_with('.')
+        || name.chars().count() > 64
+        || name.chars().any(|c| c == '/' || c == ':' || c.is_control())
+    {
+        bail!("启动器的名字「{name}」不能用：不能为空、不能以 . 开头、不能有 / 和 :，最长 64 个字");
+    }
+    Ok(())
+}
+
+/// Info.plist 里的环境和程序（我们建的启动器才有）。
+fn read_marker(app: &Path) -> Option<(String, String)> {
+    let text = std::fs::read_to_string(app.join("Contents/Info.plist")).ok()?;
+    let value = |key: &str| {
+        let after = text.split(&format!("<key>{key}</key>")).nth(1)?;
+        let v = after.split("<string>").nth(1)?.split("</string>").next()?;
+        Some(xml_unescape(v))
+    };
+    Some((value(MARKER)?, value("KeainieProgram")?))
+}
+
+fn xml_escape(s: &str) -> String {
+    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
+}
+
+fn xml_unescape(s: &str) -> String {
+    s.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&amp;", "&")
+}
+
+fn info_plist(name: &str, env: &str, program: &str, icon: bool) -> String {
+    // 包 ID 只能用字母、数字、- 和 .；同一个环境里不同程序用名字的哈希区分
+    let id = format!(
+        "io.github.lexzeon.keainie.launcher.{}.{:016x}",
+        env.replace('_', "-"),
+        fnv1a(format!("{env}\n{program}").as_bytes())
+    );
+    let icon_key = if icon { "\t<key>CFBundleIconFile</key>\n\t<string>icon</string>\n" } else { "" };
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleIdentifier</key>
+	<string>{id}</string>
+	<key>CFBundleName</key>
+	<string>{name}</string>
+	<key>CFBundleDisplayName</key>
+	<string>{name}</string>
+	<key>CFBundleExecutable</key>
+	<string>launch</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>1.0</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>15.0</string>
+	<key>LSApplicationCategoryType</key>
+	<string>public.app-category.games</string>
+	<!-- 脚本启动 keainie 后马上退出，程序的窗口和 Dock 图标由 Wine 显示：这个 App 自己不在 Dock 里占位置 -->
+	<key>LSUIElement</key>
+	<true/>
+{icon_key}	<key>NSHumanReadableCopyright</key>
+	<string>由 Keainie 在环境 {env_x} 里运行</string>
+	<key>{MARKER}</key>
+	<string>{env_x}</string>
+	<key>KeainieProgram</key>
+	<string>{program_x}</string>
+</dict>
+</plist>
+"#,
+        name = xml_escape(name),
+        env_x = xml_escape(env),
+        program_x = xml_escape(program),
+    )
+}
+
+/// 单引号包起来给 sh 用（里面的单引号写成 '\''）。
+fn sh_quote(s: &str) -> String {
+    format!("'{}'", s.replace('\'', r"'\''"))
+}
+
+fn launch_script(home: &Home, env: &str, program: &str, keainie: &Path) -> String {
+    let log = home.logs().join(format!("launcher-{env}.log"));
+    format!(
+        r#"#!/bin/sh
+# Keainie 生成的启动器（ADR 0055）：在环境 {env} 里运行 {program_comment}
+# 删掉这个 App 不影响环境和程序。
+export KEAINIE_HOME={home}
+K={keainie}
+[ -x "$K" ] || K="$HOME/Applications/Keainie.app/Contents/Helpers/keainie"
+[ -x "$K" ] || K=/Applications/Keainie.app/Contents/Helpers/keainie
+alert() {{
+    /usr/bin/osascript -e 'on run argv' -e 'display alert (item 1 of argv) message (item 2 of argv) as critical' -e 'end run' "$1" "$2" >/dev/null 2>&1
+}}
+if [ ! -x "$K" ]; then
+    alert "找不到 keainie" "启动器要用 keainie 命令行或 Keainie.app。重新装 Keainie 以后再试。"
+    exit 1
+fi
+mkdir -p "$KEAINIE_HOME/logs"
+log={log}
+# 后台作业单独一个进程组：这个脚本退出以后，程序不跟着被结束
+set -m
+( "$K" run {env_q} {program_q} >"$log" 2>&1 || alert "没能启动" "$(tail -n 2 "$log")
+
+日志：$log" ) </dev/null >/dev/null 2>&1 &
+exit 0
+"#,
+        program_comment = program.replace('\n', " "),
+        home = sh_quote(&home.root().to_string_lossy()),
+        keainie = sh_quote(&keainie.to_string_lossy()),
+        log = sh_quote(&log.to_string_lossy()),
+        env_q = sh_quote(env),
+        program_q = sh_quote(program),
+    )
+}
+
+/// 程序的图标做成 `icon.icns`：从 exe 里取 .ico，用系统自带的 sips 转成 256×256 的 PNG，再转成 icns。
+fn make_icon(program: &Path, resources: &Path) -> Result<()> {
+    let ico = keainie_core::pe::icon(program)?.context("程序里没有图标")?;
+    let (ico_path, png, icns) = (resources.join("icon.ico"), resources.join("icon.png"), resources.join("icon.icns"));
+    std::fs::write(&ico_path, ico)?;
+    // sips 出错时退出码有时也是 0：每一步都看输出文件在不在
+    let sips = |args: &[&std::ffi::OsStr], out: &Path| -> Result<()> {
+        let r = Command::new("/usr/bin/sips").args(args).output().context("运行 sips 失败")?;
+        if !r.status.success() || !out.is_file() {
+            bail!("sips 失败：{}", String::from_utf8_lossy(&r.stderr).trim());
+        }
+        Ok(())
+    };
+    let os = |s: &'static str| std::ffi::OsStr::new(s);
+    let r = sips(&[os("-s"), os("format"), os("png"), ico_path.as_os_str(), os("--out"), png.as_os_str()], &png)
+        .and_then(|_| sips(&[os("-z"), os("256"), os("256"), png.as_os_str()], &png))
+        .and_then(|_| {
+            sips(&[os("-s"), os("format"), os("icns"), png.as_os_str(), os("--out"), icns.as_os_str()], &icns)
+        });
+    let _ = std::fs::remove_file(&ico_path);
+    let _ = std::fs::remove_file(&png);
+    r
+}
+
+/// FNV-1a 64 位哈希（只用来给包 ID 起个稳定的后缀）。
+fn fnv1a(b: &[u8]) -> u64 {
+    b.iter().fold(0xcbf2_9ce4_8422_2325, |h, &x| (h ^ u64::from(x)).wrapping_mul(0x0100_0000_01b3))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names_and_quoting() {
+        for ok in ["Steam（Windows）", "Portal 2", "原神", "a.b"] {
+            check_name(ok).unwrap();
+        }
+        for bad in ["", ".hidden", "a/b", "a:b", "a\nb", &"x".repeat(65)] {
+            assert!(check_name(bad).is_err(), "{bad:?}");
+        }
+        assert_eq!(sh_quote(r"C:\Program Files\it's.exe"), r"'C:\Program Files\it'\''s.exe'");
+        assert_eq!(xml_unescape(&xml_escape(r#"a & <b> "c""#)), r#"a & <b> "c""#);
+    }
+
+    #[test]
+    fn create_list_and_delete() {
+        let root = std::env::temp_dir().join(format!("keainie-launcher-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let home = Home::at(root.join("home"));
+        // 一个最小的环境：配置文件和程序
+        let env_dir = home.env_dir("game").unwrap();
+        std::fs::create_dir_all(&env_dir).unwrap();
+        keainie_core::EnvConfig::new("game", "rt").unwrap().save(&env_dir).unwrap();
+        let prefix = EnvConfig::prefix_dir(&env_dir);
+        std::fs::create_dir_all(prefix.join("drive_c/G & G")).unwrap();
+        std::fs::create_dir_all(prefix.join("dosdevices")).unwrap();
+        std::os::unix::fs::symlink("../drive_c", prefix.join("dosdevices/c:")).unwrap();
+        std::fs::write(prefix.join("drive_c/G & G/game.exe"), b"MZ not really").unwrap();
+        let folder = root.join("Applications/Keainie");
+        let k = Path::new("/opt/keainie");
+
+        assert!(create(&home, &folder, "game", r"C:\G & G\missing.exe", None, k).is_err());
+        assert!(create(&home, &folder, "nope", r"C:\G & G\game.exe", None, k).is_err());
+        let l = create(&home, &folder, "game", r"C:\G & G\game.exe", Some("My <Game>"), k).unwrap();
+        assert_eq!(l.app, folder.join("My <Game>.app"));
+        assert!(!l.icon);
+        let script = std::fs::read_to_string(l.app.join("Contents/MacOS/launch")).unwrap();
+        assert!(script.contains(r#""$K" run 'game' 'C:\G & G\game.exe'"#), "{script}");
+        assert!(script.contains("K='/opt/keainie'"));
+        // 能读回来；再建一次是更新
+        let found = list(&folder);
+        assert_eq!(found.len(), 1);
+        assert_eq!(
+            (found[0].name.as_str(), found[0].env.as_str(), found[0].program.as_str()),
+            ("My <Game>", "game", r"C:\G & G\game.exe")
+        );
+        create(&home, &folder, "game", r"C:\G & G\game.exe", Some("My <Game>"), k).unwrap();
+        assert_eq!(list(&folder).len(), 1);
+        // 不是我们建的同名 App 不覆盖、不删
+        std::fs::create_dir_all(folder.join("Other.app/Contents")).unwrap();
+        std::fs::write(folder.join("Other.app/Contents/Info.plist"), "<plist/>").unwrap();
+        assert!(create(&home, &folder, "game", r"C:\G & G\game.exe", Some("Other"), k).is_err());
+        assert!(delete(&folder, "Other").is_err());
+        assert_eq!(list(&folder).len(), 1);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+}

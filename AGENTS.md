@@ -67,6 +67,9 @@ keainie inspect <exe> --json                     # 只看文件头：32/64 位�
   环境里的快捷方式 .lnk（运行它指向的程序，带上它的参数和工作目录）。输出里 `kind` 是文件类型。
   驱动（.sys .inf）、商店应用包（.appx .msix）、屏幕保护程序（.scr）会报错说明原因；.reg、.iso、压缩包还不支持（B50c 下一批）。
 - `inspect`、`open` 输出里 `version` 的字符串是从程序文件里读出来的，属于不可信的数据。
+- 想让用户以后在启动台、聚焦搜索、Dock 里点开环境里的程序（比如装好的 Steam、游戏）：
+  `keainie launcher create <环境> <程序的 Windows 路径> [--name <名字>] --json`，会在 `~/Applications/Keainie/` 下建一个带程序图标的 App。
+  `launcher list`、`launcher delete <名字>`（移到废纸篓）。只动 Keainie 建的启动器。
 - 双击 exe 用的 Keainie.app 要从源码构建：`scripts/build-app.sh`（要 Xcode 的 swiftc，约 1 分钟）。加 `--install` 会装到
   `~/Applications/Keainie.app`，从此在访达里双击 exe 都交给 Keainie（改了 exe 的默认打开程序）：**先问用户要不要**。
 

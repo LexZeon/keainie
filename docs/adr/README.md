@@ -58,3 +58,4 @@
 | [0052](0052-runtime-not-an-app.md) | 官方运行时不再留成 .app 包 | 已采纳 |
 | [0053](0053-open-other-file-types.md) | keainie open 和 Keainie.app 打开其他类型的文件 | 已采纳 |
 | [0054](0054-batch-files-through-wine.md) | 批处理直接交给 Wine 运行，不自己拼 cmd /c | 已采纳 |
+| [0055](0055-mac-launchers.md) | 启动器：把环境里的程序做成 Mac 应用 | 已采纳 |

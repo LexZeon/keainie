@@ -210,7 +210,24 @@ impl Image<'_> {
     }
 }
 
-fn parse(src: &dyn Src) -> Result<Exe> {
+/// 读完文件头的 PE：映像（节表）、文件头里的几个字段、数据目录。
+struct Headers<'a> {
+    img: Image<'a>,
+    machine: u16,
+    characteristics: u16,
+    subsystem: u16,
+    dirs: [Option<(u32, u32)>; 16],
+}
+
+impl Headers<'_> {
+    /// 第 i 个数据目录（RVA，大小）；没有或者是空的返回 None。
+    fn dir(&self, i: usize) -> Option<(u32, u32)> {
+        self.dirs.get(i).copied().flatten()
+    }
+}
+
+/// 读 DOS 头、PE 头和节表。不是 PE 的（NE、LE、纯 DOS）在 Err 里带回去。
+fn headers(src: &dyn Src) -> Result<std::result::Result<Headers<'_>, Exe>> {
     let dos = src.at(0, 64).context("文件太短")?;
     if &dos[..2] != b"MZ" {
         bail!("开头不是 MZ");
@@ -218,9 +235,9 @@ fn parse(src: &dyn Src) -> Result<Exe> {
     let pe_off = u64::from(le32(&dos, 0x3c).unwrap_or(0));
     match src.at(pe_off, 4).as_deref() {
         Some(b"PE\0\0") => {}
-        Some([b'N', b'E', ..]) => return Ok(Exe::Ne),
-        Some([b'L', b'E', ..]) | Some([b'L', b'X', ..]) => return Ok(Exe::Le),
-        _ => return Ok(Exe::Dos),
+        Some([b'N', b'E', ..]) => return Ok(Err(Exe::Ne)),
+        Some([b'L', b'E', ..]) | Some([b'L', b'X', ..]) => return Ok(Err(Exe::Le)),
+        _ => return Ok(Err(Exe::Dos)),
     }
     let coff = src.at(pe_off + 4, 20).context("PE 头不完整")?;
     let machine = le16(&coff, 0).unwrap_or(0);
@@ -237,14 +254,12 @@ fn parse(src: &dyn Src) -> Result<Exe> {
     let subsystem = le16(&opt, 68).unwrap_or(0);
     let headers_size = le32(&opt, 60).unwrap_or(0);
     let ndirs = le32(&opt, ndirs_at).unwrap_or(0).min(16) as usize;
-    let dir = |i: usize| -> Option<(u32, u32)> {
-        if i >= ndirs {
-            return None;
-        }
-        let rva = le32(&opt, dirs_at + 8 * i)?;
-        let size = le32(&opt, dirs_at + 8 * i + 4)?;
-        (rva != 0 && size != 0).then_some((rva, size))
-    };
+    let mut dirs = [None; 16];
+    for (i, d) in dirs.iter_mut().enumerate().take(ndirs) {
+        let rva = le32(&opt, dirs_at + 8 * i).unwrap_or(0);
+        let size = le32(&opt, dirs_at + 8 * i + 4).unwrap_or(0);
+        *d = (rva != 0 && size != 0).then_some((rva, size));
+    }
 
     let mut sections = Vec::new();
     let sect_off = opt_off + opt_size as u64;
@@ -260,7 +275,16 @@ fn parse(src: &dyn Src) -> Result<Exe> {
         }
     }
     let img = Image { src, sections, headers_size, image_base, pe32 };
+    Ok(Ok(Headers { img, machine, characteristics, subsystem, dirs }))
+}
 
+fn parse(src: &dyn Src) -> Result<Exe> {
+    let h = match headers(src)? {
+        Ok(h) => h,
+        Err(other) => return Ok(other),
+    };
+    let (img, machine, characteristics, subsystem) = (&h.img, h.machine, h.characteristics, h.subsystem);
+    let dir = |i| h.dir(i);
     let arch = match machine {
         0x14c => "i386".to_string(),
         0x8664 => "x86_64".to_string(),
@@ -273,14 +297,14 @@ fn parse(src: &dyn Src) -> Result<Exe> {
         dll: characteristics & 0x2000 != 0,
         subsystem,
         dotnet: dir(14).is_some(),
-        imports: imports(&img, dir(1), dir(13)),
+        imports: imports(img, dir(1), dir(13)),
         version: dir(2)
-            .and_then(|(rva, _)| resource(&img, rva, 16, None))
+            .and_then(|(rva, _)| resource(img, rva, RT_VERSION, None, MAX_VERSION_BYTES))
             .map(|b| version_strings(&b))
             .unwrap_or_default(),
         installer: None,
     };
-    info.installer = installer(&img, &info, dir(2));
+    info.installer = installer(img, &info, dir(2));
     Ok(Exe::Pe(info))
 }
 
@@ -317,8 +341,15 @@ fn imports(img: &Image, table: Option<(u32, u32)>, delay: Option<(u32, u32)>) ->
     names
 }
 
-/// 资源目录里的一项（类型 → 名字 → 语言，都取数字 ID）；`name` 为 None 时取第一个。返回资源数据，最多 64 KB。
-fn resource(img: &Image, root_rva: u32, kind: u32, name: Option<u32>) -> Option<Vec<u8>> {
+const RT_ICON: u32 = 3;
+const RT_RCDATA: u32 = 10;
+const RT_GROUP_ICON: u32 = 14;
+const RT_VERSION: u32 = 16;
+/// 一张图标最大 1 MB（256×256 的 32 位位图约 260 KB，PNG 更小）。
+const MAX_ICON_BYTES: usize = 1 << 20;
+
+/// 资源目录里的一项（类型 → 名字 → 语言，都取数字 ID）；`name` 为 None 时取第一个。返回资源数据，超过 `limit` 的截断。
+fn resource(img: &Image, root_rva: u32, kind: u32, name: Option<u32>, limit: usize) -> Option<Vec<u8>> {
     // 每一级目录：16 字节的头，后面是 8 字节一项（名字或 ID、偏移；偏移最高位是 1 表示下一级目录）。
     let entries = |rel: u32| -> Option<Vec<(u32, u32)>> {
         let hdr = img.read(root_rva.checked_add(rel)?, 16)?;
@@ -337,7 +368,47 @@ fn resource(img: &Image, root_rva: u32, kind: u32, name: Option<u32>) -> Option<
     let data_entry = pick(entries(names)?, None, false)?;
     let d = img.read(root_rva.checked_add(data_entry)?, 16)?;
     let (rva, size) = (le32(&d, 0)?, le32(&d, 4)? as usize);
-    img.read(rva, size.min(MAX_VERSION_BYTES))
+    img.read(rva, size.min(limit))
+}
+
+/// 程序的图标：资源里第一个图标组中最大、颜色最多的那一张，包成只有这一张图的 .ico 文件（图可能是 PNG 或位图）。
+/// 没有图标、不是 PE 时返回 None。给 Mac 上的启动器做图标用（B50d，ADR 0055）。
+pub fn icon(path: &Path) -> Result<Option<Vec<u8>>> {
+    let f = File::open(path).with_context(|| format!("打不开 {}", path.display()))?;
+    let len = f.metadata()?.len();
+    icon_from(&FileSrc { f, len })
+}
+
+pub fn icon_bytes(b: &[u8]) -> Result<Option<Vec<u8>>> {
+    icon_from(&b)
+}
+
+fn icon_from(src: &dyn Src) -> Result<Option<Vec<u8>>> {
+    let Ok(h) = headers(src)? else { return Ok(None) };
+    let Some((root, _)) = h.dir(2) else { return Ok(None) };
+    let Some(group) = resource(&h.img, root, RT_GROUP_ICON, None, 64 * 1024) else { return Ok(None) };
+    // GRPICONDIR：保留（0）、类型（1）、张数，后面每张 14 字节：宽、高、颜色数、保留、平面数、位数、字节数、RT_ICON 的 ID
+    if le16(&group, 2) != Some(1) {
+        return Ok(None);
+    }
+    let count = usize::from(le16(&group, 4).unwrap_or(0));
+    let best = (0..count).filter_map(|i| group.get(6 + 14 * i..6 + 14 * (i + 1))).max_by_key(|e| {
+        let size = |v: u8| if v == 0 { 256 } else { u32::from(v) };
+        (size(e[0]) * size(e[1]), le16(e, 6).unwrap_or(0))
+    });
+    let Some(e) = best else { return Ok(None) };
+    let id = u32::from(le16(e, 12).unwrap_or(0));
+    let Some(data) = resource(&h.img, root, RT_ICON, Some(id), MAX_ICON_BYTES) else { return Ok(None) };
+    if data.len() < 8 {
+        return Ok(None);
+    }
+    // ICONDIR + 一个 ICONDIRENTRY（16 字节，最后是数据的偏移 22），然后是图
+    let mut ico = vec![0, 0, 1, 0, 1, 0];
+    ico.extend_from_slice(&e[..8]);
+    ico.extend_from_slice(&(data.len() as u32).to_le_bytes());
+    ico.extend_from_slice(&22u32.to_le_bytes());
+    ico.extend(data);
+    Ok(Some(ico))
 }
 
 /// 版本资源里的一块：`wLength`、`wValueLength`、`wType`、以 0 结尾的 UTF-16 键名，按 4 字节对齐后是值，再后面是子块。
@@ -415,7 +486,9 @@ fn installer(img: &Image, info: &PeInfo, res: Option<(u32, u32)>) -> Option<&'st
     let in_version = |needle: &str| info.version.values().any(|v| v.contains(needle));
     // Inno Setup：版本信息的说明里写着，或者 RCDATA 资源 11111 是它的偏移表（以 rDlPtS 开头）
     if in_version("Inno Setup")
-        || res.and_then(|(rva, _)| resource(img, rva, 10, Some(11111))).is_some_and(|d| d.starts_with(b"rDlPtS"))
+        || res
+            .and_then(|(rva, _)| resource(img, rva, RT_RCDATA, Some(11111), 64))
+            .is_some_and(|d| d.starts_with(b"rDlPtS"))
     {
         return Some("inno");
     }
@@ -536,6 +609,8 @@ mod tests {
         pub clr: bool,
         pub extra_section: Option<&'static str>,
         pub overlay: Vec<u8>,
+        /// 其他资源：（类型，ID，数据）
+        pub resources: Vec<(u32, u32, Vec<u8>)>,
     }
 
     impl Default for Fake {
@@ -551,6 +626,7 @@ mod tests {
                 clr: false,
                 extra_section: None,
                 overlay: vec![],
+                resources: vec![],
             }
         }
     }
@@ -628,24 +704,15 @@ mod tests {
                 put32(&mut s, delay_at + 32 * i + 4, r);
             }
             pad4(&mut s);
-            // 资源：类型目录（16 = RT_VERSION）→ 名字目录（1）→ 语言目录（0x409）→ 数据项 → 数据
+            // 资源：类型目录 → 名字目录 → 语言目录（0x409）→ 数据项 → 数据
             let res_at = s.len();
+            let mut items = self.resources.clone();
             if !self.version.is_empty() {
-                let blob = version_blob(&self.version);
-                let mut r = vec![0u8; 16 * 3 + 8 * 3 + 16];
-                // 三级目录，每级一项
-                for (lvl, id) in [16u32, 1, 0x409].iter().enumerate() {
-                    let d = lvl * 24;
-                    put16(&mut r, d + 14, 1);
-                    put32(&mut r, d + 16, *id);
-                    let next = if lvl < 2 { ((lvl + 1) * 24) as u32 | 0x8000_0000 } else { 72 };
-                    put32(&mut r, d + 20, next);
-                }
-                let data_rva = rva(res_at + r.len());
-                put32(&mut r, 72, data_rva);
-                put32(&mut r, 76, blob.len() as u32);
-                r.extend(blob);
-                s.extend(r);
+                items.push((RT_VERSION, 1, version_blob(&self.version)));
+            }
+            let has_res = !items.is_empty();
+            if has_res {
+                s.extend(rsrc(&items, rva(res_at)));
             }
             pad4(&mut s);
             let clr_at = s.len();
@@ -684,7 +751,7 @@ mod tests {
             if !self.delay.is_empty() {
                 set_dir(13, rva(delay_at), 32);
             }
-            if !self.version.is_empty() {
+            if has_res {
                 set_dir(2, rva(res_at), 72);
             }
             if self.clr {
@@ -704,6 +771,107 @@ mod tests {
             b.extend(s);
             b.extend(&self.overlay);
             b
+        }
+    }
+
+    /// 按规范拼资源树：类型按 ID 排序，每项一个名字目录项和一个语言目录项。`base` 是资源段开头的 RVA。
+    fn rsrc(items: &[(u32, u32, Vec<u8>)], base: u32) -> Vec<u8> {
+        let mut by_type: std::collections::BTreeMap<u32, Vec<(u32, &Vec<u8>)>> = Default::default();
+        for (t, id, d) in items {
+            by_type.entry(*t).or_default().push((*id, d));
+        }
+        let dir_size = |n: usize| 16 + 8 * n;
+        // 先排目录的位置：根、每个类型的名字目录、每一项的语言目录、数据项，最后是数据
+        let mut off = dir_size(by_type.len());
+        let mut name_dirs = Vec::new();
+        for list in by_type.values() {
+            name_dirs.push(off);
+            off += dir_size(list.len());
+        }
+        let n = items.len();
+        let lang_dirs: Vec<usize> = (0..n).map(|i| off + i * dir_size(1)).collect();
+        off += n * dir_size(1);
+        let entries: Vec<usize> = (0..n).map(|i| off + i * 16).collect();
+        off += n * 16;
+        let mut r = vec![0u8; off];
+        put16(&mut r, 14, by_type.len() as u16);
+        let mut k = 0;
+        for (ti, (t, list)) in by_type.iter().enumerate() {
+            put32(&mut r, 16 + 8 * ti, *t);
+            put32(&mut r, 20 + 8 * ti, name_dirs[ti] as u32 | 0x8000_0000);
+            let nd = name_dirs[ti];
+            put16(&mut r, nd + 14, list.len() as u16);
+            for (ni, (id, data)) in list.iter().enumerate() {
+                put32(&mut r, nd + 16 + 8 * ni, *id);
+                put32(&mut r, nd + 20 + 8 * ni, lang_dirs[k] as u32 | 0x8000_0000);
+                let ld = lang_dirs[k];
+                put16(&mut r, ld + 14, 1);
+                put32(&mut r, ld + 16, 0x409);
+                put32(&mut r, ld + 20, entries[k] as u32);
+                pad4(&mut r);
+                let at = r.len();
+                r.extend(data.iter());
+                put32(&mut r, entries[k], base + at as u32);
+                put32(&mut r, entries[k] + 4, data.len() as u32);
+                k += 1;
+            }
+        }
+        r
+    }
+
+    /// 图标组：每张（宽，高，位数，RT_ICON 的 ID）。
+    fn icon_group(entries: &[(u8, u8, u16, u16)]) -> Vec<u8> {
+        let mut g = vec![0, 0, 1, 0];
+        g.extend((entries.len() as u16).to_le_bytes());
+        for (w, h, bits, id) in entries {
+            g.extend([*w, *h, 0, 0]);
+            g.extend(1u16.to_le_bytes());
+            g.extend(bits.to_le_bytes());
+            g.extend(100u32.to_le_bytes());
+            g.extend(id.to_le_bytes());
+        }
+        g
+    }
+
+    #[test]
+    fn extracts_the_biggest_icon() {
+        let png = [b"\x89PNG\r\n\x1a\n".as_slice(), &[7u8; 40]].concat();
+        let f = Fake {
+            version: vec![("ProductName", "Icon Test")],
+            resources: vec![
+                (RT_ICON, 1, vec![1u8; 40]),
+                (RT_ICON, 2, vec![2u8; 60]),
+                (RT_ICON, 3, png.clone()),
+                (RT_ICON, 4, vec![4u8; 50]),
+                // 第一个图标组：32×32 8 位、48×48 32 位、256×256（宽高写 0）32 位、48×48 8 位
+                (RT_GROUP_ICON, 101, icon_group(&[(32, 32, 8, 1), (48, 48, 32, 2), (0, 0, 32, 3), (48, 48, 8, 4)])),
+                // 后面的组不用
+                (RT_GROUP_ICON, 200, icon_group(&[(16, 16, 4, 1)])),
+            ],
+            ..Default::default()
+        };
+        let b = f.build();
+        // 版本资源照样读得到
+        assert_eq!(pe(&b).product(), Some("Icon Test"));
+        let ico = icon_bytes(&b).unwrap().unwrap();
+        assert_eq!(&ico[..6], &[0, 0, 1, 0, 1, 0]);
+        assert_eq!((ico[6], ico[7]), (0, 0));
+        assert_eq!(le32(&ico, 14), Some(png.len() as u32));
+        assert_eq!(le32(&ico, 18), Some(22));
+        assert_eq!(&ico[22..], &png[..]);
+        // 没有图标资源、不是 PE
+        assert_eq!(icon_bytes(&Fake::default().build()).unwrap(), None);
+        let mut dos = vec![0u8; 64];
+        dos[..2].copy_from_slice(b"MZ");
+        assert_eq!(icon_bytes(&dos).unwrap(), None);
+        // 截断、改坏都不 panic
+        for n in 0..b.len() {
+            let _ = icon_bytes(&b[..n]);
+        }
+        for i in (0..b.len()).step_by(3) {
+            let mut m = b.clone();
+            m[i] ^= 0xFF;
+            let _ = icon_bytes(&m);
         }
     }
 
