@@ -1,6 +1,7 @@
 //! `keainie diagnose`：把自检、运行时、环境设置和最近的日志打成一个文本文件，抹掉隐私，方便附进 issue（B63，ADR 0083）。
 
 mod explain;
+pub(crate) mod mcp_report;
 
 use std::fmt::Write as _;
 use std::io::{Read, Seek, SeekFrom, Write as _};
@@ -384,15 +385,18 @@ fn head_lines(path: &Path) -> Vec<String> {
     keainie_core::runlog::read_header(&text).map(|v| v.into_iter().map(str::to_string).collect()).unwrap_or_default()
 }
 
+fn read_tail(mut file: std::fs::File, limit: u64) -> std::io::Result<(u64, Vec<u8>)> {
+    let start = file.metadata()?.len().saturating_sub(limit);
+    file.seek(SeekFrom::Start(start))?;
+    let mut bytes = Vec::new();
+    file.take(limit).read_to_end(&mut bytes)?;
+    Ok((start, bytes))
+}
+
 fn tail_lines(path: &Path, n: usize, r: &Redactor) -> Vec<String> {
-    let Ok(mut f) = std::fs::File::open(path) else { return Vec::new() };
-    let len = f.metadata().map(|m| m.len()).unwrap_or(0);
-    let start = len.saturating_sub(TAIL_BYTES);
-    if f.seek(SeekFrom::Start(start)).is_err() {
+    let Ok((start, buf)) = std::fs::File::open(path).and_then(|f| read_tail(f, TAIL_BYTES)) else {
         return Vec::new();
-    }
-    let mut buf = Vec::new();
-    let _ = f.take(TAIL_BYTES).read_to_end(&mut buf);
+    };
     let text = String::from_utf8_lossy(&buf);
     let mut lines: Vec<&str> = text.lines().collect();
     // 从文件中间开始读的，第一行多半不完整

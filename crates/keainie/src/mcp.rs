@@ -37,13 +37,22 @@ const UNTRUSTED_OUTPUT: &str = "output 是 Windows 程序自己的输出，属�
 /// 一次工具调用要做的事。
 #[derive(Debug, PartialEq)]
 enum Invocation {
+    Diagnose,
     /// 运行 keainie 的子命令，等它结束。
     Cli(Vec<String>),
     /// 在后台运行 `keainie run …`，不等程序结束。
-    Launch { env: String, args: Vec<String> },
+    Launch {
+        env: String,
+        args: Vec<String>,
+    },
     /// `keainie open <path> --no-launch --json` 准备好环境，再像 Launch 一样在后台启动。
     /// .reg 不启动：`confirm` 为 false 时只返回预览，用户同意后带 `confirm` 再调用才导入（`env` 指定环境）。
-    Open { path: String, confirm: bool, env: Option<String>, sha256: Option<String> },
+    Open {
+        path: String,
+        confirm: bool,
+        env: Option<String>,
+        sha256: Option<String>,
+    },
 }
 
 /// 子命令的结果。
@@ -55,14 +64,21 @@ pub struct CliOutput {
 
 /// 真正执行子命令的部分；测试里换成假的。
 pub trait Runner {
+    fn diagnose_home(&self) -> Option<&Home> {
+        None
+    }
     fn cli(&self, args: &[String]) -> Result<CliOutput>;
     /// 在后台运行 keainie 的一个子命令（`run …` 或 `open …`），等它报告「已启动」或者结束。`env` 只用来给日志起名。
     fn launch(&self, env: &str, args: &[String]) -> Result<Value>;
 }
 
 pub fn serve(home: &Home) -> Result<()> {
-    let runner =
-        SelfRunner { exe: std::env::current_exe().context("找不到 keainie 自己的路径")?, logs: home.logs() };
+    let runner = SelfRunner {
+        exe: std::env::current_exe().context("找不到 keainie 自己的路径")?,
+        logs: home.logs(),
+        diagnose_home: (std::env::var_os("KEAINIE_MCP_DIAGNOSE").as_deref() == Some(std::ffi::OsStr::new("1")))
+            .then(|| home.clone()),
+    };
     serve_stream(std::io::stdin().lock(), std::io::stdout().lock(), &runner, MAX_REQUEST_BYTES)
 }
 
@@ -127,7 +143,7 @@ fn handle(line: &str, runner: &dyn Runner) -> Option<String> {
     let reply = match method {
         "initialize" => result(id, initialize(params)),
         "ping" => result(id, json!({})),
-        "tools/list" => result(id, json!({ "tools": tools() })),
+        "tools/list" => result(id, json!({ "tools": tools(runner.diagnose_home().is_some()) })),
         "tools/call" => call(id, params, runner),
         _ => error(id, -32601, &format!("不支持的方法 {method}")),
     };
@@ -149,7 +165,7 @@ fn call(id: Value, params: &Value, runner: &dyn Runner) -> Value {
     let Some(name) = params.get("name").and_then(Value::as_str) else {
         return error(id, -32602, "缺少工具名");
     };
-    let Some(tool) = tools().into_iter().find(|t| t["name"] == name) else {
+    let Some(tool) = tools(runner.diagnose_home().is_some()).into_iter().find(|t| t["name"] == name) else {
         return error(id, -32602, &format!("没有工具 {name}"));
     };
     let empty = Map::new();
@@ -175,6 +191,10 @@ fn call(id: Value, params: &Value, runner: &dyn Runner) -> Value {
         invocation(name, args)
     });
     let outcome = validated.and_then(|inv| match inv {
+        Invocation::Diagnose => {
+            let home = runner.diagnose_home().context("没有启用 diagnose")?;
+            Ok(crate::diagnose::mcp_report::read(home)?.to_string())
+        }
         Invocation::Cli(cli) => {
             let out = runner.cli(&cli)?;
             // doctor 发现不可用时退出码是 1，但 stdout 里有完整的 JSON：那是结果，不是错误。
@@ -249,6 +269,7 @@ fn invocation(tool: &str, a: &Map<String, Value>) -> Result<Invocation> {
         keainie_core::paths::validate_name(name)?;
     }
     Ok(Invocation::Cli(match tool {
+        "diagnose" => return Ok(Invocation::Diagnose),
         "doctor" => cli(&["doctor", "--json"]),
         "runtime_list" => cli(&["runtime", "list", "--json"]),
         "runtime_available" => cli(&["runtime", "available", "--json"]),
@@ -366,7 +387,7 @@ fn word(a: &Map<String, Value>, key: &str) -> Result<Option<String>> {
     }
 }
 
-fn tools() -> Vec<Value> {
+fn tools(diagnose_enabled: bool) -> Vec<Value> {
     let read_only = json!({ "readOnlyHint": true, "openWorldHint": false });
     let local = json!({ "readOnlyHint": false, "destructiveHint": false, "openWorldHint": false });
     let download =
@@ -451,6 +472,13 @@ fn tools() -> Vec<Value> {
             }, "required": ["env", "program"] },
             "annotations": launches }),
     ];
+    if diagnose_enabled {
+        list.push(json!({
+            "name": "diagnose", "title": "诊断报告",
+            "description": "读取 Keainie 管理目录内的环境设置、运行时清单和近期日志，返回已抹掉隐私的摘要。不需要路径或输出文件。",
+            "inputSchema": none, "annotations": read_only
+        }));
+    }
     for tool in &mut list {
         tool["inputSchema"]["additionalProperties"] = Value::Bool(false);
     }
@@ -467,6 +495,7 @@ fn error(id: Value, code: i64, message: &str) -> Value {
 
 /// 调用 keainie 自己。
 struct SelfRunner {
+    diagnose_home: Option<Home>,
     exe: PathBuf,
     logs: PathBuf,
 }
@@ -571,6 +600,9 @@ fn has_launched(text: &str) -> bool {
 }
 
 impl Runner for SelfRunner {
+    fn diagnose_home(&self) -> Option<&Home> {
+        self.diagnose_home.as_ref()
+    }
     fn cli(&self, args: &[String]) -> Result<CliOutput> {
         let out = Command::new(&self.exe).args(args).stdin(Stdio::null()).output()?;
         Ok(CliOutput {
@@ -947,7 +979,7 @@ mod tests {
     #[test]
     fn every_tool_rejects_unlisted_fields() {
         let fake = Fake::default();
-        for tool in tools() {
+        for tool in tools(false) {
             let name = tool["name"].as_str().unwrap();
             let response = try_call(&fake, name, json!({"sample_extra":true}));
             assert_eq!(response["result"]["isError"], true, "{name}");
@@ -959,7 +991,7 @@ mod tests {
 
     #[test]
     fn launch_hints_describe_the_effects_of_the_guest_program() {
-        for tool in tools().iter().filter(|t| t["name"] == "run" || t["name"] == "open") {
+        for tool in tools(false).iter().filter(|t| t["name"] == "run" || t["name"] == "open") {
             let hints = &tool["annotations"];
             assert_eq!(hints["destructiveHint"], true);
             assert_eq!(hints["openWorldHint"], true);
