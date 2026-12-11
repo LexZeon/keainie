@@ -61,3 +61,4 @@
 | 2026-12-11 | B40 一般的 CEF 程序：官方示例浏览器 cefclient（Chromium 156）不加参数、只关 GPU 时网页区域都是黑的，加 `--in-process-gpu` 正常，和 Steam 一样；`keainie run` 直接启动的写进 AGENTS.md（参数里加），`runtime list` 新增 `features.in_process_gpu`。k4 第一次构建没拿到 GitHub 的 macOS 运行器（容量不足），已重跑 | [ADR 0035](docs/adr/0035-chromium-in-process-gpu.md) |
 | 2026-12-11 | B41 README「进度」和路线图跟上现状（AGENTS.md 以它为准，之前还写着 Steam、D3D9 未开始）；按路线图补了 B43（M5 虚拟桌面窗口）、B42（M6 MCP） | — |
 | 2026-12-11 | B43 Windows 任务栏和开始菜单：Wine 的外壳要虚拟桌面，而虚拟桌面会把显示器合成一个、让程序以为分辨率真的变了（实测），所以不用；补丁 0004 让任务栏直接放在 Mac 桌面上（Dock 上方），`env set --shell on`，运行时不支持就报错（ADR 0037）。随 k5 发布；k4 第三次重跑已开始构建 | — |
+| 2026-12-11 | B42 `keainie mcp`：本机 stdio 上的 MCP 服务端，每个工具调用 keainie 自己的 `--json` 子命令（行为和命令行一样），不做删环境的工具；`run` 在后台启动、约 2 秒返回。管道实测和官方 MCP inspector 都通过（ADR 0038）。接到 Claude 由用户本人配 | — |

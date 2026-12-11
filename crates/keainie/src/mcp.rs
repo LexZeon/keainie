@@ -1,0 +1,487 @@
+//! `keainie mcp`：本机 stdio 上的 MCP 服务端（ADR 0038），让 Claude 这类客户端直接管环境。
+//!
+//! 协议是 JSON-RPC 2.0，一行一条消息。每个工具都调用 keainie 自己的子命令（`--json`），不另写一套逻辑：
+//! 命令行和 MCP 的行为永远一样。`run` 在后台启动程序，几秒内返回进程号和日志路径，不等程序结束。
+//! 删除环境不做成工具：环境里有用户的游戏和存档，只在用户本人要删时用命令行。
+
+use std::io::{BufRead, Write};
+use std::path::PathBuf;
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
+
+use anyhow::{bail, Context, Result};
+use keainie_core::Home;
+use serde_json::{json, Map, Value};
+
+/// 支持的协议版本，新的在前。客户端要的版本在列表里就照用，不在就回最新的（这几版里我们用到的部分一样）。
+const PROTOCOL_VERSIONS: &[&str] = &["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
+
+const INSTRUCTIONS: &str = "\
+Keainie 在 Apple 芯片的 Mac 上用 Wine 运行 Windows 程序。先用 doctor 看这台 Mac 缺什么：\
+checks 里 fix.by 为 user 的（装 Rosetta、要密码、登录游戏平台、接受许可协议）必须由用户本人做，\
+把 fix.note 和 fix.command 原样告诉用户，不要想办法绕过。一个游戏或启动器建一个环境（env_create），\
+run 在环境里启动程序，程序的窗口直接出现在 Mac 桌面上。游戏必须是用户合法拥有的。";
+
+/// 一次工具调用要做的事。
+#[derive(Debug, PartialEq)]
+enum Invocation {
+    /// 运行 keainie 的子命令，等它结束。
+    Cli(Vec<String>),
+    /// 在后台运行 `keainie run …`，不等程序结束。
+    Launch { env: String, args: Vec<String> },
+}
+
+/// 子命令的结果。
+pub struct CliOutput {
+    pub success: bool,
+    pub stdout: String,
+    pub stderr: String,
+}
+
+/// 真正执行子命令的部分；测试里换成假的。
+pub trait Runner {
+    fn cli(&self, args: &[String]) -> Result<CliOutput>;
+    fn launch(&self, env: &str, args: &[String]) -> Result<Value>;
+}
+
+pub fn serve(home: &Home) -> Result<()> {
+    let runner =
+        SelfRunner { exe: std::env::current_exe().context("找不到 keainie 自己的路径")?, logs: home.logs() };
+    let stdin = std::io::stdin();
+    let mut stdout = std::io::stdout();
+    for line in stdin.lock().lines() {
+        let line = line.context("读 stdin 失败")?;
+        if line.trim().is_empty() {
+            continue;
+        }
+        if let Some(reply) = handle(&line, &runner) {
+            writeln!(stdout, "{reply}")?;
+            stdout.flush()?;
+        }
+    }
+    Ok(())
+}
+
+/// 处理一条消息，返回要回的那一行（通知不回）。
+fn handle(line: &str, runner: &dyn Runner) -> Option<String> {
+    let msg: Value = match serde_json::from_str(line) {
+        Ok(v) => v,
+        Err(e) => return Some(error(Value::Null, -32700, &format!("不是 JSON：{e}")).to_string()),
+    };
+    let id = msg.get("id").cloned();
+    let Some(method) = msg.get("method").and_then(Value::as_str) else {
+        // 客户端回我们的消息（我们不发请求）或者格式不对
+        return id.map(|id| error(id, -32600, "缺少 method").to_string());
+    };
+    let id = id?; // 通知（notifications/initialized 等）不回
+    let params = msg.get("params").cloned().unwrap_or(Value::Null);
+    let reply = match method {
+        "initialize" => result(id, initialize(&params)),
+        "ping" => result(id, json!({})),
+        "tools/list" => result(id, json!({ "tools": tools() })),
+        "tools/call" => call(id, &params, runner),
+        _ => error(id, -32601, &format!("不支持的方法 {method}")),
+    };
+    Some(reply.to_string())
+}
+
+fn initialize(params: &Value) -> Value {
+    let wanted = params.get("protocolVersion").and_then(Value::as_str).unwrap_or_default();
+    let version = PROTOCOL_VERSIONS.iter().find(|v| **v == wanted).unwrap_or(&PROTOCOL_VERSIONS[0]);
+    json!({
+        "protocolVersion": version,
+        "capabilities": { "tools": {} },
+        "serverInfo": { "name": "keainie", "version": env!("CARGO_PKG_VERSION") },
+        "instructions": INSTRUCTIONS,
+    })
+}
+
+fn call(id: Value, params: &Value, runner: &dyn Runner) -> Value {
+    let Some(name) = params.get("name").and_then(Value::as_str) else {
+        return error(id, -32602, "缺少工具名");
+    };
+    if !tools().iter().any(|t| t["name"] == name) {
+        return error(id, -32602, &format!("没有工具 {name}"));
+    }
+    let empty = Map::new();
+    let args = params.get("arguments").and_then(Value::as_object).unwrap_or(&empty);
+    // 参数不对、命令失败都作为工具的结果返回（isError），让模型自己改，不当成协议错误。
+    let outcome = invocation(name, args).and_then(|inv| match inv {
+        Invocation::Cli(cli) => {
+            let out = runner.cli(&cli)?;
+            // doctor 发现不可用时退出码是 1，但 stdout 里有完整的 JSON：那是结果，不是错误。
+            if out.stdout.trim().is_empty() {
+                if out.success {
+                    Ok("完成".to_string())
+                } else {
+                    bail!("{}", out.stderr.trim())
+                }
+            } else {
+                Ok(out.stdout.trim().to_string())
+            }
+        }
+        Invocation::Launch { env, args } => Ok(runner.launch(&env, &args)?.to_string()),
+    });
+    let (text, is_error) = match outcome {
+        Ok(text) => (text, false),
+        Err(e) => (format!("{e:#}"), true),
+    };
+    result(id, json!({ "content": [{ "type": "text", "text": text }], "isError": is_error }))
+}
+
+/// 工具和参数 → 要运行的子命令。
+fn invocation(tool: &str, a: &Map<String, Value>) -> Result<Invocation> {
+    let cli = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    Ok(Invocation::Cli(match tool {
+        "doctor" => cli(&["doctor", "--json"]),
+        "runtime_list" => cli(&["runtime", "list", "--json"]),
+        "runtime_available" => cli(&["runtime", "available", "--json"]),
+        "runtime_install" => {
+            let mut v = cli(&["runtime", "install"]);
+            v.extend(word(a, "id")?);
+            v.push("--json".into());
+            v
+        }
+        "component_available" => cli(&["component", "available", "--json"]),
+        "component_install" => cli(&["component", "install", &need(a, "id")?, "--json"]),
+        "env_list" => cli(&["env", "list", "--json"]),
+        "env_create" => {
+            let mut v = cli(&["env", "create", &need(a, "name")?]);
+            v.extend(env_options(a)?);
+            v
+        }
+        "env_set" => {
+            let mut v = cli(&["env", "set", &need(a, "name")?]);
+            let opts = env_options(a)?;
+            if opts.is_empty() {
+                bail!("至少要改一项：graphics、runtime、avx、retina、dpi 或 shell");
+            }
+            v.extend(opts);
+            v.push("--json".into());
+            v
+        }
+        "run" => {
+            let env = need(a, "env")?;
+            let program = a.get("program").and_then(Value::as_str).filter(|s| !s.is_empty());
+            let program = program.context("缺少参数 program")?;
+            let mut args = vec![program.to_string()];
+            match a.get("args") {
+                None | Some(Value::Null) => {}
+                Some(Value::Array(items)) => {
+                    for item in items {
+                        let s = item.as_str().context("args 里只能是字符串")?;
+                        if s == "--json" {
+                            bail!("args 里不能有 --json（keainie 会把它当成自己的参数）");
+                        }
+                        args.push(s.to_string());
+                    }
+                }
+                Some(_) => bail!("args 要是字符串数组"),
+            }
+            return Ok(Invocation::Launch { env, args });
+        }
+        _ => bail!("没有工具 {tool}"),
+    }))
+}
+
+/// `env create` / `env set` 的选项。`--runtime` 在两边都有。
+fn env_options(a: &Map<String, Value>) -> Result<Vec<String>> {
+    let mut v = Vec::new();
+    for key in ["runtime", "graphics"] {
+        if let Some(w) = word(a, key)? {
+            v.extend([format!("--{key}"), w]);
+        }
+    }
+    for key in ["avx", "retina", "shell"] {
+        match a.get(key) {
+            None | Some(Value::Null) => {}
+            Some(Value::Bool(b)) => v.extend([format!("--{key}"), if *b { "on" } else { "off" }.to_string()]),
+            Some(_) => bail!("{key} 要是 true 或 false"),
+        }
+    }
+    match a.get("dpi") {
+        None | Some(Value::Null) => {}
+        Some(d) => {
+            let d = d.as_u64().filter(|d| (96..=480).contains(d)).context("dpi 要是 96～480 的整数")?;
+            v.extend(["--dpi".to_string(), d.to_string()]);
+        }
+    }
+    Ok(v)
+}
+
+/// 必填的名字类参数。
+fn need(a: &Map<String, Value>, key: &str) -> Result<String> {
+    word(a, key)?.with_context(|| format!("缺少参数 {key}"))
+}
+
+/// 名字类参数（环境名、运行时 id 等）：不能以 `-` 开头，免得被当成选项。
+fn word(a: &Map<String, Value>, key: &str) -> Result<Option<String>> {
+    match a.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(s)) if s.is_empty() => Ok(None),
+        Some(Value::String(s)) if s.starts_with('-') => bail!("{key} 不能以 - 开头"),
+        Some(Value::String(s)) => Ok(Some(s.clone())),
+        Some(_) => bail!("{key} 要是字符串"),
+    }
+}
+
+fn tools() -> Vec<Value> {
+    let read_only = json!({ "readOnlyHint": true, "openWorldHint": false });
+    let local = json!({ "readOnlyHint": false, "destructiveHint": false, "openWorldHint": false });
+    let download =
+        json!({ "readOnlyHint": false, "destructiveHint": false, "idempotentHint": true, "openWorldHint": true });
+    let none = json!({ "type": "object", "properties": {} });
+    let env_props = |name_doc: &str| {
+        json!({
+            "name": { "type": "string", "description": name_doc },
+            "runtime": { "type": "string", "description": "运行时 id（runtime_list 里的）；不给时用默认运行时" },
+            "graphics": { "type": "string", "enum": ["auto", "dxmt", "wined3d"], "description": "图形后端，新环境默认 auto" },
+            "avx": { "type": "boolean", "description": "向程序声明 AVX/AVX2。默认不声明（Rosetta 下 AVX 代码慢得多）；程序报需要 AVX 时打开" },
+            "retina": { "type": "boolean", "description": "Wine 的 Retina 模式。新环境按主屏定，一般和 dpi 一起改" },
+            "dpi": { "type": "integer", "minimum": 96, "maximum": 480, "description": "Windows 的 DPI。Retina 下 192，普通显示器 96" },
+            "shell": { "type": "boolean", "description": "Windows 任务栏和开始菜单（运行时 features.shell_taskbar 为 true 才行）" },
+        })
+    };
+    vec![
+        json!({ "name": "doctor", "title": "自检",
+            "description": "检查这台 Mac 能不能运行 Windows 程序、还差什么。available 为 false 时看 checks 里 ok 为 false 的项：fix.by 为 agent 的可以照 fix.command 做，为 user 的必须交给用户本人。",
+            "inputSchema": none, "annotations": read_only }),
+        json!({ "name": "runtime_list", "title": "已装的运行时",
+            "description": "列出已安装的 Wine 运行时和它们的能力（features：dxmt_hooks、in_process_gpu、shell_taskbar 等）。",
+            "inputSchema": none, "annotations": read_only }),
+        json!({ "name": "runtime_available", "title": "可以装的运行时",
+            "description": "列出可以安装的运行时（钉死版本和 sha256），default 为 true 的是默认。",
+            "inputSchema": none, "annotations": read_only }),
+        json!({ "name": "runtime_install", "title": "安装运行时",
+            "description": "从官方发布页下载并安装运行时，核对 sha256；重复运行是安全的。不给 id 时装默认运行时（约 75 MB，加上依赖的官方构建约 177 MB）。",
+            "inputSchema": { "type": "object", "properties": { "id": { "type": "string", "description": "runtime_available 里的 id" } } },
+            "annotations": download }),
+        json!({ "name": "component_available", "title": "可以装的组件",
+            "description": "列出可以安装的组件（DXMT、GStreamer 等，钉死版本）。",
+            "inputSchema": none, "annotations": read_only }),
+        json!({ "name": "component_install", "title": "安装组件",
+            "description": "从官方渠道下载并安装组件，核对 sha256；重复运行是安全的。dxmt：D3D10/11 走 Metal；gstreamer：游戏的过场动画和视频。",
+            "inputSchema": { "type": "object", "properties": { "id": { "type": "string", "description": "component_available 里的 id，比如 dxmt、gstreamer" } }, "required": ["id"] },
+            "annotations": download }),
+        json!({ "name": "env_list", "title": "环境列表",
+            "description": "列出环境和它们的设置（运行时、图形后端、AVX、Retina、DPI、外壳）。",
+            "inputSchema": none, "annotations": read_only }),
+        json!({ "name": "env_create", "title": "新建环境",
+            "description": "新建一个隔离的 Windows 环境（一个游戏或启动器一份），约 7 秒；同名环境已经存在时不改动。",
+            "inputSchema": { "type": "object", "properties": env_props("环境名"), "required": ["name"] },
+            "annotations": local }),
+        json!({ "name": "env_set", "title": "改环境设置",
+            "description": "改环境的运行时、图形后端、AVX、Retina、DPI 或外壳。改运行时、AVX、Retina、DPI、外壳前要先关掉环境里的程序，否则报错；下次启动程序时生效。",
+            "inputSchema": { "type": "object", "properties": env_props("要改的环境"), "required": ["name"] },
+            "annotations": local }),
+        json!({ "name": "run", "title": "启动程序",
+            "description": "在环境里启动 Windows 程序，窗口直接出现在 Mac 桌面上。在后台启动，几秒内返回进程号和日志路径，不等程序结束；程序很快结束的会直接返回结果。",
+            "inputSchema": { "type": "object", "properties": {
+                "env": { "type": "string", "description": "环境名" },
+                "program": { "type": "string", "description": "程序：Windows 路径（C:\\…）、Mac 上的路径，或 notepad、cmd 这类内置程序" },
+                "args": { "type": "array", "items": { "type": "string" }, "description": "传给程序的参数" },
+            }, "required": ["env", "program"] },
+            "annotations": local }),
+    ]
+}
+
+fn result(id: Value, result: Value) -> Value {
+    json!({ "jsonrpc": "2.0", "id": id, "result": result })
+}
+
+fn error(id: Value, code: i64, message: &str) -> Value {
+    json!({ "jsonrpc": "2.0", "id": id, "error": { "code": code, "message": message } })
+}
+
+/// 调用 keainie 自己。
+struct SelfRunner {
+    exe: PathBuf,
+    logs: PathBuf,
+}
+
+impl Runner for SelfRunner {
+    fn cli(&self, args: &[String]) -> Result<CliOutput> {
+        let out = Command::new(&self.exe).args(args).stdin(Stdio::null()).output()?;
+        Ok(CliOutput {
+            success: out.status.success(),
+            stdout: String::from_utf8_lossy(&out.stdout).into_owned(),
+            stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
+        })
+    }
+
+    fn launch(&self, env: &str, args: &[String]) -> Result<Value> {
+        std::fs::create_dir_all(&self.logs)?;
+        let millis = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis());
+        let out_path = self.logs.join(format!("mcp-run-{env}-{millis}.log"));
+        let out = std::fs::File::create(&out_path)?;
+        let mut cmd = Command::new(&self.exe);
+        cmd.arg("run").arg(env).args(args).stdin(Stdio::null()).stdout(out.try_clone()?).stderr(out);
+        // 自己一个进程组：MCP 客户端退出、结束服务端时，已经启动的游戏不跟着被结束。
+        #[cfg(unix)]
+        std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
+        let mut child = cmd.spawn()?;
+        // 等到 run 报告「已启动」或者结束（启动失败、程序很快结束），最多 15 秒；
+        // 报告「已启动」以后再等 2 秒，命令行工具这类很快结束的程序直接返回结果。
+        let deadline = Instant::now() + Duration::from_secs(15);
+        let mut started: Option<Instant> = None;
+        let state = loop {
+            let text = std::fs::read_to_string(&out_path).unwrap_or_default();
+            if let Some(status) = child.try_wait()? {
+                let text = text.trim();
+                if !status.success() {
+                    bail!("{text}");
+                }
+                return Ok(json!({ "state": "exited", "exit_code": status.code(), "output": text }));
+            }
+            if started.is_none() && text.contains("已启动") {
+                started = Some(Instant::now());
+            }
+            if started.is_some_and(|t| t.elapsed() >= Duration::from_secs(2)) {
+                break json!({
+                    "state": "running",
+                    "output": text.trim(),
+                    "keainie_log": out_path,
+                    "note": "程序在后台运行。失败（崩溃、非零退出码）时 keainie_log 末尾有错误；正常结束不另写",
+                });
+            }
+            if Instant::now() > deadline {
+                break json!({ "state": "starting", "keainie_log": out_path });
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        };
+        // 程序结束时回收子进程，服务端长时间运行也不留僵尸进程。
+        std::thread::spawn(move || child.wait());
+        Ok(state)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::RefCell;
+
+    #[derive(Default)]
+    struct Fake {
+        calls: RefCell<Vec<Vec<String>>>,
+        fail: bool,
+    }
+
+    impl Runner for Fake {
+        fn cli(&self, args: &[String]) -> Result<CliOutput> {
+            self.calls.borrow_mut().push(args.to_vec());
+            Ok(if self.fail {
+                CliOutput { success: false, stdout: String::new(), stderr: "错误：没有环境 x\n".into() }
+            } else {
+                CliOutput { success: true, stdout: "{\"ok\":true}\n".into(), stderr: String::new() }
+            })
+        }
+        fn launch(&self, env: &str, args: &[String]) -> Result<Value> {
+            let mut v = vec!["run".to_string(), env.to_string()];
+            v.extend(args.iter().cloned());
+            self.calls.borrow_mut().push(v);
+            Ok(json!({ "state": "running" }))
+        }
+    }
+
+    fn reply(line: &str, fake: &Fake) -> Value {
+        serde_json::from_str(&handle(line, fake).expect("应该有回复")).unwrap()
+    }
+
+    #[test]
+    fn handshake_and_tool_list() {
+        let fake = Fake::default();
+        let r = reply(
+            r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"0"}}}"#,
+            &fake,
+        );
+        assert_eq!(r["id"], 1);
+        assert_eq!(r["result"]["protocolVersion"], "2025-06-18");
+        assert_eq!(r["result"]["serverInfo"]["name"], "keainie");
+        assert!(r["result"]["capabilities"]["tools"].is_object());
+        // 不认识的版本：回我们支持的最新版本
+        let r =
+            reply(r#"{"jsonrpc":"2.0","id":2,"method":"initialize","params":{"protocolVersion":"1999-01-01"}}"#, &fake);
+        assert_eq!(r["result"]["protocolVersion"], PROTOCOL_VERSIONS[0]);
+        // 通知不回
+        assert!(handle(r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#, &fake).is_none());
+        let r = reply(r#"{"jsonrpc":"2.0","id":"a","method":"tools/list"}"#, &fake);
+        let names: Vec<&str> =
+            r["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
+        assert!(names.contains(&"doctor") && names.contains(&"run") && names.contains(&"env_set"));
+        // 删除环境不做成工具
+        assert!(!names.iter().any(|n| n.contains("delete")));
+        for t in r["result"]["tools"].as_array().unwrap() {
+            assert_eq!(t["inputSchema"]["type"], "object", "{}", t["name"]);
+        }
+        assert_eq!(reply(r#"{"jsonrpc":"2.0","id":3,"method":"ping"}"#, &fake)["result"], json!({}));
+    }
+
+    #[test]
+    fn protocol_errors() {
+        let fake = Fake::default();
+        assert_eq!(reply("{oops", &fake)["error"]["code"], -32700);
+        assert_eq!(reply(r#"{"jsonrpc":"2.0","id":1,"method":"resources/list"}"#, &fake)["error"]["code"], -32601);
+        let r = reply(r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"env_delete"}}"#, &fake);
+        assert_eq!(r["error"]["code"], -32602);
+        assert!(fake.calls.borrow().is_empty());
+    }
+
+    #[test]
+    fn tools_call_the_cli() {
+        let fake = Fake::default();
+        let r =
+            reply(r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"doctor","arguments":{}}}"#, &fake);
+        assert_eq!(r["result"]["isError"], false);
+        assert_eq!(r["result"]["content"][0]["text"], "{\"ok\":true}");
+        reply(
+            r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"env_set","arguments":{"name":"game","avx":true,"dpi":192,"shell":false}}}"#,
+            &fake,
+        );
+        reply(
+            r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"runtime_install","arguments":{}}}"#,
+            &fake,
+        );
+        reply(
+            r#"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"env_create","arguments":{"name":"game","graphics":"dxmt"}}}"#,
+            &fake,
+        );
+        reply(
+            r#"{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"run","arguments":{"env":"game","program":"C:\\Game\\game.exe","args":["-windowed"]}}}"#,
+            &fake,
+        );
+        let calls = fake.calls.borrow();
+        let s = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(calls[0], s(&["doctor", "--json"]));
+        assert_eq!(calls[1], s(&["env", "set", "game", "--avx", "on", "--shell", "off", "--dpi", "192", "--json"]));
+        assert_eq!(calls[2], s(&["runtime", "install", "--json"]));
+        assert_eq!(calls[3], s(&["env", "create", "game", "--graphics", "dxmt"]));
+        assert_eq!(calls[4], s(&["run", "game", "C:\\Game\\game.exe", "-windowed"]));
+    }
+
+    #[test]
+    fn bad_arguments_are_tool_errors() {
+        let fake = Fake::default();
+        let call = |args: &str| {
+            let line = format!(r#"{{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{{"name":"{args}}}}}"#);
+            reply(&line, &fake)["result"].clone()
+        };
+        for bad in [
+            r#"env_set","arguments":{"name":"game"}"#,
+            r#"env_set","arguments":{"name":"--force","avx":true}"#,
+            r#"env_set","arguments":{"name":"game","dpi":1000}"#,
+            r#"env_set","arguments":{"name":"game","avx":"yes"}"#,
+            r#"env_create","arguments":{}"#,
+            r#"run","arguments":{"env":"game"}"#,
+            r#"run","arguments":{"env":"game","program":"x.exe","args":["--json"]}"#,
+        ] {
+            let r = call(bad);
+            assert_eq!(r["isError"], true, "{bad}");
+        }
+        assert!(fake.calls.borrow().is_empty());
+        // 命令失败：stderr 作为错误返回
+        let failing = Fake { fail: true, ..Default::default() };
+        let r = reply(r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"env_list"}}"#, &failing);
+        assert_eq!(r["result"]["isError"], true);
+        assert_eq!(r["result"]["content"][0]["text"], "错误：没有环境 x");
+    }
+}

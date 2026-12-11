@@ -12,7 +12,7 @@
 | M3 启动器 | 一键装 Windows 版 Steam（从 Valve 官方下载）、按游戏的配置档、手柄 | 进行中：Steam 能装能更新，登录窗口的黑屏查明并修好（k4）；登录要用户本人，之后测主窗口和游戏 |
 | M4 性能 | msync、AVX 声明、性能核优先、帧时间监控、可复现的跑分（与 CrossOver、Whisky 等对比，如实公布） | 部分完成：msync、AVX 默认不声明、32 位 SSE 浮点、DXMT 帧延迟修复、Retina 按主屏；还没有帧时间监控和对比跑分 |
 | M5 界面 | 「虚拟系统」窗口（Wine 虚拟桌面）→ 原生 Mac 界面：环境列表、游戏库、设置 | 未开始 |
-| M6 Claude 控制 | MCP（stdio + 局域网 Bearer）、`share`、`connect`、launchd 自启自愈 | 未开始 |
+| M6 Claude 控制 | MCP（stdio + 局域网 Bearer）、`share`、`connect`、launchd 自启自愈 | 进行中：本机 stdio 的 `keainie mcp` 可用（ADR 0038） |
 | M7 可选虚拟机 | QEMU + HVF 运行时，给有 Windows 许可证或兼容层跑不了的软件用（见 research/qemu-hvf-m2.md） | 未开始 |
 
 ## 已知的硬限制（如实写在 README）

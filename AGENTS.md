@@ -100,6 +100,19 @@ keainie env set <名字> --graphics auto        # auto：能用 DXMT 就用，�
   程序崩溃时不弹对话框：崩溃信息和调用栈写在日志里，`run` 返回非零退出码。
 - 出问题请如实报告，附上日志。
 
+## 给 Claude 用（MCP）
+
+`keainie mcp` 是本机 stdio 上的 MCP 服务端，工具：doctor、runtime_list、runtime_available、runtime_install、
+component_available、component_install、env_list、env_create、env_set、run。每个工具调用的就是对应的 `--json` 子命令，
+结果一样。没有删环境的工具（只在用户本人要删时用命令行）。`run` 不等程序结束：约 2 秒后返回进程号和日志路径，
+很快结束的程序直接返回退出码。
+
+接到 Claude 是改 Claude 的配置，**由用户本人做**，把命令给用户：
+
+- Claude Code：`claude mcp add keainie -- keainie mcp`
+- Claude 桌面版：先 ⌘Q 完全退出 Claude，在 `~/Library/Application Support/Claude/claude_desktop_config.json` 的
+  `mcpServers` 里加 `"keainie": { "command": "<which keainie 的输出>", "args": ["mcp"] }`（桌面版找不到 PATH，要写完整路径），再打开 Claude。
+
 ## Chromium 做界面的程序（Steam、CEF、Electron）
 
 - 窗口整个是黑的：Chromium 默认在单独的 GPU 进程里往主进程的窗口上画，Wine 的 Mac 驱动不支持别的进程往窗口上画（ADR 0035）。

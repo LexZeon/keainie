@@ -3,6 +3,7 @@
 //! 每个子命令都可以重复运行；给 agent 用的子命令都有 `--json`。
 
 mod doctor;
+mod mcp;
 
 use std::process::{Command, ExitCode};
 
@@ -39,6 +40,8 @@ Keainie（可爱捏）：在 Apple 芯片的 Mac 上运行 Windows 游戏和软�
                                           删除环境：先停掉里面的程序，再整个移到废纸篓（可以在访达里放回）；
                                           运行时不可用、没法确认程序都停了时要加 --force
   keainie run <环境> <程序> [参数…]         在环境里启动程序
+  keainie mcp                             在 stdin/stdout 上提供 MCP 服务（给 Claude 这类客户端用）：
+                                          自检、装运行时和组件、建环境、改设置、启动程序；不能删环境
 
 图形后端：auto（默认：能用 DXMT 就用，否则 wined3d）、dxmt（D3D10/11 → Metal）、wined3d（Wine 自带，走 OpenGL）。
 dxvk-moltenvk、d3dmetal-user 还没实现。
@@ -325,6 +328,10 @@ fn real_main() -> Result<ExitCode> {
         }
         ["run", name, program, rest @ ..] => {
             run_program(&home, name, program, rest)?;
+            Ok(ExitCode::SUCCESS)
+        }
+        ["mcp"] => {
+            mcp::serve(&home)?;
             Ok(ExitCode::SUCCESS)
         }
         _ => bail!("不认识的命令：{}。运行 keainie help 查看用法", pos.join(" ")),

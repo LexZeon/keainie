@@ -6,7 +6,7 @@
   不需要 Windows 许可证。
 - **每个游戏一个隔离环境**：互不影响，按游戏单独调性能参数。
 - **用满硬件**：图形走 Metal、msync 同步、Retina 原生分辨率、性能核优先，每项优化都附实测数字。
-- **给 Claude 用**：每个命令都有 `--json`，以后会提供 MCP 控制（见路线图）。
+- **给 Claude 用**：每个命令都有 `--json`；`keainie mcp` 是本机的 MCP 服务端，Claude 可以直接自检、装运行时、建环境、启动程序。
 
 Keainie 只是管理器：Wine、图形翻译层等组件都由它从各自的官方渠道下载到你自己的机器上，仓库里不打包任何第三方二进制。
 为了用上 DXMT 和 msync，Keainie 还从 CodeWeavers 公开的 CrossOver LGPL 源码自建 Wine（补丁和构建脚本都在仓库里）。
@@ -38,7 +38,8 @@ D3D11 通过 DXMT 走 Metal 已经在本机跑通：默认安装的就是 Keaini
 | Steam（Windows 版） | 能装能更新：官方安装包静默安装 2 秒，首次自动更新约 30 秒。登录窗口全黑的原因已查明（Chromium 跨进程往窗口上画），修复随 Keainie Wine k4 发布；**登录和买游戏要用户本人**，登录后的主窗口和游戏还没测（[数据](docs/research/steam.md)） |
 | Chromium 做界面的程序（CEF、Electron） | 同样的黑窗口问题；在参数里加 `--in-process-gpu` 就好，k4 起由 Steam 等程序启动的会按名单自动加（见 AGENTS.md） |
 | Windows 任务栏和开始菜单（`env set --shell on`） | 本机实测：在 Mac 桌面上显示，不影响程序看到的屏幕和分辨率（[数据](docs/research/shell.md)）；要 Keainie Wine k5 起（还没发布） |
-| D3D12、原生界面、MCP | 未开始，见 [路线图](docs/ROADMAP.md) |
+| `keainie mcp`（本机 stdio） | 可用：10 个工具（不能删环境），官方 MCP inspector 实测通过；怎么接到 Claude 见 AGENTS.md |
+| D3D12、原生界面、局域网 MCP | 未开始，见 [路线图](docs/ROADMAP.md) |
 
 ## 做不到的事（如实说明）
 

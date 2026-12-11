@@ -41,3 +41,4 @@
 | [0035](0035-chromium-in-process-gpu.md) | Chromium 程序的 GPU 放在浏览器进程里做（Steam 黑窗口），由 Keainie Wine 加 `--in-process-gpu` | 已采纳 |
 | [0036](0036-retina-follows-main-display.md) | 新环境的 Retina 模式和 DPI 按主屏定；`env set --retina` | 已采纳 |
 | [0037](0037-windows-shell-without-virtual-desktop.md) | Windows 外壳（任务栏、开始菜单）直接放在 Mac 桌面上，不建虚拟桌面；`env set --shell` | 已采纳 |
+| [0038](0038-mcp-stdio-wraps-cli.md) | `keainie mcp`：本机 stdio 上的 MCP 服务端，每个工具调用 keainie 自己的子命令；不能删环境 | 已采纳 |

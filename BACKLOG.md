@@ -16,7 +16,6 @@
 | B40 | 真实的 Chromium 界面启动器（Epic、EA app、Ubisoft Connect、Battle.net）实测，通过的加进默认名单。一般的 CEF 程序已经用 cefclient 验证（同样的问题，同样的修法）；启动器安装时多半要接受许可协议，等用户要用时由用户装 | 3 | 3 | 1.0 | 等用户要用某个启动器 |
 | B43 | M5 第一步：Windows 任务栏和开始菜单。`env set --shell` 和补丁 0004 做完（ADR 0037），剩下：随 k5 发布、钉进默认运行时后实测 | 4 | 2 | 2.0 | 进行中：等 k5 |
 | B44 | Keainie Wine k5：补丁 0004（外壳）加上之后攒下的补丁（比如 B33 用户名）；k4 发布、钉好以后再打标签，不和 k4 抢 CI | 3 | 1 | 3.0 | 等 k4 |
-| B42 | M6 第一步：`keainie mcp`（stdio），把 doctor、runtime、env、run 做成 MCP 工具，让 Claude 直接管环境；只做本机 stdio，局域网和 `connect` 以后再说 | 4 | 3 | 1.3 | 待做 |
 | B12 | M3 启动器 / Steam | — | — | — | 顾问一直没回复；按授权自主推进，先做 B30 |
 
 ## 已完成
@@ -54,3 +53,4 @@
 - B31 Steam 登录窗口全黑：原因是 Chromium 的 GPU 进程跨进程往浏览器进程的窗口上画，Wine Mac 驱动不支持；加 `--in-process-gpu` 验证通过（ADR 0035，实现见 B39）：cc76050
 - B36 普通显示器上 Wine 的 Retina 模式一律按 2 倍画（源码确认）：新环境按主屏缩放系数定 Retina 和 DPI，加 `env set --retina`，doctor 提示对不上的环境；顺带修好新环境建好后马上运行的程序拿到旧屏幕大小（ADR 0036）：341c6a0
 - B41 README 的「进度」和路线图跟上现状（D3D9、Retina/DPI、程序重启、Steam、Chromium 程序；M2 完成、M3 进行中、M4 部分完成）：本轮提交
+- B42 `keainie mcp`（本机 stdio，10 个工具，调用自己的 `--json` 子命令，不能删环境；ADR 0038）：本轮提交。后续：`keainie connect`（写 Claude 的配置，用户本人运行）、局域网 Bearer
