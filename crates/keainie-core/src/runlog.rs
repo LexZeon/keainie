@@ -11,119 +11,227 @@ pub const HEADER_END: &str = "==== 下面是程序的输出 ====";
 /// 抹掉的值换成这个。
 pub const HIDDEN: &str = "<隐藏>";
 
-/// 名字里带这些词（不分大小写）的参数，值不写进日志。宁可多抹：`-keyboard=us` 也会被抹掉，不要紧。
+/// 名字里带这些词的值不写进日志，比较时忽略大小写。
 const SECRET_WORDS: &[&str] = &[
     "token", "auth", "password", "passwd", "pwd", "ticket", "session", "secret", "key", "code", "cookie", "user",
     "account", "login", "email",
 ];
 
-/// 显示值的环境变量前缀（图形、Wine 本身的调试开关）；别的只写名字，值可能是路径、账号或者密钥。
+/// 通常能显示值的环境变量前缀（图形、Wine 本身的调试开关）。
 pub const SHOWN_VARS: &[&str] = &["WINE", "DXVK", "DXMT", "MTL_", "MVK_", "KEAINIE", "VKD3D"];
 
 fn secret_name(name: &str) -> bool {
     let lower = name.to_ascii_lowercase();
-    SECRET_WORDS.iter().any(|w| lower.contains(w))
+    !matches!(lower.trim_start_matches('-'), "keyboard" | "codepage")
+        && (name == "-p" || SECRET_WORDS.iter().any(|w| lower.contains(w)))
 }
 
-fn name_char(c: char) -> bool {
-    c.is_ascii_alphanumeric() || c == '_' || c == '-' || c == '.'
+/// 即使前缀在名单里，带凭证的变量也只显示名字。
+pub fn show_var(name: &str) -> bool {
+    let upper = name.to_ascii_uppercase();
+    SHOWN_VARS.iter().any(|p| upper.starts_with(p)) && !secret_name(name)
 }
 
-/// 文字里 `名字=值` 的值、`-名字 值` 后面的值，名字可疑的换成 [`HIDDEN`]。名字是字母、数字、`_`、`-`、`.`；
-/// 值一直到空白或 `&`、`;`、`,`、引号为止（网址里的 `?ticket=…&a=b` 也管用）。
+fn name_byte(c: u8) -> bool {
+    c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-' | b'.')
+}
+
+/// 值带引号时读到配对的引号，含空格的口令也要整个抹掉。遇到行尾就停。
+fn value_len(s: &str, query: bool) -> usize {
+    // 环境变量在诊断报告里以顿号分隔，已遮住的变量后面还可能有有用的设置。
+    for hidden in [HIDDEN, "<已隐藏>"] {
+        if s.strip_prefix(hidden).is_some_and(|tail| tail.starts_with('、')) {
+            return hidden.len();
+        }
+    }
+    let Some(quote @ (b'"' | b'\'')) = s.bytes().next() else {
+        return s
+            .find(|c: char| c.is_whitespace() || matches!(c, '"' | '\'') || (query && matches!(c, '&' | '#')))
+            .unwrap_or(s.len());
+    };
+    let mut escaped = false;
+    for (i, b) in s.bytes().enumerate().skip(1) {
+        if matches!(b, b'\r' | b'\n') {
+            return i;
+        }
+        if b == quote && !escaped {
+            return i + 1;
+        }
+        escaped = b == b'\\' && !escaped;
+    }
+    s.len()
+}
+
+fn redact_value(out: &mut String, value: &str) {
+    if matches!(value, "<已隐藏>" | HIDDEN) {
+        out.push_str(value);
+    } else if !value.is_empty() {
+        out.push_str(HIDDEN);
+    }
+}
+
+/// Steam 的启动器常用公开的游戏编号；其他链接可能直接带服务器口令、账户或启动参数。
+fn public_steam_app(link: &str) -> bool {
+    let Some((verb, id)) = link.split_once('/') else { return false };
+    ["rungameid", "run", "install"].iter().any(|v| verb.eq_ignore_ascii_case(v))
+        && id.bytes().all(|b| b.is_ascii_digit())
+        && id.parse::<u32>().is_ok()
+}
+
+/// 抹掉程序自己打印的命令行、环境变量、HTTP 认证头、网址参数和 Steam 链接里的凭证。
 pub fn hide_text(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
-    let chars: Vec<char> = text.chars().collect();
-    let mut i = 0;
-    while i < chars.len() {
-        let c = chars[i];
-        if c == '=' {
-            // 往回找名字
-            let mut s = out.len();
-            for ch in out.chars().rev() {
-                if !name_char(ch) {
-                    break;
-                }
-                s -= ch.len_utf8();
-            }
-            let secret = s < out.len() && secret_name(&out[s..]);
-            out.push('=');
-            i += 1;
-            // 已经是 `<隐藏>` 这类占位的不再换
-            if secret && chars.get(i) != Some(&'<') {
-                let start = i;
-                while i < chars.len() && !value_end(chars[i]) {
-                    i += 1;
-                }
-                if i > start {
-                    out.push_str(HIDDEN);
-                }
-            }
+    let mut rest = text;
+    while !rest.is_empty() {
+        let len = rest.bytes().take_while(|&b| name_byte(b)).count();
+        if len == 0 {
+            let c = rest.chars().next().unwrap();
+            out.push(c);
+            rest = &rest[c.len_utf8()..];
             continue;
         }
-        // `-名字 值` / `--名字 值`：前面是开头或空白
-        if c == '-' && (i == 0 || chars[i - 1].is_whitespace()) {
-            let mut j = i;
-            while j < chars.len() && chars[j] == '-' {
-                j += 1;
+        let (name, tail) = rest.split_at(len);
+        let before = &text[..text.len() - rest.len()];
+        out.push_str(name);
+        rest = tail;
+
+        if name.eq_ignore_ascii_case("steam") && rest.starts_with("://") {
+            out.push_str("://");
+            rest = &rest[3..];
+            let n = value_len(rest, false);
+            if public_steam_app(&rest[..n]) {
+                out.push_str(&rest[..n]);
+            } else {
+                redact_value(&mut out, &rest[..n]);
             }
-            let name_start = j;
-            while j < chars.len() && name_char(chars[j]) {
-                j += 1;
-            }
-            let name: String = chars[name_start..j].iter().collect();
-            if !name.is_empty() && j < chars.len() && chars[j] == ' ' && secret_name(&name) {
-                let v = j + 1;
-                if v < chars.len() && !matches!(chars[v], '-' | '<') && !chars[v].is_whitespace() {
-                    out.extend(&chars[i..=j]);
-                    out.push_str(HIDDEN);
-                    i = v;
-                    while i < chars.len() && !value_end(chars[i]) {
-                        i += 1;
-                    }
-                    continue;
-                }
-            }
+            rest = &rest[n..];
+            continue;
         }
-        out.push(c);
-        i += 1;
+        if (name.eq_ignore_ascii_case("Authorization") || name.eq_ignore_ascii_case("Proxy-Authorization"))
+            && rest.starts_with(':')
+        {
+            // 一个认证头可能有几个字段（例如 Digest）。在同一行内整个抹掉。
+            let start = 1 + rest[1..].bytes().take_while(|b| matches!(b, b' ' | b'\t')).count();
+            out.push_str(&rest[..start]);
+            rest = &rest[start..];
+            let end = rest.find(['\r', '\n']).unwrap_or(rest.len());
+            redact_value(&mut out, &rest[..end]);
+            rest = &rest[end..];
+            continue;
+        }
+        if !secret_name(name) {
+            continue;
+        }
+        let query = before.ends_with(['?', '&']);
+        if rest.starts_with('=') {
+            out.push('=');
+            rest = &rest[1..];
+        } else if rest.starts_with(':') && before.ends_with('/') {
+            out.push(':');
+            rest = &rest[1..];
+        } else if name.starts_with('-') && rest.starts_with([' ', '\t']) {
+            let end = rest.bytes().take_while(|b| matches!(b, b' ' | b'\t')).count();
+            out.push_str(&rest[..end]);
+            rest = &rest[end..];
+            if rest.starts_with('-') && name != "-p" {
+                continue;
+            }
+        } else {
+            continue;
+        }
+        let n = value_len(rest, query);
+        redact_value(&mut out, &rest[..n]);
+        rest = &rest[n..];
     }
     out
 }
 
-fn value_end(c: char) -> bool {
-    c.is_whitespace() || matches!(c, '&' | ';' | ',' | '"' | '\'')
-}
-
-/// 程序参数：每一个先按 [`hide_text`] 处理；单独的 `-名字`、`--名字`、`/名字` 名字可疑时，下一个参数整个换掉；
-/// `/名字:值`（Windows 的写法）名字可疑时换掉冒号后面的。
+/// argv 已经分好：参数名可疑时整个值都抹掉，空格、引号、& 等也可能是口令的一部分。
 pub fn hide_args(args: &[String]) -> Vec<String> {
     let mut out = Vec::with_capacity(args.len());
     let mut hide_next = false;
-    for a in args {
+    for arg in args {
+        let split = if arg.starts_with('/') { arg.find(['=', ':']) } else { arg.find('=') };
+        let name = &arg[..split.unwrap_or(arg.len())];
+        let secret = name.trim_start_matches('/').bytes().all(name_byte) && secret_name(name);
         if hide_next {
-            hide_next = false;
-            if !a.starts_with('-') {
-                out.push(HIDDEN.to_string());
+            out.push(HIDDEN.to_owned());
+        } else if let Some(i) = split.filter(|_| secret) {
+            out.push(format!("{}{HIDDEN}", &arg[..=i]));
+        } else {
+            out.push(hide_text(arg));
+        }
+        hide_next = secret && split.is_none() && arg.starts_with(['-', '/']);
+    }
+    out
+}
+
+/// 隐去文本中的邮箱地址，保留句末标点。
+pub fn emails(s: &str) -> String {
+    let b = s.as_bytes();
+    let local = |c: u8| c.is_ascii_alphanumeric() || b"._%+-".contains(&c);
+    let domain = |c: u8| c.is_ascii_alphanumeric() || c == b'.' || c == b'-';
+    let (mut out, mut last, mut i) = (String::with_capacity(s.len()), 0, 0);
+    while i < b.len() {
+        if b[i] == b'@' {
+            let mut l = i;
+            while l > last && local(b[l - 1]) {
+                l -= 1;
+            }
+            let mut r = i + 1;
+            while r < b.len() && domain(b[r]) {
+                r += 1;
+            }
+            while r > i + 1 && matches!(b[r - 1], b'.' | b'-') {
+                r -= 1;
+            }
+            let d = &s[i + 1..r];
+            let tld = d.rsplit('.').next().unwrap_or_default();
+            if l < i
+                && d.contains('.')
+                && !d.starts_with('.')
+                && tld.len() >= 2
+                && tld.bytes().all(|c| c.is_ascii_alphabetic())
+            {
+                out.push_str(&s[last..l]);
+                out.push_str("<邮箱>");
+                (last, i) = (r, r);
                 continue;
             }
         }
-        let flag = a.strip_prefix("--").or_else(|| a.strip_prefix('-')).or_else(|| a.strip_prefix('/'));
-        match flag {
-            Some(name) if !name.contains('=') => {
-                if let Some((n, _)) = name.split_once(':').filter(|(n, _)| a.starts_with('/') && !n.is_empty()) {
-                    if secret_name(n) {
-                        out.push(format!("/{n}:{HIDDEN}"));
-                        continue;
-                    }
-                } else if name.chars().all(name_char) && secret_name(name) {
-                    hide_next = true;
-                }
-                out.push(a.clone());
-            }
-            _ => out.push(hide_text(a)),
+        i += 1;
+    }
+    out.push_str(&s[last..]);
+    out
+}
+
+/// 斜杠后面 `Users\<一段>`、`Users/<一段>` 的那一段，不管多长都换掉：用户名不到 3 个字符时不按名字换，
+/// 但 Wine 的路径（`Z:\Users\al\…`、`\\?\unix\Users\al\…`）里还是有它。和 bench.sh 的规则一样（ADR 0073）。
+pub fn user_dirs(s: &str) -> String {
+    let (lower, b) = (s.to_ascii_lowercase(), s.as_bytes());
+    let sep = |c: u8| c == b'/' || c == b'\\';
+    let (mut out, mut last, mut from) = (String::with_capacity(s.len()), 0, 0);
+    while let Some(off) = lower[from..].find("users") {
+        let p = from + off;
+        let q = p + "users".len();
+        from = q;
+        if p == 0 || !sep(b[p - 1]) || q >= b.len() || !sep(b[q]) {
+            continue;
+        }
+        let start = q + 1;
+        let mut end = start;
+        while end < b.len() && !sep(b[end]) && !b[end].is_ascii_whitespace() && !matches!(b[end], b'"' | b'\'') {
+            end += 1;
+        }
+        // 已经换成占位符的（<用户名>）不再换
+        if end > start && b[start] != b'<' {
+            out.push_str(&s[last..start]);
+            out.push_str("<用户名>");
+            last = end;
+            from = end;
         }
     }
+    out.push_str(&s[last..]);
     out
 }
 
@@ -135,14 +243,7 @@ pub fn join_args(args: &[String]) -> String {
 /// 环境里用户自己设的变量：图形、Wine 的显示值，别的只写名字。
 pub fn vars_text(env: &BTreeMap<String, String>) -> String {
     env.iter()
-        .map(|(k, v)| {
-            let upper = k.to_ascii_uppercase();
-            if SHOWN_VARS.iter().any(|p| upper.starts_with(p)) {
-                format!("{k}={}", hide_text(v))
-            } else {
-                format!("{k}={HIDDEN}")
-            }
-        })
+        .map(|(k, v)| if show_var(k) { format!("{k}={}", hide_text(v)) } else { format!("{k}={HIDDEN}") })
         .collect::<Vec<_>>()
         .join(" ")
 }
@@ -165,14 +266,14 @@ pub fn header(h: &Header) -> String {
         s.push_str(&format!("参数：{}\n", join_args(&hide_args(h.args))));
     }
     if let Some(cwd) = h.cwd {
-        s.push_str(&format!("工作目录：{cwd}\n"));
+        s.push_str(&format!("工作目录：{}\n", hide_text(cwd)));
     }
-    s.push_str(&format!("设置：{}\n", h.settings));
+    s.push_str(&format!("设置：{}\n", hide_text(h.settings)));
     if !h.vars.is_empty() {
         s.push_str(&format!("环境变量：{}\n", vars_text(h.vars)));
     }
-    s.push_str(&format!("WINEDEBUG：{}\n{HEADER_END}\n", h.winedebug));
-    s
+    s.push_str(&format!("WINEDEBUG：{}\n{HEADER_END}\n", hide_text(h.winedebug)));
+    user_dirs(&emails(&s))
 }
 
 /// 本地时间，例如 `2026-12-11 14:00:00 +0800`（`/bin/date`，约 2 毫秒）；拿不到就写 Unix 秒数。
@@ -271,6 +372,72 @@ mod tests {
         assert_eq!(hide_text("TOKEN=<已隐藏> -token <隐藏>"), "TOKEN=<已隐藏> -token <隐藏>");
         // 中文、等号开头都不出错
         assert_eq!(hide_text("=值 名字=值"), "=值 名字=值");
+    }
+
+    #[test]
+    fn short_password_flag_hides_the_following_argument() {
+        assert_eq!(hide_args(&s(&["-p", "合成 口令", "-width", "800"])), s(&["-p", HIDDEN, "-width", "800"]));
+        assert_eq!(hide_text("game -p   调试口令 -width 800"), "game -p   <隐藏> -width 800");
+    }
+
+    #[test]
+    fn ordinary_keyboard_and_codepage_values_stay_visible() {
+        let public = s(&["-keyboard=us", "--codepage", "65001"]);
+        assert_eq!(hide_args(&public), public);
+        assert_eq!(hide_text("-keyboard us --codepage=65001"), "-keyboard us --codepage=65001");
+    }
+
+    #[test]
+    fn authorization_header_hides_credentials_on_one_line() {
+        assert_eq!(hide_text("trace aUtHoRiZaTiOn:  Bearer SAMPLE.123\nnext"), "trace aUtHoRiZaTiOn:  <隐藏>\nnext");
+        let args = s(&["-H", "Authorization: Basic SAMPLE"]);
+        assert_eq!(hide_args(&args), s(&["-H", "Authorization: <隐藏>"]));
+    }
+
+    #[test]
+    fn secret_argument_values_are_hidden_in_full() {
+        let args = s(&["--Password=sample part", "--auth-token=a&b", "--ticket", "-sample-value"]);
+        assert_eq!(hide_args(&args), s(&["--Password=<隐藏>", "--auth-token=<隐藏>", "--ticket", HIDDEN]));
+        assert_eq!(
+            hide_args(&s(&["/password:sample=value", "-p", "-sample-token"])),
+            s(&["/password:<隐藏>", "-p", HIDDEN])
+        );
+        assert_eq!(hide_text(r#"ticket="sample with spaces" other=ok"#), "ticket=<隐藏> other=ok");
+        assert_eq!(hide_text("https://site.test/?ToKeN=sample&lang=zh"), "https://site.test/?ToKeN=<隐藏>&lang=zh");
+    }
+
+    #[test]
+    fn steam_links_only_show_a_simple_public_app_id() {
+        assert_eq!(hide_text("open STEAM://connect/sample:42/sample-pass now"), "open STEAM://<隐藏> now");
+        assert_eq!(hide_text("steam://rungameid/42"), "steam://rungameid/42");
+        assert_eq!(hide_text("steam://run/42//sample/"), "steam://<隐藏>");
+    }
+
+    #[test]
+    fn sensitive_environment_names_override_debug_prefixes() {
+        let vars = BTreeMap::from([
+            ("WINE_TEST_TOKEN".into(), "sample-token".into()),
+            ("DXMT_API_KEY".into(), "sample-key".into()),
+            ("DXMT_LOG_LEVEL".into(), "info".into()),
+        ]);
+        assert_eq!(vars_text(&vars), "DXMT_API_KEY=<隐藏> DXMT_LOG_LEVEL=info WINE_TEST_TOKEN=<隐藏>");
+    }
+
+    #[test]
+    fn header_hides_emails_and_user_directories() {
+        let vars = BTreeMap::new();
+        let args = s(&["--contact", "demo@example.test", "/Users/SamplePerson/installer"]);
+        let text = header(&Header {
+            when: "now",
+            program: "/Users/SamplePerson/bin/game.exe",
+            args: &args,
+            cwd: Some(r"Z:\Users\SamplePerson\Games"),
+            settings: "dxmt",
+            vars: &vars,
+            winedebug: "-all",
+        });
+        assert!(!text.contains("SamplePerson") && !text.contains("demo@example.test"));
+        assert!(text.contains("game.exe") && text.contains("<邮箱>"));
     }
 
     #[test]

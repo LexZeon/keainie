@@ -5,6 +5,7 @@ use std::io::{Read, Seek, SeekFrom, Write as _};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
+use keainie_core::runlog::{emails, hide_text, show_var, user_dirs};
 use keainie_core::{EnvConfig, Home, Runtime};
 
 /// 放最新的几个日志、每个放最后几行、一行最多几个字。
@@ -13,8 +14,6 @@ const LOG_LINES: usize = 150;
 const LINE_CHARS: usize = 400;
 /// 每个日志只读最后这么多字节：Wine 的日志可能有几百 MB。
 const TAIL_BYTES: u64 = 512 * 1024;
-/// 这些前缀的环境变量照原样写：都是 Wine、图形层、Keainie 自己的开关。别的（可能是令牌、账号）只写名字。
-use keainie_core::runlog::SHOWN_VARS;
 
 /// 抹掉隐私：Mac 的用户目录、用户名、电脑名、邮箱、Steam 账号、IP 地址。
 /// 宁可多抹：报告是要贴到公开的 issue 里的。
@@ -88,15 +87,15 @@ impl Redactor {
     }
 
     pub fn apply(&self, s: &str) -> String {
-        let mut out = emails(s);
+        // 先抹命令行和认证头，再用本机信息抹用户名等。
+        let mut out = emails(&hide_text(s));
         if !self.home.is_empty() {
             out = replace_word(&out, &self.home, "~");
         }
         for (w, label) in &self.words {
             out = replace_word(&out, w, label);
         }
-        // 第二道保险：参数里的登录凭证（运行日志写的时候已经抹过一次，B88）
-        numbers(&steam_accounts(&user_dirs(&keainie_core::runlog::hide_text(&out))))
+        numbers(&steam_accounts(&user_dirs(&out)))
     }
 }
 
@@ -137,74 +136,6 @@ fn replace_word(hay: &str, needle: &str, label: &str) -> String {
         }
     }
     out.push_str(&hay[last..]);
-    out
-}
-
-fn emails(s: &str) -> String {
-    let b = s.as_bytes();
-    let local = |c: u8| c.is_ascii_alphanumeric() || b"._%+-".contains(&c);
-    let domain = |c: u8| c.is_ascii_alphanumeric() || c == b'.' || c == b'-';
-    let (mut out, mut last, mut i) = (String::with_capacity(s.len()), 0, 0);
-    while i < b.len() {
-        if b[i] == b'@' {
-            let mut l = i;
-            while l > last && local(b[l - 1]) {
-                l -= 1;
-            }
-            let mut r = i + 1;
-            while r < b.len() && domain(b[r]) {
-                r += 1;
-            }
-            while r > i + 1 && matches!(b[r - 1], b'.' | b'-') {
-                r -= 1;
-            }
-            let d = &s[i + 1..r];
-            let tld = d.rsplit('.').next().unwrap_or_default();
-            if l < i
-                && d.contains('.')
-                && !d.starts_with('.')
-                && tld.len() >= 2
-                && tld.bytes().all(|c| c.is_ascii_alphabetic())
-            {
-                out.push_str(&s[last..l]);
-                out.push_str("<邮箱>");
-                (last, i) = (r, r);
-                continue;
-            }
-        }
-        i += 1;
-    }
-    out.push_str(&s[last..]);
-    out
-}
-
-/// 斜杠后面 `Users\<一段>`、`Users/<一段>` 的那一段，不管多长都换掉：用户名不到 3 个字符时不按名字换，
-/// 但 Wine 的路径（`Z:\Users\al\…`、`\\?\unix\Users\al\…`）里还是有它。和 bench.sh 的规则一样（ADR 0073）。
-fn user_dirs(s: &str) -> String {
-    let (lower, b) = (s.to_ascii_lowercase(), s.as_bytes());
-    let sep = |c: u8| c == b'/' || c == b'\\';
-    let (mut out, mut last, mut from) = (String::with_capacity(s.len()), 0, 0);
-    while let Some(off) = lower[from..].find("users") {
-        let p = from + off;
-        let q = p + "users".len();
-        from = q;
-        if p == 0 || !sep(b[p - 1]) || q >= b.len() || !sep(b[q]) {
-            continue;
-        }
-        let start = q + 1;
-        let mut end = start;
-        while end < b.len() && !sep(b[end]) && !b[end].is_ascii_whitespace() && !matches!(b[end], b'"' | b'\'') {
-            end += 1;
-        }
-        // 已经换成占位符的（<用户名>）不再换
-        if end > start && b[start] != b'<' {
-            out.push_str(&s[last..start]);
-            out.push_str("<用户名>");
-            last = end;
-            from = end;
-        }
-    }
-    out.push_str(&s[last..]);
     out
 }
 
@@ -310,7 +241,7 @@ pub fn report(home: &Home, r: &Redactor, input: &Input) -> (String, Vec<String>)
     let mut names = Vec::new();
     for (path, meta) in logs {
         let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-        let lines = tail_lines(&path, LOG_LINES);
+        let lines = tail_lines(&path, LOG_LINES, r);
         let _ =
             writeln!(s, "\n### {}（{}，{}，最后 {} 行）", r.apply(&name), size(meta.len()), age(&meta), lines.len());
         // 开头的启动记录（跑的是什么、什么设置）：日志长的话最后几行里看不到它
@@ -323,7 +254,7 @@ pub fn report(home: &Home, r: &Redactor, input: &Input) -> (String, Vec<String>)
             s.push_str("……\n");
         }
         for l in &lines {
-            s.push_str(&r.apply(l));
+            s.push_str(l);
             s.push('\n');
         }
         names.push(name);
@@ -361,18 +292,8 @@ fn env_lines(e: &EnvConfig) -> String {
         e.prefix_rev,
     );
     if !e.env.is_empty() {
-        let vars: Vec<String> = e
-            .env
-            .iter()
-            .map(|(k, v)| {
-                let upper = k.to_ascii_uppercase();
-                if SHOWN_VARS.iter().any(|p| upper.starts_with(p)) {
-                    format!("{k}={v}")
-                } else {
-                    format!("{k}=<已隐藏>")
-                }
-            })
-            .collect();
+        let vars: Vec<String> =
+            e.env.iter().map(|(k, v)| if show_var(k) { format!("{k}={v}") } else { format!("{k}=<已隐藏>") }).collect();
         let _ = writeln!(s, "    环境变量：{}", vars.join("、"));
     }
     if let Some(p) = &e.opened_from {
@@ -430,7 +351,7 @@ fn head_lines(path: &Path) -> Vec<String> {
     keainie_core::runlog::read_header(&text).map(|v| v.into_iter().map(str::to_string).collect()).unwrap_or_default()
 }
 
-pub fn tail_lines(path: &Path, n: usize) -> Vec<String> {
+fn tail_lines(path: &Path, n: usize, r: &Redactor) -> Vec<String> {
     let Ok(mut f) = std::fs::File::open(path) else { return Vec::new() };
     let len = f.metadata().map(|m| m.len()).unwrap_or(0);
     let start = len.saturating_sub(TAIL_BYTES);
@@ -450,8 +371,10 @@ pub fn tail_lines(path: &Path, n: usize) -> Vec<String> {
     lines[skip..]
         .iter()
         .map(|l| {
+            // 先抹再截：如果先截掉邮箱后缀，剩下的账号就认不出来了。
+            let l = r.apply(l);
             if l.chars().count() <= LINE_CHARS {
-                l.to_string()
+                l
             } else {
                 l.chars().take(LINE_CHARS).collect::<String>() + "（这一行太长，后面省略）"
             }
@@ -566,6 +489,38 @@ mod tests {
     }
 
     #[test]
+    fn second_pass_hides_credentials_in_program_output() {
+        let r = r();
+        let lines = [
+            ("Authorization: Bearer demo.a.b", "demo.a.b"),
+            ("run -p pass-example", "pass-example"),
+            ("steam://connect/demo.example:42/sample-key", "sample-key"),
+            (r#"--Password="example value""#, "example"),
+            ("https://site.test/?token=sample&lang=zh", "sample"),
+        ];
+        for (line, secret) in lines {
+            let shown = r.apply(line);
+            assert!(!shown.contains(secret), "{shown}");
+            assert_eq!(r.apply(&shown), shown);
+        }
+        assert_eq!(r.apply("-keyboard=us --codepage 65001"), "-keyboard=us --codepage 65001");
+    }
+
+    #[test]
+    fn report_redacts_personal_data_before_shortening_long_lines() {
+        let root = std::env::temp_dir().join(format!("keainie-diag-truncate-{}", std::process::id()));
+        let home = Home::at(root.clone());
+        std::fs::create_dir_all(home.logs()).unwrap();
+        let line = "x".repeat(LINE_CHARS - 13) + " demo.address@example.test";
+        std::fs::write(home.logs().join("test.log"), line).unwrap();
+        let input = Input { version: "", when: "", doctor: "", runtimes: "" };
+        let (text, _) = report(&home, &r(), &input);
+        std::fs::remove_dir_all(root).unwrap();
+        assert!(!text.contains("demo.address"));
+        assert!(text.contains("<邮箱>"));
+    }
+
+    #[test]
     fn hides_steam_login_and_nickname_from_the_env() {
         let root = std::env::temp_dir().join(format!("keainie-diag-steam-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
@@ -666,11 +621,11 @@ mod tests {
         text.push_str(&"长".repeat(2000));
         text.push('\n');
         std::fs::write(&p, &text).unwrap();
-        let tail = tail_lines(&p, 3);
+        let tail = tail_lines(&p, 3, &r());
         // MoltenVK 列的扩展名不算行数
         let vk = root.join("vk.log");
         std::fs::write(&vk, "a\nb\n\tVK_KHR_surface v25\n\tVK_EXT_metal_objects v2\nc\n").unwrap();
-        assert_eq!(tail_lines(&vk, 3), ["a", "b", "c"]);
+        assert_eq!(tail_lines(&vk, 3, &r()), ["a", "b", "c"]);
         assert_eq!((size(512), size(23_871), size(1_200_000)), ("512 字节".into(), "23 KB".into(), "1.1 MB".into()));
         assert_eq!(tail.len(), 3);
         assert_eq!(tail[0], "开头");
