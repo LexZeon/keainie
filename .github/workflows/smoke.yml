@@ -21,12 +21,21 @@ on:
     # 每周一次：运行器的 macOS 镜像会更新，钉死的运行时也可能因此出问题
     - cron: "17 3 * * 1"
 
+# 只读：冒烟测试不需要写仓库（ADR 0071）
+permissions:
+  contents: read
+
 jobs:
   smoke:
     runs-on: macos-15
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Rust（版本、组件见 rust-toolchain.toml）
+        run: rustup toolchain install && rustc --version
 
       - name: Rosetta 2（运行时是 x86_64 程序；只检查，不在这里安装）
         run: /usr/bin/arch -x86_64 /usr/bin/true
@@ -45,7 +54,7 @@ jobs:
           ls target/*-probe/
 
       # 装好的运行时和组件（下载包装好后就删了，所以缓存装好的目录）。钉死的版本变了，键就变。
-      - uses: actions/cache@v4
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: |
             ~/.keainie/runtimes
@@ -79,12 +88,14 @@ jobs:
       - name: 失败时看还有哪些进程
         if: failure()
         run: |
+          # 要进程的运行时长（etime），pgrep 给不出来
+          # shellcheck disable=SC2009
           ps -axo pid,etime,stat,command | grep -iE "wine|keainie|\.exe" | grep -v grep || true
           ls -la ~/.keainie/logs/ || true
 
       - name: 失败时上传日志
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: keainie-logs
           path: ~/.keainie/logs/

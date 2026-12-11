@@ -1,5 +1,6 @@
 # 从钉死的 DXMT 源码加 patches/dxmt/ 构建 Keainie 版 DXMT（scripts/build-dxmt.sh），打包成 tar.xz。
 # 手动触发时只上传构建产物；推送 dxmt-* 标签时发布到 GitHub Releases，同时附上打过补丁的完整源码包（LGPL）。
+# 构建作业只读；发布作业单独一个，只有它能写仓库（ADR 0071）。构建产物里也带源码包：公开仓库的 Actions 产物也算分发。
 # 链接用的 Wine 是我们自己发布的 Keainie Wine，加上 scripts/build-wine-devkit.sh 从同一份 CrossOver 源码编出的
 # winebuild 和导入库，不用别人的二进制，也不用整个重编 Wine。
 name: dxmt
@@ -10,18 +11,22 @@ on:
     tags: ["dxmt-*"]
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build:
     runs-on: macos-15
     timeout-minutes: 120
+    outputs:
+      name: ${{ steps.pack.outputs.name }}
     env:
       # 和 crates/keainie-wine/src/pins.rs 的默认运行时一致
       WINE_URL: https://github.com/LexZeon/keainie/releases/download/wine-cx26.3.0-k1/keainie-wine-cx26.3.0-k1.tar.xz
       WINE_SHA256: 8ab2d39666b0e71be6ec1b2ed023b117dc154d0b3ca104803485d51a39b2d410
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
 
       - name: Rosetta 2（LLVM 和 Wine 的构建工具是 x86_64 的；只检查，不在这里安装）
         run: /usr/bin/arch -x86_64 /usr/bin/true
@@ -37,7 +42,7 @@ jobs:
       - name: LLVM 缓存的键（LLVM 的提交、最低系统版本和安装目录格式）
         run: echo "LLVM_KEY=$(grep -E '^(LLVM_SHA|LLVM_LAYOUT|export MACOSX_DEPLOYMENT_TARGET)=' scripts/build-dxmt.sh | shasum | cut -c1-16)" >> "$GITHUB_ENV"
 
-      - uses: actions/cache@v4
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ${{ runner.temp }}/dxmt/llvm-install
           key: llvm15-x86_64-${{ env.LLVM_KEY }}
@@ -56,6 +61,7 @@ jobs:
         run: scripts/build-dxmt.sh "$RUNNER_TEMP/dxmt" "$RUNNER_TEMP/wine-devkit/devkit"
 
       - name: 打包
+        id: pack
         run: |
           work="$RUNNER_TEMP/dxmt"
           cd "$work/dist"
@@ -75,19 +81,38 @@ jobs:
           shasum -a 256 "$asset-source.tar.gz" | tee "$asset-source.tar.gz.sha256"
           stat -f '%z %N' "$asset.tar.xz" "$asset-source.tar.gz"
           echo "NAME=$asset" >> "$GITHUB_ENV"
+          echo "name=$asset" >> "$GITHUB_OUTPUT"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: ${{ env.NAME }}
+          if-no-files-found: error
           path: |
             ${{ runner.temp }}/${{ env.NAME }}.tar.xz
             ${{ runner.temp }}/${{ env.NAME }}.tar.xz.sha256
+            ${{ runner.temp }}/${{ env.NAME }}-source.tar.gz
+            ${{ runner.temp }}/${{ env.NAME }}-source.tar.gz.sha256
+
+  # 只有推送 dxmt-* 标签时才发布；这个作业能写仓库，但不运行构建脚本，只把构建作业的产物传到发布页
+  release:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/dxmt-')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: ${{ needs.build.outputs.name }}
+          path: ${{ runner.temp }}/release
 
       - name: 发布
-        if: startsWith(github.ref, 'refs/tags/dxmt-')
         env:
           GH_TOKEN: ${{ github.token }}
+          NAME: ${{ needs.build.outputs.name }}
         run: |
+          (cd "$RUNNER_TEMP/release" && sha256sum -c "$NAME.tar.xz.sha256" "$NAME-source.tar.gz.sha256")
           cat > "$RUNNER_TEMP/notes.md" <<EOF
           Keainie 版 DXMT：DXMT（https://github.com/3Shain/dxmt ，LGPL-2.1-or-later）的官方源码，加上 Keainie 的补丁。
           需要 Keainie Wine（\`keainie runtime install\` 的默认运行时），用 \`keainie component install dxmt\` 安装。
@@ -99,6 +124,6 @@ jobs:
           对应源码：本页附件 *-source.tar.gz（打过补丁的 DXMT，含子模块），构建脚本 scripts/build-dxmt.sh（提交 ${GITHUB_SHA}）。
           包里还有静态链接的 LLVM（Apache-2.0 WITH LLVM-exception）和 DXMT 自带的 DXBCParser（MIT），许可证全文在包里。
           EOF
-          gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/notes.md" \
-            "$RUNNER_TEMP/$NAME.tar.xz" "$RUNNER_TEMP/$NAME.tar.xz.sha256" \
-            "$RUNNER_TEMP/$NAME-source.tar.gz" "$RUNNER_TEMP/$NAME-source.tar.gz.sha256"
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/notes.md" \
+            "$RUNNER_TEMP/release/$NAME.tar.xz" "$RUNNER_TEMP/release/$NAME.tar.xz.sha256" \
+            "$RUNNER_TEMP/release/$NAME-source.tar.gz" "$RUNNER_TEMP/release/$NAME-source.tar.gz.sha256"

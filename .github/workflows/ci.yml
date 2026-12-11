@@ -5,12 +5,19 @@ on:
     branches: [main]
   pull_request:
 
+# 只读：检查不需要写仓库（ADR 0071）
+permissions:
+  contents: read
+
 jobs:
   check:
     runs-on: macos-15
     steps:
-      - uses: actions/checkout@v4
-      - run: rustup component add clippy rustfmt
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: Rust（版本、组件见 rust-toolchain.toml）
+        run: rustup toolchain install && rustc --version
       - name: 脚本里变量后面不能直接跟非 ASCII 字符（macOS 自带的 bash 3.2 在 ASCII 环境下会把中文当成变量名的一部分）
         run: |
           perl -ne 'if (/\$[A-Za-z_]\w*[^\x00-\x7f]/) { print "$ARGV:$.: $_"; $bad = 1 } close ARGV if eof; END { exit($bad ? 1 : 0) }' \
@@ -20,5 +27,6 @@ jobs:
       - run: cargo test --all
       - name: 构建 Keainie.app（双击 exe 用，要 Xcode 的 swiftc）
         run: scripts/build-app.sh
-      - run: cargo install --locked cargo-deny
-      - run: cargo deny check licenses sources
+      - run: cargo install --locked cargo-deny@0.22.3
+      - name: 许可证、来源、安全公告、禁用的依赖（deny.toml）
+        run: cargo deny check

@@ -1,4 +1,4 @@
-# cargo-deny 配置：见 docs/LEGAL.md。CI 里运行 `cargo deny check licenses sources`。
+# cargo-deny 配置：见 docs/LEGAL.md。CI 里运行全部检查（`cargo deny check`），提交前至少跑 `cargo deny check licenses sources`。
 
 [graph]
 all-features = true
@@ -18,3 +18,14 @@ confidence-threshold = 0.9
 [sources]
 unknown-registry = "deny"
 unknown-git = "deny"
+
+[advisories]
+# RustSec 公告：有漏洞、没人维护、不安全的依赖默认就算失败；被作者撤回（yanked）的版本也不用
+yanked = "deny"
+
+[bans]
+# 版本号不能写成 *；同一个库出现多个版本只提醒（现在没有）
+wildcards = "deny"
+# 自己仓库里的 crate（publish = false）用 path 依赖，不写版本号
+allow-wildcard-paths = true
+multiple-versions = "warn"

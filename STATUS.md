@@ -108,3 +108,4 @@
 | 2026-12-11 | B50e：`keainie steam sync <环境>` 给 Windows 版 Steam 装好的游戏各建一个 Mac 启动器（运行 steam://rungameid，图标取游戏的，带反作弊的不建，卸载的移到废纸篓）；在 Keainie 里运行 Steam 时每 20 秒自动同步，用户删掉的不建回来。假 Steam 实测：装好后 16 秒出现启动器，没变化时同步 7 毫秒 | [ADR 0069](docs/adr/0069-steam-game-launchers.md) |
 | 2026-12-11 | 顾问审查 d90031b 落实：Steam 更新、下载中的游戏不再当成卸载（只有 manifest 没了、或标着未安装/卸载中才移走启动器）；有库访问不了时只建不删并说明；installdir 只接受普通文件夹名；同步加 flock 排队、记录先写临时文件再改名。并发测试加锁前必坏、加锁后稳定通过。B50f 写进 NEEDS_YOU 等用户本人同意 | [ADR 0070](docs/adr/0070-steam-sync-safety.md) |
 | 2026-12-11 | 顾问审查 da7ecfa：Steam 正在重写的 appmanifest 读到一半解析不了时，按文件名的 appid 当成「在忙」，启动器只留不删。截断、半截、非 UTF-8 三种测试改前失败、改后通过 | [ADR 0070](docs/adr/0070-steam-sync-safety.md) |
+| 2026-12-11 | B58 CI 加固：四个 workflow 默认只读；Wine、DXMT 发布拆成单独的发布作业（只有它能写，先核对 sha256），Actions 产物带对应源码包；action 钉提交哈希、checkout 不留凭据；cargo-deny 查全部四项（加了安全公告、禁用规则），crate 标 publish = false；钉 Rust 1.100.1。actionlint 通过，发布脚本本机演练过（改一个字节就拒绝发布） | [ADR 0071](docs/adr/0071-ci-hardening.md) |

@@ -1,5 +1,6 @@
 # 从 CrossOver 的 LGPL 源码构建 Keainie 的 Wine 运行时（scripts/build-wine.sh），打包成 tar.xz。
 # 手动触发时只上传构建产物；推送 wine-cx* 标签时发布到 GitHub Releases，同时附上对应的 CrossOver 源码包（LGPL）。
+# 构建作业只读；发布作业单独一个，只有它能写仓库（ADR 0071）。构建产物里也带源码包：公开仓库的 Actions 产物也算分发。
 # 发布包里只有我们从 LGPL 源码编出来的 Wine，不带第三方依赖库：安装时 keainie 从钉死的官方构建复制（ADR 0012）。
 name: wine
 
@@ -9,18 +10,23 @@ on:
     tags: ["wine-cx*"]
 
 permissions:
-  contents: write
+  contents: read
+
+env:
+  # 依赖库的来源：钉死的官方 x86_64 Wine 构建（和 crates/keainie-wine/src/pins.rs 里的默认版本一致）
+  DEPS_URL: https://github.com/Gcenx/macOS_Wine_builds/releases/download/11.0_1/wine-stable-11.0_1-macos-x64.tar.xz
+  DEPS_SHA256: b50dc50ec7f41d58b115a6b685d4d1315ba3c797bd3aa0f49213f2703cb82388
 
 jobs:
   build:
     runs-on: macos-15
     timeout-minutes: 240
-    env:
-      # 依赖库的来源：钉死的官方 x86_64 Wine 构建（和 crates/keainie-wine/src/pins.rs 里的默认版本一致）
-      DEPS_URL: https://github.com/Gcenx/macOS_Wine_builds/releases/download/11.0_1/wine-stable-11.0_1-macos-x64.tar.xz
-      DEPS_SHA256: b50dc50ec7f41d58b115a6b685d4d1315ba3c797bd3aa0f49213f2703cb82388
+    outputs:
+      name: ${{ steps.pack.outputs.name }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
 
       - name: Rosetta 2（configure 要运行 x86_64 测试程序；只检查，不在这里安装）
         run: /usr/bin/arch -x86_64 /usr/bin/true
@@ -41,7 +47,7 @@ jobs:
           grep -E '^GST_(VERSION|RT_SHA256|DEV_SHA256)=' scripts/build-wine.sh > .gst-cache-key
           mkdir -p "$RUNNER_TEMP/wine-cx"
 
-      - uses: actions/cache@v4
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ${{ runner.temp }}/wine-cx/gstreamer-1.0-*.pkg
           key: gstreamer-pkgs-${{ hashFiles('.gst-cache-key') }}
@@ -50,6 +56,7 @@ jobs:
         run: scripts/build-wine.sh "$RUNNER_TEMP/wine-cx" "$DEPS_FROM"
 
       - name: 打包
+        id: pack
         run: |
           work="$RUNNER_TEMP/wine-cx"
           cd "$work/dist"
@@ -75,28 +82,52 @@ jobs:
             *) asset="$name-dev" ;;
           esac
           tar -cJf "$RUNNER_TEMP/$asset.tar.xz" "$name"
+          # 对应源码：构建时用的 CrossOver 源码包，和运行时放在一起上传
+          ln -f "$work"/crossover-sources-*.tar.gz "$RUNNER_TEMP/"
           cd "$RUNNER_TEMP" && shasum -a 256 "$asset.tar.xz" | tee "$asset.tar.xz.sha256"
-          stat -f '%z' "$asset.tar.xz"
+          stat -f '%z %N' "$asset.tar.xz" crossover-sources-*.tar.gz
           echo "NAME=$asset" >> "$GITHUB_ENV"
+          echo "name=$asset" >> "$GITHUB_OUTPUT"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: ${{ env.NAME }}
+          if-no-files-found: error
           path: |
             ${{ runner.temp }}/${{ env.NAME }}.tar.xz
             ${{ runner.temp }}/${{ env.NAME }}.tar.xz.sha256
+            ${{ runner.temp }}/crossover-sources-*.tar.gz
+
+  # 只有推送 wine-cx* 标签时才发布；这个作业能写仓库，但不运行构建脚本，只把构建作业的产物传到发布页
+  release:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/wine-cx')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: ${{ needs.build.outputs.name }}
+          path: ${{ runner.temp }}/release
 
       - name: 发布
-        if: startsWith(github.ref, 'refs/tags/wine-cx')
         env:
           GH_TOKEN: ${{ github.token }}
+          NAME: ${{ needs.build.outputs.name }}
         run: |
-          src=$(grep -E '^CX_(VERSION|SHA256)=' scripts/build-wine.sh)
+          (cd "$RUNNER_TEMP/release" && sha256sum -c "$NAME.tar.xz.sha256")
+          src=$(grep -E '^CX_(VERSION|SHA256)=' scripts/build-wine.sh | paste -sd ' ' -)
           cat > "$RUNNER_TEMP/notes.md" <<EOF
           Keainie 的 Wine 运行时，从 CodeWeavers 公开的 CrossOver LGPL 源码构建（x86_64 + i386 PE，需要 Rosetta 2）。
 
           对应源码（LGPL-2.1-or-later）：
-          - CrossOver 源码包：本页附件 crossover-sources-*.tar.gz（\`$(echo $src)\`），和构建时用的是同一个文件
+          - CrossOver 源码包：本页附件 crossover-sources-*.tar.gz（\`$src\`），和构建时用的是同一个文件
           - Keainie 的补丁：patches/wine/（提交 ${GITHUB_SHA}），运行时包里的 share/doc/keainie-wine/patches/ 也有一份
           - 构建脚本和流程：scripts/build-wine.sh、.github/workflows/wine.yml
 
@@ -106,6 +137,6 @@ jobs:
           音视频解码（winegstreamer）要 GStreamer：不打包在这里，用 \`keainie component install gstreamer\`
           从 GStreamer 官网下载钉死版本的安装包，解开到本机（不装进系统，不要密码）。
           EOF
-          gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/notes.md" \
-            "$RUNNER_TEMP/$NAME.tar.xz" "$RUNNER_TEMP/$NAME.tar.xz.sha256" \
-            "$RUNNER_TEMP"/wine-cx/crossover-sources-*.tar.gz
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/notes.md" \
+            "$RUNNER_TEMP/release/$NAME.tar.xz" "$RUNNER_TEMP/release/$NAME.tar.xz.sha256" \
+            "$RUNNER_TEMP"/release/crossover-sources-*.tar.gz

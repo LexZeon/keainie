@@ -1,0 +1,6 @@
+# 钉死 Rust 版本：CI 和本机用同一个 rustc、clippy，新版本加的 lint 不会让 CI 突然失败（ADR 0071）。
+# 升级：改这里的版本号，本机 cargo fmt、clippy、test、deny 都通过再提交。最低支持的版本另见 Cargo.toml 的 rust-version。
+[toolchain]
+channel = "1.100.1"
+components = ["clippy", "rustfmt"]
+profile = "minimal"

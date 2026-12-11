@@ -189,4 +189,6 @@ keainie component install gstreamer --json   # GStreamer 1.28.9 官方 macOS 包
 - 每个子命令要能重复运行；给 agent 用的子命令要有 `--json`。
 - 外部组件（Wine、DXMT 等）只从官方渠道下载，钉死版本和 sha256，不打包进仓库。
 - 性能相关的改动必须附带改动前后的实测数字。
-- 提交前：`cargo fmt --all`、`cargo clippy --all-targets -- -D warnings`、`cargo test --all`。
+- 提交前：`cargo fmt --all`、`cargo clippy --all-targets -- -D warnings`、`cargo test --all`、`cargo deny check`。
+  Rust 版本钉在 `rust-toolchain.toml`（升级时改它）。改 `.github/workflows/` 后跑 `actionlint`；workflow 默认只读，
+  要写权限的只放在单独的发布作业里，action 钉提交哈希（ADR 0071）。
