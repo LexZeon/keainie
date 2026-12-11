@@ -5,8 +5,7 @@
 
 | 编号 | 项 | 收益 | 工作量 | 比值 | 状态 |
 |---|---|---|---|---|---|
-| B22 | 发布自建 DXMT：GitHub Actions 上跑 scripts/build-dxmt.sh（LLVM 缓存；Wine 构建目录复用 wine.yml 的产物），发布 keainie-dxmt-v0.81-k1 到本仓库并钉进 components 设为默认；用 CI 的产物再跑一遍 bgfx 和探针 | 5 | 2 | 2.5 | 待做（本机构建和实测已完成） |
-| B23 | 下次重新发布 Keainie Wine 时一起修：① 最低系统版本没生效（build-wine.sh 写 13.0，只在 configure 时设了 MACOSX_DEPLOYMENT_TARGET；发布版实际 15.0、本机构建 27.2），统一定为 15.0 并让编译、链接都带上；② 发布包 SOURCE.txt 里的提交号是乱码（wine.yml 的 `$GITHUB_SHA）` 被 bash 3.2 当成变量名，已改成 `${GITHUB_SHA}`） | 2 | 2 | 1.0 | 待做 |
+| B23 | 下次重新发布 Keainie Wine 时一起修：发布包 SOURCE.txt 里的提交号是乱码（wine.yml 的 `$GITHUB_SHA）` 被 bash 3.2 当成变量名，已改成 `${GITHUB_SHA}`）。最低系统版本的问题已解决（ADR 0022） | 1 | 2 | 0.5 | 待做（随下次 Wine 发布） |
 | B21 | 32 位 x87 浮点在 Rosetta 下慢 8 倍（bgfx N=40：x87 79.8 对 SSE 623.5 fps）：查有没有缓解办法（Rosetta 的设置；以后 FEX 的 x87 降精度模式，和 B18 一起看），在文档里告诉用户 | 4 | 3 | 1.3 | 待做 |
 | B19 | macOS 28 测试版（预计 2027 年 6 月）出来后，实测 x86_64 Keainie Wine 还能不能跑，弄清「老游戏」例外怎么界定 | 5 | 1 | — | 等 2027 年 6 月 |
 | B18 | 为原生 ARM64 做准备：运行时记录架构，DXMT 按架构选 `aarch64-*` 目录；跟踪上游 Wine ARM64 macOS 和 FEX，CrossOver 27 源码一发布就评估 | 4 | 3 | 1.3 | 待做（真机运行要等 entitlement，见 NEEDS_YOU） |
@@ -32,4 +31,5 @@
 - B2 预编译 Keainie Wine 发布（wine-cx26.3.0-k1，CI run 48722818997），钉进 pins 并设为默认；新用户流程从零实测通过（ADR 0016）：7d50868
 - B5 真实引擎测试：bgfx（BSD-2）走 DXMT，64/32 位、窗口和离屏都通过；每秒约 260 万次绘制（ADR 0017）：9f42704
 - B16（一部分）DXMT 窗口重负载吞吐量减半的原因查明：帧延迟 0 被当成 0 帧；补丁 patches/dxmt/0001，构建见 B22（ADR 0018）：4d1d7f5
-- B22（一部分）本机构建 DXMT（scripts/build-dxmt.sh，280 秒）并实测：窗口重负载 50 → 94 fps，32 位 23.5 → 39.3，其他不变；KEAINIE_DXMT 开发开关（ADR 0019）：本轮提交
+- B22（一部分）本机构建 DXMT（scripts/build-dxmt.sh，280 秒）并实测：窗口重负载 50 → 94 fps，32 位 23.5 → 39.3，其他不变；KEAINIE_DXMT 开发开关（ADR 0019）：13a8b63
+- B22 Keainie 版 DXMT 发布并设为默认：CI（dxmt.yml）用自己的 Wine 发布版加最小开发包构建（ADR 0020），dxmt-v0.81-k1；CI 包实测窗口 56 → 98 fps，32 位 25 → 41；已装官方版的继续能用（ADR 0021）：本轮提交

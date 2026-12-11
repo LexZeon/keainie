@@ -1,6 +1,6 @@
 # Keainie（可爱捏）
 
-在 Apple 芯片的 Mac 上运行 Windows 游戏和软件的开源兼容层管理器。
+在 Apple 芯片的 Mac 上运行 Windows 游戏和软件的开源兼容层管理器。需要 macOS 15 或更新。
 
 - **不装微软的 Windows，没有版权冲突**：基于 Wine（LGPL，净室实现的 Windows 接口），图形直接翻译到 Mac 的 Metal。
   不需要 Windows 许可证。
@@ -30,7 +30,7 @@ D3D11 通过 DXMT 走 Metal 已经在本机跑通：默认安装的就是 Keaini
 | 音视频解码（GStreamer） | 还没有 |
 | 自建 Wine（`scripts/build-wine.sh`，CrossOver 26.3.0 源码 + 补丁）：带 msync 和 DXMT 需要的接口 | 可用：CI 构建并发布预编译版（[wine-cx26.3.0-k1](https://github.com/LexZeon/keainie/releases/tag/wine-cx26.3.0-k1)，75 MB，附 CrossOver 源码），是默认运行时 |
 | `keainie component install dxmt`、图形后端 `dxmt` / `auto` | 本机实测：D3D11 特性级别 11_0，64 位和 32 位都通过（[数据](docs/research/graphics-m2.md)） |
-| 真实引擎测试（bgfx，BSD-2，`tools/bgfx-bench`） | 本机实测：D3D11 走 DXMT，64/32 位都通过，每秒约 260 万次绘制；老的 32 位程序如果用 x87 浮点，在 Rosetta 下会慢很多；查出 DXMT 一个让窗口吞吐量减半的 bug，自建 DXMT 本机实测 50 → 94 fps，发布版待 CI（[数据](docs/research/bgfx-d3d11.md)） |
+| 真实引擎测试（bgfx，BSD-2，`tools/bgfx-bench`） | 本机实测：D3D11 走 DXMT，64/32 位都通过，每秒约 260 万次绘制；老的 32 位程序如果用 x87 浮点，在 Rosetta 下会慢很多；查出 DXMT 一个让窗口吞吐量减半的 bug，默认装的 Keainie 版 DXMT（[dxmt-v0.81-k1](https://github.com/LexZeon/keainie/releases/tag/dxmt-v0.81-k1)，官方源码加补丁，CI 构建）实测 56 → 98 fps（[数据](docs/research/bgfx-d3d11.md)） |
 | D3D9、D3D12、Steam、界面、MCP | 未开始，见 [路线图](docs/ROADMAP.md) |
 
 ## 做不到的事（如实说明）

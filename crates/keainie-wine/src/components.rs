@@ -17,17 +17,33 @@ pub const MANIFEST_FILE: &str = "keainie-component.json";
 
 /// DXMT：D3D10/11 → Metal。3Shain/dxmt，v0.81 起是 LGPL-2.1（v0.80 及以前是 MIT）。
 /// 发布包里的 DLL 按 Wine builtin 方式构建，所以要靠运行时的 `WINEDLLPATH_PREPEND` 按环境启用。
-pub const DXMT: &str = "dxmt-v0.81";
+///
+/// 默认装 Keainie 版：DXMT 官方源码加 `patches/dxmt/`，由本仓库的 CI 构建发布（scripts/build-dxmt.sh、ADR 0018～0020）。
+/// 补丁修了 `SetMaximumFrameLatency(0)` 让 CPU 和 GPU 串行的问题，用 bgfx 的程序窗口里快一倍（50 → 94 fps）。
+pub const DXMT: &str = "keainie-dxmt-v0.81-k1";
+/// DXMT 官方发布的同一版本，留着对比用；已经装了它的环境在装上 Keainie 版之前继续用它。
+pub const DXMT_UPSTREAM: &str = "dxmt-v0.81";
 
-pub const COMPONENTS: &[Pin] = &[Pin {
-    id: DXMT,
-    version: "0.81",
-    url: "https://github.com/3Shain/dxmt/releases/download/v0.81/dxmt-v0.81.tar.gz",
-    sha256: "476e59eccd974c3dc74510ea8a9d8d923684414ff1a67c3c76d919cc05eccbe3",
-    size_bytes: 35_092_578,
-    note: "DXMT：D3D10/11 直接翻译到 Metal（LGPL-2.1）",
-    deps_from: None,
-}];
+pub const COMPONENTS: &[Pin] = &[
+    Pin {
+        id: DXMT,
+        version: "0.81-k1",
+        url: "https://github.com/LexZeon/keainie/releases/download/dxmt-v0.81-k1/keainie-dxmt-v0.81-k1.tar.xz",
+        sha256: "b474eccad07e3512d389b05e11ccb718f3c004d6dd2b9b50b9d5b39adb7307bc",
+        size_bytes: 11_407_724,
+        note: "DXMT：D3D10/11 直接翻译到 Metal（LGPL-2.1），Keainie 版（官方源码加补丁）",
+        deps_from: None,
+    },
+    Pin {
+        id: DXMT_UPSTREAM,
+        version: "0.81",
+        url: "https://github.com/3Shain/dxmt/releases/download/v0.81/dxmt-v0.81.tar.gz",
+        sha256: "476e59eccd974c3dc74510ea8a9d8d923684414ff1a67c3c76d919cc05eccbe3",
+        size_bytes: 35_092_578,
+        note: "DXMT：D3D10/11 直接翻译到 Metal（LGPL-2.1），官方版（窗口里有帧延迟的 bug，见 patches/dxmt/）",
+        deps_from: None,
+    },
+];
 
 /// 命令行里可以只写 `dxmt`，指向当前钉死的版本。
 pub fn find(id: &str) -> Option<&'static Pin> {
@@ -93,6 +109,14 @@ pub fn install(home: &Home, pin: &Pin, quiet: bool) -> Result<Outcome> {
     Ok(Outcome::Installed(dest))
 }
 
+/// 已装好的 DXMT：优先默认版本，没有就用装着的其他钉死版本（比如以前装的官方版）。
+pub fn installed_dxmt(home: &Home) -> Option<(&'static Pin, PathBuf)> {
+    let default = find(DXMT)?;
+    std::iter::once(default)
+        .chain(COMPONENTS.iter().filter(|p| p.id != DXMT))
+        .find_map(|p| installed(home, p).map(|dir| (p, dir)))
+}
+
 /// 环境要用的 DXMT 目录：设了 `KEAINIE_DXMT` 就用它（开发时测自建的 DXMT），否则用已装好的钉死版本。
 pub fn active_dxmt(home: &Home) -> Result<Option<PathBuf>> {
     dxmt_dir_from(home, std::env::var_os("KEAINIE_DXMT").as_deref())
@@ -106,7 +130,7 @@ fn dxmt_dir_from(home: &Home, override_dir: Option<&std::ffi::OsStr>) -> Result<
         }
         return Ok(Some(dir));
     }
-    Ok(find("dxmt").and_then(|p| installed(home, p)))
+    Ok(installed_dxmt(home).map(|(_, dir)| dir))
 }
 
 fn find_arch_root(root: &Path) -> Option<PathBuf> {
@@ -130,12 +154,10 @@ pub fn place_dxmt_stubs(dxmt: &Path, prefix: &Path) -> Result<()> {
             continue;
         }
         let to = dir.join("winemetal.dll");
-        let same = match (std::fs::metadata(&from), std::fs::metadata(&to)) {
-            (Ok(a), Ok(b)) => a.len() == b.len(),
-            _ => false,
-        };
-        if !same {
-            std::fs::copy(&from, &to).with_context(|| format!("复制 {} 失败", to.display()))?;
+        // 按内容比较（文件只有约 70 KB）：不同的 DXMT 构建可能大小一样、内容不同。
+        let want = std::fs::read(&from).with_context(|| format!("读取 {} 失败", from.display()))?;
+        if std::fs::read(&to).ok().as_deref() != Some(&want[..]) {
+            std::fs::write(&to, &want).with_context(|| format!("写入 {} 失败", to.display()))?;
         }
     }
     Ok(())
@@ -162,11 +184,45 @@ mod tests {
         let _ = std::fs::remove_dir_all(&tmp);
     }
 
+    fn fake_install(home: &Home, pin: &Pin) {
+        let dir = home.components().join(pin.id);
+        std::fs::create_dir_all(dir.join("x86_64-windows")).unwrap();
+        let m = ComponentManifest {
+            id: pin.id.into(),
+            version: pin.version.into(),
+            source: pin.url.into(),
+            sha256: pin.sha256.into(),
+        };
+        std::fs::write(dir.join(MANIFEST_FILE), serde_json::to_string(&m).unwrap()).unwrap();
+    }
+
+    #[test]
+    fn default_dxmt_wins_but_old_install_still_works() {
+        let tmp = std::env::temp_dir().join(format!("keainie-dxmt-pick-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        let home = Home::at(tmp.join("home"));
+        // 以前装的官方版：装上 Keainie 版之前继续用它，不悄悄退回 wined3d。
+        fake_install(&home, find(DXMT_UPSTREAM).unwrap());
+        assert_eq!(installed_dxmt(&home).map(|(p, _)| p.id), Some(DXMT_UPSTREAM));
+        // 两个都装了：用默认的 Keainie 版。
+        fake_install(&home, find(DXMT).unwrap());
+        let (pin, dir) = installed_dxmt(&home).unwrap();
+        assert_eq!(pin.id, DXMT);
+        assert_eq!(dxmt_dir_from(&home, None).unwrap(), Some(dir));
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
     #[test]
     fn pins_are_well_formed() {
         assert_eq!(find("dxmt").map(|p| p.id), Some(DXMT));
         for p in COMPONENTS {
-            assert!(p.url.starts_with("https://github.com/3Shain/dxmt/releases/download/"), "{}", p.id);
+            // 只从官方渠道下载：DXMT 的发布页，或者本项目 CI 构建的发布页
+            assert!(
+                p.url.starts_with("https://github.com/3Shain/dxmt/releases/download/")
+                    || p.url.starts_with("https://github.com/LexZeon/keainie/releases/download/dxmt-"),
+                "{}",
+                p.id
+            );
             assert_eq!(p.sha256.len(), 64);
             keainie_core::paths::validate_name(p.id).unwrap();
         }
@@ -190,6 +246,10 @@ mod tests {
         let read = |sys: &str| std::fs::read(prefix.join("drive_c/windows").join(sys).join("winemetal.dll")).unwrap();
         assert_eq!(read("system32"), b"64");
         assert_eq!(read("syswow64"), b"32bit");
+        // 换了一份 DXMT（比如官方版换成 Keainie 版），大小一样内容不同：也要换掉。
+        std::fs::write(dxmt.join("x86_64-windows").join("winemetal.dll"), b"46").unwrap();
+        place_dxmt_stubs(&dxmt, &prefix).unwrap();
+        assert_eq!(read("system32"), b"46");
         assert_eq!(find_arch_root(&root), Some(dxmt.clone()));
         std::fs::remove_dir_all(&root).unwrap();
     }

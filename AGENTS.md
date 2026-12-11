@@ -63,16 +63,18 @@ keainie run <名字> <程序路径> [参数…]          # 日志写到 ~/.keain
 ## 图形（D3D10/11）
 
 ```bash
-keainie component install dxmt --json        # DXMT v0.81（钉死版本，核对 sha256）
+keainie component install dxmt --json        # Keainie 版 DXMT v0.81（官方源码加补丁，本仓库发布页；钉死版本，核对 sha256）
 keainie env set <名字> --graphics auto        # auto：能用 DXMT 就用，否则 wined3d；也可以写 dxmt、wined3d
 ```
 
 - 官方 Wine 构建只能用 wined3d，在 macOS 上 D3D11 程序基本跑不起来。DXMT 需要 Keainie Wine（默认运行时；
   `runtime list --json` 里 `features.dxmt_hooks` 和 `features.dllpath_prepend` 都为 true）。新环境的图形默认就是 `auto`。
+- 默认的 DXMT 是本项目 CI 从 DXMT 官方源码加 `patches/dxmt/` 构建的（修了窗口里慢一半的帧延迟 bug）。以前装过官方版
+  `dxmt-v0.81` 的，装上 Keainie 版之前环境继续用官方版；`doctor` 的 `graphics-dxmt` 会提示换（`fix.by` 为 agent）。
 - 从源码构建 Keainie Wine 只有开发者需要（平常用预编译版）（`scripts/build-wine.sh`，要 Homebrew 的 bison、pkgconf、mingw-w64，约 30 分钟），
   不要替用户自动跑。
 - 从源码构建带 Keainie 补丁的 DXMT 也只有开发者需要（`scripts/build-dxmt.sh`，要 Xcode 和它的 Metal 工具链、Homebrew 的
-  meson、ninja、cmake、mingw-w64，以及 Keainie Wine 的构建目录，约 5 分钟）。`KEAINIE_DXMT=<产物目录> keainie run …` 用自建的那份。
+  meson、ninja、cmake、mingw-w64，以及 Keainie Wine 的构建目录或 `scripts/build-wine-devkit.sh` 拼出的开发包，约 5 分钟）。`KEAINIE_DXMT=<产物目录> keainie run …` 用自建的那份。
 - `run` 会等程序结束；退出码不为 0 时报错并给出日志路径。程序的窗口会直接出现在 Mac 桌面上。
   程序崩溃时不弹对话框：崩溃信息和调用栈写在日志里，`run` 返回非零退出码。
 - 出问题请如实报告，附上日志。

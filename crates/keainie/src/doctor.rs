@@ -4,8 +4,9 @@ use std::process::Command;
 
 use keainie_core::{Check, Fix, FixBy, Home, HostInfo, Level, Report, Runtime};
 
-/// 最低系统版本。暂定 13；等运行时和图形后端的版本钉死、核实它们的要求后再调整。
-const MIN_MACOS: u32 = 13;
+/// 最低系统版本。默认运行时 Keainie Wine 和 DXMT（官方版和 Keainie 版）的二进制都要求 macOS 15.0（otool 看 minos），
+/// 更旧的系统上 Wine 根本启动不了（ADR 0022）。15 也是苹果现在还在出安全更新的最旧版本。
+const MIN_MACOS: u32 = 15;
 const RECOMMENDED_FREE_GIB: u64 = 50;
 
 pub fn run(home: &Home) -> Report {
@@ -103,24 +104,29 @@ pub fn run(home: &Home) -> Report {
     });
 
     // D3D10/11 游戏要靠 DXMT；官方 Wine 构建只有 wined3d，在 macOS 上只能给到特性级别 9_3。
-    let dxmt_pin = keainie_wine::components::find("dxmt");
-    let dxmt_dir = dxmt_pin.and_then(|p| keainie_wine::components::installed(home, p));
+    let dxmt = keainie_wine::components::installed_dxmt(home);
+    let dxmt_default = keainie_wine::components::find("dxmt");
     let dxmt_rt = usable.iter().find(|r| r.info().features.dxmt());
-    checks.push(match (dxmt_rt, &dxmt_dir) {
-        (Some(rt), Some(_)) => Check::pass(
+    let dxmt_fix =
+        |note: String| Fix { by: FixBy::Agent, command: Some("keainie component install dxmt".into()), note };
+    let dxmt_size = dxmt_default.map(|p| p.size_bytes >> 20).unwrap_or(0);
+    checks.push(match (dxmt_rt, &dxmt) {
+        (Some(rt), Some((pin, _))) if Some(pin.id) == dxmt_default.map(|p| p.id) => Check::pass(
             "graphics-dxmt",
             Level::Recommended,
-            format!("D3D10/11 可以走 DXMT（运行时 {}，组件 {}）", rt.info().id, dxmt_pin.map(|p| p.id).unwrap_or("?")),
+            format!("D3D10/11 可以走 DXMT（运行时 {}，组件 {}）", rt.info().id, pin.id),
+        ),
+        (Some(_), Some((pin, _))) => Check::fail(
+            "graphics-dxmt",
+            Level::Recommended,
+            format!("装的是 {}：能用，但窗口里有帧延迟的 bug（用 bgfx 的程序慢一半）", pin.id),
+            dxmt_fix(format!("装默认的 Keainie 版 DXMT（官方源码加补丁，约 {dxmt_size} MB，核对 sha256），装好后自动改用它")),
         ),
         (Some(rt), None) => Check::fail(
             "graphics-dxmt",
             Level::Recommended,
             format!("运行时 {} 支持 DXMT，但还没装 DXMT 组件", rt.info().id),
-            Fix {
-                by: FixBy::Agent,
-                command: Some("keainie component install dxmt".into()),
-                note: "从 DXMT 官方发布页下载钉死版本（约 33 MB）并核对 sha256".into(),
-            },
+            dxmt_fix(format!("从 Keainie 的发布页下载钉死版本的 DXMT（官方源码加补丁，约 {dxmt_size} MB）并核对 sha256")),
         ),
         (None, _) => Check::fail(
             "graphics-dxmt",

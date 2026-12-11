@@ -14,7 +14,8 @@ set -euo pipefail
 CX_VERSION=26.3.0
 CX_SHA256=ac99c8ca4b3848f3e81784135f023df266b61c2345726ea55a50b3e030dd6872
 CX_URL="https://media.codeweavers.com/pub/crossover/source/crossover-sources-$CX_VERSION.tar.gz"
-DEPLOY_TARGET=13.0
+# 最低系统版本：编译、链接都要带上（只在 configure 时设，make 时就会用 CI 机器的默认值）。和 DXMT 一样定为 15.0（ADR 0022）。
+export MACOSX_DEPLOYMENT_TARGET=15.0
 
 work=${1:?工作目录}
 deps_from=${2:?依赖库来源（官方 Wine 构建的 wine 目录）}
@@ -77,7 +78,6 @@ mkdir -p "$build"
 if [ ! -f "$build/Makefile" ]; then
     log "配置"
     (cd "$build" && \
-        MACOSX_DEPLOYMENT_TARGET=$DEPLOY_TARGET \
         CC="clang -arch x86_64" CXX="clang++ -arch x86_64" \
         CFLAGS="-O2 -g0" CXXFLAGS="-O2 -g0" \
         CPPFLAGS="-I$deps/include" \

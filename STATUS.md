@@ -34,3 +34,5 @@
 | 2026-12-11 | DXMT 窗口吞吐量减半的根因是帧延迟 0 被当成 0 帧；补丁 patches/dxmt/0001，DXMT 改为在 CI 上自建（B22） | [ADR 0018](docs/adr/0018-build-dxmt-in-ci.md) |
 | 2026-12-11 | 本机构建 DXMT（scripts/build-dxmt.sh），补丁实测窗口重负载 50 → 94 fps；发布仍走 CI；最低 macOS 15.0 | [ADR 0019](docs/adr/0019-local-dxmt-build.md) |
 | 2026-12-11 | DXMT 的 CI（dxmt.yml）用自己的 Keainie Wine 发布版加 26 秒编出的最小开发包，不用别人的 Wine 二进制 | [ADR 0020](docs/adr/0020-wine-devkit-for-dxmt.md) |
+| 2026-12-11 | 默认 DXMT 组件换成 Keainie 版（dxmt-v0.81-k1，CI 构建发布）；CI 包实测窗口 56 → 98 fps，32 位 25 → 41；已装官方版的继续能用 | [ADR 0021](docs/adr/0021-keainie-dxmt-default.md) |
+| 2026-12-11 | 最低系统版本定为 macOS 15：Keainie Wine 和 DXMT 实际都要求 15.0，doctor 原来写 13；build-wine.sh 编译链接都带上 15.0 | [ADR 0022](docs/adr/0022-min-macos-15.md) |

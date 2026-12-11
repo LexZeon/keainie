@@ -24,3 +24,5 @@
 | [0018](0018-build-dxmt-in-ci.md) | 在 CI 上从源码构建 DXMT，带 Keainie 的补丁（第一个修帧延迟 0） | 已采纳 |
 | [0019](0019-local-dxmt-build.md) | 本机能构建 DXMT 了：开发在本机，发布仍走 CI；最低 macOS 15.0 | 已采纳 |
 | [0020](0020-wine-devkit-for-dxmt.md) | CI 构建 DXMT 用自己的 Wine 发布版加最小开发包 | 已采纳 |
+| [0021](0021-keainie-dxmt-default.md) | 默认 DXMT 组件换成 Keainie 版（官方源码加补丁，本仓库 CI 发布） | 已采纳 |
+| [0022](0022-min-macos-15.md) | 最低系统版本定为 macOS 15（Keainie Wine 和 DXMT 的二进制都要求 15.0） | 已采纳 |
