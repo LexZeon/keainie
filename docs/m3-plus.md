@@ -51,7 +51,7 @@ Keainie 没有任何按芯片型号分支的代码。用到的东西对芯片的
 
 都在一台干净的环境里做，结果写进 `docs/research/<芯片型号>.md`，和 M2 Max 的数字并排列出：
 
-1. `keainie doctor --json`：记下 `host.chip`、macOS 版本、Rosetta 状态，确认所有检查项都过。
+1. `keainie doctor --json`：记下 `host.chip`、`host.gpu`（显卡型号、核数、Metal 版本、驱动代号）、macOS 版本、Rosetta 状态，确认所有检查项都过。
 2. `scripts/smoke.sh target/release/keainie m3test all`：冒烟测试，必过项、图形探针都要过。
 3. 图形数字，每项跑 3 次：
    - `tools/d3d11-probe`、`tools/d3d9-probe`（64 位、32 位，窗口和离屏）；
@@ -61,7 +61,7 @@ Keainie 没有任何按芯片型号分支的代码。用到的东西对芯片的
 
 ## 现在就能为新芯片做的（不用真机）
 
-- B67：`doctor` 报 GPU 的型号、核数和支持的 Metal 版本，不同芯片上的测试结果才能放在一起比。
+- B67（已做，ADR 0065）：`doctor --json` 的 `host.gpu` 报显卡型号、核数、支持的 Metal 版本和驱动代号，不同芯片上的测试结果才能放在一起比。
 - B68：`scripts/bench.sh` 跑冒烟测试和图形测试，输出一份带芯片信息的报告（不含用户名、路径这类隐私）；
   再加一个 GitHub 的「硬件测试报告」模板，有 M3 以后 Mac 的人跑一下就能把结果贡献回来。
 - 2026-12-11 查过一遍：Keainie 的代码和脚本里没有写死的硬件假设（核数、并行数、屏幕缩放都是运行时读的）。

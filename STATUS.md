@@ -2,8 +2,9 @@
 
 ## 顾问消息
 
-- 最后处理到的顾问事件：2026-12-11 顾问对 403777d（.reg）的审查：看不懂的行不导入、预览和导入用 sha256 绑定、补几处自启动位置，
-  全部落实（ADR 0062）。会话消息里没有事件 id，按内容记。
+- 最后处理到的顾问事件：2026-12-11 顾问转达用户的提醒「记得不止exe，还要类似的」，建议补 .vbs/.vbe/.wsf、
+  .msu、ClickOnce、.hta、.pif 和一张支持情况表：记成 B50g（用户重点，下一轮做）。会话消息里没有事件 id，按内容记。
+- 再之前：顾问对 403777d（.reg）的审查，全部落实（ADR 0062）。
 - 再之前：2026-12-11 15:13 前后送到的「顾问补发」（代替 03:06 以后所有没收到的消息）。各条已记进 BACKLOG（B50～B66）。转述的用户决定：B2（发布）本来就做完了；M3 以后的芯片推迟，用户本人确认，
   写了 [M3+ 开发手册](docs/m3-plus.md)（ADR 0043）；显卡逆向这条线用户已同意（ADR 0048）。
   之前最后一条：`db44a545-5ddb-45f6-bec9-484f65f2d474`（2026-12-11T03:06:56Z）。
@@ -98,3 +99,4 @@
 | 2026-12-11 | 顾问审查 403777d（.reg）：有看不懂的行就不导入（Wine 可能照样执行，预览看不到）；预览带 sha256，没有终端时 --yes 要配 --expect-sha256，导入的是核对过的副本，MCP 的 confirm 要带 sha256；补几处自启动位置的提醒。实测预览后换文件被拒；屏幕解锁后在 Keainie.app 里实际点了「导入」，reg query 核对成功 | [ADR 0062](docs/adr/0062-reg-import-binding.md) |
 | 2026-12-11 | B56：env set --runtime 换到 Wine 版本更低的运行时要 --force。查证 wineboot 只看 wine.inf 时间戳是否相同、占位 DLL 不比版本直接覆盖；k1～k5、Gcenx 都是 wine-11.0，之间不拦。用报 wine-10.0 的假 wine 实测拦截和 --force | [ADR 0063](docs/adr/0063-runtime-downgrade.md) |
 | 2026-12-11 | B57：Gcenx 的 Wine 构建不再叫「官方」。在 GitHub 上核实：仓库是 Gcenx 个人的（自称 WineHQ 的 macOS 包），Homebrew cask 写明是「新维护者」的包；WineHQ 维基这次被机器人检查挡住，没绕过，沿用早先的记录。代码、帮助、doctor、MCP、文档统一叫「Gcenx 构建」「上游 Wine」；runtime list 的 source 改成 pinned: | [ADR 0064](docs/adr/0064-gcenx-not-official.md) |
+| 2026-12-11 | B67：doctor --json 的 host 加 gpu（型号、核数、Metal 版本、驱动代号），本机是 Apple M2 Max、30 核、Metal 4、G14X。system_profiler 要 0.45 秒，所以只在 doctor 里查，别的命令不变慢。顾问转达用户提醒，记 B50g | [ADR 0065](docs/adr/0065-doctor-gpu.md) |

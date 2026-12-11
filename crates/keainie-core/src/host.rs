@@ -25,6 +25,59 @@ pub struct HostInfo {
     pub macos_build: String,
     pub rosetta: bool,
     pub free_disk_bytes: Option<u64>,
+    /// 显卡。查一次要约 0.45 秒（system_profiler），只有 doctor 填（B67）；别的命令是 None。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gpu: Option<GpuInfo>,
+}
+
+/// 显卡信息，用来比较不同芯片上的测试结果（M3+ 手册，B67）。
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct GpuInfo {
+    /// 比如 Apple M2 Max。
+    pub model: String,
+    /// 显卡核数。
+    pub cores: Option<u32>,
+    /// 支持的 Metal 版本（system_profiler 的 `spdisplays_mtlgpufamilysupport`：`spdisplays_metal4` → `4`）。
+    pub metal: Option<String>,
+    /// 显卡驱动的代号：IOKit 里 `AGXAccelerator…` 类名后面那段，比如 M2 Max 是 `G14X`。
+    pub generation: Option<String>,
+}
+
+/// 查显卡：system_profiler（型号、核数、Metal 版本）加 ioreg（代号，0.02 秒）。读不出来是 None。
+pub fn probe_gpu() -> Option<GpuInfo> {
+    let out = Command::new("/usr/sbin/system_profiler").args(["SPDisplaysDataType", "-json"]).output().ok()?;
+    let mut gpu = parse_displays(&out.stdout)?;
+    gpu.generation = run("/usr/sbin/ioreg", &["-rc", "AGXAccelerator", "-d", "1"]).and_then(|s| parse_agx_class(&s));
+    Some(gpu)
+}
+
+/// `system_profiler SPDisplaysDataType -json` 的输出。有几块时取第一块显卡（`sppci_device_type` 是 `spdisplays_gpu` 的）。
+pub fn parse_displays(json: &[u8]) -> Option<GpuInfo> {
+    let v: serde_json::Value = serde_json::from_slice(json).ok()?;
+    let list = v.get("SPDisplaysDataType")?.as_array()?;
+    let gpu = list
+        .iter()
+        .find(|g| g.get("sppci_device_type").and_then(|t| t.as_str()) == Some("spdisplays_gpu"))
+        .or_else(|| list.first())?;
+    let text = |k: &str| gpu.get(k).and_then(|x| x.as_str()).map(str::trim).filter(|s| !s.is_empty());
+    Some(GpuInfo {
+        model: text("sppci_model").or_else(|| text("_name"))?.to_string(),
+        cores: text("sppci_cores").and_then(|c| c.parse().ok()),
+        metal: text("spdisplays_mtlgpufamilysupport")
+            .and_then(|m| m.strip_prefix("spdisplays_metal"))
+            .filter(|m| !m.is_empty())
+            .map(str::to_string),
+        generation: None,
+    })
+}
+
+/// `ioreg -rc AGXAccelerator` 输出里的 `"IOClass" = "AGXAcceleratorG14X"` → `G14X`。
+pub fn parse_agx_class(text: &str) -> Option<String> {
+    text.lines().find_map(|l| {
+        let rest = l.trim().strip_prefix("\"IOClass\" = \"AGXAccelerator")?;
+        let g = rest.strip_suffix('"')?;
+        (!g.is_empty() && g.chars().all(|c| c.is_ascii_alphanumeric())).then(|| g.to_string())
+    })
 }
 
 impl HostInfo {
@@ -42,6 +95,7 @@ impl HostInfo {
             macos_build: run("sw_vers", &["-buildVersion"]).unwrap_or_default(),
             rosetta: Path::new(ROSETTA_RUNTIME).exists(),
             free_disk_bytes: free_disk(disk_probe),
+            gpu: None,
         }
     }
 
@@ -85,6 +139,31 @@ fn parse_df_available_kib(text: &str) -> Option<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gpu_parse() {
+        // 本机（M2 Max）的输出，去掉了显示器列表
+        let m2 =
+            br#"{"SPDisplaysDataType":[{"_name":"Apple M2 Max","spdisplays_mtlgpufamilysupport":"spdisplays_metal4",
+            "spdisplays_vendor":"sppci_vendor_Apple","sppci_bus":"spdisplays_builtin","sppci_cores":"30",
+            "sppci_device_type":"spdisplays_gpu","sppci_model":"Apple M2 Max"}]}"#;
+        let want = GpuInfo { model: "Apple M2 Max".into(), cores: Some(30), metal: Some("4".into()), generation: None };
+        assert_eq!(parse_displays(m2), Some(want));
+        // 缺字段、Metal 3、第一项不是显卡
+        let other = br#"{"SPDisplaysDataType":[{"_name":"Display","sppci_device_type":"spdisplays_display"},
+            {"_name":"Apple M1","spdisplays_mtlgpufamilysupport":"spdisplays_metal3","sppci_device_type":"spdisplays_gpu"}]}"#;
+        let g = parse_displays(other).unwrap();
+        assert_eq!((g.model.as_str(), g.cores, g.metal.as_deref()), ("Apple M1", None, Some("3")));
+        for bad in
+            [&b""[..], b"{}", br#"{"SPDisplaysDataType":[]}"#, br#"{"SPDisplaysDataType":[{"sppci_cores":"8"}]}"#]
+        {
+            assert_eq!(parse_displays(bad), None);
+        }
+        let io = "+-o AGXAcceleratorG14X  <class AGXAcceleratorG14X, id 0x100000331>\n    {\n      \"IOClass\" = \"AGXAcceleratorG14X\"\n";
+        assert_eq!(parse_agx_class(io).as_deref(), Some("G14X"));
+        assert_eq!(parse_agx_class("\"IOClass\" = \"AGXAccelerator\""), None);
+        assert_eq!(parse_agx_class(""), None);
+    }
 
     #[test]
     fn df_parse() {

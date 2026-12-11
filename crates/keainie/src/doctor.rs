@@ -1,7 +1,5 @@
 //! `keainie doctor`：这台 Mac 能不能用、还差什么、该谁去补。
 
-use std::process::Command;
-
 use keainie_core::{Check, Fix, FixBy, Home, HostInfo, Level, Report, Runtime};
 
 /// 最低系统版本。默认运行时 Keainie Wine 和 DXMT（官方版和 Keainie 版）的二进制都要求 macOS 15.0（otool 看 minos），
@@ -10,7 +8,9 @@ const MIN_MACOS: u32 = 15;
 const RECOMMENDED_FREE_GIB: u64 = 50;
 
 pub fn run(home: &Home) -> Report {
-    let host = HostInfo::probe(home.root());
+    let mut host = HostInfo::probe(home.root());
+    // 显卡只在这里查（约 0.45 秒），--json 的 host.gpu 给测试报告比较不同芯片用（B67）
+    host.gpu = keainie_core::host::probe_gpu();
     let mut checks = Vec::new();
 
     checks.push(if host.apple_silicon {
@@ -185,8 +185,8 @@ pub fn run(home: &Home) -> Report {
         ),
     ));
 
-    checks.push(match gpu_summary() {
-        Some(s) => Check::pass("gpu", Level::Info, s),
+    checks.push(match &host.gpu {
+        Some(g) => Check::pass("gpu", Level::Info, gpu_summary(g)),
         None => Check::pass("gpu", Level::Info, "读不出显卡信息"),
     });
 
@@ -211,18 +211,11 @@ fn bundle_check(home: &Home) -> Option<Check> {
 }
 
 /// 显卡名字、核心数和 Metal 支持级别，来自 `system_profiler SPDisplaysDataType -json`。
-fn gpu_summary() -> Option<String> {
-    let out = Command::new("/usr/sbin/system_profiler").args(["SPDisplaysDataType", "-json"]).output().ok()?;
-    let v: serde_json::Value = serde_json::from_slice(&out.stdout).ok()?;
-    let gpu = v.get("SPDisplaysDataType")?.as_array()?.first()?;
-    let name = gpu.get("sppci_model").or_else(|| gpu.get("_name"))?.as_str()?;
-    let cores = gpu.get("sppci_cores").and_then(|c| c.as_str()).map(|c| format!("，{c} 核")).unwrap_or_default();
-    let metal = gpu
-        .get("spdisplays_mtlgpufamilysupport")
-        .and_then(|m| m.as_str())
-        .map(|m| format!("，{}", m.trim_start_matches("spdisplays_").replace("metal", "Metal ")))
-        .unwrap_or_default();
-    Some(format!("显卡 {name}{cores}{metal}"))
+fn gpu_summary(g: &keainie_core::host::GpuInfo) -> String {
+    let cores = g.cores.map(|c| format!("，{c} 核")).unwrap_or_default();
+    let metal = g.metal.as_deref().map(|m| format!("，Metal {m}")).unwrap_or_default();
+    let generation = g.generation.as_deref().map(|x| format!("，代号 {x}")).unwrap_or_default();
+    format!("显卡 {}{cores}{metal}{generation}", g.model)
 }
 
 pub fn print_human(r: &Report) {

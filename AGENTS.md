@@ -19,7 +19,7 @@ keainie doctor --json
 
 ## 读自检结果
 
-`keainie doctor --json` 输出 `{ "available": bool, "host": {...}, "checks": [...] }`。
+`keainie doctor --json` 输出 `{ "available": bool, "host": {...}, "checks": [...] }`。`host.gpu` 是显卡（型号、核数、Metal 版本、驱动代号），只有 doctor 有。
 `available` 为 `false` 时（退出码也是 1），逐个看 `ok: false` 的项：
 
 - `fix.by == "agent"`：可以直接执行 `fix.command`（如果有），然后重跑 `doctor` 确认。
