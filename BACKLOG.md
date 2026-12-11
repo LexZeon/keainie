@@ -7,9 +7,11 @@
 |---|---|---|---|---|---|
 | B25 | bgfx 32 位在 k2（32 位 SSE）上平均低约 0.7%（40.88 → 40.59）：逐个 DLL 在 k1、k2 之间换着测，找出是哪个、为什么 | 1 | 2 | 0.5 | 待做 |
 | B19 | macOS 28 测试版（预计 2027 年 6 月）出来后，实测 x86_64 Keainie Wine 还能不能跑，弄清「老游戏」例外怎么界定 | 5 | 1 | — | 等 2027 年 6 月 |
-| B18 | 为原生 ARM64 做准备：运行时记录架构，DXMT 按架构选 `aarch64-*` 目录；跟踪上游 Wine ARM64 macOS 和 FEX，CrossOver 27 源码一发布就评估 | 4 | 3 | 1.3 | 待做（真机运行要等 entitlement，见 NEEDS_YOU） |
+| B18 | 为原生 ARM64 做准备：跟踪上游 Wine ARM64 macOS 和 FEX，CrossOver 27 源码一发布就评估（运行时已经记录架构；DXMT 还没有 ARM64 版） | 4 | 3 | — | 等待（上游、CrossOver 27、entitlement，见 NEEDS_YOU） |
 | B16 | 出图：轻负载时窗口模式被限在约 120 fps（主屏 280 Hz）。查全屏、游戏模式、CAMetalLayer 设置（重负载减半的原因已查明，见 B22） | 3 | 3 | 1.0 | 待做 |
-| B9 | GStreamer 音视频组件 | 3 | 3 | 1.0 | 待做 |
+| B9a | Keainie Wine 带上 winegstreamer：build-wine.sh 和 CI 用 GStreamer devel 包的头文件配置，发布 k3（ADR 0027） | 4 | 2 | 2.0 | 待做（可行性已验证） |
+| B9b | `keainie component install gstreamer`：下载官方包（钉死 sha256），pkgutil 解开，合并要用的子包、只留 x86_64，建好插件索引 | 4 | 2 | 2.0 | 待做 |
+| B9c | 启动时设 DYLD_FALLBACK_LIBRARY_PATH、GST_PLUGIN_SYSTEM_PATH_1_0、GST_REGISTRY_1_0；doctor 加检查；用 media-probe 复测，查 32 位 WMV 偶发崩溃 | 4 | 1 | 4.0 | 待做（要 B9b） |
 | B20 | 查清 Keainie Wine 在会话收尾时 RpcSs 起不来的根本原因（初始化后马上运行要多等 40 秒；现在靠 env create 等 wineserver 退出绕开）。游戏启动器连着启动游戏时可能也会撞上 | 2 | 2 | 1.0 | 待做 |
 | B11 | CI 冒烟：在 CI 上用 Keainie Wine 跑 `cmd` 和探针 | 2 | 2 | 1.0 | 待做 |
 | B6 | 依赖库从源码构建，不再借用官方构建的 dylib | 3 | 4 | 0.8 | 待做 |
