@@ -154,7 +154,7 @@ fn ansi(d: &[u8]) -> String {
     String::from_utf8_lossy(d).into_owned()
 }
 
-/// 按 Windows 程序拆命令行的规则（CommandLineToArgvW）把一个命令行拆成参数：空白分隔，双引号里的空白不分隔；
+/// 按 Windows 程序拆命令行的规则（CommandLineToArgvW）把一个命令行拆成参数：空格和制表符分隔，双引号里的空白不分隔；
 /// 2n 个反斜杠加引号 → n 个反斜杠，引号起开关作用；2n+1 个反斜杠加引号 → n 个反斜杠和一个字面引号；其他反斜杠照原样。
 pub fn split_args(line: &str) -> Vec<String> {
     let mut args = Vec::new();
@@ -191,7 +191,7 @@ pub fn split_args(line: &str) -> Vec<String> {
                     quoted = !quoted;
                 }
             }
-            c if c.is_whitespace() && !quoted => {
+            ' ' | '\t' if !quoted => {
                 if in_arg {
                     args.push(std::mem::take(&mut cur));
                     in_arg = false;
@@ -350,6 +350,8 @@ mod tests {
     #[test]
     fn splits_like_windows() {
         assert_eq!(split_args(""), Vec::<String>::new());
+        assert_eq!(split_args("第一\u{3000}项\t第二\u{a0}项"), ["第一\u{3000}项", "第二\u{a0}项"]);
+        assert_eq!(split_args(r#""中文 & 50% ^ O'Brien" "a\"b""#), ["中文 & 50% ^ O'Brien", "a\"b"]);
         assert_eq!(split_args("  -a  b "), ["-a", "b"]);
         assert_eq!(split_args(r#"-path "C:\Program Files\x" -n"#), ["-path", r"C:\Program Files\x", "-n"]);
         assert_eq!(split_args(r#"a\\"b c" d"#), [r"a\b c", "d"]);

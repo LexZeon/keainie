@@ -395,6 +395,9 @@ impl Plan {
     /// 在环境里实际运行的命令。`prefix` 是环境的 Wine 前缀（还没建好时按默认的 Z: 盘换算路径）。
     pub fn launch(&self, prefix: &Path) -> Result<Launch> {
         let win = || {
+            if !self.program.file_name().is_some_and(winpath::windows_file_name) {
+                bail!("{} 的文件名不能逐字换成普通 Windows 文件名，请改名后打开", self.program.display());
+            }
             // 新环境没有整盘的 Z:，文件所在的文件夹先映射成盘符（ADR 0075）
             if let Some(dir) = self.program.parent() {
                 winpath::map_folder(prefix, dir)?;
@@ -878,6 +881,10 @@ mod tests {
             ("msiexec", vec!["/i".into(), r"Z:\Users\a\Down loads\x.msi".to_string()])
         );
         assert_eq!(l.cwd, Some(PathBuf::from("/Users/a/Down loads")));
+        let name = "中文 O'Brien & 100% ^.msi";
+        let l = plan(Kind::Msi, &format!("/p/{name}")).launch(prefix).unwrap();
+        assert_eq!(l.args, ["/i".to_string(), format!("Z:\\p\\{name}")]);
+        assert!(plan(Kind::Msi, "/p/a\"b.msi").launch(prefix).is_err_and(|e| e.to_string().contains("请改名")));
         let l = plan(Kind::Msp, "/p/x.msp").launch(prefix).unwrap();
         assert_eq!(l.args, ["/p", r"Z:\p\x.msp"]);
         // 批处理直接交给 Wine（它会加 cmd /s/c 和引号），路径原样

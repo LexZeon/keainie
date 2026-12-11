@@ -1,7 +1,8 @@
 //! 环境里的 Windows 路径和 Mac 路径互相换算，按环境的 `dosdevices`（`c:` → `../drive_c`，旧环境还有 `z:` → `/`）。
 //! 新环境没有整盘的 `z:`，环境外的程序要用时只把它所在的文件夹映射成一个盘符（ADR 0075）。
 
-use std::path::{Path, PathBuf};
+use std::ffi::OsStr;
+use std::path::{Component, Path, PathBuf};
 
 use anyhow::{bail, Context, Result};
 
@@ -19,7 +20,7 @@ pub fn to_mac(prefix: &Path, win: &str) -> Option<PathBuf> {
 
 /// Mac 路径换成这个环境里的 Windows 路径：找目标包含它的、最长的那个盘符。环境还没建好（没有 `dosdevices`）时
 /// 按 Wine 的默认设置用 `Z:`（指向 `/`）；建好了但没有盘符包含它时返回 None（新环境没有 `z:`，先用 [`map_folder`]）。
-/// `mac` 要是绝对路径，最好先 canonicalize。
+/// 传绝对路径。现有文件和目录按实际位置选盘，待创建的文件也可以用。
 pub fn to_windows(prefix: &Path, mac: &Path) -> Option<String> {
     if !mac.is_absolute() {
         return None;
@@ -27,6 +28,13 @@ pub fn to_windows(prefix: &Path, mac: &Path) -> Option<String> {
     let mut best: Option<(usize, String, PathBuf)> = None;
     let dosdevices = prefix.join("dosdevices");
     let built = dosdevices.is_dir();
+    // 盘符指向的是实际目录，Mac 端的同一文件也可能通过外部别名或 dosdevices 访问。
+    let resolved = if built {
+        mac.canonicalize().ok().or_else(|| Some(mac.parent()?.canonicalize().ok()?.join(mac.file_name()?)))
+    } else {
+        None
+    };
+    let mac = resolved.as_deref().unwrap_or(mac);
     if let Ok(rd) = std::fs::read_dir(&dosdevices) {
         for e in rd.flatten() {
             let name = e.file_name().to_string_lossy().to_ascii_lowercase();
@@ -48,8 +56,34 @@ pub fn to_windows(prefix: &Path, mac: &Path) -> Option<String> {
         None if !built => ("Z:".to_string(), mac.strip_prefix("/").ok()?.to_path_buf()),
         None => return None,
     };
-    let parts: Vec<String> = rest.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect();
-    Some(format!("{drive}\\{}", parts.join("\\")))
+    let mut path = format!("{drive}\\");
+    for (i, component) in rest.components().enumerate() {
+        let Component::Normal(name) = component else { return None };
+        if !windows_file_name(name) {
+            return None;
+        }
+        if i != 0 {
+            path.push('\\');
+        }
+        path.push_str(name.to_str()?);
+    }
+    Some(path)
+}
+
+/// 普通 Windows 文件路径能逐字保留的名字。单引号、空格和命令行标点可以原样放在参数中。
+pub fn windows_file_name(name: &OsStr) -> bool {
+    let Some(s) = name.to_str() else { return false };
+    if s.is_empty() || s.ends_with([' ', '.']) || s.chars().any(|c| c < ' ' || r#"<>:"/\|?*"#.contains(c)) {
+        return false;
+    }
+    let stem = s.split('.').next().unwrap_or(s).trim_end_matches(' ').to_ascii_uppercase();
+    if matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$") {
+        return false;
+    }
+    !stem
+        .strip_prefix("COM")
+        .or_else(|| stem.strip_prefix("LPT"))
+        .is_some_and(|n| matches!(n, "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"))
 }
 
 /// 新环境初始化完删掉 Wine 默认建的 `z:` → `/`（整个 Mac 文件系统，ADR 0075）。只删指向 `/` 的，
@@ -135,6 +169,50 @@ mod tests {
         for bad in ["", "x", r"\\server\share", "/Users/a", "1:\\x", "C:x"] {
             assert_eq!(to_mac(p, bad), None, "{bad}");
         }
+    }
+
+    #[test]
+    fn mapped_names_round_trip() {
+        use std::fs;
+        let root = std::env::temp_dir().join(format!("keainie-names-roundtrip-{}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        let root = root.canonicalize().unwrap();
+        let prefix = root.join("prefix");
+        let drive = prefix.join("drive_c");
+        let devices = prefix.join("dosdevices");
+        fs::create_dir_all(&drive).unwrap();
+        fs::create_dir(&devices).unwrap();
+        std::os::unix::fs::symlink("../drive_c", devices.join("c:")).unwrap();
+        let name = "工具 O'Brien 80% & ^.msi";
+        fs::write(drive.join(name), "test").unwrap();
+        let alias = root.join("别名");
+        std::os::unix::fs::symlink(&drive, &alias).unwrap();
+        let through_alias = to_windows(&prefix, &alias.join(name));
+        let expected = format!("C:\\{name}");
+        let back = to_mac(&prefix, &expected).unwrap().canonicalize().unwrap();
+        let round_trip = to_windows(&prefix, &devices.join("c:").join(name));
+        let too_long_for_legacy = std::iter::repeat_n("abcdefghijklmno", 20).collect::<Vec<_>>().join("/");
+        let long = drive.join(too_long_for_legacy).join(name);
+        let long_win = to_windows(&prefix, &long).unwrap();
+        let long_back = to_mac(&prefix, &long_win).unwrap();
+        let unmapped = to_windows(&prefix, &root.join("separate.msi"));
+        fs::remove_dir_all(&root).unwrap();
+        assert_eq!(through_alias, Some(expected.clone()));
+        assert_eq!(round_trip, Some(expected));
+        assert_eq!(back, drive.join(name));
+        assert_eq!(long_back.strip_prefix(devices.join("c:")).unwrap(), long.strip_prefix(&drive).unwrap());
+        assert_eq!(unmapped, None);
+    }
+
+    #[test]
+    fn refuses_names_windows_would_change() {
+        use std::os::unix::ffi::OsStrExt;
+        let prefix = Path::new("/nonexistent-keainie-prefix");
+        for name in [r"two\parts.msi", "a\"b.msi", "left:right.msi", "bad*.msi", "name.", "item ", "NuL.txt", "com3"] {
+            assert_eq!(to_windows(prefix, &Path::new("/tmp").join(name)), None, "{name}");
+        }
+        assert_eq!(to_windows(prefix, &Path::new("/tmp").join(OsStr::from_bytes(b"n\xff.msi"))), None);
+        assert!(windows_file_name(OsStr::new("Console O'Brien ^& 50%.msi")));
     }
 
     #[test]
