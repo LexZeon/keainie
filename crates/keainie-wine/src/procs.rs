@@ -30,12 +30,20 @@ pub fn parse_procargs(data: &[u8]) -> Option<(Vec<String>, Vec<String>)> {
     while rest.get(i) == Some(&0) {
         i += 1;
     }
-    let mut strings = rest[i..].split(|b| *b == 0).map(|s| String::from_utf8_lossy(s).into_owned());
-    let argv: Vec<String> = strings.by_ref().take(argc as usize).collect();
+    let mut strings = rest[i..].split(|b| *b == 0);
+    let argv: Vec<String> =
+        strings.by_ref().take(argc as usize).map(|s| String::from_utf8_lossy(s).into_owned()).collect();
     if argv.len() != argc as usize {
         return None;
     }
-    let env = strings.filter(|s| !s.is_empty()).collect();
+    let mut env = Vec::new();
+    for s in strings.filter(|s| !s.is_empty()) {
+        // 无法无损比较的前缀不能用于认领进程。
+        if s.starts_with(b"WINEPREFIX=") && std::str::from_utf8(s).is_err() {
+            return None;
+        }
+        env.push(String::from_utf8_lossy(s).into_owned());
+    }
     Some((argv, env))
 }
 
@@ -54,10 +62,14 @@ pub fn running_from(dir: &Path) -> Vec<u32> {
         .collect()
 }
 
+fn has_prefix(env: &[String], prefix: &Path) -> bool {
+    let mut values = env.iter().filter_map(|entry| entry.strip_prefix("WINEPREFIX="));
+    prefix.is_absolute() && values.next().is_some_and(|p| Path::new(p) == prefix) && values.next().is_none()
+}
+
 /// 这个进程是不是这个环境里、这个程序的一个实例。
 pub fn is_instance(argv: &[String], env: &[String], prefix: &Path, stem: &str) -> bool {
-    let want = format!("WINEPREFIX={}", prefix.display());
-    env.contains(&want) && argv.first().is_some_and(|a0| exe_stem(a0) == stem)
+    has_prefix(env, prefix) && argv.first().is_some_and(|a0| exe_stem(a0) == stem)
 }
 
 /// 环境里正在运行的、程序名（不分大小写、不管 `.exe`）和 `program` 一样的 Wine 进程的 pid。
@@ -75,8 +87,7 @@ pub fn instances(prefix: &Path, program: &str) -> Vec<u32> {
 
 /// 这个进程是不是这个环境的 wineserver。
 pub fn is_server(exec: &str, env: &[String], prefix: &Path) -> bool {
-    let want = format!("WINEPREFIX={}", prefix.display());
-    Path::new(exec).file_name().is_some_and(|n| n == "wineserver") && env.contains(&want)
+    Path::new(exec).file_name().is_some_and(|n| n == "wineserver") && has_prefix(env, prefix)
 }
 
 /// 这个环境的 wineserver 的 pid（没有在运行就是 None）。
@@ -91,13 +102,22 @@ pub fn server_pid(prefix: &Path) -> Option<u32> {
 
 /// 这个环境里的所有 Wine 进程（unix 环境里 `WINEPREFIX` 是这个前缀的），不含 keainie 自己。
 pub fn in_prefix(prefix: &Path) -> Vec<u32> {
-    let want = format!("WINEPREFIX={}", prefix.display());
     let me = std::process::id();
     sys::all_pids()
         .into_iter()
         .filter(|pid| *pid != me)
-        .filter(|pid| sys::procargs(*pid).and_then(|d| parse_procargs(&d)).is_some_and(|(_, env)| env.contains(&want)))
+        .filter(|pid| {
+            sys::procargs(*pid).and_then(|d| parse_procargs(&d)).is_some_and(|(_, env)| has_prefix(&env, prefix))
+        })
         .collect()
+}
+
+// 子程序可能继承 WINEPREFIX。看守只处理仍在指定环境里的 Wine 加载器和服务端。
+fn guarded_wine_process(data: &[u8], prefix: &Path) -> bool {
+    let Some(exec) = exec_path(data) else { return false };
+    let name = Path::new(&exec).file_name().and_then(|s| s.to_str());
+    matches!(name, Some("wine" | "wine64" | "wine-preloader" | "wine64-preloader" | "wineserver"))
+        && parse_procargs(data).is_some_and(|(_, env)| has_prefix(&env, prefix))
 }
 
 /// 进程还在不在。
@@ -156,7 +176,10 @@ pub fn guard_server(prefix: PathBuf, child: u32, done: Arc<AtomicBool>) -> std::
         );
         if dead && !done.load(Ordering::SeqCst) {
             for pid in in_prefix(&prefix) {
-                kill(pid);
+                if !done.load(Ordering::SeqCst) && sys::procargs(pid).is_some_and(|d| guarded_wine_process(&d, &prefix))
+                {
+                    kill(pid);
+                }
             }
         }
         dead
@@ -362,6 +385,33 @@ mod tests {
         let d2 = procargs(&["steam.exe"], &["WINEPREFIX=/Users/x/.keainie/envs/steam/prefix2"]);
         let (a2, e2) = parse_procargs(&d2).unwrap();
         assert!(!is_instance(&a2, &e2, prefix, "steam"));
+    }
+
+    #[test]
+    fn prefixes_are_whole_paths_even_with_spaces_and_trailing_slashes() {
+        let prefix = Path::new("/apps/我的 & Games/kw");
+        let argv = vec!["game.exe".into()];
+        for (values, expected) in [
+            (vec!["WINEPREFIX=/apps/我的 & Games/kw/"], true),
+            (vec!["WINEPREFIX=/apps/我的 & Games/kw2"], false),
+            (vec!["OTHER_WINEPREFIX=/apps/我的 & Games/kw"], false),
+            (vec!["WINEPREFIX=/apps/我的 & Games/kw", "WINEPREFIX=/other"], false),
+        ] {
+            let (_, env) = parse_procargs(&procargs(&["game.exe"], &values)).unwrap();
+            assert_eq!(is_instance(&argv, &env, prefix, "game"), expected);
+            assert_eq!(is_server("/rt/bin/wineserver", &env, prefix), expected);
+        }
+    }
+
+    #[test]
+    fn a_native_helper_with_an_inherited_prefix_is_left_alone() {
+        let prefix = Path::new("/test/kw");
+        let mut data = procargs(&["game.exe"], &["WINEPREFIX=/test/kw/"]);
+        assert!(guarded_wine_process(&data, prefix));
+        assert!(!guarded_wine_process(&data, Path::new("/test/kw2")));
+        let exec_end = 4 + b"/opt/wine/bin/wine".len();
+        data[exec_end - 4..exec_end].copy_from_slice(b"tool");
+        assert!(!guarded_wine_process(&data, prefix));
     }
 
     #[test]
