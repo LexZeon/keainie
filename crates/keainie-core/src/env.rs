@@ -94,6 +94,13 @@ pub struct EnvConfig {
     /// 已经写进环境的外壳设置。环境里没写过等于关。
     #[serde(default)]
     pub shell_applied: bool,
+    /// 手柄的原样模式（ADR 0086）：PlayStation 手柄照原样交给游戏，游戏自己支持 DualSense 时（自适应扳机、PS 按键图标）用。
+    /// 默认关：经 SDL 映射成 XInput 手柄，只认 XInput 的游戏（大多数）也能用。
+    #[serde(default)]
+    pub gamepad_raw: bool,
+    /// 已经写进环境的手柄模式。环境里没写过等于 Wine 的默认：原样（所以旧环境、新环境都会在下次启动时写一次）。
+    #[serde(default = "default_true")]
+    pub gamepad_raw_applied: bool,
     /// Windows 里的用户名（ADR 0039），建环境时定，之后不改：用户目录 `C:\users\<名字>` 里有存档。
     /// `None` 是运行时自己的默认：CrossOver 系写死的 crossover。以前建的环境、在不支持改名的运行时上建的环境都是它。
     #[serde(default)]
@@ -136,6 +143,8 @@ impl EnvConfig {
             dpi_applied: DEFAULT_DPI,
             shell: false,
             shell_applied: false,
+            gamepad_raw: false,
+            gamepad_raw_applied: true,
             username: None,
             opened_from: None,
         })
@@ -228,6 +237,10 @@ mod tests {
         // 也没有 retina_applied：以前建环境时都写过 Retina 开
         assert!(cfg.retina && cfg.retina_applied);
         assert!(!cfg.shell && !cfg.shell_applied);
+        // 也没有手柄模式：默认映射成 XInput 手柄；环境里没写过，等于 Wine 的默认（原样），下次启动时写进去（ADR 0086）
+        assert!(!cfg.gamepad_raw && cfg.gamepad_raw_applied);
+        let new = EnvConfig::new("n", "r").unwrap();
+        assert!(!new.gamepad_raw && new.gamepad_raw_applied);
         // 也没有 username：用运行时默认的 crossover，存档在 C:\users\crossover
         assert_eq!(cfg.username, None);
         std::fs::remove_dir_all(home.root()).unwrap();

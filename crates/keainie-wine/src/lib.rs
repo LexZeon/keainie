@@ -122,7 +122,8 @@ pub fn pending_settings(from: u32) -> impl Iterator<Item = &'static PrefixSettin
 }
 
 /// 环境里的 Retina、DPI、外壳和配置不一样的那几项，写成 `reg add` 参数。
-pub fn config_adds(cfg: &EnvConfig) -> Vec<Vec<String>> {
+/// `sdl`：运行时带 libSDL2。没有 SDL 时手柄只能原样（关掉原样模式手柄会整个消失），按原样写。
+pub fn config_adds(cfg: &EnvConfig, sdl: bool) -> Vec<Vec<String>> {
     let mut adds = Vec::new();
     if cfg.shell_applied != cfg.shell {
         adds.push(shell_args(cfg.shell));
@@ -133,7 +134,33 @@ pub fn config_adds(cfg: &EnvConfig) -> Vec<Vec<String>> {
     if cfg.dpi_applied != cfg.dpi {
         adds.push(dpi_args(cfg.dpi));
     }
+    let raw = cfg.gamepad_raw || !sdl;
+    if cfg.gamepad_raw_applied != raw {
+        adds.push(gamepad_args(raw));
+    }
     adds
+}
+
+/// 手柄模式（ADR 0086）。Wine 的 winebus 默认把索尼的手柄（DualShock 4、DualSense，厂商号 054c）照原样交给游戏：
+/// 只有自己解析 DualSense 报文的游戏认，只认 XInput 的游戏看不到手柄。`Hidraw=0` 让它改走 SDL，
+/// 映射成 XInput 手柄（实测 XInput 槽 0 有了；HID 报文从 64 字节变成 Wine 通用的 15 字节）。
+/// 只管索尼：Wine 对方向盘、踏板这些也优先原样，它们本来就该原样。winebus 在环境启动时读一次。
+pub fn gamepad_args(raw: bool) -> Vec<String> {
+    let value = if raw { "1" } else { "0" };
+    [
+        "reg",
+        "add",
+        r"HKLM\System\CurrentControlSet\Services\WineBus\Devices\054c",
+        "/v",
+        "Hidraw",
+        "/t",
+        "REG_DWORD",
+        "/d",
+        value,
+        "/f",
+    ]
+    .map(String::from)
+    .into()
 }
 
 /// Windows 外壳的开关：程序默认进的桌面。叫 `shell` 的桌面带任务栏和开始菜单（Wine 的 explorer 认这个名字）；
@@ -386,7 +413,7 @@ impl WineRuntime {
     /// Wine 的每个进程启动时读一次 DPI，所以只对之后启动的程序生效。
     /// 把改过的 Retina、DPI、外壳设置写进环境（一次 `reg import`），返回有没有写。
     fn apply_config(&self, home: &Home, cfg: &mut EnvConfig, log_path: &Path) -> Result<bool> {
-        let adds = config_adds(cfg);
+        let adds = config_adds(cfg, self.sdl());
         if adds.is_empty() {
             return Ok(false);
         }
@@ -395,7 +422,17 @@ impl WineRuntime {
         cfg.retina_applied = cfg.retina;
         cfg.dpi_applied = cfg.dpi;
         cfg.shell_applied = cfg.shell;
+        cfg.gamepad_raw_applied = cfg.gamepad_raw || !self.sdl();
         Ok(true)
+    }
+
+    /// 运行时带 libSDL2（winebus 靠它把手柄映射成 XInput，ADR 0086）。
+    fn sdl(&self) -> bool {
+        self.info
+            .entry
+            .parent()
+            .and_then(Path::parent)
+            .is_some_and(|root| root.join("lib/libSDL2-2.0.0.dylib").is_file())
     }
 
     pub fn features(&self) -> Features {
@@ -508,10 +545,13 @@ impl Runtime for WineRuntime {
         if cfg.shell {
             batch.push(shell_args(true));
         }
+        let raw = cfg.gamepad_raw || !self.sdl();
+        batch.push(gamepad_args(raw));
         self.import_reg(home, cfg, &batch, &log_path)?;
         cfg.retina_applied = cfg.retina;
         cfg.dpi_applied = cfg.dpi;
         cfg.shell_applied = cfg.shell;
+        cfg.gamepad_raw_applied = raw;
         // 结束初始化的会话（约 0.2 秒，注册表照常存盘）：它的桌面进程是在写 Retina 之前启动的，
         // 会话没结束时接着运行的程序拿到的是旧的屏幕大小（Retina 屏上报成一半，实测 1280x720 而不是 2560x1440）。
         // 自己等它退出要 3.5 秒。
@@ -528,14 +568,22 @@ impl Runtime for WineRuntime {
     }
 
     fn upgrade_env(&self, home: &Home, cfg: &mut EnvConfig) -> Result<bool> {
-        if cfg.prefix_rev >= latest_prefix_rev() && config_adds(cfg).is_empty() {
+        let sdl = self.sdl();
+        if cfg.prefix_rev >= latest_prefix_rev() && config_adds(cfg, sdl).is_empty() {
             return Ok(false);
         }
         std::fs::create_dir_all(home.logs())?;
         let log_path = home.logs().join(format!("{}-upgrade.log", cfg.name));
         let before = cfg.prefix_rev;
+        // 手柄模式 winebus 只在环境启动时读：写注册表时启动的会话里它已经按旧设置起来了。环境本来空着时，
+        // 写完结束这个会话（约 0.2 秒），接着启动的程序就是新设置；本来有程序在运行就不动它，下次环境重启时生效。
+        let prefix = EnvConfig::prefix_dir(&home.env_dir(&cfg.name)?);
+        let restart = (cfg.gamepad_raw || !sdl) != cfg.gamepad_raw_applied && procs::in_prefix(&prefix).is_empty();
         self.apply_settings(home, cfg, &log_path, None)?;
         let config = self.apply_config(home, cfg, &log_path)?;
+        if restart {
+            self.stop_env(home, cfg)?;
+        }
         Ok(cfg.prefix_rev != before || config)
     }
 
@@ -872,22 +920,45 @@ mod tests {
     #[test]
     fn display_changes_are_written_together() {
         let mut cfg = EnvConfig::new("g", "r").unwrap();
-        (cfg.retina_applied, cfg.dpi_applied) = (cfg.retina, cfg.dpi);
-        assert!(config_adds(&cfg).is_empty());
+        (cfg.retina_applied, cfg.dpi_applied, cfg.gamepad_raw_applied) = (cfg.retina, cfg.dpi, cfg.gamepad_raw);
+        assert!(config_adds(&cfg, true).is_empty());
         // 换到普通显示器：Retina 关、DPI 96，两项一起写
         (cfg.retina, cfg.dpi) = (false, 96);
-        assert_eq!(config_adds(&cfg), vec![retina_args(false), dpi_args(96)]);
+        assert_eq!(config_adds(&cfg, true), vec![retina_args(false), dpi_args(96)]);
         cfg.retina_applied = false;
-        assert_eq!(config_adds(&cfg), vec![dpi_args(96)]);
+        assert_eq!(config_adds(&cfg, true), vec![dpi_args(96)]);
         // 外壳：开和关都是写同一个值，能合进 reg import
         cfg.dpi_applied = 96;
         cfg.shell = true;
-        assert_eq!(config_adds(&cfg), vec![shell_args(true)]);
+        assert_eq!(config_adds(&cfg, true), vec![shell_args(true)]);
         assert_eq!(
             reg_add_entry(&shell_args(true)).unwrap(),
             "[HKEY_CURRENT_USER\\Software\\Wine\\Explorer]\r\n\"Desktop\"=\"shell\"\r\n"
         );
         assert!(shell_args(false).contains(&"Default".to_string()));
+    }
+
+    #[test]
+    fn gamepads_become_xinput_unless_raw() {
+        // 默认：PlayStation 手柄（索尼 054c）改走 SDL，映射成 XInput 手柄（ADR 0086）
+        let cfg = EnvConfig::new("g", "r").unwrap();
+        assert!(config_adds(&cfg, true).contains(&gamepad_args(false)));
+        assert_eq!(
+            reg_add_entry(&gamepad_args(false)).unwrap(),
+            "[HKEY_LOCAL_MACHINE\\System\\CurrentControlSet\\Services\\WineBus\\Devices\\054c]\r\n\"Hidraw\"=dword:00000000\r\n"
+        );
+        assert!(reg_add_entry(&gamepad_args(true)).unwrap().ends_with("\"Hidraw\"=dword:00000001\r\n"));
+        // 写过了就不再写；改成原样模式再写
+        let mut cfg = cfg;
+        cfg.gamepad_raw_applied = false;
+        assert!(!config_adds(&cfg, true).iter().any(|a| a.contains(&"Hidraw".to_string())));
+        cfg.gamepad_raw = true;
+        assert_eq!(config_adds(&cfg, true).last(), Some(&gamepad_args(true)));
+        // 运行时没有 SDL：映射不了，按原样写，不然 winebus 两边都不接手柄，手柄整个消失
+        cfg.gamepad_raw = false;
+        assert_eq!(config_adds(&cfg, false).last(), Some(&gamepad_args(true)));
+        cfg.gamepad_raw_applied = true;
+        assert!(!config_adds(&cfg, false).iter().any(|a| a.contains(&"Hidraw".to_string())));
     }
 
     #[test]

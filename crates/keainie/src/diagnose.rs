@@ -334,7 +334,7 @@ fn env_lines(e: &EnvConfig) -> String {
         Some(_) => "自定义（已隐藏）",
     };
     let mut s = format!(
-        "- {}：运行时 {}，图形 {}，同步 {}，Retina {}（{}），DPI {}（{}），外壳 {}（{}），AVX {}，设置版本 {}，Windows 用户名 {user}\n",
+        "- {}：运行时 {}，图形 {}，同步 {}，Retina {}（{}），DPI {}（{}），外壳 {}（{}），手柄 {}（{}），AVX {}，设置版本 {}，Windows 用户名 {user}\n",
         e.name,
         e.runtime,
         text(serde_json::to_value(e.graphics)),
@@ -345,6 +345,8 @@ fn env_lines(e: &EnvConfig) -> String {
         applied(e.dpi == e.dpi_applied),
         on(e.shell),
         applied(e.shell == e.shell_applied),
+        if e.gamepad_raw { "原样" } else { "XInput" },
+        applied(e.gamepad_raw == e.gamepad_raw_applied),
         if e.advertise_avx { "声明" } else { "不声明" },
         e.prefix_rev,
     );

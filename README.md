@@ -36,6 +36,13 @@ curl -fsSL https://raw.githubusercontent.com/LexZeon/keainie/main/scripts/instal
 - 清晰度和界面大小：在「应用程序/Keainie」里按住 Option 双击游戏的启动器，先改「清晰度」（清楚／流畅）再启动。
   实测和原因见 [ADR 0080](docs/adr/0080-fullscreen-findings.md)、[ADR 0077](docs/adr/0077-launcher-settings-before-launch.md)。
 
+## 手柄
+
+- 插上手柄（USB 或蓝牙）就能用，键盘鼠标照常能用，两个可以混着用。
+- PlayStation 手柄（DualShock 4、DualSense）默认映射成 Xbox 手柄（XInput）：支持手柄的游戏大多只认这种。
+  游戏自己支持 DualSense（自适应扳机、PS 按键图标）时，可以改成原样交给游戏：
+  `keainie env set <环境> --gamepad raw`，改回来是 `--gamepad xinput`。下次启动程序时生效（[ADR 0086](docs/adr/0086-gamepad-mode.md)）。
+
 ## 帮助和参与
 
 - 用着有问题、有建议：[开一个 issue](https://github.com/LexZeon/keainie/issues)，写清楚是哪个程序。

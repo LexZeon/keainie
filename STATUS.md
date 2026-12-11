@@ -144,3 +144,4 @@
 | 2026-12-11 | B76 收尾：用户点 Start Game，游戏出了画面（DXMT），约 6 秒后 HoYoKProtect 驱动加载失败（initDriver Failed 1114），MHYPBase.dll 崩溃，12 秒退出。按约定停下不重试；提示改成「现在玩不了」；让驱动在 Wine 里加载记成 B87，等用户决定 | [ADR 0085](docs/adr/0085-zzz-anti-cheat-driver-fails.md) |
 | 2026-12-11 | B63 一部分：`keainie diagnose` 生成抹掉隐私的诊断文件（自检、运行时、环境、最新 5 个日志的最后 150 行），本机实测 1.8 秒、隐私词 0 命中。B86 初查：DualSense 默认只有 DirectInput，Hidraw=0 改走 SDL 后 XInput 认到，等用户按键验证。顾问补充的 1114 含义和 B87 边界写进 ADR 0085 | [ADR 0083](docs/adr/0083-diagnose-report.md) |
 | 2026-12-11 | 顾问审 15bcf32：短用户名在 Windows 写法的路径里会漏。diagnose 加上和 bench.sh 一样的规则，Users 后面那一段不管多长都换掉，补了测试 | [ADR 0083](docs/adr/0083-diagnose-report.md) |
+| 2026-12-11 | B86：探针加 HID 列表实测 DualSense，Wine 默认原样只有 DirectInput 认得到。环境加手柄模式，默认写 `WineBus\Devices\054c Hidraw=0` 映射成 XInput（实测槽 0 有了、报文 64→15 字节），`env set --gamepad raw` 改回原样；写设置时环境空着就重启会话立即生效；运行时没 SDL 写原样；diagnose 带上手柄模式 | [ADR 0086](docs/adr/0086-gamepad-mode.md) |

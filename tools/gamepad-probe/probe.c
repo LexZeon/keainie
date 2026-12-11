@@ -3,12 +3,17 @@
  * Lists what a Windows game would see of the connected game controllers:
  * XInput slots 0-3 (xinput1_4, then xinput1_3) and DirectInput 8 game controllers.
  * With --watch N it prints XInput button/stick changes for N seconds, so a person can
- * press buttons and see them arrive. Output is ASCII only (the Wine console code page
- * would eat anything else).
+ * press buttons and see them arrive. With --hid it also lists the HID game controllers the
+ * way a game that reads HID itself sees them: vendor/product, input report length, and
+ * whether the device path carries the XInput marker "IG_". Output is ASCII only (the Wine
+ * console code page would eat anything else).
  */
 #define DIRECTINPUT_VERSION 0x0800
 #include <windows.h>
 #include <dinput.h>
+#include <setupapi.h>
+#include <hidsdi.h>
+#include <hidpi.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -42,6 +47,48 @@ static BOOL CALLBACK on_device(const DIDEVICEINSTANCEA *d, void *ctx)
     return DIENUM_CONTINUE;
 }
 
+static void list_hid(void)
+{
+    GUID guid;
+    HDEVINFO set;
+    SP_DEVICE_INTERFACE_DATA iface;
+    DWORD i, count = 0;
+
+    HidD_GetHidGuid(&guid);
+    set = SetupDiGetClassDevsA(&guid, NULL, NULL, DIGCF_PRESENT | DIGCF_DEVICEINTERFACE);
+    if (set == INVALID_HANDLE_VALUE) { printf("hid: SetupDiGetClassDevs failed\n"); return; }
+    iface.cbSize = sizeof(iface);
+    for (i = 0; SetupDiEnumDeviceInterfaces(set, NULL, &guid, i, &iface); i++)
+    {
+        char buf[1024];
+        SP_DEVICE_INTERFACE_DETAIL_DATA_A *detail = (SP_DEVICE_INTERFACE_DETAIL_DATA_A *)buf;
+        HIDD_ATTRIBUTES attr;
+        PHIDP_PREPARSED_DATA pre;
+        HIDP_CAPS caps;
+        HANDLE h;
+
+        detail->cbSize = sizeof(*detail);
+        if (!SetupDiGetDeviceInterfaceDetailA(set, &iface, detail, sizeof(buf), NULL, NULL)) continue;
+        h = CreateFileA(detail->DevicePath, 0, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
+        if (h == INVALID_HANDLE_VALUE) continue;
+        attr.Size = sizeof(attr);
+        if (HidD_GetAttributes(h, &attr) && HidD_GetPreparsedData(h, &pre))
+        {
+            if (HidP_GetCaps(pre, &caps) == HIDP_STATUS_SUCCESS && caps.UsagePage == 1 && (caps.Usage == 4 || caps.Usage == 5))
+            {
+                count++;
+                printf("hid: vid=%04x pid=%04x usage=%x:%x input_report=%u bytes xinput_marker=%s\n", attr.VendorID,
+                       attr.ProductID, caps.UsagePage, caps.Usage, caps.InputReportByteLength,
+                       strstr(detail->DevicePath, "IG_") || strstr(detail->DevicePath, "ig_") ? "yes" : "no");
+            }
+            HidD_FreePreparsedData(pre);
+        }
+        CloseHandle(h);
+    }
+    SetupDiDestroyDeviceInfoList(set);
+    printf("hid: %lu game controller(s)\n", count);
+}
+
 static void buttons(WORD b, char *out)
 {
     static const struct { WORD bit; const char *name; } names[] = {
@@ -66,10 +113,11 @@ int main(int argc, char **argv)
     IDirectInput8A *di = NULL;
 
     if (argc >= 3 && !strcmp(argv[1], "--watch")) watch = atoi(argv[2]);
+    if (argc >= 2 && !strcmp(argv[1], "--hid")) list_hid();
     if (!x) { x = LoadLibraryA("xinput1_3.dll"); which = "xinput1_3"; }
     if (!x) { printf("xinput: not available\n"); return 1; }
-    get_state = (get_state_fn)GetProcAddress(x, "XInputGetState");
-    get_caps = (get_caps_fn)GetProcAddress(x, "XInputGetCapabilities");
+    get_state = (get_state_fn)(void *)GetProcAddress(x, "XInputGetState");
+    get_caps = (get_caps_fn)(void *)GetProcAddress(x, "XInputGetCapabilities");
 
     for (slot = 0; slot < 4; slot++)
     {
