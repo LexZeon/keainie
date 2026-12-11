@@ -84,8 +84,11 @@ keainie inspect <exe> --json                     # 只看文件头：32/64 位�
 - Windows 版 Steam 装好的游戏：`keainie steam sync <环境> [--dry-run] --json` 给每个游戏建启动器（运行 `steam.exe steam://rungameid/<appid>`），
   卸载了的移到废纸篓（更新、下载中的不算卸载；有库访问不了时这一轮不删，`notes` 里有说明，ADR 0070），带反作弊的不建（`skipped` 里有原因）。在 Keainie 里运行 steam.exe 时会自动同步，用户删掉的不自动建回来（ADR 0069）。
   不要替用户登录 Steam、买游戏、在 Steam 里点安装：那些要用户本人做。
-- 双击 exe 用的 Keainie.app 要从源码构建：`scripts/build-app.sh`（要 Xcode 的 swiftc，约 1 分钟）。加 `--install` 会装到
-  `~/Applications/Keainie.app`，从此在访达里双击 exe 都交给 Keainie（改了 exe 的默认打开程序）：**先问用户要不要**。
+- 双击 exe 用的 Keainie.app 要从源码构建：`scripts/build-app.sh`（要 Xcode 命令行工具的 swiftc，约 1 分钟，图标用
+  `apps/macos/icon.swift` 现画）。加 `--install` 会装到「应用程序」（`/Applications` 能写就装那里，不然 `~/Applications`，
+  另一处的旧副本删掉），从此在访达里双击 exe 都交给 Keainie（改了 exe 的默认打开程序）：**先问用户要不要**。
+  给用户的一句话安装是 `scripts/install.sh`（ADR 0076），改了它要跑 `scripts/test-install.sh`；别的程序正用着
+  `target/release/keainie` 时，构建前设 `CARGO_TARGET_DIR` 到别处。
 
 ## 环境和运行
 

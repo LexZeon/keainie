@@ -14,6 +14,18 @@ Keainie 只是管理器：Wine、图形翻译层等组件都由它从各自的�
 
 > 「Windows」「DirectX」是微软的商标，本项目只用它们描述用途，与微软无关。
 
+## 安装
+
+在「终端」里粘贴这一行，回车：
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/LexZeon/keainie/main/scripts/install.sh | sh
+```
+
+装好后「应用程序」里有 Keainie，在访达里双击 .exe 就用它运行。脚本会检查 Mac 是不是 Apple 芯片、macOS 15 起；
+缺苹果的 Xcode 命令行工具会打开苹果的安装窗口，缺 Rust 会先问你再用官方 rustup 装。不用管理员密码。
+以后更新再运行一次同一行。脚本做了什么见 [scripts/install.sh](scripts/install.sh) 和 [ADR 0076](docs/adr/0076-one-line-install-and-icon.md)。
+
 ## 进度
 
 早期开发中。现在已经能装好 Wine、建隔离环境、运行 64 位和 32 位的 Windows 程序（有窗口）。
@@ -67,7 +79,8 @@ cd ~/keainie && cargo install --path crates/keainie --locked
 keainie doctor
 ```
 
-想在访达里双击 exe 就运行，再装 Keainie.app（要 Xcode，约 1 分钟；装好后 exe 的默认打开程序变成 Keainie）：
+想在访达里双击 exe 就运行，再装 Keainie.app（要 Xcode 命令行工具，约 1 分钟；装进「应用程序」，exe 的默认打开程序变成 Keainie）。
+上面「安装」那一行做的就是这些：
 
 ```bash
 cd ~/keainie && scripts/build-app.sh --install
