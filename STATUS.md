@@ -88,3 +88,4 @@
 | 2026-12-11 | B50c 第一批：open 认 .msi .msp .bat .cmd .chm .lnk（.lnk 按公开规范净室解析，只认环境里的）；不能运行的类型说明原因；Keainie.app 声明这些类型。实测：用户 Steam.lnk 只 dry-run 读出目标；带空格路径的批处理、wine-mono 的 msi、手写的快捷方式都运行正常，双击和 MCP 也正常 | [ADR 0053](docs/adr/0053-open-other-file-types.md) |
 | 2026-12-11 | 顾问审查 6a2a85c：批处理不再自己拼 cmd /c（路径带 & ^ 会被拆开，本机复现），直接交给 Wine（源码核实它包成 cmd /s/c 带引号），三个特殊路径都运行正确；DOS .com 说明原因。cf07668 的 CI 和冒烟测试通过（冒烟从头装运行时，验证了去掉 .app） | [ADR 0054](docs/adr/0054-batch-files-through-wine.md) |
 | 2026-12-11 | B50d 启动器：keainie launcher 把环境里的程序做成 ~/Applications/Keainie 下的 Mac 应用，图标从 exe 里取（pe::icon）。实测记事本启动器点开能运行、环境删了会弹窗说明；给用户的 steam 环境建了「Steam（Windows）」（没有打开），聚焦搜索找得到 | [ADR 0055](docs/adr/0055-mac-launchers.md) |
+| 2026-12-11 | 顾问审查 52d28bd：launcher delete 先取消登记再移走，改用 /usr/bin/trash（和 env delete 一样，系统处理重名、能放回原处）。用系统启动的临时 App 实测：没有完全磁盘访问权限时 ls ~/.Trash 被挡，但 rename、trash、keainie launcher delete 都成功 | [ADR 0056](docs/adr/0056-launcher-delete-via-trash.md) |

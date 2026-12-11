@@ -86,3 +86,4 @@
 - B50c 第一批：keainie open 和 Keainie.app 打开 .msi .msp .bat .cmd .chm 和环境里的 .lnk（MS-SHLLINK 净室解析），驱动、商店应用包、屏幕保护程序说明原因；MCP open 改成用 keainie open 启动（ADR 0053）：本轮提交
 - 顾问审查 B50c：批处理改成直接交给 Wine（cmd /c 拆错带 & ^ 的路径），DOS 的 .com 说明原因（ADR 0054）：本轮提交
 - B50d 启动器：keainie launcher create/list/delete，把环境里的程序做成 ~/Applications/Keainie/<名字>.app（程序的图标、后台启动、失败弹窗），给用户的 steam 环境建了「Steam（Windows）」（ADR 0055）：本轮提交
+- 顾问审查 B50d：launcher delete 改用 /usr/bin/trash、先取消登记；实测没有完全磁盘访问权限时也能移进废纸篓（ADR 0056）：本轮提交

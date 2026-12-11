@@ -98,6 +98,8 @@ pub fn list(folder: &Path) -> Vec<Launcher> {
 }
 
 /// 把启动器移到废纸篓（只动 Keainie 建的）。返回它在废纸篓里的位置。
+/// 用系统自带的 `/usr/bin/trash`（和 `env delete` 一样，ADR 0024）：重名由系统处理，访达里能「放回原处」；
+/// 没有「完全磁盘访问权限」时也能用（实测，ADR 0056）。
 pub fn delete(folder: &Path, name: &str) -> Result<PathBuf> {
     check_name(name)?;
     let app = folder.join(format!("{name}.app"));
@@ -107,18 +109,27 @@ pub fn delete(folder: &Path, name: &str) -> Result<PathBuf> {
     if read_marker(&app).is_none() {
         bail!("{} 不是 Keainie 建的启动器，不动它", app.display());
     }
-    let home = std::env::var_os("HOME").context("没有 HOME 环境变量")?;
-    let trash = PathBuf::from(home).join(".Trash");
-    std::fs::create_dir_all(&trash)?;
-    let mut dest = trash.join(format!("{name}.app"));
-    let mut k = 2;
-    while dest.exists() {
-        dest = trash.join(format!("{name} {k}.app"));
-        k += 1;
-    }
-    std::fs::rename(&app, &dest).with_context(|| format!("移不到废纸篓：{}", app.display()))?;
+    // 先取消登记：移走以后原来的路径就不存在了，再取消不起作用
     let _ = Command::new(LSREGISTER).arg("-u").arg(&app).output();
-    Ok(dest)
+    let out = Command::new("/usr/bin/trash").arg("-v").arg(&app).output().context("运行 /usr/bin/trash 失败")?;
+    if !out.status.success() {
+        bail!(
+            "把 {} 移到废纸篓失败（trash 退出码 {}）：{}",
+            app.display(),
+            out.status,
+            String::from_utf8_lossy(&out.stderr).trim()
+        );
+    }
+    let home = std::env::var_os("HOME").context("没有 HOME 环境变量")?;
+    Ok(trash_dest(&String::from_utf8_lossy(&out.stdout))
+        .unwrap_or_else(|| PathBuf::from(home).join(".Trash").join(format!("{name}.app"))))
+}
+
+/// `trash -v` 的输出 `# Moved "<原路径>" to "<废纸篓里的路径>"` 里的后一个路径。
+fn trash_dest(stdout: &str) -> Option<PathBuf> {
+    let line = stdout.lines().rev().find(|l| l.contains(" to \""))?;
+    let (_, rest) = line.rsplit_once(" to \"")?;
+    Some(PathBuf::from(rest.trim_end().strip_suffix('"')?))
 }
 
 /// 启动器的名字：程序的产品名，没有就用文件名。
@@ -296,6 +307,11 @@ mod tests {
         }
         assert_eq!(sh_quote(r"C:\Program Files\it's.exe"), r"'C:\Program Files\it'\''s.exe'");
         assert_eq!(xml_unescape(&xml_escape(r#"a & <b> "c""#)), r#"a & <b> "c""#);
+        assert_eq!(
+            trash_dest("# Moved \"/Users/a/Applications/Keainie/X to Y.app\" to \"/Users/a/.Trash/X to Y 2.app\"\n"),
+            Some(PathBuf::from("/Users/a/.Trash/X to Y 2.app"))
+        );
+        assert_eq!(trash_dest(""), None);
     }
 
     #[test]
