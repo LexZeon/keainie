@@ -170,15 +170,11 @@ mod tests {
     #[test]
     fn debug_output_reports_observations_without_inventing_a_cause() {
         assert!(hint("wine: Unimplemented function example.dll.Draw called at address 00000000 (thread 0124), starting debugger...").is_some());
-        assert!(
-            hint("wine: Unhandled page fault at address 00000000 (thread 0004), starting debugger...")
-                .is_some_and(|h| !h.contains("异常退出"))
-        );
+        assert!(hint("wine: Unhandled page fault at address 00000000 (thread 0004), starting debugger...")
+            .is_some_and(|h| !h.contains("异常退出")));
         assert!(hint("initDriver Failed: Error [4,1114,0]").is_some_and(|h| h.contains("程序日志")));
-        assert!(
-            hint("err:ole:com_get_class_object class {00000000-0000-0000-0000-000000000001} not registered")
-                .is_some_and(|h| h.contains("本次查询"))
-        );
+        assert!(hint("err:ole:com_get_class_object class {00000000-0000-0000-0000-000000000001} not registered")
+            .is_some_and(|h| h.contains("本次查询")));
     }
 
     #[test]

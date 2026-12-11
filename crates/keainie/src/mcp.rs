@@ -865,7 +865,7 @@ mod tests {
         std::fs::create_dir(&root).unwrap();
         let transcript = root.join("transcript");
         std::fs::write(&transcript, format!("old-head\n{}last message\n", "progress\n".repeat(7400))).unwrap();
-        let runner = SelfRunner { exe: "/bin/cat".into(), logs: root.join("logs") };
+        let runner = SelfRunner { diagnose_home: None, exe: "/bin/cat".into(), logs: root.join("logs") };
         let result = runner.launch("fixture", &[transcript.display().to_string()]).unwrap();
         let failure = runner
             .launch("fixture-error", &[transcript.display().to_string(), root.join("missing").display().to_string()])
