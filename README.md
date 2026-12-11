@@ -28,15 +28,15 @@ D3D11 通过 DXMT 走 Metal 已经在本机跑通：默认安装的就是 Keaini
 | `keainie env create` / `run`：建隔离环境、运行程序 | 可用，本机实测：64 位、32 位命令行程序和记事本窗口 |
 | .NET（Mono）、网页控件（Gecko） | 能用：运行时自带 Wine 要求的版本，64 位和 32 位都实测通过（docs/research/mono-gecko.md） |
 | CPU 指令集：向程序声明 AVX/AVX2（`env set --avx on/off`） | 可用。新环境默认不声明：Rosetta 下 AVX 代码慢得多（.NET 浮点慢 44%，x264 编码慢 38%，[数据](docs/research/rosetta-avx.md)）；要求 AVX 的程序改成 on |
-| 音视频解码：`keainie component install gstreamer`（GStreamer 官方 macOS 包，解开不安装、不要密码） | 可用：默认的 Keainie Wine（k3）和官方运行时上，MP4（H.264/AAC）、WMV 在 64/32 位都能解码，装好组件后自动生效（[数据](docs/research/gstreamer-media.md)） |
-| 自建 Wine（`scripts/build-wine.sh`，CrossOver 26.3.0 源码 + 补丁）：带 msync 和 DXMT 需要的接口 | 可用：CI 构建并发布预编译版（[wine-cx26.3.0-k3](https://github.com/LexZeon/keainie/releases/tag/wine-cx26.3.0-k3)，75 MB，附 CrossOver 源码），是默认运行时；带 winegstreamer（视频解码）；32 位部分用 SSE 做浮点，老游戏常用的 d3dx9 矩阵运算快几百倍（[数据](docs/research/x87-rosetta.md)） |
+| 音视频解码：`keainie component install gstreamer`（GStreamer 官方 macOS 包，解开不安装、不要密码） | 可用：默认的 Keainie Wine（k3 起）和官方运行时上，MP4（H.264/AAC）、WMV 在 64/32 位都能解码，装好组件后自动生效（[数据](docs/research/gstreamer-media.md)） |
+| 自建 Wine（`scripts/build-wine.sh`，CrossOver 26.3.0 源码 + 补丁）：带 msync 和 DXMT 需要的接口 | 可用：CI 构建并发布预编译版（[wine-cx26.3.0-k4](https://github.com/LexZeon/keainie/releases/tag/wine-cx26.3.0-k4)，75 MB，附 CrossOver 源码），是默认运行时；带 winegstreamer（视频解码）；Steam 等 Chromium 做界面的程序窗口正常；32 位部分用 SSE 做浮点，老游戏常用的 d3dx9 矩阵运算快几百倍（[数据](docs/research/x87-rosetta.md)） |
 | `keainie component install dxmt`、图形后端 `dxmt` / `auto` | 本机实测：D3D11 特性级别 11_0，64 位和 32 位都通过（[数据](docs/research/graphics-m2.md)） |
 | 真实引擎测试（bgfx，BSD-2，`tools/bgfx-bench`） | 本机实测：D3D11 走 DXMT，64/32 位都通过，每秒约 260 万次绘制；老的 32 位程序如果用 x87 浮点，在 Rosetta 下会慢很多；查出 DXMT 一个让窗口吞吐量减半的 bug，默认装的 Keainie 版 DXMT（[dxmt-v0.81-k1](https://github.com/LexZeon/keainie/releases/tag/dxmt-v0.81-k1)，官方源码加补丁，CI 构建）实测 56 → 98 fps（[数据](docs/research/bgfx-d3d11.md)） |
 | D3D9 | 走 Wine 自己的 wined3d（OpenGL）：本机探针 64/32 位都通过，约 3000 fps（[数据](docs/research/graphics-m2.md)） |
 | Retina 和 DPI | 新环境按主屏定：Retina 屏上按实际像素画、DPI 192，窗口和字和 Mac 上一样大；普通显示器上关 Retina，不白白多画像素；`env set --retina`、`--dpi` 可以改（[数据](docs/research/dpi.md)） |
 | 程序自己重启（比如 Steam 更新后） | `keainie run` 认出同名的新进程接手，等它结束，不误报失败 |
-| Steam（Windows 版） | 能装能更新：官方安装包静默安装 2 秒，首次自动更新约 30 秒。登录窗口全黑的原因已查明（Chromium 跨进程往窗口上画），修复随 Keainie Wine k4 发布；**登录和买游戏要用户本人**，登录后的主窗口和游戏还没测（[数据](docs/research/steam.md)） |
-| Chromium 做界面的程序（CEF、Electron） | 同样的黑窗口问题；在参数里加 `--in-process-gpu` 就好，k4 起由 Steam 等程序启动的会按名单自动加（见 AGENTS.md） |
+| Steam（Windows 版） | 能装能更新：官方安装包静默安装 2 秒，首次自动更新约 30 秒。登录窗口在默认的 Keainie Wine k4 上正常显示（k3 及以前整个是黑的：Chromium 跨进程往窗口上画）；**登录和买游戏要用户本人**，登录后的主窗口和游戏还没测（[数据](docs/research/steam.md)） |
+| Chromium 做界面的程序（CEF、Electron） | 同样的黑窗口问题；默认的 Keainie Wine k4 上，由 Steam 等程序启动的会按名单自动加 `--in-process-gpu`；直接启动的在参数里加上（见 AGENTS.md） |
 | Windows 任务栏和开始菜单（`env set --shell on`） | 本机实测：在 Mac 桌面上显示，不影响程序看到的屏幕和分辨率（[数据](docs/research/shell.md)）；要 Keainie Wine k5 起（还没发布） |
 | `keainie mcp`（本机 stdio） | 可用：10 个工具（不能删环境），官方 MCP inspector 实测通过；怎么接到 Claude 见 AGENTS.md |
 | D3D12 | 初步：简单的 D3D12 程序能跑（Wine 自带的 vkd3d → MoltenVK，要 Keainie Wine k5 起和 `--graphics wined3d`）；功能级别只到 11_0，近几年要求 12_0 的大作还跑不了（[调研](docs/research/d3d12.md)） |
