@@ -1,5 +1,5 @@
-//! `keainie runtime install`：从钉死的官方地址下载 Wine，核对大小和 sha256，解压，写 manifest。
-//! Keainie 自建的 Wine 还要从官方运行时复制依赖库（见 `Pin::deps_from`）。
+//! `keainie runtime install`：从钉死的发布页下载 Wine，核对大小和 sha256，解压，写 manifest。
+//! Keainie 自建的 Wine 还要从 Gcenx 构建复制依赖库（见 `Pin::deps_from`）。
 //!
 //! 可以重复运行：已经装好的直接返回；下载过、校验通过的压缩包会复用。
 //! 先解压到隐藏的临时目录，全部成功后才改名成正式目录，中途失败不会留下半个运行时。
@@ -44,7 +44,7 @@ fn install_impl(home: &Home, pin: &Pin, quiet: bool, direct: bool) -> Result<Out
         bail!("{} 已存在，但和钉死的版本对不上；确认不需要后删掉这个目录再装", dest.display());
     }
 
-    // 依赖库、Mono 和 Gecko 来自官方运行时：先确保它装好了（已装好时这一步只是核对）。
+    // 依赖库、Mono 和 Gecko 来自 Gcenx 构建：先确保它装好了（已装好时这一步只是核对）。
     let deps = match pin.deps_from {
         None => None,
         Some(dep_id) => {

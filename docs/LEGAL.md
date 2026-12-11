@@ -22,13 +22,13 @@ Keainie 的目标是「能跑 Windows 游戏，但没有版权冲突」。做法
 
 ## Keainie 自建的 Wine
 
-官方 Wine 构建缺 DXMT 需要的接口和 msync，所以 Keainie 用 CodeWeavers 公开发布的 CrossOver LGPL 源码
+上游 Wine 和它的 macOS 构建（比如社区维护的 Gcenx 构建）缺 DXMT 需要的接口和 msync，所以 Keainie 用 CodeWeavers 公开发布的 CrossOver LGPL 源码
 （`media.codeweavers.com/pub/crossover/source/`）加上 `patches/wine/` 的补丁，自己构建 Wine 运行时（`scripts/build-wine.sh`）。
 
 - 只用源码包里的开源部分（Wine 和它的开源依赖），不碰 CrossOver 应用本身和它的闭源部分，也不使用 CrossOver 商标。
 - 发布构建好的运行时时，同时提供完整的对应源码：钉死的源码包地址和 sha256、全部补丁、构建脚本、依赖库的版本和源码出处，
   满足 LGPL 的要求。构建在公开的 CI 里完成，可以复现。发布页同时附上构建用的那个源码包。
-- 发布包里不带第三方依赖库（gnutls、freetype、MoltenVK 等），安装时从钉死的官方 Wine 构建复制到用户本机，
+- 发布包里不带第三方依赖库（gnutls、freetype、MoltenVK 等），安装时从钉死的 Gcenx 构建复制到用户本机，
   我们不重新分发它们（[ADR 0012](adr/0012-release-wine-without-third-party-libs.md)）。
 
 ## 净室规则

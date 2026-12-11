@@ -20,8 +20,8 @@ Keainie（可爱捏）：在 Apple 芯片的 Mac 上运行 Windows 游戏和软�
 用法：
   keainie doctor [--json]                 自检：这台 Mac 能不能用、还差什么
   keainie runtime list [--json]           列出已安装的运行时
-  keainie runtime available [--json]      列出可以安装的运行时（钉死的官方版本）
-  keainie runtime install [<id>] [--json] 从官方渠道下载并安装运行时，核对 sha256（默认稳定版）
+  keainie runtime available [--json]      列出可以安装的运行时（钉死的版本）
+  keainie runtime install [<id>] [--json] 从钉死的发布页下载并安装运行时，核对 sha256（默认稳定版）
   keainie component available [--json]    列出可以安装的组件（DXMT 等，钉死的官方版本）
   keainie component install <id> [--json] 从官方发布页下载并安装组件，核对 sha256（比如 dxmt）
   keainie cache clean [--json]            删掉下载缓存（下载包装好后本来就会删；这个清以前留下的）
@@ -600,7 +600,7 @@ fn check_username(rt: &keainie_wine::WineRuntime, cfg: &EnvConfig) -> Result<()>
     Ok(())
 }
 
-/// 换运行时不能换用户目录：CrossOver 系是 crossover，官方 Wine 是 Mac 的用户名，名字一变 Wine 就另建一个
+/// 换运行时不能换用户目录：CrossOver 系是 crossover，上游 Wine 是 Mac 的用户名，名字一变 Wine 就另建一个
 /// 用户目录，原来的存档、设置都找不到（B46，ADR 0041）。
 fn check_profile(rt: &keainie_wine::WineRuntime, cfg: &EnvConfig, prefix: &std::path::Path) -> Result<()> {
     let user = std::env::var("USER").ok();
@@ -608,7 +608,7 @@ fn check_profile(rt: &keainie_wine::WineRuntime, cfg: &EnvConfig, prefix: &std::
         bail!(
             "环境 {} 的用户目录是 C:\\users\\{now}，换到运行时 {} 以后会变成 C:\\users\\{then}，\
              原来的存档和设置找不到，所以不换。CrossOver 系的运行时（Keainie Wine、CrossOver）之间可以换，\
-             和官方 Wine 之间不行",
+             和上游 Wine（Gcenx 构建）之间不行",
             cfg.name,
             rt.info().id
         );
@@ -944,7 +944,7 @@ mod tests {
             entry: "/x/wine".into(),
             archs: vec!["x86_64".into()],
             needs_rosetta: true,
-            source: "official:x".into(),
+            source: "pinned:x".into(),
             features: Default::default(),
         };
         let cfg = EnvConfig::new("game", "k5").unwrap();

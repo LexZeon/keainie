@@ -1,7 +1,7 @@
 //! 环境的 Windows 用户目录叫什么，换运行时以后会叫什么（B46，ADR 0041）。
 //!
 //! 用户目录 `C:\users\<名字>` 跟着 `GetUserNameW` 走，不同运行时给的名字不一样：
-//! CrossOver 系固定是 crossover；带 Keainie 补丁 0005 的按环境设（`KEAINIE_USERNAME`）；官方 Wine 是 Mac 的用户名。
+//! CrossOver 系固定是 crossover；带 Keainie 补丁 0005 的按环境设（`KEAINIE_USERNAME`）；上游 Wine（比如 Gcenx 构建）是 Mac 的用户名。
 //! 名字一变，Wine 就另建一个用户目录，原来的存档、设置都找不到。
 
 use std::path::Path;
@@ -22,7 +22,7 @@ pub fn current(prefix: &Path) -> Option<String> {
     (!name.is_empty()).then_some(name)
 }
 
-/// 用这个运行时启动环境里的程序时，用户目录会叫什么。`unix_user` 是 Mac 的用户名（`$USER`），官方 Wine 用它。
+/// 用这个运行时启动环境里的程序时，用户目录会叫什么。`unix_user` 是 Mac 的用户名（`$USER`），上游 Wine 用它。
 pub fn expected(features: &Features, cfg: &EnvConfig, unix_user: Option<&str>) -> Option<String> {
     if features.user_name {
         if let Some(name) = &cfg.username {
@@ -127,7 +127,7 @@ mod tests {
         let official = Features::default();
         let crossover = Features { crossover_user: true, ..Default::default() };
         let keainie = Features { crossover_user: true, user_name: true, ..Default::default() };
-        // 旧环境（没有 username）：CrossOver 系和 Keainie Wine 都是 crossover，官方 Wine 是 Mac 的用户名
+        // 旧环境（没有 username）：CrossOver 系和 Keainie Wine 都是 crossover，上游 Wine 是 Mac 的用户名
         assert_eq!(expected(&crossover, &cfg, Some("pat")).as_deref(), Some("crossover"));
         assert_eq!(expected(&keainie, &cfg, Some("pat")).as_deref(), Some("crossover"));
         assert_eq!(expected(&official, &cfg, Some("pat")).as_deref(), Some("pat"));

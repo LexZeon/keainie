@@ -24,11 +24,11 @@ D3D11 通过 DXMT 走 Metal 已经在本机跑通：默认安装的就是 Keaini
 |---|---|
 | `keainie doctor [--json]`：本机自检，说明缺什么、该谁去补 | 可用，本机实测 |
 | 环境配置、运行时发现（含 Mach-O 架构识别） | 可用，有单元测试 |
-| `keainie runtime install`：下载钉死版本的 Wine，核对 sha256 | 可用，本机实测：默认的 Keainie Wine 连同依赖的官方构建，从零 22 秒装完 |
+| `keainie runtime install`：下载钉死版本的 Wine，核对 sha256 | 可用，本机实测：默认的 Keainie Wine 连同依赖的 Gcenx 构建（社区维护的上游 Wine），从零 22 秒装完 |
 | `keainie env create` / `run`：建隔离环境、运行程序 | 可用，本机实测：64 位、32 位命令行程序和记事本窗口 |
 | .NET（Mono）、网页控件（Gecko） | 能用：运行时自带 Wine 要求的版本，64 位和 32 位都实测通过（docs/research/mono-gecko.md） |
 | CPU 指令集：向程序声明 AVX/AVX2（`env set --avx on/off`） | 可用。新环境默认不声明：Rosetta 下 AVX 代码慢得多（.NET 浮点慢 44%，x264 编码慢 38%，[数据](docs/research/rosetta-avx.md)）；要求 AVX 的程序改成 on |
-| 音视频解码：`keainie component install gstreamer`（GStreamer 官方 macOS 包，解开不安装、不要密码） | 可用：默认的 Keainie Wine（k3 起）和官方运行时上，MP4（H.264/AAC）、WMV 在 64/32 位都能解码，装好组件后自动生效（[数据](docs/research/gstreamer-media.md)） |
+| 音视频解码：`keainie component install gstreamer`（GStreamer 官方 macOS 包，解开不安装、不要密码） | 可用：默认的 Keainie Wine（k3 起）和 Gcenx 构建的运行时上，MP4（H.264/AAC）、WMV 在 64/32 位都能解码，装好组件后自动生效（[数据](docs/research/gstreamer-media.md)） |
 | 自建 Wine（`scripts/build-wine.sh`，CrossOver 26.3.0 源码 + 补丁）：带 msync 和 DXMT 需要的接口 | 可用：CI 构建并发布预编译版（[wine-cx26.3.0-k5](https://github.com/LexZeon/keainie/releases/tag/wine-cx26.3.0-k5)，75 MB，附 CrossOver 源码），是默认运行时；有 Windows 任务栏、可以按环境设 Windows 用户名、简单的 D3D12 程序能跑；带 winegstreamer（视频解码）；Steam 等 Chromium 做界面的程序窗口正常；32 位部分用 SSE 做浮点，老游戏常用的 d3dx9 矩阵运算快几百倍（[数据](docs/research/x87-rosetta.md)） |
 | `keainie component install dxmt`、图形后端 `dxmt` / `auto` | 本机实测：D3D11 特性级别 11_0，64 位和 32 位都通过（[数据](docs/research/graphics-m2.md)） |
 | 真实引擎测试（bgfx，BSD-2，`tools/bgfx-bench`） | 本机实测：D3D11 走 DXMT，64/32 位都通过，每秒约 260 万次绘制；老的 32 位程序如果用 x87 浮点，在 Rosetta 下会慢很多；查出 DXMT 一个让窗口吞吐量减半的 bug，默认装的 Keainie 版 DXMT（[dxmt-v0.81-k1](https://github.com/LexZeon/keainie/releases/tag/dxmt-v0.81-k1)，官方源码加补丁，CI 构建）实测 56 → 98 fps（[数据](docs/research/bgfx-d3d11.md)） |
@@ -40,7 +40,7 @@ D3D11 通过 DXMT 走 Metal 已经在本机跑通：默认安装的就是 Keaini
 | Windows 任务栏和开始菜单（`env set --shell on`） | 本机实测：在 Mac 桌面上显示，不影响程序看到的屏幕和分辨率（[数据](docs/research/shell.md)）；要 Keainie Wine k5 起（现在的默认），k5 从零安装后实测任务栏正常 |
 | `keainie open <exe>`：给一个 exe 就能运行（双击 exe 的第一步） | 可用，本机实测：程序在哪个环境里就用哪个，新程序新建一个环境（名字取产品名），按导入表选图形后端，第一次用时自动装运行时和 DXMT；认得出 Inno、NSIS、WiX、InstallShield 安装包；带 EasyAntiCheat、BattlEye 的游戏、DLL、16 位程序会说明为什么不打开（[ADR 0047](docs/adr/0047-keainie-open.md)）。也能打开 .msi、.msp、.bat、.cmd、.chm 和环境里的快捷方式 .lnk；驱动、商店应用包、屏幕保护程序说明为什么不行（[ADR 0053](docs/adr/0053-open-other-file-types.md)）。光盘映像 .iso：挂载后运行光盘的安装程序，Wine 里是光驱盘，多张盘的游戏可以在访达里换盘（[ADR 0057](docs/adr/0057-open-iso.md)）。压缩包 .zip .7z .rar：解压到旁边的文件夹再运行里面的程序，中文 Windows 上做的 zip 文件名不乱码（[ADR 0059](docs/adr/0059-open-archives.md)）。注册表文件 .reg：先列出会改什么（开机自动运行这类改动单独提醒），确认后导入到对应的环境（[ADR 0061](docs/adr/0061-open-reg.md)）。双击见下一行 |
 | 启动器：`keainie launcher create <环境> <程序>` | 本机实测：把环境里的程序做成 `~/Applications/Keainie/<名字>.app`，图标从程序里取，在启动台、聚焦搜索、Dock 里点一下就运行；启动失败时弹窗说明原因。比如给 Windows 版 Steam 建一个「Steam（Windows）」（[ADR 0055](docs/adr/0055-mac-launchers.md)） |
-| 双击 exe：Keainie.app（`scripts/build-app.sh --install`，要 Xcode） | 本机实测：装好后在访达里双击 exe 就用 `keainie open` 运行，进度窗口在程序启动后收起、出错时弹出来；从网上下载的程序第一次打开前先确认（Wine 不是安全沙盒）；打不开的说明原因。认 .exe、.msi、.msp、.bat、.cmd、.lnk、.chm；.iso、.zip、.7z 只在「打开方式」里，访达双击还是系统自己处理；.rar 和 .reg 系统打不开，双击就用 Keainie，.reg 先弹框列出会改什么、点「导入」才导入（[ADR 0051](docs/adr/0051-keainie-app.md)、[0053](docs/adr/0053-open-other-file-types.md)）。只能从源码装（见下面「试用」），没有预编译版（要苹果开发者证书）。官方运行时不再留成 `.app` 包，免得系统拿它打开 exe（[ADR 0052](docs/adr/0052-runtime-not-an-app.md)） |
+| 双击 exe：Keainie.app（`scripts/build-app.sh --install`，要 Xcode） | 本机实测：装好后在访达里双击 exe 就用 `keainie open` 运行，进度窗口在程序启动后收起、出错时弹出来；从网上下载的程序第一次打开前先确认（Wine 不是安全沙盒）；打不开的说明原因。认 .exe、.msi、.msp、.bat、.cmd、.lnk、.chm；.iso、.zip、.7z 只在「打开方式」里，访达双击还是系统自己处理；.rar 和 .reg 系统打不开，双击就用 Keainie，.reg 先弹框列出会改什么、点「导入」才导入（[ADR 0051](docs/adr/0051-keainie-app.md)、[0053](docs/adr/0053-open-other-file-types.md)）。只能从源码装（见下面「试用」），没有预编译版（要苹果开发者证书）。Gcenx 构建不再留成 `.app` 包，免得系统拿它打开 exe（[ADR 0052](docs/adr/0052-runtime-not-an-app.md)） |
 | `keainie mcp`（本机 stdio） | 可用：12 个工具（不能删环境），官方 MCP inspector 实测通过；怎么接到 Claude 见 AGENTS.md |
 | D3D12 | 初步：简单的 D3D12 程序能跑（Wine 自带的 vkd3d → MoltenVK，要 Keainie Wine k5 起和 `--graphics wined3d`）；功能级别只到 11_0，近几年要求 12_0 的大作还跑不了（[调研](docs/research/d3d12.md)） |
 | 原生界面、局域网 MCP | 未开始，见 [路线图](docs/ROADMAP.md) |

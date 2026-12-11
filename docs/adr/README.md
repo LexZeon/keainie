@@ -67,3 +67,4 @@
 | [0061](0061-open-reg.md) | 打开注册表文件：先看会改什么，确认后导入 | 已采纳 |
 | [0062](0062-reg-import-binding.md) | 导入 .reg：看不懂的行不导入，预览和导入绑定同一份内容 | 已采纳 |
 | [0063](0063-runtime-downgrade.md) | 换到 Wine 版本更低的运行时要 --force | 已采纳 |
+| [0064](0064-gcenx-not-official.md) | Gcenx 的 Wine 构建不叫「官方」 | 已采纳 |

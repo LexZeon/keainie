@@ -1,7 +1,9 @@
-//! 钉死版本的 Wine 运行时：官方 Wine macOS 构建，以及 Keainie 自建的 Wine（见下面 `deps_from`）。
+//! 钉死版本的 Wine 运行时：Gcenx 构建（社区维护的上游 Wine macOS 构建），以及 Keainie 自建的 Wine（见下面 `deps_from`）。
 //!
-//! 来源：WineHQ 维基（gitlab.winehq.org/wine/wine/-/wikis/MacOS）推荐的 Homebrew 官方包，
-//! 它的下载地址指向 Gcenx/macOS_Wine_builds 的 GitHub 发布页（包里注明这些是新维护者的包，以后会并入 WineHQ）。
+//! 来源：WineHQ 维基（gitlab.winehq.org/wine/wine/-/wikis/MacOS）推荐的 Homebrew 包（wine-stable 等），
+//! 它的下载地址指向 Gcenx/macOS_Wine_builds 的 GitHub 发布页（包里注明这些是新维护者的包，以后会推回 WineHQ）。
+//! 那个仓库自称「WineHQ 的 macOS 包」，实际由 Gcenx 个人维护、不是 WineHQ 自己发布的，所以这里叫「Gcenx 构建」，
+//! 不叫官方（B57，ADR 0064）。
 //! Homebrew 那几个包已在 2026-09-01 因过不了 Gatekeeper 检查被停用，所以 Keainie 直接从同一个发布页下载。
 //! sha256 取自 GitHub 发布页给出的校验和；stable 的值与 Homebrew 包里写的一致。
 //! 升级版本时：改这里、在真机上跑通 `env create` 和一个 x64 程序，再提交。没测过的版本不要设成默认。
@@ -14,19 +16,19 @@ pub struct Pin {
     pub size_bytes: u64,
     pub note: &'static str,
     /// Keainie 自建的 Wine 只发布我们自己从 LGPL 源码编出来的部分，不重新分发第三方依赖库（gnutls、freetype、
-    /// MoltenVK 等）。安装时从这里指定的官方运行时里把 `lib/*.dylib` 复制过来（没装就先装上）。官方构建为 `None`。
+    /// MoltenVK 等）。安装时从这里指定的 Gcenx 构建里把 `lib/*.dylib` 复制过来（没装就先装上）。Gcenx 构建为 `None`。
     pub deps_from: Option<&'static str>,
 }
 
-/// 官方构建的下载地址前缀。
-pub const OFFICIAL_PREFIX: &str = "https://github.com/Gcenx/macOS_Wine_builds/releases/download/";
+/// Gcenx 构建的下载地址前缀。
+pub const GCENX_PREFIX: &str = "https://github.com/Gcenx/macOS_Wine_builds/releases/download/";
 /// Keainie 自建 Wine 的下载地址前缀（CI 推送 `wine-cx*` 标签时发布，见 .github/workflows/wine.yml）。
 pub const KEAINIE_PREFIX: &str = "https://github.com/LexZeon/keainie/releases/download/wine-cx";
 
 /// 默认运行时：Keainie Wine（DXMT + msync，ADR 0013、0016；k2 起 32 位部分用 SSE 做浮点，ADR 0023；
 /// k3 起带 winegstreamer，装上 GStreamer 组件就能放视频，ADR 0027；k4 起 Chromium 程序的窗口不再是黑的，ADR 0035；
 /// k5 起有 Windows 任务栏（ADR 0037）、按环境设 Windows 用户名（ADR 0039）、简单的 D3D12 程序能跑（ADR 0042））。
-/// 装它时会先装好它依赖的官方构建。已有环境不会自动换到新版本，用 `env set --runtime` 换。
+/// 装它时会先装好它依赖的 Gcenx 构建。已有环境不会自动换到新版本，用 `env set --runtime` 换。
 pub const DEFAULT: &str = "keainie-wine-cx26.3.0-k5";
 
 pub const PINS: &[Pin] = &[
@@ -104,7 +106,7 @@ pub fn find(id: &str) -> Option<&'static Pin> {
     PINS.iter().find(|p| p.id == id)
 }
 
-/// 装这个运行时一共要下载多少字节（包括它依赖的官方构建）。
+/// 装这个运行时一共要下载多少字节（包括它依赖的 Gcenx 构建）。
 pub fn download_bytes(pin: &Pin) -> u64 {
     pin.size_bytes + pin.deps_from.and_then(find).map(|d| d.size_bytes).unwrap_or(0)
 }
@@ -122,10 +124,10 @@ mod tests {
         assert_eq!(download_bytes(find("wine-stable-11.0_1").unwrap()), 185_303_032);
         for p in PINS {
             match p.deps_from {
-                None => assert!(p.url.starts_with(OFFICIAL_PREFIX), "{}", p.id),
+                None => assert!(p.url.starts_with(GCENX_PREFIX), "{}", p.id),
                 Some(dep) => {
                     assert!(p.url.starts_with(KEAINIE_PREFIX), "{}", p.id);
-                    // 依赖库只能来自官方构建，不能再套一层。
+                    // 依赖库只能来自 Gcenx 构建，不能再套一层。
                     let d = find(dep).unwrap_or_else(|| panic!("{} 的 deps_from {dep} 不存在", p.id));
                     assert!(d.deps_from.is_none(), "{}", p.id);
                 }

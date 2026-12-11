@@ -1,4 +1,7 @@
-# macOS 上的官方 Wine 构建（2026-12-11 核实）
+# macOS 上的 Wine 构建（2026-12-11 核实）
+
+> 2026-12-11 补充（B57，ADR 0064）：下面说的这些包由 Gcenx 个人维护，仓库自称「The Official Winehq macOS Packages」，
+> 但不是 WineHQ 自己发布的。Keainie 现在叫它「Gcenx 构建」，不叫官方；这份笔记里写的「官方构建」都指它。
 
 ## 结论
 

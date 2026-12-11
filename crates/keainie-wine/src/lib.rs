@@ -221,13 +221,8 @@ fn load_installed(dir: &Path, rosetta: bool) -> Result<Option<WineRuntime>> {
     if m.kind != RuntimeKind::Wine {
         return Ok(None);
     }
-    let rt = WineRuntime::from_parts(
-        &m.id,
-        Some(&m.version),
-        &dir.join(&m.entry),
-        format!("official:{}", m.source),
-        rosetta,
-    )?;
+    let rt =
+        WineRuntime::from_parts(&m.id, Some(&m.version), &dir.join(&m.entry), format!("pinned:{}", m.source), rosetta)?;
     Ok(Some(rt))
 }
 

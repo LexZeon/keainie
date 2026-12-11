@@ -331,7 +331,7 @@ fn tools() -> Vec<Value> {
             "description": "列出可以安装的运行时（钉死版本和 sha256），default 为 true 的是默认。",
             "inputSchema": none, "annotations": read_only }),
         json!({ "name": "runtime_install", "title": "安装运行时",
-            "description": "从官方发布页下载并安装运行时，核对 sha256；重复运行是安全的。不给 id 时装默认运行时（约 75 MB，加上依赖的官方构建约 177 MB）。",
+            "description": "从钉死的发布页下载并安装运行时，核对 sha256；重复运行是安全的。不给 id 时装默认运行时（约 75 MB，加上依赖的 Gcenx 构建约 177 MB）。",
             "inputSchema": { "type": "object", "properties": { "id": { "type": "string", "description": "runtime_available 里的 id" } } },
             "annotations": download }),
         json!({ "name": "component_available", "title": "可以装的组件",

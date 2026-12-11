@@ -4,7 +4,7 @@
 //! 命令行、MCP、启动器只通过 [`Runtime`] 操作，不关心底下是哪一种。
 //!
 //! 每个运行时装在 `runtimes/<id>/` 下，带一份 `keainie-runtime.json`（[`RuntimeManifest`]），
-//! 记录它从哪个官方地址下载、校验和是多少、入口程序在哪。这样版本是钉死的，不会自己跟着升级。
+//! 记录它从哪个钉死的地址下载、校验和是多少、入口程序在哪。这样版本是钉死的，不会自己跟着升级。
 
 use std::path::{Path, PathBuf};
 use std::process::Child;
@@ -34,7 +34,7 @@ pub struct RuntimeManifest {
     /// 下载地址（必须是项目官方渠道）。
     pub source: String,
     pub sha256: String,
-    /// 入口程序，相对于运行时目录，比如 `Wine Stable/Contents/Resources/wine/bin/wine`（官方构建的应用包去掉了 `.app`，ADR 0052）。
+    /// 入口程序，相对于运行时目录，比如 `Wine Stable/Contents/Resources/wine/bin/wine`（Gcenx 构建的应用包去掉了 `.app`，ADR 0052）。
     pub entry: PathBuf,
 }
 
@@ -58,7 +58,7 @@ pub struct RuntimeInfo {
     pub archs: Vec<String>,
     /// 只有 x86_64、要靠 Rosetta 2 才能跑。
     pub needs_rosetta: bool,
-    /// `official:<下载地址>`，或用户自己指定的 `user:<路径>`。
+    /// `pinned:<下载地址>`（钉死版本、从发布页装的，Keainie Wine 和 Gcenx 构建都是），或用户自己指定的 `user:<路径>`。
     pub source: String,
     pub features: Features,
 }
@@ -85,7 +85,7 @@ pub struct Features {
     pub shell_taskbar: bool,
     /// Windows 用户名按环境设（`KEAINIE_USERNAME`，Keainie 补丁 0005，ADR 0039）；没有的话一律是 crossover。
     pub user_name: bool,
-    /// `GetUserName` 固定返回 crossover（CrossOver 系，Hack 12735）；官方 Wine 用 Mac 的用户名（B46）。
+    /// `GetUserName` 固定返回 crossover（CrossOver 系，Hack 12735）；上游 Wine 用 Mac 的用户名（B46）。
     pub crossover_user: bool,
 }
 

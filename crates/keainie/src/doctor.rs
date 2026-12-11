@@ -95,7 +95,7 @@ pub fn run(home: &Home) -> Report {
                 by: FixBy::Agent,
                 command: Some("keainie runtime install".into()),
                 note: format!(
-                    "下载钉死版本的 Wine（默认 {}，连同它依赖的官方构建共约 {} MB）并核对 sha256",
+                    "下载钉死版本的 Wine（默认 {}，连同它依赖的 Gcenx 构建共约 {} MB）并核对 sha256",
                     keainie_wine::pins::DEFAULT,
                     keainie_wine::pins::find(keainie_wine::pins::DEFAULT)
                         .map(|p| keainie_wine::pins::download_bytes(p) >> 20)
@@ -115,7 +115,7 @@ pub fn run(home: &Home) -> Report {
         checks.push(c);
     }
 
-    // D3D10/11 游戏要靠 DXMT；官方 Wine 构建只有 wined3d，在 macOS 上只能给到特性级别 9_3。
+    // D3D10/11 游戏要靠 DXMT；上游 Wine 的构建只有 wined3d，在 macOS 上只能给到特性级别 9_3。
     let dxmt = keainie_wine::components::installed_dxmt(home);
     let dxmt_default = keainie_wine::components::find("dxmt");
     let dxmt_rt = usable.iter().find(|r| r.info().features.dxmt());
@@ -150,7 +150,7 @@ pub fn run(home: &Home) -> Report {
                     by: FixBy::Agent,
                     command: k.map(|p| format!("keainie runtime install {}", p.id)),
                     note: format!(
-                        "装 Keainie 从 CrossOver LGPL 源码自建的 Wine（预编译版，连同依赖的官方构建共约 {} MB，核对 sha256）",
+                        "装 Keainie 从 CrossOver LGPL 源码自建的 Wine（预编译版，连同依赖的 Gcenx 构建共约 {} MB，核对 sha256）",
                         k.map(|p| keainie_wine::pins::download_bytes(p) >> 20).unwrap_or(0)
                     ),
                 }
@@ -193,7 +193,7 @@ pub fn run(home: &Home) -> Report {
     Report::new(host, checks)
 }
 
-/// 以前的版本装的官方运行时还是 Mac 应用包（`Wine Stable.app`）：系统会把它登记成 exe 的打开程序，
+/// 以前的版本装的 Gcenx 构建还是 Mac 应用包（`Wine Stable.app`）：系统会把它登记成 exe 的打开程序，
 /// 双击 exe 会用它和 `~/.wine` 运行，绕过 Keainie（ADR 0052）。重新运行安装命令会改成普通目录并取消登记，不重新下载。
 fn bundle_check(home: &Home) -> Option<Check> {
     let ids = keainie_wine::install::bundled_runtimes(home);
@@ -332,7 +332,7 @@ fn runtime_current_check(home: &Home, usable: &[&keainie_wine::WineRuntime]) -> 
     let (envs, _) = keainie_core::env::list(home);
     let default_rt = usable.iter().find(|r| r.info().id == default)?;
     let user = std::env::var("USER").ok();
-    // 换了会换用户目录的（官方 Wine 和 CrossOver 系之间，B46）单独说：env set 会拒绝
+    // 换了会换用户目录的（上游 Wine 和 CrossOver 系之间，B46）单独说：env set 会拒绝
     let (mut older, mut stuck) = (Vec::new(), Vec::new());
     for e in envs.iter().filter(|e| e.runtime != default) {
         let prefix = home.env_dir(&e.name).map(|d| keainie_core::EnvConfig::prefix_dir(&d));
@@ -354,7 +354,7 @@ fn runtime_current_check(home: &Home, usable: &[&keainie_wine::WineRuntime]) -> 
     }
     if !stuck.is_empty() {
         msg += &format!(
-            "；环境 {} 用的是官方 Wine，换到 {default} 会换用户目录（存档找不到），不能换，要用新运行时就新建环境",
+            "；环境 {} 用的是上游 Wine（Gcenx 构建），换到 {default} 会换用户目录（存档找不到），不能换，要用新运行时就新建环境",
             stuck.join("、")
         );
     }

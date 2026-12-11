@@ -44,8 +44,8 @@ keainie cache clean --json         # 删掉下载缓存（装好后下载包本�
 ```
 
 - 默认的 Keainie Wine 是本项目从 CrossOver 的 LGPL 源码自建的（带 DXMT 需要的接口和 msync），从本仓库的 GitHub 发布页下载
-  （约 75 MB）。它不带第三方依赖库、Mono 和 Gecko，安装时先装官方构建（Gcenx/macOS_Wine_builds，WineHQ 维基推荐，
-  约 177 MB），再从里面复制。两份都核对大小和 sha256，不通过就删掉下载的文件并报错。重复运行是安全的。本机从零装完约 22 秒。
+  （约 75 MB）。它不带第三方依赖库、Mono 和 Gecko，安装时先装 Gcenx 构建（Gcenx/macOS_Wine_builds：社区维护的上游 Wine，WineHQ 维基指向它，
+  不是 WineHQ 自己发布的；约 177 MB），再从里面复制。两份都核对大小和 sha256，不通过就删掉下载的文件并报错。重复运行是安全的。本机从零装完约 22 秒。
 - **成功的判定**：JSON 里 `state` 为 `installed` 或 `already-installed`，之后 `doctor` 的 `wine-runtime` 项为 `ok: true`。
 - 这些构建是 x86_64 程序，没装 Rosetta 2 时 `wine-runtime` 会提示先装 Rosetta（用户本人做）。
 
@@ -98,11 +98,11 @@ keainie run <名字> <程序路径> [参数…]          # 日志写到 ~/.keain
 ```
 
 - `env create` 约 7 秒（刚装好运行时后的第一个环境会慢几秒），不给 `--runtime` 时用默认运行时，初始化输出写在 `~/.keainie/logs/<名字>-init.log`。运行时带着 Wine 要求的那个版本的
-  .NET（Mono）和网页控件（Gecko）时就启用（官方构建和 Keainie Wine 都带），缺哪个禁用哪个；`runtime list --json` 的
+  .NET（Mono）和网页控件（Gecko）时就启用（Gcenx 构建和 Keainie Wine 都带），缺哪个禁用哪个；`runtime list --json` 的
   `features.mono`、`features.gecko` 说明有没有。旧环境第一次 `run` 时会自动补做设置（多 5～10 秒，只一次）。
 - 默认运行时出了新版本时，已有的环境不会自动换（免得能玩的游戏突然出问题）：`runtime install` 装上新版本以后，
   用 `env set <名字> --runtime <新 id>` 换（会先等环境里的后台进程退出，约 4 秒；还有程序在运行就报错，不换）。`doctor` 的 `runtime-current` 会列出还在用旧运行时的环境；换不换由用户决定。
-  官方 Wine 和 CrossOver 系（Keainie Wine）之间不能换：用户目录的名字不一样，换了存档就找不到，`env set` 会拒绝；要用新运行时就新建环境。`env list --json` 的 `runtime` 是现在用的。
+  上游 Wine（Gcenx 构建）和 CrossOver 系（Keainie Wine）之间不能换：用户目录的名字不一样，换了存档就找不到，`env set` 会拒绝；要用新运行时就新建环境。`env list --json` 的 `runtime` 是现在用的。
 - `--avx`：新环境默认不向程序声明 AVX/AVX2（Rosetta 下 AVX 代码慢得多：.NET 浮点慢 44%，x264 编码慢 38%）。
   程序启动就报「需要 AVX」「CPU 不支持」「unsupported processor」之类时，用 `env set <名字> --avx on`，再运行一次。
   改之前要关掉环境里的程序。以前建的环境配置里存着当时的值（多是 on），不会自动改。
@@ -126,7 +126,7 @@ keainie component install dxmt --json        # Keainie 版 DXMT v0.81（官方�
 keainie env set <名字> --graphics auto        # auto：能用 DXMT 就用，否则 wined3d；也可以写 dxmt、wined3d
 ```
 
-- 官方 Wine 构建只能用 wined3d，在 macOS 上 D3D11 程序基本跑不起来。DXMT 需要 Keainie Wine（默认运行时；
+- 上游 Wine 的构建（Gcenx）只能用 wined3d，在 macOS 上 D3D11 程序基本跑不起来。DXMT 需要 Keainie Wine（默认运行时；
   `runtime list --json` 里 `features.dxmt_hooks` 和 `features.dllpath_prepend` 都为 true）。新环境的图形默认就是 `auto`。
 - 默认的 DXMT 是本项目 CI 从 DXMT 官方源码加 `patches/dxmt/` 构建的（修了窗口里慢一半的帧延迟 bug）。以前装过官方版
   `dxmt-v0.81` 的，装上 Keainie 版之前环境继续用官方版；`doctor` 的 `graphics-dxmt` 会提示换（`fix.by` 为 agent）。
