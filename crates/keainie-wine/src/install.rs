@@ -1,0 +1,183 @@
+//! `keainie runtime install`：从钉死的官方地址下载 Wine，核对大小和 sha256，解压，写 manifest。
+//!
+//! 可以重复运行：已经装好的直接返回；下载过、校验通过的压缩包会复用。
+//! 先解压到隐藏的临时目录，全部成功后才改名成正式目录，中途失败不会留下半个运行时。
+//! 用系统自带的 curl、shasum、tar，不引入额外依赖。
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+use anyhow::{bail, Context, Result};
+use keainie_core::runtime::MANIFEST_FILE;
+use keainie_core::{Home, RuntimeKind, RuntimeManifest};
+
+use crate::pins::Pin;
+
+#[derive(Debug)]
+pub enum Outcome {
+    AlreadyInstalled(PathBuf),
+    Installed(PathBuf),
+}
+
+/// `quiet` 为 true 时不显示 curl 的进度条（给 `--json` 用）。
+pub fn install(home: &Home, pin: &Pin, quiet: bool) -> Result<Outcome> {
+    home.ensure()?;
+    let dest = home.runtimes().join(pin.id);
+    if dest.join(MANIFEST_FILE).exists() {
+        let m = RuntimeManifest::load(&dest)?;
+        if m.sha256 == pin.sha256 && dest.join(&m.entry).is_file() {
+            return Ok(Outcome::AlreadyInstalled(dest));
+        }
+        bail!("{} 已存在，但和钉死的版本对不上；确认不需要后删掉这个目录再装", dest.display());
+    }
+
+    let archive = fetch(home, pin, quiet)?;
+
+    let staging = home.runtimes().join(format!(".{}.staging", pin.id));
+    if staging.exists() {
+        std::fs::remove_dir_all(&staging).with_context(|| format!("清理 {} 失败", staging.display()))?;
+    }
+    std::fs::create_dir_all(&staging)?;
+    let status = Command::new("/usr/bin/tar")
+        .arg("-xJf")
+        .arg(&archive)
+        .arg("-C")
+        .arg(&staging)
+        .status()
+        .context("运行 tar 失败")?;
+    if !status.success() {
+        bail!("解压 {} 失败（tar 退出码 {status}）", archive.display());
+    }
+
+    let entry = find_wine_entry(&staging)
+        .with_context(|| format!("在解压出的文件里没找到 wine 程序（{}）", staging.display()))?;
+    let manifest = RuntimeManifest {
+        id: pin.id.to_string(),
+        kind: RuntimeKind::Wine,
+        version: pin.version.to_string(),
+        source: pin.url.to_string(),
+        sha256: pin.sha256.to_string(),
+        entry,
+    };
+    let mut text = serde_json::to_string_pretty(&manifest)?;
+    text.push('\n');
+    std::fs::write(staging.join(MANIFEST_FILE), text)?;
+    std::fs::rename(&staging, &dest)
+        .with_context(|| format!("把 {} 改名为 {} 失败", staging.display(), dest.display()))?;
+    Ok(Outcome::Installed(dest))
+}
+
+/// 下载到 `cache/`，核对大小和 sha256。已有且校验通过的文件直接复用。
+fn fetch(home: &Home, pin: &Pin, quiet: bool) -> Result<PathBuf> {
+    let file_name = pin.url.rsplit('/').next().context("下载地址里没有文件名")?;
+    let archive = home.cache().join(file_name);
+    if archive.exists() && verify(&archive, pin).is_ok() {
+        return Ok(archive);
+    }
+    let part = home.cache().join(format!("{file_name}.part"));
+    let mut curl = Command::new("/usr/bin/curl");
+    curl.args(["--fail", "--location", "--retry", "3", "--proto", "=https", "--tlsv1.2", "--output"])
+        .arg(&part)
+        .arg(pin.url);
+    curl.arg(if quiet { "--silent" } else { "--progress-bar" });
+    if quiet {
+        curl.stderr(Stdio::null());
+    }
+    let status = curl.status().context("运行 curl 失败")?;
+    if !status.success() {
+        bail!("下载 {} 失败（curl 退出码 {status}）", pin.url);
+    }
+    if let Err(e) = verify(&part, pin) {
+        let _ = std::fs::remove_file(&part);
+        return Err(e.context("下载的文件没通过校验，已删除"));
+    }
+    std::fs::rename(&part, &archive)?;
+    Ok(archive)
+}
+
+fn verify(file: &Path, pin: &Pin) -> Result<()> {
+    let size = std::fs::metadata(file)?.len();
+    if size != pin.size_bytes {
+        bail!("大小不对：应为 {} 字节，实际 {size} 字节", pin.size_bytes);
+    }
+    let got = sha256_file(file)?;
+    if got != pin.sha256 {
+        bail!("sha256 不对：应为 {}，实际 {got}", pin.sha256);
+    }
+    Ok(())
+}
+
+pub fn sha256_file(file: &Path) -> Result<String> {
+    let out = Command::new("/usr/bin/shasum").args(["-a", "256"]).arg(file).output().context("运行 shasum 失败")?;
+    if !out.status.success() {
+        bail!("shasum 计算 {} 失败", file.display());
+    }
+    let text = String::from_utf8_lossy(&out.stdout);
+    let hash = text.split_whitespace().next().unwrap_or_default().to_ascii_lowercase();
+    if hash.len() != 64 {
+        bail!("shasum 输出看不懂：{text}");
+    }
+    Ok(hash)
+}
+
+/// 找 `…/Contents/Resources/wine/bin/wine`（Wine 的 macOS 应用包结构），返回相对于 `root` 的路径。
+/// 只往下找 6 层，避免在大目录里乱逛。
+pub fn find_wine_entry(root: &Path) -> Option<PathBuf> {
+    let mut frontier = vec![root.to_path_buf()];
+    for _ in 0..6 {
+        let mut next = Vec::new();
+        for dir in frontier {
+            let candidate = dir.join("Contents/Resources/wine/bin/wine");
+            if candidate.is_file() {
+                return candidate.strip_prefix(root).ok().map(Path::to_path_buf);
+            }
+            if let Ok(rd) = std::fs::read_dir(&dir) {
+                let mut subdirs: Vec<PathBuf> = rd.flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect();
+                subdirs.sort();
+                next.extend(subdirs);
+            }
+        }
+        frontier = next;
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tmp(tag: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("keainie-install-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[test]
+    fn finds_entry_in_app_bundle() {
+        let root = tmp("entry");
+        let bin = root.join("Wine Stable.app/Contents/Resources/wine/bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::write(bin.join("wine"), b"x").unwrap();
+        assert_eq!(find_wine_entry(&root), Some(PathBuf::from("Wine Stable.app/Contents/Resources/wine/bin/wine")));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn no_entry() {
+        let root = tmp("none");
+        assert_eq!(find_wine_entry(&root), None);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn sha256_known_value() {
+        let root = tmp("sha");
+        let f = root.join("abc");
+        std::fs::write(&f, b"abc").unwrap();
+        assert_eq!(sha256_file(&f).unwrap(), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+        let pin = Pin { id: "t", version: "t", url: "https://x/abc", sha256: "00", size_bytes: 3, note: "" };
+        assert!(verify(&f, &pin).unwrap_err().to_string().contains("sha256"));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+}

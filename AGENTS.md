@@ -34,6 +34,19 @@ keainie doctor --json
 - 购买、登录游戏平台账号（如 Steam），输入任何密码。游戏必须是用户合法拥有的。
 - 修改 Claude 的配置（以后的 `keainie connect`）：要先 ⌘Q 完全退出 Claude，再在「终端」里运行。
 
+## 运行时
+
+```bash
+keainie runtime available --json   # 可以装的版本（钉死的官方构建），default 为 true 的是默认
+keainie runtime install --json     # 装默认版本；也可以给 id，比如 wine-devel-11.23
+keainie runtime list --json        # 已装好的
+```
+
+- `runtime install` 从 Gcenx/macOS_Wine_builds 的 GitHub 发布页下载（WineHQ 维基推荐的官方 macOS 构建，
+  约 180–220 MB），核对大小和 sha256，不通过就删掉下载的文件并报错。重复运行是安全的。
+- **成功的判定**：JSON 里 `state` 为 `installed` 或 `already-installed`，之后 `doctor` 的 `wine-runtime` 项为 `ok: true`。
+- 这些构建是 x86_64 程序，没装 Rosetta 2 时 `wine-runtime` 会提示先装 Rosetta（用户本人做）。
+
 ## 环境和运行
 
 ```bash
@@ -42,7 +55,9 @@ keainie env list --json
 keainie run <名字> <程序路径> [参数…]          # 日志写到 ~/.keainie/logs/
 ```
 
-`env create` 和 `run` 还没在装好 Rosetta 和 Wine 的机器上实测过，出问题请如实报告，附上日志。
+- `env create` 约十几秒，初始化输出写在 `~/.keainie/logs/<名字>-init.log`。新环境里 .NET（Mono）和网页控件（Gecko）是禁用的。
+- `run` 会等程序结束；退出码不为 0 时报错并给出日志路径。程序的窗口会直接出现在 Mac 桌面上。
+- 出问题请如实报告，附上日志。
 
 ## 开发约定
 

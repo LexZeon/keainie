@@ -4,7 +4,11 @@
 //! 它装在用户机器的 `runtimes/<id>/` 下，由安装命令从官方渠道下载（钉死版本和校验和）；
 //! 也可以用 `KEAINIE_WINE=<wine 可执行文件>` 指定用户自己装的那份。
 //!
-//! 现状：发现和版本探测已在本机实测；`init_env` 和 `launch` 还没在装好 Rosetta 和 Wine 的机器上跑过。
+//! 现状（2026-12-11，M2 Max / macOS 27.2.1 / wine-stable-11.0_1 实测）：安装、版本探测、`init_env`、
+//! `launch` 都跑通了，64 位和 32 位（WoW64）程序都能运行，记事本能弹出原生窗口。
+
+pub mod install;
+pub mod pins;
 
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -146,20 +150,26 @@ impl Runtime for WineRuntime {
     fn init_env(&self, home: &Home, cfg: &EnvConfig) -> Result<()> {
         let env_dir = home.env_dir(&cfg.name)?;
         std::fs::create_dir_all(EnvConfig::prefix_dir(&env_dir))?;
-        run_to_end(self.command(home, cfg)?.args(["wineboot", "--init"]), Duration::from_secs(300))
-            .context("wineboot 初始化环境失败")?;
+        // 初始化时 Wine 会打印大量信息（比如 Vulkan 扩展列表），写进日志，不刷屏。
+        std::fs::create_dir_all(home.logs())?;
+        let log_path = home.logs().join(format!("{}-init.log", cfg.name));
+        let log = std::fs::File::create(&log_path).with_context(|| format!("创建日志 {} 失败", log_path.display()))?;
+        let to_log = |cmd: &mut Command| -> Result<()> {
+            cmd.stdout(log.try_clone()?).stderr(log.try_clone()?);
+            Ok(())
+        };
+        // 新环境第一次初始化时，Wine 会弹窗问要不要下载 Mono（.NET）和 Gecko（网页控件），弹窗会卡住自动化。
+        // 初始化时先禁用这两个组件；需要它们的游戏以后用单独的组件安装命令从 WineHQ 官方下载。
+        let mut boot = self.command(home, cfg)?;
+        boot.env("WINEDLLOVERRIDES", "mscoree,mshtml=").args(["wineboot", "--init"]);
+        to_log(&mut boot)?;
+        run_to_end(&mut boot, Duration::from_secs(300))
+            .with_context(|| format!("wineboot 初始化环境失败，日志：{}", log_path.display()))?;
         let retina = if cfg.retina { "y" } else { "n" };
+        let mut reg = self.command(home, cfg)?;
+        to_log(&mut reg)?;
         run_to_end(
-            self.command(home, cfg)?.args([
-                "reg",
-                "add",
-                r"HKCU\Software\Wine\Mac Driver",
-                "/v",
-                "RetinaMode",
-                "/d",
-                retina,
-                "/f",
-            ]),
+            reg.args(["reg", "add", r"HKCU\Software\Wine\Mac Driver", "/v", "RetinaMode", "/d", retina, "/f"]),
             Duration::from_secs(60),
         )
         .context("写入 Retina 设置失败")?;

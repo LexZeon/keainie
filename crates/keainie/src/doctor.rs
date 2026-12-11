@@ -74,7 +74,11 @@ pub fn run(home: &Home) -> Report {
             "wine-runtime",
             Level::Required,
             format!("找到 Wine 运行时 {}，但它要 Rosetta 2 才能运行", rt.info().id),
-            Fix { by: FixBy::User, command: Some("softwareupdate --install-rosetta".into()), note: "先装 Rosetta 2".into() },
+            Fix {
+                by: FixBy::User,
+                command: Some("softwareupdate --install-rosetta".into()),
+                note: "先装 Rosetta 2".into(),
+            },
         ),
         (None, None) => Check::fail(
             "wine-runtime",
@@ -86,8 +90,12 @@ pub fn run(home: &Home) -> Report {
             },
             Fix {
                 by: FixBy::Agent,
-                command: None,
-                note: "运行时安装命令还在开发：要先钉死官方构建的版本和校验和。临时可以设 KEAINIE_WINE=<wine 程序路径> 用自己装的 Wine".into(),
+                command: Some("keainie runtime install".into()),
+                note: format!(
+                    "从官方发布页下载钉死版本的 Wine（{}，约 {} MB）并核对 sha256",
+                    keainie_wine::pins::DEFAULT,
+                    keainie_wine::pins::find(keainie_wine::pins::DEFAULT).map(|p| p.size_bytes >> 20).unwrap_or(0)
+                ),
             },
         ),
     });

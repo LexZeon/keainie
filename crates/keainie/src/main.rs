@@ -15,6 +15,8 @@ Keainie（可爱捏）：在 Apple 芯片的 Mac 上运行 Windows 游戏和软�
 用法：
   keainie doctor [--json]                 自检：这台 Mac 能不能用、还差什么
   keainie runtime list [--json]           列出已安装的运行时
+  keainie runtime available [--json]      列出可以安装的运行时（钉死的官方版本）
+  keainie runtime install [<id>] [--json] 从官方渠道下载并安装运行时，核对 sha256（默认稳定版）
   keainie env list [--json]               列出环境
   keainie env create <名字> [--runtime <id>] [--graphics <后端>]
                                           新建一个隔离环境（一个游戏或启动器一份）
@@ -80,6 +82,49 @@ fn real_main() -> Result<ExitCode> {
                 for p in &problems {
                     println!("！{p}");
                 }
+            }
+            Ok(ExitCode::SUCCESS)
+        }
+        ["runtime", "available"] => {
+            let rows: Vec<_> = keainie_wine::pins::PINS
+                .iter()
+                .map(|p| {
+                    serde_json::json!({
+                        "id": p.id, "version": p.version, "url": p.url, "sha256": p.sha256,
+                        "size_bytes": p.size_bytes, "default": p.id == keainie_wine::pins::DEFAULT,
+                        "installed": home.runtimes().join(p.id).join(keainie_core::runtime::MANIFEST_FILE).exists(),
+                        "note": p.note,
+                    })
+                })
+                .collect();
+            if json {
+                println!("{}", serde_json::to_string_pretty(&serde_json::json!({ "available": rows }))?);
+            } else {
+                for p in keainie_wine::pins::PINS {
+                    let default = if p.id == keainie_wine::pins::DEFAULT { "（默认）" } else { "" };
+                    println!("{}{default}  {} MB  {}", p.id, p.size_bytes >> 20, p.note);
+                }
+            }
+            Ok(ExitCode::SUCCESS)
+        }
+        ["runtime", "install", rest @ ..] => {
+            let id = rest.first().copied().unwrap_or(keainie_wine::pins::DEFAULT);
+            let pin = keainie_wine::pins::find(id)
+                .with_context(|| format!("没有叫 {id} 的运行时，运行 keainie runtime available 查看"))?;
+            if !json {
+                println!("安装 {}：从 {} 下载约 {} MB", pin.id, pin.url, pin.size_bytes >> 20);
+            }
+            let outcome = keainie_wine::install::install(&home, pin, json)?;
+            let (state, dir) = match &outcome {
+                keainie_wine::install::Outcome::AlreadyInstalled(d) => ("already-installed", d),
+                keainie_wine::install::Outcome::Installed(d) => ("installed", d),
+            };
+            if json {
+                println!("{}", serde_json::json!({ "id": pin.id, "state": state, "dir": dir }));
+            } else if state == "installed" {
+                println!("已安装到 {}（sha256 核对通过）", dir.display());
+            } else {
+                println!("{} 已经装好了，没有改动", pin.id);
             }
             Ok(ExitCode::SUCCESS)
         }
@@ -160,7 +205,7 @@ fn run_program(home: &Home, name: &str, program: &str, args: &[&str]) -> Result<
     let dir = home.env_dir(name)?;
     let cfg = EnvConfig::load(&dir).with_context(|| format!("没有环境 {name}"))?;
     let rt = pick_runtime(home, Some(&cfg.runtime))?;
-    let log = home.logs().join(format!("{name}-{}.log", unix_time()));
+    let log = home.logs().join(format!("{name}-{}.log", unix_millis()));
     let req = LaunchRequest {
         program: program.to_string(),
         args: args.iter().map(|s| s.to_string()).collect(),
@@ -171,11 +216,12 @@ fn run_program(home: &Home, name: &str, program: &str, args: &[&str]) -> Result<
     println!("已启动（进程 {}），日志：{}", child.id(), log.display());
     let status = child.wait()?;
     if !status.success() {
-        bail!("程序退出码 {status}，日志：{}", log.display());
+        let code = status.code().map(|c| c.to_string()).unwrap_or_else(|| "无（被信号终止）".into());
+        bail!("程序退出码 {code}，日志：{}", log.display());
     }
     Ok(())
 }
 
-fn unix_time() -> u64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+fn unix_millis() -> u128 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0)
 }
