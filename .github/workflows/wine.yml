@@ -1,7 +1,7 @@
 # 从 CrossOver 的 LGPL 源码构建 Keainie 的 Wine 运行时（scripts/build-wine.sh），打包成 tar.xz。
 # 手动触发时只上传构建产物；推送 wine-cx* 标签时发布到 GitHub Releases，同时附上对应的 CrossOver 源码包（LGPL）。
 # 构建作业只读；发布作业单独一个，只有它能写仓库（ADR 0071）。构建产物里也带源码包：公开仓库的 Actions 产物也算分发。
-# 发布包里只有我们从 LGPL 源码编出来的 Wine，不带第三方依赖库：安装时 keainie 从钉死的官方构建复制（ADR 0012）。
+# 发布包里只有我们从 LGPL 源码编出来的 Wine，不带第三方依赖库：安装时 keainie 从钉死的 Gcenx 构建复制（ADR 0012）。
 name: wine
 
 on:
@@ -13,7 +13,7 @@ permissions:
   contents: read
 
 env:
-  # 依赖库的来源：钉死的官方 x86_64 Wine 构建（和 crates/keainie-wine/src/pins.rs 里的默认版本一致）
+  # 依赖库的来源：钉死的 Gcenx 构建（社区维护的 x86_64 上游 Wine；和 crates/keainie-wine/src/pins.rs 里的默认版本一致）
   DEPS_URL: https://github.com/Gcenx/macOS_Wine_builds/releases/download/11.0_1/wine-stable-11.0_1-macos-x64.tar.xz
   DEPS_SHA256: b50dc50ec7f41d58b115a6b685d4d1315ba3c797bd3aa0f49213f2703cb82388
 
@@ -61,7 +61,7 @@ jobs:
           work="$RUNNER_TEMP/wine-cx"
           cd "$work/dist"
           name=$(ls)
-          # 第三方依赖库（gnutls、freetype、MoltenVK 等）和 Mono、Gecko 不重新分发，安装时从官方构建复制
+          # 第三方依赖库（gnutls、freetype、MoltenVK 等）和 Mono、Gecko 不重新分发，安装时从 Gcenx 构建复制
           rm -f "$name"/lib/*.dylib
           rm -rf "$name"/share/wine/mono "$name"/share/wine/gecko
           doc="$name/share/doc/keainie-wine"
@@ -74,7 +74,7 @@ jobs:
             echo "源码包：$CX_URL"
             echo "sha256：$CX_SHA256"
             echo "同一个 GitHub 发布页上也附有这个源码包。构建脚本：scripts/build-wine.sh（仓库 LexZeon/keainie，提交 ${GITHUB_SHA}）。"
-            echo "不含第三方依赖库：keainie runtime install 会从钉死的官方 Wine 构建里复制。"
+            echo "不含第三方依赖库：keainie runtime install 会从钉死的 Gcenx 构建（社区维护的上游 Wine）里复制。"
             echo "winegstreamer 链接的是 GStreamer 官方 macOS 包（版本见构建脚本的 GST_VERSION），这里不带它的库：音视频解码要 keainie component install gstreamer。"
           } > "$doc/SOURCE.txt"
           case "$GITHUB_REF" in
@@ -122,7 +122,11 @@ jobs:
           NAME: ${{ needs.build.outputs.name }}
         run: |
           (cd "$RUNNER_TEMP/release" && sha256sum -c "$NAME.tar.xz.sha256")
-          src=$(grep -E '^CX_(VERSION|SHA256)=' scripts/build-wine.sh | paste -sd ' ' -)
+          # 源码包再按构建脚本里钉死的 sha256 核对一次：发布说明写了「和构建时用的是同一个文件」（LGPL 对应源码）
+          eval "$(grep -E '^CX_(VERSION|SHA256)=' scripts/build-wine.sh)"
+          sources="$RUNNER_TEMP/release/crossover-sources-$CX_VERSION.tar.gz"
+          echo "$CX_SHA256  $sources" | sha256sum -c -
+          src="CX_VERSION=$CX_VERSION CX_SHA256=$CX_SHA256"
           cat > "$RUNNER_TEMP/notes.md" <<EOF
           Keainie 的 Wine 运行时，从 CodeWeavers 公开的 CrossOver LGPL 源码构建（x86_64 + i386 PE，需要 Rosetta 2）。
 
@@ -132,11 +136,11 @@ jobs:
           - 构建脚本和流程：scripts/build-wine.sh、.github/workflows/wine.yml
 
           不含第三方依赖库（gnutls、freetype、MoltenVK 等）：用 \`keainie runtime install\` 安装时，
-          会从钉死的官方 Wine 构建（${DEPS_URL}）里复制到本机。单独下载这个包不能直接运行。
+          会从钉死的 Gcenx 构建（社区维护的上游 Wine，${DEPS_URL}）里复制到本机。单独下载这个包不能直接运行。
 
           音视频解码（winegstreamer）要 GStreamer：不打包在这里，用 \`keainie component install gstreamer\`
           从 GStreamer 官网下载钉死版本的安装包，解开到本机（不装进系统，不要密码）。
           EOF
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/notes.md" \
             "$RUNNER_TEMP/release/$NAME.tar.xz" "$RUNNER_TEMP/release/$NAME.tar.xz.sha256" \
-            "$RUNNER_TEMP"/release/crossover-sources-*.tar.gz
+            "$sources"

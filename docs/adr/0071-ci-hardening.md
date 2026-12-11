@@ -23,6 +23,13 @@ Wine、DXMT 的 Actions 产物只有二进制包；公开仓库的 Actions 产�
 4. 新增 `rust-toolchain.toml`：钉 1.100.1（就是现在本机和 CI 的 stable），带 clippy、rustfmt。CI 先 `rustup toolchain install`。
    升级时改版本号，本机全部检查通过再提交。最低支持版本（MSRV 1.91）还是写在 Cargo.toml。
 
+## 补充（顾问审查 50c2263）
+5. Wine 的发布作业里，CrossOver 源码包除了核对两个作业之间传输没坏，还按 `scripts/build-wine.sh` 里钉死的 `CX_SHA256` 再核对一次，
+   上传的就是核对过的那个文件（不再用通配符）：发布说明写了源码包「和构建时用的是同一个文件」，有校验兜底。
+   本机演练：对得上才调用 `gh`；内容不对、文件缺失都在调用前失败。
+6. wine.yml、build-wine.sh 里还把 Gcenx 构建叫「官方构建」（ADR 0064 漏改，其中一句会写进发布包的 SOURCE.txt 和发布说明），
+   改成「Gcenx 构建（社区维护的上游 Wine）」。GStreamer 和 CodeWeavers 的确实是官方的，不改；ADR 和调研笔记按 ADR 0064 不改。
+
 ## 验证
 - actionlint 1.7.12 检查四个 workflow：没有问题（顺带修了原来的 shellcheck 提示：`$(echo $src)` 改成 `paste -sd ' '`，
   smoke 里的 `ps | grep` 写明为什么不用 pgrep）。
@@ -34,4 +41,5 @@ Wine、DXMT 的 Actions 产物只有二进制包；公开仓库的 Actions 产�
 ## 没做的
 - action 升到最新大版本（checkout v7、cache v6、upload-artifact v7、download-artifact v8，Node 24）：
   各自的变更说明要逐个看，记为 B73。
-- Dependabot 自动提 PR 更新这些哈希：会在公开仓库里自动开 PR，先不开，记在 B73 里一起考虑。
+- Dependabot 自动提 PR 更新这些哈希：顾问建议只对 github-actions 开、每月一组、不自动合并。它会在公开仓库里定期自动开 PR，
+  属于常设的自动化配置，等用户本人同意（NEEDS_YOU）。

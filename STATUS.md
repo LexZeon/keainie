@@ -2,7 +2,8 @@
 
 ## 顾问消息
 
-- 最后处理到的顾问事件：2026-12-11 顾问对 da7ecfa 的审查：读到写了一半的 appmanifest 会被当成卸载，改成按文件名的 appid 当「在忙」只留不删（ADR 0070 补充）。会话消息里没有事件 id，按内容记。
+- 最后处理到的顾问事件：2026-12-11 顾问对 50c2263（B58）的审查：发布说明里还叫「官方 Wine 构建」、发布前按 CX_SHA256 核对源码包，两点都落实（ADR 0071 补充）；B73 的意见（升 node24 大版本排前面，Dependabot 只开 github-actions）记进 BACKLOG，Dependabot 等用户同意（NEEDS_YOU 4）。会话消息里没有事件 id，按内容记。
+- 再之前：2026-12-11 顾问对 da7ecfa 的审查：读到写了一半的 appmanifest 会被当成卸载，改成按文件名的 appid 当「在忙」只留不删（ADR 0070 补充）。会话消息里没有事件 id，按内容记。
 - 再之前：2026-12-11 顾问对 d90031b（B50e，Steam 启动器）的审查：两点要改（更新时 StateFlags 没有 4 被当成卸载；库没接上时全删）、两点小问题（installdir 绝对路径；同步可能同时跑），全部落实（ADR 0070）；B50f 要用户本人同意，写进 NEEDS_YOU 3。会话消息里没有事件 id，按内容记。
 - 再之前：2026-12-11 顾问转达用户的提醒「记得不止exe，还要类似的」，建议补 .vbs/.vbe/.wsf、
   .msu、ClickOnce、.hta、.pif 和一张支持情况表：记成 B50g（用户重点，下一轮做）。会话消息里没有事件 id，按内容记。
@@ -13,7 +14,7 @@
 
 ## 等用户
 
-- 不急：要不要加入 Apple Developer Program（2027 年中之前定；Keainie.app 要发给别人用时需要它签名和公证，B50b）；可选：去 DXMT 的 Discord 报告帧延迟 bug；可选：要不要把 Steam 游戏加进 Mac 版 Steam 的库（B50f，改 shortcuts.vdf）。
+- 不急：要不要加入 Apple Developer Program（2027 年中之前定；Keainie.app 要发给别人用时需要它签名和公证，B50b）；可选：去 DXMT 的 Discord 报告帧延迟 bug；可选：要不要把 Steam 游戏加进 Mac 版 Steam 的库（B50f，改 shortcuts.vdf）；可选：要不要开 Dependabot 自动提 PR 更新 action 版本（B73）。
 - GitHub 往来：issue #1，最后读到的评论：无。
 
 ## 当前
@@ -109,3 +110,4 @@
 | 2026-12-11 | 顾问审查 d90031b 落实：Steam 更新、下载中的游戏不再当成卸载（只有 manifest 没了、或标着未安装/卸载中才移走启动器）；有库访问不了时只建不删并说明；installdir 只接受普通文件夹名；同步加 flock 排队、记录先写临时文件再改名。并发测试加锁前必坏、加锁后稳定通过。B50f 写进 NEEDS_YOU 等用户本人同意 | [ADR 0070](docs/adr/0070-steam-sync-safety.md) |
 | 2026-12-11 | 顾问审查 da7ecfa：Steam 正在重写的 appmanifest 读到一半解析不了时，按文件名的 appid 当成「在忙」，启动器只留不删。截断、半截、非 UTF-8 三种测试改前失败、改后通过 | [ADR 0070](docs/adr/0070-steam-sync-safety.md) |
 | 2026-12-11 | B58 CI 加固：四个 workflow 默认只读；Wine、DXMT 发布拆成单独的发布作业（只有它能写，先核对 sha256），Actions 产物带对应源码包；action 钉提交哈希、checkout 不留凭据；cargo-deny 查全部四项（加了安全公告、禁用规则），crate 标 publish = false；钉 Rust 1.100.1。actionlint 通过，发布脚本本机演练过（改一个字节就拒绝发布） | [ADR 0071](docs/adr/0071-ci-hardening.md) |
+| 2026-12-11 | 顾问审查 50c2263：Wine 发布作业按构建脚本钉死的 CX_SHA256 再核对 CrossOver 源码包后才上传（本机演练：不对、缺失都拒绝）；wine.yml、build-wine.sh 里的「官方 Wine 构建」改成 Gcenx 构建（会写进发布说明和 SOURCE.txt）。B73 按顾问意见提前，Dependabot 等用户同意 | [ADR 0071](docs/adr/0071-ci-hardening.md) |

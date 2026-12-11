@@ -3,7 +3,7 @@
 #
 # 用法：scripts/build-wine.sh <工作目录> <依赖库来源>
 #   工作目录：放源码、中间文件和产物，要几 GB 空间。
-#   依赖库来源：一份官方 x86_64 Wine 构建（Gcenx/macOS_Wine_builds）的 wine 目录，从它的 lib/ 里取
+#   依赖库来源：一份 Gcenx 构建（社区维护的 x86_64 上游 Wine，Gcenx/macOS_Wine_builds）的 wine 目录，从它的 lib/ 里取
 #               freetype、gnutls、SDL2、MoltenVK 等 x86_64 动态库来链接和打包。原型阶段的做法，以后换成从源码构建依赖。
 #
 # 需要：Xcode 命令行工具；Homebrew 的 bison、pkgconf、mingw-w64，以及 gnutls、sdl2-compat（只用它们的头文件）；
@@ -28,7 +28,7 @@ GST_DEV_SHA256=54e27ccc9af096f7f12cff32b6111b7f1b867d968cb8888e80719ad46a97c777
 config_stamp="cx$CX_VERSION gst$GST_VERSION i386-sse macos$MACOSX_DEPLOYMENT_TARGET"
 
 work=${1:?工作目录}
-deps_from=${2:?依赖库来源（官方 Wine 构建的 wine 目录）}
+deps_from=${2:?依赖库来源（Gcenx 构建的 wine 目录）}
 mkdir -p "$work"
 work=$(cd "$work" && pwd)
 deps_from=$(cd "$deps_from" && pwd)
@@ -63,13 +63,13 @@ for p in "$(dirname "$0")"/../patches/wine/*.patch; do
     fi
 done
 
-# 2. 依赖：x86_64 动态库来自官方构建，头文件来自源码或 Homebrew
+# 2. 依赖：x86_64 动态库来自 Gcenx 构建，头文件来自源码或 Homebrew
 deps="$work/deps"
 rm -rf "$deps" && mkdir -p "$deps/lib" "$deps/include"
 cp -a "$deps_from"/lib/*.dylib "$deps/lib/"
-# 官方构建发布前把这些库的安装名改成了不带路径的名字（比如 libfreetype.dylib），Wine 的 configure 从
+# Gcenx 构建发布前把这些库的安装名改成了不带路径的名字（比如 libfreetype.dylib），Wine 的 configure 从
 # 安装名里取「/ 后面的文件名」作为运行时 dlopen 的名字，取不到就会记下一整行 otool 输出。
-# 只在构建用的副本里改成绝对路径（再做 ad-hoc 签名），打包进运行时的仍是官方原件。
+# 只在构建用的副本里改成绝对路径（再做 ad-hoc 签名），打包进运行时的仍是 Gcenx 构建里的原件。
 for so in libfreetype.6.dylib libgnutls.30.dylib; do
     f="$deps/lib/$so"
     cp "$(cd "$deps/lib" && realpath "$so")" "$f.tmp" && rm -f "$f" && mv "$f.tmp" "$f"
@@ -157,7 +157,7 @@ log "安装到 $prefix"
 rm -rf "$prefix"
 make -C "$build" -s install-lib > "$work/install.log" 2>&1 || { tail -30 "$work/install.log"; exit 1; }
 cp -a "$deps_from"/lib/*.dylib "$prefix/lib/"
-# Mono（.NET）和 Gecko（网页控件）也用官方构建里的同一份（版本要和 Wine 要求的一致，keainie 启动时会核对）。
+# Mono（.NET）和 Gecko（网页控件）也用 Gcenx 构建里的同一份（版本要和 Wine 要求的一致，keainie 启动时会核对）。
 # APFS 上 cp -c 是克隆，不多占空间。和 keainie runtime install 的做法一样。
 for addon in mono gecko; do
     if [ -d "$deps_from/share/wine/$addon" ]; then cp -cR "$deps_from/share/wine/$addon" "$prefix/share/wine/"; fi

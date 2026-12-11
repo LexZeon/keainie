@@ -10,7 +10,7 @@
 | B71 | 光盘防拷贝识别（顾问审查 b607a42）：打开 .iso 时看光盘上有没有 SafeDisc、SecuROM、StarForce 这类要靠 Windows 驱动的防拷贝的标记文件，有就提示「Wine 加载不了驱动，装得上但游戏可能启动不了」；只提示，不拒绝安装，绝不绕过（免 CD 补丁不在范围内，LEGAL.md）；标记文件名按公开资料逐个核实，不凭记忆 | 2 | 1 | 2.0 | 待做 |
 | B69 | 显卡逆向这条线（给 KosmicKrisp、Asahi 贡献）：按 docs/reverse-engineering-policy.md，只做黑盒（公开的 Metal API 测行为，Apple 的显卡相关程序一律不反汇编，ADR 0049），每开始一项先写 ADR；排在主线之后（用户同意，ADR 0048） | 3 | 5 | 0.6 | 等主线 |
 | B72 | 发布 Keainie Wine k6：带上 B53 改过的补丁 0003（ADR 0068），最好和 B62 一起；推 `wine-cx26.3.0-k6` 标签让 CI 构建，钉进 pins.rs（sha256），用 cefclient、cmdline-probe、冒烟测试复测后再定为默认 | 3 | 2 | 1.5 | 待做 |
-| B73 | GitHub action 升到最新大版本（checkout v7、cache v6、upload-artifact v7、download-artifact v8，Node 24），逐个看变更说明再改哈希；考虑要不要开 Dependabot 自动提 PR 更新哈希（会在公开仓库里自动开 PR，先问顾问）（ADR 0071） | 2 | 1 | 2.0 | 待做 |
+| B73 | GitHub action 升到 action.yml 写 `node24` 的大版本（顾问：现在钉的四个都写 node20；GitHub 2026-09-23 公告运行器已没有 Node 20，JS action 都在 Node 24 上硬跑，待核实），逐个看变更说明，继续钉提交哈希并用 ls-remote 核对后写 ADR。Dependabot（只 github-actions、每月一组、不自动合并）等用户同意（NEEDS_YOU 4）（ADR 0071） | 4 | 2 | 2.0 | 下一项（顾问：排在前面） |
 | B50f | （可选，用户打开开关才做）用 Mac 版 Steam 官方的「添加非 Steam 游戏」把这些启动图标加进 Mac 版 Steam 的库，显示「开始游戏」按钮，点了由 Keainie 运行。直接写 userdata/*/config/shortcuts.vdf 只能在 Mac 版 Steam 退出时写、先备份，并且先在「等用户」里请用户同意；不写文件就教用户手动添加。依赖 B50e | 3 | 2 | 1.5 | 等用户同意（NEEDS_YOU 3）；不同意就只写手动添加的说明 |
 | B60 | 安装包装完以后（按产品名建环境、按导入表选图形后端已在 B50a 做了），在 ~/Applications/Keainie/ 下生成 Mac 应用入口（图标从 exe 里取）；.iso 用 hdiutil 挂载找 setup，压缩包里的 exe「解压并运行」。在 `keainie open` 上做 | 4 | 3 | 1.3 | 待做 |
 | B61 | 新环境不再整盘映射 `Z:`，只映射 exe 所在的文件夹和一个共享文件夹（写 ADR；`keainie open` 要跟着改）（顾问 1） | 4 | 2 | 2.0 | 待做 |
@@ -96,4 +96,4 @@
 - B53：补丁 0003 把 --in-process-gpu 插在程序名后面（带 ` -- ` 的命令行原来会失效），新探针 tools/cmdline-probe 改前 3 条失败、改后 64/32 位 5 条全过（ADR 0068），随 k6 发布（B72）：4117cf2
 - B50e：`keainie steam sync` 给 Windows 版 Steam 装好的游戏建启动器（steam://rungameid，图标取游戏的，反作弊不建，卸载移走），运行 Steam 时每 20 秒自动同步，用户删掉的不重建；新的 VDF 解析器（ADR 0069）：d90031b
 - B50e 审查修订：更新中、库没接上时不删启动器，installdir 只接受普通文件夹名，同步加锁（ADR 0070）：da7ecfa；读到写了一半的 manifest 只留不删：a01e1a4
-- B58：CI 默认只读，Wine、DXMT 的发布拆成单独有写权限的作业（先核对 sha256），Actions 产物带源码包；action 钉提交哈希、不留凭据；cargo-deny 加 advisories、bans；钉 Rust 1.100.1（ADR 0071）：本轮提交
+- B58：CI 默认只读，Wine、DXMT 的发布拆成单独有写权限的作业（先核对 sha256），Actions 产物带源码包；action 钉提交哈希、不留凭据；cargo-deny 加 advisories、bans；钉 Rust 1.100.1（ADR 0071）：50c2263；发布前按 CX_SHA256 核对源码包、Gcenx 说法补改：本轮提交
