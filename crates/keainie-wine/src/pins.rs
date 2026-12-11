@@ -125,9 +125,37 @@ pub fn download_bytes(pin: &Pin) -> u64 {
 mod tests {
     use super::*;
 
+    fn digits(s: &str) -> bool {
+        !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit())
+    }
+
+    fn dotted(s: &str, parts: usize) -> bool {
+        s.split('.').count() == parts && s.split('.').all(digits)
+    }
+
+    #[test]
+    fn versions_match_runtime_ids() {
+        for p in PINS {
+            let version = p.version;
+            if p.deps_from.is_some() {
+                let (base, build) = version
+                    .strip_prefix("cx")
+                    .and_then(|v| v.split_once("-k"))
+                    .unwrap_or_else(|| panic!("{}: {version}", p.id));
+                assert!(dotted(base, 3) && digits(build), "{}: {version}", p.id);
+                assert_eq!(p.id, format!("keainie-wine-{version}"));
+            } else {
+                let (base, revision) = version.split_once('_').unwrap_or((version, "0"));
+                assert!(dotted(base, 2) && digits(revision), "{}: {version}", p.id);
+                let (_, suffix) = p.id.rsplit_once('-').unwrap();
+                assert_eq!(suffix, version, "{}", p.id);
+            }
+        }
+    }
+
     #[test]
     fn pins_are_well_formed() {
-        assert!(find(DEFAULT).is_some());
+        assert_eq!(PINS.iter().filter(|p| p.id == DEFAULT).count(), 1);
         let k = find("keainie-wine-cx26.3.0-k1").unwrap();
         assert_eq!(download_bytes(k), 78_252_952 + 185_303_032);
         assert_eq!(download_bytes(find(DEFAULT).unwrap()), 78_953_060 + 185_303_032);
@@ -144,7 +172,6 @@ mod tests {
             }
             assert_eq!(p.sha256.len(), 64);
             assert!(p.sha256.chars().all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()));
-            assert!(p.id.ends_with(p.version));
             keainie_core::paths::validate_name(p.id).unwrap();
         }
     }

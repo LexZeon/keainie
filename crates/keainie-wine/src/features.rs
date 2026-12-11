@@ -116,6 +116,120 @@ fn contains(haystack: &[u8], needle: &[u8]) -> bool {
 mod tests {
     use super::*;
 
+    use std::fs;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    const NTDLL: &str = "lib/wine/x86_64-unix/ntdll.so";
+    const WINEMAC: &str = "lib/wine/x86_64-unix/winemac.so";
+    const GST: &str = "lib/wine/x86_64-unix/winegstreamer.so";
+    const KERNELBASE: &str = "lib/wine/x86_64-windows/kernelbase.dll";
+    const ADVAPI: &str = "lib/wine/x86_64-windows/advapi32.dll";
+    const EXPLORER: &str = "lib/wine/x86_64-windows/explorer.exe";
+    const APPWIZ: &str = "lib/wine/x86_64-windows/appwiz.cpl";
+
+    fn probe_with(files: &[(&str, &[u8])], dirs: &[&str]) -> Features {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let id = NEXT.fetch_add(1, Ordering::Relaxed);
+        let root = std::env::temp_dir().join(format!("keainie-probe-{}-{id}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        fs::create_dir_all(root.join("lib/wine/x86_64-unix")).unwrap();
+        for dir in dirs {
+            fs::create_dir_all(root.join(dir)).unwrap();
+        }
+        for &(name, data) in files {
+            let path = root.join(name);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, data).unwrap();
+        }
+        let features = probe(&root.join("bin/wine"));
+        fs::remove_dir_all(root).unwrap();
+        features
+    }
+
+    // 一次只放一个标记，连同其他字段一起断言，防止同一文件里的能力互相误判。
+    macro_rules! marker_tests {
+        ($field:ident, $file:expr, $yes:expr, $no:expr) => {
+            mod $field {
+                use super::*;
+
+                #[test]
+                fn present() {
+                    let f = probe_with(&[($file, $yes)], &[]);
+                    assert_eq!(f, Features { $field: true, ..Features::default() });
+                }
+
+                #[test]
+                fn absent() {
+                    assert_eq!(probe_with(&[($file, $no)], &[]), Features::default());
+                }
+            }
+        };
+    }
+
+    marker_tests!(msync, NTDLL, b"WINEMSYNC\0", b"WINEMSYNC_QLIMIT\0");
+    marker_tests!(dxmt_hooks, WINEMAC, b"_macdrv_functions\0", b"_macdrv_functions_v2\0");
+    marker_tests!(dllpath_prepend, NTDLL, b"WINEDLLPATH_PREPEND\0", b"WINEDLLPATH_PREPEND");
+    marker_tests!(
+        in_process_gpu,
+        KERNELBASE,
+        &utf16(r"Software\Keainie\InProcessGpu"),
+        br"Software\Keainie\InProcessGpu"
+    );
+    marker_tests!(in_process_gpu_auto, KERNELBASE, &utf16(r"resources\app.asar"), br"resources\app.asar");
+    marker_tests!(shell_taskbar, EXPLORER, b"keainie: taskbar on the host desktop", b"keainie: taskbar");
+    marker_tests!(user_name, ADVAPI, &utf16("KEAINIE_USERNAME"), b"KEAINIE_USERNAME");
+    marker_tests!(crossover_user, ADVAPI, b"CX_REPORT_REAL_USERNAME\0", b"CX_REPORT_REAL_USERNAME");
+
+    #[test]
+    fn gstreamer_present() {
+        assert!(probe_with(&[(GST, b"")], &[]).gstreamer);
+    }
+
+    #[test]
+    fn gstreamer_absent_for_directory() {
+        assert!(!probe_with(&[], &[GST]).gstreamer);
+    }
+
+    #[test]
+    fn mono_present() {
+        let appwiz = utf16("wine-mono-10.4.1-x86.msi");
+        let f = probe_with(&[(APPWIZ, &appwiz)], &["share/wine/mono/wine-mono-10.4.1"]);
+        assert!(f.mono && !f.gecko);
+    }
+
+    #[test]
+    fn mono_absent_for_wrong_version() {
+        let appwiz = utf16("wine-mono-10.4.1-x86.msi");
+        assert!(!probe_with(&[(APPWIZ, &appwiz)], &["share/wine/mono/wine-mono-10.4.0"]).mono);
+    }
+
+    const GECKO64: &str = "share/wine/gecko/wine-gecko-2.47.4-x86_64";
+
+    #[test]
+    fn gecko_present_on_64_bit_only_runtime() {
+        let appwiz = utf16("wine-gecko-2.47.4-x86_64.msi");
+        let f = probe_with(&[(APPWIZ, &appwiz)], &[GECKO64]);
+        assert!(f.gecko && !f.mono);
+    }
+
+    #[test]
+    fn gecko_absent_when_32_bit_runtime_lacks_x86_addon() {
+        let appwiz = utf16("wine-gecko-2.47.4-x86_64.msi");
+        assert!(!probe_with(&[(APPWIZ, &appwiz)], &[GECKO64, "lib/wine/i386-windows"]).gecko);
+    }
+
+    #[test]
+    fn dxmt_present_with_both_markers() {
+        assert!(probe_with(&[(WINEMAC, b"_macdrv_functions\0"), (NTDLL, b"WINEDLLPATH_PREPEND\0")], &[]).dxmt());
+    }
+
+    #[test]
+    fn dxmt_absent_without_either_marker() {
+        assert!(!probe_with(&[], &[]).dxmt());
+        assert!(!probe_with(&[(WINEMAC, b"_macdrv_functions\0")], &[]).dxmt());
+        assert!(!probe_with(&[(NTDLL, b"WINEDLLPATH_PREPEND\0")], &[]).dxmt());
+    }
+
     #[test]
     fn reads_markers_from_files() {
         let root = std::env::temp_dir().join(format!("keainie-features-{}", std::process::id()));
