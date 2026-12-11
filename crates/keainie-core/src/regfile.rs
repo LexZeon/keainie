@@ -9,6 +9,8 @@
 use anyhow::{bail, Result};
 use serde::Serialize;
 
+use crate::sha256;
+
 /// 预览里最多列多少行。
 const MAX_LINES: usize = 40;
 
@@ -63,6 +65,18 @@ pub struct Preview {
     pub more: usize,
     /// 看不懂、导入时可能被跳过的行（行号）。
     pub bad_lines: Vec<usize>,
+    /// 文件内容的 SHA-256。导入时要对上，保证导入的就是预览过的那一份（ADR 0062）。
+    pub sha256: String,
+}
+
+impl Preview {
+    /// 不能导入的原因：有看不懂的行时，Wine 的 `reg import` 可能照样执行它们，预览里看不到会改什么（宁可错拒，ADR 0062）。
+    pub fn refusal(&self) -> Option<String> {
+        if self.bad_lines.is_empty() {
+            return None;
+        }
+        Some(format!("有 {} 行预览看不懂，Wine 导入时可能照样执行、看不到会改什么，所以不导入", self.bad_lines.len()))
+    }
 }
 
 /// 读 .reg 文件的内容。不是注册表文件时报错。
@@ -113,7 +127,15 @@ pub fn parse(bytes: &[u8]) -> Result<(String, Vec<Op>, Vec<usize>)> {
 /// 读出来再做成预览。
 pub fn preview(bytes: &[u8]) -> Result<Preview> {
     let (format, ops, bad_lines) = parse(bytes)?;
-    let mut p = Preview { format, bad_lines, ..Default::default() };
+    let mut p = Preview { format, bad_lines, sha256: sha256::hex(bytes), ..Default::default() };
+    if !p.bad_lines.is_empty() {
+        let shown: Vec<String> = p.bad_lines.iter().take(10).map(|n| n.to_string()).collect();
+        let more = if p.bad_lines.len() > 10 { "……" } else { "" };
+        p.warnings.push(format!(
+            "第 {}{more} 行看不懂：Wine 导入时可能照样执行，预览里看不到会改什么，所以不导入",
+            shown.join("、")
+        ));
+    }
     let mut warn = |w: String| {
         if !p.warnings.contains(&w) {
             p.warnings.push(w);
@@ -188,11 +210,25 @@ fn warn_key(key: &str, name: Option<&str>, warn: &mut impl FnMut(String)) {
     if under("\\WINLOGON") {
         warn("改登录时运行的程序".into());
     }
-    if under("\\APPINIT_DLLS")
-        || (under("\\WINDOWS NT\\CURRENTVERSION\\WINDOWS")
-            && name.is_some_and(|n| n.eq_ignore_ascii_case("AppInit_DLLs")))
-    {
+    let windows_key = k.ends_with("\\WINDOWS NT\\CURRENTVERSION\\WINDOWS");
+    let named = |want: &str| name.is_some_and(|n| n.eq_ignore_ascii_case(want));
+    if under("\\APPINIT_DLLS") || (windows_key && named("AppInit_DLLs")) {
         warn("让每个程序都加载某个 DLL（AppInit_DLLs）".into());
+    }
+    if windows_key && (named("Load") || named("Run")) {
+        warn("登录时运行程序（Windows 键下的 Load、Run 值）".into());
+    }
+    if under("\\ACTIVE SETUP\\INSTALLED COMPONENTS") {
+        warn("Active Setup：用户登录时运行一次某个程序（StubPath）".into());
+    }
+    if under("\\EXPLORER\\SHELLEXECUTEHOOKS") || under("\\SHELLSERVICEOBJECTDELAYLOAD") {
+        warn("资源管理器启动或打开东西时加载某个组件".into());
+    }
+    if under("\\EXPLORER\\BROWSER HELPER OBJECTS") {
+        warn("浏览器加载项（Browser Helper Objects）".into());
+    }
+    if under("\\SESSION MANAGER\\KNOWNDLLS") {
+        warn("改系统 DLL 从哪里加载（KnownDLLs）".into());
     }
     let classes = root(key) == Some("HKEY_CLASSES_ROOT") || under("\\SOFTWARE\\CLASSES\\");
     if classes && under("\\SHELL\\") && k.ends_with("\\COMMAND") {
@@ -396,6 +432,8 @@ mod tests {
         assert!(p.lines.contains(&"  \"Num\" = 42（DWORD 0x0000002a）".to_string()), "{:?}", p.lines);
         assert!(p.lines.contains(&"  （默认值） = \"default\"".to_string()));
         assert_eq!(p.warnings, ["会删除 1 个键，连同下面的所有内容"]);
+        assert_eq!(p.sha256, sha256::hex(&utf16(V5)));
+        assert!(p.refusal().is_none());
 
         let risky = "REGEDIT4\n\
             [HKEY_LOCAL_MACHINE\\SOFTWARE\\Wow6432Node\\Microsoft\\Windows\\CurrentVersion\\Run]\n\"x\"=\"C:\\\\x.exe\"\n\
@@ -403,11 +441,27 @@ mod tests {
             [HKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Services\\drv]\n\
             [HKEY_CLASSES_ROOT\\txtfile\\shell\\open\\command]\n@=\"x.exe %1\"\n\
             [HKEY_CURRENT_USER\\Software\\Wine\\DllOverrides]\n\"d3d9\"=\"native\"\n\
-            [HKEY_CURRENT_USER\\Environment]\n\"PATH\"=\"C:\\\\x\"\n";
+            [HKEY_CURRENT_USER\\Environment]\n\"PATH\"=\"C:\\\\x\"\n\
+            [HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Active Setup\\Installed Components\\{x}]\n\"StubPath\"=\"x.exe\"\n\
+            [HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\ShellExecuteHooks]\n\
+            [HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Browser Helper Objects\\{y}]\n\
+            [HKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\KnownDLLs]\n\"x\"=\"x.dll\"\n\
+            [HKEY_CURRENT_USER\\Software\\Microsoft\\Windows NT\\CurrentVersion\\Windows]\n\"load\"=\"x.exe\"\n";
         let p = preview(risky.as_bytes()).unwrap();
         assert_eq!(p.format, "REGEDIT4");
-        for w in ["开机自动运行", "调试器", "服务", "什么程序打开", "Wine 自己的设置", "环境变量"]
-        {
+        for w in [
+            "开机自动运行",
+            "调试器",
+            "服务",
+            "什么程序打开",
+            "Wine 自己的设置",
+            "环境变量",
+            "Active Setup",
+            "资源管理器",
+            "浏览器加载项",
+            "KnownDLLs",
+            "Load、Run",
+        ] {
             assert!(p.warnings.iter().any(|x| x.contains(w)), "{w}: {:?}", p.warnings);
         }
         // 普通的游戏设置没有提醒
@@ -423,6 +477,13 @@ mod tests {
         let (_, ops, bad) = parse(b"REGEDIT4\n\"orphan\"=\"no key\"\n[NOT_A_ROOT\\x]\n\"a\"=\"b\"\n[HKCU\\ok]\n\"n\"=dword:zz\n\"s\"=\"unterminated\n\"h\"=hex:01,zz\n\"ok\"=dword:1\n").unwrap();
         assert_eq!(bad, vec![2, 3, 4, 6, 7, 8]);
         assert_eq!(ops.len(), 2);
+        // 有看不懂的行：提醒排第一条，不能导入
+        let p = preview(b"REGEDIT4\n[HKCU\\ok]\n\"n\"=dword:zz\n\"ok\"=dword:1\n").unwrap();
+        assert!(p.warnings[0].starts_with("第 3 行看不懂"), "{:?}", p.warnings);
+        assert!(p.refusal().unwrap().contains("1 行"));
+        // 别的键下同名的 Load、Run 值不提醒
+        let p = preview(b"REGEDIT4\n[HKCU\\Software\\Game]\n\"Run\"=\"fast\"\n\"Load\"=dword:1\n").unwrap();
+        assert!(p.warnings.is_empty(), "{:?}", p.warnings);
         // 很多行时只列前 40 行
         let mut big = String::from("REGEDIT4\n[HKEY_CURRENT_USER\\x]\n");
         for i in 0..100 {

@@ -256,8 +256,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let reg = plan["registry"] as? [String: Any] ?? [:]
         let n = { (k: String) in reg[k] as? Int ?? 0 }
         var env = plan["env"] as? String ?? ""
+        // 有看不懂的行：Wine 导入时可能照样执行，预览里看不到会改什么，不给导入按钮，也不用选环境（ADR 0062）
+        let blocked = !(reg["bad_lines"] as? [Int] ?? []).isEmpty
         var names: [String] = []
-        if env.isEmpty {
+        if env.isEmpty && !blocked {
             let r = runCLI(["env", "list", "--json"])
             let list = (try? JSONSerialization.jsonObject(with: Data(r.1.utf8))) as? [String: Any]
             names = (list?["envs"] as? [[String: Any]] ?? []).compactMap { $0["name"] as? String }
@@ -269,7 +271,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         var info = "会改 \(n("keys")) 个键、\(n("values")) 个值；删除 \(n("deleted_keys")) 个键、\(n("deleted_values")) 个值。"
         let reason = ["inside-env": "文件就在这个环境里", "near-program": "旁边的程序装在这个环境里"][plan["reason"] as? String ?? ""]
-        info += env.isEmpty ? "\n导入到哪个环境：在下面选。" : "\n导入到环境「\(env)」\(reason.map { "（\($0)）" } ?? "")。"
+        if !blocked {
+            info += env.isEmpty ? "\n导入到哪个环境：在下面选。" : "\n导入到环境「\(env)」\(reason.map { "（\($0)）" } ?? "")。"
+        }
         for w in (reg["warnings"] as? [String] ?? []) + (plan["notes"] as? [String] ?? []) {
             info += "\n！\(w)"
         }
@@ -309,6 +313,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         a.messageText = "把「\(url.lastPathComponent)」导入注册表？"
         a.informativeText = info
         a.accessoryView = accessory
+        if blocked {
+            a.messageText = "「\(url.lastPathComponent)」里有看不懂的行，不导入"
+            a.alertStyle = .warning
+            a.addButton(withTitle: "好")
+            NSApp.activate(ignoringOtherApps: true)
+            a.runModal()
+            checkQuit()
+            return
+        }
+        guard let sha = reg["sha256"] as? String, !sha.isEmpty else {
+            alert("没法导入「\(url.lastPathComponent)」", "预览里没有文件的 sha256：Keainie.app 和里面的 keainie 版本对不上，重新构建一次。")
+            checkQuit()
+            return
+        }
         a.addButton(withTitle: "导入")
         a.addButton(withTitle: "取消")
         if !(reg["warnings"] as? [String] ?? []).isEmpty {
@@ -330,8 +348,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             }
             env = chosen
         }
-        // 明确带上用户看到的环境，导入时不再自己找
-        let job = Job(url: url, app: self, extra: ["--yes", "--env", env], keepOpen: true)
+        // 明确带上用户看到的环境和内容（sha256）：导入时不再自己找环境；文件在预览之后被换了就不导入
+        let job = Job(url: url, app: self, extra: ["--yes", "--env", env, "--expect-sha256", sha], keepOpen: true)
         jobs.append(job)
         job.start()
     }

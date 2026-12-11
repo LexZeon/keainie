@@ -92,3 +92,4 @@
 - B50c 第三批压缩包：keainie open 用系统 tar 解压 .zip .7z .rar 到旁边的文件夹（只有一个顶层文件夹时拿出来、记号防重复解压），挑里面的程序运行；中文 zip 按 Mac 的语言选代码页；Keainie.app 认 zip、7z（Alternate）和 rar（ADR 0059）：本轮提交
 - 顾问审查 9651f0b：解出来的文件带上压缩包的 quarantine（xattr -w -r -s）；解压前按 tar -tv 的大小查剩余空间；zip 代码页补上 866/852/850 等（ADR 0060）：本轮提交
 - B50c 最后一批 .reg：keainie open 先列出会改什么（开机自动运行、调试器、服务、Wine 设置等单独提醒），只导入已有的环境（--env、所在环境、旁边程序的环境），终端里问 y/N、没有终端要 --yes；MCP 先预览、confirm 后导入；Keainie.app 弹框确认，环境不预选（ADR 0061）：本轮提交。B50c 全部做完
+- 顾问审查 403777d：.reg 有看不懂的行就不导入；预览带 sha256，--yes 要 --expect-sha256，导入核对过的副本；MCP confirm 要带 sha256；补 Active Setup、ShellExecuteHooks、BHO、KnownDLLs 等提醒；Keainie.app 的「导入」实际点过（ADR 0062）：本轮提交

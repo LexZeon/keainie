@@ -39,7 +39,7 @@ enum Invocation {
     Launch { env: String, args: Vec<String> },
     /// `keainie open <path> --no-launch --json` 准备好环境，再像 Launch 一样在后台启动。
     /// .reg 不启动：`confirm` 为 false 时只返回预览，用户同意后带 `confirm` 再调用才导入（`env` 指定环境）。
-    Open { path: String, confirm: bool, env: Option<String> },
+    Open { path: String, confirm: bool, env: Option<String>, sha256: Option<String> },
 }
 
 /// 子命令的结果。
@@ -137,7 +137,7 @@ fn call(id: Value, params: &Value, runner: &dyn Runner) -> Value {
             cli.extend(args);
             Ok(runner.launch(&env, &cli)?.to_string())
         }
-        Invocation::Open { path, confirm, env } => {
+        Invocation::Open { path, confirm, env, sha256 } => {
             let mut args: Vec<String> = ["open", &path, "--no-launch", "--json"].map(String::from).to_vec();
             if let Some(e) = &env {
                 args.extend(["--env".to_string(), e.clone()]);
@@ -152,11 +152,16 @@ fn call(id: Value, params: &Value, runner: &dyn Runner) -> Value {
                     return Ok(json!({
                         "imported": false,
                         "open": plan,
-                        "next": "还没有导入。把 open.registry 里会改的内容（特别是 warnings）给用户看，用户明确同意后再调用 open，带 confirm: true；open.env 为空时还要带 env（导入到哪个环境）",
+                        "next": "还没有导入。把 open.registry 里会改的内容（特别是 warnings）给用户看，用户明确同意后再调用 open，\
+                                 带 confirm: true 和 sha256（open.registry.sha256）；open.env 为空时还要带 env（导入到哪个环境）",
                     })
                     .to_string());
                 }
+                // 必须带预览给出的 sha256：保证先预览过，导入的也是给用户看过的那一份（ADR 0062）
+                let sha = sha256
+                    .context("导入前要先不带 confirm 调用一次，把预览给用户看；确认时带上预览返回的 open.registry.sha256")?;
                 args[2] = "--yes".into();
+                args.extend(["--expect-sha256".to_string(), sha]);
                 let out = runner.cli(&args)?;
                 if !out.success {
                     bail!("{}", out.stderr.trim());
@@ -196,7 +201,12 @@ fn invocation(tool: &str, a: &Map<String, Value>) -> Result<Invocation> {
         "inspect" => cli(&["inspect", &mac_path(a)?, "--json"]),
         "open" => {
             let confirm = a.get("confirm").and_then(Value::as_bool).unwrap_or(false);
-            return Ok(Invocation::Open { path: mac_path(a)?, confirm, env: word(a, "env")? });
+            return Ok(Invocation::Open {
+                path: mac_path(a)?,
+                confirm,
+                env: word(a, "env")?,
+                sha256: word(a, "sha256")?,
+            });
         }
         "env_create" => {
             let mut v = cli(&["env", "create", &need(a, "name")?]);
@@ -352,7 +362,7 @@ fn tools() -> Vec<Value> {
             "annotations": read_only }),
         json!({ "name": "open", "title": "打开 Windows 程序",
             "description": "用户只给了一个 exe（下载的安装程序、游戏）时用这个，也能打开 .msi、.msp、.bat、.cmd、.chm、光盘映像 .iso（先挂载，再运行光盘的安装程序）、压缩包 .zip .7z .rar（解压到旁边的文件夹再运行里面的程序）、注册表文件 .reg 和环境里的快捷方式 .lnk。\
-                            .reg 不会马上导入：先返回 open.registry（会改哪些键和值、要注意的 warnings），给用户看过、用户同意后再带 confirm: true 调用；\
+                            .reg 不会马上导入：先返回 open.registry（会改哪些键和值、要注意的 warnings），给用户看过、用户同意后再带 confirm: true 和 sha256 调用；\
                             不知道导入到哪个环境时（open.env 为空）问用户，带上 env。其他文件：程序在哪个环境里就用哪个环境，以前打开过的用同一个环境，\
                             新程序新建一个环境（名字取产品名）；按导入表选图形后端；第一次用时自动下载运行时（约 250 MB）和 DXMT。\
                             然后像 run 一样在后台启动，返回进程号、日志路径，open 里是选了哪个环境和提醒（notes）。\
@@ -361,6 +371,7 @@ fn tools() -> Vec<Value> {
                 "path": { "type": "string", "description": "文件在 Mac 上的完整路径" },
                 "confirm": { "type": "boolean", "description": "只用于 .reg：用户看过 registry 预览、同意导入后才设为 true" },
                 "env": { "type": "string", "description": "只用于 .reg：导入到哪个环境" },
+                "sha256": { "type": "string", "description": "只用于 .reg，和 confirm 一起：预览返回的 open.registry.sha256" },
             }, "required": ["path"] },
             "annotations": download }),
         json!({ "name": "run", "title": "启动程序",
@@ -614,7 +625,7 @@ mod tests {
         assert!(out["next"].as_str().unwrap().contains("confirm: true"));
         // 带 confirm 和 env：先预览，再带 --yes 导入
         let r = reply(
-            r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"open","arguments":{"path":"/Users/me/fix.reg","confirm":true,"env":"game"}}}"#,
+            r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"open","arguments":{"path":"/Users/me/fix.reg","confirm":true,"env":"game","sha256":"ab12"}}}"#,
             &fake,
         );
         let out: Value = serde_json::from_str(r["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
@@ -623,8 +634,22 @@ mod tests {
         let s = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
         assert_eq!(calls[0], s(&["open", "/Users/me/fix.reg", "--no-launch", "--json"]));
         assert_eq!(calls[1], s(&["open", "/Users/me/fix.reg", "--no-launch", "--json", "--env", "game"]));
-        assert_eq!(calls[2], s(&["open", "/Users/me/fix.reg", "--yes", "--json", "--env", "game"]));
+        assert_eq!(
+            calls[2],
+            s(&["open", "/Users/me/fix.reg", "--yes", "--json", "--env", "game", "--expect-sha256", "ab12"])
+        );
         assert_eq!(calls.len(), 3);
+        drop(calls);
+        // confirm 不带 sha256：报错说明要先预览，不导入
+        let r = reply(
+            r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"open","arguments":{"path":"/Users/me/fix.reg","confirm":true}}}"#,
+            &fake,
+        );
+        assert_eq!(r["result"]["isError"], true);
+        assert!(r["result"]["content"][0]["text"].as_str().unwrap().contains("open.registry.sha256"));
+        let calls = fake.calls.borrow();
+        assert_eq!(calls.len(), 4, "只多了一次预览");
+        assert!(!calls[3].contains(&"--yes".to_string()));
     }
 
     #[test]

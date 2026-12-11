@@ -52,7 +52,8 @@ Keainie（可爱捏）：在 Apple 芯片的 Mac 上运行 Windows 游戏和软�
                                           （名字取产品名），按导入表选图形后端，第一次用时自动装运行时和 DXMT。
                                           也能打开 .msi .msp（msiexec）、.bat .cmd、.chm（hh）、环境里的 .lnk、光盘映像 .iso（挂载后运行安装程序）、
                                           压缩包 .zip .7z .rar（解压到旁边再运行里面的程序）、注册表文件 .reg
-                                          （先列出会改什么，确认后导入；--env <环境> 指定导入到哪里，--yes 不再问）。
+                                          （先列出会改什么，确认后导入；--env <环境> 指定导入到哪里；没有终端时
+                                          要 --yes --expect-sha256 <预览给出的值>；有看不懂的行时不导入）。
                                           --dry-run 只说打算怎么做；--no-launch 准备好环境但不启动。
                                           --json 要和这两个之一一起用。带 EasyAntiCheat、BattlEye 的游戏不打开
   keainie launcher create <环境> <程序> [--name <名字>] [--json]
@@ -424,7 +425,7 @@ fn real_main() -> Result<ExitCode> {
             Ok(ExitCode::SUCCESS)
         }
         ["open", path, rest @ ..] => {
-            let (mut dry_run, mut no_launch, mut yes, mut env_name) = (false, false, false, None);
+            let (mut dry_run, mut no_launch, mut yes, mut env_name, mut expect) = (false, false, false, None, None);
             let mut it = rest.iter();
             while let Some(a) = it.next() {
                 match *a {
@@ -432,14 +433,21 @@ fn real_main() -> Result<ExitCode> {
                     "--no-launch" => no_launch = true,
                     "--yes" => yes = true,
                     "--env" => env_name = Some(*it.next().context("--env 后面要跟环境名")?),
-                    bad => {
-                        bail!("open 不认识 {bad}（只有 --dry-run、--no-launch、--json，.reg 还有 --env <环境>、--yes）")
+                    "--expect-sha256" => {
+                        let v = *it.next().context("--expect-sha256 后面要跟预览给出的 sha256")?;
+                        if !keainie_core::sha256::is_hex(v) {
+                            bail!("--expect-sha256 要 64 位十六进制：{v}");
+                        }
+                        expect = Some(v.to_ascii_lowercase());
                     }
+                    bad => bail!(
+                        "open 不认识 {bad}（只有 --dry-run、--no-launch、--json，.reg 还有 --env <环境>、--yes、--expect-sha256 <值>）"
+                    ),
                 }
             }
             let is_reg = open::kind_of(std::path::Path::new(path)).ok() == Some(open::Kind::Reg);
-            if yes && !is_reg {
-                bail!("--yes 只用于 .reg");
+            if (yes || expect.is_some()) && !is_reg {
+                bail!("--yes、--expect-sha256 只用于 .reg");
             }
             if json && !dry_run && !no_launch && !(is_reg && yes) {
                 bail!("open --json 要和 --dry-run 或 --no-launch 一起用：准备好环境以后再用 keainie run 启动（MCP 的 open 工具就是这样做的）");
@@ -450,7 +458,7 @@ fn real_main() -> Result<ExitCode> {
             }
             if is_reg {
                 if !dry_run && !no_launch {
-                    import_reg(&home, &plan, yes, json)?;
+                    import_reg(&home, &plan, yes, expect.as_deref(), json)?;
                 } else if json {
                     println!("{}", serde_json::to_string_pretty(&plan)?);
                 }
@@ -786,11 +794,31 @@ fn run_program_in(
 }
 
 /// 导入 .reg：要定了环境，用户确认过（`--yes`，或者在终端里回答 y），再用 Wine 的 `reg import`（ADR 0061）。
-fn import_reg(home: &Home, plan: &open::Plan, yes: bool, json: bool) -> Result<()> {
+/// 预览里有看不懂的行时不导入；导入的是核对过 sha256 的那一份内容的副本，不是再读一遍原文件（ADR 0062）。
+fn import_reg(home: &Home, plan: &open::Plan, yes: bool, expect: Option<&str>, json: bool) -> Result<()> {
     use std::io::{IsTerminal, Write};
+    let preview = plan.registry.as_ref().context("没有注册表预览")?;
+    let dir = (!plan.env.is_empty()).then(|| home.env_dir(&plan.env)).transpose()?;
+    // 先核对内容：调用方看过的预览和现在的文件对不上，别的都不用说了
+    let want = expect.unwrap_or(&preview.sha256);
+    if want != preview.sha256 {
+        bail!("文件在预览之后变了（预览时 sha256 {want}，现在 {}）：重新看一遍再导入", preview.sha256);
+    }
+    if let Some(why) = preview.refusal() {
+        let win = dir
+            .as_ref()
+            .and_then(|d| keainie_core::winpath::to_windows(&EnvConfig::prefix_dir(d), &plan.program))
+            .unwrap_or_else(|| "<文件的 Windows 路径>".into());
+        let env = if plan.env.is_empty() { "<环境>" } else { &plan.env };
+        bail!("{why}。确认要导入的话，自己运行：keainie run {env} reg import '{win}'");
+    }
     if plan.env.is_empty() {
         let names: Vec<String> = env::list(home).0.into_iter().map(|c| c.name).collect();
         bail!("不知道导入到哪个环境：加 --env <环境>（现有：{}）", names.join("、"));
+    }
+    // 预览过的内容：没有终端时由调用方带来（Keainie.app、MCP 先预览再导入，是两次运行），终端里就是上面刚打印的
+    if yes && expect.is_none() {
+        bail!("--yes 要和 --expect-sha256 一起用，保证导入的就是看过的内容。上面这份的 sha256 是 {}", preview.sha256);
     }
     let confirmed = yes || {
         let ask = std::io::stdin().is_terminal() && !json;
@@ -807,16 +835,34 @@ fn import_reg(home: &Home, plan: &open::Plan, yes: bool, json: bool) -> Result<(
     if !confirmed {
         bail!("没有导入。看过上面的改动、确认没问题以后加 --yes 再运行");
     }
-    let dir = home.env_dir(&plan.env)?;
+    let dir = dir.context("没有环境")?;
+    // 再读一次、核对，把这份字节写成副本交给 Wine：核对之后原文件再被换掉也不影响
+    let bytes = std::fs::read(&plan.program)?;
+    if bytes.len() as u64 > open::MAX_REG_BYTES || keainie_core::sha256::hex(&bytes) != want {
+        bail!("文件在预览之后变了：重新看一遍再导入");
+    }
     let mut cfg = EnvConfig::load(&dir).with_context(|| format!("没有环境 {}", plan.env))?;
     let rt = pick_runtime(home, Some(&cfg.runtime))?;
     if rt.upgrade_env(home, &mut cfg)? {
         cfg.save(&dir)?;
     }
-    let l = plan.launch(&EnvConfig::prefix_dir(&dir))?;
+    let prefix = EnvConfig::prefix_dir(&dir);
+    std::fs::create_dir_all(home.cache())?;
+    let copy = home.cache().join(format!("reg-import-{}-{}.reg", std::process::id(), unix_millis()));
+    std::fs::OpenOptions::new().write(true).create_new(true).open(&copy)?.write_all(&bytes)?;
+    let win = keainie_core::winpath::to_windows(&prefix, &copy).context("副本没有对应的 Windows 路径");
     let log = home.logs().join(format!("{}-{}.log", plan.env, unix_millis()));
-    let req = LaunchRequest { program: l.program, args: l.args, cwd: l.cwd, log: Some(log.clone()) };
-    let status = rt.launch(home, &cfg, &req)?.wait()?;
+    let status = win.and_then(|win| {
+        let req = LaunchRequest {
+            program: "reg".into(),
+            args: vec!["import".into(), win],
+            cwd: None,
+            log: Some(log.clone()),
+        };
+        Ok(rt.launch(home, &cfg, &req)?.wait()?)
+    });
+    let _ = std::fs::remove_file(&copy);
+    let status = status?;
     if !status.success() {
         bail!("Wine 的 reg import 没导入成功（退出码 {}），日志：{}", status.code().unwrap_or(-1), log.display());
     }

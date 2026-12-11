@@ -116,7 +116,7 @@ pub struct Plan {
 }
 
 /// .reg 文件最大多少（再大不预览，也不导入）。
-const MAX_REG_BYTES: u64 = 16 << 20;
+pub const MAX_REG_BYTES: u64 = 16 << 20;
 
 /// 实际要运行的命令。
 pub struct Launch {
@@ -535,11 +535,7 @@ fn reg_plan(home: &Home, program: PathBuf, env: Option<&str>, inside: Option<Env
         bail!("{} 有 {} MB，太大了，不像是普通的设置文件", program.display(), size >> 20);
     }
     let registry = regfile::preview(&std::fs::read(&program)?)?;
-    let mut notes = Vec::new();
-    if !registry.bad_lines.is_empty() {
-        let shown: Vec<String> = registry.bad_lines.iter().take(10).map(|n| n.to_string()).collect();
-        notes.push(format!("第 {} 行看不懂，导入时可能被跳过", shown.join("、")));
-    }
+    let notes = Vec::new();
     let (cfg, reason) = match env {
         Some(name) => {
             let cfg = EnvConfig::load(&home.env_dir(name)?).with_context(|| format!("没有环境 {name}"))?;
