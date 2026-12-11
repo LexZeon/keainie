@@ -120,7 +120,8 @@ keainie run <名字> <程序路径> [参数…]          # 日志写到 ~/.keain
 - 盘符（ADR 0075）：新环境没有整盘的 `Z:`；运行环境外的程序时把它所在的文件夹（和工作目录）映射成 `Y:`、`X:`……（到 `G:`），
   启动时 stderr 打一行「把 … 映射成 X: 盘」；`Z:` 指向运行时的 `share/wine`（Gecko、Mono 要用，换运行时跟着改）。
   以前建的环境 `Z:` 还是 `/`，不改。程序报找不到文件、路径以 `\\?\unix` 开头时，先看 `dosdevices` 里有没有对应的盘符。
-  运行时的 `share/wine` 用过一次就是只读的（所有环境共用，doctor 的 `runtime-data-readonly`）；删运行时前先 `chmod -R u+w`。
+  运行时的 `share/wine` 用过一次就是只读的（所有环境共用，doctor 的 `runtime-data-readonly`）；删运行时用
+  `keainie runtime remove <id>`（有环境在用不删，默认运行时要 `--force`，会先解开只读再移到废纸篓）。
 - Windows 用户名：运行时支持时（`features.user_name`，Keainie Wine k5 起）新环境是 `user`，`env create --username <名字>` 可以换；
   以前建的环境是 crossover，不会自动改（存档在 `C:\users\crossover`）。建好以后不能改；换到不支持的运行时会被拒绝。
 - `--shell`：打开后屏幕底部、Dock 上方有一条 Windows 任务栏，开始菜单里是环境里装好的程序，运行中的程序有按钮；

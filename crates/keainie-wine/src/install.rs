@@ -212,15 +212,59 @@ fn share_dir(root: &Path, entry: &Path) -> PathBuf {
 /// 把 `from` 下的 `mono/`、`gecko/` 整个复制到 `to`（APFS 上 `std::fs::copy` 是克隆，不多占空间）。
 /// 目标已经有的子目录不动。返回复制了几个子目录。
 fn copy_addons(from: &Path, to: &Path) -> Result<usize> {
-    let mut n = 0;
-    for sub in ["mono", "gecko"] {
+    let wanted: Vec<_> =
+        ["mono", "gecko"].iter().filter(|s| from.join(s).is_dir() && to.join(s).symlink_metadata().is_err()).collect();
+    if wanted.is_empty() {
+        return Ok(0);
+    }
+    // 锁过的 share/wine（ADR 0075 补充）先解锁，写完锁回去
+    let locked = to.is_dir() && !crate::data_writable(to);
+    if locked {
+        crate::unlock_data(to)?;
+    }
+    let copied = wanted.iter().try_for_each(|sub| {
         let (src, dst) = (from.join(sub), to.join(sub));
-        if src.is_dir() && dst.symlink_metadata().is_err() {
-            copy_tree(&src, &dst).with_context(|| format!("复制 {} 失败", src.display()))?;
-            n += 1;
+        copy_tree(&src, &dst).with_context(|| format!("复制 {} 失败", src.display()))
+    });
+    if locked {
+        crate::lock_data(to)?;
+    }
+    copied.map(|()| wanted.len())
+}
+
+/// 删掉一个装好的运行时（`keainie runtime remove`）：还有环境在用就不删；先把锁过的 share/wine 解锁，
+/// 不然清倒废纸篓、`rm -rf` 时会报没权限（顾问审查 938a38e）；再移到废纸篓（和 `env delete` 一样，能放回原处）。
+/// 默认运行时（新环境都用它）要加 `force` 才删。测试里直接删，不碰真的废纸篓。返回删掉的目录。
+pub fn remove(home: &Home, id: &str, force: bool) -> Result<PathBuf> {
+    let dir = home.runtimes().join(id);
+    if id.is_empty() || id.contains('/') || !dir.join(MANIFEST_FILE).exists() {
+        bail!("没有装叫 {id} 的运行时（keainie runtime list 查看）");
+    }
+    if id == crate::pins::DEFAULT && !force {
+        bail!("{id} 是默认运行时，新建环境都用它；确定要删就加 --force（以后可以用 keainie runtime install 重新装）");
+    }
+    let users: Vec<String> =
+        keainie_core::env::list(home).0.into_iter().filter(|e| e.runtime == id).map(|e| e.name).collect();
+    if !users.is_empty() {
+        bail!(
+            "环境 {} 还在用运行时 {id}：先换运行时（keainie env set <名字> --runtime <id>）或者删掉这些环境",
+            users.join("、")
+        );
+    }
+    crate::unlock_data(&dir)?;
+    if cfg!(test) {
+        std::fs::remove_dir_all(&dir)?;
+    } else {
+        let status = Command::new("/usr/bin/trash")
+            .arg(&dir)
+            .stdin(std::process::Stdio::null())
+            .status()
+            .context("运行 /usr/bin/trash 失败")?;
+        if !status.success() || dir.exists() {
+            bail!("把 {} 移到废纸篓失败（trash 退出码 {status}）", dir.display());
         }
     }
-    Ok(n)
+    Ok(dir)
 }
 
 /// 递归复制目录，符号链接原样保留。
@@ -411,6 +455,59 @@ mod tests {
         std::fs::create_dir_all(root.join("B.app/bin")).unwrap();
         std::fs::create_dir_all(root.join("B")).unwrap();
         assert!(unbundle(&root, Path::new("B.app/bin/wine")).is_err());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn addons_copy_into_and_from_locked_folders() {
+        // 顾问审查 938a38e：share/wine 锁上以后，往里复制 Mono、Gecko 要先解锁、写完锁回去；从锁上的文件夹复制也要行
+        let root = tmp("locked-addons");
+        let (from, to) = (root.join("dep/share/wine"), root.join("rt/share/wine"));
+        for sub in ["mono/wine-mono-1", "gecko/wine-gecko-1"] {
+            std::fs::create_dir_all(from.join(sub)).unwrap();
+            std::fs::write(from.join(sub).join("a.dll"), b"x").unwrap();
+        }
+        std::fs::create_dir_all(to.join("fonts")).unwrap();
+        assert!(crate::lock_data(&from).unwrap());
+        assert!(crate::lock_data(&to).unwrap());
+        assert_eq!(copy_addons(&from, &to).unwrap(), 2);
+        assert_eq!(std::fs::read(to.join("gecko/wine-gecko-1/a.dll")).unwrap(), b"x");
+        assert!(!crate::data_writable(&to), "写完锁回去");
+        // 再跑一次：已经有了就不复制
+        assert_eq!(copy_addons(&from, &to).unwrap(), 0);
+        crate::unlock_data(&root).unwrap();
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn removing_a_runtime_unlocks_it_first() {
+        let root = tmp("remove");
+        let home = Home::at(root.clone());
+        let dir = home.runtimes().join("rt");
+        std::fs::create_dir_all(dir.join("share/wine/gecko")).unwrap();
+        std::fs::write(dir.join("share/wine/gecko/xul.dll"), b"x").unwrap();
+        std::fs::write(dir.join(MANIFEST_FILE), b"{}").unwrap();
+        assert!(crate::lock_data(&dir.join("share/wine")).unwrap());
+        // 还有环境在用就不删
+        let cfg = keainie_core::EnvConfig::new("game", "rt").unwrap();
+        cfg.save(&home.env_dir("game").unwrap()).unwrap();
+        let err = remove(&home, "rt", false).unwrap_err().to_string();
+        assert!(err.contains("game"), "{err}");
+        assert!(dir.join("share/wine/gecko/xul.dll").exists());
+        std::fs::remove_dir_all(home.envs()).unwrap();
+        // 没装的报错
+        assert!(remove(&home, "nope", false).is_err());
+        // 默认运行时不加 force 不删
+        let default = home.runtimes().join(crate::pins::DEFAULT);
+        std::fs::create_dir_all(&default).unwrap();
+        std::fs::write(default.join(MANIFEST_FILE), b"{}").unwrap();
+        let err = remove(&home, crate::pins::DEFAULT, false).unwrap_err().to_string();
+        assert!(err.contains("--force") && default.exists(), "{err}");
+        remove(&home, crate::pins::DEFAULT, true).unwrap();
+        assert!(!default.exists());
+        // 删掉（测试里直接删，不碰真的废纸篓）：锁过的文件夹也删得干净
+        remove(&home, "rt", false).unwrap();
+        assert!(!dir.exists());
         std::fs::remove_dir_all(&root).unwrap();
     }
 

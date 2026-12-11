@@ -618,6 +618,27 @@ pub fn lock_data(data: &Path) -> Result<bool> {
     Ok(true)
 }
 
+/// [`lock_data`] 的反过来：`dir` 连同里面的东西都加上自己的写权限（删运行时、往 share/wine 里补东西之前，顾问审查 938a38e）。
+/// 符号链接不动。
+pub fn unlock_data(dir: &Path) -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let m = std::fs::symlink_metadata(dir)?;
+    if m.file_type().is_symlink() {
+        return Ok(());
+    }
+    let mut perm = m.permissions();
+    if perm.mode() & 0o200 == 0 {
+        perm.set_mode(perm.mode() | 0o200);
+        std::fs::set_permissions(dir, perm).with_context(|| format!("改不了 {} 的权限", dir.display()))?;
+    }
+    if m.is_dir() {
+        for e in std::fs::read_dir(dir)? {
+            unlock_data(&e?.path())?;
+        }
+    }
+    Ok(())
+}
+
 /// `wine --version` 的输出里的版本号：`wine-11.0` → `[11, 0]`，`wine-10.0 (Staging)`、`wine-11.0-rc2` 只取数字部分。
 /// 看不懂的返回 None（B56，ADR 0063）。
 pub fn wine_version(text: &str) -> Option<Vec<u32>> {

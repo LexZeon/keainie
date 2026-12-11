@@ -23,6 +23,8 @@ Keainie（可爱捏）：在 Apple 芯片的 Mac 上运行 Windows 游戏和软�
   keainie runtime list [--json]           列出已安装的运行时
   keainie runtime available [--json]      列出可以安装的运行时（钉死的版本）
   keainie runtime install [<id>] [--json] 从钉死的发布页下载并安装运行时，核对 sha256（默认稳定版）
+  keainie runtime remove <id> [--force] [--json]
+                                          把没有环境在用的运行时移到废纸篓（先解开只读的 share/wine）；默认运行时要加 --force
   keainie component available [--json]    列出可以安装的组件（DXMT 等，钉死的官方版本）
   keainie component install <id> [--json] 从官方发布页下载并安装组件，核对 sha256（比如 dxmt）
   keainie cache clean [--json]            删掉下载缓存（下载包装好后本来就会删；这个清以前留下的）
@@ -187,6 +189,15 @@ fn real_main() -> Result<ExitCode> {
             }
             let outcome = keainie_wine::install::install(&home, pin, json)?;
             report_install(pin.id, &outcome, json);
+            Ok(ExitCode::SUCCESS)
+        }
+        ["runtime", "remove", id, rest @ ..] if rest.iter().all(|a| *a == "--force") => {
+            let dir = keainie_wine::install::remove(&home, id, rest.contains(&"--force"))?;
+            if json {
+                println!("{}", serde_json::json!({ "id": id, "state": "trashed", "dir": dir }));
+            } else {
+                println!("运行时 {id} 已移到废纸篓（需要的话可以在访达里放回）");
+            }
             Ok(ExitCode::SUCCESS)
         }
         ["component", "available"] => {
