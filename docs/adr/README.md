@@ -15,3 +15,4 @@
 | [0009](0009-versioned-prefix-settings-no-crash-dialog.md) | 环境设置按版本补齐；第一版关掉崩溃对话框 | 已采纳 |
 | [0010](0010-offscreen-throughput-for-perf-comparisons.md) | 性能对比用离屏吞吐量，出图帧率只作参考 | 已采纳 |
 | [0011](0011-msync-follows-running-wineserver.md) | msync 跟随正在运行的 wineserver（Wine 补丁 0002） | 已采纳 |
+| [0012](0012-release-wine-without-third-party-libs.md) | 预编译 Keainie Wine 不带第三方依赖库；附上 CrossOver 源码包 | 已采纳 |

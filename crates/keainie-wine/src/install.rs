@@ -1,4 +1,5 @@
 //! `keainie runtime install`：从钉死的官方地址下载 Wine，核对大小和 sha256，解压，写 manifest。
+//! Keainie 自建的 Wine 还要从官方运行时复制依赖库（见 `Pin::deps_from`）。
 //!
 //! 可以重复运行：已经装好的直接返回；下载过、校验通过的压缩包会复用。
 //! 先解压到隐藏的临时目录，全部成功后才改名成正式目录，中途失败不会留下半个运行时。
@@ -11,7 +12,7 @@ use anyhow::{bail, Context, Result};
 use keainie_core::runtime::MANIFEST_FILE;
 use keainie_core::{Home, RuntimeKind, RuntimeManifest};
 
-use crate::pins::Pin;
+use crate::pins::{self, Pin};
 
 #[derive(Debug)]
 pub enum Outcome {
@@ -30,6 +31,19 @@ pub fn install(home: &Home, pin: &Pin, quiet: bool) -> Result<Outcome> {
         }
         bail!("{} 已存在，但和钉死的版本对不上；确认不需要后删掉这个目录再装", dest.display());
     }
+
+    // 依赖库来自官方运行时：先确保它装好了（已装好时这一步只是核对）。
+    let deps_lib = match pin.deps_from {
+        None => None,
+        Some(dep_id) => {
+            let dep = pins::find(dep_id).with_context(|| format!("{} 依赖的运行时 {dep_id} 没有钉死版本", pin.id))?;
+            let dir = match install(home, dep, quiet)? {
+                Outcome::AlreadyInstalled(d) | Outcome::Installed(d) => d,
+            };
+            let m = RuntimeManifest::load(&dir)?;
+            Some(lib_dir(&dir, &m.entry))
+        }
+    };
 
     let archive = fetch(home, pin, quiet)?;
 
@@ -51,6 +65,12 @@ pub fn install(home: &Home, pin: &Pin, quiet: bool) -> Result<Outcome> {
 
     let entry = find_wine_entry(&staging)
         .with_context(|| format!("在解压出的文件里没找到 wine 程序（{}）", staging.display()))?;
+    if let Some(from) = &deps_lib {
+        let n = copy_dylibs(from, &lib_dir(&staging, &entry))?;
+        if n == 0 {
+            bail!("在 {} 里没找到依赖库", from.display());
+        }
+    }
     let manifest = RuntimeManifest {
         id: pin.id.to_string(),
         kind: RuntimeKind::Wine,
@@ -65,6 +85,40 @@ pub fn install(home: &Home, pin: &Pin, quiet: bool) -> Result<Outcome> {
     std::fs::rename(&staging, &dest)
         .with_context(|| format!("把 {} 改名为 {} 失败", staging.display(), dest.display()))?;
     Ok(Outcome::Installed(dest))
+}
+
+/// 运行时的 `lib` 目录：入口 `…/bin/wine` 往上两层再进 `lib`。
+fn lib_dir(root: &Path, entry: &Path) -> PathBuf {
+    let bin = root.join(entry);
+    bin.parent().and_then(Path::parent).map(|p| p.join("lib")).unwrap_or_else(|| root.join("lib"))
+}
+
+/// 把 `from` 目录里的 `*.dylib`（普通文件和符号链接，原样保留链接）复制到 `to`，返回复制了几个。
+/// 已经存在的同名文件先删掉再复制，所以可以重复运行。
+fn copy_dylibs(from: &Path, to: &Path) -> Result<usize> {
+    std::fs::create_dir_all(to)?;
+    let mut n = 0;
+    let rd = std::fs::read_dir(from).with_context(|| format!("读取 {} 失败", from.display()))?;
+    for e in rd.flatten() {
+        let name = e.file_name();
+        if !name.to_string_lossy().ends_with(".dylib") {
+            continue;
+        }
+        let src = e.path();
+        let dst = to.join(&name);
+        if dst.symlink_metadata().is_ok() {
+            std::fs::remove_file(&dst).with_context(|| format!("删除 {} 失败", dst.display()))?;
+        }
+        let meta = src.symlink_metadata()?;
+        if meta.file_type().is_symlink() {
+            std::os::unix::fs::symlink(std::fs::read_link(&src)?, &dst)
+        } else {
+            std::fs::copy(&src, &dst).map(|_| ())
+        }
+        .with_context(|| format!("复制 {} 失败", src.display()))?;
+        n += 1;
+    }
+    Ok(n)
 }
 
 /// 下载到 `cache/`，核对大小和 sha256。已有且校验通过的文件直接复用。
@@ -186,6 +240,27 @@ mod tests {
     }
 
     #[test]
+    fn copies_dylibs_and_keeps_links() {
+        let root = tmp("dylibs");
+        let from = root.join("official/Contents/Resources/wine/lib");
+        std::fs::create_dir_all(from.join("wine")).unwrap();
+        std::fs::write(from.join("libz.1.3.1.dylib"), b"z").unwrap();
+        std::os::unix::fs::symlink("libz.1.3.1.dylib", from.join("libz.dylib")).unwrap();
+        std::fs::write(from.join("README"), b"not a dylib").unwrap();
+        let entry = PathBuf::from("keainie-wine/bin/wine");
+        let to = lib_dir(&root, &entry);
+        assert_eq!(to, root.join("keainie-wine/lib"));
+        for _ in 0..2 {
+            // 第二次覆盖已有文件，结果一样。
+            assert_eq!(copy_dylibs(&from, &to).unwrap(), 2);
+        }
+        assert_eq!(std::fs::read(to.join("libz.1.3.1.dylib")).unwrap(), b"z");
+        assert_eq!(std::fs::read_link(to.join("libz.dylib")).unwrap(), PathBuf::from("libz.1.3.1.dylib"));
+        assert!(!to.join("README").exists());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
     fn no_entry() {
         let root = tmp("none");
         assert_eq!(find_wine_entry(&root), None);
@@ -198,7 +273,8 @@ mod tests {
         let f = root.join("abc");
         std::fs::write(&f, b"abc").unwrap();
         assert_eq!(sha256_file(&f).unwrap(), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
-        let pin = Pin { id: "t", version: "t", url: "https://x/abc", sha256: "00", size_bytes: 3, note: "" };
+        let pin =
+            Pin { id: "t", version: "t", url: "https://x/abc", sha256: "00", size_bytes: 3, note: "", deps_from: None };
         assert!(verify(&f, &pin).unwrap_err().to_string().contains("sha256"));
         std::fs::remove_dir_all(&root).unwrap();
     }

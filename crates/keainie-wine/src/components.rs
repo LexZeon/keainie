@@ -26,6 +26,7 @@ pub const COMPONENTS: &[Pin] = &[Pin {
     sha256: "476e59eccd974c3dc74510ea8a9d8d923684414ff1a67c3c76d919cc05eccbe3",
     size_bytes: 35_092_578,
     note: "DXMT：D3D10/11 直接翻译到 Metal（LGPL-2.1）",
+    deps_from: None,
 }];
 
 /// 命令行里可以只写 `dxmt`，指向当前钉死的版本。

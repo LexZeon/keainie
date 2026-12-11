@@ -5,7 +5,7 @@
 
 | 编号 | 项 | 收益 | 工作量 | 比值 | 状态 |
 |---|---|---|---|---|---|
-| B2 | 发布预编译 Keainie Wine（`wine-cx*` 标签），钉进 pins，`runtime install` 能直接装 | 5 | 2 | 2.5 | 待做（B1 已通过） |
+| B2 | 发布预编译 Keainie Wine（`wine-cx*` 标签），钉进 pins，`runtime install` 能直接装 | 5 | 2 | 2.5 | 进行中：标签 wine-cx26.3.0-k1 已推送，等 CI（约 40 分钟）发布后钉进 pins、本机实装验证 |
 | B4 | Mono/Gecko 组件：从 WineHQ 官方下载 MSI，钉死 sha256，按环境安装 | 3 | 2 | 1.5 | 待做 |
 | B7 | Rosetta 之后的长期路线调研：ARM64 Wine + ARM64EC 的 DXMT + FEX 等转译器 | 3 | 2 | 1.5 | 待做 |
 | B8 | msync 收益实测：多线程同步基准，msync 对比 wineserver | 3 | 2 | 1.5 | 待做 |
@@ -24,4 +24,4 @@
 - B1 CI 上复现 Keainie Wine 构建：wine.yml 运行 48713084411 通过（3921e7a）
 - B13 程序崩溃时 `run` 不再卡住（ADR 0009）：ade771c
 - B15 帧率稳定在约 120 的原因：macOS 出图上限，不是 DXMT；改用离屏吞吐量做性能对比（ADR 0010）：cd3b2ba
-- B14 msync 和正在运行的 wineserver 不一致时不再直接失败（Wine 补丁 0002，ADR 0011）：本轮提交
+- B14 msync 和正在运行的 wineserver 不一致时不再直接失败（Wine 补丁 0002，ADR 0011）：851eba7

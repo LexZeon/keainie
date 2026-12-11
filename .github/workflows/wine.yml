@@ -1,5 +1,6 @@
 # 从 CrossOver 的 LGPL 源码构建 Keainie 的 Wine 运行时（scripts/build-wine.sh），打包成 tar.xz。
-# 手动触发时只上传构建产物；推送 wine-cx* 标签时发布到 GitHub Releases，并在说明里附上 LGPL 要求的对应源码出处。
+# 手动触发时只上传构建产物；推送 wine-cx* 标签时发布到 GitHub Releases，同时附上对应的 CrossOver 源码包（LGPL）。
+# 发布包里只有我们从 LGPL 源码编出来的 Wine，不带第三方依赖库：安装时 keainie 从钉死的官方构建复制（ADR 0012）。
 name: wine
 
 on:
@@ -39,11 +40,31 @@ jobs:
 
       - name: 打包
         run: |
-          cd "$RUNNER_TEMP/wine-cx/dist"
+          work="$RUNNER_TEMP/wine-cx"
+          cd "$work/dist"
           name=$(ls)
-          tar -cJf "$RUNNER_TEMP/$name.tar.xz" "$name"
-          cd "$RUNNER_TEMP" && shasum -a 256 "$name.tar.xz" | tee "$name.tar.xz.sha256"
-          echo "NAME=$name" >> "$GITHUB_ENV"
+          # 第三方依赖库（gnutls、freetype、MoltenVK 等）不重新分发，安装时从官方构建复制
+          rm -f "$name"/lib/*.dylib
+          doc="$name/share/doc/keainie-wine"
+          mkdir -p "$doc/patches"
+          cp "$work/src/wine/COPYING.LIB" "$work/src/wine/LICENSE" "$work/src/wine/AUTHORS" "$doc/"
+          cp "$GITHUB_WORKSPACE"/patches/wine/*.patch "$GITHUB_WORKSPACE/patches/wine/README.md" "$doc/patches/"
+          eval "$(grep -E '^CX_(VERSION|SHA256|URL)=' "$GITHUB_WORKSPACE/scripts/build-wine.sh")"
+          {
+            echo "Keainie Wine：从 CodeWeavers 公开的 CrossOver LGPL 源码构建，加上 patches/ 里的补丁。"
+            echo "源码包：$CX_URL"
+            echo "sha256：$CX_SHA256"
+            echo "同一个 GitHub 发布页上也附有这个源码包。构建脚本：scripts/build-wine.sh（仓库 LexZeon/keainie，提交 $GITHUB_SHA）。"
+            echo "不含第三方依赖库：keainie runtime install 会从钉死的官方 Wine 构建里复制。"
+          } > "$doc/SOURCE.txt"
+          case "$GITHUB_REF" in
+            refs/tags/*) asset="keainie-$GITHUB_REF_NAME" ;;
+            *) asset="$name-dev" ;;
+          esac
+          tar -cJf "$RUNNER_TEMP/$asset.tar.xz" "$name"
+          cd "$RUNNER_TEMP" && shasum -a 256 "$asset.tar.xz" | tee "$asset.tar.xz.sha256"
+          stat -f '%z' "$asset.tar.xz"
+          echo "NAME=$asset" >> "$GITHUB_ENV"
 
       - uses: actions/upload-artifact@v4
         with:
@@ -62,10 +83,13 @@ jobs:
           Keainie 的 Wine 运行时，从 CodeWeavers 公开的 CrossOver LGPL 源码构建（x86_64 + i386 PE，需要 Rosetta 2）。
 
           对应源码（LGPL-2.1-or-later）：
-          - 源码包和校验和：\`$(echo $src)\`，地址见 scripts/build-wine.sh
-          - Keainie 的补丁：patches/wine/（本标签 ${GITHUB_SHA}）
+          - CrossOver 源码包：本页附件 crossover-sources-*.tar.gz（\`$(echo $src)\`），和构建时用的是同一个文件
+          - Keainie 的补丁：patches/wine/（提交 ${GITHUB_SHA}），运行时包里的 share/doc/keainie-wine/patches/ 也有一份
           - 构建脚本和流程：scripts/build-wine.sh、.github/workflows/wine.yml
-          - 打包的依赖库取自 ${DEPS_URL}（sha256 ${DEPS_SHA256}），源码见各上游项目
+
+          不含第三方依赖库（gnutls、freetype、MoltenVK 等）：用 \`keainie runtime install\` 安装时，
+          会从钉死的官方 Wine 构建（${DEPS_URL}）里复制到本机。单独下载这个包不能直接运行。
           EOF
           gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/notes.md" \
-            "$RUNNER_TEMP/$NAME.tar.xz" "$RUNNER_TEMP/$NAME.tar.xz.sha256"
+            "$RUNNER_TEMP/$NAME.tar.xz" "$RUNNER_TEMP/$NAME.tar.xz.sha256" \
+            "$RUNNER_TEMP"/wine-cx/crossover-sources-*.tar.gz
