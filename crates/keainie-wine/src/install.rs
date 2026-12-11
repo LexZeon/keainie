@@ -240,11 +240,18 @@ pub fn remove(home: &Home, id: &str, force: bool) -> Result<PathBuf> {
     if id.is_empty() || id.contains('/') || !dir.join(MANIFEST_FILE).exists() {
         bail!("没有装叫 {id} 的运行时（keainie runtime list 查看）");
     }
+    let (envs, problems) = keainie_core::env::list(home);
+    // 读不了的环境配置不知道用的哪个运行时，当成可能在用（顾问审查 52941c8）
+    if !problems.is_empty() && !force {
+        bail!(
+            "有环境的配置读不了，没法确认它们用不用 {id}：{}。修好配置再删，或者确认不用以后加 --force",
+            problems.join("；")
+        );
+    }
     if id == crate::pins::DEFAULT && !force {
         bail!("{id} 是默认运行时，新建环境都用它；确定要删就加 --force（以后可以用 keainie runtime install 重新装）");
     }
-    let users: Vec<String> =
-        keainie_core::env::list(home).0.into_iter().filter(|e| e.runtime == id).map(|e| e.name).collect();
+    let users: Vec<String> = envs.into_iter().filter(|e| e.runtime == id).map(|e| e.name).collect();
     if !users.is_empty() {
         bail!(
             "环境 {} 还在用运行时 {id}：先换运行时（keainie env set <名字> --runtime <id>）或者删掉这些环境",
@@ -503,8 +510,20 @@ mod tests {
         std::fs::write(default.join(MANIFEST_FILE), b"{}").unwrap();
         let err = remove(&home, crate::pins::DEFAULT, false).unwrap_err().to_string();
         assert!(err.contains("--force") && default.exists(), "{err}");
+        // 顾问审查 52941c8：环境配置里没写 runtime（读不出来）时不知道它用不用这个运行时，不加 force 不删，
+        // 哪怕删的不是默认运行时
+        std::fs::create_dir_all(dir.parent().unwrap().join("other")).unwrap();
+        std::fs::write(home.runtimes().join("other").join(MANIFEST_FILE), b"{}").unwrap();
+        let odd = home.env_dir("odd").unwrap();
+        std::fs::create_dir_all(&odd).unwrap();
+        std::fs::write(odd.join(keainie_core::env::CONFIG_FILE), b"{\"name\": \"odd\"}").unwrap();
+        for id in [crate::pins::DEFAULT, "other"] {
+            let err = remove(&home, id, false).unwrap_err().to_string();
+            assert!(err.contains("读不了") && home.runtimes().join(id).exists(), "{err}");
+        }
         remove(&home, crate::pins::DEFAULT, true).unwrap();
         assert!(!default.exists());
+        std::fs::remove_dir_all(home.envs()).unwrap();
         // 删掉（测试里直接删，不碰真的废纸篓）：锁过的文件夹也删得干净
         remove(&home, "rt", false).unwrap();
         assert!(!dir.exists());
