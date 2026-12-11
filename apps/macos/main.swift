@@ -9,7 +9,7 @@ import AppKit
 import Darwin
 import UniformTypeIdentifiers
 
-let exeType = UTType("com.microsoft.windows-executable")!
+let exeType = UTType("com.microsoft.windows-executable") ?? UTType(importedAs: "com.microsoft.windows-executable", conformingTo: .executable)
 /// 「选择程序…」里能选的类型（和 Info.plist 里声明的一样）。
 let openableTypes = [exeType] + ["msi", "msp", "bat", "cmd", "vbs", "lnk", "chm", "iso", "zip", "7z", "rar", "reg"].compactMap { UTType(filenameExtension: $0) }
 
@@ -226,7 +226,6 @@ struct LauncherInfo {
 /// 启动设置（B78，ADR 0077）：先看、先改环境的清晰度、界面缩放、图形、Windows 任务栏，再启动。
 /// 改动用 `keainie env set` 写进环境（只传改了的项），然后照常打开启动器。
 final class LauncherSettings: NSObject, NSWindowDelegate {
-    static let scales = [100, 125, 150, 175, 200, 250, 300]
     static let backends: [(String, String)] = [
         ("auto", "自动（推荐）"), ("dxmt", "DXMT：D3D10、D3D11 直接到 Metal"), ("wined3d", "wined3d：兼容性兜底，最慢"),
     ]
@@ -241,7 +240,7 @@ final class LauncherSettings: NSObject, NSWindowDelegate {
     let note = NSTextField(wrappingLabelWithString: "正在读环境的设置…")
     let start = NSButton(title: "启动", target: nil, action: nil)
     let cancel = NSButton(title: "取消", target: nil, action: nil)
-    var backendValues: [String] = backends.map { $0.0 }
+    var closed = false
     var current: [String: Any] = [:]
     var shellSupported = false
 
@@ -267,8 +266,10 @@ final class LauncherSettings: NSObject, NSWindowDelegate {
         clarity.addItems(withTitles: ["清楚：Retina 原生分辨率", "流畅：一半分辨率，更省性能"])
         clarity.target = self
         clarity.action = #selector(clarityChanged)
-        scale.addItems(withTitles: Self.scales.map { "\($0)%" })
-        graphics.addItems(withTitles: Self.backends.map { $0.1 })
+        for (value, title) in Self.backends {
+            graphics.addItem(withTitle: title)
+            graphics.lastItem?.representedObject = value
+        }
         row("清晰度", clarity, 280)
         row("界面缩放", scale, 240)
         row("图形", graphics, 200)
@@ -302,6 +303,7 @@ final class LauncherSettings: NSObject, NSWindowDelegate {
             let envs = runCLI(["env", "list", "--json"])
             let runtimes = runCLI(["runtime", "list", "--json"])
             DispatchQueue.main.async {
+                guard !self.closed else { return }
                 let list = (try? JSONSerialization.jsonObject(with: Data(envs.1.utf8))) as? [String: Any]
                 guard let cfg = (list?["envs"] as? [[String: Any]])?.first(where: { $0["name"] as? String == env }) else {
                     self.owner?.alert("找不到环境「\(env)」", "这个启动器要用的环境可能已经删掉了。")
@@ -319,16 +321,22 @@ final class LauncherSettings: NSObject, NSWindowDelegate {
     func show(_ cfg: [String: Any]) {
         current = cfg
         clarity.selectItem(at: (cfg["retina"] as? Bool ?? true) ? 0 : 1)
-        let pct = (cfg["dpi"] as? Int ?? 96) * 100 / 96
-        let nearest = Self.scales.enumerated().min(by: { abs($0.1 - pct) < abs($1.1 - pct) })!.offset
-        scale.selectItem(at: nearest)
-        let g = cfg["graphics"] as? String ?? "auto"
-        if !backendValues.contains(g) {
-            // 用户另外设过的后端（比如 dxvk-moltenvk、自己装的 D3DMetal）也列出来，不悄悄改掉
-            backendValues.append(g)
-            graphics.addItem(withTitle: g)
+        let scaleOptions = LauncherScale(currentDPI: cfg["dpi"] as? Int ?? 96)
+        scale.removeAllItems()
+        for dpi in scaleOptions.dpis {
+            scale.addItem(withTitle: scaleOptions.title(for: dpi))
+            scale.lastItem?.representedObject = dpi
         }
-        graphics.selectItem(at: backendValues.firstIndex(of: g)!)
+        scale.selectItem(at: scaleOptions.selected)
+        let g = cfg["graphics"] as? String ?? "auto"
+        if let item = graphics.itemArray.first(where: { ($0.representedObject as? String) == g }) {
+            graphics.select(item)
+        } else {
+            // 保留用户设过的其他后端。
+            graphics.addItem(withTitle: g)
+            graphics.lastItem?.representedObject = g
+            graphics.select(graphics.lastItem)
+        }
         shell.state = (cfg["shell"] as? Bool ?? false) ? .on : .off
         shell.isEnabled = shellSupported
         if !shellSupported {
@@ -346,24 +354,26 @@ final class LauncherSettings: NSObject, NSWindowDelegate {
     /// 用户自己调过的缩放不动。
     @objc func clarityChanged() {
         let retina = clarity.indexOfSelectedItem == 0
-        let (from, to) = retina ? (100, 200) : (200, 100)
-        if Self.scales[scale.indexOfSelectedItem] == from, let i = Self.scales.firstIndex(of: to) {
-            scale.selectItem(at: i)
+        let (from, to) = retina ? (96, 192) : (192, 96)
+        if scale.selectedItem?.representedObject as? Int == from,
+           let item = scale.itemArray.first(where: { $0.representedObject as? Int == to }) {
+            scale.select(item)
         }
     }
 
     /// 只把改了的项交给 `keainie env set`。
-    func changes() -> [String] {
+    func changes() -> [String]? {
+        guard clarity.indexOfSelectedItem >= 0,
+              let dpi = scale.selectedItem?.representedObject as? Int,
+              let g = graphics.selectedItem?.representedObject as? String else { return nil }
         var args: [String] = []
         let retina = clarity.indexOfSelectedItem == 0
         if retina != (current["retina"] as? Bool ?? true) {
             args += ["--retina", retina ? "on" : "off"]
         }
-        let dpi = 96 * Self.scales[scale.indexOfSelectedItem] / 100
         if dpi != (current["dpi"] as? Int ?? 96) {
             args += ["--dpi", "\(dpi)"]
         }
-        let g = backendValues[graphics.indexOfSelectedItem]
         if g != (current["graphics"] as? String ?? "auto") {
             args += ["--graphics", g]
         }
@@ -375,12 +385,16 @@ final class LauncherSettings: NSObject, NSWindowDelegate {
     }
 
     @objc func launch() {
+        guard let args = changes() else {
+            owner?.alert("启动设置还没有选好", "选好清晰度、界面缩放和图形后再启动。")
+            return
+        }
         start.isEnabled = false
-        let args = changes()
         let env = launcher.env
         DispatchQueue.global().async {
             let r = args.isEmpty ? (0, "", "") : runCLI(["env", "set", env] + args)
             DispatchQueue.main.async {
+                guard !self.closed else { return }
                 if r.0 != 0 {
                     self.owner?.alert("没改成", cleanError(r.2.isEmpty ? r.1 : r.2))
                     self.start.isEnabled = true
@@ -403,6 +417,7 @@ final class LauncherSettings: NSObject, NSWindowDelegate {
     }
 
     func windowWillClose(_ notification: Notification) {
+        closed = true
         DispatchQueue.main.async { self.owner?.settingsClosed(self) }
     }
 }
@@ -426,6 +441,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func application(_ sender: NSApplication, open urls: [URL]) {
         gotFiles = true
         for url in urls {
+            guard url.isFileURL else {
+                alert("请选择文件", "请在访达中选取要交给 Keainie 的程序或启动器。")
+                continue
+            }
             // 按住 Option 双击启动器：先看启动设置（ADR 0077）
             if let launcher = LauncherInfo(url) {
                 settings.append(LauncherSettings(launcher, owner: self))
@@ -433,6 +452,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 prepare(url)
             }
         }
+        checkQuit()
     }
 
     func settingsClosed(_ s: LauncherSettings) {
