@@ -441,12 +441,37 @@ fn run_program(home: &Home, name: &str, program: &str, args: &[&str]) -> Result<
         log: Some(log.clone()),
     };
     let graphics = rt.resolve_graphics(home, &cfg)?;
+    // 启动前已经在运行的同名进程（比如另一个实例）不算接手的进程。
+    let prefix = EnvConfig::prefix_dir(&dir);
+    let before = keainie_wine::procs::instances(&prefix, program);
     let mut child = rt.launch(home, &cfg, &req)?;
     println!("已启动（进程 {}，图形后端 {}），日志：{}", child.id(), graphics.id(), log.display());
     let status = child.wait()?;
     if !status.success() {
         let code = status.code().map(|c| c.to_string()).unwrap_or_else(|| "无（被信号终止）".into());
-        bail!("程序退出码 {code}，日志：{}", log.display());
+        // 有的程序启动一个同名的新进程接手，自己以非零退出码结束（Steam 更新后重启，退出码 42）。
+        // 这时等接手的进程结束，不算失败（B32，ADR 0034）。
+        let new_instances = || -> Vec<u32> {
+            let mut v = keainie_wine::procs::instances(&prefix, program);
+            v.retain(|p| !before.contains(p) && *p != child.id());
+            v
+        };
+        let mut next = new_instances();
+        if next.is_empty() {
+            // 新进程刚创建时可能还没改好进程名，稍等再看一次。
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            next = new_instances();
+        }
+        if next.is_empty() {
+            bail!("程序退出码 {code}，日志：{}", log.display());
+        }
+        let pids = next.iter().map(|p| p.to_string()).collect::<Vec<_>>().join("、");
+        println!("程序以退出码 {code} 结束，同名的新进程（{pids}）接着在运行（比如 Steam 更新后重启），等它结束……");
+        while !next.is_empty() {
+            std::thread::sleep(std::time::Duration::from_millis(500));
+            next = new_instances();
+        }
+        println!("接手的进程已经结束（拿不到它的退出码；它继承了输出的话也写在同一个日志里）");
     }
     Ok(())
 }

@@ -15,6 +15,7 @@ pub mod features;
 pub mod gstreamer;
 pub mod install;
 pub mod pins;
+pub mod procs;
 
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};

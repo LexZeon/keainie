@@ -90,6 +90,10 @@ if want required; then
         run_probe 1 0 "mshtml-probe-$a" "$t/mshtml-probe/mshtml-probe-$a.exe"
     done
     run_probe 1 1 "crash-probe-i686（应退出码 1）" "$t/crash-probe/crash-probe-i686.exe"
+    # 程序以退出码 42 结束、同名新进程接手（Steam 更新后的重启）：keainie run 要等新进程结束并返回 0
+    for a in x86_64 i686; do
+        run_probe 1 0 "restart-probe-${a}（接手）" "$t/restart-probe/restart-probe-$a.exe"
+    done
 fi
 
 if want gpu; then

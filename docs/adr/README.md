@@ -37,3 +37,4 @@
 | [0031](0031-ci-smoke.md) | CI 冒烟测试：测用户实际拿到的默认运行时 | 已采纳 |
 | [0032](0032-steam-feasibility.md) | M3 先从 Steam 开始，不等顾问；登录窗口全黑列为下一项 | 已采纳 |
 | [0033](0033-retina-dpi.md) | 新环境的 DPI 跟着 Retina 设成 192；旧环境不自动改 | 已采纳 |
+| [0034](0034-run-follows-restart.md) | `keainie run` 认出同名新进程接手（程序自己重启），等它结束 | 已采纳 |
