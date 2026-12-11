@@ -56,3 +56,4 @@
 | 2026-12-11 | B37 确认：CI 上跑图形探针会让 GitHub 的 macOS 运行器失联（“lost communication with the server”），CI 不跑图形探针；必过的探针（含重启探针）在 CI 上连续通过 | [ADR 0031](docs/adr/0031-ci-smoke.md) |
 | 2026-12-11 | B31 Steam 黑窗口查明：Chromium 的 GPU 进程跨进程往浏览器进程的窗口上画（交换链、GetDC），Wine 的 Mac 驱动不支持；临时让 kernelbase 给 steamwebhelper 加 `--in-process-gpu`，GPU 和软件模式下登录窗口都正常显示。决定做成 Keainie Wine 补丁，名单放注册表，随 k4 发布（B39） | [ADR 0035](docs/adr/0035-chromium-in-process-gpu.md) |
 | 2026-12-11 | B39 第一部分：Wine 补丁 0003（注册表 `HKCU\Software\Keainie\InProcessGpu` 列出的 Chromium 程序，浏览器进程加 `--in-process-gpu`）和环境设置第 3 版（默认名单 steamwebhelper.exe）。用补丁编译的 kernelbase 经 `keainie run` 实测：登录窗口正常显示，值改成 0 又不显示；新旧环境都带上名单。随 k4 发布 | [ADR 0035](docs/adr/0035-chromium-in-process-gpu.md) |
+| 2026-12-11 | B33 重新估计：用户名 crossover 写死在 advapi32 和 shell32 两处，直接改名会让已有环境的存档找不到，要按环境设、还要防换运行时，工作量 1 → 3，不进 k4。k4 只带 Steam 的修复（补丁 0003），推标签在 CI 上构建发布 | [ADR 0035](docs/adr/0035-chromium-in-process-gpu.md) |
