@@ -135,6 +135,10 @@ pub fn list(folder: &Path) -> Vec<Launcher> {
 pub fn update(home: &Home, folder: &Path, keainie: &Path) -> Result<Vec<String>> {
     let mut done = Vec::new();
     for l in list(folder) {
+        // 更新从旧 App 的标记取环境名，沿用新建启动器时的校验。
+        if keainie_core::paths::validate_name(&l.env).is_err() {
+            continue;
+        }
         let t = Target { env: &l.env, program: &l.program, args: &l.args, icon_from: None, steam_app: l.steam_app };
         let script = l.app.join("Contents/MacOS/launch");
         // 先写到旁边再换上去，写到一半出错不会留下半个脚本
@@ -338,7 +342,7 @@ fn launch_script(home: &Home, t: &Target, keainie: &Path) -> String {
     }
     format!(
         r#"#!/bin/sh
-# Keainie 生成的启动器（ADR 0055）：在环境 {env} 里运行 {program_comment}
+# Keainie 生成的启动器（ADR 0055）
 # 删掉这个 App 不影响环境和程序。
 export KEAINIE_HOME={home}
 K={keainie}
@@ -366,7 +370,6 @@ set -m
 日志：$log" ) </dev/null >/dev/null 2>&1 &
 exit 0
 "#,
-        program_comment = format!("{program}{args}").replace('\n', " "),
         home = sh_quote(&home.root().to_string_lossy()),
         keainie = sh_quote(&keainie.to_string_lossy()),
         log = sh_quote(&log.to_string_lossy()),
@@ -438,6 +441,72 @@ mod tests {
         std::os::unix::fs::symlink("missing", folder.join("Demo.app")).unwrap();
         assert!(delete(&folder, "Demo").unwrap_err().to_string().contains("符号链接"));
         std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn generated_script_keeps_metadata_out_of_comments() {
+        let t = Target::program("game", "Sample Name.exe");
+        let script = launch_script(&Home::at("/temporary"), &t, Path::new("/tool"));
+        assert!(script.lines().filter(|line| line.starts_with('#')).all(|line| !line.contains(t.program)));
+    }
+
+    #[test]
+    fn updating_an_invalid_environment_keeps_the_previous_script() {
+        let tmp = std::env::temp_dir().join(format!("keainie-update-name-{}", std::process::id()));
+        let contents = tmp.join("演示.app/Contents");
+        std::fs::create_dir_all(contents.join("MacOS")).unwrap();
+        let script = contents.join("MacOS/launch");
+        std::fs::write(&script, "old").unwrap();
+        let marker = info_plist("演示", &Target::program("two words", "sample.exe"), false);
+        std::fs::write(contents.join("Info.plist"), marker).unwrap();
+        assert!(update(&Home::at(tmp.join("data")), &tmp, Path::new("/tool")).unwrap().is_empty());
+        assert_eq!(std::fs::read_to_string(script).unwrap(), "old");
+        std::fs::remove_dir_all(&tmp).unwrap();
+    }
+
+    #[test]
+    fn generated_script_passes_literal_arguments() {
+        use std::os::unix::fs::PermissionsExt;
+        use std::time::{Duration, Instant};
+
+        let tmp = std::env::temp_dir().join(format!("keainie-literal-{}", std::process::id()));
+        std::fs::create_dir(&tmp).unwrap();
+        let home = Home::at(tmp.join("目录 ' \" ($)"));
+        let k = tmp.join("工具 ' \" $");
+        let app = tmp.join("演示 ' \" $.app/Contents/MacOS");
+        std::fs::create_dir_all(&app).unwrap();
+        std::fs::write(
+            &k,
+            r#"#!/bin/sh
+[ "$1" = run ] || exit 1
+printf '%s\0' "$KEAINIE_HOME" "$@" > "$KEAINIE_HOME/result.tmp" &&
+    mv "$KEAINIE_HOME/result.tmp" "$KEAINIE_HOME/result"
+"#,
+        )
+        .unwrap();
+        std::fs::set_permissions(&k, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let args = vec!["".into(), "两 行\n之间".into(), "单'双\"括号() $ 和反引号\u{60}".into()];
+        let target = Target { args: &args, ..Target::program("sample", r#"C:\演示 ' " ($)\Game.exe"#) };
+        let script = app.join("launch");
+        std::fs::write(&script, launch_script(&home, &target, &k)).unwrap();
+        let shell = || {
+            let mut sh = Command::new("/bin/sh");
+            sh.env_clear().env("HOME", &tmp).env("PATH", "/bin:/usr/bin");
+            sh
+        };
+        assert!(shell().arg("-n").arg(&script).status().unwrap().success());
+        assert!(shell().arg(&script).status().unwrap().success());
+        // 启动器在后台调用接收程序，由它原子地写完结果。
+        let result = home.root().join("result");
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !result.exists() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let bytes = std::fs::read(result).unwrap();
+        let mut expected = vec![home.root().to_str().unwrap(), "run", target.env, target.program, "--"];
+        expected.extend(args.iter().map(String::as_str));
+        assert_eq!(bytes, (expected.join("\0") + "\0").as_bytes());
+        std::fs::remove_dir_all(&tmp).unwrap();
     }
 
     #[test]
