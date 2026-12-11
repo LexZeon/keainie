@@ -95,3 +95,4 @@
 | [0089](0089-chromium-by-files-and-local-pe-builds.md) | 补丁 0003 按特征文件认 Chromium 程序（名单只当例外）；`scripts/wine-dev.sh` 在本机重编 Windows 侧模块测补丁 | 已采纳 |
 | [0090](0090-ntoskrnl-backport-from-upstream.md) | B87 第一步：从上游 Wine 移植 23 个内核接口（补丁 0007，逐条署名），不带把物理地址当虚拟地址的半桩 | 已采纳 |
 | [0091](0091-b62-before-next-runtime.md) | B62（去掉 CrossOver 字样）改成下一次构建运行时之前必做，先如实写明残留；k6 定默认前照 ADR 0050 比性能 | 已采纳 |
+| [0092](0092-b87-step2-first-observation.md) | B87 第二步第一次观察：驱动能加载、KMDF 1.9 绑定成功，没调任何框架函数，查完内核模块列表（Wine 给的是假的）后自己报版本检查失败；下一步评估真实的模块列表 | 已采纳 |
