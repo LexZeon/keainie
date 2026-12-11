@@ -1,0 +1,163 @@
+Subject: [PATCH] Use neutral names for runtime UI and diagnostics
+
+Keep the existing file-association lookup and profile paths for compatibility.
+Preserve copyright information and version detection.
+
+SPDX-License-Identifier: LGPL-2.1-or-later
+
+diff --git a/loader/wine_info.plist.in b/loader/wine_info.plist.in
+--- a/loader/wine_info.plist.in
++++ b/loader/wine_info.plist.in
+@@ -7,13 +7,13 @@
+     <key>CFBundleDevelopmentRegion</key>
+     <string>English</string>
+     <key>CFBundleExecutable</key>
+-    <string>wineloader</string><!-- CrossOver Hack 10913 -->
++    <string>wineloader</string>
+     <key>CFBundleIdentifier</key>
+-    <string>com.codeweavers.CrossOver.wineloader</string><!-- CrossOver Hack 10913 -->
++    <string>io.github.lexzeon.keainie.wineloader</string>
+     <key>CFBundleInfoDictionaryVersion</key>
+     <string>6.0</string>
+     <key>CFBundleName</key>
+-    <string>CrossOver-Hosted Application</string><!-- CrossOver Hack 10913 -->
++    <string>Keainie Hosted Application</string>
+     <key>CFBundlePackageType</key>
+     <string>APPL</string>
+     <key>CFBundleShortVersionString</key>
+diff --git a/dlls/ieframe/iexplore.c b/dlls/ieframe/iexplore.c
+--- a/dlls/ieframe/iexplore.c
++++ b/dlls/ieframe/iexplore.c
+@@ -50,8 +50,8 @@
+ #define WM_UPDATEADDRBAR    (WM_APP+1)
+ 
+ /* Windows uses "Microsoft Internet Explorer" */
+-/* CrossOver: We use "CrossOver Web Browser" */
+-static const WCHAR wszWineInternetExplorer[] = L"CrossOver Web Browser";
++/* This name is used in the window title and About box. */
++static const WCHAR wszWineInternetExplorer[] = L"Wine Web Browser";
+ 
+ static LONG obj_cnt;
+ static DWORD dde_inst;
+diff --git a/programs/iexplore/iexplore.inf b/programs/iexplore/iexplore.inf
+--- a/programs/iexplore/iexplore.inf
++++ b/programs/iexplore/iexplore.inf
+@@ -40,7 +40,7 @@
+ HKLM,"Software\Microsoft\Internet Explorer","Version",,"9.11.9600.18376"
+ HKLM,"Software\Microsoft\Internet Explorer","W2kVersion",,"9.11.9600.18376"
+ HKLM,"Software\Microsoft\Internet Explorer","svcVersion",,"11.0.9600.18376"
+-HKLM,"Software\Microsoft\Windows\CurrentVersion\Uninstall\CXHTML","DisplayName",,"CrossOver HTML engine"
++HKLM,"Software\Microsoft\Windows\CurrentVersion\Uninstall\CXHTML","DisplayName",,"Wine HTML Engine"
+ HKLM,"Software\Microsoft\Windows\CurrentVersion\Uninstall\CXHTML","UninstallString",,"iexplore -unregserver"
+ 
+ 
+diff --git a/programs/winedbg/winedbg.rc b/programs/winedbg/winedbg.rc
+--- a/programs/winedbg/winedbg.rc
++++ b/programs/winedbg/winedbg.rc
+@@ -55,8 +55,8 @@
+                     to close. We are sorry for the inconvenience.",
+                     IDC_STATIC_TXT1,27,10,224,30
+     CONTROL         "This can be caused by a problem in the program or a deficiency in Wine. \
+-                    You may want to check <a href=\"https://www.codeweavers.com/compatibility/\">https://www.codeweavers.com/compatibility/</a> \
+-                    for tips about running this application.",
++                    See the <a href=\"https://github.com/LexZeon/keainie\">Keainie project page</a> \
++                    for compatibility information.",
+                     IDC_STATIC_TXT2,"SysLink",0,27,60,224,100
+     DEFPUSHBUTTON   "Close", IDOK, 205, 151, 60, 16, WS_TABSTOP
+     PUSHBUTTON      "Show &Details", ID_DETAILS, 140, 151, 60, 16, WS_TABSTOP
+@@ -70,8 +70,8 @@
+     EDITTEXT        IDC_CRASH_TXT, 4, 4, 392, 272, ES_MULTILINE | ES_READONLY | WS_HSCROLL | WS_VSCROLL, WS_TABSTOP
+     CONTROL         "If this problem is not present under Windows and has not been reported yet, \
+                      you can save the detailed information to a file using the \"Save As\" button, \
+-                     then <a href=\"https://www.codeweavers.com/support/tickets/enter/\">file a bug report</a> \
+-                     and attach that file to the report.",
++                     then <a href=\"https://github.com/LexZeon/keainie/issues\">report the issue to Keainie</a> \
++                     after reviewing the information you want to share.",
+                     IDC_STATIC_TXT2,"SysLink",0,6,285,388,32
+     DEFPUSHBUTTON   "Close", IDOK, 326, 320, 70, 16, WS_TABSTOP
+     PUSHBUTTON      "&Save As...", ID_SAVEAS, 252, 320, 70, 16, WS_TABSTOP
+diff --git a/dlls/shell32/shlexec.c b/dlls/shell32/shlexec.c
+--- a/dlls/shell32/shlexec.c
++++ b/dlls/shell32/shlexec.c
+@@ -1182,7 +1182,7 @@
+     return retval;
+ }
+ 
+-static UINT_PTR SHELL_CrossOverFallback(const WCHAR* lpFile, const WCHAR* lpVerb, WCHAR* cmdFormat, int cmdFormatSize, UINT_PTR retval)
++static UINT_PTR SHELL_NativeFallback(const WCHAR* lpFile, const WCHAR* lpVerb, WCHAR* cmdFormat, int cmdFormatSize, UINT_PTR retval)
+ {
+     /* See if there is a native association for this file.
+      * CrossOver Hack 2412.
+@@ -1196,18 +1196,18 @@
+     {
+         nofallback=HeapAlloc(GetProcessHeap(), 0, size*sizeof(*nofallback));
+         GetEnvironmentVariableW(L"NOCROSSOVERFALLBACK", nofallback, size);
+-        TRACE("NoCrossOverFallback=%s\n", debugstr_w(nofallback));
++        TRACE("Native fallback exclusion=%s\n", debugstr_w(nofallback));
+     }
+     if (!nofallback || wcscmp(nofallback, lpFile) != 0)
+     {
+         WCHAR szFallback[MAX_PATH] = L"CrossOverFallback";
+ 
+-        TRACE("Trying CrossOverFallback, verb=%s\n", debugstr_w(lpVerb));
++        TRACE("Trying native fallback, verb=%s\n", debugstr_w(lpVerb));
+         retval=SHELL_FindExecutableByVerb(lpVerb, NULL, szFallback, cmdFormat, cmdFormatSize);
+     }
+     if (nofallback)
+         HeapFree(GetProcessHeap(), 0, nofallback);
+-    TRACE("CrossOverFallback returning %Id\n", retval);
++    TRACE("Native fallback returning %Id\n", retval);
+     return retval;
+ }
+ 
+@@ -1261,7 +1261,7 @@
+ 
+     if (retval <= 32)
+     {
+-        retval=SHELL_CrossOverFallback(lpFile, L"open", lpResult, MAX_PATH*sizeof(*lpResult), retval);
++        retval=SHELL_NativeFallback(lpFile, L"open", lpResult, MAX_PATH*sizeof(*lpResult), retval);
+         if (retval > 32)
+         {
+             /* Remove double quotation marks and command line arguments */
+@@ -2050,7 +2050,7 @@
+     else
+     {
+         WCHAR wCmdFormat[1024];
+-        retval=SHELL_CrossOverFallback(lpFile, sei_tmp.lpVerb, wCmdFormat, sizeof(wCmdFormat), retval);
++        retval=SHELL_NativeFallback(lpFile, sei_tmp.lpVerb, wCmdFormat, sizeof(wCmdFormat), retval);
+         if (retval > 32)
+         {
+ 
+@@ -2068,7 +2068,7 @@
+                 GetExitCodeProcess(sei->hProcess, &retcode);
+                 CloseHandle(sei->hProcess);
+                 sei->hProcess=NULL;
+-                TRACE("CrossOverFallback returned %ld\n", retcode);
++                TRACE("Native fallback returned %ld\n", retcode);
+                 retval=(retcode == 0 ? 33 : 31);
+             }
+         }
+diff --git a/dlls/kernelbase/thread.c b/dlls/kernelbase/thread.c
+--- a/dlls/kernelbase/thread.c
++++ b/dlls/kernelbase/thread.c
+@@ -1195,7 +1195,7 @@
+ 
+         if (is_halo_mcc)
+         {
+-            TRACE("CrossOver hack: faking success\n");
++            TRACE("Reporting success for compatibility\n");
+             return NtCurrentTeb()->Tib.FiberData;
+         }
+ 
+diff --git a/dlls/winspool.drv/info.c b/dlls/winspool.drv/info.c
+--- a/dlls/winspool.drv/info.c
++++ b/dlls/winspool.drv/info.c
+@@ -2056,7 +2056,7 @@
+     if (name && (!wcsncmp(name, L"progeCAD PDF Virtual Printer", 28) ||
+                 !wcsncmp(name, L"progeCAD Image Virtual Printer", 30)))
+     {
+-        TRACE("Crossover hack: Return error for %s printer\n", debugstr_w(name));
++        TRACE("Returning an error for %s printer\n", debugstr_w(name));
+         *printer = NULL;
+         return FALSE;
+     }

@@ -135,7 +135,7 @@ jobs:
           - Keainie 的补丁：patches/wine/（提交 ${GITHUB_SHA}），运行时包里的 share/doc/keainie-wine/patches/ 也有一份
           - 构建脚本和流程：scripts/build-wine.sh、.github/workflows/wine.yml
 
-          运行时里还残留上游的 CrossOver、CodeWeavers 字样（\`wine --version\`、版本资源、崩溃对话框等）；Keainie 不使用 CrossOver 商标，B62 会去掉这些字样。
+          用户看得见的地方（Mac 上的进程名、内置浏览器标题、卸载列表、崩溃对话框）不显示 CrossOver、CodeWeavers（补丁 0009，B62）；源码作者、字体作者的署名和文件关联的兼容键名照原样保留。Keainie 不使用 CrossOver 商标。
 
           不含第三方依赖库（gnutls、freetype、MoltenVK 等）：用 \`keainie runtime install\` 安装时，
           会从钉死的 Gcenx 构建（社区维护的上游 Wine，${DEPS_URL}）里复制到本机。单独下载这个包不能直接运行。

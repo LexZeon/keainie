@@ -27,8 +27,10 @@ Keainie 的目标是「能跑 Windows 游戏，但没有版权冲突」。做法
 （`media.codeweavers.com/pub/crossover/source/`）加上 `patches/wine/` 的补丁，自己构建 Wine 运行时（`scripts/build-wine.sh`）。
 
 - 只用源码包里的开源部分（Wine 和它的开源依赖），不碰 CrossOver 应用本身和它的闭源部分，也不使用 CrossOver 商标。
-  现状（如实写明）：k6 及以前发布的运行时里还残留上游的 CrossOver、CodeWeavers 字样（`wine --version`、版本资源、崩溃对话框等），
-  B62 会去掉，下一次构建运行时之前必做。
+  现状（如实写明，2026-12-11 对 k6 实测）：k6 及以前发布的运行时里，用户看得见的地方还残留上游的 CrossOver、CodeWeavers 字样：
+  内置浏览器的标题、Windows 卸载列表里的「CrossOver HTML engine」、崩溃对话框里指向 CodeWeavers 的链接，以及 Mac 上程序名没覆盖时的进程名
+  「CrossOver-Hosted Application」。`wine --version`（打印 `wine-11.0`）和 DLL 的版本资源里没有。补丁 0009（B62，ADR 0096）把这些换成中性说法，
+  从 k7 起生效；源码和字体作者的署名、文件关联的兼容键名（CrossOverFallback）照原样保留。
 - 发布构建好的运行时时，同时提供完整的对应源码：钉死的源码包地址和 sha256、全部补丁、构建脚本、依赖库的版本和源码出处，
   满足 LGPL 的要求。构建在公开的 CI 里完成，可以复现。发布页同时附上构建用的那个源码包。
 - 发布包里不带第三方依赖库（gnutls、freetype、MoltenVK 等），安装时从钉死的 Gcenx 构建复制到用户本机，
