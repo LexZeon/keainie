@@ -79,6 +79,17 @@ pub fn pending_settings(from: u32) -> impl Iterator<Item = &'static PrefixSettin
     PREFIX_SETTINGS.iter().filter(move |s| s.rev > from)
 }
 
+/// 把 DPI 写进环境的命令参数（和 winecfg 写的是同一个值）。
+pub fn dpi_args(dpi: u32) -> Vec<String> {
+    let mut args: Vec<String> =
+        ["reg", "add", r"HKCU\Control Panel\Desktop", "/v", "LogPixels", "/t", "REG_DWORD", "/d"]
+            .map(String::from)
+            .into();
+    args.push(dpi.to_string());
+    args.push("/f".into());
+    args
+}
+
 /// 运行时缺 Mono 或 Gecko 时要禁用的 DLL。缺了还不禁用，Wine 会弹窗问要不要下载，弹窗没人点就一直卡着。
 pub fn addon_overrides(f: &Features) -> Option<&'static str> {
     match (f.mono, f.gecko) {
@@ -237,6 +248,25 @@ impl WineRuntime {
         Ok(())
     }
 
+    /// `cfg.dpi` 和已经写进环境的不一样时写进去。写了返回 true，调用方负责保存配置。
+    /// Wine 的每个进程启动时读一次 DPI，所以只对之后启动的程序生效。
+    fn apply_dpi(&self, home: &Home, cfg: &mut EnvConfig, log_path: &Path) -> Result<bool> {
+        if cfg.dpi_applied == cfg.dpi {
+            return Ok(false);
+        }
+        let log = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(log_path)
+            .with_context(|| format!("打开日志 {} 失败", log_path.display()))?;
+        let mut cmd = self.command(home, cfg)?;
+        cmd.args(dpi_args(cfg.dpi)).stdout(log.try_clone()?).stderr(log);
+        run_to_end(&mut cmd, Duration::from_secs(60))
+            .with_context(|| format!("写入 DPI {} 失败，日志：{}", cfg.dpi, log_path.display()))?;
+        cfg.dpi_applied = cfg.dpi;
+        Ok(true)
+    }
+
     pub fn features(&self) -> Features {
         self.info.features
     }
@@ -327,19 +357,23 @@ impl Runtime for WineRuntime {
         .context("写入 Retina 设置失败")?;
         cfg.prefix_rev = 0;
         self.apply_settings(home, cfg, &log_path, true)?;
+        // 新建的 C 盘里没有设过 DPI，是 Wine 的默认 96。
+        cfg.dpi_applied = keainie_core::env::DEFAULT_DPI;
+        self.apply_dpi(home, cfg, &log_path)?;
         // 不用等初始化留下的后台进程退出：只有一个服务管理器时，接着运行程序不会撞上 RPC 服务的超时。
         Ok(())
     }
 
     fn upgrade_env(&self, home: &Home, cfg: &mut EnvConfig) -> Result<bool> {
-        if cfg.prefix_rev >= latest_prefix_rev() {
+        if cfg.prefix_rev >= latest_prefix_rev() && cfg.dpi_applied == cfg.dpi {
             return Ok(false);
         }
         std::fs::create_dir_all(home.logs())?;
         let log_path = home.logs().join(format!("{}-upgrade.log", cfg.name));
         let before = cfg.prefix_rev;
         self.apply_settings(home, cfg, &log_path, false)?;
-        Ok(cfg.prefix_rev != before)
+        let dpi = self.apply_dpi(home, cfg, &log_path)?;
+        Ok(cfg.prefix_rev != before || dpi)
     }
 
     fn stop_env(&self, home: &Home, cfg: &EnvConfig) -> Result<()> {
@@ -488,6 +522,15 @@ mod tests {
         let addons = pending_settings(1).next().unwrap();
         assert_eq!(addons.args, ["wineboot", "-u"]);
         assert!(addons.needs_addons && addons.done_by_init);
+    }
+
+    #[test]
+    fn dpi_goes_where_winecfg_puts_it() {
+        let args = dpi_args(192);
+        assert_eq!(
+            args,
+            ["reg", "add", r"HKCU\Control Panel\Desktop", "/v", "LogPixels", "/t", "REG_DWORD", "/d", "192", "/f"]
+        );
     }
 
     #[test]

@@ -21,12 +21,14 @@ Keainie（可爱捏）：在 Apple 芯片的 Mac 上运行 Windows 游戏和软�
   keainie component install <id> [--json] 从官方发布页下载并安装组件，核对 sha256（比如 dxmt）
   keainie cache clean [--json]            删掉下载缓存（下载包装好后本来就会删；这个清以前留下的）
   keainie env list [--json]               列出环境
-  keainie env create <名字> [--runtime <id>] [--graphics <后端>] [--avx on|off]
+  keainie env create <名字> [--runtime <id>] [--graphics <后端>] [--avx on|off] [--dpi <96～480>]
                                           新建一个隔离环境（一个游戏或启动器一份）
-  keainie env set <名字> [--graphics <后端>] [--runtime <id>] [--avx on|off] [--json]
-                                          改环境的图形后端、运行时（要先装好）或是否向程序声明 AVX/AVX2。
+  keainie env set <名字> [--graphics <后端>] [--runtime <id>] [--avx on|off] [--dpi <96～480>] [--json]
+                                          改环境的图形后端、运行时（要先装好）、是否向程序声明 AVX/AVX2 或 DPI。
                                           --avx 新环境默认 off：程序走 SSE 代码，在 Rosetta 下快得多（.NET 浮点快 79%，
                                           x264 编码快 38%）；程序报「需要 AVX」「CPU 不支持」时改成 on
+                                          --dpi 新环境默认 192（Retina 下窗口和字和 Mac 上一样大）；以前建的环境是 96，
+                                          窗口和字只有一半大，要改成 192 由用户决定。下次启动程序时生效
   keainie env delete <名字> [--force] [--json]
                                           删除环境：先停掉里面的程序，再整个移到废纸篓（可以在访达里放回）；
                                           运行时不可用、没法确认程序都停了时要加 --force
@@ -192,23 +194,26 @@ fn real_main() -> Result<ExitCode> {
                 None => None,
             };
             let avx = avx_opt(rest)?;
-            if graphics.is_none() && runtime.is_none() && avx.is_none() {
-                bail!("要给 --graphics <后端>、--runtime <id> 或 --avx on|off");
+            let dpi = opt(rest, "--dpi")?.map(keainie_core::env::parse_dpi).transpose()?;
+            if graphics.is_none() && runtime.is_none() && avx.is_none() && dpi.is_none() {
+                bail!("要给 --graphics <后端>、--runtime <id>、--avx on|off 或 --dpi <96～480>");
             }
             // 换运行时或 AVX 设置前等旧的 wineserver 退出：程序结束后它还会留几秒。
             // - 换运行时：这时启动的程序会连到旧的服务端（实测同一个 Wine 慢约 3%；版本不同时直接报协议不匹配）。
             // - 换 AVX：IsProcessorFeaturePresent 和异常时保存哪些寄存器（XState）由会话里第一个进程填写，
             //   旧会话没结束时新程序的 cpuid 和它们对不上（实测 cpuid 说有 AVX，IsProcessorFeaturePresent 说没有）。
+            // - 换 DPI：每个进程启动时读一次 DPI，旧会话里的程序（比如桌面进程 explorer）还按旧的画。
             // 还有程序在运行就不改。
-            let new_session =
-                runtime.as_deref().is_some_and(|r| r != cfg.runtime) || avx.is_some_and(|a| a != cfg.advertise_avx);
+            let new_session = runtime.as_deref().is_some_and(|r| r != cfg.runtime)
+                || avx.is_some_and(|a| a != cfg.advertise_avx)
+                || dpi.is_some_and(|d| d != cfg.dpi);
             if new_session {
                 if let Ok(old) = pick_runtime(&home, Some(&cfg.runtime)) {
                     old.wait_idle(&home, &cfg, std::time::Duration::from_secs(15))
                         .with_context(|| format!("环境 {name} 里还有程序在运行，先关掉它们再改"))?;
                 }
             }
-            let changed = apply_env_set(&mut cfg, graphics, runtime.as_deref(), avx);
+            let changed = apply_env_set(&mut cfg, graphics, runtime.as_deref(), avx, dpi);
             if !changed.is_empty() {
                 cfg.save(&dir)?;
             }
@@ -221,12 +226,18 @@ fn real_main() -> Result<ExitCode> {
                         "runtime": cfg.runtime,
                         "graphics": cfg.graphics.id(),
                         "advertise_avx": cfg.advertise_avx,
+                        "dpi": cfg.dpi,
                     })
                 );
             } else {
                 let what = if changed.is_empty() { "没有改动" } else { "改好了" };
                 let avx = if cfg.advertise_avx { "声明" } else { "不声明" };
-                println!("环境 {name} {what}：运行时 {}，图形后端 {}，{avx} AVX", cfg.runtime, cfg.graphics.id());
+                println!(
+                    "环境 {name} {what}：运行时 {}，图形后端 {}，{avx} AVX，DPI {}",
+                    cfg.runtime,
+                    cfg.graphics.id(),
+                    cfg.dpi
+                );
             }
             Ok(ExitCode::SUCCESS)
         }
@@ -265,7 +276,7 @@ fn real_main() -> Result<ExitCode> {
                 }
                 for e in &envs {
                     let avx = if e.advertise_avx { "" } else { "  不声明 AVX" };
-                    println!("{}  运行时 {}  图形 {}{avx}", e.name, e.runtime, e.graphics.id());
+                    println!("{}  运行时 {}  图形 {}  DPI {}{avx}", e.name, e.runtime, e.graphics.id(), e.dpi);
                 }
                 for p in &problems {
                     println!("！{p}");
@@ -310,12 +321,14 @@ fn avx_opt(rest: &[&str]) -> Result<Option<bool>> {
     }
 }
 
-/// 按 `env set` 的参数改环境配置，返回改了哪些项（"graphics"、"runtime"、"advertise_avx"）；值没变的不算。
+/// 按 `env set` 的参数改环境配置，返回改了哪些项（"graphics"、"runtime"、"advertise_avx"、"dpi"）；值没变的不算。
+/// DPI 只改配置，下次启动程序前运行时再写进环境。
 fn apply_env_set(
     cfg: &mut EnvConfig,
     graphics: Option<GraphicsBackend>,
     runtime: Option<&str>,
     avx: Option<bool>,
+    dpi: Option<u32>,
 ) -> Vec<&'static str> {
     let mut changed = Vec::new();
     if let Some(g) = graphics.filter(|g| *g != cfg.graphics) {
@@ -329,6 +342,10 @@ fn apply_env_set(
     if let Some(a) = avx.filter(|a| *a != cfg.advertise_avx) {
         cfg.advertise_avx = a;
         changed.push("advertise_avx");
+    }
+    if let Some(d) = dpi.filter(|d| *d != cfg.dpi) {
+        cfg.dpi = d;
+        changed.push("dpi");
     }
     changed
 }
@@ -373,6 +390,9 @@ fn env_create(home: &Home, name: &str, rest: &[&str]) -> Result<()> {
     }
     if let Some(a) = avx_opt(rest)? {
         cfg.advertise_avx = a;
+    }
+    if let Some(d) = opt(rest, "--dpi")? {
+        cfg.dpi = keainie_core::env::parse_dpi(d)?;
     }
     rt.init_env(home, &mut cfg)?;
     // 初始化成功后才写配置：配置文件存在就代表环境可用。
@@ -455,12 +475,16 @@ mod tests {
         // 新环境默认不声明 AVX（ADR 0026）
         assert!(!cfg.advertise_avx);
         // 值没变：不算改动
-        assert!(apply_env_set(&mut cfg, Some(g), Some("keainie-wine-cx26.3.0-k1"), Some(false)).is_empty());
-        assert_eq!(apply_env_set(&mut cfg, None, Some("keainie-wine-cx26.3.0-k2"), None), vec!["runtime"]);
+        assert!(apply_env_set(&mut cfg, Some(g), Some("keainie-wine-cx26.3.0-k1"), Some(false), Some(192)).is_empty());
+        assert_eq!(apply_env_set(&mut cfg, None, Some("keainie-wine-cx26.3.0-k2"), None, None), vec!["runtime"]);
         assert_eq!(cfg.runtime, "keainie-wine-cx26.3.0-k2");
-        assert_eq!(apply_env_set(&mut cfg, Some(GraphicsBackend::Wined3d), None, None), vec!["graphics"]);
+        assert_eq!(apply_env_set(&mut cfg, Some(GraphicsBackend::Wined3d), None, None, None), vec!["graphics"]);
         assert_eq!(cfg.graphics, GraphicsBackend::Wined3d);
-        assert_eq!(apply_env_set(&mut cfg, None, None, Some(true)), vec!["advertise_avx"]);
+        assert_eq!(apply_env_set(&mut cfg, None, None, Some(true), None), vec!["advertise_avx"]);
         assert!(cfg.advertise_avx);
+        // DPI 只改想要的值，写进环境的事留给下次启动前（dpi_applied 不动）
+        let applied = cfg.dpi_applied;
+        assert_eq!(apply_env_set(&mut cfg, None, None, None, Some(144)), vec!["dpi"]);
+        assert_eq!((cfg.dpi, cfg.dpi_applied), (144, applied));
     }
 }

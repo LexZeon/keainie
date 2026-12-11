@@ -57,6 +57,7 @@ keainie env list --json
 keainie env set <名字> --runtime <id> --json   # 换运行时（要先 runtime install）；也可以 --graphics
 keainie env delete <名字> --json              # 先停掉里面的程序，再整个移到废纸篓（state：trashed / absent）
 keainie env set <名字> --avx on --json        # 向程序声明 AVX/AVX2（新环境默认 off）
+keainie env set <名字> --dpi 192 --json       # Windows 的 DPI（新环境默认 192；以前建的是 96，窗口和字只有一半大）
 keainie run <名字> <程序路径> [参数…]          # 日志写到 ~/.keainie/logs/
 ```
 
@@ -68,6 +69,8 @@ keainie run <名字> <程序路径> [参数…]          # 日志写到 ~/.keain
 - `--avx`：新环境默认不向程序声明 AVX/AVX2（Rosetta 下 AVX 代码慢得多：.NET 浮点慢 44%，x264 编码慢 38%）。
   程序启动就报「需要 AVX」「CPU 不支持」「unsupported processor」之类时，用 `env set <名字> --avx on`，再运行一次。
   改之前要关掉环境里的程序。以前建的环境配置里存着当时的值（多是 on），不会自动改。
+- `--dpi`：环境开着 Retina，新环境的 DPI 是 192，窗口和字和 Mac 上一样大。以前建的环境是 96（只有一半大），`doctor` 的
+  `display-dpi` 会列出来；改不改由用户决定（游戏的界面大小会跟着变）。要先关掉环境里的程序，下次启动程序时生效。
 - `env delete` 只在用户要删时用：环境里有用户装的游戏和存档。它不直接删，移到废纸篓，在访达里能放回；倒废纸篓由用户自己决定。
   环境的运行时不可用时会拒绝（没法确认里面的程序都停了），要用户确认没有程序在运行后才能加 `--force`。
 

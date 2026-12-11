@@ -105,6 +105,9 @@ pub fn run(home: &Home) -> Report {
         ),
     });
 
+    if let Some(c) = dpi_check(home) {
+        checks.push(c);
+    }
     if let Some(c) = runtime_current_check(home, &usable) {
         checks.push(c);
     }
@@ -238,6 +241,29 @@ pub fn print_human(r: &Report) {
     }
 }
 
+/// 开着 Retina、DPI 还是 96 的环境（以前建的）：窗口和字只有一半大。不自动改（游戏的界面会跟着变），只提示。
+fn dpi_check(home: &Home) -> Option<Check> {
+    let (envs, _) = keainie_core::env::list(home);
+    if envs.is_empty() {
+        return None;
+    }
+    Some(Check::pass("display-dpi", Level::Info, dpi_summary(&envs)))
+}
+
+fn dpi_summary(envs: &[keainie_core::EnvConfig]) -> String {
+    use keainie_core::env::{DEFAULT_DPI, RETINA_DPI};
+    let small: Vec<&str> = envs.iter().filter(|e| e.retina && e.dpi == DEFAULT_DPI).map(|e| e.name.as_str()).collect();
+    if small.is_empty() {
+        "环境的 DPI 和 Retina 设置匹配".into()
+    } else {
+        format!(
+            "环境 {} 开着 Retina、DPI 还是 {DEFAULT_DPI}，窗口和字只有一半大；要改用 keainie env set <名字> --dpi {RETINA_DPI}\
+             （由用户决定：游戏的界面大小会跟着变）",
+            small.join("、")
+        )
+    }
+}
+
 /// 默认运行时有没有装上；装上了的话，哪些环境还在用别的运行时。没有任何能用的运行时时不报（上面的检查会报）。
 fn runtime_current_check(home: &Home, usable: &[&keainie_wine::WineRuntime]) -> Option<Check> {
     let default = keainie_wine::pins::DEFAULT;
@@ -312,5 +338,25 @@ fn media_check(home: &Home, default_rt: Option<&keainie_wine::WineRuntime>) -> C
                 ),
             },
         ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use keainie_core::EnvConfig;
+
+    #[test]
+    fn dpi_hint_lists_only_small_retina_envs() {
+        let new = EnvConfig::new("new", "r").unwrap();
+        let mut old = EnvConfig::new("old", "r").unwrap();
+        old.dpi = 96;
+        let mut plain = EnvConfig::new("plain", "r").unwrap();
+        plain.retina = false;
+        plain.dpi = 96;
+        assert_eq!(dpi_summary(&[new.clone(), plain.clone()]), "环境的 DPI 和 Retina 设置匹配");
+        let s = dpi_summary(&[new, old, plain]);
+        assert!(s.starts_with("环境 old 开着 Retina"), "{s}");
+        assert!(s.contains("--dpi 192"), "{s}");
     }
 }

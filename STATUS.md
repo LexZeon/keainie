@@ -48,3 +48,4 @@
 | 2026-12-11 | B16：原生 Metal 测速程序（tools/metal-present）在 280 Hz 主屏上也只有 120 fps，垂直同步、display link、盖满屏幕都一样；上限在 macOS 合成器，不改 DXMT；前台/原生全屏等手动验证 | [ADR 0030](docs/adr/0030-present-cap-is-macos.md) |
 | 2026-12-11 | Keainie Wine k3 发布并设为默认（带 winegstreamer）：装好 6 秒，冒烟测试全过，MP4/WMV 64/32 位全过，32 位 WMV 15/15；已有环境不自动换 | [ADR 0027](docs/adr/0027-gstreamer-component.md) |
 | 2026-12-11 | B30 Steam 可行性：Valve 官方安装器静默装 2 秒、自更新 30 秒正常；登录窗口（CEF）全黑，GPU 路径在 DXMT 上建不了交换链；记下 B31～B34 | [ADR 0032](docs/adr/0032-steam-feasibility.md) |
+| 2026-12-11 | B34 新环境 DPI 跟着 Retina 设成 192：窗口和字和 Mac 上一样大（以前只有一半），D3D 帧率不变；旧环境不自动改，doctor 提示，`env set --dpi` | [ADR 0033](docs/adr/0033-retina-dpi.md) |

@@ -18,6 +18,27 @@ use crate::{GraphicsBackend, Home};
 pub const SCHEMA: u32 = 1;
 pub const CONFIG_FILE: &str = "keainie.json";
 
+/// Windows 的默认 DPI（100%）。Wine 没设过 DPI 的环境就是这个值。
+pub const DEFAULT_DPI: u32 = 96;
+/// 开着 Retina 时的 DPI（200%）。Wine Mac 驱动的 Retina 模式里 Windows 的一个像素是半个点（所有屏幕都一样），
+/// 按 96 画的话窗口和字只有 Mac 上的一半大（B34，ADR 0033）。
+pub const RETINA_DPI: u32 = 192;
+/// 允许设的 DPI 范围（100%～500%）。
+pub const DPI_RANGE: std::ops::RangeInclusive<u32> = 96..=480;
+
+fn default_dpi() -> u32 {
+    DEFAULT_DPI
+}
+
+/// 检查用户给的 DPI。
+pub fn parse_dpi(s: &str) -> Result<u32> {
+    let dpi: u32 = s.parse().with_context(|| format!("DPI 要是数字，不是 {s}"))?;
+    if !DPI_RANGE.contains(&dpi) {
+        bail!("DPI 要在 {} 到 {} 之间（96 是 100%，192 是 200%），不是 {dpi}", DPI_RANGE.start(), DPI_RANGE.end());
+    }
+    Ok(dpi)
+}
+
 /// 线程同步原语怎么实现。对游戏帧率影响很大。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -53,6 +74,12 @@ pub struct EnvConfig {
     /// 旧配置没有这个字段，当作 0；启动程序前运行时会把缺的设置补上。
     #[serde(default)]
     pub prefix_rev: u32,
+    /// Windows 里的 DPI。新环境开着 Retina 时是 192；旧配置没有这个字段，当作 96（和它们一直以来的一样，不悄悄改）。
+    #[serde(default = "default_dpi")]
+    pub dpi: u32,
+    /// 已经写进环境的 DPI。和 `dpi` 不一样时（比如刚用 `env set --dpi` 改过），启动程序前运行时会写进去。
+    #[serde(default = "default_dpi")]
+    pub dpi_applied: u32,
 }
 
 impl EnvConfig {
@@ -68,6 +95,9 @@ impl EnvConfig {
             advertise_avx: false,
             env: BTreeMap::new(),
             prefix_rev: 0,
+            // retina 默认开着，所以新环境默认 192。
+            dpi: RETINA_DPI,
+            dpi_applied: DEFAULT_DPI,
         })
     }
 
@@ -151,8 +181,29 @@ mod tests {
         // M1 时写的配置还没有 prefix_rev 字段。
         let old = r#"{"schema":1,"name":"old","runtime":"r","graphics":"auto","sync":"auto","retina":true,"advertise_avx":true,"env":{}}"#;
         std::fs::write(dir.join(CONFIG_FILE), old).unwrap();
-        assert_eq!(EnvConfig::load(&dir).unwrap().prefix_rev, 0);
+        let cfg = EnvConfig::load(&dir).unwrap();
+        assert_eq!(cfg.prefix_rev, 0);
+        // 也没有 DPI 字段：当作 Wine 的默认 96，并且已经是这个值，不会去改它。
+        assert_eq!((cfg.dpi, cfg.dpi_applied), (DEFAULT_DPI, DEFAULT_DPI));
         std::fs::remove_dir_all(home.root()).unwrap();
+    }
+
+    #[test]
+    fn new_env_wants_retina_dpi() {
+        let cfg = EnvConfig::new("x", "r").unwrap();
+        assert!(cfg.retina);
+        assert_eq!(cfg.dpi, RETINA_DPI);
+        // 还没写进环境：初始化时会写。
+        assert_eq!(cfg.dpi_applied, DEFAULT_DPI);
+    }
+
+    #[test]
+    fn dpi_parsing() {
+        assert_eq!(parse_dpi("192").unwrap(), 192);
+        assert_eq!(parse_dpi("96").unwrap(), 96);
+        assert!(parse_dpi("95").is_err());
+        assert!(parse_dpi("481").is_err());
+        assert!(parse_dpi("big").is_err());
     }
 
     #[test]
