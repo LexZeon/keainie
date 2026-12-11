@@ -44,3 +44,4 @@
 | [0038](0038-mcp-stdio-wraps-cli.md) | `keainie mcp`：本机 stdio 上的 MCP 服务端，每个工具调用 keainie 自己的子命令；不能删环境 | 已采纳 |
 | [0039](0039-per-env-windows-user-name.md) | Windows 用户名按环境设：新环境用 user，旧环境保持 crossover | 已采纳 |
 | [0040](0040-env-folders-stay-in-env.md) | 新环境的文稿、下载等文件夹留在环境里，不链到 Mac 上的真实文件夹 | 已采纳 |
+| [0041](0041-runtime-switch-keeps-profile.md) | 换运行时不能换用户目录：CrossOver 系和官方 Wine 之间不让换 | 已采纳 |

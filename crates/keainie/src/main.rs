@@ -206,6 +206,7 @@ fn real_main() -> Result<ExitCode> {
                 Some(id) => {
                     let rt = pick_runtime(&home, Some(id))?;
                     check_username(&rt, &cfg)?;
+                    check_profile(&rt, &cfg, &EnvConfig::prefix_dir(&dir))?;
                     Some(rt.info().id.clone())
                 }
                 None => None,
@@ -395,6 +396,22 @@ fn check_username(rt: &keainie_wine::WineRuntime, cfg: &EnvConfig) -> Result<()>
              C:\\users\\crossover，原来的存档找不到。换一个 runtime list --json 里 features.user_name 为 true 的运行时",
             cfg.name,
             info.id
+        );
+    }
+    Ok(())
+}
+
+/// 换运行时不能换用户目录：CrossOver 系是 crossover，官方 Wine 是 Mac 的用户名，名字一变 Wine 就另建一个
+/// 用户目录，原来的存档、设置都找不到（B46，ADR 0041）。
+fn check_profile(rt: &keainie_wine::WineRuntime, cfg: &EnvConfig, prefix: &std::path::Path) -> Result<()> {
+    let user = std::env::var("USER").ok();
+    if let Some((now, then)) = keainie_wine::profile::would_change(prefix, &rt.info().features, cfg, user.as_deref()) {
+        bail!(
+            "环境 {} 的用户目录是 C:\\users\\{now}，换到运行时 {} 以后会变成 C:\\users\\{then}，\
+             原来的存档和设置找不到，所以不换。CrossOver 系的运行时（Keainie Wine、CrossOver）之间可以换，\
+             和官方 Wine 之间不行",
+            cfg.name,
+            rt.info().id
         );
     }
     Ok(())

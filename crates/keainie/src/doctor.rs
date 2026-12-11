@@ -310,19 +310,35 @@ fn runtime_current_check(home: &Home, usable: &[&keainie_wine::WineRuntime]) -> 
         ));
     }
     let (envs, _) = keainie_core::env::list(home);
-    let older: Vec<&str> = envs.iter().filter(|e| e.runtime != default).map(|e| e.name.as_str()).collect();
-    Some(Check::pass(
-        "runtime-current",
-        Level::Recommended,
-        if older.is_empty() {
-            format!("默认运行时 {default} 已装好")
+    let default_rt = usable.iter().find(|r| r.info().id == default)?;
+    let user = std::env::var("USER").ok();
+    // 换了会换用户目录的（官方 Wine 和 CrossOver 系之间，B46）单独说：env set 会拒绝
+    let (mut older, mut stuck) = (Vec::new(), Vec::new());
+    for e in envs.iter().filter(|e| e.runtime != default) {
+        let prefix = home.env_dir(&e.name).map(|d| keainie_core::EnvConfig::prefix_dir(&d));
+        let moves = prefix
+            .ok()
+            .and_then(|p| keainie_wine::profile::would_change(&p, &default_rt.info().features, e, user.as_deref()));
+        if moves.is_some() {
+            stuck.push(e.name.as_str())
         } else {
-            format!(
-                "默认运行时 {default} 已装好；环境 {} 还在用别的运行时，要换的话用 keainie env set <名字> --runtime {default}",
-                older.join("、")
-            )
-        },
-    ))
+            older.push(e.name.as_str())
+        }
+    }
+    let mut msg = format!("默认运行时 {default} 已装好");
+    if !older.is_empty() {
+        msg += &format!(
+            "；环境 {} 还在用别的运行时，要换的话用 keainie env set <名字> --runtime {default}（由用户决定）",
+            older.join("、")
+        );
+    }
+    if !stuck.is_empty() {
+        msg += &format!(
+            "；环境 {} 用的是官方 Wine，换到 {default} 会换用户目录（存档找不到），不能换，要用新运行时就新建环境",
+            stuck.join("、")
+        );
+    }
+    Some(Check::pass("runtime-current", Level::Recommended, msg))
 }
 
 /// 音视频解码：默认运行时要有 winegstreamer，还要装 GStreamer 组件（ADR 0027）。没有能用的运行时时只给信息。

@@ -85,6 +85,8 @@ pub struct Features {
     pub shell_taskbar: bool,
     /// Windows 用户名按环境设（`KEAINIE_USERNAME`，Keainie 补丁 0005，ADR 0039）；没有的话一律是 crossover。
     pub user_name: bool,
+    /// `GetUserName` 固定返回 crossover（CrossOver 系，Hack 12735）；官方 Wine 用 Mac 的用户名（B46）。
+    pub crossover_user: bool,
 }
 
 impl Features {

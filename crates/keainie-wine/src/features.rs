@@ -20,6 +20,7 @@ pub fn probe(entry: &Path) -> Features {
             .unwrap_or_default()
     };
     let kernelbase = windows_file("kernelbase.dll");
+    let advapi32 = windows_file("advapi32.dll");
     Features {
         msync: contains(&ntdll, b"WINEMSYNC\0"),
         dxmt_hooks: contains(&winemac, b"_macdrv_functions\0"),
@@ -32,7 +33,9 @@ pub fn probe(entry: &Path) -> Features {
         // 补丁 0004 在 explorer 里加的一行日志
         shell_taskbar: contains(&windows_file("explorer.exe"), SHELL_TASKBAR_MARK),
         // 补丁 0005 在 advapi32 里读的环境变量名（UTF-16）
-        user_name: contains(&windows_file("advapi32.dll"), &utf16le(USER_NAME_VAR)),
+        user_name: contains(&advapi32, &utf16le(USER_NAME_VAR)),
+        // CrossOver 写死用户名的地方读这个变量（ASCII）
+        crossover_user: contains(&advapi32, b"CX_REPORT_REAL_USERNAME\0"),
     }
 }
 
@@ -142,6 +145,9 @@ mod tests {
         assert!(!probe(&entry).user_name);
         std::fs::write(win64.join("advapi32.dll"), utf16le("..KEAINIE_USERNAME..")).unwrap();
         assert!(probe(&entry).user_name);
+        assert!(!probe(&entry).crossover_user);
+        std::fs::write(win64.join("advapi32.dll"), b"..CX_REPORT_REAL_USERNAME\0..").unwrap();
+        assert!(probe(&entry).crossover_user);
         std::fs::remove_dir_all(&root).unwrap();
     }
 

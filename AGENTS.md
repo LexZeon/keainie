@@ -67,7 +67,8 @@ keainie run <名字> <程序路径> [参数…]          # 日志写到 ~/.keain
   .NET（Mono）和网页控件（Gecko）时就启用（官方构建和 Keainie Wine 都带），缺哪个禁用哪个；`runtime list --json` 的
   `features.mono`、`features.gecko` 说明有没有。旧环境第一次 `run` 时会自动补做设置（多 5～10 秒，只一次）。
 - 默认运行时出了新版本时，已有的环境不会自动换（免得能玩的游戏突然出问题）：`runtime install` 装上新版本以后，
-  用 `env set <名字> --runtime <新 id>` 换（会先等环境里的后台进程退出，约 4 秒；还有程序在运行就报错，不换）。`doctor` 的 `runtime-current` 会列出还在用旧运行时的环境；换不换由用户决定。`env list --json` 的 `runtime` 是现在用的。
+  用 `env set <名字> --runtime <新 id>` 换（会先等环境里的后台进程退出，约 4 秒；还有程序在运行就报错，不换）。`doctor` 的 `runtime-current` 会列出还在用旧运行时的环境；换不换由用户决定。
+  官方 Wine 和 CrossOver 系（Keainie Wine）之间不能换：用户目录的名字不一样，换了存档就找不到，`env set` 会拒绝；要用新运行时就新建环境。`env list --json` 的 `runtime` 是现在用的。
 - `--avx`：新环境默认不向程序声明 AVX/AVX2（Rosetta 下 AVX 代码慢得多：.NET 浮点慢 44%，x264 编码慢 38%）。
   程序启动就报「需要 AVX」「CPU 不支持」「unsupported processor」之类时，用 `env set <名字> --avx on`，再运行一次。
   改之前要关掉环境里的程序。以前建的环境配置里存着当时的值（多是 on），不会自动改。

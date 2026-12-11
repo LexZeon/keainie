@@ -64,3 +64,4 @@
 | 2026-12-11 | B42 `keainie mcp`：本机 stdio 上的 MCP 服务端，每个工具调用 keainie 自己的 `--json` 子命令（行为和命令行一样），不做删环境的工具；`run` 在后台启动、约 2 秒返回。管道实测和官方 MCP inspector 都通过（ADR 0038）。接到 Claude 由用户本人配 | — |
 | 2026-12-11 | B33 Windows 用户名：补丁 0005 让 advapi32、shell32 取 `KEAINIE_USERNAME`，新环境（运行时支持时）是 user，旧环境保持 crossover，换到不支持的运行时拒绝（ADR 0039）。64/32 位实测路径都对，建环境不变慢。随 k5 发布。顺带发现环境里的文稿等文件夹链到 Mac 的真实文件夹，记为 B45 | — |
 | 2026-12-11 | B45 新环境的文稿、下载、音乐、图片、视频和桌面里的「My Mac Desktop」不再链到 Mac 上的真实文件夹，存档跟着环境走；旧环境不动；`z:` 保留，README 写明不是安全沙盒（ADR 0040）。顺带发现换到官方 Wine 会另建用户目录，记为 B46 | — |
+| 2026-12-11 | B46 `env set --runtime` 换之前比较环境现在的用户目录（`ProfileImagePath`）和换过去后的名字，不一样就拒绝（官方 Wine 和 CrossOver 系之间）；`features.crossover_user`；doctor 的 runtime-current 不再建议这种环境换（ADR 0041） | — |
