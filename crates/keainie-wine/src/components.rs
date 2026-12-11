@@ -136,6 +136,7 @@ pub fn install(home: &Home, pin: &Pin, quiet: bool) -> Result<Outcome> {
         }
         crate::gstreamer::build_registry(&dest)?;
         std::fs::write(dest.join(MANIFEST_FILE), manifest)?;
+        let _ = std::fs::remove_file(&archive);
         return Ok(Outcome::Installed(dest));
     }
     let status = Command::new("/usr/bin/tar")
@@ -153,6 +154,8 @@ pub fn install(home: &Home, pin: &Pin, quiet: bool) -> Result<Outcome> {
     std::fs::write(inner.join(MANIFEST_FILE), manifest)?;
     std::fs::rename(&inner, &dest).with_context(|| format!("把 {} 改名为 {} 失败", inner.display(), dest.display()))?;
     let _ = std::fs::remove_dir_all(&staging);
+    // 装好以后不再需要下载包，删掉省空间。
+    let _ = std::fs::remove_file(&archive);
     Ok(Outcome::Installed(dest))
 }
 

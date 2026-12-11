@@ -61,8 +61,25 @@ GST_REGISTRY_FORK=no
   `GST_PLUGIN_SCANNER_1_0`。
 - 用官方构建（wine-stable-11.0_1）复测，环境里不手动设任何变量：MP4、WMV，64/32 位各 3 次，12/12 通过，每次约 1 秒。
 
+## Keainie Wine 带上 winegstreamer（B9a）
+- `scripts/build-wine.sh` 下载钉死版本的 GStreamer 运行时包和 devel 包（devel 包的子包是 pbzx 压缩，只能用
+  `pkgutil --expand-full` 整个解开，约 5 GB，8 秒，用完就删），只取 glib、gstreamer 的头文件和 x86_64 的库来链接；
+  配置时 `--with-gstreamer`。winegstreamer.so 按 `@rpath/libgstreamer-1.0.0.dylib` 链接，rpath 只有
+  `@loader_path/` 和 `@loader_path/../../`（不加 /Library/Frameworks/GStreamer.framework，免得用户自己装的另一个版本
+  和组件里的插件混用），运行时靠 keainie 设的 `DYLD_FALLBACK_LIBRARY_PATH` 找到组件。GStreamer 的库不打包进 Keainie Wine。
+- 构建脚本加了配置记号（CrossOver、GStreamer 版本、i386 SSE、最低系统），参数变了自动重新配置。
+- 本机构建（winegstreamer 之外的部分沿用之前的构建）实测，环境里不手动设变量：
+
+| 文件 | 64 位 | 32 位 |
+|---|---|---|
+| H.264 + AAC（MP4） | 5/5 | 5/5 |
+| WMV2 + WMA2 | 5/5 | 20/20 |
+
+  官方 Wine 11.0 上 32 位 WMV 的偶发崩溃，在 Keainie Wine 上 20 次都没有出现。D3D9、D3D11、网页控件、.NET、bgfx 照常。
+- CI（wine.yml）缓存这两个安装包（约 970 MB），键是构建脚本里的 GST_ 那几行。
+
 ## 方案（ADR 0027）
-1. Keainie Wine 构建时带上 winegstreamer：用 devel 包里的头文件配置（本机脚本和 CI 都要），发布 k3。
+1. Keainie Wine 构建时带上 winegstreamer（本机已验证；CI 发布 k3）。
 2. `keainie component install gstreamer`（已完成）。
 3. 启动程序时自动设环境变量，`doctor` 加 `media` 检查（已完成，官方构建已经能用）。
 4. 用 Keainie Wine 复测，32 位 WMV 的偶发崩溃要查清楚。

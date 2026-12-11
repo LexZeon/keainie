@@ -19,6 +19,7 @@ Keainie（可爱捏）：在 Apple 芯片的 Mac 上运行 Windows 游戏和软�
   keainie runtime install [<id>] [--json] 从官方渠道下载并安装运行时，核对 sha256（默认稳定版）
   keainie component available [--json]    列出可以安装的组件（DXMT 等，钉死的官方版本）
   keainie component install <id> [--json] 从官方发布页下载并安装组件，核对 sha256（比如 dxmt）
+  keainie cache clean [--json]            删掉下载缓存（下载包装好后本来就会删；这个清以前留下的）
   keainie env list [--json]               列出环境
   keainie env create <名字> [--runtime <id>] [--graphics <后端>] [--avx on|off]
                                           新建一个隔离环境（一个游戏或启动器一份）
@@ -237,6 +238,17 @@ fn real_main() -> Result<ExitCode> {
                 println!("没有环境 {name}，没有改动");
             } else {
                 println!("环境 {name} 已移到废纸篓（需要的话可以在访达里放回）");
+            }
+            Ok(ExitCode::SUCCESS)
+        }
+        ["cache", "clean"] => {
+            let (removed, freed) = keainie_wine::install::clean_cache(&home)?;
+            if json {
+                println!("{}", serde_json::json!({ "removed": removed, "freed_bytes": freed }));
+            } else if removed.is_empty() {
+                println!("下载缓存是空的，没有改动");
+            } else {
+                println!("删掉了 {} 个下载包，腾出 {} MB", removed.len(), freed >> 20);
             }
             Ok(ExitCode::SUCCESS)
         }

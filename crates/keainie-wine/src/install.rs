@@ -86,7 +86,35 @@ pub fn install(home: &Home, pin: &Pin, quiet: bool) -> Result<Outcome> {
     std::fs::write(staging.join(MANIFEST_FILE), text)?;
     std::fs::rename(&staging, &dest)
         .with_context(|| format!("把 {} 改名为 {} 失败", staging.display(), dest.display()))?;
+    // 装好以后不再需要下载包（依赖库也是从装好的目录复制，不读包），删掉省空间；要重装时再下载。
+    let _ = std::fs::remove_file(&archive);
     Ok(Outcome::Installed(dest))
+}
+
+/// 清掉下载缓存（`~/.keainie/cache` 里的下载包和没下完的 `.part`）。都能重新下载，所以直接删。
+/// 返回删掉的文件名和总字节数；缓存目录不存在也算成功。
+pub fn clean_cache(home: &Home) -> Result<(Vec<String>, u64)> {
+    let dir = home.cache();
+    let mut removed = Vec::new();
+    let mut freed = 0;
+    let entries = match std::fs::read_dir(&dir) {
+        Ok(e) => e,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok((removed, 0)),
+        Err(e) => return Err(e).with_context(|| format!("读取 {} 失败", dir.display())),
+    };
+    for entry in entries {
+        let entry = entry?;
+        let meta = entry.metadata()?;
+        // 只删文件，不进子目录，也不跟着符号链接走。
+        if !meta.is_file() {
+            continue;
+        }
+        std::fs::remove_file(entry.path()).with_context(|| format!("删除 {} 失败", entry.path().display()))?;
+        freed += meta.len();
+        removed.push(entry.file_name().to_string_lossy().into_owned());
+    }
+    removed.sort();
+    Ok((removed, freed))
 }
 
 /// 运行时的 `lib` 目录：入口 `…/bin/wine` 往上两层再进 `lib`。
@@ -246,6 +274,24 @@ pub fn find_wine_entry(root: &Path) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn clean_cache_removes_files_only() {
+        let root = std::env::temp_dir().join(format!("keainie-cache-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let home = Home::at(root.clone());
+        // 缓存目录不存在也算成功
+        assert_eq!(clean_cache(&home).unwrap(), (vec![], 0));
+        std::fs::create_dir_all(home.cache().join("keep-dir")).unwrap();
+        std::fs::write(home.cache().join("a.tar.xz"), b"12345").unwrap();
+        std::fs::write(home.cache().join("b.pkg.part"), b"123").unwrap();
+        let (removed, freed) = clean_cache(&home).unwrap();
+        assert_eq!(removed, vec!["a.tar.xz".to_string(), "b.pkg.part".to_string()]);
+        assert_eq!(freed, 8);
+        assert!(home.cache().join("keep-dir").is_dir());
+        assert_eq!(clean_cache(&home).unwrap().1, 0);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
 
     fn tmp(tag: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("keainie-install-{tag}-{}", std::process::id()));

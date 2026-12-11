@@ -35,6 +35,17 @@ jobs:
           mkdir -p "$RUNNER_TEMP/deps" && tar -xJf "$RUNNER_TEMP/deps.tar.xz" -C "$RUNNER_TEMP/deps"
           echo "DEPS_FROM=$(dirname "$(dirname "$(find "$RUNNER_TEMP/deps" -path '*/Contents/Resources/wine/bin/wine' | head -1)")")" >> "$GITHUB_ENV"
 
+      # winegstreamer 要链接 GStreamer：构建脚本自己下载钉死版本的官方安装包（约 970 MB），缓存起来不每次下载
+      - name: GStreamer 安装包的缓存键
+        run: |
+          grep -E '^GST_(VERSION|RT_SHA256|DEV_SHA256)=' scripts/build-wine.sh > .gst-cache-key
+          mkdir -p "$RUNNER_TEMP/wine-cx"
+
+      - uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/wine-cx/gstreamer-1.0-*.pkg
+          key: gstreamer-pkgs-${{ hashFiles('.gst-cache-key') }}
+
       - name: 构建
         run: scripts/build-wine.sh "$RUNNER_TEMP/wine-cx" "$DEPS_FROM"
 
@@ -57,6 +68,7 @@ jobs:
             echo "sha256：$CX_SHA256"
             echo "同一个 GitHub 发布页上也附有这个源码包。构建脚本：scripts/build-wine.sh（仓库 LexZeon/keainie，提交 ${GITHUB_SHA}）。"
             echo "不含第三方依赖库：keainie runtime install 会从钉死的官方 Wine 构建里复制。"
+            echo "winegstreamer 链接的是 GStreamer 官方 macOS 包（版本见构建脚本的 GST_VERSION），这里不带它的库：音视频解码要 keainie component install gstreamer。"
           } > "$doc/SOURCE.txt"
           case "$GITHUB_REF" in
             refs/tags/*) asset="keainie-$GITHUB_REF_NAME" ;;
@@ -90,6 +102,9 @@ jobs:
 
           不含第三方依赖库（gnutls、freetype、MoltenVK 等）：用 \`keainie runtime install\` 安装时，
           会从钉死的官方 Wine 构建（${DEPS_URL}）里复制到本机。单独下载这个包不能直接运行。
+
+          音视频解码（winegstreamer）要 GStreamer：不打包在这里，用 \`keainie component install gstreamer\`
+          从 GStreamer 官网下载钉死版本的安装包，解开到本机（不装进系统，不要密码）。
           EOF
           gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/notes.md" \
             "$RUNNER_TEMP/$NAME.tar.xz" "$RUNNER_TEMP/$NAME.tar.xz.sha256" \

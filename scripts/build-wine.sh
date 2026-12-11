@@ -7,6 +7,7 @@
 #               freetype、gnutls、SDL2、MoltenVK 等 x86_64 动态库来链接和打包。原型阶段的做法，以后换成从源码构建依赖。
 #
 # 需要：Xcode 命令行工具；Homebrew 的 bison、pkgconf、mingw-w64，以及 gnutls、sdl2-compat（只用它们的头文件）；
+# GStreamer 的官方 macOS 安装包（脚本自己下载，只用来链接 winegstreamer，不打包进运行时，ADR 0027）；
 # Rosetta 2（配置阶段要运行 x86_64 测试程序，构建工具也是 x86_64 的）。
 # 结果：<工作目录>/dist/keainie-wine-cx<版本>/，里面是 bin/ lib/ share/（没有 .app 包）。
 set -euo pipefail
@@ -18,6 +19,13 @@ CX_URL="https://media.codeweavers.com/pub/crossover/source/crossover-sources-$CX
 # msvcrt 的数学函数都在这一侧（ADR 0023，docs/research/x87-rosetta.md）。Mac 上的 32 位程序都跑在 Rosetta 下，SSE2 一定有。
 # 最低系统版本：编译、链接都要带上（只在 configure 时设，make 时就会用 CI 机器的默认值）。和 DXMT 一样定为 15.0（ADR 0022）。
 export MACOSX_DEPLOYMENT_TARGET=15.0
+# winegstreamer 链接的 GStreamer：和 keainie 的 gstreamer 组件同一个版本（crates/keainie-wine/src/components.rs）。
+GST_VERSION=1.28.9
+GST_URL="https://gstreamer.freedesktop.org/data/pkg/osx/$GST_VERSION"
+GST_RT_SHA256=05d27c8e9b4374bbcf1788cf1604bb4b1a4bdcbdc13bc37b67d3a225c8aa86a6
+GST_DEV_SHA256=54e27ccc9af096f7f12cff32b6111b7f1b867d968cb8888e80719ad46a97c777
+# 配置参数变了就要重新配置（只看 Makefile 在不在会沿用旧配置）。
+config_stamp="cx$CX_VERSION gst$GST_VERSION i386-sse macos$MACOSX_DEPLOYMENT_TARGET"
 
 work=${1:?工作目录}
 deps_from=${2:?依赖库来源（官方 Wine 构建的 wine 目录）}
@@ -72,11 +80,43 @@ ln -s "$src/freetype/include" "$deps/include/freetype2"
 ln -s "$brew_prefix/opt/gnutls/include/gnutls" "$deps/include/gnutls"
 ln -s "$brew_prefix/opt/sdl2-compat/include/SDL2" "$deps/include/SDL2"
 
+# 2b. GStreamer：只取链接 winegstreamer 要的库（x86_64）和头文件。运行时用的 GStreamer 由 keainie 的组件另装，
+#     winegstreamer.so 按 @rpath 找库，keainie 启动程序时用 DYLD_FALLBACK_LIBRARY_PATH 指过去。
+fetch_gst() {
+    local f="$work/$1"
+    if [ ! -f "$f" ]; then
+        log "下载 $1"
+        curl -fL --retry 3 --proto =https --tlsv1.2 -o "$f.part" "$GST_URL/$1"
+        mv "$f.part" "$f"
+    fi
+    echo "$2  $f" | shasum -a 256 -c -
+}
+fetch_gst "gstreamer-1.0-$GST_VERSION-universal.pkg" "$GST_RT_SHA256"
+fetch_gst "gstreamer-1.0-devel-$GST_VERSION-universal.pkg" "$GST_DEV_SHA256"
+gst="$deps/gstreamer"
+gst_tmp="$work/gst-expand"
+rm -rf "$gst_tmp" && mkdir -p "$gst_tmp" "$gst/lib" "$gst/include"
+# 安装包的子包用 Apple 的 pbzx 压缩，tar 解不开，只能用 pkgutil 整个解开（devel 包解开后约 5 GB，用完就删）。
+pkgutil --expand-full "$work/gstreamer-1.0-$GST_VERSION-universal.pkg" "$gst_tmp/rt"
+for p in base-system-1.0 gstreamer-1.0-core; do
+    ditto --arch x86_64 "$gst_tmp/rt/$p-$GST_VERSION-universal.pkg/Payload/lib" "$gst/lib"
+done
+pkgutil --expand-full "$work/gstreamer-1.0-devel-$GST_VERSION-universal.pkg" "$gst_tmp/dev"
+gst_dev() { echo "$gst_tmp/dev/$1-devel-$GST_VERSION-universal.pkg/Payload"; }
+ditto "$(gst_dev base-system-1.0)/include/glib-2.0" "$gst/include/glib-2.0"
+ditto "$(gst_dev base-system-1.0)/lib/glib-2.0/include" "$gst/lib/glib-2.0/include"
+ditto "$(gst_dev gstreamer-1.0-core)/include/gstreamer-1.0" "$gst/include/gstreamer-1.0"
+rm -rf "$gst_tmp"
+
 # 3. 主体：unix 部分和构建工具编成 x86_64（工具在 Rosetta 下运行；原生编工具需要 aarch64 的 PE 编译器），
 #    PE 部分用 mingw-w64 GCC
 build="$work/build"
 prefix="$work/dist/keainie-wine-cx$CX_VERSION"
 mkdir -p "$build"
+if [ -f "$build/Makefile" ] && [ "$(cat "$build/.keainie-config" 2>/dev/null)" != "$config_stamp" ]; then
+    log "配置参数变了（${config_stamp}），重新配置"
+    rm -f "$build/Makefile"
+fi
 if [ ! -f "$build/Makefile" ]; then
     log "配置"
     (cd "$build" && \
@@ -90,9 +130,11 @@ if [ ! -f "$build/Makefile" ]; then
         FREETYPE_CFLAGS="-I$deps/include/freetype2" FREETYPE_LIBS="-L$deps/lib -lfreetype" \
         GNUTLS_CFLAGS="-I$deps/include" GNUTLS_LIBS="-L$deps/lib -lgnutls" \
         SDL2_CFLAGS="-I$deps/include/SDL2" SDL2_LIBS="-L$deps/lib -lSDL2" \
+        GSTREAMER_CFLAGS="-I$gst/include/gstreamer-1.0 -I$gst/include/glib-2.0 -I$gst/lib/glib-2.0/include" \
+        GSTREAMER_LIBS="-L$gst/lib -lgstvideo-1.0 -lgstaudio-1.0 -lgsttag-1.0 -lgstbase-1.0 -lgstreamer-1.0 -lgobject-2.0 -lglib-2.0 -lintl" \
         "$src/wine/configure" --host=x86_64-apple-darwin --prefix="$prefix" \
         --enable-archs=i386,x86_64 --disable-tests \
-        --without-x --without-wayland --without-gstreamer --without-ffmpeg --without-cups \
+        --without-x --without-wayland --with-gstreamer --without-ffmpeg --without-cups \
         --without-oss --without-alsa --without-pulse --without-sane --without-usb --without-v4l2 \
         --without-pcap --without-capi --without-gphoto --without-krb5 --without-netapi \
         --without-dbus --without-udev --without-pcsclite --without-inotify --without-opencl \
@@ -104,6 +146,7 @@ if [ ! -f "$build/Makefile" ]; then
         echo "$line"
         case "$line" in *'"lib'*'.dylib"') ;; *) echo "SONAME_LIB$lib 不对"; rm -f "$build/Makefile"; exit 1 ;; esac
     done
+    echo "$config_stamp" > "$build/.keainie-config"
 fi
 
 log "编译（$jobs 线程）"
@@ -124,6 +167,11 @@ find "$prefix/lib/wine/x86_64-windows" -type f \( -name '*.dll' -o -name '*.exe'
     -exec x86_64-w64-mingw32-strip --strip-debug {} +
 find "$prefix/lib/wine/i386-windows" -type f \( -name '*.dll' -o -name '*.exe' -o -name '*.sys' -o -name '*.drv' \) \
     -exec i686-w64-mingw32-strip --strip-debug {} +
+
+# 音视频解码：没编出 winegstreamer 就说明 GStreamer 没配上，宁可在这里停下
+test -f "$prefix/lib/wine/x86_64-unix/winegstreamer.so" || { echo "没有 winegstreamer.so"; exit 1; }
+otool -L "$prefix/lib/wine/x86_64-unix/winegstreamer.so" | grep -q '@rpath/libgstreamer-1.0.0.dylib' \
+    || { echo "winegstreamer.so 没有按 @rpath 链接 libgstreamer"; exit 1; }
 
 log "完成"
 "$prefix/bin/wine" --version

@@ -40,6 +40,7 @@ keainie doctor --json
 keainie runtime available --json   # 可以装的版本（都钉死了版本和 sha256），default 为 true 的是默认
 keainie runtime install --json     # 装默认版本（Keainie Wine）；也可以给 id，比如 wine-stable-11.0_1
 keainie runtime list --json        # 已装好的
+keainie cache clean --json         # 删掉下载缓存（装好后下载包本来就会删，这个清以前留下的）
 ```
 
 - 默认的 Keainie Wine 是本项目从 CrossOver 的 LGPL 源码自建的（带 DXMT 需要的接口和 msync），从本仓库的 GitHub 发布页下载
