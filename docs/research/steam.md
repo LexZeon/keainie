@@ -87,6 +87,10 @@ Steam 自己的 `-cef-in-process-gpu`、`-cef-single-process` 不会被翻译成
 做法见 ADR 0035：Keainie Wine 给列出来的 Chromium 程序的浏览器进程加 `--in-process-gpu`，随下一个运行时版本发布（B39）。
 登录以后的主窗口用的是同一个 steamwebhelper，应该一样好，要用户自己登录后才能确认。
 
+**2026-12-11 用户本人登录后实测（Keainie Wine k4，环境不加任何参数）**：主窗口（商店页面）完整显示，图片、菜单、顶栏、
+底栏都正常；好友列表、特惠两个窗口也正常弹出。这个环境是以前建的（DPI 96、开着 Retina），所以窗口只有一半大
+（主窗口 640x400 点），`doctor` 的 `display-dpi` 会提示。还没测：库里装游戏、启动游戏（要用户自己的游戏或者免费游戏）。
+
 ## 来源
 - [Wine bug 53802：Steam - new Login UI renders as a black screen](https://list.winehq.org/archives/list/wine-bugs@list.winehq.org/thread/FCXLWSDUG5NQCJGB52VE7NNBWZRTZTJM)
 - [CodeWeavers：Mitigation to some Steam issues on Mac](https://www.codeweavers.com/compatibility/crossover/tips/steam%E2%80%8B%E2%80%8B%E2%80%8B/mitigation-to-some-steam-issues-on-mac)
