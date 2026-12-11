@@ -1,22 +1,24 @@
 # 待办
 
 每轮取「收益÷工作量」最高、而且没被别的项卡住的一项。收益和工作量都按 1～5 估。
-例外（ADR 0045）：用户明确说是「重点」的需求（现在是 B50a～B50c，双击 exe 自动运行）排在比值更高的小项前面；关系到程序崩溃的风险项（B51）再排在它前面。
+例外（ADR 0045）：用户明确说是「重点」的需求（现在是 B50a～B50c，双击 exe 自动运行）排在比值更高的小项前面；关系到程序崩溃的风险项再排在它前面。
 做完的移到最下面「已完成」，附提交号。同一项失败 3 次，写进 `docs/stuck/` 再换下一项。
 
 | 编号 | 项 | 收益 | 工作量 | 比值 | 状态 |
 |---|---|---|---|---|---|
 | B67 | `doctor` 的 `host` 报 GPU：型号、核数、支持的 Metal 版本（`system_profiler SPDisplaysDataType -json`），不同芯片的测试结果才能比（M3+ 手册） | 3 | 1 | 3.0 | 待做 |
 | B68 | `scripts/bench.sh`：跑冒烟和图形测试，输出带芯片信息、不含隐私的报告；GitHub「硬件测试报告」issue 模板，让有 M3 以后 Mac 的人能贡献结果（M3+ 手册） | 4 | 2 | 2.0 | 待做 |
-| B51 | 32 位 SSE（ADR 0023）的栈对齐：MSVC 编的老游戏调用 wined3d、d3dx9、msvcrt 时栈只保证 4 字节对齐，我们的探针都是 mingw 编的（16 字节）测不出来。用 `-mpreferred-stack-boundary=2` 编探针、调用前让 esp 偏 4 字节（含 qsort 回调、IDirect3DDevice9 方法）；或者扫 i386 DLL 里用 movaps/movdqa 访问栈却不对齐栈的函数。出问题就给 i386 加 `-mstackrealign`；探针加进 smoke.sh（顾问 3a） | 5 | 2 | 2.5 | 待做 |
 | B53 | 补丁 0003 把 ` --in-process-gpu` 加在命令行末尾，命令行里有 ` -- ` 时会失效：改成插在程序路径后面（注意带引号的路径），加测试；随下一个 Keainie Wine（顾问 3c） | 3 | 1 | 3.0 | 待做 |
 | B54 | LEGAL.md 补 GStreamer 一节：组件在用户机器上从官网下载、我们不分发，子包清单（不要 codecs-gpl）；codecs-restricted、libav 里有可能受专利限制的解码器，只在明确 install 时装，doctor 只提示；用 DYLD_PRINT_LIBRARIES 确认 libintl、glib 只加载一份（顾问 3d） | 3 | 1 | 3.0 | 待做 |
 | B56 | `env set --runtime` 从新版换回旧版（wineboot 不会降级）时提示或要求 `--force`；顺带把 main.rs 里跑到 apply_env_set 上面的注释挪回去（顾问 4） | 3 | 1 | 3.0 | 待做 |
 | B57 | Gcenx 的构建在 AGENTS.md、pins.rs、README 里改叫「社区维护、WineHQ 维基指向的构建」，不叫「官方」（顾问 4） | 3 | 1 | 3.0 | 待做 |
 | B58 | CI 加固：smoke.yml、ci.yml 加 `permissions: contents: read`，wine.yml、dxmt.yml 的写权限只给发布那一步；checkout 钉到提交哈希；cargo-deny 加 advisories、bans；加 rust-toolchain.toml；upload-artifact 把源码包一起上传（公开仓库的 Actions 产物也算分发）（顾问 4） | 4 | 2 | 2.0 | 待做 |
-| B50a | **双击 exe 自动运行，第一步（用户的重点需求，先做）**：净室 PE 解析（按公开的 PE/COFF 规范：架构、GUI/控制台、导入表 d3d9/11/12、mscoree、产品名、Inno/NSIS/MSI 安装包），`keainie open <exe> [--json]`：自动选环境或新建环境、按导入表选图形后端，第一次用时自动装运行时；发现 EasyAntiCheat/BattlEye 直接说不支持；MCP 加 open 工具（顾问 1） | 5 | 2 | 2.5 | 待做（B51 之后） |
+| B50a | **双击 exe 自动运行，第一步（用户的重点需求，先做）**：净室 PE 解析（按公开的 PE/COFF 规范：架构、GUI/控制台、导入表 d3d9/11/12、mscoree、产品名、Inno/NSIS/MSI 安装包），`keainie open <exe> [--json]`：自动选环境或新建环境、按导入表选图形后端，第一次用时自动装运行时；发现 EasyAntiCheat/BattlEye 直接说不支持；MCP 加 open 工具（顾问 1） | 5 | 2 | 2.5 | 待做（下一项） |
 | B50c | 双击 exe 第三步：其他类型的分派（.msi `msiexec /i`、.msp `/p`、.bat/.cmd `cmd /c`、.lnk 按 MS-SHLLINK、.chm `hh`、.reg 先给人看再确认、.scr 默认不运行、.iso 用 hdiutil 挂载找 setup、压缩包里的 exe 解压并运行、.appx/.msix/.dll/.sys/.inf 用人话说明为什么不能运行）。依赖 B50a | 4 | 2 | 2.0 | 等 B50a |
 | B50b | **双击 exe 第二步**：Keainie.app：Info.plist 声明 .exe .msi .bat .cmd .lnk .msp（zip、iso、url 只进右键菜单，不抢默认打开方式），双击显示进度窗口，调 `keainie open`；设为默认打开方式要用户在系统弹窗里确认（写进 NEEDS_YOU）。依赖 B50a | 5 | 4 | 1.3 | 等 B50a |
+| B50d | Windows 版 Steam 当成一个 Mac 应用：~/Applications/Keainie/ 下放「Steam（Windows）」，有图标，在 Dock、启动台里点一下就打开（背后是 `keainie run steam …`）。用户的需求（顾问转述原话）：「Mac 上的 Steam 能直接下载 Windows 的 Steam 游戏……显示由我们运行」，本质和双击 exe 一样。不改 Mac 版 Steam 本身（违反 Steam 用户协议，也违反我们不改别人程序的规矩）。依赖 B50b | 4 | 1 | 4.0 | 等 B50b |
+| B50e | Steam 每装好一个游戏（读 steamapps/appmanifest_*.acf，文本格式），在 ~/Applications/Keainie/ 下生成一个启动图标，启动台、聚焦搜索都能打开；启动走 Windows 版 Steam 的 `steam://rungameid/<appid>`，正版验证、成就、云存档照常。界面上写明：下载和更新在 Windows 版 Steam 里做，带反作弊的不支持，只能玩自己拥有的游戏。依赖 B50b | 5 | 2 | 2.5 | 等 B50b |
+| B50f | （可选，用户打开开关才做）用 Mac 版 Steam 官方的「添加非 Steam 游戏」把这些启动图标加进 Mac 版 Steam 的库，显示「开始游戏」按钮，点了由 Keainie 运行。直接写 userdata/*/config/shortcuts.vdf 只能在 Mac 版 Steam 退出时写、先备份，并且先在「等用户」里请用户同意；不写文件就教用户手动添加。依赖 B50e | 3 | 2 | 1.5 | 等 B50e |
 | B60 | 安装包按产品名建环境，装完在 ~/Applications/Keainie/ 下生成 Mac 应用入口（图标从 exe 里取），图形后端按导入表选；.iso 用 hdiutil 挂载找 setup，压缩包里的 exe「解压并运行」。依赖 B50a | 4 | 3 | 1.3 | 等 B50a |
 | B61 | 新环境不再整盘映射 `Z:`，只映射 exe 所在的文件夹和一个共享文件夹（写 ADR；`keainie open` 要跟着改）（顾问 1） | 4 | 2 | 2.0 | 待做 |
 | B62 | 用户看得见的 CrossOver、CodeWeavers 字样（`wine --version`、版本资源、注册表键名、窗口标题、崩溃对话框）换成中性说法，来源说明只留在 SOURCE.txt 和文档里（LEGAL.md 承诺不用 CrossOver 商标）（顾问 3b） | 4 | 3 | 1.3 | 待做 |
@@ -79,3 +81,4 @@
 - B47 D3D12 实测：k3 上跑不起来的两个原因查清；补丁 0006 补上 MoltenVK 缺的管线统计查询，bgfx 的 D3D12 能跑（ADR 0042，research/d3d12.md）：本轮提交，随 k5 发布
 - B39 Keainie Wine k4 发布并钉成默认运行时：冒烟全过，D3D11 离屏和 k3 一样，Steam 登录窗口正常显示（以前是黑的）：本轮提交
 - B55 MCP 的总说明、`run` 的说明和结果里标明程序的输出、日志是不可信的数据（ADR 0044）：本轮提交
+- B51 32 位栈对齐：Wine 本来就用 `-mpreferred-stack-boundary=2`，702 个文件扫描 0 个漏对齐，歪着栈调用 msvcrt、ucrtbase、msvcr100、d3dx9、D3D9 全部正常，Rosetta 对没对齐的 SSE 访问不报错；不加 -mstackrealign；探针进 smoke.sh（ADR 0046）：本轮提交

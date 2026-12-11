@@ -90,6 +90,8 @@ if want required; then
         run_probe 1 0 "mshtml-probe-$a" "$t/mshtml-probe/mshtml-probe-$a.exe"
     done
     run_probe 1 1 "crash-probe-i686（应退出码 1）" "$t/crash-probe/crash-probe-i686.exe"
+    # 32 位：栈只按 4 字节对齐（MSVC 编的老游戏就是这样）时调用 msvcrt、ucrtbase、d3dx9（B51）
+    run_probe 1 0 "stack-probe-i686（栈不对齐）" "$t/stack-probe/stack-probe-i686.exe"
     # 程序以退出码 42 结束、同名新进程接手（Steam 更新后的重启）：keainie run 要等新进程结束并返回 0
     for a in x86_64 i686; do
         run_probe 1 0 "restart-probe-${a}（接手）" "$t/restart-probe/restart-probe-$a.exe"
@@ -102,6 +104,7 @@ if want gpu; then
         run_probe "$gpu_required" 0 "d3d9-probe-${a}（要 GPU）" "$t/d3d9-probe/d3d9-probe-$a.exe"
         run_probe "$gpu_required" 0 "d3d11-probe-${a}（要 GPU）" "$t/d3d11-probe/d3d11-probe-$a.exe"
     done
+    run_probe "$gpu_required" 0 "stack-probe-i686 d3d9（栈不对齐，要 GPU）" "$t/stack-probe/stack-probe-i686.exe" d3d9
 fi
 
 if want cleanup; then
