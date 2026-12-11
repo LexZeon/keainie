@@ -687,7 +687,7 @@ fn installer_name(kind: &str) -> &str {
 }
 
 /// 不能打开的程序：说清楚为什么。能打开时返回 PE 信息。
-fn refuse(i: &Inspection) -> Result<&pe::PeInfo> {
+pub(crate) fn refuse(i: &Inspection) -> Result<&pe::PeInfo> {
     let Some(pe) = i.pe() else {
         bail!(
             "这是 {}。Mac 上的 Wine 只能运行 32 位和 64 位的 Windows 程序；DOS 游戏可以用 DOSBox 这类模拟器",

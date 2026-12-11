@@ -9,6 +9,7 @@ mod doctor;
 mod launcher;
 mod mcp;
 mod open;
+mod post_install;
 mod steam;
 
 use std::process::{Command, ExitCode};
@@ -68,7 +69,7 @@ Keainie（可爱捏）：在 Apple 芯片的 Mac 上运行 Windows 游戏和软�
                                           run、open 加 --events 时，程序启动后另外输出一行 {\"event\":\"launched\",…}
   keainie inspect <exe> [--json]          看 Windows 程序的文件头：32/64 位、窗口还是命令行、用哪种图形接口、
                                           是不是安装包、旁边有没有反作弊
-  keainie open <文件> [--dry-run] [--no-launch] [--json]
+  keainie open <文件> [--dry-run] [--no-launch] [--create-launcher] [--json]
                                           打开 Windows 程序：程序在哪个环境里就用哪个环境，新程序新建一个环境
                                           （名字取产品名），按导入表选图形后端，第一次用时自动装运行时和 DXMT。
                                           也能打开 .msi .msp（msiexec）、.bat .cmd、.vbs（wscript）、.chm（hh）、环境里的 .lnk、光盘映像 .iso（挂载后运行安装程序）、
@@ -76,7 +77,7 @@ Keainie（可爱捏）：在 Apple 芯片的 Mac 上运行 Windows 游戏和软�
                                           （先列出会改什么，确认后导入；--env <环境> 指定导入到哪里；没有终端时
                                           要 --yes --expect-sha256 <预览给出的值>；有看不懂的行时不导入）。
                                           --dry-run 只说打算怎么做；--no-launch 准备好环境但不启动。
-                                          --json 要和这两个之一一起用。带 EasyAntiCheat、BattlEye 的游戏不打开
+                                          --create-launcher 在安装成功后为 Program Files 里唯一新增的窗口程序建 Mac 启动器。\n                                          --json 要和 --dry-run 或 --no-launch 一起用。带 EasyAntiCheat、BattlEye 的游戏不打开
   keainie launcher create <环境> <程序> [--name <名字>] [--json]
                                           把环境里的程序做成 Mac 应用 ~/Applications/Keainie/<名字>.app（带程序的图标），
                                           在启动台、聚焦搜索、Dock 里点一下就运行。名字默认取产品名
@@ -609,12 +610,14 @@ fn real_main() -> Result<ExitCode> {
             Ok(ExitCode::SUCCESS)
         }
         ["open", path, rest @ ..] => {
+            let mut create_launcher = false;
             let (mut dry_run, mut no_launch, mut yes, mut env_name, mut expect) = (false, false, false, None, None);
             let mut it = rest.iter();
             while let Some(a) = it.next() {
                 match *a {
                     "--dry-run" => dry_run = true,
                     "--no-launch" => no_launch = true,
+                    "--create-launcher" => create_launcher = true,
                     "--yes" => yes = true,
                     "--env" => env_name = Some(*it.next().context("--env 后面要跟环境名")?),
                     "--expect-sha256" => {
@@ -625,7 +628,7 @@ fn real_main() -> Result<ExitCode> {
                         expect = Some(v.to_ascii_lowercase());
                     }
                     bad => bail!(
-                        "open 不认识 {bad}（只有 --dry-run、--no-launch、--json，.reg 还有 --env <环境>、--yes、--expect-sha256 <值>）"
+                        "open 不认识 {bad}（只有 --dry-run、--no-launch、--create-launcher、--json，.reg 还有 --env <环境>、--yes、--expect-sha256 <值>）"
                     ),
                 }
             }
@@ -671,7 +674,13 @@ fn real_main() -> Result<ExitCode> {
                 let prefix = EnvConfig::prefix_dir(&home.env_dir(&plan.env)?);
                 let l = plan.launch(&prefix)?;
                 let args: Vec<&str> = l.args.iter().map(String::as_str).collect();
-                run_program_in(&home, &plan.env, &l.program, &args, l.cwd, events)?;
+                let installer = plan.kind == open::Kind::Msi || plan.inspection.as_ref().is_some_and(|i| i.installer());
+                if create_launcher && !installer {
+                    eprintln!("未识别为安装包，这次只运行程序");
+                }
+                post_install::run(&home, &plan.env, create_launcher && installer, launcher::dir, || {
+                    run_program_in(&home, &plan.env, &l.program, &args, l.cwd, events)
+                })?;
             } else if no_launch {
                 println!("环境 {} 准备好了，再运行一次 keainie open '{}' 就会启动", plan.env, plan.program.display());
             }

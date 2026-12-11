@@ -55,6 +55,22 @@ pub fn dir() -> Result<PathBuf> {
 
 /// 建（或者更新）一个启动器。`keainie` 是启动器里要调用的 keainie 程序。
 pub fn create(home: &Home, folder: &Path, t: &Target, name: Option<&str>, keainie: &Path) -> Result<Launcher> {
+    create_bundle(home, folder, t, name, keainie, true)
+}
+
+/// 安装后自动生成的入口不替换任何已有 App，包括 Keainie 自己建的。
+pub fn create_new(home: &Home, folder: &Path, t: &Target, keainie: &Path) -> Result<Launcher> {
+    create_bundle(home, folder, t, None, keainie, false)
+}
+
+fn create_bundle(
+    home: &Home,
+    folder: &Path,
+    t: &Target,
+    name: Option<&str>,
+    keainie: &Path,
+    update: bool,
+) -> Result<Launcher> {
     let (env, program) = (t.env, t.program);
     let env_dir = home.env_dir(env)?;
     EnvConfig::load(&env_dir).with_context(|| format!("没有环境 {env}"))?;
@@ -70,11 +86,14 @@ pub fn create(home: &Home, folder: &Path, t: &Target, name: Option<&str>, keaini
     check_name(&name)?;
     let app = folder.join(format!("{name}.app"));
     keainie_core::paths::check_managed_path(folder, &app.join("Contents/Info.plist"))?;
-    if app.exists() && read_marker(&app).is_none() {
-        bail!("{} 已经存在，而且不是 Keainie 建的启动器，不覆盖", app.display());
+    if std::fs::symlink_metadata(&app).is_ok() {
+        if !update {
+            bail!("{} 已经存在，保留已有的 App", app.display());
+        }
+        if read_marker(&app).is_none() {
+            bail!("{} 已经存在，而且不是 Keainie 建的启动器，不覆盖", app.display());
+        }
     }
-
-    // 先在旁边建好，再换上去：中途失败不会留下半个 App
     std::fs::create_dir_all(folder).with_context(|| format!("建不了 {}", folder.display()))?;
     // 只清理由本次调用新建的临时目录。用户已有的同名目录、其它进程正在建的 App 都保留。
     let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_nanos();
@@ -89,17 +108,31 @@ pub fn create(home: &Home, folder: &Path, t: &Target, name: Option<&str>, keaini
         let script = contents.join("MacOS/launch");
         std::fs::write(&script, launch_script(home, t, keainie))?;
         std::fs::set_permissions(&script, std::os::unix::fs::PermissionsExt::from_mode(0o755))?;
-        if app.exists() {
-            std::fs::remove_dir_all(&app).with_context(|| format!("换不掉旧的 {}", app.display()))?;
+        if update {
+            if app.exists() {
+                if read_marker(&app).is_none() {
+                    bail!("{} 已经存在，保留已有的 App", app.display());
+                }
+                std::fs::remove_dir_all(&app).with_context(|| format!("换不掉旧的 {}", app.display()))?;
+            }
+        } else {
+            std::fs::create_dir(&app).with_context(|| format!("不能独占创建 {}，保留已有的 App", app.display()))?;
         }
-        std::fs::rename(&staging, &app)?;
+        if let Err(e) = std::fs::rename(&staging, &app) {
+            if !update {
+                let _ = std::fs::remove_dir(&app);
+            }
+            return Err(e.into());
+        }
         Ok(icon)
     };
     let icon = build().inspect_err(|_| {
         let _ = std::fs::remove_dir_all(&staging);
     })?;
     // 让启动台、聚焦搜索马上看到（失败不要紧，系统过一会儿也会发现）
-    let _ = Command::new(LSREGISTER).arg("-f").arg(&app).output();
+    if !cfg!(test) {
+        let _ = Command::new(LSREGISTER).arg("-f").arg(&app).output();
+    }
     Ok(Launcher {
         name,
         env: env.to_string(),
