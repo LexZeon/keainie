@@ -78,6 +78,15 @@ GST_REGISTRY_FORK=no
   官方 Wine 11.0 上 32 位 WMV 的偶发崩溃，在 Keainie Wine 上 20 次都没有出现。D3D9、D3D11、网页控件、.NET、bgfx 照常。
 - CI（wine.yml）缓存这两个安装包（约 970 MB），键是构建脚本里的 GST_ 那几行。
 
+## k3 发布包复测（2026-12-11）
+
+`wine-cx26.3.0-k3`（CI 构建，78,953,480 字节，sha256 `107dcd63…f958f5`，最低 macOS 15.0，包里没有 dylib）钉成默认：
+
+- `runtime install`：6 秒；`features.gstreamer` 为 true；`doctor` 的 `media` 为 ok。下载包装好后删掉（缓存为空）。
+- 冒烟测试（scripts/smoke.sh）全过；D3D11 离屏 64 位 11906、32 位 11403 fps（k2：11883、11579），没有变化。
+- MP4、WMV × 64/32 位 × 3 次全过；32 位 WMV 再连跑 12 次也全过。
+- 暂时移走 GStreamer 组件：`doctor` 的 `media` 变为建议安装；解码返回 0xc00d36bb（不支持的格式），1 秒内正常退出，之后运行别的程序照常。
+
 ## 方案（ADR 0027）
 1. Keainie Wine 构建时带上 winegstreamer（本机已验证；CI 发布 k3）。
 2. `keainie component install gstreamer`（已完成）。

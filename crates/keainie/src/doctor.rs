@@ -285,7 +285,9 @@ fn media_check(home: &Home, default_rt: Option<&keainie_wine::WineRuntime>) -> C
             "media",
             Level::Info,
             format!(
-                "运行时 {id} 还不带 winegstreamer：游戏里的视频（过场动画）放不了，Keainie Wine 的下一个版本会带上"
+                "运行时 {id} 不带 winegstreamer：游戏里的视频（过场动画）放不了；默认运行时 {} 带，\
+                 用 keainie runtime install 装上，再用 keainie env set <名字> --runtime 换过去",
+                keainie_wine::pins::DEFAULT
             ),
         );
     }

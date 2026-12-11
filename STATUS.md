@@ -46,3 +46,4 @@
 | 2026-12-11 | Keainie Wine 带上 winegstreamer（链接 GStreamer 1.28.9 官方包，不打包它的库，不加系统框架的 rpath）；下载包装好后就删，加 cache clean | [ADR 0027](docs/adr/0027-gstreamer-component.md)、[0028](docs/adr/0028-download-cache.md) |
 | 2026-12-11 | B20 查清：wineboot --init 在新环境上会再起一个 services.exe，两个服务管理器让 RPC 服务启动超时 40 秒；改用不带参数的 wineboot，env create 14～16 秒 → 约 7 秒 | [ADR 0029](docs/adr/0029-plain-wineboot-init.md) |
 | 2026-12-11 | B16：原生 Metal 测速程序（tools/metal-present）在 280 Hz 主屏上也只有 120 fps，垂直同步、display link、盖满屏幕都一样；上限在 macOS 合成器，不改 DXMT；前台/原生全屏等手动验证 | [ADR 0030](docs/adr/0030-present-cap-is-macos.md) |
+| 2026-12-11 | Keainie Wine k3 发布并设为默认（带 winegstreamer）：装好 6 秒，冒烟测试全过，MP4/WMV 64/32 位全过，32 位 WMV 15/15；已有环境不自动换 | [ADR 0027](docs/adr/0027-gstreamer-component.md) |

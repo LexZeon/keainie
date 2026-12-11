@@ -20,3 +20,4 @@ Wine 的 Media Foundation、DirectShow、WMV 解码都靠 winegstreamer + GStrea
   官方 Wine 11.0 的 32 位 WMV 偶发崩溃，要在 Keainie Wine 上复测。
 - Keainie Wine 的 winegstreamer.so 按 `@rpath` 链接 GStreamer，不加 `/Library/Frameworks/GStreamer.framework` 的 rpath：
   用户自己装的另一个版本不会和组件里的插件混用。GStreamer 的库不打包进 Keainie Wine。本机构建实测 32 位 WMV 20/20 通过。
+- k3（2026-12-11）发布并钉成默认运行时，发布包复测通过（docs/research/gstreamer-media.md）。

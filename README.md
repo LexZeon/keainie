@@ -28,8 +28,8 @@ D3D11 通过 DXMT 走 Metal 已经在本机跑通：默认安装的就是 Keaini
 | `keainie env create` / `run`：建隔离环境、运行程序 | 可用，本机实测：64 位、32 位命令行程序和记事本窗口 |
 | .NET（Mono）、网页控件（Gecko） | 能用：运行时自带 Wine 要求的版本，64 位和 32 位都实测通过（docs/research/mono-gecko.md） |
 | CPU 指令集：向程序声明 AVX/AVX2（`env set --avx on/off`） | 可用。新环境默认不声明：Rosetta 下 AVX 代码慢得多（.NET 浮点慢 44%，x264 编码慢 38%，[数据](docs/research/rosetta-avx.md)）；要求 AVX 的程序改成 on |
-| 音视频解码：`keainie component install gstreamer`（GStreamer 官方 macOS 包，解开不安装、不要密码） | 组件可用：官方运行时上 MP4（H.264/AAC）、WMV 在 64/32 位都能解码；Keainie Wine 还要带上 winegstreamer（下一个版本）（[数据](docs/research/gstreamer-media.md)） |
-| 自建 Wine（`scripts/build-wine.sh`，CrossOver 26.3.0 源码 + 补丁）：带 msync 和 DXMT 需要的接口 | 可用：CI 构建并发布预编译版（[wine-cx26.3.0-k2](https://github.com/LexZeon/keainie/releases/tag/wine-cx26.3.0-k2)，75 MB，附 CrossOver 源码），是默认运行时；32 位部分用 SSE 做浮点，老游戏常用的 d3dx9 矩阵运算快几百倍（[数据](docs/research/x87-rosetta.md)） |
+| 音视频解码：`keainie component install gstreamer`（GStreamer 官方 macOS 包，解开不安装、不要密码） | 可用：默认的 Keainie Wine（k3）和官方运行时上，MP4（H.264/AAC）、WMV 在 64/32 位都能解码，装好组件后自动生效（[数据](docs/research/gstreamer-media.md)） |
+| 自建 Wine（`scripts/build-wine.sh`，CrossOver 26.3.0 源码 + 补丁）：带 msync 和 DXMT 需要的接口 | 可用：CI 构建并发布预编译版（[wine-cx26.3.0-k3](https://github.com/LexZeon/keainie/releases/tag/wine-cx26.3.0-k3)，75 MB，附 CrossOver 源码），是默认运行时；带 winegstreamer（视频解码）；32 位部分用 SSE 做浮点，老游戏常用的 d3dx9 矩阵运算快几百倍（[数据](docs/research/x87-rosetta.md)） |
 | `keainie component install dxmt`、图形后端 `dxmt` / `auto` | 本机实测：D3D11 特性级别 11_0，64 位和 32 位都通过（[数据](docs/research/graphics-m2.md)） |
 | 真实引擎测试（bgfx，BSD-2，`tools/bgfx-bench`） | 本机实测：D3D11 走 DXMT，64/32 位都通过，每秒约 260 万次绘制；老的 32 位程序如果用 x87 浮点，在 Rosetta 下会慢很多；查出 DXMT 一个让窗口吞吐量减半的 bug，默认装的 Keainie 版 DXMT（[dxmt-v0.81-k1](https://github.com/LexZeon/keainie/releases/tag/dxmt-v0.81-k1)，官方源码加补丁，CI 构建）实测 56 → 98 fps（[数据](docs/research/bgfx-d3d11.md)） |
 | D3D9、D3D12、Steam、界面、MCP | 未开始，见 [路线图](docs/ROADMAP.md) |

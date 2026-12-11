@@ -9,7 +9,6 @@
 | B19 | macOS 28 测试版（预计 2027 年 6 月）出来后，实测 x86_64 Keainie Wine 还能不能跑，弄清「老游戏」例外怎么界定 | 5 | 1 | — | 等 2027 年 6 月 |
 | B18 | 为原生 ARM64 做准备：跟踪上游 Wine ARM64 macOS 和 FEX，CrossOver 27 源码一发布就评估（运行时已经记录架构；DXMT 还没有 ARM64 版） | 4 | 3 | — | 等待（上游、CrossOver 27、entitlement，见 NEEDS_YOU） |
 | B16 | 出图 120 fps 上限：原生 Metal 程序同样是 120（窗口、盖满屏幕、开关垂直同步、display link 都一样），是 macOS 合成器的限制，不是 Keainie 的问题。剩下：前台应用、原生全屏时会不会解除（要有人点窗口，见 graphics-m2.md 的手动测法） | 2 | 1 | — | 等手动验证 |
-| B9a | Keainie Wine 带上 winegstreamer：本机构建已验证（MP4/WMV 64/32 位全过）；等 CI 发布 k3，钉成默认，发布包复测（ADR 0027） | 4 | 1 | 4.0 | 进行中（等 CI） |
 | B11 | CI 冒烟：在 CI 上用 Keainie Wine 跑 `cmd` 和探针 | 2 | 2 | 1.0 | 待做 |
 | B6 | 依赖库从源码构建，不再借用官方构建的 dylib | 3 | 4 | 0.8 | 待做 |
 | B12 | M3 启动器 / Steam | — | — | — | 等顾问对 M3/M4/M5 推迟的意见 |
@@ -39,3 +38,4 @@
 - B9b、B9c GStreamer 组件：component install gstreamer（pkgutil 解开、ditto 只留 x86_64、预建插件索引），启动时自动设环境变量，doctor 加 media 检查：41679a5
 - B28 下载缓存：运行时和组件装好后删掉下载包；加 `keainie cache clean`（本机清出 680 MB）：48b75a4
 - B20 RpcSs 40 秒：根本原因是两个 services.exe；env create 改用不带参数的 wineboot，14～16 秒 → 约 7 秒（ADR 0029）：fe07a18
+- B9a Keainie Wine k3 带 winegstreamer，钉成默认，发布包复测通过：本轮提交

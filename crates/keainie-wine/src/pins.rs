@@ -23,9 +23,10 @@ pub const OFFICIAL_PREFIX: &str = "https://github.com/Gcenx/macOS_Wine_builds/re
 /// Keainie 自建 Wine 的下载地址前缀（CI 推送 `wine-cx*` 标签时发布，见 .github/workflows/wine.yml）。
 pub const KEAINIE_PREFIX: &str = "https://github.com/LexZeon/keainie/releases/download/wine-cx";
 
-/// 默认运行时：Keainie Wine（DXMT + msync，ADR 0013、0016；k2 起 32 位部分用 SSE 做浮点，ADR 0023）。
+/// 默认运行时：Keainie Wine（DXMT + msync，ADR 0013、0016；k2 起 32 位部分用 SSE 做浮点，ADR 0023；
+/// k3 起带 winegstreamer，装上 GStreamer 组件就能放视频，ADR 0027）。
 /// 装它时会先装好它依赖的官方构建。已有环境不会自动换到新版本，用 `env set --runtime` 换。
-pub const DEFAULT: &str = "keainie-wine-cx26.3.0-k2";
+pub const DEFAULT: &str = "keainie-wine-cx26.3.0-k3";
 
 pub const PINS: &[Pin] = &[
     Pin {
@@ -65,6 +66,16 @@ pub const PINS: &[Pin] = &[
                32 位部分用 SSE 做浮点（老游戏常用的 d3dx9、msvcrt 数学函数快几十到几百倍）",
         deps_from: Some("wine-stable-11.0_1"),
     },
+    Pin {
+        id: "keainie-wine-cx26.3.0-k3",
+        version: "cx26.3.0-k3",
+        url: "https://github.com/LexZeon/keainie/releases/download/wine-cx26.3.0-k3/keainie-wine-cx26.3.0-k3.tar.xz",
+        sha256: "107dcd63bad9b78d7358fd942bbb8c0cb3e07fdd9bdd431e75706f9a21f958f5",
+        size_bytes: 78_953_480,
+        note: "Keainie Wine：从 CrossOver 26.3.0 的 LGPL 源码自建（基于 Wine 11.0），支持 DXMT（D3D10/11 → Metal）和 msync；\
+               32 位部分用 SSE 做浮点；带 winegstreamer（装上 GStreamer 组件后能放游戏里的视频）",
+        deps_from: Some("wine-stable-11.0_1"),
+    },
 ];
 
 pub fn find(id: &str) -> Option<&'static Pin> {
@@ -85,7 +96,7 @@ mod tests {
         assert!(find(DEFAULT).is_some());
         let k = find("keainie-wine-cx26.3.0-k1").unwrap();
         assert_eq!(download_bytes(k), 78_252_952 + 185_303_032);
-        assert_eq!(download_bytes(find(DEFAULT).unwrap()), 78_609_360 + 185_303_032);
+        assert_eq!(download_bytes(find(DEFAULT).unwrap()), 78_953_480 + 185_303_032);
         assert_eq!(download_bytes(find("wine-stable-11.0_1").unwrap()), 185_303_032);
         for p in PINS {
             match p.deps_from {
