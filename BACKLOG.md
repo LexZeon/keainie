@@ -13,8 +13,8 @@
 | B50f | （可选，用户打开开关才做）用 Mac 版 Steam 官方的「添加非 Steam 游戏」把这些启动图标加进 Mac 版 Steam 的库，显示「开始游戏」按钮，点了由 Keainie 运行。直接写 userdata/*/config/shortcuts.vdf 只能在 Mac 版 Steam 退出时写、先备份，并且先在「等用户」里请用户同意；不写文件就教用户手动添加。依赖 B50e | 3 | 2 | 1.5 | 等用户同意（NEEDS_YOU 3）；不同意就只写手动添加的说明 |
 | B60 | 安装包装完以后（按产品名建环境、按导入表选图形后端已在 B50a 做了），在 ~/Applications/Keainie/ 下生成 Mac 应用入口（图标从 exe 里取）；.iso 用 hdiutil 挂载找 setup，压缩包里的 exe「解压并运行」。在 `keainie open` 上做 | 4 | 3 | 1.3 | 待做 |
 | B80b | 用户重点（B80 的后半）：像虚拟机那样整块 Windows 桌面全屏（Wine 的虚拟桌面 explorer /desktop，配 B70 的 Windows 外壳更像「有界面的 Windows」）：先实测虚拟桌面窗口能不能 macOS 原生全屏、分辨率跟不跟屏幕、性能有没有损失，再定要不要做成环境设置 | 4 | 3 | 1.3 | 待做 |
-| B76 | 用户重点：测绝区零（Steam appid 4162040，免费，D3D11，75 GB＋进游戏约 5 GB；反作弊 HoYoKProtect，GamingOnLinux 说 Proton 下能玩）。在用户已登录的 Windows 版 Steam 里装（用户点安装、同意 HoYoverse 的协议、登录 HoYoverse 账号），装好建启动器、启动到登录界面，记 StateFlags、画面、反作弊的反应；反作弊报错、要装驱动、闪退就停，记下现象，不反复试，不改文件、不加参数、不改注册表绕过；装好后看游戏文件夹里 HoYoKProtect 的文件名，加进「只提醒」（像 VAC），实测后再定拒绝还是提醒；用户第一次登录前一句话说清封号风险（顾问审查 e630e2d）。进展：已下载安装（83 GB）；HoYoKProtect 只提醒（ADR 0082）；steam sync 建了启动器；按启动器启动后 Steam 停在「Grab a controller」提示框，Wine 的窗口我点不了，等用户点 OK、自己决定要不要登录 | 5 | 2 | 2.5 | HoYoPlay 白屏已修（ADR 0084），等用户点 Start Game、登录 |
 | B86 | **用户重点**：手柄和键盘都能用，系统层面做（不按游戏逐个调）：同时支持两种输入的游戏，接上手柄就能用手柄、键盘鼠标照样能用。先实测 Wine 在 Mac 上认不认手柄（winebus 走 IOHID/SDL，XInput、DirectInput、Steam Input 各一遍），再看 Steam「Grab a controller」提示怎么不打扰用户。用户接了手柄供测试 | 5 | 3 | 1.7 | 待做 |
+| B87 | （用户决定前不做）绝区零的 HoYoKProtect 驱动在 Wine 里加载失败（`initDriver Failed: Error [4,1114,0]`，随后 MHYPBase.dll 崩溃，ADR 0085）。可以像 Proton 那样补 Wine 的 ntoskrnl 内核接口让驱动正常加载（不是绕过），但封号风险没人能保证，要用户本人点头 | 3 | 4 | 0.8 | 等用户决定 |
 | B85 | 补丁 0003 按特征认 Chromium 程序：浏览器进程的 exe 旁边有 `chrome_elf.dll` 或 `libcef.dll` 就加 `--in-process-gpu`，名单只留作例外（Epic、EA、育碧、战网的启动器都是 Chromium，逐个登记跟不上）。和 B72 一起发 k6（ADR 0084） | 4 | 2 | 2.0 | 待做 |
 | B61b | 共享文件夹（B61 后续，ADR 0075）：新环境没有整盘 Z: 以后，把 Mac 上的文件交给 Windows 程序要放到程序旁边或 C 盘。做一个固定的共享文件夹映射成盘符（放哪、叫什么要定），或者 `keainie open <文件> --with <程序>` 把文件所在的文件夹映射好再交给程序 | 3 | 2 | 1.5 | 待做 |
 | B62 | 用户看得见的 CrossOver、CodeWeavers 字样（`wine --version`、版本资源、注册表键名、窗口标题、崩溃对话框）换成中性说法，来源说明只留在 SOURCE.txt 和文档里（LEGAL.md 承诺不用 CrossOver 商标）（顾问 3b） | 4 | 3 | 1.3 | 待做 |
@@ -33,6 +33,8 @@
 | B12 | M3 启动器 / Steam | — | — | — | 顾问一直没回复；按授权自主推进，先做 B30 |
 
 ## 已完成
+
+- B76（用户重点，测绝区零）：下载安装 83 GB；HoYoKProtect 只提醒（ADR 0082，70188ae）；HoYoPlay 白屏修好（ADR 0084，6024acd）；游戏出画面后反作弊驱动加载失败、闪退，按约定停下，提示改成「现在玩不了」（ADR 0085）
 
 - 自建 Wine + DXMT，D3D11 本机跑通：3921e7a
 - B3 D3D9 路线：探针实测，暂时留在 wined3d（ADR 0008）：51a16c4

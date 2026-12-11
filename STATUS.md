@@ -140,3 +140,4 @@
 | 2026-12-11 | B76 准备：绝区零下载安装完（83 GB，StateFlags 4）。HoYoKProtect.sys 在 games/ZenlessZoneZero Game/ 下面，原来的检查认不出；加「只提醒」一类（inspect、open、steam sync 都提醒，照样能用），不提任何绕过 | [ADR 0082](docs/adr/0082-remind-only-anti-cheat.md) |
 | 2026-12-11 | B76：steam sync 给 CS2 和绝区零建了启动器（绝区零带 HoYoKProtect 提醒）。用绝区零的启动器按正常流程启动：Steam 弹出「Grab a controller and kick back!」提示（只有 OK），还没有绝区零的进程。Windows 版 Steam 的窗口不在电脑操作能授权的 App 里，点不了，也不用脚本绕过；写进 NEEDS_YOU 4（附封号风险提醒），后台看着它的进程 | — |
 | 2026-12-11 | B76：用户点掉提示后 HoYoPlay 启动器白屏（DXMT 不支持跨进程交换链）。把 HYP.exe 登记进 InProcessGpu（环境设置第 4 版），重开后启动器正常显示；按特征自动认记成 B85。用户要手柄和键盘都能用（系统层面），记成 B86（重点） | [ADR 0084](docs/adr/0084-hoyoplay-in-process-gpu.md) |
+| 2026-12-11 | B76 收尾：用户点 Start Game，游戏出了画面（DXMT），约 6 秒后 HoYoKProtect 驱动加载失败（initDriver Failed 1114），MHYPBase.dll 崩溃，12 秒退出。按约定停下不重试；提示改成「现在玩不了」；让驱动在 Wine 里加载记成 B87，等用户决定 | [ADR 0085](docs/adr/0085-zzz-anti-cheat-driver-fails.md) |

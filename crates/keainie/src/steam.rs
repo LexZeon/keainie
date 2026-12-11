@@ -190,11 +190,11 @@ fn read_manifest(lib: &Path, acf: &Path) -> Option<Manifest> {
     Some(Manifest::Installed(Game { appid, name, dir, exe, anti_cheat, anti_cheat_remind }))
 }
 
-/// 只提醒的反作弊的提示（ADR 0082）：只说风险，不提任何绕过的办法（docs/LEGAL.md）。
+/// 只提醒的反作弊的提示（ADR 0082、0085）：说实测结果，不提任何绕过的办法（docs/LEGAL.md）。
 pub fn remind_note(game: &str, found: &[&str]) -> String {
     format!(
-        "{game} 带 {} 反作弊（内核驱动）：在 Wine 里能不能进游戏、会不会被当成异常封号，现在都不确定。\
-         Keainie 不做任何绕过；第一次登录前请自己决定要不要冒这个险",
+        "{game} 带 {} 反作弊（内核驱动）。实测（2026-12，绝区零）：反作弊驱动在 Wine 里加载失败，\
+         游戏启动十几秒后闪退，现在玩不了。Keainie 不做任何绕过；以后能玩了会写在更新说明里",
         found.join("、")
     )
 }
@@ -564,7 +564,11 @@ mod tests {
         let r = sync(&home, "st", &folder, Path::new("/opt/keainie"), true, false).unwrap();
         assert!(r.created.iter().any(|i| i.appid == 4162040), "只提醒，照样建启动器");
         let note = r.notes.iter().find(|n| n.contains("HoYoKProtect")).expect("要有专门的提醒");
-        assert!(note.contains("Zenless Zone Zero") && note.contains("封号") && note.contains("不做任何绕过"), "{note}");
+        // 实测结果（ADR 0085）：驱动加载失败、闪退，直接说现在玩不了，免得用户白等
+        assert!(
+            note.contains("Zenless Zone Zero") && note.contains("玩不了") && note.contains("不做任何绕过"),
+            "{note}"
+        );
         std::fs::remove_dir_all(&root).unwrap();
     }
 
