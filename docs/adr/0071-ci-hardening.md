@@ -39,7 +39,6 @@ Wine、DXMT 的 Actions 产物只有二进制包；公开仓库的 Actions 产�
 - ci.yml、smoke.yml 推送后由 CI 自己验证；wine.yml、dxmt.yml 的新作业结构等下一次发布（B72 的 k6）或手动运行时验证。
 
 ## 没做的
-- action 升到最新大版本（checkout v7、cache v6、upload-artifact v7、download-artifact v8，Node 24）：
-  各自的变更说明要逐个看，记为 B73。
+- action 升到最新大版本（Node 24）：已在 [ADR 0072](0072-actions-node24.md) 做了。
 - Dependabot 自动提 PR 更新这些哈希：顾问建议只对 github-actions 开、每月一组、不自动合并。它会在公开仓库里定期自动开 PR，
   属于常设的自动化配置，等用户本人同意（NEEDS_YOU）。

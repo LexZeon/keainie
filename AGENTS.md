@@ -191,4 +191,5 @@ keainie component install gstreamer --json   # GStreamer 1.28.9 官方 macOS 包
 - 性能相关的改动必须附带改动前后的实测数字。
 - 提交前：`cargo fmt --all`、`cargo clippy --all-targets -- -D warnings`、`cargo test --all`、`cargo deny check`。
   Rust 版本钉在 `rust-toolchain.toml`（升级时改它）。改 `.github/workflows/` 后跑 `actionlint`；workflow 默认只读，
-  要写权限的只放在单独的发布作业里，action 钉提交哈希（ADR 0071）。
+  要写权限的只放在单独的发布作业里，action 钉提交哈希（ADR 0071）；升级 action 时用 `git ls-remote` 和 `gh api` 两边核对哈希，
+  确认 action.yml 不是已经弃用的 node 版本，再改 ADR 0072 的表。

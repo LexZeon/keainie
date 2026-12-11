@@ -14,7 +14,7 @@
 
 ## 等用户
 
-- 不急：要不要加入 Apple Developer Program（2027 年中之前定；Keainie.app 要发给别人用时需要它签名和公证，B50b）；可选：去 DXMT 的 Discord 报告帧延迟 bug；可选：要不要把 Steam 游戏加进 Mac 版 Steam 的库（B50f，改 shortcuts.vdf）；可选：要不要开 Dependabot 自动提 PR 更新 action 版本（B73）。
+- 不急：要不要加入 Apple Developer Program（2027 年中之前定；Keainie.app 要发给别人用时需要它签名和公证，B50b）；可选：去 DXMT 的 Discord 报告帧延迟 bug；可选：要不要把 Steam 游戏加进 Mac 版 Steam 的库（B50f，改 shortcuts.vdf）；可选：要不要开 Dependabot 自动提 PR 更新 action 版本（B74）。
 - GitHub 往来：issue #1，最后读到的评论：无。
 
 ## 当前
@@ -111,3 +111,4 @@
 | 2026-12-11 | 顾问审查 da7ecfa：Steam 正在重写的 appmanifest 读到一半解析不了时，按文件名的 appid 当成「在忙」，启动器只留不删。截断、半截、非 UTF-8 三种测试改前失败、改后通过 | [ADR 0070](docs/adr/0070-steam-sync-safety.md) |
 | 2026-12-11 | B58 CI 加固：四个 workflow 默认只读；Wine、DXMT 发布拆成单独的发布作业（只有它能写，先核对 sha256），Actions 产物带对应源码包；action 钉提交哈希、checkout 不留凭据；cargo-deny 查全部四项（加了安全公告、禁用规则），crate 标 publish = false；钉 Rust 1.100.1。actionlint 通过，发布脚本本机演练过（改一个字节就拒绝发布） | [ADR 0071](docs/adr/0071-ci-hardening.md) |
 | 2026-12-11 | 顾问审查 50c2263：Wine 发布作业按构建脚本钉死的 CX_SHA256 再核对 CrossOver 源码包后才上传（本机演练：不对、缺失都拒绝）；wine.yml、build-wine.sh 里的「官方 Wine 构建」改成 Gcenx 构建（会写进发布说明和 SOURCE.txt）。B73 按顾问意见提前，Dependabot 等用户同意 | [ADR 0071](docs/adr/0071-ci-hardening.md) |
+| 2026-12-11 | B73：CI 的注解确认 checkout、cache 的 v4 声明 Node 20、被强制在 Node 24 上运行；四个 action 升到 node24 的最新版本（checkout v7.0.1、cache v6.1.0、upload-artifact v7.0.2、download-artifact v8.0.2），逐个看过不兼容改动都碰不到我们的用法，哈希用 ls-remote 和 API 两边核对。Dependabot 改记 B74，等用户同意 | [ADR 0072](docs/adr/0072-actions-node24.md) |

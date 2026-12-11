@@ -74,4 +74,5 @@
 | [0068](0068-in-process-gpu-after-program.md) | 补丁 0003：--in-process-gpu 插在程序名后面，不加在命令行末尾 | 已采纳 |
 | [0069](0069-steam-game-launchers.md) | Windows 版 Steam 装好的游戏，在 Mac 上各有一个启动器 | 已采纳（0070 修订） |
 | [0070](0070-steam-sync-safety.md) | Steam 启动器同步：更新中、库没接上时不删，同步排队 | 已采纳 |
-| [0071](0071-ci-hardening.md) | CI 加固：默认只读、发布单独一个作业、action 钉提交哈希、钉 Rust 版本 | 已采纳 |
+| [0071](0071-ci-hardening.md) | CI 加固：默认只读、发布单独一个作业、action 钉提交哈希、钉 Rust 版本 | 已采纳（action 版本见 0072） |
+| [0072](0072-actions-node24.md) | GitHub action 升到 Node 24 的大版本 | 已采纳 |
