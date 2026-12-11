@@ -627,15 +627,9 @@ fn real_main() -> Result<ExitCode> {
             if json {
                 println!("{}", serde_json::to_string_pretty(&plan)?);
             } else if !dry_run && !no_launch {
-                let prefix = EnvConfig::prefix_dir(&home.env_dir(&plan.env)?);
-                let l = plan.launch(&prefix)?;
-                let args: Vec<&str> = l.args.iter().map(String::as_str).collect();
-                let installer = plan.kind == open::Kind::Msi || plan.inspection.as_ref().is_some_and(|i| i.installer());
-                if create_launcher && !installer {
-                    eprintln!("未识别为安装包，这次只运行程序");
-                }
-                post_install::run(&home, &plan.env, create_launcher && installer, launcher::dir, || {
-                    run_program_in(&home, &plan.env, &l.program, &args, l.cwd, events)
+                post_install::launch(&home, &plan, create_launcher, |command| {
+                    let args: Vec<&str> = command.args.iter().map(String::as_str).collect();
+                    run_program_in(&home, &plan.env, &command.program, &args, command.cwd, events)
                 })?;
             } else if no_launch {
                 println!("环境 {} 准备好了，再运行一次 keainie open '{}' 就会启动", plan.env, plan.program.display());

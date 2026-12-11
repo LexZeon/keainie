@@ -9,8 +9,24 @@ use keainie_core::{pe, winpath, EnvConfig, Home};
 
 use crate::{launcher, open};
 
+/// 按 open 已选好的环境和计划启动，安装成功时按用户开关创建应用入口。
+pub fn launch(
+    home: &Home,
+    plan: &open::Plan,
+    create_launcher: bool,
+    run_program: impl FnOnce(open::Launch) -> Result<()>,
+) -> Result<()> {
+    let prefix = EnvConfig::prefix_dir(&home.env_dir(&plan.env)?);
+    let command = plan.launch(&prefix)?;
+    let installer = plan.kind == open::Kind::Msi || plan.inspection.as_ref().is_some_and(|i| i.installer());
+    if create_launcher && !installer {
+        eprintln!("未识别为安装包，这次只运行程序");
+    }
+    run(home, &plan.env, create_launcher && installer, launcher::dir, || run_program(command))
+}
+
 /// 开关关着时直接运行。安装成功后才发布 App，生成入口失败不改变安装程序的结果。
-pub fn run(
+fn run(
     home: &Home,
     env: &str,
     enabled: bool,
@@ -127,6 +143,83 @@ mod tests {
         data[0x98..0x9a].copy_from_slice(&0x20bu16.to_le_bytes());
         data[0x98 + 68] = 2;
         data
+    }
+
+    #[test]
+    fn opens_msi_and_preserves_existing_apps() -> Result<()> {
+        // 子测试拥有自己的 HOME，真正的 launcher::dir 只能指向本轮临时目录。
+        let child_flag = "KEAINIE_TEST_OPEN_MSI_CHILD";
+        if std::env::var_os(child_flag).is_none() {
+            let root = std::env::temp_dir().join(format!("keainie-open-msi-{}", std::process::id()));
+            fs::create_dir(&root)?;
+            let output = std::process::Command::new(std::env::current_exe()?)
+                .args(["--exact", "post_install::tests::opens_msi_and_preserves_existing_apps", "--nocapture"])
+                .env(child_flag, "1")
+                .env("HOME", &root)
+                .env("KEAINIE_HOME", root.join("data"))
+                .env("TMPDIR", &root)
+                .output()?;
+            fs::remove_dir_all(&root)?;
+            assert!(
+                output.status.success(),
+                "{}{}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            );
+            return Ok(());
+        }
+
+        let root = std::env::temp_dir().canonicalize()?;
+        assert!(root.file_name().is_some_and(|name| name.as_encoded_bytes().starts_with(b"keainie-open-msi-")));
+        assert_eq!(PathBuf::from(std::env::var_os("HOME").unwrap()).canonicalize()?, root);
+        let home = Home::at(root.join("data"));
+        let runtime = home.runtimes().join(keainie_wine::pins::DEFAULT);
+        fs::create_dir_all(&runtime)?;
+        fs::write(runtime.join(keainie_core::runtime::MANIFEST_FILE), [])?;
+        let msi = root.join("My Application.msi");
+        fs::write(&msi, [])?;
+        let plan = open::plan(&home, &msi, true, None)?;
+        assert_eq!(plan.kind, open::Kind::Msi);
+        let env = home.env_dir(&plan.env)?;
+        fs::create_dir_all(&env)?;
+        EnvConfig::new(&plan.env, keainie_wine::pins::DEFAULT)?.save(&env)?;
+        let prefix = EnvConfig::prefix_dir(&env);
+        let programs = prefix.join("drive_c/Program Files/Example");
+        fs::create_dir_all(&programs)?;
+        fs::create_dir(prefix.join("dosdevices"))?;
+        std::os::unix::fs::symlink("../drive_c", prefix.join("dosdevices/c:"))?;
+
+        let folder = launcher::dir()?;
+        let app = folder.join("Viewer.app");
+        let target = programs.join("Viewer.exe");
+        let installer = |command: open::Launch| -> Result<()> {
+            assert_eq!(command.program, "msiexec");
+            assert_eq!(command.args, ["/i", r"Y:\My Application.msi"]);
+            assert_eq!(command.cwd.as_deref(), Some(root.as_path()));
+            let resolved = winpath::to_mac(&prefix, &command.args[1]).unwrap().canonicalize()?;
+            assert_eq!(resolved, msi);
+            fs::write(&target, gui_pe())?;
+            Ok(())
+        };
+        let err = launch(&home, &plan, true, |command| {
+            installer(command)?;
+            bail!("安装程序退出码 7")
+        })
+        .unwrap_err();
+        assert!(err.to_string().contains("退出码 7"));
+        assert!(!folder.exists());
+        fs::remove_file(&target)?;
+        launch(&home, &plan, true, installer)?;
+        let apps = launcher::list(&folder);
+        assert_eq!(apps.len(), 1);
+        assert_eq!(apps[0].env, plan.env);
+        assert_eq!(apps[0].program, r"C:\Program Files\Example\Viewer.exe");
+        let script = app.join("Contents/MacOS/launch");
+        fs::write(&script, b"existing launcher")?;
+        fs::remove_file(&target)?;
+        launch(&home, &plan, true, installer)?;
+        assert_eq!(fs::read(script)?, b"existing launcher");
+        Ok(())
     }
 
     #[test]
