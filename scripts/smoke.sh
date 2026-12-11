@@ -49,7 +49,7 @@ run_probe() {
         status=bad
     fi
     printf '%-4s %-28s 退出码 %-4s %3ss %s\n' "$status" "$name" "$code" "$((end - start))" \
-        "$([ -n "$log" ] && grep -ahE 'RESULT|fps=' "$log" | tr -d '\r' | tr '\n' ' ' | cut -c1-90)"
+        "$([ -n "$log" ] && grep -ahE 'RESULT|fps=' "$log" | tr -d '\r' | tr '\n' ' ' | cut -c1-160)"
     if [ "$status" = bad ]; then
         [ "$code" -eq 142 ] && echo "    （超时 ${probe_timeout} 秒）"
         [ -n "$out" ] && printf '%s\n' "$out" | tail -5 | sed 's/^/    > /'

@@ -1,0 +1,46 @@
+name: 硬件测试报告 / Hardware report
+description: 在你的 Mac 上跑 scripts/bench.sh，把报告贴在这里（M3 以后的芯片特别欢迎）/ Run scripts/bench.sh on your Mac and paste the report (M3 and later especially welcome)
+title: "[硬件测试报告] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        谢谢你帮 Keainie 在更多芯片上测试！步骤（大约 15 分钟，会弹出几次几秒的窗口）：
+        Thanks for testing Keainie on more chips! Steps (about 15 minutes; a few windows pop up for a few seconds):
+
+        ```sh
+        git clone https://github.com/LexZeon/keainie && cd keainie
+        brew install mingw-w64
+        cargo build --release
+        for p in cpu-probe mshtml-probe crash-probe restart-probe stack-probe d3d9-probe d3d11-probe; do tools/$p/build.sh; done
+        tools/bgfx-bench/build.sh
+        scripts/bench.sh target/release/keainie
+        ```
+
+        报告写在 `bench-report.md`。脚本已经把用户名、电脑名、家目录路径换掉了，贴之前请再看一遍。
+        The report is written to `bench-report.md`. The script removes your user name, computer name and home path; please read it once more before pasting.
+  - type: input
+    id: chip
+    attributes:
+      label: 芯片 / Chip
+      placeholder: Apple M4 Pro
+    validations:
+      required: true
+  - type: textarea
+    id: report
+    attributes:
+      label: 报告（bench-report.md 的全部内容）/ Report (the whole bench-report.md)
+    validations:
+      required: true
+  - type: textarea
+    id: notes
+    attributes:
+      label: 其他情况（可选）/ Anything else (optional)
+      description: 比如外接显示器、低电量模式、同时开着的大程序 / e.g. external display, Low Power Mode, other heavy apps running
+  - type: checkboxes
+    id: privacy
+    attributes:
+      label: 隐私 / Privacy
+      options:
+        - label: 我看过报告，里面没有我不想公开的信息 / I read the report and it contains nothing I don't want to share publicly
+          required: true

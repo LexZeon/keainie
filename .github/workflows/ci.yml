@@ -22,6 +22,8 @@ jobs:
         run: |
           perl -ne 'if (/\$[A-Za-z_]\w*[^\x00-\x7f]/) { print "$ARGV:$.: $_"; $bad = 1 } close ARGV if eof; END { exit($bad ? 1 : 0) }' \
             scripts/*.sh tools/*/*.sh .github/workflows/*.yml
+      - name: bench.sh 的去隐私自测（报告里不能有用户名、电脑名、家目录）
+        run: scripts/bench.sh --self-test
       - run: cargo fmt --all --check
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo test --all

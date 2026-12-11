@@ -193,3 +193,5 @@ keainie component install gstreamer --json   # GStreamer 1.28.9 官方 macOS 包
   Rust 版本钉在 `rust-toolchain.toml`（升级时改它）。改 `.github/workflows/` 后跑 `actionlint`；workflow 默认只读，
   要写权限的只放在单独的发布作业里，action 钉提交哈希（ADR 0071）；升级 action 时用 `git ls-remote` 和 `gh api` 两边核对哈希，
   确认 action.yml 不是已经弃用的 node 版本，再改 ADR 0072 的表。
+- 测一台 Mac 的整体情况：`scripts/bench.sh <keainie> [报告文件]`（冒烟、图形探针、bgfx-bench，不含隐私的报告，ADR 0073）；
+  改了它的去隐私部分要跑 `scripts/bench.sh --self-test`（CI 也跑）。

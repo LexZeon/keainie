@@ -90,6 +90,16 @@ Apple Developer Program 之前，不发预编译的 Keainie.app。
 
 给 agent 的部署说明见 [AGENTS.md](AGENTS.md)，架构见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)。
 
+### 帮忙测别的芯片
+
+Keainie 现在只在 M2 Max 上实测过。有 M3 以后的 Mac（或者别的 M1、M2）的话，跑一下测试脚本，把报告贴进
+[「硬件测试报告」issue](https://github.com/LexZeon/keainie/issues/new?template=hardware-report.yml)，
+不同芯片的结果就能放在一起比（步骤在 issue 模板里；要 mingw-w64，大约 15 分钟）：
+
+```bash
+scripts/bench.sh target/release/keainie   # 报告写在 bench-report.md，用户名、电脑名、家目录路径已经换掉
+```
+
 ## 许可证
 
 MIT。
