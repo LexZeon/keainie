@@ -81,6 +81,13 @@ if want env; then
 fi
 
 if want required; then
+    stamp "keainie inspect 解析默认运行时里所有的 exe 和 dll"
+    default_rt=$("$k" runtime available --json |
+        python3 -I -c 'import json, sys; print(next(p["id"] for p in json.load(sys.stdin)["available"] if p["default"]))')
+    inspect_out=$("$root/tools/wine-checks/inspect-runtime.sh" "$k" "${KEAINIE_HOME:-$HOME/.keainie}/runtimes/$default_rt" 2>&1)
+    inspect_rc=$?
+    printf '%s\n' "$inspect_out" | tail -20
+    [ "$inspect_rc" -eq 0 ] || fail=1
     stamp "必过的探针"
     run_probe 1 0 "cmd /c echo" cmd /c echo smoke-ok
     for a in x86_64 i686; do

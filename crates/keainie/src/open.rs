@@ -62,7 +62,9 @@ pub fn plan(home: &Home, path: &Path) -> Result<Plan> {
     if !pe.gui() {
         notes.push("这是命令行程序：没有窗口，输出写在日志里".into());
     }
-    if let Some(kind) = pe.installer {
+    if inspection.uninstaller {
+        notes.push("看名字是卸载程序：会把程序从这个环境里删掉".into());
+    } else if let Some(kind) = pe.installer {
         notes.push(format!("这是安装程序（{}）：程序会装进这个环境", installer_name(kind)));
     } else if inspection.named_like_installer {
         notes.push("看名字是安装程序：程序会装进这个环境".into());

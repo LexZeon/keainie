@@ -350,7 +350,10 @@ fn real_main() -> Result<ExitCode> {
                 println!("{}", serde_json::to_string_pretty(&i)?);
             } else {
                 println!("{}：{}", i.path.display(), open::describe(&i));
-                if let Some(kind) = i.pe().and_then(|p| p.installer) {
+                let format = i.pe().and_then(|p| p.installer);
+                if i.uninstaller {
+                    println!("  看名字是卸载程序{}", format.map(|f| format!("（{f} 格式）")).unwrap_or_default());
+                } else if let Some(kind) = format {
                     println!("  安装包：{kind}");
                 } else if i.named_like_installer {
                     println!("  看名字像安装程序");

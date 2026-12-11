@@ -8,7 +8,7 @@
 |---|---|---|---|---|---|
 | B67 | `doctor` 的 `host` 报 GPU：型号、核数、支持的 Metal 版本（`system_profiler SPDisplaysDataType -json`），不同芯片的测试结果才能比（M3+ 手册） | 3 | 1 | 3.0 | 待做 |
 | B68 | `scripts/bench.sh`：跑冒烟和图形测试，输出带芯片信息、不含隐私的报告；GitHub「硬件测试报告」issue 模板，让有 M3 以后 Mac 的人能贡献结果（M3+ 手册） | 4 | 2 | 2.0 | 待做 |
-| B69 | 显卡逆向这条线（给 KosmicKrisp、Asahi 贡献）：按 docs/reverse-engineering-policy.md，先用公开的 Metal API 测行为，每开始一项先写 ADR；排在主线之后（用户同意，ADR 0048） | 3 | 5 | 0.6 | 等主线 |
+| B69 | 显卡逆向这条线（给 KosmicKrisp、Asahi 贡献）：按 docs/reverse-engineering-policy.md，只做黑盒（公开的 Metal API 测行为，Apple 的显卡相关程序一律不反汇编，ADR 0049），每开始一项先写 ADR；排在主线之后（用户同意，ADR 0048） | 3 | 5 | 0.6 | 等主线 |
 | B53 | 补丁 0003 把 ` --in-process-gpu` 加在命令行末尾，命令行里有 ` -- ` 时会失效：改成插在程序路径后面（注意带引号的路径），加测试；随下一个 Keainie Wine（顾问 3c） | 3 | 1 | 3.0 | 待做 |
 | B54 | LEGAL.md 补 GStreamer 一节：组件在用户机器上从官网下载、我们不分发，子包清单（不要 codecs-gpl）；codecs-restricted、libav 里有可能受专利限制的解码器，只在明确 install 时装，doctor 只提示；用 DYLD_PRINT_LIBRARIES 确认 libintl、glib 只加载一份（顾问 3d） | 3 | 1 | 3.0 | 待做 |
 | B56 | `env set --runtime` 从新版换回旧版（wineboot 不会降级）时提示或要求 `--force`；顺带把 main.rs 里跑到 apply_env_set 上面的注释挪回去（顾问 4） | 3 | 1 | 3.0 | 待做 |
@@ -83,3 +83,4 @@
 - B55 MCP 的总说明、`run` 的说明和结果里标明程序的输出、日志是不可信的数据（ADR 0044）：本轮提交
 - B51 32 位栈对齐：Wine 本来就用 `-mpreferred-stack-boundary=2`，702 个文件扫描 0 个漏对齐，歪着栈调用 msvcrt、ucrtbase、msvcr100、d3dx9、D3D9 全部正常，Rosetta 对没对齐的 SSE 访问不报错；不加 -mstackrealign；探针进 smoke.sh（ADR 0046）：本轮提交
 - B50a `keainie open <exe>` 和 `keainie inspect`：自己写的 PE 解析（架构、导入表、版本信息、安装包标记），自动选环境（程序在哪个环境里、以前打开过、新建）、按导入表选图形后端、第一次用时自动装运行时和 DXMT，反作弊、DLL、16 位、ARM 程序说明原因不打开；`run` 的当前目录改成程序的文件夹；MCP 加 inspect、open（ADR 0047）：本轮提交
+- 顾问审查 B50a：uninstall.exe 不再当成安装程序（加 uninstaller）；冒烟测试加「inspect 解析默认运行时里所有 exe 和 dll」（1415 个，0 个不对）；逆向规矩收紧成只做黑盒（ADR 0049）：本轮提交

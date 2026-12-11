@@ -447,8 +447,11 @@ pub struct Inspection {
     pub exe: Exe,
     /// 认出来的反作弊：EasyAntiCheat、BattlEye、nProtect GameGuard、XIGNCODE3。
     pub anti_cheat: Vec<&'static str>,
-    /// 从文件名看像安装程序（setup、install）。文件头里认出来的安装包在 `installer`。
+    /// 从文件名看像安装程序（setup、install）。文件头里认出来的安装包格式在 `installer`。
     pub named_like_installer: bool,
+    /// 从文件名看是卸载程序（uninstall、uninst、Inno 的 unins000）。卸载程序常和安装程序是同一种格式
+    /// （Steam 的 uninstall.exe 也是 NSIS），这时不算安装程序。
+    pub uninstaller: bool,
     /// 从导入表看出来的图形接口。
     pub graphics_apis: Vec<&'static str>,
 }
@@ -462,7 +465,7 @@ impl Inspection {
     }
 
     pub fn installer(&self) -> bool {
-        self.pe().is_some_and(|p| p.installer.is_some()) || self.named_like_installer
+        !self.uninstaller && (self.pe().is_some_and(|p| p.installer.is_some()) || self.named_like_installer)
     }
 }
 
@@ -473,10 +476,12 @@ pub fn inspect(path: &Path) -> Result<Inspection> {
         Exe::Pe(p) => p.graphics_apis(),
         _ => Vec::new(),
     };
+    let uninstaller = stem.starts_with("unins") || stem.contains("uninst");
     Ok(Inspection {
         path: path.to_path_buf(),
         anti_cheat: anti_cheat(path),
-        named_like_installer: ["setup", "install"].iter().any(|w| stem.contains(w)),
+        named_like_installer: !uninstaller && ["setup", "install"].iter().any(|w| stem.contains(w)),
+        uninstaller,
         graphics_apis,
         exe,
     })
@@ -807,7 +812,17 @@ mod tests {
         let setup = root.join("Other").join("MyGame-Setup.exe");
         std::fs::write(&setup, Fake::default().build()).unwrap();
         let i = inspect(&setup).unwrap();
-        assert!(i.named_like_installer && i.installer() && i.anti_cheat.is_empty());
+        assert!(i.named_like_installer && i.installer() && !i.uninstaller && i.anti_cheat.is_empty());
+        // 卸载程序不算安装程序，哪怕文件头是安装包格式（Steam 的 uninstall.exe 是 NSIS）
+        let mut overlay = vec![0u8; 1024];
+        overlay[4..20].copy_from_slice(b"\xef\xbe\xad\xdeNullsoftInst");
+        for name in ["uninstall.exe", "Uninstall Game.exe", "unins000.exe", "uninst.exe"] {
+            let p = root.join("Other").join(name);
+            std::fs::write(&p, Fake { overlay: overlay.clone(), ..Default::default() }.build()).unwrap();
+            let i = inspect(&p).unwrap();
+            assert!(i.uninstaller && !i.named_like_installer && !i.installer(), "{name}");
+            assert_eq!(i.pe().unwrap().installer, Some("nsis"), "{name}");
+        }
         let _ = std::fs::remove_dir_all(&root);
     }
 }
