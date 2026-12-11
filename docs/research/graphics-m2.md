@@ -40,6 +40,7 @@ DXMT v0.81 的 `src/winemetal/unix/winemetal_unix.c`（`_CreateMetalViewFromHWND
 ## msync
 
 - 上游 Wine 和官方 macOS 构建都不带 msync。
+- CrossOver 的 msync 要求进程和 wineserver 的 `WINEMSYNC` 一致，否则进程启动时直接退出；Keainie 的补丁 0002 让进程跟随服务端（[ADR 0011](../adr/0011-msync-follows-running-wineserver.md)）。
 - **CrossOver 26 基于 Wine 11.0，Mac 上自带 MSync，不再带 ESync**（CodeWeavers 公告；Phoronix「CrossOver 26 Released」）。
 
 ## CrossOver 的 LGPL 源码

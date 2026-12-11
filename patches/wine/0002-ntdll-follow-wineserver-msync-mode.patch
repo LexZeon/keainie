@@ -1,0 +1,91 @@
+From: Keainie contributors
+Subject: [PATCH] ntdll: Follow the running wineserver's msync mode instead of exiting.
+
+With msync, a wineserver is started either with or without WINEMSYNC and keeps
+that mode until it exits. A process whose WINEMSYNC differs from the running
+server used to exit(1) at startup: "Failed bootstrap_look_up" when it wanted
+msync, or "Server is running with WINEMSYNC" when it did not. With the default
+WINEDEBUG=-all nothing was printed, so the program just failed with exit code 1.
+This happens, for example, when a plain `wine` command left a server running
+in the prefix and a launcher then starts a game with WINEMSYNC=1.
+
+msync_init() runs before the process makes any synchronization call, so it can
+safely switch to the server's mode. It prints one line to stderr when it does.
+
+License: LGPL-2.1-or-later, the same as the file it changes.
+---
+--- a/dlls/ntdll/unix/msync.c
++++ b/dlls/ntdll/unix/msync.c
+@@ -413,17 +413,33 @@
+ 
+     return STATUS_SUCCESS;
+ }
++
++/* Keainie: file scope, so that msync_init() can follow the running wineserver. */
++static int do_msync_cached = -1;
+ 
+ int do_msync(void)
+ {
+-    static int do_msync_cached = -1;
+-
+     if (do_msync_cached == -1)
+         do_msync_cached = getenv("WINEMSYNC") && atoi(getenv("WINEMSYNC"));
+ 
+     return do_msync_cached;
+ }
++
++/* Keainie: whether the running wineserver was started with WINEMSYNC.
++ * A server without msync has no in-process alert object and fails this request. */
++static BOOL server_uses_msync(void)
++{
++    NTSTATUS ret;
+ 
++    SERVER_START_REQ( get_inproc_alert_fd )
++    {
++        ret = wine_server_call( req );
++    }
++    SERVER_END_REQ;
++
++    return ret != STATUS_INVALID_PARAMETER;
++}
++
+ static const mach_vm_size_t shm_tid_size = 64 * 1024 * 1024; /* 64 MB to index 24 bit tids */
+ static void **shm_addrs;
+ static int shm_addrs_size;  /* length of the allocated shm_addrs array */
+@@ -584,23 +600,23 @@
+     void *dlhandle = dlopen( NULL, RTLD_NOW );
+     char message_port_name[28];
+ 
++    /* Keainie: the server's mode cannot change while it runs, so a process whose
++     * WINEMSYNC differs follows the server instead of exiting. msync_init() runs
++     * before this process makes any synchronization call, so switching here is safe. */
+     if (!do_msync())
+     {
+-        /* make sure the server isn't running with WINEMSYNC */
+-        NTSTATUS ret;
+-
+-        SERVER_START_REQ( get_inproc_alert_fd )
++        if (!server_uses_msync())
+         {
+-            ret = wine_server_call( req );
+-        }
+-        SERVER_END_REQ;
+-
+-        if (ret != STATUS_INVALID_PARAMETER)
+-        {
+-            ERR("Server is running with WINEMSYNC but this process is not, please enable WINEMSYNC or restart wineserver.\n");
+-            exit(1);
++            dlclose( dlhandle );
++            return;
+         }
+-
++        fprintf( stderr, "msync: wineserver is running with WINEMSYNC, enabling msync for this process too.\n" );
++        do_msync_cached = 1;
++    }
++    else if (!server_uses_msync())
++    {
++        fprintf( stderr, "msync: wineserver is running without WINEMSYNC, this process uses server synchronization.\n" );
++        do_msync_cached = 0;
+         dlclose( dlhandle );
+         return;
+     }

@@ -8,3 +8,4 @@
 | 补丁 | 作用 |
 |---|---|
 | 0001-ntdll-add-WINEDLLPATH_PREPEND | 新增环境变量 `WINEDLLPATH_PREPEND`，列出的目录排在 Wine 自带目录前面。用来按环境选用 DXMT 这类以 builtin 方式构建的替代 DLL |
+| 0002-ntdll-follow-wineserver-msync-mode | 进程的 `WINEMSYNC` 和正在运行的 wineserver 不一致时，跟随服务端，不再直接退出（原来退出码 1，默认日志里什么都没有） |

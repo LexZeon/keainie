@@ -14,3 +14,4 @@
 | [0008](0008-d3d9-stays-on-wined3d.md) | D3D9 暂时留在 wined3d | 已采纳 |
 | [0009](0009-versioned-prefix-settings-no-crash-dialog.md) | 环境设置按版本补齐；第一版关掉崩溃对话框 | 已采纳 |
 | [0010](0010-offscreen-throughput-for-perf-comparisons.md) | 性能对比用离屏吞吐量，出图帧率只作参考 | 已采纳 |
+| [0011](0011-msync-follows-running-wineserver.md) | msync 跟随正在运行的 wineserver（Wine 补丁 0002） | 已采纳 |

@@ -24,3 +24,4 @@
 | 2026-12-11 | D3D9 暂时留在 wined3d（实测 SM3.0，约 3000 fps；官方 Wine 32 位偶发启动崩溃） | [ADR 0008](docs/adr/0008-d3d9-stays-on-wined3d.md) |
 | 2026-12-11 | 环境设置按版本补齐，第一版关掉崩溃对话框（崩溃后 1～2 秒返回，原来一直卡住） | [ADR 0009](docs/adr/0009-versioned-prefix-settings-no-crash-dialog.md) |
 | 2026-12-11 | 性能对比用离屏吞吐量（DXMT 64 位约 11800、32 位约 11300 fps），出图帧率受 macOS 限在约 120，只作参考 | [ADR 0010](docs/adr/0010-offscreen-throughput-for-perf-comparisons.md) |
+| 2026-12-11 | Wine 补丁 0002：msync 跟随正在运行的 wineserver（不一致时原来退出码 1，现在 4 种组合全部正常；A/B 无变慢） | [ADR 0011](docs/adr/0011-msync-follows-running-wineserver.md) |
