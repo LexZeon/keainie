@@ -28,6 +28,7 @@ Wine 的 winebus 对索尼手柄（DualShock 4、DualSense，厂商号 054c）�
    环境里本来有程序在运行就不打断，下次环境重启时生效。`env set` 改手柄模式时和改外壳一样，要先关掉环境里的程序。
 4. 运行时没有 libSDL2 时一律写原样：winebus 会扔掉和设置不符的设备，SDL 不在的话手柄会整个消失。现有运行时（k1～k5、wine-stable 11.0）都带 SDL。
 5. 只管索尼的厂商号。方向盘、踏板等 Wine 也优先原样，它们本来就该原样，不碰。
+   Wine 的手柄类设备里，默认走原样的只有索尼的 DualShock 4 和 DualSense，别的手柄（Xbox、Switch Pro、第三方）本来就走 SDL，所以按厂商号覆盖已经是「所有手柄都映射成 XInput」。已知副作用：这个覆盖对索尼的所有 HID 设备生效，索尼的非手柄设备（例如耳机上的按键）在 xinput 模式下会被 winebus 丢掉；真遇到再改成在 Wine 里加一个只管手柄的通用选项。
 6. `keainie diagnose` 的环境一行带上手柄模式。
 
 ## 没做、留给后面
