@@ -10,10 +10,11 @@ use anyhow::{bail, Context, Result};
 use keainie_core::Home;
 use serde::{Deserialize, Serialize};
 
-use crate::install::{fetch, Outcome};
+use crate::install::{cache_path, fetch, install_lock, Outcome, Staging};
 use crate::pins::Pin;
 
 pub const MANIFEST_FILE: &str = "keainie-component.json";
+const PENDING: &str = ".keainie-installing.json";
 
 /// DXMT：D3D10/11 → Metal。3Shain/dxmt，v0.81 起是 LGPL-2.1（v0.80 及以前是 MIT）。
 /// 发布包里的 DLL 按 Wine builtin 方式构建，所以要靠运行时的 `WINEDLLPATH_PREPEND` 按环境启用。
@@ -60,15 +61,6 @@ fn is_gstreamer(pin: &Pin) -> bool {
     pin.id.starts_with("gstreamer-")
 }
 
-/// 装全了才有的文件。
-fn marker(pin: &Pin) -> &'static str {
-    if is_gstreamer(pin) {
-        crate::gstreamer::MARKER
-    } else {
-        "x86_64-windows"
-    }
-}
-
 /// 命令行里可以只写 `dxmt`、`gstreamer`，指向当前钉死的版本。
 pub fn find(id: &str) -> Option<&'static Pin> {
     let id = match id {
@@ -87,12 +79,25 @@ pub struct ComponentManifest {
     pub sha256: String,
 }
 
+fn matching_manifest(path: &Path, pin: &Pin) -> bool {
+    let parsed = std::fs::read(path).ok().and_then(|bytes| serde_json::from_slice::<ComponentManifest>(&bytes).ok());
+    // 只比 id 和 sha256：下载地址换了镜像、内容不变时，已经装好的不能变成「没装」又装不上。
+    parsed.is_some_and(|m| m.id == pin.id && m.sha256 == pin.sha256)
+}
+
+fn registry_ready(dir: &Path) -> bool {
+    std::fs::metadata(dir.join(crate::gstreamer::REGISTRY)).is_ok_and(|m| m.is_file() && m.len() > 0)
+}
+
 /// 已装好且和钉死版本一致时返回它的目录。
 pub fn installed(home: &Home, pin: &Pin) -> Option<PathBuf> {
     let dir = home.components().join(pin.id);
-    let text = std::fs::read_to_string(dir.join(MANIFEST_FILE)).ok()?;
-    let m: ComponentManifest = serde_json::from_str(&text).ok()?;
-    (m.sha256 == pin.sha256 && dir.join(marker(pin)).exists()).then_some(dir)
+    let complete = if is_gstreamer(pin) {
+        dir.join(crate::gstreamer::MARKER).is_file() && registry_ready(&dir)
+    } else {
+        dir.join("x86_64-windows/d3d11.dll").is_file()
+    };
+    (complete && matching_manifest(&dir.join(MANIFEST_FILE), pin)).then_some(dir)
 }
 
 /// 装好的 GStreamer 组件目录。
@@ -102,21 +107,36 @@ pub fn installed_gstreamer(home: &Home) -> Option<PathBuf> {
 
 pub fn install(home: &Home, pin: &Pin, quiet: bool) -> Result<Outcome> {
     home.ensure()?;
+    let _lock = install_lock(home)?;
+    let dest = home.components().join(pin.id);
+    keainie_core::paths::check_managed_path(home.root(), &dest.join(MANIFEST_FILE))?;
+    if is_gstreamer(pin) {
+        for file in [PENDING, crate::gstreamer::REGISTRY] {
+            keainie_core::paths::check_managed_path(home.root(), &dest.join(file))?;
+        }
+    }
     if let Some(dir) = installed(home, pin) {
         return Ok(Outcome::AlreadyInstalled(dir));
     }
-    let dest = home.components().join(pin.id);
     if dest.exists() {
-        bail!("{} 已存在，但和钉死的版本对不上；确认不需要后删掉这个目录再装", dest.display());
+        if is_gstreamer(pin) && dest.symlink_metadata()?.is_dir() && dest.join(crate::gstreamer::MARKER).is_file() {
+            // 老版本已经装好、后来索引丢失的，也可以从最后一步继续。
+            if !dest.join(PENDING).exists() && matching_manifest(&dest.join(MANIFEST_FILE), pin) {
+                std::fs::rename(dest.join(MANIFEST_FILE), dest.join(PENDING))?;
+            }
+            if matching_manifest(&dest.join(PENDING), pin) {
+                finish_media(&dest, crate::gstreamer::build_registry)?;
+                let _ = std::fs::remove_file(cache_path(home, pin)?);
+                return Ok(Outcome::Installed(dest));
+            }
+        }
+        bail!("{} 已存在，无法确认是哪个版本；请先把该目录移到别处再装", dest.display());
     }
     let archive = fetch(home, pin, quiet)?;
 
     let staging = home.components().join(format!(".{}.staging", pin.id));
     keainie_core::paths::check_managed_path(home.root(), &staging)?;
-    if staging.exists() {
-        std::fs::remove_dir_all(&staging).with_context(|| format!("清理 {} 失败", staging.display()))?;
-    }
-    std::fs::create_dir_all(&staging)?;
+    let _cleanup = Staging::create(&staging)?;
     let m = ComponentManifest {
         id: pin.id.into(),
         version: pin.version.into(),
@@ -128,15 +148,15 @@ pub fn install(home: &Home, pin: &Pin, quiet: bool) -> Result<Outcome> {
     if is_gstreamer(pin) {
         let root = staging.join("root");
         crate::gstreamer::unpack(&archive, pin.version, &staging, &root)?;
+        // 索引要在最终路径上生成。目录改名时一并带上进度标记，重启后能认出这一轮安装。
+        std::fs::write(root.join(PENDING), &manifest)?;
         std::fs::rename(&root, &dest)
             .with_context(|| format!("把 {} 改名为 {} 失败", root.display(), dest.display()))?;
-        let _ = std::fs::remove_dir_all(&staging);
         // 索引里记着插件的绝对路径，所以在最终位置建；清单最后写，有清单才算装好。
         if !quiet {
             eprintln!("正在建 GStreamer 插件索引（一次性，约 1 分钟）…");
         }
-        crate::gstreamer::build_registry(&dest)?;
-        std::fs::write(dest.join(MANIFEST_FILE), manifest)?;
+        finish_media(&dest, crate::gstreamer::build_registry)?;
         let _ = std::fs::remove_file(&archive);
         return Ok(Outcome::Installed(dest));
     }
@@ -152,12 +172,28 @@ pub fn install(home: &Home, pin: &Pin, quiet: bool) -> Result<Outcome> {
     }
     // 发布包里有一层版本目录（v0.81/），取包含 x86_64-windows 的那一层。
     let inner = find_arch_root(&staging).context("解压出的文件里没有 x86_64-windows 目录")?;
+    if !inner.join("x86_64-windows/d3d11.dll").is_file() {
+        bail!("解压出的 DXMT 目录缺少 d3d11.dll");
+    }
     std::fs::write(inner.join(MANIFEST_FILE), manifest)?;
     std::fs::rename(&inner, &dest).with_context(|| format!("把 {} 改名为 {} 失败", inner.display(), dest.display()))?;
-    let _ = std::fs::remove_dir_all(&staging);
     // 装好以后不再需要下载包，删掉省空间。
     let _ = std::fs::remove_file(&archive);
     Ok(Outcome::Installed(dest))
+}
+
+/// 插件索引会记录绝对路径。它建好以后，才把准备标记原子改名为公开清单。
+fn finish_media(dir: &Path, build: impl FnOnce(&Path) -> Result<()>) -> Result<()> {
+    match std::fs::remove_file(dir.join(crate::gstreamer::REGISTRY)) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e).context("清理上次的插件索引失败"),
+    }
+    build(dir)?;
+    if !registry_ready(dir) {
+        bail!("没有生成完整的 GStreamer 插件索引");
+    }
+    std::fs::rename(dir.join(PENDING), dir.join(MANIFEST_FILE)).context("提交 GStreamer 安装清单失败")
 }
 
 /// 已装好的 DXMT：优先默认版本，没有就用装着的其他钉死版本（比如以前装的官方版）。
@@ -238,6 +274,7 @@ mod tests {
     fn fake_install(home: &Home, pin: &Pin) {
         let dir = home.components().join(pin.id);
         std::fs::create_dir_all(dir.join("x86_64-windows")).unwrap();
+        std::fs::write(dir.join("x86_64-windows/d3d11.dll"), b"fixture").unwrap();
         let m = ComponentManifest {
             id: pin.id.into(),
             version: pin.version.into(),
@@ -261,6 +298,55 @@ mod tests {
         assert_eq!(pin.id, DXMT);
         assert_eq!(dxmt_dir_from(&home, None).unwrap(), Some(dir));
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn interrupted_install_requires_media_registry() {
+        let root = std::env::temp_dir().join(format!("keainie-gst-incomplete-{}", std::process::id()));
+        let home = Home::at(&root);
+        let pin = find(GSTREAMER).unwrap();
+        fake_install(&home, pin);
+        let dir = home.components().join(pin.id);
+        std::fs::create_dir(dir.join("lib")).unwrap();
+        std::fs::write(dir.join(crate::gstreamer::MARKER), b"fixture").unwrap();
+        assert!(installed(&home, pin).is_none());
+        std::fs::write(dir.join(crate::gstreamer::REGISTRY), b"registry").unwrap();
+        assert_eq!(installed(&home, pin), Some(dir));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn interrupted_install_resumes_media_registry_at_final_location() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = std::env::temp_dir().join(format!("keainie-gst-resume-{}", std::process::id()));
+        let home = Home::at(&root);
+        home.ensure().unwrap();
+        let pin = find(GSTREAMER).unwrap();
+        fake_install(&home, pin);
+        let dir = home.components().join(pin.id);
+        std::fs::rename(dir.join(MANIFEST_FILE), dir.join(PENDING)).unwrap();
+        std::fs::create_dir(dir.join("lib")).unwrap();
+        std::fs::write(dir.join(crate::gstreamer::MARKER), b"fixture").unwrap();
+        std::fs::create_dir(dir.join("bin")).unwrap();
+        let inspect = dir.join("bin/gst-inspect-1.0");
+        std::fs::write(&inspect, "#!/bin/sh\nprintf half > \"$GST_REGISTRY_1_0\"\nexit 1\n").unwrap();
+        std::fs::set_permissions(&inspect, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(install(&home, pin, true).is_err());
+        assert!(dir.join(PENDING).is_file() && !dir.join(MANIFEST_FILE).exists());
+        assert!(installed(&home, pin).is_none());
+        std::fs::write(
+            &inspect,
+            "#!/bin/sh\ntest ! -e \"$GST_REGISTRY_1_0\" || exit 2\nprintf ready > \"$GST_REGISTRY_1_0\"\n",
+        )
+        .unwrap();
+        assert!(matches!(install(&home, pin, true).unwrap(), Outcome::Installed(_)));
+        assert!(!dir.join(PENDING).exists());
+        assert_eq!(std::fs::read(dir.join(crate::gstreamer::REGISTRY)).unwrap(), b"ready");
+        assert_eq!(installed(&home, pin), Some(dir.clone()));
+        std::fs::remove_file(dir.join(crate::gstreamer::REGISTRY)).unwrap();
+        assert!(matches!(install(&home, pin, true).unwrap(), Outcome::Installed(_)));
+        assert!(matches!(install(&home, pin, true).unwrap(), Outcome::AlreadyInstalled(_)));
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

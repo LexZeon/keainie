@@ -285,7 +285,7 @@ pub fn discover(home: &Home, rosetta: bool) -> (Vec<WineRuntime>, Vec<String>) {
 }
 
 fn load_installed(dir: &Path, rosetta: bool) -> Result<Option<WineRuntime>> {
-    if !dir.join(keainie_core::runtime::MANIFEST_FILE).exists() {
+    if install::is_staging(dir) || !dir.join(keainie_core::runtime::MANIFEST_FILE).exists() {
         return Ok(None);
     }
     let m = RuntimeManifest::load(dir)?;
@@ -1013,10 +1013,11 @@ pwd
         let pin = components::find("dxmt").unwrap();
         let dxmt = home.components().join(pin.id);
         std::fs::create_dir_all(dxmt.join("x86_64-windows")).unwrap();
+        std::fs::write(dxmt.join("x86_64-windows/d3d11.dll"), b"fixture").unwrap();
         let manifest = components::ComponentManifest {
             id: pin.id.into(),
             version: pin.version.into(),
-            source: "test".into(),
+            source: pin.url.into(),
             sha256: pin.sha256.into(),
         };
         std::fs::write(dxmt.join(components::MANIFEST_FILE), serde_json::to_vec(&manifest).unwrap()).unwrap();

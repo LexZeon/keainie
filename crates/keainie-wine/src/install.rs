@@ -20,16 +20,46 @@ pub enum Outcome {
     Installed(PathBuf),
 }
 
+/// 安装、清缓存和移除运行时会动到同一批文件。锁住根目录，进程退出时系统会自动放锁。
+pub(crate) fn install_lock(home: &Home) -> Result<std::fs::File> {
+    let lock = std::fs::File::open(home.root())?;
+    lock.lock().context("等不到安装目录的锁")?;
+    Ok(lock)
+}
+
+/// 持有安装锁时使用。同名遗留预备目录属于上一轮中断的安装，普通失败会在返回时清理。
+pub(crate) struct Staging<'a>(&'a Path);
+
+impl<'a> Staging<'a> {
+    pub(crate) fn create(dir: &'a Path) -> Result<Self> {
+        match std::fs::symlink_metadata(dir) {
+            Ok(m) if m.is_dir() => std::fs::remove_dir_all(dir)?,
+            Ok(_) => bail!("{} 不是安装预备目录", dir.display()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e.into()),
+        }
+        std::fs::create_dir(dir)?;
+        Ok(Self(dir))
+    }
+}
+
+impl Drop for Staging<'_> {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(self.0);
+    }
+}
+
 /// `quiet` 为 true 时不显示 curl 的进度条（给 `--json` 用）。
 ///
 /// 已经装好的运行时如果还是 Mac 应用包（以前的版本装的），顺便改成普通目录（见 [`unbundle`]）；
 /// 它有程序在运行时报错，请用户等程序结束再运行一次。
 pub fn install(home: &Home, pin: &Pin, quiet: bool) -> Result<Outcome> {
+    home.ensure()?;
+    let _lock = install_lock(home)?;
     install_impl(home, pin, quiet, true)
 }
 
 fn install_impl(home: &Home, pin: &Pin, quiet: bool, direct: bool) -> Result<Outcome> {
-    home.ensure()?;
     let dest = home.runtimes().join(pin.id);
     keainie_core::paths::check_managed_path(home.root(), &dest.join(MANIFEST_FILE))?;
     if dest.join(MANIFEST_FILE).exists() {
@@ -65,10 +95,7 @@ fn install_impl(home: &Home, pin: &Pin, quiet: bool, direct: bool) -> Result<Out
 
     let staging = home.runtimes().join(format!(".{}.staging", pin.id));
     keainie_core::paths::check_managed_path(home.root(), &staging)?;
-    if staging.exists() {
-        std::fs::remove_dir_all(&staging).with_context(|| format!("清理 {} 失败", staging.display()))?;
-    }
-    std::fs::create_dir_all(&staging)?;
+    let _cleanup = Staging::create(&staging)?;
     let status = Command::new("/usr/bin/tar")
         .arg("-xJf")
         .arg(&archive)
@@ -161,11 +188,16 @@ fn unbundle_installed(dir: &Path, mut m: RuntimeManifest) -> Result<()> {
     std::fs::write(dir.join(MANIFEST_FILE), text).with_context(|| format!("改写 {} 的 manifest 失败", dir.display()))
 }
 
+pub(crate) fn is_staging(path: &Path) -> bool {
+    path.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with('.') && n.ends_with(".staging"))
+}
+
 /// 还是应用包的已装运行时（id），给 doctor 用。
 pub fn bundled_runtimes(home: &Home) -> Vec<String> {
     let Ok(rd) = std::fs::read_dir(home.runtimes()) else { return Vec::new() };
     let mut ids: Vec<String> = rd
         .flatten()
+        .filter(|e| !is_staging(&e.path()))
         .filter_map(|e| RuntimeManifest::load(&e.path()).ok())
         .filter(|m| is_bundled(&m.entry))
         .map(|m| m.id)
@@ -179,6 +211,10 @@ pub fn bundled_runtimes(home: &Home) -> Vec<String> {
 pub fn clean_cache(home: &Home) -> Result<(Vec<String>, u64)> {
     let dir = home.cache();
     keainie_core::paths::check_managed_path(home.root(), &dir)?;
+    if !dir.try_exists()? {
+        return Ok((Vec::new(), 0));
+    }
+    let _lock = install_lock(home)?;
     let mut removed = Vec::new();
     let mut freed = 0;
     let entries = match std::fs::read_dir(&dir) {
@@ -243,6 +279,7 @@ pub fn remove(home: &Home, id: &str, force: bool) -> Result<PathBuf> {
     if Path::new(id).file_name() != Some(std::ffi::OsStr::new(id)) {
         bail!("运行时名字必须是单个文件名");
     }
+    let _lock = install_lock(home)?;
     let dir = home.runtimes().join(id);
     let manifest = dir.join(MANIFEST_FILE);
     keainie_core::paths::check_managed_path(home.root(), &manifest)?;
@@ -330,17 +367,13 @@ fn copy_dylibs(from: &Path, to: &Path) -> Result<usize> {
 
 /// 下载到 `cache/`，核对大小和 sha256。已有且校验通过的文件直接复用。
 pub(crate) fn fetch(home: &Home, pin: &Pin, quiet: bool) -> Result<PathBuf> {
-    let file_name = pin.url.rsplit('/').next().context("下载地址里没有文件名")?;
-    let archive = home.cache().join(file_name);
-    keainie_core::paths::check_managed_path(home.root(), &archive)?;
-    if archive.exists() && verify(&archive, pin).is_ok() {
-        return Ok(archive);
-    }
-    let part = home.cache().join(format!("{file_name}.part"));
-    keainie_core::paths::check_managed_path(home.root(), &part)?;
+    fetch_with(home, pin, |part| download(part, pin, quiet))
+}
+
+fn download(part: &Path, pin: &Pin, quiet: bool) -> Result<()> {
     let mut curl = Command::new("/usr/bin/curl");
     curl.args(["--fail", "--location", "--retry", "3", "--proto", "=https", "--tlsv1.2", "--output"])
-        .arg(&part)
+        .arg(part)
         .arg(pin.url);
     curl.arg(if quiet { "--silent" } else { "--progress-bar" });
     if quiet {
@@ -350,12 +383,36 @@ pub(crate) fn fetch(home: &Home, pin: &Pin, quiet: bool) -> Result<PathBuf> {
     if !status.success() {
         bail!("下载 {} 失败（curl 退出码 {status}）", pin.url);
     }
-    if let Err(e) = verify(&part, pin) {
-        let _ = std::fs::remove_file(&part);
-        return Err(e.context("下载的文件没通过校验，已删除"));
+    Ok(())
+}
+
+pub(crate) fn cache_path(home: &Home, pin: &Pin) -> Result<PathBuf> {
+    let file_name = pin.url.rsplit('/').next().filter(|s| !s.is_empty()).context("下载地址里没有文件名")?;
+    let path = home.cache().join(file_name);
+    keainie_core::paths::check_managed_path(home.root(), &path)?;
+    Ok(path)
+}
+
+/// 校验成功以前，下载结果只存在于 .part。失败后保留已有缓存，下次仍须重新校验。
+fn fetch_with(home: &Home, pin: &Pin, download: impl FnOnce(&Path) -> Result<()>) -> Result<PathBuf> {
+    let archive = cache_path(home, pin)?;
+    if archive.exists() && verify(&archive, pin).is_ok() {
+        return Ok(archive);
     }
-    std::fs::rename(&part, &archive)?;
-    Ok(archive)
+    let part = archive.with_added_extension("part");
+    keainie_core::paths::check_managed_path(home.root(), &part)?;
+    match std::fs::remove_file(&part) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e).with_context(|| format!("清理 {} 失败", part.display())),
+    }
+    let result = download(&part)
+        .and_then(|()| verify(&part, pin).context("下载的文件没通过校验"))
+        .and_then(|()| std::fs::rename(&part, &archive).context("发布已校验的下载缓存失败"));
+    if result.is_err() {
+        let _ = std::fs::remove_file(&part);
+    }
+    result.map(|()| archive)
 }
 
 fn verify(file: &Path, pin: &Pin) -> Result<()> {
@@ -418,6 +475,29 @@ pub fn find_wine_entry(root: &Path) -> Option<PathBuf> {
 mod tests {
     use super::*;
 
+    const TEST_PIN: Pin = Pin {
+        id: "test-runtime",
+        version: "1",
+        url: "https://example.invalid/fixture.tar.xz",
+        sha256: "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+        size_bytes: 3,
+        deps_from: None,
+        note: "",
+    };
+
+    #[test]
+    fn interrupted_install_cleans_failed_unpack() {
+        let root = tmp("incomplete-unpack");
+        let home = Home::at(&root);
+        home.ensure().unwrap();
+        // 大小和校验都对，内容不是归档。会复用本地缓存，只验证解包失败的处理。
+        std::fs::write(home.cache().join("fixture.tar.xz"), b"abc").unwrap();
+        assert!(install(&home, &TEST_PIN, true).is_err());
+        assert!(!home.runtimes().join(TEST_PIN.id).exists());
+        assert!(!home.runtimes().join(".test-runtime.staging").exists());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
     #[test]
     fn cleanup_refuses_redirected_directories() {
         let root = tmp("clean-boundary");
@@ -432,6 +512,89 @@ mod tests {
             assert!(remove(&home, id, true).unwrap_err().to_string().contains("单个文件名"));
         }
         assert!(remove(&home, "my runtime", false).unwrap_err().to_string().contains("没有装"));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn interrupted_fetch_retries_only_with_verified_bytes() {
+        let root = tmp("partial-fetch");
+        let home = Home::at(&root);
+        home.ensure().unwrap();
+        let archive = cache_path(&home, &TEST_PIN).unwrap();
+        let part = archive.with_added_extension("part");
+        std::fs::write(&part, b"old partial").unwrap();
+        let error = fetch_with(&home, &TEST_PIN, |path| {
+            assert!(!path.exists());
+            std::fs::write(path, b"a")?;
+            Err(std::io::Error::from(std::io::ErrorKind::StorageFull).into())
+        })
+        .unwrap_err();
+        assert!(error.downcast_ref::<std::io::Error>().is_some_and(|e| e.kind() == std::io::ErrorKind::StorageFull));
+        assert!(!part.exists() && !archive.exists());
+        for (data, expected) in [(b"ab".as_slice(), "大小"), (b"abd", "sha256")] {
+            let result = fetch_with(&home, &TEST_PIN, |path| Ok(std::fs::write(path, data)?));
+            assert!(format!("{:#}", result.unwrap_err()).contains(expected));
+            assert!(!part.exists() && !archive.exists());
+        }
+        // 正式缓存也要验证。新文件写到一半时仍能读到旧内容，只有校验成功才改名。
+        std::fs::write(&archive, b"bad").unwrap();
+        let done = fetch_with(&home, &TEST_PIN, |path| {
+            std::fs::write(path, b"abc")?;
+            assert_eq!(std::fs::read(&archive)?, b"bad");
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(std::fs::read(done).unwrap(), b"abc");
+        assert_eq!(fetch_with(&home, &TEST_PIN, |_| panic!("应当复用缓存")).unwrap(), archive);
+        assert!(!part.exists());
+        std::fs::remove_file(&archive).unwrap();
+        std::fs::create_dir(&archive).unwrap();
+        assert!(fetch_with(&home, &TEST_PIN, |path| Ok(std::fs::write(path, b"abc")?)).is_err());
+        assert!(!part.exists() && archive.is_dir());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn interrupted_install_resumes_staging_and_serializes_writers() {
+        let root = tmp("stage-retry");
+        let home = Home::at(&root);
+        home.ensure().unwrap();
+        let lock = install_lock(&home).unwrap();
+        let other = std::fs::File::open(home.root()).unwrap();
+        assert!(matches!(other.try_lock(), Err(std::fs::TryLockError::WouldBlock)));
+        drop(lock);
+        other.try_lock().unwrap();
+        drop(other);
+
+        let staging = home.runtimes().join(".test-runtime.staging");
+        std::fs::create_dir(&staging).unwrap();
+        std::fs::write(staging.join(MANIFEST_FILE), b"half").unwrap();
+        assert!(crate::load_installed(&staging, false).unwrap().is_none());
+        let src = root.join("source");
+        std::fs::create_dir_all(src.join("bin")).unwrap();
+        std::fs::create_dir_all(src.join("lib/wine")).unwrap();
+        std::fs::write(src.join("bin/wine"), b"fixture; never executed").unwrap();
+        let archive = cache_path(&home, &TEST_PIN).unwrap();
+        let status = Command::new("/usr/bin/tar")
+            .arg("-cJf")
+            .arg(&archive)
+            .arg("-C")
+            .arg(&src)
+            .args(["bin", "lib"])
+            .status()
+            .unwrap();
+        assert!(status.success());
+        // Pin 保存静态字符串。这个样本是现场打包的，只在本次测试进程里留一份摘要。
+        let pin = Pin {
+            size_bytes: std::fs::metadata(&archive).unwrap().len(),
+            sha256: Box::leak(sha256_file(&archive).unwrap().into_boxed_str()),
+            ..TEST_PIN
+        };
+        let dest = home.runtimes().join(pin.id);
+        assert!(matches!(install(&home, &pin, true).unwrap(), Outcome::Installed(ref d) if d == &dest));
+        assert_eq!(RuntimeManifest::load(&dest).unwrap().entry, Path::new("bin/wine"));
+        assert!(!staging.exists() && !archive.exists());
+        assert!(matches!(install(&home, &pin, true).unwrap(), Outcome::AlreadyInstalled(_)));
         std::fs::remove_dir_all(root).unwrap();
     }
 
