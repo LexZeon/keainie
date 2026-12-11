@@ -6,13 +6,41 @@
 //! 值：`"字符串"`、`dword:十六进制`、`hex:字节`、`hex(类型):字节`；行尾的 `\` 接下一行。
 //! 文件是不可信的输入：坏行只记下来，不 panic。
 
-use anyhow::{bail, Result};
+use std::io::Read;
+use std::path::Path;
+
+use anyhow::{bail, Context, Result};
 use serde::Serialize;
 
 use crate::sha256;
 
 /// 预览里最多列多少行。
 const MAX_LINES: usize = 40;
+
+/// 预览和导入同用原有的 16 MiB 限额。在读取时执行，文件变大也只能多读一个字节。
+const MAX_REG_BYTES: usize = 16 << 20;
+
+pub fn read_file(path: &Path) -> Result<Vec<u8>> {
+    let file = std::fs::File::open(path)?;
+    let meta = file.metadata()?;
+    if !meta.is_file() {
+        bail!("需要普通的注册表文件");
+    }
+    if meta.len() > MAX_REG_BYTES as u64 {
+        bail!("{} 超过 16 MiB，太大了，不像是普通的设置文件", path.display());
+    }
+    let mut bytes = Vec::new();
+    file.take(MAX_REG_BYTES as u64 + 1).read_to_end(&mut bytes)?;
+    check_size(bytes.len())?;
+    Ok(bytes)
+}
+
+fn check_size(size: usize) -> Result<()> {
+    if size > MAX_REG_BYTES {
+        bail!("注册表文件超过 16 MiB，太大了，不像是普通的设置文件");
+    }
+    Ok(())
+}
 
 /// 一个操作。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -81,8 +109,13 @@ impl Preview {
 
 /// 读 .reg 文件的内容。不是注册表文件时报错。
 pub fn parse(bytes: &[u8]) -> Result<(String, Vec<Op>, Vec<usize>)> {
-    let text = decode(bytes);
-    let mut lines = logical_lines(&text).into_iter();
+    parse_limited(bytes, MAX_REG_BYTES * 4)
+}
+
+fn parse_limited(bytes: &[u8], mut remaining: usize) -> Result<(String, Vec<Op>, Vec<usize>)> {
+    check_size(bytes.len())?;
+    let text = decode(bytes)?;
+    let mut lines = logical_lines(&text);
     let format = loop {
         match lines.next() {
             Some((_, l)) if l.trim().is_empty() => continue,
@@ -115,10 +148,17 @@ pub fn parse(bytes: &[u8]) -> Result<(String, Vec<Op>, Vec<usize>)> {
             }
             continue;
         }
-        match (key.as_ref(), value_line(l, format == "5.00")) {
-            (Some(k), Some((name, None))) => ops.push(Op::DeleteValue { key: k.clone(), name }),
-            (Some(k), Some((name, Some(value)))) => ops.push(Op::Set { key: k.clone(), name, value }),
-            _ => bad.push(no),
+        if let (Some(k), Some((name, value))) = (key.as_ref(), value_line(l, format == "5.00")) {
+            // 每个值在结果中保存一份所在键的名字。输入的字节数不能约束这种重复的开销。
+            remaining = remaining
+                .checked_sub(k.len() + std::mem::size_of::<Op>())
+                .context("注册表里的值和重复键名太多，请拆分成较小的设置文件")?;
+            ops.push(match value {
+                None => Op::DeleteValue { key: k.clone(), name },
+                Some(value) => Op::Set { key: k.clone(), name, value },
+            });
+        } else {
+            bad.push(no);
         }
     }
     Ok((format.to_string(), ops, bad))
@@ -141,41 +181,38 @@ pub fn preview(bytes: &[u8]) -> Result<Preview> {
             p.warnings.push(w);
         }
     };
-    let mut lines = Vec::new();
     for op in &ops {
         match op {
             Op::Key(k) => {
                 warn_key(k, None, &mut warn);
-                lines.push(format!("键 {k}"));
+                p.keys += 1;
             }
             Op::DeleteKey(k) => {
                 warn_key(k, None, &mut warn);
-                lines.push(format!("删除键 {k}（连同下面的所有内容）"));
+                p.deleted_keys += 1;
             }
-            Op::Set { key, name, value } => {
+            Op::Set { key, name, .. } => {
                 warn_key(key, Some(name), &mut warn);
-                lines.push(format!("  {} = {}", show_name(name), show_value(value)));
+                p.values += 1;
             }
             Op::DeleteValue { key, name } => {
                 warn_key(key, Some(name), &mut warn);
-                lines.push(format!("  删除 {}", show_name(name)));
+                p.deleted_values += 1;
             }
         }
-    }
-    for op in &ops {
-        match op {
-            Op::Key(_) => p.keys += 1,
-            Op::DeleteKey(_) => p.deleted_keys += 1,
-            Op::Set { .. } => p.values += 1,
-            Op::DeleteValue { .. } => p.deleted_values += 1,
+        if p.lines.len() < MAX_LINES {
+            p.lines.push(match op {
+                Op::Key(k) => format!("键 {k}"),
+                Op::DeleteKey(k) => format!("删除键 {k}（连同下面的所有内容）"),
+                Op::Set { name, value, .. } => format!("  {} = {}", show_name(name), show_value(value)),
+                Op::DeleteValue { name, .. } => format!("  删除 {}", show_name(name)),
+            });
         }
     }
     if p.deleted_keys > 0 {
         p.warnings.push(format!("会删除 {} 个键，连同下面的所有内容", p.deleted_keys));
     }
-    p.more = lines.len().saturating_sub(MAX_LINES);
-    lines.truncate(MAX_LINES);
-    p.lines = lines;
+    p.more = ops.len() - p.lines.len();
     Ok(p)
 }
 
@@ -282,7 +319,9 @@ fn value_line(l: &str, unicode: bool) -> Option<(String, Option<Value>)> {
         return Some((name, None));
     }
     if let Some(s) = data.strip_prefix('"') {
-        return Some((name, Some(Value::Sz(quoted(s)?.0))));
+        let (value, tail) = quoted(s)?;
+        let tail = tail.trim_start();
+        return (tail.is_empty() || tail.starts_with(';')).then_some((name, Some(Value::Sz(value))));
     }
     let lower = data.to_ascii_lowercase();
     if let Some(h) = lower.strip_prefix("dword:") {
@@ -296,17 +335,16 @@ fn value_line(l: &str, unicode: bool) -> Option<(String, Option<Value>)> {
         (u32::from_str_radix(k, 16).ok()?, h)
     };
     let bytes = hex_bytes(hex)?;
-    let text = |b: &[u8]| -> String {
+    let text = |b: &[u8]| {
         if unicode {
-            let units: Vec<u16> = b.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes(*c)).collect();
-            String::from_utf16_lossy(&units)
+            utf16_le(b)
         } else {
-            String::from_utf8_lossy(b).into_owned()
+            Some(String::from_utf8_lossy(b).into_owned())
         }
     };
     let value = match kind {
-        2 => Value::ExpandSz(text(&bytes).trim_end_matches('\0').to_string()),
-        7 => Value::MultiSz(text(&bytes).split('\0').filter(|s| !s.is_empty()).map(str::to_string).collect()),
+        2 => Value::ExpandSz(text(&bytes)?.trim_end_matches('\0').to_string()),
+        7 => Value::MultiSz(text(&bytes)?.split('\0').filter(|s| !s.is_empty()).map(str::to_string).collect()),
         4 if bytes.len() == 4 => Value::Dword(u32::from_le_bytes(bytes[..4].try_into().ok()?)),
         0xb if bytes.len() == 8 => Value::Qword(u64::from_le_bytes(bytes[..8].try_into().ok()?)),
         _ => Value::Bytes { kind, len: bytes.len() },
@@ -346,35 +384,35 @@ fn hex_bytes(s: &str) -> Option<Vec<u8>> {
 }
 
 /// 带 BOM 的 UTF-16 或 UTF-8；没有 BOM 的按 UTF-8 读（REGEDIT4 的本地代码页里非 ASCII 的字读不准，只影响显示）。
-fn decode(bytes: &[u8]) -> String {
+fn decode(bytes: &[u8]) -> Result<String> {
     if let Some(rest) = bytes.strip_prefix(&[0xff, 0xfe]) {
-        let units: Vec<u16> = rest.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes(*c)).collect();
-        return String::from_utf16_lossy(&units);
+        return utf16_le(rest).context("注册表文件的 UTF-16 编码不完整");
     }
-    String::from_utf8_lossy(bytes.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(bytes)).into_owned()
+    Ok(String::from_utf8_lossy(bytes.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(bytes)).into_owned())
+}
+
+fn utf16_le(bytes: &[u8]) -> Option<String> {
+    let (pairs, rest) = bytes.as_chunks::<2>();
+    if !rest.is_empty() {
+        return None;
+    }
+    char::decode_utf16(pairs.iter().copied().map(u16::from_le_bytes)).collect::<Result<_, _>>().ok()
 }
 
 /// 把行尾是 `\` 的行接起来，带上起始行号（从 1 开始）。
-fn logical_lines(text: &str) -> Vec<(usize, String)> {
-    let mut out: Vec<(usize, String)> = Vec::new();
-    let mut joining = false;
-    for (i, raw) in text.lines().enumerate() {
-        let line = raw.trim_end();
-        let (body, cont) = match line.strip_suffix('\\') {
-            // 值里的 "\\" 结尾不算续行：只有 hex 数据才会续行，它们的续行符前是逗号
-            Some(b) if b.trim_end().ends_with(',') => (b, true),
-            _ => (line, false),
-        };
-        if joining {
-            if let Some(last) = out.last_mut() {
-                last.1.push_str(body.trim_start());
-            }
-        } else {
-            out.push((i + 1, body.to_string()));
+fn logical_lines(text: &str) -> impl Iterator<Item = (usize, String)> + '_ {
+    let mut lines = text.lines().enumerate();
+    std::iter::from_fn(move || {
+        let (i, raw) = lines.next()?;
+        let mut line = raw.trim_end().to_owned();
+        // hex 数据的续行符前有逗号。缺下一行时保留末尾的反斜杠，由值解析器报告坏行。
+        while line.strip_suffix('\\').is_some_and(|s| s.trim_end().ends_with(',')) {
+            let Some((_, next)) = lines.next() else { break };
+            line.pop();
+            line.push_str(next.trim());
         }
-        joining = cont;
-    }
-    out
+        Some((i + 1, line))
+    })
 }
 
 #[cfg(test)]
@@ -396,6 +434,45 @@ mod tests {
 
     fn utf16(s: &str) -> Vec<u8> {
         [0xff, 0xfe].into_iter().chain(s.encode_utf16().flat_map(u16::to_le_bytes)).collect()
+    }
+
+    #[test]
+    fn unfinished_utf16_is_an_incomplete_document() {
+        let mut doc = utf16("Windows Registry Editor Version 5.00\n[HKCU\\Game]\n");
+        doc.push(0x41);
+        assert!(preview(&doc).is_err());
+    }
+
+    #[test]
+    fn reports_incomplete_values_and_limits_repeated_keys() {
+        let heading = "Windows Registry Editor Version 5.00\n[HKCU\\Game]\n";
+        for fragment in ["@=hex(2):61", "@=hex(7):00,d8", "@=hex:01,\\", "@=\"unfinished", "@=\"notes\" extra"] {
+            let p = preview(format!("{heading}{fragment}").as_bytes()).unwrap();
+            assert_eq!(p.bad_lines, [3]);
+            assert!(p.refusal().is_some());
+        }
+        let text = format!("{heading}@=dword:1\n");
+        assert!(parse_limited(text.as_bytes(), 0).is_err());
+        assert!(parse_limited(text.as_bytes(), 1024).is_ok());
+        assert!(check_size(MAX_REG_BYTES).is_ok() && check_size(MAX_REG_BYTES + 1).is_err());
+        let p = preview(format!("{heading}@=\"notes\" ; comment").as_bytes()).unwrap();
+        assert!(p.bad_lines.is_empty());
+        let long = "z".repeat(64 << 10);
+        let p = preview(format!("{heading}@=\"{long}\"").as_bytes()).unwrap();
+        assert!(p.bad_lines.is_empty() && p.lines[1].len() < 200);
+    }
+
+    #[test]
+    fn preserves_generated_settings() {
+        let mut seed = 6u32;
+        for i in 0..100_000 {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            let text = format!("Windows Registry Editor Version 5.00\n[HKCU\\Game]\n@=dword:{seed:08x}\n");
+            let bytes = if i % 2 == 0 { utf16(&text) } else { text.into_bytes() };
+            let (_, ops, bad) = parse(&bytes).unwrap();
+            assert!(bad.is_empty());
+            assert!(matches!(&ops[..], [Op::Key(_), Op::Set { value: Value::Dword(n), .. }] if *n == seed));
+        }
     }
 
     #[test]

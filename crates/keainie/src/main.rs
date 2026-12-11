@@ -1098,8 +1098,8 @@ fn import_reg(home: &Home, plan: &open::Plan, yes: bool, expect: Option<&str>, j
     }
     let dir = dir.context("没有环境")?;
     // 再读一次、核对，把这份字节写成副本交给 Wine：核对之后原文件再被换掉也不影响
-    let bytes = std::fs::read(&plan.program)?;
-    if bytes.len() as u64 > open::MAX_REG_BYTES || keainie_core::sha256::hex(&bytes) != want {
+    let bytes = keainie_core::regfile::read_file(&plan.program)?;
+    if keainie_core::sha256::hex(&bytes) != want {
         bail!("文件在预览之后变了：重新看一遍再导入");
     }
     let mut cfg = EnvConfig::load(&dir).with_context(|| format!("没有环境 {}", plan.env))?;

@@ -50,14 +50,15 @@ enum Tok {
     Close,
 }
 
-fn tokens(text: &str) -> Option<Vec<Tok>> {
-    let mut out = Vec::new();
-    let mut it = text.chars().peekable();
+// 把文件结束和读到半个标记分开，解析器按需取下一个标记。
+type Chars<'a> = std::iter::Peekable<std::str::Chars<'a>>;
+
+fn token(it: &mut Chars<'_>) -> Result<Option<Tok>, ()> {
     while let Some(c) = it.next() {
         match c {
             c if c.is_whitespace() || c == '\u{feff}' => {}
-            '{' => out.push(Tok::Open),
-            '}' => out.push(Tok::Close),
+            '{' => return Ok(Some(Tok::Open)),
+            '}' => return Ok(Some(Tok::Close)),
             '/' if it.peek() == Some(&'/') => {
                 for c in it.by_ref() {
                     if c == '\n' {
@@ -67,18 +68,16 @@ fn tokens(text: &str) -> Option<Vec<Tok>> {
             }
             // 条件标记（[$WIN32]、[!$X360]）：不管它
             '[' => {
-                for c in it.by_ref() {
-                    if c == ']' {
-                        break;
-                    }
+                if !it.by_ref().any(|c| c == ']') {
+                    return Err(());
                 }
             }
             '"' => {
                 let mut s = String::new();
                 loop {
-                    match it.next()? {
+                    match it.next().ok_or(())? {
                         '"' => break,
-                        '\\' => match it.next()? {
+                        '\\' => match it.next().ok_or(())? {
                             'n' => s.push('\n'),
                             't' => s.push('\t'),
                             other => s.push(other),
@@ -86,7 +85,7 @@ fn tokens(text: &str) -> Option<Vec<Tok>> {
                         other => s.push(other),
                     }
                 }
-                out.push(Tok::Str(s));
+                return Ok(Some(Tok::Str(s)));
             }
             first => {
                 let mut s = String::from(first);
@@ -97,52 +96,41 @@ fn tokens(text: &str) -> Option<Vec<Tok>> {
                     s.push(c);
                     it.next();
                 }
-                out.push(Tok::Str(s));
+                return Ok(Some(Tok::Str(s)));
             }
         }
     }
-    Some(out)
+    Ok(None)
 }
 
 /// 解析整个文件：返回最外层的一组（通常只有一项，比如 `AppState`）。格式不对返回 None。
 pub fn parse(text: &str) -> Option<Value> {
-    let toks = tokens(text)?;
-    let mut pos = 0;
-    let items = parse_items(&toks, &mut pos, 0)?;
-    (pos == toks.len()).then_some(Value::Obj(items))
+    parse_items(&mut text.chars().peekable(), 0).ok().map(Value::Obj)
 }
 
-fn parse_items(toks: &[Tok], pos: &mut usize, depth: usize) -> Option<Vec<(String, Value)>> {
+fn parse_items(chars: &mut Chars<'_>, depth: usize) -> Result<Vec<(String, Value)>, ()> {
     if depth > 64 {
-        return None;
+        return Err(());
     }
     let mut items = Vec::new();
-    while *pos < toks.len() {
-        let key = match &toks[*pos] {
-            Tok::Close if depth > 0 => return Some(items),
-            Tok::Str(k) => k.clone(),
-            _ => return None,
+    while let Some(tok) = token(chars)? {
+        let key = match tok {
+            Tok::Close if depth > 0 => return Ok(items),
+            Tok::Str(k) => k,
+            _ => return Err(()),
         };
-        *pos += 1;
-        let value = match toks.get(*pos)? {
-            Tok::Str(v) => {
-                *pos += 1;
-                Value::Str(v.clone())
-            }
-            Tok::Open => {
-                *pos += 1;
-                let inner = parse_items(toks, pos, depth + 1)?;
-                if toks.get(*pos) != Some(&Tok::Close) {
-                    return None;
-                }
-                *pos += 1;
-                Value::Obj(inner)
-            }
-            Tok::Close => return None,
+        let value = match token(chars)? {
+            Some(Tok::Str(s)) => Value::Str(s),
+            Some(Tok::Open) => Value::Obj(parse_items(chars, depth + 1)?),
+            _ => return Err(()),
         };
         items.push((key, value));
     }
-    (depth == 0).then_some(items)
+    if depth == 0 {
+        Ok(items)
+    } else {
+        Err(())
+    }
 }
 
 #[cfg(test)]
@@ -192,6 +180,32 @@ mod tests {
         let v = parse("root { key value [$WIN32] other \"x y\" }").unwrap();
         let r = v.get("root").unwrap();
         assert_eq!((r.str("key"), r.str("other")), (Some("value"), Some("x y")));
+    }
+
+    #[test]
+    fn unfinished_condition_is_an_incomplete_document() {
+        assert!(parse("language english [").is_none());
+        assert_eq!(parse("language english [$WIN32]").unwrap().str("language"), Some("english"));
+    }
+
+    #[test]
+    fn preserves_generated_document_fields() {
+        let mut seed = 6u32;
+        for i in 0..100_000 {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            let field = format!("语言-{seed}");
+            let doc = match i % 3 {
+                0 => format!("root {{ key {field} }}"),
+                1 => format!("root {{ key \"{field}\" [$WIN32] }}"),
+                _ => format!("// comment\nroot {{ key {field} }}"),
+            };
+            let value = parse(&doc).unwrap();
+            assert_eq!(value.get("root").unwrap().str("key"), Some(field.as_str()));
+        }
+        for (depth, ok) in [(64, true), (65, false)] {
+            let doc = format!("{}key value{}", "group {".repeat(depth), "}".repeat(depth));
+            assert_eq!(parse(&doc).is_some(), ok);
+        }
     }
 
     #[test]
