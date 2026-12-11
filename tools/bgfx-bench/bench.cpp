@@ -83,13 +83,15 @@ int main(int argc, char** argv)
 {
     setvbuf(stdout, NULL, _IONBF, 0);
     if (argc < 3) {
-        printf("usage: bgfx-bench <d3d11|d3d12|vulkan|opengl> <window|offscreen> [seconds] [N] [w h]\nRESULT bad\n");
+        printf("usage: bgfx-bench <d3d11|d3d12|vulkan|opengl> <window|offscreen> [seconds] [N] [w h] [latency]\nRESULT bad\n");
         return 2;
     }
     const std::string api = argv[1], mode = argv[2];
     const double seconds = argc > 3 ? atof(argv[3]) : 5.0;
     const int grid = argc > 4 ? atoi(argv[4]) : 40;
     const uint32_t width = argc > 6 ? atoi(argv[5]) : 1280, height = argc > 6 ? atoi(argv[6]) : 720;
+    // 最大帧延迟：0 是 bgfx 的默认值，它会原样传给 IDXGIDevice1::SetMaximumFrameLatency（按文档 0 表示恢复默认的 3）。
+    const int latency = argc > 7 ? atoi(argv[7]) : 0;
     const bool offscreen = mode == "offscreen";
 
     bgfx::RendererType::Enum type;
@@ -123,10 +125,11 @@ int main(int argc, char** argv)
     init.swapChain.height = offscreen ? 0 : height;
     init.reset = BGFX_RESET_NONE;  // 不等垂直同步
     init.limits.numDrawCalls = uint32_t(grid * grid + 64);
+    init.swapChain.maxFrameLatency = uint8_t(latency);
     if (!bgfx::init(init)) { printf("bgfx::init failed\nRESULT bad\n"); return 1; }
     const bgfx::Caps* caps = bgfx::getCaps();
     printf("renderer=%s requested=%s\n", bgfx::getRendererName(bgfx::getRendererType()), api.c_str());
-    printf("mode=%s grid=%dx%d draws_per_frame=%d size=%ux%u\n", mode.c_str(), grid, grid, grid * grid, width, height);
+    printf("mode=%s grid=%dx%d draws_per_frame=%d size=%ux%u latency=%d\n", mode.c_str(), grid, grid, grid * grid, width, height, latency);
 
     bgfx::VertexLayout layout;
     layout.begin().add(bgfx::Attrib::Position, 3, bgfx::AttribType::Float)

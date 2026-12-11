@@ -7,7 +7,7 @@ Keainie 的目标是「能跑 Windows 游戏，但没有版权冲突」。做法
 ## 仓库里能放什么
 
 - 只放本项目自己写的代码和文档，统一用 MIT 许可证。
-- 例外：`patches/wine/` 里对 Wine 源码的补丁改的是 LGPL 代码，按 **LGPL-2.1-or-later** 发布。
+- 例外：`patches/wine/` 里对 Wine 源码的补丁、`patches/dxmt/` 里对 DXMT 源码（v0.81 起为 LGPL）的补丁，改的都是 LGPL 代码，按 **LGPL-2.1-or-later** 发布。
 - Rust 依赖只允许 MIT、Apache-2.0、BSD、ISC、Zlib、Unicode-3.0 许可证，由 `cargo deny check licenses` 在 CI 里强制检查（见 `deny.toml`）。
 
 ## 仓库里绝对不能放什么

@@ -8,7 +8,8 @@
   那一套调用：常量缓冲每次绘制都更新、状态对象缓存、输入布局、交换链等，比我们自己写的探针更接近真实游戏。
 - `tools/bgfx-bench/build.sh`：按钉死的提交浅克隆 bx `8f7b191c`、bimg `8ac8ecf8`、bgfx `61b4c8ba` 到 `~/.keainie/build/bgfx`
   （不进本仓库），用 Homebrew 的 mingw-w64 交叉编译（约 35 秒）。我们自己的 `bench.cpp`（MIT）链接它们。
-- `bgfx-bench.exe <d3d11|d3d12|vulkan|opengl> <window|offscreen> [秒数] [N]`：画 N×N 个转动的立方体，每个一次绘制调用。
+- `bgfx-bench.exe <d3d11|d3d12|vulkan|opengl> <window|offscreen> [秒数] [N] [宽 高] [帧延迟]`：画 N×N 个转动的立方体，每个一次绘制调用。
+  帧延迟默认 0，和 bgfx 的默认一样。
   `offscreen` 不建交换链，不受窗口出图上限影响（ADR 0010）。打印帧率和每帧在程序自己线程里提交绘制所花的时间。
   画面是否正确由 `tools/d3d11-probe` 的像素读回检查，这里核对后端类型和每帧绘制数。
 
@@ -50,8 +51,35 @@
 | D3D11 → wined3d（同一个 Keainie Wine，`--graphics wined3d`） | 崩溃（wined3d 内部空指针） | 崩溃 |
 | OpenGL（bgfx 的 GL 后端） | 初始化失败，bgfx 退回 D3D11 | — |
 
-- **DXMT 在窗口里，重负载时吞吐量减半**（55.4 对离屏 97.2），而同样负载下 MoltenVK 的窗口出图有 105.2。所以问题在 DXMT 的
-  出图节奏，不在 macOS 的 CAMetalLayer 本身。轻负载时窗口模式是 120 fps（出图上限，见 graphics-m2.md）。记进 BACKLOG B16。
+- **DXMT 在窗口里，重负载时吞吐量减半**（55.4 对离屏 97.2），而同样负载下 MoltenVK 的窗口出图有 105.2。原因已查明，
+  是 DXMT 的一个 bug，见下面「窗口吞吐量减半的原因」。轻负载时窗口模式是 120 fps（出图上限，见 graphics-m2.md），那是另一回事。
 - 离屏 N=40 时 bgfx 的 Vulkan 后端 5475 fps，D3D11（DXMT）约 1640 fps。两个后端在 bgfx 里实现方式不同（Vulkan 后端不需要每次
   绘制都映射常量缓冲），这个差别不全是翻译层造成的，只作参考。bgfx 的 Vulkan 无窗口模式在退出时崩在 bgfx 自己的代码里（释放后使用）。
 - wined3d 跑不了 bgfx 的 D3D11，再次说明 D3D11 程序离不开 DXMT。
+
+## 窗口吞吐量减半的原因（B16，2026-12-11 查明）
+
+**结论**：bgfx 默认调用 `IDXGIDevice1::SetMaximumFrameLatency(0)`。按微软文档，0 表示恢复默认的 3 帧（有效范围 1～16）。
+DXMT v0.81（以及目前上游最新代码）把 0 原样存成命令队列的最大帧延迟，于是 `PresentBoundary()` 在交出第 N 帧之后，等的是
+第 N 帧**自己**在 GPU 上跑完。CPU 和 GPU 不再并行，吞吐量正好减半。离屏模式不调用 Present，所以不受影响。
+
+**怎么查到的**：
+
+1. 用 macOS 自带的 `sample` 对测试进程采样 3 秒（只采自己的进程，不需要 sudo；Rosetta 下的进程也能采）。各线程空等的比例：
+   程序主线程 88%（在等 bgfx 渲染线程），bgfx 渲染线程 44%（在 `NtWaitForMultipleObjects`），DXMT 编码线程 64%（在等活干），
+   DXMT 完成线程大部分时间也空闲，`waitUntilCompleted` 只占 8%。没有线程卡在 `nextDrawable`，GPU 也没被占满：
+   是渲染线程在 Present 里等。
+2. 读 DXMT 源码：`d3d11_device.cpp` 的 `SetMaximumFrameLatency` 直接 `cmd_queue_.SetMaxLatency(MaxLatency)`；
+   `dxmt_command_queue.hpp` 的 `PresentBoundary()` 等 `frame_count - max_latency_`。交换链上的同名接口倒是把 0 当错误处理了。
+3. 给 `bgfx-bench` 加了第 7 个参数 `latency`，显式传 3（bgfx 会原样传下去），交替各 3 次，N=160，窗口：
+
+| 最大帧延迟 | fps |
+|---|---|
+| 0（bgfx 默认） | 55.6 / 55.8 / 56.4 |
+| 3 | 97.9 / 99.0 / 99.3 |
+
+传 3 以后窗口和离屏（97.2）一样快。
+
+**修复**：`patches/dxmt/0001-d3d11-frame-latency-0-means-default.patch`（LGPL），0 改成 3，大于 16 返回
+`DXGI_ERROR_INVALID_CALL`。本机没有 Metal 工具链编不了 DXMT（装 Xcode 要登录 Apple ID），所以放到 CI 上构建（BACKLOG B22，ADR 0018）。
+在那之前，自己能改代码的程序可以显式设置帧延迟（bgfx：`init.swapChain.maxFrameLatency = 3`）。

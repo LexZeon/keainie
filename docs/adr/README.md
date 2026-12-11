@@ -21,3 +21,4 @@
 | [0015](0015-enable-mono-gecko.md) | 运行时带齐 Mono 和 Gecko 时就启用，不再一律禁用 | 已采纳 |
 | [0016](0016-keainie-wine-default.md) | 预编译 Keainie Wine 发布并设为默认运行时 | 已采纳 |
 | [0017](0017-bgfx-benchmark.md) | 用 bgfx 做真实引擎的标准测试；记下 32 位 x87 和 DXMT 窗口出图两个瓶颈 | 已采纳 |
+| [0018](0018-build-dxmt-in-ci.md) | 在 CI 上从源码构建 DXMT，带 Keainie 的补丁（第一个修帧延迟 0） | 已采纳 |

@@ -1,0 +1,27 @@
+From: Keainie contributors
+Subject: [PATCH] d3d11: SetMaximumFrameLatency(0) restores the default latency.
+
+IDXGIDevice1::SetMaximumFrameLatency documents 0 as "reset to the default of
+3" and 1 to 16 as the valid range. DXMT stored 0 as the queue's maximum
+latency, so every Present waited until the frame it had just submitted
+finished on the GPU, and the CPU and GPU no longer overlapped. bgfx passes 0
+by default. Measured with tools/bgfx-bench (25600 draws per frame, window):
+55.6 / 55.8 / 56.4 fps before, 97.9 / 99.0 / 99.3 fps with latency 3.
+
+License: LGPL-2.1-or-later, the same as the file it changes.
+---
+--- a/src/d3d11/d3d11_device.cpp
++++ b/src/d3d11/d3d11_device.cpp
+@@ -1266,6 +1266,12 @@ public:
+   }
+ 
+   HRESULT STDMETHODCALLTYPE SetMaximumFrameLatency(UINT MaxLatency) override {
++    // IDXGIDevice1: 0 restores the default of 3 frames; the valid range is 1 to 16.
++    // Passing 0 through made Present wait for the frame it had just submitted.
++    if (MaxLatency == 0)
++      MaxLatency = 3;
++    else if (MaxLatency > DXGI_MAX_SWAP_CHAIN_BUFFERS)
++      return DXGI_ERROR_INVALID_CALL;
+     cmd_queue_.SetMaxLatency(MaxLatency);
+     return S_OK;
+   }
