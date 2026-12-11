@@ -9,7 +9,8 @@
 
 ## 等用户
 
-- 顾问转述的显卡逆向这条线（净室、只为互操作），等用户本人确认。
+- 显卡逆向这条线（合法、净室、只为互操作，不碰安全和 DRM，只用开源的 Ghidra，排在主线之后，以后贡献给 KosmicKrisp 和 Asahi）：顾问转述用户已同意，等用户在本会话里亲口确认后再写 docs/reverse-engineering-policy.md。
+- 加 CLAUDE.md（只指向 AGENTS.md，B65）：顾问转述用户已同意；它是 Claude 的配置文件，等用户在本会话里亲口确认后再加。
 - 不急：要不要加入 Apple Developer Program（2027 年中之前定）；可选：去 DXMT 的 Discord 报告帧延迟 bug。
 - GitHub 往来：issue #1，最后读到的评论：无。
 
