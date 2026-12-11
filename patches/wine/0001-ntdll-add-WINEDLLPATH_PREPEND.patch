@@ -1,0 +1,37 @@
+From: Keainie contributors
+Subject: [PATCH] ntdll: Add WINEDLLPATH_PREPEND, searched before Wine's own dll directory.
+
+WINEDLLPATH is searched after Wine's own directory, so it cannot replace a
+builtin such as d3d11.dll. Keainie lets each prefix pick a graphics backend
+(for example DXMT, whose d3d11/dxgi/d3d10core are built as Wine builtins),
+so it needs a list that is searched first, without changing the install.
+
+License: LGPL-2.1-or-later, the same as the file it changes.
+---
+--- a/dlls/ntdll/unix/loader.c
++++ b/dlls/ntdll/unix/loader.c
+@@ -386,13 +386,23 @@
+ 
+ static void set_dll_path(void)
+ {
+-    char *p, *path = getenv( "WINEDLLPATH" );
++    char *p, *path = getenv( "WINEDLLPATH" ), *first = getenv( "WINEDLLPATH_PREPEND" );
+     int i, count = 0;
+ 
+     if (path) for (p = path, count = 1; *p; p++) if (*p == ':') count++;
++    if (first) for (p = first, count++; *p; p++) if (*p == ':') count++;
+ 
+     dll_paths = malloc( (count + 2) * sizeof(*dll_paths) );
+     count = 0;
++
++    /* Keainie: searched before Wine's own directory, so that one prefix can use
++     * builtin replacements (e.g. DXMT's d3d11/dxgi) without changing the install. */
++    if (first)
++    {
++        first = strdup( first );
++        for (p = strtok( first, ":" ); p; p = strtok( NULL, ":" )) dll_paths[count++] = strdup( p );
++        free( first );
++    }
+ 
+     if (!build_dir) dll_paths[count++] = dll_dir;
+ 

@@ -5,6 +5,7 @@
 //! ```text
 //! ~/.keainie/
 //!   runtimes/<id>/     从官方渠道下载的运行时（Wine 等），每个带一份 keainie-runtime.json
+//!   components/<id>/   从官方渠道下载的组件（DXMT 等图形后端），按环境启用
 //!   envs/<名字>/        一个隔离环境：keainie.json 是配置，prefix/ 是 Wine 的 C 盘
 //!   cache/             下载缓存
 //!   logs/              每次启动的日志
@@ -41,6 +42,9 @@ impl Home {
     pub fn runtimes(&self) -> PathBuf {
         self.root.join("runtimes")
     }
+    pub fn components(&self) -> PathBuf {
+        self.root.join("components")
+    }
     pub fn envs(&self) -> PathBuf {
         self.root.join("envs")
     }
@@ -59,7 +63,7 @@ impl Home {
 
     /// 建好所有一级目录。重复调用没有副作用。
     pub fn ensure(&self) -> Result<()> {
-        for dir in [self.runtimes(), self.envs(), self.cache(), self.logs()] {
+        for dir in [self.runtimes(), self.components(), self.envs(), self.cache(), self.logs()] {
             std::fs::create_dir_all(&dir).with_context(|| format!("创建 {} 失败", dir.display()))?;
         }
         Ok(())
@@ -96,5 +100,6 @@ mod tests {
         let h = Home::at("/tmp/k");
         assert_eq!(h.env_dir("x").unwrap(), PathBuf::from("/tmp/k/envs/x"));
         assert_eq!(h.runtimes(), PathBuf::from("/tmp/k/runtimes"));
+        assert_eq!(h.components(), PathBuf::from("/tmp/k/components"));
     }
 }

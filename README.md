@@ -9,13 +9,15 @@
 - **给 Claude 用**：每个命令都有 `--json`，以后会提供 MCP 控制（见路线图）。
 
 Keainie 只是管理器：Wine、图形翻译层等组件都由它从各自的官方渠道下载到你自己的机器上，仓库里不打包任何第三方二进制。
+为了用上 DXMT 和 msync，Keainie 还从 CodeWeavers 公开的 CrossOver LGPL 源码自建 Wine（补丁和构建脚本都在仓库里）。
 详见 [docs/LEGAL.md](docs/LEGAL.md)。
 
 > 「Windows」「DirectX」是微软的商标，本项目只用它们描述用途，与微软无关。
 
 ## 进度
 
-早期开发中。现在已经能装好 Wine、建隔离环境、运行 64 位和 32 位的 Windows 程序（有窗口），但**还没有 3D 图形加速，还不能玩游戏**。
+早期开发中。现在已经能装好 Wine、建隔离环境、运行 64 位和 32 位的 Windows 程序（有窗口）。
+D3D11 通过 DXMT 走 Metal 已经在本机跑通，但需要自己从源码构建 Keainie 的 Wine（预编译版还没发布），**还没有拿真实游戏测过**。
 
 | 功能 | 状态 |
 |---|---|
@@ -24,7 +26,9 @@ Keainie 只是管理器：Wine、图形翻译层等组件都由它从各自的�
 | `keainie runtime install`：从官方发布页下载钉死版本的 Wine，核对 sha256 | 可用，本机实测（17 秒装完） |
 | `keainie env create` / `run`：建隔离环境、运行程序 | 可用，本机实测：64 位、32 位命令行程序和记事本窗口 |
 | .NET（Mono）、网页控件（Gecko）、音视频解码（GStreamer） | 还没装：环境初始化时先禁用了，以后做成单独的组件安装 |
-| 图形后端（DXMT 等）、Steam、界面、MCP | 未开始，见 [路线图](docs/ROADMAP.md) |
+| 自建 Wine（`scripts/build-wine.sh`，CrossOver 26.3.0 源码 + 补丁）：带 msync 和 DXMT 需要的接口 | 本机构建通过（约 654 MB）；CI 构建和预编译版还没做 |
+| `keainie component install dxmt`、图形后端 `dxmt` / `auto` | 本机实测：D3D11 特性级别 11_0，64 位和 32 位都通过（[数据](docs/research/graphics-m2.md)） |
+| D3D9、D3D12、Steam、界面、MCP | 未开始，见 [路线图](docs/ROADMAP.md) |
 
 ## 做不到的事（如实说明）
 

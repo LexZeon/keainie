@@ -7,6 +7,7 @@ Keainie 的目标是「能跑 Windows 游戏，但没有版权冲突」。做法
 ## 仓库里能放什么
 
 - 只放本项目自己写的代码和文档，统一用 MIT 许可证。
+- 例外：`patches/wine/` 里对 Wine 源码的补丁改的是 LGPL 代码，按 **LGPL-2.1-or-later** 发布。
 - Rust 依赖只允许 MIT、Apache-2.0、BSD、ISC、Zlib、Unicode-3.0 许可证，由 `cargo deny check licenses` 在 CI 里强制检查（见 `deny.toml`）。
 
 ## 仓库里绝对不能放什么
@@ -15,6 +16,16 @@ Keainie 的目标是「能跑 Windows 游戏，但没有版权冲突」。做法
 - 任何产品密钥，包括微软公开的通用安装密钥。
 - 第三方项目的代码（UTM、Whisky、CrossOver、dockur 等）。可以读公开文档学思路，代码自己写。
 - Wine、DXMT、DXVK、MoltenVK 等第三方组件的二进制。它们由安装命令在用户机器上从各自官方渠道下载，钉死版本和校验和。
+- 第三方源码包（包括 CrossOver 源码）。构建脚本在构建时从官方地址下载，核对 sha256。
+
+## Keainie 自建的 Wine
+
+官方 Wine 构建缺 DXMT 需要的接口和 msync，所以 Keainie 用 CodeWeavers 公开发布的 CrossOver LGPL 源码
+（`media.codeweavers.com/pub/crossover/source/`）加上 `patches/wine/` 的补丁，自己构建 Wine 运行时（`scripts/build-wine.sh`）。
+
+- 只用源码包里的开源部分（Wine 和它的开源依赖），不碰 CrossOver 应用本身和它的闭源部分，也不使用 CrossOver 商标。
+- 发布构建好的运行时时，同时提供完整的对应源码：钉死的源码包地址和 sha256、全部补丁、构建脚本、依赖库的版本和源码出处，
+  满足 LGPL 的要求。构建在公开的 CI 里完成，可以复现。
 
 ## 净室规则
 

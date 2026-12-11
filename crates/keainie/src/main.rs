@@ -17,12 +17,16 @@ Keainie（可爱捏）：在 Apple 芯片的 Mac 上运行 Windows 游戏和软�
   keainie runtime list [--json]           列出已安装的运行时
   keainie runtime available [--json]      列出可以安装的运行时（钉死的官方版本）
   keainie runtime install [<id>] [--json] 从官方渠道下载并安装运行时，核对 sha256（默认稳定版）
+  keainie component available [--json]    列出可以安装的组件（DXMT 等，钉死的官方版本）
+  keainie component install <id> [--json] 从官方发布页下载并安装组件，核对 sha256（比如 dxmt）
   keainie env list [--json]               列出环境
   keainie env create <名字> [--runtime <id>] [--graphics <后端>]
                                           新建一个隔离环境（一个游戏或启动器一份）
+  keainie env set <名字> --graphics <后端>  改环境的图形后端
   keainie run <环境> <程序> [参数…]         在环境里启动程序
 
-图形后端：auto、dxmt、dxvk-moltenvk、wined3d、d3dmetal-user（目前只实现了 auto）
+图形后端：auto（默认：能用 DXMT 就用，否则 wined3d）、dxmt（D3D10/11 → Metal）、wined3d（Wine 自带，走 OpenGL）。
+dxvk-moltenvk、d3dmetal-user 还没实现。
 根目录默认 ~/.keainie，可以用 KEAINIE_HOME 换；KEAINIE_WINE 可以指定自己装的 Wine。
 ";
 
@@ -77,7 +81,24 @@ fn real_main() -> Result<ExitCode> {
                 for r in &rts {
                     let i = r.info();
                     let rosetta = if i.needs_rosetta { "，需要 Rosetta 2" } else { "" };
-                    println!("{}  {}  [{}{}]  {}", i.id, i.version, i.archs.join("+"), rosetta, i.entry.display());
+                    let f = i.features;
+                    let mut feats = Vec::new();
+                    if f.msync {
+                        feats.push("msync");
+                    }
+                    if f.dxmt() {
+                        feats.push("DXMT");
+                    }
+                    let feats =
+                        if feats.is_empty() { String::new() } else { format!("  支持 {}", feats.join("、")) };
+                    println!(
+                        "{}  {}  [{}{}]{feats}  {}",
+                        i.id,
+                        i.version,
+                        i.archs.join("+"),
+                        rosetta,
+                        i.entry.display()
+                    );
                 }
                 for p in &problems {
                     println!("！{p}");
@@ -111,20 +132,57 @@ fn real_main() -> Result<ExitCode> {
             let id = rest.first().copied().unwrap_or(keainie_wine::pins::DEFAULT);
             let pin = keainie_wine::pins::find(id)
                 .with_context(|| format!("没有叫 {id} 的运行时，运行 keainie runtime available 查看"))?;
-            if !json {
+            let present = home.runtimes().join(pin.id).join(keainie_core::runtime::MANIFEST_FILE).exists();
+            if !json && !present {
                 println!("安装 {}：从 {} 下载约 {} MB", pin.id, pin.url, pin.size_bytes >> 20);
             }
             let outcome = keainie_wine::install::install(&home, pin, json)?;
-            let (state, dir) = match &outcome {
-                keainie_wine::install::Outcome::AlreadyInstalled(d) => ("already-installed", d),
-                keainie_wine::install::Outcome::Installed(d) => ("installed", d),
-            };
+            report_install(pin.id, &outcome, json);
+            Ok(ExitCode::SUCCESS)
+        }
+        ["component", "available"] => {
+            use keainie_wine::components;
+            let rows: Vec<_> = components::COMPONENTS
+                .iter()
+                .map(|p| {
+                    serde_json::json!({
+                        "id": p.id, "version": p.version, "url": p.url, "sha256": p.sha256,
+                        "size_bytes": p.size_bytes, "installed": components::installed(&home, p).is_some(),
+                        "note": p.note,
+                    })
+                })
+                .collect();
             if json {
-                println!("{}", serde_json::json!({ "id": pin.id, "state": state, "dir": dir }));
-            } else if state == "installed" {
-                println!("已安装到 {}（sha256 核对通过）", dir.display());
+                println!("{}", serde_json::to_string_pretty(&serde_json::json!({ "available": rows }))?);
             } else {
-                println!("{} 已经装好了，没有改动", pin.id);
+                for p in components::COMPONENTS {
+                    let mark = if components::installed(&home, p).is_some() { "（已安装）" } else { "" };
+                    println!("{}{mark}  {} MB  {}", p.id, p.size_bytes >> 20, p.note);
+                }
+            }
+            Ok(ExitCode::SUCCESS)
+        }
+        ["component", "install", id] => {
+            let pin = keainie_wine::components::find(id)
+                .with_context(|| format!("没有叫 {id} 的组件，运行 keainie component available 查看"))?;
+            if !json && keainie_wine::components::installed(&home, pin).is_none() {
+                println!("安装 {}：从 {} 下载约 {} MB", pin.id, pin.url, pin.size_bytes >> 20);
+            }
+            let outcome = keainie_wine::components::install(&home, pin, json)?;
+            report_install(pin.id, &outcome, json);
+            Ok(ExitCode::SUCCESS)
+        }
+        ["env", "set", name, rest @ ..] => {
+            let dir = home.env_dir(name)?;
+            let mut cfg = EnvConfig::load(&dir).with_context(|| format!("没有环境 {name}"))?;
+            let g = opt(rest, "--graphics")?.context("要给 --graphics <后端>")?;
+            let g = GraphicsBackend::parse(g).with_context(|| format!("不认识的图形后端 {g}"))?;
+            if cfg.graphics == g {
+                println!("环境 {name} 的图形后端已经是 {}，没有改动", g.id());
+            } else {
+                cfg.graphics = g;
+                cfg.save(&dir)?;
+                println!("环境 {name} 的图形后端改为 {}", g.id());
             }
             Ok(ExitCode::SUCCESS)
         }
@@ -157,6 +215,20 @@ fn real_main() -> Result<ExitCode> {
             Ok(ExitCode::SUCCESS)
         }
         _ => bail!("不认识的命令：{}。运行 keainie help 查看用法", pos.join(" ")),
+    }
+}
+
+fn report_install(id: &str, outcome: &keainie_wine::install::Outcome, json: bool) {
+    let (state, dir) = match outcome {
+        keainie_wine::install::Outcome::AlreadyInstalled(d) => ("already-installed", d),
+        keainie_wine::install::Outcome::Installed(d) => ("installed", d),
+    };
+    if json {
+        println!("{}", serde_json::json!({ "id": id, "state": state, "dir": dir }));
+    } else if state == "installed" {
+        println!("已安装到 {}（sha256 核对通过）", dir.display());
+    } else {
+        println!("{id} 已经装好了，没有改动");
     }
 }
 
@@ -212,8 +284,9 @@ fn run_program(home: &Home, name: &str, program: &str, args: &[&str]) -> Result<
         cwd: None,
         log: Some(log.clone()),
     };
+    let graphics = rt.resolve_graphics(home, &cfg)?;
     let mut child = rt.launch(home, &cfg, &req)?;
-    println!("已启动（进程 {}），日志：{}", child.id(), log.display());
+    println!("已启动（进程 {}，图形后端 {}），日志：{}", child.id(), graphics.id(), log.display());
     let status = child.wait()?;
     if !status.success() {
         let code = status.code().map(|c| c.to_string()).unwrap_or_else(|| "无（被信号终止）".into());

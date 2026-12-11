@@ -100,6 +100,38 @@ pub fn run(home: &Home) -> Report {
         ),
     });
 
+    // D3D10/11 游戏要靠 DXMT；官方 Wine 构建只有 wined3d，在 macOS 上只能给到特性级别 9_3。
+    let dxmt_pin = keainie_wine::components::find("dxmt");
+    let dxmt_dir = dxmt_pin.and_then(|p| keainie_wine::components::installed(home, p));
+    let dxmt_rt = usable.iter().find(|r| r.info().features.dxmt());
+    checks.push(match (dxmt_rt, &dxmt_dir) {
+        (Some(rt), Some(_)) => Check::pass(
+            "graphics-dxmt",
+            Level::Recommended,
+            format!("D3D10/11 可以走 DXMT（运行时 {}，组件 {}）", rt.info().id, dxmt_pin.map(|p| p.id).unwrap_or("?")),
+        ),
+        (Some(rt), None) => Check::fail(
+            "graphics-dxmt",
+            Level::Recommended,
+            format!("运行时 {} 支持 DXMT，但还没装 DXMT 组件", rt.info().id),
+            Fix {
+                by: FixBy::Agent,
+                command: Some("keainie component install dxmt".into()),
+                note: "从 DXMT 官方发布页下载钉死版本（约 33 MB）并核对 sha256".into(),
+            },
+        ),
+        (None, _) => Check::fail(
+            "graphics-dxmt",
+            Level::Recommended,
+            "没有支持 DXMT 的运行时：D3D10/11 游戏只能用 wined3d，基本跑不起来",
+            Fix {
+                by: FixBy::Agent,
+                command: None,
+                note: "需要 Keainie 从 CrossOver 源码自建的 Wine（scripts/build-wine.sh），预编译版还没发布".into(),
+            },
+        ),
+    });
+
     let gib = 1024 * 1024 * 1024;
     checks.push(match host.free_disk_bytes {
         Some(b) if b / gib >= RECOMMENDED_FREE_GIB => {

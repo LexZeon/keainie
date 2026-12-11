@@ -26,6 +26,17 @@ DXMT v0.81 的 `src/winemetal/unix/winemetal_unix.c`（`_CreateMetalViewFromHWND
 **本机实测**：wine-stable-11.0_1 的 `lib/wine/x86_64-unix/winemac.so` 只导出了 `__wine_unix_call_funcs`、
 `__wine_unix_call_wow64_funcs` 两个符号，两种方式都拿不到。结论：在官方构建上装 DXMT，游戏画面出不来。
 
+### 基线：官方 Wine 上的 D3D11（本机实测，2026-12-11）
+
+用 `tools/d3d11-probe`（自己写的探针：画旋转三角形，读回像素，报告特性级别和帧率）在 wine-stable-11.0_1 上测：
+
+| 渲染器 | DXGI 报告的显卡 | 特性级别 | 结果 |
+|---|---|---|---|
+| wined3d（默认，OpenGL） | NVIDIA GeForce 6800（不认识 GL 厂商「Apple」，按 NVIDIA 猜） | 9_3 | 创建着色器失败（DXBC 解析失败） |
+| wined3d（`WINE_D3D_CONFIG=renderer=vulkan`，MoltenVK） | Apple M2 Max | 9_3 | 同上 |
+
+64 位和 32 位结果一样。结论：**官方构建上，连最简单的 D3D11 程序都跑不起来**，D3D10/11 必须走 DXMT。
+
 ## msync
 
 - 上游 Wine 和官方 macOS 构建都不带 msync。
@@ -51,6 +62,43 @@ DXMT v0.81 的 `src/winemetal/unix/winemetal_unix.c`（`_CreateMetalViewFromHWND
   走 Vulkan → MoltenVK → Metal，不需要改 Wine。官方 Wine 构建自带 `libMoltenVK.dylib`（本机确认）。
 - **wined3d**：Wine 自带，走 OpenGL，兜底用。
 - **D3DMetal**：Apple 闭源，只能用用户自己装的那份（见 LEGAL.md）。
+
+## 自建 Wine 的实现要点（2026-12-11）
+
+- CrossOver 26.3.0 源码确认：`dlls/winemac.drv/d3dmetal.c` 以 `DECLSPEC_EXPORT` 导出 `macdrv_functions`，前 10 个字段
+  和 DXMT v0.81 读的布局完全一致；msync 由 `WINEMSYNC=1` 打开（`dlls/ntdll/unix/msync.c`、`server/msync.c`）。
+- 这版 Wine 的 DLL 搜索顺序是：Wine 自带目录在前，`WINEDLLPATH` 在后，所以 `WINEDLLPATH` 换不掉内置的 d3d11。
+  CrossOver 有一个导出函数 `prepend_dll_path`（CW Hack 24067），但 Wine 里没有调用它的地方。
+  Keainie 加了补丁 `patches/wine/0001`：新环境变量 `WINEDLLPATH_PREPEND`，排在 Wine 自带目录前面。
+- DXMT v0.81 发布包的 DLL 带「Wine builtin DLL」标记，目录结构和 Wine 的 `lib/wine/<架构>-<windows|unix>` 一样。
+  按环境启用：`WINEDLLPATH_PREPEND=<DXMT 目录>`，再把 `winemetal.dll` 放进环境的 system32（64 位）和 syswow64（32 位）。
+- 构建：`scripts/build-wine.sh`。unix 部分和构建工具编成 x86_64（Apple clang `-arch x86_64`），PE 部分用 Homebrew 的
+  mingw-w64（GCC 16.2）。原生 arm64 单独编工具行不通：configure 在 aarch64 上强制要求 PE 交叉编译器。
+- 依赖库（原型阶段）：链接官方构建 `lib/` 里的 x86_64 dylib。这些库的安装名不带路径（比如 `libfreetype.dylib`），
+  Wine 的 configure 会因此记下错误的库名，构建用的副本要先把安装名改成绝对路径。gnutls 的头文件来自 Homebrew（3.8.14），
+  库是 3.8.7；Wine 用 dlsym 加载 gnutls，可选函数缺了会退回。以后在 CI 里从源码构建依赖，去掉这层借用。
+
+## 结果：Keainie Wine + DXMT（本机实测，2026-12-11）
+
+M2 Max / macOS 27.2.1，Keainie Wine（CrossOver 26.3.0 源码 + 补丁 0001）+ DXMT v0.81，`tools/d3d11-probe`，
+1280x720 窗口，不等垂直同步，每次 5 秒：
+
+| | 官方 Wine（wined3d） | Keainie Wine（wined3d） | Keainie Wine + DXMT |
+|---|---|---|---|
+| DXGI 报告的显卡 | GeForce 6800（猜错） | Apple M2 Max | Apple M2 Max |
+| 特性级别 | 9_3 | 9_3 | **11_0**（DXMT 报告最高支持 11_1） |
+| 着色器 / 渲染 | 创建着色器失败 | 创建着色器失败 | vs_5_0 正常，读回像素正确 |
+| 帧率，64 位 | 跑不起来 | 跑不起来 | 5 次 354～490 fps，中位数 424 |
+| 帧率，32 位（WoW64） | 跑不起来 | 跑不起来 | 469、359 fps |
+
+- 确认用的是 DXMT：进程加载了 `winemetal.dll`；映射进内存的 d3d11/dxgi 的 SizeOfImage 是 3704 KB / 1388 KB，
+  和 DXMT 的文件一致（Wine 自己的是 3860 KB / 1444 KB）。`wined3d.dll` 也会被加载，那是 Wine 的 `d3dcompiler_47`
+  导入的（探针在运行时编译 HLSL），不参与渲染。
+- msync 在工作：日志里有 `msync: up and running`。
+- 帧率波动大，是窗口模式下系统合成器的影响。这个探针只能证明「能跑、走对了路径」，性能结论要等真实游戏的测试。
+- 发现并修了一个卡住的问题：运行时升级后，Wine 会在启动程序前自动更新环境，并弹窗问要不要装 Mono/Gecko，
+  弹窗没人点就一直卡着。现在启动时默认带 `WINEDLLOVERRIDES=mscoree,mshtml=`，和初始化时一致。
+- 去掉 PE 文件里的 DWARF 调试段后，运行时从 1.4 GB 降到 654 MB（官方构建 682 MB）。
 
 ## 决定（自主决定，2026-12-11）
 

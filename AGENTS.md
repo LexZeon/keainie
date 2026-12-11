@@ -56,6 +56,18 @@ keainie run <名字> <程序路径> [参数…]          # 日志写到 ~/.keain
 ```
 
 - `env create` 约十几秒，初始化输出写在 `~/.keainie/logs/<名字>-init.log`。新环境里 .NET（Mono）和网页控件（Gecko）是禁用的。
+
+## 图形（D3D10/11）
+
+```bash
+keainie component install dxmt --json        # DXMT v0.81（钉死版本，核对 sha256）
+keainie env set <名字> --graphics auto        # auto：能用 DXMT 就用，否则 wined3d；也可以写 dxmt、wined3d
+```
+
+- 官方 Wine 构建只能用 wined3d，在 macOS 上 D3D11 程序基本跑不起来。DXMT 需要 Keainie 自建的 Wine
+  （`runtime list` 里标着「支持 DXMT」的运行时）。预编译版还没发布，`doctor` 的 `graphics-dxmt` 项会说明现状。
+- 从源码构建 Keainie Wine 是开发者步骤（`scripts/build-wine.sh`，要 Homebrew 的 bison、pkgconf、mingw-w64，约 30 分钟），
+  不要替用户自动跑。
 - `run` 会等程序结束；退出码不为 0 时报错并给出日志路径。程序的窗口会直接出现在 Mac 桌面上。
 - 出问题请如实报告，附上日志。
 

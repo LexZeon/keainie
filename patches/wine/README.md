@@ -1,0 +1,10 @@
+# Keainie 对 Wine 的补丁
+
+`scripts/build-wine.sh` 在官方 CrossOver 源码上按文件名顺序应用这里的补丁。
+
+- 这些补丁修改的是 LGPL 代码，所以按 **LGPL-2.1-or-later** 发布（不是仓库其他部分用的 MIT）。
+- 每个补丁只做一件事，开头写清楚为什么需要它。能提交给上游的，尽量提交上游。
+
+| 补丁 | 作用 |
+|---|---|
+| 0001-ntdll-add-WINEDLLPATH_PREPEND | 新增环境变量 `WINEDLLPATH_PREPEND`，列出的目录排在 Wine 自带目录前面。用来按环境选用 DXMT 这类以 builtin 方式构建的替代 DLL |

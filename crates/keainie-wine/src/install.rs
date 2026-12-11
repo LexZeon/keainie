@@ -68,7 +68,7 @@ pub fn install(home: &Home, pin: &Pin, quiet: bool) -> Result<Outcome> {
 }
 
 /// 下载到 `cache/`，核对大小和 sha256。已有且校验通过的文件直接复用。
-fn fetch(home: &Home, pin: &Pin, quiet: bool) -> Result<PathBuf> {
+pub(crate) fn fetch(home: &Home, pin: &Pin, quiet: bool) -> Result<PathBuf> {
     let file_name = pin.url.rsplit('/').next().context("下载地址里没有文件名")?;
     let archive = home.cache().join(file_name);
     if archive.exists() && verify(&archive, pin).is_ok() {
@@ -120,16 +120,25 @@ pub fn sha256_file(file: &Path) -> Result<String> {
     Ok(hash)
 }
 
-/// 找 `…/Contents/Resources/wine/bin/wine`（Wine 的 macOS 应用包结构），返回相对于 `root` 的路径。
+/// 找 Wine 的入口程序，返回相对于 `root` 的路径。认两种结构：官方 macOS 构建的应用包
+/// `…/Contents/Resources/wine/bin/wine`，以及 Keainie 自建运行时的 `…/bin/wine`（旁边要有 `lib/wine`）。
 /// 只往下找 6 层，避免在大目录里乱逛。
 pub fn find_wine_entry(root: &Path) -> Option<PathBuf> {
     let mut frontier = vec![root.to_path_buf()];
     for _ in 0..6 {
         let mut next = Vec::new();
         for dir in frontier {
-            let candidate = dir.join("Contents/Resources/wine/bin/wine");
-            if candidate.is_file() {
-                return candidate.strip_prefix(root).ok().map(Path::to_path_buf);
+            let bundle = dir.join("Contents/Resources/wine/bin/wine");
+            let plain = dir.join("bin/wine");
+            let found = if bundle.is_file() {
+                Some(bundle)
+            } else if plain.is_file() && dir.join("lib/wine").is_dir() {
+                Some(plain)
+            } else {
+                None
+            };
+            if let Some(entry) = found {
+                return entry.strip_prefix(root).ok().map(Path::to_path_buf);
             }
             if let Ok(rd) = std::fs::read_dir(&dir) {
                 let mut subdirs: Vec<PathBuf> = rd.flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect();
@@ -160,6 +169,19 @@ mod tests {
         std::fs::create_dir_all(&bin).unwrap();
         std::fs::write(bin.join("wine"), b"x").unwrap();
         assert_eq!(find_wine_entry(&root), Some(PathBuf::from("Wine Stable.app/Contents/Resources/wine/bin/wine")));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn finds_entry_in_plain_layout() {
+        let root = tmp("plain");
+        let top = root.join("keainie-wine-cx26.3.0");
+        std::fs::create_dir_all(top.join("bin")).unwrap();
+        std::fs::write(top.join("bin/wine"), b"x").unwrap();
+        // 没有 lib/wine 的 bin/wine 不算（可能只是同名的别的东西）。
+        assert_eq!(find_wine_entry(&root), None);
+        std::fs::create_dir_all(top.join("lib/wine")).unwrap();
+        assert_eq!(find_wine_entry(&root), Some(PathBuf::from("keainie-wine-cx26.3.0/bin/wine")));
         std::fs::remove_dir_all(&root).unwrap();
     }
 

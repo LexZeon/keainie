@@ -1,0 +1,122 @@
+#!/bin/bash
+# 从 CodeWeavers 公开的 CrossOver LGPL 源码构建 Keainie 的 Wine 运行时（x86_64 + i386 PE，新式 WoW64）。
+#
+# 用法：scripts/build-wine.sh <工作目录> <依赖库来源>
+#   工作目录：放源码、中间文件和产物，要几 GB 空间。
+#   依赖库来源：一份官方 x86_64 Wine 构建（Gcenx/macOS_Wine_builds）的 wine 目录，从它的 lib/ 里取
+#               freetype、gnutls、SDL2、MoltenVK 等 x86_64 动态库来链接和打包。原型阶段的做法，以后换成从源码构建依赖。
+#
+# 需要：Xcode 命令行工具；Homebrew 的 bison、pkgconf、mingw-w64，以及 gnutls、sdl2-compat（只用它们的头文件）；
+# Rosetta 2（配置阶段要运行 x86_64 测试程序，构建工具也是 x86_64 的）。
+# 结果：<工作目录>/dist/keainie-wine-cx<版本>/，里面是 bin/ lib/ share/（没有 .app 包）。
+set -euo pipefail
+
+CX_VERSION=26.3.0
+CX_SHA256=ac99c8ca4b3848f3e81784135f023df266b61c2345726ea55a50b3e030dd6872
+CX_URL="https://media.codeweavers.com/pub/crossover/source/crossover-sources-$CX_VERSION.tar.gz"
+DEPLOY_TARGET=13.0
+
+work=${1:?工作目录}
+deps_from=${2:?依赖库来源（官方 Wine 构建的 wine 目录）}
+mkdir -p "$work"
+work=$(cd "$work" && pwd)
+deps_from=$(cd "$deps_from" && pwd)
+jobs=$(sysctl -n hw.logicalcpu)
+bison=$(brew --prefix bison)/bin/bison
+brew_prefix=$(brew --prefix)
+
+log() { printf '\n==> %s\n' "$*"; }
+
+# 1. 源码：只从官方地址下载，核对 sha256
+tarball="$work/crossover-sources-$CX_VERSION.tar.gz"
+if [ ! -f "$tarball" ]; then
+    log "下载 CrossOver $CX_VERSION 源码"
+    curl -fL --retry 3 --proto =https --tlsv1.2 -o "$tarball.part" "$CX_URL"
+    mv "$tarball.part" "$tarball"
+fi
+echo "$CX_SHA256  $tarball" | shasum -a 256 -c -
+src="$work/src"
+if [ ! -f "$src/wine/configure" ]; then
+    log "解包"
+    rm -rf "$src" && mkdir -p "$src"
+    tar -xzf "$tarball" -C "$src" --strip-components=1 sources/wine sources/freetype
+fi
+
+# Keainie 的补丁（patches/wine/，LGPL-2.1-or-later），已经打过的跳过
+for p in "$(dirname "$0")"/../patches/wine/*.patch; do
+    if patch -d "$src/wine" -p1 -R -s -f --dry-run < "$p" >/dev/null 2>&1; then
+        echo "已应用：$(basename "$p")"
+    else
+        log "应用补丁 $(basename "$p")"
+        patch -d "$src/wine" -p1 -s < "$p"
+    fi
+done
+
+# 2. 依赖：x86_64 动态库来自官方构建，头文件来自源码或 Homebrew
+deps="$work/deps"
+rm -rf "$deps" && mkdir -p "$deps/lib" "$deps/include"
+cp -a "$deps_from"/lib/*.dylib "$deps/lib/"
+# 官方构建发布前把这些库的安装名改成了不带路径的名字（比如 libfreetype.dylib），Wine 的 configure 从
+# 安装名里取「/ 后面的文件名」作为运行时 dlopen 的名字，取不到就会记下一整行 otool 输出。
+# 只在构建用的副本里改成绝对路径（再做 ad-hoc 签名），打包进运行时的仍是官方原件。
+for so in libfreetype.6.dylib libgnutls.30.dylib; do
+    f="$deps/lib/$so"
+    cp "$(cd "$deps/lib" && realpath "$so")" "$f.tmp" && rm -f "$f" && mv "$f.tmp" "$f"
+    install_name_tool -id "$f" "$f" 2>/dev/null
+    codesign -f -s - "$f" 2>/dev/null
+done
+ln -s "$src/freetype/include" "$deps/include/freetype2"
+ln -s "$brew_prefix/opt/gnutls/include/gnutls" "$deps/include/gnutls"
+ln -s "$brew_prefix/opt/sdl2-compat/include/SDL2" "$deps/include/SDL2"
+
+# 3. 主体：unix 部分和构建工具编成 x86_64（工具在 Rosetta 下运行；原生编工具需要 aarch64 的 PE 编译器），
+#    PE 部分用 mingw-w64 GCC
+build="$work/build"
+prefix="$work/dist/keainie-wine-cx$CX_VERSION"
+mkdir -p "$build"
+if [ ! -f "$build/Makefile" ]; then
+    log "配置"
+    (cd "$build" && \
+        MACOSX_DEPLOYMENT_TARGET=$DEPLOY_TARGET \
+        CC="clang -arch x86_64" CXX="clang++ -arch x86_64" \
+        CFLAGS="-O2 -g0" CXXFLAGS="-O2 -g0" \
+        CPPFLAGS="-I$deps/include" \
+        LDFLAGS="-L$deps/lib -Wl,-rpath,@loader_path/ -Wl,-rpath,@loader_path/../../" \
+        x86_64_CC=x86_64-w64-mingw32-gcc i386_CC=i686-w64-mingw32-gcc \
+        BISON="$bison" \
+        FREETYPE_CFLAGS="-I$deps/include/freetype2" FREETYPE_LIBS="-L$deps/lib -lfreetype" \
+        GNUTLS_CFLAGS="-I$deps/include" GNUTLS_LIBS="-L$deps/lib -lgnutls" \
+        SDL2_CFLAGS="-I$deps/include/SDL2" SDL2_LIBS="-L$deps/lib -lSDL2" \
+        "$src/wine/configure" --host=x86_64-apple-darwin --prefix="$prefix" \
+        --enable-archs=i386,x86_64 --disable-tests \
+        --without-x --without-wayland --without-gstreamer --without-ffmpeg --without-cups \
+        --without-oss --without-alsa --without-pulse --without-sane --without-usb --without-v4l2 \
+        --without-pcap --without-capi --without-gphoto --without-krb5 --without-netapi \
+        --without-dbus --without-udev --without-pcsclite --without-inotify --without-opencl \
+        > "$work/configure.log" 2>&1) || { tail -40 "$work/configure.log"; exit 1; }
+    grep -A40 "configure: Finished" "$work/configure.log" || true
+    # 运行时按这些名字 dlopen，名字不对字体和 TLS 都会坏掉，宁可在这里停下
+    for lib in FREETYPE GNUTLS; do
+        line=$(grep "define SONAME_LIB$lib " "$build/include/config.h") || { echo "没找到 $lib"; exit 1; }
+        echo "$line"
+        case "$line" in *'"lib'*'.dylib"') ;; *) echo "SONAME_LIB$lib 不对"; rm -f "$build/Makefile"; exit 1 ;; esac
+    done
+fi
+
+log "编译（$jobs 线程）"
+make -C "$build" -j"$jobs" -s > "$work/make.log" 2>&1 || { grep -E "error:|\*\*\*" "$work/make.log" | tail -30; exit 1; }
+
+# 4. 安装，并把依赖库放进 lib/
+log "安装到 $prefix"
+rm -rf "$prefix"
+make -C "$build" -s install-lib > "$work/install.log" 2>&1 || { tail -30 "$work/install.log"; exit 1; }
+cp -a "$deps_from"/lib/*.dylib "$prefix/lib/"
+# mingw 默认带 DWARF 调试段，去掉能省下一大半体积（只去调试信息，不动符号和代码）
+find "$prefix/lib/wine/x86_64-windows" -type f \( -name '*.dll' -o -name '*.exe' -o -name '*.sys' -o -name '*.drv' \) \
+    -exec x86_64-w64-mingw32-strip --strip-debug {} +
+find "$prefix/lib/wine/i386-windows" -type f \( -name '*.dll' -o -name '*.exe' -o -name '*.sys' -o -name '*.drv' \) \
+    -exec i686-w64-mingw32-strip --strip-debug {} +
+
+log "完成"
+"$prefix/bin/wine" --version
+du -sh "$prefix"

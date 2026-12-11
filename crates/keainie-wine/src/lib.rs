@@ -6,7 +6,12 @@
 //!
 //! 现状（2026-12-11，M2 Max / macOS 27.2.1 / wine-stable-11.0_1 实测）：安装、版本探测、`init_env`、
 //! `launch` 都跑通了，64 位和 32 位（WoW64）程序都能运行，记事本能弹出原生窗口。
+//!
+//! 图形后端：`wined3d` 是 Wine 自带的；`dxmt` 需要运行时具备 [`Features::dxmt`]（Keainie 从 CrossOver
+//! 源码自建的 Wine，见 scripts/build-wine.sh）并装好 DXMT 组件。
 
+pub mod components;
+pub mod features;
 pub mod install;
 pub mod pins;
 
@@ -17,8 +22,12 @@ use std::time::{Duration, Instant};
 use anyhow::{bail, Context, Result};
 use keainie_core::macho;
 use keainie_core::{
-    EnvConfig, GraphicsBackend, Home, LaunchRequest, Runtime, RuntimeInfo, RuntimeKind, RuntimeManifest, SyncMode,
+    EnvConfig, Features, GraphicsBackend, Home, LaunchRequest, Runtime, RuntimeInfo, RuntimeKind, RuntimeManifest,
+    SyncMode,
 };
+
+/// 禁用 Mono 和 Gecko 的 DLL 覆盖，见 [`launch_env`]。
+const NO_MONO_GECKO: &str = "mscoree,mshtml=";
 
 /// 用户自己指定 Wine 时用的运行时 id。
 pub const USER_RUNTIME_ID: &str = "user";
@@ -102,8 +111,50 @@ impl WineRuntime {
                 archs: kind.archs().iter().map(|s| s.to_string()).collect(),
                 needs_rosetta,
                 source,
+                features: features::probe(entry),
             },
         })
+    }
+
+    /// 环境实际要用的图形后端。`auto`：运行时支持而且装了 DXMT 就用 DXMT，否则用 wined3d。
+    pub fn resolve_graphics(&self, home: &Home, cfg: &EnvConfig) -> Result<GraphicsBackend> {
+        let dxmt_ready = || components::find("dxmt").and_then(|p| components::installed(home, p)).is_some();
+        match cfg.graphics {
+            GraphicsBackend::Auto if self.info.features.dxmt() && dxmt_ready() => Ok(GraphicsBackend::Dxmt),
+            GraphicsBackend::Auto | GraphicsBackend::Wined3d => Ok(GraphicsBackend::Wined3d),
+            GraphicsBackend::Dxmt => {
+                if !self.info.features.dxmt() {
+                    bail!(
+                        "运行时 {} 不支持 DXMT：需要 Keainie 从 CrossOver 源码自建的 Wine（导出 macdrv_functions、\
+                         支持 WINEDLLPATH_PREPEND）",
+                        self.info.id
+                    );
+                }
+                if !dxmt_ready() {
+                    bail!("还没装 DXMT，先运行 keainie component install dxmt");
+                }
+                Ok(GraphicsBackend::Dxmt)
+            }
+            other => bail!("图形后端 {} 还没实现，目前可以用 auto、dxmt、wined3d", other.id()),
+        }
+    }
+
+    /// 按图形后端准备环境，返回要额外设的环境变量。
+    fn graphics_env(&self, home: &Home, cfg: &EnvConfig) -> Result<Vec<(String, String)>> {
+        match self.resolve_graphics(home, cfg)? {
+            GraphicsBackend::Dxmt => {
+                let pin = components::find("dxmt").context("没有钉死的 DXMT 版本")?;
+                let dir = components::installed(home, pin).context("还没装 DXMT")?;
+                let prefix = EnvConfig::prefix_dir(&home.env_dir(&cfg.name)?);
+                components::place_dxmt_stubs(&dir, &prefix)?;
+                Ok(vec![("WINEDLLPATH_PREPEND".into(), dir.display().to_string())])
+            }
+            _ => Ok(Vec::new()),
+        }
+    }
+
+    pub fn features(&self) -> Features {
+        self.info.features
     }
 
     /// 运行这个运行时的程序：带上环境的 WINEPREFIX 和按配置算出的环境变量。
@@ -125,7 +176,9 @@ impl WineRuntime {
 ///
 /// 这些变量名来自各 Wine 分支和 Rosetta 的公开说明，是否生效取决于具体构建，以 docs/research 的实测为准。
 pub fn launch_env(cfg: &EnvConfig) -> Vec<(String, String)> {
-    let mut out: Vec<(String, String)> = Vec::new();
+    // 环境里没有 Mono（.NET）和 Gecko（网页控件）。运行时升级后 Wine 会在启动程序前自动更新环境，
+    // 更新时会弹窗问要不要下载它们，弹窗没人点就一直卡着；和初始化时一样先禁用这两个 DLL。
+    let mut out: Vec<(String, String)> = vec![("WINEDLLOVERRIDES".into(), NO_MONO_GECKO.into())];
     match cfg.sync {
         SyncMode::Auto | SyncMode::Msync => out.push(("WINEMSYNC".into(), "1".into())),
         SyncMode::Esync => out.push(("WINEESYNC".into(), "1".into())),
@@ -161,7 +214,7 @@ impl Runtime for WineRuntime {
         // 新环境第一次初始化时，Wine 会弹窗问要不要下载 Mono（.NET）和 Gecko（网页控件），弹窗会卡住自动化。
         // 初始化时先禁用这两个组件；需要它们的游戏以后用单独的组件安装命令从 WineHQ 官方下载。
         let mut boot = self.command(home, cfg)?;
-        boot.env("WINEDLLOVERRIDES", "mscoree,mshtml=").args(["wineboot", "--init"]);
+        boot.env("WINEDLLOVERRIDES", NO_MONO_GECKO).args(["wineboot", "--init"]);
         to_log(&mut boot)?;
         run_to_end(&mut boot, Duration::from_secs(300))
             .with_context(|| format!("wineboot 初始化环境失败，日志：{}", log_path.display()))?;
@@ -177,10 +230,14 @@ impl Runtime for WineRuntime {
     }
 
     fn launch(&self, home: &Home, cfg: &EnvConfig, req: &LaunchRequest) -> Result<Child> {
-        if !matches!(cfg.graphics, GraphicsBackend::Auto | GraphicsBackend::Wined3d) {
-            bail!("图形后端 {} 还没实现，目前只能用 auto（等同 wined3d）", cfg.graphics.id());
-        }
+        let graphics = self.graphics_env(home, cfg)?;
         let mut cmd = self.command(home, cfg)?;
+        // 用户在环境里自己设的同名变量优先。
+        for (k, v) in graphics {
+            if !cfg.env.contains_key(&k) {
+                cmd.env(k, v);
+            }
+        }
         cmd.arg(&req.program).args(&req.args);
         if let Some(dir) = &req.cwd {
             cmd.current_dir(dir);
@@ -232,16 +289,22 @@ mod tests {
     #[test]
     fn env_vars_follow_config() {
         let mut cfg = EnvConfig::new("g", "r").unwrap();
+        let pair = |k: &str, v: &str| (k.to_string(), v.to_string());
         assert_eq!(
             launch_env(&cfg),
-            vec![("WINEMSYNC".to_string(), "1".to_string()), ("ROSETTA_ADVERTISE_AVX".to_string(), "1".to_string())]
+            vec![
+                pair("WINEDLLOVERRIDES", "mscoree,mshtml="),
+                pair("WINEMSYNC", "1"),
+                pair("ROSETTA_ADVERTISE_AVX", "1")
+            ]
         );
         cfg.sync = SyncMode::Server;
         cfg.advertise_avx = false;
-        assert!(launch_env(&cfg).is_empty());
+        assert_eq!(launch_env(&cfg), vec![pair("WINEDLLOVERRIDES", "mscoree,mshtml=")]);
         cfg.sync = SyncMode::Esync;
         cfg.env.insert("WINEESYNC".into(), "0".into());
-        assert_eq!(launch_env(&cfg), vec![("WINEESYNC".to_string(), "0".to_string())]);
+        cfg.env.insert("WINEDLLOVERRIDES".into(), "mscoree=n".into());
+        assert_eq!(launch_env(&cfg), vec![pair("WINEDLLOVERRIDES", "mscoree=n"), pair("WINEESYNC", "0")]);
     }
 
     #[test]

@@ -17,4 +17,4 @@ pub use env::{EnvConfig, SyncMode};
 pub use graphics::GraphicsBackend;
 pub use host::HostInfo;
 pub use paths::Home;
-pub use runtime::{LaunchRequest, Runtime, RuntimeInfo, RuntimeKind, RuntimeManifest};
+pub use runtime::{Features, LaunchRequest, Runtime, RuntimeInfo, RuntimeKind, RuntimeManifest};

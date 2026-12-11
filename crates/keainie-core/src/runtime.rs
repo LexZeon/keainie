@@ -60,6 +60,25 @@ pub struct RuntimeInfo {
     pub needs_rosetta: bool,
     /// `official:<下载地址>`，或用户自己指定的 `user:<路径>`。
     pub source: String,
+    pub features: Features,
+}
+
+/// 运行时实际具备的能力。直接检查它的文件得出，不信名字和版本号。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+pub struct Features {
+    /// msync：用 macOS 的 Mach 信号量做线程同步，比 wineserver 往返快得多。CrossOver 系的 Wine 才有。
+    pub msync: bool,
+    /// Mac 驱动导出了 `macdrv_functions`，DXMT 靠它把 Metal 画面放进游戏窗口。CrossOver 系的 Wine 才有。
+    pub dxmt_hooks: bool,
+    /// 支持 `WINEDLLPATH_PREPEND`（Keainie 的补丁），可以按环境换掉 d3d11 这类内置 DLL。
+    pub dllpath_prepend: bool,
+}
+
+impl Features {
+    /// 能不能按环境启用 DXMT。
+    pub fn dxmt(&self) -> bool {
+        self.dxmt_hooks && self.dllpath_prepend
+    }
 }
 
 /// 在环境里启动程序的请求。
