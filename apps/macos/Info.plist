@@ -114,6 +114,19 @@
 				<string>rar</string>
 			</array>
 		</dict>
+		<dict>
+			<!-- 注册表文件 .reg：先列出会改什么，用户点「导入」才导入（ADR 0061）。系统没有定义类型，单独按扩展名写 -->
+			<key>CFBundleTypeName</key>
+			<string>注册表文件</string>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>LSHandlerRank</key>
+			<string>Alternate</string>
+			<key>CFBundleTypeExtensions</key>
+			<array>
+				<string>reg</string>
+			</array>
+		</dict>
 	</array>
 </dict>
 </plist>

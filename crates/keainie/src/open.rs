@@ -2,6 +2,7 @@
 //! （B50a，ADR 0047）。双击 exe（Keainie.app）背后就是这个命令。
 //! 也能打开 .msi、.msp（msiexec）、.bat、.cmd（交给 Wine，ADR 0054）、.chm（hh）和环境里的快捷方式 .lnk（B50c，ADR 0053）；
 //! 光盘映像 .iso 先挂载，再运行光盘的安装程序（ADR 0057）；压缩包 .zip .7z .rar 解压到旁边再运行里面的程序（ADR 0059）；
+//! 注册表文件 .reg 先给人看会改什么，确认后导入已有的环境（ADR 0061）；
 //! 不能运行的类型（驱动、商店应用包、屏幕保护程序……）用人话说明原因。
 //!
 //! 选环境：程序就在某个环境里的，用那个环境；以前用 open 打开过的，用当时新建的环境；
@@ -12,6 +13,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{bail, Context, Result};
 use keainie_core::lnk::{self, Shortcut};
 use keainie_core::pe::{self, Exe, Inspection};
+use keainie_core::regfile::{self, Preview};
 use keainie_core::{env, winpath, EnvConfig, GraphicsBackend, Home, Runtime};
 
 use crate::archive::{self, Unpacked};
@@ -39,6 +41,8 @@ pub enum Kind {
     Iso,
     /// 压缩包（.zip .7z .rar）：解压到旁边的文件夹，运行里面的程序
     Archive,
+    /// 注册表文件：确认后用 `reg import` 导入已有的环境
+    Reg,
 }
 
 /// 按扩展名分类；不能运行的说明原因。
@@ -53,6 +57,7 @@ pub fn kind_of(path: &Path) -> Result<Kind> {
         "lnk" => Kind::Lnk,
         "iso" => Kind::Iso,
         "zip" | "7z" | "rar" => Kind::Archive,
+        "reg" => Kind::Reg,
         "scr" => bail!(
             "这是屏幕保护程序（.scr）。它其实就是 exe，常被用来伪装病毒，所以不直接打开；\
              确定来源可靠的话，用 keainie run <环境> <文件> /s 运行"
@@ -64,12 +69,11 @@ pub fn kind_of(path: &Path) -> Result<Kind> {
         "appx" | "msix" | "appxbundle" | "msixbundle" => {
             bail!("这是 Microsoft Store 的应用包，Wine 不支持；找一下这个程序的普通安装版（exe 或 msi）")
         }
-        "reg" => bail!("注册表文件（.reg）还不能直接打开：导入前要先给你看里面改了什么，这一步还没做"),
         "img" => bail!("这是 .img 映像，格式不一定是光盘映像：先在访达里双击试着挂载，挂上了再打开里面的 setup.exe"),
         "cab" => bail!("这是 Windows 的 .cab 压缩包，一般是驱动、系统更新或者安装程序自己用的组件，不能单独打开"),
         "" => bail!("{} 没有扩展名，不知道是什么文件", path.display()),
         other => bail!(
-            "不认识 .{other} 文件：Keainie 能打开 .exe、.msi、.msp、.bat、.cmd、.lnk、.chm、.iso、.zip、.7z、.rar"
+            "不认识 .{other} 文件：Keainie 能打开 .exe、.msi、.msp、.bat、.cmd、.lnk、.chm、.iso、.zip、.7z、.rar、.reg"
         ),
     })
 }
@@ -106,7 +110,13 @@ pub struct Plan {
     /// 压缩包解压到哪里、运行里面的哪个程序。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub archive: Option<Unpacked>,
+    /// 注册表文件会改什么。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub registry: Option<Preview>,
 }
+
+/// .reg 文件最大多少（再大不预览，也不导入）。
+const MAX_REG_BYTES: u64 = 16 << 20;
 
 /// 实际要运行的命令。
 pub struct Launch {
@@ -117,8 +127,8 @@ pub struct Launch {
 }
 
 /// 看文件、选环境，不改任何东西。例外：光盘映像要先只读挂载，才能看光盘上有什么；
-/// 压缩包在 `unpack` 时解压（`--dry-run` 只看目录）。
-pub fn plan(home: &Home, path: &Path, unpack: bool) -> Result<Plan> {
+/// 压缩包在 `unpack` 时解压（`--dry-run` 只看目录）。`env` 是用户指定的环境（只用于 .reg）。
+pub fn plan(home: &Home, path: &Path, unpack: bool, env: Option<&str>) -> Result<Plan> {
     let program = path.canonicalize().with_context(|| format!("找不到 {}", path.display()))?;
     if !program.is_file() {
         bail!("{} 不是文件", program.display());
@@ -126,6 +136,12 @@ pub fn plan(home: &Home, path: &Path, unpack: bool) -> Result<Plan> {
     let kind = kind_of(&program)?;
     let mut notes = Vec::new();
     let inside = env_containing(home, &program);
+    if kind == Kind::Reg {
+        return reg_plan(home, program, env, inside);
+    }
+    if env.is_some() {
+        bail!("--env 只用于 .reg；在指定的环境里运行程序用 keainie run <环境> <程序>");
+    }
     let (mut shortcut, mut target, mut disc, mut unpacked) = (None, None, None, None);
     let inspection = match kind {
         Kind::Exe => {
@@ -192,6 +208,7 @@ pub fn plan(home: &Home, path: &Path, unpack: bool) -> Result<Plan> {
             disc = Some(d);
             Some(i)
         }
+        Kind::Reg => unreachable!("上面已经处理"),
         Kind::Archive => {
             let u = archive::unpack(&program, unpack)?;
             if u.size > archive::BIG {
@@ -291,6 +308,7 @@ pub fn plan(home: &Home, path: &Path, unpack: bool) -> Result<Plan> {
                 target,
                 disc,
                 archive: unpacked,
+                registry: None,
             }
         }
         None => {
@@ -322,6 +340,7 @@ pub fn plan(home: &Home, path: &Path, unpack: bool) -> Result<Plan> {
                 target,
                 disc,
                 archive: unpacked,
+                registry: None,
             }
         }
     };
@@ -349,6 +368,7 @@ impl Plan {
                 let d = self.disc.as_ref().context("没有光盘的内容")?;
                 Launch { program: utf8(&d.program)?, args: d.args.clone(), cwd: Some(d.mount.clone()) }
             }
+            Kind::Reg => tool("reg", vec!["import".into(), win()?]),
             Kind::Archive => {
                 let p = self.target.as_deref().context("压缩包里没有定下来要运行的程序")?;
                 Launch { program: utf8(p)?, args: vec![], cwd: None }
@@ -458,10 +478,16 @@ pub fn print_plan(plan: &Plan) {
             describe(i)
         ),
         (Kind::Archive, None) => "压缩包（还没解压）".to_string(),
+        (Kind::Reg, _) => format!("注册表文件，{}", plan.registry.as_ref().map(|r| r.format.as_str()).unwrap_or("?")),
         (_, Some(i)) => describe(i),
         (_, None) => "?".to_string(),
     };
-    println!("程序：{}（{what}）", plan.program.display());
+    let label = if plan.kind == Kind::Reg { "文件" } else { "程序" };
+    println!("{label}：{}（{what}）", plan.program.display());
+    if plan.kind == Kind::Reg {
+        print_reg(plan);
+        return;
+    }
     let state = match plan.env_state {
         "create" => "新建",
         "created" => "刚建好",
@@ -472,6 +498,93 @@ pub fn print_plan(plan: &Plan) {
     for n in &plan.notes {
         println!("！{n}");
     }
+}
+
+fn print_reg(plan: &Plan) {
+    match plan.env_state {
+        "choose" => println!("环境：还没定，用 --env <环境> 指定"),
+        _ => {
+            let why = match plan.reason {
+                "inside-env" => "文件就在这个环境里",
+                "near-program" => "旁边的程序装在这个环境里",
+                _ => "你指定的",
+            };
+            println!("环境：{}（{why}）", plan.env);
+        }
+    }
+    let Some(r) = &plan.registry else { return };
+    println!("会改：{} 个键、{} 个值；删除 {} 个键、{} 个值", r.keys, r.values, r.deleted_keys, r.deleted_values);
+    for w in &r.warnings {
+        println!("！{w}");
+    }
+    for n in &plan.notes {
+        println!("！{n}");
+    }
+    for l in &r.lines {
+        println!("  {l}");
+    }
+    if r.more > 0 {
+        println!("  ……还有 {} 行", r.more);
+    }
+}
+
+/// .reg：选环境（不新建环境：往新环境里导入设置没有意义）、做预览。
+fn reg_plan(home: &Home, program: PathBuf, env: Option<&str>, inside: Option<EnvConfig>) -> Result<Plan> {
+    let size = std::fs::metadata(&program)?.len();
+    if size > MAX_REG_BYTES {
+        bail!("{} 有 {} MB，太大了，不像是普通的设置文件", program.display(), size >> 20);
+    }
+    let registry = regfile::preview(&std::fs::read(&program)?)?;
+    let mut notes = Vec::new();
+    if !registry.bad_lines.is_empty() {
+        let shown: Vec<String> = registry.bad_lines.iter().take(10).map(|n| n.to_string()).collect();
+        notes.push(format!("第 {} 行看不懂，导入时可能被跳过", shown.join("、")));
+    }
+    let (cfg, reason) = match env {
+        Some(name) => {
+            let cfg = EnvConfig::load(&home.env_dir(name)?).with_context(|| format!("没有环境 {name}"))?;
+            (Some(cfg), "chosen")
+        }
+        None => match inside {
+            Some(c) => (Some(c), "inside-env"),
+            None => (env_near(home, &program), "near-program"),
+        },
+    };
+    let (env, env_state, reason) = match &cfg {
+        Some(c) => (c.name.clone(), "existing", reason),
+        None => (String::new(), "choose", "none"),
+    };
+    Ok(Plan {
+        program,
+        kind: Kind::Reg,
+        env,
+        env_state,
+        reason,
+        runtime: cfg.as_ref().map(|c| c.runtime.clone()).unwrap_or_else(|| keainie_wine::pins::DEFAULT.into()),
+        graphics: cfg.as_ref().map(|c| c.graphics).unwrap_or(GraphicsBackend::Auto),
+        install_runtime: None,
+        install_dxmt: false,
+        notes,
+        inspection: None,
+        shortcut: None,
+        target: None,
+        disc: None,
+        archive: None,
+        registry: Some(registry),
+    })
+}
+
+/// .reg 旁边（同一个文件夹或者上级文件夹里）有用 open 打开过的程序：用那个程序的环境。有几个时取最近的。
+fn env_near(home: &Home, reg: &Path) -> Option<EnvConfig> {
+    env::list(home)
+        .0
+        .into_iter()
+        .filter_map(|c| {
+            let dir = c.opened_from.as_deref()?.parent()?.to_path_buf();
+            reg.starts_with(&dir).then_some((dir.components().count(), c))
+        })
+        .max_by_key(|(depth, _)| *depth)
+        .map(|(_, c)| c)
 }
 
 /// 一句话说明程序：架构、窗口还是命令行、产品名、图形接口。
@@ -616,6 +729,7 @@ mod tests {
         assert_eq!(k("/a/help.chm").unwrap(), Kind::Chm);
         assert_eq!(k("/a/Steam.lnk").unwrap(), Kind::Lnk);
         assert_eq!(k("/a/Game Disc.ISO").unwrap(), Kind::Iso);
+        assert_eq!(k("/a/fix.REG").unwrap(), Kind::Reg);
         for a in ["/a/g.zip", "/a/g.7Z", "/a/g.rar"] {
             assert_eq!(k(a).unwrap(), Kind::Archive);
         }
@@ -625,7 +739,6 @@ mod tests {
             ("x.sys", "驱动"),
             ("x.inf", "驱动"),
             ("x.msix", "Store"),
-            ("x.reg", "注册表"),
             ("x.img", "映像"),
             ("x.cab", "cab"),
             ("x.txt", "不认识 .txt"),
@@ -654,6 +767,7 @@ mod tests {
             target: None,
             disc: None,
             archive: None,
+            registry: None,
         };
         // 不存在的前缀：按默认的 Z: 换算
         let prefix = Path::new("/nonexistent-keainie-prefix");
@@ -700,6 +814,12 @@ mod tests {
         assert_eq!(
             (l.program.as_str(), l.args.clone(), l.cwd),
             ("/Volumes/GAMEDISC/Setup/SETUP.EXE", vec!["/auto".to_string()], Some(PathBuf::from("/Volumes/GAMEDISC")))
+        );
+        // 注册表文件：reg import 它的 Windows 路径
+        let l = plan(Kind::Reg, "/Users/a/fix.reg").launch(prefix).unwrap();
+        assert_eq!(
+            (l.program.as_str(), l.args.clone()),
+            ("reg", vec!["import".into(), r"Z:\Users\a\fix.reg".to_string()])
         );
         // 压缩包：运行解压出来的程序，在它所在的文件夹
         let mut p = plan(Kind::Archive, "/Users/a/Downloads/Game.7z");

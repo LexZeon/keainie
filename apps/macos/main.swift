@@ -3,6 +3,7 @@
 // 这里只是一个外壳：选环境、装运行时、启动程序都是 `keainie open` 做的，命令行、MCP、双击的行为都一样。
 // 流程：先 `keainie open <exe> --dry-run --json` 看打算怎么做（不能打开的直接说明原因）；从网上下载的程序
 // 第一次打开前请用户确认；然后 `keainie open <exe>`，窗口里显示进度，程序启动后窗口收起，出错时再弹出来。
+// 注册表文件 .reg 先列出会改什么、导入到哪个环境，用户点「导入」才带 --yes 导入（ADR 0061）。
 
 import AppKit
 import Darwin
@@ -10,7 +11,7 @@ import UniformTypeIdentifiers
 
 let exeType = UTType("com.microsoft.windows-executable")!
 /// 「选择程序…」里能选的类型（和 Info.plist 里声明的一样）。
-let openableTypes = [exeType] + ["msi", "msp", "bat", "cmd", "lnk", "chm", "iso", "zip", "7z", "rar"].compactMap { UTType(filenameExtension: $0) }
+let openableTypes = [exeType] + ["msi", "msp", "bat", "cmd", "lnk", "chm", "iso", "zip", "7z", "rar", "reg"].compactMap { UTType(filenameExtension: $0) }
 
 /// 包里自带的 keainie 命令行（Contents/Helpers/keainie）。开发时可以用环境变量 KEAINIE_CLI 指定别的。
 func cliURL() -> URL {
@@ -73,10 +74,16 @@ final class Job: NSObject, NSWindowDelegate {
     var buffer = Data()
     var launched = false
     var failed = false
+    /// 加在 `keainie open <文件>` 后面的参数（.reg 的 --yes --env）。
+    let extra: [String]
+    /// 成功后窗口不收起（导入 .reg 这类没有程序窗口的，留着结果给人看）。
+    let keepOpen: Bool
 
-    init(url: URL, app: AppDelegate) {
+    init(url: URL, app: AppDelegate, extra: [String] = [], keepOpen: Bool = false) {
         self.url = url
         self.app = app
+        self.extra = extra
+        self.keepOpen = keepOpen
         window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 560, height: 300),
             styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
@@ -109,7 +116,7 @@ final class Job: NSObject, NSWindowDelegate {
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
         process.executableURL = cliURL()
-        process.arguments = ["open", url.path]
+        process.arguments = ["open", url.path] + extra
         process.standardInput = FileHandle.nullDevice
         let pipe = Pipe()
         process.standardOutput = pipe
@@ -158,7 +165,9 @@ final class Job: NSObject, NSWindowDelegate {
             buffer.removeAll()
         }
         if status == 0 {
-            window.orderOut(nil)
+            if !keepOpen {
+                window.orderOut(nil)
+            }
         } else {
             failed = true
             append("\n没有正常结束（退出码 \(status)）。上面是 keainie 的输出，日志的位置也在里面。\n")
@@ -219,6 +228,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             checkQuit()
             return
         }
+        if plan["kind"] as? String == "reg" {
+            confirmReg(url, plan)
+            return
+        }
         if plan["reason"] as? String == "new" && isQuarantined(url) {
             let a = NSAlert()
             a.messageText = "「\(name)」是从网上下载的"
@@ -234,6 +247,91 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             }
         }
         let job = Job(url: url, app: self)
+        jobs.append(job)
+        job.start()
+    }
+
+    /// .reg：列出会改什么，选好环境，用户点「导入」才导入。
+    func confirmReg(_ url: URL, _ plan: [String: Any]) {
+        let reg = plan["registry"] as? [String: Any] ?? [:]
+        let n = { (k: String) in reg[k] as? Int ?? 0 }
+        var env = plan["env"] as? String ?? ""
+        var names: [String] = []
+        if env.isEmpty {
+            let r = runCLI(["env", "list", "--json"])
+            let list = (try? JSONSerialization.jsonObject(with: Data(r.1.utf8))) as? [String: Any]
+            names = (list?["envs"] as? [[String: Any]] ?? []).compactMap { $0["name"] as? String }
+            if names.isEmpty {
+                alert("没有环境可以导入「\(url.lastPathComponent)」", "先用 Keainie 打开要用这些设置的程序（会新建一个环境），再打开这个 .reg 文件。")
+                checkQuit()
+                return
+            }
+        }
+        var info = "会改 \(n("keys")) 个键、\(n("values")) 个值；删除 \(n("deleted_keys")) 个键、\(n("deleted_values")) 个值。"
+        let reason = ["inside-env": "文件就在这个环境里", "near-program": "旁边的程序装在这个环境里"][plan["reason"] as? String ?? ""]
+        info += env.isEmpty ? "\n导入到哪个环境：在下面选。" : "\n导入到环境「\(env)」\(reason.map { "（\($0)）" } ?? "")。"
+        for w in (reg["warnings"] as? [String] ?? []) + (plan["notes"] as? [String] ?? []) {
+            info += "\n！\(w)"
+        }
+        if isQuarantined(url) {
+            info += "\n！这个文件是从网上下载的：只导入你信任、来源正规的文件。"
+        }
+        // 逐条改动放在能滚动的框里；环境没定时上面加一个选择框
+        var details = (reg["lines"] as? [String] ?? []).joined(separator: "\n")
+        if let more = reg["more"] as? Int, more > 0 {
+            details += "\n……还有 \(more) 行"
+        }
+        let width: CGFloat = 520
+        let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: width, height: 180))
+        scroll.hasVerticalScroller = true
+        scroll.borderType = .bezelBorder
+        let text = NSTextView(frame: scroll.bounds)
+        text.isEditable = false
+        text.font = NSFont.monospacedSystemFont(ofSize: 11, weight: .regular)
+        text.string = details
+        text.autoresizingMask = [.width]
+        scroll.documentView = text
+        var popup: NSPopUpButton?
+        let accessory: NSView
+        if names.isEmpty {
+            accessory = scroll
+        } else {
+            // 不预选：默认选中第一个环境的话，顺手点「导入」就导进了不相干的环境
+            let p = NSPopUpButton(frame: NSRect(x: 0, y: 188, width: 260, height: 26))
+            p.addItem(withTitle: "选择环境…")
+            p.addItems(withTitles: names)
+            popup = p
+            accessory = NSView(frame: NSRect(x: 0, y: 0, width: width, height: 216))
+            accessory.addSubview(scroll)
+            accessory.addSubview(p)
+        }
+        let a = NSAlert()
+        a.messageText = "把「\(url.lastPathComponent)」导入注册表？"
+        a.informativeText = info
+        a.accessoryView = accessory
+        a.addButton(withTitle: "导入")
+        a.addButton(withTitle: "取消")
+        if !(reg["warnings"] as? [String] ?? []).isEmpty {
+            // 有要特别注意的改动：回车键是「取消」，要导入得点按钮
+            a.alertStyle = .warning
+            a.buttons[0].keyEquivalent = ""
+            a.buttons[1].keyEquivalent = "\r"
+        }
+        NSApp.activate(ignoringOtherApps: true)
+        if a.runModal() != .alertFirstButtonReturn {
+            checkQuit()
+            return
+        }
+        if let popup {
+            guard popup.indexOfSelectedItem > 0, let chosen = popup.titleOfSelectedItem else {
+                alert("没有导入「\(url.lastPathComponent)」", "没有选导入到哪个环境。")
+                checkQuit()
+                return
+            }
+            env = chosen
+        }
+        // 明确带上用户看到的环境，导入时不再自己找
+        let job = Job(url: url, app: self, extra: ["--yes", "--env", env], keepOpen: true)
         jobs.append(job)
         job.start()
     }

@@ -51,7 +51,8 @@ Keainie（可爱捏）：在 Apple 芯片的 Mac 上运行 Windows 游戏和软�
                                           打开 Windows 程序：程序在哪个环境里就用哪个环境，新程序新建一个环境
                                           （名字取产品名），按导入表选图形后端，第一次用时自动装运行时和 DXMT。
                                           也能打开 .msi .msp（msiexec）、.bat .cmd、.chm（hh）、环境里的 .lnk、光盘映像 .iso（挂载后运行安装程序）、
-                                          压缩包 .zip .7z .rar（解压到旁边再运行里面的程序）。
+                                          压缩包 .zip .7z .rar（解压到旁边再运行里面的程序）、注册表文件 .reg
+                                          （先列出会改什么，确认后导入；--env <环境> 指定导入到哪里，--yes 不再问）。
                                           --dry-run 只说打算怎么做；--no-launch 准备好环境但不启动。
                                           --json 要和这两个之一一起用。带 EasyAntiCheat、BattlEye 的游戏不打开
   keainie launcher create <环境> <程序> [--name <名字>] [--json]
@@ -423,17 +424,37 @@ fn real_main() -> Result<ExitCode> {
             Ok(ExitCode::SUCCESS)
         }
         ["open", path, rest @ ..] => {
-            let dry_run = rest.contains(&"--dry-run");
-            let no_launch = rest.contains(&"--no-launch");
-            if let Some(bad) = rest.iter().find(|a| !matches!(**a, "--dry-run" | "--no-launch")) {
-                bail!("open 不认识 {bad}（只有 --dry-run、--no-launch、--json）");
+            let (mut dry_run, mut no_launch, mut yes, mut env_name) = (false, false, false, None);
+            let mut it = rest.iter();
+            while let Some(a) = it.next() {
+                match *a {
+                    "--dry-run" => dry_run = true,
+                    "--no-launch" => no_launch = true,
+                    "--yes" => yes = true,
+                    "--env" => env_name = Some(*it.next().context("--env 后面要跟环境名")?),
+                    bad => {
+                        bail!("open 不认识 {bad}（只有 --dry-run、--no-launch、--json，.reg 还有 --env <环境>、--yes）")
+                    }
+                }
             }
-            if json && !dry_run && !no_launch {
+            let is_reg = open::kind_of(std::path::Path::new(path)).ok() == Some(open::Kind::Reg);
+            if yes && !is_reg {
+                bail!("--yes 只用于 .reg");
+            }
+            if json && !dry_run && !no_launch && !(is_reg && yes) {
                 bail!("open --json 要和 --dry-run 或 --no-launch 一起用：准备好环境以后再用 keainie run 启动（MCP 的 open 工具就是这样做的）");
             }
-            let mut plan = open::plan(&home, std::path::Path::new(path), !dry_run)?;
+            let mut plan = open::plan(&home, std::path::Path::new(path), !dry_run, env_name)?;
             if !json {
                 open::print_plan(&plan);
+            }
+            if is_reg {
+                if !dry_run && !no_launch {
+                    import_reg(&home, &plan, yes, json)?;
+                } else if json {
+                    println!("{}", serde_json::to_string_pretty(&plan)?);
+                }
+                return Ok(ExitCode::SUCCESS);
             }
             // 只是预览、或者只准备环境时，这次挂上的光盘映像再推出：Keainie.app 先预览再弹确认框，
             // 用户点取消的话不留一个盘；真正运行时会再挂上（顾问审查 b607a42）
@@ -760,6 +781,49 @@ fn run_program_in(
             next = new_instances();
         }
         println!("接手的进程已经结束（拿不到它的退出码；它继承了输出的话也写在同一个日志里）");
+    }
+    Ok(())
+}
+
+/// 导入 .reg：要定了环境，用户确认过（`--yes`，或者在终端里回答 y），再用 Wine 的 `reg import`（ADR 0061）。
+fn import_reg(home: &Home, plan: &open::Plan, yes: bool, json: bool) -> Result<()> {
+    use std::io::{IsTerminal, Write};
+    if plan.env.is_empty() {
+        let names: Vec<String> = env::list(home).0.into_iter().map(|c| c.name).collect();
+        bail!("不知道导入到哪个环境：加 --env <环境>（现有：{}）", names.join("、"));
+    }
+    let confirmed = yes || {
+        let ask = std::io::stdin().is_terminal() && !json;
+        if ask {
+            print!("导入到环境 {} 吗？[y/N] ", plan.env);
+            std::io::stdout().flush()?;
+            let mut answer = String::new();
+            std::io::stdin().read_line(&mut answer)?;
+            matches!(answer.trim(), "y" | "Y" | "yes")
+        } else {
+            false
+        }
+    };
+    if !confirmed {
+        bail!("没有导入。看过上面的改动、确认没问题以后加 --yes 再运行");
+    }
+    let dir = home.env_dir(&plan.env)?;
+    let mut cfg = EnvConfig::load(&dir).with_context(|| format!("没有环境 {}", plan.env))?;
+    let rt = pick_runtime(home, Some(&cfg.runtime))?;
+    if rt.upgrade_env(home, &mut cfg)? {
+        cfg.save(&dir)?;
+    }
+    let l = plan.launch(&EnvConfig::prefix_dir(&dir))?;
+    let log = home.logs().join(format!("{}-{}.log", plan.env, unix_millis()));
+    let req = LaunchRequest { program: l.program, args: l.args, cwd: l.cwd, log: Some(log.clone()) };
+    let status = rt.launch(home, &cfg, &req)?.wait()?;
+    if !status.success() {
+        bail!("Wine 的 reg import 没导入成功（退出码 {}），日志：{}", status.code().unwrap_or(-1), log.display());
+    }
+    if json {
+        println!("{}", serde_json::json!({ "imported": true, "env": plan.env, "log": log, "open": plan }));
+    } else {
+        println!("已导入到环境 {}", plan.env);
     }
     Ok(())
 }

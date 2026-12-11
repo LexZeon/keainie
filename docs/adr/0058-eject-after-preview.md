@@ -25,3 +25,4 @@
 - 映像本来就挂着时预览：不推出。
 - 光盘上的 SETUP.EXE 不是能识别的程序：报错，光盘已推出。
 - Keainie.app 打开带「从网上下载」标记的映像：确认框出来时光盘已经不在了，点取消不留盘。
+- CI 结果：26a7f13 在 GitHub 的 macos-15-arm64 运行器上 `disc::tests::mounts_a_real_image ... ok`，`diskutil image attach` 在 macOS 15 上能用。

@@ -13,6 +13,7 @@ pub mod lnk;
 pub mod macho;
 pub mod paths;
 pub mod pe;
+pub mod regfile;
 pub mod runtime;
 pub mod winpath;
 

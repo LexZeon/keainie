@@ -1,0 +1,444 @@
+//! 读 Windows 注册表文件（.reg），给人看导入后会改什么（B50c，ADR 0061）。
+//!
+//! 只做预览，导入交给 Wine 的 `reg import`。格式按微软公开的说明自己实现：
+//! 第一行是 `Windows Registry Editor Version 5.00`（多为 UTF-16）或 `REGEDIT4`（本地代码页）；
+//! `[键]` 新建或打开键，`[-键]` 删除键和下面的所有内容；`"名字"=值`、`@=值`（默认值）设值，`"名字"=-` 删值。
+//! 值：`"字符串"`、`dword:十六进制`、`hex:字节`、`hex(类型):字节`；行尾的 `\` 接下一行。
+//! 文件是不可信的输入：坏行只记下来，不 panic。
+
+use anyhow::{bail, Result};
+use serde::Serialize;
+
+/// 预览里最多列多少行。
+const MAX_LINES: usize = 40;
+
+/// 一个操作。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Op {
+    /// 新建或打开键。
+    Key(String),
+    /// 删除键和下面的所有内容。
+    DeleteKey(String),
+    /// 设值；名字为空是默认值。
+    Set {
+        key: String,
+        name: String,
+        value: Value,
+    },
+    DeleteValue {
+        key: String,
+        name: String,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Value {
+    Sz(String),
+    Dword(u32),
+    Qword(u64),
+    ExpandSz(String),
+    MultiSz(Vec<String>),
+    /// 其他类型（`hex:` 是 3，二进制）：类型号和字节数。
+    Bytes {
+        kind: u32,
+        len: usize,
+    },
+}
+
+/// 给人看的预览。
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct Preview {
+    /// REGEDIT4 或 5.00。
+    pub format: String,
+    /// 新建或修改的键。
+    pub keys: usize,
+    pub values: usize,
+    pub deleted_keys: usize,
+    pub deleted_values: usize,
+    /// 要特别注意的改动（自动运行、劫持程序、服务……）。
+    pub warnings: Vec<String>,
+    /// 逐条说明（最多 40 行）。
+    pub lines: Vec<String>,
+    /// 没列出来的行数。
+    pub more: usize,
+    /// 看不懂、导入时可能被跳过的行（行号）。
+    pub bad_lines: Vec<usize>,
+}
+
+/// 读 .reg 文件的内容。不是注册表文件时报错。
+pub fn parse(bytes: &[u8]) -> Result<(String, Vec<Op>, Vec<usize>)> {
+    let text = decode(bytes);
+    let mut lines = logical_lines(&text).into_iter();
+    let format = loop {
+        match lines.next() {
+            Some((_, l)) if l.trim().is_empty() => continue,
+            Some((_, l)) if l.trim() == "Windows Registry Editor Version 5.00" => break "5.00",
+            Some((_, l)) if l.trim() == "REGEDIT4" => break "REGEDIT4",
+            _ => bail!("不是注册表文件：第一行应该是 Windows Registry Editor Version 5.00 或 REGEDIT4"),
+        }
+    };
+    let (mut ops, mut bad) = (Vec::new(), Vec::new());
+    let mut key: Option<String> = None;
+    for (no, line) in lines {
+        let l = line.trim();
+        if l.is_empty() || l.starts_with(';') {
+            continue;
+        }
+        if let Some(inner) = l.strip_prefix('[').and_then(|r| r.strip_suffix(']')) {
+            match inner.strip_prefix('-') {
+                Some(k) if root(k).is_some() => {
+                    ops.push(Op::DeleteKey(k.to_string()));
+                    key = None;
+                }
+                None if root(inner).is_some() => {
+                    ops.push(Op::Key(inner.to_string()));
+                    key = Some(inner.to_string());
+                }
+                _ => {
+                    bad.push(no);
+                    key = None;
+                }
+            }
+            continue;
+        }
+        match (key.as_ref(), value_line(l, format == "5.00")) {
+            (Some(k), Some((name, None))) => ops.push(Op::DeleteValue { key: k.clone(), name }),
+            (Some(k), Some((name, Some(value)))) => ops.push(Op::Set { key: k.clone(), name, value }),
+            _ => bad.push(no),
+        }
+    }
+    Ok((format.to_string(), ops, bad))
+}
+
+/// 读出来再做成预览。
+pub fn preview(bytes: &[u8]) -> Result<Preview> {
+    let (format, ops, bad_lines) = parse(bytes)?;
+    let mut p = Preview { format, bad_lines, ..Default::default() };
+    let mut warn = |w: String| {
+        if !p.warnings.contains(&w) {
+            p.warnings.push(w);
+        }
+    };
+    let mut lines = Vec::new();
+    for op in &ops {
+        match op {
+            Op::Key(k) => {
+                warn_key(k, None, &mut warn);
+                lines.push(format!("键 {k}"));
+            }
+            Op::DeleteKey(k) => {
+                warn_key(k, None, &mut warn);
+                lines.push(format!("删除键 {k}（连同下面的所有内容）"));
+            }
+            Op::Set { key, name, value } => {
+                warn_key(key, Some(name), &mut warn);
+                lines.push(format!("  {} = {}", show_name(name), show_value(value)));
+            }
+            Op::DeleteValue { key, name } => {
+                warn_key(key, Some(name), &mut warn);
+                lines.push(format!("  删除 {}", show_name(name)));
+            }
+        }
+    }
+    for op in &ops {
+        match op {
+            Op::Key(_) => p.keys += 1,
+            Op::DeleteKey(_) => p.deleted_keys += 1,
+            Op::Set { .. } => p.values += 1,
+            Op::DeleteValue { .. } => p.deleted_values += 1,
+        }
+    }
+    if p.deleted_keys > 0 {
+        p.warnings.push(format!("会删除 {} 个键，连同下面的所有内容", p.deleted_keys));
+    }
+    p.more = lines.len().saturating_sub(MAX_LINES);
+    lines.truncate(MAX_LINES);
+    p.lines = lines;
+    Ok(p)
+}
+
+/// 键的根（规范成全名）；不认识的根返回 None。
+fn root(key: &str) -> Option<&'static str> {
+    let first = key.split('\\').next()?.to_ascii_uppercase();
+    Some(match first.as_str() {
+        "HKEY_LOCAL_MACHINE" | "HKLM" => "HKEY_LOCAL_MACHINE",
+        "HKEY_CURRENT_USER" | "HKCU" => "HKEY_CURRENT_USER",
+        "HKEY_CLASSES_ROOT" | "HKCR" => "HKEY_CLASSES_ROOT",
+        "HKEY_USERS" | "HKU" => "HKEY_USERS",
+        "HKEY_CURRENT_CONFIG" | "HKCC" => "HKEY_CURRENT_CONFIG",
+        "HKEY_DYN_DATA" => "HKEY_DYN_DATA",
+        _ => return None,
+    })
+}
+
+/// 要特别提醒的键和值。键名不分大小写；64 位系统上 32 位程序的 Wow6432Node 也算。
+fn warn_key(key: &str, name: Option<&str>, warn: &mut impl FnMut(String)) {
+    let k = key.to_ascii_uppercase().replace("\\WOW6432NODE", "");
+    let under = |p: &str| k.contains(p);
+    let rest = k.split_once('\\').map(|(_, r)| r).unwrap_or("");
+    if under("\\SOFTWARE\\MICROSOFT\\WINDOWS\\CURRENTVERSION\\RUN") {
+        warn("开机自动运行：环境每次启动时会自动运行某个程序".into());
+    }
+    if under("\\IMAGE FILE EXECUTION OPTIONS") {
+        warn("改程序启动时挂的调试器：常被恶意软件用来劫持别的程序".into());
+    }
+    if under("\\CURRENTCONTROLSET\\SERVICES") || under("\\CONTROLSET001\\SERVICES") {
+        warn("加或改 Windows 服务、驱动".into());
+    }
+    if under("\\WINLOGON") {
+        warn("改登录时运行的程序".into());
+    }
+    if under("\\APPINIT_DLLS")
+        || (under("\\WINDOWS NT\\CURRENTVERSION\\WINDOWS")
+            && name.is_some_and(|n| n.eq_ignore_ascii_case("AppInit_DLLs")))
+    {
+        warn("让每个程序都加载某个 DLL（AppInit_DLLs）".into());
+    }
+    let classes = root(key) == Some("HKEY_CLASSES_ROOT") || under("\\SOFTWARE\\CLASSES\\");
+    if classes && under("\\SHELL\\") && k.ends_with("\\COMMAND") {
+        warn("改某类文件用什么程序打开".into());
+    }
+    if rest.starts_with("SOFTWARE\\WINE") {
+        warn("改 Wine 自己的设置（DLL 替换、显卡……），会影响这个环境里的所有程序".into());
+    }
+    if rest == "ENVIRONMENT" || under("\\SESSION MANAGER\\ENVIRONMENT") {
+        warn("改环境变量".into());
+    }
+    if under("\\POLICIES\\") || k.ends_with("\\POLICIES") {
+        warn("改策略设置".into());
+    }
+}
+
+fn show_name(name: &str) -> String {
+    if name.is_empty() {
+        "（默认值）".into()
+    } else {
+        format!("\"{name}\"")
+    }
+}
+
+fn show_value(v: &Value) -> String {
+    let short = |s: &str| {
+        let cut: String = s.chars().take(80).collect();
+        if cut.len() < s.len() {
+            format!("{cut}…")
+        } else {
+            cut
+        }
+    };
+    match v {
+        Value::Sz(s) => format!("\"{}\"", short(s)),
+        Value::ExpandSz(s) => format!("\"{}\"（可展开字符串）", short(s)),
+        Value::MultiSz(v) => format!("{}（多字符串）", short(&v.join("；"))),
+        Value::Dword(d) => format!("{d}（DWORD 0x{d:08x}）"),
+        Value::Qword(q) => format!("{q}（QWORD）"),
+        Value::Bytes { kind: 3, len } => format!("{len} 字节二进制"),
+        Value::Bytes { kind, len } => format!("{len} 字节（类型 {kind}）"),
+    }
+}
+
+/// 值那一行：名字和值（`None` 是删除）。看不懂返回 None。
+fn value_line(l: &str, unicode: bool) -> Option<(String, Option<Value>)> {
+    let (name, rest) =
+        if let Some(r) = l.strip_prefix('@') { (String::new(), r) } else { quoted(l.strip_prefix('"')?)? };
+    let data = rest.trim_start().strip_prefix('=')?.trim();
+    if data == "-" {
+        return Some((name, None));
+    }
+    if let Some(s) = data.strip_prefix('"') {
+        return Some((name, Some(Value::Sz(quoted(s)?.0))));
+    }
+    let lower = data.to_ascii_lowercase();
+    if let Some(h) = lower.strip_prefix("dword:") {
+        return Some((name, Some(Value::Dword(u32::from_str_radix(h.trim(), 16).ok()?))));
+    }
+    let (kind, hex) = if let Some(h) = lower.strip_prefix("hex:") {
+        (3, h)
+    } else {
+        let r = lower.strip_prefix("hex(")?;
+        let (k, h) = r.split_once("):")?;
+        (u32::from_str_radix(k, 16).ok()?, h)
+    };
+    let bytes = hex_bytes(hex)?;
+    let text = |b: &[u8]| -> String {
+        if unicode {
+            let units: Vec<u16> = b.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes(*c)).collect();
+            String::from_utf16_lossy(&units)
+        } else {
+            String::from_utf8_lossy(b).into_owned()
+        }
+    };
+    let value = match kind {
+        2 => Value::ExpandSz(text(&bytes).trim_end_matches('\0').to_string()),
+        7 => Value::MultiSz(text(&bytes).split('\0').filter(|s| !s.is_empty()).map(str::to_string).collect()),
+        4 if bytes.len() == 4 => Value::Dword(u32::from_le_bytes(bytes[..4].try_into().ok()?)),
+        0xb if bytes.len() == 8 => Value::Qword(u64::from_le_bytes(bytes[..8].try_into().ok()?)),
+        _ => Value::Bytes { kind, len: bytes.len() },
+    };
+    Some((name, Some(value)))
+}
+
+/// 引号里的字符串（开头的引号已经去掉）：`\\` 和 `\"` 是转义。返回内容和引号后面剩下的部分。
+fn quoted(s: &str) -> Option<(String, &str)> {
+    let mut out = String::new();
+    let mut chars = s.char_indices();
+    while let Some((i, c)) = chars.next() {
+        match c {
+            '\\' => match chars.next() {
+                Some((_, e @ ('\\' | '"'))) => out.push(e),
+                Some((_, 'n')) => out.push('\n'),
+                Some((_, e)) => {
+                    out.push('\\');
+                    out.push(e);
+                }
+                None => return None,
+            },
+            '"' => return Some((out, &s[i + 1..])),
+            c => out.push(c),
+        }
+    }
+    None
+}
+
+/// `01,02, 03` 这样的十六进制字节；空的也行。
+fn hex_bytes(s: &str) -> Option<Vec<u8>> {
+    let s = s.trim().trim_end_matches(',');
+    if s.is_empty() {
+        return Some(Vec::new());
+    }
+    s.split(',').map(|b| u8::from_str_radix(b.trim(), 16).ok()).collect()
+}
+
+/// 带 BOM 的 UTF-16 或 UTF-8；没有 BOM 的按 UTF-8 读（REGEDIT4 的本地代码页里非 ASCII 的字读不准，只影响显示）。
+fn decode(bytes: &[u8]) -> String {
+    if let Some(rest) = bytes.strip_prefix(&[0xff, 0xfe]) {
+        let units: Vec<u16> = rest.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes(*c)).collect();
+        return String::from_utf16_lossy(&units);
+    }
+    String::from_utf8_lossy(bytes.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(bytes)).into_owned()
+}
+
+/// 把行尾是 `\` 的行接起来，带上起始行号（从 1 开始）。
+fn logical_lines(text: &str) -> Vec<(usize, String)> {
+    let mut out: Vec<(usize, String)> = Vec::new();
+    let mut joining = false;
+    for (i, raw) in text.lines().enumerate() {
+        let line = raw.trim_end();
+        let (body, cont) = match line.strip_suffix('\\') {
+            // 值里的 "\\" 结尾不算续行：只有 hex 数据才会续行，它们的续行符前是逗号
+            Some(b) if b.trim_end().ends_with(',') => (b, true),
+            _ => (line, false),
+        };
+        if joining {
+            if let Some(last) = out.last_mut() {
+                last.1.push_str(body.trim_start());
+            }
+        } else {
+            out.push((i + 1, body.to_string()));
+        }
+        joining = cont;
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const V5: &str = "Windows Registry Editor Version 5.00\r\n\r\n\
+        ; 注释\r\n\
+        [HKEY_CURRENT_USER\\Software\\Game]\r\n\
+        \"Name\"=\"hello \\\"quoted\\\" C:\\\\Games\"\r\n\
+        \"Num\"=dword:0000002a\r\n\
+        \"Bin\"=hex:01,02,\\\r\n  03\r\n\
+        @=\"default\"\r\n\
+        \"Path\"=hex(2):43,00,3a,00,5c,00,00,00\r\n\
+        \"Multi\"=hex(7):61,00,00,00,62,00,00,00,00,00\r\n\
+        \"Big\"=hex(b):01,00,00,00,00,00,00,00\r\n\
+        \"Old\"=-\r\n\
+        [-HKEY_CURRENT_USER\\Software\\OldGame]\r\n";
+
+    fn utf16(s: &str) -> Vec<u8> {
+        [0xff, 0xfe].into_iter().chain(s.encode_utf16().flat_map(u16::to_le_bytes)).collect()
+    }
+
+    #[test]
+    fn reads_values() {
+        let (format, ops, bad) = parse(&utf16(V5)).unwrap();
+        assert_eq!(format, "5.00");
+        assert!(bad.is_empty(), "{bad:?}");
+        let k = "HKEY_CURRENT_USER\\Software\\Game".to_string();
+        let set = |name: &str, value| Op::Set { key: k.clone(), name: name.into(), value };
+        assert_eq!(
+            ops,
+            vec![
+                Op::Key(k.clone()),
+                set("Name", Value::Sz("hello \"quoted\" C:\\Games".into())),
+                set("Num", Value::Dword(42)),
+                set("Bin", Value::Bytes { kind: 3, len: 3 }),
+                set("", Value::Sz("default".into())),
+                set("Path", Value::ExpandSz("C:\\".into())),
+                set("Multi", Value::MultiSz(vec!["a".into(), "b".into()])),
+                set("Big", Value::Qword(1)),
+                Op::DeleteValue { key: k.clone(), name: "Old".into() },
+                Op::DeleteKey("HKEY_CURRENT_USER\\Software\\OldGame".into()),
+            ]
+        );
+        // 同样的内容 UTF-8 也读得出
+        assert_eq!(parse(V5.as_bytes()).unwrap().1, ops);
+    }
+
+    #[test]
+    fn previews() {
+        let p = preview(&utf16(V5)).unwrap();
+        assert_eq!((p.keys, p.values, p.deleted_keys, p.deleted_values), (1, 7, 1, 1));
+        assert_eq!(p.lines[0], "键 HKEY_CURRENT_USER\\Software\\Game");
+        assert!(p.lines.contains(&"  \"Num\" = 42（DWORD 0x0000002a）".to_string()), "{:?}", p.lines);
+        assert!(p.lines.contains(&"  （默认值） = \"default\"".to_string()));
+        assert_eq!(p.warnings, ["会删除 1 个键，连同下面的所有内容"]);
+
+        let risky = "REGEDIT4\n\
+            [HKEY_LOCAL_MACHINE\\SOFTWARE\\Wow6432Node\\Microsoft\\Windows\\CurrentVersion\\Run]\n\"x\"=\"C:\\\\x.exe\"\n\
+            [HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Image File Execution Options\\game.exe]\n\"Debugger\"=\"evil.exe\"\n\
+            [HKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Services\\drv]\n\
+            [HKEY_CLASSES_ROOT\\txtfile\\shell\\open\\command]\n@=\"x.exe %1\"\n\
+            [HKEY_CURRENT_USER\\Software\\Wine\\DllOverrides]\n\"d3d9\"=\"native\"\n\
+            [HKEY_CURRENT_USER\\Environment]\n\"PATH\"=\"C:\\\\x\"\n";
+        let p = preview(risky.as_bytes()).unwrap();
+        assert_eq!(p.format, "REGEDIT4");
+        for w in ["开机自动运行", "调试器", "服务", "什么程序打开", "Wine 自己的设置", "环境变量"]
+        {
+            assert!(p.warnings.iter().any(|x| x.contains(w)), "{w}: {:?}", p.warnings);
+        }
+        // 普通的游戏设置没有提醒
+        let plain = "REGEDIT4\n[HKEY_CURRENT_USER\\Software\\Valve\\Half-Life\\Settings]\n\"Language\"=\"schinese\"\n";
+        assert!(preview(plain.as_bytes()).unwrap().warnings.is_empty());
+    }
+
+    #[test]
+    fn bad_input() {
+        assert!(parse(b"not a reg file\n").is_err());
+        assert!(parse(b"").is_err());
+        // 坏行记下来，不影响别的行
+        let (_, ops, bad) = parse(b"REGEDIT4\n\"orphan\"=\"no key\"\n[NOT_A_ROOT\\x]\n\"a\"=\"b\"\n[HKCU\\ok]\n\"n\"=dword:zz\n\"s\"=\"unterminated\n\"h\"=hex:01,zz\n\"ok\"=dword:1\n").unwrap();
+        assert_eq!(bad, vec![2, 3, 4, 6, 7, 8]);
+        assert_eq!(ops.len(), 2);
+        // 很多行时只列前 40 行
+        let mut big = String::from("REGEDIT4\n[HKEY_CURRENT_USER\\x]\n");
+        for i in 0..100 {
+            big += &format!("\"v{i}\"=dword:{i:x}\n");
+        }
+        let p = preview(big.as_bytes()).unwrap();
+        assert_eq!((p.lines.len(), p.more, p.values), (40, 61, 100));
+        // 乱改字节不 panic
+        let base = utf16(V5);
+        for i in 0..base.len() {
+            for b in [0u8, 0x22, 0x5c, 0x5b, 0xff] {
+                let mut m = base.clone();
+                m[i] = b;
+                let _ = preview(&m);
+                let _ = preview(&m[..i]);
+            }
+        }
+    }
+}

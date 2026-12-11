@@ -38,7 +38,8 @@ enum Invocation {
     /// 在后台运行 `keainie run …`，不等程序结束。
     Launch { env: String, args: Vec<String> },
     /// `keainie open <path> --no-launch --json` 准备好环境，再像 Launch 一样在后台启动。
-    Open { path: String },
+    /// .reg 不启动：`confirm` 为 false 时只返回预览，用户同意后带 `confirm` 再调用才导入（`env` 指定环境）。
+    Open { path: String, confirm: bool, env: Option<String> },
 }
 
 /// 子命令的结果。
@@ -136,13 +137,32 @@ fn call(id: Value, params: &Value, runner: &dyn Runner) -> Value {
             cli.extend(args);
             Ok(runner.launch(&env, &cli)?.to_string())
         }
-        Invocation::Open { path } => {
-            let args = ["open", &path, "--no-launch", "--json"].map(String::from);
+        Invocation::Open { path, confirm, env } => {
+            let mut args: Vec<String> = ["open", &path, "--no-launch", "--json"].map(String::from).to_vec();
+            if let Some(e) = &env {
+                args.extend(["--env".to_string(), e.clone()]);
+            }
             let out = runner.cli(&args)?;
             if !out.success {
                 bail!("{}", out.stderr.trim());
             }
             let plan: Value = serde_json::from_str(out.stdout.trim()).context("keainie open 的输出不是 JSON")?;
+            if plan["kind"] == "reg" {
+                if !confirm {
+                    return Ok(json!({
+                        "imported": false,
+                        "open": plan,
+                        "next": "还没有导入。把 open.registry 里会改的内容（特别是 warnings）给用户看，用户明确同意后再调用 open，带 confirm: true；open.env 为空时还要带 env（导入到哪个环境）",
+                    })
+                    .to_string());
+                }
+                args[2] = "--yes".into();
+                let out = runner.cli(&args)?;
+                if !out.success {
+                    bail!("{}", out.stderr.trim());
+                }
+                return Ok(out.stdout.trim().to_string());
+            }
             let env = plan["env"].as_str().context("keainie open 没有给出环境")?.to_string();
             // 再用 open 启动（环境已经准备好）：.msi、.bat、快捷方式这些的运行方式由 open 决定
             let mut launched = runner.launch(&env, &["open".to_string(), path])?;
@@ -174,7 +194,10 @@ fn invocation(tool: &str, a: &Map<String, Value>) -> Result<Invocation> {
         "component_install" => cli(&["component", "install", &need(a, "id")?, "--json"]),
         "env_list" => cli(&["env", "list", "--json"]),
         "inspect" => cli(&["inspect", &mac_path(a)?, "--json"]),
-        "open" => return Ok(Invocation::Open { path: mac_path(a)? }),
+        "open" => {
+            let confirm = a.get("confirm").and_then(Value::as_bool).unwrap_or(false);
+            return Ok(Invocation::Open { path: mac_path(a)?, confirm, env: word(a, "env")? });
+        }
         "env_create" => {
             let mut v = cli(&["env", "create", &need(a, "name")?]);
             v.extend(env_options(a)?);
@@ -328,12 +351,16 @@ fn tools() -> Vec<Value> {
             }, "required": ["path"] },
             "annotations": read_only }),
         json!({ "name": "open", "title": "打开 Windows 程序",
-            "description": "用户只给了一个 exe（下载的安装程序、游戏）时用这个，也能打开 .msi、.msp、.bat、.cmd、.chm、光盘映像 .iso（先挂载，再运行光盘的安装程序）、压缩包 .zip .7z .rar（解压到旁边的文件夹再运行里面的程序）和环境里的快捷方式 .lnk：程序在哪个环境里就用哪个环境，以前打开过的用同一个环境，\
+            "description": "用户只给了一个 exe（下载的安装程序、游戏）时用这个，也能打开 .msi、.msp、.bat、.cmd、.chm、光盘映像 .iso（先挂载，再运行光盘的安装程序）、压缩包 .zip .7z .rar（解压到旁边的文件夹再运行里面的程序）、注册表文件 .reg 和环境里的快捷方式 .lnk。\
+                            .reg 不会马上导入：先返回 open.registry（会改哪些键和值、要注意的 warnings），给用户看过、用户同意后再带 confirm: true 调用；\
+                            不知道导入到哪个环境时（open.env 为空）问用户，带上 env。其他文件：程序在哪个环境里就用哪个环境，以前打开过的用同一个环境，\
                             新程序新建一个环境（名字取产品名）；按导入表选图形后端；第一次用时自动下载运行时（约 250 MB）和 DXMT。\
                             然后像 run 一样在后台启动，返回进程号、日志路径，open 里是选了哪个环境和提醒（notes）。\
                             带 EasyAntiCheat、BattlEye 反作弊的游戏、DLL、16 位程序、ARM 程序、驱动、商店应用包会报错说明原因。",
             "inputSchema": { "type": "object", "properties": {
                 "path": { "type": "string", "description": "文件在 Mac 上的完整路径" },
+                "confirm": { "type": "boolean", "description": "只用于 .reg：用户看过 registry 预览、同意导入后才设为 true" },
+                "env": { "type": "string", "description": "只用于 .reg：导入到哪个环境" },
             }, "required": ["path"] },
             "annotations": download }),
         json!({ "name": "run", "title": "启动程序",
@@ -439,6 +466,14 @@ mod tests {
     impl Runner for Fake {
         fn cli(&self, args: &[String]) -> Result<CliOutput> {
             self.calls.borrow_mut().push(args.to_vec());
+            if !self.fail && args[0] == "open" && args[1].ends_with(".reg") {
+                let out = if args.contains(&"--yes".to_string()) {
+                    json!({ "imported": true, "env": "game" })
+                } else {
+                    json!({ "kind": "reg", "env": "game", "registry": { "warnings": ["开机自动运行"] } })
+                };
+                return Ok(CliOutput { success: true, stdout: out.to_string(), stderr: String::new() });
+            }
             if !self.fail && args[0] == "open" {
                 let plan = json!({ "env": "game", "program": args[1], "env_state": "created", "notes": ["x"] });
                 return Ok(CliOutput { success: true, stdout: plan.to_string(), stderr: String::new() });
@@ -562,6 +597,34 @@ mod tests {
         );
         assert_eq!(r["result"]["isError"], true);
         assert_eq!(failing.calls.borrow().len(), 1);
+    }
+
+    #[test]
+    fn reg_needs_confirmation() {
+        let fake = Fake::default();
+        // 不带 confirm：只返回预览，不导入，也不启动任何程序
+        let r = reply(
+            r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"open","arguments":{"path":"/Users/me/fix.reg"}}}"#,
+            &fake,
+        );
+        assert_eq!(r["result"]["isError"], false);
+        let out: Value = serde_json::from_str(r["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+        assert_eq!(out["imported"], false);
+        assert_eq!(out["open"]["registry"]["warnings"][0], "开机自动运行");
+        assert!(out["next"].as_str().unwrap().contains("confirm: true"));
+        // 带 confirm 和 env：先预览，再带 --yes 导入
+        let r = reply(
+            r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"open","arguments":{"path":"/Users/me/fix.reg","confirm":true,"env":"game"}}}"#,
+            &fake,
+        );
+        let out: Value = serde_json::from_str(r["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+        assert_eq!(out["imported"], true);
+        let calls = fake.calls.borrow();
+        let s = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(calls[0], s(&["open", "/Users/me/fix.reg", "--no-launch", "--json"]));
+        assert_eq!(calls[1], s(&["open", "/Users/me/fix.reg", "--no-launch", "--json", "--env", "game"]));
+        assert_eq!(calls[2], s(&["open", "/Users/me/fix.reg", "--yes", "--json", "--env", "game"]));
+        assert_eq!(calls.len(), 3);
     }
 
     #[test]
