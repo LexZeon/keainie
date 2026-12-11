@@ -11,7 +11,8 @@
 set -u
 
 # ---------- 去隐私 ----------
-# 家目录换成 ~，用户名、电脑名、主机名换成 <隐藏>。太短（不到 3 个字符）的名字换了会弄坏正文，不换，最后的检查也不查它。
+# 家目录换成 ~，用户名、电脑名、主机名换成 <隐藏>。太短（不到 3 个字符）的名字换了会弄坏正文，不按名字换，最后的检查也不按名字查；
+# 但不管名字多长，Users 后面那一段（/Users/x、Z:\Users\x、\\?\unix\Users\x 这类 Mac、Windows 写法）都换掉、都查（顾问审查 7cf7828）。
 private_values() {
     printf '%s\n' "${USER:-$(id -un)}" "$(id -F 2>/dev/null)" "$(scutil --get ComputerName 2>/dev/null)" \
         "$(scutil --get LocalHostName 2>/dev/null)" "$(hostname -s 2>/dev/null)" | awk 'length($0) >= 3' | sort -u
@@ -20,6 +21,7 @@ scrub() {
     PRIV="$(private_values)" HOMEDIR="$HOME" perl -pe '
         BEGIN { @p = sort { length($b) <=> length($a) } grep { length } split /\n/, $ENV{PRIV}; $h = $ENV{HOMEDIR} }
         s/\Q$h\E/~/g if length $h > 1;
+        s{([/\\])Users([/\\])[^/\\\s"\x27]+}{$1Users$2<隐藏>}gi;
         for my $p (@p) { s/\Q$p\E/<隐藏>/gi }'
 }
 # 还有隐私就返回 1（不分大小写）
@@ -27,6 +29,10 @@ leaks() {
     local f=$1 v
     if [ "${#HOME}" -gt 1 ] && grep -qF "$HOME" "$f"; then
         echo "报告里还有家目录路径" >&2
+        return 1
+    fi
+    if ! perl -ne 'while (m{[/\\]Users[/\\]([^/\\\s"\x27]+)}gi) { exit 1 if $1 ne "<隐藏>" }' "$f"; then
+        echo "报告里还有 Users 下面的用户文件夹名" >&2
         return 1
     fi
     while IFS= read -r v; do
@@ -48,15 +54,24 @@ if [ "${1:-}" = "--self-test" ]; then
         echo "user=$user host=$(hostname -s) name=$(scutil --get ComputerName 2>/dev/null)"
         echo "upper=$(printf '%s' "$user" | tr '[:lower:]' '[:upper:]')"
         echo "chip=Apple M2 Max fps=59.9"
+        # 用户名很短（不按名字换）时，Wine 日志里 Windows 写法的路径也要去掉（顾问审查 7cf7828）
+        echo 'win: Z:\Users\al\AppData\x.log unix: \\?\unix\Users\al\x mac: /Users/al/x "/Users/bo"'
     } > "$tmp/in"
     scrub < "$tmp/in" > "$tmp/out"
     ok=1
     leaks "$tmp/out" || ok=0
     grep -q "chip=Apple M2 Max fps=59.9" "$tmp/out" || { echo "正文被改坏了" >&2; ok=0; }
     grep -q "log: ~/.keainie/logs/x.log" "$tmp/out" || { echo "家目录没换成 ~" >&2; ok=0; }
+    grep -qF 'win: Z:\Users\<隐藏>\AppData\x.log unix: \\?\unix\Users\<隐藏>\x mac: /Users/<隐藏>/x "/Users/<隐藏>"' "$tmp/out" ||
+        { echo "Windows、Unix 写法的用户路径没去掉" >&2; ok=0; }
     # 检查本身要能抓到：没去隐私的原文必须被认出来
-    if [ "${#user}" -ge 3 ] && leaks "$tmp/in" 2>/dev/null; then
-        echo "检查没认出原文里的用户名" >&2
+    if leaks "$tmp/in" 2>/dev/null; then
+        echo "检查没认出原文里的家目录或用户路径" >&2
+        ok=0
+    fi
+    grep -v '^log: \|^user=\|^upper=' "$tmp/in" > "$tmp/win-only"
+    if leaks "$tmp/win-only" 2>/dev/null; then
+        echo "检查没认出 Windows 写法的短用户名路径" >&2
         ok=0
     fi
     [ "$ok" -eq 1 ] && echo "RESULT ok" || echo "RESULT bad"

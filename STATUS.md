@@ -2,7 +2,8 @@
 
 ## 顾问消息
 
-- 最后处理到的顾问事件：2026-12-11 顾问审过 19c7628（哈希核对一致），给 B75（CS2 实测）四点建议：-insecure 启动选项（改用户 Steam 里的设置，先问用户）、先看磁盘（剩 160 GB）、每 5 秒记 StateFlags（在记）、VAC 认不出要提醒（已加，ADR 0070 第 6 点）。会话消息里没有事件 id，按内容记。
+- 最后处理到的顾问事件：2026-12-11 顾问审过 7cf7828（B68）：短用户名时 Windows 写法的 Users 路径会漏，改成不管名字多长 Users 后面一段都换、都查（ADR 0073 补充）。会话消息里没有事件 id，按内容记。
+- 再之前：2026-12-11 顾问审过 19c7628（哈希核对一致），给 B75（CS2 实测）四点建议：-insecure 启动选项（改用户 Steam 里的设置，先问用户）、先看磁盘（剩 160 GB）、每 5 秒记 StateFlags（在记）、VAC 认不出要提醒（已加，ADR 0070 第 6 点）。会话消息里没有事件 id，按内容记。
 - 再之前：2026-12-11 顾问对 50c2263（B58）的审查：发布说明里还叫「官方 Wine 构建」、发布前按 CX_SHA256 核对源码包，两点都落实（ADR 0071 补充）；B73 的意见（升 node24 大版本排前面，Dependabot 只开 github-actions）记进 BACKLOG，Dependabot 等用户同意（NEEDS_YOU 4）。会话消息里没有事件 id，按内容记。
 - 再之前：2026-12-11 顾问对 da7ecfa 的审查：读到写了一半的 appmanifest 会被当成卸载，改成按文件名的 appid 当「在忙」只留不删（ADR 0070 补充）。会话消息里没有事件 id，按内容记。
 - 再之前：2026-12-11 顾问对 d90031b（B50e，Steam 启动器）的审查：两点要改（更新时 StateFlags 没有 4 被当成卸载；库没接上时全删）、两点小问题（installdir 绝对路径；同步可能同时跑），全部落实（ADR 0070）；B50f 要用户本人同意，写进 NEEDS_YOU 3。会话消息里没有事件 id，按内容记。
@@ -115,3 +116,4 @@
 | 2026-12-11 | B73：CI 的注解确认 checkout、cache 的 v4 声明 Node 20、被强制在 Node 24 上运行；四个 action 升到 node24 的最新版本（checkout v7.0.1、cache v6.1.0、upload-artifact v7.0.2、download-artifact v8.0.2），逐个看过不兼容改动都碰不到我们的用法，哈希用 ls-remote 和 API 两边核对。Dependabot 改记 B74，等用户同意 | [ADR 0072](docs/adr/0072-actions-node24.md) |
 | 2026-12-11 | steam sync 建了新启动器时提醒一次：VAC 这类认不出来的反作弊照常建启动器，在 Wine 里联网对战有风险、自己决定，不做绕过。B75 开始：用户同意用 CS2 测试，已让用户的 Windows 版 Steam 弹出 CS2 安装窗口（Wine 的窗口没有 bundle id，电脑控制点不了，请用户点「安装」），每 5 秒记 StateFlags | [ADR 0070](docs/adr/0070-steam-sync-safety.md) |
 | 2026-12-11 | B68：`scripts/bench.sh <keainie>` 一条命令跑冒烟、图形探针和 bgfx-bench，写带芯片信息、不含用户名电脑名路径的 Markdown 报告（去隐私自测进 CI）；中英文「硬件测试报告」issue 模板，README 加「帮忙测别的芯片」。M2 Max 实测 4 分 22 秒，N=80 时 Vulkan 1868、D3D11 411、D3D12 116 帧/秒 | [ADR 0073](docs/adr/0073-bench-report.md) |
+| 2026-12-11 | 顾问审查 7cf7828：bench.sh 不管用户名多长，Users 后面那一段（Mac、Windows、\\?\unix 写法）都换成 <隐藏>，最后的检查也查；自测加了两个字母用户名的样例，两种弄坏的副本都被抓到 | [ADR 0073](docs/adr/0073-bench-report.md) |

@@ -98,4 +98,4 @@
 - B50e 审查修订：更新中、库没接上时不删启动器，installdir 只接受普通文件夹名，同步加锁（ADR 0070）：da7ecfa；读到写了一半的 manifest 只留不删：a01e1a4
 - B58：CI 默认只读，Wine、DXMT 的发布拆成单独有写权限的作业（先核对 sha256），Actions 产物带源码包；action 钉提交哈希、不留凭据；cargo-deny 加 advisories、bans；钉 Rust 1.100.1（ADR 0071）：50c2263；发布前按 CX_SHA256 核对源码包、Gcenx 说法补改：ae0f3f9
 - B73：四个 action 升到 node24 的最新版本（checkout v7.0.1、cache v6.1.0、upload-artifact v7.0.2、download-artifact v8.0.2），哈希用 ls-remote 和 API 核对（ADR 0072）：19c7628
-- B68：`scripts/bench.sh` 跑冒烟、图形探针和 bgfx-bench，写不含隐私的报告（去隐私有自测，CI 跑）；中英文「硬件测试报告」issue 模板；本机完整跑 4 分 22 秒（ADR 0073）：本轮提交
+- B68：`scripts/bench.sh` 跑冒烟、图形探针和 bgfx-bench，写不含隐私的报告（去隐私有自测，CI 跑）；中英文「硬件测试报告」issue 模板；本机完整跑 4 分 22 秒（ADR 0073）：7cf7828；Windows 写法的短用户名路径也去掉：本轮提交
