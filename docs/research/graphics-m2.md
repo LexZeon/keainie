@@ -1,0 +1,64 @@
+# M2 图形：DXMT、Wine 构建和 msync（2026-12-11 调研）
+
+## DXMT
+
+- 仓库 3Shain/dxmt，最新 **v0.81**（2026-12-08），发布包 `dxmt-v0.81.tar.gz`，35092578 字节，
+  sha256 `476e59eccd974c3dc74510ea8a9d8d923684414ff1a67c3c76d919cc05eccbe3`。
+- **许可证：LGPL 2.1**，版权归 Feifan He for CodeWeavers。v0.80 是最后一个 MIT 版本（v0.80 发布说明）。
+  LGPL 允许 Keainie 在用户机器上从官方发布页下载使用；仓库里不放它的二进制。
+- 支持 D3D11 和 D3D10，32 位和 64 位程序都支持。D3D12 在开发中，没有发布（v0.81 发布说明）。
+- v0.81 起支持 ARM64 Wine，也能编成 ARM64EC，配合 FEX 等转译器跑 x86_64 游戏。**这是 Rosetta 收紧以后的长期替代路线**。
+- 要求：macOS 14 以上（推荐 15），所有 Apple 芯片的 Mac，Wine 8 以上（wiki「Device, system and runtime specification」）。
+- 安装（wiki「Installation Guide for Geeks」）：`winemetal.so` 放进 `<wine>/lib/wine/x86_64-unix/`，
+  `winemetal.dll` 放进 `<wine>/lib/wine/x86_64-windows/` 和环境的 `system32`；`d3d11.dll`、`dxgi.dll`、
+  可选的 `d3d10core.dll` 按构建方式放进 Wine 或环境。非 builtin 构建要设 `WINEDLLOVERRIDES="dxgi,d3d11,d3d10core=n,b"`。
+- 调试和性能相关的环境变量：`DXMT_LOG_LEVEL`、`DXMT_LOG_PATH`、`DXMT_SHADER_CACHE`、`DXMT_SHADER_CACHE_PATH`（docs/DEVELOPMENT.md）。
+
+### 关键限制：官方 Wine 构建用不了 DXMT
+
+DXMT v0.81 的 `src/winemetal/unix/winemetal_unix.c`（`_CreateMetalViewFromHWND`）要从 Wine 的 Mac 驱动里拿到
+`get_win_data`、`release_win_data`、`macdrv_view_create_metal_view`、`macdrv_view_get_metal_layer` 这几个函数，
+才能把 Metal 画面放进游戏窗口。获取方式有两种，有一种就行：
+
+1. `dlsym(RTLD_DEFAULT, "macdrv_functions")`，这是 CrossOver 的 Wine 导出的函数表；
+2. 直接 `dlsym` 这几个函数名。
+
+**本机实测**：wine-stable-11.0_1 的 `lib/wine/x86_64-unix/winemac.so` 只导出了 `__wine_unix_call_funcs`、
+`__wine_unix_call_wow64_funcs` 两个符号，两种方式都拿不到。结论：在官方构建上装 DXMT，游戏画面出不来。
+
+## msync
+
+- 上游 Wine 和官方 macOS 构建都不带 msync。
+- **CrossOver 26 基于 Wine 11.0，Mac 上自带 MSync，不再带 ESync**（CodeWeavers 公告；Phoronix「CrossOver 26 Released」）。
+
+## CrossOver 的 LGPL 源码
+
+- CodeWeavers 公开发布源码：`https://media.codeweavers.com/pub/crossover/source/crossover-sources-<版本>.tar.gz`。
+  目录列表对命令行返回 403，但文件本身可以直接下载。本机 HEAD 实测：
+
+| 版本 | 字节数 | 发布时间 |
+|---|---|---|
+| 26.3.0 | 149054023 | 2026-07-21 |
+| 26.2.0 | 149047436 | 2026-06-09 |
+| 26.1.0 | 149051164 | 2026-04-09 |
+| 26.0.0 | 149088274 | 2026-02-10 |
+
+- GitHub 上的 PhoenicisOrg/winecx 是它的镜像，但只更新到 25.1.0。
+
+## 其他图形路线
+
+- **DXVK-macOS**（Gcenx/DXVK-macOS，Zlib 许可证）：最新发布还是 v1.10.3 的重打包（2024-07-23），基于旧版 DXVK。
+  走 Vulkan → MoltenVK → Metal，不需要改 Wine。官方 Wine 构建自带 `libMoltenVK.dylib`（本机确认）。
+- **wined3d**：Wine 自带，走 OpenGL，兜底用。
+- **D3DMetal**：Apple 闭源，只能用用户自己装的那份（见 LEGAL.md）。
+
+## 决定（自主决定，2026-12-11）
+
+1. **P0：Keainie 自己的 Wine 运行时**，从 CrossOver 26.3.0 的官方 LGPL 源码构建。一次同时拿到 msync 和
+   DXMT 需要的 `macdrv_functions`。构建在公开的 CI 里完成、可复现，随构建一起提供完整的对应源码，满足 LGPL。
+   这会改变 LEGAL.md 里「只下载第三方官方构建」的说法，改成「也可以使用 Keainie 从官方源码公开构建的 LGPL 组件」。
+2. **P1：DXMT 组件**。`keainie` 从 3Shain/dxmt 发布页下载钉死版本（v0.81），装进上面这个运行时；环境的图形后端选 `dxmt`
+   时自动设置 DLL 覆盖；用真实的 D3D11 程序验证画面和帧率。
+3. **P2（兜底，可选）**：在官方 Wine 上用 DXVK-macOS + MoltenVK，作为 Keainie Wine 准备好之前的临时 3D 路线。
+
+等顾问的 M2 计划送达后对照调整。

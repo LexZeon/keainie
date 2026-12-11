@@ -8,7 +8,7 @@
 |---|---|---|
 | M0 骨架 | Rust 工作区、Runtime 接口、环境配置、`doctor --json`、版权规则、CI | 完成 |
 | M1 运行时 | 从官方渠道安装 Wine（钉死版本和 sha256，见 research/wine-macos-builds.md）；`env create` / `run` 实测跑通一个 x64 程序 | 完成（2026-12-11 实测）。遗留：Mono/Gecko/GStreamer 组件、msync |
-| M2 图形 | D3D10/11 走 DXMT（Metal）；D3D9 的路线；按游戏自动选后端；Retina；Metal HUD 帧率 | 未开始 |
+| M2 图形 | P0：从 CrossOver 26 的 LGPL 源码构建 Keainie 自己的 Wine（带 msync 和 DXMT 需要的接口）；P1：DXMT（D3D10/11 → Metal）；P2：DXVK-macOS 兜底。见 research/graphics-m2.md | 进行中：调研完成，P0 开始 |
 | M3 启动器 | 一键装 Windows 版 Steam（从 Valve 官方下载）、按游戏的配置档、手柄 | 未开始 |
 | M4 性能 | msync、AVX 声明、性能核优先、帧时间监控、可复现的跑分（与 CrossOver、Whisky 等对比，如实公布） | 未开始 |
 | M5 界面 | 「虚拟系统」窗口（Wine 虚拟桌面）→ 原生 Mac 界面：环境列表、游戏库、设置 | 未开始 |
