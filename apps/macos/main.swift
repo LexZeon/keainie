@@ -5,6 +5,85 @@
 // 第一次打开前请用户确认；然后 `keainie open <exe>`，窗口里显示进度，程序启动后窗口收起，出错时再弹出来。
 // 注册表文件 .reg 先列出会改什么、导入到哪个环境，用户点「导入」才带 --yes 导入（ADR 0061）。
 
+import Foundation
+
+/// 只在主队列处理信号。空数据表示 EOF，退出和 EOF 谁先到都可以。
+struct JobOutput {
+    enum Signal {
+        case data(Data), exited(Int32), timeout
+    }
+
+    enum Action: Equatable {
+        case show(String), launched, waitForEOF, finish(Int32)
+    }
+
+    private var buffer = Data()
+    private var status: Int32?
+    private var eof = false
+    private var finished = false
+
+    mutating func receive(_ signal: Signal) -> [Action] {
+        guard !finished else { return [] }
+        switch signal {
+        case .data(let data):
+            guard !eof else { return [] }
+            if !data.isEmpty {
+                buffer.append(data)
+                guard let nl = buffer.lastIndex(of: 0x0A) else { return [] }
+                let lines = buffer[...nl]
+                buffer.removeSubrange(...nl)
+                return display(lines)
+            }
+            eof = true
+        case .exited(let code):
+            guard status == nil else { return [] }
+            status = code
+            if !eof { return [.waitForEOF] }
+        case .timeout:
+            guard status != nil else { return [] }
+        }
+
+        // EOF 时就显示残行；退出先到且写端一直没关时，在超时处做同样的处理。
+        var actions: [Action] = []
+        if !buffer.isEmpty {
+            buffer.append(0x0A)
+            actions = display(buffer)
+            buffer.removeAll()
+        }
+        if let status {
+            finished = true
+            actions.append(.finish(status))
+        }
+        return actions
+    }
+
+    private func display(_ lines: Data) -> [Action] {
+        var actions: [Action] = []
+        var shown = ""
+        for bytes in lines.split(separator: 0x0A, omittingEmptySubsequences: false).dropLast() {
+            let line = String(decoding: bytes, as: UTF8.self)
+            if let kind = eventKind(line) {
+                if kind == "launched" { actions.append(.launched) }
+            } else {
+                shown += line + "\n"
+            }
+        }
+        if !shown.isEmpty { actions.append(.show(shown)) }
+        return actions
+    }
+
+    /// `{"event":"…", …}` 这样的一行返回事件名，别的行返回 nil。
+    private func eventKind(_ line: String) -> String? {
+        let t = line.trimmingCharacters(in: .whitespaces)
+        guard t.hasPrefix("{"), let obj = try? JSONSerialization.jsonObject(with: Data(t.utf8)) as? [String: Any]
+        else { return nil }
+        return obj["event"] as? String
+    }
+}
+
+#if JOB_OUTPUT_TEST
+testJobOutput()
+#else
 import AppKit
 import Darwin
 import UniformTypeIdentifiers
@@ -71,7 +150,7 @@ final class Job: NSObject, NSWindowDelegate {
     let text: NSTextView
     let process = Process()
     weak var app: AppDelegate?
-    var buffer = Data()
+    private var output = JobOutput()
     var launched = false
     var failed = false
     /// 加在 `keainie open <文件>` 后面的参数（.reg 的 --yes --env）。
@@ -127,46 +206,39 @@ final class Job: NSObject, NSWindowDelegate {
             if d.isEmpty {
                 h.readabilityHandler = nil
             }
-            DispatchQueue.main.async { self?.received(d) }
+            DispatchQueue.main.async { self?.receive(.data(d)) }
         }
         process.terminationHandler = { [weak self] p in
             let status = p.terminationStatus
-            // 等管道里剩下的输出读完再收尾
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { self?.ended(status) }
+            DispatchQueue.main.async { self?.receive(.exited(status)) }
         }
         do {
             try process.run()
         } catch {
+            pipe.fileHandleForReading.readabilityHandler = nil
             append("启动 \(cliURL().path) 失败：\(error.localizedDescription)\n")
-            ended(-1)
+            receive(.data(Data()))
+            receive(.exited(-1))
         }
     }
 
-    /// 按行显示（一次收到的数据可能把一个汉字切成两半）。事件行不显示，只用来判断进度。
-    func received(_ d: Data) {
-        buffer.append(d)
-        guard let nl = buffer.lastIndex(of: 0x0A) else { return }
-        let chunk = String(decoding: buffer[...nl], as: UTF8.self)
-        buffer.removeSubrange(...nl)
-        var shown = ""
-        for line in chunk.split(separator: "\n", omittingEmptySubsequences: false).dropLast() {
-            if let kind = eventKind(String(line)) {
-                if kind == "launched" {
-                    programLaunched()
+    private func receive(_ signal: JobOutput.Signal) {
+        for action in output.receive(signal) {
+            switch action {
+            case .show(let message):
+                append(message)
+            case .launched:
+                programLaunched()
+            case .waitForEOF:
+                // 子进程可能仍持有写端。只在 CLI 退出后限时等，正常 EOF 不延迟。
+                DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
+                    self?.receive(.timeout)
                 }
-            } else {
-                shown += line + "\n"
+            case .finish(let status):
+                // 继承写端的子进程仍可写出，继续排空管道直到 EOF。
+                ended(status)
             }
         }
-        append(shown)
-    }
-
-    /// `{"event":"…", …}` 这样的一行返回事件名，别的行返回 nil。
-    func eventKind(_ line: String) -> String? {
-        let t = line.trimmingCharacters(in: .whitespaces)
-        guard t.hasPrefix("{"), let obj = try? JSONSerialization.jsonObject(with: Data(t.utf8)) as? [String: Any]
-        else { return nil }
-        return obj["event"] as? String
     }
 
     func programLaunched() {
@@ -182,10 +254,6 @@ final class Job: NSObject, NSWindowDelegate {
     }
 
     func ended(_ status: Int32) {
-        if !buffer.isEmpty {
-            append(String(decoding: buffer, as: UTF8.self) + "\n")
-            buffer.removeAll()
-        }
         if status == 0 {
             if !keepOpen {
                 window.orderOut(nil)
@@ -702,3 +770,4 @@ let delegate = AppDelegate()
 app.delegate = delegate
 app.setActivationPolicy(.regular)
 app.run()
+#endif
