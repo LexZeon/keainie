@@ -43,6 +43,31 @@ DXMT v0.81 的 `src/winemetal/unix/winemetal_unix.c`（`_CreateMetalViewFromHWND
 - CrossOver 的 msync 要求进程和 wineserver 的 `WINEMSYNC` 一致，否则进程启动时直接退出；Keainie 的补丁 0002 让进程跟随服务端（[ADR 0011](../adr/0011-msync-follows-running-wineserver.md)）。
 - **CrossOver 26 基于 Wine 11.0，Mac 上自带 MSync，不再带 ESync**（CodeWeavers 公告；Phoronix「CrossOver 26 Released」）。
 
+### msync 收益实测（B8，2026-12-11）
+
+`tools/sync-bench`（自写，MIT）：每项跑 2 秒，输出每秒完成次数。Keainie Wine 开、关 msync 和官方 Wine 交替跑，
+每次切换前等 wineserver 完全退出（否则按补丁 0002，进程会跟随旧服务端的模式）。M2 Max。
+
+| 64 位（3 次平均） | msync | wineserver | 官方 Wine（wineserver） | msync ÷ wineserver |
+|---|---|---|---|---|
+| 两线程事件来回（SetEvent + Wait） | 205,956/s | 45,596/s | 42,826/s | 4.5 倍 |
+| 4 线程抢互斥体 | 2,110,042/s | 108,024/s | 102,184/s | 19.5 倍 |
+| 等一个有信号的事件（只测调用开销） | 11,452,159/s | 109,468/s | 101,539/s | 105 倍 |
+
+| 32 位 WoW64（2 次平均） | msync | wineserver | msync ÷ wineserver |
+|---|---|---|---|
+| 两线程事件来回 | 169,862/s | 42,326/s | 4.0 倍 |
+| 4 线程抢互斥体 | 1,523,362/s | 109,963/s | 13.9 倍 |
+| 等一个有信号的事件 | 8,244,626/s | 106,863/s | 77 倍 |
+
+每次之间的差别在 ±3% 以内。原始数字：64 位 msync 事件来回 209143 / 205362 / 203363，wineserver 46162 / 45130 / 45497，
+官方 43119 / 41988 / 43372；互斥体 msync 2055295 / 2103624 / 2171207，wineserver 108036 / 110323 / 105714，官方 100812 / 104933 / 100807；
+等待 msync 11371888 / 11517062 / 11467526，wineserver 109054 / 108858 / 110491，官方 101616 / 101928 / 101072。
+32 位 msync 172669 / 167055、1491389 / 1555334、8256857 / 8232395；wineserver 42791 / 41860、108802 / 111124、106232 / 107494。
+
+不走 msync 时，每次同步调用都要和 wineserver 进程通信一次，所以上限大约是每秒 10 万次；msync 让大部分调用在进程内完成。
+游戏和启动器里线程同步非常频繁，这是官方 Wine 构建（没有 msync）跑游戏慢的主要原因之一（[ADR 0013](../adr/0013-msync-default-measured.md)）。
+
 ## CrossOver 的 LGPL 源码
 
 - CodeWeavers 公开发布源码：`https://media.codeweavers.com/pub/crossover/source/crossover-sources-<版本>.tar.gz`。
