@@ -65,6 +65,7 @@ Keainie（可爱捏）：在 Apple 芯片的 Mac 上运行 Windows 游戏和软�
                                           把环境里的程序做成 Mac 应用 ~/Applications/Keainie/<名字>.app（带程序的图标），
                                           在启动台、聚焦搜索、Dock 里点一下就运行。名字默认取产品名
   keainie launcher list [--json]          列出 Keainie 建的启动器
+  keainie launcher update [--json]        让已有的启动器用现在这个 keainie、带上新功能（按住 Option 双击先看启动设置）
   keainie launcher delete <名字> [--json]  把启动器移到废纸篓（不影响环境和程序）
   keainie steam sync <环境> [--dry-run] [--json]
                                           给环境里 Windows 版 Steam 装好的游戏各建一个启动器（点了用
@@ -419,6 +420,23 @@ fn real_main() -> Result<ExitCode> {
                 println!("{}", serde_json::to_string_pretty(&r)?);
             } else {
                 steam::print(&r, false);
+            }
+            Ok(ExitCode::SUCCESS)
+        }
+        ["launcher", "option-held"] => {
+            // 启动器脚本用：Option 键按着就退出码 0（ADR 0077）
+            Ok(if keainie_core::keyboard::option_held() { ExitCode::SUCCESS } else { ExitCode::from(1) })
+        }
+        ["launcher", "update"] => {
+            let folder = launcher::dir()?;
+            let me = std::env::current_exe()?.canonicalize()?;
+            let names = launcher::update(&home, &folder, &me)?;
+            if json {
+                println!("{}", serde_json::json!({ "updated": names }));
+            } else if names.is_empty() {
+                println!("没有要更新的启动器");
+            } else {
+                println!("更新了 {} 个启动器：{}", names.len(), names.join("、"));
             }
             Ok(ExitCode::SUCCESS)
         }

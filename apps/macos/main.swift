@@ -184,11 +184,201 @@ final class Job: NSObject, NSWindowDelegate {
     }
 }
 
+/// Keainie 建的启动器（Info.plist 里有 KeainieEnv，ADR 0055）。按住 Option 双击启动器时，启动器把自己交给 Keainie.app（ADR 0077）。
+struct LauncherInfo {
+    let url: URL
+    let name: String
+    let env: String
+
+    init?(_ url: URL) {
+        guard url.pathExtension == "app",
+              let info = NSDictionary(contentsOf: url.appendingPathComponent("Contents/Info.plist")) as? [String: Any],
+              let env = info["KeainieEnv"] as? String
+        else { return nil }
+        self.url = url
+        self.env = env
+        name = (info["CFBundleDisplayName"] as? String) ?? url.deletingPathExtension().lastPathComponent
+    }
+}
+
+/// 启动设置（B78，ADR 0077）：先看、先改环境的清晰度、界面缩放、图形、Windows 任务栏，再启动。
+/// 改动用 `keainie env set` 写进环境（只传改了的项），然后照常打开启动器。
+final class LauncherSettings: NSObject, NSWindowDelegate {
+    static let scales = [100, 125, 150, 175, 200, 250, 300]
+    static let backends: [(String, String)] = [
+        ("auto", "自动（推荐）"), ("dxmt", "DXMT：D3D10、D3D11 直接到 Metal"), ("wined3d", "wined3d：兼容性兜底，最慢"),
+    ]
+
+    let launcher: LauncherInfo
+    weak var owner: AppDelegate?
+    let window: NSWindow
+    let clarity = NSPopUpButton()
+    let scale = NSPopUpButton()
+    let graphics = NSPopUpButton()
+    let shell = NSButton(checkboxWithTitle: "显示 Windows 任务栏和开始菜单", target: nil, action: nil)
+    let note = NSTextField(wrappingLabelWithString: "正在读环境的设置…")
+    let start = NSButton(title: "启动", target: nil, action: nil)
+    let cancel = NSButton(title: "取消", target: nil, action: nil)
+    var backendValues: [String] = backends.map { $0.0 }
+    var current: [String: Any] = [:]
+    var shellSupported = false
+
+    init(_ launcher: LauncherInfo, owner: AppDelegate) {
+        self.launcher = launcher
+        self.owner = owner
+        window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 520, height: 340), styleMask: [.titled, .closable],
+            backing: .buffered, defer: false)
+        super.init()
+        window.title = "「\(launcher.name)」的启动设置"
+        window.isReleasedWhenClosed = false
+        window.delegate = self
+        let view = window.contentView!
+        func row(_ title: String, _ control: NSView, _ y: CGFloat) {
+            let label = NSTextField(labelWithString: title)
+            label.alignment = .right
+            label.frame = NSRect(x: 20, y: y + 4, width: 100, height: 20)
+            control.frame = NSRect(x: 130, y: y, width: 360, height: 28)
+            view.addSubview(label)
+            view.addSubview(control)
+        }
+        clarity.addItems(withTitles: ["清楚：Retina 原生分辨率", "流畅：一半分辨率，更省性能"])
+        scale.addItems(withTitles: Self.scales.map { "\($0)%" })
+        graphics.addItems(withTitles: Self.backends.map { $0.1 })
+        row("清晰度", clarity, 280)
+        row("界面缩放", scale, 240)
+        row("图形", graphics, 200)
+        shell.frame = NSRect(x: 130, y: 164, width: 360, height: 24)
+        view.addSubview(shell)
+        note.textColor = .secondaryLabelColor
+        note.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        note.frame = NSRect(x: 20, y: 64, width: 480, height: 90)
+        view.addSubview(note)
+        cancel.frame = NSRect(x: 290, y: 18, width: 100, height: 32)
+        cancel.keyEquivalent = "\u{1b}"
+        cancel.target = self
+        cancel.action = #selector(close)
+        start.frame = NSRect(x: 400, y: 18, width: 100, height: 32)
+        start.keyEquivalent = "\r"
+        start.target = self
+        start.action = #selector(launch)
+        start.isEnabled = false
+        view.addSubview(cancel)
+        view.addSubview(start)
+        window.center()
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+        load()
+    }
+
+    /// 读环境现在的设置和运行时支持什么（在后台线程跑 keainie）。
+    func load() {
+        let env = launcher.env
+        DispatchQueue.global().async {
+            let envs = runCLI(["env", "list", "--json"])
+            let runtimes = runCLI(["runtime", "list", "--json"])
+            DispatchQueue.main.async {
+                let list = (try? JSONSerialization.jsonObject(with: Data(envs.1.utf8))) as? [String: Any]
+                guard let cfg = (list?["envs"] as? [[String: Any]])?.first(where: { $0["name"] as? String == env }) else {
+                    self.owner?.alert("找不到环境「\(env)」", "这个启动器要用的环境可能已经删掉了。")
+                    self.close()
+                    return
+                }
+                let rts = ((try? JSONSerialization.jsonObject(with: Data(runtimes.1.utf8))) as? [String: Any])?["runtimes"]
+                let rt = (rts as? [[String: Any]])?.first(where: { $0["id"] as? String == cfg["runtime"] as? String })
+                self.shellSupported = (rt?["features"] as? [String: Any])?["shell_taskbar"] as? Bool ?? false
+                self.show(cfg)
+            }
+        }
+    }
+
+    func show(_ cfg: [String: Any]) {
+        current = cfg
+        clarity.selectItem(at: (cfg["retina"] as? Bool ?? true) ? 0 : 1)
+        let pct = (cfg["dpi"] as? Int ?? 96) * 100 / 96
+        let nearest = Self.scales.enumerated().min(by: { abs($0.1 - pct) < abs($1.1 - pct) })!.offset
+        scale.selectItem(at: nearest)
+        let g = cfg["graphics"] as? String ?? "auto"
+        if !backendValues.contains(g) {
+            // 用户另外设过的后端（比如 dxvk-moltenvk、自己装的 D3DMetal）也列出来，不悄悄改掉
+            backendValues.append(g)
+            graphics.addItem(withTitle: g)
+        }
+        graphics.selectItem(at: backendValues.firstIndex(of: g)!)
+        shell.state = (cfg["shell"] as? Bool ?? false) ? .on : .off
+        shell.isEnabled = shellSupported
+        if !shellSupported {
+            shell.title = "显示 Windows 任务栏和开始菜单（这个环境的运行时不支持，要 Keainie Wine k5 起）"
+        }
+        note.stringValue =
+            "这些是环境「\(launcher.env)」的设置：这个环境里的其他程序（比如同一个 Steam 里的别的游戏）也会跟着变。"
+            + "已经开着的程序要关掉重新打开才生效。\n"
+            + "清晰度选「清楚」时，界面缩放 200% 和 Mac 上的字一样大；选「流畅」时是 100%。"
+            + "游戏自己的分辨率、全屏在游戏的设置里改。"
+        start.isEnabled = true
+    }
+
+    /// 只把改了的项交给 `keainie env set`。
+    func changes() -> [String] {
+        var args: [String] = []
+        let retina = clarity.indexOfSelectedItem == 0
+        if retina != (current["retina"] as? Bool ?? true) {
+            args += ["--retina", retina ? "on" : "off"]
+        }
+        let dpi = 96 * Self.scales[scale.indexOfSelectedItem] / 100
+        if dpi != (current["dpi"] as? Int ?? 96) {
+            args += ["--dpi", "\(dpi)"]
+        }
+        let g = backendValues[graphics.indexOfSelectedItem]
+        if g != (current["graphics"] as? String ?? "auto") {
+            args += ["--graphics", g]
+        }
+        let sh = shell.state == .on
+        if shellSupported && sh != (current["shell"] as? Bool ?? false) {
+            args += ["--shell", sh ? "on" : "off"]
+        }
+        return args
+    }
+
+    @objc func launch() {
+        start.isEnabled = false
+        let args = changes()
+        let env = launcher.env
+        DispatchQueue.global().async {
+            let r = args.isEmpty ? (0, "", "") : runCLI(["env", "set", env] + args)
+            DispatchQueue.main.async {
+                if r.0 != 0 {
+                    self.owner?.alert("没改成", cleanError(r.2.isEmpty ? r.1 : r.2))
+                    self.start.isEnabled = true
+                    return
+                }
+                // 照常打开启动器（这时没按着 Option，就是快速启动）
+                NSWorkspace.shared.openApplication(at: self.launcher.url, configuration: NSWorkspace.OpenConfiguration()) {
+                    _, error in
+                    if let error {
+                        DispatchQueue.main.async { self.owner?.alert("没能启动「\(self.launcher.name)」", error.localizedDescription) }
+                    }
+                }
+                self.close()
+            }
+        }
+    }
+
+    @objc func close() {
+        window.close()
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        DispatchQueue.main.async { self.owner?.settingsClosed(self) }
+    }
+}
+
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     var jobs: [Job] = []
     var pending = 0
     var gotFiles = false
     var welcome: NSWindow?
+    var settings: [LauncherSettings] = []
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         // 直接打开 Keainie.app（没带文件）时显示说明窗口
@@ -202,8 +392,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func application(_ sender: NSApplication, open urls: [URL]) {
         gotFiles = true
         for url in urls {
-            prepare(url)
+            // 按住 Option 双击启动器：先看启动设置（ADR 0077）
+            if let launcher = LauncherInfo(url) {
+                settings.append(LauncherSettings(launcher, owner: self))
+            } else {
+                prepare(url)
+            }
         }
+    }
+
+    func settingsClosed(_ s: LauncherSettings) {
+        settings.removeAll { $0 === s }
+        checkQuit()
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
@@ -379,7 +579,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func showWelcome() {
         let w = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 480, height: 230), styleMask: [.titled, .closable],
+            contentRect: NSRect(x: 0, y: 0, width: 480, height: 270), styleMask: [.titled, .closable],
             backing: .buffered, defer: false)
         w.title = "Keainie"
         w.isReleasedWhenClosed = false
@@ -387,7 +587,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let current = NSWorkspace.shared.urlForApplication(toOpen: exeType)
         let isUs = current.map { $0.standardizedFileURL == Bundle.main.bundleURL.standardizedFileURL } ?? false
         var s = "在访达里双击 Windows 程序（.exe）、安装包（.msi）或批处理（.bat），或者把它拖到 Dock 里的 Keainie 图标上，"
-            + "就会在 Keainie 的环境里运行。\n\n"
+            + "就会在 Keainie 的环境里运行。\n"
+            + "「应用程序/Keainie」里的启动器：双击直接启动；按住 Option 双击，先改清晰度、界面缩放这些设置再启动。\n\n"
         if isUs {
             s += "现在双击 exe 用的就是 Keainie。"
         } else {
@@ -395,7 +596,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             s += "现在双击 exe 用的是：\(name)。点「让 Keainie 打开 exe」改成 Keainie（系统可能会请你确认）。"
         }
         label.stringValue = s
-        label.frame = NSRect(x: 20, y: 70, width: 440, height: 140)
+        label.frame = NSRect(x: 20, y: 70, width: 440, height: 180)
         let pick = NSButton(title: "选择程序…", target: self, action: #selector(pickFile))
         pick.frame = NSRect(x: 20, y: 20, width: 140, height: 32)
         pick.keyEquivalent = "\r"

@@ -81,6 +81,7 @@ keainie inspect <exe> --json                     # 只看文件头：32/64 位�
 - 想让用户以后在启动台、聚焦搜索、Dock 里点开环境里的程序（比如装好的 Steam、游戏）：
   `keainie launcher create <环境> <程序的 Windows 路径> [--name <名字>] --json`，会在 `~/Applications/Keainie/` 下建一个带程序图标的 App。
   `launcher list`、`launcher delete <名字>`（移到废纸篓）。只动 Keainie 建的启动器。
+  按住 Option 双击启动器会先打开 Keainie.app 的启动设置（ADR 0077）；改了启动器脚本的生成方式后，`launcher update` 让已有的启动器用上新脚本。
 - Windows 版 Steam 装好的游戏：`keainie steam sync <环境> [--dry-run] --json` 给每个游戏建启动器（运行 `steam.exe steam://rungameid/<appid>`），
   卸载了的移到废纸篓（更新、下载中的不算卸载；有库访问不了时这一轮不删，`notes` 里有说明，ADR 0070），带反作弊的不建（`skipped` 里有原因）。在 Keainie 里运行 steam.exe 时会自动同步，用户删掉的不自动建回来（ADR 0069）。
   不要替用户登录 Steam、买游戏、在 Steam 里点安装：那些要用户本人做。

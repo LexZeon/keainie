@@ -122,6 +122,24 @@ pub fn list(folder: &Path) -> Vec<Launcher> {
     out
 }
 
+/// 重写文件夹里每个 Keainie 建的启动器的脚本：换成现在这个 keainie 的位置、加上新功能（比如按住 Option 先看设置，
+/// ADR 0077）。Info.plist、图标、名字都不动，别的 App 不碰。安装或更新 Keainie 后运行（scripts/install.sh）。
+/// 返回更新了的启动器名字。
+pub fn update(home: &Home, folder: &Path, keainie: &Path) -> Result<Vec<String>> {
+    let mut done = Vec::new();
+    for l in list(folder) {
+        let t = Target { env: &l.env, program: &l.program, args: &l.args, icon_from: None, steam_app: l.steam_app };
+        let script = l.app.join("Contents/MacOS/launch");
+        // 先写到旁边再换上去，写到一半出错不会留下半个脚本
+        let tmp = l.app.join("Contents/MacOS/.launch.new");
+        std::fs::write(&tmp, launch_script(home, &t, keainie))?;
+        std::fs::set_permissions(&tmp, std::os::unix::fs::PermissionsExt::from_mode(0o755))?;
+        std::fs::rename(&tmp, &script).with_context(|| format!("更新不了 {}", script.display()))?;
+        done.push(l.name);
+    }
+    Ok(done)
+}
+
 /// 把启动器移到废纸篓（只动 Keainie 建的）。返回它在废纸篓里的位置。
 /// 用系统自带的 `/usr/bin/trash`（和 `env delete` 一样，ADR 0024）：重名由系统处理，访达里能「放回原处」；
 /// 没有「完全磁盘访问权限」时也能用（实测，ADR 0056）。
@@ -321,6 +339,12 @@ if [ ! -x "$K" ]; then
     alert "找不到 keainie" "启动器要用 keainie 命令行或 Keainie.app。重新装 Keainie 以后再试。"
     exit 1
 fi
+# 按住 Option 双击：先请 Keainie.app 打开这个启动器的启动设置，用户点「启动」后它再打开这个启动器（ADR 0077）。
+# 旧版 keainie 没有这个命令、没装 Keainie.app 时照常启动
+app=${{0%/Contents/MacOS/*}}
+if "$K" launcher option-held 2>/dev/null; then
+    /usr/bin/open -b io.github.lexzeon.keainie "$app" && exit 0
+fi
 mkdir -p "$KEAINIE_HOME/logs"
 log={log}
 # 后台作业单独一个进程组：这个脚本退出以后，程序不跟着被结束
@@ -421,6 +445,9 @@ mod tests {
         let script = std::fs::read_to_string(l.app.join("Contents/MacOS/launch")).unwrap();
         assert!(script.contains(r#""$K" run 'game' 'C:\G & G\game.exe'"#), "{script}");
         assert!(script.contains("K='/opt/keainie'"));
+        // 按住 Option 双击：先请 Keainie.app 打开启动设置（ADR 0077）；旧版 keainie 没有这个命令就照常启动
+        assert!(script.contains(r#"if "$K" launcher option-held 2>/dev/null; then"#), "{script}");
+        assert!(script.contains(r#"/usr/bin/open -b io.github.lexzeon.keainie "$app" && exit 0"#), "{script}");
         // 能读回来；再建一次是更新
         let found = list(&folder);
         assert_eq!(found.len(), 1);
@@ -453,6 +480,17 @@ mod tests {
         assert!(create(&home, &folder, &t("game", r"C:\G & G\game.exe"), Some("Other"), k).is_err());
         assert!(delete(&folder, "Other").is_err());
         assert_eq!(list(&folder).len(), 2);
+        // 更新：只重写我们建的启动器的脚本（换成新的 keainie 位置、新的功能），Info.plist 和别的 App 不动
+        let half = folder.join("Half-Life.app/Contents/MacOS/launch");
+        std::fs::write(&half, "#!/bin/sh\nold\n").unwrap();
+        let before = plist("Half-Life");
+        let updated = update(&home, &folder, Path::new("/Applications/Keainie.app/Contents/Helpers/keainie")).unwrap();
+        assert_eq!(updated, vec!["Half-Life".to_string(), "My <Game>".to_string()]);
+        let script = std::fs::read_to_string(&half).unwrap();
+        assert!(script.contains("K='/Applications/Keainie.app/Contents/Helpers/keainie'"), "{script}");
+        assert!(script.contains("'steam://rungameid/70' 'it'\\''s'") && script.contains("option-held"), "{script}");
+        assert_eq!(plist("Half-Life"), before);
+        assert_eq!(std::fs::read_to_string(folder.join("Other.app/Contents/Info.plist")).unwrap(), "<plist/>");
         std::fs::remove_dir_all(&root).unwrap();
     }
 }

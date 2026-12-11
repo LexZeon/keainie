@@ -121,6 +121,9 @@ main() {
     keainie="$app/Contents/Helpers/keainie"
     [ -x "$keainie" ] || die "没找到装好的 Keainie.app"
 
+    # 已有的启动器换成新装的 keainie、带上新功能（按住 Option 双击先看启动设置，ADR 0077）
+    "$keainie" launcher update >/dev/null 2>&1 || true
+
     say "安装默认的 Wine 运行时（核对 sha256）"
     if ! "$keainie" runtime install; then
         say "提醒：运行时没装好，稍后可以运行 '$keainie' runtime install 重试"
