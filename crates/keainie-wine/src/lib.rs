@@ -29,6 +29,24 @@ use keainie_core::{
 /// 禁用 Mono 和 Gecko 的 DLL 覆盖，见 [`launch_env`]。
 const NO_MONO_GECKO: &str = "mscoree,mshtml=";
 
+/// 写进环境的固定设置，按版本累加。**只能在末尾加新版本，不能改旧的**：已有环境靠 `prefix_rev` 知道还差哪几版。
+/// 每一版是一条 `wine reg …` 命令的参数。
+pub const PREFIX_SETTINGS: &[(u32, &str, &[&str])] = &[(
+    1,
+    "关掉崩溃对话框：程序崩溃时 winedbg 把调用栈写进日志后结束进程，不等人点（否则 keainie run 会一直卡住）",
+    &["reg", "add", r"HKCU\Software\Wine\WineDbg", "/v", "ShowCrashDialog", "/t", "REG_DWORD", "/d", "0", "/f"],
+)];
+
+/// 当前最新的设置版本。
+pub fn latest_prefix_rev() -> u32 {
+    PREFIX_SETTINGS.last().map(|s| s.0).unwrap_or(0)
+}
+
+/// 从 `from` 版之后还差的设置。
+pub fn pending_settings(from: u32) -> impl Iterator<Item = &'static (u32, &'static str, &'static [&'static str])> {
+    PREFIX_SETTINGS.iter().filter(move |s| s.0 > from)
+}
+
 /// 用户自己指定 Wine 时用的运行时 id。
 pub const USER_RUNTIME_ID: &str = "user";
 
@@ -153,6 +171,23 @@ impl WineRuntime {
         }
     }
 
+    /// 把 `cfg.prefix_rev` 之后的固定设置逐版写进环境，每写完一版就更新 `cfg.prefix_rev`。
+    fn apply_settings(&self, home: &Home, cfg: &mut EnvConfig, log_path: &Path) -> Result<()> {
+        let log = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(log_path)
+            .with_context(|| format!("打开日志 {} 失败", log_path.display()))?;
+        for (rev, what, args) in pending_settings(cfg.prefix_rev) {
+            let mut cmd = self.command(home, cfg)?;
+            cmd.args(*args).stdout(log.try_clone()?).stderr(log.try_clone()?);
+            run_to_end(&mut cmd, Duration::from_secs(60))
+                .with_context(|| format!("写入环境设置第 {rev} 版（{what}）失败，日志：{}", log_path.display()))?;
+            cfg.prefix_rev = *rev;
+        }
+        Ok(())
+    }
+
     pub fn features(&self) -> Features {
         self.info.features
     }
@@ -200,7 +235,7 @@ impl Runtime for WineRuntime {
         &self.info
     }
 
-    fn init_env(&self, home: &Home, cfg: &EnvConfig) -> Result<()> {
+    fn init_env(&self, home: &Home, cfg: &mut EnvConfig) -> Result<()> {
         let env_dir = home.env_dir(&cfg.name)?;
         std::fs::create_dir_all(EnvConfig::prefix_dir(&env_dir))?;
         // 初始化时 Wine 会打印大量信息（比如 Vulkan 扩展列表），写进日志，不刷屏。
@@ -226,7 +261,19 @@ impl Runtime for WineRuntime {
             Duration::from_secs(60),
         )
         .context("写入 Retina 设置失败")?;
+        cfg.prefix_rev = 0;
+        self.apply_settings(home, cfg, &log_path)?;
         Ok(())
+    }
+
+    fn upgrade_env(&self, home: &Home, cfg: &mut EnvConfig) -> Result<bool> {
+        if cfg.prefix_rev >= latest_prefix_rev() {
+            return Ok(false);
+        }
+        std::fs::create_dir_all(home.logs())?;
+        let log_path = home.logs().join(format!("{}-upgrade.log", cfg.name));
+        self.apply_settings(home, cfg, &log_path)?;
+        Ok(true)
     }
 
     fn launch(&self, home: &Home, cfg: &EnvConfig, req: &LaunchRequest) -> Result<Child> {
@@ -305,6 +352,19 @@ mod tests {
         cfg.env.insert("WINEESYNC".into(), "0".into());
         cfg.env.insert("WINEDLLOVERRIDES".into(), "mscoree=n".into());
         assert_eq!(launch_env(&cfg), vec![pair("WINEDLLOVERRIDES", "mscoree=n"), pair("WINEESYNC", "0")]);
+    }
+
+    #[test]
+    fn prefix_settings_are_append_only_and_pending_by_rev() {
+        // 版本号必须从 1 开始连续递增，否则旧环境会漏掉或重复设置。
+        for (i, s) in PREFIX_SETTINGS.iter().enumerate() {
+            assert_eq!(s.0, i as u32 + 1, "{}", s.1);
+            assert_eq!(s.2.first(), Some(&"reg"));
+        }
+        assert_eq!(pending_settings(0).count(), PREFIX_SETTINGS.len());
+        assert_eq!(pending_settings(latest_prefix_rev()).count(), 0);
+        let crash = pending_settings(0).find(|s| s.2.contains(&"ShowCrashDialog")).unwrap();
+        assert!(crash.2.contains(&r"HKCU\Software\Wine\WineDbg"));
     }
 
     #[test]

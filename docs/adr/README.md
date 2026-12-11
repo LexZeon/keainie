@@ -12,3 +12,4 @@
 | [0006](0006-advisor-channel-github.md) | 和顾问的往来改走 GitHub issue | 已采纳 |
 | [0007](0007-loop-process-files.md) | 自主循环的工作文件：BACKLOG、STATUS、ADR、docs/stuck | 已采纳 |
 | [0008](0008-d3d9-stays-on-wined3d.md) | D3D9 暂时留在 wined3d | 已采纳 |
+| [0009](0009-versioned-prefix-settings-no-crash-dialog.md) | 环境设置按版本补齐；第一版关掉崩溃对话框 | 已采纳 |

@@ -95,8 +95,12 @@ pub struct LaunchRequest {
 pub trait Runtime {
     fn info(&self) -> &RuntimeInfo;
 
-    /// 第一次初始化环境（建 C 盘、写默认设置）。对已经初始化过的环境重复调用要安全。
-    fn init_env(&self, home: &Home, cfg: &EnvConfig) -> Result<()>;
+    /// 第一次初始化环境（建 C 盘、写默认设置），会更新 `cfg.prefix_rev`，调用方负责保存配置。
+    /// 对已经初始化过的环境重复调用要安全。
+    fn init_env(&self, home: &Home, cfg: &mut EnvConfig) -> Result<()>;
+
+    /// 把旧环境缺的固定设置补上（按 `cfg.prefix_rev`）。改了配置返回 true，调用方负责保存。
+    fn upgrade_env(&self, home: &Home, cfg: &mut EnvConfig) -> Result<bool>;
 
     /// 在环境里启动一个程序，立即返回子进程，不等它结束。
     fn launch(&self, home: &Home, cfg: &EnvConfig, req: &LaunchRequest) -> Result<Child>;

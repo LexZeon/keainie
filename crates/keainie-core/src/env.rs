@@ -47,6 +47,10 @@ pub struct EnvConfig {
     /// 额外的环境变量，按游戏调参用。
     #[serde(default)]
     pub env: BTreeMap<String, String>,
+    /// 运行时已经写进这个环境的固定设置到第几版（各运行时自己定义每一版是什么）。
+    /// 旧配置没有这个字段，当作 0；启动程序前运行时会把缺的设置补上。
+    #[serde(default)]
+    pub prefix_rev: u32,
 }
 
 impl EnvConfig {
@@ -61,6 +65,7 @@ impl EnvConfig {
             retina: true,
             advertise_avx: true,
             env: BTreeMap::new(),
+            prefix_rev: 0,
         })
     }
 
@@ -133,6 +138,18 @@ mod tests {
         let (envs, problems) = list(&home);
         assert!(problems.is_empty());
         assert_eq!(envs.iter().map(|e| e.name.as_str()).collect::<Vec<_>>(), ["alpha", "steam"]);
+        std::fs::remove_dir_all(home.root()).unwrap();
+    }
+
+    #[test]
+    fn old_config_without_prefix_rev_loads_as_zero() {
+        let home = tmp_home("rev");
+        let dir = home.env_dir("old").unwrap();
+        std::fs::create_dir_all(&dir).unwrap();
+        // M1 时写的配置还没有 prefix_rev 字段。
+        let old = r#"{"schema":1,"name":"old","runtime":"r","graphics":"auto","sync":"auto","retina":true,"advertise_avx":true,"env":{}}"#;
+        std::fs::write(dir.join(CONFIG_FILE), old).unwrap();
+        assert_eq!(EnvConfig::load(&dir).unwrap().prefix_rev, 0);
         std::fs::remove_dir_all(home.root()).unwrap();
     }
 

@@ -266,7 +266,7 @@ fn env_create(home: &Home, name: &str, rest: &[&str]) -> Result<()> {
     if let Some(g) = opt(rest, "--graphics")? {
         cfg.graphics = GraphicsBackend::parse(g).with_context(|| format!("不认识的图形后端 {g}"))?;
     }
-    rt.init_env(home, &cfg)?;
+    rt.init_env(home, &mut cfg)?;
     // 初始化成功后才写配置：配置文件存在就代表环境可用。
     cfg.save(&dir)?;
     println!("已建好环境 {name}（运行时 {}）", rt.info().id);
@@ -275,8 +275,12 @@ fn env_create(home: &Home, name: &str, rest: &[&str]) -> Result<()> {
 
 fn run_program(home: &Home, name: &str, program: &str, args: &[&str]) -> Result<()> {
     let dir = home.env_dir(name)?;
-    let cfg = EnvConfig::load(&dir).with_context(|| format!("没有环境 {name}"))?;
+    let mut cfg = EnvConfig::load(&dir).with_context(|| format!("没有环境 {name}"))?;
     let rt = pick_runtime(home, Some(&cfg.runtime))?;
+    // 旧环境缺的固定设置（比如关掉崩溃对话框）在启动前补上，只做一次。
+    if rt.upgrade_env(home, &mut cfg)? {
+        cfg.save(&dir)?;
+    }
     let log = home.logs().join(format!("{name}-{}.log", unix_millis()));
     let req = LaunchRequest {
         program: program.to_string(),
