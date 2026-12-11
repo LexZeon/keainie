@@ -48,10 +48,31 @@ Wine 的 Mac 驱动对跨进程往窗口上画支持有限，这是最可疑的�
 3. 用 WINEDEBUG（+win、+bitblt 等）看画面是从哪个进程、用什么方式（BitBlt、UpdateLayeredWindow、交换链）送到窗口的。
 4. 找一个公开的、可以重新分发的 CEF 示例程序（CEF 官方自动构建）做对照，排除 Steam 自己的因素。
 
+## 原因（B31，2026-12-11 确认）
+用 `tools/wininfo`（列窗口的类名、样式、所属进程）看登录窗口：
+
+```
+SDL_app "Sign in to Steam" 700x440（steamwebhelper 浏览器进程）
+  CefBrowserWindow → Chrome_WidgetWin_1 → Chrome_RenderWidgetHostHWND（都在浏览器进程里，没有分层窗口）
+```
+
+GPU 进程（关掉 GPU 时是「显示合成器」）不建自己的子窗口，直接往浏览器进程的这个窗口上画：
+- GPU 路径：ANGLE 在 GPU 进程里给浏览器进程的窗口建 D3D11 交换链，DXMT 报 `CreateSwapChain: cross-process swapchain not supported yet`，
+  ANGLE 报 `EGL_BAD_ALLOC`，窗口一直不显示。
+- 软件路径：合成器在 GPU 进程里对浏览器进程的窗口 `GetDC` 再 `BitBlt`。Wine 的 Mac 驱动里每个窗口的画面（window surface）
+  只属于建窗口的那个进程，别的进程拿到的 DC 没有画面可画（win32u `update_visible_region` 遇到 `WND_OTHER_PROCESS` 不给 surface），
+  所以画了也看不见，全黑。
+- 在 Linux 上两条路径都能走通，因为 X11 的窗口是 X 服务器的，哪个进程都能往上画。macOS 上一个进程的窗口别的进程画不了。
+
+**验证**：临时改 kernelbase，启动 steamwebhelper 浏览器进程（命令行里没有 `--type=`）时加上 Chromium 的 `--in-process-gpu`，
+让 GPU 的活在浏览器进程里做。GPU 进程不再单独启动，登录窗口在 GPU 模式（DXMT）和软件模式下**都正常显示**
+（账号密码框、二维码；截图 335 种颜色，之前是 1 种纯黑），cef_log 里没有 EGL 或交换链的报错。
+Steam 自己的 `-cef-in-process-gpu`、`-cef-single-process` 不会被翻译成 Chromium 参数，`-cef-disable-gpu` 会。
+
 ## 结论
-装、更新、网络都没问题，卡在 Steam 界面（CEF）的画面输出上：GPU 路径在 DXMT 上建不了交换链，软件路径画不到窗口里。
-下一步（B31）：查 Chromium 在 Windows 上把画面送进窗口的方式（DirectComposition、分层窗口、子窗口）在 Wine 的 Mac 驱动上哪一步断了，
-对照 CrossOver 对 Steam 的处理。
+装、更新、网络都没问题；黑窗口是 Chromium 跨进程往窗口上画，Wine 的 Mac 驱动不支持。
+做法见 ADR 0035：Keainie Wine 给列出来的 Chromium 程序的浏览器进程加 `--in-process-gpu`，随下一个运行时版本发布（B39）。
+登录以后的主窗口用的是同一个 steamwebhelper，应该一样好，要用户自己登录后才能确认。
 
 ## 来源
 - [Wine bug 53802：Steam - new Login UI renders as a black screen](https://list.winehq.org/archives/list/wine-bugs@list.winehq.org/thread/FCXLWSDUG5NQCJGB52VE7NNBWZRTZTJM)

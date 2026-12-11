@@ -38,3 +38,4 @@
 | [0032](0032-steam-feasibility.md) | M3 先从 Steam 开始，不等顾问；登录窗口全黑列为下一项 | 已采纳 |
 | [0033](0033-retina-dpi.md) | 新环境的 DPI 跟着 Retina 设成 192；旧环境不自动改 | 已采纳 |
 | [0034](0034-run-follows-restart.md) | `keainie run` 认出同名新进程接手（程序自己重启），等它结束 | 已采纳 |
+| [0035](0035-chromium-in-process-gpu.md) | Chromium 程序的 GPU 放在浏览器进程里做（Steam 黑窗口），由 Keainie Wine 加 `--in-process-gpu` | 已采纳 |

@@ -12,7 +12,8 @@
 | B6 | 依赖库从源码构建，不再借用官方构建的 dylib | 3 | 4 | 0.8 | 待做 |
 | B38 | 在没有可用 GPU 的 macOS 虚拟机里跑 D3D 探针，整台虚拟机失联（GitHub 运行器，ADR 0031）：用本机 Virtualization.framework 的 macOS 虚拟机复现，分清是 wined3d 还是 DXMT，能的话让它报错退出而不是拖死系统 | 1 | 3 | 0.3 | 待做 |
 | B33 | Windows 用户名固定是 crossover（CrossOver 的 advapi32 改动）：Keainie Wine 补丁改成中性的名字，随下一个运行时版本发布 | 2 | 1 | 2.0 | 待做 |
-| B31 | Steam 登录窗口全黑：GPU 路径在 DXMT 上建不了交换链（ANGLE D3D11），软件路径画不进窗口；查 CEF 的画面输出在 Wine Mac 驱动上哪一步断了，对照 CrossOver（docs/research/steam.md） | 5 | 3 | 1.7 | 进行中（排查计划见 docs/research/steam.md） |
+| B39 | Keainie Wine k4：Chromium 程序的浏览器进程加 `--in-process-gpu`（ADR 0035，Steam 黑窗口）+ B33 用户名；名单写进环境设置，构建、测试、发布 | 5 | 3 | 1.7 | 待做 |
+| B40 | 别的 Chromium 界面的启动器（Epic、EA app、Ubisoft Connect、Battle.net）实测，通过的加进 `InProcessGpu` 名单；安装要接受许可协议的交给用户 | 4 | 3 | 1.3 | 待做（等 B39） |
 | B36 | 主屏不是 Retina（缩放系数 1）时 Wine 的 Retina 模式会不会把宽高乘 2、白白多画 4 倍像素；会的话新环境按主屏缩放系数决定开不开 Retina（docs/research/dpi.md） | 2 | 1 | 2.0 | 待做（本机没有缩放系数 1 的主屏，要找办法验证） |
 | B12 | M3 启动器 / Steam | — | — | — | 顾问一直没回复；按授权自主推进，先做 B30 |
 
@@ -48,3 +49,4 @@
 - B35 新建环境时注册表写入合成一次 `reg import`：`env create` 7.74～7.77 → 6.82～6.91 秒：33e5340
 - B32 `keainie run` 认出同名新进程接手（Steam 重启，退出码 42），等它结束、返回成功；冒烟测试加 restart-probe（ADR 0034）：34a0d87
 - B37 CI 上的图形探针：会让 GitHub 的 macOS 运行器失联（“lost communication”），CI 不跑，图形回归靠本机（ADR 0031）：2cf1b96
+- B31 Steam 登录窗口全黑：原因是 Chromium 的 GPU 进程跨进程往浏览器进程的窗口上画，Wine Mac 驱动不支持；加 `--in-process-gpu` 验证通过（ADR 0035，实现见 B39）：本轮提交
