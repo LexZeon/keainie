@@ -32,3 +32,4 @@
 | 2026-12-11 | 预编译 Keainie Wine（wine-cx26.3.0-k1）钉进 pins 并设为默认；env create 不指定时用默认运行时 | [ADR 0016](docs/adr/0016-keainie-wine-default.md) |
 | 2026-12-11 | bgfx 作为真实引擎标准测试；32 位 x87 慢 8 倍记为 Rosetta 限制（B21）；DXMT 窗口出图重负载减半，B16 上调 | [ADR 0017](docs/adr/0017-bgfx-benchmark.md) |
 | 2026-12-11 | DXMT 窗口吞吐量减半的根因是帧延迟 0 被当成 0 帧；补丁 patches/dxmt/0001，DXMT 改为在 CI 上自建（B22） | [ADR 0018](docs/adr/0018-build-dxmt-in-ci.md) |
+| 2026-12-11 | 本机构建 DXMT（scripts/build-dxmt.sh），补丁实测窗口重负载 50 → 94 fps；发布仍走 CI；最低 macOS 15.0 | [ADR 0019](docs/adr/0019-local-dxmt-build.md) |

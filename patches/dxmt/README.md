@@ -1,6 +1,6 @@
 # Keainie 对 DXMT 的补丁
 
-在 DXMT 官方源码（钉死的提交）上按文件名顺序应用这里的补丁，构建见 BACKLOG B22（在 CI 上构建，本机没有 Metal 工具链）。
+`scripts/build-dxmt.sh` 在 DXMT 官方源码（钉死的提交）上按文件名顺序应用这里的补丁。
 
 - DXMT 从 v0.81 起是 LGPL-2.1-or-later，这些补丁也按 **LGPL-2.1-or-later** 发布（不是仓库其他部分用的 MIT）。
 - 每个补丁只做一件事，开头写清楚为什么需要它和实测数字。

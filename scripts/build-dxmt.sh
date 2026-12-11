@@ -1,0 +1,124 @@
+#!/bin/bash
+# 从钉死的 DXMT 源码加 patches/dxmt/ 的补丁，构建 Keainie 版 DXMT（LGPL-2.1-or-later）。
+#
+# 用法：scripts/build-dxmt.sh <工作目录> <Wine 构建目录>
+#   工作目录：放 LLVM、DXMT 的源码、中间文件和产物，要约 3 GB 空间。
+#   Wine 构建目录：scripts/build-wine.sh 留下的 <工作目录>/build（要里面的 winebuild、ntdll.so、winemac.so、
+#                  libwinecrt0.a 等）。DXMT 的 winemetal.so 链接的就是这份 Wine。
+#
+# 需要：Xcode 和它的 Metal 工具链（xcodebuild -downloadComponent MetalToolchain）；Homebrew 的 meson、ninja、cmake、
+# mingw-w64；Rosetta 2（LLVM 的构建工具是 x86_64 的）。
+# LLVM 15.0.7（DXMT 要求的版本）从官方源码构建，只要 x86_64 的库，第一次约 15 分钟，之后复用。
+# 结果：<工作目录>/dist/keainie-dxmt-<版本>/，目录结构和官方发布包一样（x86_64-unix、x86_64-windows、i386-windows）。
+set -euo pipefail
+
+DXMT_VERSION=v0.81
+DXMT_SHA=ca4f7fb1865e8b5bf4e09026ed1763898b2e6709  # v0.81 标签指向的提交
+KEAINIE_REV=k1
+LLVM_TAG=llvmorg-15.0.7
+LLVM_SHA=8dfdcc7b7bf66834a761bd8de445840ef68e4d1a
+# 最低系统版本：和官方 v0.81 的 winemetal.so、我们发布的 Keainie Wine 一样是 15.0。
+# 不写的话会按构建机的系统版本编，旧系统用不了。
+export MACOSX_DEPLOYMENT_TARGET=15.0
+
+work=${1:?工作目录}
+wine_build=${2:?Wine 构建目录}
+mkdir -p "$work"
+work=$(cd "$work" && pwd)
+wine_build=$(cd "$wine_build" && pwd)
+here=$(cd "$(dirname "$0")/.." && pwd)
+name="keainie-dxmt-$DXMT_VERSION-$KEAINIE_REV"
+
+log() { printf '\n==> %s\n' "$*"; }
+
+for f in tools/winebuild/winebuild dlls/ntdll/ntdll.so dlls/winemac.drv/winemac.so; do
+    [ -e "$wine_build/$f" ] || { echo "Wine 构建目录里没有 $f" >&2; exit 1; }
+done
+if ! xcrun metal --version >/dev/null 2>&1; then
+    [ -d /Applications/Xcode.app ] && export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
+    xcrun metal --version >/dev/null 2>&1 || {
+        echo "找不到 Metal 编译器：要装 Xcode，再运行 xcodebuild -downloadComponent MetalToolchain" >&2
+        exit 1
+    }
+fi
+
+# 取钉死的提交（浅克隆），核对提交号。
+fetch_pinned() { # <目录> <仓库> <提交>
+    if [ ! -d "$1/.git" ]; then
+        git init -q "$1"
+        git -C "$1" fetch -q --depth 1 "$2" "$3"
+        git -C "$1" checkout -q FETCH_HEAD
+    fi
+    [ "$(git -C "$1" rev-parse HEAD)" = "$3" ] || { echo "$1 不是钉死的提交 $3" >&2; exit 1; }
+}
+
+# 1. LLVM 15：只要 x86_64 的静态库和头文件
+llvm="$work/llvm-install"
+llvm_stamp="$LLVM_SHA macos-$MACOSX_DEPLOYMENT_TARGET"
+if [ ! -f "$llvm/lib/libLLVMCore.a" ] || [ "$(cat "$llvm/.keainie-stamp" 2>/dev/null)" != "$llvm_stamp" ]; then
+    rm -rf -- "$work/llvm-build" "$llvm"
+    log "构建 LLVM $LLVM_TAG（x86_64，只要库）"
+    fetch_pinned "$work/llvm-src" https://github.com/llvm/llvm-project.git "$LLVM_SHA"
+    cmake -B "$work/llvm-build" -S "$work/llvm-src/llvm" -G Ninja \
+        -DCMAKE_INSTALL_PREFIX="$llvm" \
+        -DCMAKE_BUILD_TYPE=Release \
+        -DCMAKE_OSX_ARCHITECTURES=x86_64 \
+        -DCMAKE_OSX_DEPLOYMENT_TARGET="$MACOSX_DEPLOYMENT_TARGET" \
+        -DLLVM_HOST_TRIPLE=x86_64-apple-darwin \
+        -DLLVM_ENABLE_ASSERTIONS=On \
+        -DLLVM_ENABLE_ZSTD=Off \
+        -DLLVM_TARGETS_TO_BUILD="" \
+        -DLLVM_BUILD_TOOLS=Off \
+        -DLLVM_INCLUDE_TESTS=Off -DLLVM_INCLUDE_BENCHMARKS=Off -DLLVM_INCLUDE_EXAMPLES=Off \
+        -DLLVM_VERSION_PRINTER_SHOW_HOST_TARGET_INFO=Off \
+        -DCMAKE_POLICY_VERSION_MINIMUM=3.5
+    cmake --build "$work/llvm-build"
+    cmake --install "$work/llvm-build"
+    echo "$llvm_stamp" > "$llvm/.keainie-stamp"
+fi
+
+# 2. DXMT 源码：钉死的提交 + 子模块（提交号由 DXMT 的源码树钉死）+ 我们的补丁。每次从干净的源码开始。
+src="$work/dxmt-src"
+fetch_pinned "$src" https://github.com/3Shain/dxmt.git "$DXMT_SHA"
+git -C "$src" reset -q --hard
+git -C "$src" clean -qfdx
+git -C "$src" submodule update -q --init --depth 1
+for p in "$here"/patches/dxmt/*.patch; do
+    log "补丁 $(basename "$p")"
+    git -C "$src" apply -p1 "$p"
+done
+
+# 3. 64 位（PE 加 unixlib）和 32 位 PE，构建目录每次重建
+stage="$work/stage"
+rm -rf -- "$work/build64" "$work/build32" "$stage"
+log "构建 64 位"
+(cd "$src" && meson setup --cross-file build-win64.txt --buildtype release --prefix="$stage" \
+    -Dnative_llvm_path="$llvm" -Dwine_build_path="$wine_build" "$work/build64")
+meson compile -C "$work/build64"
+meson install --strip -C "$work/build64"
+log "构建 32 位"
+(cd "$src" && meson setup --cross-file build-win32.txt --buildtype release --prefix="$stage" \
+    -Dwine_build_path="$wine_build" "$work/build32")
+meson compile -C "$work/build32"
+meson install --strip -C "$work/build32"
+
+# 4. 打包：只要 DLL 和 .so，附上许可证和来源说明
+dist="$work/dist/$name"
+rm -rf -- "$dist"
+mkdir -p "$dist"
+for d in x86_64-unix x86_64-windows i386-windows; do
+    mkdir -p "$dist/$d"
+    find "$stage/$d" -maxdepth 1 \( -name '*.dll' -o -name '*.so' \) -exec cp {} "$dist/$d/" \;
+done
+# meson 的 --strip 对 macOS 的 .so 不去局部符号（多 20 MB），这里补上。
+strip -x "$dist/x86_64-unix/winemetal.so"
+cp "$src/LICENSE" "$src/LICENSE.OLD" "$src/COPYING.LIB" "$dist/"
+{
+    echo "Keainie DXMT $DXMT_VERSION-$KEAINIE_REV"
+    echo "源码：https://github.com/3Shain/dxmt 提交 $DXMT_SHA（$DXMT_VERSION）"
+    echo "补丁：https://github.com/LexZeon/keainie/tree/main/patches/dxmt"
+    for p in "$here"/patches/dxmt/*.patch; do echo "  $(basename "$p")"; done
+    echo "许可证：LGPL-2.1-or-later（见 LICENSE、COPYING.LIB）"
+} > "$dist/SOURCE.txt"
+log "完成：$dist"
+find "$dist" -type f | sort

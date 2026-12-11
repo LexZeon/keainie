@@ -93,6 +93,22 @@ pub fn install(home: &Home, pin: &Pin, quiet: bool) -> Result<Outcome> {
     Ok(Outcome::Installed(dest))
 }
 
+/// 环境要用的 DXMT 目录：设了 `KEAINIE_DXMT` 就用它（开发时测自建的 DXMT），否则用已装好的钉死版本。
+pub fn active_dxmt(home: &Home) -> Result<Option<PathBuf>> {
+    dxmt_dir_from(home, std::env::var_os("KEAINIE_DXMT").as_deref())
+}
+
+fn dxmt_dir_from(home: &Home, override_dir: Option<&std::ffi::OsStr>) -> Result<Option<PathBuf>> {
+    if let Some(dir) = override_dir.filter(|v| !v.is_empty()) {
+        let dir = PathBuf::from(dir);
+        if !dir.join("x86_64-windows").join("d3d11.dll").is_file() {
+            bail!("KEAINIE_DXMT={} 里没有 x86_64-windows/d3d11.dll", dir.display());
+        }
+        return Ok(Some(dir));
+    }
+    Ok(find("dxmt").and_then(|p| installed(home, p)))
+}
+
 fn find_arch_root(root: &Path) -> Option<PathBuf> {
     if root.join("x86_64-windows").is_dir() {
         return Some(root.to_path_buf());
@@ -128,6 +144,23 @@ pub fn place_dxmt_stubs(dxmt: &Path, prefix: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dxmt_override_must_look_like_a_dxmt_build() {
+        let tmp = std::env::temp_dir().join(format!("keainie-dxmt-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        let home = Home::at(tmp.join("home"));
+        // 没设覆盖、也没装：没有 DXMT。
+        assert_eq!(dxmt_dir_from(&home, None).unwrap(), None);
+        assert_eq!(dxmt_dir_from(&home, Some(std::ffi::OsStr::new(""))).unwrap(), None);
+        // 覆盖的目录不像 DXMT：报错，不悄悄退回已装的版本。
+        let built = tmp.join("dxmt-build");
+        std::fs::create_dir_all(built.join("x86_64-windows")).unwrap();
+        assert!(dxmt_dir_from(&home, Some(built.as_os_str())).is_err());
+        std::fs::write(built.join("x86_64-windows/d3d11.dll"), b"MZ").unwrap();
+        assert_eq!(dxmt_dir_from(&home, Some(built.as_os_str())).unwrap(), Some(built));
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
 
     #[test]
     fn pins_are_well_formed() {

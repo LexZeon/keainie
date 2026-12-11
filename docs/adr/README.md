@@ -22,3 +22,4 @@
 | [0016](0016-keainie-wine-default.md) | 预编译 Keainie Wine 发布并设为默认运行时 | 已采纳 |
 | [0017](0017-bgfx-benchmark.md) | 用 bgfx 做真实引擎的标准测试；记下 32 位 x87 和 DXMT 窗口出图两个瓶颈 | 已采纳 |
 | [0018](0018-build-dxmt-in-ci.md) | 在 CI 上从源码构建 DXMT，带 Keainie 的补丁（第一个修帧延迟 0） | 已采纳 |
+| [0019](0019-local-dxmt-build.md) | 本机能构建 DXMT 了：开发在本机，发布仍走 CI；最低 macOS 15.0 | 已采纳 |

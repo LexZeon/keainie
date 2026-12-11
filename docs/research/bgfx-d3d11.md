@@ -81,5 +81,29 @@ DXMT v0.81（以及目前上游最新代码）把 0 原样存成命令队列的�
 传 3 以后窗口和离屏（97.2）一样快。
 
 **修复**：`patches/dxmt/0001-d3d11-frame-latency-0-means-default.patch`（LGPL），0 改成 3，大于 16 返回
-`DXGI_ERROR_INVALID_CALL`。本机没有 Metal 工具链编不了 DXMT（装 Xcode 要登录 Apple ID），所以放到 CI 上构建（BACKLOG B22，ADR 0018）。
+`DXGI_ERROR_INVALID_CALL`。构建见下面「自建 DXMT 实测」。
 在那之前，自己能改代码的程序可以显式设置帧延迟（bgfx：`init.swapChain.maxFrameLatency = 3`）。
+
+## 自建 DXMT 实测（B22，2026-12-11）
+
+用户装好 Xcode 27.2 以后，`xcodebuild -downloadComponent MetalToolchain` 下载了 Metal 工具链（839 MB），本机就能构建 DXMT：
+`scripts/build-dxmt.sh <工作目录> <Keainie Wine 构建目录>`。LLVM 15.0.7 和 DXMT v0.81 都按钉死的提交取源码并核对提交号，
+打上 `patches/dxmt/`，64 位和 32 位都编。M2 Max 上从零构建 280 秒（LLVM 约 3.5 分钟，DXMT 约 1 分钟）。
+
+- 产物和官方发布包的目录结构一样。`dxgi.dll`、32 位 `d3d11.dll` 和官方逐字节同样大小；`winemetal.so` 31.7 MB（官方 32.1 MB），
+  最低系统 15.0（和官方一样），链接的是我们自己 Keainie Wine 的 `winemac.so`、`ntdll.so`。
+- 没有构建 `nvapi64.dll`、`nvngx.dll`（官方包里有，默认不启用，要 `DXMT_ENABLE_NVEXT=1`）。
+- 用 `KEAINIE_DXMT=<目录>` 让 `keainie run` 用自建的这份，不影响已装的官方版。
+
+交替实测（kw 环境，Keainie Wine，bgfx-bench，1280x720）：
+
+| 场景 | 官方 v0.81 | 自建 v0.81-k1 |
+|---|---|---|
+| 64 位窗口，每帧 25600 次绘制，帧延迟 0 | 49.5 / 50.1 / 50.2 | **93.6 / 93.2 / 94.7** |
+| 64 位窗口，每帧 25600 次绘制，帧延迟 3 | 94.1 | 94.0 |
+| 64 位离屏，每帧 1600 次绘制 | 1661 / 1688 / 1676 | 1694 / 1692 / 1687 |
+| 64 位离屏，每帧 25600 次绘制 | 101.0 | 102.8 |
+| 32 位窗口，每帧 25600 次绘制，帧延迟 0 | 23.5 | **39.3** |
+| D3D11 探针（离屏，像素读回核对），64 / 32 位 | 11981 / 11082 | 12200 / 11151 |
+
+受影响的程序快 67%～89%，帧延迟不为 0 的和离屏的都没有变化（差别在 1% 以内）。

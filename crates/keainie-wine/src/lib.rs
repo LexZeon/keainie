@@ -2,7 +2,7 @@
 //!
 //! Wine 是 LGPL 的开源项目，用净室方式重新实现 Windows 接口。Keainie 不打包 Wine：
 //! 它装在用户机器的 `runtimes/<id>/` 下，由安装命令从官方渠道下载（钉死版本和校验和）；
-//! 也可以用 `KEAINIE_WINE=<wine 可执行文件>` 指定用户自己装的那份。
+//! 也可以用 `KEAINIE_WINE=<wine 可执行文件>` 指定用户自己装的那份；`KEAINIE_DXMT=<目录>` 指定自建的 DXMT（开发用）。
 //!
 //! 现状（2026-12-11，M2 Max / macOS 27.2.1 / wine-stable-11.0_1 实测）：安装、版本探测、`init_env`、
 //! `launch` 都跑通了，64 位和 32 位（WoW64）程序都能运行，记事本能弹出原生窗口。
@@ -176,9 +176,9 @@ impl WineRuntime {
 
     /// 环境实际要用的图形后端。`auto`：运行时支持而且装了 DXMT 就用 DXMT，否则用 wined3d。
     pub fn resolve_graphics(&self, home: &Home, cfg: &EnvConfig) -> Result<GraphicsBackend> {
-        let dxmt_ready = || components::find("dxmt").and_then(|p| components::installed(home, p)).is_some();
+        let dxmt_ready = components::active_dxmt(home)?.is_some();
         match cfg.graphics {
-            GraphicsBackend::Auto if self.info.features.dxmt() && dxmt_ready() => Ok(GraphicsBackend::Dxmt),
+            GraphicsBackend::Auto if self.info.features.dxmt() && dxmt_ready => Ok(GraphicsBackend::Dxmt),
             GraphicsBackend::Auto | GraphicsBackend::Wined3d => Ok(GraphicsBackend::Wined3d),
             GraphicsBackend::Dxmt => {
                 if !self.info.features.dxmt() {
@@ -188,7 +188,7 @@ impl WineRuntime {
                         self.info.id
                     );
                 }
-                if !dxmt_ready() {
+                if !dxmt_ready {
                     bail!("还没装 DXMT，先运行 keainie component install dxmt");
                 }
                 Ok(GraphicsBackend::Dxmt)
@@ -201,8 +201,7 @@ impl WineRuntime {
     fn graphics_env(&self, home: &Home, cfg: &EnvConfig) -> Result<Vec<(String, String)>> {
         match self.resolve_graphics(home, cfg)? {
             GraphicsBackend::Dxmt => {
-                let pin = components::find("dxmt").context("没有钉死的 DXMT 版本")?;
-                let dir = components::installed(home, pin).context("还没装 DXMT")?;
+                let dir = components::active_dxmt(home)?.context("还没装 DXMT")?;
                 let prefix = EnvConfig::prefix_dir(&home.env_dir(&cfg.name)?);
                 components::place_dxmt_stubs(&dir, &prefix)?;
                 Ok(vec![("WINEDLLPATH_PREPEND".into(), dir.display().to_string())])

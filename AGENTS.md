@@ -71,6 +71,8 @@ keainie env set <名字> --graphics auto        # auto：能用 DXMT 就用，�
   `runtime list --json` 里 `features.dxmt_hooks` 和 `features.dllpath_prepend` 都为 true）。新环境的图形默认就是 `auto`。
 - 从源码构建 Keainie Wine 只有开发者需要（平常用预编译版）（`scripts/build-wine.sh`，要 Homebrew 的 bison、pkgconf、mingw-w64，约 30 分钟），
   不要替用户自动跑。
+- 从源码构建带 Keainie 补丁的 DXMT 也只有开发者需要（`scripts/build-dxmt.sh`，要 Xcode 和它的 Metal 工具链、Homebrew 的
+  meson、ninja、cmake、mingw-w64，以及 Keainie Wine 的构建目录，约 5 分钟）。`KEAINIE_DXMT=<产物目录> keainie run …` 用自建的那份。
 - `run` 会等程序结束；退出码不为 0 时报错并给出日志路径。程序的窗口会直接出现在 Mac 桌面上。
   程序崩溃时不弹对话框：崩溃信息和调用栈写在日志里，`run` 返回非零退出码。
 - 出问题请如实报告，附上日志。
