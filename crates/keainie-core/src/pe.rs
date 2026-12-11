@@ -1,0 +1,813 @@
+//! 读 Windows 程序（PE 文件）的头：架构、窗口程序还是命令行程序、导入了哪些 DLL、是不是 .NET 程序、
+//! 版本信息里的产品名，以及是不是常见的安装包（B50a，ADR 0047）。
+//!
+//! 按微软公开的 PE/COFF 规范和版本资源（VS_VERSIONINFO）的格式自己写，没有抄别人的解析代码（docs/LEGAL.md）。
+//! 文件可能是坏的，也可能是故意构造的：每次读都检查边界，不 panic，循环都有上限，读的数据量也有上限。
+
+use std::collections::BTreeMap;
+use std::fs::File;
+use std::os::unix::fs::FileExt;
+use std::path::{Path, PathBuf};
+
+use anyhow::{bail, Context, Result};
+use serde::Serialize;
+
+/// 文件是什么格式。
+#[derive(Debug, Clone, Serialize)]
+#[serde(tag = "format", rename_all = "lowercase")]
+pub enum Exe {
+    /// 32 位或 64 位的 Windows 程序（PE）。
+    Pe(PeInfo),
+    /// 16 位的 Windows 程序（NE）。
+    Ne,
+    /// OS/2、VxD 一类的 LE/LX 格式。
+    Le,
+    /// 只有 MZ 头的 DOS 程序。
+    Dos,
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct PeInfo {
+    /// i386、x86_64、arm64、arm，不认识的写成 0x 开头的机器码。
+    pub arch: String,
+    /// 是 DLL（程序用的库），不能单独运行。
+    pub dll: bool,
+    /// 子系统：2 是窗口程序，3 是命令行程序。
+    pub subsystem: u16,
+    /// 有 .NET 的 CLR 头（要 Mono）。
+    pub dotnet: bool,
+    /// 导入的 DLL（包括延迟加载的），小写，去重排好序。
+    pub imports: Vec<String>,
+    /// 版本信息里的字符串（ProductName、FileDescription、CompanyName 等），取第一张字符串表。
+    pub version: BTreeMap<String, String>,
+    /// 认出来的安装包：inno、nsis、installshield、wix-burn。
+    pub installer: Option<&'static str>,
+}
+
+impl PeInfo {
+    pub fn gui(&self) -> bool {
+        self.subsystem == SUBSYSTEM_GUI
+    }
+
+    /// 产品名：版本信息里的 ProductName，没有就用 FileDescription。
+    pub fn product(&self) -> Option<&str> {
+        ["ProductName", "FileDescription"]
+            .iter()
+            .filter_map(|k| self.version.get(*k))
+            .map(|s| s.trim())
+            .find(|s| !s.is_empty())
+    }
+
+    /// 从导入表看出来的图形接口：d3d12、d3d11、d3d10、dxgi、d3d9、d3d8、ddraw、opengl、vulkan。
+    pub fn graphics_apis(&self) -> Vec<&'static str> {
+        const APIS: &[(&str, &str)] = &[
+            ("d3d12.dll", "d3d12"),
+            ("d3d11.dll", "d3d11"),
+            ("d3d10.dll", "d3d10"),
+            ("d3d10_1.dll", "d3d10"),
+            ("dxgi.dll", "dxgi"),
+            ("d3d9.dll", "d3d9"),
+            ("d3d8.dll", "d3d8"),
+            ("ddraw.dll", "ddraw"),
+            ("opengl32.dll", "opengl"),
+            ("vulkan-1.dll", "vulkan"),
+        ];
+        let mut v: Vec<&'static str> =
+            APIS.iter().filter(|(dll, _)| self.imports.iter().any(|i| i == dll)).map(|(_, api)| *api).collect();
+        v.dedup();
+        v
+    }
+}
+
+pub const SUBSYSTEM_GUI: u16 = 2;
+pub const SUBSYSTEM_CONSOLE: u16 = 3;
+
+/// 读文件头。不是 MZ 开头（不是 Windows 或 DOS 程序）时报错。
+pub fn read(path: &Path) -> Result<Exe> {
+    let f = File::open(path).with_context(|| format!("打不开 {}", path.display()))?;
+    let len = f.metadata()?.len();
+    parse(&FileSrc { f, len }).with_context(|| format!("{} 不是能识别的 Windows 程序", path.display()))
+}
+
+/// 从内存里的字节读（测试用，也给以后不落盘的场景用）。
+pub fn parse_bytes(b: &[u8]) -> Result<Exe> {
+    parse(&b)
+}
+
+/// 能按位置读的数据源。
+trait Src {
+    fn size(&self) -> u64;
+    fn at_into(&self, off: u64, buf: &mut [u8]) -> bool;
+
+    /// 读 `len` 字节；越界返回 None。
+    fn at(&self, off: u64, len: usize) -> Option<Vec<u8>> {
+        let end = off.checked_add(len as u64)?;
+        if end > self.size() {
+            return None;
+        }
+        let mut buf = vec![0; len];
+        self.at_into(off, &mut buf).then_some(buf)
+    }
+
+    /// 读到文件结尾为止，最多 `len` 字节。
+    fn at_most(&self, off: u64, len: usize) -> Option<Vec<u8>> {
+        let avail = self.size().checked_sub(off)?;
+        self.at(off, len.min(usize::try_from(avail).unwrap_or(usize::MAX)))
+    }
+}
+
+impl Src for &[u8] {
+    fn size(&self) -> u64 {
+        self.len() as u64
+    }
+    fn at_into(&self, off: u64, buf: &mut [u8]) -> bool {
+        let Ok(off) = usize::try_from(off) else { return false };
+        match self.get(off..off + buf.len()) {
+            Some(s) => {
+                buf.copy_from_slice(s);
+                true
+            }
+            None => false,
+        }
+    }
+}
+
+struct FileSrc {
+    f: File,
+    len: u64,
+}
+
+impl Src for FileSrc {
+    fn size(&self) -> u64 {
+        self.len
+    }
+    fn at_into(&self, off: u64, buf: &mut [u8]) -> bool {
+        self.f.read_exact_at(buf, off).is_ok()
+    }
+}
+
+fn le16(b: &[u8], off: usize) -> Option<u16> {
+    Some(u16::from_le_bytes(b.get(off..off + 2)?.try_into().ok()?))
+}
+
+fn le32(b: &[u8], off: usize) -> Option<u32> {
+    Some(u32::from_le_bytes(b.get(off..off + 4)?.try_into().ok()?))
+}
+
+fn le64(b: &[u8], off: usize) -> Option<u64> {
+    Some(u64::from_le_bytes(b.get(off..off + 8)?.try_into().ok()?))
+}
+
+fn align4(n: usize) -> usize {
+    n.saturating_add(3) & !3
+}
+
+/// 上限：防止坏文件让我们读很多数据或者循环很久。
+const MAX_SECTIONS: usize = 96;
+const MAX_IMPORTS: usize = 2048;
+const MAX_RES_ENTRIES: usize = 4096;
+const MAX_VERSION_BYTES: usize = 64 * 1024;
+const MAX_NAME: usize = 260;
+/// NSIS 安装包的数据头在程序后面按 512 字节对齐的某个位置，只找前 4 MB。
+const NSIS_SCAN: u64 = 4 << 20;
+
+struct Section {
+    name: String,
+    va: u32,
+    raw_size: u32,
+    raw_ptr: u32,
+}
+
+struct Image<'a> {
+    src: &'a dyn Src,
+    sections: Vec<Section>,
+    headers_size: u32,
+    image_base: u64,
+    pe32: bool,
+}
+
+impl Image<'_> {
+    /// 内存地址（RVA）→ 文件里的位置。
+    fn offset(&self, rva: u32) -> Option<u64> {
+        for s in &self.sections {
+            if rva >= s.va && rva - s.va < s.raw_size {
+                return Some(u64::from(s.raw_ptr) + u64::from(rva - s.va));
+            }
+        }
+        (rva < self.headers_size).then_some(u64::from(rva))
+    }
+
+    fn read(&self, rva: u32, len: usize) -> Option<Vec<u8>> {
+        self.src.at(self.offset(rva)?, len)
+    }
+
+    /// 以 0 结尾的 ASCII 字符串（DLL 名）。
+    fn cstr(&self, rva: u32) -> Option<String> {
+        let b = self.src.at_most(self.offset(rva)?, MAX_NAME)?;
+        let end = b.iter().position(|&c| c == 0)?;
+        let s = std::str::from_utf8(&b[..end]).ok()?;
+        (!s.is_empty() && s.chars().all(|c| c.is_ascii_graphic() || c == ' ')).then(|| s.to_string())
+    }
+}
+
+fn parse(src: &dyn Src) -> Result<Exe> {
+    let dos = src.at(0, 64).context("文件太短")?;
+    if &dos[..2] != b"MZ" {
+        bail!("开头不是 MZ");
+    }
+    let pe_off = u64::from(le32(&dos, 0x3c).unwrap_or(0));
+    match src.at(pe_off, 4).as_deref() {
+        Some(b"PE\0\0") => {}
+        Some([b'N', b'E', ..]) => return Ok(Exe::Ne),
+        Some([b'L', b'E', ..]) | Some([b'L', b'X', ..]) => return Ok(Exe::Le),
+        _ => return Ok(Exe::Dos),
+    }
+    let coff = src.at(pe_off + 4, 20).context("PE 头不完整")?;
+    let machine = le16(&coff, 0).unwrap_or(0);
+    let nsect = usize::from(le16(&coff, 2).unwrap_or(0)).min(MAX_SECTIONS);
+    let opt_size = usize::from(le16(&coff, 16).unwrap_or(0));
+    let characteristics = le16(&coff, 18).unwrap_or(0);
+    let opt_off = pe_off + 24;
+    let opt = src.at(opt_off, opt_size.min(4096)).context("可选头不完整")?;
+    let (pe32, image_base, ndirs_at, dirs_at) = match le16(&opt, 0) {
+        Some(0x10b) => (true, u64::from(le32(&opt, 28).unwrap_or(0)), 92, 96),
+        Some(0x20b) => (false, le64(&opt, 24).unwrap_or(0), 108, 112),
+        _ => bail!("可选头的类型不认识"),
+    };
+    let subsystem = le16(&opt, 68).unwrap_or(0);
+    let headers_size = le32(&opt, 60).unwrap_or(0);
+    let ndirs = le32(&opt, ndirs_at).unwrap_or(0).min(16) as usize;
+    let dir = |i: usize| -> Option<(u32, u32)> {
+        if i >= ndirs {
+            return None;
+        }
+        let rva = le32(&opt, dirs_at + 8 * i)?;
+        let size = le32(&opt, dirs_at + 8 * i + 4)?;
+        (rva != 0 && size != 0).then_some((rva, size))
+    };
+
+    let mut sections = Vec::new();
+    let sect_off = opt_off + opt_size as u64;
+    if let Some(table) = src.at(sect_off, nsect * 40) {
+        for s in table.as_chunks::<40>().0 {
+            let name = String::from_utf8_lossy(&s[..8]).trim_end_matches('\0').to_string();
+            sections.push(Section {
+                name,
+                va: le32(s, 12).unwrap_or(0),
+                raw_size: le32(s, 16).unwrap_or(0),
+                raw_ptr: le32(s, 20).unwrap_or(0),
+            });
+        }
+    }
+    let img = Image { src, sections, headers_size, image_base, pe32 };
+
+    let arch = match machine {
+        0x14c => "i386".to_string(),
+        0x8664 => "x86_64".to_string(),
+        0xaa64 => "arm64".to_string(),
+        0x1c0 | 0x1c2 | 0x1c4 => "arm".to_string(),
+        m => format!("0x{m:04x}"),
+    };
+    let mut info = PeInfo {
+        arch,
+        dll: characteristics & 0x2000 != 0,
+        subsystem,
+        dotnet: dir(14).is_some(),
+        imports: imports(&img, dir(1), dir(13)),
+        version: dir(2)
+            .and_then(|(rva, _)| resource(&img, rva, 16, None))
+            .map(|b| version_strings(&b))
+            .unwrap_or_default(),
+        installer: None,
+    };
+    info.installer = installer(&img, &info, dir(2));
+    Ok(Exe::Pe(info))
+}
+
+/// 导入表和延迟加载导入表里的 DLL 名。
+fn imports(img: &Image, table: Option<(u32, u32)>, delay: Option<(u32, u32)>) -> Vec<String> {
+    let mut names = Vec::new();
+    if let Some((rva, _)) = table {
+        for i in 0..MAX_IMPORTS as u32 {
+            let Some(d) = img.read(rva.wrapping_add(i * 20), 20) else { break };
+            if d.iter().all(|&b| b == 0) {
+                break;
+            }
+            if let Some(n) = le32(&d, 12).and_then(|n| img.cstr(n)) {
+                names.push(n.to_ascii_lowercase());
+            }
+        }
+    }
+    if let Some((rva, _)) = delay {
+        for i in 0..MAX_IMPORTS as u32 {
+            let Some(d) = img.read(rva.wrapping_add(i * 32), 32) else { break };
+            let (attrs, name) = (le32(&d, 0).unwrap_or(0), le32(&d, 4).unwrap_or(0));
+            if name == 0 {
+                break;
+            }
+            // 老的格式（属性第 0 位是 0）里存的是虚拟地址，不是 RVA，要减去映像基址；只在 32 位程序里出现。
+            let name = if attrs & 1 == 0 && img.pe32 { name.wrapping_sub(img.image_base as u32) } else { name };
+            if let Some(n) = img.cstr(name) {
+                names.push(n.to_ascii_lowercase());
+            }
+        }
+    }
+    names.sort();
+    names.dedup();
+    names
+}
+
+/// 资源目录里的一项（类型 → 名字 → 语言，都取数字 ID）；`name` 为 None 时取第一个。返回资源数据，最多 64 KB。
+fn resource(img: &Image, root_rva: u32, kind: u32, name: Option<u32>) -> Option<Vec<u8>> {
+    // 每一级目录：16 字节的头，后面是 8 字节一项（名字或 ID、偏移；偏移最高位是 1 表示下一级目录）。
+    let entries = |rel: u32| -> Option<Vec<(u32, u32)>> {
+        let hdr = img.read(root_rva.checked_add(rel)?, 16)?;
+        let n = (usize::from(le16(&hdr, 12)?) + usize::from(le16(&hdr, 14)?)).min(MAX_RES_ENTRIES);
+        let raw = img.read(root_rva.checked_add(rel)?.checked_add(16)?, n * 8)?;
+        Some(raw.as_chunks::<8>().0.iter().map(|e| (le32(e, 0).unwrap_or(0), le32(e, 4).unwrap_or(0))).collect())
+    };
+    const DIR: u32 = 0x8000_0000;
+    let pick = |list: Vec<(u32, u32)>, want: Option<u32>, want_dir: bool| {
+        list.into_iter()
+            .find(|(id, off)| want.is_none_or(|w| *id == w) && (off & DIR != 0) == want_dir)
+            .map(|(_, off)| off & !DIR)
+    };
+    let types = pick(entries(0)?, Some(kind), true)?;
+    let names = pick(entries(types)?, name, true)?;
+    let data_entry = pick(entries(names)?, None, false)?;
+    let d = img.read(root_rva.checked_add(data_entry)?, 16)?;
+    let (rva, size) = (le32(&d, 0)?, le32(&d, 4)? as usize);
+    img.read(rva, size.min(MAX_VERSION_BYTES))
+}
+
+/// 版本资源里的一块：`wLength`、`wValueLength`、`wType`、以 0 结尾的 UTF-16 键名，按 4 字节对齐后是值，再后面是子块。
+struct Block<'a> {
+    key: String,
+    /// 从值开始到这一块结尾（字符串值就在开头，以 0 结尾）。
+    tail: &'a [u8],
+    children: &'a [u8],
+}
+
+fn block(b: &[u8]) -> Option<(Block<'_>, usize)> {
+    let len = usize::from(le16(b, 0)?);
+    if len < 6 || len > b.len() {
+        return None;
+    }
+    let vlen = usize::from(le16(b, 2)?);
+    let text = le16(b, 4)? == 1;
+    let b = &b[..len];
+    let (key, after) = utf16z(b, 6)?;
+    let vstart = align4(after).min(len);
+    let vbytes = if text { vlen.saturating_mul(2) } else { vlen };
+    let cstart = align4(vstart.saturating_add(vbytes)).min(len);
+    Some((Block { key, tail: &b[vstart..], children: &b[cstart..] }, align4(len)))
+}
+
+/// 从 `start` 开始的以 0 结尾的 UTF-16 字符串，和 0 后面的位置。
+fn utf16z(b: &[u8], start: usize) -> Option<(String, usize)> {
+    let mut units = Vec::new();
+    let mut p = start;
+    loop {
+        let u = le16(b, p)?;
+        p += 2;
+        if u == 0 {
+            break;
+        }
+        units.push(u);
+    }
+    Some((String::from_utf16_lossy(&units), p))
+}
+
+fn children(mut b: &[u8]) -> Vec<Block<'_>> {
+    let mut v = Vec::new();
+    while b.len() >= 6 && v.len() < 256 {
+        let Some((blk, total)) = block(b) else { break };
+        v.push(blk);
+        b = &b[total.min(b.len())..];
+    }
+    v
+}
+
+/// 版本资源里第一张字符串表的所有字符串。
+fn version_strings(data: &[u8]) -> BTreeMap<String, String> {
+    let mut out = BTreeMap::new();
+    let Some((root, _)) = block(data) else { return out };
+    if root.key != "VS_VERSION_INFO" {
+        return out;
+    }
+    for sfi in children(root.children).into_iter().filter(|b| b.key == "StringFileInfo") {
+        // StringFileInfo 自己没有值，子块直接从键名后开始
+        let Some(table) = children(sfi.children).into_iter().next() else { continue };
+        for s in children(table.children) {
+            let value = utf16z(s.tail, 0).map(|(v, _)| v).unwrap_or_else(|| {
+                let units: Vec<u16> = s.tail.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes(*c)).collect();
+                String::from_utf16_lossy(&units)
+            });
+            out.entry(s.key).or_insert_with(|| value.trim().to_string());
+        }
+        break;
+    }
+    out
+}
+
+/// 常见安装包的特征：都是公开的格式标记，不是别人的代码。
+fn installer(img: &Image, info: &PeInfo, res: Option<(u32, u32)>) -> Option<&'static str> {
+    let in_version = |needle: &str| info.version.values().any(|v| v.contains(needle));
+    // Inno Setup：版本信息的说明里写着，或者 RCDATA 资源 11111 是它的偏移表（以 rDlPtS 开头）
+    if in_version("Inno Setup")
+        || res.and_then(|(rva, _)| resource(img, rva, 10, Some(11111))).is_some_and(|d| d.starts_with(b"rDlPtS"))
+    {
+        return Some("inno");
+    }
+    // WiX 的 Burn 引导程序有一个 .wixburn 节
+    if img.sections.iter().any(|s| s.name == ".wixburn") {
+        return Some("wix-burn");
+    }
+    if in_version("InstallShield") {
+        return Some("installshield");
+    }
+    // NSIS：程序后面的数据头，第 4 字节起是 0xDEADBEEF 和 NullsoftInst，位置按 512 字节对齐
+    let end = img.sections.iter().map(|s| u64::from(s.raw_ptr) + u64::from(s.raw_size)).max()?;
+    let mut pos = end.div_ceil(512) * 512;
+    let stop = end.saturating_add(NSIS_SCAN).min(img.src.size());
+    while pos + 20 <= stop {
+        if img.src.at(pos + 4, 16).is_some_and(|b| b == b"\xef\xbe\xad\xdeNullsoftInst") {
+            return Some("nsis");
+        }
+        pos += 512;
+    }
+    None
+}
+
+/// 打开程序前要知道的全部信息：文件头，加上旁边的文件（反作弊）。
+#[derive(Debug, Clone, Serialize)]
+pub struct Inspection {
+    pub path: PathBuf,
+    #[serde(flatten)]
+    pub exe: Exe,
+    /// 认出来的反作弊：EasyAntiCheat、BattlEye、nProtect GameGuard、XIGNCODE3。
+    pub anti_cheat: Vec<&'static str>,
+    /// 从文件名看像安装程序（setup、install）。文件头里认出来的安装包在 `installer`。
+    pub named_like_installer: bool,
+    /// 从导入表看出来的图形接口。
+    pub graphics_apis: Vec<&'static str>,
+}
+
+impl Inspection {
+    pub fn pe(&self) -> Option<&PeInfo> {
+        match &self.exe {
+            Exe::Pe(p) => Some(p),
+            _ => None,
+        }
+    }
+
+    pub fn installer(&self) -> bool {
+        self.pe().is_some_and(|p| p.installer.is_some()) || self.named_like_installer
+    }
+}
+
+pub fn inspect(path: &Path) -> Result<Inspection> {
+    let exe = read(path)?;
+    let stem = path.file_stem().map(|s| s.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+    let graphics_apis = match &exe {
+        Exe::Pe(p) => p.graphics_apis(),
+        _ => Vec::new(),
+    };
+    Ok(Inspection {
+        path: path.to_path_buf(),
+        anti_cheat: anti_cheat(path),
+        named_like_installer: ["setup", "install"].iter().any(|w| stem.contains(w)),
+        graphics_apis,
+        exe,
+    })
+}
+
+/// 在程序所在的文件夹和往上 3 层找反作弊的文件（游戏的 exe 常在 Binaries/Win64 里，反作弊在游戏根目录）。
+fn anti_cheat(path: &Path) -> Vec<&'static str> {
+    // （名字小写，是文件夹还是文件，哪个反作弊）
+    const MARKERS: &[(&str, bool, &str)] = &[
+        ("easyanticheat", true, "EasyAntiCheat"),
+        ("start_protected_game.exe", false, "EasyAntiCheat"),
+        ("easyanticheat_eos_setup.exe", false, "EasyAntiCheat"),
+        ("battleye", true, "BattlEye"),
+        ("beservice.exe", false, "BattlEye"),
+        ("beservice_x64.exe", false, "BattlEye"),
+        ("gameguard", true, "nProtect GameGuard"),
+        ("xigncode", true, "XIGNCODE3"),
+    ];
+    let mut found = Vec::new();
+    let exe_name = path.file_name().map(|s| s.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+    if exe_name.ends_with("_be.exe") {
+        found.push("BattlEye");
+    }
+    for dir in path.ancestors().skip(1).take(4) {
+        let Ok(rd) = std::fs::read_dir(dir) else { continue };
+        for e in rd.flatten().take(10_000) {
+            let name = e.file_name().to_string_lossy().to_ascii_lowercase();
+            let is_dir = e.file_type().is_ok_and(|t| t.is_dir());
+            for (marker, want_dir, which) in MARKERS {
+                if name == *marker && is_dir == *want_dir && !found.contains(which) {
+                    found.push(which);
+                }
+            }
+        }
+    }
+    found
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 拼一个最小的 PE 文件：一个节（.rdata），里面放导入表、延迟导入表和版本资源。
+    pub(crate) struct Fake {
+        pub machine: u16,
+        pub pe64: bool,
+        pub subsystem: u16,
+        pub dll: bool,
+        pub imports: Vec<&'static str>,
+        pub delay: Vec<&'static str>,
+        pub version: Vec<(&'static str, &'static str)>,
+        pub clr: bool,
+        pub extra_section: Option<&'static str>,
+        pub overlay: Vec<u8>,
+    }
+
+    impl Default for Fake {
+        fn default() -> Self {
+            Fake {
+                machine: 0x8664,
+                pe64: true,
+                subsystem: SUBSYSTEM_GUI,
+                dll: false,
+                imports: vec!["KERNEL32.dll"],
+                delay: vec![],
+                version: vec![],
+                clr: false,
+                extra_section: None,
+                overlay: vec![],
+            }
+        }
+    }
+
+    fn put16(b: &mut [u8], at: usize, v: u16) {
+        b[at..at + 2].copy_from_slice(&v.to_le_bytes());
+    }
+    fn put32(b: &mut [u8], at: usize, v: u32) {
+        b[at..at + 4].copy_from_slice(&v.to_le_bytes());
+    }
+    fn utf16(s: &str) -> Vec<u8> {
+        s.encode_utf16().chain([0]).flat_map(|u| u.to_le_bytes()).collect()
+    }
+    fn pad4(b: &mut Vec<u8>) {
+        while !b.len().is_multiple_of(4) {
+            b.push(0);
+        }
+    }
+
+    /// 版本资源的一块。
+    fn vblock(key: &str, value: &[u8], text: bool, kids: &[Vec<u8>]) -> Vec<u8> {
+        let mut b = vec![0u8; 6];
+        b.extend(utf16(key));
+        pad4(&mut b);
+        b.extend(value);
+        pad4(&mut b);
+        for k in kids {
+            b.extend(k);
+            pad4(&mut b);
+        }
+        let len = b.len() as u16;
+        put16(&mut b, 0, len);
+        let vlen = if text { (value.len() / 2) as u16 } else { value.len() as u16 };
+        put16(&mut b, 2, vlen);
+        put16(&mut b, 4, u16::from(text));
+        b
+    }
+
+    pub(crate) fn version_blob(strings: &[(&str, &str)]) -> Vec<u8> {
+        let strs: Vec<Vec<u8>> = strings.iter().map(|(k, v)| vblock(k, &utf16(v), true, &[])).collect();
+        let table = vblock("040904b0", &[], true, &strs);
+        let sfi = vblock("StringFileInfo", &[], true, &[table]);
+        let fixed = [0u8; 52];
+        vblock("VS_VERSION_INFO", &fixed, false, &[sfi])
+    }
+
+    impl Fake {
+        pub(crate) fn build(&self) -> Vec<u8> {
+            const SECT_VA: u32 = 0x1000;
+            const SECT_RAW: usize = 0x400;
+            let opt_size: usize = if self.pe64 { 240 } else { 224 };
+            let nsect = 1 + usize::from(self.extra_section.is_some());
+            // 节里的内容
+            let mut s: Vec<u8> = Vec::new();
+            let rva = |off: usize| SECT_VA + off as u32;
+            // 导入表：描述符数组，后面是名字
+            let imp_at = s.len();
+            s.resize(imp_at + 20 * (self.imports.len() + 1), 0);
+            for (i, name) in self.imports.iter().enumerate() {
+                let n = s.len();
+                s.extend(name.as_bytes());
+                s.push(0);
+                let r = rva(n);
+                put32(&mut s, imp_at + 20 * i + 12, r);
+            }
+            pad4(&mut s);
+            let delay_at = s.len();
+            s.resize(delay_at + 32 * (self.delay.len() + 1), 0);
+            for (i, name) in self.delay.iter().enumerate() {
+                let n = s.len();
+                s.extend(name.as_bytes());
+                s.push(0);
+                put32(&mut s, delay_at + 32 * i, 1);
+                let r = rva(n);
+                put32(&mut s, delay_at + 32 * i + 4, r);
+            }
+            pad4(&mut s);
+            // 资源：类型目录（16 = RT_VERSION）→ 名字目录（1）→ 语言目录（0x409）→ 数据项 → 数据
+            let res_at = s.len();
+            if !self.version.is_empty() {
+                let blob = version_blob(&self.version);
+                let mut r = vec![0u8; 16 * 3 + 8 * 3 + 16];
+                // 三级目录，每级一项
+                for (lvl, id) in [16u32, 1, 0x409].iter().enumerate() {
+                    let d = lvl * 24;
+                    put16(&mut r, d + 14, 1);
+                    put32(&mut r, d + 16, *id);
+                    let next = if lvl < 2 { ((lvl + 1) * 24) as u32 | 0x8000_0000 } else { 72 };
+                    put32(&mut r, d + 20, next);
+                }
+                let data_rva = rva(res_at + r.len());
+                put32(&mut r, 72, data_rva);
+                put32(&mut r, 76, blob.len() as u32);
+                r.extend(blob);
+                s.extend(r);
+            }
+            pad4(&mut s);
+            let clr_at = s.len();
+            if self.clr {
+                s.extend([0u8; 72]);
+            }
+            let raw_size = s.len().div_ceil(0x200) * 0x200;
+            s.resize(raw_size, 0);
+
+            let pe_off = 0x80usize;
+            let mut b = vec![0u8; SECT_RAW];
+            b[0..2].copy_from_slice(b"MZ");
+            put32(&mut b, 0x3c, pe_off as u32);
+            b[pe_off..pe_off + 4].copy_from_slice(b"PE\0\0");
+            let c = pe_off + 4;
+            put16(&mut b, c, self.machine);
+            put16(&mut b, c + 2, nsect as u16);
+            put16(&mut b, c + 16, opt_size as u16);
+            put16(&mut b, c + 18, if self.dll { 0x2022 } else { 0x0022 });
+            let o = c + 20;
+            put16(&mut b, o, if self.pe64 { 0x20b } else { 0x10b });
+            if self.pe64 {
+                b[o + 24..o + 32].copy_from_slice(&0x1_4000_0000u64.to_le_bytes());
+            } else {
+                put32(&mut b, o + 28, 0x40_0000);
+            }
+            put32(&mut b, o + 60, SECT_RAW as u32);
+            put16(&mut b, o + 68, self.subsystem);
+            let (nd, dd) = if self.pe64 { (108, 112) } else { (92, 96) };
+            put32(&mut b, o + nd, 16);
+            let mut set_dir = |i: usize, r: u32, size: u32| {
+                put32(&mut b, o + dd + 8 * i, r);
+                put32(&mut b, o + dd + 8 * i + 4, size);
+            };
+            set_dir(1, rva(imp_at), 20);
+            if !self.delay.is_empty() {
+                set_dir(13, rva(delay_at), 32);
+            }
+            if !self.version.is_empty() {
+                set_dir(2, rva(res_at), 72);
+            }
+            if self.clr {
+                set_dir(14, rva(clr_at), 72);
+            }
+            let sh = o + opt_size;
+            b[sh..sh + 6].copy_from_slice(b".rdata");
+            put32(&mut b, sh + 8, raw_size as u32);
+            put32(&mut b, sh + 12, SECT_VA);
+            put32(&mut b, sh + 16, raw_size as u32);
+            put32(&mut b, sh + 20, SECT_RAW as u32);
+            if let Some(name) = self.extra_section {
+                let sh2 = sh + 40;
+                b[sh2..sh2 + name.len()].copy_from_slice(name.as_bytes());
+                put32(&mut b, sh2 + 12, SECT_VA + raw_size as u32 + 0x1000);
+            }
+            b.extend(s);
+            b.extend(&self.overlay);
+            b
+        }
+    }
+
+    fn pe(b: &[u8]) -> PeInfo {
+        match parse_bytes(b).unwrap() {
+            Exe::Pe(p) => p,
+            other => panic!("不是 PE：{other:?}"),
+        }
+    }
+
+    #[test]
+    fn reads_arch_subsystem_imports_and_version() {
+        let f = Fake {
+            imports: vec!["KERNEL32.dll", "d3d11.dll", "DXGI.dll", "USER32.dll"],
+            delay: vec!["XInput1_4.dll"],
+            version: vec![("CompanyName", "Example"), ("ProductName", "Example Game"), ("FileVersion", "1.2.3")],
+            ..Default::default()
+        };
+        let p = pe(&f.build());
+        assert_eq!(p.arch, "x86_64");
+        assert!(p.gui() && !p.dll && !p.dotnet);
+        assert_eq!(p.imports, ["d3d11.dll", "dxgi.dll", "kernel32.dll", "user32.dll", "xinput1_4.dll"]);
+        assert_eq!(p.product(), Some("Example Game"));
+        assert_eq!(p.version["FileVersion"], "1.2.3");
+        assert_eq!(p.graphics_apis(), ["d3d11", "dxgi"]);
+        assert_eq!(p.installer, None);
+    }
+
+    #[test]
+    fn reads_32_bit_console_dotnet_and_dll() {
+        let f = Fake { machine: 0x14c, pe64: false, subsystem: SUBSYSTEM_CONSOLE, clr: true, ..Default::default() };
+        let p = pe(&f.build());
+        assert_eq!(p.arch, "i386");
+        assert!(!p.gui() && p.dotnet && p.product().is_none());
+        let p = pe(&Fake { dll: true, machine: 0xaa64, ..Default::default() }.build());
+        assert!(p.dll);
+        assert_eq!(p.arch, "arm64");
+    }
+
+    #[test]
+    fn recognizes_installers() {
+        let inno =
+            Fake { version: vec![("Comments", "This installation was built with Inno Setup.")], ..Default::default() };
+        assert_eq!(pe(&inno.build()).installer, Some("inno"));
+        let burn = Fake { extra_section: Some(".wixburn"), ..Default::default() };
+        assert_eq!(pe(&burn.build()).installer, Some("wix-burn"));
+        let mut overlay = vec![0u8; 512 * 3];
+        overlay[512 + 4..512 + 20].copy_from_slice(b"\xef\xbe\xad\xdeNullsoftInst");
+        let nsis = Fake { overlay, ..Default::default() };
+        assert_eq!(pe(&nsis.build()).installer, Some("nsis"));
+        // 标记不在 512 字节对齐的位置上：不算
+        let mut overlay = vec![0u8; 512 * 3];
+        overlay[100..116].copy_from_slice(b"\xef\xbe\xad\xdeNullsoftInst");
+        assert_eq!(pe(&Fake { overlay, ..Default::default() }.build()).installer, None);
+    }
+
+    #[test]
+    fn legacy_and_non_executables() {
+        let mut dos = vec![0u8; 128];
+        dos[..2].copy_from_slice(b"MZ");
+        assert!(matches!(parse_bytes(&dos).unwrap(), Exe::Dos));
+        put32(&mut dos, 0x3c, 0x40);
+        dos[0x40..0x42].copy_from_slice(b"NE");
+        assert!(matches!(parse_bytes(&dos).unwrap(), Exe::Ne));
+        assert!(parse_bytes(b"#!/bin/sh\necho hi\n").is_err());
+        assert!(parse_bytes(b"MZ").is_err());
+    }
+
+    /// 坏文件不能让解析 panic：把好文件截断在每个长度、把每个字节改掉都试一遍。
+    #[test]
+    fn damaged_files_do_not_panic() {
+        let good = Fake {
+            imports: vec!["d3d9.dll"],
+            delay: vec!["winmm.dll"],
+            version: vec![("ProductName", "X")],
+            clr: true,
+            ..Default::default()
+        }
+        .build();
+        for len in 0..good.len() {
+            let _ = parse_bytes(&good[..len]);
+        }
+        for i in 0..good.len().min(4096) {
+            for v in [0x00, 0xff, 0x7f, 0x80] {
+                let mut b = good.clone();
+                b[i] = v;
+                let _ = parse_bytes(&b);
+            }
+        }
+    }
+
+    #[test]
+    fn finds_anti_cheat_near_the_game() {
+        let root = std::env::temp_dir().join(format!("keainie-pe-ac-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let bin = root.join("Game").join("Binaries").join("Win64");
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::create_dir_all(root.join("Game").join("EasyAntiCheat")).unwrap();
+        let exe = bin.join("Game-Win64-Shipping.exe");
+        std::fs::write(&exe, Fake::default().build()).unwrap();
+        assert_eq!(anti_cheat(&exe), ["EasyAntiCheat"]);
+        let be = root.join("Other").join("Game_BE.exe");
+        std::fs::create_dir_all(be.parent().unwrap()).unwrap();
+        std::fs::write(&be, Fake::default().build()).unwrap();
+        assert_eq!(anti_cheat(&be), ["BattlEye"]);
+        let setup = root.join("Other").join("MyGame-Setup.exe");
+        std::fs::write(&setup, Fake::default().build()).unwrap();
+        let i = inspect(&setup).unwrap();
+        assert!(i.named_like_installer && i.installer() && i.anti_cheat.is_empty());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}

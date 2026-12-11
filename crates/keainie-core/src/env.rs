@@ -98,6 +98,9 @@ pub struct EnvConfig {
     /// `None` 是运行时自己的默认：CrossOver 系写死的 crossover。以前建的环境、在不支持改名的运行时上建的环境都是它。
     #[serde(default)]
     pub username: Option<String>,
+    /// `keainie open` 为哪个程序新建的这个环境（Mac 上的完整路径）。下次打开同一个程序时用同一个环境（ADR 0047）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub opened_from: Option<PathBuf>,
 }
 
 /// 新环境的 Windows 用户名：中性的名字，不用 Mac 的账户名（常常是真名，游戏和遥测会看到）。
@@ -134,6 +137,7 @@ impl EnvConfig {
             shell: false,
             shell_applied: false,
             username: None,
+            opened_from: None,
         })
     }
 

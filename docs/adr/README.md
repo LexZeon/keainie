@@ -50,3 +50,4 @@
 | [0044](0044-mcp-program-output-untrusted.md) | MCP 里程序的输出和日志标为不可信的数据 | 已采纳 |
 | [0045](0045-user-priority-before-ratio.md) | 用户明确的重点需求排在比值更高的小项前面 | 已采纳 |
 | [0046](0046-i386-stack-alignment-ok.md) | 32 位部分不加 -mstackrealign：栈对齐已经实测没问题 | 已采纳 |
+| [0047](0047-keainie-open.md) | `keainie open`：给一个 exe 就能运行 | 已采纳 |

@@ -38,7 +38,8 @@ D3D11 通过 DXMT 走 Metal 已经在本机跑通：默认安装的就是 Keaini
 | Steam（Windows 版） | 能装能更新：官方安装包静默安装 2 秒，首次自动更新约 30 秒。登录窗口在默认的 Keainie Wine k4 上正常显示（k3 及以前整个是黑的：Chromium 跨进程往窗口上画）；**登录和买游戏要用户本人**；用户本人登录后主窗口（商店）正常显示，装游戏和玩游戏还没测（[数据](docs/research/steam.md)） |
 | Chromium 做界面的程序（CEF、Electron） | 同样的黑窗口问题；默认的 Keainie Wine k4 上，由 Steam 等程序启动的会按名单自动加 `--in-process-gpu`；直接启动的在参数里加上（见 AGENTS.md） |
 | Windows 任务栏和开始菜单（`env set --shell on`） | 本机实测：在 Mac 桌面上显示，不影响程序看到的屏幕和分辨率（[数据](docs/research/shell.md)）；要 Keainie Wine k5 起（还没发布） |
-| `keainie mcp`（本机 stdio） | 可用：10 个工具（不能删环境），官方 MCP inspector 实测通过；怎么接到 Claude 见 AGENTS.md |
+| `keainie open <exe>`：给一个 exe 就能运行（双击 exe 的第一步） | 可用，本机实测：程序在哪个环境里就用哪个，新程序新建一个环境（名字取产品名），按导入表选图形后端，第一次用时自动装运行时和 DXMT；认得出 Inno、NSIS、WiX、InstallShield 安装包；带 EasyAntiCheat、BattlEye 的游戏、DLL、16 位程序会说明为什么不打开（[ADR 0047](docs/adr/0047-keainie-open.md)）。双击还要 Keainie.app |
+| `keainie mcp`（本机 stdio） | 可用：12 个工具（不能删环境），官方 MCP inspector 实测通过；怎么接到 Claude 见 AGENTS.md |
 | D3D12 | 初步：简单的 D3D12 程序能跑（Wine 自带的 vkd3d → MoltenVK，要 Keainie Wine k5 起和 `--graphics wined3d`）；功能级别只到 11_0，近几年要求 12_0 的大作还跑不了（[调研](docs/research/d3d12.md)） |
 | 原生界面、局域网 MCP | 未开始，见 [路线图](docs/ROADMAP.md) |
 

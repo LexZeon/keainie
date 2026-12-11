@@ -11,6 +11,7 @@ pub mod graphics;
 pub mod host;
 pub mod macho;
 pub mod paths;
+pub mod pe;
 pub mod runtime;
 
 pub use check::{Check, Fix, FixBy, Level, Report};

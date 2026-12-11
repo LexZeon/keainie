@@ -4,6 +4,7 @@
 
 mod doctor;
 mod mcp;
+mod open;
 
 use std::process::{Command, ExitCode};
 
@@ -40,7 +41,14 @@ Keainie（可爱捏）：在 Apple 芯片的 Mac 上运行 Windows 游戏和软�
   keainie env delete <名字> [--force] [--json]
                                           删除环境：先停掉里面的程序，再整个移到废纸篓（可以在访达里放回）；
                                           运行时不可用、没法确认程序都停了时要加 --force
-  keainie run <环境> <程序> [参数…]         在环境里启动程序
+  keainie run <环境> <程序> [参数…]         在环境里启动程序（当前目录是程序所在的文件夹，和在 Windows 里双击一样）
+  keainie inspect <exe> [--json]          看 Windows 程序的文件头：32/64 位、窗口还是命令行、用哪种图形接口、
+                                          是不是安装包、旁边有没有反作弊
+  keainie open <exe> [--dry-run] [--no-launch] [--json]
+                                          打开 Windows 程序：程序在哪个环境里就用哪个环境，新程序新建一个环境
+                                          （名字取产品名），按导入表选图形后端，第一次用时自动装运行时和 DXMT。
+                                          --dry-run 只说打算怎么做；--no-launch 准备好环境但不启动。
+                                          --json 要和这两个之一一起用。带 EasyAntiCheat、BattlEye 的游戏不打开
   keainie mcp                             在 stdin/stdout 上提供 MCP 服务（给 Claude 这类客户端用）：
                                           自检、装运行时和组件、建环境、改设置、启动程序；不能删环境
 
@@ -336,6 +344,52 @@ fn real_main() -> Result<ExitCode> {
             run_program(&home, name, program, rest)?;
             Ok(ExitCode::SUCCESS)
         }
+        ["inspect", path] => {
+            let i = keainie_core::pe::inspect(std::path::Path::new(path))?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&i)?);
+            } else {
+                println!("{}：{}", i.path.display(), open::describe(&i));
+                if let Some(kind) = i.pe().and_then(|p| p.installer) {
+                    println!("  安装包：{kind}");
+                } else if i.named_like_installer {
+                    println!("  看名字像安装程序");
+                }
+                if !i.anti_cheat.is_empty() {
+                    println!("  反作弊：{}", i.anti_cheat.join("、"));
+                }
+                if let Some(pe) = i.pe() {
+                    println!("  导入：{}", pe.imports.join(" "));
+                }
+            }
+            Ok(ExitCode::SUCCESS)
+        }
+        ["open", path, rest @ ..] => {
+            let dry_run = rest.contains(&"--dry-run");
+            let no_launch = rest.contains(&"--no-launch");
+            if let Some(bad) = rest.iter().find(|a| !matches!(**a, "--dry-run" | "--no-launch")) {
+                bail!("open 不认识 {bad}（只有 --dry-run、--no-launch、--json）");
+            }
+            if json && !dry_run && !no_launch {
+                bail!("open --json 要和 --dry-run 或 --no-launch 一起用：准备好环境以后再用 keainie run 启动（MCP 的 open 工具就是这样做的）");
+            }
+            let mut plan = open::plan(&home, std::path::Path::new(path))?;
+            if !json {
+                open::print_plan(&plan);
+            }
+            if !dry_run {
+                open::prepare(&home, &mut plan, json)?;
+            }
+            if json {
+                println!("{}", serde_json::to_string_pretty(&plan)?);
+            } else if !dry_run && !no_launch {
+                let program = plan.program.to_str().context("程序路径不是 UTF-8")?.to_string();
+                run_program(&home, &plan.env, &program, &[])?;
+            } else if no_launch {
+                println!("环境 {} 准备好了：keainie run {} '{}'", plan.env, plan.env, plan.program.display());
+            }
+            Ok(ExitCode::SUCCESS)
+        }
         ["mcp"] => {
             mcp::serve(&home)?;
             Ok(ExitCode::SUCCESS)
@@ -497,14 +551,28 @@ fn pick_runtime(home: &Home, wanted: Option<&str>) -> Result<keainie_wine::WineR
 }
 
 fn env_create(home: &Home, name: &str, rest: &[&str]) -> Result<()> {
+    match create_env(home, name, rest, None)? {
+        Some(rt) => println!("已建好环境 {name}（运行时 {rt}）"),
+        None => println!("环境 {name} 已经存在，没有改动"),
+    }
+    Ok(())
+}
+
+/// 新建环境，返回用的运行时；已经存在时不改动，返回 None。`opened_from` 是 `keainie open` 为哪个程序建的。
+fn create_env(
+    home: &Home,
+    name: &str,
+    rest: &[&str],
+    opened_from: Option<std::path::PathBuf>,
+) -> Result<Option<String>> {
     home.ensure()?;
     let dir = home.env_dir(name)?;
     if dir.join(env::CONFIG_FILE).exists() {
-        println!("环境 {name} 已经存在，没有改动");
-        return Ok(());
+        return Ok(None);
     }
     let rt = pick_runtime(home, opt(rest, "--runtime")?)?;
     let mut cfg = EnvConfig::new(name, &rt.info().id)?;
+    cfg.opened_from = opened_from;
     if let Some(g) = opt(rest, "--graphics")? {
         cfg.graphics = GraphicsBackend::parse(g).with_context(|| format!("不认识的图形后端 {g}"))?;
     }
@@ -533,8 +601,7 @@ fn env_create(home: &Home, name: &str, rest: &[&str]) -> Result<()> {
     rt.init_env(home, &mut cfg)?;
     // 初始化成功后才写配置：配置文件存在就代表环境可用。
     cfg.save(&dir)?;
-    println!("已建好环境 {name}（运行时 {}）", rt.info().id);
-    Ok(())
+    Ok(Some(rt.info().id.clone()))
 }
 
 /// 删除环境：先停掉环境里的程序，再把整个环境目录移到废纸篓（不直接删，装在里面的游戏可以找回来）。
@@ -570,15 +637,15 @@ fn run_program(home: &Home, name: &str, program: &str, args: &[&str]) -> Result<
         cfg.save(&dir)?;
     }
     let log = home.logs().join(format!("{name}-{}.log", unix_millis()));
+    let prefix = EnvConfig::prefix_dir(&dir);
     let req = LaunchRequest {
         program: program.to_string(),
         args: args.iter().map(|s| s.to_string()).collect(),
-        cwd: None,
+        cwd: program_dir(&prefix, program),
         log: Some(log.clone()),
     };
     let graphics = rt.resolve_graphics(home, &cfg)?;
     // 启动前已经在运行的同名进程（比如另一个实例）不算接手的进程。
-    let prefix = EnvConfig::prefix_dir(&dir);
     let before = keainie_wine::procs::instances(&prefix, program);
     let mut child = rt.launch(home, &cfg, &req)?;
     println!("已启动（进程 {}，图形后端 {}），日志：{}", child.id(), graphics.id(), log.display());
@@ -612,6 +679,23 @@ fn run_program(home: &Home, name: &str, program: &str, args: &[&str]) -> Result<
     Ok(())
 }
 
+/// 程序所在的文件夹，作为启动时的当前目录：和在 Windows 里双击一样，游戏常按相对路径读自己的数据（ADR 0047）。
+/// 只认完整路径：Mac 上的路径，或者 `C:\…` 这样的 Windows 路径（按环境的 dosdevices 找到 Mac 上的位置）。
+/// `notepad`、相对路径这类返回 None，当前目录不变。
+fn program_dir(prefix: &std::path::Path, program: &str) -> Option<std::path::PathBuf> {
+    let b = program.as_bytes();
+    let path = if b.len() > 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && matches!(b[2], b'\\' | b'/') {
+        let drive = program[..2].to_ascii_lowercase();
+        prefix.join("dosdevices").join(drive).join(program[3..].replace('\\', "/"))
+    } else {
+        std::path::PathBuf::from(program)
+    };
+    if !path.is_absolute() || !path.is_file() {
+        return None;
+    }
+    path.parent().map(std::path::Path::to_path_buf)
+}
+
 fn unix_millis() -> u128 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0)
 }
@@ -619,6 +703,29 @@ fn unix_millis() -> u128 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn programs_start_in_their_own_folder() {
+        let tmp = std::env::temp_dir().join(format!("keainie-cwd-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        let prefix = tmp.join("prefix");
+        let game = prefix.join("drive_c").join("Games").join("X");
+        std::fs::create_dir_all(&game).unwrap();
+        std::fs::create_dir_all(prefix.join("dosdevices")).unwrap();
+        std::os::unix::fs::symlink("../drive_c", prefix.join("dosdevices").join("c:")).unwrap();
+        std::fs::write(game.join("x.exe"), b"MZ").unwrap();
+        let mac = game.join("x.exe");
+        assert_eq!(program_dir(&prefix, mac.to_str().unwrap()), Some(game.clone()));
+        // Windows 路径按 dosdevices 找，盘符大小写都行
+        let dir = program_dir(&prefix, "c:\\Games\\X\\x.exe").unwrap();
+        assert_eq!(dir.canonicalize().unwrap(), game.canonicalize().unwrap());
+        assert!(program_dir(&prefix, "C:/Games/X/x.exe").is_some());
+        // 内置程序、相对路径、不存在的文件：不改当前目录
+        for p in ["notepad", "cmd", "x.exe", "Games/X/x.exe", "C:\\nope.exe", "D:\\x.exe", "C:"] {
+            assert_eq!(program_dir(&prefix, p), None, "{p}");
+        }
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
 
     #[test]
     fn deleting_a_missing_env_is_a_no_op() {
