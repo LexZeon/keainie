@@ -75,6 +75,8 @@ keainie run <名字> <程序路径> [参数…]          # 日志写到 ~/.keain
   DPI 96（开着的话 Windows 程序白白多画 4 倍像素）。以前建的环境开着 Retina、DPI 是 96（只有一半大）。换了主屏或者是以前建的，
   `doctor` 的 `display-dpi` 会列出来；改不改由用户决定（游戏的界面大小会跟着变），一般 `--retina` 和 `--dpi` 一起改。
   要先关掉环境里的程序，下次启动程序时生效。
+- Windows 用户名：运行时支持时（`features.user_name`，Keainie Wine k5 起）新环境是 `user`，`env create --username <名字>` 可以换；
+  以前建的环境是 crossover，不会自动改（存档在 `C:\users\crossover`）。建好以后不能改；换到不支持的运行时会被拒绝。
 - `--shell`：打开后屏幕底部、Dock 上方有一条 Windows 任务栏，开始菜单里是环境里装好的程序，运行中的程序有按钮；
   程序都关掉后它也退出。运行时要 `features.shell_taskbar` 为 true，否则报错。要先关掉环境里的程序，下次启动程序时生效。
 - `env delete` 只在用户要删时用：环境里有用户装的游戏和存档。它不直接删，移到废纸篓，在访达里能放回；倒废纸篓由用户自己决定。

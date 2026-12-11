@@ -410,6 +410,10 @@ pub fn launch_env(cfg: &EnvConfig, features: &Features, gst: Option<&Path>) -> V
     // 运行时缺 Mono（.NET）或 Gecko（网页控件）时禁用对应的 DLL：初始化和运行时升级后的自动更新都会
     // 弹窗问要不要下载它们，弹窗没人点就一直卡着。带齐了就不禁用，.NET 程序和网页控件都能用。
     let mut out: Vec<(String, String)> = Vec::new();
+    // Windows 用户名：每个进程都要拿到同一个名字（会话开始时 wineboot 按它写 USERNAME、USERPROFILE）。
+    if let Some(user) = &cfg.username {
+        out.push((features::USER_NAME_VAR.into(), user.clone()));
+    }
     if let Some(dlls) = addon_overrides(features) {
         out.push(("WINEDLLOVERRIDES".into(), dlls.into()));
     }
@@ -595,6 +599,9 @@ mod tests {
         );
         cfg.advertise_avx = true;
         assert!(launch_env(&cfg, &bare, None).contains(&pair("ROSETTA_ADVERTISE_AVX", "1")));
+        cfg.username = Some("user".into());
+        assert_eq!(launch_env(&cfg, &bare, None)[0], pair("KEAINIE_USERNAME", "user"));
+        cfg.username = None;
         let with_gst = launch_env(&cfg, &bare, Some(Path::new("/g")));
         assert!(with_gst.contains(&pair("GST_REGISTRY_1_0", "/g/registry-x86_64.bin")));
         cfg.advertise_avx = false;

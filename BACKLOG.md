@@ -11,11 +11,11 @@
 | B16 | 出图 120 fps 上限：原生 Metal 程序同样是 120（窗口、盖满屏幕、开关垂直同步、display link 都一样），是 macOS 合成器的限制，不是 Keainie 的问题。剩下：前台应用、原生全屏时会不会解除（要有人点窗口，见 graphics-m2.md 的手动测法） | 2 | 1 | — | 等手动验证 |
 | B6 | 依赖库从源码构建，不再借用官方构建的 dylib | 3 | 4 | 0.8 | 待做 |
 | B38 | 在没有可用 GPU 的 macOS 虚拟机里跑 D3D 探针，整台虚拟机失联（GitHub 运行器，ADR 0031）：用本机 Virtualization.framework 的 macOS 虚拟机复现，分清是 wined3d 还是 DXMT，能的话让它报错退出而不是拖死系统 | 1 | 3 | 0.3 | 待做 |
-| B33 | Windows 用户名固定是 crossover（CrossOver 的 advapi32 `GetUserName` 和 shell32 `%USERPROFILE%` 两处写死，wineboot 再写进注册表）。直接改名会让已有环境 `C:\users\crossover` 下的存档找不到，所以要按环境设：补丁按「注册表 → 启动时的环境变量 → crossover」取名，新环境（运行时支持时）用中性的名字，旧环境不变，换到不支持的运行时要拦住。随后面的运行时版本发布 | 2 | 3 | 0.7 | 待做 |
 | B39 | Keainie Wine k4：Chromium 程序的浏览器进程加 `--in-process-gpu`（ADR 0035，Steam 黑窗口）名单写进环境设置，构建、测试、发布 | 5 | 3 | 1.7 | 进行中：k4 在 CI 上构建（B33 不等，以后再发） |
 | B40 | 真实的 Chromium 界面启动器（Epic、EA app、Ubisoft Connect、Battle.net）实测，通过的加进默认名单。一般的 CEF 程序已经用 cefclient 验证（同样的问题，同样的修法）；启动器安装时多半要接受许可协议，等用户要用时由用户装 | 3 | 3 | 1.0 | 等用户要用某个启动器 |
 | B43 | M5 第一步：Windows 任务栏和开始菜单。`env set --shell` 和补丁 0004 做完（ADR 0037），剩下：随 k5 发布、钉进默认运行时后实测 | 4 | 2 | 2.0 | 进行中：等 k5 |
-| B44 | Keainie Wine k5：补丁 0004（外壳）加上之后攒下的补丁（比如 B33 用户名）；k4 发布、钉好以后再打标签，不和 k4 抢 CI | 3 | 1 | 3.0 | 等 k4 |
+| B44 | Keainie Wine k5：补丁 0004（外壳）、0005（用户名，B33）；k4 发布、钉好以后再打标签，不和 k4 抢 CI | 3 | 1 | 3.0 | 等 k4 |
+| B45 | 隔离：环境里的 `Documents`、`Downloads`、`Music`、`Pictures`（可能还有 `Videos`）是指向 Mac 上真实文件夹的链接（Wine 默认），Windows 程序能读写用户的文稿；README 说的是「隔离环境」。查清链接什么时候建、怎么关（winetricks sandbox 的做法），新环境默认不链接还是可选，旧环境不动 | 4 | 2 | 2.0 | 待做 |
 | B12 | M3 启动器 / Steam | — | — | — | 顾问一直没回复；按授权自主推进，先做 B30 |
 
 ## 已完成
@@ -54,3 +54,4 @@
 - B36 普通显示器上 Wine 的 Retina 模式一律按 2 倍画（源码确认）：新环境按主屏缩放系数定 Retina 和 DPI，加 `env set --retina`，doctor 提示对不上的环境；顺带修好新环境建好后马上运行的程序拿到旧屏幕大小（ADR 0036）：341c6a0
 - B41 README 的「进度」和路线图跟上现状（D3D9、Retina/DPI、程序重启、Steam、Chromium 程序；M2 完成、M3 进行中、M4 部分完成）：本轮提交
 - B42 `keainie mcp`（本机 stdio，10 个工具，调用自己的 `--json` 子命令，不能删环境；ADR 0038）：本轮提交。后续：`keainie connect`（写 Claude 的配置，用户本人运行）、局域网 Bearer
+- B33 Windows 用户名按环境设（补丁 0005、`env create --username`、换运行时防护；ADR 0039）：本轮提交，随 k5 发布

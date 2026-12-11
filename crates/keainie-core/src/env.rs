@@ -94,6 +94,23 @@ pub struct EnvConfig {
     /// 已经写进环境的外壳设置。环境里没写过等于关。
     #[serde(default)]
     pub shell_applied: bool,
+    /// Windows 里的用户名（ADR 0039），建环境时定，之后不改：用户目录 `C:\users\<名字>` 里有存档。
+    /// `None` 是运行时自己的默认：CrossOver 系写死的 crossover。以前建的环境、在不支持改名的运行时上建的环境都是它。
+    #[serde(default)]
+    pub username: Option<String>,
+}
+
+/// 新环境的 Windows 用户名：中性的名字，不用 Mac 的账户名（常常是真名，游戏和遥测会看到）。
+pub const NEW_ENV_USERNAME: &str = "user";
+
+/// Windows 账户名的规则（和补丁 0005 一样）：1～20 个字符，不能有控制字符和 `"/\[]:;|=,+*?<>@`，不能以 `.` 结尾。
+pub fn parse_username(s: &str) -> Result<String> {
+    let n = s.chars().count();
+    let bad = s.chars().any(|c| (c as u32) < 0x20 || "\"/\\[]:;|=,+*?<>@".contains(c));
+    if n == 0 || n > 20 || bad || s.ends_with('.') || s.trim() != s {
+        bail!("用户名 {s:?} 不能用：要 1～20 个字符，不能有 \"/\\[]:;|=,+*?<>@，不能以空格开头或结尾、不能以 . 结尾");
+    }
+    Ok(s.to_string())
 }
 
 impl EnvConfig {
@@ -116,6 +133,7 @@ impl EnvConfig {
             dpi_applied: DEFAULT_DPI,
             shell: false,
             shell_applied: false,
+            username: None,
         })
     }
 
@@ -206,7 +224,19 @@ mod tests {
         // 也没有 retina_applied：以前建环境时都写过 Retina 开
         assert!(cfg.retina && cfg.retina_applied);
         assert!(!cfg.shell && !cfg.shell_applied);
+        // 也没有 username：用运行时默认的 crossover，存档在 C:\users\crossover
+        assert_eq!(cfg.username, None);
         std::fs::remove_dir_all(home.root()).unwrap();
+    }
+
+    #[test]
+    fn usernames_follow_windows_rules() {
+        assert_eq!(parse_username(NEW_ENV_USERNAME).unwrap(), "user");
+        assert_eq!(parse_username("小明").unwrap(), "小明");
+        assert!(parse_username("abcdefghij0123456789").is_ok());
+        for bad in ["", "abcdefghij01234567890", "a/b", "a\\b", "a:b", "a*", "who?", "a@b", "end.", " lead", "tab\t"] {
+            assert!(parse_username(bad).is_err(), "{bad:?}");
+        }
     }
 
     #[test]

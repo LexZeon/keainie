@@ -31,11 +31,16 @@ pub fn probe(entry: &Path) -> Features {
         in_process_gpu: contains(&kernelbase, &utf16le(IN_PROCESS_GPU_KEY)),
         // 补丁 0004 在 explorer 里加的一行日志
         shell_taskbar: contains(&windows_file("explorer.exe"), SHELL_TASKBAR_MARK),
+        // 补丁 0005 在 advapi32 里读的环境变量名（UTF-16）
+        user_name: contains(&windows_file("advapi32.dll"), &utf16le(USER_NAME_VAR)),
     }
 }
 
 /// 补丁 0003（patches/wine/）在 kernelbase 里读的注册表键。
 const IN_PROCESS_GPU_KEY: &str = r"Software\Keainie\InProcessGpu";
+
+/// 补丁 0005（patches/wine/）在 advapi32 里读的环境变量。
+pub const USER_NAME_VAR: &str = "KEAINIE_USERNAME";
 
 /// 补丁 0004（patches/wine/）在 explorer 里的日志文字。
 const SHELL_TASKBAR_MARK: &[u8] = b"keainie: taskbar on the host desktop";
@@ -132,6 +137,11 @@ mod tests {
         assert!(!probe(&entry).shell_taskbar);
         std::fs::write(win64.join("explorer.exe"), b"..keainie: taskbar on the host desktop\n..").unwrap();
         assert!(probe(&entry).shell_taskbar);
+        // advapi32 里有补丁 0005 读的变量名（UTF-16）才算
+        std::fs::write(win64.join("advapi32.dll"), b"KEAINIE_USERNAME").unwrap();
+        assert!(!probe(&entry).user_name);
+        std::fs::write(win64.join("advapi32.dll"), utf16le("..KEAINIE_USERNAME..")).unwrap();
+        assert!(probe(&entry).user_name);
         std::fs::remove_dir_all(&root).unwrap();
     }
 

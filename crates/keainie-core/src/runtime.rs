@@ -83,6 +83,8 @@ pub struct Features {
     pub in_process_gpu: bool,
     /// Windows 外壳（任务栏、开始菜单）能在 Mac 桌面上直接用，不用建虚拟桌面（Keainie 补丁 0004，ADR 0037）。
     pub shell_taskbar: bool,
+    /// Windows 用户名按环境设（`KEAINIE_USERNAME`，Keainie 补丁 0005，ADR 0039）；没有的话一律是 crossover。
+    pub user_name: bool,
 }
 
 impl Features {

@@ -1,0 +1,95 @@
+From: Keainie contributors
+Subject: [PATCH] advapi32, shell32: Take the user name from KEAINIE_USERNAME.
+
+CrossOver reports every user as "crossover" (Hack 12735): GetUserNameA/W return
+it, and shell32 expands %USERPROFILE% to C:\users\crossover without asking
+GetUserNameW. The name is fixed so that a prefix keeps working when it moves to
+another Mac or another account.
+
+Keainie wants the same stability but a name of its own choosing per prefix: it
+sets KEAINIE_USERNAME for every process of a prefix. GetUserNameA/W return that
+name when it is valid for a Windows account (1 to 20 characters, no control
+characters, none of "/\[]:;|=,+*?<>@, not ending in a dot), otherwise
+"crossover" as before. shell32 now asks GetUserNameW, so the profile directory,
+USERNAME and USERPROFILE (which wineboot writes at the start of each session)
+all follow the same name. CX_REPORT_REAL_USERNAME keeps working as before.
+
+Prefixes created without KEAINIE_USERNAME keep "crossover", so their saves stay
+where they are.
+
+License: LGPL-2.1-or-later, the same as the files it changes.
+---
+--- a/dlls/advapi32/advapi.c	2026-12-11 06:39:43
++++ b/dlls/advapi32/advapi.c	2026-12-11 06:43:22
+@@ -40,6 +40,27 @@
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(advapi);
+ 
++/* Keainie: the user name Keainie gives the prefix (KEAINIE_USERNAME), else CrossOver's.
++ * Only a name that is valid for a Windows account is used: 1 to 20 characters,
++ * none of them a control character or one of "/\[]:;|=,+*?<>@. Returns the length
++ * without the terminating null. */
++static DWORD keainie_user_name( WCHAR *name )
++{
++    static const WCHAR invalid[] = L"\"/\\[]:;|=,+*?<>@";
++    DWORD len = GetEnvironmentVariableW( L"KEAINIE_USERNAME", name, 21 ), i;
++    BOOL ok = len >= 1 && len <= 20;
++
++    for (i = 0; ok && i < len; i++)
++        if (name[i] < 0x20 || wcschr( invalid, name[i] )) ok = FALSE;
++    if (ok && name[len - 1] == '.') ok = FALSE;
++    if (!ok)
++    {
++        wcscpy( name, L"crossover" );
++        len = ARRAY_SIZE( L"crossover" ) - 1;
++    }
++    return len;
++}
++
+ /******************************************************************************
+  * GetUserNameA [ADVAPI32.@]
+  */
+@@ -51,8 +72,12 @@
+     /* CrossOver Hack 12735: Use a consistent username */
+     if (!getenv( "CX_REPORT_REAL_USERNAME" ))
+     {
+-        len = sizeof("crossover");
+-        if ((ret = (len <= *size))) strcpy( name, "crossover" );
++        WCHAR user[21];
++        char userA[64];
++
++        keainie_user_name( user );
++        len = WideCharToMultiByte( CP_ACP, 0, user, -1, userA, sizeof(userA), NULL, NULL );
++        if ((ret = (len && len <= *size))) strcpy( name, userA );
+         else SetLastError( ERROR_INSUFFICIENT_BUFFER );
+         *size = len;
+         return ret;
+@@ -76,8 +101,10 @@
+     /* CrossOver Hack 12735: Use a consistent username */
+     if (!getenv( "CX_REPORT_REAL_USERNAME" ))
+     {
+-        len = ARRAY_SIZE( L"crossover" );
+-        if ((ret = (len <= *size))) wcscpy( name, L"crossover" );
++        WCHAR user[21];
++
++        len = keainie_user_name( user ) + 1;
++        if ((ret = (len <= *size))) wcscpy( name, user );
+         else SetLastError( ERROR_INSUFFICIENT_BUFFER );
+         *size = len;
+         return ret;
+--- a/dlls/shell32/shellpath.c	2026-12-11 06:39:43
++++ b/dlls/shell32/shellpath.c	2026-12-11 06:43:22
+@@ -2632,9 +2632,11 @@
+         }
+         else if (!wcsnicmp(szTemp, L"%USERPROFILE%", lstrlenW(L"%USERPROFILE%")))
+         {
+-            /* CrossOver Hack 12735 */
+-            static const WCHAR userName[] = {'c','r','o','s','s','o','v','e','r',0};
++            /* CrossOver Hack 12735; Keainie: the same name GetUserNameW() reports */
++            WCHAR userName[257]; /* UNLEN + 1 */
++            DWORD userLen = ARRAY_SIZE(userName);
+ 
++            if (!GetUserNameW(userName, &userLen)) lstrcpyW(userName, L"crossover");
+             lstrcpyW(szDest, szProfilesPrefix);
+             PathAppendW(szDest, userName);
+             PathAppendW(szDest, szTemp + lstrlenW(L"%USERPROFILE%"));

@@ -148,6 +148,9 @@ fn invocation(tool: &str, a: &Map<String, Value>) -> Result<Invocation> {
         "env_create" => {
             let mut v = cli(&["env", "create", &need(a, "name")?]);
             v.extend(env_options(a)?);
+            if let Some(user) = word(a, "username")? {
+                v.extend(["--username".to_string(), user]);
+            }
             v
         }
         "env_set" => {
@@ -242,6 +245,9 @@ fn tools() -> Vec<Value> {
             "shell": { "type": "boolean", "description": "Windows 任务栏和开始菜单（运行时 features.shell_taskbar 为 true 才行）" },
         })
     };
+    let mut create_props = env_props("环境名");
+    create_props["username"] =
+        json!({ "type": "string", "description": "Windows 用户名，默认 user；建好以后不能改（用户目录里有存档）" });
     vec![
         json!({ "name": "doctor", "title": "自检",
             "description": "检查这台 Mac 能不能运行 Windows 程序、还差什么。available 为 false 时看 checks 里 ok 为 false 的项：fix.by 为 agent 的可以照 fix.command 做，为 user 的必须交给用户本人。",
@@ -268,7 +274,7 @@ fn tools() -> Vec<Value> {
             "inputSchema": none, "annotations": read_only }),
         json!({ "name": "env_create", "title": "新建环境",
             "description": "新建一个隔离的 Windows 环境（一个游戏或启动器一份），约 7 秒；同名环境已经存在时不改动。",
-            "inputSchema": { "type": "object", "properties": env_props("环境名"), "required": ["name"] },
+            "inputSchema": { "type": "object", "properties": create_props, "required": ["name"] },
             "annotations": local }),
         json!({ "name": "env_set", "title": "改环境设置",
             "description": "改环境的运行时、图形后端、AVX、Retina、DPI 或外壳。改运行时、AVX、Retina、DPI、外壳前要先关掉环境里的程序，否则报错；下次启动程序时生效。",
@@ -442,7 +448,7 @@ mod tests {
             &fake,
         );
         reply(
-            r#"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"env_create","arguments":{"name":"game","graphics":"dxmt"}}}"#,
+            r#"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"env_create","arguments":{"name":"game","graphics":"dxmt","username":"pat"}}}"#,
             &fake,
         );
         reply(
@@ -454,7 +460,7 @@ mod tests {
         assert_eq!(calls[0], s(&["doctor", "--json"]));
         assert_eq!(calls[1], s(&["env", "set", "game", "--avx", "on", "--shell", "off", "--dpi", "192", "--json"]));
         assert_eq!(calls[2], s(&["runtime", "install", "--json"]));
-        assert_eq!(calls[3], s(&["env", "create", "game", "--graphics", "dxmt"]));
+        assert_eq!(calls[3], s(&["env", "create", "game", "--graphics", "dxmt", "--username", "pat"]));
         assert_eq!(calls[4], s(&["run", "game", "C:\\Game\\game.exe", "-windowed"]));
     }
 

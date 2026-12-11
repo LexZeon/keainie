@@ -23,8 +23,9 @@ Keainie（可爱捏）：在 Apple 芯片的 Mac 上运行 Windows 游戏和软�
   keainie cache clean [--json]            删掉下载缓存（下载包装好后本来就会删；这个清以前留下的）
   keainie env list [--json]               列出环境
   keainie env create <名字> [--runtime <id>] [--graphics <后端>] [--avx on|off] [--retina on|off] [--dpi <96～480>]
-                    [--shell on|off]
-                                          新建一个隔离环境（一个游戏或启动器一份）；Retina 和 DPI 按主屏定
+                    [--shell on|off] [--username <名字>]
+                                          新建一个隔离环境（一个游戏或启动器一份）；Retina 和 DPI 按主屏定；
+                                          Windows 用户名默认 user（运行时支持时；以后不能改，用户目录里有存档）
   keainie env set <名字> [--graphics <后端>] [--runtime <id>] [--avx on|off] [--retina on|off] [--dpi <96～480>]
                   [--shell on|off] [--json]
                                           改环境的图形后端、运行时（要先装好）、是否向程序声明 AVX/AVX2、Retina 或 DPI。
@@ -202,7 +203,11 @@ fn real_main() -> Result<ExitCode> {
             };
             // 运行时必须已经装好、在这台机器上能用；不能用就报错，不改配置。
             let runtime = match opt(rest, "--runtime")? {
-                Some(id) => Some(pick_runtime(&home, Some(id))?.info().id.clone()),
+                Some(id) => {
+                    let rt = pick_runtime(&home, Some(id))?;
+                    check_username(&rt, &cfg)?;
+                    Some(rt.info().id.clone())
+                }
                 None => None,
             };
             let want = EnvChanges {
@@ -380,6 +385,21 @@ fn check_shell(rt: &keainie_wine::WineRuntime, cfg: &EnvConfig) -> Result<()> {
     Ok(())
 }
 
+/// 环境的 Windows 用户名不是 crossover 时，运行时要能按环境设用户名（补丁 0005）。否则换过去以后
+/// 用户目录变成 `C:\users\crossover`，原来的存档、设置都找不到（ADR 0039）。
+fn check_username(rt: &keainie_wine::WineRuntime, cfg: &EnvConfig) -> Result<()> {
+    let info = rt.info();
+    if let Some(user) = cfg.username.as_deref().filter(|_| !info.features.user_name) {
+        bail!(
+            "环境 {} 的 Windows 用户名是 {user}，运行时 {} 不支持按环境设用户名：换过去以后用户目录会变成 \
+             C:\\users\\crossover，原来的存档找不到。换一个 runtime list --json 里 features.user_name 为 true 的运行时",
+            cfg.name,
+            info.id
+        );
+    }
+    Ok(())
+}
+
 /// `env set` 要改的项；`None` 是不改。
 #[derive(Default)]
 struct EnvChanges<'a> {
@@ -486,6 +506,13 @@ fn env_create(home: &Home, name: &str, rest: &[&str]) -> Result<()> {
         cfg.dpi = keainie_core::env::parse_dpi(d)?;
     }
     check_shell(&rt, &cfg)?;
+    // Windows 用户名：运行时支持时用中性的名字（或者用户给的），不支持就是运行时默认的 crossover（ADR 0039）
+    let username = opt(rest, "--username")?.map(env::parse_username).transpose()?;
+    if rt.info().features.user_name {
+        cfg.username = Some(username.unwrap_or_else(|| env::NEW_ENV_USERNAME.to_string()));
+    } else if username.is_some() {
+        bail!("运行时 {} 不支持按环境设 Windows 用户名（要 Keainie Wine k5 起）", rt.info().id);
+    }
     rt.init_env(home, &mut cfg)?;
     // 初始化成功后才写配置：配置文件存在就代表环境可用。
     cfg.save(&dir)?;

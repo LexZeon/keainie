@@ -11,3 +11,4 @@
 | 0002-ntdll-follow-wineserver-msync-mode | 进程的 `WINEMSYNC` 和正在运行的 wineserver 不一致时，跟随服务端，不再直接退出（原来退出码 1，默认日志里什么都没有） |
 | 0003-kernelbase-in-process-gpu-for-chromium | 注册表 `HKCU\Software\Keainie\InProcessGpu` 里列出的 Chromium 程序，启动浏览器进程（命令行里没有 `--type=`）时加 `--in-process-gpu`：Mac 驱动不支持别的进程往窗口上画，不加的话 Steam 等程序的窗口是黑的（ADR 0035） |
 | 0004-explorer-taskbar-on-host-desktop | 桌面名是 `shell`、没有尺寸时，在 Mac 桌面上显示完整的任务栏（主屏工作区底边），不建虚拟桌面；程序改分辨率后任务栏不再被藏起来（ADR 0037） |
+| 0005-advapi32-shell32-user-name-from-keainie | Windows 用户名取环境变量 `KEAINIE_USERNAME`（不合法或没设时还是 CrossOver 写死的 crossover），shell32 的用户目录跟着它（ADR 0039） |
