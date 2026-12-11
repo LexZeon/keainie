@@ -62,3 +62,4 @@
 | [0056](0056-launcher-delete-via-trash.md) | 删启动器也用 /usr/bin/trash | 已采纳 |
 | [0057](0057-open-iso.md) | 打开光盘映像：挂载，运行光盘的安装程序 | 已采纳 |
 | [0058](0058-eject-after-preview.md) | 预览完推出这次挂上的光盘；CI 上真的挂载一次 | 已采纳 |
+| [0059](0059-open-archives.md) | 打开压缩包：解压到旁边，运行里面的程序 | 已采纳 |

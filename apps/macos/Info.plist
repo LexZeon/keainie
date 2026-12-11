@@ -86,6 +86,34 @@
 				<string>public.iso-image</string>
 			</array>
 		</dict>
+		<dict>
+			<!-- 压缩包：解压到旁边再运行里面的程序（ADR 0059）。zip、7z 系统的归档实用工具会解：排 Alternate，双击还是用它。
+			     同一个 dict 里有 LSItemContentTypes 时系统不看 CFBundleTypeExtensions，所以 rar 单独写 -->
+			<key>CFBundleTypeName</key>
+			<string>压缩包</string>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>LSHandlerRank</key>
+			<string>Alternate</string>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>public.zip-archive</string>
+				<string>org.7-zip.7-zip-archive</string>
+			</array>
+		</dict>
+		<dict>
+			<!-- rar 系统没有定义类型，也没有自带的程序能打开；装了别的解压软件（Default 及以上）的话双击还是用它 -->
+			<key>CFBundleTypeName</key>
+			<string>RAR 压缩包</string>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>LSHandlerRank</key>
+			<string>Alternate</string>
+			<key>CFBundleTypeExtensions</key>
+			<array>
+				<string>rar</string>
+			</array>
+		</dict>
 	</array>
 </dict>
 </plist>

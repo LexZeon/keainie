@@ -10,7 +10,7 @@ import UniformTypeIdentifiers
 
 let exeType = UTType("com.microsoft.windows-executable")!
 /// 「选择程序…」里能选的类型（和 Info.plist 里声明的一样）。
-let openableTypes = [exeType] + ["msi", "msp", "bat", "cmd", "lnk", "chm", "iso"].compactMap { UTType(filenameExtension: $0) }
+let openableTypes = [exeType] + ["msi", "msp", "bat", "cmd", "lnk", "chm", "iso", "zip", "7z", "rar"].compactMap { UTType(filenameExtension: $0) }
 
 /// 包里自带的 keainie 命令行（Contents/Helpers/keainie）。开发时可以用环境变量 KEAINIE_CLI 指定别的。
 func cliURL() -> URL {

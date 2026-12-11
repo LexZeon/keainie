@@ -1,7 +1,7 @@
 //! `keainie open <文件>`：给一个 exe，自动选环境和图形后端，第一次用时自动装运行时和 DXMT，然后运行
 //! （B50a，ADR 0047）。双击 exe（Keainie.app）背后就是这个命令。
 //! 也能打开 .msi、.msp（msiexec）、.bat、.cmd（交给 Wine，ADR 0054）、.chm（hh）和环境里的快捷方式 .lnk（B50c，ADR 0053）；
-//! 光盘映像 .iso 先挂载，再运行光盘的安装程序（ADR 0057）；
+//! 光盘映像 .iso 先挂载，再运行光盘的安装程序（ADR 0057）；压缩包 .zip .7z .rar 解压到旁边再运行里面的程序（ADR 0059）；
 //! 不能运行的类型（驱动、商店应用包、屏幕保护程序……）用人话说明原因。
 //!
 //! 选环境：程序就在某个环境里的，用那个环境；以前用 open 打开过的，用当时新建的环境；
@@ -14,6 +14,7 @@ use keainie_core::lnk::{self, Shortcut};
 use keainie_core::pe::{self, Exe, Inspection};
 use keainie_core::{env, winpath, EnvConfig, GraphicsBackend, Home, Runtime};
 
+use crate::archive::{self, Unpacked};
 use crate::disc::{self, Disc};
 use serde::Serialize;
 
@@ -36,6 +37,8 @@ pub enum Kind {
     Lnk,
     /// 光盘映像：只读挂载，运行 autorun.inf 指定的程序或者 setup.exe（Wine 自己把它接成光驱盘）
     Iso,
+    /// 压缩包（.zip .7z .rar）：解压到旁边的文件夹，运行里面的程序
+    Archive,
 }
 
 /// 按扩展名分类；不能运行的说明原因。
@@ -49,6 +52,7 @@ pub fn kind_of(path: &Path) -> Result<Kind> {
         "chm" => Kind::Chm,
         "lnk" => Kind::Lnk,
         "iso" => Kind::Iso,
+        "zip" | "7z" | "rar" => Kind::Archive,
         "scr" => bail!(
             "这是屏幕保护程序（.scr）。它其实就是 exe，常被用来伪装病毒，所以不直接打开；\
              确定来源可靠的话，用 keainie run <环境> <文件> /s 运行"
@@ -62,9 +66,11 @@ pub fn kind_of(path: &Path) -> Result<Kind> {
         }
         "reg" => bail!("注册表文件（.reg）还不能直接打开：导入前要先给你看里面改了什么，这一步还没做"),
         "img" => bail!("这是 .img 映像，格式不一定是光盘映像：先在访达里双击试着挂载，挂上了再打开里面的 setup.exe"),
-        "zip" | "7z" | "rar" | "cab" => bail!("压缩包还不能直接打开：先解压，再打开里面的 exe"),
+        "cab" => bail!("这是 Windows 的 .cab 压缩包，一般是驱动、系统更新或者安装程序自己用的组件，不能单独打开"),
         "" => bail!("{} 没有扩展名，不知道是什么文件", path.display()),
-        other => bail!("不认识 .{other} 文件：Keainie 能打开 .exe、.msi、.msp、.bat、.cmd、.lnk、.chm、.iso"),
+        other => bail!(
+            "不认识 .{other} 文件：Keainie 能打开 .exe、.msi、.msp、.bat、.cmd、.lnk、.chm、.iso、.zip、.7z、.rar"
+        ),
     })
 }
 
@@ -97,6 +103,9 @@ pub struct Plan {
     /// 光盘映像挂载在哪里、运行光盘上的哪个程序。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub disc: Option<Disc>,
+    /// 压缩包解压到哪里、运行里面的哪个程序。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub archive: Option<Unpacked>,
 }
 
 /// 实际要运行的命令。
@@ -107,8 +116,9 @@ pub struct Launch {
     pub cwd: Option<PathBuf>,
 }
 
-/// 看文件、选环境，不改任何东西（光盘映像例外：要先只读挂载，才能看光盘上有什么）。
-pub fn plan(home: &Home, path: &Path) -> Result<Plan> {
+/// 看文件、选环境，不改任何东西。例外：光盘映像要先只读挂载，才能看光盘上有什么；
+/// 压缩包在 `unpack` 时解压（`--dry-run` 只看目录）。
+pub fn plan(home: &Home, path: &Path, unpack: bool) -> Result<Plan> {
     let program = path.canonicalize().with_context(|| format!("找不到 {}", path.display()))?;
     if !program.is_file() {
         bail!("{} 不是文件", program.display());
@@ -116,7 +126,7 @@ pub fn plan(home: &Home, path: &Path) -> Result<Plan> {
     let kind = kind_of(&program)?;
     let mut notes = Vec::new();
     let inside = env_containing(home, &program);
-    let (mut shortcut, mut target, mut disc) = (None, None, None);
+    let (mut shortcut, mut target, mut disc, mut unpacked) = (None, None, None, None);
     let inspection = match kind {
         Kind::Exe => {
             if is_dos_com(&program) {
@@ -182,6 +192,32 @@ pub fn plan(home: &Home, path: &Path) -> Result<Plan> {
             disc = Some(d);
             Some(i)
         }
+        Kind::Archive => {
+            let u = archive::unpack(&program, unpack)?;
+            let inspection = match (&u.program, u.extracted) {
+                (Some(p), true) => {
+                    let i = pe::inspect(p)?;
+                    notes.push(format!("解压在 {}", u.dest.display()));
+                    Some(i)
+                }
+                (Some(p), false) => {
+                    notes.push(format!("会先解压到 {}，再运行 {}", u.dest.display(), p.display()));
+                    None
+                }
+                (None, true) => {
+                    // 定不下来运行哪个：打开文件夹让用户自己选
+                    let _ = std::process::Command::new("/usr/bin/open").arg(&u.dest).status();
+                    bail!("{}", ambiguous(&u, false));
+                }
+                (None, false) => {
+                    notes.push(ambiguous(&u, true));
+                    None
+                }
+            };
+            target = u.program.clone();
+            unpacked = Some(u);
+            inspection
+        }
     };
     let pe = inspection.as_ref().map(refuse).transpose()?;
     let apis = inspection.as_ref().map(|i| i.graphics_apis.clone()).unwrap_or_default();
@@ -212,8 +248,11 @@ pub fn plan(home: &Home, path: &Path) -> Result<Plan> {
         }
     }
 
+    // 压缩包按解压出来的程序记（以后直接双击那个程序也用同一个环境）
+    let key = if kind == Kind::Archive { target.clone() } else { Some(program.clone()) };
     let found = inside.map(|cfg| (cfg, "inside-env")).or_else(|| {
-        env::list(home).0.into_iter().find(|c| c.opened_from.as_deref() == Some(&program)).map(|c| (c, "opened-before"))
+        let key = key.as_deref()?;
+        env::list(home).0.into_iter().find(|c| c.opened_from.as_deref() == Some(key)).map(|c| (c, "opened-before"))
     });
     let dotnet = pe.is_some_and(|p| p.dotnet);
     let host = keainie_core::HostInfo::probe(home.root());
@@ -248,6 +287,7 @@ pub fn plan(home: &Home, path: &Path) -> Result<Plan> {
                 shortcut,
                 target,
                 disc,
+                archive: unpacked,
             }
         }
         None => {
@@ -257,8 +297,13 @@ pub fn plan(home: &Home, path: &Path) -> Result<Plan> {
                 bail!("要先装 Rosetta 2：请用户本人在「终端」里运行 softwareupdate --install-rosetta（要同意苹果的许可协议）");
             }
             Plan {
-                // 光盘的安装程序的产品名常是 InstallShield 这类通用名字，用映像的文件名
-                env: new_env_name(home, &program, inspection.as_ref().filter(|_| kind != Kind::Iso)),
+                // 光盘的安装程序的产品名常是 InstallShield 这类通用名字，用映像的文件名；
+                // 压缩包也用文件名，预览（还没解压、读不了程序）和真正运行时取的名字一样
+                env: new_env_name(
+                    home,
+                    &program,
+                    inspection.as_ref().filter(|_| !matches!(kind, Kind::Iso | Kind::Archive)),
+                ),
                 program,
                 kind,
                 env_state: "create",
@@ -273,6 +318,7 @@ pub fn plan(home: &Home, path: &Path) -> Result<Plan> {
                 shortcut,
                 target,
                 disc,
+                archive: unpacked,
             }
         }
     };
@@ -300,6 +346,10 @@ impl Plan {
                 let d = self.disc.as_ref().context("没有光盘的内容")?;
                 Launch { program: utf8(&d.program)?, args: d.args.clone(), cwd: Some(d.mount.clone()) }
             }
+            Kind::Archive => {
+                let p = self.target.as_deref().context("压缩包里没有定下来要运行的程序")?;
+                Launch { program: utf8(p)?, args: vec![], cwd: None }
+            }
             Kind::Lnk => {
                 let s = self.shortcut.as_ref().context("没有快捷方式的内容")?;
                 let target = self.target.as_deref().context("没有快捷方式指向的程序")?;
@@ -323,6 +373,20 @@ fn shortcut_target(home: &Home, cfg: &EnvConfig, link: &Path, s: &Shortcut) -> R
         (None, None) => bail!("读不出这个快捷方式指向哪里（可能是安装程序建的「通告式」快捷方式）"),
     };
     mac.canonicalize().with_context(|| format!("快捷方式指向的 {} 不存在", s.target.as_deref().unwrap_or("程序")))
+}
+
+/// 压缩包里定不下来运行哪个程序时的说明。`preview`：还没解压。
+fn ambiguous(u: &Unpacked, preview: bool) -> String {
+    let d = u.dest.display();
+    let what = match u.candidates.len() {
+        0 => "里面没有 Windows 程序（exe）".to_string(),
+        n => format!("里面有 {n} 个程序（{}），双击你要运行的那个", u.candidates.join("、")),
+    };
+    if preview {
+        format!("会解压到 {d}，再在访达里打开这个文件夹：{what}")
+    } else {
+        format!("解压到了 {d}，已在访达里打开：{what}")
+    }
 }
 
 /// .com 文件没有 MZ 头：DOS 程序（有 MZ 头的按 exe 检查）。
@@ -361,7 +425,9 @@ pub fn prepare(home: &Home, plan: &mut Plan, quiet: bool) -> Result<()> {
             println!("新建环境 {}（约 10 秒）……", plan.env);
         }
         let graphics = plan.graphics.id();
-        super::create_env(home, &plan.env, &["--graphics", graphics], Some(plan.program.clone()))?;
+        // 压缩包记解压出来的程序：以后直接双击它也用这个环境
+        let from = if plan.kind == Kind::Archive { plan.target.clone() } else { Some(plan.program.clone()) };
+        super::create_env(home, &plan.env, &["--graphics", graphics], from)?;
         plan.env_state = "created";
     }
     Ok(())
@@ -383,6 +449,12 @@ pub fn print_plan(plan: &Plan) {
             plan.disc.as_ref().map(|d| d.program.display().to_string()).unwrap_or_default(),
             describe(i)
         ),
+        (Kind::Archive, Some(i)) => format!(
+            "压缩包 → {}，{}",
+            plan.target.as_ref().map(|t| t.display().to_string()).unwrap_or_default(),
+            describe(i)
+        ),
+        (Kind::Archive, None) => "压缩包（还没解压）".to_string(),
         (_, Some(i)) => describe(i),
         (_, None) => "?".to_string(),
     };
@@ -541,6 +613,9 @@ mod tests {
         assert_eq!(k("/a/help.chm").unwrap(), Kind::Chm);
         assert_eq!(k("/a/Steam.lnk").unwrap(), Kind::Lnk);
         assert_eq!(k("/a/Game Disc.ISO").unwrap(), Kind::Iso);
+        for a in ["/a/g.zip", "/a/g.7Z", "/a/g.rar"] {
+            assert_eq!(k(a).unwrap(), Kind::Archive);
+        }
         for (name, why) in [
             ("x.scr", "屏幕保护"),
             ("x.dll", "DLL"),
@@ -549,7 +624,7 @@ mod tests {
             ("x.msix", "Store"),
             ("x.reg", "注册表"),
             ("x.img", "映像"),
-            ("x.zip", "压缩包"),
+            ("x.cab", "cab"),
             ("x.txt", "不认识 .txt"),
             ("README", "没有扩展名"),
         ] {
@@ -575,6 +650,7 @@ mod tests {
             shortcut: None,
             target: None,
             disc: None,
+            archive: None,
         };
         // 不存在的前缀：按默认的 Z: 换算
         let prefix = Path::new("/nonexistent-keainie-prefix");
@@ -622,6 +698,12 @@ mod tests {
             (l.program.as_str(), l.args.clone(), l.cwd),
             ("/Volumes/GAMEDISC/Setup/SETUP.EXE", vec!["/auto".to_string()], Some(PathBuf::from("/Volumes/GAMEDISC")))
         );
+        // 压缩包：运行解压出来的程序，在它所在的文件夹
+        let mut p = plan(Kind::Archive, "/Users/a/Downloads/Game.7z");
+        assert!(p.launch(prefix).is_err(), "还没定下来运行哪个程序");
+        p.target = Some("/Users/a/Downloads/Game/Game.exe".into());
+        let l = p.launch(prefix).unwrap();
+        assert_eq!((l.program.as_str(), l.args.len(), l.cwd), ("/Users/a/Downloads/Game/Game.exe", 0, None));
     }
 
     #[test]
