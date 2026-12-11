@@ -1,6 +1,7 @@
 # 待办
 
 每轮取「收益÷工作量」最高、而且没被别的项卡住的一项。收益和工作量都按 1～5 估。
+例外（ADR 0045）：用户明确说是「重点」的需求（现在是 B50a～B50c，双击 exe 自动运行）排在比值更高的小项前面；关系到程序崩溃的风险项（B51）再排在它前面。
 做完的移到最下面「已完成」，附提交号。同一项失败 3 次，写进 `docs/stuck/` 再换下一项。
 
 | 编号 | 项 | 收益 | 工作量 | 比值 | 状态 |
@@ -13,9 +14,10 @@
 | B56 | `env set --runtime` 从新版换回旧版（wineboot 不会降级）时提示或要求 `--force`；顺带把 main.rs 里跑到 apply_env_set 上面的注释挪回去（顾问 4） | 3 | 1 | 3.0 | 待做 |
 | B57 | Gcenx 的构建在 AGENTS.md、pins.rs、README 里改叫「社区维护、WineHQ 维基指向的构建」，不叫「官方」（顾问 4） | 3 | 1 | 3.0 | 待做 |
 | B58 | CI 加固：smoke.yml、ci.yml 加 `permissions: contents: read`，wine.yml、dxmt.yml 的写权限只给发布那一步；checkout 钉到提交哈希；cargo-deny 加 advisories、bans；加 rust-toolchain.toml；upload-artifact 把源码包一起上传（公开仓库的 Actions 产物也算分发）（顾问 4） | 4 | 2 | 2.0 | 待做 |
-| B50 | **双击 exe 自动运行（用户的重点需求）**：`keainie open <文件> [--json]`，所有入口（Mac 应用、MCP 的 open 工具）都调它。第一步：净室 PE 解析（按公开的 PE/COFF 规范：架构、GUI/控制台、导入表 d3d9/11/12、mscoree、产品名和图标、Inno/NSIS/MSI 安装包），按类型分派（.msi `msiexec /i`、.msp `/p`、.bat/.cmd `cmd /c`、.lnk 按 MS-SHLLINK、.chm `hh`、.reg 先给人看再确认、.scr 默认不运行、.appx/.msix/.dll/.sys/.inf 用人话说明为什么不能运行），发现 EasyAntiCheat/BattlEye 直接说不支持，第一次用时自动装运行时、建环境（顾问 1） | 5 | 3 | 1.7 | 待做 |
-| B59 | Keainie.app：Info.plist 声明 .exe .msi .bat .cmd .lnk .msp（zip、iso、url 只进右键菜单，不抢默认打开方式），双击显示进度窗口，调 `keainie open`；设为默认打开方式要用户在系统弹窗里确认（写进 NEEDS_YOU）。依赖 B50 | 5 | 4 | 1.3 | 等 B50 |
-| B60 | 安装包按产品名建环境，装完在 ~/Applications/Keainie/ 下生成 Mac 应用入口（图标从 exe 里取），图形后端按导入表选；.iso 用 hdiutil 挂载找 setup，压缩包里的 exe「解压并运行」。依赖 B50 | 4 | 3 | 1.3 | 等 B50 |
+| B50a | **双击 exe 自动运行，第一步（用户的重点需求，先做）**：净室 PE 解析（按公开的 PE/COFF 规范：架构、GUI/控制台、导入表 d3d9/11/12、mscoree、产品名、Inno/NSIS/MSI 安装包），`keainie open <exe> [--json]`：自动选环境或新建环境、按导入表选图形后端，第一次用时自动装运行时；发现 EasyAntiCheat/BattlEye 直接说不支持；MCP 加 open 工具（顾问 1） | 5 | 2 | 2.5 | 待做（B51 之后） |
+| B50c | 双击 exe 第三步：其他类型的分派（.msi `msiexec /i`、.msp `/p`、.bat/.cmd `cmd /c`、.lnk 按 MS-SHLLINK、.chm `hh`、.reg 先给人看再确认、.scr 默认不运行、.iso 用 hdiutil 挂载找 setup、压缩包里的 exe 解压并运行、.appx/.msix/.dll/.sys/.inf 用人话说明为什么不能运行）。依赖 B50a | 4 | 2 | 2.0 | 等 B50a |
+| B50b | **双击 exe 第二步**：Keainie.app：Info.plist 声明 .exe .msi .bat .cmd .lnk .msp（zip、iso、url 只进右键菜单，不抢默认打开方式），双击显示进度窗口，调 `keainie open`；设为默认打开方式要用户在系统弹窗里确认（写进 NEEDS_YOU）。依赖 B50a | 5 | 4 | 1.3 | 等 B50a |
+| B60 | 安装包按产品名建环境，装完在 ~/Applications/Keainie/ 下生成 Mac 应用入口（图标从 exe 里取），图形后端按导入表选；.iso 用 hdiutil 挂载找 setup，压缩包里的 exe「解压并运行」。依赖 B50a | 4 | 3 | 1.3 | 等 B50a |
 | B61 | 新环境不再整盘映射 `Z:`，只映射 exe 所在的文件夹和一个共享文件夹（写 ADR；`keainie open` 要跟着改）（顾问 1） | 4 | 2 | 2.0 | 待做 |
 | B62 | 用户看得见的 CrossOver、CodeWeavers 字样（`wine --version`、版本资源、注册表键名、窗口标题、崩溃对话框）换成中性说法，来源说明只留在 SOURCE.txt 和文档里（LEGAL.md 承诺不用 CrossOver 商标）（顾问 3b） | 4 | 3 | 1.3 | 待做 |
 | B63 | 出错时用人话说明原因；`keainie diagnose` 打包日志（脱敏）（顾问 1） | 3 | 2 | 1.5 | 待做 |

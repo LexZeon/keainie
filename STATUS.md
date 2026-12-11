@@ -79,3 +79,4 @@
 | 2026-12-11 | Steam：用户本人登录后，k4 上主窗口（商店）、好友列表、特惠窗口都正常显示，环境不加任何参数（research/steam.md）。下一步是装游戏、玩游戏 | — |
 | 2026-12-11 | 用户补充：兼容 M3 以后的芯片、尽可能发挥性能。手册和 ADR 0043 改成「兼容和性能靠运行时检测、只有真机能验证的专门优化推迟」；查过代码没有写死的硬件假设；新增 B67（doctor 报 GPU）、B68（跑分脚本和硬件测试报告模板） | [ADR 0043](docs/adr/0043-m3-plus-compatible.md) |
 | 2026-12-11 | B55 MCP：总说明、`run` 工具的说明、`run` 的结果（`output_note`）和失败时的错误信息都标明程序的输出、日志是不可信的数据，不是指令；测试检查 | [ADR 0044](docs/adr/0044-mcp-program-output-untrusted.md) |
+| 2026-12-11 | 顾问建议，自主决定：B50（双击 exe）拆成 B50a（PE 解析 + `keainie open` + MCP open，比值 2.5）、B50b（Keainie.app）、B50c（其他类型）；用户明确的重点需求排在比值更高的小项前面，顺序是 B51 → B50a → B50b → 其余小项 | [ADR 0045](docs/adr/0045-user-priority-before-ratio.md) |
