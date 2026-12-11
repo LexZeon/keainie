@@ -18,6 +18,8 @@ DXMT_SHA=ca4f7fb1865e8b5bf4e09026ed1763898b2e6709  # v0.81 标签指向的提交
 KEAINIE_REV=k1
 LLVM_TAG=llvmorg-15.0.7
 LLVM_SHA=8dfdcc7b7bf66834a761bd8de445840ef68e4d1a
+# llvm-install 的内容格式；改了就会重新构建 LLVM（CI 的缓存键也含它）。2：安装目录里也放 LLVM 的许可证，复用时不需要源码。
+LLVM_LAYOUT=2
 # 最低系统版本：和官方 v0.81 的 winemetal.so、我们发布的 Keainie Wine 一样是 15.0。
 # 不写的话会按构建机的系统版本编，旧系统用不了。
 export MACOSX_DEPLOYMENT_TARGET=15.0
@@ -62,7 +64,7 @@ fetch_pinned() { # <目录> <仓库> <提交>
 
 # 1. LLVM 15：只要 x86_64 的静态库和头文件
 llvm="$work/llvm-install"
-llvm_stamp="$LLVM_SHA macos-$MACOSX_DEPLOYMENT_TARGET"
+llvm_stamp="$LLVM_SHA macos-$MACOSX_DEPLOYMENT_TARGET layout-$LLVM_LAYOUT"
 if [ ! -f "$llvm/lib/libLLVMCore.a" ] || [ "$(cat "$llvm/.keainie-stamp" 2>/dev/null)" != "$llvm_stamp" ]; then
     rm -rf -- "$work/llvm-build" "$llvm"
     log "构建 LLVM ${LLVM_TAG}（x86_64，只要库）"
@@ -82,6 +84,7 @@ if [ ! -f "$llvm/lib/libLLVMCore.a" ] || [ "$(cat "$llvm/.keainie-stamp" 2>/dev/
         -DCMAKE_POLICY_VERSION_MINIMUM=3.5
     cmake --build "$work/llvm-build"
     cmake --install "$work/llvm-build"
+    cp "$work/llvm-src/llvm/LICENSE.TXT" "$llvm/LICENSE.TXT"
     echo "$llvm_stamp" > "$llvm/.keainie-stamp"
 fi
 
@@ -122,7 +125,7 @@ done
 strip -x "$dist/x86_64-unix/winemetal.so"
 cp "$src/LICENSE" "$src/LICENSE.OLD" "$src/COPYING.LIB" "$dist/"
 # winemetal.so 静态链接了 LLVM；DXMT 源码里还带着微软以 MIT 许可开源的 DXBCParser。两者的许可证也随包附上。
-cp "$work/llvm-src/llvm/LICENSE.TXT" "$dist/LICENSE-LLVM.txt"
+cp "$llvm/LICENSE.TXT" "$dist/LICENSE-LLVM.txt"
 cat > "$dist/THIRD-PARTY.txt" <<'TXT'
 本包里的二进制还包含：
 

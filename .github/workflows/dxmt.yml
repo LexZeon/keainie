@@ -34,8 +34,8 @@ jobs:
       - name: 构建工具
         run: brew install -q meson ninja cmake bison mingw-w64
 
-      - name: LLVM 缓存的键（LLVM 的提交和最低系统版本）
-        run: echo "LLVM_KEY=$(grep -E '^(LLVM_SHA|export MACOSX_DEPLOYMENT_TARGET)=' scripts/build-dxmt.sh | shasum | cut -c1-16)" >> "$GITHUB_ENV"
+      - name: LLVM 缓存的键（LLVM 的提交、最低系统版本和安装目录格式）
+        run: echo "LLVM_KEY=$(grep -E '^(LLVM_SHA|LLVM_LAYOUT|export MACOSX_DEPLOYMENT_TARGET)=' scripts/build-dxmt.sh | shasum | cut -c1-16)" >> "$GITHUB_ENV"
 
       - uses: actions/cache@v4
         with:
