@@ -433,9 +433,23 @@ fn real_main() -> Result<ExitCode> {
             if !json {
                 open::print_plan(&plan);
             }
+            // 只是预览、或者只准备环境时，这次挂上的光盘映像再推出：Keainie.app 先预览再弹确认框，
+            // 用户点取消的话不留一个盘；真正运行时会再挂上（顾问审查 b607a42）
+            let preview_disc =
+                plan.disc.as_ref().filter(|d| d.newly_mounted && (dry_run || no_launch)).map(|d| d.mount.clone());
+            let eject_preview = || {
+                if let Some(m) = &preview_disc {
+                    match disc::eject(m) {
+                        Ok(()) if !json => println!("（光盘映像是这次挂上的，已经推出；真正运行时会再挂上）"),
+                        Ok(()) => {}
+                        Err(e) => eprintln!("警告：{e:#}"),
+                    }
+                }
+            };
             if !dry_run {
-                open::prepare(&home, &mut plan, json)?;
+                open::prepare(&home, &mut plan, json).inspect_err(|_| eject_preview())?;
             }
+            eject_preview();
             if json {
                 println!("{}", serde_json::to_string_pretty(&plan)?);
             } else if !dry_run && !no_launch {

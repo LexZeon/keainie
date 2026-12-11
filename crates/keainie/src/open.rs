@@ -157,11 +157,23 @@ pub fn plan(home: &Home, path: &Path) -> Result<Plan> {
         }
         Kind::Chm => None,
         Kind::Iso => {
-            let d = disc::find_program(&disc::mount(&program)?)?;
-            if kind_of(&d.program).ok() != Some(Kind::Exe) {
-                bail!("光盘指定的安装程序不是 exe：{}。在访达里打开光盘，再打开里面的程序", d.program.display());
-            }
-            let i = pe::inspect(&d.program)?;
+            let (mount, newly_mounted) = disc::mount(&program)?;
+            // 找不到程序时光盘留着：错误信息让用户在访达里打开它
+            let d = Disc { newly_mounted, ..disc::find_program(&mount)? };
+            let checked = (|| {
+                if kind_of(&d.program).ok() != Some(Kind::Exe) {
+                    bail!("光盘指定的安装程序不是 exe：{}。在访达里打开光盘，再打开里面的程序", d.program.display());
+                }
+                let i = pe::inspect(&d.program)?;
+                refuse(&i)?;
+                Ok(i)
+            })();
+            // 不能运行（反作弊、ARM 程序……）：这次挂上的推出，不留一个用不上的盘
+            let i = checked.inspect_err(|_| {
+                if newly_mounted {
+                    let _ = disc::eject(&mount);
+                }
+            })?;
             notes.push(format!(
                 "光盘映像已挂载在 {}，Wine 里是一个光驱盘。装好以后不用了，在访达里推出；装到一半要下一张盘时，在访达里推出这张、双击下一张挂上",
                 d.mount.display()
@@ -603,6 +615,7 @@ mod tests {
             program: "/Volumes/GAMEDISC/Setup/SETUP.EXE".into(),
             args: vec!["/auto".into()],
             autorun: true,
+            newly_mounted: true,
         });
         let l = p.launch(prefix).unwrap();
         assert_eq!(

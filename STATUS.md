@@ -90,3 +90,4 @@
 | 2026-12-11 | B50d 启动器：keainie launcher 把环境里的程序做成 ~/Applications/Keainie 下的 Mac 应用，图标从 exe 里取（pe::icon）。实测记事本启动器点开能运行、环境删了会弹窗说明；给用户的 steam 环境建了「Steam（Windows）」（没有打开），聚焦搜索找得到 | [ADR 0055](docs/adr/0055-mac-launchers.md) |
 | 2026-12-11 | 顾问审查 52d28bd：launcher delete 先取消登记再移走，改用 /usr/bin/trash（和 env delete 一样，系统处理重名、能放回原处）。用系统启动的临时 App 实测：没有完全磁盘访问权限时 ls ~/.Trash 被挡，但 rename、trash、keainie launcher delete 都成功 | [ADR 0056](docs/adr/0056-launcher-delete-via-trash.md) |
 | 2026-12-11 | B50c 第二批 .iso：keainie open 只读挂载光盘映像，运行 autorun.inf 的 open= 或 setup.exe。实测 Wine 自己把它接成 D: 光驱（GetDriveType 5、卷标对），带 /auto 参数、当前目录 D:\；程序开着时在访达里换盘接到同一个 D:；Keainie.app 只在「打开方式」里 | [ADR 0057](docs/adr/0057-open-iso.md) |
+| 2026-12-11 | 顾问审查 b607a42：open --dry-run/--no-launch 结束时推出这次挂上的光盘（Keainie.app 确认框点取消不再留盘，实测确认框出来时盘已推出）；程序不能运行时也推出；测试 mounts_a_real_image 在 CI 的 macos-15 上实际挂载一次。防拷贝识别记成 B71 | [ADR 0058](docs/adr/0058-eject-after-preview.md) |

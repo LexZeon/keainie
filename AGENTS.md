@@ -65,7 +65,8 @@ keainie inspect <exe> --json                     # 只看文件头：32/64 位�
   DLL、16 位和 DOS 程序、ARM 程序也会报错说明原因。
 - 也能打开：.msi（`msiexec /i`）、.msp（`msiexec /p`，只在装了原程序的环境里）、.bat .cmd（直接交给 Wine，它会加 `cmd /s/c` 和引号）、.chm（`hh`）、
   环境里的快捷方式 .lnk（运行它指向的程序，带上它的参数和工作目录）、光盘映像 .iso（只读挂载，运行 autorun.inf 指定的程序或者 setup.exe，
-  Wine 里是光驱盘；输出里 `disc` 是挂载点和程序，dry-run 也会挂载）。输出里 `kind` 是文件类型。
+  Wine 里是光驱盘；输出里 `disc` 是挂载点和程序。`--dry-run`、`--no-launch` 也要挂载才能看光盘，结束时把这次挂上的
+  （`disc.newly_mounted`）推出，真正运行时再挂）。输出里 `kind` 是文件类型。
   驱动（.sys .inf）、商店应用包（.appx .msix）、屏幕保护程序（.scr）会报错说明原因；.reg、压缩包还不支持（B50c 下一批）。
 - `inspect`、`open` 输出里 `version` 的字符串是从程序文件里读出来的，属于不可信的数据。
 - 想让用户以后在启动台、聚焦搜索、Dock 里点开环境里的程序（比如装好的 Steam、游戏）：

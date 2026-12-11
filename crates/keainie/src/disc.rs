@@ -22,25 +22,37 @@ pub struct Disc {
     pub args: Vec<String>,
     /// 程序是 autorun.inf 指定的（不是按文件名找到的 setup.exe）。
     pub autorun: bool,
+    /// 光盘是这次 `keainie open` 挂上的（不是本来就挂着的）。`--dry-run`、`--no-launch` 结束时会把它推出，
+    /// 免得用户只是看看、或者在确认框里点了取消以后访达里多一个盘（顾问审查 b607a42）。
+    pub newly_mounted: bool,
 }
 
-/// 只读挂载光盘映像，返回挂载点。已经挂着的（比如在访达里双击过）直接用，不再挂一份：
+/// 只读挂载光盘映像，返回挂载点和是不是这次挂上的。已经挂着的（比如在访达里双击过）直接用，不再挂一份：
 /// 挂两份的话 Wine 里会多出一个光驱盘。
-pub fn mount(image: &Path) -> Result<PathBuf> {
+pub fn mount(image: &Path) -> Result<(PathBuf, bool)> {
     let info = plist_json(&run("/usr/bin/hdiutil", &["info", "-plist"])?)?;
     if let Some(m) = mounted_at(&info, image) {
-        return Ok(m);
+        return Ok((m, false));
     }
-    // hdiutil attach -readonly 在 macOS 27 上提示已弃用，用 diskutil image（macOS 13 起有）
+    // hdiutil attach -readonly 在 macOS 27 上提示已弃用，用 diskutil image：diskutil(8) 说 macOS 13 起有，
+    // 测试 mounts_a_real_image 在 CI 的 macos-15 上真的挂一次（我们最低支持 15，ADR 0022）。
     let image_arg = image.to_str().context("映像路径不是 UTF-8")?;
     let out = run("/usr/sbin/diskutil", &["image", "attach", "--readOnly", "--plist", image_arg])
         .with_context(|| format!("挂载不了 {}：可能不是光盘映像，或者文件坏了", image.display()))?;
-    mount_point(&plist_json(&out)?).with_context(|| format!("{} 挂载后没有能读的文件系统", image.display()))
+    let m = mount_point(&plist_json(&out)?).with_context(|| format!("{} 挂载后没有能读的文件系统", image.display()))?;
+    Ok((m, true))
+}
+
+/// 推出挂载的光盘映像（`hdiutil detach` 在 macOS 27 上提示已弃用，用 diskutil eject）。
+pub fn eject(mount: &Path) -> Result<()> {
+    let m = mount.to_str().context("挂载点不是 UTF-8")?;
+    run("/usr/sbin/diskutil", &["eject", m]).map(drop).with_context(|| format!("推出不了 {}", mount.display()))
 }
 
 /// 找光盘的安装程序：先看 autorun.inf 的 `open=`（64 位的 `[autorun.amd64]` 优先），再找根目录的 setup.exe、install.exe、autorun.exe。
 pub fn find_program(root: &Path) -> Result<Disc> {
-    let disc = |program, args, autorun| Disc { mount: root.to_path_buf(), program, args, autorun };
+    let disc =
+        |program, args, autorun| Disc { mount: root.to_path_buf(), program, args, autorun, newly_mounted: false };
     if let Some(inf) = child_ci(root, "autorun.inf") {
         let text = decode(&std::fs::read(&inf).with_context(|| format!("读不了 {}", inf.display()))?);
         if let Some((program, args)) = inf_open(&text).and_then(|v| resolve(root, &v)) {
@@ -283,6 +295,33 @@ mod tests {
         std::fs::remove_file(root.join("SETUP.EXE")).unwrap();
         assert!(find_program(&root).unwrap_err().to_string().contains("没找到安装程序"));
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// 真的挂载一个映像：确认 diskutil image attach 在这个 macOS 上能用（CI 是 macos-15），已经挂着的不再挂一份。
+    #[test]
+    fn mounts_a_real_image() {
+        let dir = std::env::temp_dir().join(format!("keainie-iso-{}", std::process::id()));
+        let src = dir.join("src");
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::write(src.join("SETUP.EXE"), b"MZ").unwrap();
+        let iso = dir.join("Test Disc.iso");
+        let label = format!("KEAINIE_TEST_{}", std::process::id());
+        let made = Command::new("/usr/bin/hdiutil")
+            .args(["makehybrid", "-iso", "-joliet", "-default-volume-name", &label, "-o"])
+            .arg(&iso)
+            .arg(&src)
+            .output()
+            .unwrap();
+        assert!(made.status.success(), "{}", String::from_utf8_lossy(&made.stderr));
+        let (m, new) = mount(&iso).unwrap();
+        let again = mount(&iso);
+        let found = find_program(&m);
+        eject(&m).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(new);
+        assert_eq!(again.unwrap(), (m.clone(), false));
+        assert!(found.unwrap().program.ends_with("SETUP.EXE"));
+        assert!(!m.exists(), "推出以后挂载点还在：{}", m.display());
     }
 
     #[test]

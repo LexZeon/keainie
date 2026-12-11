@@ -61,3 +61,4 @@
 | [0055](0055-mac-launchers.md) | 启动器：把环境里的程序做成 Mac 应用 | 已采纳 |
 | [0056](0056-launcher-delete-via-trash.md) | 删启动器也用 /usr/bin/trash | 已采纳 |
 | [0057](0057-open-iso.md) | 打开光盘映像：挂载，运行光盘的安装程序 | 已采纳 |
+| [0058](0058-eject-after-preview.md) | 预览完推出这次挂上的光盘；CI 上真的挂载一次 | 已采纳 |

@@ -8,6 +8,7 @@
 |---|---|---|---|---|---|
 | B67 | `doctor` 的 `host` 报 GPU：型号、核数、支持的 Metal 版本（`system_profiler SPDisplaysDataType -json`），不同芯片的测试结果才能比（M3+ 手册） | 3 | 1 | 3.0 | 待做 |
 | B68 | `scripts/bench.sh`：跑冒烟和图形测试，输出带芯片信息、不含隐私的报告；GitHub「硬件测试报告」issue 模板，让有 M3 以后 Mac 的人能贡献结果（M3+ 手册） | 4 | 2 | 2.0 | 待做 |
+| B71 | 光盘防拷贝识别（顾问审查 b607a42）：打开 .iso 时看光盘上有没有 SafeDisc、SecuROM、StarForce 这类要靠 Windows 驱动的防拷贝的标记文件，有就提示「Wine 加载不了驱动，装得上但游戏可能启动不了」；只提示，不拒绝安装，绝不绕过（免 CD 补丁不在范围内，LEGAL.md）；标记文件名按公开资料逐个核实，不凭记忆 | 2 | 1 | 2.0 | 待做 |
 | B69 | 显卡逆向这条线（给 KosmicKrisp、Asahi 贡献）：按 docs/reverse-engineering-policy.md，只做黑盒（公开的 Metal API 测行为，Apple 的显卡相关程序一律不反汇编，ADR 0049），每开始一项先写 ADR；排在主线之后（用户同意，ADR 0048） | 3 | 5 | 0.6 | 等主线 |
 | B53 | 补丁 0003 把 ` --in-process-gpu` 加在命令行末尾，命令行里有 ` -- ` 时会失效：改成插在程序路径后面（注意带引号的路径），加测试；随下一个 Keainie Wine（顾问 3c） | 3 | 1 | 3.0 | 待做 |
 | B54 | LEGAL.md 补 GStreamer 一节：组件在用户机器上从官网下载、我们不分发，子包清单（不要 codecs-gpl）；codecs-restricted、libav 里有可能受专利限制的解码器，只在明确 install 时装，doctor 只提示；用 DYLD_PRINT_LIBRARIES 确认 libintl、glib 只加载一份（顾问 3d） | 3 | 1 | 3.0 | 待做 |
@@ -88,3 +89,4 @@
 - B50d 启动器：keainie launcher create/list/delete，把环境里的程序做成 ~/Applications/Keainie/<名字>.app（程序的图标、后台启动、失败弹窗），给用户的 steam 环境建了「Steam（Windows）」（ADR 0055）：本轮提交
 - 顾问审查 B50d：launcher delete 改用 /usr/bin/trash、先取消登记；实测没有完全磁盘访问权限时也能移进废纸篓（ADR 0056）：本轮提交
 - B50c 第二批 .iso：keainie open 挂载光盘映像（已挂着的直接用），运行 autorun.inf 指定的程序或 setup.exe，Wine 自己接成光驱盘；Keainie.app 在「打开方式」里认 .iso（ADR 0057）：本轮提交
+- 顾问审查 b607a42：预览和 --no-launch 结束时推出这次挂上的光盘、程序不能运行时也推出；加了在 CI（macos-15）上真的挂载映像的测试（ADR 0058）：本轮提交
