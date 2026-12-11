@@ -87,7 +87,8 @@ keainie inspect <exe> --json                     # 只看文件头：32/64 位�
 ```bash
 keainie env create <名字> [--runtime <id>]   # 重复运行不会破坏已有环境
 keainie env list --json
-keainie env set <名字> --runtime <id> --json   # 换运行时（要先 runtime install）；也可以 --graphics
+keainie env set <名字> --runtime <id> --json   # 换运行时（要先 runtime install）；也可以 --graphics。
+                                               # 换到 Wine 版本更低的会报错，--force 由用户自己决定，不要替用户加（ADR 0063）
 keainie env delete <名字> --json              # 先停掉里面的程序，再整个移到废纸篓（state：trashed / absent）
 keainie env set <名字> --avx on --json        # 向程序声明 AVX/AVX2（新环境默认 off）
 keainie env set <名字> --dpi 192 --json       # Windows 的 DPI（新环境默认 192；以前建的是 96，窗口和字只有一半大）

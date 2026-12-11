@@ -96,3 +96,4 @@
 | 2026-12-11 | 顾问审查 9651f0b（安全）：解压后把压缩包的「从网上下载」标记原样写到解出来的每一项上，压缩包里的 Mac 程序不再绕过 Gatekeeper；解压前查空间（4 MB 内存盘实测拒绝 11 MB 的包）；zip 代码页补上俄语、西欧、中欧等 | [ADR 0060](docs/adr/0060-archive-quarantine-and-space.md) |
 | 2026-12-11 | B50c 最后一批 .reg：keainie open 先列出会改什么、要注意的改动单独提醒，确认后用 Wine 的 reg import 导入已有的环境。实测 UTF-16 和 REGEDIT4 导入后 reg query 核对、三种选环境的方式、终端 y/N；Keainie.app 弹框截图看过（屏幕锁着，「导入」按钮没点过）。B50c 全部做完 | [ADR 0061](docs/adr/0061-open-reg.md) |
 | 2026-12-11 | 顾问审查 403777d（.reg）：有看不懂的行就不导入（Wine 可能照样执行，预览看不到）；预览带 sha256，没有终端时 --yes 要配 --expect-sha256，导入的是核对过的副本，MCP 的 confirm 要带 sha256；补几处自启动位置的提醒。实测预览后换文件被拒；屏幕解锁后在 Keainie.app 里实际点了「导入」，reg query 核对成功 | [ADR 0062](docs/adr/0062-reg-import-binding.md) |
+| 2026-12-11 | B56：env set --runtime 换到 Wine 版本更低的运行时要 --force。查证 wineboot 只看 wine.inf 时间戳是否相同、占位 DLL 不比版本直接覆盖；k1～k5、Gcenx 都是 wine-11.0，之间不拦。用报 wine-10.0 的假 wine 实测拦截和 --force | [ADR 0063](docs/adr/0063-runtime-downgrade.md) |

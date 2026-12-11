@@ -557,6 +557,23 @@ impl Runtime for WineRuntime {
     }
 }
 
+/// `wine --version` 的输出里的版本号：`wine-11.0` → `[11, 0]`，`wine-10.0 (Staging)`、`wine-11.0-rc2` 只取数字部分。
+/// 看不懂的返回 None（B56，ADR 0063）。
+pub fn wine_version(text: &str) -> Option<Vec<u32>> {
+    let rest = text.trim().strip_prefix("wine-")?;
+    let end = rest.find(|c: char| !(c.is_ascii_digit() || c == '.')).unwrap_or(rest.len());
+    let parts: Vec<u32> =
+        rest[..end].split('.').filter(|s| !s.is_empty()).map(|s| s.parse().ok()).collect::<Option<_>>()?;
+    (!parts.is_empty()).then_some(parts)
+}
+
+/// `a` 比 `b` 低（缺的位数当 0：10 和 10.0 一样）。
+pub fn version_lower(a: &[u32], b: &[u32]) -> bool {
+    let n = a.len().max(b.len());
+    let pad = |v: &[u32]| (0..n).map(|i| v.get(i).copied().unwrap_or(0)).collect::<Vec<_>>();
+    pad(a) < pad(b)
+}
+
 fn probe_version(entry: &Path) -> Result<String> {
     let out = Command::new(entry).arg("--version").stdin(Stdio::null()).output()?;
     let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
@@ -589,6 +606,23 @@ fn run_to_end(cmd: &mut Command, limit: Duration) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wine_versions() {
+        assert_eq!(wine_version("wine-11.0"), Some(vec![11, 0]));
+        assert_eq!(wine_version("wine-10.0 (Staging)\n"), Some(vec![10, 0]));
+        assert_eq!(wine_version("wine-11.0-rc2"), Some(vec![11, 0]));
+        assert_eq!(wine_version("wine-9.21"), Some(vec![9, 21]));
+        assert_eq!(wine_version("wine-8.0.2"), Some(vec![8, 0, 2]));
+        for bad in ["", "11.0", "wine-", "wine-x", "CrossOver 26"] {
+            assert_eq!(wine_version(bad), None, "{bad}");
+        }
+        assert!(version_lower(&[10, 0], &[11, 0]));
+        assert!(version_lower(&[9, 21], &[10]));
+        assert!(version_lower(&[8, 0], &[8, 0, 2]));
+        assert!(!version_lower(&[11], &[11, 0]) && !version_lower(&[11, 0], &[11]));
+        assert!(!version_lower(&[11, 0], &[10, 9]));
+    }
 
     #[test]
     fn env_vars_follow_config() {

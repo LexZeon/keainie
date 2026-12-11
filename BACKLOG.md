@@ -12,7 +12,6 @@
 | B69 | 显卡逆向这条线（给 KosmicKrisp、Asahi 贡献）：按 docs/reverse-engineering-policy.md，只做黑盒（公开的 Metal API 测行为，Apple 的显卡相关程序一律不反汇编，ADR 0049），每开始一项先写 ADR；排在主线之后（用户同意，ADR 0048） | 3 | 5 | 0.6 | 等主线 |
 | B53 | 补丁 0003 把 ` --in-process-gpu` 加在命令行末尾，命令行里有 ` -- ` 时会失效：改成插在程序路径后面（注意带引号的路径），加测试；随下一个 Keainie Wine（顾问 3c） | 3 | 1 | 3.0 | 待做 |
 | B54 | LEGAL.md 补 GStreamer 一节：组件在用户机器上从官网下载、我们不分发，子包清单（不要 codecs-gpl）；codecs-restricted、libav 里有可能受专利限制的解码器，只在明确 install 时装，doctor 只提示；用 DYLD_PRINT_LIBRARIES 确认 libintl、glib 只加载一份（顾问 3d） | 3 | 1 | 3.0 | 待做 |
-| B56 | `env set --runtime` 从新版换回旧版（wineboot 不会降级）时提示或要求 `--force`；顺带把 main.rs 里跑到 apply_env_set 上面的注释挪回去（顾问 4） | 3 | 1 | 3.0 | 待做 |
 | B57 | Gcenx 的构建在 AGENTS.md、pins.rs、README 里改叫「社区维护、WineHQ 维基指向的构建」，不叫「官方」（顾问 4） | 3 | 1 | 3.0 | 待做 |
 | B58 | CI 加固：smoke.yml、ci.yml 加 `permissions: contents: read`，wine.yml、dxmt.yml 的写权限只给发布那一步；checkout 钉到提交哈希；cargo-deny 加 advisories、bans；加 rust-toolchain.toml；upload-artifact 把源码包一起上传（公开仓库的 Actions 产物也算分发）（顾问 4） | 4 | 2 | 2.0 | 待做 |
 | B50e | Steam 每装好一个游戏（读 steamapps/appmanifest_*.acf，文本格式），在 ~/Applications/Keainie/ 下生成一个启动图标，启动台、聚焦搜索都能打开；启动走 Windows 版 Steam 的 `steam://rungameid/<appid>`，正版验证、成就、云存档照常。界面上写明：下载和更新在 Windows 版 Steam 里做，带反作弊的不支持，只能玩自己拥有的游戏。用 `keainie launcher`（ADR 0055）做：启动器的程序是 steam.exe 加参数 `steam://rungameid/<appid>`，图标取游戏 exe 的；launcher create 要先支持参数 | 5 | 2 | 2.5 | 待做 |
@@ -93,3 +92,4 @@
 - 顾问审查 9651f0b：解出来的文件带上压缩包的 quarantine（xattr -w -r -s）；解压前按 tar -tv 的大小查剩余空间；zip 代码页补上 866/852/850 等（ADR 0060）：本轮提交
 - B50c 最后一批 .reg：keainie open 先列出会改什么（开机自动运行、调试器、服务、Wine 设置等单独提醒），只导入已有的环境（--env、所在环境、旁边程序的环境），终端里问 y/N、没有终端要 --yes；MCP 先预览、confirm 后导入；Keainie.app 弹框确认，环境不预选（ADR 0061）：本轮提交。B50c 全部做完
 - 顾问审查 403777d：.reg 有看不懂的行就不导入；预览带 sha256，--yes 要 --expect-sha256，导入核对过的副本；MCP confirm 要带 sha256；补 Active Setup、ShellExecuteHooks、BHO、KnownDLLs 等提醒；Keainie.app 的「导入」实际点过（ADR 0062）：本轮提交
+- B56：env set --runtime 换到 Wine 版本更低的运行时要 --force（wineboot 发现 wine.inf 不一样就重跑，旧版会覆盖占位 DLL、留下新版才有的 DLL 的占位文件）；同版本的构建之间不拦；MCP 不传 --force（ADR 0063）：本轮提交

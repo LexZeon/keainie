@@ -30,8 +30,8 @@ Keainie（可爱捏）：在 Apple 芯片的 Mac 上运行 Windows 游戏和软�
                     [--shell on|off] [--username <名字>]
                                           新建一个隔离环境（一个游戏或启动器一份）；Retina 和 DPI 按主屏定；
                                           Windows 用户名默认 user（运行时支持时；以后不能改，用户目录里有存档）
-  keainie env set <名字> [--graphics <后端>] [--runtime <id>] [--avx on|off] [--retina on|off] [--dpi <96～480>]
-                  [--shell on|off] [--json]
+  keainie env set <名字> [--graphics <后端>] [--runtime <id> [--force]] [--avx on|off] [--retina on|off]
+                  [--dpi <96～480>] [--shell on|off] [--json]
                                           改环境的图形后端、运行时（要先装好）、是否向程序声明 AVX/AVX2、Retina 或 DPI。
                                           --avx 新环境默认 off：程序走 SSE 代码，在 Rosetta 下快得多（.NET 浮点快 79%，
                                           x264 编码快 38%）；程序报「需要 AVX」「CPU 不支持」时改成 on
@@ -41,6 +41,8 @@ Keainie（可爱捏）：在 Apple 芯片的 Mac 上运行 Windows 游戏和软�
                                           不白白多画 4 倍像素）；换了主屏时可以改，一般和 --dpi 一起改。下次启动程序时生效
                                           --shell 默认 off；on 时屏幕底部出一条 Windows 任务栏（开始菜单里是装好的程序，
                                           运行中的程序有按钮），程序都关掉后它也退出。下次启动程序时生效
+                                          --runtime 换到 Wine 版本更低的运行时要加 --force：Wine 会用旧版把环境重写一遍，
+                                          可能出怪问题，想用旧版最好新建环境
   keainie env delete <名字> [--force] [--json]
                                           删除环境：先停掉里面的程序，再整个移到废纸篓（可以在访达里放回）；
                                           运行时不可用、没法确认程序都停了时要加 --force
@@ -222,9 +224,16 @@ fn real_main() -> Result<ExitCode> {
                 None => None,
             };
             // 运行时必须已经装好、在这台机器上能用；不能用就报错，不改配置。
+            let force = rest.contains(&"--force");
             let runtime = match opt(rest, "--runtime")? {
                 Some(id) => {
                     let rt = pick_runtime(&home, Some(id))?;
+                    if id != cfg.runtime {
+                        let old = pick_runtime(&home, Some(&cfg.runtime)).ok();
+                        if let Some(note) = check_downgrade(&cfg, old.as_ref().map(|o| o.info()), rt.info(), force)? {
+                            eprintln!("警告：{note}");
+                        }
+                    }
                     check_username(&rt, &cfg)?;
                     check_profile(&rt, &cfg, &EnvConfig::prefix_dir(&dir))?;
                     Some(rt.info().id.clone())
@@ -541,6 +550,39 @@ fn check_shell(rt: &keainie_wine::WineRuntime, cfg: &EnvConfig) -> Result<()> {
         );
     }
     Ok(())
+}
+
+/// 换到 Wine 版本更低的运行时要 `--force`（B56，ADR 0063）。wineboot 发现 wine.inf 和上次不一样（不分新旧）就用这份
+/// wine.inf 把环境更新一遍：Wine 自带的占位 DLL 整个换成旧的，新版才有的 DLL 留下旧版加载不了的占位文件，
+/// 新版写进注册表的设置旧版不一定认。同一个 Wine 版本的不同构建（k1～k5、Gcenx 的 11.0）之间换不拦。
+/// 原来的运行时没装、或者版本看不懂时比不了，放行。返回 `--force` 时要打印的提醒。
+fn check_downgrade(
+    cfg: &EnvConfig,
+    old: Option<&keainie_core::RuntimeInfo>,
+    new: &keainie_core::RuntimeInfo,
+    force: bool,
+) -> Result<Option<String>> {
+    let Some(old) = old else { return Ok(None) };
+    let (Some(from), Some(to)) = (keainie_wine::wine_version(&old.version), keainie_wine::wine_version(&new.version))
+    else {
+        return Ok(None);
+    };
+    if !keainie_wine::version_lower(&to, &from) {
+        return Ok(None);
+    }
+    let what = format!(
+        "环境 {} 现在用的运行时 {}（{}）比 {}（{}）的 Wine 新。换回旧版时 Wine 会用旧版的 wine.inf 把环境重写一遍：\
+         Wine 自带的 DLL 换成旧的，新版才有的 DLL 留下旧版加载不了的占位文件，新版写的设置旧版不一定认，程序可能出怪问题",
+        cfg.name,
+        old.id,
+        old.version.trim(),
+        new.id,
+        new.version.trim()
+    );
+    if !force {
+        bail!("{what}。想用旧版最好新建一个环境；确定要换，加 --force");
+    }
+    Ok(Some(what))
 }
 
 /// 环境的 Windows 用户名不是 crossover 时，运行时要能按环境设用户名（补丁 0005）。否则换过去以后
@@ -892,6 +934,35 @@ fn unix_millis() -> u128 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn runtime_downgrade_needs_force() {
+        let info = |id: &str, version: &str| keainie_core::RuntimeInfo {
+            id: id.into(),
+            kind: keainie_core::RuntimeKind::Wine,
+            version: version.into(),
+            entry: "/x/wine".into(),
+            archs: vec!["x86_64".into()],
+            needs_rosetta: true,
+            source: "official:x".into(),
+            features: Default::default(),
+        };
+        let cfg = EnvConfig::new("game", "k5").unwrap();
+        let (k5, k4, gcenx) = (info("k5", "wine-11.0"), info("k4", "wine-11.0"), info("gcenx", "wine-11.0"));
+        let old = info("w10", "wine-10.0 (Staging)");
+        // 同一个 Wine 版本的不同构建之间、换到新版：不拦
+        for (from, to) in [(&k5, &k4), (&k5, &gcenx), (&old, &k5)] {
+            assert_eq!(check_downgrade(&cfg, Some(from), to, false).unwrap(), None);
+        }
+        // 换回旧版：不带 --force 报错并说明原因，带了放行但要提醒
+        let e = check_downgrade(&cfg, Some(&k5), &old, false).unwrap_err().to_string();
+        assert!(e.contains("wine.inf") && e.contains("--force") && e.contains("wine-10.0"), "{e}");
+        let note = check_downgrade(&cfg, Some(&k5), &old, true).unwrap().unwrap();
+        assert!(note.contains("k5") && !note.contains("--force"));
+        // 原来的运行时没装、版本看不懂：比不了，放行
+        assert_eq!(check_downgrade(&cfg, None, &old, false).unwrap(), None);
+        assert_eq!(check_downgrade(&cfg, Some(&info("x", "CrossOver")), &old, false).unwrap(), None);
+    }
 
     #[test]
     fn programs_start_in_their_own_folder() {
