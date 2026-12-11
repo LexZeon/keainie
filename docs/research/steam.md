@@ -69,6 +69,19 @@ GPU 进程（关掉 GPU 时是「显示合成器」）不建自己的子窗口�
 （账号密码框、二维码；截图 335 种颜色，之前是 1 种纯黑），cef_log 里没有 EGL 或交换链的报错。
 Steam 自己的 `-cef-in-process-gpu`、`-cef-single-process` 不会被翻译成 Chromium 参数，`-cef-disable-gpu` 会。
 
+## 一般的 CEF 程序也一样（B40，2026-12-11）
+用 CEF 官方自动构建的示例浏览器 cefclient（CEF 156.0.34，Chromium 156.0.8078.129，BSD 许可，核对 sha1）
+在 k3、DXMT 的环境里打开一个橙色的测试页：
+
+| 参数 | GPU 进程 | 网页区域 |
+|---|---|---|
+| 不加 | 单独的进程 | 黑（截图 36 种颜色，只有窗口边框） |
+| `--in-process-gpu` | 没有 | 正常（橙色测试页，299 种颜色） |
+| `--disable-gpu` | 单独的进程 | 黑 |
+
+和 Steam（Chromium 126）一样，说明是所有 Chromium 程序共有的问题，补丁 0003 的做法对它们都适用。
+直接用 `keainie run` 启动的程序不经过 `CreateProcess`，补丁管不到，在参数里加 `--in-process-gpu`（AGENTS.md）。
+
 ## 结论
 装、更新、网络都没问题；黑窗口是 Chromium 跨进程往窗口上画，Wine 的 Mac 驱动不支持。
 做法见 ADR 0035：Keainie Wine 给列出来的 Chromium 程序的浏览器进程加 `--in-process-gpu`，随下一个运行时版本发布（B39）。

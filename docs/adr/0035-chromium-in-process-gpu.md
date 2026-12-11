@@ -36,3 +36,9 @@ Steam 的界面（steamwebhelper，CEF / Chromium 126）在 Keainie Wine 上整�
 - 实测（k3 加上用这个补丁编译的 kernelbase，经 `keainie run` 正常流程）：旧环境自动补写名单，steamwebhelper 浏览器进程
   加上了参数，GPU 进程不再单独启动，登录窗口正常显示；把名单里的值改成 0，又回到窗口不显示。新环境建好就带名单。
 
+## 补充（B40）
+- CEF 官方的示例浏览器 cefclient（Chromium 156）结果和 Steam 一样：不加是黑的，加 `--in-process-gpu` 正常，只关 GPU 还是黑的。
+- 补丁只管被别的进程用 `CreateProcess` 启动的程序；`keainie run` 直接启动的 Chromium 程序由用户或 agent 在参数里加
+  `--in-process-gpu`（写在 AGENTS.md）。keainie 不替程序自动加参数：它不知道一个 .exe 是不是 Chromium 做的。
+- `runtime list --json` 的 `features.in_process_gpu` 说明运行时带不带这个补丁（看 kernelbase.dll 里有没有那个注册表键名）。
+

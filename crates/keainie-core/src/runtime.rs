@@ -78,6 +78,9 @@ pub struct Features {
     pub gecko: bool,
     /// 有 winegstreamer（音视频解码），还要装 GStreamer 组件才能用。
     pub gstreamer: bool,
+    /// kernelbase 带 Keainie 的补丁：注册表 `HKCU\Software\Keainie\InProcessGpu` 列出的 Chromium 程序启动浏览器进程时
+    /// 加 `--in-process-gpu`，否则它们的窗口是黑的（ADR 0035，k4 起）。
+    pub in_process_gpu: bool,
 }
 
 impl Features {

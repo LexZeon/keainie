@@ -12,6 +12,11 @@ pub fn probe(entry: &Path) -> Features {
     let ntdll = std::fs::read(unix.join("ntdll.so")).unwrap_or_default();
     let winemac = std::fs::read(unix.join("winemac.so")).unwrap_or_default();
     let (mono, gecko) = addons(entry);
+    let kernelbase = entry
+        .parent()
+        .and_then(Path::parent)
+        .and_then(|root| std::fs::read(root.join("lib/wine/x86_64-windows/kernelbase.dll")).ok())
+        .unwrap_or_default();
     Features {
         msync: contains(&ntdll, b"WINEMSYNC\0"),
         dxmt_hooks: contains(&winemac, b"_macdrv_functions\0"),
@@ -19,7 +24,16 @@ pub fn probe(entry: &Path) -> Features {
         mono,
         gecko,
         gstreamer: unix.join("winegstreamer.so").is_file(),
+        // 补丁 0003 读的注册表键名（UTF-16）
+        in_process_gpu: contains(&kernelbase, &utf16le(IN_PROCESS_GPU_KEY)),
     }
+}
+
+/// 补丁 0003（patches/wine/）在 kernelbase 里读的注册表键。
+const IN_PROCESS_GPU_KEY: &str = r"Software\Keainie\InProcessGpu";
+
+fn utf16le(s: &str) -> Vec<u8> {
+    s.encode_utf16().flat_map(u16::to_le_bytes).collect()
 }
 
 /// Wine 要求的 Mono、Gecko 版本写在 appwiz.cpl 里的安装包文件名中（UTF-16 字符串，比如 `wine-mono-10.4.1-x86.msi`）。
@@ -99,6 +113,13 @@ mod tests {
         // 只是前缀相同不算：WINEMSYNC_QLIMIT 不能当成 WINEMSYNC。
         std::fs::write(unix.join("ntdll.so"), b"WINEMSYNC_QLIMIT\0").unwrap();
         assert!(!probe(&entry).msync);
+        // kernelbase 里有补丁 0003 的注册表键（UTF-16）才算
+        let win64 = root.join("lib/wine/x86_64-windows");
+        std::fs::create_dir_all(&win64).unwrap();
+        std::fs::write(win64.join("kernelbase.dll"), b"Software\\Keainie\\InProcessGpu").unwrap();
+        assert!(!probe(&entry).in_process_gpu);
+        std::fs::write(win64.join("kernelbase.dll"), utf16le(r"..Software\Keainie\InProcessGpu..")).unwrap();
+        assert!(probe(&entry).in_process_gpu);
         std::fs::remove_dir_all(&root).unwrap();
     }
 
