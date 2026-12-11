@@ -32,6 +32,10 @@ Keainie.app 没有图标，而且装在 `~/Applications`：访达侧边栏的「
    保险：下载、克隆是假的会失败，PATH 里没有真的 cargo，所以脚本万一越过该停的地方，也到不了「装到应用程序」。
 5. `CARGO_TARGET_DIR` 设了 `build-app.sh` 就用它：别的程序正跑着 `target/release/keainie` 时（比如用户的 Steam）可以另找地方构建。
 
+6. 装完接上开源社区（用户：「最好还有一句话接续，帮助，在 github 讨论，持续开发。比如适配 m3+ 芯片」）：
+   最后打印哪里求助、一起开发（GitHub issues）；芯片不是 M1、M2 的，再请用户帮忙跑硬件测试、一起适配，
+   给出「硬件测试报告」issue 模板的链接。README 加「帮助和参与」一节。仓库已经公开；讨论区（Discussions）没开，开不开由用户定。
+
 ## 教训
 第一次写自测时，故意删掉 Rust 版本检查做变异测试，脚本没在该停的地方停下，用假的 cargo「构建」成功，
 把 `target/release` 里现成的 keainie 打包装进了 `/Applications`（家目录是临时的，`~/Applications` 和用户的运行时没被碰到）。

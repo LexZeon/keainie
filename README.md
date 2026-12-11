@@ -26,6 +26,13 @@ curl -fsSL https://raw.githubusercontent.com/LexZeon/keainie/main/scripts/instal
 缺苹果的 Xcode 命令行工具会打开苹果的安装窗口，缺 Rust 会先问你再用官方 rustup 装。不用管理员密码。
 以后更新再运行一次同一行。脚本做了什么见 [scripts/install.sh](scripts/install.sh) 和 [ADR 0076](docs/adr/0076-one-line-install-and-icon.md)。
 
+## 帮助和参与
+
+- 用着有问题、有建议：[开一个 issue](https://github.com/LexZeon/keainie/issues)，写清楚 Mac 型号、macOS 版本和是哪个程序。
+- 有 M3 以后的芯片：Keainie 现在只在 M2 Max 上实测过，请帮忙跑一下硬件测试（见下面的[帮忙测别的芯片](#帮忙测别的芯片)），
+  一起适配新芯片（[docs/m3-plus.md](docs/m3-plus.md) 是给 M3 以后芯片的开发手册）。
+- 想一起开发：[AGENTS.md](AGENTS.md) 是开发说明（给 Claude 这类 agent 看，也适合人看），每个技术决定都记在 [docs/adr](docs/adr/README.md)。
+
 ## 进度
 
 早期开发中。现在已经能装好 Wine、建隔离环境、运行 64 位和 32 位的 Windows 程序（有窗口）。

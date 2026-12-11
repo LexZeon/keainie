@@ -125,5 +125,13 @@ say "装好了：${app}"
 say "- 在「应用程序」里能找到 Keainie；在访达里双击 .exe、.msi 就用它运行"
 say "- 以后更新：再运行一次这条安装命令"
 say "- 命令行（给开发者和 Claude 用）：${keainie}"
+say ""
+# 接上开源社区：哪里求助、怎么一起开发；M3 以后的芯片还没人实测过，请用户帮忙（docs/m3-plus.md）
+say "遇到问题、有建议、想一起开发：https://github.com/LexZeon/keainie/issues"
+chip=$(sysctl -n machdep.cpu.brand_string 2>/dev/null || true)
+case "$chip" in
+*M1* | *M2*) ;;
+*) say "这台 Mac 是 ${chip:-新的 Apple 芯片}，Keainie 还没在这种芯片上实测过。欢迎帮忙测一下、一起适配：https://github.com/LexZeon/keainie/issues/new?template=hardware-report.yml" ;;
+esac
 # 打开 Keainie 的说明窗口，用户马上能看到装好的应用和下一步（没有图形界面时，比如 ssh 登录，就算了）
 open "$app" >/dev/null 2>&1 || true
