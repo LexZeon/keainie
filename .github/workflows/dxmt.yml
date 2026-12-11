@@ -70,7 +70,9 @@ jobs:
           tar -cJf "$RUNNER_TEMP/$asset.tar.xz" "$name"
           # 对应源码：打过补丁的 DXMT（含子模块），去掉 .git
           tar --exclude .git -czf "$RUNNER_TEMP/$asset-source.tar.gz" -C "$work" dxmt-src
-          cd "$RUNNER_TEMP" && shasum -a 256 "$asset.tar.xz" "$asset-source.tar.gz" | tee "$asset.tar.xz.sha256"
+          cd "$RUNNER_TEMP"
+          shasum -a 256 "$asset.tar.xz" | tee "$asset.tar.xz.sha256"
+          shasum -a 256 "$asset-source.tar.gz" | tee "$asset-source.tar.gz.sha256"
           stat -f '%z %N' "$asset.tar.xz" "$asset-source.tar.gz"
           echo "NAME=$asset" >> "$GITHUB_ENV"
 
@@ -98,4 +100,5 @@ jobs:
           包里还有静态链接的 LLVM（Apache-2.0 WITH LLVM-exception）和 DXMT 自带的 DXBCParser（MIT），许可证全文在包里。
           EOF
           gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/notes.md" \
-            "$RUNNER_TEMP/$NAME.tar.xz" "$RUNNER_TEMP/$NAME.tar.xz.sha256" "$RUNNER_TEMP/$NAME-source.tar.gz"
+            "$RUNNER_TEMP/$NAME.tar.xz" "$RUNNER_TEMP/$NAME.tar.xz.sha256" \
+            "$RUNNER_TEMP/$NAME-source.tar.gz" "$RUNNER_TEMP/$NAME-source.tar.gz.sha256"
