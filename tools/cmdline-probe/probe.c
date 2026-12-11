@@ -5,6 +5,8 @@
  * HKCU\Software\Keainie\InProcessGpu，复制一份到 C:\cmdlineprobe\（路径没有空格，测不带引号的写法），
  * 再用几种命令行启动自己；子进程把收到的命令行写进 exe 旁边的 child.txt，父进程逐条比对。
  * 每条打印 ok 或 FAIL，最后一行 RESULT ok 或 RESULT fail（输出只用 ASCII：控制台的代码页会吃掉中文）。
+ * 后半段测按特征自动认（k6 起，ADR 0089）：在 C:\autoprobe\ 下建几个文件夹，放一份自己（换个名字、不登记）和
+ * CEF、Electron 的特征文件（空文件就行，只看在不在），看哪些加了开关；登记成 0 的不加。
  * 会改环境的注册表，只在测试环境里用。 */
 #include <windows.h>
 #include <stdio.h>
@@ -75,6 +77,44 @@ static int check(const WCHAR *exe, const WCHAR *cmd, const WCHAR *want)
     return 1;
 }
 
+/* 在 dir 里放一份自己，名字叫 exe，再建 markers 里的空文件（可以带一层子文件夹）。返回那份 exe 的完整路径。 */
+static BOOL make_app(const WCHAR *self, const WCHAR *dir, const WCHAR *exe, const WCHAR *const *markers, WCHAR *out)
+{
+    WCHAR path[MAX_PATH], *slash;
+    CreateDirectoryW(L"C:\\autoprobe", NULL);
+    CreateDirectoryW(dir, NULL);
+    swprintf(out, MAX_PATH, L"%ls\\%ls", dir, exe);
+    if (!CopyFileW(self, out, FALSE)) return FALSE;
+    for (; *markers; markers++) {
+        HANDLE f;
+        swprintf(path, MAX_PATH, L"%ls\\%ls", dir, *markers);
+        slash = wcsrchr(path, L'\\');
+        *slash = 0;
+        CreateDirectoryW(path, NULL);
+        *slash = L'\\';
+        f = CreateFileW(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
+        if (f == INVALID_HANDLE_VALUE) return FALSE;
+        CloseHandle(f);
+    }
+    return TRUE;
+}
+
+/* 自动认：want_switch 为真时子进程应该收到 --in-process-gpu */
+static int check_auto(const WCHAR *self, const WCHAR *dir, const WCHAR *exe, const WCHAR *const *markers, int want_switch)
+{
+    WCHAR app[MAX_PATH], cmd[1024], want[1024];
+    if (!make_app(self, dir, exe, markers, app)) {
+        wprintf(L"FAIL cannot set up %ls\\%ls\n", dir, exe);
+        return 0;
+    }
+    swprintf(cmd, 1024, L"\"%ls\" child", app);
+    if (want_switch)
+        swprintf(want, 1024, L"\"%ls\" --in-process-gpu child", app);
+    else
+        lstrcpyW(want, cmd);
+    return check(app, cmd, want);
+}
+
 int wmain(int argc, WCHAR **argv)
 {
     WCHAR self[MAX_PATH], name[MAX_PATH], plain[MAX_PATH], cmd[1024], want[1024];
@@ -121,6 +161,30 @@ int wmain(int argc, WCHAR **argv)
     ok &= check(self, cmd, want);
 
     RegDeleteKeyValueW(HKEY_CURRENT_USER, KEY, name);
+
+    /* 按特征自动认（k6 起）：这些程序没登记 */
+    {
+        static const WCHAR *const cef[] = { L"libcef.dll", NULL };
+        static const WCHAR *const elf[] = { L"chrome_elf.dll", NULL };
+        static const WCHAR *const asar[] = { L"resources\\app.asar", NULL };
+        static const WCHAR *const pak[] = { L"resources.pak", L"icudtl.dat", NULL };
+        static const WCHAR *const half[] = { L"icudtl.dat", NULL };
+        static const WCHAR *const none[] = { NULL };
+        DWORD zero = 0;
+        wprintf(L"-- auto detection (Keainie Wine k6+)\n");
+        /* 6～9：CEF、Chrome 的 chrome_elf、Electron 的 app.asar、resources.pak 加 icudtl.dat */
+        ok &= check_auto(self, L"C:\\autoprobe\\cef", L"cefapp.exe", cef, 1);
+        ok &= check_auto(self, L"C:\\autoprobe\\elf", L"elfapp.exe", elf, 1);
+        ok &= check_auto(self, L"C:\\autoprobe\\asar", L"asarapp.exe", asar, 1);
+        ok &= check_auto(self, L"C:\\autoprobe\\pak", L"pakapp.exe", pak, 1);
+        /* 10、11：只有一半特征、什么都没有：不加 */
+        ok &= check_auto(self, L"C:\\autoprobe\\half", L"halfapp.exe", half, 0);
+        ok &= check_auto(self, L"C:\\autoprobe\\none", L"noneapp.exe", none, 0);
+        /* 12：认出来了，但登记成 0（例外）：不加 */
+        RegSetKeyValueW(HKEY_CURRENT_USER, KEY, L"cefapp.exe", REG_DWORD, &zero, sizeof(zero));
+        ok &= check_auto(self, L"C:\\autoprobe\\cef", L"cefapp.exe", cef, 0);
+        RegDeleteKeyValueW(HKEY_CURRENT_USER, KEY, L"cefapp.exe");
+    }
     wprintf(L"RESULT %ls\n", ok ? L"ok" : L"fail");
     return ok ? 0 : 1;
 }

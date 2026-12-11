@@ -325,7 +325,7 @@ fn tools() -> Vec<Value> {
             "description": "检查这台 Mac 能不能运行 Windows 程序、还差什么。available 为 false 时看 checks 里 ok 为 false 的项：fix.by 为 agent 的可以照 fix.command 做，为 user 的必须交给用户本人。",
             "inputSchema": none, "annotations": read_only }),
         json!({ "name": "runtime_list", "title": "已装的运行时",
-            "description": "列出已安装的 Wine 运行时和它们的能力（features：dxmt_hooks、in_process_gpu、shell_taskbar 等）。",
+            "description": "列出已安装的 Wine 运行时和它们的能力（features：dxmt_hooks、in_process_gpu、in_process_gpu_auto、shell_taskbar 等）。",
             "inputSchema": none, "annotations": read_only }),
         json!({ "name": "runtime_available", "title": "可以装的运行时",
             "description": "列出可以安装的运行时（钉死版本和 sha256），default 为 true 的是默认。",

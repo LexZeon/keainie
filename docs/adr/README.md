@@ -92,3 +92,4 @@
 | [0086](0086-gamepad-mode.md) | PlayStation 手柄默认映射成 XInput 手柄，按环境可以改回原样（`--gamepad raw`） | 已采纳 |
 | [0087](0087-anti-cheat-driver-kernel-apis.md) | B87 调查：上游 Wine 和 Proton 都没有 WDFLDR；不用社区「直接返回成功」的桩，分两步补通用内核接口 | 已采纳 |
 | [0088](0088-run-log-header-and-errors.md) | 运行日志写明程序、参数、设置和退出码，默认打开 Wine 的 err；参数里的凭证写之前就抹掉 | 已采纳 |
+| [0089](0089-chromium-by-files-and-local-pe-builds.md) | 补丁 0003 按特征文件认 Chromium 程序（名单只当例外）；`scripts/wine-dev.sh` 在本机重编 Windows 侧模块测补丁 | 已采纳 |

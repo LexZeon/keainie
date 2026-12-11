@@ -1,21 +1,25 @@
 From: Keainie contributors
-Subject: [PATCH] kernelbase: Add --in-process-gpu to listed Chromium browser processes.
+Subject: [PATCH] kernelbase: Add --in-process-gpu to Chromium browser processes.
 
 Chromium (CEF, Electron) draws in a separate GPU process into the windows of
 the browser process: the GPU path creates a D3D11 swap chain on the browser's
 window, the software path calls GetDC() and BitBlt() on it. The Mac driver keeps
 a window's surface in the process that created the window, so neither works and
-the window stays black. Steam's interface (steamwebhelper) is one example.
-With Chromium's --in-process-gpu the GPU work runs in the browser process and
-the window draws normally, with the GPU on or off.
+the window stays black or white. Steam's interface (steamwebhelper), CEF-based
+game launchers and Electron applications are examples. With Chromium's
+--in-process-gpu the GPU work runs in the browser process and the window draws
+normally, with the GPU on or off.
+
+Programs are recognized by files that ship next to the executable: libcef.dll
+or chrome_elf.dll (CEF), resources\app.asar (Electron), or both resources.pak
+and icudtl.dat (any Chromium build). HKCU\Software\Keainie\InProcessGpu
+overrides that per program: the value name is the file name of the program
+(case-insensitive), REG_DWORD 1 adds the switch, 0 never adds it. Only the
+browser process gets the switch: Chromium's child processes have --type= on
+their command line.
 
 The switch goes right after the program name, not at the end of the command
 line: Chromium treats everything after " -- " as arguments, not switches.
-
-The programs are listed in HKCU\Software\Keainie\InProcessGpu: the value name is
-the file name of the program (case-insensitive), REG_DWORD 1 turns it on. Only
-the browser process gets the switch: Chromium's child processes have --type= on
-their command line. Keainie writes the list when it sets up a prefix.
 
 License: LGPL-2.1-or-later, the same as the file it changes.
 ---
@@ -29,20 +33,55 @@ License: LGPL-2.1-or-later, the same as the file it changes.
  
  #include "kernelbase.h"
  #include "wine/debug.h"
-@@ -500,6 +501,54 @@
-     return ret;
- }
- 
+@@ -497,6 +498,89 @@
+     RtlFreeHeap( GetProcessHeap(), 0, cur_dirW );
+     RtlFreeUnicodeString( &desktopW );
+     RtlFreeUnicodeString( &titleW );
++    return ret;
++}
++
++/***********************************************************************
++ *           keainie_is_chromium
++ *
++ * Keainie: whether the program looks like a Chromium browser process (CEF,
++ * Electron), by files that ship next to the executable: libcef.dll or
++ * chrome_elf.dll (CEF), resources\app.asar (Electron), or both
++ * resources.pak and icudtl.dat (any Chromium build).
++ */
++static BOOL keainie_is_chromium( const WCHAR *app_name, const WCHAR *base )
++{
++    static const WCHAR *const any[] = { L"libcef.dll", L"chrome_elf.dll", L"resources\\app.asar" };
++    static const WCHAR *const all[] = { L"resources.pak", L"icudtl.dat" };
++    WCHAR path[MAX_PATH];
++    SIZE_T dir = base - app_name;
++    unsigned int i, found = 0;
++
++    if (dir + 32 > MAX_PATH) return FALSE;
++    memcpy( path, app_name, dir * sizeof(WCHAR) );
++    for (i = 0; i < ARRAY_SIZE(any); i++)
++    {
++        lstrcpyW( path + dir, any[i] );
++        if (GetFileAttributesW( path ) != INVALID_FILE_ATTRIBUTES) return TRUE;
++    }
++    for (i = 0; i < ARRAY_SIZE(all); i++)
++    {
++        lstrcpyW( path + dir, all[i] );
++        if (GetFileAttributesW( path ) != INVALID_FILE_ATTRIBUTES) found++;
++    }
++    return found == ARRAY_SIZE(all);
++}
++
 +/***********************************************************************
 + *           keainie_in_process_gpu
 + *
-+ * Keainie: Chromium-based programs listed in HKCU\Software\Keainie\InProcessGpu
-+ * (value name: file name of the program, REG_DWORD 1) get --in-process-gpu on
-+ * their browser process, so that the GPU and display compositor draw into the
-+ * browser's own windows. The Mac driver cannot draw into another process's
-+ * window. The switch goes right after the program name: Chromium treats
-+ * everything after " -- " as arguments, not switches. Returns a new command
-+ * line, or NULL to keep the old one.
++ * Keainie: Chromium browser processes get --in-process-gpu, so that the GPU
++ * and display compositor draw into the browser's own windows. The Mac driver
++ * cannot draw into another process's window. Programs are recognized by the
++ * files next to them (keainie_is_chromium); HKCU\Software\Keainie\InProcessGpu
++ * overrides that per program (value name: file name of the program, REG_DWORD
++ * 1 to add the switch, 0 to never add it). The switch goes right after the
++ * program name: Chromium treats everything after " -- " as arguments, not
++ * switches. Returns a new command line, or NULL to keep the old one.
 + */
 +static WCHAR *keainie_in_process_gpu( const WCHAR *app_name, const WCHAR *cmdline )
 +{
@@ -57,9 +96,12 @@ License: LGPL-2.1-or-later, the same as the file it changes.
 +    if (wcsstr( cmdline, L"--type=" ) || wcsstr( cmdline, L"--in-process-gpu" )) return NULL;
 +    for (base = p = app_name; *p; p++) if (*p == '\\' || *p == '/') base = p + 1;
 +    if (!*base) return NULL;
-+    if (RegGetValueW( HKEY_CURRENT_USER, L"Software\\Keainie\\InProcessGpu", base, RRF_RT_REG_DWORD, NULL,
-+                      &value, &size ) || !value)
-+        return NULL;
++    if (!RegGetValueW( HKEY_CURRENT_USER, L"Software\\Keainie\\InProcessGpu", base, RRF_RT_REG_DWORD, NULL,
++                       &value, &size ))
++    {
++        if (!value) return NULL;
++    }
++    else if (!keainie_is_chromium( app_name, base )) return NULL;
 +
 +    /* end of the program name (argv[0]): a quoted name ends at the next quote, otherwise at white space */
 +    end = cmdline;
@@ -78,13 +120,10 @@ License: LGPL-2.1-or-later, the same as the file it changes.
 +    memcpy( ret + pos, extra, sizeof(extra) - sizeof(WCHAR) );
 +    memcpy( ret + pos + ARRAY_SIZE(extra) - 1, end, (len - pos + 1) * sizeof(WCHAR) );
 +    TRACE( "added --in-process-gpu for %s\n", debugstr_w(base) );
-+    return ret;
-+}
-+
- /**********************************************************************
-  *           CreateProcessInternalW   (kernelbase.@)
-  */
-@@ -543,6 +592,16 @@
+     return ret;
+ }
+ 
+@@ -543,6 +627,16 @@
      {
          if (!(tidy_cmdline = get_file_name( cmd_line, name, ARRAY_SIZE(name) ))) return FALSE;
          app_name = name;

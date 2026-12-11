@@ -81,6 +81,9 @@ pub struct Features {
     /// kernelbase 带 Keainie 的补丁：注册表 `HKCU\Software\Keainie\InProcessGpu` 列出的 Chromium 程序启动浏览器进程时
     /// 加 `--in-process-gpu`，否则它们的窗口是黑的（ADR 0035，k4 起）。
     pub in_process_gpu: bool,
+    /// 补丁 0003 不用登记也认得出 Chromium 程序：exe 旁边有 libcef.dll、chrome_elf.dll、resources\app.asar，
+    /// 或者 resources.pak 加 icudtl.dat（ADR 0089，k6 起）。登记成 0 的不加。
+    pub in_process_gpu_auto: bool,
     /// Windows 外壳（任务栏、开始菜单）能在 Mac 桌面上直接用，不用建虚拟桌面（Keainie 补丁 0004，ADR 0037）。
     pub shell_taskbar: bool,
     /// Windows 用户名按环境设（`KEAINIE_USERNAME`，Keainie 补丁 0005，ADR 0039）；没有的话一律是 crossover。

@@ -30,6 +30,8 @@ pub fn probe(entry: &Path) -> Features {
         gstreamer: unix.join("winegstreamer.so").is_file(),
         // 补丁 0003 读的注册表键名（UTF-16）
         in_process_gpu: contains(&kernelbase, &utf16le(IN_PROCESS_GPU_KEY)),
+        // 补丁 0003 按特征认 Chromium 时找的文件名（UTF-16），k6 起
+        in_process_gpu_auto: contains(&kernelbase, &utf16le(IN_PROCESS_GPU_AUTO_MARK)),
         // 补丁 0004 在 explorer 里加的一行日志
         shell_taskbar: contains(&windows_file("explorer.exe"), SHELL_TASKBAR_MARK),
         // 补丁 0005 在 advapi32 里读的环境变量名（UTF-16）
@@ -41,6 +43,9 @@ pub fn probe(entry: &Path) -> Features {
 
 /// 补丁 0003（patches/wine/）在 kernelbase 里读的注册表键。
 const IN_PROCESS_GPU_KEY: &str = r"Software\Keainie\InProcessGpu";
+
+/// 补丁 0003 按特征认 Chromium 时找的文件之一（Electron）。
+const IN_PROCESS_GPU_AUTO_MARK: &str = r"resources\app.asar";
 
 /// 补丁 0005（patches/wine/）在 advapi32 里读的环境变量。
 pub const USER_NAME_VAR: &str = "KEAINIE_USERNAME";
@@ -136,6 +141,12 @@ mod tests {
         assert!(!probe(&entry).in_process_gpu);
         std::fs::write(win64.join("kernelbase.dll"), utf16le(r"..Software\Keainie\InProcessGpu..")).unwrap();
         assert!(probe(&entry).in_process_gpu);
+        // 按特征认（k6 起）：kernelbase 里有 resources\app.asar（UTF-16）才算
+        assert!(!probe(&entry).in_process_gpu_auto);
+        std::fs::write(win64.join("kernelbase.dll"), utf16le(r"..Software\Keainie\InProcessGpu..resources\app.asar.."))
+            .unwrap();
+        let f = probe(&entry);
+        assert!(f.in_process_gpu && f.in_process_gpu_auto);
         // explorer 里有补丁 0004 的日志文字才算
         assert!(!probe(&entry).shell_taskbar);
         std::fs::write(win64.join("explorer.exe"), b"..keainie: taskbar on the host desktop\n..").unwrap();
