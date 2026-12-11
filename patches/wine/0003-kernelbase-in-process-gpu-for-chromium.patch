@@ -9,6 +9,9 @@ the window stays black. Steam's interface (steamwebhelper) is one example.
 With Chromium's --in-process-gpu the GPU work runs in the browser process and
 the window draws normally, with the GPU on or off.
 
+The switch goes right after the program name, not at the end of the command
+line: Chromium treats everything after " -- " as arguments, not switches.
+
 The programs are listed in HKCU\Software\Keainie\InProcessGpu: the value name is
 the file name of the program (case-insensitive), REG_DWORD 1 turns it on. Only
 the browser process gets the switch: Chromium's child processes have --type= on
@@ -26,11 +29,10 @@ License: LGPL-2.1-or-later, the same as the file it changes.
  
  #include "kernelbase.h"
  #include "wine/debug.h"
-@@ -499,7 +500,41 @@
-     RtlFreeUnicodeString( &titleW );
+@@ -500,6 +501,54 @@
      return ret;
  }
-+
+ 
 +/***********************************************************************
 + *           keainie_in_process_gpu
 + *
@@ -38,16 +40,18 @@ License: LGPL-2.1-or-later, the same as the file it changes.
 + * (value name: file name of the program, REG_DWORD 1) get --in-process-gpu on
 + * their browser process, so that the GPU and display compositor draw into the
 + * browser's own windows. The Mac driver cannot draw into another process's
-+ * window. Returns a new command line, or NULL to keep the old one.
++ * window. The switch goes right after the program name: Chromium treats
++ * everything after " -- " as arguments, not switches. Returns a new command
++ * line, or NULL to keep the old one.
 + */
 +static WCHAR *keainie_in_process_gpu( const WCHAR *app_name, const WCHAR *cmdline )
 +{
 +    static const WCHAR extra[] = L" --in-process-gpu";
-+    const WCHAR *base, *p;
++    const WCHAR *base, *p, *end;
 +    DWORD value = 0, size = sizeof(value);
-+    SIZE_T len;
++    SIZE_T len, pos;
 +    WCHAR *ret;
- 
++
 +    if (!app_name || !cmdline) return NULL;
 +    /* Chromium's child processes (renderer, gpu, utility, ...) have --type= */
 +    if (wcsstr( cmdline, L"--type=" ) || wcsstr( cmdline, L"--in-process-gpu" )) return NULL;
@@ -57,10 +61,22 @@ License: LGPL-2.1-or-later, the same as the file it changes.
 +                      &value, &size ) || !value)
 +        return NULL;
 +
++    /* end of the program name (argv[0]): a quoted name ends at the next quote, otherwise at white space */
++    end = cmdline;
++    while (*end == ' ' || *end == '\t') end++;
++    if (*end == '"')
++    {
++        for (end++; *end && *end != '"'; end++) ;
++        if (*end) end++;
++    }
++    else while (*end && *end != ' ' && *end != '\t') end++;
++
 +    len = lstrlenW( cmdline );
++    pos = end - cmdline;
 +    if (!(ret = RtlAllocateHeap( GetProcessHeap(), 0, (len + ARRAY_SIZE(extra)) * sizeof(WCHAR) ))) return NULL;
-+    memcpy( ret, cmdline, len * sizeof(WCHAR) );
-+    memcpy( ret + len, extra, sizeof(extra) );
++    memcpy( ret, cmdline, pos * sizeof(WCHAR) );
++    memcpy( ret + pos, extra, sizeof(extra) - sizeof(WCHAR) );
++    memcpy( ret + pos + ARRAY_SIZE(extra) - 1, end, (len - pos + 1) * sizeof(WCHAR) );
 +    TRACE( "added --in-process-gpu for %s\n", debugstr_w(base) );
 +    return ret;
 +}
@@ -68,7 +84,7 @@ License: LGPL-2.1-or-later, the same as the file it changes.
  /**********************************************************************
   *           CreateProcessInternalW   (kernelbase.@)
   */
-@@ -543,6 +578,16 @@
+@@ -543,6 +592,16 @@
      {
          if (!(tidy_cmdline = get_file_name( cmd_line, name, ARRAY_SIZE(name) ))) return FALSE;
          app_name = name;

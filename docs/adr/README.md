@@ -71,3 +71,4 @@
 | [0065](0065-doctor-gpu.md) | doctor 的 host 报显卡 | 已采纳 |
 | [0066](0066-more-windows-file-types.md) | exe 之外更多的 Windows 文件：.vbs 能运行，其他说明原因 | 已采纳 |
 | [0067](0067-gstreamer-legal-and-dylibs.md) | GStreamer 的法律说明，和 libintl、glib 加载几份的实测 | 已采纳 |
+| [0068](0068-in-process-gpu-after-program.md) | 补丁 0003：--in-process-gpu 插在程序名后面，不加在命令行末尾 | 已采纳 |
