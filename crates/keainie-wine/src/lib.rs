@@ -89,6 +89,26 @@ pub const PREFIX_SETTINGS: &[PrefixSetting] = &[
         needs_addons: false,
         done_by_init: false,
     },
+    PrefixSetting {
+        rev: 4,
+        what:
+            "米哈游的 HoYoPlay 启动器（HYP.exe，绝区零等游戏的 Steam 版带的）也用 Chromium 做界面，同样在浏览器进程里\
+               做 GPU 的活：不这样它的 GPU 进程要往别的进程的窗口上画，DXMT 不支持，窗口是白的（ADR 0084）",
+        args: &[
+            "reg",
+            "add",
+            r"HKCU\Software\Keainie\InProcessGpu",
+            "/v",
+            "HYP.exe",
+            "/t",
+            "REG_DWORD",
+            "/d",
+            "1",
+            "/f",
+        ],
+        needs_addons: false,
+        done_by_init: false,
+    },
 ];
 
 /// 当前最新的设置版本。
@@ -815,6 +835,13 @@ mod tests {
             "[HKEY_CURRENT_USER\\Software\\Keainie\\InProcessGpu]\r\n\"steamwebhelper.exe\"=dword:00000001\r\n"
         );
         assert!(!gpu.needs_addons && !gpu.done_by_init);
+        // 米哈游的 HoYoPlay 启动器（绝区零 Steam 版带的）也是 Chromium 做界面，不登记的话窗口是白的（ADR 0084）
+        let hyp = pending_settings(3).next().unwrap();
+        assert_eq!(
+            reg_add_entry(hyp.args).unwrap(),
+            "[HKEY_CURRENT_USER\\Software\\Keainie\\InProcessGpu]\r\n\"HYP.exe\"=dword:00000001\r\n"
+        );
+        assert!(!hyp.needs_addons && !hyp.done_by_init);
     }
 
     #[test]
