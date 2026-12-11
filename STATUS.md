@@ -27,3 +27,4 @@
 | 2026-12-11 | Wine 补丁 0002：msync 跟随正在运行的 wineserver（不一致时原来退出码 1，现在 4 种组合全部正常；A/B 无变慢） | [ADR 0011](docs/adr/0011-msync-follows-running-wineserver.md) |
 | 2026-12-11 | 预编译 Keainie Wine 不带第三方依赖库，安装时从官方构建复制；发布页附 CrossOver 源码包 | [ADR 0012](docs/adr/0012-release-wine-without-third-party-libs.md) |
 | 2026-12-11 | msync 保持默认（实测比 wineserver 快 4.5～105 倍）；B2 验证后 Keainie Wine 设为默认运行时 | [ADR 0013](docs/adr/0013-msync-default-measured.md) |
+| 2026-12-11 | Rosetta 之后：macOS 28 之前留在 x86_64，同时为原生 ARM64 做准备；要不要申请苹果的 entitlement 交给用户决定 | [ADR 0014](docs/adr/0014-post-rosetta-strategy.md) |
