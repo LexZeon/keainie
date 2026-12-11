@@ -9,7 +9,7 @@
 
 ## 等用户
 
-- 不急：要不要加入 Apple Developer Program（2027 年中之前定）；可选：去 DXMT 的 Discord 报告帧延迟 bug。
+- 不急：要不要加入 Apple Developer Program（2027 年中之前定；Keainie.app 要发给别人用时需要它签名和公证，B50b）；可选：去 DXMT 的 Discord 报告帧延迟 bug。
 - GitHub 往来：issue #1，最后读到的评论：无。
 
 ## 当前
@@ -84,3 +84,4 @@
 | 2026-12-11 | 落实顾问对 B50a 和逆向规矩的审查：卸载程序（uninstall、uninst、unins000）不再当成安装程序；`tools/wine-checks/inspect-runtime.sh` 对 k4 里 1415 个 exe 和 dll 跑 inspect，全部能解析、架构和目录一致，加进冒烟测试；SteamSetup（NSIS、Steam）、cefclient（x86_64、D3D11）核对正确。读了 Asahi 和 Mesa 的原文，逆向规矩收紧成只做黑盒，写明两家对贡献的要求 | [ADR 0049](docs/adr/0049-gpu-re-black-box-only.md) |
 | 2026-12-11 | k5 设为默认运行时：从零冒烟全过（装 24 秒、建环境 15 秒）；能力全 true；D3D11 离屏和 k4 交替各 3 次没差别（64 位 -0.4%、32 位 -0.1%）；`--username`、任务栏、D3D12（1600 次绘制 366 fps）实测正常；D3D12 窗口模式 120 fps 的原因待查（B49） | [ADR 0050](docs/adr/0050-k5-default.md) |
 | 2026-12-11 | B50b Keainie.app（Swift 外壳，包里带 keainie）：本机装到 ~/Applications 后，双击 exe 的默认打开程序从运行时自带的 Wine Stable.app 变成 Keainie，系统没弹窗；实测新建环境运行、已有环境运行、DLL 拒绝弹窗、下载的程序先确认、程序结束后自己退出。CI 里构建一遍 | [ADR 0051](docs/adr/0051-keainie-app.md) |
+| 2026-12-11 | B70 和顾问对 B50b 的意见：官方运行时装时去掉 .app 后缀（已装的 runtime install 顺带改名、取消登记），本机改完后 exe 的「打开方式」里只剩 Keainie；doctor 加 runtime-bundle；Keainie.app 最低系统改成 15；README 写明只能从源码装、Gatekeeper 的情况；`.metadata_never_index` 实测在普通文件夹里不管用，没加 | [ADR 0052](docs/adr/0052-runtime-not-an-app.md) |

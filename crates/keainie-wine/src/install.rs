@@ -21,12 +21,24 @@ pub enum Outcome {
 }
 
 /// `quiet` 为 true 时不显示 curl 的进度条（给 `--json` 用）。
+///
+/// 已经装好的运行时如果还是 Mac 应用包（以前的版本装的），顺便改成普通目录（见 [`unbundle`]）；
+/// 它有程序在运行时报错，请用户等程序结束再运行一次。
 pub fn install(home: &Home, pin: &Pin, quiet: bool) -> Result<Outcome> {
+    install_impl(home, pin, quiet, true)
+}
+
+fn install_impl(home: &Home, pin: &Pin, quiet: bool, direct: bool) -> Result<Outcome> {
     home.ensure()?;
     let dest = home.runtimes().join(pin.id);
     if dest.join(MANIFEST_FILE).exists() {
         let m = RuntimeManifest::load(&dest)?;
         if m.sha256 == pin.sha256 && dest.join(&m.entry).is_file() {
+            // 作为别的运行时的依赖时，改名失败不影响安装（doctor 会继续提示）。
+            match unbundle_installed(&dest, m) {
+                Err(e) if direct => return Err(e),
+                _ => {}
+            }
             return Ok(Outcome::AlreadyInstalled(dest));
         }
         bail!("{} 已存在，但和钉死的版本对不上；确认不需要后删掉这个目录再装", dest.display());
@@ -37,7 +49,7 @@ pub fn install(home: &Home, pin: &Pin, quiet: bool) -> Result<Outcome> {
         None => None,
         Some(dep_id) => {
             let dep = pins::find(dep_id).with_context(|| format!("{} 依赖的运行时 {dep_id} 没有钉死版本", pin.id))?;
-            let dir = match install(home, dep, quiet)? {
+            let dir = match install_impl(home, dep, quiet, false)? {
                 Outcome::AlreadyInstalled(d) | Outcome::Installed(d) => d,
             };
             let m = RuntimeManifest::load(&dir)?;
@@ -65,6 +77,7 @@ pub fn install(home: &Home, pin: &Pin, quiet: bool) -> Result<Outcome> {
 
     let entry = find_wine_entry(&staging)
         .with_context(|| format!("在解压出的文件里没找到 wine 程序（{}）", staging.display()))?;
+    let entry = unbundle(&staging, &entry)?;
     if let Some((from_lib, from_share)) = &deps {
         let n = copy_dylibs(from_lib, &lib_dir(&staging, &entry))?;
         if n == 0 {
@@ -89,6 +102,71 @@ pub fn install(home: &Home, pin: &Pin, quiet: bool) -> Result<Outcome> {
     // 装好以后不再需要下载包（依赖库也是从装好的目录复制，不读包），删掉省空间；要重装时再下载。
     let _ = std::fs::remove_file(&archive);
     Ok(Outcome::Installed(dest))
+}
+
+/// 官方的 macOS 构建解出来是一个 Mac 应用包（`Wine Stable.app`）。留着 `.app` 后缀，系统会把它登记成 exe 的
+/// 打开程序：双击 exe 就用它和 `~/.wine` 运行，绕过 Keainie（ADR 0052）。所以把入口路径上的 `X.app` 改名成 `X`，
+/// 变成普通目录；Wine 按自己所在的位置找库，改名不影响运行。返回改名后的入口路径（入口不在应用包里时原样返回）。
+fn unbundle(root: &Path, entry: &Path) -> Result<PathBuf> {
+    let mut prefix = PathBuf::new();
+    for c in entry.components() {
+        let name = c.as_os_str().to_string_lossy();
+        if let Some(stem) = name.strip_suffix(".app").filter(|s| !s.is_empty()) {
+            let (from, renamed) = (root.join(&prefix).join(c), prefix.join(stem));
+            let to = root.join(&renamed);
+            if to.symlink_metadata().is_ok() {
+                bail!("没法把 {} 改名：{} 已经存在", from.display(), to.display());
+            }
+            std::fs::rename(&from, &to)
+                .with_context(|| format!("把 {} 改名为 {} 失败", from.display(), to.display()))?;
+            let rest = entry.strip_prefix(prefix.join(c)).unwrap_or(entry);
+            return Ok(renamed.join(rest));
+        }
+        prefix.push(c);
+    }
+    Ok(entry.to_path_buf())
+}
+
+/// 入口路径上有没有 `.app` 应用包（以前的版本装的运行时）。
+pub fn is_bundled(entry: &Path) -> bool {
+    entry.components().any(|c| c.as_os_str().to_string_lossy().ends_with(".app"))
+}
+
+const LSREGISTER: &str =
+    "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister";
+
+/// 已经装好的运行时还是应用包的话：先在系统里取消它的登记，再改名，最后改 manifest 里的入口。
+fn unbundle_installed(dir: &Path, mut m: RuntimeManifest) -> Result<()> {
+    if !is_bundled(&m.entry) {
+        return Ok(());
+    }
+    if !crate::procs::running_from(dir).is_empty() {
+        bail!("运行时 {} 里有程序在运行：等它们结束后再运行一次，就会把它改成普通目录", m.id);
+    }
+    let bundle = m.entry.components().position(|c| c.as_os_str().to_string_lossy().ends_with(".app"));
+    if let Some(n) = bundle {
+        let app: PathBuf = m.entry.components().take(n + 1).collect();
+        // 取消登记失败（比如系统里本来就没登记）不影响后面
+        let _ =
+            Command::new(LSREGISTER).arg("-u").arg(dir.join(app)).stdout(Stdio::null()).stderr(Stdio::null()).status();
+    }
+    m.entry = unbundle(dir, &m.entry)?;
+    let mut text = serde_json::to_string_pretty(&m)?;
+    text.push('\n');
+    std::fs::write(dir.join(MANIFEST_FILE), text).with_context(|| format!("改写 {} 的 manifest 失败", dir.display()))
+}
+
+/// 还是应用包的已装运行时（id），给 doctor 用。
+pub fn bundled_runtimes(home: &Home) -> Vec<String> {
+    let Ok(rd) = std::fs::read_dir(home.runtimes()) else { return Vec::new() };
+    let mut ids: Vec<String> = rd
+        .flatten()
+        .filter_map(|e| RuntimeManifest::load(&e.path()).ok())
+        .filter(|m| is_bundled(&m.entry))
+        .map(|m| m.id)
+        .collect();
+    ids.sort();
+    ids
 }
 
 /// 清掉下载缓存（`~/.keainie/cache` 里的下载包和没下完的 `.part`）。都能重新下载，所以直接删。
@@ -307,6 +385,57 @@ mod tests {
         std::fs::create_dir_all(&bin).unwrap();
         std::fs::write(bin.join("wine"), b"x").unwrap();
         assert_eq!(find_wine_entry(&root), Some(PathBuf::from("Wine Stable.app/Contents/Resources/wine/bin/wine")));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn app_bundles_become_plain_folders() {
+        let root = tmp("unbundle");
+        let bin = root.join("Wine Stable.app/Contents/Resources/wine/bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::write(bin.join("wine"), b"x").unwrap();
+        let entry = find_wine_entry(&root).unwrap();
+        assert!(is_bundled(&entry));
+        let new = unbundle(&root, &entry).unwrap();
+        assert_eq!(new, PathBuf::from("Wine Stable/Contents/Resources/wine/bin/wine"));
+        assert!(!is_bundled(&new));
+        assert!(root.join(&new).is_file());
+        assert!(!root.join("Wine Stable.app").exists());
+        // 找入口的规则不变，改名后照样找得到；不在应用包里的入口原样返回
+        assert_eq!(find_wine_entry(&root), Some(new.clone()));
+        assert_eq!(unbundle(&root, &new).unwrap(), new);
+        // 目标已经存在时不覆盖
+        std::fs::create_dir_all(root.join("B.app/bin")).unwrap();
+        std::fs::create_dir_all(root.join("B")).unwrap();
+        assert!(unbundle(&root, Path::new("B.app/bin/wine")).is_err());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn installed_bundles_are_fixed_once() {
+        let root = tmp("installed");
+        let home = Home::at(root.clone());
+        let dir = home.runtimes().join("rt");
+        let bin = dir.join("W.app/Contents/Resources/wine/bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::write(bin.join("wine"), b"x").unwrap();
+        let m = RuntimeManifest {
+            id: "rt".into(),
+            kind: RuntimeKind::Wine,
+            version: "1".into(),
+            source: "https://x".into(),
+            sha256: "00".into(),
+            entry: PathBuf::from("W.app/Contents/Resources/wine/bin/wine"),
+        };
+        std::fs::write(dir.join(MANIFEST_FILE), serde_json::to_string(&m).unwrap()).unwrap();
+        assert_eq!(bundled_runtimes(&home), vec!["rt".to_string()]);
+        unbundle_installed(&dir, m).unwrap();
+        let m = RuntimeManifest::load(&dir).unwrap();
+        assert_eq!(m.entry, PathBuf::from("W/Contents/Resources/wine/bin/wine"));
+        assert!(dir.join(&m.entry).is_file());
+        assert!(bundled_runtimes(&home).is_empty());
+        // 再来一次什么都不做
+        unbundle_installed(&dir, m).unwrap();
         std::fs::remove_dir_all(&root).unwrap();
     }
 

@@ -111,6 +111,9 @@ pub fn run(home: &Home) -> Report {
     if let Some(c) = runtime_current_check(home, &usable) {
         checks.push(c);
     }
+    if let Some(c) = bundle_check(home) {
+        checks.push(c);
+    }
 
     // D3D10/11 游戏要靠 DXMT；官方 Wine 构建只有 wined3d，在 macOS 上只能给到特性级别 9_3。
     let dxmt = keainie_wine::components::installed_dxmt(home);
@@ -188,6 +191,23 @@ pub fn run(home: &Home) -> Report {
     });
 
     Report::new(host, checks)
+}
+
+/// 以前的版本装的官方运行时还是 Mac 应用包（`Wine Stable.app`）：系统会把它登记成 exe 的打开程序，
+/// 双击 exe 会用它和 `~/.wine` 运行，绕过 Keainie（ADR 0052）。重新运行安装命令会改成普通目录并取消登记，不重新下载。
+fn bundle_check(home: &Home) -> Option<Check> {
+    let ids = keainie_wine::install::bundled_runtimes(home);
+    let first = ids.first()?;
+    Some(Check::fail(
+        "runtime-bundle",
+        Level::Recommended,
+        format!("运行时 {} 还是 Mac 应用包：在访达里双击 exe 可能会用它运行，绕过 Keainie 的环境", ids.join("、")),
+        Fix {
+            by: FixBy::Agent,
+            command: Some(format!("keainie runtime install {first}")),
+            note: "改成普通目录并在系统里取消它的登记，不重新下载；运行时里有程序在跑时要等它们结束".into(),
+        },
+    ))
 }
 
 /// 显卡名字、核心数和 Metal 支持级别，来自 `system_profiler SPDisplaysDataType -json`。

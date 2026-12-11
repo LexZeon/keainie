@@ -37,6 +37,21 @@ pub fn parse_procargs(data: &[u8]) -> Option<(Vec<String>, Vec<String>)> {
     Some((argv, env))
 }
 
+/// `KERN_PROCARGS2` 结果里的可执行文件路径（参数和环境变量前面那一项）。
+pub fn exec_path(data: &[u8]) -> Option<String> {
+    let rest = data.get(4..)?;
+    let end = rest.iter().position(|b| *b == 0)?;
+    Some(String::from_utf8_lossy(&rest[..end]).into_owned())
+}
+
+/// 可执行文件在 `dir` 下面的进程的 pid（比如某个运行时里的 wine、wineserver）。
+pub fn running_from(dir: &Path) -> Vec<u32> {
+    sys::all_pids()
+        .into_iter()
+        .filter(|pid| sys::procargs(*pid).and_then(|d| exec_path(&d)).is_some_and(|p| Path::new(&p).starts_with(dir)))
+        .collect()
+}
+
 /// 这个进程是不是这个环境里、这个程序的一个实例。
 pub fn is_instance(argv: &[String], env: &[String], prefix: &Path, stem: &str) -> bool {
     let want = format!("WINEPREFIX={}", prefix.display());
@@ -145,6 +160,15 @@ mod tests {
         assert_eq!(exe_stem("/Users/x/.keainie/envs/s/prefix/drive_c/Program Files (x86)/Steam/Steam.exe"), "steam");
         assert_eq!(exe_stem("cmd"), "cmd");
         assert_eq!(exe_stem("Setup.EXE"), "setup");
+    }
+
+    #[test]
+    fn reads_the_executable_path() {
+        assert_eq!(exec_path(&procargs(&["a"], &[])).as_deref(), Some("/opt/wine/bin/wine"));
+        assert_eq!(exec_path(b"\x01\0\0\0no-nul"), None);
+        assert_eq!(exec_path(b"\x01"), None);
+        // 本进程（cargo test）不在随便一个目录下面
+        assert!(running_from(Path::new("/nonexistent-keainie-dir")).is_empty());
     }
 
     #[test]

@@ -39,7 +39,7 @@ D3D11 通过 DXMT 走 Metal 已经在本机跑通：默认安装的就是 Keaini
 | Chromium 做界面的程序（CEF、Electron） | 同样的黑窗口问题；Keainie Wine k4 起（现在默认 k5），由 Steam 等程序启动的会按名单自动加 `--in-process-gpu`；直接启动的在参数里加上（见 AGENTS.md） |
 | Windows 任务栏和开始菜单（`env set --shell on`） | 本机实测：在 Mac 桌面上显示，不影响程序看到的屏幕和分辨率（[数据](docs/research/shell.md)）；要 Keainie Wine k5 起（现在的默认），k5 从零安装后实测任务栏正常 |
 | `keainie open <exe>`：给一个 exe 就能运行（双击 exe 的第一步） | 可用，本机实测：程序在哪个环境里就用哪个，新程序新建一个环境（名字取产品名），按导入表选图形后端，第一次用时自动装运行时和 DXMT；认得出 Inno、NSIS、WiX、InstallShield 安装包；带 EasyAntiCheat、BattlEye 的游戏、DLL、16 位程序会说明为什么不打开（[ADR 0047](docs/adr/0047-keainie-open.md)）。双击见下一行 |
-| 双击 exe：Keainie.app（`scripts/build-app.sh --install`，要 Xcode） | 本机实测：装好后在访达里双击 exe 就用 `keainie open` 运行，进度窗口在程序启动后收起、出错时弹出来；从网上下载的程序第一次打开前先确认（Wine 不是安全沙盒）；打不开的说明原因。现在只认 .exe（[ADR 0051](docs/adr/0051-keainie-app.md)）。还没有预编译版（要苹果开发者证书） |
+| 双击 exe：Keainie.app（`scripts/build-app.sh --install`，要 Xcode） | 本机实测：装好后在访达里双击 exe 就用 `keainie open` 运行，进度窗口在程序启动后收起、出错时弹出来；从网上下载的程序第一次打开前先确认（Wine 不是安全沙盒）；打不开的说明原因。现在只认 .exe（[ADR 0051](docs/adr/0051-keainie-app.md)）。只能从源码装（见下面「试用」），没有预编译版（要苹果开发者证书）。官方运行时不再留成 `.app` 包，免得系统拿它打开 exe（[ADR 0052](docs/adr/0052-runtime-not-an-app.md)） |
 | `keainie mcp`（本机 stdio） | 可用：12 个工具（不能删环境），官方 MCP inspector 实测通过；怎么接到 Claude 见 AGENTS.md |
 | D3D12 | 初步：简单的 D3D12 程序能跑（Wine 自带的 vkd3d → MoltenVK，要 Keainie Wine k5 起和 `--graphics wined3d`）；功能级别只到 11_0，近几年要求 12_0 的大作还跑不了（[调研](docs/research/d3d12.md)） |
 | 原生界面、局域网 MCP | 未开始，见 [路线图](docs/ROADMAP.md) |
@@ -63,6 +63,16 @@ git clone https://github.com/LexZeon/keainie.git ~/keainie
 cd ~/keainie && cargo install --path crates/keainie --locked
 keainie doctor
 ```
+
+想在访达里双击 exe 就运行，再装 Keainie.app（要 Xcode，约 1 分钟；装好后 exe 的默认打开程序变成 Keainie）：
+
+```bash
+cd ~/keainie && scripts/build-app.sh --install
+```
+
+Keainie.app 现在只能这样从源码装：它是本机自签的，没有苹果开发者证书的签名和公证。把这样的 App 发给别人，对方从网上下载后
+Gatekeeper 会拦下来；macOS 15 起右键「打开」也绕不过去，要去「系统设置 → 隐私与安全性」点「仍要打开」。所以在决定要不要加入
+Apple Developer Program 之前，不发预编译的 Keainie.app。
 
 给 agent 的部署说明见 [AGENTS.md](AGENTS.md)，架构见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)。
 

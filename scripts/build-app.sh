@@ -12,7 +12,7 @@ version=$(sed -n 's/^version = "\(.*\)"$/\1/p' "$root/Cargo.toml" | head -1)
 
 rm -rf "${app:?}"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Helpers"
-xcrun swiftc -O -swift-version 5 -target arm64-apple-macos13 \
+xcrun swiftc -O -swift-version 5 -target arm64-apple-macos15 \
     -o "$app/Contents/MacOS/Keainie" "$root/apps/macos/main.swift"
 # 命令行放在 Helpers 里：和 MacOS/Keainie 放一起的话，大小写不敏感的磁盘上 keainie 和 Keainie 会撞名
 cp "$root/target/release/keainie" "$app/Contents/Helpers/keainie"
@@ -29,5 +29,7 @@ if [ "${1:-}" = --install ]; then
     rm -rf "${dest:?}"
     cp -R "$app" "$dest"
     "$lsregister" -f "$dest"
+    # target 里的那份不再登记，免得「打开方式」里出现两个 Keainie
+    "$lsregister" -u "$app" || true
     echo "已安装到 $dest"
 fi

@@ -9,7 +9,6 @@
 | B67 | `doctor` 的 `host` 报 GPU：型号、核数、支持的 Metal 版本（`system_profiler SPDisplaysDataType -json`），不同芯片的测试结果才能比（M3+ 手册） | 3 | 1 | 3.0 | 待做 |
 | B68 | `scripts/bench.sh`：跑冒烟和图形测试，输出带芯片信息、不含隐私的报告；GitHub「硬件测试报告」issue 模板，让有 M3 以后 Mac 的人能贡献结果（M3+ 手册） | 4 | 2 | 2.0 | 待做 |
 | B69 | 显卡逆向这条线（给 KosmicKrisp、Asahi 贡献）：按 docs/reverse-engineering-policy.md，只做黑盒（公开的 Metal API 测行为，Apple 的显卡相关程序一律不反汇编，ADR 0049），每开始一项先写 ADR；排在主线之后（用户同意，ADR 0048） | 3 | 5 | 0.6 | 等主线 |
-| B70 | 运行时里自带的 Wine Stable.app 被系统登记成 exe 的打开程序（双击会用 ~/.wine，绕过 Keainie）：装运行时以后取消它的登记（lsregister -u），`doctor` 加一项看 exe 的默认打开程序是不是 Keainie.app（ADR 0051） | 3 | 1 | 3.0 | 待做 |
 | B53 | 补丁 0003 把 ` --in-process-gpu` 加在命令行末尾，命令行里有 ` -- ` 时会失效：改成插在程序路径后面（注意带引号的路径），加测试；随下一个 Keainie Wine（顾问 3c） | 3 | 1 | 3.0 | 待做 |
 | B54 | LEGAL.md 补 GStreamer 一节：组件在用户机器上从官网下载、我们不分发，子包清单（不要 codecs-gpl）；codecs-restricted、libav 里有可能受专利限制的解码器，只在明确 install 时装，doctor 只提示；用 DYLD_PRINT_LIBRARIES 确认 libintl、glib 只加载一份（顾问 3d） | 3 | 1 | 3.0 | 待做 |
 | B56 | `env set --runtime` 从新版换回旧版（wineboot 不会降级）时提示或要求 `--force`；顺带把 main.rs 里跑到 apply_env_set 上面的注释挪回去（顾问 4） | 3 | 1 | 3.0 | 待做 |
@@ -22,7 +21,7 @@
 | B60 | 安装包装完以后（按产品名建环境、按导入表选图形后端已在 B50a 做了），在 ~/Applications/Keainie/ 下生成 Mac 应用入口（图标从 exe 里取）；.iso 用 hdiutil 挂载找 setup，压缩包里的 exe「解压并运行」。在 `keainie open` 上做 | 4 | 3 | 1.3 | 待做 |
 | B61 | 新环境不再整盘映射 `Z:`，只映射 exe 所在的文件夹和一个共享文件夹（写 ADR；`keainie open` 要跟着改）（顾问 1） | 4 | 2 | 2.0 | 待做 |
 | B62 | 用户看得见的 CrossOver、CodeWeavers 字样（`wine --version`、版本资源、注册表键名、窗口标题、崩溃对话框）换成中性说法，来源说明只留在 SOURCE.txt 和文档里（LEGAL.md 承诺不用 CrossOver 商标）（顾问 3b） | 4 | 3 | 1.3 | 待做 |
-| B63 | 出错时用人话说明原因；`keainie diagnose` 打包日志（脱敏）（顾问 1） | 3 | 2 | 1.5 | 待做 |
+| B63 | 出错时用人话说明原因；`keainie diagnose` 打包日志（脱敏）（顾问 1）；同时让 `keainie open` 加 `--events` 输出机器可读的事件（比如 `{"event":"launched"}`），Keainie.app 认这一行，不再匹配中文输出「已启动（」（顾问审查 B50b） | 3 | 2 | 1.5 | 待做 |
 | B64 | `run` 的程序参数里不能带 `--json`（被当成 keainie 自己的参数）：用 `--` 分隔 keainie 的参数和程序参数（顾问 4） | 3 | 2 | 1.5 | 待做 |
 | B65 | 方便接手：llms.txt、docs/ai-loop.md、justfile、PR 模板；STATUS.md 的「等用户」小节已加。CLAUDE.md 已加（用户同意，ADR 0048）（顾问 6） | 2 | 2 | 1.0 | 待做 |
 | B66 | 顾问调研（待核实）：Khronos 2026-11-25 宣布 MoltenVK 只维护、不再加新功能，接班的是 Mesa 的 KosmicKrisp（Vulkan 1.4，基于 Metal 4，要 macOS 26 起）。核实后 Vulkan 路线（D3D9 的 DXVK、D3D12 的 vkd3d，B48、B49）按 KosmicKrisp 评估；DXVK 候选 Sikarugir-App/dxvk v3.2.1（Zlib）（顾问 5） | 4 | 2 | 2.0 | 待做 |
@@ -84,3 +83,4 @@
 - 顾问审查 B50a：uninstall.exe 不再当成安装程序（加 uninstaller）；冒烟测试加「inspect 解析默认运行时里所有 exe 和 dll」（1415 个，0 个不对）；逆向规矩收紧成只做黑盒（ADR 0049）：本轮提交
 - B44 k5 发布、钉进默认（任务栏、按环境设用户名、D3D12 管线统计查询）；B43 任务栏随 k5 实测正常；D3D11 性能和 k4 一样（ADR 0050）：本轮提交
 - B50b Keainie.app：在访达里双击 exe 就用 keainie open 运行；进度窗口、出错弹窗、下载的程序第一次打开前确认；LSHandlerRank Owner，装好就是 exe 的默认打开程序（ADR 0051）：本轮提交
+- B70 官方运行时不再留成 .app 包：装时把 Wine Stable.app 改名成 Wine Stable，已装的用 runtime install 顺带改名并取消登记，doctor 查 runtime-bundle（ADR 0052）；Keainie.app 最低系统改成 macOS 15，README 写明只能从源码装：本轮提交

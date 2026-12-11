@@ -34,7 +34,7 @@ pub struct RuntimeManifest {
     /// 下载地址（必须是项目官方渠道）。
     pub source: String,
     pub sha256: String,
-    /// 入口程序，相对于运行时目录，比如 `Wine Stable.app/Contents/Resources/wine/bin/wine`。
+    /// 入口程序，相对于运行时目录，比如 `Wine Stable/Contents/Resources/wine/bin/wine`（官方构建的应用包去掉了 `.app`，ADR 0052）。
     pub entry: PathBuf,
 }
 

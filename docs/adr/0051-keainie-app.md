@@ -32,4 +32,5 @@ B50a 做了 `keainie open <exe>`。双击要一个 Mac 应用接住访达的「�
 
 ## 后果
 - 用户的重点需求「双击 exe 就运行」本机可用了。还差：其他文件类型（B50c）、Windows 版 Steam 和它的游戏当成 Mac 应用（B50d、B50e）。
-- 运行时里自带的 Wine Stable.app 还登记在「打开方式」里，用户手动选它的话会绕过 Keainie；以后考虑安装运行时后取消它的登记（B70）。
+- 运行时里自带的 Wine Stable.app 还登记在「打开方式」里，用户手动选它的话会绕过 Keainie：ADR 0052 从源头解决（运行时不再留成 .app 包）。
+- 顾问审查后：最低系统版本改成 macOS 15（和 ADR 0022 一致，原来误写成 13）；README 写明只能从源码装，以及别人下载未公证的 App 时 Gatekeeper 的情况。
