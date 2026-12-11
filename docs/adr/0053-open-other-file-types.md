@@ -1,7 +1,7 @@
 # 0053 keainie open 和 Keainie.app 打开其他类型的文件
 
 - 日期：2026-12-11
-- 状态：已采纳（自主决定；B50c 第一批，用户的重点需求「双击自动运行」）
+- 状态：已采纳（自主决定；B50c 第一批，用户的重点需求「双击自动运行」）；批处理的运行方式由 ADR 0054 修订
 
 ## 背景
 B50a、B50b 只认 .exe。下载来的 Windows 软件还常见 .msi 安装包、.bat 启动脚本、环境里的快捷方式 .lnk 和 .chm 帮助；
@@ -14,7 +14,7 @@ B50a、B50b 只认 .exe。下载来的 Windows 软件还常见 .msi 安装包、
    | .exe（.com 也按 exe 看，大多是 DOS 程序，会说明原因） | 直接运行 | 程序所在的文件夹 |
    | .msi | `msiexec /i <Windows 路径>` | 文件所在的文件夹 |
    | .msp | `msiexec /p <Windows 路径>`；只在装了原程序的环境里（在环境里，或者以前打开过），否则报错说明 | 同上 |
-   | .bat .cmd | `cmd /c <Windows 路径>` | 同上 |
+   | .bat .cmd | ~~`cmd /c <Windows 路径>`~~ 直接交给 Wine 运行（ADR 0054） | 同上 |
    | .chm | `hh <Windows 路径>` | 同上 |
    | .lnk | 运行它指向的程序，参数按 Windows 的规则拆开，当前目录用它的工作目录（不存在时用程序所在的文件夹）| |
    Mac 路径换成 Windows 路径按环境的 `dosdevices` 找最长的盘符（`keainie_core::winpath`）；环境还没建好时按 Wine 默认的 `Z:`。

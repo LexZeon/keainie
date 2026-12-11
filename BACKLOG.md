@@ -85,3 +85,4 @@
 - B50b Keainie.app：在访达里双击 exe 就用 keainie open 运行；进度窗口、出错弹窗、下载的程序第一次打开前确认；LSHandlerRank Owner，装好就是 exe 的默认打开程序（ADR 0051）：本轮提交
 - B70 官方运行时不再留成 .app 包：装时把 Wine Stable.app 改名成 Wine Stable，已装的用 runtime install 顺带改名并取消登记，doctor 查 runtime-bundle（ADR 0052）；Keainie.app 最低系统改成 macOS 15，README 写明只能从源码装：本轮提交
 - B50c 第一批：keainie open 和 Keainie.app 打开 .msi .msp .bat .cmd .chm 和环境里的 .lnk（MS-SHLLINK 净室解析），驱动、商店应用包、屏幕保护程序说明原因；MCP open 改成用 keainie open 启动（ADR 0053）：本轮提交
+- 顾问审查 B50c：批处理改成直接交给 Wine（cmd /c 拆错带 & ^ 的路径），DOS 的 .com 说明原因（ADR 0054）：本轮提交

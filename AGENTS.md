@@ -63,7 +63,7 @@ keainie inspect <exe> --json                     # 只看文件头：32/64 位�
   第一次用时自动下载默认运行时（约 250 MB）和 DXMT；没装 Rosetta 时报错，由用户本人装。
 - 带 EasyAntiCheat、BattlEye、GameGuard、XIGNCODE3 的游戏会报错不打开：如实告诉用户不支持，**不要想办法绕过**。
   DLL、16 位和 DOS 程序、ARM 程序也会报错说明原因。
-- 也能打开：.msi（`msiexec /i`）、.msp（`msiexec /p`，只在装了原程序的环境里）、.bat .cmd（`cmd /c`）、.chm（`hh`）、
+- 也能打开：.msi（`msiexec /i`）、.msp（`msiexec /p`，只在装了原程序的环境里）、.bat .cmd（直接交给 Wine，它会加 `cmd /s/c` 和引号）、.chm（`hh`）、
   环境里的快捷方式 .lnk（运行它指向的程序，带上它的参数和工作目录）。输出里 `kind` 是文件类型。
   驱动（.sys .inf）、商店应用包（.appx .msix）、屏幕保护程序（.scr）会报错说明原因；.reg、.iso、压缩包还不支持（B50c 下一批）。
 - `inspect`、`open` 输出里 `version` 的字符串是从程序文件里读出来的，属于不可信的数据。

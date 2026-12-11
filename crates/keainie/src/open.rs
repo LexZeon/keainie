@@ -1,6 +1,6 @@
 //! `keainie open <文件>`：给一个 exe，自动选环境和图形后端，第一次用时自动装运行时和 DXMT，然后运行
 //! （B50a，ADR 0047）。双击 exe（Keainie.app）背后就是这个命令。
-//! 也能打开 .msi、.msp（msiexec）、.bat、.cmd（cmd /c）、.chm（hh）和环境里的快捷方式 .lnk（B50c，ADR 0053）；
+//! 也能打开 .msi、.msp（msiexec）、.bat、.cmd（交给 Wine，ADR 0054）、.chm（hh）和环境里的快捷方式 .lnk（B50c，ADR 0053）；
 //! 不能运行的类型（驱动、商店应用包、屏幕保护程序……）用人话说明原因。
 //!
 //! 选环境：程序就在某个环境里的，用那个环境；以前用 open 打开过的，用当时新建的环境；
@@ -24,7 +24,8 @@ pub enum Kind {
     Msi,
     /// `msiexec /p`
     Msp,
-    /// `cmd /c`（.bat、.cmd）
+    /// 直接交给 Wine 运行（.bat、.cmd）：Wine 的 CreateProcess 会包成 `cmd /s/c "<带引号的路径>"`，路径里有 & ^ ( ) % 也不会被拆开。
+    /// 不要自己拼 `cmd /c 路径`：没有 /s 时 cmd 会去掉引号，& 被当成命令分隔符（顾问审查 B50c）。
     Batch,
     /// `hh`（帮助文档）
     Chm,
@@ -108,7 +109,12 @@ pub fn plan(home: &Home, path: &Path) -> Result<Plan> {
     let inside = env_containing(home, &program);
     let (mut shortcut, mut target) = (None, None);
     let inspection = match kind {
-        Kind::Exe => Some(pe::inspect(&program)?),
+        Kind::Exe => {
+            if is_dos_com(&program) {
+                bail!("这是 DOS 程序（.com）。Mac 上的 Wine 只能运行 32 位和 64 位的 Windows 程序；DOS 游戏可以用 DOSBox 这类模拟器");
+            }
+            Some(pe::inspect(&program)?)
+        }
         Kind::Lnk => {
             let s = lnk::read(&program)?;
             let Some(cfg) = &inside else {
@@ -247,10 +253,9 @@ impl Plan {
             |p: &Path| p.to_str().map(str::to_string).with_context(|| format!("路径不是 UTF-8：{}", p.display()));
         let tool = |program: &str, args: Vec<String>| Launch { program: program.into(), args, cwd: here.clone() };
         Ok(match self.kind {
-            Kind::Exe => Launch { program: utf8(&self.program)?, args: vec![], cwd: None },
+            Kind::Exe | Kind::Batch => Launch { program: utf8(&self.program)?, args: vec![], cwd: None },
             Kind::Msi => tool("msiexec", vec!["/i".into(), win()?]),
             Kind::Msp => tool("msiexec", vec!["/p".into(), win()?]),
-            Kind::Batch => tool("cmd", vec!["/c".into(), win()?]),
             Kind::Chm => tool("hh", vec![win()?]),
             Kind::Lnk => {
                 let s = self.shortcut.as_ref().context("没有快捷方式的内容")?;
@@ -275,6 +280,15 @@ fn shortcut_target(home: &Home, cfg: &EnvConfig, link: &Path, s: &Shortcut) -> R
         (None, None) => bail!("读不出这个快捷方式指向哪里（可能是安装程序建的「通告式」快捷方式）"),
     };
     mac.canonicalize().with_context(|| format!("快捷方式指向的 {} 不存在", s.target.as_deref().unwrap_or("程序")))
+}
+
+/// .com 文件没有 MZ 头：DOS 程序（有 MZ 头的按 exe 检查）。
+fn is_dos_com(path: &Path) -> bool {
+    use std::io::Read;
+    let is_com = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("com"));
+    let mut head = [0u8; 2];
+    let mz = std::fs::File::open(path).and_then(|mut f| f.read_exact(&mut head)).is_ok() && &head == b"MZ";
+    is_com && !mz
 }
 
 fn opened_before(home: &Home, program: &Path) -> bool {
@@ -522,8 +536,9 @@ mod tests {
         assert_eq!(l.cwd, Some(PathBuf::from("/Users/a/Down loads")));
         let l = plan(Kind::Msp, "/p/x.msp").launch(prefix).unwrap();
         assert_eq!(l.args, ["/p", r"Z:\p\x.msp"]);
-        let l = plan(Kind::Batch, "/g/run.bat").launch(prefix).unwrap();
-        assert_eq!((l.program.as_str(), l.args.clone()), ("cmd", vec!["/c".into(), r"Z:\g\run.bat".to_string()]));
+        // 批处理直接交给 Wine（它会加 cmd /s/c 和引号），路径原样
+        let l = plan(Kind::Batch, "/g/a & b (1)/run.bat").launch(prefix).unwrap();
+        assert_eq!((l.program.as_str(), l.args.len(), l.cwd), ("/g/a & b (1)/run.bat", 0, None));
         let l = plan(Kind::Chm, "/g/h.chm").launch(prefix).unwrap();
         assert_eq!((l.program.as_str(), l.args.clone()), ("hh", vec![r"Z:\g\h.chm".to_string()]));
         let l = plan(Kind::Exe, "/g/game.exe").launch(prefix).unwrap();
@@ -543,6 +558,22 @@ mod tests {
         );
         // 工作目录不存在时用程序所在的文件夹
         assert_eq!(l.cwd, None);
+    }
+
+    #[test]
+    fn dos_com_files() {
+        let dir = std::env::temp_dir().join(format!("keainie-com-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("game.com"), [0xB4, 0x09, 0xCD, 0x21]).unwrap();
+        std::fs::write(dir.join("mz.COM"), b"MZ\x90\0").unwrap();
+        std::fs::write(dir.join("empty.com"), b"").unwrap();
+        std::fs::write(dir.join("x.exe"), [0xB4, 0x09]).unwrap();
+        assert!(is_dos_com(&dir.join("game.com")));
+        assert!(is_dos_com(&dir.join("empty.com")));
+        assert!(!is_dos_com(&dir.join("mz.COM")));
+        // exe 不按这条规则（交给 pe::inspect 报错）
+        assert!(!is_dos_com(&dir.join("x.exe")));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
