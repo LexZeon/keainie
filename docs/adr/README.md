@@ -94,3 +94,4 @@
 | [0088](0088-run-log-header-and-errors.md) | 运行日志写明程序、参数、设置和退出码，默认打开 Wine 的 err；参数里的凭证写之前就抹掉 | 已采纳 |
 | [0089](0089-chromium-by-files-and-local-pe-builds.md) | 补丁 0003 按特征文件认 Chromium 程序（名单只当例外）；`scripts/wine-dev.sh` 在本机重编 Windows 侧模块测补丁 | 已采纳 |
 | [0090](0090-ntoskrnl-backport-from-upstream.md) | B87 第一步：从上游 Wine 移植 23 个内核接口（补丁 0007，逐条署名），不带把物理地址当虚拟地址的半桩 | 已采纳 |
+| [0091](0091-b62-before-next-runtime.md) | B62（去掉 CrossOver 字样）改成下一次构建运行时之前必做，先如实写明残留；k6 定默认前照 ADR 0050 比性能 | 已采纳 |

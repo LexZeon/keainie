@@ -7,7 +7,7 @@
 | 编号 | 项 | 收益 | 工作量 | 比值 | 状态 |
 |---|---|---|---|---|---|
 | B69 | 显卡逆向这条线（给 KosmicKrisp、Asahi 贡献）：按 docs/reverse-engineering-policy.md，只做黑盒（公开的 Metal API 测行为，Apple 的显卡相关程序一律不反汇编，ADR 0049），每开始一项先写 ADR；排在主线之后（用户同意，ADR 0048） | 3 | 5 | 0.6 | 等主线 |
-| B72 | 发布 Keainie Wine k6：带上补丁 0003 新版（ADR 0068、0089）和 0007（ADR 0090）；推 `wine-cx26.3.0-k6` 标签让 CI 构建，钉进 pins.rs（sha256），用 cmdline-probe、手柄探针、冒烟测试复测后再定为默认 | 4 | 2 | 2.0 | 待做 |
+| B72 | 发布 Keainie Wine k6：带上补丁 0003 新版（ADR 0068、0089）和 0007（ADR 0090）；标签 `wine-cx26.3.0-k6` 已推、CI 在构建。构建好后钉进 pins.rs（sha256），用 cmdline-probe、手柄探针、冒烟测试复测；性能照 ADR 0050 的做法：k5、k6 轮流跑 D3D11 离屏测试，64 位、32 位各 3 次，加上 bench.sh 各阶段，前后数字写进 ADR，没变慢才定为默认（顾问） | 4 | 2 | 2.0 | 进行中（等 CI） |
 | B75 | **用户重点**：用 Counter-Strike 2（CS:GO 的后继，appid 730，免费，用户同意用它测试）在用户的 Windows 版 Steam 里实测：装的过程中每隔几秒记 appmanifest 的 StateFlags（核对顾问说的 1026，ADR 0070），装好后 `keainie steam sync` 建启动器、点启动器能否进到主菜单；不进 VAC 服务器、不改账号设置、不买东西，遇到许可协议停下问用户。顾问建议：启动选项加 `-insecure`（不加载 VAC，只能进本地服务器；要用户同意，测完删不删也问用户），测「练习 / 和机器人对战」；每 5 秒带时间记 StateFlags，首次安装不一定有 1026，以后 Steam 推更新时再记；VAC 没有单独的文件、认不出，照常建启动器，在 steam sync 的提示里加一句「在线对战有风险，自己决定」（只提示，不绕过） | 5 | 2 | 2.5 | 下一项 |
 | B74 | Dependabot 只对 github-actions 开版本更新（每月一组 PR，不自动合并，CI 过了审完再合）：等用户本人同意（NEEDS_YOU 4）（ADR 0072） | 2 | 1 | 2.0 | 等用户同意 |
 | B50f | （可选，用户打开开关才做）用 Mac 版 Steam 官方的「添加非 Steam 游戏」把这些启动图标加进 Mac 版 Steam 的库，显示「开始游戏」按钮，点了由 Keainie 运行。直接写 userdata/*/config/shortcuts.vdf 只能在 Mac 版 Steam 退出时写、先备份，并且先在「等用户」里请用户同意；不写文件就教用户手动添加。依赖 B50e | 3 | 2 | 1.5 | 等用户同意（NEEDS_YOU 3）；不同意就只写手动添加的说明 |
@@ -17,7 +17,7 @@
 | B89 | 本机或 CI 编 Wine 自带的测试（构建时关掉了），先编 ntoskrnl 的驱动测试（tests/driver.c）验证补丁 0007 和以后的 wdfldr；要么给 wine-dev.sh 加「只编某个模块的测试」，要么在 CI 里单独开测试构建 | 3 | 3 | 1.0 | 待做 |
 | B87 | 绝区零的 HoYoKProtect 驱动在 Wine 里加载失败（1114，ADR 0085）。用户同意「按照通用原则做」。目标是「Wine 能加载 KMDF 驱动」这类通用能力。第一步已做（ADR 0090）：从上游移植 23 个内核接口（补丁 0007）。下一步（第二步）：wdfldr.sys 给完整函数表、每项记序号和参数并返回失败，看驱动实际调哪些，按参数对照公开签名认（ADR 0087），再照文档实现；7 个上游也没有的函数等看到调用再补。观察办法：顾问同意在单独的测试环境里用 sc 加载驱动（条件见 ADR 0090），最后以正常流程为准 | 3 | 5 | 0.6 | 进行中（第二步） |
 | B61b | 共享文件夹（B61 后续，ADR 0075）：新环境没有整盘 Z: 以后，把 Mac 上的文件交给 Windows 程序要放到程序旁边或 C 盘。做一个固定的共享文件夹映射成盘符（放哪、叫什么要定），或者 `keainie open <文件> --with <程序>` 把文件所在的文件夹映射好再交给程序 | 3 | 2 | 1.5 | 待做 |
-| B62 | 用户看得见的 CrossOver、CodeWeavers 字样（`wine --version`、版本资源、注册表键名、窗口标题、崩溃对话框）换成中性说法，来源说明只留在 SOURCE.txt 和文档里（LEGAL.md 承诺不用 CrossOver 商标）（顾问 3b） | 4 | 3 | 1.3 | 待做 |
+| B62 | 用户看得见的 CrossOver、CodeWeavers 字样（`wine --version`、版本资源、注册表键名、窗口标题、崩溃对话框）换成中性说法，来源说明只留在 SOURCE.txt 和文档里（LEGAL.md 承诺不用 CrossOver 商标）（顾问 3b）。顾问指出 k3 起每一版都还显示这些字样，和 LEGAL.md 的承诺对不上：**下一次构建运行时之前必做**，k7（或 k6 的修正版）一定带上；在那之前 LEGAL.md 和发布说明如实写明残留 | 4 | 3 | 必做 | 待做（下次构建运行时之前） |
 | B63 | 出错时用人话说明原因；Keainie.app 菜单里「生成诊断报告」、MCP 加 diagnose 工具（顾问 1）。`--events` 已做（ADR 0079），`keainie diagnose` 已做（ADR 0083） | 3 | 2 | 1.5 | 待做 |
 | B65 | 方便接手：llms.txt、docs/ai-loop.md、justfile、PR 模板；STATUS.md 的「等用户」小节已加。CLAUDE.md 已加（用户同意，ADR 0048）（顾问 6） | 2 | 2 | 1.0 | 待做 |
 | B66 | 顾问调研（待核实）：Khronos 2026-11-25 宣布 MoltenVK 只维护、不再加新功能，接班的是 Mesa 的 KosmicKrisp（Vulkan 1.4，基于 Metal 4，要 macOS 26 起）。核实后 Vulkan 路线（D3D9 的 DXVK、D3D12 的 vkd3d，B48、B49）按 KosmicKrisp 评估；DXVK 候选 Sikarugir-App/dxvk v3.2.1（Zlib）（顾问 5） | 4 | 2 | 2.0 | 待做 |
