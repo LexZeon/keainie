@@ -50,7 +50,8 @@ Keainie（可爱捏）：在 Apple 芯片的 Mac 上运行 Windows 游戏和软�
                                           删除环境：先停掉里面的程序，再整个移到废纸篓（可以在访达里放回）；
                                           运行时不可用、没法确认程序都停了时要加 --force
   keainie run <环境> <程序> [--] [参数…]    在环境里启动程序（当前目录是程序所在的文件夹，和在 Windows 里双击一样）；
-                                          -- 后面的参数原样交给程序，程序的参数里有 --json 这类时用
+                                          -- 后面的参数原样交给程序，程序的参数里有 --json 这类时用。
+                                          run、open 加 --events 时，程序启动后另外输出一行 {\"event\":\"launched\",…}
   keainie inspect <exe> [--json]          看 Windows 程序的文件头：32/64 位、窗口还是命令行、用哪种图形接口、
                                           是不是安装包、旁边有没有反作弊
   keainie open <文件> [--dry-run] [--no-launch] [--json]
@@ -90,10 +91,12 @@ fn main() -> ExitCode {
     }
 }
 
-/// 命令行参数：第一个 `--` 以前是 keainie 自己的（`--json` 放在哪儿都行），以后的原样交给程序，
+/// 命令行参数：第一个 `--` 以前是 keainie 自己的（`--json`、`--events` 放在哪儿都行），以后的原样交给程序，
 /// 连 `--json`、`--` 也是（只有 `run` 用，ADR 0078）。
 struct Parsed<'a> {
     json: bool,
+    /// `run`、`open` 启动程序时另外输出一行机器可读的事件（ADR 0079）。
+    events: bool,
     pos: Vec<&'a str>,
     rest: Option<Vec<&'a str>>,
 }
@@ -106,17 +109,29 @@ impl<'a> Parsed<'a> {
         };
         Parsed {
             json: own.iter().any(|a| a == "--json"),
-            pos: own.iter().map(String::as_str).filter(|a| *a != "--json").collect(),
+            events: own.iter().any(|a| a == "--events"),
+            pos: own.iter().map(String::as_str).filter(|a| *a != "--json" && *a != "--events").collect(),
             rest,
         }
     }
 }
 
+/// 一行机器可读的事件（ADR 0079）：`{"event":"<kind>", …}`，单独一行写到标准输出。
+/// Keainie.app 和 MCP 认这一行，不去匹配给人看的中文提示。
+fn event_line(kind: &str, fields: serde_json::Value) -> String {
+    let mut v = fields;
+    v["event"] = kind.into();
+    v.to_string()
+}
+
 fn real_main() -> Result<ExitCode> {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let Parsed { json, pos, rest: passthrough } = Parsed::new(&args);
+    let Parsed { json, events, pos, rest: passthrough } = Parsed::new(&args);
     if passthrough.is_some() && pos.first() != Some(&"run") {
         bail!("只有 run 认 --（-- 后面的参数原样交给程序）");
+    }
+    if events && !matches!(pos.first(), Some(&"run" | &"open")) {
+        bail!("只有 run、open 认 --events");
     }
     let passthrough = passthrough.unwrap_or_default();
     let home = Home::resolve()?;
@@ -406,7 +421,7 @@ fn real_main() -> Result<ExitCode> {
         }
         ["run", name, program, rest @ ..] => {
             let all: Vec<&str> = rest.iter().chain(&passthrough).copied().collect();
-            run_program(&home, name, program, &all)?;
+            run_program(&home, name, program, &all, events)?;
             Ok(ExitCode::SUCCESS)
         }
         ["launcher", "create", env, program, rest @ ..] => {
@@ -575,7 +590,7 @@ fn real_main() -> Result<ExitCode> {
                 let prefix = EnvConfig::prefix_dir(&home.env_dir(&plan.env)?);
                 let l = plan.launch(&prefix)?;
                 let args: Vec<&str> = l.args.iter().map(String::as_str).collect();
-                run_program_in(&home, &plan.env, &l.program, &args, l.cwd)?;
+                run_program_in(&home, &plan.env, &l.program, &args, l.cwd, events)?;
             } else if no_launch {
                 println!("环境 {} 准备好了，再运行一次 keainie open '{}' 就会启动", plan.env, plan.program.display());
             }
@@ -852,8 +867,8 @@ fn env_delete(home: &Home, name: &str, force: bool) -> Result<&'static str> {
     Ok("trashed")
 }
 
-fn run_program(home: &Home, name: &str, program: &str, args: &[&str]) -> Result<()> {
-    run_program_in(home, name, program, args, None)
+fn run_program(home: &Home, name: &str, program: &str, args: &[&str], events: bool) -> Result<()> {
+    run_program_in(home, name, program, args, None, events)
 }
 
 /// `cwd` 为 None 时，当前目录是程序所在的文件夹。
@@ -863,6 +878,7 @@ fn run_program_in(
     program: &str,
     args: &[&str],
     cwd: Option<std::path::PathBuf>,
+    events: bool,
 ) -> Result<()> {
     let dir = home.env_dir(name)?;
     let mut cfg = EnvConfig::load(&dir).with_context(|| format!("没有环境 {name}"))?;
@@ -884,6 +900,13 @@ fn run_program_in(
     let before = keainie_wine::procs::instances(&prefix, program);
     let mut child = rt.launch(home, &cfg, &req)?;
     println!("已启动（进程 {}，图形后端 {}），日志：{}", child.id(), graphics.id(), log.display());
+    if events {
+        let fields = serde_json::json!({ "pid": child.id(), "graphics": graphics.id(), "log": log });
+        println!("{}", event_line("launched", fields));
+    }
+    // 输出可能接在管道上（Keainie.app、MCP）：马上送出去，别等程序结束
+    use std::io::Write as _;
+    let _ = std::io::stdout().flush();
     // Windows 版 Steam：运行期间装好的游戏自动建启动器（B50e，ADR 0069）
     let steam_sync = is_steam_client(program).then(|| watch_steam(home, name, &prefix)).flatten();
     let status = child.wait()?;
@@ -1076,6 +1099,24 @@ mod tests {
         assert!(p.json);
         assert_eq!(p.pos, ["run", "game", "x.exe"]);
         assert_eq!(p.rest.unwrap(), [] as [&str; 0]);
+        // --events 也是 keainie 自己的（-- 以前）；-- 以后的交给程序
+        let a = s(&["open", "--events", "x.exe"]);
+        let p = Parsed::new(&a);
+        assert!(p.events && !p.json);
+        assert_eq!(p.pos, ["open", "x.exe"]);
+        let a = s(&["run", "game", "x.exe", "--", "--events"]);
+        let p = Parsed::new(&a);
+        assert!(!p.events);
+        assert_eq!(p.rest.unwrap(), ["--events"]);
+    }
+
+    #[test]
+    fn event_lines_are_one_json_object() {
+        let line = event_line("launched", serde_json::json!({ "pid": 42, "log": "/l/a\nb.log" }));
+        assert!(!line.contains('\n'), "{line}");
+        let v: serde_json::Value = serde_json::from_str(&line).unwrap();
+        assert_eq!((v["event"].as_str(), v["pid"].as_u64()), (Some("launched"), Some(42)));
+        assert_eq!(v["log"], "/l/a\nb.log");
     }
 
     #[test]

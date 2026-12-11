@@ -133,7 +133,7 @@ fn call(id: Value, params: &Value, runner: &dyn Runner) -> Value {
             }
         }
         Invocation::Launch { env, args } => {
-            let mut cli = vec!["run".to_string(), env.clone()];
+            let mut cli = vec!["run".to_string(), "--events".to_string(), env.clone()];
             cli.extend(args);
             Ok(runner.launch(&env, &cli)?.to_string())
         }
@@ -170,7 +170,7 @@ fn call(id: Value, params: &Value, runner: &dyn Runner) -> Value {
             }
             let env = plan["env"].as_str().context("keainie open 没有给出环境")?.to_string();
             // 再用 open 启动（环境已经准备好）：.msi、.bat、快捷方式这些的运行方式由 open 决定
-            let mut launched = runner.launch(&env, &["open".to_string(), path])?;
+            let mut launched = runner.launch(&env, &["open".to_string(), "--events".to_string(), path])?;
             launched["open"] = plan;
             Ok(launched.to_string())
         }
@@ -400,6 +400,16 @@ struct SelfRunner {
     logs: PathBuf,
 }
 
+/// keainie 的输出里有没有「已启动」事件：单独一行、能解析成 JSON、`event` 是 `launched`（ADR 0079）。
+fn has_launched(text: &str) -> bool {
+    text.lines().any(|l| {
+        let l = l.trim();
+        l.starts_with('{')
+            && serde_json::from_str::<Value>(l)
+                .is_ok_and(|v| v.get("event").and_then(Value::as_str) == Some("launched"))
+    })
+}
+
 impl Runner for SelfRunner {
     fn cli(&self, args: &[String]) -> Result<CliOutput> {
         let out = Command::new(&self.exe).args(args).stdin(Stdio::null()).output()?;
@@ -421,7 +431,7 @@ impl Runner for SelfRunner {
         #[cfg(unix)]
         std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
         let mut child = cmd.spawn()?;
-        // 等到 run 报告「已启动」或者结束（启动失败、程序很快结束），最多 15 秒；
+        // 等到 run 报告「已启动」（--events 的那一行，ADR 0079）或者结束（启动失败、程序很快结束），最多 15 秒；
         // 报告「已启动」以后再等 2 秒，命令行工具这类很快结束的程序直接返回结果。
         let deadline = Instant::now() + Duration::from_secs(15);
         let mut started: Option<Instant> = None;
@@ -439,7 +449,7 @@ impl Runner for SelfRunner {
                     "output_note": UNTRUSTED_OUTPUT,
                 }));
             }
-            if started.is_none() && text.contains("已启动") {
+            if started.is_none() && has_launched(&text) {
                 started = Some(Instant::now());
             }
             if started.is_some_and(|t| t.elapsed() >= Duration::from_secs(2)) {
@@ -577,7 +587,7 @@ mod tests {
         assert_eq!(calls[1], s(&["env", "set", "game", "--avx", "on", "--shell", "off", "--dpi", "192", "--json"]));
         assert_eq!(calls[2], s(&["runtime", "install", "--json"]));
         assert_eq!(calls[3], s(&["env", "create", "game", "--graphics", "dxmt", "--username", "pat"]));
-        assert_eq!(calls[4], s(&["run", "game", "C:\\Game\\game.exe", "--", "-windowed"]));
+        assert_eq!(calls[4], s(&["run", "--events", "game", "C:\\Game\\game.exe", "--", "-windowed"]));
     }
 
     #[test]
@@ -598,7 +608,7 @@ mod tests {
         let calls = fake.calls.borrow();
         let s = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
         assert_eq!(calls[0], s(&["open", "/Users/me/Downloads/Setup Game.exe", "--no-launch", "--json"]));
-        assert_eq!(calls[1], s(&["open", "/Users/me/Downloads/Setup Game.exe"]));
+        assert_eq!(calls[1], s(&["open", "--events", "/Users/me/Downloads/Setup Game.exe"]));
         assert_eq!(calls[2], s(&["inspect", "/x/y.exe", "--json"]));
         // open 失败（比如带反作弊）：不启动，错误原样返回
         let failing = Fake { fail: true, ..Default::default() };
@@ -650,6 +660,16 @@ mod tests {
         let calls = fake.calls.borrow();
         assert_eq!(calls.len(), 4, "只多了一次预览");
         assert!(!calls[3].contains(&"--yes".to_string()));
+    }
+
+    #[test]
+    fn launched_needs_the_event_line() {
+        assert!(has_launched("环境 game\n{\"event\":\"launched\",\"pid\":7}\n"));
+        assert!(has_launched("{\"graphics\":\"dxmt\",\"event\":\"launched\"}"));
+        // 中文提示、不是一整行的、别的事件都不算
+        assert!(!has_launched("已启动（进程 7，图形后端 dxmt）\n"));
+        assert!(!has_launched("说明：{\"event\":\"launched\"}\n"));
+        assert!(!has_launched("{\"event\":\"other\"}\n{\"event\":\"launched\"\n"));
     }
 
     #[test]

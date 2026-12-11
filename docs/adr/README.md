@@ -82,3 +82,4 @@
 | [0076](0076-one-line-install-and-icon.md) | 一句话安装，Keainie.app 装进「应用程序」并带原创图标 | 已采纳 |
 | [0077](0077-launcher-settings-before-launch.md) | 启动器两种启动：双击直接启动，按住 Option 双击先看启动设置 | 已采纳 |
 | [0078](0078-run-double-dash.md) | `keainie run` 用 `--` 隔开程序的参数 | 已采纳 |
+| [0079](0079-machine-readable-launch-events.md) | 启动程序时输出机器可读的事件行，不再匹配中文提示 | 已采纳 |

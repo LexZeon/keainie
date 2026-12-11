@@ -116,7 +116,8 @@ final class Job: NSObject, NSWindowDelegate {
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
         process.executableURL = cliURL()
-        process.arguments = ["open", url.path] + extra
+        // --events：程序启动后 keainie 另外输出一行 {"event":"launched",…}（ADR 0079）
+        process.arguments = ["open", "--events", url.path] + extra
         process.standardInput = FileHandle.nullDevice
         let pipe = Pipe()
         process.standardOutput = pipe
@@ -141,14 +142,35 @@ final class Job: NSObject, NSWindowDelegate {
         }
     }
 
-    /// 按行显示（一次收到的数据可能把一个汉字切成两半）。
+    /// 按行显示（一次收到的数据可能把一个汉字切成两半）。事件行不显示，只用来判断进度。
     func received(_ d: Data) {
         buffer.append(d)
         guard let nl = buffer.lastIndex(of: 0x0A) else { return }
-        let line = String(decoding: buffer[...nl], as: UTF8.self)
+        let chunk = String(decoding: buffer[...nl], as: UTF8.self)
         buffer.removeSubrange(...nl)
-        append(line)
-        if !launched && line.contains("已启动（") {
+        var shown = ""
+        for line in chunk.split(separator: "\n", omittingEmptySubsequences: false).dropLast() {
+            if let kind = eventKind(String(line)) {
+                if kind == "launched" {
+                    programLaunched()
+                }
+            } else {
+                shown += line + "\n"
+            }
+        }
+        append(shown)
+    }
+
+    /// `{"event":"…", …}` 这样的一行返回事件名，别的行返回 nil。
+    func eventKind(_ line: String) -> String? {
+        let t = line.trimmingCharacters(in: .whitespaces)
+        guard t.hasPrefix("{"), let obj = try? JSONSerialization.jsonObject(with: Data(t.utf8)) as? [String: Any]
+        else { return nil }
+        return obj["event"] as? String
+    }
+
+    func programLaunched() {
+        if !launched {
             launched = true
             // 程序的窗口出来了，进度窗口收起来；出错时会再弹出来
             DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in

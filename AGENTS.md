@@ -55,6 +55,7 @@ keainie cache clean --json         # 删掉下载缓存（装好后下载包本�
 keainie open <exe 的完整路径> --dry-run --json   # 只看打算怎么做：用哪个环境、要不要先装东西、提醒（notes）
 keainie open <exe 的完整路径> --no-launch --json # 准备好（装运行时和 DXMT、建环境），不启动；再运行一次 keainie open 启动
 keainie open <exe 的完整路径>                    # 准备好并运行，等程序结束
+keainie open --events <exe 的完整路径>           # 同上，程序启动后另外输出一行 {"event":"launched",…}（ADR 0079）
 keainie inspect <exe> --json                     # 只看文件头：32/64 位、图形接口、安装包、反作弊
 ```
 
