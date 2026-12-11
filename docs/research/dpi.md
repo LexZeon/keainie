@@ -41,6 +41,29 @@ Chrome 内核那样），`unaware` 不声明 DPI 感知（像老程序那样）�
 - `doctor` 的 `display-dpi`（信息）列出开着 Retina、DPI 还是 96 的环境，改不改由用户决定：游戏的界面大小会跟着变，
   不声明 DPI 感知的老游戏看到的屏幕会变成「看起来像」的大小（这台机器上是 1280x720）。
 
+## 普通显示器上的 Retina 模式（B36，2026-12-11）
+本机没有缩放系数 1 的显示器，从 Wine Mac 驱动的源码（CrossOver 26.3.0 的 `dlls/winemac.drv`）确认：
+- 开着 `RetinaMode` 时，`display.c` 把主屏当前显示模式（「初始模式」）的宽高一律乘 2 报给 Windows
+  （`create_mode_dict`、`find_best_display_mode`、取当前模式的那段都是 `if (retina_enabled && is_original) width *= 2`），
+  不看屏幕的缩放系数；`cocoa_window.m` 的图层 `contentsScale` 也一律是 2。
+- 所以主屏是普通显示器（比如 Mac mini、Mac Studio 接 1080p 显示器）时，Windows 程序以为屏幕是 3840x2160，
+  按 4 倍像素画，macOS 再缩小显示：白白多画 4 倍像素，全屏游戏默认也会选这个分辨率。
+
+做法（ADR 0036）：新环境按主屏的缩放系数（CoreGraphics 的像素宽度 ÷ 点数宽度）定，Retina 屏开 Retina、DPI 192，
+普通显示器关 Retina、DPI 96；加 `env set --retina on|off`；`doctor` 的 `display-dpi` 列出和主屏对不上的环境。
+
+顺带发现：**新环境建好后马上运行的程序，拿到的屏幕大小是错的**（Retina 屏上 1280x720，应该是 2560x1440）。
+初始化的会话在写 Retina 设置之前就启动了桌面进程，会话没结束前接着启动的程序沿用它的屏幕信息；等会话自己退出要 3.5 秒。
+现在建完环境用 `wineserver -k` 结束这个会话（0.2 秒，注册表照常存盘），`env create` 7.12～7.30 秒（B35 时 6.82～6.91 秒），
+接着运行的程序拿到 2560x1440。
+
+| 实测（感知 DPI 的探针，400x300 逻辑大小的窗口） | DPI | 屏幕 | 客户区 |
+|---|---|---|---|
+| Retina 开、192 | 192 | 2560x1440 | 800x600 |
+| `env set --retina off --dpi 96` 后 | 96 | 1280x720 | 400x300 |
+| 再改回 `--retina on --dpi 192` | 192 | 2560x1440 | 800x600 |
+
 ## 还没做
-- 主屏不是 Retina（缩放系数 1，比如 Mac mini 接普通显示器）时，Wine 的 Retina 模式会不会把宽高乘 2、白白多画 4 倍像素，
-  没有验证；如果会，新环境应该按主屏的缩放系数决定开不开 Retina（B36）。
+- 换主屏（比如 MacBook 合上盖子接普通显示器）后不会自动跟着改，只在 `doctor` 里提示；要不要每次启动时跟着主屏变，
+  等有用户反馈再定（变了游戏的界面大小也会变）。
+- Retina 模式是整个进程一个开关：Retina 主屏加普通副屏时，副屏上的窗口还是多画像素。

@@ -5,6 +5,7 @@
 //! 命令行和 MCP 只依赖这里的类型，所以换运行时不用动上层。
 
 pub mod check;
+pub mod display;
 pub mod env;
 pub mod graphics;
 pub mod host;

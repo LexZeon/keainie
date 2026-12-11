@@ -26,6 +26,10 @@ pub const RETINA_DPI: u32 = 192;
 /// 允许设的 DPI 范围（100%～500%）。
 pub const DPI_RANGE: std::ops::RangeInclusive<u32> = 96..=480;
 
+fn default_true() -> bool {
+    true
+}
+
 fn default_dpi() -> u32 {
     DEFAULT_DPI
 }
@@ -61,8 +65,12 @@ pub struct EnvConfig {
     pub runtime: String,
     pub graphics: GraphicsBackend,
     pub sync: SyncMode,
-    /// Retina 屏按实际像素渲染，而不是按点数放大。
+    /// Retina 屏按实际像素渲染，而不是按点数放大。新环境按主屏定（ADR 0036），可以用 `env set --retina` 改。
     pub retina: bool,
+    /// 已经写进环境的 Retina 设置。和 `retina` 不一样时（刚用 `env set --retina` 改过），启动程序前运行时会写进去。
+    /// 旧配置没有这个字段：它们建环境时都写过 Retina 开，当作 true。
+    #[serde(default = "default_true")]
+    pub retina_applied: bool,
     /// 让 Rosetta 向程序声明支持 AVX/AVX2。新环境默认不声明：Rosetta 下 AVX 代码比 SSE 慢很多
     /// （.NET 的标量浮点慢 44%），只有检查到没有 AVX 就拒绝启动的程序才需要打开（ADR 0026，docs/research/rosetta-avx.md）。
     /// 旧配置里都显式存着这个值，改默认不影响已有环境。
@@ -92,6 +100,8 @@ impl EnvConfig {
             graphics: GraphicsBackend::Auto,
             sync: SyncMode::Auto,
             retina: true,
+            // 还没初始化：环境里没有这项设置，Wine 默认是关着的
+            retina_applied: false,
             advertise_avx: false,
             env: BTreeMap::new(),
             prefix_rev: 0,
@@ -185,6 +195,8 @@ mod tests {
         assert_eq!(cfg.prefix_rev, 0);
         // 也没有 DPI 字段：当作 Wine 的默认 96，并且已经是这个值，不会去改它。
         assert_eq!((cfg.dpi, cfg.dpi_applied), (DEFAULT_DPI, DEFAULT_DPI));
+        // 也没有 retina_applied：以前建环境时都写过 Retina 开
+        assert!(cfg.retina && cfg.retina_applied);
         std::fs::remove_dir_all(home.root()).unwrap();
     }
 

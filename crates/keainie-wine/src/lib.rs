@@ -99,6 +99,18 @@ pub fn pending_settings(from: u32) -> impl Iterator<Item = &'static PrefixSettin
     PREFIX_SETTINGS.iter().filter(move |s| s.rev > from)
 }
 
+/// 环境里的 Retina、DPI 和配置不一样的那几项，写成 `reg add` 参数。
+pub fn display_adds(cfg: &EnvConfig) -> Vec<Vec<String>> {
+    let mut adds = Vec::new();
+    if cfg.retina_applied != cfg.retina {
+        adds.push(retina_args(cfg.retina));
+    }
+    if cfg.dpi_applied != cfg.dpi {
+        adds.push(dpi_args(cfg.dpi));
+    }
+    adds
+}
+
 /// 把 DPI 写进环境的命令参数（和 winecfg 写的是同一个值）。
 pub fn dpi_args(dpi: u32) -> Vec<String> {
     let mut args: Vec<String> =
@@ -345,19 +357,15 @@ impl WineRuntime {
 
     /// `cfg.dpi` 和已经写进环境的不一样时写进去。写了返回 true，调用方负责保存配置。
     /// Wine 的每个进程启动时读一次 DPI，所以只对之后启动的程序生效。
-    fn apply_dpi(&self, home: &Home, cfg: &mut EnvConfig, log_path: &Path) -> Result<bool> {
-        if cfg.dpi_applied == cfg.dpi {
+    /// 把改过的 Retina、DPI 设置写进环境（一次 `reg import`），返回有没有写。
+    fn apply_display(&self, home: &Home, cfg: &mut EnvConfig, log_path: &Path) -> Result<bool> {
+        let adds = display_adds(cfg);
+        if adds.is_empty() {
             return Ok(false);
         }
-        let log = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(log_path)
-            .with_context(|| format!("打开日志 {} 失败", log_path.display()))?;
-        let mut cmd = self.command(home, cfg)?;
-        cmd.args(dpi_args(cfg.dpi)).stdout(log.try_clone()?).stderr(log);
-        run_to_end(&mut cmd, Duration::from_secs(60))
-            .with_context(|| format!("写入 DPI {} 失败，日志：{}", cfg.dpi, log_path.display()))?;
+        self.import_reg(home, cfg, &adds, log_path)
+            .with_context(|| format!("写入 Retina、DPI 设置失败，日志：{}", log_path.display()))?;
+        cfg.retina_applied = cfg.retina;
         cfg.dpi_applied = cfg.dpi;
         Ok(true)
     }
@@ -451,21 +459,24 @@ impl Runtime for WineRuntime {
             batch.push(dpi_args(cfg.dpi));
         }
         self.import_reg(home, cfg, &batch, &log_path)?;
+        cfg.retina_applied = cfg.retina;
         cfg.dpi_applied = cfg.dpi;
-        // 不用等初始化留下的后台进程退出：只有一个服务管理器时，接着运行程序不会撞上 RPC 服务的超时。
-        Ok(())
+        // 结束初始化的会话（约 0.2 秒，注册表照常存盘）：它的桌面进程是在写 Retina 之前启动的，
+        // 会话没结束时接着运行的程序拿到的是旧的屏幕大小（Retina 屏上报成一半，实测 1280x720 而不是 2560x1440）。
+        // 自己等它退出要 3.5 秒。
+        self.stop_env(home, cfg)
     }
 
     fn upgrade_env(&self, home: &Home, cfg: &mut EnvConfig) -> Result<bool> {
-        if cfg.prefix_rev >= latest_prefix_rev() && cfg.dpi_applied == cfg.dpi {
+        if cfg.prefix_rev >= latest_prefix_rev() && display_adds(cfg).is_empty() {
             return Ok(false);
         }
         std::fs::create_dir_all(home.logs())?;
         let log_path = home.logs().join(format!("{}-upgrade.log", cfg.name));
         let before = cfg.prefix_rev;
         self.apply_settings(home, cfg, &log_path, None)?;
-        let dpi = self.apply_dpi(home, cfg, &log_path)?;
-        Ok(cfg.prefix_rev != before || dpi)
+        let display = self.apply_display(home, cfg, &log_path)?;
+        Ok(cfg.prefix_rev != before || display)
     }
 
     fn stop_env(&self, home: &Home, cfg: &EnvConfig) -> Result<()> {
@@ -646,6 +657,18 @@ mod tests {
         for s in PREFIX_SETTINGS.iter().filter(|s| s.args.first() == Some(&"reg")) {
             assert!(reg_add_entry(s.args).is_some(), "{}", s.what);
         }
+    }
+
+    #[test]
+    fn display_changes_are_written_together() {
+        let mut cfg = EnvConfig::new("g", "r").unwrap();
+        (cfg.retina_applied, cfg.dpi_applied) = (cfg.retina, cfg.dpi);
+        assert!(display_adds(&cfg).is_empty());
+        // 换到普通显示器：Retina 关、DPI 96，两项一起写
+        (cfg.retina, cfg.dpi) = (false, 96);
+        assert_eq!(display_adds(&cfg), vec![retina_args(false), dpi_args(96)]);
+        cfg.retina_applied = false;
+        assert_eq!(display_adds(&cfg), vec![dpi_args(96)]);
     }
 
     #[test]

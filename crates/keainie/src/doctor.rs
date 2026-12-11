@@ -241,26 +241,52 @@ pub fn print_human(r: &Report) {
     }
 }
 
-/// 开着 Retina、DPI 还是 96 的环境（以前建的）：窗口和字只有一半大。不自动改（游戏的界面会跟着变），只提示。
+/// 环境的 Retina、DPI 和主屏对不上的：开着 Retina、DPI 还是 96 的（以前建的，窗口和字只有一半大）；
+/// 主屏是普通显示器却开着 Retina 的（白白多画 4 倍像素）；主屏是 Retina 却关着的（发糊）。
+/// 不自动改（游戏的界面会跟着变），只提示。
 fn dpi_check(home: &Home) -> Option<Check> {
     let (envs, _) = keainie_core::env::list(home);
     if envs.is_empty() {
         return None;
     }
-    Some(Check::pass("display-dpi", Level::Info, dpi_summary(&envs)))
+    Some(Check::pass("display-dpi", Level::Info, dpi_summary(&envs, keainie_core::display::main_display_scale())))
 }
 
-fn dpi_summary(envs: &[keainie_core::EnvConfig]) -> String {
+fn dpi_summary(envs: &[keainie_core::EnvConfig], scale: Option<f64>) -> String {
     use keainie_core::env::{DEFAULT_DPI, RETINA_DPI};
-    let small: Vec<&str> = envs.iter().filter(|e| e.retina && e.dpi == DEFAULT_DPI).map(|e| e.name.as_str()).collect();
-    if small.is_empty() {
-        "环境的 DPI 和 Retina 设置匹配".into()
+    let names = |want: &dyn Fn(&keainie_core::EnvConfig) -> bool| {
+        envs.iter().filter(|e| want(e)).map(|e| e.name.as_str()).collect::<Vec<_>>().join("、")
+    };
+    let mut hints = Vec::new();
+    if let Some(s) = scale.filter(|s| !keainie_core::display::is_retina(*s)) {
+        let waste = names(&|e| e.retina);
+        if !waste.is_empty() {
+            hints.push(format!(
+                "主屏不是 Retina（缩放系数 {s}），环境 {waste} 开着 Retina 模式：Windows 程序按 2 倍分辨率画、再缩小显示，\
+                 白白多画 4 倍像素；要改用 keainie env set <名字> --retina off --dpi {DEFAULT_DPI}\
+                 （由用户决定：游戏的界面大小会跟着变）"
+            ));
+        }
     } else {
-        format!(
-            "环境 {} 开着 Retina、DPI 还是 {DEFAULT_DPI}，窗口和字只有一半大；要改用 keainie env set <名字> --dpi {RETINA_DPI}\
-             （由用户决定：游戏的界面大小会跟着变）",
-            small.join("、")
-        )
+        let small = names(&|e| e.retina && e.dpi == DEFAULT_DPI);
+        if !small.is_empty() {
+            hints.push(format!(
+                "环境 {small} 开着 Retina、DPI 还是 {DEFAULT_DPI}，窗口和字只有一半大；要改用 keainie env set <名字> --dpi {RETINA_DPI}\
+                 （由用户决定：游戏的界面大小会跟着变）"
+            ));
+        }
+        let blurry = if scale.is_some() { names(&|e| !e.retina) } else { String::new() };
+        if !blurry.is_empty() {
+            hints.push(format!(
+                "主屏是 Retina，环境 {blurry} 关着 Retina 模式：画面按一半的分辨率画再放大，会发糊；\
+                 要改用 keainie env set <名字> --retina on --dpi {RETINA_DPI}（由用户决定：游戏的界面大小会跟着变）"
+            ));
+        }
+    }
+    if hints.is_empty() {
+        "环境的 Retina、DPI 设置和主屏匹配".into()
+    } else {
+        hints.join("；")
     }
 }
 
@@ -347,16 +373,27 @@ mod tests {
     use keainie_core::EnvConfig;
 
     #[test]
-    fn dpi_hint_lists_only_small_retina_envs() {
+    fn dpi_hints_follow_the_main_display() {
         let new = EnvConfig::new("new", "r").unwrap();
         let mut old = EnvConfig::new("old", "r").unwrap();
         old.dpi = 96;
         let mut plain = EnvConfig::new("plain", "r").unwrap();
-        plain.retina = false;
-        plain.dpi = 96;
-        assert_eq!(dpi_summary(&[new.clone(), plain.clone()]), "环境的 DPI 和 Retina 设置匹配");
-        let s = dpi_summary(&[new, old, plain]);
-        assert!(s.starts_with("环境 old 开着 Retina"), "{s}");
-        assert!(s.contains("--dpi 192"), "{s}");
+        (plain.retina, plain.dpi) = (false, 96);
+        let ok = "环境的 Retina、DPI 设置和主屏匹配";
+        // 读不到主屏：只看 Retina 和 DPI 自己对不对得上
+        assert_eq!(dpi_summary(&[new.clone(), plain.clone()], None), ok);
+        let s = dpi_summary(&[new.clone(), old.clone(), plain.clone()], None);
+        assert!(s.starts_with("环境 old 开着 Retina") && s.contains("--dpi 192"), "{s}");
+        // Retina 主屏：关着 Retina 的会发糊
+        let s = dpi_summary(&[new.clone(), plain.clone()], Some(2.0));
+        assert!(s.starts_with("主屏是 Retina，环境 plain 关着") && s.contains("--retina on"), "{s}");
+        // 普通显示器：开着 Retina 的白白多画像素，DPI 96 的旧环境不再说「只有一半大」
+        let s = dpi_summary(&[new, old, plain.clone()], Some(1.0));
+        assert!(
+            s.starts_with("主屏不是 Retina（缩放系数 1），环境 new、old 开着") && s.contains("--retina off"),
+            "{s}"
+        );
+        assert!(!s.contains("一半大"), "{s}");
+        assert_eq!(dpi_summary(&[plain], Some(1.0)), ok);
     }
 }
