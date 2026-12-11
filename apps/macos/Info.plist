@@ -46,7 +46,7 @@
 		<dict>
 			<!-- 系统没有给这些类型定义 UTI（都是 dyn.*），按扩展名声明；Mac 上一般没有别的程序打开它们，Default 就够了（ADR 0053） -->
 			<key>CFBundleTypeName</key>
-			<string>Windows 安装包、批处理和快捷方式</string>
+			<string>Windows 安装包、批处理、脚本和快捷方式</string>
 			<key>CFBundleTypeRole</key>
 			<string>Viewer</string>
 			<key>LSHandlerRank</key>
@@ -57,6 +57,7 @@
 				<string>msp</string>
 				<string>bat</string>
 				<string>cmd</string>
+				<string>vbs</string>
 				<string>lnk</string>
 			</array>
 		</dict>
@@ -115,16 +116,43 @@
 			</array>
 		</dict>
 		<dict>
-			<!-- 注册表文件 .reg：先列出会改什么，用户点「导入」才导入（ADR 0061）。系统没有定义类型，单独按扩展名写 -->
+			<!-- 注册表文件 .reg：先列出会改什么，用户点「导入」才导入（ADR 0061）。系统没有定义类型，单独按扩展名写。
+			     Default：文本编辑器常顺带登记 .reg（Alternate），双击还是用 Keainie（ADR 0066） -->
 			<key>CFBundleTypeName</key>
 			<string>注册表文件</string>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>LSHandlerRank</key>
+			<string>Default</string>
+			<key>CFBundleTypeExtensions</key>
+			<array>
+				<string>reg</string>
+			</array>
+		</dict>
+		<dict>
+			<!-- Wine 运行不了的 Windows 文件：双击时说明为什么（不然系统只说「没有程序能打开」）。排 Alternate，
+			     别的程序登记了就用别的程序（ADR 0066）。.js 不登记：Mac 上它是 JavaScript 源码 -->
+			<key>CFBundleTypeName</key>
+			<string>Wine 运行不了的 Windows 文件</string>
 			<key>CFBundleTypeRole</key>
 			<string>Viewer</string>
 			<key>LSHandlerRank</key>
 			<string>Alternate</string>
 			<key>CFBundleTypeExtensions</key>
 			<array>
-				<string>reg</string>
+				<string>scr</string>
+				<string>vbe</string>
+				<string>jse</string>
+				<string>wsf</string>
+				<string>hta</string>
+				<string>pif</string>
+				<string>msu</string>
+				<string>appref-ms</string>
+				<string>application</string>
+				<string>appx</string>
+				<string>appxbundle</string>
+				<string>msix</string>
+				<string>msixbundle</string>
 			</array>
 		</dict>
 	</array>

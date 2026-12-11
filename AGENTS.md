@@ -62,8 +62,9 @@ keainie inspect <exe> --json                     # 只看文件头：32/64 位�
   新程序新建一个环境（名字取产品名，重名加 -2，不会装进别的环境里）。只导入 D3D12 的程序新环境用 wined3d。
   第一次用时自动下载默认运行时（约 250 MB）和 DXMT；没装 Rosetta 时报错，由用户本人装。
 - 带 EasyAntiCheat、BattlEye、GameGuard、XIGNCODE3 的游戏会报错不打开：如实告诉用户不支持，**不要想办法绕过**。
-  DLL、16 位和 DOS 程序、ARM 程序也会报错说明原因。
-- 也能打开：.msi（`msiexec /i`）、.msp（`msiexec /p`，只在装了原程序的环境里）、.bat .cmd（直接交给 Wine，它会加 `cmd /s/c` 和引号）、.chm（`hh`）、
+  DLL、16 位和 DOS 程序、ARM 程序也会报错说明原因。Wine 运行不了的 .vbe .jse .wsf .hta .pif .msu、ClickOnce（.appref-ms .application）
+  也只说明原因；.js 不打开（Mac 上是 JavaScript 源码），要运行就 `keainie run <环境> wscript <Windows 路径>`（ADR 0066）。
+- 也能打开：.msi（`msiexec /i`）、.msp（`msiexec /p`，只在装了原程序的环境里）、.bat .cmd（直接交给 Wine，它会加 `cmd /s/c` 和引号）、.vbs（`wscript`）、.chm（`hh`）、
   环境里的快捷方式 .lnk（运行它指向的程序，带上它的参数和工作目录）、光盘映像 .iso（只读挂载，运行 autorun.inf 指定的程序或者 setup.exe，
   Wine 里是光驱盘；输出里 `disc` 是挂载点和程序。`--dry-run`、`--no-launch` 也要挂载才能看光盘，结束时把这次挂上的
   （`disc.newly_mounted`）推出，真正运行时再挂）。输出里 `kind` 是文件类型。

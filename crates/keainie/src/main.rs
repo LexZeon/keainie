@@ -52,7 +52,7 @@ Keainie（可爱捏）：在 Apple 芯片的 Mac 上运行 Windows 游戏和软�
   keainie open <文件> [--dry-run] [--no-launch] [--json]
                                           打开 Windows 程序：程序在哪个环境里就用哪个环境，新程序新建一个环境
                                           （名字取产品名），按导入表选图形后端，第一次用时自动装运行时和 DXMT。
-                                          也能打开 .msi .msp（msiexec）、.bat .cmd、.chm（hh）、环境里的 .lnk、光盘映像 .iso（挂载后运行安装程序）、
+                                          也能打开 .msi .msp（msiexec）、.bat .cmd、.vbs（wscript）、.chm（hh）、环境里的 .lnk、光盘映像 .iso（挂载后运行安装程序）、
                                           压缩包 .zip .7z .rar（解压到旁边再运行里面的程序）、注册表文件 .reg
                                           （先列出会改什么，确认后导入；--env <环境> 指定导入到哪里；没有终端时
                                           要 --yes --expect-sha256 <预览给出的值>；有看不懂的行时不导入）。

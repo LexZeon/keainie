@@ -38,9 +38,9 @@ D3D11 通过 DXMT 走 Metal 已经在本机跑通：默认安装的就是 Keaini
 | Steam（Windows 版） | 能装能更新：官方安装包静默安装 2 秒，首次自动更新约 30 秒。登录窗口在 Keainie Wine k4 起（现在默认 k5）正常显示（k3 及以前整个是黑的：Chromium 跨进程往窗口上画）；**登录和买游戏要用户本人**；用户本人登录后主窗口（商店）正常显示，装游戏和玩游戏还没测（[数据](docs/research/steam.md)） |
 | Chromium 做界面的程序（CEF、Electron） | 同样的黑窗口问题；Keainie Wine k4 起（现在默认 k5），由 Steam 等程序启动的会按名单自动加 `--in-process-gpu`；直接启动的在参数里加上（见 AGENTS.md） |
 | Windows 任务栏和开始菜单（`env set --shell on`） | 本机实测：在 Mac 桌面上显示，不影响程序看到的屏幕和分辨率（[数据](docs/research/shell.md)）；要 Keainie Wine k5 起（现在的默认），k5 从零安装后实测任务栏正常 |
-| `keainie open <exe>`：给一个 exe 就能运行（双击 exe 的第一步） | 可用，本机实测：程序在哪个环境里就用哪个，新程序新建一个环境（名字取产品名），按导入表选图形后端，第一次用时自动装运行时和 DXMT；认得出 Inno、NSIS、WiX、InstallShield 安装包；带 EasyAntiCheat、BattlEye 的游戏、DLL、16 位程序会说明为什么不打开（[ADR 0047](docs/adr/0047-keainie-open.md)）。也能打开 .msi、.msp、.bat、.cmd、.chm 和环境里的快捷方式 .lnk；驱动、商店应用包、屏幕保护程序说明为什么不行（[ADR 0053](docs/adr/0053-open-other-file-types.md)）。光盘映像 .iso：挂载后运行光盘的安装程序，Wine 里是光驱盘，多张盘的游戏可以在访达里换盘（[ADR 0057](docs/adr/0057-open-iso.md)）。压缩包 .zip .7z .rar：解压到旁边的文件夹再运行里面的程序，中文 Windows 上做的 zip 文件名不乱码（[ADR 0059](docs/adr/0059-open-archives.md)）。注册表文件 .reg：先列出会改什么（开机自动运行这类改动单独提醒），确认后导入到对应的环境（[ADR 0061](docs/adr/0061-open-reg.md)）。双击见下一行 |
+| `keainie open <exe>`：给一个 exe 就能运行（双击 exe 的第一步） | 可用，本机实测：程序在哪个环境里就用哪个，新程序新建一个环境（名字取产品名），按导入表选图形后端，第一次用时自动装运行时和 DXMT；认得出 Inno、NSIS、WiX、InstallShield 安装包；带 EasyAntiCheat、BattlEye 的游戏、DLL、16 位程序会说明为什么不打开（[ADR 0047](docs/adr/0047-keainie-open.md)）。也能打开 .msi、.msp、.bat、.cmd、VBScript 脚本 .vbs、.chm 和环境里的快捷方式 .lnk；驱动、商店应用包、屏幕保护程序、Wine 运行不了的脚本和 ClickOnce 说明为什么不行（[ADR 0053](docs/adr/0053-open-other-file-types.md)）。光盘映像 .iso：挂载后运行光盘的安装程序，Wine 里是光驱盘，多张盘的游戏可以在访达里换盘（[ADR 0057](docs/adr/0057-open-iso.md)）。压缩包 .zip .7z .rar：解压到旁边的文件夹再运行里面的程序，中文 Windows 上做的 zip 文件名不乱码（[ADR 0059](docs/adr/0059-open-archives.md)）。注册表文件 .reg：先列出会改什么（开机自动运行这类改动单独提醒），确认后导入到对应的环境（[ADR 0061](docs/adr/0061-open-reg.md)）。双击见下一行 |
 | 启动器：`keainie launcher create <环境> <程序>` | 本机实测：把环境里的程序做成 `~/Applications/Keainie/<名字>.app`，图标从程序里取，在启动台、聚焦搜索、Dock 里点一下就运行；启动失败时弹窗说明原因。比如给 Windows 版 Steam 建一个「Steam（Windows）」（[ADR 0055](docs/adr/0055-mac-launchers.md)） |
-| 双击 exe：Keainie.app（`scripts/build-app.sh --install`，要 Xcode） | 本机实测：装好后在访达里双击 exe 就用 `keainie open` 运行，进度窗口在程序启动后收起、出错时弹出来；从网上下载的程序第一次打开前先确认（Wine 不是安全沙盒）；打不开的说明原因。认 .exe、.msi、.msp、.bat、.cmd、.lnk、.chm；.iso、.zip、.7z 只在「打开方式」里，访达双击还是系统自己处理；.rar 和 .reg 系统打不开，双击就用 Keainie，.reg 先弹框列出会改什么、点「导入」才导入（[ADR 0051](docs/adr/0051-keainie-app.md)、[0053](docs/adr/0053-open-other-file-types.md)）。只能从源码装（见下面「试用」），没有预编译版（要苹果开发者证书）。Gcenx 构建不再留成 `.app` 包，免得系统拿它打开 exe（[ADR 0052](docs/adr/0052-runtime-not-an-app.md)） |
+| 双击 exe：Keainie.app（`scripts/build-app.sh --install`，要 Xcode） | 本机实测：装好后在访达里双击 exe 就用 `keainie open` 运行，进度窗口在程序启动后收起、出错时弹出来；从网上下载的程序第一次打开前先确认（Wine 不是安全沙盒）；打不开的说明原因。各种文件双击时怎么处理见下面「试用」里的表；.reg 先弹框列出会改什么、点「导入」才导入（[ADR 0051](docs/adr/0051-keainie-app.md)、[0053](docs/adr/0053-open-other-file-types.md)、[0066](docs/adr/0066-more-windows-file-types.md)）。只能从源码装（见下面「试用」），没有预编译版（要苹果开发者证书）。Gcenx 构建不再留成 `.app` 包，免得系统拿它打开 exe（[ADR 0052](docs/adr/0052-runtime-not-an-app.md)） |
 | `keainie mcp`（本机 stdio） | 可用：12 个工具（不能删环境），官方 MCP inspector 实测通过；怎么接到 Claude 见 AGENTS.md |
 | D3D12 | 初步：简单的 D3D12 程序能跑（Wine 自带的 vkd3d → MoltenVK，要 Keainie Wine k5 起和 `--graphics wined3d`）；功能级别只到 11_0，近几年要求 12_0 的大作还跑不了（[调研](docs/research/d3d12.md)） |
 | 原生界面、局域网 MCP | 未开始，见 [路线图](docs/ROADMAP.md) |
@@ -70,6 +70,18 @@ keainie doctor
 ```bash
 cd ~/keainie && scripts/build-app.sh --install
 ```
+
+装好以后各种 Windows 文件在访达里双击是这样的（[ADR 0066](docs/adr/0066-more-windows-file-types.md)）：
+
+| 文件 | 双击时 | Keainie 怎么做 |
+|---|---|---|
+| .exe .msi .msp .bat .cmd .vbs .lnk | 用 Keainie | 运行程序；.msi .msp 用 msiexec 安装、打补丁；.vbs 用 Wine 的 wscript 运行；.lnk 只认环境里的快捷方式。从网上下载的第一次打开前先问你 |
+| .reg | 用 Keainie | 先列出会改注册表的哪些地方，你点「导入」才导入到环境里 |
+| .rar .chm | 没装别的程序时用 Keainie；装了解压软件、CHM 阅读器就用它们，Keainie 在右键「打开方式」里 | .rar 解压到旁边的文件夹再运行里面的程序；.chm 用 Wine 打开帮助文档 |
+| .zip .7z .iso | 系统自己处理（解压、挂载）；要用 Keainie 就右键「打开方式」 | 解压后运行里面的程序；挂载光盘、运行光盘上的安装程序 |
+| .vbe .jse .wsf .hta .pif .scr .msu .appref-ms .application .appx .msix | 没装别的程序时用 Keainie | 不运行，说明为什么：加密脚本和 .wsf 是 Wine 的 wscript 不认的格式，.hta 要的 mshta 在 Wine 里是空壳，.pif 是 DOS 程序的设置，.scr 是屏幕保护程序（常被病毒冒充，确定可靠可以用命令行运行），.msu 是 Windows 更新包，.appref-ms .application 是 ClickOnce，.appx .msix 是商店应用包 |
+| .js | 不归 Keainie（Mac 上它是 JavaScript 源码） | 确定是 Windows 脚本的话：`keainie run <环境> wscript <文件的 Windows 路径>` |
+| .dll .sys .inf .cab .img .cpl | 不归 Keainie | `keainie open` 会说明为什么不能单独打开（程序库、驱动、组件……） |
 
 Keainie.app 现在只能这样从源码装：它是本机自签的，没有苹果开发者证书的签名和公证。把这样的 App 发给别人，对方从网上下载后
 Gatekeeper 会拦下来；macOS 15 起右键「打开」也绕不过去，要去「系统设置 → 隐私与安全性」点「仍要打开」。所以在决定要不要加入

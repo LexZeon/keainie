@@ -361,7 +361,7 @@ fn tools() -> Vec<Value> {
             }, "required": ["path"] },
             "annotations": read_only }),
         json!({ "name": "open", "title": "打开 Windows 程序",
-            "description": "用户只给了一个 exe（下载的安装程序、游戏）时用这个，也能打开 .msi、.msp、.bat、.cmd、.chm、光盘映像 .iso（先挂载，再运行光盘的安装程序）、压缩包 .zip .7z .rar（解压到旁边的文件夹再运行里面的程序）、注册表文件 .reg 和环境里的快捷方式 .lnk。\
+            "description": "用户只给了一个 exe（下载的安装程序、游戏）时用这个，也能打开 .msi、.msp、.bat、.cmd、VBScript 脚本 .vbs、.chm、光盘映像 .iso（先挂载，再运行光盘的安装程序）、压缩包 .zip .7z .rar（解压到旁边的文件夹再运行里面的程序）、注册表文件 .reg 和环境里的快捷方式 .lnk。\
                             .reg 不会马上导入：先返回 open.registry（会改哪些键和值、要注意的 warnings），给用户看过、用户同意后再带 confirm: true 和 sha256 调用；\
                             不知道导入到哪个环境时（open.env 为空）问用户，带上 env。其他文件：程序在哪个环境里就用哪个环境，以前打开过的用同一个环境，\
                             新程序新建一个环境（名字取产品名）；按导入表选图形后端；第一次用时自动下载运行时（约 250 MB）和 DXMT。\

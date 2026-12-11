@@ -100,3 +100,4 @@
 | 2026-12-11 | B56：env set --runtime 换到 Wine 版本更低的运行时要 --force。查证 wineboot 只看 wine.inf 时间戳是否相同、占位 DLL 不比版本直接覆盖；k1～k5、Gcenx 都是 wine-11.0，之间不拦。用报 wine-10.0 的假 wine 实测拦截和 --force | [ADR 0063](docs/adr/0063-runtime-downgrade.md) |
 | 2026-12-11 | B57：Gcenx 的 Wine 构建不再叫「官方」。在 GitHub 上核实：仓库是 Gcenx 个人的（自称 WineHQ 的 macOS 包），Homebrew cask 写明是「新维护者」的包；WineHQ 维基这次被机器人检查挡住，没绕过，沿用早先的记录。代码、帮助、doctor、MCP、文档统一叫「Gcenx 构建」「上游 Wine」；runtime list 的 source 改成 pinned: | [ADR 0064](docs/adr/0064-gcenx-not-official.md) |
 | 2026-12-11 | B67：doctor --json 的 host 加 gpu（型号、核数、Metal 版本、驱动代号），本机是 Apple M2 Max、30 核、Metal 4、G14X。system_profiler 要 0.45 秒，所以只在 doctor 里查，别的命令不变慢。顾问转达用户提醒，记 B50g | [ADR 0065](docs/adr/0065-doctor-gpu.md) |
+| 2026-12-11 | B50g（用户重点）：双击 .vbs 用 Wine 的 wscript 运行；.vbe .jse .wsf 实测 wscript 不认，.hta 的 mshta 在 Wine 里是空壳，和 .pif .msu ClickOnce 一样双击时说明原因；.js 不登记；.reg 改 Default，.rar 留 Alternate；README 加了双击支持表 | [ADR 0066](docs/adr/0066-more-windows-file-types.md) |

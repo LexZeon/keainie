@@ -33,6 +33,8 @@ pub enum Kind {
     /// 直接交给 Wine 运行（.bat、.cmd）：Wine 的 CreateProcess 会包成 `cmd /s/c "<带引号的路径>"`，路径里有 & ^ ( ) % 也不会被拆开。
     /// 不要自己拼 `cmd /c 路径`：没有 /s 时 cmd 会去掉引号，& 被当成命令分隔符（顾问审查 B50c）。
     Batch,
+    /// `wscript`（VBScript 脚本 .vbs；Wine 的 wscript 认 .vbs 和 .js，不认 .vbe .jse .wsf，ADR 0066）
+    Script,
     /// `hh`（帮助文档）
     Chm,
     /// 快捷方式：运行它指向的程序
@@ -53,6 +55,7 @@ pub fn kind_of(path: &Path) -> Result<Kind> {
         "msi" => Kind::Msi,
         "msp" => Kind::Msp,
         "bat" | "cmd" => Kind::Batch,
+        "vbs" => Kind::Script,
         "chm" => Kind::Chm,
         "lnk" => Kind::Lnk,
         "iso" => Kind::Iso,
@@ -71,9 +74,35 @@ pub fn kind_of(path: &Path) -> Result<Kind> {
         }
         "img" => bail!("这是 .img 映像，格式不一定是光盘映像：先在访达里双击试着挂载，挂上了再打开里面的 setup.exe"),
         "cab" => bail!("这是 Windows 的 .cab 压缩包，一般是驱动、系统更新或者安装程序自己用的组件，不能单独打开"),
+        // 下面这些按 ADR 0066：Wine 里实测或者看源码确认运行不了的，说明为什么
+        "vbe" | "jse" => {
+            let plain = if ext == "jse" { ".js" } else { ".vbs" };
+            bail!(
+                "这是加密过的 Windows 脚本（.{ext}）。Wine 的 wscript 不认这种格式，运行不了；病毒也常用它藏代码。\
+                 要运行的话请找没加密的版本（{plain}）"
+            )
+        }
+        "wsf" => bail!("这是 Windows 脚本文件（.wsf）。Wine 的 wscript 还不支持这种格式，运行不了"),
+        "js" => bail!(
+            "Mac 上的 .js 一般是网页或者 Node.js 用的 JavaScript 源码，Keainie 不打开。确定是 Windows 脚本（JScript）、\
+             来源可靠的话，用 keainie run <环境> wscript <文件的 Windows 路径> 运行"
+        ),
+        "msu" => bail!(
+            "这是 Windows 更新包（.msu），只能装在真的 Windows 上，Wine 里装不了，也用不着。\
+             如果是某个程序要求先装的组件（比如 .NET、VC++ 运行库），找那个组件的普通安装包（exe）"
+        ),
+        "appref-ms" | "application" => bail!(
+            "这是 ClickOnce 应用的入口（.{ext}），要从发布者的网站在线安装，Wine 里没有 ClickOnce；\
+             找一下这个程序的普通安装版（exe 或 msi）"
+        ),
+        "hta" => bail!("这是 HTML 应用（.hta）。Wine 里运行它的 mshta 只是个空壳，运行不了；病毒也常用 .hta"),
+        "pif" => bail!(
+            "这是老式 DOS 程序的设置文件（.pif）。Mac 上的 Wine 运行不了 DOS 程序；病毒也常把 exe 改名成 .pif。\
+             DOS 游戏可以用 DOSBox 这类模拟器"
+        ),
         "" => bail!("{} 没有扩展名，不知道是什么文件", path.display()),
         other => bail!(
-            "不认识 .{other} 文件：Keainie 能打开 .exe、.msi、.msp、.bat、.cmd、.lnk、.chm、.iso、.zip、.7z、.rar、.reg"
+            "不认识 .{other} 文件：Keainie 能打开 .exe、.msi、.msp、.bat、.cmd、.vbs、.lnk、.chm、.iso、.zip、.7z、.rar、.reg"
         ),
     })
 }
@@ -179,6 +208,11 @@ pub fn plan(home: &Home, path: &Path, unpack: bool, env: Option<&str>) -> Result
         }
         Kind::Batch => {
             notes.push("这是批处理文件：会运行里面写的命令，没有窗口时输出写在日志里".into());
+            None
+        }
+        Kind::Script => {
+            notes
+                .push("这是 VBScript 脚本：用 Wine 的 wscript 运行，它和 Windows 程序一样能读写你 Mac 上的文件".into());
             None
         }
         Kind::Chm => None,
@@ -362,6 +396,7 @@ impl Plan {
             Kind::Exe | Kind::Batch => Launch { program: utf8(&self.program)?, args: vec![], cwd: None },
             Kind::Msi => tool("msiexec", vec!["/i".into(), win()?]),
             Kind::Msp => tool("msiexec", vec!["/p".into(), win()?]),
+            Kind::Script => tool("wscript", vec![win()?]),
             Kind::Chm => tool("hh", vec![win()?]),
             // 和 Windows 的自动播放一样，在光盘根目录运行
             Kind::Iso => {
@@ -461,6 +496,7 @@ pub fn print_plan(plan: &Plan) {
         (Kind::Msi, _) => "Windows Installer 安装包".to_string(),
         (Kind::Msp, _) => "Windows Installer 补丁".to_string(),
         (Kind::Batch, _) => "批处理文件".to_string(),
+        (Kind::Script, _) => "VBScript 脚本".to_string(),
         (Kind::Chm, _) => "帮助文档".to_string(),
         (Kind::Lnk, Some(i)) => format!(
             "快捷方式 → {}，{}",
@@ -726,6 +762,7 @@ mod tests {
         assert_eq!(k("/a/Steam.lnk").unwrap(), Kind::Lnk);
         assert_eq!(k("/a/Game Disc.ISO").unwrap(), Kind::Iso);
         assert_eq!(k("/a/fix.REG").unwrap(), Kind::Reg);
+        assert_eq!(k("/a/hello.VBS").unwrap(), Kind::Script);
         for a in ["/a/g.zip", "/a/g.7Z", "/a/g.rar"] {
             assert_eq!(k(a).unwrap(), Kind::Archive);
         }
@@ -737,11 +774,59 @@ mod tests {
             ("x.msix", "Store"),
             ("x.img", "映像"),
             ("x.cab", "cab"),
+            ("x.vbe", "加密"),
+            ("x.jse", "加密"),
+            ("x.wsf", "Windows 脚本文件"),
+            ("x.js", "JavaScript"),
+            ("x.msu", "更新包"),
+            ("x.appref-ms", "ClickOnce"),
+            ("x.application", "ClickOnce"),
+            ("x.hta", "mshta"),
+            ("x.pif", "DOS"),
             ("x.txt", "不认识 .txt"),
             ("README", "没有扩展名"),
         ] {
             let e = k(name).unwrap_err().to_string();
             assert!(e.contains(why), "{name}: {e}");
+        }
+    }
+
+    /// Keainie.app 登记的扩展名和 `kind_of` 一致：登记了的要么能打开、要么有说明；.js 不登记；排名按 ADR 0066。
+    #[test]
+    fn app_file_types_match_open() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/macos");
+        let plist = std::fs::read_to_string(dir.join("Info.plist")).unwrap();
+        let after = |s: &str, key: &str| s.split_once(key).map(|(_, rest)| rest.to_string());
+        let mut ranks = std::collections::HashMap::new();
+        for d in plist.split("<dict>").skip(2) {
+            let d = d.split("</dict>").next().unwrap();
+            let rank = after(d, "<key>LSHandlerRank</key>").unwrap();
+            let rank = rank.split("<string>").nth(1).unwrap().split("</string>").next().unwrap().to_string();
+            let Some(exts) = after(d, "<key>CFBundleTypeExtensions</key>") else { continue };
+            let exts = exts.split("</array>").next().unwrap();
+            for e in exts.split("<string>").skip(1) {
+                ranks.insert(e.split("</string>").next().unwrap().to_string(), rank.clone());
+            }
+        }
+        let swift = std::fs::read_to_string(dir.join("main.swift")).unwrap();
+        let line = swift.lines().find(|l| l.starts_with("let openableTypes")).unwrap();
+        let openable: Vec<&str> = line.split('"').skip(1).step_by(2).collect();
+        for (ext, rank) in &ranks {
+            match kind_of(Path::new(&format!("/a/x.{ext}"))) {
+                Ok(_) => assert!(openable.contains(&ext.as_str()), "{ext} 能打开，「选择程序…」里也要有"),
+                Err(e) => {
+                    let e = e.to_string();
+                    assert!(!e.contains("不认识"), "{ext}: {e}");
+                    assert_eq!(rank, "Alternate", "{ext} 打不开，只该排 Alternate");
+                }
+            }
+        }
+        for ext in &openable {
+            assert!(kind_of(Path::new(&format!("/a/x.{ext}"))).is_ok(), "{ext}");
+        }
+        assert!(!ranks.contains_key("js"), ".js 在 Mac 上是 JavaScript 源码，不登记");
+        for (ext, rank) in [("reg", "Default"), ("vbs", "Default"), ("rar", "Alternate"), ("hta", "Alternate")] {
+            assert_eq!(ranks.get(ext).map(String::as_str), Some(rank), "{ext}");
         }
     }
 
@@ -778,6 +863,10 @@ mod tests {
         // 批处理直接交给 Wine（它会加 cmd /s/c 和引号），路径原样
         let l = plan(Kind::Batch, "/g/a & b (1)/run.bat").launch(prefix).unwrap();
         assert_eq!((l.program.as_str(), l.args.len(), l.cwd), ("/g/a & b (1)/run.bat", 0, None));
+        // VBScript 交给 wscript，在脚本所在的文件夹运行
+        let l = plan(Kind::Script, "/g/a b/t.vbs").launch(prefix).unwrap();
+        assert_eq!((l.program.as_str(), l.args.clone()), ("wscript", vec![r"Z:\g\a b\t.vbs".to_string()]));
+        assert_eq!(l.cwd, Some(PathBuf::from("/g/a b")));
         let l = plan(Kind::Chm, "/g/h.chm").launch(prefix).unwrap();
         assert_eq!((l.program.as_str(), l.args.clone()), ("hh", vec![r"Z:\g\h.chm".to_string()]));
         let l = plan(Kind::Exe, "/g/game.exe").launch(prefix).unwrap();
