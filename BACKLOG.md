@@ -10,7 +10,7 @@
 | B18 | 为原生 ARM64 做准备：跟踪上游 Wine ARM64 macOS 和 FEX，CrossOver 27 源码一发布就评估（运行时已经记录架构；DXMT 还没有 ARM64 版） | 4 | 3 | — | 等待（上游、CrossOver 27、entitlement，见 NEEDS_YOU） |
 | B16 | 出图 120 fps 上限：原生 Metal 程序同样是 120（窗口、盖满屏幕、开关垂直同步、display link 都一样），是 macOS 合成器的限制，不是 Keainie 的问题。剩下：前台应用、原生全屏时会不会解除（要有人点窗口，见 graphics-m2.md 的手动测法） | 2 | 1 | — | 等手动验证 |
 | B6 | 依赖库从源码构建，不再借用官方构建的 dylib | 3 | 4 | 0.8 | 待做 |
-| B37 | CI 上的图形探针：GitHub 的 macOS 虚拟机读不出显卡，D3D 探针疑似让整台虚拟机卡死（ADR 0031）。手动运行 48789062192 确认；确认后决定是跳过、改用离屏/软件渲染，还是查 DXMT/wined3d 在没有 GPU 时为什么不报错退出 | 2 | 2 | 1.0 | 进行中 |
+| B38 | 在没有可用 GPU 的 macOS 虚拟机里跑 D3D 探针，整台虚拟机失联（GitHub 运行器，ADR 0031）：用本机 Virtualization.framework 的 macOS 虚拟机复现，分清是 wined3d 还是 DXMT，能的话让它报错退出而不是拖死系统 | 1 | 3 | 0.3 | 待做 |
 | B33 | Windows 用户名固定是 crossover（CrossOver 的 advapi32 改动）：Keainie Wine 补丁改成中性的名字，随下一个运行时版本发布 | 2 | 1 | 2.0 | 待做 |
 | B31 | Steam 登录窗口全黑：GPU 路径在 DXMT 上建不了交换链（ANGLE D3D11），软件路径画不进窗口；查 CEF 的画面输出在 Wine Mac 驱动上哪一步断了，对照 CrossOver（docs/research/steam.md） | 5 | 3 | 1.7 | 待做 |
 | B36 | 主屏不是 Retina（缩放系数 1）时 Wine 的 Retina 模式会不会把宽高乘 2、白白多画 4 倍像素；会的话新环境按主屏缩放系数决定开不开 Retina（docs/research/dpi.md） | 2 | 1 | 2.0 | 待做（本机没有缩放系数 1 的主屏，要找办法验证） |
@@ -46,4 +46,5 @@
 - B34 Retina 下窗口只有一半大：新环境 DPI 192，`env set --dpi`，doctor 提示（docs/research/dpi.md，ADR 0033）：97acb9d
 - B11 CI 冒烟：分阶段，必过的探针在 GitHub 的 macOS 虚拟机上通过（运行 48788257589，全程不到 4 分钟；ADR 0031）：9cdd59e
 - B35 新建环境时注册表写入合成一次 `reg import`：`env create` 7.74～7.77 → 6.82～6.91 秒：33e5340
-- B32 `keainie run` 认出同名新进程接手（Steam 重启，退出码 42），等它结束、返回成功；冒烟测试加 restart-probe（ADR 0034）：本轮提交
+- B32 `keainie run` 认出同名新进程接手（Steam 重启，退出码 42），等它结束、返回成功；冒烟测试加 restart-probe（ADR 0034）：34a0d87
+- B37 CI 上的图形探针：会让 GitHub 的 macOS 运行器失联（“lost communication”），CI 不跑，图形回归靠本机（ADR 0031）：本轮提交

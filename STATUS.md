@@ -53,3 +53,4 @@
 | 2026-12-11 | B11 分阶段后 CI 冒烟测试通过（必过的探针，运行 48788257589，全程不到 4 分钟）；图形探针另记 B37 | [ADR 0031](docs/adr/0031-ci-smoke.md) |
 | 2026-12-11 | B35 新建环境时 Retina、关崩溃对话框、DPI 三次注册表写入合成一次 `reg import`：`env create` 7.74～7.77 → 6.82～6.91 秒 | [ADR 0033](docs/adr/0033-retina-dpi.md) |
 | 2026-12-11 | B32 `keainie run` 认出同名新进程接手（程序以非零退出码结束、同一环境里有同名新进程，比如 Steam 更新后重启），等它结束、返回成功；普通失败照样报错 | [ADR 0034](docs/adr/0034-run-follows-restart.md) |
+| 2026-12-11 | B37 确认：CI 上跑图形探针会让 GitHub 的 macOS 运行器失联（“lost communication with the server”），CI 不跑图形探针；必过的探针（含重启探针）在 CI 上连续通过 | [ADR 0031](docs/adr/0031-ci-smoke.md) |

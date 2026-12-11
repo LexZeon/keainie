@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       gpu:
-        description: "也跑图形探针（D3D9/D3D11；在 GitHub 的虚拟机上可能卡死整个作业，见 ADR 0031）"
+        description: "也跑图形探针（D3D9/D3D11）。实测会让 GitHub 的 macOS 运行器失联（ADR 0031），只在排查时用"
         type: boolean
         default: false
   push:
