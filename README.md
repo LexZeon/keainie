@@ -27,6 +27,7 @@ D3D11 通过 DXMT 走 Metal 已经在本机跑通：默认安装的就是 Keaini
 | `keainie runtime install`：下载钉死版本的 Wine，核对 sha256 | 可用，本机实测：默认的 Keainie Wine 连同依赖的官方构建，从零 22 秒装完 |
 | `keainie env create` / `run`：建隔离环境、运行程序 | 可用，本机实测：64 位、32 位命令行程序和记事本窗口 |
 | .NET（Mono）、网页控件（Gecko） | 能用：运行时自带 Wine 要求的版本，64 位和 32 位都实测通过（docs/research/mono-gecko.md） |
+| CPU 指令集：向程序声明 AVX/AVX2（`env set --avx on/off`） | 可用，默认声明；Rosetta 下 AVX 代码比 SSE 慢，不要求 AVX 的 CPU 密集程序关掉更快（x264 编码快 38%，[数据](docs/research/rosetta-avx.md)） |
 | 音视频解码（GStreamer） | 还没有 |
 | 自建 Wine（`scripts/build-wine.sh`，CrossOver 26.3.0 源码 + 补丁）：带 msync 和 DXMT 需要的接口 | 可用：CI 构建并发布预编译版（[wine-cx26.3.0-k2](https://github.com/LexZeon/keainie/releases/tag/wine-cx26.3.0-k2)，75 MB，附 CrossOver 源码），是默认运行时；32 位部分用 SSE 做浮点，老游戏常用的 d3dx9 矩阵运算快几百倍（[数据](docs/research/x87-rosetta.md)） |
 | `keainie component install dxmt`、图形后端 `dxmt` / `auto` | 本机实测：D3D11 特性级别 11_0，64 位和 32 位都通过（[数据](docs/research/graphics-m2.md)） |

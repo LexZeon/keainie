@@ -22,9 +22,10 @@ Keainie（可爱捏）：在 Apple 芯片的 Mac 上运行 Windows 游戏和软�
   keainie env list [--json]               列出环境
   keainie env create <名字> [--runtime <id>] [--graphics <后端>]
                                           新建一个隔离环境（一个游戏或启动器一份）
-  keainie env set <名字> [--graphics <后端>] [--runtime <id>] [--json]
-                                          改环境的图形后端或运行时（运行时要先装好；
-                                          同一个 Wine 换版本时，下次运行 Wine 会自己更新环境，多几秒）
+  keainie env set <名字> [--graphics <后端>] [--runtime <id>] [--avx on|off] [--json]
+                                          改环境的图形后端、运行时（要先装好）或是否向程序声明 AVX/AVX2。
+                                          --avx 默认 on：要求 AVX 的新游戏才能启动；off：程序走 SSE 代码，
+                                          在 Rosetta 下往往更快（实测 x264 编码快 38%），要求 AVX 的程序会拒绝启动
   keainie env delete <名字> [--force] [--json]
                                           删除环境：先停掉里面的程序，再整个移到废纸篓（可以在访达里放回）；
                                           运行时不可用、没法确认程序都停了时要加 --force
@@ -189,18 +190,29 @@ fn real_main() -> Result<ExitCode> {
                 Some(id) => Some(pick_runtime(&home, Some(id))?.info().id.clone()),
                 None => None,
             };
-            if graphics.is_none() && runtime.is_none() {
-                bail!("要给 --graphics <后端> 或 --runtime <id>");
+            let avx = match opt(rest, "--avx")? {
+                Some("on") => Some(true),
+                Some("off") => Some(false),
+                Some(v) => bail!("--avx 只能是 on 或 off，不是 {v}"),
+                None => None,
+            };
+            if graphics.is_none() && runtime.is_none() && avx.is_none() {
+                bail!("要给 --graphics <后端>、--runtime <id> 或 --avx on|off");
             }
-            // 换运行时前等旧的 wineserver 退出：程序结束后它还会留几秒，这时用新运行时启动的程序会连到旧的服务端
-            // （实测同一个 Wine 慢约 3%；版本不同时会直接报协议不匹配）。还有程序在运行就不换。
-            if runtime.as_deref().is_some_and(|r| r != cfg.runtime) {
+            // 换运行时或 AVX 设置前等旧的 wineserver 退出：程序结束后它还会留几秒。
+            // - 换运行时：这时启动的程序会连到旧的服务端（实测同一个 Wine 慢约 3%；版本不同时直接报协议不匹配）。
+            // - 换 AVX：IsProcessorFeaturePresent 和异常时保存哪些寄存器（XState）由会话里第一个进程填写，
+            //   旧会话没结束时新程序的 cpuid 和它们对不上（实测 cpuid 说有 AVX，IsProcessorFeaturePresent 说没有）。
+            // 还有程序在运行就不改。
+            let new_session =
+                runtime.as_deref().is_some_and(|r| r != cfg.runtime) || avx.is_some_and(|a| a != cfg.advertise_avx);
+            if new_session {
                 if let Ok(old) = pick_runtime(&home, Some(&cfg.runtime)) {
                     old.wait_idle(&home, &cfg, std::time::Duration::from_secs(15))
-                        .with_context(|| format!("环境 {name} 里还有程序在运行，先关掉它们再换运行时"))?;
+                        .with_context(|| format!("环境 {name} 里还有程序在运行，先关掉它们再改"))?;
                 }
             }
-            let changed = apply_env_set(&mut cfg, graphics, runtime.as_deref());
+            let changed = apply_env_set(&mut cfg, graphics, runtime.as_deref(), avx);
             if !changed.is_empty() {
                 cfg.save(&dir)?;
             }
@@ -212,12 +224,13 @@ fn real_main() -> Result<ExitCode> {
                         "changed": changed,
                         "runtime": cfg.runtime,
                         "graphics": cfg.graphics.id(),
+                        "advertise_avx": cfg.advertise_avx,
                     })
                 );
-            } else if changed.is_empty() {
-                println!("环境 {name} 没有改动（运行时 {}，图形后端 {}）", cfg.runtime, cfg.graphics.id());
             } else {
-                println!("环境 {name} 改好了：运行时 {}，图形后端 {}", cfg.runtime, cfg.graphics.id());
+                let what = if changed.is_empty() { "没有改动" } else { "改好了" };
+                let avx = if cfg.advertise_avx { "声明" } else { "不声明" };
+                println!("环境 {name} {what}：运行时 {}，图形后端 {}，{avx} AVX", cfg.runtime, cfg.graphics.id());
             }
             Ok(ExitCode::SUCCESS)
         }
@@ -244,7 +257,8 @@ fn real_main() -> Result<ExitCode> {
                     println!("还没有环境（keainie env create <名字>）");
                 }
                 for e in &envs {
-                    println!("{}  运行时 {}  图形 {}", e.name, e.runtime, e.graphics.id());
+                    let avx = if e.advertise_avx { "" } else { "  不声明 AVX" };
+                    println!("{}  运行时 {}  图形 {}{avx}", e.name, e.runtime, e.graphics.id());
                 }
                 for p in &problems {
                     println!("！{p}");
@@ -279,8 +293,13 @@ fn report_install(id: &str, outcome: &keainie_wine::install::Outcome, json: bool
 }
 
 /// 取 `--key value` 形式的选项。
-/// 按 `env set` 的参数改环境配置，返回改了哪些项（"graphics"、"runtime"）；值没变的不算。
-fn apply_env_set(cfg: &mut EnvConfig, graphics: Option<GraphicsBackend>, runtime: Option<&str>) -> Vec<&'static str> {
+/// 按 `env set` 的参数改环境配置，返回改了哪些项（"graphics"、"runtime"、"advertise_avx"）；值没变的不算。
+fn apply_env_set(
+    cfg: &mut EnvConfig,
+    graphics: Option<GraphicsBackend>,
+    runtime: Option<&str>,
+    avx: Option<bool>,
+) -> Vec<&'static str> {
     let mut changed = Vec::new();
     if let Some(g) = graphics.filter(|g| *g != cfg.graphics) {
         cfg.graphics = g;
@@ -289,6 +308,10 @@ fn apply_env_set(cfg: &mut EnvConfig, graphics: Option<GraphicsBackend>, runtime
     if let Some(r) = runtime.filter(|r| *r != cfg.runtime) {
         cfg.runtime = r.to_string();
         changed.push("runtime");
+    }
+    if let Some(a) = avx.filter(|a| *a != cfg.advertise_avx) {
+        cfg.advertise_avx = a;
+        changed.push("advertise_avx");
     }
     changed
 }
@@ -410,10 +433,12 @@ mod tests {
         let mut cfg = EnvConfig::new("t", "keainie-wine-cx26.3.0-k1").unwrap();
         let g = cfg.graphics;
         // 值没变：不算改动
-        assert!(apply_env_set(&mut cfg, Some(g), Some("keainie-wine-cx26.3.0-k1")).is_empty());
-        assert_eq!(apply_env_set(&mut cfg, None, Some("keainie-wine-cx26.3.0-k2")), vec!["runtime"]);
+        assert!(apply_env_set(&mut cfg, Some(g), Some("keainie-wine-cx26.3.0-k1"), Some(true)).is_empty());
+        assert_eq!(apply_env_set(&mut cfg, None, Some("keainie-wine-cx26.3.0-k2"), None), vec!["runtime"]);
         assert_eq!(cfg.runtime, "keainie-wine-cx26.3.0-k2");
-        assert_eq!(apply_env_set(&mut cfg, Some(GraphicsBackend::Wined3d), None), vec!["graphics"]);
+        assert_eq!(apply_env_set(&mut cfg, Some(GraphicsBackend::Wined3d), None, None), vec!["graphics"]);
         assert_eq!(cfg.graphics, GraphicsBackend::Wined3d);
+        assert_eq!(apply_env_set(&mut cfg, None, None, Some(false)), vec!["advertise_avx"]);
+        assert!(!cfg.advertise_avx);
     }
 }

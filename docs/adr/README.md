@@ -28,3 +28,4 @@
 | [0022](0022-min-macos-15.md) | 最低系统版本定为 macOS 15（Keainie Wine 和 DXMT 的二进制都要求 15.0） | 已采纳 |
 | [0023](0023-wine-i386-sse-math.md) | Keainie Wine 的 32 位部分用 SSE 做浮点运算（d3dx9 矩阵运算快几百倍） | 已采纳 |
 | [0024](0024-env-delete-to-trash.md) | 删除环境：先停程序，再移到废纸篓（能放回） | 已采纳 |
+| [0025](0025-rosetta-avx-switch.md) | 默认向程序声明 AVX，每个环境可以关（Rosetta 下 AVX 代码比 SSE 慢） | 已采纳 |

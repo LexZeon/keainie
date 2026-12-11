@@ -270,9 +270,10 @@ pub fn launch_env(cfg: &EnvConfig, features: &Features) -> Vec<(String, String)>
         SyncMode::Esync => out.push(("WINEESYNC".into(), "1".into())),
         SyncMode::Server => {}
     }
-    if cfg.advertise_avx {
-        out.push(("ROSETTA_ADVERTISE_AVX".into(), "1".into()));
-    }
+    // Rosetta 2 不管声不声明都能执行 AVX/AVX2 指令，这个变量只决定 cpuid 报不报 AVX。声明了，要求 AVX 的
+    // 游戏才肯启动；但按 cpuid 选代码路径的程序会走 AVX 路径，在 Rosetta 下比 SSE 路径慢（docs/research/rosetta-avx.md）。
+    // 关的时候明确设成 0，免得调用 keainie 的终端里设过的值漏进来。
+    out.push(("ROSETTA_ADVERTISE_AVX".into(), if cfg.advertise_avx { "1" } else { "0" }.into()));
     // 用户为单个环境设的变量放在最后，可以覆盖上面的默认值。
     for (k, v) in &cfg.env {
         out.retain(|(ek, _)| ek != k);
@@ -436,11 +437,17 @@ mod tests {
         );
         cfg.sync = SyncMode::Server;
         cfg.advertise_avx = false;
-        assert_eq!(launch_env(&cfg, &bare), vec![pair("WINEDLLOVERRIDES", "mscoree,mshtml=")]);
+        assert_eq!(
+            launch_env(&cfg, &bare),
+            vec![pair("WINEDLLOVERRIDES", "mscoree,mshtml="), pair("ROSETTA_ADVERTISE_AVX", "0")]
+        );
         cfg.sync = SyncMode::Esync;
         cfg.env.insert("WINEESYNC".into(), "0".into());
         cfg.env.insert("WINEDLLOVERRIDES".into(), "mscoree=n".into());
-        assert_eq!(launch_env(&cfg, &bare), vec![pair("WINEDLLOVERRIDES", "mscoree=n"), pair("WINEESYNC", "0")]);
+        assert_eq!(
+            launch_env(&cfg, &bare),
+            vec![pair("ROSETTA_ADVERTISE_AVX", "0"), pair("WINEDLLOVERRIDES", "mscoree=n"), pair("WINEESYNC", "0")]
+        );
     }
 
     #[test]

@@ -39,3 +39,4 @@
 | 2026-12-11 | Keainie Wine 的 32 位部分改用 SSE 做浮点运算：d3dx9 矩阵运算快 200～380 倍，msvcrt 数学函数快 9～25 倍，结果一致；随 k2 发布 | [ADR 0023](docs/adr/0023-wine-i386-sse-math.md) |
 | 2026-12-11 | Keainie Wine k2 发布并设为默认（32 位 SSE 浮点、最低 macOS 15.0、SOURCE.txt 修好）；已有环境不自动换，doctor 的 runtime-current 列出来；env set 换运行时前先等旧 wineserver 退出 | [ADR 0023](docs/adr/0023-wine-i386-sse-math.md) |
 | 2026-12-11 | 删除环境（env delete）先停掉里面的程序，再移到废纸篓，不直接删；运行时不可用时要 --force。env set 可以换运行时 | [ADR 0024](docs/adr/0024-env-delete-to-trash.md) |
+| 2026-12-11 | 默认继续向程序声明 AVX（要求 AVX 的游戏才能启动）；新增 env set --avx on/off。实测 Rosetta 下 AVX 代码比 SSE 慢，FFmpeg x264 编码关掉声明快 38% | [ADR 0025](docs/adr/0025-rosetta-avx-switch.md) |
