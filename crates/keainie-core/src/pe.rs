@@ -561,7 +561,7 @@ pub fn inspect(path: &Path) -> Result<Inspection> {
 }
 
 /// 在程序所在的文件夹和往上 3 层找反作弊的文件（游戏的 exe 常在 Binaries/Win64 里，反作弊在游戏根目录）。
-fn anti_cheat(path: &Path) -> Vec<&'static str> {
+pub fn anti_cheat(path: &Path) -> Vec<&'static str> {
     // （名字小写，是文件夹还是文件，哪个反作弊）
     const MARKERS: &[(&str, bool, &str)] = &[
         ("easyanticheat", true, "EasyAntiCheat"),

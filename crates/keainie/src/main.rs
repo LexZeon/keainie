@@ -8,6 +8,7 @@ mod doctor;
 mod launcher;
 mod mcp;
 mod open;
+mod steam;
 
 use std::process::{Command, ExitCode};
 
@@ -63,6 +64,10 @@ Keainie（可爱捏）：在 Apple 芯片的 Mac 上运行 Windows 游戏和软�
                                           在启动台、聚焦搜索、Dock 里点一下就运行。名字默认取产品名
   keainie launcher list [--json]          列出 Keainie 建的启动器
   keainie launcher delete <名字> [--json]  把启动器移到废纸篓（不影响环境和程序）
+  keainie steam sync <环境> [--dry-run] [--json]
+                                          给环境里 Windows 版 Steam 装好的游戏各建一个启动器（点了用
+                                          steam://rungameid 启动，正版验证、成就、云存档照常），卸载了的移到废纸篓；
+                                          带反作弊的不建。在 Keainie 里运行 Steam 时会自动做（你删掉的不自动建回来）
   keainie mcp                             在 stdin/stdout 上提供 MCP 服务（给 Claude 这类客户端用）：
                                           自检、装运行时和组件、建环境、改设置、启动程序；不能删环境
 
@@ -375,7 +380,8 @@ fn real_main() -> Result<ExitCode> {
             }
             let name = opt(rest, "--name")?;
             let keainie = std::env::current_exe()?.canonicalize()?;
-            let l = launcher::create(&home, &launcher::dir()?, env, program, name, &keainie)?;
+            let l =
+                launcher::create(&home, &launcher::dir()?, &launcher::Target::program(env, program), name, &keainie)?;
             if json {
                 println!("{}", serde_json::to_string_pretty(&l)?);
             } else {
@@ -385,6 +391,23 @@ fn real_main() -> Result<ExitCode> {
                     if l.icon { "" } else { "（程序里没有图标，用的是默认图标）" },
                     l.name
                 );
+            }
+            Ok(ExitCode::SUCCESS)
+        }
+        ["steam", "sync", env, rest @ ..] => {
+            let mut dry_run = false;
+            for a in rest {
+                match *a {
+                    "--dry-run" => dry_run = true,
+                    other => bail!("steam sync 不认识 {other}（只有 --dry-run、--json）"),
+                }
+            }
+            let keainie = std::env::current_exe()?.canonicalize()?;
+            let r = steam::sync(&home, env, &launcher::dir()?, &keainie, dry_run, false)?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&r)?);
+            } else {
+                steam::print(&r, false);
             }
             Ok(ExitCode::SUCCESS)
         }
@@ -805,6 +828,8 @@ fn run_program_in(
     let before = keainie_wine::procs::instances(&prefix, program);
     let mut child = rt.launch(home, &cfg, &req)?;
     println!("已启动（进程 {}，图形后端 {}），日志：{}", child.id(), graphics.id(), log.display());
+    // Windows 版 Steam：运行期间装好的游戏自动建启动器（B50e，ADR 0069）
+    let steam_sync = is_steam_client(program).then(|| watch_steam(home, name, &prefix)).flatten();
     let status = child.wait()?;
     if !status.success() {
         let code = status.code().map(|c| c.to_string()).unwrap_or_else(|| "无（被信号终止）".into());
@@ -832,7 +857,43 @@ fn run_program_in(
         }
         println!("接手的进程已经结束（拿不到它的退出码；它继承了输出的话也写在同一个日志里）");
     }
+    // Steam 退出了：最后再同步一次（期间装好、卸载的都算上）
+    if let Some(sync) = steam_sync {
+        sync();
+    }
     Ok(())
+}
+
+/// 程序是 Windows 版 Steam 的 steam.exe（Windows 路径或 Mac 路径都行）。
+fn is_steam_client(program: &str) -> bool {
+    program.rsplit(['\\', '/']).next().is_some_and(|f| f.eq_ignore_ascii_case("steam.exe"))
+}
+
+/// 在后台每 20 秒看一次 Steam 的库有没有变化，变了就同步启动器（只说有变化的）。返回最后同步一次的函数。
+/// 出错只打印，不影响 Steam 本身。
+fn watch_steam(home: &Home, env: &str, prefix: &std::path::Path) -> Option<impl FnOnce()> {
+    let keainie = std::env::current_exe().and_then(|p| p.canonicalize()).ok()?;
+    let folder = launcher::dir().ok()?;
+    let run = {
+        let (home, env, folder, keainie) = (home.clone(), env.to_string(), folder.clone(), keainie.clone());
+        move || match steam::sync(&home, &env, &folder, &keainie, false, true) {
+            Ok(r) => steam::print(&r, true),
+            Err(e) => println!("给 Steam 游戏建启动器失败：{e:#}"),
+        }
+    };
+    let (prefix, watcher) = (prefix.to_path_buf(), run.clone());
+    std::thread::spawn(move || {
+        let mut last = None;
+        loop {
+            let now = steam::signature(&prefix);
+            if last.as_ref() != Some(&now) {
+                watcher();
+                last = Some(now);
+            }
+            std::thread::sleep(std::time::Duration::from_secs(20));
+        }
+    });
+    Some(run)
 }
 
 /// 导入 .reg：要定了环境，用户确认过（`--yes`，或者在终端里回答 y），再用 Wine 的 `reg import`（ADR 0061）。
@@ -934,6 +995,16 @@ fn unix_millis() -> u128 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn steam_client_names() {
+        for yes in [r"C:\Program Files (x86)\Steam\steam.exe", "STEAM.EXE", "/e/drive_c/Steam/Steam.exe"] {
+            assert!(is_steam_client(yes), "{yes}");
+        }
+        for no in ["steamwebhelper.exe", r"C:\Steam\steam.exe.old", "game.exe", ""] {
+            assert!(!is_steam_client(no), "{no}");
+        }
+    }
 
     #[test]
     fn runtime_downgrade_needs_force() {

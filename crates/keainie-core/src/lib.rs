@@ -16,6 +16,7 @@ pub mod pe;
 pub mod regfile;
 pub mod runtime;
 pub mod sha256;
+pub mod vdf;
 pub mod winpath;
 
 pub use check::{Check, Fix, FixBy, Level, Report};

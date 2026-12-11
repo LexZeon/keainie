@@ -103,3 +103,4 @@
 | 2026-12-11 | B50g（用户重点）：双击 .vbs 用 Wine 的 wscript 运行；.vbe .jse .wsf 实测 wscript 不认，.hta 的 mshta 在 Wine 里是空壳，和 .pif .msu ClickOnce 一样双击时说明原因；.js 不登记；.reg 改 Default，.rar 留 Alternate；README 加了双击支持表 | [ADR 0066](docs/adr/0066-more-windows-file-types.md) |
 | 2026-12-11 | B54：LEGAL.md 补 GStreamer 一节；doctor 的 media 提示写明 H.264、AAC、WMV 解码器在部分地区可能受专利限制，装之前告诉用户。DYLD_PRINT_LIBRARIES 实测放视频的进程里 glib 只有一份；libintl 运行时和组件各一份（版本不同），所有库都是两级命名空间，不冲突 | [ADR 0067](docs/adr/0067-gstreamer-legal-and-dylibs.md) |
 | 2026-12-11 | B53：补丁 0003 的 --in-process-gpu 改插在程序名后面，命令行里有 ` -- ` 时也起作用。新探针 tools/cmdline-probe：k5 上 3 条失败，只重编 kernelbase 后 64/32 位 5 条全过。补丁要等 k6 发布才带上（B72） | [ADR 0068](docs/adr/0068-in-process-gpu-after-program.md) |
+| 2026-12-11 | B50e：`keainie steam sync <环境>` 给 Windows 版 Steam 装好的游戏各建一个 Mac 启动器（运行 steam://rungameid，图标取游戏的，带反作弊的不建，卸载的移到废纸篓）；在 Keainie 里运行 Steam 时每 20 秒自动同步，用户删掉的不建回来。假 Steam 实测：装好后 16 秒出现启动器，没变化时同步 7 毫秒 | [ADR 0069](docs/adr/0069-steam-game-launchers.md) |
