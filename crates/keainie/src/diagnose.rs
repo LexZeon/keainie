@@ -547,7 +547,7 @@ mod tests {
         let line = "x".repeat(LINE_CHARS - 13) + " demo.address@example.test";
         std::fs::write(home.logs().join("test.log"), line).unwrap();
         let input = Input { version: "", when: "", doctor: "", runtimes: "" };
-        let (text, _) = report(&home, &r(), &input);
+        let (text, _) = report(&home, &r(), &input, false);
         std::fs::remove_dir_all(root).unwrap();
         assert!(!text.contains("demo.address"));
         assert!(text.contains("<邮箱>"));
