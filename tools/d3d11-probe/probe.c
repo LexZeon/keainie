@@ -1,12 +1,14 @@
 /* d3d11-probe：Keainie 的 D3D11 冒烟测试和帧率探针（MIT）。
  *
- * 开一个 1280x720 的窗口，画旋转三角形若干秒（默认 5 秒，不等垂直同步），然后输出：
+ * 开一个窗口（默认 1280x720，可以用第 2、3 个参数指定宽高），画旋转三角形若干秒（默认 5 秒，不等垂直同步），然后输出：
  *   adapter=… feature_level=…   DXGI 报告的显卡和实际拿到的 D3D 特性级别（按级别选着色器版本）
- *   frames= seconds= fps=
+ *   frames= seconds= fps=   窗口里出图的帧率（受显示器刷新率和系统合成器限制，见 docs/research/graphics-m2.md）
+ *   offscreen_frames= offscreen_seconds= offscreen_fps=
+ *                        同样的画法画进离屏纹理、不出图的吞吐量（不受上面的限制，用来前后比较翻译层的开销）
  *   center= corner=      离屏渲染一帧后读回的像素：角落应是清屏色 26,51,77，中心应是三角形的颜色
  *   winemetal= wined3d=  进程里有没有加载 DXMT 的 winemetal.dll、Wine 自带的 wined3d.dll
  *   RESULT ok|bad
- * 用法：d3d11-probe.exe [秒数]
+ * 用法：d3d11-probe.exe [秒数 [宽 高]]；出图和离屏各跑这么多秒
  */
 #define COBJMACROS
 #define WIN32_LEAN_AND_MEAN
@@ -94,7 +96,8 @@ int main(int argc, char **argv)
     wc.hInstance = inst;
     wc.lpszClassName = L"keainie-probe";
     RegisterClassW(&wc);
-    RECT want = {0, 0, 1280, 720};
+    LONG want_w = argc > 3 ? atol(argv[2]) : 1280, want_h = argc > 3 ? atol(argv[3]) : 720;
+    RECT want = {0, 0, want_w, want_h};
     AdjustWindowRect(&want, WS_OVERLAPPEDWINDOW, FALSE);
     HWND hwnd = CreateWindowW(L"keainie-probe", L"Keainie D3D11 probe", WS_OVERLAPPEDWINDOW | WS_VISIBLE, 80, 80,
                               want.right - want.left, want.bottom - want.top, NULL, NULL, inst, NULL);
@@ -209,6 +212,38 @@ int main(int argc, char **argv)
         return fail("CreateTexture2D", hr);
     if (FAILED(hr = ID3D11Device_CreateRenderTargetView(g.dev, (ID3D11Resource *)off, NULL, &off_rtv)))
         return fail("CreateRenderTargetView(off)", hr);
+
+    /* 离屏吞吐量：不调用 Present。每帧末尾放一个事件查询并 Flush，最多 3 帧在途（复用查询前先等它完成），
+     * 这样 CPU 不会无限地往前排命令，测到的是 CPU 和 GPU 两边一起的稳定吞吐量。 */
+    ID3D11Query *fence[3];
+    D3D11_QUERY_DESC qd = {D3D11_QUERY_EVENT, 0};
+    for (int i = 0; i < 3; i++)
+        if (FAILED(hr = ID3D11Device_CreateQuery(g.dev, &qd, &fence[i])))
+            return fail("CreateQuery", hr);
+    unsigned off_frames = 0;
+    double off_elapsed = 0;
+    QueryPerformanceCounter(&t0);
+    for (;;) {
+        QueryPerformanceCounter(&t);
+        off_elapsed = (double)(t.QuadPart - t0.QuadPart) / (double)freq.QuadPart;
+        if (off_elapsed >= seconds)
+            break;
+        ID3D11Asynchronous *q = (ID3D11Asynchronous *)fence[off_frames % 3];
+        if (off_frames >= 3)
+            while ((hr = ID3D11DeviceContext_GetData(g.ctx, q, NULL, 0, 0)) == S_FALSE)
+                ;
+        if (FAILED(hr))
+            return fail("GetData(event)", hr);
+        draw(&g, off_rtv, (float)off_elapsed);
+        ID3D11DeviceContext_End(g.ctx, q);
+        ID3D11DeviceContext_Flush(g.ctx);
+        off_frames++;
+    }
+    printf("offscreen_frames=%u offscreen_seconds=%.2f offscreen_fps=%.1f\n", off_frames, off_elapsed,
+           off_elapsed > 0 ? off_frames / off_elapsed : 0.0);
+    for (int i = 0; i < 3; i++)
+        ID3D11Query_Release(fence[i]);
+
     draw(&g, off_rtv, 0.0f);
     td.Usage = D3D11_USAGE_STAGING;
     td.BindFlags = 0;
@@ -228,8 +263,8 @@ int main(int argc, char **argv)
 
     printf("winemetal=%s wined3d=%s\n", GetModuleHandleA("winemetal.dll") ? "loaded" : "no",
            GetModuleHandleA("wined3d.dll") ? "loaded" : "no");
-    printf("RESULT %s\n", corner_ok && center_ok && frames > 0 ? "ok" : "bad");
+    printf("RESULT %s\n", corner_ok && center_ok && frames > 0 && off_frames > 0 ? "ok" : "bad");
     fflush(stdout);
     DestroyWindow(hwnd);
-    return corner_ok && center_ok && frames > 0 ? 0 : 1;
+    return corner_ok && center_ok && frames > 0 && off_frames > 0 ? 0 : 1;
 }

@@ -1,12 +1,12 @@
 /* d3d9-probe：Keainie 的 D3D9 冒烟测试和帧率探针（MIT）。输出格式和 d3d11-probe 一致。
  *
- * 开一个 1280x720 的窗口，用固定管线画旋转三角形若干秒（默认 5 秒，不等垂直同步），然后输出：
+ * 开一个窗口（默认 1280x720，可以用第 2、3 个参数指定宽高），用固定管线画旋转三角形若干秒（默认 5 秒，不等垂直同步），然后输出：
  *   adapter=… vs=… ps=…   显卡和设备报告的最高着色器版本
  *   frames= seconds= fps=
  *   center= corner=        画一帧（角度 0）后读回后台缓冲：角落应是清屏色 26,51,77，中心应是三角形的颜色
  *   wined3d= winevulkan=   进程里加载了哪条路线（wined3d 走 OpenGL；DXVK 会加载 winevulkan）
  *   RESULT ok|bad
- * 用法：d3d9-probe.exe [秒数]
+ * 用法：d3d9-probe.exe [秒数 [宽 高]]
  */
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -66,7 +66,8 @@ int main(int argc, char **argv)
     wc.hInstance = inst;
     wc.lpszClassName = L"keainie-probe9";
     RegisterClassW(&wc);
-    RECT want = {0, 0, 1280, 720};
+    LONG want_w = argc > 3 ? atol(argv[2]) : 1280, want_h = argc > 3 ? atol(argv[3]) : 720;
+    RECT want = {0, 0, want_w, want_h};
     AdjustWindowRect(&want, WS_OVERLAPPEDWINDOW, FALSE);
     HWND hwnd = CreateWindowW(L"keainie-probe9", L"Keainie D3D9 probe", WS_OVERLAPPEDWINDOW | WS_VISIBLE, 80, 80,
                               want.right - want.left, want.bottom - want.top, NULL, NULL, inst, NULL);

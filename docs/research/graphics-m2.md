@@ -91,6 +91,8 @@ M2 Max / macOS 27.2.1，Keainie Wine（CrossOver 26.3.0 源码 + 补丁 0001）+
 | 帧率，64 位 | 跑不起来 | 跑不起来 | 5 次 354～490 fps，中位数 424 |
 | 帧率，32 位（WoW64） | 跑不起来 | 跑不起来 | 469、359 fps |
 
+这两行是窗口出图帧率，后来测到会被 macOS 限在约 120，不能用来比较，见下面「出图帧率上限」。
+
 - 确认用的是 DXMT：进程加载了 `winemetal.dll`；映射进内存的 d3d11/dxgi 的 SizeOfImage 是 3704 KB / 1388 KB，
   和 DXMT 的文件一致（Wine 自己的是 3860 KB / 1444 KB）。`wined3d.dll` 也会被加载，那是 Wine 的 `d3dcompiler_47`
   导入的（探针在运行时编译 HLSL），不参与渲染。
@@ -113,6 +115,33 @@ DXMT 只管 D3D10/11，D3D9 仍走 Wine 自己的 d3d9 → wined3d（OpenGL）�
 结论（[ADR 0008](../adr/0008-d3d9-stays-on-wined3d.md)）：D3D9 暂时留在 wined3d，不另找方案；等真实 D3D9 游戏测过再定。
 DXVK-macOS 的 d3d9 停在 v1.10.3（2023），只作为以后的备选。
 崩溃时 Wine 的调试器会等人点对话框，`keainie run` 跟着卡住，这一点单独处理（BACKLOG B13）。
+
+## 出图帧率上限（B15，本机实测，2026-12-11）
+
+上一轮 DXMT 的 D3D11 探针是 370～490 fps，这一轮稳定在约 120 fps。逐项排除的结果：
+
+| 试了什么 | 结果 |
+|---|---|
+| 去掉本轮新加的注册表项（ShowCrashDialog） | 仍是 120 |
+| `DXMT_CONFIG=d3d11.preferredMaxFrameRate=1000` / `=60` | 都是 120（info 日志确认读到了配置；`maxFeatureLevel=10_0` 生效，特性等级变成 10_0） |
+| 窗口 1280x720、960x540、640x360、320x180，全部在 280 Hz 的主屏内 | 都是 120 |
+| 同一个 D3D9 探针：wined3d 走 OpenGL / 走 Vulkan（MoltenVK） | OpenGL 3175 fps；Vulkan 115 fps |
+| 显示器睡眠（`pmset -g log`） | 两次测量之间主屏一直亮着，不是这个原因 |
+
+DXMT 源码（v0.81，只读）：presenter 把 CAMetalLayer 的 `displaySyncEnabled` 设为 false；`SyncInterval=0` 并且没有设置 `preferredMaxFrameRate` 时，不限帧。
+
+结论：现在这台 Mac 上，窗口模式下经过 CAMetalLayer 出图（DXMT、MoltenVK 都一样）被限制在约 120 fps，
+上限来自 macOS 的显示和合成这一层，不是 DXMT 的问题。上一轮为什么能超过 280，没能复现出条件。
+所以出图帧率只能作参考，不能用来比较翻译层的快慢（[ADR 0010](../adr/0010-offscreen-throughput-for-perf-comparisons.md)）。
+
+D3D11 探针新增**离屏吞吐量**：同样的画法画进离屏纹理，不调用 Present，最多 3 帧在途。这个数和显示器、合成器都无关：
+
+| Keainie Wine + DXMT，1280x720 | 出图 fps | 离屏 fps（3 次） |
+|---|---|---|
+| 64 位 | 120.3 | 11803、11783、11853 |
+| 32 位（WoW64） | 120.1～120.2 | 11281、11209、11379 |
+
+以后 D3D11 的性能改动都拿离屏 fps 比较，3 次之间的差别在 1% 左右。
 
 ## 决定（自主决定，2026-12-11）
 
