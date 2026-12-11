@@ -70,7 +70,7 @@ pub fn classify(head: &[u8]) -> ExeKind {
     let (Some(le), Some(be)) = (u32_at(head, 0, false), u32_at(head, 0, true)) else {
         return ExeKind::Unknown;
     };
-    if le == MH_MAGIC_64 {
+    if le == MH_MAGIC_64 && head.len() >= 32 {
         return match u32_at(head, 4, false) {
             Some(cpu) => ExeKind::MachO(vec![cpu_name(cpu)]),
             None => ExeKind::Unknown,
@@ -83,13 +83,12 @@ pub fn classify(head: &[u8]) -> ExeKind {
         if count == 0 || count > 16 {
             return ExeKind::Unknown;
         }
-        let mut archs = Vec::new();
-        for i in 0..count as usize {
-            match u32_at(head, 8 + i * entry, true) {
-                Some(cpu) => archs.push(cpu_name(cpu)),
-                None => return ExeKind::Unknown,
-            }
-        }
+        // 架构表的每一项都要读全，再用其中的 CPU 类型做自检。
+        let Some(table) = head.get(8..8 + count as usize * entry) else { return ExeKind::Unknown };
+        let archs = table
+            .chunks_exact(entry)
+            .map(|item| cpu_name(u32::from_be_bytes([item[0], item[1], item[2], item[3]])))
+            .collect();
         return ExeKind::MachO(archs);
     }
     ExeKind::Unknown
@@ -129,6 +128,37 @@ mod tests {
         let k = classify(&v);
         assert_eq!(k, ExeKind::MachO(vec!["x86_64", "arm64"]));
         assert!(!k.needs_rosetta());
+    }
+
+    #[test]
+    fn incomplete_architecture_headers_are_unknown() {
+        for (magic, entry) in [(FAT_MAGIC, 20), (FAT_MAGIC_64, 32)] {
+            let mut data = magic.to_be_bytes().to_vec();
+            data.extend(2u32.to_be_bytes());
+            for cpu in [CPU_TYPE_X86_64, CPU_TYPE_ARM64] {
+                data.extend(cpu.to_be_bytes());
+                data.resize(data.len() + entry - 4, 0);
+            }
+            for end in 0..data.len() {
+                assert_eq!(classify(&data[..end]), ExeKind::Unknown);
+            }
+            assert_eq!(classify(&data).archs(), ["x86_64", "arm64"]);
+        }
+        let data = thin(CPU_TYPE_ARM64);
+        for end in 0..data.len() {
+            assert_eq!(classify(&data[..end]), ExeKind::Unknown);
+        }
+    }
+
+    #[test]
+    fn classifies_100000_cpu_subtypes() {
+        let mut state = 0x4d4143_u32;
+        let mut data = thin(CPU_TYPE_ARM64);
+        for _ in 0..100_000 {
+            state = state.wrapping_mul(1664525).wrapping_add(1013904223);
+            data[8..12].copy_from_slice(&state.to_le_bytes());
+            assert_eq!(classify(&data).archs(), ["arm64"]);
+        }
     }
 
     #[test]

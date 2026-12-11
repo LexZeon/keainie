@@ -5,6 +5,7 @@
 //! 不解析 IDList（壳层的项目标识）和 ExtraData；MSI 的「通告式快捷方式」没有 LinkInfo，读不出目标。
 //! 文件来自用户下载的东西，属于不可信的数据：每次读都检查边界，读不懂就报错，不会越界或者 panic。
 
+use std::io::Read;
 use std::path::Path;
 
 use anyhow::{bail, Context, Result};
@@ -41,14 +42,21 @@ pub struct Shortcut {
 }
 
 pub fn read(path: &Path) -> Result<Shortcut> {
-    let len = std::fs::metadata(path).with_context(|| format!("读不了 {}", path.display()))?.len();
+    let file = std::fs::File::open(path).with_context(|| format!("读不了 {}", path.display()))?;
+    let len = file.metadata()?.len();
     if len > MAX_SIZE {
         bail!("{} 有 {len} 字节，不像快捷方式", path.display());
     }
-    parse(&std::fs::read(path).with_context(|| format!("读不了 {}", path.display()))?)
+    // 即使读取时文件还在增长，也只多读一个字节来判断是否超限。
+    let mut bytes = Vec::with_capacity(len as usize);
+    file.take(MAX_SIZE + 1).read_to_end(&mut bytes).with_context(|| format!("读不了 {}", path.display()))?;
+    parse(&bytes)
 }
 
 pub fn parse(data: &[u8]) -> Result<Shortcut> {
+    if data.len() > MAX_SIZE as usize {
+        bail!("快捷方式超过 {MAX_SIZE} 字节");
+    }
     let bad = || anyhow::anyhow!("不是 Windows 快捷方式，或者文件损坏了");
     if data.len() < HEADER_SIZE || u32_at(data, 0) != Some(HEADER_SIZE as u32) || data[4..20] != LINK_CLSID {
         return Err(bad());
@@ -316,6 +324,26 @@ mod tests {
                 m[i] = v;
                 let _ = parse(&m);
             }
+        }
+    }
+
+    #[test]
+    fn memory_input_obeys_the_file_size_limit() {
+        let mut data = build(None, false, &[], false);
+        data.resize(MAX_SIZE as usize, 0);
+        assert!(parse(&data).is_ok());
+        data.push(0);
+        assert!(parse(&data).is_err());
+    }
+
+    #[test]
+    fn keeps_100000_shortcut_arguments() {
+        let mut state = 0x4c4e4b_u32;
+        for _ in 0..100_000 {
+            state = state.wrapping_mul(1664525).wrapping_add(1013904223);
+            let value = format!("/id={state:08x}");
+            let data = build(None, false, &[(HAS_ARGUMENTS, &value)], state & 1 == 0);
+            assert_eq!(parse(&data).unwrap().arguments.as_deref(), Some(value.as_str()));
         }
     }
 
