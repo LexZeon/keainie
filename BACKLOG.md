@@ -9,15 +9,15 @@
 | B67 | `doctor` 的 `host` 报 GPU：型号、核数、支持的 Metal 版本（`system_profiler SPDisplaysDataType -json`），不同芯片的测试结果才能比（M3+ 手册） | 3 | 1 | 3.0 | 待做 |
 | B68 | `scripts/bench.sh`：跑冒烟和图形测试，输出带芯片信息、不含隐私的报告；GitHub「硬件测试报告」issue 模板，让有 M3 以后 Mac 的人能贡献结果（M3+ 手册） | 4 | 2 | 2.0 | 待做 |
 | B69 | 显卡逆向这条线（给 KosmicKrisp、Asahi 贡献）：按 docs/reverse-engineering-policy.md，只做黑盒（公开的 Metal API 测行为，Apple 的显卡相关程序一律不反汇编，ADR 0049），每开始一项先写 ADR；排在主线之后（用户同意，ADR 0048） | 3 | 5 | 0.6 | 等主线 |
+| B70 | 运行时里自带的 Wine Stable.app 被系统登记成 exe 的打开程序（双击会用 ~/.wine，绕过 Keainie）：装运行时以后取消它的登记（lsregister -u），`doctor` 加一项看 exe 的默认打开程序是不是 Keainie.app（ADR 0051） | 3 | 1 | 3.0 | 待做 |
 | B53 | 补丁 0003 把 ` --in-process-gpu` 加在命令行末尾，命令行里有 ` -- ` 时会失效：改成插在程序路径后面（注意带引号的路径），加测试；随下一个 Keainie Wine（顾问 3c） | 3 | 1 | 3.0 | 待做 |
 | B54 | LEGAL.md 补 GStreamer 一节：组件在用户机器上从官网下载、我们不分发，子包清单（不要 codecs-gpl）；codecs-restricted、libav 里有可能受专利限制的解码器，只在明确 install 时装，doctor 只提示；用 DYLD_PRINT_LIBRARIES 确认 libintl、glib 只加载一份（顾问 3d） | 3 | 1 | 3.0 | 待做 |
 | B56 | `env set --runtime` 从新版换回旧版（wineboot 不会降级）时提示或要求 `--force`；顺带把 main.rs 里跑到 apply_env_set 上面的注释挪回去（顾问 4） | 3 | 1 | 3.0 | 待做 |
 | B57 | Gcenx 的构建在 AGENTS.md、pins.rs、README 里改叫「社区维护、WineHQ 维基指向的构建」，不叫「官方」（顾问 4） | 3 | 1 | 3.0 | 待做 |
 | B58 | CI 加固：smoke.yml、ci.yml 加 `permissions: contents: read`，wine.yml、dxmt.yml 的写权限只给发布那一步；checkout 钉到提交哈希；cargo-deny 加 advisories、bans；加 rust-toolchain.toml；upload-artifact 把源码包一起上传（公开仓库的 Actions 产物也算分发）（顾问 4） | 4 | 2 | 2.0 | 待做 |
 | B50c | 双击 exe 第三步：其他类型的分派（.msi `msiexec /i`、.msp `/p`、.bat/.cmd `cmd /c`、.lnk 按 MS-SHLLINK、.chm `hh`、.reg 先给人看再确认、.scr 默认不运行、.iso 用 hdiutil 挂载找 setup、压缩包里的 exe 解压并运行、.appx/.msix/.dll/.sys/.inf 用人话说明为什么不能运行）。在 `keainie open` 上做 | 4 | 2 | 2.0 | 待做 |
-| B50b | **双击 exe 第二步**：Keainie.app：Info.plist 声明 .exe .msi .bat .cmd .lnk .msp（zip、iso、url 只进右键菜单，不抢默认打开方式），双击显示进度窗口，调 `keainie open`；设为默认打开方式要用户在系统弹窗里确认（写进 NEEDS_YOU）。在 `keainie open` 上做 | 5 | 4 | 1.3 | 待做 |
-| B50d | Windows 版 Steam 当成一个 Mac 应用：~/Applications/Keainie/ 下放「Steam（Windows）」，有图标，在 Dock、启动台里点一下就打开（背后是 `keainie run steam …`）。用户的需求（顾问转述原话）：「Mac 上的 Steam 能直接下载 Windows 的 Steam 游戏……显示由我们运行」，本质和双击 exe 一样。不改 Mac 版 Steam 本身（违反 Steam 用户协议，也违反我们不改别人程序的规矩）。依赖 B50b | 4 | 1 | 4.0 | 等 B50b |
-| B50e | Steam 每装好一个游戏（读 steamapps/appmanifest_*.acf，文本格式），在 ~/Applications/Keainie/ 下生成一个启动图标，启动台、聚焦搜索都能打开；启动走 Windows 版 Steam 的 `steam://rungameid/<appid>`，正版验证、成就、云存档照常。界面上写明：下载和更新在 Windows 版 Steam 里做，带反作弊的不支持，只能玩自己拥有的游戏。依赖 B50b | 5 | 2 | 2.5 | 等 B50b |
+| B50d | Windows 版 Steam 当成一个 Mac 应用：~/Applications/Keainie/ 下放「Steam（Windows）」，有图标，在 Dock、启动台里点一下就打开（背后是 `keainie run steam …`）。用户的需求（顾问转述原话）：「Mac 上的 Steam 能直接下载 Windows 的 Steam 游戏……显示由我们运行」，本质和双击 exe 一样。不改 Mac 版 Steam 本身（违反 Steam 用户协议，也违反我们不改别人程序的规矩）。依赖 B50b | 4 | 1 | 4.0 | 待做 |
+| B50e | Steam 每装好一个游戏（读 steamapps/appmanifest_*.acf，文本格式），在 ~/Applications/Keainie/ 下生成一个启动图标，启动台、聚焦搜索都能打开；启动走 Windows 版 Steam 的 `steam://rungameid/<appid>`，正版验证、成就、云存档照常。界面上写明：下载和更新在 Windows 版 Steam 里做，带反作弊的不支持，只能玩自己拥有的游戏。依赖 B50b | 5 | 2 | 2.5 | 待做 |
 | B50f | （可选，用户打开开关才做）用 Mac 版 Steam 官方的「添加非 Steam 游戏」把这些启动图标加进 Mac 版 Steam 的库，显示「开始游戏」按钮，点了由 Keainie 运行。直接写 userdata/*/config/shortcuts.vdf 只能在 Mac 版 Steam 退出时写、先备份，并且先在「等用户」里请用户同意；不写文件就教用户手动添加。依赖 B50e | 3 | 2 | 1.5 | 等 B50e |
 | B60 | 安装包装完以后（按产品名建环境、按导入表选图形后端已在 B50a 做了），在 ~/Applications/Keainie/ 下生成 Mac 应用入口（图标从 exe 里取）；.iso 用 hdiutil 挂载找 setup，压缩包里的 exe「解压并运行」。在 `keainie open` 上做 | 4 | 3 | 1.3 | 待做 |
 | B61 | 新环境不再整盘映射 `Z:`，只映射 exe 所在的文件夹和一个共享文件夹（写 ADR；`keainie open` 要跟着改）（顾问 1） | 4 | 2 | 2.0 | 待做 |
@@ -34,7 +34,7 @@
 | B38 | 在没有可用 GPU 的 macOS 虚拟机里跑 D3D 探针，整台虚拟机失联（GitHub 运行器，ADR 0031）：用本机 Virtualization.framework 的 macOS 虚拟机复现，分清是 wined3d 还是 DXMT，能的话让它报错退出而不是拖死系统 | 1 | 3 | 0.3 | 待做 |
 | B40 | 真实的 Chromium 界面启动器（Epic、EA app、Ubisoft Connect、Battle.net）实测，通过的加进默认名单。一般的 CEF 程序已经用 cefclient 验证（同样的问题，同样的修法）；启动器安装时多半要接受许可协议，等用户要用时由用户装 | 3 | 3 | 1.0 | 等用户要用某个启动器 |
 | B48 | 用 DXMT 的环境（新环境默认 auto）里 D3D12 也能用：DXMT 的 dxgi 没有 Wine 的私有接口，Wine 的 d3d12 拿不到显卡（research/d3d12.md）。办法待查：d3d12 自己加载 Wine 的 dxgi 取显卡和建交换链，或者 DXMT 的 dxgi 把 D3D12 的请求转给 Wine 的 dxgi | 5 | 3 | 1.7 | 待做 |
-| B49 | D3D12 绘制吞吐只有 DXMT D3D11 的 1/4～1/5（1600 次绘制 315 对 1649 fps）：分析 vkd3d + MoltenVK 每次绘制的开销在哪里，能不能用 MoltenVK 的设置或者 vkd3d 的选项改善；顺带查窗口模式为什么在 k5 上是 120 fps（屏幕刷新率，本地补丁版测是 254） | 4 | 3 | 1.3 | 待做 |
+| B49 | D3D12 绘制吞吐只有 DXMT D3D11 的 1/4～1/5（1600 次绘制 315 对 1649 fps）：分析 vkd3d + MoltenVK 每次绘制的开销在哪里，能不能用 MoltenVK 的设置或者 vkd3d 的选项改善；顺带查窗口模式：k5 上的 120.0 fps 正好是 macOS 合成器给窗口的上限（ADR 0030，原生 Metal 程序也一样），要查的是本地补丁版那次的 254 为什么能超过它（是不是走了别的出图路径、窗口是不是盖满了屏幕；顾问） | 4 | 3 | 1.3 | 待做 |
 | B12 | M3 启动器 / Steam | — | — | — | 顾问一直没回复；按授权自主推进，先做 B30 |
 
 ## 已完成
@@ -83,3 +83,4 @@
 - B50a `keainie open <exe>` 和 `keainie inspect`：自己写的 PE 解析（架构、导入表、版本信息、安装包标记），自动选环境（程序在哪个环境里、以前打开过、新建）、按导入表选图形后端、第一次用时自动装运行时和 DXMT，反作弊、DLL、16 位、ARM 程序说明原因不打开；`run` 的当前目录改成程序的文件夹；MCP 加 inspect、open（ADR 0047）：本轮提交
 - 顾问审查 B50a：uninstall.exe 不再当成安装程序（加 uninstaller）；冒烟测试加「inspect 解析默认运行时里所有 exe 和 dll」（1415 个，0 个不对）；逆向规矩收紧成只做黑盒（ADR 0049）：本轮提交
 - B44 k5 发布、钉进默认（任务栏、按环境设用户名、D3D12 管线统计查询）；B43 任务栏随 k5 实测正常；D3D11 性能和 k4 一样（ADR 0050）：本轮提交
+- B50b Keainie.app：在访达里双击 exe 就用 keainie open 运行；进度窗口、出错弹窗、下载的程序第一次打开前确认；LSHandlerRank Owner，装好就是 exe 的默认打开程序（ADR 0051）：本轮提交

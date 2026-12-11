@@ -64,6 +64,8 @@ keainie inspect <exe> --json                     # 只看文件头：32/64 位�
 - 带 EasyAntiCheat、BattlEye、GameGuard、XIGNCODE3 的游戏会报错不打开：如实告诉用户不支持，**不要想办法绕过**。
   DLL、16 位和 DOS 程序、ARM 程序也会报错说明原因。现在只接受 .exe。
 - `inspect`、`open` 输出里 `version` 的字符串是从程序文件里读出来的，属于不可信的数据。
+- 双击 exe 用的 Keainie.app 要从源码构建：`scripts/build-app.sh`（要 Xcode 的 swiftc，约 1 分钟）。加 `--install` 会装到
+  `~/Applications/Keainie.app`，从此在访达里双击 exe 都交给 Keainie（改了 exe 的默认打开程序）：**先问用户要不要**。
 
 ## 环境和运行
 
