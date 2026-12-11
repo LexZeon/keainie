@@ -79,7 +79,7 @@ pub struct Scan {
     pub games: Vec<Game>,
     /// 还在但正在更新、下载、校验的：已有的启动器留着，不新建。
     pub busy: BTreeSet<u32>,
-    /// libraryfolders.vdf 里列出、但现在访问不了的库（Windows 路径）。
+    /// 未读全的库或索引。显示给用户的标签只保留盘符。
     pub missing_libraries: Vec<String>,
 }
 
@@ -92,21 +92,52 @@ pub fn steam_exe(prefix: &Path) -> Option<PathBuf> {
 }
 
 /// Steam 的各个库的 steamapps 目录：Steam 自己的，加上 libraryfolders.vdf 里列出的（换算成 Mac 路径，去重）。
-/// 第二个返回值是列出了但访问不了的库（外接硬盘、网络盘没接上，或者盘符没有映射）。
+/// 第二个返回值列出未读全的库或索引；此时不能据此次扫描移除启动器。
 fn libraries(prefix: &Path, steam_dir: &Path) -> (Vec<PathBuf>, Vec<String>) {
     let mut out = vec![steam_dir.join("steamapps")];
     let mut missing = Vec::new();
-    let text = std::fs::read_to_string(steam_dir.join("steamapps/libraryfolders.vdf")).unwrap_or_default();
-    if let Some(v) = vdf::parse(&text) {
-        let folders = v.get("libraryfolders").map(vdf::Value::items).unwrap_or_default();
-        for (_, f) in folders {
-            let Some(path) = f.str("path") else { continue };
+    let index =
+        std::fs::read_to_string(steam_dir.join("steamapps/libraryfolders.vdf")).ok().and_then(|text| vdf::parse(&text));
+    let mut has_library = false;
+    let mut incomplete = false;
+    if let Some(vdf::Value::Obj(folders)) = index.as_ref().and_then(|v| v.get("libraryfolders")) {
+        for (key, folder) in folders {
+            if key.parse::<u32>().is_err() {
+                continue; // 老版索引还有时间戳等其他属性。
+            }
+            let path = match folder {
+                vdf::Value::Str(path) => Some(path.as_str()),
+                vdf::Value::Obj(_) => folder.str("path"),
+            };
+            let Some(path) = path.filter(|p| !p.is_empty()) else {
+                incomplete = true;
+                continue;
+            };
+            has_library = true;
             match winpath::to_mac(prefix, path).map(|m| m.join("steamapps")).filter(|m| m.is_dir()) {
                 Some(dir) => out.push(dir),
-                None => missing.push(path.to_string()),
+                None => {
+                    // 库目录名里可能有 Steam 账号或个人文件夹名，对外只写盘符。
+                    let drive = path.as_bytes();
+                    missing.push(
+                        if drive.first().is_some_and(u8::is_ascii_alphabetic) && drive.get(1) == Some(&b':') {
+                            format!("{}:\\", char::from(drive[0]).to_ascii_uppercase())
+                        } else {
+                            "未映射的库".into()
+                        },
+                    );
+                }
             }
         }
     }
+    if !has_library || incomplete {
+        missing.push("libraryfolders.vdf".into());
+    }
+    if !out[0].is_dir() {
+        missing.push("Steam 主库".into());
+    }
+    missing.sort();
+    missing.dedup();
     let mut seen = BTreeSet::new();
     out.retain(|p| p.is_dir() && seen.insert(p.canonicalize().unwrap_or_else(|_| p.clone())));
     (out, missing)
@@ -125,8 +156,15 @@ pub fn scan(prefix: &Path) -> Scan {
     let (libs, missing) = libraries(prefix, steam.parent().unwrap_or(prefix));
     s.missing_libraries = missing;
     for lib in libs {
-        let Ok(rd) = std::fs::read_dir(&lib) else { continue };
-        for e in rd.flatten() {
+        let Ok(rd) = std::fs::read_dir(&lib) else {
+            s.missing_libraries.push("无法列目录的库".into());
+            continue;
+        };
+        for entry in rd {
+            let Ok(e) = entry else {
+                s.missing_libraries.push("未读全的库".into());
+                continue;
+            };
             let name = e.file_name().to_string_lossy().into_owned();
             if !(name.starts_with("appmanifest_") && name.ends_with(".acf")) {
                 continue;
@@ -377,10 +415,9 @@ pub fn sync(home: &Home, env: &str, folder: &Path, keainie: &Path, dry_run: bool
     // 有库访问不了时，那里的游戏看不到，不能当成卸载：这一轮只建不删
     let can_remove = scan.missing_libraries.is_empty();
     if !can_remove {
-        report.notes.push(format!(
-            "Steam 的库 {} 现在访问不了（外接硬盘、网络盘没接上？），这一轮不删启动器",
-            scan.missing_libraries.join("、")
-        ));
+        report
+            .notes
+            .push(format!("Steam 的库清单或目录没有读全（{}），这一轮不删启动器", scan.missing_libraries.join("、")));
     }
     for l in ours.iter().filter(|l| l.steam_app.is_some_and(|id| !wanted.contains(&id))) {
         let id = l.steam_app.unwrap_or_default();
@@ -688,6 +725,47 @@ mod tests {
             assert!(installed(&prefix).iter().all(|g| g.appid != 60), "{bad}");
         }
         std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn incomplete_library_index_preserves_external_launchers() {
+        let root = std::env::temp_dir().join(format!("keainie-steam-index-{}", std::process::id()));
+        let (home, prefix) = fake(&root);
+        let folder = root.join("Applications/Keainie");
+        let k = Path::new("/opt/keainie");
+        sync(&home, "st", &folder, k, false, true).unwrap();
+        let index = prefix.join("drive_c/Program Files (x86)/Steam/steamapps/libraryfolders.vdf");
+        let original = std::fs::read(&index).unwrap();
+        for text in [
+            "",
+            "\"libraryfolders\" {",
+            "\"libraryfolders\" \"busy\"",
+            "\"libraryfolders\" { \"1\" { \"busy\" \"1\" } }",
+        ] {
+            std::fs::write(&index, text).unwrap();
+            let r = sync(&home, "st", &folder, k, true, true).unwrap();
+            assert!(r.removed.is_empty(), "{text:?}");
+            assert!(r.kept.iter().any(|i| i.appid == 620));
+        }
+        std::fs::remove_file(&index).unwrap();
+        std::os::unix::fs::symlink("libraryfolders.vdf", &index).unwrap();
+        assert!(sync(&home, "st", &folder, k, true, true).unwrap().removed.is_empty());
+        std::fs::remove_file(&index).unwrap();
+        std::fs::write(&index, original).unwrap();
+        assert!(sync(&home, "st", &folder, k, true, true).unwrap().kept.iter().any(|i| i.appid == 620));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn missing_library_notes_only_show_the_drive() {
+        let root = std::env::temp_dir().join(format!("keainie-steam-note-{}", std::process::id()));
+        let (home, prefix) = fake(&root);
+        let index = prefix.join("drive_c/Program Files (x86)/Steam/steamapps/libraryfolders.vdf");
+        std::fs::write(index, r#""libraryfolders" { "1" { "path" "E:\\fake_login\\76561198000000001" } }"#).unwrap();
+        let r = sync(&home, "st", &root.join("apps"), Path::new("/opt/keainie"), true, true).unwrap();
+        let notes = r.notes.join("\n");
+        assert!(notes.contains("E:") && !notes.contains("fake_login") && !notes.contains("76561198000000001"));
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     /// 后台线程、Steam 退出时、手动 steam sync 可能同时跑：每个游戏只建一个启动器，记录不丢。

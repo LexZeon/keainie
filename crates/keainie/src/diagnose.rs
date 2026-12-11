@@ -68,18 +68,28 @@ impl Redactor {
 
     /// 环境里 Windows 版 Steam 记住的登录名和昵称：Steam 的输出会进日志。
     pub fn add_steam_users(&mut self, home: &Home) {
+        let Ok(root) = home.root().canonicalize() else { return };
         let (envs, _) = keainie_core::env::list(home);
         for e in envs {
             let Ok(dir) = home.env_dir(&e.name) else { continue };
-            let file = EnvConfig::prefix_dir(&dir).join("drive_c/Program Files (x86)/Steam/config/loginusers.vdf");
-            let Some(v) = std::fs::read_to_string(file).ok().and_then(|t| keainie_core::vdf::parse(&t)) else {
+            let Ok(prefix) = EnvConfig::prefix_dir(&dir).canonicalize() else { continue };
+            if !prefix.starts_with(&root) {
                 continue;
-            };
-            let users = v.get("users").map(keainie_core::vdf::Value::items).unwrap_or_default();
-            for (_, u) in users {
-                for key in ["AccountName", "PersonaName"] {
-                    if let Some(name) = u.str(key) {
-                        self.add(name, "<Steam 账号>");
+            }
+            for program_files in ["Program Files (x86)", "Program Files"] {
+                let file = prefix.join("drive_c").join(program_files).join("Steam/config/loginusers.vdf");
+                let Ok(file) = file.canonicalize() else { continue };
+                if !file.starts_with(&prefix) {
+                    continue;
+                }
+                let Some(v) = std::fs::read_to_string(file).ok().and_then(|t| keainie_core::vdf::parse(&t)) else {
+                    continue;
+                };
+                for (_, user) in v.get("users").map(keainie_core::vdf::Value::items).unwrap_or_default() {
+                    for key in ["AccountName", "PersonaName"] {
+                        if let Some(name) = user.str(key) {
+                            self.add(name, "<Steam 账号>");
+                        }
                     }
                 }
             }
@@ -534,8 +544,13 @@ mod tests {
             "\"users\"\n{\n\t\"76561198000000001\"\n\t{\n\t\t\"AccountName\"\t\t\"gamer_login\"\n\t\t\"PersonaName\"\t\t\"Night Owl\"\n\t}\n}\n",
         )
         .unwrap();
+        let second = EnvConfig::prefix_dir(&dir).join("drive_c/Program Files/Steam/config");
+        std::fs::create_dir_all(&second).unwrap();
+        std::fs::write(second.join("loginusers.vdf"), r#""users" { "7" { "AccountName" "sample_other_login" } }"#)
+            .unwrap();
         let mut r = r();
         r.add_steam_users(&home);
+        assert_eq!(r.apply("sample_other_login 76561198000000001"), "<Steam 账号> <SteamID>");
         assert_eq!(
             r.apply("Logged on gamer_login as Night Owl (night owls)"),
             "Logged on <Steam 账号> as <Steam 账号> (night owls)"
