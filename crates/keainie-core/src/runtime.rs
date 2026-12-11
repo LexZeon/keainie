@@ -72,6 +72,10 @@ pub struct Features {
     pub dxmt_hooks: bool,
     /// 支持 `WINEDLLPATH_PREPEND`（Keainie 的补丁），可以按环境换掉 d3d11 这类内置 DLL。
     pub dllpath_prepend: bool,
+    /// 带着这份 Wine 要求的那个版本的 Mono（`share/wine/mono/wine-mono-<版本>`），.NET 程序要用。
+    pub mono: bool,
+    /// 带着这份 Wine 要求的那个版本的 Gecko（`share/wine/gecko/`，64 位和 32 位都有），网页控件要用。
+    pub gecko: bool,
 }
 
 impl Features {

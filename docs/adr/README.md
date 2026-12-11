@@ -18,3 +18,4 @@
 | [0012](0012-release-wine-without-third-party-libs.md) | 预编译 Keainie Wine 不带第三方依赖库；附上 CrossOver 源码包 | 已采纳 |
 | [0013](0013-msync-default-measured.md) | msync 保持默认开启；它是推荐 Keainie Wine 的主要理由之一 | 已采纳 |
 | [0014](0014-post-rosetta-strategy.md) | Rosetta 之后的路线：近期留在 x86_64，同时为原生 ARM64 做准备 | 已采纳 |
+| [0015](0015-enable-mono-gecko.md) | 运行时带齐 Mono 和 Gecko 时就启用，不再一律禁用 | 已采纳 |

@@ -25,7 +25,8 @@ D3D11 通过 DXMT 走 Metal 已经在本机跑通，但需要自己从源码构�
 | 环境配置、运行时发现（含 Mach-O 架构识别） | 可用，有单元测试 |
 | `keainie runtime install`：从官方发布页下载钉死版本的 Wine，核对 sha256 | 可用，本机实测（17 秒装完） |
 | `keainie env create` / `run`：建隔离环境、运行程序 | 可用，本机实测：64 位、32 位命令行程序和记事本窗口 |
-| .NET（Mono）、网页控件（Gecko）、音视频解码（GStreamer） | 还没装：环境初始化时先禁用了，以后做成单独的组件安装 |
+| .NET（Mono）、网页控件（Gecko） | 能用：运行时自带 Wine 要求的版本，64 位和 32 位都实测通过（docs/research/mono-gecko.md） |
+| 音视频解码（GStreamer） | 还没有 |
 | 自建 Wine（`scripts/build-wine.sh`，CrossOver 26.3.0 源码 + 补丁）：带 msync 和 DXMT 需要的接口 | 本机构建通过（约 654 MB）；CI 构建和预编译版还没做 |
 | `keainie component install dxmt`、图形后端 `dxmt` / `auto` | 本机实测：D3D11 特性级别 11_0，64 位和 32 位都通过（[数据](docs/research/graphics-m2.md)） |
 | D3D9、D3D12、Steam、界面、MCP | 未开始，见 [路线图](docs/ROADMAP.md) |

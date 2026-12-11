@@ -43,8 +43,9 @@ jobs:
           work="$RUNNER_TEMP/wine-cx"
           cd "$work/dist"
           name=$(ls)
-          # 第三方依赖库（gnutls、freetype、MoltenVK 等）不重新分发，安装时从官方构建复制
+          # 第三方依赖库（gnutls、freetype、MoltenVK 等）和 Mono、Gecko 不重新分发，安装时从官方构建复制
           rm -f "$name"/lib/*.dylib
+          rm -rf "$name"/share/wine/mono "$name"/share/wine/gecko
           doc="$name/share/doc/keainie-wine"
           mkdir -p "$doc/patches"
           cp "$work/src/wine/COPYING.LIB" "$work/src/wine/LICENSE" "$work/src/wine/AUTHORS" "$doc/"

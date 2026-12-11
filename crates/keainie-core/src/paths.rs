@@ -74,9 +74,11 @@ pub fn validate_name(name: &str) -> Result<()> {
     let ok = !name.is_empty()
         && name.len() <= 64
         && !name.starts_with('.')
+        // 以 - 开头的会被当成选项（比如 `env create --help` 曾经建出一个叫 --help 的环境）。
+        && !name.starts_with('-')
         && name.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'));
     if !ok {
-        bail!("名字「{name}」不合法：只能用字母、数字、- _ .，不能以 . 开头，最长 64 个字符");
+        bail!("名字「{name}」不合法：只能用字母、数字、- _ .，不能以 . 或 - 开头，最长 64 个字符");
     }
     Ok(())
 }
@@ -93,6 +95,8 @@ mod tests {
         assert!(validate_name("..").is_err());
         assert!(validate_name("a/b").is_err());
         assert!(validate_name("游戏").is_err());
+        assert!(validate_name("--help").is_err());
+        assert!(validate_name("-x").is_err());
     }
 
     #[test]

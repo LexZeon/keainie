@@ -32,8 +32,8 @@ pub fn install(home: &Home, pin: &Pin, quiet: bool) -> Result<Outcome> {
         bail!("{} 已存在，但和钉死的版本对不上；确认不需要后删掉这个目录再装", dest.display());
     }
 
-    // 依赖库来自官方运行时：先确保它装好了（已装好时这一步只是核对）。
-    let deps_lib = match pin.deps_from {
+    // 依赖库、Mono 和 Gecko 来自官方运行时：先确保它装好了（已装好时这一步只是核对）。
+    let deps = match pin.deps_from {
         None => None,
         Some(dep_id) => {
             let dep = pins::find(dep_id).with_context(|| format!("{} 依赖的运行时 {dep_id} 没有钉死版本", pin.id))?;
@@ -41,7 +41,7 @@ pub fn install(home: &Home, pin: &Pin, quiet: bool) -> Result<Outcome> {
                 Outcome::AlreadyInstalled(d) | Outcome::Installed(d) => d,
             };
             let m = RuntimeManifest::load(&dir)?;
-            Some(lib_dir(&dir, &m.entry))
+            Some((lib_dir(&dir, &m.entry), share_dir(&dir, &m.entry)))
         }
     };
 
@@ -65,11 +65,13 @@ pub fn install(home: &Home, pin: &Pin, quiet: bool) -> Result<Outcome> {
 
     let entry = find_wine_entry(&staging)
         .with_context(|| format!("在解压出的文件里没找到 wine 程序（{}）", staging.display()))?;
-    if let Some(from) = &deps_lib {
-        let n = copy_dylibs(from, &lib_dir(&staging, &entry))?;
+    if let Some((from_lib, from_share)) = &deps {
+        let n = copy_dylibs(from_lib, &lib_dir(&staging, &entry))?;
         if n == 0 {
-            bail!("在 {} 里没找到依赖库", from.display());
+            bail!("在 {} 里没找到依赖库", from_lib.display());
         }
+        // 版本对不上时 Wine 不会用它们，Keainie 也会照旧禁用（见 features::probe），所以照搬不会出问题。
+        copy_addons(from_share, &share_dir(&staging, &entry))?;
     }
     let manifest = RuntimeManifest {
         id: pin.id.to_string(),
@@ -91,6 +93,42 @@ pub fn install(home: &Home, pin: &Pin, quiet: bool) -> Result<Outcome> {
 fn lib_dir(root: &Path, entry: &Path) -> PathBuf {
     let bin = root.join(entry);
     bin.parent().and_then(Path::parent).map(|p| p.join("lib")).unwrap_or_else(|| root.join("lib"))
+}
+
+/// 运行时的 `share/wine` 目录：Mono 和 Gecko 放在它下面。
+fn share_dir(root: &Path, entry: &Path) -> PathBuf {
+    lib_dir(root, entry).with_file_name("share").join("wine")
+}
+
+/// 把 `from` 下的 `mono/`、`gecko/` 整个复制到 `to`（APFS 上 `std::fs::copy` 是克隆，不多占空间）。
+/// 目标已经有的子目录不动。返回复制了几个子目录。
+fn copy_addons(from: &Path, to: &Path) -> Result<usize> {
+    let mut n = 0;
+    for sub in ["mono", "gecko"] {
+        let (src, dst) = (from.join(sub), to.join(sub));
+        if src.is_dir() && dst.symlink_metadata().is_err() {
+            copy_tree(&src, &dst).with_context(|| format!("复制 {} 失败", src.display()))?;
+            n += 1;
+        }
+    }
+    Ok(n)
+}
+
+/// 递归复制目录，符号链接原样保留。
+fn copy_tree(from: &Path, to: &Path) -> Result<()> {
+    std::fs::create_dir_all(to)?;
+    for e in std::fs::read_dir(from)?.flatten() {
+        let (src, dst) = (e.path(), to.join(e.file_name()));
+        let ft = src.symlink_metadata()?.file_type();
+        if ft.is_symlink() {
+            std::os::unix::fs::symlink(std::fs::read_link(&src)?, &dst)?;
+        } else if ft.is_dir() {
+            copy_tree(&src, &dst)?;
+        } else {
+            std::fs::copy(&src, &dst)?;
+        }
+    }
+    Ok(())
 }
 
 /// 把 `from` 目录里的 `*.dylib`（普通文件和符号链接，原样保留链接）复制到 `to`，返回复制了几个。
@@ -257,6 +295,31 @@ mod tests {
         assert_eq!(std::fs::read(to.join("libz.1.3.1.dylib")).unwrap(), b"z");
         assert_eq!(std::fs::read_link(to.join("libz.dylib")).unwrap(), PathBuf::from("libz.1.3.1.dylib"));
         assert!(!to.join("README").exists());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn copies_mono_and_gecko_once() {
+        let root = tmp("addons");
+        let from = root.join("official/share/wine");
+        let mono = from.join("mono/wine-mono-10.4.1/lib");
+        std::fs::create_dir_all(&mono).unwrap();
+        std::fs::write(mono.join("mscorlib.dll"), b"m").unwrap();
+        std::os::unix::fs::symlink("mscorlib.dll", mono.join("link.dll")).unwrap();
+        std::fs::create_dir_all(from.join("gecko/wine-gecko-2.47.4-x86_64")).unwrap();
+        std::fs::create_dir_all(from.join("fonts")).unwrap();
+        let entry = PathBuf::from("keainie-wine/bin/wine");
+        let to = share_dir(&root, &entry);
+        assert_eq!(to, root.join("keainie-wine/share/wine"));
+
+        assert_eq!(copy_addons(&from, &to).unwrap(), 2);
+        let copied = to.join("mono/wine-mono-10.4.1/lib");
+        assert_eq!(std::fs::read(copied.join("mscorlib.dll")).unwrap(), b"m");
+        assert_eq!(std::fs::read_link(copied.join("link.dll")).unwrap(), PathBuf::from("mscorlib.dll"));
+        assert!(to.join("gecko/wine-gecko-2.47.4-x86_64").is_dir());
+        assert!(!to.join("fonts").exists());
+        // 已经有了就不再复制，可以重复运行。
+        assert_eq!(copy_addons(&from, &to).unwrap(), 0);
         std::fs::remove_dir_all(&root).unwrap();
     }
 

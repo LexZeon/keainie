@@ -26,28 +26,68 @@ use keainie_core::{
     SyncMode,
 };
 
-/// 禁用 Mono 和 Gecko 的 DLL 覆盖，见 [`launch_env`]。
-const NO_MONO_GECKO: &str = "mscoree,mshtml=";
+/// 写进环境的一项固定设置。
+pub struct PrefixSetting {
+    pub rev: u32,
+    pub what: &'static str,
+    /// 在环境里运行的命令（`wine` 后面的参数）。
+    pub args: &'static [&'static str],
+    /// 运行时得带齐 Mono 和 Gecko 才做；不满足时停在这一版之前，等换了满足条件的运行时再做。
+    pub needs_addons: bool,
+    /// 新建环境时的 `wineboot --init` 已经包含这一步，新环境直接记为做过。
+    pub done_by_init: bool,
+}
 
 /// 写进环境的固定设置，按版本累加。**只能在末尾加新版本，不能改旧的**：已有环境靠 `prefix_rev` 知道还差哪几版。
-/// 每一版是一条 `wine reg …` 命令的参数。
-pub const PREFIX_SETTINGS: &[(u32, &str, &[&str])] = &[(
-    1,
-    "关掉崩溃对话框：程序崩溃时 winedbg 把调用栈写进日志后结束进程，不等人点（否则 keainie run 会一直卡住）",
-    &["reg", "add", r"HKCU\Software\Wine\WineDbg", "/v", "ShowCrashDialog", "/t", "REG_DWORD", "/d", "0", "/f"],
-)];
+pub const PREFIX_SETTINGS: &[PrefixSetting] = &[
+    PrefixSetting {
+        rev: 1,
+        what: "关掉崩溃对话框：程序崩溃时 winedbg 把调用栈写进日志后结束进程，不等人点（否则 keainie run 会一直卡住）",
+        args: &[
+            "reg",
+            "add",
+            r"HKCU\Software\Wine\WineDbg",
+            "/v",
+            "ShowCrashDialog",
+            "/t",
+            "REG_DWORD",
+            "/d",
+            "0",
+            "/f",
+        ],
+        needs_addons: false,
+        done_by_init: false,
+    },
+    PrefixSetting {
+        rev: 2,
+        what: "启用 Mono 和 Gecko：旧环境是禁用它们初始化的，重新跑一遍环境更新，把 .NET 和网页控件注册上\
+               （不跑的话网页控件能用，但程序退出时会崩溃）",
+        args: &["wineboot", "-u"],
+        needs_addons: true,
+        done_by_init: true,
+    },
+];
 
 /// 当前最新的设置版本。
 pub fn latest_prefix_rev() -> u32 {
-    PREFIX_SETTINGS.last().map(|s| s.0).unwrap_or(0)
+    PREFIX_SETTINGS.last().map(|s| s.rev).unwrap_or(0)
 }
 
-/// 从 `from` 版之后还差的设置。
-pub fn pending_settings(from: u32) -> impl Iterator<Item = &'static (u32, &'static str, &'static [&'static str])> {
-    PREFIX_SETTINGS.iter().filter(move |s| s.0 > from)
+/// `from` 之后还没写进环境的设置。
+pub fn pending_settings(from: u32) -> impl Iterator<Item = &'static PrefixSetting> {
+    PREFIX_SETTINGS.iter().filter(move |s| s.rev > from)
 }
 
-/// 用户自己指定 Wine 时用的运行时 id。
+/// 运行时缺 Mono 或 Gecko 时要禁用的 DLL。缺了还不禁用，Wine 会弹窗问要不要下载，弹窗没人点就一直卡着。
+pub fn addon_overrides(f: &Features) -> Option<&'static str> {
+    match (f.mono, f.gecko) {
+        (true, true) => None,
+        (false, true) => Some("mscoree="),
+        (true, false) => Some("mshtml="),
+        (false, false) => Some("mscoree,mshtml="),
+    }
+}
+
 pub const USER_RUNTIME_ID: &str = "user";
 
 pub struct WineRuntime {
@@ -172,18 +212,27 @@ impl WineRuntime {
     }
 
     /// 把 `cfg.prefix_rev` 之后的固定设置逐版写进环境，每写完一版就更新 `cfg.prefix_rev`。
-    fn apply_settings(&self, home: &Home, cfg: &mut EnvConfig, log_path: &Path) -> Result<()> {
+    /// `fresh`：环境刚用 `wineboot --init` 初始化过，标着 `done_by_init` 的设置不用再做。
+    fn apply_settings(&self, home: &Home, cfg: &mut EnvConfig, log_path: &Path, fresh: bool) -> Result<()> {
         let log = std::fs::OpenOptions::new()
             .create(true)
             .append(true)
             .open(log_path)
             .with_context(|| format!("打开日志 {} 失败", log_path.display()))?;
-        for (rev, what, args) in pending_settings(cfg.prefix_rev) {
-            let mut cmd = self.command(home, cfg)?;
-            cmd.args(*args).stdout(log.try_clone()?).stderr(log.try_clone()?);
-            run_to_end(&mut cmd, Duration::from_secs(60))
-                .with_context(|| format!("写入环境设置第 {rev} 版（{what}）失败，日志：{}", log_path.display()))?;
-            cfg.prefix_rev = *rev;
+        let addons = self.info.features.mono && self.info.features.gecko;
+        for s in pending_settings(cfg.prefix_rev) {
+            if s.needs_addons && !addons {
+                // 版本号只能一版一版往上走：停在这里，换了带齐 Mono 和 Gecko 的运行时后再接着做。
+                break;
+            }
+            if !(fresh && s.done_by_init) {
+                let mut cmd = self.command(home, cfg)?;
+                cmd.args(s.args).stdout(log.try_clone()?).stderr(log.try_clone()?);
+                run_to_end(&mut cmd, Duration::from_secs(300)).with_context(|| {
+                    format!("写入环境设置第 {} 版（{}）失败，日志：{}", s.rev, s.what, log_path.display())
+                })?;
+            }
+            cfg.prefix_rev = s.rev;
         }
         Ok(())
     }
@@ -200,20 +249,23 @@ impl WineRuntime {
         if std::env::var_os("WINEDEBUG").is_none() {
             cmd.env("WINEDEBUG", "-all");
         }
-        for (k, v) in launch_env(cfg) {
+        for (k, v) in launch_env(cfg, &self.info.features) {
             cmd.env(k, v);
         }
         Ok(cmd)
     }
 }
 
-/// 按环境配置算出要设的环境变量。单独拿出来是为了能测试。
+/// 按环境配置和运行时的能力算出要设的环境变量。单独拿出来是为了能测试。
 ///
 /// 这些变量名来自各 Wine 分支和 Rosetta 的公开说明，是否生效取决于具体构建，以 docs/research 的实测为准。
-pub fn launch_env(cfg: &EnvConfig) -> Vec<(String, String)> {
-    // 环境里没有 Mono（.NET）和 Gecko（网页控件）。运行时升级后 Wine 会在启动程序前自动更新环境，
-    // 更新时会弹窗问要不要下载它们，弹窗没人点就一直卡着；和初始化时一样先禁用这两个 DLL。
-    let mut out: Vec<(String, String)> = vec![("WINEDLLOVERRIDES".into(), NO_MONO_GECKO.into())];
+pub fn launch_env(cfg: &EnvConfig, features: &Features) -> Vec<(String, String)> {
+    // 运行时缺 Mono（.NET）或 Gecko（网页控件）时禁用对应的 DLL：初始化和运行时升级后的自动更新都会
+    // 弹窗问要不要下载它们，弹窗没人点就一直卡着。带齐了就不禁用，.NET 程序和网页控件都能用。
+    let mut out: Vec<(String, String)> = Vec::new();
+    if let Some(dlls) = addon_overrides(features) {
+        out.push(("WINEDLLOVERRIDES".into(), dlls.into()));
+    }
     match cfg.sync {
         SyncMode::Auto | SyncMode::Msync => out.push(("WINEMSYNC".into(), "1".into())),
         SyncMode::Esync => out.push(("WINEESYNC".into(), "1".into())),
@@ -246,10 +298,10 @@ impl Runtime for WineRuntime {
             cmd.stdout(log.try_clone()?).stderr(log.try_clone()?);
             Ok(())
         };
-        // 新环境第一次初始化时，Wine 会弹窗问要不要下载 Mono（.NET）和 Gecko（网页控件），弹窗会卡住自动化。
-        // 初始化时先禁用这两个组件；需要它们的游戏以后用单独的组件安装命令从 WineHQ 官方下载。
+        // 运行时带齐 Mono（.NET）和 Gecko（网页控件）时，初始化会顺便装好它们（多花约 10 秒）；
+        // 缺了就禁用对应的 DLL，否则 Wine 会弹窗问要不要下载，卡住自动化。见 launch_env。
         let mut boot = self.command(home, cfg)?;
-        boot.env("WINEDLLOVERRIDES", NO_MONO_GECKO).args(["wineboot", "--init"]);
+        boot.args(["wineboot", "--init"]);
         to_log(&mut boot)?;
         run_to_end(&mut boot, Duration::from_secs(300))
             .with_context(|| format!("wineboot 初始化环境失败，日志：{}", log_path.display()))?;
@@ -262,7 +314,14 @@ impl Runtime for WineRuntime {
         )
         .context("写入 Retina 设置失败")?;
         cfg.prefix_rev = 0;
-        self.apply_settings(home, cfg, &log_path)?;
+        self.apply_settings(home, cfg, &log_path, true)?;
+        // 初始化留下的后台进程（桌面、服务等）还要约 7 秒才退出。Keainie Wine（CrossOver 系）上，新程序在这段时间里
+        // 启动的话，RPC 服务起不来，第一次用网页控件要多等 40 秒（docs/research/mono-gecko.md）。等它们退干净再返回。
+        let env_dir = home.env_dir(&cfg.name)?;
+        let mut wait = Command::new(self.info.entry.with_file_name("wineserver"));
+        wait.env("WINEPREFIX", EnvConfig::prefix_dir(&env_dir)).arg("-w");
+        to_log(&mut wait)?;
+        run_to_end(&mut wait, Duration::from_secs(120)).context("等待初始化的后台进程退出失败")?;
         Ok(())
     }
 
@@ -272,8 +331,9 @@ impl Runtime for WineRuntime {
         }
         std::fs::create_dir_all(home.logs())?;
         let log_path = home.logs().join(format!("{}-upgrade.log", cfg.name));
-        self.apply_settings(home, cfg, &log_path)?;
-        Ok(true)
+        let before = cfg.prefix_rev;
+        self.apply_settings(home, cfg, &log_path, false)?;
+        Ok(cfg.prefix_rev != before)
     }
 
     fn launch(&self, home: &Home, cfg: &EnvConfig, req: &LaunchRequest) -> Result<Child> {
@@ -336,9 +396,10 @@ mod tests {
     #[test]
     fn env_vars_follow_config() {
         let mut cfg = EnvConfig::new("g", "r").unwrap();
+        let bare = Features::default();
         let pair = |k: &str, v: &str| (k.to_string(), v.to_string());
         assert_eq!(
-            launch_env(&cfg),
+            launch_env(&cfg, &bare),
             vec![
                 pair("WINEDLLOVERRIDES", "mscoree,mshtml="),
                 pair("WINEMSYNC", "1"),
@@ -347,24 +408,40 @@ mod tests {
         );
         cfg.sync = SyncMode::Server;
         cfg.advertise_avx = false;
-        assert_eq!(launch_env(&cfg), vec![pair("WINEDLLOVERRIDES", "mscoree,mshtml=")]);
+        assert_eq!(launch_env(&cfg, &bare), vec![pair("WINEDLLOVERRIDES", "mscoree,mshtml=")]);
         cfg.sync = SyncMode::Esync;
         cfg.env.insert("WINEESYNC".into(), "0".into());
         cfg.env.insert("WINEDLLOVERRIDES".into(), "mscoree=n".into());
-        assert_eq!(launch_env(&cfg), vec![pair("WINEDLLOVERRIDES", "mscoree=n"), pair("WINEESYNC", "0")]);
+        assert_eq!(launch_env(&cfg, &bare), vec![pair("WINEDLLOVERRIDES", "mscoree=n"), pair("WINEESYNC", "0")]);
+    }
+
+    #[test]
+    fn mono_and_gecko_are_disabled_only_when_missing() {
+        let cfg = EnvConfig::new("g", "r").unwrap();
+        let with = |mono, gecko| Features { mono, gecko, ..Features::default() };
+        let overrides =
+            |f: Features| launch_env(&cfg, &f).into_iter().find(|(k, _)| k == "WINEDLLOVERRIDES").map(|(_, v)| v);
+        assert_eq!(overrides(with(true, true)), None);
+        assert_eq!(overrides(with(false, true)).as_deref(), Some("mscoree="));
+        assert_eq!(overrides(with(true, false)).as_deref(), Some("mshtml="));
+        assert_eq!(overrides(with(false, false)).as_deref(), Some("mscoree,mshtml="));
     }
 
     #[test]
     fn prefix_settings_are_append_only_and_pending_by_rev() {
         // 版本号必须从 1 开始连续递增，否则旧环境会漏掉或重复设置。
         for (i, s) in PREFIX_SETTINGS.iter().enumerate() {
-            assert_eq!(s.0, i as u32 + 1, "{}", s.1);
-            assert_eq!(s.2.first(), Some(&"reg"));
+            assert_eq!(s.rev, i as u32 + 1, "{}", s.what);
+            assert!(matches!(s.args.first(), Some(&"reg") | Some(&"wineboot")), "{}", s.what);
         }
         assert_eq!(pending_settings(0).count(), PREFIX_SETTINGS.len());
         assert_eq!(pending_settings(latest_prefix_rev()).count(), 0);
-        let crash = pending_settings(0).find(|s| s.2.contains(&"ShowCrashDialog")).unwrap();
-        assert!(crash.2.contains(&r"HKCU\Software\Wine\WineDbg"));
+        let crash = pending_settings(0).find(|s| s.args.contains(&"ShowCrashDialog")).unwrap();
+        assert!(crash.args.contains(&r"HKCU\Software\Wine\WineDbg"));
+        // 旧环境补跑环境更新，只在运行时带齐 Mono 和 Gecko 时做；新环境初始化时已经包含。
+        let addons = pending_settings(1).next().unwrap();
+        assert_eq!(addons.args, ["wineboot", "-u"]);
+        assert!(addons.needs_addons && addons.done_by_init);
     }
 
     #[test]

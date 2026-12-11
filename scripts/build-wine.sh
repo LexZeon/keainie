@@ -111,6 +111,11 @@ log "安装到 $prefix"
 rm -rf "$prefix"
 make -C "$build" -s install-lib > "$work/install.log" 2>&1 || { tail -30 "$work/install.log"; exit 1; }
 cp -a "$deps_from"/lib/*.dylib "$prefix/lib/"
+# Mono（.NET）和 Gecko（网页控件）也用官方构建里的同一份（版本要和 Wine 要求的一致，keainie 启动时会核对）。
+# APFS 上 cp -c 是克隆，不多占空间。和 keainie runtime install 的做法一样。
+for addon in mono gecko; do
+    if [ -d "$deps_from/share/wine/$addon" ]; then cp -cR "$deps_from/share/wine/$addon" "$prefix/share/wine/"; fi
+done
 # mingw 默认带 DWARF 调试段，去掉能省下一大半体积（只去调试信息，不动符号和代码）
 find "$prefix/lib/wine/x86_64-windows" -type f \( -name '*.dll' -o -name '*.exe' -o -name '*.sys' -o -name '*.drv' \) \
     -exec x86_64-w64-mingw32-strip --strip-debug {} +

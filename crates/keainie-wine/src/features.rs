@@ -11,11 +11,58 @@ pub fn probe(entry: &Path) -> Features {
     let Some(unix) = unix_dir(entry) else { return Features::default() };
     let ntdll = std::fs::read(unix.join("ntdll.so")).unwrap_or_default();
     let winemac = std::fs::read(unix.join("winemac.so")).unwrap_or_default();
+    let (mono, gecko) = addons(entry);
     Features {
         msync: contains(&ntdll, b"WINEMSYNC\0"),
         dxmt_hooks: contains(&winemac, b"_macdrv_functions\0"),
         dllpath_prepend: contains(&ntdll, b"WINEDLLPATH_PREPEND\0"),
+        mono,
+        gecko,
     }
+}
+
+/// Wine 要求的 Mono、Gecko 版本写在 appwiz.cpl 里的安装包文件名中（UTF-16 字符串，比如 `wine-mono-10.4.1-x86.msi`）。
+/// 运行时的 `share/wine/` 下有同一版本的解包目录时，Wine 直接用它，不会弹窗问要不要下载。
+fn addons(entry: &Path) -> (bool, bool) {
+    let Some(root) = entry.parent().and_then(Path::parent) else { return (false, false) };
+    let appwiz = std::fs::read(root.join("lib/wine/x86_64-windows/appwiz.cpl")).unwrap_or_default();
+    let share = root.join("share/wine");
+    let mono = wanted_version(&appwiz, "wine-mono-")
+        .is_some_and(|v| share.join("mono").join(format!("wine-mono-{v}")).is_dir());
+    let has_32bit = root.join("lib/wine/i386-windows").is_dir();
+    let gecko = wanted_version(&appwiz, "wine-gecko-").is_some_and(|v| {
+        let dir = |arch: &str| share.join("gecko").join(format!("wine-gecko-{v}-{arch}")).is_dir();
+        dir("x86_64") && (!has_32bit || dir("x86"))
+    });
+    (mono, gecko)
+}
+
+/// 在 UTF-16LE 文本里找 `<prefix><版本>-`，版本只含数字和点、以数字开头。
+/// 同一个前缀也出现在翻译文字里（比如 `wine-mono-Paket`），那些不是版本号，跳过。
+pub fn wanted_version(bin: &[u8], prefix: &str) -> Option<String> {
+    let needle: Vec<u8> = prefix.encode_utf16().flat_map(u16::to_le_bytes).collect();
+    let units = |from: usize| bin[from..].as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes(*c));
+    let mut at = 0;
+    while let Some(pos) = bin.get(at..).and_then(|h| h.windows(needle.len()).position(|w| w == needle)) {
+        let start = at + pos + needle.len();
+        let mut version = String::new();
+        let mut ends_with_dash = false;
+        for u in units(start) {
+            match char::from_u32(u as u32) {
+                Some(c) if c.is_ascii_digit() || c == '.' => version.push(c),
+                Some('-') => {
+                    ends_with_dash = true;
+                    break;
+                }
+                _ => break,
+            }
+        }
+        if ends_with_dash && version.starts_with(|c: char| c.is_ascii_digit()) {
+            return Some(version);
+        }
+        at = at + pos + 1;
+    }
+    None
 }
 
 /// `…/bin/wine` → `…/lib/wine/x86_64-unix`。
@@ -51,6 +98,46 @@ mod tests {
         // 只是前缀相同不算：WINEMSYNC_QLIMIT 不能当成 WINEMSYNC。
         std::fs::write(unix.join("ntdll.so"), b"WINEMSYNC_QLIMIT\0").unwrap();
         assert!(!probe(&entry).msync);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    fn utf16(s: &str) -> Vec<u8> {
+        s.encode_utf16().flat_map(u16::to_le_bytes).collect()
+    }
+
+    #[test]
+    fn reads_wanted_addon_versions() {
+        // 和真实的 appwiz.cpl 一样：翻译文字在前，安装包文件名在后；奇数偏移也要能找到。
+        let mut bin = b"\x01".to_vec();
+        bin.extend(utf16("wine-mono-Paket\0wine-gecko-2.47.4-x86_64.msi\0wine-mono-10.4.1-x86.msi\0"));
+        assert_eq!(wanted_version(&bin, "wine-mono-").as_deref(), Some("10.4.1"));
+        assert_eq!(wanted_version(&bin, "wine-gecko-").as_deref(), Some("2.47.4"));
+        assert_eq!(wanted_version(&utf16("wine-mono-pakket\0"), "wine-mono-"), None);
+        // 只是 ASCII（不是 UTF-16）不算。
+        assert_eq!(wanted_version(b"wine-mono-10.4.1-x86.msi", "wine-mono-"), None);
+    }
+
+    #[test]
+    fn addons_need_matching_unpacked_dirs() {
+        let root = std::env::temp_dir().join(format!("keainie-addons-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let win64 = root.join("lib/wine/x86_64-windows");
+        std::fs::create_dir_all(&win64).unwrap();
+        std::fs::create_dir_all(root.join("lib/wine/i386-windows")).unwrap();
+        std::fs::write(win64.join("appwiz.cpl"), utf16("wine-gecko-2.47.4-x86_64.msi\0wine-mono-10.4.1-x86.msi\0"))
+            .unwrap();
+        let entry = root.join("bin/wine");
+        assert_eq!(addons(&entry), (false, false));
+
+        let share = root.join("share/wine");
+        std::fs::create_dir_all(share.join("mono/wine-mono-10.3.0")).unwrap();
+        std::fs::create_dir_all(share.join("gecko/wine-gecko-2.47.4-x86_64")).unwrap();
+        // Mono 版本不对；Gecko 缺 32 位。
+        assert_eq!(addons(&entry), (false, false));
+
+        std::fs::create_dir_all(share.join("mono/wine-mono-10.4.1")).unwrap();
+        std::fs::create_dir_all(share.join("gecko/wine-gecko-2.47.4-x86")).unwrap();
+        assert_eq!(addons(&entry), (true, true));
         std::fs::remove_dir_all(&root).unwrap();
     }
 }

@@ -55,7 +55,9 @@ keainie env list --json
 keainie run <名字> <程序路径> [参数…]          # 日志写到 ~/.keainie/logs/
 ```
 
-- `env create` 约十几秒，初始化输出写在 `~/.keainie/logs/<名字>-init.log`。新环境里 .NET（Mono）和网页控件（Gecko）是禁用的。
+- `env create` 约 15 秒，初始化输出写在 `~/.keainie/logs/<名字>-init.log`。运行时带着 Wine 要求的那个版本的
+  .NET（Mono）和网页控件（Gecko）时就启用（官方构建和 Keainie Wine 都带），缺哪个禁用哪个；`runtime list --json` 的
+  `features.mono`、`features.gecko` 说明有没有。旧环境第一次 `run` 时会自动补做设置（多 5～10 秒，只一次）。
 
 ## 图形（D3D10/11）
 
