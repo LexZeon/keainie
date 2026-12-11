@@ -4,13 +4,11 @@
 
 - 最后处理到的顾问事件：2026-12-11 15:13 前后送到的「顾问补发」（代替 03:06 以后所有没收到的消息；会话消息里没有事件 id，
   按内容记）。各条已记进 BACKLOG（B50～B66）。转述的用户决定：B2（发布）本来就做完了；M3 以后的芯片推迟，用户本人确认，
-  写了 [M3+ 开发手册](docs/m3-plus.md)（ADR 0043）；显卡逆向这条线等用户本人确认。
+  写了 [M3+ 开发手册](docs/m3-plus.md)（ADR 0043）；显卡逆向这条线用户已同意（ADR 0048）。
   之前最后一条：`db44a545-5ddb-45f6-bec9-484f65f2d474`（2026-12-11T03:06:56Z）。
 
 ## 等用户
 
-- 显卡逆向这条线（合法、净室、只为互操作，不碰安全和 DRM，只用开源的 Ghidra，排在主线之后，以后贡献给 KosmicKrisp 和 Asahi）：顾问转述用户已同意，等用户在本会话里亲口确认后再写 docs/reverse-engineering-policy.md。
-- 加 CLAUDE.md（只指向 AGENTS.md，B65）：顾问转述用户已同意；它是 Claude 的配置文件，等用户在本会话里亲口确认后再加。
 - 不急：要不要加入 Apple Developer Program（2027 年中之前定）；可选：去 DXMT 的 Discord 报告帧延迟 bug。
 - GitHub 往来：issue #1，最后读到的评论：无。
 
@@ -82,3 +80,4 @@
 | 2026-12-11 | 顾问建议，自主决定：B50（双击 exe）拆成 B50a（PE 解析 + `keainie open` + MCP open，比值 2.5）、B50b（Keainie.app）、B50c（其他类型）；用户明确的重点需求排在比值更高的小项前面，顺序是 B51 → B50a → B50b → 其余小项 | [ADR 0045](docs/adr/0045-user-priority-before-ratio.md) |
 | 2026-12-11 | B51 32 位栈对齐没问题：构建本来就带 `-mpreferred-stack-boundary=2`；扫描 702 个 32 位文件 0 个漏对齐（脚本用对照验证过）；`tools/stack-probe` 在四种栈偏移下调用 msvcrt、ucrtbase、msvcr100、d3dx9、D3D9 全部正常，加进 smoke.sh；Rosetta 2 对没对齐的 movaps、movdqa、addps 不报错。不加 -mstackrealign | [ADR 0046](docs/adr/0046-i386-stack-alignment-ok.md) |
 | 2026-12-11 | B50a `keainie open <exe>`：自己写的 PE 解析认架构、图形接口、产品名、Inno/NSIS/WiX/InstallShield 安装包；程序在哪个环境里就用哪个、以前打开过的用同一个、新程序新建（不装进别的环境）；只用 D3D12 的用 wined3d；第一次用时自动装运行时和 DXMT；反作弊、DLL、16 位、ARM 说明原因不打开。`run` 的当前目录改成程序的文件夹。实测：新建环境到运行完 9.6 秒，相对路径读文件成功，再打开用同一个环境；SteamSetup 认出 NSIS；冒烟全过。MCP 加 inspect、open | [ADR 0047](docs/adr/0047-keainie-open.md) |
+| 2026-12-11 | 用户在本会话里同意显卡逆向这条线和加 CLAUDE.md：规矩写进 docs/reverse-engineering-policy.md（净室、只为互操作、不碰安全和 DRM、只用开源工具、排在主线之后），LEGAL.md 指向它；CLAUDE.md 只有一句话指向 AGENTS.md | [ADR 0048](docs/adr/0048-gpu-reverse-engineering-line.md) |

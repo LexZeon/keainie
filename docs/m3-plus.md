@@ -72,8 +72,8 @@ Keainie 没有任何按芯片型号分支的代码。用到的东西对芯片的
 - 线程数、并行数、缓存大小这类跟着硬件走的值，按运行时读到的核数、内存算，不写成 M2 Max 的数字。
 - 性能数字一律写明芯片型号和 macOS 版本。
 - 用到只有新芯片才有的功能时，没有就退回原来的做法，不能让 M1、M2 跑不起来。
-- 显卡逆向（给 Asahi、KosmicKrisp 贡献）这条线用户还没定；即使以后做，也只做合法的：净室、只为互操作，
-  不碰安全和 DRM，规则先写进 docs/reverse-engineering-policy.md 再动手。
+- 显卡逆向（给 Asahi、KosmicKrisp 贡献）这条线用户已同意（ADR 0048），排在主线之后，只做合法的：净室、只为互操作，
+  不碰安全和 DRM，按 [reverse-engineering-policy.md](reverse-engineering-policy.md) 做。
 
 ## 参考
 

@@ -51,3 +51,4 @@
 | [0045](0045-user-priority-before-ratio.md) | 用户明确的重点需求排在比值更高的小项前面 | 已采纳 |
 | [0046](0046-i386-stack-alignment-ok.md) | 32 位部分不加 -mstackrealign：栈对齐已经实测没问题 | 已采纳 |
 | [0047](0047-keainie-open.md) | `keainie open`：给一个 exe 就能运行 | 已采纳 |
+| [0048](0048-gpu-reverse-engineering-line.md) | 显卡逆向这条线：规矩先写下来，排在主线之后 | 已采纳 |
