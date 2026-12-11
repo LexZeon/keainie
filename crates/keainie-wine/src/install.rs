@@ -31,6 +31,7 @@ pub fn install(home: &Home, pin: &Pin, quiet: bool) -> Result<Outcome> {
 fn install_impl(home: &Home, pin: &Pin, quiet: bool, direct: bool) -> Result<Outcome> {
     home.ensure()?;
     let dest = home.runtimes().join(pin.id);
+    keainie_core::paths::check_managed_path(home.root(), &dest.join(MANIFEST_FILE))?;
     if dest.join(MANIFEST_FILE).exists() {
         let m = RuntimeManifest::load(&dest)?;
         if m.sha256 == pin.sha256 && dest.join(&m.entry).is_file() {
@@ -63,6 +64,7 @@ fn install_impl(home: &Home, pin: &Pin, quiet: bool, direct: bool) -> Result<Out
     let archive = fetch(home, pin, quiet)?;
 
     let staging = home.runtimes().join(format!(".{}.staging", pin.id));
+    keainie_core::paths::check_managed_path(home.root(), &staging)?;
     if staging.exists() {
         std::fs::remove_dir_all(&staging).with_context(|| format!("清理 {} 失败", staging.display()))?;
     }
@@ -176,6 +178,7 @@ pub fn bundled_runtimes(home: &Home) -> Vec<String> {
 /// 返回删掉的文件名和总字节数；缓存目录不存在也算成功。
 pub fn clean_cache(home: &Home) -> Result<(Vec<String>, u64)> {
     let dir = home.cache();
+    keainie_core::paths::check_managed_path(home.root(), &dir)?;
     let mut removed = Vec::new();
     let mut freed = 0;
     let entries = match std::fs::read_dir(&dir) {
@@ -236,8 +239,14 @@ fn copy_addons(from: &Path, to: &Path) -> Result<usize> {
 /// 不然清倒废纸篓、`rm -rf` 时会报没权限（顾问审查 938a38e）；再移到废纸篓（和 `env delete` 一样，能放回原处）。
 /// 默认运行时（新环境都用它）要加 `force` 才删。测试里直接删，不碰真的废纸篓。返回删掉的目录。
 pub fn remove(home: &Home, id: &str, force: bool) -> Result<PathBuf> {
+    // 自定义运行时的名字可以包含空格；只接受单个普通文件名。
+    if Path::new(id).file_name() != Some(std::ffi::OsStr::new(id)) {
+        bail!("运行时名字必须是单个文件名");
+    }
     let dir = home.runtimes().join(id);
-    if id.is_empty() || id.contains('/') || !dir.join(MANIFEST_FILE).exists() {
+    let manifest = dir.join(MANIFEST_FILE);
+    keainie_core::paths::check_managed_path(home.root(), &manifest)?;
+    if !manifest.is_file() {
         bail!("没有装叫 {id} 的运行时（keainie runtime list 查看）");
     }
     let (envs, problems) = keainie_core::env::list(home);
@@ -323,10 +332,12 @@ fn copy_dylibs(from: &Path, to: &Path) -> Result<usize> {
 pub(crate) fn fetch(home: &Home, pin: &Pin, quiet: bool) -> Result<PathBuf> {
     let file_name = pin.url.rsplit('/').next().context("下载地址里没有文件名")?;
     let archive = home.cache().join(file_name);
+    keainie_core::paths::check_managed_path(home.root(), &archive)?;
     if archive.exists() && verify(&archive, pin).is_ok() {
         return Ok(archive);
     }
     let part = home.cache().join(format!("{file_name}.part"));
+    keainie_core::paths::check_managed_path(home.root(), &part)?;
     let mut curl = Command::new("/usr/bin/curl");
     curl.args(["--fail", "--location", "--retry", "3", "--proto", "=https", "--tlsv1.2", "--output"])
         .arg(&part)
@@ -406,6 +417,23 @@ pub fn find_wine_entry(root: &Path) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cleanup_refuses_redirected_directories() {
+        let root = tmp("clean-boundary");
+        let home = Home::at(&root);
+        std::fs::create_dir_all(home.runtimes()).unwrap();
+        // 两个链接都没有目标，整个测试没有可清理的缓存或运行时。
+        std::os::unix::fs::symlink(root.join("missing"), home.cache()).unwrap();
+        std::os::unix::fs::symlink(root.join("missing"), home.runtimes().join("rt")).unwrap();
+        assert!(clean_cache(&home).is_err());
+        assert!(remove(&home, "rt", true).unwrap_err().to_string().contains("符号链接"));
+        for id in ["", ".", "..", "sub/rt", "/missing"] {
+            assert!(remove(&home, id, true).unwrap_err().to_string().contains("单个文件名"));
+        }
+        assert!(remove(&home, "my runtime", false).unwrap_err().to_string().contains("没有装"));
+        std::fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn clean_cache_removes_files_only() {

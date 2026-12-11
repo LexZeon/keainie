@@ -13,7 +13,7 @@
 //!
 //! 不放在 ~/Documents、~/Downloads 下面：launchd 拉起的进程读不了那两个目录（TCC 限制）。
 
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use anyhow::{bail, Context, Result};
 
@@ -25,11 +25,25 @@ pub struct Home {
 impl Home {
     /// 按 `KEAINIE_HOME`、`$HOME/.keainie` 的顺序决定根目录。不创建任何东西。
     pub fn resolve() -> Result<Self> {
-        if let Some(dir) = std::env::var_os("KEAINIE_HOME").filter(|v| !v.is_empty()) {
-            return Ok(Self::at(PathBuf::from(dir)));
+        match std::env::var_os("KEAINIE_HOME") {
+            Some(dir) => Self::configured(Path::new(&dir)),
+            None => {
+                let home = std::env::var_os("HOME")
+                    .filter(|v| !v.is_empty())
+                    .context("没有 HOME 环境变量，无法确定 ~/.keainie 在哪")?;
+                Self::configured(&Path::new(&home).join(".keainie"))
+            }
         }
-        let home = std::env::var_os("HOME").context("没有 HOME 环境变量，无法确定 ~/.keainie 在哪")?;
-        Ok(Self::at(PathBuf::from(home).join(".keainie")))
+    }
+
+    fn configured(dir: &Path) -> Result<Self> {
+        if dir.as_os_str().is_empty() {
+            bail!("KEAINIE_HOME 为空，请指定 Keainie 的目录或取消这个设置");
+        }
+        // 保留相对目录的用法，先将它固定在启动时的工作目录。
+        let root: PathBuf = std::path::absolute(dir)?.components().collect();
+        validate_root(&root)?;
+        Ok(Self::at(root))
     }
 
     pub fn at(root: impl Into<PathBuf>) -> Self {
@@ -64,10 +78,40 @@ impl Home {
     /// 建好所有一级目录。重复调用没有副作用。
     pub fn ensure(&self) -> Result<()> {
         for dir in [self.runtimes(), self.components(), self.envs(), self.cache(), self.logs()] {
+            check_managed_path(self.root(), &dir)?;
             std::fs::create_dir_all(&dir).with_context(|| format!("创建 {} 失败", dir.display()))?;
         }
         Ok(())
     }
+}
+
+fn validate_root(root: &Path) -> Result<()> {
+    if !root.is_absolute() || root.parent().is_none() || root.components().any(|c| c == Component::ParentDir) {
+        bail!("Keainie 的根目录必须指向一个具体的文件夹：{}", root.display());
+    }
+    Ok(())
+}
+
+/// 检查根目录以内的每一段。尚未创建的普通子路径可以使用，已有的链接（包括断链）交给用户处理。
+/// 根目录本身可以是链接（用户把整个 Keainie 目录放到外接盘上，再从 ~/.keainie 链过去），
+/// 删除时也只会删到链接所指的那个目录里面；系统的 /var、/tmp 等路径别名也仍可使用。
+pub fn check_managed_path(root: &Path, path: &Path) -> Result<()> {
+    validate_root(root)?;
+    let relative = path.strip_prefix(root).context("目标不在管理目录下")?;
+    if relative.as_os_str().is_empty() || relative.components().any(|c| !matches!(c, Component::Normal(_))) {
+        bail!("目标必须在管理目录内：{}", path.display());
+    }
+    let mut current: PathBuf = root.components().collect();
+    for part in relative.iter() {
+        current.push(part);
+        match std::fs::symlink_metadata(&current) {
+            Ok(m) if m.is_symlink() => bail!("{} 是符号链接，请先确认管理目录的位置", current.display()),
+            Ok(_) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => break,
+            Err(e) => return Err(e).with_context(|| format!("检查 {} 失败", current.display())),
+        }
+    }
+    Ok(())
 }
 
 pub fn validate_name(name: &str) -> Result<()> {
@@ -86,6 +130,33 @@ pub fn validate_name(name: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cleanup_checks_root_and_each_child() {
+        for root in ["", "/", "/tmp/.."] {
+            assert!(Home::configured(Path::new(root)).is_err(), "{root:?}");
+        }
+        let configured = Home::configured(Path::new("relative-home")).unwrap();
+        assert_eq!(configured.root(), std::env::current_dir().unwrap().join("relative-home"));
+        let root = std::env::temp_dir().join(format!("keainie-managed-path-{}", std::process::id()));
+        let home = Home::at(root.join("home"));
+        home.ensure().unwrap();
+        let dir = home.env_dir("demo").unwrap();
+        assert!(check_managed_path(home.root(), &dir.join("prefix")).is_ok());
+        assert!(check_managed_path(home.root(), home.root()).is_err());
+        assert!(check_managed_path(home.root(), &root.join("another")).is_err());
+        assert!(check_managed_path(home.root(), &home.root().join("missing/../cache")).is_err());
+        std::fs::create_dir(&dir).unwrap();
+        std::os::unix::fs::symlink("missing", dir.join("prefix")).unwrap();
+        assert!(check_managed_path(home.root(), &dir.join("prefix/drive_c")).is_err());
+        // 根目录本身是链接可以；链接后面的子目录照样逐段检查
+        let alias = root.join("alias");
+        std::os::unix::fs::symlink(home.root(), &alias).unwrap();
+        assert!(check_managed_path(&alias, &alias.join("cache")).is_ok());
+        assert!(Home::at(&alias).ensure().is_ok());
+        assert!(check_managed_path(&alias, &alias.join("envs/demo/prefix/drive_c")).is_err());
+        std::fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn names() {

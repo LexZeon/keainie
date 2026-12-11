@@ -894,10 +894,16 @@ fn create_env(
 /// 返回 "absent"（本来就没有）或 "trashed"。
 fn env_delete(home: &Home, name: &str, force: bool) -> Result<&'static str> {
     let dir = home.env_dir(name)?;
-    if !dir.exists() {
+    keainie_core::paths::check_managed_path(home.root(), &EnvConfig::prefix_dir(&dir))?;
+    keainie_core::paths::check_managed_path(home.root(), &dir.join(env::CONFIG_FILE))?;
+    if !dir.try_exists()? {
         return Ok("absent");
     }
-    let stopped = EnvConfig::load(&dir).and_then(|cfg| pick_runtime(home, Some(&cfg.runtime))?.stop_env(home, &cfg));
+    let config = EnvConfig::load(&dir);
+    if config.as_ref().is_ok_and(|cfg| cfg.name != name) {
+        bail!("配置里的环境名与要删除的 {name} 不符，请先核对环境目录");
+    }
+    let stopped = config.and_then(|cfg| pick_runtime(home, Some(&cfg.runtime))?.stop_env(home, &cfg));
     if let Err(e) = stopped {
         if !force {
             bail!("没法先停掉环境 {name} 里的程序（{e:#}）；确认里面没有程序在运行后，加 --force 再删");
@@ -1104,6 +1110,7 @@ fn import_reg(home: &Home, plan: &open::Plan, yes: bool, expect: Option<&str>, j
     let prefix = EnvConfig::prefix_dir(&dir);
     // 副本放进环境的 C 盘（C:\windows\temp）：新环境没有整盘的 Z:，放在缓存文件夹里 Wine 看不到（ADR 0075）
     let temp = prefix.join("drive_c/windows/temp");
+    keainie_core::paths::check_managed_path(home.root(), &temp)?;
     std::fs::create_dir_all(&temp)?;
     let temp = temp.canonicalize()?;
     let copy = temp.join(format!("reg-import-{}-{}.reg", std::process::id(), unix_millis()));
@@ -1257,6 +1264,16 @@ mod tests {
             assert_eq!(program_dir(&prefix, p), None, "{p}");
         }
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn cleanup_refuses_redirected_environment_even_with_force() {
+        let root = std::env::temp_dir().join(format!("keainie-redirected-env-{}", std::process::id()));
+        let home = Home::at(&root);
+        std::fs::create_dir_all(home.envs()).unwrap();
+        std::os::unix::fs::symlink(root.join("missing"), home.env_dir("demo").unwrap()).unwrap();
+        assert!(env_delete(&home, "demo", true).is_err());
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

@@ -112,6 +112,7 @@ pub fn install(home: &Home, pin: &Pin, quiet: bool) -> Result<Outcome> {
     let archive = fetch(home, pin, quiet)?;
 
     let staging = home.components().join(format!(".{}.staging", pin.id));
+    keainie_core::paths::check_managed_path(home.root(), &staging)?;
     if staging.exists() {
         std::fs::remove_dir_all(&staging).with_context(|| format!("清理 {} 失败", staging.display()))?;
     }

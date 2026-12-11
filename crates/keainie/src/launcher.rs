@@ -69,28 +69,35 @@ pub fn create(home: &Home, folder: &Path, t: &Target, name: Option<&str>, keaini
     };
     check_name(&name)?;
     let app = folder.join(format!("{name}.app"));
+    keainie_core::paths::check_managed_path(folder, &app.join("Contents/Info.plist"))?;
     if app.exists() && read_marker(&app).is_none() {
         bail!("{} 已经存在，而且不是 Keainie 建的启动器，不覆盖", app.display());
     }
 
     // 先在旁边建好，再换上去：中途失败不会留下半个 App
     std::fs::create_dir_all(folder).with_context(|| format!("建不了 {}", folder.display()))?;
-    let staging = folder.join(format!(".{name}.app.new"));
-    if staging.exists() {
-        std::fs::remove_dir_all(&staging)?;
-    }
-    let contents = staging.join("Contents");
-    std::fs::create_dir_all(contents.join("MacOS"))?;
-    std::fs::create_dir_all(contents.join("Resources"))?;
-    let icon = make_icon(t.icon_from.unwrap_or(&mac), &contents.join("Resources")).is_ok();
-    std::fs::write(contents.join("Info.plist"), info_plist(&name, t, icon))?;
-    let script = contents.join("MacOS/launch");
-    std::fs::write(&script, launch_script(home, t, keainie))?;
-    std::fs::set_permissions(&script, std::os::unix::fs::PermissionsExt::from_mode(0o755))?;
-    if app.exists() {
-        std::fs::remove_dir_all(&app).with_context(|| format!("换不掉旧的 {}", app.display()))?;
-    }
-    std::fs::rename(&staging, &app)?;
+    // 只清理由本次调用新建的临时目录。用户已有的同名目录、其它进程正在建的 App 都保留。
+    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_nanos();
+    let staging = folder.join(format!(".keainie-launcher-{}-{stamp}.new", std::process::id()));
+    std::fs::create_dir(&staging).with_context(|| format!("建不了启动器临时目录 {}", staging.display()))?;
+    let build = || -> Result<bool> {
+        let contents = staging.join("Contents");
+        std::fs::create_dir_all(contents.join("MacOS"))?;
+        std::fs::create_dir_all(contents.join("Resources"))?;
+        let icon = make_icon(t.icon_from.unwrap_or(&mac), &contents.join("Resources")).is_ok();
+        std::fs::write(contents.join("Info.plist"), info_plist(&name, t, icon))?;
+        let script = contents.join("MacOS/launch");
+        std::fs::write(&script, launch_script(home, t, keainie))?;
+        std::fs::set_permissions(&script, std::os::unix::fs::PermissionsExt::from_mode(0o755))?;
+        if app.exists() {
+            std::fs::remove_dir_all(&app).with_context(|| format!("换不掉旧的 {}", app.display()))?;
+        }
+        std::fs::rename(&staging, &app)?;
+        Ok(icon)
+    };
+    let icon = build().inspect_err(|_| {
+        let _ = std::fs::remove_dir_all(&staging);
+    })?;
     // 让启动台、聚焦搜索马上看到（失败不要紧，系统过一会儿也会发现）
     let _ = Command::new(LSREGISTER).arg("-f").arg(&app).output();
     Ok(Launcher {
@@ -146,6 +153,7 @@ pub fn update(home: &Home, folder: &Path, keainie: &Path) -> Result<Vec<String>>
 pub fn delete(folder: &Path, name: &str) -> Result<PathBuf> {
     check_name(name)?;
     let app = folder.join(format!("{name}.app"));
+    keainie_core::paths::check_managed_path(folder, &app.join("Contents/Info.plist"))?;
     if !app.exists() {
         bail!("没有叫「{name}」的启动器");
     }
@@ -424,6 +432,15 @@ mod tests {
     }
 
     #[test]
+    fn cleanup_refuses_redirected_launcher() {
+        let folder = std::env::temp_dir().join(format!("keainie-delete-launcher-{}", std::process::id()));
+        std::fs::create_dir(&folder).unwrap();
+        std::os::unix::fs::symlink("missing", folder.join("Demo.app")).unwrap();
+        assert!(delete(&folder, "Demo").unwrap_err().to_string().contains("符号链接"));
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
     fn create_list_and_delete() {
         let root = std::env::temp_dir().join(format!("keainie-launcher-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
@@ -440,12 +457,16 @@ mod tests {
         let folder = root.join("Applications/Keainie");
         let k = Path::new("/opt/keainie");
 
+        let existing = folder.join(".My <Game>.app.new");
+        std::fs::create_dir_all(&existing).unwrap();
+        std::fs::write(existing.join("keep"), b"keep").unwrap();
         let t = |env, program| Target::program(env, program);
         assert!(create(&home, &folder, &t("game", r"C:\G & G\missing.exe"), None, k).is_err());
         assert!(create(&home, &folder, &t("nope", r"C:\G & G\game.exe"), None, k).is_err());
         let l = create(&home, &folder, &t("game", r"C:\G & G\game.exe"), Some("My <Game>"), k).unwrap();
         assert_eq!(l.app, folder.join("My <Game>.app"));
         assert!(!l.icon);
+        assert_eq!(std::fs::read(existing.join("keep")).unwrap(), b"keep");
         let script = std::fs::read_to_string(l.app.join("Contents/MacOS/launch")).unwrap();
         assert!(script.contains(r#""$K" run 'game' 'C:\G & G\game.exe'"#), "{script}");
         assert!(script.contains("K='/opt/keainie'"));

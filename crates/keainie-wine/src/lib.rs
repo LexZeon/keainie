@@ -398,8 +398,9 @@ impl WineRuntime {
         // 放在环境自己的 C 盘里，用 C: 路径传给 reg：不依赖 Z: 盘的映射，路径里有空格也没关系。
         let prefix = EnvConfig::prefix_dir(&home.env_dir(&cfg.name)?);
         let dir = prefix.join("drive_c/windows/temp");
-        std::fs::create_dir_all(&dir)?;
         let file = dir.join("keainie-init.reg");
+        keainie_core::paths::check_managed_path(home.root(), &file)?;
+        std::fs::create_dir_all(&dir)?;
         std::fs::write(&file, text).with_context(|| format!("写入 {} 失败", file.display()))?;
         let log = std::fs::OpenOptions::new()
             .create(true)
@@ -484,6 +485,7 @@ impl WineRuntime {
     /// 运行这个运行时的程序：带上环境的 WINEPREFIX 和按配置算出的环境变量。
     /// 新环境的 Z: 指向这份运行时的 share/wine（换了运行时跟着改；旧环境的 Z: → / 不动，ADR 0075）。
     fn data_drive(&self, home: &Home, prefix: &Path) -> Result<()> {
+        keainie_core::paths::check_managed_path(home.root(), &prefix.join("dosdevices"))?;
         let Some(root) = self.info.entry.parent().and_then(Path::parent) else { return Ok(()) };
         let data = root.join("share/wine");
         if data.is_dir() {
@@ -600,9 +602,11 @@ impl Runtime for WineRuntime {
         self.stop_env(home, cfg)?;
         // 文稿、下载等文件夹不链到 Mac 上的真实文件夹，存档留在环境里（ADR 0040）。会话结束后再改。
         let prefix = EnvConfig::prefix_dir(&home.env_dir(&cfg.name)?);
+        keainie_core::paths::check_managed_path(home.root(), &prefix.join("drive_c/users"))?;
         folders::unlink_host_folders(&prefix).context("把用户文件夹换成环境里的文件夹失败")?;
         // 不把整个 Mac 文件系统映射成 Z:，环境外的程序要用时只映射它所在的文件夹；
         // Z: 改成指向运行时的 share/wine，Gecko、Mono 靠它找到（ADR 0075）
+        keainie_core::paths::check_managed_path(home.root(), &prefix.join("dosdevices"))?;
         if keainie_core::winpath::remove_root_drive(&prefix)? {
             self.data_drive(home, &prefix)?;
         }
@@ -739,9 +743,10 @@ pub fn lock_data(data: &Path) -> Result<bool> {
 /// [`lock_data`] 的反过来：`dir` 连同里面的东西都加上自己的写权限（删运行时、往 share/wine 里补东西之前，顾问审查 938a38e）。
 /// 符号链接不动。
 pub fn unlock_data(dir: &Path) -> Result<()> {
-    use std::os::unix::fs::PermissionsExt;
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
     let m = std::fs::symlink_metadata(dir)?;
-    if m.file_type().is_symlink() {
+    // 多处共用同一个文件时，改权限会影响其它名字。只需父目录可写就能移走这里这一份。
+    if m.file_type().is_symlink() || (m.is_file() && m.nlink() > 1) {
         return Ok(());
     }
     let mut perm = m.permissions();
@@ -806,6 +811,21 @@ fn run_to_end(cmd: &mut Command, limit: Duration) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cleanup_keeps_shared_file_permissions() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("keainie-shared-runtime-file-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let file = dir.join("file");
+        let alias = dir.join("alias");
+        std::fs::write(&file, b"x").unwrap();
+        std::fs::hard_link(&file, &alias).unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o444)).unwrap();
+        unlock_data(&dir).unwrap();
+        assert_eq!(std::fs::metadata(&alias).unwrap().permissions().mode() & 0o777, 0o444);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn runtime_data_becomes_read_only() {
