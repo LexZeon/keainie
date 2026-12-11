@@ -1,0 +1,181 @@
+//! Keainie（可爱捏）命令行。
+//!
+//! 每个子命令都可以重复运行；给 agent 用的子命令都有 `--json`。
+
+mod doctor;
+
+use std::process::ExitCode;
+
+use anyhow::{bail, Context, Result};
+use keainie_core::{env, EnvConfig, GraphicsBackend, Home, LaunchRequest, Runtime};
+
+const HELP: &str = "\
+Keainie（可爱捏）：在 Apple 芯片的 Mac 上运行 Windows 游戏和软件
+
+用法：
+  keainie doctor [--json]                 自检：这台 Mac 能不能用、还差什么
+  keainie runtime list [--json]           列出已安装的运行时
+  keainie env list [--json]               列出环境
+  keainie env create <名字> [--runtime <id>] [--graphics <后端>]
+                                          新建一个隔离环境（一个游戏或启动器一份）
+  keainie run <环境> <程序> [参数…]         在环境里启动程序
+
+图形后端：auto、dxmt、dxvk-moltenvk、wined3d、d3dmetal-user（目前只实现了 auto）
+根目录默认 ~/.keainie，可以用 KEAINIE_HOME 换；KEAINIE_WINE 可以指定自己装的 Wine。
+";
+
+fn main() -> ExitCode {
+    match real_main() {
+        Ok(code) => code,
+        Err(e) => {
+            eprintln!("错误：{e:#}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn real_main() -> Result<ExitCode> {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let json = args.iter().any(|a| a == "--json");
+    let pos: Vec<&str> = args.iter().map(String::as_str).filter(|a| *a != "--json").collect();
+    let home = Home::resolve()?;
+
+    match pos.as_slice() {
+        [] | ["help"] | ["-h"] | ["--help"] => {
+            print!("{HELP}");
+            Ok(ExitCode::SUCCESS)
+        }
+        ["--version"] | ["version"] => {
+            println!("keainie {}", env!("CARGO_PKG_VERSION"));
+            Ok(ExitCode::SUCCESS)
+        }
+        ["doctor"] => {
+            let report = doctor::run(&home);
+            if json {
+                println!("{}", serde_json::to_string_pretty(&report)?);
+            } else {
+                doctor::print_human(&report);
+            }
+            // 不可用时退出码为 1，方便脚本判断；JSON 里的 available 是同一个结论。
+            Ok(if report.available { ExitCode::SUCCESS } else { ExitCode::from(1) })
+        }
+        ["runtime", "list"] => {
+            let host = keainie_core::HostInfo::probe(home.root());
+            let (rts, problems) = keainie_wine::discover(&home, host.rosetta);
+            if json {
+                let infos: Vec<_> = rts.iter().map(|r| r.info()).collect();
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&serde_json::json!({ "runtimes": infos, "problems": problems }))?
+                );
+            } else {
+                if rts.is_empty() {
+                    println!("还没有运行时（keainie doctor 会说明怎么装）");
+                }
+                for r in &rts {
+                    let i = r.info();
+                    let rosetta = if i.needs_rosetta { "，需要 Rosetta 2" } else { "" };
+                    println!("{}  {}  [{}{}]  {}", i.id, i.version, i.archs.join("+"), rosetta, i.entry.display());
+                }
+                for p in &problems {
+                    println!("！{p}");
+                }
+            }
+            Ok(ExitCode::SUCCESS)
+        }
+        ["env", "list"] => {
+            let (envs, problems) = env::list(&home);
+            if json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&serde_json::json!({ "envs": envs, "problems": problems }))?
+                );
+            } else {
+                if envs.is_empty() {
+                    println!("还没有环境（keainie env create <名字>）");
+                }
+                for e in &envs {
+                    println!("{}  运行时 {}  图形 {}", e.name, e.runtime, e.graphics.id());
+                }
+                for p in &problems {
+                    println!("！{p}");
+                }
+            }
+            Ok(ExitCode::SUCCESS)
+        }
+        ["env", "create", name, rest @ ..] => {
+            env_create(&home, name, rest)?;
+            Ok(ExitCode::SUCCESS)
+        }
+        ["run", name, program, rest @ ..] => {
+            run_program(&home, name, program, rest)?;
+            Ok(ExitCode::SUCCESS)
+        }
+        _ => bail!("不认识的命令：{}。运行 keainie help 查看用法", pos.join(" ")),
+    }
+}
+
+/// 取 `--key value` 形式的选项。
+fn opt<'a>(rest: &[&'a str], key: &str) -> Result<Option<&'a str>> {
+    match rest.iter().position(|a| *a == key) {
+        None => Ok(None),
+        Some(i) => rest.get(i + 1).copied().map(Some).with_context(|| format!("{key} 后面要跟一个值")),
+    }
+}
+
+fn pick_runtime(home: &Home, wanted: Option<&str>) -> Result<keainie_wine::WineRuntime> {
+    let host = keainie_core::HostInfo::probe(home.root());
+    let (rts, problems) = keainie_wine::discover(home, host.rosetta);
+    let mut usable = rts.into_iter().filter(|r| !r.info().needs_rosetta || host.rosetta);
+    let found = match wanted {
+        Some(id) => usable.find(|r| r.info().id == id),
+        None => usable.next(),
+    };
+    found.with_context(|| {
+        let why = if problems.is_empty() { String::new() } else { format!("（{}）", problems.join("；")) };
+        format!("没有能用的运行时{}{why}。先运行 keainie doctor", wanted.map(|w| format!(" {w}")).unwrap_or_default())
+    })
+}
+
+fn env_create(home: &Home, name: &str, rest: &[&str]) -> Result<()> {
+    home.ensure()?;
+    let dir = home.env_dir(name)?;
+    if dir.join(env::CONFIG_FILE).exists() {
+        println!("环境 {name} 已经存在，没有改动");
+        return Ok(());
+    }
+    let rt = pick_runtime(home, opt(rest, "--runtime")?)?;
+    let mut cfg = EnvConfig::new(name, &rt.info().id)?;
+    if let Some(g) = opt(rest, "--graphics")? {
+        cfg.graphics = GraphicsBackend::parse(g).with_context(|| format!("不认识的图形后端 {g}"))?;
+    }
+    rt.init_env(home, &cfg)?;
+    // 初始化成功后才写配置：配置文件存在就代表环境可用。
+    cfg.save(&dir)?;
+    println!("已建好环境 {name}（运行时 {}）", rt.info().id);
+    Ok(())
+}
+
+fn run_program(home: &Home, name: &str, program: &str, args: &[&str]) -> Result<()> {
+    let dir = home.env_dir(name)?;
+    let cfg = EnvConfig::load(&dir).with_context(|| format!("没有环境 {name}"))?;
+    let rt = pick_runtime(home, Some(&cfg.runtime))?;
+    let log = home.logs().join(format!("{name}-{}.log", unix_time()));
+    let req = LaunchRequest {
+        program: program.to_string(),
+        args: args.iter().map(|s| s.to_string()).collect(),
+        cwd: None,
+        log: Some(log.clone()),
+    };
+    let mut child = rt.launch(home, &cfg, &req)?;
+    println!("已启动（进程 {}），日志：{}", child.id(), log.display());
+    let status = child.wait()?;
+    if !status.success() {
+        bail!("程序退出码 {status}，日志：{}", log.display());
+    }
+    Ok(())
+}
+
+fn unix_time() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+}

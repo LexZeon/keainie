@@ -1,0 +1,28 @@
+# 路线图
+
+长期目标：在 Apple 芯片的 Mac 上，用一个有界面的「虚拟 Windows 环境」流畅运行 Windows 游戏和软件，
+最大程度用上硬件，并且没有版权冲突（见 [LEGAL.md](LEGAL.md)）。每个里程碑都要在真机上跑通，
+性能相关的改动必须附带前后对比数字。
+
+| 里程碑 | 内容 | 状态 |
+|---|---|---|
+| M0 骨架 | Rust 工作区、Runtime 接口、环境配置、`doctor --json`、版权规则、CI | 完成 |
+| M1 运行时 | 从官方渠道安装 Wine（钉死版本和 sha256）；`env create` / `run` 实测跑通一个 x64 程序 | 进行中 |
+| M2 图形 | D3D10/11 走 DXMT（Metal）；D3D9 的路线；按游戏自动选后端；Retina；Metal HUD 帧率 | 未开始 |
+| M3 启动器 | 一键装 Windows 版 Steam（从 Valve 官方下载）、按游戏的配置档、手柄 | 未开始 |
+| M4 性能 | msync、AVX 声明、性能核优先、帧时间监控、可复现的跑分（与 CrossOver、Whisky 等对比，如实公布） | 未开始 |
+| M5 界面 | 「虚拟系统」窗口（Wine 虚拟桌面）→ 原生 Mac 界面：环境列表、游戏库、设置 | 未开始 |
+| M6 Claude 控制 | MCP（stdio + 局域网 Bearer）、`share`、`connect`、launchd 自启自愈 | 未开始 |
+| M7 可选虚拟机 | QEMU + HVF 运行时，给有 Windows 许可证或兼容层跑不了的软件用（见 research/qemu-hvf-m2.md） | 未开始 |
+
+## 已知的硬限制（如实写在 README）
+
+- **带内核级反作弊的网游不支持**，也不会去绕过。
+- **D3D12**：开源方案（vkd3d-proton → MoltenVK）在 macOS 上缺不少 Vulkan 特性，需要专门调研，不承诺。
+- **Rosetta 2**：苹果说 macOS 27 是最后一个完整支持它的版本，macOS 28（预计 2027 年）只给部分老游戏留一个精简版。
+  长期要准备不依赖 Rosetta 的 x86 转译路线（例如 Wine 的 WoW64 加开源转译器），这是 M4 之后的研究课题。
+
+## 暂停的方向
+
+- 用 Rust 自研虚拟机内核：用户决定暂停。它最终跑的还是微软的 Windows，解决不了版权问题。
+  如果以后要做，和用户的 peregrine 项目（已有 HVF、硬件 vGIC 绑定和 virtio 设备）共用底层，不从零写。

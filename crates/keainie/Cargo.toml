@@ -1,0 +1,15 @@
+[package]
+name = "keainie"
+description = "Keainie（可爱捏）：在 Apple 芯片的 Mac 上运行 Windows 游戏和软件的开源兼容层管理器"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+keainie-core.workspace = true
+keainie-wine.workspace = true
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true

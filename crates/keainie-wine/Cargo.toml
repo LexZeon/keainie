@@ -1,0 +1,12 @@
+[package]
+name = "keainie-wine"
+description = "Keainie 的 Wine 运行时：发现已安装的 Wine、初始化环境、启动程序"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+keainie-core.workspace = true
+anyhow.workspace = true

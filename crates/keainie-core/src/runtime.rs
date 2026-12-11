@@ -1,0 +1,84 @@
+//! 运行时接口：「怎么在 Mac 上执行一个 Windows 程序」。
+//!
+//! 主线实现是 Wine（keainie-wine）。以后可选的 QEMU 虚拟机也实现同一个接口：
+//! 命令行、MCP、启动器只通过 [`Runtime`] 操作，不关心底下是哪一种。
+//!
+//! 每个运行时装在 `runtimes/<id>/` 下，带一份 `keainie-runtime.json`（[`RuntimeManifest`]），
+//! 记录它从哪个官方地址下载、校验和是多少、入口程序在哪。这样版本是钉死的，不会自己跟着升级。
+
+use std::path::{Path, PathBuf};
+use std::process::Child;
+
+use anyhow::{Context, Result};
+use serde::{Deserialize, Serialize};
+
+use crate::{EnvConfig, Home};
+
+pub const MANIFEST_FILE: &str = "keainie-runtime.json";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum RuntimeKind {
+    /// 兼容层：Wine 重新实现 Windows 接口，不需要微软的任何文件。
+    Wine,
+    /// 可选：跑真正的 Windows 的虚拟机，需要用户自己的 Windows 许可证。
+    Vm,
+}
+
+/// 装在 `runtimes/<id>/keainie-runtime.json` 里的说明。路径都相对于运行时目录。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RuntimeManifest {
+    pub id: String,
+    pub kind: RuntimeKind,
+    pub version: String,
+    /// 下载地址（必须是项目官方渠道）。
+    pub source: String,
+    pub sha256: String,
+    /// 入口程序，相对于运行时目录，比如 `Wine Stable.app/Contents/Resources/wine/bin/wine`。
+    pub entry: PathBuf,
+}
+
+impl RuntimeManifest {
+    pub fn load(dir: &Path) -> Result<Self> {
+        let path = dir.join(MANIFEST_FILE);
+        let text = std::fs::read_to_string(&path).with_context(|| format!("读取 {} 失败", path.display()))?;
+        serde_json::from_str(&text).with_context(|| format!("{} 格式不对", path.display()))
+    }
+}
+
+/// 一个可用运行时的描述，给 `runtime list --json` 和自检用。
+#[derive(Debug, Clone, Serialize)]
+pub struct RuntimeInfo {
+    pub id: String,
+    pub kind: RuntimeKind,
+    /// 运行时自己报的版本；没法运行它（比如缺 Rosetta）时用说明里的版本。
+    pub version: String,
+    pub entry: PathBuf,
+    /// 入口程序包含的 CPU 架构。
+    pub archs: Vec<String>,
+    /// 只有 x86_64、要靠 Rosetta 2 才能跑。
+    pub needs_rosetta: bool,
+    /// `official:<下载地址>`，或用户自己指定的 `user:<路径>`。
+    pub source: String,
+}
+
+/// 在环境里启动程序的请求。
+#[derive(Debug, Clone, Default)]
+pub struct LaunchRequest {
+    /// 程序：Mac 上的路径（比如下载的安装包），或环境里的 Windows 路径（`C:\...`）。
+    pub program: String,
+    pub args: Vec<String>,
+    pub cwd: Option<PathBuf>,
+    /// 标准输出和错误写到这里；不给就继承当前终端。
+    pub log: Option<PathBuf>,
+}
+
+pub trait Runtime {
+    fn info(&self) -> &RuntimeInfo;
+
+    /// 第一次初始化环境（建 C 盘、写默认设置）。对已经初始化过的环境重复调用要安全。
+    fn init_env(&self, home: &Home, cfg: &EnvConfig) -> Result<()>;
+
+    /// 在环境里启动一个程序，立即返回子进程，不等它结束。
+    fn launch(&self, home: &Home, cfg: &EnvConfig, req: &LaunchRequest) -> Result<Child>;
+}
