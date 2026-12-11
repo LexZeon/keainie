@@ -101,6 +101,16 @@ pub struct EnvConfig {
     /// 已经写进环境的手柄模式。环境里没写过等于 Wine 的默认：原样（所以旧环境、新环境都会在下次启动时写一次）。
     #[serde(default = "default_true")]
     pub gamepad_raw_applied: bool,
+    /// 左右 Option 是否都作为 Alt，左右 Command 是否都作为 Ctrl。旧配置沿用驱动默认值。
+    #[serde(default)]
+    pub option_alt: bool,
+    #[serde(default)]
+    pub command_ctrl: bool,
+    /// 上一次成功写入键盘映射时的值。
+    #[serde(default)]
+    pub option_alt_applied: bool,
+    #[serde(default)]
+    pub command_ctrl_applied: bool,
     /// Windows 里的用户名（ADR 0039），建环境时定，之后不改：用户目录 `C:\users\<名字>` 里有存档。
     /// `None` 是运行时自己的默认：CrossOver 系写死的 crossover。以前建的环境、在不支持改名的运行时上建的环境都是它。
     #[serde(default)]
@@ -145,6 +155,10 @@ impl EnvConfig {
             shell_applied: false,
             gamepad_raw: false,
             gamepad_raw_applied: true,
+            option_alt: false,
+            command_ctrl: false,
+            option_alt_applied: false,
+            command_ctrl_applied: false,
             username: None,
             opened_from: None,
         })

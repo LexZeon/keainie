@@ -138,11 +138,31 @@ pub fn config_adds(cfg: &EnvConfig, sdl: bool) -> Vec<Vec<String>> {
     if cfg.dpi_applied != cfg.dpi {
         adds.push(dpi_args(cfg.dpi));
     }
+    add_modifier_keys(&mut adds, cfg, cfg.option_alt_applied, cfg.command_ctrl_applied);
     let raw = cfg.gamepad_raw || !sdl;
     if cfg.gamepad_raw_applied != raw {
         adds.push(gamepad_args(raw));
     }
     adds
+}
+
+/// Mac 驱动启动时读取字符串值。用户开关同时作用于左右两侧。
+fn add_modifier_keys(batch: &mut Vec<Vec<String>>, cfg: &EnvConfig, old_option: bool, old_command: bool) {
+    for (on, old, keys) in [
+        (cfg.option_alt, old_option, ["LeftOptionIsAlt", "RightOptionIsAlt"]),
+        (cfg.command_ctrl, old_command, ["LeftCommandIsCtrl", "RightCommandIsCtrl"]),
+    ] {
+        if on != old {
+            for key in keys {
+                let value = if on { "Y" } else { "N" };
+                batch.push(
+                    ["reg", "add", r"HKCU\Software\Wine\Mac Driver", "/v", key, "/d", value, "/f"]
+                        .map(String::from)
+                        .into(),
+                );
+            }
+        }
+    }
 }
 
 /// 手柄模式（ADR 0086）。Wine 的 winebus 默认把索尼的手柄（DualShock 4、DualSense，厂商号 054c）照原样交给游戏：
@@ -423,10 +443,12 @@ impl WineRuntime {
             return Ok(false);
         }
         self.import_reg(home, cfg, &adds, log_path)
-            .with_context(|| format!("写入 Retina、DPI、外壳设置失败，日志：{}", log_path.display()))?;
+            .with_context(|| format!("写入环境显示、外壳或输入设置失败，日志：{}", log_path.display()))?;
         cfg.retina_applied = cfg.retina;
         cfg.dpi_applied = cfg.dpi;
         cfg.shell_applied = cfg.shell;
+        cfg.option_alt_applied = cfg.option_alt;
+        cfg.command_ctrl_applied = cfg.command_ctrl;
         cfg.gamepad_raw_applied = cfg.gamepad_raw || !self.sdl();
         Ok(true)
     }
@@ -589,12 +611,15 @@ impl Runtime for WineRuntime {
         if cfg.shell {
             batch.push(shell_args(true));
         }
+        add_modifier_keys(&mut batch, cfg, false, false);
         let raw = cfg.gamepad_raw || !self.sdl();
         batch.push(gamepad_args(raw));
         self.import_reg(home, cfg, &batch, &log_path)?;
         cfg.retina_applied = cfg.retina;
         cfg.dpi_applied = cfg.dpi;
         cfg.shell_applied = cfg.shell;
+        cfg.option_alt_applied = cfg.option_alt;
+        cfg.command_ctrl_applied = cfg.command_ctrl;
         cfg.gamepad_raw_applied = raw;
         // 结束初始化的会话（约 0.2 秒，注册表照常存盘）：它的桌面进程是在写 Retina 之前启动的，
         // 会话没结束时接着运行的程序拿到的是旧的屏幕大小（Retina 屏上报成一半，实测 1280x720 而不是 2560x1440）。
@@ -1006,6 +1031,40 @@ mod tests {
             "[HKEY_CURRENT_USER\\Software\\Wine\\Explorer]\r\n\"Desktop\"=\"shell\"\r\n"
         );
         assert!(shell_args(false).contains(&"Default".to_string()));
+    }
+
+    #[test]
+    fn modifier_reg_values_follow_only_pending_changes() {
+        // 从 JSON 读，兼顾旧版没有这些字段的配置。
+        let mut json = serde_json::to_value(EnvConfig::new("g", "r").unwrap()).unwrap();
+        for key in ["option_alt", "option_alt_applied", "command_ctrl", "command_ctrl_applied"] {
+            json.as_object_mut().unwrap().remove(key);
+        }
+        let rows = |value: &serde_json::Value| {
+            let cfg: EnvConfig = serde_json::from_value(value.clone()).unwrap();
+            config_adds(&cfg, true)
+                .iter()
+                .filter(|a| a.iter().any(|v| v.ends_with("OptionIsAlt") || v.ends_with("CommandIsCtrl")))
+                .map(|a| reg_add_entry(a).unwrap())
+                .collect::<Vec<_>>()
+        };
+        assert!(rows(&json).is_empty());
+        for (key, applied, left, right) in [
+            ("option_alt", "option_alt_applied", "LeftOptionIsAlt", "RightOptionIsAlt"),
+            ("command_ctrl", "command_ctrl_applied", "LeftCommandIsCtrl", "RightCommandIsCtrl"),
+        ] {
+            for (expected, state) in [("Y", true), ("N", false)] {
+                json[key] = state.into();
+                let actual = rows(&json);
+                assert_eq!(actual.len(), 2);
+                for (r, name) in actual.iter().zip([left, right]) {
+                    assert!(r.contains(r"[HKEY_CURRENT_USER\Software\Wine\Mac Driver]"));
+                    assert!(r.contains(&format!("\"{name}\"=\"{expected}\"")));
+                }
+                json[applied] = state.into();
+                assert!(rows(&json).is_empty());
+            }
+        }
     }
 
     #[test]

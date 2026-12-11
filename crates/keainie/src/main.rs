@@ -39,7 +39,8 @@ Keainie（可爱捏）：在 Apple 芯片的 Mac 上运行 Windows 游戏和软�
                                           新建一个隔离环境（一个游戏或启动器一份）；Retina 和 DPI 按主屏定；
                                           Windows 用户名默认 user（运行时支持时；以后不能改，用户目录里有存档）
   keainie env set <名字> [--graphics <后端>] [--runtime <id> [--force]] [--avx on|off] [--retina on|off]
-                  [--dpi <96～480>] [--shell on|off] [--gamepad xinput|raw] [--json]
+                  [--dpi <96～480>] [--shell on|off] [--gamepad xinput|raw]
+                  [--option-alt on|off] [--command-ctrl on|off] [--json]
                                           改环境的图形后端、运行时（要先装好）、是否向程序声明 AVX/AVX2、Retina 或 DPI。
                                           --avx 新环境默认 off：程序走 SSE 代码，在 Rosetta 下快得多（.NET 浮点快 79%，
                                           x264 编码快 38%）；程序报「需要 AVX」「CPU 不支持」时改成 on
@@ -49,6 +50,8 @@ Keainie（可爱捏）：在 Apple 芯片的 Mac 上运行 Windows 游戏和软�
                                           不白白多画 4 倍像素）；换了主屏时可以改，一般和 --dpi 一起改。下次启动程序时生效
                                           --shell 默认 off；on 时屏幕底部出一条 Windows 任务栏（开始菜单里是装好的程序，
                                           运行中的程序有按钮），程序都关掉后它也退出。下次启动程序时生效
+                                          --option-alt 和 --command-ctrl 默认 off；分别把左右 Option 映射为 Alt、
+                                          左右 Command 映射为 Ctrl。若两侧 Command 都用作 Ctrl，建议同时开启 Option 映射。
                                           --gamepad 默认 xinput：PlayStation 手柄映射成 XInput 手柄，支持手柄的游戏都认；
                                           raw 照原样交给游戏，只在游戏自己支持 DualSense（自适应扳机、PS 按键图标）时用。
                                           下次启动程序时生效
@@ -344,10 +347,12 @@ fn real_main() -> Result<ExitCode> {
                 dpi: opt(rest, "--dpi")?.map(keainie_core::env::parse_dpi).transpose()?,
                 shell: on_off(rest, "--shell")?,
                 gamepad_raw: gamepad_opt(rest)?,
+                option_alt: on_off(rest, "--option-alt")?,
+                command_ctrl: on_off(rest, "--command-ctrl")?,
             };
             if want.is_empty() {
                 bail!(
-                    "要给 --graphics <后端>、--runtime <id>、--avx on|off、--retina on|off、--dpi <96～480>、--shell on|off 或 --gamepad xinput|raw"
+                    "要给 --graphics <后端>、--runtime <id>、--avx on|off、--retina on|off、--dpi <96～480>、--shell on|off、--gamepad xinput|raw、--option-alt on|off 或 --command-ctrl on|off"
                 );
             }
             // 换运行时或 AVX 设置前等旧的 wineserver 退出：程序结束后它还会留几秒。
@@ -363,7 +368,9 @@ fn real_main() -> Result<ExitCode> {
                 || want.retina.is_some_and(|r| r != cfg.retina)
                 || want.dpi.is_some_and(|d| d != cfg.dpi)
                 || want.shell.is_some_and(|s| s != cfg.shell)
-                || want.gamepad_raw.is_some_and(|g| g != cfg.gamepad_raw);
+                || want.gamepad_raw.is_some_and(|g| g != cfg.gamepad_raw)
+                || want.option_alt.is_some_and(|b| b != cfg.option_alt)
+                || want.command_ctrl.is_some_and(|b| b != cfg.command_ctrl);
             if new_session {
                 if let Ok(old) = pick_runtime(&home, Some(&cfg.runtime)) {
                     old.wait_idle(&home, &cfg, std::time::Duration::from_secs(15))
@@ -389,6 +396,8 @@ fn real_main() -> Result<ExitCode> {
                         "retina": cfg.retina,
                         "dpi": cfg.dpi,
                         "shell": cfg.shell,
+                        "option_alt": cfg.option_alt,
+                        "command_ctrl": cfg.command_ctrl,
                         "gamepad": if cfg.gamepad_raw { "raw" } else { "xinput" },
                     })
                 );
@@ -762,6 +771,8 @@ struct EnvChanges<'a> {
     dpi: Option<u32>,
     shell: Option<bool>,
     gamepad_raw: Option<bool>,
+    option_alt: Option<bool>,
+    command_ctrl: Option<bool>,
 }
 
 impl EnvChanges<'_> {
@@ -773,6 +784,8 @@ impl EnvChanges<'_> {
             && self.dpi.is_none()
             && self.shell.is_none()
             && self.gamepad_raw.is_none()
+            && self.option_alt.is_none()
+            && self.command_ctrl.is_none()
     }
 }
 
@@ -807,6 +820,14 @@ fn apply_env_set(cfg: &mut EnvConfig, want: &EnvChanges) -> Vec<&'static str> {
     if let Some(g) = want.gamepad_raw.filter(|g| *g != cfg.gamepad_raw) {
         cfg.gamepad_raw = g;
         changed.push("gamepad");
+    }
+    if let Some(value) = want.option_alt.filter(|v| *v != cfg.option_alt) {
+        cfg.option_alt = value;
+        changed.push("option_alt");
+    }
+    if let Some(value) = want.command_ctrl.filter(|v| *v != cfg.command_ctrl) {
+        cfg.command_ctrl = value;
+        changed.push("command_ctrl");
     }
     changed
 }
@@ -1327,6 +1348,8 @@ mod tests {
             dpi: Some(192),
             shell: Some(false),
             gamepad_raw: Some(false),
+            option_alt: Some(false),
+            command_ctrl: Some(false),
         };
         assert!(apply_env_set(&mut cfg, &same).is_empty());
         let runtime = EnvChanges { runtime: Some("keainie-wine-cx26.3.0-k2"), ..Default::default() };
