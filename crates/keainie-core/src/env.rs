@@ -195,11 +195,37 @@ impl EnvConfig {
 pub fn list(home: &Home) -> (Vec<EnvConfig>, Vec<String>) {
     let mut envs = Vec::new();
     let mut problems = Vec::new();
-    let Ok(rd) = std::fs::read_dir(home.envs()) else { return (envs, problems) };
-    for entry in rd.flatten() {
-        let dir = entry.path();
-        if !dir.join(CONFIG_FILE).exists() {
-            continue;
+    use std::io::ErrorKind;
+    let root = home.envs();
+    let rd = match std::fs::read_dir(&root) {
+        Ok(rd) => rd,
+        Err(e) => {
+            // 初次运行尚未建 envs。已有断链、上层不是目录或权限不足都要报出来。
+            if e.kind() != ErrorKind::NotFound
+                || !root.symlink_metadata().is_err_and(|e| e.kind() == ErrorKind::NotFound)
+            {
+                problems.push(format!("读取环境目录 {} 失败：{e}", root.display()));
+            }
+            return (envs, problems);
+        }
+    };
+    for entry in rd {
+        let dir = match entry {
+            Ok(entry) => entry.path(),
+            Err(e) => {
+                problems.push(format!("读取 {} 内的条目失败：{e}", root.display()));
+                continue;
+            }
+        };
+        let config = dir.join(CONFIG_FILE);
+        match config.symlink_metadata() {
+            // 跳过尚无配置的目录以及 envs 下的无关普通文件。
+            Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => continue,
+            Err(e) => {
+                problems.push(format!("读取 {} 失败：{e}", config.display()));
+                continue;
+            }
+            Ok(_) => {}
         }
         match EnvConfig::load(&dir) {
             Ok(cfg) => envs.push(cfg),

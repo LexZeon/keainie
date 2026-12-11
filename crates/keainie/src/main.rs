@@ -453,7 +453,7 @@ fn real_main() -> Result<ExitCode> {
                     serde_json::to_string_pretty(&serde_json::json!({ "envs": envs, "problems": problems }))?
                 );
             } else {
-                if envs.is_empty() {
+                if envs.is_empty() && problems.is_empty() {
                     println!("还没有环境（keainie env create <名字>）");
                 }
                 for e in &envs {
