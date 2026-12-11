@@ -62,6 +62,12 @@ if [ "${1:-}" = --install ]; then
         echo "错误：$dest 已经存在，但不是 Keainie，没有动它" >&2
         exit 1
     fi
+    # 正在运行的 Keainie（窗口、或者启动器用着里面的 keainie）不强行退出：退出 Keainie.app 可能连带关掉它开着的游戏。
+    # 先删再复制，文件都是新的，正在跑的那份照常跑到退出为止，下次打开就是新版本（顾问审查 649f884，ADR 0076 第 7 条实测）
+    running=
+    if pgrep -f "$dest/Contents/" >/dev/null 2>&1; then
+        running=yes
+    fi
     rm -rf "${dest:?}"
     cp -R "$app" "$dest"
     register -f "$dest"
@@ -80,4 +86,7 @@ if [ "${1:-}" = --install ]; then
     # 访达和程序坞重新读图标
     touch "$dest"
     echo "已安装到 $dest"
+    if [ -n "$running" ]; then
+        echo "提醒：Keainie 正开着，它会照常运行到你退出为止；下次打开就是新版本"
+    fi
 fi

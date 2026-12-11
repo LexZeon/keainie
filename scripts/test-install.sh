@@ -56,6 +56,10 @@ fi
 
 check "没有 Rust、没有终端可问" "没有装 Rust" sh "$root/scripts/install.sh"
 
+# 没有 Rosetta 2：一开始就提醒，安装继续往下走（这里到 Rust 那一步停下）
+stub arch 'exit 1'
+check "没有 Rosetta 时一开始就提醒" "还没装苹果的 Rosetta 2" sh "$root/scripts/install.sh"
+
 # shellcheck disable=SC2016 # 同上
 stub cargo 'case "$1" in --version) echo "cargo 1.80.0 (0000000 2024-01-01)" ;; *) exit 97 ;; esac'
 check "Rust 太旧（没有 rustup）" "Rust 是 1.80.0" sh "$root/scripts/install.sh"
@@ -66,6 +70,28 @@ cp "$root/scripts/install.sh" "$work/piped"
 export KEAINIE_SRC="$work/occupied"
 check "放源码的地方被占了" "不是 Keainie 的源码" sh "$work/piped"
 unset KEAINIE_SRC
+
+# 下到一半断网（顾问审查 649f884）：curl | sh 是边下边跑的，没下完整的脚本必须什么都不做。
+# 脚本整个包在 main() 里、最后一行才调用，截断的脚本只是一个没写完的函数，sh 报语法错，不执行任何一步
+total=$(wc -l <"$root/scripts/install.sh")
+for pct in 10 25 50 75 90 99; do
+    n=$((total * pct / 100))
+    head -n "$n" "$root/scripts/install.sh" >"$work/cut-$pct"
+    stub curl 'exit 97'
+    stub git 'exit 97'
+    code=0
+    out=$(HOME="$work/home" PATH="$work/bin:/usr/bin:/bin:/usr/sbin:/sbin" \
+        perl -MPOSIX -e 'POSIX::setsid(); exec @ARGV or die "exec: $!"' -- sh "$work/cut-$pct" </dev/null 2>&1) || code=$?
+    # 没下到 main() 的开头时什么都还没定义，正常退出也算对；要紧的是一步都没开始
+    if ! printf '%s\n' "$out" | grep -q "安装 Keainie"; then
+        echo "ok   只下了 ${pct}% 的脚本：什么都没做"
+    else
+        echo "FAIL 只下了 ${pct}% 的脚本就开始执行了（退出码 ${code}）"
+        printf '%s\n' "$out" | head -5 | sed 's/^/     /'
+        fails=$((fails + 1))
+    fi
+    rm -rf "${work:?}/bin"
+done
 
 if [ "$fails" -ne 0 ]; then
     echo "install.sh 自测有 ${fails} 项失败"
