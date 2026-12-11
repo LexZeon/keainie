@@ -9,3 +9,4 @@
 |---|---|
 | 0001-ntdll-add-WINEDLLPATH_PREPEND | 新增环境变量 `WINEDLLPATH_PREPEND`，列出的目录排在 Wine 自带目录前面。用来按环境选用 DXMT 这类以 builtin 方式构建的替代 DLL |
 | 0002-ntdll-follow-wineserver-msync-mode | 进程的 `WINEMSYNC` 和正在运行的 wineserver 不一致时，跟随服务端，不再直接退出（原来退出码 1，默认日志里什么都没有） |
+| 0003-kernelbase-in-process-gpu-for-chromium | 注册表 `HKCU\Software\Keainie\InProcessGpu` 里列出的 Chromium 程序，启动浏览器进程（命令行里没有 `--type=`）时加 `--in-process-gpu`：Mac 驱动不支持别的进程往窗口上画，不加的话 Steam 等程序的窗口是黑的（ADR 0035） |

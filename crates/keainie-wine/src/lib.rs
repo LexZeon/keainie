@@ -68,6 +68,25 @@ pub const PREFIX_SETTINGS: &[PrefixSetting] = &[
         needs_addons: true,
         done_by_init: true,
     },
+    PrefixSetting {
+        rev: 3,
+        what: "Chromium 做界面的程序（先只有 Steam 的 steamwebhelper）在浏览器进程里做 GPU 的活：Wine 的 Mac 驱动\
+               不支持跨进程往窗口上画，不这样窗口是黑的（ADR 0035；运行时要带 Keainie 的 kernelbase 补丁才生效）",
+        args: &[
+            "reg",
+            "add",
+            r"HKCU\Software\Keainie\InProcessGpu",
+            "/v",
+            "steamwebhelper.exe",
+            "/t",
+            "REG_DWORD",
+            "/d",
+            "1",
+            "/f",
+        ],
+        needs_addons: false,
+        done_by_init: false,
+    },
 ];
 
 /// 当前最新的设置版本。
@@ -595,6 +614,13 @@ mod tests {
         let addons = pending_settings(1).next().unwrap();
         assert_eq!(addons.args, ["wineboot", "-u"]);
         assert!(addons.needs_addons && addons.done_by_init);
+        // Steam 的界面进程要在浏览器进程里做 GPU 的活（ADR 0035），新环境也合进那次 reg import
+        let gpu = pending_settings(2).next().unwrap();
+        assert_eq!(
+            reg_add_entry(gpu.args).unwrap(),
+            "[HKEY_CURRENT_USER\\Software\\Keainie\\InProcessGpu]\r\n\"steamwebhelper.exe\"=dword:00000001\r\n"
+        );
+        assert!(!gpu.needs_addons && !gpu.done_by_init);
     }
 
     #[test]

@@ -29,3 +29,10 @@ Steam 的界面（steamwebhelper，CEF / Chromium 126）在 Keainie Wine 上整�
 - 浏览器进程多做 GPU 的活：GPU 出问题时整个界面一起崩（Chromium 的 GPU 进程本来可以自己重启）。Steam 的界面不复杂，可以接受。
 - 只影响名单里的程序，别的程序启动时多一次注册表查询（微秒级）。
 - 和 CrossOver 无关：CrossOver 对 Steam 的处理在不开源的配置里，我们没有看过，这是自己找到的原因和做法。
+
+## 实现（B39）
+- 补丁 `patches/wine/0003-kernelbase-in-process-gpu-for-chromium.patch`；环境设置第 3 版写名单（新环境合进那次 `reg import`，
+  旧环境下次 `run` 时补写）。现在的 k3 运行时没有这个补丁，名单写了也不起作用，k4 起生效。
+- 实测（k3 加上用这个补丁编译的 kernelbase，经 `keainie run` 正常流程）：旧环境自动补写名单，steamwebhelper 浏览器进程
+  加上了参数，GPU 进程不再单独启动，登录窗口正常显示；把名单里的值改成 0，又回到窗口不显示。新环境建好就带名单。
+
