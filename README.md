@@ -79,7 +79,7 @@ cd ~/keainie && scripts/build-app.sh --install
 | .exe .msi .msp .bat .cmd .vbs .lnk | 用 Keainie | 运行程序；.msi .msp 用 msiexec 安装、打补丁；.vbs 用 Wine 的 wscript 运行；.lnk 只认环境里的快捷方式。从网上下载的第一次打开前先问你 |
 | .reg | 用 Keainie | 先列出会改注册表的哪些地方，你点「导入」才导入到环境里 |
 | .rar .chm | 没装别的程序时用 Keainie；装了解压软件、CHM 阅读器就用它们，Keainie 在右键「打开方式」里 | .rar 解压到旁边的文件夹再运行里面的程序；.chm 用 Wine 打开帮助文档 |
-| .zip .7z .iso | 系统自己处理（解压、挂载）；要用 Keainie 就右键「打开方式」 | 解压后运行里面的程序；挂载光盘、运行光盘上的安装程序 |
+| .zip .7z .iso | 系统自己处理（解压、挂载）；要用 Keainie 就右键「打开方式」 | 解压后运行里面的程序；挂载光盘、运行光盘上的安装程序。光盘带 SafeDisc 这类要装驱动的防拷贝时，先提示游戏可能启动不了（[ADR 0074](docs/adr/0074-disc-copy-protection-hint.md)） |
 | .vbe .jse .wsf .hta .pif .scr .msu .appref-ms .application .appx .msix | 没装别的程序时用 Keainie | 不运行，说明为什么：加密脚本和 .wsf 是 Wine 的 wscript 不认的格式，.hta 要的 mshta 在 Wine 里是空壳，.pif 是 DOS 程序的设置，.scr 是屏幕保护程序（常被病毒冒充，确定可靠可以用命令行运行），.msu 是 Windows 更新包，.appref-ms .application 是 ClickOnce，.appx .msix 是商店应用包 |
 | .js | 不归 Keainie（Mac 上它是 JavaScript 源码） | 确定是 Windows 脚本的话：`keainie run <环境> wscript <文件的 Windows 路径>` |
 | .dll .sys .inf .cab .img .cpl | 不归 Keainie | `keainie open` 会说明为什么不能单独打开（程序库、驱动、组件……） |

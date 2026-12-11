@@ -229,11 +229,17 @@ pub fn plan(home: &Home, path: &Path, unpack: bool, env: Option<&str>) -> Result
                 Ok(i)
             })();
             // 不能运行（反作弊、ARM 程序……）：这次挂上的推出，不留一个用不上的盘
-            let i = checked.inspect_err(|_| {
+            let mut i = checked.inspect_err(|_| {
                 if newly_mounted {
                     let _ = disc::eject(&mount);
                 }
             })?;
+            // 防拷贝的文件常在光盘根目录或下一层（TAGES 的驱动在 NT\、Sys\ 里），不一定在安装程序旁边
+            for p in pe::copy_protection(&d.mount, 1) {
+                if !i.copy_protection.contains(&p) {
+                    i.copy_protection.push(p);
+                }
+            }
             notes.push(format!(
                 "光盘映像已挂载在 {}，Wine 里是一个光驱盘。装好以后不用了，在访达里推出；装到一半要下一张盘时，在访达里推出这张、双击下一张挂上",
                 d.mount.display()
@@ -288,6 +294,9 @@ pub fn plan(home: &Home, path: &Path, unpack: bool, env: Option<&str>) -> Result
                     "；它也能用 D3D11，游戏设置里有 DirectX 11 的话选它更稳"
                 },
         );
+    }
+    if let Some(i) = inspection.as_ref().filter(|i| !i.copy_protection.is_empty()) {
+        notes.push(copy_protection_note(&i.copy_protection, kind == Kind::Iso));
     }
     if let (Some(pe), Some(i)) = (pe, &inspection) {
         if !pe.gui() {
@@ -698,6 +707,16 @@ fn refuse(i: &Inspection) -> Result<&pe::PeInfo> {
     Ok(pe)
 }
 
+/// 认出光盘防拷贝时的提示（ADR 0074）：只提示，照样能装能运行；不提任何绕过的办法（LEGAL.md）。
+fn copy_protection_note(found: &[&str], on_disc: bool) -> String {
+    format!(
+        "{}有 {} 防拷贝的标记文件：这类防拷贝要装 Windows 驱动，Wine 对它的支持不完整，能装上，但游戏可能启动不了，\
+         或者说找不到光盘（Keainie 不做任何绕过）。这个游戏在 Steam、GOG 这类商店有重新发行的版本的话，那种版本一般不用光盘",
+        if on_disc { "光盘上" } else { "程序旁边" },
+        found.join("、")
+    )
+}
+
 /// 程序在哪个环境的目录里。
 fn env_containing(home: &Home, program: &Path) -> Option<EnvConfig> {
     let root = home.envs().canonicalize().ok()?;
@@ -886,6 +905,11 @@ mod tests {
         );
         // 工作目录不存在时用程序所在的文件夹
         assert_eq!(l.cwd, None);
+        // 光盘防拷贝的提示：说清哪种、说清只是可能启动不了，不提绕过
+        let n = copy_protection_note(&["SafeDisc", "TAGES"], true);
+        assert!(n.starts_with("光盘上有 SafeDisc、TAGES 防拷贝") && n.contains("不做任何绕过"), "{n}");
+        assert!(!n.contains("免") && !n.contains("破解") && !n.contains("crack"), "{n}");
+        assert!(copy_protection_note(&["SecuROM"], false).starts_with("程序旁边有 SecuROM"));
         // 光盘：运行光盘上的程序，带 autorun.inf 的参数，在光盘根目录运行
         let mut p = plan(Kind::Iso, "/Users/a/Game Disc.iso");
         p.disc = Some(Disc {

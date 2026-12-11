@@ -520,6 +520,9 @@ pub struct Inspection {
     pub exe: Exe,
     /// 认出来的反作弊：EasyAntiCheat、BattlEye、nProtect GameGuard、XIGNCODE3。
     pub anti_cheat: Vec<&'static str>,
+    /// exe 所在文件夹里认出来的光盘防拷贝（SafeDisc、SecuROM……）：只用来提示，见 [`copy_protection`]。
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub copy_protection: Vec<&'static str>,
     /// 从文件名看像安装程序（setup、install）。文件头里认出来的安装包格式在 `installer`。
     pub named_like_installer: bool,
     /// 从文件名看是卸载程序（uninstall、uninst、Inno 的 unins000）。卸载程序常和安装程序是同一种格式
@@ -553,6 +556,7 @@ pub fn inspect(path: &Path) -> Result<Inspection> {
     Ok(Inspection {
         path: path.to_path_buf(),
         anti_cheat: anti_cheat(path),
+        copy_protection: path.parent().map(|d| copy_protection(d, 0)).unwrap_or_default(),
         named_like_installer: !uninstaller && ["setup", "install"].iter().any(|w| stem.contains(w)),
         uninstaller,
         graphics_apis,
@@ -561,6 +565,91 @@ pub fn inspect(path: &Path) -> Result<Inspection> {
 }
 
 /// 在程序所在的文件夹和往上 3 层找反作弊的文件（游戏的 exe 常在 Binaries/Win64 里，反作弊在游戏根目录）。
+/// 要靠 Windows 驱动的光盘防拷贝（ADR 0074）：只看文件名，用来提示「游戏可能启动不了」，不拒绝，也绝不绕过。
+/// 看 `dir` 里的文件，`depth` 为 1 时再看下一层文件夹。名字的出处（维基百科、BinaryObjectScanner 的公开源码）见 ADR 0074；
+/// 只收这些出处里写明的、不像普通文件的名字。按 SafeDisc、SecuROM、StarForce、LaserLock、TAGES 的顺序返回。
+pub fn copy_protection(dir: &Path, depth: u32) -> Vec<&'static str> {
+    const ORDER: [&str; 5] = ["SafeDisc", "SecuROM", "StarForce", "LaserLock", "TAGES"];
+    // （名字小写，哪种防拷贝）
+    const FILES: &[(&str, &str)] = &[
+        ("00000001.tmp", "SafeDisc"),
+        ("clcd16.dll", "SafeDisc"),
+        ("clcd32.dll", "SafeDisc"),
+        ("clokspl.exe", "SafeDisc"),
+        ("dplayerx.dll", "SafeDisc"),
+        ("drvmgt.dll", "SafeDisc"),
+        ("secdrv.sys", "SafeDisc"),
+        ("cms16.dll", "SecuROM"),
+        ("cms_95.dll", "SecuROM"),
+        ("cms_nt.dll", "SecuROM"),
+        ("cms32_95.dll", "SecuROM"),
+        ("cms32_nt.dll", "SecuROM"),
+        ("protect.x86", "StarForce"),
+        ("protect.x64", "StarForce"),
+        ("laserlok.in", "LaserLock"),
+        ("laserlok.o10", "LaserLock"),
+        ("laserlok.o11", "LaserLock"),
+        ("laserlok.o12", "LaserLock"),
+        ("laserlok.out", "LaserLock"),
+        ("l16dll.dll", "LaserLock"),
+        ("atksgt.sys", "TAGES"),
+        ("enodpl.sys", "TAGES"),
+        ("hwpsgt.sys", "TAGES"),
+        ("ithsgt.sys", "TAGES"),
+        ("lemsgt.sys", "TAGES"),
+        ("lilsgt.sys", "TAGES"),
+        ("lirsgt.sys", "TAGES"),
+        ("litdpl.sys", "TAGES"),
+        ("tandpl.sys", "TAGES"),
+    ];
+    // StarForce 的这几个名字单独出现太普通，同一个文件夹里有两个才算
+    const STARFORCE_PAIR: [&str; 3] = ["protect.dll", "protect.exe", "protect.msg"];
+    let mut found = [false; ORDER.len()];
+    let mut mark = |which: &str| {
+        if let Some(i) = ORDER.iter().position(|o| *o == which) {
+            found[i] = true;
+        }
+    };
+    let mut dirs = vec![(dir.to_path_buf(), 0)];
+    let mut seen = 0;
+    while let Some((d, level)) = dirs.pop() {
+        let Ok(rd) = std::fs::read_dir(&d) else { continue };
+        let mut pair = 0;
+        for e in rd.flatten() {
+            seen += 1;
+            if seen > 10_000 {
+                break;
+            }
+            let raw = e.file_name().to_string_lossy().to_ascii_lowercase();
+            // ISO9660 的文件名可能带版本号「;1」
+            let name = raw.strip_suffix(";1").unwrap_or(&raw);
+            if e.file_type().is_ok_and(|t| t.is_dir()) {
+                if name == "laserlok" {
+                    mark("LaserLock");
+                }
+                if level < depth {
+                    dirs.push((e.path(), level + 1));
+                }
+                continue;
+            }
+            if let Some((_, which)) = FILES.iter().find(|(f, _)| *f == name) {
+                mark(which);
+            }
+            // 维基百科：SafeDisc 加密的光盘都有一个 .ICD 文件（游戏 exe 改名而来）
+            if name.ends_with(".icd") {
+                mark("SafeDisc");
+            }
+            if STARFORCE_PAIR.contains(&name) {
+                pair += 1;
+            }
+        }
+        if pair >= 2 {
+            mark("StarForce");
+        }
+    }
+    ORDER.iter().zip(found).filter(|(_, f)| *f).map(|(o, _)| *o).collect()
+}
+
 pub fn anti_cheat(path: &Path) -> Vec<&'static str> {
     // （名字小写，是文件夹还是文件，哪个反作弊）
     const MARKERS: &[(&str, bool, &str)] = &[
@@ -961,6 +1050,47 @@ mod tests {
                 let _ = parse_bytes(&b);
             }
         }
+    }
+
+    #[test]
+    fn finds_copy_protection_markers() {
+        let root = std::env::temp_dir().join(format!("keainie-pe-cp-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let touch = |rel: &str| {
+            let p = root.join(rel);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(&p, b"x").unwrap();
+            p
+        };
+        // 干净的光盘：只有安装程序和普通文件
+        let setup = touch("clean/SETUP.EXE");
+        touch("clean/DATA/protect.dll"); // 单独一个 protect.dll 不算 StarForce
+        touch("clean/README.TXT");
+        assert!(copy_protection(&root.join("clean"), 1).is_empty());
+        let _ = setup;
+        // SafeDisc：游戏 exe 旁边的 .ICD；ISO9660 的 ;1 版本号也认
+        touch("safedisc/GAME.EXE");
+        touch("safedisc/GAME.ICD;1");
+        assert_eq!(copy_protection(&root.join("safedisc"), 0), ["SafeDisc"]);
+        // TAGES 的驱动在下一层：depth 0 看不到，depth 1 看得到
+        touch("tages/NT/LEMSGT.SYS");
+        assert!(copy_protection(&root.join("tages"), 0).is_empty());
+        assert_eq!(copy_protection(&root.join("tages"), 1), ["TAGES"]);
+        // StarForce 要两个 protect.* 在同一个文件夹；LaserLock 的文件夹；SecuROM 的 CMS 库；按固定顺序列出
+        touch("many/protect.dll");
+        touch("many/Protect.EXE");
+        touch("many/LASERLOK/x.bin");
+        touch("many/CMS32_NT.DLL");
+        touch("many/Bin/DPlayerX.dll");
+        assert_eq!(copy_protection(&root.join("many"), 1), ["SafeDisc", "SecuROM", "StarForce", "LaserLock"]);
+        // inspect 只看 exe 所在的文件夹
+        let exe = root.join("safedisc/GAME.EXE");
+        std::fs::write(&exe, Fake::default().build()).unwrap();
+        assert_eq!(inspect(&exe).unwrap().copy_protection, ["SafeDisc"]);
+        let deep = root.join("tages/game.exe");
+        std::fs::write(&deep, Fake::default().build()).unwrap();
+        assert!(inspect(&deep).unwrap().copy_protection.is_empty());
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

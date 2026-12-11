@@ -67,7 +67,8 @@ keainie inspect <exe> --json                     # 只看文件头：32/64 位�
 - 也能打开：.msi（`msiexec /i`）、.msp（`msiexec /p`，只在装了原程序的环境里）、.bat .cmd（直接交给 Wine，它会加 `cmd /s/c` 和引号）、.vbs（`wscript`）、.chm（`hh`）、
   环境里的快捷方式 .lnk（运行它指向的程序，带上它的参数和工作目录）、光盘映像 .iso（只读挂载，运行 autorun.inf 指定的程序或者 setup.exe，
   Wine 里是光驱盘；输出里 `disc` 是挂载点和程序。`--dry-run`、`--no-launch` 也要挂载才能看光盘，结束时把这次挂上的
-  （`disc.newly_mounted`）推出，真正运行时再挂）。输出里 `kind` 是文件类型。
+  （`disc.newly_mounted`）推出，真正运行时再挂；光盘根目录和下一层、或者 exe 旁边有 SafeDisc 这类防拷贝的标记文件时，
+  `notes` 里提示可能启动不了，`inspection.copy_protection` 列出是哪种，只提示不拒绝，ADR 0074）。输出里 `kind` 是文件类型。
   压缩包 .zip .7z .rar 用系统的 tar 解压到旁边的同名文件夹（`archive.dest`），运行里面的程序（`archive.program`）；
   定不下来运行哪个时打开文件夹、报错列出候选（`archive.candidates`）。`--dry-run` 不解压。有密码的不处理。
   解出来的文件带着压缩包的「从网上下载」标记；解压出来比磁盘剩余空间的 90% 还大时拒绝（`archive.size`）。

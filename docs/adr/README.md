@@ -77,3 +77,4 @@
 | [0071](0071-ci-hardening.md) | CI 加固：默认只读、发布单独一个作业、action 钉提交哈希、钉 Rust 版本 | 已采纳（action 版本见 0072） |
 | [0072](0072-actions-node24.md) | GitHub action 升到 Node 24 的大版本 | 已采纳 |
 | [0073](0073-bench-report.md) | 硬件测试报告：scripts/bench.sh 和「硬件测试报告」issue 模板 | 已采纳 |
+| [0074](0074-disc-copy-protection-hint.md) | 认出光盘防拷贝时提示「游戏可能启动不了」 | 已采纳 |
