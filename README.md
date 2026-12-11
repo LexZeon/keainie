@@ -26,6 +26,15 @@ curl -fsSL https://raw.githubusercontent.com/LexZeon/keainie/main/scripts/instal
 缺苹果的 Xcode 命令行工具会打开苹果的安装窗口，缺 Rust 会先问你再用官方 rustup 装。不用管理员密码。
 以后更新再运行一次同一行。脚本做了什么见 [scripts/install.sh](scripts/install.sh) 和 [ADR 0076](docs/adr/0076-one-line-install-and-icon.md)。
 
+## 全屏和清晰度
+
+- 想全屏：在游戏的视频设置里把显示模式选「全屏窗口化」（也叫无边框窗口、Fullscreen Windowed）。会铺满整个屏幕，
+  盖住菜单栏和 Dock，分辨率最高。用 ⌘Tab 切回别的程序。
+- 「全屏」（独占全屏）也能用，但有些游戏会把屏幕临时切成低分辨率，画面变糊，退出游戏后恢复。
+- 别用「窗口」模式配和屏幕一样大的分辨率：标题栏会把窗口往下挤，底部被切掉，按钮点不到。
+- 清晰度和界面大小：在「应用程序/Keainie」里按住 Option 双击游戏的启动器，先改「清晰度」（清楚／流畅）再启动。
+  实测和原因见 [ADR 0080](docs/adr/0080-fullscreen-findings.md)、[ADR 0077](docs/adr/0077-launcher-settings-before-launch.md)。
+
 ## 帮助和参与
 
 - 用着有问题、有建议：[开一个 issue](https://github.com/LexZeon/keainie/issues)，写清楚 Mac 型号、macOS 版本和是哪个程序。

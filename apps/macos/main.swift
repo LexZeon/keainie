@@ -265,6 +265,8 @@ final class LauncherSettings: NSObject, NSWindowDelegate {
             view.addSubview(control)
         }
         clarity.addItems(withTitles: ["清楚：Retina 原生分辨率", "流畅：一半分辨率，更省性能"])
+        clarity.target = self
+        clarity.action = #selector(clarityChanged)
         scale.addItems(withTitles: Self.scales.map { "\($0)%" })
         graphics.addItems(withTitles: Self.backends.map { $0.1 })
         row("清晰度", clarity, 280)
@@ -330,14 +332,24 @@ final class LauncherSettings: NSObject, NSWindowDelegate {
         shell.state = (cfg["shell"] as? Bool ?? false) ? .on : .off
         shell.isEnabled = shellSupported
         if !shellSupported {
-            shell.title = "显示 Windows 任务栏和开始菜单（这个环境的运行时不支持，要 Keainie Wine k5 起）"
+            shell.title = "显示 Windows 任务栏（运行时 k5 起才支持）"
         }
         note.stringValue =
             "这些是环境「\(launcher.env)」的设置：这个环境里的其他程序（比如同一个 Steam 里的别的游戏）也会跟着变。"
             + "已经开着的程序要关掉重新打开才生效。\n"
-            + "清晰度选「清楚」时，界面缩放 200% 和 Mac 上的字一样大；选「流畅」时是 100%。"
-            + "游戏自己的分辨率、全屏在游戏的设置里改。"
+            + "清晰度选「清楚」时，界面缩放 200% 和 Mac 上的字一样大；选「流畅」时是 100%。\n"
+            + "想全屏：在游戏的视频设置里把显示模式选「全屏窗口化」（无边框），会盖住菜单栏和 Dock。"
         start.isEnabled = true
+    }
+
+    /// 换清晰度时，界面缩放还是原来的默认值（清楚 200%、流畅 100%）就跟着换，字和 Mac 上一样大（ADR 0036）；
+    /// 用户自己调过的缩放不动。
+    @objc func clarityChanged() {
+        let retina = clarity.indexOfSelectedItem == 0
+        let (from, to) = retina ? (100, 200) : (200, 100)
+        if Self.scales[scale.indexOfSelectedItem] == from, let i = Self.scales.firstIndex(of: to) {
+            scale.selectItem(at: i)
+        }
     }
 
     /// 只把改了的项交给 `keainie env set`。

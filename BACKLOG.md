@@ -12,7 +12,7 @@
 | B74 | Dependabot 只对 github-actions 开版本更新（每月一组 PR，不自动合并，CI 过了审完再合）：等用户本人同意（NEEDS_YOU 4）（ADR 0072） | 2 | 1 | 2.0 | 等用户同意 |
 | B50f | （可选，用户打开开关才做）用 Mac 版 Steam 官方的「添加非 Steam 游戏」把这些启动图标加进 Mac 版 Steam 的库，显示「开始游戏」按钮，点了由 Keainie 运行。直接写 userdata/*/config/shortcuts.vdf 只能在 Mac 版 Steam 退出时写、先备份，并且先在「等用户」里请用户同意；不写文件就教用户手动添加。依赖 B50e | 3 | 2 | 1.5 | 等用户同意（NEEDS_YOU 3）；不同意就只写手动添加的说明 |
 | B60 | 安装包装完以后（按产品名建环境、按导入表选图形后端已在 B50a 做了），在 ~/Applications/Keainie/ 下生成 Mac 应用入口（图标从 exe 里取）；.iso 用 hdiutil 挂载找 setup，压缩包里的 exe「解压并运行」。在 `keainie open` 上做 | 4 | 3 | 1.3 | 待做 |
-| B80 | 用户重点（2026-12-11「还没有全屏模式」）：全屏模式。先实测两种：①游戏自己切全屏（铺满屏幕、菜单栏和 Dock 藏起来、能不能用 macOS 原生全屏、改分辨率时怎样）；②像虚拟机那样整块 Windows 桌面全屏（ADR 0037 当时没做虚拟桌面窗口）。再定方案，启动器设置页（B78）加「全屏」开关。接着做（B81 已做完）。顾问线索（649f884 审查）：先试 CS2 自己的「全屏窗口」（macdrv 把盖满屏幕的窗口提到菜单栏和 Dock 上面，cocoa_window.m minimumLevelForActive）；注册表 Mac Driver 的 CaptureDisplaysForFullscreen 管独占全屏；不建议为绿色按钮打补丁；结论写进按游戏的说明，Keainie 默认不改游戏设置。用户补充：CS2 最下面的按钮被挡住、点不到。已有：tools/fullscreen-probe（outputs／windowed-native／borderless／exclusive，末尾加 aware 声明感知 DPI）。实测（k4、Retina 开）：DXGI 的显示模式里有桌面大小；感知 DPI 的程序看到 2560×1440，不感知的看到 1280×720（Wine 放大，同 ADR 0033）；显示器报 280Hz；工作区跟着 macOS 的可用区域走（Dock 自动隐藏时不扣 Dock，一度误以为是 Wine 的问题）。下一步：用户退出 CS2 后跑三种开窗口的模式，看 Mac 那边窗口的层级和位置；看 cs2_video.txt 里 CS2 选了什么（high_dpi、fullscreen） | 4 | 2 | 2.0 |
+| B80b | 用户重点（B80 的后半）：像虚拟机那样整块 Windows 桌面全屏（Wine 的虚拟桌面 explorer /desktop，配 B70 的 Windows 外壳更像「有界面的 Windows」）：先实测虚拟桌面窗口能不能 macOS 原生全屏、分辨率跟不跟屏幕、性能有没有损失，再定要不要做成环境设置 | 4 | 3 | 1.3 | 待做 |
 | B76 | 用户重点：测绝区零（Steam appid 4162040，免费，D3D11，75 GB＋进游戏约 5 GB；反作弊 HoYoKProtect，GamingOnLinux 说 Proton 下能玩）。在用户已登录的 Windows 版 Steam 里装（用户点安装、同意 HoYoverse 的协议、登录 HoYoverse 账号），装好建启动器、启动到登录界面，记 StateFlags、画面、反作弊的反应；反作弊报错、要装驱动、闪退就停，记下现象，不反复试，不改文件、不加参数、不改注册表绕过；装好后看游戏文件夹里 HoYoKProtect 的文件名，加进「只提醒」（像 VAC），实测后再定拒绝还是提醒；用户第一次登录前一句话说清封号风险（顾问审查 e630e2d）。磁盘只够装它和 CS2 中的一个，CS2（B75）往后放 | 5 | 2 | 2.5 | 等用户点安装 |
 | B61b | 共享文件夹（B61 后续，ADR 0075）：新环境没有整盘 Z: 以后，把 Mac 上的文件交给 Windows 程序要放到程序旁边或 C 盘。做一个固定的共享文件夹映射成盘符（放哪、叫什么要定），或者 `keainie open <文件> --with <程序>` 把文件所在的文件夹映射好再交给程序 | 3 | 2 | 1.5 | 待做 |
 | B62 | 用户看得见的 CrossOver、CodeWeavers 字样（`wine --version`、版本资源、注册表键名、窗口标题、崩溃对话框）换成中性说法，来源说明只留在 SOURCE.txt 和文档里（LEGAL.md 承诺不用 CrossOver 商标）（顾问 3b） | 4 | 3 | 1.3 | 待做 |
@@ -103,5 +103,7 @@
 - B61：新环境删掉整盘的 Z:，环境外的程序只映射它所在的文件夹（Y: 往前），Z: 改指向运行时的 share/wine（Gecko、Mono 要盘符路径）；冒烟 required 全过，光盘、.vbs、.reg 实测（ADR 0075）：e630e2d；运行时的 share/wine 设成只读（顾问审查）：938a38e；`runtime remove` 先解锁再移到废纸篓、copy_addons 先解锁写完锁回（B79）：52941c8、8f7ceda
 - B77 一句话安装＋「应用程序」里的原创图标（ADR 0076）：649f884、48eaf7b；B81 顾问审查的三条收尾（main 包裹防截断、Rosetta 提前提醒、不强行退出正在运行的 Keainie）：52ff3ee。
 - B64 `run` 用 `--` 隔开程序的参数（ADR 0078）：3b23d1c。
-- B63 的一部分：run、open 的 `--events` 事件行，Keainie.app 和 MCP 不再匹配中文「已启动」（ADR 0079）：本轮提交；进度窗口的界面实测等用户退出 CS2。
+- B63 的一部分：run、open 的 `--events` 事件行，Keainie.app 和 MCP 不再匹配中文「已启动」（ADR 0079）：5a7e172；用户退出 CS2 后实测：Keainie.app 启动、进度窗口收起、程序结束后自己退出都对。
+- B80 全屏（ADR 0080）：本轮提交。三种模式实测完；结论是游戏里选「全屏窗口化」，Keainie 不改游戏设置、不打补丁；整块桌面全屏记成 B80b。
+- B78 启动设置窗口界面实测（本轮）：窗口显示正常；取消不改设置；改清晰度后点启动，设置写进环境、启动器照常启动，程序看到一半分辨率。修了两处：换清晰度时界面缩放跟着换默认值，「Windows 任务栏」那行字太长被截断。
 - B78 启动器两种启动（ADR 0077）：b13cccd；启动设置窗口的图形界面实测、显示帧率（Metal HUD）等用户退出 CS2 后做。以后：B77b 下载预先构建好的 Keainie.app，不用装 Xcode 命令行工具和 Rust

@@ -1,6 +1,6 @@
 # 0079：启动程序时输出机器可读的事件行，不再匹配中文提示
 
-- 状态：已采纳（Keainie.app 进度窗口的图形界面实测等用户退出 CS2 后做）
+- 状态：已采纳
 - 日期：2026-12-11
 - 关联：B63（顾问审查 B50b）、ADR 0038（MCP 包装命令行）、ADR 0051（Keainie.app）、ADR 0078（`--`）
 
@@ -23,3 +23,4 @@ Keainie.app 和 MCP 都在 keainie 的输出里找中文「已启动（」来判
   中文提示、夹在句子里的、别的事件都不算；MCP 生成的命令带 `--events`。
 - 本机测试环境：`keainie run --events fsprobe cmd.exe -- /c echo hi` 输出事件行；真的 `keainie mcp` 调 run 工具，
   返回 `exit_code 0`，参数 `--json` 也交到了程序手里。
+- Keainie.app：用它打开测试环境里的程序，程序启动、进度窗口收起、程序结束后 Keainie 自己退出（窗口收起得快，没截到图）。

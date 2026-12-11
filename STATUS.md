@@ -25,7 +25,8 @@
 
 ## 当前
 
-- 主线：M2 图形。Keainie Wine + DXMT 本机跑通；等 CI 复现构建（B1），然后发布预编译版（B2）。
+- 主线：用户重点，让用户用起来方便。已做：双击打开（B50）、一句话安装和图标（B77）、启动设置（B78）、全屏结论（B80）；运行时 Keainie Wine k4、k5 已经发布，k5 是默认。
+- 正在等：绝区零下载完（约 28/87 GB，Steam 在下）再测 B76（只走正常流程，遇到反作弊就停）；接着做 B80b（整块 Windows 桌面全屏）、B63 剩下的（出错说人话、diagnose）。
 
 ## 决定和进展（每个决定一行，新的在下面）
 
@@ -133,3 +134,4 @@
 | 2026-12-11 | B78（用户重点）：启动器双击直接启动，按住 Option 双击先打开 Keainie.app 的「启动设置」（清晰度、界面缩放、图形、Windows 任务栏，都是环境设置，窗口里写明会影响同一环境的其他程序），点「启动」再照常打开。Option 用 CoreGraphics 读，每次约 30 毫秒。新命令 launcher update 让已有启动器用上新脚本（用户的 Steam 启动器已更新）。窗口的图形界面实测等用户退出 CS2 | [ADR 0077](docs/adr/0077-launcher-settings-before-launch.md) |
 | 2026-12-11 | B64（顾问 4）：`keainie run <环境> <程序> -- <参数…>`，-- 后面原样交给程序（--json 也能传）；只有 run 认 --。MCP 的 run 工具和启动器脚本都在程序参数前加 --。本机实测 cmd 收到 `got --json -- end` | [ADR 0078](docs/adr/0078-run-double-dash.md) |
 | 2026-12-11 | B63 一部分（顾问审查 B50b）：run、open 加 --events，程序启动后输出一行 {"event":"launched",…}；Keainie.app、MCP 认这一行，不再匹配中文「已启动（」。本机 CLI、真 MCP 实测通过；app 进度窗口实测等用户退出 CS2 | [ADR 0079](docs/adr/0079-machine-readable-launch-events.md) |
+| 2026-12-11 | B80（用户重点）全屏实测：带标题栏、和屏幕一样大的窗口底部被切掉（就是 CS2 的情况）；无边框盖满屏幕是真全屏（盖住菜单栏和 Dock）；独占全屏对声明 DPI 感知的程序是原生分辨率，对不声明的会把屏幕临时切成 1280×720。决定：游戏里选「全屏窗口化」，Keainie 不改游戏设置、不打补丁；启动设置窗口和 README 写明。B78 启动设置窗口界面实测通过，修了两处。顾问巡检：STATUS「当前」已更新 | [ADR 0080](docs/adr/0080-fullscreen-findings.md) |
