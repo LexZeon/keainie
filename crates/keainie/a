@@ -1,0 +1,27 @@
+Keainie 诊断报告（keainie 0.1.0，2026-12-11 15:19:54）
+发出去之前请自己打开看一遍：已经抹掉了用户名、电脑名、邮箱、Steam 账号和 IP 地址，但日志里可能还有别的私人信息（比如文件和存档的名字），不想公开的直接删掉。
+
+## 自检
+Keainie 自检（Apple M2 Max · 8 性能核 + 4 效率核 · 32 GB · macOS 27.2.1）
+  ✓ apple-silicon  Apple 芯片：Apple M2 Max
+  ✓ macos          macOS 27.2.1（26B131）
+  ✓ rosetta        已装 Rosetta 2（x64 游戏靠它转译）
+  ✗ wine-runtime   还没有 Wine 运行时
+      → 可以自动处理：下载钉死版本的 Wine（默认 keainie-wine-cx26.3.0-k5，连同它依赖的 Gcenx 构建共约 252 MB）并核对 sha256。命令：keainie runtime install
+  ✓ display-dpi    环境的 Retina、DPI 设置和主屏匹配
+  ! graphics-dxmt  没有支持 DXMT 的运行时：D3D10/11 游戏只能用 wined3d，基本跑不起来
+      → 可以自动处理：装 Keainie 从 CrossOver LGPL 源码自建的 Wine（预编译版，连同依赖的 Gcenx 构建共约 251 MB，核对 sha256）。命令：keainie runtime install keainie-wine-cx26.3.0-k1
+  ✓ media          还没有能用的运行时，先装运行时
+  ✓ disk           剩余磁盘 64 GB
+  ✓ cpu-memory     8 个性能核 + 4 个效率核，内存 32 GB
+  ✓ gpu            显卡 Apple M2 Max，30 核，Metal 4，代号 G14X
+结论：还不能用（1 项必需条件没通过）
+
+## 运行时
+（没有运行时）
+
+## 环境
+- demo：运行时 fixture，图形 auto，同步 auto，Retina 开（下次启动时写入），DPI 192（下次启动时写入），外壳 关（已写入），手柄 XInput（下次启动时写入），AVX 不声明，设置版本 0，Windows 用户名 运行时默认
+
+## 最近的日志
+（没有日志）

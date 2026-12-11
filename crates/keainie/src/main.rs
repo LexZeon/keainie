@@ -140,20 +140,8 @@ fn event_line(kind: &str, fields: serde_json::Value) -> String {
 }
 
 fn diagnose_options(rest: &[&str]) -> Result<(Option<std::path::PathBuf>, bool)> {
-    let mut out = None;
-    let mut explain = false;
-    let mut args = rest.iter().copied();
-    while let Some(arg) = args.next() {
-        match arg {
-            "--explain" => explain = true,
-            "--out" => {
-                let path = args.next().filter(|p| *p != "--explain").context("--out 后面要跟文件路径")?;
-                out.get_or_insert_with(|| std::path::PathBuf::from(path));
-            }
-            _ => bail!("diagnose 不认识 {arg}（只有 --out <文件>、--explain、--json）"),
-        }
-    }
-    Ok((out, explain))
+    let opts = Options::parse(rest, &["--out"], &["--explain"])?;
+    Ok((opts.value("--out").map(std::path::PathBuf::from), opts.has("--explain")))
 }
 
 fn real_main() -> Result<ExitCode> {
@@ -266,7 +254,7 @@ fn real_main() -> Result<ExitCode> {
             }
             Ok(ExitCode::SUCCESS)
         }
-        ["runtime", "install", rest @ ..] => {
+        ["runtime", "install", rest @ ..] if rest.len() <= 1 => {
             let id = rest.first().copied().unwrap_or(keainie_wine::pins::DEFAULT);
             let pin = keainie_wine::pins::find(id)
                 .with_context(|| format!("没有叫 {id} 的运行时，运行 keainie runtime available 查看"))?;
@@ -278,8 +266,9 @@ fn real_main() -> Result<ExitCode> {
             report_install(pin.id, &outcome, json);
             Ok(ExitCode::SUCCESS)
         }
-        ["runtime", "remove", id, rest @ ..] if rest.iter().all(|a| *a == "--force") => {
-            let dir = keainie_wine::install::remove(&home, id, rest.contains(&"--force"))?;
+        ["runtime", "remove", id, rest @ ..] => {
+            let opts = Options::parse(rest, &[], &["--force"])?;
+            let dir = keainie_wine::install::remove(&home, id, opts.has("--force"))?;
             if json {
                 println!("{}", serde_json::json!({ "id": id, "state": "trashed", "dir": dir }));
             } else {
@@ -320,15 +309,14 @@ fn real_main() -> Result<ExitCode> {
             Ok(ExitCode::SUCCESS)
         }
         ["env", "set", name, rest @ ..] => {
+            let EnvArgs { mut changes, force, .. } = EnvArgs::parse(rest, false)?;
+            if changes.is_empty() {
+                bail!("env set 至少要指定一个设置，运行 keainie help 查看选项");
+            }
             let dir = home.env_dir(name)?;
             let mut cfg = EnvConfig::load(&dir).with_context(|| format!("没有环境 {name}"))?;
-            let graphics = match opt(rest, "--graphics")? {
-                Some(g) => Some(GraphicsBackend::parse(g).with_context(|| format!("不认识的图形后端 {g}"))?),
-                None => None,
-            };
             // 运行时必须已经装好、在这台机器上能用；不能用就报错，不改配置。
-            let force = rest.contains(&"--force");
-            let runtime = match opt(rest, "--runtime")? {
+            let runtime = match changes.runtime {
                 Some(id) => {
                     let rt = pick_runtime(&home, Some(id))?;
                     if id != cfg.runtime {
@@ -343,22 +331,8 @@ fn real_main() -> Result<ExitCode> {
                 }
                 None => None,
             };
-            let want = EnvChanges {
-                graphics,
-                runtime: runtime.as_deref(),
-                avx: avx_opt(rest)?,
-                retina: on_off(rest, "--retina")?,
-                dpi: opt(rest, "--dpi")?.map(keainie_core::env::parse_dpi).transpose()?,
-                shell: on_off(rest, "--shell")?,
-                gamepad_raw: gamepad_opt(rest)?,
-                option_alt: on_off(rest, "--option-alt")?,
-                command_ctrl: on_off(rest, "--command-ctrl")?,
-            };
-            if want.is_empty() {
-                bail!(
-                    "要给 --graphics <后端>、--runtime <id>、--avx on|off、--retina on|off、--dpi <96～480>、--shell on|off、--gamepad xinput|raw、--option-alt on|off 或 --command-ctrl on|off"
-                );
-            }
+            changes.runtime = runtime.as_deref();
+            let want = changes;
             // 换运行时或 AVX 设置前等旧的 wineserver 退出：程序结束后它还会留几秒。
             // - 换运行时：这时启动的程序会连到旧的服务端（实测同一个 Wine 慢约 3%；版本不同时直接报协议不匹配）。
             // - 换 AVX：IsProcessorFeaturePresent 和异常时保存哪些寄存器（XState）由会话里第一个进程填写，
@@ -419,14 +393,15 @@ fn real_main() -> Result<ExitCode> {
             }
             Ok(ExitCode::SUCCESS)
         }
-        ["env", "share", name, folder, rest @ ..] if rest.len() <= 1 => {
+        ["env", "share", name, folder, rest @ ..] => {
+            let drive = Options::optional_positional(rest)?;
             let user = std::env::var_os("HOME").filter(|v| !v.is_empty()).context("无法确定 Mac 用户主目录")?;
             let change = keainie_core::share::share(
                 &home,
                 std::path::Path::new(&user),
                 name,
                 std::path::Path::new(folder),
-                rest.first().copied(),
+                drive,
             )?;
             if json {
                 println!("{}", serde_json::to_string(&change)?);
@@ -435,7 +410,8 @@ fn real_main() -> Result<ExitCode> {
             }
             Ok(ExitCode::SUCCESS)
         }
-        ["env", "unshare", name, drive] => {
+        ["env", "unshare", name, rest @ ..] => {
+            let drive = Options::optional_positional(rest)?.context("env unshare 需要一个盘符，例如 S:")?;
             let change = keainie_core::share::unshare(&home, name, drive)?;
             if json {
                 println!("{}", serde_json::to_string(&change)?);
@@ -447,7 +423,8 @@ fn real_main() -> Result<ExitCode> {
             Ok(ExitCode::SUCCESS)
         }
         ["env", "delete", name, rest @ ..] => {
-            let state = env_delete(&home, name, rest.contains(&"--force"))?;
+            let opts = Options::parse(rest, &[], &["--force"])?;
+            let state = env_delete(&home, name, opts.has("--force"))?;
             if json {
                 println!("{}", serde_json::json!({ "name": name, "state": state }));
             } else if state == "absent" {
@@ -507,14 +484,7 @@ fn real_main() -> Result<ExitCode> {
             Ok(ExitCode::SUCCESS)
         }
         ["launcher", "create", env, program, rest @ ..] => {
-            let mut i = 0;
-            while i < rest.len() {
-                if rest[i] != "--name" {
-                    bail!("launcher create 不认识 {}（只有 --name <名字>、--json）", rest[i]);
-                }
-                i += 2;
-            }
-            let name = opt(rest, "--name")?;
+            let name = Options::parse(rest, &["--name"], &[])?.value("--name");
             let keainie = std::env::current_exe()?.canonicalize()?;
             let l =
                 launcher::create(&home, &launcher::dir()?, &launcher::Target::program(env, program), name, &keainie)?;
@@ -531,13 +501,7 @@ fn real_main() -> Result<ExitCode> {
             Ok(ExitCode::SUCCESS)
         }
         ["steam", "sync", env, rest @ ..] => {
-            let mut dry_run = false;
-            for a in rest {
-                match *a {
-                    "--dry-run" => dry_run = true,
-                    other => bail!("steam sync 不认识 {other}（只有 --dry-run、--json）"),
-                }
-            }
+            let dry_run = Options::parse(rest, &[], &["--dry-run"])?.has("--dry-run");
             let keainie = std::env::current_exe()?.canonicalize()?;
             let r = steam::sync(&home, env, &launcher::dir()?, &keainie, dry_run, false)?;
             if json {
@@ -610,34 +574,26 @@ fn real_main() -> Result<ExitCode> {
             Ok(ExitCode::SUCCESS)
         }
         ["open", path, rest @ ..] => {
-            let mut create_launcher = false;
-            let (mut dry_run, mut no_launch, mut yes, mut env_name, mut expect) = (false, false, false, None, None);
-            let mut it = rest.iter();
-            while let Some(a) = it.next() {
-                match *a {
-                    "--dry-run" => dry_run = true,
-                    "--no-launch" => no_launch = true,
-                    "--create-launcher" => create_launcher = true,
-                    "--yes" => yes = true,
-                    "--env" => env_name = Some(*it.next().context("--env 后面要跟环境名")?),
-                    "--expect-sha256" => {
-                        let v = *it.next().context("--expect-sha256 后面要跟预览给出的 sha256")?;
-                        if !keainie_core::sha256::is_hex(v) {
-                            bail!("--expect-sha256 要 64 位十六进制：{v}");
-                        }
-                        expect = Some(v.to_ascii_lowercase());
-                    }
-                    bad => bail!(
-                        "open 不认识 {bad}（只有 --dry-run、--no-launch、--create-launcher、--json，.reg 还有 --env <环境>、--yes、--expect-sha256 <值>）"
-                    ),
-                }
+            let opts = Options::parse(
+                rest,
+                &["--env", "--expect-sha256"],
+                &["--dry-run", "--no-launch", "--yes", "--create-launcher"],
+            )?;
+            let create_launcher = opts.has("--create-launcher");
+            let (dry_run, no_launch, yes) = (opts.has("--dry-run"), opts.has("--no-launch"), opts.has("--yes"));
+            let env_name = opts.value("--env");
+            let expect = opts.value("--expect-sha256").map(str::to_ascii_lowercase);
+            if expect.as_ref().is_some_and(|v| !keainie_core::sha256::is_hex(v)) {
+                bail!("--expect-sha256 要 64 位十六进制");
             }
             let is_reg = open::kind_of(std::path::Path::new(path)).ok() == Some(open::Kind::Reg);
             if (yes || expect.is_some()) && !is_reg {
                 bail!("--yes、--expect-sha256 只用于 .reg");
             }
             if json && !dry_run && !no_launch && !(is_reg && yes) {
-                bail!("open --json 要和 --dry-run 或 --no-launch 一起用：准备好环境以后再用 keainie run 启动（MCP 的 open 工具就是这样做的）");
+                bail!(
+                    "open --json 要和 --dry-run 或 --no-launch 一起用：准备好环境以后再用 keainie run 启动（MCP 的 open 工具就是这样做的）"
+                );
             }
             let mut plan = open::plan(&home, std::path::Path::new(path), !dry_run, env_name)?;
             if !json {
@@ -708,18 +664,54 @@ fn report_install(id: &str, outcome: &keainie_wine::install::Outcome, json: bool
     }
 }
 
-/// 取 `--key value` 形式的选项。
-/// `--avx on|off` 的值。
-fn avx_opt(rest: &[&str]) -> Result<Option<bool>> {
-    on_off(rest, "--avx")
-}
+/// 子命令自己的选项。取值前先读完整个参数表，漏项或重复值不能悄悄变成有效配置。
+struct Options<'a>(std::collections::BTreeMap<&'a str, Option<&'a str>>);
 
-fn on_off(rest: &[&str], key: &str) -> Result<Option<bool>> {
-    match opt(rest, key)? {
-        Some("on") => Ok(Some(true)),
-        Some("off") => Ok(Some(false)),
-        Some(v) => bail!("{key} 只能是 on 或 off，不是 {v}"),
-        None => Ok(None),
+impl<'a> Options<'a> {
+    fn parse(words: &[&'a str], valued: &[&str], flags: &[&str]) -> Result<Self> {
+        let mut options = std::collections::BTreeMap::new();
+        let mut words = words.iter().copied();
+        while let Some(key) = words.next() {
+            if flags.contains(&key) {
+                options.insert(key, None);
+            } else if valued.contains(&key) {
+                let value = words
+                    .next()
+                    .filter(|v| !valued.contains(v) && !flags.contains(v))
+                    .with_context(|| format!("{key} 后面要跟一个值"))?;
+                if options.insert(key, Some(value)).is_some() {
+                    bail!("{key} 只能指定一次");
+                }
+            } else {
+                bail!("不认识的参数 {key}");
+            }
+        }
+        Ok(Self(options))
+    }
+
+    /// share/unshare 的盘符是位置参数。多余的词和未知开关沿用子命令的选项检查。
+    fn optional_positional(words: &[&'a str]) -> Result<Option<&'a str>> {
+        let (value, rest) = match words.split_first() {
+            Some((&word, rest)) if !word.starts_with("--") => (Some(word), rest),
+            _ => (None, words),
+        };
+        Self::parse(rest, &[], &[])?;
+        Ok(value)
+    }
+
+    fn has(&self, key: &str) -> bool {
+        self.0.contains_key(key)
+    }
+    fn value(&self, key: &str) -> Option<&'a str> {
+        self.0.get(key).copied().flatten()
+    }
+    fn on_off(&self, key: &str) -> Result<Option<bool>> {
+        match self.value(key) {
+            Some("on") => Ok(Some(true)),
+            Some("off") => Ok(Some(false)),
+            Some(v) => bail!("{key} 只能是 on 或 off，不是 {v}"),
+            None => Ok(None),
+        }
     }
 }
 
@@ -871,20 +863,47 @@ fn apply_env_set(cfg: &mut EnvConfig, want: &EnvChanges) -> Vec<&'static str> {
     changed
 }
 
-/// `--gamepad xinput|raw`：xinput（默认）把 PlayStation 手柄映射成 XInput 手柄，raw 照原样交给游戏（ADR 0086）。
-fn gamepad_opt(rest: &[&str]) -> Result<Option<bool>> {
-    match opt(rest, "--gamepad")? {
-        Some("xinput") => Ok(Some(false)),
-        Some("raw") => Ok(Some(true)),
-        Some(v) => bail!("--gamepad 只能是 xinput 或 raw，不是 {v}"),
-        None => Ok(None),
-    }
+struct EnvArgs<'a> {
+    changes: EnvChanges<'a>,
+    force: bool,
+    username: Option<String>,
 }
 
-fn opt<'a>(rest: &[&'a str], key: &str) -> Result<Option<&'a str>> {
-    match rest.iter().position(|a| *a == key) {
-        None => Ok(None),
-        Some(i) => rest.get(i + 1).copied().map(Some).with_context(|| format!("{key} 后面要跟一个值")),
+impl<'a> EnvArgs<'a> {
+    fn parse(words: &[&'a str], create: bool) -> Result<Self> {
+        let mut valued = vec!["--graphics", "--runtime", "--avx", "--retina", "--dpi", "--shell"];
+        let flags: &[&str] = if create {
+            valued.push("--username");
+            &[]
+        } else {
+            valued.extend(["--gamepad", "--option-alt", "--command-ctrl"]);
+            &["--force"]
+        };
+        let opts = Options::parse(words, &valued, flags)?;
+        let changes = EnvChanges {
+            graphics: opts
+                .value("--graphics")
+                .map(|g| GraphicsBackend::parse(g).with_context(|| format!("不认识的图形后端 {g}")))
+                .transpose()?,
+            runtime: opts.value("--runtime"),
+            avx: opts.on_off("--avx")?,
+            retina: opts.on_off("--retina")?,
+            dpi: opts.value("--dpi").map(env::parse_dpi).transpose()?,
+            shell: opts.on_off("--shell")?,
+            option_alt: opts.on_off("--option-alt")?,
+            command_ctrl: opts.on_off("--command-ctrl")?,
+            gamepad_raw: match opts.value("--gamepad") {
+                Some("xinput") => Some(false),
+                Some("raw") => Some(true),
+                Some(v) => bail!("--gamepad 只能是 xinput 或 raw，不是 {v}"),
+                None => None,
+            },
+        };
+        Ok(Self {
+            changes,
+            force: opts.has("--force"),
+            username: opts.value("--username").map(env::parse_username).transpose()?,
+        })
     }
 }
 
@@ -922,34 +941,20 @@ fn create_env(
     rest: &[&str],
     opened_from: Option<std::path::PathBuf>,
 ) -> Result<Option<String>> {
+    let EnvArgs { changes, username, .. } = EnvArgs::parse(rest, true)?;
     home.ensure()?;
     let dir = home.env_dir(name)?;
     if dir.join(env::CONFIG_FILE).exists() {
         return Ok(None);
     }
-    let rt = pick_runtime(home, opt(rest, "--runtime")?)?;
+    let rt = pick_runtime(home, changes.runtime)?;
     let mut cfg = EnvConfig::new(name, &rt.info().id)?;
     cfg.opened_from = opened_from;
-    if let Some(g) = opt(rest, "--graphics")? {
-        cfg.graphics = GraphicsBackend::parse(g).with_context(|| format!("不认识的图形后端 {g}"))?;
-    }
-    if let Some(a) = avx_opt(rest)? {
-        cfg.advertise_avx = a;
-    }
-    // Retina 和 DPI 按主屏定（ADR 0036）；用户给了的照用户的
+    // Retina 和 DPI 按主屏定（ADR 0036）；用户给了的照用户的。
     (cfg.retina, cfg.dpi) = keainie_core::display::new_env_defaults(keainie_core::display::main_display_scale());
-    if let Some(r) = on_off(rest, "--retina")? {
-        cfg.retina = r;
-    }
-    if let Some(s) = on_off(rest, "--shell")? {
-        cfg.shell = s;
-    }
-    if let Some(d) = opt(rest, "--dpi")? {
-        cfg.dpi = keainie_core::env::parse_dpi(d)?;
-    }
+    let changes = EnvChanges { runtime: None, ..changes };
+    apply_env_set(&mut cfg, &changes);
     check_shell(&rt, &cfg)?;
-    // Windows 用户名：运行时支持时用中性的名字（或者用户给的），不支持就是运行时默认的 crossover（ADR 0039）
-    let username = opt(rest, "--username")?.map(env::parse_username).transpose()?;
     if rt.info().features.user_name {
         cfg.username = Some(username.unwrap_or_else(|| env::NEW_ENV_USERNAME.to_string()));
     } else if username.is_some() {
@@ -1251,6 +1256,81 @@ mod tests {
     }
 
     #[test]
+    fn path_options_preserve_their_value() {
+        for (key, value) in [("--out", "报告 1.txt"), ("--name", "--demo")] {
+            let opts = Options::parse(&[key, value], &[key], &[]).unwrap();
+            assert_eq!(opts.value(key), Some(value));
+            assert!(Options::parse(&[key], &[key], &[]).is_err());
+        }
+        let a: Vec<String> =
+            ["run", "game", "program", "--", "", "有 空格", "--json", "--", "--events"].map(String::from).to_vec();
+        let p = Parsed::new(&a);
+        assert_eq!(p.rest.unwrap(), ["", "有 空格", "--json", "--", "--events"]);
+        assert!(!p.json && !p.events);
+    }
+
+    #[test]
+    fn env_option_values_and_combinations() {
+        let both = [
+            "--runtime",
+            "demo",
+            "--graphics",
+            "dxmt",
+            "--avx",
+            "on",
+            "--retina",
+            "off",
+            "--dpi",
+            "192",
+            "--shell",
+            "off",
+        ];
+        for create in [true, false] {
+            let mut args = both.to_vec();
+            args.extend_from_slice(if create {
+                &["--username", "玩家"][..]
+            } else {
+                &["--force", "--gamepad", "raw", "--option-alt", "on", "--command-ctrl", "off"][..]
+            });
+            let options = EnvArgs::parse(&args, create).unwrap();
+            assert_eq!(options.changes.runtime, Some("demo"));
+            assert_eq!(options.changes.graphics, Some(GraphicsBackend::Dxmt));
+            assert_eq!(
+                (options.changes.avx, options.changes.retina, options.changes.dpi, options.changes.shell),
+                (Some(true), Some(false), Some(192), Some(false))
+            );
+            assert_eq!((options.username.as_deref(), options.force), (create.then_some("玩家"), !create));
+            assert_eq!(options.changes.gamepad_raw, (!create).then_some(true));
+            assert_eq!(options.changes.option_alt, (!create).then_some(true));
+            assert_eq!(options.changes.command_ctrl, (!create).then_some(false));
+        }
+        for args in [
+            &["--dpi"][..],
+            &["--dpi", "--force"],
+            &["--dpi", "95"],
+            &["--dpi", "481"],
+            &["--dpi", "200px"],
+            &["--graphics", "bad"],
+            &["--avx", "yes"],
+            &["--retina", "auto"],
+            &["--shell", "true"],
+            &["--gamepad", "x"],
+            &["--avx", "on", "--avx", "off"],
+            &["--dpi", "96", "stray"],
+            &["--username", "user"],
+        ] {
+            assert!(EnvArgs::parse(args, false).is_err(), "{args:?}");
+        }
+        assert!(EnvArgs::parse(&["--username", "a/b"], true).is_err());
+        assert!(EnvArgs::parse(&["--gamepad", "raw"], true).is_err());
+        assert!(EnvArgs::parse(&["--force"], true).is_err());
+        for dpi in ["96", "480"] {
+            assert!(EnvArgs::parse(&["--dpi", dpi], false).is_ok());
+        }
+        assert!(EnvArgs::parse(&["--runtime", "demo", "--force", "--force"], false).unwrap().force);
+    }
+
+    #[test]
     fn double_dash_ends_keainie_options() {
         let s = |v: &[&str]| v.iter().map(|a| a.to_string()).collect::<Vec<_>>();
         // 没有 --：--json 在哪儿都是 keainie 自己的
@@ -1420,9 +1500,9 @@ mod tests {
             vec!["gamepad"]
         );
         assert!(cfg.gamepad_raw);
-        assert_eq!(gamepad_opt(&["--gamepad", "raw"]).unwrap(), Some(true));
-        assert_eq!(gamepad_opt(&["--gamepad", "xinput"]).unwrap(), Some(false));
-        assert!(gamepad_opt(&["--gamepad", "ps"]).is_err());
+        assert_eq!(EnvArgs::parse(&["--gamepad", "raw"], false).unwrap().changes.gamepad_raw, Some(true));
+        assert_eq!(EnvArgs::parse(&["--gamepad", "xinput"], false).unwrap().changes.gamepad_raw, Some(false));
+        assert!(EnvArgs::parse(&["--gamepad", "ps"], false).is_err());
         assert!(EnvChanges::default().is_empty());
     }
 }
