@@ -308,8 +308,12 @@ impl Runtime for WineRuntime {
         };
         // 运行时带齐 Mono（.NET）和 Gecko（网页控件）时，初始化会顺便装好它们（多花约 10 秒）；
         // 缺了就禁用对应的 DLL，否则 Wine 会弹窗问要不要下载，卡住自动化。见 launch_env。
+        // 不带 --init：新环境里第一个程序启动时，Wine 自己会先跑一次 `wineboot --init` 建好环境、启动服务管理器
+        // （ntdll 的 run_wineboot）。再明确要 --init 的话，第二个 wineboot 会不管已经在运行的那个，再启动一个
+        // services.exe；两个服务管理器同时接请求，服务的启动确认会送到另一个那里，后面的程序启动 RPC 服务要等 40 秒
+        // 超时（B20，docs/research/mono-gecko.md）。
         let mut boot = self.command(home, cfg)?;
-        boot.args(["wineboot", "--init"]);
+        boot.arg("wineboot");
         to_log(&mut boot)?;
         run_to_end(&mut boot, Duration::from_secs(300))
             .with_context(|| format!("wineboot 初始化环境失败，日志：{}", log_path.display()))?;
@@ -323,13 +327,7 @@ impl Runtime for WineRuntime {
         .context("写入 Retina 设置失败")?;
         cfg.prefix_rev = 0;
         self.apply_settings(home, cfg, &log_path, true)?;
-        // 初始化留下的后台进程（桌面、服务等）还要约 7 秒才退出。Keainie Wine（CrossOver 系）上，新程序在这段时间里
-        // 启动的话，RPC 服务起不来，第一次用网页控件要多等 40 秒（docs/research/mono-gecko.md）。等它们退干净再返回。
-        let env_dir = home.env_dir(&cfg.name)?;
-        let mut wait = Command::new(self.info.entry.with_file_name("wineserver"));
-        wait.env("WINEPREFIX", EnvConfig::prefix_dir(&env_dir)).arg("-w");
-        to_log(&mut wait)?;
-        run_to_end(&mut wait, Duration::from_secs(120)).context("等待初始化的后台进程退出失败")?;
+        // 不用等初始化留下的后台进程退出：只有一个服务管理器时，接着运行程序不会撞上 RPC 服务的超时。
         Ok(())
     }
 

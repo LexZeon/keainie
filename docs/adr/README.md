@@ -32,3 +32,4 @@
 | [0026](0026-avx-off-by-default.md) | 新环境默认不声明 AVX（.NET 浮点在 Rosetta 下慢 44%）；要求 AVX 的程序用 --avx on | 已采纳 |
 | [0027](0027-gstreamer-component.md) | 音视频解码：GStreamer 官方 macOS 包做成组件，解开不安装（不要密码） | 已采纳 |
 | [0028](0028-download-cache.md) | 下载缓存：装好就删下载包，另加 cache clean | 已采纳 |
+| [0029](0029-plain-wineboot-init.md) | 新环境用不带参数的 wineboot 初始化，不再等会话结束 | 已采纳 |

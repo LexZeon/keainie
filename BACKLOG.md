@@ -10,7 +10,6 @@
 | B18 | 为原生 ARM64 做准备：跟踪上游 Wine ARM64 macOS 和 FEX，CrossOver 27 源码一发布就评估（运行时已经记录架构；DXMT 还没有 ARM64 版） | 4 | 3 | — | 等待（上游、CrossOver 27、entitlement，见 NEEDS_YOU） |
 | B16 | 出图：轻负载时窗口模式被限在约 120 fps（主屏 280 Hz）。查全屏、游戏模式、CAMetalLayer 设置（重负载减半的原因已查明，见 B22） | 3 | 3 | 1.0 | 待做 |
 | B9a | Keainie Wine 带上 winegstreamer：本机构建已验证（MP4/WMV 64/32 位全过）；等 CI 发布 k3，钉成默认，发布包复测（ADR 0027） | 4 | 1 | 4.0 | 进行中（等 CI） |
-| B20 | 查清 Keainie Wine 在会话收尾时 RpcSs 起不来的根本原因（初始化后马上运行要多等 40 秒；现在靠 env create 等 wineserver 退出绕开）。游戏启动器连着启动游戏时可能也会撞上 | 2 | 2 | 1.0 | 待做 |
 | B11 | CI 冒烟：在 CI 上用 Keainie Wine 跑 `cmd` 和探针 | 2 | 2 | 1.0 | 待做 |
 | B6 | 依赖库从源码构建，不再借用官方构建的 dylib | 3 | 4 | 0.8 | 待做 |
 | B12 | M3 启动器 / Steam | — | — | — | 等顾问对 M3/M4/M5 推迟的意见 |
@@ -39,3 +38,4 @@
 - B27 用真实 JIT（.NET 10）测声明 AVX 的代价：标量浮点慢 44%，新环境默认不声明，env create 也能给 --avx（ADR 0026）：0a592ad
 - B9b、B9c GStreamer 组件：component install gstreamer（pkgutil 解开、ditto 只留 x86_64、预建插件索引），启动时自动设环境变量，doctor 加 media 检查：41679a5
 - B28 下载缓存：运行时和组件装好后删掉下载包；加 `keainie cache clean`（本机清出 680 MB）：48b75a4
+- B20 RpcSs 40 秒：根本原因是两个 services.exe；env create 改用不带参数的 wineboot，14～16 秒 → 约 7 秒（ADR 0029）：本轮提交

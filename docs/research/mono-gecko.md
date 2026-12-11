@@ -39,7 +39,7 @@
 - 建完环境等 10 秒再跑，只要 2.5 秒。初始化留下的后台进程（桌面、服务等）还要约 7 秒才退出，新程序在这段时间里启动就会撞上。
   正常运行完一个程序后马上再运行，没有这个问题。
 - 两种收尾办法：主动结束会话（`wineboot --end-session --shutdown`）要 85 秒，不可取；等 wineserver 自然退出（`wineserver -w`）6.8 秒。
-- 做法：`env create` 最后等 wineserver 退出。
+- 做法（已被下面的根本修法取代）：`env create` 最后等 wineserver 退出。
 
 | | 改动前 | 改动后 |
 |---|---|---|
@@ -49,4 +49,29 @@
 | 旧环境第一次运行（补做设置） | — | 多 5～7 秒，只一次 |
 | DXMT D3D11 离屏吞吐量（Keainie Wine，tz1） | 64 位 11803 / 32 位 11281（B15） | 11802 / 10913，RESULT ok |
 
-根本原因（CrossOver 的服务管理在会话收尾时不接受启动服务？）还没查清，记在 BACKLOG B20。
+### 根本原因（B20）：两个服务管理器
+
+带进程创建和服务管理日志（`WINEDEBUG=+timestamp,+pid,+process,+service`）复现：
+
+- `wine wineboot --init` 在新环境上会跑**两次** wineboot。命令行启动的第一个进程，ntdll 先调 `run_wineboot`：
+  环境还没初始化（没有 `__wineboot_event`），就自动启动一个 `wineboot --init`，由它建环境、启动 services.exe。
+  这一个跑完以后，我们要的那个 `wineboot --init` 才真正执行；`--init` 时 wineboot 总会调 `start_services_process`，
+  不管已经有一个在运行，于是又起了一个 services.exe。
+- 两个 services.exe 都在 `\pipe\svcctl` 上接请求。新程序的桌面进程请求启动 RpcSs，落到第一个；它启动 rpcss.exe，
+  rpcss 登记控制通道时却连到了第二个，第一个收不到启动确认，等到超时返回 0x41d（ERROR_SERVICE_REQUEST_TIMEOUT），
+  桌面再试一次又是 40 秒。
+- 只在两个服务管理器都活着时出现：初始化结束后一段时间内启动程序才会撞上；等会话结束（`wineserver -w`）就没事。
+  换运行时后第一次运行（Wine 自动更新环境）、旧环境补做设置（`wineboot -u`）都只启动一个服务管理器，实测各多 5～7 秒，
+  没有 40 秒。
+
+做法：初始化不带 `--init`，只运行不带参数的 `wineboot`（让 ntdll 自动初始化那一次就够了，不带参数的 wineboot
+不启动服务管理器），也不用再等 wineserver 退出。建出来的环境文件数、注册表项数和以前一样（只差两个运行时会自动生成的空键）。
+
+| | 改动前（`--init` + 等退出） | 改动后（`wineboot`） |
+|---|---|---|
+| 初始化后马上用网页控件（k2，直接调 wine） | 41.7～41.8 秒（services.exe 2 个） | 1.6～1.7 秒（1 个） |
+| `env create`（k2，2 次） | 14.2 / 14.2 秒 | 7.2 / 7.3 秒 |
+| `env create`（官方 11.0，2 次） | 16.1 / 15.5 秒 | 7.3 / 7.3 秒 |
+| 建好后第一次用网页控件（k2 / 官方） | 2.8 / 2.3 秒 | 1.7 / 1.3 秒 |
+
+新方法建的环境上 cpu、D3D9、D3D11（32/64 位）、网页控件、.NET、崩溃探针，以及官方运行时上的 MP4/WMV 解码都照常。
