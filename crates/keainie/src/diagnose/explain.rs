@@ -1,6 +1,18 @@
 //! 只认有上下文的固定报错。识别结果只是排查线索，程序也能自行打印同样的文字。
 
 fn without_wine_ids(mut line: &str) -> &str {
+    // +timestamp 在进程号和线程号之前输出秒和三位毫秒。
+    if let Some((stamp, rest)) = line.split_once(':') {
+        if let Some((secs, ms)) = stamp.split_once('.') {
+            if !secs.is_empty()
+                && secs.bytes().all(|c| c.is_ascii_digit())
+                && ms.len() == 3
+                && ms.bytes().all(|c| c.is_ascii_digit())
+            {
+                line = rest;
+            }
+        }
+    }
     // Wine 可在频道名前印线程号，或者进程号和线程号。
     for _ in 0..2 {
         let Some((id, rest)) = line.split_once(':') else { break };
@@ -12,52 +24,79 @@ fn without_wine_ids(mut line: &str) -> &str {
     line
 }
 
+/// 只取 Wine 加载器固定消息的状态字段，保留所报的第一个库加载错误。
+fn load_status(line: &str) -> Option<&str> {
+    if let Some(detail) = line.strip_prefix("err:module:import_dll loading library ") {
+        let (_, cause) = detail.split_once(" (which is needed by ")?;
+        return cause.rsplit_once(") failed (error ")?.1.strip_suffix(").");
+    }
+    if let Some(detail) = line.strip_prefix("err:module:loader_init ") {
+        let subject =
+            detail.strip_prefix("importing dlls for ").or_else(|| detail.strip_prefix("initializing dlls for "))?;
+        return subject.rsplit_once(" failed, status ").map(|(_, status)| status);
+    }
+    if let Some(detail) = line.strip_prefix("wine: failed to create main module for ") {
+        return detail.rsplit_once(", status ").map(|(_, status)| status);
+    }
+    if let Some(detail) = line.strip_prefix("wine: failed to start ") {
+        return detail.rsplit_once(": ").map(|(_, status)| status);
+    }
+    line.strip_prefix("wine: could not load kernel32.dll, status ")
+        .or_else(|| line.strip_prefix("wine: failed to load start.exe: "))
+}
+
 pub(super) fn hint(line: &str) -> Option<&'static str> {
     let text = line.trim().to_ascii_lowercase();
     let line = without_wine_ids(&text);
     if let Some(details) = line.strip_prefix("err:module:import_dll library ") {
-        return (details.contains(".dll") && details.ends_with("not found"))
+        let (library, owner) = details.split_once(" (which is needed by ")?;
+        return (!library.is_empty() && !owner.strip_suffix(") not found")?.is_empty())
             .then_some("找不到需要的 DLL。请在同一环境中用程序的官方安装器执行修复，并查看前面列出的缺失组件。");
     }
-    if line.starts_with("err:module:loader_init ") || line.starts_with("wine: ") {
-        // 仅匹配加载失败行末尾的状态码，文件名或普通输出里的相同数字不算。
-        if line.contains(" failed") || line.starts_with("wine: could not load ") {
-            let code = line.split_ascii_whitespace().next_back()?.trim_end_matches('.').trim_start_matches("0x");
-            match code {
-                "c0000135" => return Some("加载程序时缺少 DLL（C0000135）。请往前找第一条缺库日志，再修复对应组件。"),
-                "c000007b" => {
-                    return Some(
-                        "程序或依赖库的映像格式不合适（C000007B）。请用 inspect 查看程序架构，并核对安装的组件位数。",
-                    )
-                }
-                "c0000139" => {
-                    return Some("库里找不到程序需要的入口点（C0000139）。请核对组件版本，并用程序的官方安装器修复。")
-                }
-                "c0000142" => return Some("依赖库初始化失败（C0000142）。请先查看这行之前的第一条加载错误。"),
-                _ => {}
+    if let Some(status) = load_status(line) {
+        return match status.strip_prefix("0x").unwrap_or(status) {
+            "c0000135" => Some(
+                "依赖库未能加载（C0000135）。可能缺少 DLL，也可能是先前的加载错误汇总到了这里。请先找第一条库加载日志。",
+            ),
+            "c000007b" => {
+                Some("程序或依赖库的映像格式不合适（C000007B）。请用 inspect 查看程序架构，并核对安装的组件位数。")
             }
-        }
+            "c0000139" => Some("库里找不到程序需要的入口点（C0000139）。请核对组件版本，并用程序的官方安装器修复。"),
+            "c0000142" => Some("依赖库初始化失败（C0000142）。请先查看这行之前的第一条加载错误。"),
+            _ => None,
+        };
     }
     if line == "initdriver failed: error [4,1114,0]" {
-        return Some("驱动初始化失败（1114）。请核对程序所需驱动是否受 Wine 支持。");
+        return Some("程序日志报告驱动初始化失败（1114）。单看这一行无法确定涉及哪个驱动或初始化失败的原因。");
     }
     if let Some(driver) = line.strip_prefix("err:ntoskrnl:zwloaddriver failed to create driver ") {
-        let (path, _) = driver.strip_prefix("l\"")?.split_once('"')?;
+        let (path, status) = driver.strip_prefix("l\"")?.split_once("\": ")?;
+        if status.len() != 8 || !status.bytes().all(|c| c.is_ascii_hexdigit()) {
+            return None;
+        }
         if path.rsplit('\\').filter(|p| !p.is_empty()).take(2).eq(["winebth", "services"]) {
             return Some("Wine 的蓝牙驱动没有启动。不需要蓝牙的程序通常可以忽略这一条，继续看后续报错。");
         }
     }
-    if line.starts_with("wine: call from ") && line.contains(" to unimplemented function ") {
+    if (line.starts_with("wine: call from ")
+        && line.contains(" to unimplemented function ")
+        && line.ends_with(", aborting"))
+        || (line.starts_with("wine: unimplemented function ") && line.contains(" called at address "))
+    {
         return Some("程序调用了当前 Wine 尚未实现的接口。请记下接口名和运行时版本，向维护者反馈兼容性问题。");
     }
     if line.starts_with("wine: unhandled page fault ") {
-        return Some("程序访问内存时异常退出。请保留相邻的调用栈和程序版本，供维护者定位。");
+        return Some("程序访问内存时发生异常。请保留相邻的调用栈、程序版本和后续调试输出，供维护者定位。");
     }
     if line.starts_with("err:winediag:nodrv_createwindow ") && line.contains("no driver could be loaded") {
-        return Some("Wine 没能加载创建窗口所需的显示驱动。请在 Mac 的图形桌面中启动，并查看 doctor 的运行时检查。");
+        return Some(
+            "Wine 没能加载创建窗口所需的显示驱动。请查看下一行的驱动错误和 doctor 的运行时检查，确认当前在 Mac 图形桌面中。",
+        );
     }
     if line.starts_with("err:ole:com_get_class_object class ") && line.ends_with(" not registered") {
-        return Some("程序需要的 COM 组件尚未注册。请在同一环境用官方安装器修复相应组件。");
+        return Some(
+            "本次查询没有找到所需 COM 组件的注册信息。Wine 可能继续尝试其他方式。若程序确实失败，请在同一环境用官方安装器修复相应组件。",
+        );
     }
     None
 }
@@ -80,7 +119,7 @@ mod tests {
         "找不到需要的 DLL"
     );
     case!(missing_dependency, "wine: could not load kernel32.dll, status c0000135", "缺少 DLL");
-    case!(bad_image, "wine: failed to open demo.exe: c000007b", "映像格式");
+    case!(bad_image, "wine: failed to start demo.exe: c000007b", "映像格式");
     case!(
         missing_entry,
         "0024:err:module:loader_init Importing dlls for app.exe failed, status c0000139",
@@ -114,6 +153,33 @@ mod tests {
         "显示驱动"
     );
     case!(com_class, "0030:err:ole:com_get_class_object class {EXAMPLE} not registered", "COM 组件");
+
+    #[test]
+    fn wine_loader_messages_keep_the_first_error_and_its_context() {
+        let detailed = r#"0124:err:module:import_dll Loading library example.dll (which is needed by L"demo.exe") failed (error c000007b)."#;
+        assert!(hint(detailed).is_some_and(|h| h.contains("映像格式")));
+        assert_eq!(hint(&format!("  1.023:0008:{detailed}")), hint(detailed));
+        let summary = r#"0124:err:module:loader_init Importing dlls for L"demo.exe" failed, status c0000135"#;
+        assert!(hint(summary).is_some_and(|h| h.contains("先前的加载错误")));
+        assert!(hint("wine: failed to start L\"demo.exe\": c000007b").is_some());
+        assert_eq!(hint("wine: unrelated operation failed c000007b"), None);
+        assert_eq!(hint("wine: failed to open demo.exe: c000007b"), None);
+        assert_eq!(hint("err:module:import_dll Library example.dll notes: not found"), None);
+    }
+
+    #[test]
+    fn debug_output_reports_observations_without_inventing_a_cause() {
+        assert!(hint("wine: Unimplemented function example.dll.Draw called at address 00000000 (thread 0124), starting debugger...").is_some());
+        assert!(
+            hint("wine: Unhandled page fault at address 00000000 (thread 0004), starting debugger...")
+                .is_some_and(|h| !h.contains("异常退出"))
+        );
+        assert!(hint("initDriver Failed: Error [4,1114,0]").is_some_and(|h| h.contains("程序日志")));
+        assert!(
+            hint("err:ole:com_get_class_object class {00000000-0000-0000-0000-000000000001} not registered")
+                .is_some_and(|h| h.contains("本次查询"))
+        );
+    }
 
     #[test]
     fn ordinary_mentions_are_not_diagnoses() {
