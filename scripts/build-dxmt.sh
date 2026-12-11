@@ -65,7 +65,7 @@ llvm="$work/llvm-install"
 llvm_stamp="$LLVM_SHA macos-$MACOSX_DEPLOYMENT_TARGET"
 if [ ! -f "$llvm/lib/libLLVMCore.a" ] || [ "$(cat "$llvm/.keainie-stamp" 2>/dev/null)" != "$llvm_stamp" ]; then
     rm -rf -- "$work/llvm-build" "$llvm"
-    log "构建 LLVM $LLVM_TAG（x86_64，只要库）"
+    log "构建 LLVM ${LLVM_TAG}（x86_64，只要库）"
     fetch_pinned "$work/llvm-src" https://github.com/llvm/llvm-project.git "$LLVM_SHA"
     cmake -B "$work/llvm-build" -S "$work/llvm-src/llvm" -G Ninja \
         -DCMAKE_INSTALL_PREFIX="$llvm" \
@@ -144,7 +144,7 @@ OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
 TXT
 {
     echo "Keainie DXMT $DXMT_VERSION-$KEAINIE_REV"
-    echo "源码：https://github.com/3Shain/dxmt 提交 $DXMT_SHA（$DXMT_VERSION）"
+    echo "源码：https://github.com/3Shain/dxmt 提交 ${DXMT_SHA}（${DXMT_VERSION}）"
     echo "补丁：https://github.com/LexZeon/keainie/tree/main/patches/dxmt"
     for p in "$here"/patches/dxmt/*.patch; do echo "  $(basename "$p")"; done
     echo "许可证：LGPL-2.1-or-later（见 LICENSE、COPYING.LIB）"

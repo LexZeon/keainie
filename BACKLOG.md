@@ -6,7 +6,7 @@
 | 编号 | 项 | 收益 | 工作量 | 比值 | 状态 |
 |---|---|---|---|---|---|
 | B22 | 发布自建 DXMT：GitHub Actions 上跑 scripts/build-dxmt.sh（LLVM 缓存；Wine 构建目录复用 wine.yml 的产物），发布 keainie-dxmt-v0.81-k1 到本仓库并钉进 components 设为默认；用 CI 的产物再跑一遍 bgfx 和探针 | 5 | 2 | 2.5 | 待做（本机构建和实测已完成） |
-| B23 | Keainie Wine 的最低系统版本没生效：build-wine.sh 写 13.0，发布版实际 15.0、本机构建 27.2；让编译和链接都带上 MACOSX_DEPLOYMENT_TARGET，和 DXMT 一起定为 15.0 | 2 | 2 | 1.0 | 待做 |
+| B23 | 下次重新发布 Keainie Wine 时一起修：① 最低系统版本没生效（build-wine.sh 写 13.0，只在 configure 时设了 MACOSX_DEPLOYMENT_TARGET；发布版实际 15.0、本机构建 27.2），统一定为 15.0 并让编译、链接都带上；② 发布包 SOURCE.txt 里的提交号是乱码（wine.yml 的 `$GITHUB_SHA）` 被 bash 3.2 当成变量名，已改成 `${GITHUB_SHA}`） | 2 | 2 | 1.0 | 待做 |
 | B21 | 32 位 x87 浮点在 Rosetta 下慢 8 倍（bgfx N=40：x87 79.8 对 SSE 623.5 fps）：查有没有缓解办法（Rosetta 的设置；以后 FEX 的 x87 降精度模式，和 B18 一起看），在文档里告诉用户 | 4 | 3 | 1.3 | 待做 |
 | B19 | macOS 28 测试版（预计 2027 年 6 月）出来后，实测 x86_64 Keainie Wine 还能不能跑，弄清「老游戏」例外怎么界定 | 5 | 1 | — | 等 2027 年 6 月 |
 | B18 | 为原生 ARM64 做准备：运行时记录架构，DXMT 按架构选 `aarch64-*` 目录；跟踪上游 Wine ARM64 macOS 和 FEX，CrossOver 27 源码一发布就评估 | 4 | 3 | 1.3 | 待做（真机运行要等 entitlement，见 NEEDS_YOU） |

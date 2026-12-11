@@ -62,7 +62,7 @@ jobs:
           name=$(ls)
           mkdir -p "$name/patches"
           cp "$GITHUB_WORKSPACE"/patches/dxmt/*.patch "$GITHUB_WORKSPACE/patches/dxmt/README.md" "$name/patches/"
-          echo "构建：scripts/build-dxmt.sh、.github/workflows/dxmt.yml（仓库 LexZeon/keainie，提交 $GITHUB_SHA）" >> "$name/SOURCE.txt"
+          echo "构建：scripts/build-dxmt.sh、.github/workflows/dxmt.yml（仓库 LexZeon/keainie，提交 ${GITHUB_SHA}）" >> "$name/SOURCE.txt"
           case "$GITHUB_REF" in
             refs/tags/*) asset="keainie-$GITHUB_REF_NAME" ;;
             *) asset="$name-dev" ;;

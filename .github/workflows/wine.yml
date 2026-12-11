@@ -55,7 +55,7 @@ jobs:
             echo "Keainie Wine：从 CodeWeavers 公开的 CrossOver LGPL 源码构建，加上 patches/ 里的补丁。"
             echo "源码包：$CX_URL"
             echo "sha256：$CX_SHA256"
-            echo "同一个 GitHub 发布页上也附有这个源码包。构建脚本：scripts/build-wine.sh（仓库 LexZeon/keainie，提交 $GITHUB_SHA）。"
+            echo "同一个 GitHub 发布页上也附有这个源码包。构建脚本：scripts/build-wine.sh（仓库 LexZeon/keainie，提交 ${GITHUB_SHA}）。"
             echo "不含第三方依赖库：keainie runtime install 会从钉死的官方 Wine 构建里复制。"
           } > "$doc/SOURCE.txt"
           case "$GITHUB_REF" in
