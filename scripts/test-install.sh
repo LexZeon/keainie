@@ -71,6 +71,83 @@ export KEAINIE_SRC="$work/occupied"
 check "放源码的地方被占了" "不是 Keainie 的源码" sh "$work/piped"
 unset KEAINIE_SRC
 
+# 下载预先构建好的 Keainie.app（B77b，ADR 0106）：用一份钉了假包的 install.sh，curl 是假的（从本地复制假包）。
+# 假包里的 install-app.sh 只记下参数、然后报失败，所以 install.sh 一定停在「装」这一步，绝不会碰到「应用程序」
+# 和这台 Mac 上真装着的 Keainie
+mkdir -p "$work/pkg/stage"
+cat >"$work/pkg/stage/install-app.sh" <<'EOF'
+#!/bin/sh
+printf '%s\n' "$@" >"$KT_INSTALL_ARGS"
+echo "假的 install-app.sh：不真的装" >&2
+exit 1
+EOF
+mkdir -p "$work/pkg/stage/Keainie.app/Contents"
+(cd "$work/pkg/stage" && COPYFILE_DISABLE=1 tar -czf "$work/pkg/app.tar.gz" Keainie.app install-app.sh)
+pkg_sha=$(shasum -a 256 "$work/pkg/app.tar.gz" | awk '{print $1}')
+# pinned <sha256>：钉了 app-v0.1.0-test 和给定 sha256 的 install.sh，用 curl | sh 的方式运行（$0 不是 install.sh）
+pinned() {
+    sed -e 's/^app_tag=.*/app_tag=app-v0.1.0-test/' -e "s/^app_sha256=.*/app_sha256=$1/" \
+        "$root/scripts/install.sh" >"$work/pinned"
+}
+export KT_PKG="$work/pkg/app.tar.gz" KT_INSTALL_ARGS="$work/install-args" KT_CURL_URL="$work/curl-url"
+# shellcheck disable=SC2016 # 假命令里的变量要等它运行时再展开
+fake_curl='out=; url=; while [ $# -gt 0 ]; do case "$1" in -o) out=$2; shift ;; https://*) url=$1 ;; esac; shift; done
+printf "%s\n" "$url" >"$KT_CURL_URL"; cp "$KT_PKG" "$out"'
+# prebuilt <说明> <输出里要有的话> [sha256]：和 check 一样没有终端、空家目录，但 curl 换成从本地复制假包；
+# xcode-select 被调用就留记号（下载预构建包不该要 Xcode 命令行工具）
+prebuilt() {
+    name=$1
+    want=$2
+    pinned "${3:-$pkg_sha}"
+    rm -f "$KT_INSTALL_ARGS" "$KT_CURL_URL" "$work/clt-touched"
+    stub curl "$fake_curl"
+    stub git 'exit 97'
+    # shellcheck disable=SC2016 # 同上
+    stub xcode-select 'touch "$KT_CLT"; exit 2'
+    code=0
+    out=$(HOME="$work/home" KT_CLT="$work/clt-touched" PATH="$work/bin:/usr/bin:/bin:/usr/sbin:/sbin" \
+        perl -MPOSIX -e 'POSIX::setsid(); exec @ARGV or die "exec: $!"' -- sh "$work/pinned" </dev/null 2>&1) || code=$?
+    if [ "$code" -ne 0 ] && printf '%s\n' "$out" | grep -q -- "$want"; then
+        echo "ok   $name"
+    else
+        echo "FAIL ${name}（退出码 ${code}）"
+        printf '%s\n' "$out" | sed 's/^/     /'
+        fails=$((fails + 1))
+    fi
+    rm -rf "${work:?}/bin"
+}
+expect_file() {
+    if [ "$2" = "$3" ]; then
+        echo "ok   $1"
+    else
+        echo "FAIL ${1}：应为「$3」，得到「$2」"
+        fails=$((fails + 1))
+    fi
+}
+
+prebuilt "预构建包：sha256 对上了才交给包里的安装脚本" "原来装的那份没动"
+expect_file "下载的是钉死的发布地址" "$(cat "$KT_CURL_URL" 2>/dev/null)" \
+    "https://github.com/LexZeon/keainie/releases/download/app-v0.1.0-test/keainie-app-v0.1.0-test.tar.gz"
+if [ -w /Applications ]; then dest=/Applications/Keainie.app; else dest="$work/home/Applications/Keainie.app"; fi
+expect_file "装到哪：和 build-app.sh 一样选" "$(sed -n 2p "$KT_INSTALL_ARGS" 2>/dev/null)" "$dest"
+expect_file "预构建包不要 Xcode 命令行工具" "$([ -e "$work/clt-touched" ] && echo 问了 || echo 没问)" 没问
+
+prebuilt "预构建包：sha256 对不上就不装" "对不上" "$(printf '0%.0s' $(seq 64))"
+expect_file "sha256 对不上时没运行包里的安装脚本" "$([ -e "$KT_INSTALL_ARGS" ] && echo 运行了 || echo 没运行)" 没运行
+
+fake_curl='exit 22'
+prebuilt "预构建包：下载失败就停下" "下载 Keainie.app 失败"
+expect_file "下载失败时没运行包里的安装脚本" "$([ -e "$KT_INSTALL_ARGS" ] && echo 运行了 || echo 没运行)" 没运行
+
+# 没钉预构建包、或者 KEAINIE_FROM_SOURCE=1 时，照旧从源码构建：先要 Xcode 命令行工具
+cp "$root/scripts/install.sh" "$work/unpinned"
+sed -i '' -e 's/^app_tag=.*/app_tag=/' -e 's/^app_sha256=.*/app_sha256=/' "$work/unpinned"
+stub xcode-select 'exit 2'
+check "没钉预构建包时照旧从源码构建" "点「安装」" sh "$work/unpinned"
+pinned "$pkg_sha"
+stub xcode-select 'exit 2'
+check "KEAINIE_FROM_SOURCE=1 时从源码构建" "点「安装」" env KEAINIE_FROM_SOURCE=1 sh "$work/pinned"
+
 # 下到一半断网（顾问审查 649f884）：curl | sh 是边下边跑的，没下完整的脚本必须什么都不做。
 # 脚本整个包在 main() 里、最后一行才调用，截断的脚本只是一个没写完的函数，sh 报语法错，不执行任何一步
 total=$(wc -l <"$root/scripts/install.sh")
