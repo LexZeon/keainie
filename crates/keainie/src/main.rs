@@ -314,6 +314,7 @@ fn real_main() -> Result<ExitCode> {
                 bail!("env set 至少要指定一个设置，运行 keainie help 查看选项");
             }
             let dir = home.env_dir(name)?;
+            let _lock = lock_env(&home, name)?;
             let mut cfg = EnvConfig::load(&dir).with_context(|| format!("没有环境 {name}"))?;
             // 运行时必须已经装好、在这台机器上能用；不能用就报错，不改配置。
             let runtime = match changes.runtime {
@@ -920,6 +921,20 @@ fn pick_runtime(home: &Home, wanted: Option<&str>) -> Result<keainie_wine::WineR
     })
 }
 
+// 锁放在环境目录外，移到废纸篓再重建也用同一把锁。调用前先用 env_dir 校验名字。
+fn lock_env(home: &Home, name: &str) -> Result<std::fs::File> {
+    let path = home.envs().join(format!(".{name}.lock"));
+    keainie_core::paths::check_managed_path(home.root(), &path)?;
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .write(true)
+        .truncate(false)
+        .open(&path)
+        .with_context(|| format!("无法锁定环境 {name}，请确认环境目录存在并可写"))?;
+    file.lock().with_context(|| format!("锁定环境 {name} 失败"))?;
+    Ok(file)
+}
+
 fn env_create(home: &Home, name: &str, rest: &[&str]) -> Result<()> {
     match create_env(home, name, rest, None)? {
         Some(rt) => println!("已建好环境 {name}（运行时 {rt}）"),
@@ -938,7 +953,11 @@ fn create_env(
     let EnvArgs { changes, username, .. } = EnvArgs::parse(rest, true)?;
     home.ensure()?;
     let dir = home.env_dir(name)?;
-    if dir.join(env::CONFIG_FILE).exists() {
+    let _lock = lock_env(home, name)?;
+    if dir.join(env::CONFIG_FILE).try_exists()? {
+        if opened_from.is_some() && EnvConfig::load(&dir)?.opened_from != opened_from {
+            bail!("环境 {name} 已被其他程序占用，请重新运行 open");
+        }
         return Ok(None);
     }
     let rt = pick_runtime(home, changes.runtime)?;
@@ -964,6 +983,11 @@ fn create_env(
 /// 返回 "absent"（本来就没有）或 "trashed"。
 fn env_delete(home: &Home, name: &str, force: bool) -> Result<&'static str> {
     let dir = home.env_dir(name)?;
+    keainie_core::paths::check_managed_path(home.root(), &dir)?;
+    if !dir.try_exists()? {
+        return Ok("absent");
+    }
+    let _lock = lock_env(home, name)?;
     keainie_core::paths::check_managed_path(home.root(), &EnvConfig::prefix_dir(&dir))?;
     keainie_core::paths::check_managed_path(home.root(), &dir.join(env::CONFIG_FILE))?;
     if !dir.try_exists()? {
@@ -1004,13 +1028,14 @@ fn run_program_in(
     events: bool,
 ) -> Result<()> {
     let dir = home.env_dir(name)?;
+    let lock = lock_env(home, name)?;
     let mut cfg = EnvConfig::load(&dir).with_context(|| format!("没有环境 {name}"))?;
     let rt = pick_runtime(home, Some(&cfg.runtime))?;
     // 旧环境缺的固定设置（比如关掉崩溃对话框）在启动前补上，只做一次。
     if rt.upgrade_env(home, &mut cfg)? {
         cfg.save(&dir)?;
     }
-    let log = home.logs().join(format!("{name}-{}.log", unix_millis()));
+    let log = run_log(home, name, unix_millis(), std::process::id());
     let prefix = EnvConfig::prefix_dir(&dir);
     let req = LaunchRequest {
         program: program.to_string(),
@@ -1023,6 +1048,7 @@ fn run_program_in(
     let before = keainie_wine::procs::instances(&prefix, program);
     let started = std::time::Instant::now();
     let mut child = rt.launch(home, &cfg, &req)?;
+    drop(lock); // 不持锁等程序退出
     println!("已启动（进程 {}，图形后端 {}），日志：{}", child.id(), graphics.id(), log.display());
     if events {
         let fields = serde_json::json!({ "pid": child.id(), "graphics": graphics.id(), "log": log });
@@ -1036,8 +1062,7 @@ fn run_program_in(
     // wineserver 意外退出时程序会卡着不退出，独占全屏的游戏还会一直占着显示器：后台看着（ADR 0081）
     let done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let guard = keainie_wine::procs::guard_server(prefix.clone(), child.id(), done.clone());
-    let status = child.wait()?;
-    done.store(true, std::sync::atomic::Ordering::SeqCst);
+    let status = complete_wait(child.wait(), &done, &log, started)?;
     // 被信号结束的才可能是看守动的手；正常结束时不等看守（它下一轮自己停）
     if status.code().is_none() && guard.join().unwrap_or(false) {
         end_log(&log, "Wine 的后台服务（wineserver）意外退出，Keainie 结束了环境里剩下的程序", started);
@@ -1082,6 +1107,18 @@ fn run_program_in(
         sync();
     }
     Ok(())
+}
+
+fn complete_wait(
+    result: std::io::Result<std::process::ExitStatus>,
+    done: &std::sync::atomic::AtomicBool,
+    log: &std::path::Path,
+    started: std::time::Instant,
+) -> Result<std::process::ExitStatus> {
+    done.store(true, std::sync::atomic::Ordering::SeqCst);
+    result
+        .inspect_err(|_| end_log(log, "等待程序退出失败", started))
+        .with_context(|| format!("等待程序退出失败，日志：{}", log.display()))
 }
 
 /// 运行日志的结尾一行：怎么退出的、运行了多久（B88，ADR 0088）。追加写，写不进去不影响结果。
@@ -1172,6 +1209,7 @@ fn import_reg(home: &Home, plan: &open::Plan, yes: bool, expect: Option<&str>, j
     if keainie_core::sha256::hex(&bytes) != want {
         bail!("文件在预览之后变了：重新看一遍再导入");
     }
+    let lock = lock_env(home, &plan.env)?;
     let mut cfg = EnvConfig::load(&dir).with_context(|| format!("没有环境 {}", plan.env))?;
     let rt = pick_runtime(home, Some(&cfg.runtime))?;
     if rt.upgrade_env(home, &mut cfg)? {
@@ -1186,7 +1224,7 @@ fn import_reg(home: &Home, plan: &open::Plan, yes: bool, expect: Option<&str>, j
     let copy = temp.join(format!("reg-import-{}-{}.reg", std::process::id(), unix_millis()));
     std::fs::OpenOptions::new().write(true).create_new(true).open(&copy)?.write_all(&bytes)?;
     let win = keainie_core::winpath::to_windows(&prefix, &copy).context("副本没有对应的 Windows 路径");
-    let log = home.logs().join(format!("{}-{}.log", plan.env, unix_millis()));
+    let log = run_log(home, &plan.env, unix_millis(), std::process::id());
     let started = std::time::Instant::now();
     let status = win.and_then(|win| {
         let req = LaunchRequest {
@@ -1195,7 +1233,9 @@ fn import_reg(home: &Home, plan: &open::Plan, yes: bool, expect: Option<&str>, j
             cwd: None,
             log: Some(log.clone()),
         };
-        Ok(rt.launch(home, &cfg, &req)?.wait()?)
+        let mut child = rt.launch(home, &cfg, &req)?;
+        drop(lock);
+        Ok(child.wait()?)
     });
     if let Ok(s) = &status {
         let code = s.code().map(|c| c.to_string()).unwrap_or_else(|| "无（被信号终止）".into());
@@ -1223,6 +1263,10 @@ fn program_dir(prefix: &std::path::Path, program: &str) -> Option<std::path::Pat
         return None;
     }
     path.parent().map(std::path::Path::to_path_buf)
+}
+
+fn run_log(home: &Home, name: &str, millis: u128, pid: u32) -> std::path::PathBuf {
+    home.logs().join(format!("{name}-{millis}-{pid}.log"))
 }
 
 fn unix_millis() -> u128 {
@@ -1322,6 +1366,57 @@ mod tests {
             assert!(EnvArgs::parse(&["--dpi", dpi], false).is_ok());
         }
         assert!(EnvArgs::parse(&["--runtime", "demo", "--force", "--force"], false).unwrap().force);
+    }
+
+    #[test]
+    fn existing_environment_requires_same_open_source() {
+        let root = std::env::temp_dir().join(format!("keainie-open-source-{}", std::process::id()));
+        let home = Home::at(&root);
+        home.ensure().unwrap();
+        let mut cfg = EnvConfig::new("game", "rt").unwrap();
+        cfg.opened_from = Some(root.join("first.exe"));
+        cfg.save(&home.env_dir("game").unwrap()).unwrap();
+        let conflict = create_env(&home, "game", &[], Some(root.join("second.exe")));
+        let same = create_env(&home, "game", &[], cfg.opened_from);
+        let ordinary = create_env(&home, "game", &[], None);
+        std::fs::remove_dir_all(root).unwrap();
+        assert!(conflict.is_err());
+        assert_eq!(same.unwrap(), None);
+        assert_eq!(ordinary.unwrap(), None);
+    }
+
+    #[test]
+    fn wait_error_notifies_guard_and_finishes_log() {
+        let log = std::env::temp_dir().join(format!("keainie-wait-error-{}.log", std::process::id()));
+        std::fs::write(&log, b"").unwrap();
+        let done = std::sync::atomic::AtomicBool::new(false);
+        let result = complete_wait(Err(std::io::ErrorKind::Interrupted.into()), &done, &log, std::time::Instant::now());
+        let contents = std::fs::read_to_string(&log).unwrap();
+        std::fs::remove_file(&log).unwrap();
+        assert!(done.load(std::sync::atomic::Ordering::SeqCst));
+        assert!(result.unwrap_err().to_string().contains("等待程序退出失败"));
+        assert!(contents.contains("等待程序退出失败"));
+    }
+
+    #[test]
+    fn concurrent_launch_logs_are_distinct() {
+        let home = Home::at(std::env::temp_dir());
+        assert_ne!(run_log(&home, "game", 123, 1), run_log(&home, "game", 123, 2));
+    }
+
+    #[test]
+    fn environment_lock_releases_on_drop() {
+        let root = std::env::temp_dir().join(format!("keainie-lock-{}", std::process::id()));
+        std::fs::create_dir(&root).unwrap();
+        let home = Home::at(&root);
+        home.ensure().unwrap();
+        let lock = lock_env(&home, "game").unwrap();
+        let other = std::fs::OpenOptions::new().write(true).open(home.envs().join(".game.lock")).unwrap();
+        assert!(matches!(other.try_lock(), Err(std::fs::TryLockError::WouldBlock)));
+        drop(lock);
+        other.try_lock().unwrap();
+        drop(other);
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

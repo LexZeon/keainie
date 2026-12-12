@@ -270,22 +270,42 @@ pub fn discover(home: &Home, rosetta: bool) -> (Vec<WineRuntime>, Vec<String>) {
         }
     }
 
-    if let Ok(rd) = std::fs::read_dir(home.runtimes()) {
-        let mut dirs: Vec<PathBuf> = rd.flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect();
-        dirs.sort();
-        for dir in dirs {
-            match load_installed(&dir, rosetta) {
-                Ok(Some(rt)) => found.push(rt),
-                Ok(None) => {}
-                Err(e) => problems.push(format!("{}：{e:#}", dir.display())),
-            }
-        }
-    }
+    discover_installed(&home.runtimes(), rosetta, &mut found, &mut problems);
     (found, problems)
 }
 
+fn discover_installed(root: &Path, rosetta: bool, found: &mut Vec<WineRuntime>, problems: &mut Vec<String>) {
+    let rd = match std::fs::read_dir(root) {
+        Ok(rd) => rd,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return,
+        Err(e) => {
+            problems.push(format!("读取 {} 失败：{e}", root.display()));
+            return;
+        }
+    };
+    let mut dirs = Vec::new();
+    for entry in rd {
+        match entry {
+            Ok(e) => match std::fs::metadata(e.path()) {
+                Ok(m) if m.is_dir() => dirs.push(e.path()),
+                Ok(_) => {}
+                Err(err) => problems.push(format!("{}：{err}", e.path().display())),
+            },
+            Err(e) => problems.push(format!("{}：{e}", root.display())),
+        }
+    }
+    dirs.sort();
+    for dir in dirs {
+        match load_installed(&dir, rosetta) {
+            Ok(Some(rt)) => found.push(rt),
+            Ok(None) => {}
+            Err(e) => problems.push(format!("{}：{e:#}", dir.display())),
+        }
+    }
+}
+
 fn load_installed(dir: &Path, rosetta: bool) -> Result<Option<WineRuntime>> {
-    if install::is_staging(dir) || !dir.join(keainie_core::runtime::MANIFEST_FILE).exists() {
+    if install::is_staging(dir) || !dir.join(keainie_core::runtime::MANIFEST_FILE).try_exists()? {
         return Ok(None);
     }
     let m = RuntimeManifest::load(dir)?;
@@ -651,13 +671,14 @@ impl Runtime for WineRuntime {
         let log_path = home.logs().join(format!("{}-upgrade.log", cfg.name));
         let before = cfg.prefix_rev;
         // 手柄模式 winebus 只在环境启动时读：写注册表时启动的会话里它已经按旧设置起来了。环境本来空着时，
-        // 写完结束这个会话（约 0.2 秒），接着启动的程序就是新设置；本来有程序在运行就不动它，下次环境重启时生效。
+        // 写完等会话自然退出，避免误停检查之后启动的程序，接着启动的程序就是新设置；本来有程序在运行就不动它，下次环境重启时生效。
         let prefix = EnvConfig::prefix_dir(&home.env_dir(&cfg.name)?);
         let restart = (cfg.gamepad_raw || !sdl) != cfg.gamepad_raw_applied && procs::in_prefix(&prefix).is_empty();
         self.apply_settings(home, cfg, &log_path, None)?;
         let config = self.apply_config(home, cfg, &log_path)?;
         if restart {
-            self.stop_env(home, cfg)?;
+            self.wait_idle(home, cfg, Duration::from_secs(15))
+                .context("等待手柄设置生效失败，请关闭环境里的程序后重试")?;
         }
         Ok(cfg.prefix_rev != before || config)
     }
@@ -796,9 +817,7 @@ pub fn unlock_data(dir: &Path) -> Result<()> {
 pub fn wine_version(text: &str) -> Option<Vec<u32>> {
     let rest = text.trim().strip_prefix("wine-")?;
     let end = rest.find(|c: char| !(c.is_ascii_digit() || c == '.')).unwrap_or(rest.len());
-    let parts: Vec<u32> =
-        rest[..end].split('.').filter(|s| !s.is_empty()).map(|s| s.parse().ok()).collect::<Option<_>>()?;
-    (!parts.is_empty()).then_some(parts)
+    rest[..end].split('.').map(|s| s.parse().ok()).collect()
 }
 
 /// `a` 比 `b` 低（缺的位数当 0：10 和 10.0 一样）。
@@ -902,7 +921,7 @@ mod tests {
         assert_eq!(wine_version("wine-11.0-rc2"), Some(vec![11, 0]));
         assert_eq!(wine_version("wine-9.21"), Some(vec![9, 21]));
         assert_eq!(wine_version("wine-8.0.2"), Some(vec![8, 0, 2]));
-        for bad in ["", "11.0", "wine-", "wine-x", "CrossOver 26"] {
+        for bad in ["", "11.0", "wine-", "wine-x", "wine-.10", "wine-10..1", "wine-10.", "CrossOver 26"] {
             assert_eq!(wine_version(bad), None, "{bad}");
         }
         assert!(version_lower(&[10, 0], &[11, 0]));
@@ -1232,6 +1251,21 @@ pwd
             args,
             ["reg", "add", r"HKCU\Control Panel\Desktop", "/v", "LogPixels", "/t", "REG_DWORD", "/d", "192", "/f"]
         );
+    }
+
+    #[test]
+    fn runtime_scan_reports_invalid_directory() {
+        let root = std::env::temp_dir().join(format!("keainie-scan-{}", std::process::id()));
+        std::fs::create_dir(&root).unwrap();
+        let path = root.join("runtimes");
+        let mut problems = Vec::new();
+        discover_installed(&path, false, &mut Vec::new(), &mut problems);
+        assert!(problems.is_empty());
+        std::fs::write(&path, b"").unwrap();
+        discover_installed(&path, false, &mut Vec::new(), &mut problems);
+        assert_eq!(problems.len(), 1);
+        assert!(problems[0].contains("runtimes"));
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
