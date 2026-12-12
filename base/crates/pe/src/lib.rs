@@ -6,6 +6,10 @@
 
 use std::fmt;
 
+// 文件里的 32 位数先转成 usize 再相加，64 位下加不满，所以不逐处检查；32 位下会回绕，坏文件能绕过边界检查。底座只有 64 位
+#[cfg(not(target_pointer_width = "64"))]
+compile_error!("base-pe 只支持 64 位");
+
 pub const MACHINE_I386: u16 = 0x14c;
 pub const MACHINE_AMD64: u16 = 0x8664;
 
