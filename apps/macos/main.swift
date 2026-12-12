@@ -338,7 +338,7 @@ struct LauncherInfo {
     }
 }
 
-/// 启动设置（B78，ADR 0077）：先看、先改环境的清晰度、界面缩放、图形、Windows 任务栏，再启动。
+/// 启动设置（B78，ADR 0077）：先看、先改环境的清晰度、界面缩放、图形、Windows 任务栏、手柄和键盘（B86），再启动。
 /// 改动用 `keainie env set` 写进环境（只传改了的项），然后照常打开启动器。
 final class LauncherSettings: NSObject, NSWindowDelegate {
     static let backends: [(String, String)] = [
@@ -352,6 +352,9 @@ final class LauncherSettings: NSObject, NSWindowDelegate {
     let scale = NSPopUpButton()
     let graphics = NSPopUpButton()
     let shell = NSButton(checkboxWithTitle: "显示 Windows 任务栏和开始菜单", target: nil, action: nil)
+    let gamepad = NSPopUpButton()
+    let optionAlt = NSButton(checkboxWithTitle: "左右 Option 键当 Alt 键用", target: nil, action: nil)
+    let commandCtrl = NSButton(checkboxWithTitle: "左右 Command 键当 Ctrl 键用（Command+C 就是 Ctrl+C）", target: nil, action: nil)
     let note = NSTextField(wrappingLabelWithString: "正在读环境的设置…")
     let start = NSButton(title: "启动", target: nil, action: nil)
     let cancel = NSButton(title: "取消", target: nil, action: nil)
@@ -363,7 +366,7 @@ final class LauncherSettings: NSObject, NSWindowDelegate {
         self.launcher = launcher
         self.owner = owner
         window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 520, height: 340), styleMask: [.titled, .closable],
+            contentRect: NSRect(x: 0, y: 0, width: 520, height: 460), styleMask: [.titled, .closable],
             backing: .buffered, defer: false)
         super.init()
         window.title = "「\(launcher.name)」的启动设置"
@@ -385,14 +388,25 @@ final class LauncherSettings: NSObject, NSWindowDelegate {
             graphics.addItem(withTitle: title)
             graphics.lastItem?.representedObject = value
         }
-        row("清晰度", clarity, 280)
-        row("界面缩放", scale, 240)
-        row("图形", graphics, 200)
-        shell.frame = NSRect(x: 130, y: 164, width: 360, height: 24)
+        gamepad.addItem(withTitle: "XInput：PlayStation 手柄当 Xbox 手柄用（推荐）")
+        gamepad.addItem(withTitle: "原样：游戏自己支持 DualSense 时用")
+        row("清晰度", clarity, 400)
+        row("界面缩放", scale, 360)
+        row("图形", graphics, 320)
+        shell.frame = NSRect(x: 130, y: 284, width: 360, height: 24)
         view.addSubview(shell)
+        row("手柄", gamepad, 240)
+        let keyboard = NSTextField(labelWithString: "键盘")
+        keyboard.alignment = .right
+        keyboard.frame = NSRect(x: 20, y: 206, width: 100, height: 20)
+        view.addSubview(keyboard)
+        optionAlt.frame = NSRect(x: 130, y: 204, width: 360, height: 24)
+        commandCtrl.frame = NSRect(x: 130, y: 178, width: 380, height: 24)
+        view.addSubview(optionAlt)
+        view.addSubview(commandCtrl)
         note.textColor = .secondaryLabelColor
         note.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
-        note.frame = NSRect(x: 20, y: 64, width: 480, height: 90)
+        note.frame = NSRect(x: 20, y: 64, width: 480, height: 100)
         view.addSubview(note)
         cancel.frame = NSRect(x: 290, y: 18, width: 100, height: 32)
         cancel.keyEquivalent = "\u{1b}"
@@ -454,6 +468,9 @@ final class LauncherSettings: NSObject, NSWindowDelegate {
         }
         shell.state = (cfg["shell"] as? Bool ?? false) ? .on : .off
         shell.isEnabled = shellSupported
+        gamepad.selectItem(at: (cfg["gamepad_raw"] as? Bool ?? false) ? 1 : 0)
+        optionAlt.state = (cfg["option_alt"] as? Bool ?? false) ? .on : .off
+        commandCtrl.state = (cfg["command_ctrl"] as? Bool ?? false) ? .on : .off
         if !shellSupported {
             shell.title = "显示 Windows 任务栏（运行时 k5 起才支持）"
         }
@@ -476,27 +493,20 @@ final class LauncherSettings: NSObject, NSWindowDelegate {
         }
     }
 
-    /// 只把改了的项交给 `keainie env set`。
+    /// 只把改了的项交给 `keainie env set`（SettingsChoice.swift）。
     func changes() -> [String]? {
-        guard clarity.indexOfSelectedItem >= 0,
+        guard clarity.indexOfSelectedItem >= 0, gamepad.indexOfSelectedItem >= 0,
               let dpi = scale.selectedItem?.representedObject as? Int,
               let g = graphics.selectedItem?.representedObject as? String else { return nil }
-        var args: [String] = []
-        let retina = clarity.indexOfSelectedItem == 0
-        if retina != (current["retina"] as? Bool ?? true) {
-            args += ["--retina", retina ? "on" : "off"]
-        }
-        if dpi != (current["dpi"] as? Int ?? 96) {
-            args += ["--dpi", "\(dpi)"]
-        }
-        if g != (current["graphics"] as? String ?? "auto") {
-            args += ["--graphics", g]
-        }
-        let sh = shell.state == .on
-        if shellSupported && sh != (current["shell"] as? Bool ?? false) {
-            args += ["--shell", sh ? "on" : "off"]
-        }
-        return args
+        var choice = SettingsChoice(current: current, shellSupported: shellSupported)
+        choice.retina = clarity.indexOfSelectedItem == 0
+        choice.dpi = dpi
+        choice.graphics = g
+        choice.shell = shell.state == .on
+        choice.gamepadRaw = gamepad.indexOfSelectedItem == 1
+        choice.optionAlt = optionAlt.state == .on
+        choice.commandCtrl = commandCtrl.state == .on
+        return choice.envSetArgs(current: current)
     }
 
     @objc func launch() {

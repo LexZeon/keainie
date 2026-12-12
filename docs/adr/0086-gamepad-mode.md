@@ -37,3 +37,10 @@ Wine 的 winebus 对索尼手柄（DualShock 4、DualSense，厂商号 054c）�
   遇到这样的游戏就让用户改 `--gamepad raw`；以后放进 B78 的启动设置窗口，不用敲命令。
 - 键盘：Option→Alt、Command→Ctrl（winemac.drv 的 `LeftOptionIsAlt` 等，默认都关）放进 B78 的设置窗口。
 - 第一次在 Mac 上读手柄如果弹「输入监控」授权框，要用户自己点（NEEDS_YOU）。这次 USB 测试没有弹。
+
+## 补充（2026-12-11）：手柄模式和键盘映射放进启动设置窗口
+- 按住 Option 打开启动器时的设置窗口（ADR 0077）加了「手柄」下拉框（XInput 推荐 / 原样）和「键盘」两个勾选框
+  （左右 Option 当 Alt、左右 Command 当 Ctrl），改了的项照旧用 `keainie env set` 写进环境，不用再敲命令。
+- 比较「选了什么」和「环境现在是什么」的逻辑拆到 apps/macos/SettingsChoice.swift，测试 apps/macos/tests/settings-changes.swift
+  （没有实现时编译不过，实现后通过；旧版 env list 缺这些键时按默认值比，不会误传参数）。
+- 窗口外观还没人工看过（用户当时在玩游戏，没弹窗口打扰）。
