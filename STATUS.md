@@ -182,3 +182,4 @@
 | 2026-12-11 | B61c 一半：MCP 的 open 工具加 `with`，Claude 也能用指定的 Windows 程序打开 Mac 上的文件；带 with 时 .reg 只是打开、不导入。剩 Keainie.app 的「用 Windows 程序打开…」 | [ADR 0108](docs/adr/0108-mcp-open-with.md) |
 | 2026-12-11 | B61c 完成：Keainie.app 欢迎窗口加「用 Windows 程序打开文件…」（选文件、选程序、预览确认后运行），Swift 测试进 CI；界面等用户关 Steam、重装 App 时一起点（还有 B63、B60 的）。顺带修了两个偶尔失败的锁测试（并发 40 次失败 6 次 → 60 次 0 次） | [ADR 0109](docs/adr/0109-app-open-with.md) |
 | 2026-12-11 | B92 第一步：从 Mesa 26.3.1 官方源码（钉 SHA256）构建 KosmicKrisp 的脚本和 CI（macos-26，只手动触发、只出产物）：原生编 mesa_clc，再交叉编 Rosetta 下的 Wine 要的 x86_64 驱动。第一次 CI 在跑（run 48916230749） | [ADR 0110](docs/adr/0110-build-kosmickrisp.md) |
+| 2026-12-11 | B92 完成：CI 编出 x86_64 版 KosmicKrisp（第一次因原生那份依赖 Homebrew 被自己的检查拦下，改成只拦 x86_64）。本机接上 Wine（要补三个导出，`tools/kosmickrisp-shim`）后 Vulkan、D3D12 都能跑，但比 MoltenVK 慢：D3D12 1600 次绘制 130 对 392 fps，功能级别还是 11_0，先不换；Mesa 27.0 出来再测（B92b） | [ADR 0111](docs/adr/0111-kosmickrisp-not-yet.md) |
