@@ -167,3 +167,4 @@
 | 2026-12-11 | 合并 Codex 的 T-110：Keainie.app 进度窗口只保留最近 64K 字符（按完整行、不切开 emoji），没换行的超长行只缓存 64 KiB；App 整体编译通过。已装的 Keainie.app 要重新装才生效（见 BACKLOG 重装一项） | [docs/codex-tasks.md](docs/codex-tasks.md) |
 | 2026-12-11 | T-117：Steam 启动器记录读不了或内容不对时停下报错，不再当成空的（原来会把用户删掉的启动器自动建回来、覆盖记录）。Codex 的复现测试 + 我的修复；测试 272 项 | [docs/codex-tasks.md](docs/codex-tasks.md) |
 | 2026-12-11 | T-118（Codex 没开始，我做）：两个 open 同时给不同文件夹映射盘符时，撞上同一个空盘符就换下一个，不再报「建不了盘符」、启动失败；并发测试旧代码 3/3 失败、新代码 5/5 通过；测试 273 项 | [docs/codex-tasks.md](docs/codex-tasks.md) |
+| 2026-12-11 | B86：启动设置窗口（按住 Option 打开启动器）加上「手柄」（XInput／原样）和「键盘」（Option→Alt、Command→Ctrl），不用敲命令；Swift 测试先失败后通过，App 编译通过；窗口外观待人工看。k6 帧率对比改成只在机器空闲、用户没开 Steam 或游戏时跑 | [ADR 0086](docs/adr/0086-gamepad-mode.md) |
