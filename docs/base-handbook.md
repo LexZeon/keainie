@@ -15,10 +15,12 @@
 | 自己的底座 | **0 / 21**（已写、未验证 0） | 0 / 129 |
 | k6（参照） | 13 / 21 | 110 / 129 |
 
-- **下一步**：写一个 x86_64 的小程序（经 Rosetta 跑），把 `tests/fixture.c` 编出来的 dll 真的映射进内存，按节设好读、写、执行的权限，
+- **下一步（先）**：`lay_out` 对不带 DYNAMICBASE 的文件做错了（[ADR 0122](adr/0122-map-image-like-real-windows.md) 的更正）。给探针加三种文件的题（有标志、没标志、没标志又去掉重定位），
+  从真 Windows 拿到答案，再改代码和测试。出题时顺便带上三种边角：重定位表末尾有长度 0 的块、VirtualSize 是 0、SizeOfImage 不是对齐的倍数。
+- **再下一步**：写一个 x86_64 的小程序（经 Rosetta 跑），把 `tests/fixture.c` 编出来的 dll 真的映射进内存，按节设好读、写、执行的权限，
   再按 Windows 的调用约定调用它的 `add_one`，核对返回值。这是底座第一次执行 Windows 代码，还不需要 ntdll.dll。
-- 下一步的第一条命令：`rustup target add x86_64-apple-darwin`，然后 `cargo new --lib base/crates/host`。
-- 节奏：已做 3 轮底座（B108、B109、PE 装载）。**下一轮是主线：k7 验证（B94）**，之后再做 3 轮底座。
+- 下一步的第一条命令：`sed -n '/q_image_copy/,/^}/p' tools/nt-answers/probe.c`（在它旁边加题）；改完 `lay_out` 以后 `rustup target add x86_64-apple-darwin`，再 `cargo new --lib base/crates/host`。
+- 节奏：3 轮底座（B108、B109、PE 装载）、1 轮主线（k7 验证，ADR 0124）做完了。**接下来 3 轮底座**，再 1 轮主线。
 
 ## 目标
 从零写出自己的 Windows 底座，把闲着的性能放出来。用户的原则：「短链原则不在短，在创造性的留出与释放性能。」
@@ -43,7 +45,7 @@
 | 这样写有什么代价 | `0x60` 那一格系统的 `localtime` 会用，Wine 把 `localtime` 换成了自己的。`0x30`、`0x58` 苹果在公开的源码里写明为 Windows 留空，但不是承诺；Go 的运行时也用 `0x30`，进程里不能有 Go 代码 | 参考 Wine；苹果公开的 libpthread、xnu 源码（ADR 0119 补充） |
 | 系统调用从 Windows 这边怎么进来 | ntdll.dll 里每个 Nt 函数把编号放进 eax，跳到 `__wine_syscall_dispatcher` 指向的地址；参数在 r10、rdx、r8、r9 和栈上。编号的高位选表（0 是 ntdll，1 是 win32u），低 12 位是表里的序号。k6 的 ntdll 在返回后依赖 `gs:0x30` 仍然指着 TEB | 参考 Wine：`unix/signal_x86_64.c` |
 | 过一次桥有多贵（k6） | 程序调用自己的函数 2 纳秒，调用系统 DLL 里的小函数 2～3 纳秒，一次最便宜的系统调用（等一个已经好了的事件）约 86 纳秒，两个线程用事件叫醒对方一个来回约 4.6 微秒，问一次 wineserver 约 8～10 微秒 | 实测：[nt-traffic.md](research/nt-traffic.md)、[mach9-compare.md](research/mach9-compare.md) |
-| 第一次映射 exe、dll 时谁改重定位 | 真 Windows 由系统改好，返回成功，文件头的 ImageBase 也改；同一个映像的第二份视图不再改，返回 40000003。Wine 留给 ntdll.dll 改 | 实测：[nt-answers.md](research/nt-answers.md) 的 `image_*` 题 |
+| 第一次映射 exe、dll 时谁改重定位 | 带 DYNAMICBASE 的：真 Windows 由系统改好，返回成功，文件头的 ImageBase 也改；同一个映像的第二份视图不再改，返回 40000003。Wine 留给 ntdll.dll 改。不带 DYNAMICBASE 的：线索是系统不改、返回 40000003，还没出题 | 实测：[nt-answers.md](research/nt-answers.md) 的 `image_*` 题；线索来自顾问（ADR 0122 更正） |
 | 34 种里哪些没有公开文档 | 6 种：NtGetNlsSectionPtr、NtInitializeNlsFiles、NtGetNextThread、NtContinue、NtQueryDefaultLocale、NtSetDefaultLocale。照借来的 ntdll.dll 的约定写，不算分 | 文档网站查不到页面（ADR 0123） |
 | 第一条 Windows 指令之前要备好什么 | 第一个 TEB 和 PEB、共享数据页、进程参数（命令行、环境变量、标准输入输出）、主程序和 ntdll.dll 的映像、线程栈、API 集合表 | 参考 Wine：`start_main_thread` |
 
@@ -56,6 +58,6 @@
 
 ## 每轮规矩
 - 留下一个能跑的提交。一条路 3 次不通就换，记进困难地图。连续 5 轮分数没动，叫顾问一起复盘。
-- 分数只许升不许降，和真 Windows 对上了才算分。
+- 分数只许升不许降，和真 Windows 对上了才算分。底座拿到第一分时，把 `answers.sh ratchet` 接进 CI（现在只跑它的自测）。
 - 先深还是先广这类选择，写三行：依据的数字、推出的做法、什么数据出现就改主意（ADR 0120）。
 - 过关、没过关、换路时，告诉顾问（3 行以内）和用户（白话：过没过、数字、下一步）。

@@ -182,7 +182,7 @@ component_available、component_install、env_list、env_create、env_set、run�
 - 窗口整个是黑的：Chromium 默认在单独的 GPU 进程里往主进程的窗口上画，Wine 的 Mac 驱动不支持别的进程往窗口上画（ADR 0035）。
   加 Chromium 的 `--in-process-gpu` 就好了。
 - 由别的程序启动的（比如 Steam 启动 steamwebhelper）：自动加，不用登记。运行时 `features.in_process_gpu_auto` 为 true
-  （Keainie Wine k6 起；现在默认 k6）时按 exe 旁边的文件认：`libcef.dll`、`chrome_elf.dll`、`resources\app.asar`，或者 `resources.pak` 加 `icudtl.dat`（ADR 0089）。
+  （Keainie Wine k6 起；现在默认 k7）时按 exe 旁边的文件认：`libcef.dll`、`chrome_elf.dll`、`resources\app.asar`，或者 `resources.pak` 加 `icudtl.dat`（ADR 0089）。
   认出来但不能加的程序，登记成 0（值名是不带路径的文件名）：
   `keainie run <名字> reg add 'HKCU\Software\Keainie\InProcessGpu' /v <文件名> /t REG_DWORD /d 0 /f`
   还在用 k4、k5 的环境只认这个名单，登记成 1 才加（新环境默认有 `steamwebhelper.exe`）。

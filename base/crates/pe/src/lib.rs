@@ -235,7 +235,7 @@ impl<'a> Image<'a> {
         })
     }
 
-    /// 摆成第一次映射到 `base` 以后的样子（真 Windows 在这时就改好重定位，ADR 0122），写进 `out`（长度正好是 SizeOfImage，内容要先清零）。
+    /// 摆成第一次映射到 `base` 以后的样子（带 DYNAMICBASE 的文件，真 Windows 在这时就改好重定位，ADR 0122），写进 `out`（长度正好是 SizeOfImage，内容要先清零）。
     pub fn lay_out(&self, base: u64, out: &mut [u8]) -> Result<()> {
         if out.len() != self.size_of_image as usize {
             return Err(Error::Invalid("给的内存大小不是 SizeOfImage"));
@@ -259,6 +259,8 @@ impl<'a> Image<'a> {
     }
 
     /// 文档「The .reloc Section」：每块管一页，4 字节页地址、4 字节块长度，后面每 2 字节一项（高 4 位是类型，低 12 位是页内位置）。
+    ///
+    /// 还不对的地方：不带 DYNAMICBASE 的文件真 Windows 很可能不改，这里一律改了（ADR 0122 的更正，下一步出题再改）。
     fn relocate(&self, base: u64, out: &mut [u8]) -> Result<()> {
         if self.characteristics & FILE_RELOCS_STRIPPED != 0 {
             return Err(Error::RelocsStripped);

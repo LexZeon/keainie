@@ -125,5 +125,6 @@
 | [0119](0119-own-base.md) | 从零写自己的底座，定为主攻：先写下半截，上半截先用 Wine 的当脚手架；单独目录，LGPL | 已采用 |
 | [0120](0120-base-breadth-then-depth.md) | 底座先把启动要用的 34 种系统调用铺开，再把常走的几种做深；记分牌只数和真 Windows 对上的 | 已采用 |
 | [0121](0121-answers-from-real-windows.md) | 标准答案只从真 Windows 跑出来，和任意一个版本一样就算对；Wine 的结果不算 | 已采用 |
-| [0122](0122-map-image-like-real-windows.md) | 第一次映射 exe、dll 时底座自己改好重定位，和真 Windows 一样；k6 是留给 ntdll 改 | 已采用 |
+| [0122](0122-map-image-like-real-windows.md) | 第一次映射 exe、dll 时底座自己改好重定位，和真 Windows 一样；k6 是留给 ntdll 改 | 已采用；更正：只对带 DYNAMICBASE 的文件成立 |
 | [0123](0123-scoring-undocumented-calls-and-ratchet.md) | 没有公开文档的 6 种调用不算分；记分牌的门禁按题比，以前对的不许变错，新题可以先错着 | 已采用 |
+| [0124](0124-k7-default-runtime.md) | Keainie Wine k7 设为默认：看得见的 CrossOver 字样没有了，驱动测试从 9 项失败减到 7 项，速度和 k6 一样 | 已采用 |
