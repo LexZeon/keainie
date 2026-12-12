@@ -165,3 +165,4 @@
 | 2026-12-11 | Codex 额度用完（用户告知）。T-023 由我接手合并：同名环境加锁（后写的配置不再盖掉先写的）、open 不借用别的程序的环境、改手柄设置后等会话自己退出不强停（实测那一次启动多等约 3 秒）；测试 268 项，真实目录上 4 个只读命令新旧输出逐字节相同。T-110、T-112、T-114 待审，T-115、T-117、T-118 未完成。用户确认 B80b「先按现在的排序」 | [docs/codex-tasks.md](docs/codex-tasks.md) |
 | 2026-12-11 | 合并 Codex 没写完说明的两份：T-112（open 的程序所在环境配置坏了时报错，不再另建一个新环境）、T-114（Steam 移库时同一游戏只生成一个启动器）；测试 270 项，真实 Steam 环境上 steam sync 和 open 的预览新旧逐字节相同 | [docs/codex-tasks.md](docs/codex-tasks.md) |
 | 2026-12-11 | 合并 Codex 的 T-110：Keainie.app 进度窗口只保留最近 64K 字符（按完整行、不切开 emoji），没换行的超长行只缓存 64 KiB；App 整体编译通过。已装的 Keainie.app 要重新装才生效（见 BACKLOG 重装一项） | [docs/codex-tasks.md](docs/codex-tasks.md) |
+| 2026-12-11 | T-117：Steam 启动器记录读不了或内容不对时停下报错，不再当成空的（原来会把用户删掉的启动器自动建回来、覆盖记录）。Codex 的复现测试 + 我的修复；测试 272 项 | [docs/codex-tasks.md](docs/codex-tasks.md) |
