@@ -7,6 +7,7 @@
 D3D12 是近几年大作的主流。可选的路：
 - Apple 的 D3DMetal：LEGAL.md 规定不打包、不自动下载、不改动，不能用。
 - DXMT：只做 D3D10/11，D3D12 还在开发、没发布。
+  （更新，2026-12-12：主分支已有 `src/d3d12`；v0.81 的发布说明说「大致能用，但很早期」，近期不发布，想试要自己编。我们编一个测试版来量，见 ADR 0116、B97。）
 - vkd3d-proton：要求的 Vulkan 特性比 Wine 自带的 vkd3d 多得多，MoltenVK 缺的更多。
 - Wine 自带的 vkd3d：k3 本来就带（编进了 wined3d.dll），配上 k3 带的 MoltenVK 就是一条现成的路。
 

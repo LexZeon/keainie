@@ -56,6 +56,28 @@ fn one_check_command_everywhere() {
     }
 }
 
+/// 文档里写的「默认 kN」和下载链接要跟着 pins::DEFAULT 走，换默认时漏改一处就失败（B72）
+#[test]
+fn docs_name_the_current_default_runtime() {
+    let id = keainie_wine::pins::DEFAULT;
+    let version = id.strip_prefix("keainie-wine-").unwrap_or_else(|| panic!("默认运行时不是自建的：{id}"));
+    let (_, build) = version.rsplit_once('-').expect("版本号形如 cx26.3.0-k6");
+    for rel in ["README.md", "AGENTS.md"] {
+        let text = read(rel);
+        let named: Vec<String> = text
+            .split("默认 k")
+            .skip(1)
+            .map(|rest| format!("k{}", rest.chars().take_while(char::is_ascii_digit).collect::<String>()))
+            .collect();
+        assert!(!named.is_empty(), "{rel} 没写现在默认哪个 Keainie Wine");
+        assert!(named.iter().all(|n| n == build), "{rel} 写的默认是 {named:?}，代码里是 {build}");
+    }
+    assert!(
+        read("README.md").contains(&format!("releases/tag/wine-{version})")),
+        "README.md 要链接到默认运行时 {version} 的发布页"
+    );
+}
+
 #[test]
 fn link_parser_skips_urls_and_anchors() {
     let links = relative_links("[a](README.md) [b](https://x.y) [c](#top) [d](docs/adr/README.md#x) [e](mailto:a@b)");

@@ -118,3 +118,5 @@
 | [0112](0112-moltenvk-settings-unchanged.md) | MoltenVK 的设置不改默认：关参数缓冲 D3D12 快约 6%，但描述符上限缩到 128，真实游戏会出问题（B49 第一步） | 已采用 |
 | [0113](0113-handoff-docs-and-check-script.md) | 接手用的 llms.txt、docs/ai-loop.md、PR 模板和一键检查 scripts/check.sh（不用 justfile）（B65） | 已采用 |
 | [0114](0114-run-wine-own-tests.md) | 本机编 Wine 自带的测试（wine-dev.sh test）；测试抓到补丁 0007 的缺口，补成 0010（B89） | 已采用 |
+| [0115](0115-k6-default-runtime.md) | Keainie Wine k6 设为默认运行时：帧率和 k5 的差别在波动以内（B72） | 已采用 |
+| [0116](0116-order-after-k6.md) | k6 之后的顺序：k7、中文输入和语音、Chromium 启动器，然后主攻 DXMT 的 D3D12 | 已采用 |

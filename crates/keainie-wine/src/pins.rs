@@ -27,9 +27,10 @@ pub const KEAINIE_PREFIX: &str = "https://github.com/LexZeon/keainie/releases/do
 
 /// 默认运行时：Keainie Wine（DXMT + msync，ADR 0013、0016；k2 起 32 位部分用 SSE 做浮点，ADR 0023；
 /// k3 起带 winegstreamer，装上 GStreamer 组件就能放视频，ADR 0027；k4 起 Chromium 程序的窗口不再是黑的，ADR 0035；
-/// k5 起有 Windows 任务栏（ADR 0037）、按环境设 Windows 用户名（ADR 0039）、简单的 D3D12 程序能跑（ADR 0042））。
+/// k5 起有 Windows 任务栏（ADR 0037）、按环境设 Windows 用户名（ADR 0039）、简单的 D3D12 程序能跑（ADR 0042）；
+/// k6 起 Chromium 程序按 exe 旁边的特征文件认、多 23 个内核接口，ADR 0115）。
 /// 装它时会先装好它依赖的 Gcenx 构建。已有环境不会自动换到新版本，用 `env set --runtime` 换。
-pub const DEFAULT: &str = "keainie-wine-cx26.3.0-k5";
+pub const DEFAULT: &str = "keainie-wine-cx26.3.0-k6";
 
 pub const PINS: &[Pin] = &[
     Pin {
@@ -158,7 +159,7 @@ mod tests {
         assert_eq!(PINS.iter().filter(|p| p.id == DEFAULT).count(), 1);
         let k = find("keainie-wine-cx26.3.0-k1").unwrap();
         assert_eq!(download_bytes(k), 78_252_952 + 185_303_032);
-        assert_eq!(download_bytes(find(DEFAULT).unwrap()), 78_953_060 + 185_303_032);
+        assert_eq!(download_bytes(find(DEFAULT).unwrap()), 78_967_260 + 185_303_032);
         assert_eq!(download_bytes(find("wine-stable-11.0_1").unwrap()), 185_303_032);
         for p in PINS {
             match p.deps_from {
