@@ -16,3 +16,6 @@
 | 0007-ntoskrnl-kernel-apis-from-upstream-wine | 从上游 Wine（12.0 开发版）移植 23 个内核接口的实现或桩：进程、线程查询（PsGetProcessImageFileName、PsGetThreadProcess、PsGetProcessPeb 等）、主令牌引用、MDL 映射、物理内存范围等，作者和上游提交号写在补丁开头；不带上游把物理地址当虚拟地址返回的 MmGetVirtualForPhysical 半桩（ADR 0090） |
 | 0008-ntoskrnl-real-kernel-module-list | 驱动查内核模块列表（ZwQuerySystemInformation 的 SystemModuleInformation 和 Ex）时，报驱动宿主进程里真正加载的模块：先 ntoskrnl.exe，再 HAL，再其他驱动（包括 Wine 自己的），真实的基址、大小和 Windows 路径；原来是 ntdll 编的三个假模块（上游 bug 50208）。用户态程序不受影响；`tools/kmodlist-probe` 检查（ADR 0093） |
 | 0009-neutral-runtime-labels | 用户看得见的 CrossOver、CodeWeavers 字样换成中性说法（B62）：Mac 上的默认进程名（Keainie Hosted Application）、内置浏览器标题、卸载列表、崩溃对话框的链接，以及六条调试消息；保留文件关联的兼容键名和旧环境的 Windows 用户名，作者署名不动（Codex 的 T-026，ADR 0091、0096） |
+| 0010-server-token-kernel-objects | 补丁 0007 里 PsReferencePrimaryToken 的另一半，在 wineserver 里（上游提交 44ae0543）：记住令牌对应的内核对象。没有它时每次返回不同的指针，再按指针打开会失败（Wine 自带的测试发现的，ADR 0114） |
+
+`patches/wine-tests/` 是对应的上游测试，只有 `scripts/wine-dev.sh test` 会用，不进运行时。

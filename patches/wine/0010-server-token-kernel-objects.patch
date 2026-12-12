@@ -1,0 +1,69 @@
+From: Keainie contributors
+Subject: [PATCH] server: Allow creating token kernel objects.
+
+Backport of upstream Wine commit 44ae0543 (Nello De Gregoris, 2026-09-10:
+"server: Allow creating token kernel objects."), the server half of
+PsReferencePrimaryToken and PsDereferencePrimaryToken, which patch 0007 brought
+in. Without it wineserver does not remember which kernel object belongs to a
+token: PsReferencePrimaryToken returns a different pointer on every call, and
+ObOpenObjectByPointer on that pointer fails with STATUS_INVALID_HANDLE.
+
+The only difference from upstream: CrossOver 26.3.0 (Wine 11.0) still lists the
+object operations by position, not with designated initializers.
+
+Found by Wine's own ntoskrnl tests (test_primary_token in tests/driver.c).
+
+Upstream: https://gitlab.winehq.org/wine/wine (mirror: https://github.com/wine-mirror/wine).
+
+License: LGPL-2.1-or-later, the same as the file it changes. Copyright stays
+with the author listed above.
+---
+diff --git a/server/token.c b/server/token.c
+--- a/server/token.c
++++ b/server/token.c
+@@ -115,6 +115,7 @@
+     struct acl    *default_dacl;    /* the default DACL to assign to objects created by this user */
+     int            impersonation_level; /* impersonation level this token is capable of if non-primary token */
+     int            elevation;       /* elevation type */
++    struct list    kernel_object;   /* list of kernel object pointers */
+ };
+ 
+ struct privilege
+@@ -136,6 +137,7 @@
+ static void token_destroy( struct object *obj );
+ static int token_set_sd( struct object *obj, const struct security_descriptor *sd,
+                          unsigned int set_info );
++static struct list *token_get_kernel_obj_list( struct object *obj );
+ 
+ static const struct object_ops token_ops =
+ {
+@@ -157,7 +159,7 @@
+     no_link_name,              /* link_name */
+     NULL,                      /* unlink_name */
+     no_open_file,              /* open_file */
+-    no_kernel_obj_list,        /* get_kernel_obj_list */
++    token_get_kernel_obj_list, /* get_kernel_obj_list */
+     no_close_handle,           /* close_handle */
+     token_destroy              /* destroy */
+ };
+@@ -176,6 +178,12 @@
+     return default_set_sd( obj, sd, set_info & ~LABEL_SECURITY_INFORMATION );
+ }
+ 
++static struct list *token_get_kernel_obj_list( struct object *obj )
++{
++    struct token *token = (struct token *)obj;
++    return &token->kernel_object;
++}
++
+ void security_set_thread_token( struct thread *thread, obj_handle_t handle )
+ {
+     if (!handle)
+@@ -484,6 +492,7 @@
+             allocate_luid( &token->modified_id );
+         list_init( &token->privileges );
+         list_init( &token->groups );
++        list_init( &token->kernel_object );
+         token->primary = primary;
+         token->session_id = session_id;
+         /* primary tokens don't have impersonation levels */

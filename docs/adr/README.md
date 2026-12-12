@@ -117,3 +117,4 @@
 | [0111](0111-kosmickrisp-not-yet.md) | KosmicKrisp 26.3.1 实测：比 MoltenVK 慢（D3D12 慢 31%～67%），功能级别还是 11_0，先不换，Mesa 新大版本再测（B92 第二步） | 已采用 |
 | [0112](0112-moltenvk-settings-unchanged.md) | MoltenVK 的设置不改默认：关参数缓冲 D3D12 快约 6%，但描述符上限缩到 128，真实游戏会出问题（B49 第一步） | 已采用 |
 | [0113](0113-handoff-docs-and-check-script.md) | 接手用的 llms.txt、docs/ai-loop.md、PR 模板和一键检查 scripts/check.sh（不用 justfile）（B65） | 已采用 |
+| [0114](0114-run-wine-own-tests.md) | 本机编 Wine 自带的测试（wine-dev.sh test）；测试抓到补丁 0007 的缺口，补成 0010（B89） | 已采用 |
