@@ -1,0 +1,321 @@
+/* SPDX-License-Identifier: MIT
+ * 标准答案探针（B109）：对 ntdll 的系统调用出一批题，每题打一行「调用/题目<TAB>答案」。
+ * 同一份程序在真 Windows、Keainie Wine 和自己的底座上各跑一遍，逐行比对；真 Windows 的结果是标准答案。
+ *
+ * 出题的规矩：
+ *   - 答案只写和地址、时间、机器无关的东西（状态码、取整后的大小、保护属性），同一个系统上每次都一样。
+ *   - 原型和常量只取自微软公开文档（learn.microsoft.com 的 winternl、wdm、ntifs 页面），自己声明，不用 WDK 头文件。
+ *   - 动到的文件只在临时文件夹，注册表只在 HKCU\Software\KeainieAnswers，跑完都删掉。 */
+#include <windows.h>
+#include <stdio.h>
+#include <string.h>
+
+typedef LONG NTS;
+typedef struct { USHORT Length, MaximumLength; WCHAR *Buffer; } USTR;
+typedef struct { ULONG Length; HANDLE RootDirectory; USTR *ObjectName; ULONG Attributes; void *Sd, *Qos; } OATTR;
+typedef struct { union { NTS Status; void *Pointer; } u; ULONG_PTR Information; } IOSB;
+
+#define CUR ((HANDLE)(LONG_PTR)-1)
+#define OBJ_CASE_INSENSITIVE 0x40
+enum { FILE_SUPERSEDE_, FILE_OPEN_, FILE_CREATE_, FILE_OPEN_IF_, FILE_OVERWRITE_, FILE_OVERWRITE_IF_ };
+#define FILE_SYNC 0x20     /* FILE_SYNCHRONOUS_IO_NONALERT */
+#define FILE_DIRECTORY 0x1
+#define FILE_NON_DIRECTORY 0x40
+
+static NTS (NTAPI *pNtClose)(HANDLE);
+static NTS (NTAPI *pNtAllocateVirtualMemory)(HANDLE, void **, ULONG_PTR, SIZE_T *, ULONG, ULONG);
+static NTS (NTAPI *pNtFreeVirtualMemory)(HANDLE, void **, SIZE_T *, ULONG);
+static NTS (NTAPI *pNtProtectVirtualMemory)(HANDLE, void **, SIZE_T *, ULONG, ULONG *);
+static NTS (NTAPI *pNtQueryVirtualMemory)(HANDLE, void *, int, void *, SIZE_T, SIZE_T *);
+static NTS (NTAPI *pNtCreateSection)(HANDLE *, ACCESS_MASK, OATTR *, LARGE_INTEGER *, ULONG, ULONG, HANDLE);
+static NTS (NTAPI *pNtMapViewOfSection)(HANDLE, HANDLE, void **, ULONG_PTR, SIZE_T, LARGE_INTEGER *, SIZE_T *, int, ULONG, ULONG);
+static NTS (NTAPI *pNtUnmapViewOfSection)(HANDLE, void *);
+static NTS (NTAPI *pNtCreateFile)(HANDLE *, ACCESS_MASK, OATTR *, IOSB *, LARGE_INTEGER *, ULONG, ULONG, ULONG, ULONG, void *, ULONG);
+static NTS (NTAPI *pNtOpenFile)(HANDLE *, ACCESS_MASK, OATTR *, IOSB *, ULONG, ULONG);
+static NTS (NTAPI *pNtWriteFile)(HANDLE, HANDLE, void *, void *, IOSB *, const void *, ULONG, LARGE_INTEGER *, ULONG *);
+static NTS (NTAPI *pNtQueryAttributesFile)(OATTR *, void *);
+static NTS (NTAPI *pNtQueryVolumeInformationFile)(HANDLE, IOSB *, void *, ULONG, int);
+static NTS (NTAPI *pNtCreateKey)(HANDLE *, ACCESS_MASK, OATTR *, ULONG, USTR *, ULONG, ULONG *);
+static NTS (NTAPI *pNtOpenKey)(HANDLE *, ACCESS_MASK, OATTR *);
+static NTS (NTAPI *pNtSetValueKey)(HANDLE, USTR *, ULONG, ULONG, const void *, ULONG);
+static NTS (NTAPI *pNtQueryValueKey)(HANDLE, USTR *, int, void *, ULONG, ULONG *);
+static NTS (NTAPI *pNtDeleteKey)(HANDLE);
+static NTS (NTAPI *pNtQueryInformationProcess)(HANDLE, int, void *, ULONG, ULONG *);
+static NTS (NTAPI *pNtQueryInformationToken)(HANDLE, int, void *, ULONG, ULONG *);
+static NTS (NTAPI *pNtQuerySystemInformation)(int, void *, ULONG, ULONG *);
+static NTS (NTAPI *pNtQuerySystemTime)(LARGE_INTEGER *);
+
+static void st(const char *id, NTS s) { printf("%s\t%08lX\n", id, (unsigned long)s); }
+#define SAY(id, ...) do { printf("%s\t", id); printf(__VA_ARGS__); printf("\n"); } while (0)
+#define HEX(x) ((unsigned long long)(x))
+
+static void ustr(USTR *u, const WCHAR *s) { u->Buffer = (WCHAR *)s; u->Length = (USHORT)(wcslen(s) * 2); u->MaximumLength = u->Length + 2; }
+static void oattr(OATTR *o, HANDLE root, USTR *name)
+{
+    memset(o, 0, sizeof(*o));
+    o->Length = sizeof(*o); o->RootDirectory = root; o->ObjectName = name; o->Attributes = OBJ_CASE_INSENSITIVE;
+}
+
+static void q_close(void)
+{
+    HANDLE h = CreateEventW(NULL, TRUE, FALSE, NULL);
+    st("NtClose/ok", pNtClose(h));
+    st("NtClose/twice", pNtClose(h));
+    st("NtClose/null", pNtClose(NULL));
+    st("NtClose/current_process", pNtClose(CUR));
+    st("NtClose/current_thread", pNtClose((HANDLE)(LONG_PTR)-2));
+    st("NtClose/unaligned_garbage", pNtClose((HANDLE)(ULONG_PTR)0x7ffffff3));
+}
+
+static void region(const char *id, void *at, void *base)
+{
+    MEMORY_BASIC_INFORMATION m; SIZE_T got = 0;
+    NTS s = pNtQueryVirtualMemory(CUR, at, 0, &m, sizeof(m), &got);
+    if (s) { st(id, s); return; }
+    SAY(id, "base=%llx alloc=%llx aprot=%lx size=%llx state=%lx prot=%lx type=%lx", HEX((char *)m.BaseAddress - (char *)base),
+        m.AllocationBase ? HEX((char *)m.AllocationBase - (char *)base) : 0, m.AllocationProtect, HEX(m.RegionSize), m.State, m.Protect, m.Type);
+}
+
+static void q_memory(void)
+{
+    void *p = NULL, *q; SIZE_T n = 1, m; NTS s; ULONG old = 0; MEMORY_BASIC_INFORMATION mi;
+
+    s = pNtAllocateVirtualMemory(CUR, &p, 0, &n, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+    SAY("NtAllocateVirtualMemory/one_byte", "%08lX size=%llx align64k=%d zero=%d", (unsigned long)s, HEX(n), !((ULONG_PTR)p & 0xffff), p && !*(char *)p);
+    m = 0; s = pNtFreeVirtualMemory(CUR, &p, &m, MEM_RELEASE);
+    SAY("NtFreeVirtualMemory/release", "%08lX size=%llx", (unsigned long)s, HEX(m));
+    m = 0; st("NtFreeVirtualMemory/release_twice", pNtFreeVirtualMemory(CUR, &p, &m, MEM_RELEASE));
+
+    p = NULL; n = 0; st("NtAllocateVirtualMemory/zero_size", pNtAllocateVirtualMemory(CUR, &p, 0, &n, MEM_COMMIT, PAGE_READWRITE));
+    p = NULL; n = 4096; st("NtAllocateVirtualMemory/no_type", pNtAllocateVirtualMemory(CUR, &p, 0, &n, 0, PAGE_READWRITE));
+    p = NULL; n = 4096; st("NtAllocateVirtualMemory/bad_type", pNtAllocateVirtualMemory(CUR, &p, 0, &n, MEM_COMMIT | 0x4, PAGE_READWRITE));
+    p = NULL; n = 4096; st("NtAllocateVirtualMemory/no_protect", pNtAllocateVirtualMemory(CUR, &p, 0, &n, MEM_COMMIT, 0));
+    p = NULL; n = 4096; st("NtAllocateVirtualMemory/two_protects", pNtAllocateVirtualMemory(CUR, &p, 0, &n, MEM_COMMIT, PAGE_READONLY | PAGE_READWRITE));
+    p = NULL; n = 4096; st("NtAllocateVirtualMemory/writecopy", pNtAllocateVirtualMemory(CUR, &p, 0, &n, MEM_COMMIT, PAGE_WRITECOPY));
+    p = NULL; n = 4096; st("NtAllocateVirtualMemory/bad_handle", pNtAllocateVirtualMemory((HANDLE)(ULONG_PTR)0x7ffffff0, &p, 0, &n, MEM_COMMIT, PAGE_READWRITE));
+    n = 4096; st("NtAllocateVirtualMemory/null_base_pointer", pNtAllocateVirtualMemory(CUR, NULL, 0, &n, MEM_COMMIT, PAGE_READWRITE));
+    p = NULL; st("NtAllocateVirtualMemory/null_size_pointer", pNtAllocateVirtualMemory(CUR, &p, 0, NULL, MEM_COMMIT, PAGE_READWRITE));
+
+    /* 一段 128 KB 的预留，分别提交、改保护、取消提交，再看每一块的状态 */
+    p = NULL; n = 0x20000;
+    s = pNtAllocateVirtualMemory(CUR, &p, 0, &n, MEM_RESERVE, PAGE_READWRITE);
+    SAY("NtAllocateVirtualMemory/reserve_128k", "%08lX size=%llx", (unsigned long)s, HEX(n));
+    if (s) return;
+    region("NtQueryVirtualMemory/reserved", p, p);
+    q = (char *)p + 0x1234; n = 0x1000;
+    s = pNtAllocateVirtualMemory(CUR, &q, 0, &n, MEM_COMMIT, PAGE_READWRITE);
+    SAY("NtAllocateVirtualMemory/commit_unaligned", "%08lX offset=%llx size=%llx", (unsigned long)s, HEX((char *)q - (char *)p), HEX(n));
+    region("NtQueryVirtualMemory/committed_middle", (char *)p + 0x1800, p);
+    region("NtQueryVirtualMemory/reserved_head", p, p);
+    q = (char *)p + 0x1000; n = 1;
+    s = pNtProtectVirtualMemory(CUR, &q, &n, PAGE_READONLY, &old);
+    SAY("NtProtectVirtualMemory/one_byte", "%08lX offset=%llx size=%llx old=%lx", (unsigned long)s, HEX((char *)q - (char *)p), HEX(n), old);
+    region("NtQueryVirtualMemory/after_protect", (char *)p + 0x1000, p);
+    q = p; n = 0x1000; st("NtProtectVirtualMemory/not_committed", pNtProtectVirtualMemory(CUR, &q, &n, PAGE_READONLY, &old));
+    q = (char *)p + 0x1000; n = 0x1000; st("NtProtectVirtualMemory/bad_protect", pNtProtectVirtualMemory(CUR, &q, &n, 0, &old));
+    q = (char *)p + 0x1000; n = 0x1000; st("NtProtectVirtualMemory/null_old", pNtProtectVirtualMemory(CUR, &q, &n, PAGE_READWRITE, NULL));
+    q = (char *)p + 0x1000; n = 0; st("NtProtectVirtualMemory/zero_size", pNtProtectVirtualMemory(CUR, &q, &n, PAGE_READWRITE, &old));
+    q = (char *)p + 0x1000; n = 0x1000;
+    s = pNtFreeVirtualMemory(CUR, &q, &n, MEM_DECOMMIT);
+    SAY("NtFreeVirtualMemory/decommit", "%08lX size=%llx", (unsigned long)s, HEX(n));
+    region("NtQueryVirtualMemory/after_decommit", (char *)p + 0x1000, p);
+    q = (char *)p + 0x1000; n = 0; st("NtFreeVirtualMemory/release_from_middle", pNtFreeVirtualMemory(CUR, &q, &n, MEM_RELEASE));
+    q = p; n = 0x40000; st("NtFreeVirtualMemory/release_too_big", pNtFreeVirtualMemory(CUR, &q, &n, MEM_RELEASE));
+    q = p; n = 0; st("NtFreeVirtualMemory/no_type", pNtFreeVirtualMemory(CUR, &q, &n, 0));
+    q = p; n = 0; st("NtFreeVirtualMemory/both_types", pNtFreeVirtualMemory(CUR, &q, &n, MEM_DECOMMIT | MEM_RELEASE));
+    q = p; n = 0x10000;
+    s = pNtFreeVirtualMemory(CUR, &q, &n, MEM_RELEASE);
+    SAY("NtFreeVirtualMemory/release_first_half", "%08lX size=%llx", (unsigned long)s, HEX(n));
+    region("NtQueryVirtualMemory/second_half", (char *)p + 0x10000, p);
+    q = (char *)p + 0x10000; n = 0; pNtFreeVirtualMemory(CUR, &q, &n, MEM_RELEASE);
+    st("NtQueryVirtualMemory/short_buffer", pNtQueryVirtualMemory(CUR, p, 0, &mi, sizeof(mi) - 1, NULL));
+    st("NtQueryVirtualMemory/kernel_address", pNtQueryVirtualMemory(CUR, (void *)(LONG_PTR)-65536, 0, &mi, sizeof(mi), NULL));
+}
+
+static void q_section(void)
+{
+    HANDLE h = NULL, ro = NULL; LARGE_INTEGER size, off; void *p = NULL, *q = NULL; SIZE_T n = 0; NTS s;
+
+    size.QuadPart = 0; st("NtCreateSection/zero_size", pNtCreateSection(&h, SECTION_ALL_ACCESS, NULL, &size, PAGE_READWRITE, SEC_COMMIT, NULL));
+    st("NtCreateSection/no_size", pNtCreateSection(&h, SECTION_ALL_ACCESS, NULL, NULL, PAGE_READWRITE, SEC_COMMIT, NULL));
+    size.QuadPart = 0x1001; st("NtCreateSection/no_attributes", pNtCreateSection(&h, SECTION_ALL_ACCESS, NULL, &size, PAGE_READWRITE, 0, NULL));
+    size.QuadPart = 0x1001; st("NtCreateSection/bad_protect", pNtCreateSection(&h, SECTION_ALL_ACCESS, NULL, &size, 0, SEC_COMMIT, NULL));
+    size.QuadPart = 0x1001; s = pNtCreateSection(&h, SECTION_ALL_ACCESS, NULL, &size, PAGE_READWRITE, SEC_COMMIT, NULL);
+    st("NtCreateSection/pagefile", s);
+    if (s) return;
+    s = pNtMapViewOfSection(h, CUR, &p, 0, 0, NULL, &n, 1, 0, PAGE_READWRITE);
+    SAY("NtMapViewOfSection/whole", "%08lX size=%llx align64k=%d", (unsigned long)s, HEX(n), !((ULONG_PTR)p & 0xffff));
+    region("NtQueryVirtualMemory/mapped", p, p);
+    n = 0; s = pNtMapViewOfSection(h, CUR, &q, 0, 0, NULL, &n, 1, 0, PAGE_READONLY);
+    if (!s) { *(volatile char *)p = 42; SAY("NtMapViewOfSection/two_views_share", "%d", *(volatile char *)q); }
+    st("NtUnmapViewOfSection/from_middle", pNtUnmapViewOfSection(CUR, (char *)q + 0x10));
+    st("NtUnmapViewOfSection/twice", pNtUnmapViewOfSection(CUR, q));
+    q = NULL; n = 0; off.QuadPart = 0x1000; st("NtMapViewOfSection/offset_not_64k", pNtMapViewOfSection(h, CUR, &q, 0, 0, &off, &n, 1, 0, PAGE_READWRITE));
+    q = NULL; n = 0x10000; st("NtMapViewOfSection/too_big", pNtMapViewOfSection(h, CUR, &q, 0, 0, NULL, &n, 1, 0, PAGE_READWRITE));
+    q = NULL; n = 0; st("NtMapViewOfSection/bad_inherit", pNtMapViewOfSection(h, CUR, &q, 0, 0, NULL, &n, 0, 0, PAGE_READWRITE));
+    size.QuadPart = 0x1000;
+    if (!pNtCreateSection(&ro, SECTION_ALL_ACCESS, NULL, &size, PAGE_READONLY, SEC_COMMIT, NULL)) {
+        q = NULL; n = 0; st("NtMapViewOfSection/write_view_of_readonly", pNtMapViewOfSection(ro, CUR, &q, 0, 0, NULL, &n, 1, 0, PAGE_READWRITE));
+        pNtClose(ro);
+    }
+    pNtUnmapViewOfSection(CUR, p);
+    pNtClose(h);
+    q = NULL; n = 0; st("NtMapViewOfSection/closed_section", pNtMapViewOfSection(h, CUR, &q, 0, 0, NULL, &n, 1, 0, PAGE_READWRITE));
+}
+
+static WCHAR dir[MAX_PATH * 2];
+static NTS create(const WCHAR *leaf, ACCESS_MASK access, ULONG disp, ULONG opts, HANDLE *h, IOSB *io)
+{
+    WCHAR path[MAX_PATH * 3]; USTR u; OATTR o;
+    swprintf(path, MAX_PATH * 3, L"\\??\\%ls%ls", dir, leaf);
+    ustr(&u, path); oattr(&o, NULL, &u); memset(io, 0xcc, sizeof(*io)); *h = NULL;
+    return pNtCreateFile(h, access | SYNCHRONIZE, &o, io, NULL, 0, 7, disp, opts | FILE_SYNC, NULL, 0);
+}
+static void file(const char *id, const WCHAR *leaf, ACCESS_MASK access, ULONG disp, ULONG opts)
+{
+    HANDLE h; IOSB io; NTS s = create(leaf, access, disp, opts, &h, &io);
+    if (s) st(id, s);
+    else { SAY(id, "%08lX info=%llx", (unsigned long)s, HEX(io.Information)); pNtClose(h); }
+}
+
+static void q_file(void)
+{
+    HANDLE h; IOSB io; NTS s; USTR u; OATTR o; WCHAR path[MAX_PATH * 3]; BYTE buf[256]; LARGE_INTEGER off;
+
+    file("NtCreateFile/open_missing", L"\\a.txt", GENERIC_READ, FILE_OPEN_, 0);
+    file("NtCreateFile/create", L"\\a.txt", GENERIC_WRITE, FILE_CREATE_, 0);
+    file("NtCreateFile/create_again", L"\\a.txt", GENERIC_WRITE, FILE_CREATE_, 0);
+    file("NtCreateFile/open_other_case", L"\\A.TXT", GENERIC_READ, FILE_OPEN_, 0);
+    file("NtCreateFile/open_if", L"\\a.txt", GENERIC_READ, FILE_OPEN_IF_, 0);
+    file("NtCreateFile/overwrite", L"\\a.txt", GENERIC_WRITE, FILE_OVERWRITE_, 0);
+    file("NtCreateFile/supersede", L"\\a.txt", GENERIC_WRITE | DELETE, FILE_SUPERSEDE_, 0);
+    file("NtCreateFile/missing_folder", L"\\none\\a.txt", GENERIC_WRITE, FILE_CREATE_, 0);
+    file("NtCreateFile/file_as_folder", L"\\a.txt\\b", GENERIC_READ, FILE_OPEN_, 0);
+    file("NtCreateFile/open_file_as_directory", L"\\a.txt", GENERIC_READ, FILE_OPEN_, FILE_DIRECTORY);
+    file("NtCreateFile/open_directory_as_file", L"", GENERIC_READ, FILE_OPEN_, FILE_NON_DIRECTORY);
+    file("NtCreateFile/star_in_name", L"\\a*.txt", GENERIC_WRITE, FILE_CREATE_, 0);
+    file("NtCreateFile/forward_slash", L"/a.txt", GENERIC_READ, FILE_OPEN_, 0);
+    file("NtCreateFile/empty_component", L"\\\\a.txt", GENERIC_READ, FILE_OPEN_, 0);
+    file("NtCreateFile/bad_disposition", L"\\a.txt", GENERIC_READ, 6, 0);
+
+    s = create(L"\\a.txt", GENERIC_WRITE, FILE_OPEN_, 0, &h, &io);
+    if (!s) {
+        s = pNtWriteFile(h, NULL, NULL, NULL, &io, "hello", 5, NULL, NULL);
+        SAY("NtWriteFile/five", "%08lX iosb=%08lX info=%llx", (unsigned long)s, (unsigned long)io.u.Status, HEX(io.Information));
+        s = pNtWriteFile(h, NULL, NULL, NULL, &io, "", 0, NULL, NULL);
+        SAY("NtWriteFile/zero", "%08lX info=%llx", (unsigned long)s, HEX(io.Information));
+        off.QuadPart = -5; st("NtWriteFile/negative_offset", pNtWriteFile(h, NULL, NULL, NULL, &io, "x", 1, &off, NULL));
+        st("NtWriteFile/null_buffer", pNtWriteFile(h, NULL, NULL, NULL, &io, NULL, 1, NULL, NULL));
+        st("NtWriteFile/null_iosb", pNtWriteFile(h, NULL, NULL, NULL, NULL, "x", 1, NULL, NULL));
+        st("NtQueryVolumeInformationFile/short_buffer", pNtQueryVolumeInformationFile(h, &io, buf, 4, 4));
+        st("NtQueryVolumeInformationFile/bad_class", pNtQueryVolumeInformationFile(h, &io, buf, sizeof(buf), 99));
+        s = pNtQueryVolumeInformationFile(h, &io, buf, sizeof(buf), 4); /* FileFsDeviceInformation */
+        SAY("NtQueryVolumeInformationFile/device", "%08lX info=%llx type=%lx", (unsigned long)s, HEX(io.Information), *(ULONG *)buf);
+        pNtClose(h);
+    }
+    if (!create(L"\\a.txt", GENERIC_READ, FILE_OPEN_, 0, &h, &io)) {
+        st("NtWriteFile/readonly_handle", pNtWriteFile(h, NULL, NULL, NULL, &io, "x", 1, NULL, NULL));
+        pNtClose(h);
+    }
+    st("NtWriteFile/closed_handle", pNtWriteFile(h, NULL, NULL, NULL, &io, "x", 1, NULL, NULL));
+
+    swprintf(path, MAX_PATH * 3, L"\\??\\%ls\\a.txt", dir); ustr(&u, path); oattr(&o, NULL, &u);
+    st("NtQueryAttributesFile/ok", pNtQueryAttributesFile(&o, buf));
+    st("NtOpenFile/ok", s = pNtOpenFile(&h, GENERIC_READ | SYNCHRONIZE, &o, &io, 7, FILE_SYNC)); if (!s) pNtClose(h);
+    swprintf(path, MAX_PATH * 3, L"\\??\\%ls\\b.txt", dir); ustr(&u, path);
+    st("NtQueryAttributesFile/missing", pNtQueryAttributesFile(&o, buf));
+    st("NtOpenFile/missing", pNtOpenFile(&h, GENERIC_READ | SYNCHRONIZE, &o, &io, 7, FILE_SYNC));
+    ustr(&u, L"a.txt");
+    st("NtOpenFile/relative_without_root", pNtOpenFile(&h, GENERIC_READ | SYNCHRONIZE, &o, &io, 7, FILE_SYNC));
+    st("NtQueryAttributesFile/relative_without_root", pNtQueryAttributesFile(&o, buf));
+    ustr(&u, L"\\??\\Q:\\nothing"); st("NtOpenFile/missing_drive", pNtOpenFile(&h, GENERIC_READ | SYNCHRONIZE, &o, &io, 7, FILE_SYNC));
+    o.Length = 4; st("NtOpenFile/bad_attributes_length", pNtOpenFile(&h, GENERIC_READ | SYNCHRONIZE, &o, &io, 7, FILE_SYNC));
+    swprintf(path, MAX_PATH * 3, L"%ls\\a.txt", dir); DeleteFileW(path);
+}
+
+static void q_registry(void)
+{
+    HKEY root; HANDLE k = NULL, k2; USTR u; OATTR o; ULONG disp = 0, need; NTS s; BYTE buf[256]; DWORD v = 0x12345678;
+
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Software", 0, KEY_ALL_ACCESS, &root)) return;
+    ustr(&u, L"KeainieAnswers"); oattr(&o, root, &u);
+    st("NtOpenKey/missing", pNtOpenKey(&k, KEY_READ, &o));
+    s = pNtCreateKey(&k, KEY_ALL_ACCESS, &o, 0, NULL, REG_OPTION_VOLATILE, &disp);
+    SAY("NtCreateKey/new", "%08lX disposition=%lx", (unsigned long)s, disp);
+    if (s) return;
+    s = pNtCreateKey(&k2, KEY_ALL_ACCESS, &o, 0, NULL, REG_OPTION_VOLATILE, &disp);
+    SAY("NtCreateKey/existing", "%08lX disposition=%lx", (unsigned long)s, disp);
+    if (!s) pNtClose(k2);
+    ustr(&u, L"keainieANSWERS"); st("NtOpenKey/other_case", s = pNtOpenKey(&k2, KEY_READ, &o)); if (!s) pNtClose(k2);
+    ustr(&u, L"KeainieAnswers\\x\\y"); st("NtCreateKey/missing_parent", pNtCreateKey(&k2, KEY_ALL_ACCESS, &o, 0, NULL, REG_OPTION_VOLATILE, &disp));
+    ustr(&u, L"\\KeainieAnswers"); st("NtOpenKey/leading_slash_with_root", pNtOpenKey(&k2, KEY_READ, &o));
+    oattr(&o, NULL, &u); ustr(&u, L"KeainieAnswers"); st("NtOpenKey/relative_without_root", pNtOpenKey(&k2, KEY_READ, &o));
+
+    ustr(&u, L"v"); st("NtQueryValueKey/missing", pNtQueryValueKey(k, &u, 2, buf, sizeof(buf), &need));
+    st("NtSetValueKey/dword", pNtSetValueKey(k, &u, 0, REG_DWORD, &v, sizeof(v)));
+    memset(buf, 0, sizeof(buf)); need = 0;
+    s = pNtQueryValueKey(k, &u, 2, buf, sizeof(buf), &need); /* KeyValuePartialInformation：序号、类型、长度、数据 */
+    SAY("NtQueryValueKey/partial", "%08lX need=%lx type=%lx len=%lx data=%lx", (unsigned long)s, need, ((ULONG *)buf)[1], ((ULONG *)buf)[2], ((ULONG *)buf)[3]);
+    need = 0; s = pNtQueryValueKey(k, &u, 2, buf, 12, &need);
+    SAY("NtQueryValueKey/header_only", "%08lX need=%lx", (unsigned long)s, need);
+    need = 0; s = pNtQueryValueKey(k, &u, 2, buf, 4, &need);
+    SAY("NtQueryValueKey/too_small", "%08lX need=%lx", (unsigned long)s, need);
+    st("NtQueryValueKey/bad_class", pNtQueryValueKey(k, &u, 99, buf, sizeof(buf), &need));
+    st("NtSetValueKey/empty", pNtSetValueKey(k, &u, 0, REG_SZ, NULL, 0));
+    need = 0; s = pNtQueryValueKey(k, &u, 2, buf, sizeof(buf), &need);
+    SAY("NtQueryValueKey/empty", "%08lX need=%lx type=%lx len=%lx", (unsigned long)s, need, ((ULONG *)buf)[1], ((ULONG *)buf)[2]);
+    if (!pNtDeleteKey(k)) st("NtSetValueKey/deleted_key", pNtSetValueKey(k, &u, 0, REG_DWORD, &v, sizeof(v)));
+    pNtClose(k);
+    RegCloseKey(root);
+}
+
+static void q_info(void)
+{
+    BYTE buf[1024]; ULONG need; NTS s; HANDLE tok; LARGE_INTEGER a, b;
+
+    need = 0; s = pNtQueryInformationProcess(CUR, 0, buf, 6 * sizeof(void *), &need);
+    SAY("NtQueryInformationProcess/basic", "%08lX need=%lx", (unsigned long)s, need);
+    need = 0; s = pNtQueryInformationProcess(CUR, 0, buf, 4, &need);
+    SAY("NtQueryInformationProcess/basic_short", "%08lX", (unsigned long)s);
+    s = pNtQueryInformationProcess(CUR, 0, buf, 6 * sizeof(void *) + 8, &need);
+    SAY("NtQueryInformationProcess/basic_long", "%08lX", (unsigned long)s);
+    st("NtQueryInformationProcess/bad_class", pNtQueryInformationProcess(CUR, 0x7fff, buf, 8, &need));
+    st("NtQueryInformationProcess/bad_handle", pNtQueryInformationProcess((HANDLE)(ULONG_PTR)0x7ffffff0, 0, buf, 6 * sizeof(void *), &need));
+
+    need = 0; s = pNtQuerySystemInformation(0, buf, sizeof(void *) == 8 ? 64 : 44, &need);
+    SAY("NtQuerySystemInformation/basic", "%08lX need=%lx page=%lx granularity=%lx", (unsigned long)s, need, ((ULONG *)buf)[2], ((ULONG *)buf)[6]);
+    need = 0; s = pNtQuerySystemInformation(0, buf, 4, &need);
+    SAY("NtQuerySystemInformation/basic_short", "%08lX need=%lx", (unsigned long)s, need);
+    st("NtQuerySystemInformation/bad_class", pNtQuerySystemInformation(0x7fff, buf, 64, &need));
+
+    if (OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &tok)) {
+        need = 0; s = pNtQueryInformationToken(tok, 1, NULL, 0, &need); /* TokenUser */
+        SAY("NtQueryInformationToken/user_no_buffer", "%08lX needs_more=%d", (unsigned long)s, need > 0);
+        st("NtQueryInformationToken/user", pNtQueryInformationToken(tok, 1, buf, sizeof(buf), &need));
+        st("NtQueryInformationToken/bad_class", pNtQueryInformationToken(tok, 0x7fff, buf, sizeof(buf), &need));
+        st("NtQueryInformationToken/null_need", pNtQueryInformationToken(tok, 1, buf, sizeof(buf), NULL));
+        CloseHandle(tok);
+    }
+    s = pNtQuerySystemTime(&a); Sleep(20); pNtQuerySystemTime(&b);
+    SAY("NtQuerySystemTime/moves_forward", "%08lX %d", (unsigned long)s, b.QuadPart > a.QuadPart && b.QuadPart - a.QuadPart < 100000000);
+    st("NtQuerySystemTime/null", pNtQuerySystemTime(NULL));
+}
+
+int main(void)
+{
+    HMODULE nt = GetModuleHandleW(L"ntdll.dll"); WCHAR tmp[MAX_PATH]; int missing = 0;
+#define GET(f) do { p##f = (void *)GetProcAddress(nt, #f); if (!p##f) { fprintf(stderr, "没有 %s\n", #f); missing = 1; } } while (0)
+    GET(NtClose); GET(NtAllocateVirtualMemory); GET(NtFreeVirtualMemory); GET(NtProtectVirtualMemory); GET(NtQueryVirtualMemory);
+    GET(NtCreateSection); GET(NtMapViewOfSection); GET(NtUnmapViewOfSection); GET(NtCreateFile); GET(NtOpenFile); GET(NtWriteFile);
+    GET(NtQueryAttributesFile); GET(NtQueryVolumeInformationFile); GET(NtCreateKey); GET(NtOpenKey); GET(NtSetValueKey); GET(NtQueryValueKey);
+    GET(NtDeleteKey); GET(NtQueryInformationProcess); GET(NtQueryInformationToken); GET(NtQuerySystemInformation); GET(NtQuerySystemTime);
+    if (missing) return 2;
+    setvbuf(stdout, NULL, _IONBF, 0); /* 中途崩溃时前面的答案也留得住 */
+    GetTempPathW(MAX_PATH, tmp);
+    swprintf(dir, MAX_PATH * 2, L"%lskeainie-answers-%lu", tmp, GetCurrentProcessId());
+    if (!CreateDirectoryW(dir, NULL)) { fprintf(stderr, "建不了临时文件夹\n"); return 2; }
+    q_close(); q_memory(); q_section(); q_file(); q_registry(); q_info();
+    RemoveDirectoryW(dir);
+    printf("END\tok\n");
+    return 0;
+}

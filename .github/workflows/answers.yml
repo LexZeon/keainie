@@ -1,0 +1,45 @@
+# 标准答案机（B109）：在 GitHub 的真 Windows 上编译并运行 tools/nt-answers 的探针。
+# 结果和仓库里存的标准答案不一样就失败：要么是加了新题（把新结果放进 windows/），要么是微软改了行为。
+name: answers
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "tools/nt-answers/**"
+      - ".github/workflows/answers.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: 编译（用运行器自带的 mingw-w64）
+        run: CC=gcc tools/nt-answers/answers.sh build answers.exe
+      - name: 运行两遍，两遍要一样
+        run: |
+          ./answers.exe | tr -d '\r' > first.tsv
+          ./answers.exe | tr -d '\r' > second.tsv
+          echo "==== 答案 ${{ matrix.os }} ===="
+          cat first.tsv
+          echo "==== 答案结束 ===="
+          diff first.tsv second.tsv
+          grep -q '^END' first.tsv
+      - name: 和仓库里的标准答案比
+        # 新加一个系统版本时还没有存过答案，先跑出来；存了以后每次都比
+        if: hashFiles(format('tools/nt-answers/windows/{0}.tsv', matrix.os)) != ''
+        run: diff <(tr -d '\r' < "tools/nt-answers/windows/${{ matrix.os }}.tsv") first.tsv
