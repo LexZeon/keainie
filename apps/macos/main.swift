@@ -7,6 +7,45 @@
 
 import Foundation
 
+/// 当前行只保留最后 limit 个字节。满后就地覆盖最旧字节，连续收到短片段也不必反复搬动整行。
+private struct PendingOutputLine {
+    let limit: Int
+    private var bytes: [UInt8] = []
+    private var head = 0
+    private var clipped = false
+    var isEmpty: Bool { bytes.isEmpty }
+
+    init(limit: Int) { self.limit = max(1, limit) }
+
+    mutating func append(_ part: Data) {
+        if part.count >= limit {
+            clipped = clipped || !bytes.isEmpty || part.count > limit
+            bytes.removeAll(keepingCapacity: true)
+            bytes.append(contentsOf: part.suffix(limit))
+            head = 0
+            return
+        }
+        let free = min(limit - bytes.count, part.count)
+        bytes.append(contentsOf: part.prefix(free))
+        for byte in part.dropFirst(free) {
+            bytes[head] = byte
+            head = (head + 1) % limit
+            clipped = true
+        }
+    }
+
+    mutating func finish() -> (text: String, clipped: Bool) {
+        let ordered = head == 0 ? bytes : Array(bytes[head...] + bytes[..<head])
+        // 截在 UTF-8 字符中间时从下一个字符显示。普通的非法字节沿用 String(decoding:) 的替代字符。
+        let skip = clipped ? ordered.prefix(3).prefix(while: { $0 & 0xc0 == 0x80 }).count : 0
+        let result = (String(decoding: ordered.dropFirst(skip), as: UTF8.self), clipped)
+        bytes.removeAll(keepingCapacity: true)
+        head = 0
+        clipped = false
+        return result
+    }
+}
+
 /// 只在主队列处理信号。空数据表示 EOF，退出和 EOF 谁先到都可以。
 struct JobOutput {
     enum Signal {
@@ -17,7 +56,9 @@ struct JobOutput {
         case show(String), launched, waitForEOF, finish(Int32)
     }
 
-    private var buffer = Data()
+    private var pending: PendingOutputLine
+    init(lineByteLimit: Int = 64 * 1024) { pending = PendingOutputLine(limit: lineByteLimit) }
+
     private var status: Int32?
     private var eof = false
     private var finished = false
@@ -27,13 +68,7 @@ struct JobOutput {
         switch signal {
         case .data(let data):
             guard !eof else { return [] }
-            if !data.isEmpty {
-                buffer.append(data)
-                guard let nl = buffer.lastIndex(of: 0x0A) else { return [] }
-                let lines = buffer[...nl]
-                buffer.removeSubrange(...nl)
-                return display(lines)
-            }
+            if !data.isEmpty { return consume(data) }
             eof = true
         case .exited(let code):
             guard status == nil else { return [] }
@@ -45,10 +80,10 @@ struct JobOutput {
 
         // EOF 时就显示残行；退出先到且写端一直没关时，在超时处做同样的处理。
         var actions: [Action] = []
-        if !buffer.isEmpty {
-            buffer.append(0x0A)
-            actions = display(buffer)
-            buffer.removeAll()
+        if !pending.isEmpty {
+            var shown = ""
+            finishLine(actions: &actions, shown: &shown)
+            if !shown.isEmpty { actions.append(.show(shown)) }
         }
         if let status {
             finished = true
@@ -57,19 +92,29 @@ struct JobOutput {
         return actions
     }
 
-    private func display(_ lines: Data) -> [Action] {
+    private mutating func consume(_ data: Data) -> [Action] {
         var actions: [Action] = []
         var shown = ""
-        for bytes in lines.split(separator: 0x0A, omittingEmptySubsequences: false).dropLast() {
-            let line = String(decoding: bytes, as: UTF8.self)
-            if let kind = eventKind(line) {
-                if kind == "launched" { actions.append(.launched) }
-            } else {
-                shown += line + "\n"
-            }
+        var start = data.startIndex
+        while let newline = data[start...].firstIndex(of: 0x0A) {
+            pending.append(data[start..<newline])
+            finishLine(actions: &actions, shown: &shown)
+            start = data.index(after: newline)
         }
+        pending.append(data[start...])
         if !shown.isEmpty { actions.append(.show(shown)) }
         return actions
+    }
+
+    private mutating func finishLine(actions: inout [Action], shown: inout String) {
+        let line = pending.finish()
+        if line.clipped {
+            shown += "（本行前文已省略）" + line.text + "\n"
+        } else if let kind = eventKind(line.text) {
+            if kind == "launched" { actions.append(.launched) }
+        } else {
+            shown += line.text + "\n"
+        }
     }
 
     /// `{"event":"…", …}` 这样的一行返回事件名，别的行返回 nil。
@@ -187,7 +232,9 @@ final class Job: NSObject, NSWindowDelegate {
         let attrs: [NSAttributedString.Key: Any] = [
             .font: NSFont.monospacedSystemFont(ofSize: 11, weight: .regular), .foregroundColor: NSColor.textColor,
         ]
-        text.textStorage?.append(NSAttributedString(string: s, attributes: attrs))
+        if let storage = text.textStorage {
+            ProgressText.append(s, to: storage, attributes: attrs)
+        }
         text.scrollToEndOfDocument(nil)
     }
 
