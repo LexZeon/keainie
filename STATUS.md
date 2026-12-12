@@ -183,4 +183,4 @@
 | 2026-12-12 | B95 实测完成：系统拼音在 Windows 程序里能打中文，按键不漏；很多程序的候选窗口跑到屏幕左上角，五个原因查清，补丁待写。测试中有一次传错进程号，把 `nihao` 打进了 Claude 应用（没按回车），送按键的工具已改成只认探针 | [ime.md](docs/research/ime.md) |
 | 2026-12-12 | 主攻改成从零写自己的 Windows 底座（用户在会话里亲自定）：放 `base/`，LGPL，先做 64 位，五关；单独放，不进默认 | [ADR 0119](docs/adr/0119-own-base.md)、[攻坚手册](docs/base-handbook.md) |
 | 2026-12-12 | B103 测完：Mach9（原生 ARM64）图形平均是 k6 的 0.82 倍（64 位 0.57，32 位 1.19），x87 快约 44 倍，冷启动 0.43 秒对 1.02 秒；IE 控件、.NET、D3D9 读回三项没过。按先写好的标准：先查清 64 位慢在哪（B110），k6 继续当默认。顺带发现 k6 的一个启动崩溃（B111，走 Keainie 不受影响）和启动偏慢（B112） | [mach9-compare.md](docs/research/mach9-compare.md) |
-| 2026-12-12 | B108 人流统计：启动要 34 种系统调用、上千次 wineserver 请求；跑起来以后前 4～5 种占 95%；图形程序一帧里系统调用不到 1%，省桥对帧率帮助很小。所以先铺开 34 种，再做深几种；记分牌只数和真 Windows 对上的 | [ADR 0120](docs/adr/0120-base-breadth-then-depth.md)、[nt-traffic.md](docs/research/nt-traffic.md) |
+| 2026-12-12 | B108 人流统计：启动要 34 种系统调用、上千次 wineserver 请求；跑起来以后前 4～5 种占 95%；图形程序一帧里系统调用不到 1%，省这两种桥对帧率帮助很小（D3D 到 Metal 的桥没数）。所以先铺开 34 种，再做深几种；记分牌只数和真 Windows 对上的 | [ADR 0120](docs/adr/0120-base-breadth-then-depth.md)、[nt-traffic.md](docs/research/nt-traffic.md) |
