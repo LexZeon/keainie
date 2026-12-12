@@ -166,3 +166,4 @@
 | 2026-12-11 | 合并 Codex 没写完说明的两份：T-112（open 的程序所在环境配置坏了时报错，不再另建一个新环境）、T-114（Steam 移库时同一游戏只生成一个启动器）；测试 270 项，真实 Steam 环境上 steam sync 和 open 的预览新旧逐字节相同 | [docs/codex-tasks.md](docs/codex-tasks.md) |
 | 2026-12-11 | 合并 Codex 的 T-110：Keainie.app 进度窗口只保留最近 64K 字符（按完整行、不切开 emoji），没换行的超长行只缓存 64 KiB；App 整体编译通过。已装的 Keainie.app 要重新装才生效（见 BACKLOG 重装一项） | [docs/codex-tasks.md](docs/codex-tasks.md) |
 | 2026-12-11 | T-117：Steam 启动器记录读不了或内容不对时停下报错，不再当成空的（原来会把用户删掉的启动器自动建回来、覆盖记录）。Codex 的复现测试 + 我的修复；测试 272 项 | [docs/codex-tasks.md](docs/codex-tasks.md) |
+| 2026-12-11 | T-118（Codex 没开始，我做）：两个 open 同时给不同文件夹映射盘符时，撞上同一个空盘符就换下一个，不再报「建不了盘符」、启动失败；并发测试旧代码 3/3 失败、新代码 5/5 通过；测试 273 项 | [docs/codex-tasks.md](docs/codex-tasks.md) |
