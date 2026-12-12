@@ -3,6 +3,9 @@
 - 日期：2026-12-11
 - 状态：已采纳（自主决定；路线 B 里需要用户本人决定的部分写进了 NEEDS_YOU）
 
+> 2026-12-12 更正：这个 entitlement 不用向苹果申请，付费开发者账号里自助勾选就行，签出来的可以分发（第三方报告，见
+> [post-rosetta.md](../research/post-rosetta.md)）。要不要买账号、什么时候开工，仍由用户决定。
+
 ## 背景
 见 docs/research/post-rosetta.md。苹果说 macOS 27 是最后一个支持 Rosetta 的版本（只给不再维护的老游戏保留一部分），
 macOS 28 预计 2027 年秋天发布。Keainie 的 Wine 现在全靠 Rosetta。
