@@ -339,9 +339,28 @@ fn record_path(home: &Home, env: &str) -> Result<PathBuf> {
     Ok(home.env_dir(env)?.join(RECORD))
 }
 
-fn read_record(home: &Home, env: &str) -> BTreeSet<u32> {
-    let text = record_path(home, env).ok().and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_default();
-    text.lines().filter_map(|l| l.trim().parse().ok()).collect()
+/// 还没有记录（第一次同步）是空的。读不了、内容不对就报错，不当成空的：
+/// 当成空的话，用户删掉的启动器会被自动同步建回来，记录也会被覆盖。报错里不带文件内容。
+fn read_record(home: &Home, env: &str) -> Result<BTreeSet<u32>> {
+    let path = record_path(home, env)?;
+    let fix = "修好或删掉这个文件再同步（删掉的话，你删过的启动器会被建回来）";
+    let text = match std::fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(BTreeSet::new()),
+        Err(e) => bail!("读不了 Steam 启动器记录 {}：{e}；{fix}", path.display()),
+    };
+    let mut ids = BTreeSet::new();
+    for (n, line) in text.lines().enumerate() {
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        let Ok(id) = line.parse() else {
+            bail!("Steam 启动器记录 {} 第 {} 行不是 appid；{fix}", path.display(), n + 1);
+        };
+        ids.insert(id);
+    }
+    Ok(ids)
 }
 
 fn write_record(home: &Home, env: &str, ids: &BTreeSet<u32>) -> Result<()> {
@@ -374,7 +393,7 @@ pub fn sync(home: &Home, env: &str, folder: &Path, keainie: &Path, dry_run: bool
     let games = &scan.games;
     let ours: Vec<launcher::Launcher> =
         launcher::list(folder).into_iter().filter(|l| l.env == env && l.steam_app.is_some()).collect();
-    let mut record = read_record(home, env);
+    let mut record = read_record(home, env)?;
     let mut wanted = BTreeSet::new();
 
     for g in games {
@@ -687,7 +706,7 @@ mod tests {
         let r = sync(&home, "st", &folder, k, false, false).unwrap();
         assert_eq!(names(&r.removed), ["Portal 2"]);
         assert!(!folder.join("Portal 2.app").exists());
-        assert_eq!(read_record(&home, "st"), BTreeSet::from([70]));
+        assert_eq!(read_record(&home, "st").unwrap(), BTreeSet::from([70]));
 
         // 名字被别的 App 占了：加「（Steam）」
         std::fs::create_dir_all(folder.join("Other.app/Contents")).unwrap();
@@ -717,7 +736,7 @@ mod tests {
         assert!(r.removed.is_empty(), "{:?}", names(&r.removed));
         assert!(folder.join("Half-Life - Source.app").exists());
         assert!(names(&r.kept).contains(&"Half-Life - Source".to_string()));
-        assert!(read_record(&home, "st").contains(&70));
+        assert!(read_record(&home, "st").unwrap().contains(&70));
         // 第一次下载中（没有启动器）：不建
         std::fs::write(apps.join("appmanifest_50.acf"), acf(50, "New", "New", 1026)).unwrap();
         std::fs::create_dir_all(apps.join("common/New")).unwrap();
@@ -741,7 +760,7 @@ mod tests {
         assert!(r.removed.is_empty(), "{:?}", names(&r.removed));
         assert!(r.created.is_empty(), "{:?}", names(&r.created));
         assert!(folder.join("Half-Life - Source.app").exists());
-        assert!(read_record(&home, "st").contains(&70));
+        assert!(read_record(&home, "st").unwrap().contains(&70));
         for f in ["appmanifest_51.acf", "appmanifest_52.acf"] {
             std::fs::remove_file(apps.join(f)).unwrap();
         }
@@ -750,7 +769,7 @@ mod tests {
         std::fs::write(apps.join("appmanifest_70.acf"), acf(70, "Half-Life: Source", "Half-Life", 2048)).unwrap();
         let r = sync(&home, "st", &folder, k, false, true).unwrap();
         assert_eq!(names(&r.removed), ["Half-Life - Source"]);
-        assert!(!read_record(&home, "st").contains(&70));
+        assert!(!read_record(&home, "st").unwrap().contains(&70));
 
         // installdir 是绝对路径、带 ..：不算游戏
         for bad in ["/tmp", "../x", "a/../../b"] {
@@ -820,9 +839,47 @@ mod tests {
                 std::fs::read_dir(&folder).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into()).collect();
             apps.sort();
             assert_eq!(apps, ["Half-Life - Source.app", "Portal 2.app"]);
-            assert_eq!(read_record(&home, "st"), BTreeSet::from([70, 620]));
+            assert_eq!(read_record(&home, "st").unwrap(), BTreeSet::from([70, 620]));
         }
         std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn invalid_record_preserves_deleted_launcher_and_record() {
+        let root = std::env::temp_dir().join(format!("keainie-invalid-record-{}", std::process::id()));
+        let (home, _) = fake(&root);
+        let folder = root.join("apps");
+        let keainie = Path::new("/opt/keainie");
+        sync(&home, "st", &folder, keainie, false, true).unwrap();
+        let app = folder.join("Half-Life - Source.app");
+        std::fs::remove_dir_all(&app).unwrap(); // 在合成游戏库里模拟用户已经移走启动器。
+        let path = record_path(&home, "st").unwrap();
+        let bad = b"620\nprivate-fixture-marker\n";
+        std::fs::write(&path, bad).unwrap();
+        let result = sync(&home, "st", &folder, keainie, false, true);
+        let outcomes = (result.is_err(), app.exists(), std::fs::read(&path).unwrap() == bad);
+        std::fs::remove_dir_all(root).unwrap();
+        assert_eq!(outcomes, (true, false, true));
+        let error = format!("{:#}", result.unwrap_err());
+        assert!(error.contains(RECORD) && error.contains("2") && !error.contains("private-fixture-marker"));
+    }
+
+    #[test]
+    fn unusable_record_stops_preview_and_manual_sync() {
+        let root = std::env::temp_dir().join(format!("keainie-unreadable-record-{}", std::process::id()));
+        let (home, _) = fake(&root);
+        let folder = root.join("apps");
+        let keainie = Path::new("/opt/keainie");
+        let path = record_path(&home, "st").unwrap();
+        std::fs::write(&path, [0xff, 0xfe]).unwrap();
+        let preview = sync(&home, "st", &folder, keainie, true, true);
+        let unchanged = std::fs::read(&path).unwrap() == [0xff, 0xfe];
+        std::fs::remove_file(&path).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        let manual = sync(&home, "st", &folder, keainie, false, false);
+        let outcomes = (preview.is_err(), unchanged, manual.is_err(), folder.exists(), path.is_dir());
+        std::fs::remove_dir_all(root).unwrap();
+        assert_eq!(outcomes, (true, true, true, false, true));
     }
 
     #[test]
