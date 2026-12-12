@@ -112,3 +112,4 @@
 | [0106](0106-install-downloads-prebuilt-app.md) | 一句话安装下载钉死 sha256 的预构建 Keainie.app，不用 Xcode 和 Rust；源码目录里、KEAINIE_FROM_SOURCE=1 时照旧构建 | 已采纳 |
 | [0107](0107-open-file-with-program.md) | `keainie open <文件> --with <程序>`：用指定的 Windows 程序打开 Mac 上的文件，文件夹映射成盘符、和共享盘同样的检查 | 已采纳 |
 | [0108](0108-mcp-open-with.md) | MCP 的 open 工具加 `with`：用指定的 Windows 程序打开文件；不能和导入 .reg 的参数一起用 | 已采纳 |
+| [0109](0109-app-open-with.md) | Keainie.app 欢迎窗口加「用 Windows 程序打开文件…」：先选文件再选程序，预览、确认后运行；顺带修两个偶尔失败的锁测试 | 已采纳 |

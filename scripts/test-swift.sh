@@ -8,7 +8,7 @@ work=$(mktemp -d "${TMPDIR:-/tmp}/keainie-swift-tests.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 
 # 登记表：测试文件名（不带 .swift）和要一起编译的源文件、编译选项
-registered=" diagnose-report job-output launcher-scale progress-text settings-changes "
+registered=" diagnose-report job-output launcher-scale open-with progress-text settings-changes "
 for f in "$mac"/tests/*.swift; do
     name=$(basename "$f" .swift)
     case "$registered" in
@@ -43,6 +43,7 @@ run() {
 run diagnose-report "$mac/DiagnoseReport.swift"
 run job-output -D JOB_OUTPUT_TEST "$mac/main.swift"
 run launcher-scale "$mac/LauncherScale.swift"
+run open-with "$mac/OpenWith.swift"
 run progress-text "$mac/ProgressText.swift"
 run settings-changes "$mac/SettingsChoice.swift"
 

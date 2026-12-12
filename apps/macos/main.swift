@@ -850,7 +850,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func showWelcome() {
         let w = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 540, height: 270), styleMask: [.titled, .closable],
+            contentRect: NSRect(x: 0, y: 0, width: 540, height: 310), styleMask: [.titled, .closable],
             backing: .buffered, defer: false)
         w.title = "Keainie"
         w.isReleasedWhenClosed = false
@@ -867,7 +867,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             s += "现在双击 exe 用的是：\(name)。点「让 Keainie 打开 exe」改成 Keainie（系统可能会请你确认）。"
         }
         label.stringValue = s
-        label.frame = NSRect(x: 20, y: 70, width: 500, height: 180)
+        label.frame = NSRect(x: 20, y: 110, width: 500, height: 180)
         let pick = NSButton(title: "选择程序…", target: self, action: #selector(pickFile))
         pick.frame = NSRect(x: 20, y: 20, width: 140, height: 32)
         pick.keyEquivalent = "\r"
@@ -882,6 +882,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let diag = NSButton(title: "生成诊断报告…", target: self, action: #selector(makeDiagnose))
         diag.frame = NSRect(x: 370, y: 20, width: 150, height: 32)
         w.contentView!.addSubview(diag)
+        // 用环境里的 Windows 程序打开 Mac 上的文件：存档、模组、文档（B61c，ADR 0109）
+        let with = NSButton(title: "用 Windows 程序打开文件…", target: self, action: #selector(pickOpenWith))
+        with.frame = NSRect(x: 20, y: 60, width: 220, height: 32)
+        w.contentView!.addSubview(with)
         w.delegate = self
         w.center()
         w.makeKeyAndOrderFront(nil)
@@ -901,6 +905,66 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             welcome?.orderOut(nil)
             prepare(url)
         }
+    }
+
+    /// 先选 Mac 上的文件，再选用哪个 Windows 程序打开（B61c，ADR 0109）
+    @objc func pickOpenWith() {
+        let doc = NSOpenPanel()
+        doc.message = "选择要用 Windows 程序打开的文件"
+        doc.prompt = "下一步"
+        doc.allowsMultipleSelection = false
+        doc.canChooseDirectories = false
+        guard doc.runModal() == .OK, let document = doc.url else { return }
+        let prog = NSOpenPanel()
+        prog.message = "选择用哪个 Windows 程序打开「\(document.lastPathComponent)」（.exe，或者环境里的快捷方式 .lnk）"
+        prog.prompt = "打开"
+        prog.allowsMultipleSelection = false
+        prog.allowedContentTypes = [exeType] + OpenWith.programExtensions.compactMap { UTType(filenameExtension: $0) }
+        let envs = OpenWith.envsFolder(
+            environment: ProcessInfo.processInfo.environment, home: FileManager.default.homeDirectoryForCurrentUser)
+        if FileManager.default.fileExists(atPath: envs.path) {
+            prog.directoryURL = envs
+        }
+        guard prog.runModal() == .OK, let program = prog.url else { return }
+        guard OpenWith.isProgram(program) else {
+            alert("「\(program.lastPathComponent)」不是 Windows 程序", "请选择 .exe，或者环境里的快捷方式 .lnk。")
+            return
+        }
+        welcome?.orderOut(nil)
+        pending += 1
+        DispatchQueue.global().async {
+            let r = runCLI(OpenWith.previewArguments(document: document, program: program))
+            DispatchQueue.main.async {
+                self.pending -= 1
+                self.decideOpenWith(document, program, r)
+            }
+        }
+    }
+
+    /// 预览成功：说清用哪个环境、哪个文件夹会映射成盘符，用户点「打开」才运行
+    func decideOpenWith(_ document: URL, _ program: URL, _ r: (Int32, String, String)) {
+        guard r.0 == 0, let plan = (try? JSONSerialization.jsonObject(with: Data(r.1.utf8))) as? [String: Any] else {
+            alert(
+                "没法用「\(program.lastPathComponent)」打开「\(document.lastPathComponent)」",
+                cleanError(r.2.isEmpty ? r.1 : r.2), offerDiagnose: true)
+            checkQuit()
+            return
+        }
+        let c = OpenWith.confirmation(
+            plan: plan, document: document, program: program, downloaded: isQuarantined(program))
+        let a = NSAlert()
+        a.messageText = c.title
+        a.informativeText = c.info
+        a.addButton(withTitle: "打开")
+        a.addButton(withTitle: "取消")
+        NSApp.activate(ignoringOtherApps: true)
+        guard a.runModal() == .alertFirstButtonReturn else {
+            checkQuit()
+            return
+        }
+        let job = Job(url: document, app: self, extra: OpenWith.jobExtra(program: program))
+        jobs.append(job)
+        job.start()
     }
 
     /// 由用户点按钮触发；系统可能弹窗请用户确认。
