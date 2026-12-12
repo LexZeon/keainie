@@ -179,3 +179,4 @@
 | 2026-12-11 | B77b 第二步：install.sh 能下载钉死 sha256 的预构建 Keainie.app（不用 Xcode 和 Rust），源码目录里照旧构建；自测 26 项全过、绝不碰「应用程序」。CI 试构建的包在本机核对通过。下一步打 app-v0.1.0-1 发布后再钉 | [ADR 0106](docs/adr/0106-install-downloads-prebuilt-app.md) |
 | 2026-12-11 | B77b 完成：发布了第一个预构建包 app-v0.1.0-1（下载核对：sha256、签名、arm64、许可证都对），钉进 install.sh。新用户的一句话安装不用再装 Xcode 命令行工具和 Rust；README 已改。更正：上一行的自测项数应为 24，现在 25 | [ADR 0106](docs/adr/0106-install-downloads-prebuilt-app.md) |
 | 2026-12-11 | B61b：`keainie open <文件> --with <程序>` 用指定的 Windows 程序打开 Mac 上的文件；文件夹映射成盘符，和共享盘同样不许整个主目录、Keainie 数据目录。真机 attrib 收到 `Y:\a b & c.txt`。界面和 MCP 记成 B61c。另：B75（CS2 打一局机器人）还要用户改 Steam 启动选项、在游戏窗口里操作，B72 等机器空闲（用户的 Steam 开着），这一轮跳过 | [ADR 0107](docs/adr/0107-open-file-with-program.md) |
+| 2026-12-11 | B61c 一半：MCP 的 open 工具加 `with`，Claude 也能用指定的 Windows 程序打开 Mac 上的文件；带 with 时 .reg 只是打开、不导入。剩 Keainie.app 的「用 Windows 程序打开…」 | [ADR 0108](docs/adr/0108-mcp-open-with.md) |
