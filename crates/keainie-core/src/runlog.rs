@@ -17,8 +17,49 @@ const SECRET_WORDS: &[&str] = &[
     "account", "login", "email",
 ];
 
-/// 通常能显示值的环境变量前缀（图形、Wine 本身的调试开关）。
-pub const SHOWN_VARS: &[&str] = &["WINE", "DXVK", "DXMT", "MTL_", "MVK_", "KEAINIE", "VKD3D"];
+/// 能显示值的环境变量：Wine 本身和图形层有文档的调试、性能开关。只认完整的名字：用户自己加的、
+/// 以后新加的变量，名字再像也只显示名字，值不进日志和公开的诊断报告（顾问 issue #2）。要排查新的开关就加进来。
+pub const SHOWN_VARS: &[&str] = &[
+    // Wine
+    "WINEDEBUG",
+    "WINEDLLOVERRIDES",
+    "WINEESYNC",
+    "WINEMSYNC",
+    "WINEMSYNC_QLIMIT",
+    "WINEFSYNC",
+    "WINEARCH",
+    "WINE_LARGE_ADDRESS_AWARE",
+    "WINE_CPU_TOPOLOGY",
+    // DXMT
+    "DXMT_LOG_LEVEL",
+    "DXMT_SHADER_CACHE",
+    "DXMT_ENABLE_NVEXT",
+    "DXMT_CONFIG",
+    // DXVK
+    "DXVK_HUD",
+    "DXVK_LOG_LEVEL",
+    "DXVK_ASYNC",
+    "DXVK_FRAME_RATE",
+    "DXVK_STATE_CACHE",
+    // Metal
+    "MTL_HUD_ENABLED",
+    "MTL_SHADER_VALIDATION",
+    "MTL_DEBUG_LAYER",
+    // MoltenVK
+    "MVK_CONFIG_LOG_LEVEL",
+    "MVK_CONFIG_DEBUG",
+    "MVK_CONFIG_USE_METAL_ARGUMENT_BUFFERS",
+    "MVK_CONFIG_SYNCHRONOUS_QUEUE_SUBMITS",
+    "MVK_CONFIG_RESUME_LOST_DEVICE",
+    "MVK_CONFIG_FAST_MATH_ENABLED",
+    "MVK_CONFIG_USE_MTLHEAP",
+    "MVK_CONFIG_PERFORMANCE_TRACKING",
+    // vkd3d
+    "VKD3D_CONFIG",
+    "VKD3D_DEBUG",
+    "VKD3D_SHADER_DEBUG",
+    "VKD3D_FEATURE_LEVEL",
+];
 
 fn secret_name(name: &str) -> bool {
     let lower = name.to_ascii_lowercase();
@@ -26,10 +67,9 @@ fn secret_name(name: &str) -> bool {
         && (name == "-p" || SECRET_WORDS.iter().any(|w| lower.contains(w)))
 }
 
-/// 即使前缀在名单里，带凭证的变量也只显示名字。
+/// 名单里的名字才显示值（区分大小写，Wine 和图形层只认大写）；万一名单里有带凭证字样的名字，也只显示名字。
 pub fn show_var(name: &str) -> bool {
-    let upper = name.to_ascii_uppercase();
-    SHOWN_VARS.iter().any(|p| upper.starts_with(p)) && !secret_name(name)
+    SHOWN_VARS.contains(&name) && !secret_name(name)
 }
 
 fn name_byte(c: u8) -> bool {
@@ -421,6 +461,24 @@ mod tests {
             ("DXMT_LOG_LEVEL".into(), "info".into()),
         ]);
         assert_eq!(vars_text(&vars), "DXMT_API_KEY=<隐藏> DXMT_LOG_LEVEL=info WINE_TEST_TOKEN=<隐藏>");
+    }
+
+    /// 只认完整的名字（顾问 issue #2）：用户自己加的、以后新加的变量，前缀再像图形调试项也只显示名字。
+    #[test]
+    fn only_listed_variable_names_show_values() {
+        let vars = BTreeMap::from([
+            ("KEAINIE_NOTE".into(), "uniq-7f3a9c".into()),
+            ("WINE_FUTURE_KNOB".into(), "uniq-b2d4e8".into()),
+            ("MVK_PRIVATE".into(), "uniq-c5e1f0".into()),
+            ("WINEDEBUG".into(), "+seh".into()),
+            ("MVK_CONFIG_LOG_LEVEL".into(), "2".into()),
+        ]);
+        let text = vars_text(&vars);
+        assert!(!text.contains("uniq-"), "{text}");
+        assert_eq!(
+            text,
+            "KEAINIE_NOTE=<隐藏> MVK_CONFIG_LOG_LEVEL=2 MVK_PRIVATE=<隐藏> WINEDEBUG=+seh WINE_FUTURE_KNOB=<隐藏>"
+        );
     }
 
     #[test]

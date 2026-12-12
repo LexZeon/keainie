@@ -21,7 +21,7 @@
    - `userdata/<编号>`；
    - IP 地址（127.x、0.x 不算，版本号不会被误认）；
    - 每个环境里 Windows 版 Steam 的 `loginusers.vdf` 记住的登录名和昵称。
-   环境变量只写 WINE、DXVK、DXMT、MTL_、MVK_、KEAINIE、VKD3D 开头的值，别的只写名字；自定义的 Windows 用户名只写「自定义」。
+   环境变量只写名单里完整名字的值（`runlog::SHOWN_VARS`，Wine 和图形层的调试、性能开关；原来按 WINE、DXVK 等前缀认，2026-12-11 改，见 ADR 0098），别的只写名字；自定义的 Windows 用户名只写「自定义」。
 3. 默认写到 `~/.keainie/diagnose/keainie-diagnose-<日期>-<时间>.txt`，权限 0600。不默认写桌面：命令行和 Keainie.app 写桌面、
    下载文件夹会弹系统的权限窗口。命令最后打印 `open -R` 命令，方便在访达里找到、拖进 issue。
 4. 报告开头就请用户发出去之前自己看一遍：文件名、存档名这类没法自动认出来的私人信息还是可能有。

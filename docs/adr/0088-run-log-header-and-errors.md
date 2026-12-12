@@ -22,7 +22,7 @@
 4. 凭证（顾问提出）：很多启动器把一次性的登录凭证放在命令行里交给游戏（Epic 的 `-AUTH_PASSWORD=<交换码>`、各家的 `-token=`、`--ticket`）。
    参数写进日志前就抹掉：名字里带 token、auth、password、passwd、pwd、ticket、session、secret、key、code、cookie、user、account、login、email
    （不分大小写）的，`名字=值`、`/名字:值` 只留名字，`-名字 值`、`--名字 值` 后面的值也换掉，网址里 `?ticket=…&` 这样的也一样。
-   宁可多抹（`-keyboard=us` 也会被抹掉）。环境变量除了图形、Wine 的前缀以外只写名字。
+   宁可多抹（`-keyboard=us` 也会被抹掉）。环境变量除了名单里的图形、Wine 开关（完整名字，ADR 0098）以外只写名字。
 5. `keainie diagnose` 再按同样的规则抹一遍所有文字（第二道保险，程序自己把命令行打进输出时也管用）；
    日志长、最后 150 行里看不到开头时，把启动记录单独放在前面。
 

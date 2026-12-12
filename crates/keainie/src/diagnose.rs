@@ -607,6 +607,8 @@ mod tests {
         let mut cfg = EnvConfig::new("game", "k4").unwrap();
         cfg.env.insert("DXMT_LOG_LEVEL".into(), "debug".into());
         cfg.env.insert("STEAM_TOKEN".into(), "s3cr3t".into());
+        cfg.env.insert("KEAINIE_NOTE".into(), "uniq-7f3a9c".into());
+        cfg.env.insert("DXMT_FUTURE_KNOB".into(), "uniq-b2d4e8".into());
         cfg.username = Some("Alice Smith".into());
         cfg.opened_from = Some(PathBuf::from("/Users/alice/Downloads/Game.exe"));
         cfg.save(&dir).unwrap();
@@ -648,6 +650,8 @@ mod tests {
         assert!(
             text.contains("DXMT_LOG_LEVEL=debug") && text.contains("STEAM_TOKEN=<已隐藏>") && !text.contains("s3cr3t")
         );
+        // 名单外的变量只显示名字（顾问 issue #2）
+        assert!(!text.contains("uniq-") && text.contains("KEAINIE_NOTE=<已隐藏>"), "{text}");
         assert!(!text.contains("Alice Smith") && text.contains("Windows 用户名 自定义"), "{text}");
         assert!(text.contains("~/Downloads/Game.exe") && text.contains("✓ apple-silicon ~"));
         std::fs::remove_dir_all(&root).unwrap();
