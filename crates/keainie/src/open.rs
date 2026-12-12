@@ -181,10 +181,10 @@ fn plan_file(
     disc: Option<Disc>,
 ) -> Result<Plan> {
     let mut notes = Vec::new();
-    let inside = env_containing(home, &program);
     if kind == Kind::Reg {
-        return reg_plan(home, program, env, inside);
+        return reg_plan(home, program, env);
     }
+    let inside = env_containing(home, &program)?;
     let (mut shortcut, mut target, mut unpacked) = (None, None, None);
     let inspection = match kind {
         Kind::Exe => {
@@ -587,7 +587,7 @@ fn print_reg(plan: &Plan) {
 }
 
 /// .reg：选环境（不新建环境：往新环境里导入设置没有意义）、做预览。
-fn reg_plan(home: &Home, program: PathBuf, env: Option<&str>, inside: Option<EnvConfig>) -> Result<Plan> {
+fn reg_plan(home: &Home, program: PathBuf, env: Option<&str>) -> Result<Plan> {
     let registry = regfile::preview(&regfile::read_file(&program)?)?;
     let notes = Vec::new();
     let (cfg, reason) = match env {
@@ -595,7 +595,7 @@ fn reg_plan(home: &Home, program: PathBuf, env: Option<&str>, inside: Option<Env
             let cfg = EnvConfig::load(&home.env_dir(name)?).with_context(|| format!("没有环境 {name}"))?;
             (Some(cfg), "chosen")
         }
-        None => match inside {
+        None => match env_containing(home, &program)? {
             Some(c) => (Some(c), "inside-env"),
             None => (env_near(home, &program), "near-program"),
         },
@@ -726,11 +726,18 @@ fn copy_protection_note(found: &[&str], on_disc: bool) -> String {
     )
 }
 
-/// 程序在哪个环境的目录里。
-fn env_containing(home: &Home, program: &Path) -> Option<EnvConfig> {
-    let root = home.envs().canonicalize().ok()?;
-    let name = program.strip_prefix(&root).ok()?.components().next()?.as_os_str().to_str()?.to_string();
-    EnvConfig::load(&home.env_dir(&name).ok()?).ok()
+/// program 已经规范化。确定了所属环境后，配置读不了也不能改按新程序处理。
+fn env_containing(home: &Home, program: &Path) -> Result<Option<EnvConfig>> {
+    let root = match home.envs().canonicalize() {
+        Ok(root) => root,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e).with_context(|| format!("无法定位环境目录 {}", home.envs().display())),
+    };
+    let Ok(relative) = program.strip_prefix(root) else { return Ok(None) };
+    // 直接放在 envs 下的文件没有所属环境。
+    let Some(parent) = relative.parent() else { return Ok(None) };
+    let Some(name) = parent.iter().next().and_then(|n| n.to_str()) else { return Ok(None) };
+    EnvConfig::load(&home.env_dir(name)?).map(Some)
 }
 
 /// 新环境的名字：产品名或文件名，去掉 setup、版本号这类词，只留字母、数字和 -；重名时加 -2、-3。
@@ -965,6 +972,46 @@ mod tests {
         // exe 不按这条规则（交给 pe::inspect 报错）
         assert!(!is_dos_com(&dir.join("x.exe")));
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn msi_environment_ownership() {
+        use std::fs;
+
+        let dir = std::env::temp_dir().join(format!("keainie-msi-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let home = Home::at(&dir);
+        let msi = |folder: PathBuf| {
+            fs::create_dir_all(&folder).unwrap();
+            let file = folder.join("demo.msi");
+            fs::write(&file, b"demo").unwrap();
+            file.canonicalize().unwrap()
+        };
+        let outside = msi(dir.join("envs-other"));
+        assert_eq!(env_containing(&home, &outside).unwrap(), None);
+        assert!(!home.envs().exists());
+
+        let good = home.env_dir("good").unwrap();
+        let inside = msi(good.join("prefix/drive_c"));
+        let cfg = EnvConfig::new("good", "test").unwrap();
+        cfg.save(&good).unwrap();
+        assert_eq!(env_containing(&home, &inside).unwrap(), Some(cfg));
+
+        let mut newer = EnvConfig::new("newer", "test").unwrap();
+        newer.schema = env::SCHEMA + 1;
+        for (name, data, reason) in
+            [("broken", b"{".to_vec(), "格式不对"), ("newer", serde_json::to_vec(&newer).unwrap(), "请先升级 Keainie")]
+        {
+            let root = home.env_dir(name).unwrap();
+            let file = msi(root.join("prefix/drive_c"));
+            let config = root.join(env::CONFIG_FILE);
+            fs::write(&config, &data).unwrap();
+            let err = super::plan(&home, &file, false, None).unwrap_err().to_string();
+            assert!(err.contains(&config.display().to_string()) && err.contains(reason), "{err}");
+            assert_eq!(fs::read(config).unwrap(), data);
+        }
+        assert_eq!(env_containing(&home, &outside).unwrap(), None);
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
