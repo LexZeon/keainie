@@ -176,3 +176,4 @@
 | 2026-12-11 | B60：在访达里双击安装包，装好后自动在「应用程序/Keainie」里建启动器并提示在哪（以前只有命令行加 --create-launcher 才建）。核对 BACKLOG：.iso、压缩包、env share 都已做，B61b 只剩 open --with。真实安装包从访达走一遍等重装 Keainie.app | [ADR 0103](docs/adr/0103-installer-launcher-from-app.md) |
 | 2026-12-11 | App 的 5 个 Swift 测试以前 CI 不跑，现在由 scripts/test-swift.sh 逐个编译运行并进了 CI（没登记的测试文件报错）。B48（DXMT 环境里的 D3D12）往后排：MoltenVK 只到功能级别 11_0，等 B92 | [ADR 0104](docs/adr/0104-swift-tests-in-ci.md) |
 | 2026-12-11 | B77b 第一步：Keainie.app 能由 CI 构建并打成带许可证的包（1.8 MB，附 12 个第三方 crate 的许可证原文），发布流程 app.yml（手动只出产物，app-v 标签才发布）。下一步 install.sh 改成下载这个包，用户不用再装 Xcode 和 Rust | [ADR 0105](docs/adr/0105-prebuilt-app-package.md) |
+| 2026-12-11 | B77b 第二步：install.sh 能下载钉死 sha256 的预构建 Keainie.app（不用 Xcode 和 Rust），源码目录里照旧构建；自测 26 项全过、绝不碰「应用程序」。CI 试构建的包在本机核对通过。下一步打 app-v0.1.0-1 发布后再钉 | [ADR 0106](docs/adr/0106-install-downloads-prebuilt-app.md) |
