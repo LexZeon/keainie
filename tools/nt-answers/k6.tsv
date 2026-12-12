@@ -1,0 +1,118 @@
+NtClose/ok	00000000
+NtClose/twice	C0000008
+NtClose/null	C0000008
+NtClose/current_process	00000000
+NtClose/current_thread	00000000
+NtClose/unaligned_garbage	C0000008
+NtAllocateVirtualMemory/one_byte	00000000 size=1000 align64k=1 zero=1
+NtFreeVirtualMemory/release	00000000 size=1000
+NtFreeVirtualMemory/release_twice	C00000A0
+NtAllocateVirtualMemory/zero_size	C000000D
+NtAllocateVirtualMemory/no_type	C000000D
+NtAllocateVirtualMemory/bad_type	C000000D
+NtAllocateVirtualMemory/no_protect	C0000045
+NtAllocateVirtualMemory/two_protects	C0000045
+NtAllocateVirtualMemory/writecopy	C0000045
+NtAllocateVirtualMemory/bad_handle	C0000008
+NtAllocateVirtualMemory/null_base_pointer	C0000005
+NtAllocateVirtualMemory/null_size_pointer	C0000005
+NtAllocateVirtualMemory/reserve_128k	00000000 size=20000
+NtQueryVirtualMemory/reserved	base=0 alloc=0 aprot=4 size=20000 state=2000 prot=0 type=20000
+NtAllocateVirtualMemory/commit_unaligned	00000000 offset=1000 size=2000
+NtQueryVirtualMemory/committed_middle	base=1000 alloc=0 aprot=4 size=2000 state=1000 prot=4 type=20000
+NtQueryVirtualMemory/reserved_head	base=0 alloc=0 aprot=4 size=1000 state=2000 prot=0 type=20000
+NtProtectVirtualMemory/one_byte	00000000 offset=1000 size=1000 old=4
+NtQueryVirtualMemory/after_protect	base=1000 alloc=0 aprot=4 size=1000 state=1000 prot=2 type=20000
+NtProtectVirtualMemory/not_committed	C000002D
+NtProtectVirtualMemory/bad_protect	C0000045
+NtProtectVirtualMemory/null_old	C0000005
+NtProtectVirtualMemory/zero_size	00000000
+NtFreeVirtualMemory/decommit	00000000 size=1000
+NtQueryVirtualMemory/after_decommit	base=1000 alloc=0 aprot=4 size=1000 state=2000 prot=0 type=20000
+NtFreeVirtualMemory/release_from_middle	C000009F
+NtFreeVirtualMemory/release_too_big	C000001A
+NtFreeVirtualMemory/no_type	C000000D
+NtFreeVirtualMemory/both_types	C000000D
+NtFreeVirtualMemory/release_first_half	00000000 size=10000
+NtQueryVirtualMemory/second_half	base=10000 alloc=10000 aprot=4 size=10000 state=2000 prot=0 type=20000
+NtQueryVirtualMemory/short_buffer	C0000004
+NtQueryVirtualMemory/kernel_address	C000000D
+NtCreateSection/zero_size	C000000D
+NtCreateSection/no_size	C000000D
+NtCreateSection/no_attributes	C000000D
+NtCreateSection/bad_protect	C0000045
+NtCreateSection/pagefile	00000000
+NtMapViewOfSection/whole	00000000 size=2000 align64k=1
+NtQueryVirtualMemory/mapped	base=0 alloc=0 aprot=4 size=2000 state=1000 prot=4 type=40000
+NtMapViewOfSection/two_views_share	42
+NtUnmapViewOfSection/from_middle	00000000
+NtUnmapViewOfSection/twice	C0000019
+NtMapViewOfSection/offset_not_64k	C0000220
+NtMapViewOfSection/too_big	C000001F
+NtMapViewOfSection/bad_inherit	00000000
+NtMapViewOfSection/write_view_of_readonly	00000000
+NtMapViewOfSection/closed_section	C0000008
+NtCreateFile/open_missing	C0000034
+NtCreateFile/create	00000000 info=2
+NtCreateFile/create_again	C0000035
+NtCreateFile/open_other_case	00000000 info=1
+NtCreateFile/open_if	00000000 info=1
+NtCreateFile/overwrite	00000000 info=3
+NtCreateFile/supersede	00000000 info=0
+NtCreateFile/missing_folder	C000003A
+NtCreateFile/file_as_folder	C0000034
+NtCreateFile/open_file_as_directory	C0000103
+NtCreateFile/open_directory_as_file	C00000BA
+NtCreateFile/star_in_name	C0000033
+NtCreateFile/forward_slash	C0000033
+NtCreateFile/empty_component	C0000033
+NtCreateFile/bad_disposition	C000000D
+NtWriteFile/five	00000000 iosb=00000000 info=5
+NtWriteFile/zero	00000000 info=0
+NtWriteFile/negative_offset	C000000D
+NtWriteFile/null_buffer	C00000E8
+NtWriteFile/null_iosb	C0000005
+NtQueryVolumeInformationFile/short_buffer	C0000023
+NtQueryVolumeInformationFile/bad_class	C000000D
+NtQueryVolumeInformationFile/device	00000000 info=8 type=8
+NtWriteFile/readonly_handle	C0000022
+NtWriteFile/closed_handle	C0000008
+NtQueryAttributesFile/ok	00000000
+NtOpenFile/ok	00000000
+NtQueryAttributesFile/missing	C0000034
+NtOpenFile/missing	C0000034
+NtOpenFile/relative_without_root	C000003B
+NtQueryAttributesFile/relative_without_root	C000003B
+NtOpenFile/missing_drive	C0000034
+NtOpenFile/bad_attributes_length	C0000034
+NtOpenKey/missing	C0000034
+NtCreateKey/new	00000000 disposition=1
+NtCreateKey/existing	00000000 disposition=2
+NtOpenKey/other_case	00000000
+NtCreateKey/missing_parent	C0000034
+NtOpenKey/leading_slash_with_root	C000003B
+NtOpenKey/relative_without_root	C000003B
+NtQueryValueKey/missing	C0000034
+NtSetValueKey/dword	00000000
+NtQueryValueKey/partial	00000000 need=10 type=4 len=4 data=12345678
+NtQueryValueKey/header_only	80000005 need=10
+NtQueryValueKey/too_small	C0000023 need=10
+NtQueryValueKey/bad_class	C000000D
+NtSetValueKey/empty	00000000
+NtQueryValueKey/empty	00000000 need=c type=1 len=0
+NtSetValueKey/deleted_key	C000017C
+NtQueryInformationProcess/basic	00000000 need=30
+NtQueryInformationProcess/basic_short	C0000004
+NtQueryInformationProcess/basic_long	C0000004
+NtQueryInformationProcess/bad_class	C0000003
+NtQueryInformationProcess/bad_handle	C0000008
+NtQuerySystemInformation/basic	00000000 need=40 page=1000 granularity=10000
+NtQuerySystemInformation/basic_short	C0000004 need=40
+NtQuerySystemInformation/bad_class	C0000003
+NtQueryInformationToken/user_no_buffer	C0000023 needs_more=1
+NtQueryInformationToken/user	00000000
+NtQueryInformationToken/bad_class	C0000002
+NtQueryInformationToken/null_need	00000000
+NtQuerySystemTime/moves_forward	00000000 1
+NtQuerySystemTime/null	C0000005
+END	ok

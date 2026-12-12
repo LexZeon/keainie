@@ -228,7 +228,8 @@ static void q_file(void)
     ustr(&u, L"a.txt");
     st("NtOpenFile/relative_without_root", pNtOpenFile(&h, GENERIC_READ | SYNCHRONIZE, &o, &io, 7, FILE_SYNC));
     st("NtQueryAttributesFile/relative_without_root", pNtQueryAttributesFile(&o, buf));
-    ustr(&u, L"\\??\\Q:\\nothing"); st("NtOpenFile/missing_drive", pNtOpenFile(&h, GENERIC_READ | SYNCHRONIZE, &o, &io, 7, FILE_SYNC));
+    { WCHAR c = L'Z'; DWORD used = GetLogicalDrives(); while (c > L'D' && (used >> (c - L'A') & 1)) c--; swprintf(path, MAX_PATH * 3, L"\\??\\%lc:\\nothing", c); }
+    ustr(&u, path); st("NtOpenFile/missing_drive", pNtOpenFile(&h, GENERIC_READ | SYNCHRONIZE, &o, &io, 7, FILE_SYNC));
     o.Length = 4; st("NtOpenFile/bad_attributes_length", pNtOpenFile(&h, GENERIC_READ | SYNCHRONIZE, &o, &io, 7, FILE_SYNC));
     swprintf(path, MAX_PATH * 3, L"%ls\\a.txt", dir); DeleteFileW(path);
 }

@@ -26,6 +26,8 @@ jobs:
         run: scripts/bench.sh --self-test
       - name: 人流统计脚本的自测（数系统调用，只用仓库里的小样本）
         run: tools/nt-traffic/traffic.sh --self-test
+      - name: 对标准答案脚本的自测（真 Windows 那一半在 answers.yml）
+        run: tools/nt-answers/answers.sh --self-test
       - name: 一句话安装脚本的自测（缺东西时停下并说清楚，不真的安装）
         run: scripts/test-install.sh
       - name: 装 Keainie.app 的自测（复制或核对失败时原来那份留着，只在临时目录里装假的 App）

@@ -42,6 +42,7 @@ else
 fi
 run "bench.sh 的去隐私自测" scripts/bench.sh --self-test
 run "人流统计脚本的自测" tools/nt-traffic/traffic.sh --self-test
+run "对标准答案脚本的自测" tools/nt-answers/answers.sh --self-test
 run "一句话安装脚本的自测" scripts/test-install.sh
 run "装 Keainie.app 的自测" scripts/test-install-app.sh
 run "打包 Keainie.app 的自测" scripts/test-package-app.sh

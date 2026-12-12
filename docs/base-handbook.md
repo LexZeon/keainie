@@ -3,12 +3,19 @@
 每轮开头读这一页，结尾更新它。决定和理由在 [ADR 0119](adr/0119-own-base.md)。
 
 ## 现在在哪
-- **第 ① 关，还没写代码。** 已做完：人流统计（B108，[nt-traffic.md](research/nt-traffic.md)），第 ① 关要写哪 34 种系统调用已经清楚。
-- 分数（[ADR 0120](adr/0120-base-breadth-then-depth.md) 定的算法，只数和真 Windows 对上的）：**已对上 0，已写、未验证 0，没写 261**。Wine 测试没接上。
-- **下一步**：标准答案机（B109）的最小版：一个只查几种行为的探针 exe，在 GitHub Actions 的真 Windows 上和 k6 上各跑一遍，输出同一种 JSON，自动比对。
-  然后建 `base/`（先看 ADR 0119 的「建 `base/` 时要一起做的」）。
-- 下一步的第一条命令：`tools/nt-traffic/traffic.sh --self-test`，再看 `tools/nt-traffic/counts-k6.tsv` 里 `hello` 的 34 种，从里面挑探针的题。
-- 节奏：这是第 1 轮底座。再做 2 轮底座，然后 1 轮主线（k7 验证）。
+- **第 ① 关，还没写代码，两样工具齐了**：人流统计（B108，[nt-traffic.md](research/nt-traffic.md)）说清要写哪 34 种系统调用；
+  标准答案机（B109，[nt-answers.md](research/nt-answers.md)）已经有 21 种的题和真 Windows 的答案。
+- 记分牌（[ADR 0120](adr/0120-base-breadth-then-depth.md)、[ADR 0121](adr/0121-answers-from-real-windows.md)，一种调用的题全对才算 1 分）：
+
+| 谁 | 分数 | 对的题 |
+|---|---|---|
+| 自己的底座 | **0 / 21**（已写、未验证 0） | 0 / 117 |
+| k6（参照） | 13 / 21 | 101 / 117 |
+
+- **下一步**：建 `base/`，先做第 ① 关里最小的一块：把一个自己编的 exe 和 ntdll.dll 按 PE 格式映射进内存并改好重定位，用测试核对。
+  动手前看 ADR 0119 的「建 `base/` 时要一起做的」。
+- 下一步的第一条命令：`cargo new --lib base/crates/pe`（先建 `base/Cargo.toml` 工作区，再把它加进 `scripts/check.sh` 和 CI）。
+- 节奏：已做 2 轮底座（B108、B109）。再做 1 轮底座，然后 1 轮主线（k7 验证）。
 
 ## 目标
 从零写出自己的 Windows 底座，把闲着的性能放出来。用户的原则：「短链原则不在短，在创造性的留出与释放性能。」

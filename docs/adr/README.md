@@ -124,3 +124,4 @@
 | [0118](0118-present-cap-only-in-background.md) | 出图 120 fps 上限只对不在前台的窗口有效，前台的游戏不受限，更正 ADR 0030 | 已采用 |
 | [0119](0119-own-base.md) | 从零写自己的底座，定为主攻：先写下半截，上半截先用 Wine 的当脚手架；单独目录，LGPL | 已采用 |
 | [0120](0120-base-breadth-then-depth.md) | 底座先把启动要用的 34 种系统调用铺开，再把常走的几种做深；记分牌只数和真 Windows 对上的 | 已采用 |
+| [0121](0121-answers-from-real-windows.md) | 标准答案只从真 Windows 跑出来，和任意一个版本一样就算对；Wine 的结果不算 | 已采用 |
