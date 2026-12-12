@@ -1,0 +1,14 @@
+[package]
+name = "base-host"
+description = "底座在 Mac 这一侧的部分：把 Windows 映像放进内存并执行（x86_64 进程，经 Rosetta）"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+# 别的处理器上这个 crate 是空的
+[target.'cfg(target_arch = "x86_64")'.dependencies]
+base-pe = { path = "../pe" }
+libc = "0.2"

@@ -15,6 +15,7 @@ pub const MACHINE_AMD64: u16 = 0x8664;
 
 /// 数据目录的序号（文档「Optional Header Data Directories」）。
 pub const DIR_EXPORT: usize = 0;
+pub const DIR_IMPORT: usize = 1;
 pub const DIR_RELOC: usize = 5;
 
 const PAGE: u32 = 0x1000;
@@ -23,6 +24,7 @@ const SCN_READ: u32 = 0x4000_0000;
 const SCN_WRITE: u32 = 0x8000_0000;
 const FILE_RELOCS_STRIPPED: u16 = 1;
 const DLL_DYNAMIC_BASE: u16 = 0x40;
+const BAD_RELOCS: &str = "重定位表";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Error {
@@ -78,6 +80,10 @@ impl Section {
         } else {
             self.virtual_size
         }
+    }
+    /// 同上，按整页算。`Image::parse` 已经确认它不超出映像。
+    pub fn pages_in_memory(&self) -> u32 {
+        page_up(self.size_in_memory()).unwrap_or(u32::MAX)
     }
     pub fn readable(&self) -> bool {
         self.flags & SCN_READ != 0
@@ -263,19 +269,21 @@ impl<'a> Image<'a> {
     /// 摆成第一次映射到 `base` 以后的样子，写进 `out`（长度正好是 `size_of_image`，内容要先清零）。
     ///
     /// 依据是真 Windows Server 2022、2025 的答案（tools/nt-answers 的 image_* 题，ADR 0122、0125）：不在首选地址时，只有带 DYNAMICBASE、
-    /// 又有重定位信息的由系统改好；其他的一个字节都不改，映射照样成功。
+    /// 重定位表又合格的由系统改好；其他的一个字节都不改，映射照样成功。
     pub fn lay_out(&self, base: u64, out: &mut [u8]) -> Result<Placement> {
         self.copy_sections(out)?;
         if base == self.preferred_base {
             return Ok(Placement::AtPreferredBase);
         }
-        // 带 DYNAMICBASE、没有「去掉重定位」的标志、目录却是空的：还没在真 Windows 上测，先当没有重定位信息
-        let has_relocs = self.characteristics & FILE_RELOCS_STRIPPED == 0 && self.dirs[DIR_RELOC].size != 0;
-        if self.dll_characteristics & DLL_DYNAMIC_BASE == 0 || !has_relocs {
+        if self.dll_characteristics & DLL_DYNAMIC_BASE == 0 {
             return Ok(Placement::NotRelocated);
         }
-        self.relocate(base, out)?;
-        Ok(Placement::Relocated)
+        match self.relocate(base, out) {
+            Ok(()) => Ok(Placement::Relocated),
+            // 没有重定位信息，或者表不合格：没有动过内容
+            Err(Error::RelocsStripped | Error::Invalid(BAD_RELOCS)) => Ok(Placement::NotRelocated),
+            Err(e) => Err(e),
+        }
     }
 
     /// 同上，但不管有没有 DYNAMICBASE 都改好；没有重定位信息就报错。装 ntdll.dll 自己时用：没有别人替它改。
@@ -306,8 +314,10 @@ impl<'a> Image<'a> {
         Ok(())
     }
 
+    /// 改好重定位和文件头里的 ImageBase。出错时 `out` 一个字节都没改：先查完整张表，再动手。
+    ///
     /// 文档「The .reloc Section」：每块管一页，4 字节页地址、4 字节块长度，后面每 2 字节一项（高 4 位是类型，低 12 位是页内位置）。
-    /// 末尾跟着一个页地址和长度都是 0 的块时到此为止（真 Windows 的 image_reloc_table_ends_with_empty_block 题）。
+    /// 坏表怎么办照真 Windows 的 image_reloc_* 题（ADR 0126）。目录是空的也算合格，只改 ImageBase。
     fn relocate(&self, base: u64, out: &mut [u8]) -> Result<()> {
         if self.characteristics & FILE_RELOCS_STRIPPED != 0 {
             return Err(Error::RelocsStripped);
@@ -317,37 +327,30 @@ impl<'a> Image<'a> {
         }
         let delta = base.wrapping_sub(self.preferred_base);
         let dir = self.dirs[DIR_RELOC];
-        let what = "重定位表";
-        let (mut at, end) = (dir.rva as usize, dir.rva as usize + dir.size as usize);
-        if end > out.len() {
-            return Err(Error::Truncated(what));
-        }
-        while at < end {
-            let (page, size) = (u32_at(out, at, what)? as usize, u32_at(out, at + 4, what)? as usize);
-            if page == 0 && size == 0 {
-                break;
-            }
-            if size < 8 || !size.is_multiple_of(2) || at + size > end {
-                return Err(Error::Invalid(what));
-            }
-            for entry in (at + 8..at + size).step_by(2) {
-                let e = u16_at(out, entry, what)?;
-                let target = page + (e & 0xfff) as usize;
-                match e >> 12 {
-                    0 => {} // ABSOLUTE：只用来凑 4 字节对齐
-                    3 => {
-                        let v = u32_at(out, target, "重定位的位置")?.wrapping_add(delta as u32);
-                        out[target..target + 4].copy_from_slice(&v.to_le_bytes());
-                    }
-                    10 => {
-                        let v = u64_at(out, target, "重定位的位置")?.wrapping_add(delta);
-                        out[target..target + 8].copy_from_slice(&v.to_le_bytes());
-                    }
-                    _ => return Err(Error::Unsupported("这种重定位类型")),
+        // 复制一份：坏文件的重定位可能正好指着表自己。表或者要改的位置超出映像时真 Windows 怎么办还没测，先当坏表
+        let table =
+            out.get(dir.rva as usize..dir.rva as usize + dir.size as usize).ok_or(Error::Invalid(BAD_RELOCS))?.to_vec();
+        for_each_reloc(&table, |target, kind| match kind {
+            0 => Ok(()), // ABSOLUTE：只用来凑 4 字节对齐
+            3 if target + 4 <= out.len() => Ok(()),
+            10 if target + 8 <= out.len() => Ok(()),
+            1 | 2 | 4 | 5 | 7 | 8 | 9 => Err(Error::Unsupported("这种重定位类型")),
+            _ => Err(Error::Invalid(BAD_RELOCS)),
+        })?;
+        for_each_reloc(&table, |target, kind| {
+            match kind {
+                3 => {
+                    let v = u32_at(out, target, "重定位的位置")?.wrapping_add(delta as u32);
+                    out[target..target + 4].copy_from_slice(&v.to_le_bytes());
                 }
+                10 => {
+                    let v = u64_at(out, target, "重定位的位置")?.wrapping_add(delta);
+                    out[target..target + 8].copy_from_slice(&v.to_le_bytes());
+                }
+                _ => {}
             }
-            at += size;
-        }
+            Ok(())
+        })?;
         // 真 Windows 第一次映射时也改文件头里的 ImageBase（tools/nt-answers 的 image_first_view_header 题，ADR 0122）
         if self.is_64 {
             out[self.base_field..self.base_field + 8].copy_from_slice(&base.to_le_bytes());
@@ -355,6 +358,13 @@ impl<'a> Image<'a> {
             out[self.base_field..self.base_field + 4].copy_from_slice(&(base as u32).to_le_bytes());
         }
         Ok(())
+    }
+
+    /// 有没有要从别的 dll 导入的东西。文档「Import Directory Table」：每项 20 字节，全是 0 的一项是结尾；
+    /// 工具链可能留一张只有结尾的空表。
+    pub fn has_imports(&self, image: &[u8]) -> Result<bool> {
+        let dir = self.dirs[DIR_IMPORT];
+        Ok(dir.size != 0 && bytes::<20>(image, dir.rva as usize, "导入表")? != [0; 20])
     }
 
     /// 在摆好的映像里按名字找导出。文档「Export Name Pointer Table」：名字按字节从小到大排好，可以二分查找。
@@ -393,6 +403,26 @@ impl<'a> Image<'a> {
         }
         Ok(None)
     }
+}
+
+/// 对重定位表里的每一项调用 `f(要改的位置, 类型)`。
+fn for_each_reloc(table: &[u8], mut f: impl FnMut(usize, u16) -> Result<()>) -> Result<()> {
+    let mut at = 0;
+    // 正好剩 8 个字节就结束，不看里面写的什么
+    while at != table.len() && table.len() - at != 8 {
+        let bad = |_| Error::Invalid(BAD_RELOCS);
+        let page = u32_at(table, at, BAD_RELOCS).map_err(bad)? as usize;
+        let size = u32_at(table, at + 4, BAD_RELOCS).map_err(bad)? as usize;
+        if size < 8 || !size.is_multiple_of(2) || size > table.len() - at {
+            return Err(Error::Invalid(BAD_RELOCS));
+        }
+        for entry in table[at + 8..at + size].as_chunks::<2>().0 {
+            let e = u16::from_le_bytes(*entry);
+            f(page + (e & 0xfff) as usize, e >> 12)?;
+        }
+        at += size;
+    }
+    Ok(())
 }
 
 fn c_str(image: &[u8], at: usize) -> Result<&[u8]> {

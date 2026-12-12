@@ -266,7 +266,8 @@ out:
 }
 
 /* 改过文件头的几种副本，首选地址都先占住（除了 FREE_BASE）。看系统让不让映射、改不改重定位（ADR 0122 的更正） */
-enum { NO_FLAG, NO_FLAG_STRIPPED, FLAG_STRIPPED, ZERO_BLOCK, ZERO_VSIZE, ODD_IMAGE_SIZE, SECTION_GAP, FREE_BASE };
+enum { NO_FLAG, NO_FLAG_STRIPPED, FLAG_STRIPPED, ZERO_BLOCK, ZERO_VSIZE, ODD_IMAGE_SIZE, SECTION_GAP, FREE_BASE,
+       TAIL_4, TAIL_12, TAIL_16, TAIL_8_LONG, BAD_TYPE_FIRST, BAD_TYPE_LAST, EMPTY_DIR };
 static int edit_image(BYTE *file, int kind)
 {
     IMAGE_NT_HEADERS *nt = (IMAGE_NT_HEADERS *)(file + ((IMAGE_DOS_HEADER *)file)->e_lfanew);
@@ -277,13 +278,19 @@ static int edit_image(BYTE *file, int kind)
     if (kind == NO_FLAG || kind == NO_FLAG_STRIPPED || kind == FREE_BASE) nt->OptionalHeader.DllCharacteristics &= ~0x40; /* DYNAMIC_BASE */
     if (kind == NO_FLAG_STRIPPED || kind == FLAG_STRIPPED) { nt->FileHeader.Characteristics |= IMAGE_FILE_RELOCS_STRIPPED; rel->VirtualAddress = rel->Size = 0; }
     if (kind == FREE_BASE) nt->OptionalHeader.ImageBase = sizeof(void *) == 8 ? (ULONG_PTR)0x23456ull << 16 : 0x23450000;
-    if (kind == ZERO_BLOCK) { /* 重定位表后面 8 个零字节也算进去：一个长度是 0 的块 */
+    if (kind == EMPTY_DIR) rel->VirtualAddress = rel->Size = 0; /* 没有「去掉重定位」的标志 */
+    if (kind == ZERO_BLOCK || (kind >= TAIL_4 && kind <= BAD_TYPE_LAST)) {
+        /* 重定位表后面多算几个字节进去（内容是零；TAIL_8_LONG 写一个装不下的长度），或者把第一项、最后一项改成不认识的类型 15 */
+        DWORD extra = kind == TAIL_4 ? 4 : kind == TAIL_12 ? 12 : kind == TAIL_16 ? 16 : kind == ZERO_BLOCK || kind == TAIL_8_LONG ? 8 : 0;
         for (i = 0; i < nt->FileHeader.NumberOfSections; i++) {
-            DWORD end = rel->VirtualAddress + rel->Size - sec[i].VirtualAddress;
-            if (rel->VirtualAddress < sec[i].VirtualAddress || end + 8 > sec[i].SizeOfRawData || (end & 0xfff) + 8 > 0x1000) continue;
-            memset(file + sec[i].PointerToRawData + end, 0, 8);
-            rel->Size += 8;
-            if (sec[i].Misc.VirtualSize < end + 8) sec[i].Misc.VirtualSize = end + 8;
+            DWORD end = rel->VirtualAddress + rel->Size - sec[i].VirtualAddress; BYTE *tail = file + sec[i].PointerToRawData + end;
+            if (rel->VirtualAddress < sec[i].VirtualAddress || end + extra > sec[i].SizeOfRawData || (end & 0xfff) + extra > 0x1000) continue;
+            if (kind == BAD_TYPE_FIRST) { tail[-(int)rel->Size + 9] |= 0xf0; return 1; }
+            if (kind == BAD_TYPE_LAST) { tail[-1] |= 0xf0; return 1; }
+            memset(tail, 0, extra);
+            if (kind == TAIL_8_LONG) tail[4] = 0x40;
+            rel->Size += extra;
+            if (sec[i].Misc.VirtualSize < end + extra) sec[i].Misc.VirtualSize = end + extra;
             return 1;
         }
         return 0;
@@ -348,6 +355,13 @@ static void q_image_kinds(void)
     q_image_kind("NtMapViewOfSection/image_no_dynamicbase_base_is_free", FREE_BASE);
     q_image_kind("NtMapViewOfSection/image_dynamicbase_no_relocs", FLAG_STRIPPED);
     q_image_kind("NtMapViewOfSection/image_reloc_table_ends_with_empty_block", ZERO_BLOCK);
+    q_image_kind("NtMapViewOfSection/image_reloc_table_plus_4_zero_bytes", TAIL_4);
+    q_image_kind("NtMapViewOfSection/image_reloc_table_plus_12_zero_bytes", TAIL_12);
+    q_image_kind("NtMapViewOfSection/image_reloc_table_plus_16_zero_bytes", TAIL_16);
+    q_image_kind("NtMapViewOfSection/image_reloc_table_ends_with_8_bytes_too_long", TAIL_8_LONG);
+    q_image_kind("NtMapViewOfSection/image_reloc_first_type_unknown", BAD_TYPE_FIRST);
+    q_image_kind("NtMapViewOfSection/image_reloc_last_type_unknown", BAD_TYPE_LAST);
+    q_image_kind("NtMapViewOfSection/image_reloc_directory_empty", EMPTY_DIR);
     q_image_kind("NtMapViewOfSection/image_section_virtual_size_zero", ZERO_VSIZE);
     q_image_kind("NtMapViewOfSection/image_size_not_aligned", ODD_IMAGE_SIZE);
     q_image_kind("NtCreateSection/image_gap_between_sections", SECTION_GAP);

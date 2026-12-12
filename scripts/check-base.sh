@@ -9,12 +9,26 @@ cargo fmt --all --check
 cargo clippy --all-targets --locked -- -D warnings
 cargo test --all --locked
 
+# 真的执行 Windows 代码的部分只能是 x86_64 进程，在 Apple 芯片上经 Rosetta 跑
+target=x86_64-apple-darwin
+run_windows=
+if grep -qx "$target" < <(rustup target list --installed 2>/dev/null); then
+    run_windows=1
+    cargo clippy --all-targets --locked --target "$target" -- -D warnings
+    cargo test --all --locked --target "$target"
+elif [ -n "${KEAINIE_BASE_REQUIRE_MINGW:-}" ]; then
+    echo "没有 ${target} 的 Rust 标准库（rustup target add ${target}）" >&2
+    exit 1
+else
+    echo "跳过执行 Windows 代码的测试：rustup target add ${target}"
+fi
+
 # 第 ① 关借用的 ntdll.dll：钉死来自哪个运行时版本和它的 sha256（ADR 0119 补充），对不上就停
 ntdll=$HOME/.keainie/runtimes/keainie-wine-cx26.3.0-k6/keainie-wine-cx26.3.0/lib/wine/x86_64-windows/ntdll.dll
 ntdll_sha256=f4abd1b6ecb12844c6691b058f3fb90896a616b9983ef3e136a399674033a41c
 if [ -f "$ntdll" ]; then
     echo "$ntdll_sha256  $ntdll" | shasum -a 256 -c --quiet -
-    KEAINIE_BASE_NTDLL=$ntdll cargo test --all --locked -- --ignored
+    KEAINIE_BASE_NTDLL=$ntdll cargo test --all --locked ${run_windows:+--target "$target"} -- --ignored
 else
     echo "跳过用真 ntdll.dll 的测试：没装 keainie-wine-cx26.3.0-k6"
 fi

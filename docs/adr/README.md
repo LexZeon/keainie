@@ -129,3 +129,5 @@
 | [0123](0123-scoring-undocumented-calls-and-ratchet.md) | 没有公开文档的 6 种调用不算分；记分牌的门禁按题比，以前对的不许变错，新题可以先错着 | 已采用 |
 | [0124](0124-k7-default-runtime.md) | Keainie Wine k7 设为默认：看得见的 CrossOver 字样没有了，驱动测试从 9 项失败减到 7 项，速度和 k6 一样 | 已采用 |
 | [0125](0125-only-dynamicbase-images-relocated.md) | 不带 DYNAMICBASE 的文件，底座映射时不改重定位，返回「不在首选地址」；补全 ADR 0122 | 已采用 |
+| [0126](0126-bad-relocation-tables.md) | 重定位表不合格时整个文件都不改：先查完整张表再动手，规则照真 Windows 的答案 | 已采用 |
+| [0127](0127-first-windows-code.md) | 底座在 x86_64 进程里直接映射、执行 Windows 代码：mmap 加 mprotect，两边调用用 `extern "win64"` | 已采用 |

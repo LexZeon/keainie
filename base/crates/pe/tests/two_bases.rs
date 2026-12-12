@@ -182,21 +182,68 @@ fn only_dynamicbase_images_with_relocations_are_relocated() {
     }
 }
 
-/// 真 Windows 的 image_reloc_table_ends_with_empty_block 题：照常改好
+/// 真 Windows 的 image_reloc_* 题：表的末尾正好剩 8 个字节就到此为止，不看内容；别的不合格的表，整个文件一个字节都不改
 #[test]
-fn an_empty_block_ends_the_relocation_table() {
-    for (mut file, other) in dlls("empty-block") {
+fn a_bad_relocation_table_leaves_the_whole_image_alone() {
+    for (file, other) in dlls("bad-table") {
         let h = header(&file);
-        let (_, want) = placed(&Image::parse(&file).unwrap(), other);
+        let good = Image::parse(&file).unwrap();
+        let (_, relocated) = placed(&good, other);
         let (rva, size) = (get(&file, h.reloc_dir), get(&file, h.reloc_dir + 4));
         let section = (0..h.section_count).map(|i| h.sections + i * 40).find(|s| get(&file, s + 12) == rva).unwrap();
-        assert!(get(&file, section + 16) >= size + 8, "节里要有 8 个多余的字节");
-        let end = (get(&file, section + 20) + size) as usize;
-        file[end..end + 8].fill(0);
-        put(&mut file, h.reloc_dir + 4, size + 8);
-        let (how, got) = placed(&Image::parse(&file).unwrap(), other);
+        assert!(get(&file, section + 16) >= size + 16, "节里要有 16 个多余的字节");
+        let start = get(&file, section + 20) as usize;
+        let end = start + size as usize;
+
+        // 多出来的字节数、写在里面的长度、结果
+        for (extra, length, want) in [
+            (8, 0, Placement::Relocated),
+            (8, 0x40, Placement::Relocated),
+            (4, 0, Placement::NotRelocated),
+            (12, 0, Placement::NotRelocated),
+            (16, 0, Placement::NotRelocated),
+        ] {
+            let mut file = file.clone();
+            file[end..end + extra].fill(0);
+            file[end + 4] = length;
+            put(&mut file, h.reloc_dir + 4, size + extra as u32);
+            let image = Image::parse(&file).unwrap();
+            let (how, got) = placed(&image, other);
+            assert_eq!(how, want, "多 {extra} 个字节，长度 {length}");
+            if want == Placement::Relocated {
+                let different = got.iter().zip(&relocated).filter(|(a, b)| a != b).count();
+                assert_eq!(different, 1 + usize::from(length != 0), "只有自己改过的字节不一样");
+            } else {
+                assert!(got == placed(&image, image.preferred_base).1, "多 {extra} 个字节：应该一个字节都不改");
+                assert!(image.lay_out_relocated(other, &mut vec![0; got.len()]).is_err());
+            }
+        }
+
+        // 第一项、最后一项是不认识的类型 15
+        for at in [start + 9, end - 1] {
+            let mut file = file.clone();
+            file[at] |= 0xf0;
+            let image = Image::parse(&file).unwrap();
+            let (how, got) = placed(&image, other);
+            assert_eq!(how, Placement::NotRelocated);
+            assert!(got == placed(&image, image.preferred_base).1, "坏的一项在 {at:#x}：应该一个字节都不改");
+        }
+
+        // 有文档、底座还没做的类型要说出来，不能当成坏表
+        let mut low = file.clone();
+        low[start + 9] = low[start + 9] & 0x0f | 0x20;
+        let image = Image::parse(&low).unwrap();
+        let mut out = vec![0; image.size_of_image as usize];
+        assert!(matches!(image.lay_out(other, &mut out), Err(Error::Unsupported(_))));
+
+        // 目录是空的，又没有「去掉重定位」的标志：只改文件头里的 ImageBase
+        let mut empty = file.clone();
+        empty[h.reloc_dir..h.reloc_dir + 8].fill(0);
+        let image = Image::parse(&empty).unwrap();
+        let (how, got) = placed(&image, other);
         assert_eq!(how, Placement::Relocated);
-        assert_eq!(got.iter().zip(&want).filter(|(a, b)| a != b).count(), 1, "只有改过的目录长度不一样");
+        let home = placed(&image, image.preferred_base).1;
+        assert!(got[..0x400] != home[..0x400] && got[0x400..] == home[0x400..]);
     }
 }
 
