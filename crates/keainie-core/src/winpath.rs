@@ -143,8 +143,16 @@ pub fn map_folder(prefix: &Path, folder: &Path) -> Result<Option<char>> {
         if std::fs::symlink_metadata(&link).is_ok() {
             continue;
         }
-        std::os::unix::fs::symlink(&folder, &link).with_context(|| format!("建不了盘符 {}", link.display()))?;
-        return Ok(Some(c.to_ascii_uppercase() as char));
+        match std::os::unix::fs::symlink(&folder, &link) {
+            Ok(()) => return Ok(Some(c.to_ascii_uppercase() as char)),
+            // 另一个 open 刚好同时占了这个盘符（T-118）：它映射的就是这个文件夹的话直接用，否则换下一个
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                if to_windows(prefix, &folder).is_some() {
+                    return Ok(None);
+                }
+            }
+            Err(e) => return Err(e).with_context(|| format!("建不了盘符 {}", link.display())),
+        }
     }
     bail!(
         "环境里 G:～Y: 的盘符都用完了，没法再映射 {}：在环境的 dosdevices 文件夹里删掉用不上的盘符链接，或者把程序放进环境里",
@@ -311,6 +319,44 @@ mod tests {
         }
         let err = map_folder(&prefix, &other).unwrap_err().to_string();
         assert!(err.contains("盘符"), "{err}");
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+    /// 两个 open 同时给不同的文件夹映射盘符（T-118）：都看到同一个空盘符时，后建的那个不能报「建不了盘符」。
+    #[test]
+    fn concurrent_map_folder_picks_distinct_letters() {
+        let root = std::env::temp_dir().join(format!("keainie-map-race-{}", std::process::id()));
+        for round in 0..40 {
+            let prefix = root.join(format!("r{round}/prefix"));
+            std::fs::create_dir_all(prefix.join("dosdevices")).unwrap();
+            let folders: Vec<PathBuf> = (0..6)
+                .map(|i| {
+                    let f = root.join(format!("r{round}/folder{i}"));
+                    std::fs::create_dir_all(&f).unwrap();
+                    f.canonicalize().unwrap()
+                })
+                .collect();
+            let barrier = std::sync::Barrier::new(folders.len());
+            let letters: Vec<_> = std::thread::scope(|s| {
+                let handles: Vec<_> = folders
+                    .iter()
+                    .map(|f| {
+                        let (prefix, barrier) = (&prefix, &barrier);
+                        s.spawn(move || {
+                            barrier.wait();
+                            map_folder(prefix, f).map_err(|e| format!("{e:#}"))
+                        })
+                    })
+                    .collect();
+                handles.into_iter().map(|h| h.join().unwrap()).collect()
+            });
+            let mut got: Vec<char> = letters.into_iter().map(|r| r.unwrap().unwrap()).collect();
+            got.sort_unstable();
+            got.dedup();
+            assert_eq!(got.len(), folders.len(), "第 {round} 轮盘符重复");
+            for f in &folders {
+                assert!(to_windows(&prefix, &f.join("a.exe")).is_some());
+            }
+        }
         std::fs::remove_dir_all(&root).unwrap();
     }
 }
