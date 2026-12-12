@@ -107,3 +107,4 @@
 | [0101](0101-compat-table.md) | 兼容性表 docs/compat.md：一次实测一行，写清机器、运行时、日期、走到哪一步；首页摘要从它来 | 已采纳 |
 | [0102](0102-app-diagnose-button.md) | Keainie.app 的说明窗口、错误提示和失败的输出窗口里都能「生成诊断报告…」，在访达里选中报告、说明怎么附到 issue | 已采纳 |
 | [0103](0103-installer-launcher-from-app.md) | 在访达里双击安装包，装好后自动建 Mac 启动器并提示在哪；open 的计划多一个 installer 字段 | 已采纳 |
+| [0104](0104-swift-tests-in-ci.md) | Keainie.app 的 Swift 测试由 scripts/test-swift.sh 跑、进 CI（没登记的测试文件报错）；B48 等 B92 | 已采纳 |

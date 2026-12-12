@@ -31,6 +31,8 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo test --all
+      - name: Keainie.app 的 Swift 单元测试（apps/macos/tests，没登记的测试文件也会报错）
+        run: scripts/test-swift.sh
       - name: 构建 Keainie.app（双击 exe 用，要 Xcode 的 swiftc；图标也在这一步画）
         run: scripts/build-app.sh
       - run: cargo install --locked cargo-deny@0.22.3
