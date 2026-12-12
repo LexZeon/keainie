@@ -69,7 +69,7 @@ Keainie（可爱捏）：在 Apple 芯片的 Mac 上运行 Windows 游戏和软�
                                           run、open 加 --events 时，程序启动后另外输出一行 {\"event\":\"launched\",…}
   keainie inspect <exe> [--json]          看 Windows 程序的文件头：32/64 位、窗口还是命令行、用哪种图形接口、
                                           是不是安装包、旁边有没有反作弊
-  keainie open <文件> [--dry-run] [--no-launch] [--create-launcher] [--json]
+  keainie open <文件> [--with <程序>] [--dry-run] [--no-launch] [--create-launcher] [--json]
                                           打开 Windows 程序：程序在哪个环境里就用哪个环境，新程序新建一个环境
                                           （名字取产品名），按导入表选图形后端，第一次用时自动装运行时和 DXMT。
                                           也能打开 .msi .msp（msiexec）、.bat .cmd、.vbs（wscript）、.chm（hh）、环境里的 .lnk、光盘映像 .iso（挂载后运行安装程序）、
@@ -77,7 +77,9 @@ Keainie（可爱捏）：在 Apple 芯片的 Mac 上运行 Windows 游戏和软�
                                           （先列出会改什么，确认后导入；--env <环境> 指定导入到哪里；没有终端时
                                           要 --yes --expect-sha256 <预览给出的值>；有看不懂的行时不导入）。
                                           --dry-run 只说打算怎么做；--no-launch 准备好环境但不启动。
-                                          --create-launcher 在安装成功后为 Program Files 里唯一新增的窗口程序建 Mac 启动器。\n                                          --json 要和 --dry-run 或 --no-launch 一起用。带 EasyAntiCheat、BattlEye 的游戏不打开
+                                          --create-launcher 在安装成功后为 Program Files 里唯一新增的窗口程序建 Mac 启动器。
+                                          --with <程序> 用这个 Windows 程序（.exe、环境里的 .lnk）打开 Mac 上的文件：在程序的环境里运行，\n                                          文件所在的文件夹映射成一个盘符（一直留着），文件的 Windows 路径作为最后一个参数。
+                                          --json 要和 --dry-run 或 --no-launch 一起用。带 EasyAntiCheat、BattlEye 的游戏不打开
   keainie launcher create <环境> <程序> [--name <名字>] [--json]
                                           把环境里的程序做成 Mac 应用 ~/Applications/Keainie/<名字>.app（带程序的图标），
                                           在启动台、聚焦搜索、Dock 里点一下就运行。名字默认取产品名
@@ -577,9 +579,14 @@ fn real_main() -> Result<ExitCode> {
         ["open", path, rest @ ..] => {
             let opts = Options::parse(
                 rest,
-                &["--env", "--expect-sha256"],
+                &["--env", "--expect-sha256", "--with"],
                 &["--dry-run", "--no-launch", "--yes", "--create-launcher"],
             )?;
+            // open <文件> --with <程序>：用这个程序打开这个文件（B61b，ADR 0107）；环境、图形后端都按程序定
+            let (path, document) = match opts.value("--with") {
+                Some(program) => (program, Some(*path)),
+                None => (*path, None),
+            };
             let create_launcher = opts.has("--create-launcher");
             let (dry_run, no_launch, yes) = (opts.has("--dry-run"), opts.has("--no-launch"), opts.has("--yes"));
             let env_name = opts.value("--env");
@@ -597,6 +604,10 @@ fn real_main() -> Result<ExitCode> {
                 );
             }
             let mut plan = open::plan(&home, std::path::Path::new(path), !dry_run, env_name)?;
+            if let Some(doc) = document {
+                let user = std::env::var_os("HOME").filter(|v| !v.is_empty()).context("无法确定 Mac 用户主目录")?;
+                plan = plan.with_document(&home, std::path::Path::new(&user), std::path::Path::new(doc))?;
+            }
             if !json {
                 open::print_plan(&plan);
             }
@@ -633,7 +644,12 @@ fn real_main() -> Result<ExitCode> {
                     run_program_in(&home, &plan.env, &command.program, &args, command.cwd, events)
                 })?;
             } else if no_launch {
-                println!("环境 {} 准备好了，再运行一次 keainie open '{}' 就会启动", plan.env, plan.program.display());
+                let with = plan.document.as_ref().map(|d| format!("'{}' --with ", d.display())).unwrap_or_default();
+                println!(
+                    "环境 {} 准备好了，再运行一次 keainie open {with}'{}' 就会启动",
+                    plan.env,
+                    plan.program.display()
+                );
             }
             Ok(ExitCode::SUCCESS)
         }

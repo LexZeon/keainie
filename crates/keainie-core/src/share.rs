@@ -48,7 +48,9 @@ fn contains(parent: &Path, child: &Path) -> Result<bool> {
     Ok(false)
 }
 
-fn shareable(home: &Home, mac_home: &Path, folder: &Path) -> Result<PathBuf> {
+/// 能不能把这个文件夹交给 Windows 程序（共享盘、`open --with` 的文件所在的文件夹都要过这一关）：
+/// 不能是用户主目录或它的上级，不能碰 Keainie 的数据目录。返回规范化后的路径。
+pub fn shareable(home: &Home, mac_home: &Path, folder: &Path) -> Result<PathBuf> {
     let folder = folder.canonicalize().context("找不到要共享的文件夹")?;
     if !folder.is_dir() || folder.parent().is_none() {
         bail!("请选择磁盘根目录下面的具体文件夹");

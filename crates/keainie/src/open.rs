@@ -144,6 +144,9 @@ pub struct Plan {
     pub registry: Option<Preview>,
     /// 是安装包（.msi 或者认得出的安装程序）：Keainie.app 据此在装好后建 Mac 启动器（B60，ADR 0103）。
     pub installer: bool,
+    /// `open <文件> --with <程序>` 时交给程序的 Mac 文件（B61b，ADR 0107），作为最后一个参数。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub document: Option<PathBuf>,
 }
 
 /// 实际要运行的命令。
@@ -361,6 +364,7 @@ fn plan_file(
                 archive: unpacked,
                 registry: None,
                 installer: false,
+                document: None,
             }
         }
         None => {
@@ -394,6 +398,7 @@ fn plan_file(
                 archive: unpacked,
                 registry: None,
                 installer: false,
+                document: None,
             }
         }
     };
@@ -412,19 +417,51 @@ impl Plan {
         self
     }
 
+    /// 用这个程序打开 Mac 上的文件 `doc`（`open <文件> --with <程序>`，B61b，ADR 0107）。只有程序（exe、环境里的快捷方式）
+    /// 能用来打开文件。文件所在的文件夹会映射成环境的盘符、一直留着，所以和共享盘一样：不能是用户主目录或它的上级，
+    /// 不能是 Keainie 的数据目录（这个环境自己的 C 盘里的文件除外，不用映射）。
+    pub fn with_document(mut self, home: &Home, mac_home: &Path, doc: &Path) -> Result<Self> {
+        if !matches!(self.kind, Kind::Exe | Kind::Lnk) {
+            bail!("--with 后面要是 Windows 程序（.exe）或者环境里的快捷方式（.lnk），不能用它打开别的文件");
+        }
+        let doc = doc.canonicalize().with_context(|| format!("找不到 {}", doc.display()))?;
+        if !doc.is_file() {
+            bail!("{} 不是文件", doc.display());
+        }
+        if !doc.file_name().is_some_and(winpath::windows_file_name) {
+            bail!("{} 的文件名不能逐字换成普通 Windows 文件名，请改名后打开", doc.display());
+        }
+        let folder = doc.parent().context("文件没有上级目录")?;
+        let own_drive = home.env_dir(&self.env).ok().and_then(|d| EnvConfig::prefix_dir(&d).canonicalize().ok());
+        if !own_drive.is_some_and(|c| folder.starts_with(c)) {
+            keainie_core::share::shareable(home, mac_home, folder).map_err(|e| {
+                anyhow::anyhow!(
+                    "不能把 {} 交给 Windows 程序：{e}。把文件挪到一个单独的文件夹里（比如在「文稿」里新建一个）再打开",
+                    doc.display()
+                )
+            })?;
+            self.notes.push(format!(
+                "会把 {} 交给这个程序：它所在的文件夹 {} 映射成环境 {} 的一个盘符（一直留着），这个环境里的程序都能读写这个文件夹",
+                doc.display(),
+                folder.display(),
+                self.env
+            ));
+        }
+        self.document = Some(doc);
+        Ok(self)
+    }
+
     /// 在环境里实际运行的命令。`prefix` 是环境的 Wine 前缀（还没建好时按默认的 Z: 盘换算路径）。
     pub fn launch(&self, prefix: &Path) -> Result<Launch> {
-        let win = || {
-            if !self.program.file_name().is_some_and(winpath::windows_file_name) {
-                bail!("{} 的文件名不能逐字换成普通 Windows 文件名，请改名后打开", self.program.display());
-            }
-            // 新环境没有整盘的 Z:，文件所在的文件夹先映射成盘符（ADR 0075）
-            if let Some(dir) = self.program.parent() {
-                winpath::map_folder(prefix, dir)?;
-            }
-            winpath::to_windows(prefix, &self.program)
-                .with_context(|| format!("换算不出 {} 的 Windows 路径", self.program.display()))
-        };
+        let mut l = self.command(prefix)?;
+        if let Some(doc) = &self.document {
+            l.args.push(windows_path(prefix, doc)?);
+        }
+        Ok(l)
+    }
+
+    fn command(&self, prefix: &Path) -> Result<Launch> {
+        let win = || windows_path(prefix, &self.program);
         let here = self.program.parent().map(Path::to_path_buf);
         let utf8 =
             |p: &Path| p.to_str().map(str::to_string).with_context(|| format!("路径不是 UTF-8：{}", p.display()));
@@ -457,6 +494,17 @@ impl Plan {
             }
         })
     }
+}
+
+/// Mac 上的文件在环境里的 Windows 路径。新环境没有整盘的 Z:，文件所在的文件夹先映射成盘符（ADR 0075）。
+fn windows_path(prefix: &Path, file: &Path) -> Result<String> {
+    if !file.file_name().is_some_and(winpath::windows_file_name) {
+        bail!("{} 的文件名不能逐字换成普通 Windows 文件名，请改名后打开", file.display());
+    }
+    if let Some(dir) = file.parent() {
+        winpath::map_folder(prefix, dir)?;
+    }
+    winpath::to_windows(prefix, file).with_context(|| format!("换算不出 {} 的 Windows 路径", file.display()))
 }
 
 /// 快捷方式指向的程序在 Mac 上的路径：完整路径按环境的盘符换算；没有完整路径时用相对路径（相对于快捷方式所在的文件夹）。
@@ -637,6 +685,7 @@ fn reg_plan(home: &Home, program: PathBuf, env: Option<&str>) -> Result<Plan> {
         archive: None,
         registry: Some(registry),
         installer: false,
+        document: None,
     })
 }
 
@@ -881,38 +930,9 @@ mod tests {
         }
     }
 
-    #[test]
-    fn plan_says_whether_it_installs() {
-        // Keainie.app 只给安装包加 --create-launcher（B60，ADR 0103），靠的是计划里的 installer
-        let bare = |kind: Kind| Plan {
-            program: PathBuf::from("/a/x"),
-            kind,
-            env: "e".into(),
-            env_state: "existing",
-            reason: "new",
-            runtime: "r".into(),
-            graphics: GraphicsBackend::Auto,
-            install_runtime: None,
-            install_dxmt: false,
-            notes: vec![],
-            inspection: None,
-            shortcut: None,
-            target: None,
-            disc: None,
-            archive: None,
-            registry: None,
-            installer: false,
-        };
-        assert!(bare(Kind::Msi).is_installer());
-        assert!(!bare(Kind::Exe).is_installer());
-        assert!(!bare(Kind::Batch).is_installer());
-        let json = serde_json::to_value(bare(Kind::Msi).with_installer_flag()).unwrap();
-        assert_eq!(json["installer"], true);
-    }
-
-    #[test]
-    fn launch_commands_per_kind() {
-        let plan = |kind: Kind, program: &str| Plan {
+    /// 测试用的计划：已有的环境 e，什么都不用装。
+    fn bare_plan(kind: Kind, program: &str) -> Plan {
+        Plan {
             program: PathBuf::from(program),
             kind,
             env: "e".into(),
@@ -930,7 +950,92 @@ mod tests {
             archive: None,
             registry: None,
             installer: false,
-        };
+            document: None,
+        }
+    }
+
+    #[test]
+    fn open_a_mac_file_with_a_windows_program() {
+        // keainie open <文件> --with <程序>（B61b，ADR 0107）：文件所在的文件夹映射成盘符，Windows 路径作为最后一个参数
+        use std::fs;
+        let dir = std::env::temp_dir().join(format!("keainie-with-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let (root, user) = (dir.join("keainie"), dir.join("user"));
+        fs::create_dir_all(root.join("envs")).unwrap();
+        let home = Home::at(&root);
+        let prefix = root.join("envs/e/prefix");
+        fs::create_dir_all(prefix.join("dosdevices")).unwrap();
+        fs::create_dir_all(prefix.join("drive_c/users/user/Documents")).unwrap();
+        std::os::unix::fs::symlink("../drive_c", prefix.join("dosdevices/c:")).unwrap();
+        let docs = user.join("Documents/报告 2026");
+        fs::create_dir_all(&docs).unwrap();
+        let doc = docs.join("a b & c.txt");
+        fs::write(&doc, b"hi").unwrap();
+
+        let exe = || bare_plan(Kind::Exe, "/g/notepad.exe");
+        let p = exe().with_document(&home, &user, &doc).unwrap();
+        assert_eq!(p.document.as_deref(), Some(doc.canonicalize().unwrap().as_path()));
+        assert!(p.notes.iter().any(|n| n.contains("报告 2026") && n.contains("盘符")), "{:?}", p.notes);
+        let l = p.launch(&prefix).unwrap();
+        assert_eq!(
+            (l.program.as_str(), l.args.clone(), l.cwd),
+            ("/g/notepad.exe", vec![r"Y:\a b & c.txt".to_string()], None)
+        );
+        assert_eq!(fs::read_link(prefix.join("dosdevices/y:")).unwrap(), docs.canonicalize().unwrap());
+        // 同一个文件夹再打开一次用同一个盘符，不再加
+        let l = exe().with_document(&home, &user, &doc).unwrap().launch(&prefix).unwrap();
+        assert_eq!(l.args, [r"Y:\a b & c.txt"]);
+        assert!(!prefix.join("dosdevices/x:").exists());
+        // 环境 C 盘里的文件不加盘符
+        let inside = prefix.join("drive_c/users/user/Documents/x.txt");
+        fs::write(&inside, b"x").unwrap();
+        let l = exe().with_document(&home, &user, &inside).unwrap().launch(&prefix).unwrap();
+        assert_eq!(l.args, [r"C:\users\user\Documents\x.txt"]);
+        // 快捷方式：原来的参数在前，文件在最后
+        let mut lnk = bare_plan(Kind::Lnk, "/e/prefix/drive_c/G.lnk");
+        lnk.target = Some(PathBuf::from("/e/prefix/drive_c/G/g.exe"));
+        lnk.shortcut = Some(Shortcut { arguments: Some("-a".into()), ..Default::default() });
+        let l = lnk.with_document(&home, &user, &doc).unwrap().launch(&prefix).unwrap();
+        assert_eq!(l.args, ["-a", r"Y:\a b & c.txt"]);
+
+        let err = |r: Result<Plan>| r.err().map(|e| format!("{e:#}")).unwrap_or_default();
+        // 只有程序能用来打开文件
+        let e = err(bare_plan(Kind::Msi, "/a/x.msi").with_document(&home, &user, &doc));
+        assert!(e.contains("--with 后面要是 Windows 程序"), "{e}");
+        // 不存在的文件、文件夹
+        assert!(err(exe().with_document(&home, &user, &docs.join("nope.txt"))).contains("找不到"));
+        assert!(err(exe().with_document(&home, &user, &docs)).contains("不是文件"));
+        // 直接放在用户主目录里的文件：不把整个主目录交给 Windows 程序
+        let loose = user.join("loose.txt");
+        fs::write(&loose, b"x").unwrap();
+        let e = err(exe().with_document(&home, &user, &loose));
+        assert!(e.contains("用户主目录") && e.contains("挪到"), "{e}");
+        // Keainie 的数据目录里的文件（环境以外）也不行
+        fs::create_dir_all(root.join("logs")).unwrap();
+        fs::write(root.join("logs/x.log"), b"x").unwrap();
+        let e = err(exe().with_document(&home, &user, &root.join("logs/x.log")));
+        assert!(e.contains("Keainie 的数据目录"), "{e}");
+        // 文件名换不成普通 Windows 文件名
+        let odd = docs.join("a:b.txt");
+        fs::write(&odd, b"x").unwrap();
+        assert!(err(exe().with_document(&home, &user, &odd)).contains("请改名"));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn plan_says_whether_it_installs() {
+        // Keainie.app 只给安装包加 --create-launcher（B60，ADR 0103），靠的是计划里的 installer
+        let bare = |kind: Kind| bare_plan(kind, "/a/x");
+        assert!(bare(Kind::Msi).is_installer());
+        assert!(!bare(Kind::Exe).is_installer());
+        assert!(!bare(Kind::Batch).is_installer());
+        let json = serde_json::to_value(bare(Kind::Msi).with_installer_flag()).unwrap();
+        assert_eq!(json["installer"], true);
+    }
+
+    #[test]
+    fn launch_commands_per_kind() {
+        let plan = bare_plan;
         // 不存在的前缀：按默认的 Z: 换算
         let prefix = Path::new("/nonexistent-keainie-prefix");
         let l = plan(Kind::Msi, "/Users/a/Down loads/x.msi").launch(prefix).unwrap();
