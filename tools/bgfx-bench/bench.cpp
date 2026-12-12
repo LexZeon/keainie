@@ -13,7 +13,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <algorithm>
 #include <string>
+#include <vector>
 
 struct PosColor { float x, y, z; uint32_t abgr; };
 
@@ -77,6 +79,15 @@ static double now_s()
     if (!freq.QuadPart) QueryPerformanceFrequency(&freq);
     QueryPerformanceCounter(&t);
     return double(t.QuadPart) / double(freq.QuadPart);
+}
+
+// 整个进程（所有线程，包括 D3D 翻译层和驱动的线程）用掉的 CPU 时间（秒）
+static double cpu_s()
+{
+    FILETIME c, e, k, u;
+    if (!GetProcessTimes(GetCurrentProcess(), &c, &e, &k, &u)) return 0.0;
+    const auto s = [](FILETIME f) { return (double(f.dwHighDateTime) * 4294967296.0 + f.dwLowDateTime) / 1e7; };
+    return s(k) + s(u);
 }
 
 int main(int argc, char** argv)
@@ -162,7 +173,8 @@ int main(int argc, char** argv)
 
     // 先画几帧热身（编译着色器、建管线状态），不计入。
     int frames = 0;
-    double cpu_submit = 0.0, start = 0.0, t0 = now_s();
+    double cpu_submit = 0.0, start = 0.0, t0 = now_s(), last = 0.0, cpu0 = 0.0;
+    std::vector<double> times; // 每帧用时（秒）
     bool quit = false;
     for (int i = -10; !quit; ++i) {
         MSG msg;
@@ -171,7 +183,7 @@ int main(int argc, char** argv)
             TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }
-        if (i == 0) start = now_s();
+        if (i == 0) { start = last = now_s(); cpu0 = cpu_s(); }
         const float time = float(now_s() - t0);
         const double s0 = now_s();
         bgfx::setViewTransform(0, view, proj);
@@ -194,12 +206,22 @@ int main(int argc, char** argv)
         bgfx::frame();
         if (i >= 0) {
             ++frames;
-            if (now_s() - start >= seconds) break;
+            const double t = now_s();
+            times.push_back(t - last);
+            last = t;
+            if (t - start >= seconds) break;
         }
     }
-    const double elapsed = now_s() - start;
+    const double elapsed = now_s() - start, cpu = cpu_s() - cpu0;
     const bgfx::Stats* st = bgfx::getStats();
     printf("frames=%d seconds=%.2f fps=%.1f\n", frames, elapsed, frames / elapsed);
+    printf("process_cpu_ms_per_frame=%.3f\n", frames ? cpu * 1000.0 / frames : 0.0);
+    // 最慢的 1% 帧：平均用时换算成帧率，看卡顿；平均帧率一样时它可以差很多
+    std::sort(times.rbegin(), times.rend());
+    const size_t slow = times.size() < 100 ? 1 : times.size() / 100;
+    double slow_sum = 0.0;
+    for (size_t i = 0; i < slow && i < times.size(); ++i) slow_sum += times[i];
+    printf("low1_fps=%.1f\n", slow_sum > 0.0 ? double(slow) / slow_sum : 0.0);
     printf("submit_ms_per_frame=%.3f last_frame_draws=%u\n", frames ? cpu_submit * 1000.0 / frames : 0.0, st->numDraw);
 
     bool ok = frames > 0 && bgfx::getRendererType() == type && st->numDraw >= uint32_t(grid * grid);
