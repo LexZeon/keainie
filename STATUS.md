@@ -172,3 +172,4 @@
 | 2026-12-11 | B90（顾问 issue #2）：装 Keainie.app 先复制到临时位置、核对完整再换，复制或核对失败时原来那份留着；install.sh 用 build-app.sh 告诉它的实际位置。新自测 18 项进 CI（旧做法失败 4 项）。本机的 Keainie.app 等空闲再用新脚本重装 | [ADR 0099](docs/adr/0099-recoverable-app-install.md) |
 | 2026-12-11 | B66 核实：Khronos 2026-11-25 弃用 MoltenVK（还能用、社区维护），推荐 KosmicKrisp（苹果芯片、macOS 26 起）。我们的 Wine 在 Rosetta 下要 x86_64 版，官方没有；现在不换，从 Mesa 源码编 x86_64 版并和 MoltenVK 对比排进 B92。DXMT（D3D10/11）不受影响 | [ADR 0100](docs/adr/0100-moltenvk-deprecated-kosmickrisp.md) |
 | 2026-12-11 | B91（顾问 issue #2 P2）：新建兼容性表 docs/compat.md（11 行：Steam 能持续用、CS2 主菜单、HoYoPlay 启动器、绝区零首帧后被反作弊挡住，另有 7 个探针），首页「进度」从它摘要，不再说没测过真实游戏；新测试检查表格式 | [ADR 0101](docs/adr/0101-compat-table.md) |
+| 2026-12-11 | B63：Keainie.app 的说明窗口、错误提示、失败的输出窗口里都能「生成诊断报告…」，在访达里选中报告并说明怎么附到 issue，不用开终端。新 Swift 测试 10 项；按钮外观等用户看。顺带：我测输出格式时误在 ~/.keainie/diagnose 生成了一份报告，已删 | [ADR 0102](docs/adr/0102-app-diagnose-button.md) |
