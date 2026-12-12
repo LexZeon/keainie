@@ -20,7 +20,7 @@
 | B62 | 用户看得见的 CrossOver、CodeWeavers 字样换成中性说法（实测 k6 残留在内置浏览器标题、卸载列表、崩溃对话框、Mac 上的默认进程名；`wine --version` 和版本资源里没有）。补丁 0009 已就绪（Codex 的 T-026，ADR 0096），k7 构建后用实际二进制再查一遍 | 4 | 3 | 必做 | 补丁就绪，随 k7 验证 |
 | B63 | 出错时用人话说明原因；Keainie.app 菜单里「生成诊断报告」、MCP 加 diagnose 工具（顾问 1）。`--events` 已做（ADR 0079），`keainie diagnose` 已做（ADR 0083） | 3 | 2 | 1.5 | 待做 |
 | B65 | 方便接手：llms.txt、docs/ai-loop.md、justfile、PR 模板；STATUS.md 的「等用户」小节已加。CLAUDE.md 已加（用户同意，ADR 0048）（顾问 6） | 2 | 2 | 1.0 | 待做 |
-| B66 | 顾问调研（待核实）：Khronos 2026-11-25 宣布 MoltenVK 只维护、不再加新功能，接班的是 Mesa 的 KosmicKrisp（Vulkan 1.4，基于 Metal 4，要 macOS 26 起）。核实后 Vulkan 路线（D3D9 的 DXVK、D3D12 的 vkd3d，B48、B49）按 KosmicKrisp 评估；DXVK 候选 Sikarugir-App/dxvk v3.2.1（Zlib）（顾问 5） | 4 | 2 | 2.0 | 待做 |
+| B66 | 顾问调研（待核实）：Khronos 2026-11-25 宣布 MoltenVK 只维护、不再加新功能，接班的是 Mesa 的 KosmicKrisp（Vulkan 1.4，基于 Metal 4，要 macOS 26 起）。核实后 Vulkan 路线（D3D9 的 DXVK、D3D12 的 vkd3d，B48、B49）按 KosmicKrisp 评估；DXVK 候选 Sikarugir-App/dxvk v3.2.1（Zlib）（顾问 5）。2026-12-11 已核实（ADR 0100）：Khronos 博客 11-25 弃用 MoltenVK、推荐 KosmicKrisp；KosmicKrisp 官方只面向苹果芯片原生，我们的 Wine 在 Rosetta 下要 x86_64 版，后续见 B92 | 4 | 2 | 2.0 | 已核实（ADR 0100） |
 | B25 | bgfx 32 位在 k2（32 位 SSE）上平均低约 0.7%（40.88 → 40.59）：逐个 DLL 在 k1、k2 之间换着测，找出是哪个、为什么 | 1 | 2 | 0.5 | 待做 |
 | B19 | macOS 28 测试版（预计 2027 年 6 月）出来后，实测 x86_64 Keainie Wine 还能不能跑，弄清「老游戏」例外怎么界定 | 5 | 1 | — | 等 2027 年 6 月 |
 | B18 | 为原生 ARM64 做准备：跟踪上游 Wine ARM64 macOS 和 FEX，CrossOver 27 源码一发布就评估（运行时已经记录架构；DXMT 还没有 ARM64 版） | 4 | 3 | — | 等待（上游、CrossOver 27、entitlement，见 NEEDS_YOU） |
@@ -29,10 +29,11 @@
 | B38 | 在没有可用 GPU 的 macOS 虚拟机里跑 D3D 探针，整台虚拟机失联（GitHub 运行器，ADR 0031）：用本机 Virtualization.framework 的 macOS 虚拟机复现，分清是 wined3d 还是 DXMT，能的话让它报错退出而不是拖死系统 | 1 | 3 | 0.3 | 待做 |
 | B40 | 真实的 Chromium 界面启动器（Epic、EA app、Ubisoft Connect、Battle.net）实测，通过的加进默认名单。一般的 CEF 程序已经用 cefclient 验证（同样的问题，同样的修法）；启动器安装时多半要接受许可协议，等用户要用时由用户装 | 3 | 3 | 1.0 | 等用户要用某个启动器 |
 | B48 | 用 DXMT 的环境（新环境默认 auto）里 D3D12 也能用：DXMT 的 dxgi 没有 Wine 的私有接口，Wine 的 d3d12 拿不到显卡（research/d3d12.md）。办法待查：d3d12 自己加载 Wine 的 dxgi 取显卡和建交换链，或者 DXMT 的 dxgi 把 D3D12 的请求转给 Wine 的 dxgi | 5 | 3 | 1.7 | 待做 |
-| B49 | D3D12 绘制吞吐只有 DXMT D3D11 的 1/4～1/5（1600 次绘制 315 对 1649 fps）：分析 vkd3d + MoltenVK 每次绘制的开销在哪里，能不能用 MoltenVK 的设置或者 vkd3d 的选项改善；顺带查窗口模式：k5 上的 120.0 fps 正好是 macOS 合成器给窗口的上限（ADR 0030，原生 Metal 程序也一样），要查的是本地补丁版那次的 254 为什么能超过它（是不是走了别的出图路径、窗口是不是盖满了屏幕；顾问） | 4 | 3 | 1.3 | 待做 |
+| B49 | D3D12 绘制吞吐只有 DXMT D3D11 的 1/4～1/5（1600 次绘制 315 对 1649 fps）：分析 vkd3d + MoltenVK 每次绘制的开销在哪里，能不能用 MoltenVK 的设置或者 vkd3d 的选项改善；顺带查窗口模式：k5 上的 120.0 fps 正好是 macOS 合成器给窗口的上限（ADR 0030，原生 Metal 程序也一样），要查的是本地补丁版那次的 254 为什么能超过它（是不是走了别的出图路径、窗口是不是盖满了屏幕；顾问）。另一条路：MoltenVK 已被弃用，换 KosmicKrisp 再测（B92，ADR 0100） | 4 | 3 | 1.3 | 待做 |
 | B12 | M3 启动器 / Steam | — | — | — | 顾问一直没回复；按授权自主推进，先做 B30 |
 | B90 | 顾问 issue #2 P1：App 更新中断时新旧都打不开。build-app.sh --install 先复制到同一卷的临时位置（Keainie.app.new-进程号），核对 Info.plist、签名和 Helpers/keainie 能运行，再把旧的挪开、新的换上，成功后才删旧的；失败时把旧的放回。装在哪由 build-app.sh 写出来给 install.sh 用，不再各猜各的（/Applications 有删不掉的旧副本时会用错）。验收：模拟复制中途失败、两处都有副本，至少一份能启动、后续命令用新装的那份 | 4 | 2 | 2.0 | 已做（ADR 0099），等空闲时用新脚本重装本机 Keainie.app |
 | B91 | 顾问 issue #2 P2：首页兼容性表。一份可检索的表（芯片、系统、运行时、图形后端、日期、走到哪一步：启动器／首帧／登录／能持续玩），首页摘要从它来；合成探针成功、商用游戏首帧、完整可玩分开写；新版本继承旧记录时保留原版本。现在首页还写着「还没有拿真实游戏测过」，ADR 0085 已有绝区零走到首帧后退出的记录 | 3 | 2 | 1.5 | 待做 |
+| B92 | KosmicKrisp（ADR 0100）：在 CI 上从 Mesa 官方源码（钉版本和 sha256）编 x86_64 版，作为可选组件单独装（只在苹果芯片、macOS 26 起提供，不打进运行时）；用 bgfx 的 D3D12 测试、vkd3d 探针、vulkaninfo 和 MoltenVK 比，快了、没少功能才考虑设为默认，MoltenVK 留作退路。和 B49（D3D12 吞吐）、B6（依赖从源码构建）一起看 | 4 | 4 | 1.0 | 待做 |
 
 ## 已完成
 

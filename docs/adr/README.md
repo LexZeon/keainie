@@ -103,3 +103,4 @@
 | [0097](0097-b80b-whole-desktop-deferred.md) | B80b（整块 Windows 桌面放进一个 Mac 窗口）暂缓：Mac 驱动要跨进程画进同一窗口，估计改 1300～2800 行；T-016 的开关不合并 | 已采纳 |
 | [0098](0098-advisor-release-review.md) | 顾问 issue #2 六点：三点已被 Codex 修好；诊断报告改成只显示名单里完整名字的变量值；App 更新、兼容性表记进 BACKLOG | 已采纳 |
 | [0099](0099-recoverable-app-install.md) | 装 Keainie.app 先复制到临时位置、核对后再换，失败时原来那份留着；install.sh 用 build-app.sh 告诉它的安装位置 | 已采纳 |
+| [0100](0100-moltenvk-deprecated-kosmickrisp.md) | MoltenVK 已被 Khronos 弃用、接班的是 KosmicKrisp（macOS 26 起、苹果芯片原生）；现在不换，x86_64 构建和对比排进 B92 | 已采纳 |
