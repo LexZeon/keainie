@@ -175,3 +175,4 @@
 | 2026-12-11 | B63：Keainie.app 的说明窗口、错误提示、失败的输出窗口里都能「生成诊断报告…」，在访达里选中报告并说明怎么附到 issue，不用开终端。新 Swift 测试 10 项；按钮外观等用户看。顺带：我测输出格式时误在 ~/.keainie/diagnose 生成了一份报告，已删 | [ADR 0102](docs/adr/0102-app-diagnose-button.md) |
 | 2026-12-11 | B60：在访达里双击安装包，装好后自动在「应用程序/Keainie」里建启动器并提示在哪（以前只有命令行加 --create-launcher 才建）。核对 BACKLOG：.iso、压缩包、env share 都已做，B61b 只剩 open --with。真实安装包从访达走一遍等重装 Keainie.app | [ADR 0103](docs/adr/0103-installer-launcher-from-app.md) |
 | 2026-12-11 | App 的 5 个 Swift 测试以前 CI 不跑，现在由 scripts/test-swift.sh 逐个编译运行并进了 CI（没登记的测试文件报错）。B48（DXMT 环境里的 D3D12）往后排：MoltenVK 只到功能级别 11_0，等 B92 | [ADR 0104](docs/adr/0104-swift-tests-in-ci.md) |
+| 2026-12-11 | B77b 第一步：Keainie.app 能由 CI 构建并打成带许可证的包（1.8 MB，附 12 个第三方 crate 的许可证原文），发布流程 app.yml（手动只出产物，app-v 标签才发布）。下一步 install.sh 改成下载这个包，用户不用再装 Xcode 和 Rust | [ADR 0105](docs/adr/0105-prebuilt-app-package.md) |
