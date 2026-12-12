@@ -30,7 +30,7 @@ fn ntdll_lays_out_anywhere_and_has_what_we_need() {
     let size = u64::from(image.size_of_image);
     let lay_out = |base: u64| {
         let mut out = vec![0; image.size_of_image as usize];
-        image.lay_out(base, &mut out).unwrap();
+        image.lay_out_relocated(base, &mut out).unwrap();
         out
     };
     let (near, far) = (0x7ff8_0000_0000u64, 0x6fff_1234_0000u64);

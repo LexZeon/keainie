@@ -2,7 +2,7 @@
 //! 同一份源码按两个基址各链接一次：把 A 装到 B 的基址，应该和 B 装在自己的基址逐字节相同。
 //! 这样核对的是链接器的结果，不是拿自己对文档的理解检查自己。
 
-use base_pe::{Export, Image, MACHINE_AMD64, MACHINE_I386};
+use base_pe::{Error, Export, Image, Placement, MACHINE_AMD64, MACHINE_I386};
 use std::path::PathBuf;
 use std::process::Command;
 
@@ -101,15 +101,142 @@ fn image_moved_to_another_base_equals_the_one_linked_there_32() {
     }
 }
 
-#[test]
-fn image_without_relocations_only_loads_at_its_own_base() {
-    let Some(mut file) = build("stripped", "x86_64", "0x180000000", Kind::Dll) else { return };
-    let pe = u32::from_le_bytes(file[0x3c..0x40].try_into().unwrap()) as usize;
-    file[pe + 22] |= 1; // COFF 头的 Characteristics：IMAGE_FILE_RELOCS_STRIPPED
-    let image = Image::parse(&file).unwrap();
+/// 改文件头用的位置（PE Format 文档）：DllCharacteristics、Characteristics、重定位的数据目录、节表
+struct Header {
+    characteristics: usize,
+    size_of_image: usize,
+    dll_characteristics: usize,
+    reloc_dir: usize,
+    sections: usize,
+    section_count: usize,
+}
+
+fn header(file: &[u8]) -> Header {
+    let pe = get(file, 0x3c) as usize;
+    let opt = pe + 24;
+    let is_64 = file[opt] == 0x0b && file[opt + 1] == 2;
+    Header {
+        characteristics: pe + 22,
+        size_of_image: opt + 56,
+        dll_characteristics: opt + 70,
+        reloc_dir: opt + if is_64 { 112 } else { 96 } + 5 * 8,
+        sections: opt + u16::from_le_bytes([file[pe + 20], file[pe + 21]]) as usize,
+        section_count: u16::from_le_bytes([file[pe + 6], file[pe + 7]]) as usize,
+    }
+}
+
+fn get(file: &[u8], at: usize) -> u32 {
+    u32::from_le_bytes(file[at..at + 4].try_into().unwrap())
+}
+
+fn put(file: &mut [u8], at: usize, value: u32) {
+    file[at..at + 4].copy_from_slice(&value.to_le_bytes());
+}
+
+/// 两种位数的 dll 各来一份
+fn dlls(who: &str) -> Vec<(Vec<u8>, u64)> {
+    [("x86_64", "0x180000000", 0x7ff6_1234_0000), ("i686", "0x10000000", 0x6ffe_0000)]
+        .into_iter()
+        .filter_map(|(arch, base, other)| Some((build(who, arch, base, Kind::Dll)?, other)))
+        .collect()
+}
+
+fn placed(image: &Image, base: u64) -> (Placement, Vec<u8>) {
     let mut out = vec![0; image.size_of_image as usize];
-    assert_eq!(image.lay_out(image.preferred_base, &mut out), Ok(()));
-    assert_eq!(image.lay_out(0x2_0000_0000, &mut out), Err(base_pe::Error::RelocsStripped));
+    (image.lay_out(base, &mut out).unwrap(), out)
+}
+
+/// 真 Windows 的 image_no_dynamicbase、image_no_dynamicbase_no_relocs、image_dynamicbase_no_relocs 题：
+/// 映射成功，内容一个字节都不改，告诉调用方不在首选地址。
+#[test]
+fn only_dynamicbase_images_with_relocations_are_relocated() {
+    for (file, other) in dlls("flags") {
+        let h = header(&file);
+        assert_ne!(file[h.dll_characteristics] & 0x40, 0, "测试用的 dll 应该带 DYNAMICBASE");
+        assert_eq!(placed(&Image::parse(&file).unwrap(), other).0, Placement::Relocated);
+        for (flag, stripped) in [(false, false), (false, true), (true, true)] {
+            let mut file = file.clone();
+            if !flag {
+                file[h.dll_characteristics] &= !0x40;
+            }
+            if stripped {
+                file[h.characteristics] |= 1;
+                file[h.reloc_dir..h.reloc_dir + 8].fill(0);
+            }
+            let image = Image::parse(&file).unwrap();
+            let (at_home, home) = placed(&image, image.preferred_base);
+            let (moved, away) = placed(&image, other);
+            assert_eq!((at_home, moved), (Placement::AtPreferredBase, Placement::NotRelocated), "{flag} {stripped}");
+            assert!(home == away, "没改重定位的内容应该和首选地址的一样");
+
+            // 装 ntdll.dll 自己时没有别人替它改：有重定位表就改好，没有就报错
+            let mut forced = vec![0; image.size_of_image as usize];
+            let result = image.lay_out_relocated(other, &mut forced);
+            if stripped {
+                assert_eq!(result, Err(Error::RelocsStripped));
+            } else {
+                assert_eq!(result, Ok(()));
+                assert!(forced != home);
+            }
+        }
+    }
+}
+
+/// 真 Windows 的 image_reloc_table_ends_with_empty_block 题：照常改好
+#[test]
+fn an_empty_block_ends_the_relocation_table() {
+    for (mut file, other) in dlls("empty-block") {
+        let h = header(&file);
+        let (_, want) = placed(&Image::parse(&file).unwrap(), other);
+        let (rva, size) = (get(&file, h.reloc_dir), get(&file, h.reloc_dir + 4));
+        let section = (0..h.section_count).map(|i| h.sections + i * 40).find(|s| get(&file, s + 12) == rva).unwrap();
+        assert!(get(&file, section + 16) >= size + 8, "节里要有 8 个多余的字节");
+        let end = (get(&file, section + 20) + size) as usize;
+        file[end..end + 8].fill(0);
+        put(&mut file, h.reloc_dir + 4, size + 8);
+        let (how, got) = placed(&Image::parse(&file).unwrap(), other);
+        assert_eq!(how, Placement::Relocated);
+        assert_eq!(got.iter().zip(&want).filter(|(a, b)| a != b).count(), 1, "只有改过的目录长度不一样");
+    }
+}
+
+/// 真 Windows 的 image_section_virtual_size_zero、image_size_not_aligned、image_gap_between_sections 题
+#[test]
+fn odd_sizes_load_but_gaps_do_not() {
+    for (file, other) in dlls("sizes") {
+        let h = header(&file);
+        let (_, want) = placed(&Image::parse(&file).unwrap(), other);
+        let last = h.sections + (h.section_count - 1) * 40;
+        let pages = |n: u32| n.div_ceil(0x1000);
+
+        // VirtualSize 是 0：按文件里的长度算
+        let mut zero = file.clone();
+        let section = (0..h.section_count)
+            .map(|i| h.sections + i * 40)
+            .find(|s| get(&file, s + 16) != 0 && pages(get(&file, s + 16)) == pages(get(&file, s + 8)))
+            .unwrap();
+        put(&mut zero, section + 8, 0);
+        let (how, got) = placed(&Image::parse(&zero).unwrap(), other);
+        assert_eq!((how, got.len()), (Placement::Relocated, want.len()));
+        assert!(got[0x1000..] == want[0x1000..]);
+
+        // SizeOfImage 不是对齐大小的倍数：内存里按整页算
+        let mut odd = file.clone();
+        put(&mut odd, h.size_of_image, get(&file, last + 12) + get(&file, last + 8));
+        let (how, got) = placed(&Image::parse(&odd).unwrap(), other);
+        assert_eq!((how, got.len()), (Placement::Relocated, want.len()));
+        assert!(got[0x1000..] == want[0x1000..]);
+
+        // 放不下最后一节的不行
+        put(&mut odd, h.size_of_image, get(&file, last + 12));
+        assert_eq!(Image::parse(&odd).unwrap_err(), Error::Invalid("节超出 SizeOfImage"));
+
+        // 两节之间空一页：不是合格的映像
+        let mut gap = file.clone();
+        put(&mut gap, last + 12, get(&file, last + 12) + 0x1000);
+        put(&mut gap, h.size_of_image, get(&file, h.size_of_image) + 0x1000);
+        assert_eq!(Image::parse(&gap).unwrap_err(), Error::Invalid("节的地址没有一个挨一个"));
+    }
 }
 
 /// 坏文件只能得到错误，不能崩：截断到各种长度，再随机改字节。

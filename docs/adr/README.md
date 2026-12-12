@@ -128,3 +128,4 @@
 | [0122](0122-map-image-like-real-windows.md) | 第一次映射 exe、dll 时底座自己改好重定位，和真 Windows 一样；k6 是留给 ntdll 改 | 已采用；更正：只对带 DYNAMICBASE 的文件成立 |
 | [0123](0123-scoring-undocumented-calls-and-ratchet.md) | 没有公开文档的 6 种调用不算分；记分牌的门禁按题比，以前对的不许变错，新题可以先错着 | 已采用 |
 | [0124](0124-k7-default-runtime.md) | Keainie Wine k7 设为默认：看得见的 CrossOver 字样没有了，驱动测试从 9 项失败减到 7 项，速度和 k6 一样 | 已采用 |
+| [0125](0125-only-dynamicbase-images-relocated.md) | 不带 DYNAMICBASE 的文件，底座映射时不改重定位，返回「不在首选地址」；补全 ADR 0122 | 已采用 |

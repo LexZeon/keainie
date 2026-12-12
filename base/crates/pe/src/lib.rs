@@ -18,6 +18,7 @@ const SCN_EXECUTE: u32 = 0x2000_0000;
 const SCN_READ: u32 = 0x4000_0000;
 const SCN_WRITE: u32 = 0x8000_0000;
 const FILE_RELOCS_STRIPPED: u16 = 1;
+const DLL_DYNAMIC_BASE: u16 = 0x40;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Error {
@@ -66,6 +67,14 @@ pub struct Section {
 }
 
 impl Section {
+    /// 在内存里占多大。VirtualSize 是 0 时按文件里的长度算（真 Windows 的 image_section_virtual_size_zero 题）。
+    pub fn size_in_memory(&self) -> u32 {
+        if self.virtual_size == 0 {
+            self.file_size
+        } else {
+            self.virtual_size
+        }
+    }
     pub fn readable(&self) -> bool {
         self.flags & SCN_READ != 0
     }
@@ -75,6 +84,17 @@ impl Section {
     pub fn executable(&self) -> bool {
         self.flags & SCN_EXECUTE != 0
     }
+}
+
+/// 第一次映射以后的结果，决定底座返回什么。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Placement {
+    /// 放在首选地址，不用改：返回成功
+    AtPreferredBase,
+    /// 放在别处，重定位和文件头里的 ImageBase 都改好了：返回成功
+    Relocated,
+    /// 放在别处，什么都没改：返回 40000003（STATUS_IMAGE_NOT_AT_BASE），由 ntdll.dll 决定怎么办
+    NotRelocated,
 }
 
 /// 导出的东西：在这个映像里，或者转给别的 dll（「dll 名.函数名」）。
@@ -94,6 +114,7 @@ pub struct Image<'a> {
     pub dll_characteristics: u16,
     pub entry_rva: u32,
     pub preferred_base: u64,
+    /// 在内存里占多大：文件头的 SizeOfImage 按整页算
     pub size_of_image: u32,
     pub size_of_headers: u32,
     pub subsystem: u16,
@@ -153,7 +174,8 @@ impl<'a> Image<'a> {
         let pointer = if is_64 { 8 } else { 4 };
         let section_alignment = u32_at(file, opt + 32, what)?;
         let file_alignment = u32_at(file, opt + 36, what)?;
-        let size_of_image = u32_at(file, opt + 56, what)?;
+        // 文档说 SizeOfImage 必须是 SectionAlignment 的倍数，真 Windows 不是也能装（image_size_not_aligned 题）
+        let size_of_image = page_up(u32_at(file, opt + 56, what)?).ok_or(Error::Invalid("SizeOfImage"))?;
         let size_of_headers = u32_at(file, opt + 60, what)?;
 
         if !file_alignment.is_power_of_two() || !section_alignment.is_power_of_two() {
@@ -162,8 +184,7 @@ impl<'a> Image<'a> {
         if section_alignment < PAGE {
             return Err(Error::Unsupported("节的对齐小于 4 KB"));
         }
-        // 文档：SizeOfImage 必须是 SectionAlignment 的倍数。不是的先拒绝，真 Windows 会不会宽松还没测
-        if size_of_image == 0 || !size_of_image.is_multiple_of(section_alignment) {
+        if size_of_image == 0 {
             return Err(Error::Invalid("SizeOfImage"));
         }
 
@@ -196,17 +217,17 @@ impl<'a> Image<'a> {
                 file_offset: u32_at(file, at + 20, "节表")?,
                 flags: u32_at(file, at + 36, "节表")?,
             };
-            if s.virtual_size == 0 {
-                return Err(Error::Unsupported("节的 VirtualSize 是 0"));
+            if s.size_in_memory() == 0 {
+                return Err(Error::Unsupported("空的节"));
             }
+            // 中间空一页的，真 Windows 在 NtCreateSection 就拒绝（image_gap_between_sections 题）
             if s.rva != next {
                 return Err(Error::Invalid("节的地址没有一个挨一个"));
             }
-            next = s
-                .rva
-                .checked_add(s.virtual_size)
-                .and_then(|e| e.checked_next_multiple_of(section_alignment))
-                .filter(|e| *e <= size_of_image)
+            let pages_end = s.rva.checked_add(s.size_in_memory()).and_then(page_up).filter(|e| *e <= size_of_image);
+            next = pages_end
+                .ok_or(Error::Invalid("节超出 SizeOfImage"))?
+                .checked_next_multiple_of(section_alignment)
                 .ok_or(Error::Invalid("节超出 SizeOfImage"))?;
             let end = (s.file_offset as usize).checked_add(s.file_size as usize);
             if s.file_size != 0 && end.is_none_or(|e| e > file.len()) {
@@ -235,8 +256,34 @@ impl<'a> Image<'a> {
         })
     }
 
-    /// 摆成第一次映射到 `base` 以后的样子（带 DYNAMICBASE 的文件，真 Windows 在这时就改好重定位，ADR 0122），写进 `out`（长度正好是 SizeOfImage，内容要先清零）。
-    pub fn lay_out(&self, base: u64, out: &mut [u8]) -> Result<()> {
+    /// 摆成第一次映射到 `base` 以后的样子，写进 `out`（长度正好是 `size_of_image`，内容要先清零）。
+    ///
+    /// 依据是真 Windows Server 2022、2025 的答案（tools/nt-answers 的 image_* 题，ADR 0122、0125）：不在首选地址时，只有带 DYNAMICBASE、
+    /// 又有重定位信息的由系统改好；其他的一个字节都不改，映射照样成功。
+    pub fn lay_out(&self, base: u64, out: &mut [u8]) -> Result<Placement> {
+        self.copy_sections(out)?;
+        if base == self.preferred_base {
+            return Ok(Placement::AtPreferredBase);
+        }
+        // 带 DYNAMICBASE、没有「去掉重定位」的标志、目录却是空的：还没在真 Windows 上测，先当没有重定位信息
+        let has_relocs = self.characteristics & FILE_RELOCS_STRIPPED == 0 && self.dirs[DIR_RELOC].size != 0;
+        if self.dll_characteristics & DLL_DYNAMIC_BASE == 0 || !has_relocs {
+            return Ok(Placement::NotRelocated);
+        }
+        self.relocate(base, out)?;
+        Ok(Placement::Relocated)
+    }
+
+    /// 同上，但不管有没有 DYNAMICBASE 都改好；没有重定位信息就报错。装 ntdll.dll 自己时用：没有别人替它改。
+    pub fn lay_out_relocated(&self, base: u64, out: &mut [u8]) -> Result<()> {
+        self.copy_sections(out)?;
+        if base != self.preferred_base {
+            self.relocate(base, out)?;
+        }
+        Ok(())
+    }
+
+    fn copy_sections(&self, out: &mut [u8]) -> Result<()> {
         if out.len() != self.size_of_image as usize {
             return Err(Error::Invalid("给的内存大小不是 SizeOfImage"));
         }
@@ -245,22 +292,18 @@ impl<'a> Image<'a> {
         for s in &self.sections {
             // 文档：VirtualSize 比文件里的长，后面补零；文件里的因为按 FileAlignment 取整，可能比 VirtualSize 长。
             // 长出来的部分在同一页里的保留，和真 Windows 一样（tools/nt-answers 的 image_tail_after_virtual_size 题）。
-            let room = page_up(s.virtual_size).ok_or(Error::Invalid("VirtualSize"))?;
+            let room = page_up(s.size_in_memory()).ok_or(Error::Invalid("VirtualSize"))?;
             let n = s.file_size.min(room) as usize;
             let (from, to) = (s.file_offset as usize, s.rva as usize);
             let src =
                 if n == 0 { &[][..] } else { self.file.get(from..from + n).ok_or(Error::Truncated("节的内容"))? };
             out.get_mut(to..to + n).ok_or(Error::Invalid("节超出 SizeOfImage"))?.copy_from_slice(src);
         }
-        if base != self.preferred_base {
-            self.relocate(base, out)?;
-        }
         Ok(())
     }
 
     /// 文档「The .reloc Section」：每块管一页，4 字节页地址、4 字节块长度，后面每 2 字节一项（高 4 位是类型，低 12 位是页内位置）。
-    ///
-    /// 还不对的地方：不带 DYNAMICBASE 的文件真 Windows 很可能不改，这里一律改了（ADR 0122 的更正，下一步出题再改）。
+    /// 末尾跟着一个页地址和长度都是 0 的块时到此为止（真 Windows 的 image_reloc_table_ends_with_empty_block 题）。
     fn relocate(&self, base: u64, out: &mut [u8]) -> Result<()> {
         if self.characteristics & FILE_RELOCS_STRIPPED != 0 {
             return Err(Error::RelocsStripped);
@@ -277,6 +320,9 @@ impl<'a> Image<'a> {
         }
         while at < end {
             let (page, size) = (u32_at(out, at, what)? as usize, u32_at(out, at + 4, what)? as usize);
+            if page == 0 && size == 0 {
+                break;
+            }
             if size < 8 || !size.is_multiple_of(2) || at + size > end {
                 return Err(Error::Invalid(what));
             }

@@ -64,6 +64,14 @@ NtMapViewOfSection/image_first_view	00000000 moved=1
 NtMapViewOfSection/image_first_view_header	base=here
 NtMapViewOfSection/image_first_view_pointer	points=here
 NtMapViewOfSection/image_tail_after_virtual_size	found=1 kept=1
+NtMapViewOfSection/image_no_dynamicbase	create=00000000 map=40000003 at_preferred=0 header_here=0 pointer_here=0
+NtMapViewOfSection/image_no_dynamicbase_no_relocs	create=00000000 map=40000003 at_preferred=0 header_here=0 pointer_here=0
+NtMapViewOfSection/image_no_dynamicbase_base_is_free	create=00000000 map=00000000 at_preferred=1 header_here=1 pointer_here=0
+NtMapViewOfSection/image_dynamicbase_no_relocs	create=00000000 map=40000003 at_preferred=0 header_here=0 pointer_here=0
+NtMapViewOfSection/image_reloc_table_ends_with_empty_block	create=00000000 map=00000000 at_preferred=0 header_here=1 pointer_here=1
+NtMapViewOfSection/image_section_virtual_size_zero	create=00000000 map=00000000 at_preferred=0 header_here=1 pointer_here=1
+NtMapViewOfSection/image_size_not_aligned	create=00000000 map=00000000 at_preferred=0 header_here=1 pointer_here=1
+NtCreateSection/image_gap_between_sections	create=C000007B
 NtCreateFile/open_missing	C0000034
 NtCreateFile/create	00000000 info=2
 NtCreateFile/create_again	C0000035

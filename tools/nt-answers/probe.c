@@ -8,6 +8,7 @@
  *   - 动到的文件只在临时文件夹，注册表只在 HKCU\Software\KeainieAnswers，跑完都删掉。 */
 #include <windows.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 typedef LONG NTS;
@@ -264,6 +265,94 @@ out:
     DeleteFileW(path);
 }
 
+/* 改过文件头的几种副本，首选地址都先占住（除了 FREE_BASE）。看系统让不让映射、改不改重定位（ADR 0122 的更正） */
+enum { NO_FLAG, NO_FLAG_STRIPPED, FLAG_STRIPPED, ZERO_BLOCK, ZERO_VSIZE, ODD_IMAGE_SIZE, SECTION_GAP, FREE_BASE };
+static int edit_image(BYTE *file, int kind)
+{
+    IMAGE_NT_HEADERS *nt = (IMAGE_NT_HEADERS *)(file + ((IMAGE_DOS_HEADER *)file)->e_lfanew);
+    IMAGE_SECTION_HEADER *sec = IMAGE_FIRST_SECTION(nt), *last = sec + nt->FileHeader.NumberOfSections - 1;
+    IMAGE_DATA_DIRECTORY *rel = &nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_BASERELOC];
+    int i;
+
+    if (kind == NO_FLAG || kind == NO_FLAG_STRIPPED || kind == FREE_BASE) nt->OptionalHeader.DllCharacteristics &= ~0x40; /* DYNAMIC_BASE */
+    if (kind == NO_FLAG_STRIPPED || kind == FLAG_STRIPPED) { nt->FileHeader.Characteristics |= IMAGE_FILE_RELOCS_STRIPPED; rel->VirtualAddress = rel->Size = 0; }
+    if (kind == FREE_BASE) nt->OptionalHeader.ImageBase = sizeof(void *) == 8 ? (ULONG_PTR)0x23456ull << 16 : 0x23450000;
+    if (kind == ZERO_BLOCK) { /* 重定位表后面 8 个零字节也算进去：一个长度是 0 的块 */
+        for (i = 0; i < nt->FileHeader.NumberOfSections; i++) {
+            DWORD end = rel->VirtualAddress + rel->Size - sec[i].VirtualAddress;
+            if (rel->VirtualAddress < sec[i].VirtualAddress || end + 8 > sec[i].SizeOfRawData || (end & 0xfff) + 8 > 0x1000) continue;
+            memset(file + sec[i].PointerToRawData + end, 0, 8);
+            rel->Size += 8;
+            if (sec[i].Misc.VirtualSize < end + 8) sec[i].Misc.VirtualSize = end + 8;
+            return 1;
+        }
+        return 0;
+    }
+    if (kind == ZERO_VSIZE) { /* 选一节：按文件里的长度算，占的页数不变 */
+        for (i = 0; i < nt->FileHeader.NumberOfSections; i++)
+            if (sec[i].SizeOfRawData && (sec[i].SizeOfRawData + 0xfff) / 0x1000 == (sec[i].Misc.VirtualSize + 0xfff) / 0x1000) { sec[i].Misc.VirtualSize = 0; return 1; }
+        return 0;
+    }
+    if (kind == ODD_IMAGE_SIZE) {
+        if (!(last->Misc.VirtualSize & 0xfff)) return 0;
+        nt->OptionalHeader.SizeOfImage = last->VirtualAddress + last->Misc.VirtualSize;
+    }
+    if (kind == SECTION_GAP) { /* 最后一节往后挪一页 */
+        for (i = 0; i < IMAGE_NUMBEROF_DIRECTORY_ENTRIES; i++)
+            if (nt->OptionalHeader.DataDirectory[i].VirtualAddress >= last->VirtualAddress) nt->OptionalHeader.DataDirectory[i].VirtualAddress += 0x1000;
+        last->VirtualAddress += 0x1000; nt->OptionalHeader.SizeOfImage += 0x1000;
+    }
+    return 1;
+}
+
+static void q_image_kind(const char *id, int kind)
+{
+    char *self = (char *)GetModuleHandleW(NULL), *p = NULL; WCHAR me[MAX_PATH], path[MAX_PATH * 3]; HANDLE f, h = NULL; SIZE_T n = 0; NTS s, m = 0;
+    DWORD got = 0, size; BYTE *file; void *hold = NULL; IMAGE_NT_HEADERS *nt; ULONG_PTR base;
+
+    GetModuleFileNameW(NULL, me, MAX_PATH);
+    f = CreateFileW(me, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, 0, NULL);
+    if (f == INVALID_HANDLE_VALUE) return;
+    size = GetFileSize(f, NULL); file = malloc(size);
+    if (!file || !ReadFile(f, file, size, &got, NULL) || got != size) { CloseHandle(f); free(file); return; }
+    CloseHandle(f);
+    if (!edit_image(file, kind)) { SAY(id, "做不出这种文件"); free(file); return; }
+    base = ((IMAGE_NT_HEADERS *)(file + ((IMAGE_DOS_HEADER *)file)->e_lfanew))->OptionalHeader.ImageBase;
+    swprintf(path, MAX_PATH * 3, L"%ls\\kind%d.exe", dir, kind);
+    f = CreateFileW(path, GENERIC_WRITE, 0, NULL, CREATE_NEW, 0, NULL);
+    if (f != INVALID_HANDLE_VALUE) { WriteFile(f, file, size, &got, NULL); CloseHandle(f); }
+    free(file);
+    if (kind != FREE_BASE) hold = VirtualAlloc((void *)base, 0x10000, MEM_RESERVE, PAGE_NOACCESS); /* 失败说明已经有东西占着，一样 */
+    f = CreateFileW(path, GENERIC_READ | GENERIC_EXECUTE, FILE_SHARE_READ | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, 0, NULL);
+    if (f == INVALID_HANDLE_VALUE) goto out;
+    s = pNtCreateSection(&h, SECTION_MAP_READ | SECTION_MAP_EXECUTE | SECTION_QUERY, NULL, NULL, PAGE_EXECUTE_READ, SEC_IMAGE, f);
+    CloseHandle(f);
+    if (s) { SAY(id, "create=%08lX", (unsigned long)s); goto out; }
+    m = pNtMapViewOfSection(h, CUR, (void **)&p, 0, 0, NULL, &n, 1, 0, PAGE_READONLY);
+    if (m >= 0 && p) {
+        nt = (IMAGE_NT_HEADERS *)(p + ((IMAGE_DOS_HEADER *)p)->e_lfanew);
+        SAY(id, "create=00000000 map=%08lX at_preferred=%d header_here=%d pointer_here=%d", (unsigned long)m, (ULONG_PTR)p == base,
+            nt->OptionalHeader.ImageBase == (ULONG_PTR)p, *(char **)(p + ((char *)&anchor - self)) == p + ((char *)&anchor - self));
+        pNtUnmapViewOfSection(CUR, p);
+    } else SAY(id, "create=00000000 map=%08lX", (unsigned long)m);
+    pNtClose(h);
+out:
+    if (hold) VirtualFree(hold, 0, MEM_RELEASE);
+    DeleteFileW(path);
+}
+
+static void q_image_kinds(void)
+{
+    q_image_kind("NtMapViewOfSection/image_no_dynamicbase", NO_FLAG);
+    q_image_kind("NtMapViewOfSection/image_no_dynamicbase_no_relocs", NO_FLAG_STRIPPED);
+    q_image_kind("NtMapViewOfSection/image_no_dynamicbase_base_is_free", FREE_BASE);
+    q_image_kind("NtMapViewOfSection/image_dynamicbase_no_relocs", FLAG_STRIPPED);
+    q_image_kind("NtMapViewOfSection/image_reloc_table_ends_with_empty_block", ZERO_BLOCK);
+    q_image_kind("NtMapViewOfSection/image_section_virtual_size_zero", ZERO_VSIZE);
+    q_image_kind("NtMapViewOfSection/image_size_not_aligned", ODD_IMAGE_SIZE);
+    q_image_kind("NtCreateSection/image_gap_between_sections", SECTION_GAP);
+}
+
 static void q_file(void)
 {
     HANDLE h; IOSB io; NTS s; USTR u; OATTR o; WCHAR path[MAX_PATH * 3]; BYTE buf[256]; LARGE_INTEGER off;
@@ -403,7 +492,7 @@ int main(void)
     GetTempPathW(MAX_PATH, tmp);
     swprintf(dir, MAX_PATH * 2, L"%lskeainie-answers-%lu", tmp, GetCurrentProcessId());
     if (!CreateDirectoryW(dir, NULL)) { fprintf(stderr, "建不了临时文件夹\n"); return 2; }
-    q_close(); q_memory(); q_section(); q_image(); q_image_copy(); q_file(); q_registry(); q_info();
+    q_close(); q_memory(); q_section(); q_image(); q_image_copy(); q_image_kinds(); q_file(); q_registry(); q_info();
     RemoveDirectoryW(dir);
     printf("END\tok\n");
     return 0;
