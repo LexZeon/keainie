@@ -55,4 +55,14 @@ func testJobOutput() {
     precondition(unfinished.receive(.exited(1)) == [.waitForEOF])
     precondition(unfinished.receive(.timeout) == [.show("（本行前文已省略）3456\n"), .finish(1)])
 
+    // 安装包装好后建了 Mac 启动器（B60，ADR 0103）：带上 App 的位置
+    var installed = JobOutput()
+    let created = "{\"event\":\"launcher_created\",\"app\":\"/Users/a/Applications/Keainie/记事本 \\\"Pro\\\".app\"}\n"
+    precondition(installed.receive(.data(Data(created.utf8)))
+                 == [.launcherCreated("/Users/a/Applications/Keainie/记事本 \"Pro\".app")])
+    // 没带位置、位置不是绝对路径的不认，也不显示
+    var bad = JobOutput()
+    precondition(bad.receive(.data(Data("{\"event\":\"launcher_created\"}\n".utf8))).isEmpty)
+    precondition(bad.receive(.data(Data("{\"event\":\"launcher_created\",\"app\":\"x.app\"}\n".utf8))).isEmpty)
+
 }

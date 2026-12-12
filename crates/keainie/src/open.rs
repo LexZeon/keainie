@@ -142,6 +142,8 @@ pub struct Plan {
     /// 注册表文件会改什么。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub registry: Option<Preview>,
+    /// 是安装包（.msi 或者认得出的安装程序）：Keainie.app 据此在装好后建 Mac 启动器（B60，ADR 0103）。
+    pub installer: bool,
 }
 
 /// 实际要运行的命令。
@@ -166,10 +168,10 @@ pub fn plan(home: &Home, path: &Path, unpack: bool, env: Option<&str>) -> Result
     if kind == Kind::Iso {
         let (mount, newly_mounted) = disc::mount(&program)?;
         return disc::with_program(&mount, newly_mounted, disc::eject, |d| {
-            plan_file(home, program, kind, unpack, env, Some(d))
+            plan_file(home, program, kind, unpack, env, Some(d)).map(Plan::with_installer_flag)
         });
     }
-    plan_file(home, program, kind, unpack, env, None)
+    plan_file(home, program, kind, unpack, env, None).map(Plan::with_installer_flag)
 }
 
 fn plan_file(
@@ -358,6 +360,7 @@ fn plan_file(
                 disc,
                 archive: unpacked,
                 registry: None,
+                installer: false,
             }
         }
         None => {
@@ -390,6 +393,7 @@ fn plan_file(
                 disc,
                 archive: unpacked,
                 registry: None,
+                installer: false,
             }
         }
     };
@@ -397,6 +401,17 @@ fn plan_file(
 }
 
 impl Plan {
+    /// 是不是安装包：.msi，或者程序文件认得出是安装程序（不算卸载程序）。
+    pub fn is_installer(&self) -> bool {
+        self.kind == Kind::Msi || self.inspection.as_ref().is_some_and(|i| i.installer())
+    }
+
+    /// 把 is_installer 的结果写进 installer，输出 JSON 时带上。
+    pub fn with_installer_flag(mut self) -> Self {
+        self.installer = self.is_installer();
+        self
+    }
+
     /// 在环境里实际运行的命令。`prefix` 是环境的 Wine 前缀（还没建好时按默认的 Z: 盘换算路径）。
     pub fn launch(&self, prefix: &Path) -> Result<Launch> {
         let win = || {
@@ -621,6 +636,7 @@ fn reg_plan(home: &Home, program: PathBuf, env: Option<&str>) -> Result<Plan> {
         disc: None,
         archive: None,
         registry: Some(registry),
+        installer: false,
     })
 }
 
@@ -866,6 +882,35 @@ mod tests {
     }
 
     #[test]
+    fn plan_says_whether_it_installs() {
+        // Keainie.app 只给安装包加 --create-launcher（B60，ADR 0103），靠的是计划里的 installer
+        let bare = |kind: Kind| Plan {
+            program: PathBuf::from("/a/x"),
+            kind,
+            env: "e".into(),
+            env_state: "existing",
+            reason: "new",
+            runtime: "r".into(),
+            graphics: GraphicsBackend::Auto,
+            install_runtime: None,
+            install_dxmt: false,
+            notes: vec![],
+            inspection: None,
+            shortcut: None,
+            target: None,
+            disc: None,
+            archive: None,
+            registry: None,
+            installer: false,
+        };
+        assert!(bare(Kind::Msi).is_installer());
+        assert!(!bare(Kind::Exe).is_installer());
+        assert!(!bare(Kind::Batch).is_installer());
+        let json = serde_json::to_value(bare(Kind::Msi).with_installer_flag()).unwrap();
+        assert_eq!(json["installer"], true);
+    }
+
+    #[test]
     fn launch_commands_per_kind() {
         let plan = |kind: Kind, program: &str| Plan {
             program: PathBuf::from(program),
@@ -884,6 +929,7 @@ mod tests {
             disc: None,
             archive: None,
             registry: None,
+            installer: false,
         };
         // 不存在的前缀：按默认的 Z: 换算
         let prefix = Path::new("/nonexistent-keainie-prefix");

@@ -53,7 +53,7 @@ struct JobOutput {
     }
 
     enum Action: Equatable {
-        case show(String), launched, waitForEOF, finish(Int32)
+        case show(String), launched, launcherCreated(String), waitForEOF, finish(Int32)
     }
 
     private var pending: PendingOutputLine
@@ -110,19 +110,24 @@ struct JobOutput {
         let line = pending.finish()
         if line.clipped {
             shown += "（本行前文已省略）" + line.text + "\n"
-        } else if let kind = eventKind(line.text) {
-            if kind == "launched" { actions.append(.launched) }
+        } else if let event = event(line.text) {
+            if event["event"] as? String == "launched" { actions.append(.launched) }
+            // 安装包装好后建了 Mac 启动器（ADR 0103）：位置得是绝对路径才认
+            if event["event"] as? String == "launcher_created", let app = event["app"] as? String, app.hasPrefix("/") {
+                actions.append(.launcherCreated(app))
+            }
         } else {
             shown += line.text + "\n"
         }
     }
 
-    /// `{"event":"…", …}` 这样的一行返回事件名，别的行返回 nil。
-    private func eventKind(_ line: String) -> String? {
+    /// `{"event":"…", …}` 这样的一行返回整个对象，别的行返回 nil。
+    private func event(_ line: String) -> [String: Any]? {
         let t = line.trimmingCharacters(in: .whitespaces)
-        guard t.hasPrefix("{"), let obj = try? JSONSerialization.jsonObject(with: Data(t.utf8)) as? [String: Any]
+        guard t.hasPrefix("{"), let obj = try? JSONSerialization.jsonObject(with: Data(t.utf8)) as? [String: Any],
+            obj["event"] is String
         else { return nil }
-        return obj["event"] as? String
+        return obj
     }
 }
 
@@ -294,6 +299,8 @@ final class Job: NSObject, NSWindowDelegate {
                 append(message)
             case .launched:
                 programLaunched()
+            case .launcherCreated(let path):
+                app?.launcherCreated(URL(fileURLWithPath: path))
             case .waitForEOF:
                 // 子进程可能仍持有写端。只在 CLI 退出后限时等，正常 EOF 不延迟。
                 DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
@@ -645,7 +652,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 return
             }
         }
-        let job = Job(url: url, app: self)
+        // 安装包：装好后为新装的程序建 Mac 启动器（只在能认出唯一一个新窗口程序时建，ADR 0103）
+        let job = Job(url: url, app: self, extra: plan["installer"] as? Bool == true ? ["--create-launcher"] : [])
         jobs.append(job)
         job.start()
     }
@@ -751,6 +759,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let job = Job(url: url, app: self, extra: ["--yes", "--env", env, "--expect-sha256", sha], keepOpen: true)
         jobs.append(job)
         job.start()
+    }
+
+    /// 安装包装好、建了 Mac 启动器：告诉用户在哪（ADR 0103）
+    func launcherCreated(_ app: URL) {
+        pending += 1
+        defer {
+            pending -= 1
+            DispatchQueue.main.async { self.checkQuit() }
+        }
+        let a = NSAlert()
+        a.messageText = "装好了：\(app.deletingPathExtension().lastPathComponent)"
+        a.informativeText =
+            "它的启动器在「\(app.deletingLastPathComponent().path)」里，启动台和聚焦搜索里也找得到。"
+            + "双击直接启动；按住 Option 双击，可以先改清晰度、界面大小这些设置。"
+        a.addButton(withTitle: "在访达里显示")
+        a.addButton(withTitle: "好")
+        NSApp.activate(ignoringOtherApps: true)
+        if a.runModal() == .alertFirstButtonReturn {
+            NSWorkspace.shared.activateFileViewerSelecting([app])
+        }
     }
 
     func jobEnded(_ job: Job) {

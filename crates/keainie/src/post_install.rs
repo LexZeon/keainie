@@ -14,15 +14,25 @@ pub fn launch(
     home: &Home,
     plan: &open::Plan,
     create_launcher: bool,
+    events: bool,
     run_program: impl FnOnce(open::Launch) -> Result<()>,
 ) -> Result<()> {
     let prefix = EnvConfig::prefix_dir(&home.env_dir(&plan.env)?);
     let command = plan.launch(&prefix)?;
-    let installer = plan.kind == open::Kind::Msi || plan.inspection.as_ref().is_some_and(|i| i.installer());
+    let installer = plan.is_installer();
     if create_launcher && !installer {
         eprintln!("未识别为安装包，这次只运行程序");
     }
-    run(home, &plan.env, create_launcher && installer, launcher::dir, || run_program(command))
+    run(home, &plan.env, create_launcher && installer, events, launcher::dir, || run_program(command))
+}
+
+/// 建好启动器后输出的行；--events 时多一行 {"event":"launcher_created","app":…}，Keainie.app 据此告诉用户（ADR 0103）。
+fn created_lines(app: &Path, events: bool) -> Vec<String> {
+    let mut lines = vec![format!("已生成 Mac 启动器：{}", app.display())];
+    if events {
+        lines.push(serde_json::json!({ "event": "launcher_created", "app": app }).to_string());
+    }
+    lines
 }
 
 /// 开关关着时直接运行。安装成功后才发布 App，生成入口失败不改变安装程序的结果。
@@ -30,6 +40,7 @@ fn run(
     home: &Home,
     env: &str,
     enabled: bool,
+    events: bool,
     folder: impl FnOnce() -> Result<PathBuf>,
     install: impl FnOnce() -> Result<()>,
 ) -> Result<()> {
@@ -85,7 +96,11 @@ fn run(
         Ok(app.app)
     };
     match create() {
-        Ok(app) => println!("已生成 Mac 启动器：{}", app.display()),
+        Ok(app) => {
+            for line in created_lines(&app, events) {
+                println!("{line}");
+            }
+        }
         Err(e) => eprintln!("安装已结束，未生成 Mac 启动器：{e:#}"),
     }
     Ok(())
@@ -131,6 +146,17 @@ fn programs(prefix: &Path) -> Result<BTreeSet<PathBuf>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn created_launcher_is_reported_as_text_and_event() {
+        let app = Path::new("/Users/a/Applications/Keainie/记事本 \"Pro\".app");
+        assert_eq!(created_lines(app, false), ["已生成 Mac 启动器：/Users/a/Applications/Keainie/记事本 \"Pro\".app"]);
+        let lines = created_lines(app, true);
+        assert_eq!(lines.len(), 2);
+        let event: serde_json::Value = serde_json::from_str(&lines[1]).unwrap();
+        assert_eq!(event["event"], "launcher_created");
+        assert_eq!(event["app"], app.to_str().unwrap());
+    }
 
     // 只有测试所需的 PE 头，标为 x86_64 窗口程序；没有机器指令，不运行。
     fn gui_pe() -> Vec<u8> {
@@ -201,7 +227,7 @@ mod tests {
             fs::write(&target, gui_pe())?;
             Ok(())
         };
-        let err = launch(&home, &plan, true, |command| {
+        let err = launch(&home, &plan, true, false, |command| {
             installer(command)?;
             bail!("安装程序退出码 7")
         })
@@ -209,7 +235,7 @@ mod tests {
         assert!(err.to_string().contains("退出码 7"));
         assert!(!folder.exists());
         fs::remove_file(&target)?;
-        launch(&home, &plan, true, installer)?;
+        launch(&home, &plan, true, false, installer)?;
         let apps = launcher::list(&folder);
         assert_eq!(apps.len(), 1);
         assert_eq!(apps[0].env, plan.env);
@@ -217,7 +243,7 @@ mod tests {
         let script = app.join("Contents/MacOS/launch");
         fs::write(&script, b"existing launcher")?;
         fs::remove_file(&target)?;
-        launch(&home, &plan, true, installer)?;
+        launch(&home, &plan, true, false, installer)?;
         assert_eq!(fs::read(script)?, b"existing launcher");
         Ok(())
     }
@@ -239,12 +265,13 @@ mod tests {
         let dst = || Ok(folder.clone());
         let file = |name: &str| -> Result<()> { Ok(fs::write(programs.join(format!("{name}.exe")), gui_pe())?) };
 
-        run(&home, "demo", false, || panic!("关掉时不找应用目录"), || file("Old")).unwrap();
+        run(&home, "demo", false, false, || panic!("关掉时不找应用目录"), || file("Old")).unwrap();
         assert!(!folder.exists());
         let failed = run(
             &home,
             "demo",
             true,
+            false,
             || panic!("安装失败时不创建入口"),
             || {
                 file("Partial")?;
@@ -253,7 +280,7 @@ mod tests {
         );
         assert!(failed.is_err());
         assert!(!folder.exists());
-        run(&home, "demo", true, dst, || {
+        run(&home, "demo", true, false, dst, || {
             file("Game")?;
             file("uninstall")
         })
@@ -268,14 +295,14 @@ mod tests {
         fs::write(&script, b"keep existing launcher").unwrap();
 
         fs::remove_file(programs.join("Game.exe")).unwrap();
-        run(&home, "demo", true, dst, || file("Game")).unwrap();
+        run(&home, "demo", true, false, dst, || file("Game")).unwrap();
         assert_eq!(fs::read(&script).unwrap(), b"keep existing launcher");
         fs::create_dir(folder.join("Foreign.app")).unwrap();
         fs::write(folder.join("Foreign.app/readme"), b"keep").unwrap();
-        run(&home, "demo", true, dst, || file("Foreign")).unwrap();
+        run(&home, "demo", true, false, dst, || file("Foreign")).unwrap();
         assert_eq!(fs::read(folder.join("Foreign.app/readme")).unwrap(), b"keep");
 
-        run(&home, "demo", true, dst, || {
+        run(&home, "demo", true, false, dst, || {
             file("One")?;
             file("Two")
         })

@@ -122,7 +122,7 @@ cd ~/keainie && scripts/build-app.sh --install
 
 | 文件 | 双击时 | Keainie 怎么做 |
 |---|---|---|
-| .exe .msi .msp .bat .cmd .vbs .lnk | 用 Keainie | 运行程序；.msi .msp 用 msiexec 安装、打补丁；.vbs 用 Wine 的 wscript 运行；.lnk 只认环境里的快捷方式。从网上下载的第一次打开前先问你 |
+| .exe .msi .msp .bat .cmd .vbs .lnk | 用 Keainie | 运行程序；.msi .msp 用 msiexec 安装、打补丁；.vbs 用 Wine 的 wscript 运行；.lnk 只认环境里的快捷方式。从网上下载的第一次打开前先问你。安装包装好后，新装的程序能认出唯一一个时，自动在「应用程序/Keainie」里建好它的启动器（[ADR 0103](docs/adr/0103-installer-launcher-from-app.md)） |
 | .reg | 用 Keainie | 先列出会改注册表的哪些地方，你点「导入」才导入到环境里 |
 | .rar .chm | 没装别的程序时用 Keainie；装了解压软件、CHM 阅读器就用它们，Keainie 在右键「打开方式」里 | .rar 解压到旁边的文件夹再运行里面的程序；.chm 用 Wine 打开帮助文档 |
 | .zip .7z .iso | 系统自己处理（解压、挂载）；要用 Keainie 就右键「打开方式」 | 解压后运行里面的程序；挂载光盘、运行光盘上的安装程序。光盘带 SafeDisc 这类要装驱动的防拷贝时，先提示游戏可能启动不了（[ADR 0074](docs/adr/0074-disc-copy-protection-hint.md)） |

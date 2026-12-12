@@ -628,7 +628,7 @@ fn real_main() -> Result<ExitCode> {
             if json {
                 println!("{}", serde_json::to_string_pretty(&plan)?);
             } else if !dry_run && !no_launch {
-                post_install::launch(&home, &plan, create_launcher, |command| {
+                post_install::launch(&home, &plan, create_launcher, events, |command| {
                     let args: Vec<&str> = command.args.iter().map(String::as_str).collect();
                     run_program_in(&home, &plan.env, &command.program, &args, command.cwd, events)
                 })?;
