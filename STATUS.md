@@ -181,3 +181,4 @@
 | 2026-12-11 | B61b：`keainie open <文件> --with <程序>` 用指定的 Windows 程序打开 Mac 上的文件；文件夹映射成盘符，和共享盘同样不许整个主目录、Keainie 数据目录。真机 attrib 收到 `Y:\a b & c.txt`。界面和 MCP 记成 B61c。另：B75（CS2 打一局机器人）还要用户改 Steam 启动选项、在游戏窗口里操作，B72 等机器空闲（用户的 Steam 开着），这一轮跳过 | [ADR 0107](docs/adr/0107-open-file-with-program.md) |
 | 2026-12-11 | B61c 一半：MCP 的 open 工具加 `with`，Claude 也能用指定的 Windows 程序打开 Mac 上的文件；带 with 时 .reg 只是打开、不导入。剩 Keainie.app 的「用 Windows 程序打开…」 | [ADR 0108](docs/adr/0108-mcp-open-with.md) |
 | 2026-12-11 | B61c 完成：Keainie.app 欢迎窗口加「用 Windows 程序打开文件…」（选文件、选程序、预览确认后运行），Swift 测试进 CI；界面等用户关 Steam、重装 App 时一起点（还有 B63、B60 的）。顺带修了两个偶尔失败的锁测试（并发 40 次失败 6 次 → 60 次 0 次） | [ADR 0109](docs/adr/0109-app-open-with.md) |
+| 2026-12-11 | B92 第一步：从 Mesa 26.3.1 官方源码（钉 SHA256）构建 KosmicKrisp 的脚本和 CI（macos-26，只手动触发、只出产物）：原生编 mesa_clc，再交叉编 Rosetta 下的 Wine 要的 x86_64 驱动。第一次 CI 在跑（run 48916230749） | [ADR 0110](docs/adr/0110-build-kosmickrisp.md) |
