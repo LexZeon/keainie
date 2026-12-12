@@ -1,0 +1,9 @@
+0024: init_first_thread( unix_pid=2, unix_tid=2, debug_level=1, reply_fd=7, wait_fd=9 )
+0024: init_first_thread() = 0 { pid=0020, tid=0024, server_start=1, session_id=00000001, info_size=0, machines={8664} }
+0024: create_file( access=80100000, objattr={name=L"\\??\\C:\\windows\\system32\\start.exe"}, filename="/x/start.exe" )
+0024:SysCall  NtOpenKey(00000010)
+0024: new_process( token=0000, machine=014c )
+0024: new_process() = 0 { info=0060, pid=0030, handle=0064 }
+0034: init_first_thread() = 0 { pid=0030, tid=0034, server_start=1, session_id=00000001, info_size=96, machines={8664} }
+0034:SysCall  NtClose(00000010)
+0024:SysCall  NtClose(00000014)
