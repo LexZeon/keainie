@@ -170,3 +170,4 @@
 | 2026-12-11 | B86：启动设置窗口（按住 Option 打开启动器）加上「手柄」（XInput／原样）和「键盘」（Option→Alt、Command→Ctrl），不用敲命令；Swift 测试先失败后通过，App 编译通过；窗口外观待人工看。k6 帧率对比改成只在机器空闲、用户没开 Steam 或游戏时跑 | [ADR 0086](docs/adr/0086-gamepad-mode.md) |
 | 2026-12-11 | 顾问 issue #2（产品发布审阅，之前没处理过）六点逐条核对：压缩包并发解压、并发安装运行时、Finder 错误窗口收尾三点已被 Codex 的 T-001、T-009、T-107 修好；诊断报告和运行日志改成只显示名单里完整名字的变量值（用户自己加的变量不再公开）；App 更新中断（B90）、首页兼容性表（B91）记进 BACKLOG。没在 issue 里公开回复 | [ADR 0098](docs/adr/0098-advisor-release-review.md) |
 | 2026-12-11 | B90（顾问 issue #2）：装 Keainie.app 先复制到临时位置、核对完整再换，复制或核对失败时原来那份留着；install.sh 用 build-app.sh 告诉它的实际位置。新自测 18 项进 CI（旧做法失败 4 项）。本机的 Keainie.app 等空闲再用新脚本重装 | [ADR 0099](docs/adr/0099-recoverable-app-install.md) |
+| 2026-12-11 | B66 核实：Khronos 2026-11-25 弃用 MoltenVK（还能用、社区维护），推荐 KosmicKrisp（苹果芯片、macOS 26 起）。我们的 Wine 在 Rosetta 下要 x86_64 版，官方没有；现在不换，从 Mesa 源码编 x86_64 版并和 MoltenVK 对比排进 B92。DXMT（D3D10/11）不受影响 | [ADR 0100](docs/adr/0100-moltenvk-deprecated-kosmickrisp.md) |
