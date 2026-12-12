@@ -1,8 +1,9 @@
 // Keainie 的 bgfx 帧率测试（MIT）：用 bgfx 引擎（BSD-2，github.com/bkaradzic/bgfx）画 N×N 个转动的立方体，
 // 每个立方体一次绘制调用，测真实引擎走 D3D11（或其他后端）时的帧率和每帧 CPU 时间。
 //
-// 用法：bgfx-bench.exe <d3d11|d3d12|vulkan|opengl> <window|offscreen> [秒数=5] [N=40] [宽=1280] [高=720]
+// 用法：bgfx-bench.exe <d3d11|d3d12|vulkan|opengl|noop> <window|offscreen> [秒数=5] [N=40] [宽=1280] [高=720]
 //   window：画到窗口并呈现（不在前台时受 macOS 出图上限 120 fps 影响，ADR 0118，见 docs/research/graphics-m2.md）
+//   noop：bgfx 的空渲染器，引擎照跑、什么都不画，只看引擎自己的代码有多快
 //   offscreen：不建交换链，画到离屏帧缓冲，不受呈现上限影响
 // 画面是否正确由 tools/d3d11-probe 的像素读回检查；这里核对后端类型和每帧的绘制调用数。
 // 着色器从 exe 旁边的 shaders/<dxbc|spirv|glsl>/ 读取（build.sh 从 bgfx 仓库复制过来）。
@@ -94,7 +95,7 @@ int main(int argc, char** argv)
 {
     setvbuf(stdout, NULL, _IONBF, 0);
     if (argc < 3) {
-        printf("usage: bgfx-bench <d3d11|d3d12|vulkan|opengl> <window|offscreen> [seconds] [N] [w h] [latency]\nRESULT bad\n");
+        printf("usage: bgfx-bench <d3d11|d3d12|vulkan|opengl|noop> <window|offscreen> [seconds] [N] [w h] [latency]\nRESULT bad\n");
         return 2;
     }
     const std::string api = argv[1], mode = argv[2];
@@ -110,6 +111,7 @@ int main(int argc, char** argv)
     if (api == "d3d11") { type = bgfx::RendererType::Direct3D11; shaderDir = "dxbc"; }
     else if (api == "d3d12") { type = bgfx::RendererType::Direct3D12; shaderDir = "dxbc"; }
     else if (api == "vulkan") { type = bgfx::RendererType::Vulkan; shaderDir = "spirv"; }
+    else if (api == "noop") { type = bgfx::RendererType::Noop; shaderDir = "dxbc"; }
     else if (api == "opengl") { type = bgfx::RendererType::OpenGL; shaderDir = "glsl"; }
     else { printf("unknown renderer %s\nRESULT bad\n", api.c_str()); return 2; }
 
@@ -224,7 +226,8 @@ int main(int argc, char** argv)
     printf("low1_fps=%.1f\n", slow_sum > 0.0 ? double(slow) / slow_sum : 0.0);
     printf("submit_ms_per_frame=%.3f last_frame_draws=%u\n", frames ? cpu_submit * 1000.0 / frames : 0.0, st->numDraw);
 
-    bool ok = frames > 0 && bgfx::getRendererType() == type && st->numDraw >= uint32_t(grid * grid);
+    bool ok = frames > 0 && bgfx::getRendererType() == type &&
+        (type == bgfx::RendererType::Noop || st->numDraw >= uint32_t(grid * grid)); // 空渲染器不报绘制数
     bgfx::destroy(program);
     bgfx::destroy(ibh);
     bgfx::destroy(vbh);

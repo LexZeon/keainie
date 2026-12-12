@@ -8,7 +8,9 @@
  *   chase   内存：在 16 MB 里按打乱的顺序跳，主要看内存延迟
  *   store   内存写：填一块 32 KB 再读回（写内存要不要额外的顺序保证，影响在这里）
  *   double  双精度浮点：曼德博集合，64 位和 i686 用 SSE2，i686-x87 用 x87
- *   x87     80 位 x87 浮点：老的 32 位游戏常见 */
+ *   x87     80 位 x87 浮点：老的 32 位游戏常见
+ * 另外打一行 x87_bits=<位数>：x87 实际用多少位尾数来算，真正的 x87 是 64，按双精度来算的是 53。
+ * x87 的校验和只留三位小数，分不出这个差别，所以要单独看。 */
 #include <windows.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -112,6 +114,19 @@ static uint64_t t_x87(void)
     return (uint64_t)(out * 1000.0L);
 }
 
+/* 从 1 + 2^-1 往下试，找出加上以后还看得出差别的最小一位 */
+static int x87_bits(void)
+{
+    volatile long double one = 1.0L, step = 1.0L, sum;
+    int bits = 0;
+    do {
+        step = step / 2;
+        sum = one + step;
+        bits++;
+    } while (bits < 80 && sum - one != 0.0L);
+    return bits;
+}
+
 static const struct { const char *name; uint64_t (*run)(void); double per_call; } tests[] = {
     {"int", t_int, 1e5}, {"branch", t_branch, 1}, {"call", t_call, 1e5}, {"chase", t_chase, 1e5},
     {"store", t_store, 8192}, {"double", t_double, 1}, {"x87", t_x87, 2e4},
@@ -145,6 +160,7 @@ int main(int argc, char **argv)
         } while (end - start < seconds);
         printf("%s=%.0f\n", tests[t].name, (double)n * tests[t].per_call / (end - start));
     }
+    printf("x87_bits=%d\n", x87_bits());
     printf("check=%016llx\nRESULT ok\n", (unsigned long long)check);
     return 0;
 }
