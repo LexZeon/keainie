@@ -20,7 +20,7 @@
 | B61c | B61b 的界面：Keainie.app 里「用 Windows 程序打开…」（选一个文件、再选环境里的程序，或者把文件拖到启动器上），MCP 的 open 工具加 `with` 参数（2026-12-11 已做，ADR 0108）；Keainie.app 欢迎窗口的「用 Windows 程序打开文件…」也已做（ADR 0109，界面等重装时点一遍）；拖到启动器上不做；命令行已有 `open <文件> --with <程序>`（ADR 0107） | 3 | 2 | 1.5 | 已做 |
 | B62 | 用户看得见的 CrossOver、CodeWeavers 字样换成中性说法（实测 k6 残留在内置浏览器标题、卸载列表、崩溃对话框、Mac 上的默认进程名；`wine --version` 和版本资源里没有）。补丁 0009 已就绪（Codex 的 T-026，ADR 0096），k7 构建后用实际二进制再查一遍 | 4 | 3 | 必做 | 补丁就绪，随 k7 验证 |
 | B63 | 出错时用人话说明原因；Keainie.app 菜单里「生成诊断报告」、MCP 加 diagnose 工具（顾问 1）。`--events` 已做（ADR 0079），`keainie diagnose` 已做（ADR 0083） | 3 | 2 | 1.5 | 已做（ADR 0102）；按钮外观等用户看 |
-| B65 | 方便接手：llms.txt、docs/ai-loop.md、justfile、PR 模板；STATUS.md 的「等用户」小节已加。CLAUDE.md 已加（用户同意，ADR 0048）（顾问 6）。`scripts/test-swift.sh` 跑 App 的 Swift 测试、进了 CI（ADR 0104） | 2 | 2 | 1.0 | 待做 |
+| B65 | 方便接手：llms.txt、docs/ai-loop.md、justfile、PR 模板；STATUS.md 的「等用户」小节已加。CLAUDE.md 已加（用户同意，ADR 0048）（顾问 6）。`scripts/test-swift.sh` 跑 App 的 Swift 测试、进了 CI（ADR 0104） | 2 | 2 | 1.0 | 已做（ADR 0113）：llms.txt、docs/ai-loop.md、PR 模板、一键检查 scripts/check.sh（不用 justfile），链接有测试 |
 | B66 | 顾问调研（待核实）：Khronos 2026-11-25 宣布 MoltenVK 只维护、不再加新功能，接班的是 Mesa 的 KosmicKrisp（Vulkan 1.4，基于 Metal 4，要 macOS 26 起）。核实后 Vulkan 路线（D3D9 的 DXVK、D3D12 的 vkd3d，B48、B49）按 KosmicKrisp 评估；DXVK 候选 Sikarugir-App/dxvk v3.2.1（Zlib）（顾问 5）。2026-12-11 已核实（ADR 0100）：Khronos 博客 11-25 弃用 MoltenVK、推荐 KosmicKrisp；KosmicKrisp 官方只面向苹果芯片原生，我们的 Wine 在 Rosetta 下要 x86_64 版，后续见 B92 | 4 | 2 | 2.0 | 已核实（ADR 0100） |
 | B25 | bgfx 32 位在 k2（32 位 SSE）上平均低约 0.7%（40.88 → 40.59）：逐个 DLL 在 k1、k2 之间换着测，找出是哪个、为什么 | 1 | 2 | 0.5 | 待做 |
 | B19 | macOS 28 测试版（预计 2027 年 6 月）出来后，实测 x86_64 Keainie Wine 还能不能跑，弄清「老游戏」例外怎么界定 | 5 | 1 | — | 等 2027 年 6 月 |

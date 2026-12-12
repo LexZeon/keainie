@@ -1,0 +1,61 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# 提交前的一键检查（B65，ADR 0113）：和 CI 跑的一样，再加 shellcheck、actionlint。哪一步失败就停在哪一步。
+# 没装的工具（shellcheck、actionlint、cargo-deny、swiftc）会说怎么装并跳过；CI 里 cargo-deny 和 Swift 测试照样跑。
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+step=0
+run() {
+    step=$((step + 1))
+    printf '\n== %s. %s\n' "$step" "$1"
+    shift
+    "$@"
+}
+skip() {
+    step=$((step + 1))
+    printf '\n== %s. 跳过：%s\n' "$step" "$1"
+}
+
+# zsh 写的构建脚本 shellcheck 不认，不查
+shell_scripts=()
+for f in scripts/*.sh tools/*/*.sh; do
+    grep -q zsh < <(head -1 "$f") || shell_scripts+=("$f")
+done
+
+ascii_check() {
+    # macOS 自带的 bash 3.2 在 ASCII 环境下会把紧跟在变量后面的中文当成变量名的一部分
+    perl -ne 'if (/\$[A-Za-z_]\w*[^\x00-\x7f]/) { print "$ARGV:$.: $_"; $bad = 1 } close ARGV if eof; END { exit($bad ? 1 : 0) }' \
+        scripts/*.sh tools/*/*.sh .github/workflows/*.yml
+}
+
+run "脚本里变量后面不能直接跟中文" ascii_check
+if command -v shellcheck >/dev/null; then
+    run "shellcheck（警告以上）" shellcheck -S warning "${shell_scripts[@]}"
+else
+    skip "没装 shellcheck（brew install shellcheck）"
+fi
+if command -v actionlint >/dev/null; then
+    run "actionlint" actionlint
+else
+    skip "没装 actionlint（brew install actionlint）"
+fi
+run "bench.sh 的去隐私自测" scripts/bench.sh --self-test
+run "一句话安装脚本的自测" scripts/test-install.sh
+run "装 Keainie.app 的自测" scripts/test-install-app.sh
+run "打包 Keainie.app 的自测" scripts/test-package-app.sh
+run "cargo fmt" cargo fmt --all --check
+run "cargo clippy" cargo clippy --all-targets -- -D warnings
+run "cargo test" cargo test --all
+if cargo deny --version >/dev/null 2>&1; then
+    run "cargo deny" cargo deny check
+else
+    skip "没装 cargo-deny（cargo install --locked cargo-deny@0.22.3）"
+fi
+if xcrun -f swiftc >/dev/null 2>&1; then
+    run "Keainie.app 的 Swift 测试" scripts/test-swift.sh
+else
+    skip "没有 swiftc（xcode-select --install），Swift 测试留给 CI"
+fi
+
+printf '\n全部通过（%s 步）\n' "$step"

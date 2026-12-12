@@ -170,7 +170,7 @@ find "$prefix/lib/wine/i386-windows" -type f \( -name '*.dll' -o -name '*.exe' -
 
 # 音视频解码：没编出 winegstreamer 就说明 GStreamer 没配上，宁可在这里停下
 test -f "$prefix/lib/wine/x86_64-unix/winegstreamer.so" || { echo "没有 winegstreamer.so"; exit 1; }
-otool -L "$prefix/lib/wine/x86_64-unix/winegstreamer.so" | grep -q '@rpath/libgstreamer-1.0.0.dylib' \
+grep -q '@rpath/libgstreamer-1.0.0.dylib' < <(otool -L "$prefix/lib/wine/x86_64-unix/winegstreamer.so") \
     || { echo "winegstreamer.so 没有按 @rpath 链接 libgstreamer"; exit 1; }
 
 log "完成"

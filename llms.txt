@@ -1,0 +1,40 @@
+# Keainie
+
+> Keainie（可爱捏）：在 Apple 芯片的 Mac 上用 Wine 运行 Windows 游戏和软件的开源管理器（Rust，MIT）。命令行 `keainie`、
+> 双击 exe 用的 Keainie.app、给 Claude 用的 MCP 服务；Wine、DXMT 等外部组件只从官方渠道下载、钉死版本和 sha256。
+
+接手前先读 AGENTS.md（怎么部署、怎么用、哪些事必须由用户本人做），改代码前再读 docs/LEGAL.md（版权、商标、反作弊的边界）。
+提交前跑 `scripts/check.sh`。
+
+## 先读
+
+- [AGENTS.md](AGENTS.md): 给 agent 的说明：部署、各个子命令、必须由用户本人做的事、开发约定
+- [docs/LEGAL.md](docs/LEGAL.md): 版权和商标：不放微软的文件、不抄第三方代码、不绕过反作弊和 DRM、产品名不带 Windows
+- [README.md](README.md): 给用户的介绍：安装、能跑什么、做不到的事
+- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): 结构：分层、运行时和环境两个核心概念、目录、命令行约定
+
+## 进度和计划
+
+- [docs/ai-loop.md](docs/ai-loop.md): 自主开发循环怎么做：一轮一项、先测后改、每个决定一条 ADR
+- [STATUS.md](STATUS.md): 每做完一项加一行，最上面是最后处理到的顾问消息
+- [BACKLOG.md](BACKLOG.md): 待办，按「收益÷工作量」排；用户说的重点优先（ADR 0045）
+- [docs/ROADMAP.md](docs/ROADMAP.md): 长期路线
+- [docs/stuck/README.md](docs/stuck/README.md): 同一项失败 3 次的记录
+
+## 决定和实测
+
+- [docs/adr/README.md](docs/adr/README.md): 所有技术决定（ADR）的索引
+- [docs/compat.md](docs/compat.md): 兼容性表：哪个程序在哪台机器、哪个运行时、哪个图形后端走到了哪一步
+- [docs/research/d3d12.md](docs/research/d3d12.md): D3D12（vkd3d → MoltenVK）的实测和缺的功能
+- [docs/research/kosmickrisp.md](docs/research/kosmickrisp.md): KosmicKrisp 和 MoltenVK 的比较
+- [docs/research/graphics-m2.md](docs/research/graphics-m2.md): 图形后端在 M2 Max 上的实测
+
+## 代码
+
+- [crates/keainie](crates/keainie): 命令行 `keainie`：打开文件的流程、MCP 服务、Steam、启动器、诊断
+- [crates/keainie-core](crates/keainie-core): 不直接启动 Wine 的部分：读 exe 和快捷方式、注册表文件、环境配置、日志、路径换算、共享文件夹的检查
+- [crates/keainie-wine](crates/keainie-wine): 运行时和组件（DXMT 等）的下载安装和钉的版本、启动和停止 Wine 进程、媒体组件
+- [apps/macos](apps/macos): Keainie.app（Swift），测试在 apps/macos/tests
+- [scripts](scripts): 安装、打包、构建 Wine 和 KosmicKrisp、一键检查
+- [patches/wine](patches/wine): 我们给 Wine 打的补丁（每个都有 ADR）
+- [tools](tools): 测试和测量用的小程序（bgfx-bench、各种探针）
