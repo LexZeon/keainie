@@ -19,8 +19,8 @@ set -eu
 repo=https://github.com/LexZeon/keainie.git
 # 预先构建好的 Keainie.app（CI 的 .github/workflows/app.yml 构建、发布到 GitHub Releases）：标签和 sha256 钉死，
 # 发新版时这两行一起改。空着时没有预构建包，照旧从源码构建
-app_tag=
-app_sha256=
+app_tag="app-v0.1.0-1"
+app_sha256="5a72f7d4827dd426100c962976ebe0bdba5f2c591bcaa5e4dd0d9e3c9e5dfb2e"
 
 say() { printf '%s\n' "$*"; }
 die() {

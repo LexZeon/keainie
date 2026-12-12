@@ -68,8 +68,20 @@ check "Rust 太旧（没有 rustup）" "Rust 是 1.80.0" sh "$root/scripts/insta
 mkdir -p "$work/occupied"
 cp "$root/scripts/install.sh" "$work/piped"
 export KEAINIE_SRC="$work/occupied"
-check "放源码的地方被占了" "不是 Keainie 的源码" sh "$work/piped"
+check "放源码的地方被占了" "不是 Keainie 的源码" env KEAINIE_FROM_SOURCE=1 sh "$work/piped"
 unset KEAINIE_SRC
+
+# 钉的预构建包：标签和 sha256 要么都空着，要么标签是 app-v<版本>[-<序号>]、sha256 是 64 位十六进制（ADR 0106）
+tag=$(sed -n 's/^app_tag=//p' "$root/scripts/install.sh" | tr -d '"')
+sha=$(sed -n 's/^app_sha256=//p' "$root/scripts/install.sh" | tr -d '"')
+if { [ -z "$tag" ] && [ -z "$sha" ]; } ||
+    { printf '%s\n' "$tag" | grep -Eq '^app-v[0-9]+\.[0-9]+\.[0-9]+(-[0-9]+)?$' &&
+        printf '%s\n' "$sha" | grep -Eq '^[0-9a-f]{64}$'; }; then
+    echo "ok   钉的预构建包格式对（${tag:-没钉}）"
+else
+    echo "FAIL 钉的预构建包格式不对：app_tag=${tag} app_sha256=${sha}"
+    fails=$((fails + 1))
+fi
 
 # 下载预先构建好的 Keainie.app（B77b，ADR 0106）：用一份钉了假包的 install.sh，curl 是假的（从本地复制假包）。
 # 假包里的 install-app.sh 只记下参数、然后报失败，所以 install.sh 一定停在「装」这一步，绝不会碰到「应用程序」

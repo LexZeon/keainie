@@ -22,9 +22,13 @@ Keainie 只是管理器：Wine、图形翻译层等组件都由它从各自的�
 curl -fsSL https://raw.githubusercontent.com/LexZeon/keainie/main/scripts/install.sh | sh
 ```
 
-装好后「应用程序」里有 Keainie，在访达里双击 .exe 就用它运行。脚本会检查 Mac 是不是 Apple 芯片、macOS 15 起；
-缺苹果的 Xcode 命令行工具会打开苹果的安装窗口，缺 Rust 会先问你再用官方 rustup 装。不用管理员密码。
-以后更新再运行一次同一行。脚本做了什么见 [scripts/install.sh](scripts/install.sh) 和 [ADR 0076](docs/adr/0076-one-line-install-and-icon.md)。
+装好后「应用程序」里有 Keainie，在访达里双击 .exe 就用它运行。脚本会检查 Mac 是不是 Apple 芯片、macOS 15 起，
+然后下载预先构建好的 Keainie.app（约 2 MB，按脚本里钉死的 sha256 核对），再装默认的 Wine 运行时。
+不用装 Xcode 和 Rust，不用管理员密码。以后更新再运行一次同一行。
+脚本做了什么见 [scripts/install.sh](scripts/install.sh) 和 [ADR 0076](docs/adr/0076-one-line-install-and-icon.md)、[0106](docs/adr/0106-install-downloads-prebuilt-app.md)。
+
+发布页上的 Keainie.app 没有苹果开发者签名，只有本机自签：用上面这一行装能直接打开；从浏览器下载再解开的，系统会拦下不让打开。
+想自己从源码构建，在源码目录里运行 `scripts/install.sh`，或者 `curl … | KEAINIE_FROM_SOURCE=1 sh`（要 Xcode 命令行工具和 Rust）。
 
 ## 全屏和清晰度
 
@@ -85,7 +89,7 @@ D3D11 通过 DXMT 走 Metal 已经在本机跑通：默认安装的就是 Keaini
 | `keainie open <exe>`：给一个 exe 就能运行（双击 exe 的第一步） | 可用，本机实测：程序在哪个环境里就用哪个，新程序新建一个环境（名字取产品名），按导入表选图形后端，第一次用时自动装运行时和 DXMT；认得出 Inno、NSIS、WiX、InstallShield 安装包；带 EasyAntiCheat、BattlEye 的游戏、DLL、16 位程序会说明为什么不打开（[ADR 0047](docs/adr/0047-keainie-open.md)）。也能打开 .msi、.msp、.bat、.cmd、VBScript 脚本 .vbs、.chm 和环境里的快捷方式 .lnk；驱动、商店应用包、屏幕保护程序、Wine 运行不了的脚本和 ClickOnce 说明为什么不行（[ADR 0053](docs/adr/0053-open-other-file-types.md)）。光盘映像 .iso：挂载后运行光盘的安装程序，Wine 里是光驱盘，多张盘的游戏可以在访达里换盘（[ADR 0057](docs/adr/0057-open-iso.md)）。压缩包 .zip .7z .rar：解压到旁边的文件夹再运行里面的程序，中文 Windows 上做的 zip 文件名不乱码（[ADR 0059](docs/adr/0059-open-archives.md)）。注册表文件 .reg：先列出会改什么（开机自动运行这类改动单独提醒），确认后导入到对应的环境（[ADR 0061](docs/adr/0061-open-reg.md)）。双击见下一行 |
 | 启动器：`keainie launcher create <环境> <程序>` | 本机实测：把环境里的程序做成 `~/Applications/Keainie/<名字>.app`，图标从程序里取，在启动台、聚焦搜索、Dock 里点一下就运行；启动失败时弹窗说明原因。比如给 Windows 版 Steam 建一个「Steam（Windows）」（[ADR 0055](docs/adr/0055-mac-launchers.md)）。按住 Option 双击启动器，先改清晰度、界面缩放、图形、Windows 任务栏再启动（[ADR 0077](docs/adr/0077-launcher-settings-before-launch.md)） |
 | Steam 游戏的启动器：`keainie steam sync <环境>` | 本机用假 Steam 实测：Windows 版 Steam 里装好的游戏各有一个 `~/Applications/Keainie/<游戏名>.app`（图标取游戏的），点了由 Windows 版 Steam 启动（正版验证、成就、云存档照常）；在 Keainie 里运行 Steam 时自动建，卸载的移到废纸篓（更新中的、外接硬盘没接上的不算卸载），你删掉的不自动建回来。下载和更新还是在 Windows 版 Steam 里做；只能玩你账户里有的游戏；带 EasyAntiCheat、BattlEye 的不建；VAC 这类认不出来的照常建，并提醒联网对战有风险（[ADR 0069](docs/adr/0069-steam-game-launchers.md)、[0070](docs/adr/0070-steam-sync-safety.md)） |
-| 双击 exe：Keainie.app（`scripts/build-app.sh --install`，要 Xcode） | 本机实测：装好后在访达里双击 exe 就用 `keainie open` 运行，进度窗口在程序启动后收起、出错时弹出来；从网上下载的程序第一次打开前先确认（Wine 不是安全沙盒）；打不开的说明原因。各种文件双击时怎么处理见下面「试用」里的表；.reg 先弹框列出会改什么、点「导入」才导入（[ADR 0051](docs/adr/0051-keainie-app.md)、[0053](docs/adr/0053-open-other-file-types.md)、[0066](docs/adr/0066-more-windows-file-types.md)）。只能从源码装（见下面「试用」），没有预编译版（要苹果开发者证书）。Gcenx 构建不再留成 `.app` 包，免得系统拿它打开 exe（[ADR 0052](docs/adr/0052-runtime-not-an-app.md)） |
+| 双击 exe：Keainie.app（`scripts/build-app.sh --install`，要 Xcode） | 本机实测：装好后在访达里双击 exe 就用 `keainie open` 运行，进度窗口在程序启动后收起、出错时弹出来；从网上下载的程序第一次打开前先确认（Wine 不是安全沙盒）；打不开的说明原因。各种文件双击时怎么处理见下面「试用」里的表；.reg 先弹框列出会改什么、点「导入」才导入（[ADR 0051](docs/adr/0051-keainie-app.md)、[0053](docs/adr/0053-open-other-file-types.md)、[0066](docs/adr/0066-more-windows-file-types.md)）。一句话安装下载 CI 预先构建好的包（只有本机自签，没有苹果开发者签名，[ADR 0105](docs/adr/0105-prebuilt-app-package.md)），也能从源码装（见下面「试用」）。Gcenx 构建不再留成 `.app` 包，免得系统拿它打开 exe（[ADR 0052](docs/adr/0052-runtime-not-an-app.md)） |
 | `keainie mcp`（本机 stdio） | 可用：12 个工具（不能删环境），官方 MCP inspector 实测通过；怎么接到 Claude 见 AGENTS.md |
 | D3D12 | 初步：简单的 D3D12 程序能跑（Wine 自带的 vkd3d → MoltenVK，要 Keainie Wine k5 起和 `--graphics wined3d`）；功能级别只到 11_0，近几年要求 12_0 的大作还跑不了（[调研](docs/research/d3d12.md)） |
 | 原生界面、局域网 MCP | 未开始，见 [路线图](docs/ROADMAP.md) |

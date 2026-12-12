@@ -34,7 +34,7 @@
 | B90 | 顾问 issue #2 P1：App 更新中断时新旧都打不开。build-app.sh --install 先复制到同一卷的临时位置（Keainie.app.new-进程号），核对 Info.plist、签名和 Helpers/keainie 能运行，再把旧的挪开、新的换上，成功后才删旧的；失败时把旧的放回。装在哪由 build-app.sh 写出来给 install.sh 用，不再各猜各的（/Applications 有删不掉的旧副本时会用错）。验收：模拟复制中途失败、两处都有副本，至少一份能启动、后续命令用新装的那份 | 4 | 2 | 2.0 | 已做（ADR 0099），等空闲时用新脚本重装本机 Keainie.app |
 | B91 | 顾问 issue #2 P2：首页兼容性表。一份可检索的表（芯片、系统、运行时、图形后端、日期、走到哪一步：启动器／首帧／登录／能持续玩），首页摘要从它来；合成探针成功、商用游戏首帧、完整可玩分开写；新版本继承旧记录时保留原版本。现在首页还写着「还没有拿真实游戏测过」，ADR 0085 已有绝区零走到首帧后退出的记录 | 3 | 2 | 1.5 | 已做（ADR 0101） |
 | B92 | KosmicKrisp（ADR 0100）：在 CI 上从 Mesa 官方源码（钉版本和 sha256）编 x86_64 版，作为可选组件单独装（只在苹果芯片、macOS 26 起提供，不打进运行时）；用 bgfx 的 D3D12 测试、vkd3d 探针、vulkaninfo 和 MoltenVK 比，快了、没少功能才考虑设为默认，MoltenVK 留作退路。和 B49（D3D12 吞吐）、B6（依赖从源码构建）一起看 | 4 | 4 | 1.0 | 待做 |
-| B77b | 一句话安装下载预先构建好的 Keainie.app，不用装 Xcode 命令行工具（约 1 GB、要同意许可协议）和 Rust。第一步已做（ADR 0105）：package-app.sh 打包（带 install-app.sh）、third-party-licenses.sh 收第三方许可证、app.yml 发布流程。第二步：install.sh 钉包的地址和 sha256、下载核对后用包里的 install-app.sh 装，源码目录里照旧构建；test-install.sh 加情况；第一次打 app-v 标签发布、钉 sha256。第二步已做（ADR 0106）：install.sh 下载、核对、用包里的 install-app.sh 装，自测 26 项。剩：打 app-v0.1.0-1 发布、核对后钉 sha256、改 README | 5 | 3 | 1.7 | 进行中 |
+| B77b | 一句话安装下载预先构建好的 Keainie.app，不用装 Xcode 命令行工具（约 1 GB、要同意许可协议）和 Rust。第一步已做（ADR 0105）：package-app.sh 打包（带 install-app.sh）、third-party-licenses.sh 收第三方许可证、app.yml 发布流程。第二步：install.sh 钉包的地址和 sha256、下载核对后用包里的 install-app.sh 装，源码目录里照旧构建；test-install.sh 加情况；第一次打 app-v 标签发布、钉 sha256。第二步已做（ADR 0106）：install.sh 下载、核对、用包里的 install-app.sh 装，自测 25 项。已发布 app-v0.1.0-1 并钉进 install.sh、README 已改 | 5 | 3 | 1.7 | 已做 |
 
 ## 已完成
 

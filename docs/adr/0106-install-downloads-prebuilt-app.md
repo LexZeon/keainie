@@ -16,7 +16,7 @@
 4. 预构建包会落后于 main：App 或命令行有用户看得见的改动、攒够了，就打新的 `app-v<版本>-<序号>` 标签、核对后改这两行。
 
 ## 实测
-- `scripts/test-install.sh` 新加 10 项（共 26 项）：钉一个假包、curl 换成从本地复制，包里的 install-app.sh 只记参数然后报失败，
+- `scripts/test-install.sh` 新加 10 项（共 24 项；第一次提交时数错写成 26）：钉一个假包、curl 换成从本地复制，包里的 install-app.sh 只记参数然后报失败，
   所以自测绝不会碰到「应用程序」和这台 Mac 上真装着的 Keainie。
   - sha256 对上：下载的是钉死的发布地址，交给包里的安装脚本，装到哪和 build-app.sh 一样，没问 Xcode 命令行工具；
   - sha256 对不上、下载失败：停下，没运行包里的安装脚本；
@@ -25,3 +25,14 @@
   实现前新加的 6 项失败（另外 4 项是「照旧」的回归检查），实现后全过。
 - app.yml 手动试构建（run 48911578980）的包下载到本机：sha256 对、签名有效、两个程序都是 arm64、带 12 个第三方许可证、没有隔离标记。
 - 还没钉：下一步打第一个 `app-v0.1.0-1` 标签发布，下载核对后再改 install.sh 顶上两行，README 同时改说明。
+
+## 补充：第一次发布，钉上（同日）
+- 推送标签 `app-v0.1.0-1`（c822d4f），app.yml 的构建、发布两个作业都成功，发布页有 `keainie-app-v0.1.0-1.tar.gz`（2078894 字节）和 `.sha256`。
+- 用 install.sh 同样的 curl 参数从发布页下载：sha256 `5a72f7d4…dfb2e` 和发布页的 `.sha256` 一致；包里只有 Keainie.app 和 install-app.sh，
+  没有 `._` 文件；签名有效、`keainie 0.1.0`、两个程序都是 arm64、bundle id 对、带 12 个第三方许可证、没有隔离标记。
+  用包里的 install-app.sh 装到测试目录（假的 lsregister）：装上、签名仍有效、`--version` 正常。
+  没有在本机跑整条 `curl | sh`：它会装进 /Applications，而用户的 Steam 正从那里的 Keainie 运行。
+- install.sh 钉上 `app_tag="app-v0.1.0-1"` 和这个 sha256（加引号，shellcheck 要求）。README 的安装说明改成「不用装 Xcode 和 Rust」，
+  并写清楚发布页的 App 只有本机自签、浏览器下载的会被系统拦下，想从源码构建怎么做。
+- 自测加 1 项（共 25 项）：钉的标签和 sha256 要么都空着，要么格式对；故意改坏 sha256 时这一项失败。
+  「放源码的地方被占了」那一项改为带 `KEAINIE_FROM_SOURCE=1`（钉上以后，`curl | sh` 默认走下载）。
