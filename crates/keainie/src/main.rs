@@ -483,14 +483,15 @@ fn real_main() -> Result<ExitCode> {
         }
         ["run", name, program, rest @ ..] => {
             let all: Vec<&str> = rest.iter().chain(&passthrough).copied().collect();
-            run_program(&home, name, program, &all, events)?;
+            run_program(&home, name, &absolute_program(&std::env::current_dir()?, program), &all, events)?;
             Ok(ExitCode::SUCCESS)
         }
         ["launcher", "create", env, program, rest @ ..] => {
             let name = Options::parse(rest, &["--name"], &[])?.value("--name");
             let keainie = std::env::current_exe()?.canonicalize()?;
+            let program = absolute_program(&std::env::current_dir()?, program);
             let l =
-                launcher::create(&home, &launcher::dir()?, &launcher::Target::program(env, program), name, &keainie)?;
+                launcher::create(&home, &launcher::dir()?, &launcher::Target::program(env, &program), name, &keainie)?;
             if json {
                 println!("{}", serde_json::to_string_pretty(&l)?);
             } else {
@@ -1281,6 +1282,16 @@ fn program_dir(prefix: &std::path::Path, program: &str) -> Option<std::path::Pat
     path.parent().map(std::path::Path::to_path_buf)
 }
 
+/// 用户给的程序是相对 `cwd` 的 Mac 路径（`下载/安装.exe`、`./x.exe`）时换成完整路径：启动时当前目录会换成程序所在的文件夹，
+/// 相对路径就找不到了。不带 `/` 的名字（`notepad.exe`）是 Windows 里的程序，和 shell 一样不在当前文件夹里找。
+fn absolute_program(cwd: &std::path::Path, program: &str) -> String {
+    let path = cwd.join(program);
+    match path.to_str() {
+        Some(p) if program.contains('/') && path.is_file() => p.to_string(),
+        _ => program.to_string(),
+    }
+}
+
 fn run_log(home: &Home, name: &str, millis: u128, pid: u32) -> std::path::PathBuf {
     home.logs().join(format!("{name}-{millis}-{pid}.log"))
 }
@@ -1525,6 +1536,22 @@ mod tests {
         // 原来的运行时没装、版本看不懂：比不了，放行
         assert_eq!(check_downgrade(&cfg, None, &old, false).unwrap(), None);
         assert_eq!(check_downgrade(&cfg, Some(&info("x", "CrossOver")), &old, false).unwrap(), None);
+    }
+
+    #[test]
+    fn relative_mac_paths_become_absolute() {
+        let tmp = std::env::temp_dir().join(format!("keainie-relprog-{}", std::process::id()));
+        std::fs::create_dir_all(tmp.join("下载")).unwrap();
+        std::fs::write(tmp.join("下载/a b.exe"), b"MZ").unwrap();
+        std::fs::write(tmp.join("notepad.exe"), b"MZ").unwrap();
+        let abs = |p: &str| absolute_program(&tmp, p);
+        assert_eq!(abs("下载/a b.exe"), tmp.join("下载/a b.exe").to_str().unwrap());
+        assert_eq!(abs("./notepad.exe"), tmp.join("./notepad.exe").to_str().unwrap());
+        // 不带 / 的名字是 Windows 里的程序，不拿当前文件夹里碰巧同名的文件顶替；其余原样交给 Wine
+        for p in ["notepad.exe", "notepad", "C:/x.exe", "C:\\x.exe", "没有/x.exe", "/no/such.exe", "下载/"] {
+            assert_eq!(abs(p), p);
+        }
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 
     #[test]
