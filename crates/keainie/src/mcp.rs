@@ -52,6 +52,8 @@ enum Invocation {
         confirm: bool,
         env: Option<String>,
         sha256: Option<String>,
+        /// open <文件> --with <程序>（B61c，ADR 0108）
+        with: Option<String>,
     },
 }
 
@@ -213,11 +215,13 @@ fn call(id: Value, params: &Value, runner: &dyn Runner) -> Value {
             cli.extend(args);
             Ok(runner.launch(&env, &cli)?.to_string())
         }
-        Invocation::Open { path, confirm, env, sha256 } => {
+        Invocation::Open { path, confirm, env, sha256, with } => {
             let mut args: Vec<String> = ["open", &path, "--no-launch", "--json"].map(String::from).to_vec();
             if let Some(e) = &env {
                 args.extend(["--env".to_string(), e.clone()]);
             }
+            let with: Vec<String> = with.map(|w| vec!["--with".to_string(), w]).unwrap_or_default();
+            args.extend(with.iter().cloned());
             let out = runner.cli(&args)?;
             if !out.success {
                 bail!("{}", out.stderr.trim());
@@ -250,7 +254,9 @@ fn call(id: Value, params: &Value, runner: &dyn Runner) -> Value {
             let env = plan["env"].as_str().context("keainie open 没有给出环境")?.to_string();
             keainie_core::paths::validate_name(&env)?;
             // 再用 open 启动（环境已经准备好）：.msi、.bat、快捷方式这些的运行方式由 open 决定
-            let mut launched = runner.launch(&env, &["open".to_string(), "--events".to_string(), path])?;
+            let mut open = vec!["open".to_string(), "--events".to_string(), path];
+            open.extend(with);
+            let mut launched = runner.launch(&env, &open)?;
             launched["open"] = plan;
             Ok(launched.to_string())
         }
@@ -286,11 +292,17 @@ fn invocation(tool: &str, a: &Map<String, Value>) -> Result<Invocation> {
         "open" => {
             let confirm = a.get("confirm").and_then(Value::as_bool).unwrap_or(false);
             let path = mac_path(a)?;
-            let registry = Path::new(&path).extension().is_some_and(|ext| ext.eq_ignore_ascii_case("reg"));
+            // with：用这个程序打开 path 指的文件（.reg 也只是打开，不导入）
+            let with = a.contains_key("with").then(|| mac_path_of(a, "with")).transpose()?;
+            let registry =
+                with.is_none() && Path::new(&path).extension().is_some_and(|ext| ext.eq_ignore_ascii_case("reg"));
             if !registry && (confirm || a.contains_key("env") || a.contains_key("sha256")) {
-                bail!("confirm、env、sha256 只用于导入注册表文件");
+                bail!(
+                    "confirm、env、sha256 只用于导入注册表文件{}",
+                    if with.is_some() { "，不能和 with 一起用" } else { "" }
+                );
             }
-            return Ok(Invocation::Open { path, confirm, env: word(a, "env")?, sha256: word(a, "sha256")? });
+            return Ok(Invocation::Open { path, confirm, env: word(a, "env")?, sha256: word(a, "sha256")?, with });
         }
         "env_create" => {
             let mut v = cli(&["env", "create", &need(a, "name")?]);
@@ -361,9 +373,14 @@ fn env_options(a: &Map<String, Value>) -> Result<Vec<String>> {
 
 /// Mac 上的完整路径（open、inspect 的 path）。
 fn mac_path(a: &Map<String, Value>) -> Result<String> {
-    let p = a.get("path").and_then(Value::as_str).filter(|s| !s.is_empty()).context("缺少参数 path")?;
+    mac_path_of(a, "path")
+}
+
+/// 参数 `key` 里 Mac 上的完整路径（path、open 的 with）。
+fn mac_path_of(a: &Map<String, Value>, key: &str) -> Result<String> {
+    let p = a.get(key).and_then(Value::as_str).filter(|s| !s.is_empty()).with_context(|| format!("缺少参数 {key}"))?;
     if !p.starts_with('/') || p.contains('\0') {
-        bail!("path 要是 Mac 上的完整路径（以 / 开头），比如 /Users/me/Downloads/setup.exe");
+        bail!("{key} 要是 Mac 上的完整路径（以 / 开头），比如 /Users/me/Downloads/setup.exe");
     }
     if Path::new(p).components().any(|c| c == Component::ParentDir) {
         bail!("请直接给出文件的完整路径，省去父目录跳转");
@@ -460,6 +477,9 @@ fn tools(diagnose_enabled: bool) -> Vec<Value> {
                 "confirm": { "type": "boolean", "description": "只用于 .reg：用户看过 registry 预览、同意导入后才设为 true" },
                 "env": { "type": "string", "description": "只用于 .reg：导入到哪个环境" },
                 "sha256": { "type": "string", "description": "只用于 .reg，和 confirm 一起：预览返回的 open.registry.sha256" },
+                "with": { "type": "string", "description": "用这个 Windows 程序（.exe 或环境里的 .lnk，Mac 上的完整路径）打开 path 指的文件：\
+                    在程序的环境里运行，文件的 Windows 路径作为最后一个参数。文件所在的文件夹会映射成环境的盘符、一直留着，\
+                    这个环境里的程序都能读写它（用户主目录本身、Keainie 的数据目录不行），先告诉用户" },
             }, "required": ["path"] },
             "annotations": launches }),
         json!({ "name": "run", "title": "启动程序",
@@ -684,7 +704,7 @@ mod tests {
     impl Runner for Fake {
         fn cli(&self, args: &[String]) -> Result<CliOutput> {
             self.calls.borrow_mut().push(args.to_vec());
-            if !self.fail && args[0] == "open" && args[1].ends_with(".reg") {
+            if !self.fail && args[0] == "open" && args[1].ends_with(".reg") && !args.contains(&"--with".to_string()) {
                 let out = if args.contains(&"--yes".to_string()) {
                     json!({ "imported": true, "env": "game" })
                 } else {
@@ -815,6 +835,60 @@ mod tests {
         );
         assert_eq!(r["result"]["isError"], true);
         assert_eq!(failing.calls.borrow().len(), 1);
+    }
+
+    #[test]
+    fn open_with_hands_a_file_to_a_program() {
+        // open 带 with：用这个程序打开 path 指的文件（B61c，ADR 0108），先 --no-launch 准备，再 --events 启动
+        let fake = Fake::default();
+        let call = |args: &str| {
+            let line = format!(
+                r#"{{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{{"name":"open","arguments":{args}}}}}"#
+            );
+            reply(&line, &fake)
+        };
+        let s = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let r = call(r#"{"path":"/Users/me/Documents/存档/a b.txt","with":"/Users/me/Games/editor.exe"}"#);
+        assert_eq!(r["result"]["isError"], false, "{r}");
+        let out: Value = serde_json::from_str(r["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+        assert_eq!(out["state"], "running");
+        {
+            let calls = fake.calls.borrow();
+            assert_eq!(
+                calls[0],
+                s(&[
+                    "open",
+                    "/Users/me/Documents/存档/a b.txt",
+                    "--no-launch",
+                    "--json",
+                    "--with",
+                    "/Users/me/Games/editor.exe"
+                ])
+            );
+            assert_eq!(
+                calls[1],
+                s(&["open", "--events", "/Users/me/Documents/存档/a b.txt", "--with", "/Users/me/Games/editor.exe"])
+            );
+        }
+        // 用记事本这类程序打开 .reg：是打开文件，不走注册表导入的预览
+        let r = call(r#"{"path":"/Users/me/fix.reg","with":"/e/notepad.exe"}"#);
+        let out: Value = serde_json::from_str(r["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+        assert_eq!(out["state"], "running", "{out}");
+        assert_eq!(fake.calls.borrow().len(), 4);
+        // with 要是完整路径；不能和只给 .reg 用的参数一起用；出错时什么都不运行
+        for (args, want) in [
+            (r#"{"path":"/a.txt","with":"editor.exe"}"#, "完整路径"),
+            (r#"{"path":"/a.txt","with":"/g/../x.exe"}"#, "父目录"),
+            (r#"{"path":"/a.txt","with":""}"#, "with"),
+            (r#"{"path":"/a.reg","with":"/e/notepad.exe","confirm":true}"#, "with"),
+            (r#"{"path":"/a.txt","with":"/e/n.exe","env":"x"}"#, "with"),
+        ] {
+            let r = call(args);
+            let text = r["result"]["content"][0]["text"].as_str().unwrap_or_default().to_string();
+            assert_eq!(r["result"]["isError"], true, "{args}");
+            assert!(text.contains(want), "{args}: {text}");
+        }
+        assert_eq!(fake.calls.borrow().len(), 4);
     }
 
     #[test]
