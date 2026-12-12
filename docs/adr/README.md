@@ -120,3 +120,4 @@
 | [0114](0114-run-wine-own-tests.md) | 本机编 Wine 自带的测试（wine-dev.sh test）；测试抓到补丁 0007 的缺口，补成 0010（B89） | 已采用 |
 | [0115](0115-k6-default-runtime.md) | Keainie Wine k6 设为默认运行时：帧率和 k5 的差别在波动以内（B72） | 已采用 |
 | [0116](0116-order-after-k6.md) | k6 之后的顺序：k7、中文输入和语音、Chromium 启动器，然后主攻 DXMT 的 D3D12 | 已采用 |
+| [0117](0117-short-chain-long-line.md) | 新开「短链」长线：缩短游戏到硬件之间的路，第一阶段只测量，数据出来由用户决定 | 已采用 |

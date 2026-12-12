@@ -1,0 +1,51 @@
+# 试过的路
+
+在 Apple 芯片上跑 Windows 程序，我们试过什么、结果怎样。没成的和成的一样留着，数字、做法、测试程序都公开，
+后来的人（和 AI）不用重走一遍。用户的话：「无论怎么做我们都在做贡献，替别人试错，保持公开成果」。
+
+机器都是 M2 Max，除非记录里另外写明。数字只说明那台机器、那个版本，别的芯片请自己重跑（`scripts/bench.sh`）。
+
+## 没成的、先不用的
+
+| 试了什么 | 结果 | 记录 |
+|---|---|---|
+| 用 Mesa 的 KosmicKrisp 换掉 MoltenVK | 能跑，但 D3D12 慢 31%～67%，功能级别还是 11_0。等 Mesa 27.0 重测 | [kosmickrisp.md](kosmickrisp.md)、[ADR 0111](../adr/0111-kosmickrisp-not-yet.md) |
+| 调 MoltenVK 的设置给 D3D12 提速 | 只有关参数缓冲快约 6%，但描述符上限缩到 128，真实游戏会出问题，没用 | [d3d12.md](d3d12.md)、[ADR 0112](../adr/0112-moltenvk-settings-unchanged.md) |
+| D3D12 走 Wine 自带的 vkd3d | 简单程序能跑；功能级别只到 11_0，绘制吞吐是 D3D11 的 1/4～1/5。接着试 DXMT 的 D3D12（B97） | [d3d12.md](d3d12.md)、[ADR 0042](../adr/0042-d3d12-via-vkd3d-moltenvk.md) |
+| 默认告诉程序「支持 AVX」 | Rosetta 下更慢：.NET 标量浮点慢 44%，x264 编码也慢。默认改成不声明，要的程序自己开 | [rosetta-avx.md](rosetta-avx.md)、[ADR 0026](../adr/0026-avx-off-by-default.md) |
+| 突破窗口出图 120 fps | 原生 Metal 程序也一样，是 macOS 合成器的限制，不绕 | [graphics-m2.md](graphics-m2.md)、[ADR 0030](../adr/0030-present-cap-is-macos.md) |
+| 整块 Windows 桌面放进一个 Mac 窗口 | Mac 驱动没实现，要跨进程画进同一个窗口，估计改 1300～2800 行，暂缓 | [shell.md](shell.md)、[ADR 0097](../adr/0097-b80b-whole-desktop-deferred.md) |
+| 用 QEMU 虚拟机当主线 | 虚拟机里仍然要微软的 Windows 许可证，改成可选项 | [qemu-hvf-m2.md](qemu-hvf-m2.md)、[ADR 0001](../adr/0001-compat-layer-main-line.md) |
+
+## 成了的
+
+| 试了什么 | 结果 | 记录 |
+|---|---|---|
+| D3D10/11 走 DXMT 直接到 Metal | 现在的默认图形后端 | [graphics-m2.md](graphics-m2.md)、[bgfx-d3d11.md](bgfx-d3d11.md) |
+| 窗口里帧率减半 | 查到是 DXMT 把「帧延迟 0」原样当 0 用，补丁已修（55.6 → 99 fps） | [bgfx-d3d11.md](bgfx-d3d11.md)、[ADR 0018](../adr/0018-build-dxmt-in-ci.md) |
+| Wine 的 32 位部分改用 SSE 做浮点 | 老游戏常用的 d3dx9 矩阵运算快几百倍 | [x87-rosetta.md](x87-rosetta.md)、[ADR 0023](../adr/0023-wine-i386-sse-math.md) |
+| 担心上一项会让老游戏因为栈没对齐而崩溃 | 扫了 702 个 32 位模块，又实际调用过：没有问题 | [stack-alignment.md](stack-alignment.md) |
+| Windows 版 Steam | 能装、能更新；登录窗口全黑的原因查清并修好 | [steam.md](steam.md)、[ADR 0035](../adr/0035-chromium-in-process-gpu.md) |
+| Windows 任务栏和开始菜单 | 能直接显示在 Mac 桌面上，默认关 | [shell.md](shell.md)、[ADR 0037](../adr/0037-windows-shell-without-virtual-desktop.md) |
+| Retina 屏上窗口只有一半大 | DPI 跟着 Retina 设成 192 就对了 | [dpi.md](dpi.md)、[ADR 0033](../adr/0033-retina-dpi.md) |
+| 过场动画和视频 | GStreamer 官方包解开就能用，不用装进系统 | [gstreamer-media.md](gstreamer-media.md)、[ADR 0027](../adr/0027-gstreamer-component.md) |
+| .NET（Mono）和网页控件（Gecko） | 社区构建里已经带了对的版本，直接复制 | [mono-gecko.md](mono-gecko.md)、[ADR 0015](../adr/0015-enable-mono-gecko.md) |
+
+## 还没有结果的
+
+| 在查什么 | 到哪一步 | 记录 |
+|---|---|---|
+| 短链：缩短游戏到硬件之间的路 | 三个实验的假设和停止条件写好了，还没开始测 | [short-chain.md](short-chain.md)、[ADR 0117](../adr/0117-short-chain-long-line.md) |
+| Rosetta 停止支持以后怎么办 | 原生 ARM64 的 Wine 已经有了，卡在苹果签发的授权 | [post-rosetta.md](post-rosetta.md)、[ADR 0014](../adr/0014-post-rosetta-strategy.md) |
+| macOS 上有哪些现成的 Wine 构建 | 调研记录 | [wine-macos-builds.md](wine-macos-builds.md) |
+
+## 每一页怎么写
+
+1. 没成的，第一句直接写「没成，原因是……」；成了的，第一句写结论。
+2. 想验证什么（假设），什么情况下就停。动手前写好，测完不改门槛。
+3. 怎么测：机器、系统和组件版本、测试程序、命令、当时的机器负载。
+4. 原始数字，包括不好看的和作废的，作废要写原因。
+5. 别人接着做该从哪里开始。
+
+测试程序和脚本一起放进仓库（`tools/`、`scripts/`，短链的放 `experiments/short-chain/`），让别人能重跑。
+游戏素材、录下的画面命令、个人信息和账号不进仓库。公开的范围就是这个仓库：去上游、论坛、社交平台发言，由用户本人决定、本人发。

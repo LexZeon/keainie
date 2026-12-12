@@ -78,6 +78,20 @@ fn docs_name_the_current_default_runtime() {
     );
 }
 
+/// 试过的路（成的、没成的）都要能从索引找到，免得后来的人重走一遍（ADR 0117）
+#[test]
+fn every_research_note_is_in_the_index() {
+    assert_links_exist("docs/research/README.md");
+    let listed = relative_links(&read("docs/research/README.md"));
+    let mut missing: Vec<String> = std::fs::read_dir(root().join("docs/research"))
+        .expect("读不到 docs/research")
+        .map(|e| e.expect("读目录出错").file_name().to_string_lossy().into_owned())
+        .filter(|n| n.ends_with(".md") && n != "README.md" && !listed.contains(n))
+        .collect();
+    missing.sort();
+    assert!(missing.is_empty(), "docs/research/README.md 没列出：{missing:?}");
+}
+
 #[test]
 fn link_parser_skips_urls_and_anchors() {
     let links = relative_links("[a](README.md) [b](https://x.y) [c](#top) [d](docs/adr/README.md#x) [e](mailto:a@b)");
