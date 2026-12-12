@@ -1,0 +1,102 @@
+# 构建 Keainie.app 并打包（scripts/build-app.sh、scripts/package-app.sh），给一句话安装下载用，
+# 用户不用装 Xcode 命令行工具和 Rust（B77b，ADR 0105）。
+# 手动触发时只上传构建产物；推送 app-v* 标签时发布到 GitHub Releases。构建作业只读；发布作业单独一个，只有它能写仓库（ADR 0071）。
+name: app
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["app-v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 60
+    outputs:
+      name: ${{ steps.pack.outputs.name }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: ${{ github.event_name == 'push' && '0' || '1' }}
+
+      - name: 发布标签必须指向 main 历史中的提交
+        if: github.event_name == 'push'
+        run: git merge-base --is-ancestor HEAD refs/remotes/origin/main
+
+      - name: 标签里的版本要和 Cargo.toml 一致（app-v<版本> 或 app-v<版本>-<序号>）
+        if: github.event_name == 'push'
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)
+          case "$GITHUB_REF_NAME" in
+            "app-v$version" | "app-v$version"-*) ;;
+            *) echo "标签 $GITHUB_REF_NAME 和 Cargo.toml 的版本 $version 对不上"; exit 1 ;;
+          esac
+
+      - name: Rust（版本、组件见 rust-toolchain.toml）
+        run: rustup toolchain install && rustc --version
+
+      - name: 自测（App 的 Swift 测试、安装和打包脚本）
+        run: |
+          scripts/test-swift.sh
+          scripts/test-install-app.sh
+          scripts/test-package-app.sh
+
+      - name: 构建 Keainie.app（带 Keainie 和第三方 crate 的许可证）
+        run: scripts/build-app.sh
+
+      - name: 打包
+        id: pack
+        run: |
+          case "$GITHUB_REF" in
+            refs/tags/*) name="keainie-$GITHUB_REF_NAME" ;;
+            *) name="keainie-app-dev-${GITHUB_SHA:0:12}" ;;
+          esac
+          codesign --verify --deep --strict target/Keainie.app
+          scripts/package-app.sh target/Keainie.app "$RUNNER_TEMP" "$name"
+          echo "NAME=$name" >> "$GITHUB_ENV"
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ env.NAME }}
+          if-no-files-found: error
+          path: |
+            ${{ runner.temp }}/${{ env.NAME }}.tar.gz
+            ${{ runner.temp }}/${{ env.NAME }}.tar.gz.sha256
+
+  # 只有推送 app-v* 标签时才发布；这个作业能写仓库，但不运行构建脚本，只把构建作业的产物传到发布页
+  release:
+    needs: build
+    if: github.event_name == 'push' && github.event.deleted == false && startsWith(github.ref, 'refs/tags/app-v')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.build.outputs.name }}
+          path: ${{ runner.temp }}/release
+
+      - name: 发布
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NAME: ${{ needs.build.outputs.name }}
+        run: |
+          (cd "$RUNNER_TEMP/release" && sha256sum -c "$NAME.tar.gz.sha256")
+          cat > "$RUNNER_TEMP/notes.md" <<EOF
+          预先构建好的 Keainie.app（Apple 芯片，macOS 15 起）。README 里的一句话安装会下载它、按安装脚本里钉死的 sha256 核对，
+          再装进「应用程序」，不用装 Xcode 命令行工具和 Rust。
+
+          只有本机自签（ad-hoc），没有苹果开发者签名：一句话安装用 curl 下载，不会被系统拦下；用浏览器下载再解开的话，
+          系统会拦着不让打开，请改用一句话安装。
+
+          包里：Keainie.app（MIT；Keainie 和命令行用到的第三方 crate 的许可证在 Contents/Resources 里）、install-app.sh（安装脚本）。
+          构建：scripts/build-app.sh、scripts/package-app.sh、.github/workflows/app.yml（提交 ${GITHUB_SHA}）。
+          EOF
+          gh release create "$GITHUB_REF_NAME" --verify-tag --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/notes.md" \
+            "$RUNNER_TEMP/release/$NAME.tar.gz" "$RUNNER_TEMP/release/$NAME.tar.gz.sha256"

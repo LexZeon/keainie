@@ -39,6 +39,9 @@ iconutil -c icns "$icon_work/AppIcon.iconset" -o "$app/Contents/Resources/AppIco
 rm -rf "${icon_work:?}"
 # 命令行放在 Helpers 里：和 MacOS/Keainie 放一起的话，大小写不敏感的磁盘上 keainie 和 Keainie 会撞名
 cp "$target/release/keainie" "$app/Contents/Helpers/keainie"
+# 许可证：Keainie 自己的，和命令行静态链接的第三方 crate 的（分发编好的程序要附上，ADR 0105）
+cp "$root/LICENSE" "$app/Contents/Resources/LICENSE"
+sh "$root/scripts/third-party-licenses.sh" >"$app/Contents/Resources/THIRD-PARTY-LICENSES.txt"
 sed "s/@VERSION@/$version/g" "$root/apps/macos/Info.plist" > "$app/Contents/Info.plist"
 plutil -lint "$app/Contents/Info.plist" > /dev/null
 sign "$app/Contents/Helpers/keainie"

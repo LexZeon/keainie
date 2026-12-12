@@ -108,3 +108,4 @@
 | [0102](0102-app-diagnose-button.md) | Keainie.app 的说明窗口、错误提示和失败的输出窗口里都能「生成诊断报告…」，在访达里选中报告、说明怎么附到 issue | 已采纳 |
 | [0103](0103-installer-launcher-from-app.md) | 在访达里双击安装包，装好后自动建 Mac 启动器并提示在哪；open 的计划多一个 installer 字段 | 已采纳 |
 | [0104](0104-swift-tests-in-ci.md) | Keainie.app 的 Swift 测试由 scripts/test-swift.sh 跑、进 CI（没登记的测试文件报错）；B48 等 B92 | 已采纳 |
+| [0105](0105-prebuilt-app-package.md) | 预先构建 Keainie.app 打成带许可证的包（package-app.sh、third-party-licenses.sh、app.yml），一句话安装以后不用装 Xcode 和 Rust（第一步） | 已采纳 |

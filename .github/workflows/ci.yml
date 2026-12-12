@@ -28,6 +28,8 @@ jobs:
         run: scripts/test-install.sh
       - name: 装 Keainie.app 的自测（复制或核对失败时原来那份留着，只在临时目录里装假的 App）
         run: scripts/test-install-app.sh
+      - name: 打包 Keainie.app 的自测（包里有什么、sha256、没许可证不打包，只打包假的 App）
+        run: scripts/test-package-app.sh
       - run: cargo fmt --all --check
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo test --all
