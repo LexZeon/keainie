@@ -1430,7 +1430,19 @@ mod tests {
         let other = std::fs::OpenOptions::new().write(true).open(home.envs().join(".game.lock")).unwrap();
         assert!(matches!(other.try_lock(), Err(std::fs::TryLockError::WouldBlock)));
         drop(lock);
-        other.try_lock().unwrap();
+        // 放开锁以后另一个描述符能不能拿到。同一进程里别的测试正在起子进程（tar、curl 这些）时，起的那一瞬间子进程
+        // 也有这把锁的一份描述符，exec 时才关掉，锁要等它关了才真正放开（并发跑 40 次有 6 次失败，单线程 0 次）。
+        // 所以给几秒：几秒内拿得到就是放开了，一直拿不到才算失败
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            match other.try_lock() {
+                Ok(()) => break,
+                Err(std::fs::TryLockError::WouldBlock) if std::time::Instant::now() < deadline => {
+                    std::thread::sleep(std::time::Duration::from_millis(10))
+                }
+                Err(e) => panic!("放开锁以后拿不到：{e:?}"),
+            }
+        }
         drop(other);
         std::fs::remove_dir_all(root).unwrap();
     }
