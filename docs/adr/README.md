@@ -113,3 +113,4 @@
 | [0107](0107-open-file-with-program.md) | `keainie open <文件> --with <程序>`：用指定的 Windows 程序打开 Mac 上的文件，文件夹映射成盘符、和共享盘同样的检查 | 已采纳 |
 | [0108](0108-mcp-open-with.md) | MCP 的 open 工具加 `with`：用指定的 Windows 程序打开文件；不能和导入 .reg 的参数一起用 | 已采纳 |
 | [0109](0109-app-open-with.md) | Keainie.app 欢迎窗口加「用 Windows 程序打开文件…」：先选文件再选程序，预览、确认后运行；顺带修两个偶尔失败的锁测试 | 已采纳 |
+| [0110](0110-build-kosmickrisp.md) | 从 Mesa 官方源码构建 KosmicKrisp：原生编 mesa_clc，再交叉编 Rosetta 下的 Wine 用的 x86_64 驱动（B92 第一步，CI 只出产物） | 试行 |

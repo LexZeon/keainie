@@ -1,0 +1,57 @@
+# 从钉死的 Mesa 官方源码构建 KosmicKrisp（scripts/build-kosmickrisp.sh；B92，ADR 0110）。
+# 现在只手动触发、只上传构建产物，看能不能编出 Rosetta 下的 Wine 能用的 x86_64 驱动；还不发布、不进运行时。
+# KosmicKrisp 要 Metal 4（Xcode 26 起），所以用 macos-26。
+name: kosmickrisp
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Xcode 和 Metal 工具链
+        run: |
+          xcodebuild -version
+          xcrun --show-sdk-version
+          xcrun metal --version || { xcodebuild -downloadComponent MetalToolchain && xcrun metal --version; }
+
+      - name: 构建工具（只给构建机上的 mesa_clc 用，不进产物）
+        run: brew install -q llvm libclc spirv-llvm-translator spirv-tools ninja
+
+      - name: 原生（arm64），顺带装上 mesa_clc
+        run: sh scripts/build-kosmickrisp.sh native "$RUNNER_TEMP/kk"
+
+      - name: x86_64（给 Rosetta 下的 Wine 用）
+        run: sh scripts/build-kosmickrisp.sh x86_64 "$RUNNER_TEMP/kk"
+
+      - name: 收集产物
+        if: always()
+        run: |
+          mkdir -p "$RUNNER_TEMP/out"
+          for arch in native x86_64; do
+            if [ -d "$RUNNER_TEMP/kk/$arch" ]; then
+              tar -czf "$RUNNER_TEMP/out/kosmickrisp-$arch.tar.gz" -C "$RUNNER_TEMP/kk" "$arch"
+            fi
+          done
+          for b in build-native build-x86_64; do
+            if [ -f "$RUNNER_TEMP/kk/$b/meson-logs/meson-log.txt" ]; then
+              cp "$RUNNER_TEMP/kk/$b/meson-logs/meson-log.txt" "$RUNNER_TEMP/out/$b-meson-log.txt"
+            fi
+          done
+          ls -la "$RUNNER_TEMP/out"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: kosmickrisp-${{ github.sha }}
+          path: ${{ runner.temp }}/out
+          retention-days: 14
