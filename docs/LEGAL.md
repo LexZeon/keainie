@@ -8,6 +8,8 @@ Keainie 的目标是「能跑 Windows 游戏，但没有版权冲突」。做法
 
 - 只放本项目自己写的代码和文档，统一用 MIT 许可证。
 - 例外：`patches/wine/` 里对 Wine 源码的补丁、`patches/dxmt/` 里对 DXMT 源码（v0.81 起为 LGPL）的补丁，改的都是 LGPL 代码，按 **LGPL-2.1-or-later** 发布。`tools/wdfldr-observe/` 是照 Wine 模块写的开发工具（准备以后提交给 Wine），`tools/kmodlist-probe/` 是配合补丁 0008 的探针驱动，都按 LGPL-2.1-or-later 发布。
+- 例外：`base/`（自己写的底座，[ADR 0119](adr/0119-own-base.md)，还没建）按 **LGPL-2.1-or-later** 发布：它要对上 Wine 的内部接口，
+  写的时候读了 Wine 的源码。它有自己的 Cargo 工作区，和 MIT 的 `crates/` 不互相引用代码。
 - 自建 DXMT 的发布包（`scripts/build-dxmt.sh`）里除了 DXMT（LGPL），还有静态链接的 LLVM（Apache-2.0 WITH LLVM-exception）和
   DXMT 源码自带的 DXBCParser（微软以 MIT 许可开源的代码，不是 Windows 的系统文件）。许可证全文随包附上，发布页附带对应的源码包。
 - Rust 依赖只允许 MIT、Apache-2.0、BSD、ISC、Zlib、Unicode-3.0 许可证，由 `cargo deny check` 在 CI 里强制检查（见 `deny.toml`；同时查来源、RustSec 安全公告和被撤回的版本，ADR 0071）。
@@ -56,7 +58,7 @@ Keainie 的目标是「能跑 Windows 游戏，但没有版权冲突」。做法
 - 只依据公开文档（微软官方文档、规范）和程序可观察的外部行为来实现。
 - 不看、不引用微软泄露的源码；不把反编译、反汇编得到的代码搬进仓库。
 - 只用于互操作：让用户合法拥有的软件能在 Mac 上运行。
-- 显卡逆向（给开源驱动贡献）另有更细的规矩：[reverse-engineering-policy.md](reverse-engineering-policy.md)。
+- 显卡逆向（给开源驱动贡献）和底座各有更细的规矩：[reverse-engineering-policy.md](reverse-engineering-policy.md)。
 
 ## 不做的事
 
