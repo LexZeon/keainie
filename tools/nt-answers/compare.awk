@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: MIT
 # 对答案：compare.awk <被测的答案.tsv> <标准答案.tsv>…。标准答案可以有几份（不同版本的真 Windows），和其中任意一份一样就算对。
+# 被测的没跑完、没有标准答案时退出码是 1；有题没对上不算失败（要比有没有退步，用 answers.sh ratchet）。
 # 先列出没对上的题，最后三行是总数：题数、按系统调用算的分数（一种调用的题全对才算 1 分，ADR 0120）、没对上的调用。
 BEGIN { FS = "\t" }
 { sub(/\r$/, "") }
@@ -11,7 +12,8 @@ FILENAME == ARGV[1] { got[$1] = $2; next }
     if (!(($1, $2) in std)) { std[$1, $2] = 1; want[$1] = want[$1] (want[$1] == "" ? "" : " 或 ") $2 }
 }
 END {
-    if (!ended[ARGV[1]]) print "没跑完：" ARGV[1] " 里没有 END"
+    if (!ended[ARGV[1]]) { print "没跑完：" ARGV[1] " 里没有 END"; failed = 1 }
+    if (!total) { print "没有标准答案"; failed = 1 }
     for (i = 1; i <= total; i++) {
         id = order[i]; split(id, part, "/"); call = part[1]
         if (!(call in asked)) { calls[++ncalls] = call }
@@ -26,4 +28,5 @@ END {
     }
     if (bad == "") bad = " 无"
     printf "题\t%d / %d\n分数\t%d / %d\n没全对的调用\t%s\n", right, total, good, ncalls, substr(bad, 2)
+    exit failed
 }

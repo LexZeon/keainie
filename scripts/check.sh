@@ -54,6 +54,7 @@ if cargo deny --version >/dev/null 2>&1; then
 else
     skip "没装 cargo-deny（cargo install --locked cargo-deny@0.22.3）"
 fi
+run "底座（base/，单独的工作区）" scripts/check-base.sh
 if xcrun -f swiftc >/dev/null 2>&1; then
     run "Keainie.app 的 Swift 测试" scripts/test-swift.sh
 else

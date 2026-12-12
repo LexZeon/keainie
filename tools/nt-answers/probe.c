@@ -163,6 +163,49 @@ static void q_section(void)
     q = NULL; n = 0; st("NtMapViewOfSection/closed_section", pNtMapViewOfSection(h, CUR, &q, 0, 0, NULL, &n, 1, 0, PAGE_READWRITE));
 }
 
+/* 一个要重定位的指针：指向自己，装到哪里就该指到哪里 */
+static void *volatile anchor = (void *)&anchor;
+static const char *where(ULONG_PTR v, const char *here, const char *first, ULONG_PTR file, SIZE_T size)
+{
+    if (v >= (ULONG_PTR)here && v < (ULONG_PTR)here + size) return "here";
+    if (v >= (ULONG_PTR)first && v < (ULONG_PTR)first + size) return "first";
+    return v >= file && v < file + size ? "file" : "other";
+}
+
+/* 把正在运行的这个 exe 再映射一份：原来的地址已经占着，第二份只能放到别处。看谁负责改重定位、文件头里的基址写什么 */
+static void q_image(void)
+{
+    char *self = (char *)GetModuleHandleW(NULL), *p = NULL; WCHAR me[MAX_PATH]; HANDLE f, h = NULL; SIZE_T n = 0, size; NTS s; DWORD got;
+    IMAGE_NT_HEADERS *nt = (IMAGE_NT_HEADERS *)(self + ((IMAGE_DOS_HEADER *)self)->e_lfanew), *nt2;
+    IMAGE_NT_HEADERS disk;
+
+    size = (nt->OptionalHeader.SizeOfImage + 0xfff) & ~(SIZE_T)0xfff;
+    SAY("NtMapViewOfSection/running_image", "header_base_here=%d pointer_here=%d", nt->OptionalHeader.ImageBase == (ULONG_PTR)self, anchor == (void *)&anchor);
+    GetModuleFileNameW(NULL, me, MAX_PATH);
+    f = CreateFileW(me, GENERIC_READ | GENERIC_EXECUTE, FILE_SHARE_READ | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, 0, NULL);
+    if (f == INVALID_HANDLE_VALUE) return;
+    SetFilePointer(f, ((IMAGE_DOS_HEADER *)self)->e_lfanew, NULL, FILE_BEGIN);
+    if (!ReadFile(f, &disk, sizeof(disk), &got, NULL) || got != sizeof(disk)) return;
+    st("NtCreateSection/image", s = pNtCreateSection(&h, SECTION_MAP_READ | SECTION_MAP_EXECUTE | SECTION_QUERY, NULL, NULL, PAGE_EXECUTE_READ, SEC_IMAGE, f));
+    CloseHandle(f);
+    if (s) return;
+    s = pNtMapViewOfSection(h, CUR, (void **)&p, 0, 0, NULL, &n, 1, 0, PAGE_READONLY);
+    SAY("NtMapViewOfSection/image_second_view", "%08lX size_ok=%d align64k=%d", (unsigned long)s, n == size, !((ULONG_PTR)p & 0xffff));
+    if (s >= 0 && p) {
+        nt2 = (IMAGE_NT_HEADERS *)(p + ((IMAGE_DOS_HEADER *)p)->e_lfanew);
+        SAY("NtMapViewOfSection/image_second_view_header", "base=%s", where(nt2->OptionalHeader.ImageBase, p, self, disk.OptionalHeader.ImageBase, size));
+        SAY("NtMapViewOfSection/image_second_view_pointer", "points=%s", where(*(ULONG_PTR *)(p + ((char *)&anchor - self)), p, self, disk.OptionalHeader.ImageBase, size));
+        { MEMORY_BASIC_INFORMATION m; pNtQueryVirtualMemory(CUR, p, 0, &m, sizeof(m), NULL);
+          SAY("NtQueryVirtualMemory/image_header", "size=%llx aprot=%lx state=%lx prot=%lx type=%lx", HEX(m.RegionSize), m.AllocationProtect, m.State, m.Protect, m.Type);
+          pNtQueryVirtualMemory(CUR, p + ((char *)(ULONG_PTR)q_image - self), 0, &m, sizeof(m), NULL);
+          SAY("NtQueryVirtualMemory/image_code", "aprot=%lx state=%lx prot=%lx type=%lx", m.AllocationProtect, m.State, m.Protect, m.Type);
+          pNtQueryVirtualMemory(CUR, p + ((char *)&anchor - self), 0, &m, sizeof(m), NULL);
+          SAY("NtQueryVirtualMemory/image_data", "aprot=%lx state=%lx prot=%lx type=%lx", m.AllocationProtect, m.State, m.Protect, m.Type); }
+        pNtUnmapViewOfSection(CUR, p);
+    }
+    pNtClose(h);
+}
+
 static WCHAR dir[MAX_PATH * 2];
 static NTS create(const WCHAR *leaf, ACCESS_MASK access, ULONG disp, ULONG opts, HANDLE *h, IOSB *io)
 {
@@ -176,6 +219,49 @@ static void file(const char *id, const WCHAR *leaf, ACCESS_MASK access, ULONG di
     HANDLE h; IOSB io; NTS s = create(leaf, access, disp, opts, &h, &io);
     if (s) st(id, s);
     else { SAY(id, "%08lX info=%llx", (unsigned long)s, HEX(io.Information)); pNtClose(h); }
+}
+
+/* 映射一份没有正在运行的 exe（自己的副本）：第一次映射时谁改重定位；节的内容比 VirtualSize 长时，多出来的在不在内存里 */
+static void q_image_copy(void)
+{
+    char *self = (char *)GetModuleHandleW(NULL), *p = NULL; WCHAR me[MAX_PATH], path[MAX_PATH * 3]; HANDLE f, h = NULL; SIZE_T n = 0, size;
+    IMAGE_NT_HEADERS *nt = (IMAGE_NT_HEADERS *)(self + ((IMAGE_DOS_HEADER *)self)->e_lfanew), *nt2, disk;
+    IMAGE_SECTION_HEADER *sec = IMAGE_FIRST_SECTION(nt); DWORD got, room, tail = 0; NTS s; int i;
+
+    size = (nt->OptionalHeader.SizeOfImage + 0xfff) & ~(SIZE_T)0xfff;
+    GetModuleFileNameW(NULL, me, MAX_PATH);
+    swprintf(path, MAX_PATH * 3, L"%ls\\copy.exe", dir);
+    if (!CopyFileW(me, path, TRUE)) return;
+    f = CreateFileW(path, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, 0, NULL);
+    if (f == INVALID_HANDLE_VALUE) goto out;
+    SetFilePointer(f, ((IMAGE_DOS_HEADER *)self)->e_lfanew, NULL, FILE_BEGIN);
+    if (!ReadFile(f, &disk, sizeof(disk), &got, NULL) || got != sizeof(disk)) { CloseHandle(f); goto out; }
+    /* 找一节：文件里的内容比 VirtualSize 长，多出来的还在同一页。在多出来的地方写个记号 */
+    for (i = 0; i < nt->FileHeader.NumberOfSections && !tail; i++) {
+        room = 0x1000 - (sec[i].Misc.VirtualSize & 0xfff);
+        if (sec[i].SizeOfRawData < sec[i].Misc.VirtualSize + 4 || room < 4 || room == 0x1000) continue;
+        tail = sec[i].VirtualAddress + sec[i].Misc.VirtualSize;
+        SetFilePointer(f, sec[i].PointerToRawData + sec[i].Misc.VirtualSize, NULL, FILE_BEGIN);
+        WriteFile(f, "tail", 4, &got, NULL);
+    }
+    CloseHandle(f);
+    f = CreateFileW(path, GENERIC_READ | GENERIC_EXECUTE, FILE_SHARE_READ | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, 0, NULL);
+    if (f == INVALID_HANDLE_VALUE) goto out;
+    s = pNtCreateSection(&h, SECTION_MAP_READ | SECTION_MAP_EXECUTE | SECTION_QUERY, NULL, NULL, PAGE_EXECUTE_READ, SEC_IMAGE, f);
+    CloseHandle(f);
+    if (s) goto out;
+    s = pNtMapViewOfSection(h, CUR, (void **)&p, 0, 0, NULL, &n, 1, 0, PAGE_READONLY);
+    if (s >= 0 && p) {
+        nt2 = (IMAGE_NT_HEADERS *)(p + ((IMAGE_DOS_HEADER *)p)->e_lfanew);
+        SAY("NtMapViewOfSection/image_first_view", "%08lX moved=%d", (unsigned long)s, (ULONG_PTR)p != disk.OptionalHeader.ImageBase);
+        SAY("NtMapViewOfSection/image_first_view_header", "base=%s", where(nt2->OptionalHeader.ImageBase, p, self, disk.OptionalHeader.ImageBase, size));
+        SAY("NtMapViewOfSection/image_first_view_pointer", "points=%s", where(*(ULONG_PTR *)(p + ((char *)&anchor - self)), p, self, disk.OptionalHeader.ImageBase, size));
+        SAY("NtMapViewOfSection/image_tail_after_virtual_size", "found=%d kept=%d", tail != 0, tail && !memcmp(p + tail, "tail", 4));
+        pNtUnmapViewOfSection(CUR, p);
+    }
+    pNtClose(h);
+out:
+    DeleteFileW(path);
 }
 
 static void q_file(void)
@@ -283,8 +369,10 @@ static void q_info(void)
     st("NtQueryInformationProcess/bad_class", pNtQueryInformationProcess(CUR, 0x7fff, buf, 8, &need));
     st("NtQueryInformationProcess/bad_handle", pNtQueryInformationProcess((HANDLE)(ULONG_PTR)0x7ffffff0, 0, buf, 6 * sizeof(void *), &need));
 
+    /* 公开的 SYSTEM_BASIC_INFORMATION：24 字节保留、4 个指针保留，然后是处理器个数；保留的部分不看 */
     need = 0; s = pNtQuerySystemInformation(0, buf, sizeof(void *) == 8 ? 64 : 44, &need);
-    SAY("NtQuerySystemInformation/basic", "%08lX need=%lx page=%lx granularity=%lx", (unsigned long)s, need, ((ULONG *)buf)[2], ((ULONG *)buf)[6]);
+    { SYSTEM_INFO si; GetSystemInfo(&si);
+      SAY("NtQuerySystemInformation/basic", "%08lX need=%lx processors_match=%d", (unsigned long)s, need, buf[24 + 4 * sizeof(void *)] == (BYTE)si.dwNumberOfProcessors); }
     need = 0; s = pNtQuerySystemInformation(0, buf, 4, &need);
     SAY("NtQuerySystemInformation/basic_short", "%08lX need=%lx", (unsigned long)s, need);
     st("NtQuerySystemInformation/bad_class", pNtQuerySystemInformation(0x7fff, buf, 64, &need));
@@ -315,7 +403,7 @@ int main(void)
     GetTempPathW(MAX_PATH, tmp);
     swprintf(dir, MAX_PATH * 2, L"%lskeainie-answers-%lu", tmp, GetCurrentProcessId());
     if (!CreateDirectoryW(dir, NULL)) { fprintf(stderr, "建不了临时文件夹\n"); return 2; }
-    q_close(); q_memory(); q_section(); q_file(); q_registry(); q_info();
+    q_close(); q_memory(); q_section(); q_image(); q_image_copy(); q_file(); q_registry(); q_info();
     RemoveDirectoryW(dir);
     printf("END\tok\n");
     return 0;

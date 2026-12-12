@@ -1,0 +1,19 @@
+# 底座工作区的依赖检查，规矩和根目录的 deny.toml 一样；自己的 crate 是 LGPL，不发布，所以不用列进允许的许可证。
+[graph]
+all-features = true
+[licenses]
+allow = ["MIT", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "ISC", "Zlib", "Unicode-3.0"]
+confidence-threshold = 0.9
+# 现在一个第三方依赖都没有，允许的许可证自然都没用上，不提醒
+unused-allowed-license = "allow"
+[licenses.private]
+ignore = true
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+[advisories]
+yanked = "deny"
+[bans]
+wildcards = "deny"
+allow-wildcard-paths = true
+multiple-versions = "warn"

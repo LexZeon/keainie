@@ -1,0 +1,25 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# 底座（base/，单独的 Cargo 工作区，ADR 0119）的检查：fmt、clippy、test、deny。scripts/check.sh 和 CI 都会跑。
+set -euo pipefail
+cd "$(dirname "$0")/../base"
+# 不和主工作区共用编译结果文件夹，免得互相等锁
+export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$PWD/../target}/base"
+cargo fmt --all --check
+cargo clippy --all-targets --locked -- -D warnings
+cargo test --all --locked
+
+# 第 ① 关借用的 ntdll.dll：钉死来自哪个运行时版本和它的 sha256（ADR 0119 补充），对不上就停
+ntdll=$HOME/.keainie/runtimes/keainie-wine-cx26.3.0-k6/keainie-wine-cx26.3.0/lib/wine/x86_64-windows/ntdll.dll
+ntdll_sha256=f4abd1b6ecb12844c6691b058f3fb90896a616b9983ef3e136a399674033a41c
+if [ -f "$ntdll" ]; then
+    echo "$ntdll_sha256  $ntdll" | shasum -a 256 -c --quiet -
+    KEAINIE_BASE_NTDLL=$ntdll cargo test --all --locked -- --ignored
+else
+    echo "跳过用真 ntdll.dll 的测试：没装 keainie-wine-cx26.3.0-k6"
+fi
+if cargo deny --version >/dev/null 2>&1; then
+    cargo deny --locked check
+else
+    echo "跳过 cargo deny：没装（cargo install --locked cargo-deny@0.22.3）"
+fi

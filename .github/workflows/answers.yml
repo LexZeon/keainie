@@ -1,5 +1,5 @@
 # 标准答案机（B109）：在 GitHub 的真 Windows 上编译并运行 tools/nt-answers 的探针。
-# 结果和仓库里存的标准答案不一样就失败：要么是加了新题（把新结果放进 windows/），要么是微软改了行为。
+# 结果和仓库里存的标准答案不一样、或者答案文件不在，就失败：要么是加了新题（在分支上手动运行这个流程，看过以后把新结果放进 windows/），要么是微软改了行为。
 name: answers
 
 on:
@@ -40,6 +40,4 @@ jobs:
           diff first.tsv second.tsv
           grep -q '^END' first.tsv
       - name: 和仓库里的标准答案比
-        # 新加一个系统版本时还没有存过答案，先跑出来；存了以后每次都比
-        if: hashFiles(format('tools/nt-answers/windows/{0}.tsv', matrix.os)) != ''
         run: diff <(tr -d '\r' < "tools/nt-answers/windows/${{ matrix.os }}.tsv") first.tsv

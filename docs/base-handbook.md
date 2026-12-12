@@ -3,19 +3,22 @@
 每轮开头读这一页，结尾更新它。决定和理由在 [ADR 0119](adr/0119-own-base.md)。
 
 ## 现在在哪
-- **第 ① 关，还没写代码，两样工具齐了**：人流统计（B108，[nt-traffic.md](research/nt-traffic.md)）说清要写哪 34 种系统调用；
-  标准答案机（B109，[nt-answers.md](research/nt-answers.md)）已经有 21 种的题和真 Windows 的答案。
-- 记分牌（[ADR 0120](adr/0120-base-breadth-then-depth.md)、[ADR 0121](adr/0121-answers-from-real-windows.md)，一种调用的题全对才算 1 分）：
+- **第 ① 关，开始写代码了**：`base/crates/pe` 能读 exe、dll，摆成装进内存以后的样子，改好重定位，按名字查导出。
+  64 位、32 位的 exe 和 dll 都和链接器的结果逐字节相同，真的 ntdll.dll 也摆对了（[ADR 0122](adr/0122-map-image-like-real-windows.md)）。
+  **还只是在普通内存里摆好，没有真的执行过 Windows 代码**，所以分数还是 0。
+- 工具：人流统计（B108，[nt-traffic.md](research/nt-traffic.md)）说清要写哪 34 种系统调用；
+  标准答案机（B109，[nt-answers.md](research/nt-answers.md)）有 21 种的题和真 Windows 的答案。
+- 记分牌（[ADR 0120](adr/0120-base-breadth-then-depth.md)、[ADR 0121](adr/0121-answers-from-real-windows.md)、[ADR 0123](adr/0123-scoring-undocumented-calls-and-ratchet.md)，一种调用的题全对才算 1 分，满分最多 28）：
 
 | 谁 | 分数 | 对的题 |
 |---|---|---|
-| 自己的底座 | **0 / 21**（已写、未验证 0） | 0 / 117 |
-| k6（参照） | 13 / 21 | 101 / 117 |
+| 自己的底座 | **0 / 21**（已写、未验证 0） | 0 / 129 |
+| k6（参照） | 13 / 21 | 110 / 129 |
 
-- **下一步**：建 `base/`，先做第 ① 关里最小的一块：把一个自己编的 exe 和 ntdll.dll 按 PE 格式映射进内存并改好重定位，用测试核对。
-  动手前看 ADR 0119 的「建 `base/` 时要一起做的」。
-- 下一步的第一条命令：`cargo new --lib base/crates/pe`（先建 `base/Cargo.toml` 工作区，再把它加进 `scripts/check.sh` 和 CI）。
-- 节奏：已做 2 轮底座（B108、B109）。再做 1 轮底座，然后 1 轮主线（k7 验证）。
+- **下一步**：写一个 x86_64 的小程序（经 Rosetta 跑），把 `tests/fixture.c` 编出来的 dll 真的映射进内存，按节设好读、写、执行的权限，
+  再按 Windows 的调用约定调用它的 `add_one`，核对返回值。这是底座第一次执行 Windows 代码，还不需要 ntdll.dll。
+- 下一步的第一条命令：`rustup target add x86_64-apple-darwin`，然后 `cargo new --lib base/crates/host`。
+- 节奏：已做 3 轮底座（B108、B109、PE 装载）。**下一轮是主线：k7 验证（B94）**，之后再做 3 轮底座。
 
 ## 目标
 从零写出自己的 Windows 底座，把闲着的性能放出来。用户的原则：「短链原则不在短，在创造性的留出与释放性能。」
@@ -40,6 +43,8 @@
 | 这样写有什么代价 | `0x60` 那一格系统的 `localtime` 会用，Wine 把 `localtime` 换成了自己的。`0x30`、`0x58` 苹果在公开的源码里写明为 Windows 留空，但不是承诺；Go 的运行时也用 `0x30`，进程里不能有 Go 代码 | 参考 Wine；苹果公开的 libpthread、xnu 源码（ADR 0119 补充） |
 | 系统调用从 Windows 这边怎么进来 | ntdll.dll 里每个 Nt 函数把编号放进 eax，跳到 `__wine_syscall_dispatcher` 指向的地址；参数在 r10、rdx、r8、r9 和栈上。编号的高位选表（0 是 ntdll，1 是 win32u），低 12 位是表里的序号。k6 的 ntdll 在返回后依赖 `gs:0x30` 仍然指着 TEB | 参考 Wine：`unix/signal_x86_64.c` |
 | 过一次桥有多贵（k6） | 程序调用自己的函数 2 纳秒，调用系统 DLL 里的小函数 2～3 纳秒，一次最便宜的系统调用（等一个已经好了的事件）约 86 纳秒，两个线程用事件叫醒对方一个来回约 4.6 微秒，问一次 wineserver 约 8～10 微秒 | 实测：[nt-traffic.md](research/nt-traffic.md)、[mach9-compare.md](research/mach9-compare.md) |
+| 第一次映射 exe、dll 时谁改重定位 | 真 Windows 由系统改好，返回成功，文件头的 ImageBase 也改；同一个映像的第二份视图不再改，返回 40000003。Wine 留给 ntdll.dll 改 | 实测：[nt-answers.md](research/nt-answers.md) 的 `image_*` 题 |
+| 34 种里哪些没有公开文档 | 6 种：NtGetNlsSectionPtr、NtInitializeNlsFiles、NtGetNextThread、NtContinue、NtQueryDefaultLocale、NtSetDefaultLocale。照借来的 ntdll.dll 的约定写，不算分 | 文档网站查不到页面（ADR 0123） |
 | 第一条 Windows 指令之前要备好什么 | 第一个 TEB 和 PEB、共享数据页、进程参数（命令行、环境变量、标准输入输出）、主程序和 ntdll.dll 的映像、线程栈、API 集合表 | 参考 Wine：`start_main_thread` |
 
 ## 困难地图

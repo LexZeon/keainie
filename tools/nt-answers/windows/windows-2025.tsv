@@ -52,6 +52,18 @@ NtMapViewOfSection/too_big	C000001F
 NtMapViewOfSection/bad_inherit	C000000D
 NtMapViewOfSection/write_view_of_readonly	C000004E
 NtMapViewOfSection/closed_section	C0000008
+NtMapViewOfSection/running_image	header_base_here=1 pointer_here=1
+NtCreateSection/image	00000000
+NtMapViewOfSection/image_second_view	40000003 size_ok=1 align64k=1
+NtMapViewOfSection/image_second_view_header	base=first
+NtMapViewOfSection/image_second_view_pointer	points=first
+NtQueryVirtualMemory/image_header	size=1000 aprot=80 state=1000 prot=2 type=1000000
+NtQueryVirtualMemory/image_code	aprot=80 state=1000 prot=20 type=1000000
+NtQueryVirtualMemory/image_data	aprot=80 state=1000 prot=8 type=1000000
+NtMapViewOfSection/image_first_view	00000000 moved=1
+NtMapViewOfSection/image_first_view_header	base=here
+NtMapViewOfSection/image_first_view_pointer	points=here
+NtMapViewOfSection/image_tail_after_virtual_size	found=1 kept=1
 NtCreateFile/open_missing	C0000034
 NtCreateFile/create	00000000 info=2
 NtCreateFile/create_again	C0000035
@@ -106,7 +118,7 @@ NtQueryInformationProcess/basic_short	C0000004
 NtQueryInformationProcess/basic_long	C0000004
 NtQueryInformationProcess/bad_class	C0000003
 NtQueryInformationProcess/bad_handle	C0000008
-NtQuerySystemInformation/basic	00000000 need=40 page=1000 granularity=10000
+NtQuerySystemInformation/basic	00000000 need=40 processors_match=1
 NtQuerySystemInformation/basic_short	C0000004 need=40
 NtQuerySystemInformation/bad_class	C0000003
 NtQueryInformationToken/user_no_buffer	C0000023 needs_more=1

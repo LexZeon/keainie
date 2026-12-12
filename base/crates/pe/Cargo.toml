@@ -1,0 +1,9 @@
+[package]
+name = "base-pe"
+description = "读 Windows 的 exe、dll，摆成装进内存以后的样子"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish.workspace = true
