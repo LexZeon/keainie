@@ -36,7 +36,9 @@
 | 在查什么 | 到哪一步 | 记录 |
 |---|---|---|
 | 短链：缩短游戏到硬件之间的路 | 三个实验的假设和停止条件写好了，还没开始测 | [short-chain.md](short-chain.md)、[ADR 0117](../adr/0117-short-chain-long-line.md) |
-| Rosetta 停止支持以后怎么办 | 原生 ARM64 的 Wine 已经有了，卡在苹果签发的授权 | [post-rosetta.md](post-rosetta.md)、[ADR 0014](../adr/0014-post-rosetta-strategy.md) |
+| 中文输入 | 能打中文，按键不漏；很多程序的候选窗口会跑到屏幕左上角，原因查清，补丁还没写 | [ime.md](ime.md) |
+| 整套对比 k6 和原生 ARM64 的 Mach9 | 判断标准写好了，还没测 | [mach9-compare.md](mach9-compare.md) |
+| Rosetta 停止支持以后怎么办 | 原生 ARM64 的 Wine 已经有人发布；签名授权要付费开发者账号，由用户决定 | [post-rosetta.md](post-rosetta.md)、[ADR 0014](../adr/0014-post-rosetta-strategy.md) |
 | macOS 上有哪些现成的 Wine 构建 | 调研记录 | [wine-macos-builds.md](wine-macos-builds.md) |
 
 ## 每一页怎么写
