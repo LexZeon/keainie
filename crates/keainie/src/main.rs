@@ -483,13 +483,19 @@ fn real_main() -> Result<ExitCode> {
         }
         ["run", name, program, rest @ ..] => {
             let all: Vec<&str> = rest.iter().chain(&passthrough).copied().collect();
-            run_program(&home, name, &absolute_program(&std::env::current_dir()?, program), &all, events)?;
+            run_program(
+                &home,
+                name,
+                &absolute_program(std::env::current_dir().ok().as_deref(), program),
+                &all,
+                events,
+            )?;
             Ok(ExitCode::SUCCESS)
         }
         ["launcher", "create", env, program, rest @ ..] => {
             let name = Options::parse(rest, &["--name"], &[])?.value("--name");
             let keainie = std::env::current_exe()?.canonicalize()?;
-            let program = absolute_program(&std::env::current_dir()?, program);
+            let program = absolute_program(std::env::current_dir().ok().as_deref(), program);
             let l =
                 launcher::create(&home, &launcher::dir()?, &launcher::Target::program(env, &program), name, &keainie)?;
             if json {
@@ -1284,12 +1290,10 @@ fn program_dir(prefix: &std::path::Path, program: &str) -> Option<std::path::Pat
 
 /// 用户给的程序是相对 `cwd` 的 Mac 路径（`下载/安装.exe`、`./x.exe`）时换成完整路径：启动时当前目录会换成程序所在的文件夹，
 /// 相对路径就找不到了。不带 `/` 的名字（`notepad.exe`）是 Windows 里的程序，和 shell 一样不在当前文件夹里找。
-fn absolute_program(cwd: &std::path::Path, program: &str) -> String {
-    let path = cwd.join(program);
-    match path.to_str() {
-        Some(p) if program.contains('/') && path.is_file() => p.to_string(),
-        _ => program.to_string(),
-    }
+/// `cwd` 为 None（终端所在的文件夹被删了）时原样返回。
+fn absolute_program(cwd: Option<&std::path::Path>, program: &str) -> String {
+    let path = cwd.filter(|_| program.contains('/')).map(|d| d.join(program)).filter(|p| p.is_file());
+    path.as_deref().and_then(std::path::Path::to_str).unwrap_or(program).to_string()
 }
 
 fn run_log(home: &Home, name: &str, millis: u128, pid: u32) -> std::path::PathBuf {
@@ -1544,13 +1548,14 @@ mod tests {
         std::fs::create_dir_all(tmp.join("下载")).unwrap();
         std::fs::write(tmp.join("下载/a b.exe"), b"MZ").unwrap();
         std::fs::write(tmp.join("notepad.exe"), b"MZ").unwrap();
-        let abs = |p: &str| absolute_program(&tmp, p);
+        let abs = |p: &str| absolute_program(Some(&tmp), p);
         assert_eq!(abs("下载/a b.exe"), tmp.join("下载/a b.exe").to_str().unwrap());
         assert_eq!(abs("./notepad.exe"), tmp.join("./notepad.exe").to_str().unwrap());
         // 不带 / 的名字是 Windows 里的程序，不拿当前文件夹里碰巧同名的文件顶替；其余原样交给 Wine
         for p in ["notepad.exe", "notepad", "C:/x.exe", "C:\\x.exe", "没有/x.exe", "/no/such.exe", "下载/"] {
             assert_eq!(abs(p), p);
         }
+        assert_eq!(absolute_program(None, "下载/a b.exe"), "下载/a b.exe");
         let _ = std::fs::remove_dir_all(&tmp);
     }
 
