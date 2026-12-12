@@ -115,11 +115,13 @@ main() {
     # 5. 构建、装到「应用程序」（在源码目录里构建，rustup 才会用 rust-toolchain.toml 里钉死的版本）
     say "构建 Keainie.app（第一次要几分钟）"
     cd "$src"
-    sh scripts/build-app.sh --install
-    app=/Applications/Keainie.app
-    [ -x "$app/Contents/Helpers/keainie" ] || app="$HOME/Applications/Keainie.app"
+    # 装在哪由 build-app.sh 告诉我们：/Applications 和 ~/Applications 都有副本时不能自己猜（顾问 issue #2，B90）
+    installed=$(mktemp "${TMPDIR:-/tmp}/keainie-installed.XXXXXX")
+    KEAINIE_INSTALLED_TO="$installed" sh scripts/build-app.sh --install
+    app=$(cat "$installed")
+    rm -f "$installed"
     keainie="$app/Contents/Helpers/keainie"
-    [ -x "$keainie" ] || die "没找到装好的 Keainie.app"
+    [ -n "$app" ] && [ -x "$keainie" ] || die "没找到装好的 Keainie.app"
 
     # 已有的启动器换成新装的 keainie、带上新功能（按住 Option 双击先看启动设置，ADR 0077）
     "$keainie" launcher update >/dev/null 2>&1 || true

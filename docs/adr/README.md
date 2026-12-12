@@ -102,3 +102,4 @@
 | [0096](0096-b62-neutral-runtime-labels.md) | B62：补丁 0009 去掉用户看得见的 CrossOver、CodeWeavers 字样（k7 起）；Mac 进程名不带「Windows」；更正 ADR 0091 的残留清单（`wine --version` 里其实没有） | 已采纳 |
 | [0097](0097-b80b-whole-desktop-deferred.md) | B80b（整块 Windows 桌面放进一个 Mac 窗口）暂缓：Mac 驱动要跨进程画进同一窗口，估计改 1300～2800 行；T-016 的开关不合并 | 已采纳 |
 | [0098](0098-advisor-release-review.md) | 顾问 issue #2 六点：三点已被 Codex 修好；诊断报告改成只显示名单里完整名字的变量值；App 更新、兼容性表记进 BACKLOG | 已采纳 |
+| [0099](0099-recoverable-app-install.md) | 装 Keainie.app 先复制到临时位置、核对后再换，失败时原来那份留着；install.sh 用 build-app.sh 告诉它的安装位置 | 已采纳 |

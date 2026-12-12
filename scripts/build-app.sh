@@ -45,11 +45,6 @@ sign "$app/Contents/Helpers/keainie"
 sign "$app"
 echo "已构建 ${app}（版本 ${version}）"
 
-# 是不是 Keainie 自己的应用包（只删自己的旧副本）
-is_keainie() {
-    [ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$1/Contents/Info.plist" 2>/dev/null)" = io.github.lexzeon.keainie ]
-}
-
 if [ "${1:-}" = --install ]; then
     if [ -w /Applications ]; then
         dest=/Applications/Keainie.app
@@ -57,37 +52,15 @@ if [ "${1:-}" = --install ]; then
     else
         dest="$HOME/Applications/Keainie.app"
         other=/Applications/Keainie.app
-        mkdir -p "$HOME/Applications"
     fi
-    if [ -e "$dest" ] && ! is_keainie "$dest"; then
-        echo "错误：$dest 已经存在，但不是 Keainie，没有动它" >&2
-        exit 1
-    fi
-    # 正在运行的 Keainie（窗口、或者启动器用着里面的 keainie）不强行退出：退出 Keainie.app 可能连带关掉它开着的游戏。
-    # 先删再复制，文件都是新的，正在跑的那份照常跑到退出为止，下次打开就是新版本（顾问审查 649f884，ADR 0076 第 7 条实测）
-    running=
-    if pgrep -f "$dest/Contents/" >/dev/null 2>&1; then
-        running=yes
-    fi
-    rm -rf "${dest:?}"
-    cp -R "$app" "$dest"
-    register -f "$dest"
-    # 另一处的旧副本（以前装在 ~/Applications）删掉；删不掉（比如没权限）就只提醒
-    if [ -e "$other" ] && is_keainie "$other"; then
-        register -u "$other"
-        if rm -rf "${other:?}"; then
-            echo "删掉了旧的 $other"
-        else
-            echo "提醒：旧的 $other 删不掉，可以在访达里手动移到废纸篓" >&2
-        fi
+    # 先复制到同一个文件夹里的临时位置、核对完整再换上；失败时原来那份原样留着（B90，ADR 0099）。
+    # 另一处的旧副本（以前装在 ~/Applications）也由它删，删不掉只提醒
+    sh "$root/scripts/install-app.sh" "$app" "$dest" "$other"
+    # 装在哪告诉 install.sh（它给了 KEAINIE_INSTALLED_TO 时），不让它自己猜：另一处有删不掉的旧副本时会猜错
+    if [ -n "${KEAINIE_INSTALLED_TO:-}" ]; then
+        printf '%s\n' "$dest" >"$KEAINIE_INSTALLED_TO"
     fi
     # target 里的那份不再登记，免得「打开方式」里出现两个 Keainie（换过 CARGO_TARGET_DIR 时，默认 target 里以前构建的也注销）
     register -u "$app"
     register -u "$root/target/Keainie.app"
-    # 访达和程序坞重新读图标
-    touch "$dest"
-    echo "已安装到 $dest"
-    if [ -n "$running" ]; then
-        echo "提醒：Keainie 正开着，它会照常运行到你退出为止；下次打开就是新版本"
-    fi
 fi
