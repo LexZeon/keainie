@@ -119,7 +119,12 @@ echo "== $lib"
 lipo -archs "$lib"
 otool -L "$lib"
 if otool -L "$lib" | grep -q -e /opt/homebrew -e /usr/local; then
-    die "$lib 依赖 Homebrew 的库，换台 Mac 就用不了"
+    # native 这份只是为了装上 mesa_clc 这些构建工具（mesa_clc 要 SPIRV-Tools，驱动也跟着链上 Homebrew 的），不拿去用；
+    # 要用的 x86_64 那份不许依赖 Homebrew（ADR 0110）
+    if [ "$mode" = x86_64 ]; then
+        die "$lib 依赖 Homebrew 的库，换台 Mac 就用不了"
+    fi
+    echo "提醒：native 这份依赖 Homebrew 的库，只当构建工具用，不拿去分发"
 fi
 find "$out" -name '*kosmickrisp*.json' -exec sh -c 'echo "== $1"; cat "$1"' _ {} \;
 echo "KosmicKrisp（Mesa ${MESA_VERSION}，${mode}）构建好了：${lib}"
