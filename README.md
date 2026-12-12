@@ -55,8 +55,13 @@ curl -fsSL https://raw.githubusercontent.com/LexZeon/keainie/main/scripts/instal
 ## 进度
 
 早期开发中。现在已经能装好 Wine、建隔离环境、运行 64 位和 32 位的 Windows 程序（有窗口）。
-D3D11 通过 DXMT 走 Metal 已经在本机跑通：默认安装的就是 Keainie 自建的 Wine（预编译版），装好 DXMT 组件即可，
-**还没有拿真实游戏测过**。
+D3D11 通过 DXMT 走 Metal 已经在本机跑通：默认安装的就是 Keainie 自建的 Wine（预编译版），装好 DXMT 组件即可。
+
+真实程序（都只在一台 M2 Max 上测过，每一次实测的机器、运行时、日期见[兼容性表](docs/compat.md)）：
+
+- Windows 版 Steam：能登录、装游戏，从 Mac 上的启动器开游戏。
+- Counter-Strike 2：进到了主菜单；还没有一局完整玩下来的记录，联网对战带反作弊，不测。
+- 绝区零：画面出来了，约 6 秒后反作弊驱动加载失败、闪退，**现在玩不了**（不做绕过）。
 
 | 功能 | 状态 |
 |---|---|
