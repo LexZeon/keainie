@@ -174,3 +174,4 @@
 | 2026-12-11 | B91（顾问 issue #2 P2）：新建兼容性表 docs/compat.md（11 行：Steam 能持续用、CS2 主菜单、HoYoPlay 启动器、绝区零首帧后被反作弊挡住，另有 7 个探针），首页「进度」从它摘要，不再说没测过真实游戏；新测试检查表格式 | [ADR 0101](docs/adr/0101-compat-table.md) |
 | 2026-12-11 | B63：Keainie.app 的说明窗口、错误提示、失败的输出窗口里都能「生成诊断报告…」，在访达里选中报告并说明怎么附到 issue，不用开终端。新 Swift 测试 10 项；按钮外观等用户看。顺带：我测输出格式时误在 ~/.keainie/diagnose 生成了一份报告，已删 | [ADR 0102](docs/adr/0102-app-diagnose-button.md) |
 | 2026-12-11 | B60：在访达里双击安装包，装好后自动在「应用程序/Keainie」里建启动器并提示在哪（以前只有命令行加 --create-launcher 才建）。核对 BACKLOG：.iso、压缩包、env share 都已做，B61b 只剩 open --with。真实安装包从访达走一遍等重装 Keainie.app | [ADR 0103](docs/adr/0103-installer-launcher-from-app.md) |
+| 2026-12-11 | App 的 5 个 Swift 测试以前 CI 不跑，现在由 scripts/test-swift.sh 逐个编译运行并进了 CI（没登记的测试文件报错）。B48（DXMT 环境里的 D3D12）往后排：MoltenVK 只到功能级别 11_0，等 B92 | [ADR 0104](docs/adr/0104-swift-tests-in-ci.md) |
