@@ -185,8 +185,24 @@ pub fn scan(prefix: &Path) -> Scan {
             }
         }
     }
+    // 移库时两个库可能同时有同一游戏。保留主库优先的扫描顺序和两份清单的提示。
+    s.games.sort_by_key(|g| g.appid);
+    s.games.dedup_by(|later, first| {
+        if later.appid != first.appid {
+            return false;
+        }
+        for (kept, extra) in
+            [(&mut first.anti_cheat, &later.anti_cheat), (&mut first.anti_cheat_remind, &later.anti_cheat_remind)]
+        {
+            for note in extra {
+                if !kept.contains(note) {
+                    kept.push(note);
+                }
+            }
+        }
+        true
+    });
     s.games.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()).then(a.appid.cmp(&b.appid)));
-    s.games.dedup_by_key(|g| g.appid);
     let installed: BTreeSet<u32> = s.games.iter().map(|g| g.appid).collect();
     s.busy.retain(|id| !installed.contains(id));
     s
@@ -561,6 +577,23 @@ mod tests {
             &["Shooter.exe", "EasyAntiCheat/EasyAntiCheat_Setup.exe"],
         );
         (home, prefix)
+    }
+
+    #[test]
+    fn moved_game_with_a_second_display_name_has_one_launcher() {
+        let root = std::env::temp_dir().join(format!("keainie-steam-move-{}", std::process::id()));
+        let (home, prefix) = fake(&root);
+        let secondary = root.join("lib2/steamapps");
+        std::fs::create_dir_all(secondary.join("common/Moved Game")).unwrap();
+        std::fs::write(secondary.join("appmanifest_70.acf"), acf(70, "Z Example", "Moved Game", 4)).unwrap();
+        let games = installed(&prefix);
+        let entries: Vec<_> = games.iter().filter(|game| game.appid == 70).collect();
+        let folder = root.join("apps");
+        let preview = sync(&home, "st", &folder, Path::new("/test/keainie"), true, false).unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].name, "Half-Life: Source");
+        assert_eq!(preview.created.iter().filter(|item| item.appid == 70).count(), 1);
     }
 
     #[test]
