@@ -2,7 +2,7 @@
 // 每个立方体一次绘制调用，测真实引擎走 D3D11（或其他后端）时的帧率和每帧 CPU 时间。
 //
 // 用法：bgfx-bench.exe <d3d11|d3d12|vulkan|opengl> <window|offscreen> [秒数=5] [N=40] [宽=1280] [高=720]
-//   window：画到窗口并呈现（受 macOS 窗口出图上限约 120 fps 影响，见 docs/research/graphics-m2.md）
+//   window：画到窗口并呈现（不在前台时受 macOS 出图上限 120 fps 影响，ADR 0118，见 docs/research/graphics-m2.md）
 //   offscreen：不建交换链，画到离屏帧缓冲，不受呈现上限影响
 // 画面是否正确由 tools/d3d11-probe 的像素读回检查；这里核对后端类型和每帧的绘制调用数。
 // 着色器从 exe 旁边的 shaders/<dxbc|spirv|glsl>/ 读取（build.sh 从 bgfx 仓库复制过来）。

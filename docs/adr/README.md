@@ -33,7 +33,7 @@
 | [0027](0027-gstreamer-component.md) | 音视频解码：GStreamer 官方 macOS 包做成组件，解开不安装（不要密码） | 已采纳 |
 | [0028](0028-download-cache.md) | 下载缓存：装好就删下载包，另加 cache clean | 已采纳 |
 | [0029](0029-plain-wineboot-init.md) | 新环境用不带参数的 wineboot 初始化，不再等会话结束 | 已采纳 |
-| [0030](0030-present-cap-is-macos.md) | 出图 120 fps 上限归为 macOS 的限制，Keainie 不做绕过 | 已采纳 |
+| [0030](0030-present-cap-is-macos.md) | 出图 120 fps 上限归为 macOS 的限制，Keainie 不做绕过 | 结论被 0118 更正 |
 | [0031](0031-ci-smoke.md) | CI 冒烟测试：测用户实际拿到的默认运行时 | 已采纳 |
 | [0032](0032-steam-feasibility.md) | M3 先从 Steam 开始，不等顾问；登录窗口全黑列为下一项 | 已采纳 |
 | [0033](0033-retina-dpi.md) | 新环境的 DPI 跟着 Retina 设成 192；旧环境不自动改 | 已采纳 |
@@ -121,3 +121,4 @@
 | [0115](0115-k6-default-runtime.md) | Keainie Wine k6 设为默认运行时：帧率和 k5 的差别在波动以内（B72） | 已采用 |
 | [0116](0116-order-after-k6.md) | k6 之后的顺序：k7、中文输入和语音、Chromium 启动器，然后主攻 DXMT 的 D3D12 | 已采用 |
 | [0117](0117-short-chain-long-line.md) | 新开「短链」长线：缩短游戏到硬件之间的路，第一阶段只测量，数据出来由用户决定 | 已采用 |
+| [0118](0118-present-cap-only-in-background.md) | 出图 120 fps 上限只对不在前台的窗口有效，前台的游戏不受限，更正 ADR 0030 | 已采用 |

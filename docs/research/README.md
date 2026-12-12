@@ -13,7 +13,6 @@
 | 调 MoltenVK 的设置给 D3D12 提速 | 只有关参数缓冲快约 6%，但描述符上限缩到 128，真实游戏会出问题，没用 | [d3d12.md](d3d12.md)、[ADR 0112](../adr/0112-moltenvk-settings-unchanged.md) |
 | D3D12 走 Wine 自带的 vkd3d | 简单程序能跑；功能级别只到 11_0，绘制吞吐是 D3D11 的 1/4～1/5。接着试 DXMT 的 D3D12（B97） | [d3d12.md](d3d12.md)、[ADR 0042](../adr/0042-d3d12-via-vkd3d-moltenvk.md) |
 | 默认告诉程序「支持 AVX」 | Rosetta 下更慢：.NET 标量浮点慢 44%，x264 编码也慢。默认改成不声明，要的程序自己开 | [rosetta-avx.md](rosetta-avx.md)、[ADR 0026](../adr/0026-avx-off-by-default.md) |
-| 突破窗口出图 120 fps | 原生 Metal 程序也一样，是 macOS 合成器的限制，不绕 | [graphics-m2.md](graphics-m2.md)、[ADR 0030](../adr/0030-present-cap-is-macos.md) |
 | 整块 Windows 桌面放进一个 Mac 窗口 | Mac 驱动没实现，要跨进程画进同一个窗口，估计改 1300～2800 行，暂缓 | [shell.md](shell.md)、[ADR 0097](../adr/0097-b80b-whole-desktop-deferred.md) |
 | 用 QEMU 虚拟机当主线 | 虚拟机里仍然要微软的 Windows 许可证，改成可选项 | [qemu-hvf-m2.md](qemu-hvf-m2.md)、[ADR 0001](../adr/0001-compat-layer-main-line.md) |
 
@@ -22,6 +21,7 @@
 | 试了什么 | 结果 | 记录 |
 |---|---|---|
 | D3D10/11 走 DXMT 直接到 Metal | 现在的默认图形后端 | [graphics-m2.md](graphics-m2.md)、[bgfx-d3d11.md](bgfx-d3d11.md) |
+| 窗口出图只有 120 fps | 起先误以为是 macOS 对所有窗口的限制；其实只限不在前台的窗口，玩的时候不受影响，不用改 | [graphics-m2.md](graphics-m2.md)、[ADR 0118](../adr/0118-present-cap-only-in-background.md) |
 | 窗口里帧率减半 | 查到是 DXMT 把「帧延迟 0」原样当 0 用，补丁已修（55.6 → 99 fps） | [bgfx-d3d11.md](bgfx-d3d11.md)、[ADR 0018](../adr/0018-build-dxmt-in-ci.md) |
 | Wine 的 32 位部分改用 SSE 做浮点 | 老游戏常用的 d3dx9 矩阵运算快几百倍 | [x87-rosetta.md](x87-rosetta.md)、[ADR 0023](../adr/0023-wine-i386-sse-math.md) |
 | 担心上一项会让老游戏因为栈没对齐而崩溃 | 扫了 702 个 32 位模块，又实际调用过：没有问题 | [stack-alignment.md](stack-alignment.md) |
