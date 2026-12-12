@@ -115,3 +115,4 @@
 | [0109](0109-app-open-with.md) | Keainie.app 欢迎窗口加「用 Windows 程序打开文件…」：先选文件再选程序，预览、确认后运行；顺带修两个偶尔失败的锁测试 | 已采纳 |
 | [0110](0110-build-kosmickrisp.md) | 从 Mesa 官方源码构建 KosmicKrisp：原生编 mesa_clc，再交叉编 Rosetta 下的 Wine 用的 x86_64 驱动（B92 第一步，CI 只出产物） | 已采用 |
 | [0111](0111-kosmickrisp-not-yet.md) | KosmicKrisp 26.3.1 实测：比 MoltenVK 慢（D3D12 慢 31%～67%），功能级别还是 11_0，先不换，Mesa 新大版本再测（B92 第二步） | 已采用 |
+| [0112](0112-moltenvk-settings-unchanged.md) | MoltenVK 的设置不改默认：关参数缓冲 D3D12 快约 6%，但描述符上限缩到 128，真实游戏会出问题（B49 第一步） | 已采用 |
