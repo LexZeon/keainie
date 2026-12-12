@@ -28,7 +28,7 @@ rm -rf "${app:?}"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Helpers" "$app/Contents/Resources"
 xcrun swiftc -O -swift-version 5 -target arm64-apple-macos15 \
     -o "$app/Contents/MacOS/Keainie" "$root/apps/macos/main.swift" "$root/apps/macos/LauncherScale.swift" \
-    "$root/apps/macos/ProgressText.swift" "$root/apps/macos/SettingsChoice.swift"
+    "$root/apps/macos/ProgressText.swift" "$root/apps/macos/SettingsChoice.swift" "$root/apps/macos/DiagnoseReport.swift"
 # 图标：先画成 iconset，再打包成 icns
 icon_work="$target/keainie-icon"
 rm -rf "${icon_work:?}"

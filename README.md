@@ -46,7 +46,8 @@ curl -fsSL https://raw.githubusercontent.com/LexZeon/keainie/main/scripts/instal
 ## 帮助和参与
 
 - 用着有问题、有建议：[开一个 issue](https://github.com/LexZeon/keainie/issues)，写清楚是哪个程序。
-  先在终端运行 `keainie diagnose`，把它生成的诊断文件拖进 issue：里面有 Mac 型号、系统版本、设置和最近的日志，
+  先生成诊断报告：打开「应用程序」里的 Keainie 点「生成诊断报告…」（程序没能正常结束时，那个窗口底部也有这个按钮），
+  或者在终端运行 `keainie diagnose`，把生成的诊断文件拖进 issue：里面有 Mac 型号、系统版本、设置和最近的日志，
   用户名、电脑名、邮箱、Steam 账号已经抹掉了，发之前自己再看一遍。
 - 有 M3 以后的芯片：Keainie 现在只在 M2 Max 上实测过，请帮忙跑一下硬件测试（见下面的[帮忙测别的芯片](#帮忙测别的芯片)），
   一起适配新芯片（[docs/m3-plus.md](docs/m3-plus.md) 是给 M3 以后芯片的开发手册）。

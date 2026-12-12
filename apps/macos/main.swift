@@ -221,11 +221,29 @@ final class Job: NSObject, NSWindowDelegate {
         text.autoresizingMask = [.width]
         text.textContainerInset = NSSize(width: 8, height: 8)
         scroll.documentView = text
-        window.contentView = scroll
+        let container = NSView(frame: window.contentView!.bounds)
+        container.addSubview(scroll)
+        window.contentView = container
+        self.scroll = scroll
         super.init()
         window.delegate = self
         window.center()
         // 程序、环境和提醒由 keainie open 自己打印
+    }
+
+    private var scroll: NSScrollView?
+
+    /// 失败了：底部加一个「生成诊断报告…」按钮，开 issue 不用开终端（B63）
+    func showDiagnoseButton() {
+        guard let container = window.contentView, let scroll, scroll.frame.minY == 0 else { return }
+        let bar: CGFloat = 44
+        scroll.frame = NSRect(x: 0, y: bar, width: container.bounds.width, height: container.bounds.height - bar)
+        let b = NSButton(title: "生成诊断报告…", target: app, action: #selector(AppDelegate.makeDiagnose))
+        b.bezelStyle = .rounded
+        b.sizeToFit()
+        b.frame.origin = NSPoint(x: container.bounds.width - b.frame.width - 12, y: 8)
+        b.autoresizingMask = [.minXMargin, .maxYMargin]
+        container.addSubview(b)
     }
 
     func append(_ s: String) {
@@ -308,6 +326,8 @@ final class Job: NSObject, NSWindowDelegate {
         } else {
             failed = true
             append("\n没有正常结束（退出码 \(status)）。上面是 keainie 的输出，日志的位置也在里面。\n")
+            append("要报告这个问题：点下面的「生成诊断报告…」，开 issue 时把报告附上。\n")
+            showDiagnoseButton()
             window.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
             NSSound.beep()
@@ -603,7 +623,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func decide(_ url: URL, _ r: (Int32, String, String)) {
         let name = url.lastPathComponent
         guard r.0 == 0, let plan = (try? JSONSerialization.jsonObject(with: Data(r.1.utf8))) as? [String: Any] else {
-            alert("没法打开「\(name)」", cleanError(r.2.isEmpty ? r.1 : r.2))
+            alert("没法打开「\(name)」", cleanError(r.2.isEmpty ? r.1 : r.2), offerDiagnose: true)
             checkQuit()
             return
         }
@@ -745,20 +765,64 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
     }
 
-    func alert(_ title: String, _ detail: String) {
+    /// offerDiagnose：出错的提示多一个「生成诊断报告…」按钮（B63）
+    func alert(_ title: String, _ detail: String, offerDiagnose: Bool = false) {
         let a = NSAlert()
         a.messageText = title
         a.informativeText = detail
         a.alertStyle = .warning
+        a.addButton(withTitle: "好")
+        if offerDiagnose {
+            a.addButton(withTitle: "生成诊断报告…")
+        }
         NSApp.activate(ignoringOtherApps: true)
-        a.runModal()
+        if a.runModal() == .alertSecondButtonReturn {
+            makeDiagnose()
+        }
+    }
+
+    // MARK: 诊断报告（B63）
+
+    var diagnosing = false
+
+    /// 在后台跑 `keainie diagnose --json`，写好后在访达里选中报告，说明怎么附到 issue。
+    @objc func makeDiagnose() {
+        guard !diagnosing else { return }
+        diagnosing = true
+        pending += 1
+        DispatchQueue.global().async {
+            let r = runCLI(["diagnose", "--json"])
+            DispatchQueue.main.async {
+                self.diagnosing = false
+                self.pending -= 1
+                self.diagnoseDone(r)
+                self.checkQuit()
+            }
+        }
+    }
+
+    func diagnoseDone(_ r: (Int32, String, String)) {
+        guard r.0 == 0, let report = DiagnoseReport(json: r.1) else {
+            alert("诊断报告没生成", cleanError(r.2.isEmpty ? r.1 : r.2))
+            return
+        }
+        NSWorkspace.shared.activateFileViewerSelecting([report.file])
+        let a = NSAlert()
+        a.messageText = "诊断报告写好了"
+        a.informativeText = report.advice
+        a.addButton(withTitle: "去开 issue")
+        a.addButton(withTitle: "好")
+        NSApp.activate(ignoringOtherApps: true)
+        if a.runModal() == .alertFirstButtonReturn {
+            NSWorkspace.shared.open(DiagnoseReport.issueURL)
+        }
     }
 
     // MARK: 说明窗口
 
     func showWelcome() {
         let w = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 480, height: 270), styleMask: [.titled, .closable],
+            contentRect: NSRect(x: 0, y: 0, width: 540, height: 270), styleMask: [.titled, .closable],
             backing: .buffered, defer: false)
         w.title = "Keainie"
         w.isReleasedWhenClosed = false
@@ -775,7 +839,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             s += "现在双击 exe 用的是：\(name)。点「让 Keainie 打开 exe」改成 Keainie（系统可能会请你确认）。"
         }
         label.stringValue = s
-        label.frame = NSRect(x: 20, y: 70, width: 440, height: 180)
+        label.frame = NSRect(x: 20, y: 70, width: 500, height: 180)
         let pick = NSButton(title: "选择程序…", target: self, action: #selector(pickFile))
         pick.frame = NSRect(x: 20, y: 20, width: 140, height: 32)
         pick.keyEquivalent = "\r"
@@ -786,6 +850,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             def.frame = NSRect(x: 170, y: 20, width: 190, height: 32)
             w.contentView!.addSubview(def)
         }
+        // 用着有问题：生成诊断报告附到 issue 上，不用开终端（B63）
+        let diag = NSButton(title: "生成诊断报告…", target: self, action: #selector(makeDiagnose))
+        diag.frame = NSRect(x: 370, y: 20, width: 150, height: 32)
+        w.contentView!.addSubview(diag)
         w.delegate = self
         w.center()
         w.makeKeyAndOrderFront(nil)

@@ -105,3 +105,4 @@
 | [0099](0099-recoverable-app-install.md) | 装 Keainie.app 先复制到临时位置、核对后再换，失败时原来那份留着；install.sh 用 build-app.sh 告诉它的安装位置 | 已采纳 |
 | [0100](0100-moltenvk-deprecated-kosmickrisp.md) | MoltenVK 已被 Khronos 弃用、接班的是 KosmicKrisp（macOS 26 起、苹果芯片原生）；现在不换，x86_64 构建和对比排进 B92 | 已采纳 |
 | [0101](0101-compat-table.md) | 兼容性表 docs/compat.md：一次实测一行，写清机器、运行时、日期、走到哪一步；首页摘要从它来 | 已采纳 |
+| [0102](0102-app-diagnose-button.md) | Keainie.app 的说明窗口、错误提示和失败的输出窗口里都能「生成诊断报告…」，在访达里选中报告、说明怎么附到 issue | 已采纳 |
