@@ -5,10 +5,13 @@
 //   :space :return :esc :back :1 :shift    单个特殊键
 //   :wait                 等 0.5 秒
 //   :show                 列出开始以后多出来的浮动窗口，也就是候选窗口（屏幕坐标，点，左上角为原点）
+//   :idle                 30 秒内有人动过电脑就不发（没人看着、自动跑的时候放在最前面）
+//   :pinyin               切到系统自带的简体拼音，退出时切回原来的输入法
 // 按键用 CGEventPostToPid 只发给这一个进程。两道限制，免得把字打进用户别的程序：
 // 进程的命令行里没有 ime-probe 就拒绝（传错进程号时拦住，2026-12-12 出过一次）；它不在前台也立刻停下。
 // 要「辅助功能」权限（由运行它的终端程序提供）。只读窗口的位置和大小，不截屏。
 #import <AppKit/AppKit.h>
+#import <Carbon/Carbon.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -38,6 +41,32 @@ static BOOL is_probe(pid_t pid)
     if (!exe) return NO;
     *exe = 0;
     return strstr(line, "ime-probe-") != NULL && !strchr(line, ' ');
+}
+
+static double idle_seconds(void)
+{
+    return CGEventSourceSecondsSinceLastEventType(kCGEventSourceStateHIDSystemState, kCGAnyInputEventType);
+}
+
+// 切输入法是整台机器的，退出时（包括中途停下）切回去
+static TISInputSourceRef previous;
+static void restore_input(void)
+{
+    if (!previous) return;
+    TISSelectInputSource(previous);
+    CFRelease(previous);
+    previous = NULL;
+}
+static BOOL select_input(NSString *wanted)
+{
+    NSDictionary *filter = @{(__bridge NSString *)kTISPropertyInputSourceID : wanted};
+    NSArray *list = CFBridgingRelease(TISCreateInputSourceList((__bridge CFDictionaryRef)filter, false));
+    if (!list.count) return NO;
+    if (!previous) {
+        previous = TISCopyCurrentKeyboardInputSource();
+        atexit(restore_input);
+    }
+    return TISSelectInputSource((__bridge TISInputSourceRef)list[0]) == noErr;
 }
 
 static BOOL in_front(pid_t pid) { return NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier == pid; }
@@ -89,6 +118,12 @@ int main(int argc, char **argv)
         for (int i = 2; i < argc; i++) {
             const char *s = argv[i];
             if (!strcmp(s, ":wait")) pause_ms(500);
+            else if (!strcmp(s, ":idle")) {
+                if (idle_seconds() < 30) { printf("stop: %.0f 秒前还有人在用电脑\n", idle_seconds()); return 3; }
+            } else if (!strcmp(s, ":pinyin")) {
+                if (!select_input(@"com.apple.inputmethod.SCIM.ITABC")) { printf("stop: 切不到简体拼音\n"); return 6; }
+                pause_ms(300);
+            }
             else if (!strcmp(s, ":show")) show(before);
             else if (!strcmp(s, ":space")) press(pid, 49);
             else if (!strcmp(s, ":return")) press(pid, 36);

@@ -37,8 +37,10 @@
 
 上游 Wine 主分支（2026-12-12）的 `ImmSetCompositionWindow` 和 `set_ime_composition_rect` 也只有这两个入口，没有逐行比过其他部分。
 
-## 改法（补丁 0011，还没跑过）
-win32u 记住程序最后说的位置，每个按键送给输入法之前重新算一次（[ADR 0134](../adr/0134-ime-position-before-each-key.md)）。编译过，恢复后照下面验证，全对才进 k8：
+## 改法（补丁 0011，2026-12-13 在 Wine 里跑过：没过关）
+win32u 记住程序最后说的位置，每个按键送给输入法之前重新算一次（[ADR 0134](../adr/0134-ime-position-before-each-key.md)）。照下面验证，全对才进 k8。
+**2026-12-13 实测**（ADR 0134「实测：Wine 里」）：没有哪种再跑到屏幕角落，但 `comp`、`cand`、`caret` 偏到光标左上方 36 点，
+`custom`、`plain` 在光标下面 130 点，`comp` 比补丁前差。下一步看补丁送给 macOS 的矩形。
 
 | 做法 | 现在 | 应该变成 |
 |---|---|---|
@@ -68,6 +70,11 @@ macOS 那一边用 `ime-position` 单独测（不经过 Wine）：什么时候�
 ```bash
 tools/ime-probe/build.sh
 ```
+自动跑几种做法（等电脑空下来、每种之间有人动就停，结果在第二个参数的文件夹里）：
+```bash
+tools/ime-probe/run-modes.sh <环境> <结果文件夹> edit comp custom cand caret plain off
+```
+手动跑：
 用 Keainie 打开 `target/ime-probe/ime-probe-x86_64.exe <模式> 20`，再对它的进程号运行
 `target/ime-probe/ime-keys <进程号> nihao :wait :show :space`。先把 Mac 的输入法切到简体拼音，终端程序要有「辅助功能」权限；目标不是探针、或者窗口不在前台时，它不发按键。
 

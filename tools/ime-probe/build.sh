@@ -8,7 +8,7 @@ mkdir -p "$out"
 for arch in x86_64 i686; do
     "$arch-w64-mingw32-gcc" -O2 -Wall -Wextra -municode -o "$out/ime-probe-$arch.exe" "$here/probe.c" -limm32 -lgdi32 -luser32
 done
-clang -fobjc-arc -O2 -Wall -Wextra -o "$out/ime-keys" "$here/ime-keys.m" -framework AppKit
+clang -fobjc-arc -O2 -Wall -Wextra -o "$out/ime-keys" "$here/ime-keys.m" -framework AppKit -framework Carbon
 
 # 测 macOS 什么时候来问光标位置的小程序。要用 open 启动才能到前台，所以包成 .app：
 #   open -W --stdout 结果.txt target/ime-probe/ime-position.app
