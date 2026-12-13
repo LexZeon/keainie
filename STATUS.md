@@ -231,3 +231,4 @@
 | 2026-12-12 | DXMT 的 D3D12 测试版不用另钉提交：我们钉的 v0.81 就是主分支最新的，打开编译开关再编一份；DLSS 那部分的许可证（LGPL、nvapi 头文件 MIT）和对游戏的影响查清了 | [ADR 0148](docs/adr/0148-dxmt-d3d12-same-source-build-flags.md) |
 | 2026-12-12 | 用户更正了短链的原则：不数层数，把闲着的性能放出来。草案每层问三句并用已有数字填了，性能地图提到最前，原跨进程原型变成候选之一 | [ADR 0142](docs/adr/0142-short-chain-releases-idle-performance.md) |
 | 2026-12-12 | CI 上底座的 x86_64 测试拿不到低地址：照 Wine 补链接参数 -no_huge（Xcode 15.3 起要有），出错时报那一段实际在哪、程序被挪了多少 | [ADR 0132](docs/adr/0132-low-addresses-and-entry.md) |
+| 2026-12-12 | 底座第 ② 关定路：整卷导入 12 个 dll，走 ntdll.dll 自己的启动流程（LdrInitializeThunk），不自己写装载器；还差 13 种系统调用、9 种 unix 调用 | [ADR 0162](docs/adr/0162-gate-2-through-ntdll-startup.md) |

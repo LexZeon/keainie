@@ -165,3 +165,4 @@
 | [0159](0159-faster-marker-search-and-no-scan-before-launch.md) | 启动程序再快 12 毫秒：找标记用 memchr，启动前不再扫所有进程 | 已采用 |
 | [0160](0160-section-memory-in-unlinked-temp-files.md) | 底座的共享内存改用删了名字的临时文件：macOS 不许 shm_open 的内存执行 | 已采用 |
 | [0161](0161-movable-images-avoid-their-preferred-base.md) | 能挪的映像第一次放，躲开文件里写的地址（真 Windows 随机放） | 已采用 |
+| [0162](0162-gate-2-through-ntdll-startup.md) | 第 ② 关先走通 ntdll.dll 自己的启动流程，不自己写装载器 | 已采用 |
