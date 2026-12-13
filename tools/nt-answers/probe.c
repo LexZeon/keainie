@@ -14,11 +14,16 @@
 #include <intrin.h>
 static unsigned cpuid_top(unsigned leaf) { int r[4]; __cpuid(r, (int)leaf); return (unsigned)r[0]; }
 static void cpuid(unsigned leaf, unsigned *r) { __cpuid((int *)r, (int)leaf); }
+#define ALIGN8 __declspec(align(8))
 #else
 #include <cpuid.h>
 static unsigned cpuid_top(unsigned leaf) { return __get_cpuid_max(leaf, NULL); }
 static void cpuid(unsigned leaf, unsigned *r) { __get_cpuid(leaf, &r[0], &r[1], &r[2], &r[3]); }
+#define ALIGN8 __attribute__((aligned(8)))
 #endif
+/* 放结构的缓冲区要按 8 对齐：结构里有 LARGE_INTEGER 时，32 位程序（WoW64）拿到 8n+4 的缓冲区，Windows 会另找一块对齐的来回抄，
+   长度 0 时答 C0000017、抄回来时把结构后面的字节都写成 0。栈上的 BYTE 数组只保证 4，答案就看编译器了（顾问在一台 Windows 11
+   桌面机上用 MSVC 编的 32 位探针找到的，ADR 0200「后来」）。故意不对齐的题另写。 */
 
 typedef LONG NTS;
 typedef struct { USHORT Length, MaximumLength; WCHAR *Buffer; } USTR;

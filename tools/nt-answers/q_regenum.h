@@ -34,7 +34,8 @@ static int regenum_recent(const BYTE *at)
 static void q_registry_list(HANDLE k)
 {
     static const WCHAR *subkeys[3] = { L"b", L"A", L"c" };
-    HANDLE sub[3] = { 0 }, deep = NULL, h; USTR u, cls; OATTR o; ULONG disp, need, i, *f; NTS s; BYTE buf[512]; DWORD v = 0x12345678;
+    HANDLE sub[3] = { 0 }, deep = NULL, h; USTR u, cls; OATTR o; ULONG disp, need, i, *f; NTS s; DWORD v = 0x12345678;
+    ALIGN8 BYTE buf[512];
     char names[200], *at, text[64];
 
     /* 子键 b、A、c 依次建（看列举的次序是建的先后还是名字），A 带类名 Kc，A 下面再有一个子键、一个值 */
