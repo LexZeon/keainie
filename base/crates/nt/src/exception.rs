@@ -94,6 +94,97 @@ pub fn privileged(byte: impl Fn(usize) -> u8) -> bool {
     false
 }
 
+/// 除法指令的除数在哪（[`divisor`]）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Divisor {
+    /// 在寄存器里，这就是它的值（只取除数那么宽）
+    Value(u64),
+    /// 在内存里：地址、几个字节
+    Memory(u64, usize),
+}
+
+/// 出 #DE 的那条 `div`/`idiv` 的除数在哪（ADR 0192）。除数是 0 是除以零，不是 0 就是商放不下：Windows 分别答
+/// STATUS_INTEGER_DIVIDE_BY_ZERO 和 STATUS_INTEGER_OVERFLOW（答案 `exception/divide_by_zero`、`divide_overflow`；
+/// 文档「EXCEPTION_RECORD structure」），Rosetta 给的信号却一模一样（SIGFPE、FPE_INTDIV、陷阱号 0），只好看指令。
+///
+/// 编码照 Intel 手册卷 2：「DIV」「IDIV」是 F6 /6、/7（8 位）和 F7 /6、/7（16、32、64 位）；ModRM、SIB、位移、相对 rip
+/// 照「Instruction Format」和「64-Bit Mode」两节，只认 64 位模式。`byte(i)` 给指令的第 i 个字节，`registers` 按编码的顺序
+/// （rax、rcx、rdx、rbx、rsp、rbp、rsi、rdi、r8～r15），`rip` 是这条指令的地址。
+/// 不是这几种指令、或者带 fs、gs 段前缀（基址要另外问），答 None。
+pub fn divisor(byte: impl Fn(usize) -> u8, registers: &[u64; 16], rip: u64) -> Option<Divisor> {
+    let (mut i, mut rex, mut operand_16, mut address_32) = (0, 0u8, false, false);
+    let opcode = loop {
+        match byte(i) {
+            0x40..=0x4f => rex = byte(i),
+            // REX 要紧挨着操作码，后面再有前缀它就不算了
+            0x66 => (operand_16, rex) = (true, 0),
+            0x67 => (address_32, rex) = (true, 0),
+            0x26 | 0x2e | 0x36 | 0x3e | 0xf0 | 0xf2 | 0xf3 => rex = 0,
+            0x64 | 0x65 => return None,
+            other => break other,
+        }
+        i += 1;
+        if i >= 15 {
+            return None;
+        }
+    };
+    let size = match opcode {
+        0xf6 => 1,
+        0xf7 if rex & 8 != 0 => 8,
+        0xf7 if operand_16 => 2,
+        0xf7 => 4,
+        _ => return None,
+    };
+    let modrm = byte(i + 1);
+    let (mode, reg, rm) = (modrm >> 6, (modrm >> 3) & 7, modrm & 7);
+    if reg != 6 && reg != 7 {
+        return None;
+    }
+    let extend = |bit: u8| if rex & bit != 0 { 8 } else { 0 };
+    if mode == 3 {
+        let value = match (size, rex) {
+            // 没有 REX 时 8 位的 4～7 是 ah、ch、dh、bh
+            (1, 0) if rm >= 4 => registers[usize::from(rm - 4)] >> 8,
+            _ => registers[usize::from(rm + extend(1))],
+        };
+        let mask = if size == 8 { u64::MAX } else { (1u64 << (8 * size)) - 1 };
+        return Some(Divisor::Value(value & mask));
+    }
+    let mut at = i + 2;
+    let mut address = if rm == 4 {
+        let sib = byte(at);
+        at += 1;
+        let (scale, index, base) = (sib >> 6, ((sib >> 3) & 7) + extend(2), sib & 7);
+        // 下标是 rsp（没有 REX.X 的 4）就是没有下标
+        let indexed = if index == 4 { 0 } else { registers[usize::from(index)] << scale };
+        if base == 5 && mode == 0 {
+            // 没有基址，后面跟 32 位位移
+            indexed
+        } else {
+            indexed.wrapping_add(registers[usize::from(base + extend(1))])
+        }
+    } else if rm == 5 && mode == 0 {
+        // 相对 rip：从下一条指令算起，这条指令到 4 字节位移就完了（div、idiv 不带立即数）
+        rip.wrapping_add(at as u64 + 4)
+    } else {
+        registers[usize::from(rm + extend(1))]
+    };
+    let displacement = match mode {
+        1 => i64::from(byte(at) as i8),
+        2 => i64::from(i32::from_le_bytes([byte(at), byte(at + 1), byte(at + 2), byte(at + 3)])),
+        // mode 0：只有相对 rip、没有基址的 SIB 带 32 位位移
+        _ if (rm == 5) || (rm == 4 && byte(i + 2) & 7 == 5) => {
+            i64::from(i32::from_le_bytes([byte(at), byte(at + 1), byte(at + 2), byte(at + 3)]))
+        }
+        _ => 0,
+    };
+    address = address.wrapping_add(displacement as u64);
+    if address_32 {
+        address &= u64::from(u32::MAX);
+    }
+    Some(Divisor::Memory(address, size))
+}
+
 /// 进 `KiUserExceptionDispatcher` 时标志寄存器里要清掉的：单步、方向、对齐检查（Wine 的 `setup_raise_exception`）
 pub const EFLAGS_CLEARED: u64 = 0x100 | 0x400 | 0x4_0000;
 
@@ -137,6 +228,61 @@ mod tests {
         // 前缀跳过去再看：REX.W hlt、段前缀加 rep 的 outs、操作数大小加 in
         for bytes in [&[0x48, 0xf4][..], &[0x2e, 0xf3, 0x6e], &[0x66, 0xed]] {
             assert!(is_privileged(bytes), "{bytes:x?}");
+        }
+    }
+
+    /// rax=0、rcx=1、rdx=2……r15=15，再把 rax 改成 0x1234_5678_9abc_def0 看宽度
+    fn registers() -> [u64; 16] {
+        let mut r: [u64; 16] = std::array::from_fn(|i| i as u64);
+        r[0] = 0x1234_5678_9abc_def0;
+        r
+    }
+
+    fn divisor_of(bytes: &[u8]) -> Option<Divisor> {
+        divisor(|i| bytes[i], &registers(), 0x1000)
+    }
+
+    #[test]
+    fn the_divisor_of_a_register_divide() {
+        // idiv ecx、div rcx、div cx、idiv r9d（REX.B）、div r10（REX.W.B）
+        assert_eq!(divisor_of(&[0xf7, 0xf9]), Some(Divisor::Value(1)));
+        assert_eq!(divisor_of(&[0x48, 0xf7, 0xf1]), Some(Divisor::Value(1)));
+        assert_eq!(divisor_of(&[0x66, 0xf7, 0xf1]), Some(Divisor::Value(1)));
+        assert_eq!(divisor_of(&[0x41, 0xf7, 0xf9]), Some(Divisor::Value(9)));
+        assert_eq!(divisor_of(&[0x49, 0xf7, 0xf2]), Some(Divisor::Value(10)));
+        // 宽度：div eax 只取低 32 位，div ax 低 16 位，div al 低 8 位
+        assert_eq!(divisor_of(&[0xf7, 0xf0]), Some(Divisor::Value(0x9abc_def0)));
+        assert_eq!(divisor_of(&[0x66, 0xf7, 0xf0]), Some(Divisor::Value(0xdef0)));
+        assert_eq!(divisor_of(&[0xf6, 0xf0]), Some(Divisor::Value(0xf0)));
+        // 8 位：没有 REX 时 4 是 ah；有 REX 时 4 是 spl
+        assert_eq!(divisor_of(&[0xf6, 0xf4]), Some(Divisor::Value(0xde)));
+        assert_eq!(divisor_of(&[0x40, 0xf6, 0xf4]), Some(Divisor::Value(4)));
+        // REX 后面再有前缀就不算：48 66 F7 F0 是 div ax
+        assert_eq!(divisor_of(&[0x48, 0x66, 0xf7, 0xf0]), Some(Divisor::Value(0xdef0)));
+    }
+
+    #[test]
+    fn the_divisor_of_a_memory_divide() {
+        // idiv dword [rip+0x10]：指令 6 个字节，从 0x1006 算起
+        assert_eq!(divisor_of(&[0xf7, 0x3d, 0x10, 0, 0, 0]), Some(Divisor::Memory(0x1016, 4)));
+        // div qword [rbx]、div byte [rsi-1]、div word [rdi+0x100]
+        assert_eq!(divisor_of(&[0x48, 0xf7, 0x33]), Some(Divisor::Memory(3, 8)));
+        assert_eq!(divisor_of(&[0xf6, 0x76, 0xff]), Some(Divisor::Memory(5, 1)));
+        assert_eq!(divisor_of(&[0x66, 0xf7, 0xb7, 0, 1, 0, 0]), Some(Divisor::Memory(0x107, 2)));
+        // idiv dword [r8+rcx*4-4]（REX.B，SIB）、[rcx*8+0x20]（没有基址）、[rsp+8]（没有下标）、[r12+r13*2]（REX.X.B）
+        assert_eq!(divisor_of(&[0x41, 0xf7, 0x7c, 0x88, 0xfc]), Some(Divisor::Memory(8 + 4 - 4, 4)));
+        assert_eq!(divisor_of(&[0xf7, 0x3c, 0xcd, 0x20, 0, 0, 0]), Some(Divisor::Memory(8 + 0x20, 4)));
+        assert_eq!(divisor_of(&[0xf7, 0x7c, 0x24, 0x08]), Some(Divisor::Memory(4 + 8, 4)));
+        assert_eq!(divisor_of(&[0x43, 0xf7, 0x3c, 0x6c]), Some(Divisor::Memory(12 + 13 * 2, 4)));
+        // 地址大小前缀：只取低 32 位
+        assert_eq!(divisor_of(&[0x67, 0xf7, 0x30]), Some(Divisor::Memory(0x9abc_def0, 4)));
+    }
+
+    #[test]
+    fn not_a_divide_or_a_segment_we_cannot_see() {
+        // mul ecx（F7 /4）、neg（F7 /3）、nop、fs 段前缀的 div
+        for bytes in [&[0xf7, 0xe1][..], &[0xf7, 0xd9], &[0x90], &[0x64, 0xf7, 0x30]] {
+            assert_eq!(divisor_of(bytes), None, "{bytes:x?}");
         }
     }
 

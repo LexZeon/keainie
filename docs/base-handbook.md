@@ -22,7 +22,7 @@
 
 | 谁 | 单题 | 整卷 | 整卷里对的题 |
 |---|---|---|---|
-| 自己的底座 | **34 / 40**（x86_64、经钉死的 k6 ntdll.dll 的入口全对，2026-12-13：`NtClose`、`NtWriteFile`、`NtTerminateProcess`、`NtAllocateVirtualMemory`、`NtFreeVirtualMemory`、`NtProtectVirtualMemory`、`NtQueryVirtualMemory`、`NtCreateSection`、`NtMapViewOfSection`、`NtUnmapViewOfSection`、`NtQuerySection`、`NtOpenDirectoryObject`、`NtOpenSection`、`NtQueryInformationProcess`、`NtQuerySystemInformation`、`NtQuerySystemTime`、`NtQueryInformationThread`、`NtQueryInformationToken`、`NtQueryVolumeInformationFile`、`NtQueryAttributesFile`、`NtOpenFile`、`NtCreateFile`、`NtCreateEvent`、`NtDuplicateObject`、`NtReadFile`、`NtCreateNamedPipeFile`、`NtQueryInformationFile`、`NtSetInformationFile`、`NtWaitForSingleObject`、`NtFsControlFile`、`NtDelayExecution`、`NtQueryObject`、`NtSetInformationObject`、`NtOpenSymbolicLinkObject`；还差注册表 5 种） | **27 / 41**（2026-12-13 第一次跑完全卷、退出码 0，ADR 0191；以前跑不完记 0。用的 ntdll.dll：Keainie 的 Wine（CrossOver 26.3.0 加 `patches/wine`）编的，再加 `base/wine-patches/0001` 两处改动：打开 dll 多要 `FILE_EXECUTE`（ADR 0164）、新线程先由上往下碰栈页（ADR 0166）；两处都是让 Wine 照真 Windows 的答案走，底座不为它们放宽） | **1207 / 1325** |
+| 自己的底座 | **34 / 40**（x86_64、经钉死的 k6 ntdll.dll 的入口全对，2026-12-13：`NtClose`、`NtWriteFile`、`NtTerminateProcess`、`NtAllocateVirtualMemory`、`NtFreeVirtualMemory`、`NtProtectVirtualMemory`、`NtQueryVirtualMemory`、`NtCreateSection`、`NtMapViewOfSection`、`NtUnmapViewOfSection`、`NtQuerySection`、`NtOpenDirectoryObject`、`NtOpenSection`、`NtQueryInformationProcess`、`NtQuerySystemInformation`、`NtQuerySystemTime`、`NtQueryInformationThread`、`NtQueryInformationToken`、`NtQueryVolumeInformationFile`、`NtQueryAttributesFile`、`NtOpenFile`、`NtCreateFile`、`NtCreateEvent`、`NtDuplicateObject`、`NtReadFile`、`NtCreateNamedPipeFile`、`NtQueryInformationFile`、`NtSetInformationFile`、`NtWaitForSingleObject`、`NtFsControlFile`、`NtDelayExecution`、`NtQueryObject`、`NtSetInformationObject`、`NtOpenSymbolicLinkObject`；还差注册表 5 种） | **27 / 41**（2026-12-13 第一次跑完全卷、退出码 0，ADR 0191；以前跑不完记 0。用的 ntdll.dll：Keainie 的 Wine（CrossOver 26.3.0 加 `patches/wine`）编的，再加 `base/wine-patches/0001` 两处改动：打开 dll 多要 `FILE_EXECUTE`（ADR 0164）、新线程先由上往下碰栈页（ADR 0166）；两处都是让 Wine 照真 Windows 的答案走，底座不为它们放宽） | **1208 / 1325** |
 | k6（参照，只答过前四批） | — | 13 / 21 | 119 / 144 |
 
 - arm64 预演（**不计分**，Rosetta 卡住时用的，恢复后以 x86_64 为准，[ADR 0145](adr/0145-stop-stacking-unverified-code.md) 第 5 条）：底座的考题把题目编成 Mac 程序、直接调底座答，上面那 21 种调用的题在 arm64 上都对得上
@@ -101,7 +101,7 @@
 - `NtContinue` 做好了（[ADR 0167](adr/0167-nt-continue.md)）：在 Mac 那一侧查好、记下，回到 Windows 那一侧再换寄存器、跳过去。
   用带两处改动的 ntdll.dll，**hello.exe 经 ntdll.dll 自己的启动流程打出一行、退出码 0**（`tests/run_exe.rs`，要 `KEAINIE_BASE_PATCHED_NTDLL`）。
   整卷探针也走完启动流程、进了自己的 `main`，探针说「建不了临时文件夹」，退出码 2：还没做 `NtCreateFile`。
-- 整卷经底座走到哪（ADR 0191，用带改动的 ntdll.dll）：**一直跑到最后一行 `END ok`**，答了 1230 行，**1207 道对上**（共 1325 道），按调用算 27 / 41（ADR 0189 时停在第 1214 道、1199 道对上；ADR 0188 时 1208 道、1193 道）。
+- 整卷经底座走到哪（ADR 0192，用带改动的 ntdll.dll）：**一直跑到最后一行 `END ok`**，答了 1230 行，**1208 道对上**（共 1325 道），按调用算 27 / 41（ADR 0191 第一次跑完时 1207 道；ADR 0189 时停在第 1214 道、1199 道对上；ADR 0188 时 1208 道、1193 道）。
   **从 ADR 0188 起照官方比法算**：`LC_ALL=C awk -f tools/nt-answers/compare.awk 整卷.tsv tools/nt-answers/windows/*.tsv`，
   和任意一个版本一样就算对。以前手动只拿 2022 比，少算了 5 道：ADR 0185 时其实是 1178 道对上，不是 1173（下面括号里是旧口径）。
   （ADR 0185 时答到第 1194 道、1173 道对上；ADR 0184 时答到第 1153 道、1120 道对上；ADR 0183 时 1113 道对上；ADR 0181 时答到第 1097 道、1039 道对上；ADR 0180 时答到第 1084 道、1026 道对上；ADR 0179 时答到第 1085 道、1021 道对上，少的那道是第二十七批拿掉的题；ADR 0177 时答到第 1052 道、978 道对上；ADR 0176 时第 1014 道、903 道；ADR 0175 时第 902 道、835 道；ADR 0173 时第 591 道、584 道）。
@@ -124,11 +124,12 @@
   - ADR 0189：程序读写坏地址、跳进不能执行的页，底座把访问违例 C0000005 交给程序（和保护页同一条路）：异常那组新答的 6 道全对。
   - ADR 0191：除以零、断点、坏指令、特权指令也交给程序（SIGFPE、SIGTRAP、SIGILL，hlt 这类是陷阱号 13 的 SIGSEGV），
     整卷第一次跑完；第三十二批 3 道里商放不下那道还答错（该是 C0000095）。
+  - ADR 0192：商放不下答 C0000095，解码那条 div/idiv 看除数是不是 0（Rosetta 给的信号和除以零一样）。
   - 还对不上的 15 道：
     - 写文件 11 道：都是控制台句柄不认（还有查卷 `device_console` 1 道）；
     - 进程号 2 道（`NtQueryInformationProcess/basic_fields`、`/limited_access`）；
     - `NtQuerySystemInformation/basic_layout` 的物理内存页数（`GlobalMemoryStatusEx` 要问的别的类没答）。
-  - 异常组还对不上的：商放不下 1 道、`RaiseException` 的标志 0x80 2 道、`handler_order`（「接着处理」的处理函数没叫到）、
+  - 异常组还对不上的：`RaiseException` 的标志 0x80 2 道、`handler_order`（「接着处理」的处理函数没叫到）、
     `SetThreadStackGuarantee` 1 道、要开子进程的 2 道。
   - 没回答的：结束进程 15 道和栈溢出 8 道（要开子进程）、注册表 33 道、查线程 21 道、令牌 15 道（调用还没做）、映射 4 道。
   - 一路上碰到没做的：`NtQueryInformationFile` 的第 4 类、
@@ -144,14 +145,12 @@
   第 2 轮（ADR 0188）：内存那 4 道照官方比法本来就对；整卷开不了子进程就跳过结束进程那组，答到 1208 道、对上 1193 道。
   第 3 轮（ADR 0189）：访问违例交给程序，整卷答到 1214 道、对上 1199 道。这一组底座 3 轮做完了，主线一轮做了 B98（ADR 0190）。
   新一组底座第 1 轮（ADR 0191）：除以零、断点、坏指令、特权指令交给程序，整卷第一次跑完，对上 1207 / 1325。
-  **下一轮是第 2 轮：商放不下答 C0000095**（`exception/divide_overflow`）。
-  - Rosetta 给的和除以零一模一样（SIGFPE、FPE_INTDIV、陷阱号 0），要解码那条 `div`/`idiv`（F6、F7 的 /6、/7）取出除数：
-    寄存器操作数从信号现场取；内存操作数算有效地址（ModRM、SIB、位移、相对 rip，REX 的 B、X 位），用底座读程序内存的办法读，
-    读不到、有段前缀就当除以零。除数不是 0 就是商放不下。写成 `base_nt` 里的纯函数，单元测试喂字节和寄存器。
-  - 测试照 `run_exe.rs` 的 `TRAPS` 加一行 `overflow`：`mov $0x80000000, %eax`、`mov $-1, %edx`、`mov $-1, %ecx`，再 `idivl %ecx`，
-    还要一行除数在内存里的。
-  - 之后：`RaiseException` 的标志 0x80（`exception/raise`、`raise_other_flag`，看 `NtRaiseException` 怎么交）、
-    `handler_order`（AddVectoredContinueHandler 的处理函数没被叫到）。
+  第 2 轮（ADR 0192）：商放不下答 C0000095，解码 div/idiv 取除数，整卷对上 1208。
+  **下一轮是第 3 轮：`RaiseException` 交来的记录带标志 0x80**（`exception/raise` 答 `flags=80`、`raise_other_flag` 也是 80，底座答 0）。
+  - 先看借来的 ntdll.dll（Wine）的 `RtlRaiseException` 怎么走：它调 `NtRaiseException`（系统调用，进底座），底座再从
+    `KiUserExceptionDispatcher` 交回去；0x80 该在哪一步加上，照答案定（文档「EXCEPTION_RECORD」只写了 EXCEPTION_NONCONTINUABLE 一种标志，
+    0x80 是实测的）。`raise_other_flag` 是程序自己给了别的标志，答案还是 80，说明是加上去的、不是换掉。
+  - 之后：`handler_order`（AddVectoredContinueHandler 的处理函数没被叫到，答 BA，该是 BAC）、`SetThreadStackGuarantee`。
   - 再往后：
     - 控制台句柄（写文件 11 道、查卷 1 道）：探针拿 `GetStdHandle` 的句柄写，底座还不认控制台；
     - 建子进程 `NtCreateUserProcess`（结束进程 14 道要它，大活，要先定路子；句柄的「继承」标志到那时才用得上）；

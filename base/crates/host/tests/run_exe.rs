@@ -311,6 +311,8 @@ const TRAPS: &str = r#"
 #include <windows.h>
 #include <stdio.h>
 static volatile LONG hits; static volatile DWORD code, params; static volatile ULONG_PTR info0, insn, next, address, pc;
+/* 内存里的除数（汇编里按名字找，所以不能是 static） */
+volatile int zero = 0, minus_one = -1;
 static LONG CALLBACK on_trap(EXCEPTION_POINTERS *e)
 {
     EXCEPTION_RECORD *r = e->ExceptionRecord;
@@ -320,12 +322,12 @@ static LONG CALLBACK on_trap(EXCEPTION_POINTERS *e)
     e->ContextRecord->Rip = next; next = 0;
     return EXCEPTION_CONTINUE_EXECUTION;
 }
-/* 出错前 ecx=0、edx=0、eax=5，再执行 before */
+/* 出错前 ecx=0、edx=0、eax=5，再执行 before；before 可以用 r8 */
 #define TRAP(name, before, text) do { \
     hits = 0; code = 0; params = 0; info0 = 0; address = 0; pc = 0; \
     __asm__ volatile("lea 1f(%%rip), %%rax\n\tmov %%rax, %0\n\tlea 2f(%%rip), %%rax\n\tmov %%rax, %1\n\t" \
                      "xor %%ecx, %%ecx\n\txor %%edx, %%edx\n\tmov $5, %%eax\n\t" before "1:\t" text "\n2:\n" \
-                     : "=m"(insn), "=m"(next) : : "rax", "rcx", "rdx", "memory"); \
+                     : "=m"(insn), "=m"(next) : : "rax", "rcx", "rdx", "r8", "memory"); \
     printf("%s hits=%ld code=%lx params=%lu info0=%lu address_ok=%d pc_ok=%d\n", name, hits, code, params, \
            (unsigned long)info0, address == insn, pc == insn); \
 } while (0)
@@ -339,6 +341,13 @@ int main(void)
     TRAP("hlt", "", "hlt");
     TRAP("control", "", ".byte 0x0f, 0x20, 0xc0");
     TRAP("msr", "", ".byte 0x0f, 0x32");
+    /* 商放不下（ADR 0192）：-2^31 / -1；除数在寄存器、在内存（相对 rip；r8 加 rcx*4 再减 4），8 位的除数在 ch 里 */
+    TRAP("overflow", "mov $0x80000000, %%eax\n\tmov $-1, %%edx\n\tmov $-1, %%ecx\n\t", "idivl %%ecx");
+    TRAP("overflow_memory", "mov $0x80000000, %%eax\n\tmov $-1, %%edx\n\t", "idivl minus_one(%%rip)");
+    TRAP("overflow_indexed", "mov $0x80000000, %%eax\n\tmov $-1, %%edx\n\tlea minus_one(%%rip), %%r8\n\tmov $1, %%ecx\n\t",
+         "idivl -4(%%r8,%%rcx,4)");
+    TRAP("overflow_byte", "mov $0x1000, %%eax\n\tmov $1, %%ch\n\t", "divb %%ch");
+    TRAP("divide_memory", "", "divl zero(%%rip)");
     return 0;
 }
 "#;
@@ -347,13 +356,18 @@ int main(void)
 #[ignore = "要带了 base/wine-patches 里两处改动的 ntdll.dll，KEAINIE_BASE_PATCHED_NTDLL 指着它（ADR 0167）"]
 fn through_a_patched_ntdll_the_program_gets_its_traps() {
     let Some((code, out, err)) = through_patched_ntdll("traps", TRAPS) else { return };
-    // 照标准答案（exception/divide_by_zero、breakpoint、illegal_instruction、privileged_*）：断点带一个参数 0，
+    // 照标准答案（exception/divide_by_zero、divide_overflow、breakpoint、illegal_instruction、privileged_*）：断点带一个参数 0，
     // 别的都不带；出错的地址和接着执行的地址都指着出错的那句，断点也是
     let want = "divide hits=1 code=c0000094 params=0 info0=99 address_ok=1 pc_ok=1\r\n\
                 breakpoint hits=1 code=80000003 params=1 info0=0 address_ok=1 pc_ok=1\r\n\
                 illegal hits=1 code=c000001d params=0 info0=99 address_ok=1 pc_ok=1\r\n\
                 hlt hits=1 code=c0000096 params=0 info0=99 address_ok=1 pc_ok=1\r\n\
                 control hits=1 code=c0000096 params=0 info0=99 address_ok=1 pc_ok=1\r\n\
-                msr hits=1 code=c0000096 params=0 info0=99 address_ok=1 pc_ok=1\r\n";
+                msr hits=1 code=c0000096 params=0 info0=99 address_ok=1 pc_ok=1\r\n\
+                overflow hits=1 code=c0000095 params=0 info0=99 address_ok=1 pc_ok=1\r\n\
+                overflow_memory hits=1 code=c0000095 params=0 info0=99 address_ok=1 pc_ok=1\r\n\
+                overflow_indexed hits=1 code=c0000095 params=0 info0=99 address_ok=1 pc_ok=1\r\n\
+                overflow_byte hits=1 code=c0000095 params=0 info0=99 address_ok=1 pc_ok=1\r\n\
+                divide_memory hits=1 code=c0000094 params=0 info0=99 address_ok=1 pc_ok=1\r\n";
     assert_eq!((code, out.as_str()), (Some(0), want), "{err}");
 }

@@ -338,7 +338,11 @@ fn trap(signal: c_int, info: &libc::siginfo_t, machine: &mut libc::__darwin_mcon
     let privileged = || base_nt::exception::privileged(|i| unsafe { *((rip + i as u64) as *const u8) });
     // back：断点停下时指令指针越过了 int3，交给程序以前退回去，出错的地址和接着执行的地址都指着它（答案 address=0 pc=0）
     let (code, information, back): (Status, &[u64], u64) = match (signal, machine.__es.__trapno) {
-        (libc::SIGFPE, _) if info.si_code == FPE_INTDIV => (Status::INTEGER_DIVIDE_BY_ZERO, &[], 0),
+        // 除数是 0 是除以零，不是 0 就是商放不下（ADR 0192）
+        (libc::SIGFPE, _) if info.si_code == FPE_INTDIV => match divisor_is_zero(machine) {
+            true => (Status::INTEGER_DIVIDE_BY_ZERO, &[], 0),
+            false => (Status::INTEGER_OVERFLOW, &[], 0),
+        },
         (libc::SIGILL, _) if privileged() => (Status::PRIVILEGED_INSTRUCTION, &[], 0),
         (libc::SIGILL, _) => (Status::ILLEGAL_INSTRUCTION, &[], 0),
         // 断点带一个参数 0（答案 params=1 info0=0）
@@ -354,6 +358,29 @@ fn trap(signal: c_int, info: &libc::siginfo_t, machine: &mut libc::__darwin_mcon
     }
     machine.__ss.__rip = rip;
     Some(false)
+}
+
+/// 出 #DE 的那条除法指令的除数是不是 0（ADR 0192）。看不出来（不是认得的写法、读不到内存）当是 0，和以前一样答除以零。
+#[cfg(target_arch = "x86_64")]
+fn divisor_is_zero(machine: &libc::__darwin_mcontext64) -> bool {
+    use base_nt::exception::{divisor, Divisor};
+    let ss = &machine.__ss;
+    let registers = [
+        ss.__rax, ss.__rcx, ss.__rdx, ss.__rbx, ss.__rsp, ss.__rbp, ss.__rsi, ss.__rdi, ss.__r8, ss.__r9, ss.__r10,
+        ss.__r11, ss.__r12, ss.__r13, ss.__r14, ss.__r15,
+    ];
+    let rip = ss.__rip;
+    // 安全：CPU 已经取到了这条指令；divisor 只读到这条指令里的字节
+    match divisor(|i| unsafe { *((rip + i as u64) as *const u8) }, &registers, rip) {
+        Some(Divisor::Value(value)) => value == 0,
+        Some(Divisor::Memory(at, size)) => {
+            let mut bytes = [0u8; 8];
+            // 底座读程序的内存要在 Mac 这一侧（读坏了靠线程局部的记号回来）。CPU 刚读过它，一般读得到
+            let read = crate::thread::on_mac_side(|_| ProgramMemory::new().read(at, &mut bytes[..size]));
+            !read || bytes == [0; 8]
+        }
+        None => true,
+    }
 }
 
 /// 交不了的除以零、坏指令、断点：在终端说一句在哪条指令，和 [`say_where`] 一样不申请内存

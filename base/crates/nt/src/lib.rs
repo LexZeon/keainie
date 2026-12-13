@@ -59,6 +59,8 @@ impl Status {
     pub const ILLEGAL_INSTRUCTION: Status = Status(0xC000_001D);
     /// 整数除以零（STATUS_INTEGER_DIVIDE_BY_ZERO）
     pub const INTEGER_DIVIDE_BY_ZERO: Status = Status(0xC000_0094);
+    /// 整数除法的商放不下（STATUS_INTEGER_OVERFLOW；答案 exception/divide_overflow）
+    pub const INTEGER_OVERFLOW: Status = Status(0xC000_0095);
     /// 只有 0 级能执行的指令（STATUS_PRIVILEGED_INSTRUCTION）
     pub const PRIVILEGED_INSTRUCTION: Status = Status(0xC000_0096);
     pub const INVALID_HANDLE: Status = Status(0xC000_0008);
