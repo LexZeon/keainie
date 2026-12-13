@@ -58,6 +58,7 @@ static NTS (NTAPI *pNtQuerySection)(HANDLE, int, void *, SIZE_T, SIZE_T *);
 static NTS (NTAPI *pNtOpenDirectoryObject)(HANDLE *, ACCESS_MASK, OATTR *);
 static NTS (NTAPI *pNtOpenSection)(HANDLE *, ACCESS_MASK, OATTR *);
 static NTS (NTAPI *pNtCreateEvent)(HANDLE *, ACCESS_MASK, OATTR *, int, BOOLEAN);
+static NTS (NTAPI *pNtDuplicateObject)(HANDLE, HANDLE, HANDLE, HANDLE *, ACCESS_MASK, ULONG, ULONG);
 static NTS (NTAPI *pNtOpenKeyEx)(HANDLE *, ACCESS_MASK, OATTR *, ULONG);
 static NTS (NTAPI *pNtQueryInformationThread)(HANDLE, int, void *, ULONG, ULONG *);
 static NTS (NTAPI *pNtTerminateProcess)(HANDLE, NTS);
@@ -581,6 +582,7 @@ static ULONG_PTR exe_entry(void)
 static ULONG thread_exit_code(HANDLE thread) { DWORD code = 0; WaitForSingleObject(thread, 5000); GetExitCodeThread(thread, &code); return code; }
 #include "q_terminate.h"
 #include "q_thread.h"
+#include "q_dup.h"
 static void q_thread(void) { q_thread_info(); }
 #include "q_exception.h"
 
@@ -709,7 +711,7 @@ static int single(const WCHAR *dll)
            run(&host, "NtQueryInformationProcess") || run(&host, "NtQuerySystemInformation") || run(&host, "NtQuerySystemTime") ||
            run(&host, "NtQueryInformationThread") || run(&host, "NtQueryInformationToken")
                || run(&host, "NtQueryVolumeInformationFile") || run(&host, "NtQueryAttributesFile")
-               || run(&host, "NtOpenFile") || run(&host, "NtCreateFile") || run(&host, "NtCreateEvent");
+               || run(&host, "NtOpenFile") || run(&host, "NtCreateFile") || run(&host, "NtCreateEvent") || run(&host, "NtDuplicateObject");
 }
 
 int main(void)
@@ -720,7 +722,7 @@ int main(void)
     GET(NtCreateSection); GET(NtMapViewOfSection); GET(NtUnmapViewOfSection); GET(NtCreateFile); GET(NtOpenFile); GET(NtWriteFile);
     GET(NtQueryAttributesFile); GET(NtQueryVolumeInformationFile); GET(NtCreateKey); GET(NtOpenKey); GET(NtSetValueKey); GET(NtQueryValueKey);
     GET(NtDeleteKey); GET(NtQueryInformationProcess); GET(NtQueryInformationToken); GET(NtQuerySystemInformation); GET(NtQuerySystemTime);
-    GET(NtQuerySection); GET(NtOpenDirectoryObject); GET(NtOpenSection); GET(NtCreateEvent); GET(NtOpenKeyEx); GET(NtQueryInformationThread);
+    GET(NtQuerySection); GET(NtOpenDirectoryObject); GET(NtOpenSection); GET(NtCreateEvent); GET(NtDuplicateObject); GET(NtOpenKeyEx); GET(NtQueryInformationThread);
     GET(NtTerminateProcess); GET(NtFsControlFile);
     if (missing) return 2;
     { int argc = 0; WCHAR **argv = CommandLineToArgvW(GetCommandLineW(), &argc);
@@ -735,7 +737,7 @@ int main(void)
     if (!CreateDirectoryW(dir, NULL)) { fprintf(stderr, "建不了临时文件夹\n"); return 2; }
     if (dll) { missing = single(dll); delete_images(); DeleteFileW(test_file()); RemoveDirectoryW(dir); return missing; }
     q_close(); q_memory(); q_sections(); q_images(); q_image(); q_image_copy(); q_start_memory(); q_guard(); q_file(); q_write(); q_registry(); q_info();
-    q_directory(); q_open_section(); q_event(); q_open_key_ex(); q_thread(); q_terminate(); q_fsctl(); q_exception();
+    q_directory(); q_open_section(); q_event(); q_open_key_ex(); q_thread(); q_dup(); q_terminate(); q_fsctl(); q_exception();
     delete_images(); DeleteFileW(test_file());
     RemoveDirectoryW(dir);
     printf("END\tok\n");

@@ -27,19 +27,25 @@ pub struct Mac;
 
 impl Host for Mac {
     type File = MacFile;
-    type Process = NoOther;
+    type Process = MacProcess;
     type Pages = MacPages;
 }
 
-/// 还没有哪个系统调用能拿到别的进程
-pub enum NoOther {}
+/// 进程句柄能指的：现在只有这个进程自己（复制当前进程的伪句柄得来的，ADR 0171）。还没有哪个系统调用能拿到别的进程
+pub enum MacProcess {
+    This,
+}
 
-impl process::Process for NoOther {
+impl process::Process for MacProcess {
     fn is_this_process(&self) -> bool {
-        match *self {}
+        true
     }
+    /// 结束这个进程自己由 `terminate` 先认出来、自己退出，走不到这里
     fn end(&self, _: u32) -> Result<(), Status> {
-        match *self {}
+        unreachable!("只有这个进程自己的句柄")
+    }
+    fn this() -> Option<Self> {
+        Some(MacProcess::This)
     }
 }
 

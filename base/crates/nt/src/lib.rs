@@ -6,6 +6,7 @@
 
 pub mod context;
 pub mod dos;
+pub mod duplicate;
 pub mod file;
 pub mod handles;
 pub mod image;

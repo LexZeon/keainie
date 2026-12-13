@@ -26,8 +26,8 @@ pub struct NameHold(());
 struct Entry<T> {
     opened: Opened<T>,
     protected: bool,
-    /// 有名字的对象才有。只拿着，不读
-    _name: Option<Arc<NameHold>>,
+    /// 有名字的对象才有。只拿着、复制句柄时跟着走，不读
+    name: Option<Arc<NameHold>>,
 }
 
 struct Slots<T> {
@@ -63,7 +63,11 @@ impl<T: Clone> Handles<T> {
     /// 同上，有名字的对象带上它的 [`NameHold`]。
     pub fn insert_named(&self, object: T, access: u32, name: Option<Arc<NameHold>>) -> Handle {
         let mut slots = self.lock();
-        let entry = Some(Entry { opened: Opened { object, access }, protected: false, _name: name });
+        Self::put(&mut slots, Entry { opened: Opened { object, access }, protected: false, name })
+    }
+
+    fn put(slots: &mut Slots<T>, entry: Entry<T>) -> Handle {
+        let entry = Some(entry);
         let index = match slots.free.pop() {
             Some(index) => {
                 slots.entries[index] = entry;
@@ -75,6 +79,41 @@ impl<T: Clone> Handles<T> {
             }
         };
         (index as Handle + 1) << 2
+    }
+
+    /// `NtDuplicateObject` 在这个进程里（ADR 0171）：再开一个句柄指着同一个对象，名字跟着走，最后一个句柄关了名字才没。
+    /// `access` 从对象和源句柄的权限算出新句柄的权限。`same_attributes` 时关不掉的新句柄也关不掉
+    /// （NtDuplicateObject/protected_same_attributes），不然关得掉（/protected_plain）。
+    /// `close_source` 时先关源句柄，新句柄就落在它空出来的号码上（/close_source 的新句柄和源句柄一样）；
+    /// 源句柄关不掉时不关，复制照样成功（/protected_close_source）。
+    pub fn duplicate(
+        &self,
+        handle: Handle,
+        access: impl FnOnce(&T, u32) -> u32,
+        same_attributes: bool,
+        close_source: bool,
+    ) -> Result<Handle, Status> {
+        let mut slots = self.lock();
+        let i = index(handle).ok_or(Status::INVALID_HANDLE)?;
+        let source = slots.entries.get(i).and_then(Option::as_ref).ok_or(Status::INVALID_HANDLE)?;
+        let object = source.opened.object.clone();
+        let access = access(&object, source.opened.access);
+        let entry = Entry {
+            opened: Opened { object, access },
+            protected: same_attributes && source.protected,
+            name: source.name.clone(),
+        };
+        let closed = if close_source && !source.protected {
+            slots.free.push(i);
+            slots.entries[i].take()
+        } else {
+            None
+        };
+        let new = Self::put(&mut slots, entry);
+        drop(slots);
+        // 和 close 一样，放开锁以后才丢掉对象
+        drop(closed);
+        Ok(new)
     }
 
     /// 查一个真句柄。伪句柄（-1 到 -6）指什么，由用到它的调用自己决定，这里一律算无效。

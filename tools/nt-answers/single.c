@@ -37,6 +37,7 @@ static NTS (NTAPI *pNtQueryVolumeInformationFile)(HANDLE, IOSB *, void *, ULONG,
 static NTS (NTAPI *pNtQueryAttributesFile)(OATTR *, void *);
 static NTS (NTAPI *pNtOpenFile)(HANDLE *, ACCESS_MASK, OATTR *, IOSB *, ULONG, ULONG);
 static NTS (NTAPI *pNtCreateEvent)(HANDLE *, ACCESS_MASK, OATTR *, int, BOOLEAN);
+static NTS (NTAPI *pNtDuplicateObject)(HANDLE, HANDLE, HANDLE, HANDLE *, ACCESS_MASK, ULONG, ULONG);
 static NTS (NTAPI *pNtCreateFile)(HANDLE *, ACCESS_MASK, OATTR *, IOSB *, LARGE_INTEGER *, ULONG, ULONG, ULONG, ULONG, void *, ULONG);
 static int (__cdecl *p_vsnprintf)(char *, size_t, const char *, va_list);
 
@@ -125,6 +126,14 @@ static void thread_info(void)
 {
     if ((pNtQueryInformationThread = host->ntdll("NtQueryInformationThread"))) q_thread_info();
 }
+#include "q_dup.h"
+static void dup_info(void)
+{
+    if ((pNtDuplicateObject = host->ntdll("NtDuplicateObject")) && (pNtCreateEvent = host->ntdll("NtCreateEvent")) &&
+        (pNtQueryInformationProcess = host->ntdll("NtQueryInformationProcess")) &&
+        (pNtQueryInformationThread = host->ntdll("NtQueryInformationThread")))
+        q_dup();
+}
 static HANDLE process_token(ULONG access) { return host->process_token(access); }
 #include "q_token.h"
 static void token_info(void)
@@ -198,7 +207,8 @@ __declspec(dllexport) int WINAPI run(const struct host *h, const char *call)
                                                                       { "NtQueryAttributesFile", attributes_info },
                                                                       { "NtOpenFile", open_info },
                                                                       { "NtCreateFile", create_info },
-                                                                      { "NtCreateEvent", event_info } };
+                                                                      { "NtCreateEvent", event_info },
+                                                                      { "NtDuplicateObject", dup_info } };
     unsigned i; const char *a, *b;
 
     if (!prepare(h)) return 1;

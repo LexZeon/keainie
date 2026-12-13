@@ -13,7 +13,7 @@ use base_host::files::{self, MacFile};
 use base_host::memory::ProgramMemory;
 use base_host::pages::MacPages;
 use base_nt::file::{self, File, Write};
-use base_nt::handles::{Handle, Handles, CURRENT_PROCESS, CURRENT_THREAD};
+use base_nt::handles::{Handle, Handles, Opened, CURRENT_PROCESS, CURRENT_THREAD};
 use base_nt::info;
 use base_nt::names::{Name, OBJ_CASE_INSENSITIVE, OBJ_OPENIF};
 use base_nt::process::{mac_exit_code, Process, ThisProcess};
@@ -21,7 +21,7 @@ use base_nt::section::SECTION_ALL_ACCESS;
 use base_nt::space;
 use base_nt::start::{command_line, fill_peb, Start};
 use base_nt::thread::Thread as WindowsThread;
-use base_nt::{Event, Host, Memory, Object, Status};
+use base_nt::{Host, Memory, Object, Status};
 use std::ffi::{c_char, c_int, c_void, CStr, CString};
 use std::io::{Read, Write as _};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
@@ -52,6 +52,9 @@ impl TestProcess {
 impl Process for TestProcess {
     fn is_this_process(&self) -> bool {
         matches!(self, TestProcess::Ours)
+    }
+    fn this() -> Option<Self> {
+        Some(TestProcess::Ours)
     }
     fn end(&self, code: u32) -> Result<(), Status> {
         let TestProcess::Child(child) = self else { unreachable!() };
@@ -298,6 +301,18 @@ extern "efiapi" fn nt_create_file(
         &[handle, access, attributes, iosb, size, file_attributes, share, disposition, options, ea, ea_length],
     )
 }
+extern "efiapi" fn nt_duplicate_object(
+    source_process: u64,
+    source: u64,
+    target_process: u64,
+    target: u64,
+    access: u32,
+    attributes: u32,
+    options: u32,
+) -> i32 {
+    let [access, attributes, options] = [access, attributes, options].map(|v| JUNK | u64::from(v));
+    call("NtDuplicateObject", &[source_process, source, target_process, target, access, attributes, options])
+}
 extern "efiapi" fn nt_create_event(handle: u64, access: u32, attributes: u64, kind: u32, initial: u8) -> i32 {
     let [access, kind] = [access, kind].map(|v| JUNK | u64::from(v));
     call("NtCreateEvent", &[handle, access, attributes, kind, JUNK | u64::from(initial)])
@@ -342,6 +357,7 @@ extern "efiapi" fn ntdll(name: *const c_char) -> *const c_void {
         "NtOpenFile" => nt_open_file as *const c_void,
         "NtCreateFile" => nt_create_file as *const c_void,
         "NtCreateEvent" => nt_create_event as *const c_void,
+        "NtDuplicateObject" => nt_duplicate_object as *const c_void,
         "_vsnprintf" => vsnprintf as *const c_void,
         other => panic!("题目要用 {other}，测试没准备"),
     })
@@ -363,14 +379,13 @@ extern "efiapi" fn protect_handle(h: Handle, on: c_int) {
 extern "efiapi" fn handle_is_open(h: Handle) -> c_int {
     on_mac(|| with(|w| w.calls.handles.get(h).is_ok()).into())
 }
-fn event(h: Handle) -> Arc<Event> {
-    match with(|w| w.calls.handles.get(h)).unwrap().object {
-        Object::Event(e) => e,
-        _ => panic!("这不是事件"),
-    }
-}
+/// 探针里是 WaitForSingleObject(h, 0)：句柄不对、不是事件、没有 SYNCHRONIZE 权限都等不了，答 0（NtDuplicateObject/no_access）
 extern "efiapi" fn event_is_set(h: Handle) -> c_int {
-    on_mac(|| event(h).is_set().into())
+    const SYNCHRONIZE: u32 = 0x10_0000;
+    on_mac(|| match with(|w| w.calls.handles.get(h)) {
+        Ok(Opened { object: Object::Event(e), access }) if access & SYNCHRONIZE != 0 => e.is_set().into(),
+        _ => 0,
+    })
 }
 extern "efiapi" fn weaker_handle(h: Handle, access: u32) -> Handle {
     on_mac(|| {
@@ -939,7 +954,7 @@ fn ask_with(call: &str, run: impl Fn(&CStr) -> c_int) {
 const NAMES: &str = "NtOpenDirectoryObject";
 const NAMES_CALLS: [&str; 2] = [NAMES, "NtOpenSection"];
 const NAMED_SECTIONS: &str = "NtCreateSection/named_";
-const INFO_CALLS: [&str; 10] = [
+const INFO_CALLS: [&str; 11] = [
     "NtQueryInformationProcess",
     "NtQuerySystemInformation",
     "NtQuerySystemTime",
@@ -950,6 +965,7 @@ const INFO_CALLS: [&str; 10] = [
     "NtOpenFile",
     "NtCreateFile",
     "NtCreateEvent",
+    "NtDuplicateObject",
 ];
 /// 虚拟内存的四种调用一起答（q_memory.h）；section 的四种（q_section.h、q_image.h）也要用到它们，算一组。
 const MEMORY: &str = "NtAllocateVirtualMemory";

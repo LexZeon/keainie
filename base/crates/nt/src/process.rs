@@ -9,12 +9,20 @@ use std::sync::{Mutex, PoisonError};
 pub const PROCESS_TERMINATE: u32 = 0x1;
 
 pub const PROCESS_VM_OPERATION: u32 = 0x8;
+pub const PROCESS_DUP_HANDLE: u32 = 0x40;
 pub const PROCESS_QUERY_INFORMATION: u32 = 0x400;
 pub const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
 
 /// 句柄指着的一个进程。
 pub trait Process {
     fn is_this_process(&self) -> bool;
+    /// 指着这个进程自己的：复制当前进程的伪句柄时用（ADR 0171）。给不了的（测试里只用别的进程的）是 `None`，复制时答没做
+    fn this() -> Option<Self>
+    where
+        Self: Sized,
+    {
+        None
+    }
     /// 结束别的进程，退出码是 `code`。已经结束的返回 [`Status::PROCESS_IS_TERMINATING`]，退出码不变。
     fn end(&self, code: u32) -> Result<(), Status>;
 }

@@ -198,6 +198,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             "NtAllocateVirtualMemory" => Self::allocate_memory,
             "NtClose" => Self::close,
             "NtCreateEvent" => Self::create_event,
+            "NtDuplicateObject" => Self::duplicate_object,
             "NtContinue" => Self::continue_from,
             "NtCreateSection" => Self::create_section,
             "NtFreeVirtualMemory" => Self::free_memory,
@@ -399,6 +400,28 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             Ok(status)
         };
         create().unwrap_or_else(|status| status)
+    }
+
+    /// 文档「ZwDuplicateObject」的 7 个参数：源进程、源句柄、目标进程、新句柄放在哪、权限、句柄属性、选项（ADR 0171，
+    /// 规矩在 [`base_nt::duplicate`]）。失败时新句柄写成 0，64 位、32 位都是（/bad_source、/null_target_process 的 handle=zero）。
+    /// 新句柄放在哪可以不给，照样复制（/no_target_handle）。
+    fn duplicate_object(&self, a: &Arguments) -> Status {
+        let target = a.get(3);
+        if target != 0 && !self.memory.can_write(target, 8) {
+            return Status::ACCESS_VIOLATION;
+        }
+        let done = base_nt::duplicate::duplicate(
+            &self.handles,
+            a.handle(0),
+            a.handle(1),
+            a.handle(2),
+            a.get(4) as u32,
+            a.get(6) as u32,
+        );
+        if target != 0 {
+            self.memory.write(target, &done.unwrap_or(0).to_ne_bytes());
+        }
+        done.err().unwrap_or(Status::SUCCESS)
     }
 
     /// 文档「ZwOpenDirectoryObject」「ZwOpenSection」的 3 个参数：句柄放在哪、要什么权限、OBJECT_ATTRIBUTES（ADR 0147）。

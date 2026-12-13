@@ -951,6 +951,31 @@ NtQueryInformationThread/closed_short	C0000004
 NtQueryInformationThread/start_address_current	00000000 need=4 exe_entry=1 zero=0
 NtQueryInformationThread/start_address_current_short	C0000004
 NtQueryInformationThread/start_address_current_real_handle	00000000 opened=1 same=1
+NtDuplicateObject/same_access	00000000 handle=ok same_event=1 source_open=1
+NtDuplicateObject/no_access	00000000 handle=ok same_event=0 source_open=1
+NtDuplicateObject/asked_access	00000000 handle=ok same_event=1 source_open=1
+NtDuplicateObject/close_source	00000000 handle=odd same_event=1 source_open=1
+NtDuplicateObject/inherit	00000000 handle=ok same_event=1 source_open=1
+NtDuplicateObject/bad_attributes	00000000 handle=ok same_event=1 source_open=1
+NtDuplicateObject/bad_options	00000000 handle=ok same_event=1 source_open=1
+NtDuplicateObject/null_source_process	C0000008 handle=zero source_open=1
+NtDuplicateObject/null_target_process	C000000D handle=zero source_open=1
+NtDuplicateObject/null_target_process_close_source	00000000 handle=zero same_event=0 source_open=0
+NtDuplicateObject/thread_as_target_process	C0000024 handle=zero source_open=1
+NtDuplicateObject/bad_source	C0000008 handle=zero
+NtDuplicateObject/null_source	C0000008 handle=zero
+NtDuplicateObject/no_target_handle	00000000 source_open=1
+NtDuplicateObject/no_target_handle_close_source	00000000 source_open=1
+NtDuplicateObject/no_target_handle_close_source_waitable	00000000 source_open=1 waitable=0
+NtDuplicateObject/more_access_than_source	00000000 handle=ok same_event=1
+NtDuplicateObject/protected_close_source	00000000 handle=ok source_open=1
+NtDuplicateObject/protected_same_attributes	00000000 close_new=C0000235
+NtDuplicateObject/protected_plain	00000000 close_new=00000000
+NtDuplicateObject/current_process_limited	00000000 handle=ok query=00000000
+NtDuplicateObject/current_process_terminate_only	00000000 handle=ok query=C0000022
+NtDuplicateObject/current_process_same_access	00000000 handle=ok query=00000000
+NtDuplicateObject/current_process_close_source	00000000 handle=ok query=00000000
+NtDuplicateObject/current_thread	00000000 handle=ok query=00000000
 NtTerminateProcess/no_terminate_access	C0000022
 NtTerminateProcess/other	00000000 exit=1234
 NtTerminateProcess/already_exited	C000010A exit=1234
