@@ -32,6 +32,7 @@ impl process::Process for NoOther {
 #[test]
 fn images_are_placed_like_real_windows() {
     a_movable_image_is_not_placed_at_its_own_address();
+    the_place_told_stays_taken_until_the_image_is_mapped_there();
     #[cfg(target_arch = "x86_64")]
     a_movable_32_bit_image_is_not_placed_at_its_own_low_address();
     #[cfg(target_arch = "aarch64")]
@@ -148,6 +149,61 @@ fn a_movable_image_is_not_placed_at_its_own_address() {
         if round == 1 {
             let again = space.allocate(free, 0, 0x1_0000, MEM_RESERVE, PAGE_NOACCESS);
             assert_eq!(again.map(|r| r.start), Ok(free), "躲开的地方要放开");
+        }
+    }
+}
+
+/// 先问「放在哪」（NtQuerySection）、再映射：问出来的地方一直占着，同一个进程里别人向 macOS 要内存也拿不走，
+/// 第一次映射就放在那里（NtQuerySection/image_info_entry；真 Windows 挑好的随机地址由系统留着，ADR 0161）。
+/// 程序自己要用那里，照样给它，映像以后放到别处；映像没了，那里也放开。
+fn the_place_told_stays_taken_until_the_image_is_mapped_there() {
+    use base_nt::space::{Pages, MEM_RELEASE, MEM_RESERVE, PAGE_NOACCESS};
+    let mac = MacPages::without_low();
+    let call = MapView { base: 0, zero_bits: 0, commit_size: 0, offset: 0, size: 0, top_down: false, protect: 2 };
+    // 第二遍才查「放开了」：第一遍 Rosetta 现翻译代码，翻好的放在它向 macOS 要的内存里，常常正好是刚放开的那块
+    for round in 0..2 {
+        let (space, images) = (Space::new(MacPages::without_low()), Images::default());
+        let section = |name: &str| {
+            let path = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
+                .join(format!("told-{name}-{}-{round}.dll", std::process::id()));
+            std::fs::write(&path, small_64_bit_dll(0x7_0000_0000)).unwrap();
+            let section = image_section(&images, &path);
+            std::fs::remove_file(&path).unwrap();
+            section
+        };
+
+        // 别人拿不走，映射就在那里
+        let first = section("first");
+        let home = space.home_of(first.image().unwrap()).unwrap();
+        let size = first.image().unwrap().size().next_multiple_of(mac.page_size());
+        let taken = mac.reserve(Some(home), size);
+        if let Some(at) = taken {
+            mac.release(at, size);
+        }
+        assert_eq!(taken, None, "问出来的地方 {home:#x} 被别人拿走了");
+        assert_eq!(
+            space.map_view(&first, call).map(|(range, status)| (range.start, status)),
+            Ok((home, Status::SUCCESS))
+        );
+
+        // 程序自己要用：给它，映像放到别处，说「不在自己的地址上」
+        let second = section("second");
+        let home = space.home_of(second.image().unwrap()).unwrap();
+        assert_eq!(space.allocate(home, 0, size, MEM_RESERVE, PAGE_NOACCESS).map(|r| r.start), Ok(home));
+        let (range, status) = space.map_view(&second, call).unwrap();
+        assert_eq!((range.start == home, status), (false, Status::IMAGE_NOT_AT_BASE));
+        space.free(home, 0, MEM_RELEASE).unwrap();
+
+        // 映像没了：下一次映射时放开
+        let third = section("third");
+        let home = space.home_of(third.image().unwrap()).unwrap();
+        drop(third);
+        let (fourth, _) = space.map_view(&section("fourth"), call).unwrap();
+        // macOS 常把刚还回去的地方直接给下一个：放到那里也说明放开了
+        if round == 1 && fourth.start != home {
+            let again = mac.reserve(Some(home), size);
+            assert_eq!(again, Some(home), "映像没了，{home:#x} 要放开");
+            mac.release(home, size);
         }
     }
 }

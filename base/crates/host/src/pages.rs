@@ -239,13 +239,16 @@ impl Pages for MacPages {
 
     fn map(&self, at: Option<u64>, size: u64, source: &MacSource, offset: u64) -> Option<u64> {
         // 先占好一段对齐到 64 KB 的地方，再盖上去；自己的低地址本来就占着
-        let mine = at.filter(|at| self.own.contains(at));
-        let at = mine.or_else(|| self.reserve(at, size))?;
+        let at = at.filter(|at| self.own.contains(at)).or_else(|| self.reserve(at, size))?;
+        self.map_over(at, size, source, offset)
+    }
+
+    fn map_over(&self, at: u64, size: u64, source: &MacSource, offset: u64) -> Option<u64> {
         let (flags, fd) = (libc::MAP_SHARED | libc::MAP_FIXED, source.0.as_raw_fd());
-        // 安全：盖掉的是刚占好、还没有人用的地方
+        // 安全：盖掉的是占好了、还没有人用的地方
         let got = unsafe { libc::mmap(at as *mut _, size as usize, libc::PROT_NONE, flags, fd, offset as libc::off_t) };
         if got == libc::MAP_FAILED {
-            if mine.is_none() {
+            if !self.own.contains(&at) {
                 self.release(at, size);
             }
             return None;

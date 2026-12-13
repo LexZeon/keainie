@@ -12,7 +12,7 @@ use crate::section::{Rights, Section, Source};
 use crate::Status;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::{Bound, Range};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 
 pub const PAGE: u64 = 0x1000;
 /// 新的一块总是从 64 KB 的整数倍开始（文档「VirtualAlloc」的 allocation granularity）
@@ -96,6 +96,9 @@ pub trait Pages {
     fn zero(&self, at: u64, size: u64);
     /// 把 `source` 从 `offset` 开始的一段放进来，先不许碰；别人改的看得见，这里改的别人也看得见。`at` 和 [`Pages::reserve`] 一样。
     fn map(&self, at: Option<u64>, size: u64, source: &Self::Source, offset: u64) -> Option<u64>;
+    /// 和 [`Pages::map`] 一样，只是 `at` 那一段已经占好了（自己那段低地址，或者 [`Pages::reserve`] 来的）。
+    /// 盖不上返回 None，那一段还给系统（自己那段低地址除外）。
+    fn map_over(&self, at: u64, size: u64, source: &Self::Source, offset: u64) -> Option<u64>;
     /// 现在能读的几页换成自己的一份，内容不变，能做 `access` 里的事，以后和别人互不相干。
     /// 要一步换好：别的线程可能正在读它、执行它。内存不够时返回 false，什么都没变
     fn unshare(&self, at: u64, size: u64, access: Access) -> bool;
@@ -280,7 +283,13 @@ fn up(at: u64, unit: u64) -> u64 {
 pub struct Space<P: Pages> {
     pages: P,
     regions: Mutex<Regions<P::Source>>,
+    /// 映像第一次挑地方时向 Mac 占下、还没在那里映射过的（[`Space::empty_place`]）。真 Windows 挑好的随机地址由系统留着，
+    /// 同一个进程里别人拿不走（NtQuerySection/image_info_entry，ADR 0161）。只在拿着 `regions` 的锁时动。
+    kept: Mutex<Vec<Kept<P::Source>>>,
 }
+
+/// 占着的一段，给哪个映像的。
+type Kept<S> = (Range<u64>, Weak<Image<S>>);
 
 /// [`Space::grow_stack`] 的结果。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -325,7 +334,7 @@ pub struct MapView {
 
 impl<P: Pages> Space<P> {
     pub fn new(pages: P) -> Space<P> {
-        Space { pages, regions: Mutex::default() }
+        Space { pages, regions: Mutex::default(), kept: Mutex::default() }
     }
 
     /// 记下底座自己放好的一块，比如共享数据页：程序查得到，动不了。
@@ -508,11 +517,21 @@ impl<P: Pages> Space<P> {
         }
 
         let mut regions = self.lock();
-        let map = |at| self.pages.map(at, up(size, self.pages.page_size()), section.source(), offset);
+        // 映像已经没了的，占着的地方先还给 Mac
+        drop(self.kept());
+        let mac_size = up(size, self.pages.page_size());
+        // 映像自己占着的地方直接盖上去
+        let map = |at: Option<u64>| match at {
+            Some(at) if self.use_kept(&(at..at + mac_size)) => {
+                self.pages.map_over(at, mac_size, section.source(), offset)
+            }
+            at => self.pages.map(at, mac_size, section.source(), offset),
+        };
         // 最后一个 Mac 页不能和别的块合用：那里要么是映射来的，要么不是
-        let check_free = |at: u64| check_free(&regions, &(at..up(at + size, self.pages.page_size())));
+        let check_free = |at: u64| check_free(&regions, &(at..at + mac_size));
         let start = if base != 0 {
             check_free(base)?;
+            self.give_up_kept(&(base..base + mac_size));
             map(Some(base)).ok_or(Status::CONFLICTING_ADDRESSES)?
         } else {
             // 映像先试它自己的地址，有人用着就放到别处（/image_no_dynamicbase_base_is_free、image_again）
@@ -597,9 +616,10 @@ impl<P: Pages> Space<P> {
     fn empty_place(&self, regions: &mut Regions<P::Source>, image: &Arc<Image<P::Source>>) -> Option<u64> {
         let held = self.keep_off(regions, Some(image.preferred()), image.size());
         let at = self.low_for(regions, Some(image), image.size(), HIGHEST, false).ok().flatten().or_else(|| {
+            // 占着不还：问完「放在哪」再映射，中间别人（同一个进程里任何向 macOS 要内存的）拿不走
             let size = up(image.size(), self.pages.page_size());
             let at = self.pages.reserve(None, size)?;
-            self.pages.release(at, size);
+            self.kept().push((at..at + size, Arc::downgrade(image)));
             Some(at)
         });
         self.let_go(regions, held);
@@ -618,6 +638,44 @@ impl<P: Pages> Space<P> {
         }
         self.pages.reserve(Some(at), range.end - at)?;
         Some((range, false))
+    }
+
+    /// 映像占着的地方（[`Space::kept`]）。映像已经没了的，顺手还给 Mac。
+    fn kept(&self) -> MutexGuard<'_, Vec<Kept<P::Source>>> {
+        let mut kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
+        kept.retain(|(range, image)| {
+            let alive = image.strong_count() > 0;
+            if !alive {
+                self.pages.release(range.start, range.end - range.start);
+            }
+            alive
+        });
+        kept
+    }
+
+    /// `range` 在映像占着的一段里：拿出来用，多出来的还给 Mac。是 true 时这一段已经占好了，直接盖上去（[`Pages::map_over`]）。
+    fn use_kept(&self, range: &Range<u64>) -> bool {
+        let mut kept = self.kept();
+        let Some(i) = kept.iter().position(|(k, _)| k.start <= range.start && range.end <= k.end) else { return false };
+        let (k, _) = kept.swap_remove(i);
+        if k.start < range.start {
+            self.pages.release(k.start, range.start - k.start);
+        }
+        if range.end < k.end {
+            self.pages.release(range.end, k.end - range.end);
+        }
+        true
+    }
+
+    /// 程序自己要用 `range`：映像占着的地方在程序看来是空的，真 Windows 也给它。放开，映像以后放到别处。
+    fn give_up_kept(&self, range: &Range<u64>) {
+        self.kept().retain(|(k, _)| {
+            let overlaps = k.start < range.end && range.start < k.end;
+            if overlaps {
+                self.pages.release(k.start, k.end - k.start);
+            }
+            !overlaps
+        });
     }
 
     fn let_go(&self, regions: &mut Regions<P::Source>, held: Option<(Range<u64>, bool)>) {
@@ -770,6 +828,7 @@ impl<P: Pages> Space<P> {
         let mac = self.pages.page_size();
         let shared = regions.range(range.end..up(range.end, mac)).next().is_some();
         let end = if shared { down(range.end, mac) } else { up(range.end, mac) };
+        self.give_up_kept(&(range.start..end));
         if end > range.start && self.pages.reserve(Some(range.start), end - range.start).is_none() {
             return Err(Status::CONFLICTING_ADDRESSES);
         }
@@ -1088,6 +1147,11 @@ mod tests {
                 Some(at) if self.own.contains(&at) => at,
                 at => self.reserve(at, size)?,
             };
+            self.map_over(at, size, source, offset)
+        }
+        fn map_over(&self, at: u64, size: u64, source: &FakeSource, offset: u64) -> Option<u64> {
+            let taken = |page: &u64| self.own.contains(page) || self.pages.borrow().contains_key(page);
+            assert!(self.each(at, size).all(|page| taken(&page)), "没占就盖 {at:#x}");
             self.clear(at, size);
             let pages = (0..size).step_by(PAGE as usize).map(|page| (at + page, (source.clone(), offset + page)));
             self.shared.borrow_mut().extend(pages);

@@ -157,8 +157,7 @@ fn known_ntdll(calls: &Calls<TestHost, Threads>) {
 static WORLD: Mutex<Option<World>> = Mutex::new(None);
 static TURN: Mutex<()> = Mutex::new(());
 
-/// 排队：这个文件里的测试一个一个跑。映像先问「放在哪」、再映射，中间那处要一直空着；
-/// 别的测试并行向 macOS 要内存（Rust 分配大块缓冲也是 mmap），会把它拿走（NtQuerySection/image_info_entry，ADR 0161）。
+/// 排队：这个文件里的测试一个一个跑，轮流用 [`WORLD`]。
 fn turn() -> MutexGuard<'static, ()> {
     TURN.lock().unwrap_or_else(|e| e.into_inner())
 }
