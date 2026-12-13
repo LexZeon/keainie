@@ -1,11 +1,14 @@
 // Keainie 的 bgfx 帧率测试（MIT）：用 bgfx 引擎（BSD-2，github.com/bkaradzic/bgfx）画 N×N 个转动的立方体，
 // 每个立方体一次绘制调用，测真实引擎走 D3D11（或其他后端）时的帧率和每帧 CPU 时间。
 //
-// 用法：bgfx-bench.exe <d3d11|d3d12|vulkan|opengl|noop> <window|offscreen> [秒数=5] [N=40] [宽=1280] [高=720]
+// 用法：bgfx-bench.exe <d3d11|d3d12|vulkan|opengl|noop> <window|offscreen> [秒数=5] [N=40] [宽=1280] [高=720] [帧延迟=0] [图片.bmp]
 //   window：画到窗口并呈现（不在前台时受 macOS 出图上限 120 fps 影响，ADR 0118，见 docs/research/graphics-m2.md）
 //   noop：bgfx 的空渲染器，引擎照跑、什么都不画，只看引擎自己的代码有多快
 //   offscreen：不建交换链，画到离屏帧缓冲，不受呈现上限影响
 // 画面是否正确由 tools/d3d11-probe 的像素读回检查；这里核对后端类型和每帧的绘制调用数。
+// 离屏时测完再用固定的时间点画一帧、读回来（ADR 0170），打印 image_covered（不是背景色的像素占几成）、
+// image_mean（这些像素的平均 RGB）和 image_grid（8×4 格每格盖住几成，0～9），换后端比这几个数就知道画面对不对；
+// 给了图片路径就再存一张 BMP。
 // 着色器从 exe 旁边的 shaders/<dxbc|spirv|glsl>/ 读取（build.sh 从 bgfx 仓库复制过来）。
 // 最后一行是 RESULT ok 或 RESULT bad。
 #include <bgfx/bgfx.h>
@@ -44,6 +47,62 @@ static void build_cube()
     }
 }
 static const uint32_t kClear = 0x303030ff;  // 背景色 RGBA
+
+// 离屏时用固定的时间点画一帧，拷到能读回的纹理里，等它到了再统计（见文件头）。
+template <typename Draw>
+static bool read_back(bgfx::FrameBufferHandle fb, uint32_t width, uint32_t height, Draw& draw, const char* image_path)
+{
+    bgfx::TextureHandle copy = bgfx::createTexture2D(uint16_t(width), uint16_t(height), false, 1, bgfx::TextureFormat::BGRA8,
+                                                     BGFX_TEXTURE_BLIT_DST | BGFX_TEXTURE_READ_BACK);
+    std::vector<uint8_t> px(size_t(width) * height * 4, 0);
+    draw(1.0f);
+    // 钉死的 bgfx（61b4c8ba）用 TextureRegion 描述拷贝和读回的范围：0 宽 0 高表示整张
+    bgfx::TextureRegion dst, src;
+    dst.init(copy);
+    src.init(bgfx::getTexture(fb, 0));
+    bgfx::blit(1, dst, src);
+    const uint32_t ready = bgfx::read(dst, px.data());
+    for (int i = 0; i < 10 && bgfx::frame() < ready; ++i) {}
+    bgfx::destroy(copy);
+    // 背景色 kClear 是 RGBA；读回来是 BGRA 的字节顺序
+    const uint8_t cr = kClear >> 24, cg = (kClear >> 16) & 0xff, cb = (kClear >> 8) & 0xff;
+    uint64_t covered = 0, sum[3] = {0, 0, 0}, cell[4][8] = {};
+    for (uint32_t y = 0; y < height; ++y) {
+        for (uint32_t x = 0; x < width; ++x) {
+            const uint8_t* p = &px[(size_t(y) * width + x) * 4];
+            if (p[2] == cr && p[1] == cg && p[0] == cb) continue;
+            ++covered;
+            sum[0] += p[2]; sum[1] += p[1]; sum[2] += p[0];
+            ++cell[y * 4 / height][x * 8 / width];
+        }
+    }
+    const double total = double(width) * height, per_cell = total / 32.0;
+    printf("image_covered=%.4f image_mean=%.1f,%.1f,%.1f image_grid=", covered / total,
+           covered ? double(sum[0]) / covered : 0.0, covered ? double(sum[1]) / covered : 0.0, covered ? double(sum[2]) / covered : 0.0);
+    for (int r = 0; r < 4; ++r) {
+        for (int c = 0; c < 8; ++c) printf("%d", std::min(9, int(cell[r][c] * 10 / per_cell)));
+        if (r < 3) printf("/");
+    }
+    printf("\n");
+    if (image_path) {
+        FILE* f = fopen(image_path, "wb");
+        if (f) {
+            // 32 位 BMP，高度写负数表示从上往下存
+            const uint32_t data = uint32_t(px.size()), file = 54 + data;
+            uint8_t h[54] = {'B', 'M'};
+            memcpy(h + 2, &file, 4);
+            h[10] = 54; h[14] = 40;
+            const int32_t w = int32_t(width), hh = -int32_t(height);
+            memcpy(h + 18, &w, 4); memcpy(h + 22, &hh, 4);
+            h[26] = 1; h[28] = 32;
+            memcpy(h + 34, &data, 4);
+            fwrite(h, 1, 54, f);
+            fwrite(px.data(), 1, px.size(), f);
+            fclose(f);
+        }
+    }
+    return covered > 0 && covered < uint64_t(total);
+}
 
 static std::string exe_dir()
 {
@@ -104,6 +163,7 @@ int main(int argc, char** argv)
     const uint32_t width = argc > 6 ? atoi(argv[5]) : 1280, height = argc > 6 ? atoi(argv[6]) : 720;
     // 最大帧延迟：0 是 bgfx 的默认值，它会原样传给 IDXGIDevice1::SetMaximumFrameLatency（按文档 0 表示恢复默认的 3）。
     const int latency = argc > 7 ? atoi(argv[7]) : 0;
+    const char* image_path = argc > 8 ? argv[8] : NULL;
     const bool offscreen = mode == "offscreen";
 
     bgfx::RendererType::Enum type;
@@ -173,21 +233,7 @@ int main(int argc, char** argv)
     bx::mtxLookAt(view, eye, at);
     bx::mtxProj(proj, 60.0f, float(width) / float(height), 0.1f, span * 4.0f, caps->homogeneousDepth);
 
-    // 先画几帧热身（编译着色器、建管线状态），不计入。
-    int frames = 0;
-    double cpu_submit = 0.0, start = 0.0, t0 = now_s(), last = 0.0, cpu0 = 0.0;
-    std::vector<double> times; // 每帧用时（秒）
-    bool quit = false;
-    for (int i = -10; !quit; ++i) {
-        MSG msg;
-        while (hwnd && PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE)) {
-            if (msg.message == WM_QUIT) quit = true;
-            TranslateMessage(&msg);
-            DispatchMessageW(&msg);
-        }
-        if (i == 0) { start = last = now_s(); cpu0 = cpu_s(); }
-        const float time = float(now_s() - t0);
-        const double s0 = now_s();
+    auto draw = [&](float time) {
         bgfx::setViewTransform(0, view, proj);
         bgfx::touch(0);
         for (int y = 0; y < grid; ++y) {
@@ -204,6 +250,23 @@ int main(int argc, char** argv)
                 bgfx::submit(0, program);
             }
         }
+    };
+
+    // 先画几帧热身（编译着色器、建管线状态），不计入。
+    int frames = 0;
+    double cpu_submit = 0.0, start = 0.0, t0 = now_s(), last = 0.0, cpu0 = 0.0;
+    std::vector<double> times; // 每帧用时（秒）
+    bool quit = false;
+    for (int i = -10; !quit; ++i) {
+        MSG msg;
+        while (hwnd && PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE)) {
+            if (msg.message == WM_QUIT) quit = true;
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+        if (i == 0) { start = last = now_s(); cpu0 = cpu_s(); }
+        const double s0 = now_s();
+        draw(float(now_s() - t0));
         if (i >= 0) cpu_submit += now_s() - s0;
         bgfx::frame();
         if (i >= 0) {
@@ -228,6 +291,9 @@ int main(int argc, char** argv)
 
     bool ok = frames > 0 && bgfx::getRendererType() == type &&
         (type == bgfx::RendererType::Noop || st->numDraw >= uint32_t(grid * grid)); // 空渲染器不报绘制数
+    if (offscreen && type != bgfx::RendererType::Noop) {
+        ok = read_back(fb, width, height, draw, image_path) && ok;
+    }
     bgfx::destroy(program);
     bgfx::destroy(ibh);
     bgfx::destroy(vbh);

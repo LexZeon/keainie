@@ -246,3 +246,4 @@
 | 2026-12-13 | 底座做了 NtContinue：照一份 CONTEXT 换掉寄存器接着执行。hello.exe 经 Wine 的 ntdll 自己的启动流程打出一行、退出码 0（要带补丁的 ntdll）；整卷探针也进了自己的 main，停在还没做的 NtCreateFile。check-base 216 个通过 | [ADR 0167](docs/adr/0167-nt-continue.md) |
 | 2026-12-13 | 底座建文件（NtCreateFile）：单题 21 → 22。标准答案加第二十批 31 道（建文件夹、清空、关上时删掉；不是空的文件夹关上以后还在）。整卷探针建好了临时文件夹，答到第 208 道（180 道对上），卡在开管道 | [ADR 0168](docs/adr/0168-create-files.md) |
 | 2026-12-13 | 底座建事件（NtCreateEvent）：先出第二十一批 20 道题让真 Windows 答，名字照 section 那一套。单题 22 / 28 → 23 / 29；整卷（带改动的 ntdll）对上 180 → 187 道，还差复制句柄、读文件、查对象、开管道 | [ADR 0169](docs/adr/0169-create-events.md) |
+| 2026-12-13 | DXMT 的 D3D12 测试版能编、能跑：去掉 GetCachedBlob 的 abort 后，bgfx 的 D3D12 每帧 1600 次绘制约 958 fps，现在用的 vkd3d 约 391 fps，每帧 CPU 少约 65%，画面和 D3D11 一样，还能按 12_x 建设备；默认不变，还没做成可选组件 | [ADR 0170](docs/adr/0170-dxmt-d3d12-preview.md) |

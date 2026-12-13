@@ -1,0 +1,45 @@
+From: Keainie contributors
+Subject: [PATCH] d3d12: GetCachedBlob returns E_NOTIMPL instead of aborting.
+
+ID3D12PipelineState::GetCachedBlob returns an HRESULT, and caching a pipeline
+state is optional: engines that cache pipeline states skip the cache when the
+call fails. DXMT already returns E_NOTIMPL here, but IMPLEMENT_ME calls abort()
+first, so any program that asks for the cached blob is killed. bgfx asks for
+it after creating every pipeline state, so its D3D12 backend exited with code 3
+before drawing the first frame. With this patch the call simply fails, as the
+code below IMPLEMENT_ME already intended, for both graphics and compute
+pipeline states.
+Measured with tools/bgfx-bench (Keainie ADR 0170), 64-bit, D3D12 offscreen,
+1600 draws per frame: exit code 3 before; 963.5 / 951.8 / 957.6 fps after.
+The image read back from a fixed frame differs from DXMT's D3D11 in 760 of
+921600 pixels, by at most 2 levels.
+
+Only built when DXMT is configured with -Denable_d3d12=true; the default build
+does not compile src/d3d12 and is unchanged.
+
+License: LGPL-2.1-or-later, the same as the files it changes.
+---
+diff --git a/src/d3d12/d3d12_pipeline_compute.cpp b/src/d3d12/d3d12_pipeline_compute.cpp
+index 5d6bb17..7e75817 100644
+--- a/src/d3d12/d3d12_pipeline_compute.cpp
++++ b/src/d3d12/d3d12_pipeline_compute.cpp
+@@ -122,7 +122,6 @@ public:
+ 
+   virtual HRESULT STDMETHODCALLTYPE
+   GetCachedBlob(ID3DBlob **blob) {
+-    IMPLEMENT_ME
+     return E_NOTIMPL;
+   }
+ };
+diff --git a/src/d3d12/d3d12_pipeline_graphics.cpp b/src/d3d12/d3d12_pipeline_graphics.cpp
+index 7a7c956..04b658a 100644
+--- a/src/d3d12/d3d12_pipeline_graphics.cpp
++++ b/src/d3d12/d3d12_pipeline_graphics.cpp
+@@ -655,7 +655,6 @@ public:
+ 
+   virtual HRESULT STDMETHODCALLTYPE
+   GetCachedBlob(ID3DBlob **blob) {
+-    IMPLEMENT_ME
+     return E_NOTIMPL;
+   }
+ 

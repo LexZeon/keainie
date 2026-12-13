@@ -8,7 +8,8 @@
   那一套调用：常量缓冲每次绘制都更新、状态对象缓存、输入布局、交换链等，比我们自己写的探针更接近真实游戏。
 - `tools/bgfx-bench/build.sh`：按钉死的提交浅克隆 bx `8f7b191c`、bimg `8ac8ecf8`、bgfx `61b4c8ba` 到 `~/.keainie/build/bgfx`
   （不进本仓库），用 Homebrew 的 mingw-w64 交叉编译（约 35 秒）。我们自己的 `bench.cpp`（MIT）链接它们。
-- `bgfx-bench.exe <d3d11|d3d12|vulkan|opengl> <window|offscreen> [秒数] [N] [宽 高] [帧延迟]`：画 N×N 个转动的立方体，每个一次绘制调用。
+- `bgfx-bench.exe <d3d11|d3d12|vulkan|opengl> <window|offscreen> [秒数] [N] [宽 高] [帧延迟] [图片.bmp]`：画 N×N 个转动的立方体，每个一次绘制调用。
+  离屏时测完再读回固定的一帧，打印 `image_covered`、`image_mean`、`image_grid`，换后端比这几个数看画面对不对（ADR 0170）。
   帧延迟默认 0，和 bgfx 的默认一样。
   `offscreen` 不建交换链，不受窗口出图上限影响（ADR 0010）。打印帧率和每帧在程序自己线程里提交绘制所花的时间。
   画面是否正确由 `tools/d3d11-probe` 的像素读回检查，这里核对后端类型和每帧绘制数。

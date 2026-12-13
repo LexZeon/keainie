@@ -11,6 +11,10 @@
 # mingw-w64；Rosetta 2（LLVM 的构建工具是 x86_64 的）。
 # LLVM 15.0.7（DXMT 要求的版本）从官方源码构建，只要 x86_64 的库，第一次约 15 分钟，之后复用。
 # 结果：<工作目录>/dist/keainie-dxmt-<版本>/，目录结构和官方发布包一样（x86_64-unix、x86_64-windows、i386-windows）。
+#
+# 测试版（ADR 0148、0170）：环境变量 DXMT_FEATURES 写要多编的部分，空格或逗号隔开，只认 d3d12、nvapi、nvngx，
+# 对应 DXMT 的 meson 开关 enable_d3d12、enable_nvapi、enable_nvngx（默认都关）。只开在 64 位上（上游 CI 也是），
+# 包名加 -<部分>-preview，和默认的包分开放；patches/dxmt/<部分>/ 里的补丁只在开了这一部分时才打。不设就和以前编出来的一样。
 set -euo pipefail
 
 DXMT_VERSION=v0.81
@@ -31,6 +35,21 @@ work=$(cd "$work" && pwd)
 wine_build=$(cd "$wine_build" && pwd)
 here=$(cd "$(dirname "$0")/.." && pwd)
 name="keainie-dxmt-$DXMT_VERSION-$KEAINIE_REV"
+feature_opts=()
+feature_names=()
+features=${DXMT_FEATURES:-}
+for f in ${features//,/ }; do
+    case "$f" in
+        d3d12 | nvapi | nvngx) ;;
+        *) echo "DXMT_FEATURES 只认 d3d12、nvapi、nvngx，不认 $f" >&2; exit 1 ;;
+    esac
+    [[ " ${feature_names[*]-} " == *" $f "* ]] && continue
+    feature_opts+=("-Denable_$f=true")
+    feature_names+=("$f")
+done
+if [ ${#feature_names[@]} -gt 0 ]; then
+    name="$name-$(IFS=-; echo "${feature_names[*]}")-preview"
+fi
 
 log() { printf '\n==> %s\n' "$*"; }
 
@@ -94,17 +113,27 @@ fetch_pinned "$src" https://github.com/3Shain/dxmt.git "$DXMT_SHA"
 git -C "$src" reset -q --hard
 git -C "$src" clean -qfdx
 git -C "$src" submodule update -q --init --depth 1
+applied=()
 for p in "$here"/patches/dxmt/*.patch; do
     log "补丁 $(basename "$p")"
     git -C "$src" apply -p1 "$p"
+    applied+=("$(basename "$p")")
+done
+for f in ${feature_names[@]+"${feature_names[@]}"}; do
+    for p in "$here/patches/dxmt/$f"/*.patch; do
+        [ -e "$p" ] || continue
+        log "补丁 $f/$(basename "$p")（只给开了 $f 的测试版）"
+        git -C "$src" apply -p1 "$p"
+        applied+=("$f/$(basename "$p")")
+    done
 done
 
 # 3. 64 位（PE 加 unixlib）和 32 位 PE，构建目录每次重建
 stage="$work/stage"
 rm -rf -- "$work/build64" "$work/build32" "$stage"
-log "构建 64 位"
+log "构建 64 位${feature_opts[*]+（多编：${feature_opts[*]}）}"
 (cd "$src" && meson setup --cross-file build-win64.txt --buildtype release --prefix="$stage" \
-    -Dnative_llvm_path="$llvm" "$wine_opt" "$work/build64")
+    -Dnative_llvm_path="$llvm" "$wine_opt" ${feature_opts[@]+"${feature_opts[@]}"} "$work/build64")
 meson compile -C "$work/build64"
 meson install --strip -C "$work/build64"
 log "构建 32 位"
@@ -180,8 +209,16 @@ TXT
     echo "Keainie DXMT $DXMT_VERSION-$KEAINIE_REV"
     echo "源码：https://github.com/3Shain/dxmt 提交 ${DXMT_SHA}（${DXMT_VERSION}）"
     echo "补丁：https://github.com/LexZeon/keainie/tree/main/patches/dxmt"
-    for p in "$here"/patches/dxmt/*.patch; do echo "  $(basename "$p")"; done
+    for p in "${applied[@]}"; do echo "  $p"; done
     echo "许可证：LGPL-2.1-or-later（见 LICENSE、COPYING.LIB）"
+    if [ ${#feature_names[@]} -gt 0 ]; then
+        echo "测试版：64 位多编了 ${feature_names[*]}（meson ${feature_opts[*]}），不是默认的 DXMT"
+    fi
 } > "$dist/SOURCE.txt"
+# 打过的补丁随包附上（LGPL：改了什么要能看到）
+for p in "${applied[@]}"; do
+    mkdir -p "$dist/patches/$(dirname "$p")"
+    cp "$here/patches/dxmt/$p" "$dist/patches/$p"
+done
 log "完成：$dist"
 find "$dist" -type f | sort

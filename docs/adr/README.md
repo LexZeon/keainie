@@ -173,3 +173,4 @@
 | [0167](0167-nt-continue.md) | 底座做 NtContinue：在 Mac 那一侧查好，回到 Windows 那一侧再换寄存器、跳过去 | 已采用 |
 | [0168](0168-create-files.md) | 底座建文件：先查参数，找到了按 disposition 打开或清空，没有就建；关上时删掉跟着最后一个句柄走 | 已采用 |
 | [0169](0169-create-events.md) | 底座建事件（NtCreateEvent）：先出题让真 Windows 答，名字照 section 那一套 | 已采用 |
+| [0170](0170-dxmt-d3d12-preview.md) | DXMT 的 D3D12 测试版：构建脚本能多编 D3D12；去掉 GetCachedBlob 的 abort 后 bgfx 比 vkd3d 快约 2.45 倍 | 已采用 |

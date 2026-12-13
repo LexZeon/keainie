@@ -3,10 +3,17 @@
 # 构建作业只读；发布作业单独一个，只有它能写仓库（ADR 0071）。构建产物里也带源码包：公开仓库的 Actions 产物也算分发。
 # 链接用的 Wine 是我们自己发布的 Keainie Wine，加上 scripts/build-wine-devkit.sh 从同一份 CrossOver 源码编出的
 # winebuild 和导入库，不用别人的二进制，也不用整个重编 Wine。
+# 手动触发时可以填 features（d3d12、nvapi、nvngx）编测试版（ADR 0148、0170）：包名带 -preview，和默认的分开；推送标签时不能填，发布的总是默认版。
 name: dxmt
 
 on:
   workflow_dispatch:
+    inputs:
+      features:
+        description: "测试版多编的部分（空格隔开，只认 d3d12、nvapi、nvngx；不填就是默认版）"
+        required: false
+        default: ""
+        type: string
   push:
     tags: ["dxmt-*"]
 
@@ -63,6 +70,9 @@ jobs:
         run: scripts/build-wine-devkit.sh "$RUNNER_TEMP/wine-devkit" "$WINE_RELEASE"
 
       - name: 构建 DXMT
+        env:
+          # 只经环境变量传，脚本里核对只认的几个名字（不把输入直接拼进命令）
+          DXMT_FEATURES: ${{ inputs.features }}
         run: scripts/build-dxmt.sh "$RUNNER_TEMP/dxmt" "$RUNNER_TEMP/wine-devkit/devkit"
 
       - name: 打包

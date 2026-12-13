@@ -12,3 +12,11 @@
 |---|---|
 | 0001-d3d11-frame-latency-0-means-default | `IDXGIDevice1::SetMaximumFrameLatency(0)` 按文档恢复默认的 3 帧；原来当成 0 帧，每次 Present 都等这一帧在 GPU 上跑完，CPU 和 GPU 串行，窗口吞吐量减半（bgfx 默认就传 0）。发现报告：[docs/upstream/dxmt-frame-latency.md](../../docs/upstream/dxmt-frame-latency.md) |
 | 0002-util-throw-from-out-of-line-functions | `thread.hpp`、`threadpool.hpp`、`com_guid.hpp` 里的 `throw` 挪进 .cpp 里的函数，抛的异常和地方都不变。这样 32 位构建里不用异常的源文件才能加 `-fno-exceptions`，画图调用不再每次登记、注销异常（ADR 0163）：32 位 bgfx 1600 次绘制 633 → 1060 帧，6400 次 166 → 300 帧，64 位不变。发现报告：[docs/upstream/dxmt-i686-sjlj.md](../../docs/upstream/dxmt-i686-sjlj.md) |
+
+## 只给测试版的补丁
+
+`patches/dxmt/<部分>/` 里的补丁只在 `DXMT_FEATURES` 开了这一部分时才打（ADR 0170），默认的 DXMT 不编这些目录，也不打这些补丁。
+
+| 补丁 | 作用 |
+|---|---|
+| d3d12/0001-d3d12-getcachedblob-returns-instead-of-aborting | `ID3D12PipelineState::GetCachedBlob` 没实现时照 DXMT 自己写好的返回 `E_NOTIMPL`，不先 `abort()`。管线缓存本来就可有可无，拿不到引擎就不存；原来一问就把程序结束掉，bgfx 的 D3D12 画第一帧前就以退出码 3 退出。改后 bgfx 1600 次绘制约 958 fps（vkd3d 那条路约 391），读回的画面和 DXMT 的 D3D11 一样（ADR 0170）。发现报告：[docs/upstream/dxmt-d3d12-cached-blob.md](../../docs/upstream/dxmt-d3d12-cached-blob.md) |
