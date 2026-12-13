@@ -326,6 +326,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             "NtQuerySection" => Self::query_section,
             "NtQuerySystemInformation" => Self::query_system,
             "NtQuerySystemTime" => Self::query_system_time,
+            "NtQueryPerformanceCounter" => Self::query_performance_counter,
             "NtQueryVirtualMemory" => Self::query_memory,
             "NtTerminateProcess" => Self::terminate_process,
             "NtUnmapViewOfSection" => Self::unmap_view,
@@ -1213,6 +1214,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
     }
 
+    /// 文档「QueryPerformanceCounter」「QueryPerformanceFrequency」：2 个参数，计数器放在哪、频率放在哪（可以不给）（ADR 0204）。
+    /// 先查后写见 [`info::performance_counter`]；计数器是 Mac 的时钟换成 100 纳秒（[`counter`]），频率 10 MHz。
+    fn query_performance_counter(&self, a: &Arguments) -> Status {
+        info::performance_counter(&self.memory, a.get(0), a.get(1), counter())
+    }
+
     /// 文档「ZwWaitForSingleObject」的 3 个参数：句柄、能不能被叫醒（底座还没有 APC，不管）、放超时的地方。
     /// 没触发就睡，等到有东西变了（事件触发、线程结束，[`wait::changed`]）再看一遍，到了时间答超时（ADR 0194）。
     /// 只剩这一条线程在跑时，一直等就是谁也不会来触发：说一句，答 NOT_IMPLEMENTED，不让整个进程卡死（底座还没有定时器、APC）。
@@ -1562,4 +1569,38 @@ fn machine() -> Machine {
     #[cfg(not(target_arch = "x86_64"))]
     let signature = 0;
     Machine { processors, physical_pages: if ok == 0 { bytes / info::PAGE } else { 0 }, signature }
+}
+
+/// 看时间的计数器（ADR 0204）：Mac 的 `CLOCK_MONOTONIC_RAW`（`man clock_gettime`：只增不减、不受校时影响、睡眠时也走），
+/// 换成 100 纳秒，单位和 [`info::PERFORMANCE_FREQUENCY`] 对得上。
+fn counter() -> u64 {
+    let mut now = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+    // 安全：只往自己栈上的 timespec 写；这个时钟在 macOS 上一直有，读不了就答 0
+    if unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC_RAW, &mut now) } != 0 {
+        return 0;
+    }
+    now.tv_sec as u64 * 10_000_000 + now.tv_nsec as u64 / 100
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 第三十九批 NtQueryPerformanceCounter/never_back、rate_matches_system_time 在底座这一层的样子：
+    /// 连读不往回走，走的快慢和频率说的一样（等 50 毫秒，差 10% 以内）。
+    #[test]
+    fn counter_never_goes_back_and_runs_at_the_frequency() {
+        let mut last = counter();
+        assert!(last > 0);
+        for _ in 0..1000 {
+            let now = counter();
+            assert!(now >= last);
+            last = now;
+        }
+        let (c, t) = (counter(), std::time::Instant::now());
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        let ticks = counter() - c;
+        let real = t.elapsed().as_nanos() as u64 * info::PERFORMANCE_FREQUENCY / 1_000_000_000;
+        assert!(ticks * 10 >= real * 9 && ticks * 10 <= real * 11, "{ticks} 对 {real}");
+    }
 }

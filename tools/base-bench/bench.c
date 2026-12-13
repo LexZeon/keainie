@@ -33,6 +33,8 @@ static NTS last;
 
 static void query_system_time(void) { LARGE_INTEGER t; last = pNtQuerySystemTime(&t); }
 static void query_performance_counter(void) { LARGE_INTEGER t; last = pNtQueryPerformanceCounter(&t, NULL); }
+/* 程序平常用的那一层（kernel32）：借来的 ntdll 自己决定要不要往下调 NtQueryPerformanceCounter */
+static void query_performance_counter_win32(void) { LARGE_INTEGER t; last = QueryPerformanceCounter(&t) ? 0 : -1; }
 static void delay_zero(void) { LARGE_INTEGER zero; zero.QuadPart = 0; last = pNtDelayExecution(FALSE, &zero); }
 static void wait_signaled(void) { last = pNtWaitForSingleObject(event, FALSE, NULL); }
 static void set_event(void) { last = pNtSetEvent(event, NULL); }
@@ -95,6 +97,7 @@ int main(int argc, char **argv)
 
     measure("NtQuerySystemTime", query_system_time);
     measure("NtQueryPerformanceCounter", pNtQueryPerformanceCounter ? query_performance_counter : NULL);
+    measure("QueryPerformanceCounter", query_performance_counter_win32);
     measure("NtDelayExecution_zero", pNtDelayExecution ? delay_zero : NULL);
     measure("NtWaitForSingleObject_signaled", pNtWaitForSingleObject ? wait_signaled : NULL);
     measure("NtSetEvent", pNtSetEvent ? set_event : NULL);

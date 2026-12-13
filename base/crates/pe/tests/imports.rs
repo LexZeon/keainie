@@ -4,9 +4,20 @@
 use base_pe::{Error, Image, Import, Imported, DIR_IMPORT};
 use std::path::PathBuf;
 use std::process::Command;
+use std::sync::OnceLock;
+
+/// 编好的 exe 在哪、内容。
+type Built = (PathBuf, Vec<u8>);
 
 /// 一个用了 C 运行时的普通 exe。没装 mingw-w64 时返回 None；CI 里设了 KEAINIE_BASE_REQUIRE_MINGW，缺了就失败。
-fn ordinary_exe(arch: &str) -> Option<(PathBuf, Vec<u8>)> {
+/// 每种只编一次：几个测试同时跑，各自往同一个文件里编，一个读的时候另一个可能正写到一半（2026-12-13 碰到过一次）。
+fn ordinary_exe(arch: &str) -> Option<Built> {
+    static BUILT: [OnceLock<Option<Built>>; 2] = [OnceLock::new(), OnceLock::new()];
+    let which = if arch == "x86_64" { 0 } else { 1 };
+    BUILT[which].get_or_init(|| build_ordinary_exe(arch)).clone()
+}
+
+fn build_ordinary_exe(arch: &str) -> Option<(PathBuf, Vec<u8>)> {
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"));
     let (source, exe) = (dir.join(format!("ordinary-{arch}.c")), dir.join(format!("ordinary-{arch}.exe")));
     std::fs::write(&source, "#include <stdio.h>\nint main(void) { return puts(\"x\") < 0; }\n").unwrap();

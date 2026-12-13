@@ -4,3 +4,4 @@
 /NEEDS_YOU.md
 # scripts/bench.sh 的报告：可能是别人的机器信息，不提交
 bench-report.md
+__pycache__/

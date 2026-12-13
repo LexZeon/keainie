@@ -14,16 +14,11 @@
 #include <intrin.h>
 static unsigned cpuid_top(unsigned leaf) { int r[4]; __cpuid(r, (int)leaf); return (unsigned)r[0]; }
 static void cpuid(unsigned leaf, unsigned *r) { __cpuid((int *)r, (int)leaf); }
-#define ALIGN8 __declspec(align(8))
 #else
 #include <cpuid.h>
 static unsigned cpuid_top(unsigned leaf) { return __get_cpuid_max(leaf, NULL); }
 static void cpuid(unsigned leaf, unsigned *r) { __get_cpuid(leaf, &r[0], &r[1], &r[2], &r[3]); }
-#define ALIGN8 __attribute__((aligned(8)))
 #endif
-/* 放结构的缓冲区要按 8 对齐：结构里有 LARGE_INTEGER 时，32 位程序（WoW64）拿到 8n+4 的缓冲区，Windows 会另找一块对齐的来回抄，
-   长度 0 时答 C0000017、抄回来时把结构后面的字节都写成 0。栈上的 BYTE 数组只保证 4，答案就看编译器了（顾问在一台 Windows 11
-   桌面机上用 MSVC 编的 32 位探针找到的，ADR 0200「后来」）。故意不对齐的题另写。 */
 
 typedef LONG NTS;
 typedef struct { USHORT Length, MaximumLength; WCHAR *Buffer; } USTR;
@@ -64,6 +59,7 @@ static NTS (NTAPI *pNtOpenProcessToken)(HANDLE, ACCESS_MASK, HANDLE *);
 static NTS (NTAPI *pNtOpenProcessTokenEx)(HANDLE, ACCESS_MASK, ULONG, HANDLE *);
 static NTS (NTAPI *pNtQuerySystemInformation)(int, void *, ULONG, ULONG *);
 static NTS (NTAPI *pNtQuerySystemTime)(LARGE_INTEGER *);
+static NTS (NTAPI *pNtQueryPerformanceCounter)(LARGE_INTEGER *, LARGE_INTEGER *);
 static NTS (NTAPI *pNtQuerySection)(HANDLE, int, void *, SIZE_T, SIZE_T *);
 static NTS (NTAPI *pNtOpenDirectoryObject)(HANDLE *, ACCESS_MASK, OATTR *);
 static NTS (NTAPI *pNtOpenSection)(HANDLE *, ACCESS_MASK, OATTR *);
@@ -739,7 +735,7 @@ int main(void)
     GET(NtClose); GET(NtAllocateVirtualMemory); GET(NtFreeVirtualMemory); GET(NtProtectVirtualMemory); GET(NtQueryVirtualMemory);
     GET(NtCreateSection); GET(NtMapViewOfSection); GET(NtUnmapViewOfSection); GET(NtCreateFile); GET(NtOpenFile); GET(NtWriteFile);
     GET(NtQueryAttributesFile); GET(NtQueryVolumeInformationFile); GET(NtCreateKey); GET(NtOpenKey); GET(NtSetValueKey); GET(NtQueryValueKey);
-    GET(NtDeleteKey); GET(NtEnumerateKey); GET(NtEnumerateValueKey); GET(NtQueryKey); GET(NtQueryInformationProcess); GET(NtQueryInformationToken); GET(NtOpenProcessToken); GET(NtOpenProcessTokenEx); GET(NtQuerySystemInformation); GET(NtQuerySystemTime);
+    GET(NtDeleteKey); GET(NtEnumerateKey); GET(NtEnumerateValueKey); GET(NtQueryKey); GET(NtQueryInformationProcess); GET(NtQueryInformationToken); GET(NtOpenProcessToken); GET(NtOpenProcessTokenEx); GET(NtQuerySystemInformation); GET(NtQuerySystemTime); GET(NtQueryPerformanceCounter);
     GET(NtQuerySection); GET(NtOpenDirectoryObject); GET(NtOpenSection); GET(NtCreateEvent); GET(NtDuplicateObject); GET(NtReadFile); GET(NtCreateNamedPipeFile); GET(NtQueryInformationFile); GET(NtWaitForSingleObject); GET(NtDelayExecution); GET(NtQueryObject); GET(NtSetInformationObject); GET(NtOpenSymbolicLinkObject); GET(NtQuerySymbolicLinkObject); GET(NtSetInformationFile); GET(NtOpenKeyEx); GET(NtQueryInformationThread);
     GET(NtTerminateProcess); GET(NtFsControlFile);
     if (missing) return 2;

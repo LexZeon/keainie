@@ -4,6 +4,15 @@
 /* 状态码打成 8 位十六进制。底座的测试把题目编成 Mac 程序，那里 unsigned long 是 8 字节，所以先转成 32 位 */
 #define CODE(s) ((unsigned long)(ULONG)(s))
 
+/* 放结构的缓冲区要按 8 对齐：结构里有 LARGE_INTEGER 时，32 位程序（WoW64）拿到 8n+4 的缓冲区，Windows 会另找一块对齐的来回抄，
+   长度 0 时答 C0000017、抄回来时把结构后面的字节都写成 0。栈上的 BYTE 数组只保证 4，答案就看编译器了（顾问在一台 Windows 11
+   桌面机上用 MSVC 编的 32 位探针找到的，ADR 0200「后来」）。故意不对齐的题另写。 */
+#ifdef _MSC_VER
+#define ALIGN8 __declspec(align(8))
+#else
+#define ALIGN8 __attribute__((aligned(8)))
+#endif
+
 struct host {
     void *(WINAPI *ntdll)(const char *name); /* 查 ntdll.dll 的导出 */
     void (WINAPI *answer)(const char *question, const char *answer);

@@ -310,6 +310,87 @@ static void q_system_info(void)
     q_system_more();
 }
 
+/* 文档「QueryPerformanceCounter」「QueryPerformanceFrequency」「Acquiring high-resolution time stamps」：计数器只增不减，频率开机后不变；
+   NtQueryPerformanceCounter 是它下面那个调用，第二个参数放频率、可以不给（第三十九批，ADR 0204）。
+   「写没写」先填 0x99，看变没变；不对齐的放在 8 对齐的缓冲区里挪 1、4 个字节。 */
+static int pc_touched(const LARGE_INTEGER *x) { return x->QuadPart != (LONGLONG)0x9999999999999999ULL; }
+/* 等系统时间跳一下，马上读计数器；答跳以后的系统时间。最多问一千万次 */
+static LONGLONG pc_tick(LARGE_INTEGER *counter)
+{
+    LARGE_INTEGER a, b; int n = 0;
+    pNtQuerySystemTime(&a);
+    do pNtQuerySystemTime(&b); while (b.QuadPart == a.QuadPart && ++n < 10000000);
+    pNtQueryPerformanceCounter(counter, NULL);
+    return b.QuadPart;
+}
+/* 只读的一格：常量放在只读的数据段里 */
+static const ALIGN8 LONGLONG pc_readonly = 0;
+static void q_performance_counter(void)
+{
+    LARGE_INTEGER c, d, f, t1, t2; NTS s; int i, back = 0, moved = 0; LONGLONG dc, dt, expect;
+    ALIGN8 BYTE odd[32];
+
+    if (!pNtQueryPerformanceCounter) return;
+    c.QuadPart = f.QuadPart = (LONGLONG)0x9999999999999999ULL;
+    s = pNtQueryPerformanceCounter(&c, &f);
+    SAY("NtQueryPerformanceCounter/basic", "%08lX freq=%llx counter_positive=%d", CODE(s), HEX(f.QuadPart), c.QuadPart > 0);
+    c.QuadPart = (LONGLONG)0x9999999999999999ULL;
+    s = pNtQueryPerformanceCounter(&c, NULL);
+    SAY("NtQueryPerformanceCounter/no_frequency", "%08lX counter_written=%d", CODE(s), pc_touched(&c));
+    /* 连读 1000 次：没有一次往回走，有走动 */
+    pNtQueryPerformanceCounter(&c, NULL);
+    for (i = 0; i < 1000; i++)
+    {
+        pNtQueryPerformanceCounter(&d, NULL);
+        if (d.QuadPart < c.QuadPart) back = 1;
+        if (d.QuadPart > c.QuadPart) moved = 1;
+        c = d;
+    }
+    SAY("NtQueryPerformanceCounter/never_back", "back=%d moved=%d", back, moved);
+    /* 走的快慢和系统时间对得上：系统时间一格可能有 15.6 毫秒（2022 的机器等 50 毫秒时差过 10%），
+       所以两头都等系统时间刚跳的那一下再读计数器，中间等 200 毫秒，两边换成 100 纳秒比，差 10% 以内 */
+    pNtQueryPerformanceCounter(&c, &f);
+    t1.QuadPart = pc_tick(&c);
+    wait_ms(200);
+    t2.QuadPart = pc_tick(&d);
+    dc = d.QuadPart - c.QuadPart; dt = t2.QuadPart - t1.QuadPart;
+    expect = f.QuadPart > 0 ? dc * 10000000 / f.QuadPart : 0;
+    SAY("NtQueryPerformanceCounter/rate_matches_system_time", "%d", dt > 0 && expect * 10 >= dt * 9 && expect * 10 <= dt * 11);
+    f.QuadPart = (LONGLONG)0x9999999999999999ULL;
+    s = pNtQueryPerformanceCounter(NULL, &f);
+    SAY("NtQueryPerformanceCounter/null_counter", "%08lX frequency_written=%d", CODE(s), pc_touched(&f));
+    st("NtQueryPerformanceCounter/both_null", pNtQueryPerformanceCounter(NULL, NULL));
+    f.QuadPart = (LONGLONG)0x9999999999999999ULL;
+    s = pNtQueryPerformanceCounter((LARGE_INTEGER *)(ULONG_PTR)1, &f);
+    SAY("NtQueryPerformanceCounter/bad_counter", "%08lX frequency_written=%d", CODE(s), pc_touched(&f));
+    c.QuadPart = (LONGLONG)0x9999999999999999ULL;
+    s = pNtQueryPerformanceCounter(&c, (LARGE_INTEGER *)(ULONG_PTR)1);
+    SAY("NtQueryPerformanceCounter/bad_frequency", "%08lX counter_written=%d", CODE(s), pc_touched(&c));
+    for (i = 0; i < (int)sizeof(odd); i++) odd[i] = 0x99;
+    s = pNtQueryPerformanceCounter((LARGE_INTEGER *)(void *)(odd + 1), NULL);
+    SAY("NtQueryPerformanceCounter/counter_misaligned_by_1", "%08lX written=%d", CODE(s), odd[1] != 0x99 || odd[2] != 0x99 || odd[8] != 0x99);
+    for (i = 0; i < (int)sizeof(odd); i++) odd[i] = 0x99;
+    s = pNtQueryPerformanceCounter((LARGE_INTEGER *)(void *)(odd + 2), NULL);
+    SAY("NtQueryPerformanceCounter/counter_misaligned_by_2", "%08lX written=%d", CODE(s), odd[2] != 0x99 || odd[3] != 0x99 || odd[9] != 0x99);
+    for (i = 0; i < (int)sizeof(odd); i++) odd[i] = 0x99;
+    s = pNtQueryPerformanceCounter((LARGE_INTEGER *)(void *)(odd + 4), NULL);
+    SAY("NtQueryPerformanceCounter/counter_misaligned_by_4", "%08lX written=%d", CODE(s), odd[4] != 0x99 || odd[5] != 0x99 || odd[11] != 0x99);
+    for (i = 0; i < (int)sizeof(odd); i++) odd[i] = 0x99;
+    s = pNtQueryPerformanceCounter(&c, (LARGE_INTEGER *)(void *)(odd + 4));
+    SAY("NtQueryPerformanceCounter/frequency_misaligned_by_4", "%08lX written=%d", CODE(s), odd[4] != 0x99 || odd[5] != 0x99 || odd[11] != 0x99);
+    /* 只读的一格（Codex T-213 的题稿里有）：先查两个都能写才写，还是写一个算一个 */
+    f.QuadPart = (LONGLONG)0x9999999999999999ULL;
+    s = pNtQueryPerformanceCounter((LARGE_INTEGER *)(ULONG_PTR)&pc_readonly, &f);
+    SAY("NtQueryPerformanceCounter/counter_readonly", "%08lX frequency_written=%d", CODE(s), pc_touched(&f));
+    c.QuadPart = (LONGLONG)0x9999999999999999ULL;
+    s = pNtQueryPerformanceCounter(&c, (LARGE_INTEGER *)(ULONG_PTR)&pc_readonly);
+    SAY("NtQueryPerformanceCounter/frequency_readonly", "%08lX counter_written=%d", CODE(s), pc_touched(&c));
+    /* 指针 8 对齐但没有这块内存 */
+    c.QuadPart = (LONGLONG)0x9999999999999999ULL;
+    s = pNtQueryPerformanceCounter(&c, (LARGE_INTEGER *)(ULONG_PTR)8);
+    SAY("NtQueryPerformanceCounter/frequency_unmapped", "%08lX counter_written=%d", CODE(s), pc_touched(&c));
+}
+
 /* 文档「NtQuerySystemTime」「GetSystemTimeAsFileTime」：从 1601 年起的 100 纳秒数 */
 static void q_system_time(void)
 {
@@ -320,4 +401,5 @@ static void q_system_time(void)
     now = file_time();
     SAY("NtQuerySystemTime/same_as_file_time", "%d", now - b.QuadPart > -10000000 && now - b.QuadPart < 10000000);
     st("NtQuerySystemTime/null", pNtQuerySystemTime(NULL));
+    q_performance_counter();
 }

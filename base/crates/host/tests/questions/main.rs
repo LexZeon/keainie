@@ -444,6 +444,10 @@ extern "efiapi" fn nt_query_system_time(time: u64) -> i32 {
     call("NtQuerySystemTime", &[time])
 }
 
+extern "efiapi" fn nt_query_performance_counter(counter: u64, frequency: u64) -> i32 {
+    call("NtQueryPerformanceCounter", &[counter, frequency])
+}
+
 extern "C" {
     fn vsnprintf();
     fn dlopen(path: *const c_char, mode: c_int) -> *mut c_void;
@@ -481,6 +485,7 @@ extern "efiapi" fn ntdll(name: *const c_char) -> *const c_void {
         "NtQueryInformationProcess" => nt_query_process as *const c_void,
         "NtQuerySystemInformation" => nt_query_system as *const c_void,
         "NtQuerySystemTime" => nt_query_system_time as *const c_void,
+        "NtQueryPerformanceCounter" => nt_query_performance_counter as *const c_void,
         "NtQueryInformationThread" => nt_query_thread as *const c_void,
         "NtQueryInformationToken" => nt_query_token as *const c_void,
         "NtOpenProcessToken" => nt_open_process_token as *const c_void,
@@ -1095,7 +1100,9 @@ fn ask_with(call: &str, run: impl Fn(&CStr) -> c_int) {
     }
     if call != MEMORY {
         let not_here = if cfg!(target_arch = "x86_64") { &[][..] } else { NOT_ON_ARM64 };
-        return answers::check_calls(&[call], &got, |question| {
+        // 看时间的两种一起问（single.c 的 info_time，ADR 0204）
+        let calls: &[&str] = if call == "NtQuerySystemTime" { &[call, "NtQueryPerformanceCounter"] } else { &[call] };
+        return answers::check_calls(calls, &got, |question| {
             not_here.contains(&question) || asked_with_links(question)
         });
     }

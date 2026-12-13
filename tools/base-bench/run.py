@@ -45,39 +45,53 @@ def main():
     }
 
     def run(side, *args):
+        # 输出写进文件，不用管道：Wine 第一次跑会起后台服务（services.exe 等），它们接着拿着管道，
+        # 管道就一直不关，等输出的这边卡到超时（2026-12-13 两次，ADR 0204）
         command, env = sides[side]
-        start = time.perf_counter()
-        done = subprocess.run(command + list(args), env=env, cwd=out, capture_output=True, timeout=300)
-        return time.perf_counter() - start, done.stdout.decode("utf-8", "replace").replace("\r", "")
+        text = out / "last-output.txt"
+        with open(text, "wb") as sink:
+            start = time.perf_counter()
+            subprocess.run(command + list(args), env=env, cwd=out, stdout=sink, stderr=subprocess.DEVNULL, timeout=300)
+            took = time.perf_counter() - start
+        return took, text.read_bytes().decode("utf-8", "replace").replace("\r", "")
 
-    # wineserver -p 一直跑在前台，不等它返回；整个跑完用 -k 停掉
+    # wineserver -p 一直跑在前台，不等它返回；整个跑完用 -k 停掉。
+    # 中途出错（比如哪一次卡住超时）也要停：-k 只停这个前缀的 wineserver 和它起的后台服务，都是这里起的
     server = subprocess.Popen(wineserver + ["-p"], env=wine_env)
-    time.sleep(1)
-    # 先各跑一次热身（Rosetta 翻译缓存、文件缓存），不算
-    for side in sides:
-        run(side, "start")
+    try:
+        time.sleep(1)
+        # 先各跑一次热身（Rosetta 翻译缓存、文件缓存），不算
+        for side in sides:
+            run(side, "start")
 
-    calls = {side: {} for side in sides}
-    for r in range(rounds):
-        order = list(sides) if r % 2 == 0 else list(reversed(sides))
-        for side in order:
-            _, text = run(side)
-            (out / f"{side}-{r + 1}.tsv").write_text(text)
-            for line in text.splitlines():
-                parts = line.split("\t")
-                if len(parts) == 3 and parts[0] != "END":
-                    calls[side].setdefault(parts[0], []).append(parts[1])
+        calls = {side: {} for side in sides}
+        for r in range(rounds):
+            order = list(sides) if r % 2 == 0 else list(reversed(sides))
+            for side in order:
+                _, text = run(side)
+                (out / f"{side}-{r + 1}.tsv").write_text(text)
+                for line in text.splitlines():
+                    parts = line.split("\t")
+                    if len(parts) == 3 and parts[0] != "END":
+                        calls[side].setdefault(parts[0], []).append(parts[1])
 
-    starts = {"底座": [], "Wine（wineserver 在跑）": [], "Wine（wineserver 没在跑）": []}
-    for r in range(rounds):
-        starts["底座"].append(run("底座", "start")[0])
-        starts["Wine（wineserver 在跑）"].append(run("Wine", "start")[0])
-    subprocess.run(wineserver + ["-k"], env=wine_env)
-    server.wait(timeout=30)
-    for r in range(rounds):
-        starts["Wine（wineserver 没在跑）"].append(run("Wine", "start")[0])
+        starts = {"底座": [], "Wine（wineserver 在跑）": [], "Wine（wineserver 没在跑）": []}
+        for r in range(rounds):
+            starts["底座"].append(run("底座", "start")[0])
+            starts["Wine（wineserver 在跑）"].append(run("Wine", "start")[0])
         subprocess.run(wineserver + ["-k"], env=wine_env)
-        subprocess.run(wineserver + ["-w"], env=wine_env)
+        server.wait(timeout=30)
+        for r in range(rounds):
+            starts["Wine（wineserver 没在跑）"].append(run("Wine", "start")[0])
+            subprocess.run(wineserver + ["-k"], env=wine_env)
+            subprocess.run(wineserver + ["-w"], env=wine_env)
+
+    finally:
+        subprocess.run(wineserver + ["-k"], env=wine_env, capture_output=True)
+        try:
+            server.wait(timeout=30)
+        except subprocess.TimeoutExpired:
+            server.kill()
 
     lines = [f"# {rounds} 轮，{time.strftime('%Y-%m-%d %H:%M')}，中位数（最小～最大）", "调用\t底座（纳秒）\tWine（纳秒）\tWine ÷ 底座"]
     names = list(dict.fromkeys(list(calls["底座"]) + list(calls["Wine"])))

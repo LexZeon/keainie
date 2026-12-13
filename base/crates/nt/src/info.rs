@@ -8,6 +8,29 @@ use crate::process::{check_is_this, PROCESS_QUERY_INFORMATION, PROCESS_QUERY_LIM
 use crate::{Host, Object, Status};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+/// 看时间的频率（`QueryPerformanceFrequency`、`NtQueryPerformanceCounter` 的第二个参数）：10 MHz，
+/// 计数器的单位就是 100 纳秒（第三十九批 NtQueryPerformanceCounter/basic，ADR 0204）。
+pub const PERFORMANCE_FREQUENCY: u64 = 10_000_000;
+
+/// `NtQueryPerformanceCounter` 的两个参数：计数器放在哪、频率放在哪（0 是不要频率）；`now` 是计数器现在的值（ADR 0204）。
+/// 第三十九批真 Windows 答的：两个指针都要按 4 对齐，有一个不对就答 DATATYPE_MISALIGNMENT、什么都不写（差 4 个字节可以，差 1、2 个不行）；
+/// 对齐了再看两个是不是都能写，有一个不能就答 ACCESS_VIOLATION、也什么都不写；都能写才写。
+pub fn performance_counter(memory: &impl crate::Memory, counter_at: u64, frequency_at: u64, now: u64) -> Status {
+    if !counter_at.is_multiple_of(4) || !frequency_at.is_multiple_of(4) {
+        return Status::DATATYPE_MISALIGNMENT;
+    }
+    if !memory.can_write(counter_at, 8) || (frequency_at != 0 && !memory.can_write(frequency_at, 8)) {
+        return Status::ACCESS_VIOLATION;
+    }
+    let wrote = memory.write(counter_at, &now.to_le_bytes())
+        && (frequency_at == 0 || memory.write(frequency_at, &PERFORMANCE_FREQUENCY.to_le_bytes()));
+    if wrote {
+        Status::SUCCESS
+    } else {
+        Status::ACCESS_VIOLATION
+    }
+}
+
 /// 文档「FILETIME structure」：从 1601 年 1 月 1 日（UTC）起的 100 纳秒数。1601 年到 1970 年是 11644473600 秒。
 pub fn system_time(now: SystemTime) -> u64 {
     const FROM_1601: u64 = 11_644_473_600 * 10_000_000;
@@ -293,6 +316,77 @@ pub fn system_time_adjustment() -> Answer {
 
 #[cfg(test)]
 mod tests {
+    use std::cell::RefCell;
+
+    /// 测试用的内存：0x1000 起 64 个字节能写，0x2000 起 8 个字节只能读，别处没有。
+    struct Page(RefCell<[u8; 64]>);
+    impl Page {
+        fn new() -> Page {
+            Page(RefCell::new([0x99; 64]))
+        }
+        fn inside(at: u64, len: usize) -> bool {
+            at >= 0x1000 && at + len as u64 <= 0x1040
+        }
+        fn at(&self, at: u64) -> u64 {
+            let i = (at - 0x1000) as usize;
+            u64::from_le_bytes(self.0.borrow()[i..i + 8].try_into().unwrap())
+        }
+        fn untouched(&self) -> bool {
+            self.0.borrow().iter().all(|&b| b == 0x99)
+        }
+    }
+    impl crate::Memory for Page {
+        fn read_i64(&self, _: u64) -> Option<i64> {
+            None
+        }
+        fn read(&self, _: u64, _: &mut [u8]) -> bool {
+            false
+        }
+        fn can_read(&self, at: u64, len: usize) -> bool {
+            Page::inside(at, len) || (at >= 0x2000 && at + len as u64 <= 0x2008)
+        }
+        fn can_write(&self, at: u64, len: usize) -> bool {
+            Page::inside(at, len)
+        }
+        fn write(&self, at: u64, bytes: &[u8]) -> bool {
+            if !Page::inside(at, bytes.len()) {
+                return false;
+            }
+            let i = (at - 0x1000) as usize;
+            self.0.borrow_mut()[i..i + bytes.len()].copy_from_slice(bytes);
+            true
+        }
+    }
+
+    /// 第三十九批 NtQueryPerformanceCounter 的题（ADR 0204）。
+    #[test]
+    fn performance_counter_checks_both_pointers_before_writing() {
+        let page = Page::new();
+        assert_eq!(performance_counter(&page, 0x1000, 0x1010, 42), Status::SUCCESS, "basic");
+        assert_eq!((page.at(0x1000), page.at(0x1010)), (42, 10_000_000));
+        let page = Page::new();
+        assert_eq!(performance_counter(&page, 0x1000, 0, 42), Status::SUCCESS, "no_frequency");
+        assert_eq!(page.at(0x1000), 42);
+        for (counter, frequency, want, name) in [
+            (0, 0x1010, Status::ACCESS_VIOLATION, "null_counter"),
+            (0, 0, Status::ACCESS_VIOLATION, "both_null"),
+            (1, 0x1010, Status::DATATYPE_MISALIGNMENT, "bad_counter"),
+            (0x1000, 1, Status::DATATYPE_MISALIGNMENT, "bad_frequency"),
+            (0x1001, 0, Status::DATATYPE_MISALIGNMENT, "counter_misaligned_by_1"),
+            (0x1002, 0, Status::DATATYPE_MISALIGNMENT, "counter_misaligned_by_2"),
+            (0x2000, 0x1010, Status::ACCESS_VIOLATION, "counter_readonly"),
+            (0x1000, 0x2000, Status::ACCESS_VIOLATION, "frequency_readonly"),
+            (0x1000, 8, Status::ACCESS_VIOLATION, "frequency_unmapped"),
+        ] {
+            let page = Page::new();
+            assert_eq!(performance_counter(&page, counter, frequency, 42), want, "{name}");
+            assert!(page.untouched(), "{name} 不该写");
+        }
+        let page = Page::new();
+        assert_eq!(performance_counter(&page, 0x1004, 0x1014, 42), Status::SUCCESS, "misaligned_by_4");
+        assert_eq!((page.at(0x1004), page.at(0x1014)), (42, 10_000_000));
+    }
+
     use super::*;
     use std::time::Duration;
 

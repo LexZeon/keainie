@@ -32,6 +32,7 @@ static NTS (NTAPI *pNtOpenSection)(HANDLE *, ULONG, OATTR *);
 static NTS (NTAPI *pNtQueryInformationProcess)(HANDLE, int, void *, ULONG, ULONG *);
 static NTS (NTAPI *pNtQuerySystemInformation)(int, void *, ULONG, ULONG *);
 static NTS (NTAPI *pNtQuerySystemTime)(LARGE_INTEGER *);
+static NTS (NTAPI *pNtQueryPerformanceCounter)(LARGE_INTEGER *, LARGE_INTEGER *);
 static NTS (NTAPI *pNtQueryInformationThread)(HANDLE, int, void *, ULONG, ULONG *);
 static NTS (NTAPI *pNtQueryInformationToken)(HANDLE, int, void *, ULONG, ULONG *);
 static NTS (NTAPI *pNtOpenProcessToken)(HANDLE, ACCESS_MASK, HANDLE *);
@@ -130,6 +131,7 @@ static void info_system(void)
 }
 static void info_time(void)
 {
+    pNtQueryPerformanceCounter = host->ntdll("NtQueryPerformanceCounter"); /* 看时间的两种一起答 */
     if ((pNtQuerySystemTime = host->ntdll("NtQuerySystemTime"))) q_system_time();
 }
 static ULONG_PTR thread_start_address(void) { return host->thread_start_address(); }
