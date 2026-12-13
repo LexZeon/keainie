@@ -19,11 +19,18 @@
 - 记分牌（[ADR 0120](adr/0120-base-breadth-then-depth.md)、[ADR 0121](adr/0121-answers-from-real-windows.md)、[ADR 0123](adr/0123-scoring-undocumented-calls-and-ratchet.md)，一种调用的题全对才算 1 分；异常的 25 道单算一项（[ADR 0146](adr/0146-exceptions-delivered-like-real-windows.md)），整卷满分 36）。
   分两栏，分开看，不相加（[ADR 0130](adr/0130-score-single-calls-and-whole-probe.md)）：「单题」是底座装进小 dll、经过 ntdll.dll 的入口答题；「整卷」是整个探针跑一遍：
   数「连续几轮分数没动」时，「整卷里对的题」涨了也算动了（2026-12-13 顾问复盘的建议：打通 ntdll 启动那几轮单题没涨，整卷从 0 涨到 1199 道）。
+  「整卷里对的题」分两栏（2026-12-13 顾问的建议，ADR 0193 以后）：Wine 的补丁越攒越多时，要看得出底座本身走到哪了，补丁的账也单独有一份。
+  - 两栏用的都是 Keainie 的 Wine（CrossOver 26.3.0 加 `patches/wine`）编的 ntdll.dll，底座不为补丁放宽。
+  - 「只换底座」只带 `base/wine-patches/0001`：打开 dll 多要 `FILE_EXECUTE`（ADR 0164）、新线程先由上往下碰栈页（ADR 0166）。
+    这两处是 Wine 的 ntdll 在底座上跑起来必需的，在 Wine 本身上什么都不改，所以算底座的账。
+  - 「再加改答案的 Wine 补丁」：`0002` 起，改的是 Wine 在程序这一侧的行为（`0002`：程序自己抛的异常带标志 0x80、叫「继续」处理函数，ADR 0193）。
+    这些以后也进默认运行时；它比「只换底座」多出来的，就是补丁的账。
+  - 两栏都照官方比法：`LC_ALL=C awk -f tools/nt-answers/compare.awk 整卷.tsv tools/nt-answers/windows/*.tsv`。
 
-| 谁 | 单题 | 整卷 | 整卷里对的题 |
-|---|---|---|---|
-| 自己的底座 | **34 / 40**（x86_64、经钉死的 k6 ntdll.dll 的入口全对，2026-12-13：`NtClose`、`NtWriteFile`、`NtTerminateProcess`、`NtAllocateVirtualMemory`、`NtFreeVirtualMemory`、`NtProtectVirtualMemory`、`NtQueryVirtualMemory`、`NtCreateSection`、`NtMapViewOfSection`、`NtUnmapViewOfSection`、`NtQuerySection`、`NtOpenDirectoryObject`、`NtOpenSection`、`NtQueryInformationProcess`、`NtQuerySystemInformation`、`NtQuerySystemTime`、`NtQueryInformationThread`、`NtQueryInformationToken`、`NtQueryVolumeInformationFile`、`NtQueryAttributesFile`、`NtOpenFile`、`NtCreateFile`、`NtCreateEvent`、`NtDuplicateObject`、`NtReadFile`、`NtCreateNamedPipeFile`、`NtQueryInformationFile`、`NtSetInformationFile`、`NtWaitForSingleObject`、`NtFsControlFile`、`NtDelayExecution`、`NtQueryObject`、`NtSetInformationObject`、`NtOpenSymbolicLinkObject`；还差注册表 5 种） | **27 / 41**（2026-12-13 第一次跑完全卷、退出码 0，ADR 0191；以前跑不完记 0。用的 ntdll.dll：Keainie 的 Wine（CrossOver 26.3.0 加 `patches/wine`）编的，再加 `base/wine-patches/0001` 两处改动：打开 dll 多要 `FILE_EXECUTE`（ADR 0164）、新线程先由上往下碰栈页（ADR 0166），`0002` 两处：程序自己抛的异常带标志 0x80、叫「继续」处理函数（ADR 0193）；都是让 Wine 照真 Windows 的答案走，底座不为它们放宽） | **1214 / 1328** |
-| k6（参照，只答过前四批） | — | 13 / 21 | 119 / 144 |
+| 谁 | 单题 | 整卷 | 整卷里对的题：只换底座 | 整卷里对的题：再加改答案的 Wine 补丁 |
+|---|---|---|---|---|
+| 自己的底座 | **34 / 40**（x86_64、经钉死的 k6 ntdll.dll 的入口全对，2026-12-13：`NtClose`、`NtWriteFile`、`NtTerminateProcess`、`NtAllocateVirtualMemory`、`NtFreeVirtualMemory`、`NtProtectVirtualMemory`、`NtQueryVirtualMemory`、`NtCreateSection`、`NtMapViewOfSection`、`NtUnmapViewOfSection`、`NtQuerySection`、`NtOpenDirectoryObject`、`NtOpenSection`、`NtQueryInformationProcess`、`NtQuerySystemInformation`、`NtQuerySystemTime`、`NtQueryInformationThread`、`NtQueryInformationToken`、`NtQueryVolumeInformationFile`、`NtQueryAttributesFile`、`NtOpenFile`、`NtCreateFile`、`NtCreateEvent`、`NtDuplicateObject`、`NtReadFile`、`NtCreateNamedPipeFile`、`NtQueryInformationFile`、`NtSetInformationFile`、`NtWaitForSingleObject`、`NtFsControlFile`、`NtDelayExecution`、`NtQueryObject`、`NtSetInformationObject`、`NtOpenSymbolicLinkObject`；还差注册表 5 种） | **27 / 41**（2026-12-13 第一次跑完全卷、退出码 0，ADR 0191；以前跑不完记 0。两种 ntdll.dll 都是 27） | **1208 / 1328**（ntdll.dll 只带 `0001`，ADR 0193 那天量的） | **1214 / 1328**（再加 `0002`，ADR 0193） |
+| k6（参照，只答过前四批） | — | 13 / 21 | 119 / 144 | — |
 
 - arm64 预演（**不计分**，Rosetta 卡住时用的，恢复后以 x86_64 为准，[ADR 0145](adr/0145-stop-stacking-unverified-code.md) 第 5 条）：底座的考题把题目编成 Mac 程序、直接调底座答，上面那 21 种调用的题在 arm64 上都对得上
   （虚拟内存那组有几道只能在 x86_64 或整卷里问，没算）。只为看得到进展；分数照旧要真 ntdll 加 x86_64 真跑。
@@ -101,7 +108,7 @@
 - `NtContinue` 做好了（[ADR 0167](adr/0167-nt-continue.md)）：在 Mac 那一侧查好、记下，回到 Windows 那一侧再换寄存器、跳过去。
   用带两处改动的 ntdll.dll，**hello.exe 经 ntdll.dll 自己的启动流程打出一行、退出码 0**（`tests/run_exe.rs`，要 `KEAINIE_BASE_PATCHED_NTDLL`）。
   整卷探针也走完启动流程、进了自己的 `main`，探针说「建不了临时文件夹」，退出码 2：还没做 `NtCreateFile`。
-- 整卷经底座走到哪（ADR 0193，用带 `0001`、`0002` 的 ntdll.dll）：**一直跑到最后一行 `END ok`**，答了 1233 行，**1214 道对上**（共 1328 道），按调用算 27 / 41（ADR 0192 时 1208 / 1325；ADR 0191 第一次跑完时 1207 道；ADR 0189 时停在第 1214 道、1199 道对上；ADR 0188 时 1208 道、1193 道）。
+- 整卷经底座走到哪（ADR 0193，用带 `0001`、`0002` 的 ntdll.dll）：**一直跑到最后一行 `END ok`**，答了 1233 行，**1214 道对上**（共 1328 道；只带 `0001`、只看底座本身是 1208 道），按调用算 27 / 41（ADR 0192 时 1208 / 1325；ADR 0191 第一次跑完时 1207 道；ADR 0189 时停在第 1214 道、1199 道对上；ADR 0188 时 1208 道、1193 道）。
   **从 ADR 0188 起照官方比法算**：`LC_ALL=C awk -f tools/nt-answers/compare.awk 整卷.tsv tools/nt-answers/windows/*.tsv`，
   和任意一个版本一样就算对。以前手动只拿 2022 比，少算了 5 道：ADR 0185 时其实是 1178 道对上，不是 1173（下面括号里是旧口径）。
   （ADR 0185 时答到第 1194 道、1173 道对上；ADR 0184 时答到第 1153 道、1120 道对上；ADR 0183 时 1113 道对上；ADR 0181 时答到第 1097 道、1039 道对上；ADR 0180 时答到第 1084 道、1026 道对上；ADR 0179 时答到第 1085 道、1021 道对上，少的那道是第二十七批拿掉的题；ADR 0177 时答到第 1052 道、978 道对上；ADR 0176 时第 1014 道、903 道；ADR 0175 时第 902 道、835 道；ADR 0173 时第 591 道、584 道）。
@@ -158,6 +165,7 @@
     - 把底座给的进程号改成不是 0 的（进程号 2 道）；
     - 程序自己建链接（`NtCreateSymbolicLinkObject`），`\??` 的盘符链接放进名字空间（ADR 0185 的「还没做」）。
   跑整卷：`KEAINIE_BASE_VERBOSE=1 keainie-base --ntdll-start <副本>/lib/wine/x86_64-windows/ntdll.dll <探针>.exe`，
+  记分牌两栏各跑一遍：只带 `0001` 的副本（scratchpad 的 `rt-0012`）、再加 `0002` 的副本（`rt-0193`）；
   去掉 `\r` 后用 `compare.awk` 和 `tools/nt-answers/windows/*.tsv` 比，数对上几道。
 - 下一个主线轮：先 `ioreg -n Root -d1 | grep CGSSessionScreenIsLocked` 看屏幕锁没锁（2026-12-13 还锁着）。
   没锁就做 B95：`open -W --stdout 结果.txt target/ime-probe/ime-position.app`，顺便看 32 位程序启动后 macOS 的前台是不是它（B107 的后一半），
