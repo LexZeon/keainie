@@ -15,7 +15,7 @@ set -euo pipefail
 
 DXMT_VERSION=v0.81
 DXMT_SHA=ca4f7fb1865e8b5bf4e09026ed1763898b2e6709  # v0.81 标签指向的提交
-KEAINIE_REV=k1
+KEAINIE_REV=k2  # k2：32 位不用异常的源文件关掉异常登记（ADR 0163）
 LLVM_TAG=llvmorg-15.0.7
 LLVM_SHA=8dfdcc7b7bf66834a761bd8de445840ef68e4d1a
 # llvm-install 的内容格式；改了就会重新构建 LLVM（CI 的缓存键也含它）。2：安装目录里也放 LLVM 的许可证，复用时不需要源码。
@@ -108,10 +108,41 @@ log "构建 64 位"
 meson compile -C "$work/build64"
 meson install --strip -C "$work/build64"
 log "构建 32 位"
-(cd "$src" && meson setup --cross-file build-win32.txt --buildtype release --prefix="$stage" \
+# Homebrew 的 i686 GCC 用 SJLJ 方式处理 C++ 异常：带清理动作的函数每次进出都要登记、注销，Rosetta 下
+# 一次 D3D11 调用要多花约 45 纳秒（ADR 0163）。所以源码里不用异常（没有 throw、try、catch）的文件加
+# -fno-exceptions 编；用到的文件编译器会拒绝，就照常编，名单写进 build32/keeps-exceptions.txt。64 位的异常
+# 处理查表，不登记，照旧。
+gxx32="$work/i686-g++-keainie"
+cat > "$gxx32" <<'SH'
+#!/bin/bash
+# scripts/build-dxmt.sh 生成：32 位 DXMT 的 C++ 编译器，不用异常的文件关掉异常（ADR 0163）
+src=
+prev=
+for a in "$@"; do
+    [ "$prev" = -c ] && src=$a
+    prev=$a
+done
+if [ -n "$src" ]; then
+    i686-w64-mingw32-g++ "$@" -fno-exceptions 2>/dev/null && exit 0
+    echo "$src" >> "${KEAINIE_EXCEPTIONS_LIST:-/dev/null}"
+fi
+exec i686-w64-mingw32-g++ "$@"
+SH
+chmod +x "$gxx32"
+sed "s|^cpp = .*|cpp = '$gxx32'|" "$src/build-win32.txt" > "$work/build-win32-keainie.txt"
+grep -q "^cpp = '$gxx32'" "$work/build-win32-keainie.txt" || { echo "build-win32.txt 里没有 cpp 一行" >&2; exit 1; }
+(cd "$src" && meson setup --cross-file "$work/build-win32-keainie.txt" --buildtype release --prefix="$stage" \
     "$wine_opt" "$work/build32")
+export KEAINIE_EXCEPTIONS_LIST="$work/build32/keeps-exceptions.txt"
+: > "$KEAINIE_EXCEPTIONS_LIST"
 meson compile -C "$work/build32"
+unset KEAINIE_EXCEPTIONS_LIST
 meson install --strip -C "$work/build32"
+log "32 位照常带异常的源文件（其余都关掉了）："
+sort -u "$work/build32/keeps-exceptions.txt" | sed 's|^\(\.\./\)*||'
+for d in d3d11 dxgi d3d10core; do
+    echo "$d.dll：SJLJ 登记 $(i686-w64-mingw32-objdump -d "$stage/i386-windows/$d.dll" | grep -c 'call .*_Unwind_SjLj_Register>') 处"
+done
 
 # 4. 打包：只要 DLL 和 .so，附上许可证和来源说明
 dist="$work/dist/$name"

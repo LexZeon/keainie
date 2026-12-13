@@ -1,0 +1,133 @@
+From: Keainie contributors
+Subject: [PATCH] util: throw from out-of-line functions instead of headers.
+
+The i686 mingw-w64 GCC from Homebrew uses SJLJ exceptions: every function with
+cleanups registers and unregisters itself on each call. The 32-bit d3d11.dll
+of v0.81 has 2816 such functions, including almost every *Set* and Draw*
+method, and under Rosetta 2 that costs about 45 ns per call. Files that never
+throw or catch can be built with -fno-exceptions, but thread.hpp,
+threadpool.hpp and com_guid.hpp contain throw expressions, so every file that
+includes them is rejected. This patch moves those throws into functions
+defined in .cpp files. Behaviour is unchanged: the same exceptions are thrown
+from the same places. scripts/build-dxmt.sh then builds the 32-bit files that
+need no exceptions with -fno-exceptions (Keainie ADR 0163).
+Measured with tools/bgfx-bench, 32-bit, D3D11 offscreen: 1600 draws per frame
+629.4 / 634.3 / 632.9 fps before, 1060.1 / 1066.2 / 1059.9 fps after;
+6400 draws 165.2 / 165.8 / 165.6 fps before, 298.1 / 301.5 / 300.3 fps after.
+The 64-bit build is unchanged (1.01x).
+
+License: LGPL-2.1-or-later, the same as the files it changes.
+---
+--- a/src/util/com/com_guid.cpp
++++ b/src/util/com/com_guid.cpp
+@@ -73,3 +73,11 @@
+      << static_cast<short>(guid.Data4[7]);
+   return os;
+ }
++
++namespace dxmt::guid {
++
++void ThrowInvalidGuidCharacter() {
++  throw std::domain_error{"invalid character in GUID"};
++}
++
++} // namespace dxmt::guid
+--- a/src/util/com/com_guid.hpp
++++ b/src/util/com/com_guid.hpp
+@@ -43,6 +43,9 @@
+ constexpr const size_t GUID_STRING_LENGTH =
+     36; // XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX
+ 
++// Defined in com_guid.cpp, so this header contains no throw expression.
++[[noreturn]] void ThrowInvalidGuidCharacter();
++
+ //
+ constexpr int parse_hex_digit(const char c) {
+   using namespace std::string_literals;
+@@ -53,7 +56,7 @@
+   else if ('A' <= c && c <= 'F')
+     return 10 + c - 'A';
+   else
+-    throw std::domain_error{"invalid character in GUID"s};
++    ThrowInvalidGuidCharacter();
+ }
+ 
+ template <class T> constexpr T parse_hex(const char *ptr) {
+--- a/src/util/meson.build
++++ b/src/util/meson.build
+@@ -12,6 +12,7 @@
+   'util_md5.cpp',
+ 
+   'thread.cpp',
++  'util_error.cpp',
+ 
+   'com/com_guid.cpp',
+   'com/com_private_data.cpp',
+--- a/src/util/thread.hpp
++++ b/src/util/thread.hpp
+@@ -56,7 +56,7 @@
+                               STACK_SIZE_PARAM_IS_A_RESERVATION, nullptr);
+ 
+     if (m_handle == nullptr)
+-      throw MTLD3DError("Failed to create thread");
++      ThrowMTLD3DError("Failed to create thread");
+   }
+ 
+   ~ThreadFn() {
+@@ -71,7 +71,7 @@
+ 
+   void join() {
+     if (::WaitForSingleObjectEx(m_handle, INFINITE, FALSE) == WAIT_FAILED)
+-      throw MTLD3DError("Failed to join thread");
++      ThrowMTLD3DError("Failed to join thread");
+     this->detach();
+   }
+ 
+--- a/src/util/threadpool.hpp
++++ b/src/util/threadpool.hpp
+@@ -32,7 +32,7 @@
+     InitializeThreadpoolEnvironment(&env_);
+     pool_ = CreateThreadpool(nullptr);
+     if (!pool_) {
+-      throw MTLD3DError("Failed to create threadpool");
++      ThrowMTLD3DError("Failed to create threadpool");
+     }
+ 
+     SetThreadpoolThreadMaximum(pool_, dxmt::thread::hardware_concurrency());
+@@ -40,7 +40,7 @@
+     cleanup_ = CreateThreadpoolCleanupGroup();
+     if (!cleanup_) {
+       CloseThreadpool(pool_);
+-      throw MTLD3DError("Failed to create threadpool cleanup group");
++      ThrowMTLD3DError("Failed to create threadpool cleanup group");
+     }
+ 
+     // // No more failures
+--- a/src/util/util_error.cpp
++++ b/src/util/util_error.cpp
+@@ -0,0 +1,9 @@
++#include "util_error.hpp"
++
++namespace dxmt {
++
++void ThrowMTLD3DError(std::string &&message) {
++  throw MTLD3DError(std::move(message));
++}
++
++} // namespace dxmt
+--- a/src/util/util_error.hpp
++++ b/src/util/util_error.hpp
+@@ -35,4 +35,12 @@
+   std::string m_message;
+ };
+ 
++/**
++ * \brief Throws MTLD3DError
++ *
++ * Defined out of line, so headers contain no throw expression and source
++ * files that never catch can be built with -fno-exceptions.
++ */
++[[noreturn]] void ThrowMTLD3DError(std::string &&message);
++
+ } // namespace dxmt
+\ No newline at end of file

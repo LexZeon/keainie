@@ -235,3 +235,4 @@
 | 2026-12-12 | 底座能走 ntdll.dll 自己的启动流程了（keainie-base --ntdll-start）：hello.exe 进去跑了 17 个系统调用、经 unix 调用打出 Wine 的提示，然后崩在线程数据块（Wine 要 0x3800 字节、要先填好几项），下一步照 Wine 排；debug 编译时某种内存布局下会卡在 Rosetta 里，记进困难地图 | [ADR 0162](docs/adr/0162-gate-2-through-ntdll-startup.md) |
 | 2026-12-12 | 底座里映像问过「放在哪」，那个地方一直占着、第一次映射直接用，修好 CI 上偶尔答错的 NtQuerySection/image_info_entry；程序自己要那里照样给，映像没了就还回去 | [ADR 0161](docs/adr/0161-movable-images-avoid-their-preferred-base.md) |
 | 2026-12-12 | 底座线程数据块照 Wine 排到 0x3800：hello.exe 走 ntdll.dll 自己的启动流程不崩了，ntdll.dll 初始化走完，停在找不到 kernel32.dll（还没配盘符）；debug 编译的卡死是同一个原因，也没了 | [ADR 0162](docs/adr/0162-gate-2-through-ntdll-startup.md) |
+| 2026-12-13 | 32 位 DXMT 画图提速：编 32 位的 GCC 用 SJLJ 异常，带清理动作的函数每次进出都要登记；不用异常的文件关掉以后 32 位 bgfx 快 67～81%，64 位不变，版本 k2，发布等用户同意 | [ADR 0163](docs/adr/0163-dxmt-32bit-without-sjlj-registration.md) |
