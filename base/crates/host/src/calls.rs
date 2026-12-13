@@ -17,7 +17,7 @@ use base_nt::space::{
     self, Information, MapView, Space, MEM_COMMIT, PAGE, PAGE_EXECUTE_READ, PAGE_EXECUTE_WRITECOPY, PAGE_READONLY,
     PAGE_READWRITE,
 };
-use base_nt::wait::{self, Wait};
+use base_nt::wait::{self, Delay, Wait};
 use base_nt::{Host, Memory, Object, Status};
 use std::collections::BTreeMap;
 use std::ops::Range;
@@ -225,6 +225,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             "NtSetInformationFile" => Self::set_file_information,
             "NtWaitForSingleObject" => Self::wait_for_single_object,
             "NtFsControlFile" => Self::fs_control,
+            "NtDelayExecution" => Self::delay_execution,
             "NtQuerySection" => Self::query_section,
             "NtQuerySystemInformation" => Self::query_system,
             "NtQuerySystemTime" => Self::query_system_time,
@@ -880,6 +881,23 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 }
                 Status::NOT_IMPLEMENTED
             }
+        }
+    }
+
+    /// 两个参数：能不能被叫醒（BOOLEAN，底座没有谁会来叫醒，不看）、放睡多久的地方（ADR 0181）
+    fn delay_execution(&self, a: &Arguments) -> Status {
+        let now = info::system_time(std::time::SystemTime::now());
+        match wait::delay(&self.memory, a.get(1), now) {
+            Ok(Delay::Sleep(time)) => {
+                std::thread::sleep(time);
+                Status::SUCCESS
+            }
+            // 底座只有一条 Windows 线程，没有别的要跑；Mac 上照样让一下
+            Ok(Delay::Yield) => {
+                std::thread::yield_now();
+                Status::NO_YIELD_PERFORMED
+            }
+            Err(status) => status,
         }
     }
 

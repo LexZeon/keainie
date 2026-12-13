@@ -963,6 +963,19 @@ NtWaitForSingleObject/pipe_reader	00000000
 NtWaitForSingleObject/section	C0000022
 NtWaitForSingleObject/directory	C0000022
 NtWaitForSingleObject/directory_synchronize	C0000022
+NtDelayExecution/zero	40000024 slept=right
+NtDelayExecution/zero_alertable	40000024 slept=right
+NtDelayExecution/zero_odd_alertable	40000024 slept=right
+NtDelayExecution/one_tick	00000000 slept=right
+NtDelayExecution/one_millisecond	00000000 slept=right
+NtDelayExecution/one_millisecond_alertable	00000000 slept=right
+NtDelayExecution/ten_milliseconds	00000000 slept=right
+NtDelayExecution/long_ago	00000000 slept=right
+NtDelayExecution/ten_milliseconds_from_now	00000000 slept=right
+NtDelayExecution/bad_interval	80000002 slept=right
+NtDelayExecution/top_page_interval	C0000005 slept=right
+NtDelayExecution/misaligned_by_1	80000002 slept=right
+NtDelayExecution/misaligned_by_4	40000024 slept=right
 NtOpenKey/missing	C0000034
 NtCreateKey/new	00000000 disposition=1
 NtCreateKey/existing	00000000 disposition=2

@@ -21,7 +21,7 @@
 
 | 谁 | 单题 | 整卷 | 整卷里对的题 |
 |---|---|---|---|
-| 自己的底座 | **30 / 36**（x86_64、经钉死的 k6 ntdll.dll 的入口全对，2026-12-13：`NtClose`、`NtWriteFile`、`NtTerminateProcess`、`NtAllocateVirtualMemory`、`NtFreeVirtualMemory`、`NtProtectVirtualMemory`、`NtQueryVirtualMemory`、`NtCreateSection`、`NtMapViewOfSection`、`NtUnmapViewOfSection`、`NtQuerySection`、`NtOpenDirectoryObject`、`NtOpenSection`、`NtQueryInformationProcess`、`NtQuerySystemInformation`、`NtQuerySystemTime`、`NtQueryInformationThread`、`NtQueryInformationToken`、`NtQueryVolumeInformationFile`、`NtQueryAttributesFile`、`NtOpenFile`、`NtCreateFile`、`NtCreateEvent`、`NtDuplicateObject`、`NtReadFile`、`NtCreateNamedPipeFile`、`NtQueryInformationFile`、`NtSetInformationFile`、`NtWaitForSingleObject`、`NtFsControlFile`；还差注册表 5 种） | **0 / 36**（整卷还跑不完：用带改动的 ntdll.dll 答到第 1084 道停下，1026 道对上，ADR 0180） | 0 / 1213 |
+| 自己的底座 | **31 / 37**（x86_64、经钉死的 k6 ntdll.dll 的入口全对，2026-12-13：`NtClose`、`NtWriteFile`、`NtTerminateProcess`、`NtAllocateVirtualMemory`、`NtFreeVirtualMemory`、`NtProtectVirtualMemory`、`NtQueryVirtualMemory`、`NtCreateSection`、`NtMapViewOfSection`、`NtUnmapViewOfSection`、`NtQuerySection`、`NtOpenDirectoryObject`、`NtOpenSection`、`NtQueryInformationProcess`、`NtQuerySystemInformation`、`NtQuerySystemTime`、`NtQueryInformationThread`、`NtQueryInformationToken`、`NtQueryVolumeInformationFile`、`NtQueryAttributesFile`、`NtOpenFile`、`NtCreateFile`、`NtCreateEvent`、`NtDuplicateObject`、`NtReadFile`、`NtCreateNamedPipeFile`、`NtQueryInformationFile`、`NtSetInformationFile`、`NtWaitForSingleObject`、`NtFsControlFile`、`NtDelayExecution`；还差注册表 5 种） | **0 / 37**（整卷还跑不完：用带改动的 ntdll.dll 答到第 1097 道停下，1039 道对上，ADR 0181） | 0 / 1226 |
 | k6（参照，只答过前四批） | — | 13 / 21 | 119 / 144 |
 
 - arm64 预演（**不计分**，Rosetta 卡住时用的，恢复后以 x86_64 为准，[ADR 0145](adr/0145-stop-stacking-unverified-code.md) 第 5 条）：底座的考题把题目编成 Mac 程序、直接调底座答，上面那 21 种调用的题在 arm64 上都对得上
@@ -98,8 +98,8 @@
 - `NtContinue` 做好了（[ADR 0167](adr/0167-nt-continue.md)）：在 Mac 那一侧查好、记下，回到 Windows 那一侧再换寄存器、跳过去。
   用带两处改动的 ntdll.dll，**hello.exe 经 ntdll.dll 自己的启动流程打出一行、退出码 0**（`tests/run_exe.rs`，要 `KEAINIE_BASE_PATCHED_NTDLL`）。
   整卷探针也走完启动流程、进了自己的 `main`，探针说「建不了临时文件夹」，退出码 2：还没做 `NtCreateFile`。
-- 整卷经底座走到哪（ADR 0180，用带改动的 ntdll.dll）：答到第 1084 道，**1026 道对上**
-  （ADR 0179 时答到第 1085 道、1021 道对上，少的那道是第二十七批拿掉的题；ADR 0177 时答到第 1052 道、978 道对上；ADR 0176 时第 1014 道、903 道；ADR 0175 时第 902 道、835 道；ADR 0173 时第 591 道、584 道）。
+- 整卷经底座走到哪（ADR 0181，用带改动的 ntdll.dll）：答到第 1097 道，**1039 道对上**
+  （ADR 0180 时答到第 1084 道、1026 道对上；ADR 0179 时答到第 1085 道、1021 道对上，少的那道是第二十七批拿掉的题；ADR 0177 时答到第 1052 道、978 道对上；ADR 0176 时第 1014 道、903 道；ADR 0175 时第 902 道、835 道；ADR 0173 时第 591 道、584 道）。
   - ADR 0175：程序自己碰保护页，底座照 Wine 的摆法把 0x80000001 交给程序。
   - ADR 0176：底座答处理器信息（`NtQuerySystemInformation` 第 1 类，标准答案第二十五批 7 道）。
   - ADR 0177：底座答文件读写到哪了（`NtQueryInformationFile`、`NtSetInformationFile` 的第 14 类，第二十六批 38 道）：
@@ -108,6 +108,7 @@
     读文件全对上，写文件里「事件触发没有」的对上了。
   - ADR 0180：底座会看一眼管道里的数据（`NtFsControlFile` 的 FSCTL_PIPE_PEEK，第二十八批 15 道）：
     写文件里管道读不出来的 4 道对上，加上 1 道，写文件对不上的从 16 道降到 11 道，剩下的都是控制台句柄。
+  - ADR 0181：底座会让线程睡一会儿（`NtDelayExecution`，第二十九批 13 道）：新加的 13 道全对，对不上的还是 58 道。
   - 停在建子进程：`NtTerminateProcess/no_terminate_access` 之后要开子进程，`NtCreateUserProcess` 没做，探针退出码 1。
   - 还对不上的 58 道：
     - 写文件 11 道：都是控制台句柄不认；
@@ -117,14 +118,15 @@
     - `basic_layout` 的物理内存页数（`GlobalMemoryStatusEx` 要问的别的类没答），还有几道零散的。
   - 一路上碰到没做的：`NtQueryInformationFile` 的第 4 类、`NtQueryObject`、
     `NtDeviceIoControlFile`、`NtOpenKey`、`NtCreateKey`、`NtQueryDefaultLocale`、`NtSetDefaultLocale`、`NtGetNextThread`、
-    `NtDelayExecution`、`NtOpenProcessToken`、`NtQueryDirectoryFile`、`NtCreateThreadEx`、`NtCreateUserProcess`。
+    `NtOpenProcessToken`、`NtQueryDirectoryFile`、`NtCreateThreadEx`、`NtCreateUserProcess`。
   **底座给程序的进程号是 0**：探针的临时文件夹总叫 `keainie-answers-0`，跑到一半被停掉的话要先删
   `$TMPDIR/keainie-base/drive_c/windows/keainie-answers-0`，不然下次「建不了临时文件夹」。
-- 下一步的第一条命令：这一组底座第 3 轮（第 1 轮等一个东西触发 ADR 0179，第 2 轮给文件系统下命令 ADR 0180）。
-  这一轮底座：`NtDelayExecution`（kernel32 的 `Sleep`，整卷里已经碰到）。先出题：新建 `tools/nt-answers/q_delay.h`
-  （像 `q_wait.h` 那样两边共用，single.c 登记、probe.c 两个列表都加），问 0、负数、过去的时刻、读不了的地址、能被叫醒的，
-  量回来要多久（只看长短的大概，不看精确毫秒）；`bash ~/.keainie/build/ask-windows.sh "说明"` 后台问真 Windows。
-  再让底座答：超时的算法和 `base_nt::wait::left` 一样，底座只有一个线程，睡够时间就回。
+- 下一步的第一条命令：这一组底座 3 轮做完了（等一个东西触发 ADR 0179、给文件系统下命令 ADR 0180、睡一会儿 ADR 0181），下一轮是主线（见下面「下一个主线轮」）。
+  主线轮之后的底座第 1 轮：句柄的标志（整卷里 `NtClose/protected`、`/protected_then_not` 2 道：真 Windows 关保护的句柄答 C0000235，
+  底座关掉了）。kernel32 的 `SetHandleInformation`、`GetHandleInformation` 用 `NtSetInformationObject`、`NtQueryObject` 的第 4 类。
+  先 `grep -n "protected" tools/nt-answers/probe.c tools/nt-answers/q_*.h` 看现在怎么设的，照 `q_delay.h` 的样子出共用的题
+  （设、查第 4 类，保护的句柄关、复制），`bash ~/.keainie/build/ask-windows.sh "说明"` 后台问真 Windows，
+  再让底座答（句柄表里要有「保护不让关」「子进程继承」两个标志）。
   做完重跑 `KEAINIE_BASE_VERBOSE=1 keainie-base --ntdll-start <副本>/lib/wine/x86_64-windows/ntdll.dll <探针>.exe`，数对上几道。
   再往后：
   - 标准答案机：2025 上「栈溢出」那 9 道已经三次偶尔答不全（`docs/research/nt-answers.md`），把每道各开一个子进程问；
@@ -135,7 +137,7 @@
 - 下一个主线轮：先 `ioreg -n Root -d1 | grep CGSSessionScreenIsLocked` 看屏幕锁没锁（2026-12-13 还锁着）。
   没锁就做 B95：`open -W --stdout 结果.txt target/ime-probe/ime-position.app`，顺便看 32 位程序启动后 macOS 的前台是不是它（B107 的后一半）。
   锁着就做主线的下一项（B96 Chromium 黑窗口）。
-- 节奏：3 轮底座配 1 轮主线。B110（32 位画图提速）要 Wine，恢复前测不了；B95（中文候选窗口）里不用 Wine 的部分做完了：补丁 0011 写好、编译过（[ADR 0134](adr/0134-ime-position-before-each-key.md)），等恢复后验证。上一组 3 轮底座（程序的内存、共享内存和文件映射、映射 exe 和 dll）做完了；主线一轮做了 B96（[ADR 0138](adr/0138-chromium-switch-on-direct-launch.md)，等恢复后实测）；这一组底座 3 轮做完了：exe、ntdll.dll 登记进内存表，进程数据块、线程数据块、启动参数登记进去，保护页和栈往下长。主线一轮做了 B105（短链改目标，[ADR 0142](adr/0142-short-chain-releases-idle-performance.md)，只改文档）。这一组底座第 1 轮：线程的栈从内存表要（ADR 0143）；第 2 轮：Windows 代码换到这个栈上跑（ADR 0144）；第 3 轮：照顾问复盘停下往上叠，修了两道题（ADR 0145）。主线一轮：排好验证队列，让真 Windows 答了异常的 25 道题（ADR 0146）。这一组底座第 1 轮：照答案改栈用完的位置（ADR 0146）；第 2 轮：名字空间的题挪成单题、定做法（ADR 0147）；第 3 轮：写名字空间，arm64 上 31 道全对（ADR 0147）。这一组底座第 1 轮：名字空间第二批 20 道边角，照答案改（ADR 0147）；第 2 轮：查进程、查系统、查时间挪成单题，量保留的格子，底座写好（ADR 0149）；第 3 轮：查线程挪成单题，底座有了线程对象（ADR 0150）。主线一轮：B111 的后半，盘符用完时收回指向已经不在了的文件夹的那个（[ADR 0151](adr/0151-reclaim-drive-letters-whose-folder-is-gone.md)）；前半要改 Wine，等恢复。这一组底座第 1 轮：问主线程从哪开始跑，底座记住每条线程当的是谁（ADR 0152）。第 2 轮：出题这一侧扛得住会崩的机器（ADR 0153）。第 3 轮：查令牌挪成单题，底座有了进程的令牌（ADR 0154）。主线：B112 Keainie 这一半，启动程序只查要用的那一个运行时（ADR 0155）。这一组底座第 1 轮：查卷挪成单题，底座分得清磁盘、管道、控制台（ADR 0156）。第 2 轮：按名字查属性，底座有了盘符和文件名（ADR 0157）。第 3 轮：打开已有的文件（ADR 0158）。主线：B112 再快 12 毫秒，找标记用 memchr、启动前不再扫所有进程（ADR 0159）。Rosetta 恢复：x86_64 上跑通底座，第 ① 关过了，单题 21 / 28（ADR 0160、0161）。主线一轮（在前）：B97、B98 查清楚了：D3D12 测试版不另钉提交，同一份 v0.81 源码打开编译开关；DLSS 那部分的许可证和影响（[ADR 0148](adr/0148-dxmt-d3d12-same-source-build-flags.md)），编要等能推送。底座 3 轮：第 ② 关定路、开关做好、线程数据块照 Wine 排（ADR 0161、0162）。主线一轮：B110 做完，32 位 DXMT 关掉 SJLJ 异常登记，32 位 bgfx 快 67～81%，发布 k2 等用户同意（[ADR 0163](adr/0163-dxmt-32bit-without-sjlj-registration.md)）；下一轮主线是 B95。底座这一组第 1 轮：配盘，找到 kernel32.dll（ADR 0164）。第 2 轮：API 集合表（ADR 0165）。第 3 轮：NLS 表、Wine 清栈先碰页（ADR 0166）。主线一轮：B96 在真的 Wine（k7）上用探针确认了 5 种情况（ADR 0138）；B95 的候选窗口探针要前台，锁屏时测不了（安全输入在 loginwindow 手里），等用户在时再跑 `open -W --stdout 结果.txt target/ime-probe/ime-position.app`。底座这一组第 1 轮：`NtContinue`，hello.exe 经 ntdll.dll 自己的启动流程跑完（ADR 0167）。第 2 轮：`NtCreateFile`，单题 21 → 22（ADR 0168）。第 3 轮：`NtCreateEvent`，单题 22 / 28 → 23 / 29，整卷对上 180 → 187（ADR 0169）。之后的主线轮做了 B97 的第一步（ADR 0170；B95 要屏幕没锁，B96 等用户看窗口）。新一组第 1 轮：`NtDuplicateObject`，单题 23 / 29 → 24 / 30，整卷对上 187 → 196（ADR 0171）。第 2 轮：`NtReadFile`，单题 → 25 / 31，整卷对上 → 202（ADR 0172）。第 3 轮：`NtCreateNamedPipeFile`，单题 → 26 / 32，整卷越过 CreatePipe、对上 → 584（ADR 0173）。主线一轮：B111 的前半，程序所在的 Mac 文件夹不在任何盘上时 Wine 不再崩溃、程序找得到自己（补丁 0012，[ADR 0174](adr/0174-paths-outside-every-drive.md)，随 k8；B95 还是因为锁屏测不了）。
+- 节奏：3 轮底座配 1 轮主线。B110（32 位画图提速）要 Wine，恢复前测不了；B95（中文候选窗口）里不用 Wine 的部分做完了：补丁 0011 写好、编译过（[ADR 0134](adr/0134-ime-position-before-each-key.md)），等恢复后验证。上一组 3 轮底座（程序的内存、共享内存和文件映射、映射 exe 和 dll）做完了；主线一轮做了 B96（[ADR 0138](adr/0138-chromium-switch-on-direct-launch.md)，等恢复后实测）；这一组底座 3 轮做完了：exe、ntdll.dll 登记进内存表，进程数据块、线程数据块、启动参数登记进去，保护页和栈往下长。主线一轮做了 B105（短链改目标，[ADR 0142](adr/0142-short-chain-releases-idle-performance.md)，只改文档）。这一组底座第 1 轮：线程的栈从内存表要（ADR 0143）；第 2 轮：Windows 代码换到这个栈上跑（ADR 0144）；第 3 轮：照顾问复盘停下往上叠，修了两道题（ADR 0145）。主线一轮：排好验证队列，让真 Windows 答了异常的 25 道题（ADR 0146）。这一组底座第 1 轮：照答案改栈用完的位置（ADR 0146）；第 2 轮：名字空间的题挪成单题、定做法（ADR 0147）；第 3 轮：写名字空间，arm64 上 31 道全对（ADR 0147）。这一组底座第 1 轮：名字空间第二批 20 道边角，照答案改（ADR 0147）；第 2 轮：查进程、查系统、查时间挪成单题，量保留的格子，底座写好（ADR 0149）；第 3 轮：查线程挪成单题，底座有了线程对象（ADR 0150）。主线一轮：B111 的后半，盘符用完时收回指向已经不在了的文件夹的那个（[ADR 0151](adr/0151-reclaim-drive-letters-whose-folder-is-gone.md)）；前半要改 Wine，等恢复。这一组底座第 1 轮：问主线程从哪开始跑，底座记住每条线程当的是谁（ADR 0152）。第 2 轮：出题这一侧扛得住会崩的机器（ADR 0153）。第 3 轮：查令牌挪成单题，底座有了进程的令牌（ADR 0154）。主线：B112 Keainie 这一半，启动程序只查要用的那一个运行时（ADR 0155）。这一组底座第 1 轮：查卷挪成单题，底座分得清磁盘、管道、控制台（ADR 0156）。第 2 轮：按名字查属性，底座有了盘符和文件名（ADR 0157）。第 3 轮：打开已有的文件（ADR 0158）。主线：B112 再快 12 毫秒，找标记用 memchr、启动前不再扫所有进程（ADR 0159）。Rosetta 恢复：x86_64 上跑通底座，第 ① 关过了，单题 21 / 28（ADR 0160、0161）。主线一轮（在前）：B97、B98 查清楚了：D3D12 测试版不另钉提交，同一份 v0.81 源码打开编译开关；DLSS 那部分的许可证和影响（[ADR 0148](adr/0148-dxmt-d3d12-same-source-build-flags.md)），编要等能推送。底座 3 轮：第 ② 关定路、开关做好、线程数据块照 Wine 排（ADR 0161、0162）。主线一轮：B110 做完，32 位 DXMT 关掉 SJLJ 异常登记，32 位 bgfx 快 67～81%，发布 k2 等用户同意（[ADR 0163](adr/0163-dxmt-32bit-without-sjlj-registration.md)）；下一轮主线是 B95。底座这一组第 1 轮：配盘，找到 kernel32.dll（ADR 0164）。第 2 轮：API 集合表（ADR 0165）。第 3 轮：NLS 表、Wine 清栈先碰页（ADR 0166）。主线一轮：B96 在真的 Wine（k7）上用探针确认了 5 种情况（ADR 0138）；B95 的候选窗口探针要前台，锁屏时测不了（安全输入在 loginwindow 手里），等用户在时再跑 `open -W --stdout 结果.txt target/ime-probe/ime-position.app`。底座这一组第 1 轮：`NtContinue`，hello.exe 经 ntdll.dll 自己的启动流程跑完（ADR 0167）。第 2 轮：`NtCreateFile`，单题 21 → 22（ADR 0168）。第 3 轮：`NtCreateEvent`，单题 22 / 28 → 23 / 29，整卷对上 180 → 187（ADR 0169）。之后的主线轮做了 B97 的第一步（ADR 0170；B95 要屏幕没锁，B96 等用户看窗口）。新一组第 1 轮：`NtDuplicateObject`，单题 23 / 29 → 24 / 30，整卷对上 187 → 196（ADR 0171）。第 2 轮：`NtReadFile`，单题 → 25 / 31，整卷对上 → 202（ADR 0172）。第 3 轮：`NtCreateNamedPipeFile`，单题 → 26 / 32，整卷越过 CreatePipe、对上 → 584（ADR 0173）。主线一轮：B111 的前半，程序所在的 Mac 文件夹不在任何盘上时 Wine 不再崩溃、程序找得到自己（补丁 0012，[ADR 0174](adr/0174-paths-outside-every-drive.md)，随 k8；B95 还是因为锁屏测不了）。底座这一组：保护页交给程序（ADR 0175）、处理器信息（ADR 0176）、读写到哪了（ADR 0177）；主线一轮：B107 的前一半（ADR 0178）。底座这一组：等一个东西触发（ADR 0179）、看一眼管道（ADR 0180）、睡一会儿（ADR 0181），下一轮是主线。
 
 ## 目标
 从零写出自己的 Windows 底座，把闲着的性能放出来。用户的原则：「短链原则不在短，在创造性的留出与释放性能。」

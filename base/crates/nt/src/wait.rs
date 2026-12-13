@@ -84,6 +84,34 @@ fn signaled<H: Host>(handles: &Handles<Object<H>>, handle: Handle) -> Result<boo
     }
 }
 
+/// 睡的结果（[`delay`]）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Delay {
+    /// 睡 0：让一下就回来，答 [`Status::NO_YIELD_PERFORMED`]
+    Yield,
+    /// 睡这么久再回来，答 [`Status::SUCCESS`]；早就过了的时刻是 0
+    Sleep(Duration),
+}
+
+/// 让这条线程睡一会儿（NtDelayExecution，kernel32 的 Sleep、SleepEx 用它，ADR 0181）。`interval_at` 是程序放 LARGE_INTEGER 的地方。
+///
+/// 依据：文档「KeDelayExecutionThread」（睡多久的算法和等的超时一样）、「SleepEx」（0 是让出这一次的时间片，没有别的线程要跑就马上回来），
+/// 和真 Windows 的答案（第二十九批，`tools/nt-answers/q_delay.h`，Server 2022、2025 和 32 位答得一样）：
+/// 1. 地址不是 4 的倍数：80000002（没对齐），能不能读都不看（/bad_interval 是 1、/misaligned_by_1）；只差 8 的倍数的照样睡（/misaligned_by_4）；
+/// 2. 读不了：C0000005（/top_page_interval）；
+/// 3. 0：40000024（没让出去，/zero）；很短的、早就过了的时刻：0。
+///
+/// 底座只有一条 Windows 线程，没有谁能来叫醒它，能被叫醒的和不能的一样（/zero_alertable、/one_millisecond_alertable）。
+pub fn delay(memory: &impl Memory, interval_at: u64, now: u64) -> Result<Delay, Status> {
+    if !interval_at.is_multiple_of(4) {
+        return Err(Status::DATATYPE_MISALIGNMENT);
+    }
+    match memory.read_i64(interval_at).ok_or(Status::ACCESS_VIOLATION)? {
+        0 => Ok(Delay::Yield),
+        value => Ok(Delay::Sleep(left(value, now).unwrap_or_default())),
+    }
+}
+
 /// 超时还剩多久；0 或者已经过了是 `None`。负数是从现在起多久，正数是到哪个时刻。
 fn left(value: i64, now: u64) -> Option<Duration> {
     let ticks = if value < 0 { value.unsigned_abs() } else { (value as u64).saturating_sub(now) };

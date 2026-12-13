@@ -107,6 +107,10 @@ impl Status {
     pub const NOT_A_REPARSE_POINT: Status = Status(0xC000_0275);
     /// 放回答的地方不够，放得下的已经放了。是警告，不是错误码（文档「NTSTATUS Values」）
     pub const BUFFER_OVERFLOW: Status = Status(0x8000_0005);
+    /// 没对齐（[MS-ERREF] 2.3.1）。是警告，不是错误码：放睡多久的地址不是 4 的倍数（NtDelayExecution/misaligned_by_1）
+    pub const DATATYPE_MISALIGNMENT: Status = Status(0x8000_0002);
+    /// 没有别的线程要跑，没让出去（[MS-ERREF] 2.3.1）：睡 0（NtDelayExecution/zero）
+    pub const NO_YIELD_PERFORMED: Status = Status(0x4000_0024);
     pub const IO_DEVICE_ERROR: Status = Status(0xC000_0185);
     pub const PROCESS_IS_TERMINATING: Status = Status(0xC000_010A);
     pub const MAPPED_FILE_SIZE_ZERO: Status = Status(0xC000_011E);

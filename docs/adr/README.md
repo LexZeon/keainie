@@ -184,3 +184,4 @@
 | [0178](0178-32-bit-programs-without-start-exe.md) | 32 位程序不再经 start.exe 转一道：只能走 WoW64 的 Wine 设 WINEARCH=wow64，命令行和 64 位一样，启动 273 → 95 毫秒 | 已采用 |
 | [0179](0179-wait-for-single-object.md) | 底座等一个东西触发（NtWaitForSingleObject）：先出题让真 Windows 答，单题 28 / 34 → 29 / 35，整卷对上 978 → 1021 道 | 已采用 |
 | [0180](0180-fs-control-pipe-peek.md) | 底座给文件系统下命令（NtFsControlFile），先做看一眼管道：题挪成单题也能问，单题 29 / 35 → 30 / 36，整卷对上 1021 → 1026 道 | 已采用 |
+| [0181](0181-delay-execution.md) | 底座让线程睡一会儿（NtDelayExecution，程序里的 Sleep）：睡 0 答没让出去、地址不是 4 的倍数答没对齐；单题 30 / 36 → 31 / 37，整卷对上 1026 → 1039 道 | 已采用 |

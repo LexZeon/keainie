@@ -45,6 +45,7 @@ static NTS (NTAPI *pNtCreateFile)(HANDLE *, ACCESS_MASK, OATTR *, IOSB *, LARGE_
 static NTS (NTAPI *pNtQueryInformationFile)(HANDLE, IOSB *, void *, ULONG, ULONG);
 static NTS (NTAPI *pNtWaitForSingleObject)(HANDLE, BOOLEAN, LARGE_INTEGER *);
 static NTS (NTAPI *pNtFsControlFile)(HANDLE, HANDLE, void *, void *, IOSB *, ULONG, const void *, ULONG, void *, ULONG);
+static NTS (NTAPI *pNtDelayExecution)(BOOLEAN, LARGE_INTEGER *);
 static NTS (NTAPI *pNtSetInformationFile)(HANDLE, IOSB *, void *, ULONG, ULONG);
 static int (__cdecl *p_vsnprintf)(char *, size_t, const char *, va_list);
 
@@ -169,6 +170,11 @@ static void wait_info(void)
         (pNtReadFile = host->ntdll("NtReadFile")) && (pNtOpenDirectoryObject = host->ntdll("NtOpenDirectoryObject")))
         q_wait();
 }
+#include "q_delay.h"
+static void delay_info(void)
+{
+    if ((pNtDelayExecution = host->ntdll("NtDelayExecution")) && (pNtQuerySystemTime = host->ntdll("NtQuerySystemTime"))) q_delay();
+}
 #include "q_fsctl.h"
 static void fsctl_info(void)
 {
@@ -254,7 +260,8 @@ __declspec(dllexport) int WINAPI run(const struct host *h, const char *call)
                                                                       { "NtQueryInformationFile", position_query_info },
                                                                       { "NtSetInformationFile", position_set_info },
                                                                       { "NtWaitForSingleObject", wait_info },
-                                                                      { "NtFsControlFile", fsctl_info } };
+                                                                      { "NtFsControlFile", fsctl_info },
+                                                                      { "NtDelayExecution", delay_info } };
     unsigned i; const char *a, *b;
 
     if (!prepare(h)) return 1;
