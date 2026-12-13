@@ -21,7 +21,7 @@
 
 | 谁 | 单题 | 整卷 | 整卷里对的题 |
 |---|---|---|---|
-| 自己的底座 | **34 / 40**（x86_64、经钉死的 k6 ntdll.dll 的入口全对，2026-12-13：`NtClose`、`NtWriteFile`、`NtTerminateProcess`、`NtAllocateVirtualMemory`、`NtFreeVirtualMemory`、`NtProtectVirtualMemory`、`NtQueryVirtualMemory`、`NtCreateSection`、`NtMapViewOfSection`、`NtUnmapViewOfSection`、`NtQuerySection`、`NtOpenDirectoryObject`、`NtOpenSection`、`NtQueryInformationProcess`、`NtQuerySystemInformation`、`NtQuerySystemTime`、`NtQueryInformationThread`、`NtQueryInformationToken`、`NtQueryVolumeInformationFile`、`NtQueryAttributesFile`、`NtOpenFile`、`NtCreateFile`、`NtCreateEvent`、`NtDuplicateObject`、`NtReadFile`、`NtCreateNamedPipeFile`、`NtQueryInformationFile`、`NtSetInformationFile`、`NtWaitForSingleObject`、`NtFsControlFile`、`NtDelayExecution`、`NtQueryObject`、`NtSetInformationObject`、`NtOpenSymbolicLinkObject`；还差注册表 5 种） | **0 / 38**（整卷还跑不完：用带改动的 ntdll.dll 答到第 1194 道停下，1173 道对上，ADR 0185） | 0 / 1322 |
+| 自己的底座 | **34 / 40**（x86_64、经钉死的 k6 ntdll.dll 的入口全对，2026-12-13：`NtClose`、`NtWriteFile`、`NtTerminateProcess`、`NtAllocateVirtualMemory`、`NtFreeVirtualMemory`、`NtProtectVirtualMemory`、`NtQueryVirtualMemory`、`NtCreateSection`、`NtMapViewOfSection`、`NtUnmapViewOfSection`、`NtQuerySection`、`NtOpenDirectoryObject`、`NtOpenSection`、`NtQueryInformationProcess`、`NtQuerySystemInformation`、`NtQuerySystemTime`、`NtQueryInformationThread`、`NtQueryInformationToken`、`NtQueryVolumeInformationFile`、`NtQueryAttributesFile`、`NtOpenFile`、`NtCreateFile`、`NtCreateEvent`、`NtDuplicateObject`、`NtReadFile`、`NtCreateNamedPipeFile`、`NtQueryInformationFile`、`NtSetInformationFile`、`NtWaitForSingleObject`、`NtFsControlFile`、`NtDelayExecution`、`NtQueryObject`、`NtSetInformationObject`、`NtOpenSymbolicLinkObject`；还差注册表 5 种） | **0 / 41**（整卷还跑不完：用带改动的 ntdll.dll 答到第 1208 道停下，1193 道对上，按调用算 27 / 41，ADR 0188） | 0 / 1322 |
 | k6（参照，只答过前四批） | — | 13 / 21 | 119 / 144 |
 
 - arm64 预演（**不计分**，Rosetta 卡住时用的，恢复后以 x86_64 为准，[ADR 0145](adr/0145-stop-stacking-unverified-code.md) 第 5 条）：底座的考题把题目编成 Mac 程序、直接调底座答，上面那 21 种调用的题在 arm64 上都对得上
@@ -98,8 +98,10 @@
 - `NtContinue` 做好了（[ADR 0167](adr/0167-nt-continue.md)）：在 Mac 那一侧查好、记下，回到 Windows 那一侧再换寄存器、跳过去。
   用带两处改动的 ntdll.dll，**hello.exe 经 ntdll.dll 自己的启动流程打出一行、退出码 0**（`tests/run_exe.rs`，要 `KEAINIE_BASE_PATCHED_NTDLL`）。
   整卷探针也走完启动流程、进了自己的 `main`，探针说「建不了临时文件夹」，退出码 2：还没做 `NtCreateFile`。
-- 整卷经底座走到哪（ADR 0185，用带改动的 ntdll.dll）：答到第 1194 道，**1173 道对上**
-  （ADR 0184 时答到第 1153 道、1120 道对上；ADR 0183 时 1113 道对上；ADR 0181 时答到第 1097 道、1039 道对上；ADR 0180 时答到第 1084 道、1026 道对上；ADR 0179 时答到第 1085 道、1021 道对上，少的那道是第二十七批拿掉的题；ADR 0177 时答到第 1052 道、978 道对上；ADR 0176 时第 1014 道、903 道；ADR 0175 时第 902 道、835 道；ADR 0173 时第 591 道、584 道）。
+- 整卷经底座走到哪（ADR 0188，用带改动的 ntdll.dll）：答到第 1208 道，**1193 道对上**，按调用算 27 / 41。
+  **从 ADR 0188 起照官方比法算**：`LC_ALL=C awk -f tools/nt-answers/compare.awk 整卷.tsv tools/nt-answers/windows/*.tsv`，
+  和任意一个版本一样就算对。以前手动只拿 2022 比，少算了 5 道：ADR 0185 时其实是 1178 道对上，不是 1173（下面括号里是旧口径）。
+  （ADR 0185 时答到第 1194 道、1173 道对上；ADR 0184 时答到第 1153 道、1120 道对上；ADR 0183 时 1113 道对上；ADR 0181 时答到第 1097 道、1039 道对上；ADR 0180 时答到第 1084 道、1026 道对上；ADR 0179 时答到第 1085 道、1021 道对上，少的那道是第二十七批拿掉的题；ADR 0177 时答到第 1052 道、978 道对上；ADR 0176 时第 1014 道、903 道；ADR 0175 时第 902 道、835 道；ADR 0173 时第 591 道、584 道）。
   - ADR 0175：程序自己碰保护页，底座照 Wine 的摆法把 0x80000001 交给程序。
   - ADR 0176：底座答处理器信息（`NtQuerySystemInformation` 第 1 类，标准答案第二十五批 7 道）。
   - ADR 0177：底座答文件读写到哪了（`NtQueryInformationFile`、`NtSetInformationFile` 的第 14 类，第二十六批 38 道）：
@@ -114,13 +116,14 @@
   - ADR 0184：底座启动时把 ntdll.dll 的映像 section 放进 `\KnownDlls`：名字空间 7 道对上，对不上的从 40 道降到 33 道。
   - ADR 0185：底座有了会话目录和符号链接，会话号 1 写进 PEB（第三十一批 40 道）：经 kernel32 带名字建 section、事件的 12 道对上，
     新加的 40 道全对，多答出 1 道，对不上的从 33 道降到 21 道。
-  - 停在建子进程：`NtTerminateProcess/no_terminate_access` 之后要开子进程，`NtCreateUserProcess` 没做，探针退出码 1。
-  - 还对不上的 21 道：
+  - ADR 0188：整卷的结束进程那组开不了子进程就不问（原来拿到 NULL，第二次 `NtTerminateProcess(NULL, …)` 把探针自己结束了）：
+    后面 `NtFsControlFile` 15 道全对。内存那 4 道、`file_trailing_backslash` 底座答的是 2025 的样子，照官方比法本来就算对。
+  - 停在异常那组的第一道 `exception/read_reserved`：读只预留的页，底座只把保护页的错交给程序，访问违例还交不了（SIGBUS 退出）。
+  - 还对不上的 15 道：
     - 写文件 11 道：都是控制台句柄不认（还有查卷 `device_console` 1 道）；
-    - 内存 4 道：`NtProtectVirtualMemory/zero_size`、`/kernel_address`，`NtFreeVirtualMemory/decommit_zero`、`/kernel_address`；
-    - 进程号 2 道（`NtQueryInformationProcess/basic_fields`、`/limited_access`）、结束进程 1 道（`no_terminate_access`）；
-    - `NtQuerySystemInformation/basic_layout` 的物理内存页数（`GlobalMemoryStatusEx` 要问的别的类没答）、
-      `NtQueryAttributesFile/file_trailing_backslash`。
+    - 进程号 2 道（`NtQueryInformationProcess/basic_fields`、`/limited_access`）；
+    - `NtQuerySystemInformation/basic_layout` 的物理内存页数（`GlobalMemoryStatusEx` 要问的别的类没答）。
+  - 没回答的：结束进程 14 道（要开子进程）、异常 26 道（停在第一道）、注册表、线程、令牌那几组（调用还没做）。
   - 一路上碰到没做的：`NtQueryInformationFile` 的第 4 类、
     `NtDeviceIoControlFile`、`NtOpenKey`、`NtCreateKey`、`NtQueryDefaultLocale`、`NtSetDefaultLocale`、`NtGetNextThread`、
     `NtOpenProcessToken`、`NtQueryDirectoryFile`、`NtCreateThreadEx`、`NtCreateUserProcess`。
@@ -131,18 +134,19 @@
   - 「栈溢出」那 9 道：5 次崩的机器全都开着 AMX（扩展寄存器第 17、18 位），没开的一台都没崩，是真 Windows 在这种机器上本来就这样。
     这种机器上改答一行「这台答不了」（`exception/stack_overflow*<TAB>not_on_this_machine`），`answers.yml` 比的时候跳过这组、打提示；
   - 32 位 `image_other_bits`：系统挑的地方被占了（答 40000003）就换个新文件重来，和 `image_view` 一样。
-  下一轮是第 2 轮，挑整卷剩下 21 道里最小的：
-  - 内存 4 道：大小给 0、地址在内核那一半时真 Windows 答 C00000F1、C00000F0（参数 2、参数 3 不对），底座答 C000000D；
-    `NtFreeVirtualMemory/decommit_zero` 真 Windows 把大小写回 0。先读 `base/crates/nt/src/space.rs` 里这几处的次序，
-    照 `tools/nt-answers/windows/windows-2022.tsv` 的这 4 行改，跑 `cargo test -p base-host --test questions`。
+  第 2 轮（ADR 0188）：内存那 4 道照官方比法本来就对；整卷开不了子进程就跳过结束进程那组，答到 1208 道、对上 1193 道。
+  下一轮是第 3 轮：**把访问违例交给程序**（整卷停在 `exception/read_reserved`）。先读 `base/crates/host/src/memory.rs` 的 `on_fault`：
+  现在只有保护页走 `crate::thread::deliver_exception`（ADR 0175），别的坏地址走 `say_where` 然后崩。
+  照 `tools/nt-answers/windows/windows-2022.tsv` 里 `exception/read_reserved`、`write_readonly`、`call_no_execute` 和 `delivery` 那几行，
+  把程序代码碰坏地址交成 C0000005，两个参数是读 0、写 1、执行 8 和地址（文档「EXCEPTION_RECORD」）。
+  再看除以零、断点、坏指令（SIGFPE、SIGTRAP、SIGILL）是不是同一条路。
   - 再往后：
     - 控制台句柄（写文件 11 道、查卷 1 道）：探针拿 `GetStdHandle` 的句柄写，底座还不认控制台；
-    - 标准答案机：「栈溢出」那 9 道第四次答不全了（这次在 2022 上，`docs/research/nt-answers.md`），把每道各开一个子进程问；
-    - 建子进程 `NtCreateUserProcess`（整卷停在这里，大活，要先定路子；句柄的「继承」标志到那时才用得上）；
-    - 除以零、读写坏地址这些异常也交给程序（路子和 ADR 0175 一样）；
+    - 建子进程 `NtCreateUserProcess`（结束进程 14 道要它，大活，要先定路子；句柄的「继承」标志到那时才用得上）；
     - 把底座给的进程号改成不是 0 的（进程号 2 道）；
     - 程序自己建链接（`NtCreateSymbolicLinkObject`），`\??` 的盘符链接放进名字空间（ADR 0185 的「还没做」）。
-  跑整卷：`KEAINIE_BASE_VERBOSE=1 keainie-base --ntdll-start <副本>/lib/wine/x86_64-windows/ntdll.dll <探针>.exe`，数对上几道。
+  跑整卷：`KEAINIE_BASE_VERBOSE=1 keainie-base --ntdll-start <副本>/lib/wine/x86_64-windows/ntdll.dll <探针>.exe`，
+  去掉 `\r` 后用 `compare.awk` 和 `tools/nt-answers/windows/*.tsv` 比，数对上几道。
 - 下一个主线轮：先 `ioreg -n Root -d1 | grep CGSSessionScreenIsLocked` 看屏幕锁没锁（2026-12-13 还锁着）。
   没锁就做 B95：`open -W --stdout 结果.txt target/ime-probe/ime-position.app`，顺便看 32 位程序启动后 macOS 的前台是不是它（B107 的后一半），
   再做 B97 的看画面：两条 D3D12 路（`KEAINIE_DXMT=<测试版>` 和 `--graphics wined3d`）各开几个示例对比。

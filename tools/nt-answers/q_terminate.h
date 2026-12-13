@@ -25,9 +25,13 @@ static int child(int what)
 
 static void q_terminate(void)
 {
-    HANDLE p = start_child(CHILD_RESTS), limited = weaker_handle(p, PROCESS_QUERY_LIMITED_INFORMATION), event; NTS s;
+    HANDLE p = start_child(CHILD_RESTS), limited, event; NTS s;
 #define ENDS(id, what) do { p = start_child(what); SAY(id, "exit=%lx", (unsigned long)exit_code(p)); pNtClose(p); } while (0)
 
+    /* 开不了子进程（底座还不会建进程）就这一组都不问（ADR 0188）：不然下面拿的是 NULL，NtTerminateProcess(NULL, …) 先结束
+     * 这个进程别的线程，第二次就把整个出题程序结束了，后面几组全丢。真 Windows 上子进程总开得起来，答案不变 */
+    if (!p) return;
+    limited = weaker_handle(p, PROCESS_QUERY_LIMITED_INFORMATION);
     st("NtTerminateProcess/no_terminate_access", pNtTerminateProcess(limited, 1));
     s = pNtTerminateProcess(p, 0x1234);
     SAY("NtTerminateProcess/other", "%08lX exit=%lx", CODE(s), (unsigned long)exit_code(p));
