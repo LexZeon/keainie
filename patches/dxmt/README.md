@@ -20,3 +20,4 @@
 | 补丁 | 作用 |
 |---|---|
 | d3d12/0001-d3d12-getcachedblob-returns-instead-of-aborting | `ID3D12PipelineState::GetCachedBlob` 没实现时照 DXMT 自己写好的返回 `E_NOTIMPL`，不先 `abort()`。管线缓存本来就可有可无，拿不到引擎就不存；原来一问就把程序结束掉，bgfx 的 D3D12 画第一帧前就以退出码 3 退出。改后 bgfx 1600 次绘制约 958 fps（vkd3d 那条路约 391），读回的画面和 DXMT 的 D3D11 一样（ADR 0170）。发现报告：[docs/upstream/dxmt-d3d12-cached-blob.md](../../docs/upstream/dxmt-d3d12-cached-blob.md) |
+| d3d12/0002-airconv-translate-dxil-blocks-in-dominance-order | 把 DXIL 着色器翻成 Metal 时，按「逆后序」翻块：每个块都排在支配它的块后面，用到的值一定已经翻过。原来按块在函数里的排列顺序翻，排列不保证这一点，翻到一半说 `dxil: reference to untranslated Value`，bgfx 的 54-s2h 建不出管线、4 秒退出；改后撑满 15 秒（ADR 0186）。只有 D3D12 用 DXIL，所以和别的 d3d12 补丁一起打。发现报告：[docs/upstream/dxmt-dxil-block-order.md](../../docs/upstream/dxmt-dxil-block-order.md) |

@@ -33,7 +33,8 @@ run)
     keainie=$root/target/release/keainie; logs=$HOME/.keainie/logs
     : > "$out"
     for exe in "$runs"/example-*Release.exe; do
-        before=$(ls -t "$logs"/"$env_name"-*.log 2>/dev/null | head -1)
+        # 最新的启动记录：用 zsh 按修改时间排（om），不用 ls -t | head —— 记录一多，head 先关管道，ls 收到 SIGPIPE，pipefail 让脚本退出
+        newest=("$logs"/"$env_name"-*.log(N.om[1])); before=${newest[1]:-}
         # keainie run 等程序退出才回来：放后台，看它还在不在
         "$keainie" run "$env_name" "$exe" -- "$renderer" > /dev/null 2>&1 &
         runner=$!; t=0; state=撑满
@@ -45,7 +46,7 @@ run)
         code=0; wait $runner 2>/dev/null || code=$?
         [[ $state == 撑满 ]] || state="${state}（退出码 ${code}）"
         sleep 1
-        log=$(ls -t "$logs"/"$env_name"-*.log | head -1); [[ $log == "$before" ]] && log=""
+        newest=("$logs"/"$env_name"-*.log(N.om[1])); log=${newest[1]:-}; [[ $log == "$before" ]] && log=""
         missing=""; other=""
         if [[ -n $log ]]; then
             missing=$(grep -a "is not implemented" "$log" | sed -E 's/.*src\/d3d12\///; s/ is not implemented.*//' | sort -u | tr '\n' ' ' || true)

@@ -189,3 +189,4 @@
 | [0183](0183-handle-flags-and-object-info.md) | 底座查、设句柄的标志和对象的信息（NtQueryObject、NtSetInformationObject，程序里的 GetHandleInformation、SetHandleInformation）：先看放的地方再看句柄，设的时候句柄最后看、坏了答 C0000022；顺手把睡 0 那 4 道改成两种答法都算对；单题 31 / 37 → 33 / 39，整卷对上 1039 → 1113 道 | 已采用 |
 | [0184](0184-ntdll-in-known-dlls.md) | 底座启动时把 ntdll.dll 的映像 section 放进 `\KnownDlls`（程序打得开，Wine 的装载器装哪个文件不变）；整卷对上 1113 → 1120 道，名字空间剩下的卡在会话目录和 `Local` 链接 | 已采用 |
 | [0185](0185-session-directory-and-symbolic-links.md) | 底座有了会话目录和符号链接（`Local`、`Global`、`Session`，会话号 1 写进 PEB）：标准答案第三十一批 40 道，单题 33 / 39 → 34 / 40，整卷对上 1120 → 1173 道 | 已采用 |
+| [0186](0186-dxmt-dxil-block-order.md) | DXMT 把 DXIL 着色器翻成 Metal 时改按逆后序翻块（补丁 d3d12/0002，只进 D3D12 测试版）：原来按块的排列顺序翻，被支配的块排在前面就说「引用了还没翻的值」，bgfx 的 54-s2h 建不出管线；改后也撑满 15 秒。顺手修 examples.sh 启动记录一多就被 SIGPIPE 打断 | 已采用 |

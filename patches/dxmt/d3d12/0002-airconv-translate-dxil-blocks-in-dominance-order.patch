@@ -1,0 +1,85 @@
+From: Keainie contributors
+Subject: [PATCH] airconv: translate DXIL blocks in dominance order.
+
+The DXIL converter creates every PHI first, then translates the basic blocks
+in the order they are laid out in the function. Layout order does not have to
+follow dominance: a block may be placed before a block that dominates it.
+When that happens, an instruction (or the incoming value of a PHI in a
+successor) refers to a value whose defining block has not been translated
+yet, and Converter::Get fails with "dxil: reference to untranslated Value".
+
+Translate the blocks in reverse post-order instead, which puts every reachable
+block after all blocks that dominate it; unreachable blocks keep their layout
+order and come last. PHIs are still created up front, so back edges work as
+before. The same order is used for the patch-constant function.
+
+Measured with tools/bgfx-bench/examples.sh (Keainie ADR 0186), 64-bit D3D12:
+bgfx example 54-s2h failed to create a graphics PSO ("Failed to compile ps
+shader: dxil: reference to untranslated Value") and exited with code 1 after
+4 seconds; with this patch it runs for the whole 15 seconds. All 56 bgfx
+examples: 55 keep running for 15 seconds and 50-headless exits by itself after
+one frame, as on Wine's vkd3d path; before, 54-s2h was the one failure.
+
+Only matters for DXIL shaders, which only D3D12 uses; applied with the other
+d3d12 patches, so the default build is unchanged.
+
+License: LGPL-2.1-or-later, the same as the files it changes.
+---
+diff --git a/src/airconv/nt/dxil_converter_base.cpp b/src/airconv/nt/dxil_converter_base.cpp
+index 7e07088..a4658b2 100644
+--- a/src/airconv/nt/dxil_converter_base.cpp
++++ b/src/airconv/nt/dxil_converter_base.cpp
+@@ -5,8 +5,10 @@
+ #include "dxil_constants.hpp"
+ 
+ #include "llvm/ADT/DenseMap.h"
++#include "llvm/ADT/PostOrderIterator.h"
+ #include "llvm/ADT/SmallPtrSet.h"
+ #include "llvm/ADT/SmallVector.h"
++#include "llvm/IR/CFG.h"
+ #include "llvm/IR/Constants.h"
+ #include "llvm/IR/DerivedTypes.h"
+ #include "llvm/IR/IRBuilder.h"
+@@ -55,6 +57,22 @@ Converter::Converter(EntryPoint const &entry, dxmt::dxbc::context &ctx) :
+   }
+ }
+ 
++// Blocks in reverse post-order: every block comes after the blocks that dominate it, so a value is
++// translated before any use of it (layout order does not promise this). Unreachable blocks go last.
++static llvm::SmallVector<llvm::BasicBlock *, 32>
++BlocksInDominanceOrder(llvm::Function *F) {
++  llvm::SmallVector<llvm::BasicBlock *, 32> Order;
++  llvm::SmallPtrSet<llvm::BasicBlock *, 32> Seen;
++  for (auto *BB : llvm::ReversePostOrderTraversal<llvm::Function *>(F)) {
++    Order.push_back(BB);
++    Seen.insert(BB);
++  }
++  for (auto &BB : *F)
++    if (!Seen.count(&BB))
++      Order.push_back(&BB);
++  return Order;
++}
++
+ llvm::Expected<llvm::BasicBlock *>
+ Converter::Run(llvm::BasicBlock *ReturnBB) {
+ 
+@@ -75,7 +93,8 @@ Converter::Run(llvm::BasicBlock *ReturnBB) {
+     }
+ 
+     // FIXME: remove const_cast
+-    for (auto &BB : *const_cast<llvm::Function *>(entry.function)) {
++    for (auto *BBPtr : BlocksInDominanceOrder(const_cast<llvm::Function *>(entry.function))) {
++      auto &BB = *BBPtr;
+       ir.SetInsertPoint(block_map_[&BB]);
+       for (auto &Inst : BB) {
+         if (isa<PHINode>(&Inst))
+@@ -108,7 +127,8 @@ Converter::Run(llvm::BasicBlock *ReturnBB) {
+     }
+ 
+     // FIXME: remove const_cast
+-    for (auto &BB : *const_cast<llvm::Function *>(pcf_)) {
++    for (auto *BBPtr : BlocksInDominanceOrder(const_cast<llvm::Function *>(pcf_))) {
++      auto &BB = *BBPtr;
+       ir.SetInsertPoint(block_map_[&BB]);
+       for (auto &Inst : BB) {
+         if (isa<PHINode>(&Inst))
