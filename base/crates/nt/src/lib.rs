@@ -120,6 +120,8 @@ impl Status {
     pub const NOT_A_REPARSE_POINT: Status = Status(0xC000_0275);
     /// 放回答的地方不够，放得下的已经放了。是警告，不是错误码（文档「NTSTATUS Values」）
     pub const BUFFER_OVERFLOW: Status = Status(0x8000_0005);
+    /// 列举到头了（文档「ZwEnumerateKey」）
+    pub const NO_MORE_ENTRIES: Status = Status(0x8000_001A);
     pub const KEY_DELETED: Status = Status(0xC000_017C);
     pub const CANNOT_DELETE: Status = Status(0xC000_0121);
     /// 没对齐（[MS-ERREF] 2.3.1）。是警告，不是错误码：放睡多久的地址不是 4 的倍数（NtDelayExecution/misaligned_by_1）

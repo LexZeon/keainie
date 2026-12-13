@@ -54,11 +54,18 @@ pub fn machine(physical: u64) -> Memory {
             (u64::from(vm.free_count) + u64::from(vm.inactive_count) + u64::from(vm.speculative_count)) * page / PAGE
         }
         None => 0,
-    }
-    .min(physical);
+    };
     let (swap_total, swap_used) = swap();
-    let limit = physical + swap_total / PAGE;
-    Memory { available, committed: (physical - available + swap_used / PAGE).clamp(1, limit.max(1)), limit }
+    count(physical, available, swap_total / PAGE, swap_used / PAGE)
+}
+
+/// 页数算成 [`Memory`]。两次读之间页数在变，内核数的可用页可能比物理内存多一点：可用的不超过物理内存，
+/// 已用的不会减成负的（顾问提醒），至少 1、不超过上限（上限也至少 1：问不到物理内存时已用的照样不比上限多）
+fn count(physical: u64, available: u64, swap_total: u64, swap_used: u64) -> Memory {
+    let available = available.min(physical);
+    let limit = physical.saturating_add(swap_total).max(1);
+    let committed = physical.saturating_sub(available).saturating_add(swap_used).clamp(1, limit);
+    Memory { available, committed, limit }
 }
 
 /// 内核数的各种页，和内核一页多大（字节）
@@ -94,6 +101,15 @@ fn swap() -> (u64, u64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 内核数的可用页比物理内存还多、什么都是 0、交换文件用掉的比上限多：都不会减成负的、不会回绕
+    #[test]
+    fn counting_never_wraps() {
+        assert_eq!(count(100, 130, 0, 0), Memory { available: 100, committed: 1, limit: 100 });
+        assert_eq!(count(0, 0, 0, 0), Memory { available: 0, committed: 1, limit: 1 });
+        assert_eq!(count(100, 40, 10, 50), Memory { available: 40, committed: 110, limit: 110 });
+        assert_eq!(count(u64::MAX, 0, u64::MAX, u64::MAX).committed, u64::MAX);
+    }
 
     /// 数字要说得通：在内存里的不是 0、不比峰值大；可用的不比物理内存多，已用的不比上限多。
     /// x86_64（经 Rosetta）上也要对：页数是内核的页（`host_page_size`），不是 4 KB 的

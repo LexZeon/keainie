@@ -1090,6 +1090,53 @@ NtQueryValueKey/too_small	C0000023 need=10
 NtQueryValueKey/bad_class	C000000D
 NtSetValueKey/empty	00000000
 NtQueryValueKey/empty	00000000 need=c type=1 len=0
+NtEnumerateKey/order	names=A,b,c end=8000001A
+NtEnumerateKey/basic	00000000 need=12 recent=1 title=0 name_len=2 name=A after=99
+NtEnumerateKey/node	00000000 need=20 class_offset=1c class_len=4 name_len=2 name=A class=Kc gap=0
+NtEnumerateKey/full	00000000 need=30 class_offset=2c class_len=4 subkeys=1 max_name=8 max_class=0 values=1 max_value_name=2 max_data=4
+NtEnumerateKey/name_class	C000000D need=99
+NtEnumerateKey/basic_header_only	80000005 need=12
+NtEnumerateKey/basic_short	C0000023 need=12
+NtEnumerateKey/basic_zero	C0000023 need=12
+NtEnumerateKey/node_name_cut	80000005 need=20
+NtEnumerateKey/past_end	8000001A need=99
+NtEnumerateKey/no_subkeys	8000001A need=99
+NtEnumerateKey/bad_class	C000000D
+NtEnumerateKey/null_need	C0000005
+NtEnumerateKey/no_enumerate_access	C0000022
+NtEnumerateValueKey/query_access_only	00000000
+NtEnumerateValueKey/no_query_access	C0000022
+NtQueryKey/enumerate_access_only	C0000022
+NtQueryKey/set_access_only_basic	C0000022 need=99
+NtQueryKey/set_access_only_name	00000000 need_is_4_plus_len=1
+NtQueryKey/set_access_only_other_classes	4:C0000022 5:C0000022 6:C0000022 7:0 8:C0000022
+NtEnumerateValueKey/order	names=v,abc,B end=8000001A
+NtEnumerateValueKey/basic	00000000 need=e type=4 name_len=2 name=x
+NtEnumerateValueKey/full	00000000 need=1c type=4 data_offset=18 data_len=4 name_len=2 data=12345678
+NtEnumerateValueKey/partial	00000000 need=10 type=4 len=4 data=12345678
+NtEnumerateValueKey/full_header_only	80000005 need=1c
+NtEnumerateValueKey/full_short	C0000023 need=1c
+NtEnumerateValueKey/past_end	8000001A need=99
+NtEnumerateValueKey/no_values	8000001A need=99
+NtEnumerateValueKey/bad_class	C000000D
+NtQueryKey/basic	00000000 need=2c recent=1 name_len=1c name=KeainieAnswers
+NtQueryKey/node	00000000 need=20 class_offset=1c class_len=4 name_len=2 name=A class=Kc
+NtQueryKey/full	00000000 need=2c recent=1 class_offset=ffffffff class_len=0 subkeys=3 max_name=2 max_class=4 values=3 max_value_name=6 max_data=4 after=99
+NtQueryKey/full_with_class	00000000 need=30 class_offset=2c class_len=4 class=Kc subkeys=1 max_name=8 values=1 max_value_name=2 max_data=4
+NtQueryKey/name	00000000 need_is_4_plus_len=1 head=1 after_sid=\SOFTWARE\KeainieAnswers
+NtQueryKey/basic_header_only	80000005 need=2c
+NtQueryKey/full_short	C0000023 need=2c
+NtQueryKey/full_class_cut	80000005 need=30
+NtQueryKey/name_header_only	80000005 need_is_more=1
+NtQueryKey/bad_class	C000000D
+NtQueryKey/null_need	C0000005
+NtQueryKey/other_classes	4:0/28 5:0/c 6:0/4 7:0/4 8:0/4 9:C000000D/99
+NtQueryKey/cached	00000000 need=28 recent=1 title=0 subkeys=3 max_name=2 values=3 max_value_name=6 max_data=4 name_len=1c tail=0 after=99
+NtQueryKey/class_5	00000000 need=c bytes=0000000001000000000000009999
+NtQueryKey/class_6	00000000 need=4 bytes=000000009999
+NtQueryKey/class_7	00000000 need=4 bytes=000400009999
+NtQueryKey/class_8	00000000 need=4 bytes=000000009999
+NtEnumerateKey/other_classes	4:C000000D/99 5:C000000D/99 6:C000000D/99 7:C000000D/99 8:C000000D/99
 NtSetValueKey/deleted_key	C000017C
 NtQueryInformationProcess/basic	00000000 need=18
 NtQueryInformationProcess/basic_fields	first=103 peb_right=1 third_is_affinity=1 fourth_is_priority=0 pid_right=1 untouched=c

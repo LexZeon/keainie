@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 //! 注册表（ADR 0198）：键和值。第一步只放在内存里，进程结束就没了；存盘、读 Wine 前缀里的 `.reg` 以后再做。
-//! 一开始有 `\Registry\Machine\Software`、`\Registry\Machine\System`、`\Registry\User\<这个用户的 SID>\Software`：
+//! 一开始有 `\REGISTRY\MACHINE\SOFTWARE`、`\REGISTRY\MACHINE\SYSTEM`、`\REGISTRY\USER\<这个用户的 SID>\SOFTWARE`
+//! （查整条路径时照这样写，NtQueryKey/name：Windows Server 2025 答 `\SOFTWARE\KeainieAnswers`，2022 答 `\Software\…`，底座照新的）：
 //! Wine 的 kernelbase 打开 `HKEY_CURRENT_USER` 是用 `RtlOpenCurrentUser` 新建（已有就打开）`\Registry\User\<SID>`，
 //! 再相对它打开 `Software`。
 //!
@@ -19,7 +20,7 @@ use crate::{Host, Object, Status};
 pub const KEY_QUERY_VALUE: u32 = 0x1;
 pub const KEY_SET_VALUE: u32 = 0x2;
 const KEY_CREATE_SUB_KEY: u32 = 0x4;
-const KEY_ENUMERATE_SUB_KEYS: u32 = 0x8;
+pub const KEY_ENUMERATE_SUB_KEYS: u32 = 0x8;
 const KEY_NOTIFY: u32 = 0x10;
 pub const DELETE: u32 = 0x1_0000;
 const READ_CONTROL: u32 = 0x2_0000;
@@ -40,6 +41,16 @@ pub const OBJ_OPENLINK: u32 = 0x100;
 /// 文档「ZwCreateKey」的 Disposition
 pub const REG_CREATED_NEW_KEY: u32 = 1;
 pub const REG_OPENED_EXISTING_KEY: u32 = 2;
+
+/// 文档「KEY_INFORMATION_CLASS」：列举子键（`NtEnumerateKey`）、查键（`NtQueryKey`）的几类
+pub const KEY_BASIC_INFORMATION: u32 = 0;
+pub const KEY_NODE_INFORMATION: u32 = 1;
+pub const KEY_FULL_INFORMATION: u32 = 2;
+pub const KEY_NAME_INFORMATION: u32 = 3;
+pub const KEY_CACHED_INFORMATION: u32 = 4;
+/// 第 5～8 类文档只说是系统用的（「KEY_INFORMATION_CLASS」）：标志、虚拟化、句柄标记、信任
+const KEY_LAST_CLASS: u32 = 8;
+const KEY_HANDLE_TAGS_INFORMATION: u32 = 7;
 
 /// 文档「KEY_VALUE_INFORMATION_CLASS」
 pub const KEY_VALUE_BASIC_INFORMATION: u32 = 0;
@@ -70,6 +81,8 @@ pub fn specific_access(access: u32) -> u32 {
 #[derive(Debug)]
 pub struct Key {
     name: Vec<u16>,
+    /// 类名（文档「ZwCreateKey」的 Class），建的时候给，以后不变
+    class: Vec<u16>,
     state: Mutex<State>,
 }
 
@@ -78,11 +91,12 @@ struct State {
     parent: Weak<Key>,
     children: Vec<Arc<Key>>,
     values: Vec<Value>,
-    /// 还没存盘，现在都一样；记着，存盘时只存不是易失的（文档「ZwCreateKey」的 REG_OPTION_VOLATILE）
-    #[allow(dead_code)]
+    /// 存盘时只存不是易失的（文档「ZwCreateKey」的 REG_OPTION_VOLATILE）；查键第 5 类也写它（ADR 0200）
     volatile: bool,
     link: bool,
     deleted: bool,
+    /// 最后写的时间（文档「KEY_BASIC_INFORMATION」的 LastWriteTime，从 1601 年起的 100 纳秒数）：建的时候、写值、建子键时改
+    written: u64,
 }
 
 #[derive(Debug)]
@@ -90,6 +104,66 @@ struct Value {
     name: Vec<u16>,
     kind: u32,
     data: Vec<u8>,
+}
+
+impl Value {
+    /// 值的三种摆法（文档的三个结构，开头都是序号 0 和类型）：
+    /// - 0：名字多长、名字（NtQueryValueKey/basic）；
+    /// - 1：数据在哪、数据多长、名字多长、名字，数据放在后面对齐到 8、空隙写 0（/full、/full_name_of_3）；
+    /// - 2：数据多长、数据（/partial、/empty）。
+    fn answer(&self, class: u32) -> ValueAnswer {
+        let name = bytes(&self.name);
+        let mut out = Vec::new();
+        let mut put = |n: usize| out.extend_from_slice(&(n as u32).to_le_bytes());
+        put(0);
+        put(self.kind as usize);
+        let fixed = match class {
+            KEY_VALUE_BASIC_INFORMATION => {
+                put(name.len());
+                out.extend_from_slice(&name);
+                12
+            }
+            KEY_VALUE_FULL_INFORMATION => {
+                let offset = (20 + name.len()).next_multiple_of(8);
+                put(offset);
+                put(self.data.len());
+                put(name.len());
+                out.extend_from_slice(&name);
+                out.resize(offset, 0);
+                out.extend_from_slice(&self.data);
+                20
+            }
+            _ => {
+                put(self.data.len());
+                out.extend_from_slice(&self.data);
+                12
+            }
+        };
+        ValueAnswer { bytes: out, fixed }
+    }
+}
+
+/// 没有类名时「类名在哪」写的数
+const NO_CLASS: usize = 0xffff_ffff;
+
+/// 字变成小端的字节
+fn bytes(text: &[u16]) -> Vec<u8> {
+    text.iter().flat_map(|unit| unit.to_le_bytes()).collect()
+}
+
+/// 现在，从 1601 年起的 100 纳秒数
+fn now() -> u64 {
+    crate::info::system_time(std::time::SystemTime::now())
+}
+
+/// 查键要什么权限（ADR 0200）：第 3 类（名字）、第 7 类不要（NtQueryKey/set_access_only_name、/set_access_only_other_classes）；
+/// 别的要 KEY_QUERY_VALUE（/set_access_only_basic、/enumerate_access_only 答 C0000022）。
+pub fn query_key_access(class: u32) -> u32 {
+    if class == KEY_NAME_INFORMATION || class == KEY_HANDLE_TAGS_INFORMATION {
+        0
+    } else {
+        KEY_QUERY_VALUE
+    }
 }
 
 /// 读一个值的答案：整个摆好的字节，和最少要多长（放不下这么多是 C0000023，放得下这些但放不下全部是 80000005）。
@@ -109,9 +183,10 @@ fn same_name(a: &[u16], b: &[u16]) -> bool {
 }
 
 impl Key {
-    fn new(name: &[u16], parent: Weak<Key>, volatile: bool, link: bool) -> Arc<Key> {
-        let state = State { parent, children: Vec::new(), values: Vec::new(), volatile, link, deleted: false };
-        Arc::new(Key { name: name.to_vec(), state: Mutex::new(state) })
+    fn new(name: &[u16], class: &[u16], parent: Weak<Key>, volatile: bool, link: bool) -> Arc<Key> {
+        let state =
+            State { parent, children: Vec::new(), values: Vec::new(), volatile, link, deleted: false, written: now() };
+        Arc::new(Key { name: name.to_vec(), class: class.to_vec(), state: Mutex::new(state) })
     }
 
     /// 叫这个名字的子键（不分大小写，NtOpenKey/other_case）。这把键删了：C000017C（没问过，照写值的）。
@@ -146,14 +221,12 @@ impl Key {
             Some(old) => *old = value,
             None => me.values.push(value),
         }
+        me.written = now();
         Ok(())
     }
 
     /// `NtQueryValueKey`：先看查什么（不认识的 C000000D，NtQueryValueKey/bad_class），再找值（没有 C0000034，/missing）。
-    /// 三种摆法（文档的三个结构，开头都是序号 0 和类型）：
-    /// - 0：名字多长、名字（/basic）；
-    /// - 1：数据在哪、数据多长、名字多长、名字，数据放在后面对齐到 8、空隙写 0（/full、/full_name_of_3）；
-    /// - 2：数据多长、数据（/partial、/empty）。
+    /// 摆法见 [`Value::answer`]。
     pub fn query_value(&self, name: &[u16], class: u32) -> Result<ValueAnswer, Status> {
         if class > KEY_VALUE_PARTIAL_INFORMATION {
             return Err(Status::INVALID_PARAMETER);
@@ -163,34 +236,155 @@ impl Key {
             return Err(Status::KEY_DELETED);
         }
         let value = me.values.iter().find(|v| same_name(&v.name, name)).ok_or(Status::OBJECT_NAME_NOT_FOUND)?;
-        let name: Vec<u8> = value.name.iter().flat_map(|unit| unit.to_le_bytes()).collect();
-        let mut bytes = Vec::new();
-        let mut put = |n: usize| bytes.extend_from_slice(&(n as u32).to_le_bytes());
-        put(0);
-        put(value.kind as usize);
-        let fixed = match class {
-            KEY_VALUE_BASIC_INFORMATION => {
-                put(name.len());
-                bytes.extend_from_slice(&name);
-                12
+        Ok(value.answer(class))
+    }
+
+    /// `NtEnumerateValueKey`：第 `index` 个值，摆法和读值一样（ADR 0200）。
+    pub fn enumerate_value(&self, index: usize, class: u32) -> Result<ValueAnswer, Status> {
+        if class > KEY_VALUE_PARTIAL_INFORMATION {
+            return Err(Status::INVALID_PARAMETER);
+        }
+        let me = lock(self);
+        if me.deleted {
+            return Err(Status::KEY_DELETED);
+        }
+        Ok(me.values.get(index).ok_or(Status::NO_MORE_ENTRIES)?.answer(class))
+    }
+
+    /// `NtEnumerateKey`：第 `index` 个子键（ADR 0200）。
+    pub fn enumerate_key(&self, index: usize, class: u32) -> Result<ValueAnswer, Status> {
+        if class > KEY_FULL_INFORMATION {
+            return Err(Status::INVALID_PARAMETER);
+        }
+        let child = {
+            let me = lock(self);
+            if me.deleted {
+                return Err(Status::KEY_DELETED);
             }
-            KEY_VALUE_FULL_INFORMATION => {
-                let offset = (20 + name.len()).next_multiple_of(8);
-                put(offset);
-                put(value.data.len());
+            let mut children: Vec<&Arc<Key>> = me.children.iter().collect();
+            children.sort_by_key(|c| fold(&c.name));
+            Arc::clone(children.get(index).ok_or(Status::NO_MORE_ENTRIES)?)
+        };
+        child.information(class, &child.name)
+    }
+
+    /// `NtQueryKey`：这把键自己（ADR 0200）。第 3 类是从根起的整条路径（NtQueryKey/name：`\REGISTRY\USER\S-1-5-…`，
+    /// 实际要多长是 4 加名字多长）。第 4～8 类见 [`Key::other_information`]；9 往上 C000000D（/other_classes）。
+    pub fn query_key(self: &Arc<Self>, class: u32) -> Result<ValueAnswer, Status> {
+        match class {
+            KEY_BASIC_INFORMATION..=KEY_FULL_INFORMATION => self.information(class, &self.name),
+            KEY_CACHED_INFORMATION..=KEY_LAST_CLASS => self.other_information(class),
+            KEY_NAME_INFORMATION => {
+                if lock(self).deleted {
+                    return Err(Status::KEY_DELETED);
+                }
+                let path = bytes(&self.path());
+                let mut out = (path.len() as u32).to_le_bytes().to_vec();
+                out.extend_from_slice(&path);
+                Ok(ValueAnswer { bytes: out, fixed: 4 })
+            }
+            _ => Err(Status::INVALID_PARAMETER),
+        }
+    }
+
+    /// 第 4～8 类（NtQueryKey/other_classes 的大小：28、c、4、4、4）：
+    /// - 4：照文档「KEY_CACHED_INFORMATION」，时间、序号、子键几个、最长子键名、值几个、最长值名、最长数据、名字多长，
+    ///   后面 4 个字节写 0，不带名字（/cached：tail=0 after=99）；
+    /// - 5：3 个 ULONG，易失的键第二个是 1（/class_5，只问过易失的键；不易失的没问过，写 0）；
+    /// - 6、7、8：一个 ULONG，0（/class_6～8；32 位程序查第 7 类答 0x400，底座还不跑 32 位程序）。
+    fn other_information(&self, class: u32) -> Result<ValueAnswer, Status> {
+        let me = lock(self);
+        if me.deleted {
+            return Err(Status::KEY_DELETED);
+        }
+        let mut out = Vec::new();
+        let mut put = |n: usize| out.extend_from_slice(&(n as u32).to_le_bytes());
+        match class {
+            KEY_CACHED_INFORMATION => {
+                put(me.written as usize);
+                put((me.written >> 32) as usize);
+                put(0);
+                put(me.children.len());
+                put(me.children.iter().map(|c| c.name.len()).max().unwrap_or(0) * 2);
+                put(me.values.len());
+                put(me.values.iter().map(|v| v.name.len()).max().unwrap_or(0) * 2);
+                put(me.values.iter().map(|v| v.data.len()).max().unwrap_or(0));
+                put(self.name.len() * 2);
+                put(0);
+            }
+            5 => {
+                put(0);
+                put(usize::from(me.volatile));
+                put(0);
+            }
+            _ => put(0),
+        }
+        let fixed = out.len();
+        Ok(ValueAnswer { bytes: out, fixed })
+    }
+
+    /// 从根起的整条路径：`\REGISTRY\USER\…`
+    fn path(&self) -> Vec<u16> {
+        let mut parts = vec![self.name.clone()];
+        let mut parent = lock(self).parent.upgrade();
+        while let Some(key) = parent {
+            parts.push(key.name.clone());
+            parent = lock(&key).parent.upgrade();
+        }
+        parts.iter().rev().flat_map(|part| std::iter::once(BACKSLASH).chain(part.iter().copied())).collect()
+    }
+
+    /// 键的三种摆法（文档「KEY_BASIC_INFORMATION」「KEY_NODE_INFORMATION」「KEY_FULL_INFORMATION」），开头都是最后写的时间和序号 0：
+    /// - 0：名字多长、名字；开头 16 字节；
+    /// - 1：类名在哪、类名多长、名字多长、名字，类名跟在名字后面、**对齐到 4**、空隙写 0（NtEnumerateKey/node 的 class_offset=1c、gap=0，
+    ///   Windows Server 2025；2022 对齐到 8，答 20）；开头 24 字节；
+    /// - 2：类名在哪、类名多长、子键几个、最长子键名、最长类名、值几个、最长值名、最长数据（都是字节数），类名跟在后面（/full 的 2c）；
+    ///   开头 44 字节。
+    ///
+    /// 没有类名时「类名在哪」写 ffffffff（NtQueryKey/full）。
+    fn information(&self, class: u32, name: &[u16]) -> Result<ValueAnswer, Status> {
+        let me = lock(self);
+        if me.deleted {
+            return Err(Status::KEY_DELETED);
+        }
+        let (name, class_name) = (bytes(name), bytes(&self.class));
+        let mut out = me.written.to_le_bytes().to_vec();
+        let mut put = |n: usize| out.extend_from_slice(&(n as u32).to_le_bytes());
+        put(0);
+        let fixed = match class {
+            KEY_BASIC_INFORMATION => {
                 put(name.len());
-                bytes.extend_from_slice(&name);
-                bytes.resize(offset, 0);
-                bytes.extend_from_slice(&value.data);
-                20
+                out.extend_from_slice(&name);
+                16
+            }
+            KEY_NODE_INFORMATION => {
+                let offset = (24 + name.len()).next_multiple_of(4);
+                put(if class_name.is_empty() { NO_CLASS } else { offset });
+                put(class_name.len());
+                put(name.len());
+                out.extend_from_slice(&name);
+                if !class_name.is_empty() {
+                    out.resize(offset, 0);
+                    out.extend_from_slice(&class_name);
+                }
+                24
             }
             _ => {
-                put(value.data.len());
-                bytes.extend_from_slice(&value.data);
-                12
+                let longest = |lengths: &mut dyn Iterator<Item = usize>| lengths.max().unwrap_or(0) * 2;
+                let children: Vec<Arc<Key>> = me.children.clone();
+                put(if class_name.is_empty() { NO_CLASS } else { 44 });
+                put(class_name.len());
+                put(children.len());
+                put(longest(&mut children.iter().map(|c| c.name.len())));
+                put(longest(&mut children.iter().map(|c| c.class.len())));
+                put(me.values.len());
+                put(longest(&mut me.values.iter().map(|v| v.name.len())));
+                put(me.values.iter().map(|v| v.data.len()).max().unwrap_or(0));
+                out.extend_from_slice(&class_name);
+                44
             }
         };
-        Ok(ValueAnswer { bytes, fixed })
+        Ok(ValueAnswer { bytes: out, fixed })
     }
 
     /// `NtDeleteKey`：删了以后句柄还在，但写值、读值、在它下面找都是 C000017C（NtSetValueKey/deleted_key）。
@@ -223,15 +417,15 @@ pub struct Registry {
 impl Registry {
     /// 一开始的几把键。`user` 是这个用户的 SID 写成的字（`S-1-5-21-…`）。
     pub fn new(user: &str) -> Registry {
-        let registry = Registry { root: Key::new(&wide("REGISTRY"), Weak::new(), false, false) };
+        let registry = Registry { root: Key::new(&wide("REGISTRY"), &[], Weak::new(), false, false) };
         for path in [
-            "\\Registry\\Machine\\Software",
-            "\\Registry\\Machine\\System",
-            &format!("\\Registry\\User\\{user}\\Software"),
+            "\\REGISTRY\\MACHINE\\SOFTWARE",
+            "\\REGISTRY\\MACHINE\\SYSTEM",
+            &format!("\\REGISTRY\\USER\\{user}\\SOFTWARE"),
         ] {
             let mut key = Arc::clone(&registry.root);
             for part in path.split('\\').skip(2) {
-                key = registry.create(Some(&key), &wide(part), 0, 0).expect("一开始的键").0;
+                key = registry.create(Some(&key), &wide(part), &[], 0, 0).expect("一开始的键").0;
             }
         }
         registry
@@ -290,6 +484,7 @@ impl Registry {
         &self,
         start: Option<&Arc<Key>>,
         name: &[u16],
+        class: &[u16],
         attributes: u32,
         options: u32,
     ) -> Result<(Arc<Key>, u32), Status> {
@@ -311,8 +506,9 @@ impl Registry {
                 None => {
                     let volatile = options & REG_OPTION_VOLATILE != 0;
                     let link = options & REG_OPTION_CREATE_LINK != 0;
-                    let child = Key::new(last, Arc::downgrade(&key), volatile, link);
+                    let child = Key::new(last, class, Arc::downgrade(&key), volatile, link);
                     parent.children.push(Arc::clone(&child));
+                    parent.written = now();
                     return Ok((child, REG_CREATED_NEW_KEY));
                 }
             }
@@ -362,13 +558,13 @@ mod tests {
         let software = open(&r, None, &format!("\\Registry\\User\\{USER}\\Software")).unwrap();
         let at = Some(&software);
         assert_eq!(open(&r, at, "KeainieAnswers").unwrap_err(), Status::OBJECT_NAME_NOT_FOUND); // NtOpenKey/missing
-        let (k, disposition) = r.create(at, &wide("KeainieAnswers"), 0, REG_OPTION_VOLATILE).unwrap();
+        let (k, disposition) = r.create(at, &wide("KeainieAnswers"), &[], 0, REG_OPTION_VOLATILE).unwrap();
         assert_eq!(disposition, REG_CREATED_NEW_KEY); // NtCreateKey/new
-        let (again, disposition) = r.create(at, &wide("KeainieAnswers"), 0, REG_OPTION_VOLATILE).unwrap();
+        let (again, disposition) = r.create(at, &wide("KeainieAnswers"), &[], 0, REG_OPTION_VOLATILE).unwrap();
         assert_eq!(disposition, REG_OPENED_EXISTING_KEY); // NtCreateKey/existing
         assert!(Arc::ptr_eq(&k, &again));
         assert!(Arc::ptr_eq(&open(&r, at, "keainieANSWERS").unwrap(), &k)); // NtOpenKey/other_case
-        let missing_parent = r.create(at, &wide("KeainieAnswers\\x\\y"), 0, REG_OPTION_VOLATILE);
+        let missing_parent = r.create(at, &wide("KeainieAnswers\\x\\y"), &[], 0, REG_OPTION_VOLATILE);
         assert_eq!(missing_parent.unwrap_err(), Status::OBJECT_NAME_NOT_FOUND); // NtCreateKey/missing_parent
         assert_eq!(open(&r, at, "\\KeainieAnswers").unwrap_err(), Status::OBJECT_PATH_SYNTAX_BAD); // /leading_slash_with_root
         assert_eq!(open(&r, None, "KeainieAnswers").unwrap_err(), Status::OBJECT_PATH_SYNTAX_BAD); // /relative_without_root
@@ -390,7 +586,7 @@ mod tests {
     #[test]
     fn value_layouts_follow_the_documents() {
         let r = Registry::new(USER);
-        let (k, _) = r.create(None, &wide("\\Registry\\Machine\\Software\\K"), 0, REG_OPTION_VOLATILE).unwrap();
+        let (k, _) = r.create(None, &wide("\\Registry\\Machine\\Software\\K"), &[], 0, REG_OPTION_VOLATILE).unwrap();
         k.set_value(&wide("v"), 4, &0x1234_5678u32.to_le_bytes()).unwrap();
         let basic = k.query_value(&wide("V"), 0).unwrap();
         assert_eq!(basic.bytes, [0, 0, 0, 0, 4, 0, 0, 0, 2, 0, 0, 0, b'v', 0]);
@@ -404,6 +600,94 @@ mod tests {
         assert_eq!((three.bytes.len(), &three.bytes[8..12]), (0x24, &32u32.to_le_bytes()[..]));
     }
 
+    fn word(bytes: &[u8], at: usize) -> u32 {
+        u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap())
+    }
+
+    /// tools/nt-answers/q_regenum.h 一步步照做，答案是 windows/windows-2025.tsv 里的（ADR 0200）
+    #[test]
+    fn listing_answers_like_windows() {
+        let r = Registry::new(USER);
+        let software = open(&r, None, &format!("\\Registry\\User\\{USER}\\Software")).unwrap();
+        let (k, _) = r.create(Some(&software), &wide("KeainieAnswers"), &[], 0, REG_OPTION_VOLATILE).unwrap();
+        k.set_value(&wide("v"), 1, &[]).unwrap();
+        k.set_value(&wide("abc"), 4, &[0; 4]).unwrap();
+        for (name, class) in [("b", ""), ("A", "Kc"), ("c", "")] {
+            r.create(Some(&k), &wide(name), &wide(class), 0, REG_OPTION_VOLATILE).unwrap();
+        }
+        let a = open(&r, Some(&k), "a").unwrap();
+        let (deep, _) = r.create(Some(&a), &wide("deep"), &[], 0, REG_OPTION_VOLATILE).unwrap();
+        a.set_value(&wide("x"), 4, &0x1234_5678u32.to_le_bytes()).unwrap();
+        k.set_value(&wide("B"), 4, &[0; 4]).unwrap();
+
+        // NtEnumerateKey/order：names=A,b,c end=8000001A（按名字排、不分大小写，不是建的先后）
+        let names: Vec<String> = (0..3)
+            .map(|i| {
+                let b = k.enumerate_key(i, KEY_BASIC_INFORMATION).unwrap().bytes;
+                String::from_utf16_lossy(
+                    &b[16..].chunks(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect::<Vec<_>>(),
+                )
+            })
+            .collect();
+        assert_eq!(names, ["A", "b", "c"]);
+        assert_eq!(k.enumerate_key(3, 0).unwrap_err(), Status::NO_MORE_ENTRIES); // /past_end
+        assert_eq!(deep.enumerate_key(0, 0).unwrap_err(), Status::NO_MORE_ENTRIES); // /no_subkeys
+        let basic = k.enumerate_key(0, KEY_BASIC_INFORMATION).unwrap(); // /basic：need=12 title=0 name_len=2
+        assert_eq!((basic.bytes.len(), basic.fixed, word(&basic.bytes, 8), word(&basic.bytes, 12)), (0x12, 16, 0, 2));
+        let node = k.enumerate_key(0, KEY_NODE_INFORMATION).unwrap(); // /node：need=20 class_offset=1c class_len=4 name_len=2 gap=0
+        assert_eq!(
+            (node.bytes.len(), node.fixed, word(&node.bytes, 12), word(&node.bytes, 16), word(&node.bytes, 20)),
+            (0x20, 24, 0x1c, 4, 2)
+        );
+        assert_eq!(&node.bytes[24..], [b'A', 0, 0, 0, b'K', 0, b'c', 0]);
+        let full = k.enumerate_key(0, KEY_FULL_INFORMATION).unwrap();
+        // /full：need=30 class_offset=2c class_len=4 subkeys=1 max_name=8 max_class=0 values=1 max_value_name=2 max_data=4
+        let fields: Vec<u32> = (12..44).step_by(4).map(|at| word(&full.bytes, at)).collect();
+        assert_eq!((full.bytes.len(), full.fixed, fields), (0x30, 44, vec![0x2c, 4, 1, 8, 0, 1, 2, 4]));
+        assert_eq!(k.enumerate_key(0, KEY_NAME_INFORMATION).unwrap_err(), Status::INVALID_PARAMETER); // /name_class
+        assert_eq!(k.enumerate_key(0, 99).unwrap_err(), Status::INVALID_PARAMETER); // /bad_class
+
+        // NtEnumerateValueKey/order：names=v,abc,B（写的先后）
+        let values: Vec<u32> = (0..3).map(|i| word(&k.enumerate_value(i, 0).unwrap().bytes, 8)).collect();
+        assert_eq!(values, [2, 6, 2]);
+        assert_eq!(k.enumerate_value(3, 0).unwrap_err(), Status::NO_MORE_ENTRIES);
+        assert_eq!(deep.enumerate_value(0, 1).unwrap_err(), Status::NO_MORE_ENTRIES); // /no_values
+        let full = a.enumerate_value(0, KEY_VALUE_FULL_INFORMATION).unwrap(); // /full：need=1c data_offset=18
+        assert_eq!((full.bytes.len(), word(&full.bytes, 8), word(&full.bytes, 0x18)), (0x1c, 0x18, 0x1234_5678));
+
+        // NtQueryKey/basic：need=2c name_len=1c，名字只是自己这一段
+        let me = k.query_key(KEY_BASIC_INFORMATION).unwrap();
+        assert_eq!((me.bytes.len(), word(&me.bytes, 12)), (0x2c, 0x1c));
+        // /full：class_offset=ffffffff class_len=0 subkeys=3 max_name=2 max_class=4 values=3 max_value_name=6 max_data=4
+        let full = k.query_key(KEY_FULL_INFORMATION).unwrap();
+        let fields: Vec<u32> = (12..44).step_by(4).map(|at| word(&full.bytes, at)).collect();
+        assert_eq!((full.bytes.len(), fields), (0x2c, vec![0xffff_ffff, 0, 3, 2, 4, 3, 6, 4]));
+        // /name：\REGISTRY\USER\S-1-5-…，实际要多长是 4 加名字多长
+        let path = k.query_key(KEY_NAME_INFORMATION).unwrap();
+        let text: Vec<u16> = path.bytes[4..].chunks(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
+        assert_eq!((path.fixed, word(&path.bytes, 0) as usize + 4), (4, path.bytes.len()));
+        assert!(String::from_utf16_lossy(&text).starts_with("\\REGISTRY\\USER\\S-1-5-"));
+        assert_eq!(query_key_access(KEY_NAME_INFORMATION), 0); // /set_access_only_name 答成功
+        assert_eq!(query_key_access(KEY_BASIC_INFORMATION), KEY_QUERY_VALUE); // /set_access_only_basic、/enumerate_access_only 答 C0000022
+        assert_eq!(k.query_key(99).unwrap_err(), Status::INVALID_PARAMETER);
+        assert_eq!(k.query_key(9).unwrap_err(), Status::INVALID_PARAMETER); // /other_classes 的 9
+        let after_sid = String::from_utf16_lossy(&text);
+        assert!(after_sid.ends_with("\\SOFTWARE\\KeainieAnswers"), "{after_sid}");
+        // /cached：need=28 subkeys=3 max_name=2 values=3 max_value_name=6 max_data=4 name_len=1c tail=0
+        let cached = k.query_key(KEY_CACHED_INFORMATION).unwrap();
+        let fields: Vec<u32> = (8..40).step_by(4).map(|at| word(&cached.bytes, at)).collect();
+        assert_eq!((cached.bytes.len(), cached.fixed, fields), (0x28, 0x28, vec![0, 3, 2, 3, 6, 4, 0x1c, 0]));
+        // /class_5～8：c 字节第二个是 1（易失的键）；4 字节的 0
+        assert_eq!(k.query_key(5).unwrap().bytes, [0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0]);
+        for class in 6..=8 {
+            assert_eq!(k.query_key(class).unwrap().bytes, [0; 4]);
+        }
+        assert_eq!(query_key_access(7), 0);
+        assert_eq!(query_key_access(4), KEY_QUERY_VALUE);
+        assert_eq!(k.enumerate_key(0, KEY_CACHED_INFORMATION).unwrap_err(), Status::INVALID_PARAMETER);
+        // NtEnumerateKey/other_classes
+    }
+
     /// probe.c 的 `q_open_key_ex`
     #[test]
     fn open_key_ex_answers_like_windows() {
@@ -411,7 +695,7 @@ mod tests {
         let software = open(&r, None, &format!("\\REGISTRY\\user\\{USER}\\Software")).unwrap();
         let at = Some(&software);
         assert_eq!(open(&r, at, "KeainieAnswers").unwrap_err(), Status::OBJECT_NAME_NOT_FOUND); // /missing
-        let (k, _) = r.create(at, &wide("KeainieAnswers"), 0, REG_OPTION_VOLATILE).unwrap();
+        let (k, _) = r.create(at, &wide("KeainieAnswers"), &[], 0, REG_OPTION_VOLATILE).unwrap();
         assert!(open(&r, at, "KeainieAnswers").is_ok()); // /ok
         assert_eq!(check_open_options(REG_OPTION_OPEN_LINK), Ok(())); // /open_link_on_plain_key
         assert!(r.open(at, &wide("KeainieAnswers"), 0).is_ok());
@@ -420,7 +704,8 @@ mod tests {
         assert_eq!(open(&r, at, "KeainieAnswers\\x\\y").unwrap_err(), Status::OBJECT_NAME_NOT_FOUND); // /missing_parent
         assert!(Arc::ptr_eq(&open(&r, at, "KeainieAnswers\\").unwrap(), &k)); // /trailing_slash
         assert!(Arc::ptr_eq(&open(&r, Some(&k), "").unwrap(), &k)); // /empty_name_with_root
-        let (link, _) = r.create(Some(&k), &wide("link"), 0, REG_OPTION_VOLATILE | REG_OPTION_CREATE_LINK).unwrap(); // /make_link
+        let (link, _) =
+            r.create(Some(&k), &wide("link"), &[], 0, REG_OPTION_VOLATILE | REG_OPTION_CREATE_LINK).unwrap(); // /make_link
         assert_eq!(open(&r, Some(&k), "link").unwrap_err(), Status::OBJECT_NAME_NOT_FOUND); // /link_without_target、/link_itself
         let itself = r.open(Some(&k), &wide("link"), OBJ_OPENLINK).unwrap(); // /link_itself_with_attribute、/link_attribute_only
         assert!(Arc::ptr_eq(&itself, &link));

@@ -50,6 +50,9 @@ static NTS (NTAPI *pNtOpenKey)(HANDLE *, ACCESS_MASK, OATTR *);
 static NTS (NTAPI *pNtSetValueKey)(HANDLE, USTR *, ULONG, ULONG, const void *, ULONG);
 static NTS (NTAPI *pNtQueryValueKey)(HANDLE, USTR *, int, void *, ULONG, ULONG *);
 static NTS (NTAPI *pNtDeleteKey)(HANDLE);
+static NTS (NTAPI *pNtEnumerateKey)(HANDLE, ULONG, int, void *, ULONG, ULONG *);
+static NTS (NTAPI *pNtEnumerateValueKey)(HANDLE, ULONG, int, void *, ULONG, ULONG *);
+static NTS (NTAPI *pNtQueryKey)(HANDLE, int, void *, ULONG, ULONG *);
 static NTS (NTAPI *pNtQueryInformationProcess)(HANDLE, int, void *, ULONG, ULONG *);
 static NTS (NTAPI *pNtQueryInformationToken)(HANDLE, int, void *, ULONG, ULONG *);
 static NTS (NTAPI *pNtOpenProcessToken)(HANDLE, ACCESS_MASK, HANDLE *);
@@ -428,6 +431,8 @@ static void q_file(void)
     q_open();
 }
 
+#include "q_regenum.h"
+
 static void q_registry(void)
 {
     HKEY root; HANDLE k = NULL, k2; USTR u; OATTR o; ULONG disp = 0, need; NTS s; BYTE buf[256]; DWORD v = 0x12345678;
@@ -471,6 +476,7 @@ static void q_registry(void)
     st("NtSetValueKey/empty", pNtSetValueKey(k, &u, 0, REG_SZ, NULL, 0));
     need = 0; s = pNtQueryValueKey(k, &u, 2, buf, sizeof(buf), &need);
     SAY("NtQueryValueKey/empty", "%08lX need=%lx type=%lx len=%lx", (unsigned long)s, need, ((ULONG *)buf)[1], ((ULONG *)buf)[2]);
+    q_registry_list(k);
     if (!pNtDeleteKey(k)) st("NtSetValueKey/deleted_key", pNtSetValueKey(k, &u, 0, REG_DWORD, &v, sizeof(v)));
     pNtClose(k);
     RegCloseKey(root);
@@ -728,7 +734,7 @@ int main(void)
     GET(NtClose); GET(NtAllocateVirtualMemory); GET(NtFreeVirtualMemory); GET(NtProtectVirtualMemory); GET(NtQueryVirtualMemory);
     GET(NtCreateSection); GET(NtMapViewOfSection); GET(NtUnmapViewOfSection); GET(NtCreateFile); GET(NtOpenFile); GET(NtWriteFile);
     GET(NtQueryAttributesFile); GET(NtQueryVolumeInformationFile); GET(NtCreateKey); GET(NtOpenKey); GET(NtSetValueKey); GET(NtQueryValueKey);
-    GET(NtDeleteKey); GET(NtQueryInformationProcess); GET(NtQueryInformationToken); GET(NtOpenProcessToken); GET(NtOpenProcessTokenEx); GET(NtQuerySystemInformation); GET(NtQuerySystemTime);
+    GET(NtDeleteKey); GET(NtEnumerateKey); GET(NtEnumerateValueKey); GET(NtQueryKey); GET(NtQueryInformationProcess); GET(NtQueryInformationToken); GET(NtOpenProcessToken); GET(NtOpenProcessTokenEx); GET(NtQuerySystemInformation); GET(NtQuerySystemTime);
     GET(NtQuerySection); GET(NtOpenDirectoryObject); GET(NtOpenSection); GET(NtCreateEvent); GET(NtDuplicateObject); GET(NtReadFile); GET(NtCreateNamedPipeFile); GET(NtQueryInformationFile); GET(NtWaitForSingleObject); GET(NtDelayExecution); GET(NtQueryObject); GET(NtSetInformationObject); GET(NtOpenSymbolicLinkObject); GET(NtQuerySymbolicLinkObject); GET(NtSetInformationFile); GET(NtOpenKeyEx); GET(NtQueryInformationThread);
     GET(NtTerminateProcess); GET(NtFsControlFile);
     if (missing) return 2;

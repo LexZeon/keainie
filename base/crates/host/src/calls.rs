@@ -336,6 +336,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             "NtSetValueKey" => Self::set_value_key,
             "NtQueryValueKey" => Self::query_value_key,
             "NtDeleteKey" => Self::delete_key,
+            "NtEnumerateKey" => Self::enumerate_key,
+            "NtEnumerateValueKey" => Self::enumerate_value_key,
+            "NtQueryKey" => Self::query_key,
             "NtReadFile" => Self::read_file,
             _ => return None,
         })
@@ -601,7 +604,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         };
         open().err().unwrap_or(Status::SUCCESS)
     }
-    /// 文档「ZwCreateKey」的 7 个参数：句柄放在哪、权限、OBJECT_ATTRIBUTES、序号、类名（不用）、选项、新建还是打开的放在哪（可以不要）。
+    /// 文档「ZwCreateKey」的 7 个参数：句柄放在哪、权限、OBJECT_ATTRIBUTES、序号、类名（只在新建时记下，ADR 0200）、选项、新建还是打开的放在哪（可以不要）。
     fn create_key(&self, a: &Arguments) -> Status {
         let create = || {
             let name = self.key_name(a.get(2))?;
@@ -611,8 +614,13 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             {
                 return Err(Status::ACCESS_VIOLATION);
             }
+            // 类名可以不给（指针是空的）
+            let class = match a.get(4) {
+                0 => Vec::new(),
+                at => self.unicode_string(at)?,
+            };
             let (key, disposition) =
-                self.registry.create(name.start.as_ref(), &name.text, name.flags, a.get(5) as u32)?;
+                self.registry.create(name.start.as_ref(), &name.text, &class, name.flags, a.get(5) as u32)?;
             self.put_key(a.get(0), key, a.get(1) as u32, name.flags);
             if disposition_at != 0 {
                 self.memory.write(disposition_at, &disposition.to_le_bytes());
@@ -665,20 +673,57 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             let key = registry::key_of(&self.handles, a.handle(0), registry::KEY_QUERY_VALUE)?;
             let name = self.unicode_string(a.get(1))?;
             let answer = key.query_value(&name, a.get(2) as u32)?;
-            let (buffer, length, need_at) = (a.get(3), a.get(4) as u32 as usize, a.get(5));
-            // 实际要多长放不了是 C0000005：没问过
-            if !self.memory.write(need_at, &(answer.bytes.len() as u32).to_le_bytes()) {
-                return Err(Status::ACCESS_VIOLATION);
-            }
-            let (part, status) = match length {
-                l if l < answer.fixed => return Ok(Status::BUFFER_TOO_SMALL),
-                l if l < answer.bytes.len() => (&answer.bytes[..answer.fixed], Status::BUFFER_OVERFLOW),
-                _ => (&answer.bytes[..], Status::SUCCESS),
-            };
-            if !self.memory.write(buffer, part) {
-                return Err(Status::ACCESS_VIOLATION);
-            }
-            Ok(status)
+            self.give_key_answer(&answer, a.get(3), a.get(4), a.get(5))
+        };
+        query().unwrap_or_else(|status| status)
+    }
+    /// 注册表的答案（读值、列举、查键）怎么交（ADR 0198、0200）：先写实际要多长（放不了是 C0000005，NtEnumerateKey/null_need）；
+    /// 放不下开头的固定部分 C0000023，放得下开头、放不下全部 80000005、只放开头，都放得下就全放。
+    fn give_key_answer(
+        &self,
+        answer: &registry::ValueAnswer,
+        buffer: u64,
+        length: u64,
+        need_at: u64,
+    ) -> Result<Status, Status> {
+        if !self.memory.write(need_at, &(answer.bytes.len() as u32).to_le_bytes()) {
+            return Err(Status::ACCESS_VIOLATION);
+        }
+        let (part, status) = match length as u32 as usize {
+            l if l < answer.fixed => return Ok(Status::BUFFER_TOO_SMALL),
+            l if l < answer.bytes.len() => (&answer.bytes[..answer.fixed], Status::BUFFER_OVERFLOW),
+            _ => (&answer.bytes[..], Status::SUCCESS),
+        };
+        if !self.memory.write(buffer, part) {
+            return Err(Status::ACCESS_VIOLATION);
+        }
+        Ok(status)
+    }
+    /// 文档「ZwEnumerateKey」的 6 个参数：键、第几个、查什么、放在哪、多长、实际要多长放在哪。要 KEY_ENUMERATE_SUB_KEYS。
+    fn enumerate_key(&self, a: &Arguments) -> Status {
+        let list = || {
+            let key = registry::key_of(&self.handles, a.handle(0), registry::KEY_ENUMERATE_SUB_KEYS)?;
+            let answer = key.enumerate_key(a.get(1) as u32 as usize, a.get(2) as u32)?;
+            self.give_key_answer(&answer, a.get(3), a.get(4), a.get(5))
+        };
+        list().unwrap_or_else(|status| status)
+    }
+    /// 文档「ZwEnumerateValueKey」的 6 个参数：键、第几个、查什么、放在哪、多长、实际要多长放在哪。要 KEY_QUERY_VALUE。
+    fn enumerate_value_key(&self, a: &Arguments) -> Status {
+        let list = || {
+            let key = registry::key_of(&self.handles, a.handle(0), registry::KEY_QUERY_VALUE)?;
+            let answer = key.enumerate_value(a.get(1) as u32 as usize, a.get(2) as u32)?;
+            self.give_key_answer(&answer, a.get(3), a.get(4), a.get(5))
+        };
+        list().unwrap_or_else(|status| status)
+    }
+    /// 文档「ZwQueryKey」的 5 个参数：键、查什么、放在哪、多长、实际要多长放在哪。
+    fn query_key(&self, a: &Arguments) -> Status {
+        let query = || {
+            let class = a.get(1) as u32;
+            let key = registry::key_of(&self.handles, a.handle(0), registry::query_key_access(class))?;
+            let answer = key.query_key(class)?;
+            self.give_key_answer(&answer, a.get(2), a.get(3), a.get(4))
         };
         query().unwrap_or_else(|status| status)
     }
