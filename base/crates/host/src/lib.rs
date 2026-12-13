@@ -13,6 +13,7 @@ pub mod load;
 pub mod memory;
 pub mod nls;
 pub mod pages;
+pub mod resume;
 pub mod unix;
 
 pub use load::Error;

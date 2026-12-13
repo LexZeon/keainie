@@ -144,3 +144,30 @@ fn through_ntdlls_own_start_it_finds_kernel32_in_system32() {
     // 找到了 NLS 表的文件夹（ADR 0166）
     assert!(!err.contains("NLS"), "{err}");
 }
+
+#[test]
+#[ignore = "要带了 base/wine-patches 里两处改动的 ntdll.dll，KEAINIE_BASE_PATCHED_NTDLL 指着它（ADR 0167）"]
+fn through_a_patched_ntdlls_own_start_a_tiny_exe_runs_to_the_end() {
+    // 第 ② 关的半路（ADR 0167）：ntdll.dll 自己的启动流程走完（装 kernel32、kernelbase，放 API 集合表和 NLS 表），
+    // 用 NtContinue 进 RtlUserThreadStart，exe 的入口打印一行、退出码 0。钉死的 k6 ntdll.dll 还停在 c0000022（上一个测试），
+    // 要 base/wine-patches 里的两处改动；运行时的摆法要一样（NLS 表在 ntdll.dll 往上三层的 share/wine/nls）。
+    let Some(ntdll) = std::env::var_os("KEAINIE_BASE_PATCHED_NTDLL") else {
+        eprintln!("跳过：没给 KEAINIE_BASE_PATCHED_NTDLL");
+        return;
+    };
+    let mut command = Command::new(env!("CARGO_BIN_EXE_keainie-base"));
+    command.arg("--ntdll-start").arg(ntdll).arg(hello("hello-patched"));
+    command.stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped());
+    let mut child = command.spawn().unwrap();
+    let started = std::time::Instant::now();
+    while child.try_wait().unwrap().is_none() {
+        if started.elapsed() > std::time::Duration::from_secs(30) {
+            child.kill().unwrap();
+            panic!("卡住了");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    let (code, out, err) = seen(child.wait_with_output().unwrap());
+    assert_eq!((code, out.as_str()), (Some(0), LINE), "{err}");
+    assert!(!err.contains("NtContinue"), "{err}");
+}

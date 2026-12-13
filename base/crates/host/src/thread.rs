@@ -15,11 +15,12 @@ use crate::blocks::{Blocks, ProcessBlocks, StackBlock, TebBlock};
 use crate::calls::Arguments;
 use crate::low;
 use crate::module::{Error, Region};
+use crate::resume::{self, Context};
 use base_nt::context::{self, Segments};
 use base_nt::start::Start;
 use base_nt::Status;
 use std::arch::asm;
-use std::cell::Cell;
+use std::cell::{Cell, UnsafeCell};
 use std::ffi::c_void;
 use std::sync::Arc;
 
@@ -112,6 +113,44 @@ std::arch::global_asm!(
 
 extern "C" {
     fn keainie_base_jump(context: u64, to: u64) -> !;
+}
+
+// NtContinue 的最后一步（ADR 0167）：rdi 指着底座自己的一份 CONTEXT（16 字节对齐，`prepare_to_continue` 查过），照它换掉寄存器，
+// 从它的 Rip 接着执行。位置照文档「CONTEXT structure」。给了浮点那组的先用 fxrstor 换 x87、MXCSR 和 xmm0～15。
+// 换到新的栈上以后，先把 Rip 和标志压在栈下面，整数寄存器都换好、rdi 最后换，再 popfq、ret：
+// 栈指针以下的地方本来就随时会被覆盖（Windows 的 x64 约定没有红区），碰到保护页时照常往下长。
+std::arch::global_asm!(
+    ".globl _keainie_base_resume",
+    "_keainie_base_resume:",
+    "test dword ptr [rdi + 0x30], 8",
+    "jz 1f",
+    "fxrstor [rdi + 0x100]",
+    "1:",
+    "mov rsp, qword ptr [rdi + 0x98]",
+    "push qword ptr [rdi + 0xf8]",
+    "mov eax, dword ptr [rdi + 0x44]",
+    "push rax",
+    "mov rax, qword ptr [rdi + 0x78]",
+    "mov rcx, qword ptr [rdi + 0x80]",
+    "mov rdx, qword ptr [rdi + 0x88]",
+    "mov rbx, qword ptr [rdi + 0x90]",
+    "mov rbp, qword ptr [rdi + 0xa0]",
+    "mov rsi, qword ptr [rdi + 0xa8]",
+    "mov r8, qword ptr [rdi + 0xb8]",
+    "mov r9, qword ptr [rdi + 0xc0]",
+    "mov r10, qword ptr [rdi + 0xc8]",
+    "mov r11, qword ptr [rdi + 0xd0]",
+    "mov r12, qword ptr [rdi + 0xd8]",
+    "mov r13, qword ptr [rdi + 0xe0]",
+    "mov r14, qword ptr [rdi + 0xe8]",
+    "mov r15, qword ptr [rdi + 0xf0]",
+    "mov rdi, qword ptr [rdi + 0xb0]",
+    "popfq",
+    "ret",
+);
+
+extern "C" {
+    fn keainie_base_resume(context: *const Context) -> !;
 }
 
 /// 这台机器上真在用的段寄存器（Wine 的 unix 侧也照这样填 CONTEXT）
@@ -244,6 +283,8 @@ pub struct Thread<'p> {
     /// 下一次进 Windows，栈从哪里往下接着用：开始是栈顶，回 Mac 这边时记下
     windows_stack: Cell<u64>,
     in_windows: Cell<bool>,
+    /// `NtContinue` 要接着执行的那一份，跳过去以前从 Mac 那一侧抄到这里（ADR 0167）
+    resume: UnsafeCell<Context>,
     process: &'p Process,
 }
 
@@ -259,6 +300,7 @@ impl<'p> Thread<'p> {
             mac_stack: Cell::new(0),
             windows_stack: Cell::new(top as u64),
             in_windows: Cell::new(false),
+            resume: UnsafeCell::new(Context([0; base_nt::context::SIZE])),
             process,
         };
         let base = thread.teb.base() as usize;
@@ -330,8 +372,21 @@ impl<'p> Thread<'p> {
         unsafe { &**teb.add(OURS).cast::<*const Thread<'a>>() }
     }
 
+    /// 处理完回到 Windows 那一侧。`NtContinue` 这类不回到调用的地方的，在 Mac 那一侧把 CONTEXT 抄到这条线程上
+    /// （那里能放心地释放内存），回到 Windows 这一侧以后再跳：这时 Mac 那一侧的几层都已经结束，什么也没拿着（ADR 0167）。
     pub(crate) fn system_call(&self, number: u32, arguments: Arguments) -> u32 {
-        self.mac(|| (self.process.on_call)(number, arguments))
+        let (status, resume) = self.mac(|| {
+            let status = (self.process.on_call)(number, arguments);
+            let Some(context) = resume::take() else { return (status, false) };
+            // 安全：自己线程上的格子，只有这里写、下面读
+            unsafe { *self.resume.get() = *context };
+            (status, true)
+        });
+        if resume {
+            // 安全：上面抄好、查过；这时已经回到 Windows 那一侧，gs 和栈都是 Windows 的
+            unsafe { keainie_base_resume(self.resume.get()) }
+        }
+        status
     }
 
     pub(crate) fn unix_call(&self, handle: u64, code: u32, args: u64) -> u32 {

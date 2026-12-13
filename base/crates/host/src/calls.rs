@@ -197,6 +197,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         Some(match name {
             "NtAllocateVirtualMemory" => Self::allocate_memory,
             "NtClose" => Self::close,
+            "NtContinue" => Self::continue_from,
             "NtCreateSection" => Self::create_section,
             "NtFreeVirtualMemory" => Self::free_memory,
             "NtGetNlsSectionPtr" => Self::get_nls_section,
@@ -477,6 +478,20 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let folder = self.nls.get().ok_or(Status::OBJECT_NAME_NOT_FOUND)?;
         let file = std::fs::File::open(folder.join(name)).map_err(|_| Status::OBJECT_NAME_NOT_FOUND)?;
         self.map_read_only(file)
+    }
+
+    /// 没有公开文档（ADR 0167）。2 个参数：CONTEXT 的地址、要不要先处理 APC（底座还没有 APC，不用管）。
+    /// 照它接着执行，不回来：这里只查、记下；回到 Windows 那一侧以后由线程换寄存器、跳过去（`resume`）。
+    fn continue_from(&self, a: &Arguments) -> Status {
+        let mut context = Box::new(crate::resume::Context([0; base_nt::context::SIZE]));
+        if !self.memory.read(a.get(0), &mut context.0) {
+            return Status::ACCESS_VIOLATION;
+        }
+        if let Err(status) = base_nt::context::prepare_to_continue(&mut context.0) {
+            return status;
+        }
+        crate::resume::request(context);
+        Status::SUCCESS
     }
 
     /// 文档「ZwUnmapViewOfSection」的 2 个参数：进程、地址。

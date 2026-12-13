@@ -27,6 +27,27 @@ const RIP: usize = 0xf8;
 /// FltSave（512 字节的 `XMM_SAVE_AREA32`）从这里开始；它的 ControlWord 在开头，MxCsr 在 0x18
 const FLT_SAVE: usize = 0x100;
 
+/// ContextFlags 里的几组（文档「CONTEXT structure」）：都带着 x86_64 那一位
+const CONTROL: u32 = 0x10_0001;
+const INTEGER: u32 = 0x10_0002;
+const FLOATING_POINT: u32 = 0x10_0008;
+
+/// `NtContinue` 照这一份接着执行以前先查、先改（ADR 0167）：
+/// - 控制（Rip、Rsp、标志）和整数两组都要有。只给了一部分的，没给的寄存器该是什么还没弄清，答 C0000002（还没做）；
+/// - 给了浮点那组：MXCSR 用 CONTEXT 里那一份，高 16 位是保留的，只留低 16 位，FltSave 里那一份跟着它（换进去时用的是 FltSave）。
+pub fn prepare_to_continue(context: &mut [u8; SIZE]) -> Result<(), crate::Status> {
+    let flags = u32::from_le_bytes(context[CONTEXT_FLAGS..CONTEXT_FLAGS + 4].try_into().unwrap());
+    if flags & (CONTROL | INTEGER) != CONTROL | INTEGER {
+        return Err(crate::Status::NOT_IMPLEMENTED);
+    }
+    let mxcsr = u32::from_le_bytes(context[MXCSR..MXCSR + 4].try_into().unwrap()) & 0xffff;
+    context[MXCSR..MXCSR + 4].copy_from_slice(&mxcsr.to_le_bytes());
+    if flags & FLOATING_POINT == FLOATING_POINT {
+        context[FLT_SAVE + 0x18..FLT_SAVE + 0x1c].copy_from_slice(&mxcsr.to_le_bytes());
+    }
+    Ok(())
+}
+
 /// 段寄存器：照这台机器上真在用的值填，Wine 的 unix 侧也是这样（`cs64_sel` 这些）
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Segments {

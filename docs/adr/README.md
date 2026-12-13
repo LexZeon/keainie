@@ -170,3 +170,4 @@
 | [0164](0164-drives-for-ntdll-start.md) | 底座的盘：Z: 是 Mac 的根，C: 是底座自己的文件夹，`C:\windows\system32` 只读地挂运行时的 dll | 已采用 |
 | [0165](0165-api-set-table-in-the-peb.md) | 底座照 Wine 的 unix 侧放 API 集合表：只读映射 `apisetschema.dll`，`.apiset` 节填进 PEB | 已采用 |
 | [0166](0166-nls-tables-and-stack-probe.md) | 底座照 Wine 的 unix 侧给 NLS 表；Wine 清新线程的栈以前先一页页往下碰（补丁草稿） | 已采用 |
+| [0167](0167-nt-continue.md) | 底座做 NtContinue：在 Mac 那一侧查好，回到 Windows 那一侧再换寄存器、跳过去 | 已采用 |

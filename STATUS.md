@@ -243,3 +243,4 @@
 | 2026-12-12 | 环境的盘符（G:～Y:）用完时，收回指向已经不在了的文件夹的那个，用户不用再自己删链接；外接盘没接上的、共享盘、还在用的不收 | [ADR 0151](docs/adr/0151-reclaim-drive-letters-whose-folder-is-gone.md) |
 | 2026-12-12 | 启动程序只查要用的那一个运行时，不再把装着的都跑一遍 wine --version：arm64 上量，keainie run 自己多花的从约 143 毫秒降到约 19 毫秒 | [ADR 0155](docs/adr/0155-pick-one-runtime-without-running-it.md) |
 | 2026-12-12 | 启动程序再快 12 毫秒：找标记用 memchr，启动前不再扫所有进程，非零退出时只认之后才开始的同名进程；arm64 上 keainie run 21.7 → 9.9 毫秒 | [ADR 0159](docs/adr/0159-faster-marker-search-and-no-scan-before-launch.md) |
+| 2026-12-13 | 底座做了 NtContinue：照一份 CONTEXT 换掉寄存器接着执行。hello.exe 经 Wine 的 ntdll 自己的启动流程打出一行、退出码 0（要带补丁的 ntdll）；整卷探针也进了自己的 main，停在还没做的 NtCreateFile。check-base 216 个通过 | [ADR 0167](docs/adr/0167-nt-continue.md) |
