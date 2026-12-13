@@ -14,9 +14,11 @@
 set -u
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
+if [ $# -lt 3 ] || [ -z "$2" ]; then echo "用法：$0 <环境> <结果文件夹> <做法…>"; exit 2; fi
 env=$1; out=$2; shift 2
 mkdir -p "$out"
-idle() { ioreg -c IOHIDSystem -d4 | awk '/HIDIdleTime/ {print int($NF / 1000000000); exit}'; }
+# 多少秒没人动；读不到就当刚有人动过（答 0），宁可不跑也不在有人用的时候送键
+idle() { ioreg -c IOHIDSystem -d4 | awk '/HIDIdleTime/ {print int($NF / 1000000000); found = 1; exit} END {if (!found) print 0}'; }
 locked() { ioreg -n Root -d1 | grep -q CGSSessionScreenIsLocked; }
 
 waited=0
@@ -36,6 +38,7 @@ for m in "$@"; do
     run=$!
     log=
     for _ in $(seq 60); do log=$(sed -n 's/.*日志：//p' "$out/$m.out" 2>/dev/null | head -1); [ -n "$log" ] && break; sleep 0.5; done
+    if [ -z "$log" ]; then echo "${m}：30 秒没等到日志，停"; wait $run; break; fi
     for _ in $(seq 120); do grep -aq "^ready" "$log" 2>/dev/null && break; sleep 0.5; done
     # 探针进程的命令行以 exe 的 Mac 路径开头（Wine 换过 argv[0]）
     pid=$(pgrep -f "^$root/target/ime-probe/ime-probe-x86_64.exe $m" | head -1)
