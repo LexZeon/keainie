@@ -11,6 +11,7 @@ pub mod calls;
 pub mod files;
 pub mod load;
 pub mod memory;
+pub mod nls;
 pub mod pages;
 pub mod unix;
 

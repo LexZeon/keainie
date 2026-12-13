@@ -1,0 +1,63 @@
+From: Keainie contributors
+Subject: [PATCH] ntdll: Load dlls and start threads the way the Windows loader does.
+
+Two changes that make Wine's PE ntdll.dll run on Keainie's own base (base/),
+which follows the rules of real Windows instead of Wine's unix side. Neither
+changes anything on Wine itself.
+
+1. open_dll_file() and the wow64cpu loader ask for FILE_EXECUTE as well as
+   GENERIC_READ. They then create a PAGE_EXECUTE_READ image section from the
+   handle, which real Windows refuses with STATUS_ACCESS_DENIED for a handle
+   that cannot execute (measured on Windows Server 2022 and 2025). Wine's own
+   server never checks this right, so Wine does not notice. (ADR 0164)
+
+2. signal_start_thread() touches the 15 pages below the current one from the
+   top down before clearing them. On Windows a thread stack is committed on
+   demand below a guard page; clearing from the lowest address first jumps
+   over the guard page and faults. Wine commits the whole stack, so the extra
+   touches cost nothing there. (ADR 0166)
+
+Not applied by scripts/build-wine.sh yet: it moves to patches/wine/ once the
+pending changes there are committed.
+
+License: LGPL-2.1-or-later, the same as the files it changes.
+---
+diff -ru a/dlls/ntdll/loader.c b/dlls/ntdll/loader.c
+--- a/dlls/ntdll/loader.c	2026-12-13 02:25:38
++++ b/dlls/ntdll/loader.c	2026-12-13 02:25:38
+@@ -2743,7 +2743,8 @@
+     if ((*pwm = find_fullname_module( nt_name ))) return STATUS_SUCCESS;
+ 
+     InitializeObjectAttributes( &attr, nt_name, OBJ_CASE_INSENSITIVE, 0, NULL );
+-    if ((status = NtOpenFile( &handle, GENERIC_READ | SYNCHRONIZE, &attr, &io,
++    /* The section is PAGE_EXECUTE_READ, which needs FILE_EXECUTE on the file handle. */
++    if ((status = NtOpenFile( &handle, GENERIC_READ | FILE_EXECUTE | SYNCHRONIZE, &attr, &io,
+                               FILE_SHARE_READ | FILE_SHARE_DELETE,
+                               FILE_SYNCHRONOUS_IO_NONALERT | FILE_NON_DIRECTORY_FILE )))
+     {
+@@ -4996,7 +4997,7 @@
+     NTSTATUS status;
+ 
+     InitializeObjectAttributes( &attr, &string, 0, NULL, NULL );
+-    if ((status = NtOpenFile( &file, GENERIC_READ | SYNCHRONIZE, &attr, &io, FILE_SHARE_READ,
++    if ((status = NtOpenFile( &file, GENERIC_READ | FILE_EXECUTE | SYNCHRONIZE, &attr, &io, FILE_SHARE_READ,
+                               FILE_SYNCHRONOUS_IO_NONALERT | FILE_NON_DIRECTORY_FILE )))
+     {
+         WARN("failed to open wow64cpu, status %#lx\n", status);
+diff -ru a/dlls/ntdll/signal_x86_64.c b/dlls/ntdll/signal_x86_64.c
+--- a/dlls/ntdll/signal_x86_64.c	2026-12-13 02:25:38
++++ b/dlls/ntdll/signal_x86_64.c	2026-12-13 02:25:38
+@@ -1023,6 +1023,13 @@
+                    /* clear the thread stack */
+                    "andq $~0xfff,%rcx\n\t"     /* round down to page size */
+                    "leaq -0xf000(%rcx),%rdi\n\t"
++                   /* touch the pages from the top down first: a stack that is committed on
++                    * demand below a guard page, as on Windows, grows instead of faulting */
++                   "movq %rcx,%rax\n"
++                   "1:\tsubq $0x1000,%rax\n\t"
++                   "orb $0,(%rax)\n\t"
++                   "cmpq %rdi,%rax\n\t"
++                   "ja 1b\n\t"
+                    "movq %rdi,%rsp\n\t"
+                    "subq %rdi,%rcx\n\t"
+                    "xorl %eax,%eax\n\t"

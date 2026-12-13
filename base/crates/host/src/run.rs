@@ -132,6 +132,11 @@ pub fn run_in_ntdll(ntdll: &Path, exe: &Path, mut start: Start) -> Result<Infall
     calls.watch_faults();
     let system = system_folder(ntdll)?;
     set_drives(&calls.drives, &system)?;
+    // 照 Wine 的 unix 侧：找不到就说一句，接着跑（ntdll.dll 初始化语言时会出错）
+    match crate::nls::folder_next_to(ntdll) {
+        Some(folder) => calls.set_nls_folder(folder),
+        None => eprintln!("底座：没找到 NLS 表的文件夹（ntdll.dll 往上三层的 share/wine/nls）"),
+    }
     let ntdll = load::place(&calls, ntdll, |_| Err(Error::Unsupported("要从别的 dll 导入东西的 ntdll.dll")))?;
     let module = load::map(&calls, exe)?;
     let entry = module.entry().ok_or(Error::Unsupported("没有入口的程序"))?;

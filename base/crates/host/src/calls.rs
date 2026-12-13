@@ -60,6 +60,8 @@ pub struct Calls<H: Host, P> {
     pub drives: crate::files::Drives,
     /// PEB 放在哪，放好以后由启动程序告诉这里（[`Calls::set_peb`]）
     peb: AtomicU64,
+    /// NLS 表的文件在哪个文件夹（ADR 0166），由启动程序告诉这里（[`Calls::set_nls_folder`]）
+    nls: std::sync::OnceLock<std::path::PathBuf>,
 }
 
 type Handler<H, P> = fn(&Calls<H, P>, &Arguments) -> Status;
@@ -168,7 +170,13 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             token: Arc::new(base_nt::token::Token::this_process()),
             drives: crate::files::Drives::default(),
             peb: AtomicU64::new(0),
+            nls: std::sync::OnceLock::new(),
         }
+    }
+
+    /// NLS 表的文件从这个文件夹拿（ADR 0166）。只能设一次，再设不管用。
+    pub fn set_nls_folder(&self, folder: std::path::PathBuf) {
+        let _ = self.nls.set(folder);
     }
 
     /// 以后程序碰了不许碰的内存，先问这个进程的内存表。一个 Mac 进程里只有一个 Windows 进程，所以是全局的。
@@ -191,6 +199,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             "NtClose" => Self::close,
             "NtCreateSection" => Self::create_section,
             "NtFreeVirtualMemory" => Self::free_memory,
+            "NtGetNlsSectionPtr" => Self::get_nls_section,
+            "NtInitializeNlsFiles" => Self::initialize_nls,
             "NtMapViewOfSection" => Self::map_view,
             "NtOpenDirectoryObject" => Self::open_directory,
             "NtOpenSection" => Self::open_section,
@@ -428,6 +438,45 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             Ok(status)
         };
         map().unwrap_or_else(|status| status)
+    }
+
+    /// 没有公开文档，是 Wine 的 ntdll.dll 和它的 unix 侧之间的接口（ADR 0166，照 Wine 的 `dlls/ntdll/unix/env.c`）。
+    /// 5 个参数：种类、编号、不用的、地址放在哪、大小放在哪。把那张表的文件整个只读地映射进来，大小是视图的大小。
+    fn get_nls_section(&self, a: &Arguments) -> Status {
+        let get = || {
+            let name = crate::nls::file_name(a.get(0) as u32, a.get(1) as u32)?;
+            let (at, size) = (a.get(3), a.get(4));
+            if !self.memory.can_write(at, 8) || !self.memory.can_write(size, 8) {
+                return Err(Status::ACCESS_VIOLATION);
+            }
+            let view = self.map_nls(&name)?;
+            self.memory.write(at, &view.start.to_ne_bytes());
+            self.memory.write(size, &(view.end - view.start).to_ne_bytes());
+            Ok(())
+        };
+        get().err().unwrap_or(Status::SUCCESS)
+    }
+
+    /// 和上面一样没有公开文档（ADR 0166）。3 个参数：地址放在哪、默认的 LCID 放在哪、不用的。
+    /// 把 `locale.nls` 整个只读地映射进来。LCID 映射成不成都写，和 Wine 一样。
+    fn initialize_nls(&self, a: &Arguments) -> Status {
+        let initialize = || {
+            let (at, lcid) = (a.get(0), a.get(1));
+            if !self.memory.can_write(at, 8) || !self.memory.can_write(lcid, 4) {
+                return Err(Status::ACCESS_VIOLATION);
+            }
+            self.memory.write(lcid, &crate::nls::DEFAULT_LCID.to_ne_bytes());
+            let view = self.map_nls("locale.nls")?;
+            self.memory.write(at, &view.start.to_ne_bytes());
+            Ok(())
+        };
+        initialize().err().unwrap_or(Status::SUCCESS)
+    }
+
+    fn map_nls(&self, name: &str) -> Result<Range<u64>, Status> {
+        let folder = self.nls.get().ok_or(Status::OBJECT_NAME_NOT_FOUND)?;
+        let file = std::fs::File::open(folder.join(name)).map_err(|_| Status::OBJECT_NAME_NOT_FOUND)?;
+        self.map_read_only(file)
     }
 
     /// 文档「ZwUnmapViewOfSection」的 2 个参数：进程、地址。

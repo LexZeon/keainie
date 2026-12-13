@@ -67,6 +67,7 @@ impl Status {
     pub const FREE_VM_NOT_AT_BASE: Status = Status(0xC000_009F);
     pub const MEMORY_NOT_ALLOCATED: Status = Status(0xC000_00A0);
     pub const NOT_SUPPORTED: Status = Status(0xC000_00BB);
+    pub const INVALID_PARAMETER_1: Status = Status(0xC000_00EF);
     pub const INVALID_PARAMETER_4: Status = Status(0xC000_00F2);
     pub const INVALID_PARAMETER_6: Status = Status(0xC000_00F4);
     pub const INVALID_USER_BUFFER: Status = Status(0xC000_00E8);
