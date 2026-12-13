@@ -100,19 +100,23 @@ fn standard_handles(calls: &Calls<Mac, Current>, start: &mut Start) -> Result<()
     Ok(())
 }
 
+/// ntdll.dll 所在的文件夹：运行时的 PE dll 都在这里，挂成 `C:\windows\system32`，API 集合表也从这里拿（ADR 0165）。
+fn system_folder(ntdll: &Path) -> Result<std::path::PathBuf, Error> {
+    let path = std::fs::canonicalize(ntdll).map_err(|e| Error::File(ntdll.to_path_buf(), e))?;
+    Ok(path.parent().ok_or(Error::Unsupported("ntdll.dll 不在文件夹里"))?.to_path_buf())
+}
+
 /// ntdll.dll 自己找 dll 时要的盘（ADR 0164）。
 /// - Z: 对 Mac 的 `/`：程序路径、当前文件夹都写成 `Z:\…`（`base_nt::start::windows_path`，和 Wine 一样）。
 /// - C: 对底座自己的文件夹（这台 Mac 的临时文件夹里的 `keainie-base/drive_c`，里面先建好 `windows`），
 ///   `C:\windows\system32` 只读地挂 ntdll.dll 所在的文件夹：Wine 的 ntdll 照「程序所在文件夹、当前文件夹、
 ///   `C:\windows\system32`、`C:\windows\system`、`C:\windows`」找 kernel32.dll 这些（文档「Dynamic-link library search order」）。
-fn set_drives(drives: &files::Drives, ntdll: &Path) -> Result<(), Error> {
-    let system = std::fs::canonicalize(ntdll).map_err(|e| Error::File(ntdll.to_path_buf(), e))?;
-    let system = system.parent().ok_or(Error::Unsupported("ntdll.dll 不在文件夹里"))?.to_path_buf();
+fn set_drives(drives: &files::Drives, system: &Path) -> Result<(), Error> {
     let c = std::env::temp_dir().join("keainie-base").join("drive_c");
     std::fs::create_dir_all(c.join("windows")).map_err(|e| Error::File(c.clone(), e))?;
     drives.set(b'Z', "/".into());
     drives.set(b'C', c);
-    drives.mount_read_only(b'C', r"windows\system32", system);
+    drives.mount_read_only(b'C', r"windows\system32", system.to_path_buf());
     Ok(())
 }
 
@@ -126,11 +130,12 @@ pub fn run_in_ntdll(ntdll: &Path, exe: &Path, mut start: Start) -> Result<Infall
     }
     let calls = Arc::new(Calls::<Mac, Current>::new(Current, MacPages::new()?));
     calls.watch_faults();
-    set_drives(&calls.drives, ntdll)?;
+    let system = system_folder(ntdll)?;
+    set_drives(&calls.drives, &system)?;
     let ntdll = load::place(&calls, ntdll, |_| Err(Error::Unsupported("要从别的 dll 导入东西的 ntdll.dll")))?;
     let module = load::map(&calls, exe)?;
     let entry = module.entry().ok_or(Error::Unsupported("没有入口的程序"))?;
-    if std::env::var_os("KEAINIE_BASE_VERBOSE").is_some() {
+    if crate::verbose() {
         eprintln!("底座：ntdll.dll 在 {:#x}，exe 在 {:#x}", ntdll.base(), module.base());
     }
     let export = |name: &str| ntdll.export(name)?.ok_or_else(|| Error::Missing(format!("ntdll.dll 里的 {name}")));
@@ -146,6 +151,14 @@ pub fn run_in_ntdll(ntdll: &Path, exe: &Path, mut start: Start) -> Result<Infall
     process.set_unix_calls(move |handle, code, args| unix_calls.unix_call(handle, code, args));
     calls.set_peb(process.peb() as u64);
     process.set_start(&start, module.base() as *const u8, (image.stack_reserve, image.stack_commit))?;
+
+    // 照 Wine 的 unix 侧：表放不了，说一句，接着跑（找 api-ms-win-* 的 dll 时才会出错）
+    match crate::api_sets::place(&calls, &system.join("apisetschema.dll")) {
+        Ok(table) => calls
+            .patch(process.peb() as u64 + base_nt::start::PEB_API_SET_MAP as u64, &table.to_le_bytes())
+            .map_err(Error::Status)?,
+        Err(e) => eprintln!("底座：没放 API 集合表：{e}"),
+    }
 
     let thread = Thread::new(&process)?;
     let main = Arc::new(base_nt::thread::Thread::new(entry));

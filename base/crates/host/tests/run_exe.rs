@@ -139,4 +139,6 @@ fn through_ntdlls_own_start_it_finds_kernel32_in_system32() {
     assert!(err.contains("could not load kernel32.dll, status c0000022"), "{err}");
     // 盘配好了：程序所在的 Z: 能打开（以前说「could not open working directory」）
     assert!(!err.contains("working directory"), "{err}");
+    // API 集合表放进了 PEB（ADR 0165）
+    assert!(!err.contains("API 集合表"), "{err}");
 }

@@ -168,3 +168,4 @@
 | [0162](0162-gate-2-through-ntdll-startup.md) | 第 ② 关先走通 ntdll.dll 自己的启动流程，不自己写装载器 | 已采用 |
 | [0163](0163-dxmt-32bit-without-sjlj-registration.md) | 32 位 DXMT 里不用异常的源文件关掉 SJLJ 异常登记：32 位 bgfx 快 67～81%，64 位不变 | 已采用 |
 | [0164](0164-drives-for-ntdll-start.md) | 底座的盘：Z: 是 Mac 的根，C: 是底座自己的文件夹，`C:\windows\system32` 只读地挂运行时的 dll | 已采用 |
+| [0165](0165-api-set-table-in-the-peb.md) | 底座照 Wine 的 unix 侧放 API 集合表：只读映射 `apisetschema.dll`，`.apiset` 节填进 PEB | 已采用 |

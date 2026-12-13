@@ -27,6 +27,8 @@ const DIRECTORY_ROOM: usize = 260 * 2;
 
 const PEB_IMAGE_BASE: usize = 0x10;
 const PEB_PARAMETERS: usize = 0x20;
+/// API 集合表放在哪（ADR 0165）。PEB 里这一项的位置照 Wine 的 ntdll.dll（Wine 的 include/winternl.h，64 位）
+pub const PEB_API_SET_MAP: usize = 0x68;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Error {

@@ -237,3 +237,4 @@
 | 2026-12-12 | 底座线程数据块照 Wine 排到 0x3800：hello.exe 走 ntdll.dll 自己的启动流程不崩了，ntdll.dll 初始化走完，停在找不到 kernel32.dll（还没配盘符）；debug 编译的卡死是同一个原因，也没了 | [ADR 0162](docs/adr/0162-gate-2-through-ntdll-startup.md) |
 | 2026-12-13 | 32 位 DXMT 画图提速：编 32 位的 GCC 用 SJLJ 异常，带清理动作的函数每次进出都要登记；不用异常的文件关掉以后 32 位 bgfx 快 67～81%，64 位不变，版本 k2，发布等用户同意 | [ADR 0163](docs/adr/0163-dxmt-32bit-without-sjlj-registration.md) |
 | 2026-12-13 | 底座配好盘：Z: 是 Mac 的根，C: 是底座自己的文件夹，C:\windows\system32 只读地挂运行时的 dll。hello.exe 找到了 kernel32.dll，停在 c0000022：Wine 的 ntdll 打开 dll 只要读权限，真 Windows 不给建能执行的映像 section；给 Wine 加 FILE_EXECUTE 的补丁试过，下一处是 API 集合表 | [ADR 0164](docs/adr/0164-drives-for-ntdll-start.md) |
+| 2026-12-13 | 底座照 Wine 的 unix 侧放 API 集合表（只读映射 apisetschema.dll，.apiset 节填进 PEB）。用带补丁的 ntdll.dll 跑 hello.exe，kernel32、kernelbase、ucrtbase 都映射进来了，崩在 kernelbase 的 init_locale：下一处是 NLS 表的两个调用。check-base 198 个通过 | [ADR 0165](docs/adr/0165-api-set-table-in-the-peb.md) |

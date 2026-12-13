@@ -72,23 +72,34 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         const SEC_IMAGE: u32 = 0x100_0000;
         // 文档「File Access Rights Constants」：FILE_GENERIC_READ 加 FILE_EXECUTE，和打开要执行的文件时一样
         const READ_AND_EXECUTE: u32 = 0x0012_00a9;
+        self.map_file(file, READ_AND_EXECUTE, SEC_IMAGE, PAGE_EXECUTE_READ, PAGE_EXECUTE_WRITECOPY)
+    }
+
+    /// 整个文件只读地映射进来，和程序 `NtCreateSection(SEC_COMMIT, PAGE_READONLY)` 再 `NtMapViewOfSection` 一样
+    /// （API 集合表，ADR 0165）。返回放在哪。
+    pub fn map_read_only(&self, file: std::fs::File) -> Result<Range<u64>, Status> {
+        const SEC_COMMIT: u32 = 0x800_0000;
+        // 文档「File Access Rights Constants」：FILE_GENERIC_READ
+        const READ: u32 = 0x0012_0089;
+        Ok(self.map_file(file, READ, SEC_COMMIT, PAGE_READONLY, PAGE_READONLY)?.0)
+    }
+
+    fn map_file(
+        &self,
+        file: std::fs::File,
+        file_access: u32,
+        attributes: u32,
+        protect: u32,
+        view: u32,
+    ) -> Result<(Range<u64>, Status), Status> {
         let file = crate::files::wrap(file.into(), true).map_err(|_| Status::INVALID_PARAMETER)?;
-        let file = self.handles.insert(Object::File(Arc::new(file)), READ_AND_EXECUTE);
-        let protect = PAGE_EXECUTE_READ;
-        let call =
-            section::Create { access: section::SECTION_ALL_ACCESS, size: None, protect, attributes: SEC_IMAGE, file };
+        let file = self.handles.insert(Object::File(Arc::new(file)), file_access);
+        let call = section::Create { access: section::SECTION_ALL_ACCESS, size: None, protect, attributes, file };
         let created = section::create(&self.handles, &self.images, call);
         self.handles.close(file);
         let handle = created?;
-        let call = MapView {
-            base: 0,
-            zero_bits: 0,
-            commit_size: 0,
-            offset: 0,
-            size: 0,
-            top_down: false,
-            protect: PAGE_EXECUTE_WRITECOPY,
-        };
+        let call =
+            MapView { base: 0, zero_bits: 0, commit_size: 0, offset: 0, size: 0, top_down: false, protect: view };
         let mapped = section::find(&self.handles, handle, 0).and_then(|section| self.space.map_view(&section, call));
         // 视图自己拿着 section，句柄不用留
         self.handles.close(handle);
@@ -404,6 +415,14 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             let [zero_bits, commit_size] = [a.get(3), a.get(4)];
             let call = MapView { base, zero_bits, commit_size, offset, size, top_down, protect };
             let (range, status) = self.space.map_view(&section, call)?;
+            if crate::verbose() && self.space.query(range.start).is_ok_and(|i| i.kind == space::Kind::Image as u32) {
+                eprintln!(
+                    "底座：程序映射了映像 {:#x}..{:#x}（{:#x}）",
+                    range.start,
+                    range.end,
+                    range.end - range.start
+                );
+            }
             self.memory.write(base_at, &range.start.to_ne_bytes());
             self.memory.write(size_at, &(range.end - range.start).to_ne_bytes());
             Ok(status)

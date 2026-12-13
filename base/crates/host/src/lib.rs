@@ -5,6 +5,7 @@
 //! （经 Rosetta 跑，ADR 0119）。别的（文件、安全地碰程序给的地址）在 arm64 上也能用，方便测。
 #![cfg(target_os = "macos")]
 
+pub mod api_sets;
 pub mod blocks;
 pub mod calls;
 pub mod files;
@@ -14,6 +15,12 @@ pub mod pages;
 pub mod unix;
 
 pub use load::Error;
+
+/// 设了环境变量 `KEAINIE_BASE_VERBOSE` 时，底座在终端多说几句：东西放在哪，方便查崩在哪个 dll 里。
+pub fn verbose() -> bool {
+    static VERBOSE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *VERBOSE.get_or_init(|| std::env::var_os("KEAINIE_BASE_VERBOSE").is_some())
+}
 
 #[cfg(target_arch = "x86_64")]
 mod entry;
