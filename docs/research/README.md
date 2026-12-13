@@ -35,7 +35,7 @@
 
 | 在查什么 | 到哪一步 | 记录 |
 |---|---|---|
-| 短链：缩短游戏到硬件之间的路 | 三个实验的假设和停止条件写好了，还没开始测 | [short-chain.md](short-chain.md)、[ADR 0117](../adr/0117-short-chain-long-line.md) |
+| 短链：把游戏到硬件之间闲着的性能放出来 | 草案第二版：每层三句（闲在哪、谁挡住了、怎么放出来）用已有数字填了；性能地图、收益上限的假设和停止条件写好了，还没开始测 | [short-chain.md](short-chain.md)、[ADR 0117](../adr/0117-short-chain-long-line.md)、[ADR 0142](../adr/0142-short-chain-releases-idle-performance.md) |
 | 中文输入 | 能打中文，按键不漏；很多程序的候选窗口会跑到屏幕左上角，原因查清，补丁还没写 | [ime.md](ime.md) |
 | 整套对比 k6 和原生 ARM64 的 Mach9 | 测完了：图形平均 0.82 倍（64 位 0.57，32 位 1.19），x87 快 44 倍，冷启动快一倍多；k6 继续当默认，先查清 64 位慢在哪 | [mach9-compare.md](mach9-compare.md) |
 | 程序过桥（系统调用、wineserver 请求）过在哪、多贵 | 启动要 34 种系统调用、上千次 wineserver 请求；跑起来以后前几种占 95%；bgfx 一帧里不到 1%，省这两种桥对帧率帮助很小（D3D 到 Metal 的桥没数） | [nt-traffic.md](nt-traffic.md) |

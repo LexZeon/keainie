@@ -131,3 +131,37 @@
 | [0125](0125-only-dynamicbase-images-relocated.md) | 不带 DYNAMICBASE 的文件，底座映射时不改重定位，返回「不在首选地址」；补全 ADR 0122 | 已采用 |
 | [0126](0126-bad-relocation-tables.md) | 重定位表不合格时整个文件都不改：先查完整张表再动手，规则照真 Windows 的答案 | 已采用 |
 | [0127](0127-first-windows-code.md) | 底座在 x86_64 进程里直接映射、执行 Windows 代码：mmap 加 mprotect，两边调用用 `extern "win64"` | 已采用 |
+| [0128](0128-swap-gs-slots-on-every-crossing.md) | 每次进出 Windows 代码都把 gs 里的三格换过去、换回来：留着不换，线程退出时整个进程会被终止 | 草稿 |
+| [0129](0129-syscall-numbers-and-shared-page.md) | 系统调用的编号从 ntdll.dll 里读；共享数据页要先于任何系统调用放好，底座要有自己的、留出低地址的可执行文件 | 草稿 |
+| [0130](0130-score-single-calls-and-whole-probe.md) | 记分牌分两栏：「单题」看一种调用对不对（要经过 ntdll.dll 的入口），「整卷」看整个探针；分开写，不相加 | 草稿 |
+| [0131](0131-check-data-first-and-mac-keeps-position.md) | 写文件之前先确认数据都能读（macOS 会写进一半才报错），当前位置交给 macOS 记；管道、控制台的规则 | 草稿 |
+| [0132](0132-low-addresses-and-entry.md) | 低 8 GB 在链接时就划给 Windows 代码，放好共享数据页；系统调用的入口只搬参数、换 gs、分派 | 草稿 |
+| [0133](0133-start-data-and-direct-imports.md) | 命令行、环境变量、标准输入输出照真 Windows 的样子造；第 ① 关先由底座自己接上导入的函数 | 草稿 |
+| [0134](0134-ime-position-before-each-key.md) | 送每个按键给 Mac 输入法之前，先按程序最后说的重新算候选窗口的位置 | 草稿 |
+| [0135](0135-own-page-table-for-program-memory.md) | 程序的内存状态记在本进程的一张表里；Windows 的 4 KB 页和 Mac 的页分开算 | 草稿 |
+| [0136](0136-sections-and-first-write-copies.md) | 共享内存用 macOS 的共享内存做；写时复制由底座在第一次写的时候复制 | 草稿 |
+| [0137](0137-images-laid-out-once-placed-on-first-use.md) | exe、dll 摆好一份放在共享内存里，第一次要用地址时才定下放在哪 | 草稿 |
+| [0138](0138-chromium-switch-on-direct-launch.md) | Keainie 直接启动的 Chromium 程序，在 Mac 这一侧照补丁 0003 的规则加 `--in-process-gpu` | 草稿 |
+| [0139](0139-loader-places-images-through-the-memory-table.md) | 底座自己放 exe 和 ntdll.dll 也走内存表 | 草稿 |
+| [0140](0140-process-and-thread-blocks-in-the-memory-table.md) | 进程、线程的数据块和启动参数从内存表里要 | 草稿 |
+| [0141](0141-guard-pages-once-and-stack-growth.md) | 保护页碰一次就去掉；栈一页一页往下长 | 草稿 |
+| [0142](0142-short-chain-releases-idle-performance.md) | 短链改目标：不数层数，把闲着的性能放出来 | 已采用 |
+| [0143](0143-thread-stacks-from-the-memory-table.md) | 线程的栈从内存表要，照 exe 文件头预留，碰到保护页往下长 | 草稿 |
+| [0144](0144-windows-code-runs-on-its-own-stack.md) | Windows 代码在自己的栈上跑，回 Mac 这边换回 Mac 线程的栈 | 草稿 |
+| [0145](0145-stop-stacking-unverified-code.md) | 等 Rosetta 恢复时不再往上叠没验证的代码；两道题改成和编译器、时机无关 | 已采用 |
+| [0146](0146-exceptions-delivered-like-real-windows.md) | 异常照真 Windows 交给程序：先有第十一批的答案；栈用完的位置要改 | 已采用 |
+| [0147](0147-object-names-in-process-first.md) | 有名字的对象：名字空间先放在本进程里，查名字的规则照真 Windows | 已采用 |
+| [0148](0148-dxmt-d3d12-same-source-build-flags.md) | DXMT 的 D3D12 测试版不另钉提交，同一份 v0.81 源码打开编译开关；DLSS 那部分的许可证和影响查清了 | 已采用 |
+| [0149](0149-query-calls-fill-reserved-fields-by-measurement.md) | 查进程、查系统、查时间：文档写着「保留」的格子，照真 Windows 上量出来的填，系统不写的字节底座也不写 | 已采用 |
+| [0150](0150-thread-objects-and-thread-queries.md) | 底座有了线程对象；查线程照真 Windows 的先后顺序：类别、长度、句柄、权限 | 已采用 |
+| [0151](0151-reclaim-drive-letters-whose-folder-is-gone.md) | 盘符用完时，收回指向已经不在了的文件夹的那个；外接盘没接上的、共享盘、还在用的不收 | 已采用 |
+| [0152](0152-main-thread-starts-at-exe-entry.md) | 主线程从 exe 的入口开始跑；每条 Mac 线程记住自己当的是哪个 Windows 线程 | 已采用 |
+| [0153](0153-answers-survive-a-machine-that-crashes.md) | 出题这一侧扛得住会崩的机器：栈用完那组挪进子进程，答题前先打出机器，失败分两类 | 已采用 |
+| [0154](0154-process-token-and-token-queries.md) | 底座有了进程的令牌；查令牌先看类别、再看句柄和权限、最后看长度 | 已采用 |
+| [0155](0155-pick-one-runtime-without-running-it.md) | 启动程序只查要用的那一个运行时，不跑 `wine --version`：`keainie run` 自己多花的从约 143 毫秒降到约 19 毫秒 | 已采用 |
+| [0156](0156-volume-device-information.md) | 查卷只答是哪类设备；Mac 的文件、管道、终端各对应磁盘、管道、控制台 | 已采用 |
+| [0157](0157-drive-letters-and-file-names.md) | 底座的盘符和文件名：`\??\X:\…` 先拆开查写法，再在 Mac 上一段一段、不分大小写地找 | 已采用 |
+| [0158](0158-open-existing-files.md) | 底座打开已有的文件：先查参数，再按 ADR 0157 的找法找，Mac 上照要的权限打开 | 已采用 |
+| [0159](0159-faster-marker-search-and-no-scan-before-launch.md) | 启动程序再快 12 毫秒：找标记用 memchr，启动前不再扫所有进程 | 已采用 |
+| [0160](0160-section-memory-in-unlinked-temp-files.md) | 底座的共享内存改用删了名字的临时文件：macOS 不许 shm_open 的内存执行 | 已采用 |
+| [0161](0161-movable-images-avoid-their-preferred-base.md) | 能挪的映像第一次放，躲开文件里写的地址（真 Windows 随机放） | 已采用 |

@@ -228,3 +228,5 @@
 | 2026-12-12 | 底座单题 21 / 28：写了的 21 种调用，题经钉死的 k6 ntdll.dll 的入口在 x86_64 上全对；check-base.sh 每次都跑 | [ADR 0130](docs/adr/0130-score-single-calls-and-whole-probe.md) |
 | 2026-12-12 | 底座的共享内存改用删了名字的临时文件：macOS 不许 shm_open 的内存执行，映像在 x86_64 上映射不了；arm64 上映射 20 个 dll 多花约 3 毫秒 | [ADR 0160](docs/adr/0160-section-memory-in-unlinked-temp-files.md) |
 | 2026-12-12 | 能挪的映像第一次放，躲开文件里写的地址（真 Windows 随机放） | [ADR 0161](docs/adr/0161-movable-images-avoid-their-preferred-base.md) |
+| 2026-12-12 | DXMT 的 D3D12 测试版不用另钉提交：我们钉的 v0.81 就是主分支最新的，打开编译开关再编一份；DLSS 那部分的许可证（LGPL、nvapi 头文件 MIT）和对游戏的影响查清了 | [ADR 0148](docs/adr/0148-dxmt-d3d12-same-source-build-flags.md) |
+| 2026-12-12 | 用户更正了短链的原则：不数层数，把闲着的性能放出来。草案每层问三句并用已有数字填了，性能地图提到最前，原跨进程原型变成候选之一 | [ADR 0142](docs/adr/0142-short-chain-releases-idle-performance.md) |
