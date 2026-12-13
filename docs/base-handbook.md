@@ -217,12 +217,15 @@
   送按键的权限已经有了（`CGPreflightPostEventAccess`、`AXIsProcessTrusted` 都是 1），不用找用户。
   还要做的，都要电脑空着：
   - `open -W --stdout 结果.txt target/ime-probe/ime-position.app` 补测第 4～7 种；
-  - 补丁 0011 在 Wine 里跑过了（2026-12-13，ADR 0134「实测：Wine 里」）：没有哪种再跑到屏幕角落，但 `comp`、`cand`、`caret`
-    偏到光标左上方 36 点，`custom`、`plain` 在下面 130 点，**没过关**。下一步：用 Wine 的调试输出看补丁每次送给 macOS 的矩形
-    （`WINEDEBUG=+imm` 加 winemac 的输入法通道），和光标对一下，先查第 1 条（窗口内的偏移按 DPI 放大）。
-    现场都还在：`~/.keainie/build/wine-dev/src/wine` 打着补丁 0011（退回用 `patch -p1 -R`），运行时 `keainie-wine-cx26.3.0-k7ime`
-    （k7 的克隆，换了 win32u.so、winemac.so、两个 imm32.dll）和环境 `imeprobe` 是测它用的，测完删掉。
-    自动跑：`tools/ime-probe/run-modes.sh imeprobe <结果文件夹> edit comp custom cand caret plain off`（等电脑空 1 分钟才开始）；
+  - 补丁 0011 v2（Codex 找到 v1 偏左上的原因，T-201）在 Wine 里跑过了（2026-12-13 14:04，ADR 0134「实测：v2」）：
+    `comp`、`cand`、`caret`、`edit` 和 Mac 原生一样，`plain`、`off` 照设计；**`custom` 第一次组字还不对**（一次组字里候选窗口定在第一次问，
+    那时程序还没报）。还不进 k8，下一个主线轮先做：
+    1. `IME_KEYS=":pinyin nihao :wait :show :space :wait nihao :wait :show :space :wait" tools/ime-probe/run-modes.sh imeprobe <结果> custom comp`，
+       看 `custom` 第二次组字对不对；
+    2. 量按键到上屏的时间（补丁前后），ADR 0134「改主意」第 2 条；
+    3. 看 Codex 的 T-211（`custom` 第一次组字的路子）。
+    现场都还在：`~/.keainie/build/wine-dev/src/wine` 打着 v2（和 `patches/wine/0011-…` 一样，退回用 `patch -p1 -R`），运行时 `keainie-wine-cx26.3.0-k7ime`
+    （k7 的克隆，换了 win32u.so、winemac.so、两个 imm32.dll）和环境 `imeprobe` 是测它用的，测完删掉。v1 的四个文件在 `~/.keainie/build/ime-v1-keep`。
   - 顺便看 32 位程序启动后 macOS 的前台是不是它（B107 的后一半）。
   补丁 0011 全对才和 `patches/wine/README.md` 那一行一起提交，
   再做 B97 的看画面：两条 D3D12 路（`KEAINIE_DXMT=<测试版>` 和 `--graphics wined3d`）各开几个示例对比。

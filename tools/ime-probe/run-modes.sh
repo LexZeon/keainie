@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 # 在 Wine 里把输入法探针的几种做法各跑一遍，记下候选窗口和光标在哪（B95，docs/research/ime.md）。
 #
-# 用法：tools/ime-probe/run-modes.sh <环境> <结果文件夹> <做法…>
+# 用法：[IME_KEYS="…"] tools/ime-probe/run-modes.sh <环境> <结果文件夹> <做法…>
 #   例：tools/ime-probe/run-modes.sh imeprobe /tmp/ime edit comp custom cand caret plain off
 # 先跑 tools/ime-probe/build.sh 和 cargo build --release。
 #
@@ -16,6 +16,8 @@ here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
 if [ $# -lt 3 ] || [ -z "$2" ]; then echo "用法：$0 <环境> <结果文件夹> <做法…>"; exit 2; fi
 env=$1; out=$2; shift 2
+# 送哪些键：默认打一次「nihao」、看候选窗口、空格上屏；IME_KEYS 可以换（比如连打两次组字）
+keys=${IME_KEYS:-":pinyin nihao :wait :show :space :wait"}
 mkdir -p "$out"
 # 多少秒没人动；读不到就当刚有人动过（答 0），宁可不跑也不在有人用的时候送键
 idle() { ioreg -c IOHIDSystem -d4 | awk '/HIDIdleTime/ {print int($NF / 1000000000); found = 1; exit} END {if (!found) print 0}'; }
@@ -44,7 +46,8 @@ for m in "$@"; do
     pid=$(pgrep -f "^$root/target/ime-probe/ime-probe-x86_64.exe $m" | head -1)
     sleep 1
     if [ -n "$pid" ]; then
-        "$root/target/ime-probe/ime-keys" "$pid" :pinyin nihao :wait :show :space :wait > "$out/$m.keys" 2>&1
+        # shellcheck disable=SC2086 # 键一个一个分开传
+        "$root/target/ime-probe/ime-keys" "$pid" $keys > "$out/$m.keys" 2>&1
     else
         echo "找不到探针进程" > "$out/$m.keys"
     fi
