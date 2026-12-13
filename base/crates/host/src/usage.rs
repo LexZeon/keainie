@@ -46,17 +46,17 @@ pub fn this_process() -> (u64, u64, u64) {
 }
 
 /// 整台机器的内存，4 KB 一页。`physical` 是物理内存有几页。
-/// 还能用的：空着的、不活跃的、预读的（vm_statistics64 的 free、inactive、speculative，都能马上腾出来）；
-/// 已经用掉的：物理内存减去还能用的，加上交换文件用掉的；上限：物理内存加交换文件。
+/// 还能用的见 [`available`]；已经用掉的：物理内存减去还能用的，加上交换文件用掉的；上限：物理内存加交换文件。
 pub fn machine(physical: u64) -> Memory {
-    let available = match statistics() {
-        Some((vm, page)) => {
-            (u64::from(vm.free_count) + u64::from(vm.inactive_count) + u64::from(vm.speculative_count)) * page / PAGE
-        }
-        None => 0,
-    };
+    let available = statistics().map_or(0, |(vm, page)| available(&vm, page));
     let (swap_total, swap_used) = swap();
     count(physical, available, swap_total / PAGE, swap_used / PAGE)
+}
+
+/// 还能用的（4 KB 页）：空着的和不活跃的（vm_statistics64 的 free、inactive，都能马上腾出来）。
+/// 预读的不另加：SDK 的 `mach/vm_statistics.h` 写明 speculative 已经算在 free 里（Codex 审 7fc378f 找到的，桥上 T-207）。
+fn available(vm: &libc::vm_statistics64, page: u64) -> u64 {
+    (u64::from(vm.free_count) + u64::from(vm.inactive_count)) * page / PAGE
 }
 
 /// 页数算成 [`Memory`]。两次读之间页数在变，内核数的可用页可能比物理内存多一点：可用的不超过物理内存，
@@ -103,6 +103,16 @@ mod tests {
     use super::*;
 
     /// 内核数的可用页比物理内存还多、什么都是 0、交换文件用掉的比上限多：都不会减成负的、不会回绕
+    /// 100 页空着的（其中 25 页是预读的）、50 页不活跃的，内核页 16 KB：600 个 4 KB 页，不是 700（T-207）
+    #[test]
+    fn speculative_pages_are_already_free() {
+        // 安全：全是整数的结构，全 0 是合法的值
+        let mut vm: libc::vm_statistics64 = unsafe { std::mem::zeroed() };
+        (vm.free_count, vm.speculative_count, vm.inactive_count) = (100, 25, 50);
+        assert_eq!(available(&vm, 16384), 600);
+        assert_eq!(available(&vm, 4096), 150);
+    }
+
     #[test]
     fn counting_never_wraps() {
         assert_eq!(count(100, 130, 0, 0), Memory { available: 100, committed: 1, limit: 100 });
@@ -127,19 +137,12 @@ mod tests {
         let memory = machine(physical);
         assert!(memory.available > 0 && memory.available <= physical, "{memory:?}");
         assert!(memory.committed > 0 && memory.committed <= memory.limit && memory.limit >= physical, "{memory:?}");
-        // 各种页加起来差不多是整个物理内存：用 4 KB 算会只有四分之一
+        // 各种页加起来差不多是整个物理内存：用 4 KB 算会只有四分之一（预读的已经在空着的里，不另加）
         let (vm, page) = statistics().unwrap();
-        let counted = [
-            vm.free_count,
-            vm.active_count,
-            vm.inactive_count,
-            vm.wire_count,
-            vm.speculative_count,
-            vm.compressor_page_count,
-        ]
-        .map(u64::from)
-        .iter()
-        .sum::<u64>()
+        let counted = [vm.free_count, vm.active_count, vm.inactive_count, vm.wire_count, vm.compressor_page_count]
+            .map(u64::from)
+            .iter()
+            .sum::<u64>()
             * page
             / PAGE;
         assert!(counted * 2 > physical && counted <= physical, "{counted} {physical}");

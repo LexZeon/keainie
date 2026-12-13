@@ -55,3 +55,10 @@
 - `GlobalMemoryStatusEx`、`GetSystemTimeAdjustment`、`GetProcessMemoryInfo` 这类在底座上能用了。
 - 提交的私有内存还是拿工作集顶的。要准得等底座自己记提交了多少（`NtAllocateVirtualMemory` 的 MEM_COMMIT）。
 - 32 位程序的长度（0x2c、0x30）已经问到了，底座还不跑 32 位程序，没做。
+
+## 后来（2026-12-13）
+- Codex 审这个提交（桥上 T-207）找到：「还能用的」把预读页算了两次。SDK 的 `mach/vm_statistics.h` 注释写明 speculative 已经算在
+  free_count 里（`vm_stat` 也这样分）。改成 free + inactive，单元测试 `speculative_pages_are_already_free`（100 页空着、其中 25 页预读、
+  50 页不活跃、16 KB 页 → 600 个 4 KB 页，原来答 700），总页数的自检也去掉重复的预读页。
+  这台机器当时有 2721 页预读，原来多报约 42 MB；整卷的题只问「已用不超过上限」，分数不变。
+- 顾问和 Codex 都提醒的「取不到物理内存时」（已用比上限大、减成负的）在 ADR 0200 的提交里改了：算术不回绕，上限至少 1。
