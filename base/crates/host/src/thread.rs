@@ -29,9 +29,26 @@ const SELF: usize = 0x30;
 const TLS_POINTER: usize = 0x58;
 const PEB: usize = 0x60;
 
-const TEB_SIZE: usize = 0x2000;
-/// 数据块后面多要一页，第一格放底座自己的 `Thread` 的地址。系统调用进来时靠它找回来
-const OURS: usize = TEB_SIZE;
+/// 走 ntdll.dll 自己的启动流程时，Wine 的 unix 侧先填好的几项（ADR 0162；Wine 的 dlls/ntdll/unix/virtual.c 里的 init_teb，
+/// 位置照 include/winternl.h）：activation context 的栈指着 TEB 自带的那一个、它的空链表指着自己；静态 Unicode 串的缓冲区；
+/// 栈预留那一块的开头。
+const ACTIVATION_CONTEXT_STACK: usize = 0x290;
+const FRAME_LIST_CACHE: usize = 0x298;
+const ACTIVATION_CONTEXT_STACK_POINTER: usize = 0x2c8;
+const STATIC_UNICODE_STRING: usize = 0x1258;
+const STATIC_UNICODE_BUFFER: usize = 0x1268;
+/// 261 个字符
+const STATIC_UNICODE_BYTES: usize = 0x20a;
+const DEALLOCATION_STACK: usize = 0x1478;
+
+/// Wine 的 64 位 ntdll.dll 认定的线程数据块：64 位 TEB 0x2000、32 位 TEB 0x1000、放调试输出的 0x800
+/// （Wine 的 dlls/ntdll/unix/unix_private.h 里的 teb_size、thread.c 里的 get_info）。小了调试输出会写到块外面（ADR 0162）
+const WINE_TEB_SIZE: usize = 0x3800;
+/// 数据块后面一格放底座自己的 `Thread` 的地址。系统调用进来时靠它找回来
+const OURS: usize = WINE_TEB_SIZE;
+/// 每条线程要的一块
+const BLOCK_SIZE: usize = 0x4000;
+const _: () = assert!(OURS + 8 <= BLOCK_SIZE);
 
 /// gs 里要换的三格
 type Slots = [usize; 3];
@@ -180,11 +197,7 @@ impl Process {
         blocks: Arc<dyn Blocks>,
     ) -> Result<Process, Error> {
         low::prepare()?;
-        Ok(Process {
-            blocks: ProcessBlocks::new(blocks, TEB_SIZE + 0x1000)?,
-            on_call: Box::new(on_call),
-            on_unix_call: None,
-        })
+        Ok(Process { blocks: ProcessBlocks::new(blocks, BLOCK_SIZE)?, on_call: Box::new(on_call), on_unix_call: None })
     }
 
     /// 备好主程序启动时要看的东西。`&mut`：还没有线程的时候才能叫。`stack` 是 exe 文件头里栈的预留和提交大小。
@@ -238,7 +251,7 @@ impl<'p> Thread<'p> {
     pub fn new(process: &'p Process) -> Result<Thread<'p>, Error> {
         let teb = process.blocks.teb()?;
         let stack = process.blocks.stack()?;
-        let (top, limit) = (stack.top() as usize, stack.limit() as usize);
+        let (top, limit, bottom) = (stack.top() as usize, stack.limit() as usize, stack.bottom() as usize);
         let thread = Thread {
             teb,
             stack,
@@ -248,9 +261,19 @@ impl<'p> Thread<'p> {
             in_windows: Cell::new(false),
             process,
         };
-        for (at, value) in
-            [(STACK_BASE, top), (STACK_LIMIT, limit), (SELF, thread.teb.base() as usize), (PEB, process.peb() as usize)]
-        {
+        let base = thread.teb.base() as usize;
+        for (at, value) in [
+            (STACK_BASE, top),
+            (STACK_LIMIT, limit),
+            (SELF, base),
+            (PEB, process.peb() as usize),
+            (ACTIVATION_CONTEXT_STACK_POINTER, base + ACTIVATION_CONTEXT_STACK),
+            (FRAME_LIST_CACHE, base + FRAME_LIST_CACHE),
+            (FRAME_LIST_CACHE + 8, base + FRAME_LIST_CACHE),
+            (STATIC_UNICODE_STRING, STATIC_UNICODE_BYTES << 16),
+            (STATIC_UNICODE_STRING + 8, base + STATIC_UNICODE_BUFFER),
+            (DEALLOCATION_STACK, bottom),
+        ] {
             // 安全：都在自己刚申请的内存里，按 8 字节对齐
             unsafe { thread.teb.base().add(at).cast::<usize>().write(value) };
         }

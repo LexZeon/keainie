@@ -114,3 +114,25 @@ fn a_crash_says_where_it_happened() {
     assert_eq!((code, out.as_str()), (None, ""), "{err}");
     assert!(err.starts_with("底座：程序在 0x") && err.contains(" 读或执行 0x0 时出错"), "{err}");
 }
+
+#[test]
+#[ignore = "要本机装了钉死的运行时，scripts/check-base.sh 会带上"]
+fn through_ntdlls_own_start_it_gets_as_far_as_loading_kernel32() {
+    // 第 ② 关走到哪了（ADR 0162）：ntdll.dll 自己的初始化走完，去 C:\windows\system32 找 kernel32.dll。底座还没配盘符，
+    // 找不到，ntdll.dll 照规矩说一句、退出（c0000135 的低 8 位）。不崩，也不卡：卡住 30 秒就算错
+    let mut command = Command::new(env!("CARGO_BIN_EXE_keainie-base"));
+    command.arg("--ntdll-start").arg(std::env::var_os("KEAINIE_BASE_NTDLL").expect("KEAINIE_BASE_NTDLL"));
+    command.arg(hello("hello-ntdll")).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped());
+    let mut child = command.spawn().unwrap();
+    let started = std::time::Instant::now();
+    while child.try_wait().unwrap().is_none() {
+        if started.elapsed() > std::time::Duration::from_secs(30) {
+            child.kill().unwrap();
+            panic!("卡住了");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    let (code, out, err) = seen(child.wait_with_output().unwrap());
+    assert_eq!((code, out.as_str()), (Some(0x35), ""), "{err}");
+    assert!(err.contains("could not load kernel32.dll, status c0000135"), "{err}");
+}

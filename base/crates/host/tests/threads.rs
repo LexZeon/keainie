@@ -243,3 +243,28 @@ fn a_thread_must_not_exit_with_the_windows_values_in_place() {
     let careless = child("careless");
     assert!(careless.status.signal().is_some(), "不恢复也没事？那上面的测试抓不到问题：{:?}", careless.status);
 }
+
+/// 走 ntdll.dll 自己的启动流程时（ADR 0162），底座就是 Wine 说的 unix 侧：Wine 的 64 位 ntdll.dll 认定线程数据块有 0x3800 字节，
+/// 有几项要先填好（Wine 的 dlls/ntdll/unix/virtual.c 里的 init_teb，unix_private.h 里的 teb_size；位置照 Wine 的 include/winternl.h）。
+#[test]
+fn a_thread_block_has_what_wines_ntdll_expects() {
+    let process = Process::new(no_calls).unwrap();
+    let thread = Thread::new(&process).unwrap();
+    let teb = thread.teb() as u64;
+    // 安全：都在这条线程的数据块里，按 8 字节对齐
+    let read = |at: u64| unsafe { *((teb + at) as *const u64) };
+    // activation context 的栈：指着 TEB 里自带的那一个（0x290），它的空链表指着自己
+    assert_eq!(read(0x2c8), teb + 0x290);
+    assert_eq!([read(0x298), read(0x2a0)], [teb + 0x298; 2]);
+    // 静态 Unicode 串：长度 0，最多 261 个字符，缓冲区是 TEB 里自带的（0x1268）
+    assert_eq!(read(0x1258), 0x20a << 16);
+    assert_eq!(read(0x1260), teb + 0x1268);
+    // 栈预留的那一块从哪开始：不高于栈的最低处（NT_TIB 第 3 项；这里的栈是 Mac 的内存，整块都能用，两个一样）
+    assert!(read(0x1478) != 0 && read(0x1478) <= read(0x10), "{:#x} {:#x}", read(0x1478), read(0x10));
+    // 0x3000 起的 0x800 字节是 ntdll.dll 放调试输出的地方（thread.c 的 get_info）：清零的、能写。
+    // 底座自己那一格在它后面，编译时查（thread.rs 的 OURS）
+    // 安全：在这条线程的数据块里
+    let debug = unsafe { std::slice::from_raw_parts_mut((teb + 0x3000) as *mut u8, 0x800) };
+    assert!(debug.iter().all(|b| *b == 0));
+    debug.fill(0xcc);
+}

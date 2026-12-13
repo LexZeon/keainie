@@ -63,8 +63,8 @@ fn looks(calls: &Calls<TestHost, Alone>, at: u64) -> String {
     format!("aprot={:x} state={:x} prot={:x} type={:x}", i.allocation_protect, i.state, i.protect, i.kind)
 }
 
-/// 底座自己的 TEB 比 Windows 的多一页（放底座的 `Thread` 地址），和执行 Windows 代码时用的一样大
-const TEB_SIZE: usize = 0x3000;
+/// 和执行 Windows 代码时用的一样大：Wine 的 ntdll.dll 要的 0x3800 字节，后面放底座的 `Thread` 地址（thread.rs）
+const TEB_SIZE: usize = 0x4000;
 
 #[test]
 fn process_and_thread_blocks_are_where_windows_puts_them() {

@@ -67,6 +67,20 @@ hello.exe 第一次走这条路（k6 的 ntdll.dll）：
 - 下一步：线程数据块照 Wine 排到 0x3800，底座自己那一格挪到它后面；照 `init_teb`、`init_peb` 核对 TEB、PEB 里 unix 侧该填的每一项，
   有真 Windows 答案的按答案填，没有的先出题问。
 
+2026-12-13 第二步，线程数据块照 Wine 排好：
+- 每条线程要 0x4000 字节：前 0x3800 照 Wine（64 位 TEB、32 位 TEB、调试输出），底座自己那一格放在 0x3800。
+  真 Windows 的标准答案只问 TEB 和 PEB 在不在同一块里（`start_peb_and_teb`），不问大小，改大不影响。
+- 照 `init_teb` 填 4 样：activation context 栈的指针和它的空链表、静态 Unicode 串（最多 261 个字符、缓冲区在 TEB 里）、
+  栈预留那一块的开头（`DeallocationStack`，Wine 的 `virtual_alloc_thread_stack` 填）。32 位 TEB 里的那几项 64 位程序用不到，没填。
+  进程号、线程号（`ClientId`）底座还没有，先不填，用到了再说。
+- 结果：**hello.exe 不崩了。** ntdll.dll 的初始化走完，去 `C:\windows\system32` 找 kernel32.dll；
+  底座还没配盘符，找不到，ntdll.dll 照规矩说「could not load kernel32.dll, status c0000135」、退出（退出码 0x35）。
+  debug 编译的卡死也没了：带不带 `KEAINIE_BASE_VERBOSE` 各 3 次都正常结束；把布局改回 0x3000 又卡住，
+  所以卡死也是调试输出写出了数据块（多半写坏了紧挨着的别的内存）。
+- 测试：`tests/threads.rs` 查这 4 样和调试输出那块（改之前失败）；`tests/run_exe.rs` 查 hello.exe 走到「找不到 kernel32.dll」、
+  不崩、30 秒内结束；布局改回原样时它报「卡住了」。
+- 下一步：定 C: 对到哪里（ADR 0157 留到「接真 ntdll 时再定」），让 ntdll.dll 在 `C:\windows\system32` 找到 kernel32.dll。
+
 ## 不选的路
 - **底座自己写装载器**（装 dll、跑初始化、准备 TLS）：做的是 Wine 的 PE 侧已经做了的事，和真 Windows 也差得更远。
   将来换掉借来的 ntdll.dll 的时候，自己的 ntdll.dll 里本来就要有装载器，写在 Mac 这一侧的会白写。
