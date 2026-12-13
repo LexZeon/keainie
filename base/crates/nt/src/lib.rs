@@ -21,6 +21,7 @@ pub mod space;
 pub mod start;
 pub mod thread;
 pub mod token;
+pub mod wait;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -39,6 +40,8 @@ impl Status {
     pub const IMAGE_MACHINE_TYPE_MISMATCH: Status = Status(0x4000_000E);
     /// 成功，但这个名字的对象原来就有，打开的是原来的（文档「CreateFileMapping」）
     pub const OBJECT_NAME_EXISTS: Status = Status(0x4000_0000);
+    /// 等到时候了，等的东西还没触发（文档「ZwWaitForSingleObject」）。不是错误码
+    pub const TIMEOUT: Status = Status(0x0000_0102);
     pub const NOT_IMPLEMENTED: Status = Status(0xC000_0002);
     pub const INVALID_INFO_CLASS: Status = Status(0xC000_0003);
     pub const INFO_LENGTH_MISMATCH: Status = Status(0xC000_0004);
@@ -121,12 +124,12 @@ pub trait Memory {
     }
 }
 
-/// 事件（文档「ZwCreateEvent」「EVENT_TYPE」）。现在只记有没有触发、是不是自动重置；等待和叫醒还没做。
+/// 事件（文档「ZwCreateEvent」「EVENT_TYPE」）。记有没有触发、是不是自动重置；等到了就复原（[`Event::take`]），叫醒别的线程还没做。
 /// `default()` 是手动重置、没触发的。
 #[derive(Debug, Default)]
 pub struct Event {
     set: AtomicBool,
-    /// SynchronizationEvent：等到一次就复原（还没有等待，先记着）
+    /// SynchronizationEvent：等到一次就复原
     auto_reset: bool,
 }
 
@@ -155,6 +158,14 @@ impl Event {
     }
     pub fn is_set(&self) -> bool {
         self.set.load(Ordering::Acquire)
+    }
+    /// 等它：触发了就是等到了，自动重置的顺手复原，两条线程同时等只有一条等得到
+    pub fn take(&self) -> bool {
+        if self.auto_reset {
+            self.set.compare_exchange(true, false, Ordering::AcqRel, Ordering::Acquire).is_ok()
+        } else {
+            self.is_set()
+        }
     }
 }
 

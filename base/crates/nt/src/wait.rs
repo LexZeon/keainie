@@ -1,0 +1,110 @@
+//! 等一个东西触发（NtWaitForSingleObject，ADR 0179）。
+//!
+//! 依据：文档「ZwWaitForSingleObject function (ntifs.h)」「NtWaitForSingleObject function (winternl.h)」，
+//! 和真 Windows 的答案（第二十七批，`tools/nt-answers/q_wait.h`，Server 2022、2025 和 32 位答得一样）：
+//! 1. 先读超时：放超时的地方不能读就是 C0000005，句柄不对、没有权限时也先说它；
+//! 2. 再看句柄：不对 C0000008；
+//! 3. 再看权限：没有 SYNCHRONIZE C0000022；
+//! 4. 最后看触发没有：事件照它自己的；文件、管道一直是触发的；自己这个进程、这条线程没有；
+//!    section、目录不能等，真 Windows 一律答 C0000022（目录再开一个要了 SYNCHRONIZE 的句柄照样是这个）。
+//!
+//! 底座现在只有一条 Windows 线程，读写也都做完才返回：等的时候没有谁能把没触发的东西触发。
+//! 所以没触发的就等到超时为止（[`Wait::Sleep`]），一直等的还没做（[`Wait::Forever`]），以后有了别的线程再换成真的等。
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use crate::handles::{Handle, Handles, CURRENT_PROCESS, CURRENT_THREAD};
+use crate::process::Process;
+use crate::thread::Thread;
+use crate::{Host, Memory, Object, Status};
+
+/// 文档「Synchronization Object Security and Access Rights」：等要这个权限
+pub const SYNCHRONIZE: u32 = 0x10_0000;
+
+/// 等的结果
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Wait {
+    /// 马上有了：等到了（[`Status::SUCCESS`]）、超时是 0 或者早就过了（[`Status::TIMEOUT`]）、出错
+    Done(Status),
+    /// 没触发，也没有谁会触发：等这么久，然后答 [`Status::TIMEOUT`]
+    Sleep(Duration),
+    /// 没触发，又要一直等：还没做
+    Forever,
+}
+
+/// `timeout_at` 是程序放 LARGE_INTEGER 的地方，0 是一直等；`now` 是现在，和 NtQuerySystemTime 一样从 1601 年算起、100 纳秒为单位。
+pub fn wait_for_single<H: Host>(
+    handles: &Handles<Object<H>>,
+    memory: &impl Memory,
+    handle: Handle,
+    timeout_at: u64,
+    now: u64,
+) -> Wait {
+    let timeout = match timeout_at {
+        0 => None,
+        at => match memory.read_i64(at) {
+            Some(value) => Some(value),
+            None => return Wait::Done(Status::ACCESS_VIOLATION),
+        },
+    };
+    match signaled(handles, handle) {
+        Ok(true) => Wait::Done(Status::SUCCESS),
+        Ok(false) => match timeout {
+            None => Wait::Forever,
+            Some(value) => left(value, now).map_or(Wait::Done(Status::TIMEOUT), Wait::Sleep),
+        },
+        Err(status) => Wait::Done(status),
+    }
+}
+
+/// 触发了没有。自动重置的事件等到了就复原（文档「EVENT_TYPE」，/auto_set）。
+fn signaled<H: Host>(handles: &Handles<Object<H>>, handle: Handle) -> Result<bool, Status> {
+    let object = match handle {
+        // 伪句柄什么权限都有；自己这个进程、这条线程还在跑，没触发（/current_process、/current_thread）
+        CURRENT_PROCESS | CURRENT_THREAD => return Ok(false),
+        handle => {
+            let opened = handles.get(handle)?;
+            if opened.access & SYNCHRONIZE == 0 {
+                return Err(Status::ACCESS_DENIED);
+            }
+            opened.object
+        }
+    };
+    match object {
+        Object::Event(event) => Ok(event.take()),
+        // 同步、异步打开的，读过没读过，管道的两端，都是马上等到（/file_*、/pipe_*）
+        Object::File(_) => Ok(true),
+        Object::Process(process) if process.is_this_process() => Ok(false),
+        Object::Thread(thread) if Thread::current().is_some_and(|me| Arc::ptr_eq(&me, &thread)) => Ok(false),
+        // 别的进程、线程什么时候结束，底座还不知道
+        Object::Process(_) | Object::Thread(_) => Err(Status::NOT_IMPLEMENTED),
+        // 不能等的（/section、/directory、/directory_synchronize）
+        Object::Section(_) | Object::Directory(_) | Object::Token(_) => Err(Status::ACCESS_DENIED),
+    }
+}
+
+/// 超时还剩多久；0 或者已经过了是 `None`。负数是从现在起多久，正数是到哪个时刻。
+fn left(value: i64, now: u64) -> Option<Duration> {
+    let ticks = if value < 0 { value.unsigned_abs() } else { (value as u64).saturating_sub(now) };
+    (ticks > 0).then(|| Duration::from_nanos(ticks.saturating_mul(100)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn timeouts_count_in_hundreds_of_nanoseconds() {
+        let now = 1_000_000;
+        assert_eq!(left(0, now), None);
+        assert_eq!(left(-1, now), Some(Duration::from_nanos(100)));
+        assert_eq!(left(-10_000, now), Some(Duration::from_millis(1)));
+        // 正数是时刻：早就过了的、正好是现在的不等，以后的等到那时
+        assert_eq!(left(1, now), None);
+        assert_eq!(left(now as i64, now), None);
+        assert_eq!(left(now as i64 + 30, now), Some(Duration::from_nanos(3000)));
+        // 最长的一段：不溢出
+        assert_eq!(left(i64::MIN, now), Some(Duration::from_nanos(u64::MAX)));
+    }
+}

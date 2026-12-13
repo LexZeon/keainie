@@ -7,6 +7,9 @@
 typedef int32_t LONG;
 typedef uint32_t ULONG;
 typedef uint8_t BOOLEAN;
+/* 文档「Windows Data Types」 */
+#define FALSE 0
+#define TRUE 1
 typedef uint8_t BYTE;
 typedef uint16_t USHORT;
 typedef uint16_t WCHAR;

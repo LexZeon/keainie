@@ -931,6 +931,38 @@ NtSetInformationFile/position_event	C0000024 iosb=untouched info=0 now=2
 NtSetInformationFile/position_async	00000000 iosb=written info=0 now=5
 NtSetInformationFile/position_attributes_only	00000000 iosb=written info=0 now=5
 NtSetInformationFile/position_pipe	00000000 iosb=written info=0 now=2
+NtWaitForSingleObject/manual_set	00000000 set=1
+NtWaitForSingleObject/auto_set	00000000 again=00000102
+NtWaitForSingleObject/manual_unset	00000102
+NtWaitForSingleObject/auto_unset	00000102
+NtWaitForSingleObject/null_timeout_set	00000000
+NtWaitForSingleObject/null_timeout_auto_set	00000000 again=00000102
+NtWaitForSingleObject/one_millisecond	00000102
+NtWaitForSingleObject/one_tick	00000102
+NtWaitForSingleObject/long_ago	00000102
+NtWaitForSingleObject/far_future_set	00000000
+NtWaitForSingleObject/longest_set	00000000
+NtWaitForSingleObject/alertable_unset	00000102
+NtWaitForSingleObject/alertable_set	00000000
+NtWaitForSingleObject/bad_timeout_set	C0000005
+NtWaitForSingleObject/bad_timeout_unset	C0000005
+NtWaitForSingleObject/bad_handle_bad_timeout	C0000005
+NtWaitForSingleObject/bad_handle	C0000008
+NtWaitForSingleObject/null_handle	C0000008
+NtWaitForSingleObject/no_synchronize	C0000022
+NtWaitForSingleObject/no_synchronize_bad_timeout	C0000005
+NtWaitForSingleObject/synchronize_only	00000000
+NtWaitForSingleObject/current_process	00000102
+NtWaitForSingleObject/current_thread	00000102
+NtWaitForSingleObject/file_sync	00000000
+NtWaitForSingleObject/file_sync_after_read	00000000
+NtWaitForSingleObject/file_async	00000000
+NtWaitForSingleObject/file_async_after_read	00000000
+NtWaitForSingleObject/pipe_writer	00000000
+NtWaitForSingleObject/pipe_reader	00000000
+NtWaitForSingleObject/section	C0000022
+NtWaitForSingleObject/directory	C0000022
+NtWaitForSingleObject/directory_synchronize	C0000022
 NtOpenKey/missing	C0000034
 NtCreateKey/new	00000000 disposition=1
 NtCreateKey/existing	00000000 disposition=2

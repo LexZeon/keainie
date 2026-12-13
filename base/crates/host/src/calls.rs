@@ -16,6 +16,7 @@ use base_nt::space::{
     self, Information, MapView, Space, MEM_COMMIT, PAGE, PAGE_EXECUTE_READ, PAGE_EXECUTE_WRITECOPY, PAGE_READONLY,
     PAGE_READWRITE,
 };
+use base_nt::wait::{self, Wait};
 use base_nt::{Host, Memory, Object, Status};
 use std::collections::BTreeMap;
 use std::ops::Range;
@@ -221,6 +222,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             "NtCreateNamedPipeFile" => Self::create_named_pipe,
             "NtQueryInformationFile" => Self::query_file,
             "NtSetInformationFile" => Self::set_file_information,
+            "NtWaitForSingleObject" => Self::wait_for_single_object,
             "NtQuerySection" => Self::query_section,
             "NtQuerySystemInformation" => Self::query_system,
             "NtQuerySystemTime" => Self::query_system_time,
@@ -851,6 +853,31 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             Status::SUCCESS
         } else {
             Status::ACCESS_VIOLATION
+        }
+    }
+
+    /// 文档「ZwWaitForSingleObject」的 3 个参数：句柄、能不能被叫醒（底座还没有 APC，不管）、放超时的地方。
+    fn wait_for_single_object(&self, a: &Arguments) -> Status {
+        let now = info::system_time(std::time::SystemTime::now());
+        match wait::wait_for_single(&self.handles, &self.memory, a.handle(0), a.get(2), now) {
+            Wait::Done(status) => {
+                if status == Status::NOT_IMPLEMENTED && crate::verbose() {
+                    eprintln!("底座：NtWaitForSingleObject 还不知道别的进程、线程什么时候结束");
+                }
+                status
+            }
+            Wait::Sleep(time) => {
+                std::thread::sleep(time);
+                Status::TIMEOUT
+            }
+            Wait::Forever => {
+                if crate::verbose() {
+                    eprintln!(
+                        "底座：NtWaitForSingleObject 要一直等一个没触发的东西，底座还只有一条线程，没有谁能触发它"
+                    );
+                }
+                Status::NOT_IMPLEMENTED
+            }
         }
     }
 

@@ -328,6 +328,10 @@ extern "efiapi" fn nt_set_information_file(
     let arguments = [file as u64, io_status_block, buffer, JUNK | u64::from(size), JUNK | u64::from(class)];
     call("NtSetInformationFile", &arguments)
 }
+/// 文档「NtWaitForSingleObject」：句柄、能不能被叫醒（BOOLEAN）、放超时的地方
+extern "efiapi" fn nt_wait_for_single_object(handle: Handle, alertable: u8, timeout: u64) -> i32 {
+    call("NtWaitForSingleObject", &[handle as u64, JUNK | u64::from(alertable), timeout])
+}
 extern "efiapi" fn nt_query_system(class: u32, buffer: u64, size: u32, need: u64) -> i32 {
     call("NtQuerySystemInformation", &[JUNK | u64::from(class), buffer, JUNK | u64::from(size), need])
 }
@@ -402,6 +406,7 @@ extern "efiapi" fn ntdll(name: *const c_char) -> *const c_void {
         "NtReadFile" => nt_read_file as *const c_void,
         "NtQueryInformationFile" => nt_query_information_file as *const c_void,
         "NtSetInformationFile" => nt_set_information_file as *const c_void,
+        "NtWaitForSingleObject" => nt_wait_for_single_object as *const c_void,
         "NtCreateNamedPipeFile" => nt_create_named_pipe_file as *const c_void,
         "NtTerminateProcess" => nt_terminate_process as *const c_void,
         "NtAllocateVirtualMemory" => nt_allocate as *const c_void,
@@ -1038,7 +1043,7 @@ fn ask_with(call: &str, run: impl Fn(&CStr) -> c_int) {
 const NAMES: &str = "NtOpenDirectoryObject";
 const NAMES_CALLS: [&str; 2] = [NAMES, "NtOpenSection"];
 const NAMED_SECTIONS: &str = "NtCreateSection/named_";
-const INFO_CALLS: [&str; 15] = [
+const INFO_CALLS: [&str; 16] = [
     "NtQueryInformationProcess",
     "NtQuerySystemInformation",
     "NtQuerySystemTime",
@@ -1054,6 +1059,7 @@ const INFO_CALLS: [&str; 15] = [
     "NtCreateNamedPipeFile",
     "NtQueryInformationFile",
     "NtSetInformationFile",
+    "NtWaitForSingleObject",
 ];
 /// 虚拟内存的四种调用一起答（q_memory.h）；section 的四种（q_section.h、q_image.h）也要用到它们，算一组。
 const MEMORY: &str = "NtAllocateVirtualMemory";

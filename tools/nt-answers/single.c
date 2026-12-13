@@ -43,6 +43,7 @@ static NTS (NTAPI *pNtReadFile)(HANDLE, HANDLE, void *, void *, IOSB *, void *, 
 static NTS (NTAPI *pNtCreateNamedPipeFile)(HANDLE *, ACCESS_MASK, OATTR *, IOSB *, ULONG, ULONG, ULONG, ULONG, ULONG, ULONG, ULONG, ULONG, ULONG, LARGE_INTEGER *);
 static NTS (NTAPI *pNtCreateFile)(HANDLE *, ACCESS_MASK, OATTR *, IOSB *, LARGE_INTEGER *, ULONG, ULONG, ULONG, ULONG, void *, ULONG);
 static NTS (NTAPI *pNtQueryInformationFile)(HANDLE, IOSB *, void *, ULONG, ULONG);
+static NTS (NTAPI *pNtWaitForSingleObject)(HANDLE, BOOLEAN, LARGE_INTEGER *);
 static NTS (NTAPI *pNtSetInformationFile)(HANDLE, IOSB *, void *, ULONG, ULONG);
 static int (__cdecl *p_vsnprintf)(char *, size_t, const char *, va_list);
 
@@ -160,6 +161,13 @@ static void position_set_info(void)
 {
     if ((pNtSetInformationFile = host->ntdll("NtSetInformationFile")) && (pNtReadFile = host->ntdll("NtReadFile"))) q_position_set();
 }
+#include "q_wait.h"
+static void wait_info(void)
+{
+    if ((pNtWaitForSingleObject = host->ntdll("NtWaitForSingleObject")) && (pNtCreateEvent = host->ntdll("NtCreateEvent")) &&
+        (pNtReadFile = host->ntdll("NtReadFile")) && (pNtOpenDirectoryObject = host->ntdll("NtOpenDirectoryObject")))
+        q_wait();
+}
 static HANDLE process_token(ULONG access) { return host->process_token(access); }
 #include "q_token.h"
 static void token_info(void)
@@ -238,7 +246,8 @@ __declspec(dllexport) int WINAPI run(const struct host *h, const char *call)
                                                                       { "NtReadFile", read_info },
                                                                       { "NtCreateNamedPipeFile", pipe_info },
                                                                       { "NtQueryInformationFile", position_query_info },
-                                                                      { "NtSetInformationFile", position_set_info } };
+                                                                      { "NtSetInformationFile", position_set_info },
+                                                                      { "NtWaitForSingleObject", wait_info } };
     unsigned i; const char *a, *b;
 
     if (!prepare(h)) return 1;
