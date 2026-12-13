@@ -2,7 +2,7 @@
 //! 按编号把系统调用分给 `base-nt` 里的规则：取参数、写回结果。和处理器无关。
 
 use crate::memory::{self, ProgramMemory};
-use base_nt::file::{self, Write};
+use base_nt::file::{self, Read, Write};
 use base_nt::handles::{Handle, Handles};
 use base_nt::image::{self, Images};
 use base_nt::info::{self, Machine, ProcessFacts};
@@ -222,6 +222,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             "NtTerminateProcess" => Self::terminate_process,
             "NtUnmapViewOfSection" => Self::unmap_view,
             "NtWriteFile" => Self::write_file,
+            "NtReadFile" => Self::read_file,
             _ => return None,
         })
     }
@@ -824,6 +825,32 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 // 写之前查过这里能写。万一别的线程刚把它收走，数据已经写出去了，还是算成功
                 self.memory.write(call.io_status_block, &result);
                 Status::SUCCESS
+            }
+            Err(status) => status,
+        }
+    }
+
+    /// 文档「NtReadFile」的 9 个参数，和 NtWriteFile 一样（数据换成读进去的地方）。APC、锁的钥匙还没做。
+    fn read_file(&self, a: &Arguments) -> Status {
+        if a.get(2) != 0 {
+            return Status::NOT_IMPLEMENTED;
+        }
+        let call = Read {
+            file: a.handle(0),
+            event: a.handle(1),
+            io_status_block: a.get(4),
+            buffer: a.get(5),
+            length: a.get(6) as u32,
+            byte_offset: a.get(7),
+        };
+        match file::read(&self.handles, &self.memory, call) {
+            Ok(done) => {
+                let mut result = [0; 16];
+                result[..4].copy_from_slice(&done.status.0.to_ne_bytes());
+                result[8..].copy_from_slice(&u64::from(done.got).to_ne_bytes());
+                // 读之前查过这里能写，同 NtWriteFile
+                self.memory.write(call.io_status_block, &result);
+                done.answer
             }
             Err(status) => status,
         }

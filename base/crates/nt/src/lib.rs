@@ -29,6 +29,8 @@ pub struct Status(pub u32);
 
 impl Status {
     pub const SUCCESS: Status = Status(0);
+    /// 交给系统了、还没做完（[MS-ERREF] 2.3.1 STATUS_PENDING）。异步打开的文件读完了也这么答（NtReadFile/no_position_at_offset）
+    pub const PENDING: Status = Status(0x0000_0103);
     /// 成功，但映像没放在它自己的地址上
     pub const IMAGE_NOT_AT_BASE: Status = Status(0x4000_0003);
     /// 成功，但映像是给别的处理器的
@@ -72,6 +74,8 @@ impl Status {
     pub const INVALID_PARAMETER_4: Status = Status(0xC000_00F2);
     pub const INVALID_PARAMETER_6: Status = Status(0xC000_00F4);
     pub const INVALID_USER_BUFFER: Status = Status(0xC000_00E8);
+    /// 读到了文件末尾，一个字节都没读到（文档「NtReadFile」）
+    pub const END_OF_FILE: Status = Status(0xC000_0011);
     pub const UNSUCCESSFUL: Status = Status(0xC000_0001);
     pub const INVALID_IMAGE_FORMAT: Status = Status(0xC000_007B);
     pub const INVALID_IMAGE_NOT_MZ: Status = Status(0xC000_012F);

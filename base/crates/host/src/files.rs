@@ -18,6 +18,8 @@ pub struct MacFile {
     always_appends: bool,
     /// 带了 FILE_DELETE_ON_CLOSE：最后一个句柄关上时删掉这个（ADR 0168）
     remove: Option<std::path::PathBuf>,
+    /// 普通文件：一次读不满只会是到了末尾
+    regular: bool,
 }
 
 impl Drop for MacFile {
@@ -63,7 +65,8 @@ fn wrap_removing(fd: OwnedFd, keeps_position: bool, remove: Option<std::path::Pa
         libc::S_IFCHR if is_null(&fd) => Kind::Stream(Stream::Null),
         _ => Kind::Stream(Stream::Pipe),
     };
-    Ok(File::new(MacFile { fd, always_appends: flags & libc::O_APPEND != 0, remove }, kind))
+    let regular = mode & libc::S_IFMT == libc::S_IFREG;
+    Ok(File::new(MacFile { fd, always_appends: flags & libc::O_APPEND != 0, remove, regular }, kind))
 }
 
 /// 是不是 Mac 的 /dev/null：和它是同一个设备（ADR 0157）
@@ -389,6 +392,29 @@ impl MacFile {
         }
     }
 
+    /// 读到读满或者到了末尾。`once` 读一次：读进哪、多少、前面已经读了多少。
+    ///
+    /// 普通文件一次读不满只会是到了末尾，再读一次确认；管道和控制台有多少给多少，读到一点就返回。
+    fn read_some(&self, into: u64, len: u32, once: impl Fn(*mut c_void, usize, u64) -> isize) -> Result<u32, Status> {
+        let mut done = 0;
+        while done < len {
+            let part = (len - done).min(MOST_AT_ONCE as u32);
+            let got = once((into + u64::from(done)) as *mut c_void, part as usize, done.into());
+            if got < 0 {
+                let error = io::Error::last_os_error();
+                if error.raw_os_error() == Some(libc::EINTR) {
+                    continue;
+                }
+                return Err(status_of(&error));
+            }
+            done += got as u32;
+            if got == 0 || !self.regular {
+                break;
+            }
+        }
+        Ok(done)
+    }
+
     fn wait_for_room(&self) {
         let mut poll = libc::pollfd { fd: self.raw(), events: libc::POLLOUT, revents: 0 };
         // 安全：只有一个自己的 pollfd
@@ -426,6 +452,16 @@ impl Storage for MacFile {
 
     fn set_position(&self, at: u64) {
         unsafe { libc::lseek(self.raw(), at as libc::off_t, libc::SEEK_SET) };
+    }
+
+    fn read_here(&self, into: u64, len: u32) -> Result<u32, Status> {
+        self.read_some(into, len, |to, part, _| unsafe { libc::read(self.raw(), to, part) })
+    }
+
+    fn read_at(&self, into: u64, len: u32, at: u64) -> Result<u32, Status> {
+        self.read_some(into, len, |to, part, done| unsafe {
+            libc::pread(self.raw(), to, part, (at + done) as libc::off_t)
+        })
     }
 }
 

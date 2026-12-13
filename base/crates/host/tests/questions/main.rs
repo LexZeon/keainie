@@ -202,6 +202,24 @@ extern "efiapi" fn nt_write_file(
     let length = JUNK | u64::from(length);
     call("NtWriteFile", &[file as u64, event as u64, apc, apc_context, io_status_block, data, length, byte_offset, key])
 }
+#[allow(clippy::too_many_arguments)]
+extern "efiapi" fn nt_read_file(
+    file: Handle,
+    event: Handle,
+    apc: u64,
+    apc_context: u64,
+    io_status_block: u64,
+    buffer: u64,
+    length: u32,
+    byte_offset: u64,
+    key: u64,
+) -> i32 {
+    let length = JUNK | u64::from(length);
+    call(
+        "NtReadFile",
+        &[file as u64, event as u64, apc, apc_context, io_status_block, buffer, length, byte_offset, key],
+    )
+}
 extern "efiapi" fn nt_terminate_process(process: Handle, code: u32) -> i32 {
     call("NtTerminateProcess", &[process as u64, JUNK | u64::from(code)])
 }
@@ -336,6 +354,7 @@ extern "efiapi" fn ntdll(name: *const c_char) -> *const c_void {
         name if real::now() => real::ntdll(name),
         "NtClose" => nt_close as *const c_void,
         "NtWriteFile" => nt_write_file as *const c_void,
+        "NtReadFile" => nt_read_file as *const c_void,
         "NtTerminateProcess" => nt_terminate_process as *const c_void,
         "NtAllocateVirtualMemory" => nt_allocate as *const c_void,
         "NtFreeVirtualMemory" => nt_free as *const c_void,
@@ -954,7 +973,7 @@ fn ask_with(call: &str, run: impl Fn(&CStr) -> c_int) {
 const NAMES: &str = "NtOpenDirectoryObject";
 const NAMES_CALLS: [&str; 2] = [NAMES, "NtOpenSection"];
 const NAMED_SECTIONS: &str = "NtCreateSection/named_";
-const INFO_CALLS: [&str; 11] = [
+const INFO_CALLS: [&str; 12] = [
     "NtQueryInformationProcess",
     "NtQuerySystemInformation",
     "NtQuerySystemTime",
@@ -966,6 +985,7 @@ const INFO_CALLS: [&str; 11] = [
     "NtCreateFile",
     "NtCreateEvent",
     "NtDuplicateObject",
+    "NtReadFile",
 ];
 /// 虚拟内存的四种调用一起答（q_memory.h）；section 的四种（q_section.h、q_image.h）也要用到它们，算一组。
 const MEMORY: &str = "NtAllocateVirtualMemory";

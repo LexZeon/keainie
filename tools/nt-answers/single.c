@@ -4,6 +4,7 @@
  * 编译：answers.sh build-single <输出.dll> */
 #include <windows.h>
 #include <stdarg.h>
+#include <string.h> /* q_read.h 用 memset、memcpy */
 
 typedef LONG NTS;
 #define CUR ((HANDLE)(LONG_PTR)-1)
@@ -38,6 +39,7 @@ static NTS (NTAPI *pNtQueryAttributesFile)(OATTR *, void *);
 static NTS (NTAPI *pNtOpenFile)(HANDLE *, ACCESS_MASK, OATTR *, IOSB *, ULONG, ULONG);
 static NTS (NTAPI *pNtCreateEvent)(HANDLE *, ACCESS_MASK, OATTR *, int, BOOLEAN);
 static NTS (NTAPI *pNtDuplicateObject)(HANDLE, HANDLE, HANDLE, HANDLE *, ACCESS_MASK, ULONG, ULONG);
+static NTS (NTAPI *pNtReadFile)(HANDLE, HANDLE, void *, void *, IOSB *, void *, ULONG, LARGE_INTEGER *, ULONG *);
 static NTS (NTAPI *pNtCreateFile)(HANDLE *, ACCESS_MASK, OATTR *, IOSB *, LARGE_INTEGER *, ULONG, ULONG, ULONG, ULONG, void *, ULONG);
 static int (__cdecl *p_vsnprintf)(char *, size_t, const char *, va_list);
 
@@ -134,6 +136,11 @@ static void dup_info(void)
         (pNtQueryInformationThread = host->ntdll("NtQueryInformationThread")))
         q_dup();
 }
+#include "q_read.h"
+static void read_info(void)
+{
+    if ((pNtReadFile = host->ntdll("NtReadFile"))) q_read();
+}
 static HANDLE process_token(ULONG access) { return host->process_token(access); }
 #include "q_token.h"
 static void token_info(void)
@@ -208,7 +215,8 @@ __declspec(dllexport) int WINAPI run(const struct host *h, const char *call)
                                                                       { "NtOpenFile", open_info },
                                                                       { "NtCreateFile", create_info },
                                                                       { "NtCreateEvent", event_info },
-                                                                      { "NtDuplicateObject", dup_info } };
+                                                                      { "NtDuplicateObject", dup_info },
+                                                                      { "NtReadFile", read_info } };
     unsigned i; const char *a, *b;
 
     if (!prepare(h)) return 1;

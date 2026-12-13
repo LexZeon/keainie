@@ -248,3 +248,4 @@
 | 2026-12-13 | 底座建事件（NtCreateEvent）：先出第二十一批 20 道题让真 Windows 答，名字照 section 那一套。单题 22 / 28 → 23 / 29；整卷（带改动的 ntdll）对上 180 → 187 道，还差复制句柄、读文件、查对象、开管道 | [ADR 0169](docs/adr/0169-create-events.md) |
 | 2026-12-13 | DXMT 的 D3D12 测试版能编、能跑：去掉 GetCachedBlob 的 abort 后，bgfx 的 D3D12 每帧 1600 次绘制约 958 fps，现在用的 vkd3d 约 391 fps，每帧 CPU 少约 65%，画面和 D3D11 一样，还能按 12_x 建设备；默认不变，还没做成可选组件 | [ADR 0170](docs/adr/0170-dxmt-d3d12-preview.md) |
 | 2026-12-13 | 底座复制句柄（NtDuplicateObject）：先出第二十二批 25 道题让真 Windows 答，当前进程、线程的伪句柄也能复制成真句柄。单题 23 / 29 → 24 / 30；整卷（带改动的 ntdll）对上 187 → 196 道，还差读文件、查对象、开管道 | [ADR 0171](docs/adr/0171-duplicate-handles.md) |
+| 2026-12-13 | 底座读文件（NtReadFile）：先出第二十三批 40 道题让真 Windows 答，读到末尾也写结果、触发事件。单题 24 / 30 → 25 / 31；整卷（带改动的 ntdll）对上 196 → 202 道，还差查对象、开管道 | [ADR 0172](docs/adr/0172-read-files.md) |

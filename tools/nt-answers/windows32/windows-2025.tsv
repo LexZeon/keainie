@@ -791,6 +791,46 @@ NtWriteFile/console_half_readable	C0000005 info=0 text=helloabc
 NtWriteFile/console_bad_event	C0000008 info=0 text=helloabc
 NtWriteFile/console_sets_event	00000000 set=1 text=helloabcf
 NtWriteFile/console_read_only	C0000022
+NtReadFile/three	00000000 iosb=written info=3 position=3 buf=abc###
+NtReadFile/continues	00000000 iosb=written info=3 position=6 buf=def###
+NtReadFile/short_at_end	00000000 iosb=written info=2 position=8 buf=gh####
+NtReadFile/at_end	C0000011 iosb=written info=0 position=8 buf=######
+NtReadFile/zero_at_end	00000000 iosb=written info=0 position=8 buf=######
+NtReadFile/zero_at_start	00000000 iosb=written info=0 position=8 buf=######
+NtReadFile/at_offset	00000000 iosb=written info=2 position=3 buf=bc####
+NtReadFile/current_position	00000000 iosb=written info=2 position=5 buf=de####
+NtReadFile/end_of_file_offset	C000000D iosb=untouched info=0 position=5 buf=######
+NtReadFile/negative_offset	C000000D iosb=untouched info=0 position=5 buf=######
+NtReadFile/past_end_offset	C0000011 iosb=written info=0 position=5 buf=######
+NtReadFile/offset_at_end	C0000011 iosb=written info=0 position=5 buf=######
+NtReadFile/null_buffer	C0000005 iosb=untouched info=0 position=5 buf=######
+NtReadFile/null_buffer_zero	00000000 iosb=written info=0 position=5 buf=######
+NtReadFile/bad_offset_pointer	C0000005 iosb=untouched info=0 position=5 buf=######
+NtReadFile/null_iosb	C0000005
+NtReadFile/null_iosb_position	position=5 buf=######
+NtReadFile/half_writable	C0000005 iosb=untouched position=5 first=half
+NtReadFile/half_writable_fits	00000000 position=3 first=abcf
+NtReadFile/sets_event	00000000 set=1 buf=ab##
+NtReadFile/at_end_event	C0000011 set=1
+NtReadFile/bad_event	C0000008 iosb=untouched info=0 position=2 buf=######
+NtReadFile/event_is_a_file	C0000024 iosb=untouched info=0 position=2 buf=######
+NtReadFile/event_only_for_waiting	C0000022 iosb=untouched info=0 position=2 buf=######
+NtReadFile/bad_event_null_buffer	C0000005
+NtReadFile/bad_event_null_iosb	C0000005
+NtReadFile/negative_offset_null_buffer	C0000005
+NtReadFile/bad_event_negative_offset	C0000008
+NtReadFile/past_end_null_buffer	C0000005
+NtReadFile/closed_handle	C0000008 iosb=untouched buf=##
+NtReadFile/closed_null_buffer	C0000008
+NtReadFile/not_a_file	C0000024
+NtReadFile/current_process_as_file	C0000024
+NtReadFile/write_only_handle	C0000022 iosb=untouched info=0 position=0 buf=######
+NtReadFile/write_only_null_buffer	C0000022
+NtReadFile/no_position_null_offset	C000000D iosb=untouched info=0 position=0 buf=######
+NtReadFile/no_position_current_position	C000000D iosb=untouched info=0 position=0 buf=######
+NtReadFile/no_position_at_offset	00000103 iosb=written info=2 position=0 buf=de####
+NtReadFile/empty_file	C0000011 iosb=written info=0 position=0 buf=######
+NtReadFile/empty_file_zero	00000000 iosb=written info=0 position=0 buf=######
 NtOpenKey/missing	C0000034
 NtCreateKey/new	00000000 disposition=1
 NtCreateKey/existing	00000000 disposition=2

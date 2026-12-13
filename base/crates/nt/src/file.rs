@@ -195,6 +195,10 @@ pub trait Storage {
     /// 写在末尾，找末尾和写要一气呵成；当前位置到新的末尾。同一个文件不会同时叫两次。
     fn append(&self, data: u64, len: u32) -> Result<(), Status>;
     fn set_position(&self, at: u64);
+    /// 从当前位置读进 `into`，当前位置跟着走。返回读到多少；普通文件读不满只因为到了末尾，0 就是在末尾。
+    fn read_here(&self, into: u64, len: u32) -> Result<u32, Status>;
+    /// 从 `at` 读，不动当前位置。
+    fn read_at(&self, into: u64, len: u32, at: u64) -> Result<u32, Status>;
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -313,6 +317,84 @@ pub fn write<H: Host>(handles: &Handles<Object<H>>, memory: &impl Memory, call: 
     Ok(call.length)
 }
 
+/// `NtReadFile` 的参数，和 [`Write`] 一样；`buffer` 是读进去的地方。
+#[derive(Debug, Clone, Copy)]
+pub struct Read {
+    pub file: Handle,
+    pub event: Handle,
+    pub io_status_block: u64,
+    pub buffer: u64,
+    pub length: u32,
+    pub byte_offset: u64,
+}
+
+/// `NtReadFile` 读完了（读到末尾也算）：IO_STATUS_BLOCK 写 `status` 和 `got`，调用答 `answer`。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Done {
+    pub status: Status,
+    pub got: u32,
+    pub answer: Status,
+}
+
+/// `NtReadFile`。文档「NtReadFile function (ntifs.h)」；各项检查的先后文档没写，照真 Windows 的答案（tools/nt-answers/q_read.h）：
+/// 1. 句柄：关了的 C0000008，不是文件 C0000024，不能读 C0000022，排在坏地址前面（/closed_null_buffer、/write_only_null_buffer）；
+/// 2. 地址：IO_STATUS_BLOCK、位置、放数据的地方有一处碰不了就是 C0000005，排在坏事件前面（/bad_event_null_buffer）；
+///    放数据的地方只要有一个字节不能写就一个字节都不读（/half_writable）；
+/// 3. 事件（/bad_event、/event_is_a_file、/event_only_for_waiting），排在位置的值前面（/bad_event_negative_offset）；
+/// 4. 位置的值：-2 是当前位置，别的负数（文件末尾 -1 也是）C000000D；没让系统记位置的不给位置也是 C000000D。
+///
+/// 出错时 IO_STATUS_BLOCK 一个字节都不动，见 [`Done`]。管道、控制台、文件夹还没问过。
+pub fn read<H: Host>(handles: &Handles<Object<H>>, memory: &impl Memory, call: Read) -> Result<Done, Status> {
+    // 进程的伪句柄不是文件（/current_process_as_file）；线程的没问过，照同一个道理。
+    // 写文件不一样，答「句柄不对」（NtWriteFile/current_process_as_file）
+    if matches!(call.file, CURRENT_PROCESS | CURRENT_THREAD) {
+        return Err(Status::OBJECT_TYPE_MISMATCH);
+    }
+    let Opened { object, access } = handles.get(call.file)?;
+    let Object::File(file) = object else { return Err(Status::OBJECT_TYPE_MISMATCH) };
+    if access & FILE_READ_DATA == 0 {
+        return Err(Status::ACCESS_DENIED);
+    }
+    // IO_STATUS_BLOCK 在 64 位程序里是两个 8 字节
+    if !memory.can_write(call.io_status_block, 16) || !memory.can_write(call.buffer, call.length as usize) {
+        return Err(Status::ACCESS_VIOLATION);
+    }
+    let offset = match call.byte_offset {
+        0 => None,
+        at => Some(memory.read_i64(at).ok_or(Status::ACCESS_VIOLATION)?),
+    };
+    let event = match call.event {
+        0 => None,
+        handle => match handles.get(handle)? {
+            Opened { object: Object::Event(_), access } if access & EVENT_MODIFY_STATE == 0 => {
+                return Err(Status::ACCESS_DENIED)
+            }
+            Opened { object: Object::Event(event), .. } => Some(event),
+            _ => return Err(Status::OBJECT_TYPE_MISMATCH),
+        },
+    };
+    let place = match (file.kind, offset) {
+        (Kind::Folder, _) => return Err(Status::INVALID_DEVICE_REQUEST),
+        (Kind::Stream(_), _) => Place::Current,
+        (Kind::Disk { keeps_position: false }, None | Some(CURRENT_POSITION)) => return Err(Status::INVALID_PARAMETER),
+        (Kind::Disk { .. }, None | Some(CURRENT_POSITION)) => Place::Current,
+        (Kind::Disk { .. }, Some(at)) => Place::At(u64::try_from(at).map_err(|_| Status::INVALID_PARAMETER)?),
+    };
+    let got = file.read(call.buffer, call.length, place)?;
+    // 一个字节都没读到就是到了末尾：照样写 IO_STATUS_BLOCK、触发事件，当前位置不动（/at_end、/at_end_event、/past_end_offset）。
+    // 读 0 个字节不算，在末尾也成功；什么都没读，给了位置也不动当前位置（/zero_at_end、/zero_at_start、/null_buffer_zero）
+    let status = if got == 0 && call.length != 0 { Status::END_OF_FILE } else { Status::SUCCESS };
+    if let Some(event) = event {
+        event.set();
+    }
+    // 异步打开的（没让系统记位置）读完了也答「还没做完」，结果已经写好（/no_position_at_offset）
+    let answer = match (status, file.kind) {
+        (Status::SUCCESS, Kind::Disk { keeps_position: false }) => Status::PENDING,
+        _ => status,
+    };
+    Ok(Done { status, got, answer })
+}
+
 enum Place {
     Current,
     End,
@@ -320,6 +402,26 @@ enum Place {
 }
 
 impl<S: Storage> File<S> {
+    fn read(&self, into: u64, len: u32, place: Place) -> Result<u32, Status> {
+        let turn = || self.turn.lock().unwrap_or_else(PoisonError::into_inner);
+        match (self.kind, place) {
+            // 给位置再读和写一样一气呵成；什么都没读到（到了末尾、读 0 个），当前位置不动（NtReadFile/past_end_offset、zero_at_start）
+            (Kind::Disk { keeps_position: true }, Place::At(at)) => {
+                let _turn = turn();
+                let got = self.storage.read_at(into, len, at)?;
+                if got != 0 {
+                    self.storage.set_position(at + u64::from(got));
+                }
+                Ok(got)
+            }
+            (_, Place::At(at)) => self.storage.read_at(into, len, at),
+            _ => {
+                let _turn = turn();
+                self.storage.read_here(into, len)
+            }
+        }
+    }
+
     fn write(&self, memory: &impl Memory, data: u64, len: u32, place: Place) -> Result<(), Status> {
         // 有一个字节不能读，就一个字节都不写（NtWriteFile/half_readable）。不能等 Mac 的 write 自己发现：
         // 它会先把能读的那部分写进文件，再报错
