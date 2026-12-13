@@ -106,6 +106,8 @@ pub struct Calls<H: Host, P> {
     pub pipes: crate::pipes::Pipes,
     /// PEB 放在哪，放好以后由启动程序告诉这里（[`Calls::set_peb`]）
     peb: AtomicU64,
+    /// 程序占下的地址最多的时候（ADR 0199）：查内存计数时记
+    reserved_peak: AtomicU64,
     /// NLS 表的文件在哪个文件夹（ADR 0166），由启动程序告诉这里（[`Calls::set_nls_folder`]）
     nls: std::sync::OnceLock<std::path::PathBuf>,
     /// 怎么开一条线程（ADR 0194），由启动程序装上（[`Calls::set_spawn`]）
@@ -253,6 +255,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             drives: crate::files::Drives::default(),
             pipes: crate::pipes::Pipes::default(),
             peb: AtomicU64::new(0),
+            reserved_peak: AtomicU64::new(0),
             nls: std::sync::OnceLock::new(),
             spawn: std::sync::OnceLock::new(),
         }
@@ -878,6 +881,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 info::PROCESS_BASIC_INFORMATION => info::process_basic_information(self.this_process(), self.machine),
                 info::PROCESS_PRIORITY_CLASS => info::process_priority_class(),
                 info::PROCESS_AFFINITY_MASK => info::process_affinity_mask(self.machine, length),
+                info::PROCESS_VM_COUNTERS => info::process_vm_counters(self.usage(), length),
                 _ => return Err(Status::INVALID_INFO_CLASS),
             };
             info::check_process(&self.handles, a.handle(0))?;
@@ -898,9 +902,27 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 let answer = info::system_cpu_information(self.machine);
                 self.give(a.get(1), length.min(answer.size as u64), a.get(3), &answer)
             }
+            // 性能信息给少了也行，只写放得下的、实际多大写给的长度（performance_short）；给多了只写整个结构（performance_long）
+            info::SYSTEM_PERFORMANCE_INFORMATION => {
+                let answer = info::system_performance_information(crate::usage::machine(self.machine.physical_pages));
+                let answer =
+                    if length >= info::PERFORMANCE_AT_LEAST { answer.truncate(length as usize) } else { answer };
+                self.give(a.get(1), length.min(answer.size as u64), a.get(3), &answer)
+            }
+            info::SYSTEM_TIME_ADJUSTMENT_INFORMATION => {
+                self.give(a.get(1), length, a.get(3), &info::system_time_adjustment())
+            }
             _ => Err(Status::INVALID_INFO_CLASS),
         };
         query().err().unwrap_or(Status::SUCCESS)
+    }
+
+    /// 这个进程用了多少内存：占下的地址照底座记的，在内存里的照 Mac 的（ADR 0199）
+    fn usage(&self) -> info::Usage {
+        let reserved = self.space.reserved();
+        let reserved_peak = self.reserved_peak.fetch_max(reserved, Ordering::Relaxed).max(reserved);
+        let (resident, resident_peak, faults) = crate::usage::this_process();
+        info::Usage { reserved, reserved_peak, resident, resident_peak, faults }
     }
 
     /// 文档「NtQueryInformationThread」的 5 个参数：线程、查什么、放在哪、多大、实际要多大放在哪（ADR 0150）。

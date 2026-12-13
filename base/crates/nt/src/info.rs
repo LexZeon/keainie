@@ -188,6 +188,109 @@ pub fn system_basic_information(machine: Machine) -> Answer {
     Answer { size: 64, fields, need_when_wrong: true }
 }
 
+impl Answer {
+    /// 只要前 `length` 个字节：后面的格子不写，跨在边上的那格只写放得下的字节
+    pub fn truncate(mut self, length: usize) -> Answer {
+        self.fields.retain(|&(at, _, _)| at < length);
+        for field in &mut self.fields {
+            field.2 = field.2.min(length - field.0);
+        }
+        self.size = self.size.min(length);
+        self
+    }
+}
+
+/// `size` 个字节先全写 0（8 个字节一格），后面的格子再盖上去
+fn zeros(size: usize) -> Vec<(usize, u64, usize)> {
+    (0..size).step_by(8).map(|at| (at, 0, 8.min(size - at))).collect()
+}
+
+/// 进程用了多少内存，字节（ADR 0199）。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Usage {
+    /// 占下的地址，和到现在最多的时候
+    pub reserved: u64,
+    pub reserved_peak: u64,
+    /// 在内存里的（工作集），和到现在最多的时候
+    pub resident: u64,
+    pub resident_peak: u64,
+    /// 缺页次数
+    pub faults: u64,
+}
+
+/// 内存计数（第 3 类）：kernel32 的 GlobalMemoryStatusEx 用它（Wine 的 kernelbase），文档「NtQueryInformationProcess」没写。
+/// 格子的次序照文档「PROCESS_MEMORY_COUNTERS structure」去掉开头的 cb（和 Wine 的 include/winternl.h 的 VM_COUNTERS 一样）：
+/// 虚拟大小的峰值、虚拟大小、缺页次数（ULONG，后面空 4 个字节）、工作集的峰值、工作集、4 个内存池用量、
+/// 提交的私有内存（PagefileUsage）和它的峰值；长一点的（文档「PROCESS_MEMORY_COUNTERS_EX」）再加一格 PrivateUsage。
+///
+/// 真 Windows 64 位只认 0x58、0x60 两种长度，别的答 C0000004、不写实际多大（`vm_counters_*`）。
+/// 内存池底座没有，填 0；提交的私有内存用在内存里的算（Mac 不单独记）。
+pub const PROCESS_VM_COUNTERS: u32 = 3;
+pub const VM_COUNTERS: usize = 0x58;
+pub const VM_COUNTERS_EX: usize = 0x60;
+pub fn process_vm_counters(usage: Usage, length: u64) -> Answer {
+    let size = if length == VM_COUNTERS_EX as u64 { VM_COUNTERS_EX } else { VM_COUNTERS };
+    let mut fields = vec![
+        (0, usage.reserved_peak, 8),
+        (8, usage.reserved, 8),
+        (0x10, usage.faults.min(u32::MAX.into()), 4),
+        (0x18, usage.resident_peak, 8),
+        (0x20, usage.resident, 8),
+        (0x28, 0, 8),
+        (0x30, 0, 8),
+        (0x38, 0, 8),
+        (0x40, 0, 8),
+        (0x48, usage.resident, 8),
+        (0x50, usage.resident_peak, 8),
+    ];
+    if size == VM_COUNTERS_EX {
+        fields.push((0x58, usage.resident, 8));
+    }
+    Answer { size, fields, need_when_wrong: false }
+}
+
+/// 整台机器的内存，4 KB 一页（ADR 0199）。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Memory {
+    /// 还能用的（空着的、能马上腾出来的）
+    pub available: u64,
+    /// 已经用掉的（物理内存加交换文件）、最多能用多少
+    pub committed: u64,
+    pub limit: u64,
+}
+
+/// 性能信息（第 2 类）：kernel32 的 GlobalMemoryStatusEx 拿它算可用内存和页面文件（Wine 的 kernelbase）。
+/// 文档「NtQuerySystemInformation」说 SYSTEM_PERFORMANCE_INFORMATION 是不公开的结构，各版本大小不一样：
+/// 真 Windows Server 2022 是 0x158，2025 是 0x178（`performance_zero` 的 need），底座照新的。
+/// 格子的位置照 Wine 的 include/winternl.h：0x2c 可用页数、0x30 已提交页数、0x34 提交上限、0x38 提交的峰值，
+/// 真 Windows 上可用的不比物理内存多、已提交的不比上限多（`performance` 的 avail_ok、commit_ok）。别的格子底座不记，填 0。
+pub const SYSTEM_PERFORMANCE_INFORMATION: u32 = 2;
+pub const PERFORMANCE: usize = 0x178;
+/// 给得比整个结构少也行，只写放得下的、实际多大写给的长度；但至少要 0x138（Wine 的结构就这么大），再少答 C0000004、
+/// 写整个结构多大（`performance_lengths`：0x100 不行，0x138、0x157 行）
+pub const PERFORMANCE_AT_LEAST: u64 = 0x138;
+pub fn system_performance_information(memory: Memory) -> Answer {
+    let page = |n: u64| n.min(u32::MAX.into());
+    let mut fields = zeros(PERFORMANCE);
+    fields.extend([
+        (0x2c, page(memory.available), 4),
+        (0x30, page(memory.committed), 4),
+        (0x34, page(memory.limit), 4),
+        (0x38, page(memory.committed), 4),
+    ]);
+    Answer { size: PERFORMANCE, fields, need_when_wrong: true }
+}
+
+/// 时钟调整（第 28 类）：kernel32 的 GetSystemTimeAdjustment 用它（Wine 的 kernelbase），文档「NtQuerySystemInformation」没写。
+/// 照文档「GetSystemTimeAdjustment」：调整量、两次时钟中断的间隔（100 纳秒为单位）、调整关没关。
+/// 间隔和 SystemBasicInformation 第 4 个字节的一样（`time_adjustment` 的 increment_is_tick）。
+/// Mac 自己同步时间，程序调不了：照文档，关了（TRUE）就是系统自己管，这时调整量没意义，填成和间隔一样。
+/// 长度要正好是 12，不对答 C0000004、写实际多大（`time_adjustment_*`）；最后 3 个字节不写（after_untouched）。
+pub const SYSTEM_TIME_ADJUSTMENT_INFORMATION: u32 = 28;
+pub fn system_time_adjustment() -> Answer {
+    Answer { size: 12, fields: vec![(0, TICK, 4), (4, TICK, 4), (8, 1, 1)], need_when_wrong: true }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -221,5 +324,51 @@ mod tests {
         assert_eq!(machine(10).affinity(), 0x3ff);
         assert_eq!(machine(64).affinity(), u64::MAX);
         assert_eq!(machine(100).affinity(), u64::MAX);
+    }
+
+    fn laid_out(answer: &Answer, size: usize) -> Vec<u8> {
+        let mut buffer = vec![0xa5; size];
+        answer.lay_out(&mut buffer);
+        buffer
+    }
+
+    /// 照 q_info.h 的 vm_counters：工作集在 0x20、峰值在 0x18，后面没写；长的多一格
+    #[test]
+    fn vm_counters_lay_out_like_process_memory_counters() {
+        let usage =
+            Usage { reserved: 0x5000, reserved_peak: 0x6000, resident: 0x3000, resident_peak: 0x4000, faults: 7 };
+        let short = laid_out(&process_vm_counters(usage, 0x58), 0x70);
+        let word = |b: &[u8], at: usize| u64::from_le_bytes(b[at..at + 8].try_into().unwrap());
+        assert_eq!(
+            (word(&short, 0), word(&short, 8), word(&short, 0x18), word(&short, 0x20)),
+            (0x6000, 0x5000, 0x4000, 0x3000)
+        );
+        assert_eq!(&short[0x10..0x18], &[7, 0, 0, 0, 0xa5, 0xa5, 0xa5, 0xa5]);
+        assert!(short[0x58..].iter().all(|&b| b == 0xa5));
+        let long = laid_out(&process_vm_counters(usage, 0x60), 0x70);
+        assert_eq!((process_vm_counters(usage, 0x60).size, word(&long, 0x58)), (0x60, 0x3000));
+        assert!(long[0x60..].iter().all(|&b| b == 0xa5));
+    }
+
+    /// 给少了只写前面那些字节，跨在边上的那格只写一半
+    #[test]
+    fn truncated_answers_stop_at_the_length() {
+        let memory = Memory { available: 0x100, committed: 0x200, limit: 0x300 };
+        let full = system_performance_information(memory);
+        assert_eq!(full.size, PERFORMANCE);
+        let whole = laid_out(&full, PERFORMANCE + 8);
+        assert_eq!(&whole[0x2c..0x3c], &[0, 1, 0, 0, 0, 2, 0, 0, 0, 3, 0, 0, 0, 2, 0, 0]);
+        assert!(whole[..0x2c].iter().all(|&b| b == 0) && whole[PERFORMANCE..].iter().all(|&b| b == 0xa5));
+        let cut = system_performance_information(memory).truncate(0x2e);
+        assert_eq!(cut.size, 0x2e);
+        let part = laid_out(&cut, 0x40);
+        assert_eq!(&part[0x2c..0x30], &[0, 1, 0xa5, 0xa5]);
+        assert!(part[0x2e..].iter().all(|&b| b == 0xa5));
+    }
+
+    #[test]
+    fn time_adjustment_leaves_the_padding() {
+        let b = laid_out(&system_time_adjustment(), 16);
+        assert_eq!(&b[..12], &[0x5a, 0x62, 0x02, 0, 0x5a, 0x62, 0x02, 0, 1, 0xa5, 0xa5, 0xa5]);
     }
 }

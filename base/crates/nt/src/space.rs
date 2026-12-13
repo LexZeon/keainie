@@ -898,6 +898,11 @@ impl<P: Pages> Space<P> {
         Ok((range, old))
     }
 
+    /// 程序占下的地址一共多大（申请的、映射的、底座放好的都算）：查进程内存计数的虚拟大小（ADR 0199）。
+    pub fn reserved(&self) -> u64 {
+        self.lock().iter().map(|(start, region)| region.end - start).sum()
+    }
+
     /// `NtQueryVirtualMemory` 的 MemoryBasicInformation：从 `at` 那一页起，状态一样的有多长。
     pub fn query(&self, at: u64) -> Result<Information, Status> {
         if at > HIGHEST {

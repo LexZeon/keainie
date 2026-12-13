@@ -143,6 +143,38 @@ static void q_process_info(void)
         st("NtQueryInformationProcess/affinity_mask_no_query_access", pNtQueryInformationProcess(h, 21, buf, sizeof(void *), NULL));
         pNtClose(h);
     }
+
+    /* 内存计数（第 3 类，ADR 0199）：kernel32 的 GlobalMemoryStatusEx 用它（Wine 的 kernelbase）。文档「NtQueryInformationProcess」没写，
+     * 结构照 Wine 的 include/winternl.h：VM_COUNTERS 是 10 个 SIZE_T 加一个 ULONG（PageFaultCount，第三格），VM_COUNTERS_EX 再加 PrivateUsage。
+     * 64 位 0x58、0x60，32 位 0x2c、0x30。数和机器有关，只问长度、写没写、几个数的关系 */
+    {
+        BYTE vm[256]; SIZE_T *z = (SIZE_T *)vm; ULONG plain = 11 * sizeof(SIZE_T), ex = 12 * sizeof(SIZE_T), i;
+        static const char *names[4] = { "NtQueryInformationProcess/vm_counters_zero", "NtQueryInformationProcess/vm_counters_short",
+                                        "NtQueryInformationProcess/vm_counters_between", "NtQueryInformationProcess/vm_counters_long" };
+        info_fill(vm, sizeof(vm));
+        need = 0x99; s = pNtQueryInformationProcess(CUR, 3, vm, plain, &need);
+        /* 工作集（第 5 格）不是 0、不比峰值（第 4 格）大；虚拟大小（第 2 格）不比峰值（第 1 格）大；后面没写 */
+        SAY("NtQueryInformationProcess/vm_counters", "%08lX need=%lx working_set_ok=%d virtual_ok=%d after_untouched=%d", CODE(s), (unsigned long)need,
+            z[4] != 0 && z[4] <= z[3], z[1] <= z[0], info_untouched(vm + plain, 8));
+        info_fill(vm, sizeof(vm));
+        need = 0x99; s = pNtQueryInformationProcess(CUR, 3, vm, ex, &need);
+        SAY("NtQueryInformationProcess/vm_counters_ex", "%08lX need=%lx private_written=%d after_untouched=%d", CODE(s), (unsigned long)need,
+            !info_untouched(vm + plain, sizeof(SIZE_T)), info_untouched(vm + ex, 8));
+        /* 0、少一个字节、比短的多 4 个、比长的多 8 个 */
+        for (i = 0; i < 4; i++)
+        {
+            ULONG len = i == 0 ? 0 : i == 1 ? plain - 1 : i == 2 ? plain + 4 : ex + 8;
+            info_fill(vm, sizeof(vm));
+            need = 0x99; s = pNtQueryInformationProcess(CUR, 3, vm, len, &need);
+            SAY(names[i], "%08lX need=%lx written=%d", CODE(s), (unsigned long)need, !info_untouched(vm, sizeof(vm)));
+        }
+        h = weaker_handle(CUR, PROCESS_QUERY_LIMITED_INFORMATION);
+        st("NtQueryInformationProcess/vm_counters_limited_access", pNtQueryInformationProcess(h, 3, vm, plain, NULL));
+        pNtClose(h);
+        h = weaker_handle(CUR, PROCESS_TERMINATE);
+        st("NtQueryInformationProcess/vm_counters_no_query_access", pNtQueryInformationProcess(h, 3, vm, plain, NULL));
+        pNtClose(h);
+    }
 }
 
 /* 处理器信息（第 1 类）：文档「NtQuerySystemInformation」里没有这一类，kernel32 的 GetSystemInfo 拿它填架构、级别、修订号
@@ -180,6 +212,74 @@ static void q_system_cpu(const ULONG_PTR *facts)
         facts[10] == (model << 8 | (signature & 0xf)));
 }
 
+/* 性能信息（第 2 类）和时钟调整（第 28 类），ADR 0199：kernel32 的 GlobalMemoryStatusEx、GetSystemTimeAdjustment 用它们（Wine 的 kernelbase）。
+ * 文档「NtQuerySystemInformation」说第 2 类是不公开的结构，第 28 类没写；字段的位置照 Wine 的 include/winternl.h：
+ * 第 2 类 AvailablePages 在 0x2c、TotalCommittedPages 在 0x30、TotalCommitLimit 在 0x34；第 28 类是调整量、间隔两个 ULONG 加一个 BOOLEAN（关没关）。
+ * 数和机器有关，只问长度、写没写、几个数的关系。第 0 类（再查一次）第 4 字节是时钟间隔、第 0xc 字节是物理内存页数（basic_layout 的答案） */
+static void q_system_more(void)
+{
+    static BYTE perf[2048];
+    BYTE adj[32]; ULONG basic[16], need, size, phys, tick; NTS s;
+    static const ULONG adj_lengths[4] = { 0, 11, 13, 16 };
+    static const char *adj_names[4] = { "NtQuerySystemInformation/time_adjustment_0", "NtQuerySystemInformation/time_adjustment_11",
+                                        "NtQuerySystemInformation/time_adjustment_13", "NtQuerySystemInformation/time_adjustment_16" };
+    ULONG i;
+
+    for (i = 0; i < 16; i++) basic[i] = 0;
+    pNtQuerySystemInformation(0, basic, sizeof(void *) == 8 ? 64 : 44, NULL);
+    tick = basic[1]; phys = basic[3];
+    info_fill(perf, sizeof(perf));
+    need = 0x99; s = pNtQuerySystemInformation(2, perf, 0, &need);
+    SAY("NtQuerySystemInformation/performance_zero", "%08lX need=%lx", CODE(s), (unsigned long)need);
+    /* 不说要多大就照 Wine 的结构（0x138） */
+    size = need > 0x100 && need <= sizeof(perf) - 16 ? need : 0x138;
+    info_fill(perf, sizeof(perf));
+    need = 0x99; s = pNtQuerySystemInformation(2, perf, size, &need);
+    {
+        ULONG avail = *(ULONG *)(perf + 0x2c), committed = *(ULONG *)(perf + 0x30), limit = *(ULONG *)(perf + 0x34);
+        SAY("NtQuerySystemInformation/performance", "%08lX need=%lx avail_ok=%d commit_ok=%d after_untouched=%d", CODE(s), (unsigned long)need,
+            avail != 0 && avail <= phys, committed != 0 && committed <= limit, info_untouched(perf + size, 16));
+    }
+    info_fill(perf, sizeof(perf));
+    need = 0x99; s = pNtQuerySystemInformation(2, perf, size - 1, &need);
+    SAY("NtQuerySystemInformation/performance_short", "%08lX need=%lx written=%d", CODE(s), (unsigned long)need, !info_untouched(perf, sizeof(perf)));
+    info_fill(perf, sizeof(perf));
+    need = 0x99; s = pNtQuerySystemInformation(2, perf, size + 8, &need);
+    SAY("NtQuerySystemInformation/performance_long", "%08lX need=%lx after_untouched=%d", CODE(s), (unsigned long)need, info_untouched(perf + size, 8));
+
+    /* 给得比要的少也答成功（performance_short）：最少要多少。实际要多大和整个结构一样大的写 full（各版本不一样大） */
+    {
+        static const ULONG lengths[9] = { 1, 4, 0x2c, 0x30, 0x38, 0x100, 0x137, 0x138, 0x157 };
+        char text[200], *at = text; ULONG full = size, j;
+        for (j = 0; j < 9; j++)
+        {
+            const char *hex = "0123456789abcdef"; ULONG v, k; char digits[12]; int n = 0;
+            need = 0x99; s = pNtQuerySystemInformation(2, perf, lengths[j], &need);
+            if (j) *at++ = ' ';
+            for (v = lengths[j]; v || !n; v >>= 4) digits[n++] = hex[v & 0xf];
+            while (n) *at++ = digits[--n];
+            *at++ = ':'; *at++ = CODE(s) ? 'x' : 'o'; *at++ = '/';
+            if (need == full) { *at++ = 'f'; *at++ = 'u'; *at++ = 'l'; *at++ = 'l'; }
+            else for (v = need, k = 0; v || !k; v >>= 4, k++) digits[n++] = hex[v & 0xf];
+            while (n) *at++ = digits[--n];
+        }
+        *at = 0;
+        SAY("NtQuerySystemInformation/performance_lengths", "%s", text);
+    }
+
+    info_fill(adj, sizeof(adj));
+    need = 0x99; s = pNtQuerySystemInformation(28, adj, 12, &need);
+    /* 调整量、关没关看机器（GitHub 的机器在同步时间：调整量和间隔不一样、没关），只问关没关是不是 0 或 1 */
+    SAY("NtQuerySystemInformation/time_adjustment", "%08lX need=%lx increment_is_tick=%d disabled_is_bool=%d after_untouched=%d",
+        CODE(s), (unsigned long)need, *(ULONG *)(adj + 4) == tick, adj[8] <= 1, info_untouched(adj + 9, 3));
+    for (i = 0; i < 4; i++)
+    {
+        info_fill(adj, sizeof(adj));
+        need = 0x99; s = pNtQuerySystemInformation(28, adj, adj_lengths[i], &need);
+        SAY(adj_names[i], "%08lX need=%lx written=%d", CODE(s), (unsigned long)need, !info_untouched(adj, sizeof(adj)));
+    }
+}
+
 /* 文档「NtQuerySystemInformation」：SystemBasicInformation 是 0，SYSTEM_BASIC_INFORMATION 是 24 字节保留、4 个指针保留，然后是处理器个数 */
 static void q_system_info(void)
 {
@@ -207,6 +307,7 @@ static void q_system_info(void)
     st("NtQuerySystemInformation/basic_null_need", pNtQuerySystemInformation(0, buf, size, NULL));
     st("NtQuerySystemInformation/bad_class", pNtQuerySystemInformation(0x7fff, buf, 64, &need));
     q_system_cpu(facts);
+    q_system_more();
 }
 
 /* 文档「NtQuerySystemTime」「GetSystemTimeAsFileTime」：从 1601 年起的 100 纳秒数 */

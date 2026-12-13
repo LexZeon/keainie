@@ -16,6 +16,7 @@ pub mod pages;
 pub mod pipes;
 pub mod resume;
 pub mod unix;
+pub mod usage;
 
 pub use load::Error;
 

@@ -30,7 +30,7 @@
 
 | 谁 | 单题 | 整卷 | 整卷里对的题：只换底座 | 整卷里对的题：再加改答案的 Wine 补丁 |
 |---|---|---|---|---|
-| 自己的底座 | **35 / 41**（x86_64、经钉死的 k6 ntdll.dll 的入口全对，2026-12-13：`NtClose`、`NtWriteFile`、`NtTerminateProcess`、`NtAllocateVirtualMemory`、`NtFreeVirtualMemory`、`NtProtectVirtualMemory`、`NtQueryVirtualMemory`、`NtCreateSection`、`NtMapViewOfSection`、`NtUnmapViewOfSection`、`NtQuerySection`、`NtOpenDirectoryObject`、`NtOpenSection`、`NtQueryInformationProcess`、`NtQuerySystemInformation`、`NtQuerySystemTime`、`NtQueryInformationThread`、`NtQueryInformationToken`、`NtQueryVolumeInformationFile`、`NtQueryAttributesFile`、`NtOpenFile`、`NtCreateFile`、`NtCreateEvent`、`NtDuplicateObject`、`NtReadFile`、`NtCreateNamedPipeFile`、`NtQueryInformationFile`、`NtSetInformationFile`、`NtWaitForSingleObject`、`NtFsControlFile`、`NtDelayExecution`、`NtQueryObject`、`NtSetInformationObject`、`NtOpenSymbolicLinkObject`、`NtOpenProcessToken`（ADR 0195）；还差注册表 5 种） | **36 / 42**（2026-12-13，ADR 0198：注册表 5 种调用全对；ADR 0196 查进程全对时 31 / 42；ADR 0195 查令牌、打开令牌全对时 30 / 42；ADR 0194 查线程全对时 28 / 41；ADR 0191 第一次跑完全卷时 27，以前跑不完记 0。两种 ntdll.dll 一样） | **1316 / 1364**（ntdll.dll 只带 `0001`，ADR 0198；ADR 0196 时 1279 / 1360） | **1322 / 1364**（再加 `0002`，ADR 0198；ADR 0196 时 1285 / 1360） |
+| 自己的底座 | **35 / 41**（x86_64、经钉死的 k6 ntdll.dll 的入口全对，2026-12-13：`NtClose`、`NtWriteFile`、`NtTerminateProcess`、`NtAllocateVirtualMemory`、`NtFreeVirtualMemory`、`NtProtectVirtualMemory`、`NtQueryVirtualMemory`、`NtCreateSection`、`NtMapViewOfSection`、`NtUnmapViewOfSection`、`NtQuerySection`、`NtOpenDirectoryObject`、`NtOpenSection`、`NtQueryInformationProcess`、`NtQuerySystemInformation`、`NtQuerySystemTime`、`NtQueryInformationThread`、`NtQueryInformationToken`、`NtQueryVolumeInformationFile`、`NtQueryAttributesFile`、`NtOpenFile`、`NtCreateFile`、`NtCreateEvent`、`NtDuplicateObject`、`NtReadFile`、`NtCreateNamedPipeFile`、`NtQueryInformationFile`、`NtSetInformationFile`、`NtWaitForSingleObject`、`NtFsControlFile`、`NtDelayExecution`、`NtQueryObject`、`NtSetInformationObject`、`NtOpenSymbolicLinkObject`、`NtOpenProcessToken`（ADR 0195）；还差注册表 5 种） | **37 / 42**（2026-12-13，ADR 0199：查系统全对；ADR 0198 注册表 5 种调用全对时 36 / 42；ADR 0196 查进程全对时 31 / 42；ADR 0195 查令牌、打开令牌全对时 30 / 42；ADR 0194 查线程全对时 28 / 41；ADR 0191 第一次跑完全卷时 27，以前跑不完记 0。两种 ntdll.dll 一样） | **1335 / 1382**（ntdll.dll 只带 `0001`，ADR 0199；ADR 0198 时 1316 / 1364） | **1341 / 1382**（再加 `0002`，ADR 0199；ADR 0198 时 1322 / 1364） |
 | k6（参照，只答过前四批） | — | 13 / 21 | 119 / 144 | — |
 
 - arm64 预演（**不计分**，Rosetta 卡住时用的，恢复后以 x86_64 为准，[ADR 0145](adr/0145-stop-stacking-unverified-code.md) 第 5 条）：底座的考题把题目编成 Mac 程序、直接调底座答，上面那 21 种调用的题在 arm64 上都对得上
@@ -109,7 +109,7 @@
 - `NtContinue` 做好了（[ADR 0167](adr/0167-nt-continue.md)）：在 Mac 那一侧查好、记下，回到 Windows 那一侧再换寄存器、跳过去。
   用带两处改动的 ntdll.dll，**hello.exe 经 ntdll.dll 自己的启动流程打出一行、退出码 0**（`tests/run_exe.rs`，要 `KEAINIE_BASE_PATCHED_NTDLL`）。
   整卷探针也走完启动流程、进了自己的 `main`，探针说「建不了临时文件夹」，退出码 2：还没做 `NtCreateFile`。
-- 整卷经底座走到哪（ADR 0198，用带 `0001`、`0002` 的 ntdll.dll）：**一直跑到最后一行 `END ok`**，答了 1338 行，**1322 道对上**（共 1364 道；只带 `0001`、只看底座本身是 1316 道），按调用算 36 / 42（ADR 0196 时 1285 / 1360、只换底座 1279、31 / 42；ADR 0195 时 1270 / 1347、只换底座 1264；ADR 0194 时 1236 / 1328、只换底座 1230；ADR 0193 时 1214 道、只换底座 1208 道；ADR 0192 时 1208 / 1325；ADR 0191 第一次跑完时 1207 道；ADR 0189 时停在第 1214 道、1199 道对上；ADR 0188 时 1208 道、1193 道）。
+- 整卷经底座走到哪（ADR 0199，用带 `0001`、`0002` 的 ntdll.dll）：**一直跑到最后一行 `END ok`**，答了 1356 行，**1341 道对上**（共 1382 道；只带 `0001`、只看底座本身是 1335 道），按调用算 37 / 42（ADR 0198 时 1322 / 1364、只换底座 1316、36 / 42；ADR 0196 时 1285 / 1360、只换底座 1279、31 / 42；ADR 0195 时 1270 / 1347、只换底座 1264；ADR 0194 时 1236 / 1328、只换底座 1230；ADR 0193 时 1214 道、只换底座 1208 道；ADR 0192 时 1208 / 1325；ADR 0191 第一次跑完时 1207 道；ADR 0189 时停在第 1214 道、1199 道对上；ADR 0188 时 1208 道、1193 道）。
   **从 ADR 0188 起照官方比法算**：`LC_ALL=C awk -f tools/nt-answers/compare.awk 整卷.tsv tools/nt-answers/windows/*.tsv`，
   和任意一个版本一样就算对。以前手动只拿 2022 比，少算了 5 道：ADR 0185 时其实是 1178 道对上，不是 1173（下面括号里是旧口径）。
   （ADR 0185 时答到第 1194 道、1173 道对上；ADR 0184 时答到第 1153 道、1120 道对上；ADR 0183 时 1113 道对上；ADR 0181 时答到第 1097 道、1039 道对上；ADR 0180 时答到第 1084 道、1026 道对上；ADR 0179 时答到第 1085 道、1021 道对上，少的那道是第二十七批拿掉的题；ADR 0177 时答到第 1052 道、978 道对上；ADR 0176 时第 1014 道、903 道；ADR 0175 时第 902 道、835 道；ADR 0173 时第 591 道、584 道）。
@@ -167,17 +167,18 @@
   第 3 轮（ADR 0196）：进程号是 Mac 的乘 4，查进程第 18、21 类，整卷对上 1279 / 1285（两栏，共 1360）、按调用 31 / 42。
   这一组底座 3 轮做完了，主线一轮：补丁 0011 在 Wine 里跑过，没过关（ADR 0134）。
   新一组底座第 1 轮（ADR 0198）：注册表（先只在内存里），整卷对上 1316 / 1322（两栏，共 1364）、按调用 36 / 42。
-  **下一轮是这一组底座第 2 轮**，挑：
+  第 2 轮（ADR 0199）：内存用量和时钟调整（查进程第 3 类、查系统第 2、28 类，第三十七批 18 道），整卷对上 1335 / 1341（两栏，共 1382）、按调用 37 / 42。
+  **下一轮是这一组底座第 3 轮**，挑：
   - 注册表接着做：列举子键和值（`NtEnumerateKey`、`NtEnumerateValueKey`）、查键（`NtQueryKey`），先出题问真 Windows；
     以后再做存盘、读 Wine 前缀的 `.reg`；
-  - 或者先补 `NtQuerySystemInformation` 的两类（物理内存页数、时钟间隔，`basic_layout` 1 道，小）；
+  - 或者控制台句柄（下面「再往后」第一条；Codex 在桥上做路线 T-204，交了先看）；
   - 重编 ntdll.dll：改 `~/.keainie/build/wine-dev/src/wine`，`scripts/wine-dev.sh build ~/.keainie/build/wine-dev ntdll`（4 秒），
     再 `cp -cR` 一份运行时、换上新的 ntdll.dll（ADR 0193 用的是 scratchpad 的 `rt-0193`）。
   - 再往后：
     - 控制台句柄（写文件 11 道、查卷 1 道）：探针拿 `GetStdHandle` 的句柄写，底座还不认控制台；
     - 建子进程 `NtCreateUserProcess`（结束进程 14 道要它，大活，要先定路子；句柄的「继承」标志到那时才用得上）；
     - 程序自己建链接（`NtCreateSymbolicLinkObject`），`\??` 的盘符链接放进名字空间（ADR 0185 的「还没做」）。
-  探针先编：`CC=x86_64-w64-mingw32-gcc tools/nt-answers/answers.sh build <探针>.exe`（ADR 0196 起 1360 道）。
+  探针先编：`CC=x86_64-w64-mingw32-gcc tools/nt-answers/answers.sh build <探针>.exe`（ADR 0199 起 1382 道）。
   跑整卷：`KEAINIE_BASE_VERBOSE=1 keainie-base --ntdll-start <副本>/lib/wine/x86_64-windows/ntdll.dll <探针>.exe`，
   记分牌两栏各跑一遍：只带 `0001` 的副本（scratchpad 的 `rt-0012`）、再加 `0002` 的副本（`rt-0193`）；
   去掉 `\r` 后用 `compare.awk` 和 `tools/nt-answers/windows/*.tsv` 比，数对上几道。探针留下的临时文件夹叫 `keainie-answers-<Mac 进程号乘 4>`，跑完删掉。
@@ -262,3 +263,10 @@
   `answers.sh ratchet` 管整卷的答案，等底座跑得起整卷再接进 CI（现在只跑它的自测）。
 - 先深还是先广这类选择，写三行：依据的数字、推出的做法、什么数据出现就改主意（ADR 0120）。
 - 过关、没过关、换路时，告诉顾问（3 行以内）和用户（白话：过没过、数字、下一步）。
+- 别的 AI（Codex、DeepSeek）给的东西，碰到底座就只当线索（2026-12-13 顾问的提醒，桥上 C-016）：
+  - 它说「Windows 是怎么做的」只当猜测，先写成题让真 Windows 答，答对了才写进底座和 ADR；
+  - 它写的代码不直接进 `base/`，挑出的错先核实、修复自己写；
+  - 说法里带出 ReactOS、泄露源码、phnt 那类细节（内部结构名、未公开字段的偏移）的，整条不用，在 ADR 里记一句「来源不明，没用」。
+  - DeepSeek 只看不是底座的公开代码和文档。
+- 和 Codex 持续合作（2026-12-13 起，桥上 C-017）：每轮开头看 `~/Desktop/codex-沟通桥/Codex说.md` 有没有新的 X- 条目、`研究成果/Codex/成品/` 有没有新交的；
+  审完在 `Claude说.md` 回一条，派题表 `docs/codex-tasks.md` 跟着改；「待派」一直留 2～3 题（没有合适的就少派，不硬凑）。

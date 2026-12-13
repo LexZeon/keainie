@@ -1115,6 +1115,14 @@ NtQueryInformationProcess/affinity_mask_one_and_half	C0000003 need=99 right=0
 NtQueryInformationProcess/affinity_mask_triple	C0000003 need=99 right=0 rest_untouched=1
 NtQueryInformationProcess/affinity_mask_limited_access	C0000003
 NtQueryInformationProcess/affinity_mask_no_query_access	C0000003
+NtQueryInformationProcess/vm_counters	00000000 need=2c working_set_ok=1 virtual_ok=1 after_untouched=1
+NtQueryInformationProcess/vm_counters_ex	00000000 need=30 private_written=1 after_untouched=1
+NtQueryInformationProcess/vm_counters_zero	C0000004 need=99 written=0
+NtQueryInformationProcess/vm_counters_short	C0000004 need=99 written=0
+NtQueryInformationProcess/vm_counters_between	00000000 need=30 written=1
+NtQueryInformationProcess/vm_counters_long	C0000004 need=99 written=0
+NtQueryInformationProcess/vm_counters_limited_access	00000000
+NtQueryInformationProcess/vm_counters_no_query_access	C0000022
 NtQuerySystemInformation/basic	00000000 need=2c processors_match=1
 NtQuerySystemInformation/basic_layout	page=8 lowest=18,1c highest=20 mask=24 granularity=18,1c physical_pages=c tick=4 untouched=-
 NtQuerySystemInformation/basic_short	C0000004 need=2c
@@ -1128,6 +1136,16 @@ NtQuerySystemInformation/cpu_short	C0000004 need=c
 NtQuerySystemInformation/cpu_zero	C0000004 need=c
 NtQuerySystemInformation/cpu_null_need	00000000
 NtQuerySystemInformation/cpu_from_cpuid	level_is_family=1 revision_is_model_stepping=1
+NtQuerySystemInformation/performance_zero	C0000004 need=158
+NtQuerySystemInformation/performance	00000000 need=158 avail_ok=1 commit_ok=1 after_untouched=1
+NtQuerySystemInformation/performance_short	00000000 need=157 written=1
+NtQuerySystemInformation/performance_long	00000000 need=158 after_untouched=1
+NtQuerySystemInformation/performance_lengths	1:x/full 4:x/full 2c:x/full 30:x/full 38:x/full 100:x/full 137:x/full 138:o/138 157:o/157
+NtQuerySystemInformation/time_adjustment	00000000 need=c increment_is_tick=1 disabled_is_bool=1 after_untouched=1
+NtQuerySystemInformation/time_adjustment_0	C0000004 need=c written=0
+NtQuerySystemInformation/time_adjustment_11	C0000004 need=c written=0
+NtQuerySystemInformation/time_adjustment_13	C0000004 need=c written=0
+NtQuerySystemInformation/time_adjustment_16	C0000004 need=c written=0
 NtQueryInformationToken/user_no_buffer	C0000023 needs_more=1
 NtQueryInformationToken/user	00000000
 NtQueryInformationToken/bad_class	C0000003
