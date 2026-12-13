@@ -160,6 +160,8 @@ pub fn run_in_ntdll(ntdll: &Path, exe: &Path, mut start: Start) -> Result<Infall
     let mut process = Process::in_table(Arc::clone(&calls).by_number(ntdll.system_calls()?), Arc::clone(&calls) as _)?;
     let unix_calls = Arc::clone(&calls);
     process.set_unix_calls(move |handle, code, args| unix_calls.unix_call(handle, code, args));
+    // 程序自己的代码出错时交给它的异常从这里进（ADR 0175）
+    process.set_exception_dispatcher(export("KiUserExceptionDispatcher")?);
     calls.set_peb(process.peb() as u64);
     process.set_start(&start, module.base() as *const u8, (image.stack_reserve, image.stack_commit))?;
 

@@ -183,23 +183,35 @@ thread_local! {
     static GUARD: Cell<bool> = const { Cell::new(false) };
 }
 
-/// 补好了，或者值得再试一次。
-fn helped(pc: u64, at: u64, write: bool) -> bool {
+/// 碰不许碰的内存以后怎么办
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Help {
+    /// 补好了，或者值得再试一次
+    Again,
+    /// 碰的是别处的保护页，保护已经去掉了：底座自己碰的算不行，程序的代码碰的要交给程序（ADR 0141、0175）
+    Guard,
+    /// 不行
+    No,
+}
+
+/// 摆异常记录以前，栈的保护页先去掉（ADR 0175）：`at` 是保护页、保护去掉了，答 true。
+#[cfg(target_arch = "x86_64")]
+pub(crate) fn unguard(at: u64) -> bool {
+    // 安全：存进去以后就不释放
+    unsafe { HELPER.load(Ordering::Acquire).as_ref() }.is_some_and(|helper| helper(at, true) == Fault::Guard)
+}
+
+fn helped(pc: u64, at: u64, write: bool) -> Help {
     thread_local!(static LAST: Cell<(u64, u64, u32)> = const { Cell::new((0, 0, 0)) });
     // 安全：存进去以后就不释放
-    let Some(helper) = (unsafe { HELPER.load(Ordering::Acquire).as_ref() }) else { return false };
+    let Some(helper) = (unsafe { HELPER.load(Ordering::Acquire).as_ref() }) else { return Help::No };
     // grow：碰到的是不是正在执行 Windows 代码的这条线程自己的栈，是的话往下长一页（ADR 0143、0144）
     let help = |grow: &dyn Fn(u64) -> bool| {
         let tries = match helper(at, write) {
-            Fault::Wrong => return false,
+            Fault::Wrong => return Help::No,
             // 保护已经去掉了。线程自己的栈：往下长一页，接着执行，程序收不到异常（start_stack_grow）
             Fault::Guard if grow(at) => 0,
-            // 别处的。底座自己碰的：算不行，记下是保护页，各个调用照真 Windows 回答（guard_touch_by_*，ADR 0141）；
-            // 程序的代码碰的：要把 STATUS_GUARD_PAGE_VIOLATION 交给程序，还不会，照旧算错
-            Fault::Guard => {
-                GUARD.set(true);
-                return false;
-            }
+            Fault::Guard => return Help::Guard,
             Fault::Fixed => 0,
             Fault::Writable => match LAST.get() {
                 (last_pc, last_at, tries) if (last_pc, last_at) == (pc, at) => tries + 1,
@@ -207,7 +219,11 @@ fn helped(pc: u64, at: u64, write: bool) -> bool {
             },
         };
         LAST.set((pc, at, tries));
-        tries < MOST_TRIES
+        if tries < MOST_TRIES {
+            Help::Again
+        } else {
+            Help::No
+        }
     };
     // Windows 代码出的错，要先换回 Mac 这一侧，才能用 Mac 的系统函数
     #[cfg(target_arch = "x86_64")]
@@ -226,16 +242,29 @@ extern "C" fn on_fault(signal: c_int, info: *mut libc::siginfo_t, context: *mut 
             (&mut machine.__ss.__pc, machine.__es.__esr >> 27 == 0b10010 && machine.__es.__esr & 0x40 != 0);
         #[cfg(target_arch = "x86_64")]
         let (at, write) = (&mut machine.__ss.__rip, machine.__es.__err & 2 != 0);
-        if helped(*at, (*info).si_addr as u64, write) {
+        let address = (*info).si_addr as u64;
+        let (pc, help) = (*at, helped(*at, address, write));
+        if help == Help::Again {
             return;
         }
         let failed = keainie_base_failed as *const () as u64;
         if (keainie_base_guarded as *const () as u64..failed).contains(at) {
+            // 底座自己碰的：算不行，记下是不是保护页，各个调用照真 Windows 回答（guard_touch_by_*，ADR 0141）
+            GUARD.set(help == Help::Guard);
             *at = failed;
             return;
         }
+        // 程序的代码碰了别处的保护页：把 STATUS_GUARD_PAGE_VIOLATION 交给程序，两个参数是读 0、写 1、执行 8 和碰的地址
+        // （文档「Creating Guard Pages」、答案 guard_touch_*；错误码的第 1 位是写、第 4 位是取指令，Intel 手册卷 3「Page-Fault Exception」）
+        #[cfg(target_arch = "x86_64")]
+        if help == Help::Guard {
+            let kind = (machine.__es.__err >> 1) as u64 & 9;
+            if crate::thread::deliver_exception(machine, base_nt::Status::GUARD_PAGE_VIOLATION, &[kind, address]) {
+                return;
+            }
+        }
         // 不是这里的：交给先来的。没有先来的就恢复默认，返回后同一句再错一次，照常崩溃
-        say_where(*at, (*info).si_addr as u64, write);
+        say_where(pc, address, write);
         let which = usize::from(signal == libc::SIGBUS);
         match BEFORE.get().map(|b| b[which]) {
             Some(b) if b.sa_sigaction != libc::SIG_DFL && b.sa_sigaction != libc::SIG_IGN => {

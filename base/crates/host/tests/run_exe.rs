@@ -171,3 +171,81 @@ fn through_a_patched_ntdlls_own_start_a_tiny_exe_runs_to_the_end() {
     assert_eq!((code, out.as_str()), (Some(0), LINE), "{err}");
     assert!(!err.contains("NtContinue"), "{err}");
 }
+
+/// 程序自己碰保护页（ADR 0175）：收到 STATUS_GUARD_PAGE_VIOLATION，两个参数（读 0、写 1，碰的地址），保护去掉、只报一次，
+/// 处理函数说接着执行，那一次读写照样完成。照真 Windows 的答案 `NtProtectVirtualMemory/guard_touch_read`、`guard_touch_write`。
+const GUARD_TOUCH: &str = r#"
+#include <windows.h>
+#include <stdio.h>
+static volatile LONG hits; static ULONG_PTR kind, at; static DWORD params;
+static LONG CALLBACK on_guard(EXCEPTION_POINTERS *e)
+{
+    EXCEPTION_RECORD *r = e->ExceptionRecord;
+    if (r->ExceptionCode != 0x80000001) return EXCEPTION_CONTINUE_SEARCH;
+    hits++; params = r->NumberParameters; kind = r->ExceptionInformation[0]; at = r->ExceptionInformation[1];
+    return EXCEPTION_CONTINUE_EXECUTION;
+}
+static volatile char *guarded(void)
+{
+    char *p = VirtualAlloc(NULL, 0x2000, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE); DWORD old;
+    VirtualProtect(p + 0x1000, 0x1000, PAGE_READWRITE | PAGE_GUARD, &old);
+    hits = 0; kind = 99; at = 0; params = 0;
+    return p + 0x1000;
+}
+static DWORD now(volatile char *g)
+{
+    MEMORY_BASIC_INFORMATION m;
+    return VirtualQuery((void *)g, &m, sizeof(m)) ? m.Protect : 0;
+}
+/* 栈顶挪到离 StackLimit 只剩 0x100 字节再碰：摆异常记录要先把栈往下长（真 Windows 交异常时也在这个栈上摆） */
+static void deep(void)
+{
+    NT_TIB *tib = (NT_TIB *)NtCurrentTeb();
+    volatile char *g = guarded(), *pad; char here; ULONG_PTR before = (ULONG_PTR)tib->StackLimit;
+    pad = __builtin_alloca((char *)&here - (char *)tib->StackLimit - 0x100);
+    pad[0] = 1;
+    g[0x10] = 7;
+    printf("deep hits=%ld kind=%lu moved=%d value=%d\n", hits, (unsigned long)kind, (ULONG_PTR)tib->StackLimit < before, g[0x10]);
+}
+int main(void)
+{
+    volatile char *g; char c; LONG first;
+    AddVectoredExceptionHandler(1, on_guard);
+    g = guarded();
+    c = g[0x10]; first = hits; c += g[0x20];
+    printf("read hits=%ld params=%lu kind=%lu at_ok=%d now=%lx again=%ld value=%d\n", first, params, (unsigned long)kind,
+           at == (ULONG_PTR)(g + 0x10), now(g), hits - first, c);
+    g = guarded();
+    g[0x10] = 7; first = hits; g[0x11] = 8;
+    printf("write hits=%ld params=%lu kind=%lu at_ok=%d now=%lx again=%ld value=%d\n", first, params, (unsigned long)kind,
+           at == (ULONG_PTR)(g + 0x10), now(g), hits - first, g[0x10] + g[0x11]);
+    deep();
+    return 0;
+}
+"#;
+
+#[test]
+#[ignore = "要带了 base/wine-patches 里两处改动的 ntdll.dll，KEAINIE_BASE_PATCHED_NTDLL 指着它（ADR 0167）"]
+fn through_a_patched_ntdll_the_program_gets_its_guard_page_exceptions() {
+    let Some(ntdll) = std::env::var_os("KEAINIE_BASE_PATCHED_NTDLL") else {
+        eprintln!("跳过：没给 KEAINIE_BASE_PATCHED_NTDLL");
+        return;
+    };
+    let mut command = Command::new(env!("CARGO_BIN_EXE_keainie-base"));
+    command.arg("--ntdll-start").arg(ntdll).arg(exe("guard-touch", GUARD_TOUCH, &[]));
+    command.stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped());
+    let mut child = command.spawn().unwrap();
+    let started = std::time::Instant::now();
+    while child.try_wait().unwrap().is_none() {
+        if started.elapsed() > std::time::Duration::from_secs(30) {
+            child.kill().unwrap();
+            panic!("卡住了");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    let (code, out, err) = seen(child.wait_with_output().unwrap());
+    let want = "read hits=1 params=2 kind=0 at_ok=1 now=4 again=0 value=0\r\n\
+                write hits=1 params=2 kind=1 at_ok=1 now=4 again=0 value=15\r\n\
+                deep hits=1 kind=1 moved=1 value=7\r\n";
+    assert_eq!((code, out.as_str()), (Some(0), want), "{err}");
+}

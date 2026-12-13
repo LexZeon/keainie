@@ -216,6 +216,10 @@ pub struct Process {
     on_call: Box<dyn Fn(u32, Arguments) -> u32 + Send + Sync>,
     /// 回答 ntdll.dll 的 unix 调用（ADR 0162）：库的句柄、编号、参数块的地址。没有的话都是没做
     on_unix_call: Option<UnixCall>,
+    /// 把异常交给程序时从这里接着执行（ntdll.dll 的 `KiUserExceptionDispatcher`，ADR 0175）。0 是不交
+    exception_dispatcher: u64,
+    /// 在 Rosetta 里：信号现场里的 MXCSR 不对，要用信号处理里读到的（见 [`deliver_exception`]）
+    translated: bool,
 }
 
 type UnixCall = Box<dyn Fn(u64, u32, u64) -> u32 + Send + Sync>;
@@ -236,7 +240,13 @@ impl Process {
         blocks: Arc<dyn Blocks>,
     ) -> Result<Process, Error> {
         low::prepare()?;
-        Ok(Process { blocks: ProcessBlocks::new(blocks, BLOCK_SIZE)?, on_call: Box::new(on_call), on_unix_call: None })
+        Ok(Process {
+            blocks: ProcessBlocks::new(blocks, BLOCK_SIZE)?,
+            on_call: Box::new(on_call),
+            on_unix_call: None,
+            exception_dispatcher: 0,
+            translated: false,
+        })
     }
 
     /// 备好主程序启动时要看的东西。`&mut`：还没有线程的时候才能叫。`stack` 是 exe 文件头里栈的预留和提交大小。
@@ -252,6 +262,43 @@ impl Process {
     pub fn set_unix_calls(&mut self, on_unix_call: impl Fn(u64, u32, u64) -> u32 + Send + Sync + 'static) {
         self.on_unix_call = Some(Box::new(on_unix_call));
     }
+
+    /// 程序自己的代码出错时，把异常交给 `dispatcher`（ntdll.dll 的 `KiUserExceptionDispatcher`，ADR 0175）。
+    /// 不设就不交，出错照旧结束进程。`&mut`：还没有线程的时候才能设。
+    pub fn set_exception_dispatcher(&mut self, dispatcher: u64) {
+        self.exception_dispatcher = dispatcher;
+        self.translated = translated();
+    }
+}
+
+/// 是不是在 Rosetta 里跑：`sysctl.proc_translated` 是 1（苹果的文档「About the Rosetta translation environment」）
+fn translated() -> bool {
+    let (mut value, mut size) = (0i32, size_of::<i32>());
+    // 安全：按文档给一个 int 和它的大小
+    let ok = unsafe {
+        libc::sysctlbyname(
+            c"sysctl.proc_translated".as_ptr(),
+            (&raw mut value).cast(),
+            &mut size,
+            std::ptr::null_mut(),
+            0,
+        )
+    };
+    ok == 0 && value == 1
+}
+
+/// 程序自己的代码出了错（比如碰了别处的保护页），把异常交给它（ADR 0175）：照 Wine 的 unix 侧，在出错线程自己的栈上、
+/// 出错时的栈顶以下摆好寄存器现场和记录（[`base_nt::exception::frame`]），信号返回以后从 `KiUserExceptionDispatcher` 接着执行。
+/// 处理函数说接着执行，ntdll.dll 用 `NtContinue` 照改过的现场回去（ADR 0167）。
+///
+/// 交不了的（不在 Windows 那一侧、没设入口、栈不是这条线程自己的、栈长不出来）返回 false，照旧当错误。
+/// 在信号里执行：只写这条线程自己的栈，不申请内存。
+pub(crate) fn deliver_exception(machine: &mut libc::__darwin_mcontext64, code: Status, information: &[u64]) -> bool {
+    // CrossOver 的 Wine 源码（save_context 里的 CW Hack 24256）注明：Rosetta 里信号现场的 MXCSR 不对，信号处理里读到的才对
+    let mut here = 0u32;
+    // 安全：只把 MXCSR 存进自己的一格
+    unsafe { asm!("stmxcsr [{}]", in(reg) &raw mut here, options(nostack, preserves_flags)) };
+    on_mac_side(|thread| thread.is_some_and(|thread| thread.deliver(machine, code, information, here)))
 }
 
 /// Mac 自己的内存，按 64 KB 对齐，不在内存表里
@@ -357,6 +404,73 @@ impl<'p> Thread<'p> {
         // 安全：自己的 TEB，按 8 字节对齐
         unsafe { self.teb.base().add(STACK_LIMIT).cast::<u64>().write(limit) };
         true
+    }
+
+    fn deliver(
+        &self,
+        machine: &mut libc::__darwin_mcontext64,
+        code: Status,
+        information: &[u64],
+        mxcsr_here: u32,
+    ) -> bool {
+        use base_nt::exception::{frame, frame_at, EFLAGS_CLEARED, FRAME_SIZE};
+        let dispatcher = self.process.exception_dispatcher;
+        let ss = &machine.__ss;
+        let at = frame_at(ss.__rsp);
+        if dispatcher == 0 || !self.room_on_stack(at, ss.__rsp) {
+            return false;
+        }
+        // 信号现场的浮点部分从第 8 个字节起就是 fxsave 的 512 字节（x87 控制字、MXCSR、st0～7、xmm0～15，Wine 也照抄）
+        let mut flt_save = [0u8; 512];
+        // 安全：__fs 至少有 8 + 512 字节（__darwin_x86_float_state64）
+        unsafe {
+            std::ptr::copy_nonoverlapping((&raw const machine.__fs).cast::<u8>().add(8), flt_save.as_mut_ptr(), 512)
+        };
+        let mxcsr = if self.process.translated {
+            mxcsr_here
+        } else {
+            u32::from_le_bytes(flt_save[0x18..0x1c].try_into().unwrap())
+        };
+        let integer = [
+            ss.__rax, ss.__rcx, ss.__rdx, ss.__rbx, ss.__rsp, ss.__rbp, ss.__rsi, ss.__rdi, ss.__r8, ss.__r9, ss.__r10,
+            ss.__r11, ss.__r12, ss.__r13, ss.__r14, ss.__r15,
+        ];
+        let now = context::Machine {
+            integer,
+            rip: ss.__rip,
+            eflags: ss.__rflags as u32,
+            mxcsr,
+            flt_save,
+            segments: Segments { cs: ss.__cs as u16, ..segments() },
+        };
+        let frame = frame(&context::at_exception(&now), code, information);
+        // 安全：room_on_stack 查过，这一段在这条线程自己的栈里、已经提交了
+        unsafe { std::ptr::copy_nonoverlapping(frame.as_ptr(), at as *mut u8, FRAME_SIZE) };
+        let ss = &mut machine.__ss;
+        ss.__rip = dispatcher;
+        ss.__rsp = at;
+        ss.__rflags &= !EFLAGS_CLEARED;
+        true
+    }
+
+    /// 从 `at` 到 `rsp` 能不能放：要在这条线程自己的栈里；比 StackLimit 低的，照栈往下长的规矩一页一页长出来
+    /// （真 Windows 摆记录时碰到保护页也是这样长，ADR 0141）。长不出来（到底了、不是照规矩摆的栈）答不能放。
+    fn room_on_stack(&self, at: u64, rsp: u64) -> bool {
+        let (bottom, top) = (self.stack.bottom() as u64, self.stack.top() as u64);
+        if !(bottom..top).contains(&rsp) || at < bottom {
+            return false;
+        }
+        loop {
+            // 安全：自己的 TEB，按 8 字节对齐
+            let limit = unsafe { self.teb.base().add(STACK_LIMIT).cast::<u64>().read() };
+            if at >= limit {
+                return true;
+            }
+            let guard = limit - base_nt::space::PAGE;
+            if !crate::memory::unguard(guard) || !self.grow_stack(guard) {
+                return false;
+            }
+        }
     }
 
     /// 现在是不是在 Windows 这一侧。
