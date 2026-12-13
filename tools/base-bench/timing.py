@@ -7,6 +7,7 @@
 - 超时就杀掉这个程序（只杀这里开的这一个），这一次记无效。
 - 输出写进每次单独的文件，不接管道（Wine 第一次跑会起后台服务，它们拿着管道不放，ADR 0204）。
 - 辅助命令（wineserver -k、-w 这些）各有自己的时限，出错不往外抛，记下来。
+- 不算的那次不进中位数，但每一边都写「失败几次 / 共几次」（tally）。
 
 python3 -I timing.py --self-test 自查。
 """
@@ -95,6 +96,11 @@ def compile_bench(source, exe):
     )
 
 
+def tally(runs):
+    """「失败几次 / 共几次」：哪边更容易卡死、超时，本身要比，不能只看中位数（顾问，ADR 0207）"""
+    return f"失败 {sum(r.problem is not None for r in runs)} / 共 {len(runs)}"
+
+
 def valid(runs, label, notes):
     """挑出有效的，无效的记进 notes（不进中位数）"""
     good = [r for r in runs if r.problem is None]
@@ -121,9 +127,13 @@ def self_test():
         # 3. 要 END 时没有 END 的不算，有的算
         assert timed(["/bin/echo", "x"], out, want_end=True).problem == "输出里没有 END"
         assert timed(["/usr/bin/printf", "a\\tb\\nEND\\tok\\n"], out, want_end=True).problem is None
-        # 4. 超时的杀掉、不算
+        # 4. 超时的杀掉、不算；次数里看得到
         run = timed(["/bin/sleep", "30"], out, limit=0.3)
         assert run.took is None and run.problem.startswith("超过"), run.problem
+        ok = timed(["/usr/bin/true"], out)
+        notes = []
+        assert tally([run, ok, ok]) == "失败 1 / 共 3"
+        assert len(valid([run, ok], "样本", notes)) == 1 and notes == ["样本：1 次不算（" + run.problem + "）"]
         # 5. 辅助命令开不了、超时、退出码不对都只返回一句话
         assert "开不了" in helper([str(pathlib.Path(folder) / "没有这个程序")])
         assert "超过" in helper(["/bin/sleep", "30"], limit=0.3)

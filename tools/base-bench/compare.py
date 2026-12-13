@@ -48,6 +48,8 @@ def main():
             raw[side].append(run(side, f"启动-{side}-{r + 1}", "start"))
     calls = {side: {} for side in sides}
     starts = {side: [] for side in sides}
+    full_tally = {side: timing.tally(full[side]) for side in sides}
+    start_tally = {side: timing.tally(raw[side]) for side in sides}
     for side in sides:
         for result in timing.valid(full[side], f"{side}整套", notes):
             for line in result.text.splitlines():
@@ -70,6 +72,8 @@ def main():
     a, b = starts["改以前"], starts["改以后"]
     ratio = f"{statistics.median(b) / statistics.median(a):.2f}" if a and b else "-"
     lines.append(f"冷启动到退出（毫秒）\t{cell(a)}\t{cell(b)}\t{ratio}")
+    lines.append(f"整套跑的次数\t{full_tally['改以前']}\t{full_tally['改以后']}\t-")
+    lines.append(f"冷启动的次数\t{start_tally['改以前']}\t{start_tally['改以后']}\t-")
     lines += [f"# 不算的：{note}" for note in notes]
     (out / "summary.tsv").write_text("\n".join(lines) + "\n")
     print("\n".join(lines))

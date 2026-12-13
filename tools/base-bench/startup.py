@@ -70,8 +70,8 @@ def main():
     lines = [f"# {rounds} 轮，{time.strftime('%Y-%m-%d %H:%M')}，{timing.interpreter()}，中位数（最小～最大）"]
     for (kind, side), results in raw.items():
         ms = [result.took * 1000 for result in timing.valid(results, f"{kind}、{side}", notes)]
-        lines.append(f"{kind}\t{side}\t{statistics.median(ms):.0f} 毫秒（{min(ms):.0f}～{max(ms):.0f}）" if ms
-                     else f"{kind}\t{side}\t没有有效的")
+        times = f"{statistics.median(ms):.0f} 毫秒（{min(ms):.0f}～{max(ms):.0f}）" if ms else "没有有效的"
+        lines.append(f"{kind}\t{side}\t{times}\t{timing.tally(results)}")
     lines += [f"# 不算的：{note}" for note in notes]
     (out / "summary.tsv").write_text("\n".join(lines) + "\n")
     print("\n".join(lines))

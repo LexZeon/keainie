@@ -65,6 +65,8 @@ def main():
     server = subprocess.Popen(wineserver + ["-p"], env=wine_env, stdin=subprocess.DEVNULL)
     calls = {side: {} for side in sides}
     starts = {"底座": [], "Wine（wineserver 在跑）": [], "Wine（wineserver 没在跑）": []}
+    full_tally = {}
+    start_tally = {}
     try:
         time.sleep(1)
         # 先各跑一次热身（Rosetta 翻译缓存、文件缓存），不算
@@ -77,6 +79,7 @@ def main():
             for side in order:
                 full[side].append(run(side, f"{side}-{r + 1}"))
         for side in sides:
+            full_tally[side] = timing.tally(full[side])
             for result in timing.valid(full[side], f"{side}整套", notes):
                 for line in result.text.splitlines():
                     parts = line.split("\t")
@@ -96,6 +99,7 @@ def main():
             raw["Wine（wineserver 没在跑）"].append(run("Wine", f"启动-Wine冷-{r + 1}", "start"))
             stop()
         for name, results in raw.items():
+            start_tally[name] = timing.tally(results)
             starts[name] = [result.took for result in timing.valid(results, name, notes)]
     finally:
         stop()
@@ -126,10 +130,12 @@ def main():
                 cells.append("量不了" if values else "没跑")
         ratio = f"{medians[1] / medians[0]:.2f}" if None not in medians else "-"
         lines.append(f"{name}\t" + "\t".join(cells) + f"\t{ratio}")
-    lines.append("冷启动到退出\t毫秒\t\t")
+    lines.append("整套跑的次数\t" + "\t".join(full_tally.get(side, "没跑") for side in sides) + "\t")
+    lines.append("冷启动到退出\t毫秒\t次数\t")
     for name, values in starts.items():
         ms = [v * 1000 for v in values]
-        lines.append(f"{name}\t{statistics.median(ms):.0f}（{min(ms):.0f}～{max(ms):.0f}）\t\t" if ms else f"{name}\t没有有效的\t\t")
+        times = f"{statistics.median(ms):.0f}（{min(ms):.0f}～{max(ms):.0f}）" if ms else "没有有效的"
+        lines.append(f"{name}\t{times}\t{start_tally.get(name, '没跑')}\t")
     lines += [f"# 不算的：{note}" for note in notes]
     (out / "summary.tsv").write_text("\n".join(lines) + "\n")
     print("\n".join(lines))
