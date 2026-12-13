@@ -194,3 +194,4 @@
 | [0188](0188-whole-probe-past-terminate.md) | 整卷开不了子进程时跳过结束进程那组（原来拿到 NULL，把出题程序自己结束了），`NtFsControlFile` 15 道全对；整卷照官方比法（和任意一个版本一样就算对）算分，旧的 1173 改正为 1178，现在 1193 | 已采用 |
 | [0189](0189-access-violations-to-the-program.md) | 程序读写坏地址、跳进不能执行的页，底座把访问违例 C0000005 交给程序（和保护页同一条路，读 0、写 1、执行 8 加地址）；详细模式里照旧说一句在哪。整卷答到 1214 道、对上 1199 道，停在除以零（SIGFPE） | 已采用 |
 | [0190](0190-dlss-to-metalfx-preview.md) | DLSS 转 MetalFX 的两个 dll（DXMT 自己的 nvapi64.dll、nvngx.dll）进了 D3D12 测试版，开关默认关：关着和没装一样，开着报成 NVIDIA；bgfx 离屏帧率 D3D11 开着慢 0.4%（程序自己每帧多问一次 nvapi），D3D12 快 3～5%（原因没找到），画面一样。DLSS 本身等有程序再测 | 已采用 |
+| [0191](0191-traps-to-the-program.md) | 除以零、断点、坏指令、特权指令，底座也交给程序（SIGFPE、SIGTRAP、SIGILL，hlt 这类是陷阱号 13 的 SIGSEGV；Rosetta 把读控制寄存器报成坏指令，也认成特权指令）；标准答案第三十二批 3 道。整卷第一次经底座跑完，记分牌「整卷」0 → 27 / 41，对上 1207 / 1325 | 已采用 |

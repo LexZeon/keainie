@@ -305,3 +305,55 @@ fn through_a_patched_ntdll_the_program_gets_its_access_violations() {
                 execute hits=1 code=c0000005 params=2 kind=8 at_ok=1 pc_ok=1\r\n";
     assert_eq!((code, out.as_str()), (Some(0), want), "{err}");
 }
+
+/// 除以零、断点、坏指令、特权指令（ADR 0191）：出错的那句用汇编里的标号取地址，处理函数跳到下一句接着执行
+const TRAPS: &str = r#"
+#include <windows.h>
+#include <stdio.h>
+static volatile LONG hits; static volatile DWORD code, params; static volatile ULONG_PTR info0, insn, next, address, pc;
+static LONG CALLBACK on_trap(EXCEPTION_POINTERS *e)
+{
+    EXCEPTION_RECORD *r = e->ExceptionRecord;
+    if (!next || hits) return EXCEPTION_CONTINUE_SEARCH;
+    hits++; code = r->ExceptionCode; params = r->NumberParameters; info0 = params ? r->ExceptionInformation[0] : 99;
+    address = (ULONG_PTR)r->ExceptionAddress; pc = e->ContextRecord->Rip;
+    e->ContextRecord->Rip = next; next = 0;
+    return EXCEPTION_CONTINUE_EXECUTION;
+}
+/* 出错前 ecx=0、edx=0、eax=5，再执行 before */
+#define TRAP(name, before, text) do { \
+    hits = 0; code = 0; params = 0; info0 = 0; address = 0; pc = 0; \
+    __asm__ volatile("lea 1f(%%rip), %%rax\n\tmov %%rax, %0\n\tlea 2f(%%rip), %%rax\n\tmov %%rax, %1\n\t" \
+                     "xor %%ecx, %%ecx\n\txor %%edx, %%edx\n\tmov $5, %%eax\n\t" before "1:\t" text "\n2:\n" \
+                     : "=m"(insn), "=m"(next) : : "rax", "rcx", "rdx", "memory"); \
+    printf("%s hits=%ld code=%lx params=%lu info0=%lu address_ok=%d pc_ok=%d\n", name, hits, code, params, \
+           (unsigned long)info0, address == insn, pc == insn); \
+} while (0)
+int main(void)
+{
+    setvbuf(stdout, NULL, _IONBF, 0);
+    AddVectoredExceptionHandler(1, on_trap);
+    TRAP("divide", "", "divl %%ecx");
+    TRAP("breakpoint", "", "int3");
+    TRAP("illegal", "", "ud2");
+    TRAP("hlt", "", "hlt");
+    TRAP("control", "", ".byte 0x0f, 0x20, 0xc0");
+    TRAP("msr", "", ".byte 0x0f, 0x32");
+    return 0;
+}
+"#;
+
+#[test]
+#[ignore = "要带了 base/wine-patches 里两处改动的 ntdll.dll，KEAINIE_BASE_PATCHED_NTDLL 指着它（ADR 0167）"]
+fn through_a_patched_ntdll_the_program_gets_its_traps() {
+    let Some((code, out, err)) = through_patched_ntdll("traps", TRAPS) else { return };
+    // 照标准答案（exception/divide_by_zero、breakpoint、illegal_instruction、privileged_*）：断点带一个参数 0，
+    // 别的都不带；出错的地址和接着执行的地址都指着出错的那句，断点也是
+    let want = "divide hits=1 code=c0000094 params=0 info0=99 address_ok=1 pc_ok=1\r\n\
+                breakpoint hits=1 code=80000003 params=1 info0=0 address_ok=1 pc_ok=1\r\n\
+                illegal hits=1 code=c000001d params=0 info0=99 address_ok=1 pc_ok=1\r\n\
+                hlt hits=1 code=c0000096 params=0 info0=99 address_ok=1 pc_ok=1\r\n\
+                control hits=1 code=c0000096 params=0 info0=99 address_ok=1 pc_ok=1\r\n\
+                msr hits=1 code=c0000096 params=0 info0=99 address_ok=1 pc_ok=1\r\n";
+    assert_eq!((code, out.as_str()), (Some(0), want), "{err}");
+}

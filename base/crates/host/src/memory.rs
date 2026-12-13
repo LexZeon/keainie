@@ -119,9 +119,12 @@ extern "C" {
     fn keainie_base_failed();
 }
 
-/// 坏地址在 macOS 上有两种信号：没有这块内存、有但不许这样碰
+/// 坏地址在 macOS 上有两种信号：没有这块内存、有但不许这样碰。x86_64 上程序的代码还会除以零、碰到坏指令和断点（ADR 0191）
+#[cfg(target_arch = "x86_64")]
+const SIGNALS: [c_int; 5] = [libc::SIGSEGV, libc::SIGBUS, libc::SIGFPE, libc::SIGILL, libc::SIGTRAP];
+#[cfg(not(target_arch = "x86_64"))]
 const SIGNALS: [c_int; 2] = [libc::SIGSEGV, libc::SIGBUS];
-static BEFORE: OnceLock<[libc::sigaction; 2]> = OnceLock::new();
+static BEFORE: OnceLock<[libc::sigaction; SIGNALS.len()]> = OnceLock::new();
 
 /// 程序给的地址，底座按原值碰。
 #[derive(Debug, Clone, Copy)]
@@ -236,6 +239,15 @@ extern "C" fn on_fault(signal: c_int, info: *mut libc::siginfo_t, context: *mut 
     // 安全：带 SA_SIGINFO 时，第三个参数就是出错线程的 ucontext_t，改了它，返回时就从新的地方接着跑
     unsafe {
         let machine = &mut *(*context.cast::<libc::ucontext_t>()).uc_mcontext;
+        #[cfg(target_arch = "x86_64")]
+        match trap(signal, &*info, machine) {
+            Some(true) => return,
+            Some(false) => return pass_on(signal, info, context, machine.__ss.__rip),
+            None if signal != libc::SIGSEGV && signal != libc::SIGBUS => {
+                return pass_on(signal, info, context, machine.__ss.__rip)
+            }
+            None => {}
+        }
         // 是不是写：arm64 看 ESR 的 WnR 位（Arm 架构手册，数据异常的第 6 位），x86_64 看错误码的第 1 位（Intel 手册卷 3「Page-Fault Exception」）
         #[cfg(target_arch = "aarch64")]
         let (at, write) =
@@ -273,9 +285,19 @@ extern "C" fn on_fault(signal: c_int, info: *mut libc::siginfo_t, context: *mut 
                 return;
             }
         }
-        // 不是这里的：交给先来的。没有先来的就恢复默认，返回后同一句再错一次，照常崩溃
         say_where(pc, address, write, "底座处理不了");
-        let which = usize::from(signal == libc::SIGBUS);
+        pass_on(signal, info, context, pc);
+    }
+}
+
+/// 不是这里的：交给先来的。没有先来的就恢复默认，返回后同一句再错一次，照常崩溃
+fn pass_on(signal: c_int, info: *mut libc::siginfo_t, context: *mut c_void, pc: u64) {
+    if signal != libc::SIGSEGV && signal != libc::SIGBUS {
+        say_trap(pc, signal);
+    }
+    let which = SIGNALS.iter().position(|&s| s == signal).unwrap_or(0);
+    // 安全：先来的是装在这几个信号上的处理函数，照它装的样子叫；参数原样转过去
+    unsafe {
         match BEFORE.get().map(|b| b[which]) {
             Some(b) if b.sa_sigaction != libc::SIG_DFL && b.sa_sigaction != libc::SIG_IGN => {
                 if b.sa_flags & libc::SA_SIGINFO != 0 {
@@ -289,14 +311,71 @@ extern "C" fn on_fault(signal: c_int, info: *mut libc::siginfo_t, context: *mut 
             }
             _ => {
                 libc::signal(signal, libc::SIG_DFL);
+                // 断点停下时指令指针已经越过了 int3，返回后不会再停一次：自己再发一次，返回后照默认结束
+                if signal == libc::SIGTRAP {
+                    libc::raise(signal);
+                }
             }
         }
     }
 }
 
+/// 除以零、断点、坏指令、特权指令（ADR 0191）：交给程序答 Some(true)，交不了 Some(false)，不是这几种 None。
+///
+/// 哪种信号对哪个状态码照标准答案（`exception/divide_by_zero`、`breakpoint`、`illegal_instruction`、`privileged_*`），
+/// Rosetta 里给什么信号、陷阱号（Intel 手册卷 3「Exception and Interrupt Reference」的向量号）是实测的：
+/// 除以零 SIGFPE（FPE_INTDIV），ud2 SIGILL（6），int3 SIGTRAP（3，指令指针已经越过它），hlt、rdmsr 这类 SIGSEGV（13，错误码 0）。
+/// 对应关系也和 Wine 的 `dlls/ntdll/unix/signal_x86_64.c` 一样（LGPL，只看了对应关系）。
+#[cfg(target_arch = "x86_64")]
+fn trap(signal: c_int, info: &libc::siginfo_t, machine: &mut libc::__darwin_mcontext64) -> Option<bool> {
+    use base_nt::Status;
+    const BREAKPOINT: u16 = 3;
+    const GENERAL_PROTECTION: u16 = 13;
+    // libc 这个版本没有它：macOS 的 <sys/signal.h> 里整数除以零是 7
+    const FPE_INTDIV: c_int = 7;
+    let rip = machine.__ss.__rip;
+    // 安全：出这几种错时 CPU 已经取到了这条指令，它的字节都读得到；privileged 只读到这条指令里的字节
+    let privileged = || base_nt::exception::privileged(|i| unsafe { *((rip + i as u64) as *const u8) });
+    // back：断点停下时指令指针越过了 int3，交给程序以前退回去，出错的地址和接着执行的地址都指着它（答案 address=0 pc=0）
+    let (code, information, back): (Status, &[u64], u64) = match (signal, machine.__es.__trapno) {
+        (libc::SIGFPE, _) if info.si_code == FPE_INTDIV => (Status::INTEGER_DIVIDE_BY_ZERO, &[], 0),
+        (libc::SIGILL, _) if privileged() => (Status::PRIVILEGED_INSTRUCTION, &[], 0),
+        (libc::SIGILL, _) => (Status::ILLEGAL_INSTRUCTION, &[], 0),
+        // 断点带一个参数 0（答案 params=1 info0=0）
+        (libc::SIGTRAP, BREAKPOINT) => (Status::BREAKPOINT, &[0], 1),
+        (libc::SIGSEGV, GENERAL_PROTECTION) if machine.__es.__err == 0 && privileged() => {
+            (Status::PRIVILEGED_INSTRUCTION, &[], 0)
+        }
+        _ => return None,
+    };
+    machine.__ss.__rip = rip - back;
+    if crate::thread::deliver_exception(machine, code, information) {
+        return Some(true);
+    }
+    machine.__ss.__rip = rip;
+    Some(false)
+}
+
+/// 交不了的除以零、坏指令、断点：在终端说一句在哪条指令，和 [`say_where`] 一样不申请内存
+fn say_trap(at: u64, signal: c_int) {
+    let what = match signal {
+        libc::SIGFPE => "算术出错（SIGFPE）",
+        libc::SIGILL => "碰到坏指令（SIGILL）",
+        libc::SIGTRAP => "停在断点（SIGTRAP）",
+        _ => "出错",
+    };
+    say(format_args!("底座：程序在 {at:#x} {what}，底座处理不了\n"));
+}
+
 /// 底座处理不了的坏地址（`then` 说接下来怎样）：先在终端说一句在哪条指令、碰了哪个地址，不用调试器也知道崩在哪。
 /// 交给先来的处理程序以后多半就崩了（Rust 自己的那个只认它的栈溢出）。在信号里，所以不申请内存，直接 `write` 到 2 号。
 fn say_where(at: u64, address: u64, write: bool, then: &str) {
+    let what = if write { "写" } else { "读或执行" };
+    say(format_args!("底座：程序在 {at:#x} {what} {address:#x} 时出错，{then}\n"));
+}
+
+/// 在信号里往终端写一行：不申请内存，排在自己栈上直接 `write` 到 2 号
+fn say(text: std::fmt::Arguments) {
     struct Line {
         bytes: [u8; 160],
         len: usize,
@@ -310,10 +389,7 @@ fn say_where(at: u64, address: u64, write: bool, then: &str) {
         }
     }
     let mut line = Line { bytes: [0; 160], len: 0 };
-    let what = if write { "写" } else { "读或执行" };
-    if std::fmt::Write::write_fmt(&mut line, format_args!("底座：程序在 {at:#x} {what} {address:#x} 时出错，{then}\n"))
-        .is_ok()
-    {
+    if std::fmt::Write::write_fmt(&mut line, text).is_ok() {
         // 安全：写自己栈上的一段；终端关了就算了
         unsafe { libc::write(2, line.bytes.as_ptr().cast(), line.len) };
     }

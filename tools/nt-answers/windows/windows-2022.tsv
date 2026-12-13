@@ -1304,6 +1304,9 @@ exception/divide_by_zero	hits=1 code=C0000094 flags=0 params=0 info0=63 at_ok=1 
 exception/breakpoint	hits=1 code=80000003 flags=0 params=1 info0=0 at_ok=1 address=0 pc=0
 exception/illegal_instruction	hits=1 code=C000001D flags=0 params=0 info0=63 at_ok=1 address=0 pc=0
 exception/privileged_instruction	hits=1 code=C0000096 flags=0 params=0 info0=63 at_ok=1 address=0 pc=0
+exception/divide_overflow	hits=1 code=C0000095 flags=0 params=0 info0=63 at_ok=1 address=0 pc=0
+exception/privileged_control_register	hits=1 code=C0000096 flags=0 params=0 info0=63 at_ok=1 address=0 pc=0
+exception/privileged_msr	hits=1 code=C0000096 flags=0 params=0 info0=63 at_ok=1 address=0 pc=0
 exception/raise	hits=1 flags=80 params=2 sum=5 nested=0
 exception/raise_too_many	hits=1 params=15 sum=a435c8
 exception/raise_other_flag	hits=1 flags=80

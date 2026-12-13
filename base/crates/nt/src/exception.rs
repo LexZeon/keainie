@@ -56,12 +56,110 @@ pub fn frame(context: &[u8; SIZE], code: Status, information: &[u64]) -> [u8; FR
     frame
 }
 
+/// 这条指令是不是只有 0 级能执行（ADR 0191）。程序执行了，Windows 交 STATUS_PRIVILEGED_INSTRUCTION
+/// （答案 `exception/privileged_*`；文档「EXCEPTION_RECORD structure」：EXCEPTION_PRIV_INSTRUCTION）。
+///
+/// 哪些算：Intel 手册卷 3「Privileged Instructions」列的，加上看 IOPL 的 IN、OUT、INS、OUTS、CLI、STI（程序的 IOPL 是 0，
+/// 一样不许，卷 1「I/O Privilege Level」）。Rosetta 报的不一样：hlt、cli、in、rdmsr 这类是陷阱号 13，读写控制寄存器、
+/// 调试寄存器和 clts 是坏指令（SIGILL），所以两种都要问这里（ADR 0191 的实测）。
+///
+/// `byte(i)` 给指令的第 i 个字节。只读到判断得出为止，读到的都还在这条指令里（前缀、操作码、ModRM）。
+pub fn privileged(byte: impl Fn(usize) -> u8) -> bool {
+    // 指令最长 15 个字节（卷 2「Instruction Format」），前缀再多就不是指令了
+    for i in 0..15 {
+        match byte(i) {
+            // 段、操作数大小、地址大小、lock、rep，和 64 位里的 REX
+            0x26 | 0x2e | 0x36 | 0x3e | 0x64..=0x67 | 0xf0 | 0xf2 | 0xf3 | 0x40..=0x4f => continue,
+            // ins、outs、in、out、hlt、cli、sti
+            0x6c..=0x6f | 0xe4..=0xe7 | 0xec..=0xef | 0xf4 | 0xfa | 0xfb => return true,
+            0x0f => {
+                let op = byte(i + 1);
+                return match op {
+                    // clts、invd、wbinvd、读写控制寄存器和调试寄存器、wrmsr、rdmsr
+                    0x06 | 0x08 | 0x09 | 0x20..=0x23 | 0x30 | 0x32 => true,
+                    // 看 ModRM 的 reg：0F 00 /2 lldt、/3 ltr；0F 01 /6 lmsw，/2 lgdt、/3 lidt、/7 invlpg 只有内存操作数
+                    // （mod 是 3 的那些是别的指令，比如 xgetbv、rdtscp）
+                    0x00 | 0x01 => {
+                        let modrm = byte(i + 2);
+                        let (register_operand, reg) = (modrm >> 6 == 3, (modrm >> 3) & 7);
+                        matches!((op, reg), (0x00, 2 | 3) | (0x01, 6))
+                            || (op == 0x01 && matches!(reg, 2 | 3 | 7) && !register_operand)
+                    }
+                    _ => false,
+                };
+            }
+            _ => return false,
+        }
+    }
+    false
+}
+
 /// 进 `KiUserExceptionDispatcher` 时标志寄存器里要清掉的：单步、方向、对齐检查（Wine 的 `setup_raise_exception`）
 pub const EFLAGS_CLEARED: u64 = 0x100 | 0x400 | 0x4_0000;
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn is_privileged(bytes: &[u8]) -> bool {
+        privileged(|i| bytes[i])
+    }
+
+    #[test]
+    fn privileged_instructions_are_the_ones_only_ring_0_may_run() {
+        // hlt、cli、sti、in、out、ins、outs
+        for bytes in [&[0xf4][..], &[0xfa], &[0xfb], &[0xe4, 0x60], &[0xec], &[0xee], &[0x6c], &[0x6f]] {
+            assert!(is_privileged(bytes), "{bytes:x?}");
+        }
+        // mov cr0, rax；mov rax, dr7；clts；invd；wbinvd；wrmsr；rdmsr
+        for bytes in [
+            &[0x0f, 0x20, 0xc0][..],
+            &[0x0f, 0x23, 0xf8],
+            &[0x0f, 0x06],
+            &[0x0f, 0x08],
+            &[0x0f, 0x09],
+            &[0x0f, 0x30],
+            &[0x0f, 0x32],
+        ] {
+            assert!(is_privileged(bytes), "{bytes:x?}");
+        }
+        // lgdt [rax]、lidt [rax]、invlpg [rax]、lmsw ax、lldt ax、ltr ax
+        for bytes in [
+            &[0x0f, 0x01, 0x10][..],
+            &[0x0f, 0x01, 0x18],
+            &[0x0f, 0x01, 0x38],
+            &[0x0f, 0x01, 0xf0],
+            &[0x0f, 0x00, 0xd0],
+            &[0x0f, 0x00, 0xd8],
+        ] {
+            assert!(is_privileged(bytes), "{bytes:x?}");
+        }
+        // 前缀跳过去再看：REX.W hlt、段前缀加 rep 的 outs、操作数大小加 in
+        for bytes in [&[0x48, 0xf4][..], &[0x2e, 0xf3, 0x6e], &[0x66, 0xed]] {
+            assert!(is_privileged(bytes), "{bytes:x?}");
+        }
+    }
+
+    #[test]
+    fn ordinary_instructions_are_not_privileged() {
+        // ud2、int3、div ecx、nop、xgetbv、rdtscp、sgdt [rax]（只读，程序能执行）、str ax、cpuid、syscall
+        for bytes in [
+            &[0x0f, 0x0b][..],
+            &[0xcc],
+            &[0xf7, 0xf1],
+            &[0x90],
+            &[0x0f, 0x01, 0xd0],
+            &[0x0f, 0x01, 0xf9],
+            &[0x0f, 0x01, 0x00],
+            &[0x0f, 0x00, 0xc8],
+            &[0x0f, 0xa2],
+            &[0x0f, 0x05],
+        ] {
+            assert!(!is_privileged(bytes), "{bytes:x?}");
+        }
+        // 15 个前缀以后还没有操作码：不是指令，不算
+        assert!(!is_privileged(&[0x66; 16]));
+    }
     use crate::context::{at_exception, Machine, Segments};
 
     fn u64_at(bytes: &[u8], at: usize) -> u64 {

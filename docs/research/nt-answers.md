@@ -360,6 +360,11 @@ kernel32 的 `GetHandleInformation`、`SetHandleInformation` 用第 4 类（两�
 - 经链接建东西，中间那段的大小写照程序给的比；和链接同名的事件答 C0000024。
 - 查：给了「实际多长」要放得下目标加结尾的 0，也放 0；没给只要放得下目标、不放 0。放不下答 C0000023，Length 不动，实际多长照写。
 
+第三十二批（运行 49143280585，ADR 0191）：异常那组加 3 道，两台机器、64 位和 32 位答得一样（题共 1325 道）。
+- `exception/divide_overflow`：−2³¹ ÷ −1 商放不下，和除以零一样是 #DE，Windows 答 C0000095（整数溢出），不带参数，地址指着那句 `idiv`。
+- `exception/privileged_control_register`（读 cr0）、`privileged_msr`（rdmsr）：都答 C0000096，和 hlt 一样。
+- 加这几道是因为 Rosetta 报的和真 CPU 不一样：商放不下和除以零是同一个信号；读控制寄存器是坏指令（SIGILL），不是陷阱号 13。
+
 第一次问了 35 道，看答案发现「没给实际多长时刚好放得下」「只要 READ_CONTROL 的句柄」（权限给 0 根本打不开）没问到，补了再问。
 
 ## 服务器偶尔答得不一样

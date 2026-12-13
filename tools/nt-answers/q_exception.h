@@ -71,11 +71,12 @@ static LONG CALLBACK on_exception(EXCEPTION_POINTERS *e)
     return EXCEPTION_CONTINUE_EXECUTION;
 }
 
-/* 每种用一条指令出错。出错前 ebx=0x7e57、edx=0、ecx=参数；接着执行后取 edx，看处理函数改的值进来没有 */
-#define FAULT(text, arg) \
-    __asm__ volatile(MARK SETUP "1:\t" text "\n2:\n\t" TAKE \
+/* 每种用一条指令出错。出错前 ebx=0x7e57、edx=0、ecx=参数，再执行 before；接着执行后取 edx，看处理函数改的值进来没有 */
+#define FAULT_AFTER(before, text, arg) \
+    __asm__ volatile(MARK SETUP before "1:\t" text "\n2:\n\t" TAKE \
                      : "=r"(dx), "=m"(ex_insn), "=m"(ex_next) : "r"(arg) : "eax", "ebx", "ecx", "edx", "memory")
-enum { EX_READ, EX_WRITE, EX_CALL, EX_DIVIDE, EX_BREAK, EX_ILLEGAL, EX_PRIVILEGED };
+#define FAULT(text, arg) FAULT_AFTER("", text, arg)
+enum { EX_READ, EX_WRITE, EX_CALL, EX_DIVIDE, EX_BREAK, EX_ILLEGAL, EX_PRIVILEGED, EX_OVERFLOW, EX_CONTROL, EX_MSR };
 static ULONG_PTR fault(int kind, void *at)
 {
     ULONG_PTR dx = 0;
@@ -88,6 +89,11 @@ static ULONG_PTR fault(int kind, void *at)
     case EX_BREAK: FAULT("int3", at); break;
     case EX_ILLEGAL: FAULT("ud2", at); break;
     case EX_PRIVILEGED: FAULT("hlt", at); break;
+    /* 商放不下：-2^31 除以 -1（Intel 手册卷 2「IDIV」：和除以零一样是 #DE） */
+    case EX_OVERFLOW: FAULT_AFTER("mov $0x80000000, %%eax\n\tmov $-1, %%edx\n\t", "idivl %%ecx", at); break;
+    /* 读控制寄存器 cr0、读 MSR：Intel 手册卷 3「Privileged Instructions」里的，不在 0 级执行就是 #GP(0) */
+    case EX_CONTROL: FAULT(".byte 0x0f, 0x20, 0xc0", at); break;
+    case EX_MSR: FAULT(".byte 0x0f, 0x32", at); break;
     }
     ex_call = 0;
     return dx;
@@ -296,11 +302,15 @@ static void q_exception(void)
     SAY_FAULT("exception/call_no_execute", page, (ULONG_PTR)page);
     SAY("exception/call_no_execute_return", "ret_ok=%d", ex.ret_ok);
     give(page);
-    /* 除以零、断点、坏指令、特权指令：状态码、参数，出错的地址和指令指针各指在哪 */
+    /* 除以零、断点、坏指令、特权指令：状态码、参数，出错的地址和指令指针各指在哪。后三道（ADR 0191）：除法的商放不下，
+     * 另两种特权指令（Rosetta 报的信号和 hlt 不一样） */
     fault(EX_DIVIDE, NULL); SAY_FAULT("exception/divide_by_zero", 0, ex_insn);
     fault(EX_BREAK, NULL); SAY_FAULT("exception/breakpoint", 0, ex_insn);
     fault(EX_ILLEGAL, NULL); SAY_FAULT("exception/illegal_instruction", 0, ex_insn);
     fault(EX_PRIVILEGED, NULL); SAY_FAULT("exception/privileged_instruction", 0, ex_insn);
+    fault(EX_OVERFLOW, (void *)-1); SAY_FAULT("exception/divide_overflow", 0, ex_insn);
+    fault(EX_CONTROL, NULL); SAY_FAULT("exception/privileged_control_register", 0, ex_insn);
+    fault(EX_MSR, NULL); SAY_FAULT("exception/privileged_msr", 0, ex_insn);
     RemoveVectoredExceptionHandler(handler);
 
     /* RaiseException：参数原样带到，处理函数说接着执行就从 RaiseException 返回 */
