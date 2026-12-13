@@ -4,15 +4,17 @@
 用法（python3 -I 跑）：
     compare.py <改以前的 keainie-base> <改以后的 keainie-base> <ntdll.dll> <轮数> <结果文件夹>
 
-和 run.py 一样：每轮先后对调，输出写文件不接管道，冷启动也量（两边都写文件）。
+和 run.py 一样：每轮先后对调，输出写文件不接管道，冷启动也量（两边都写文件）；
+等程序退出、无效的不算都在 timing.py（ADR 0207）。
 """
 import pathlib
 import statistics
-import subprocess
 import sys
 import time
 
 here = pathlib.Path(__file__).resolve().parent
+sys.path.insert(0, str(here))
+import timing  # noqa: E402
 
 
 def main():
@@ -24,39 +26,38 @@ def main():
     out = pathlib.Path(out)
     out.mkdir(parents=True, exist_ok=True)
     exe = out / "bench.exe"
-    subprocess.run(
-        ["x86_64-w64-mingw32-gcc", "-O2", "-Wall", "-Wextra", "-Wno-cast-function-type", "-o", str(exe),
-         str(here / "bench.c"), "-ladvapi32"],
-        check=True,
-    )
+    timing.compile_bench(here / "bench.c", exe)
+    runs = out / "runs"
+    runs.mkdir(exist_ok=True)
+    notes = []
     sides = {"改以前": before, "改以后": after}
 
-    def run(side, *args):
-        text = out / "last-output.txt"
-        with open(text, "wb") as sink:
-            start = time.perf_counter()
-            subprocess.run([sides[side], "--ntdll-start", ntdll, str(exe), *args], stdout=sink,
-                           stderr=subprocess.DEVNULL, cwd=out, timeout=300)
-            took = time.perf_counter() - start
-        return took, text.read_bytes().decode("utf-8", "replace").replace("\r", "")
+    def run(side, label, *args):
+        return timing.timed([sides[side], "--ntdll-start", ntdll, str(exe), *args], runs / f"{label}.txt", cwd=out,
+                            want_end=not args)
 
     for side in sides:
-        run(side, "start")  # 热身
-    calls = {side: {} for side in sides}
-    starts = {side: [] for side in sides}
+        run(side, f"热身-{side}", "start")
+    full = {side: [] for side in sides}
+    raw = {side: [] for side in sides}
     for r in range(rounds):
         order = list(sides) if r % 2 == 0 else list(reversed(sides))
         for side in order:
-            _, text = run(side)
-            (out / f"{side}-{r + 1}.tsv").write_text(text)
-            for line in text.splitlines():
+            full[side].append(run(side, f"{side}-{r + 1}"))
+        for side in order:
+            raw[side].append(run(side, f"启动-{side}-{r + 1}", "start"))
+    calls = {side: {} for side in sides}
+    starts = {side: [] for side in sides}
+    for side in sides:
+        for result in timing.valid(full[side], f"{side}整套", notes):
+            for line in result.text.splitlines():
                 parts = line.split("\t")
                 if len(parts) == 3 and parts[0] != "END" and parts[1] != "-":
                     calls[side].setdefault(parts[0], []).append(float(parts[1]))
-        for side in order:
-            starts[side].append(run(side, "start")[0] * 1000)
+        starts[side] = [result.took * 1000 for result in timing.valid(raw[side], f"{side}启动", notes)]
 
-    lines = [f"# {rounds} 轮，{time.strftime('%Y-%m-%d %H:%M')}，中位数（最小～最大）", "调用\t改以前（纳秒）\t改以后（纳秒）\t以后 ÷ 以前"]
+    lines = [f"# {rounds} 轮，{time.strftime('%Y-%m-%d %H:%M')}，{timing.interpreter()}，中位数（最小～最大）",
+             "调用\t改以前（纳秒）\t改以后（纳秒）\t以后 ÷ 以前"]
 
     def cell(values):
         return f"{statistics.median(values):.0f}（{min(values):.0f}～{max(values):.0f}）" if values else "没有"
@@ -67,7 +68,9 @@ def main():
         ratio = f"{statistics.median(b) / statistics.median(a):.2f}" if a and b else "-"
         lines.append(f"{name}\t{cell(a)}\t{cell(b)}\t{ratio}")
     a, b = starts["改以前"], starts["改以后"]
-    lines.append(f"冷启动到退出（毫秒）\t{cell(a)}\t{cell(b)}\t{statistics.median(b) / statistics.median(a):.2f}")
+    ratio = f"{statistics.median(b) / statistics.median(a):.2f}" if a and b else "-"
+    lines.append(f"冷启动到退出（毫秒）\t{cell(a)}\t{cell(b)}\t{ratio}")
+    lines += [f"# 不算的：{note}" for note in notes]
     (out / "summary.tsv").write_text("\n".join(lines) + "\n")
     print("\n".join(lines))
     return 0

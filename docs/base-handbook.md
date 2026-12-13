@@ -52,21 +52,22 @@
 | k6（参照，只答过前四批） | — | 13 / 21 | 119 / 144 | — |
 
 - **性能**（[ADR 0203](adr/0203-base-performance-column.md)、[0204](adr/0204-performance-counter.md)、[0205](adr/0205-read-the-clock-only-when-needed.md)，2026-12-13 15:01，
-  `tools/base-bench/run.py` 交替 7 轮的中位数，同一台 Mac、同一个 x86_64 程序；只许变好）：
+  `tools/base-bench/run.py` 交替 7 轮的中位数，同一台 Mac、同一个 x86_64 程序；只许变好；2026-12-13 15:18 重量，ADR 0207）：
 
   | 调用 | 底座 | Wine（k7） |
   |---|---|---|
-  | 看时间 `NtQuerySystemTime` | 71 纳秒 | 52 |
-  | 看时间 `NtQueryPerformanceCounter` | 69（ADR 0204 才有） | 65 |
-  | 看时间 `QueryPerformanceCounter`（程序平常用的那一层） | 74 | 65 |
-  | 睡 0 `NtDelayExecution` | **240**（ADR 0205 以前 277） | 247 |
-  | 等一个已经好了的事件 | **60**（ADR 0205 以前 95） | 92 |
-  | 触发事件 `NtSetEvent` | 65 | 54 |
-  | 读注册表值 `NtQueryValueKey` | **500** | 9756 |
-  | 复制再关句柄 | **133** | 16807 |
-  | 冷启动到退出（输出写文件） | 78 毫秒 | 81（wineserver 在跑）、1026（没在跑，用户第一次打开） |
+  | 看时间 `NtQuerySystemTime` | 72 纳秒 | 52 |
+  | 看时间 `NtQueryPerformanceCounter` | 67（ADR 0204 才有） | 65 |
+  | 看时间 `QueryPerformanceCounter`（程序平常用的那一层） | 71 | 65 |
+  | 睡 0 `NtDelayExecution` | **238**（ADR 0205 以前 277） | 245 |
+  | 等一个已经好了的事件 | **59**（ADR 0205 以前 95） | 101 |
+  | 触发事件 `NtSetEvent` | 61 | 52 |
+  | 读注册表值 `NtQueryValueKey` | **491** | 9693 |
+  | 复制再关句柄 | **128** | 15908 |
+  | 冷启动到退出（输出写文件） | **52** 毫秒 | 59（wineserver 在跑）、1005（没在跑，用户第一次打开） |
 
-  ADR 0203 的冷启动（53、60、4586）是输出接管道量的，Wine 那格大半在等管道，不算数（ADR 0203「后来」）。
+  冷启动以前写过 78、81、1026，含 Python 3.9 限时等退出时多睡的 15～35 毫秒；改成线程里阻塞等（`tools/base-bench/timing.py`，ADR 0207）。
+  ADR 0203 的 4586 是接管道时等后台服务放开管道，不算数（ADR 0203「后来」）。
   同一份底座两次量差 ±4%；改了代码，没改到的路也会因为代码挪位置动 4%～11%（ADR 0205「量法学到的」），小于 10% 的变化要拿对照比。
 
 - arm64 预演（**不计分**，Rosetta 卡住时用的，恢复后以 x86_64 为准，[ADR 0145](adr/0145-stop-stacking-unverified-code.md) 第 5 条）：底座的考题把题目编成 Mac 程序、直接调底座答，上面那 21 种调用的题在 arm64 上都对得上
@@ -206,16 +207,17 @@
   第 2 轮（ADR 0199）：内存用量和时钟调整（查进程第 3 类、查系统第 2、28 类，第三十七批 18 道），整卷对上 1335 / 1341（两栏，共 1382）、按调用 37 / 42。
   第 3 轮（ADR 0200）：列举子键、列举值、查键（第三十八批 47 道），整卷对上 1382 / 1388（两栏，共 1429）、按调用 40 / 45。
   这一组底座 3 轮做完了，主线一轮：补丁 0011 v2，7 种有 6 种对，`custom` 第一次组字还不对（ADR 0134「实测：v2」）。
-  这一组底座 3 轮做完了，主线一轮做了 B112（ADR 0206，屏幕锁着）。**下一轮开始新一组底座**：
+  这一组底座 3 轮做完了，主线一轮做了 B112（ADR 0206，屏幕锁着）。新一组底座第 1 轮修了量法（ADR 0207），**下一轮是新一组第 2 轮**：
   - 第 1 轮做完了：量性能（ADR 0203）。要问 wineserver 的底座快 18～134 倍，冷启动 53 毫秒；便宜的调用底座慢 10～43%。
   - 第 2 轮做完了：看时间 `NtQueryPerformanceCounter`（ADR 0204，第三十九批 15 道）：频率 10 MHz，两个指针先查 4 对齐、再查能不能写，
     有一个不行就什么都不写。整卷对上 1397 / 1403（两栏，共 1444）、按调用 41 / 46。
   - 第 3 轮做完了：睡和等只在要「到哪个时刻」时才读钟（ADR 0205）：睡 0 273 → 240 纳秒，等已经好了的事件 96 → 59，比 Wine 的 247、92 都快了。
+  - 主线一轮（屏幕锁着）：B112 Wine 第一次打开的 1 秒花在哪（ADR 0206）。
+  - 新一组第 1 轮：先修量法（ADR 0207，Codex T-214、T-215）：多的 30 毫秒是 Python 等退出时多睡，改成阻塞等；失败的那次不进中位数。
   - **再下一组底座先做**，前后用 `python3 -I tools/base-bench/compare.py <改以前> <改以后> <rt-0012 的 ntdll.dll> 7 <结果文件夹>` 比，变慢就退回：
     1. 量清楚进出底座那一截的固定开销，能省就省（Codex T-212 的「请 Claude 定」第 3 条：宿主直调、查表、完整入口三组对照）；
-       看时间、触发事件还比 Wine 慢 4～20 纳秒；
-  - 冷启动：程序的输出不是管道（写文件、`/dev/null`）时，底座和 Wine 都多 30 毫秒左右，查清楚底座多做了什么（ADR 0204）；
-  - 第四十批要出的题：`image_other_bits` 拆成两道不靠运气的（顾问，ADR 0204「第三十九批」最后一段）；计数器跨页、一半能写；
+       看时间、触发事件还比 Wine 慢 2～20 纳秒；Codex T-217 审同一段代码，两边对照；
+  - 第四十批要出的题：`image_other_bits` 拆成 busy、free 两道（Codex T-216 题稿，C-024 收下）；计数器跨页、一半能写（Codex T-218 写题稿）；
     `QueryPerformanceCounter` 和 `NtQueryPerformanceCounter` 是不是同一个钟（Codex T-213 的 `inside_win32`）；
   - `QueryPerformanceCounter` 不过桥：借来的 ntdll 自己决定要不要往下调，先读 Wine 的接口（对接），共享数据页的格子只当对接或线索（ADR 0201）；
     跑法：`python3 -I tools/base-bench/run.py <keainie-base> <rt-0012 的 ntdll.dll> <k7 的 bin> ~/.keainie/envs/k7probe/prefix 7 <结果文件夹>`；
@@ -260,7 +262,10 @@
   再做 B97 的看画面：两条 D3D12 路（`KEAINIE_DXMT=<测试版>` 和 `--graphics wined3d`）各开几个示例对比。
   B98 的第一步做了（ADR 0190）：DLSS 那两个 dll 跟测试版一起编，开关默认关，`tools/nvext-probe/measure.sh` 量过开关前后。
   锁着时 BACKLOG 往下的 B87、B40、B99 都要用户本人，B19、B18 在等日子或用户选路，就挑 BACKLOG 里比值最高、不用用户也不用看屏幕的一项。
-  2026-12-13 15:10 锁着，做了 B112 的 Wine 那一半（ADR 0206）：`keainie run` 在真 Wine 上几乎不多花；冷启动 1 秒里约 870 毫秒在等 services 挨个起开机服务。
+  2026-12-13 15:10 锁着，做了 B112 的 Wine 那一半（ADR 0206）：`keainie run` 在真 Wine 上多约 9～14 毫秒（ADR 0207 量法改对以后）；冷启动 1 秒里约 870 毫秒在等 services 挨个起开机服务。
+  **下一个主线轮先做 B112 的第 1 条路**（ADR 0206「后来」）：Keainie 起程序前这个前缀没有 wineserver 就先起 `wineserver -p 30`，
+  换运行时、改设置、删环境、退出 Keainie.app 时先 `wineserver -k`（补测试）；量留着时的 CPU 和唤醒次数；开关 0 是不留；README 写一句。
+  屏幕不锁时，再接着做中文候选窗口（下面这段）。
   54-s2h 已经修好（ADR 0186，补丁 d3d12/0002）；改过的测试版在 scratchpad 的 `dxmt-d3d12/dist/rpo`（加了 nvapi、nvngx 的是 `rpo-nv`），
   下次会话就没了，用 `DXMT_FEATURES="d3d12 nvapi nvngx" scripts/build-dxmt.sh` 重编，或手动触发 dxmt.yml。
 - **2026-12-13 11:25 Mac 非正常重启，scratchpad 清空了**（ADR 0198 那轮已照下面重建好；scratchpad 再被清空时照做）：

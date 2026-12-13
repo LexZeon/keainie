@@ -290,3 +290,4 @@
 | 2026-12-13 | 新底座会看时间了（游戏每帧都要用的那种，NtQueryPerformanceCounter）：和真 Windows 的 15 道题答得一样，速度和现在的 Keainie Wine 一样（66 对 65 纳秒）；还更正了上一次的测量：Wine 第一次打开程序约 1 秒，不是 4.6 秒，新底座和 Wine 启动差不多快 | [ADR 0204](docs/adr/0204-performance-counter.md) |
 | 2026-12-13 | 新底座让程序「睡一下」「等一个已经好了的东西」更快了：睡 0 从 273 纳秒到 240，等从 96 到 59，现在都比 Keainie Wine 快（Wine 247、92）；考卷分数没变 | [ADR 0205](docs/adr/0205-read-the-clock-only-when-needed.md) |
 | 2026-12-13 | 查清了 Keainie 第一次打开一个程序为什么要 1 秒：Keainie 自己几乎不花时间，是 Wine 在后台挨个起它的服务（约 0.9 秒），之后再打开只要 0.08 秒；怎么省还在选路子 | [ADR 0206](docs/adr/0206-where-the-first-second-goes.md) |
+| 2026-12-13 | 修好了量启动时间的方法：以前每次多算约 30 毫秒（是量的脚本自己晚发现程序退出），改对后底座启动 52 毫秒、Wine 已在跑时 59、第一次打开 1005；失败的那次不再算进去 | [ADR 0207](docs/adr/0207-measure-the-exit-not-the-poll.md) |
