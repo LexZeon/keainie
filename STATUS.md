@@ -292,3 +292,4 @@
 | 2026-12-13 | 查清了 Keainie 第一次打开一个程序为什么要 1 秒：Keainie 自己几乎不花时间，是 Wine 在后台挨个起它的服务（约 0.9 秒），之后再打开只要 0.08 秒；怎么省还在选路子 | [ADR 0206](docs/adr/0206-where-the-first-second-goes.md) |
 | 2026-12-13 | 修好了量启动时间的方法：以前每次多算约 30 毫秒（是量的脚本自己晚发现程序退出），改对后底座启动 52 毫秒、Wine 已在跑时 59、第一次打开 1005；失败的那次不再算进去 | [ADR 0207](docs/adr/0207-measure-the-exit-not-the-poll.md) |
 | 2026-12-13 | 跑分结果里每一边都写失败了几次、一共跑了几次 | [ADR 0207](docs/adr/0207-measure-the-exit-not-the-poll.md) |
+| 2026-12-13 | 新底座看一次时间从 73 纳秒降到 55 纳秒（Wine 52）：查出大半时间花在换算上，改成直接读系统时钟；考卷分数不变 | [ADR 0208](docs/adr/0208-where-a-cheap-call-spends-its-time.md) |

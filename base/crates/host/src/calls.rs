@@ -1206,8 +1206,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// 文档「NtQuerySystemTime」：1 个参数，放在哪。
     fn query_system_time(&self, a: &Arguments) -> Status {
-        let now = info::system_time(std::time::SystemTime::now());
-        if self.memory.write(a.get(0), &now.to_le_bytes()) {
+        if self.memory.write(a.get(0), &now().to_le_bytes()) {
             Status::SUCCESS
         } else {
             Status::ACCESS_VIOLATION
@@ -1580,9 +1579,15 @@ fn counter() -> u64 {
     now.tv_sec as u64 * 10_000_000 + now.tv_nsec as u64 / 100
 }
 
-/// 现在几点（和 NtQuerySystemTime 一样）。等、睡只在超时是「到哪个时刻」时才要（ADR 0205）。
-fn now() -> u64 {
-    info::system_time(std::time::SystemTime::now())
+/// 现在几点（1601 年起，100 纳秒一格）：NtQuerySystemTime、精确的系统时间、等和睡的「到哪个时刻」（ADR 0205）都用它。
+/// 直接问 CLOCK_REALTIME，不经 SystemTime，换算也不做 128 位除法：在 Rosetta 里一次 43 → 22 纳秒（ADR 0208）
+pub(crate) fn now() -> u64 {
+    let mut now = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+    // 安全：只往自己栈上的 timespec 写；这个时钟在 macOS 上一直有，读不了就照 SystemTime 算
+    if unsafe { libc::clock_gettime(libc::CLOCK_REALTIME, &mut now) } != 0 {
+        return info::system_time(std::time::SystemTime::now());
+    }
+    info::system_time_from_unix(now.tv_sec, now.tv_nsec)
 }
 
 #[cfg(test)]
@@ -1605,5 +1610,56 @@ mod tests {
         let ticks = counter() - c;
         let real = t.elapsed().as_nanos() as u64 * info::PERFORMANCE_FREQUENCY / 1_000_000_000;
         assert!(ticks * 10 >= real * 9 && ticks * 10 <= real * 11, "{ticks} 对 {real}");
+    }
+
+    /// 一次便宜调用在底座里每一小段多少纳秒（ADR 0208）。量的是这台机器，不判对错，平常不跑：
+    /// `cargo test --release --target x86_64-apple-darwin -p base-host --lib per_call_pieces -- --ignored --nocapture`
+    /// （x86_64 要在 Rosetta 里跑，和底座平常一样）。
+    #[test]
+    #[ignore]
+    fn per_call_pieces() {
+        use std::hint::black_box;
+        fn per(name: &str, mut one: impl FnMut()) {
+            const N: u32 = 5_000_000;
+            for _ in 0..N / 10 {
+                one();
+            }
+            let start = std::time::Instant::now();
+            for _ in 0..N {
+                one();
+            }
+            println!("{name}\t{:.1} 纳秒", start.elapsed().as_nanos() as f64 / f64::from(N));
+        }
+        let memory = crate::memory::ProgramMemory::new();
+        let mut out = [0u8; 8];
+        let at = out.as_mut_ptr() as u64;
+        per("空循环", || {
+            black_box(());
+        });
+        per("SystemTime::now", || {
+            black_box(std::time::SystemTime::now());
+        });
+        per("clock_gettime(CLOCK_REALTIME)", || {
+            let mut t = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+            // 安全：t 是自己的
+            unsafe { libc::clock_gettime(libc::CLOCK_REALTIME, &mut t) };
+            black_box(t.tv_sec);
+        });
+        per("info::system_time(SystemTime::now())（ADR 0208 以前看时间的做法）", || {
+            black_box(info::system_time(std::time::SystemTime::now()));
+        });
+        per("now()（ADR 0208 以后看时间的做法）", || {
+            black_box(now());
+        });
+        per("counter()（NtQueryPerformanceCounter 读钟）", || {
+            black_box(counter());
+        });
+        per("写 8 字节到程序内存", || {
+            black_box(memory.write(black_box(at), &[1; 8]));
+        });
+        per("两个线程局部变量（线程退出、NtContinue）", || {
+            black_box(take_thread_exit());
+            black_box(crate::resume::take());
+        });
     }
 }

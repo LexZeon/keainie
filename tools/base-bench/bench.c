@@ -8,6 +8,8 @@
  * 先空跑一批热身。只用 ntdll 的入口（按名字找），量的是从 ntdll 往下的那一截，和程序自己的代码无关。
  * 选哪几种：每帧最常用的（看时间、睡 0、等一个已经好了的事件、触发事件），和 Wine 里贵的（读注册表值、复制再关句柄），
  * 见 docs/research/nt-traffic.md。
+ * 另有一种「编号不存在的调用」：照 ntdll 入口的样子直接调 0x7ffe1000 里写着的函数，编号 0xfff 两边都没有，
+ * 量的是进出一次、什么都不做的固定开销（ADR 0208）。
  */
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -48,6 +50,21 @@ static void duplicate_close(void)
     HANDLE copy = NULL;
     last = pNtDuplicateObject(GetCurrentProcess(), event, GetCurrentProcess(), &copy, 0, 0, DUPLICATE_SAME_ACCESS);
     if (!last) last = pNtClose(copy);
+}
+
+/* ntdll 的入口是：mov r10, rcx；mov eax, 编号；0x7ffe0308 的最低位是 1 就 call *0x7ffe1000（Wine 的 ntdll.dll 反汇编所见）。
+ * 这里照抄，编号换成两边都没有的 0xfff */
+NTS unknown_number(void);
+__asm__(".text\n.globl unknown_number\nunknown_number:\n"
+        "movq %rcx, %r10\n"
+        "movl $0xfff, %eax\n"
+        "callq *0x7ffe1000\n"
+        "ret\n");
+/* 该答「没有这个调用」：底座答 C0000002（没做），Wine 答 C000001C（编号不对）；答别的才算量不了 */
+static void unknown_call(void)
+{
+    NTS status = unknown_number();
+    last = status == (NTS)0xC0000002 || status == (NTS)0xC000001C ? 0 : status;
 }
 
 static LONGLONG now(void) { LARGE_INTEGER t; pNtQuerySystemTime(&t); return t.QuadPart; }
@@ -95,6 +112,9 @@ int main(int argc, char **argv)
     value_name.Buffer = name;
     value_name.Length = value_name.MaximumLength = (USHORT)(wcslen(name) * sizeof(WCHAR));
 
+    /* 最低位不是 1 时 ntdll 的入口走 syscall 指令，这里不照抄 */
+    if (*(volatile BYTE *)0x7ffe0308 & 1) measure("unknown_number", unknown_call);
+    else printf("unknown_number\t-\t入口不经 0x7ffe1000\n");
     measure("NtQuerySystemTime", query_system_time);
     measure("NtQueryPerformanceCounter", pNtQueryPerformanceCounter ? query_performance_counter : NULL);
     measure("QueryPerformanceCounter", query_performance_counter_win32);

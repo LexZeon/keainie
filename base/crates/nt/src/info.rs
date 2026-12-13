@@ -6,7 +6,7 @@
 use crate::handles::{Handle, Handles};
 use crate::process::{check_is_this, PROCESS_QUERY_INFORMATION, PROCESS_QUERY_LIMITED_INFORMATION};
 use crate::{Host, Object, Status};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// 看时间的频率（`QueryPerformanceFrequency`、`NtQueryPerformanceCounter` 的第二个参数）：10 MHz，
 /// 计数器的单位就是 100 纳秒（第三十九批 NtQueryPerformanceCounter/basic，ADR 0204）。
@@ -31,13 +31,34 @@ pub fn performance_counter(memory: &impl crate::Memory, counter_at: u64, frequen
     }
 }
 
-/// 文档「FILETIME structure」：从 1601 年 1 月 1 日（UTC）起的 100 纳秒数。1601 年到 1970 年是 11644473600 秒。
+/// 1601 年到 1970 年是 11644473600 秒，这么多个 100 纳秒
+const FROM_1601: u64 = 11_644_473_600 * 10_000_000;
+
+/// 文档「FILETIME structure」：从 1601 年 1 月 1 日（UTC）起的 100 纳秒数。
 pub fn system_time(now: SystemTime) -> u64 {
-    const FROM_1601: u64 = 11_644_473_600 * 10_000_000;
     match now.duration_since(UNIX_EPOCH) {
-        Ok(after) => FROM_1601 + (after.as_nanos() / 100) as u64,
-        Err(before) => FROM_1601.saturating_sub((before.duration().as_nanos() / 100) as u64),
+        Ok(after) => FROM_1601.saturating_add(ticks(after)),
+        Err(before) => FROM_1601.saturating_sub(ticks(before.duration())),
     }
+}
+
+/// 同 [`system_time`]，时间是 `clock_gettime` 那样的 1970 年起的秒和纳秒。底座每次看时间都用它：不经 `SystemTime`（ADR 0208）。
+pub fn system_time_from_unix(seconds: i64, nanoseconds: i64) -> u64 {
+    if let (Ok(seconds), Ok(nanoseconds @ 0..=999_999_999)) = (u64::try_from(seconds), u32::try_from(nanoseconds)) {
+        return FROM_1601.saturating_add(ticks(Duration::new(seconds, nanoseconds)));
+    }
+    // 1970 年以前（或者纳秒不在一秒以内）几乎碰不到，照 SystemTime 算
+    let whole = Duration::from_secs(seconds.unsigned_abs());
+    let at = if seconds >= 0 { UNIX_EPOCH.checked_add(whole) } else { UNIX_EPOCH.checked_sub(whole) };
+    let part = Duration::from_nanos(nanoseconds.unsigned_abs());
+    let at = at.and_then(|at| if nanoseconds >= 0 { at.checked_add(part) } else { at.checked_sub(part) });
+    at.map_or(0, system_time)
+}
+
+/// 一段时间有多少个 100 纳秒，往下取整。不用 `as_nanos() / 100`：那是 128 位的除法，在 Rosetta 里一次要十几纳秒（ADR 0208）。
+/// 一秒正好 10000000 个，所以和先算总纳秒再除一样
+fn ticks(span: Duration) -> u64 {
+    span.as_secs().saturating_mul(10_000_000).saturating_add(u64::from(span.subsec_nanos() / 100))
 }
 
 /// 这台机器。Windows 程序看到的页大小、分配粒度、地址范围是固定的，处理器和内存照 Mac 的。
@@ -397,6 +418,31 @@ mod tests {
         assert_eq!(system_time(UNIX_EPOCH), 116_444_736_000_000_000);
         assert_eq!(system_time(UNIX_EPOCH + Duration::from_micros(1)), 116_444_736_000_000_010);
         assert_eq!(system_time(UNIX_EPOCH - Duration::from_secs(1)), 116_444_735_990_000_000);
+    }
+
+    /// 不经 128 位除法换算（ADR 0208）以后答案不变：1970 年以后照定义（1601 年起的纳秒数除以 100，往下取整）；
+    /// clock_gettime 那样的秒和纳秒和 SystemTime 算的一样，1970 年以前、1601 年以前也一样
+    #[test]
+    fn system_time_without_128_bit_division() {
+        let after =
+            [(0, 0), (0, 99), (0, 100), (1, 999_999_999), (1_765_000_000, 123_456_789), (4_000_000_000, 999_999_901)];
+        for (seconds, nanoseconds) in after {
+            let at = UNIX_EPOCH + Duration::new(seconds, nanoseconds);
+            let defined = (u128::from(seconds + 11_644_473_600) * 1_000_000_000 + u128::from(nanoseconds)) / 100;
+            assert_eq!(u128::from(system_time(at)), defined, "{seconds} 秒 {nanoseconds} 纳秒");
+            assert_eq!(system_time_from_unix(seconds as i64, i64::from(nanoseconds)), system_time(at));
+        }
+        let before: [(i64, u64); 6] =
+            [(-1, 0), (-1, 500_000_000), (-1, 50), (-1, 999_999_999), (-11_644_473_600, 0), (-11_644_473_601, 0)];
+        for (seconds, nanoseconds) in before {
+            let at = UNIX_EPOCH - Duration::from_secs(seconds.unsigned_abs()) + Duration::from_nanos(nanoseconds);
+            assert_eq!(
+                system_time_from_unix(seconds, nanoseconds as i64),
+                system_time(at),
+                "{seconds} 秒 {nanoseconds} 纳秒"
+            );
+        }
+        assert_eq!(system_time_from_unix(-11_644_473_601, 0), 0);
     }
 
     /// 两种常见的服务器处理器的签名（Intel 手册卷 2「CPUID」的格式）：

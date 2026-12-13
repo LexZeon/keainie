@@ -56,7 +56,8 @@
 
   | 调用 | 底座 | Wine（k7） |
   |---|---|---|
-  | 看时间 `NtQuerySystemTime` | 72 纳秒 | 52 |
+  | 进出一次、什么都不做（编号不存在，ADR 0208） | 27 纳秒 | 量不了（Wine 的分派函数这样进去回不来） |
+  | 看时间 `NtQuerySystemTime` | **55**（ADR 0208 以前 72） | 52 |
   | 看时间 `NtQueryPerformanceCounter` | 67（ADR 0204 才有） | 65 |
   | 看时间 `QueryPerformanceCounter`（程序平常用的那一层） | 71 | 65 |
   | 睡 0 `NtDelayExecution` | **238**（ADR 0205 以前 277） | 245 |
@@ -214,9 +215,14 @@
   - 第 3 轮做完了：睡和等只在要「到哪个时刻」时才读钟（ADR 0205）：睡 0 273 → 240 纳秒，等已经好了的事件 96 → 59，比 Wine 的 247、92 都快了。
   - 主线一轮（屏幕锁着）：B112 Wine 第一次打开的 1 秒花在哪（ADR 0206）。
   - 新一组第 1 轮：先修量法（ADR 0207，Codex T-214、T-215）：多的 30 毫秒是 Python 等退出时多睡，改成阻塞等；失败的那次不进中位数。
+  - 新一组第 2 轮：一次便宜调用的时间花在哪（ADR 0208）：进出底座约 27 纳秒，`NtQuerySystemTime` 自己约 46，大半在把 `SystemTime` 换成格数；
+    改成直接读 `CLOCK_REALTIME`、u64 换算，73 → 55 纳秒（Wine 52）。整卷照旧 1397 / 1403、41 / 46。
   - **再下一组底座先做**，前后用 `python3 -I tools/base-bench/compare.py <改以前> <改以后> <rt-0012 的 ntdll.dll> 7 <结果文件夹>` 比，变慢就退回：
-    1. 量清楚进出底座那一截的固定开销，能省就省（Codex T-212 的「请 Claude 定」第 3 条：宿主直调、查表、完整入口三组对照）；
-       看时间、触发事件还比 Wine 慢 2～20 纳秒；Codex T-217 审同一段代码，两边对照；
+    1. **`counter()` 比系统时间的钟贵**（`CLOCK_MONOTONIC_RAW` 29.6 对 `CLOCK_REALTIME` 21.8 纳秒，ADR 0208「没做的」）：
+       先查 Rosetta 里同样单调、睡着也走的钟怎么读最便宜，再改 `counter()`；`NtQueryPerformanceCounter` 底座 65、Wine 65。
+       量一小段：`cargo test --release --target x86_64-apple-darwin -p base-host --lib per_call_pieces -- --ignored --nocapture`；
+    2. 进出底座的 27 纳秒拆开量（换栈、gs 三格、`catch_unwind`、查表、两个线程局部变量），Codex T-217 审同一段代码，两边对照；
+       写程序内存是一个字节一个字节抄的，大的缓冲区（`NtReadFile`）先量再说（改了会动「写到一半碰到不能写的页」的答案）；
   - 第四十批要出的题：`image_other_bits` 拆成 busy、free 两道（Codex T-216 题稿，C-024 收下）；计数器跨页、一半能写（Codex T-218 写题稿）；
     `QueryPerformanceCounter` 和 `NtQueryPerformanceCounter` 是不是同一个钟（Codex T-213 的 `inside_win32`）；
   - `QueryPerformanceCounter` 不过桥：借来的 ntdll 自己决定要不要往下调，先读 Wine 的接口（对接），共享数据页的格子只当对接或线索（ADR 0201）；

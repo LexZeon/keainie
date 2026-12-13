@@ -9,7 +9,7 @@
 //! 没有抄实现。和处理器无关，arm64 上也能测。
 
 use crate::calls::Calls;
-use base_nt::{info, Host, Memory, Status};
+use base_nt::{Host, Memory, Status};
 use std::io::Write;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -50,8 +50,7 @@ impl<H: Host, P> Calls<H, P> {
         let status = match code {
             DBG_WRITE => return self.debug_write(args),
             SYSTEM_TIME_PRECISE => {
-                let now = info::system_time(std::time::SystemTime::now());
-                if self.memory.write(args, &now.to_le_bytes()) {
+                if self.memory.write(args, &crate::calls::now().to_le_bytes()) {
                     Status::SUCCESS
                 } else {
                     Status::ACCESS_VIOLATION
