@@ -21,7 +21,7 @@
 
 | 谁 | 单题 | 整卷 | 整卷里对的题 |
 |---|---|---|---|
-| 自己的底座 | **29 / 35**（x86_64、经钉死的 k6 ntdll.dll 的入口全对，2026-12-13：`NtClose`、`NtWriteFile`、`NtTerminateProcess`、`NtAllocateVirtualMemory`、`NtFreeVirtualMemory`、`NtProtectVirtualMemory`、`NtQueryVirtualMemory`、`NtCreateSection`、`NtMapViewOfSection`、`NtUnmapViewOfSection`、`NtQuerySection`、`NtOpenDirectoryObject`、`NtOpenSection`、`NtQueryInformationProcess`、`NtQuerySystemInformation`、`NtQuerySystemTime`、`NtQueryInformationThread`、`NtQueryInformationToken`、`NtQueryVolumeInformationFile`、`NtQueryAttributesFile`、`NtOpenFile`、`NtCreateFile`、`NtCreateEvent`、`NtDuplicateObject`、`NtReadFile`、`NtCreateNamedPipeFile`、`NtQueryInformationFile`、`NtSetInformationFile`、`NtWaitForSingleObject`；还差 `NtFsControlFile`、注册表 5 种） | **0 / 36**（整卷还跑不完：用带改动的 ntdll.dll 答到第 1085 道停下，1021 道对上，ADR 0179） | 0 / 1210 |
+| 自己的底座 | **30 / 36**（x86_64、经钉死的 k6 ntdll.dll 的入口全对，2026-12-13：`NtClose`、`NtWriteFile`、`NtTerminateProcess`、`NtAllocateVirtualMemory`、`NtFreeVirtualMemory`、`NtProtectVirtualMemory`、`NtQueryVirtualMemory`、`NtCreateSection`、`NtMapViewOfSection`、`NtUnmapViewOfSection`、`NtQuerySection`、`NtOpenDirectoryObject`、`NtOpenSection`、`NtQueryInformationProcess`、`NtQuerySystemInformation`、`NtQuerySystemTime`、`NtQueryInformationThread`、`NtQueryInformationToken`、`NtQueryVolumeInformationFile`、`NtQueryAttributesFile`、`NtOpenFile`、`NtCreateFile`、`NtCreateEvent`、`NtDuplicateObject`、`NtReadFile`、`NtCreateNamedPipeFile`、`NtQueryInformationFile`、`NtSetInformationFile`、`NtWaitForSingleObject`、`NtFsControlFile`；还差注册表 5 种） | **0 / 36**（整卷还跑不完：用带改动的 ntdll.dll 答到第 1084 道停下，1026 道对上，ADR 0180） | 0 / 1213 |
 | k6（参照，只答过前四批） | — | 13 / 21 | 119 / 144 |
 
 - arm64 预演（**不计分**，Rosetta 卡住时用的，恢复后以 x86_64 为准，[ADR 0145](adr/0145-stop-stacking-unverified-code.md) 第 5 条）：底座的考题把题目编成 Mac 程序、直接调底座答，上面那 21 种调用的题在 arm64 上都对得上
@@ -98,33 +98,35 @@
 - `NtContinue` 做好了（[ADR 0167](adr/0167-nt-continue.md)）：在 Mac 那一侧查好、记下，回到 Windows 那一侧再换寄存器、跳过去。
   用带两处改动的 ntdll.dll，**hello.exe 经 ntdll.dll 自己的启动流程打出一行、退出码 0**（`tests/run_exe.rs`，要 `KEAINIE_BASE_PATCHED_NTDLL`）。
   整卷探针也走完启动流程、进了自己的 `main`，探针说「建不了临时文件夹」，退出码 2：还没做 `NtCreateFile`。
-- 整卷经底座走到哪（ADR 0179，用带改动的 ntdll.dll）：答到第 1085 道，**1021 道对上**
-  （ADR 0177 时答到第 1052 道、978 道对上；ADR 0176 时第 1014 道、903 道；ADR 0175 时第 902 道、835 道；ADR 0173 时第 591 道、584 道）。
+- 整卷经底座走到哪（ADR 0180，用带改动的 ntdll.dll）：答到第 1084 道，**1026 道对上**
+  （ADR 0179 时答到第 1085 道、1021 道对上，少的那道是第二十七批拿掉的题；ADR 0177 时答到第 1052 道、978 道对上；ADR 0176 时第 1014 道、903 道；ADR 0175 时第 902 道、835 道；ADR 0173 时第 591 道、584 道）。
   - ADR 0175：程序自己碰保护页，底座照 Wine 的摆法把 0x80000001 交给程序。
   - ADR 0176：底座答处理器信息（`NtQuerySystemInformation` 第 1 类，标准答案第二十五批 7 道）。
   - ADR 0177：底座答文件读写到哪了（`NtQueryInformationFile`、`NtSetInformationFile` 的第 14 类，第二十六批 38 道）：
     读写文件对不上的从 56 道降到 19 道。
   - ADR 0179：底座会等一个东西触发（`NtWaitForSingleObject`，第二十七批 32 道）：建事件对不上的从 8 道降到 1 道，
     读文件全对上，写文件里「事件触发没有」的对上了。
+  - ADR 0180：底座会看一眼管道里的数据（`NtFsControlFile` 的 FSCTL_PIPE_PEEK，第二十八批 15 道）：
+    写文件里管道读不出来的 4 道对上，加上 1 道，写文件对不上的从 16 道降到 11 道，剩下的都是控制台句柄。
   - 停在建子进程：`NtTerminateProcess/no_terminate_access` 之后要开子进程，`NtCreateUserProcess` 没做，探针退出码 1。
-  - 还对不上的 63 道：
-    - 写文件 16 道：管道里写的读不出来（4 道，探针用 `PeekNamedPipe`，要 `NtFsControlFile`）、控制台句柄不认（11 道）、还有 1 道；
+  - 还对不上的 58 道：
+    - 写文件 11 道：都是控制台句柄不认；
     - 单题对、整卷不对的：复制句柄 16 道、名字空间 12 道、建 section 5 道、建事件 1 道、等待 1 道
       （整卷里没有 KnownDlls 这些系统放的名字，同名的也没认出来；带名字的 section 经 kernel32 建不成）；
     - 进程号 2 道、保护句柄 2 道（`NtQueryObject`）、内存 4 道；
     - `basic_layout` 的物理内存页数（`GlobalMemoryStatusEx` 要问的别的类没答），还有几道零散的。
-  - 一路上碰到没做的：`NtQueryInformationFile` 的第 4 类、`NtQueryObject`、`NtFsControlFile`、
+  - 一路上碰到没做的：`NtQueryInformationFile` 的第 4 类、`NtQueryObject`、
     `NtDeviceIoControlFile`、`NtOpenKey`、`NtCreateKey`、`NtQueryDefaultLocale`、`NtSetDefaultLocale`、`NtGetNextThread`、
     `NtDelayExecution`、`NtOpenProcessToken`、`NtQueryDirectoryFile`、`NtCreateThreadEx`、`NtCreateUserProcess`。
   **底座给程序的进程号是 0**：探针的临时文件夹总叫 `keainie-answers-0`，跑到一半被停掉的话要先删
   `$TMPDIR/keainie-base/drive_c/windows/keainie-answers-0`，不然下次「建不了临时文件夹」。
-- 下一步的第一条命令：这一组底座第 2 轮（第 1 轮是等一个东西触发，ADR 0179）。
-  这一轮底座：`NtFsControlFile`。它的 12 道题（`NtFsControlFile/*`，管道里有多少字节 FSCTL_PIPE_PEEK 等）原来只写在 `probe.c` 里，
-  单题问不到：先 `grep -n "NtFsControlFile/" tools/nt-answers/probe.c`，把题挪进共用的 `q_fsctl.h`（像 `q_wait.h` 那样，single.c 也登记），
-  答案不用重问；再让底座答，整卷里管道读不出来那 4 道（探针的 `pipe_text` 用 `PeekNamedPipe`）应该一起对上。
+- 下一步的第一条命令：这一组底座第 3 轮（第 1 轮等一个东西触发 ADR 0179，第 2 轮给文件系统下命令 ADR 0180）。
+  这一轮底座：`NtDelayExecution`（kernel32 的 `Sleep`，整卷里已经碰到）。先出题：新建 `tools/nt-answers/q_delay.h`
+  （像 `q_wait.h` 那样两边共用，single.c 登记、probe.c 两个列表都加），问 0、负数、过去的时刻、读不了的地址、能被叫醒的，
+  量回来要多久（只看长短的大概，不看精确毫秒）；`bash ~/.keainie/build/ask-windows.sh "说明"` 后台问真 Windows。
+  再让底座答：超时的算法和 `base_nt::wait::left` 一样，底座只有一个线程，睡够时间就回。
   做完重跑 `KEAINIE_BASE_VERBOSE=1 keainie-base --ntdll-start <副本>/lib/wine/x86_64-windows/ntdll.dll <探针>.exe`，数对上几道。
   再往后：
-  - `NtDelayExecution`（Sleep：超时的算法和 `base_nt::wait` 一样，整卷里已经碰到了）；
   - 标准答案机：2025 上「栈溢出」那 9 道已经三次偶尔答不全（`docs/research/nt-answers.md`），把每道各开一个子进程问；
   - 建子进程 `NtCreateUserProcess`（整卷停在这里，大活，要先定路子）；
   - 除以零、读写坏地址这些异常也交给程序（路子和 ADR 0175 一样）；

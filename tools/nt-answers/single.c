@@ -44,6 +44,7 @@ static NTS (NTAPI *pNtCreateNamedPipeFile)(HANDLE *, ACCESS_MASK, OATTR *, IOSB 
 static NTS (NTAPI *pNtCreateFile)(HANDLE *, ACCESS_MASK, OATTR *, IOSB *, LARGE_INTEGER *, ULONG, ULONG, ULONG, ULONG, void *, ULONG);
 static NTS (NTAPI *pNtQueryInformationFile)(HANDLE, IOSB *, void *, ULONG, ULONG);
 static NTS (NTAPI *pNtWaitForSingleObject)(HANDLE, BOOLEAN, LARGE_INTEGER *);
+static NTS (NTAPI *pNtFsControlFile)(HANDLE, HANDLE, void *, void *, IOSB *, ULONG, const void *, ULONG, void *, ULONG);
 static NTS (NTAPI *pNtSetInformationFile)(HANDLE, IOSB *, void *, ULONG, ULONG);
 static int (__cdecl *p_vsnprintf)(char *, size_t, const char *, va_list);
 
@@ -168,6 +169,11 @@ static void wait_info(void)
         (pNtReadFile = host->ntdll("NtReadFile")) && (pNtOpenDirectoryObject = host->ntdll("NtOpenDirectoryObject")))
         q_wait();
 }
+#include "q_fsctl.h"
+static void fsctl_info(void)
+{
+    if ((pNtFsControlFile = host->ntdll("NtFsControlFile")) && (pNtReadFile = host->ntdll("NtReadFile"))) q_fsctl();
+}
 static HANDLE process_token(ULONG access) { return host->process_token(access); }
 #include "q_token.h"
 static void token_info(void)
@@ -247,7 +253,8 @@ __declspec(dllexport) int WINAPI run(const struct host *h, const char *call)
                                                                       { "NtCreateNamedPipeFile", pipe_info },
                                                                       { "NtQueryInformationFile", position_query_info },
                                                                       { "NtSetInformationFile", position_set_info },
-                                                                      { "NtWaitForSingleObject", wait_info } };
+                                                                      { "NtWaitForSingleObject", wait_info },
+                                                                      { "NtFsControlFile", fsctl_info } };
     unsigned i; const char *a, *b;
 
     if (!prepare(h)) return 1;

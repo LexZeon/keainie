@@ -183,3 +183,4 @@
 | [0177](0177-file-position.md) | 底座答文件读写到哪了（NtQueryInformationFile、NtSetInformationFile 的第 14 类）：先出题让真 Windows 答，单题 26 / 32 → 28 / 34，整卷对上 903 → 978 道 | 已采用 |
 | [0178](0178-32-bit-programs-without-start-exe.md) | 32 位程序不再经 start.exe 转一道：只能走 WoW64 的 Wine 设 WINEARCH=wow64，命令行和 64 位一样，启动 273 → 95 毫秒 | 已采用 |
 | [0179](0179-wait-for-single-object.md) | 底座等一个东西触发（NtWaitForSingleObject）：先出题让真 Windows 答，单题 28 / 34 → 29 / 35，整卷对上 978 → 1021 道 | 已采用 |
+| [0180](0180-fs-control-pipe-peek.md) | 底座给文件系统下命令（NtFsControlFile），先做看一眼管道：题挪成单题也能问，单题 29 / 35 → 30 / 36，整卷对上 1021 → 1026 道 | 已采用 |

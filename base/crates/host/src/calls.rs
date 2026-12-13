@@ -2,6 +2,7 @@
 //! 按编号把系统调用分给 `base-nt` 里的规则：取参数、写回结果。和处理器无关。
 
 use crate::memory::{self, ProgramMemory};
+use base_nt::control::{self, Answer, Control};
 use base_nt::file::{self, FileInformation, Read, Write};
 use base_nt::handles::{Handle, Handles};
 use base_nt::image::{self, Images};
@@ -223,6 +224,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             "NtQueryInformationFile" => Self::query_file,
             "NtSetInformationFile" => Self::set_file_information,
             "NtWaitForSingleObject" => Self::wait_for_single_object,
+            "NtFsControlFile" => Self::fs_control,
             "NtQuerySection" => Self::query_section,
             "NtQuerySystemInformation" => Self::query_system,
             "NtQuerySystemTime" => Self::query_system_time,
@@ -877,6 +879,37 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                     );
                 }
                 Status::NOT_IMPLEMENTED
+            }
+        }
+    }
+
+    /// 文档「NtFsControlFile」的 10 个参数：文件、事件、APC、APC 的参数、IO_STATUS_BLOCK、控制码、给的东西和长度、放回答的地方和长度
+    /// （ADR 0180）。只做了看一眼管道里的数据；事件、APC 还没做。
+    fn fs_control(&self, a: &Arguments) -> Status {
+        if a.get(1) != 0 || a.get(2) != 0 {
+            return Status::NOT_IMPLEMENTED;
+        }
+        let call = Control {
+            file: a.handle(0),
+            io_status_block: a.get(4),
+            code: a.get(5) as u32,
+            output: a.get(8),
+            output_length: a.get(9) as u32,
+        };
+        match control::control(&self.handles, &self.memory, call) {
+            Answer::Untouched(status) => {
+                if status == Status::NOT_IMPLEMENTED && crate::verbose() {
+                    eprintln!("底座：NtFsControlFile 还没做控制码 {:#x}", call.code);
+                }
+                status
+            }
+            Answer::Written(status, information) => {
+                let mut result = [0; 16];
+                result[..4].copy_from_slice(&status.0.to_ne_bytes());
+                result[8..].copy_from_slice(&information.to_ne_bytes());
+                // 管道那几种先查过这里能写
+                self.memory.write(call.io_status_block, &result);
+                status
             }
         }
     }

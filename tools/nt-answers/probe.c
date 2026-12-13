@@ -598,6 +598,7 @@ static ULONG thread_exit_code(HANDLE thread) { DWORD code = 0; WaitForSingleObje
 #include "q_pipe.h"
 #include "q_position.h"
 #include "q_wait.h"
+#include "q_fsctl.h"
 static void q_thread(void) { q_thread_info(); }
 #include "q_exception.h"
 
@@ -633,42 +634,6 @@ static int machine(void)
            HEX(deep_ex.fault_sp - (deep_ex.limit - o.limit_left)), HEX(deep_ex.handler_sp - (deep_ex.limit - o.limit_left)),
            HEX(deep_ex.fault_sp - deep_ex.handler_sp), (unsigned long)o.exit);
     return 0;
-}
-
-/* 文档「NtFsControlFile」；控制码的数值见公开的 [MS-FSCC]：0x0011400C 看管道里有什么，0x000900A8 读重解析点 */
-static void q_fsctl(void)
-{
-    HANDLE r, w, f, ev; IOSB io; BYTE buf[64]; DWORD n; NTS s; WCHAR path[MAX_PATH * 2 + 16];
-#define CONTROL(h, code, len) (memset(&io, 0xcc, sizeof(io)), memset(buf, 0, sizeof(buf)), pNtFsControlFile(h, NULL, NULL, NULL, &io, code, NULL, 0, buf, len))
-    if (CreatePipe(&r, &w, NULL, 0)) {
-        /* [MS-FSCC] FSCTL_PIPE_PEEK Reply：状态、能读的字节数、消息数、消息长度，然后是数据 */
-        s = CONTROL(r, 0x0011400C, sizeof(buf));
-        SAY("NtFsControlFile/pipe_peek_empty", "%08lX info=%llx available=%lx", (unsigned long)s, s ? 0 : HEX(io.Information), ((ULONG *)buf)[1]);
-        WriteFile(w, "abc", 3, &n, NULL);
-        s = CONTROL(r, 0x0011400C, sizeof(buf));
-        SAY("NtFsControlFile/pipe_peek", "%08lX info=%llx available=%lx data=%.3s", (unsigned long)s, s ? 0 : HEX(io.Information), ((ULONG *)buf)[1], (char *)buf + 16);
-        s = CONTROL(r, 0x0011400C, 17);
-        SAY("NtFsControlFile/pipe_peek_one_byte", "%08lX available=%lx", (unsigned long)s, ((ULONG *)buf)[1]);
-        st("NtFsControlFile/pipe_peek_short", CONTROL(r, 0x0011400C, 8));
-        st("NtFsControlFile/pipe_unknown_code", CONTROL(r, 0x00113ffc, sizeof(buf)));
-        CloseHandle(w);
-        s = CONTROL(r, 0x0011400C, sizeof(buf));
-        SAY("NtFsControlFile/pipe_peek_after_writer_left", "%08lX available=%lx", (unsigned long)s, ((ULONG *)buf)[1]);
-        ReadFile(r, buf, 3, &n, NULL);
-        st("NtFsControlFile/pipe_peek_broken", CONTROL(r, 0x0011400C, sizeof(buf)));
-        CloseHandle(r);
-        st("NtFsControlFile/closed", CONTROL(r, 0x0011400C, sizeof(buf)));
-    }
-    swprintf(path, MAX_PATH * 2 + 16, L"%ls\\fsctl.bin", dir);
-    f = CreateFileW(path, GENERIC_READ | GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
-    if (f != INVALID_HANDLE_VALUE) {
-        st("NtFsControlFile/not_a_reparse_point", CONTROL(f, 0x000900A8, sizeof(buf)));
-        st("NtFsControlFile/file_unknown_code", CONTROL(f, 0x00093ffc, sizeof(buf)));
-        st("NtFsControlFile/pipe_peek_on_file", CONTROL(f, 0x0011400C, sizeof(buf)));
-        CloseHandle(f);
-    }
-    DeleteFileW(path);
-    ev = CreateEventW(NULL, TRUE, FALSE, NULL); st("NtFsControlFile/not_a_file", CONTROL(ev, 0x000900A8, sizeof(buf))); CloseHandle(ev);
 }
 
 /* 在这里跑 single.c 编成的小 dll，答案要和整卷一样（answers.yml 会比） */
@@ -728,7 +693,7 @@ static int single(const WCHAR *dll)
                || run(&host, "NtQueryVolumeInformationFile") || run(&host, "NtQueryAttributesFile")
                || run(&host, "NtOpenFile") || run(&host, "NtCreateFile") || run(&host, "NtCreateEvent") || run(&host, "NtDuplicateObject") ||
                run(&host, "NtReadFile") || run(&host, "NtCreateNamedPipeFile") || run(&host, "NtQueryInformationFile") ||
-               run(&host, "NtSetInformationFile") || run(&host, "NtWaitForSingleObject");
+               run(&host, "NtSetInformationFile") || run(&host, "NtWaitForSingleObject") || run(&host, "NtFsControlFile");
 }
 
 int main(void)

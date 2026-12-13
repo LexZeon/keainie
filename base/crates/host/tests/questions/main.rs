@@ -328,6 +328,34 @@ extern "efiapi" fn nt_set_information_file(
     let arguments = [file as u64, io_status_block, buffer, JUNK | u64::from(size), JUNK | u64::from(class)];
     call("NtSetInformationFile", &arguments)
 }
+/// 文档「NtFsControlFile」：10 个参数，控制码和两个长度是 32 位的
+#[allow(clippy::too_many_arguments)]
+extern "efiapi" fn nt_fs_control_file(
+    file: Handle,
+    event: Handle,
+    apc: u64,
+    apc_context: u64,
+    io_status_block: u64,
+    code: u32,
+    input: u64,
+    input_length: u32,
+    output: u64,
+    output_length: u32,
+) -> i32 {
+    let arguments = [
+        file as u64,
+        event as u64,
+        apc,
+        apc_context,
+        io_status_block,
+        JUNK | u64::from(code),
+        input,
+        JUNK | u64::from(input_length),
+        output,
+        JUNK | u64::from(output_length),
+    ];
+    call("NtFsControlFile", &arguments)
+}
 /// 文档「NtWaitForSingleObject」：句柄、能不能被叫醒（BOOLEAN）、放超时的地方
 extern "efiapi" fn nt_wait_for_single_object(handle: Handle, alertable: u8, timeout: u64) -> i32 {
     call("NtWaitForSingleObject", &[handle as u64, JUNK | u64::from(alertable), timeout])
@@ -407,6 +435,7 @@ extern "efiapi" fn ntdll(name: *const c_char) -> *const c_void {
         "NtQueryInformationFile" => nt_query_information_file as *const c_void,
         "NtSetInformationFile" => nt_set_information_file as *const c_void,
         "NtWaitForSingleObject" => nt_wait_for_single_object as *const c_void,
+        "NtFsControlFile" => nt_fs_control_file as *const c_void,
         "NtCreateNamedPipeFile" => nt_create_named_pipe_file as *const c_void,
         "NtTerminateProcess" => nt_terminate_process as *const c_void,
         "NtAllocateVirtualMemory" => nt_allocate as *const c_void,
@@ -542,9 +571,10 @@ fn read_now(from: &mut std::fs::File) -> Vec<u8> {
     let _ = from.read_to_end(&mut all);
     all
 }
+/// 和底座开管道一样用一对 Mac 套接字（ADR 0173）：看一眼不取走（FSCTL_PIPE_PEEK，ADR 0180）要靠套接字的 MSG_PEEK
 extern "efiapi" fn open_pipe() -> Handle {
     on_mac(|| {
-        let (reader, writer) = std::io::pipe().unwrap();
+        let (reader, writer) = files::socket_pair().unwrap();
         let reader = insert(reader, true, READ);
         with(|w| w.pipe_reader = reader);
         insert(writer, true, WRITE)
@@ -1043,7 +1073,7 @@ fn ask_with(call: &str, run: impl Fn(&CStr) -> c_int) {
 const NAMES: &str = "NtOpenDirectoryObject";
 const NAMES_CALLS: [&str; 2] = [NAMES, "NtOpenSection"];
 const NAMED_SECTIONS: &str = "NtCreateSection/named_";
-const INFO_CALLS: [&str; 16] = [
+const INFO_CALLS: [&str; 17] = [
     "NtQueryInformationProcess",
     "NtQuerySystemInformation",
     "NtQuerySystemTime",
@@ -1060,6 +1090,7 @@ const INFO_CALLS: [&str; 16] = [
     "NtQueryInformationFile",
     "NtSetInformationFile",
     "NtWaitForSingleObject",
+    "NtFsControlFile",
 ];
 /// 虚拟内存的四种调用一起答（q_memory.h）；section 的四种（q_section.h、q_image.h）也要用到它们，算一组。
 const MEMORY: &str = "NtAllocateVirtualMemory";

@@ -205,6 +205,11 @@ pub trait Storage {
     fn listening(&self) -> bool {
         false
     }
+    /// 看一眼管道里的数据、不取走（FSCTL_PIPE_PEEK，ADR 0180）：现在能读多少、对面关了没有，开头最多 `len` 个字节抄到 `into`。
+    /// 只有管道会叫到。
+    fn peek(&self, _into: u64, _len: u32) -> Result<crate::control::Peeked, Status> {
+        Err(Status::NOT_IMPLEMENTED)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -257,6 +262,9 @@ impl<S> File<S> {
     }
     pub fn storage(&self) -> &S {
         &self.storage
+    }
+    pub fn kind(&self) -> Kind {
+        self.kind
     }
 }
 

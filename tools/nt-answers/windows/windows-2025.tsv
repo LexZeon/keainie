@@ -1170,18 +1170,21 @@ NtTerminateProcess/self_by_real_handle	exit=78
 NtTerminateProcess/null_alone	exit=100
 NtTerminateProcess/null_twice	exit=55
 NtTerminateProcess/null_ends_other_threads	exit=155
-NtFsControlFile/pipe_peek_empty	00000000 info=10 available=0
-NtFsControlFile/pipe_peek	00000000 info=13 available=3 data=abc
-NtFsControlFile/pipe_peek_one_byte	00000000 available=3
-NtFsControlFile/pipe_peek_short	C000000D
-NtFsControlFile/pipe_unknown_code	C00000BB
-NtFsControlFile/pipe_peek_after_writer_left	00000000 available=3
-NtFsControlFile/pipe_peek_broken	C000014B
-NtFsControlFile/closed	C0000008
-NtFsControlFile/not_a_reparse_point	C0000275
-NtFsControlFile/file_unknown_code	C0000010
-NtFsControlFile/pipe_peek_on_file	C0000010
-NtFsControlFile/not_a_file	C0000024
+NtFsControlFile/pipe_peek_empty	00000000 iosb=written info=10 state=3 available=0 messages=0 length=0 data=
+NtFsControlFile/pipe_peek	00000000 iosb=written info=13 state=3 available=3 messages=0 length=0 data=abc
+NtFsControlFile/pipe_peek_one_byte	00000000 iosb=written info=11 state=3 available=3 messages=0 length=0 data=a
+NtFsControlFile/pipe_peek_header_only	80000005 iosb=written info=10 state=3 available=3 messages=0 length=0 data=
+NtFsControlFile/pipe_peek_short	C000000D iosb=written info=0 state=0 available=0 messages=0 length=0 data=
+NtFsControlFile/pipe_peek_null_buffer	C000000D iosb=written info=0 state=0 available=0 messages=0 length=0 data=
+NtFsControlFile/pipe_peek_writer	C0000022 iosb=untouched info=0 state=0 available=0 messages=0 length=0 data=
+NtFsControlFile/pipe_unknown_code	C00000BB iosb=written info=0 state=0 available=0 messages=0 length=0 data=
+NtFsControlFile/pipe_peek_after_writer_left	00000000 iosb=written info=13 state=4 available=3 messages=0 length=0 data=abc
+NtFsControlFile/pipe_peek_broken	C000014B iosb=written info=0 state=0 available=0 messages=0 length=0 data=
+NtFsControlFile/closed	C0000008 iosb=untouched info=0 state=0 available=0 messages=0 length=0 data=
+NtFsControlFile/not_a_reparse_point	C0000275 iosb=untouched info=0 state=0 available=0 messages=0 length=0 data=
+NtFsControlFile/file_unknown_code	C0000010 iosb=untouched info=0 state=0 available=0 messages=0 length=0 data=
+NtFsControlFile/pipe_peek_on_file	C0000010 iosb=untouched info=0 state=0 available=0 messages=0 length=0 data=
+NtFsControlFile/not_a_file	C0000024 iosb=untouched info=0 state=0 available=0 messages=0 length=0 data=
 exception/read_reserved	hits=1 code=C0000005 flags=0 params=2 info0=0 at_ok=1 address=0 pc=0
 exception/delivery	below=1 rec_on_stack=1 ctx_on_stack=1 ctx_align=0 nested=0 bx=1 flags=10001f changed_dx=1
 exception/write_readonly	hits=1 code=C0000005 flags=0 params=2 info0=1 at_ok=1 address=0 pc=0

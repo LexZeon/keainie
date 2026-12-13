@@ -343,4 +343,7 @@ impl Memory for ProgramMemory {
     fn hit_guard(&self) -> bool {
         GUARD.get()
     }
+    fn write(&self, at: u64, bytes: &[u8]) -> bool {
+        ProgramMemory::write(self, at, bytes)
+    }
 }

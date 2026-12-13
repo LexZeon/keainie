@@ -5,6 +5,7 @@
 //! 行为的依据写在每个函数旁边：微软公开文档，或者真 Windows 的答案（tools/nt-answers，题目名写成「调用/题」）。
 
 pub mod context;
+pub mod control;
 pub mod dos;
 pub mod duplicate;
 pub mod exception;
@@ -100,6 +101,12 @@ impl Status {
     pub const PIPE_LISTENING: Status = Status(0xC000_00B3);
     /// 管道的另一端关了
     pub const PIPE_BROKEN: Status = Status(0xC000_014B);
+    /// 管道现在这个样子做不了（[MS-FSCC]「FSCTL_PIPE_PEEK Reply」）
+    pub const INVALID_PIPE_STATE: Status = Status(0xC000_00AD);
+    /// 不是重解析点（NtFsControlFile/not_a_reparse_point）
+    pub const NOT_A_REPARSE_POINT: Status = Status(0xC000_0275);
+    /// 放回答的地方不够，放得下的已经放了。是警告，不是错误码（文档「NTSTATUS Values」）
+    pub const BUFFER_OVERFLOW: Status = Status(0x8000_0005);
     pub const IO_DEVICE_ERROR: Status = Status(0xC000_0185);
     pub const PROCESS_IS_TERMINATING: Status = Status(0xC000_010A);
     pub const MAPPED_FILE_SIZE_ZERO: Status = Status(0xC000_011E);
@@ -118,6 +125,8 @@ pub trait Memory {
     fn can_read(&self, at: u64, len: usize) -> bool;
     /// `at` 开始的 `len` 个字节是不是都能写。
     fn can_write(&self, at: u64, len: usize) -> bool;
+    /// 写到 `at`。不能写就返回 false，前面能写的可能已经写了。
+    fn write(&self, at: u64, bytes: &[u8]) -> bool;
     /// 这条线程上一次读、写、碰程序的内存不行，是不是因为碰到了保护页。碰到时保护已经去掉了（见 `space::Fault::Guard`）。
     fn hit_guard(&self) -> bool {
         false

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 //! 真的往 Mac 的文件、管道和终端里写。
 
+use base_nt::control::Peeked;
 use base_nt::file::{File, Kind, Storage, Stream, FILE_APPEND_DATA, FILE_READ_DATA, FILE_WRITE_DATA};
 use base_nt::Status;
 use std::ffi::c_void;
@@ -522,6 +523,40 @@ impl Storage for MacFile {
         self.read_some(into, len, |to, part, done| unsafe {
             libc::pread(self.raw(), to, part, (at + done) as libc::off_t)
         })
+    }
+
+    /// 能读多少问 FIONREAD；对面关了没有看 poll 报不报 POLLHUP（一对套接字对面关了就报，数据还在也报）；
+    /// 抄数据用套接字的 MSG_PEEK（`man recv`），不取走。底座的管道都是套接字（ADR 0173）；
+    /// 从终端接过来的 Mac 管道看不了数据，只要能读多少（PeekNamedPipe 不要数据时就是这样）照样答，要数据的答还没做。
+    fn peek(&self, into: u64, len: u32) -> Result<Peeked, Status> {
+        let mut available: libc::c_int = 0;
+        if unsafe { libc::ioctl(self.raw(), libc::FIONREAD, &mut available) } != 0 {
+            return Err(status_of(&io::Error::last_os_error()));
+        }
+        let available = available.max(0) as u32;
+        let mut poll = libc::pollfd { fd: self.raw(), events: libc::POLLIN, revents: 0 };
+        // 安全：只有一个自己的 pollfd，不等
+        unsafe { libc::poll(&mut poll, 1, 0) };
+        let other_end_closed = poll.revents & libc::POLLHUP != 0;
+        let want = len.min(available);
+        let copied = match want {
+            0 => 0,
+            want => loop {
+                let got = unsafe {
+                    libc::recv(self.raw(), into as *mut c_void, want as usize, libc::MSG_PEEK | libc::MSG_DONTWAIT)
+                };
+                if got >= 0 {
+                    break got as u32;
+                }
+                let error = io::Error::last_os_error();
+                match error.raw_os_error() {
+                    Some(libc::EINTR) => continue,
+                    Some(libc::ENOTSOCK) => return Err(Status::NOT_IMPLEMENTED),
+                    _ => return Err(status_of(&error)),
+                }
+            },
+        };
+        Ok(Peeked { available, copied, other_end_closed })
     }
 }
 
