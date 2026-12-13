@@ -505,6 +505,11 @@ impl Storage for MacFile {
         unsafe { libc::lseek(self.raw(), at as libc::off_t, libc::SEEK_SET) };
     }
 
+    fn position(&self) -> u64 {
+        // 安全：只问位置。管道、终端问不了（-1），算 0
+        u64::try_from(unsafe { libc::lseek(self.raw(), 0, libc::SEEK_CUR) }).unwrap_or(0)
+    }
+
     fn listening(&self) -> bool {
         self.pipe.as_ref().is_some_and(|instance| instance.listening())
     }

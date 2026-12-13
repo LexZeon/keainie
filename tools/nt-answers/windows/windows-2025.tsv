@@ -893,6 +893,44 @@ NtCreateNamedPipeFile/null_iosb	C0000005 handle=untouched
 NtCreateNamedPipeFile/pipe_folder_itself	C0000033 handle=untouched iosb=untouched
 NtCreateNamedPipeFile/missing_device	C000003A handle=untouched iosb=untouched
 NtCreateNamedPipeFile/no_name	C000003B handle=untouched iosb=untouched
+NtQueryInformationFile/position_start	00000000 iosb=written info=8 at=0 tail=untouched
+NtQueryInformationFile/position_after_read	00000000 iosb=written info=8 at=3 tail=untouched
+NtQueryInformationFile/position_long	00000000 iosb=written info=8 at=3 tail=untouched
+NtQueryInformationFile/position_short	C0000004 iosb=untouched info=0 at=untouched:a5a5a5a5a5a5a5a5 tail=untouched
+NtQueryInformationFile/position_zero	C0000004 iosb=untouched info=0 at=untouched:a5a5a5a5a5a5a5a5 tail=untouched
+NtQueryInformationFile/position_null_buffer	C0000005 iosb=untouched info=0 at=untouched:a5a5a5a5a5a5a5a5 tail=untouched
+NtQueryInformationFile/position_null_iosb	C0000005 iosb=untouched info=0 at=untouched:a5a5a5a5a5a5a5a5 tail=untouched
+NtQueryInformationFile/class_zero	C0000003 iosb=untouched info=0 at=untouched:a5a5a5a5a5a5a5a5 tail=untouched
+NtQueryInformationFile/bad_class	C0000003 iosb=untouched info=0 at=untouched:a5a5a5a5a5a5a5a5 tail=untouched
+NtQueryInformationFile/position_bad_handle	C0000008 iosb=untouched info=0 at=untouched:a5a5a5a5a5a5a5a5 tail=untouched
+NtQueryInformationFile/bad_handle_short	C0000004 iosb=untouched info=0 at=untouched:a5a5a5a5a5a5a5a5 tail=untouched
+NtQueryInformationFile/bad_handle_bad_class	C0000003 iosb=untouched info=0 at=untouched:a5a5a5a5a5a5a5a5 tail=untouched
+NtQueryInformationFile/short_bad_class	C0000003 iosb=untouched info=0 at=untouched:a5a5a5a5a5a5a5a5 tail=untouched
+NtQueryInformationFile/position_event	C0000024 iosb=untouched info=0 at=untouched:a5a5a5a5a5a5a5a5 tail=untouched
+NtQueryInformationFile/position_async	00000000 iosb=written info=8 at=0 tail=untouched
+NtQueryInformationFile/position_attributes_only	00000000 iosb=written info=8 at=0 tail=untouched
+NtQueryInformationFile/position_pipe	00000000 iosb=written info=8 at=0 tail=untouched
+NtSetInformationFile/position	00000000 iosb=written info=0 now=6
+NtSetInformationFile/position_then_read	buf=gh now=8
+NtSetInformationFile/position_past_end	00000000 iosb=written info=0 now=64
+NtSetInformationFile/position_past_end_text	abcdefgh
+NtSetInformationFile/position_huge	00000000 iosb=written info=0 now=7fffffffffffffff
+NtSetInformationFile/position_negative	C000000D iosb=untouched info=0 now=7fffffffffffffff
+NtSetInformationFile/position_back	00000000 iosb=written info=0 now=1
+NtSetInformationFile/position_long	00000000 iosb=written info=0 now=2
+NtSetInformationFile/position_short	C0000004 iosb=untouched info=0 now=2
+NtSetInformationFile/position_null_buffer	C0000005 iosb=untouched info=0 now=2
+NtSetInformationFile/position_null_iosb	C0000005 iosb=untouched info=0 now=2
+NtSetInformationFile/class_zero	C0000003 iosb=untouched info=0 now=2
+NtSetInformationFile/bad_class	C0000003 iosb=untouched info=0 now=2
+NtSetInformationFile/position_bad_handle	C0000008 iosb=untouched info=0 now=2
+NtSetInformationFile/bad_handle_short	C0000004 iosb=untouched info=0 now=2
+NtSetInformationFile/bad_handle_bad_class	C0000003 iosb=untouched info=0 now=2
+NtSetInformationFile/short_bad_class	C0000003 iosb=untouched info=0 now=2
+NtSetInformationFile/position_event	C0000024 iosb=untouched info=0 now=2
+NtSetInformationFile/position_async	00000000 iosb=written info=0 now=5
+NtSetInformationFile/position_attributes_only	00000000 iosb=written info=0 now=5
+NtSetInformationFile/position_pipe	00000000 iosb=written info=0 now=2
 NtOpenKey/missing	C0000034
 NtCreateKey/new	00000000 disposition=1
 NtCreateKey/existing	00000000 disposition=2

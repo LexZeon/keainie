@@ -2,7 +2,7 @@
 //! 按编号把系统调用分给 `base-nt` 里的规则：取参数、写回结果。和处理器无关。
 
 use crate::memory::{self, ProgramMemory};
-use base_nt::file::{self, Read, Write};
+use base_nt::file::{self, FileInformation, Read, Write};
 use base_nt::handles::{Handle, Handles};
 use base_nt::image::{self, Images};
 use base_nt::info::{self, Machine, ProcessFacts};
@@ -219,6 +219,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             "NtOpenFile" => Self::open_file,
             "NtCreateFile" => Self::create_file,
             "NtCreateNamedPipeFile" => Self::create_named_pipe,
+            "NtQueryInformationFile" => Self::query_file,
+            "NtSetInformationFile" => Self::set_file_information,
             "NtQuerySection" => Self::query_section,
             "NtQuerySystemInformation" => Self::query_system,
             "NtQuerySystemTime" => Self::query_system_time,
@@ -905,6 +907,52 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 done.answer
             }
             Err(status) => status,
+        }
+    }
+
+    /// 文档「NtQueryInformationFile」「NtSetInformationFile」的 5 个参数：文件、IO_STATUS_BLOCK、放在哪（从哪拿）、多大、查（设）什么
+    /// （ADR 0177）。只做了当前位置。
+    fn information(a: &Arguments) -> FileInformation {
+        FileInformation {
+            file: a.handle(0),
+            io_status_block: a.get(1),
+            buffer: a.get(2),
+            length: a.get(3) as u32,
+            class: a.get(4) as u32,
+        }
+    }
+
+    /// 成功时 IO_STATUS_BLOCK 写成功和 `information`：之前查过那里能写
+    fn finish(&self, call: FileInformation, information: u64) -> Status {
+        let mut result = [0; 16];
+        result[8..].copy_from_slice(&information.to_ne_bytes());
+        self.memory.write(call.io_status_block, &result);
+        Status::SUCCESS
+    }
+
+    fn not_yet(name: &str, call: FileInformation, status: Status) -> Status {
+        if status == Status::NOT_IMPLEMENTED && crate::verbose() {
+            eprintln!("底座：{name} 还没做第 {} 类", call.class);
+        }
+        status
+    }
+
+    fn query_file(&self, a: &Arguments) -> Status {
+        let call = Self::information(a);
+        match file::query_position(&self.handles, &self.memory, call) {
+            Ok(at) => {
+                self.memory.write(call.buffer, &at.to_le_bytes());
+                self.finish(call, 8)
+            }
+            Err(status) => Self::not_yet("NtQueryInformationFile", call, status),
+        }
+    }
+
+    fn set_file_information(&self, a: &Arguments) -> Status {
+        let call = Self::information(a);
+        match file::set_position(&self.handles, &self.memory, call) {
+            Ok(()) => self.finish(call, 0),
+            Err(status) => Self::not_yet("NtSetInformationFile", call, status),
         }
     }
 }

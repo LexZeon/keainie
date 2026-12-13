@@ -42,6 +42,8 @@ static NTS (NTAPI *pNtDuplicateObject)(HANDLE, HANDLE, HANDLE, HANDLE *, ACCESS_
 static NTS (NTAPI *pNtReadFile)(HANDLE, HANDLE, void *, void *, IOSB *, void *, ULONG, LARGE_INTEGER *, ULONG *);
 static NTS (NTAPI *pNtCreateNamedPipeFile)(HANDLE *, ACCESS_MASK, OATTR *, IOSB *, ULONG, ULONG, ULONG, ULONG, ULONG, ULONG, ULONG, ULONG, ULONG, LARGE_INTEGER *);
 static NTS (NTAPI *pNtCreateFile)(HANDLE *, ACCESS_MASK, OATTR *, IOSB *, LARGE_INTEGER *, ULONG, ULONG, ULONG, ULONG, void *, ULONG);
+static NTS (NTAPI *pNtQueryInformationFile)(HANDLE, IOSB *, void *, ULONG, ULONG);
+static NTS (NTAPI *pNtSetInformationFile)(HANDLE, IOSB *, void *, ULONG, ULONG);
 static int (__cdecl *p_vsnprintf)(char *, size_t, const char *, va_list);
 
 static void say(const char *question, const char *format, ...)
@@ -149,6 +151,15 @@ static void pipe_info(void)
         (pNtReadFile = host->ntdll("NtReadFile")))
         q_pipe();
 }
+#include "q_position.h"
+static void position_query_info(void)
+{
+    if ((pNtQueryInformationFile = host->ntdll("NtQueryInformationFile")) && (pNtReadFile = host->ntdll("NtReadFile"))) q_position_query();
+}
+static void position_set_info(void)
+{
+    if ((pNtSetInformationFile = host->ntdll("NtSetInformationFile")) && (pNtReadFile = host->ntdll("NtReadFile"))) q_position_set();
+}
 static HANDLE process_token(ULONG access) { return host->process_token(access); }
 #include "q_token.h"
 static void token_info(void)
@@ -225,7 +236,9 @@ __declspec(dllexport) int WINAPI run(const struct host *h, const char *call)
                                                                       { "NtCreateEvent", event_info },
                                                                       { "NtDuplicateObject", dup_info },
                                                                       { "NtReadFile", read_info },
-                                                                      { "NtCreateNamedPipeFile", pipe_info } };
+                                                                      { "NtCreateNamedPipeFile", pipe_info },
+                                                                      { "NtQueryInformationFile", position_query_info },
+                                                                      { "NtSetInformationFile", position_set_info } };
     unsigned i; const char *a, *b;
 
     if (!prepare(h)) return 1;

@@ -23,6 +23,8 @@ typedef union { LONGLONG QuadPart; } LARGE_INTEGER;
 #define FILE_WRITE_DATA 0x2u
 #define FILE_APPEND_DATA 0x4u
 #define FILE_LIST_DIRECTORY 0x1u
+/* 文档「File Access Rights Constants」 */
+#define FILE_READ_ATTRIBUTES 0x80u
 /* 文档「Standard Access Rights」 */
 #define DELETE 0x00010000u
 #define GENERIC_EXECUTE 0x20000000u

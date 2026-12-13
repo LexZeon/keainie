@@ -195,6 +195,8 @@ pub trait Storage {
     /// 写在末尾，找末尾和写要一气呵成；当前位置到新的末尾。同一个文件不会同时叫两次。
     fn append(&self, data: u64, len: u32) -> Result<(), Status>;
     fn set_position(&self, at: u64);
+    /// 当前位置（查文件读写到哪了，ADR 0177）。管道、控制台这种没有位置的答 0
+    fn position(&self) -> u64;
     /// 从当前位置读进 `into`，当前位置跟着走。返回读到多少；普通文件读不满只因为到了末尾，0 就是在末尾。
     fn read_here(&self, into: u64, len: u32) -> Result<u32, Status>;
     /// 从 `at` 读，不动当前位置。
@@ -514,6 +516,78 @@ pub fn query_volume<H: Host>(
     };
     let (device, characteristics) = file.kind.device();
     Ok(Answer { size: 8, fields: vec![(0, device.into(), 4), (4, characteristics.into(), 4)], need_when_wrong: false })
+}
+
+/// 查、设文件信息的「查什么、设什么」（文档「FILE_INFORMATION_CLASS enumeration (wdm.h)」）：14 是当前位置；
+/// 文档里最后一个是 FileMaximumInformation（84），它和比它大的、还有 0 都不是能查的（/class_zero、/bad_class）。
+pub const FILE_POSITION_INFORMATION: u32 = 14;
+const FILE_MAXIMUM_INFORMATION: u32 = 84;
+
+/// `NtQueryInformationFile`、`NtSetInformationFile` 的参数（两个调用一样）
+#[derive(Debug, Clone, Copy)]
+pub struct FileInformation {
+    pub file: Handle,
+    pub io_status_block: u64,
+    pub buffer: u64,
+    pub length: u32,
+    pub class: u32,
+}
+
+/// 两个调用共同的先后（真 Windows 的答案，q_position.h，ADR 0177），每一步都在句柄之前：
+/// 查什么不对 C0000003（句柄不对、长度不够时也先说它）→ 长度不够 C0000004（句柄不对时也先说它）→
+/// 放结果（拿值）、IO_STATUS_BLOCK 的地方不能用 C0000005 → 句柄不对 C0000008、不是文件 C0000024。
+/// 只做了当前位置：别的类答「还没做」（C0000002）。
+fn information_file<H: Host>(
+    handles: &Handles<Object<H>>,
+    memory: &impl Memory,
+    call: FileInformation,
+    buffer_ok: impl Fn(u64) -> bool,
+) -> Result<std::sync::Arc<File<H::File>>, Status> {
+    match call.class {
+        0 | FILE_MAXIMUM_INFORMATION.. => return Err(Status::INVALID_INFO_CLASS),
+        FILE_POSITION_INFORMATION => {}
+        _ => return Err(Status::NOT_IMPLEMENTED),
+    }
+    if call.length < 8 {
+        return Err(Status::INFO_LENGTH_MISMATCH);
+    }
+    // IO_STATUS_BLOCK 在 64 位程序里是两个 8 字节
+    if !buffer_ok(call.buffer) || !memory.can_write(call.io_status_block, 16) {
+        return Err(Status::ACCESS_VIOLATION);
+    }
+    match call.file {
+        CURRENT_PROCESS | CURRENT_THREAD => Err(Status::OBJECT_TYPE_MISMATCH),
+        handle => match handles.get(handle)?.object {
+            Object::File(file) => Ok(file),
+            // 事件（/position_event）
+            _ => Err(Status::OBJECT_TYPE_MISMATCH),
+        },
+    }
+}
+
+/// `NtQueryInformationFile` 查当前位置：成功时 IO_STATUS_BLOCK 的 Information 是 8，只写 8 个字节，给的地方再大也是
+/// （/position_long）。不看权限，只有读属性的也行（/position_attributes_only）；异步打开的、管道也答，读写不动它（/position_async、/position_pipe）。
+pub fn query_position<H: Host>(
+    handles: &Handles<Object<H>>,
+    memory: &impl Memory,
+    call: FileInformation,
+) -> Result<u64, Status> {
+    let file = information_file(handles, memory, call, |at| memory.can_write(at, 8))?;
+    Ok(file.storage().position())
+}
+
+/// `NtSetInformationFile` 设当前位置：成功时 Information 是 0。末尾以后也行，文件不变长（/position_past_end_text），
+/// 最大到 0x7fffffffffffffff（/position_huge）；负数 C000000D，位置不动（/position_negative）。权限同上不看。
+pub fn set_position<H: Host>(
+    handles: &Handles<Object<H>>,
+    memory: &impl Memory,
+    call: FileInformation,
+) -> Result<(), Status> {
+    let file = information_file(handles, memory, call, |at| memory.can_read(at, 8))?;
+    let at = memory.read_i64(call.buffer).ok_or(Status::ACCESS_VIOLATION)?;
+    let at = u64::try_from(at).map_err(|_| Status::INVALID_PARAMETER)?;
+    file.storage().set_position(at);
+    Ok(())
 }
 
 #[cfg(test)]

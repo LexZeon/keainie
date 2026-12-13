@@ -307,6 +307,27 @@ extern "efiapi" fn nt_open_section(handle: u64, access: u32, attributes: u64) ->
 extern "efiapi" fn nt_query_process(process: Handle, class: u32, buffer: u64, size: u32, need: u64) -> i32 {
     call("NtQueryInformationProcess", &[process as u64, JUNK | u64::from(class), buffer, JUNK | u64::from(size), need])
 }
+/// 文档「NtQueryInformationFile」「NtSetInformationFile」：句柄、IOSB、放在哪（从哪拿）、多大、查（设）什么；后两个是 32 位的
+extern "efiapi" fn nt_query_information_file(
+    file: Handle,
+    io_status_block: u64,
+    buffer: u64,
+    size: u32,
+    class: u32,
+) -> i32 {
+    let arguments = [file as u64, io_status_block, buffer, JUNK | u64::from(size), JUNK | u64::from(class)];
+    call("NtQueryInformationFile", &arguments)
+}
+extern "efiapi" fn nt_set_information_file(
+    file: Handle,
+    io_status_block: u64,
+    buffer: u64,
+    size: u32,
+    class: u32,
+) -> i32 {
+    let arguments = [file as u64, io_status_block, buffer, JUNK | u64::from(size), JUNK | u64::from(class)];
+    call("NtSetInformationFile", &arguments)
+}
 extern "efiapi" fn nt_query_system(class: u32, buffer: u64, size: u32, need: u64) -> i32 {
     call("NtQuerySystemInformation", &[JUNK | u64::from(class), buffer, JUNK | u64::from(size), need])
 }
@@ -379,6 +400,8 @@ extern "efiapi" fn ntdll(name: *const c_char) -> *const c_void {
         "NtClose" => nt_close as *const c_void,
         "NtWriteFile" => nt_write_file as *const c_void,
         "NtReadFile" => nt_read_file as *const c_void,
+        "NtQueryInformationFile" => nt_query_information_file as *const c_void,
+        "NtSetInformationFile" => nt_set_information_file as *const c_void,
         "NtCreateNamedPipeFile" => nt_create_named_pipe_file as *const c_void,
         "NtTerminateProcess" => nt_terminate_process as *const c_void,
         "NtAllocateVirtualMemory" => nt_allocate as *const c_void,
@@ -491,8 +514,20 @@ fn show(text: Vec<u8>) -> *const c_char {
 extern "efiapi" fn file_text() -> *const c_char {
     on_mac(|| show(std::fs::read(test_file()).unwrap().into_iter().map(|b| if b == 0 { b'.' } else { b }).collect()))
 }
+/// 真 Windows 上从 kernel32 的 SetFilePointerEx（挪 0、从当前位置算）看：先查当前位置、再设回去
+/// （Wine 的 kernelbase 也这样，两个调用见 ADR 0177），有一步不行就算 -1
 extern "efiapi" fn file_position(h: Handle) -> i64 {
-    on_mac(|| unsafe { libc::lseek(file_of(h).storage().as_raw_fd(), 0, libc::SEEK_CUR) })
+    on_mac(|| {
+        const POSITION: u32 = 14;
+        let (mut io, mut at) = ([0u64; 2], 0i64);
+        let arguments = [h as u64, io.as_mut_ptr() as u64, &raw mut at as u64, JUNK | 8, JUNK | u64::from(POSITION)];
+        let ok = call("NtQueryInformationFile", &arguments) == 0 && call("NtSetInformationFile", &arguments) == 0;
+        if ok {
+            at
+        } else {
+            -1
+        }
+    })
 }
 
 /// 把现在有的都读出来，没有就算了。
@@ -1003,7 +1038,7 @@ fn ask_with(call: &str, run: impl Fn(&CStr) -> c_int) {
 const NAMES: &str = "NtOpenDirectoryObject";
 const NAMES_CALLS: [&str; 2] = [NAMES, "NtOpenSection"];
 const NAMED_SECTIONS: &str = "NtCreateSection/named_";
-const INFO_CALLS: [&str; 13] = [
+const INFO_CALLS: [&str; 15] = [
     "NtQueryInformationProcess",
     "NtQuerySystemInformation",
     "NtQuerySystemTime",
@@ -1017,6 +1052,8 @@ const INFO_CALLS: [&str; 13] = [
     "NtDuplicateObject",
     "NtReadFile",
     "NtCreateNamedPipeFile",
+    "NtQueryInformationFile",
+    "NtSetInformationFile",
 ];
 /// 虚拟内存的四种调用一起答（q_memory.h）；section 的四种（q_section.h、q_image.h）也要用到它们，算一组。
 const MEMORY: &str = "NtAllocateVirtualMemory";
