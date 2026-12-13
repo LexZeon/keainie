@@ -100,6 +100,22 @@ fn standard_handles(calls: &Calls<Mac, Current>, start: &mut Start) -> Result<()
     Ok(())
 }
 
+/// ntdll.dll 自己找 dll 时要的盘（ADR 0164）。
+/// - Z: 对 Mac 的 `/`：程序路径、当前文件夹都写成 `Z:\…`（`base_nt::start::windows_path`，和 Wine 一样）。
+/// - C: 对底座自己的文件夹（这台 Mac 的临时文件夹里的 `keainie-base/drive_c`，里面先建好 `windows`），
+///   `C:\windows\system32` 只读地挂 ntdll.dll 所在的文件夹：Wine 的 ntdll 照「程序所在文件夹、当前文件夹、
+///   `C:\windows\system32`、`C:\windows\system`、`C:\windows`」找 kernel32.dll 这些（文档「Dynamic-link library search order」）。
+fn set_drives(drives: &files::Drives, ntdll: &Path) -> Result<(), Error> {
+    let system = std::fs::canonicalize(ntdll).map_err(|e| Error::File(ntdll.to_path_buf(), e))?;
+    let system = system.parent().ok_or(Error::Unsupported("ntdll.dll 不在文件夹里"))?.to_path_buf();
+    let c = std::env::temp_dir().join("keainie-base").join("drive_c");
+    std::fs::create_dir_all(c.join("windows")).map_err(|e| Error::File(c.clone(), e))?;
+    drives.set(b'Z', "/".into());
+    drives.set(b'C', c);
+    drives.mount_read_only(b'C', r"windows\system32", system);
+    Ok(())
+}
+
 /// 和 [`run`] 一样执行 `exe`，但走 ntdll.dll 自己的启动流程（ADR 0162）：只放 exe 和 ntdll.dll，往 ntdll.dll 里填 unix 调用的入口，
 /// 再照 Wine 的 unix 侧从 `LdrInitializeThunk` 进去。exe 的导入、TLS、要装的 dll 都交给 ntdll.dll 的装载器。
 pub fn run_in_ntdll(ntdll: &Path, exe: &Path, mut start: Start) -> Result<Infallible, Error> {
@@ -110,6 +126,7 @@ pub fn run_in_ntdll(ntdll: &Path, exe: &Path, mut start: Start) -> Result<Infall
     }
     let calls = Arc::new(Calls::<Mac, Current>::new(Current, MacPages::new()?));
     calls.watch_faults();
+    set_drives(&calls.drives, ntdll)?;
     let ntdll = load::place(&calls, ntdll, |_| Err(Error::Unsupported("要从别的 dll 导入东西的 ntdll.dll")))?;
     let module = load::map(&calls, exe)?;
     let entry = module.entry().ok_or(Error::Unsupported("没有入口的程序"))?;

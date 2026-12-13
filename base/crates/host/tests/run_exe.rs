@@ -117,9 +117,11 @@ fn a_crash_says_where_it_happened() {
 
 #[test]
 #[ignore = "要本机装了钉死的运行时，scripts/check-base.sh 会带上"]
-fn through_ntdlls_own_start_it_gets_as_far_as_loading_kernel32() {
-    // 第 ② 关走到哪了（ADR 0162）：ntdll.dll 自己的初始化走完，去 C:\windows\system32 找 kernel32.dll。底座还没配盘符，
-    // 找不到，ntdll.dll 照规矩说一句、退出（c0000135 的低 8 位）。不崩，也不卡：卡住 30 秒就算错
+fn through_ntdlls_own_start_it_finds_kernel32_in_system32() {
+    // 第 ② 关走到哪了（ADR 0162、0164）：ntdll.dll 自己的初始化走完，在 C:\windows\system32（挂的是 ntdll.dll 所在的文件夹）
+    // 找到了 kernel32.dll。钉死的 k6 ntdll.dll 打开它时只要了读权限，再建能执行的映像 section：真 Windows 不给
+    // （NtCreateSection/image_file_read），底座也不给，ntdll.dll 照规矩说一句、退出（c0000022 的低 8 位）。
+    // 不崩，也不卡：卡住 30 秒就算错
     let mut command = Command::new(env!("CARGO_BIN_EXE_keainie-base"));
     command.arg("--ntdll-start").arg(std::env::var_os("KEAINIE_BASE_NTDLL").expect("KEAINIE_BASE_NTDLL"));
     command.arg(hello("hello-ntdll")).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped());
@@ -133,6 +135,8 @@ fn through_ntdlls_own_start_it_gets_as_far_as_loading_kernel32() {
         std::thread::sleep(std::time::Duration::from_millis(50));
     }
     let (code, out, err) = seen(child.wait_with_output().unwrap());
-    assert_eq!((code, out.as_str()), (Some(0x35), ""), "{err}");
-    assert!(err.contains("could not load kernel32.dll, status c0000135"), "{err}");
+    assert_eq!((code, out.as_str()), (Some(0x22), ""), "{err}");
+    assert!(err.contains("could not load kernel32.dll, status c0000022"), "{err}");
+    // 盘配好了：程序所在的 Z: 能打开（以前说「could not open working directory」）
+    assert!(!err.contains("working directory"), "{err}");
 }

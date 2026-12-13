@@ -62,15 +62,47 @@ fn is_null(fd: &OwnedFd) -> bool {
 }
 
 /// 盘符对到 Mac 的哪个文件夹（ADR 0157）。`\??\C:\a` 在 C: 对的文件夹里找 `a`。
+/// 盘下面还能挂只读的 Mac 文件夹（ADR 0164）：`C:\windows\system32` 挂运行时放 dll 的文件夹。
 #[derive(Default)]
-pub struct Drives(std::sync::Mutex<std::collections::BTreeMap<u8, std::path::PathBuf>>);
+pub struct Drives(std::sync::Mutex<DriveTable>);
+
+#[derive(Default)]
+struct DriveTable {
+    folders: std::collections::BTreeMap<u8, std::path::PathBuf>,
+    mounts: Vec<Mount>,
+}
+
+/// 挂在盘下面某一处的只读文件夹
+struct Mount {
+    drive: u8,
+    parts: Vec<Vec<u16>>,
+    folder: std::path::PathBuf,
+}
 
 impl Drives {
     pub fn set(&self, letter: u8, folder: std::path::PathBuf) {
-        self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(letter.to_ascii_uppercase(), folder);
+        self.table().folders.insert(letter.to_ascii_uppercase(), folder);
     }
-    fn folder(&self, letter: u8) -> Option<std::path::PathBuf> {
-        self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(&letter).cloned()
+    /// 把 `folder` 只读地挂在盘 `letter` 的 `under`（用反斜杠分段，比如 `windows\system32`）
+    pub fn mount_read_only(&self, letter: u8, under: &str, folder: std::path::PathBuf) {
+        let parts = under.split('\\').filter(|p| !p.is_empty()).map(|p| p.encode_utf16().collect()).collect();
+        self.table().mounts.push(Mount { drive: letter.to_ascii_uppercase(), parts, folder });
+    }
+    fn table(&self) -> std::sync::MutexGuard<'_, DriveTable> {
+        self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+    /// `path` 从哪个 Mac 文件夹开始找、跳过前面几段、是不是只读：挂上的文件夹里最深的那个，没有就是盘自己的
+    fn start(&self, path: &base_nt::dos::FilePath) -> Option<(std::path::PathBuf, usize, bool)> {
+        let table = self.table();
+        let under = |m: &&Mount| {
+            m.drive == path.drive
+                && m.parts.len() <= path.parts.len()
+                && m.parts.iter().zip(&path.parts).all(|(a, b)| same_part(a, b))
+        };
+        if let Some(m) = table.mounts.iter().filter(under).max_by_key(|m| m.parts.len()) {
+            return Some((m.folder.clone(), m.parts.len(), true));
+        }
+        table.folders.get(&path.drive).map(|f| (f.clone(), 0, false))
     }
 }
 
@@ -80,6 +112,8 @@ pub struct Found {
     pub metadata: std::fs::Metadata,
     /// 盘的根
     pub root: bool,
+    /// 在挂上的只读文件夹里（ADR 0164）
+    pub read_only: bool,
 }
 
 /// 在 Mac 上找 `path`。一段一段地找，不分大小写（Mac 的盘有的分大小写；真 Windows 没给 OBJ_CASE_INSENSITIVE 也不分，
@@ -87,9 +121,9 @@ pub struct Found {
 /// 最后一段没有是 C0000034（/missing），前面的没有或者不是文件夹是 C000003A（/missing_folder、/file_as_folder），
 /// 盘符没有对到文件夹也是 C000003A（NtOpenFile/missing_drive），带反斜杠的名字是文件是 C0000103（/file_trailing_backslash，Server 2025）。
 pub fn find(drives: &Drives, path: &base_nt::dos::FilePath) -> Result<Found, Status> {
-    let mut at = drives.folder(path.drive).ok_or(Status::OBJECT_PATH_NOT_FOUND)?;
+    let (mut at, skip, read_only) = drives.start(path).ok_or(Status::OBJECT_PATH_NOT_FOUND)?;
     let mut metadata = std::fs::metadata(&at).map_err(|_| Status::OBJECT_PATH_NOT_FOUND)?;
-    for (i, part) in path.parts.iter().enumerate() {
+    for (i, part) in path.parts.iter().enumerate().skip(skip) {
         let last = i + 1 == path.parts.len();
         let missing = if last { Status::OBJECT_NAME_NOT_FOUND } else { Status::OBJECT_PATH_NOT_FOUND };
         if !metadata.is_dir() {
@@ -103,7 +137,7 @@ pub fn find(drives: &Drives, path: &base_nt::dos::FilePath) -> Result<Found, Sta
     if path.must_be_folder && !metadata.is_dir() {
         return Err(Status::NOT_A_DIRECTORY);
     }
-    Ok(Found { path: at, metadata, root: path.parts.is_empty() })
+    Ok(Found { path: at, metadata, root: path.parts.is_empty(), read_only })
 }
 
 /// 文件夹 `folder` 里叫 `name` 的（不分大小写）。先按原样试，不成再一个一个比
@@ -125,13 +159,25 @@ fn same_name(a: &str, b: &str) -> bool {
     a.to_uppercase() == b.to_uppercase()
 }
 
+/// 同上，名字是 UTF-16；不成对的 UTF-16 只和一模一样的算同一个
+fn same_part(a: &[u16], b: &[u16]) -> bool {
+    match (String::from_utf16(a), String::from_utf16(b)) {
+        (Ok(a), Ok(b)) => same_name(&a, &b),
+        _ => a == b,
+    }
+}
+
+/// 会改动文件的权限：写、追加、写扩展属性、删子项、写属性、删、改权限、改所有者（文档「File Access Rights Constants」「Standard Access Rights」）
+const CHANGES: u32 = FILE_WRITE_DATA | FILE_APPEND_DATA | 0x10 | 0x40 | 0x100 | 0x1_0000 | 0x4_0000 | 0x8_0000;
+
 /// 按查过的参数打开找到的文件或文件夹（ADR 0158）。
 /// 一点权限都不要是 C0000022（NtOpenFile/no_access），要文件夹给的是文件是 C0000103（/file_as_folder），
 /// 要文件给的是文件夹是 C00000BA（/folder_as_file）；这三样谁先没问过。
 pub fn open_found(found: &Found, how: base_nt::file::Open) -> Result<File<MacFile>, Status> {
     use base_nt::file::Want;
     use std::os::unix::fs::OpenOptionsExt;
-    if how.access == 0 {
+    // 挂上的只读文件夹里不给改（ADR 0164）。和「要文件给的是文件夹」谁先没问过
+    if how.access == 0 || (found.read_only && how.access & CHANGES != 0) {
         return Err(Status::ACCESS_DENIED);
     }
     let folder = found.metadata.is_dir();
@@ -312,6 +358,62 @@ impl AsRawFd for MacFile {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// ADR 0164：盘下面挂一个只读的 Mac 文件夹（`C:\windows\system32` 挂运行时的 dll 文件夹）。
+    #[test]
+    fn a_folder_hung_under_a_drive_is_found_there_and_cannot_be_written() {
+        use base_nt::dos::FilePath;
+        use base_nt::file::{Open, Want};
+        let root = std::env::temp_dir().join(format!("keainie-base-mount-{}", std::process::id()));
+        let (c, system) = (root.join("c"), root.join("system"));
+        std::fs::create_dir_all(c.join("windows")).unwrap();
+        std::fs::create_dir_all(&system).unwrap();
+        std::fs::write(system.join("kernel32.dll"), b"MZ").unwrap();
+        std::fs::write(c.join("windows").join("win.ini"), b"").unwrap();
+        let drives = Drives::default();
+        drives.set(b'C', c.clone());
+        drives.mount_read_only(b'c', r"windows\system32", system.clone());
+        let path = |parts: &[&str], must_be_folder| FilePath {
+            drive: b'C',
+            parts: parts.iter().map(|p| p.encode_utf16().collect()).collect(),
+            must_be_folder,
+        };
+
+        // 挂上的文件夹里找，不分大小写
+        // 比是不是同一个文件：大小写不分的盘上，找到的路径照程序写的大小写
+        let same_file = |found: &Found, mac: std::path::PathBuf| {
+            use std::os::unix::fs::MetadataExt;
+            found.metadata.ino() == std::fs::metadata(mac).unwrap().ino()
+        };
+        let dll = find(&drives, &path(&["WINDOWS", "System32", "KERNEL32.DLL"], false)).unwrap();
+        assert!(same_file(&dll, system.join("kernel32.dll")));
+        assert!(dll.read_only && !dll.root);
+        assert_eq!(
+            find(&drives, &path(&["windows", "system32", "missing.dll"], false)).err().map(|e| e.0),
+            Some(Status::OBJECT_NAME_NOT_FOUND.0)
+        );
+        // 挂的那一处本身是个文件夹
+        let point = find(&drives, &path(&["windows", "system32"], true)).unwrap();
+        assert!(point.metadata.is_dir() && point.read_only && !point.root);
+        // 旁边的还是盘自己的文件夹，能写
+        let ini = find(&drives, &path(&["Windows", "win.ini"], false)).unwrap();
+        assert!(same_file(&ini, c.join("windows").join("win.ini")));
+        assert!(!ini.read_only);
+
+        // 读可以；要写、改属性、删的权限都不给（文档「Windows Resource Protection」：系统文件只有 TrustedInstaller 能改）
+        let open = |access| Open { access, keeps_position: true, want: Want::File };
+        assert!(open_found(&dll, open(FILE_READ_DATA)).is_ok());
+        for write in [FILE_WRITE_DATA, FILE_APPEND_DATA, 0x10, 0x100, 0x1_0000, 0x4_0000, 0x8_0000] {
+            assert_eq!(
+                open_found(&dll, open(FILE_READ_DATA | write)).err().map(|e| e.0),
+                Some(Status::ACCESS_DENIED.0),
+                "{write:#x}"
+            );
+        }
+        assert!(open_found(&ini, open(FILE_WRITE_DATA)).is_ok());
+        assert_eq!(std::fs::read(system.join("kernel32.dll")).unwrap(), b"MZ");
+        std::fs::remove_dir_all(&root).unwrap();
+    }
 
     #[test]
     fn names_match_ignoring_case() {

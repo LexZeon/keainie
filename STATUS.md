@@ -236,3 +236,4 @@
 | 2026-12-12 | 底座里映像问过「放在哪」，那个地方一直占着、第一次映射直接用，修好 CI 上偶尔答错的 NtQuerySection/image_info_entry；程序自己要那里照样给，映像没了就还回去 | [ADR 0161](docs/adr/0161-movable-images-avoid-their-preferred-base.md) |
 | 2026-12-12 | 底座线程数据块照 Wine 排到 0x3800：hello.exe 走 ntdll.dll 自己的启动流程不崩了，ntdll.dll 初始化走完，停在找不到 kernel32.dll（还没配盘符）；debug 编译的卡死是同一个原因，也没了 | [ADR 0162](docs/adr/0162-gate-2-through-ntdll-startup.md) |
 | 2026-12-13 | 32 位 DXMT 画图提速：编 32 位的 GCC 用 SJLJ 异常，带清理动作的函数每次进出都要登记；不用异常的文件关掉以后 32 位 bgfx 快 67～81%，64 位不变，版本 k2，发布等用户同意 | [ADR 0163](docs/adr/0163-dxmt-32bit-without-sjlj-registration.md) |
+| 2026-12-13 | 底座配好盘：Z: 是 Mac 的根，C: 是底座自己的文件夹，C:\windows\system32 只读地挂运行时的 dll。hello.exe 找到了 kernel32.dll，停在 c0000022：Wine 的 ntdll 打开 dll 只要读权限，真 Windows 不给建能执行的映像 section；给 Wine 加 FILE_EXECUTE 的补丁试过，下一处是 API 集合表 | [ADR 0164](docs/adr/0164-drives-for-ntdll-start.md) |
