@@ -36,3 +36,15 @@ extern "win64" fn system_call(number: u32, arguments: *const u64) -> u32 {
     // 安全：Windows 代码只能在 Thread::windows 里执行，这时 gs 指着那条线程的数据块；arguments 指着上面摆好的一排
     unsafe { Thread::current().system_call(number, Arguments::new(arguments)) }
 }
+
+/// ntdll.dll 的 unix 调用从这里进来（ADR 0162）：一个普通的函数调用，按 Windows 的调用约定带库的句柄、编号、参数块的地址。
+/// 地址填进 ntdll.dll 的 `__wine_unix_call_dispatcher`。
+extern "win64" fn unix_call(handle: u64, code: u32, args: u64) -> u32 {
+    // 安全：同 system_call
+    unsafe { Thread::current().unix_call(handle, code, args) }
+}
+
+/// 填进 `__wine_unix_call_dispatcher` 的地址
+pub fn unix_call_dispatcher() -> u64 {
+    unix_call as *const () as u64
+}

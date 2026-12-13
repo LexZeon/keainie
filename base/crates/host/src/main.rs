@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
-//! 给它一个 exe 就跑：`keainie-base <ntdll.dll> <程序.exe> [参数…]`。开发底座用的，不是给用户的命令。
+//! 给它一个 exe 就跑：`keainie-base [--ntdll-start] <ntdll.dll> <程序.exe> [参数…]`。开发底座用的，不是给用户的命令。
+//!
+//! `--ntdll-start`：走 ntdll.dll 自己的启动流程（ADR 0162），还在做；不带就走第 ① 关的近路。
 
 #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
 fn main() -> std::process::ExitCode {
@@ -19,9 +21,13 @@ fn main() -> std::process::ExitCode {
 fn start() -> Result<std::convert::Infallible, Box<dyn std::error::Error>> {
     use base_nt::start::{command_line, windows_path, Start};
     let arguments = std::env::args_os().skip(1).map(|a| a.into_string());
-    let arguments = arguments.collect::<Result<Vec<String>, _>>().map_err(|a| format!("参数不是 UTF-8：{a:?}"))?;
+    let mut arguments = arguments.collect::<Result<Vec<String>, _>>().map_err(|a| format!("参数不是 UTF-8：{a:?}"))?;
+    let in_ntdll = arguments.first().is_some_and(|a| a == "--ntdll-start");
+    if in_ntdll {
+        arguments.remove(0);
+    }
     let [ntdll, exe, rest @ ..] = &arguments[..] else {
-        return Err("用法：keainie-base <ntdll.dll> <程序.exe> [参数…]".into());
+        return Err("用法：keainie-base [--ntdll-start] <ntdll.dll> <程序.exe> [参数…]".into());
     };
     let windows = |path: std::path::PathBuf| {
         let name = path.to_str().and_then(windows_path);
@@ -43,5 +49,8 @@ fn start() -> Result<std::convert::Infallible, Box<dyn std::error::Error>> {
         output: 0,
         error: 0,
     };
+    if in_ntdll {
+        match base_host::run::run_in_ntdll(ntdll.as_ref(), exe.as_ref(), start)? {}
+    }
     match base_host::run::run(ntdll.as_ref(), exe.as_ref(), start)? {}
 }

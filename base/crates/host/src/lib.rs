@@ -11,6 +11,7 @@ pub mod files;
 pub mod load;
 pub mod memory;
 pub mod pages;
+pub mod unix;
 
 pub use load::Error;
 

@@ -232,3 +232,4 @@
 | 2026-12-12 | 用户更正了短链的原则：不数层数，把闲着的性能放出来。草案每层问三句并用已有数字填了，性能地图提到最前，原跨进程原型变成候选之一 | [ADR 0142](docs/adr/0142-short-chain-releases-idle-performance.md) |
 | 2026-12-12 | CI 上底座的 x86_64 测试拿不到低地址：照 Wine 补链接参数 -no_huge（Xcode 15.3 起要有），出错时报那一段实际在哪、程序被挪了多少 | [ADR 0132](docs/adr/0132-low-addresses-and-entry.md) |
 | 2026-12-12 | 底座第 ② 关定路：整卷导入 12 个 dll，走 ntdll.dll 自己的启动流程（LdrInitializeThunk），不自己写装载器；还差 13 种系统调用、9 种 unix 调用 | [ADR 0162](docs/adr/0162-gate-2-through-ntdll-startup.md) |
+| 2026-12-12 | 底座能走 ntdll.dll 自己的启动流程了（keainie-base --ntdll-start）：hello.exe 进去跑了 17 个系统调用、经 unix 调用打出 Wine 的提示，然后崩在线程数据块（Wine 要 0x3800 字节、要先填好几项），下一步照 Wine 排；debug 编译时某种内存布局下会卡在 Rosetta 里，记进困难地图 | [ADR 0162](docs/adr/0162-gate-2-through-ntdll-startup.md) |

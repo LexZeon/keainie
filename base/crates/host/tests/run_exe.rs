@@ -103,3 +103,14 @@ fn what_cannot_run_says_why() {
     let mut command = Command::new(env!("CARGO_BIN_EXE_keainie-base"));
     refused(command.arg("/etc/hosts").arg(hello("hello2")), "不是 Windows 的 exe 或 dll");
 }
+
+#[test]
+#[ignore = "要本机装了钉死的运行时，scripts/check-base.sh 会带上"]
+fn a_crash_says_where_it_happened() {
+    // 底座处理不了的坏地址：进程照常被信号结束，结束前在终端说一句在哪条指令、碰了哪个地址（ADR 0162 里查崩溃全靠它）
+    let source = "int start(void) { return *(volatile int *)0; }";
+    let output = run(&exe("crash", source, PLAIN)).output().unwrap();
+    let (code, out, err) = seen(output);
+    assert_eq!((code, out.as_str()), (None, ""), "{err}");
+    assert!(err.starts_with("底座：程序在 0x") && err.contains(" 读或执行 0x0 时出错"), "{err}");
+}

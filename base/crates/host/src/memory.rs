@@ -235,6 +235,7 @@ extern "C" fn on_fault(signal: c_int, info: *mut libc::siginfo_t, context: *mut 
             return;
         }
         // 不是这里的：交给先来的。没有先来的就恢复默认，返回后同一句再错一次，照常崩溃
+        say_where(*at, (*info).si_addr as u64, write);
         let which = usize::from(signal == libc::SIGBUS);
         match BEFORE.get().map(|b| b[which]) {
             Some(b) if b.sa_sigaction != libc::SIG_DFL && b.sa_sigaction != libc::SIG_IGN => {
@@ -251,6 +252,34 @@ extern "C" fn on_fault(signal: c_int, info: *mut libc::siginfo_t, context: *mut 
                 libc::signal(signal, libc::SIG_DFL);
             }
         }
+    }
+}
+
+/// 底座处理不了的坏地址：先在终端说一句在哪条指令、碰了哪个地址，不用调试器也知道崩在哪。
+/// 交给先来的处理程序以后多半就崩了（Rust 自己的那个只认它的栈溢出）。在信号里，所以不申请内存，直接 `write` 到 2 号。
+fn say_where(at: u64, address: u64, write: bool) {
+    struct Line {
+        bytes: [u8; 160],
+        len: usize,
+    }
+    impl std::fmt::Write for Line {
+        fn write_str(&mut self, s: &str) -> std::fmt::Result {
+            let end = self.len + s.len();
+            self.bytes.get_mut(self.len..end).ok_or(std::fmt::Error)?.copy_from_slice(s.as_bytes());
+            self.len = end;
+            Ok(())
+        }
+    }
+    let mut line = Line { bytes: [0; 160], len: 0 };
+    let what = if write { "写" } else { "读或执行" };
+    if std::fmt::Write::write_fmt(
+        &mut line,
+        format_args!("底座：程序在 {at:#x} {what} {address:#x} 时出错，底座处理不了\n"),
+    )
+    .is_ok()
+    {
+        // 安全：写自己栈上的一段；终端关了就算了
+        unsafe { libc::write(2, line.bytes.as_ptr().cast(), line.len) };
     }
 }
 

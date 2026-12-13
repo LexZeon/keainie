@@ -51,7 +51,7 @@ pub struct Calls<H: Host, P> {
     images: Images<<H::Pages as space::Pages>::Source>,
     pub this: P,
     ending: Ending,
-    memory: ProgramMemory,
+    pub(crate) memory: ProgramMemory,
     /// 这台机器，程序查得到（ADR 0149）
     pub machine: Machine,
     /// 这个进程的令牌（ADR 0154）

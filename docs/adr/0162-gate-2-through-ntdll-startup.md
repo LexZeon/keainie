@@ -1,6 +1,6 @@
 # 0162：第 ② 关先走通 ntdll.dll 自己的启动流程
 
-- 状态：已采用（定了路，还没写代码）
+- 状态：已采用（开关做好了，进得去，还没跑通）
 - 日期：2026-12-13
 - 关联：ADR 0119（自己的底座、五关）、ADR 0120（先广后深）、ADR 0132（低地址和入口）、ADR 0133（启动数据、直接接导入）、
   [人流统计](../research/nt-traffic.md)（B108）
@@ -46,6 +46,26 @@ TLS 只是第一个拦住它的。探针还导入 KERNEL32、ADVAPI32、SHELL32 
    注册表先做成进程里的，开始是空的：读不到的照真 Windows 报找不到，底座记下读了哪些键，再决定要预先放进哪些。
    语言区域的数据用运行时自带的 `.nls` 文件，做成 section 映射给程序。
 6. **开关**：先给 `keainie-base` 加一个开关走这条路，旧的直接跳入口那条路留着，直到新路能跑 hello.exe。之后新路成为默认，旧路删掉。
+
+## 进展
+2026-12-13，第 1、2、3、6 条做好了：`keainie-base --ntdll-start <ntdll.dll> <exe>`。
+- `CONTEXT` 照文档「CONTEXT structure」排（`base/crates/nt/src/context.rs`），段寄存器照这台机器真在用的填（Wine 也这样）。
+- unix 调用（`base/crates/host/src/unix.rs`）：调试输出、精确时间、通知装了模块，这 3 种底座回答；其余报「没做」，每种在终端里说一次。
+- 底座处理不了的坏地址，进程结束前在终端说一句在哪条指令、碰了哪个地址（不能用调试器，见困难地图）。
+- 旧的近路照旧是默认，第 ① 关的测试都过。
+
+hello.exe 第一次走这条路（k6 的 ntdll.dll）：
+- **进去了。** ntdll.dll 的 PE 侧跑了 17 个系统调用：
+  申请、释放内存，开工作目录和 `C:\windows`（底座还没配盘符，照规矩报找不到），开、建注册表键（没做），查令牌、查内存等。
+  它还经调试输出那条 unix 调用打了一行 Wine 自己的提示（打不开工作目录），说明 unix 调用的入口接通了。
+- **然后崩了，两处都是底座没照 Wine 的 unix 侧备好线程数据块：**
+  1. Wine 的 64 位 ntdll.dll 认定线程数据块是 0x3800 字节：64 位 TEB（0x2000）、32 位 TEB、0x800 字节的调试输出缓冲区
+     （`dlls/ntdll/thread.c` 的 `get_info`，`unix/unix_private.h` 的 `teb_size`）。底座只给了 0x3000，自己还占着 0x2000 那一格，
+     调试输出写到了块外面（release 编译时崩在 `__wine_dbg_strdup`）。
+  2. Wine 的 unix 侧建线程时先填好几项（`unix/virtual.c` 的 `init_teb`）：activation context 栈的指针和它的链表头、静态 Unicode 缓冲区。
+     底座没填，指针是 0（debug 编译时崩在 `RtlFindActivationContextSectionString` 读地址 0）。
+- 下一步：线程数据块照 Wine 排到 0x3800，底座自己那一格挪到它后面；照 `init_teb`、`init_peb` 核对 TEB、PEB 里 unix 侧该填的每一项，
+  有真 Windows 答案的按答案填，没有的先出题问。
 
 ## 不选的路
 - **底座自己写装载器**（装 dll、跑初始化、准备 TLS）：做的是 Wine 的 PE 侧已经做了的事，和真 Windows 也差得更远。

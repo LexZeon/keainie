@@ -15,7 +15,9 @@ use crate::blocks::{Blocks, ProcessBlocks, StackBlock, TebBlock};
 use crate::calls::Arguments;
 use crate::low;
 use crate::module::{Error, Region};
+use base_nt::context::{self, Segments};
 use base_nt::start::Start;
+use base_nt::Status;
 use std::arch::asm;
 use std::cell::Cell;
 use std::ffi::c_void;
@@ -81,6 +83,39 @@ extern "C" {
     fn keainie_base_switch(save: *mut u64, load: *const u64, run: extern "C" fn(*mut c_void), data: *mut c_void);
 }
 
+// 照 Wine 的 unix 侧进 ntdll.dll 自己的启动流程（ADR 0162）：rcx 指着摆好的 CONTEXT，rsp 在它下面 8 字节（当返回地址的那一格），
+// 跳到 LdrInitializeThunk（rdi = CONTEXT，rsi = LdrInitializeThunk）。它做完准备用 NtContinue 照 CONTEXT 接着执行，不会回来。
+std::arch::global_asm!(
+    ".globl _keainie_base_jump",
+    "_keainie_base_jump:",
+    "mov rcx, rdi",
+    "lea rsp, [rdi - 8]",
+    "jmp rsi",
+);
+
+extern "C" {
+    fn keainie_base_jump(context: u64, to: u64) -> !;
+}
+
+/// 这台机器上真在用的段寄存器（Wine 的 unix 侧也照这样填 CONTEXT）
+fn segments() -> Segments {
+    let (cs, ds, es, fs, gs, ss): (u16, u16, u16, u16, u16, u16);
+    // 安全：只读段寄存器
+    unsafe {
+        asm!(
+            "mov {0:x}, cs",
+            "mov {1:x}, ds",
+            "mov {2:x}, es",
+            "mov {3:x}, fs",
+            "mov {4:x}, gs",
+            "mov {5:x}, ss",
+            out(reg) cs, out(reg) ds, out(reg) es, out(reg) fs, out(reg) gs, out(reg) ss,
+            options(nomem, nostack, preserves_flags)
+        );
+    }
+    Segments { cs, ds, es, fs, gs, ss }
+}
+
 /// 换到 `load` 记着的栈上执行 `f`，现在的栈记进 `save`（见 keainie_base_switch）。`f` 里的 panic 在那边先接住，换回来再抛：
 /// 不让它跨过换栈的那几条指令。
 fn on_stack<R, F: FnOnce() -> R>(save: &Cell<u64>, load: &Cell<u64>, f: F) -> R {
@@ -123,7 +158,11 @@ fn read_slots() -> Slots {
 pub struct Process {
     blocks: ProcessBlocks,
     on_call: Box<dyn Fn(u32, Arguments) -> u32 + Send + Sync>,
+    /// 回答 ntdll.dll 的 unix 调用（ADR 0162）：库的句柄、编号、参数块的地址。没有的话都是没做
+    on_unix_call: Option<UnixCall>,
 }
+
+type UnixCall = Box<dyn Fn(u64, u32, u64) -> u32 + Send + Sync>;
 
 impl Process {
     /// `on_call` 收到编号和参数，返回状态码；总是在 Mac 这一侧执行。
@@ -141,7 +180,11 @@ impl Process {
         blocks: Arc<dyn Blocks>,
     ) -> Result<Process, Error> {
         low::prepare()?;
-        Ok(Process { blocks: ProcessBlocks::new(blocks, TEB_SIZE + 0x1000)?, on_call: Box::new(on_call) })
+        Ok(Process {
+            blocks: ProcessBlocks::new(blocks, TEB_SIZE + 0x1000)?,
+            on_call: Box::new(on_call),
+            on_unix_call: None,
+        })
     }
 
     /// 备好主程序启动时要看的东西。`&mut`：还没有线程的时候才能叫。`stack` 是 exe 文件头里栈的预留和提交大小。
@@ -151,6 +194,11 @@ impl Process {
 
     pub fn peb(&self) -> *const u8 {
         self.blocks.peb()
+    }
+
+    /// 谁来回答 ntdll.dll 的 unix 调用（ADR 0162），总是在 Mac 这一侧执行。`&mut`：还没有线程的时候才能设。
+    pub fn set_unix_calls(&mut self, on_unix_call: impl Fn(u64, u32, u64) -> u32 + Send + Sync + 'static) {
+        self.on_unix_call = Some(Box::new(on_unix_call));
     }
 }
 
@@ -261,6 +309,28 @@ impl<'p> Thread<'p> {
 
     pub(crate) fn system_call(&self, number: u32, arguments: Arguments) -> u32 {
         self.mac(|| (self.process.on_call)(number, arguments))
+    }
+
+    pub(crate) fn unix_call(&self, handle: u64, code: u32, args: u64) -> u32 {
+        self.mac(|| self.process.on_unix_call.as_ref().map_or(Status::NOT_IMPLEMENTED.0, |f| f(handle, code, args)))
+    }
+
+    /// 照 Wine 的 unix 侧，从 ntdll.dll 的 `init`（`LdrInitializeThunk`）开始执行这条线程，不再回来（ADR 0162）。
+    /// 栈顶下面摆一个 CONTEXT：从 `start`（`RtlUserThreadStart`）开始，交给它 `entry` 和 `argument` 两个参数。
+    ///
+    /// 只能在这条线程第一次进 Windows 时用。
+    pub fn start_in_ntdll(&self, init: u64, start: u64, entry: u64, argument: u64) -> ! {
+        assert!(!self.in_windows.get(), "已经在 Windows 这边了");
+        let top = self.stack.top() as u64;
+        let at = context::below(top - 0x28);
+        let context = context::first(start, entry, argument, top, segments());
+        // 安全：栈顶下面这一段在刚要来、提交了的栈里，还没有人用
+        unsafe { std::ptr::copy_nonoverlapping(context.as_ptr(), at as *mut u8, context::SIZE) };
+        // 换过去以后 Rust 这边的几层放在 CONTEXT 下面，跳走以后就不要了
+        self.windows_stack.set(at - 0x100);
+        // 安全：at 是上面摆好的 CONTEXT；init 是 ntdll.dll 里的函数，这时在 Windows 这边、gs 和栈都换好了
+        self.windows(|| unsafe { keainie_base_jump(at, init) });
+        unreachable!("LdrInitializeThunk 不会回来")
     }
 
     fn enter(&self) {

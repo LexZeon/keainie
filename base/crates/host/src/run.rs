@@ -3,6 +3,9 @@
 //!
 //! 走的是近路（ADR 0133）：不经过 ntdll.dll 自己的启动流程，exe 导入的函数由这里直接接上，只认 ntdll.dll。
 //! exe 和 ntdll.dll 照程序自己映射 exe、dll 的同一条路放进内存表（ADR 0139），PEB、TEB、启动参数也从内存表要（ADR 0140），程序查得到。
+//!
+//! 第 ② 关要走 ntdll.dll 自己的启动流程（ADR 0162，[`run_in_ntdll`]）：底座只放 exe 和 ntdll.dll，从 `LdrInitializeThunk` 进去，
+//! 装 dll、接导入、跑初始化都由 ntdll.dll 的装载器做。能跑通以后它成为默认，近路删掉。
 
 use crate::calls::Calls;
 use crate::files::{self, MacFile};
@@ -71,11 +74,7 @@ pub fn run(ntdll: &Path, exe: &Path, mut start: Start) -> Result<Infallible, Err
     let module = load::place(&calls, exe, |import| load::from_ntdll(&ntdll, import))?;
     let entry = module.entry().ok_or(Error::Unsupported("没有入口的程序"))?;
 
-    for (fd, handle) in [(0, &mut start.input), (1, &mut start.output), (2, &mut start.error)] {
-        // 安全：只是去问系统这个 fd 开没开着；没开的返回 None
-        let file = files::standard(unsafe { BorrowedFd::borrow_raw(fd) }).map_err(Error::Memory)?;
-        *handle = file.map_or(0, |(file, access)| calls.handles.insert(Object::File(Arc::new(file)), access));
-    }
+    standard_handles(&calls, &mut start)?;
     let mut process = Process::in_table(Arc::clone(&calls).by_number(ntdll.system_calls()?), Arc::clone(&calls) as _)?;
     calls.set_peb(process.peb() as u64);
     process.set_start(&start, module.base() as *const u8, (image.stack_reserve, image.stack_commit))?;
@@ -89,4 +88,50 @@ pub fn run(ntdll: &Path, exe: &Path, mut start: Start) -> Result<Infallible, Err
     let code = thread.windows(|| entry());
     // 入口返回，就是最后一条线程结束，进程的退出码是它的（文档「Terminating a Process」）
     calls.this.exit(code)
+}
+
+/// `start` 里的三个句柄：这个 Mac 进程自己的标准输入、输出、错误
+fn standard_handles(calls: &Calls<Mac, Current>, start: &mut Start) -> Result<(), Error> {
+    for (fd, handle) in [(0, &mut start.input), (1, &mut start.output), (2, &mut start.error)] {
+        // 安全：只是去问系统这个 fd 开没开着；没开的返回 None
+        let file = files::standard(unsafe { BorrowedFd::borrow_raw(fd) }).map_err(Error::Memory)?;
+        *handle = file.map_or(0, |(file, access)| calls.handles.insert(Object::File(Arc::new(file)), access));
+    }
+    Ok(())
+}
+
+/// 和 [`run`] 一样执行 `exe`，但走 ntdll.dll 自己的启动流程（ADR 0162）：只放 exe 和 ntdll.dll，往 ntdll.dll 里填 unix 调用的入口，
+/// 再照 Wine 的 unix 侧从 `LdrInitializeThunk` 进去。exe 的导入、TLS、要装的 dll 都交给 ntdll.dll 的装载器。
+pub fn run_in_ntdll(ntdll: &Path, exe: &Path, mut start: Start) -> Result<Infallible, Error> {
+    let file = std::fs::read(exe).map_err(|e| Error::File(exe.to_path_buf(), e))?;
+    let image = Image::parse(&file)?;
+    if image.characteristics & FILE_DLL != 0 {
+        return Err(Error::Unsupported("直接执行 dll"));
+    }
+    let calls = Arc::new(Calls::<Mac, Current>::new(Current, MacPages::new()?));
+    calls.watch_faults();
+    let ntdll = load::place(&calls, ntdll, |_| Err(Error::Unsupported("要从别的 dll 导入东西的 ntdll.dll")))?;
+    let module = load::map(&calls, exe)?;
+    let entry = module.entry().ok_or(Error::Unsupported("没有入口的程序"))?;
+    if std::env::var_os("KEAINIE_BASE_VERBOSE").is_some() {
+        eprintln!("底座：ntdll.dll 在 {:#x}，exe 在 {:#x}", ntdll.base(), module.base());
+    }
+    let export = |name: &str| ntdll.export(name)?.ok_or_else(|| Error::Missing(format!("ntdll.dll 里的 {name}")));
+    let (init, thread_start) = (export("LdrInitializeThunk")?, export("RtlUserThreadStart")?);
+    // Wine 的 unix 侧在 load_ntdll_functions 里填的两个（ADR 0162 第 2 条）
+    let unix = crate::entry::unix_call_dispatcher().to_le_bytes();
+    calls.patch(export("__wine_unix_call_dispatcher")?, &unix).map_err(Error::Status)?;
+    calls.patch(export("__wine_unixlib_handle")?, &crate::unix::HANDLE.to_le_bytes()).map_err(Error::Status)?;
+
+    standard_handles(&calls, &mut start)?;
+    let mut process = Process::in_table(Arc::clone(&calls).by_number(ntdll.system_calls()?), Arc::clone(&calls) as _)?;
+    let unix_calls = Arc::clone(&calls);
+    process.set_unix_calls(move |handle, code, args| unix_calls.unix_call(handle, code, args));
+    calls.set_peb(process.peb() as u64);
+    process.set_start(&start, module.base() as *const u8, (image.stack_reserve, image.stack_commit))?;
+
+    let thread = Thread::new(&process)?;
+    let main = Arc::new(base_nt::thread::Thread::new(entry));
+    let _main = main.enter();
+    thread.start_in_ntdll(init, thread_start, entry, process.peb() as u64)
 }

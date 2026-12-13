@@ -69,6 +69,21 @@ pub struct Placed {
     file: Vec<u8>,
 }
 
+/// 只放 `path` 这个映像，不接导入：走 ntdll.dll 自己的启动流程时，导入（包括延迟导入）由它的装载器接（ADR 0162）。
+///
+/// 放不回自己的地址、没改重定位的（40000003）也交给它：真 Windows 的装载器收到这个结果会自己改。给别的处理器的（4000000E）拒绝。
+pub fn map<H: Host<File = MacFile>, P: ThisProcess>(calls: &Calls<H, P>, path: &Path) -> Result<Placed, Error> {
+    let bytes = std::fs::read(path).map_err(|e| Error::File(path.to_path_buf(), e))?;
+    Image::parse(&bytes)?;
+    let opened = std::fs::File::open(path).map_err(|e| Error::File(path.to_path_buf(), e))?;
+    let (range, status) = calls.map_image(opened).map_err(Error::Status)?;
+    if status == Status::IMAGE_MACHINE_TYPE_MISMATCH {
+        let _ = calls.space.unmap_view(range.start);
+        return Err(Error::Unsupported("给别的处理器的映像（4000000E）"));
+    }
+    Ok(Placed { range, file: bytes })
+}
+
 /// 放 `path` 这个映像。它要导入的每个东西用 `find` 找地址。
 ///
 /// 放不回自己的地址又要改重定位的（40000003）、给别的处理器的（4000000E），底座的近路还不会处理，拒绝；
