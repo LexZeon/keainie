@@ -381,6 +381,9 @@ const THREADS: &str = r#"
 #include <stdio.h>
 static volatile LONG ran; static volatile DWORD seen_id;
 static DWORD WINAPI body(void *p) { ran = (LONG)(ULONG_PTR)p; seen_id = GetCurrentThreadId(); return 42; }
+static HANDLE go;
+/* 一直等事件：主线程 SetEvent（NtSetEvent）以后才醒（ADR 0195） */
+static DWORD WINAPI waiter(void *p) { (void)p; return WaitForSingleObject(go, INFINITE) == WAIT_OBJECT_0 ? 5 : 6; }
 static DWORD WINAPI guarantee(void *p)
 {
     ULONG g = 0x2345;
@@ -409,6 +412,12 @@ int main(void)
     t = CreateThread(NULL, 0, guarantee, NULL, 0, NULL);
     WaitForSingleObject(t, 10000); GetExitCodeThread(t, &code); CloseHandle(t);
     printf("guarantee=%lx\n", code);
+    go = CreateEventW(NULL, TRUE, FALSE, NULL);
+    t = CreateThread(NULL, 0, waiter, NULL, 0, NULL);
+    Sleep(50); GetExitCodeThread(t, &still);
+    resumed = SetEvent(go);
+    wait = WaitForSingleObject(t, 10000); GetExitCodeThread(t, &code); CloseHandle(t);
+    printf("event still=%lx set=%lu wait=%lu exit=%lu\n", still, resumed, wait, code);
     return 0;
 }
 "#;
@@ -419,6 +428,7 @@ fn through_a_patched_ntdll_the_program_runs_a_second_thread() {
     let Some((code, out, err)) = through_patched_ntdll("threads", THREADS) else { return };
     let want = "made=1 wait=0 ran=7 exit=42 id_ok=1\r\n\
                 suspended before=0 still=103 resumed=1 wait=0 after=9\r\n\
-                guarantee=3000\r\n";
+                guarantee=3000\r\n\
+                event still=103 set=1 wait=0 exit=5\r\n";
     assert_eq!((code, out.as_str()), (Some(0), want), "{err}");
 }

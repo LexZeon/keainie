@@ -275,6 +275,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             "NtClose" => Self::close,
             "NtCreateEvent" => Self::create_event,
             "NtCreateThreadEx" => Self::create_thread,
+            "NtOpenProcessToken" => Self::open_process_token,
+            "NtOpenProcessTokenEx" => Self::open_process_token_ex,
+            "NtSetEvent" => Self::set_event,
             "NtResumeThread" => Self::resume_thread,
             "NtTerminateThread" => Self::terminate_thread,
             "NtDuplicateObject" => Self::duplicate_object,
@@ -768,6 +771,49 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             self.give(a.get(2), length, a.get(4), &answer)
         };
         query().err().unwrap_or(Status::SUCCESS)
+    }
+
+    /// 文档「ZwOpenProcessTokenEx」没有 Ex 的那个：进程、要的权限、放句柄的地方（ADR 0195）。
+    fn open_process_token(&self, a: &Arguments) -> Status {
+        self.open_token(a.handle(0), a.get(1) as u32, 0, a.get(2))
+    }
+
+    /// 文档「ZwOpenProcessTokenEx」的 4 个参数：进程、要的权限、句柄属性、放句柄的地方。
+    fn open_process_token_ex(&self, a: &Arguments) -> Status {
+        self.open_token(a.handle(0), a.get(1) as u32, a.get(2) as u32, a.get(3))
+    }
+
+    /// 放句柄的地方先查能不能写（写不了是 C0000005），再照 [`base_nt::token::open`] 看进程句柄；句柄属性里 OBJ_INHERIT 能继承。
+    fn open_token(&self, process: Handle, access: u32, attributes: u32, handle_at: u64) -> Status {
+        if !self.memory.can_write(handle_at, 8) {
+            return Status::ACCESS_VIOLATION;
+        }
+        match base_nt::token::open(&self.handles, &self.token, process, access) {
+            Ok((token, granted)) => {
+                let flags = HandleFlags::from_attributes(attributes);
+                let handle = self.handles.insert_with(token, granted, flags, None);
+                self.memory.write(handle_at, &(handle as u64).to_le_bytes());
+                Status::SUCCESS
+            }
+            Err(status) => status,
+        }
+    }
+
+    /// 文档「ZwSetEvent」的 2 个参数：事件、放原来触发了没有的地方（LONG，可以是空的）。
+    fn set_event(&self, a: &Arguments) -> Status {
+        let at = a.get(1);
+        if at != 0 && !self.memory.can_write(at, 4) {
+            return Status::ACCESS_VIOLATION;
+        }
+        match wait::set_event(&self.handles, a.handle(0)) {
+            Ok(was) => {
+                if at != 0 {
+                    self.memory.write(at, &u32::from(was).to_le_bytes());
+                }
+                Status::SUCCESS
+            }
+            Err(status) => status,
+        }
     }
 
     /// 长度不固定的答案（查令牌）：给的地方小了，写出实际要多大，C0000023（/user_no_buffer、/user_one_short）；

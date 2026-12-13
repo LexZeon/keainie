@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
-//! 令牌：这个进程的令牌，和查它（`NtQueryInformationToken`，ADR 0154）。
+//! 令牌：这个进程的令牌，查它（`NtQueryInformationToken`，ADR 0154），打开它（`NtOpenProcessToken`，ADR 0195）。
 
 use std::sync::Arc;
 
@@ -10,6 +10,13 @@ use crate::{Host, Object, Status};
 /// 文档「Access Rights for Access-Token Objects」。
 pub const TOKEN_QUERY: u32 = 0x8;
 pub const TOKEN_QUERY_SOURCE: u32 = 0x10;
+pub const TOKEN_ALL_ACCESS: u32 = 0xF_01FF;
+/// 通用权限对到的（同一篇文档）：TOKEN_READ 是 STANDARD_RIGHTS_READ 加 TOKEN_QUERY；TOKEN_WRITE 是 STANDARD_RIGHTS_WRITE 加
+/// 改特权、改组、改默认的三样；TOKEN_EXECUTE 是 STANDARD_RIGHTS_EXECUTE
+const TOKEN_READ: u32 = 0x2_0008;
+const TOKEN_WRITE: u32 = 0x2_00E0;
+const TOKEN_EXECUTE: u32 = 0x2_0000;
+const MAXIMUM_ALLOWED: u32 = 0x0200_0000;
 /// 查什么：文档「TOKEN_INFORMATION_CLASS」，1 是 TokenUser。
 pub const TOKEN_USER: u32 = 1;
 /// 文档「GetCurrentProcessToken」「GetCurrentThreadToken」「GetCurrentThreadEffectiveToken」给的伪句柄。
@@ -53,6 +60,61 @@ impl Token {
     }
     pub fn user(&self) -> &Sid {
         &self.user
+    }
+}
+
+/// 要的权限换成令牌的权限：通用的照文档换；MAXIMUM_ALLOWED 给全部：自己进程的令牌，默认的安全描述给这个用户全部权限
+/// （普通用户、没提权也一样，ADR 0195）。
+pub fn token_access(access: u32) -> u32 {
+    let mut rights = access & !(0xF000_0000 | MAXIMUM_ALLOWED);
+    for (generic, token) in [
+        (0x8000_0000, TOKEN_READ),
+        (0x4000_0000, TOKEN_WRITE),
+        (0x2000_0000, TOKEN_EXECUTE),
+        (0x1000_0000, TOKEN_ALL_ACCESS),
+    ] {
+        if access & generic != 0 {
+            rights |= token;
+        }
+    }
+    if access & MAXIMUM_ALLOWED != 0 {
+        rights |= TOKEN_ALL_ACCESS;
+    }
+    rights
+}
+
+/// `NtOpenProcessToken`：打开 `process` 的令牌，返回令牌和给的权限（文档「ZwOpenProcessTokenEx」「OpenProcessToken」）。
+/// 进程句柄要能查：PROCESS_QUERY_LIMITED_INFORMATION，有 PROCESS_QUERY_INFORMATION 也行（文档「Process Security and Access
+/// Rights」：有它就自动有前一种），只能读内存的是 C0000022（NtOpenProcessToken/no_query_process）。线程的伪句柄是 C0000024
+/// （/current_thread），令牌的伪句柄当进程是 C0000008（/token_pseudo）。进程看过了再看权限：什么权限都不要是 C0000022
+/// （/zero_access，和打开链接一样，NtOpenSymbolicLinkObject/zero_access）。只有这个进程自己；别的进程的令牌还没有。
+pub fn open<H: Host>(
+    handles: &Handles<Object<H>>,
+    this: &Arc<Token>,
+    process: Handle,
+    access: u32,
+) -> Result<(Object<H>, u32), Status> {
+    use crate::process::{Process, PROCESS_QUERY_INFORMATION, PROCESS_QUERY_LIMITED_INFORMATION};
+    match process {
+        CURRENT_PROCESS => {}
+        CURRENT_THREAD => return Err(Status::OBJECT_TYPE_MISMATCH),
+        CURRENT_PROCESS_TOKEN | CURRENT_THREAD_TOKEN | CURRENT_THREAD_EFFECTIVE_TOKEN => {
+            return Err(Status::INVALID_HANDLE)
+        }
+        handle => match handles.get(handle)? {
+            Opened { object: Object::Process(_), access }
+                if access & (PROCESS_QUERY_INFORMATION | PROCESS_QUERY_LIMITED_INFORMATION) == 0 =>
+            {
+                return Err(Status::ACCESS_DENIED)
+            }
+            Opened { object: Object::Process(p), .. } if p.is_this_process() => {}
+            Opened { object: Object::Process(_), .. } => return Err(Status::NOT_IMPLEMENTED),
+            _ => return Err(Status::OBJECT_TYPE_MISMATCH),
+        },
+    }
+    match token_access(access) {
+        0 => Err(Status::ACCESS_DENIED),
+        granted => Ok((Object::Token(Arc::clone(this)), granted)),
     }
 }
 
@@ -100,6 +162,16 @@ fn token_user(sid: &Sid, buffer: u64) -> Answer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn generic_rights_become_token_rights() {
+        assert_eq!(token_access(TOKEN_QUERY), TOKEN_QUERY);
+        assert_eq!(token_access(0x8000_0000), TOKEN_READ);
+        assert_eq!(token_access(0x8000_0000) & TOKEN_QUERY, TOKEN_QUERY, "GENERIC_READ 能查");
+        assert_eq!(token_access(MAXIMUM_ALLOWED), TOKEN_ALL_ACCESS);
+        assert_eq!(token_access(0x1000_0000 | TOKEN_QUERY_SOURCE), TOKEN_ALL_ACCESS);
+        assert_eq!(token_access(0), 0);
+    }
 
     #[test]
     fn token_user_is_laid_out_like_windows() {

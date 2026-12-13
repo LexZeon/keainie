@@ -14,7 +14,7 @@
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
-use crate::handles::{Handle, Handles, CURRENT_PROCESS, CURRENT_THREAD};
+use crate::handles::{Handle, Handles, Opened, CURRENT_PROCESS, CURRENT_THREAD};
 use crate::process::Process;
 use crate::thread::Thread;
 use crate::{Host, Memory, Object, Status};
@@ -87,6 +87,22 @@ fn signaled<H: Host>(handles: &Handles<Object<H>>, handle: Handle) -> Result<boo
 }
 
 /// 睡的结果（[`delay`]）
+/// `NtSetEvent`：触发事件，返回原来触发了没有（文档「ZwSetEvent」）。要 EVENT_MODIFY_STATE（文档「Synchronization Object Security
+/// and Access Rights」）；不是事件的是 C0000024。
+pub fn set_event<H: Host>(handles: &Handles<Object<H>>, handle: Handle) -> Result<bool, Status> {
+    use crate::file::EVENT_MODIFY_STATE;
+    match handle {
+        CURRENT_PROCESS | CURRENT_THREAD => Err(Status::OBJECT_TYPE_MISMATCH),
+        handle => match handles.get(handle)? {
+            Opened { object: Object::Event(_), access } if access & EVENT_MODIFY_STATE == 0 => {
+                Err(Status::ACCESS_DENIED)
+            }
+            Opened { object: Object::Event(event), .. } => Ok(event.set()),
+            _ => Err(Status::OBJECT_TYPE_MISMATCH),
+        },
+    }
+}
+
 /// 有东西变了（事件触发、线程结束）就加一，等着的线程都叫醒（ADR 0194）。一个 Mac 进程里只有一个 Windows 进程，所以是全局的。
 /// 等的人先记下 [`generation`]，再查等的东西，没触发才 [`wait_for_change`]：查完到睡下之间变了也不会错过。
 static CHANGES: Mutex<u64> = Mutex::new(0);

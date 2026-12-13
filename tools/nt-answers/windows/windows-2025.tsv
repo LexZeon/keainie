@@ -1038,6 +1038,7 @@ NtOpenSymbolicLinkObject/session	00000000 query=00000000 session=0 global=0 bnol
 NtOpenSymbolicLinkObject/local_lowercase	00000000 query=00000000 session=1 global=0 bnolinks=0
 NtOpenSymbolicLinkObject/local_lowercase_insensitive	00000000 query=00000000 session=1 global=0 bnolinks=0
 NtOpenSymbolicLinkObject/global_through_local	00000000 query=00000000 session=0 global=1 bnolinks=0
+NtOpenSymbolicLinkObject/local_generic_read	00000000
 NtOpenSymbolicLinkObject/global_directory_local	00000000 query=00000000 session=0 global=1 bnolinks=0
 NtOpenSymbolicLinkObject/global_directory_global	00000000 query=00000000 session=0 global=1 bnolinks=0
 NtOpenSymbolicLinkObject/global_directory_session	00000000 query=00000000 session=0 global=0 bnolinks=1
@@ -1127,6 +1128,24 @@ NtQueryInformationToken/no_query_access	C0000022
 NtQueryInformationToken/closed	C0000008
 NtQueryInformationToken/closed_bad_class	C0000003
 NtQueryInformationToken/closed_short	C0000008
+NtOpenProcessToken/query	00000000 handle=1 query=00000000
+NtOpenProcessToken/query_source_only	00000000 handle=1 query=C0000022
+NtOpenProcessToken/maximum_allowed	00000000 handle=1 query=00000000
+NtOpenProcessToken/generic_read	00000000 handle=1 query=00000000
+NtOpenProcessToken/zero_access	C0000022
+NtOpenProcessToken/twice	00000000 00000000 different=1
+NtOpenProcessToken/limited_process	00000000 handle=1 query=00000000
+NtOpenProcessToken/query_process	00000000 handle=1 query=00000000
+NtOpenProcessToken/no_query_process	C0000022
+NtOpenProcessToken/closed_process	C0000008
+NtOpenProcessToken/not_a_process	C0000024
+NtOpenProcessToken/current_thread	C0000024
+NtOpenProcessToken/token_pseudo	C0000008
+NtOpenProcessToken/null_out	C0000005
+NtOpenProcessToken/ex_plain	00000000 handle=1 query=00000000
+NtOpenProcessToken/ex_inherit	00000000 handle=1 query=00000000
+NtOpenProcessToken/ex_case_insensitive	00000000 handle=1 query=00000000
+NtOpenProcessToken/ex_unknown_attribute	00000000 handle=1 query=00000000
 NtQuerySystemTime/moves_forward	00000000 1
 NtQuerySystemTime/same_as_file_time	1
 NtQuerySystemTime/null	C0000005

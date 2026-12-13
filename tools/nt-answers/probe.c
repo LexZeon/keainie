@@ -52,6 +52,8 @@ static NTS (NTAPI *pNtQueryValueKey)(HANDLE, USTR *, int, void *, ULONG, ULONG *
 static NTS (NTAPI *pNtDeleteKey)(HANDLE);
 static NTS (NTAPI *pNtQueryInformationProcess)(HANDLE, int, void *, ULONG, ULONG *);
 static NTS (NTAPI *pNtQueryInformationToken)(HANDLE, int, void *, ULONG, ULONG *);
+static NTS (NTAPI *pNtOpenProcessToken)(HANDLE, ACCESS_MASK, HANDLE *);
+static NTS (NTAPI *pNtOpenProcessTokenEx)(HANDLE, ACCESS_MASK, ULONG, HANDLE *);
 static NTS (NTAPI *pNtQuerySystemInformation)(int, void *, ULONG, ULONG *);
 static NTS (NTAPI *pNtQuerySystemTime)(LARGE_INTEGER *);
 static NTS (NTAPI *pNtQuerySection)(HANDLE, int, void *, SIZE_T, SIZE_T *);
@@ -493,8 +495,9 @@ static void system_facts(ULONG_PTR *f)
     /* 文档「SYSTEM_INFO structure」：架构、级别、修订号；再加上 CPUID 第 1 叶的 EAX（处理器签名），拿来看级别、修订号是怎么算的 */
     f[8] = si.wProcessorArchitecture; f[9] = si.wProcessorLevel; f[10] = si.wProcessorRevision;
     {
-        unsigned int a, b, c, d;
-        f[11] = __get_cpuid(1, &a, &b, &c, &d) ? a : 0;
+        unsigned r[4] = { 0 };
+        cpuid(1, r); /* 文件开头的包装：gcc 和 MSVC 都编得过 */
+        f[11] = r[0];
     }
 }
 static LONGLONG file_time(void) { FILETIME t; GetSystemTimeAsFileTime(&t); return (LONGLONG)t.dwHighDateTime << 32 | t.dwLowDateTime; }
@@ -508,6 +511,7 @@ static void q_info(void)
     q_process_info();
     q_system_info();
     q_token();
+    q_token_open();
     q_system_time();
 }
 
@@ -617,6 +621,7 @@ static void q_thread(void) { q_thread_info(); }
 #ifndef CONTEXT_XSTATE /* 32 位的 mingw-w64 头文件没有；64 位的是 CONTEXT_AMD64 | 0x40，32 位照同样的位 */
 #define CONTEXT_XSTATE (CONTEXT_i386 | 0x40)
 #endif
+#ifndef _MSC_VER /* 要 q_exception.h 里只有 gcc 编得过的东西（overflow 这些） */
 static int machine(void)
 {
     unsigned r[12] = { 0 }, top = cpuid_top(0x80000000); char brand[49] = { 0 }; DWORD length = 0; struct overflow o;
@@ -641,6 +646,7 @@ static int machine(void)
            HEX(deep_ex.fault_sp - deep_ex.handler_sp), (unsigned long)o.exit);
     return 0;
 }
+#endif
 
 /* 在这里跑 single.c 编成的小 dll，答案要和整卷一样（answers.yml 会比） */
 static void *WINAPI from_ntdll(const char *name) { return (void *)GetProcAddress(GetModuleHandleW(L"ntdll.dll"), name); }
@@ -695,7 +701,7 @@ static int single(const WCHAR *dll)
     return run(&host, "NtClose") || run(&host, "NtWriteFile") || run(&host, "NtTerminateProcess") || run(&host, "NtAllocateVirtualMemory") ||
            run(&host, "NtCreateSection") || run(&host, "NtMapViewOfSection") || run(&host, "NtOpenDirectoryObject") || run(&host, "NtOpenSection") ||
            run(&host, "NtQueryInformationProcess") || run(&host, "NtQuerySystemInformation") || run(&host, "NtQuerySystemTime") ||
-           run(&host, "NtQueryInformationThread") || run(&host, "NtQueryInformationToken")
+           run(&host, "NtQueryInformationThread") || run(&host, "NtQueryInformationToken") || run(&host, "NtOpenProcessToken")
                || run(&host, "NtQueryVolumeInformationFile") || run(&host, "NtQueryAttributesFile")
                || run(&host, "NtOpenFile") || run(&host, "NtCreateFile") || run(&host, "NtCreateEvent") || run(&host, "NtDuplicateObject") ||
                run(&host, "NtReadFile") || run(&host, "NtCreateNamedPipeFile") || run(&host, "NtQueryInformationFile") ||
@@ -710,14 +716,16 @@ int main(void)
     GET(NtClose); GET(NtAllocateVirtualMemory); GET(NtFreeVirtualMemory); GET(NtProtectVirtualMemory); GET(NtQueryVirtualMemory);
     GET(NtCreateSection); GET(NtMapViewOfSection); GET(NtUnmapViewOfSection); GET(NtCreateFile); GET(NtOpenFile); GET(NtWriteFile);
     GET(NtQueryAttributesFile); GET(NtQueryVolumeInformationFile); GET(NtCreateKey); GET(NtOpenKey); GET(NtSetValueKey); GET(NtQueryValueKey);
-    GET(NtDeleteKey); GET(NtQueryInformationProcess); GET(NtQueryInformationToken); GET(NtQuerySystemInformation); GET(NtQuerySystemTime);
+    GET(NtDeleteKey); GET(NtQueryInformationProcess); GET(NtQueryInformationToken); GET(NtOpenProcessToken); GET(NtOpenProcessTokenEx); GET(NtQuerySystemInformation); GET(NtQuerySystemTime);
     GET(NtQuerySection); GET(NtOpenDirectoryObject); GET(NtOpenSection); GET(NtCreateEvent); GET(NtDuplicateObject); GET(NtReadFile); GET(NtCreateNamedPipeFile); GET(NtQueryInformationFile); GET(NtWaitForSingleObject); GET(NtDelayExecution); GET(NtQueryObject); GET(NtSetInformationObject); GET(NtOpenSymbolicLinkObject); GET(NtQuerySymbolicLinkObject); GET(NtSetInformationFile); GET(NtOpenKeyEx); GET(NtQueryInformationThread);
     GET(NtTerminateProcess); GET(NtFsControlFile);
     if (missing) return 2;
     { int argc = 0; WCHAR **argv = CommandLineToArgvW(GetCommandLineW(), &argc);
       if (argv && argc == 3 && !wcscmp(argv[1], L"child")) return child(_wtoi(argv[2]));
       if (argv && argc == 2 && !wcscmp(argv[1], L"crash")) return crash();
+#ifndef _MSC_VER
       if (argv && argc == 2 && !wcscmp(argv[1], L"machine")) { setvbuf(stdout, NULL, _IONBF, 0); return machine(); }
+#endif
       if (argv && argc == 2 && !wcscmp(argv[1], L"overflow")) { setvbuf(stdout, NULL, _IONBF, 0); q_overflow(); return 0; }
       if (argv && argc == 3 && !wcscmp(argv[1], L"single")) dll = argv[2]; }
     setvbuf(stdout, NULL, _IONBF, 0); /* 中途崩溃时前面的答案也留得住 */

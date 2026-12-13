@@ -8,6 +8,10 @@
  * 「Global\」「Local\」前缀分大小写，「Session\」系统留着用；会话 0 只给服务用，第一个登录的用户是会话 1。
  * 答案不能带会话号：链接指到哪只说是不是会话目录本身、是不是 \BaseNamedObjects、是不是 \Sessions\BNOLINKS。 */
 
+/* 打开链接只要「查询」（文档「Symbolic link access rights」的 SYMBOLIC_LINK_QUERY）：标准答案机是管理员，
+ * 普通用户、没提权时会话目录里的链接没有 READ_CONTROL，用 GENERIC_READ 打开答 C0000022（ADR 0195）。
+ * 只要查询两种账号都打得开，答案一样；GENERIC_READ 单问一道（local_generic_read），两种答案都算对。 */
+#define LINK_QUERY 0x1
 #define LINK_GENERIC_READ 0x80000000
 static WCHAR link_text[128];
 
@@ -26,7 +30,7 @@ static void link_ask(const char *id, HANDLE root, const char *name, ULONG attrib
 {
     struct object_name n; OATTR o; HANDLE h = NULL; NTS s; USTR target; ULONG got = 0;
     names_attr(&o, root, object_name(&n, name)); o.Attributes = attributes;
-    s = pNtOpenSymbolicLinkObject(&h, LINK_GENERIC_READ, &o);
+    s = pNtOpenSymbolicLinkObject(&h, LINK_QUERY, &o);
     if (s) { SAY(id, "%08lX", CODE(s)); return; }
     target.Buffer = link_text; target.Length = 0; target.MaximumLength = sizeof(link_text);
     s = pNtQuerySymbolicLinkObject(h, &target, &got);
@@ -73,6 +77,11 @@ static void q_link(void)
     link_ask("NtOpenSymbolicLinkObject/local_lowercase_insensitive", root, "local", OBJ_CASE_INSENSITIVE);
     /* 链接后面再走一段：Local 指回会话目录，里面还有 Global */
     link_ask("NtOpenSymbolicLinkObject/global_through_local", root, "Local\\Global", 0);
+    /* 用 GENERIC_READ 打开：管理员打得开，普通用户答 C0000022（要 READ_CONTROL），两种都算对 */
+    names_attr(&o, root, object_name(&n, "Local")); h = NULL;
+    s = pNtOpenSymbolicLinkObject(&h, LINK_GENERIC_READ, &o);
+    st("NtOpenSymbolicLinkObject/local_generic_read", s);
+    if (!s) pNtClose(h);
     /* \BaseNamedObjects 里的 Local；会话目录本身不是链接；没有的 */
     link_ask("NtOpenSymbolicLinkObject/global_directory_local", NULL, "\\BaseNamedObjects\\Local", 0);
     link_ask("NtOpenSymbolicLinkObject/global_directory_global", NULL, "\\BaseNamedObjects\\Global", 0);
@@ -131,7 +140,7 @@ static void q_link(void)
 
     /* 查链接指到哪的细节，拿 Global（指向 \BaseNamedObjects，34 个字节） */
     names_attr(&o, root, object_name(&n, "Global")); h = NULL;
-    if (!pNtOpenSymbolicLinkObject(&h, LINK_GENERIC_READ, &o)) {
+    if (!pNtOpenSymbolicLinkObject(&h, LINK_QUERY, &o)) {
         link_query_ask("NtQuerySymbolicLinkObject/big_buffer", h, 256, 1);
         link_query_ask("NtQuerySymbolicLinkObject/exact_buffer", h, 34, 1);
         link_query_ask("NtQuerySymbolicLinkObject/room_for_zero", h, 36, 1);
@@ -143,7 +152,7 @@ static void q_link(void)
         link_query_ask("NtQuerySymbolicLinkObject/exact_no_returned", h, 34, 0);
         pNtClose(h);
     } else SAY("NtQuerySymbolicLinkObject/big_buffer", "no_link");
-    /* 打开时一点权限都不要；只要 READ_CONTROL（没有查询权限）的句柄；不是链接的句柄、关掉了的 */
+    /* 打开时一点权限都不要；只要 READ_CONTROL（没有查询权限）的句柄（普通用户打不开，答 open=C0000022，也算对）；不是链接的句柄、关掉了的 */
     names_attr(&o, root, object_name(&n, "Global")); h = NULL;
     s = pNtOpenSymbolicLinkObject(&h, 0, &o);
     st("NtOpenSymbolicLinkObject/zero_access", s);

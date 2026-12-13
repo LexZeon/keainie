@@ -360,6 +360,9 @@ kernel32 的 `GetHandleInformation`、`SetHandleInformation` 用第 4 类（两�
 - 经链接建东西，中间那段的大小写照程序给的比；和链接同名的事件答 C0000024。
 - 查：给了「实际多长」要放得下目标加结尾的 0，也放 0；没给只要放得下目标、不放 0。放不下答 C0000023，Length 不动，实际多长照写。
 
+第一次问了 35 道，看答案发现「没给实际多长时刚好放得下」「只要 READ_CONTROL 的句柄」（权限给 0 根本打不开）没问到，补了再问。
+
+## 异常交给程序（`q_exception.h`，ADR 0191～0193）
 第三十二批（运行 49143280585，ADR 0191）：异常那组加 3 道，两台机器、64 位和 32 位答得一样（题共 1325 道）。
 - `exception/divide_overflow`：−2³¹ ÷ −1 商放不下，和除以零一样是 #DE，Windows 答 C0000095（整数溢出），不带参数，地址指着那句 `idiv`。
 - `exception/privileged_control_register`（读 cr0）、`privileged_msr`（rdmsr）：都答 C0000096，和 hlt 一样。
@@ -370,7 +373,18 @@ kernel32 的 `GetHandleInformation`、`SetHandleInformation` 用第 4 类（两�
 - `exception/rtl_raise_other_flag`：标志给 0x10，64 位答 90、32 位答 10：程序给的留着，再加 0x80（`RaiseException` 只留 EXCEPTION_NONCONTINUABLE）。
 - `exception/continue_handler_stops`：两个「继续」处理函数，前面的说接着执行，后面的不再问（答 AC），64 位、32 位一样。
 
-第一次问了 35 道，看答案发现「没给实际多长时刚好放得下」「只要 READ_CONTROL 的句柄」（权限给 0 根本打不开）没问到，补了再问。
+## 打开令牌，和题要照顾普通用户（`q_token.h`、`q_link.h`，ADR 0195）
+第三十四批（运行 49149444517 出的题有毛病，重问后存进来，ADR 0195）：打开进程的令牌 18 道，链接加 1 道，两台机器、64 位和 32 位答得一样（题共 1347 道）。
+- 打开了就查一次 TokenUser：要 TOKEN_QUERY、GENERIC_READ、MAXIMUM_ALLOWED 的都查得了，只要 TOKEN_QUERY_SOURCE 的查不了（C0000022）。
+- 什么权限都不要答 C0000022（和打开链接一样）。进程句柄能「有限地查」就行，只能读内存答 C0000022。
+- 关了的句柄、令牌的伪句柄当进程答 C0000008；不是进程、线程的伪句柄答 C0000024；放句柄的地方是空的答 C0000005。
+- `NtOpenProcessTokenEx` 的句柄属性：给 OBJ_INHERIT、OBJ_CASE_INSENSITIVE、不认识的一位都照样打开。
+- 第一次问时题写错了：把「打开」和「读打开得到的句柄」写在一句里，C 语言不规定先算哪个，打开成功的都答成没拿到句柄。改成先打开、再说。
+- 链接题原来用 GENERIC_READ 打开：顾问在桌面机上以普通用户、没提权跑，会话目录里的链接答 C0000022，后面的查询也没答。
+  服务器（标准答案机）是管理员。现在只要查询（SYMBOLIC_LINK_QUERY）打开，两种账号答得一样；
+  另问一道 GENERIC_READ 的（`local_generic_read`），服务器答 00000000，桌面机答 C0000022，记进 `windows-11-desktop.tsv`，两种都算对。
+  只要 READ_CONTROL 的那道（`NtQuerySymbolicLinkObject/no_query_access`）普通用户打不开，答 open=C0000022，也记进去。
+- **出题规矩**：标准答案机是管理员。凡是答案取决于权限检查的题，都要想普通用户会答什么：能改成两种账号答得一样的就改，改不了的两种答案都记下。
 
 ## 服务器偶尔答得不一样
 - 2026-12-13 运行 49105364903 第一次：windows-2025 的 64 位「栈溢出」那组题（`exception/stack_overflow*`，9 道）答得不全、

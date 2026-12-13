@@ -2,3 +2,6 @@ NtWriteFile/failure_event	C00000E8 set=1
 NtWriteFile/null_buffer_leaves_iosb	untouched=0
 NtQueryVolumeInformationFile/device_disk	00000000 iosb=00000000 info=8 type=7 characteristics=220020 after=a5a5a5a5
 NtQueryAttributesFile/drive_root	00000000 attributes=10036 after=a5a5a5a5 times_sane=1 created_before_written=1 written_before_changed=1
+NtOpenFile/folder_device	00000000 iosb=00000000 info=8 type=7 characteristics=220020 after=a5a5a5a5
+NtOpenSymbolicLinkObject/local_generic_read	C0000022
+NtQuerySymbolicLinkObject/no_query_access	open=C0000022

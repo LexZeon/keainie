@@ -180,9 +180,11 @@ impl Event {
             access
         }
     }
-    pub fn set(&self) {
-        self.set.store(true, Ordering::Release);
+    /// 触发，返回原来触发了没有（文档「ZwSetEvent」的 PreviousState）
+    pub fn set(&self) -> bool {
+        let was = self.set.swap(true, Ordering::AcqRel);
         crate::wait::changed();
+        was
     }
     pub fn is_set(&self) -> bool {
         self.set.load(Ordering::Acquire)

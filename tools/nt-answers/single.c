@@ -34,6 +34,8 @@ static NTS (NTAPI *pNtQuerySystemInformation)(int, void *, ULONG, ULONG *);
 static NTS (NTAPI *pNtQuerySystemTime)(LARGE_INTEGER *);
 static NTS (NTAPI *pNtQueryInformationThread)(HANDLE, int, void *, ULONG, ULONG *);
 static NTS (NTAPI *pNtQueryInformationToken)(HANDLE, int, void *, ULONG, ULONG *);
+static NTS (NTAPI *pNtOpenProcessToken)(HANDLE, ACCESS_MASK, HANDLE *);
+static NTS (NTAPI *pNtOpenProcessTokenEx)(HANDLE, ACCESS_MASK, ULONG, HANDLE *);
 static NTS (NTAPI *pNtQueryVolumeInformationFile)(HANDLE, IOSB *, void *, ULONG, int);
 static NTS (NTAPI *pNtQueryAttributesFile)(OATTR *, void *);
 static NTS (NTAPI *pNtOpenFile)(HANDLE *, ACCESS_MASK, OATTR *, IOSB *, ULONG, ULONG);
@@ -206,6 +208,12 @@ static void token_info(void)
 {
     if ((pNtQueryInformationToken = host->ntdll("NtQueryInformationToken"))) q_token();
 }
+static void token_open_info(void)
+{
+    if ((pNtOpenProcessToken = host->ntdll("NtOpenProcessToken")) && (pNtOpenProcessTokenEx = host->ntdll("NtOpenProcessTokenEx")) &&
+        (pNtQueryInformationToken = host->ntdll("NtQueryInformationToken")))
+        q_token_open();
+}
 static HANDLE open_nul(void) { return host->open_nul(); }
 static const char *test_path(void) { return host->test_path(); }
 #include "q_volume.h"
@@ -269,6 +277,7 @@ __declspec(dllexport) int WINAPI run(const struct host *h, const char *call)
                                                                       { "NtQuerySystemTime", info_time },
                                                                       { "NtQueryInformationThread", thread_info },
                                                                       { "NtQueryInformationToken", token_info },
+                                                                      { "NtOpenProcessToken", token_open_info },
                                                                       { "NtQueryVolumeInformationFile", volume_info },
                                                                       { "NtQueryAttributesFile", attributes_info },
                                                                       { "NtOpenFile", open_info },

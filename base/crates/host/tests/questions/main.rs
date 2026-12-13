@@ -388,6 +388,12 @@ extern "efiapi" fn nt_query_thread(thread: Handle, class: u32, buffer: u64, size
 extern "efiapi" fn nt_query_token(token: Handle, class: u32, buffer: u64, size: u32, need: u64) -> i32 {
     call("NtQueryInformationToken", &[token as u64, JUNK | u64::from(class), buffer, JUNK | u64::from(size), need])
 }
+extern "efiapi" fn nt_open_process_token(process: Handle, access: u32, handle: u64) -> i32 {
+    call("NtOpenProcessToken", &[process as u64, JUNK | u64::from(access), handle])
+}
+extern "efiapi" fn nt_open_process_token_ex(process: Handle, access: u32, attributes: u32, handle: u64) -> i32 {
+    call("NtOpenProcessTokenEx", &[process as u64, JUNK | u64::from(access), JUNK | u64::from(attributes), handle])
+}
 extern "efiapi" fn nt_query_volume(file: Handle, iosb: u64, buffer: u64, size: u32, class: u32) -> i32 {
     call("NtQueryVolumeInformationFile", &[file as u64, iosb, buffer, JUNK | u64::from(size), JUNK | u64::from(class)])
 }
@@ -477,6 +483,8 @@ extern "efiapi" fn ntdll(name: *const c_char) -> *const c_void {
         "NtQuerySystemTime" => nt_query_system_time as *const c_void,
         "NtQueryInformationThread" => nt_query_thread as *const c_void,
         "NtQueryInformationToken" => nt_query_token as *const c_void,
+        "NtOpenProcessToken" => nt_open_process_token as *const c_void,
+        "NtOpenProcessTokenEx" => nt_open_process_token_ex as *const c_void,
         "NtQueryVolumeInformationFile" => nt_query_volume as *const c_void,
         "NtQueryAttributesFile" => nt_query_attributes as *const c_void,
         "NtOpenFile" => nt_open_file as *const c_void,
@@ -1119,12 +1127,13 @@ const ASKED_WITH_LINKS: [&str; 4] = [
 fn asked_with_links(question: &str) -> bool {
     ASKED_WITH_LINKS.iter().any(|start| question.starts_with(start))
 }
-const INFO_CALLS: [&str; 21] = [
+const INFO_CALLS: [&str; 22] = [
     "NtQueryInformationProcess",
     "NtQuerySystemInformation",
     "NtQuerySystemTime",
     "NtQueryInformationThread",
     "NtQueryInformationToken",
+    "NtOpenProcessToken",
     "NtQueryVolumeInformationFile",
     "NtQueryAttributesFile",
     "NtOpenFile",
