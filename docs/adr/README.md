@@ -186,5 +186,6 @@
 | [0180](0180-fs-control-pipe-peek.md) | 底座给文件系统下命令（NtFsControlFile），先做看一眼管道：题挪成单题也能问，单题 29 / 35 → 30 / 36，整卷对上 1021 → 1026 道 | 已采用 |
 | [0181](0181-delay-execution.md) | 底座让线程睡一会儿（NtDelayExecution，程序里的 Sleep）：睡 0 答没让出去、地址不是 4 的倍数答没对齐；单题 30 / 36 → 31 / 37，整卷对上 1026 → 1039 道 | 已采用 |
 | [0182](0182-dxmt-d3d12-bgfx-examples.md) | 拿 bgfx 的 56 个示例当真的 D3D12 程序：DXMT 测试版跑通 54 个（vkd3d 55 个），37 处没写完的一处都没碰到，只差 54-s2h 一个 DXIL 着色器 | 已采用 |
-| [0183](0183-handle-flags-and-object-info.md) | 底座查、设句柄的标志和对象的信息（NtQueryObject、NtSetInformationObject，程序里的 GetHandleInformation、SetHandleInformation）：先看放的地方再看句柄，设的时候句柄最后看、坏了答 C0000022；顺手把睡 0 那 4 道改成两种答法都算对；单题 31 / 37 → 33 / 39，整卷对上 1039 → 1113 道 |
-| [0184](0184-ntdll-in-known-dlls.md) | 底座启动时把 ntdll.dll 的映像 section 放进 `\KnownDlls`（程序打得开，Wine 的装载器装哪个文件不变）；整卷对上 1113 → 1120 道，名字空间剩下的卡在会话目录和 `Local` 链接 |
+| [0183](0183-handle-flags-and-object-info.md) | 底座查、设句柄的标志和对象的信息（NtQueryObject、NtSetInformationObject，程序里的 GetHandleInformation、SetHandleInformation）：先看放的地方再看句柄，设的时候句柄最后看、坏了答 C0000022；顺手把睡 0 那 4 道改成两种答法都算对；单题 31 / 37 → 33 / 39，整卷对上 1039 → 1113 道 | 已采用 |
+| [0184](0184-ntdll-in-known-dlls.md) | 底座启动时把 ntdll.dll 的映像 section 放进 `\KnownDlls`（程序打得开，Wine 的装载器装哪个文件不变）；整卷对上 1113 → 1120 道，名字空间剩下的卡在会话目录和 `Local` 链接 | 已采用 |
+| [0185](0185-session-directory-and-symbolic-links.md) | 底座有了会话目录和符号链接（`Local`、`Global`、`Session`，会话号 1 写进 PEB）：标准答案第三十一批 40 道，单题 33 / 39 → 34 / 40，整卷对上 1120 → 1173 道 | 已采用 |

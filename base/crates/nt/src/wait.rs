@@ -79,8 +79,8 @@ fn signaled<H: Host>(handles: &Handles<Object<H>>, handle: Handle) -> Result<boo
         Object::Thread(thread) if Thread::current().is_some_and(|me| Arc::ptr_eq(&me, &thread)) => Ok(false),
         // 别的进程、线程什么时候结束，底座还不知道
         Object::Process(_) | Object::Thread(_) => Err(Status::NOT_IMPLEMENTED),
-        // 不能等的（/section、/directory、/directory_synchronize）
-        Object::Section(_) | Object::Directory(_) | Object::Token(_) => Err(Status::ACCESS_DENIED),
+        // 不能等的（/section、/directory、/directory_synchronize）；链接没问过
+        Object::Section(_) | Object::Directory(_) | Object::Link(_) | Object::Token(_) => Err(Status::ACCESS_DENIED),
     }
 }
 

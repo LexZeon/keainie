@@ -1032,6 +1032,46 @@ NtSetInformationObject/unknown_class_bad_handle	C0000003
 NtSetInformationObject/then_duplicate_same_attributes	00000000 inherit=1 protect=1
 NtSetInformationObject/then_duplicate_plain	00000000 inherit=0 protect=0
 NtSetInformationObject/then_duplicate_inherit_attribute	00000000 inherit=1 protect=1
+NtOpenSymbolicLinkObject/local	00000000 query=00000000 session=1 global=0 bnolinks=0
+NtOpenSymbolicLinkObject/global	00000000 query=00000000 session=0 global=1 bnolinks=0
+NtOpenSymbolicLinkObject/session	00000000 query=00000000 session=0 global=0 bnolinks=1
+NtOpenSymbolicLinkObject/local_lowercase	00000000 query=00000000 session=1 global=0 bnolinks=0
+NtOpenSymbolicLinkObject/local_lowercase_insensitive	00000000 query=00000000 session=1 global=0 bnolinks=0
+NtOpenSymbolicLinkObject/global_through_local	00000000 query=00000000 session=0 global=1 bnolinks=0
+NtOpenSymbolicLinkObject/global_directory_local	00000000 query=00000000 session=0 global=1 bnolinks=0
+NtOpenSymbolicLinkObject/global_directory_global	00000000 query=00000000 session=0 global=1 bnolinks=0
+NtOpenSymbolicLinkObject/global_directory_session	00000000 query=00000000 session=0 global=0 bnolinks=1
+NtOpenSymbolicLinkObject/own_session_in_bnolinks	00000000 query=00000000 session=1 global=0 bnolinks=0
+NtOpenSymbolicLinkObject/session_directory_itself	C0000024
+NtOpenSymbolicLinkObject/missing	C0000034
+NtOpenSymbolicLinkObject/sessions_0_bno	C0000034
+NtOpenDirectoryObject/through_local	00000000
+NtOpenDirectoryObject/through_global	00000000
+NtOpenDirectoryObject/through_session_link	00000000
+NtOpenDirectoryObject/sessions	00000000
+NtOpenDirectoryObject/sessions_bnolinks	00000000
+NtOpenDirectoryObject/sessions_0_bno	C0000034
+NtCreateEvent/through_local	00000000 plain=40000000
+NtCreateEvent/through_global	00000000 absolute=40000000
+NtCreateEvent/through_local_lowercase	C000003A
+NtCreateEvent/through_local_lowercase_insensitive	00000000
+NtCreateEvent/through_local_twice	00000000
+NtCreateEvent/named_like_link	C0000024
+NtCreateEvent/named_like_link_openif	C0000024
+NtQuerySymbolicLinkObject/big_buffer	00000000 length=22 max=100 returned=24 first=5c after=0
+NtQuerySymbolicLinkObject/exact_buffer	C0000023 length=5a5a max=22 returned=24 first=a5a5 after=a5a5
+NtQuerySymbolicLinkObject/room_for_zero	00000000 length=22 max=24 returned=24 first=5c after=0
+NtQuerySymbolicLinkObject/one_short	C0000023 length=5a5a max=20 returned=24 first=a5a5 after=a5a5
+NtQuerySymbolicLinkObject/odd_buffer	C0000023 length=5a5a max=21 returned=24 first=a5a5 after=a5a5
+NtQuerySymbolicLinkObject/zero_buffer	C0000023 length=5a5a max=0 returned=24 first=a5a5 after=a5a5
+NtQuerySymbolicLinkObject/small_no_returned	C0000023 length=5a5a max=a returned=a5a5a5a5 first=a5a5 after=a5a5
+NtQuerySymbolicLinkObject/big_no_returned	00000000 length=22 max=100 returned=a5a5a5a5 first=5c after=a5a5
+NtQuerySymbolicLinkObject/exact_no_returned	00000000 length=22 max=22 returned=a5a5a5a5 first=5c after=a5a5
+NtOpenSymbolicLinkObject/zero_access	C0000022
+NtQuerySymbolicLinkObject/no_query_access	C0000022 length=5a5a max=100 returned=a5a5a5a5 first=a5a5 after=a5a5
+NtQuerySymbolicLinkObject/event	C0000024 length=5a5a max=100 returned=a5a5a5a5 first=a5a5 after=a5a5
+NtQuerySymbolicLinkObject/root_directory	C0000024 length=5a5a max=100 returned=a5a5a5a5 first=a5a5 after=a5a5
+NtQuerySymbolicLinkObject/closed	C0000008 length=5a5a max=100 returned=a5a5a5a5 first=a5a5 after=a5a5
 NtOpenKey/missing	C0000034
 NtCreateKey/new	00000000 disposition=1
 NtCreateKey/existing	00000000 disposition=2

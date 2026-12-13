@@ -13,6 +13,7 @@ pub mod file;
 pub mod handles;
 pub mod image;
 pub mod info;
+pub mod link;
 pub mod names;
 pub mod numbers;
 pub mod object;
@@ -197,6 +198,7 @@ pub enum Object<H: Host> {
     Process(Arc<H::Process>),
     Section(Arc<section::Section<<H::Pages as space::Pages>::Source>>),
     Directory(Arc<names::Directory<H>>),
+    Link(Arc<link::Link>),
     Thread(Arc<thread::Thread>),
     Token(Arc<token::Token>),
 }
@@ -209,6 +211,7 @@ impl<H: Host> Clone for Object<H> {
             Object::Process(p) => Object::Process(p.clone()),
             Object::Section(s) => Object::Section(s.clone()),
             Object::Directory(d) => Object::Directory(d.clone()),
+            Object::Link(l) => Object::Link(l.clone()),
             Object::Thread(t) => Object::Thread(t.clone()),
             Object::Token(t) => Object::Token(t.clone()),
         }
@@ -226,6 +229,7 @@ impl<H: Host> Object<H> {
             (Object::Process(a), Object::Process(b)) => Arc::ptr_eq(a, b) || a.is_this_process() && b.is_this_process(),
             (Object::Section(a), Object::Section(b)) => Arc::ptr_eq(a, b),
             (Object::Directory(a), Object::Directory(b)) => Arc::ptr_eq(a, b),
+            (Object::Link(a), Object::Link(b)) => Arc::ptr_eq(a, b),
             (Object::Thread(a), Object::Thread(b)) => Arc::ptr_eq(a, b),
             (Object::Token(a), Object::Token(b)) => Arc::ptr_eq(a, b),
             _ => false,

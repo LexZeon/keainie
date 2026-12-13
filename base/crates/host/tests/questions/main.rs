@@ -302,6 +302,13 @@ extern "efiapi" fn nt_open_directory(handle: u64, access: u32, attributes: u64) 
 extern "efiapi" fn nt_open_section(handle: u64, access: u32, attributes: u64) -> i32 {
     call("NtOpenSection", &[handle, JUNK | u64::from(access), attributes])
 }
+extern "efiapi" fn nt_open_symbolic_link(handle: u64, access: u32, attributes: u64) -> i32 {
+    call("NtOpenSymbolicLinkObject", &[handle, JUNK | u64::from(access), attributes])
+}
+/// 文档「ZwQuerySymbolicLinkObject」：句柄、放目标的 UNICODE_STRING、实际多长放在哪
+extern "efiapi" fn nt_query_symbolic_link(handle: Handle, target: u64, returned: u64) -> i32 {
+    call("NtQuerySymbolicLinkObject", &[handle as u64, target, returned])
+}
 
 /// 文档「NtQueryInformationProcess」「NtQuerySystemInformation」「NtQuerySystemTime」：查什么是 32 位的，长度是 ULONG
 extern "efiapi" fn nt_query_process(process: Handle, class: u32, buffer: u64, size: u32, need: u64) -> i32 {
@@ -463,6 +470,8 @@ extern "efiapi" fn ntdll(name: *const c_char) -> *const c_void {
         "NtQuerySection" => nt_query_section as *const c_void,
         "NtOpenDirectoryObject" => nt_open_directory as *const c_void,
         "NtOpenSection" => nt_open_section as *const c_void,
+        "NtOpenSymbolicLinkObject" => nt_open_symbolic_link as *const c_void,
+        "NtQuerySymbolicLinkObject" => nt_query_symbolic_link as *const c_void,
         "NtQueryInformationProcess" => nt_query_process as *const c_void,
         "NtQuerySystemInformation" => nt_query_system as *const c_void,
         "NtQuerySystemTime" => nt_query_system_time as *const c_void,
@@ -728,8 +737,9 @@ extern "efiapi" fn thread_exit_code(which: Handle) -> u32 {
     })
 }
 
-/// 名字空间的题（q_names.h）的准备动作。底座的会话号是 0，「Local\」的名字在 `\BaseNamedObjects` 里（names.rs 的 `Names`）。
-const NAMED_OBJECTS: &CStr = c"\\BaseNamedObjects";
+/// 名字空间的题（q_names.h、q_link.h）的准备动作。底座的会话号是 1（names.rs 的 `SESSION`，ADR 0185），
+/// 「Local\」的名字在会话的 BaseNamedObjects 里。
+const NAMED_OBJECTS: &CStr = c"\\Sessions\\1\\BaseNamedObjects";
 extern "efiapi" fn named_objects() -> *const c_char {
     NAMED_OBJECTS.as_ptr()
 }
@@ -1063,13 +1073,23 @@ fn ask_with(call: &str, run: impl Fn(&CStr) -> c_int) {
     let got = WORLD.lock().unwrap().take().unwrap().answers;
     let _ = std::fs::remove_file(test_file());
     if call == NAMES {
-        // 带名字建 section 的几道（NtCreateSection/named_*）也在这组里问
-        let not_here = |question: &str| question.starts_with(SECTIONS) && !question.starts_with(NAMED_SECTIONS);
+        // 带名字建 section 的几道（NtCreateSection/named_*）也在这组里问；经链接打开目录的在链接那组
+        let not_here = |question: &str| {
+            question.starts_with(SECTIONS) && !question.starts_with(NAMED_SECTIONS) || asked_with_links(question)
+        };
         return answers::check_calls(&[NAMES, "NtOpenSection", SECTIONS], &got, not_here);
+    }
+    if call == LINKS {
+        let not_here = |question: &str| {
+            (question.starts_with(NAMES) || question.starts_with("NtCreateEvent")) && !asked_with_links(question)
+        };
+        return answers::check_calls(&[LINKS, "NtQuerySymbolicLinkObject", NAMES, "NtCreateEvent"], &got, not_here);
     }
     if call != MEMORY {
         let not_here = if cfg!(target_arch = "x86_64") { &[][..] } else { NOT_ON_ARM64 };
-        return answers::check_in("windows", call, &got, not_here);
+        return answers::check_calls(&[call], &got, |question| {
+            not_here.contains(&question) || asked_with_links(question)
+        });
     }
     let skip = |question: &str| {
         ONLY_IN_THE_WHOLE_PROBE.contains(&question)
@@ -1088,7 +1108,18 @@ fn ask_with(call: &str, run: impl Fn(&CStr) -> c_int) {
 const NAMES: &str = "NtOpenDirectoryObject";
 const NAMES_CALLS: [&str; 2] = [NAMES, "NtOpenSection"];
 const NAMED_SECTIONS: &str = "NtCreateSection/named_";
-const INFO_CALLS: [&str; 20] = [
+/// 符号链接的题（q_link.h，ADR 0185）一组问。其中几道是经链接打开目录、建事件，记在那两种调用的名下，在这组里比
+const LINKS: &str = "NtOpenSymbolicLinkObject";
+const ASKED_WITH_LINKS: [&str; 4] = [
+    "NtOpenDirectoryObject/through_",
+    "NtOpenDirectoryObject/sessions",
+    "NtCreateEvent/through_",
+    "NtCreateEvent/named_like_link",
+];
+fn asked_with_links(question: &str) -> bool {
+    ASKED_WITH_LINKS.iter().any(|start| question.starts_with(start))
+}
+const INFO_CALLS: [&str; 21] = [
     "NtQueryInformationProcess",
     "NtQuerySystemInformation",
     "NtQuerySystemTime",
@@ -1109,6 +1140,7 @@ const INFO_CALLS: [&str; 20] = [
     "NtDelayExecution",
     "NtQueryObject",
     "NtSetInformationObject",
+    "NtOpenSymbolicLinkObject",
 ];
 /// 虚拟内存的四种调用一起答（q_memory.h）；section 的四种（q_section.h、q_image.h）也要用到它们，算一组。
 const MEMORY: &str = "NtAllocateVirtualMemory";
@@ -1262,6 +1294,12 @@ fn single_questions_through_the_real_entry() {
         ask_with(call, real::run);
         println!("单题 {call}：全对");
     }
+}
+
+/// 跑题时的会话目录就是底座摆的那个
+#[test]
+fn named_objects_is_the_session_directory() {
+    assert_eq!(NAMED_OBJECTS.to_str().unwrap(), format!("\\Sessions\\{}\\BaseNamedObjects", base_nt::names::SESSION));
 }
 
 #[test]

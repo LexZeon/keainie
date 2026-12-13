@@ -261,3 +261,4 @@
 | 2026-12-13 | B97 下一步：拿 bgfx 自带的 56 个示例当真的 D3D12 程序逐个跑（示例用 DXIL 着色器）：DXMT 测试版跑通 54 个、现在用的 vkd3d 55 个，DXMT 那 37 处没写完的一处都没碰到，只差一个着色器翻不过去；屏幕锁着，画面还没看 | [ADR 0182](docs/adr/0182-dxmt-d3d12-bgfx-examples.md) |
 | 2026-12-13 | 底座会查、设句柄的「继承」「保护不让关」两个标志和对象的基本信息（程序里的 GetHandleInformation、SetHandleInformation）：先出第三十批 56 道题让真 Windows 答；单题 31 / 37 → 33 / 39，整卷答到第 1153 道、对上 1113 道（原来 1039 道），复制句柄、关保护的句柄那 18 道对上了；顺手修了睡 0 那几道题在忙的机器上两遍答得不一样 | [ADR 0183](docs/adr/0183-handle-flags-and-object-info.md) |
 | 2026-12-13 | 底座启动时把 ntdll.dll 放进 \KnownDlls，和真 Windows 一样程序打得开；整卷对上 1113 → 1120 道，名字空间那几道对上了；经 kernel32 带名字建东西还不行，下一轮先出题问会话目录 | [ADR 0184](docs/adr/0184-ntdll-in-known-dlls.md) |
+| 2026-12-13 | 底座有了会话目录和 Local、Global 这些链接，程序在会话 1 里跑（和真 Windows 上的普通程序一样）：经 kernel32 带名字建事件、共享内存走得通了；单题 33 / 39 → 34 / 40，整卷对上 1120 → 1173 道 | [ADR 0185](docs/adr/0185-session-directory-and-symbolic-links.md) |

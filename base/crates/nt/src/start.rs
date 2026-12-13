@@ -27,6 +27,9 @@ const DIRECTORY_ROOM: usize = 260 * 2;
 
 const PEB_IMAGE_BASE: usize = 0x10;
 const PEB_PARAMETERS: usize = 0x20;
+/// 会话号（文档「PEB structure」有 SessionId；位置照 Wine 的 include/winternl.h，64 位，ADR 0185）。
+/// kernelbase 照它找会话的 BaseNamedObjects，ProcessIdToSessionId 问自己时也读它
+const PEB_SESSION: usize = 0x2c0;
 /// API 集合表放在哪（ADR 0165）。PEB 里这一项的位置照 Wine 的 ntdll.dll（Wine 的 include/winternl.h，64 位）
 pub const PEB_API_SET_MAP: usize = 0x68;
 
@@ -98,10 +101,11 @@ impl Start<'_> {
     }
 }
 
-/// 在进程数据块里写上主程序放在哪、启动参数放在哪。
+/// 在进程数据块里写上主程序放在哪、启动参数放在哪、会话号。
 pub fn fill_peb(peb: &mut [u8], image_base: u64, parameters: u64) {
     put(peb, PEB_IMAGE_BASE, &image_base.to_le_bytes());
     put(peb, PEB_PARAMETERS, &parameters.to_le_bytes());
+    put(peb, PEB_SESSION, &crate::names::SESSION.to_le_bytes());
 }
 
 fn put(block: &mut [u8], at: usize, bytes: &[u8]) {

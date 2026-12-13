@@ -48,6 +48,8 @@ static NTS (NTAPI *pNtFsControlFile)(HANDLE, HANDLE, void *, void *, IOSB *, ULO
 static NTS (NTAPI *pNtDelayExecution)(BOOLEAN, LARGE_INTEGER *);
 static NTS (NTAPI *pNtQueryObject)(HANDLE, ULONG, void *, ULONG, ULONG *);
 static NTS (NTAPI *pNtSetInformationObject)(HANDLE, ULONG, void *, ULONG);
+static NTS (NTAPI *pNtOpenSymbolicLinkObject)(HANDLE *, ACCESS_MASK, OATTR *);
+static NTS (NTAPI *pNtQuerySymbolicLinkObject)(HANDLE, USTR *, ULONG *);
 static NTS (NTAPI *pNtSetInformationFile)(HANDLE, IOSB *, void *, ULONG, ULONG);
 static int (__cdecl *p_vsnprintf)(char *, size_t, const char *, va_list);
 
@@ -185,6 +187,14 @@ static int object_ready(void)
 }
 static void object_query_info(void) { if (object_ready()) q_object_query(); }
 static void object_set_info(void) { if (object_ready()) q_object_set(); }
+#include "q_link.h"
+static void link_info(void)
+{
+    if ((pNtOpenSymbolicLinkObject = host->ntdll("NtOpenSymbolicLinkObject")) &&
+        (pNtQuerySymbolicLinkObject = host->ntdll("NtQuerySymbolicLinkObject")) &&
+        (pNtOpenDirectoryObject = host->ntdll("NtOpenDirectoryObject")) && (pNtCreateEvent = host->ntdll("NtCreateEvent")))
+        q_link();
+}
 #include "q_fsctl.h"
 static void fsctl_info(void)
 {
@@ -273,7 +283,8 @@ __declspec(dllexport) int WINAPI run(const struct host *h, const char *call)
                                                                       { "NtFsControlFile", fsctl_info },
                                                                       { "NtDelayExecution", delay_info },
                                                                       { "NtQueryObject", object_query_info },
-                                                                      { "NtSetInformationObject", object_set_info } };
+                                                                      { "NtSetInformationObject", object_set_info },
+                                                                      { "NtOpenSymbolicLinkObject", link_info } };
     unsigned i; const char *a, *b;
 
     if (!prepare(h)) return 1;

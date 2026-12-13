@@ -252,6 +252,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             "NtDelayExecution" => Self::delay_execution,
             "NtQueryObject" => Self::query_object,
             "NtSetInformationObject" => Self::set_information_object,
+            "NtOpenSymbolicLinkObject" => Self::open_symbolic_link,
+            "NtQuerySymbolicLinkObject" => Self::query_symbolic_link,
             "NtQuerySection" => Self::query_section,
             "NtQuerySystemInformation" => Self::query_system,
             "NtQuerySystemTime" => Self::query_system_time,
@@ -492,6 +494,14 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
     fn open_section(&self, a: &Arguments) -> Status {
         self.open_named(a, Kind::Section, section::specific_access(a.get(1) as u32))
+    }
+    /// 文档「ZwOpenSymbolicLinkObject」：句柄放在哪、权限、OBJECT_ATTRIBUTES，和打开目录一样（ADR 0185）
+    fn open_symbolic_link(&self, a: &Arguments) -> Status {
+        self.open_named(a, Kind::Link, base_nt::link::specific_access(a.get(1) as u32))
+    }
+    /// 文档「ZwQuerySymbolicLinkObject」：句柄、放目标的 UNICODE_STRING 在哪、实际多长放在哪（规矩在 [`base_nt::link::query`]）
+    fn query_symbolic_link(&self, a: &Arguments) -> Status {
+        base_nt::link::query(&self.handles, &self.memory, a.handle(0), a.get(1), a.get(2))
     }
 
     /// 把一个 section 放进 `\KnownDlls`，一直在（ADR 0147）。系统启动时放，装 dll 时按名字找。

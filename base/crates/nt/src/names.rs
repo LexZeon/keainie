@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 //! 有名字的对象（ADR 0147）：一棵目录树，先只在本进程里，别的进程看不到。`NtOpenDirectoryObject`、`NtOpenSection`、
-//! 带名字的 `NtCreateSection` 用它。
+//! `NtOpenSymbolicLinkObject`、带名字的 `NtCreateSection`、`NtCreateEvent` 用它。走名字时碰到符号链接就跟过去（ADR 0185）。
 //!
 //! 依据：文档「OBJECT_ATTRIBUTES structure」「InitializeObjectAttributes macro」「Kernel object namespaces」「CreateFileMapping」，
 //! 和 tools/nt-answers/q_names.h 的题（题目名写在规则旁边）。没问过的写着「没问过」，下一批题问（docs/research/nt-answers.md）。
 
 use crate::handles::{Handle, HandleFlags, Handles, NameHold, Opened};
+use crate::link::Link;
 use crate::section::Section;
 use crate::space::Pages;
 use crate::{Event, Host, Memory, Object, Status};
@@ -83,6 +84,7 @@ pub enum Kind {
     Directory,
     Section,
     Event,
+    Link,
     Other,
 }
 
@@ -92,6 +94,7 @@ impl Kind {
             Object::Directory(_) => Kind::Directory,
             Object::Section(_) => Kind::Section,
             Object::Event(_) => Kind::Event,
+            Object::Link(_) => Kind::Link,
             Object::File(_) | Object::Process(_) | Object::Thread(_) | Object::Token(_) => Kind::Other,
         }
     }
@@ -213,10 +216,22 @@ impl<H: Host> Directory<H> {
     }
 }
 
-/// 整棵树。开始时有 `\`、`\BaseNamedObjects`、`\KnownDlls`。
+/// 程序在哪个会话里跑：1。文档「Kernel object namespaces」：会话 0 只给服务用，第一个登录的用户是会话 1；
+/// 真 Windows 上程序也不在会话 0（NtOpenSymbolicLinkObject/local 指的不是 `\BaseNamedObjects`）。PEB 里写的也是它。
+pub const SESSION: u32 = 1;
+
+/// 链接一个指一个，最多跟这么多次。一圈圈指回来的：没问过，跟够了答 C000003A
+const MOST_HOPS: u32 = 32;
+
+/// 整棵树。开始时有 `\`、`\BaseNamedObjects`、`\KnownDlls`、`\Sessions`，和会话 [`SESSION`] 的 `BaseNamedObjects`。
 ///
-/// 程序的「Local\」名字放在会话的目录里（文档「Kernel object namespaces」）。底座的 PEB 里会话号是 0，
-/// 会话 0 的就是 `\BaseNamedObjects`（tools/nt-answers/probe.c 的 named_objects 也这么找）。
+/// 程序的「Local\」名字放在会话的目录里（文档「Kernel object namespaces」）：kernelbase 照 PEB 的会话号找
+/// `\Sessions\<会话号>\BaseNamedObjects`（tools/nt-answers/probe.c 的 named_objects 也这么找）。
+/// 两个 BaseNamedObjects 里各有三个链接：`Local` 指自己，`Global` 指 `\BaseNamedObjects`，`Session` 指 `\Sessions\BNOLINKS`
+/// （NtOpenSymbolicLinkObject/local、/global、/session、/global_directory_local、/global_directory_global、/global_directory_session）；
+/// `\Sessions\BNOLINKS` 里按会话号起名的链接指会话的 BaseNamedObjects（/own_session_in_bnolinks）。
+/// 会话 0 的目录有，里面没有 BaseNamedObjects：找 `\Sessions\0\BaseNamedObjects` 是 C0000034，不是上一级找不到的 C000003A
+/// （/sessions_0_bno、NtOpenDirectoryObject/sessions_0_bno）。
 pub struct Names<H: Host> {
     root: Arc<Directory<H>>,
 }
@@ -224,10 +239,34 @@ pub struct Names<H: Host> {
 impl<H: Host> Default for Names<H> {
     fn default() -> Self {
         let names = Names { root: Arc::new(Directory::new(false)) };
-        for (path, open_to_programs) in [("\\BaseNamedObjects", true), ("\\KnownDlls", false)] {
+        let session = format!("\\Sessions\\{SESSION}\\BaseNamedObjects");
+        // 程序能在两个 BaseNamedObjects 里建对象（NtCreateEvent/through_local、/through_global），\KnownDlls 不能；
+        // \Sessions 那几个没问过，不让建
+        let directories = [
+            ("\\BaseNamedObjects".to_string(), true),
+            ("\\KnownDlls".to_string(), false),
+            ("\\Sessions".to_string(), false),
+            ("\\Sessions\\BNOLINKS".to_string(), false),
+            ("\\Sessions\\0".to_string(), false),
+            (format!("\\Sessions\\{SESSION}"), false),
+            (session.clone(), true),
+        ];
+        for (path, open_to_programs) in directories {
             let directory = Object::Directory(Arc::new(Directory::new(open_to_programs)));
             // 目录要什么权限都给：没问过
-            names.keep(path, directory, u32::MAX).expect("一开始的目录");
+            names.keep(&path, directory, u32::MAX).expect("一开始的目录");
+        }
+        let mut links = vec![(format!("\\Sessions\\BNOLINKS\\{SESSION}"), session.clone())];
+        for directory in ["\\BaseNamedObjects", &session] {
+            for (name, target) in
+                [("Local", directory), ("Global", "\\BaseNamedObjects"), ("Session", "\\Sessions\\BNOLINKS")]
+            {
+                links.push((format!("{directory}\\{name}"), target.to_string()));
+            }
+        }
+        for (path, target) in links {
+            // 链接要什么权限都给：没问过
+            names.keep(&path, Object::Link(Arc::new(Link::new(&target))), u32::MAX).expect("一开始的链接");
         }
         names
     }
@@ -266,6 +305,19 @@ impl<H: Host> Names<H> {
         if rest.is_empty() {
             return Ok(Place { directory: start, last: None });
         }
+        self.walk(start, rest, ignore_case, &mut 0)
+    }
+
+    /// 从 `start` 往下走 `rest`（不以 \ 开头，不是空的），走到最后一段的上一级。中间的每一段都要是目录，
+    /// 是符号链接就跟过去（NtCreateEvent/through_local、/through_local_twice、NtOpenSymbolicLinkObject/global_through_local）；
+    /// 大小写照程序给的比（/through_local_lowercase 找不到 Local，/through_local_lowercase_insensitive 找得到）。
+    fn walk(
+        &self,
+        start: Arc<Directory<H>>,
+        rest: &[u16],
+        ignore_case: bool,
+        hops: &mut u32,
+    ) -> Result<Place<H>, Status> {
         let parts: Vec<&[u16]> = rest.split(|&unit| unit == BACKSLASH).collect();
         let (last, between) = parts.split_last().expect("split 至少给一段");
         let mut directory = start;
@@ -274,7 +326,11 @@ impl<H: Host> Names<H> {
             if part.is_empty() {
                 return Err(Status::OBJECT_NAME_INVALID);
             }
-            directory = match directory.find(part, ignore_case).map(|found| found.object) {
+            let found = match directory.find(part, ignore_case) {
+                Some(found) => Some(self.follow(found, hops)?.object),
+                None => None,
+            };
+            directory = match found {
                 Some(Object::Directory(next)) => next,
                 // 前面的某一段找不到：C000003A（/missing_parent，/missing_then_empty：后面再有空段也是它）
                 None => return Err(Status::OBJECT_PATH_NOT_FOUND),
@@ -289,11 +345,35 @@ impl<H: Host> Names<H> {
         Ok(Place { directory, last: Some(last.to_vec()) })
     }
 
-    /// `NtOpenDirectoryObject`、`NtOpenSection` 这一类：按名字找，类型要对，找到了放进句柄表。`access` 是换算好的具体权限。
+    /// 找到的是符号链接就跟到它指的地方，一直跟到不是链接的（NtOpenDirectoryObject/through_local、NtCreateEvent/through_global）。
+    /// 链接里写的名字从根写起；系统放的链接写法都和目录名一样，按不分大小写找。
+    fn follow(&self, mut found: Found<H>, hops: &mut u32) -> Result<Found<H>, Status> {
+        loop {
+            let Object::Link(link) = &found.object else { return Ok(found) };
+            let link = Arc::clone(link);
+            *hops += 1;
+            if *hops > MOST_HOPS {
+                return Err(Status::OBJECT_PATH_NOT_FOUND);
+            }
+            let Some((&BACKSLASH, rest)) = link.target().split_first() else {
+                return Err(Status::OBJECT_PATH_SYNTAX_BAD);
+            };
+            found = if rest.is_empty() {
+                Found { object: Object::Directory(Arc::clone(&self.root)), allowed: u32::MAX, hold: None }
+            } else {
+                let place = self.walk(Arc::clone(&self.root), rest, true, hops)?;
+                let last = place.last.expect("walk 总给最后一段");
+                place.directory.find(&last, true).ok_or(Status::OBJECT_NAME_NOT_FOUND)?
+            };
+        }
+    }
+
+    /// `NtOpenDirectoryObject`、`NtOpenSection`、`NtOpenSymbolicLinkObject` 这一类：按名字找，类型要对，找到了放进句柄表。
+    /// `access` 是换算好的具体权限。
     pub fn open(&self, handles: &Handles<Object<H>>, name: &Name, kind: Kind, access: u32) -> Result<Handle, Status> {
-        // 目录不管给不给 OBJ_CASE_INSENSITIVE 都不分大小写（NtOpenDirectoryObject/other_case_sensitive）；
-        // section 给了才不分（NtOpenSection/named_other_case、/named_other_case_sensitive）
-        let ignore_case = name.flags & OBJ_CASE_INSENSITIVE != 0 || kind == Kind::Directory;
+        // 目录、链接不管给不给 OBJ_CASE_INSENSITIVE 都不分大小写（NtOpenDirectoryObject/other_case_sensitive、
+        // NtOpenSymbolicLinkObject/local_lowercase）；section 给了才不分（NtOpenSection/named_other_case、/named_other_case_sensitive）
+        let ignore_case = name.flags & OBJ_CASE_INSENSITIVE != 0 || matches!(kind, Kind::Directory | Kind::Link);
         let place = self.locate(handles, name, ignore_case)?;
         let found = match place.last {
             // 给的目录本身、根目录本身。根目录是系统放的，权限照目录的给：没问过
@@ -301,8 +381,15 @@ impl<H: Host> Names<H> {
             // 最后一段找不到：C0000034（NtOpenDirectoryObject/missing、NtOpenSection/known_dll_missing）
             Some(last) => place.directory.find(&last, ignore_case).ok_or(Status::OBJECT_NAME_NOT_FOUND)?,
         };
+        // 最后一段是链接：打开链接本身时不跟（/global_through_local），打开别的就跟过去（NtOpenDirectoryObject/through_global）
+        let found = if kind == Kind::Link { found } else { self.follow(found, &mut 0)? };
+        // 会话目录本身不是链接（NtOpenSymbolicLinkObject/session_directory_itself）
         if Kind::of(&found.object) != kind {
             return Err(Status::OBJECT_TYPE_MISMATCH);
+        }
+        // 一点权限都不要：C0000022（NtOpenSymbolicLinkObject/zero_access；打开文件也是，NtOpenFile/no_access）。目录、section 没问过
+        if access == 0 {
+            return Err(Status::ACCESS_DENIED);
         }
         // 系统放的只给允许的权限：C0000022（NtOpenSection/known_dll_all）
         if access & !found.allowed != 0 {
@@ -313,7 +400,8 @@ impl<H: Host> Names<H> {
 
     /// 带名字建的对象放进去，再放进句柄表。返回句柄，和成功时的状态码。
     ///
-    /// 名字已经有了：类型不对是 C0000024，给不给 OBJ_OPENIF 都是（NtCreateSection/named_like_event、/named_like_event_openif）；
+    /// 名字已经有了：类型不对是 C0000024，给不给 OBJ_OPENIF 都是（NtCreateSection/named_like_event、/named_like_event_openif；
+    /// 和链接同名也是，NtCreateEvent/named_like_link、/named_like_link_openif）；
     /// 类型对，给了 OBJ_OPENIF 就打开原来的，状态码是 OBJECT_NAME_EXISTS（/named_again_openif），没给是 C0000035（/named_again）。
     /// 原来的对象打开时，新建的这个直接丢掉，大小也照原来的（/named_again_openif_size）。
     /// 程序不能建名字的目录（`\KnownDlls`）：C0000022（/named_in_known_dlls）。
@@ -346,7 +434,7 @@ impl<H: Host> Names<H> {
         }
     }
 
-    /// 系统自己放、一直在的对象，比如 `\KnownDlls\ntdll.dll`。`path` 从根写起，上一级要已经有了。程序打开它只能要 `allowed` 里的权限。
+    /// 系统自己放、一直在的对象，比如 `\KnownDlls\ntdll.dll`、会话目录里的链接。`path` 从根写起，上一级要已经有了。程序打开它只能要 `allowed` 里的权限。
     pub fn keep(&self, path: &str, object: Object<H>, allowed: u32) -> Result<(), Status> {
         let place = self.locate(&Handles::default(), &Name::absolute(path, OBJ_CASE_INSENSITIVE), true)?;
         let last = place.last.ok_or(Status::OBJECT_NAME_COLLISION)?;
