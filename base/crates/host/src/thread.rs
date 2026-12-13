@@ -27,6 +27,10 @@ use std::sync::Arc;
 const STACK_BASE: usize = 0x08;
 const STACK_LIMIT: usize = 0x10;
 const SELF: usize = 0x30;
+/// 进程号、线程号（CLIENT_ID；文档「TEB structure」没列，位置照 Wine 的 include/winternl.h）。`GetCurrentThreadId` 从这里读
+const CLIENT_ID: usize = 0x40;
+/// 不叫 dll 的线程通知这些（Wine 的 include/winternl.h）
+const SAME_TEB_FLAGS: usize = 0x17ee;
 const TLS_POINTER: usize = 0x58;
 const PEB: usize = 0x60;
 
@@ -151,6 +155,43 @@ std::arch::global_asm!(
 
 extern "C" {
     fn keainie_base_resume(context: *const Context) -> !;
+}
+
+// 新开的线程的出口（ADR 0194）：`keainie_base_run_thread(run, data, exit)` 存好 Mac 这边要保存的寄存器，栈指针记进 `*exit`，
+// 再执行 `run(data)`。线程结束自己时，回到 Mac 这一侧以后用 `keainie_base_leave_thread(*exit)` 跳回来，
+// 像 `run` 返回了一样接着往下：中间那几层（进 Windows、系统调用进来的几层）都丢掉，Windows 那边的栈帧 Rust 退不出去。
+std::arch::global_asm!(
+    ".globl _keainie_base_run_thread",
+    "_keainie_base_run_thread:",
+    "push rbp",
+    "push rbx",
+    "push r12",
+    "push r13",
+    "push r14",
+    "push r15",
+    "sub rsp, 8",
+    "mov qword ptr [rdx], rsp",
+    "mov rax, rdi",
+    "mov rdi, rsi",
+    "call rax",
+    "jmp 1f",
+    ".globl _keainie_base_leave_thread",
+    "_keainie_base_leave_thread:",
+    "mov rsp, rdi",
+    "1:",
+    "add rsp, 8",
+    "pop r15",
+    "pop r14",
+    "pop r13",
+    "pop r12",
+    "pop rbx",
+    "pop rbp",
+    "ret",
+);
+
+extern "C" {
+    fn keainie_base_run_thread(run: extern "C" fn(*mut c_void), data: *mut c_void, exit: *mut u64);
+    fn keainie_base_leave_thread(exit: u64) -> !;
 }
 
 /// 这台机器上真在用的段寄存器（Wine 的 unix 侧也照这样填 CONTEXT）
@@ -332,13 +373,20 @@ pub struct Thread<'p> {
     in_windows: Cell<bool>,
     /// `NtContinue` 要接着执行的那一份，跳过去以前从 Mac 那一侧抄到这里（ADR 0167）
     resume: UnsafeCell<Context>,
+    /// 新开的线程结束时跳回哪（[`Thread::run_until_exit`]）。0 是没有：主线程
+    exit_point: Cell<u64>,
     process: &'p Process,
 }
 
 impl<'p> Thread<'p> {
     pub fn new(process: &'p Process) -> Result<Thread<'p>, Error> {
+        Thread::with_stack(process, 0, 0)
+    }
+
+    /// 栈预留 `reserve`、提交 `commit`，给 0 的照 exe 文件头（[`crate::blocks::ProcessBlocks::stack_sized`]）。
+    pub fn with_stack(process: &'p Process, reserve: u64, commit: u64) -> Result<Thread<'p>, Error> {
         let teb = process.blocks.teb()?;
-        let stack = process.blocks.stack()?;
+        let stack = process.blocks.stack_sized(reserve, commit)?;
         let (top, limit, bottom) = (stack.top() as usize, stack.limit() as usize, stack.bottom() as usize);
         let thread = Thread {
             teb,
@@ -348,6 +396,7 @@ impl<'p> Thread<'p> {
             windows_stack: Cell::new(top as u64),
             in_windows: Cell::new(false),
             resume: UnsafeCell::new(Context([0; base_nt::context::SIZE])),
+            exit_point: Cell::new(0),
             process,
         };
         let base = thread.teb.base() as usize;
@@ -371,6 +420,59 @@ impl<'p> Thread<'p> {
 
     pub fn teb(&self) -> *const u8 {
         self.teb.base()
+    }
+
+    /// 进程号、线程号写进 TEB（`GetCurrentProcessId`、`GetCurrentThreadId` 读的那两格）。
+    pub fn set_ids(&self, process: u64, thread: u64) {
+        // 安全：自己的 TEB，按 8 字节对齐
+        unsafe {
+            self.teb.base().add(CLIENT_ID).cast::<u64>().write(process);
+            self.teb.base().add(CLIENT_ID + 8).cast::<u64>().write(thread);
+        }
+    }
+
+    /// TEB 的 SameTebFlags（0x17ee，Wine 的 include/winternl.h）加上这几位。
+    pub fn set_same_teb_flags(&self, flags: u16) {
+        // 安全：自己的 TEB，按 2 字节对齐
+        unsafe {
+            let at = self.teb.base().add(SAME_TEB_FLAGS).cast::<u16>();
+            at.write(at.read() | flags);
+        }
+    }
+
+    /// 新开的线程：照 [`Thread::start_in_ntdll`] 进 Windows，线程结束自己（`NtTerminateThread`）时回到这里。
+    pub fn run_until_exit(&self, init: u64, start: u64, entry: u64, argument: u64) {
+        struct Job<'a, 'p> {
+            thread: &'a Thread<'p>,
+            at: [u64; 4],
+        }
+        extern "C" fn run(job: *mut c_void) {
+            // 安全：下面传进来的就是它，在 keainie_base_run_thread 回来以前一直在
+            let job = unsafe { &*job.cast::<Job>() };
+            let [init, start, entry, argument] = job.at;
+            job.thread.start_in_ntdll(init, start, entry, argument)
+        }
+        let job = Job { thread: self, at: [init, start, entry, argument] };
+        // 安全：exit_point 是这条线程自己的；run 不返回，只会被 keainie_base_leave_thread 带回来
+        unsafe { keainie_base_run_thread(run, (&raw const job).cast_mut().cast(), self.exit_point.as_ptr()) };
+        self.exit_point.set(0);
+    }
+
+    /// 这条线程结束自己（`NtTerminateThread`，ADR 0194）：记下退出码、叫醒等它的；最后一条线程结束整个进程。
+    /// 新开的线程跳回 [`Thread::run_until_exit`]，主线程没有出口，就在 Mac 这一侧一直睡，别的线程接着跑。
+    /// 在 Mac 这一侧、Mac 的栈上叫；中间那几层不再回去。
+    fn end(&self, code: u32) -> ! {
+        let none_left = base_nt::thread::Thread::current().is_some_and(|me| me.exit(code));
+        if none_left {
+            crate::run::exit_now(code);
+        }
+        match self.exit_point.get() {
+            // 安全：run_until_exit 记下的，那几层还在 Mac 的栈上；这时已经在 Mac 这一侧，什么锁也没拿着
+            exit if exit != 0 => unsafe { keainie_base_leave_thread(exit) },
+            _ => loop {
+                std::thread::park();
+            },
+        }
     }
 
     /// 在这条线程的 Windows 栈上执行 `f`，里面可以调用 Windows 代码。返回或者 panic 时恢复系统的原值，换回原来的栈。
@@ -491,6 +593,9 @@ impl<'p> Thread<'p> {
     pub(crate) fn system_call(&self, number: u32, arguments: Arguments) -> u32 {
         let (status, resume) = self.mac(|| {
             let status = (self.process.on_call)(number, arguments);
+            if let Some(code) = crate::calls::take_thread_exit() {
+                self.end(code);
+            }
             let Some(context) = resume::take() else { return (status, false) };
             // 安全：自己线程上的格子，只有这里写、下面读
             unsafe { *self.resume.get() = *context };
@@ -565,4 +670,35 @@ impl<F: Fn()> Drop for OnDrop<F> {
     fn drop(&mut self) {
         self.0();
     }
+}
+
+/// 新开一条线程（`NtCreateThreadEx`，ADR 0194）：开一条 Mac 线程，要好它的 TEB 和栈，返回 TEB 的地址。
+/// 它先等到恢复（`NtResumeThread`），再照 Wine 的 unix 侧从 `init`（`LdrInitializeThunk`）进 Windows，
+/// CONTEXT 从 `start`（`RtlUserThreadStart`）开始、交给它程序的起始函数和参数；结束时还回 TEB 和栈。
+pub fn spawn(process: &'static Process, init: u64, start: u64, new: crate::calls::NewThread) -> Result<u64, Status> {
+    let (told, teb) = std::sync::mpsc::sync_channel(1);
+    let name = format!("windows-{:x}", new.object.id());
+    std::thread::Builder::new()
+        .name(name)
+        .spawn(move || {
+            let thread = match Thread::with_stack(process, new.reserve, new.commit) {
+                Ok(thread) => thread,
+                Err(e) => {
+                    let _ = told.send(Err(match e {
+                        Error::Status(status) => status,
+                        _ => Status::NO_MEMORY,
+                    }));
+                    return;
+                }
+            };
+            thread.set_ids(0, new.object.id());
+            thread.set_same_teb_flags(new.teb_flags);
+            new.object.set_teb(thread.teb() as u64);
+            let _ = told.send(Ok(thread.teb() as u64));
+            let _entered = new.object.enter();
+            new.object.wait_until_resumed();
+            thread.run_until_exit(init, start, new.entry, new.argument);
+        })
+        .map_err(|_| Status::NO_MEMORY)?;
+    teb.recv().unwrap_or(Err(Status::NO_MEMORY))
 }

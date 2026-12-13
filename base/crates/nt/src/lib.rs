@@ -124,6 +124,8 @@ impl Status {
     /// 没有别的线程要跑，没让出去（[MS-ERREF] 2.3.1）：睡 0（NtDelayExecution/zero）
     pub const NO_YIELD_PERFORMED: Status = Status(0x4000_0024);
     pub const IO_DEVICE_ERROR: Status = Status(0xC000_0185);
+    /// 第 3 个参数不对（[MS-ERREF] 2.3.1）：`NtCreateThreadEx` 的 zero_bits 在 22～31 之间（照 Wine 的 unix 侧）
+    pub const INVALID_PARAMETER_3: Status = Status(0xC000_00F1);
     pub const PROCESS_IS_TERMINATING: Status = Status(0xC000_010A);
     pub const MAPPED_FILE_SIZE_ZERO: Status = Status(0xC000_011E);
     pub const MAPPED_ALIGNMENT: Status = Status(0xC000_0220);
@@ -149,7 +151,7 @@ pub trait Memory {
     }
 }
 
-/// 事件（文档「ZwCreateEvent」「EVENT_TYPE」）。记有没有触发、是不是自动重置；等到了就复原（[`Event::take`]），叫醒别的线程还没做。
+/// 事件（文档「ZwCreateEvent」「EVENT_TYPE」）。记有没有触发、是不是自动重置；等到了就复原（[`Event::take`]），触发时叫醒等着的线程（[`wait::changed`]）。
 /// `default()` 是手动重置、没触发的。
 #[derive(Debug, Default)]
 pub struct Event {
@@ -180,6 +182,7 @@ impl Event {
     }
     pub fn set(&self) {
         self.set.store(true, Ordering::Release);
+        crate::wait::changed();
     }
     pub fn is_set(&self) -> bool {
         self.set.load(Ordering::Acquire)

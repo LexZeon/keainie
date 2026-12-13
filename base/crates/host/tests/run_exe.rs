@@ -371,3 +371,54 @@ fn through_a_patched_ntdll_the_program_gets_its_traps() {
                 divide_memory hits=1 code=c0000094 params=0 info0=99 address_ok=1 pc_ok=1\r\n";
     assert_eq!((code, out.as_str()), (Some(0), want), "{err}");
 }
+
+/// 程序开第二条线程（ADR 0194）：`CreateThread` 在 Wine 的 kernelbase 里先建成挂起的、再 `NtResumeThread`，线程号经属性表带回；
+/// 线程返回时 ntdll.dll 问自己是不是最后一条、再 `NtTerminateThread`；主线程等得到它结束、取得到退出码（文档「CreateThread」
+/// 「ResumeThread」「GetExitCodeThread」：还在跑时是 STILL_ACTIVE 0x103，挂起的恢复时答原来挂起几次）。
+/// 最后一行是整卷的 `exception/stack_guarantee_after_set`：新线程里设 0x2345，按页向上取整，真 Windows 64 位答 3000。
+const THREADS: &str = r#"
+#include <windows.h>
+#include <stdio.h>
+static volatile LONG ran; static volatile DWORD seen_id;
+static DWORD WINAPI body(void *p) { ran = (LONG)(ULONG_PTR)p; seen_id = GetCurrentThreadId(); return 42; }
+static DWORD WINAPI guarantee(void *p)
+{
+    ULONG g = 0x2345;
+    (void)p;
+    if (!SetThreadStackGuarantee(&g)) return 0xeeeeeeee;
+    g = 0;
+    return SetThreadStackGuarantee(&g) ? g : 0xffffffff;
+}
+int main(void)
+{
+    DWORD id = 0, code = 0, still = 0, wait, resumed; LONG before; HANDLE t;
+    setvbuf(stdout, NULL, _IONBF, 0);
+    t = CreateThread(NULL, 0, body, (void *)7, 0, &id);
+    wait = WaitForSingleObject(t, 10000);
+    GetExitCodeThread(t, &code);
+    printf("made=%d wait=%lu ran=%ld exit=%lu id_ok=%d\n", t != NULL, wait, ran, code,
+           id && id == seen_id && id != GetCurrentThreadId());
+    CloseHandle(t);
+    ran = 0;
+    t = CreateThread(NULL, 0, body, (void *)9, CREATE_SUSPENDED, NULL);
+    Sleep(50); before = ran; GetExitCodeThread(t, &still);
+    resumed = ResumeThread(t);
+    wait = WaitForSingleObject(t, 10000);
+    printf("suspended before=%ld still=%lx resumed=%lu wait=%lu after=%ld\n", before, still, resumed, wait, ran);
+    CloseHandle(t);
+    t = CreateThread(NULL, 0, guarantee, NULL, 0, NULL);
+    WaitForSingleObject(t, 10000); GetExitCodeThread(t, &code); CloseHandle(t);
+    printf("guarantee=%lx\n", code);
+    return 0;
+}
+"#;
+
+#[test]
+#[ignore = "要带了 base/wine-patches 里两处改动的 ntdll.dll，KEAINIE_BASE_PATCHED_NTDLL 指着它（ADR 0167）"]
+fn through_a_patched_ntdll_the_program_runs_a_second_thread() {
+    let Some((code, out, err)) = through_patched_ntdll("threads", THREADS) else { return };
+    let want = "made=1 wait=0 ran=7 exit=42 id_ok=1\r\n\
+                suspended before=0 still=103 resumed=1 wait=0 after=9\r\n\
+                guarantee=3000\r\n";
+    assert_eq!((code, out.as_str()), (Some(0), want), "{err}");
+}

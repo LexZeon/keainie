@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
-//! 线程：句柄指着的线程，和查它（`NtQueryInformationThread`，ADR 0150）。
+//! 线程：句柄指着的线程，和查它（`NtQueryInformationThread`，ADR 0150）；开了以后挂起、恢复、结束（ADR 0194）。
 
 use std::cell::RefCell;
 use std::marker::PhantomData;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
 
 use crate::handles::{Handle, Handles, Opened, CURRENT_PROCESS, CURRENT_THREAD};
 use crate::info::Answer;
@@ -13,27 +14,120 @@ thread_local!(static CURRENT: RefCell<Option<Arc<Thread>>> = const { RefCell::ne
 
 /// 文档「Thread Security and Access Rights」。
 pub const THREAD_TERMINATE: u32 = 0x1;
+pub const THREAD_SUSPEND_RESUME: u32 = 0x2;
 pub const THREAD_QUERY_INFORMATION: u32 = 0x40;
 pub const THREAD_QUERY_LIMITED_INFORMATION: u32 = 0x800;
 pub const THREAD_ALL_ACCESS: u32 = 0x1f_ffff;
 
-/// 查什么。编号见 mingw-w64 的 winternl.h：9 是起始地址（一个指针），16 是有没有没做完的读写（4 个字节）。
+/// 查什么。编号见 mingw-w64 的 winternl.h：0 是基本信息（`THREAD_BASIC_INFORMATION`，0x30 字节），9 是起始地址（一个指针），
+/// 12 是是不是最后一条线程（4 个字节，Wine 的 include/winternl.h 里的 ThreadAmILastThread），16 是有没有没做完的读写（4 个字节）。
+pub const THREAD_BASIC_INFORMATION: u32 = 0;
 pub const THREAD_START_ADDRESS: u32 = 9;
+pub const THREAD_AM_I_LAST: u32 = 12;
 pub const THREAD_IS_IO_PENDING: u32 = 16;
+
+/// 还在跑的线程的退出码（文档「GetExitCodeThread」）
+pub const STILL_ACTIVE: u32 = 0x103;
+
+/// 线程号从这里开始，每条加 4（真 Windows 的线程号都是 4 的倍数，不是 0）。不能是 0：Wine 的临界区拿线程号认主人，
+/// 0 是「没人拿着」（dlls/ntdll/sync.c 的 RtlEnterCriticalSection）
+static NEXT_ID: AtomicU64 = AtomicU64::new(0x104);
+/// 开始跑了、还没结束的线程有几条（[`Thread::started`]、[`Thread::exit`]）
+static RUNNING: AtomicUsize = AtomicUsize::new(0);
 
 /// 一条线程。
 #[derive(Debug)]
 pub struct Thread {
     /// 程序开它时给的起始地址（文档「CreateThread」的 lpStartAddress）
     start: u64,
+    /// 线程号（`GetCurrentThreadId`）
+    id: u64,
+    state: Mutex<State>,
+    /// 挂起的线程在这里等恢复
+    resumed: Condvar,
+}
+
+#[derive(Debug, Default)]
+struct State {
+    /// 挂起了几次（文档「SuspendThread」「ResumeThread」）
+    suspended: u32,
+    /// 结束了的退出码
+    exit: Option<u32>,
+    /// 线程数据块在哪
+    teb: u64,
 }
 
 impl Thread {
+    /// 已经在跑的线程（主线程）：给一个新的线程号。
     pub fn new(start: u64) -> Thread {
-        Thread { start }
+        Thread::suspended(start, 0)
+    }
+    /// 新开的线程：先挂起 `times` 次，[`Thread::resume`] 到 0 才跑（`NtCreateThreadEx` 带 CREATE_SUSPENDED 时是 1）。
+    pub fn suspended(start: u64, times: u32) -> Thread {
+        Thread {
+            start,
+            id: NEXT_ID.fetch_add(4, Ordering::Relaxed),
+            state: Mutex::new(State { suspended: times, ..State::default() }),
+            resumed: Condvar::new(),
+        }
     }
     pub fn start(&self) -> u64 {
         self.start
+    }
+    pub fn id(&self) -> u64 {
+        self.id
+    }
+    fn state(&self) -> std::sync::MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+    pub fn teb(&self) -> u64 {
+        self.state().teb
+    }
+    pub fn set_teb(&self, teb: u64) {
+        self.state().teb = teb;
+    }
+    /// 开始跑了：算进「还有几条在跑」，[`Thread::exit`] 时减掉。
+    pub fn started(&self) {
+        RUNNING.fetch_add(1, Ordering::AcqRel);
+    }
+    /// 是不是只剩这一条在跑（ThreadAmILastThread）
+    pub fn last() -> bool {
+        RUNNING.load(Ordering::Acquire) <= 1
+    }
+    /// 恢复一次，返回原来挂起了几次（文档「ResumeThread」：没挂起的返回 0，不变）。减到 0 就让它跑。
+    pub fn resume(&self) -> u32 {
+        let mut state = self.state();
+        let before = state.suspended;
+        state.suspended = before.saturating_sub(1);
+        if state.suspended == 0 {
+            self.resumed.notify_all();
+        }
+        before
+    }
+    /// 挂起着就等到恢复。线程自己开始跑以前叫。
+    pub fn wait_until_resumed(&self) {
+        let mut state = self.state();
+        while state.suspended > 0 {
+            state = self.resumed.wait(state).unwrap_or_else(std::sync::PoisonError::into_inner);
+        }
+    }
+    /// 结束了：记下退出码，等它的都醒过来（[`crate::wait::changed`]）。只记第一次的。
+    /// 返回是不是一条也不剩了（这时整个进程该结束，文档「Terminating a Thread」）。
+    pub fn exit(&self, code: u32) -> bool {
+        {
+            let mut state = self.state();
+            if state.exit.is_some() {
+                return false;
+            }
+            state.exit = Some(code);
+        }
+        let none_left = RUNNING.fetch_sub(1, Ordering::AcqRel) == 1;
+        crate::wait::changed();
+        none_left
+    }
+    /// 结束了没有，结束了的退出码
+    pub fn exit_code(&self) -> Option<u32> {
+        self.state().exit
     }
     /// 让调用它的这条 Mac 线程当这个 Windows 线程（主线程、底座开的线程）：伪句柄 -2 指的就是它。
     /// 返回的东西丢了就换回原来的。
@@ -61,8 +155,9 @@ impl Drop for Entered {
 /// 长度不对不写实际要多大（/start_address_short_need）。
 pub fn query<H: Host>(handles: &Handles<Object<H>>, thread: Handle, class: u32, length: u64) -> Result<Answer, Status> {
     let size = match class {
+        THREAD_BASIC_INFORMATION => 0x30,
         THREAD_START_ADDRESS => 8,
-        THREAD_IS_IO_PENDING => 4,
+        THREAD_AM_I_LAST | THREAD_IS_IO_PENDING => 4,
         _ => return Err(Status::INVALID_INFO_CLASS),
     };
     if length != size as u64 {
@@ -71,30 +166,111 @@ pub fn query<H: Host>(handles: &Handles<Object<H>>, thread: Handle, class: u32, 
     let thread = match thread {
         // 拿进程的伪句柄当线程：C0000024（/current_process）
         CURRENT_PROCESS => return Err(Status::OBJECT_TYPE_MISMATCH),
-        CURRENT_THREAD if class == THREAD_IS_IO_PENDING => None,
+        CURRENT_THREAD if matches!(class, THREAD_IS_IO_PENDING | THREAD_AM_I_LAST) => None,
         // 这条 Mac 线程正在当的 Windows 线程：主线程从 exe 的入口开始跑（/start_address_current）。
         // 不是底座开的线程（测试自己的）不知道
         CURRENT_THREAD => Some(Thread::current().ok_or(Status::NOT_IMPLEMENTED)?),
         handle => match handles.get(handle)? {
-            // 两种都要 THREAD_QUERY_INFORMATION，有限地查不够（/limited_access、/io_pending_limited_access）
-            Opened { object: Object::Thread(_), access } if access & THREAD_QUERY_INFORMATION == 0 => {
-                return Err(Status::ACCESS_DENIED)
+            Opened { object: Object::Thread(thread), access } => {
+                // 基本信息有限地查也行（文档「GetExitCodeThread」：THREAD_QUERY_INFORMATION 或 THREAD_QUERY_LIMITED_INFORMATION）；
+                // 别的都要 THREAD_QUERY_INFORMATION，有限地查不够（/limited_access、/io_pending_limited_access）
+                let needs = match class {
+                    THREAD_BASIC_INFORMATION => THREAD_QUERY_INFORMATION | THREAD_QUERY_LIMITED_INFORMATION,
+                    _ => THREAD_QUERY_INFORMATION,
+                };
+                if access & needs == 0 {
+                    return Err(Status::ACCESS_DENIED);
+                }
+                Some(thread)
             }
-            Opened { object: Object::Thread(thread), .. } => Some(thread),
             _ => return Err(Status::OBJECT_TYPE_MISMATCH),
         },
     };
+    if let (THREAD_BASIC_INFORMATION, Some(thread)) = (class, &thread) {
+        return Ok(Answer { size, fields: basic(thread), need_when_wrong: false });
+    }
     let value = match (class, thread) {
         (THREAD_START_ADDRESS, Some(thread)) => thread.start(),
+        (THREAD_AM_I_LAST, _) => u64::from(Thread::last()),
         // 底座的读写都是做完才返回的，没有没做完的
         _ => 0,
     };
     Ok(Answer { size, fields: vec![(0, value, size)], need_when_wrong: false })
 }
 
+/// 句柄指着的线程，要有 `needs` 里的一种权限（`NtResumeThread` 要 THREAD_SUSPEND_RESUME，`NtTerminateThread` 要
+/// THREAD_TERMINATE，文档「Thread Security and Access Rights」）。当前线程的伪句柄什么权限都有；进程的伪句柄不是线程。
+pub fn target<H: Host>(handles: &Handles<Object<H>>, thread: Handle, needs: u32) -> Result<Arc<Thread>, Status> {
+    match thread {
+        CURRENT_PROCESS => Err(Status::OBJECT_TYPE_MISMATCH),
+        CURRENT_THREAD => Thread::current().ok_or(Status::NOT_IMPLEMENTED),
+        handle => match handles.get(handle)? {
+            Opened { object: Object::Thread(_), access } if access & needs == 0 => Err(Status::ACCESS_DENIED),
+            Opened { object: Object::Thread(thread), .. } => Ok(thread),
+            _ => Err(Status::OBJECT_TYPE_MISMATCH),
+        },
+    }
+}
+
+/// `THREAD_BASIC_INFORMATION`（Wine 的 include/winternl.h）：退出码、TEB、进程号和线程号、处理器掩码、优先级、基本优先级。
+/// 进程号底座还给 0（手册「进程号 2 道」）。处理器掩码和两个优先级还没有题：掩码给全部处理器；优先级照借来的 kernelbase 的用法给 0
+/// （Wine 的 GetThreadPriority 直接返回 Priority，0 是 THREAD_PRIORITY_NORMAL）。
+fn basic(thread: &Thread) -> Vec<(usize, u64, usize)> {
+    let processors = std::thread::available_parallelism().map_or(1, |n| n.get()).min(64);
+    let mask = if processors == 64 { u64::MAX } else { (1u64 << processors) - 1 };
+    vec![
+        (0, u64::from(thread.exit_code().unwrap_or(STILL_ACTIVE)), 8),
+        (0x08, thread.teb(), 8),
+        (0x10, 0, 8),
+        (0x18, thread.id(), 8),
+        (0x20, mask, 8),
+        (0x28, 0, 4),
+        (0x2c, 0, 4),
+    ]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_suspended_thread_waits_until_resumed_as_often_as_suspended() {
+        let thread = Arc::new(Thread::suspended(0x1000, 2));
+        let (ran, waiter) = (Arc::new(AtomicUsize::new(0)), thread.clone());
+        let ran2 = ran.clone();
+        let mac = std::thread::spawn(move || {
+            waiter.wait_until_resumed();
+            ran2.store(1, Ordering::SeqCst);
+        });
+        assert_eq!(thread.resume(), 2);
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        assert_eq!(ran.load(Ordering::SeqCst), 0, "还挂起着一次");
+        assert_eq!(thread.resume(), 1);
+        mac.join().unwrap();
+        assert_eq!(ran.load(Ordering::SeqCst), 1);
+        assert_eq!(thread.resume(), 0, "没挂起的恢复答 0");
+    }
+
+    #[test]
+    fn ids_are_different_nonzero_multiples_of_four() {
+        let (a, b) = (Thread::new(0), Thread::new(0));
+        assert_ne!(a.id(), b.id());
+        assert!(a.id() != 0 && a.id() % 4 == 0 && b.id() % 4 == 0);
+    }
+
+    #[test]
+    fn the_basic_information_says_still_active_until_it_ends() {
+        let thread = Thread::suspended(0x1000, 0);
+        thread.set_teb(0x7000_0000);
+        let exit = |t: &Thread| basic(t)[0].1;
+        assert_eq!(exit(&thread), u64::from(STILL_ACTIVE));
+        assert_eq!(basic(&thread)[1].1, 0x7000_0000);
+        assert_eq!(basic(&thread)[3].1, thread.id());
+        thread.started();
+        thread.exit(42);
+        assert!(!thread.exit(7), "第二次不算");
+        assert_eq!(exit(&thread), 42, "只记第一次的");
+    }
 
     #[test]
     fn entered_thread_is_current_until_dropped() {

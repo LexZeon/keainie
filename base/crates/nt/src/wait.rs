@@ -11,8 +11,8 @@
 //! 底座现在只有一条 Windows 线程，读写也都做完才返回：等的时候没有谁能把没触发的东西触发。
 //! 所以没触发的就等到超时为止（[`Wait::Sleep`]），一直等的还没做（[`Wait::Forever`]），以后有了别的线程再换成真的等。
 
-use std::sync::Arc;
-use std::time::Duration;
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::{Duration, Instant};
 
 use crate::handles::{Handle, Handles, CURRENT_PROCESS, CURRENT_THREAD};
 use crate::process::Process;
@@ -77,14 +77,44 @@ fn signaled<H: Host>(handles: &Handles<Object<H>>, handle: Handle) -> Result<boo
         Object::File(_) => Ok(true),
         Object::Process(process) if process.is_this_process() => Ok(false),
         Object::Thread(thread) if Thread::current().is_some_and(|me| Arc::ptr_eq(&me, &thread)) => Ok(false),
-        // 别的进程、线程什么时候结束，底座还不知道
-        Object::Process(_) | Object::Thread(_) => Err(Status::NOT_IMPLEMENTED),
+        // 线程结束了就算触发，一直是（文档「WaitForSingleObject」，ADR 0194）
+        Object::Thread(thread) => Ok(thread.exit_code().is_some()),
+        // 别的进程什么时候结束，底座还不知道
+        Object::Process(_) => Err(Status::NOT_IMPLEMENTED),
         // 不能等的（/section、/directory、/directory_synchronize）；链接没问过
         Object::Section(_) | Object::Directory(_) | Object::Link(_) | Object::Token(_) => Err(Status::ACCESS_DENIED),
     }
 }
 
 /// 睡的结果（[`delay`]）
+/// 有东西变了（事件触发、线程结束）就加一，等着的线程都叫醒（ADR 0194）。一个 Mac 进程里只有一个 Windows 进程，所以是全局的。
+/// 等的人先记下 [`generation`]，再查等的东西，没触发才 [`wait_for_change`]：查完到睡下之间变了也不会错过。
+static CHANGES: Mutex<u64> = Mutex::new(0);
+static CHANGED: Condvar = Condvar::new();
+
+pub fn changed() {
+    *CHANGES.lock().unwrap_or_else(std::sync::PoisonError::into_inner) += 1;
+    CHANGED.notify_all();
+}
+
+pub fn generation() -> u64 {
+    *CHANGES.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// 等到 [`generation`] 不再是 `seen`，或者到了 `until`。
+pub fn wait_for_change(seen: u64, until: Option<Instant>) {
+    let mut now = CHANGES.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    while *now == seen {
+        now = match until {
+            None => CHANGED.wait(now).unwrap_or_else(std::sync::PoisonError::into_inner),
+            Some(until) => {
+                let Some(left) = until.checked_duration_since(Instant::now()).filter(|d| !d.is_zero()) else { return };
+                CHANGED.wait_timeout(now, left).unwrap_or_else(std::sync::PoisonError::into_inner).0
+            }
+        };
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Delay {
     /// 睡 0：让一下就回来，答 [`Status::NO_YIELD_PERFORMED`]
@@ -121,6 +151,20 @@ fn left(value: i64, now: u64) -> Option<Duration> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_change_wakes_whoever_waits_and_a_deadline_ends_the_wait() {
+        let seen = generation();
+        let waiter = std::thread::spawn(move || wait_for_change(seen, None));
+        std::thread::sleep(Duration::from_millis(20));
+        changed();
+        waiter.join().unwrap();
+        // 已经变过了：马上回来
+        wait_for_change(seen, None);
+        let started = Instant::now();
+        wait_for_change(generation(), Some(started + Duration::from_millis(30)));
+        assert!(started.elapsed() >= Duration::from_millis(30));
+    }
 
     #[test]
     fn timeouts_count_in_hundreds_of_nanoseconds() {

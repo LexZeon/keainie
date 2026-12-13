@@ -52,14 +52,19 @@ impl process::Process for MacProcess {
 struct Current;
 
 impl ThisProcess for Current {
-    /// 还没有哪个系统调用能开线程，所以没有别的
+    /// 结束别的线程还没做（ADR 0194）：它们接着跑，到进程退出时和进程一起结束
     fn end_other_threads(&self, _: u32) {}
 
     fn exit(&self, code: u32) -> ! {
-        // 用 _exit：exit 会执行 Mac 这边的收尾函数，别的线程这时可能拿着它们要的锁
-        // 安全：不再回来
-        unsafe { libc::_exit(mac_exit_code(code).into()) }
+        exit_now(code)
     }
+}
+
+/// 整个进程马上结束，退出码照 Windows 的换成 Mac 的。
+/// 用 _exit：exit 会执行 Mac 这边的收尾函数，别的线程这时可能拿着它们要的锁。
+pub fn exit_now(code: u32) -> ! {
+    // 安全：不再回来
+    unsafe { libc::_exit(mac_exit_code(code).into()) }
 }
 
 /// 执行 `exe`。`start` 里的三个句柄不用填：是这个 Mac 进程自己的标准输入、输出、错误。
@@ -176,8 +181,15 @@ pub fn run_in_ntdll(ntdll: &Path, exe: &Path, mut start: Start) -> Result<Infall
         Err(e) => eprintln!("底座：没放 API 集合表：{e}"),
     }
 
-    let thread = Thread::new(&process)?;
+    // 别的线程也要用，跟进程一样长（进程结束时整个 Mac 进程退出）
+    let process: &'static Process = Box::leak(Box::new(process));
+    calls.set_spawn(Box::new(move |new| crate::thread::spawn(process, init, thread_start, new)));
+
+    let thread = Thread::new(process)?;
     let main = Arc::new(base_nt::thread::Thread::new(entry));
+    thread.set_ids(0, main.id());
+    main.set_teb(thread.teb() as u64);
+    main.started();
     let _main = main.enter();
     thread.start_in_ntdll(init, thread_start, entry, process.peb() as u64)
 }

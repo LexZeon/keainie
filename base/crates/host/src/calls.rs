@@ -44,6 +44,45 @@ impl Arguments {
     }
 }
 
+/// 新开一条线程要的（ADR 0194）：`NtCreateThreadEx` 交给启动程序装上的 [`Calls::set_spawn`]。
+pub struct NewThread {
+    pub object: Arc<base_nt::thread::Thread>,
+    /// 程序的起始函数和它的参数
+    pub entry: u64,
+    pub argument: u64,
+    /// 栈预留、提交多大，0 是照 exe 文件头
+    pub reserve: u64,
+    pub commit: u64,
+    /// TEB 的 SameTebFlags 要设的位（[`SKIP_THREAD_ATTACH`]、[`SKIP_LOADER_INIT`]）
+    pub teb_flags: u16,
+}
+
+/// 开线程：返回新线程的 TEB 在哪
+pub type Spawn = Box<dyn Fn(NewThread) -> Result<u64, Status> + Send + Sync>;
+
+/// `NtCreateThreadEx` 的标志（Wine 的 include/winternl.h 的 THREAD_CREATE_FLAGS_*）
+const CREATE_SUSPENDED: u32 = 0x1;
+const CREATE_SKIP_THREAD_ATTACH: u32 = 0x2;
+const CREATE_HIDE_FROM_DEBUGGER: u32 = 0x4;
+const CREATE_SKIP_LOADER_INIT: u32 = 0x20;
+const CREATE_BYPASS_PROCESS_FREEZE: u32 = 0x40;
+/// TEB 的 SameTebFlags 里的两位（Wine 的 include/winternl.h）：借来的 ntdll.dll 照它们不叫 dll 的线程通知、不做装载器的准备
+pub const SKIP_THREAD_ATTACH: u16 = 0x8;
+pub const SKIP_LOADER_INIT: u16 = 0x4000;
+/// 属性表里的两种（Wine 的 include/winternl.h：PsAttributeClientId、PsAttributeTebAddress，加上 PS_ATTRIBUTE_THREAD）
+const ATTRIBUTE_CLIENT_ID: u64 = 0x1_0003;
+const ATTRIBUTE_TEB_ADDRESS: u64 = 0x1_0004;
+
+thread_local! {
+    /// 这条线程在系统调用里说要结束自己（`NtTerminateThread`），回到 Mac 这一侧以后由 `thread` 照这个退出码收尾
+    static THREAD_EXIT: std::cell::Cell<Option<u32>> = const { std::cell::Cell::new(None) };
+}
+
+/// 刚才的系统调用是不是要结束这条线程，退出码多少。拿过就清掉。
+pub fn take_thread_exit() -> Option<u32> {
+    THREAD_EXIT.take()
+}
+
 /// 一个 Windows 进程的系统调用要用到的全部状态。
 pub struct Calls<H: Host, P> {
     pub handles: Handles<Object<H>>,
@@ -66,6 +105,8 @@ pub struct Calls<H: Host, P> {
     peb: AtomicU64,
     /// NLS 表的文件在哪个文件夹（ADR 0166），由启动程序告诉这里（[`Calls::set_nls_folder`]）
     nls: std::sync::OnceLock<std::path::PathBuf>,
+    /// 怎么开一条线程（ADR 0194），由启动程序装上（[`Calls::set_spawn`]）
+    spawn: std::sync::OnceLock<Spawn>,
 }
 
 type Handler<H, P> = fn(&Calls<H, P>, &Arguments) -> Status;
@@ -200,7 +241,13 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             pipes: crate::pipes::Pipes::default(),
             peb: AtomicU64::new(0),
             nls: std::sync::OnceLock::new(),
+            spawn: std::sync::OnceLock::new(),
         }
+    }
+
+    /// 以后 `NtCreateThreadEx` 用这个开线程（ADR 0194）。只能设一次。
+    pub fn set_spawn(&self, spawn: Spawn) {
+        let _ = self.spawn.set(spawn);
     }
 
     /// NLS 表的文件从这个文件夹拿（ADR 0166）。只能设一次，再设不管用。
@@ -227,6 +274,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             "NtAllocateVirtualMemory" => Self::allocate_memory,
             "NtClose" => Self::close,
             "NtCreateEvent" => Self::create_event,
+            "NtCreateThreadEx" => Self::create_thread,
+            "NtResumeThread" => Self::resume_thread,
+            "NtTerminateThread" => Self::terminate_thread,
             "NtDuplicateObject" => Self::duplicate_object,
             "NtContinue" => Self::continue_from,
             "NtCreateSection" => Self::create_section,
@@ -911,26 +961,36 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     /// 文档「ZwWaitForSingleObject」的 3 个参数：句柄、能不能被叫醒（底座还没有 APC，不管）、放超时的地方。
+    /// 没触发就睡，等到有东西变了（事件触发、线程结束，[`wait::changed`]）再看一遍，到了时间答超时（ADR 0194）。
+    /// 只剩这一条线程在跑时，一直等就是谁也不会来触发：说一句，答 NOT_IMPLEMENTED，不让整个进程卡死（底座还没有定时器、APC）。
     fn wait_for_single_object(&self, a: &Arguments) -> Status {
-        let now = info::system_time(std::time::SystemTime::now());
-        match wait::wait_for_single(&self.handles, &self.memory, a.handle(0), a.get(2), now) {
-            Wait::Done(status) => {
-                if status == Status::NOT_IMPLEMENTED && crate::verbose() {
-                    eprintln!("底座：NtWaitForSingleObject 还不知道别的进程、线程什么时候结束");
+        let mut until = None;
+        loop {
+            let seen = wait::generation();
+            let now = info::system_time(std::time::SystemTime::now());
+            match wait::wait_for_single(&self.handles, &self.memory, a.handle(0), a.get(2), now) {
+                Wait::Done(status) => {
+                    if status == Status::NOT_IMPLEMENTED && crate::verbose() {
+                        eprintln!("底座：NtWaitForSingleObject 还不知道别的进程什么时候结束");
+                    }
+                    return status;
                 }
-                status
-            }
-            Wait::Sleep(time) => {
-                std::thread::sleep(time);
-                Status::TIMEOUT
-            }
-            Wait::Forever => {
-                if crate::verbose() {
-                    eprintln!(
-                        "底座：NtWaitForSingleObject 要一直等一个没触发的东西，底座还只有一条线程，没有谁能触发它"
-                    );
+                Wait::Sleep(left) => {
+                    let until = *until.get_or_insert_with(|| std::time::Instant::now() + left);
+                    if std::time::Instant::now() >= until {
+                        return Status::TIMEOUT;
+                    }
+                    wait::wait_for_change(seen, Some(until));
                 }
-                Status::NOT_IMPLEMENTED
+                Wait::Forever if base_nt::thread::Thread::last() => {
+                    if crate::verbose() {
+                        eprintln!(
+                            "底座：NtWaitForSingleObject 要一直等一个没触发的东西，只剩这一条线程，没有谁能触发它"
+                        );
+                    }
+                    return Status::NOT_IMPLEMENTED;
+                }
+                Wait::Forever => wait::wait_for_change(seen, None),
             }
         }
     }
@@ -1002,6 +1062,137 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     fn terminate_process(&self, a: &Arguments) -> Status {
         process::terminate(&self.handles, &self.ending, &self.this, a.handle(0), a.get(1) as u32)
+    }
+
+    /// 11 个参数（文档没写，名字和顺序照 Wine 的 include/winternl.h，ADR 0194）：放句柄的地方、要的权限、对象属性、进程、
+    /// 起始函数、参数、标志、地址高位要几位是 0、栈提交、栈预留、属性表。借来的 kernelbase 的 CreateThread 都走这里。
+    /// 只能在这个进程里开；对象属性（线程的名字、安全描述）还不看。标志照 Wine 的 unix 侧认的那几种，别的不管。
+    fn create_thread(&self, a: &Arguments) -> Status {
+        let Some(spawn) = self.spawn.get() else { return Status::NOT_IMPLEMENTED };
+        let (handle_at, access, flags, list) = (a.get(0), a.get(1) as u32, a.get(6) as u32, a.get(10));
+        let this = match a.handle(3) {
+            base_nt::handles::CURRENT_PROCESS => true,
+            handle => {
+                matches!(self.handles.get(handle), Ok(base_nt::handles::Opened { object: Object::Process(p), .. }) if process::Process::is_this_process(p.as_ref()))
+            }
+        };
+        if !this {
+            return Status::NOT_IMPLEMENTED;
+        }
+        // 照 Wine 的 unix 侧：zero_bits 在 22～31 之间不行
+        if (22..32).contains(&a.get(7)) {
+            return Status::INVALID_PARAMETER_3;
+        }
+        if !self.memory.can_write(handle_at, 8) {
+            return Status::ACCESS_VIOLATION;
+        }
+        if flags
+            & !(CREATE_SUSPENDED
+                | CREATE_SKIP_THREAD_ATTACH
+                | CREATE_HIDE_FROM_DEBUGGER
+                | CREATE_SKIP_LOADER_INIT
+                | CREATE_BYPASS_PROCESS_FREEZE)
+            != 0
+            && crate::verbose()
+        {
+            eprintln!("底座：NtCreateThreadEx 不认识的标志 {flags:#x}，不管");
+        }
+        let object = Arc::new(base_nt::thread::Thread::suspended(a.get(4), 1));
+        let mut teb_flags = 0;
+        if flags & CREATE_SKIP_THREAD_ATTACH != 0 {
+            teb_flags |= SKIP_THREAD_ATTACH;
+        }
+        if flags & CREATE_SKIP_LOADER_INIT != 0 {
+            teb_flags |= SKIP_LOADER_INIT;
+        }
+        let new = NewThread {
+            object: Arc::clone(&object),
+            entry: a.get(4),
+            argument: a.get(5),
+            reserve: a.get(9),
+            commit: a.get(8),
+            teb_flags,
+        };
+        let teb = match spawn(new) {
+            Ok(teb) => teb,
+            Err(status) => return status,
+        };
+        object.started();
+        let access = if access == 0 { base_nt::thread::THREAD_ALL_ACCESS } else { access };
+        let handle = self.handles.insert(Object::Thread(Arc::clone(&object)), access);
+        self.memory.write(handle_at, &(handle as u64).to_le_bytes());
+        if list != 0 {
+            self.fill_thread_attributes(list, object.id(), teb);
+        }
+        // 不是挂起着开的，现在让它跑
+        if flags & CREATE_SUSPENDED == 0 {
+            object.resume();
+        }
+        Status::SUCCESS
+    }
+
+    /// 属性表（PS_ATTRIBUTE_LIST：总长，后面一项 32 字节：种类、大小、值或地址、放实际大小的地方，Wine 的 include/winternl.h）：
+    /// 要线程号的写 CLIENT_ID（进程号、线程号），要 TEB 地址的写地址，都照给的大小截断，再写实际写了多少（照 Wine 的 update_attr_list）。
+    /// 别的种类不管。读写不了的就不写。
+    fn fill_thread_attributes(&self, list: u64, id: u64, teb: u64) {
+        let Some(total) = self.memory.read_i64(list) else { return };
+        let count = (total as u64).saturating_sub(8) / 32;
+        for i in 0..count.min(64) {
+            let at = list + 8 + i * 32;
+            let mut item = [0u8; 32];
+            if !self.memory.read(at, &mut item) {
+                return;
+            }
+            let field = |n: usize| u64::from_le_bytes(item[n * 8..n * 8 + 8].try_into().unwrap_or_default());
+            let mut value = [0u8; 16];
+            let size = match field(0) {
+                ATTRIBUTE_CLIENT_ID => {
+                    value[8..].copy_from_slice(&id.to_le_bytes());
+                    field(1).min(16)
+                }
+                ATTRIBUTE_TEB_ADDRESS => {
+                    value[..8].copy_from_slice(&teb.to_le_bytes());
+                    field(1).min(8)
+                }
+                _ => continue,
+            };
+            self.memory.write(field(2), &value[..size as usize]);
+            if field(3) != 0 {
+                self.memory.write(field(3), &size.to_le_bytes());
+            }
+        }
+    }
+
+    /// 文档「NtResumeThread」没有公开，参数照 Wine 的 include/winternl.h：线程、放原来挂起了几次的地方（可以是空的）。
+    /// 要 THREAD_SUSPEND_RESUME（文档「ResumeThread」）。
+    fn resume_thread(&self, a: &Arguments) -> Status {
+        let thread = match base_nt::thread::target(&self.handles, a.handle(0), base_nt::thread::THREAD_SUSPEND_RESUME) {
+            Ok(thread) => thread,
+            Err(status) => return status,
+        };
+        let at = a.get(1);
+        if at != 0 && !self.memory.can_write(at, 4) {
+            return Status::ACCESS_VIOLATION;
+        }
+        let before = thread.resume();
+        if at != 0 {
+            self.memory.write(at, &before.to_le_bytes());
+        }
+        Status::SUCCESS
+    }
+
+    /// 文档「ZwTerminateThread」的 2 个参数：线程、退出码。要 THREAD_TERMINATE。结束自己：记下来，回到 Mac 这一侧以后收尾，
+    /// 不再回到程序（ADR 0194）。结束别的线程还没做。
+    fn terminate_thread(&self, a: &Arguments) -> Status {
+        let thread = match base_nt::thread::target(&self.handles, a.handle(0), base_nt::thread::THREAD_TERMINATE) {
+            Ok(thread) => thread,
+            Err(status) => return status,
+        };
+        if !base_nt::thread::Thread::current().is_some_and(|me| Arc::ptr_eq(&me, &thread)) {
+            return Status::NOT_IMPLEMENTED;
+        }
+        THREAD_EXIT.set(Some(a.get(1) as u32));
+        Status::SUCCESS
     }
 
     /// 文档「NtWriteFile」的 9 个参数：文件、事件、APC、APC 的参数、IO_STATUS_BLOCK、数据、长度、位置、锁的钥匙。

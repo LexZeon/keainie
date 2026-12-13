@@ -163,7 +163,19 @@ impl ProcessBlocks {
 
     /// 给一条线程的栈，大小照 exe 文件头（见 [`ProcessBlocks::set_start`]）。
     pub fn stack(&self) -> Result<StackBlock<'_>, Error> {
-        let (reserve, commit) = self.stack;
+        self.stack_sized(0, 0)
+    }
+
+    /// 给一条线程的栈：程序开线程时给的预留、提交大小，给 0 的那个照 exe 文件头（文档「Thread Stack Size」「CreateThread」），
+    /// 再照 [`stack_sizes`] 取整（ADR 0194）。
+    pub fn stack_sized(&self, reserve: u64, commit: u64) -> Result<StackBlock<'_>, Error> {
+        let (reserve, commit) = match (reserve, commit) {
+            (0, 0) => self.stack,
+            (reserve, commit) => stack_sizes(
+                if reserve == 0 { self.stack.0 } else { reserve },
+                if commit == 0 { self.stack.1 } else { commit },
+            )?,
+        };
         let (bottom, limit) = self.blocks.stack(reserve, commit)?;
         Ok(StackBlock { bottom, limit, reserve, process: self })
     }
