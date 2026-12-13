@@ -1098,6 +1098,19 @@ NtQueryInformationProcess/bad_handle	C0000008
 NtQueryInformationProcess/not_a_process	C0000024
 NtQueryInformationProcess/no_query_access	C0000022
 NtQueryInformationProcess/limited_access	00000000 pid_right=1
+NtQueryInformationProcess/pid_by_four	nonzero=1 by_four=1
+NtQueryInformationProcess/priority_class	00000000 need=2 foreground=0 matches_basic=0 after=a5
+NtQueryInformationProcess/priority_class_short	C0000004 need=99 first=a5
+NtQueryInformationProcess/priority_class_long	C0000004 need=99 first=a5
+NtQueryInformationProcess/priority_class_limited_access	00000000
+NtQueryInformationProcess/priority_class_no_query_access	C0000022
+NtQueryInformationProcess/affinity_mask	C0000003 need=99 right=0
+NtQueryInformationProcess/affinity_mask_short	C0000003 need=99 first=a5
+NtQueryInformationProcess/affinity_mask_long	C0000003 need=99 right=0 second_untouched=1 second=a5a5a5a5
+NtQueryInformationProcess/affinity_mask_one_and_half	C0000003 need=99 right=0
+NtQueryInformationProcess/affinity_mask_triple	C0000003 need=99 right=0 rest_untouched=1
+NtQueryInformationProcess/affinity_mask_limited_access	C0000003
+NtQueryInformationProcess/affinity_mask_no_query_access	C0000003
 NtQuerySystemInformation/basic	00000000 need=2c processors_match=1
 NtQuerySystemInformation/basic_layout	page=8 lowest=18,1c highest=20 mask=24 granularity=18,1c physical_pages=c tick=4 untouched=-
 NtQuerySystemInformation/basic_short	C0000004 need=2c

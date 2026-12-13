@@ -187,7 +187,7 @@ pub fn run_in_ntdll(ntdll: &Path, exe: &Path, mut start: Start) -> Result<Infall
 
     let thread = Thread::new(process)?;
     let main = Arc::new(base_nt::thread::Thread::new(entry));
-    thread.set_ids(0, main.id());
+    thread.set_ids(base_nt::process::this_id().into(), main.id());
     main.set_teb(thread.teb() as u64);
     main.started();
     let _main = main.enter();

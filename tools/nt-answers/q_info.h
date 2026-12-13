@@ -22,6 +22,12 @@ static void info_fill(void *buf, ULONG size)
     BYTE *at = buf;
     while (size--) *at++ = INFO_FILL;
 }
+/* 这几个字节还是 info_fill 填的 */
+static int info_untouched(const BYTE *at, ULONG size)
+{
+    while (size--) if (*at++ != INFO_FILL) return 0;
+    return 1;
+}
 static int info_same(const BYTE *at, ULONG_PTR value, ULONG width)
 {
     ULONG i;
@@ -81,6 +87,62 @@ static void q_process_info(void)
     s = pNtQueryInformationProcess(h, 0, buf, 6 * sizeof(void *), &need);
     SAY("NtQueryInformationProcess/limited_access", "%08lX pid_right=%d", CODE(s), !s && buf[4] == facts[1]);
     pNtClose(h);
+    /* 进程号不是 0、是 4 的倍数（ADR 0196） */
+    SAY("NtQueryInformationProcess/pid_by_four", "nonzero=%d by_four=%d", facts[1] != 0, facts[1] % 4 == 0);
+
+    /* 优先级类别（第 18 类）和处理器掩码（第 21 类），ADR 0196：kernel32 的 GetPriorityClass、GetProcessAffinityMask 用它们。
+     * 文档「NtQueryInformationProcess」没写这两类，编号和结构照 Wine 的 include/winternl.h：PROCESS_PRIORITY_CLASS 是两个字节
+     * （是不是前台、类别），掩码一个指针宽。权限照文档「GetPriorityClass」「GetProcessAffinityMask」：
+     * PROCESS_QUERY_INFORMATION 或 PROCESS_QUERY_LIMITED_INFORMATION。
+     * 实际多大先放 0x99，答 99 就是没写。类别本身看机器（GitHub 的机器是低于普通），只比它和第 0 类第四格的基本优先级对不对得上：
+     * 类别的编号照 Wine 的 PROCESS_PRIOCLASS_*（空闲 1、普通 2、高 3、实时 4、低于普通 5、高于普通 6），
+     * 基本优先级照文档「Scheduling Priorities」（配 THREAD_PRIORITY_NORMAL：4、8、13、24、6、10） */
+    {
+        static const ULONG base_of_class[7] = { 0, 4, 8, 13, 24, 6, 10 };
+        ULONG_PTR basic[6] = { 0 };
+        BYTE *b = (BYTE *)buf;
+        pNtQueryInformationProcess(CUR, 0, basic, sizeof(basic), NULL);
+        info_fill(buf, sizeof(buf));
+        need = 0x99; s = pNtQueryInformationProcess(CUR, 18, buf, 2, &need);
+        SAY("NtQueryInformationProcess/priority_class", "%08lX need=%lx foreground=%x matches_basic=%d after=%x", CODE(s), (unsigned long)need, b[0],
+            b[1] >= 1 && b[1] <= 6 && base_of_class[b[1]] == (ULONG)basic[3], b[2]);
+        info_fill(buf, sizeof(buf));
+        need = 0x99; s = pNtQueryInformationProcess(CUR, 18, buf, 1, &need);
+        SAY("NtQueryInformationProcess/priority_class_short", "%08lX need=%lx first=%x", CODE(s), (unsigned long)need, b[0]);
+        info_fill(buf, sizeof(buf));
+        need = 0x99; s = pNtQueryInformationProcess(CUR, 18, buf, 4, &need);
+        SAY("NtQueryInformationProcess/priority_class_long", "%08lX need=%lx first=%x", CODE(s), (unsigned long)need, b[0]);
+        h = weaker_handle(CUR, PROCESS_QUERY_LIMITED_INFORMATION);
+        st("NtQueryInformationProcess/priority_class_limited_access", pNtQueryInformationProcess(h, 18, buf, 2, NULL));
+        pNtClose(h);
+        h = weaker_handle(CUR, PROCESS_TERMINATE);
+        st("NtQueryInformationProcess/priority_class_no_query_access", pNtQueryInformationProcess(h, 18, buf, 2, NULL));
+        pNtClose(h);
+        info_fill(buf, sizeof(buf));
+        need = 0x99; s = pNtQueryInformationProcess(CUR, 21, buf, sizeof(void *), &need);
+        SAY("NtQueryInformationProcess/affinity_mask", "%08lX need=%lx right=%d", CODE(s), (unsigned long)need, buf[0] == facts[2]);
+        info_fill(buf, sizeof(buf));
+        need = 0x99; s = pNtQueryInformationProcess(CUR, 21, buf, sizeof(void *) - 1, &need);
+        SAY("NtQueryInformationProcess/affinity_mask_short", "%08lX need=%lx first=%x", CODE(s), (unsigned long)need, b[0]);
+        /* 给两倍大也答成功（第一次问到的）：后面那一半写了什么、实际多大写多少；再看一倍半、三倍 */
+        info_fill(buf, sizeof(buf));
+        need = 0x99; s = pNtQueryInformationProcess(CUR, 21, buf, 2 * sizeof(void *), &need);
+        SAY("NtQueryInformationProcess/affinity_mask_long", "%08lX need=%lx right=%d second_untouched=%d second=%llx", CODE(s), (unsigned long)need,
+            buf[0] == facts[2], info_untouched(b + sizeof(void *), sizeof(void *)), (unsigned long long)buf[1]);
+        info_fill(buf, sizeof(buf));
+        need = 0x99; s = pNtQueryInformationProcess(CUR, 21, buf, sizeof(void *) + sizeof(void *) / 2, &need);
+        SAY("NtQueryInformationProcess/affinity_mask_one_and_half", "%08lX need=%lx right=%d", CODE(s), (unsigned long)need, buf[0] == facts[2]);
+        info_fill(buf, sizeof(buf));
+        need = 0x99; s = pNtQueryInformationProcess(CUR, 21, buf, 3 * sizeof(void *), &need);
+        SAY("NtQueryInformationProcess/affinity_mask_triple", "%08lX need=%lx right=%d rest_untouched=%d", CODE(s), (unsigned long)need,
+            buf[0] == facts[2], info_untouched(b + 2 * sizeof(void *), sizeof(void *)));
+        h = weaker_handle(CUR, PROCESS_QUERY_LIMITED_INFORMATION);
+        st("NtQueryInformationProcess/affinity_mask_limited_access", pNtQueryInformationProcess(h, 21, buf, sizeof(void *), NULL));
+        pNtClose(h);
+        h = weaker_handle(CUR, PROCESS_TERMINATE);
+        st("NtQueryInformationProcess/affinity_mask_no_query_access", pNtQueryInformationProcess(h, 21, buf, sizeof(void *), NULL));
+        pNtClose(h);
+    }
 }
 
 /* 处理器信息（第 1 类）：文档「NtQuerySystemInformation」里没有这一类，kernel32 的 GetSystemInfo 拿它填架构、级别、修订号

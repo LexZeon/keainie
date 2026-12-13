@@ -13,6 +13,20 @@ pub const PROCESS_DUP_HANDLE: u32 = 0x40;
 pub const PROCESS_QUERY_INFORMATION: u32 = 0x400;
 pub const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
 
+/// 程序看到的进程号：Mac 的进程号乘 4（ADR 0196）。
+/// - 真 Windows 的进程号不是 0、是 4 的倍数（`q_info.h` 的 `pid_by_four`），和线程号用同一套号（线程号跳过它，[`crate::thread`]）；
+/// - 乘 4 以后，同时跑的几个底座程序各不相同：程序常拿进程号起临时文件夹、管道的名字，不用另开一个发号的进程；
+/// - Mac 的进程号是 `pid_t`，实际不到十万，乘 4 放得进 32 位；万一放不下，只留低 32 位里 4 的倍数，再不行给 4。
+pub fn this_id() -> u32 {
+    id_from_mac(std::process::id())
+}
+fn id_from_mac(mac: u32) -> u32 {
+    match mac.wrapping_mul(4) {
+        0 => 4,
+        id => id,
+    }
+}
+
 /// 句柄指着的一个进程。
 pub trait Process {
     fn is_this_process(&self) -> bool;
@@ -107,6 +121,16 @@ pub fn mac_exit_code(code: u32) -> u8 {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn process_ids_are_nonzero_multiples_of_four() {
+        for mac in [1, 2, 99_999, 0x4000_0000, 0x4000_0001] {
+            let id = super::id_from_mac(mac);
+            assert!(id != 0 && id.is_multiple_of(4), "{mac} → {id}");
+        }
+        assert_eq!(super::id_from_mac(500), 2000);
+        assert_eq!(super::this_id(), std::process::id() * 4);
+    }
+
     #[test]
     fn a_failure_never_looks_like_success_on_the_mac() {
         for (windows, mac) in [(0, 0), (3, 3), (0x1234, 0x34), (0xC000_0005, 5), (0x100, 1), (0xC000_1200, 1)] {

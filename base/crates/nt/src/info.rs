@@ -106,6 +106,33 @@ pub fn check_process<H: Host>(handles: &Handles<Object<H>>, process: Handle) -> 
 /// 普通优先级类别的基本优先级（文档「Scheduling Priorities」）。底座还没有别的优先级类别
 pub const NORMAL_PRIORITY: u64 = 8;
 
+/// `NtQueryInformationProcess` 的第 18 类（优先级类别）和第 21 类（处理器掩码），ADR 0196：kernel32 的 GetPriorityClass、
+/// GetProcessAffinityMask 用它们。文档「NtQueryInformationProcess」没写这两类，编号和结构照 Wine 的 include/winternl.h。
+pub const PROCESS_PRIORITY_CLASS: u32 = 18;
+pub const PROCESS_AFFINITY_MASK: u32 = 21;
+/// Wine 的 PROCESS_PRIOCLASS_NORMAL。和 [`NORMAL_PRIORITY`] 配：第 0 类的基本优先级是 8（文档「Scheduling Priorities」）
+pub const PRIORITY_CLASS_NORMAL: u64 = 2;
+
+/// 优先级类别：两个字节，是不是前台（0）、类别。长度要正好是 2，不对答 C0000004（`priority_class_short`、`_long`）
+pub fn process_priority_class() -> Answer {
+    Answer { size: 2, fields: vec![(0, 0, 1), (1, PRIORITY_CLASS_NORMAL, 1)], need_when_wrong: false }
+}
+
+/// 处理器掩码，和第 0 类第三格一样（`affinity_mask` 的 right=1）。真 Windows 64 位认两种长度，别的答 C0000004、不写实际多大：
+/// - 8：只有掩码；
+/// - 16：掩码后面再写 2 个字节的 0，再后面 6 个不动（`affinity_mask_long`）。看着是文档「GROUP_AFFINITY structure」：
+///   掩码、处理器组（底座只有第 0 组）、3 个保留的 WORD。
+///
+/// 实际多大写给的长度。32 位程序查这一类答 C0000003（`windows32/`），底座还不跑 32 位程序。
+pub fn process_affinity_mask(machine: Machine, length: u64) -> Answer {
+    let mut fields = vec![(0, machine.affinity(), 8)];
+    if length == 16 {
+        fields.push((8, 0, 2));
+        return Answer { size: 16, fields, need_when_wrong: false };
+    }
+    Answer { size: 8, fields, need_when_wrong: false }
+}
+
 /// ProcessBasicInformation。长度不对时不写实际要多大（NtQueryInformationProcess/basic_short_need）
 pub fn process_basic_information(this: ProcessFacts, machine: Machine) -> Answer {
     let fields = vec![

@@ -379,8 +379,8 @@ fn through_a_patched_ntdll_the_program_gets_its_traps() {
 const THREADS: &str = r#"
 #include <windows.h>
 #include <stdio.h>
-static volatile LONG ran; static volatile DWORD seen_id;
-static DWORD WINAPI body(void *p) { ran = (LONG)(ULONG_PTR)p; seen_id = GetCurrentThreadId(); return 42; }
+static volatile LONG ran; static volatile DWORD seen_id, seen_pid;
+static DWORD WINAPI body(void *p) { ran = (LONG)(ULONG_PTR)p; seen_id = GetCurrentThreadId(); seen_pid = GetCurrentProcessId(); return 42; }
 static HANDLE go;
 /* 一直等事件：主线程 SetEvent（NtSetEvent）以后才醒（ADR 0195） */
 static DWORD WINAPI waiter(void *p) { (void)p; return WaitForSingleObject(go, INFINITE) == WAIT_OBJECT_0 ? 5 : 6; }
@@ -402,6 +402,12 @@ int main(void)
     printf("made=%d wait=%lu ran=%ld exit=%lu id_ok=%d\n", t != NULL, wait, ran, code,
            id && id == seen_id && id != GetCurrentThreadId());
     CloseHandle(t);
+    /* 进程号不是 0、是 4 的倍数，和线程号不重，两条线程看到的一样（ADR 0196）；kernel32 查掩码、优先级类别走第 21、18 类 */
+    {
+        DWORD pid = GetCurrentProcessId(); DWORD_PTR mine = 0, system = 0; BOOL masks = GetProcessAffinityMask(GetCurrentProcess(), &mine, &system);
+        printf("ids pid_ok=%d same_in_thread=%d masks=%d mine_is_system=%d priority=%lx\n", pid && pid % 4 == 0 && pid != id && pid != GetCurrentThreadId(),
+               pid == seen_pid, masks, masks && mine && mine == system, GetPriorityClass(GetCurrentProcess()));
+    }
     ran = 0;
     t = CreateThread(NULL, 0, body, (void *)9, CREATE_SUSPENDED, NULL);
     Sleep(50); before = ran; GetExitCodeThread(t, &still);
@@ -427,6 +433,7 @@ int main(void)
 fn through_a_patched_ntdll_the_program_runs_a_second_thread() {
     let Some((code, out, err)) = through_patched_ntdll("threads", THREADS) else { return };
     let want = "made=1 wait=0 ran=7 exit=42 id_ok=1\r\n\
+                ids pid_ok=1 same_in_thread=1 masks=1 mine_is_system=1 priority=20\r\n\
                 suspended before=0 still=103 resumed=1 wait=0 after=9\r\n\
                 guarantee=3000\r\n\
                 event still=103 set=1 wait=0 exit=5\r\n";

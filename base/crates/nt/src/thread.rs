@@ -57,6 +57,19 @@ struct State {
     teb: u64,
 }
 
+/// 下一个线程号：跳过进程号（真 Windows 的进程号和线程号是同一套号，不会重，ADR 0196）。
+fn next_id() -> u64 {
+    take_id(&NEXT_ID, crate::process::this_id().into())
+}
+fn take_id(next: &AtomicU64, skip: u64) -> u64 {
+    loop {
+        let id = next.fetch_add(4, Ordering::Relaxed);
+        if id != skip {
+            return id;
+        }
+    }
+}
+
 impl Thread {
     /// 已经在跑的线程（主线程）：给一个新的线程号。
     pub fn new(start: u64) -> Thread {
@@ -66,7 +79,7 @@ impl Thread {
     pub fn suspended(start: u64, times: u32) -> Thread {
         Thread {
             start,
-            id: NEXT_ID.fetch_add(4, Ordering::Relaxed),
+            id: next_id(),
             state: Mutex::new(State { suspended: times, ..State::default() }),
             resumed: Condvar::new(),
         }
@@ -213,7 +226,7 @@ pub fn target<H: Host>(handles: &Handles<Object<H>>, thread: Handle, needs: u32)
 }
 
 /// `THREAD_BASIC_INFORMATION`（Wine 的 include/winternl.h）：退出码、TEB、进程号和线程号、处理器掩码、优先级、基本优先级。
-/// 进程号底座还给 0（手册「进程号 2 道」）。处理器掩码和两个优先级还没有题：掩码给全部处理器；优先级照借来的 kernelbase 的用法给 0
+/// 进程号是 [`crate::process::this_id`]（ADR 0196）。处理器掩码和两个优先级还没有题：掩码给全部处理器；优先级照借来的 kernelbase 的用法给 0
 /// （Wine 的 GetThreadPriority 直接返回 Priority，0 是 THREAD_PRIORITY_NORMAL）。
 fn basic(thread: &Thread) -> Vec<(usize, u64, usize)> {
     let processors = std::thread::available_parallelism().map_or(1, |n| n.get()).min(64);
@@ -221,7 +234,7 @@ fn basic(thread: &Thread) -> Vec<(usize, u64, usize)> {
     vec![
         (0, u64::from(thread.exit_code().unwrap_or(STILL_ACTIVE)), 8),
         (0x08, thread.teb(), 8),
-        (0x10, 0, 8),
+        (0x10, crate::process::this_id().into(), 8),
         (0x18, thread.id(), 8),
         (0x20, mask, 8),
         (0x28, 0, 4),
@@ -256,6 +269,9 @@ mod tests {
         let (a, b) = (Thread::new(0), Thread::new(0));
         assert_ne!(a.id(), b.id());
         assert!(a.id() != 0 && a.id() % 4 == 0 && b.id() % 4 == 0);
+        let next = AtomicU64::new(0x104);
+        let taken: Vec<u64> = (0..3).map(|_| take_id(&next, 0x108)).collect();
+        assert_eq!(taken, [0x104, 0x10c, 0x110], "跳过进程号");
     }
 
     #[test]
@@ -265,6 +281,7 @@ mod tests {
         let exit = |t: &Thread| basic(t)[0].1;
         assert_eq!(exit(&thread), u64::from(STILL_ACTIVE));
         assert_eq!(basic(&thread)[1].1, 0x7000_0000);
+        assert_eq!(basic(&thread)[2].1, u64::from(crate::process::this_id()));
         assert_eq!(basic(&thread)[3].1, thread.id());
         thread.started();
         thread.exit(42);

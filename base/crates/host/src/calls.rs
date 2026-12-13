@@ -703,9 +703,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         self.peb.store(peb, Ordering::Relaxed);
     }
 
-    /// 这个进程的 PEB 和进程号。进程号就用 Mac 的：在活动监视器里找得到（真 Windows 是不是都是 4 的倍数，没问过）
+    /// 这个进程的 PEB 和进程号。进程号是 Mac 的乘 4（ADR 0196）：线程数据块里也写这个，GetCurrentProcessId 读的是那里
     pub fn this_process(&self) -> ProcessFacts {
-        ProcessFacts { peb: self.peb.load(Ordering::Relaxed), id: std::process::id() }
+        ProcessFacts { peb: self.peb.load(Ordering::Relaxed), id: base_nt::process::this_id() }
     }
 
     /// 写查到的东西，和实际多大。长度不对、写不了的照真 Windows（q_info.h）
@@ -731,17 +731,16 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// 文档「NtQueryInformationProcess」的 5 个参数：进程、查什么、放在哪、多大、实际要多大放在哪。
     fn query_process(&self, a: &Arguments) -> Status {
+        let length = a.get(3) & 0xffff_ffff;
         let query = || {
-            if a.get(1) as u32 != info::PROCESS_BASIC_INFORMATION {
-                return Err(Status::INVALID_INFO_CLASS);
-            }
+            let answer = match a.get(1) as u32 {
+                info::PROCESS_BASIC_INFORMATION => info::process_basic_information(self.this_process(), self.machine),
+                info::PROCESS_PRIORITY_CLASS => info::process_priority_class(),
+                info::PROCESS_AFFINITY_MASK => info::process_affinity_mask(self.machine, length),
+                _ => return Err(Status::INVALID_INFO_CLASS),
+            };
             info::check_process(&self.handles, a.handle(0))?;
-            self.give(
-                a.get(2),
-                a.get(3) & 0xffff_ffff,
-                a.get(4),
-                &info::process_basic_information(self.this_process(), self.machine),
-            )
+            self.give(a.get(2), length, a.get(4), &answer)
         };
         query().err().unwrap_or(Status::SUCCESS)
     }

@@ -691,7 +691,7 @@ pub fn spawn(process: &'static Process, init: u64, start: u64, new: crate::calls
                     return;
                 }
             };
-            thread.set_ids(0, new.object.id());
+            thread.set_ids(base_nt::process::this_id().into(), new.object.id());
             thread.set_same_teb_flags(new.teb_flags);
             new.object.set_teb(thread.teb() as u64);
             let _ = told.send(Ok(thread.teb() as u64));
