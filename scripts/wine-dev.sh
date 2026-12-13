@@ -3,7 +3,8 @@
 #
 # Wine 的构建工具（winebuild、winegcc）在 build-wine.sh 的构建目录里是 x86_64 的，没有 Rosetta 跑不了；
 # 这里从同一份源码编一份本机（arm64）的换进去。Windows 侧的代码本来就用 mingw 交叉编译，不需要 Rosetta。
-# 只适合改 Windows 侧代码的补丁（kernelbase、ntoskrnl 这类）；改 Mac 侧（.so）的还是要走 build-wine.sh 或 CI。
+# build 只编 Windows 侧的模块。Mac 侧的（.so）也能这样编：在 <开发目录>/build 里 `make dlls/win32u/win32u.so`（2026-12-12 试过 win32u、winemac.drv，
+# 链接的库和 CI 编的一样），再换进一份运行时的副本里测；正式发布还是走 build-wine.sh 或 CI。
 # 例外是 wineserver（单独一个程序，ADR 0114）：在 <开发目录>/build 里 `make server/wineserver`，测试前先手动启动它，
 # `WINEPREFIX=<测试环境的 prefix> WINEMSYNC=1 server/wineserver -p120`，之后启动的程序会连上它；用完用同样的
 # WINEPREFIX 运行 `server/wineserver -k`（直接 kill 会留下一堆 Wine 进程）。

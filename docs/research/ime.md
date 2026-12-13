@@ -37,6 +37,24 @@
 
 上游 Wine 主分支（2026-12-12）的 `ImmSetCompositionWindow` 和 `set_ime_composition_rect` 也只有这两个入口，没有逐行比过其他部分。
 
+## 改法（补丁 0011，还没跑过）
+win32u 记住程序最后说的位置，每个按键送给输入法之前重新算一次（[ADR 0134](../adr/0134-ime-position-before-each-key.md)）。编译过，恢复后照下面验证，全对才进 k8：
+
+| 做法 | 现在 | 应该变成 |
+|---|---|---|
+| `edit` | 光标正下方 | 不变 |
+| `comp` | 408,366（碰巧看着对） | 光标正下方，横向差不超过 30 点 |
+| `custom` | 横向在屏幕最左边 | 第二次组字起在光标正下方；第一次看 macOS 跟不跟着挪 |
+| `cand`、`caret` | 屏幕左上角 | 光标正下方 |
+| `plain` | 屏幕左上角 | 窗口左下角旁边 |
+| `off` | 字母原样给程序 | 不变 |
+
+每种再各试一次：打字前把窗口拖走；DPI 96 和 192。
+
+macOS 那一边用 `ime-position` 单独测（不经过 Wine）：什么时候来问位置，位置变了候选窗口跟不跟着挪。
+2026-12-13 测了前 3 种（[ADR 0134](../adr/0134-ime-position-before-each-key.md)「实测」）：**候选窗口的横向位置定在一次组字的第一次问**，
+之后说「变了」只会竖着挪。第一个字的位置答错，整次组字候选窗口都横在屏幕最左边。
+
 ## 影响谁
 - SDL 写的游戏（源码 `SDL_windowskeyboard.c`）两种都调用，受第 1、4、5 条影响。
 - 现在的 Chromium 主分支里只剩 TSF（另一套文字服务接口），没有 IMM32 的代码；在 Wine 里会落到哪一类**还没测**，准备用官方 Electron 测。
@@ -51,4 +69,9 @@
 tools/ime-probe/build.sh
 ```
 用 Keainie 打开 `target/ime-probe/ime-probe-x86_64.exe <模式> 20`，再对它的进程号运行
-`target/ime-probe/ime-keys <进程号> nihao :wait :show :space`。终端程序要有「辅助功能」权限；目标不是探针、或者窗口不在前台时，它不发按键。
+`target/ime-probe/ime-keys <进程号> nihao :wait :show :space`。先把 Mac 的输入法切到简体拼音，终端程序要有「辅助功能」权限；目标不是探针、或者窗口不在前台时，它不发按键。
+
+测 macOS 那一边：30 秒没人动电脑以后运行，约 20 秒自己结束。
+```bash
+open -W --stdout target/ime-probe/position.txt target/ime-probe/ime-position.app
+```
