@@ -197,6 +197,7 @@
 | [0191](0191-traps-to-the-program.md) | 除以零、断点、坏指令、特权指令，底座也交给程序（SIGFPE、SIGTRAP、SIGILL，hlt 这类是陷阱号 13 的 SIGSEGV；Rosetta 把读控制寄存器报成坏指令，也认成特权指令）；标准答案第三十二批 3 道。整卷第一次经底座跑完，记分牌「整卷」0 → 27 / 41，对上 1207 / 1325 | 已采用 |
 | [0192](0192-divide-overflow.md) | 除法的商放不下，底座答整数溢出 C0000095：Rosetta 给的和除以零一模一样，解码那条 div/idiv（寄存器、内存、相对 rip、SIB）看除数是不是 0。整卷对上 1208 / 1325 | 已采用 |
 | [0193](0193-raised-exceptions-in-ntdll.md) | 程序自己抛的异常照真 Windows 带标志 0x80、叫「继续」处理函数：Wine 在程序这一侧就交完了，改的是借来的 ntdll.dll（`base/wine-patches/0002`，草稿）；先问了真 Windows 3 道。整卷对上 1214 / 1328 | 已采用 |
+| [0209](0209-ask-windows-about-child-processes.md) | 先问真 Windows 开子进程（第四十批，`CreateProcess/` 15 道，经公开的 CreateProcessW 开探针自己）：四台服务器、Windows 11 桌面机、k7 答得一样，旧答案一道没变；`compare.awk` 把这组单算一项；整卷 1398 / 1404（共 1459）、41 / 47 | 已采用 |
 | [0208](0208-where-a-cheap-call-spends-its-time.md) | 一次便宜调用的时间花在哪：进出底座约 27 纳秒（新加「编号不存在」的空调用），`NtQuerySystemTime` 自己约 46，大半在把 `SystemTime` 换成格数；改成直接读 `CLOCK_REALTIME`、u64 换算，73 → 55 纳秒（Wine 52）；`counter()`、进出的 27 纳秒、一字节一字节抄是下一步 | 已采用 |
 | [0207](0207-measure-the-exit-not-the-poll.md) | 量启动时间要等到程序真退出那一刻（Codex T-214、T-215）：多的 30 毫秒是 Python 3.9 限时等退出时分级睡；`tools/base-bench/timing.py` 改成线程里阻塞等，失败的那次不进中位数，辅助命令有时限；重量：底座 52、Wine 在跑 59、没在跑 1005 毫秒，`keainie run` 比直接 wine 多约 9～14 毫秒 | 已采用 |
 | [0206](0206-where-the-first-second-goes.md) | Wine 第一次打开的 1 秒花在哪（B112）：`keainie run` 在真 Wine 上几乎不多花（冷 1033 对 1023、热 78 对 81 毫秒）；约 870 毫秒在等 wineboot 和 services 挨个起开机服务；热着的后台进程约 97 MB；选了第 1 条：退出后留 30 秒，换运行时、改设置、删环境、退出 Keainie 时先停，开关 0 不留（下一个主线轮做） | 已采用 |

@@ -1,0 +1,175 @@
+/* SPDX-License-Identifier: MIT
+ * 开子进程的题（第四十批，ADR 0209）。经公开的 CreateProcessW 开探针自己，子进程把看到的东西放进退出码，
+ * 父进程只报状态码和「对不对得上」，不报路径、进程号、句柄号、耗时。
+ * 底座要靠 NtCreateUserProcess 答这些题；这里不推断真 Windows 内部走了哪些调用。
+ * 依据：文档「CreateProcessW function」「Process Creation Flags」「Changing Environment Variables」「GetExitCodeProcess function」
+ * 「WaitForSingleObject function」「GetProcessId」「GetThreadId」「GetProcessIdOfThread」「ResumeThread」「CompareObjectHandles」
+ * 「Inheritance (Handles)」。题的设计参照 Codex T-203 的题稿，代码自己写。
+ * 只放在 probe.c 里（single.c 那边的底座测试不开进程）。 */
+
+#define SPAWN_WAIT 15000
+
+/* 子进程这边（命令行第二段是 spawn）：照第三段做，结果放进退出码 */
+static int spawn_child(int argc, WCHAR **argv)
+{
+    const WCHAR *mode = argv[2], *line = GetCommandLineW(), *tail = L" spawn line \"two words\" \x96ea \"\"";
+    WCHAR value[64], here[MAX_PATH * 2];
+    int bits = 0; size_t n = wcslen(line), m = wcslen(tail);
+
+    if (!wcscmp(mode, L"return")) return 0x12345600;
+    if (!wcscmp(mode, L"id")) return (int)GetCurrentProcessId();
+    if (!wcscmp(mode, L"line")) { /* 参数原样到了没有：带空格的、中文的、空的；整条命令行的后半段一字不差 */
+        if (argc == 6 && !wcscmp(argv[3], L"two words")) bits |= 1;
+        if (argc == 6 && !wcscmp(argv[4], L"\x96ea")) bits |= 2;
+        if (argc == 6 && !argv[5][0]) bits |= 4;
+        if (n >= m && !wcscmp(line + n - m, tail)) bits |= 8;
+        return 0x2300 | bits;
+    }
+    if (!wcscmp(mode, L"app")) { /* 给了应用名时，命令行是不是原样的（第一段不换成应用名） */
+        if (!wcscmp(argv[0], L"alias")) bits |= 1;
+        if (!wcscmp(line, L"alias spawn app")) bits |= 2;
+        return 0x2400 | bits;
+    }
+    if (!wcscmp(mode, L"env") || !wcscmp(mode, L"inherit_env")) { /* 看得见哪几个变量 */
+        if (GetEnvironmentVariableW(L"KEAINIE_SPAWN", value, 64) && !wcscmp(value, L"\x96ea")) bits |= 1;
+        if (GetEnvironmentVariableW(L"KEAINIE_ONLY", value, 64) && !wcscmp(value, L"1")) bits |= 2;
+        if (GetEnvironmentVariableW(L"KEAINIE_PARENT", value, 64) && !wcscmp(value, L"1")) bits |= 4;
+        return (!wcscmp(mode, L"env") ? 0x2500 : 0x2600) | bits;
+    }
+    if (!wcscmp(mode, L"dir") && argc == 4) { /* 当前目录是不是父进程说的那个 */
+        GetCurrentDirectoryW(MAX_PATH * 2, here);
+        return 0x2700 | (!_wcsicmp(here, argv[3]) ? 1 : 0);
+    }
+    if (!wcscmp(mode, L"wait") && argc == 4) { /* 等父进程放行：等到了答 23456700，等不到或开不了答 3 */
+        HANDLE go = OpenEventW(SYNCHRONIZE, FALSE, argv[3]);
+        return go && WaitForSingleObject(go, 12000) == WAIT_OBJECT_0 ? 0x23456700 : 3;
+    }
+    if (!wcscmp(mode, L"inherit") && argc == 6) {
+        /* 父进程那两个号码在这里是不是同一个事件：第一个可继承，第二个不可。先看这两个号码在这里有没有东西，再自己开一个比：
+         * 反过来的话，自己开的那个可能正好拿到父进程那个号码，就分不出来了。1、2：两个号码各自是不是那个事件；4：第一个还带着可继承的标志 */
+        BOOL (WINAPI *same)(HANDLE, HANDLE) = (void *)GetProcAddress(GetModuleHandleW(L"kernelbase.dll"), "CompareObjectHandles");
+        /* 句柄的值只有低 32 位有用（文档「Interprocess Communication Between 32-bit and 64-bit Applications」） */
+        HANDLE a = (HANDLE)(ULONG_PTR)wcstoul(argv[3], NULL, 16), b = (HANDLE)(ULONG_PTR)wcstoul(argv[4], NULL, 16), own;
+        DWORD fa = 0, fb = 0; BOOL has_a = GetHandleInformation(a, &fa), has_b = GetHandleInformation(b, &fb);
+        own = OpenEventW(SYNCHRONIZE, FALSE, argv[5]);
+        if (!same || !own) return 0x29F0;
+        return 0x2900 | (has_a && same(a, own) ? 1 : 0) | (has_b && same(b, own) ? 2 : 0) | (has_a && fa & HANDLE_FLAG_INHERIT ? 4 : 0);
+    }
+    return 2;
+}
+
+/* 父进程这边：开探针自己。app 是 NULL 时命令行是「"探针路径" spawn <rest>」，否则命令行就是 rest。成了返回 1，两个句柄都在 pi 里 */
+static int spawn(const WCHAR *app, const WCHAR *rest, BOOL inherit, DWORD flags, void *env, const WCHAR *cwd, PROCESS_INFORMATION *pi)
+{
+    WCHAR exe[MAX_PATH], line[MAX_PATH * 6]; STARTUPINFOW si;
+
+    memset(&si, 0, sizeof(si)); si.cb = sizeof(si); memset(pi, 0, sizeof(*pi));
+    GetModuleFileNameW(NULL, exe, MAX_PATH);
+    if (app) swprintf(line, MAX_PATH * 6, L"%ls", rest);
+    else swprintf(line, MAX_PATH * 6, L"\"%ls\" spawn %ls", exe, rest);
+    return CreateProcessW(app, line, NULL, NULL, inherit, flags, env, cwd, &si, pi) != 0;
+}
+
+/* 等子进程退出，拿退出码，关两个句柄。等不到就结束它（自己开的），答 DEAD */
+static ULONG spawn_end(PROCESS_INFORMATION *pi)
+{
+    DWORD code = 0xDEAD;
+    if (WaitForSingleObject(pi->hProcess, SPAWN_WAIT) != WAIT_OBJECT_0) {
+        TerminateProcess(pi->hProcess, 0xDEAD); WaitForSingleObject(pi->hProcess, SPAWN_WAIT);
+    }
+    else GetExitCodeProcess(pi->hProcess, &code);
+    CloseHandle(pi->hThread); CloseHandle(pi->hProcess);
+    return code;
+}
+
+/* 开了就只答退出码；开不了答 created=0 和错误号，别的都不碰 */
+static void spawn_ask(const char *id, const WCHAR *rest, BOOL inherit, DWORD flags, void *env, const WCHAR *cwd)
+{
+    PROCESS_INFORMATION pi;
+    if (spawn(NULL, rest, inherit, flags, env, cwd, &pi)) SAY(id, "exit=%lx", (unsigned long)spawn_end(&pi));
+    else SAY(id, "created=0 error=%lu", (unsigned long)GetLastError());
+}
+
+static void q_spawn(void)
+{
+    PROCESS_INFORMATION pi; WCHAR rest[MAX_PATH * 4], name[64], exe[MAX_PATH], here[MAX_PATH * 2];
+    static WCHAR env[] = L"KEAINIE_SPAWN=\x96ea\0KEAINIE_ONLY=1\0";
+    HANDLE go, kept, other; SECURITY_ATTRIBUTES sa; DWORD code, w1, w2, w3, r; ULONG ended;
+
+    GetModuleFileNameW(NULL, exe, MAX_PATH);
+    if (spawn(NULL, L"return", FALSE, 0, NULL, NULL, &pi)) {
+        r = WaitForSingleObject(pi.hProcess, SPAWN_WAIT);
+        SAY("CreateProcess/return", "wait=%lx exit=%lx", (unsigned long)r, (unsigned long)spawn_end(&pi));
+    } else SAY("CreateProcess/return", "created=0 error=%lu", (unsigned long)GetLastError());
+    spawn_ask("CreateProcess/command_line", L"line \"two words\" \x96ea \"\"", FALSE, 0, NULL, NULL);
+    if (spawn(exe, L"alias spawn app", FALSE, 0, NULL, NULL, &pi)) SAY("CreateProcess/app_name", "exit=%lx", (unsigned long)spawn_end(&pi));
+    else SAY("CreateProcess/app_name", "created=0 error=%lu", (unsigned long)GetLastError());
+
+    /* 父进程自己有 KEAINIE_PARENT：给了环境块就只看得见块里的；不给就照父进程的 */
+    SetEnvironmentVariableW(L"KEAINIE_PARENT", L"1");
+    spawn_ask("CreateProcess/environment", L"env", FALSE, CREATE_UNICODE_ENVIRONMENT, env, NULL);
+    spawn_ask("CreateProcess/inherit_environment", L"inherit_env", FALSE, 0, NULL, NULL);
+    SetEnvironmentVariableW(L"KEAINIE_PARENT", NULL);
+
+    swprintf(rest, MAX_PATH * 4, L"dir \"%ls\"", dir);
+    spawn_ask("CreateProcess/directory", rest, FALSE, 0, NULL, dir);
+    GetCurrentDirectoryW(MAX_PATH * 2, here);
+    swprintf(rest, MAX_PATH * 4, L"dir \"%ls\"", here);
+    spawn_ask("CreateProcess/default_directory", rest, FALSE, 0, NULL, NULL);
+    spawn_ask("CreateProcess/bad_directory", L"return", FALSE, 0, NULL, exe); /* 当前目录给的是个文件 */
+    swprintf(rest, MAX_PATH * 4, L"%ls\\keainie-missing.exe", dir);
+    if (spawn(rest, L"keainie-missing spawn return", FALSE, 0, NULL, NULL, &pi)) SAY("CreateProcess/missing_exe", "exit=%lx", (unsigned long)spawn_end(&pi));
+    else SAY("CreateProcess/missing_exe", "created=0 error=%lu", (unsigned long)GetLastError());
+
+    /* 几个号码对不对得上：进程号、线程号、线程属于哪个进程、子进程自己说的进程号；进程号是不是 4 的倍数 */
+    if (spawn(NULL, L"id", FALSE, 0, NULL, NULL, &pi)) {
+        int process = GetProcessId(pi.hProcess) == pi.dwProcessId, thread = GetThreadId(pi.hThread) == pi.dwThreadId;
+        int owner = GetProcessIdOfThread(pi.hThread) == pi.dwProcessId, four = pi.dwProcessId && pi.dwProcessId % 4 == 0;
+        DWORD id = pi.dwProcessId;
+        ended = spawn_end(&pi);
+        SAY("CreateProcess/ids", "process=%d thread=%d owner=%d child=%d four=%d", process, thread, owner, ended == id, four);
+    } else SAY("CreateProcess/ids", "created=0 error=%lu", (unsigned long)GetLastError());
+
+    /* 放行以前：还在跑（退出码 103），等进程、等主线程都超时（102）；放行以后：等到（0）、完整的退出码，再等一次还是 0，主线程也一样 */
+    swprintf(name, 64, L"Local\\KeainieAnswersSpawn-%lu", (unsigned long)GetCurrentProcessId());
+    go = CreateEventW(NULL, TRUE, FALSE, name);
+    swprintf(rest, MAX_PATH * 4, L"wait %ls", name);
+    if (go && spawn(NULL, rest, FALSE, 0, NULL, NULL, &pi)) {
+        code = 0; GetExitCodeProcess(pi.hProcess, &code);
+        w1 = WaitForSingleObject(pi.hProcess, 0); w2 = WaitForSingleObject(pi.hThread, 0);
+        SAY("CreateProcess/still_active", "exit=%lx process=%lx thread=%lx", (unsigned long)code, (unsigned long)w1, (unsigned long)w2);
+        SetEvent(go);
+        w1 = WaitForSingleObject(pi.hProcess, SPAWN_WAIT); code = 0; GetExitCodeProcess(pi.hProcess, &code);
+        w2 = WaitForSingleObject(pi.hProcess, 0); w3 = WaitForSingleObject(pi.hThread, SPAWN_WAIT);
+        { DWORD thread_code = 0; GetExitCodeThread(pi.hThread, &thread_code);
+          SAY("CreateProcess/after_exit", "wait=%lx exit=%lx again=%lx thread_wait=%lx thread_exit=%lx", (unsigned long)w1, (unsigned long)code,
+              (unsigned long)w2, (unsigned long)w3, (unsigned long)thread_code); }
+        spawn_end(&pi);
+    } else {
+        SAY("CreateProcess/still_active", "created=0 error=%lu", (unsigned long)GetLastError());
+        SAY("CreateProcess/after_exit", "created=0");
+    }
+    if (go) CloseHandle(go);
+
+    /* 先挂着开：还在跑、等不到；ResumeThread 答原来挂了几次，然后正常跑完 */
+    if (spawn(NULL, L"return", FALSE, CREATE_SUSPENDED, NULL, NULL, &pi)) {
+        code = 0; GetExitCodeProcess(pi.hProcess, &code); w1 = WaitForSingleObject(pi.hProcess, 0);
+        r = ResumeThread(pi.hThread);
+        w2 = WaitForSingleObject(pi.hProcess, SPAWN_WAIT);
+        SAY("CreateProcess/suspended", "before=%lx wait=%lx resume=%lx after=%lx exit=%lx", (unsigned long)code, (unsigned long)w1,
+            (unsigned long)r, (unsigned long)w2, (unsigned long)spawn_end(&pi));
+    } else SAY("CreateProcess/suspended", "created=0 error=%lu", (unsigned long)GetLastError());
+
+    /* 继承：同一个命名事件两个句柄，一个可继承、一个不可；继承总开关开、关各问一次 */
+    swprintf(name, 64, L"Local\\KeainieAnswersInherit-%lu", (unsigned long)GetCurrentProcessId());
+    sa.nLength = sizeof(sa); sa.lpSecurityDescriptor = NULL; sa.bInheritHandle = TRUE;
+    kept = CreateEventW(&sa, TRUE, FALSE, name); other = NULL;
+    if (kept) DuplicateHandle(GetCurrentProcess(), kept, GetCurrentProcess(), &other, 0, FALSE, DUPLICATE_SAME_ACCESS);
+    if (kept && other) {
+        swprintf(rest, MAX_PATH * 4, L"inherit %lx %lx %ls", (unsigned long)(ULONG_PTR)kept, (unsigned long)(ULONG_PTR)other, name);
+        spawn_ask("CreateProcess/inherit_on", rest, TRUE, 0, NULL, NULL);
+        spawn_ask("CreateProcess/inherit_off", rest, FALSE, 0, NULL, NULL);
+    } else { SAY("CreateProcess/inherit_on", "no_event"); SAY("CreateProcess/inherit_off", "no_event"); }
+    if (other) CloseHandle(other);
+    if (kept) CloseHandle(kept);
+}

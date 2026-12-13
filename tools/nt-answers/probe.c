@@ -621,6 +621,7 @@ static ULONG_PTR exe_entry(void)
 }
 static ULONG thread_exit_code(HANDLE thread) { DWORD code = 0; WaitForSingleObject(thread, 5000); GetExitCodeThread(thread, &code); return code; }
 #include "q_terminate.h"
+#include "q_spawn.h"
 #include "q_thread.h"
 #include "q_dup.h"
 #include "q_pipe.h"
@@ -730,7 +731,7 @@ static int single(const WCHAR *dll)
 
 int main(void)
 {
-    HMODULE nt = GetModuleHandleW(L"ntdll.dll"); WCHAR tmp[MAX_PATH], *dll = NULL; int missing = 0;
+    HMODULE nt = GetModuleHandleW(L"ntdll.dll"); WCHAR tmp[MAX_PATH], *dll = NULL, *only = NULL; int missing = 0;
 #define GET(f) do { p##f = (void *)GetProcAddress(nt, #f); if (!p##f) { fprintf(stderr, "没有 %s\n", #f); missing = 1; } } while (0)
     GET(NtClose); GET(NtAllocateVirtualMemory); GET(NtFreeVirtualMemory); GET(NtProtectVirtualMemory); GET(NtQueryVirtualMemory);
     GET(NtCreateSection); GET(NtMapViewOfSection); GET(NtUnmapViewOfSection); GET(NtCreateFile); GET(NtOpenFile); GET(NtWriteFile);
@@ -740,7 +741,9 @@ int main(void)
     GET(NtTerminateProcess); GET(NtFsControlFile);
     if (missing) return 2;
     { int argc = 0; WCHAR **argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+      if (argv && argc >= 3 && !wcscmp(argv[1], L"spawn")) return spawn_child(argc, argv);
       if (argv && argc == 3 && !wcscmp(argv[1], L"child")) return child(_wtoi(argv[2]));
+      if (argv && argc == 3 && !wcscmp(argv[1], L"only")) only = argv[2];
       if (argv && argc == 2 && !wcscmp(argv[1], L"crash")) return crash();
 #ifndef _MSC_VER
       if (argv && argc == 2 && !wcscmp(argv[1], L"machine")) { setvbuf(stdout, NULL, _IONBF, 0); return machine(); }
@@ -752,8 +755,16 @@ int main(void)
     swprintf(dir, MAX_PATH * 2, L"%lskeainie-answers-%lu", tmp, GetCurrentProcessId());
     if (!CreateDirectoryW(dir, NULL)) { fprintf(stderr, "建不了临时文件夹\n"); return 2; }
     if (dll) { missing = single(dll); delete_images(); DeleteFileW(test_file()); RemoveDirectoryW(dir); return missing; }
+    /* 只问一组（本机先试、对底座单问）：现在只有开子进程这一组 */
+    if (only) {
+        if (!wcscmp(only, L"CreateProcess")) q_spawn();
+        RemoveDirectoryW(dir);
+        if (wcscmp(only, L"CreateProcess")) { fprintf(stderr, "没有这一组\n"); return 2; }
+        printf("END\tok\n");
+        return 0;
+    }
     q_close(); q_memory(); q_sections(); q_images(); q_image(); q_image_copy(); q_start_memory(); q_guard(); q_file(); q_write(); q_read(); q_pipe(); q_position_query(); q_position_set(); q_wait(); q_delay(); q_object_query(); q_object_set(); q_link(); q_registry(); q_info();
-    q_directory(); q_open_section(); q_event(); q_open_key_ex(); q_thread(); q_dup(); q_terminate(); q_fsctl(); q_exception();
+    q_directory(); q_open_section(); q_event(); q_open_key_ex(); q_thread(); q_dup(); q_terminate(); q_spawn(); q_fsctl(); q_exception();
     delete_images(); DeleteFileW(test_file());
     RemoveDirectoryW(dir);
     printf("END\tok\n");

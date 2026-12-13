@@ -48,7 +48,7 @@
 
 | 谁 | 单题 | 整卷 | 整卷里对的题：只换底座 | 整卷里对的题：再加改答案的 Wine 补丁 |
 |---|---|---|---|---|
-| 自己的底座 | **35 / 41**（x86_64、经钉死的 k6 ntdll.dll 的入口全对，2026-12-13：`NtClose`、`NtWriteFile`、`NtTerminateProcess`、`NtAllocateVirtualMemory`、`NtFreeVirtualMemory`、`NtProtectVirtualMemory`、`NtQueryVirtualMemory`、`NtCreateSection`、`NtMapViewOfSection`、`NtUnmapViewOfSection`、`NtQuerySection`、`NtOpenDirectoryObject`、`NtOpenSection`、`NtQueryInformationProcess`、`NtQuerySystemInformation`、`NtQuerySystemTime`、`NtQueryInformationThread`、`NtQueryInformationToken`、`NtQueryVolumeInformationFile`、`NtQueryAttributesFile`、`NtOpenFile`、`NtCreateFile`、`NtCreateEvent`、`NtDuplicateObject`、`NtReadFile`、`NtCreateNamedPipeFile`、`NtQueryInformationFile`、`NtSetInformationFile`、`NtWaitForSingleObject`、`NtFsControlFile`、`NtDelayExecution`、`NtQueryObject`、`NtSetInformationObject`、`NtOpenSymbolicLinkObject`、`NtOpenProcessToken`（ADR 0195）；还差注册表 5 种） | **41 / 46**（2026-12-13，ADR 0204：看时间 `NtQueryPerformanceCounter` 全对；ADR 0200 列举子键、列举值、查键全对时 40 / 45；ADR 0199 查系统全对时 37 / 42；ADR 0198 注册表 5 种调用全对时 36 / 42；ADR 0196 查进程全对时 31 / 42；ADR 0195 查令牌、打开令牌全对时 30 / 42；ADR 0194 查线程全对时 28 / 41；ADR 0191 第一次跑完全卷时 27，以前跑不完记 0。两种 ntdll.dll 一样） | **1397 / 1444**（ntdll.dll 只带 `0001`，ADR 0204；ADR 0200 时 1382 / 1429） | **1403 / 1444**（再加 `0002`，ADR 0204；ADR 0200 时 1388 / 1429） |
+| 自己的底座 | **35 / 41**（x86_64、经钉死的 k6 ntdll.dll 的入口全对，2026-12-13：`NtClose`、`NtWriteFile`、`NtTerminateProcess`、`NtAllocateVirtualMemory`、`NtFreeVirtualMemory`、`NtProtectVirtualMemory`、`NtQueryVirtualMemory`、`NtCreateSection`、`NtMapViewOfSection`、`NtUnmapViewOfSection`、`NtQuerySection`、`NtOpenDirectoryObject`、`NtOpenSection`、`NtQueryInformationProcess`、`NtQuerySystemInformation`、`NtQuerySystemTime`、`NtQueryInformationThread`、`NtQueryInformationToken`、`NtQueryVolumeInformationFile`、`NtQueryAttributesFile`、`NtOpenFile`、`NtCreateFile`、`NtCreateEvent`、`NtDuplicateObject`、`NtReadFile`、`NtCreateNamedPipeFile`、`NtQueryInformationFile`、`NtSetInformationFile`、`NtWaitForSingleObject`、`NtFsControlFile`、`NtDelayExecution`、`NtQueryObject`、`NtSetInformationObject`、`NtOpenSymbolicLinkObject`、`NtOpenProcessToken`（ADR 0195）；还差注册表 5 种） | **41 / 47**（2026-12-13，ADR 0209：第四十批多了开子进程一组 `CreateProcess`，还没全对；ADR 0204 看时间 `NtQueryPerformanceCounter` 全对时 41 / 46；ADR 0200 列举子键、列举值、查键全对时 40 / 45；ADR 0199 查系统全对时 37 / 42；ADR 0198 注册表 5 种调用全对时 36 / 42；ADR 0196 查进程全对时 31 / 42；ADR 0195 查令牌、打开令牌全对时 30 / 42；ADR 0194 查线程全对时 28 / 41；ADR 0191 第一次跑完全卷时 27，以前跑不完记 0。两种 ntdll.dll 一样） | **1398 / 1459**（ntdll.dll 只带 `0001`，ADR 0209；ADR 0204 时 1397 / 1444） | **1404 / 1459**（再加 `0002`，ADR 0209；ADR 0204 时 1403 / 1444） |
 | k6（参照，只答过前四批） | — | 13 / 21 | 119 / 144 | — |
 
 - **性能**（[ADR 0203](adr/0203-base-performance-column.md)、[0204](adr/0204-performance-counter.md)、[0205](adr/0205-read-the-clock-only-when-needed.md)，2026-12-13 15:01，
@@ -217,13 +217,17 @@
   - 新一组第 1 轮：先修量法（ADR 0207，Codex T-214、T-215）：多的 30 毫秒是 Python 等退出时多睡，改成阻塞等；失败的那次不进中位数。
   - 新一组第 2 轮：一次便宜调用的时间花在哪（ADR 0208）：进出底座约 27 纳秒，`NtQuerySystemTime` 自己约 46，大半在把 `SystemTime` 换成格数；
     改成直接读 `CLOCK_REALTIME`、u64 换算，73 → 55 纳秒（Wine 52）。整卷照旧 1397 / 1403、41 / 46。
-  - **再下一组底座先做**，前后用 `python3 -I tools/base-bench/compare.py <改以前> <改以后> <rt-0012 的 ntdll.dll> 7 <结果文件夹>` 比，变慢就退回：
-    1. **`counter()` 比系统时间的钟贵**（`CLOCK_MONOTONIC_RAW` 29.6 对 `CLOCK_REALTIME` 21.8 纳秒，ADR 0208「没做的」）：
-       先查 Rosetta 里同样单调、睡着也走的钟怎么读最便宜，再改 `counter()`；`NtQueryPerformanceCounter` 底座 65、Wine 65。
-       量一小段：`cargo test --release --target x86_64-apple-darwin -p base-host --lib per_call_pieces -- --ignored --nocapture`；
-    2. 进出底座的 27 纳秒拆开量（换栈、gs 三格、`catch_unwind`、查表、两个线程局部变量），Codex T-217 审同一段代码，两边对照；
-       写程序内存是一个字节一个字节抄的，大的缓冲区（`NtReadFile`）先量再说（改了会动「写到一半碰到不能写的页」的答案）；
-  - 第四十批要出的题：`image_other_bits` 拆成 busy、free 两道（Codex T-216 题稿，C-024 收下）；计数器跨页、一半能写（Codex T-218 写题稿）；
+  - 新一组第 3 轮：第四十批，先问真 Windows 开子进程（ADR 0209，`CreateProcess/` 15 道，四台服务器、顾问的 Windows 11 桌面机、k7 答得一样）。
+    整卷 1398 / 1404（共 1459）、按调用 41 / 47：底座开不了进程，这组只对了 `bad_directory`（Wine 的 kernelbase 先查目录）。
+    `probe.exe only CreateProcess` 只问这一组。这一组底座 3 轮做完了，**下一轮是主线**（B112 退出后留 30 秒，ADR 0206「后来」）。
+  - **性能什么时候做**（ADR 0208「后来」）：某一层比 Wine 慢，或者占到帧时间 1% 以上才做。便宜的调用已经和 Wine 打平。
+    `counter()` 比系统时间的钟贵 8 纳秒，不单开一轮，顺手时最多一刻钟比 `mach_absolute_time`、`clock_gettime_nsec_np(CLOCK_UPTIME_RAW)`；
+    量一小段：`cargo test --release --target x86_64-apple-darwin -p base-host --lib per_call_pieces -- --ignored --nocapture`；
+    改了要用 `python3 -I tools/base-bench/compare.py <改以前> <改以后> <rt-0012 的 ntdll.dll> 7 <结果文件夹>` 比，变慢就退回。
+  - **再下一组底座第 1 轮：底座开子进程**（ADR 0209 的 15 道当门禁，结束进程那 15 道也靠它）。先定路子写 ADR：
+    Codex T-203 建议每个子进程另开一个 `keainie-base`、父子之间私有通道、先不建常驻服务、退出码整 32 位交回（桥上 `研究成果/Codex/成品/T-203/INDEX.md`「两条路线」）。
+    最小一步是 `CreateProcess/return`：开、等、读退出码；先单问 `probe.exe only CreateProcess`；
+  - 第四十一批要出的题：`image_other_bits` 拆成 busy、free 两道（Codex T-216 题稿）；计数器跨页、一半能写（Codex T-218 写题稿）；
     `QueryPerformanceCounter` 和 `NtQueryPerformanceCounter` 是不是同一个钟（Codex T-213 的 `inside_win32`）；
   - `QueryPerformanceCounter` 不过桥：借来的 ntdll 自己决定要不要往下调，先读 Wine 的接口（对接），共享数据页的格子只当对接或线索（ADR 0201）；
     跑法：`python3 -I tools/base-bench/run.py <keainie-base> <rt-0012 的 ntdll.dll> <k7 的 bin> ~/.keainie/envs/k7probe/prefix 7 <结果文件夹>`；

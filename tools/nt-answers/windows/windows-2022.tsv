@@ -1395,6 +1395,21 @@ NtTerminateProcess/self_by_real_handle	exit=78
 NtTerminateProcess/null_alone	exit=100
 NtTerminateProcess/null_twice	exit=55
 NtTerminateProcess/null_ends_other_threads	exit=155
+CreateProcess/return	wait=0 exit=12345600
+CreateProcess/command_line	exit=230f
+CreateProcess/app_name	exit=2403
+CreateProcess/environment	exit=2503
+CreateProcess/inherit_environment	exit=2604
+CreateProcess/directory	exit=2701
+CreateProcess/default_directory	exit=2701
+CreateProcess/bad_directory	created=0 error=267
+CreateProcess/missing_exe	created=0 error=2
+CreateProcess/ids	process=1 thread=1 owner=1 child=1 four=1
+CreateProcess/still_active	exit=103 process=102 thread=102
+CreateProcess/after_exit	wait=0 exit=23456700 again=0 thread_wait=0 thread_exit=23456700
+CreateProcess/suspended	before=103 wait=102 resume=1 after=0 exit=12345600
+CreateProcess/inherit_on	exit=2905
+CreateProcess/inherit_off	exit=2900
 NtFsControlFile/pipe_peek_empty	00000000 iosb=written info=10 state=3 available=0 messages=0 length=0 data=
 NtFsControlFile/pipe_peek	00000000 iosb=written info=13 state=3 available=3 messages=0 length=0 data=abc
 NtFsControlFile/pipe_peek_one_byte	00000000 iosb=written info=11 state=3 available=3 messages=0 length=0 data=a
