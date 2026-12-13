@@ -286,3 +286,4 @@
 | 2026-12-13 | 定下新底座和 Wine 的关系：不是抄 Wine，Wine 的代码只用来和借来的那几个 Wine 文件接上；Windows 该怎么做只看文档和真 Windows 的答案，底座里面按快和简单自己设计；下一组底座先量速度，和现在的 Keainie Wine 比 | [ADR 0201](docs/adr/0201-wine-source-only-for-the-interface.md) |
 | 2026-12-13 | 写下这个项目的「第一性」：目的是一个人只有一台 Mac 也能和朋友玩同一个 Windows 游戏；唯一的标准是真 Windows 怎么回答；中间每多一层都要用测量数据说明为什么不能少；以后每个决定都要能从这三条推出来 | [ADR 0202](docs/adr/0202-first-principles.md) |
 | 2026-12-13 | 中文输入法的候选窗口补丁第二版在 Wine 里测了：大多数程序里候选窗口已经准确地跟着光标（和 Mac 自己的程序一样）；浏览器、游戏聊天框那一种，第一次打字时还停在窗口左下角，接着查，还不放进运行时 | [ADR 0134](docs/adr/0134-ime-position-before-each-key.md) |
+| 2026-12-13 | 第一次量了新底座的速度，和现在的 Keainie Wine 比：读注册表、复制句柄这类要问 Wine 后台进程的，新底座快 18～134 倍；程序启动到退出 53 毫秒（Wine 第一次打开要 4.6 秒）；但看时间这类最便宜的调用，新底座还慢 10～43%，下一轮先修 | [ADR 0203](docs/adr/0203-base-performance-column.md) |

@@ -1,0 +1,109 @@
+/* SPDX-License-Identifier: MIT
+ * base-bench：每种系统调用一次多少纳秒，同一个程序经新底座、经 Keainie Wine 各跑一遍来比（ADR 0203）。
+ *
+ * 用法：bench.exe          每种调用各量一遍，一行一种：「名字<Tab>纳秒<Tab>次数」，量不了的写「名字<Tab>-<Tab>状态」
+ *       bench.exe start    什么都不做就退出，量冷启动到 main（外面计时）
+ *
+ * 计时用 NtQuerySystemTime（100 纳秒一格）：每种调用一批 1000 次，一直做到至少 0.3 秒，误差不到千分之一。
+ * 先空跑一批热身。只用 ntdll 的入口（按名字找），量的是从 ntdll 往下的那一截，和程序自己的代码无关。
+ * 选哪几种：每帧最常用的（看时间、睡 0、等一个已经好了的事件、触发事件），和 Wine 里贵的（读注册表值、复制再关句柄），
+ * 见 docs/research/nt-traffic.md。
+ */
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <stdio.h>
+#include <string.h>
+
+typedef LONG NTS;
+typedef struct { USHORT Length, MaximumLength; WCHAR *Buffer; } USTR;
+
+static NTS (WINAPI *pNtQuerySystemTime)(LARGE_INTEGER *);
+static NTS (WINAPI *pNtQueryPerformanceCounter)(LARGE_INTEGER *, LARGE_INTEGER *);
+static NTS (WINAPI *pNtDelayExecution)(BOOLEAN, LARGE_INTEGER *);
+static NTS (WINAPI *pNtWaitForSingleObject)(HANDLE, BOOLEAN, LARGE_INTEGER *);
+static NTS (WINAPI *pNtSetEvent)(HANDLE, LONG *);
+static NTS (WINAPI *pNtCreateEvent)(HANDLE *, ACCESS_MASK, void *, int, BOOLEAN);
+static NTS (WINAPI *pNtClose)(HANDLE);
+static NTS (WINAPI *pNtDuplicateObject)(HANDLE, HANDLE, HANDLE, HANDLE *, ACCESS_MASK, ULONG, ULONG);
+static NTS (WINAPI *pNtQueryValueKey)(HANDLE, USTR *, int, void *, ULONG, ULONG *);
+
+static HANDLE event, key;
+static USTR value_name;
+static NTS last;
+
+static void query_system_time(void) { LARGE_INTEGER t; last = pNtQuerySystemTime(&t); }
+static void query_performance_counter(void) { LARGE_INTEGER t; last = pNtQueryPerformanceCounter(&t, NULL); }
+static void delay_zero(void) { LARGE_INTEGER zero; zero.QuadPart = 0; last = pNtDelayExecution(FALSE, &zero); }
+static void wait_signaled(void) { last = pNtWaitForSingleObject(event, FALSE, NULL); }
+static void set_event(void) { last = pNtSetEvent(event, NULL); }
+static void query_value(void)
+{
+    BYTE buf[64]; ULONG need;
+    last = pNtQueryValueKey(key, &value_name, 2 /* KeyValuePartialInformation */, buf, sizeof(buf), &need);
+}
+static void duplicate_close(void)
+{
+    HANDLE copy = NULL;
+    last = pNtDuplicateObject(GetCurrentProcess(), event, GetCurrentProcess(), &copy, 0, 0, DUPLICATE_SAME_ACCESS);
+    if (!last) last = pNtClose(copy);
+}
+
+static LONGLONG now(void) { LARGE_INTEGER t; pNtQuerySystemTime(&t); return t.QuadPart; }
+
+static void measure(const char *name, void (*one)(void))
+{
+    LONGLONG start, end;
+    long n = 0, i;
+    if (!one) { printf("%s\t-\t找不到入口\n", name); return; }
+    one();
+    if (last < 0) { printf("%s\t-\t%08lX\n", name, (unsigned long)last); return; }
+    for (i = 0; i < 1000; i++) one(); /* 热身 */
+    start = now();
+    do
+    {
+        for (i = 0; i < 1000; i++) one();
+        n += 1000;
+        end = now();
+    } while (end - start < 3000000 && n < 100000000);
+    if (last < 0) { printf("%s\t-\t%08lX\n", name, (unsigned long)last); return; }
+    printf("%s\t%.1f\t%ld\n", name, (double)(end - start) * 100.0 / (double)n, n);
+    fflush(stdout);
+}
+
+int main(int argc, char **argv)
+{
+    HMODULE nt = GetModuleHandleA("ntdll.dll");
+    DWORD dword = 0x12345678;
+    static WCHAR name[] = L"v";
+
+    if (argc > 1 && !strcmp(argv[1], "start")) return 0;
+
+#define GET(f) p##f = (void *)GetProcAddress(nt, #f)
+    GET(NtQuerySystemTime); GET(NtQueryPerformanceCounter); GET(NtDelayExecution); GET(NtWaitForSingleObject);
+    GET(NtSetEvent); GET(NtCreateEvent); GET(NtClose); GET(NtDuplicateObject); GET(NtQueryValueKey);
+    if (!pNtQuerySystemTime || !pNtCreateEvent) { printf("ntdll 里找不到计时或建事件的入口\n"); return 1; }
+
+    /* 手动重置、一开始就有信号：等它马上返回 */
+    if (pNtCreateEvent(&event, EVENT_ALL_ACCESS, NULL, 0 /* NotificationEvent */, TRUE)) { printf("建不了事件\n"); return 1; }
+    /* 易失的键，不留在注册表里 */
+    if (RegCreateKeyExW(HKEY_CURRENT_USER, L"Software\\KeainieBench", 0, NULL, REG_OPTION_VOLATILE, KEY_ALL_ACCESS, NULL,
+                        (HKEY *)&key, NULL)
+        || RegSetValueExW((HKEY)key, name, 0, REG_DWORD, (const BYTE *)&dword, sizeof(dword)))
+        key = NULL;
+    value_name.Buffer = name;
+    value_name.Length = value_name.MaximumLength = (USHORT)(wcslen(name) * sizeof(WCHAR));
+
+    measure("NtQuerySystemTime", query_system_time);
+    measure("NtQueryPerformanceCounter", pNtQueryPerformanceCounter ? query_performance_counter : NULL);
+    measure("NtDelayExecution_zero", pNtDelayExecution ? delay_zero : NULL);
+    measure("NtWaitForSingleObject_signaled", pNtWaitForSingleObject ? wait_signaled : NULL);
+    measure("NtSetEvent", pNtSetEvent ? set_event : NULL);
+    if (key) measure("NtQueryValueKey", pNtQueryValueKey ? query_value : NULL);
+    else printf("NtQueryValueKey\t-\t建不了键\n");
+    measure("NtDuplicateObject_NtClose", pNtDuplicateObject && pNtClose ? duplicate_close : NULL);
+
+    if (key) { RegDeleteKeyW(HKEY_CURRENT_USER, L"Software\\KeainieBench"); RegCloseKey((HKEY)key); }
+    pNtClose(event);
+    printf("END\tok\n");
+    return 0;
+}
