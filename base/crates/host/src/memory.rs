@@ -254,17 +254,27 @@ extern "C" fn on_fault(signal: c_int, info: *mut libc::siginfo_t, context: *mut 
             *at = failed;
             return;
         }
-        // 程序的代码碰了别处的保护页：把 STATUS_GUARD_PAGE_VIOLATION 交给程序，两个参数是读 0、写 1、执行 8 和碰的地址
-        // （文档「Creating Guard Pages」、答案 guard_touch_*；错误码的第 1 位是写、第 4 位是取指令，Intel 手册卷 3「Page-Fault Exception」）
+        // 程序的代码碰了别处的保护页，或者读写了坏地址、跳进了不能执行的页：把异常交给程序，两个参数是读 0、写 1、执行 8
+        // 和碰的地址（文档「Creating Guard Pages」「EXCEPTION_RECORD」，答案 guard_touch_*、exception/read_reserved、
+        // write_readonly、call_no_execute；错误码的第 1 位是写、第 4 位是取指令，Intel 手册卷 3「Page-Fault Exception」）。
+        // 是不是程序的代码、交不交得了，`deliver_exception` 自己看（ADR 0175、0189）
         #[cfg(target_arch = "x86_64")]
-        if help == Help::Guard {
+        {
             let kind = (machine.__es.__err >> 1) as u64 & 9;
-            if crate::thread::deliver_exception(machine, base_nt::Status::GUARD_PAGE_VIOLATION, &[kind, address]) {
+            let code = match help {
+                Help::Guard => base_nt::Status::GUARD_PAGE_VIOLATION,
+                _ => base_nt::Status::ACCESS_VIOLATION,
+            };
+            if crate::thread::deliver_exception(machine, code, &[kind, address]) {
+                // 访问违例多半是程序的毛病，查崩溃时要知道最早错在哪（ADR 0162）；有的程序靠它干活，所以只在详细模式里说
+                if help != Help::Guard && crate::verbose_if_known() {
+                    say_where(pc, address, write, "交给程序");
+                }
                 return;
             }
         }
         // 不是这里的：交给先来的。没有先来的就恢复默认，返回后同一句再错一次，照常崩溃
-        say_where(pc, address, write);
+        say_where(pc, address, write, "底座处理不了");
         let which = usize::from(signal == libc::SIGBUS);
         match BEFORE.get().map(|b| b[which]) {
             Some(b) if b.sa_sigaction != libc::SIG_DFL && b.sa_sigaction != libc::SIG_IGN => {
@@ -284,9 +294,9 @@ extern "C" fn on_fault(signal: c_int, info: *mut libc::siginfo_t, context: *mut 
     }
 }
 
-/// 底座处理不了的坏地址：先在终端说一句在哪条指令、碰了哪个地址，不用调试器也知道崩在哪。
+/// 底座处理不了的坏地址（`then` 说接下来怎样）：先在终端说一句在哪条指令、碰了哪个地址，不用调试器也知道崩在哪。
 /// 交给先来的处理程序以后多半就崩了（Rust 自己的那个只认它的栈溢出）。在信号里，所以不申请内存，直接 `write` 到 2 号。
-fn say_where(at: u64, address: u64, write: bool) {
+fn say_where(at: u64, address: u64, write: bool, then: &str) {
     struct Line {
         bytes: [u8; 160],
         len: usize,
@@ -301,11 +311,8 @@ fn say_where(at: u64, address: u64, write: bool) {
     }
     let mut line = Line { bytes: [0; 160], len: 0 };
     let what = if write { "写" } else { "读或执行" };
-    if std::fmt::Write::write_fmt(
-        &mut line,
-        format_args!("底座：程序在 {at:#x} {what} {address:#x} 时出错，底座处理不了\n"),
-    )
-    .is_ok()
+    if std::fmt::Write::write_fmt(&mut line, format_args!("底座：程序在 {at:#x} {what} {address:#x} 时出错，{then}\n"))
+        .is_ok()
     {
         // 安全：写自己栈上的一段；终端关了就算了
         unsafe { libc::write(2, line.bytes.as_ptr().cast(), line.len) };

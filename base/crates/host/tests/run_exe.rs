@@ -224,15 +224,14 @@ int main(void)
 }
 "#;
 
-#[test]
-#[ignore = "要带了 base/wine-patches 里两处改动的 ntdll.dll，KEAINIE_BASE_PATCHED_NTDLL 指着它（ADR 0167）"]
-fn through_a_patched_ntdll_the_program_gets_its_guard_page_exceptions() {
+/// 经带改动的 ntdll.dll 自己的启动流程跑一个 exe（ADR 0167），最多 30 秒。没给 KEAINIE_BASE_PATCHED_NTDLL 就跳过，返回 None。
+fn through_patched_ntdll(name: &str, source: &str) -> Option<(Option<i32>, String, String)> {
     let Some(ntdll) = std::env::var_os("KEAINIE_BASE_PATCHED_NTDLL") else {
         eprintln!("跳过：没给 KEAINIE_BASE_PATCHED_NTDLL");
-        return;
+        return None;
     };
     let mut command = Command::new(env!("CARGO_BIN_EXE_keainie-base"));
-    command.arg("--ntdll-start").arg(ntdll).arg(exe("guard-touch", GUARD_TOUCH, &[]));
+    command.arg("--ntdll-start").arg(ntdll).arg(exe(name, source, &[]));
     command.stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped());
     let mut child = command.spawn().unwrap();
     let started = std::time::Instant::now();
@@ -243,9 +242,66 @@ fn through_a_patched_ntdll_the_program_gets_its_guard_page_exceptions() {
         }
         std::thread::sleep(std::time::Duration::from_millis(50));
     }
-    let (code, out, err) = seen(child.wait_with_output().unwrap());
+    Some(seen(child.wait_with_output().unwrap()))
+}
+
+#[test]
+#[ignore = "要带了 base/wine-patches 里两处改动的 ntdll.dll，KEAINIE_BASE_PATCHED_NTDLL 指着它（ADR 0167）"]
+fn through_a_patched_ntdll_the_program_gets_its_guard_page_exceptions() {
+    let Some((code, out, err)) = through_patched_ntdll("guard-touch", GUARD_TOUCH) else { return };
     let want = "read hits=1 params=2 kind=0 at_ok=1 now=4 again=0 value=0\r\n\
                 write hits=1 params=2 kind=1 at_ok=1 now=4 again=0 value=15\r\n\
                 deep hits=1 kind=1 moved=1 value=7\r\n";
+    assert_eq!((code, out.as_str()), (Some(0), want), "{err}");
+}
+
+/// 程序自己读写坏地址、跳进不能执行的页（ADR 0189）：收到 STATUS_ACCESS_VIOLATION，两个参数是读 0、写 1、执行 8 和碰的地址，
+/// 执行时出错的地址就是那一页（文档「EXCEPTION_RECORD」，真 Windows 的答案 `exception/read_reserved`、`write_readonly`、
+/// `call_no_execute`）。处理函数把那页改成能用的、说接着执行，出错的那一句再执行一次就成了。
+const ACCESS_VIOLATION: &str = r#"
+#include <windows.h>
+#include <stdio.h>
+/* 都要 volatile：不然编译器可以把 reset 里的写挪到出错的那一句后面，处理函数看到的还是旧的 */
+static volatile LONG hits; static volatile DWORD code, params, fix; static volatile ULONG_PTR kind, at; static void *volatile pc;
+static LONG CALLBACK on_fault(EXCEPTION_POINTERS *e)
+{
+    EXCEPTION_RECORD *r = e->ExceptionRecord; MEMORY_BASIC_INFORMATION m; DWORD old; void *page;
+    if (r->ExceptionCode != 0xC0000005 || hits) return EXCEPTION_CONTINUE_SEARCH; /* 改了还错就不管了，免得一直转 */
+    hits++; code = r->ExceptionCode; params = r->NumberParameters; pc = r->ExceptionAddress;
+    kind = r->ExceptionInformation[0]; at = r->ExceptionInformation[1];
+    page = (void *)(at & ~(ULONG_PTR)0xfff);
+    if (VirtualQuery(page, &m, sizeof(m)) && m.State == MEM_RESERVE) VirtualAlloc(page, 0x1000, MEM_COMMIT, fix);
+    else VirtualProtect(page, 0x1000, fix, &old);
+    return EXCEPTION_CONTINUE_EXECUTION;
+}
+static void reset(DWORD to) { hits = 0; code = 0; params = 0; kind = 99; at = 0; pc = NULL; fix = to; }
+int main(void)
+{
+    char *p; char c;
+    setvbuf(stdout, NULL, _IONBF, 0); /* 中途被结束也看得到走到哪 */
+    AddVectoredExceptionHandler(1, on_fault);
+    p = VirtualAlloc(NULL, 0x10000, MEM_RESERVE, PAGE_NOACCESS); reset(PAGE_READWRITE);
+    c = *(volatile char *)(p + 0x10);
+    printf("read hits=%ld code=%lx params=%lu kind=%lu at_ok=%d value=%d\n", hits, code, params, (unsigned long)kind,
+           at == (ULONG_PTR)(p + 0x10), c);
+    p = VirtualAlloc(NULL, 0x1000, MEM_RESERVE | MEM_COMMIT, PAGE_READONLY); reset(PAGE_READWRITE);
+    *(volatile char *)(p + 0x20) = 7;
+    printf("write hits=%ld code=%lx params=%lu kind=%lu at_ok=%d value=%d\n", hits, code, params, (unsigned long)kind,
+           at == (ULONG_PTR)(p + 0x20), p[0x20]);
+    p = VirtualAlloc(NULL, 0x1000, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE); p[0] = (char)0xc3; reset(PAGE_EXECUTE_READ);
+    ((void (*)(void))p)();
+    printf("execute hits=%ld code=%lx params=%lu kind=%lu at_ok=%d pc_ok=%d\n", hits, code, params, (unsigned long)kind,
+           at == (ULONG_PTR)p, pc == (void *)p);
+    return 0;
+}
+"#;
+
+#[test]
+#[ignore = "要带了 base/wine-patches 里两处改动的 ntdll.dll，KEAINIE_BASE_PATCHED_NTDLL 指着它（ADR 0167）"]
+fn through_a_patched_ntdll_the_program_gets_its_access_violations() {
+    let Some((code, out, err)) = through_patched_ntdll("access-violation", ACCESS_VIOLATION) else { return };
+    let want = "read hits=1 code=c0000005 params=2 kind=0 at_ok=1 value=0\r\n\
+                write hits=1 code=c0000005 params=2 kind=1 at_ok=1 value=7\r\n\
+                execute hits=1 code=c0000005 params=2 kind=8 at_ok=1 pc_ok=1\r\n";
     assert_eq!((code, out.as_str()), (Some(0), want), "{err}");
 }

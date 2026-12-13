@@ -19,10 +19,17 @@ pub mod unix;
 
 pub use load::Error;
 
+static VERBOSE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+
 /// 设了环境变量 `KEAINIE_BASE_VERBOSE` 时，底座在终端多说几句：东西放在哪，方便查崩在哪个 dll 里。
 pub fn verbose() -> bool {
-    static VERBOSE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *VERBOSE.get_or_init(|| std::env::var_os("KEAINIE_BASE_VERBOSE").is_some())
+}
+
+/// 和 [`verbose`] 一样，但还没人问过就算没设：不读环境变量、不申请内存，信号处理里也能用。
+#[cfg(target_arch = "x86_64")]
+pub(crate) fn verbose_if_known() -> bool {
+    VERBOSE.get().copied().unwrap_or(false)
 }
 
 #[cfg(target_arch = "x86_64")]
