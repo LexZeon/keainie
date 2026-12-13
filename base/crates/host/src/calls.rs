@@ -212,6 +212,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             "NtQueryVolumeInformationFile" => Self::query_volume,
             "NtQueryAttributesFile" => Self::query_attributes,
             "NtOpenFile" => Self::open_file,
+            "NtCreateFile" => Self::create_file,
             "NtQuerySection" => Self::query_section,
             "NtQuerySystemInformation" => Self::query_system,
             "NtQuerySystemTime" => Self::query_system_time,
@@ -675,6 +676,44 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             Ok(())
         };
         open().err().unwrap_or(Status::SUCCESS)
+    }
+
+    /// 文档「NtCreateFile」的 11 个参数：句柄放在哪、权限、OBJECT_ATTRIBUTES、IOSB、初始大小、属性、共享方式、
+    /// 有没有时怎么做（disposition）、选项、扩展属性、它的长度（ADR 0168）。
+    /// 初始大小、属性、扩展属性还没管（tools/nt-answers/q_create.h 都给的空）。
+    /// 先查的和 `NtOpenFile` 一样；成功时 IOSB 是 {0, 做了什么}，不成的时候句柄和 IOSB 都不动（64 位，/full_open_missing）。
+    fn create_file(&self, a: &Arguments) -> Status {
+        use crate::files::Place;
+        use base_nt::file::Action;
+        let create = || {
+            if !self.memory.can_write(a.get(0), 8) || !self.memory.can_write(a.get(3), 16) {
+                return Err(Status::ACCESS_VIOLATION);
+            }
+            let how = file::create_options(a.get(1) as u32, a.get(6) as u32, a.get(8) as u32, a.get(7) as u32)?;
+            let (file, information) = match base_nt::dos::parse(&Name::read(&self.memory, a.get(2))?)? {
+                // NUL 设备只当它总在：除了打开的几种都没问过
+                base_nt::dos::Target::Nul => (crate::files::open_nul(how.open)?, file::FILE_OPENED),
+                base_nt::dos::Target::File(path) => match crate::files::locate(&self.drives, &path)? {
+                    Place::Found(found) => match file::decide(how.disposition, Some(found.metadata.is_dir()))? {
+                        (Action::Open { empty }, information) => {
+                            (crate::files::open_existing(&found, how.open, empty, how.delete_on_close)?, information)
+                        }
+                        (Action::Make, _) => unreachable!("有的不会再建"),
+                    },
+                    Place::Missing { folder, name, read_only } => {
+                        let (_, information) = file::decide(how.disposition, None)?;
+                        (crate::files::make(&folder, &name, read_only, how.open, how.delete_on_close)?, information)
+                    }
+                },
+            };
+            let handle = self.handles.insert(Object::File(Arc::new(file)), how.open.access);
+            let mut result = [0; 16];
+            result[8..].copy_from_slice(&information.to_ne_bytes());
+            self.memory.write(a.get(3), &result);
+            self.memory.write(a.get(0), &handle.to_ne_bytes());
+            Ok(())
+        };
+        create().err().unwrap_or(Status::SUCCESS)
     }
 
     /// 文档「NtQueryAttributesFile」的 2 个参数：OBJECT_ATTRIBUTES、放在哪（ADR 0157）。不成的时候答案一个字节都不动。

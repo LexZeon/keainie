@@ -16,12 +16,28 @@ pub struct MacFile {
     fd: OwnedFd,
     /// 打开时就带了 O_APPEND：每次写都自动到末尾
     always_appends: bool,
+    /// 带了 FILE_DELETE_ON_CLOSE：最后一个句柄关上时删掉这个（ADR 0168）
+    remove: Option<std::path::PathBuf>,
+}
+
+impl Drop for MacFile {
+    /// 删不掉的就留着：不是空的文件夹关上时照样在（NtCreateFile/delete_on_close_folder_not_empty）
+    fn drop(&mut self) {
+        if let Some(path) = &self.remove {
+            let _ = std::fs::remove_file(path).or_else(|_| std::fs::remove_dir(path));
+        }
+    }
 }
 
 /// 包成 Windows 的文件。是普通文件还是管道、终端，问 macOS；`keeps_position` 只对普通文件有用。
 ///
 /// 标成不给子进程：Windows 的句柄默认不继承（文档「Handle Inheritance」）。漏给子进程的话，管道和窗口关了也没人知道。
 pub fn wrap(fd: OwnedFd, keeps_position: bool) -> io::Result<File<MacFile>> {
+    wrap_removing(fd, keeps_position, None)
+}
+
+/// 同 [`wrap`]，`remove` 是关上时要删掉的
+fn wrap_removing(fd: OwnedFd, keeps_position: bool, remove: Option<std::path::PathBuf>) -> io::Result<File<MacFile>> {
     // 安全：fd 是打开的，stat 是自己的内存
     let (flags, mode) = unsafe {
         let mut stat: libc::stat = std::mem::zeroed();
@@ -47,7 +63,7 @@ pub fn wrap(fd: OwnedFd, keeps_position: bool) -> io::Result<File<MacFile>> {
         libc::S_IFCHR if is_null(&fd) => Kind::Stream(Stream::Null),
         _ => Kind::Stream(Stream::Pipe),
     };
-    Ok(File::new(MacFile { fd, always_appends: flags & libc::O_APPEND != 0 }, kind))
+    Ok(File::new(MacFile { fd, always_appends: flags & libc::O_APPEND != 0, remove }, kind))
 }
 
 /// 是不是 Mac 的 /dev/null：和它是同一个设备（ADR 0157）
@@ -121,6 +137,25 @@ pub struct Found {
 /// 最后一段没有是 C0000034（/missing），前面的没有或者不是文件夹是 C000003A（/missing_folder、/file_as_folder），
 /// 盘符没有对到文件夹也是 C000003A（NtOpenFile/missing_drive），带反斜杠的名字是文件是 C0000103（/file_trailing_backslash，Server 2025）。
 pub fn find(drives: &Drives, path: &base_nt::dos::FilePath) -> Result<Found, Status> {
+    match locate(drives, path)? {
+        Place::Found(found) => Ok(found),
+        Place::Missing { .. } => Err(Status::OBJECT_NAME_NOT_FOUND),
+    }
+}
+
+/// 找的结果：找到了，或者只有最后一段没有（能在那里建，ADR 0168）。
+pub enum Place {
+    Found(Found),
+    Missing {
+        /// 最后一段要放进的文件夹
+        folder: std::path::PathBuf,
+        name: String,
+        read_only: bool,
+    },
+}
+
+/// 同 [`find`]，只是最后一段没有时说在哪个文件夹里、叫什么。
+pub fn locate(drives: &Drives, path: &base_nt::dos::FilePath) -> Result<Place, Status> {
     let (mut at, skip, read_only) = drives.start(path).ok_or(Status::OBJECT_PATH_NOT_FOUND)?;
     let mut metadata = std::fs::metadata(&at).map_err(|_| Status::OBJECT_PATH_NOT_FOUND)?;
     for (i, part) in path.parts.iter().enumerate().skip(skip) {
@@ -131,13 +166,17 @@ pub fn find(drives: &Drives, path: &base_nt::dos::FilePath) -> Result<Found, Sta
         }
         // Mac 的名字里不能有的（不成对的 UTF-16）：没问过，找不到
         let name = String::from_utf16(part).map_err(|_| missing)?;
-        at = entry(&at, &name).ok_or(missing)?;
+        match entry(&at, &name) {
+            Some(next) => at = next,
+            None if last => return Ok(Place::Missing { folder: at, name, read_only }),
+            None => return Err(missing),
+        }
         metadata = std::fs::metadata(&at).map_err(|_| missing)?;
     }
     if path.must_be_folder && !metadata.is_dir() {
         return Err(Status::NOT_A_DIRECTORY);
     }
-    Ok(Found { path: at, metadata, root: path.parts.is_empty(), read_only })
+    Ok(Place::Found(Found { path: at, metadata, root: path.parts.is_empty(), read_only }))
 }
 
 /// 文件夹 `folder` 里叫 `name` 的（不分大小写）。先按原样试，不成再一个一个比
@@ -174,10 +213,22 @@ const CHANGES: u32 = FILE_WRITE_DATA | FILE_APPEND_DATA | 0x10 | 0x40 | 0x100 | 
 /// 一点权限都不要是 C0000022（NtOpenFile/no_access），要文件夹给的是文件是 C0000103（/file_as_folder），
 /// 要文件给的是文件夹是 C00000BA（/folder_as_file）；这三样谁先没问过。
 pub fn open_found(found: &Found, how: base_nt::file::Open) -> Result<File<MacFile>, Status> {
+    open_existing(found, how, false, false)
+}
+
+/// 同 [`open_found`]（ADR 0168）：`empty` 时清空（FILE_OVERWRITE 这些），`remove` 时最后一个句柄关上就删掉（FILE_DELETE_ON_CLOSE）。
+/// 挂上的只读文件夹里清空也不给。
+pub fn open_existing(
+    found: &Found,
+    how: base_nt::file::Open,
+    empty: bool,
+    remove: bool,
+) -> Result<File<MacFile>, Status> {
     use base_nt::file::Want;
     use std::os::unix::fs::OpenOptionsExt;
     // 挂上的只读文件夹里不给改（ADR 0164）。和「要文件给的是文件夹」谁先没问过
-    if how.access == 0 || (found.read_only && how.access & CHANGES != 0) {
+    let changes = how.access & CHANGES != 0 || empty || remove;
+    if how.access == 0 || (found.read_only && changes) {
         return Err(Status::ACCESS_DENIED);
     }
     let folder = found.metadata.is_dir();
@@ -190,11 +241,40 @@ pub fn open_found(found: &Found, how: base_nt::file::Open) -> Result<File<MacFil
     options.read(true);
     if folder {
         options.custom_flags(libc::O_DIRECTORY);
-    } else if how.access & (FILE_WRITE_DATA | FILE_APPEND_DATA) != 0 {
-        options.write(true);
+    } else if how.access & (FILE_WRITE_DATA | FILE_APPEND_DATA) != 0 || empty {
+        // 清空要能写：程序能不能写还是看句柄的权限
+        options.write(true).truncate(empty);
     }
     let file = options.open(&found.path).map_err(mac_error)?;
-    wrap(file.into(), how.keeps_position).map_err(mac_error)
+    wrap_removing(file.into(), how.keeps_position, remove.then(|| found.path.clone())).map_err(mac_error)
+}
+
+/// 在 `folder` 里建 `name`（ADR 0168）：要文件夹的建文件夹，别的建空文件，再照 `how` 打开。
+/// 一点权限都不要、在挂上的只读文件夹里：C0000022，什么都不建（没问过，和打开一样）。
+/// 刚好被别人建了：C0000035。
+pub fn make(
+    folder: &std::path::Path,
+    name: &str,
+    read_only: bool,
+    how: base_nt::file::Open,
+    remove: bool,
+) -> Result<File<MacFile>, Status> {
+    use std::os::unix::fs::OpenOptionsExt;
+    if how.access == 0 || read_only {
+        return Err(Status::ACCESS_DENIED);
+    }
+    let path = folder.join(name);
+    let made = if how.want == base_nt::file::Want::Folder {
+        std::fs::create_dir(&path)
+            .and_then(|()| std::fs::OpenOptions::new().read(true).custom_flags(libc::O_DIRECTORY).open(&path))
+    } else {
+        std::fs::OpenOptions::new().read(true).write(true).create_new(true).open(&path)
+    };
+    let file = made.map_err(|e| match e.kind() {
+        io::ErrorKind::AlreadyExists => Status::OBJECT_NAME_COLLISION,
+        _ => mac_error(e),
+    })?;
+    wrap_removing(file.into(), how.keeps_position, remove.then_some(path)).map_err(mac_error)
 }
 
 /// NUL 设备：Mac 的 /dev/null（ADR 0158）

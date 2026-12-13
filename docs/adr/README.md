@@ -171,3 +171,4 @@
 | [0165](0165-api-set-table-in-the-peb.md) | 底座照 Wine 的 unix 侧放 API 集合表：只读映射 `apisetschema.dll`，`.apiset` 节填进 PEB | 已采用 |
 | [0166](0166-nls-tables-and-stack-probe.md) | 底座照 Wine 的 unix 侧给 NLS 表；Wine 清新线程的栈以前先一页页往下碰（补丁草稿） | 已采用 |
 | [0167](0167-nt-continue.md) | 底座做 NtContinue：在 Mac 那一侧查好，回到 Windows 那一侧再换寄存器、跳过去 | 已采用 |
+| [0168](0168-create-files.md) | 底座建文件：先查参数，找到了按 disposition 打开或清空，没有就建；关上时删掉跟着最后一个句柄走 | 已采用 |

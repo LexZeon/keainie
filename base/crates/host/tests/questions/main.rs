@@ -277,6 +277,27 @@ extern "efiapi" fn nt_query_volume(file: Handle, iosb: u64, buffer: u64, size: u
 extern "efiapi" fn nt_open_file(handle: u64, access: u64, attributes: u64, iosb: u64, share: u64, options: u64) -> i32 {
     call("NtOpenFile", &[handle, access, attributes, iosb, share, options])
 }
+#[allow(clippy::too_many_arguments)]
+extern "efiapi" fn nt_create_file(
+    handle: u64,
+    access: u32,
+    attributes: u64,
+    iosb: u64,
+    size: u64,
+    file_attributes: u32,
+    share: u32,
+    disposition: u32,
+    options: u32,
+    ea: u64,
+    ea_length: u32,
+) -> i32 {
+    let [access, file_attributes, share, disposition, options, ea_length] =
+        [access, file_attributes, share, disposition, options, ea_length].map(|v| JUNK | u64::from(v));
+    call(
+        "NtCreateFile",
+        &[handle, access, attributes, iosb, size, file_attributes, share, disposition, options, ea, ea_length],
+    )
+}
 extern "efiapi" fn nt_query_attributes(attributes: u64, buffer: u64) -> i32 {
     call("NtQueryAttributesFile", &[attributes, buffer])
 }
@@ -315,6 +336,7 @@ extern "efiapi" fn ntdll(name: *const c_char) -> *const c_void {
         "NtQueryVolumeInformationFile" => nt_query_volume as *const c_void,
         "NtQueryAttributesFile" => nt_query_attributes as *const c_void,
         "NtOpenFile" => nt_open_file as *const c_void,
+        "NtCreateFile" => nt_create_file as *const c_void,
         "_vsnprintf" => vsnprintf as *const c_void,
         other => panic!("题目要用 {other}，测试没准备"),
     })
@@ -912,7 +934,7 @@ fn ask_with(call: &str, run: impl Fn(&CStr) -> c_int) {
 const NAMES: &str = "NtOpenDirectoryObject";
 const NAMES_CALLS: [&str; 2] = [NAMES, "NtOpenSection"];
 const NAMED_SECTIONS: &str = "NtCreateSection/named_";
-const INFO_CALLS: [&str; 8] = [
+const INFO_CALLS: [&str; 9] = [
     "NtQueryInformationProcess",
     "NtQuerySystemInformation",
     "NtQuerySystemTime",
@@ -921,6 +943,7 @@ const INFO_CALLS: [&str; 8] = [
     "NtQueryVolumeInformationFile",
     "NtQueryAttributesFile",
     "NtOpenFile",
+    "NtCreateFile",
 ];
 /// 虚拟内存的四种调用一起答（q_memory.h）；section 的四种（q_section.h、q_image.h）也要用到它们，算一组。
 const MEMORY: &str = "NtAllocateVirtualMemory";

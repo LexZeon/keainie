@@ -36,6 +36,7 @@ static NTS (NTAPI *pNtQueryInformationToken)(HANDLE, int, void *, ULONG, ULONG *
 static NTS (NTAPI *pNtQueryVolumeInformationFile)(HANDLE, IOSB *, void *, ULONG, int);
 static NTS (NTAPI *pNtQueryAttributesFile)(OATTR *, void *);
 static NTS (NTAPI *pNtOpenFile)(HANDLE *, ACCESS_MASK, OATTR *, IOSB *, ULONG, ULONG);
+static NTS (NTAPI *pNtCreateFile)(HANDLE *, ACCESS_MASK, OATTR *, IOSB *, LARGE_INTEGER *, ULONG, ULONG, ULONG, ULONG, void *, ULONG);
 static int (__cdecl *p_vsnprintf)(char *, size_t, const char *, va_list);
 
 static void say(const char *question, const char *format, ...)
@@ -136,6 +137,11 @@ static void attributes_info(void)
 {
     if ((pNtQueryAttributesFile = host->ntdll("NtQueryAttributesFile"))) q_attributes();
 }
+#include "q_create.h"
+static void create_info(void)
+{
+    if ((pNtCreateFile = host->ntdll("NtCreateFile"))) q_create();
+}
 #include "q_open.h"
 static void open_info(void)
 {
@@ -184,7 +190,8 @@ __declspec(dllexport) int WINAPI run(const struct host *h, const char *call)
                                                                       { "NtQueryInformationToken", token_info },
                                                                       { "NtQueryVolumeInformationFile", volume_info },
                                                                       { "NtQueryAttributesFile", attributes_info },
-                                                                      { "NtOpenFile", open_info } };
+                                                                      { "NtOpenFile", open_info },
+                                                                      { "NtCreateFile", create_info } };
     unsigned i; const char *a, *b;
 
     if (!prepare(h)) return 1;

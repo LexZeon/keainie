@@ -122,20 +122,6 @@ static void q_image(void)
 }
 
 static WCHAR dir[MAX_PATH * 2];
-static NTS create(const WCHAR *leaf, ACCESS_MASK access, ULONG disp, ULONG opts, HANDLE *h, IOSB *io)
-{
-    WCHAR path[MAX_PATH * 3]; USTR u; OATTR o;
-    swprintf(path, MAX_PATH * 3, L"\\??\\%ls%ls", dir, leaf);
-    ustr(&u, path); oattr(&o, NULL, &u); memset(io, 0xcc, sizeof(*io)); *h = NULL;
-    return pNtCreateFile(h, access | SYNCHRONIZE, &o, io, NULL, 0, 7, disp, opts | FILE_SYNC, NULL, 0);
-}
-static void file(const char *id, const WCHAR *leaf, ACCESS_MASK access, ULONG disp, ULONG opts)
-{
-    HANDLE h; IOSB io; NTS s = create(leaf, access, disp, opts, &h, &io);
-    if (s) st(id, s);
-    else { SAY(id, "%08lX info=%llx", (unsigned long)s, HEX(io.Information)); pNtClose(h); }
-}
-
 /* 写文件的题用的测试文件（见 host.h） */
 static const WCHAR *test_file(void) { static WCHAR path[MAX_PATH * 3]; swprintf(path, MAX_PATH * 3, L"%ls\\w.txt", dir); return path; }
 static void set_file(const char *text)
@@ -416,32 +402,15 @@ static LONGLONG file_time(void);
 static HANDLE open_nul(void) { return CreateFileW(L"NUL", GENERIC_READ | GENERIC_WRITE, 3, NULL, OPEN_EXISTING, 0, NULL); }
 #include "q_volume.h"
 #include "q_attributes.h"
+#include "q_create.h"
 #include "q_open.h"
 
 static void q_file(void)
 {
-    WCHAR path[MAX_PATH * 3];
-
-    file("NtCreateFile/open_missing", L"\\a.txt", GENERIC_READ, FILE_OPEN_, 0);
-    file("NtCreateFile/create", L"\\a.txt", GENERIC_WRITE, FILE_CREATE_, 0);
-    file("NtCreateFile/create_again", L"\\a.txt", GENERIC_WRITE, FILE_CREATE_, 0);
-    file("NtCreateFile/open_other_case", L"\\A.TXT", GENERIC_READ, FILE_OPEN_, 0);
-    file("NtCreateFile/open_if", L"\\a.txt", GENERIC_READ, FILE_OPEN_IF_, 0);
-    file("NtCreateFile/overwrite", L"\\a.txt", GENERIC_WRITE, FILE_OVERWRITE_, 0);
-    file("NtCreateFile/supersede", L"\\a.txt", GENERIC_WRITE | DELETE, FILE_SUPERSEDE_, 0);
-    file("NtCreateFile/missing_folder", L"\\none\\a.txt", GENERIC_WRITE, FILE_CREATE_, 0);
-    file("NtCreateFile/file_as_folder", L"\\a.txt\\b", GENERIC_READ, FILE_OPEN_, 0);
-    file("NtCreateFile/open_file_as_directory", L"\\a.txt", GENERIC_READ, FILE_OPEN_, FILE_DIRECTORY);
-    file("NtCreateFile/open_directory_as_file", L"", GENERIC_READ, FILE_OPEN_, FILE_NON_DIRECTORY);
-    file("NtCreateFile/star_in_name", L"\\a*.txt", GENERIC_WRITE, FILE_CREATE_, 0);
-    file("NtCreateFile/forward_slash", L"/a.txt", GENERIC_READ, FILE_OPEN_, 0);
-    file("NtCreateFile/empty_component", L"\\\\a.txt", GENERIC_READ, FILE_OPEN_, 0);
-    file("NtCreateFile/bad_disposition", L"\\a.txt", GENERIC_READ, 6, 0);
-
+    q_create();
     q_volume();
     q_attributes();
     q_open();
-    swprintf(path, MAX_PATH * 3, L"%ls\\a.txt", dir); DeleteFileW(path);
 }
 
 static void q_registry(void)
@@ -738,7 +707,7 @@ static int single(const WCHAR *dll)
            run(&host, "NtQueryInformationProcess") || run(&host, "NtQuerySystemInformation") || run(&host, "NtQuerySystemTime") ||
            run(&host, "NtQueryInformationThread") || run(&host, "NtQueryInformationToken")
                || run(&host, "NtQueryVolumeInformationFile") || run(&host, "NtQueryAttributesFile")
-               || run(&host, "NtOpenFile");
+               || run(&host, "NtOpenFile") || run(&host, "NtCreateFile");
 }
 
 int main(void)

@@ -614,6 +614,37 @@ NtCreateFile/star_in_name	C0000033
 NtCreateFile/forward_slash	C0000033
 NtCreateFile/empty_component	C0000033
 NtCreateFile/bad_disposition	C000000D
+NtCreateFile/full_open	00000000 iosb=00000000 info=1 handle_ok=1
+NtCreateFile/full_create_existing	C0000035 handle=untouched iosb_untouched=1
+NtCreateFile/full_open_missing	C0000034 handle=untouched iosb_untouched=1
+NtCreateFile/open_if_missing	00000000 info=2
+NtCreateFile/overwrite_missing	C0000034
+NtCreateFile/overwrite_if_missing	00000000 info=2
+NtCreateFile/overwrite_if_existing	00000000 info=3
+NtCreateFile/supersede_missing	00000000 info=2
+NtCreateFile/both_kinds	C000000D
+NtCreateFile/open_if_keeps	00000000 info=1 text=abc
+NtCreateFile/overwrite_empties	00000000 info=3 text=
+NtCreateFile/overwrite_if_empties	00000000 info=3 text=
+NtCreateFile/supersede_empties	00000000 info=0 text=
+NtCreateFile/create_folder	00000000 info=2
+NtCreateFile/create_folder_again	C0000035
+NtCreateFile/created_folder_as_file	C00000BA
+NtCreateFile/open_if_folder	00000000 info=1
+NtCreateFile/open_if_new_folder	00000000 info=2
+NtCreateFile/create_in_new_folder	00000000 info=2
+NtCreateFile/overwrite_folder	C000000D
+NtCreateFile/supersede_folder	C000000D
+NtCreateFile/overwrite_existing_folder	C0000035
+NtCreateFile/create_file_over_folder	C0000035
+NtCreateFile/create_folder_over_file	C0000035
+NtCreateFile/overwrite_if_existing_folder	C0000035
+NtCreateFile/supersede_existing_folder	C0000035
+NtCreateFile/delete_on_close_without_delete	open=C000000D
+NtCreateFile/delete_on_close	open=00000000 info=1 then=C0000034
+NtCreateFile/delete_on_close_folder_not_empty	open=00000000 info=1 then=00000000
+NtCreateFile/delete_on_close_file_in_folder	open=00000000 info=1 then=C0000034
+NtCreateFile/delete_on_close_folder	open=00000000 info=1 then=C0000034
 NtQueryVolumeInformationFile/short_buffer	C0000004
 NtQueryVolumeInformationFile/bad_class	C0000003
 NtQueryVolumeInformationFile/device	00000000 info=8 type=7

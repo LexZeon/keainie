@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 //! 读写文件的系统调用。现在有 `NtWriteFile`（普通文件、管道和控制台；异步的还没做）、`NtQueryVolumeInformationFile`（只答是哪类设备），
-//! 和 `NtOpenFile` 打开前查的参数（ADR 0158）。
+//! 和 `NtOpenFile`、`NtCreateFile` 打开前查的参数（ADR 0158、0168）。
 
 use crate::handles::{Handle, Handles, Opened, CURRENT_PROCESS, CURRENT_THREAD};
 use crate::info::Answer;
@@ -27,6 +27,99 @@ pub const FILE_DIRECTORY_FILE: u32 = 0x1;
 pub const FILE_SYNCHRONOUS_IO_ALERT: u32 = 0x10;
 pub const FILE_SYNCHRONOUS_IO_NONALERT: u32 = 0x20;
 pub const FILE_NON_DIRECTORY_FILE: u32 = 0x40;
+pub const FILE_DELETE_ON_CLOSE: u32 = 0x1000;
+/// 文档「Standard Access Rights」
+const DELETE: u32 = 0x1_0000;
+
+/// 文档「NtCreateFile」的 CreateDisposition：有的时候、没有的时候各怎么做。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Disposition {
+    /// 0：有就换成新的，没有就建
+    Supersede,
+    /// 1：有才打开
+    Open,
+    /// 2：没有才建
+    Create,
+    /// 3：有就打开，没有就建
+    OpenIf,
+    /// 4：有就清空，没有不建
+    Overwrite,
+    /// 5：有就清空，没有就建
+    OverwriteIf,
+}
+
+/// 成功时 IO_STATUS_BLOCK 的 Information（文档「NtCreateFile」）
+pub const FILE_SUPERSEDED: u64 = 0;
+pub const FILE_OPENED: u64 = 1;
+pub const FILE_CREATED: u64 = 2;
+pub const FILE_OVERWRITTEN: u64 = 3;
+
+/// 查过的建文件参数。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Create {
+    pub open: Open,
+    pub disposition: Disposition,
+    /// 带了 FILE_DELETE_ON_CLOSE：最后一个句柄关上时删掉
+    pub delete_on_close: bool,
+}
+
+/// `NtCreateFile` 的参数（tools/nt-answers/q_create.h，ADR 0168），在 [`open_options`] 查的以外：
+/// - disposition 大于 5：C000000D（/bad_disposition）；
+/// - 要文件夹的只能建、打开、没有就建（文档这么写；FILE_OVERWRITE、FILE_SUPERSEDE 量过，/overwrite_folder、/supersede_folder）：C000000D；
+/// - FILE_DELETE_ON_CLOSE 要有 DELETE 权限（文档这么写，/delete_on_close_without_delete）：C000000D。
+///
+/// 这几样和 [`open_options`] 里的谁先没问过。
+pub fn create_options(access: u32, share: u32, options: u32, disposition: u32) -> Result<Create, Status> {
+    let open = open_options(access, share, options)?;
+    let disposition = match disposition {
+        0 => Disposition::Supersede,
+        1 => Disposition::Open,
+        2 => Disposition::Create,
+        3 => Disposition::OpenIf,
+        4 => Disposition::Overwrite,
+        5 => Disposition::OverwriteIf,
+        _ => return Err(Status::INVALID_PARAMETER),
+    };
+    let folder_ok = matches!(disposition, Disposition::Create | Disposition::Open | Disposition::OpenIf);
+    if open.want == Want::Folder && !folder_ok {
+        return Err(Status::INVALID_PARAMETER);
+    }
+    let delete_on_close = options & FILE_DELETE_ON_CLOSE != 0;
+    if delete_on_close && open.access & DELETE == 0 {
+        return Err(Status::INVALID_PARAMETER);
+    }
+    Ok(Create { open, disposition, delete_on_close })
+}
+
+/// 找到以后要做的。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Action {
+    /// 打开有的，`empty` 时清空
+    Open { empty: bool },
+    /// 建一个新的
+    Make,
+}
+
+/// 有没有（有的话是不是文件夹）和 disposition 定了做什么、成功时 Information 是什么（q_create.h）：
+/// - 有：FILE_CREATE 是 C0000035，文件、文件夹都一样（/create_again、/create_file_over_folder、/create_folder_over_file）；
+///   打开、没有就建是打开（FILE_OPENED，/open_if）；清空的两种和换新的清空文件（FILE_OVERWRITTEN、FILE_SUPERSEDED，
+///   /overwrite_empties、/supersede_empties），碰到文件夹是 C0000035（/overwrite_existing_folder、/overwrite_if_existing_folder、
+///   /supersede_existing_folder）。
+/// - 没有：打开、清空是 C0000034（/open_missing、/overwrite_missing），别的都建（FILE_CREATED，/open_if_missing 这些）。
+///
+/// 要文件给了文件夹、要文件夹给了文件，在打开时查（[`open_options`] 的 `want`）。
+pub fn decide(disposition: Disposition, existing: Option<bool>) -> Result<(Action, u64), Status> {
+    use Disposition::*;
+    match (existing, disposition) {
+        (Some(_), Create) => Err(Status::OBJECT_NAME_COLLISION),
+        (Some(_), Open | OpenIf) => Ok((Action::Open { empty: false }, FILE_OPENED)),
+        (Some(true), Overwrite | OverwriteIf | Supersede) => Err(Status::OBJECT_NAME_COLLISION),
+        (Some(false), Overwrite | OverwriteIf) => Ok((Action::Open { empty: true }, FILE_OVERWRITTEN)),
+        (Some(false), Supersede) => Ok((Action::Open { empty: true }, FILE_SUPERSEDED)),
+        (None, Open | Overwrite) => Err(Status::OBJECT_NAME_NOT_FOUND),
+        (None, Create | OpenIf | OverwriteIf | Supersede) => Ok((Action::Make, FILE_CREATED)),
+    }
+}
 /// 文档列到的选项都在低 24 位，再往上的不认识
 const KNOWN_OPTIONS: u32 = 0x00FF_FFFF;
 /// 文档「NtCreateFile」的共享方式：FILE_SHARE_READ、FILE_SHARE_WRITE、FILE_SHARE_DELETE
@@ -302,6 +395,49 @@ pub fn query_volume<H: Host>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn create_checks_what_open_does_and_more() {
+        const READ: u32 = 0x8000_0000 | SYNCHRONIZE;
+        let make = |access, options, disposition| create_options(access, 7, options, disposition);
+        assert_eq!(make(READ, 0x41, 1), Err(Status::INVALID_PARAMETER), "两种都要");
+        assert_eq!(make(READ, 0x20, 6), Err(Status::INVALID_PARAMETER), "disposition 大于 5");
+        assert_eq!(make(READ, 0x20, u32::MAX), Err(Status::INVALID_PARAMETER));
+        for disposition in [0, 4, 5] {
+            assert_eq!(make(READ, 0x21, disposition), Err(Status::INVALID_PARAMETER), "文件夹不能 {disposition}");
+            assert!(make(READ, 0x20, disposition).is_ok());
+        }
+        for disposition in [1, 2, 3] {
+            assert_eq!(make(READ, 0x21, disposition).unwrap().open.want, Want::Folder);
+        }
+        assert_eq!(make(READ, 0x1060, 1), Err(Status::INVALID_PARAMETER), "关上时删要有 DELETE");
+        let delete = make(DELETE | SYNCHRONIZE, 0x1060, 1).unwrap();
+        assert!(delete.delete_on_close);
+        assert_eq!(delete.disposition, Disposition::Open);
+        // GENERIC_ALL 换出来的有 DELETE
+        assert!(make(0x1000_0000 | SYNCHRONIZE, 0x1020, 1).unwrap().delete_on_close);
+        assert!(!make(READ, 0x20, 2).unwrap().delete_on_close);
+    }
+
+    #[test]
+    fn what_to_do_follows_the_real_answers() {
+        use Disposition::*;
+        let all = [Supersede, Open, Create, OpenIf, Overwrite, OverwriteIf];
+        let open = |empty| Action::Open { empty };
+        let want = |existing: Option<bool>, d| match (existing, d) {
+            (Some(_), Create) | (Some(true), Overwrite | OverwriteIf | Supersede) => Err(Status::OBJECT_NAME_COLLISION),
+            (Some(_), Open | OpenIf) => Ok((open(false), 1)),
+            (Some(false), Overwrite | OverwriteIf) => Ok((open(true), 3)),
+            (Some(false), Supersede) => Ok((open(true), 0)),
+            (None, Open | Overwrite) => Err(Status::OBJECT_NAME_NOT_FOUND),
+            (None, _) => Ok((Action::Make, 2)),
+        };
+        for existing in [None, Some(false), Some(true)] {
+            for d in all {
+                assert_eq!(decide(d, existing), want(existing, d), "{existing:?} {d:?}");
+            }
+        }
+    }
 
     #[test]
     fn generic_rights_become_file_rights() {
