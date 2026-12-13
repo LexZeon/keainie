@@ -181,3 +181,4 @@
 | [0175](0175-guard-page-exceptions-to-the-program.md) | 程序自己碰保护页时，底座照 Wine 的摆法把异常交给程序：整卷越过保护页，对上 584 → 835 道 | 已采用 |
 | [0176](0176-processor-information.md) | 底座答处理器信息（NtQuerySystemInformation 第 1 类）：先出题让真 Windows 答，整卷越过 GetSystemInfo，对上 835 → 903 道 | 已采用 |
 | [0177](0177-file-position.md) | 底座答文件读写到哪了（NtQueryInformationFile、NtSetInformationFile 的第 14 类）：先出题让真 Windows 答，单题 26 / 32 → 28 / 34，整卷对上 903 → 978 道 | 已采用 |
+| [0178](0178-32-bit-programs-without-start-exe.md) | 32 位程序不再经 start.exe 转一道：只能走 WoW64 的 Wine 设 WINEARCH=wow64，命令行和 64 位一样，启动 273 → 95 毫秒 | 已采用 |

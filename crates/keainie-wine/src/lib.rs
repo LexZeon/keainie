@@ -664,6 +664,11 @@ pub fn launch_env(cfg: &EnvConfig, features: &Features, gst: Option<&Path>) -> V
     // 比 SSE 慢得多（docs/research/rosetta-avx.md）。所以新环境默认不声明（ADR 0026）。
     // 关的时候明确设成 0，免得调用 keainie 的终端里设过的值漏进来。
     out.push(("ROSETTA_ADVERTISE_AVX".into(), if cfg.advertise_avx { "1" } else { "0" }.into()));
+    // 32 位程序只能经 WoW64 跑的 Wine：不设的话，Wine 先去找不存在的 32 位加载器，找不到再经 `start.exe /exec`
+    // 另开一个进程。多绕这一道，程序收到的命令行末尾多一个空格、盘符变小写，启动慢约 180 毫秒（B107、ADR 0178）。
+    if features.wow64 {
+        out.push(("WINEARCH".into(), "wow64".into()));
+    }
     if let Some(dir) = gst {
         out.extend(gstreamer::launch_vars(dir));
     }
@@ -1245,6 +1250,20 @@ pwd
             launch_env(&cfg, &bare, None),
             vec![pair("ROSETTA_ADVERTISE_AVX", "0"), pair("WINEDLLOVERRIDES", "mscoree=n"), pair("WINEESYNC", "0")]
         );
+    }
+
+    #[test]
+    fn wow64_is_forced_only_when_the_runtime_needs_it() {
+        let mut cfg = EnvConfig::new("g", "r").unwrap();
+        let arch = |cfg: &EnvConfig, f: Features| {
+            launch_env(cfg, &f, None).into_iter().filter(|(k, _)| k == "WINEARCH").map(|(_, v)| v).collect::<Vec<_>>()
+        };
+        let wow64 = Features { wow64: true, ..Features::default() };
+        assert_eq!(arch(&cfg, wow64), ["wow64"]);
+        assert!(arch(&cfg, Features::default()).is_empty());
+        // 用户给环境设的值说了算
+        cfg.env.insert("WINEARCH".into(), "win64".into());
+        assert_eq!(arch(&cfg, wow64), ["win64"]);
     }
 
     #[test]

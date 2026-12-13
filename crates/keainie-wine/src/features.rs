@@ -11,7 +11,8 @@ use keainie_core::Features;
 pub fn probe(entry: &Path) -> Features {
     let Some(unix) = unix_dir(entry) else { return Features::default() };
     let windows = unix.with_file_name("x86_64-windows");
-    let [msync, dllpath_prepend] = file_markers(&unix.join("ntdll.so"), [b"WINEMSYNC\0", b"WINEDLLPATH_PREPEND\0"]);
+    let [msync, dllpath_prepend, wow64_known] =
+        file_markers(&unix.join("ntdll.so"), [b"WINEMSYNC\0", b"WINEDLLPATH_PREPEND\0", WOW64_MARK]);
     let [dxmt_hooks] = file_markers(&unix.join("winemac.so"), [b"_macdrv_functions\0"]);
     // 补丁 0003 的注册表键与 Chromium 文件名都按 UTF-16LE 存在同一文件里。
     let [in_process_gpu, in_process_gpu_auto] = file_markers(
@@ -34,8 +35,13 @@ pub fn probe(entry: &Path) -> Features {
         shell_taskbar,
         user_name,
         crossover_user,
+        // 有 32 位的 Unix 加载器时 Wine 自己会用它，不用管（macOS 上跑不了 32 位的 Unix 程序，实际不会有）
+        wow64: wow64_known && !unix.with_file_name("i386-unix").join("wine").exists(),
     }
 }
+
+/// ntdll 检查 `WINEARCH` 时的报错文字：认得 `wow64` 这个值的 Wine 才有（Wine 9 起，CrossOver 26 也有）。
+const WOW64_MARK: &[u8] = b"it must be win32, win64, or wow64";
 
 /// 补丁 0003（patches/wine/）在 kernelbase 里读的注册表键。
 const IN_PROCESS_GPU_KEY: &str = r"Software\Keainie\InProcessGpu";
@@ -206,6 +212,15 @@ mod tests {
     marker_tests!(shell_taskbar, EXPLORER, b"keainie: taskbar on the host desktop", b"keainie: taskbar");
     marker_tests!(user_name, ADVAPI, &utf16("KEAINIE_USERNAME"), b"KEAINIE_USERNAME");
     marker_tests!(crossover_user, ADVAPI, b"CX_REPORT_REAL_USERNAME\0", b"CX_REPORT_REAL_USERNAME");
+    marker_tests!(wow64, NTDLL, b"..it must be win32, win64, or wow64..", b"..it must be win32 or win64..");
+
+    #[test]
+    fn wow64_not_needed_with_a_32_bit_loader() {
+        let marker = b"..it must be win32, win64, or wow64..";
+        assert!(!probe_with(&[(NTDLL, marker), ("lib/wine/i386-unix/wine", b"")], &[]).wow64);
+        // 只有文件夹、没有加载器，照样只能走 WoW64
+        assert!(probe_with(&[(NTDLL, marker)], &["lib/wine/i386-unix"]).wow64);
+    }
 
     #[test]
     fn gstreamer_present() {

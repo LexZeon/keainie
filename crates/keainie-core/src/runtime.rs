@@ -90,6 +90,10 @@ pub struct Features {
     pub user_name: bool,
     /// `GetUserName` 固定返回 crossover（CrossOver 系，Hack 12735）；上游 Wine 用 Mac 的用户名（B46）。
     pub crossover_user: bool,
+    /// 32 位程序只能在 64 位进程里经 WoW64 跑（没有 `lib/wine/i386-unix/wine`），而且 Wine 认 `WINEARCH=wow64`。
+    /// 设上它，32 位程序就在 Keainie 启动的那个进程里跑，不再找不到 32 位加载器、退回 `start.exe /exec` 多开一个进程
+    /// （命令行末尾会多一个空格，启动慢约 180 毫秒，B107、ADR 0178）。
+    pub wow64: bool,
 }
 
 impl Features {

@@ -254,3 +254,4 @@
 | 2026-12-13 | 底座把保护页异常交给程序：整卷越过保护页，答到第 902 道、对上 835 道（原来第 591 道、584 道）；单题 26 / 32 不变 | [ADR 0175](docs/adr/0175-guard-page-exceptions-to-the-program.md) |
 | 2026-12-13 | 底座答处理器信息：先出第二十五批 7 道题让真 Windows 答，64、32 位和两个版本一字不差；整卷越过 GetSystemInfo，答到第 1014 道、对上 903 道（原来第 902 道、835 道）；单题 26 / 32 不变 | [ADR 0176](docs/adr/0176-processor-information.md) |
 | 2026-12-13 | 底座答文件读写到哪了：先出第二十六批 38 道题让真 Windows 答；单题 26 / 32 → 28 / 34，整卷答到第 1052 道、对上 978 道（原来 903 道），读写文件对不上的从 56 道降到 19 道 | [ADR 0177](docs/adr/0177-file-position.md) |
+| 2026-12-13 | 32 位程序不再经 start.exe 转一道：只能走 WoW64 的 Wine（k1～k7、上游 Wine 11）启动时设 WINEARCH=wow64，命令行和 64 位一样，启动 273 → 95 毫秒；前台那一半等屏幕解锁再看 | [ADR 0178](docs/adr/0178-32-bit-programs-without-start-exe.md) |
