@@ -284,3 +284,4 @@
 | 2026-12-13 | 底座回答「电脑还剩多少内存」时不再多报：Mac 的「预读页」本来就算在空闲页里，原来又加了一遍（这台机器上多报约 42 MB）；Codex 审代码找到的 | [ADR 0199](docs/adr/0199-memory-counters.md) |
 | 2026-12-13 | 考卷更稳了：32 位程序查注册表时，答案会因为编译器把缓冲区放在哪而不一样（顾问在一台 Windows 11 桌面机上发现的 7 道）；现在缓冲区固定对齐，换什么编译器答案都一样；别的题下一组底座一起查 | [ADR 0200](docs/adr/0200-registry-listing.md) |
 | 2026-12-13 | 定下新底座和 Wine 的关系：不是抄 Wine，Wine 的代码只用来和借来的那几个 Wine 文件接上；Windows 该怎么做只看文档和真 Windows 的答案，底座里面按快和简单自己设计；下一组底座先量速度，和现在的 Keainie Wine 比 | [ADR 0201](docs/adr/0201-wine-source-only-for-the-interface.md) |
+| 2026-12-13 | 写下这个项目的「第一性」：目的是一个人只有一台 Mac 也能和朋友玩同一个 Windows 游戏；唯一的标准是真 Windows 怎么回答；中间每多一层都要用测量数据说明为什么不能少；以后每个决定都要能从这三条推出来 | [ADR 0202](docs/adr/0202-first-principles.md) |
