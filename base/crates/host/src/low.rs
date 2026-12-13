@@ -30,6 +30,11 @@ unsafe impl Sync for Address {}
 /// 离代码 8 GB 远，指令里的 32 位偏移够不着，所以地址存成数据
 static LOW_START: Address = Address(&raw const keainie_base_low);
 
+unsafe extern "C" {
+    /// 公开的 dyld 接口（man 3 dyld，<mach-o/dyld.h>）。libc crate 把它标成过时、让改用 mach2，为一个数不值得多一个依赖
+    fn _dyld_get_image_vmaddr_slide(image_index: u32) -> isize;
+}
+
 /// 占好低地址，放好共享数据页和它后面那一页。只做一次，以后直接返回。
 ///
 /// **没有这两页，执行 ntdll.dll 里任何系统调用的入口都会直接进到苹果的内核**，所以 `Process::new` 会先叫它。
@@ -41,8 +46,11 @@ pub fn prepare() -> Result<(), Error> {
     }
     // 链接参数漏了的话，这一段会在别的地方。这时绝不能往固定地址上放东西，会盖掉别人的内存
     // 安全：读自己的静态变量；不让编译器提前算，它会算成够不着的偏移
-    if unsafe { ptr::read_volatile(&raw const LOW_START.0) } as usize != LOW.start {
-        return Err(Error::Unsupported("这个程序链接时没有留出低地址（见 base/crates/host/build.rs）"));
+    let at = unsafe { ptr::read_volatile(&raw const LOW_START.0) } as usize;
+    if at != LOW.start {
+        // 安全：只问一个数；0 号是程序自己（man 3 dyld）
+        let slide = unsafe { _dyld_get_image_vmaddr_slide(0) };
+        return Err(Error::NotLow { at, slide });
     }
     place(LOW.start, LOW.end - LOW.start, libc::PROT_NONE)?;
     page_with(SYSTEM_CALL_FLAG as usize, 1u8)?;

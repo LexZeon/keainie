@@ -27,6 +27,11 @@ pub enum Error {
     File(std::path::PathBuf, io::Error),
     /// 系统调用的规则说不行
     Status(Status),
+    /// 链接时没有把低地址留出来：那一段实际在哪，整个程序被挪了多少（PIE 会被挪）
+    NotLow {
+        at: usize,
+        slide: isize,
+    },
 }
 
 impl fmt::Display for Error {
@@ -40,6 +45,10 @@ impl fmt::Display for Error {
             Error::Unsupported(what) => write!(f, "还没做：{what}"),
             Error::File(path, e) => write!(f, "读不了 {}：{e}", path.display()),
             Error::Status(status) => write!(f, "{:08X}", status.0),
+            Error::NotLow { at, slide } => write!(
+                f,
+                "这个程序链接时没有留出低地址（见 base/crates/host/build.rs）：那一段在 {at:#x}，程序被挪了 {slide:#x}"
+            ),
         }
     }
 }

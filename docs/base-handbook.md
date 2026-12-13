@@ -68,11 +68,14 @@
   有题的 28 种里底座写了 21 种，还差文件 2 种（`NtCreateFile`、`NtFsControlFile`）、
   注册表 5 种（`NtCreateKey`、`NtOpenKey`、`NtOpenKeyEx`、`NtQueryValueKey`、`NtSetValueKey`）。
 - 第 ② 关是整卷：整个探针经 `keainie-base` 跑，和真 Windows 的标准答案比，通过数和当时的默认运行时（k7）比（[ADR 0119](adr/0119-own-base.md)）。
-- 下一步的第一条命令：底座一轮，先看整卷经底座跑停在哪（只看，不改）：
-  `tools/nt-answers/answers.sh build /private/tmp/answers.exe && base/target/…/keainie-base <钉死的 k6 ntdll.dll> /private/tmp/answers.exe`
-  （`keainie-base` 用 `cargo build -p base-host --target x86_64-apple-darwin` 编，路径见 `tests/run_exe.rs`），停在哪个调用就记下来；
-  然后接着写 `NtCreateFile`（`grep -n "NtCreateFile/" tools/nt-answers/probe.c`，挪成单题，补问共享方式不让时报什么，ADR 0158 的待办）。
-  攒着的改动照 `~/.keainie/build/verify-queue.sh` 分组提交：答案、底座、文档三组先提交；中文候选窗口、Chromium 两组等 Wine 上的手动实测。
+- 整卷经底座跑了一次（2026-12-12）：`keainie-base` 说「还没做：有线程局部变量（TLS）的程序」，退出码 126。
+  更根本的是探针导入的不止 ntdll.dll：还有 KERNEL32、ADVAPI32、SHELL32 和 C 运行库的一组（`api-ms-win-crt-*`）。
+  第 ① 关是绕过 ntdll.dll 自己的启动流程、由底座直接接上导入才过的；整卷要让 ntdll.dll 走它自己的启动流程（`LdrInitializeThunk`），
+  由它去装这些 dll、跑它们的初始化。人流统计（B108）那 34 种调用就是为这一步数的。
+- 下一步的第一条命令：底座一轮，定第 ② 关怎么走（写 ADR）：先查人流统计里启动流程要哪几种调用、底座还差哪几种
+  （`grep -n "" docs/research/nt-traffic.md | head -80`），再让 `keainie-base` 有一个「走 ntdll.dll 自己的启动流程」的开关，跑 hello.exe，
+  看第一个没写的调用是哪个。`NtCreateFile` 照旧排在后面（挪成单题，补问共享方式不让时报什么，ADR 0158 的待办）。
+  攒着的改动：答案、底座、文档三组已提交并推送（9527514、c309278、f4fa2e2）；中文候选窗口、Chromium 两组等 Wine 上的手动实测。
   （`NtCreateThreadEx` 不在要写的 34 种里，先不做。）
 - 节奏：3 轮底座配 1 轮主线。B110（32 位画图提速）要 Wine，恢复前测不了；B95（中文候选窗口）里不用 Wine 的部分做完了：补丁 0011 写好、编译过（[ADR 0134](adr/0134-ime-position-before-each-key.md)），等恢复后验证。上一组 3 轮底座（程序的内存、共享内存和文件映射、映射 exe 和 dll）做完了；主线一轮做了 B96（[ADR 0138](adr/0138-chromium-switch-on-direct-launch.md)，等恢复后实测）；这一组底座 3 轮做完了：exe、ntdll.dll 登记进内存表，进程数据块、线程数据块、启动参数登记进去，保护页和栈往下长。主线一轮做了 B105（短链改目标，[ADR 0142](adr/0142-short-chain-releases-idle-performance.md)，只改文档）。这一组底座第 1 轮：线程的栈从内存表要（ADR 0143）；第 2 轮：Windows 代码换到这个栈上跑（ADR 0144）；第 3 轮：照顾问复盘停下往上叠，修了两道题（ADR 0145）。主线一轮：排好验证队列，让真 Windows 答了异常的 25 道题（ADR 0146）。这一组底座第 1 轮：照答案改栈用完的位置（ADR 0146）；第 2 轮：名字空间的题挪成单题、定做法（ADR 0147）；第 3 轮：写名字空间，arm64 上 31 道全对（ADR 0147）。这一组底座第 1 轮：名字空间第二批 20 道边角，照答案改（ADR 0147）；第 2 轮：查进程、查系统、查时间挪成单题，量保留的格子，底座写好（ADR 0149）；第 3 轮：查线程挪成单题，底座有了线程对象（ADR 0150）。主线一轮：B111 的后半，盘符用完时收回指向已经不在了的文件夹的那个（[ADR 0151](adr/0151-reclaim-drive-letters-whose-folder-is-gone.md)）；前半要改 Wine，等恢复。这一组底座第 1 轮：问主线程从哪开始跑，底座记住每条线程当的是谁（ADR 0152）。第 2 轮：出题这一侧扛得住会崩的机器（ADR 0153）。第 3 轮：查令牌挪成单题，底座有了进程的令牌（ADR 0154）。主线：B112 Keainie 这一半，启动程序只查要用的那一个运行时（ADR 0155）。这一组底座第 1 轮：查卷挪成单题，底座分得清磁盘、管道、控制台（ADR 0156）。第 2 轮：按名字查属性，底座有了盘符和文件名（ADR 0157）。第 3 轮：打开已有的文件（ADR 0158）。主线：B112 再快 12 毫秒，找标记用 memchr、启动前不再扫所有进程（ADR 0159）。Rosetta 恢复：x86_64 上跑通底座，第 ① 关过了，单题 21 / 28（ADR 0160、0161）。主线一轮（在前）：B97、B98 查清楚了：D3D12 测试版不另钉提交，同一份 v0.81 源码打开编译开关；DLSS 那部分的许可证和影响（[ADR 0148](adr/0148-dxmt-d3d12-same-source-build-flags.md)），编要等能推送。
 

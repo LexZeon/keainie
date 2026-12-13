@@ -13,8 +13,9 @@ fn main() {
         "-pagezero_size,0x1000",       // 默认禁用低 4 GB，只留一页
         "-image_base,0x200000000",     // 程序自己搬到 8 GB 以后
         "-no_pie",                     // 每次都放在这里，不随机挪
-        "-no_fixup_chains",            // 新的指针格式指不到程序前面的地址
-        "-segalign,0x1000",            // x86_64 的内存页
+        "-no_huge",         // Xcode 15.3 起要有它，大的零填充段才放在指定的地址（Wine 的 configure.ac 也这样）
+        "-no_fixup_chains", // 新的指针格式指不到程序前面的地址
+        "-segalign,0x1000", // x86_64 的内存页
         "-segaddr,KEAINIE_LOW,0x1000", // src/low.rs 里的空段，占住前面的 8 GB
     ] {
         println!("cargo:rustc-link-arg-tests=-Wl,{arg}");

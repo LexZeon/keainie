@@ -230,3 +230,4 @@
 | 2026-12-12 | 能挪的映像第一次放，躲开文件里写的地址（真 Windows 随机放） | [ADR 0161](docs/adr/0161-movable-images-avoid-their-preferred-base.md) |
 | 2026-12-12 | DXMT 的 D3D12 测试版不用另钉提交：我们钉的 v0.81 就是主分支最新的，打开编译开关再编一份；DLSS 那部分的许可证（LGPL、nvapi 头文件 MIT）和对游戏的影响查清了 | [ADR 0148](docs/adr/0148-dxmt-d3d12-same-source-build-flags.md) |
 | 2026-12-12 | 用户更正了短链的原则：不数层数，把闲着的性能放出来。草案每层问三句并用已有数字填了，性能地图提到最前，原跨进程原型变成候选之一 | [ADR 0142](docs/adr/0142-short-chain-releases-idle-performance.md) |
+| 2026-12-12 | CI 上底座的 x86_64 测试拿不到低地址：照 Wine 补链接参数 -no_huge（Xcode 15.3 起要有），出错时报那一段实际在哪、程序被挪了多少 | [ADR 0132](docs/adr/0132-low-addresses-and-entry.md) |
