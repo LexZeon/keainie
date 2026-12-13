@@ -13,9 +13,22 @@ set -u
 # ---------- 去隐私 ----------
 # 家目录换成 ~，用户名、电脑名、主机名换成 <隐藏>。太短（不到 3 个字符）的名字换了会弄坏正文，不按名字换，最后的检查也不按名字查；
 # 但不管名字多长，Users 后面那一段（/Users/x、Z:\Users\x、\\?\unix\Users\x 这类 Mac、Windows 写法）都换掉、都查（顾问审查 7cf7828）。
+# 电脑名、主机名只由苹果的通用名字组成的（Mac、MacBook-Pro-2、Mac mini (3)）认不出是谁，不当隐私：重启后网络没给名字时
+# hostname -s 会变成 Mac，照换的话正文里每个 mac 都没了（和 keainie diagnose 的 generic_host 一样）。
+generic_host() {
+    perl -e '
+        my @w = map { lc } grep { length } split /[-_ ()]+/, $ARGV[0];
+        my $model = qr/^(mac|imac|macbook|air|pro|mini|studio)$/;
+        exit((grep({ /mac/ && /$model/ } @w) && !grep({ !/$model/ && !/^\d+$/ } @w)) ? 0 : 1)' "$1"
+}
 private_values() {
-    printf '%s\n' "${USER:-$(id -un)}" "$(id -F 2>/dev/null)" "$(scutil --get ComputerName 2>/dev/null)" \
-        "$(scutil --get LocalHostName 2>/dev/null)" "$(hostname -s 2>/dev/null)" | awk 'length($0) >= 3' | sort -u
+    local h
+    {
+        printf '%s\n' "${USER:-$(id -un)}" "$(id -F 2>/dev/null)"
+        for h in "$(scutil --get ComputerName 2>/dev/null)" "$(scutil --get LocalHostName 2>/dev/null)" "$(hostname -s 2>/dev/null)"; do
+            generic_host "$h" || printf '%s\n' "$h"
+        done
+    } | awk 'length($0) >= 3' | sort -u
 }
 scrub() {
     PRIV="$(private_values)" HOMEDIR="$HOME" perl -pe '
@@ -59,6 +72,8 @@ if [ "${1:-}" = "--self-test" ]; then
     } > "$tmp/in"
     scrub < "$tmp/in" > "$tmp/out"
     ok=1
+    for h in Mac MacBook-Pro-2 "Mac mini (3)"; do generic_host "$h" || { echo "通用的主机名 $h 被当成了隐私" >&2; ok=0; }; done
+    for h in Alices-MacBook-Pro Studio "Bob's Mac"; do generic_host "$h" && { echo "带人名的主机名 $h 没当隐私" >&2; ok=0; }; done
     leaks "$tmp/out" || ok=0
     grep -q "chip=Apple M2 Max fps=59.9" "$tmp/out" || { echo "正文被改坏了" >&2; ok=0; }
     grep -q "log: ~/.keainie/logs/x.log" "$tmp/out" || { echo "家目录没换成 ~" >&2; ok=0; }

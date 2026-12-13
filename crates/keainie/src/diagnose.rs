@@ -33,7 +33,7 @@ impl Redactor {
         if let Some(n) = home.file_name() {
             add_word(&mut words, &n.to_string_lossy(), "<用户名>");
         }
-        for h in hosts {
+        for h in hosts.iter().filter(|h| !generic_host(h)) {
             add_word(&mut words, h, "<电脑名>");
             // Wine 里的电脑名是 NetBIOS 名：最多 15 个字符
             add_word(&mut words, &h.chars().take(15).collect::<String>(), "<电脑名>");
@@ -110,6 +110,17 @@ impl Redactor {
         }
         numbers(&steam_accounts(&user_dirs(&out)))
     }
+}
+
+/// 只由苹果的通用名字组成的主机名（`Mac`、`MacBook-Pro-2`、`Mac mini (3)`）：认不出是谁，不当隐私抹。
+/// 重启后、网络没给名字时 `hostname -s` 会变成 `Mac`，照抹的话报告里每个「Mac」都没了。至少要有一个带 mac 的词，
+/// 其余只能是型号词或者编号；带着人名的（`Alices-MacBook-Pro`）不算。
+fn generic_host(h: &str) -> bool {
+    let words: Vec<String> =
+        h.split(['-', '_', ' ', '(', ')']).filter(|w| !w.is_empty()).map(str::to_ascii_lowercase).collect();
+    let model = |w: &str| matches!(w, "mac" | "imac" | "macbook" | "air" | "pro" | "mini" | "studio");
+    words.iter().any(|w| w.contains("mac") && model(w))
+        && words.iter().all(|w| model(w) || w.bytes().all(|b| b.is_ascii_digit()))
 }
 
 fn add_word(words: &mut Vec<(String, &'static str)>, w: &str, label: &'static str) {
@@ -503,6 +514,25 @@ mod tests {
         assert_eq!(r.apply("host Alices-MacBook-Pro.local"), "host <电脑名>.local");
         assert_eq!(r.apply("name ALICES-MACBOOK-"), "name <电脑名>");
         assert_eq!(r.apply("on Alice's MacBook Pro now"), "on <电脑名> now");
+    }
+
+    /// 主机名只是苹果的通用名字（重启后、网络没给名字时 `hostname -s` 会变成 `Mac`）：认不出是谁，不抹，
+    /// 不然报告里每个「Mac」都成了 `<电脑名>`。带着人名的照样抹。
+    #[test]
+    fn generic_apple_host_names_are_not_private() {
+        let hosts = ["Mac".into(), "MacBook-Pro-2".into(), "Mac mini (3)".into(), "Alices-MacBook-Pro".into()];
+        let r = Redactor::new(Path::new("/Users/alice"), "alice", &hosts);
+        assert_eq!(
+            r.apply("Apple 芯片的 Mac 上，MacBook-Pro-2、Mac mini (3)"),
+            "Apple 芯片的 Mac 上，MacBook-Pro-2、Mac mini (3)"
+        );
+        assert_eq!(r.apply("host Alices-MacBook-Pro.local"), "host <电脑名>.local");
+        for generic in ["Mac", "iMac", "MacBook Air", "Mac-Studio", "mac-mini-12", "MacBook Pro (2)"] {
+            assert!(generic_host(generic), "{generic}");
+        }
+        for personal in ["Alices-MacBook-Pro", "Studio", "Pro", "Bob's Mac", "MacMini2000x"] {
+            assert!(!generic_host(personal), "{personal}");
+        }
     }
 
     #[test]
