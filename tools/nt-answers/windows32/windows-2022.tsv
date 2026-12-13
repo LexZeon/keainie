@@ -924,6 +924,13 @@ NtQuerySystemInformation/basic_short	C0000004 need=2c
 NtQuerySystemInformation/basic_long	C0000004 need=2c
 NtQuerySystemInformation/basic_null_need	00000000
 NtQuerySystemInformation/bad_class	C0000003
+NtQuerySystemInformation/cpu_long	00000000 need=c
+NtQuerySystemInformation/cpu	00000000 size=c need=c
+NtQuerySystemInformation/cpu_layout	architecture=0 level=2 revision=4 processors=6 untouched=c,10,14,18,1c
+NtQuerySystemInformation/cpu_short	C0000004 need=c
+NtQuerySystemInformation/cpu_zero	C0000004 need=c
+NtQuerySystemInformation/cpu_null_need	00000000
+NtQuerySystemInformation/cpu_from_cpuid	level_is_family=1 revision_is_model_stepping=1
 NtQueryInformationToken/user_no_buffer	C0000023 needs_more=1
 NtQueryInformationToken/user	00000000
 NtQueryInformationToken/bad_class	C0000003

@@ -251,4 +251,5 @@
 | 2026-12-13 | 底座读文件（NtReadFile）：先出第二十三批 40 道题让真 Windows 答，读到末尾也写结果、触发事件。单题 24 / 30 → 25 / 31；整卷（带改动的 ntdll）对上 196 → 202 道，还差查对象、开管道 | [ADR 0172](docs/adr/0172-read-files.md) |
 | 2026-12-13 | 底座开管道（NtCreateNamedPipeFile）：先出第二十四批 60 道题让真 Windows 答，一个实例是一对 Mac 套接字。单题 25 / 31 → 26 / 32；整卷（带改动的 ntdll）越过 CreatePipe，答到第 591 道、对上 584 道，停在程序碰保护页 | [ADR 0173](docs/adr/0173-named-pipes.md) |
 | 2026-12-13 | B111 前半：程序所在的 Mac 文件夹不在任何盘上时，直接用 wine 启动不再崩溃（原来 64、32 位都是退出码 139），32 位用相对路径也能启动了；程序找得到自己和旁边的文件。带盘符的老路输出一字不差，Wine 自带的 path、env、module 测试失败数不变。补丁 0012，随 k8 | [ADR 0174](docs/adr/0174-paths-outside-every-drive.md) |
-| 2026-12-12 | 底座把保护页异常交给程序：整卷越过保护页，答到第 902 道、对上 835 道（原来第 591 道、584 道）；单题 26 / 32 不变 | [ADR 0175](docs/adr/0175-guard-page-exceptions-to-the-program.md) |
+| 2026-12-13 | 底座把保护页异常交给程序：整卷越过保护页，答到第 902 道、对上 835 道（原来第 591 道、584 道）；单题 26 / 32 不变 | [ADR 0175](docs/adr/0175-guard-page-exceptions-to-the-program.md) |
+| 2026-12-13 | 底座答处理器信息：先出第二十五批 7 道题让真 Windows 答，64、32 位和两个版本一字不差；整卷越过 GetSystemInfo，答到第 1014 道、对上 903 道（原来第 902 道、835 道）；单题 26 / 32 不变 | [ADR 0176](docs/adr/0176-processor-information.md) |

@@ -179,3 +179,4 @@
 | [0173](0173-named-pipes.md) | 底座开管道（NtCreateNamedPipeFile）：一个实例是一对 Mac 套接字，整卷越过 CreatePipe | 已采用 |
 | [0174](0174-paths-outside-every-drive.md) | 程序所在的 Mac 文件夹不在任何盘上时 Wine 不再崩溃、程序找得到自己（补丁 0012，随 k8） | 已采用 |
 | [0175](0175-guard-page-exceptions-to-the-program.md) | 程序自己碰保护页时，底座照 Wine 的摆法把异常交给程序：整卷越过保护页，对上 584 → 835 道 | 已采用 |
+| [0176](0176-processor-information.md) | 底座答处理器信息（NtQuerySystemInformation 第 1 类）：先出题让真 Windows 答，整卷越过 GetSystemInfo，对上 835 → 903 道 | 已采用 |

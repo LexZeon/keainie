@@ -798,7 +798,7 @@ extern "efiapi" fn process_facts(out: *mut u64) {
         unsafe { facts.as_ptr().copy_to_nonoverlapping(out, facts.len()) };
     })
 }
-/// GetSystemInfo 会给的、物理内存几页、时钟中断间隔：底座给 Windows 程序定的
+/// GetSystemInfo 会给的、物理内存几页、时钟中断间隔：底座给 Windows 程序定的；最后一格是处理器签名（CPUID 第 1 叶的 EAX）
 extern "efiapi" fn system_facts(out: *mut u64) {
     on_mac(|| {
         let machine = with(|w| w.calls.machine);
@@ -811,8 +811,12 @@ extern "efiapi" fn system_facts(out: *mut u64) {
             info::GRANULARITY,
             machine.physical_pages,
             info::TICK,
+            info::PROCESSOR_ARCHITECTURE_AMD64,
+            machine.level(),
+            machine.revision(),
+            machine.signature.into(),
         ];
-        // 安全：题目给的是 8 格
+        // 安全：题目给的是 12 格
         unsafe { facts.as_ptr().copy_to_nonoverlapping(out, facts.len()) };
     })
 }
@@ -979,7 +983,8 @@ fn ask_with(call: &str, run: impl Fn(&CStr) -> c_int) {
         return answers::check_calls(&[NAMES, "NtOpenSection", SECTIONS], &got, not_here);
     }
     if call != MEMORY {
-        return answers::check(call, &got);
+        let not_here = if cfg!(target_arch = "x86_64") { &[][..] } else { NOT_ON_ARM64 };
+        return answers::check_in("windows", call, &got, not_here);
     }
     let skip = |question: &str| {
         ONLY_IN_THE_WHOLE_PROBE.contains(&question)
@@ -1051,6 +1056,8 @@ const NOT_ON_ARM64: &[&str] = &[
     // 一个 Mac 页里有 4 个 Windows 页，只复制其中一个办不到。规则本身由 base-nt 里 4 KB 页的测试管
     "NtProtectVirtualMemory/writecopy_and_back_unwritten",
     "NtProtectVirtualMemory/writecopy_and_back_written",
+    // 没有 x86 的处理器签名：级别、修订号都是 0，和后面填 0 的 4 个字节分不出在哪。级别、修订号的算法由 base-nt 的测试管
+    "NtQuerySystemInformation/cpu_layout",
 ];
 
 /// 有这个环境变量，说明自己是题目开的子进程，值是要做的事。

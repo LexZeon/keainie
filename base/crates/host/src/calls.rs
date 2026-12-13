@@ -642,11 +642,17 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// 文档「NtQuerySystemInformation」的 4 个参数：查什么、放在哪、多大、实际要多大放在哪。
     fn query_system(&self, a: &Arguments) -> Status {
-        let query = || {
-            if a.get(0) as u32 != info::SYSTEM_BASIC_INFORMATION {
-                return Err(Status::INVALID_INFO_CLASS);
+        let length = a.get(2) & 0xffff_ffff;
+        let query = || match a.get(0) as u32 {
+            info::SYSTEM_BASIC_INFORMATION => {
+                self.give(a.get(1), length, a.get(3), &info::system_basic_information(self.machine))
             }
-            self.give(a.get(1), a.get(2) & 0xffff_ffff, a.get(3), &info::system_basic_information(self.machine))
+            // 处理器信息给的地方大了也行，只写 12 字节（cpu_long）
+            info::SYSTEM_CPU_INFORMATION => {
+                let answer = info::system_cpu_information(self.machine);
+                self.give(a.get(1), length.min(answer.size as u64), a.get(3), &answer)
+            }
+            _ => Err(Status::INVALID_INFO_CLASS),
         };
         query().err().unwrap_or(Status::SUCCESS)
     }
@@ -903,7 +909,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 }
 
-/// 这台 Mac 有几个处理器、多少内存（`sysctl` 的 hw.memsize，苹果公开的）。
+/// 这台 Mac 有几个处理器、多少内存（`sysctl` 的 hw.memsize，苹果公开的）、处理器签名（CPUID 第 1 叶的 EAX，Rosetta 里是它给的）。
 fn machine() -> Machine {
     let processors = std::thread::available_parallelism().map_or(1, |n| n.get() as u32);
     let mut bytes = 0u64;
@@ -912,5 +918,10 @@ fn machine() -> Machine {
     let ok = unsafe {
         libc::sysctlbyname(c"hw.memsize".as_ptr(), (&raw mut bytes).cast(), &mut size, std::ptr::null_mut(), 0)
     };
-    Machine { processors, physical_pages: if ok == 0 { bytes / info::PAGE } else { 0 } }
+    #[cfg(target_arch = "x86_64")]
+    let signature = std::arch::x86_64::__cpuid(1).eax;
+    // arm64 上只做预览，没有 x86 的处理器签名
+    #[cfg(not(target_arch = "x86_64"))]
+    let signature = 0;
+    Machine { processors, physical_pages: if ok == 0 { bytes / info::PAGE } else { 0 }, signature }
 }

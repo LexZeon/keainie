@@ -7,12 +7,8 @@ pub fn questions_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../tools/nt-answers")
 }
 
-/// `got` 要答全 `call` 这种调用的每一道题；几个 Windows 版本里和任何一个一样就算对（和 compare.awk 的规矩一样）。
-pub fn check(call: &str, got: &[(String, String)]) {
-    check_in("windows", call, got, &[]);
-}
-
-/// 同上，标准答案在 `folder` 里；`except` 里的几道不比。
+/// `got` 要答全 `call` 这种调用的每一道题，标准答案在 `folder` 里，`except` 里的几道不比；
+/// 几个 Windows 版本里和任何一个一样就算对（和 compare.awk 的规矩一样）。
 pub fn check_in(folder: &str, call: &str, got: &[(String, String)], except: &[&str]) {
     let wrong = wrong(folder, call, got, |question| except.contains(&question));
     assert!(wrong.is_empty(), "{} 道没对上：\n{}", wrong.len(), wrong.join("\n"));

@@ -23,6 +23,8 @@ pub struct Machine {
     pub processors: u32,
     /// 物理内存有几页（一页 4 KB）
     pub physical_pages: u64,
+    /// 处理器签名：CPUID 第 1 叶的 EAX（Intel 手册卷 2「CPUID」）。不是 x86 的处理器上是 0
+    pub signature: u32,
 }
 
 /// 文档「SYSTEM_INFO structure」：x86_64 上一页 4 KB，分配粒度 64 KB；程序能用的地址从 64 KB 起
@@ -33,6 +35,9 @@ pub const LOWEST: u64 = 0x1_0000;
 /// 取 15.625 毫秒：文档「Timers, Timer Resolution, and Development of Efficient Code」说的默认值
 pub const TICK: u64 = 156_250;
 
+/// 文档「SYSTEM_INFO structure」：wProcessorArchitecture 是 9，x64（AMD 或 Intel）
+pub const PROCESSOR_ARCHITECTURE_AMD64: u64 = 9;
+
 impl Machine {
     /// 能用哪些处理器：一个处理器一位
     pub fn affinity(&self) -> u64 {
@@ -40,6 +45,25 @@ impl Machine {
             64.. => u64::MAX,
             n => (1 << n) - 1,
         }
+    }
+
+    /// 处理器级别：显示用的家族号（Intel 手册卷 2「CPUID」：家族是 0xF 时加上扩展家族），
+    /// 真 Windows 的 GetSystemInfo 就是它（cpu_from_cpuid 的 level_is_family）
+    pub fn level(&self) -> u64 {
+        let family = self.signature >> 8 & 0xf;
+        let extended = if family == 0xf { self.signature >> 20 & 0xff } else { 0 };
+        (family + extended).into()
+    }
+
+    /// 处理器修订号：高字节是显示用的型号（家族是 6 或 0xF 时加上扩展型号乘 16），低字节是步进
+    /// （文档「SYSTEM_INFO structure」的 xxyy；真 Windows 上的 cpu_from_cpuid 的 revision_is_model_stepping）
+    pub fn revision(&self) -> u64 {
+        let family = self.signature >> 8 & 0xf;
+        let mut model = self.signature >> 4 & 0xf;
+        if family == 6 || family == 0xf {
+            model += (self.signature >> 16 & 0xf) << 4;
+        }
+        (model << 8 | self.signature & 0xf).into()
     }
 }
 
@@ -100,6 +124,21 @@ pub fn process_basic_information(this: ProcessFacts, machine: Machine) -> Answer
 
 /// SystemBasicInformation。格子在哪是量出来的（NtQuerySystemInformation/basic_layout）；处理器个数照文档。
 /// 长度不对时也写实际要多大（/basic_short、/basic_long）
+/// 处理器信息（第 1 类，文档里没有）：kernel32 的 GetSystemInfo 拿它填架构、级别、修订号、处理器个数。
+/// 真 Windows 的答案（q_info.h 的 cpu_*）：一共 12 字节，四个 2 字节的值依次在 0、2、4、6（cpu_layout），
+/// 后面 4 个字节也写（没问是什么，底座填 0），再往后不动；给的地方大了也行（cpu_long），实际要多大照样写 12。
+pub const SYSTEM_CPU_INFORMATION: u32 = 1;
+pub fn system_cpu_information(machine: Machine) -> Answer {
+    let fields = vec![
+        (0, PROCESSOR_ARCHITECTURE_AMD64, 2),
+        (2, machine.level(), 2),
+        (4, machine.revision(), 2),
+        (6, machine.processors.min(u16::MAX.into()).into(), 2),
+        (8, 0, 4),
+    ];
+    Answer { size: 12, fields, need_when_wrong: true }
+}
+
 pub fn system_basic_information(machine: Machine) -> Answer {
     let fields = vec![
         // 第一格真 Windows 写了，是什么没问过
@@ -136,9 +175,21 @@ mod tests {
         assert_eq!(system_time(UNIX_EPOCH - Duration::from_secs(1)), 116_444_735_990_000_000);
     }
 
+    /// 两种常见的服务器处理器的签名（Intel 手册卷 2「CPUID」的格式）：
+    /// 家族 6、扩展型号 5、型号 5、步进 7；家族 0xF、扩展家族 0xA、型号 1、步进 1
+    #[test]
+    fn level_and_revision_come_from_the_signature() {
+        let machine = |signature| Machine { processors: 4, physical_pages: 0, signature };
+        assert_eq!((machine(0x0005_0657).level(), machine(0x0005_0657).revision()), (6, 0x5507));
+        assert_eq!((machine(0x00a0_0f11).level(), machine(0x00a0_0f11).revision()), (0x19, 0x0101));
+        // 家族不是 6 也不是 0xF：扩展的两项都不算
+        assert_eq!((machine(0x00ff_0543).level(), machine(0x00ff_0543).revision()), (5, 0x0403));
+        assert_eq!((machine(0).level(), machine(0).revision()), (0, 0));
+    }
+
     #[test]
     fn one_bit_per_processor() {
-        let machine = |processors| Machine { processors, physical_pages: 0 };
+        let machine = |processors| Machine { processors, physical_pages: 0, signature: 0 };
         assert_eq!(machine(1).affinity(), 1);
         assert_eq!(machine(10).affinity(), 0x3ff);
         assert_eq!(machine(64).affinity(), u64::MAX);

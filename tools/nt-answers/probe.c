@@ -482,6 +482,12 @@ static void system_facts(ULONG_PTR *f)
     f[0] = si.dwPageSize; f[1] = (ULONG_PTR)si.lpMinimumApplicationAddress; f[2] = (ULONG_PTR)si.lpMaximumApplicationAddress;
     f[3] = si.dwActiveProcessorMask; f[4] = si.dwNumberOfProcessors; f[5] = si.dwAllocationGranularity; f[6] = (ULONG_PTR)(m.ullTotalPhys / si.dwPageSize);
     f[7] = increment;
+    /* 文档「SYSTEM_INFO structure」：架构、级别、修订号；再加上 CPUID 第 1 叶的 EAX（处理器签名），拿来看级别、修订号是怎么算的 */
+    f[8] = si.wProcessorArchitecture; f[9] = si.wProcessorLevel; f[10] = si.wProcessorRevision;
+    {
+        unsigned int a, b, c, d;
+        f[11] = __get_cpuid(1, &a, &b, &c, &d) ? a : 0;
+    }
 }
 static LONGLONG file_time(void) { FILETIME t; GetSystemTimeAsFileTime(&t); return (LONGLONG)t.dwHighDateTime << 32 | t.dwLowDateTime; }
 static void wait_ms(ULONG ms) { Sleep(ms); }

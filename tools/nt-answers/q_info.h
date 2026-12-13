@@ -35,7 +35,7 @@ static char *info_where(char *at, const char *what, const BYTE *buf, ULONG size,
     if (at[-1] != 0 && at[-1] != ' ') *at++ = ' ';
     while (*what) *at++ = *what++;
     *at++ = '=';
-    for (offset = 0; offset + width <= size; offset += 4) {
+    for (offset = 0; offset + width <= size; offset += width < 4 ? width : 4) {
         if (!info_same(buf + offset, value, width)) continue;
         if (found++) *at++ = ',';
         digits = 0;
@@ -83,10 +83,45 @@ static void q_process_info(void)
     pNtClose(h);
 }
 
+/* 处理器信息（第 1 类）：文档「NtQuerySystemInformation」里没有这一类，kernel32 的 GetSystemInfo 拿它填架构、级别、修订号
+ * （文档「SYSTEM_INFO structure」）。先给大一点的地方看要多大，再照它要的大小查，和从旁边 GetSystemInfo 看到的逐格比（2 字节一格），
+ * 再少给一个字节、不给地方。
+ * 最后一道看级别、修订号和 CPUID 第 1 叶的 EAX 是什么关系（Intel 手册卷 2「CPUID」的显示用家族、型号）。 */
+static void q_system_cpu(const ULONG_PTR *facts)
+{
+    BYTE buf[32]; ULONG need, size, signature = (ULONG)facts[11], family, model; NTS s; char layout[240], *at = layout + 1;
+
+    info_fill(buf, sizeof(buf));
+    need = 0; s = pNtQuerySystemInformation(1, buf, sizeof(buf), &need);
+    SAY("NtQuerySystemInformation/cpu_long", "%08lX need=%lx", CODE(s), (unsigned long)need);
+    size = need && need <= sizeof(buf) ? need : sizeof(buf);
+    info_fill(buf, sizeof(buf));
+    need = 0; s = pNtQuerySystemInformation(1, buf, size, &need);
+    SAY("NtQuerySystemInformation/cpu", "%08lX size=%lx need=%lx", CODE(s), (unsigned long)size, (unsigned long)need);
+    layout[0] = 0;
+    at = info_where(at, "architecture", buf, sizeof(buf), facts[8], 2);
+    at = info_where(at, "level", buf, sizeof(buf), facts[9], 2);
+    at = info_where(at, "revision", buf, sizeof(buf), facts[10], 2);
+    at = info_where(at, "processors", buf, sizeof(buf), facts[4], 2);
+    info_where(at, "untouched", buf, sizeof(buf), INFO_UNTOUCHED, 4);
+    SAY("NtQuerySystemInformation/cpu_layout", "%s", layout + 1);
+    need = 0; s = pNtQuerySystemInformation(1, buf, size - 1, &need);
+    SAY("NtQuerySystemInformation/cpu_short", "%08lX need=%lx", CODE(s), (unsigned long)need);
+    need = 0; s = pNtQuerySystemInformation(1, NULL, 0, &need);
+    SAY("NtQuerySystemInformation/cpu_zero", "%08lX need=%lx", CODE(s), (unsigned long)need);
+    st("NtQuerySystemInformation/cpu_null_need", pNtQuerySystemInformation(1, buf, size, NULL));
+    model = signature >> 4 & 0xf;
+    family = signature >> 8 & 0xf;
+    if (family == 6 || family == 0xf) model += (signature >> 16 & 0xf) << 4;
+    if (family == 0xf) family += signature >> 20 & 0xff;
+    SAY("NtQuerySystemInformation/cpu_from_cpuid", "level_is_family=%d revision_is_model_stepping=%d", facts[9] == family,
+        facts[10] == (model << 8 | (signature & 0xf)));
+}
+
 /* 文档「NtQuerySystemInformation」：SystemBasicInformation 是 0，SYSTEM_BASIC_INFORMATION 是 24 字节保留、4 个指针保留，然后是处理器个数 */
 static void q_system_info(void)
 {
-    ULONG_PTR buf[16], facts[8]; ULONG need, size = sizeof(void *) == 8 ? 64 : 44; NTS s; char layout[240], *at = layout + 1;
+    ULONG_PTR buf[16], facts[12]; ULONG need, size = sizeof(void *) == 8 ? 64 : 44; NTS s; char layout[240], *at = layout + 1;
 
     info_fill(buf, sizeof(buf));
     need = 0; s = pNtQuerySystemInformation(0, buf, size, &need);
@@ -109,6 +144,7 @@ static void q_system_info(void)
     SAY("NtQuerySystemInformation/basic_long", "%08lX need=%lx", CODE(s), (unsigned long)need);
     st("NtQuerySystemInformation/basic_null_need", pNtQuerySystemInformation(0, buf, size, NULL));
     st("NtQuerySystemInformation/bad_class", pNtQuerySystemInformation(0x7fff, buf, 64, &need));
+    q_system_cpu(facts);
 }
 
 /* 文档「NtQuerySystemTime」「GetSystemTimeAsFileTime」：从 1601 年起的 100 纳秒数 */

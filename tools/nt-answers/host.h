@@ -35,7 +35,7 @@ struct host {
     void (WINAPI *process_facts)(ULONG_PTR facts[4]);
     /* GetSystemInfo 的页大小、最低和最高地址、处理器掩码、处理器个数、分配粒度，GlobalMemoryStatusEx 的物理内存有几页，
      * GetSystemTimeAdjustment 的时钟中断间隔（100 纳秒为单位） */
-    void (WINAPI *system_facts)(ULONG_PTR facts[8]);
+    void (WINAPI *system_facts)(ULONG_PTR facts[12]);
     LONGLONG (WINAPI *file_time)(void); /* GetSystemTimeAsFileTime */
     void (WINAPI *wait_ms)(ULONG ms); /* 等这么多毫秒 */
     ULONG_PTR (WINAPI *thread_start_address)(void); /* start_thread 开的线程从哪开始跑 */
