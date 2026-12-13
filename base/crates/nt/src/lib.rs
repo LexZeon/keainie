@@ -15,6 +15,7 @@ pub mod image;
 pub mod info;
 pub mod names;
 pub mod numbers;
+pub mod object;
 pub mod pipe;
 pub mod process;
 pub mod section;
@@ -210,6 +211,24 @@ impl<H: Host> Clone for Object<H> {
             Object::Directory(d) => Object::Directory(d.clone()),
             Object::Thread(t) => Object::Thread(t.clone()),
             Object::Token(t) => Object::Token(t.clone()),
+        }
+    }
+}
+
+impl<H: Host> Object<H> {
+    /// 两个句柄指着的是不是同一个对象（NtQueryObject 的句柄个数，/basic_second_handle）。
+    /// 进程分别开的句柄各有一份，指着这个进程的都算同一个。
+    pub fn same(&self, other: &Self) -> bool {
+        use crate::process::Process;
+        match (self, other) {
+            (Object::Event(a), Object::Event(b)) => Arc::ptr_eq(a, b),
+            (Object::File(a), Object::File(b)) => Arc::ptr_eq(a, b),
+            (Object::Process(a), Object::Process(b)) => Arc::ptr_eq(a, b) || a.is_this_process() && b.is_this_process(),
+            (Object::Section(a), Object::Section(b)) => Arc::ptr_eq(a, b),
+            (Object::Directory(a), Object::Directory(b)) => Arc::ptr_eq(a, b),
+            (Object::Thread(a), Object::Thread(b)) => Arc::ptr_eq(a, b),
+            (Object::Token(a), Object::Token(b)) => Arc::ptr_eq(a, b),
+            _ => false,
         }
     }
 }

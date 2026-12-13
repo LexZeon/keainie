@@ -13,6 +13,7 @@ use base_nt::space::{Fault, Kind, MEM_COMMIT, PAGE_READONLY};
 use base_nt::{Host, Status};
 use std::path::PathBuf;
 use std::process::Command;
+use std::sync::OnceLock;
 
 struct TestHost;
 impl Host for TestHost {
@@ -45,8 +46,14 @@ fn pages() -> MacPages {
 }
 
 /// 编出只有一个 `.apiset` 节的 dll（apiset.c）。没装 mingw-w64 时返回 None 并说明；CI 里设了 KEAINIE_BASE_REQUIRE_MINGW，缺了就失败。
+/// 一个测试程序只编一次：两个测试同时编进同一个文件，一个还在写、另一个就去读，会撞上（2026-12-13 提交前的检查里碰到过）。
 fn fixture() -> Option<(PathBuf, Vec<u8>)> {
-    let out = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("host-apiset.dll");
+    static BUILT: OnceLock<Option<(PathBuf, Vec<u8>)>> = OnceLock::new();
+    BUILT.get_or_init(build).clone()
+}
+
+fn build() -> Option<(PathBuf, Vec<u8>)> {
+    let out = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("host-apiset-{}.dll", std::process::id()));
     let result = Command::new("x86_64-w64-mingw32-gcc")
         .args(["-O2", "-shared", "-nostdlib", "-ffreestanding", "-Wl,-e,entry", "-Wl,--no-insert-timestamp", "-o"])
         .arg(&out)

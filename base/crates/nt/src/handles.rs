@@ -23,9 +23,25 @@ pub struct Opened<T> {
 #[derive(Debug, Default)]
 pub struct NameHold(());
 
+/// 句柄自己的两个标志（文档「SetHandleInformation」）：子进程继承（HANDLE_FLAG_INHERIT）、保护不让关（HANDLE_FLAG_PROTECT_FROM_CLOSE）。
+/// 只在这一个句柄上，同一个对象的别的句柄不受影响（NtSetInformationObject/other_handle_untouched）。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct HandleFlags {
+    pub inherit: bool,
+    pub protect: bool,
+}
+
+/// [`Handles::describe`] 查到的：对象和权限、两个标志、这个进程里有几个句柄指着同一个对象。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Described<T> {
+    pub opened: Opened<T>,
+    pub flags: HandleFlags,
+    pub handles: u32,
+}
+
 struct Entry<T> {
     opened: Opened<T>,
-    protected: bool,
+    flags: HandleFlags,
     /// 有名字的对象才有。只拿着、复制句柄时跟着走，不读
     name: Option<Arc<NameHold>>,
 }
@@ -62,8 +78,13 @@ impl<T: Clone> Handles<T> {
 
     /// 同上，有名字的对象带上它的 [`NameHold`]。
     pub fn insert_named(&self, object: T, access: u32, name: Option<Arc<NameHold>>) -> Handle {
+        self.insert_with(object, access, HandleFlags::default(), name)
+    }
+
+    /// 同上，一开始就带着标志（OBJECT_ATTRIBUTES 里给了 OBJ_INHERIT 的，NtQueryObject/flags_created_inheritable）。
+    pub fn insert_with(&self, object: T, access: u32, flags: HandleFlags, name: Option<Arc<NameHold>>) -> Handle {
         let mut slots = self.lock();
-        Self::put(&mut slots, Entry { opened: Opened { object, access }, protected: false, name })
+        Self::put(&mut slots, Entry { opened: Opened { object, access }, flags, name })
     }
 
     fn put(slots: &mut Slots<T>, entry: Entry<T>) -> Handle {
@@ -82,15 +103,15 @@ impl<T: Clone> Handles<T> {
     }
 
     /// `NtDuplicateObject` 在这个进程里（ADR 0171）：再开一个句柄指着同一个对象，名字跟着走，最后一个句柄关了名字才没。
-    /// `access` 从对象和源句柄的权限算出新句柄的权限。`same_attributes` 时关不掉的新句柄也关不掉
-    /// （NtDuplicateObject/protected_same_attributes），不然关得掉（/protected_plain）。
+    /// `access` 从对象和源句柄的权限算出新句柄的权限。`flags` 从源句柄的标志算出新句柄的：
+    /// 照搬时关不掉的新句柄也关不掉（NtDuplicateObject/protected_same_attributes），不然关得掉（/protected_plain）。
     /// `close_source` 时先关源句柄，新句柄就落在它空出来的号码上（/close_source 的新句柄和源句柄一样）；
     /// 源句柄关不掉时不关，复制照样成功（/protected_close_source）。
     pub fn duplicate(
         &self,
         handle: Handle,
         access: impl FnOnce(&T, u32) -> u32,
-        same_attributes: bool,
+        flags: impl FnOnce(HandleFlags) -> HandleFlags,
         close_source: bool,
     ) -> Result<Handle, Status> {
         let mut slots = self.lock();
@@ -98,12 +119,8 @@ impl<T: Clone> Handles<T> {
         let source = slots.entries.get(i).and_then(Option::as_ref).ok_or(Status::INVALID_HANDLE)?;
         let object = source.opened.object.clone();
         let access = access(&object, source.opened.access);
-        let entry = Entry {
-            opened: Opened { object, access },
-            protected: same_attributes && source.protected,
-            name: source.name.clone(),
-        };
-        let closed = if close_source && !source.protected {
+        let entry = Entry { opened: Opened { object, access }, flags: flags(source.flags), name: source.name.clone() };
+        let closed = if close_source && !source.flags.protect {
             slots.free.push(i);
             slots.entries[i].take()
         } else {
@@ -123,11 +140,33 @@ impl<T: Clone> Handles<T> {
         entry.map(|e| e.opened.clone()).ok_or(Status::INVALID_HANDLE)
     }
 
-    /// 文档「SetHandleInformation」的 HANDLE_FLAG_PROTECT_FROM_CLOSE：保护以后关不掉。
+    /// 这个进程里有几个句柄指着 `matches` 说是的对象。
+    pub fn count(&self, matches: impl Fn(&T) -> bool) -> u32 {
+        self.lock().entries.iter().flatten().filter(|e| matches(&e.opened.object)).count() as u32
+    }
+
+    /// 查一个真句柄，连同它的标志、这个进程里指着同一个对象的句柄有几个（`same` 说两个对象是不是同一个）。
+    /// 文档「NtQueryObject」的 PUBLIC_OBJECT_BASIC_INFORMATION 要 HandleCount（NtQueryObject/basic_second_handle）。
+    pub fn describe(&self, handle: Handle, same: impl Fn(&T, &T) -> bool) -> Result<Described<T>, Status> {
+        let slots = self.lock();
+        let entry = index(handle).and_then(|i| slots.entries.get(i)?.as_ref()).ok_or(Status::INVALID_HANDLE)?;
+        let count = slots.entries.iter().flatten().filter(|e| same(&e.opened.object, &entry.opened.object)).count();
+        Ok(Described { opened: entry.opened.clone(), flags: entry.flags, handles: count as u32 })
+    }
+
+    /// 改一个真句柄的两个标志（`NtSetInformationObject` 的第 4 类）。
+    pub fn set_flags(&self, handle: Handle, flags: HandleFlags) -> Result<(), Status> {
+        let mut slots = self.lock();
+        let entry = index(handle).and_then(|i| slots.entries.get_mut(i)?.as_mut());
+        entry.ok_or(Status::INVALID_HANDLE)?.flags = flags;
+        Ok(())
+    }
+
+    /// 文档「SetHandleInformation」的 HANDLE_FLAG_PROTECT_FROM_CLOSE：保护以后关不掉。继承那个标志不动。
     pub fn protect_from_close(&self, handle: Handle, protected: bool) -> Result<(), Status> {
         let mut slots = self.lock();
         let entry = index(handle).and_then(|i| slots.entries.get_mut(i)?.as_mut());
-        entry.ok_or(Status::INVALID_HANDLE)?.protected = protected;
+        entry.ok_or(Status::INVALID_HANDLE)?.flags.protect = protected;
         Ok(())
     }
 
@@ -145,7 +184,7 @@ impl<T: Clone> Handles<T> {
             let Some(slot) = slots.entries.get_mut(i) else { return Status::INVALID_HANDLE };
             match slot {
                 None => return Status::INVALID_HANDLE,
-                Some(entry) if entry.protected => return Status::HANDLE_NOT_CLOSABLE,
+                Some(entry) if entry.flags.protect => return Status::HANDLE_NOT_CLOSABLE,
                 Some(_) => {}
             }
             let closed = slot.take();

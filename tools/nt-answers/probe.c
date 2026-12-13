@@ -63,6 +63,8 @@ static NTS (NTAPI *pNtQueryInformationFile)(HANDLE, IOSB *, void *, ULONG, ULONG
 static NTS (NTAPI *pNtSetInformationFile)(HANDLE, IOSB *, void *, ULONG, ULONG);
 static NTS (NTAPI *pNtWaitForSingleObject)(HANDLE, BOOLEAN, LARGE_INTEGER *);
 static NTS (NTAPI *pNtDelayExecution)(BOOLEAN, LARGE_INTEGER *);
+static NTS (NTAPI *pNtQueryObject)(HANDLE, ULONG, void *, ULONG, ULONG *);
+static NTS (NTAPI *pNtSetInformationObject)(HANDLE, ULONG, void *, ULONG);
 static NTS (NTAPI *pNtCreateNamedPipeFile)(HANDLE *, ACCESS_MASK, OATTR *, IOSB *, ULONG, ULONG, ULONG, ULONG, ULONG, ULONG, ULONG, ULONG, ULONG, LARGE_INTEGER *);
 static NTS (NTAPI *pNtDuplicateObject)(HANDLE, HANDLE, HANDLE, HANDLE *, ACCESS_MASK, ULONG, ULONG);
 static NTS (NTAPI *pNtOpenKeyEx)(HANDLE *, ACCESS_MASK, OATTR *, ULONG);
@@ -601,6 +603,7 @@ static ULONG thread_exit_code(HANDLE thread) { DWORD code = 0; WaitForSingleObje
 #include "q_wait.h"
 #include "q_fsctl.h"
 #include "q_delay.h"
+#include "q_object.h"
 static void q_thread(void) { q_thread_info(); }
 #include "q_exception.h"
 
@@ -696,7 +699,7 @@ static int single(const WCHAR *dll)
                || run(&host, "NtOpenFile") || run(&host, "NtCreateFile") || run(&host, "NtCreateEvent") || run(&host, "NtDuplicateObject") ||
                run(&host, "NtReadFile") || run(&host, "NtCreateNamedPipeFile") || run(&host, "NtQueryInformationFile") ||
                run(&host, "NtSetInformationFile") || run(&host, "NtWaitForSingleObject") || run(&host, "NtFsControlFile") ||
-               run(&host, "NtDelayExecution");
+               run(&host, "NtDelayExecution") || run(&host, "NtQueryObject") || run(&host, "NtSetInformationObject");
 }
 
 int main(void)
@@ -707,7 +710,7 @@ int main(void)
     GET(NtCreateSection); GET(NtMapViewOfSection); GET(NtUnmapViewOfSection); GET(NtCreateFile); GET(NtOpenFile); GET(NtWriteFile);
     GET(NtQueryAttributesFile); GET(NtQueryVolumeInformationFile); GET(NtCreateKey); GET(NtOpenKey); GET(NtSetValueKey); GET(NtQueryValueKey);
     GET(NtDeleteKey); GET(NtQueryInformationProcess); GET(NtQueryInformationToken); GET(NtQuerySystemInformation); GET(NtQuerySystemTime);
-    GET(NtQuerySection); GET(NtOpenDirectoryObject); GET(NtOpenSection); GET(NtCreateEvent); GET(NtDuplicateObject); GET(NtReadFile); GET(NtCreateNamedPipeFile); GET(NtQueryInformationFile); GET(NtWaitForSingleObject); GET(NtDelayExecution); GET(NtSetInformationFile); GET(NtOpenKeyEx); GET(NtQueryInformationThread);
+    GET(NtQuerySection); GET(NtOpenDirectoryObject); GET(NtOpenSection); GET(NtCreateEvent); GET(NtDuplicateObject); GET(NtReadFile); GET(NtCreateNamedPipeFile); GET(NtQueryInformationFile); GET(NtWaitForSingleObject); GET(NtDelayExecution); GET(NtQueryObject); GET(NtSetInformationObject); GET(NtSetInformationFile); GET(NtOpenKeyEx); GET(NtQueryInformationThread);
     GET(NtTerminateProcess); GET(NtFsControlFile);
     if (missing) return 2;
     { int argc = 0; WCHAR **argv = CommandLineToArgvW(GetCommandLineW(), &argc);
@@ -721,7 +724,7 @@ int main(void)
     swprintf(dir, MAX_PATH * 2, L"%lskeainie-answers-%lu", tmp, GetCurrentProcessId());
     if (!CreateDirectoryW(dir, NULL)) { fprintf(stderr, "建不了临时文件夹\n"); return 2; }
     if (dll) { missing = single(dll); delete_images(); DeleteFileW(test_file()); RemoveDirectoryW(dir); return missing; }
-    q_close(); q_memory(); q_sections(); q_images(); q_image(); q_image_copy(); q_start_memory(); q_guard(); q_file(); q_write(); q_read(); q_pipe(); q_position_query(); q_position_set(); q_wait(); q_delay(); q_registry(); q_info();
+    q_close(); q_memory(); q_sections(); q_images(); q_image(); q_image_copy(); q_start_memory(); q_guard(); q_file(); q_write(); q_read(); q_pipe(); q_position_query(); q_position_set(); q_wait(); q_delay(); q_object_query(); q_object_set(); q_registry(); q_info();
     q_directory(); q_open_section(); q_event(); q_open_key_ex(); q_thread(); q_dup(); q_terminate(); q_fsctl(); q_exception();
     delete_images(); DeleteFileW(test_file());
     RemoveDirectoryW(dir);

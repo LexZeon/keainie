@@ -961,9 +961,9 @@ NtWaitForSingleObject/pipe_reader	00000000
 NtWaitForSingleObject/section	C0000022
 NtWaitForSingleObject/directory	C0000022
 NtWaitForSingleObject/directory_synchronize	C0000022
-NtDelayExecution/zero	40000024 slept=right
-NtDelayExecution/zero_alertable	40000024 slept=right
-NtDelayExecution/zero_odd_alertable	40000024 slept=right
+NtDelayExecution/zero	either
+NtDelayExecution/zero_alertable	either
+NtDelayExecution/zero_odd_alertable	either
 NtDelayExecution/one_tick	00000000 slept=right
 NtDelayExecution/one_millisecond	00000000 slept=right
 NtDelayExecution/one_millisecond_alertable	00000000 slept=right
@@ -973,7 +973,63 @@ NtDelayExecution/ten_milliseconds_from_now	00000000 slept=right
 NtDelayExecution/bad_interval	80000002 slept=right
 NtDelayExecution/top_page_interval	C0000005 slept=right
 NtDelayExecution/misaligned_by_1	80000002 slept=right
-NtDelayExecution/misaligned_by_4	40000024 slept=right
+NtDelayExecution/misaligned_by_4	either
+NtQueryObject/flags_new	00000000 ret=2 inherit=0 protect=0 next=a5
+NtQueryObject/flags_created_inheritable	00000000 ret=2 inherit=1 protect=0 next=a5
+NtQueryObject/flags_long_buffer	00000000 ret=2 inherit=0 protect=0 next=a5
+NtQueryObject/flags_short_buffer	C0000004 ret=2 inherit=a5 protect=a5 next=a5
+NtQueryObject/flags_zero_buffer	C0000004 ret=2 inherit=a5 protect=a5 next=a5
+NtQueryObject/flags_null_return_length	00000000 ret=a5a5a5a5 inherit=0 protect=0 next=a5
+NtQueryObject/flags_bad_buffer	C0000005 ret=a5a5a5a5 inherit=a5 protect=a5 next=a5
+NtQueryObject/flags_no_access	00000000 ret=2 inherit=0 protect=0 next=a5
+NtQueryObject/flags_closed	C0000008 ret=a5a5a5a5 inherit=a5 protect=a5 next=a5
+NtQueryObject/flags_null_handle	C0000008 ret=a5a5a5a5 inherit=a5 protect=a5 next=a5
+NtQueryObject/flags_current_process	00000000 ret=2 inherit=0 protect=0 next=a5
+NtQueryObject/flags_current_thread	00000000 ret=2 inherit=0 protect=0 next=a5
+NtQueryObject/basic	00000000 ret=38 attributes=0 access=1f0003 handles=1
+NtQueryObject/basic_inheritable	00000000 ret=38 attributes=2 access=1f0003 handles=1
+NtQueryObject/basic_protected	00000000 ret=38 attributes=1 access=1f0003 handles=1
+NtQueryObject/basic_second_handle	00000000 ret=38 attributes=0 access=100000 handles=2
+NtQueryObject/basic_after_second_closed	00000000 ret=38 attributes=0 access=1f0003 handles=1
+NtQueryObject/basic_short_buffer	C0000004 ret=0 attributes=a5a5a5a5 access=a5a5a5a5 handles=a5a5a5a5
+NtQueryObject/basic_long_buffer	C0000004 ret=0 attributes=a5a5a5a5 access=a5a5a5a5 handles=a5a5a5a5
+NtQueryObject/basic_null_return_length	00000000 ret=a5a5a5a5 attributes=0 access=1f0003 handles=1
+NtQueryObject/basic_bad_buffer	C0000005 ret=a5a5a5a5 attributes=a5a5a5a5 access=a5a5a5a5 handles=a5a5a5a5
+NtQueryObject/basic_misaligned_buffer	00000000 ret=38
+NtQueryObject/basic_current_process	00000000 ret=38 attributes=0 access=1fffff
+NtQueryObject/unknown_class	C0000003 ret=a5a5a5a5 inherit=a5 protect=a5 next=a5
+NtQueryObject/unknown_class_bad_handle	C0000003 ret=a5a5a5a5 inherit=a5 protect=a5 next=a5
+NtQueryObject/short_buffer_bad_handle	C0000008 ret=a5a5a5a5 inherit=a5 protect=a5 next=a5
+NtQueryObject/flags_bad_buffer_bad_handle	C0000005 ret=a5a5a5a5 inherit=a5 protect=a5 next=a5
+NtQueryObject/basic_bad_buffer_bad_handle	C0000008 ret=0 attributes=a5a5a5a5 access=a5a5a5a5 handles=a5a5a5a5
+NtQueryObject/basic_short_buffer_bad_handle	C0000008 ret=0 attributes=a5a5a5a5 access=a5a5a5a5 handles=a5a5a5a5
+NtQueryObject/basic_current_thread	00000000 ret=38 attributes=0 access=1fffff
+NtQueryObject/flags_minus_3	C0000008 ret=a5a5a5a5 inherit=a5 protect=a5 next=a5
+NtQueryObject/flags_minus_4	C0000008 ret=a5a5a5a5 inherit=a5 protect=a5 next=a5
+NtSetInformationObject/protect	00000000 inherit=0 protect=1 close=C0000235
+NtSetInformationObject/unprotect	00000000 close=00000000
+NtSetInformationObject/inherit	00000000 inherit=1 protect=0
+NtSetInformationObject/both	00000000 inherit=1 protect=1
+NtSetInformationObject/odd_values	00000000 inherit=1 protect=1
+NtSetInformationObject/neither	00000000 inherit=0 protect=0
+NtSetInformationObject/short_buffer	C0000004 inherit=0 protect=0
+NtSetInformationObject/long_buffer	C0000004 inherit=0 protect=0
+NtSetInformationObject/zero_buffer	C0000004 inherit=0 protect=0
+NtSetInformationObject/bad_buffer	C0000005
+NtSetInformationObject/no_access	00000000 protect=1
+NtSetInformationObject/other_handle_untouched	inherit=0 protect=0
+NtSetInformationObject/closed	C0000022
+NtSetInformationObject/null_handle	C0000022
+NtSetInformationObject/current_process	C0000022
+NtSetInformationObject/current_thread	C0000022
+NtSetInformationObject/basic_class	C0000003
+NtSetInformationObject/unknown_class	C0000003
+NtSetInformationObject/short_buffer_bad_handle	C0000004
+NtSetInformationObject/bad_buffer_bad_handle	C0000005
+NtSetInformationObject/unknown_class_bad_handle	C0000003
+NtSetInformationObject/then_duplicate_same_attributes	00000000 inherit=1 protect=1
+NtSetInformationObject/then_duplicate_plain	00000000 inherit=0 protect=0
+NtSetInformationObject/then_duplicate_inherit_attribute	00000000 inherit=1 protect=1
 NtOpenKey/missing	C0000034
 NtCreateKey/new	00000000 disposition=1
 NtCreateKey/existing	00000000 disposition=2

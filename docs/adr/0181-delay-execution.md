@@ -62,6 +62,10 @@
   一路上「还没做」的调用里不再有 `NtDelayExecution`。
 - 整卷还是停在建子进程（`NtCreateUserProcess`）。
 
+## 后来改的
+- ADR 0183：睡 0 让出去没有要看当时有没有别的线程在等，Server 2025 同一台机器两遍答得不一样（40000024 和 0）。
+  睡 0 的 3 道和 `misaligned_by_4` 改成两种都算对（`either`）。底座照旧答 40000024。
+
 ## 还没做
 - 一直睡（NULL、最长的一段）：要有别的线程或者 APC 能叫醒才有意义。
 - 能被叫醒的真的被叫醒（STATUS_ALERTED、STATUS_USER_APC）。

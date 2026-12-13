@@ -4,7 +4,7 @@
 use crate::memory::{self, ProgramMemory};
 use base_nt::control::{self, Answer, Control};
 use base_nt::file::{self, FileInformation, Read, Write};
-use base_nt::handles::{Handle, Handles};
+use base_nt::handles::{Handle, HandleFlags, Handles};
 use base_nt::image::{self, Images};
 use base_nt::info::{self, Machine, ProcessFacts};
 use base_nt::names::{Kind, Name, Names};
@@ -226,6 +226,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             "NtWaitForSingleObject" => Self::wait_for_single_object,
             "NtFsControlFile" => Self::fs_control,
             "NtDelayExecution" => Self::delay_execution,
+            "NtQueryObject" => Self::query_object,
+            "NtSetInformationObject" => Self::set_information_object,
             "NtQuerySection" => Self::query_section,
             "NtQuerySystemInformation" => Self::query_system,
             "NtQuerySystemTime" => Self::query_system_time,
@@ -351,11 +353,14 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 文档「NtCreateSection」的 7 个参数：句柄放在哪、要的权限、名字这些、大小放在哪、保护、种类、文件。
     fn create_section(&self, a: &Arguments) -> Status {
         let create = || {
-            // OBJECT_ATTRIBUTES 里的名字（ADR 0147）。安全描述符、能不能给子进程还没用到：还不能开子进程
-            let name = match a.get(2) {
+            // OBJECT_ATTRIBUTES 里的名字（ADR 0147）、句柄属性（ADR 0183）。安全描述符还没用到
+            let given = match a.get(2) {
                 0 => None,
-                at => Some(Name::read(&self.memory, at)?).filter(|name| name.text.is_some()),
+                at => Some(Name::read(&self.memory, at)?),
             };
+            let flags =
+                given.as_ref().map_or_else(HandleFlags::default, |name| HandleFlags::from_attributes(name.flags));
+            let name = given.filter(|name| name.text.is_some());
             let size = match a.get(3) {
                 0 => None,
                 at => Some(self.memory.read_i64(at).ok_or(Status::ACCESS_VIOLATION)?),
@@ -366,7 +371,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             let [access, protect, attributes] = [1, 4, 5].map(|which| a.get(which) as u32);
             let call = section::Create { access, size, protect, attributes, file: a.handle(6) };
             let (handle, status) = match name {
-                None => (section::create(&self.handles, &self.images, call)?, Status::SUCCESS),
+                None => {
+                    let section = Object::Section(section::build(&self.handles, &self.images, call)?);
+                    (self.handles.insert_with(section, section::specific_access(access), flags, None), Status::SUCCESS)
+                }
                 Some(name) => {
                     let section = section::build(&self.handles, &self.images, call)?;
                     self.names.insert(
@@ -390,10 +398,13 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 开始时触发没有只看低 8 位（BOOLEAN），不是 0 就是触发了（/initial_two）。失败时句柄不动（64 位）。
     fn create_event(&self, a: &Arguments) -> Status {
         let create = || {
-            let name = match a.get(2) {
+            let given = match a.get(2) {
                 0 => None,
-                at => Some(Name::read(&self.memory, at)?).filter(|name| name.text.is_some()),
+                at => Some(Name::read(&self.memory, at)?),
             };
+            let flags =
+                given.as_ref().map_or_else(HandleFlags::default, |name| HandleFlags::from_attributes(name.flags));
+            let name = given.filter(|name| name.text.is_some());
             let auto_reset = match a.get(3) as u32 {
                 0 => false,
                 1 => true,
@@ -405,7 +416,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             let event = Object::Event(Arc::new(base_nt::Event::new(auto_reset, a.get(4) as u8 != 0)));
             let access = base_nt::Event::specific_access(a.get(1) as u32);
             let (handle, status) = match name {
-                None => (self.handles.insert(event, access), Status::SUCCESS),
+                None => (self.handles.insert_with(event, access, flags, None), Status::SUCCESS),
                 Some(name) => self.names.insert(&self.handles, &name, event, access)?,
             };
             self.memory.write(a.get(0), &handle.to_ne_bytes());
@@ -428,6 +439,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             a.handle(1),
             a.handle(2),
             a.get(4) as u32,
+            a.get(5) as u32,
             a.get(6) as u32,
         );
         if target != 0 {
@@ -735,7 +747,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 return Err(Status::ACCESS_VIOLATION);
             }
             let how = file::open_options(a.get(1) as u32, a.get(4) as u32, a.get(5) as u32)?;
-            let file = match base_nt::dos::parse(&Name::read(&self.memory, a.get(2))?)? {
+            let name = Name::read(&self.memory, a.get(2))?;
+            let file = match base_nt::dos::parse(&name)? {
                 base_nt::dos::Target::Nul => crate::files::open_nul(how)?,
                 // 打开管道的另一端（NtCreateNamedPipeFile/open_other_end，ADR 0173）
                 base_nt::dos::Target::Pipe(name) => self.pipes.open(&name, how)?,
@@ -743,7 +756,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                     crate::files::open_found(&crate::files::find(&self.drives, &path)?, how)?
                 }
             };
-            let handle = self.handles.insert(Object::File(Arc::new(file)), how.access);
+            let flags = HandleFlags::from_attributes(name.flags);
+            let handle = self.handles.insert_with(Object::File(Arc::new(file)), how.access, flags, None);
             let mut result = [0; 16];
             result[8..].copy_from_slice(&FILE_OPENED.to_ne_bytes());
             self.memory.write(a.get(3), &result);
@@ -765,7 +779,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 return Err(Status::ACCESS_VIOLATION);
             }
             let how = file::create_options(a.get(1) as u32, a.get(6) as u32, a.get(8) as u32, a.get(7) as u32)?;
-            let (file, information) = match base_nt::dos::parse(&Name::read(&self.memory, a.get(2))?)? {
+            let name = Name::read(&self.memory, a.get(2))?;
+            let (file, information) = match base_nt::dos::parse(&name)? {
                 // NUL 设备只当它总在：除了打开的几种都没问过
                 base_nt::dos::Target::Nul => (crate::files::open_nul(how.open)?, file::FILE_OPENED),
                 // 管道的另一端：和 NtOpenFile 一样。怎么建（disposition）对管道有什么用还没问过，都当打开
@@ -783,7 +798,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                     }
                 },
             };
-            let handle = self.handles.insert(Object::File(Arc::new(file)), how.open.access);
+            let flags = HandleFlags::from_attributes(name.flags);
+            let handle = self.handles.insert_with(Object::File(Arc::new(file)), how.open.access, flags, None);
             let mut result = [0; 16];
             result[8..].copy_from_slice(&information.to_ne_bytes());
             self.memory.write(a.get(3), &result);
@@ -819,7 +835,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 // 在别处建管道还没问过
                 base_nt::dos::Target::Nul | base_nt::dos::Target::File(_) => return Err(Status::NOT_IMPLEMENTED),
             };
-            let handle = self.handles.insert(Object::File(Arc::new(file)), how.access);
+            let flags = HandleFlags::from_attributes(name.flags);
+            let handle = self.handles.insert_with(Object::File(Arc::new(file)), how.access, flags, None);
             let mut result = [0; 16];
             result[8..].copy_from_slice(&information.to_ne_bytes());
             self.memory.write(a.get(3), &result);
@@ -882,6 +899,23 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 Status::NOT_IMPLEMENTED
             }
         }
+    }
+
+    /// 文档「NtQueryObject」的 5 个参数：句柄、类、放在哪、多大、实际多大放在哪（ADR 0183，规矩在 [`base_nt::object`]）。
+    fn query_object(&self, a: &Arguments) -> Status {
+        let call = base_nt::object::Query {
+            handle: a.handle(0),
+            class: a.get(1) as u32,
+            at: a.get(2),
+            length: a.get(3) as u32,
+            returned_at: a.get(4),
+        };
+        base_nt::object::query(&self.handles, &self.memory, call)
+    }
+
+    /// 4 个参数：句柄、类、给的东西在哪、多大（和 NtQueryObject 的前 4 个一样，ADR 0183）。
+    fn set_information_object(&self, a: &Arguments) -> Status {
+        base_nt::object::set(&self.handles, &self.memory, a.handle(0), a.get(1) as u32, a.get(2), a.get(3) as u32)
     }
 
     /// 两个参数：能不能被叫醒（BOOLEAN，底座没有谁会来叫醒，不看）、放睡多久的地方（ADR 0181）

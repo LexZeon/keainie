@@ -46,6 +46,8 @@ static NTS (NTAPI *pNtQueryInformationFile)(HANDLE, IOSB *, void *, ULONG, ULONG
 static NTS (NTAPI *pNtWaitForSingleObject)(HANDLE, BOOLEAN, LARGE_INTEGER *);
 static NTS (NTAPI *pNtFsControlFile)(HANDLE, HANDLE, void *, void *, IOSB *, ULONG, const void *, ULONG, void *, ULONG);
 static NTS (NTAPI *pNtDelayExecution)(BOOLEAN, LARGE_INTEGER *);
+static NTS (NTAPI *pNtQueryObject)(HANDLE, ULONG, void *, ULONG, ULONG *);
+static NTS (NTAPI *pNtSetInformationObject)(HANDLE, ULONG, void *, ULONG);
 static NTS (NTAPI *pNtSetInformationFile)(HANDLE, IOSB *, void *, ULONG, ULONG);
 static int (__cdecl *p_vsnprintf)(char *, size_t, const char *, va_list);
 
@@ -175,6 +177,14 @@ static void delay_info(void)
 {
     if ((pNtDelayExecution = host->ntdll("NtDelayExecution")) && (pNtQuerySystemTime = host->ntdll("NtQuerySystemTime"))) q_delay();
 }
+#include "q_object.h"
+static int object_ready(void)
+{
+    return (pNtQueryObject = host->ntdll("NtQueryObject")) && (pNtSetInformationObject = host->ntdll("NtSetInformationObject")) &&
+           (pNtCreateEvent = host->ntdll("NtCreateEvent")) && (pNtDuplicateObject = host->ntdll("NtDuplicateObject"));
+}
+static void object_query_info(void) { if (object_ready()) q_object_query(); }
+static void object_set_info(void) { if (object_ready()) q_object_set(); }
 #include "q_fsctl.h"
 static void fsctl_info(void)
 {
@@ -261,7 +271,9 @@ __declspec(dllexport) int WINAPI run(const struct host *h, const char *call)
                                                                       { "NtSetInformationFile", position_set_info },
                                                                       { "NtWaitForSingleObject", wait_info },
                                                                       { "NtFsControlFile", fsctl_info },
-                                                                      { "NtDelayExecution", delay_info } };
+                                                                      { "NtDelayExecution", delay_info },
+                                                                      { "NtQueryObject", object_query_info },
+                                                                      { "NtSetInformationObject", object_set_info } };
     unsigned i; const char *a, *b;
 
     if (!prepare(h)) return 1;

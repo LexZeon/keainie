@@ -2,7 +2,7 @@
 //! 复制句柄：`NtDuplicateObject`（文档「ZwDuplicateObject」「DuplicateHandle」，ADR 0171）。现在只在这个进程自己里面复制。
 //! 行为照真 Windows 的答案（tools/nt-answers/q_dup.h，「NtDuplicateObject/…」）。
 
-use crate::handles::{Handle, Handles, Opened, CURRENT_PROCESS, CURRENT_THREAD};
+use crate::handles::{Handle, HandleFlags, Handles, Opened, CURRENT_PROCESS, CURRENT_THREAD};
 use crate::process::{Process, PROCESS_DUP_HANDLE};
 use crate::thread::Thread;
 use crate::{Event, Host, Object, Status};
@@ -49,13 +49,16 @@ fn specific_access<H: Host>(object: &Object<H>, access: u32) -> u32 {
 /// 先查源进程，再查目标进程：目标进程是 NULL 时只能关源句柄（「关别的进程里的句柄」的用法），这时成功、新句柄是 0
 /// （/null_target_process_close_source）；不关就是 C000000D（/null_target_process）。
 /// 权限：照原样，或者照要的给，比源句柄多也行（/more_access_than_source），0 就是什么都不准（/no_access 等不了）。
-/// 句柄属性（OBJ_INHERIT 等）收下不管，不认识的位也不报错（/inherit、/bad_attributes）：还没有子进程会继承。
+/// 新句柄的两个标志：给了 DUPLICATE_SAME_ATTRIBUTES 照搬源句柄的（NtSetInformationObject/then_duplicate_same_attributes），
+/// 不然看给的句柄属性，OBJ_INHERIT 就能继承（/then_duplicate_inherit_attribute）。不认识的位不报错（/bad_attributes）。
+#[allow(clippy::too_many_arguments)]
 pub fn duplicate<H: Host>(
     handles: &Handles<Object<H>>,
     source_process: Handle,
     source: Handle,
     target_process: Handle,
     access: u32,
+    attributes: u32,
     options: u32,
 ) -> Result<Handle, Status> {
     this_process(handles, source_process)?;
@@ -70,6 +73,8 @@ pub fn duplicate<H: Host>(
     }
     this_process(handles, target_process)?;
     let same_access = options & DUPLICATE_SAME_ACCESS != 0;
+    let same_attributes = options & DUPLICATE_SAME_ATTRIBUTES != 0;
+    let given = HandleFlags::from_attributes(attributes);
     // 伪句柄复制出真句柄；伪句柄本身关不掉，一起关源句柄时什么都不做（/current_process_close_source）
     let (object, all) = match source {
         CURRENT_PROCESS => {
@@ -78,8 +83,11 @@ pub fn duplicate<H: Host>(
         CURRENT_THREAD => (Object::Thread(Thread::current().ok_or(Status::NOT_IMPLEMENTED)?), THREAD_ALL_ACCESS),
         source => {
             let access = |object: &Object<H>, has| if same_access { has } else { specific_access(object, access) };
-            return handles.duplicate(source, access, options & DUPLICATE_SAME_ATTRIBUTES != 0, close_source);
+            let flags = |has| if same_attributes { has } else { given };
+            return handles.duplicate(source, access, flags, close_source);
         }
     };
-    Ok(handles.insert(object, if same_access { all } else { access }))
+    // 伪句柄没有标志，照搬就是什么都没有
+    let flags = if same_attributes { HandleFlags::default() } else { given };
+    Ok(handles.insert_with(object, if same_access { all } else { access }, flags, None))
 }

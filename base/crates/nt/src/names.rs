@@ -5,7 +5,7 @@
 //! 依据：文档「OBJECT_ATTRIBUTES structure」「InitializeObjectAttributes macro」「Kernel object namespaces」「CreateFileMapping」，
 //! 和 tools/nt-answers/q_names.h 的题（题目名写在规则旁边）。没问过的写着「没问过」，下一批题问（docs/research/nt-answers.md）。
 
-use crate::handles::{Handle, Handles, NameHold, Opened};
+use crate::handles::{Handle, HandleFlags, Handles, NameHold, Opened};
 use crate::section::Section;
 use crate::space::Pages;
 use crate::{Event, Host, Memory, Object, Status};
@@ -14,6 +14,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 
 /// 名字不分大小写（文档「InitializeObjectAttributes macro」）
 pub const OBJ_CASE_INSENSITIVE: u32 = 0x40;
+/// 文档「OBJECT_ATTRIBUTES」：子进程能继承这个句柄（[`crate::handles::HandleFlags`]）
+pub const OBJ_INHERIT: u32 = 2;
 /// 建的时候这个名字已经有了，就打开原来的（同上）
 pub const OBJ_OPENIF: u32 = 0x80;
 /// 64 位程序里 OBJECT_ATTRIBUTES 有多大
@@ -306,7 +308,7 @@ impl<H: Host> Names<H> {
         if access & !found.allowed != 0 {
             return Err(Status::ACCESS_DENIED);
         }
-        Ok(handles.insert_named(found.object, access, found.hold))
+        Ok(handles.insert_with(found.object, access, HandleFlags::from_attributes(name.flags), found.hold))
     }
 
     /// 带名字建的对象放进去，再放进句柄表。返回句柄，和成功时的状态码。
@@ -330,15 +332,16 @@ impl<H: Host> Names<H> {
             return Err(Status::ACCESS_DENIED);
         }
         let hold = Arc::new(NameHold::default());
+        let flags = HandleFlags::from_attributes(name.flags);
         let held = Held::temporary(&object, &hold).ok_or(Status::NOT_IMPLEMENTED)?;
         match place.directory.put(&last, held, ignore_case) {
-            Ok(()) => Ok((handles.insert_named(object, access, Some(hold)), Status::SUCCESS)),
+            Ok(()) => Ok((handles.insert_with(object, access, flags, Some(hold)), Status::SUCCESS)),
             Err(existing) if Kind::of(&existing.object) != Kind::of(&object) => Err(Status::OBJECT_TYPE_MISMATCH),
             Err(_) if name.flags & OBJ_OPENIF == 0 => Err(Status::OBJECT_NAME_COLLISION),
             // 原来的是系统放的，权限不够：没问过
             Err(existing) if access & !existing.allowed != 0 => Err(Status::ACCESS_DENIED),
             Err(existing) => {
-                Ok((handles.insert_named(existing.object, access, existing.hold), Status::OBJECT_NAME_EXISTS))
+                Ok((handles.insert_with(existing.object, access, flags, existing.hold), Status::OBJECT_NAME_EXISTS))
             }
         }
     }
