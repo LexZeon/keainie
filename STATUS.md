@@ -288,3 +288,4 @@
 | 2026-12-13 | 中文输入法的候选窗口补丁第二版在 Wine 里测了：大多数程序里候选窗口已经准确地跟着光标（和 Mac 自己的程序一样）；浏览器、游戏聊天框那一种，第一次打字时还停在窗口左下角，接着查，还不放进运行时 | [ADR 0134](docs/adr/0134-ime-position-before-each-key.md) |
 | 2026-12-13 | 第一次量了新底座的速度，和现在的 Keainie Wine 比：读注册表、复制句柄这类要问 Wine 后台进程的，新底座快 18～134 倍；程序启动到退出 53 毫秒（Wine 第一次打开要 4.6 秒）；但看时间这类最便宜的调用，新底座还慢 10～43%，下一轮先修 | [ADR 0203](docs/adr/0203-base-performance-column.md) |
 | 2026-12-13 | 新底座会看时间了（游戏每帧都要用的那种，NtQueryPerformanceCounter）：和真 Windows 的 15 道题答得一样，速度和现在的 Keainie Wine 一样（66 对 65 纳秒）；还更正了上一次的测量：Wine 第一次打开程序约 1 秒，不是 4.6 秒，新底座和 Wine 启动差不多快 | [ADR 0204](docs/adr/0204-performance-counter.md) |
+| 2026-12-13 | 新底座让程序「睡一下」「等一个已经好了的东西」更快了：睡 0 从 273 纳秒到 240，等从 96 到 59，现在都比 Keainie Wine 快（Wine 247、92）；考卷分数没变 | [ADR 0205](docs/adr/0205-read-the-clock-only-when-needed.md) |

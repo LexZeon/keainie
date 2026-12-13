@@ -33,13 +33,14 @@ pub enum Wait {
     Forever,
 }
 
-/// `timeout_at` 是程序放 LARGE_INTEGER 的地方，0 是一直等；`now` 是现在，和 NtQuerySystemTime 一样从 1601 年算起、100 纳秒为单位。
+/// `timeout_at` 是程序放 LARGE_INTEGER 的地方，0 是一直等；`now` 读现在的时间，和 NtQuerySystemTime 一样从 1601 年算起、100 纳秒为单位。
+/// 只有超时是正数（到哪个时刻）、又真要等时才读：一直等、已经触发、从现在起多久都用不上（ADR 0205）。
 pub fn wait_for_single<H: Host>(
     handles: &Handles<Object<H>>,
     memory: &impl Memory,
     handle: Handle,
     timeout_at: u64,
-    now: u64,
+    now: impl FnOnce() -> u64,
 ) -> Wait {
     let timeout = match timeout_at {
         0 => None,
@@ -150,7 +151,8 @@ pub enum Delay {
 /// 3. 0：40000024（没让出去，/zero）；很短的、早就过了的时刻：0。
 ///
 /// 底座只有一条 Windows 线程，没有谁能来叫醒它，能被叫醒的和不能的一样（/zero_alertable、/one_millisecond_alertable）。
-pub fn delay(memory: &impl Memory, interval_at: u64, now: u64) -> Result<Delay, Status> {
+/// `now` 和 [`wait_for_single`] 的一样，只有睡到哪个时刻时才读（ADR 0205）。
+pub fn delay(memory: &impl Memory, interval_at: u64, now: impl FnOnce() -> u64) -> Result<Delay, Status> {
     if !interval_at.is_multiple_of(4) {
         return Err(Status::DATATYPE_MISALIGNMENT);
     }
@@ -160,9 +162,13 @@ pub fn delay(memory: &impl Memory, interval_at: u64, now: u64) -> Result<Delay, 
     }
 }
 
-/// 超时还剩多久；0 或者已经过了是 `None`。负数是从现在起多久，正数是到哪个时刻。
-fn left(value: i64, now: u64) -> Option<Duration> {
-    let ticks = if value < 0 { value.unsigned_abs() } else { (value as u64).saturating_sub(now) };
+/// 超时还剩多久；0 或者已经过了是 `None`。负数是从现在起多久，正数是到哪个时刻：只有正数才读 `now`。
+fn left(value: i64, now: impl FnOnce() -> u64) -> Option<Duration> {
+    let ticks = match value {
+        0 => 0,
+        ..0 => value.unsigned_abs(),
+        _ => (value as u64).saturating_sub(now()),
+    };
     (ticks > 0).then(|| Duration::from_nanos(ticks.saturating_mul(100)))
 }
 
@@ -187,14 +193,17 @@ mod tests {
     #[test]
     fn timeouts_count_in_hundreds_of_nanoseconds() {
         let now = 1_000_000;
-        assert_eq!(left(0, now), None);
-        assert_eq!(left(-1, now), Some(Duration::from_nanos(100)));
-        assert_eq!(left(-10_000, now), Some(Duration::from_millis(1)));
+        let clock = || now;
+        // 0 和负数（从现在起多久）用不上现在几点：读了就算错（ADR 0205）
+        let never = || -> u64 { panic!("用不上现在的时间") };
+        assert_eq!(left(0, never), None);
+        assert_eq!(left(-1, never), Some(Duration::from_nanos(100)));
+        assert_eq!(left(-10_000, never), Some(Duration::from_millis(1)));
         // 正数是时刻：早就过了的、正好是现在的不等，以后的等到那时
-        assert_eq!(left(1, now), None);
-        assert_eq!(left(now as i64, now), None);
-        assert_eq!(left(now as i64 + 30, now), Some(Duration::from_nanos(3000)));
+        assert_eq!(left(1, clock), None);
+        assert_eq!(left(now as i64, clock), None);
+        assert_eq!(left(now as i64 + 30, clock), Some(Duration::from_nanos(3000)));
         // 最长的一段：不溢出
-        assert_eq!(left(i64::MIN, now), Some(Duration::from_nanos(u64::MAX)));
+        assert_eq!(left(i64::MIN, never), Some(Duration::from_nanos(u64::MAX)));
     }
 }

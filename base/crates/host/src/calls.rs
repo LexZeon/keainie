@@ -1227,7 +1227,6 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let mut until = None;
         loop {
             let seen = wait::generation();
-            let now = info::system_time(std::time::SystemTime::now());
             match wait::wait_for_single(&self.handles, &self.memory, a.handle(0), a.get(2), now) {
                 Wait::Done(status) => {
                     if status == Status::NOT_IMPLEMENTED && crate::verbose() {
@@ -1274,7 +1273,6 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// 两个参数：能不能被叫醒（BOOLEAN，底座没有谁会来叫醒，不看）、放睡多久的地方（ADR 0181）
     fn delay_execution(&self, a: &Arguments) -> Status {
-        let now = info::system_time(std::time::SystemTime::now());
         match wait::delay(&self.memory, a.get(1), now) {
             Ok(Delay::Sleep(time)) => {
                 std::thread::sleep(time);
@@ -1580,6 +1578,11 @@ fn counter() -> u64 {
         return 0;
     }
     now.tv_sec as u64 * 10_000_000 + now.tv_nsec as u64 / 100
+}
+
+/// 现在几点（和 NtQuerySystemTime 一样）。等、睡只在超时是「到哪个时刻」时才要（ADR 0205）。
+fn now() -> u64 {
+    info::system_time(std::time::SystemTime::now())
 }
 
 #[cfg(test)]

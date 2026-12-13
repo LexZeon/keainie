@@ -197,6 +197,7 @@
 | [0191](0191-traps-to-the-program.md) | 除以零、断点、坏指令、特权指令，底座也交给程序（SIGFPE、SIGTRAP、SIGILL，hlt 这类是陷阱号 13 的 SIGSEGV；Rosetta 把读控制寄存器报成坏指令，也认成特权指令）；标准答案第三十二批 3 道。整卷第一次经底座跑完，记分牌「整卷」0 → 27 / 41，对上 1207 / 1325 | 已采用 |
 | [0192](0192-divide-overflow.md) | 除法的商放不下，底座答整数溢出 C0000095：Rosetta 给的和除以零一模一样，解码那条 div/idiv（寄存器、内存、相对 rip、SIB）看除数是不是 0。整卷对上 1208 / 1325 | 已采用 |
 | [0193](0193-raised-exceptions-in-ntdll.md) | 程序自己抛的异常照真 Windows 带标志 0x80、叫「继续」处理函数：Wine 在程序这一侧就交完了，改的是借来的 ntdll.dll（`base/wine-patches/0002`，草稿）；先问了真 Windows 3 道。整卷对上 1214 / 1328 | 已采用 |
+| [0205](0205-read-the-clock-only-when-needed.md) | 睡和等只在要「到哪个时刻」时才读钟（Codex T-212 的线索，自己量）：睡 0 273 → 240 纳秒、等已经好了的事件 96 → 59，比 Wine 快了；新加 `tools/base-bench/compare.py` 比前后；没改到的路会随代码挪位置动 4%～11%，三个对照写清楚 | 已采用 |
 | [0204](0204-performance-counter.md) | 看时间 `NtQueryPerformanceCounter`（第三十九批 15 道，四台答一样）：频率 10 MHz；两个指针先查 4 对齐（不对答 80000002）、再查能不能写（不能答 C0000005），有一个不行就什么都不写；底座用 Mac 的 `CLOCK_MONOTONIC_RAW`；整卷 1397 / 1403（共 1444）、按调用 41 / 46 | 已采用 |
 | [0203](0203-base-performance-column.md) | 底座的性能一栏（第一性 3）：同一个程序交替经底座和 k7 各跑 7 轮，要问 wineserver 的底座快 18～134 倍；冷启动那张表量得不对（等了管道），改量后两边差不多、Wine 第一次打开约 1 秒（「后来」）；便宜的调用底座慢 10～43%，每帧最多的 `NtQueryPerformanceCounter` 底座还没有 | 已采用 |
 | [0202](0202-first-principles.md) | 第一性（用户定的）：目的（一台 Mac 也能和朋友玩同一个 Windows 游戏）、事实（唯一的标准是真 Windows 的回答）、代价（每一层都要拿测量数据说明凭什么不能少）；写在攻坚手册最前面，以后的 ADR 注明靠哪一条 | 已采用 |
