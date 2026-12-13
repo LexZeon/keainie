@@ -1,0 +1,134 @@
+From: Keainie contributors
+Subject: [PATCH] ntdll: Run programs from a Mac folder that is outside every drive.
+
+When the program's Mac folder belongs to no drive of the prefix, `wine /path/app.exe`
+crashed at startup (exit code 139): find_drive_nt_root() succeeds there without a
+name, and get_full_path() used that NULL name. It now uses unix_to_nt_file_name(),
+which falls back to the \??\unix\ name, the same way the startup directory already does.
+
+The program then still could not find itself: the loader (FullDllName, what
+GetModuleFileName returns) and RtlSetCurrentDirectory_U() cut the \??\ prefix
+off every name, leaving a relative "unix\Users\..." path. Names with a drive letter
+are still shortened to "C:\...", \??\UNC\ still becomes \; any other name now
+keeps the \\?\ prefix, which GetModuleFileName is documented to return when the
+module was loaded that way. find_fullname_module() compares accordingly, so loading
+the program again by its full name finds the same module. A current directory of
+this kind that would not fit gets STATUS_NAME_TOO_LONG instead of overflowing.
+
+Names with a drive letter behave exactly as before. Keainie itself maps the program's
+folder to a drive first, so this matters for direct `wine` calls, for 32-bit
+programs (which failed to start even with a relative name) and for anything else
+that hands Wine a Unix path outside the drives.
+
+License: LGPL-2.1-or-later, the same as the files it changes.
+---
+--- a/dlls/ntdll/loader.c
++++ b/dlls/ntdll/loader.c
+@@ -634,7 +634,20 @@
+     return NULL;
+ }
+ 
++
++/* Keainie: FullDllName keeps the \\?\ prefix when there is no drive letter (see alloc_module) */
++static BOOL fullname_matches( const UNICODE_STRING *name, const UNICODE_STRING *full )
++{
++    UNICODE_STRING rest = *full;
+ 
++    if (rest.Length > 4 * sizeof(WCHAR) && !wcsncmp( rest.Buffer, L"\\\\?\\", 4 ))
++    {
++        rest.Length -= 4 * sizeof(WCHAR);
++        rest.Buffer += 4;
++    }
++    return RtlEqualUnicodeString( name, &rest, TRUE );
++}
++
+ /**********************************************************************
+  *	    find_fullname_module
+  *
+@@ -650,14 +663,14 @@
+     name.Length -= 4 * sizeof(WCHAR);  /* for \??\ prefix */
+     name.Buffer += 4;
+ 
+-    if (cached_modref && RtlEqualUnicodeString( &name, &cached_modref->ldr.FullDllName, TRUE ))
++    if (cached_modref && fullname_matches( &name, &cached_modref->ldr.FullDllName ))
+         return cached_modref;
+ 
+     mark = &NtCurrentTeb()->Peb->LdrData->InLoadOrderModuleList;
+     for (entry = mark->Flink; entry != mark; entry = entry->Flink)
+     {
+         LDR_DATA_TABLE_ENTRY *mod = CONTAINING_RECORD(entry, LDR_DATA_TABLE_ENTRY, InLoadOrderLinks);
+-        if (RtlEqualUnicodeString( &name, &mod->FullDllName, TRUE ))
++        if (fullname_matches( &name, &mod->FullDllName ))
+         {
+             cached_modref = CONTAINING_RECORD(mod, WINE_MODREF, ldr);
+             return cached_modref;
+@@ -1565,7 +1578,7 @@
+     wm->CheckSum          = nt->OptionalHeader.CheckSum;
+     wm->ldr.TimeDateStamp = nt->FileHeader.TimeDateStamp;
+ 
+-    if (!(buffer = RtlAllocateHeap( GetProcessHeap(), 0, nt_name->Length - 3 * sizeof(WCHAR) )))
++    if (!(buffer = RtlAllocateHeap( GetProcessHeap(), 0, nt_name->Length + sizeof(WCHAR) )))
+     {
+         RtlFreeHeap( GetProcessHeap(), 0, wm );
+         return NULL;
+@@ -1586,11 +1599,17 @@
+         memcpy( buffer + 1, nt_name->Buffer + 7 /* \??\UNC prefix */, nt_name->Length - 7 * sizeof(WCHAR) );
+         buffer[nt_name->Length/sizeof(WCHAR) - 6] = 0;
+     }
+-    else
++    else if (nt_name->Length >= 6 * sizeof(WCHAR) && nt_name->Buffer[5] == ':')
+     {
+         memcpy( buffer, nt_name->Buffer + 4 /* \??\ prefix */, nt_name->Length - 4 * sizeof(WCHAR) );
+         buffer[nt_name->Length/sizeof(WCHAR) - 4] = 0;
+     }
++    else  /* Keainie: no drive letter (\??\unix\): keep it a \\?\ path, as GetModuleFileName documents */
++    {
++        memcpy( buffer, nt_name->Buffer, nt_name->Length );
++        buffer[nt_name->Length/sizeof(WCHAR)] = 0;
++        buffer[1] = '\\';
++    }
+     if ((p = wcsrchr( buffer, '\\' ))) p++;
+     else p = buffer;
+     RtlInitUnicodeString( &wm->ldr.FullDllName, buffer );
+--- a/dlls/ntdll/path.c
++++ b/dlls/ntdll/path.c
+@@ -1007,6 +1007,13 @@
+         nts = STATUS_OBJECT_NAME_INVALID;
+         goto out;
+     }
++    /* Keainie: without a drive letter the whole \\?\ name is kept below; it must fit, with a trailing backslash */
++    if (newdir.Length >= 6 * sizeof(WCHAR) && newdir.Buffer[5] != ':' && wcsnicmp( newdir.Buffer + 4, L"UNC\\", 4 ) &&
++        newdir.Length + 2 * sizeof(WCHAR) > curdir->DosPath.MaximumLength)
++    {
++        nts = STATUS_NAME_TOO_LONG;
++        goto out;
++    }
+ 
+     InitializeObjectAttributes( &attr, &newdir, OBJ_CASE_INSENSITIVE, 0, NULL );
+     nts = NtOpenFile( &handle, FILE_TRAVERSE | SYNCHRONIZE, &attr, &io, FILE_SHARE_READ | FILE_SHARE_WRITE,
+@@ -1039,6 +1046,12 @@
+         size -= 2;
+         *ptr = '\\';
+     }
++    else if (size < 2 || ptr[1] != ':')  /* Keainie: no drive letter (\??\unix\): keep it a \\?\ path */
++    {
++        ptr -= 4;
++        size += 4;
++        ptr[1] = '\\';
++    }
+ 
+     memcpy( curdir->DosPath.Buffer, ptr, size * sizeof(WCHAR));
+     curdir->DosPath.Buffer[size] = 0;
+--- a/dlls/ntdll/unix/file.c
++++ b/dlls/ntdll/unix/file.c
+@@ -4391,7 +4391,9 @@
+     ULONG prefix_len, len = max( ARRAY_SIZE(unix_prefixW), wcslen(curdir) ) + strlen(name) + 1;
+ 
+     /* special case for Unix file name */
+-    if (name[0] == '/' && !find_drive_nt_root( name, strlen(name), &ret, FILE_OPEN )) goto done;
++    /* Keainie: outside every drive find_drive_nt_root() succeeds without a name;
++     * use the \??\unix\ name then, as unix_to_nt_file_name() does. */
++    if (name[0] == '/' && !unix_to_nt_file_name( name, &ret, FILE_OPEN )) goto done;
+ 
+     if (!(ret = malloc( len * sizeof(WCHAR) ))) return STATUS_NO_MEMORY;
+ 

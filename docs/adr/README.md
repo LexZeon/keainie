@@ -177,3 +177,4 @@
 | [0171](0171-duplicate-handles.md) | 底座复制句柄（NtDuplicateObject）：先出题让真 Windows 答，关掉源句柄时新句柄落在同一个号码上 | 已采用 |
 | [0172](0172-read-files.md) | 底座读文件（NtReadFile）：先出题让真 Windows 答，读到末尾也写结果、触发事件 | 已采用 |
 | [0173](0173-named-pipes.md) | 底座开管道（NtCreateNamedPipeFile）：一个实例是一对 Mac 套接字，整卷越过 CreatePipe | 已采用 |
+| [0174](0174-paths-outside-every-drive.md) | 程序所在的 Mac 文件夹不在任何盘上时 Wine 不再崩溃、程序找得到自己（补丁 0012，随 k8） | 已采用 |

@@ -250,3 +250,4 @@
 | 2026-12-13 | 底座复制句柄（NtDuplicateObject）：先出第二十二批 25 道题让真 Windows 答，当前进程、线程的伪句柄也能复制成真句柄。单题 23 / 29 → 24 / 30；整卷（带改动的 ntdll）对上 187 → 196 道，还差读文件、查对象、开管道 | [ADR 0171](docs/adr/0171-duplicate-handles.md) |
 | 2026-12-13 | 底座读文件（NtReadFile）：先出第二十三批 40 道题让真 Windows 答，读到末尾也写结果、触发事件。单题 24 / 30 → 25 / 31；整卷（带改动的 ntdll）对上 196 → 202 道，还差查对象、开管道 | [ADR 0172](docs/adr/0172-read-files.md) |
 | 2026-12-13 | 底座开管道（NtCreateNamedPipeFile）：先出第二十四批 60 道题让真 Windows 答，一个实例是一对 Mac 套接字。单题 25 / 31 → 26 / 32；整卷（带改动的 ntdll）越过 CreatePipe，答到第 591 道、对上 584 道，停在程序碰保护页 | [ADR 0173](docs/adr/0173-named-pipes.md) |
+| 2026-12-13 | B111 前半：程序所在的 Mac 文件夹不在任何盘上时，直接用 wine 启动不再崩溃（原来 64、32 位都是退出码 139），32 位用相对路径也能启动了；程序找得到自己和旁边的文件。带盘符的老路输出一字不差，Wine 自带的 path、env、module 测试失败数不变。补丁 0012，随 k8 | [ADR 0174](docs/adr/0174-paths-outside-every-drive.md) |
