@@ -196,3 +196,15 @@
 | 2026-12-12 | 底座装载代码改成照真 Windows 分情况：带 DYNAMICBASE 的改好重定位，不带的一个字节都不改、返回 40000003；题加到 137 道，k6 对 114 道，两个 Server 版答案一致 | [ADR 0125](docs/adr/0125-only-dynamicbase-images-relocated.md) |
 | 2026-12-12 | 重定位表不合格时整个文件都不改：先查完再动手；题加到 144 道，k6、k7 对 119 道 | [ADR 0126](docs/adr/0126-bad-relocation-tables.md) |
 | 2026-12-12 | 底座第一次执行 Windows 代码：自己编的 dll 和借来的 ntdll.dll 里的纯计算函数，来回调用都对，权限按节设好；还没有线程数据块和系统调用，分数 0 / 21 | [ADR 0127](docs/adr/0127-first-windows-code.md) |
+| 2026-12-12 | 标准答案扩到 817 道（32 位 815 道），28 种系统调用都有题；计分分「单题」「整卷」两栏 | [ADR 0130](docs/adr/0130-score-single-calls-and-whole-probe.md) |
+| 2026-12-12 | 两道题改成和编译器、时机无关（Windows 11 桌面机上发现）；等 Rosetta 恢复时不再往上叠没验证的底座代码 | [ADR 0145](docs/adr/0145-stop-stacking-unverified-code.md) |
+| 2026-12-12 | 查进程、查系统、查时间的题挪成单题（单题 736 道）；文档写着「保留」的格子装什么、哪几格系统不写，先填满再量出来；32 位的 TEB 和 PEB 隔多远两次运行不一样，只问在不在同一块里 | [ADR 0149](docs/adr/0149-query-calls-fill-reserved-fields-by-measurement.md) |
+| 2026-12-12 | 查线程的题挪成单题（单题 754 道），补问权限、拿进程句柄当线程、几样一起错时先报哪个 | [ADR 0150](docs/adr/0150-thread-objects-and-thread-queries.md) |
+| 2026-12-12 | 问了主线程从哪开始跑（单题 757 道）：exe 的入口；TEB 离 PEB 多远 64 位也不稳，那道题只问在不在同一块里 | [ADR 0152](docs/adr/0152-main-thread-starts-at-exe-entry.md) |
+| 2026-12-12 | 出题这一侧扛得住会崩的机器：栈用完那组挪进子进程，答题前先打出处理器和寄存器区大小，失败分「只缺新题的答案」和「出题这一侧坏了」两类 | [ADR 0153](docs/adr/0153-answers-survive-a-machine-that-crashes.md) |
+| 2026-12-12 | 查令牌的题挪成单题（单题 772 道），补问摆法、三个伪句柄、权限和先后顺序 | [ADR 0154](docs/adr/0154-process-token-and-token-queries.md) |
+| 2026-12-12 | 查卷的题挪成单题（单题 790 道），补问磁盘、管道、控制台各是哪类设备，长度、权限和先后顺序 | [ADR 0156](docs/adr/0156-volume-device-information.md) |
+| 2026-12-12 | 按名字查属性的题挪成单题（单题 816 道），补问文件夹、大小写、路径写法、盘的根、NUL；文件名后面带反斜杠 2022、2025 答得不一样 | [ADR 0157](docs/adr/0157-drive-letters-and-file-names.md) |
+| 2026-12-12 | 打开文件的题挪成单题（单题 845 道），补问文件夹、权限、选项、NUL、打开以后写；一台 Windows 11 桌面机跟机器变的两格记成也算对 | [ADR 0158](docs/adr/0158-open-existing-files.md) |
+| 2026-12-12 | 名字空间的 31 道题（NtOpenDirectoryObject、NtOpenSection）挪成单题，准备动作由跑它的人给；第十二批又问了 20 道边角（单数长度、空名字指针、重名、视图还在时名字还在不在等）；跑题改用 PowerShell 拿完整退出码 | [ADR 0147](docs/adr/0147-object-names-in-process-first.md) |
+| 2026-12-12 | 第十一批 25 道问异常怎么交给程序，记分单算一项（整卷满分 29）：记录和上下文放在出错线程自己的栈上；栈用完在离底「1 + 保底」页处报，底座现在的规则要改 | [ADR 0146](docs/adr/0146-exceptions-delivered-like-real-windows.md) |

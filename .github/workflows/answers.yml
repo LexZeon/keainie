@@ -14,7 +14,24 @@ permissions:
   contents: read
 
 jobs:
+  # Windows 运行器自带的 mingw-w64 编不了 32 位，在这里编好传过去
+  build32:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: sudo apt-get update -q && sudo apt-get install -qy --no-install-recommends gcc-mingw-w64-i686-win32
+      - run: CC=i686-w64-mingw32-gcc tools/nt-answers/answers.sh build answers32.exe
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: answers32
+          path: answers32.exe
+          if-no-files-found: error
+
   windows:
+    needs: build32
     strategy:
       fail-fast: false
       matrix:
@@ -30,14 +47,74 @@ jobs:
           persist-credentials: false
       - name: 编译（用运行器自带的 mingw-w64）
         run: CC=gcc tools/nt-answers/answers.sh build answers.exe
-      - name: 运行两遍，两遍要一样
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: answers32
+      - name: 这台机器（不算答案，ADR 0153）
+        # 栈用完那道题在 Server 2025 的某些机器上把整个程序弄崩：先把处理器、扩展寄存器、交异常用掉的栈打出来，崩了也不算这一步失败
         run: |
-          ./answers.exe | tr -d '\r' > first.tsv
-          ./answers.exe | tr -d '\r' > second.tsv
-          echo "==== 答案 ${{ matrix.os }} ===="
-          cat first.tsv
+          for bits in "" 32; do
+              code=$(powershell -NoProfile -Command "\$p = Start-Process -FilePath '.\\answers$bits.exe' -ArgumentList 'machine' -NoNewWindow -PassThru -Wait -RedirectStandardOutput 'machine$bits.raw'; '{0:X8}' -f \$p.ExitCode" | tr -d '\r')
+              tr -d '\r' < "machine$bits.raw" | sed "s/^/windows$bits /"
+              echo "windows$bits machine exit=$code"
+          done
+      - name: 各运行两遍，两遍要一样
+        run: |
+          for bits in "" 32; do
+              # 中途崩了也先把答出来的打出来，才看得到停在哪道题。退出码用 PowerShell 拿：Git Bash 只拿得到低 8 位，
+              # 看不出是崩了（C0000005 这类）还是少了 dll（C0000135），这里拿完整的 32 位、按十六进制打出来
+              run() {
+                  powershell -NoProfile -Command "\$p = Start-Process -FilePath '.\\answers$bits.exe' -NoNewWindow -PassThru -Wait -RedirectStandardOutput '$1.raw'; '{0:X8}' -f \$p.ExitCode" | tr -d '\r'
+                  tr -d '\r' < "$1.raw" > "$1.tsv"
+              }
+              code=$(run "first$bits"); again=$(run "second$bits")
+              echo "==== 答案 windows$bits ${{ matrix.os }} ===="
+              cat "first$bits.tsv"
+              echo "==== 答案结束 ===="
+              # 失败分两类（顾问建议）：这一步的都是出题这一侧坏了，每次都要看；只缺新题的答案在最后一步，是警告
+              [ "$code$again" = 0000000000000000 ] || { echo "::error::【崩了】answers$bits.exe 退出码 0x${code}、0x${again}"; exit 1; }
+              diff "first$bits.tsv" "second$bits.tsv" || { echo "::error::【两遍不一样】answers$bits.exe"; exit 1; }
+              grep -q '^END' "first$bits.tsv" || { echo "::error::【没答完】answers$bits.exe"; exit 1; }
+          done
+      - name: 「单题」和「整卷」的答案要一样（ADR 0130）
+        run: |
+          tools/nt-answers/answers.sh build-single single.dll
+          ./answers.exe single single.dll | tr -d '\r' > single.tsv
+          test -s single.tsv
+          # 拿探针自己这个 exe 当样本的几道，要在主线程上问的启动时的内存（start_），要接异常的保护页（guard_touch_），只有「整卷」有
+          later='^((NtCreateSection/image|NtMapViewOfSection/(running_image|image_(first|second)_view(_header|_pointer)?|image_tail_after_virtual_size))[[:space:]]|NtQueryVirtualMemory/start_|NtProtectVirtualMemory/guard_touch_)'
+          diff <(sort single.tsv) <(grep -F -f <(cut -d/ -f1 single.tsv | sort -u | sed 's|$|/|') first.tsv | grep -vE "$later" | sort)
+          echo "单题 $(wc -l < single.tsv) 道，和整卷一样"
+      - name: 启动时拿到的东西（start.h，不算分）
+        run: |
+          CC=gcc tools/nt-answers/answers.sh build-start start.exe
+          ./start.exe | tr -d '\r' > start.tsv
+          echo "==== 答案 start ${{ matrix.os }} ===="
+          cat start.tsv
           echo "==== 答案结束 ===="
-          diff first.tsv second.tsv
-          grep -q '^END' first.tsv
+          test -s start.tsv
+      - name: 底座第 ① 关的 exe 在真 Windows 上也打印这一行、退出 0（文件、管道、控制台）
+        run: |
+          CC=gcc tools/nt-answers/answers.sh build-hello hello.exe
+          ./hello.exe > hello.txt
+          printf 'Hello from a Windows program\r\n' | cmp - hello.txt
+          ./hello.exe | cmp - hello.txt
+          # shellcheck disable=SC2016 # 单引号里是给 PowerShell 的变量，不该由 bash 展开
+          powershell -NoProfile -Command '$p = Start-Process -FilePath .\hello.exe -PassThru -Wait; exit $p.ExitCode'
       - name: 和仓库里的标准答案比
-        run: diff <(tr -d '\r' < "tools/nt-answers/windows/${{ matrix.os }}.tsv") first.tsv
+        run: |
+          same=0
+          for pair in "windows:first" "windows32:first32" "start:start"; do
+              stored="tools/nt-answers/${pair%%:*}/${{ matrix.os }}.tsv"; got="${pair#*:}.tsv"
+              diff <(tr -d '\r' < "$stored") "$got" && continue
+              same=1
+              # 存着的每一行这次都答了一样的，就只是加了新题；有一行不一样或者没了，就是旧答案变了
+              gone=$(comm -23 <(tr -d '\r' < "$stored" | sort) <(sort "$got") | wc -l)
+              added=$(comm -13 <(tr -d '\r' < "$stored" | sort) <(sort "$got") | wc -l)
+              if [ "$gone" -eq 0 ]; then
+                  echo "::warning::【只缺新题的答案】${pair%%:*}：$added 道，看过以后存进仓库"
+              else
+                  echo "::error::【旧答案变了】${pair%%:*}：$gone 道和存的不一样或者没了"
+              fi
+          done
+          exit "$same"

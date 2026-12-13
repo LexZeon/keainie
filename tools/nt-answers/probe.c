@@ -10,6 +10,15 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef _MSC_VER /* MSVC 没有 cpuid.h，用 intrin.h 的 __cpuid（文档「__cpuid, __cpuidex」） */
+#include <intrin.h>
+static unsigned cpuid_top(unsigned leaf) { int r[4]; __cpuid(r, (int)leaf); return (unsigned)r[0]; }
+static void cpuid(unsigned leaf, unsigned *r) { __cpuid((int *)r, (int)leaf); }
+#else
+#include <cpuid.h>
+static unsigned cpuid_top(unsigned leaf) { return __get_cpuid_max(leaf, NULL); }
+static void cpuid(unsigned leaf, unsigned *r) { __get_cpuid(leaf, &r[0], &r[1], &r[2], &r[3]); }
+#endif
 
 typedef LONG NTS;
 typedef struct { USHORT Length, MaximumLength; WCHAR *Buffer; } USTR;
@@ -45,10 +54,19 @@ static NTS (NTAPI *pNtQueryInformationProcess)(HANDLE, int, void *, ULONG, ULONG
 static NTS (NTAPI *pNtQueryInformationToken)(HANDLE, int, void *, ULONG, ULONG *);
 static NTS (NTAPI *pNtQuerySystemInformation)(int, void *, ULONG, ULONG *);
 static NTS (NTAPI *pNtQuerySystemTime)(LARGE_INTEGER *);
+static NTS (NTAPI *pNtQuerySection)(HANDLE, int, void *, SIZE_T, SIZE_T *);
+static NTS (NTAPI *pNtOpenDirectoryObject)(HANDLE *, ACCESS_MASK, OATTR *);
+static NTS (NTAPI *pNtOpenSection)(HANDLE *, ACCESS_MASK, OATTR *);
+static NTS (NTAPI *pNtOpenKeyEx)(HANDLE *, ACCESS_MASK, OATTR *, ULONG);
+static NTS (NTAPI *pNtQueryInformationThread)(HANDLE, int, void *, ULONG, ULONG *);
+static NTS (NTAPI *pNtTerminateProcess)(HANDLE, NTS);
+static NTS (NTAPI *pNtFsControlFile)(HANDLE, HANDLE, void *, void *, IOSB *, ULONG, const void *, ULONG, void *, ULONG);
 
 static void st(const char *id, NTS s) { printf("%s\t%08lX\n", id, (unsigned long)s); }
 #define SAY(id, ...) do { printf("%s\t", id); printf(__VA_ARGS__); printf("\n"); } while (0)
 #define HEX(x) ((unsigned long long)(x))
+
+#include "host.h"
 
 static void ustr(USTR *u, const WCHAR *s) { u->Buffer = (WCHAR *)s; u->Length = (USHORT)(wcslen(s) * 2); u->MaximumLength = u->Length + 2; }
 static void oattr(OATTR *o, HANDLE root, USTR *name)
@@ -57,112 +75,14 @@ static void oattr(OATTR *o, HANDLE root, USTR *name)
     o->Length = sizeof(*o); o->RootDirectory = root; o->ObjectName = name; o->Attributes = OBJ_CASE_INSENSITIVE;
 }
 
-static void q_close(void)
-{
-    HANDLE h = CreateEventW(NULL, TRUE, FALSE, NULL);
-    st("NtClose/ok", pNtClose(h));
-    st("NtClose/twice", pNtClose(h));
-    st("NtClose/null", pNtClose(NULL));
-    st("NtClose/current_process", pNtClose(CUR));
-    st("NtClose/current_thread", pNtClose((HANDLE)(LONG_PTR)-2));
-    st("NtClose/unaligned_garbage", pNtClose((HANDLE)(ULONG_PTR)0x7ffffff3));
-}
+static HANDLE new_handle(void) { return CreateEventW(NULL, TRUE, FALSE, NULL); }
+static void protect_handle(HANDLE h, int on) { SetHandleInformation(h, HANDLE_FLAG_PROTECT_FROM_CLOSE, on ? HANDLE_FLAG_PROTECT_FROM_CLOSE : 0); }
+static int handle_is_open(HANDLE h) { DWORD flags; return GetHandleInformation(h, &flags) != 0; }
+static int event_is_set(HANDLE h) { return WaitForSingleObject(h, 0) == WAIT_OBJECT_0; }
+static HANDLE weaker_handle(HANDLE h, ULONG access) { HANDLE d = NULL; DuplicateHandle(GetCurrentProcess(), h, GetCurrentProcess(), &d, access, FALSE, 0); return d; }
+#include "q_close.h"
 
-static void region(const char *id, void *at, void *base)
-{
-    MEMORY_BASIC_INFORMATION m; SIZE_T got = 0;
-    NTS s = pNtQueryVirtualMemory(CUR, at, 0, &m, sizeof(m), &got);
-    if (s) { st(id, s); return; }
-    SAY(id, "base=%llx alloc=%llx aprot=%lx size=%llx state=%lx prot=%lx type=%lx", HEX((char *)m.BaseAddress - (char *)base),
-        m.AllocationBase ? HEX((char *)m.AllocationBase - (char *)base) : 0, m.AllocationProtect, HEX(m.RegionSize), m.State, m.Protect, m.Type);
-}
-
-static void q_memory(void)
-{
-    void *p = NULL, *q; SIZE_T n = 1, m; NTS s; ULONG old = 0; MEMORY_BASIC_INFORMATION mi;
-
-    s = pNtAllocateVirtualMemory(CUR, &p, 0, &n, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
-    SAY("NtAllocateVirtualMemory/one_byte", "%08lX size=%llx align64k=%d zero=%d", (unsigned long)s, HEX(n), !((ULONG_PTR)p & 0xffff), p && !*(char *)p);
-    m = 0; s = pNtFreeVirtualMemory(CUR, &p, &m, MEM_RELEASE);
-    SAY("NtFreeVirtualMemory/release", "%08lX size=%llx", (unsigned long)s, HEX(m));
-    m = 0; st("NtFreeVirtualMemory/release_twice", pNtFreeVirtualMemory(CUR, &p, &m, MEM_RELEASE));
-
-    p = NULL; n = 0; st("NtAllocateVirtualMemory/zero_size", pNtAllocateVirtualMemory(CUR, &p, 0, &n, MEM_COMMIT, PAGE_READWRITE));
-    p = NULL; n = 4096; st("NtAllocateVirtualMemory/no_type", pNtAllocateVirtualMemory(CUR, &p, 0, &n, 0, PAGE_READWRITE));
-    p = NULL; n = 4096; st("NtAllocateVirtualMemory/bad_type", pNtAllocateVirtualMemory(CUR, &p, 0, &n, MEM_COMMIT | 0x4, PAGE_READWRITE));
-    p = NULL; n = 4096; st("NtAllocateVirtualMemory/no_protect", pNtAllocateVirtualMemory(CUR, &p, 0, &n, MEM_COMMIT, 0));
-    p = NULL; n = 4096; st("NtAllocateVirtualMemory/two_protects", pNtAllocateVirtualMemory(CUR, &p, 0, &n, MEM_COMMIT, PAGE_READONLY | PAGE_READWRITE));
-    p = NULL; n = 4096; st("NtAllocateVirtualMemory/writecopy", pNtAllocateVirtualMemory(CUR, &p, 0, &n, MEM_COMMIT, PAGE_WRITECOPY));
-    p = NULL; n = 4096; st("NtAllocateVirtualMemory/bad_handle", pNtAllocateVirtualMemory((HANDLE)(ULONG_PTR)0x7ffffff0, &p, 0, &n, MEM_COMMIT, PAGE_READWRITE));
-    n = 4096; st("NtAllocateVirtualMemory/null_base_pointer", pNtAllocateVirtualMemory(CUR, NULL, 0, &n, MEM_COMMIT, PAGE_READWRITE));
-    p = NULL; st("NtAllocateVirtualMemory/null_size_pointer", pNtAllocateVirtualMemory(CUR, &p, 0, NULL, MEM_COMMIT, PAGE_READWRITE));
-
-    /* 一段 128 KB 的预留，分别提交、改保护、取消提交，再看每一块的状态 */
-    p = NULL; n = 0x20000;
-    s = pNtAllocateVirtualMemory(CUR, &p, 0, &n, MEM_RESERVE, PAGE_READWRITE);
-    SAY("NtAllocateVirtualMemory/reserve_128k", "%08lX size=%llx", (unsigned long)s, HEX(n));
-    if (s) return;
-    region("NtQueryVirtualMemory/reserved", p, p);
-    q = (char *)p + 0x1234; n = 0x1000;
-    s = pNtAllocateVirtualMemory(CUR, &q, 0, &n, MEM_COMMIT, PAGE_READWRITE);
-    SAY("NtAllocateVirtualMemory/commit_unaligned", "%08lX offset=%llx size=%llx", (unsigned long)s, HEX((char *)q - (char *)p), HEX(n));
-    region("NtQueryVirtualMemory/committed_middle", (char *)p + 0x1800, p);
-    region("NtQueryVirtualMemory/reserved_head", p, p);
-    q = (char *)p + 0x1000; n = 1;
-    s = pNtProtectVirtualMemory(CUR, &q, &n, PAGE_READONLY, &old);
-    SAY("NtProtectVirtualMemory/one_byte", "%08lX offset=%llx size=%llx old=%lx", (unsigned long)s, HEX((char *)q - (char *)p), HEX(n), old);
-    region("NtQueryVirtualMemory/after_protect", (char *)p + 0x1000, p);
-    q = p; n = 0x1000; st("NtProtectVirtualMemory/not_committed", pNtProtectVirtualMemory(CUR, &q, &n, PAGE_READONLY, &old));
-    q = (char *)p + 0x1000; n = 0x1000; st("NtProtectVirtualMemory/bad_protect", pNtProtectVirtualMemory(CUR, &q, &n, 0, &old));
-    q = (char *)p + 0x1000; n = 0x1000; st("NtProtectVirtualMemory/null_old", pNtProtectVirtualMemory(CUR, &q, &n, PAGE_READWRITE, NULL));
-    q = (char *)p + 0x1000; n = 0; st("NtProtectVirtualMemory/zero_size", pNtProtectVirtualMemory(CUR, &q, &n, PAGE_READWRITE, &old));
-    q = (char *)p + 0x1000; n = 0x1000;
-    s = pNtFreeVirtualMemory(CUR, &q, &n, MEM_DECOMMIT);
-    SAY("NtFreeVirtualMemory/decommit", "%08lX size=%llx", (unsigned long)s, HEX(n));
-    region("NtQueryVirtualMemory/after_decommit", (char *)p + 0x1000, p);
-    q = (char *)p + 0x1000; n = 0; st("NtFreeVirtualMemory/release_from_middle", pNtFreeVirtualMemory(CUR, &q, &n, MEM_RELEASE));
-    q = p; n = 0x40000; st("NtFreeVirtualMemory/release_too_big", pNtFreeVirtualMemory(CUR, &q, &n, MEM_RELEASE));
-    q = p; n = 0; st("NtFreeVirtualMemory/no_type", pNtFreeVirtualMemory(CUR, &q, &n, 0));
-    q = p; n = 0; st("NtFreeVirtualMemory/both_types", pNtFreeVirtualMemory(CUR, &q, &n, MEM_DECOMMIT | MEM_RELEASE));
-    q = p; n = 0x10000;
-    s = pNtFreeVirtualMemory(CUR, &q, &n, MEM_RELEASE);
-    SAY("NtFreeVirtualMemory/release_first_half", "%08lX size=%llx", (unsigned long)s, HEX(n));
-    region("NtQueryVirtualMemory/second_half", (char *)p + 0x10000, p);
-    q = (char *)p + 0x10000; n = 0; pNtFreeVirtualMemory(CUR, &q, &n, MEM_RELEASE);
-    st("NtQueryVirtualMemory/short_buffer", pNtQueryVirtualMemory(CUR, p, 0, &mi, sizeof(mi) - 1, NULL));
-    st("NtQueryVirtualMemory/kernel_address", pNtQueryVirtualMemory(CUR, (void *)(LONG_PTR)-65536, 0, &mi, sizeof(mi), NULL));
-}
-
-static void q_section(void)
-{
-    HANDLE h = NULL, ro = NULL; LARGE_INTEGER size, off; void *p = NULL, *q = NULL; SIZE_T n = 0; NTS s;
-
-    size.QuadPart = 0; st("NtCreateSection/zero_size", pNtCreateSection(&h, SECTION_ALL_ACCESS, NULL, &size, PAGE_READWRITE, SEC_COMMIT, NULL));
-    st("NtCreateSection/no_size", pNtCreateSection(&h, SECTION_ALL_ACCESS, NULL, NULL, PAGE_READWRITE, SEC_COMMIT, NULL));
-    size.QuadPart = 0x1001; st("NtCreateSection/no_attributes", pNtCreateSection(&h, SECTION_ALL_ACCESS, NULL, &size, PAGE_READWRITE, 0, NULL));
-    size.QuadPart = 0x1001; st("NtCreateSection/bad_protect", pNtCreateSection(&h, SECTION_ALL_ACCESS, NULL, &size, 0, SEC_COMMIT, NULL));
-    size.QuadPart = 0x1001; s = pNtCreateSection(&h, SECTION_ALL_ACCESS, NULL, &size, PAGE_READWRITE, SEC_COMMIT, NULL);
-    st("NtCreateSection/pagefile", s);
-    if (s) return;
-    s = pNtMapViewOfSection(h, CUR, &p, 0, 0, NULL, &n, 1, 0, PAGE_READWRITE);
-    SAY("NtMapViewOfSection/whole", "%08lX size=%llx align64k=%d", (unsigned long)s, HEX(n), !((ULONG_PTR)p & 0xffff));
-    region("NtQueryVirtualMemory/mapped", p, p);
-    n = 0; s = pNtMapViewOfSection(h, CUR, &q, 0, 0, NULL, &n, 1, 0, PAGE_READONLY);
-    if (!s) { *(volatile char *)p = 42; SAY("NtMapViewOfSection/two_views_share", "%d", *(volatile char *)q); }
-    st("NtUnmapViewOfSection/from_middle", pNtUnmapViewOfSection(CUR, (char *)q + 0x10));
-    st("NtUnmapViewOfSection/twice", pNtUnmapViewOfSection(CUR, q));
-    q = NULL; n = 0; off.QuadPart = 0x1000; st("NtMapViewOfSection/offset_not_64k", pNtMapViewOfSection(h, CUR, &q, 0, 0, &off, &n, 1, 0, PAGE_READWRITE));
-    q = NULL; n = 0x10000; st("NtMapViewOfSection/too_big", pNtMapViewOfSection(h, CUR, &q, 0, 0, NULL, &n, 1, 0, PAGE_READWRITE));
-    q = NULL; n = 0; st("NtMapViewOfSection/bad_inherit", pNtMapViewOfSection(h, CUR, &q, 0, 0, NULL, &n, 0, 0, PAGE_READWRITE));
-    size.QuadPart = 0x1000;
-    if (!pNtCreateSection(&ro, SECTION_ALL_ACCESS, NULL, &size, PAGE_READONLY, SEC_COMMIT, NULL)) {
-        q = NULL; n = 0; st("NtMapViewOfSection/write_view_of_readonly", pNtMapViewOfSection(ro, CUR, &q, 0, 0, NULL, &n, 1, 0, PAGE_READWRITE));
-        pNtClose(ro);
-    }
-    pNtUnmapViewOfSection(CUR, p);
-    pNtClose(h);
-    q = NULL; n = 0; st("NtMapViewOfSection/closed_section", pNtMapViewOfSection(h, CUR, &q, 0, 0, NULL, &n, 1, 0, PAGE_READWRITE));
-}
+#include "q_memory.h"
 
 /* 一个要重定位的指针：指向自己，装到哪里就该指到哪里 */
 static void *volatile anchor = (void *)&anchor;
@@ -196,12 +116,6 @@ static void q_image(void)
         nt2 = (IMAGE_NT_HEADERS *)(p + ((IMAGE_DOS_HEADER *)p)->e_lfanew);
         SAY("NtMapViewOfSection/image_second_view_header", "base=%s", where(nt2->OptionalHeader.ImageBase, p, self, disk.OptionalHeader.ImageBase, size));
         SAY("NtMapViewOfSection/image_second_view_pointer", "points=%s", where(*(ULONG_PTR *)(p + ((char *)&anchor - self)), p, self, disk.OptionalHeader.ImageBase, size));
-        { MEMORY_BASIC_INFORMATION m; pNtQueryVirtualMemory(CUR, p, 0, &m, sizeof(m), NULL);
-          SAY("NtQueryVirtualMemory/image_header", "size=%llx aprot=%lx state=%lx prot=%lx type=%lx", HEX(m.RegionSize), m.AllocationProtect, m.State, m.Protect, m.Type);
-          pNtQueryVirtualMemory(CUR, p + ((char *)(ULONG_PTR)q_image - self), 0, &m, sizeof(m), NULL);
-          SAY("NtQueryVirtualMemory/image_code", "aprot=%lx state=%lx prot=%lx type=%lx", m.AllocationProtect, m.State, m.Protect, m.Type);
-          pNtQueryVirtualMemory(CUR, p + ((char *)&anchor - self), 0, &m, sizeof(m), NULL);
-          SAY("NtQueryVirtualMemory/image_data", "aprot=%lx state=%lx prot=%lx type=%lx", m.AllocationProtect, m.State, m.Protect, m.Type); }
         pNtUnmapViewOfSection(CUR, p);
     }
     pNtClose(h);
@@ -222,21 +136,101 @@ static void file(const char *id, const WCHAR *leaf, ACCESS_MASK access, ULONG di
     else { SAY(id, "%08lX info=%llx", (unsigned long)s, HEX(io.Information)); pNtClose(h); }
 }
 
+/* 写文件的题用的测试文件（见 host.h） */
+static const WCHAR *test_file(void) { static WCHAR path[MAX_PATH * 3]; swprintf(path, MAX_PATH * 3, L"%ls\\w.txt", dir); return path; }
+static void set_file(const char *text)
+{
+    DWORD n; HANDLE f = CreateFileW(test_file(), GENERIC_WRITE, 7, NULL, CREATE_ALWAYS, 0, NULL);
+    WriteFile(f, text, (DWORD)strlen(text), &n, NULL); CloseHandle(f);
+}
+static HANDLE open_file(ULONG access, int keeps_position)
+{
+    WCHAR path[MAX_PATH * 3]; USTR u; OATTR o; IOSB io; HANDLE h = NULL;
+    swprintf(path, MAX_PATH * 3, L"\\??\\%ls", test_file()); ustr(&u, path); oattr(&o, NULL, &u);
+    pNtCreateFile(&h, access | SYNCHRONIZE, &o, &io, NULL, 0, 7, FILE_OPEN_, keeps_position ? FILE_SYNC : 0, NULL, 0);
+    return h;
+}
+static const char *file_text(void)
+{
+    static char text[200]; DWORD n = 0, i; HANDLE f = CreateFileW(test_file(), GENERIC_READ, 7, NULL, OPEN_EXISTING, 0, NULL);
+    ReadFile(f, text, sizeof(text) - 1, &n, NULL); CloseHandle(f);
+    for (i = 0; i < n; i++) if (!text[i]) text[i] = '.';
+    text[n] = 0; return text;
+}
+static LONGLONG file_position(HANDLE h) { LARGE_INTEGER none = {0}, at; return SetFilePointerEx(h, none, &at, FILE_CURRENT) ? at.QuadPart : -1; }
+
+static HANDLE reader;
+static HANDLE open_pipe(void) { HANDLE w = NULL; CreatePipe(&reader, &w, NULL, 0); return w; }
+static HANDLE pipe_reader(void) { return reader; }
+static const char *pipe_text(void)
+{
+    static char text[64]; DWORD there = 0, n = 0;
+    if (PeekNamedPipe(reader, NULL, 0, NULL, &there, NULL) && there) ReadFile(reader, text, sizeof(text) - 1, &n, NULL);
+    text[n] = 0;
+    return text;
+}
+static HANDLE open_console(void)
+{
+    HANDLE h = CreateConsoleScreenBuffer(GENERIC_READ | GENERIC_WRITE, 0, NULL, CONSOLE_TEXTMODE_BUFFER, NULL);
+    if (h != INVALID_HANDLE_VALUE) return h;
+    AllocConsole(); /* 没有控制台的地方自己开一个 */
+    return CreateConsoleScreenBuffer(GENERIC_READ | GENERIC_WRITE, 0, NULL, CONSOLE_TEXTMODE_BUFFER, NULL);
+}
+static const char *console_text(HANDLE h)
+{
+    static char text[41]; COORD start = { 0, 0 }; DWORD n = 0;
+    ReadConsoleOutputCharacterA(h, text, sizeof(text) - 1, start, &n);
+    while (n && text[n - 1] == ' ') n--;
+    text[n] = 0;
+    return text;
+}
+static const char *half_readable(void)
+{
+    static char *end;
+    if (!end) {
+        char *p = VirtualAlloc(NULL, 0x2000, MEM_RESERVE, PAGE_READWRITE);
+        VirtualAlloc(p, 0x1000, MEM_COMMIT, PAGE_READWRITE);
+        end = p + 0x1000;
+        memcpy(end - 4, "half", 4);
+    }
+    return end - 4;
+}
+#include "q_write.h"
+/* 每次一个新文件，最后一起删 */
+static unsigned images;
+static const WCHAR *image_file(unsigned which) { static WCHAR path[MAX_PATH * 3]; swprintf(path, MAX_PATH * 3, L"%ls\\i%u.dll", dir, which); return path; }
+static HANDLE new_image(const void *bytes, ULONG n, ULONG access)
+{
+    DWORD wrote; const WCHAR *path = image_file(images++); HANDLE f = CreateFileW(path, GENERIC_WRITE, 0, NULL, CREATE_NEW, 0, NULL);
+    WriteFile(f, bytes, n, &wrote, NULL); CloseHandle(f);
+    return CreateFileW(path, access, 7, NULL, OPEN_EXISTING, 0, NULL);
+}
+static void delete_images(void) { while (images) DeleteFileW(image_file(--images)); }
+#include "q_section.h"
+#include "q_image.h"
+
+/* 32 位的 exe 换地方时，真 Windows 只在最低的 16 MB 里随机挑一格，那里大多被进程自己的堆和栈占着，有的进程里试 60 次都放不成
+ * （2026-12-12 实测）；标成 dll 的放在另一段宽敞的地址。所以 32 位的副本都标成 dll，问的规则不变 */
+#define ROOMY (sizeof(void *) == 4 ? IMAGE_FILE_DLL : 0)
+
 /* 映射一份没有正在运行的 exe（自己的副本）：第一次映射时谁改重定位；节的内容比 VirtualSize 长时，多出来的在不在内存里 */
-static void q_image_copy(void)
+static int image_copy(int turn) /* 返回 1：答完了；0：系统挑的地址已经有东西，要换一个新文件重来（32 位时常有） */
 {
     char *self = (char *)GetModuleHandleW(NULL), *p = NULL; WCHAR me[MAX_PATH], path[MAX_PATH * 3]; HANDLE f, h = NULL; SIZE_T n = 0, size;
     IMAGE_NT_HEADERS *nt = (IMAGE_NT_HEADERS *)(self + ((IMAGE_DOS_HEADER *)self)->e_lfanew), *nt2, disk;
-    IMAGE_SECTION_HEADER *sec = IMAGE_FIRST_SECTION(nt); DWORD got, room, tail = 0; NTS s; int i;
+    IMAGE_SECTION_HEADER *sec = IMAGE_FIRST_SECTION(nt); DWORD got, room, tail = 0; NTS s; int i, done = 1;
 
     size = (nt->OptionalHeader.SizeOfImage + 0xfff) & ~(SIZE_T)0xfff;
     GetModuleFileNameW(NULL, me, MAX_PATH);
-    swprintf(path, MAX_PATH * 3, L"%ls\\copy.exe", dir);
-    if (!CopyFileW(me, path, TRUE)) return;
+    swprintf(path, MAX_PATH * 3, L"%ls\\copy%d.exe", dir, turn);
+    if (!CopyFileW(me, path, TRUE)) return 1;
     f = CreateFileW(path, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, 0, NULL);
     if (f == INVALID_HANDLE_VALUE) goto out;
     SetFilePointer(f, ((IMAGE_DOS_HEADER *)self)->e_lfanew, NULL, FILE_BEGIN);
     if (!ReadFile(f, &disk, sizeof(disk), &got, NULL) || got != sizeof(disk)) { CloseHandle(f); goto out; }
+    disk.FileHeader.Characteristics |= ROOMY;
+    SetFilePointer(f, ((IMAGE_DOS_HEADER *)self)->e_lfanew, NULL, FILE_BEGIN);
+    WriteFile(f, &disk, sizeof(disk), &got, NULL);
     /* 找一节：文件里的内容比 VirtualSize 长，多出来的还在同一页。在多出来的地方写个记号 */
     for (i = 0; i < nt->FileHeader.NumberOfSections && !tail; i++) {
         room = 0x1000 - (sec[i].Misc.VirtualSize & 0xfff);
@@ -254,122 +248,179 @@ static void q_image_copy(void)
     s = pNtMapViewOfSection(h, CUR, (void **)&p, 0, 0, NULL, &n, 1, 0, PAGE_READONLY);
     if (s >= 0 && p) {
         nt2 = (IMAGE_NT_HEADERS *)(p + ((IMAGE_DOS_HEADER *)p)->e_lfanew);
+        done = nt2->OptionalHeader.ImageBase == (ULONG_PTR)p || nt2->OptionalHeader.ImageBase == disk.OptionalHeader.ImageBase;
+        if (!done) goto unmap;
         SAY("NtMapViewOfSection/image_first_view", "%08lX moved=%d", (unsigned long)s, (ULONG_PTR)p != disk.OptionalHeader.ImageBase);
         SAY("NtMapViewOfSection/image_first_view_header", "base=%s", where(nt2->OptionalHeader.ImageBase, p, self, disk.OptionalHeader.ImageBase, size));
         SAY("NtMapViewOfSection/image_first_view_pointer", "points=%s", where(*(ULONG_PTR *)(p + ((char *)&anchor - self)), p, self, disk.OptionalHeader.ImageBase, size));
         SAY("NtMapViewOfSection/image_tail_after_virtual_size", "found=%d kept=%d", tail != 0, tail && !memcmp(p + tail, "tail", 4));
+unmap:
         pNtUnmapViewOfSection(CUR, p);
     }
     pNtClose(h);
 out:
     DeleteFileW(path);
+    return done;
 }
 
-/* 改过文件头的几种副本，首选地址都先占住（除了 FREE_BASE）。看系统让不让映射、改不改重定位（ADR 0122 的更正） */
-enum { NO_FLAG, NO_FLAG_STRIPPED, FLAG_STRIPPED, ZERO_BLOCK, ZERO_VSIZE, ODD_IMAGE_SIZE, SECTION_GAP, FREE_BASE,
-       TAIL_4, TAIL_12, TAIL_16, TAIL_8_LONG, BAD_TYPE_FIRST, BAD_TYPE_LAST, EMPTY_DIR };
-static int edit_image(BYTE *file, int kind)
+static void q_image_copy(void)
 {
-    IMAGE_NT_HEADERS *nt = (IMAGE_NT_HEADERS *)(file + ((IMAGE_DOS_HEADER *)file)->e_lfanew);
-    IMAGE_SECTION_HEADER *sec = IMAGE_FIRST_SECTION(nt), *last = sec + nt->FileHeader.NumberOfSections - 1;
-    IMAGE_DATA_DIRECTORY *rel = &nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_BASERELOC];
+    int turn;
+    for (turn = 0; turn < 60 && !image_copy(turn); turn++) continue;
+}
+
+/* 程序启动时系统备好的几块内存在内存表里是什么样：线程数据块（TEB）、进程数据块（PEB）、启动参数、主线程的栈、ntdll.dll 的代码。
+ * 底座要照着登记（ADR 0140）。只问种类、保护和相对位置，不问地址：每次运行不一样。
+ * 字段照文档「TEB structure」「PEB structure」（winternl.h：TEB 的 Reserved1[12] 后面是 ProcessEnvironmentBlock；PEB 的 4 个字节、Reserved3[2]、Ldr
+ * 后面是 ProcessParameters）自己算位置，和 winnt.h 的 NT_TIB（StackBase、StackLimit），
+ * 栈的大小照文档「Thread Stack Size」：保留的是 exe 文件头的 SizeOfStackReserve。只在整卷里问：单题的 dll 不在主线程上。 */
+static void start_region(const char *id, const void *at, MEMORY_BASIC_INFORMATION *m)
+{
+    SIZE_T got = 0;
+    NTS s = pNtQueryVirtualMemory(CUR, (void *)at, 0, m, sizeof(*m), &got);
+    if (s) { st(id, s); m->AllocationBase = NULL; return; }
+    SAY(id, "aprot=%lx state=%lx prot=%lx type=%lx", (unsigned long)m->AllocationProtect, (unsigned long)m->State, (unsigned long)m->Protect, (unsigned long)m->Type);
+}
+
+static void q_start_memory(void)
+{
+    void **teb = (void **)NtCurrentTeb();
+    NT_TIB *tib = (NT_TIB *)teb;
+    char *peb = (char *)teb[12], *self = (char *)GetModuleHandleW(NULL);
+    char *parameters = *(char **)(peb + sizeof(void *) + 3 * sizeof(void *));
+    IMAGE_NT_HEADERS *nt = (IMAGE_NT_HEADERS *)((char *)self + ((IMAGE_DOS_HEADER *)self)->e_lfanew);
+    MEMORY_BASIC_INFORMATION in_teb, in_peb, in_parameters, code, here, used, guard, bottom; SIZE_T got;
+    volatile char anchor = 0;
+
+    /* 在那块内存里的位置每次运行都不一样（第一次问时两遍对不上），只问它们之间的关系 */
+    start_region("NtQueryVirtualMemory/start_teb", teb, &in_teb);
+    start_region("NtQueryVirtualMemory/start_peb", peb, &in_peb);
+    start_region("NtQueryVirtualMemory/start_parameters", parameters, &in_parameters);
+    start_region("NtQueryVirtualMemory/start_ntdll_code", (const void *)pNtQueryVirtualMemory, &code);
+    SAY("NtQueryVirtualMemory/start_teb_points_to_itself", "%d", tib->Self == tib);
+    /* TEB 和 PEB 隔多远，同一台机器两次运行不一样：32 位（WOW64）一次 +3000、一次 -1FB000（运行 49069853523），
+     * 64 位一次 +1000、一次 -1FF000（运行 49072260268）。只问在不在同一块里 */
+    SAY("NtQueryVirtualMemory/start_peb_and_teb", "same_alloc=%d", in_teb.AllocationBase == in_peb.AllocationBase);
+    SAY("NtQueryVirtualMemory/start_parameters_where", "same_alloc_as_peb=%d page_aligned=%d", in_parameters.AllocationBase == in_peb.AllocationBase,
+        !((ULONG_PTR)parameters & 0xfff));
+
+    /* 主线程的栈：查到的一段从查的那一页开始（文档「MEMORY_BASIC_INFORMATION」），所以另查 StackLimit 那一页 */
+    if (pNtQueryVirtualMemory(CUR, (void *)&anchor, 0, &here, sizeof(here), &got)) return;
+    if (pNtQueryVirtualMemory(CUR, tib->StackLimit, 0, &used, sizeof(used), &got)) return;
+    SAY("NtQueryVirtualMemory/start_stack_here", "aprot=%lx state=%lx prot=%lx type=%lx top_is_stack_base=%d limit_to_base_one_region=%d", (unsigned long)here.AllocationProtect,
+        (unsigned long)here.State, (unsigned long)here.Protect, (unsigned long)here.Type, (char *)here.BaseAddress + here.RegionSize == (char *)tib->StackBase,
+        used.BaseAddress == tib->StackLimit && (char *)used.BaseAddress + used.RegionSize == (char *)tib->StackBase);
+    if (pNtQueryVirtualMemory(CUR, (char *)tib->StackLimit - 0x1000, 0, &guard, sizeof(guard), &got)) return;
+    SAY("NtQueryVirtualMemory/start_stack_guard", "aprot=%lx state=%lx prot=%lx type=%lx same_alloc=%d size=%llx", (unsigned long)guard.AllocationProtect,
+        (unsigned long)guard.State, (unsigned long)guard.Protect, (unsigned long)guard.Type, guard.AllocationBase == here.AllocationBase, HEX(guard.RegionSize));
+    if (pNtQueryVirtualMemory(CUR, here.AllocationBase, 0, &bottom, sizeof(bottom), &got)) return;
+    /* 只问预留的是不是文件头写的，不把文件头里的数打出来：那是编译器的默认（gcc 2 MB，MSVC 1 MB），答案会跟着编译器变 */
+    SAY("NtQueryVirtualMemory/start_stack_bottom", "state=%lx prot=%lx type=%lx reserve_is_header=%d",
+        (unsigned long)bottom.State, (unsigned long)bottom.Protect, (unsigned long)bottom.Type,
+        (ULONG_PTR)((char *)tib->StackBase - (char *)here.AllocationBase) == nt->OptionalHeader.SizeOfStackReserve);
+}
+
+/* 保护页（PAGE_GUARD）：文档「Creating Guard Pages」说程序碰一下就报 STATUS_GUARD_PAGE_VIOLATION（0x80000001），同时去掉保护，下次不再报。
+ * 用文档「AddVectoredExceptionHandler」接住，记下报了几次、带的参数（文档「EXCEPTION_RECORD」），再接着执行（EXCEPTION_CONTINUE_EXECUTION）。
+ * 还问系统调用替程序读写保护页时怎样，和主线程的栈往下长时怎样（文档「Thread Stack Size」：用到时才从预留的里提交）。
+ * 只在整卷里问：要接异常，栈要在主线程上（ADR 0141）。 */
+static volatile LONG guard_hits;
+static volatile ULONG_PTR guard_kind, guard_at;
+static volatile DWORD guard_params;
+static LONG CALLBACK on_guard(EXCEPTION_POINTERS *e)
+{
+    EXCEPTION_RECORD *r = e->ExceptionRecord;
+    if (r->ExceptionCode != 0x80000001) return EXCEPTION_CONTINUE_SEARCH;
+    guard_hits++; guard_params = r->NumberParameters;
+    guard_kind = r->NumberParameters > 0 ? r->ExceptionInformation[0] : 99;
+    guard_at = r->NumberParameters > 1 ? r->ExceptionInformation[1] : 0;
+    return EXCEPTION_CONTINUE_EXECUTION;
+}
+static ULONG prot_of(const void *at)
+{
+    MEMORY_BASIC_INFORMATION m; SIZE_T got = 0;
+    return pNtQueryVirtualMemory(CUR, (void *)at, 0, &m, sizeof(m), &got) ? 0xffffffff : m.Protect;
+}
+/* 两页能读能写，第二页改成 protect 加保护 */
+static char *guarded(ULONG protect)
+{
+    char *p = take(0x2000, MEM_RESERVE | MEM_COMMIT); void *at = p + 0x1000; SIZE_T n = 0x1000; ULONG old;
+    pNtProtectVirtualMemory(CUR, &at, &n, protect | PAGE_GUARD, &old);
+    guard_hits = 0; guard_kind = 0; guard_at = 0; guard_params = 0;
+    return p;
+}
+
+static void q_guard(void)
+{
+    void *handler = AddVectoredExceptionHandler(1, on_guard);
+    char *p, *g; volatile char *v; char c; LONG hits; IOSB io; HANDLE f; SIZE_T got; NTS s;
+    NT_TIB *tib = (NT_TIB *)NtCurrentTeb();
+    volatile char *limit; char *now; MEMORY_BASIC_INFORMATION used;
     int i;
 
-    if (kind == NO_FLAG || kind == NO_FLAG_STRIPPED || kind == FREE_BASE) nt->OptionalHeader.DllCharacteristics &= ~0x40; /* DYNAMIC_BASE */
-    if (kind == NO_FLAG_STRIPPED || kind == FLAG_STRIPPED) { nt->FileHeader.Characteristics |= IMAGE_FILE_RELOCS_STRIPPED; rel->VirtualAddress = rel->Size = 0; }
-    if (kind == FREE_BASE) nt->OptionalHeader.ImageBase = sizeof(void *) == 8 ? (ULONG_PTR)0x23456ull << 16 : 0x23450000;
-    if (kind == EMPTY_DIR) rel->VirtualAddress = rel->Size = 0; /* 没有「去掉重定位」的标志 */
-    if (kind == ZERO_BLOCK || (kind >= TAIL_4 && kind <= BAD_TYPE_LAST)) {
-        /* 重定位表后面多算几个字节进去（内容是零；TAIL_8_LONG 写一个装不下的长度），或者把第一项、最后一项改成不认识的类型 15 */
-        DWORD extra = kind == TAIL_4 ? 4 : kind == TAIL_12 ? 12 : kind == TAIL_16 ? 16 : kind == ZERO_BLOCK || kind == TAIL_8_LONG ? 8 : 0;
-        for (i = 0; i < nt->FileHeader.NumberOfSections; i++) {
-            DWORD end = rel->VirtualAddress + rel->Size - sec[i].VirtualAddress; BYTE *tail = file + sec[i].PointerToRawData + end;
-            if (rel->VirtualAddress < sec[i].VirtualAddress || end + extra > sec[i].SizeOfRawData || (end & 0xfff) + extra > 0x1000) continue;
-            if (kind == BAD_TYPE_FIRST) { tail[-(int)rel->Size + 9] |= 0xf0; return 1; }
-            if (kind == BAD_TYPE_LAST) { tail[-1] |= 0xf0; return 1; }
-            memset(tail, 0, extra);
-            if (kind == TAIL_8_LONG) tail[4] = 0x40;
-            rel->Size += extra;
-            if (sec[i].Misc.VirtualSize < end + extra) sec[i].Misc.VirtualSize = end + extra;
-            return 1;
-        }
-        return 0;
-    }
-    if (kind == ZERO_VSIZE) { /* 选一节：按文件里的长度算，占的页数不变 */
-        for (i = 0; i < nt->FileHeader.NumberOfSections; i++)
-            if (sec[i].SizeOfRawData && (sec[i].SizeOfRawData + 0xfff) / 0x1000 == (sec[i].Misc.VirtualSize + 0xfff) / 0x1000) { sec[i].Misc.VirtualSize = 0; return 1; }
-        return 0;
-    }
-    if (kind == ODD_IMAGE_SIZE) {
-        if (!(last->Misc.VirtualSize & 0xfff)) return 0;
-        nt->OptionalHeader.SizeOfImage = last->VirtualAddress + last->Misc.VirtualSize;
-    }
-    if (kind == SECTION_GAP) { /* 最后一节往后挪一页 */
-        for (i = 0; i < IMAGE_NUMBEROF_DIRECTORY_ENTRIES; i++)
-            if (nt->OptionalHeader.DataDirectory[i].VirtualAddress >= last->VirtualAddress) nt->OptionalHeader.DataDirectory[i].VirtualAddress += 0x1000;
-        last->VirtualAddress += 0x1000; nt->OptionalHeader.SizeOfImage += 0x1000;
-    }
-    return 1;
-}
-
-static void q_image_kind(const char *id, int kind)
-{
-    char *self = (char *)GetModuleHandleW(NULL), *p = NULL; WCHAR me[MAX_PATH], path[MAX_PATH * 3]; HANDLE f, h = NULL; SIZE_T n = 0; NTS s, m = 0;
-    DWORD got = 0, size; BYTE *file; void *hold = NULL; IMAGE_NT_HEADERS *nt; ULONG_PTR base;
-
-    GetModuleFileNameW(NULL, me, MAX_PATH);
-    f = CreateFileW(me, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, 0, NULL);
-    if (f == INVALID_HANDLE_VALUE) return;
-    size = GetFileSize(f, NULL); file = malloc(size);
-    if (!file || !ReadFile(f, file, size, &got, NULL) || got != size) { CloseHandle(f); free(file); return; }
+    /* 读：报一次，保护去掉，再读不报 */
+    p = guarded(PAGE_READWRITE); g = p + 0x1000; v = g;
+    c = v[0x10]; hits = guard_hits; c += v[0x20];
+    SAY("NtProtectVirtualMemory/guard_touch_read", "hits=%ld params=%lu kind=%llx at_ok=%d now=%lx again=%ld value=%d", hits, (unsigned long)guard_params,
+        HEX(guard_kind), guard_at == (ULONG_PTR)(g + 0x10), prot_of(g), guard_hits - hits, c);
+    give(p);
+    /* 写：接着执行以后写进去了没有 */
+    p = guarded(PAGE_READWRITE); g = p + 0x1000; v = g;
+    v[0x10] = 7; hits = guard_hits; v[0x11] = 8;
+    SAY("NtProtectVirtualMemory/guard_touch_write", "hits=%ld params=%lu kind=%llx at_ok=%d now=%lx again=%ld value=%d", hits, (unsigned long)guard_params,
+        HEX(guard_kind), guard_at == (ULONG_PTR)(g + 0x10), prot_of(g), guard_hits - hits, v[0x10] + v[0x11]);
+    give(p);
+    /* 只读加保护：去掉以后还是只读 */
+    p = guarded(PAGE_READONLY); g = p + 0x1000; v = g;
+    c = v[0x10];
+    SAY("NtProtectVirtualMemory/guard_touch_readonly", "hits=%ld kind=%llx now=%lx value=%d", (long)guard_hits, HEX(guard_kind), prot_of(g), c);
+    give(p);
+    /* 碰旁边那页不算 */
+    p = guarded(PAGE_READWRITE); v = p;
+    v[0xff0] = 1;
+    SAY("NtProtectVirtualMemory/guard_touch_neighbour", "hits=%ld now=%lx", (long)guard_hits, prot_of(p + 0x1000));
+    give(p);
+    /* 系统调用从保护页里读：写文件 */
+    p = guarded(PAGE_READWRITE); g = p + 0x1000;
+    f = CreateFileW(test_file(), GENERIC_WRITE, 7, NULL, CREATE_ALWAYS, 0, NULL);
+    memset(&io, 0x55, sizeof(io));
+    s = pNtWriteFile(f, NULL, NULL, NULL, &io, g, 0x10, NULL, NULL);
+    SAY("NtProtectVirtualMemory/guard_touch_by_write_file", "%08lX hits=%ld now=%lx", CODE(s), (long)guard_hits, prot_of(g));
     CloseHandle(f);
-    if (!edit_image(file, kind)) { SAY(id, "做不出这种文件"); free(file); return; }
-    base = ((IMAGE_NT_HEADERS *)(file + ((IMAGE_DOS_HEADER *)file)->e_lfanew))->OptionalHeader.ImageBase;
-    swprintf(path, MAX_PATH * 3, L"%ls\\kind%d.exe", dir, kind);
-    f = CreateFileW(path, GENERIC_WRITE, 0, NULL, CREATE_NEW, 0, NULL);
-    if (f != INVALID_HANDLE_VALUE) { WriteFile(f, file, size, &got, NULL); CloseHandle(f); }
-    free(file);
-    if (kind != FREE_BASE) hold = VirtualAlloc((void *)base, 0x10000, MEM_RESERVE, PAGE_NOACCESS); /* 失败说明已经有东西占着，一样 */
-    f = CreateFileW(path, GENERIC_READ | GENERIC_EXECUTE, FILE_SHARE_READ | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, 0, NULL);
-    if (f == INVALID_HANDLE_VALUE) goto out;
-    s = pNtCreateSection(&h, SECTION_MAP_READ | SECTION_MAP_EXECUTE | SECTION_QUERY, NULL, NULL, PAGE_EXECUTE_READ, SEC_IMAGE, f);
-    CloseHandle(f);
-    if (s) { SAY(id, "create=%08lX", (unsigned long)s); goto out; }
-    m = pNtMapViewOfSection(h, CUR, (void **)&p, 0, 0, NULL, &n, 1, 0, PAGE_READONLY);
-    if (m >= 0 && p) {
-        nt = (IMAGE_NT_HEADERS *)(p + ((IMAGE_DOS_HEADER *)p)->e_lfanew);
-        SAY(id, "create=00000000 map=%08lX at_preferred=%d header_here=%d pointer_here=%d", (unsigned long)m, (ULONG_PTR)p == base,
-            nt->OptionalHeader.ImageBase == (ULONG_PTR)p, *(char **)(p + ((char *)&anchor - self)) == p + ((char *)&anchor - self));
-        pNtUnmapViewOfSection(CUR, p);
-    } else SAY(id, "create=00000000 map=%08lX", (unsigned long)m);
-    pNtClose(h);
-out:
-    if (hold) VirtualFree(hold, 0, MEM_RELEASE);
-    DeleteFileW(path);
+    give(p);
+    /* 系统调用往保护页里写：查询的结果 */
+    p = guarded(PAGE_READWRITE); g = p + 0x1000; got = 0;
+    s = pNtQueryVirtualMemory(CUR, p, 0, g, sizeof(MEMORY_BASIC_INFORMATION), &got);
+    SAY("NtProtectVirtualMemory/guard_touch_by_query", "%08lX hits=%ld now=%lx", CODE(s), (long)guard_hits, prot_of(g));
+    give(p);
+
+    /* 主线程的栈往下长：从保护页开始一页一页往下写 3 页 */
+    guard_hits = 0;
+    limit = tib->StackLimit;
+    for (i = 1; i <= 3; i++) limit[-i * 0x1000] = 1;
+    now = tib->StackLimit;
+    if (!pNtQueryVirtualMemory(CUR, now, 0, &used, sizeof(used), &got))
+        SAY("NtQueryVirtualMemory/start_stack_grow", "hits=%ld moved=%llx guard_below=%lx one_region=%d", (long)guard_hits, HEX((char *)limit - now),
+            prot_of(now - 0x1000), (char *)used.BaseAddress + used.RegionSize == (char *)tib->StackBase);
+    RemoveVectoredExceptionHandler(handler);
 }
 
-static void q_image_kinds(void)
+static const char *test_path(void)
 {
-    q_image_kind("NtMapViewOfSection/image_no_dynamicbase", NO_FLAG);
-    q_image_kind("NtMapViewOfSection/image_no_dynamicbase_no_relocs", NO_FLAG_STRIPPED);
-    q_image_kind("NtMapViewOfSection/image_no_dynamicbase_base_is_free", FREE_BASE);
-    q_image_kind("NtMapViewOfSection/image_dynamicbase_no_relocs", FLAG_STRIPPED);
-    q_image_kind("NtMapViewOfSection/image_reloc_table_ends_with_empty_block", ZERO_BLOCK);
-    q_image_kind("NtMapViewOfSection/image_reloc_table_plus_4_zero_bytes", TAIL_4);
-    q_image_kind("NtMapViewOfSection/image_reloc_table_plus_12_zero_bytes", TAIL_12);
-    q_image_kind("NtMapViewOfSection/image_reloc_table_plus_16_zero_bytes", TAIL_16);
-    q_image_kind("NtMapViewOfSection/image_reloc_table_ends_with_8_bytes_too_long", TAIL_8_LONG);
-    q_image_kind("NtMapViewOfSection/image_reloc_first_type_unknown", BAD_TYPE_FIRST);
-    q_image_kind("NtMapViewOfSection/image_reloc_last_type_unknown", BAD_TYPE_LAST);
-    q_image_kind("NtMapViewOfSection/image_reloc_directory_empty", EMPTY_DIR);
-    q_image_kind("NtMapViewOfSection/image_section_virtual_size_zero", ZERO_VSIZE);
-    q_image_kind("NtMapViewOfSection/image_size_not_aligned", ODD_IMAGE_SIZE);
-    q_image_kind("NtCreateSection/image_gap_between_sections", SECTION_GAP);
+    static char path[MAX_PATH * 4]; WCHAR nt[MAX_PATH * 3];
+    swprintf(nt, MAX_PATH * 3, L"\\??\\%ls", test_file());
+    WideCharToMultiByte(CP_UTF8, 0, nt, -1, path, sizeof(path), NULL, NULL);
+    return path;
 }
+static LONGLONG file_time(void);
+static HANDLE open_nul(void) { return CreateFileW(L"NUL", GENERIC_READ | GENERIC_WRITE, 3, NULL, OPEN_EXISTING, 0, NULL); }
+#include "q_volume.h"
+#include "q_attributes.h"
+#include "q_open.h"
 
 static void q_file(void)
 {
-    HANDLE h; IOSB io; NTS s; USTR u; OATTR o; WCHAR path[MAX_PATH * 3]; BYTE buf[256]; LARGE_INTEGER off;
+    WCHAR path[MAX_PATH * 3];
 
     file("NtCreateFile/open_missing", L"\\a.txt", GENERIC_READ, FILE_OPEN_, 0);
     file("NtCreateFile/create", L"\\a.txt", GENERIC_WRITE, FILE_CREATE_, 0);
@@ -387,39 +438,9 @@ static void q_file(void)
     file("NtCreateFile/empty_component", L"\\\\a.txt", GENERIC_READ, FILE_OPEN_, 0);
     file("NtCreateFile/bad_disposition", L"\\a.txt", GENERIC_READ, 6, 0);
 
-    s = create(L"\\a.txt", GENERIC_WRITE, FILE_OPEN_, 0, &h, &io);
-    if (!s) {
-        s = pNtWriteFile(h, NULL, NULL, NULL, &io, "hello", 5, NULL, NULL);
-        SAY("NtWriteFile/five", "%08lX iosb=%08lX info=%llx", (unsigned long)s, (unsigned long)io.u.Status, HEX(io.Information));
-        s = pNtWriteFile(h, NULL, NULL, NULL, &io, "", 0, NULL, NULL);
-        SAY("NtWriteFile/zero", "%08lX info=%llx", (unsigned long)s, HEX(io.Information));
-        off.QuadPart = -5; st("NtWriteFile/negative_offset", pNtWriteFile(h, NULL, NULL, NULL, &io, "x", 1, &off, NULL));
-        st("NtWriteFile/null_buffer", pNtWriteFile(h, NULL, NULL, NULL, &io, NULL, 1, NULL, NULL));
-        st("NtWriteFile/null_iosb", pNtWriteFile(h, NULL, NULL, NULL, NULL, "x", 1, NULL, NULL));
-        st("NtQueryVolumeInformationFile/short_buffer", pNtQueryVolumeInformationFile(h, &io, buf, 4, 4));
-        st("NtQueryVolumeInformationFile/bad_class", pNtQueryVolumeInformationFile(h, &io, buf, sizeof(buf), 99));
-        s = pNtQueryVolumeInformationFile(h, &io, buf, sizeof(buf), 4); /* FileFsDeviceInformation */
-        SAY("NtQueryVolumeInformationFile/device", "%08lX info=%llx type=%lx", (unsigned long)s, HEX(io.Information), *(ULONG *)buf);
-        pNtClose(h);
-    }
-    if (!create(L"\\a.txt", GENERIC_READ, FILE_OPEN_, 0, &h, &io)) {
-        st("NtWriteFile/readonly_handle", pNtWriteFile(h, NULL, NULL, NULL, &io, "x", 1, NULL, NULL));
-        pNtClose(h);
-    }
-    st("NtWriteFile/closed_handle", pNtWriteFile(h, NULL, NULL, NULL, &io, "x", 1, NULL, NULL));
-
-    swprintf(path, MAX_PATH * 3, L"\\??\\%ls\\a.txt", dir); ustr(&u, path); oattr(&o, NULL, &u);
-    st("NtQueryAttributesFile/ok", pNtQueryAttributesFile(&o, buf));
-    st("NtOpenFile/ok", s = pNtOpenFile(&h, GENERIC_READ | SYNCHRONIZE, &o, &io, 7, FILE_SYNC)); if (!s) pNtClose(h);
-    swprintf(path, MAX_PATH * 3, L"\\??\\%ls\\b.txt", dir); ustr(&u, path);
-    st("NtQueryAttributesFile/missing", pNtQueryAttributesFile(&o, buf));
-    st("NtOpenFile/missing", pNtOpenFile(&h, GENERIC_READ | SYNCHRONIZE, &o, &io, 7, FILE_SYNC));
-    ustr(&u, L"a.txt");
-    st("NtOpenFile/relative_without_root", pNtOpenFile(&h, GENERIC_READ | SYNCHRONIZE, &o, &io, 7, FILE_SYNC));
-    st("NtQueryAttributesFile/relative_without_root", pNtQueryAttributesFile(&o, buf));
-    { WCHAR c = L'Z'; DWORD used = GetLogicalDrives(); while (c > L'D' && (used >> (c - L'A') & 1)) c--; swprintf(path, MAX_PATH * 3, L"\\??\\%lc:\\nothing", c); }
-    ustr(&u, path); st("NtOpenFile/missing_drive", pNtOpenFile(&h, GENERIC_READ | SYNCHRONIZE, &o, &io, 7, FILE_SYNC));
-    o.Length = 4; st("NtOpenFile/bad_attributes_length", pNtOpenFile(&h, GENERIC_READ | SYNCHRONIZE, &o, &io, 7, FILE_SYNC));
+    q_volume();
+    q_attributes();
+    q_open();
     swprintf(path, MAX_PATH * 3, L"%ls\\a.txt", dir); DeleteFileW(path);
 }
 
@@ -459,54 +480,292 @@ static void q_registry(void)
     RegCloseKey(root);
 }
 
+/* 查进程、查系统、查时间的题（q_info.h）从旁边看一眼的东西 */
+static void process_facts(ULONG_PTR *f)
+{
+    DWORD_PTR mine = 0, system = 0;
+    f[0] = (ULONG_PTR)((void **)NtCurrentTeb())[12]; /* 文档「TEB structure」：Reserved1[12] 后面是 ProcessEnvironmentBlock */
+    f[1] = GetCurrentProcessId();
+    f[2] = GetProcessAffinityMask(GetCurrentProcess(), &mine, &system) ? mine : 0;
+    /* 文档「Scheduling Priorities」：优先级类别配上 THREAD_PRIORITY_NORMAL 的基本优先级 */
+    switch (GetPriorityClass(GetCurrentProcess())) {
+    case IDLE_PRIORITY_CLASS: f[3] = 4; break;
+    case BELOW_NORMAL_PRIORITY_CLASS: f[3] = 6; break;
+    case NORMAL_PRIORITY_CLASS: f[3] = 8; break;
+    case ABOVE_NORMAL_PRIORITY_CLASS: f[3] = 10; break;
+    case HIGH_PRIORITY_CLASS: f[3] = 13; break;
+    case REALTIME_PRIORITY_CLASS: f[3] = 24; break;
+    default: f[3] = 0;
+    }
+}
+static void system_facts(ULONG_PTR *f)
+{
+    SYSTEM_INFO si; MEMORYSTATUSEX m; DWORD adjustment = 0, increment = 0; BOOL disabled;
+    GetSystemInfo(&si);
+    if (!GetSystemTimeAdjustment(&adjustment, &increment, &disabled)) increment = 0;
+    m.dwLength = sizeof(m);
+    if (!GlobalMemoryStatusEx(&m)) m.ullTotalPhys = 0;
+    f[0] = si.dwPageSize; f[1] = (ULONG_PTR)si.lpMinimumApplicationAddress; f[2] = (ULONG_PTR)si.lpMaximumApplicationAddress;
+    f[3] = si.dwActiveProcessorMask; f[4] = si.dwNumberOfProcessors; f[5] = si.dwAllocationGranularity; f[6] = (ULONG_PTR)(m.ullTotalPhys / si.dwPageSize);
+    f[7] = increment;
+}
+static LONGLONG file_time(void) { FILETIME t; GetSystemTimeAsFileTime(&t); return (LONGLONG)t.dwHighDateTime << 32 | t.dwLowDateTime; }
+static void wait_ms(ULONG ms) { Sleep(ms); }
+#include "q_info.h"
+static HANDLE process_token(ULONG access) { HANDLE t; return OpenProcessToken(GetCurrentProcess(), access, &t) ? t : NULL; }
+#include "q_token.h"
+
 static void q_info(void)
 {
-    BYTE buf[1024]; ULONG need; NTS s; HANDLE tok; LARGE_INTEGER a, b;
+    q_process_info();
+    q_system_info();
+    q_token();
+    q_system_time();
+}
 
-    need = 0; s = pNtQueryInformationProcess(CUR, 0, buf, 6 * sizeof(void *), &need);
-    SAY("NtQueryInformationProcess/basic", "%08lX need=%lx", (unsigned long)s, need);
-    need = 0; s = pNtQueryInformationProcess(CUR, 0, buf, 4, &need);
-    SAY("NtQueryInformationProcess/basic_short", "%08lX", (unsigned long)s);
-    s = pNtQueryInformationProcess(CUR, 0, buf, 6 * sizeof(void *) + 8, &need);
-    SAY("NtQueryInformationProcess/basic_long", "%08lX", (unsigned long)s);
-    st("NtQueryInformationProcess/bad_class", pNtQueryInformationProcess(CUR, 0x7fff, buf, 8, &need));
-    st("NtQueryInformationProcess/bad_handle", pNtQueryInformationProcess((HANDLE)(ULONG_PTR)0x7ffffff0, 0, buf, 6 * sizeof(void *), &need));
+/* 文档「NtQuerySection」：基址、分配属性、大小。页面没写类别的编号，0 是试出来的：结果和页面上的结构对得上 */
+/* 文档「NtOpenDirectoryObject」「Object directories」 */
+/* 名字空间的题的准备动作（host.h 的 named_*）：会话的 BaseNamedObjects 在哪，在那里建一个有名字的 section、一个事件 */
+static const char *named_objects(void)
+{
+    static char path[64]; DWORD session = 0;
+    ProcessIdToSessionId(GetCurrentProcessId(), &session);
+    /* snprintf 而不是 sprintf、strcpy：MSVC 不报 C4996 */
+    if (session) snprintf(path, sizeof(path), "\\Sessions\\%lu\\BaseNamedObjects", (unsigned long)session); else snprintf(path, sizeof(path), "\\BaseNamedObjects");
+    return path;
+}
+static HANDLE named_section(const char *name) { char full[96]; snprintf(full, sizeof(full), "Local\\%s", name); return CreateFileMappingA(INVALID_HANDLE_VALUE, NULL, PAGE_READWRITE, 0, 0x1000, full); }
+static HANDLE named_event(const char *name) { char full[96]; snprintf(full, sizeof(full), "Local\\%s", name); return CreateEventA(NULL, TRUE, FALSE, full); }
+#include "q_names.h"
 
-    /* 公开的 SYSTEM_BASIC_INFORMATION：24 字节保留、4 个指针保留，然后是处理器个数；保留的部分不看 */
-    need = 0; s = pNtQuerySystemInformation(0, buf, sizeof(void *) == 8 ? 64 : 44, &need);
-    { SYSTEM_INFO si; GetSystemInfo(&si);
-      SAY("NtQuerySystemInformation/basic", "%08lX need=%lx processors_match=%d", (unsigned long)s, need, buf[24 + 4 * sizeof(void *)] == (BYTE)si.dwNumberOfProcessors); }
-    need = 0; s = pNtQuerySystemInformation(0, buf, 4, &need);
-    SAY("NtQuerySystemInformation/basic_short", "%08lX need=%lx", (unsigned long)s, need);
-    st("NtQuerySystemInformation/bad_class", pNtQuerySystemInformation(0x7fff, buf, 64, &need));
-
-    if (OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &tok)) {
-        need = 0; s = pNtQueryInformationToken(tok, 1, NULL, 0, &need); /* TokenUser */
-        SAY("NtQueryInformationToken/user_no_buffer", "%08lX needs_more=%d", (unsigned long)s, need > 0);
-        st("NtQueryInformationToken/user", pNtQueryInformationToken(tok, 1, buf, sizeof(buf), &need));
-        st("NtQueryInformationToken/bad_class", pNtQueryInformationToken(tok, 0x7fff, buf, sizeof(buf), &need));
-        st("NtQueryInformationToken/null_need", pNtQueryInformationToken(tok, 1, buf, sizeof(buf), NULL));
-        CloseHandle(tok);
+/* 文档「ZwOpenKeyEx」：选项 8 是 REG_OPTION_OPEN_LINK（winnt.h 的公开常量） */
+static void q_open_key_ex(void)
+{
+    HKEY root; HANDLE k = NULL, link = NULL, h; USTR u; OATTR o; ULONG disp; NTS s;
+#define KEY_TRY(id, options) do { h = NULL; s = pNtOpenKeyEx(&h, KEY_READ, &o, options); st("NtOpenKeyEx/" id, s); if (!s) pNtClose(h); } while (0)
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Software", 0, KEY_ALL_ACCESS, &root)) return;
+    ustr(&u, L"KeainieAnswers"); oattr(&o, root, &u);
+    KEY_TRY("missing", 0);
+    if (!pNtCreateKey(&k, KEY_ALL_ACCESS, &o, 0, NULL, REG_OPTION_VOLATILE, &disp)) {
+        KEY_TRY("ok", 0);
+        KEY_TRY("open_link_on_plain_key", 8);
+        KEY_TRY("volatile_option", 1);
+        KEY_TRY("bad_options", 0x1000);
+        ustr(&u, L"KeainieAnswers\\x\\y"); KEY_TRY("missing_parent", 0);
+        ustr(&u, L"KeainieAnswers\\"); KEY_TRY("trailing_slash", 0);
+        ustr(&u, L""); KEY_TRY("empty_name_with_root", 0);
+        ustr(&u, L"link"); oattr(&o, k, &u);
+        s = pNtCreateKey(&link, KEY_ALL_ACCESS, &o, 0, NULL, REG_OPTION_VOLATILE | REG_OPTION_CREATE_LINK, &disp); /* 没写指向哪里的符号链接 */
+        st("NtOpenKeyEx/make_link", s);
+        if (!s) { KEY_TRY("link_without_target", 0); KEY_TRY("link_itself", 8); 
+                  o.Attributes |= 0x100; /* OBJ_OPENLINK */ KEY_TRY("link_itself_with_attribute", 8); KEY_TRY("link_attribute_only", 0);
+                  o.Attributes &= ~0x100u; pNtDeleteKey(link); pNtClose(link); }
+        pNtDeleteKey(k); pNtClose(k);
     }
-    s = pNtQuerySystemTime(&a); Sleep(20); pNtQuerySystemTime(&b);
-    SAY("NtQuerySystemTime/moves_forward", "%08lX %d", (unsigned long)s, b.QuadPart > a.QuadPart && b.QuadPart - a.QuadPart < 100000000);
-    st("NtQuerySystemTime/null", pNtQuerySystemTime(NULL));
+    ustr(&u, L"\\Registry\\Machine"); oattr(&o, NULL, &u); KEY_TRY("machine", 0);
+    ustr(&u, L"\\Registry\\KeainieMissing"); KEY_TRY("registry_missing", 0);
+    ustr(&u, L"Registry\\Machine"); KEY_TRY("relative_without_root", 0);
+    h = NULL; st("NtOpenKeyEx/null_attributes", pNtOpenKeyEx(&h, KEY_READ, NULL, 0));
+    RegCloseKey(root);
+}
+
+static DWORD WINAPI waits(void *ev) { WaitForSingleObject(ev, INFINITE); return 3; }
+
+static HANDLE start_child(int what)
+{
+    WCHAR exe[MAX_PATH], line[MAX_PATH + 32]; STARTUPINFOW si; PROCESS_INFORMATION pi;
+
+    memset(&si, 0, sizeof(si)); si.cb = sizeof(si);
+    GetModuleFileNameW(NULL, exe, MAX_PATH);
+    swprintf(line, MAX_PATH + 32, L"\"%ls\" child %d", exe, what);
+    if (!CreateProcessW(NULL, line, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi)) return NULL;
+    CloseHandle(pi.hThread);
+    return pi.hProcess;
+}
+static ULONG exit_code(HANDLE process) { DWORD code = 0; WaitForSingleObject(process, 10000); GetExitCodeProcess(process, &code); return code; }
+static void rest(void) { Sleep(60000); }
+/* 开的线程都停在 waits 里，等各自的事件；end_thread 触发它，线程返回 3 */
+static struct { HANDLE thread, event; } resting[8];
+static unsigned resting_count;
+static HANDLE start_thread(void)
+{
+    HANDLE ev = CreateEventW(NULL, TRUE, FALSE, NULL), t = CreateThread(NULL, 0, waits, ev, 0, NULL);
+    if (t && resting_count < ARRAYSIZE(resting)) { resting[resting_count].thread = t; resting[resting_count].event = ev; resting_count++; }
+    return t;
+}
+static void end_thread(HANDLE thread)
+{
+    unsigned i;
+    for (i = 0; i < resting_count; i++) if (resting[i].thread == thread) SetEvent(resting[i].event);
+    WaitForSingleObject(thread, 5000);
+}
+static ULONG_PTR thread_start_address(void) { return (ULONG_PTR)waits; }
+/* 文档「PE Format」：DOS 头的 e_lfanew 指到 PE 头，可选头里的 AddressOfEntryPoint 是入口相对映像基址的偏移 */
+static ULONG_PTR exe_entry(void)
+{
+    BYTE *base = (BYTE *)GetModuleHandleW(NULL);
+    IMAGE_NT_HEADERS *nt = (IMAGE_NT_HEADERS *)(base + ((IMAGE_DOS_HEADER *)base)->e_lfanew);
+    return (ULONG_PTR)(base + nt->OptionalHeader.AddressOfEntryPoint);
+}
+static ULONG thread_exit_code(HANDLE thread) { DWORD code = 0; WaitForSingleObject(thread, 5000); GetExitCodeThread(thread, &code); return code; }
+#include "q_terminate.h"
+#include "q_thread.h"
+static void q_thread(void) { q_thread_info(); }
+#include "q_exception.h"
+
+/* answers.exe machine：这台机器是什么样的（不算答案，ADR 0153）。栈用完那道题在 Server 2025 的某些机器上把整个程序弄崩，
+ * 对比崩的和不崩的差在哪：处理器（CPUID 指令的品牌字符串，Intel、AMD 的公开手册）；系统开着哪些扩展寄存器
+ * （文档「GetEnabledXStateFeatures」）；带上它们的整份线程上下文要多大（文档「InitializeContext」）；
+ * 栈用完时离预留的底还剩多少、交异常用掉多少栈。最后一样会在崩的机器上崩，所以放最后、先把前面的打出来 */
+#ifndef CONTEXT_XSTATE /* 32 位的 mingw-w64 头文件没有；64 位的是 CONTEXT_AMD64 | 0x40，32 位照同样的位 */
+#define CONTEXT_XSTATE (CONTEXT_i386 | 0x40)
+#endif
+static int machine(void)
+{
+    unsigned r[12] = { 0 }, top = cpuid_top(0x80000000); char brand[49] = { 0 }; DWORD length = 0; struct overflow o;
+    HMODULE k32 = GetModuleHandleW(L"kernel32.dll");
+    DWORD64 (WINAPI *features)(void) = (void *)GetProcAddress(k32, "GetEnabledXStateFeatures");
+    BOOL (WINAPI *init)(void *, DWORD, CONTEXT **, DWORD *) = (void *)GetProcAddress(k32, "InitializeContext");
+    int i;
+
+    if (top >= 0x80000004) {
+        for (i = 0; i < 3; i++) cpuid(0x80000002 + i, &r[i * 4]);
+        memcpy(brand, r, 48);
+    }
+    printf("machine\tcpu=%s\n", brand);
+    printf("machine\txstate_features=%llx\n", features ? HEX(features()) : 0);
+    if (init) init(NULL, CONTEXT_ALL | CONTEXT_XSTATE, NULL, &length); /* 缓冲区给空的：答要多大 */
+    printf("machine\tcontext_with_xstate=%lx plain=%lx\n", (unsigned long)length, (unsigned long)sizeof(CONTEXT));
+    AddVectoredExceptionHandler(1, on_overflow);
+    deep_done = CreateEventW(NULL, TRUE, FALSE, NULL); deep_checked = CreateEventW(NULL, TRUE, FALSE, NULL);
+    printf("machine\toverflow_start\n");
+    o = overflow(0x40000, 0);
+    printf("machine\toverflow hits=%ld fault_left=%llx limit_left=%llx fault_sp_left=%llx handler_left=%llx dispatch_used=%llx exit=%lx\n",
+           (long)deep_ex.hits, HEX(o.fault_left), HEX(o.limit_left),
+           HEX(deep_ex.fault_sp - (deep_ex.limit - o.limit_left)), HEX(deep_ex.handler_sp - (deep_ex.limit - o.limit_left)),
+           HEX(deep_ex.fault_sp - deep_ex.handler_sp), (unsigned long)o.exit);
+    return 0;
+}
+
+/* 文档「NtFsControlFile」；控制码的数值见公开的 [MS-FSCC]：0x0011400C 看管道里有什么，0x000900A8 读重解析点 */
+static void q_fsctl(void)
+{
+    HANDLE r, w, f, ev; IOSB io; BYTE buf[64]; DWORD n; NTS s; WCHAR path[MAX_PATH * 2 + 16];
+#define CONTROL(h, code, len) (memset(&io, 0xcc, sizeof(io)), memset(buf, 0, sizeof(buf)), pNtFsControlFile(h, NULL, NULL, NULL, &io, code, NULL, 0, buf, len))
+    if (CreatePipe(&r, &w, NULL, 0)) {
+        /* [MS-FSCC] FSCTL_PIPE_PEEK Reply：状态、能读的字节数、消息数、消息长度，然后是数据 */
+        s = CONTROL(r, 0x0011400C, sizeof(buf));
+        SAY("NtFsControlFile/pipe_peek_empty", "%08lX info=%llx available=%lx", (unsigned long)s, s ? 0 : HEX(io.Information), ((ULONG *)buf)[1]);
+        WriteFile(w, "abc", 3, &n, NULL);
+        s = CONTROL(r, 0x0011400C, sizeof(buf));
+        SAY("NtFsControlFile/pipe_peek", "%08lX info=%llx available=%lx data=%.3s", (unsigned long)s, s ? 0 : HEX(io.Information), ((ULONG *)buf)[1], (char *)buf + 16);
+        s = CONTROL(r, 0x0011400C, 17);
+        SAY("NtFsControlFile/pipe_peek_one_byte", "%08lX available=%lx", (unsigned long)s, ((ULONG *)buf)[1]);
+        st("NtFsControlFile/pipe_peek_short", CONTROL(r, 0x0011400C, 8));
+        st("NtFsControlFile/pipe_unknown_code", CONTROL(r, 0x00113ffc, sizeof(buf)));
+        CloseHandle(w);
+        s = CONTROL(r, 0x0011400C, sizeof(buf));
+        SAY("NtFsControlFile/pipe_peek_after_writer_left", "%08lX available=%lx", (unsigned long)s, ((ULONG *)buf)[1]);
+        ReadFile(r, buf, 3, &n, NULL);
+        st("NtFsControlFile/pipe_peek_broken", CONTROL(r, 0x0011400C, sizeof(buf)));
+        CloseHandle(r);
+        st("NtFsControlFile/closed", CONTROL(r, 0x0011400C, sizeof(buf)));
+    }
+    swprintf(path, MAX_PATH * 2 + 16, L"%ls\\fsctl.bin", dir);
+    f = CreateFileW(path, GENERIC_READ | GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
+    if (f != INVALID_HANDLE_VALUE) {
+        st("NtFsControlFile/not_a_reparse_point", CONTROL(f, 0x000900A8, sizeof(buf)));
+        st("NtFsControlFile/file_unknown_code", CONTROL(f, 0x00093ffc, sizeof(buf)));
+        st("NtFsControlFile/pipe_peek_on_file", CONTROL(f, 0x0011400C, sizeof(buf)));
+        CloseHandle(f);
+    }
+    DeleteFileW(path);
+    ev = CreateEventW(NULL, TRUE, FALSE, NULL); st("NtFsControlFile/not_a_file", CONTROL(ev, 0x000900A8, sizeof(buf))); CloseHandle(ev);
+}
+
+/* 在这里跑 single.c 编成的小 dll，答案要和整卷一样（answers.yml 会比） */
+static void *WINAPI from_ntdll(const char *name) { return (void *)GetProcAddress(GetModuleHandleW(L"ntdll.dll"), name); }
+static void WINAPI print_answer(const char *question, const char *answer) { printf("%s\t%s\n", question, answer); }
+static HANDLE WINAPI host_new_handle(void) { return new_handle(); }
+static void WINAPI host_protect_handle(HANDLE h, int on) { protect_handle(h, on); }
+static int WINAPI host_handle_is_open(HANDLE h) { return handle_is_open(h); }
+static int WINAPI host_event_is_set(HANDLE h) { return event_is_set(h); }
+static HANDLE WINAPI host_weaker_handle(HANDLE h, ULONG access) { return weaker_handle(h, access); }
+static void WINAPI host_set_file(const char *text) { set_file(text); }
+static HANDLE WINAPI host_new_image(const void *bytes, ULONG n, ULONG access) { return new_image(bytes, n, access); }
+static HANDLE WINAPI host_open_file(ULONG access, int keeps_position) { return open_file(access, keeps_position); }
+static const char *WINAPI host_file_text(void) { return file_text(); }
+static LONGLONG WINAPI host_file_position(HANDLE h) { return file_position(h); }
+static HANDLE WINAPI host_start_child(int what) { return start_child(what); }
+static ULONG WINAPI host_exit_code(HANDLE h) { return exit_code(h); }
+static void WINAPI host_rest(void) { rest(); }
+static HANDLE WINAPI host_start_thread(void) { return start_thread(); }
+static ULONG WINAPI host_thread_exit_code(HANDLE h) { return thread_exit_code(h); }
+static HANDLE WINAPI host_open_pipe(void) { return open_pipe(); }
+static HANDLE WINAPI host_pipe_reader(void) { return pipe_reader(); }
+static const char *WINAPI host_pipe_text(void) { return pipe_text(); }
+static HANDLE WINAPI host_open_console(void) { return open_console(); }
+static const char *WINAPI host_console_text(HANDLE h) { return console_text(h); }
+static const char *WINAPI host_half_readable(void) { return half_readable(); }
+static const char *WINAPI host_named_objects(void) { return named_objects(); }
+static HANDLE WINAPI host_named_section(const char *name) { return named_section(name); }
+static HANDLE WINAPI host_named_event(const char *name) { return named_event(name); }
+static void WINAPI host_process_facts(ULONG_PTR *f) { process_facts(f); }
+static void WINAPI host_system_facts(ULONG_PTR *f) { system_facts(f); }
+static LONGLONG WINAPI host_file_time(void) { return file_time(); }
+static void WINAPI host_wait_ms(ULONG ms) { wait_ms(ms); }
+static ULONG_PTR WINAPI host_thread_start_address(void) { return thread_start_address(); }
+static ULONG_PTR WINAPI host_exe_entry(void) { return exe_entry(); }
+static HANDLE WINAPI host_process_token(ULONG access) { return process_token(access); }
+static const char *WINAPI host_test_path(void) { return test_path(); }
+static HANDLE WINAPI host_open_nul(void) { return open_nul(); }
+static void WINAPI host_end_thread(HANDLE h) { end_thread(h); }
+static int single(const WCHAR *dll)
+{
+    static const struct host host = { from_ntdll, print_answer, host_new_handle, host_protect_handle, host_handle_is_open, host_event_is_set, host_weaker_handle,
+                                      host_set_file, host_open_file, host_file_text, host_file_position,
+                                      host_start_child, host_exit_code, host_rest, host_start_thread, host_thread_exit_code,
+                                      host_open_pipe, host_pipe_reader, host_pipe_text, host_open_console, host_console_text, host_half_readable, host_new_image,
+                                      host_named_objects, host_named_section, host_named_event,
+                                      host_process_facts, host_system_facts, host_file_time, host_wait_ms,
+                                      host_thread_start_address, host_end_thread, host_exe_entry,
+                                      host_process_token, host_test_path, host_open_nul };
+    HMODULE m = LoadLibraryW(dll); int (WINAPI *run)(const struct host *, const char *) = m ? (void *)GetProcAddress(m, "run") : NULL;
+
+    if (!run) { fprintf(stderr, "装不进 single.dll：%lu\n", GetLastError()); return 2; }
+    return run(&host, "NtClose") || run(&host, "NtWriteFile") || run(&host, "NtTerminateProcess") || run(&host, "NtAllocateVirtualMemory") ||
+           run(&host, "NtCreateSection") || run(&host, "NtMapViewOfSection") || run(&host, "NtOpenDirectoryObject") || run(&host, "NtOpenSection") ||
+           run(&host, "NtQueryInformationProcess") || run(&host, "NtQuerySystemInformation") || run(&host, "NtQuerySystemTime") ||
+           run(&host, "NtQueryInformationThread") || run(&host, "NtQueryInformationToken")
+               || run(&host, "NtQueryVolumeInformationFile") || run(&host, "NtQueryAttributesFile")
+               || run(&host, "NtOpenFile");
 }
 
 int main(void)
 {
-    HMODULE nt = GetModuleHandleW(L"ntdll.dll"); WCHAR tmp[MAX_PATH]; int missing = 0;
+    HMODULE nt = GetModuleHandleW(L"ntdll.dll"); WCHAR tmp[MAX_PATH], *dll = NULL; int missing = 0;
 #define GET(f) do { p##f = (void *)GetProcAddress(nt, #f); if (!p##f) { fprintf(stderr, "没有 %s\n", #f); missing = 1; } } while (0)
     GET(NtClose); GET(NtAllocateVirtualMemory); GET(NtFreeVirtualMemory); GET(NtProtectVirtualMemory); GET(NtQueryVirtualMemory);
     GET(NtCreateSection); GET(NtMapViewOfSection); GET(NtUnmapViewOfSection); GET(NtCreateFile); GET(NtOpenFile); GET(NtWriteFile);
     GET(NtQueryAttributesFile); GET(NtQueryVolumeInformationFile); GET(NtCreateKey); GET(NtOpenKey); GET(NtSetValueKey); GET(NtQueryValueKey);
     GET(NtDeleteKey); GET(NtQueryInformationProcess); GET(NtQueryInformationToken); GET(NtQuerySystemInformation); GET(NtQuerySystemTime);
+    GET(NtQuerySection); GET(NtOpenDirectoryObject); GET(NtOpenSection); GET(NtOpenKeyEx); GET(NtQueryInformationThread);
+    GET(NtTerminateProcess); GET(NtFsControlFile);
     if (missing) return 2;
+    { int argc = 0; WCHAR **argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+      if (argv && argc == 3 && !wcscmp(argv[1], L"child")) return child(_wtoi(argv[2]));
+      if (argv && argc == 2 && !wcscmp(argv[1], L"crash")) return crash();
+      if (argv && argc == 2 && !wcscmp(argv[1], L"machine")) { setvbuf(stdout, NULL, _IONBF, 0); return machine(); }
+      if (argv && argc == 2 && !wcscmp(argv[1], L"overflow")) { setvbuf(stdout, NULL, _IONBF, 0); q_overflow(); return 0; }
+      if (argv && argc == 3 && !wcscmp(argv[1], L"single")) dll = argv[2]; }
     setvbuf(stdout, NULL, _IONBF, 0); /* 中途崩溃时前面的答案也留得住 */
     GetTempPathW(MAX_PATH, tmp);
     swprintf(dir, MAX_PATH * 2, L"%lskeainie-answers-%lu", tmp, GetCurrentProcessId());
     if (!CreateDirectoryW(dir, NULL)) { fprintf(stderr, "建不了临时文件夹\n"); return 2; }
-    q_close(); q_memory(); q_section(); q_image(); q_image_copy(); q_image_kinds(); q_file(); q_registry(); q_info();
+    if (dll) { missing = single(dll); delete_images(); DeleteFileW(test_file()); RemoveDirectoryW(dir); return missing; }
+    q_close(); q_memory(); q_sections(); q_images(); q_image(); q_image_copy(); q_start_memory(); q_guard(); q_file(); q_write(); q_registry(); q_info();
+    q_directory(); q_open_section(); q_open_key_ex(); q_thread(); q_terminate(); q_fsctl(); q_exception();
+    delete_images(); DeleteFileW(test_file());
     RemoveDirectoryW(dir);
     printf("END\tok\n");
     return 0;

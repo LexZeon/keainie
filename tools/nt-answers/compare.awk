@@ -2,10 +2,11 @@
 # 对答案：compare.awk <被测的答案.tsv> <标准答案.tsv>…。标准答案可以有几份（不同版本的真 Windows），和其中任意一份一样就算对。
 # 被测的没跑完、没有标准答案时退出码是 1；有题没对上不算失败（要比有没有退步，用 answers.sh ratchet）。
 # 先列出没对上的题，最后三行是总数：题数、按系统调用算的分数（一种调用的题全对才算 1 分，ADR 0120）、没对上的调用。
+# 异常怎么交给程序（exception/）不是系统调用，也单算一项，全对才算 1 分（ADR 0146）。
 BEGIN { FS = "\t" }
 { sub(/\r$/, "") }
 $1 == "END" { ended[FILENAME] = 1; next }
-$1 !~ /^Nt[A-Za-z]+\/[a-z0-9_]+$/ { next }
+$1 !~ /^(Nt[A-Za-z]+|exception)\/[a-z0-9_]+$/ { next }
 FILENAME == ARGV[1] { got[$1] = $2; next }
 {
     if (!($1 in seen)) { seen[$1] = ++total; order[total] = $1 }

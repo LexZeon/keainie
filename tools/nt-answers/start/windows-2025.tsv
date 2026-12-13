@@ -1,0 +1,15 @@
+start/peb_image_base	at 010
+start/peb_parameters	at 020
+start/peb_being_debugged	0
+start/sizes	allocated_covers_used=1 used_covers_all=1 readable=1
+start/flags	normalized=1
+start/standard_input	at 020
+start/standard_output	at 028
+start/standard_error	at 030
+start/current_directory	at 038 spare=486 zero_after=1 inside=0
+start/current_directory_handle	open=1
+start/dll_path	length=0
+start/image_path	at 060 spare=2 zero_after=1 inside=1
+start/command_line	at 070 spare=2 zero_after=1 inside=1
+start/environment	at 080 same_order=1
+start/environment_size	at 3f0
