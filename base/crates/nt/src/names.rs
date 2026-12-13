@@ -95,7 +95,7 @@ impl Kind {
             Object::Section(_) => Kind::Section,
             Object::Event(_) => Kind::Event,
             Object::Link(_) => Kind::Link,
-            Object::File(_) | Object::Process(_) | Object::Thread(_) | Object::Token(_) => Kind::Other,
+            Object::File(_) | Object::Process(_) | Object::Thread(_) | Object::Token(_) | Object::Key(_) => Kind::Other,
         }
     }
 }
@@ -176,7 +176,7 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 /// 不分大小写时比的样子：每个字换成大写。换出来不止一个字、或者超出两个字节的不换：非 ASCII 的没问过
-fn key(part: &[u16]) -> Vec<u16> {
+pub(crate) fn key(part: &[u16]) -> Vec<u16> {
     let upper = |unit: u16| {
         let mut upper = char::from_u32(u32::from(unit))?.to_uppercase();
         match (upper.next(), upper.next()) {

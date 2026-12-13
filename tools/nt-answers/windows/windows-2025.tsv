@@ -1083,6 +1083,10 @@ NtOpenKey/relative_without_root	C000003B
 NtQueryValueKey/missing	C0000034
 NtSetValueKey/dword	00000000
 NtQueryValueKey/partial	00000000 need=10 type=4 len=4 data=12345678
+NtQueryValueKey/basic	00000000 need=e type=4 name_len=2 name0=76
+NtQueryValueKey/full	00000000 need=1c type=4 data_offset=18 data_len=4 name_len=2 gap=0 data=12345678
+NtQueryValueKey/full_header_only	80000005 need=1c
+NtQueryValueKey/full_name_of_3	00000000 need=24 data_offset=20
 NtQueryValueKey/header_only	80000005 need=10
 NtQueryValueKey/too_small	C0000023 need=10
 NtQueryValueKey/bad_class	C000000D

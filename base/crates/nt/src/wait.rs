@@ -82,7 +82,9 @@ fn signaled<H: Host>(handles: &Handles<Object<H>>, handle: Handle) -> Result<boo
         // 别的进程什么时候结束，底座还不知道
         Object::Process(_) => Err(Status::NOT_IMPLEMENTED),
         // 不能等的（/section、/directory、/directory_synchronize）；链接没问过
-        Object::Section(_) | Object::Directory(_) | Object::Link(_) | Object::Token(_) => Err(Status::ACCESS_DENIED),
+        Object::Section(_) | Object::Directory(_) | Object::Link(_) | Object::Token(_) | Object::Key(_) => {
+            Err(Status::ACCESS_DENIED)
+        }
     }
 }
 

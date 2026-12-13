@@ -46,6 +46,14 @@ impl Sid {
     }
 }
 
+/// 文档「SID Components」的写法：`S-1-颁发机构-各段`，都是十进制（颁发机构不到 2 的 32 次方时）。
+impl std::fmt::Display for Sid {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "S-1-{}", self.authority)?;
+        self.parts.iter().try_for_each(|part| write!(f, "-{part}"))
+    }
+}
+
 /// 一个令牌。
 #[derive(Debug)]
 pub struct Token {

@@ -451,6 +451,18 @@ static void q_registry(void)
     memset(buf, 0, sizeof(buf)); need = 0;
     s = pNtQueryValueKey(k, &u, 2, buf, sizeof(buf), &need); /* KeyValuePartialInformation：序号、类型、长度、数据 */
     SAY("NtQueryValueKey/partial", "%08lX need=%lx type=%lx len=%lx data=%lx", (unsigned long)s, need, ((ULONG *)buf)[1], ((ULONG *)buf)[2], ((ULONG *)buf)[3]);
+    /* KeyValueBasicInformation：序号、类型、名字长度、名字（第一个字） */
+    memset(buf, 0x99, sizeof(buf)); need = 0; s = pNtQueryValueKey(k, &u, 0, buf, sizeof(buf), &need);
+    SAY("NtQueryValueKey/basic", "%08lX need=%lx type=%lx name_len=%lx name0=%x", (unsigned long)s, need, ((ULONG *)buf)[1], ((ULONG *)buf)[2], ((WCHAR *)(buf + 12))[0]);
+    /* KeyValueFullInformation：序号、类型、数据在哪、数据长度、名字长度、名字，数据在后面；名字和数据之间的字节写不写 */
+    memset(buf, 0x99, sizeof(buf)); need = 0; s = pNtQueryValueKey(k, &u, 1, buf, sizeof(buf), &need);
+    { ULONG *f = (ULONG *)buf; SAY("NtQueryValueKey/full", "%08lX need=%lx type=%lx data_offset=%lx data_len=%lx name_len=%lx gap=%x data=%lx", (unsigned long)s, need, f[1], f[2], f[3], f[4], buf[22], f[2] < 252 ? *(ULONG *)(buf + f[2]) : 0UL); }
+    need = 0; s = pNtQueryValueKey(k, &u, 1, buf, 20, &need);
+    SAY("NtQueryValueKey/full_header_only", "%08lX need=%lx", (unsigned long)s, need);
+    /* 数据对齐到几：名字 3 个字时，对齐到 4 在 28，对齐到 8 在 32 */
+    { USTR n3; ustr(&n3, L"abc"); pNtSetValueKey(k, &n3, 0, REG_DWORD, &v, sizeof(v));
+      memset(buf, 0x99, sizeof(buf)); need = 0; s = pNtQueryValueKey(k, &n3, 1, buf, sizeof(buf), &need);
+      SAY("NtQueryValueKey/full_name_of_3", "%08lX need=%lx data_offset=%lx", (unsigned long)s, need, ((ULONG *)buf)[2]); }
     need = 0; s = pNtQueryValueKey(k, &u, 2, buf, 12, &need);
     SAY("NtQueryValueKey/header_only", "%08lX need=%lx", (unsigned long)s, need);
     need = 0; s = pNtQueryValueKey(k, &u, 2, buf, 4, &need);

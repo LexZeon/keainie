@@ -19,6 +19,7 @@ pub mod numbers;
 pub mod object;
 pub mod pipe;
 pub mod process;
+pub mod registry;
 pub mod section;
 pub mod space;
 pub mod start;
@@ -119,6 +120,8 @@ impl Status {
     pub const NOT_A_REPARSE_POINT: Status = Status(0xC000_0275);
     /// 放回答的地方不够，放得下的已经放了。是警告，不是错误码（文档「NTSTATUS Values」）
     pub const BUFFER_OVERFLOW: Status = Status(0x8000_0005);
+    pub const KEY_DELETED: Status = Status(0xC000_017C);
+    pub const CANNOT_DELETE: Status = Status(0xC000_0121);
     /// 没对齐（[MS-ERREF] 2.3.1）。是警告，不是错误码：放睡多久的地址不是 4 的倍数（NtDelayExecution/misaligned_by_1）
     pub const DATATYPE_MISALIGNMENT: Status = Status(0x8000_0002);
     /// 没有别的线程要跑，没让出去（[MS-ERREF] 2.3.1）：睡 0（NtDelayExecution/zero）
@@ -216,6 +219,7 @@ pub enum Object<H: Host> {
     Link(Arc<link::Link>),
     Thread(Arc<thread::Thread>),
     Token(Arc<token::Token>),
+    Key(Arc<registry::Key>),
 }
 
 impl<H: Host> Clone for Object<H> {
@@ -229,6 +233,7 @@ impl<H: Host> Clone for Object<H> {
             Object::Link(l) => Object::Link(l.clone()),
             Object::Thread(t) => Object::Thread(t.clone()),
             Object::Token(t) => Object::Token(t.clone()),
+            Object::Key(k) => Object::Key(k.clone()),
         }
     }
 }
@@ -247,6 +252,7 @@ impl<H: Host> Object<H> {
             (Object::Link(a), Object::Link(b)) => Arc::ptr_eq(a, b),
             (Object::Thread(a), Object::Thread(b)) => Arc::ptr_eq(a, b),
             (Object::Token(a), Object::Token(b)) => Arc::ptr_eq(a, b),
+            (Object::Key(a), Object::Key(b)) => Arc::ptr_eq(a, b),
             _ => false,
         }
     }

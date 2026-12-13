@@ -40,6 +40,7 @@ fn this_process<H: Host>(handles: &Handles<Object<H>>, process: Handle) -> Resul
 fn specific_access<H: Host>(object: &Object<H>, access: u32) -> u32 {
     match object {
         Object::Event(_) => Event::specific_access(access),
+        Object::Key(_) => crate::registry::specific_access(access),
         _ => access,
     }
 }

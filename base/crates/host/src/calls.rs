@@ -12,6 +12,7 @@ use base_nt::numbers::{DISPATCHER_POINTER, SYSTEM_CALL_FLAG};
 use base_nt::process::{
     self, Ending, ThisProcess, PROCESS_QUERY_INFORMATION, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_VM_OPERATION,
 };
+use base_nt::registry::{self, Key, Registry};
 use base_nt::section::{self, Rights, SECTION_QUERY};
 use base_nt::space::{
     self, Information, MapView, Space, MEM_COMMIT, PAGE, PAGE_EXECUTE_READ, PAGE_EXECUTE_WRITECOPY, PAGE_READONLY,
@@ -97,6 +98,8 @@ pub struct Calls<H: Host, P> {
     pub machine: Machine,
     /// 这个进程的令牌（ADR 0154）
     pub token: Arc<base_nt::token::Token>,
+    /// 注册表，先只在内存里（ADR 0198）
+    pub registry: Registry,
     /// 盘符对到 Mac 的哪个文件夹（ADR 0157）
     pub drives: crate::files::Drives,
     /// 命名管道（ADR 0173）
@@ -110,6 +113,13 @@ pub struct Calls<H: Host, P> {
 }
 
 type Handler<H, P> = fn(&Calls<H, P>, &Arguments) -> Status;
+
+/// 打开、新建键时读到的名字：名字、OBJECT_ATTRIBUTES 的标志、从哪把键找起（没给根键是 None）
+struct KeyName {
+    text: Vec<u16>,
+    flags: u32,
+    start: Option<Arc<Key>>,
+}
 
 /// 映像 section（文档「NtCreateSection」的 SEC_IMAGE）
 const SEC_IMAGE: u32 = 0x100_0000;
@@ -227,6 +237,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         for at in [SYSTEM_CALL_FLAG, DISPATCHER_POINTER].map(|at| at & !(PAGE - 1)) {
             space.adopt(at..at + PAGE, PAGE_READONLY);
         }
+        let token = Arc::new(base_nt::token::Token::this_process());
+        let registry = Registry::new(&token.user().to_string());
         Calls {
             handles: Handles::default(),
             names: Names::default(),
@@ -236,7 +248,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             ending: Ending::default(),
             memory: ProgramMemory::new(),
             machine: machine(),
-            token: Arc::new(base_nt::token::Token::this_process()),
+            token,
+            registry,
             drives: crate::files::Drives::default(),
             pipes: crate::pipes::Pipes::default(),
             peb: AtomicU64::new(0),
@@ -314,6 +327,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             "NtTerminateProcess" => Self::terminate_process,
             "NtUnmapViewOfSection" => Self::unmap_view,
             "NtWriteFile" => Self::write_file,
+            "NtOpenKey" => Self::open_key,
+            "NtOpenKeyEx" => Self::open_key_ex,
+            "NtCreateKey" => Self::create_key,
+            "NtSetValueKey" => Self::set_value_key,
+            "NtQueryValueKey" => Self::query_value_key,
+            "NtDeleteKey" => Self::delete_key,
             "NtReadFile" => Self::read_file,
             _ => return None,
         })
@@ -555,6 +574,128 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 文档「ZwQuerySymbolicLinkObject」：句柄、放目标的 UNICODE_STRING 在哪、实际多长放在哪（规矩在 [`base_nt::link::query`]）
     fn query_symbolic_link(&self, a: &Arguments) -> Status {
         base_nt::link::query(&self.handles, &self.memory, a.handle(0), a.get(1), a.get(2))
+    }
+
+    /// 文档「ZwOpenKey」：句柄放在哪、权限、OBJECT_ATTRIBUTES（ADR 0198，规矩在 [`base_nt::registry`]）。
+    fn open_key(&self, a: &Arguments) -> Status {
+        self.open_key_with(a, 0)
+    }
+    /// 文档「ZwOpenKeyEx」：多一个选项，先看它（NtOpenKeyEx/volatile_option、/bad_options）。
+    fn open_key_ex(&self, a: &Arguments) -> Status {
+        self.open_key_with(a, a.get(3) as u32)
+    }
+    fn open_key_with(&self, a: &Arguments, options: u32) -> Status {
+        let open = || {
+            registry::check_open_options(options)?;
+            let name = self.key_name(a.get(2))?;
+            // 放句柄的地方不能写是 C0000005：没问过
+            if !self.memory.can_write(a.get(0), 8) {
+                return Err(Status::ACCESS_VIOLATION);
+            }
+            let key = self.registry.open(name.start.as_ref(), &name.text, name.flags)?;
+            self.put_key(a.get(0), key, a.get(1) as u32, name.flags);
+            Ok(())
+        };
+        open().err().unwrap_or(Status::SUCCESS)
+    }
+    /// 文档「ZwCreateKey」的 7 个参数：句柄放在哪、权限、OBJECT_ATTRIBUTES、序号、类名（不用）、选项、新建还是打开的放在哪（可以不要）。
+    fn create_key(&self, a: &Arguments) -> Status {
+        let create = || {
+            let name = self.key_name(a.get(2))?;
+            let disposition_at = a.get(6);
+            // 写不了是 C0000005：没问过
+            if !self.memory.can_write(a.get(0), 8) || (disposition_at != 0 && !self.memory.can_write(disposition_at, 4))
+            {
+                return Err(Status::ACCESS_VIOLATION);
+            }
+            let (key, disposition) =
+                self.registry.create(name.start.as_ref(), &name.text, name.flags, a.get(5) as u32)?;
+            self.put_key(a.get(0), key, a.get(1) as u32, name.flags);
+            if disposition_at != 0 {
+                self.memory.write(disposition_at, &disposition.to_le_bytes());
+            }
+            Ok(())
+        };
+        create().err().unwrap_or(Status::SUCCESS)
+    }
+    /// 键的 OBJECT_ATTRIBUTES：整个是空的 C0000005（NtOpenKeyEx/null_attributes，和打开目录的 C000000D 不一样）；
+    /// 根句柄要指着键（不是 C0000024，没问过）。名字的指针是空的当空名字。
+    fn key_name(&self, at: u64) -> Result<KeyName, Status> {
+        if at == 0 {
+            return Err(Status::ACCESS_VIOLATION);
+        }
+        let name = Name::read(&self.memory, at)?;
+        let start = match name.root {
+            0 => None,
+            root => Some(registry::key_of(&self.handles, root, 0)?),
+        };
+        Ok(KeyName { text: name.text.unwrap_or_default(), flags: name.flags, start })
+    }
+    fn put_key(&self, at: u64, key: Arc<Key>, access: u32, flags: u32) {
+        let flags = HandleFlags::from_attributes(flags);
+        let handle = self.handles.insert_with(Object::Key(key), registry::specific_access(access), flags, None);
+        self.memory.write(at, &handle.to_ne_bytes());
+    }
+    /// 文档「ZwSetValueKey」的 6 个参数：键、值的名字（UNICODE_STRING）、序号（不用）、类型、数据、多长。要 KEY_SET_VALUE。
+    fn set_value_key(&self, a: &Arguments) -> Status {
+        let set = || {
+            let key = registry::key_of(&self.handles, a.handle(0), registry::KEY_SET_VALUE)?;
+            let name = self.unicode_string(a.get(1))?;
+            let size = a.get(5) as u32 as usize;
+            // 数据读不了是 C0000005：没问过
+            if size != 0 && !self.memory.can_read(a.get(4), size) {
+                return Err(Status::ACCESS_VIOLATION);
+            }
+            let mut data = vec![0u8; size];
+            if size != 0 && !self.memory.read(a.get(4), &mut data) {
+                return Err(Status::ACCESS_VIOLATION);
+            }
+            key.set_value(&name, a.get(3) as u32, &data)
+        };
+        set().err().unwrap_or(Status::SUCCESS)
+    }
+    /// 文档「ZwQueryValueKey」的 6 个参数：键、值的名字、查什么、放在哪、多长、实际要多长放在哪。要 KEY_QUERY_VALUE。
+    /// 找到了就写实际要多长；放不下开头的固定部分 C0000023（NtQueryValueKey/too_small），放得下开头、放不下全部
+    /// 80000005、只放开头（/header_only），都放得下就全放（/partial）。
+    fn query_value_key(&self, a: &Arguments) -> Status {
+        let query = || {
+            let key = registry::key_of(&self.handles, a.handle(0), registry::KEY_QUERY_VALUE)?;
+            let name = self.unicode_string(a.get(1))?;
+            let answer = key.query_value(&name, a.get(2) as u32)?;
+            let (buffer, length, need_at) = (a.get(3), a.get(4) as u32 as usize, a.get(5));
+            // 实际要多长放不了是 C0000005：没问过
+            if !self.memory.write(need_at, &(answer.bytes.len() as u32).to_le_bytes()) {
+                return Err(Status::ACCESS_VIOLATION);
+            }
+            let (part, status) = match length {
+                l if l < answer.fixed => return Ok(Status::BUFFER_TOO_SMALL),
+                l if l < answer.bytes.len() => (&answer.bytes[..answer.fixed], Status::BUFFER_OVERFLOW),
+                _ => (&answer.bytes[..], Status::SUCCESS),
+            };
+            if !self.memory.write(buffer, part) {
+                return Err(Status::ACCESS_VIOLATION);
+            }
+            Ok(status)
+        };
+        query().unwrap_or_else(|status| status)
+    }
+    /// 文档「ZwDeleteKey」：要 DELETE。
+    fn delete_key(&self, a: &Arguments) -> Status {
+        let delete = || registry::key_of(&self.handles, a.handle(0), registry::DELETE)?.delete();
+        delete().err().unwrap_or(Status::SUCCESS)
+    }
+    /// 程序内存里的 UNICODE_STRING：长度、最大长度、指针。读不了是 C0000005（没问过），长度是单数的去掉最后一个字节。
+    fn unicode_string(&self, at: u64) -> Result<Vec<u16>, Status> {
+        let mut head = [0u8; 16];
+        if !self.memory.read(at, &mut head) {
+            return Err(Status::ACCESS_VIOLATION);
+        }
+        let length = usize::from(u16::from_le_bytes([head[0], head[1]])) & !1;
+        let mut bytes = vec![0u8; length];
+        if length != 0 && !self.memory.read(u64::from_le_bytes(head[8..].try_into().unwrap()), &mut bytes) {
+            return Err(Status::ACCESS_VIOLATION);
+        }
+        Ok(bytes.as_chunks::<2>().0.iter().map(|&pair| u16::from_le_bytes(pair)).collect())
     }
 
     /// 把一个 section 放进 `\KnownDlls`，一直在（ADR 0147）。系统启动时放，装 dll 时按名字找。
