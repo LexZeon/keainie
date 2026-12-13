@@ -239,6 +239,14 @@ static void q_overflow(void)
     RemoveVectoredExceptionHandler(handler);
     CloseHandle(deep_done); CloseHandle(deep_checked);
 }
+/* 系统开着哪些扩展寄存器（文档「GetEnabledXStateFeatures」），位和 XCR0 的一样：第 17、18 位是 AMX 的 tile 配置和
+ * tile 数据（Intel 手册卷 1 第 13 章「Managing State Using the XSAVE Feature Set」） */
+#define XSTATE_AMX 0x60000ull
+static ULONG64 enabled_xstate(void)
+{
+    DWORD64 (WINAPI *features)(void) = (void *)GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "GetEnabledXStateFeatures");
+    return features ? features() : 0;
+}
 /* 开子进程 probe.exe overflow，把它答的原样抄过来（去掉 \r），答子进程的退出码 */
 static ULONG overflow_in_child(void)
 {
@@ -322,7 +330,12 @@ static void q_exception(void)
 
     /* 栈用完的那几道在子进程里问（ADR 0153）：有的机器上交异常时栈不够，整个进程会被结束，只丢这一组 */
     { ULONG code = overflow_in_child(); /* 先跑完、把它答的抄过来，再打这一道 */
-      SAY("exception/stack_overflow_process", "exit=%lx", code); }
+      ULONG64 xstate = enabled_xstate();
+      /* 开着 AMX 的机器上，64 位的这组题真 Windows 自己就把子进程结束了（ADR 0187）：交异常要连 tile 寄存器一起放到栈上，
+       * 默认的保底放不下。只有这一种情况说「这台答不了」，答题那边比的时候跳过这一组；没开 AMX 却崩了，照旧算答案变了 */
+      if (code == 0xC00000FD && (xstate & XSTATE_AMX))
+          SAY("exception/stack_overflow*", "not_on_this_machine xstate=%llx exit=%lx", HEX(xstate), (unsigned long)code);
+      else SAY("exception/stack_overflow_process", "exit=%lx", code); }
     /* 保底是多少：给 0 就答现在的（文档「SetThreadStackGuarantee」）；设了以后再问 */
     g = 0;
     SAY("exception/stack_guarantee", "ok=%d main=%lx new_thread=%lx", SetThreadStackGuarantee(&g), g, (unsigned long)guarantee_in_thread(0));

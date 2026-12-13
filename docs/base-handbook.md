@@ -127,14 +127,11 @@
   **底座给程序的进程号是 0**：探针的临时文件夹总叫 `keainie-answers-0`，跑到一半被停掉的话要先删
   `$TMPDIR/keainie-base/drive_c/windows/keainie-answers-0`，不然下次「建不了临时文件夹」。
 - 下一步的第一条命令：这一组底座 3 轮做完了（句柄的标志 ADR 0183、`\KnownDlls\ntdll.dll` ADR 0184、会话目录和符号链接 ADR 0185），
-  之后主线一轮做了 B97 的 54-s2h（ADR 0186）。下一轮是新一组底座第 1 轮：**先修标准答案机上的两处偶发**，
-  main 上的 answers 检查一直红着（运行 49134125811，`docs/research/nt-answers.md` 的「服务器偶尔答得不一样」）：
-  - 「栈溢出」那 9 道（`tools/nt-answers/q_exception.h`）：在 2025 上已经第五次答不全，重跑也不管用。
-    改成每道题单开一个子进程问（照 `stack_overflow_process` 那道开子进程的写法），崩了只丢这一道；
-  - 32 位 `NtMapViewOfSection/image_other_bits`（`q_image.h` 第 272 行附近）：第三次答 40000003。
-    先把映像想要的地址腾出来再映射；腾不出来就答 `either`，和睡 0 那几道一样（ADR 0183）。
-  改完 `bash ~/.keainie/build/ask-windows.sh "说明"` 问两遍，两台两遍都一样才算修好。
-  第 2 轮再挑整卷剩下 21 道里最小的：
+  之后主线一轮做了 B97 的 54-s2h（ADR 0186）。新一组底座第 1 轮修了标准答案机上的两处偶发（ADR 0187）：
+  - 「栈溢出」那 9 道：5 次崩的机器全都开着 AMX（扩展寄存器第 17、18 位），没开的一台都没崩，是真 Windows 在这种机器上本来就这样。
+    这种机器上改答一行「这台答不了」（`exception/stack_overflow*<TAB>not_on_this_machine`），`answers.yml` 比的时候跳过这组、打提示；
+  - 32 位 `image_other_bits`：系统挑的地方被占了（答 40000003）就换个新文件重来，和 `image_view` 一样。
+  下一轮是第 2 轮，挑整卷剩下 21 道里最小的：
   - 内存 4 道：大小给 0、地址在内核那一半时真 Windows 答 C00000F1、C00000F0（参数 2、参数 3 不对），底座答 C000000D；
     `NtFreeVirtualMemory/decommit_zero` 真 Windows 把大小写回 0。先读 `base/crates/nt/src/space.rs` 里这几处的次序，
     照 `tools/nt-answers/windows/windows-2022.tsv` 的这 4 行改，跑 `cargo test -p base-host --test questions`。

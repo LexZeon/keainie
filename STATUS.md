@@ -263,3 +263,4 @@
 | 2026-12-13 | 底座启动时把 ntdll.dll 放进 \KnownDlls，和真 Windows 一样程序打得开；整卷对上 1113 → 1120 道，名字空间那几道对上了；经 kernel32 带名字建东西还不行，下一轮先出题问会话目录 | [ADR 0184](docs/adr/0184-ntdll-in-known-dlls.md) |
 | 2026-12-13 | 底座有了会话目录和 Local、Global 这些链接，程序在会话 1 里跑（和真 Windows 上的普通程序一样）：经 kernel32 带名字建事件、共享内存走得通了；单题 33 / 39 → 34 / 40，整卷对上 1120 → 1173 道 | [ADR 0185](docs/adr/0185-session-directory-and-symbolic-links.md) |
 | 2026-12-13 | B97：DXMT 的 D3D12 测试版在 bgfx 的 54-s2h 上翻不过一个着色器，找到原因（翻块的顺序不对）并修好；56 个示例现在 55 个一直跑、1 个自己画完退出，和现在默认用的 vkd3d 一样。画面还没看（屏幕锁着） | [ADR 0186](docs/adr/0186-dxmt-dxil-block-order.md) |
+| 2026-12-13 | 标准答案机上两处偶发修好了：栈溢出那组只在开着 AMX（Intel 新处理器上一块 8 KB 的寄存器）的机器上崩，是真 Windows 本来就这样，这种机器上跳过这组；32 位映像那道放不下就换个文件重来。底座分数不变（1173） | [ADR 0187](docs/adr/0187-answers-on-amx-machines.md) |

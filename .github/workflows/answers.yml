@@ -106,11 +106,15 @@ jobs:
           same=0
           for pair in "windows:first" "windows32:first32" "start:start"; do
               stored="tools/nt-answers/${pair%%:*}/${{ matrix.os }}.tsv"; got="${pair#*:}.tsv"
-              diff <(tr -d '\r' < "$stored") "$got" && continue
+              # 这台机器答不了的一组题（答「前缀*<TAB>not_on_this_machine …」，ADR 0187）：存的和答的都去掉这组再比，记一条提示
+              skips=$(awk -F'\t' '$1 ~ /\*$/ && $2 ~ /^not_on_this_machine/ { print substr($1, 1, length($1) - 1) }' "$got")
+              grep "not_on_this_machine" "$got" | sed "s|^|::notice::【这台答不了】${pair%%:*}：|" || true
+              keep() { awk -v skips="$skips" 'BEGIN { n = split(skips, s, "\n") } { for (i = 1; i <= n; i++) if (index($0, s[i]) == 1) next; print }'; }
+              diff <(tr -d '\r' < "$stored" | keep) <(keep < "$got") && continue
               same=1
               # 存着的每一行这次都答了一样的，就只是加了新题；有一行不一样或者没了，就是旧答案变了
-              gone=$(comm -23 <(tr -d '\r' < "$stored" | sort) <(sort "$got") | wc -l)
-              added=$(comm -13 <(tr -d '\r' < "$stored" | sort) <(sort "$got") | wc -l)
+              gone=$(comm -23 <(tr -d '\r' < "$stored" | keep | sort) <(keep < "$got" | sort) | wc -l)
+              added=$(comm -13 <(tr -d '\r' < "$stored" | keep | sort) <(keep < "$got" | sort) | wc -l)
               if [ "$gone" -eq 0 ]; then
                   echo "::warning::【只缺新题的答案】${pair%%:*}：$added 道，看过以后存进仓库"
               else

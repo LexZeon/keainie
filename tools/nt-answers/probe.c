@@ -620,9 +620,7 @@ static void q_thread(void) { q_thread_info(); }
 static int machine(void)
 {
     unsigned r[12] = { 0 }, top = cpuid_top(0x80000000); char brand[49] = { 0 }; DWORD length = 0; struct overflow o;
-    HMODULE k32 = GetModuleHandleW(L"kernel32.dll");
-    DWORD64 (WINAPI *features)(void) = (void *)GetProcAddress(k32, "GetEnabledXStateFeatures");
-    BOOL (WINAPI *init)(void *, DWORD, CONTEXT **, DWORD *) = (void *)GetProcAddress(k32, "InitializeContext");
+    BOOL (WINAPI *init)(void *, DWORD, CONTEXT **, DWORD *) = (void *)GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "InitializeContext");
     int i;
 
     if (top >= 0x80000004) {
@@ -630,7 +628,7 @@ static int machine(void)
         memcpy(brand, r, 48);
     }
     printf("machine\tcpu=%s\n", brand);
-    printf("machine\txstate_features=%llx\n", features ? HEX(features()) : 0);
+    printf("machine\txstate_features=%llx\n", HEX(enabled_xstate()));
     if (init) init(NULL, CONTEXT_ALL | CONTEXT_XSTATE, NULL, &length); /* 缓冲区给空的：答要多大 */
     printf("machine\tcontext_with_xstate=%lx plain=%lx\n", (unsigned long)length, (unsigned long)sizeof(CONTEXT));
     AddVectoredExceptionHandler(1, on_overflow);

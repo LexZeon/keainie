@@ -185,22 +185,29 @@ static void q_image_create(void)
     p = image_view(&h); layout("NtQueryVirtualMemory/image_layout", p); done(h, p);
 }
 
-/* 改坏一处，看建不建得成、映射成什么样 */
-static void odd(const char *what)
+/* 改坏一处，看建不建得成、映射成什么样。again：映射答 40000003（系统挑的地方这个进程里已经有东西）就换个新文件重来，最多 20 次 */
+static void odd_again(const char *what, int again)
 {
-    static char both[80]; HANDLE h; char *p = NULL; NTS s = image_section(&h, SECTION_ALL_ACCESS, PAGE_EXECUTE_READ), m; unsigned i, k = 0;
+    static char both[80]; HANDLE h; char *p = NULL; NTS s, m = 0; unsigned i, k = 0; int turn;
     const char *first = "NtCreateSection/image_";
     while (*first) both[k++] = *first++;
     for (i = 0; what[i]; i++) both[k++] = what[i];
     both[k] = 0;
+    for (turn = 0; ; turn++) {
+        s = image_section(&h, SECTION_ALL_ACCESS, PAGE_EXECUTE_READ);
+        if (s) break;
+        m = image_map(h, &p);
+        if (!again || m != 0x40000003 || turn == 19) break;
+        pNtUnmapViewOfSection(CUR, p); pNtClose(h); p = NULL;
+    }
     st(both, s);
     if (s) return;
-    m = image_map(h, &p);
     if (m < 0) { st(name("NtMapViewOfSection/image_", what), m); pNtClose(h); return; }
     st(name("NtMapViewOfSection/image_", what), m);
     layout(name("NtQueryVirtualMemory/image_", what), p);
     done(h, p);
 }
+static void odd(const char *what) { odd_again(what, 0); }
 static void shift(unsigned from, long by) { unsigned i; for (i = from; i < 4; i++) put4(table(i) + 12, get4(table(i) + 12) + (ULONG)by); put4(OPT + 56, get4(OPT + 56) + (ULONG)by); }
 static void q_image_odd(void)
 {
@@ -269,7 +276,9 @@ static void q_image_odd(void)
     put4(table(DATA) + 20, get4(table(CODE_) + 20)); odd("low_alignment_content_from_elsewhere"); /* 内存里和文件里的位置不一样 */
     put4(table(DATA) + 20, get4(table(DATA) + 12)); put4(OPT + 32, 0x20); put4(OPT + 36, 0x20); odd("low_alignment_20");
     put4(OPT + 32, 0x200); put4(OPT + 36, 0x20); odd("low_alignment_two_kinds");
-    wide = !WIDE; sample(0x10000000); odd("other_bits"); still_wide();
+    /* 另一种位数的映像。样本带 DYNAMICBASE，放在哪由系统给这个文件挑；32 位进程里挑的地方偶尔已经有东西，就放到别处、答 40000003
+     * （运行 49108400985、49118319913、49134125811，ADR 0187）。和 image_view 一样换个新文件重来 */
+    wide = !WIDE; sample(0x10000000); odd_again("other_bits", 1); still_wide();
 }
 
 /* 八种权限的节各一页，后面四种「共用」的 */

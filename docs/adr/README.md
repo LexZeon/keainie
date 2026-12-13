@@ -190,3 +190,4 @@
 | [0184](0184-ntdll-in-known-dlls.md) | 底座启动时把 ntdll.dll 的映像 section 放进 `\KnownDlls`（程序打得开，Wine 的装载器装哪个文件不变）；整卷对上 1113 → 1120 道，名字空间剩下的卡在会话目录和 `Local` 链接 | 已采用 |
 | [0185](0185-session-directory-and-symbolic-links.md) | 底座有了会话目录和符号链接（`Local`、`Global`、`Session`，会话号 1 写进 PEB）：标准答案第三十一批 40 道，单题 33 / 39 → 34 / 40，整卷对上 1120 → 1173 道 | 已采用 |
 | [0186](0186-dxmt-dxil-block-order.md) | DXMT 把 DXIL 着色器翻成 Metal 时改按逆后序翻块（补丁 d3d12/0002，只进 D3D12 测试版）：原来按块的排列顺序翻，被支配的块排在前面就说「引用了还没翻的值」，bgfx 的 54-s2h 建不出管线；改后也撑满 15 秒。顺手修 examples.sh 启动记录一多就被 SIGPIPE 打断 | 已采用 |
+| [0187](0187-answers-on-amx-machines.md) | 标准答案机的两处偶发：栈溢出那组只在开着 AMX 的机器上崩（5 次 5 台），是真 Windows 本来就这样；这种机器答一行「这台答不了」，比答案时跳过这组。32 位映射 64 位映像放不到系统挑的地方就换个新文件重来 | 已采用 |
