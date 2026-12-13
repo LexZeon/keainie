@@ -145,7 +145,7 @@ impl World {
 }
 
 /// 系统启动时放进 `\KnownDlls` 的 ntdll.dll（ADR 0147）。这里的 ntdll 是测试自己的一张表，没有映像，放一块只读的共享内存代替：
-/// 题目只问打不打得开（NtOpenSection/known_dll*）。真底座启动时放真的映像，等 Rosetta 恢复后再接（ADR 0145）。
+/// 题目只问打不打得开（NtOpenSection/known_dll*）。真底座启动时放 ntdll.dll 真的映像（ADR 0184，`Calls::keep_known_image`）。
 fn known_ntdll(calls: &Calls<TestHost, Threads>) {
     let (mut handle, size): (Handle, i64) = (0, 0x1000);
     let arguments =

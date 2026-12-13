@@ -70,15 +70,28 @@ pub struct Calls<H: Host, P> {
 
 type Handler<H, P> = fn(&Calls<H, P>, &Arguments) -> Status;
 
+/// 映像 section（文档「NtCreateSection」的 SEC_IMAGE）
+const SEC_IMAGE: u32 = 0x100_0000;
+/// 文档「File Access Rights Constants」：FILE_GENERIC_READ 加 FILE_EXECUTE，和打开要执行的文件时一样
+const READ_AND_EXECUTE: u32 = 0x0012_00a9;
+
 /// 底座自己放 exe、dll（ADR 0139）。
 impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 和程序调用 `NtCreateSection(SEC_IMAGE)`、`NtMapViewOfSection` 走同一条路：程序查得到、能改，查到的和真 Windows 一样。
     /// 返回放在哪和映射的结果：40000003 是放不回自己的地址、没改重定位，4000000E 是给别的处理器的。
     pub fn map_image(&self, file: std::fs::File) -> Result<(Range<u64>, Status), Status> {
-        const SEC_IMAGE: u32 = 0x100_0000;
-        // 文档「File Access Rights Constants」：FILE_GENERIC_READ 加 FILE_EXECUTE，和打开要执行的文件时一样
-        const READ_AND_EXECUTE: u32 = 0x0012_00a9;
         self.map_file(file, READ_AND_EXECUTE, SEC_IMAGE, PAGE_EXECUTE_READ, PAGE_EXECUTE_WRITECOPY)
+    }
+
+    /// 系统启动时把一个 dll 的映像 section 放进 `\KnownDlls`，一直在（ADR 0184）：程序打开 `\KnownDlls\ntdll.dll` 打得开，
+    /// 能要的权限见 [`Self::keep_known_dll`]（NtOpenSection/known_dll 这些）。只建 section，不映射。
+    /// Wine 的装载器装 dll 时先按名字找已经装上的，再到这里找，找不到或者打不开都接着从文件装（dlls/ntdll/loader.c 的
+    /// find_dll_file、open_known_dll），所以放进去不改变它装哪个文件。
+    pub fn keep_known_image(&self, name: &str, file: std::fs::File) -> Result<(), Status> {
+        let section = self.section_of(file, READ_AND_EXECUTE, SEC_IMAGE, PAGE_EXECUTE_READ)?;
+        let kept = self.keep_known_dll(name, section);
+        self.handles.close(section);
+        kept
     }
 
     /// 整个文件只读地映射进来，和程序 `NtCreateSection(SEC_COMMIT, PAGE_READONLY)` 再 `NtMapViewOfSection` 一样
@@ -90,6 +103,22 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         Ok(self.map_file(file, READ, SEC_COMMIT, PAGE_READONLY, PAGE_READONLY)?.0)
     }
 
+    /// 从 Mac 的文件建一个 section，和程序 `NtCreateSection` 时给文件句柄一样。返回 section 的句柄。
+    fn section_of(
+        &self,
+        file: std::fs::File,
+        file_access: u32,
+        attributes: u32,
+        protect: u32,
+    ) -> Result<Handle, Status> {
+        let file = crate::files::wrap(file.into(), true).map_err(|_| Status::INVALID_PARAMETER)?;
+        let file = self.handles.insert(Object::File(Arc::new(file)), file_access);
+        let call = section::Create { access: section::SECTION_ALL_ACCESS, size: None, protect, attributes, file };
+        let created = section::create(&self.handles, &self.images, call);
+        self.handles.close(file);
+        created
+    }
+
     fn map_file(
         &self,
         file: std::fs::File,
@@ -98,12 +127,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         protect: u32,
         view: u32,
     ) -> Result<(Range<u64>, Status), Status> {
-        let file = crate::files::wrap(file.into(), true).map_err(|_| Status::INVALID_PARAMETER)?;
-        let file = self.handles.insert(Object::File(Arc::new(file)), file_access);
-        let call = section::Create { access: section::SECTION_ALL_ACCESS, size: None, protect, attributes, file };
-        let created = section::create(&self.handles, &self.images, call);
-        self.handles.close(file);
-        let handle = created?;
+        let handle = self.section_of(file, file_access, attributes, protect)?;
         let call =
             MapView { base: 0, zero_bits: 0, commit_size: 0, offset: 0, size: 0, top_down: false, protect: view };
         let mapped = section::find(&self.handles, handle, 0).and_then(|section| self.space.map_view(&section, call));

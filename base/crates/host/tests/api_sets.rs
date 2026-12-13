@@ -2,6 +2,7 @@
 //! API 集合表（ADR 0165）：Wine 的 ntdll.dll 靠 PEB 里的 ApiSetMap 把 `api-ms-win-*` 这些名字换成真正的 dll。
 //! 这张表在 `apisetschema.dll` 的 `.apiset` 节里，Wine 的 unix 侧把文件只读地映射进来，填进 PEB；底座照着做。
 //! 不执行，arm64 上也能测。
+//! 系统启动时放进 `\KnownDlls` 的 dll（ADR 0184）也在这里测，借这里编出来的 dll 当它。
 #![cfg(target_os = "macos")]
 
 use base_host::api_sets;
@@ -124,6 +125,25 @@ fn the_table_is_mapped_read_only_where_the_program_can_see_it() {
     let missing = path.with_file_name("no-such-apisetschema.dll");
     let error = api_sets::place(&calls, &missing).unwrap_err().to_string();
     assert!(error.contains("no-such-apisetschema.dll"), "{error}");
+}
+
+/// 系统启动时放进 `\KnownDlls` 的 dll（ADR 0184）：是映像 section，放的句柄关了也一直在；按名字不分大小写打得开，
+/// 能要查询和三种映射，要全部权限不行（NtOpenSection/known_dll、/known_dll_other_case、/known_dll_query、/known_dll_all）。
+#[test]
+fn a_kept_dll_opens_from_known_dlls() {
+    use base_nt::names::{Kind as NameKind, Name, OBJ_CASE_INSENSITIVE};
+    use base_nt::section::{self, SECTION_ALL_ACCESS, SECTION_MAP_EXECUTE, SECTION_MAP_READ, SECTION_QUERY};
+    let Some((path, _)) = fixture() else { return };
+    let calls = Calls::<TestHost, Alone>::new(Alone, pages());
+    calls.keep_known_image("apiset.dll", std::fs::File::open(&path).unwrap()).unwrap();
+    let name = Name::absolute("\\KnownDlls\\APISET.DLL", OBJ_CASE_INSENSITIVE);
+    let open = |access| calls.names.open(&calls.handles, &name, NameKind::Section, access);
+    let handle = open(SECTION_MAP_READ | SECTION_MAP_EXECUTE).unwrap();
+    let kept = section::find(&calls.handles, handle, SECTION_MAP_READ).unwrap();
+    assert!(kept.image().is_some(), "要是映像 section");
+    assert_eq!(calls.handles.close(handle), Status::SUCCESS);
+    assert!(open(SECTION_QUERY).is_ok());
+    assert_eq!(open(SECTION_ALL_ACCESS).unwrap_err(), Status::ACCESS_DENIED);
 }
 
 /// 钉死的运行时里那份真的 `apisetschema.dll`：和 ntdll.dll 在同一个文件夹。

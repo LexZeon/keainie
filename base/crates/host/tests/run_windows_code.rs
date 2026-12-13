@@ -8,9 +8,18 @@ mod common;
 use base_host::Module;
 use common::{fixture, function};
 use std::ffi::c_void;
+use std::sync::{Mutex, MutexGuard, PoisonError};
+
+/// 这个文件里的测试一个一个跑：一个测试刚放掉的内存，同时在跑的另一个测试向 macOS 要内存会拿到同一个地址，
+/// 「放掉以后不能读」就看不出来了（2026-12-13 提交前的检查里碰到过一次）。
+fn one_at_a_time() -> MutexGuard<'static, ()> {
+    static SERIAL: Mutex<()> = Mutex::new(());
+    SERIAL.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 #[test]
 fn windows_functions_run_and_return_what_they_should() {
+    let _serial = one_at_a_time();
     let Some(file) = fixture("run") else { return };
     // 两份同时在：各有各的地址和数据
     let (a, b) = (Module::map(&file).unwrap(), Module::map(&file).unwrap());
@@ -43,6 +52,7 @@ fn windows_functions_run_and_return_what_they_should() {
 
 #[test]
 fn windows_code_can_call_back_into_the_host() {
+    let _serial = one_at_a_time();
     unsafe extern "win64" fn host(a: i32, b: i64, c: i32, d: i64, e: i32, f: i64, g: i32) -> i64 {
         // 打印会走 Mac 自己的代码，看来回切换以后它还正常
         println!("从 Windows 代码里调回来了：{a} {b} {c} {d} {e} {f} {g}");
@@ -87,6 +97,7 @@ fn signal_from(touch: impl FnOnce()) -> i32 {
 
 #[test]
 fn each_section_has_only_the_access_it_asks_for() {
+    let _serial = one_at_a_time();
     let Some(file) = fixture("access") else { return };
     let module = Module::map(&file).unwrap();
     let code = function(&module, "add_one") as *mut u8;
@@ -112,6 +123,7 @@ fn each_section_has_only_the_access_it_asks_for() {
 
 #[test]
 fn unmapped_memory_is_gone_and_damaged_files_do_not_leak() {
+    let _serial = one_at_a_time();
     let Some(file) = fixture("unmap") else { return };
     let module = Module::map(&file).unwrap();
     let base = module.base();

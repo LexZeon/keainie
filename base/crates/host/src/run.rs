@@ -143,6 +143,9 @@ pub fn run_in_ntdll(ntdll: &Path, exe: &Path, mut start: Start) -> Result<Infall
         Some(folder) => calls.set_nls_folder(folder),
         None => eprintln!("底座：没找到 NLS 表的文件夹（ntdll.dll 往上三层的 share/wine/nls）"),
     }
+    // 系统启动时放进 \KnownDlls 的 ntdll.dll（ADR 0184）：真 Windows 上程序打得开（NtOpenSection/known_dll 这些）
+    let opened = std::fs::File::open(ntdll).map_err(|e| Error::File(ntdll.to_path_buf(), e))?;
+    calls.keep_known_image("ntdll.dll", opened).map_err(Error::Status)?;
     let ntdll = load::place(&calls, ntdll, |_| Err(Error::Unsupported("要从别的 dll 导入东西的 ntdll.dll")))?;
     let module = load::map(&calls, exe)?;
     let entry = module.entry().ok_or(Error::Unsupported("没有入口的程序"))?;
