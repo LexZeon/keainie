@@ -122,6 +122,18 @@ static LONG CALLBACK last_says_continue(EXCEPTION_POINTERS *e)
     order('A'); return EXCEPTION_CONTINUE_EXECUTION;
 }
 static LONG CALLBACK continue_handler(EXCEPTION_POINTERS *e) { if (e->ExceptionRecord->ExceptionCode == 0xE0001235) order('C'); return EXCEPTION_CONTINUE_SEARCH; }
+/* 第三十三批：「继续」的处理函数里排在前面的说接着执行，后面的还问不问 */
+static LONG CALLBACK says_continue(EXCEPTION_POINTERS *e)
+{
+    if (e->ExceptionRecord->ExceptionCode != 0xE0001236) return EXCEPTION_CONTINUE_SEARCH;
+    order('A'); return EXCEPTION_CONTINUE_EXECUTION;
+}
+static LONG CALLBACK continue_says_continue(EXCEPTION_POINTERS *e)
+{
+    if (e->ExceptionRecord->ExceptionCode != 0xE0001236) return EXCEPTION_CONTINUE_SEARCH;
+    order('C'); return EXCEPTION_CONTINUE_EXECUTION;
+}
+static LONG CALLBACK continue_says_search(EXCEPTION_POINTERS *e) { if (e->ExceptionRecord->ExceptionCode == 0xE0001236) order('D'); return EXCEPTION_CONTINUE_SEARCH; }
 
 /* 栈用完：开一条线程一直往下递归。处理函数记下数，换到一块备用的栈上，等主线程查完那几页再结束这条线程。
  * 「保底」见文档「SetThreadStackGuarantee」：栈用完时还留多少给处理异常用 */
@@ -337,6 +349,29 @@ static void q_exception(void)
     RaiseException(0xE0001235, 0, 0, NULL);
     SAY("exception/handler_order", "%s", (const char *)ex_order);
     RemoveVectoredExceptionHandler(h1); RemoveVectoredExceptionHandler(h2); RemoveVectoredContinueHandler(h3);
+    ex_order_n = 0; memset((void *)ex_order, 0, sizeof(ex_order));
+    h1 = AddVectoredExceptionHandler(1, says_continue);
+    h2 = AddVectoredContinueHandler(1, continue_says_continue);
+    h3 = AddVectoredContinueHandler(0, continue_says_search);
+    RaiseException(0xE0001236, 0, 0, NULL);
+    SAY("exception/continue_handler_stops", "%s", (const char *)ex_order);
+    RemoveVectoredExceptionHandler(h1); RemoveVectoredContinueHandler(h2); RemoveVectoredContinueHandler(h3);
+
+    /* 第三十三批：64 位上 RaiseException 交来的标志多了 0x80。直接叫 RtlRaiseException（文档「RtlRaiseException function」）
+     * 看是不是它加的，程序给的别的标志它留不留（RaiseException 只留 EXCEPTION_NONCONTINUABLE，见 raise_other_flag） */
+    { void (WINAPI *rtl_raise)(EXCEPTION_RECORD *) = (void (WINAPI *)(EXCEPTION_RECORD *))(void *)
+          GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "RtlRaiseException");
+      EXCEPTION_RECORD r;
+      handler = AddVectoredExceptionHandler(1, on_raise);
+      memset(&r, 0, sizeof(r)); r.ExceptionCode = 0xE0001234; r.ExceptionAddress = (void *)rtl_raise;
+      memset(&ex, 0, sizeof(ex));
+      rtl_raise(&r);
+      SAY("exception/rtl_raise", "hits=%ld flags=%lx", (long)ex.hits, (unsigned long)ex.flags);
+      memset(&r, 0, sizeof(r)); r.ExceptionCode = 0xE0001234; r.ExceptionFlags = 0x10; r.ExceptionAddress = (void *)rtl_raise;
+      memset(&ex, 0, sizeof(ex));
+      rtl_raise(&r);
+      SAY("exception/rtl_raise_other_flag", "hits=%ld flags=%lx", (long)ex.hits, (unsigned long)ex.flags);
+      RemoveVectoredExceptionHandler(handler); }
 
     /* 栈用完的那几道在子进程里问（ADR 0153）：有的机器上交异常时栈不够，整个进程会被结束，只丢这一组 */
     { ULONG code = overflow_in_child(); /* 先跑完、把它答的抄过来，再打这一道 */

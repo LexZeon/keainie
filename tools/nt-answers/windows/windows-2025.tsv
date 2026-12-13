@@ -1311,6 +1311,9 @@ exception/raise	hits=1 flags=80 params=2 sum=5 nested=0
 exception/raise_too_many	hits=1 params=15 sum=a435c8
 exception/raise_other_flag	hits=1 flags=80
 exception/handler_order	BAC
+exception/continue_handler_stops	AC
+exception/rtl_raise	hits=1 flags=80
+exception/rtl_raise_other_flag	hits=1 flags=90
 exception/stack_overflow	hits=1 code=C00000FD params=2 info0=1 fault_left=3000 limit_left=1000 exit=77
 exception/stack_overflow_pages	reserve_ok=1 pages=rccccccc
 exception/stack_overflow_64k	hits=1 fault_left=3000 limit_left=1000 exit=77 reserve_ok=1 pages=rccccccc

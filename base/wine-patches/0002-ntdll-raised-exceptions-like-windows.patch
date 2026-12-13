@@ -1,0 +1,84 @@
+From: Keainie contributors
+Subject: [PATCH] ntdll: Flag software exceptions and call continue handlers like Windows.
+
+Two changes that make Wine's PE ntdll.dll answer like real Windows when a
+program raises an exception itself. Both were measured on Windows Server
+2022 and 2025, 64-bit and 32-bit (tools/nt-answers, exception/raise*,
+rtl_raise*, handler_order, continue_handler_stops; ADR 0193). Wine handles
+these in user mode, so Keainie's own base (base/) never sees them.
+
+1. RtlRaiseException() on x86_64 adds EXCEPTION_SOFTWARE_ORIGINATE (0x80)
+   to the record's flags and keeps the caller's own flags: a handler sees
+   0x80 after RaiseException(code, 0, ...) and 0x90 after RtlRaiseException
+   with 0x10. 32-bit Windows adds nothing, so i386 is left alone.
+
+2. Once a vectored exception handler asks to continue execution, the
+   vectored continue handlers (AddVectoredContinueHandler) are called before
+   the thread continues. As with the exception handlers, the first one that
+   asks to continue execution ends the walk.
+
+Not applied by scripts/build-wine.sh yet: it moves to patches/wine/ together
+with 0001, once the pending changes there are committed.
+
+License: LGPL-2.1-or-later, the same as the files it changes.
+---
+diff -ru a/dlls/ntdll/exception.c b/dlls/ntdll/exception.c
+--- a/dlls/ntdll/exception.c	2026-12-13 10:13:26
++++ b/dlls/ntdll/exception.c	2026-12-13 10:16:50
+@@ -142,9 +142,10 @@
+ /**********************************************************************
+  *           call_vectored_handlers
+  *
+- * Call the vectored handlers chain.
++ * Call a chain of vectored handlers: the exception handlers, or the continue
++ * handlers once one of those has asked to continue execution.
+  */
+-static LONG call_vectored_handlers( EXCEPTION_RECORD *rec, CONTEXT *context )
++static LONG call_vectored_handlers( struct list *handlers, EXCEPTION_RECORD *rec, CONTEXT *context )
+ {
+     struct list *ptr;
+     LONG ret = EXCEPTION_CONTINUE_SEARCH;
+@@ -156,7 +157,7 @@
+     except_ptrs.ContextRecord = context;
+ 
+     RtlEnterCriticalSection( &vectored_handlers_section );
+-    ptr = list_head( &vectored_exception_handlers );
++    ptr = list_head( handlers );
+     while (ptr)
+     {
+         handler = LIST_ENTRY( ptr, VECTORED_HANDLER, entry );
+@@ -172,7 +173,7 @@
+         TRACE( "handler at %p returned %lx\n", func, ret );
+ 
+         RtlEnterCriticalSection( &vectored_handlers_section );
+-        ptr = list_next( &vectored_exception_handlers, ptr );
++        ptr = list_next( handlers, ptr );
+         if (!--handler->count)  /* removed during execution */
+         {
+             list_remove( &handler->entry );
+@@ -246,8 +247,12 @@
+         TRACE( " info[%ld]=%p\n", i, (void *)rec->ExceptionInformation[i] );
+     TRACE_CONTEXT( context );
+ 
+-    if (call_vectored_handlers( rec, context ) == EXCEPTION_CONTINUE_EXECUTION)
++    if (call_vectored_handlers( &vectored_exception_handlers, rec, context ) == EXCEPTION_CONTINUE_EXECUTION)
++    {
++        /* Windows then asks the continue handlers (AddVectoredContinueHandler) */
++        call_vectored_handlers( &vectored_continue_handlers, rec, context );
+         NtContinue( context, FALSE );
++    }
+ 
+     if ((status = call_seh_handlers( rec, context )) == STATUS_SUCCESS)
+         NtContinue( context, FALSE );
+diff -ru a/dlls/ntdll/signal_x86_64.c b/dlls/ntdll/signal_x86_64.c
+--- a/dlls/ntdll/signal_x86_64.c	2026-12-13 10:13:26
++++ b/dlls/ntdll/signal_x86_64.c	2026-12-13 10:16:50
+@@ -839,6 +839,8 @@
+                    "movq 0x4f8(%rsp),%rax\n\t"  /* return address */
+                    "movq %rax,0xf8(%rdx)\n\t"   /* context->Rip */
+                    "movq %rax,0x10(%rcx)\n\t"   /* rec->ExceptionAddress */
++                   /* 64-bit Windows marks it as raised by software, keeping the caller's flags */
++                   "orl $0x80,0x4(%rcx)\n\t"    /* rec->ExceptionFlags |= EXCEPTION_SOFTWARE_ORIGINATE */
+                    "movl $1,%r8d\n\t"
+                    "movq %gs:(0x30),%rax\n\t"   /* Teb */
+                    "movq 0x60(%rax),%rax\n\t"   /* Peb */

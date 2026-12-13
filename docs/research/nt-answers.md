@@ -365,6 +365,11 @@ kernel32 的 `GetHandleInformation`、`SetHandleInformation` 用第 4 类（两�
 - `exception/privileged_control_register`（读 cr0）、`privileged_msr`（rdmsr）：都答 C0000096，和 hlt 一样。
 - 加这几道是因为 Rosetta 报的和真 CPU 不一样：商放不下和除以零是同一个信号；读控制寄存器是坏指令（SIGILL），不是陷阱号 13。
 
+第三十三批（运行 49145402745，ADR 0193）：异常那组加 3 道，两台机器答得一样（题共 1328 道）。
+- `exception/rtl_raise`：直接叫 `RtlRaiseException`、标志给 0，64 位答 80、32 位答 0：0x80 是它加的，不是 `RaiseException`。
+- `exception/rtl_raise_other_flag`：标志给 0x10，64 位答 90、32 位答 10：程序给的留着，再加 0x80（`RaiseException` 只留 EXCEPTION_NONCONTINUABLE）。
+- `exception/continue_handler_stops`：两个「继续」处理函数，前面的说接着执行，后面的不再问（答 AC），64 位、32 位一样。
+
 第一次问了 35 道，看答案发现「没给实际多长时刚好放得下」「只要 READ_CONTROL 的句柄」（权限给 0 根本打不开）没问到，补了再问。
 
 ## 服务器偶尔答得不一样

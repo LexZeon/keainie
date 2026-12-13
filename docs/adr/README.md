@@ -196,3 +196,4 @@
 | [0190](0190-dlss-to-metalfx-preview.md) | DLSS 转 MetalFX 的两个 dll（DXMT 自己的 nvapi64.dll、nvngx.dll）进了 D3D12 测试版，开关默认关：关着和没装一样，开着报成 NVIDIA；bgfx 离屏帧率 D3D11 开着慢 0.4%（程序自己每帧多问一次 nvapi），D3D12 快 3～5%（原因没找到），画面一样。DLSS 本身等有程序再测 | 已采用 |
 | [0191](0191-traps-to-the-program.md) | 除以零、断点、坏指令、特权指令，底座也交给程序（SIGFPE、SIGTRAP、SIGILL，hlt 这类是陷阱号 13 的 SIGSEGV；Rosetta 把读控制寄存器报成坏指令，也认成特权指令）；标准答案第三十二批 3 道。整卷第一次经底座跑完，记分牌「整卷」0 → 27 / 41，对上 1207 / 1325 | 已采用 |
 | [0192](0192-divide-overflow.md) | 除法的商放不下，底座答整数溢出 C0000095：Rosetta 给的和除以零一模一样，解码那条 div/idiv（寄存器、内存、相对 rip、SIB）看除数是不是 0。整卷对上 1208 / 1325 | 已采用 |
+| [0193](0193-raised-exceptions-in-ntdll.md) | 程序自己抛的异常照真 Windows 带标志 0x80、叫「继续」处理函数：Wine 在程序这一侧就交完了，改的是借来的 ntdll.dll（`base/wine-patches/0002`，草稿）；先问了真 Windows 3 道。整卷对上 1214 / 1328 | 已采用 |
