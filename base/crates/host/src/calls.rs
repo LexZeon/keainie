@@ -58,6 +58,8 @@ pub struct Calls<H: Host, P> {
     pub token: Arc<base_nt::token::Token>,
     /// 盘符对到 Mac 的哪个文件夹（ADR 0157）
     pub drives: crate::files::Drives,
+    /// 命名管道（ADR 0173）
+    pub pipes: crate::pipes::Pipes,
     /// PEB 放在哪，放好以后由启动程序告诉这里（[`Calls::set_peb`]）
     peb: AtomicU64,
     /// NLS 表的文件在哪个文件夹（ADR 0166），由启动程序告诉这里（[`Calls::set_nls_folder`]）
@@ -169,6 +171,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             machine: machine(),
             token: Arc::new(base_nt::token::Token::this_process()),
             drives: crate::files::Drives::default(),
+            pipes: crate::pipes::Pipes::default(),
             peb: AtomicU64::new(0),
             nls: std::sync::OnceLock::new(),
         }
@@ -215,6 +218,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             "NtQueryAttributesFile" => Self::query_attributes,
             "NtOpenFile" => Self::open_file,
             "NtCreateFile" => Self::create_file,
+            "NtCreateNamedPipeFile" => Self::create_named_pipe,
             "NtQuerySection" => Self::query_section,
             "NtQuerySystemInformation" => Self::query_system,
             "NtQuerySystemTime" => Self::query_system_time,
@@ -720,6 +724,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             let how = file::open_options(a.get(1) as u32, a.get(4) as u32, a.get(5) as u32)?;
             let file = match base_nt::dos::parse(&Name::read(&self.memory, a.get(2))?)? {
                 base_nt::dos::Target::Nul => crate::files::open_nul(how)?,
+                // 打开管道的另一端（NtCreateNamedPipeFile/open_other_end，ADR 0173）
+                base_nt::dos::Target::Pipe(name) => self.pipes.open(&name, how)?,
                 base_nt::dos::Target::File(path) => {
                     crate::files::open_found(&crate::files::find(&self.drives, &path)?, how)?
                 }
@@ -749,6 +755,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             let (file, information) = match base_nt::dos::parse(&Name::read(&self.memory, a.get(2))?)? {
                 // NUL 设备只当它总在：除了打开的几种都没问过
                 base_nt::dos::Target::Nul => (crate::files::open_nul(how.open)?, file::FILE_OPENED),
+                // 管道的另一端：和 NtOpenFile 一样。怎么建（disposition）对管道有什么用还没问过，都当打开
+                base_nt::dos::Target::Pipe(name) => (self.pipes.open(&name, how.open)?, file::FILE_OPENED),
                 base_nt::dos::Target::File(path) => match crate::files::locate(&self.drives, &path)? {
                     Place::Found(found) => match file::decide(how.disposition, Some(found.metadata.is_dir()))? {
                         (Action::Open { empty }, information) => {
@@ -772,12 +780,50 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         create().err().unwrap_or(Status::SUCCESS)
     }
 
+    /// 文档「NtCreateNamedPipeFile function」的 14 个参数：句柄放在哪、权限、OBJECT_ATTRIBUTES、IOSB、共享方式、怎么建、选项、
+    /// 管道类型、读的方式、完成的方式、最多几个实例、进来和出去的配额、默认超时（ADR 0173）。
+    /// 完成的方式、配额、超时的长短还没管：读写走 Mac 的套接字，有多少给多少。
+    /// 先查的和 `NtOpenFile` 一样（/null_handle、/null_iosb）；成功时 IOSB 是 {0, FILE_CREATED 或 FILE_OPENED}，不成的时候都不动。
+    fn create_named_pipe(&self, a: &Arguments) -> Status {
+        let create = || {
+            if !self.memory.can_write(a.get(0), 8) || !self.memory.can_write(a.get(3), 16) {
+                return Err(Status::ACCESS_VIOLATION);
+            }
+            let call = base_nt::pipe::Create {
+                access: a.get(1) as u32,
+                share: a.get(4) as u32,
+                disposition: a.get(5) as u32,
+                options: a.get(6) as u32,
+                pipe_type: a.get(7) as u32,
+                read_mode: a.get(8) as u32,
+                most: a.get(10) as u32,
+                timeout: a.get(13) != 0,
+            };
+            let name = Name::read(&self.memory, a.get(2))?;
+            let how = base_nt::pipe::check(&call)?;
+            let (file, information) = match base_nt::dos::parse(&name)? {
+                base_nt::dos::Target::Pipe(name) => self.pipes.create(&name, &call, how)?,
+                // 在别处建管道还没问过
+                base_nt::dos::Target::Nul | base_nt::dos::Target::File(_) => return Err(Status::NOT_IMPLEMENTED),
+            };
+            let handle = self.handles.insert(Object::File(Arc::new(file)), how.access);
+            let mut result = [0; 16];
+            result[8..].copy_from_slice(&information.to_ne_bytes());
+            self.memory.write(a.get(3), &result);
+            self.memory.write(a.get(0), &handle.to_ne_bytes());
+            Ok(())
+        };
+        create().err().unwrap_or(Status::SUCCESS)
+    }
+
     /// 文档「NtQueryAttributesFile」的 2 个参数：OBJECT_ATTRIBUTES、放在哪（ADR 0157）。不成的时候答案一个字节都不动。
     fn query_attributes(&self, a: &Arguments) -> Status {
         let query = || {
             let found = match base_nt::dos::parse(&Name::read(&self.memory, a.get(0))?)? {
                 // NUL 设备不答这个（/nul）
                 base_nt::dos::Target::Nul => return Err(Status::INVALID_INFO_CLASS),
+                // 管道答什么还没问过
+                base_nt::dos::Target::Pipe(_) => return Err(Status::NOT_IMPLEMENTED),
                 base_nt::dos::Target::File(path) => crate::files::find(&self.drives, &path)?,
             };
             let answer = crate::files::basic_information(&found);

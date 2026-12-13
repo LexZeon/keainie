@@ -13,6 +13,7 @@ pub mod load;
 pub mod memory;
 pub mod nls;
 pub mod pages;
+pub mod pipes;
 pub mod resume;
 pub mod unix;
 

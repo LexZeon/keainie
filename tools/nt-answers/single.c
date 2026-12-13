@@ -40,6 +40,7 @@ static NTS (NTAPI *pNtOpenFile)(HANDLE *, ACCESS_MASK, OATTR *, IOSB *, ULONG, U
 static NTS (NTAPI *pNtCreateEvent)(HANDLE *, ACCESS_MASK, OATTR *, int, BOOLEAN);
 static NTS (NTAPI *pNtDuplicateObject)(HANDLE, HANDLE, HANDLE, HANDLE *, ACCESS_MASK, ULONG, ULONG);
 static NTS (NTAPI *pNtReadFile)(HANDLE, HANDLE, void *, void *, IOSB *, void *, ULONG, LARGE_INTEGER *, ULONG *);
+static NTS (NTAPI *pNtCreateNamedPipeFile)(HANDLE *, ACCESS_MASK, OATTR *, IOSB *, ULONG, ULONG, ULONG, ULONG, ULONG, ULONG, ULONG, ULONG, ULONG, LARGE_INTEGER *);
 static NTS (NTAPI *pNtCreateFile)(HANDLE *, ACCESS_MASK, OATTR *, IOSB *, LARGE_INTEGER *, ULONG, ULONG, ULONG, ULONG, void *, ULONG);
 static int (__cdecl *p_vsnprintf)(char *, size_t, const char *, va_list);
 
@@ -141,6 +142,13 @@ static void read_info(void)
 {
     if ((pNtReadFile = host->ntdll("NtReadFile"))) q_read();
 }
+#include "q_pipe.h"
+static void pipe_info(void)
+{
+    if ((pNtCreateNamedPipeFile = host->ntdll("NtCreateNamedPipeFile")) && (pNtOpenFile = host->ntdll("NtOpenFile")) &&
+        (pNtReadFile = host->ntdll("NtReadFile")))
+        q_pipe();
+}
 static HANDLE process_token(ULONG access) { return host->process_token(access); }
 #include "q_token.h"
 static void token_info(void)
@@ -216,7 +224,8 @@ __declspec(dllexport) int WINAPI run(const struct host *h, const char *call)
                                                                       { "NtCreateFile", create_info },
                                                                       { "NtCreateEvent", event_info },
                                                                       { "NtDuplicateObject", dup_info },
-                                                                      { "NtReadFile", read_info } };
+                                                                      { "NtReadFile", read_info },
+                                                                      { "NtCreateNamedPipeFile", pipe_info } };
     unsigned i; const char *a, *b;
 
     if (!prepare(h)) return 1;

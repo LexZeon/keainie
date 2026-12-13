@@ -833,6 +833,66 @@ NtReadFile/no_position_current_position	C000000D iosb=untouched info=0 position=
 NtReadFile/no_position_at_offset	00000103 iosb=written info=2 position=0 buf=de####
 NtReadFile/empty_file	C0000011 iosb=written info=0 position=0 buf=######
 NtReadFile/empty_file_zero	00000000 iosb=written info=0 position=0 buf=######
+NtCreateNamedPipeFile/like_create_pipe	00000000 handle_ok=1 info=2
+NtCreateNamedPipeFile/second_instance_max_one	C00000AB handle=untouched iosb=untouched
+NtCreateNamedPipeFile/create_existing	C00000AB handle=untouched iosb=untouched
+NtCreateNamedPipeFile/open_other_end	00000000 handle_ok=1 info=1
+NtCreateNamedPipeFile/open_other_end_again	C00000AC handle=untouched iosb=untouched
+NtCreateNamedPipeFile/open_missing	C0000034 handle=untouched iosb=untouched
+NtCreateNamedPipeFile/write	00000000 iosb=written info=5
+NtCreateNamedPipeFile/read_part	00000000 iosb=written info=3 buf=hel#####
+NtCreateNamedPipeFile/read_rest	00000000 iosb=written info=2 buf=lo######
+NtCreateNamedPipeFile/write_on_read_end	C0000022 iosb=untouched info=0
+NtCreateNamedPipeFile/read_on_write_end	C0000022 iosb=untouched info=0 buf=########
+NtCreateNamedPipeFile/write_again	00000000 iosb=written info=6
+NtCreateNamedPipeFile/read_offset	00000000 iosb=written info=2 buf=ab######
+NtCreateNamedPipeFile/read_negative_offset	C000000D iosb=untouched info=0 buf=########
+NtCreateNamedPipeFile/read_event	00000000 iosb=written info=1 buf=c####### set=1
+NtCreateNamedPipeFile/read_after_writer_left	00000000 iosb=written info=3 buf=def#####
+NtCreateNamedPipeFile/read_broken	C000014B iosb=untouched info=0 buf=########
+NtCreateNamedPipeFile/open_after_writer_left	C00000AC handle=untouched iosb=untouched
+NtCreateNamedPipeFile/open_after_close	C0000034 handle=untouched iosb=untouched
+NtCreateNamedPipeFile/again	00000000 handle_ok=1 info=2
+NtCreateNamedPipeFile/again_other_end	00000000 handle_ok=1 info=1
+NtCreateNamedPipeFile/write_after_reader_left	C00000B1 iosb=untouched info=0
+NtCreateNamedPipeFile/both_ways	00000000 handle_ok=1 info=2
+NtCreateNamedPipeFile/read_listening	C00000B3 iosb=untouched info=0 buf=########
+NtCreateNamedPipeFile/write_listening	C00000B3 iosb=untouched info=0
+NtCreateNamedPipeFile/open_both_ways_read_only	00000000 handle_ok=1 info=1
+NtCreateNamedPipeFile/inbound	00000000 handle_ok=1 info=2
+NtCreateNamedPipeFile/open_inbound_for_reading	C0000022 handle=untouched iosb=untouched
+NtCreateNamedPipeFile/inbound_again	00000000 handle_ok=1 info=2
+NtCreateNamedPipeFile/open_inbound_upper_case	00000000 handle_ok=1 info=1
+NtCreateNamedPipeFile/unlimited	00000000 handle_ok=1 info=2
+NtCreateNamedPipeFile/unlimited_open_if	00000000 handle_ok=1 info=1
+NtCreateNamedPipeFile/unlimited_open	00000000 handle_ok=1 info=1
+NtCreateNamedPipeFile/unlimited_create	C0000022 handle=untouched iosb=untouched
+NtCreateNamedPipeFile/unlimited_upper_case	00000000 handle_ok=1 info=1
+NtCreateNamedPipeFile/unlimited_other_most	00000000 handle_ok=1 info=1
+NtCreateNamedPipeFile/unlimited_other_share	C0000022 handle=untouched iosb=untouched
+NtCreateNamedPipeFile/unlimited_other_type	00000000 handle_ok=1 info=1
+NtCreateNamedPipeFile/open_new	C0000034 handle=untouched iosb=untouched
+NtCreateNamedPipeFile/create_new	00000000 handle_ok=1 info=2
+NtCreateNamedPipeFile/supersede	C000000D handle=untouched iosb=untouched
+NtCreateNamedPipeFile/overwrite_if	C000000D handle=untouched iosb=untouched
+NtCreateNamedPipeFile/bad_disposition	C000000D handle=untouched iosb=untouched
+NtCreateNamedPipeFile/most_zero	C000000D handle=untouched iosb=untouched
+NtCreateNamedPipeFile/share_none	C000000D handle=untouched iosb=untouched
+NtCreateNamedPipeFile/share_delete	C000000D handle=untouched iosb=untouched
+NtCreateNamedPipeFile/message_type	00000000 handle_ok=1 info=2
+NtCreateNamedPipeFile/byte_type_message_read	C000000D handle=untouched iosb=untouched
+NtCreateNamedPipeFile/bad_type	00000000 handle_ok=1 info=2
+NtCreateNamedPipeFile/folder_option	C000000D handle=untouched iosb=untouched
+NtCreateNamedPipeFile/sync_without_synchronize	C000000D handle=untouched iosb=untouched
+NtCreateNamedPipeFile/not_sync	00000000 handle_ok=1 info=2
+NtCreateNamedPipeFile/write_only_server	00000000 handle_ok=1 info=2
+NtCreateNamedPipeFile/no_access	C0000022 handle=untouched iosb=untouched
+NtCreateNamedPipeFile/no_timeout	C000000D handle=untouched iosb=untouched
+NtCreateNamedPipeFile/null_handle	C0000005
+NtCreateNamedPipeFile/null_iosb	C0000005 handle=untouched
+NtCreateNamedPipeFile/pipe_folder_itself	C0000033 handle=untouched iosb=untouched
+NtCreateNamedPipeFile/missing_device	C000003A handle=untouched iosb=untouched
+NtCreateNamedPipeFile/no_name	C000003B handle=untouched iosb=untouched
 NtOpenKey/missing	C0000034
 NtCreateKey/new	00000000 disposition=1
 NtCreateKey/existing	00000000 disposition=2

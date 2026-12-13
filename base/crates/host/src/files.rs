@@ -6,6 +6,7 @@ use base_nt::Status;
 use std::ffi::c_void;
 use std::io;
 use std::os::fd::{AsRawFd, BorrowedFd, OwnedFd, RawFd};
+use std::sync::Arc;
 
 /// macOS 的 read、write 一次最多 2 GB 减 1 个字节，再多就报错（man 2 write 的 EINVAL）；Windows 的长度有 32 位
 pub(crate) const MOST_AT_ONCE: usize = 0x4000_0000;
@@ -20,6 +21,8 @@ pub struct MacFile {
     remove: Option<std::path::PathBuf>,
     /// 普通文件：一次读不满只会是到了末尾
     regular: bool,
+    /// 命名管道建实例的那一端：实例跟着它走（ADR 0173）
+    pipe: Option<Arc<crate::pipes::Instance>>,
 }
 
 impl Drop for MacFile {
@@ -38,8 +41,26 @@ pub fn wrap(fd: OwnedFd, keeps_position: bool) -> io::Result<File<MacFile>> {
     wrap_removing(fd, keeps_position, None)
 }
 
+/// 命名管道的一端（ADR 0173）。`instance` 是建实例的那一端带着的实例，另一端是 None。
+pub(crate) fn wrap_pipe_end(
+    fd: OwnedFd,
+    keeps_position: bool,
+    instance: Option<Arc<crate::pipes::Instance>>,
+) -> io::Result<File<MacFile>> {
+    wrap_with(fd, keeps_position, None, instance)
+}
+
 /// 同 [`wrap`]，`remove` 是关上时要删掉的
 fn wrap_removing(fd: OwnedFd, keeps_position: bool, remove: Option<std::path::PathBuf>) -> io::Result<File<MacFile>> {
+    wrap_with(fd, keeps_position, remove, None)
+}
+
+fn wrap_with(
+    fd: OwnedFd,
+    keeps_position: bool,
+    remove: Option<std::path::PathBuf>,
+    pipe: Option<Arc<crate::pipes::Instance>>,
+) -> io::Result<File<MacFile>> {
     // 安全：fd 是打开的，stat 是自己的内存
     let (flags, mode) = unsafe {
         let mut stat: libc::stat = std::mem::zeroed();
@@ -66,7 +87,37 @@ fn wrap_removing(fd: OwnedFd, keeps_position: bool, remove: Option<std::path::Pa
         _ => Kind::Stream(Stream::Pipe),
     };
     let regular = mode & libc::S_IFMT == libc::S_IFREG;
-    Ok(File::new(MacFile { fd, always_appends: flags & libc::O_APPEND != 0, remove, regular }, kind))
+    Ok(File::new(MacFile { fd, always_appends: flags & libc::O_APPEND != 0, remove, regular, pipe }, kind))
+}
+
+/// 一对连着的 Mac 套接字，当管道的两端（ADR 0173）。两个方向都能走；对面关了读到 0，写报 EPIPE。
+/// 不发 SIGPIPE（SO_NOSIGPIPE，`man setsockopt`）：那个信号默认会结束整个进程，Windows 这边只该答「管道在关」。
+pub fn socket_pair() -> io::Result<(OwnedFd, OwnedFd)> {
+    use std::os::fd::FromRawFd;
+    let mut fds = [0; 2];
+    // 安全：给的是两个 int 的地方
+    if unsafe { libc::socketpair(libc::AF_UNIX, libc::SOCK_STREAM, 0, fds.as_mut_ptr()) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // 安全：刚建的，只有这里拿着
+    let ends = unsafe { (OwnedFd::from_raw_fd(fds[0]), OwnedFd::from_raw_fd(fds[1])) };
+    for fd in [&ends.0, &ends.1] {
+        let one: libc::c_int = 1;
+        // 安全：fd 是打开的，one 是自己的
+        let set = unsafe {
+            libc::setsockopt(
+                fd.as_raw_fd(),
+                libc::SOL_SOCKET,
+                libc::SO_NOSIGPIPE,
+                (&raw const one).cast(),
+                std::mem::size_of::<libc::c_int>() as libc::socklen_t,
+            )
+        };
+        if set != 0 {
+            return Err(io::Error::last_os_error());
+        }
+    }
+    Ok(ends)
 }
 
 /// 是不是 Mac 的 /dev/null：和它是同一个设备（ADR 0157）
@@ -452,6 +503,10 @@ impl Storage for MacFile {
 
     fn set_position(&self, at: u64) {
         unsafe { libc::lseek(self.raw(), at as libc::off_t, libc::SEEK_SET) };
+    }
+
+    fn listening(&self) -> bool {
+        self.pipe.as_ref().is_some_and(|instance| instance.listening())
     }
 
     fn read_here(&self, into: u64, len: u32) -> Result<u32, Status> {

@@ -199,6 +199,10 @@ pub trait Storage {
     fn read_here(&self, into: u64, len: u32) -> Result<u32, Status>;
     /// 从 `at` 读，不动当前位置。
     fn read_at(&self, into: u64, len: u32, at: u64) -> Result<u32, Status>;
+    /// 命名管道建实例的那一端，还没人连上（ADR 0173）：读、写都答 C00000B3
+    fn listening(&self) -> bool {
+        false
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -310,6 +314,10 @@ pub fn write<H: Host>(handles: &Handles<Object<H>>, memory: &impl Memory, call: 
         Some(END_OF_FILE) => Place::End,
         Some(at) => Place::At(u64::try_from(at).map_err(|_| Status::INVALID_PARAMETER)?),
     };
+    // 管道还没人连上（NtCreateNamedPipeFile/write_listening）
+    if file.storage().listening() {
+        return Err(Status::PIPE_LISTENING);
+    }
     file.write(memory, call.data, call.length, at)?;
     if let Some(event) = event {
         event.set();
@@ -375,12 +383,24 @@ pub fn read<H: Host>(handles: &Handles<Object<H>>, memory: &impl Memory, call: R
     };
     let place = match (file.kind, offset) {
         (Kind::Folder, _) => return Err(Status::INVALID_DEVICE_REQUEST),
+        // -2 以外的负数都不行，管道也一样（NtCreateNamedPipeFile/read_negative_offset）
+        (_, Some(at)) if at < 0 && at != CURRENT_POSITION => return Err(Status::INVALID_PARAMETER),
+        // 管道、控制台：给的位置不算数（NtCreateNamedPipeFile/read_offset）
         (Kind::Stream(_), _) => Place::Current,
         (Kind::Disk { keeps_position: false }, None | Some(CURRENT_POSITION)) => return Err(Status::INVALID_PARAMETER),
         (Kind::Disk { .. }, None | Some(CURRENT_POSITION)) => Place::Current,
         (Kind::Disk { .. }, Some(at)) => Place::At(u64::try_from(at).map_err(|_| Status::INVALID_PARAMETER)?),
     };
+    // 管道还没人连上（NtCreateNamedPipeFile/read_listening）
+    if file.storage().listening() {
+        return Err(Status::PIPE_LISTENING);
+    }
     let got = file.read(call.buffer, call.length, place)?;
+    // 管道一个字节都没读到，是另一端关了、里面也空了：C000014B，IO_STATUS_BLOCK 不动（NtCreateNamedPipeFile/read_broken）。
+    // 控制台、NUL 读到 0 个答什么还没问过，和文件一样
+    if got == 0 && call.length != 0 && file.kind == Kind::Stream(Stream::Pipe) {
+        return Err(Status::PIPE_BROKEN);
+    }
     // 一个字节都没读到就是到了末尾：照样写 IO_STATUS_BLOCK、触发事件，当前位置不动（/at_end、/at_end_event、/past_end_offset）。
     // 读 0 个字节不算，在末尾也成功；什么都没读，给了位置也不动当前位置（/zero_at_end、/zero_at_start、/null_buffer_zero）
     let status = if got == 0 && call.length != 0 { Status::END_OF_FILE } else { Status::SUCCESS };
@@ -414,7 +434,9 @@ impl<S: Storage> File<S> {
                 }
                 Ok(got)
             }
-            (_, Place::At(at)) => self.storage.read_at(into, len, at),
+            (Kind::Disk { .. }, Place::At(at)) => self.storage.read_at(into, len, at),
+            // 管道、控制台：没有位置，读的时候可能要等，不占着「一次一个」，免得另一个线程往同一个句柄写也得等
+            (Kind::Stream(_), _) => self.storage.read_here(into, len),
             _ => {
                 let _turn = turn();
                 self.storage.read_here(into, len)

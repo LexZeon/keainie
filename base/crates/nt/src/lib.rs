@@ -13,6 +13,7 @@ pub mod image;
 pub mod info;
 pub mod names;
 pub mod numbers;
+pub mod pipe;
 pub mod process;
 pub mod section;
 pub mod space;
@@ -87,6 +88,14 @@ impl Status {
     pub const INVALID_DEVICE_REQUEST: Status = Status(0xC000_0010);
     pub const FILE_IS_A_DIRECTORY: Status = Status(0xC000_00BA);
     pub const PIPE_CLOSING: Status = Status(0xC000_00B1);
+    /// 管道的实例满了，不能再建（[MS-ERREF] 2.3.1）
+    pub const INSTANCE_NOT_AVAILABLE: Status = Status(0xC000_00AB);
+    /// 管道的实例都有人连着了，不能再打开另一端
+    pub const PIPE_NOT_AVAILABLE: Status = Status(0xC000_00AC);
+    /// 管道还没人连上
+    pub const PIPE_LISTENING: Status = Status(0xC000_00B3);
+    /// 管道的另一端关了
+    pub const PIPE_BROKEN: Status = Status(0xC000_014B);
     pub const IO_DEVICE_ERROR: Status = Status(0xC000_0185);
     pub const PROCESS_IS_TERMINATING: Status = Status(0xC000_010A);
     pub const MAPPED_FILE_SIZE_ZERO: Status = Status(0xC000_011E);

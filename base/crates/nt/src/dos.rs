@@ -15,6 +15,8 @@ pub enum Target {
     File(FilePath),
     /// `\??\NUL`：NUL 设备
     Nul,
+    /// `\??\pipe\名字`：命名管道（ADR 0173）。名字照程序写的，大小写由管道那边不分
+    Pipe(Vec<u16>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -42,9 +44,19 @@ pub fn parse(name: &Name) -> Result<Target, Status> {
     if same_letters(rest, "NUL") {
         return Ok(Target::Nul);
     }
+    let (device, below) = match rest.iter().position(|c| *c == BACKSLASH) {
+        Some(at) => (&rest[..at], Some(&rest[at + 1..])),
+        None => (rest, None),
+    };
+    if let (true, Some(name)) = (same_letters(device, "pipe"), below) {
+        // `\??\pipe\` 后面没有名字：C0000033（NtCreateNamedPipeFile/pipe_folder_itself）
+        return if name.is_empty() { Err(Status::OBJECT_NAME_INVALID) } else { Ok(Target::Pipe(name.to_vec())) };
+    }
     let drive = match rest {
         [letter, colon, ..] if *colon == u16::from(b':') && is_letter(*letter) => (*letter as u8).to_ascii_uppercase(),
-        // `\??\` 下面别的名字：没问过，找不到
+        // `\??\` 下面没有的东西，后面还有一段：C000003A（NtCreateNamedPipeFile/missing_device）
+        _ if below.is_some() => return Err(Status::OBJECT_PATH_NOT_FOUND),
+        // 后面没有了：没问过，找不到
         _ => return Err(Status::OBJECT_NAME_NOT_FOUND),
     };
     let mut tail = match &rest[2..] {
@@ -112,6 +124,10 @@ mod tests {
         assert_eq!(parse_str(r"\??\C:\"), file(b'C', &[], true));
         assert_eq!(parse_str(r"\??\C:\a\b.txt."), file(b'C', &["a", "b.txt."], false));
         assert_eq!(parse_str(r"\??\nul"), Ok(Target::Nul));
+        assert_eq!(parse_str(r"\??\PIPE\a\b"), Ok(Target::Pipe("a\\b".encode_utf16().collect())));
+        assert_eq!(parse_str(r"\??\pipe\"), Err(Status::OBJECT_NAME_INVALID));
+        assert_eq!(parse_str(r"\??\missing\pipe"), Err(Status::OBJECT_PATH_NOT_FOUND));
+        assert_eq!(parse_str(r"\??\missing"), Err(Status::OBJECT_NAME_NOT_FOUND));
         assert_eq!(parse_str(r"\??\C:"), Err(Status::INVALID_PARAMETER));
         for bad in [r"\??\C:\a\\b", r"\??\C:\a/b", r"\??\C:\.\b", r"\??\C:\a\..", r"\??\C:\a*", r"\??\C:\a\\"] {
             assert_eq!(parse_str(bad), Err(Status::OBJECT_NAME_INVALID), "{bad}");

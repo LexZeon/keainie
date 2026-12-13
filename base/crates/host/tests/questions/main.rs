@@ -220,6 +220,30 @@ extern "efiapi" fn nt_read_file(
         &[file as u64, event as u64, apc, apc_context, io_status_block, buffer, length, byte_offset, key],
     )
 }
+#[allow(clippy::too_many_arguments)]
+extern "efiapi" fn nt_create_named_pipe_file(
+    handle: u64,
+    access: u32,
+    attributes: u64,
+    io_status_block: u64,
+    share: u32,
+    disposition: u32,
+    options: u32,
+    pipe_type: u32,
+    read_mode: u32,
+    completion: u32,
+    most: u32,
+    inbound: u32,
+    outbound: u32,
+    timeout: u64,
+) -> i32 {
+    let junk = |n: u32| JUNK | u64::from(n);
+    let numbers = [share, disposition, options, pipe_type, read_mode, completion, most, inbound, outbound].map(junk);
+    let mut all = vec![handle, junk(access), attributes, io_status_block];
+    all.extend(numbers);
+    all.push(timeout);
+    call("NtCreateNamedPipeFile", &all)
+}
 extern "efiapi" fn nt_terminate_process(process: Handle, code: u32) -> i32 {
     call("NtTerminateProcess", &[process as u64, JUNK | u64::from(code)])
 }
@@ -355,6 +379,7 @@ extern "efiapi" fn ntdll(name: *const c_char) -> *const c_void {
         "NtClose" => nt_close as *const c_void,
         "NtWriteFile" => nt_write_file as *const c_void,
         "NtReadFile" => nt_read_file as *const c_void,
+        "NtCreateNamedPipeFile" => nt_create_named_pipe_file as *const c_void,
         "NtTerminateProcess" => nt_terminate_process as *const c_void,
         "NtAllocateVirtualMemory" => nt_allocate as *const c_void,
         "NtFreeVirtualMemory" => nt_free as *const c_void,
@@ -973,7 +998,7 @@ fn ask_with(call: &str, run: impl Fn(&CStr) -> c_int) {
 const NAMES: &str = "NtOpenDirectoryObject";
 const NAMES_CALLS: [&str; 2] = [NAMES, "NtOpenSection"];
 const NAMED_SECTIONS: &str = "NtCreateSection/named_";
-const INFO_CALLS: [&str; 12] = [
+const INFO_CALLS: [&str; 13] = [
     "NtQueryInformationProcess",
     "NtQuerySystemInformation",
     "NtQuerySystemTime",
@@ -986,6 +1011,7 @@ const INFO_CALLS: [&str; 12] = [
     "NtCreateEvent",
     "NtDuplicateObject",
     "NtReadFile",
+    "NtCreateNamedPipeFile",
 ];
 /// 虚拟内存的四种调用一起答（q_memory.h）；section 的四种（q_section.h、q_image.h）也要用到它们，算一组。
 const MEMORY: &str = "NtAllocateVirtualMemory";
