@@ -5,6 +5,7 @@
 //! 这里只处理字节，不碰真的内存映射，所以在哪种处理器上都能测。文件内容一律当成不可信的：坏文件只会得到错误，不会崩。
 
 use std::fmt;
+use std::ops::Range;
 
 // 文件里的 32 位数先转成 usize 再相加，64 位下加不满，所以不逐处检查；32 位下会回绕，坏文件能绕过边界检查。底座只有 64 位
 #[cfg(not(target_pointer_width = "64"))]
@@ -12,23 +13,35 @@ compile_error!("base-pe 只支持 64 位");
 
 pub const MACHINE_I386: u16 = 0x14c;
 pub const MACHINE_AMD64: u16 = 0x8664;
+pub const MACHINE_ARM64: u16 = 0xaa64;
 
 /// 数据目录的序号（文档「Optional Header Data Directories」）。
 pub const DIR_EXPORT: usize = 0;
 pub const DIR_IMPORT: usize = 1;
 pub const DIR_RELOC: usize = 5;
+pub const DIR_TLS: usize = 9;
+/// 延迟导入表（文档「PE Format」的 Delay-Load Import Tables）
+pub const DIR_DELAY_IMPORT: usize = 13;
 
 const PAGE: u32 = 0x1000;
+/// 节的内容在文件里从这个大小的整数倍开始，写的不是整数倍就往下取（image_content_section_start_* 各题）
+const SECTOR: u64 = 0x200;
+const SCN_SHARED: u32 = 0x1000_0000;
 const SCN_EXECUTE: u32 = 0x2000_0000;
 const SCN_READ: u32 = 0x4000_0000;
 const SCN_WRITE: u32 = 0x8000_0000;
 const FILE_RELOCS_STRIPPED: u16 = 1;
+const FILE_EXECUTABLE: u16 = 2;
+/// `Image::characteristics` 里的一位：是 dll，不是 exe
+pub const FILE_DLL: u16 = 0x2000;
 const DLL_DYNAMIC_BASE: u16 = 0x40;
 const BAD_RELOCS: &str = "重定位表";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Error {
-    /// 不是 PE 文件
+    /// 开头不是 MZ
+    NotMz,
+    /// 开头是 MZ，但没有完整的 PE 文件头：DOS 程序、16 位程序，或者文件在这里断了
     NotPe,
     /// 某个位置超出了文件或映像的范围
     Truncated(&'static str),
@@ -38,16 +51,19 @@ pub enum Error {
     Unsupported(&'static str),
     /// 要换地方放，但链接时去掉了重定位信息
     RelocsStripped,
+    /// 有一项重定位的开头在映像的最后一页里，结尾超出去了。真 Windows 对它和别的坏表不一样（image_reloc_last_bytes_of_image）
+    RelocPastTheEnd,
 }
 
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Error::NotPe => write!(f, "不是 Windows 的 exe 或 dll"),
+            Error::NotMz | Error::NotPe => write!(f, "不是 Windows 的 exe 或 dll"),
             Error::Truncated(what) => write!(f, "文件不完整：{what}"),
             Error::Invalid(what) => write!(f, "文件内容不合规则：{what}"),
             Error::Unsupported(what) => write!(f, "还没做：{what}"),
             Error::RelocsStripped => write!(f, "首选地址不能用，文件里又没有重定位信息"),
+            Error::RelocPastTheEnd => write!(f, "文件内容不合规则：{BAD_RELOCS}"),
         }
     }
 }
@@ -94,6 +110,26 @@ impl Section {
     pub fn executable(&self) -> bool {
         self.flags & SCN_EXECUTE != 0
     }
+    /// 写的内容，映射了同一个文件的都看得见
+    pub fn shared(&self) -> bool {
+        self.flags & SCN_SHARED != 0
+    }
+}
+
+/// 文件里的一段，要放到映像的 `at`。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Piece {
+    pub file: Range<u64>,
+    pub at: u32,
+}
+
+/// 把摆好的映像改成放在别处的样子要用的东西，已经查过每一项都合格。
+#[derive(Debug, Clone)]
+pub struct Relocations {
+    table: Vec<u8>,
+    preferred_base: u64,
+    base_field: usize,
+    is_64: bool,
 }
 
 /// 第一次映射以后的结果，决定底座返回什么。
@@ -114,9 +150,26 @@ pub enum Export {
     Forward(String),
 }
 
+/// 要从别的 dll 导入的一个函数或变量。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Import {
+    pub dll: String,
+    pub what: Imported,
+    /// 找到以后，把它的地址写在映像的这个位置（64 位写 8 个字节，32 位写 4 个）
+    pub slot: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Imported {
+    Name(String),
+    Ordinal(u16),
+}
+
 #[derive(Debug, Clone)]
 pub struct Image<'a> {
+    /// 整个文件，或者只有开头
     file: &'a [u8],
+    file_size: u64,
     pub machine: u16,
     /// PE32+（64 位）还是 PE32（32 位）
     pub is_64: bool,
@@ -127,8 +180,13 @@ pub struct Image<'a> {
     /// 在内存里占多大：文件头的 SizeOfImage 按整页算
     pub size_of_image: u32,
     pub size_of_headers: u32,
+    /// 节的对齐小于一页：内存里和文件里一模一样，不按节分（image_low_alignment）
+    pub flat: bool,
     pub subsystem: u16,
     pub subsystem_version: (u16, u16),
+    pub os_version: (u16, u16),
+    pub checksum: u32,
+    pub loader_flags: u32,
     pub stack_reserve: u64,
     pub stack_commit: u64,
     pub dirs: [Dir; 16],
@@ -156,19 +214,43 @@ fn page_up(n: u32) -> Option<u32> {
 
 impl<'a> Image<'a> {
     pub fn parse(file: &'a [u8]) -> Result<Image<'a>> {
+        Image::parse_head(file, file.len() as u64)
+    }
+
+    /// 同上，但只给文件的开头一段：安装程序后面常常跟着几 GB 别的东西，不用读。节的内容按 [`Image::pieces`] 自己去读。
+    pub fn parse_head(head: &'a [u8], file_size: u64) -> Result<Image<'a>> {
+        let file = head;
+        // 文件里真的没有，和只是没给，是两回事
+        let missing =
+            if (head.len() as u64) < file_size { Error::Unsupported("文件头太长") } else { Error::NotPe };
+        let cut = |_| missing.clone();
         // 文档「MS-DOS Stub」：0x3c 处是 PE 签名的位置
         if file.get(..2) != Some(b"MZ") {
-            return Err(Error::NotPe);
+            return Err(Error::NotMz);
         }
-        let pe = u32_at(file, 0x3c, "DOS 头")? as usize;
-        if bytes::<4>(file, pe, "PE 签名").map_err(|_| Error::NotPe)? != *b"PE\0\0" {
+        let pe = u32_at(file, 0x3c, "DOS 头").map_err(cut)? as usize;
+        if pe as u64 >= file_size || bytes::<4>(file, pe, "PE 签名").map_err(cut)? != *b"PE\0\0" {
             return Err(Error::NotPe);
         }
         let coff = pe + 4;
+        // 到节表为止都要在文件里，断在中间的不算 PE 文件（image_cut_in_headers）
+        let optional_size = u16_at(file, coff + 16, "COFF 头").map_err(cut)? as usize;
+        let section_count = u16_at(file, coff + 2, "COFF 头").map_err(cut)? as usize;
+        let table = coff + 20 + optional_size;
+        if table + section_count * 40 > file.len() {
+            return Err(missing);
+        }
         let machine = u16_at(file, coff, "COFF 头")?;
-        let section_count = u16_at(file, coff + 2, "COFF 头")? as usize;
-        let optional_size = u16_at(file, coff + 16, "COFF 头")? as usize;
         let characteristics = u16_at(file, coff + 18, "COFF 头")?;
+        if ![MACHINE_I386, MACHINE_AMD64, MACHINE_ARM64].contains(&machine) {
+            return Err(Error::Invalid("处理器的种类"));
+        }
+        if characteristics & FILE_EXECUTABLE == 0 {
+            return Err(Error::Invalid("链接时出过错"));
+        }
+        if section_count == 0 {
+            return Err(Error::Invalid("没有节"));
+        }
 
         let opt = coff + 20;
         let is_64 = match u16_at(file, opt, "可选头")? {
@@ -176,6 +258,9 @@ impl<'a> Image<'a> {
             0x20b => true,
             _ => return Err(Error::Invalid("可选头的类型")),
         };
+        if is_64 == (machine == MACHINE_I386) {
+            return Err(Error::Invalid("处理器的种类和可选头的类型对不上"));
+        }
         // PE32 和 PE32+ 从 ImageBase 开始位置不同（文档「Optional Header Windows-Specific Fields」）
         let what = "可选头";
         let word = |at: usize| if is_64 { u64_at(file, at, what) } else { u32_at(file, at, what).map(u64::from) };
@@ -188,14 +273,23 @@ impl<'a> Image<'a> {
         let size_of_image = page_up(u32_at(file, opt + 56, what)?).ok_or(Error::Invalid("SizeOfImage"))?;
         let size_of_headers = u32_at(file, opt + 60, what)?;
 
-        if !file_alignment.is_power_of_two() || !section_alignment.is_power_of_two() {
-            return Err(Error::Invalid("对齐大小不是 2 的幂"));
-        }
-        if section_alignment < PAGE {
-            return Err(Error::Unsupported("节的对齐小于 4 KB"));
+        // 文档「Optional Header Windows-Specific Fields」：都是 2 的幂；文件里的对齐是 512 字节到 64 KB，不比节的对齐大；
+        // 节的对齐小于一页时两个要一样
+        let flat = section_alignment < PAGE;
+        let file_alignment_ok = if flat {
+            file_alignment == section_alignment
+        } else {
+            (0x200..=0x1_0000.min(section_alignment)).contains(&file_alignment)
+        };
+        if !file_alignment.is_power_of_two() || !section_alignment.is_power_of_two() || !file_alignment_ok {
+            return Err(Error::Invalid("对齐的大小"));
         }
         if size_of_image == 0 {
             return Err(Error::Invalid("SizeOfImage"));
+        }
+        let preferred_base = word(base_field)?;
+        if !preferred_base.is_multiple_of(0x1_0000) {
+            return Err(Error::Invalid("ImageBase 不是 64 KB 的整数倍"));
         }
 
         let mut dirs = [Dir::default(); 16];
@@ -208,9 +302,9 @@ impl<'a> Image<'a> {
             *d = Dir { rva: u32_at(file, at, "数据目录")?, size: u32_at(file, at + 4, "数据目录")? };
         }
 
-        let table = opt + optional_size;
-        let headers_end = table + section_count * 40;
-        if headers_end > size_of_headers as usize || size_of_headers as usize > file.len() {
+        // 比真的文件头小也行，内存里就少几个字节（image_content_header_cut_at_100）。整个照搬的写 0 也行（image_low_alignment_headers_size_zero）；
+        // 别的写 0，第一节就不是紧挨着文件头了，下面会拒绝（image_headers_size_zero）
+        if u64::from(size_of_headers) > file_size {
             return Err(Error::Invalid("SizeOfHeaders"));
         }
         let mut sections = Vec::with_capacity(section_count);
@@ -228,36 +322,49 @@ impl<'a> Image<'a> {
                 flags: u32_at(file, at + 36, "节表")?,
             };
             if s.size_in_memory() == 0 {
-                return Err(Error::Unsupported("空的节"));
+                return Err(Error::Invalid("空的节"));
             }
-            // 中间空一页的，真 Windows 在 NtCreateSection 就拒绝（image_gap_between_sections 题）
-            if s.rva != next {
+            // 中间空一页的，真 Windows 在 NtCreateSection 就拒绝（image_gap_between_sections 题）。
+            // 整个照搬的只要不重叠：位置跟着文件走，文件里是按另一种对齐排的（image_low_alignment_20）
+            if if flat { s.rva < next } else { s.rva != next } {
                 return Err(Error::Invalid("节的地址没有一个挨一个"));
             }
-            let pages_end = s.rva.checked_add(s.size_in_memory()).and_then(page_up).filter(|e| *e <= size_of_image);
+            // 不按节分的不用补满一页（image_low_alignment）
+            let end = s.rva.checked_add(s.size_in_memory());
+            let pages_end = if flat { end } else { end.and_then(page_up) }.filter(|e| *e <= size_of_image);
             next = pages_end
                 .ok_or(Error::Invalid("节超出 SizeOfImage"))?
                 .checked_next_multiple_of(section_alignment)
                 .ok_or(Error::Invalid("节超出 SizeOfImage"))?;
-            let end = (s.file_offset as usize).checked_add(s.file_size as usize);
-            if s.file_size != 0 && end.is_none_or(|e| e > file.len()) {
+            // 只有最后一节的内容要完整在文件里；前面的超出去也行，超出的部分是 0（image_section_past_the_file、image_cut_*）
+            let last = i + 1 == section_count;
+            if last && s.file_size != 0 && u64::from(s.file_offset) + u64::from(s.file_size) > file_size {
                 return Err(Error::Truncated("节的内容"));
+            }
+            // 整个照搬的，两边的位置要一样（image_low_alignment_content_from_elsewhere）
+            if flat && s.file_size != 0 && s.file_offset != s.rva {
+                return Err(Error::Invalid("节的对齐小于 4 KB，内存里和文件里的位置又不一样"));
             }
             sections.push(s);
         }
 
         Ok(Image {
             file,
+            file_size,
             machine,
             is_64,
             characteristics,
             dll_characteristics: u16_at(file, opt + 70, what)?,
             entry_rva: u32_at(file, opt + 16, what)?,
-            preferred_base: word(base_field)?,
+            preferred_base,
             size_of_image,
             size_of_headers,
+            flat,
             subsystem: u16_at(file, opt + 68, what)?,
             subsystem_version: (u16_at(file, opt + 48, what)?, u16_at(file, opt + 50, what)?),
+            os_version: (u16_at(file, opt + 40, what)?, u16_at(file, opt + 42, what)?),
+            checksum: u32_at(file, opt + 64, what)?,
+            loader_flags: u32_at(file, count_at - 4, what)?,
             stack_reserve: word(stack_at)?,
             stack_commit: word(stack_at + pointer)?,
             dirs,
@@ -266,20 +373,41 @@ impl<'a> Image<'a> {
         })
     }
 
+    /// 文件里的哪些内容要放进内存、放在哪。没提到的地方都是 0。
+    ///
+    /// 文档「Section Table」：VirtualSize 比文件里的长，后面补零；文件里的因为按 FileAlignment 取整，可能比 VirtualSize 长。
+    /// 长出来的部分在同一页里的保留，和真 Windows 一样（image_tail_after_virtual_size、image_content_* 各题）。
+    pub fn pieces(&self) -> Vec<Piece> {
+        if self.flat {
+            return vec![Piece { file: 0..self.file_size.min(self.size_of_image.into()), at: 0 }];
+        }
+        let sections = self.sections.iter().filter(|s| s.file_size != 0 && s.file_offset != 0).map(|s| {
+            let from = (u64::from(s.file_offset) & !(SECTOR - 1)).min(self.file_size);
+            let end = (u64::from(s.file_offset) + u64::from(s.file_size)).next_multiple_of(SECTOR);
+            Piece { file: from..end.min(from + u64::from(s.pages_in_memory())).min(self.file_size), at: s.rva }
+        });
+        std::iter::once(Piece { file: 0..self.size_of_headers.into(), at: 0 }).chain(sections).collect()
+    }
+
+    /// 链接时有没有说可以换地方放。没说的，系统不替它改重定位（ADR 0125）。
+    pub fn may_move(&self) -> bool {
+        self.dll_characteristics & DLL_DYNAMIC_BASE != 0
+    }
+
     /// 摆成第一次映射到 `base` 以后的样子，写进 `out`（长度正好是 `size_of_image`，内容要先清零）。
     ///
     /// 依据是真 Windows Server 2022、2025 的答案（tools/nt-answers 的 image_* 题，ADR 0122、0125）：不在首选地址时，只有带 DYNAMICBASE、
     /// 重定位表又合格的由系统改好；其他的一个字节都不改，映射照样成功。
     pub fn lay_out(&self, base: u64, out: &mut [u8]) -> Result<Placement> {
-        self.copy_sections(out)?;
+        self.copy_pieces(out)?;
         if base == self.preferred_base {
             return Ok(Placement::AtPreferredBase);
         }
-        if self.dll_characteristics & DLL_DYNAMIC_BASE == 0 {
+        if !self.may_move() {
             return Ok(Placement::NotRelocated);
         }
-        match self.relocate(base, out) {
-            Ok(()) => Ok(Placement::Relocated),
+        match self.relocations(out) {
+            Ok(relocations) => relocations.apply(base, out).map(|()| Placement::Relocated),
             // 没有重定位信息，或者表不合格：没有动过内容
             Err(Error::RelocsStripped | Error::Invalid(BAD_RELOCS)) => Ok(Placement::NotRelocated),
             Err(e) => Err(e),
@@ -288,83 +416,130 @@ impl<'a> Image<'a> {
 
     /// 同上，但不管有没有 DYNAMICBASE 都改好；没有重定位信息就报错。装 ntdll.dll 自己时用：没有别人替它改。
     pub fn lay_out_relocated(&self, base: u64, out: &mut [u8]) -> Result<()> {
-        self.copy_sections(out)?;
+        self.copy_pieces(out)?;
         if base != self.preferred_base {
-            self.relocate(base, out)?;
+            self.relocations(out)?.apply(base, out)?;
         }
         Ok(())
     }
 
-    fn copy_sections(&self, out: &mut [u8]) -> Result<()> {
+    fn copy_pieces(&self, out: &mut [u8]) -> Result<()> {
         if out.len() != self.size_of_image as usize {
             return Err(Error::Invalid("给的内存大小不是 SizeOfImage"));
         }
-        let headers = self.size_of_headers as usize;
-        out.get_mut(..headers).ok_or(Error::Invalid("SizeOfHeaders"))?.copy_from_slice(&self.file[..headers]);
-        for s in &self.sections {
-            // 文档：VirtualSize 比文件里的长，后面补零；文件里的因为按 FileAlignment 取整，可能比 VirtualSize 长。
-            // 长出来的部分在同一页里的保留，和真 Windows 一样（tools/nt-answers 的 image_tail_after_virtual_size 题）。
-            let room = page_up(s.size_in_memory()).ok_or(Error::Invalid("VirtualSize"))?;
-            let n = s.file_size.min(room) as usize;
-            let (from, to) = (s.file_offset as usize, s.rva as usize);
-            let src =
-                if n == 0 { &[][..] } else { self.file.get(from..from + n).ok_or(Error::Truncated("节的内容"))? };
-            out.get_mut(to..to + n).ok_or(Error::Invalid("节超出 SizeOfImage"))?.copy_from_slice(src);
+        for Piece { file, at } in self.pieces() {
+            let from = self.file.get(file.start as usize..file.end as usize).ok_or(Error::Truncated("节的内容"))?;
+            let to = at as usize..at as usize + from.len();
+            out.get_mut(to).ok_or(Error::Invalid("节超出 SizeOfImage"))?.copy_from_slice(from);
         }
         Ok(())
     }
 
-    /// 改好重定位和文件头里的 ImageBase。出错时 `out` 一个字节都没改：先查完整张表，再动手。
+    /// 从摆好、还没改过的映像里取出重定位表，每一项都查一遍：改到一半才发现表是坏的，就收不回来了。
     ///
     /// 文档「The .reloc Section」：每块管一页，4 字节页地址、4 字节块长度，后面每 2 字节一项（高 4 位是类型，低 12 位是页内位置）。
-    /// 坏表怎么办照真 Windows 的 image_reloc_* 题（ADR 0126）。目录是空的也算合格，只改 ImageBase。
-    fn relocate(&self, base: u64, out: &mut [u8]) -> Result<()> {
+    /// 坏表怎么办照真 Windows 的 image_reloc_* 题（ADR 0126、0137）。目录是空的也算合格，只改 ImageBase。
+    pub fn relocations(&self, image: &[u8]) -> Result<Relocations> {
         if self.characteristics & FILE_RELOCS_STRIPPED != 0 {
             return Err(Error::RelocsStripped);
         }
-        if !self.is_64 && base > u64::from(u32::MAX) {
-            return Err(Error::Invalid("32 位映像放到了 4 GB 以上"));
-        }
-        let delta = base.wrapping_sub(self.preferred_base);
         let dir = self.dirs[DIR_RELOC];
-        // 复制一份：坏文件的重定位可能正好指着表自己。表或者要改的位置超出映像时真 Windows 怎么办还没测，先当坏表
-        let table =
-            out.get(dir.rva as usize..dir.rva as usize + dir.size as usize).ok_or(Error::Invalid(BAD_RELOCS))?.to_vec();
-        for_each_reloc(&table, |target, kind| match kind {
-            0 => Ok(()), // ABSOLUTE：只用来凑 4 字节对齐
-            3 if target + 4 <= out.len() => Ok(()),
-            10 if target + 8 <= out.len() => Ok(()),
-            1 | 2 | 4 | 5 | 7 | 8 | 9 => Err(Error::Unsupported("这种重定位类型")),
-            _ => Err(Error::Invalid(BAD_RELOCS)),
-        })?;
+        // 复制一份：坏文件的重定位可能正好指着表自己
+        let table = image.get(dir.rva as usize..dir.rva as usize + dir.size as usize);
+        let table = table.ok_or(Error::Invalid(BAD_RELOCS))?.to_vec();
         for_each_reloc(&table, |target, kind| {
-            match kind {
-                3 => {
-                    let v = u32_at(out, target, "重定位的位置")?.wrapping_add(delta as u32);
-                    out[target..target + 4].copy_from_slice(&v.to_le_bytes());
-                }
-                10 => {
-                    let v = u64_at(out, target, "重定位的位置")?.wrapping_add(delta);
-                    out[target..target + 8].copy_from_slice(&v.to_le_bytes());
-                }
-                _ => {}
+            let size = match kind {
+                0 => return Ok(()), // ABSOLUTE：只用来凑 4 字节对齐
+                3 => 4,
+                10 => 8,
+                // 别的类型真 Windows 在 x86 和 x64 上都不认（image_reloc_types）
+                _ => return Err(Error::Invalid(BAD_RELOCS)),
+            };
+            match image.len().checked_sub(target) {
+                None | Some(0) => Err(Error::Invalid(BAD_RELOCS)),
+                Some(room) if room < size => Err(Error::RelocPastTheEnd),
+                Some(_) => Ok(()),
             }
-            Ok(())
         })?;
-        // 真 Windows 第一次映射时也改文件头里的 ImageBase（tools/nt-answers 的 image_first_view_header 题，ADR 0122）
-        if self.is_64 {
-            out[self.base_field..self.base_field + 8].copy_from_slice(&base.to_le_bytes());
-        } else {
-            out[self.base_field..self.base_field + 4].copy_from_slice(&(base as u32).to_le_bytes());
+        let Image { preferred_base, base_field, is_64, .. } = *self;
+        Ok(Relocations { table, preferred_base, base_field, is_64 })
+    }
+
+    /// 摆好的映像要从别的 dll 导入的全部东西，顺序和文件里一样。延迟导入的不算：那些由程序自己用到时再找。
+    ///
+    /// 文档「The .idata Section」：每个 dll 一项，指着两张一样的表；装载的人照着第一张找，把地址写进第二张。没有第一张的，
+    /// 第二张里写的就是要找什么。
+    pub fn imports(&self, image: &[u8]) -> Result<Vec<Import>> {
+        let (dir, what) = (self.dirs[DIR_IMPORT], "导入表");
+        let (pointer, by_ordinal) = if self.is_64 { (8, 1u64 << 63) } else { (4, 1 << 31) };
+        let text = |at: usize| Ok(String::from_utf8_lossy(c_str(image, at)?).into_owned());
+        let mut all = Vec::new();
+        let mut at = dir.rva as usize;
+        while dir.size != 0 && bytes::<20>(image, at, what)? != [0; 20] {
+            let [lookup, name, addresses] = [0, 12, 16].map(|field| u32_at(image, at + field, what));
+            let (lookup, dll, addresses) = (lookup? as usize, text(name? as usize)?, addresses? as usize);
+            let lookup = if lookup == 0 { addresses } else { lookup };
+            for i in 0.. {
+                let entry = if self.is_64 {
+                    u64_at(image, lookup + i * pointer, what)?
+                } else {
+                    u32_at(image, lookup + i * pointer, what)?.into()
+                };
+                if entry == 0 {
+                    break;
+                }
+                let slot = addresses + i * pointer;
+                if slot + pointer > image.len() {
+                    return Err(Error::Truncated(what));
+                }
+                let what = if entry & by_ordinal != 0 {
+                    Imported::Ordinal(entry as u16)
+                } else {
+                    // 前两个字节是「猜它排第几」，只为了找得快
+                    Imported::Name(text((entry & 0x7fff_ffff) as usize + 2)?)
+                };
+                all.push(Import { dll: dll.clone(), what, slot: slot as u32 });
+                // 坏文件可以让许多项共用一张大表，读几 GB 出来；正常的每一格只用一次
+                if all.len() > image.len() / pointer {
+                    return Err(Error::Invalid("导入表"));
+                }
+            }
+            at += 20;
+        }
+        Ok(all)
+    }
+
+    /// 给每个要导入的东西找到地址（`find`），写进映像里留给它的位置。有一个找不到就停，`find` 的错误原样返回。
+    pub fn bind<E: From<Error>>(
+        &self,
+        image: &mut [u8],
+        mut find: impl FnMut(&Import) -> std::result::Result<u64, E>,
+    ) -> std::result::Result<(), E> {
+        for import in self.imports(image)? {
+            let address = find(&import)?.to_le_bytes();
+            let pointer = if self.is_64 { 8 } else { 4 };
+            if address[pointer..].iter().any(|b| *b != 0) {
+                return Err(Error::Invalid("给 32 位映像的地址超过 4 GB").into());
+            }
+            // imports 已经确认不超出映像
+            let slot = import.slot as usize;
+            image[slot..slot + pointer].copy_from_slice(&address[..pointer]);
         }
         Ok(())
     }
 
-    /// 有没有要从别的 dll 导入的东西。文档「Import Directory Table」：每项 20 字节，全是 0 的一项是结尾；
-    /// 工具链可能留一张只有结尾的空表。
-    pub fn has_imports(&self, image: &[u8]) -> Result<bool> {
-        let dir = self.dirs[DIR_IMPORT];
-        Ok(dir.size != 0 && bytes::<20>(image, dir.rva as usize, "导入表")? != [0; 20])
+    /// 摆好的映像里所有按名字导出的东西，顺序和文件里一样。
+    pub fn export_names(&self, image: &[u8]) -> Result<Vec<String>> {
+        let dir = self.dirs[DIR_EXPORT];
+        if dir.size == 0 {
+            return Ok(Vec::new());
+        }
+        let (d, what) = (dir.rva as usize, "导出表");
+        let names = u32_at(image, d + 24, what)? as usize;
+        let name_table = u32_at(image, d + 32, what)? as usize;
+        // 名字的个数来自文件，坏文件可以写得很大：一个一个读，读出界就停，不先按它分配内存
+        let name = |i| c_str(image, u32_at(image, name_table + i * 4, what)? as usize);
+        (0..names).map(|i| Ok(String::from_utf8_lossy(name(i)?).into_owned())).collect()
     }
 
     /// 在摆好的映像里按名字找导出。文档「Export Name Pointer Table」：名字按字节从小到大排好，可以二分查找。
@@ -405,6 +580,36 @@ impl<'a> Image<'a> {
     }
 }
 
+impl Relocations {
+    /// 把摆好、还没改过的映像改成放在 `base` 的样子：每一项重定位，和文件头里的 ImageBase（image_first_view_header，ADR 0122）。
+    /// 出错时一个字节都没改。
+    pub fn apply(&self, base: u64, image: &mut [u8]) -> Result<()> {
+        if !self.is_64 && base > u64::from(u32::MAX) {
+            return Err(Error::Invalid("32 位映像放到了 4 GB 以上"));
+        }
+        let delta = base.wrapping_sub(self.preferred_base);
+        for_each_reloc(&self.table, |target, kind| {
+            match kind {
+                3 => {
+                    let v = u32_at(image, target, BAD_RELOCS)?.wrapping_add(delta as u32);
+                    image[target..target + 4].copy_from_slice(&v.to_le_bytes());
+                }
+                10 => {
+                    let v = u64_at(image, target, BAD_RELOCS)?.wrapping_add(delta);
+                    image[target..target + 8].copy_from_slice(&v.to_le_bytes());
+                }
+                _ => {}
+            }
+            Ok(())
+        })?;
+        // 文件头里没写进内存的那部分（SizeOfHeaders 写小了）也在第一页里，所以总是放得下
+        let size = if self.is_64 { 8 } else { 4 };
+        let field = image.get_mut(self.base_field..self.base_field + size).ok_or(Error::Truncated("可选头"))?;
+        field.copy_from_slice(&base.to_le_bytes()[..size]);
+        Ok(())
+    }
+}
+
 /// 对重定位表里的每一项调用 `f(要改的位置, 类型)`。
 fn for_each_reloc(table: &[u8], mut f: impl FnMut(usize, u16) -> Result<()>) -> Result<()> {
     let mut at = 0;
@@ -413,7 +618,7 @@ fn for_each_reloc(table: &[u8], mut f: impl FnMut(usize, u16) -> Result<()>) -> 
         let bad = |_| Error::Invalid(BAD_RELOCS);
         let page = u32_at(table, at, BAD_RELOCS).map_err(bad)? as usize;
         let size = u32_at(table, at + 4, BAD_RELOCS).map_err(bad)? as usize;
-        if size < 8 || !size.is_multiple_of(2) || size > table.len() - at {
+        if !page.is_multiple_of(PAGE as usize) || size < 8 || !size.is_multiple_of(2) || size > table.len() - at {
             return Err(Error::Invalid(BAD_RELOCS));
         }
         for entry in table[at + 8..at + size].as_chunks::<2>().0 {

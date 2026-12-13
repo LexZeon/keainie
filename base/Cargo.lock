@@ -6,8 +6,16 @@ version = 4
 name = "base-host"
 version = "0.1.0"
 dependencies = [
+ "base-nt",
  "base-pe",
  "libc",
+]
+
+[[package]]
+name = "base-nt"
+version = "0.1.0"
+dependencies = [
+ "base-pe",
 ]
 
 [[package]]

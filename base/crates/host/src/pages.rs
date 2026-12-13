@@ -1,0 +1,429 @@
+// SPDX-License-Identifier: LGPL-2.1-or-later
+//! 程序的内存在 Mac 上真的是什么：`mmap`、`mprotect`、`munmap`、临时文件、`mach_vm_remap`（公开接口，man mmap、<mach/mach_vm.h>）。
+
+use crate::files::{status_of, MacFile, MOST_AT_ONCE};
+use base_nt::space::{Access, Pages, GRANULARITY};
+use base_nt::{section, Status};
+use std::io;
+use std::ops::Range;
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+use std::os::unix::fs::OpenOptionsExt;
+use std::sync::atomic::{AtomicU32, Ordering};
+
+/// 这个 Mac 进程的内存。
+#[derive(Debug, Clone)]
+pub struct MacPages {
+    page: u64,
+    own: Range<u64>,
+}
+
+impl MacPages {
+    /// 没有低地址。arm64 的 Mac 程序不许用低 4 GB，只能这样。
+    pub fn without_low() -> MacPages {
+        // 安全：只是问一个数
+        let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
+        MacPages { page: page as u64, own: 0..0 }
+    }
+
+    /// 带上链接时划给 Windows 的低 8 GB（ADR 0132）。
+    #[cfg(target_arch = "x86_64")]
+    pub fn new() -> Result<MacPages, crate::Error> {
+        use crate::low;
+        low::prepare()?;
+        Ok(MacPages { own: low::LOW.start as u64..low::LOW.end as u64, ..MacPages::without_low() })
+    }
+
+    fn place(at: u64, size: u64, fixed: libc::c_int) -> Option<u64> {
+        let flags = libc::MAP_PRIVATE | libc::MAP_ANON | libc::MAP_NORESERVE | fixed;
+        // 安全：带 MAP_FIXED 的只有 clear，盖掉的是程序自己的内存；别的都由系统另外挑地方
+        let got = unsafe { libc::mmap(at as *mut _, size as usize, libc::PROT_NONE, flags, -1, 0) };
+        (got != libc::MAP_FAILED).then_some(got as u64)
+    }
+}
+
+/// 共享内存或者文件。两种在 macOS 上都是一个 fd。
+#[derive(Debug)]
+pub struct MacSource(OwnedFd);
+
+impl section::Source for MacSource {
+    type File = MacFile;
+    /// 哪个盘上的哪个文件、多大、什么时候改过
+    type Identity = [i64; 7];
+
+    /// 在临时文件夹里建一个文件，马上删掉名字：只有拿着 fd 的人找得到，都关了就没了。
+    ///
+    /// 不用 `shm_open`：macOS 不许 POSIX 共享内存映射成可以执行（`mprotect` 加 `PROT_EXEC` 得 EACCES，
+    /// 也不许 `MAP_PRIVATE`），映像和 Windows 程序自己要的可执行共享内存都放不了。普通文件映射成共享的，
+    /// 可以执行，几个视图也互相看得到写入（2026-12-12 在 macOS 27.2 上 arm64 和 Rosetta 下都试过，ADR 0160）。
+    fn memory(size: u64) -> Option<MacSource> {
+        static NEXT: AtomicU32 = AtomicU32::new(0);
+        let dir = std::env::temp_dir();
+        loop {
+            let path = dir.join(format!("keainie-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
+            let file = std::fs::OpenOptions::new().read(true).write(true).create_new(true).mode(0o600).open(&path);
+            let file = match file {
+                Ok(file) => file,
+                // 编号一样的旧进程被强行结束时，可能来不及删掉
+                Err(e) if matches!(e.kind(), io::ErrorKind::AlreadyExists | io::ErrorKind::Interrupted) => continue,
+                Err(_) => return None,
+            };
+            // 名字删不掉也不要紧：内容照样只有这个 fd 用，只是临时文件夹里多一个空名字
+            let _ = std::fs::remove_file(&path);
+            let source = MacSource(file.into());
+            return section::Source::grow(&source, size).is_ok().then_some(source);
+        }
+    }
+
+    fn file(file: &MacFile) -> Result<MacSource, Status> {
+        // 安全：file 还开着
+        let fd = unsafe { libc::fcntl(file.as_raw_fd(), libc::F_DUPFD_CLOEXEC, 0) };
+        if fd < 0 {
+            return Err(status_of(&io::Error::last_os_error()));
+        }
+        // 安全：刚打开的，没有别人在用
+        Ok(MacSource(unsafe { OwnedFd::from_raw_fd(fd) }))
+    }
+
+    fn size(&self) -> Result<u64, Status> {
+        Ok(self.stat()?.st_size as u64)
+    }
+
+    fn identity(&self) -> Result<[i64; 7], Status> {
+        let s = self.stat()?;
+        let changed = [s.st_mtime, s.st_mtime_nsec, s.st_ctime, s.st_ctime_nsec];
+        Ok([s.st_dev.into(), s.st_ino as i64, s.st_size, changed[0], changed[1], changed[2], changed[3]])
+    }
+
+    fn read(&self, at: u64, out: &mut [u8]) -> Result<usize, Status> {
+        let mut done = 0;
+        while done < out.len() {
+            let rest = &mut out[done..];
+            let most = rest.len().min(MOST_AT_ONCE);
+            // 安全：只写进 rest
+            let got = unsafe {
+                libc::pread(self.0.as_raw_fd(), rest.as_mut_ptr().cast(), most, (at + done as u64) as libc::off_t)
+            };
+            match got {
+                0 => break,
+                1.. => done += got as usize,
+                _ => match io::Error::last_os_error() {
+                    e if e.kind() == io::ErrorKind::Interrupted => {}
+                    e => return Err(status_of(&e)),
+                },
+            }
+        }
+        Ok(done)
+    }
+
+    fn edit<R>(&self, size: u64, change: impl FnOnce(&mut [u8]) -> R) -> Result<R, Status> {
+        let (size, both) = (size as usize, libc::PROT_READ | libc::PROT_WRITE);
+        // 安全：系统另外挑一个地方；用完就还，中间没有别人碰（见 Source::edit）。大小和建的时候一样，不会碰到末尾以外
+        unsafe {
+            let at = libc::mmap(std::ptr::null_mut(), size, both, libc::MAP_SHARED, self.0.as_raw_fd(), 0);
+            if at == libc::MAP_FAILED {
+                return Err(Status::NO_MEMORY);
+            }
+            let result = change(std::slice::from_raw_parts_mut(at.cast(), size));
+            libc::munmap(at, size);
+            Ok(result)
+        }
+    }
+
+    fn grow(&self, size: u64) -> Result<(), Status> {
+        // 安全：只和自己的 fd 有关
+        if unsafe { libc::ftruncate(self.0.as_raw_fd(), size as libc::off_t) } != 0 {
+            return Err(status_of(&io::Error::last_os_error()));
+        }
+        Ok(())
+    }
+}
+
+impl MacSource {
+    fn stat(&self) -> Result<libc::stat, Status> {
+        // 安全：stat 是自己的内存
+        unsafe {
+            let mut stat: libc::stat = std::mem::zeroed();
+            if libc::fstat(self.0.as_raw_fd(), &mut stat) != 0 {
+                return Err(status_of(&io::Error::last_os_error()));
+            }
+            Ok(stat)
+        }
+    }
+}
+
+type Port = libc::c_uint;
+extern "C" {
+    static mach_task_self_: Port;
+    /// <mach/mach_vm.h>：把一段内存再放到另一个地方，两处是同一块
+    #[allow(clippy::too_many_arguments)]
+    fn mach_vm_remap(
+        target: Port,
+        at: *mut u64,
+        size: u64,
+        mask: u64,
+        flags: libc::c_int,
+        source: Port,
+        from: u64,
+        copy: libc::c_int,
+        now: *mut libc::c_int,
+        most: *mut libc::c_int,
+        inherit: libc::c_uint,
+    ) -> libc::c_int;
+}
+/// <mach/vm_statistics.h>、<mach/vm_inherit.h>
+const VM_FLAGS_OVERWRITE: libc::c_int = 0x4000;
+const VM_INHERIT_NONE: libc::c_uint = 2;
+
+impl Pages for MacPages {
+    type Source = MacSource;
+
+    fn page_size(&self) -> u64 {
+        self.page
+    }
+    fn own(&self) -> Range<u64> {
+        self.own.clone()
+    }
+
+    fn reserve(&self, at: Option<u64>, size: u64) -> Option<u64> {
+        if let Some(at) = at {
+            // 不带 MAP_FIXED 时地址只是建议：有人用着，系统会给别的地方，那就还回去
+            let got = MacPages::place(at, size, 0)?;
+            if got != at {
+                self.release(got, size);
+            }
+            return (got == at).then_some(at);
+        }
+        // mmap 只保证按 Mac 的页对齐：多要一些，再把两头还回去
+        let all = size.checked_add(GRANULARITY)?;
+        let got = MacPages::place(0, all, 0)?;
+        let start = got.next_multiple_of(GRANULARITY);
+        for (from, to) in [(got, start), (start + size, got + all)] {
+            if from < to {
+                self.release(from, to - from);
+            }
+        }
+        Some(start)
+    }
+
+    fn release(&self, at: u64, size: u64) {
+        // 安全：只还 reserve 占来的
+        let failed = unsafe { libc::munmap(at as *mut _, size as usize) };
+        assert_eq!(failed, 0, "还不掉内存 {at:#x}，{size:#x} 字节");
+    }
+
+    fn clear(&self, at: u64, size: u64) {
+        // 重新映射一次：旧的内存还给系统，新的读到的是 0。失败了就不能说「内容已经清掉」，只能停下
+        assert_eq!(MacPages::place(at, size, libc::MAP_FIXED), Some(at), "清不掉内存 {at:#x}，{size:#x} 字节");
+    }
+
+    fn allow(&self, at: u64, size: u64, access: Access) -> bool {
+        let mut protect = libc::PROT_NONE;
+        for (yes, bit) in [
+            (access.read, libc::PROT_READ),
+            (access.write, libc::PROT_WRITE),
+            // Windows 代码只在 x86_64 进程里执行；arm64 的 Mac 程序也不许有既能写又能执行的内存
+            (access.execute && cfg!(target_arch = "x86_64"), libc::PROT_EXEC),
+        ] {
+            if yes {
+                protect |= bit;
+            }
+        }
+        // 安全：只改程序自己的内存
+        unsafe { libc::mprotect(at as *mut _, size as usize, protect) == 0 }
+    }
+
+    fn zero(&self, at: u64, size: u64) {
+        // 安全：调用的人保证这里现在能写
+        unsafe { (at as *mut u8).write_bytes(0, size as usize) }
+    }
+
+    fn map(&self, at: Option<u64>, size: u64, source: &MacSource, offset: u64) -> Option<u64> {
+        // 先占好一段对齐到 64 KB 的地方，再盖上去；自己的低地址本来就占着
+        let mine = at.filter(|at| self.own.contains(at));
+        let at = mine.or_else(|| self.reserve(at, size))?;
+        let (flags, fd) = (libc::MAP_SHARED | libc::MAP_FIXED, source.0.as_raw_fd());
+        // 安全：盖掉的是刚占好、还没有人用的地方
+        let got = unsafe { libc::mmap(at as *mut _, size as usize, libc::PROT_NONE, flags, fd, offset as libc::off_t) };
+        if got == libc::MAP_FAILED {
+            if mine.is_none() {
+                self.release(at, size);
+            }
+            return None;
+        }
+        Some(at)
+    }
+
+    fn unshare(&self, at: u64, size: u64, access: Access) -> bool {
+        let Some(copy) = MacPages::place(0, size, 0) else { return false };
+        // 先在别处抄好、定好能做什么，再让 macOS 一步换过来：换之前读到旧的那页，换之后读到内容一样的新的那页
+        let plain = Access { read: true, write: true, execute: false };
+        let copied = self.allow(copy, size, plain) && {
+            // 安全：copy 是刚要来的；at 那里现在能读
+            unsafe { (copy as *mut u8).copy_from_nonoverlapping(at as *const u8, size as usize) };
+            access == plain || self.allow(copy, size, access)
+        };
+        let done = copied && {
+            let (mut to, mut now, mut most) = (at, 0, 0);
+            // 不带 VM_FLAGS_ANYWHERE，就是固定在 at
+            let flags = VM_FLAGS_OVERWRITE;
+            // 安全：换掉的是程序自己的内存
+            unsafe {
+                let me = mach_task_self_;
+                mach_vm_remap(me, &mut to, size, 0, flags, me, copy, 0, &mut now, &mut most, VM_INHERIT_NONE) == 0
+            }
+        };
+        self.release(copy, size);
+        done
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::memory::ProgramMemory;
+    use base_nt::space::*;
+    use base_nt::{Memory, Status};
+
+    /// 表里写的和真的内存一样：能读、能写、不能碰，各碰一下。
+    #[test]
+    fn real_pages_follow_the_table() {
+        let (space, memory) = (Space::new(MacPages::without_low()), ProgramMemory::new());
+        let can = |at: u64| (memory.can_read(at, 1), memory.can_write(at, 1));
+        // 每一项用整个 64 KB，这样 4 KB 和 16 KB 的页都一样
+        let p = space.allocate(0, 0, 5 * GRANULARITY, MEM_RESERVE, PAGE_READWRITE).unwrap().start;
+        let part = |which: u64| p + which * GRANULARITY;
+        assert_eq!(can(p), (false, false));
+        for (which, protect, want) in [
+            (0, PAGE_READWRITE, (true, true)),
+            (1, PAGE_READONLY, (true, false)),
+            (2, PAGE_NOACCESS, (false, false)),
+            (3, PAGE_READWRITE | PAGE_GUARD, (false, false)),
+            (4, PAGE_EXECUTE_READ, (true, false)),
+        ] {
+            space.allocate(part(which), 0, GRANULARITY, MEM_COMMIT, protect).unwrap();
+            assert_eq!(can(part(which)), want, "{protect:#x}");
+            assert_eq!(can(part(which + 1) - 1), want, "{protect:#x}");
+        }
+        let last = p + GRANULARITY - 8;
+        assert!(memory.write(p, &[42; 8]) && memory.write(last, &[42; 8]));
+        space.protect(p, GRANULARITY, PAGE_READONLY).unwrap();
+        assert_eq!((can(p), memory.read_i64(p)), ((true, false), Some(0x2a2a_2a2a_2a2a_2a2a)));
+        space.free(p, GRANULARITY, MEM_DECOMMIT).unwrap();
+        assert_eq!(can(p), (false, false));
+        space.allocate(p, 0, GRANULARITY, MEM_COMMIT, PAGE_READWRITE).unwrap();
+        assert_eq!([p, last].map(|at| memory.read_i64(at)), [Some(0); 2], "取消提交以后，旧的内容不能还在");
+        space.free(p, 0, MEM_RELEASE).unwrap();
+        // 还了以后别的线程可能马上拿去用，所以不碰，只问表
+        assert_eq!(space.query(p).unwrap().state, MEM_FREE);
+    }
+
+    /// section 的内存要能映射成可以执行：映像的代码就放在这里（ADR 0160）。直接问 macOS，arm64 上也查得到。
+    /// 名字建好就删了，别人找不到，用完不留东西。
+    #[test]
+    fn section_memory_can_run_code_and_has_no_name() {
+        let source = <MacSource as section::Source>::memory(GRANULARITY).unwrap();
+        assert_eq!(source.stat().unwrap().st_nlink, 0);
+        let size = GRANULARITY as usize;
+        // 安全：系统另外挑地方，用完就还
+        let error = unsafe {
+            let at = libc::mmap(std::ptr::null_mut(), size, libc::PROT_READ, libc::MAP_SHARED, source.0.as_raw_fd(), 0);
+            assert_ne!(at, libc::MAP_FAILED);
+            let error =
+                (libc::mprotect(at, size, libc::PROT_READ | libc::PROT_EXEC) != 0).then(io::Error::last_os_error);
+            libc::munmap(at, size);
+            error
+        };
+        assert!(error.is_none(), "{error:?}");
+    }
+
+    /// Mac 自己用着的地方不能给程序：盖掉就坏了。
+    #[test]
+    fn memory_the_mac_uses_is_never_handed_out() {
+        let space = Space::new(MacPages::without_low());
+        let mine = vec![7u8; 4 * GRANULARITY as usize];
+        let at = (mine.as_ptr() as u64).next_multiple_of(GRANULARITY);
+        assert_eq!(
+            space.allocate(at, 0, GRANULARITY, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE),
+            Err(Status::CONFLICTING_ADDRESSES)
+        );
+        assert!(mine.iter().all(|b| *b == 7));
+    }
+
+    /// 共享内存：几处看到的是同一份，关掉来源以后也还在；换成自己的一份以后互不相干。
+    #[test]
+    fn views_share_until_unshared() {
+        let (pages, memory) = (MacPages::without_low(), ProgramMemory::new());
+        let source = <MacSource as section::Source>::memory(4 * GRANULARITY).unwrap();
+        let both = Access { read: true, write: true, execute: false };
+        let view = |offset| {
+            let at = pages.map(None, GRANULARITY, &source, offset).unwrap();
+            assert_eq!(at % GRANULARITY, 0);
+            assert!(!memory.can_read(at, 1), "刚放好时不许碰");
+            assert!(pages.allow(at, GRANULARITY, both));
+            at
+        };
+        let (a, b, other) = (view(0), view(0), view(GRANULARITY));
+        drop(source);
+        assert_eq!(memory.read_i64(a), Some(0));
+        memory.write(a, &[7; 8]);
+        assert_eq!([b, other].map(|at| memory.read_i64(at)), [Some(0x0707_0707_0707_0707), Some(0)]);
+        assert!(pages.unshare(b, pages.page_size(), both));
+        memory.write(a, &[1; 8]);
+        assert_eq!(memory.read_i64(b), Some(0x0707_0707_0707_0707), "内容照旧，别人改的看不见了");
+        memory.write(b, &[2; 8]);
+        assert_eq!(memory.read_i64(a), Some(0x0101_0101_0101_0101));
+        // 只换了一页，后面的还是共用的
+        let next = pages.page_size();
+        memory.write(a + next, &[3; 8]);
+        assert_eq!(memory.read_i64(b + next), Some(0x0303_0303_0303_0303));
+        // 指定的地方有人用着，不能盖上去
+        let source = <MacSource as section::Source>::memory(GRANULARITY).unwrap();
+        assert_eq!(pages.map(Some(a), GRANULARITY, &source, 0), None);
+        assert_eq!(memory.read_i64(a), Some(0x0101_0101_0101_0101));
+        for at in [a, b, other] {
+            pages.release(at, GRANULARITY);
+        }
+    }
+
+    /// 换成自己的一份时，别的线程一直在读：不能读到 0，也不能读不到。
+    #[test]
+    fn readers_never_see_a_half_made_copy() {
+        use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+        let (pages, memory) = (MacPages::without_low(), ProgramMemory::new());
+        let source = <MacSource as section::Source>::memory(GRANULARITY).unwrap();
+        let at = pages.map(None, GRANULARITY, &source, 0).unwrap();
+        let both = Access { read: true, write: true, execute: false };
+        pages.allow(at, GRANULARITY, both);
+        memory.write(at, &[7; GRANULARITY as usize]);
+        let (stop, reads) = (AtomicBool::new(false), AtomicU64::new(0));
+        std::thread::scope(|threads| {
+            let readers = [0, 1, 2].map(|which| {
+                let (memory, stop, reads) = (&memory, &stop, &reads);
+                threads.spawn(move || {
+                    while !stop.load(Ordering::Relaxed) {
+                        assert_eq!(memory.read_i64(at + which * 0x800), Some(0x0707_0707_0707_0707));
+                        reads.fetch_add(1, Ordering::Relaxed);
+                    }
+                })
+            });
+            let mut rounds = 0;
+            // 读的线程出错退出了就不用再等
+            while (rounds < 2000 || reads.load(Ordering::Relaxed) < 2000) && !readers.iter().any(|r| r.is_finished()) {
+                assert!(pages.unshare(at, pages.page_size(), both));
+                rounds += 1;
+            }
+            stop.store(true, Ordering::Relaxed);
+        });
+        pages.release(at, GRANULARITY);
+    }
+
+    /// 预留不占内存，所以几百 GB 也行（.NET、浏览器都这样用）。
+    #[test]
+    fn huge_reservations_cost_nothing() {
+        let space = Space::new(MacPages::without_low());
+        let range = space.allocate(0, 0, 256 << 30, MEM_RESERVE, PAGE_READWRITE).unwrap();
+        space.allocate(range.end - 0x1000, 0, 0x1000, MEM_COMMIT, PAGE_READWRITE).unwrap();
+        assert!(ProgramMemory::new().write(range.end - 1, &[1]));
+        space.free(range.start, 0, MEM_RELEASE).unwrap();
+    }
+}

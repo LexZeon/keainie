@@ -1,0 +1,250 @@
+// SPDX-License-Identifier: LGPL-2.1-or-later
+//! 进程数据块（PEB）、线程数据块（TEB）、启动参数从哪儿要内存，怎么摆（ADR 0140）。
+//!
+//! 真跑程序时从内存表要，和程序自己申请的内存一样查得到。照真 Windows 的答案（tools/nt-answers 的 `NtQueryVirtualMemory/start_` 各题）：
+//! - 都是程序私有的、已提交、能读能写（`start_peb`、`start_teb`、`start_parameters`）；
+//! - PEB 和主线程的 TEB 在同一块里（`start_peb_and_teb`）。隔多远同一台机器两次运行都不一样（64 位一次 +1000、一次 -1FF000），
+//!   程序不该依赖它；这里取见得最多的，TEB 紧接在 PEB 后面一页；
+//! - 启动参数另一块（`start_parameters_where`）。真 Windows 的不从页开头放，前面还有别的，偏移每个版本不一样，
+//!   程序不该依赖它；这里从块的开头放。
+//!
+//! 别的线程的 TEB 各要一块，线程结束时还回去。
+//!
+//! 线程的栈也从这里要（ADR 0143）：照 exe 文件头预留，最上面提交，下面一页保护页；碰到保护页往下长一页
+//! （`start_stack_here`、`start_stack_guard`、`start_stack_bottom`、`start_stack_grow`）。
+
+use crate::load::Error;
+use base_nt::process::ThisProcess;
+use base_nt::space::{
+    stack_guarantee, Growth, GRANULARITY, MEM_COMMIT, MEM_RELEASE, MEM_RESERVE, PAGE, PAGE_GUARD, PAGE_READWRITE,
+};
+use base_nt::start::{fill_peb, Start};
+use base_nt::{Host, Status};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+
+/// PEB 占一页
+pub const PEB_SIZE: usize = 0x1000;
+
+/// 要内存的地方。
+pub trait Blocks: Send + Sync {
+    /// 一块清零、已提交、能读能写的内存，起点按 64 KB 对齐。
+    fn take(&self, size: usize) -> Result<*mut u8, Error>;
+    /// 还回去。`at`、`size` 是 [`Blocks::take`] 给的、要的（栈是 [`Blocks::stack`] 给的和预留的大小），每块只还一次。
+    fn give(&self, at: *mut u8, size: usize);
+
+    /// 一条线程的栈：预留 `reserve`，最上面提交 `commit`，再下面一页是保护页。返回预留那一块的开头，和提交了的最下面
+    /// （StackLimit）。两个大小已经按 [`stack_sizes`] 取过整。
+    ///
+    /// 不在内存表里的（测进出 Windows 代码用的 Mac 内存）整块提交，没有保护页，也就不用往下长。
+    fn stack(&self, reserve: u64, _commit: u64) -> Result<(*mut u8, *mut u8), Error> {
+        let at = self.take(usize::try_from(reserve).map_err(|_| Error::Status(Status::NO_MEMORY))?)?;
+        Ok((at, at))
+    }
+
+    /// 栈碰到了保护页（那一页的保护内存表已经去掉了），下面再提交一页保护页。返回新的 StackLimit，长不了返回 None。
+    fn grow_stack(&self, _page: u64) -> Option<u64> {
+        None
+    }
+}
+
+/// 栈的大小照文档「Thread Stack Size」取整：预留的取到分配粒度（64 KB）的整数倍，提交的取到页，至少一页；
+/// 提交的不比预留的小，预留的改成提交的取到 1 MB 的整数倍。栈最多长到预留的减一页，最下面那一页留作保护页，
+/// 所以提交的最多是预留的减一页（两个一样大时真 Windows 怎么摆，文档没说，还没问，ADR 0143）。
+///
+/// 返回（预留，提交）。大到放不下的答 `STATUS_NO_MEMORY`（文档：要不到那么多内存，建线程就失败），不回绕。
+pub fn stack_sizes(reserve: u64, commit: u64) -> Result<(u64, u64), Error> {
+    const MB: u64 = 0x10_0000;
+    let up = |n: u64, to: u64| n.checked_add(to - 1).map(|n| n & !(to - 1)).ok_or(Error::Status(Status::NO_MEMORY));
+    let commit = up(commit.max(PAGE), PAGE)?;
+    let mut reserve = up(reserve, GRANULARITY)?;
+    if commit >= reserve {
+        reserve = up(commit, MB)?;
+    }
+    Ok((reserve, commit.min(reserve - PAGE)))
+}
+
+/// 从内存表要：和程序调用 `NtAllocateVirtualMemory(MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE)` 一样。
+impl<H: Host, P: ThisProcess> Blocks for crate::calls::Calls<H, P>
+where
+    Self: Send + Sync,
+{
+    fn take(&self, size: usize) -> Result<*mut u8, Error> {
+        let range =
+            self.space.allocate(0, 0, size as u64, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE).map_err(Error::Status)?;
+        Ok(range.start as *mut u8)
+    }
+
+    fn give(&self, at: *mut u8, _: usize) {
+        // 程序自己可能已经还了（真 Windows 上那样做，程序自己会崩）；这时什么也不做
+        let _ = self.space.free(at as u64, 0, MEM_RELEASE);
+    }
+
+    fn stack(&self, reserve: u64, commit: u64) -> Result<(*mut u8, *mut u8), Error> {
+        let bottom = self.space.allocate(0, 0, reserve, MEM_RESERVE, PAGE_READWRITE).map_err(Error::Status)?.start;
+        // stack_sizes 保证提交的加保护页放得下
+        let limit = bottom + reserve - commit;
+        let laid = self
+            .space
+            .allocate(limit, 0, commit, MEM_COMMIT, PAGE_READWRITE)
+            .and_then(|_| self.space.allocate(limit - PAGE, 0, PAGE, MEM_COMMIT, PAGE_READWRITE | PAGE_GUARD));
+        if let Err(status) = laid {
+            let _ = self.space.free(bottom, 0, MEM_RELEASE);
+            return Err(Error::Status(status));
+        }
+        Ok((bottom as *mut u8, limit as *mut u8))
+    }
+
+    fn grow_stack(&self, page: u64) -> Option<u64> {
+        // 底座只跑 64 位，程序还没法设保底，按默认的算。栈用完要把异常交给程序，那一步还没写（ADR 0146），先当作长不了
+        match self.space.grow_stack(page, stack_guarantee(0, true)).ok()? {
+            Growth::Grew(limit) => Some(limit),
+            Growth::Overflow(_) => None,
+        }
+    }
+}
+
+/// 一个进程的 PEB、主线程的 TEB 和启动参数。
+pub struct ProcessBlocks {
+    blocks: Arc<dyn Blocks>,
+    /// PEB 那一块的开头。主线程的 TEB 在它后面一页
+    peb: *mut u8,
+    teb_size: usize,
+    main_taken: AtomicBool,
+    parameters: Option<(*mut u8, usize)>,
+    /// 线程的栈默认多大（已经取过整），从 exe 文件头来
+    stack: (u64, u64),
+}
+
+// 安全：里面的指针只交出地址，读写都在 `&mut self` 里，或者由拿到 TEB 的那条线程自己做
+unsafe impl Send for ProcessBlocks {}
+unsafe impl Sync for ProcessBlocks {}
+
+impl ProcessBlocks {
+    /// `teb_size` 是每个 TEB 要多大，所有线程一样。
+    pub fn new(blocks: Arc<dyn Blocks>, teb_size: usize) -> Result<ProcessBlocks, Error> {
+        let peb = blocks.take(PEB_SIZE + teb_size)?;
+        // 备启动参数时换成 exe 文件头里的。在那以前用链接器的默认：预留 1 MB（文档「Thread Stack Size」），提交一页
+        let stack = stack_sizes(0x10_0000, PAGE)?;
+        Ok(ProcessBlocks { blocks, peb, teb_size, main_taken: AtomicBool::new(false), parameters: None, stack })
+    }
+
+    pub fn peb(&self) -> *mut u8 {
+        self.peb
+    }
+
+    /// 备好主程序启动时要看的东西，填进 PEB。只能一次：`&mut`，还没有线程的时候才能叫。
+    ///
+    /// `stack` 是 exe 文件头里的（SizeOfStackReserve，SizeOfStackCommit），以后每条线程的栈默认照它要。
+    pub fn set_start(&mut self, start: &Start, image_base: u64, stack: (u64, u64)) -> Result<(), Error> {
+        if self.parameters.is_some() {
+            return Err(Error::Unsupported("备两次启动参数"));
+        }
+        let stack = stack_sizes(stack.0, stack.1)?;
+        // 多大和放在哪儿无关
+        let size = start.lay_out(0).map_err(Error::Start)?.len();
+        let at = self.blocks.take(size)?;
+        let block = match start.lay_out(at as u64) {
+            Ok(block) => block,
+            Err(e) => {
+                self.blocks.give(at, size);
+                return Err(Error::Start(e));
+            }
+        };
+        // 安全：刚要来的，一样大；PEB 是自己的，还没有线程在用（`&mut self`）
+        unsafe {
+            at.copy_from_nonoverlapping(block.as_ptr(), size);
+            fill_peb(std::slice::from_raw_parts_mut(self.peb, PEB_SIZE), image_base, at as u64);
+        }
+        self.parameters = Some((at, size));
+        self.stack = stack;
+        Ok(())
+    }
+
+    /// 给一条线程的栈，大小照 exe 文件头（见 [`ProcessBlocks::set_start`]）。
+    pub fn stack(&self) -> Result<StackBlock<'_>, Error> {
+        let (reserve, commit) = self.stack;
+        let (bottom, limit) = self.blocks.stack(reserve, commit)?;
+        Ok(StackBlock { bottom, limit, reserve, process: self })
+    }
+
+    /// 给一条线程的 TEB。第一条是主线程，用 PEB 后面那个位置；以后的各要一块。
+    pub fn teb(&self) -> Result<TebBlock<'_>, Error> {
+        if !self.main_taken.swap(true, Ordering::Relaxed) {
+            // 安全：new 里多要了 teb_size
+            return Ok(TebBlock { base: unsafe { self.peb.add(PEB_SIZE) }, own: false, process: self });
+        }
+        Ok(TebBlock { base: self.blocks.take(self.teb_size)?, own: true, process: self })
+    }
+}
+
+impl Drop for ProcessBlocks {
+    fn drop(&mut self) {
+        if let Some((at, size)) = self.parameters {
+            self.blocks.give(at, size);
+        }
+        self.blocks.give(self.peb, PEB_SIZE + self.teb_size);
+    }
+}
+
+/// 一条线程的 TEB。主线程的在 PEB 那一块里，线程结束时不还，那个位置也不再给别人；别的线程的，结束时还回去。
+pub struct TebBlock<'p> {
+    base: *mut u8,
+    own: bool,
+    process: &'p ProcessBlocks,
+}
+
+impl TebBlock<'_> {
+    pub fn base(&self) -> *mut u8 {
+        self.base
+    }
+}
+
+impl Drop for TebBlock<'_> {
+    fn drop(&mut self) {
+        if self.own {
+            self.process.blocks.give(self.base, self.process.teb_size);
+        }
+    }
+}
+
+/// 一条线程的栈。线程结束时整块还回去（文档「Thread Stack Size」：线程自己结束时释放）。
+pub struct StackBlock<'p> {
+    bottom: *mut u8,
+    limit: *mut u8,
+    reserve: u64,
+    process: &'p ProcessBlocks,
+}
+
+impl StackBlock<'_> {
+    /// 预留那一块的开头
+    pub fn bottom(&self) -> *mut u8 {
+        self.bottom
+    }
+
+    /// 栈顶，TEB 里的 StackBase
+    pub fn top(&self) -> *mut u8 {
+        self.bottom.wrapping_add(self.reserve as usize)
+    }
+
+    /// 刚要来时提交了的最下面，TEB 里的 StackLimit；往下长以后以 [`StackBlock::grow`] 给的为准
+    pub fn limit(&self) -> *mut u8 {
+        self.limit
+    }
+
+    /// 碰到保护页（内存表答 `Fault::Guard`，保护已经去掉）以后叫：碰的是这个栈，就往下长一页，返回新的 StackLimit，
+    /// 程序收不到异常（`start_stack_grow` 的 hits=0）。不是这个栈的、或者长到底了，返回 None：要交给程序。
+    pub fn grow(&self, at: u64) -> Option<u64> {
+        let bottom = self.bottom as u64;
+        if !(bottom..bottom + self.reserve).contains(&at) {
+            return None;
+        }
+        self.process.blocks.grow_stack(at)
+    }
+}
+
+impl Drop for StackBlock<'_> {
+    fn drop(&mut self) {
+        self.process.blocks.give(self.bottom, self.reserve as usize);
+    }
+}

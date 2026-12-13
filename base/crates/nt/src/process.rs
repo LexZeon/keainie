@@ -1,0 +1,108 @@
+// SPDX-License-Identifier: LGPL-2.1-or-later
+//! 结束程序：`NtTerminateProcess`。
+
+use crate::handles::{Handle, Handles, Opened, CURRENT_PROCESS, CURRENT_THREAD};
+use crate::{Host, Object, Status};
+use std::sync::{Mutex, PoisonError};
+
+/// 文档「Process Security and Access Rights」。
+pub const PROCESS_TERMINATE: u32 = 0x1;
+
+pub const PROCESS_VM_OPERATION: u32 = 0x8;
+pub const PROCESS_QUERY_INFORMATION: u32 = 0x400;
+pub const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
+
+/// 句柄指着的一个进程。
+pub trait Process {
+    fn is_this_process(&self) -> bool;
+    /// 结束别的进程，退出码是 `code`。已经结束的返回 [`Status::PROCESS_IS_TERMINATING`]，退出码不变。
+    fn end(&self, code: u32) -> Result<(), Status>;
+}
+
+/// 正在运行的这个进程能对自己做的事。
+pub trait ThisProcess {
+    /// 结束别的线程，退出码都是 `code`；等它们都结束了才返回。
+    fn end_other_threads(&self, code: u32);
+    fn exit(&self, code: u32) -> !;
+}
+
+/// 这个进程收尾收到哪一步了。
+#[derive(Debug, Default)]
+pub struct Ending {
+    others_ended_with: Mutex<Option<u32>>,
+}
+
+/// `NtTerminateProcess`。文档「ZwTerminateProcess function (ntddk.h)」。结束的是自己时不返回。
+///
+/// 句柄是 NULL 时文档只说可以不给。真 Windows 上（NtTerminateProcess/null_*）：第一次结束别的线程，自己接着跑；
+/// 第二次连自己也结束，整个进程的退出码是**第一次**给的。
+pub fn terminate<H: Host>(
+    handles: &Handles<Object<H>>,
+    ending: &Ending,
+    this: &impl ThisProcess,
+    process: Handle,
+    code: u32,
+) -> Status {
+    match process {
+        0 => {
+            // 先记下再动手，不拿着锁：别的线程可能正好也走到这里
+            let first = {
+                let mut ended = ending.others_ended_with.lock().unwrap_or_else(PoisonError::into_inner);
+                let first = *ended;
+                ended.get_or_insert(code);
+                first
+            };
+            match first {
+                Some(first) => this.exit(first),
+                None => this.end_other_threads(code),
+            }
+            Status::SUCCESS
+        }
+        CURRENT_PROCESS => this.exit(code),
+        CURRENT_THREAD => Status::OBJECT_TYPE_MISMATCH,
+        handle => match handles.get(handle) {
+            Err(status) => status,
+            // 先看权限，再看是不是已经结束（NtTerminateProcess/already_exited_no_access）
+            Ok(Opened { object: Object::Process(_), access }) if access & PROCESS_TERMINATE == 0 => {
+                Status::ACCESS_DENIED
+            }
+            Ok(Opened { object: Object::Process(p), .. }) if p.is_this_process() => this.exit(code),
+            Ok(Opened { object: Object::Process(p), .. }) => p.end(code).err().unwrap_or(Status::SUCCESS),
+            Ok(_) => Status::OBJECT_TYPE_MISMATCH,
+        },
+    }
+}
+
+/// 句柄是不是指着这个进程，`access` 里的权限有没有一个。
+///
+/// 动别的进程的内存还没做，返回 [`Status::NOT_IMPLEMENTED`]。
+pub fn check_is_this<H: Host>(handles: &Handles<Object<H>>, process: Handle, access: u32) -> Result<(), Status> {
+    match process {
+        CURRENT_PROCESS => Ok(()),
+        CURRENT_THREAD => Err(Status::OBJECT_TYPE_MISMATCH),
+        handle => match handles.get(handle)? {
+            Opened { object: Object::Process(_), access: has } if has & access == 0 => Err(Status::ACCESS_DENIED),
+            Opened { object: Object::Process(p), .. } if p.is_this_process() => Ok(()),
+            Opened { object: Object::Process(_), .. } => Err(Status::NOT_IMPLEMENTED),
+            _ => Err(Status::OBJECT_TYPE_MISMATCH),
+        },
+    }
+}
+
+/// Windows 的退出码有 32 位，Mac 的只有 8 位。截短以后不能把失败变成成功：低 8 位正好是 0 的（比如 0xC0001200）算 1。
+pub fn mac_exit_code(code: u32) -> u8 {
+    match code as u8 {
+        0 if code != 0 => 1,
+        low => low,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_failure_never_looks_like_success_on_the_mac() {
+        for (windows, mac) in [(0, 0), (3, 3), (0x1234, 0x34), (0xC000_0005, 5), (0x100, 1), (0xC000_1200, 1)] {
+            assert_eq!(super::mac_exit_code(windows), mac, "{windows:#x}");
+        }
+    }
+}

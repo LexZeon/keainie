@@ -1,0 +1,290 @@
+// SPDX-License-Identifier: LGPL-2.1-or-later
+//! 映像放在哪：真的映射进这个 Mac 进程。地方由 macOS 挑，同一个进程里别的线程要内存（别的测试、测试框架给测试开的线程的栈）
+//! 会把「刚放开的地方」拿走，所以单独一个测试文件，里面只有一个测试（[`images_are_placed_like_real_windows`]），几种情况按顺序做。
+
+use base_host::files::{self, MacFile};
+use base_host::pages::{MacPages, MacSource};
+use base_nt::handles::Handles;
+use base_nt::image::Images;
+use base_nt::section::{self, Create, Section};
+use base_nt::space::{MapView, Space};
+use base_nt::{process, Host, Object, Status};
+use std::sync::Arc;
+use std::time::Instant;
+
+struct TestHost;
+impl Host for TestHost {
+    type File = MacFile;
+    type Process = NoOther;
+    type Pages = MacPages;
+}
+enum NoOther {}
+impl process::Process for NoOther {
+    fn is_this_process(&self) -> bool {
+        match *self {}
+    }
+    fn end(&self, _: u32) -> Result<(), Status> {
+        match *self {}
+    }
+}
+
+/// 这个文件里唯一的测试（量时间的除外）。
+#[test]
+fn images_are_placed_like_real_windows() {
+    a_movable_image_is_not_placed_at_its_own_address();
+    #[cfg(target_arch = "x86_64")]
+    a_movable_32_bit_image_is_not_placed_at_its_own_low_address();
+    #[cfg(target_arch = "aarch64")]
+    a_32_bit_image_that_cannot_go_low_keeps_its_own_address();
+}
+
+/// 打开一个映像文件，建好 section。
+fn image_section(images: &Images<MacSource>, path: &std::path::Path) -> Arc<Section<MacSource>> {
+    let handles = Handles::<Object<TestHost>>::default();
+    let file = std::fs::File::open(path).unwrap();
+    let file = handles.insert(Object::File(Arc::new(files::wrap(file.into(), true).unwrap())), 0x0012_00a9);
+    let call = Create { access: section::SECTION_ALL_ACCESS, size: None, protect: 0x20, attributes: 0x100_0000, file };
+    section::find(&handles, section::create(&handles, images, call).unwrap(), 0).unwrap()
+}
+
+/// 一个 32 位的小 dll，放在 `base`：一节代码，开头放着指向自己的地址，有一项重定位改它。照文档「PE Format」拼。
+fn small_32_bit_dll(base: u32) -> Vec<u8> {
+    let mut pe = vec![0u8; 0x600];
+    let mut put = |at: usize, value: &[u8]| pe[at..at + value.len()].copy_from_slice(value);
+    put(0, b"MZ");
+    put(0x3c, &0x80u32.to_le_bytes());
+    put(0x80, b"PE\0\0");
+    let (coff, opt) = (0x84, 0x98);
+    put(coff, &0x14cu16.to_le_bytes()); // i386
+    put(coff + 2, &2u16.to_le_bytes());
+    put(coff + 16, &0xe0u16.to_le_bytes());
+    put(coff + 18, &0x2102u16.to_le_bytes()); // 可执行、32 位、dll
+    put(opt, &0x10bu16.to_le_bytes());
+    put(opt + 28, &base.to_le_bytes());
+    for (at, value) in [(32, 0x1000u32), (36, 0x200), (56, 0x3000), (60, 0x200), (92, 16)] {
+        put(opt + at, &value.to_le_bytes());
+    }
+    put(opt + 68, &3u16.to_le_bytes());
+    put(opt + 70, &0x40u16.to_le_bytes()); // DYNAMICBASE
+    put(opt + 96 + 5 * 8, &[0x00, 0x20, 0, 0, 12, 0, 0, 0]); // 重定位表在 0x2000，12 个字节
+    let table = opt + 0xe0;
+    for (i, (rva, file, flags)) in
+        [(0x1000u32, 0x200u32, 0x6000_0020u32), (0x2000, 0x400, 0x4200_0040)].iter().enumerate()
+    {
+        let at = table + i * 40;
+        put(at, b".s");
+        for (field, value) in [(8, 0x10u32), (12, *rva), (16, 0x200), (20, *file), (36, *flags)] {
+            put(at + field, &value.to_le_bytes());
+        }
+    }
+    put(0x200, &(base + 0x1000).to_le_bytes());
+    put(0x400, &[0x00, 0x10, 0, 0, 12, 0, 0, 0, 0x00, 0x30, 0x00, 0x00]);
+    pe
+}
+
+/// 一个 64 位的小 dll，放在 `base`：一节代码，开头放着指向自己的地址，有一项重定位（DIR64）改它，带 DYNAMICBASE，能挪。照文档「PE Format」拼。
+fn small_64_bit_dll(base: u64) -> Vec<u8> {
+    let mut pe = vec![0u8; 0x600];
+    let mut put = |at: usize, value: &[u8]| pe[at..at + value.len()].copy_from_slice(value);
+    put(0, b"MZ");
+    put(0x3c, &0x80u32.to_le_bytes());
+    put(0x80, b"PE\0\0");
+    let (coff, opt) = (0x84, 0x98);
+    put(coff, &0x8664u16.to_le_bytes()); // AMD64
+    put(coff + 2, &2u16.to_le_bytes());
+    put(coff + 16, &0xf0u16.to_le_bytes());
+    put(coff + 18, &0x2022u16.to_le_bytes()); // 可执行、能用大地址、dll
+    put(opt, &0x20bu16.to_le_bytes());
+    put(opt + 24, &base.to_le_bytes());
+    for (at, value) in [(32, 0x1000u32), (36, 0x200), (56, 0x3000), (60, 0x200), (108, 16)] {
+        put(opt + at, &value.to_le_bytes());
+    }
+    put(opt + 68, &3u16.to_le_bytes());
+    put(opt + 70, &0x40u16.to_le_bytes()); // DYNAMICBASE
+    put(opt + 112 + 5 * 8, &[0x00, 0x20, 0, 0, 12, 0, 0, 0]); // 重定位表在 0x2000，12 个字节
+    let table = opt + 0xf0;
+    for (i, (rva, file, flags)) in
+        [(0x1000u32, 0x200u32, 0x6000_0020u32), (0x2000, 0x400, 0x4200_0040)].iter().enumerate()
+    {
+        let at = table + i * 40;
+        put(at, b".s");
+        for (field, value) in [(8, 0x10u32), (12, *rva), (16, 0x200), (20, *file), (36, *flags)] {
+            put(at + field, &value.to_le_bytes());
+        }
+    }
+    put(0x200, &(base + 0x1000).to_le_bytes());
+    put(0x400, &[0x00, 0x10, 0, 0, 12, 0, 0, 0, 0x00, 0xa0, 0x00, 0x00]);
+    pe
+}
+
+/// 能挪的映像第一次放，不放在文件里写的地址上，那里空着也不放：真 Windows 随机放
+/// （NtMapViewOfSection/image_dynamicbase_base_is_free，ADR 0161）。挑完那里放开，别人还能用。
+/// 两条路都要躲：映射时由系统挑（`map_view`），还没映射就先问放在哪（`home_of`，NtQuerySection 这样问）。
+fn a_movable_image_is_not_placed_at_its_own_address() {
+    use base_nt::space::{MEM_RELEASE, MEM_RESERVE, PAGE_NOACCESS};
+    // 第一遍热身：x86_64 的测试经 Rosetta 跑，第一次执行到的代码 Rosetta 现翻译，翻好的放在它向 macOS 要的内存里，
+    // 常常正好是刚放开的那块。第二遍代码都翻好了，才查「那里放开了」
+    for (round, ask_first) in [(0, false), (0, true), (1, false), (1, true)] {
+        let (space, images) = (Space::new(MacPages::without_low()), Images::default());
+        // 占一块再还回去：探针（free_place）就是这样挑的，Mac 下次挑地方多半还挑这里
+        let free = space.allocate(0, 0, 0x10_0000, MEM_RESERVE, PAGE_NOACCESS).unwrap().start;
+        space.free(free, 0, MEM_RELEASE).unwrap();
+        let path = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
+            .join(format!("movable-{}-{ask_first}.dll", std::process::id()));
+        std::fs::write(&path, small_64_bit_dll(free)).unwrap();
+        let section = image_section(&images, &path);
+        std::fs::remove_file(&path).unwrap();
+        let home = if ask_first {
+            space.home_of(section.image().unwrap()).unwrap()
+        } else {
+            let call =
+                MapView { base: 0, zero_bits: 0, commit_size: 0, offset: 0, size: 0, top_down: false, protect: 2 };
+            let (range, status) = space.map_view(&section, call).unwrap();
+            // 随机放到的地方就算它自己的，真 Windows 也说成功（map=00000000）
+            assert_eq!(status, Status::SUCCESS);
+            range.start
+        };
+        assert_ne!(home, free, "ask_first={ask_first}");
+        if round == 1 {
+            let again = space.allocate(free, 0, 0x1_0000, MEM_RESERVE, PAGE_NOACCESS);
+            assert_eq!(again.map(|r| r.start), Ok(free), "躲开的地方要放开");
+        }
+    }
+}
+
+/// 32 位能挪的映像只能放在自己那段低地址里，那里看表挑：也要躲开文件里写的地址，挑完从表里去掉（ADR 0161）。
+#[cfg(target_arch = "x86_64")]
+fn a_movable_32_bit_image_is_not_placed_at_its_own_low_address() {
+    use base_nt::space::{MEM_RELEASE, MEM_RESERVE, PAGE_NOACCESS};
+    for ask_first in [false, true] {
+        let (space, images) = (Space::new(MacPages::new().unwrap()), Images::default());
+        // 低地址里最下面空着的一处（zero_bits 1：2 GB 以下）：看表挑的话，下一次就挑这里
+        let free = space.allocate(0, 1, 0x10_0000, MEM_RESERVE, PAGE_NOACCESS).unwrap().start;
+        space.free(free, 0, MEM_RELEASE).unwrap();
+        let path = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
+            .join(format!("movable32-{}-{ask_first}.dll", std::process::id()));
+        std::fs::write(&path, small_32_bit_dll(u32::try_from(free).unwrap())).unwrap();
+        let section = image_section(&images, &path);
+        std::fs::remove_file(&path).unwrap();
+        let home = if ask_first {
+            space.home_of(section.image().unwrap()).unwrap()
+        } else {
+            let call =
+                MapView { base: 0, zero_bits: 0, commit_size: 0, offset: 0, size: 0, top_down: false, protect: 2 };
+            let (range, status) = space.map_view(&section, call).unwrap();
+            assert_eq!(status, Status(0x4000_000E), "给别的处理器的");
+            range.start
+        };
+        assert!(home != free && home < u64::from(u32::MAX), "{home:#x} ask_first={ask_first}");
+        let again = space.allocate(free, 0, 0x1_0000, MEM_RESERVE, PAGE_NOACCESS);
+        assert_eq!(again.map(|r| r.start), Ok(free), "躲开的地方要放开");
+    }
+}
+
+/// 32 位的映像只能放在 4 GB 以内。放不进去（这里没有低地址）也照样映射，但不能说挪过了：内容和地址都还是文件里的。
+/// 只在 arm64 上跑：只有 arm64 的进程真的没有低地址。x86_64 的测试程序链接时把低处留了出来，系统随手就挑到低地址（0xc0000），
+/// 「没有低地址」造不出来；真正的底座在 x86_64 上先把低处整块占给 Windows（ADR 0132），32 位映像放进低处、改重定位由题目那边测
+/// （Rosetta 恢复后第一次在 x86_64 上跑才发现，2026-12-12）。
+#[cfg(target_arch = "aarch64")]
+fn a_32_bit_image_that_cannot_go_low_keeps_its_own_address() {
+    use base_host::memory::ProgramMemory;
+    use base_nt::Memory;
+    let path = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("small32-{}.dll", std::process::id()));
+    std::fs::write(&path, small_32_bit_dll(0x1000_0000)).unwrap();
+    // 只读不写，不用接管第一次写（接管是全局的，别的测试正用着）
+    let (space, images) = (Space::new(MacPages::without_low()), Images::default());
+    let section = image_section(&images, &path);
+    std::fs::remove_file(&path).unwrap();
+    let call = MapView { base: 0, zero_bits: 0, commit_size: 0, offset: 0, size: 0, top_down: false, protect: 2 };
+    let (range, status) = space.map_view(&section, call).unwrap();
+    assert!(range.start > u32::MAX.into());
+    assert_eq!(status, Status(0x4000_000E), "给别的处理器的");
+    let image = section.image().unwrap();
+    assert_eq!(space.home_of(image), Ok(0x1000_0000));
+    let memory = ProgramMemory::new();
+    assert_eq!(memory.read_i64(range.start + 0x1000).map(|v| v as u32), Some(0x1000_1000), "重定位没改");
+    assert_eq!(memory.read_i64(range.start + 0x98 + 28).map(|v| v as u32), Some(0x1000_0000), "ImageBase 没改");
+}
+
+/// 映射一个程序启动时常用的一组 dll 要多久，和直接映射文件比（Wine 对页对齐的 dll 就是这样做的）。
+/// `KEAINIE_IMAGES` 指着放 dll 的文件夹，比如 k7 的 lib/wine/x86_64-windows。
+#[test]
+#[ignore = "量时间用：KEAINIE_IMAGES=… cargo test --release … -- --ignored --nocapture how_long_images"]
+fn how_long_images_take() {
+    let Some(dir) = std::env::var_os("KEAINIE_IMAGES") else { return eprintln!("没给 KEAINIE_IMAGES") };
+    let names = [
+        "ntdll",
+        "kernelbase",
+        "kernel32",
+        "msvcrt",
+        "ucrtbase",
+        "user32",
+        "gdi32",
+        "win32u",
+        "advapi32",
+        "sechost",
+        "rpcrt4",
+        "comctl32",
+        "shell32",
+        "shlwapi",
+        "ole32",
+        "combase",
+        "imm32",
+        "uxtheme",
+        "version",
+        "comdlg32",
+    ];
+    let paths: Vec<_> = names.iter().map(|n| std::path::Path::new(&dir).join(format!("{n}.dll"))).collect();
+    let bytes: u64 = paths.iter().map(|p| std::fs::metadata(p).unwrap().len()).sum();
+    let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) } as usize;
+    // 每一页读一个字节：程序真用到的介于「什么都不碰」和这个之间
+    let touch = |at: u64, size: u64| {
+        (0..size).step_by(page).map(|o| unsafe { ((at + o) as *const u8).read_volatile() } as u64).sum::<u64>()
+    };
+    let call = MapView { base: 0, zero_bits: 0, commit_size: 0, offset: 0, size: 0, top_down: false, protect: 2 };
+    for round in 0..3 {
+        let space = Space::new(MacPages::without_low());
+        let (images, start) = (Images::default(), Instant::now());
+        let sections: Vec<_> = paths.iter().map(|p| image_section(&images, p)).collect();
+        let made = start.elapsed();
+        let views: Vec<_> = sections.iter().map(|s| space.map_view(s, call).unwrap().0).collect();
+        let mapped = start.elapsed();
+        let sum: u64 = views.iter().map(|v| touch(v.start, v.end - v.start)).sum();
+        let ours = (made, mapped, start.elapsed());
+        let again = Instant::now();
+        let more: Vec<_> = paths.iter().map(|p| image_section(&images, p)).collect();
+        let reused = again.elapsed();
+        drop((more, views));
+
+        let start = Instant::now();
+        let files: Vec<_> = paths
+            .iter()
+            .map(|p| unsafe {
+                use std::os::fd::AsRawFd;
+                let file = std::fs::File::open(p).unwrap();
+                let size = file.metadata().unwrap().len() as usize;
+                let at =
+                    libc::mmap(std::ptr::null_mut(), size, libc::PROT_READ, libc::MAP_PRIVATE, file.as_raw_fd(), 0);
+                assert_ne!(at, libc::MAP_FAILED);
+                (at as u64, size as u64)
+            })
+            .collect();
+        let mapped_files = start.elapsed();
+        let sum2: u64 = files.iter().map(|(at, size)| touch(*at, *size)).sum();
+        let theirs = (mapped_files, start.elapsed());
+        for (at, size) in files {
+            unsafe { libc::munmap(at as *mut _, size as usize) };
+        }
+        println!(
+            "第 {round} 轮，{} 个 dll 共 {} MB：底座 建 {:.2} 毫秒、映射完 {:.2}、每页碰一下 {:.2}；同一组再建一次 {:.3}；直接映射文件 {:.2}、每页碰一下 {:.2}（{sum} {sum2}）",
+            names.len(),
+            bytes >> 20,
+            ours.0.as_secs_f64() * 1e3,
+            ours.1.as_secs_f64() * 1e3,
+            ours.2.as_secs_f64() * 1e3,
+            reused.as_secs_f64() * 1e3,
+            theirs.0.as_secs_f64() * 1e3,
+            theirs.1.as_secs_f64() * 1e3,
+        );
+    }
+}

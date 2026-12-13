@@ -3,8 +3,14 @@
 //! 进程里没有 Wine 的 unix 侧代码，也没有 wineserver。由 scripts/check-base.sh 核对 sha256 后用 KEAINIE_BASE_NTDLL 传进来。
 #![cfg(target_arch = "x86_64")]
 
-use base_host::Module;
+use base_host::calls::Arguments;
+use base_host::{Module, Process, Thread};
 use std::ffi::c_void;
+
+/// 这里的 Windows 代码都不做系统调用
+fn no_calls(number: u32, _: Arguments) -> u32 {
+    panic!("没想到有系统调用 {number:#x}")
+}
 
 unsafe extern "win64" fn descending(a: *const c_void, b: *const c_void) -> i32 {
     let (a, b) = unsafe { (*a.cast::<i32>(), *b.cast::<i32>()) };
@@ -38,4 +44,42 @@ fn plain_ntdll_functions_run() {
         qsort(numbers.as_mut_ptr().cast(), numbers.len(), 4, descending);
         assert!(numbers == want);
     }
+}
+
+/// 出错代码（LastError）存在线程数据块里：每条线程各有一份，存进去的读得回来。
+#[test]
+#[ignore = "要本机装了钉死的运行时，scripts/check-base.sh 会带上"]
+fn last_error_is_kept_per_thread() {
+    let file = std::fs::read(std::env::var_os("KEAINIE_BASE_NTDLL").expect("KEAINIE_BASE_NTDLL")).unwrap();
+    let module = Module::map(&file).unwrap();
+    let find = |name: &str| module.export(name).unwrap().unwrap_or_else(|| panic!("没有导出 {name}"));
+    // 公开文档：SetLastError、GetLastError；RtlGetCurrentPeb 返回 PEB 的地址
+    type Set = unsafe extern "win64" fn(u32);
+    type Get = unsafe extern "win64" fn() -> u32;
+    type Peb = unsafe extern "win64" fn() -> *const u8;
+    let (set, get, peb) = unsafe {
+        (
+            std::mem::transmute::<*const c_void, Set>(find("RtlSetLastWin32Error")),
+            std::mem::transmute::<*const c_void, Get>(find("RtlGetLastWin32Error")),
+            std::mem::transmute::<*const c_void, Peb>(find("RtlGetCurrentPeb")),
+        )
+    };
+    let process = Process::new(no_calls).unwrap();
+    let barrier = std::sync::Barrier::new(4);
+    std::thread::scope(|s| {
+        for n in 1..=4u32 {
+            let (process, barrier) = (&process, &barrier);
+            s.spawn(move || {
+                let thread = Thread::new(process).unwrap();
+                assert_eq!(thread.windows(|| unsafe { get() }), 0);
+                for round in 0..1000 {
+                    thread.windows(|| unsafe { set(n * 10_000 + round) });
+                    if round % 100 == 0 {
+                        barrier.wait(); // 四条线程都写完了再读
+                    }
+                    assert_eq!(thread.windows(|| unsafe { (get(), peb()) }), (n * 10_000 + round, process.peb()));
+                }
+            });
+        }
+    });
 }

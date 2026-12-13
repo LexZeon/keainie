@@ -1,0 +1,666 @@
+// SPDX-License-Identifier: LGPL-2.1-or-later
+//! 按编号把系统调用分给 `base-nt` 里的规则：取参数、写回结果。和处理器无关。
+
+use crate::memory::{self, ProgramMemory};
+use base_nt::file::{self, Write};
+use base_nt::handles::{Handle, Handles};
+use base_nt::image::{self, Images};
+use base_nt::info::{self, Machine, ProcessFacts};
+use base_nt::names::{Kind, Name, Names};
+use base_nt::numbers::{DISPATCHER_POINTER, SYSTEM_CALL_FLAG};
+use base_nt::process::{
+    self, Ending, ThisProcess, PROCESS_QUERY_INFORMATION, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_VM_OPERATION,
+};
+use base_nt::section::{self, Rights, SECTION_QUERY};
+use base_nt::space::{
+    self, Information, MapView, Space, MEM_COMMIT, PAGE, PAGE_EXECUTE_READ, PAGE_EXECUTE_WRITECOPY, PAGE_READONLY,
+    PAGE_READWRITE,
+};
+use base_nt::{Host, Memory, Object, Status};
+use std::collections::BTreeMap;
+use std::ops::Range;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::Arc;
+
+/// 一次系统调用的参数：每个占 8 个字节，连成一排。比 8 个字节短的，高位可能是没清掉的旧东西，不能看。
+#[derive(Debug, Clone, Copy)]
+pub struct Arguments(*const u64);
+
+impl Arguments {
+    /// # Safety
+    /// 调用结束以前，`first` 起要有这个调用的全部参数。
+    pub unsafe fn new(first: *const u64) -> Arguments {
+        Arguments(first)
+    }
+    /// 第几个，从 0 数。
+    pub fn get(&self, which: usize) -> u64 {
+        // 安全：见 new
+        unsafe { self.0.add(which).read() }
+    }
+    fn handle(&self, which: usize) -> Handle {
+        self.get(which) as Handle
+    }
+}
+
+/// 一个 Windows 进程的系统调用要用到的全部状态。
+pub struct Calls<H: Host, P> {
+    pub handles: Handles<Object<H>>,
+    /// 有名字的对象（ADR 0147）
+    pub names: Names<H>,
+    pub space: Space<H::Pages>,
+    images: Images<<H::Pages as space::Pages>::Source>,
+    pub this: P,
+    ending: Ending,
+    memory: ProgramMemory,
+    /// 这台机器，程序查得到（ADR 0149）
+    pub machine: Machine,
+    /// 这个进程的令牌（ADR 0154）
+    pub token: Arc<base_nt::token::Token>,
+    /// 盘符对到 Mac 的哪个文件夹（ADR 0157）
+    pub drives: crate::files::Drives,
+    /// PEB 放在哪，放好以后由启动程序告诉这里（[`Calls::set_peb`]）
+    peb: AtomicU64,
+}
+
+type Handler<H, P> = fn(&Calls<H, P>, &Arguments) -> Status;
+
+/// 底座自己放 exe、dll（ADR 0139）。
+impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
+    /// 和程序调用 `NtCreateSection(SEC_IMAGE)`、`NtMapViewOfSection` 走同一条路：程序查得到、能改，查到的和真 Windows 一样。
+    /// 返回放在哪和映射的结果：40000003 是放不回自己的地址、没改重定位，4000000E 是给别的处理器的。
+    pub fn map_image(&self, file: std::fs::File) -> Result<(Range<u64>, Status), Status> {
+        const SEC_IMAGE: u32 = 0x100_0000;
+        // 文档「File Access Rights Constants」：FILE_GENERIC_READ 加 FILE_EXECUTE，和打开要执行的文件时一样
+        const READ_AND_EXECUTE: u32 = 0x0012_00a9;
+        let file = crate::files::wrap(file.into(), true).map_err(|_| Status::INVALID_PARAMETER)?;
+        let file = self.handles.insert(Object::File(Arc::new(file)), READ_AND_EXECUTE);
+        let protect = PAGE_EXECUTE_READ;
+        let call =
+            section::Create { access: section::SECTION_ALL_ACCESS, size: None, protect, attributes: SEC_IMAGE, file };
+        let created = section::create(&self.handles, &self.images, call);
+        self.handles.close(file);
+        let handle = created?;
+        let call = MapView {
+            base: 0,
+            zero_bits: 0,
+            commit_size: 0,
+            offset: 0,
+            size: 0,
+            top_down: false,
+            protect: PAGE_EXECUTE_WRITECOPY,
+        };
+        let mapped = section::find(&self.handles, handle, 0).and_then(|section| self.space.map_view(&section, call));
+        // 视图自己拿着 section，句柄不用留
+        self.handles.close(handle);
+        mapped
+    }
+}
+
+impl<H: Host, P: ThisProcess> Calls<H, P> {
+    /// 底座替程序往映像里写，比如接导入的函数（ADR 0139）。能写的页就像程序自己写了一样（写时复制的页复制出来，变成能读能写，
+    /// image_written）；不能写的页照 Windows 加载程序的做法，先改成能写，写完改回原来的保护。一页一页来，每页的保护可能不一样。
+    pub fn patch(&self, at: u64, bytes: &[u8]) -> Result<(), Status> {
+        let end = at.checked_add(bytes.len() as u64).ok_or(Status::ACCESS_VIOLATION)?;
+        let mut page = at & !(PAGE - 1);
+        while page < end {
+            let info = self.space.query(page)?;
+            if info.state != MEM_COMMIT {
+                return Err(Status::ACCESS_VIOLATION);
+            }
+            let writable = matches!(info.protect & 0xff, 0x04 | 0x08 | 0x40 | 0x80);
+            let old = if writable { None } else { Some(self.space.protect(page, PAGE, PAGE_READWRITE)?.1) };
+            let written = match self.space.fault(page, true) {
+                space::Fault::Wrong => Err(Status::ACCESS_VIOLATION),
+                // 保护已经去掉了；真 Windows 的加载程序这时会收到异常，底座不往下写
+                space::Fault::Guard => Err(Status::GUARD_PAGE_VIOLATION),
+                space::Fault::Fixed | space::Fault::Writable => {
+                    let (from, to) = (page.max(at), (page + PAGE).min(end));
+                    let part = &bytes[(from - at) as usize..(to - at) as usize];
+                    // 安全：表里说这一页现在能写，刚才也让 Mac 那边真的能写了
+                    unsafe { std::ptr::copy_nonoverlapping(part.as_ptr(), from as *mut u8, part.len()) };
+                    Ok(())
+                }
+            };
+            if let Some(old) = old {
+                self.space.protect(page, PAGE, old)?;
+            }
+            written?;
+            page += PAGE;
+        }
+        Ok(())
+    }
+}
+
+/// 一个编号对应的调用
+struct Entry<H: Host, P> {
+    name: String,
+    handler: Option<Handler<H, P>>,
+    told: AtomicBool,
+}
+
+impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
+    pub fn new(this: P, pages: H::Pages) -> Calls<H, P> {
+        let space = Space::new(pages);
+        // 底座放在固定位置的两页：共享数据页，和写着入口地址的那一页
+        for at in [SYSTEM_CALL_FLAG, DISPATCHER_POINTER].map(|at| at & !(PAGE - 1)) {
+            space.adopt(at..at + PAGE, PAGE_READONLY);
+        }
+        Calls {
+            handles: Handles::default(),
+            names: Names::default(),
+            space,
+            images: Images::default(),
+            this,
+            ending: Ending::default(),
+            memory: ProgramMemory::new(),
+            machine: machine(),
+            token: Arc::new(base_nt::token::Token::this_process()),
+            drives: crate::files::Drives::default(),
+            peb: AtomicU64::new(0),
+        }
+    }
+
+    /// 以后程序碰了不许碰的内存，先问这个进程的内存表。一个 Mac 进程里只有一个 Windows 进程，所以是全局的。
+    pub fn watch_faults(self: &Arc<Self>)
+    where
+        H: 'static,
+        P: Send + Sync + 'static,
+        Self: Send + Sync,
+    {
+        let calls = Arc::downgrade(self);
+        memory::help_with(Box::new(move |at, write| {
+            calls.upgrade().map_or(space::Fault::Wrong, |calls| calls.space.fault(at, write))
+        }));
+    }
+
+    /// 按名字找；还没写的是 None。
+    pub fn named(name: &str) -> Option<Handler<H, P>> {
+        Some(match name {
+            "NtAllocateVirtualMemory" => Self::allocate_memory,
+            "NtClose" => Self::close,
+            "NtCreateSection" => Self::create_section,
+            "NtFreeVirtualMemory" => Self::free_memory,
+            "NtMapViewOfSection" => Self::map_view,
+            "NtOpenDirectoryObject" => Self::open_directory,
+            "NtOpenSection" => Self::open_section,
+            "NtProtectVirtualMemory" => Self::protect_memory,
+            "NtQueryInformationProcess" => Self::query_process,
+            "NtQueryInformationThread" => Self::query_thread,
+            "NtQueryInformationToken" => Self::query_token,
+            "NtQueryVolumeInformationFile" => Self::query_volume,
+            "NtQueryAttributesFile" => Self::query_attributes,
+            "NtOpenFile" => Self::open_file,
+            "NtQuerySection" => Self::query_section,
+            "NtQuerySystemInformation" => Self::query_system,
+            "NtQuerySystemTime" => Self::query_system_time,
+            "NtQueryVirtualMemory" => Self::query_memory,
+            "NtTerminateProcess" => Self::terminate_process,
+            "NtUnmapViewOfSection" => Self::unmap_view,
+            "NtWriteFile" => Self::write_file,
+            _ => return None,
+        })
+    }
+
+    /// 给 `Process::new` 的那个函数。`numbers` 从装进来的 ntdll.dll 里读。
+    ///
+    /// 还没写的（整个调用，或者其中一种用法）返回 STATUS_NOT_IMPLEMENTED，每种在终端里说一次，免得程序出了怪事却不知道为什么。
+    pub fn by_number(self: Arc<Self>, numbers: BTreeMap<u32, String>) -> impl Fn(u32, Arguments) -> u32 + Send + Sync
+    where
+        H: 'static,
+        P: Send + Sync + 'static,
+        Self: Send + Sync,
+    {
+        let highest = numbers.last_key_value().map_or(0, |(n, _)| *n as usize + 1);
+        let mut table: Vec<Option<Entry<H, P>>> = Vec::new();
+        table.resize_with(highest, || None);
+        for (number, name) in numbers {
+            let handler = Self::named(&name);
+            table[number as usize] = Some(Entry { name, handler, told: AtomicBool::new(false) });
+        }
+        move |number, arguments| {
+            let Some(Some(Entry { name, handler, told })) = table.get(number as usize) else {
+                return Status::NOT_IMPLEMENTED.0;
+            };
+            let status = handler.map_or(Status::NOT_IMPLEMENTED, |handler| handler(&self, &arguments));
+            if status == Status::NOT_IMPLEMENTED && !told.swap(true, Ordering::Relaxed) {
+                let what = if handler.is_some() { "这个系统调用的这种用法" } else { "这个系统调用" };
+                eprintln!("底座还没做{what}：{name}（{number:#x}）");
+            }
+            status.0
+        }
+    }
+
+    fn close(&self, a: &Arguments) -> Status {
+        self.handles.close(a.handle(0))
+    }
+
+    /// 文档「ZwAllocateVirtualMemory」的 6 个参数：进程、地址放在哪、上限、大小放在哪、做什么、保护。
+    fn allocate_memory(&self, a: &Arguments) -> Status {
+        let what = |base, size| self.space.allocate(base, a.get(2), size, a.get(4) as u32, a.get(5) as u32);
+        self.change_memory(a, 1, 3, what).err().unwrap_or(Status::SUCCESS)
+    }
+
+    /// 文档「ZwFreeVirtualMemory」的 4 个参数：进程、地址放在哪、大小放在哪、做什么。
+    fn free_memory(&self, a: &Arguments) -> Status {
+        let what = |base, size| self.space.free(base, size, a.get(3) as u32);
+        self.change_memory(a, 1, 2, what).err().unwrap_or(Status::SUCCESS)
+    }
+
+    /// 5 个参数：进程、地址放在哪、大小放在哪、新的保护、旧的保护放在哪。
+    fn protect_memory(&self, a: &Arguments) -> Status {
+        // 先看旧的保护有没有地方放：没有就什么都不改（NtQueryVirtualMemory/after_null_old）
+        if !self.memory.can_write(a.get(4), 4) {
+            return Status::ACCESS_VIOLATION;
+        }
+        let what = |base, size| {
+            let (range, old) = self.space.protect(base, size, a.get(3) as u32)?;
+            self.memory.write(a.get(4), &old.to_ne_bytes());
+            Ok(range)
+        };
+        self.change_memory(a, 1, 2, what).err().unwrap_or(Status::SUCCESS)
+    }
+
+    /// 取出地址和大小，做完把实际的范围写回去。没做成就不写（NtAllocateVirtualMemory/reserve_taken）。
+    fn change_memory(
+        &self,
+        a: &Arguments,
+        base_at: usize,
+        size_at: usize,
+        what: impl FnOnce(u64, u64) -> Result<Range<u64>, Status>,
+    ) -> Result<(), Status> {
+        let [base_at, size_at] = [a.get(base_at), a.get(size_at)];
+        let read = |at| self.memory.read_i64(at).filter(|_| self.memory.can_write(at, 8)).map(|v| v as u64);
+        let (Some(base), Some(size)) = (read(base_at), read(size_at)) else { return Err(Status::ACCESS_VIOLATION) };
+        process::check_is_this(&self.handles, a.handle(0), PROCESS_VM_OPERATION)?;
+        let range = what(base, size)?;
+        self.memory.write(base_at, &range.start.to_ne_bytes());
+        self.memory.write(size_at, &(range.end - range.start).to_ne_bytes());
+        Ok(())
+    }
+
+    /// 文档「ZwQueryVirtualMemory」的 6 个参数：进程、地址、问什么、答案放在哪、多大、写了多少放在哪（可以不要）。
+    fn query_memory(&self, a: &Arguments) -> Status {
+        const MEMORY_BASIC_INFORMATION: u32 = 0;
+        match a.get(2) as u32 {
+            MEMORY_BASIC_INFORMATION => {}
+            1..=0xff => return Status::NOT_IMPLEMENTED,
+            _ => return Status::INVALID_INFO_CLASS,
+        }
+        let answer = || {
+            if a.get(4) < Information::SIZE as u64 {
+                return Err(Status::INFO_LENGTH_MISMATCH);
+            }
+            if !self.memory.can_write(a.get(3), Information::SIZE)
+                || (a.get(5) != 0 && !self.memory.can_write(a.get(5), 8))
+            {
+                // 结果要写进保护页：保护去掉，返回 STATUS_GUARD_PAGE_VIOLATION（guard_touch_by_query）
+                return Err(if self.memory.hit_guard() {
+                    Status::GUARD_PAGE_VIOLATION
+                } else {
+                    Status::ACCESS_VIOLATION
+                });
+            }
+            let access = PROCESS_QUERY_INFORMATION | PROCESS_QUERY_LIMITED_INFORMATION;
+            process::check_is_this(&self.handles, a.handle(0), access)?;
+            self.memory.write(a.get(3), &self.space.query(a.get(1))?.bytes());
+            if a.get(5) != 0 {
+                self.memory.write(a.get(5), &(Information::SIZE as u64).to_ne_bytes());
+            }
+            Ok(())
+        };
+        answer().err().unwrap_or(Status::SUCCESS)
+    }
+
+    /// 文档「NtCreateSection」的 7 个参数：句柄放在哪、要的权限、名字这些、大小放在哪、保护、种类、文件。
+    fn create_section(&self, a: &Arguments) -> Status {
+        let create = || {
+            // OBJECT_ATTRIBUTES 里的名字（ADR 0147）。安全描述符、能不能给子进程还没用到：还不能开子进程
+            let name = match a.get(2) {
+                0 => None,
+                at => Some(Name::read(&self.memory, at)?).filter(|name| name.text.is_some()),
+            };
+            let size = match a.get(3) {
+                0 => None,
+                at => Some(self.memory.read_i64(at).ok_or(Status::ACCESS_VIOLATION)?),
+            };
+            if !self.memory.can_write(a.get(0), 8) {
+                return Err(Status::ACCESS_VIOLATION);
+            }
+            let [access, protect, attributes] = [1, 4, 5].map(|which| a.get(which) as u32);
+            let call = section::Create { access, size, protect, attributes, file: a.handle(6) };
+            let (handle, status) = match name {
+                None => (section::create(&self.handles, &self.images, call)?, Status::SUCCESS),
+                Some(name) => {
+                    let section = section::build(&self.handles, &self.images, call)?;
+                    self.names.insert(
+                        &self.handles,
+                        &name,
+                        Object::Section(section),
+                        section::specific_access(access),
+                    )?
+                }
+            };
+            self.memory.write(a.get(0), &handle.to_ne_bytes());
+            Ok(status)
+        };
+        create().unwrap_or_else(|status| status)
+    }
+
+    /// 文档「ZwOpenDirectoryObject」「ZwOpenSection」的 3 个参数：句柄放在哪、要什么权限、OBJECT_ATTRIBUTES（ADR 0147）。
+    fn open_named(&self, a: &Arguments, kind: Kind, access: u32) -> Status {
+        let open = || {
+            let name = Name::read(&self.memory, a.get(2))?;
+            // 放句柄的地方不能写是 C0000005：没问过
+            if !self.memory.can_write(a.get(0), 8) {
+                return Err(Status::ACCESS_VIOLATION);
+            }
+            let handle = self.names.open(&self.handles, &name, kind, access)?;
+            self.memory.write(a.get(0), &handle.to_ne_bytes());
+            Ok(())
+        };
+        open().err().unwrap_or(Status::SUCCESS)
+    }
+    /// 目录的权限还没用到，照给的记着
+    fn open_directory(&self, a: &Arguments) -> Status {
+        self.open_named(a, Kind::Directory, a.get(1) as u32)
+    }
+    fn open_section(&self, a: &Arguments) -> Status {
+        self.open_named(a, Kind::Section, section::specific_access(a.get(1) as u32))
+    }
+
+    /// 把一个 section 放进 `\KnownDlls`，一直在（ADR 0147）。系统启动时放，装 dll 时按名字找。
+    /// 程序打开它能要查询和三种映射，别的不给（NtOpenSection/known_dll_query、/known_dll_write、/known_dll_all）
+    pub fn keep_known_dll(&self, name: &str, section: Handle) -> Result<(), Status> {
+        const ALLOWED: u32 = section::SECTION_QUERY
+            | section::SECTION_MAP_WRITE
+            | section::SECTION_MAP_READ
+            | section::SECTION_MAP_EXECUTE;
+        let object = self.handles.get(section)?.object;
+        self.names.keep(&format!("\\KnownDlls\\{name}"), object, ALLOWED)
+    }
+
+    /// 文档「ZwMapViewOfSection」的 10 个参数：section、进程、地址放在哪、上限、先提交多少、从哪里起放在哪（可以不要）、大小放在哪、
+    /// 给不给子进程、种类、保护。
+    fn map_view(&self, a: &Arguments) -> Status {
+        const MEM_TOP_DOWN: u32 = space::MEM_TOP_DOWN;
+        let [base_at, offset_at, size_at] = [2, 5, 6].map(|which| a.get(which));
+        let protect = a.get(9) as u32;
+        let map = || {
+            let read = |at| self.memory.read_i64(at).filter(|_| self.memory.can_write(at, 8)).map(|v| v as u64);
+            let (Some(base), Some(size)) = (read(base_at), read(size_at)) else { return Err(Status::ACCESS_VIOLATION) };
+            let offset = if offset_at == 0 { 0 } else { read(offset_at).ok_or(Status::ACCESS_VIOLATION)? };
+            // 1 是以后开的子进程也有（ViewShare），2 是没有（ViewUnmap）。还不能开子进程，所以都一样
+            if ![1, 2].contains(&(a.get(7) as u32)) {
+                return Err(Status::INVALID_PARAMETER);
+            }
+            let top_down = match a.get(8) as u32 {
+                0 => false,
+                MEM_TOP_DOWN => true,
+                _ => return Err(Status::INVALID_PARAMETER),
+            };
+            process::check_is_this(&self.handles, a.handle(1), PROCESS_VM_OPERATION)?;
+            space::check_protect(protect)?;
+            let section = section::find(&self.handles, a.handle(0), Rights::handle_access(protect))?;
+            let [zero_bits, commit_size] = [a.get(3), a.get(4)];
+            let call = MapView { base, zero_bits, commit_size, offset, size, top_down, protect };
+            let (range, status) = self.space.map_view(&section, call)?;
+            self.memory.write(base_at, &range.start.to_ne_bytes());
+            self.memory.write(size_at, &(range.end - range.start).to_ne_bytes());
+            Ok(status)
+        };
+        map().unwrap_or_else(|status| status)
+    }
+
+    /// 文档「ZwUnmapViewOfSection」的 2 个参数：进程、地址。
+    fn unmap_view(&self, a: &Arguments) -> Status {
+        let checked = process::check_is_this(&self.handles, a.handle(0), PROCESS_VM_OPERATION);
+        checked.and_then(|()| self.space.unmap_view(a.get(1))).err().unwrap_or(Status::SUCCESS)
+    }
+
+    /// 5 个参数：section、问什么、答案放在哪、多大、写了多少放在哪（可以不要）。
+    fn query_section(&self, a: &Arguments) -> Status {
+        const SECTION_BASIC_INFORMATION: u32 = 0;
+        const SECTION_IMAGE_INFORMATION: u32 = 1;
+        let query = || {
+            let size = match a.get(1) as u32 {
+                SECTION_BASIC_INFORMATION => section::BASIC_INFORMATION_SIZE,
+                SECTION_IMAGE_INFORMATION => image::INFORMATION_SIZE,
+                _ => return Err(Status::INVALID_INFO_CLASS),
+            };
+            if a.get(3) < size as u64 {
+                return Err(Status::INFO_LENGTH_MISMATCH);
+            }
+            if !self.memory.can_write(a.get(2), size) || (a.get(4) != 0 && !self.memory.can_write(a.get(4), 8)) {
+                return Err(Status::ACCESS_VIOLATION);
+            }
+            let section = section::find(&self.handles, a.handle(0), SECTION_QUERY)?;
+            if size == section::BASIC_INFORMATION_SIZE {
+                self.memory.write(a.get(2), &section.basic_information());
+            } else {
+                let image = section.image().ok_or(Status::SECTION_NOT_IMAGE)?;
+                self.memory.write(a.get(2), &image.information(self.space.home_of(image)?));
+            }
+            if a.get(4) != 0 {
+                self.memory.write(a.get(4), &(size as u64).to_ne_bytes());
+            }
+            Ok(())
+        };
+        query().err().unwrap_or(Status::SUCCESS)
+    }
+
+    /// PEB 放好了：程序查这个进程时看得到（NtQueryInformationProcess/basic_fields）。
+    pub fn set_peb(&self, peb: u64) {
+        self.peb.store(peb, Ordering::Relaxed);
+    }
+
+    /// 这个进程的 PEB 和进程号。进程号就用 Mac 的：在活动监视器里找得到（真 Windows 是不是都是 4 的倍数，没问过）
+    pub fn this_process(&self) -> ProcessFacts {
+        ProcessFacts { peb: self.peb.load(Ordering::Relaxed), id: std::process::id() }
+    }
+
+    /// 写查到的东西，和实际多大。长度不对、写不了的照真 Windows（q_info.h）
+    fn give(&self, buffer: u64, length: u64, need_at: u64, answer: &info::Answer) -> Result<(), Status> {
+        let need = (answer.size as u32).to_le_bytes();
+        if length != answer.size as u64 {
+            if answer.need_when_wrong && need_at != 0 && !self.memory.write(need_at, &need) {
+                return Err(Status::ACCESS_VIOLATION);
+            }
+            return Err(Status::INFO_LENGTH_MISMATCH);
+        }
+        if !self.memory.can_write(buffer, answer.size) || (need_at != 0 && !self.memory.can_write(need_at, 4)) {
+            return Err(Status::ACCESS_VIOLATION);
+        }
+        for &(at, value, width) in &answer.fields {
+            self.memory.write(buffer + at as u64, &value.to_le_bytes()[..width]);
+        }
+        if need_at != 0 {
+            self.memory.write(need_at, &need);
+        }
+        Ok(())
+    }
+
+    /// 文档「NtQueryInformationProcess」的 5 个参数：进程、查什么、放在哪、多大、实际要多大放在哪。
+    fn query_process(&self, a: &Arguments) -> Status {
+        let query = || {
+            if a.get(1) as u32 != info::PROCESS_BASIC_INFORMATION {
+                return Err(Status::INVALID_INFO_CLASS);
+            }
+            info::check_process(&self.handles, a.handle(0))?;
+            self.give(
+                a.get(2),
+                a.get(3) & 0xffff_ffff,
+                a.get(4),
+                &info::process_basic_information(self.this_process(), self.machine),
+            )
+        };
+        query().err().unwrap_or(Status::SUCCESS)
+    }
+
+    /// 文档「NtQuerySystemInformation」的 4 个参数：查什么、放在哪、多大、实际要多大放在哪。
+    fn query_system(&self, a: &Arguments) -> Status {
+        let query = || {
+            if a.get(0) as u32 != info::SYSTEM_BASIC_INFORMATION {
+                return Err(Status::INVALID_INFO_CLASS);
+            }
+            self.give(a.get(1), a.get(2) & 0xffff_ffff, a.get(3), &info::system_basic_information(self.machine))
+        };
+        query().err().unwrap_or(Status::SUCCESS)
+    }
+
+    /// 文档「NtQueryInformationThread」的 5 个参数：线程、查什么、放在哪、多大、实际要多大放在哪（ADR 0150）。
+    fn query_thread(&self, a: &Arguments) -> Status {
+        let length = a.get(3) & 0xffff_ffff;
+        let query = || {
+            let answer = base_nt::thread::query(&self.handles, a.handle(0), a.get(1) as u32, length)?;
+            self.give(a.get(2), length, a.get(4), &answer)
+        };
+        query().err().unwrap_or(Status::SUCCESS)
+    }
+
+    /// 长度不固定的答案（查令牌）：给的地方小了，写出实际要多大，C0000023（/user_no_buffer、/user_one_short）；
+    /// 够大就照写。实际要多大一定要有地方放，给空的是 C0000005（/null_need，64 位）。
+    fn give_at_least(&self, buffer: u64, length: u64, need_at: u64, answer: &info::Answer) -> Result<(), Status> {
+        let need = (answer.size as u32).to_le_bytes();
+        if length < answer.size as u64 {
+            return Err(if self.memory.write(need_at, &need) {
+                Status::BUFFER_TOO_SMALL
+            } else {
+                Status::ACCESS_VIOLATION
+            });
+        }
+        if !self.memory.can_write(buffer, answer.size) || !self.memory.can_write(need_at, 4) {
+            return Err(Status::ACCESS_VIOLATION);
+        }
+        for &(at, value, width) in &answer.fields {
+            self.memory.write(buffer + at as u64, &value.to_le_bytes()[..width]);
+        }
+        self.memory.write(need_at, &need);
+        Ok(())
+    }
+
+    /// 文档「NtQueryInformationToken」的 5 个参数：令牌、查什么、放在哪、多大、实际要多大放在哪。
+    fn query_token(&self, a: &Arguments) -> Status {
+        let query = || {
+            let answer = base_nt::token::query(&self.handles, &self.token, a.handle(0), a.get(1) as u32, a.get(2))?;
+            self.give_at_least(a.get(2), a.get(3) & 0xffff_ffff, a.get(4), &answer)
+        };
+        query().err().unwrap_or(Status::SUCCESS)
+    }
+
+    /// 文档「NtQueryVolumeInformationFile」的 5 个参数：文件、IO_STATUS_BLOCK、放在哪、多大、查什么。
+    /// 放答案的地方和 IO_STATUS_BLOCK 都要能写（/null_buffer、/null_iosb），不成的时候两边都不动（/one_short）。
+    fn query_volume(&self, a: &Arguments) -> Status {
+        let (iosb, buffer) = (a.get(1), a.get(2));
+        let query = || {
+            let answer = file::query_volume(&self.handles, a.handle(0), a.get(4) as u32, a.get(3) & 0xffff_ffff)?;
+            // IO_STATUS_BLOCK 在 64 位程序里是两个 8 字节
+            if !self.memory.can_write(buffer, answer.size) || !self.memory.can_write(iosb, 16) {
+                return Err(Status::ACCESS_VIOLATION);
+            }
+            for &(at, value, width) in &answer.fields {
+                self.memory.write(buffer + at as u64, &value.to_le_bytes()[..width]);
+            }
+            let mut result = [0; 16];
+            result[8..].copy_from_slice(&(answer.size as u64).to_le_bytes());
+            self.memory.write(iosb, &result);
+            Ok(())
+        };
+        query().err().unwrap_or(Status::SUCCESS)
+    }
+
+    /// 文档「NtOpenFile」的 6 个参数：句柄放在哪、权限、OBJECT_ATTRIBUTES、IOSB、共享方式、选项（ADR 0158）。
+    /// 成功时 IOSB 是 {0, FILE_OPENED}（文档「NtCreateFile」，/file）；不成的时候句柄和 IOSB 都不动（64 位，/missing_leaves 这些）。
+    fn open_file(&self, a: &Arguments) -> Status {
+        const FILE_OPENED: u64 = 1;
+        let open = || {
+            // 句柄、IOSB 放不了：C0000005（/null_handle、/null_iosb）
+            if !self.memory.can_write(a.get(0), 8) || !self.memory.can_write(a.get(3), 16) {
+                return Err(Status::ACCESS_VIOLATION);
+            }
+            let how = file::open_options(a.get(1) as u32, a.get(4) as u32, a.get(5) as u32)?;
+            let file = match base_nt::dos::parse(&Name::read(&self.memory, a.get(2))?)? {
+                base_nt::dos::Target::Nul => crate::files::open_nul(how)?,
+                base_nt::dos::Target::File(path) => {
+                    crate::files::open_found(&crate::files::find(&self.drives, &path)?, how)?
+                }
+            };
+            let handle = self.handles.insert(Object::File(Arc::new(file)), how.access);
+            let mut result = [0; 16];
+            result[8..].copy_from_slice(&FILE_OPENED.to_ne_bytes());
+            self.memory.write(a.get(3), &result);
+            self.memory.write(a.get(0), &handle.to_ne_bytes());
+            Ok(())
+        };
+        open().err().unwrap_or(Status::SUCCESS)
+    }
+
+    /// 文档「NtQueryAttributesFile」的 2 个参数：OBJECT_ATTRIBUTES、放在哪（ADR 0157）。不成的时候答案一个字节都不动。
+    fn query_attributes(&self, a: &Arguments) -> Status {
+        let query = || {
+            let found = match base_nt::dos::parse(&Name::read(&self.memory, a.get(0))?)? {
+                // NUL 设备不答这个（/nul）
+                base_nt::dos::Target::Nul => return Err(Status::INVALID_INFO_CLASS),
+                base_nt::dos::Target::File(path) => crate::files::find(&self.drives, &path)?,
+            };
+            let answer = crate::files::basic_information(&found);
+            // 放在哪是空的：C0000005（/null_buffer）
+            if !self.memory.write(a.get(1), &answer) {
+                return Err(Status::ACCESS_VIOLATION);
+            }
+            Ok(())
+        };
+        query().err().unwrap_or(Status::SUCCESS)
+    }
+
+    /// 文档「NtQuerySystemTime」：1 个参数，放在哪。
+    fn query_system_time(&self, a: &Arguments) -> Status {
+        let now = info::system_time(std::time::SystemTime::now());
+        if self.memory.write(a.get(0), &now.to_le_bytes()) {
+            Status::SUCCESS
+        } else {
+            Status::ACCESS_VIOLATION
+        }
+    }
+
+    fn terminate_process(&self, a: &Arguments) -> Status {
+        process::terminate(&self.handles, &self.ending, &self.this, a.handle(0), a.get(1) as u32)
+    }
+
+    /// 文档「NtWriteFile」的 9 个参数：文件、事件、APC、APC 的参数、IO_STATUS_BLOCK、数据、长度、位置、锁的钥匙。
+    /// APC 还没做；锁的钥匙只和文件锁有关，也还没做。
+    fn write_file(&self, a: &Arguments) -> Status {
+        if a.get(2) != 0 {
+            return Status::NOT_IMPLEMENTED;
+        }
+        let call = Write {
+            file: a.handle(0),
+            event: a.handle(1),
+            io_status_block: a.get(4),
+            data: a.get(5),
+            length: a.get(6) as u32,
+            byte_offset: a.get(7),
+        };
+        match file::write(&self.handles, &self.memory, call) {
+            Ok(written) => {
+                let mut result = [0; 16];
+                result[8..].copy_from_slice(&u64::from(written).to_ne_bytes());
+                // 写之前查过这里能写。万一别的线程刚把它收走，数据已经写出去了，还是算成功
+                self.memory.write(call.io_status_block, &result);
+                Status::SUCCESS
+            }
+            Err(status) => status,
+        }
+    }
+}
+
+/// 这台 Mac 有几个处理器、多少内存（`sysctl` 的 hw.memsize，苹果公开的）。
+fn machine() -> Machine {
+    let processors = std::thread::available_parallelism().map_or(1, |n| n.get() as u32);
+    let mut bytes = 0u64;
+    let mut size = std::mem::size_of::<u64>();
+    // 安全：给的是一个 u64 和它的大小
+    let ok = unsafe {
+        libc::sysctlbyname(c"hw.memsize".as_ptr(), (&raw mut bytes).cast(), &mut size, std::ptr::null_mut(), 0)
+    };
+    Machine { processors, physical_pages: if ok == 0 { bytes / info::PAGE } else { 0 } }
+}

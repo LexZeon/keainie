@@ -1,0 +1,12 @@
+[package]
+name = "base-nt"
+description = "Windows 系统调用的行为：编号表、句柄表，和处理器、Mac 都无关的部分"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+base-pe = { path = "../pe" }

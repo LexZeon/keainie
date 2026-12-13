@@ -3,35 +3,11 @@
 //! 只有 x86_64 进程能跑（scripts/check-base.sh 用 --target x86_64-apple-darwin 跑，经 Rosetta）。
 #![cfg(target_arch = "x86_64")]
 
+mod common;
+
 use base_host::Module;
+use common::{fixture, function};
 use std::ffi::c_void;
-use std::path::PathBuf;
-use std::process::Command;
-
-/// 没装 mingw-w64 时返回 None 并说明；CI 里设了 KEAINIE_BASE_REQUIRE_MINGW，缺了就失败。
-fn fixture(who: &str) -> Option<Vec<u8>> {
-    let out = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("host-{who}.dll"));
-    let result = Command::new("x86_64-w64-mingw32-gcc")
-        .args(["-O2", "-shared", "-nostdlib", "-ffreestanding", "-Wl,-e,entry", "-Wl,--no-insert-timestamp", "-o"])
-        .arg(&out)
-        .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/../pe/tests/fixture.c"))
-        .status();
-    match result {
-        Ok(status) => {
-            assert!(status.success(), "编译测试用的 dll 失败");
-            Some(std::fs::read(&out).unwrap())
-        }
-        Err(e) if std::env::var_os("KEAINIE_BASE_REQUIRE_MINGW").is_none() => {
-            eprintln!("跳过：没有 x86_64-w64-mingw32-gcc（brew install mingw-w64）：{e}");
-            None
-        }
-        Err(e) => panic!("没有 x86_64-w64-mingw32-gcc：{e}"),
-    }
-}
-
-fn function(module: &Module, name: &str) -> *const c_void {
-    module.export(name).unwrap().unwrap_or_else(|| panic!("没有导出 {name}"))
-}
 
 #[test]
 fn windows_functions_run_and_return_what_they_should() {
@@ -147,5 +123,16 @@ fn unmapped_memory_is_gone_and_damaged_files_do_not_leak() {
     let gone = signal_from(read);
     assert!(gone == libc::SIGSEGV || gone == libc::SIGBUS, "放掉以后还能读：{gone}");
     assert!(Module::map(&file[..file.len() / 2]).is_err());
+
+    // 有一节既不能读写也不能执行：查导出要返回错误，不能去读它
+    let word = |at: usize| u32::from_le_bytes(file[at..at + 4].try_into().unwrap()) as usize;
+    let pe = word(0x3c);
+    let (count, table) = (word(pe + 4) >> 16, pe + 24 + (word(pe + 20) & 0xffff));
+    for i in 0..count {
+        let mut file = file.clone();
+        file[table + i * 40 + 39] &= 0x1f; // 文档「Section Flags」：最高三位是执行、读、写
+        let module = Module::map(&file).unwrap();
+        assert!(module.export("add_one").is_err());
+    }
     assert!(Module::map(b"MZ").is_err());
 }

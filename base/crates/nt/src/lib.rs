@@ -1,0 +1,152 @@
+// SPDX-License-Identifier: LGPL-2.1-or-later
+//! Windows 系统调用的行为里，和处理器、Mac 都无关的部分。真的内存和文件由调用它的人通过 [`Memory`]、[`Host`] 提供，
+//! 所以在 arm64 上就能测。
+//!
+//! 行为的依据写在每个函数旁边：微软公开文档，或者真 Windows 的答案（tools/nt-answers，题目名写成「调用/题」）。
+
+pub mod dos;
+pub mod file;
+pub mod handles;
+pub mod image;
+pub mod info;
+pub mod names;
+pub mod numbers;
+pub mod process;
+pub mod section;
+pub mod space;
+pub mod start;
+pub mod thread;
+pub mod token;
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+
+/// 系统调用的返回值（NTSTATUS）。数值见公开文档 [MS-ERREF] 2.3.1。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Status(pub u32);
+
+impl Status {
+    pub const SUCCESS: Status = Status(0);
+    /// 成功，但映像没放在它自己的地址上
+    pub const IMAGE_NOT_AT_BASE: Status = Status(0x4000_0003);
+    /// 成功，但映像是给别的处理器的
+    pub const IMAGE_MACHINE_TYPE_MISMATCH: Status = Status(0x4000_000E);
+    /// 成功，但这个名字的对象原来就有，打开的是原来的（文档「CreateFileMapping」）
+    pub const OBJECT_NAME_EXISTS: Status = Status(0x4000_0000);
+    pub const NOT_IMPLEMENTED: Status = Status(0xC000_0002);
+    pub const INVALID_INFO_CLASS: Status = Status(0xC000_0003);
+    pub const INFO_LENGTH_MISMATCH: Status = Status(0xC000_0004);
+    pub const ACCESS_VIOLATION: Status = Status(0xC000_0005);
+    /// 碰到了保护页（文档「Creating Guard Pages」）。不是错误码，是警告：最高两位是 10
+    pub const GUARD_PAGE_VIOLATION: Status = Status(0x8000_0001);
+    /// 线程的栈用完了（文档「Thread Stack Size」）
+    pub const STACK_OVERFLOW: Status = Status(0xC000_00FD);
+    pub const INVALID_HANDLE: Status = Status(0xC000_0008);
+    pub const INVALID_PARAMETER: Status = Status(0xC000_000D);
+    pub const NO_MEMORY: Status = Status(0xC000_0017);
+    pub const CONFLICTING_ADDRESSES: Status = Status(0xC000_0018);
+    pub const NOT_MAPPED_VIEW: Status = Status(0xC000_0019);
+    pub const UNABLE_TO_FREE_VM: Status = Status(0xC000_001A);
+    pub const UNABLE_TO_DELETE_SECTION: Status = Status(0xC000_001B);
+    pub const INVALID_VIEW_SIZE: Status = Status(0xC000_001F);
+    pub const INVALID_FILE_FOR_SECTION: Status = Status(0xC000_0020);
+    pub const ALREADY_COMMITTED: Status = Status(0xC000_0021);
+    pub const ACCESS_DENIED: Status = Status(0xC000_0022);
+    pub const OBJECT_TYPE_MISMATCH: Status = Status(0xC000_0024);
+    pub const OBJECT_NAME_INVALID: Status = Status(0xC000_0033);
+    pub const OBJECT_NAME_NOT_FOUND: Status = Status(0xC000_0034);
+    pub const OBJECT_NAME_COLLISION: Status = Status(0xC000_0035);
+    pub const OBJECT_PATH_NOT_FOUND: Status = Status(0xC000_003A);
+    pub const OBJECT_PATH_SYNTAX_BAD: Status = Status(0xC000_003B);
+    pub const NOT_COMMITTED: Status = Status(0xC000_002D);
+    pub const SECTION_TOO_BIG: Status = Status(0xC000_0040);
+    pub const INVALID_PAGE_PROTECTION: Status = Status(0xC000_0045);
+    pub const SECTION_NOT_IMAGE: Status = Status(0xC000_0049);
+    pub const SECTION_PROTECTION: Status = Status(0xC000_004E);
+    pub const FREE_VM_NOT_AT_BASE: Status = Status(0xC000_009F);
+    pub const MEMORY_NOT_ALLOCATED: Status = Status(0xC000_00A0);
+    pub const NOT_SUPPORTED: Status = Status(0xC000_00BB);
+    pub const INVALID_PARAMETER_4: Status = Status(0xC000_00F2);
+    pub const INVALID_PARAMETER_6: Status = Status(0xC000_00F4);
+    pub const INVALID_USER_BUFFER: Status = Status(0xC000_00E8);
+    pub const UNSUCCESSFUL: Status = Status(0xC000_0001);
+    pub const INVALID_IMAGE_FORMAT: Status = Status(0xC000_007B);
+    pub const INVALID_IMAGE_NOT_MZ: Status = Status(0xC000_012F);
+    pub const INVALID_IMAGE_PROTECT: Status = Status(0xC000_0130);
+    pub const DISK_FULL: Status = Status(0xC000_007F);
+    pub const BUFFER_TOO_SMALL: Status = Status(0xC000_0023);
+    pub const NO_TOKEN: Status = Status(0xC000_007C);
+    pub const NOT_A_DIRECTORY: Status = Status(0xC000_0103);
+    pub const INVALID_DEVICE_REQUEST: Status = Status(0xC000_0010);
+    pub const FILE_IS_A_DIRECTORY: Status = Status(0xC000_00BA);
+    pub const PIPE_CLOSING: Status = Status(0xC000_00B1);
+    pub const IO_DEVICE_ERROR: Status = Status(0xC000_0185);
+    pub const PROCESS_IS_TERMINATING: Status = Status(0xC000_010A);
+    pub const MAPPED_FILE_SIZE_ZERO: Status = Status(0xC000_011E);
+    pub const MAPPED_ALIGNMENT: Status = Status(0xC000_0220);
+    pub const HANDLE_NOT_CLOSABLE: Status = Status(0xC000_0235);
+    /// 真 Windows 对 MEM_RESET_UNDO 的回答（NtAllocateVirtualMemory/reset_undo）
+    pub const RESET_UNDO_FAILED: Status = Status(0xC000_0434);
+}
+
+/// 程序给的地址。程序可能给错，所以不直接读写，先问能不能碰。
+pub trait Memory {
+    fn read_i64(&self, at: u64) -> Option<i64>;
+    /// 从 `at` 读满 `out`。不能读就返回 false，`out` 里可能已经有了前面的一部分。
+    fn read(&self, at: u64, out: &mut [u8]) -> bool;
+    /// `at` 开始的 `len` 个字节是不是都能读。`len` 是 0 时总是能。
+    fn can_read(&self, at: u64, len: usize) -> bool;
+    /// `at` 开始的 `len` 个字节是不是都能写。
+    fn can_write(&self, at: u64, len: usize) -> bool;
+    /// 这条线程上一次读、写、碰程序的内存不行，是不是因为碰到了保护页。碰到时保护已经去掉了（见 `space::Fault::Guard`）。
+    fn hit_guard(&self) -> bool {
+        false
+    }
+}
+
+/// 手动重置的事件。现在只记有没有触发；等待和叫醒还没做。
+#[derive(Debug, Default)]
+pub struct Event {
+    set: AtomicBool,
+}
+
+impl Event {
+    pub fn set(&self) {
+        self.set.store(true, Ordering::Release);
+    }
+    pub fn is_set(&self) -> bool {
+        self.set.load(Ordering::Acquire)
+    }
+}
+
+/// Mac 这一侧真正做事的东西：哪种类型的文件、进程、内存。
+pub trait Host {
+    type File: file::Storage;
+    type Process: process::Process;
+    type Pages: space::Pages<Source: section::Source<File = Self::File> + Send + Sync> + Send + Sync + 'static;
+}
+
+/// 句柄能指的东西。
+pub enum Object<H: Host> {
+    Event(Arc<Event>),
+    File(Arc<file::File<H::File>>),
+    Process(Arc<H::Process>),
+    Section(Arc<section::Section<<H::Pages as space::Pages>::Source>>),
+    Directory(Arc<names::Directory<H>>),
+    Thread(Arc<thread::Thread>),
+    Token(Arc<token::Token>),
+}
+
+impl<H: Host> Clone for Object<H> {
+    fn clone(&self) -> Self {
+        match self {
+            Object::Event(e) => Object::Event(e.clone()),
+            Object::File(f) => Object::File(f.clone()),
+            Object::Process(p) => Object::Process(p.clone()),
+            Object::Section(s) => Object::Section(s.clone()),
+            Object::Directory(d) => Object::Directory(d.clone()),
+            Object::Thread(t) => Object::Thread(t.clone()),
+            Object::Token(t) => Object::Token(t.clone()),
+        }
+    }
+}

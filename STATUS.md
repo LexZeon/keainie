@@ -208,3 +208,23 @@
 | 2026-12-12 | 打开文件的题挪成单题（单题 845 道），补问文件夹、权限、选项、NUL、打开以后写；一台 Windows 11 桌面机跟机器变的两格记成也算对 | [ADR 0158](docs/adr/0158-open-existing-files.md) |
 | 2026-12-12 | 名字空间的 31 道题（NtOpenDirectoryObject、NtOpenSection）挪成单题，准备动作由跑它的人给；第十二批又问了 20 道边角（单数长度、空名字指针、重名、视图还在时名字还在不在等）；跑题改用 PowerShell 拿完整退出码 | [ADR 0147](docs/adr/0147-object-names-in-process-first.md) |
 | 2026-12-12 | 第十一批 25 道问异常怎么交给程序，记分单算一项（整卷满分 29）：记录和上下文放在出错线程自己的栈上；栈用完在离底「1 + 保底」页处报，底座现在的规则要改 | [ADR 0146](docs/adr/0146-exceptions-delivered-like-real-windows.md) |
+| 2026-12-12 | 底座能执行系统调用：进出时换 gs 的三格，编号从 ntdll.dll 读，低 8 GB 留给 Windows 代码，写文件、结束程序、启动参数照真 Windows | [ADR 0128](docs/adr/0128-swap-gs-slots-on-every-crossing.md)～[0133](docs/adr/0133-start-data-and-direct-imports.md) |
+| 2026-12-12 | 程序的内存记在本进程的一张表里，共享内存、文件映射、写时复制照真 Windows | [ADR 0135](docs/adr/0135-own-page-table-for-program-memory.md)、[0136](docs/adr/0136-sections-and-first-write-copies.md) |
+| 2026-12-12 | 底座能映射 exe、dll：每个文件摆一份、第一次要用时定地址；标准答案 800 道；k7 的 20 个 dll 多花约 3 毫秒 | [ADR 0137](docs/adr/0137-images-laid-out-once-placed-on-first-use.md) |
+| 2026-12-12 | 底座自己放的 exe 和 ntdll.dll 也进了内存表，程序查得到 | [ADR 0139](docs/adr/0139-loader-places-images-through-the-memory-table.md) |
+| 2026-12-12 | 底座的进程数据块、线程数据块和启动参数也进了内存表，和真 Windows 查到的一样（故意不照做的一道：启动参数从块的开头放） | [ADR 0140](docs/adr/0140-process-and-thread-blocks-in-the-memory-table.md) |
+| 2026-12-12 | 底座的保护页照真 Windows：碰一次就去掉，系统调用碰到时照各自的答案回答 | [ADR 0141](docs/adr/0141-guard-pages-once-and-stack-growth.md) |
+| 2026-12-12 | 底座的线程栈照真 Windows 摆，Windows 代码在自己的栈上跑，回 Mac 这边换回 Mac 线程的栈；栈碰到保护页往下长，程序收不到异常 | [ADR 0143](docs/adr/0143-thread-stacks-from-the-memory-table.md)、[0144](docs/adr/0144-windows-code-runs-on-its-own-stack.md) |
+| 2026-12-12 | 底座能查进程、查系统、查时间（NtQueryInformationProcess、NtQuerySystemInformation、NtQuerySystemTime），保留的格子照量出来的填、系统不写的字节也不写，20 道题全对；故意改坏 30 处都抓住 | [ADR 0149](docs/adr/0149-query-calls-fill-reserved-fields-by-measurement.md) |
+| 2026-12-12 | 底座有了线程对象，能查线程（NtQueryInformationThread）：先看类别、再看长度、再看句柄、最后看权限，18 道题全对 | [ADR 0150](docs/adr/0150-thread-objects-and-thread-queries.md) |
+| 2026-12-12 | 底座记住每条线程当的是哪个 Windows 线程，主线程进 exe 入口前登记：查当前线程从哪开始跑答得出了 | [ADR 0152](docs/adr/0152-main-thread-starts-at-exe-entry.md) |
+| 2026-12-12 | 底座有了进程的令牌，能查令牌（NtQueryInformationToken）：先看类别，再看句柄和权限，最后看长度，15 道题全对 | [ADR 0154](docs/adr/0154-process-token-and-token-queries.md) |
+| 2026-12-12 | 底座能查卷：答是哪类设备，Mac 的文件、管道、终端各对应磁盘、管道、控制台，18 道题全对 | [ADR 0156](docs/adr/0156-volume-device-information.md) |
+| 2026-12-12 | 底座有了盘符和文件名：\??\X:\… 先拆开查写法，再在 Mac 上不分大小写地找；能按名字查属性，26 道题全对 | [ADR 0157](docs/adr/0157-drive-letters-and-file-names.md) |
+| 2026-12-12 | 底座能打开已有的文件和文件夹（NtOpenFile）：先查参数，再按名字找，Mac 上照要的权限打开，29 道题全对；共享方式还没管 | [ADR 0158](docs/adr/0158-open-existing-files.md) |
+| 2026-12-12 | 底座有了名字空间：按名字打开目录和 section（NtOpenDirectoryObject、NtOpenSection）、带名字建 section，51 道题全对；名字跟着句柄活，视图还映射着也没；故意改坏 36 处都抓住 | [ADR 0147](docs/adr/0147-object-names-in-process-first.md) |
+| 2026-12-12 | 底座的栈用完照真 Windows：离预留的底「1 + 保底」页处报，保底那几页提交，最底下一页只预留（64 位默认保底 2 页）；故意改坏 14 处都抓住 | [ADR 0146](docs/adr/0146-exceptions-delivered-like-real-windows.md) |
+| 2026-12-12 | 底座第 ① 关过了：自己编的最小 exe 打印一行字、退出码 0，进程里没有 Wine 的 unix 侧代码和 wineserver；没走 ntdll.dll 自己的启动流程 | [ADR 0133](docs/adr/0133-start-data-and-direct-imports.md) |
+| 2026-12-12 | 底座单题 21 / 28：写了的 21 种调用，题经钉死的 k6 ntdll.dll 的入口在 x86_64 上全对；check-base.sh 每次都跑 | [ADR 0130](docs/adr/0130-score-single-calls-and-whole-probe.md) |
+| 2026-12-12 | 底座的共享内存改用删了名字的临时文件：macOS 不许 shm_open 的内存执行，映像在 x86_64 上映射不了；arm64 上映射 20 个 dll 多花约 3 毫秒 | [ADR 0160](docs/adr/0160-section-memory-in-unlinked-temp-files.md) |
+| 2026-12-12 | 能挪的映像第一次放，躲开文件里写的地址（真 Windows 随机放） | [ADR 0161](docs/adr/0161-movable-images-avoid-their-preferred-base.md) |

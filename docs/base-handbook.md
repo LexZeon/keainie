@@ -3,24 +3,78 @@
 每轮开头读这一页，结尾更新它。决定和理由在 [ADR 0119](adr/0119-own-base.md)。
 
 ## 现在在哪
-- **第 ① 关，开始写代码了**：`base/crates/pe` 能读 exe、dll，摆成装进内存以后的样子，改好重定位，按名字查导出。
+- **第 ① 关过了，现在是第 ② 关（考卷）**（2026-12-12，Rosetta 恢复后第一次在 x86_64 上跑）：自己编的最小 exe（`tools/nt-answers/hello.c`）
+  由启动程序 `keainie-base` 跑起来，打印一行字、退出码 0。进程里只有系统的库和 `keainie-base` 自己（`DYLD_PRINT_LIBRARIES` 看过，47 个），
+  没有 Wine 的 unix 侧代码，没开 wineserver。一条命令复现：`keainie-base <钉死的 k6 ntdll.dll> hello.exe`（`tests/run_exe.rs`）。
+  没走 ntdll.dll 自己的启动流程：exe 导入的函数由底座直接接上（[ADR 0133](adr/0133-start-data-and-direct-imports.md)）。
+- **单题 21 / 28**：底座写了的 21 种调用，题经钉死的 k6 ntdll.dll 的入口在 x86_64 上全对，`scripts/check-base.sh` 每次都跑，一道变错就过不了检查、提交不了。
+  恢复后跑出 3 个只在 x86_64 上露出来的问题，都修了：section 的内存不能执行，改用删了名字的临时文件（[ADR 0160](adr/0160-section-memory-in-unlinked-temp-files.md)）；
+  能挪的映像落在了文件里写的地址上（[ADR 0161](adr/0161-movable-images-avoid-their-preferred-base.md)）；x86_64 的测试程序叫不动编译器（ADR 0160 顺带）。
+- 第 ① 关以前：`base/crates/pe` 能读 exe、dll，摆成装进内存以后的样子，改好重定位，按名字查导出。
   64 位、32 位的 exe 和 dll 都和链接器的结果逐字节相同，真的 ntdll.dll 也摆对了（[ADR 0122](adr/0122-map-image-like-real-windows.md)）；老式文件不改、返回「不在首选地址」（[ADR 0125](adr/0125-only-dynamicbase-images-relocated.md)）。
   `base/crates/host` 把它们真的映射进内存、按节设好权限，**第一次执行了 Windows 代码**：自己编的 dll，还有借来的 ntdll.dll 里几个纯计算的函数
-  （[ADR 0127](adr/0127-first-windows-code.md)）。还没有线程数据块和系统调用，跑不了完整的程序，所以分数还是 0。
+  （[ADR 0127](adr/0127-first-windows-code.md)）。系统调用的入口还没接上，跑不了完整的程序，所以分数还是 0。
 - 工具：人流统计（B108，[nt-traffic.md](research/nt-traffic.md)）说清要写哪 34 种系统调用；
-  标准答案机（B109，[nt-answers.md](research/nt-answers.md)）有 21 种的题和真 Windows 的答案。
-- 记分牌（[ADR 0120](adr/0120-base-breadth-then-depth.md)、[ADR 0121](adr/0121-answers-from-real-windows.md)、[ADR 0123](adr/0123-scoring-undocumented-calls-and-ratchet.md)，一种调用的题全对才算 1 分，满分最多 28）：
+  标准答案机（B109，[nt-answers.md](research/nt-answers.md)）有 28 种的题（800 道）和真 Windows 的答案，64 位、32 位各一份。
+- 记分牌（[ADR 0120](adr/0120-base-breadth-then-depth.md)、[ADR 0121](adr/0121-answers-from-real-windows.md)、[ADR 0123](adr/0123-scoring-undocumented-calls-and-ratchet.md)，一种调用的题全对才算 1 分；异常的 25 道单算一项（[ADR 0146](adr/0146-exceptions-delivered-like-real-windows.md)），整卷满分 29）。
+  分两栏，分开看，不相加（[ADR 0130](adr/0130-score-single-calls-and-whole-probe.md)）：「单题」是底座装进小 dll、经过 ntdll.dll 的入口答题；「整卷」是整个探针跑一遍：
 
-| 谁 | 分数 | 对的题 |
-|---|---|---|
-| 自己的底座 | **0 / 21**（已写、未验证 0） | 0 / 144 |
-| k6（参照） | 13 / 21 | 119 / 144 |
+| 谁 | 单题 | 整卷 | 整卷里对的题 |
+|---|---|---|---|
+| 自己的底座 | **21 / 28**（x86_64、经钉死的 k6 ntdll.dll 的入口全对，2026-12-12：`NtClose`、`NtWriteFile`、`NtTerminateProcess`、`NtAllocateVirtualMemory`、`NtFreeVirtualMemory`、`NtProtectVirtualMemory`、`NtQueryVirtualMemory`、`NtCreateSection`、`NtMapViewOfSection`、`NtUnmapViewOfSection`、`NtQuerySection`、`NtOpenDirectoryObject`、`NtOpenSection`、`NtQueryInformationProcess`、`NtQuerySystemInformation`、`NtQuerySystemTime`、`NtQueryInformationThread`、`NtQueryInformationToken`、`NtQueryVolumeInformationFile`、`NtQueryAttributesFile`、`NtOpenFile`；还差 `NtCreateFile`、`NtFsControlFile`、注册表 5 种） | **0 / 29**（整卷还没在底座上跑过） | 0 / 957 |
+| k6（参照，只答过前四批） | — | 13 / 21 | 119 / 144 |
 
-- **下一步**：给线程准备 TEB（线程数据块）和 PEB，写进 `gs:0x30`、`0x58`、`0x60`（做法和代价见知识地图、ADR 0119 补充），
-  核对办法：执行 ntdll.dll 里读 TEB 的小函数（比如 `RtlGetLastWin32Error`、`RtlSetLastWin32Error`），存进去的值要读得回来；返回 Mac 代码以后，Rust 的线程局部变量和打印照常。
-  测试里先确认 macOS 自己没在用这几格，用完恢复原值。
-- 下一步的第一条命令：`grep -n "gs:0x30\|_thread_set_tsd_base\|amd64_set_gsbase" ~/.keainie/build/wine-cx/src/wine/dlls/ntdll/unix/signal_x86_64.c`。
-- 节奏：3 轮底座（B108、B109、PE 装载）、1 轮主线（k7 验证，ADR 0124）做完了。第二组底座轮做了 2 轮（老式文件、第一次执行 Windows 代码），**还有 1 轮底座**，再 1 轮主线（B110，32 位画图提速）。
+- arm64 预演（**不计分**，Rosetta 卡住时用的，恢复后以 x86_64 为准，[ADR 0145](adr/0145-stop-stacking-unverified-code.md) 第 5 条）：底座的考题把题目编成 Mac 程序、直接调底座答，上面那 21 种调用的题在 arm64 上都对得上
+  （虚拟内存那组有几道只能在 x86_64 或整卷里问，没算）。只为看得到进展；分数照旧要真 ntdll 加 x86_64 真跑。
+
+- 线程数据块（TEB、PEB）和进出时的切换写好了（[ADR 0128](adr/0128-swap-gs-slots-on-every-crossing.md)，草稿）；
+  `base/crates/nt` 能读出 258 个系统调用的编号，写了句柄表、`NtClose`、`NtWriteFile`（普通文件、管道、终端，真的写出去，[ADR 0131](adr/0131-check-data-first-and-mac-keeps-position.md)）和 `NtTerminateProcess`，104 道题在 arm64 上和真 Windows 全部一样（[ADR 0129](adr/0129-syscall-numbers-and-shared-page.md)，草稿）。
+- 程序的内存（申请、释放、改保护、查询，[ADR 0135](adr/0135-own-page-table-for-program-memory.md)，草稿）、共享内存和文件映射（建、映射、取消、查询，
+  [ADR 0136](adr/0136-sections-and-first-write-copies.md)，草稿）、映射 exe 和 dll（[ADR 0137](adr/0137-images-laid-out-once-placed-on-first-use.md)，草稿）写好了，
+  在 arm64 上答得了的题和真 Windows 全部一样。答不了的：8 道和 arm64 进程的限制有关（没有低地址、一页 16 KB），9 道要拿探针自己当样本，只有「整卷」问得了。
+- 低 8 GB 地址、共享数据页和系统调用的入口写好了（[ADR 0132](adr/0132-low-addresses-and-entry.md)，草稿）：2026-12-12 Rosetta 恢复后在 x86_64 上跑过了。
+- （Rosetta 卡住时的计划，2026-12-12 已照做）Rosetta 恢复后先跑 `tests/low.rs`，再跑「单题」：真的小 dll 从借来的 ntdll.dll 的入口进来答题，全对就是「单题」的前 8 分。
+  然后跑第 ① 关的 exe：`tests/run_exe.rs` 让启动程序 `keainie-base` 执行 `tools/nt-answers/hello.c`。启动参数、接导入的函数、启动程序都写好了（[ADR 0133](adr/0133-start-data-and-direct-imports.md)），同一个 exe 在真 Windows 上已经跑过。
+  在那之前能做的：把 28 种调用里别的题搬进共用的 `q_*.h`，写它们的规则（arm64 上就能对答案）。底座自己放的 exe 和 ntdll.dll 已经走内存表了
+  （[ADR 0139](adr/0139-loader-places-images-through-the-memory-table.md)，草稿，arm64 上测过），进程数据块、线程数据块、启动参数也从内存表里要了
+  （[ADR 0140](adr/0140-process-and-thread-blocks-in-the-memory-table.md)，草稿，arm64 上照真 Windows 的答案测过）。
+  保护页（PAGE_GUARD）碰一次就去掉、栈一页一页往下长的规则也写进内存表了（[ADR 0141](adr/0141-guard-pages-once-and-stack-growth.md)，草稿，arm64 上照真 Windows 的答案测过）。
+  线程的栈也从内存表要了：照 exe 文件头预留，最上面提交，下面一页保护页，碰到保护页由那条线程的栈往下长一页（[ADR 0143](adr/0143-thread-stacks-from-the-memory-table.md)，草稿，arm64 上照真 Windows 的答案测过）。
+  Windows 代码换到这个栈上跑了：进 Windows 时换栈，回 Mac 这边（系统调用也是）换回 Mac 线程自己的栈；栈碰到保护页往下长一页、StackLimit 跟着改（[ADR 0144](adr/0144-windows-code-runs-on-its-own-stack.md)，草稿，**x86_64 上还没跑**）。
+  **恢复以前不再写只能在 x86_64 上验证的新代码**（[ADR 0145](adr/0145-stop-stacking-unverified-code.md)，顾问复盘的建议）。等的时候依次做：排验证队列（攒着的改动分成小提交，每份写明跑哪条命令算过）、
+  让真 Windows 先答「异常怎么交给程序」、不靠 Rosetta 的主线小活；都做完还没恢复，循环放慢到 20～30 分钟一次。
+  验证队列排好了（`~/.keainie/build/verify-queue.sh`：13 步从下往上、5 组提交，arm64 上空跑过）。异常的题真 Windows 答完了：第十一批 25 道
+  （[ADR 0146](adr/0146-exceptions-delivered-like-real-windows.md)）。栈用完的位置照答案改了：离底「1 + 保底」页处报，保底那几页提交，最底下一页只预留（arm64 上测过，故意改坏 14 处都抓住）。
+  恢复以后：`verify-queue.sh run` 从下往上跑、过一组提交一组，再照第十一批写把异常交给程序（`KiUserExceptionDispatcher`），再是有名字的 section（`NtOpenSection`）。
+- 名字空间的 31 道题（`NtOpenDirectoryObject`、`NtOpenSection`）挪成了单题（`tools/nt-answers/q_names.h`，[ADR 0147](adr/0147-object-names-in-process-first.md)），真 Windows 核对过单题和整卷一样；名字空间先放在本进程里。
+- 名字空间写好了（`base/crates/nt/src/names.rs`，ADR 0147）：arm64 上这 31 道全对，故意改坏 23 处都抓住；kernelbase 不带名字建 section 也不再回 C0000002。
+- 名字空间第二批 20 道边角问了，7 处和先定的不同，照答案改了：名字跟着句柄活，视图还映射着也没（ADR 0147）；arm64 上 51 道全对，新规则故意改坏 13 处都抓住。
+- 查进程、查系统、查时间（`NtQueryInformationProcess`、`NtQuerySystemInformation`、`NtQuerySystemTime`）挪成单题、补问了文档写着「保留」的格子，底座写好了
+  （`base/crates/nt/src/info.rs`，[ADR 0149](adr/0149-query-calls-fill-reserved-fields-by-measurement.md)）：保留的格子装什么、哪几格系统不写都是量出来的；arm64 上这三种 20 道全对，故意改坏 30 处都抓住。
+- 查线程（`NtQueryInformationThread`）挪成单题、补问了权限和先后顺序，底座有了线程对象（`base/crates/nt/src/thread.rs`，[ADR 0150](adr/0150-thread-objects-and-thread-queries.md)）：
+  arm64 上 18 道全对，故意改坏 13 处抓住 11 处，另 2 处改了等于没改。
+- 主线程从哪开始跑问了（第十五批 3 道）：exe 的入口。底座给每条 Mac 线程记「正在当的 Windows 线程」，主线程进入口前登记
+  （[ADR 0152](adr/0152-main-thread-starts-at-exe-entry.md)）：arm64 上全对，故意改坏 7 处抓住 6 处，另 1 处改了等于没改。
+- 出题这一侧扛得住会崩的机器（[ADR 0153](adr/0153-answers-survive-a-machine-that-crashes.md)）：栈用完那组挪进子进程，答题前先打出处理器和寄存器区大小，
+  失败分「只缺新题的答案」和「出题这一侧坏了」两类。
+- 查令牌（`NtQueryInformationToken`）挪成单题、补问了 11 道，底座有了进程的令牌（`base/crates/nt/src/token.rs`，
+  [ADR 0154](adr/0154-process-token-and-token-queries.md)）：arm64 上 15 道全对，故意改坏 15 处都抓住。题共 895 道（32 位 893 道），单题 772 道。
+- 查卷（`NtQueryVolumeInformationFile`）挪成单题、补问 15 道，底座答是哪类设备，Mac 的文件、管道、终端各对应磁盘、管道、控制台
+  （[ADR 0156](adr/0156-volume-device-information.md)）：arm64 上 18 道全对，故意改坏 13 处都抓住。题共 910 道（32 位 908 道），单题 790 道。
+- 按名字查属性（`NtQueryAttributesFile`）挪成单题、补问 23 道，底座有了盘符表和文件名：`\??\X:\…` 先拆开查写法，再在 Mac 上一段一段、
+  不分大小写地找（[ADR 0157](adr/0157-drive-letters-and-file-names.md)）：arm64 上 26 道全对，故意改坏 17 处都抓住。题共 933 道（32 位 931 道），单题 816 道。
+- 打开已有的文件（`NtOpenFile`）挪成单题、补问 24 道，底座先查参数、再按 ADR 0157 找、Mac 上照权限打开，多了文件夹这一种文件
+  （[ADR 0158](adr/0158-open-existing-files.md)）：arm64 上 29 道全对，故意改坏 16 处都抓住。题共 957 道（32 位 955 道），单题 845 道。共享方式还没管。
+  有题的 28 种里底座写了 21 种，还差文件 2 种（`NtCreateFile`、`NtFsControlFile`）、
+  注册表 5 种（`NtCreateKey`、`NtOpenKey`、`NtOpenKeyEx`、`NtQueryValueKey`、`NtSetValueKey`）。
+- 第 ② 关是整卷：整个探针经 `keainie-base` 跑，和真 Windows 的标准答案比，通过数和当时的默认运行时（k7）比（[ADR 0119](adr/0119-own-base.md)）。
+- 下一步的第一条命令：底座一轮，先看整卷经底座跑停在哪（只看，不改）：
+  `tools/nt-answers/answers.sh build /private/tmp/answers.exe && base/target/…/keainie-base <钉死的 k6 ntdll.dll> /private/tmp/answers.exe`
+  （`keainie-base` 用 `cargo build -p base-host --target x86_64-apple-darwin` 编，路径见 `tests/run_exe.rs`），停在哪个调用就记下来；
+  然后接着写 `NtCreateFile`（`grep -n "NtCreateFile/" tools/nt-answers/probe.c`，挪成单题，补问共享方式不让时报什么，ADR 0158 的待办）。
+  攒着的改动照 `~/.keainie/build/verify-queue.sh` 分组提交：答案、底座、文档三组先提交；中文候选窗口、Chromium 两组等 Wine 上的手动实测。
+  （`NtCreateThreadEx` 不在要写的 34 种里，先不做。）
+- 节奏：3 轮底座配 1 轮主线。B110（32 位画图提速）要 Wine，恢复前测不了；B95（中文候选窗口）里不用 Wine 的部分做完了：补丁 0011 写好、编译过（[ADR 0134](adr/0134-ime-position-before-each-key.md)），等恢复后验证。上一组 3 轮底座（程序的内存、共享内存和文件映射、映射 exe 和 dll）做完了；主线一轮做了 B96（[ADR 0138](adr/0138-chromium-switch-on-direct-launch.md)，等恢复后实测）；这一组底座 3 轮做完了：exe、ntdll.dll 登记进内存表，进程数据块、线程数据块、启动参数登记进去，保护页和栈往下长。主线一轮做了 B105（短链改目标，[ADR 0142](adr/0142-short-chain-releases-idle-performance.md)，只改文档）。这一组底座第 1 轮：线程的栈从内存表要（ADR 0143）；第 2 轮：Windows 代码换到这个栈上跑（ADR 0144）；第 3 轮：照顾问复盘停下往上叠，修了两道题（ADR 0145）。主线一轮：排好验证队列，让真 Windows 答了异常的 25 道题（ADR 0146）。这一组底座第 1 轮：照答案改栈用完的位置（ADR 0146）；第 2 轮：名字空间的题挪成单题、定做法（ADR 0147）；第 3 轮：写名字空间，arm64 上 31 道全对（ADR 0147）。这一组底座第 1 轮：名字空间第二批 20 道边角，照答案改（ADR 0147）；第 2 轮：查进程、查系统、查时间挪成单题，量保留的格子，底座写好（ADR 0149）；第 3 轮：查线程挪成单题，底座有了线程对象（ADR 0150）。主线一轮：B111 的后半，盘符用完时收回指向已经不在了的文件夹的那个（[ADR 0151](adr/0151-reclaim-drive-letters-whose-folder-is-gone.md)）；前半要改 Wine，等恢复。这一组底座第 1 轮：问主线程从哪开始跑，底座记住每条线程当的是谁（ADR 0152）。第 2 轮：出题这一侧扛得住会崩的机器（ADR 0153）。第 3 轮：查令牌挪成单题，底座有了进程的令牌（ADR 0154）。主线：B112 Keainie 这一半，启动程序只查要用的那一个运行时（ADR 0155）。这一组底座第 1 轮：查卷挪成单题，底座分得清磁盘、管道、控制台（ADR 0156）。第 2 轮：按名字查属性，底座有了盘符和文件名（ADR 0157）。第 3 轮：打开已有的文件（ADR 0158）。主线：B112 再快 12 毫秒，找标记用 memchr、启动前不再扫所有进程（ADR 0159）。Rosetta 恢复：x86_64 上跑通底座，第 ① 关过了，单题 21 / 28（ADR 0160、0161）。主线一轮（在前）：B97、B98 查清楚了：D3D12 测试版不另钉提交，同一份 v0.81 源码打开编译开关；DLSS 那部分的许可证和影响（[ADR 0148](adr/0148-dxmt-d3d12-same-source-build-flags.md)），编要等能推送。
 
 ## 目标
 从零写出自己的 Windows 底座，把闲着的性能放出来。用户的原则：「短链原则不在短，在创造性的留出与释放性能。」
@@ -43,10 +97,18 @@
 | unix 侧启动时要从 ntdll.dll 取什么 | 12 个导出：`LdrInitializeThunk`、`RtlUserThreadStart`、`KiUserExceptionDispatcher`、`KiUserApcDispatcher`、`KiUserCallbackDispatcher`、`KiRaiseUserExceptionDispatcher`、`DbgUiRemoteBreakin`、`LdrSystemDllInitBlock`、`__wine_ctrl_routine`、`__wine_syscall_dispatcher`、`__wine_unix_call_dispatcher`、`__wine_unixlib_handle` | 参考 Wine：`unix/loader.c` 的 `load_ntdll_functions` |
 | Windows 代码怎么找到 TEB（每个线程的数据块） | 从 `gs:0x30` 取。macOS 自己也用 gs 存线程数据，Wine 把 TEB 的三项直接写进对应位置：`0x30`（自己的地址）、`0x58`（TLS 指针）、`0x60`（PEB） | 参考 Wine：`unix/signal_x86_64.c` |
 | 这样写有什么代价 | `0x60` 那一格系统的 `localtime` 会用，Wine 把 `localtime` 换成了自己的。`0x30`、`0x58` 苹果在公开的源码里写明为 Windows 留空，但不是承诺；Go 的运行时也用 `0x30`，进程里不能有 Go 代码 | 参考 Wine；苹果公开的 libpthread、xnu 源码（ADR 0119 补充） |
-| 系统调用从 Windows 这边怎么进来 | ntdll.dll 里每个 Nt 函数把编号放进 eax，跳到 `__wine_syscall_dispatcher` 指向的地址；参数在 r10、rdx、r8、r9 和栈上。编号的高位选表（0 是 ntdll，1 是 win32u），低 12 位是表里的序号。k6 的 ntdll 在返回后依赖 `gs:0x30` 仍然指着 TEB | 参考 Wine：`unix/signal_x86_64.c` |
+| 系统调用从 Windows 这边怎么进来 | ntdll.dll 里每个 Nt 函数把编号放进 eax，先看共享数据页 `0x7ffe0308` 的最低位：是 0 就执行 `syscall` 指令（在 macOS 上会进到苹果的内核），是 1 才调用 `0x7ffe1000` 里写着的函数。**所以共享页要先放好**，而 Mac 程序默认禁用低 4 GB，要在链接时留出来（ADR 0129）。参数在 r10、rdx、r8、r9 和栈上。编号的高位选表（0 是 ntdll，1 是 win32u），低 12 位是表里的序号。k6 的 ntdll 在返回后依赖 `gs:0x30` 仍然指着 TEB | 参考 Wine：`unix/signal_x86_64.c`、`include/wine/asm.h`、`loader/main.c` |
 | 过一次桥有多贵（k6） | 程序调用自己的函数 2 纳秒，调用系统 DLL 里的小函数 2～3 纳秒，一次最便宜的系统调用（等一个已经好了的事件）约 86 纳秒，两个线程用事件叫醒对方一个来回约 4.6 微秒，问一次 wineserver 约 8～10 微秒 | 实测：[nt-traffic.md](research/nt-traffic.md)、[mach9-compare.md](research/mach9-compare.md) |
-| 第一次映射 exe、dll 时谁改重定位 | 带 DYNAMICBASE 的：真 Windows 由系统改好，返回成功，文件头的 ImageBase 也改；同一个映像的第二份视图不再改，返回 40000003。Wine 留给 ntdll.dll 改。不带 DYNAMICBASE、或者去掉了重定位的：系统不改，返回 40000003 | 实测：[nt-answers.md](research/nt-answers.md) 的 `image_*` 题（ADR 0122、0125），只测了 64 位 |
+| 第一次映射 exe、dll 时谁改重定位 | 带 DYNAMICBASE 的：真 Windows 由系统改好，返回成功，文件头的 ImageBase 也改；同一个映像的第二份视图不再改，返回 40000003。Wine 留给 ntdll.dll 改。不带 DYNAMICBASE、或者去掉了重定位的：系统不改，返回 40000003 | 实测：[nt-answers.md](research/nt-answers.md) 的 `image_*` 题（ADR 0122、0125） |
+| 系统怎么记住映像放在哪 | 每个文件第一次要知道时定一个地址，改好内容，以后每次先试那里，同一个文件另建的 section 也一样；没有可执行节的、说了「不执行」的不特意放回去 | 实测：第八批（ADR 0137） |
 | 34 种里哪些没有公开文档 | 6 种：NtGetNlsSectionPtr、NtInitializeNlsFiles、NtGetNextThread、NtContinue、NtQueryDefaultLocale、NtSetDefaultLocale。照借来的 ntdll.dll 的约定写，不算分 | 文档网站查不到页面（ADR 0123） |
+| 启动时备好的几块内存是什么样 | PEB、TEB、启动参数都是程序私有、已提交、能读能写；PEB 和主线程的 TEB 在同一块里，TEB 紧接着 PEB；启动参数另一块；主线程的栈预留 exe 文件头写的大小，提交的一段下面是一页保护页 | 实测：第九批（ADR 0140） |
+| 保护页碰了怎样 | 程序碰：报一次 0x80000001（参数是读写和地址），保护去掉，接着执行时那次读写照做；系统调用碰：程序看不到异常，保护也去掉，写文件返回 C00000E8，查询返回 80000001；线程的栈碰：不报，往下长一页 | 文档「Creating Guard Pages」，实测：第十批（ADR 0141） |
+| 线程的栈是什么样 | 预留的正好是 exe 文件头的 SizeOfStackReserve；StackLimit 到 StackBase 连成一整块能读能写，下面一页保护页（0x104），同一块；最下面只预留；往下写时一页一页长，程序收不到异常（`start_stack_*`，[ADR 0143](adr/0143-thread-stacks-from-the-memory-table.md)） | 真 Windows 实测 + 文档「Thread Stack Size」 |
+| 异常怎么交给程序 | 记录和上下文放在出错线程自己的栈上、出错时的栈顶以下，处理函数在它们下面跑；64 位上下文 16 字节对齐；改了的寄存器接着执行时生效；出错的地址和指令指针指在出错那条指令上（断点也是）；各种错的状态码和参数见研究页 | 真 Windows 实测：第十一批（[ADR 0146](adr/0146-exceptions-delivered-like-real-windows.md)） |
+| 栈用完报在哪 | 和预留多大无关；碰到离底「1 + 保底页数」的保护页时报 C00000FD，底上面的页全部提交，StackLimit 到离底 1 页，最底下一页只预留；保底 = 设的（按页取整）和默认的里大的那个，默认 64 位 2 页、32 位 1 页 | 真 Windows 实测：第十一批 + 文档「SetThreadStackGuarantee」 |
+| 文档写着「保留」的格子 | 查之前填满 `A5`，查完和公开函数（`GetSystemInfo`、`GetProcessAffinityMask`、`GetPriorityClass`、`GetSystemTimeAdjustment`）给的值逐格对；没先填，对齐空出来的字节里是栈上剩的，两台服务器答得不一样 | 实测（`q_info.h`，ADR 0149） |
+| 按名字找对象 | 没给目录句柄要从 `\` 写起，否则 C000003B；空段、结尾的 `\` 是 C0000033；前面一段找不到 C000003A，最后一段 C0000034；类型不对 C0000024。目录总是不分大小写，section 要带 `OBJ_CASE_INSENSITIVE`；程序建的名字最后一个句柄关了就没了 | 实测（`q_names.h`，31 道）；重名照文档（ADR 0147） |
 | 第一条 Windows 指令之前要备好什么 | 第一个 TEB 和 PEB、共享数据页、进程参数（命令行、环境变量、标准输入输出）、主程序和 ntdll.dll 的映像、线程栈、API 集合表 | 参考 Wine：`start_main_thread` |
 
 ## 困难地图
@@ -55,9 +117,14 @@
 | 难点 | 卡在哪 | 排除了什么 | 下一步 |
 |---|---|---|---|
 | unix 库调用（DXMT 这类）的次数数不出来 | Wine 的跟踪只有系统调用和 wineserver 请求，没有 unix 库调用 | — | 写自己的入口时自带计数 |
+| 调试 x86_64 程序把 Rosetta 卡住（2026-12-12 13:46） | 开发者模式是关的时候用 `lldb` 启动 x86_64 的测试程序，60 秒超时后停掉它。从那以后，新启动的 x86_64 程序（包括 Wine）全停在启动那一刻，状态 `U`；系统自带的 x86_64 程序和 arm64 程序正常；编译 DXMT、Wine 也会卡，因为 `winebuild` 是 x86_64 的。停掉残留的 `debugserver` 没用，等 40 分钟也没自己恢复。同一秒系统弹了一个要密码的窗口（`SecurityAgent`），17:00 查过，它还在屏幕上，占着键盘焦点，别的程序到不了前台。**它是不是卡住的原因仍是推断**，系统日志没读到 | 不在这台 Mac 上用 `lldb` 调试 x86_64 程序，也不为了证实原因再试一次 | 看系统自己写的崩溃报告（`~/Library/Logs/DiagnosticReports`），里面有函数名，够用。重启后先用 `wine --version` 和一个自己编的 x86_64 小程序确认恢复，再跑别的 |
+| macOS 的 `write` 碰到坏地址会先写进一半（2026-12-12） | 真 Windows 一个字节都不写；`pwrite` 8 个字节、只有 4 个能读时，文件的前 4 个字节已经变了 | 排除了「不检查、让写的那一步自己发现」 | 已解决：写之前每页碰一下，1.8 纳秒（ADR 0131） |
+| 栈用完那道题在 Server 2025 的某些机器上把整个出题程序弄崩（2026-12-12） | 运行 49072490050：`exception/stack_overflow` 两次都是整个程序退出码 C00000FD，停在这道题，32 位一道没跑；十几分钟前同一个镜像版本（20261207.335.1）的运行 49072260268 全部答完 | 排除了「镜像版本变了」（两次一样）、「这轮的新题引起的」（崩在后面的异常组）、「光是 AVX-512」（6 台机器里 AMD EPYC 9V74 有 AVX-512，交异常用 0x1048 字节，离底还剩 10 KB，没崩，ADR 0153） | 已经扛得住：那组挪进子进程，崩了只丢这一组；每遍都先打出处理器和寄存器区大小。下一步等它再出现，看打出来的处理器是不是带更大寄存器区的（比如 Intel 带 AMX 的） |
+| arm64 原生时按节设权限 | 现在能按 4 KB 设，靠的是 Rosetta 进程用 4 KB 的页；arm64 进程的页是 16 KB，相邻两节会落在同一页（顾问提醒） | 程序自己申请的内存已经能处理：按最宽的放行（ADR 0135） | exe 的代码节和数据节落在同一页时，macOS 不许又写又执行，做 arm64 时再定 |
 
 ## 每轮规矩
 - 留下一个能跑的提交。一条路 3 次不通就换，记进困难地图。连续 5 轮分数没动，叫顾问一起复盘。
-- 分数只许升不许降，和真 Windows 对上了才算分。底座拿到第一分时，把 `answers.sh ratchet` 接进 CI（现在只跑它的自测）。
+- 分数只许升不许降，和真 Windows 对上了才算分。单题由 `check-base.sh` 里的 `single_questions_through_the_real_entry` 守着（只在本机跑：要钉死的 ntdll.dll 和 Rosetta）；
+  `answers.sh ratchet` 管整卷的答案，等底座跑得起整卷再接进 CI（现在只跑它的自测）。
 - 先深还是先广这类选择，写三行：依据的数字、推出的做法、什么数据出现就改主意（ADR 0120）。
 - 过关、没过关、换路时，告诉顾问（3 行以内）和用户（白话：过没过、数字、下一步）。

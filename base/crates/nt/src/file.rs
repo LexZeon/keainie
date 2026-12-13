@@ -1,0 +1,328 @@
+// SPDX-License-Identifier: LGPL-2.1-or-later
+//! 读写文件的系统调用。现在有 `NtWriteFile`（普通文件、管道和控制台；异步的还没做）、`NtQueryVolumeInformationFile`（只答是哪类设备），
+//! 和 `NtOpenFile` 打开前查的参数（ADR 0158）。
+
+use crate::handles::{Handle, Handles, Opened, CURRENT_PROCESS, CURRENT_THREAD};
+use crate::info::Answer;
+use crate::{Host, Memory, Object, Status};
+use std::sync::{Mutex, PoisonError};
+
+/// 文档「File Access Rights Constants」。
+pub const FILE_READ_DATA: u32 = 0x1;
+pub const FILE_WRITE_DATA: u32 = 0x2;
+pub const FILE_APPEND_DATA: u32 = 0x4;
+pub const FILE_EXECUTE: u32 = 0x20;
+/// 文档「Synchronization Object Security and Access Rights」。
+pub const EVENT_MODIFY_STATE: u32 = 0x2;
+const SYNCHRONIZE: u32 = 0x10_0000;
+
+/// 文档「File Security and Access Rights」：通用权限对到文件的权限。
+pub const FILE_GENERIC_READ: u32 = 0x12_0089;
+pub const FILE_GENERIC_WRITE: u32 = 0x12_0116;
+pub const FILE_GENERIC_EXECUTE: u32 = 0x12_00A0;
+pub const FILE_ALL_ACCESS: u32 = 0x1F_01FF;
+
+/// 文档「NtCreateFile」的选项。
+pub const FILE_DIRECTORY_FILE: u32 = 0x1;
+pub const FILE_SYNCHRONOUS_IO_ALERT: u32 = 0x10;
+pub const FILE_SYNCHRONOUS_IO_NONALERT: u32 = 0x20;
+pub const FILE_NON_DIRECTORY_FILE: u32 = 0x40;
+/// 文档列到的选项都在低 24 位，再往上的不认识
+const KNOWN_OPTIONS: u32 = 0x00FF_FFFF;
+/// 文档「NtCreateFile」的共享方式：FILE_SHARE_READ、FILE_SHARE_WRITE、FILE_SHARE_DELETE
+const KNOWN_SHARE: u32 = 0x7;
+
+/// 程序要打开的是什么。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Want {
+    Either,
+    /// 带了 FILE_DIRECTORY_FILE
+    Folder,
+    /// 带了 FILE_NON_DIRECTORY_FILE
+    File,
+}
+
+/// 查过的打开参数。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Open {
+    /// 通用权限换成了文件的权限
+    pub access: u32,
+    /// 带了 FILE_SYNCHRONOUS_IO_*：系统替程序记当前位置
+    pub keeps_position: bool,
+    pub want: Want,
+}
+
+/// 打开文件前先查参数（tools/nt-answers/q_open.h）：两种都要（/both_kinds）、同步却没要 SYNCHRONIZE（/sync_without_synchronize，
+/// 文档也这么说；看的是程序给的原样，GENERIC_READ 换出来的不算）、不认识的选项（/bad_option）、不认识的共享方式（/bad_share）都是 C000000D。
+/// 共享方式还只查认不认识：两个人同时打开都让开，下一批问。
+pub fn open_options(access: u32, share: u32, options: u32) -> Result<Open, Status> {
+    let sync = options & (FILE_SYNCHRONOUS_IO_ALERT | FILE_SYNCHRONOUS_IO_NONALERT) != 0;
+    let both = options & FILE_DIRECTORY_FILE != 0 && options & FILE_NON_DIRECTORY_FILE != 0;
+    if options & !KNOWN_OPTIONS != 0 || share & !KNOWN_SHARE != 0 || both || (sync && access & SYNCHRONIZE == 0) {
+        return Err(Status::INVALID_PARAMETER);
+    }
+    let want = if options & FILE_DIRECTORY_FILE != 0 {
+        Want::Folder
+    } else if options & FILE_NON_DIRECTORY_FILE != 0 {
+        Want::File
+    } else {
+        Want::Either
+    };
+    Ok(Open { access: file_access(access), keeps_position: sync, want })
+}
+
+/// 通用权限换成文件的权限（文档「File Security and Access Rights」）。MAXIMUM_ALLOWED 没问过，照原样留着
+pub fn file_access(access: u32) -> u32 {
+    let mut specific = access & 0x0FFF_FFFF;
+    for (generic, rights) in [
+        (0x8000_0000, FILE_GENERIC_READ),
+        (0x4000_0000, FILE_GENERIC_WRITE),
+        (0x2000_0000, FILE_GENERIC_EXECUTE),
+        (0x1000_0000, FILE_ALL_ACCESS),
+    ] {
+        if access & generic != 0 {
+            specific |= rights;
+        }
+    }
+    specific
+}
+
+/// 文档「NtWriteFile」：位置写成这两个数时有特别的意思。
+const END_OF_FILE: i64 = -1;
+const CURRENT_POSITION: i64 = -2;
+
+/// 真的把字节写出去的那一层。要么全写完，要么说明为什么没写成。
+///
+/// 当前位置由它记，不在这里另记一份：从终端的 `>` 接过来的文件，位置是和别的程序共用的。
+pub trait Storage {
+    /// 写在当前位置，当前位置跟着走。管道和控制台只用这个。
+    fn write_here(&self, data: u64, len: u32) -> Result<(), Status>;
+    /// 写在 `at`，不动当前位置。
+    fn write_at(&self, data: u64, len: u32, at: u64) -> Result<(), Status>;
+    /// 写在末尾，找末尾和写要一气呵成；当前位置到新的末尾。同一个文件不会同时叫两次。
+    fn append(&self, data: u64, len: u32) -> Result<(), Status>;
+    fn set_position(&self, at: u64);
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    /// 能按位置写的普通文件。`keeps_position`：打开时带了 FILE_SYNCHRONOUS_IO_*，系统替程序记当前位置
+    Disk { keeps_position: bool },
+    /// 管道和控制台：只能一个接一个往后写
+    Stream(Stream),
+    /// 文件夹：不能写（NtOpenFile/write_folder）
+    Folder,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Stream {
+    Pipe,
+    Console,
+    /// NUL 设备：写什么都收
+    Null,
+}
+
+impl Kind {
+    /// FILE_FS_DEVICE_INFORMATION 的两项：设备类型、特性（NtQueryVolumeInformationFile/device_disk、device_pipe_*、device_console）。
+    /// 类型的名字见文档「Specifying Device Types」：7 是磁盘，0x11 是命名管道，0x50 是控制台。
+    /// 特性是量到的：0x20000 三种都有，磁盘还多 0x20（文档「FILE_FS_DEVICE_INFORMATION」叫它 FILE_DEVICE_IS_MOUNTED）。
+    pub fn device(self) -> (u32, u32) {
+        match self {
+            // 文件夹也是磁盘（NtOpenFile/folder_device）
+            Kind::Disk { .. } | Kind::Folder => (0x7, 0x2_0020),
+            Kind::Stream(Stream::Pipe) => (0x11, 0x2_0000),
+            Kind::Stream(Stream::Console) => (0x50, 0x2_0000),
+            // NtQueryVolumeInformationFile/device_null：0x15 是 NUL，特性 0x100（ADR 0157）
+            Kind::Stream(Stream::Null) => (0x15, 0x100),
+        }
+    }
+}
+
+pub struct File<S> {
+    storage: S,
+    kind: Kind,
+    /// 用到当前位置或者末尾的，一次一个
+    turn: Mutex<()>,
+}
+
+impl<S> File<S> {
+    pub fn new(storage: S, kind: Kind) -> File<S> {
+        File { storage, kind, turn: Mutex::default() }
+    }
+    pub fn is_disk(&self) -> bool {
+        matches!(self.kind, Kind::Disk { .. })
+    }
+    pub fn storage(&self) -> &S {
+        &self.storage
+    }
+}
+
+/// `NtWriteFile` 的参数。地址都是程序给的原值，没有检查过；没给的是 0。
+#[derive(Debug, Clone, Copy)]
+pub struct Write {
+    pub file: Handle,
+    pub event: Handle,
+    pub io_status_block: u64,
+    pub data: u64,
+    pub length: u32,
+    pub byte_offset: u64,
+}
+
+/// `NtWriteFile`。文档「NtWriteFile function (ntifs.h)」；各项检查的先后文档没写，照真 Windows 的答案。
+///
+/// 成功时返回写了多少字节，由调用的人写进 IO_STATUS_BLOCK；出错时那里一个字节都不动
+/// （NtWriteFile/closed_leaves_iosb、null_buffer_leaves_iosb；后一题一台 Windows 11 桌面机会写，这里照服务器版）。异步的、带 APC 的还没做。
+pub fn write<H: Host>(handles: &Handles<Object<H>>, memory: &impl Memory, call: Write) -> Result<u32, Status> {
+    let Opened { object, access } = handles.get(call.file)?;
+    let Object::File(file) = object else { return Err(Status::OBJECT_TYPE_MISMATCH) };
+    // 管道的 0x4 是「再开一个同名管道」，不是追加（NtWriteFile/pipe_append_only）
+    let enough = match file.kind {
+        Kind::Disk { .. } => FILE_WRITE_DATA | FILE_APPEND_DATA,
+        Kind::Stream(_) => FILE_WRITE_DATA,
+        // 往文件夹写：C0000010（NtOpenFile/write_folder，句柄有写的权限）。和别的检查谁先没问过
+        Kind::Folder => return Err(Status::INVALID_DEVICE_REQUEST),
+    };
+    if access & enough == 0 {
+        return Err(Status::ACCESS_DENIED);
+    }
+    // IO_STATUS_BLOCK 在 64 位程序里是两个 8 字节
+    if !memory.can_write(call.io_status_block, 16) {
+        return Err(Status::ACCESS_VIOLATION);
+    }
+    let offset = match call.byte_offset {
+        0 => None,
+        at => Some(memory.read_i64(at).ok_or(Status::ACCESS_VIOLATION)?),
+    };
+    let event = match call.event {
+        0 => None,
+        handle => match handles.get(handle)? {
+            Opened { object: Object::Event(_), access } if access & EVENT_MODIFY_STATE == 0 => {
+                return Err(Status::ACCESS_DENIED)
+            }
+            Opened { object: Object::Event(event), .. } => Some(event),
+            _ => return Err(Status::OBJECT_TYPE_MISMATCH),
+        },
+    };
+    // 只有「追加」权限的，给的位置不算数，连不合规矩的也不管（NtWriteFile/append_only_negative_offset）
+    let at = if access & FILE_WRITE_DATA == 0 { Some(END_OF_FILE) } else { offset };
+    let at = match at {
+        None | Some(CURRENT_POSITION) if file.kind == (Kind::Disk { keeps_position: false }) => {
+            return Err(Status::INVALID_PARAMETER)
+        }
+        None | Some(CURRENT_POSITION) => Place::Current,
+        Some(END_OF_FILE) => Place::End,
+        Some(at) => Place::At(u64::try_from(at).map_err(|_| Status::INVALID_PARAMETER)?),
+    };
+    file.write(memory, call.data, call.length, at)?;
+    if let Some(event) = event {
+        event.set();
+    }
+    Ok(call.length)
+}
+
+enum Place {
+    Current,
+    End,
+    At(u64),
+}
+
+impl<S: Storage> File<S> {
+    fn write(&self, memory: &impl Memory, data: u64, len: u32, place: Place) -> Result<(), Status> {
+        // 有一个字节不能读，就一个字节都不写（NtWriteFile/half_readable）。不能等 Mac 的 write 自己发现：
+        // 它会先把能读的那部分写进文件，再报错
+        let readable = memory.can_read(data, len as usize);
+        let turn = || self.turn.lock().unwrap_or_else(PoisonError::into_inner);
+        match (self.kind, place) {
+            // 位置不算数（NtWriteFile/pipe_offset、console_offset）。写 0 个字节也要走一趟：读的一端走了要报出来，
+            // 而且排在坏地址前面（NtWriteFile/pipe_broken_zero、pipe_broken_null_buffer）
+            (Kind::Stream(_), _) => {
+                let _turn = turn();
+                self.storage.write_here(data, if readable { len } else { 0 })?;
+                if readable {
+                    Ok(())
+                } else {
+                    Err(Status::ACCESS_VIOLATION)
+                }
+            }
+            (Kind::Disk { .. }, _) if !readable => Err(Status::INVALID_USER_BUFFER),
+            // 写 0 个字节什么都不变，给了位置也一样（NtWriteFile/zero_past_end）
+            (Kind::Disk { .. }, _) if len == 0 => Ok(()),
+            (Kind::Disk { .. }, Place::Current) => {
+                let _turn = turn();
+                self.storage.write_here(data, len)
+            }
+            (Kind::Disk { .. }, Place::End) => {
+                let _turn = turn();
+                self.storage.append(data, len)
+            }
+            (Kind::Folder, _) => Err(Status::INVALID_DEVICE_REQUEST),
+            (Kind::Disk { keeps_position: false }, Place::At(at)) => self.storage.write_at(data, len, at),
+            // 文档：给位置再写是一气呵成的，所以改完当前位置才轮到别人
+            (Kind::Disk { keeps_position: true }, Place::At(at)) => {
+                let _turn = turn();
+                self.storage.write_at(data, len, at)?;
+                self.storage.set_position(at + u64::from(len));
+                Ok(())
+            }
+        }
+    }
+}
+
+/// 文档「FS_INFORMATION_CLASS」：4 是 FileFsDeviceInformation，程序问标准输入输出是哪类设备（GetFileType）用的就是它。
+pub const FILE_FS_DEVICE_INFORMATION: u32 = 4;
+
+/// `NtQueryVolumeInformationFile` 查到的（tools/nt-answers/q_volume.h）。只答 FileFsDeviceInformation。
+/// 先看类别，再看长度，最后看句柄：句柄关了又给了不认识的类别是 C0000003（/closed_bad_class），
+/// 句柄关了长度又太短是 C0000004（/closed_short）。长度只要够 8 个字节，多了也只写 8 个（/device_disk 的 after）。
+/// 不要权限：只准 SYNCHRONIZE 的句柄也能查（/synchronize_only）。
+pub fn query_volume<H: Host>(
+    handles: &Handles<Object<H>>,
+    handle: Handle,
+    class: u32,
+    length: u64,
+) -> Result<Answer, Status> {
+    if class != FILE_FS_DEVICE_INFORMATION {
+        return Err(Status::INVALID_INFO_CLASS);
+    }
+    if length < 8 {
+        return Err(Status::INFO_LENGTH_MISMATCH);
+    }
+    let file = match handle {
+        // 进程的伪句柄不是文件（/current_process）；线程的没问过，照同一个道理
+        CURRENT_PROCESS | CURRENT_THREAD => return Err(Status::OBJECT_TYPE_MISMATCH),
+        handle => match handles.get(handle)?.object {
+            Object::File(file) => file,
+            _ => return Err(Status::OBJECT_TYPE_MISMATCH),
+        },
+    };
+    let (device, characteristics) = file.kind.device();
+    Ok(Answer { size: 8, fields: vec![(0, device.into(), 4), (4, characteristics.into(), 4)], need_when_wrong: false })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn generic_rights_become_file_rights() {
+        assert_eq!(file_access(0x8000_0000), FILE_GENERIC_READ);
+        assert_eq!(file_access(0x4000_0000 | SYNCHRONIZE), FILE_GENERIC_WRITE);
+        assert_eq!(file_access(0x2000_0000), FILE_GENERIC_EXECUTE);
+        assert_eq!(file_access(0x1000_0000), FILE_ALL_ACCESS);
+        assert_eq!(file_access(FILE_WRITE_DATA), FILE_WRITE_DATA);
+    }
+
+    #[test]
+    fn open_options_follow_the_flags() {
+        let open = |options| open_options(0x8000_0000 | SYNCHRONIZE, 7, options).unwrap();
+        assert_eq!(
+            open(FILE_SYNCHRONOUS_IO_NONALERT),
+            Open { access: FILE_GENERIC_READ, keeps_position: true, want: Want::Either }
+        );
+        assert!(open(FILE_SYNCHRONOUS_IO_ALERT).keeps_position);
+        assert!(!open(0).keeps_position);
+        assert_eq!(open(FILE_DIRECTORY_FILE).want, Want::Folder);
+        assert_eq!(open(FILE_NON_DIRECTORY_FILE).want, Want::File);
+        assert_eq!(open_options(0x8000_0000, 7, FILE_SYNCHRONOUS_IO_ALERT), Err(Status::INVALID_PARAMETER));
+    }
+}

@@ -1,0 +1,306 @@
+// SPDX-License-Identifier: LGPL-2.1-or-later
+//! Windows 的线程数据块（TEB）和进程数据块（PEB），以及进出 Windows 代码时的切换（ADR 0128）。
+//!
+//! 64 位的 Windows 代码固定从 `gs:0x30`、`gs:0x58`、`gs:0x60` 找到它们，编译时就写死了。macOS 上 gs 指着系统自己的线程数据，
+//! 所以只能往里面写这三格。写哪三格参考了 Wine：dlls/ntdll/unix/signal_x86_64.c（CrossOver 26.3.0 的源码），
+//! Copyright 1999, 2005 Alexandre Julliard，LGPL-2.1-or-later。
+//! 和 Wine 不同的是，这里每次回到 Mac 代码都把系统的原值换回去。
+//!
+//! 各项的位置：前 0x38 字节是公开文档里的 NT_TIB；0x58 是 x64 编译器取线程局部变量的地方；0x60 是文档「TEB structure」里的 PEB 指针。
+//!
+//! 栈也换（ADR 0144）：Windows 代码在线程自己的 Windows 栈上跑（从内存表要的，ADR 0143），回到 Mac 这边的代码在 Mac 线程自己的栈上跑。
+//! 程序的栈可能很小，也不该看到底座用了多少；Mac 这边的代码也不该踩到程序的保护页。
+
+use crate::blocks::{Blocks, ProcessBlocks, StackBlock, TebBlock};
+use crate::calls::Arguments;
+use crate::low;
+use crate::module::{Error, Region};
+use base_nt::start::Start;
+use std::arch::asm;
+use std::cell::Cell;
+use std::ffi::c_void;
+use std::sync::Arc;
+
+const STACK_BASE: usize = 0x08;
+const STACK_LIMIT: usize = 0x10;
+const SELF: usize = 0x30;
+const TLS_POINTER: usize = 0x58;
+const PEB: usize = 0x60;
+
+const TEB_SIZE: usize = 0x2000;
+/// 数据块后面多要一页，第一格放底座自己的 `Thread` 的地址。系统调用进来时靠它找回来
+const OURS: usize = TEB_SIZE;
+
+/// gs 里要换的三格
+type Slots = [usize; 3];
+
+/// 安全：只能在自己的线程上用；写进去以后、恢复以前，不能让 macOS 用到 0x60 这一格（localtime、线程退出）。
+unsafe fn write_slots(values: Slots) {
+    unsafe {
+        asm!(
+            "mov qword ptr gs:[0x30], {}",
+            "mov qword ptr gs:[0x58], {}",
+            "mov qword ptr gs:[0x60], {}",
+            in(reg) values[0], in(reg) values[1], in(reg) values[2],
+            options(nostack, preserves_flags)
+        );
+    }
+}
+
+// 换栈执行 `run(data)`（rdi = save，rsi = load，rdx = run，rcx = data）：现在的栈指针记进 `*save`，嵌套着进出时另一边从那里往下接着用；
+// 栈指针换成 `*load`（往下对齐到 16），执行完换回来，`*save` 恢复成原来的值。rbp 记着来的地方，.cfi 照它写，
+// 所以出了这个函数也能一层一层往回找（panic、回溯）。
+std::arch::global_asm!(
+    ".globl _keainie_base_switch",
+    "_keainie_base_switch:",
+    ".cfi_startproc",
+    "push rbp",
+    ".cfi_def_cfa_offset 16",
+    ".cfi_offset rbp, -16",
+    "mov rbp, rsp",
+    ".cfi_def_cfa_register rbp",
+    "push rbx",
+    ".cfi_offset rbx, -24",
+    "push qword ptr [rdi]",
+    "mov rbx, rdi",
+    "mov qword ptr [rdi], rsp",
+    "mov rsp, qword ptr [rsi]",
+    "and rsp, -16",
+    "mov rdi, rcx",
+    "call rdx",
+    "lea rsp, [rbp - 16]",
+    "pop qword ptr [rbx]",
+    "pop rbx",
+    "pop rbp",
+    ".cfi_def_cfa rsp, 8",
+    "ret",
+    ".cfi_endproc",
+);
+
+extern "C" {
+    fn keainie_base_switch(save: *mut u64, load: *const u64, run: extern "C" fn(*mut c_void), data: *mut c_void);
+}
+
+/// 换到 `load` 记着的栈上执行 `f`，现在的栈记进 `save`（见 keainie_base_switch）。`f` 里的 panic 在那边先接住，换回来再抛：
+/// 不让它跨过换栈的那几条指令。
+fn on_stack<R, F: FnOnce() -> R>(save: &Cell<u64>, load: &Cell<u64>, f: F) -> R {
+    struct Job<F, R> {
+        f: Option<F>,
+        out: Option<std::thread::Result<R>>,
+    }
+    extern "C" fn run<R, F: FnOnce() -> R>(job: *mut c_void) {
+        // 安全：下面传进来的就是它，这时没有别人在用
+        let job = unsafe { &mut *job.cast::<Job<F, R>>() };
+        if let Some(f) = job.f.take() {
+            job.out = Some(std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)));
+        }
+    }
+    let mut job = Job { f: Some(f), out: None };
+    // 安全：两个格子都是这条线程自己的；load 里是栈顶，或者换过来以前记下的栈指针，下面都没人用；run 不让 panic 出来
+    unsafe { keainie_base_switch(save.as_ptr(), load.as_ptr(), run::<R, F>, (&raw mut job).cast()) };
+    match job.out.expect("换了栈却没执行") {
+        Ok(r) => r,
+        Err(panic) => std::panic::resume_unwind(panic),
+    }
+}
+
+fn read_slots() -> Slots {
+    let (a, b, c);
+    // 安全：gs 总是指着本线程的数据，只读
+    unsafe {
+        asm!(
+            "mov {}, qword ptr gs:[0x30]",
+            "mov {}, qword ptr gs:[0x58]",
+            "mov {}, qword ptr gs:[0x60]",
+            out(reg) a, out(reg) b, out(reg) c,
+            options(nostack, preserves_flags, readonly)
+        );
+    }
+    [a, b, c]
+}
+
+/// 一个 Windows 进程共用的东西：PEB、启动参数（见 [`crate::blocks`]），和回答系统调用的函数。
+pub struct Process {
+    blocks: ProcessBlocks,
+    on_call: Box<dyn Fn(u32, Arguments) -> u32 + Send + Sync>,
+}
+
+impl Process {
+    /// `on_call` 收到编号和参数，返回状态码；总是在 Mac 这一侧执行。
+    ///
+    /// PEB、TEB 用 Mac 自己的内存，不在内存表里，程序查不到：只给测进出 Windows 代码的测试用。真跑程序用 [`Process::in_table`]。
+    pub fn new(on_call: impl Fn(u32, Arguments) -> u32 + Send + Sync + 'static) -> Result<Process, Error> {
+        Process::in_table(on_call, Arc::new(MacBlocks))
+    }
+
+    /// PEB、TEB、启动参数从 `blocks` 要（真跑程序时是内存表，ADR 0140）。
+    ///
+    /// 先放好低地址里的共享数据页：有了 `Process` 才有 `Thread`，有了 `Thread` 才能执行系统调用的入口。
+    pub fn in_table(
+        on_call: impl Fn(u32, Arguments) -> u32 + Send + Sync + 'static,
+        blocks: Arc<dyn Blocks>,
+    ) -> Result<Process, Error> {
+        low::prepare()?;
+        Ok(Process { blocks: ProcessBlocks::new(blocks, TEB_SIZE + 0x1000)?, on_call: Box::new(on_call) })
+    }
+
+    /// 备好主程序启动时要看的东西。`&mut`：还没有线程的时候才能叫。`stack` 是 exe 文件头里栈的预留和提交大小。
+    pub fn set_start(&mut self, start: &Start, image_base: *const u8, stack: (u64, u64)) -> Result<(), Error> {
+        self.blocks.set_start(start, image_base as u64, stack)
+    }
+
+    pub fn peb(&self) -> *const u8 {
+        self.blocks.peb()
+    }
+}
+
+/// Mac 自己的内存，按 64 KB 对齐，不在内存表里
+struct MacBlocks;
+
+impl Blocks for MacBlocks {
+    fn take(&self, size: usize) -> Result<*mut u8, Error> {
+        let region = Region::new(size)?;
+        let base = region.base;
+        // 由 give 还
+        std::mem::forget(region);
+        Ok(base)
+    }
+
+    fn give(&self, at: *mut u8, size: usize) {
+        drop(Region { base: at, size });
+    }
+}
+
+/// 当前这条线程的 Windows 一面。里面有裸指针，编译器不让它离开创建它的线程。
+pub struct Thread<'p> {
+    teb: TebBlock<'p>,
+    /// Windows 代码用的栈（ADR 0143）
+    stack: StackBlock<'p>,
+    /// 不在 Mac 这边时，系统自己的三个值存在这里
+    mac: Cell<Slots>,
+    /// 下一次回 Mac 这边，栈从哪里往下接着用：进 Windows 时记下
+    mac_stack: Cell<u64>,
+    /// 下一次进 Windows，栈从哪里往下接着用：开始是栈顶，回 Mac 这边时记下
+    windows_stack: Cell<u64>,
+    in_windows: Cell<bool>,
+    process: &'p Process,
+}
+
+impl<'p> Thread<'p> {
+    pub fn new(process: &'p Process) -> Result<Thread<'p>, Error> {
+        let teb = process.blocks.teb()?;
+        let stack = process.blocks.stack()?;
+        let (top, limit) = (stack.top() as usize, stack.limit() as usize);
+        let thread = Thread {
+            teb,
+            stack,
+            mac: Cell::new([0; 3]),
+            mac_stack: Cell::new(0),
+            windows_stack: Cell::new(top as u64),
+            in_windows: Cell::new(false),
+            process,
+        };
+        for (at, value) in
+            [(STACK_BASE, top), (STACK_LIMIT, limit), (SELF, thread.teb.base() as usize), (PEB, process.peb() as usize)]
+        {
+            // 安全：都在自己刚申请的内存里，按 8 字节对齐
+            unsafe { thread.teb.base().add(at).cast::<usize>().write(value) };
+        }
+        Ok(thread)
+    }
+
+    pub fn teb(&self) -> *const u8 {
+        self.teb.base()
+    }
+
+    /// 在这条线程的 Windows 栈上执行 `f`，里面可以调用 Windows 代码。返回或者 panic 时恢复系统的原值，换回原来的栈。
+    ///
+    /// `f` 里不要直接用 Mac 的系统函数，先用 [`Thread::mac`] 换回来。线程也不能在 `f` 里直接结束（`pthread_exit`）：
+    /// 系统会拿 0x60 那一格去 `free`。
+    pub fn windows<R>(&self, f: impl FnOnce() -> R) -> R {
+        assert!(!self.in_windows.get(), "已经在 Windows 这边了");
+        self.enter();
+        let _back = OnDrop(|| self.leave());
+        on_stack(&self.mac_stack, &self.windows_stack, f)
+    }
+
+    /// Windows 代码调回来时用：换回 Mac 线程自己的栈和系统的原值再执行 `f`，结束后再换成 Windows 的。
+    pub fn mac<R>(&self, f: impl FnOnce() -> R) -> R {
+        assert!(self.in_windows.get(), "本来就在 Mac 这边");
+        // 先换栈再换那三格：换栈的这几步还在程序的栈上，碰到保护页时，信号里要靠那三格认出是哪条线程的栈
+        on_stack(&self.windows_stack, &self.mac_stack, || self.here_on_mac(f))
+    }
+
+    /// 不换栈，只把那三格换回系统的原值执行 `f`。
+    fn here_on_mac<R>(&self, f: impl FnOnce() -> R) -> R {
+        self.leave();
+        let _back = OnDrop(|| self.enter());
+        f()
+    }
+
+    /// 碰到保护页的是不是这条线程自己的栈：是的话往下长一页，TEB 里的 StackLimit 跟着改，返回 true（ADR 0143、0144）。
+    pub(crate) fn grow_stack(&self, at: u64) -> bool {
+        let Some(limit) = self.stack.grow(at) else { return false };
+        // 安全：自己的 TEB，按 8 字节对齐
+        unsafe { self.teb.base().add(STACK_LIMIT).cast::<u64>().write(limit) };
+        true
+    }
+
+    /// 现在是不是在 Windows 这一侧。
+    pub fn in_windows(&self) -> bool {
+        self.in_windows.get()
+    }
+
+    /// 正在执行 Windows 代码的这条线程。
+    ///
+    /// 安全：只能在 [`Thread::windows`] 里面、没有换回 Mac 的时候用。
+    pub(crate) unsafe fn current<'a>() -> &'a Thread<'a> {
+        let teb = read_slots()[0] as *const u8;
+        unsafe { &**teb.add(OURS).cast::<*const Thread<'a>>() }
+    }
+
+    pub(crate) fn system_call(&self, number: u32, arguments: Arguments) -> u32 {
+        self.mac(|| (self.process.on_call)(number, arguments))
+    }
+
+    fn enter(&self) {
+        // `Thread` 在两次进来之间可能搬过家，所以每次都写
+        // 安全：自己多要的那一页
+        unsafe { self.teb.base().add(OURS).cast::<*const Thread>().write(self) };
+        self.mac.set(read_slots());
+        // 以线程数据块里记的为准：Mac 这边可能替它换过 TLS 指针
+        // 安全：都在自己的内存里；同一条线程，没有别人正在写
+        let values = [SELF, TLS_POINTER, PEB].map(|at| unsafe { self.teb.base().add(at).cast::<usize>().read() });
+        self.in_windows.set(true);
+        // 安全：离开以前只执行 Windows 代码，见 windows 的说明
+        unsafe { write_slots(values) };
+    }
+
+    fn leave(&self) {
+        // 安全：这是进来时从同一条线程读到的原值
+        unsafe { write_slots(self.mac.get()) };
+        self.in_windows.set(false);
+    }
+}
+
+/// 信号来的时候，这条线程可能在 Windows 那一侧，也可能不在。不管在哪一侧，都在 Mac 这一侧执行 `f`；在 Windows 那一侧时，
+/// 把这条线程交给 `f`。不换栈：信号本来就在备用栈上（`SA_ONSTACK`）。
+///
+/// 0x30 这一格系统不用（apple-oss-distributions 的 libsyscall/os/tsd.h 把 6 号格留给 Win64），不是 0 就是我们放的。
+pub(crate) fn on_mac_side<R>(f: impl FnOnce(Option<&Thread>) -> R) -> R {
+    if read_slots()[0] == 0 {
+        return f(None);
+    }
+    // 安全：那一格不是空的，就是在 Thread::windows 里面
+    let thread = unsafe { Thread::current() };
+    thread.here_on_mac(|| f(Some(thread)))
+}
+
+/// 不管怎么离开作用域都执行一次
+struct OnDrop<F: Fn()>(F);
+
+impl<F: Fn()> Drop for OnDrop<F> {
+    fn drop(&mut self) {
+        self.0();
+    }
+}

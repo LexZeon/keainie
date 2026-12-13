@@ -1,0 +1,162 @@
+// SPDX-License-Identifier: LGPL-2.1-or-later
+//! 底座自己放 exe、dll（ADR 0139）：和程序自己调用 `NtCreateSection(SEC_IMAGE)`、`NtMapViewOfSection` 走同一条路，
+//! 程序查得到、能改，查到的和真 Windows 一样。接导入的函数照 Windows 加载程序的做法写进去。不执行，所以 arm64 上也能用。
+
+use crate::calls::Calls;
+use crate::files::MacFile;
+use base_nt::process::ThisProcess;
+use base_nt::{Host, Status};
+use base_pe::{Export, Image, Import, Imported, DIR_DELAY_IMPORT};
+use std::collections::BTreeMap;
+use std::ops::Range;
+use std::path::Path;
+use std::{fmt, io};
+
+#[derive(Debug)]
+pub enum Error {
+    Image(base_pe::Error),
+    /// 系统不给内存，或者不让改权限
+    Memory(io::Error),
+    /// 命令行这些放不下，或者里面有 0
+    Start(base_nt::start::Error),
+    /// 没有程序要用的 dll，或者 dll 里没有它要用的函数
+    Missing(String),
+    /// 没错，但底座还没做
+    Unsupported(&'static str),
+    /// 读不了文件
+    File(std::path::PathBuf, io::Error),
+    /// 系统调用的规则说不行
+    Status(Status),
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Error::Image(e) => write!(f, "{e}"),
+            Error::Memory(e) => write!(f, "内存：{e}"),
+            Error::Start(base_nt::start::Error::TooLong) => write!(f, "命令行或路径太长"),
+            Error::Start(base_nt::start::Error::ZeroInside) => write!(f, "命令行、路径或环境变量里有 0"),
+            Error::Missing(what) => write!(f, "没有程序要用的 {what}"),
+            Error::Unsupported(what) => write!(f, "还没做：{what}"),
+            Error::File(path, e) => write!(f, "读不了 {}：{e}", path.display()),
+            Error::Status(status) => write!(f, "{:08X}", status.0),
+        }
+    }
+}
+
+impl std::error::Error for Error {}
+
+impl From<base_pe::Error> for Error {
+    fn from(e: base_pe::Error) -> Self {
+        Error::Image(e)
+    }
+}
+
+/// 放进程序内存里的一个映像。内存归程序（内存表）：放掉它不还内存，程序自己能取消，和真 Windows 一样。
+/// 所以只在程序开始执行以前用它查导出、编号。
+pub struct Placed {
+    range: Range<u64>,
+    /// 整个文件：查导出、系统调用编号时要按文件头找
+    file: Vec<u8>,
+}
+
+/// 放 `path` 这个映像。它要导入的每个东西用 `find` 找地址。
+///
+/// 放不回自己的地址又要改重定位的（40000003）、给别的处理器的（4000000E），底座的近路还不会处理，拒绝；
+/// 中途出错时放好的那一份取消掉，不留在程序的内存里。
+pub fn place<H: Host<File = MacFile>, P: ThisProcess>(
+    calls: &Calls<H, P>,
+    path: &Path,
+    mut find: impl FnMut(&Import) -> Result<u64, Error>,
+) -> Result<Placed, Error> {
+    let bytes = std::fs::read(path).map_err(|e| Error::File(path.to_path_buf(), e))?;
+    let parsed = Image::parse(&bytes)?;
+    // 延迟导入要程序里的一段代码在第一次调用时去接，近路没有，先拒绝，别让它跳进没接好的地址（顾问 19:00）
+    if parsed.dirs[DIR_DELAY_IMPORT].size != 0 {
+        return Err(Error::Unsupported("有延迟导入表的映像"));
+    }
+    let is_64 = parsed.is_64;
+    let opened = std::fs::File::open(path).map_err(|e| Error::File(path.to_path_buf(), e))?;
+    let (range, status) = calls.map_image(opened).map_err(Error::Status)?;
+    let placed = Placed { range, file: bytes };
+    let mut bind = || -> Result<(), Error> {
+        match status {
+            Status::SUCCESS => {}
+            Status::IMAGE_MACHINE_TYPE_MISMATCH => return Err(Error::Unsupported("给别的处理器的映像（4000000E）")),
+            _ => return Err(Error::Unsupported("放不回自己的地址、要自己改重定位的映像（40000003）")),
+        }
+        let pointer = if is_64 { 8 } else { 4 };
+        for import in placed.image().imports(placed.memory()?)? {
+            let address = find(&import)?.to_le_bytes();
+            if address[pointer..].iter().any(|b| *b != 0) {
+                return Err(base_pe::Error::Invalid("给 32 位映像的地址超过 4 GB").into());
+            }
+            // imports 已经确认不超出映像
+            calls.patch(placed.range.start + u64::from(import.slot), &address[..pointer]).map_err(Error::Status)?;
+        }
+        Ok(())
+    };
+    match bind() {
+        Ok(()) => Ok(placed),
+        Err(e) => {
+            let _ = calls.space.unmap_view(placed.range.start);
+            Err(e)
+        }
+    }
+}
+
+/// 第 ① 关的近路只认 ntdll.dll（ADR 0133）：要导入的东西从它的导出里按名字找。
+/// 按序号导入、转给别的 dll 的导出都还接不了，拒绝并说明，不接错（顾问 19:00）。
+pub fn from_ntdll(ntdll: &Placed, import: &Import) -> Result<u64, Error> {
+    if !import.dll.eq_ignore_ascii_case("ntdll.dll") {
+        return Err(Error::Missing(import.dll.clone()));
+    }
+    match &import.what {
+        Imported::Name(name) => ntdll.export(name)?.ok_or_else(|| Error::Missing(format!("{name}（{}）", import.dll))),
+        Imported::Ordinal(_) => Err(Error::Unsupported("按序号导入")),
+    }
+}
+
+impl Placed {
+    pub fn base(&self) -> u64 {
+        self.range.start
+    }
+
+    pub fn size(&self) -> u64 {
+        self.range.end - self.range.start
+    }
+
+    fn image(&self) -> Image<'_> {
+        Image::parse(&self.file).expect("放的时候读过一遍")
+    }
+
+    /// 入口的地址；没有入口的 dll 返回 None。
+    pub fn entry(&self) -> Option<u64> {
+        let rva = self.image().entry_rva;
+        (rva != 0 && u64::from(rva) < self.size()).then(|| self.range.start + u64::from(rva))
+    }
+
+    /// 按名字找导出的函数或变量。
+    pub fn export(&self, name: &str) -> Result<Option<u64>, Error> {
+        match self.image().export(self.memory()?, name)? {
+            None => Ok(None),
+            Some(Export::Rva(rva)) => Ok((u64::from(rva) < self.size()).then(|| self.range.start + u64::from(rva))),
+            Some(Export::Forward(_)) => Err(Error::Unsupported("转给别的 dll 的导出")),
+        }
+    }
+
+    /// 这个映像是 ntdll.dll 时，它用的系统调用编号。
+    pub fn system_calls(&self) -> Result<BTreeMap<u32, String>, Error> {
+        Ok(base_nt::numbers::read(&self.image(), self.memory()?)?)
+    }
+
+    /// 整段内存，只读。程序开始执行以后不能再用：程序可能已经把这块取消了。
+    fn memory(&self) -> Result<&[u8], Error> {
+        // 有哪一节不让读，碰到就是整个进程崩掉，所以先拒绝
+        if self.image().sections.iter().any(|s| !(s.readable() || s.writable() || s.executable())) {
+            return Err(Error::Unsupported("有不可读的节的映像"));
+        }
+        // 安全：程序还没开始执行，映像是刚放好的，各节都能读
+        Ok(unsafe { std::slice::from_raw_parts(self.range.start as *const u8, self.size() as usize) })
+    }
+}

@@ -43,6 +43,11 @@ Wine 的「下半截」（Windows 程序以下、macOS 以上那一层）在固�
 
 停下来的意思是「这条路走到头，换一条」，不是挑战结束。每关过没过都公开。
 
+进展：
+- 第 ① 关 2026-12-12 过了：`tools/nt-answers/hello.c` 由 `keainie-base` 跑，打印一行字、退出码 0；进程里只有系统的库和 `keainie-base`，
+  没有 Wine 的 unix 侧代码，没开 wineserver；`keainie-base <ntdll.dll> hello.exe` 一条命令复现。借了 Wine 的 ntdll.dll（钉死的 k6 那份），
+  但没走它自己的启动流程：exe 导入的函数由底座直接接上（ADR 0133）。同一天单题 21 / 28（ADR 0160、0161）。
+
 ## 后果
 - 主线变慢：新功能和兼容性修复的轮数大约减到四分之一。
 - 整个重写赶不上 macOS 28（顾问和我的判断）。macOS 28 的后备仍是原生 ARM64 的 Wine（ADR 0014），两条路不互相替代。

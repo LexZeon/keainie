@@ -1,0 +1,288 @@
+// SPDX-License-Identifier: LGPL-2.1-or-later
+//! 安全地碰程序给的地址。
+//!
+//! 底座和 Windows 代码在同一个进程里，地址能不能用，碰一下就知道，不用过桥去问系统。碰到坏地址时 macOS 会发信号；
+//! 信号来自这里的几条指令，就跳到「不行」那一句继续，别处来的照原样交回去。
+//! 这之前先问一下内存表：写时复制的页第一次被写，补好就能接着写（见 [`help_with`]）。
+//! 用的都是公开接口：`sigaction`，和它给的 `ucontext_t`（man sigaction）。
+
+use base_nt::space::Fault;
+use base_nt::Memory;
+use std::cell::Cell;
+use std::ffi::{c_int, c_void};
+use std::ptr::null_mut;
+use std::sync::atomic::{AtomicPtr, Ordering};
+use std::sync::OnceLock;
+
+/// 不大于任何一种 Mac 内存页（Intel 和 Rosetta 4 KB，Apple 芯片 16 KB），也是 Windows 的页
+const PAGE: usize = 0x1000;
+
+// 三个函数都不用栈，所以从中间任何一句跳到 keainie_base_failed 都能正常返回
+// .alt_entry：和前面的算一整块。on_fault 靠「在 guarded 和 failed 之间」来认，链接器不能把它们拆开或者换顺序
+#[cfg(target_arch = "aarch64")]
+std::arch::global_asm!(
+    ".p2align 2",
+    ".globl _keainie_base_guarded",
+    "_keainie_base_guarded:",
+    ".globl _keainie_base_copy",
+    ".alt_entry _keainie_base_copy", // (到哪, 从哪, 多少字节)
+    "_keainie_base_copy:",
+    "cbz x2, 3f",
+    "2: ldrb w8, [x1], #1",
+    "strb w8, [x0], #1",
+    "subs x2, x2, #1",
+    "b.ne 2b",
+    "3: mov w0, #1",
+    "ret",
+    ".globl _keainie_base_touch_read",
+    ".alt_entry _keainie_base_touch_read", // (第一个字节, 下一页, 还有几页)
+    "_keainie_base_touch_read:",
+    "ldrb w8, [x0]",
+    "cbz x2, 3f",
+    "2: ldrb w8, [x1]",
+    "add x1, x1, #0x1000",
+    "subs x2, x2, #1",
+    "b.ne 2b",
+    "3: mov w0, #1",
+    "ret",
+    ".globl _keainie_base_touch_write",
+    ".alt_entry _keainie_base_touch_write", // 同上；加 0，不改内容，也不会盖掉别的线程刚写的
+    "_keainie_base_touch_write:",
+    "ldaddb wzr, w8, [x0]",
+    "cbz x2, 3f",
+    "2: ldaddb wzr, w8, [x1]",
+    "add x1, x1, #0x1000",
+    "subs x2, x2, #1",
+    "b.ne 2b",
+    "3: mov w0, #1",
+    "ret",
+    ".globl _keainie_base_failed",
+    ".alt_entry _keainie_base_failed",
+    "_keainie_base_failed:",
+    "mov w0, #0",
+    "ret",
+);
+
+#[cfg(target_arch = "x86_64")]
+std::arch::global_asm!(
+    ".globl _keainie_base_guarded",
+    "_keainie_base_guarded:",
+    ".globl _keainie_base_copy",
+    ".alt_entry _keainie_base_copy",
+    "_keainie_base_copy:",
+    "test rdx, rdx",
+    "je 3f",
+    "2: mov al, byte ptr [rsi]",
+    "mov byte ptr [rdi], al",
+    "inc rsi",
+    "inc rdi",
+    "dec rdx",
+    "jne 2b",
+    "3: mov eax, 1",
+    "ret",
+    ".globl _keainie_base_touch_read",
+    ".alt_entry _keainie_base_touch_read",
+    "_keainie_base_touch_read:",
+    "mov al, byte ptr [rdi]",
+    "test rdx, rdx",
+    "je 3f",
+    "2: mov al, byte ptr [rsi]",
+    "add rsi, 0x1000",
+    "dec rdx",
+    "jne 2b",
+    "3: mov eax, 1",
+    "ret",
+    ".globl _keainie_base_touch_write",
+    ".alt_entry _keainie_base_touch_write",
+    "_keainie_base_touch_write:",
+    "lock add byte ptr [rdi], 0",
+    "test rdx, rdx",
+    "je 3f",
+    "2: lock add byte ptr [rsi], 0",
+    "add rsi, 0x1000",
+    "dec rdx",
+    "jne 2b",
+    "3: mov eax, 1",
+    "ret",
+    ".globl _keainie_base_failed",
+    ".alt_entry _keainie_base_failed",
+    "_keainie_base_failed:",
+    "xor eax, eax",
+    "ret",
+);
+
+extern "C" {
+    fn keainie_base_guarded();
+    fn keainie_base_copy(to: *mut u8, from: u64, len: usize) -> c_int;
+    fn keainie_base_touch_read(first: u64, next_page: u64, pages: usize) -> c_int;
+    fn keainie_base_touch_write(first: u64, next_page: u64, pages: usize) -> c_int;
+    fn keainie_base_failed();
+}
+
+/// 坏地址在 macOS 上有两种信号：没有这块内存、有但不许这样碰
+const SIGNALS: [c_int; 2] = [libc::SIGSEGV, libc::SIGBUS];
+static BEFORE: OnceLock<[libc::sigaction; 2]> = OnceLock::new();
+
+/// 程序给的地址，底座按原值碰。
+#[derive(Debug, Clone, Copy)]
+pub struct ProgramMemory(());
+
+impl ProgramMemory {
+    /// 第一次叫的时候装上接信号的函数。
+    pub fn new() -> ProgramMemory {
+        BEFORE.get_or_init(|| {
+            SIGNALS.map(|signal| {
+                // 安全：on_fault 只做信号里能做的事。先来的那个记在 BEFORE 里；装好到记下之间别的线程出错，
+                // on_fault 会当成没有先来的，照默认处理
+                unsafe {
+                    let mut ours: libc::sigaction = std::mem::zeroed();
+                    ours.sa_sigaction = on_fault as extern "C" fn(_, _, _) as usize;
+                    ours.sa_flags = libc::SA_SIGINFO | libc::SA_ONSTACK;
+                    let mut before = std::mem::zeroed();
+                    assert_eq!(libc::sigaction(signal, &ours, &mut before), 0);
+                    before
+                }
+            })
+        });
+        ProgramMemory(())
+    }
+}
+
+impl ProgramMemory {
+    /// 写到程序给的地址。不能写就返回 false，前面能写的可能已经写了。
+    pub fn write(&self, at: u64, bytes: &[u8]) -> bool {
+        GUARD.set(false);
+        // 安全：从自己的内存读；写到坏地址会回到 keainie_base_failed
+        unsafe { keainie_base_copy(at as *mut u8, bytes.as_ptr() as u64, bytes.len()) != 0 }
+    }
+}
+
+impl Default for ProgramMemory {
+    fn default() -> Self {
+        ProgramMemory::new()
+    }
+}
+
+/// 碰了哪里、是不是写，答能不能补上。
+pub type Helper = dyn Fn(u64, bool) -> Fault + Send + Sync;
+static HELPER: AtomicPtr<Box<Helper>> = AtomicPtr::new(null_mut());
+
+/// 以后有人碰了不许碰的内存，先问 `helper`。后来的换掉先来的；先来的不释放，别的线程可能正在用。
+///
+/// `helper` 在信号里执行，可以拿锁、申请内存：出错的总是程序的代码，或者这里的几条指令，那时这条线程没拿着底座的锁。
+pub fn help_with(helper: Box<Helper>) {
+    ProgramMemory::new();
+    HELPER.store(Box::into_raw(Box::new(helper)), Ordering::Release);
+}
+
+/// 同一条指令在同一个地方最多连着再试几次。表里说能写、写了又出错，才会用到
+const MOST_TRIES: u32 = 100;
+
+thread_local! {
+    /// 这条线程上一次碰程序的内存不行，是因为碰到了保护页（[`Memory::hit_guard`]）
+    static GUARD: Cell<bool> = const { Cell::new(false) };
+}
+
+/// 补好了，或者值得再试一次。
+fn helped(pc: u64, at: u64, write: bool) -> bool {
+    thread_local!(static LAST: Cell<(u64, u64, u32)> = const { Cell::new((0, 0, 0)) });
+    // 安全：存进去以后就不释放
+    let Some(helper) = (unsafe { HELPER.load(Ordering::Acquire).as_ref() }) else { return false };
+    // grow：碰到的是不是正在执行 Windows 代码的这条线程自己的栈，是的话往下长一页（ADR 0143、0144）
+    let help = |grow: &dyn Fn(u64) -> bool| {
+        let tries = match helper(at, write) {
+            Fault::Wrong => return false,
+            // 保护已经去掉了。线程自己的栈：往下长一页，接着执行，程序收不到异常（start_stack_grow）
+            Fault::Guard if grow(at) => 0,
+            // 别处的。底座自己碰的：算不行，记下是保护页，各个调用照真 Windows 回答（guard_touch_by_*，ADR 0141）；
+            // 程序的代码碰的：要把 STATUS_GUARD_PAGE_VIOLATION 交给程序，还不会，照旧算错
+            Fault::Guard => {
+                GUARD.set(true);
+                return false;
+            }
+            Fault::Fixed => 0,
+            Fault::Writable => match LAST.get() {
+                (last_pc, last_at, tries) if (last_pc, last_at) == (pc, at) => tries + 1,
+                _ => 1,
+            },
+        };
+        LAST.set((pc, at, tries));
+        tries < MOST_TRIES
+    };
+    // Windows 代码出的错，要先换回 Mac 这一侧，才能用 Mac 的系统函数
+    #[cfg(target_arch = "x86_64")]
+    return crate::thread::on_mac_side(|thread| help(&|at| thread.is_some_and(|t| t.grow_stack(at))));
+    #[cfg(not(target_arch = "x86_64"))]
+    help(&|_| false)
+}
+
+extern "C" fn on_fault(signal: c_int, info: *mut libc::siginfo_t, context: *mut c_void) {
+    // 安全：带 SA_SIGINFO 时，第三个参数就是出错线程的 ucontext_t，改了它，返回时就从新的地方接着跑
+    unsafe {
+        let machine = &mut *(*context.cast::<libc::ucontext_t>()).uc_mcontext;
+        // 是不是写：arm64 看 ESR 的 WnR 位（Arm 架构手册，数据异常的第 6 位），x86_64 看错误码的第 1 位（Intel 手册卷 3「Page-Fault Exception」）
+        #[cfg(target_arch = "aarch64")]
+        let (at, write) =
+            (&mut machine.__ss.__pc, machine.__es.__esr >> 27 == 0b10010 && machine.__es.__esr & 0x40 != 0);
+        #[cfg(target_arch = "x86_64")]
+        let (at, write) = (&mut machine.__ss.__rip, machine.__es.__err & 2 != 0);
+        if helped(*at, (*info).si_addr as u64, write) {
+            return;
+        }
+        let failed = keainie_base_failed as *const () as u64;
+        if (keainie_base_guarded as *const () as u64..failed).contains(at) {
+            *at = failed;
+            return;
+        }
+        // 不是这里的：交给先来的。没有先来的就恢复默认，返回后同一句再错一次，照常崩溃
+        let which = usize::from(signal == libc::SIGBUS);
+        match BEFORE.get().map(|b| b[which]) {
+            Some(b) if b.sa_sigaction != libc::SIG_DFL && b.sa_sigaction != libc::SIG_IGN => {
+                if b.sa_flags & libc::SA_SIGINFO != 0 {
+                    let f: extern "C" fn(c_int, *mut libc::siginfo_t, *mut c_void) =
+                        std::mem::transmute(b.sa_sigaction);
+                    f(signal, info, context);
+                } else {
+                    let f: extern "C" fn(c_int) = std::mem::transmute(b.sa_sigaction);
+                    f(signal);
+                }
+            }
+            _ => {
+                libc::signal(signal, libc::SIG_DFL);
+            }
+        }
+    }
+}
+
+/// 每一页碰一下。
+fn touch(at: u64, len: usize, touch: unsafe extern "C" fn(u64, u64, usize) -> c_int) -> bool {
+    GUARD.set(false);
+    let Some(last) = (len as u64).checked_sub(1) else { return true };
+    let Some(last) = at.checked_add(last) else { return false };
+    let page = |a: u64| a / PAGE as u64;
+    // 安全：碰到坏地址会回到 keainie_base_failed
+    unsafe { touch(at, (page(at) + 1).wrapping_mul(PAGE as u64), (page(last) - page(at)) as usize) != 0 }
+}
+
+impl Memory for ProgramMemory {
+    fn read_i64(&self, at: u64) -> Option<i64> {
+        GUARD.set(false);
+        let mut value = [0; 8];
+        // 安全：写到自己的 8 个字节里；读到坏地址会回到 keainie_base_failed
+        (unsafe { keainie_base_copy(value.as_mut_ptr(), at, 8) } != 0).then(|| i64::from_ne_bytes(value))
+    }
+    fn read(&self, at: u64, out: &mut [u8]) -> bool {
+        GUARD.set(false);
+        // 安全：写到自己的 `out` 里；读到坏地址会回到 keainie_base_failed
+        out.is_empty() || unsafe { keainie_base_copy(out.as_mut_ptr(), at, out.len()) } != 0
+    }
+    fn can_read(&self, at: u64, len: usize) -> bool {
+        touch(at, len, keainie_base_touch_read)
+    }
+    fn can_write(&self, at: u64, len: usize) -> bool {
+        touch(at, len, keainie_base_touch_write)
+    }
+    fn hit_guard(&self) -> bool {
+        GUARD.get()
+    }
+}

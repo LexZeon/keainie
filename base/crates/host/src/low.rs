@@ -1,0 +1,75 @@
+// SPDX-License-Identifier: LGPL-2.1-or-later
+//! 低 8 GB 地址：留给 Windows 代码，和里面两页固定位置的东西（ADR 0129、0132）。
+//!
+//! 32 位程序只能用低 4 GB；不能搬家的老式 64 位 exe 默认要放在 0x140000000；共享数据页固定在 0x7ffe0000。
+//! 这一段在链接时就划好（build.rs），进程一开始就占着，macOS 的 malloc、动态库都放不进来。
+//! 做法参考了 Wine：loader/main.c 的 WINE_RESERVE（CrossOver 26.3.0 的源码），
+//! Copyright 2000 Alexandre Julliard，LGPL-2.1-or-later。
+
+use crate::entry::keainie_base_entry;
+use crate::module::Error;
+use base_nt::numbers::{DISPATCHER_POINTER, SYSTEM_CALL_FLAG};
+use std::ops::Range;
+use std::sync::{Mutex, PoisonError};
+use std::{io, ptr};
+
+/// 归 Windows 用的低地址
+pub const LOW: Range<usize> = 0x1000..0x2_0000_0000;
+const PAGE: usize = 0x1000;
+
+// 一个不占磁盘、只占地址的空段。大小就是 LOW 的大小
+std::arch::global_asm!(".zerofill KEAINIE_LOW,KEAINIE_LOW,_keainie_base_low,0x1fffff000,12");
+
+extern "C" {
+    static keainie_base_low: u8;
+}
+
+struct Address(*const u8);
+// 安全：只是一个地址，不通过它读写
+unsafe impl Sync for Address {}
+/// 离代码 8 GB 远，指令里的 32 位偏移够不着，所以地址存成数据
+static LOW_START: Address = Address(&raw const keainie_base_low);
+
+/// 占好低地址，放好共享数据页和它后面那一页。只做一次，以后直接返回。
+///
+/// **没有这两页，执行 ntdll.dll 里任何系统调用的入口都会直接进到苹果的内核**，所以 `Process::new` 会先叫它。
+pub fn prepare() -> Result<(), Error> {
+    static DONE: Mutex<bool> = Mutex::new(false);
+    let mut done = DONE.lock().unwrap_or_else(PoisonError::into_inner);
+    if *done {
+        return Ok(());
+    }
+    // 链接参数漏了的话，这一段会在别的地方。这时绝不能往固定地址上放东西，会盖掉别人的内存
+    // 安全：读自己的静态变量；不让编译器提前算，它会算成够不着的偏移
+    if unsafe { ptr::read_volatile(&raw const LOW_START.0) } as usize != LOW.start {
+        return Err(Error::Unsupported("这个程序链接时没有留出低地址（见 base/crates/host/build.rs）"));
+    }
+    place(LOW.start, LOW.end - LOW.start, libc::PROT_NONE)?;
+    page_with(SYSTEM_CALL_FLAG as usize, 1u8)?;
+    page_with(DISPATCHER_POINTER as usize, keainie_base_entry as *const () as usize)?;
+    *done = true;
+    Ok(())
+}
+
+/// 在 `at` 所在的那一页放 `value`，别处是 0，然后改成只读：Windows 上程序也不能改这一页。
+fn page_with<T>(at: usize, value: T) -> Result<(), Error> {
+    let page = at & !(PAGE - 1);
+    place(page, PAGE, libc::PROT_READ | libc::PROT_WRITE)?;
+    // 安全：刚放好的一页，`at` 按 T 对齐
+    unsafe { (at as *mut T).write(value) };
+    match unsafe { libc::mprotect(page as *mut _, PAGE, libc::PROT_READ) } {
+        0 => Ok(()),
+        _ => Err(Error::Memory(io::Error::last_os_error())),
+    }
+}
+
+/// 换掉一段低地址里的内容。
+fn place(at: usize, len: usize, access: i32) -> Result<(), Error> {
+    assert!(LOW.start <= at && at + len <= LOW.end);
+    let flags = libc::MAP_FIXED | libc::MAP_NORESERVE | libc::MAP_PRIVATE | libc::MAP_ANON;
+    // 安全：prepare 已经确认这一段是自己的
+    match unsafe { libc::mmap(at as *mut _, len, access, flags, -1, 0) } {
+        libc::MAP_FAILED => Err(Error::Memory(io::Error::last_os_error())),
+        _ => Ok(()),
+    }
+}

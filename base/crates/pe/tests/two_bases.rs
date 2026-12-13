@@ -229,12 +229,19 @@ fn a_bad_relocation_table_leaves_the_whole_image_alone() {
             assert!(got == placed(&image, image.preferred_base).1, "坏的一项在 {at:#x}：应该一个字节都不改");
         }
 
-        // 有文档、底座还没做的类型要说出来，不能当成坏表
+        // 文档里有的别的类型（LOW），x86 和 x64 上也当成坏表（image_reloc_types）
         let mut low = file.clone();
         low[start + 9] = low[start + 9] & 0x0f | 0x20;
-        let image = Image::parse(&low).unwrap();
+        assert_eq!(placed(&Image::parse(&low).unwrap(), other).0, Placement::NotRelocated);
+
+        // 结尾超出映像的一项，连 section 都建不成（image_reloc_last_bytes_of_image）
+        let mut last = file.clone();
+        let image = Image::parse(&file).unwrap();
+        last[start..start + 4].copy_from_slice(&(image.size_of_image - 0x1000).to_le_bytes());
+        last[start + 8..start + 10].copy_from_slice(&0xaffeu16.to_le_bytes());
+        let image = Image::parse(&last).unwrap();
         let mut out = vec![0; image.size_of_image as usize];
-        assert!(matches!(image.lay_out(other, &mut out), Err(Error::Unsupported(_))));
+        assert_eq!(image.lay_out(other, &mut out), Err(Error::RelocPastTheEnd));
 
         // 目录是空的，又没有「去掉重定位」的标志：只改文件头里的 ImageBase
         let mut empty = file.clone();
@@ -301,6 +308,11 @@ fn damaged_files_are_errors_not_panics() {
         ok
     };
     assert!(try_it(&file));
+    // 可选头的长度写成 0：文件头里的 ImageBase 就不在文件头的范围里了，要在动手以前拒绝
+    let mut no_optional = file.clone();
+    let pe = get(&file, 0x3c) as usize;
+    no_optional[pe + 20..pe + 22].fill(0);
+    assert!(Image::parse(&no_optional).is_err());
     for n in (0..file.len()).step_by(7).chain(0..2048) {
         assert!(!try_it(&file[..n.min(file.len() - 1)]) || n > 2048, "截到 {n} 字节还说成功");
     }

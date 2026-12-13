@@ -1,0 +1,92 @@
+// SPDX-License-Identifier: LGPL-2.1-or-later
+//! 装好一个 exe，从它的入口开始执行，到它结束为止（第 ① 关）。
+//!
+//! 走的是近路（ADR 0133）：不经过 ntdll.dll 自己的启动流程，exe 导入的函数由这里直接接上，只认 ntdll.dll。
+//! exe 和 ntdll.dll 照程序自己映射 exe、dll 的同一条路放进内存表（ADR 0139），PEB、TEB、启动参数也从内存表要（ADR 0140），程序查得到。
+
+use crate::calls::Calls;
+use crate::files::{self, MacFile};
+use crate::load::{self, Error};
+use crate::pages::MacPages;
+use crate::thread::{Process, Thread};
+use base_nt::process::{self, mac_exit_code, ThisProcess};
+use base_nt::start::Start;
+use base_nt::{Host, Object, Status};
+use base_pe::{Image, DIR_TLS, FILE_DLL};
+use std::convert::Infallible;
+use std::ffi::c_void;
+use std::os::fd::BorrowedFd;
+use std::path::Path;
+use std::sync::Arc;
+
+/// 真的在跑的进程用到的 Mac 这边的东西。
+pub struct Mac;
+
+impl Host for Mac {
+    type File = MacFile;
+    type Process = NoOther;
+    type Pages = MacPages;
+}
+
+/// 还没有哪个系统调用能拿到别的进程
+pub enum NoOther {}
+
+impl process::Process for NoOther {
+    fn is_this_process(&self) -> bool {
+        match *self {}
+    }
+    fn end(&self, _: u32) -> Result<(), Status> {
+        match *self {}
+    }
+}
+
+struct Current;
+
+impl ThisProcess for Current {
+    /// 还没有哪个系统调用能开线程，所以没有别的
+    fn end_other_threads(&self, _: u32) {}
+
+    fn exit(&self, code: u32) -> ! {
+        // 用 _exit：exit 会执行 Mac 这边的收尾函数，别的线程这时可能拿着它们要的锁
+        // 安全：不再回来
+        unsafe { libc::_exit(mac_exit_code(code).into()) }
+    }
+}
+
+/// 执行 `exe`。`start` 里的三个句柄不用填：是这个 Mac 进程自己的标准输入、输出、错误。
+///
+/// 只有没能开始才返回；开始以后，这个 Mac 进程和程序一起结束，退出码也是它的（只留低 8 位，见 [`mac_exit_code`]）。
+pub fn run(ntdll: &Path, exe: &Path, mut start: Start) -> Result<Infallible, Error> {
+    let file = std::fs::read(exe).map_err(|e| Error::File(exe.to_path_buf(), e))?;
+    let image = Image::parse(&file)?;
+    if image.characteristics & FILE_DLL != 0 {
+        return Err(Error::Unsupported("直接执行 dll"));
+    }
+    if image.dirs[DIR_TLS].size != 0 {
+        return Err(Error::Unsupported("有线程局部变量（TLS）的程序"));
+    }
+    let calls = Arc::new(Calls::<Mac, Current>::new(Current, MacPages::new()?));
+    calls.watch_faults();
+    let ntdll = load::place(&calls, ntdll, |_| Err(Error::Unsupported("要从别的 dll 导入东西的 ntdll.dll")))?;
+    let module = load::place(&calls, exe, |import| load::from_ntdll(&ntdll, import))?;
+    let entry = module.entry().ok_or(Error::Unsupported("没有入口的程序"))?;
+
+    for (fd, handle) in [(0, &mut start.input), (1, &mut start.output), (2, &mut start.error)] {
+        // 安全：只是去问系统这个 fd 开没开着；没开的返回 None
+        let file = files::standard(unsafe { BorrowedFd::borrow_raw(fd) }).map_err(Error::Memory)?;
+        *handle = file.map_or(0, |(file, access)| calls.handles.insert(Object::File(Arc::new(file)), access));
+    }
+    let mut process = Process::in_table(Arc::clone(&calls).by_number(ntdll.system_calls()?), Arc::clone(&calls) as _)?;
+    calls.set_peb(process.peb() as u64);
+    process.set_start(&start, module.base() as *const u8, (image.stack_reserve, image.stack_commit))?;
+
+    let thread = Thread::new(&process)?;
+    // 主线程从 exe 的入口开始跑：查它的起始地址时给这个（NtQueryInformationThread/start_address_current）
+    let main = Arc::new(base_nt::thread::Thread::new(entry));
+    let _main = main.enter();
+    // 安全：入口在刚放好的映像里，导入的函数都接上了，这条线程的数据块也备好了
+    let entry: extern "win64" fn() -> u32 = unsafe { std::mem::transmute::<*const c_void, _>(entry as *const c_void) };
+    let code = thread.windows(|| entry());
+    // 入口返回，就是最后一条线程结束，进程的退出码是它的（文档「Terminating a Process」）
+    calls.this.exit(code)
+}

@@ -1,0 +1,244 @@
+// SPDX-License-Identifier: LGPL-2.1-or-later
+//! 映射 exe、dll（SEC_IMAGE）：照 PE 文件摆好一份放在共享内存里，几个视图、同一个文件建的几个 section 都用这一份。
+//! 放进程序内存、挑地方在 [`crate::space`]。
+//! 依据：文档「PE Format」「CreateFileMapping」，和 tools/nt-answers/q_image.h 里的题；为什么这样做见 ADR 0137。
+
+use crate::section::Source;
+use crate::space::{self, PAGE};
+use crate::Status;
+use base_pe::{Error, Piece, Relocations, MACHINE_AMD64};
+use std::ops::Range;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
+
+/// 文件头总在文件最前面，读这么多就够。更长的先不认
+const HEAD: u64 = 0x1_0000;
+
+/// `NtQuerySection` 的 SectionImageInformation 多大。
+pub const INFORMATION_SIZE: usize = 0x40;
+
+/// 一个 exe 或 dll，已经摆成内存里的样子。
+pub struct Image<S> {
+    source: S,
+    size: u64,
+    /// 一段一段是什么保护，从小到大。没提到的是空隙，不许碰
+    parts: Vec<(Range<u64>, u32)>,
+    is_64: bool,
+    other_machine: bool,
+    entry: u32,
+    /// 第一次要知道放在哪的时候定下来，内容也改成放在那里的样子，以后不再变：后面的视图就算在别处，看到的也是这一份
+    /// （image_twice、image_again）。不能换地方的一开始就定了，是文件里写的地址
+    home: Mutex<Option<u64>>,
+    preferred: u64,
+    /// 系统会替它改的才有
+    relocations: Option<Relocations>,
+    /// 入口的地址还没填
+    information: [u8; INFORMATION_SIZE],
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// 建不成时说什么（NtCreateSection/image_*）。
+fn status_of(error: Error) -> Status {
+    match error {
+        Error::NotMz => Status::INVALID_IMAGE_NOT_MZ,
+        Error::NotPe => Status::INVALID_IMAGE_PROTECT,
+        Error::Unsupported(_) => Status::NOT_IMPLEMENTED,
+        Error::RelocPastTheEnd => Status::ACCESS_VIOLATION,
+        Error::Truncated(_) | Error::Invalid(_) | Error::RelocsStripped => Status::INVALID_IMAGE_FORMAT,
+    }
+}
+
+/// 一节刚映射进来时的保护（NtQueryVirtualMemory/image_section_flags）：能写的都是写时复制，除了说好要共用的。
+fn protect_of(section: &base_pe::Section) -> u32 {
+    match (section.executable(), section.writable(), section.readable()) {
+        (false, false, false) => space::PAGE_NOACCESS,
+        (false, false, true) => space::PAGE_READONLY,
+        (false, true, _) if section.shared() => space::PAGE_READWRITE,
+        (false, true, _) => space::PAGE_WRITECOPY,
+        (true, false, false) => space::PAGE_EXECUTE,
+        (true, false, true) => space::PAGE_EXECUTE_READ,
+        (true, true, _) if section.shared() => space::PAGE_EXECUTE_READWRITE,
+        (true, true, _) => space::PAGE_EXECUTE_WRITECOPY,
+    }
+}
+
+/// 整个映像一段一段的保护：文件头只读，后面一节一段。不按节分的整个是一段（image_low_alignment）。
+fn parts_of(image: &base_pe::Image) -> Vec<(Range<u64>, u32)> {
+    let size = u64::from(image.size_of_image);
+    if image.flat {
+        return vec![(0..size, space::PAGE_EXECUTE_WRITECOPY)];
+    }
+    let head = 0..u64::from(image.size_of_headers).next_multiple_of(PAGE);
+    let sections = image.sections.iter().map(|s| {
+        let start = u64::from(s.rva);
+        (start..start + u64::from(s.pages_in_memory()), protect_of(s))
+    });
+    std::iter::once((head, space::PAGE_READONLY)).chain(sections).collect()
+}
+
+impl<S: Source> Image<S> {
+    fn open(file: &S) -> Result<Image<S>, Status> {
+        let file_size = file.size()?;
+        if file_size == 0 {
+            return Err(Status::INVALID_FILE_FOR_SECTION);
+        }
+        // 读到一半文件被截短了，和本来就不完整一样
+        let read = |at, out: &mut [u8]| {
+            let got = file.read(at, out)?;
+            (got == out.len()).then_some(()).ok_or(Status::INVALID_IMAGE_FORMAT)
+        };
+        let mut head = vec![0; file_size.min(HEAD) as usize];
+        read(0, &mut head)?;
+        let image = base_pe::Image::parse_head(&head, file_size).map_err(status_of)?;
+
+        let size = u64::from(image.size_of_image);
+        let source = S::memory(size).ok_or(Status::NO_MEMORY)?;
+        let relocations = source.edit(size, |memory| {
+            for Piece { file, at } in image.pieces() {
+                let to = at as usize..at as usize + (file.end - file.start) as usize;
+                read(file.start, memory.get_mut(to).ok_or(Status::INVALID_IMAGE_FORMAT)?)?;
+            }
+            if !image.may_move() {
+                return Ok(None);
+            }
+            match image.relocations(memory) {
+                // 没有重定位信息，或者表不合格：不替它改（ADR 0126）
+                Err(Error::RelocsStripped | Error::Invalid(_)) => Ok(None),
+                relocations => relocations.map(Some).map_err(status_of),
+            }
+        })??;
+
+        let preferred = image.preferred_base;
+        Ok(Image {
+            source,
+            size,
+            parts: parts_of(&image),
+            is_64: image.is_64,
+            other_machine: image.machine != MACHINE_AMD64,
+            entry: image.entry_rva,
+            home: Mutex::new(relocations.is_none().then_some(preferred)),
+            preferred,
+            information: information(&image, file_size, relocations.is_some()),
+            relocations,
+        })
+    }
+
+    /// 放在哪。还没定就定在 `at`，把内容改好。这时候还不能有视图能碰它。
+    pub fn settle(&self, at: impl FnOnce() -> Option<u64>) -> Result<u64, Status> {
+        let mut home = lock(&self.home);
+        if let Some(home) = *home {
+            return Ok(home);
+        }
+        let at = at().ok_or(Status::NO_MEMORY)?;
+        let moved = match &self.relocations {
+            Some(relocations) => self.source.edit(self.size, |memory| relocations.apply(at, memory))?.is_ok(),
+            None => false,
+        };
+        // 改不了的（32 位的只能放在 4 GB 以内），留着文件里写的地址，由 ntdll.dll 决定怎么办
+        Ok(*home.insert(if moved { at } else { self.preferred }))
+    }
+}
+
+impl<S> Image<S> {
+    pub fn source(&self) -> &S {
+        &self.source
+    }
+    pub fn size(&self) -> u64 {
+        self.size
+    }
+    pub fn is_64(&self) -> bool {
+        self.is_64
+    }
+    /// 定了就是定在哪
+    pub fn home(&self) -> Option<u64> {
+        *lock(&self.home)
+    }
+    /// 第一次挑地方时要躲开的地址。能挪、还没定的映像，真 Windows 随机放（ASLR），文件里写的地址空着也不用
+    /// （NtMapViewOfSection/image_dynamicbase_base_is_free）；挪不了的建的时候就定在那里了（image_no_dynamicbase_base_is_free）。
+    pub fn not_at(&self) -> Option<u64> {
+        self.home().is_none().then_some(self.preferred)
+    }
+    /// 文件里写的地址。[`Image::settle`] 里定地方时用（那里已经拿着锁，不能再问 [`Image::not_at`]）
+    pub fn preferred(&self) -> u64 {
+        self.preferred
+    }
+    /// 有没有能执行的节。没有的不会特意放到自己的地址上（image_all_writable）
+    pub fn has_code(&self) -> bool {
+        self.parts.iter().any(|(_, protect)| protect & 0xf0 != 0)
+    }
+    /// `range` 里一段一段的保护
+    pub fn parts_in(&self, range: &Range<u64>) -> Vec<(Range<u64>, u32)> {
+        let clip = |part: &Range<u64>| part.start.max(range.start)..part.end.min(range.end);
+        let parts = self.parts.iter().map(|(part, protect)| (clip(part), *protect));
+        parts.filter(|(part, _)| part.start < part.end).collect()
+    }
+    /// 映射成功时说什么：不在自己的地址上、不是给这种处理器的，都算成功，但要说出来。
+    pub fn status_at(&self, start: u64) -> Status {
+        if self.other_machine {
+            Status::IMAGE_MACHINE_TYPE_MISMATCH
+        } else if self.home() != Some(start) {
+            Status::IMAGE_NOT_AT_BASE
+        } else {
+            Status::SUCCESS
+        }
+    }
+    /// `NtQuerySection` 的 SectionImageInformation（NtQuerySection/image_info*）。
+    pub fn information(&self, home: u64) -> [u8; INFORMATION_SIZE] {
+        let mut bytes = self.information;
+        bytes[..8].copy_from_slice(&home.wrapping_add(self.entry.into()).to_le_bytes());
+        bytes
+    }
+}
+
+/// 微软没有公开这个结构。每一项在哪，是把文件头的每一项写成不同的数，从真 Windows 的答案里认出来的（image_info、image_info_flags_*）。
+fn information(image: &base_pe::Image, file_size: u64, movable: bool) -> [u8; INFORMATION_SIZE] {
+    let mut bytes = [0; INFORMATION_SIZE];
+    let mut put = |at: usize, value: &[u8]| bytes[at..at + value.len()].copy_from_slice(value);
+    put(0x10, &image.stack_reserve.to_le_bytes());
+    put(0x18, &image.stack_commit.to_le_bytes());
+    put(0x20, &u32::from(image.subsystem).to_le_bytes());
+    // 子系统的版本小的在前，系统的版本大的在前
+    put(0x24, &image.subsystem_version.1.to_le_bytes());
+    put(0x26, &image.subsystem_version.0.to_le_bytes());
+    put(0x28, &image.os_version.0.to_le_bytes());
+    put(0x2a, &image.os_version.1.to_le_bytes());
+    put(0x2c, &image.characteristics.to_le_bytes());
+    put(0x2e, &image.dll_characteristics.to_le_bytes());
+    put(0x30, &image.machine.to_le_bytes());
+    let has_code = image.entry_rva != 0 || image.sections.iter().any(|s| s.executable());
+    put(0x32, &[has_code.into(), u8::from(movable) << 2 | u8::from(image.flat) << 3]);
+    put(0x34, &image.loader_flags.to_le_bytes());
+    put(0x38, &(file_size as u32).to_le_bytes());
+    put(0x3c, &image.checksum.to_le_bytes());
+    bytes
+}
+
+/// 哪个文件摆成了哪一份。
+type Known<S> = (<S as Source>::Identity, Weak<Image<S>>);
+
+/// 现在有人用着的映像。同一个文件的只摆一份：再建一个 section，看到的是同一份（image_other_section）。
+pub struct Images<S: Source>(Mutex<Vec<Known<S>>>);
+
+impl<S: Source> Default for Images<S> {
+    fn default() -> Self {
+        Images(Mutex::default())
+    }
+}
+
+impl<S: Source> Images<S> {
+    pub fn open(&self, file: &S) -> Result<Arc<Image<S>>, Status> {
+        let identity = file.identity()?;
+        // 摆的时候一直锁着：别的线程正好也要同一个的话，等它摆完直接用
+        let mut images = lock(&self.0);
+        images.retain(|(_, image)| image.strong_count() > 0);
+        if let Some(image) = images.iter().find(|(known, _)| *known == identity).and_then(|(_, image)| image.upgrade())
+        {
+            return Ok(image);
+        }
+        let image = Arc::new(Image::open(file)?);
+        images.push((identity, Arc::downgrade(&image)));
+        Ok(image)
+    }
+}
