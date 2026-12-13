@@ -6,6 +6,7 @@
 #include <stdint.h>
 typedef int32_t LONG;
 typedef uint32_t ULONG;
+typedef uint8_t BOOLEAN;
 typedef uint8_t BYTE;
 typedef uint16_t USHORT;
 typedef uint16_t WCHAR;

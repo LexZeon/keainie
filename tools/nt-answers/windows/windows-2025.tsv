@@ -895,6 +895,26 @@ NtCreateSection/named_mapped	00000000
 NtOpenSection/named_while_mapped	C0000034
 NtOpenSection/named_after_unmap	C0000034
 NtOpenSection/gone_after_last_close	C0000034
+NtCreateEvent/manual	00000000 handle_ok=1 set=0
+NtCreateEvent/manual_set	00000000 handle_ok=1 set=1
+NtCreateEvent/initial_two	00000000 handle_ok=1 set=1
+NtCreateEvent/auto	00000000 handle_ok=1
+NtCreateEvent/auto_set	00000000 handle_ok=1
+NtCreateEvent/bad_type	C000000D handle=untouched
+NtCreateEvent/bad_type_negative	C000000D handle=untouched
+NtCreateEvent/no_access	00000000 handle_ok=1
+NtCreateEvent/generic_all	00000000 handle_ok=1 set=1
+NtCreateEvent/null_handle	C0000005
+NtCreateEvent/unnamed_attributes	00000000 handle_ok=1 set=1
+NtCreateEvent/bad_attributes_length	C000000D handle=untouched
+NtCreateEvent/named	00000000 set=1
+NtCreateEvent/named_again	C0000035 handle=untouched
+NtCreateEvent/named_again_openif	40000000 handle_ok=1 set=1
+NtCreateEvent/named_again_openif_other_type	40000000 handle_ok=1 set=1
+NtCreateEvent/named_other_case	C0000035 handle=untouched
+NtCreateEvent/named_like_section	C0000024 handle=untouched
+NtCreateEvent/named_missing_parent	C000003A handle=untouched
+NtCreateEvent/named_in_known_dlls	C0000022 handle=untouched
 NtOpenKeyEx/missing	C0000034
 NtOpenKeyEx/ok	00000000
 NtOpenKeyEx/open_link_on_plain_key	00000000

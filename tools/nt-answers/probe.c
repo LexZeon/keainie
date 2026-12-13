@@ -57,6 +57,7 @@ static NTS (NTAPI *pNtQuerySystemTime)(LARGE_INTEGER *);
 static NTS (NTAPI *pNtQuerySection)(HANDLE, int, void *, SIZE_T, SIZE_T *);
 static NTS (NTAPI *pNtOpenDirectoryObject)(HANDLE *, ACCESS_MASK, OATTR *);
 static NTS (NTAPI *pNtOpenSection)(HANDLE *, ACCESS_MASK, OATTR *);
+static NTS (NTAPI *pNtCreateEvent)(HANDLE *, ACCESS_MASK, OATTR *, int, BOOLEAN);
 static NTS (NTAPI *pNtOpenKeyEx)(HANDLE *, ACCESS_MASK, OATTR *, ULONG);
 static NTS (NTAPI *pNtQueryInformationThread)(HANDLE, int, void *, ULONG, ULONG *);
 static NTS (NTAPI *pNtTerminateProcess)(HANDLE, NTS);
@@ -506,6 +507,7 @@ static const char *named_objects(void)
 static HANDLE named_section(const char *name) { char full[96]; snprintf(full, sizeof(full), "Local\\%s", name); return CreateFileMappingA(INVALID_HANDLE_VALUE, NULL, PAGE_READWRITE, 0, 0x1000, full); }
 static HANDLE named_event(const char *name) { char full[96]; snprintf(full, sizeof(full), "Local\\%s", name); return CreateEventA(NULL, TRUE, FALSE, full); }
 #include "q_names.h"
+#include "q_event.h"
 
 /* 文档「ZwOpenKeyEx」：选项 8 是 REG_OPTION_OPEN_LINK（winnt.h 的公开常量） */
 static void q_open_key_ex(void)
@@ -707,7 +709,7 @@ static int single(const WCHAR *dll)
            run(&host, "NtQueryInformationProcess") || run(&host, "NtQuerySystemInformation") || run(&host, "NtQuerySystemTime") ||
            run(&host, "NtQueryInformationThread") || run(&host, "NtQueryInformationToken")
                || run(&host, "NtQueryVolumeInformationFile") || run(&host, "NtQueryAttributesFile")
-               || run(&host, "NtOpenFile") || run(&host, "NtCreateFile");
+               || run(&host, "NtOpenFile") || run(&host, "NtCreateFile") || run(&host, "NtCreateEvent");
 }
 
 int main(void)
@@ -718,7 +720,7 @@ int main(void)
     GET(NtCreateSection); GET(NtMapViewOfSection); GET(NtUnmapViewOfSection); GET(NtCreateFile); GET(NtOpenFile); GET(NtWriteFile);
     GET(NtQueryAttributesFile); GET(NtQueryVolumeInformationFile); GET(NtCreateKey); GET(NtOpenKey); GET(NtSetValueKey); GET(NtQueryValueKey);
     GET(NtDeleteKey); GET(NtQueryInformationProcess); GET(NtQueryInformationToken); GET(NtQuerySystemInformation); GET(NtQuerySystemTime);
-    GET(NtQuerySection); GET(NtOpenDirectoryObject); GET(NtOpenSection); GET(NtOpenKeyEx); GET(NtQueryInformationThread);
+    GET(NtQuerySection); GET(NtOpenDirectoryObject); GET(NtOpenSection); GET(NtCreateEvent); GET(NtOpenKeyEx); GET(NtQueryInformationThread);
     GET(NtTerminateProcess); GET(NtFsControlFile);
     if (missing) return 2;
     { int argc = 0; WCHAR **argv = CommandLineToArgvW(GetCommandLineW(), &argc);
@@ -733,7 +735,7 @@ int main(void)
     if (!CreateDirectoryW(dir, NULL)) { fprintf(stderr, "建不了临时文件夹\n"); return 2; }
     if (dll) { missing = single(dll); delete_images(); DeleteFileW(test_file()); RemoveDirectoryW(dir); return missing; }
     q_close(); q_memory(); q_sections(); q_images(); q_image(); q_image_copy(); q_start_memory(); q_guard(); q_file(); q_write(); q_registry(); q_info();
-    q_directory(); q_open_section(); q_open_key_ex(); q_thread(); q_terminate(); q_fsctl(); q_exception();
+    q_directory(); q_open_section(); q_event(); q_open_key_ex(); q_thread(); q_terminate(); q_fsctl(); q_exception();
     delete_images(); DeleteFileW(test_file());
     RemoveDirectoryW(dir);
     printf("END\tok\n");

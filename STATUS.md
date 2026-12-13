@@ -245,3 +245,4 @@
 | 2026-12-12 | 启动程序再快 12 毫秒：找标记用 memchr，启动前不再扫所有进程，非零退出时只认之后才开始的同名进程；arm64 上 keainie run 21.7 → 9.9 毫秒 | [ADR 0159](docs/adr/0159-faster-marker-search-and-no-scan-before-launch.md) |
 | 2026-12-13 | 底座做了 NtContinue：照一份 CONTEXT 换掉寄存器接着执行。hello.exe 经 Wine 的 ntdll 自己的启动流程打出一行、退出码 0（要带补丁的 ntdll）；整卷探针也进了自己的 main，停在还没做的 NtCreateFile。check-base 216 个通过 | [ADR 0167](docs/adr/0167-nt-continue.md) |
 | 2026-12-13 | 底座建文件（NtCreateFile）：单题 21 → 22。标准答案加第二十批 31 道（建文件夹、清空、关上时删掉；不是空的文件夹关上以后还在）。整卷探针建好了临时文件夹，答到第 208 道（180 道对上），卡在开管道 | [ADR 0168](docs/adr/0168-create-files.md) |
+| 2026-12-13 | 底座建事件（NtCreateEvent）：先出第二十一批 20 道题让真 Windows 答，名字照 section 那一套。单题 22 / 28 → 23 / 29；整卷（带改动的 ntdll）对上 180 → 187 道，还差复制句柄、读文件、查对象、开管道 | [ADR 0169](docs/adr/0169-create-events.md) |

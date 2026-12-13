@@ -106,13 +106,35 @@ pub trait Memory {
     }
 }
 
-/// 手动重置的事件。现在只记有没有触发；等待和叫醒还没做。
+/// 事件（文档「ZwCreateEvent」「EVENT_TYPE」）。现在只记有没有触发、是不是自动重置；等待和叫醒还没做。
+/// `default()` 是手动重置、没触发的。
 #[derive(Debug, Default)]
 pub struct Event {
     set: AtomicBool,
+    /// SynchronizationEvent：等到一次就复原（还没有等待，先记着）
+    auto_reset: bool,
 }
 
+/// 文档「Synchronization Object Security and Access Rights」的 EVENT_ALL_ACCESS
+pub const EVENT_ALL_ACCESS: u32 = 0x1F_0003;
+
 impl Event {
+    pub fn new(auto_reset: bool, set: bool) -> Event {
+        Event { set: AtomicBool::new(set), auto_reset }
+    }
+    pub fn auto_reset(&self) -> bool {
+        self.auto_reset
+    }
+    /// 程序要的权限换成事件的权限：GENERIC_ALL 是全部（文档「Generic Access Rights」，NtCreateEvent/generic_all）。
+    /// 别的通用权限对到哪几样没问过，照原样留着
+    pub fn specific_access(access: u32) -> u32 {
+        const GENERIC_ALL: u32 = 0x1000_0000;
+        if access & GENERIC_ALL != 0 {
+            access & !GENERIC_ALL | EVENT_ALL_ACCESS
+        } else {
+            access
+        }
+    }
     pub fn set(&self) {
         self.set.store(true, Ordering::Release);
     }

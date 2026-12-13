@@ -197,6 +197,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         Some(match name {
             "NtAllocateVirtualMemory" => Self::allocate_memory,
             "NtClose" => Self::close,
+            "NtCreateEvent" => Self::create_event,
             "NtContinue" => Self::continue_from,
             "NtCreateSection" => Self::create_section,
             "NtFreeVirtualMemory" => Self::free_memory,
@@ -362,6 +363,37 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                         section::specific_access(access),
                     )?
                 }
+            };
+            self.memory.write(a.get(0), &handle.to_ne_bytes());
+            Ok(status)
+        };
+        create().unwrap_or_else(|status| status)
+    }
+
+    /// 文档「ZwCreateEvent」的 5 个参数：句柄放在哪、权限、OBJECT_ATTRIBUTES、类型、开始时触发没有（ADR 0169）。
+    /// 类型不是 0、1 是 C000000D（tools/nt-answers/q_event.h 的 /bad_type）；句柄放不了 C0000005（/null_handle）；
+    /// 名字照 NtCreateSection（ADR 0147）：重名 C0000035，给了 OBJ_OPENIF 打开原来的、答 OBJECT_NAME_EXISTS，
+    /// 这时新给的类型、开始时触发没有都不管（/named_again_openif_other_type）。一点权限都不要也能建（/no_access）。
+    /// 开始时触发没有只看低 8 位（BOOLEAN），不是 0 就是触发了（/initial_two）。失败时句柄不动（64 位）。
+    fn create_event(&self, a: &Arguments) -> Status {
+        let create = || {
+            let name = match a.get(2) {
+                0 => None,
+                at => Some(Name::read(&self.memory, at)?).filter(|name| name.text.is_some()),
+            };
+            let auto_reset = match a.get(3) as u32 {
+                0 => false,
+                1 => true,
+                _ => return Err(Status::INVALID_PARAMETER),
+            };
+            if !self.memory.can_write(a.get(0), 8) {
+                return Err(Status::ACCESS_VIOLATION);
+            }
+            let event = Object::Event(Arc::new(base_nt::Event::new(auto_reset, a.get(4) as u8 != 0)));
+            let access = base_nt::Event::specific_access(a.get(1) as u32);
+            let (handle, status) = match name {
+                None => (self.handles.insert(event, access), Status::SUCCESS),
+                Some(name) => self.names.insert(&self.handles, &name, event, access)?,
             };
             self.memory.write(a.get(0), &handle.to_ne_bytes());
             Ok(status)
