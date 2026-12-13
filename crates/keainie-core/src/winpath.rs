@@ -123,10 +123,20 @@ pub fn set_data_drive(prefix: &Path, data: &Path, runtimes: &Path) -> Result<boo
     Ok(true)
 }
 
+/// [`map_folder`] 新映射的盘符。
+#[derive(Debug, PartialEq, Eq)]
+pub struct Mapped {
+    pub letter: char,
+    /// 盘符都用完了，收回来的这个原来指向的文件夹（已经不在了，B111）
+    pub reclaimed: Option<PathBuf>,
+}
+
 /// 让环境里的程序看得到 `folder`：已经有盘符包含它（`c:`、旧环境的 `z:`、外接卷）就什么也不做，返回 None；
 /// 否则把它映射成一个新盘符（从 `Y:` 往前找空的，`D:`～`F:` 这类靠前的留给 Wine 自己挂的外接卷和光盘），
 /// 返回盘符。映射一直留着，下次运行同一个文件夹里的程序用同一个盘符。环境还没建好（没有 `dosdevices`）时什么也不做。
-pub fn map_folder(prefix: &Path, folder: &Path) -> Result<Option<char>> {
+///
+/// `G:`～`Y:` 都占了时，收回一个指向已经不在了的文件夹的（见 [`reclaimable`]），也是从 `Y:` 往前找；一个都收不回来才报错。
+pub fn map_folder(prefix: &Path, folder: &Path) -> Result<Option<Mapped>> {
     let dosdevices = prefix.join("dosdevices");
     if !dosdevices.is_dir() {
         return Ok(None);
@@ -138,26 +148,63 @@ pub fn map_folder(prefix: &Path, folder: &Path) -> Result<Option<char>> {
     if to_windows(prefix, &folder).is_some() {
         return Ok(None);
     }
+    let link = |c: u8| dosdevices.join(format!("{}:", c as char));
+    let mapped = |c: u8, reclaimed| Ok(Some(Mapped { letter: c.to_ascii_uppercase() as char, reclaimed }));
     for c in (b'g'..=b'y').rev() {
-        let link = dosdevices.join(format!("{}:", c as char));
-        if std::fs::symlink_metadata(&link).is_ok() {
+        if std::fs::symlink_metadata(link(c)).is_ok() {
             continue;
         }
-        match std::os::unix::fs::symlink(&folder, &link) {
-            Ok(()) => return Ok(Some(c.to_ascii_uppercase() as char)),
+        match std::os::unix::fs::symlink(&folder, link(c)) {
+            Ok(()) => return mapped(c, None),
             // 另一个 open 刚好同时占了这个盘符（T-118）：它映射的就是这个文件夹的话直接用，否则换下一个
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
                 if to_windows(prefix, &folder).is_some() {
                     return Ok(None);
                 }
             }
-            Err(e) => return Err(e).with_context(|| format!("建不了盘符 {}", link.display())),
+            Err(e) => return Err(e).with_context(|| format!("建不了盘符 {}", link(c).display())),
+        }
+    }
+    for c in (b'g'..=b'y').rev() {
+        let Some(gone) = reclaimable(&link(c)) else { continue };
+        // 删了再建：中间被另一个 open 占了（AlreadyExists）就换下一个
+        match std::fs::remove_file(link(c)).and_then(|()| std::os::unix::fs::symlink(&folder, link(c))) {
+            Ok(()) => return mapped(c, Some(gone)),
+            Err(e) if matches!(e.kind(), std::io::ErrorKind::AlreadyExists | std::io::ErrorKind::NotFound) => {
+                if to_windows(prefix, &folder).is_some() {
+                    return Ok(None);
+                }
+            }
+            Err(e) => return Err(e).with_context(|| format!("收不回盘符 {}", link(c).display())),
         }
     }
     bail!(
-        "环境里 G:～Y: 的盘符都用完了，没法再映射 {}：在环境的 dosdevices 文件夹里删掉用不上的盘符链接，或者把程序放进环境里",
+        "环境里 G:～Y: 的盘符都用完了，都还指着在用的文件夹，没法再映射 {}：在环境的 dosdevices 文件夹里删掉用不上的盘符链接，或者把程序放进环境里",
         folder.display()
     )
+}
+
+/// 盘符用完时能收回的（B111）：直接指向 Mac 上一个绝对路径、那个文件夹已经不在了的链接，返回它原来指向哪。不收的：
+/// - 外接盘、网络盘没接上（`/Volumes/名字` 本身不在）：接上以后程序还要用同一个盘符；
+/// - 相对路径的链接：`c:` 和共享盘（指向环境里的登记，ADR 0075）；
+/// - 指向还在的文件夹的：装在那里的程序把盘符写进了注册表、快捷方式，收了就找不到了，所以也不按「最久没用」收。
+fn reclaimable(link: &Path) -> Option<PathBuf> {
+    let target = std::fs::read_link(link).ok()?;
+    if !target.is_absolute() {
+        return None;
+    }
+    match std::fs::metadata(&target) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        _ => return None,
+    }
+    let mut parts = target.components().skip(1);
+    if parts.next().is_some_and(|c| c.as_os_str() == "Volumes") {
+        let volume = Path::new("/Volumes").join(parts.next()?);
+        if std::fs::symlink_metadata(volume).is_err() {
+            return None;
+        }
+    }
+    Some(target)
 }
 
 #[cfg(test)]
@@ -270,7 +317,7 @@ mod tests {
         assert_eq!(to_windows(&prefix, &downloads.join("s.msi")), None);
         // 程序所在的文件夹映射成一个盘符，从 Y: 往前排；y: 被占了（比如外接卷）就用 X:
         std::os::unix::fs::symlink("/Volumes", dd.join("y:")).unwrap();
-        assert_eq!(map_folder(&prefix, &downloads).unwrap(), Some('X'));
+        assert_eq!(map_folder(&prefix, &downloads).unwrap().map(|m| m.letter), Some('X'));
         assert_eq!(to_windows(&prefix, &downloads.join("s.msi")).as_deref(), Some(r"X:\s.msi"));
         // 同一个文件夹和它下面的文件夹不再加盘符
         assert_eq!(map_folder(&prefix, &downloads).unwrap(), None);
@@ -281,7 +328,7 @@ mod tests {
         // 别的文件夹用下一个空的盘符
         let games = root.join("Games");
         std::fs::create_dir_all(&games).unwrap();
-        assert_eq!(map_folder(&prefix, &games).unwrap(), Some('W'));
+        assert_eq!(map_folder(&prefix, &games).unwrap().map(|m| m.letter), Some('W'));
         // 不存在的文件夹报错
         assert!(map_folder(&prefix, &root.join("missing")).is_err());
         // 旧环境（z: 指向 /）什么都包含，不加盘符；还没建好的环境（没有 dosdevices）也不加
@@ -321,6 +368,55 @@ mod tests {
         assert!(err.contains("盘符"), "{err}");
         std::fs::remove_dir_all(&root).unwrap();
     }
+    /// 盘符用完了（B111）：收回指向已经不在了的文件夹的那个，从 Y: 往前找。外接盘没接上（`/Volumes/名字` 本身不在）的、
+    /// 相对路径的（共享盘指向登记）、指向还在的文件夹的，都不收；一个都收不回来才报错。
+    #[test]
+    fn exhausted_letters_reclaim_folders_that_are_gone() {
+        use std::os::unix::fs::symlink;
+        let root = std::env::temp_dir().join(format!("keainie-map-reclaim-{}", std::process::id()));
+        let prefix = root.join("prefix");
+        let dd = prefix.join("dosdevices");
+        std::fs::create_dir_all(prefix.join("drive_c")).unwrap();
+        std::fs::create_dir_all(&dd).unwrap();
+        let root = root.canonicalize().unwrap();
+        symlink("../drive_c", dd.join("c:")).unwrap();
+        let alive = root.join("alive");
+        std::fs::create_dir_all(&alive).unwrap();
+        for c in b'g'..=b'y' {
+            symlink(&alive, dd.join(format!("{}:", c as char))).unwrap();
+        }
+        let set = |letter: &str, to: &Path| {
+            std::fs::remove_file(dd.join(letter)).unwrap();
+            symlink(to, dd.join(letter)).unwrap();
+        };
+        // y: 的外接盘没接上；x: 是共享盘，登记不在了；k:、m: 指向的文件夹删掉了
+        set("y:", Path::new("/Volumes/keainie-test-unplugged-disk/Games"));
+        set("x:", Path::new("../../.keainie-shares/X"));
+        let gone = root.join("gone");
+        std::fs::create_dir_all(gone.join("a")).unwrap();
+        std::fs::create_dir_all(gone.join("b")).unwrap();
+        set("m:", &gone.join("a"));
+        set("k:", &gone.join("b"));
+        std::fs::remove_dir_all(&gone).unwrap();
+        let new = root.join("new");
+        std::fs::create_dir_all(&new).unwrap();
+        let mapped = map_folder(&prefix, &new).unwrap().unwrap();
+        assert_eq!(mapped, Mapped { letter: 'M', reclaimed: Some(gone.join("a")) });
+        assert_eq!(std::fs::read_link(dd.join("m:")).unwrap(), new);
+        // 再来一个用 K:；然后就一个也收不回来了
+        let newer = root.join("newer");
+        std::fs::create_dir_all(&newer).unwrap();
+        assert_eq!(map_folder(&prefix, &newer).unwrap().map(|m| m.letter), Some('K'));
+        let last = root.join("last");
+        std::fs::create_dir_all(&last).unwrap();
+        let err = map_folder(&prefix, &last).unwrap_err().to_string();
+        assert!(err.contains("盘符都用完了"), "{err}");
+        for (letter, to) in [("y:", "/Volumes/keainie-test-unplugged-disk/Games"), ("x:", "../../.keainie-shares/X")] {
+            assert_eq!(std::fs::read_link(dd.join(letter)).unwrap(), Path::new(to), "{letter} 不该收");
+        }
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
     /// 两个 open 同时给不同的文件夹映射盘符（T-118）：都看到同一个空盘符时，后建的那个不能报「建不了盘符」。
     #[test]
     fn concurrent_map_folder_picks_distinct_letters() {
@@ -349,7 +445,7 @@ mod tests {
                     .collect();
                 handles.into_iter().map(|h| h.join().unwrap()).collect()
             });
-            let mut got: Vec<char> = letters.into_iter().map(|r| r.unwrap().unwrap()).collect();
+            let mut got: Vec<char> = letters.into_iter().map(|r| r.unwrap().unwrap().letter).collect();
             got.sort_unstable();
             got.dedup();
             assert_eq!(got.len(), folders.len(), "第 {round} 轮盘符重复");

@@ -75,7 +75,7 @@ pub fn wanted_version(bin: &[u8], prefix: &str) -> Option<String> {
     let needle: Vec<u8> = prefix.encode_utf16().flat_map(u16::to_le_bytes).collect();
     let units = |from: usize| bin[from..].as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes(*c));
     let mut at = 0;
-    while let Some(pos) = bin.get(at..).and_then(|h| h.windows(needle.len()).position(|w| w == needle)) {
+    while let Some(pos) = bin.get(at..).and_then(|h| memchr::memmem::find(h, &needle)) {
         let start = at + pos + needle.len();
         let mut version = String::new();
         let mut ends_with_dash = false;
@@ -134,8 +134,9 @@ fn read_markers<const N: usize>(mut reader: impl Read, needles: [&[u8]; N]) -> i
     }
 }
 
+/// 逐字节挨个比要 9 毫秒左右（启动程序时要查 6 个文件，约 6.5 MB），memchr 的子串查找用上向量指令（ADR 0159）
 fn contains(haystack: &[u8], needle: &[u8]) -> bool {
-    !needle.is_empty() && haystack.windows(needle.len()).any(|w| w == needle)
+    !needle.is_empty() && memchr::memmem::find(haystack, needle).is_some()
 }
 
 #[cfg(test)]

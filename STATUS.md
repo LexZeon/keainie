@@ -239,3 +239,7 @@
 | 2026-12-13 | 底座配好盘：Z: 是 Mac 的根，C: 是底座自己的文件夹，C:\windows\system32 只读地挂运行时的 dll。hello.exe 找到了 kernel32.dll，停在 c0000022：Wine 的 ntdll 打开 dll 只要读权限，真 Windows 不给建能执行的映像 section；给 Wine 加 FILE_EXECUTE 的补丁试过，下一处是 API 集合表 | [ADR 0164](docs/adr/0164-drives-for-ntdll-start.md) |
 | 2026-12-13 | 底座照 Wine 的 unix 侧放 API 集合表（只读映射 apisetschema.dll，.apiset 节填进 PEB）。用带补丁的 ntdll.dll 跑 hello.exe，kernel32、kernelbase、ucrtbase 都映射进来了，崩在 kernelbase 的 init_locale：下一处是 NLS 表的两个调用。check-base 198 个通过 | [ADR 0165](docs/adr/0165-api-set-table-in-the-peb.md) |
 | 2026-12-13 | 底座照 Wine 的 unix 侧给 NLS 表（两个调用只读映射 share/wine/nls 里的表）。Wine 清新线程的栈从最低处写、越过了保护页，给 Wine 的补丁草稿先一页页往下碰（base/wine-patches，不进运行时）。hello.exe 走到还没做的 NtContinue。check-base 207 个通过 | [ADR 0166](docs/adr/0166-nls-tables-and-stack-probe.md) |
+| 2026-12-12 | Keainie 直接启动的 Chromium 程序也自动加 --in-process-gpu，规则和补丁 0003 一样；每次启动多花 0.2～0.5 毫秒。在真的 Wine（k7）上用探针确认：开关紧跟程序名、只加一次，要打开的文件和 -- 后面的参数不动，没特征的、登记成 0 的不加 | [ADR 0138](docs/adr/0138-chromium-switch-on-direct-launch.md) |
+| 2026-12-12 | 环境的盘符（G:～Y:）用完时，收回指向已经不在了的文件夹的那个，用户不用再自己删链接；外接盘没接上的、共享盘、还在用的不收 | [ADR 0151](docs/adr/0151-reclaim-drive-letters-whose-folder-is-gone.md) |
+| 2026-12-12 | 启动程序只查要用的那一个运行时，不再把装着的都跑一遍 wine --version：arm64 上量，keainie run 自己多花的从约 143 毫秒降到约 19 毫秒 | [ADR 0155](docs/adr/0155-pick-one-runtime-without-running-it.md) |
+| 2026-12-12 | 启动程序再快 12 毫秒：找标记用 memchr，启动前不再扫所有进程，非零退出时只认之后才开始的同名进程；arm64 上 keainie run 21.7 → 9.9 毫秒 | [ADR 0159](docs/adr/0159-faster-marker-search-and-no-scan-before-launch.md) |

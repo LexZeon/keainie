@@ -104,6 +104,26 @@ pub fn instances(prefix: &Path, program: &str) -> Vec<u32> {
         .collect()
 }
 
+/// 在 `since` 以后才开始的那些实例（ADR 0159）：程序非零退出时，接手的进程一定是这次启动以后才开的。
+/// 以前启动前先扫一遍所有进程，记下已经开着的，要 7 毫秒左右；现在启动前什么都不用做，只在非零退出时看开始的时间。
+/// 开始的时间和 `since` 用的是同一个钟（墙上时间）：这期间时钟往回拨了，接手的进程可能认不出来，和以前一样报退出码。
+pub fn instances_since(prefix: &Path, program: &str, since: std::time::SystemTime) -> Vec<u32> {
+    instances(prefix, program).into_iter().filter(|pid| sys::start_time(*pid).is_some_and(|t| t >= since)).collect()
+}
+
+/// `KERN_PROC_PID` 给的 kinfo_proc 开头就是开始的时间（公开头文件 sys/sysctl.h、sys/proc.h：
+/// kp_proc 的 p_un 里 64 位下两个指针和 timeval 一样大，timeval 是 8 字节的秒、4 字节的微秒）。
+#[cfg(any(target_os = "macos", test))]
+fn start_time_from(kinfo: &[u8]) -> Option<std::time::SystemTime> {
+    let seconds = u64::try_from(i64::from_ne_bytes(kinfo.get(..8)?.try_into().ok()?)).ok()?;
+    let micros = u32::try_from(i32::from_ne_bytes(kinfo.get(8..12)?.try_into().ok()?)).ok()?;
+    (seconds > 0 && micros < 1_000_000).then(|| {
+        std::time::UNIX_EPOCH
+            + std::time::Duration::from_secs(seconds)
+            + std::time::Duration::from_micros(micros.into())
+    })
+}
+
 /// 这个进程是不是这个环境的 wineserver。
 pub fn is_server(exec: &str, env: &[String], prefix: &Path) -> bool {
     Path::new(exec).file_name().is_some_and(|n| n == "wineserver") && has_prefix(env, prefix)
@@ -226,7 +246,21 @@ mod sys {
     }
 
     const CTL_KERN: c_int = 1;
+    const KERN_PROC: c_int = 14;
+    const KERN_PROC_PID: c_int = 1;
     const KERN_PROCARGS2: c_int = 49;
+
+    /// 进程从什么时候开始（man 3 sysctl 的 KERN_PROC_PID）。进程已经没了，sysctl 成功但长度是 0
+    pub fn start_time(pid: u32) -> Option<std::time::SystemTime> {
+        let mut mib = [CTL_KERN, KERN_PROC, KERN_PROC_PID, c_int::try_from(pid).ok()?];
+        // kinfo_proc 在 64 位下是 648 字节，留出余量
+        let mut buf = [0u8; 1024];
+        let mut size = buf.len();
+        // SAFETY: buf 可写，size 是它的长度；mib 长度 4 和 namelen 一致。
+        let ok =
+            unsafe { sysctl(mib.as_mut_ptr(), 4, buf.as_mut_ptr().cast(), &mut size, std::ptr::null_mut(), 0) } == 0;
+        ok.then_some(()).and_then(|()| super::start_time_from(buf.get(..size)?))
+    }
 
     pub fn all_pids() -> Vec<u32> {
         // 进程数会变，留出余量；不够就加倍再试。
@@ -301,6 +335,9 @@ mod sys {
     }
     pub fn kill9(_pid: u32) {}
     pub fn image_path(_pid: u32) -> Option<std::path::PathBuf> {
+        None
+    }
+    pub fn start_time(_pid: u32) -> Option<std::time::SystemTime> {
         None
     }
     pub fn procargs(_pid: u32) -> Option<Vec<u8>> {
@@ -504,5 +541,74 @@ mod tests {
         assert!(sys::all_pids().contains(&pid));
         let (argv, _env) = parse_procargs(&sys::procargs(pid).unwrap()).unwrap();
         assert!(!argv.is_empty());
+    }
+
+    #[test]
+    fn start_time_comes_from_the_front_of_kinfo_proc() {
+        let mut kinfo = vec![0u8; 648];
+        kinfo[..8].copy_from_slice(&1_797_000_000i64.to_ne_bytes());
+        kinfo[8..12].copy_from_slice(&250_000i32.to_ne_bytes());
+        let at = start_time_from(&kinfo).unwrap();
+        assert_eq!(at.duration_since(std::time::UNIX_EPOCH).unwrap().as_millis(), 1_797_000_000_250);
+        // 2100 年：秒数超过 4 个字节，要整整读 8 个
+        kinfo[..8].copy_from_slice(&4_102_444_800i64.to_ne_bytes());
+        assert_eq!(
+            start_time_from(&kinfo).unwrap().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs(),
+            4_102_444_800
+        );
+        assert_eq!(start_time_from(&kinfo[..4]), None, "太短");
+        kinfo[8..12].copy_from_slice(&1_000_000i32.to_ne_bytes());
+        assert_eq!(start_time_from(&kinfo), None, "微秒不对");
+        assert_eq!(start_time_from(&[0u8; 648]), None, "没有开始时间");
+    }
+
+    /// 给下面的测试当冒充的 Wine 程序：什么都不做，待一会儿
+    #[test]
+    #[ignore = "只给 only_instances_started_after_launch_count 当子进程"]
+    fn pretend_wine_program() {
+        if std::env::var_os("KEAINIE_PRETEND_WINE").is_some() {
+            std::thread::sleep(std::time::Duration::from_secs(30));
+        }
+    }
+
+    /// 真的开两个冒充 Wine 程序的进程（argv[0] 是 Windows 路径、带 WINEPREFIX），中间记一个时间：只有后开的那个算接手的（ADR 0159）
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn only_instances_started_after_launch_count() {
+        use std::os::unix::process::CommandExt;
+        let prefix = std::env::temp_dir().join(format!("keainie-since-{}", std::process::id()));
+        // 系统自带的程序（/bin/sleep 这些）macOS 不给别的进程看环境变量，Wine 不是：用这个测试程序自己冒充
+        let fake = || {
+            std::process::Command::new(std::env::current_exe().unwrap())
+                .arg0(r"C:\Program Files\Demo\Demo.exe")
+                .args(["--exact", "procs::tests::pretend_wine_program", "--ignored", "--quiet"])
+                .env("WINEPREFIX", &prefix)
+                .env("KEAINIE_PRETEND_WINE", "1")
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .spawn()
+                .unwrap()
+        };
+        let mut old = fake();
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        let since = std::time::SystemTime::now();
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        let mut new = fake();
+        let mut seen = Vec::new();
+        for _ in 0..50 {
+            seen = instances(&prefix, "demo.EXE");
+            if seen.len() == 2 {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let after = instances_since(&prefix, "demo.EXE", since);
+        let _ = (old.kill(), new.kill(), old.wait(), new.wait());
+        seen.sort();
+        let mut both = vec![old.id(), new.id()];
+        both.sort();
+        assert_eq!(seen, both);
+        assert_eq!(after, vec![new.id()]);
+        assert!(sys::start_time(std::process::id()).is_some_and(|t| t < since));
     }
 }

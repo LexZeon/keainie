@@ -10,6 +10,7 @@
 //! 图形后端：`wined3d` 是 Wine 自带的；`dxmt` 需要运行时具备 [`Features::dxmt`]（Keainie 从 CrossOver
 //! 源码自建的 Wine，见 scripts/build-wine.sh）并装好 DXMT 组件。
 
+pub mod chromium;
 pub mod components;
 pub mod features;
 pub mod folders;
@@ -257,24 +258,94 @@ pub struct WineRuntime {
     info: RuntimeInfo,
 }
 
-/// 找出所有 Wine 运行时。第二个返回值是没能加载的运行时和原因（不让一个坏掉的运行时挡住其他的）。
+/// 找出所有 Wine 运行时，每个都跑一次 `wine --version`、查一遍能力。第二个返回值是没能加载的运行时和原因
+/// （不让一个坏掉的运行时挡住其他的）。只要一个运行时（启动程序、改环境）用 [`find`]。
 pub fn discover(home: &Home, rosetta: bool) -> (Vec<WineRuntime>, Vec<String>) {
+    let (candidates, mut problems) = candidates(home);
     let mut found = Vec::new();
-    let mut problems = Vec::new();
-
-    if let Some(path) = std::env::var_os("KEAINIE_WINE").filter(|v| !v.is_empty()) {
-        let entry = PathBuf::from(path);
-        match WineRuntime::from_parts(USER_RUNTIME_ID, None, &entry, format!("user:{}", entry.display()), rosetta) {
+    for c in candidates {
+        match c.load(rosetta, true) {
             Ok(rt) => found.push(rt),
-            Err(e) => problems.push(format!("KEAINIE_WINE：{e:#}")),
+            Err(e) => problems.push(format!("{}：{e:#}", c.label)),
         }
     }
-
-    discover_installed(&home.runtimes(), rosetta, &mut found, &mut problems);
     (found, problems)
 }
 
-fn discover_installed(root: &Path, rosetta: bool, found: &mut Vec<WineRuntime>, problems: &mut Vec<String>) {
+/// 要用的那一个运行时：指定了就找这个 id，没指定就用默认运行时，没装默认的就用第一个能用的（和在 [`discover`] 的结果里挑一样）。
+/// 别的运行时只读说明文件、看入口程序是哪种 CPU 的；只有挑中的才查能力（ADR 0155）。
+/// `run_version` 为 false 时不跑 `wine --version`，版本照说明文件写：启动程序用不着版本号，跑一次要经过 Rosetta。
+pub fn find(home: &Home, rosetta: bool, wanted: Option<&str>, run_version: bool) -> (Option<WineRuntime>, Vec<String>) {
+    let (candidates, mut problems) = candidates(home);
+    let mut usable = Vec::new();
+    for c in candidates {
+        match c.needs_rosetta() {
+            Ok(needs) if needs && !rosetta => {}
+            Ok(_) => usable.push(c),
+            Err(e) => problems.push(format!("{}：{e:#}", c.label)),
+        }
+    }
+    let chosen = match wanted {
+        Some(id) => usable.into_iter().find(|c| c.id == id),
+        None => {
+            let i = usable.iter().position(|c| c.id == pins::DEFAULT).unwrap_or(0);
+            usable.into_iter().nth(i)
+        }
+    };
+    let rt = chosen
+        .and_then(|c| c.load(rosetta, run_version).map_err(|e| problems.push(format!("{}：{e:#}", c.label))).ok());
+    (rt, problems)
+}
+
+/// 找到的一个运行时：只读了说明文件，还没看入口程序。
+struct Candidate {
+    id: String,
+    manifest_version: Option<String>,
+    entry: PathBuf,
+    source: String,
+    /// 出错时说的是谁：`KEAINIE_WINE` 或运行时的文件夹
+    label: String,
+}
+
+impl Candidate {
+    fn needs_rosetta(&self) -> Result<bool> {
+        if !self.entry.is_file() {
+            bail!("找不到 Wine 程序 {}", self.entry.display());
+        }
+        Ok(macho::inspect(&self.entry).with_context(|| format!("读取 {} 失败", self.entry.display()))?.needs_rosetta())
+    }
+
+    fn load(&self, rosetta: bool, run_version: bool) -> Result<WineRuntime> {
+        WineRuntime::from_parts(
+            &self.id,
+            self.manifest_version.as_deref(),
+            &self.entry,
+            self.source.clone(),
+            rosetta,
+            run_version,
+        )
+    }
+}
+
+/// `KEAINIE_WINE` 指的（有的话）在最前，再是装好的，按文件夹名排序。只读说明文件。
+fn candidates(home: &Home) -> (Vec<Candidate>, Vec<String>) {
+    let mut found = Vec::new();
+    let mut problems = Vec::new();
+    if let Some(path) = std::env::var_os("KEAINIE_WINE").filter(|v| !v.is_empty()) {
+        let entry = PathBuf::from(path);
+        found.push(Candidate {
+            id: USER_RUNTIME_ID.to_string(),
+            manifest_version: None,
+            source: format!("user:{}", entry.display()),
+            entry,
+            label: "KEAINIE_WINE".to_string(),
+        });
+    }
+    discover_installed(&home.runtimes(), &mut found, &mut problems);
+    (found, problems)
+}
+
+fn discover_installed(root: &Path, found: &mut Vec<Candidate>, problems: &mut Vec<String>) {
     let rd = match std::fs::read_dir(root) {
         Ok(rd) => rd,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return,
@@ -296,15 +367,15 @@ fn discover_installed(root: &Path, rosetta: bool, found: &mut Vec<WineRuntime>, 
     }
     dirs.sort();
     for dir in dirs {
-        match load_installed(&dir, rosetta) {
-            Ok(Some(rt)) => found.push(rt),
+        match load_installed(&dir) {
+            Ok(Some(c)) => found.push(c),
             Ok(None) => {}
             Err(e) => problems.push(format!("{}：{e:#}", dir.display())),
         }
     }
 }
 
-fn load_installed(dir: &Path, rosetta: bool) -> Result<Option<WineRuntime>> {
+fn load_installed(dir: &Path) -> Result<Option<Candidate>> {
     if install::is_staging(dir) || !dir.join(keainie_core::runtime::MANIFEST_FILE).try_exists()? {
         return Ok(None);
     }
@@ -312,9 +383,13 @@ fn load_installed(dir: &Path, rosetta: bool) -> Result<Option<WineRuntime>> {
     if m.kind != RuntimeKind::Wine {
         return Ok(None);
     }
-    let rt =
-        WineRuntime::from_parts(&m.id, Some(&m.version), &dir.join(&m.entry), format!("pinned:{}", m.source), rosetta)?;
-    Ok(Some(rt))
+    Ok(Some(Candidate {
+        entry: dir.join(&m.entry),
+        source: format!("pinned:{}", m.source),
+        label: dir.display().to_string(),
+        id: m.id,
+        manifest_version: Some(m.version),
+    }))
 }
 
 impl WineRuntime {
@@ -324,6 +399,7 @@ impl WineRuntime {
         entry: &Path,
         source: String,
         rosetta: bool,
+        run_version: bool,
     ) -> Result<Self> {
         if !entry.is_file() {
             bail!("找不到 Wine 程序 {}", entry.display());
@@ -335,6 +411,8 @@ impl WineRuntime {
             manifest_version
                 .map(|v| format!("{v}（未运行验证：缺 Rosetta 2）"))
                 .unwrap_or_else(|| "未知（缺 Rosetta 2）".into())
+        } else if !run_version {
+            manifest_version.map(|v| format!("{v}（没有运行它查）")).unwrap_or_else(|| "未知（没有运行它查）".into())
         } else {
             probe_version(entry).unwrap_or_else(|e| format!("未知（{e:#}）"))
         };
@@ -720,10 +798,31 @@ impl Runtime for WineRuntime {
         let folders =
             req.cwd.iter().map(PathBuf::as_path).chain(program.is_absolute().then(|| program.parent()).flatten());
         for f in folders {
-            if let Some(letter) = keainie_core::winpath::map_folder(&prefix, f)? {
+            if let Some(mapped) = keainie_core::winpath::map_folder(&prefix, f)? {
+                let letter = mapped.letter;
                 eprintln!("（环境 {} 里把 {} 映射成 {letter}: 盘）", cfg.name, f.display());
+                if let Some(gone) = mapped.reclaimed {
+                    eprintln!("（盘符都用完了，收回了 {letter}: 盘：它原来指向的 {} 已经不在了）", gone.display());
+                }
             }
         }
+        // 直接启动的 Chromium 程序补上 --in-process-gpu，不然窗口是黑的（B96，ADR 0138）。日志的开头照实际的参数写
+        let with_switch;
+        let req = match chromium::needs_switch(&prefix, &req.program, &req.args) {
+            Some(why) => {
+                let name = req.program.rsplit(['\\', '/']).next().unwrap_or(&req.program);
+                let why = match why {
+                    chromium::Why::Listed => r"登记在 HKCU\Software\Keainie\InProcessGpu 里".to_string(),
+                    chromium::Why::Files(files) => format!("旁边有 {files}"),
+                };
+                eprintln!("（{name} 是 Chromium 做的程序（{why}），启动时加上 {}，不然窗口是黑的）", chromium::SWITCH);
+                let mut args = vec![chromium::SWITCH.to_string()];
+                args.extend(req.args.iter().cloned());
+                with_switch = LaunchRequest { args, ..req.clone() };
+                &with_switch
+            }
+            None => req,
+        };
         let graphics = self.graphics_env(home, cfg)?;
         let mut cmd = self.command(home, cfg)?;
         // 用户在环境里自己设的同名变量优先。
@@ -956,6 +1055,56 @@ mod tests {
         cfg.env
             .insert("WINEPREFIX".into(), EnvConfig::prefix_dir(&home.env_dir("game").unwrap()).display().to_string());
         assert!(rt.command(&home, &cfg).is_ok());
+    }
+
+    /// 直接启动的 Chromium 程序：开关紧跟在程序名后面，日志开头写的参数也带着它（B96，ADR 0138）。
+    #[test]
+    fn launch_adds_the_switch_right_after_a_chromium_program() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = std::env::temp_dir().join(format!("keainie-launch-chromium-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir(&root).unwrap();
+        let root = root.canonicalize().unwrap();
+        let home = Home::at(&root);
+        let cfg = EnvConfig::new("game", "fixture").unwrap();
+        let prefix = EnvConfig::prefix_dir(&home.env_dir(&cfg.name).unwrap());
+        let dir = prefix.join("drive_c/Launcher");
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = root.join("record-args");
+        std::fs::write(&file, "#!/bin/sh\nprintf '实际参数=<%s>\\n' \"$@\"\n").unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let rt = recording_runtime(file);
+        let exe = dir.join("Launcher.exe");
+        std::fs::write(&exe, b"MZ").unwrap();
+        let run = |files: &[&str], args: &[&str]| -> String {
+            for f in ["libcef.dll", "chrome_elf.dll"] {
+                let _ = std::fs::remove_file(dir.join(f));
+            }
+            for f in files {
+                std::fs::write(dir.join(f), b"").unwrap();
+            }
+            let log = home.logs().join(format!("launch-{}.log", files.len() * 10 + args.len()));
+            let req = LaunchRequest {
+                program: exe.display().to_string(),
+                args: args.iter().map(|s| s.to_string()).collect(),
+                cwd: Some(dir.clone()),
+                log: Some(log.clone()),
+            };
+            assert!(rt.launch(&home, &cfg, &req).unwrap().wait().unwrap().success());
+            std::fs::read_to_string(&log).unwrap()
+        };
+        let program = format!("实际参数=<{}>\n", exe.display());
+        let text = run(&["libcef.dll"], &["--url", "a -- b"]);
+        assert!(
+            text.contains(&format!("{program}实际参数=<--in-process-gpu>\n实际参数=<--url>\n实际参数=<a -- b>\n")),
+            "{text}"
+        );
+        assert!(text.contains("--in-process-gpu --url"), "日志开头的参数也要带着：{text}");
+        let text = run(&[], &["--url"]);
+        assert!(text.contains(&format!("{program}实际参数=<--url>\n")) && !text.contains("in-process"), "{text}");
+        let text = run(&["chrome_elf.dll"], &["--type=renderer"]);
+        assert!(!text.contains("in-process"), "子进程不加：{text}");
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]
@@ -1259,10 +1408,10 @@ pwd
         std::fs::create_dir(&root).unwrap();
         let path = root.join("runtimes");
         let mut problems = Vec::new();
-        discover_installed(&path, false, &mut Vec::new(), &mut problems);
+        discover_installed(&path, &mut Vec::new(), &mut problems);
         assert!(problems.is_empty());
         std::fs::write(&path, b"").unwrap();
-        discover_installed(&path, false, &mut Vec::new(), &mut problems);
+        discover_installed(&path, &mut Vec::new(), &mut problems);
         assert_eq!(problems.len(), 1);
         assert!(problems[0].contains("runtimes"));
         std::fs::remove_dir_all(root).unwrap();
@@ -1271,9 +1420,89 @@ pwd
     #[test]
     fn missing_user_wine_is_reported() {
         let home = Home::at(std::env::temp_dir().join("keainie-wine-none"));
-        let rt = WineRuntime::from_parts(USER_RUNTIME_ID, None, Path::new("/nonexistent/wine"), "user:x".into(), true);
+        let rt =
+            WineRuntime::from_parts(USER_RUNTIME_ID, None, Path::new("/nonexistent/wine"), "user:x".into(), true, true);
         assert!(rt.is_err());
         let (found, _) = discover(&home, true);
         assert!(found.iter().all(|r| r.info().id == USER_RUNTIME_ID));
+    }
+
+    /// 只有 Mach-O 头的假 `wine`：能看出是哪种 CPU 的，真要运行就失败
+    fn fake_wine(cpu: u32) -> Vec<u8> {
+        let mut v = 0xfeed_facfu32.to_le_bytes().to_vec();
+        v.extend(cpu.to_le_bytes());
+        v.extend([0u8; 24]);
+        v
+    }
+
+    #[test]
+    fn find_picks_like_discover_and_runs_nothing() {
+        const ARM64: u32 = 0x0100_000c;
+        const X86_64: u32 = 0x0100_0007;
+        let root = std::env::temp_dir().join(format!("keainie-find-{}", std::process::id()));
+        let home = Home::at(&root);
+        let put = |dir: &str, id: &str, wine: Option<u32>| {
+            let d = home.runtimes().join(dir);
+            std::fs::create_dir_all(d.join("bin")).unwrap();
+            let manifest = serde_json::json!({ "id": id, "kind": "wine", "version": format!("v-{id}"),
+                "source": "https://example.invalid/", "sha256": "0", "entry": "bin/wine" });
+            std::fs::write(d.join(keainie_core::runtime::MANIFEST_FILE), manifest.to_string()).unwrap();
+            if let Some(cpu) = wine {
+                std::fs::write(d.join("bin/wine"), fake_wine(cpu)).unwrap();
+            }
+        };
+        put("a", "a", Some(ARM64));
+        put("b", pins::DEFAULT, Some(ARM64));
+        put("c", "intel", Some(X86_64));
+        put("d", "broken", None);
+        let id = |rt: Option<WineRuntime>| rt.map(|r| r.info().id.clone());
+
+        // 没指定：用默认的；坏掉的说出来，不挡别的
+        let (rt, problems) = find(&home, false, None, false);
+        assert_eq!(id(rt).as_deref(), Some(pins::DEFAULT));
+        assert!(problems.iter().any(|p| p.contains("找不到 Wine 程序")), "{problems:?}");
+        assert_eq!(id(find(&home, false, Some("a"), false).0).as_deref(), Some("a"));
+        assert!(find(&home, false, Some("nobody"), false).0.is_none());
+        // 只有 x86_64 的：没有 Rosetta 不能用，有就能用
+        assert!(find(&home, false, Some("intel"), false).0.is_none());
+        let intel = find(&home, true, Some("intel"), false).0.unwrap();
+        // 没跑它：版本照说明文件写（跑了的话，假 wine 起不来，是「未知」）
+        assert_eq!(intel.info().version, "v-intel（没有运行它查）");
+        assert!(find(&home, true, Some("intel"), true).0.unwrap().info().version.starts_with("未知"));
+        let (all, _) = discover(&home, true);
+        // 列出运行时要真跑（假 wine 起不来，所以是「未知」）
+        assert!(all.iter().filter(|r| r.info().id != USER_RUNTIME_ID).all(|r| r.info().version.starts_with("未知")));
+        let mut ids: Vec<_> = all.iter().map(|r| r.info().id.as_str()).filter(|i| *i != USER_RUNTIME_ID).collect();
+        ids.sort();
+        assert_eq!(ids, ["a", "intel", pins::DEFAULT]);
+        // 默认的装了但坏了：挑出来的和以前（在 discover 的结果里挑）一样（ADR 0155）。
+        // 入口程序没了：换下一个能用的，坏的那个说出来；入口不是 Mac 程序：以前也当它能用，挑的还是它，启动时才报
+        let old_pick = || {
+            let usable: Vec<_> = discover(&home, false).0.into_iter().filter(|r| !r.info().needs_rosetta).collect();
+            let i = usable.iter().position(|r| r.info().id == pins::DEFAULT).unwrap_or(0);
+            usable.get(i).map(|r| r.info().id.clone())
+        };
+        let default_wine = home.runtimes().join("b/bin/wine");
+        for broken in [None, Some(&b"not a program"[..])] {
+            match broken {
+                None => std::fs::remove_file(&default_wine).unwrap(),
+                Some(bytes) => std::fs::write(&default_wine, bytes).unwrap(),
+            }
+            let (rt, problems) = find(&home, false, None, false);
+            let picked = id(rt);
+            assert_eq!(picked, old_pick(), "{broken:?}");
+            if broken.is_none() {
+                assert_ne!(picked.as_deref(), Some(pins::DEFAULT));
+                assert!(problems.iter().any(|p| p.contains(&default_wine.display().to_string())), "{problems:?}");
+            }
+        }
+        std::fs::write(&default_wine, fake_wine(ARM64)).unwrap();
+        assert_eq!(id(find(&home, false, None, false).0).as_deref(), Some(pins::DEFAULT));
+        // 没装默认的：第一个能用的
+        std::fs::remove_dir_all(home.runtimes().join("b")).unwrap();
+        if std::env::var_os("KEAINIE_WINE").is_none() {
+            assert_eq!(id(find(&home, false, None, false).0).as_deref(), Some("a"));
+        }
+        std::fs::remove_dir_all(root).unwrap();
     }
 }

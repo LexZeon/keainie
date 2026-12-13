@@ -80,6 +80,11 @@ pub fn parse_agx_class(text: &str) -> Option<String> {
     })
 }
 
+/// 装了 Rosetta 2 没有：只看它的运行库在不在，不起子进程。
+pub fn rosetta_installed() -> bool {
+    Path::new(ROSETTA_RUNTIME).exists()
+}
+
 impl HostInfo {
     /// `disk_probe` 是要看剩余空间的位置（一般是 Keainie 的根目录）；不存在时往上找最近的已存在目录。
     pub fn probe(disk_probe: &Path) -> Self {
@@ -93,7 +98,7 @@ impl HostInfo {
             memory_bytes: sysctl_num("hw.memsize").unwrap_or(0),
             macos_version: run("sw_vers", &["-productVersion"]).unwrap_or_default(),
             macos_build: run("sw_vers", &["-buildVersion"]).unwrap_or_default(),
-            rosetta: Path::new(ROSETTA_RUNTIME).exists(),
+            rosetta: rosetta_installed(),
             free_disk_bytes: free_disk(disk_probe),
             gpu: None,
         }

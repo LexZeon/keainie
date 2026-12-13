@@ -186,7 +186,8 @@ component_available、component_install、env_list、env_create、env_set、run�
   认出来但不能加的程序，登记成 0（值名是不带路径的文件名）：
   `keainie run <名字> reg add 'HKCU\Software\Keainie\InProcessGpu' /v <文件名> /t REG_DWORD /d 0 /f`
   还在用 k4、k5 的环境只认这个名单，登记成 1 才加（新环境默认有 `steamwebhelper.exe`）。
-- 直接用 `keainie run` 启动的 Chromium 程序：在程序参数里加 `--in-process-gpu`（哪个运行时都有效）。
+- 直接用 Keainie 启动的（`keainie run`、`open`、Mac 上的启动器）：Keainie 在 Mac 这一侧照同样的特征和名单加，哪个运行时都一样（ADR 0138）；
+  登记成 0 的也不加。参数里自己写了 `--in-process-gpu` 的不会重复加。
 
 ## 音视频（过场动画、视频）
 

@@ -321,13 +321,7 @@ fn real_main() -> Result<ExitCode> {
             // 运行时必须已经装好、在这台机器上能用；不能用就报错，不改配置。
             let runtime = match changes.runtime {
                 Some(id) => {
-                    let rt = pick_runtime(&home, Some(id))?;
-                    if id != cfg.runtime {
-                        let old = pick_runtime(&home, Some(&cfg.runtime)).ok();
-                        if let Some(note) = check_downgrade(&cfg, old.as_ref().map(|o| o.info()), rt.info(), force)? {
-                            eprintln!("警告：{note}");
-                        }
-                    }
+                    let rt = switch_runtime(&home, &cfg, id, force)?;
                     check_username(&rt, &cfg)?;
                     check_profile(&rt, &cfg, &EnvConfig::prefix_dir(&dir))?;
                     Some(rt.info().id.clone())
@@ -746,6 +740,19 @@ fn check_shell(rt: &keainie_wine::WineRuntime, cfg: &EnvConfig) -> Result<()> {
     Ok(())
 }
 
+/// 要换成的运行时。换到 Wine 版本更低的要 `--force`：新旧两个都要真跑一次 `wine --version` 比版本（ADR 0155），
+/// 只看说明文件比不了，会放行。
+fn switch_runtime(home: &Home, cfg: &EnvConfig, id: &str, force: bool) -> Result<keainie_wine::WineRuntime> {
+    let rt = pick_runtime_with(home, Some(id), true)?;
+    if id != cfg.runtime {
+        let old = pick_runtime_with(home, Some(&cfg.runtime), true).ok();
+        if let Some(note) = check_downgrade(cfg, old.as_ref().map(|o| o.info()), rt.info(), force)? {
+            eprintln!("警告：{note}");
+        }
+    }
+    Ok(rt)
+}
+
 /// 换到 Wine 版本更低的运行时要 `--force`（B56，ADR 0063）。wineboot 发现 wine.inf 和上次不一样（不分新旧）就用这份
 /// wine.inf 把环境更新一遍：Wine 自带的占位 DLL 整个换成旧的，新版才有的 DLL 留下旧版加载不了的占位文件，
 /// 新版写进注册表的设置旧版不一定认。同一个 Wine 版本的不同构建（k1～k5、Gcenx 的 11.0）之间换不拦。
@@ -925,19 +932,16 @@ impl<'a> EnvArgs<'a> {
     }
 }
 
+/// 要用的运行时（没指定时优先用默认运行时，没装默认的就用第一个能用的）。只查它一个，不跑 `wine --version`：
+/// 每次启动程序都要经过这里，以前把装着的运行时都查一遍、各跑一次，占了 `keainie run` 自己的大半时间（ADR 0155）。
 fn pick_runtime(home: &Home, wanted: Option<&str>) -> Result<keainie_wine::WineRuntime> {
-    let host = keainie_core::HostInfo::probe(home.root());
-    let (rts, problems) = keainie_wine::discover(home, host.rosetta);
-    let mut usable = rts.into_iter().filter(|r| !r.info().needs_rosetta || host.rosetta);
-    let found = match wanted {
-        Some(id) => usable.find(|r| r.info().id == id),
-        // 没指定时优先用默认运行时，没装默认的就用第一个能用的。
-        None => {
-            let all: Vec<_> = usable.collect();
-            let i = all.iter().position(|r| r.info().id == keainie_wine::pins::DEFAULT).unwrap_or(0);
-            all.into_iter().nth(i)
-        }
-    };
+    pick_runtime_with(home, wanted, false)
+}
+
+/// 同上，`run_version` 为 true 时跑一次 `wine --version`：换运行时要比新旧版本。
+fn pick_runtime_with(home: &Home, wanted: Option<&str>, run_version: bool) -> Result<keainie_wine::WineRuntime> {
+    let rosetta = keainie_core::host::rosetta_installed();
+    let (found, problems) = keainie_wine::find(home, rosetta, wanted, run_version);
     found.with_context(|| {
         let why = if problems.is_empty() { String::new() } else { format!("（{}）", problems.join("；")) };
         format!("没有能用的运行时{}{why}。先运行 keainie doctor", wanted.map(|w| format!(" {w}")).unwrap_or_default())
@@ -1067,8 +1071,8 @@ fn run_program_in(
         log: Some(log.clone()),
     };
     let graphics = rt.resolve_graphics(home, &cfg)?;
-    // 启动前已经在运行的同名进程（比如另一个实例）不算接手的进程。
-    let before = keainie_wine::procs::instances(&prefix, program);
+    // 启动前已经在运行的同名进程（比如另一个实例）不算接手的进程：只认这以后才开始的（ADR 0159）
+    let launched_at = std::time::SystemTime::now();
     let started = std::time::Instant::now();
     let mut child = rt.launch(home, &cfg, &req)?;
     drop(lock); // 不持锁等程序退出
@@ -1100,8 +1104,8 @@ fn run_program_in(
         // 有的程序启动一个同名的新进程接手，自己以非零退出码结束（Steam 更新后重启，退出码 42）。
         // 这时等接手的进程结束，不算失败（B32，ADR 0034）。
         let new_instances = || -> Vec<u32> {
-            let mut v = keainie_wine::procs::instances(&prefix, program);
-            v.retain(|p| !before.contains(p) && *p != child.id());
+            let mut v = keainie_wine::procs::instances_since(&prefix, program, launched_at);
+            v.retain(|p| *p != child.id());
             v
         };
         let mut next = new_instances();
@@ -1540,6 +1544,29 @@ mod tests {
         // 原来的运行时没装、版本看不懂：比不了，放行
         assert_eq!(check_downgrade(&cfg, None, &old, false).unwrap(), None);
         assert_eq!(check_downgrade(&cfg, Some(&info("x", "CrossOver")), &old, false).unwrap(), None);
+    }
+
+    /// 换运行时真跑 `wine --version` 比新旧；启动程序选运行时不跑（ADR 0155）
+    #[test]
+    fn switching_runtime_runs_both_wines_but_launching_runs_none() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = std::env::temp_dir().join(format!("keainie-switch-{}", std::process::id()));
+        let home = Home::at(&root);
+        for (id, says) in [("new", "wine-11.0"), ("old", "wine-10.0")] {
+            let dir = home.runtimes().join(id);
+            std::fs::create_dir_all(&dir).unwrap();
+            let manifest = serde_json::json!({ "id": id, "kind": "wine", "version": format!("v-{id}"),
+                "source": "https://example.invalid/", "sha256": "0", "entry": "wine" });
+            std::fs::write(dir.join(keainie_core::runtime::MANIFEST_FILE), manifest.to_string()).unwrap();
+            std::fs::write(dir.join("wine"), format!("#!/bin/sh\necho {says}\n")).unwrap();
+            std::fs::set_permissions(dir.join("wine"), std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let cfg = EnvConfig::new("game", "new").unwrap();
+        let e = switch_runtime(&home, &cfg, "old", false).err().unwrap().to_string();
+        assert!(e.contains("wine-10.0") && e.contains("--force"), "{e}");
+        assert_eq!(switch_runtime(&home, &cfg, "old", true).unwrap().info().id, "old");
+        assert_eq!(pick_runtime(&home, Some("new")).unwrap().info().version, "v-new（没有运行它查）");
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
