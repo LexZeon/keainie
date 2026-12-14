@@ -355,3 +355,4 @@
 | 2026-12-14 | 底座探路：定了怎么把窗口交给 DXMT 画（unix 库、Mac 驱动的表、主线程只跑界面），三角形小程序在 Wine 加 DXMT 上画对了 | [ADR 0234](docs/adr/0234-handing-windows-to-dxmt.md) |
 | 2026-12-14 | 打开文件时的提示、错误和 open --dry-run 打出来的计划能说英文了（换语言文件就能换），中文和原来一字不差 | [ADR 0213](docs/adr/0213-ui-text-in-replaceable-language-files.md) |
 | 2026-12-14 | 底座能装 Wine 式 dll 带的 Mac 那一侧的库（unix 库），DXMT 在底座里用 Metal 建起了 D3D11 设备，三角形程序走到建交换链 | [ADR 0235](docs/adr/0235-unix-libraries-of-other-dlls.md) |
+| 2026-12-14 | 底座：程序能问出窗口是哪个线程、哪个进程建的，和真 Windows 一样；DXMT 的三角形程序过了建交换链那一关，下一步给它真的 Mac 窗口 | [ADR 0236](docs/adr/0236-whose-window.md) |

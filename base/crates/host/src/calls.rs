@@ -2270,7 +2270,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     /// `NtUserCallHwndParam(窗口, 参数, 子号)`：GetWindowRect（屏幕坐标）、GetClientRect（客户区自己的坐标，左上角是 0,0），
-    /// 参数指着放矩形的地方和 DPI（DPI 先不管：进程不感知 DPI，都是 96）。窗口不在答 0、错误码 1400。没做的子号答 0
+    /// 参数指着放矩形的地方和 DPI（DPI 先不管：进程不感知 DPI，都是 96）；GetWindowThreadProcessId（参数是放进程号的地方，
+    /// 可以是 0，答线程号）。窗口不在答 0、错误码 1400，什么也不写。没做的子号答 0
     fn call_hwnd_param(&self, a: &Arguments) -> Status {
         use crate::wine::*;
         use base_nt::metrics::Rect;
@@ -2279,6 +2280,17 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             return Status::NOT_IMPLEMENTED;
         }
         let code = a.get(2) as u32;
+        if code == CALL_HWND_PARAM_GET_WINDOW_THREAD {
+            let Some(thread) = self.windows.with(a.get(0), |w| w.thread) else {
+                self.set_last_error(ERROR_INVALID_WINDOW_HANDLE);
+                return Status(0);
+            };
+            // 窗口表里只有这个进程的窗口，进程号就是自己的；写不进去也照样答线程号（文档没说要失败）
+            if a.get(1) != 0 {
+                self.memory.write(a.get(1), &base_nt::process::this_id().to_le_bytes());
+            }
+            return Status(thread as u32);
+        }
         if code != CALL_HWND_PARAM_GET_WINDOW_RECT && code != CALL_HWND_PARAM_GET_CLIENT_RECT {
             return Status(0);
         }

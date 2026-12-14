@@ -366,6 +366,14 @@ impl Probe {
         }
     }
 
+    /// GetWindowThreadProcessId：答的线程号，和进程号那一格（`slot` 为假时不给地方）
+    fn owner(&self, hwnd: u32, slot: bool) -> (u32, Option<u32>) {
+        let mut process = UNTOUCHED;
+        let at = if slot { &mut process as *mut u32 as u64 } else { 0 };
+        let thread = self.ask(HWND_PARAM, &[u64::from(hwnd), at, u64::from(wine::CALL_HWND_PARAM_GET_WINDOW_THREAD)]);
+        (thread, slot.then_some(process))
+    }
+
     fn hwnd(&self, hwnd: u32, code: u32) -> u32 {
         self.ask(HWND, &[u64::from(hwnd), u64::from(code)])
     }
@@ -413,6 +421,26 @@ fn a_window_is_created_after_four_messages() {
     // 不是窗口的
     assert_eq!(probe.hwnd(hwnd ^ 0x1_0000, wine::CALL_HWND_IS_CURRENT_PROCESS_WINDOW), 0);
     assert_eq!(probe.rect(hwnd ^ 0x1_0000, wine::CALL_HWND_PARAM_GET_CLIENT_RECT), None);
+    assert_eq!(probe.last_error(), 1400);
+}
+
+/// 进程号那一格事先放的，答完还是它就是没写
+const UNTOUCHED: u32 = 0x5a5a_5a5a;
+
+/// 文档「GetWindowThreadProcessId」：答建窗口的线程号，进程号写进第二个参数（给 NULL 就不写）；窗口不在答 0、错误码 1400，
+/// 进程号那一格不动。真 Windows 两版都这样（window.c 的 owner、owner_after_destroy）
+#[test]
+fn a_window_knows_its_thread_and_process() {
+    let _serial = one_at_a_time();
+    reset_answers();
+    let probe = Probe::new();
+    let hwnd = probe.create(WS_OVERLAPPEDWINDOW, [100, 100, 320, 240], 0);
+    assert_ne!(hwnd, 0);
+    let thread = probe.nt.id() as u32;
+    assert_ne!(thread, 0);
+    assert_eq!(probe.owner(hwnd, true), (thread, Some(base_nt::process::this_id())));
+    assert_eq!(probe.owner(hwnd, false), (thread, None));
+    assert_eq!(probe.owner(hwnd ^ 0x1_0000, true), (0, Some(UNTOUCHED)));
     assert_eq!(probe.last_error(), 1400);
 }
 

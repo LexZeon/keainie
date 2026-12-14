@@ -399,9 +399,15 @@
     替身 `ntdll.so`（只有 NtSetEvent，转回底座）、`winemac.so`（空的）由 build.rs 编；只许系统库和替身跟着装，运行时自己的 unix 库不装。
     三角形题在底座上（旁边放 DXMT 的 d3d11.dll、dxgi.dll、winemetal.dll 的符号链接，不用别的开关）进了 main，DXMT 用 Metal 建好设备，
     建交换链时停：`GetWindowThreadProcessId` 底座答 0、不写进程号（NtUserCallHwndParam 的 GetWindowThread 子号没做），`Triangle/device 80004005`。整卷、窗口题不变。
-    **下一轮底座**：GetWindowThreadProcessId（先查窗口题有没有这一问，没有就加进 window.c、问真 Windows），三角形走到要图层那一步。
-    之后：线程照乙摆 → 真窗口和 `macdrv_functions` → PeekMessage、销毁 → 三角形。DC、改大小这些画出来以后再补。计时精度（NtSetTimerResolution）等问过真 Windows 再做。
-    底座那一轮的第一条命令：`grep -n "CALL_HWND_PARAM\|fn call_hwnd_param" base/crates/host/src/wine.rs base/crates/host/src/calls.rs; grep -n "ThreadProcessId" tools/nt-answers/window.c`。
+    **窗口是谁的也做了**（[ADR 0236](adr/0236-whose-window.md)，这一组底座 3 轮的第二轮）：窗口题加了 GetWindowThreadProcessId 两问，
+    真 Windows 两版一样；底座照答 NtUserCallHwndParam 的 17 号。窗口题 205 / 234（销毁那一问等做 DestroyWindow），整卷不变。
+    三角形过了交换链的进程检查，停在 DXMT 要 Mac 的视图：「Failed to create metal view」（winemetal 的 unix 那一侧经 dlsym 找 `macdrv_functions`）。
+    **下一轮底座**（这一组的第三轮）：线程照 Wine 摆、AppKit 第一次要窗口时才起（ADR 0234 量过：起 AppKit 17 到 56 毫秒，每次窗口操作来回 9.4 微秒），
+    建窗口时真开一个 NSWindow；`macdrv_functions` 表只给 DXMT 要的四项：`get_win_data`、`release_win_data`（窗口数据里它只读客户区视图）、
+    `macdrv_view_create_metal_view`、`macdrv_view_get_metal_layer`。先写测试：建窗口以后经这张表能拿到视图和 CAMetalLayer。
+    之后：PeekMessage、销毁 → 三角形画出来。DC、改大小这些画出来以后再补。计时精度（NtSetTimerResolution）等问过真 Windows 再做。
+    底座那一轮的第一条命令：`grep -n "macdrv_functions\|get_win_data\|client_cocoa_view\|dlsym" ~/.keainie/build/dxmt-src/src/winemetal/unix/winemetal_unix.c | head -20`
+    （只当对接线索）。
     三角形怎么跑：`mkdir -p tri && cp triangle.exe tri/ && ln -s ~/.keainie/components/keainie-dxmt-v0.81-k1/x86_64-windows/{d3d11,dxgi,winemetal}.dll tri/`，
     再在 tri 里 `keainie-base --ntdll-start <运行时>/lib/wine/x86_64-windows/ntdll.dll triangle.exe`。
     3 轮底座以后一轮主线：搬 main.rs（116 行，Codex T-264 出表）。

@@ -212,6 +212,7 @@ Window/register	1
 Window/created	1 error=0
 Window/create	0024 0081 0083 0001
 Window/after_create	client=304x201 window=320x240 visible=0 foreground=0 focus=0 active=0
+Window/owner	thread=1 process=1 without=1
 Window/show	0018(1) 0046 0046 001c(1) 0086(1) 007f 007f 007f 0006(1) 0281 0282 0007 0085 0014 0047 0005(0:304x201) 0003
 Window/update	000f
 Window/after_show	client=304x201 window=320x240 visible=1 foreground=1 focus=1 active=1
@@ -223,6 +224,7 @@ Window/resize	0046 0024 0083 0085 0014 0047 0005(0:384x261)
 Window/after_resize	client=384x261 window=400x300 visible=1 foreground=1 focus=1 active=1
 Window/destroy	0090 0046 0047 0086(0) 0006(0) 001c(0) 0008 0281 0282 0002 0082
 Window/after_destroy	alive=0
+Window/owner_after_destroy	0 error=1400 process=untouched
 END	ok
 Window/create_detail	0024 0081 0083 0001
 Window/show_detail	0018[1 0] 0046[after=w 0,0 0x0 flags=0043] 0046[after=w 0,0 0x0 flags=0003] 001c[1 thread=1] 0086[1 0] 007f[2 dpi=0] 007f[0 dpi=0] 007f[1 dpi=0] 0006[1 other=0] 0281[1 C000000F] 0282[2 0] 0007[0] 0085[1] 0014[dc=3] 0047[after=w 100,100 320x240 flags=10001843] 0005 0003[108,131]

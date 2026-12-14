@@ -225,6 +225,8 @@ pub const CALL_HWND_IS_CURRENT_THREAD_WINDOW: u32 = 17;
 /// `NtUserCallHwndParam(窗口, 参数, 子号)` 的子号：参数指着 `struct get_window_rects_params`（0 放矩形的地方、8 DPI）
 pub const CALL_HWND_PARAM_GET_WINDOW_RECT: u32 = 13;
 pub const CALL_HWND_PARAM_GET_CLIENT_RECT: u32 = 14;
+/// 参数是放进程号的地方（`DWORD *`，可以是 0），答线程号（`NtUserGetWindowThread`，GetWindowThreadProcessId 用）
+pub const CALL_HWND_PARAM_GET_WINDOW_THREAD: u32 = 17;
 
 /// `NtUserGetThreadState` 的种类（`include/ntuser.h` 的 `USERTHREADSTATECLASS`，user32 的 GetFocus、GetActiveWindow 用前两个）
 pub const THREAD_STATE_FOCUS_WINDOW: u32 = 0;

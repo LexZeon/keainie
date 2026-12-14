@@ -403,6 +403,12 @@ int main(void)
     if (!main_window) return 0;
     phase("create");
     where("after_create");
+    {
+        /* 文档「GetWindowThreadProcessId」：答建窗口的线程号，进程号放进第二个参数（可以不给） */
+        DWORD process = 0x5a5a5a5a, thread = GetWindowThreadProcessId(main_window, &process);
+        printf("Window/owner\tthread=%d process=%d without=%d\n", thread == GetCurrentThreadId(), process == GetCurrentProcessId(),
+               GetWindowThreadProcessId(main_window, NULL) == thread);
+    }
     ShowWindow(main_window, SW_SHOWNORMAL);
     phase("show");
     UpdateWindow(main_window);
@@ -432,6 +438,14 @@ int main(void)
     DestroyWindow(main_window);
     phase("destroy");
     printf("Window/after_destroy\talive=%d\n", IsWindow(main_window) != 0);
+    {
+        /* 窗口已经不在了：答几、错误码、进程号那一格动没动 */
+        DWORD process = 0x5a5a5a5a, thread;
+        SetLastError(0);
+        thread = GetWindowThreadProcessId(main_window, &process);
+        printf("Window/owner_after_destroy\t%lu error=%lu process=%s\n", (unsigned long)thread, (unsigned long)GetLastError(),
+               process == 0x5a5a5a5a ? "untouched" : process == 0 ? "zero" : "other");
+    }
     printf("END\tok\n");
     return 0;
 }
