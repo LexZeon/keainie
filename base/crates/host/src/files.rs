@@ -37,8 +37,6 @@ pub struct MacFile {
     /// 这次打开占着的共享方式（ADR 0245）：跟着 MacFile 走，复制的句柄是同一个，最后一个句柄关了才放
     /// （NtCreateFile/share_kept_by_duplicate；section 拿的是自己的 fd，句柄关了就放，/share_after_handle_closed_section_open）
     _sharing: Option<Sharing>,
-    /// 用这个打开设了照 POSIX 删（第 64 类的 FILE_DISPOSITION_POSIX_SEMANTICS，ADR 0249）：它一关名字就没了，别的句柄还开着也是
-    posix: std::sync::atomic::AtomicBool,
 }
 
 /// 这个进程每个文件（设备号、inode）上开着的共享方式（ADR 0245），规矩见 [`base_nt::share`]；
@@ -137,10 +135,34 @@ static OPEN_FILES: std::sync::Mutex<std::collections::BTreeMap<(u64, u64), Opens
 struct Opens {
     count: usize,
     doomed: bool,
+    /// 照 POSIX 删（第 64 类的 FILE_DISPOSITION_POSIX_SEMANTICS）是哪个打开（[`MacFile::owner`]）设的：它一关名字就没了，
+    /// 别的句柄还开着也是。记在文件上，谁再设一次就换掉（Codex T-290：别的打开取消、改成普通删除以后，它关了不会先删）
+    posix: Option<u64>,
 }
 
 /// 设成关掉时删除、还开着的文件有几个：0 的时候按名字找不用去拿 [`OPEN_FILES`] 的锁
 static DOOMED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// 因为关掉时删除删过几次（Codex T-290）：按名字找的前后各看一次，变了就是中间有文件被删了，要再看一次
+static GONE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// 按名字找到的 `metadata`（找之前 [`GONE`] 是 `before`）还算不算数。没有设了删除还开着的、中间也没删过：原样交出去，
+/// 只看两个数，不拿锁。不然在 [`OPEN_FILES`] 的锁里再看一次（删除和设删除都在这把锁里）：没了答 C0000034，
+/// 设了删除的答 C0000056（/dispose_file 的 held、again）。以前先查表再交出去，中间被删了也交出删之前的属性
+fn still_there(at: &std::path::Path, metadata: std::fs::Metadata, before: u64) -> Result<std::fs::Metadata, Status> {
+    use std::os::unix::fs::MetadataExt;
+    use std::sync::atomic::Ordering;
+    // 先看 DOOMED 再看 GONE：删的一边先加 GONE 再减 DOOMED，看到减过的就一定看到加过的
+    if DOOMED.load(Ordering::Acquire) == 0 && GONE.load(Ordering::Acquire) == before {
+        return Ok(metadata);
+    }
+    let open = open_files();
+    let now = std::fs::metadata(at).map_err(|_| Status::OBJECT_NAME_NOT_FOUND)?;
+    if open.get(&(now.dev(), now.ino())).is_some_and(|opens| opens.doomed) {
+        return Err(Status::DELETE_PENDING);
+    }
+    Ok(now)
+}
 
 fn open_files() -> std::sync::MutexGuard<'static, std::collections::BTreeMap<(u64, u64), Opens>> {
     OPEN_FILES.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -203,7 +225,10 @@ impl Drop for MacFile {
     /// 删不掉的就留着：不是空的文件夹关上时照样在（NtCreateFile/delete_on_close_folder_not_empty）。
     /// 删的是它现在叫的名字：中间改过名的，删改过以后的（ADR 0241）。
     /// 设成了关掉时删除的（ADR 0249）：这个文件最后一个打开关了才删，照 POSIX 删的这一个关了就删；在表的锁里删，
-    /// 删之前按名字找的还答 C0000056，不会在中间开到一个快要没了的文件
+    /// 删之前按名字找的还答 C0000056，不会在中间开到一个快要没了的文件。先删再清掉「正在删」（Codex T-290），
+    /// 再加 [`GONE`]，按名字找的在中间拿到的属性就不算数。
+    /// 打开时带 FILE_DELETE_ON_CLOSE 的（ADR 0168）：关的时候设成删除，别的打开还在就等它们，中间按名字找的答 C0000056
+    /// （NtCreateFile/share_all_delete_on_close 的 held）
     fn drop(&mut self) {
         if let Some(id) = self.id {
             // 最后一个句柄关了：这个文件对象的锁都放掉（NtLockFile/other_handle_after_owner_closed）。Mac 上的 OFD 锁跟着 fd 关掉放
@@ -217,19 +242,22 @@ impl Drop for MacFile {
             let mut open = open_files();
             if let Some(opens) = open.get_mut(&id) {
                 opens.count -= 1;
-                let posix = self.posix.load(std::sync::atomic::Ordering::Acquire);
-                if opens.doomed && (opens.count == 0 || posix) {
-                    set_doomed(opens, false);
-                    if let Ok(path) = self.mac_path() {
+                if self.remove.is_some() {
+                    set_doomed(opens, true);
+                }
+                if opens.doomed && (opens.count == 0 || opens.posix == Some(self.owner)) {
+                    if let Some(path) = self.mac_path().ok().or_else(|| self.remove.clone()) {
                         let _ = std::fs::remove_file(&path).or_else(|_| std::fs::remove_dir(&path));
                     }
+                    GONE.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+                    set_doomed(opens, false);
+                    opens.posix = None;
                 }
                 if opens.count == 0 {
                     open.remove(&id);
                 }
             }
-        }
-        if let Some(opened_as) = &self.remove {
+        } else if let Some(opened_as) = &self.remove {
             let path = self.mac_path().unwrap_or_else(|_| opened_as.clone());
             let _ = std::fs::remove_file(&path).or_else(|_| std::fs::remove_dir(&path));
         }
@@ -335,19 +363,7 @@ fn wrap_with(
     });
     let owner = NEXT_OWNER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     Ok(File::new(
-        MacFile {
-            fd,
-            always_appends,
-            remove,
-            regular,
-            pipe,
-            quota,
-            root,
-            id,
-            owner,
-            _sharing: sharing,
-            posix: std::sync::atomic::AtomicBool::new(false),
-        },
+        MacFile { fd, always_appends, remove, regular, pipe, quota, root, id, owner, _sharing: sharing },
         kind,
     ))
 }
@@ -478,6 +494,7 @@ pub enum Place {
 
 /// 同 [`find`]，只是最后一段没有时说在哪个文件夹里、叫什么。
 pub fn locate(drives: &Drives, path: &base_nt::dos::FilePath) -> Result<Place, Status> {
+    let before = GONE.load(std::sync::atomic::Ordering::Acquire);
     let (mut at, skip, read_only) = drives.start(path).ok_or(Status::OBJECT_PATH_NOT_FOUND)?;
     let mut metadata = std::fs::metadata(&at).map_err(|_| Status::OBJECT_PATH_NOT_FOUND)?;
     for (i, part) in path.parts.iter().enumerate().skip(skip) {
@@ -498,12 +515,7 @@ pub fn locate(drives: &Drives, path: &base_nt::dos::FilePath) -> Result<Place, S
     if path.must_be_folder && !metadata.is_dir() {
         return Err(Status::NOT_A_DIRECTORY);
     }
-    if is_doomed({
-        use std::os::unix::fs::MetadataExt;
-        (metadata.dev(), metadata.ino())
-    }) {
-        return Err(Status::DELETE_PENDING);
-    }
+    let metadata = still_there(&at, metadata, before)?;
     Ok(Place::Found(Found { path: at, metadata, root: path.parts.is_empty(), read_only }))
 }
 
@@ -1101,7 +1113,7 @@ impl Storage for MacFile {
         let mut open = open_files();
         let opens = open.entry(id).or_default();
         set_doomed(opens, how.delete);
-        self.posix.store(how.posix, std::sync::atomic::Ordering::Release);
+        opens.posix = how.posix.then_some(self.owner);
         Ok(())
     }
 
@@ -1464,6 +1476,70 @@ mod tests {
 
         let (one, _two) = socket_pair().unwrap();
         assert_eq!(wrap(one, false).unwrap().storage().dispose(DELETE), Err(Status::NOT_IMPLEMENTED));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// Codex T-290（ADR 0249「后来」）：打开时带 FILE_DELETE_ON_CLOSE 的那个关了，别的打开还在时按名字找是 C0000056，
+    /// 都关了才没（NtCreateFile/share_all_delete_on_close：held C0000056、last C0000034）；只有它一个的关了就没
+    #[test]
+    fn delete_on_close_waits_for_the_other_opens() {
+        let (root, drives) = dispose_drive("dispose-on-close");
+        let status = |name| status_of_name(&drives, name);
+        let path = root.join("doc.dat");
+        std::fs::write(&path, b"").unwrap();
+        let reader = wrap(std::fs::File::open(&path).unwrap().into(), true).unwrap();
+        let fd = std::fs::File::open(&path).unwrap().into();
+        let on_close = wrap_removing(fd, true, Some(path.clone()), false, None).unwrap();
+        assert_eq!(status("doc.dat"), None, "开着的时候还不算正在删（/dispose_on_close_then_false 的 held）");
+        drop(on_close);
+        assert_eq!(status("doc.dat"), Some(Status::DELETE_PENDING.0));
+        assert!(reader.storage().standard().unwrap().delete_pending);
+        drop(reader);
+        assert_eq!(status("doc.dat"), Some(Status::OBJECT_NAME_NOT_FOUND.0));
+
+        std::fs::write(&path, b"").unwrap();
+        let fd = std::fs::File::open(&path).unwrap().into();
+        drop(wrap_removing(fd, true, Some(path.clone()), false, None).unwrap());
+        assert_eq!(status("doc.dat"), Some(Status::OBJECT_NAME_NOT_FOUND.0));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// Codex T-290：照 POSIX 删的记在文件上、记是哪个打开设的；别的打开取消、再设普通删除以后，设 POSIX 的那个关了不会先删
+    #[test]
+    fn posix_follows_the_latest_setting() {
+        let (root, drives) = dispose_drive("dispose-posix");
+        let status = |name| status_of_name(&drives, name);
+        let path = root.join("p.dat");
+        std::fs::write(&path, b"").unwrap();
+        let open = || wrap(std::fs::File::open(&path).unwrap().into(), true).unwrap();
+        let (a, b) = (open(), open());
+        a.storage().dispose(Dispose { posix: true, ..DELETE }).unwrap();
+        b.storage().dispose(KEEP).unwrap();
+        b.storage().dispose(DELETE).unwrap();
+        drop(a);
+        assert_eq!(status("p.dat"), Some(Status::DELETE_PENDING.0), "A 设的 POSIX 已经被换掉了");
+        drop(b);
+        assert_eq!(status("p.dat"), Some(Status::OBJECT_NAME_NOT_FOUND.0));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// Codex T-290：按名字找到了、还没看删除表的时候，那个文件刚好被删了：不能把删之前的属性交出去，要答找不到
+    #[test]
+    fn a_name_found_just_before_it_was_deleted_is_gone() {
+        let (root, _drives) = dispose_drive("dispose-stale");
+        let path = root.join("s.dat");
+        std::fs::write(&path, b"").unwrap();
+        let before = GONE.load(std::sync::atomic::Ordering::Acquire);
+        let metadata = std::fs::metadata(&path).unwrap();
+        let file = wrap(std::fs::File::open(&path).unwrap().into(), true).unwrap();
+        file.storage().dispose(DELETE).unwrap();
+        drop(file);
+        assert_eq!(still_there(&path, metadata, before).err(), Some(Status::OBJECT_NAME_NOT_FOUND));
+        // 中间没有删过东西、文件也没在删：原样交出去
+        std::fs::write(&path, b"").unwrap();
+        let before = GONE.load(std::sync::atomic::Ordering::Acquire);
+        let metadata = std::fs::metadata(&path).unwrap();
+        assert!(still_there(&path, metadata, before).is_ok());
         std::fs::remove_dir_all(&root).unwrap();
     }
 
