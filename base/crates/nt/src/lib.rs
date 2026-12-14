@@ -4,6 +4,7 @@
 //!
 //! 行为的依据写在每个函数旁边：微软公开文档，或者真 Windows 的答案（tools/nt-answers，题目名写成「调用/题」）。
 
+pub mod atom;
 pub mod context;
 pub mod control;
 pub mod dos;

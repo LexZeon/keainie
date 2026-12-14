@@ -1066,6 +1066,65 @@ NtWaitForMultipleObjects/all_mutant_sem	00000000 mutant=00000000/8/0/1/0 semapho
 NtWaitForMultipleObjects/all_sem_owned	00000000 mutant=00000000/8/-1/1/0 semaphore=00000000/8/0/3
 NtWaitForMultipleObjects/all_mutant_empty	00000102 mutant=00000000/8/1/0/0 semaphore=00000000/8/0/3
 NtWaitForMultipleObjects/all_owned_empty	00000102 mutant=00000000/8/0/1/0 semaphore=00000000/8/0/3
+GlobalAtom/missing	find=zero err=2
+NtFindAtom/missing	C0000034 kind=unset
+GlobalAtom/first	kind=string err=0
+GlobalAtom/find_case	same=1 err=0
+NtFindAtom/from_global_case	00000000 same=1
+NtQueryInformationAtom/after_find	00000000 size=58 refs=1 flags=0 bytes=50 same=40 nul=1
+NtAddAtom/second_case	00000000 same=1
+NtQueryInformationAtom/second	00000000 size=58 refs=2 flags=0 bytes=50 same=40 nul=1
+NtQueryInformationAtom/size_zero	C0000004 size=5a5a5a5a refs=5a5a flags=5a5a bytes=5a5a same=0 nul=0
+NtQueryInformationAtom/size_six	C0000023 size=6 refs=5a5a flags=5a5a bytes=5a5a same=0 nul=0
+NtQueryInformationAtom/no_nul_room	00000000 size=56 refs=2 flags=0 bytes=4e same=39 nul=0
+NtQueryInformationAtom/with_nul_room	00000000 size=58 refs=2 flags=0 bytes=50 same=40 nul=1
+NtQueryInformationAtom/bad_class	C0000003 size=5a5a5a5a refs=5a5a flags=5a5a bytes=5a5a same=0 nul=0
+NtQueryInformationAtom/aligned_two	80000002 size=5a5a5a5a refs=5a5a flags=5a5a bytes=5a5a same=0 nul=0
+NtQueryInformationAtom/aligned_four	00000000 size=58 refs=2 flags=0 bytes=50 same=40 nul=1
+GlobalAtom/name_first_case	got=40 same=40 nul=1 untouched=1 err=0
+GlobalAtom/name_exact_chars	got=40 same=40 nul=0 untouched=1 err=0
+GlobalAtom/name_short	got=5 same=5 nul=0 untouched=1 err=0
+GlobalAtom/name_one	got=1 same=1 nul=0 untouched=1 err=0
+GlobalAtom/name_zero	got=0 same=0 nul=0 untouched=1 err=234
+NtDeleteAtom/drop_second	00000000
+NtQueryInformationAtom/one_left	00000000 size=58 refs=1 flags=0 bytes=50 same=40 nul=1
+GlobalAtom/one_left	same=1
+GlobalAtom/drop_last	left=zero err=0
+GlobalAtom/after_last	find=zero err=2
+NtFindAtom/after_last	C0000034 kind=unset
+NtAddAtom/first	00000000 kind=string
+GlobalAtom/from_native	same=1
+NtDeleteAtom/drop_last	00000000
+GlobalAtom/after_native_last	find=zero
+GlobalAtom/integer_low	add=integer right=1 err=0 find=integer right=1 err=0
+GlobalAtom/integer_high	add=integer right=1 err=0 find=integer right=1 err=0
+GlobalAtom/hash_decimal	add=integer right=1 err=0 find=integer right=1 err=0
+GlobalAtom/hash_zero_pad	add=integer right=1 err=0 find=integer right=1 err=0
+GlobalAtom/hash_last	add=integer right=1 err=0 find=integer right=1 err=0
+GlobalAtom/hash_zero	add=zero right=1 err=87 find=zero right=1 err=87
+GlobalAtom/hash_over	add=zero right=1 err=87 find=zero right=1 err=87
+GlobalAtom/name_123	got=4 same=4 nul=1 untouched=1 err=0
+GlobalAtom/delete_integer	left=zero err=0
+NtAddAtom/hash_decimal	00000000 kind=integer right=1 find=00000000 same=1
+NtAddAtom/hash_zero_pad	00000000 kind=integer right=1 find=00000000 same=1
+NtAddAtom/hash_zero	C000000D kind=unset right=0 find=C000000D same=0
+NtAddAtom/hash_over	C000000D kind=unset right=0 find=C000000D same=0
+NtQueryInformationAtom/integer	00000000 size=10 refs=1 flags=1 bytes=8 same=4 nul=1
+NtDeleteAtom/integer	00000000
+NtDeleteAtom/zero	C0000008
+NtQueryInformationAtom/zero	C000000D size=6 refs=5a5a flags=5a5a bytes=5a5a same=0 nul=0
+NtAddAtom/empty	C0000033 kind=unset
+NtFindAtom/empty	C0000033 kind=unset
+GlobalAtom/chars_127	kind=string err=0
+GlobalAtom/chars_128	kind=string err=0
+GlobalAtom/chars_254	kind=string err=0
+GlobalAtom/chars_255	kind=string err=0
+GlobalAtom/chars_256	kind=zero err=87
+NtAddAtom/chars_127	00000000 kind=string
+NtAddAtom/chars_128	00000000 kind=string
+NtAddAtom/chars_254	00000000 kind=string
+NtAddAtom/chars_255	00000000 kind=string
+NtAddAtom/chars_256	C000000D kind=unset
 NtDelayExecution/zero	either
 NtDelayExecution/zero_alertable	either
 NtDelayExecution/zero_odd_alertable	either

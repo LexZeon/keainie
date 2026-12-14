@@ -16,7 +16,7 @@
 **底线**（不是推出来的，是给自己划的边界）：干净、合法；净室规则（[docs/LEGAL.md](LEGAL.md)），不绕反作弊和 DRM，照旧。
 
 对照现状（2026-12-13）：
-- 第 2 条最扎实：考卷 1544 道题全来自真 Windows，底座对上 1483 道（补丁版 1489），按调用全对的 43 / 49。
+- 第 2 条最扎实：考卷 1662 道题全来自真 Windows，底座对上 1597 道（补丁版 1603），按调用全对的 54 / 60（第四十八批原子以后）。
 - 第 3 条还没量过：下一组底座先量性能（底座和 k7 比，ADR 0203）。
 - 第 1 条要靠真程序检验：挑一个真的开源程序当靶子（NEEDS_YOU.md 第 4 项等用户点头）。
 
@@ -333,10 +333,15 @@
     **第七轮探路做过了**（ADR 0214「后来」）：接上窗口站、桌面、对象信息（WinSta0、Default、看得见，和真 Windows 的窗口题一样），
     window.c 没做的调用 23 → 20 种，下一个是 `NtUserCallOneParam`（子号 9 系统指标，屏幕还答成 C0000002 当成的数）。整卷 1538 / 1603 不变。
     主线轮（第六轮界面文字）做完了：CLI 和 App 挑语言、读语言文件的规矩照 Codex T-245 对齐（ADR 0213「后来」第六轮）。
-    **下一轮是定型轮（新的一组四轮的第一轮）：原子。** 照 Codex T-244 的题稿（桥上 `研究成果/Codex/成品/T-244/`）写 `tools/nt-answers/q_atom.h`，
-    先问真 Windows，再在底座上做。第一条命令：`ls ~/Desktop/codex-沟通桥/研究成果/Codex/成品/T-244/`。
-    再下一个定型轮是系统指标，照 ADR 0214「后来」的三条（顾问提醒）：Wine 私有的子号集中进一张「对接 Wine」的表、注明版本；启动时核 win32u 调用表的指纹；题问 user32 层。
-    原子要做的：`NtAddAtom`、`NtFindAtom`、`NtQueryInformationAtom`、`NtDeleteAtom`（notepad 第一个缺的就是 `NtAddAtom`）。
+    **原子定型轮做完了（ADR 0217）**：`NtAddAtom`、`NtFindAtom`、`NtDeleteAtom`、`NtQueryInformationAtom`，第四十八批 59 道（`q_atom.h`）全对。
+    整卷 **1597 / 1662**、补丁版 **1603**，按调用 **54 / 60**；记事本缺的调用 23 → 22 种，下一个是 `NtGdiCreateBitmap`、`NtGdiCreatePatternBrushInternal`。
+    原子表先放在进程里（子进程看不到父进程加的）。题里 GlobalAtom/ 问 Win32 那一层，计分单算一项。
+    **下一轮是定型轮：系统指标**（`NtUserCallOneParam` 子号 9，window.c 的屏幕大小还答 C0000002 当成的数）。照 ADR 0214「后来」的三条（顾问提醒）：
+    Wine 私有的子号集中进一张「对接 Wine」的表、注明版本；启动时核 win32u 调用表的指纹；题问 user32 层（GetSystemMetrics）。
+    第一条命令：`grep -n "screen\|GetSystemMetrics" tools/nt-answers/window.c`。
+    同一轮顺手修 window.c 的 `Window/pump`：它把收到的消息号原样打出来，里面有注册的窗口消息（0xC000 以上，动态分的），
+    第二次交卷 2022 两遍不一样（c0fb、c0fc）；改成 0xC000 以上的打 `reg`，再问一次真 Windows 的窗口题。
+    再下一轮探路；之后主线轮照 BACKLOG.md 往下。GDI 对象（建位图、画刷）等 Codex T-247 的题稿。
     另记：Codex T-236 建议开子进程改用 `posix_spawn` 加苹果公开的 `POSIX_SPAWN_CLOEXEC_DEFAULT`，默认不带任何 fd，只放要交的，从根上不漏；
     T-238 审完了（X-057，桥上 `研究成果/Codex/成品/T-238/`），这一轮一起修 3 处：同一个文件的两个句柄交过去后在子进程里分成两个对象
     （按父表里同一个 Arc 分组，一组只交一个 fd）；显式清单最多读 65536 字节、超了悄悄截尾（读全或明确报错，先问真 Windows 过长时答什么）；

@@ -3,11 +3,11 @@
 # 被测的没跑完、没有标准答案时退出码是 1；有题没对上不算失败（要比有没有退步，用 answers.sh ratchet）。
 # 先列出没对上的题，最后三行是总数：题数、按系统调用算的分数（一种调用的题全对才算 1 分，ADR 0120）、没对上的调用。
 # 异常怎么交给程序（exception/）不是系统调用，也单算一项，全对才算 1 分（ADR 0146）。
-# 开子进程（CreateProcess/）经公开的 CreateProcessW 问，也单算一项（ADR 0209）。
+# 开子进程（CreateProcess/）经公开的 CreateProcessW 问，也单算一项（ADR 0209）；全局原子的 Win32 这一层（GlobalAtom/）也是（ADR 0217）。
 BEGIN { FS = "\t" }
 { sub(/\r$/, "") }
 $1 == "END" { ended[FILENAME] = 1; next }
-$1 !~ /^(Nt[A-Za-z]+|exception|CreateProcess)\/[a-z0-9_]+$/ { next }
+$1 !~ /^(Nt[A-Za-z]+|exception|CreateProcess|GlobalAtom)\/[a-z0-9_]+$/ { next }
 FILENAME == ARGV[1] { got[$1] = $2; next }
 {
     if (!($1 in seen)) { seen[$1] = ++total; order[total] = $1 }

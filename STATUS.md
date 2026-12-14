@@ -328,3 +328,4 @@
 | 2026-12-13 | 底座有了互斥体：拥有、递归、线程结束时被放弃都和真 Windows 答得一样，第四十六批 50 道全对，整卷 1538 / 1603 | [ADR 0216](docs/adr/0216-semaphores-and-mutexes.md) |
 | 2026-12-13 | 窗口层第七步：程序问得到自己在哪个窗口站、哪个桌面（WinSta0、Default，和真 Windows 一样），开窗口的小程序缺的调用 23 → 20 种 | [ADR 0214](docs/adr/0214-own-window-layer.md) |
 | 2026-12-13 | 命令行和 App 挑界面语言的规矩对齐了：空设置当没设、用户的语言文件夹两边一样、CR 换行和转义 CLI 读对了（Codex T-245 找出的 20 组不一样） | [ADR 0213](docs/adr/0213-ui-text-in-replaceable-language-files.md) |
+| 2026-12-13 | 底座有了全局原子：加、找、删、查都和真 Windows 答得一样（第四十八批 59 道全对），整卷 1597 / 1662，记事本不再卡在第一个缺的调用上 | [ADR 0217](docs/adr/0217-global-atoms.md) |

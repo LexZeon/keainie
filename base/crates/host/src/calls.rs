@@ -154,6 +154,8 @@ pub struct Calls<H: Host, P> {
     /// 进程的窗口站、线程的桌面的句柄：第一次问时放进句柄表，之后一直是这个（ADR 0214「后来」）
     station: std::sync::OnceLock<Handle>,
     desktop: std::sync::OnceLock<Handle>,
+    /// 全局原子表（ADR 0217）：先放在进程里，子进程看不到父进程加的
+    atoms: base_nt::atom::Atoms,
 }
 
 type Handler<H, P> = fn(&Calls<H, P>, &Arguments) -> Status;
@@ -304,6 +306,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             client: std::sync::Mutex::new(None),
             station: std::sync::OnceLock::new(),
             desktop: std::sync::OnceLock::new(),
+            atoms: base_nt::atom::Atoms::new(),
         }
     }
 
@@ -354,6 +357,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             "NtCreateMutant" => Self::create_mutant,
             "NtReleaseMutant" => Self::release_mutant,
             "NtQueryMutant" => Self::query_mutant,
+            "NtAddAtom" => |calls, a| calls.add_or_find_atom(a, true),
+            "NtFindAtom" => |calls, a| calls.add_or_find_atom(a, false),
+            "NtDeleteAtom" => {
+                |calls, a| calls.atoms.delete(a.get(0) as u16).map_or_else(|status| status, |()| Status::SUCCESS)
+            }
+            "NtQueryInformationAtom" => Self::query_atom,
             "NtCreateSemaphore" => Self::create_semaphore,
             "NtReleaseSemaphore" => Self::release_semaphore,
             "NtQuerySemaphore" => Self::query_semaphore,
@@ -692,6 +701,66 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if written_at != 0 {
             self.memory.write(written_at, &8u32.to_le_bytes());
         }
+        Status::SUCCESS
+    }
+
+    /// 加原子（`add`）或者找原子：名字、名字的字节数、原子号放在哪（可以不给，没问过）。失败时不写原子号（/hash_zero、/empty、/missing）；
+    /// 名字超过 255 个字的不读，C000000D（/chars_256）
+    fn add_or_find_atom(&self, a: &Arguments, add: bool) -> Status {
+        let (at, bytes) = (a.get(2), u64::from(a.get(1) as u32));
+        if at != 0 && !self.memory.can_write(at, 2) {
+            return Status::ACCESS_VIOLATION;
+        }
+        if bytes / 2 > base_nt::atom::MAX_CHARS as u64 {
+            return Status::INVALID_PARAMETER;
+        }
+        let Some(name) = self.read_utf16(a.get(0), bytes) else { return Status::ACCESS_VIOLATION };
+        match if add { self.atoms.add(&name) } else { self.atoms.find(&name) } {
+            Ok(atom) => {
+                if at != 0 {
+                    self.memory.write(at, &atom.to_le_bytes());
+                }
+                Status::SUCCESS
+            }
+            Err(status) => status,
+        }
+    }
+
+    /// 查原子：原子、哪一类、放在哪、多长、写了几个字节放在哪（可以不给）。只认第 0 类（基本信息）；第 1 类（整张表）还没做。
+    /// 先后照真 Windows：不认识的类 C0000003、写 0（/bad_class）；放的地方没对齐 80000002、什么都不写（/aligned_two）；
+    /// 不到 6 个字节 C0000004、不写（/size_zero）；之后先写 6（/zero、/size_six 失败也是 6），再找原子、看放不放得下；成功写实际写了几个字节
+    fn query_atom(&self, a: &Arguments) -> Status {
+        use base_nt::atom::{ALIGNMENT, HEADER};
+        let (atom, class, at, length, written_at) =
+            (a.get(0) as u16, a.get(1) as u32, a.get(2), a.get(3) as u32 as usize, a.get(4));
+        if written_at != 0 && !self.memory.can_write(written_at, 4) {
+            return Status::ACCESS_VIOLATION;
+        }
+        let size = |n: usize| {
+            if written_at != 0 {
+                self.memory.write(written_at, &(n as u32).to_le_bytes());
+            }
+        };
+        if class != 0 {
+            size(0);
+            return Status::INVALID_INFO_CLASS;
+        }
+        if length != 0 && at % ALIGNMENT != 0 {
+            return Status::DATATYPE_MISALIGNMENT;
+        }
+        if length < HEADER {
+            return Status::INFO_LENGTH_MISMATCH;
+        }
+        size(HEADER);
+        let bytes = match self.atoms.basic(atom).and_then(|basic| basic.bytes(length)) {
+            Ok(bytes) => bytes,
+            Err(status) => return status,
+        };
+        if !self.memory.can_write(at, bytes.len()) {
+            return Status::ACCESS_VIOLATION;
+        }
+        self.memory.write(at, &bytes);
+        size(bytes.len());
         Status::SUCCESS
     }
 
