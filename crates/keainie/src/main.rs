@@ -2,6 +2,8 @@
 //!
 //! 每个子命令都可以重复运行；给 agent 用的子命令都有 `--json`。
 
+#[macro_use]
+mod texts;
 mod archive;
 mod diagnose;
 mod disc;

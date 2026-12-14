@@ -116,3 +116,34 @@
 "reg.import" = "导入";
 "reg.not_imported" = "没有导入「%@」";
 "reg.no_env_chosen" = "没有选导入到哪个环境。";
+
+/* ===== 命令行 keainie 的输出（ADR 0213，CLI 这一半）===== */
+
+/* 命令行通用。%@：说明 */
+"cli.warning" = "警告：%@";
+/* %@：文件 */
+"cli.cannot_read" = "读不了 %@";
+/* %@：程序名 */
+"cli.run_failed" = "运行 %@ 失败";
+/* 程序不是自己退出的，是被信号结束的（放在「退出码」后面） */
+"cli.killed_by_signal" = "被信号结束";
+/* %1$@：程序名，%2$@：退出码，%3$@：它报的错 */
+"cli.exit_code" = "%1$@ 退出码 %2$@：%3$@";
+/* %@：程序名 */
+"cli.no_input" = "%@ 没有输入";
+/* %1$@：程序名，%2$@：它报的错 */
+"cli.convert_failed" = "%1$@ 转换失败：%2$@";
+/* %@：程序名 */
+"cli.not_json" = "%@ 输出的不是 JSON";
+
+/* 光盘映像（keainie open 一个 .iso 这些） */
+"disc.image_not_utf8" = "映像路径不是 UTF-8";
+/* %@：映像文件 */
+"disc.mount_failed" = "挂载不了 %@：可能不是光盘映像，或者文件坏了";
+/* %@：映像文件 */
+"disc.no_filesystem" = "%@ 挂载后没有能读的文件系统";
+"disc.mount_not_utf8" = "挂载点不是 UTF-8";
+/* %@：挂载点 */
+"disc.eject_failed" = "推出不了 %@";
+/* %1$@：光盘的名字，%2$@：挂载在哪 */
+"disc.no_installer" = "光盘「%1$@」已经挂载在 %2$@，但没找到安装程序（autorun.inf 或 setup.exe）：在访达里打开它，再打开里面的程序";

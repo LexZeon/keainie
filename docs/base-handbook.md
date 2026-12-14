@@ -320,8 +320,8 @@
     **第六轮探路做过了**（ADR 0214「后来」）：接上每个进程都调的 `NtUserInitializeClientPfnArrays`（回调表记下来）、
     `NtUserGetSystemDpiForProcess`（答 96）。window.c 没做的窗口调用 21 → 19 种，下一个是窗口站、桌面、对象信息；
     notepad 最先缺 ntdll 的 `NtAddAtom`（全局原子），再是建位图、画刷。
-    **下一轮是主线轮**：CLI 的输出搬进语言文件（ADR 0213，B116 第五轮）。第一条命令：
-    `grep -rn '"[^"]*[一-龥][^"]*"' crates/keainie/src/main.rs | wc -l`。
+    **主线轮做过了**（ADR 0213 第五轮）：CLI 的语言层建好（`crates/keainie/src/texts.rs`，和 App 同一份文件），`disc.rs` 搬完。
+    **下一轮是底座定型轮**：第四十六批互斥体、信号量。第一条命令：`ls ~/Desktop/codex-沟通桥/研究成果/Codex/成品/T-240/`。
     之后的两个定型轮：第四十六批（互斥体、信号量，Codex T-240 的 49 道当题稿，走 `Event::take_together` 那条路），
     再是原子（`NtAddAtom`、`NtFindAtom`、`NtQueryInformationAtom`、`NtDeleteAtom`，从 GlobalAddAtom 这些问真 Windows）。
     另记：Codex T-236 建议开子进程改用 `posix_spawn` 加苹果公开的 `POSIX_SPAWN_CLOEXEC_DEFAULT`，默认不带任何 fd，只放要交的，从根上不漏；

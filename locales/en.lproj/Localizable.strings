@@ -117,3 +117,21 @@
 "reg.import" = "Import";
 "reg.not_imported" = "“%@” wasn’t imported";
 "reg.no_env_chosen" = "No environment was chosen.";
+
+/* ===== keainie command-line output (ADR 0213, the CLI half) ===== */
+
+"cli.warning" = "Warning: %@";
+"cli.cannot_read" = "Can’t read %@";
+"cli.run_failed" = "Failed to run %@";
+"cli.killed_by_signal" = "ended by a signal";
+"cli.exit_code" = "%1$@ exit code %2$@: %3$@";
+"cli.no_input" = "%@ got no input";
+"cli.convert_failed" = "%1$@ conversion failed: %2$@";
+"cli.not_json" = "%@ didn’t output JSON";
+
+"disc.image_not_utf8" = "The image path isn’t UTF-8";
+"disc.mount_failed" = "Can’t mount %@: it may not be a disc image, or the file is damaged";
+"disc.no_filesystem" = "%@ was mounted but has no readable file system";
+"disc.mount_not_utf8" = "The mount point isn’t UTF-8";
+"disc.eject_failed" = "Can’t eject %@";
+"disc.no_installer" = "The disc “%1$@” is mounted at %2$@, but no installer was found (autorun.inf or setup.exe): open it in Finder, then open the program inside";

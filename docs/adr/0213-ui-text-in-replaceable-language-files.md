@@ -62,3 +62,16 @@
   `Info.plist` 里除了注释没有中文（先失败；故意改错一个键也拦住了）。照打包的样子拼了个小包，用 `Bundle` 读：
   简体中文和以前的名字一字不差，英文是英文，日文退到英文（和 `Texts` 一个都对不上时用英文的规矩一致）。
   没有往系统里登记这个小包，不碰「打开方式」；用户下次装新版时访达才换上。下一个主线轮：CLI 的输出。
+- 2026-12-13 第五轮（主线轮）：**CLI 这一层建好了**（`crates/keainie/src/texts.rs`，Rust 照 `Texts.swift` 写一份，规矩一样）。
+  - **同一份文件**：CLI 的键也放在 `locales/<语言>.lproj/Localizable.strings` 里（`cli.*` 是 CLI 通用的，`disc.*` 是光盘的），一句话不翻两遍。
+    编译时用 `include_str!` 放进程序，CLI 单独拿出来也有中英文；`KEAINIE_LOCALES` 只读那个文件夹；用户的 `~/.keainie/languages/<语言>.strings`
+    跟着 `KEAINIE_HOME` 走。`.strings` 只认带引号的键和话、几种常见转义，别的写法整个文件不要；测试拿 `plutil` 读的结果对过仓库里的两份，一字不差。
+  - **挑语言跟着 App 走**：`KEAINIE_LANGUAGE` 有就只看它；没有就读系统设置里给 Keainie（`io.github.lexzeon.keainie`）单独选的语言、
+    再是系统的首选语言（CoreFoundation 的公开接口 `CFPreferencesCopyAppValue`、`CFLocaleCopyPreferredLanguages`），最后才是 `LC_ALL`、`LC_MESSAGES`、`LANG`。
+    这样 App 和它调的 CLI 说同一种话。第一次要字时才挑、才读文件，`--json` 不花这个时间。单元测试一律中文原文，不看系统和用户的文件。
+  - **用法**：`tr!("键", 参数…)`，参数能 `to_string` 就行。搬了 `disc.rs`（光盘映像）15 处成 14 个键，配了英文；中文和原来一字不差。
+  - **防退回**：Rust 测试 `keys_exist_and_moved_files_stay_moved`：`tr!` 用到的键中文原文里要有；搬过的文件（`MOVED` 名单，现在是 `texts.rs`、`disc.rs`）
+    测试以外不能有写死的中文字串（先失败，拦住了 `disc.rs` 的 15 处）。
+  - 实测：一个假的 `.iso` 交给 `keainie open`，`KEAINIE_LANGUAGE=zh-Hans` 是原来的中文，`en`、`ja` 是英文，什么都不设时跟着这台机器的首选语言（en-US）是英文；
+    用户文件里改的一句用上了，用了 `%d` 的那句被忽略。
+  - 还没动：`main.rs` 开头的「错误：」——App 靠它认 CLI 报错（第三轮记过），要先让 App 只看退出码和 `--json` 再搬。下一个主线轮接着按命令搬 CLI。

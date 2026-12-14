@@ -1,0 +1,578 @@
+//! 给用户看的字从语言文件里取，不写死在代码里（ADR 0213，CLI 这一半）。
+//!
+//! 和 App（`apps/macos/Texts.swift`）用同一份语言文件、同一套规矩，一句话不用翻两遍：
+//! - 格式：苹果公开的 `.strings`（`"键" = "这句话";`，可以有注释）。这里只认它的一小部分：键和话都带引号，
+//!   转义只有 `\n` `\t` `\r` `\"` `\'` `\\` 和 `\U` 加 4 位十六进制；别的写法整个文件不要（测试拿 plutil 对过仓库里的两份）。
+//! - 包里的：编译时把仓库的 `locales/zh-Hans.lproj`、`locales/en.lproj` 的 `Localizable.strings` 放进程序，CLI 单独拿出来也有字。
+//!   设了 `KEAINIE_LOCALES` 就只读那个文件夹（同样的排法，不读用户的），测试和改翻译时用。
+//! - 用户自己的：`~/.keainie/languages/<语言>.strings`（跟着 `KEAINIE_HOME` 走），盖过包里的同一句，也能新加一种语言。
+//! - 中文（zh-Hans）是原文，也是找不到时的退路；只认中文原文里有的键；占位符和原文对不上的、全是空白的那句不用；
+//!   一句能用的都没有的语言不算有。语言名不分大小写、`_` 和 `-` 一样。
+//! - 占位符只有 `%@` 和带编号的 `%1$@`（译文可以换顺序），`%%` 是一个百分号；每个参数用几次要和原文一样。
+//! - 挑语言：`KEAINIE_LANGUAGE` 有就只看它；没有就照 App 的挑法——系统设置里给 Keainie 单独选的语言、系统的首选语言，
+//!   最后才看 `LC_ALL`、`LC_MESSAGES`、`LANG`（不是 Mac 的时候）。这样 App 和 CLI 说同一种话。
+//! - 给机器读的（`--json`）不走这里，换语言不会弄坏 App（ADR 0213 第 4 条）。
+use std::collections::BTreeMap;
+use std::path::Path;
+use std::sync::OnceLock;
+
+/// 原文的语言
+const SOURCE: &str = "zh-Hans";
+/// App 的包名：系统设置里给 Keainie 单独选的语言存在这个名字下面
+#[cfg(target_os = "macos")]
+const APP: &str = "io.github.lexzeon.keainie";
+/// 编译进程序的语言文件（和 App 包里的是同一份）
+const BUNDLED: [(&str, &str); 2] = [
+    ("zh-Hans", include_str!("../../../locales/zh-Hans.lproj/Localizable.strings")),
+    ("en", include_str!("../../../locales/en.lproj/Localizable.strings")),
+];
+
+type Table = BTreeMap<String, String>;
+
+/// 取一句给用户看的话：`tr!("键")`、`tr!("键", 参数, …)`，参数能 `to_string` 就行（键在 `locales/zh-Hans.lproj/Localizable.strings`）
+macro_rules! tr {
+    ($key:literal) => {
+        $crate::texts::text($key, &[])
+    };
+    ($key:literal, $($arg:expr),+ $(,)?) => {
+        $crate::texts::text($key, &[$($arg.to_string()),+])
+    };
+}
+
+/// 取一句话，把占位符换成参数
+pub fn text(key: &str, args: &[String]) -> String {
+    shared().text(key, args)
+}
+
+/// 这个进程用的那一份：第一次要字时才挑语言、读文件（`--json` 这些不要字的不花这个时间）。
+/// 单元测试不看系统、不读用户的文件，一律中文原文，断言才稳。
+fn shared() -> &'static Texts {
+    static SHARED: OnceLock<Texts> = OnceLock::new();
+    SHARED.get_or_init(|| {
+        if cfg!(test) {
+            return Texts::make(bundled(), BTreeMap::new(), &[SOURCE.to_string()]);
+        }
+        let preferences = preferences();
+        if let Some(folder) = std::env::var_os("KEAINIE_LOCALES").filter(|v| !v.is_empty()) {
+            return Texts::make(read_bundled(Path::new(&folder)), BTreeMap::new(), &preferences);
+        }
+        let user = keainie_core::paths::Home::resolve()
+            .map(|home| read_user(&home.root().join("languages")))
+            .unwrap_or_default();
+        Texts::make(bundled(), user, &preferences)
+    })
+}
+
+fn bundled() -> BTreeMap<String, Table> {
+    BUNDLED.iter().filter_map(|(language, text)| Some((language.to_string(), parse(text)?))).collect()
+}
+
+/// 每种语言一张表，和先找哪种、再找哪种
+#[derive(Debug)]
+pub struct Texts {
+    tables: BTreeMap<String, Table>,
+    chain: Vec<String>,
+}
+
+impl Texts {
+    /// 取一句话。哪里都没有就给键本身，免得什么都不说
+    pub fn text(&self, key: &str, args: &[String]) -> String {
+        for language in &self.chain {
+            if let Some(template) = self.tables.get(language).and_then(|t| t.get(key)) {
+                return fill(template, args);
+            }
+        }
+        key.to_string()
+    }
+
+    /// 包里的先、用户的后，后来的盖过先前的；同一边几张是同一种语言时按原来的名字排好再合（`BTreeMap` 本来就排好了）
+    pub fn make(bundled: BTreeMap<String, Table>, user: BTreeMap<String, Table>, preferences: &[String]) -> Texts {
+        let source = tag(SOURCE);
+        let mut original = Table::new();
+        for (_, table) in bundled.iter().filter(|(language, _)| tag(language) == source) {
+            original.extend(table.clone());
+        }
+        let mut tables = BTreeMap::from([(source.clone(), original.clone())]);
+        for (from_user, side) in [(false, &bundled), (true, &user)] {
+            for (language, table) in side {
+                // 包里的中文是原文，照原样；用户的中文也要过一遍（只能改字，不能改占位符）
+                let checked =
+                    if tag(language) == source && !from_user { table.clone() } else { usable(table, &original) };
+                tables.entry(tag(language)).or_default().extend(checked);
+            }
+        }
+        tables.retain(|language, table| *language == source || !table.is_empty());
+        let chosen = choose(tables.keys().map(String::as_str), preferences);
+        let chain = if chosen == source { vec![source] } else { vec![chosen, source] };
+        Texts { tables, chain }
+    }
+}
+
+/// 语言名的同一种写法：`_` 换成 `-`、都小写（`EN_gb` → `en-gb`）
+fn tag(language: &str) -> String {
+    language.replace('_', "-").to_lowercase()
+}
+
+fn usable(table: &Table, original: &Table) -> Table {
+    table
+        .iter()
+        .filter(|(key, text)| {
+            let Some(source) = original.get(*key) else { return false };
+            !text.chars().all(char::is_whitespace) && slots(text).is_some() && slots(text) == slots(source)
+        })
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect()
+}
+
+/// 挑语言：照首选语言的先后，去掉地区、文字再找（`en-GB` → `en`）；中文的都退到简体。一个都对不上时用英文，没有英文才用中文
+fn choose<'a>(available: impl Iterator<Item = &'a str>, preferences: &[String]) -> String {
+    let have: Vec<String> = available.map(tag).collect();
+    for preference in preferences {
+        let mut wanted = tag(preference);
+        loop {
+            if have.contains(&wanted) {
+                return wanted;
+            }
+            match wanted.rfind('-') {
+                Some(dash) => wanted.truncate(dash),
+                None => break,
+            }
+        }
+        if wanted == "zh" && have.contains(&tag(SOURCE)) {
+            return tag(SOURCE);
+        }
+    }
+    if have.iter().any(|l| l == "en") {
+        "en".to_string()
+    } else {
+        tag(SOURCE)
+    }
+}
+
+// ---- 挑语言要的首选语言 ----
+
+/// `KEAINIE_LANGUAGE` 有就只看它；没有就是 Keainie 单独选的和系统的首选语言，再是 `LC_ALL`、`LC_MESSAGES`、`LANG`
+fn preferences() -> Vec<String> {
+    if let Some(language) = std::env::var("KEAINIE_LANGUAGE").ok().filter(|l| !l.trim().is_empty()) {
+        return vec![language];
+    }
+    let mut out = system_languages();
+    out.extend(posix_language(|name| std::env::var(name).ok()));
+    out
+}
+
+/// POSIX 的那几个变量按优先次序第一个有的（`zh_CN.UTF-8@x` → `zh_CN`；`C`、`POSIX` 不算说了哪种语言）
+fn posix_language(var: impl Fn(&str) -> Option<String>) -> Option<String> {
+    let value = ["LC_ALL", "LC_MESSAGES", "LANG"].into_iter().find_map(|name| var(name).filter(|v| !v.is_empty()))?;
+    let language = value.split(['.', '@']).next().unwrap_or_default();
+    (!language.is_empty() && language != "C" && language != "POSIX").then(|| language.to_string())
+}
+
+/// Mac 上：系统设置里给 Keainie 单独选的语言（`AppleLanguages`，没单独选时系统给的是全局的），再是系统的首选语言。
+/// 用的都是 CoreFoundation 的公开接口（CFPreferencesCopyAppValue、CFLocaleCopyPreferredLanguages）
+#[cfg(target_os = "macos")]
+fn system_languages() -> Vec<String> {
+    mac::app_languages(APP).into_iter().chain(mac::preferred_languages()).collect()
+}
+
+#[cfg(not(target_os = "macos"))]
+fn system_languages() -> Vec<String> {
+    Vec::new()
+}
+
+#[cfg(target_os = "macos")]
+mod mac {
+    use std::ffi::{c_char, c_void};
+
+    type CfRef = *const c_void;
+    /// kCFStringEncodingUTF8
+    const UTF8: u32 = 0x0800_0100;
+
+    #[link(name = "CoreFoundation", kind = "framework")]
+    extern "C" {
+        fn CFLocaleCopyPreferredLanguages() -> CfRef;
+        fn CFPreferencesCopyAppValue(key: CfRef, application: CfRef) -> CfRef;
+        fn CFStringCreateWithBytes(alloc: CfRef, bytes: *const u8, length: isize, encoding: u32, external: u8)
+            -> CfRef;
+        fn CFStringGetCString(string: CfRef, buffer: *mut c_char, size: isize, encoding: u32) -> u8;
+        fn CFStringGetTypeID() -> usize;
+        fn CFArrayGetTypeID() -> usize;
+        fn CFGetTypeID(object: CfRef) -> usize;
+        fn CFArrayGetCount(array: CfRef) -> isize;
+        fn CFArrayGetValueAtIndex(array: CfRef, index: isize) -> CfRef;
+        fn CFRelease(object: CfRef);
+    }
+
+    /// 自己建的 CF 字串，用完放掉
+    struct Owned(CfRef);
+    impl Drop for Owned {
+        fn drop(&mut self) {
+            if !self.0.is_null() {
+                // 安全：是 Create/Copy 来的，只放一次
+                unsafe { CFRelease(self.0) }
+            }
+        }
+    }
+
+    fn string(text: &str) -> Owned {
+        // 安全：字节和长度来自同一个 &str
+        Owned(unsafe { CFStringCreateWithBytes(std::ptr::null(), text.as_ptr(), text.len() as isize, UTF8, 0) })
+    }
+
+    /// 一个装着字串的 CFArray 变成 Vec；不是数组、不是字串的跳过
+    fn strings(array: &Owned) -> Vec<String> {
+        let mut out = Vec::new();
+        // 安全：先查过类型；数组里的东西不归我们，不放
+        unsafe {
+            if array.0.is_null() || CFGetTypeID(array.0) != CFArrayGetTypeID() {
+                return out;
+            }
+            for i in 0..CFArrayGetCount(array.0) {
+                let item = CFArrayGetValueAtIndex(array.0, i);
+                if item.is_null() || CFGetTypeID(item) != CFStringGetTypeID() {
+                    continue;
+                }
+                let mut buffer = [0 as c_char; 128];
+                if CFStringGetCString(item, buffer.as_mut_ptr(), buffer.len() as isize, UTF8) != 0 {
+                    let text = std::ffi::CStr::from_ptr(buffer.as_ptr()).to_string_lossy().into_owned();
+                    out.push(text);
+                }
+            }
+        }
+        out
+    }
+
+    pub fn app_languages(application: &str) -> Vec<String> {
+        let (key, application) = (string("AppleLanguages"), string(application));
+        if key.0.is_null() || application.0.is_null() {
+            return Vec::new();
+        }
+        // 安全：两个参数都是有效的 CF 字串；返回的是 Copy 来的，交给 Owned 放
+        strings(&Owned(unsafe { CFPreferencesCopyAppValue(key.0, application.0) }))
+    }
+
+    pub fn preferred_languages() -> Vec<String> {
+        // 安全：没有参数；返回的是 Copy 来的，交给 Owned 放
+        strings(&Owned(unsafe { CFLocaleCopyPreferredLanguages() }))
+    }
+}
+
+// ---- 读文件 ----
+
+/// `<文件夹>/<语言>.lproj/Localizable.strings`
+fn read_bundled(folder: &Path) -> BTreeMap<String, Table> {
+    let mut tables = BTreeMap::new();
+    for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if let Some(language) = name.strip_suffix(".lproj") {
+            let file = entry.path().join("Localizable.strings");
+            if let Some(table) = std::fs::read_to_string(file).ok().as_deref().and_then(parse) {
+                tables.insert(language.to_string(), table);
+            }
+        }
+    }
+    tables
+}
+
+/// `<文件夹>/<语言>.strings`
+fn read_user(folder: &Path) -> BTreeMap<String, Table> {
+    let mut tables = BTreeMap::new();
+    for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if let Some(language) = name.strip_suffix(".strings") {
+            if let Some(table) = std::fs::read_to_string(entry.path()).ok().as_deref().and_then(parse) {
+                tables.insert(language.to_string(), table);
+            }
+        }
+    }
+    tables
+}
+
+/// 解析 `.strings` 的一小部分（见文件头）。坏了返回 None，整个文件不要
+pub fn parse(text: &str) -> Option<Table> {
+    let mut chars = text.trim_start_matches('\u{feff}').chars().peekable();
+    let mut table = Table::new();
+    loop {
+        skip_blank(&mut chars)?;
+        if chars.peek().is_none() {
+            return Some(table);
+        }
+        let key = quoted(&mut chars)?;
+        skip_blank(&mut chars)?;
+        (chars.next()? == '=').then_some(())?;
+        skip_blank(&mut chars)?;
+        let value = quoted(&mut chars)?;
+        skip_blank(&mut chars)?;
+        (chars.next()? == ';').then_some(())?;
+        table.insert(key, value);
+    }
+}
+
+type Chars<'a> = std::iter::Peekable<std::str::Chars<'a>>;
+
+/// 跳过空白和注释（`/* … */`、`// …`）；注释没收尾是 None
+fn skip_blank(chars: &mut Chars) -> Option<()> {
+    loop {
+        match chars.peek() {
+            Some(c) if c.is_whitespace() => {
+                chars.next();
+            }
+            Some('/') => {
+                chars.next();
+                match chars.next()? {
+                    '*' => loop {
+                        if chars.next()? == '*' && chars.peek() == Some(&'/') {
+                            chars.next();
+                            break;
+                        }
+                    },
+                    '/' => {
+                        for c in chars.by_ref() {
+                            if c == '\n' {
+                                break;
+                            }
+                        }
+                    }
+                    _ => return None,
+                }
+            }
+            _ => return Some(()),
+        }
+    }
+}
+
+fn quoted(chars: &mut Chars) -> Option<String> {
+    (chars.next()? == '"').then_some(())?;
+    let mut out = String::new();
+    loop {
+        match chars.next()? {
+            '"' => return Some(out),
+            '\\' => out.push(match chars.next()? {
+                'n' => '\n',
+                't' => '\t',
+                'r' => '\r',
+                c @ ('"' | '\'' | '\\') => c,
+                'U' => {
+                    let hex: String = (0..4).map(|_| chars.next()).collect::<Option<_>>()?;
+                    char::from_u32(u32::from_str_radix(&hex, 16).ok()?)?
+                }
+                _ => return None,
+            }),
+            c => out.push(c),
+        }
+    }
+}
+
+// ---- 占位符 ----
+
+enum Token<'a> {
+    Literal(&'a str),
+    /// None：按顺序的 `%@`
+    Argument(Option<usize>),
+    Bad,
+}
+
+fn walk<'a>(template: &'a str, mut each: impl FnMut(Token<'a>)) {
+    let mut rest = template;
+    while let Some(percent) = rest.find('%') {
+        each(Token::Literal(&rest[..percent]));
+        let after = &rest[percent + 1..];
+        if let Some(more) = after.strip_prefix('%') {
+            each(Token::Literal("%"));
+            rest = more;
+        } else if let Some(more) = after.strip_prefix('@') {
+            each(Token::Argument(None));
+            rest = more;
+        } else if let Some((index, more)) = numbered(after) {
+            each(Token::Argument(Some(index)));
+            rest = more;
+        } else {
+            each(Token::Bad);
+            rest = after;
+        }
+    }
+    each(Token::Literal(rest));
+}
+
+/// `%` 后面紧跟的十进制数字、`$`、`@`：编号和后面剩下的。正号、空格、0、放不下的数都不算
+fn numbered(text: &str) -> Option<(usize, &str)> {
+    let digits = text.len() - text.trim_start_matches(|c: char| c.is_ascii_digit()).len();
+    let index: usize = text[..digits].parse().ok().filter(|&i| i > 0)?;
+    Some((index, text[digits..].strip_prefix("$@")?))
+}
+
+/// 用到的参数编号（从 1 起，排好，用几次就有几个）；有 `%@`、`%1$@`、`%%` 以外的 `%` 就是 None
+fn slots(template: &str) -> Option<Vec<usize>> {
+    let (mut used, mut next, mut ok) = (Vec::new(), 1, true);
+    walk(template, |token| match token {
+        Token::Literal(_) => {}
+        Token::Argument(Some(index)) => used.push(index),
+        Token::Argument(None) => {
+            used.push(next);
+            next += 1;
+        }
+        Token::Bad => ok = false,
+    });
+    used.sort_unstable();
+    ok.then_some(used)
+}
+
+fn fill(template: &str, args: &[String]) -> String {
+    let (mut out, mut next) = (String::new(), 0);
+    walk(template, |token| match token {
+        Token::Literal(text) => out.push_str(text),
+        Token::Argument(index) => {
+            let at = index.map_or(next, |i| i - 1);
+            if index.is_none() {
+                next += 1;
+            }
+            out.push_str(args.get(at).map_or("", String::as_str));
+        }
+        Token::Bad => out.push('%'),
+    });
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 搬过的文件：测试以外的代码里不能再有写死的中文字串（行尾写了 `// 不是界面文字` 的除外）
+    const MOVED: [&str; 2] = ["texts.rs", "disc.rs"];
+
+    fn table(pairs: &[(&str, &str)]) -> Table {
+        pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()
+    }
+
+    fn languages(pairs: &[(&str, Table)]) -> BTreeMap<String, Table> {
+        pairs.iter().map(|(l, t)| (l.to_string(), t.clone())).collect()
+    }
+
+    fn src() -> std::path::PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("src")
+    }
+
+    #[test]
+    fn bundled_files_parse_like_plutil() {
+        for (language, text) in BUNDLED {
+            let ours = parse(text).unwrap_or_else(|| panic!("{language} 解析不了"));
+            assert!(ours.len() > 50, "{language} 只有 {} 句", ours.len());
+            if cfg!(target_os = "macos") {
+                let file = format!("{}/../../locales/{language}.lproj/Localizable.strings", env!("CARGO_MANIFEST_DIR"));
+                let out = std::process::Command::new("/usr/bin/plutil")
+                    .args(["-convert", "json", "-o", "-", &file])
+                    .output()
+                    .unwrap();
+                assert!(out.status.success(), "plutil 读不了 {file}");
+                let theirs: Table = serde_json::from_slice(&out.stdout).unwrap();
+                assert_eq!(ours, theirs, "{language} 和 plutil 读的不一样");
+            }
+        }
+    }
+
+    #[test]
+    fn parse_rejects_what_it_does_not_know() {
+        assert_eq!(
+            parse("/* 注释 */ \"a\" = \"x\\n\\\"y\\\" \\U4e2d\"; // 行注释\n\"b\"=\"\";"),
+            Some(table(&[("a", "x\n\"y\" 中"), ("b", "")]))
+        );
+        for bad in ["\"a\" = \"x\"", "a = \"x\";", "\"a\" = \"\\q\";", "/* 没收尾", "\"a\" \"x\";"] {
+            assert_eq!(parse(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn placeholders_fill_and_count() {
+        assert_eq!(fill("%1$@ 在 %2$@，100%%", &["A".into(), "B".into()]), "A 在 B，100%");
+        assert_eq!(fill("%2$@ / %1$@ / %@", &["a".into(), "b".into()]), "b / a / a");
+        assert_eq!(slots("%@ %@"), Some(vec![1, 2]));
+        assert_eq!(slots("%2$@ %1$@"), Some(vec![1, 2]));
+        for bad in ["%d", "%+1$@", "%0$@", "%1$s", "100%"] {
+            assert_eq!(slots(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn languages_are_chosen_like_the_app() {
+        let zh = table(&[("k", "中 %@"), ("j", "原")]);
+        let en = table(&[("k", "en %@")]);
+        let make = |user: BTreeMap<String, Table>, prefs: &[&str]| {
+            let prefs: Vec<String> = prefs.iter().map(|p| p.to_string()).collect();
+            Texts::make(languages(&[("zh-Hans", zh.clone()), ("en", en.clone())]), user, &prefs)
+        };
+        let none = BTreeMap::new;
+        assert_eq!(make(none(), &["en-GB"]).text("k", &["1".into()]), "en 1");
+        assert_eq!(make(none(), &["en-US"]).text("j", &[]), "原", "英文缺的退回中文");
+        assert_eq!(make(none(), &["zh-Hant-TW", "en"]).text("k", &["1".into()]), "中 1", "繁体退到简体");
+        assert_eq!(make(none(), &["ja"]).text("k", &["1".into()]), "en 1", "都对不上用英文");
+        assert_eq!(make(none(), &["ja"]).text("nothing", &[]), "nothing");
+        // 用户的：盖过包里的、新加一种语言；占位符不对、全是空白、原文没有的键都不用
+        let user = languages(&[
+            ("EN", table(&[("k", "mine %@")])),
+            ("ja", table(&[("k", "日 %@ %@"), ("j", "  "), ("x", "多")])),
+            ("fr", table(&[("k", "fr %@")])),
+        ]);
+        assert_eq!(make(user.clone(), &["en"]).text("k", &["1".into()]), "mine 1");
+        assert_eq!(make(user.clone(), &["ja", "fr"]).text("k", &["1".into()]), "fr 1", "坏的日文不算有");
+    }
+
+    #[test]
+    fn posix_language_variables() {
+        let vars = |pairs: &'static [(&str, &str)]| {
+            move |name: &str| pairs.iter().find(|(n, _)| *n == name).map(|(_, v)| v.to_string())
+        };
+        assert_eq!(posix_language(vars(&[("LANG", "zh_CN.UTF-8")])), Some("zh_CN".into()));
+        assert_eq!(posix_language(vars(&[("LANG", "en_US.UTF-8"), ("LC_ALL", "ja_JP@x")])), Some("ja_JP".into()));
+        assert_eq!(posix_language(vars(&[("LANG", "C.UTF-8")])), None);
+        assert_eq!(posix_language(vars(&[("LC_ALL", ""), ("LANG", "POSIX")])), None);
+    }
+
+    /// 代码里 `tr!` 用到的键中文原文里都要有，搬过的文件里不能再写死中文
+    #[test]
+    fn keys_exist_and_moved_files_stay_moved() {
+        let original = parse(BUNDLED[0].1).unwrap();
+        let mut files = vec![];
+        let mut stack = vec![src()];
+        while let Some(dir) = stack.pop() {
+            for entry in std::fs::read_dir(dir).unwrap().flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    stack.push(path);
+                } else if path.extension().is_some_and(|e| e == "rs") {
+                    files.push(path);
+                }
+            }
+        }
+        let mut problems = vec![];
+        for path in &files {
+            let code = std::fs::read_to_string(path).unwrap();
+            for line in code.lines().filter(|l| !l.trim_start().starts_with("//")) {
+                for (at, _) in line.match_indices("tr!(\"") {
+                    // `include_str!(` 这种名字里带 tr 的不算
+                    if line[..at].ends_with(|c: char| c.is_alphanumeric() || c == '_') {
+                        continue;
+                    }
+                    let key = line[at + 5..].split('"').next().unwrap_or_default();
+                    if !original.contains_key(key) {
+                        problems.push(format!("{}：键 {key} 中文原文里没有", path.display()));
+                    }
+                }
+            }
+            let name = path.file_name().unwrap().to_string_lossy();
+            if !MOVED.contains(&name.as_ref()) {
+                continue;
+            }
+            for (number, line) in code.lines().enumerate().take_while(|(_, l)| !l.starts_with("#[cfg(test)]")) {
+                let trimmed = line.trim_start();
+                if trimmed.starts_with("//") || line.trim_end().ends_with("// 不是界面文字") {
+                    continue;
+                }
+                let quoted = line.split('"').skip(1).step_by(2);
+                if quoted.into_iter().any(|s| s.chars().any(|c| ('\u{4e00}'..='\u{9fff}').contains(&c))) {
+                    problems.push(format!("{name}:{}：写死的中文 {}", number + 1, line.trim()));
+                }
+            }
+        }
+        assert!(problems.is_empty(), "{}", problems.join("\n"));
+    }
+}

@@ -36,17 +36,17 @@ pub fn mount(image: &Path) -> Result<(PathBuf, bool)> {
     }
     // hdiutil attach -readonly 在 macOS 27 上提示已弃用，用 diskutil image：diskutil(8) 说 macOS 13 起有，
     // 测试 mounts_a_real_image 在 CI 的 macos-15 上真的挂一次（我们最低支持 15，ADR 0022）。
-    let image_arg = image.to_str().context("映像路径不是 UTF-8")?;
+    let image_arg = image.to_str().with_context(|| tr!("disc.image_not_utf8"))?;
     let out = run("/usr/sbin/diskutil", &["image", "attach", "--readOnly", "--plist", image_arg])
-        .with_context(|| format!("挂载不了 {}：可能不是光盘映像，或者文件坏了", image.display()))?;
-    let m = mount_point(&plist_json(&out)?).with_context(|| format!("{} 挂载后没有能读的文件系统", image.display()))?;
+        .with_context(|| tr!("disc.mount_failed", image.display()))?;
+    let m = mount_point(&plist_json(&out)?).with_context(|| tr!("disc.no_filesystem", image.display()))?;
     Ok((m, true))
 }
 
 /// 推出挂载的光盘映像（`hdiutil detach` 在 macOS 27 上提示已弃用，用 diskutil eject）。
 pub fn eject(mount: &Path) -> Result<()> {
-    let m = mount.to_str().context("挂载点不是 UTF-8")?;
-    run("/usr/sbin/diskutil", &["eject", m]).map(drop).with_context(|| format!("推出不了 {}", mount.display()))
+    let m = mount.to_str().with_context(|| tr!("disc.mount_not_utf8"))?;
+    run("/usr/sbin/diskutil", &["eject", m]).map(drop).with_context(|| tr!("disc.eject_failed", mount.display()))
 }
 
 /// 找不到安装程序时保留光盘，供用户在访达里选择；已经选好程序后，规划失败则推出本次挂载。
@@ -60,7 +60,7 @@ pub fn with_program<T>(
     make_plan(disc).inspect_err(|_| {
         if newly_mounted {
             if let Err(err) = eject(mount) {
-                eprintln!("警告：{err:#}");
+                eprintln!("{}", tr!("cli.warning", format!("{err:#}")));
             }
         }
     })
@@ -71,7 +71,7 @@ pub fn find_program(root: &Path) -> Result<Disc> {
     let disc =
         |program, args, autorun| Disc { mount: root.to_path_buf(), program, args, autorun, newly_mounted: false };
     if let Some(inf) = on_disc(root, "autorun.inf") {
-        let text = decode(&std::fs::read(&inf).with_context(|| format!("读不了 {}", inf.display()))?);
+        let text = decode(&std::fs::read(&inf).with_context(|| tr!("cli.cannot_read", inf.display()))?);
         if let Some((program, args)) = inf_open(&text).and_then(|v| resolve(root, &v)) {
             return Ok(disc(program, args, true));
         }
@@ -82,9 +82,12 @@ pub fn find_program(root: &Path) -> Result<Disc> {
         }
     }
     bail!(
-        "光盘「{}」已经挂载在 {}，但没找到安装程序（autorun.inf 或 setup.exe）：在访达里打开它，再打开里面的程序",
-        root.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
-        root.display()
+        "{}",
+        tr!(
+            "disc.no_installer",
+            root.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
+            root.display()
+        )
     )
 }
 
@@ -189,10 +192,10 @@ fn run(program: &str, args: &[&str]) -> Result<Vec<u8>> {
         .args(args)
         .stdin(Stdio::null())
         .output()
-        .with_context(|| format!("运行 {program} 失败"))?;
+        .with_context(|| tr!("cli.run_failed", program))?;
     if !out.status.success() {
-        let code = out.status.code().map(|c| c.to_string()).unwrap_or_else(|| "被信号结束".into());
-        bail!("{program} 退出码 {code}：{}", String::from_utf8_lossy(&out.stderr).trim());
+        let code = out.status.code().map(|c| c.to_string()).unwrap_or_else(|| tr!("cli.killed_by_signal"));
+        bail!("{}", tr!("cli.exit_code", program, code, String::from_utf8_lossy(&out.stderr).trim()));
     }
     Ok(out.stdout)
 }
@@ -206,13 +209,13 @@ fn plist_json(plist: &[u8]) -> Result<Value> {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .context("运行 plutil 失败")?;
-    child.stdin.take().context("plutil 没有输入")?.write_all(plist)?;
+        .with_context(|| tr!("cli.run_failed", "plutil"))?;
+    child.stdin.take().with_context(|| tr!("cli.no_input", "plutil"))?.write_all(plist)?;
     let out = child.wait_with_output()?;
     if !out.status.success() {
-        bail!("plutil 转换失败：{}", String::from_utf8_lossy(&out.stderr).trim());
+        bail!("{}", tr!("cli.convert_failed", "plutil", String::from_utf8_lossy(&out.stderr).trim()));
     }
-    serde_json::from_slice(&out.stdout).context("plutil 输出的不是 JSON")
+    serde_json::from_slice(&out.stdout).with_context(|| tr!("cli.not_json", "plutil"))
 }
 
 /// `hdiutil info` 里这个映像已经挂载的位置。

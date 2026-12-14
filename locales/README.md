@@ -5,6 +5,9 @@ Keainie 给用户看的字放在这里，每种语言一个文件夹，代码里
 - `zh-Hans.lproj/Localizable.strings`：简体中文，原文，也是别的语言缺了哪句时的退路。
 - `en.lproj/Localizable.strings`：英文。
 
+App 和命令行 `keainie` 用的是同一份（`cli.*`、`disc.*` 这些键是命令行的）。命令行编译时把这两份放进程序，挑语言跟着 App：
+系统设置里给 Keainie 单独选的语言、系统的首选语言；临时换用 `KEAINIE_LANGUAGE=en keainie …`。
+
 格式是苹果的 `.strings`：`"键" = "这句话";`。占位符只有 `%@` 和带编号的 `%1$@`、`%2$@`（译文可以换顺序），`%%` 是一个百分号。
 改完用 `plutil -lint <文件>` 查格式，`sh scripts/test-swift.sh` 查键和占位符是不是和中文一样。
 
