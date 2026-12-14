@@ -317,10 +317,13 @@
     **「全都要」改好了**（定型轮，ADR 0179「后来」）：每个事件一把小锁，全都要的按地址排好一把把锁上、一起看一起拿，不再放回去
     （新测试里旧的 2 万次放回去 7800～9100 次，新的 0 次）；补题两道（全都要不先占着、反序 500 轮），真 Windows 四份和底座一样。
     整卷 **1488 / 1553**、补丁版 **1494**，按调用 43 / 49；cmd 管道写文件 50 / 50。互斥体、信号量以后也走 `Event::take_together` 这条路。
-    **下一轮是探路轮**，再一轮主线（CLI 的输出搬进语言文件）。探路候选：窗口层第一步——接每个进程都调的
-    `NtUserInitializeClientPfnArrays`（回调表记下来）、`NtUserGetSystemDpiForProcess`（答 96），看 notepad 往下走到哪一步；等 Codex T-241 的线索。
-    第一条命令：`grep -n "fn by_number" -A20 base/crates/host/src/calls.rs`。
-    之后的定型轮：第四十六批（互斥体、信号量，Codex T-240 的 49 道当题稿，代码自己写）。
+    **第六轮探路做过了**（ADR 0214「后来」）：接上每个进程都调的 `NtUserInitializeClientPfnArrays`（回调表记下来）、
+    `NtUserGetSystemDpiForProcess`（答 96）。window.c 没做的窗口调用 21 → 19 种，下一个是窗口站、桌面、对象信息；
+    notepad 最先缺 ntdll 的 `NtAddAtom`（全局原子），再是建位图、画刷。
+    **下一轮是主线轮**：CLI 的输出搬进语言文件（ADR 0213，B116 第五轮）。第一条命令：
+    `grep -rn '"[^"]*[一-龥][^"]*"' crates/keainie/src/main.rs | wc -l`。
+    之后的两个定型轮：第四十六批（互斥体、信号量，Codex T-240 的 49 道当题稿，走 `Event::take_together` 那条路），
+    再是原子（`NtAddAtom`、`NtFindAtom`、`NtQueryInformationAtom`、`NtDeleteAtom`，从 GlobalAddAtom 这些问真 Windows）。
     另记：Codex T-236 建议开子进程改用 `posix_spawn` 加苹果公开的 `POSIX_SPAWN_CLOEXEC_DEFAULT`，默认不带任何 fd，只放要交的，从根上不漏；
     T-238 审完了（X-057，桥上 `研究成果/Codex/成品/T-238/`），这一轮一起修 3 处：同一个文件的两个句柄交过去后在子进程里分成两个对象
     （按父表里同一个 Arc 分组，一组只交一个 fd）；显式清单最多读 65536 字节、超了悄悄截尾（读全或明确报错，先问真 Windows 过长时答什么）；

@@ -97,3 +97,12 @@
   `NtUserTranslateMessage`、`NtUserMessageCall`；notepad 另有 `NtUserRegisterWindowMessage`、`NtGdiCreateBitmap`、`NtUserGetDC`、
   `NtUserSystemParametersInfo`、`NtGdiHfontCreate` 这些。整卷分数不变（1483 / 1544），答案一道没变。
   下一步：先接每个进程都要的两个（回调表记下来，系统 DPI 答 96），再照窗口题（五段消息）一段段接。
+- 2026-12-13 第六轮探路：**接上了每个进程都调的两个窗口调用**。`NtUserInitializeClientPfnArrays`：user32 的 PE 半边交过来 4 样
+  （A 版、W 版回调表、worker 表、user32 自己的地址；Wine 内部的约定，照 Wine 源码当线索，真 Windows 没有这个调用可问），底座记下来
+  （`Calls::client_procedures`，以后回调 user32 用），答成功。`NtUserGetSystemDpiForProcess`：答 96（文档「GetDpiForSystem」、
+  USER_DEFAULT_SCREEN_DPI；还没有显示器这一层，问哪个进程都一样）。测试 `window_calls.rs` 2 道先编译不过。
+  之后（rt-0012）：window.c 没做的窗口调用从 21 种剩 19 种，依次是 `NtUserGetProcessWindowStation`、`NtUserGetThreadDesktop`、
+  `NtUserGetObjectInformation`、`NtUserCallOneParam`、`NtGdiOpenDCW`、光标、注册和查窗口类、`NtUserCreateWindowEx`……，最后还是在 Rosetta 里崩
+  （退出码 134，崩之前 ntdll 要 unix 调用 `unwind_builtin_dll`）；屏幕大小答的是 C0000002 当成的数。notepad 最先缺的是 ntdll 的 `NtAddAtom`
+  （全局原子，不是窗口层；注册窗口类、注册窗口消息也都靠原子），再是 `NtGdiCreateBitmap`、`NtGdiCreatePatternBrushInternal`，退出码 5。
+  下一步候选：原子（`NtAddAtom` 这一组，真 Windows 能从 GlobalAddAtom 这些问）出一批题做掉；窗口站、桌面那三个等 T-243 的题稿。

@@ -148,6 +148,8 @@ pub struct Calls<H: Host, P> {
     spawn: std::sync::OnceLock<Spawn>,
     /// 怎么开子进程（ADR 0211），由启动程序装上（[`Calls::set_process_spawn`]）
     processes: std::sync::OnceLock<ProcessSpawn<H>>,
+    /// user32 交过来的回调表（窗口层，ADR 0214「后来」；[`Calls::client_procedures`]）
+    client: std::sync::Mutex<Option<[u64; 4]>>,
 }
 
 type Handler<H, P> = fn(&Calls<H, P>, &Arguments) -> Status;
@@ -295,7 +297,13 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             nls: std::sync::OnceLock::new(),
             spawn: std::sync::OnceLock::new(),
             processes: std::sync::OnceLock::new(),
+            client: std::sync::Mutex::new(None),
         }
+    }
+
+    /// user32 交过来的回调表：A 版、W 版、worker 表、user32 自己的地址（`NtUserInitializeClientPfnArrays`），还没交是 `None`
+    pub fn client_procedures(&self) -> Option<[u64; 4]> {
+        *self.client.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     /// 以后 `NtCreateUserProcess` 用这个开子进程（ADR 0211）。只能设一次。
@@ -386,6 +394,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             "NtEnumerateValueKey" => Self::enumerate_value_key,
             "NtQueryKey" => Self::query_key,
             "NtReadFile" => Self::read_file,
+            // 窗口层（ADR 0214「后来」）：编号在 win32u.dll 里
+            "NtUserInitializeClientPfnArrays" => Self::initialize_client_procedures,
+            "NtUserGetSystemDpiForProcess" => Self::system_dpi_for_process,
             _ => return None,
         })
     }
@@ -1260,6 +1271,21 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     /// 文档「NtQuerySystemTime」：1 个参数，放在哪。
+    /// 窗口层（ADR 0214「后来」）：user32 的 PE 半边一开始把它的几张回调表交过来，4 个参数依次是 A 版、W 版的回调表、
+    /// worker 表、user32 自己的地址（Wine 内部的约定，照 Wine 源码当线索；真 Windows 没有这个调用可问）。
+    /// 底座先记下来，等要回调 user32 时用（[`Calls::client_procedures`]）；答成功。
+    fn initialize_client_procedures(&self, a: &Arguments) -> Status {
+        let given = [a.get(0), a.get(1), a.get(2), a.get(3)];
+        *self.client.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(given);
+        Status::SUCCESS
+    }
+
+    /// 系统 DPI，答的是数本身不是状态码（窗口层，ADR 0214「后来」）。100% 缩放是 96（文档「GetDpiForSystem」、
+    /// USER_DEFAULT_SCREEN_DPI）；底座还没有显示器这一层，先一律答 96，问哪个进程都一样。
+    fn system_dpi_for_process(&self, _: &Arguments) -> Status {
+        Status(96)
+    }
+
     fn query_system_time(&self, a: &Arguments) -> Status {
         if self.memory.write(a.get(0), &now().to_le_bytes()) {
             Status::SUCCESS
