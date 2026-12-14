@@ -186,38 +186,57 @@ impl Record {
     }
 }
 
+/// 从哪儿读记录：开着的文件，或者 Mac 上的路径（跟着链接走，和 `std::fs::metadata` 一样）
+#[derive(Clone, Copy)]
+pub(crate) enum Where<'a> {
+    Fd(RawFd),
+    Path(&'a std::path::Path),
+}
+
 /// 读开着的文件上记的
 pub(crate) fn read_fd(fd: RawFd) -> Option<Record> {
-    let mut names = [0u8; 256];
-    // 安全：fd 是打开的，names 是自己的内存
-    let listed = unsafe { libc::flistxattr(fd, names.as_mut_ptr().cast(), names.len(), 0) };
-    if !listed_has(&names, listed, NAME) {
-        return None;
-    }
-    let mut bytes = [0u8; SIZE];
-    // 安全：fd 是打开的，名字以 0 结尾，bytes 是自己的内存
-    let got = unsafe { libc::fgetxattr(fd, NAME.as_ptr(), bytes.as_mut_ptr().cast(), SIZE, 0, 0) };
-    (got == SIZE as isize).then(|| Record::from_bytes(&bytes)).flatten()
+    load(Where::Fd(fd)).0
 }
 
-/// 按 Mac 的路径读记的（跟着链接走，和 `std::fs::metadata` 一样）
-pub(crate) fn read_path(path: &std::path::Path) -> Option<Record> {
+/// 记录和「里面有存过记录的」记号（[`CHILDREN`]），一次列名字问完。
+/// 先列名字再取：这台 Mac 上取一个扩展属性约 7 微秒，有没有都一样；列名字约 1 微秒（2026-12-14 本机实测，ADR 0251）
+fn load(at: Where) -> (Option<Record>, bool) {
     use std::os::unix::ffi::OsStrExt;
-    let path = std::ffi::CString::new(path.as_os_str().as_bytes()).ok()?;
+    #[cfg(test)]
+    tests::LOADS.with(|n| n.set(n.get() + 1));
+    let path = match at {
+        Where::Path(path) => match std::ffi::CString::new(path.as_os_str().as_bytes()) {
+            Ok(path) => Some(path),
+            Err(_) => return (None, false),
+        },
+        Where::Fd(_) => None,
+    };
     let mut names = [0u8; 256];
-    // 安全：路径以 0 结尾，names 是自己的内存
-    let listed = unsafe { libc::listxattr(path.as_ptr(), names.as_mut_ptr().cast(), names.len(), 0) };
+    // 安全：fd 是打开的，或者路径以 0 结尾；names 是自己的内存
+    let listed = unsafe {
+        match (&at, &path) {
+            (Where::Fd(fd), _) => libc::flistxattr(*fd, names.as_mut_ptr().cast(), names.len(), 0),
+            (_, Some(path)) => libc::listxattr(path.as_ptr(), names.as_mut_ptr().cast(), names.len(), 0),
+            _ => return (None, false),
+        }
+    };
+    let children = listed_has(&names, listed, CHILDREN);
     if !listed_has(&names, listed, NAME) {
-        return None;
+        return (None, children);
     }
     let mut bytes = [0u8; SIZE];
-    // 安全：路径、名字以 0 结尾，bytes 是自己的内存
-    let got = unsafe { libc::getxattr(path.as_ptr(), NAME.as_ptr(), bytes.as_mut_ptr().cast(), SIZE, 0, 0) };
-    (got == SIZE as isize).then(|| Record::from_bytes(&bytes)).flatten()
+    // 安全：同上，名字以 0 结尾，bytes 是自己的内存
+    let got = unsafe {
+        match (&at, &path) {
+            (Where::Fd(fd), _) => libc::fgetxattr(*fd, NAME.as_ptr(), bytes.as_mut_ptr().cast(), SIZE, 0, 0),
+            (_, Some(path)) => libc::getxattr(path.as_ptr(), NAME.as_ptr(), bytes.as_mut_ptr().cast(), SIZE, 0, 0),
+            _ => return (None, children),
+        }
+    };
+    ((got == SIZE as isize).then(|| Record::from_bytes(&bytes)).flatten(), children)
 }
 
-/// 先列名字再取：这台 Mac 上取一个扩展属性约 7 微秒，有没有都一样；列名字约 1 微秒（2026-12-14 本机实测，ADR 0251）。
-/// 列出来的名字里有 [`NAME`] 才去取；名字太多放不下（-1、ERANGE）就当可能有，照样去取
+/// 列出来的名字里有没有 `wanted`；名字太多放不下（-1、ERANGE）就当可能有，照样去取
 fn listed_has(names: &[u8], listed: isize, wanted: &std::ffi::CStr) -> bool {
     if listed < 0 {
         return io::Error::last_os_error().raw_os_error() == Some(libc::ERANGE);
@@ -226,20 +245,99 @@ fn listed_has(names: &[u8], listed: isize, wanted: &std::ffi::CStr) -> bool {
     names[..listed as usize].split_inclusive(|&b| b == 0).any(|name| name == wanted)
 }
 
-/// 一个文件夹自己记的，和里面有没有存过记录的（[`CHILDREN`]），一次 flistxattr。
-/// 列文件夹时用：没有记号就不逐个去问，列多少个文件都只多这一次（ADR 0251）
-pub(crate) fn folder(fd: RawFd) -> (Option<Record>, bool) {
-    let mut names = [0u8; 256];
-    // 安全：fd 是打开的，names 是自己的内存
-    let listed = unsafe { libc::flistxattr(fd, names.as_mut_ptr().cast(), names.len(), 0) };
-    let children = listed_has(&names, listed, CHILDREN);
-    if !listed_has(&names, listed, NAME) {
-        return (None, children);
+/// 记住读过的记录（ADR 0255）：Mac 上的一个文件（设备号、inode）上次读到的记录、记号，和那时它的状态改动时间。
+/// 依据：改扩展属性一定改状态改动时间（`man 2 stat` 的 st_ctime 是「文件状态最后改动的时间」；这台 Mac 的 APFS 上实测
+/// setxattr、removexattr 每次都变，纳秒级，连着设 3 次 3 个不同的时间）。所以状态改动时间没变，记录、记号就没变，
+/// 不用再列名字；变了（写、改权限、加链接、别的进程或 Mac 上别的程序改了扩展属性）就重读。
+/// 只记 APFS 上的（别的文件系统扩展属性可能放在旁边的文件里，不改这个时间），只记状态改动时间早于现在 [`RACY`] 的：
+/// 刚改过的可能在同一个时间刻度里又改一次（git 的 racy-git 同一个道理）
+struct Seen {
+    change: MacTime,
+    record: Option<Record>,
+    children: bool,
+}
+
+#[derive(Default)]
+struct Memo {
+    /// 设备号 → 是不是 APFS
+    volumes: std::collections::HashMap<u64, bool>,
+    files: std::collections::HashMap<(u64, u64), Seen>,
+}
+
+/// 最多记这么多个文件，满了整个清掉重来
+const MEMO_MAX: usize = 4096;
+/// 状态改动时间离现在不到 100 毫秒的不记
+const RACY: i64 = 100_000_000;
+
+static MEMO: std::sync::Mutex<Option<Memo>> = std::sync::Mutex::new(None);
+
+/// 一个文件 Mac 上的标识和状态改动时间：`stat` 里的设备号、inode、st_ctime
+#[derive(Clone, Copy)]
+pub(crate) struct Identity {
+    pub dev: u64,
+    pub ino: u64,
+    pub change: MacTime,
+}
+
+impl Identity {
+    pub(crate) fn of_stat(stat: &libc::stat) -> Identity {
+        Identity { dev: stat.st_dev as u64, ino: stat.st_ino, change: (stat.st_ctime, stat.st_ctime_nsec) }
     }
-    let mut bytes = [0u8; SIZE];
-    // 安全：fd 是打开的，名字以 0 结尾，bytes 是自己的内存
-    let got = unsafe { libc::fgetxattr(fd, NAME.as_ptr(), bytes.as_mut_ptr().cast(), SIZE, 0, 0) };
-    ((got == SIZE as isize).then(|| Record::from_bytes(&bytes)).flatten(), children)
+
+    pub(crate) fn of_metadata(m: &std::fs::Metadata) -> Identity {
+        use std::os::macos::fs::MetadataExt;
+        Identity { dev: m.st_dev(), ino: m.st_ino(), change: (m.st_ctime(), m.st_ctime_nsec()) }
+    }
+}
+
+/// 读 `at` 的记录和记号（[`load`]），`who` 是调用的人刚问过的 `stat`：记过、状态改动时间没变就不再问 Mac（ADR 0255）
+pub(crate) fn lookup(at: Where, who: Identity) -> (Option<Record>, bool) {
+    let memo = || MEMO.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(seen) = memo().as_ref().and_then(|m| m.files.get(&(who.dev, who.ino))) {
+        if seen.change == who.change {
+            return (seen.record, seen.children);
+        }
+    }
+    let (record, children) = load(at);
+    if settled(who.change) {
+        let mut memo = memo();
+        let memo = memo.get_or_insert_with(Memo::default);
+        let apfs = *memo.volumes.entry(who.dev).or_insert_with(|| on_apfs(at));
+        if apfs {
+            if memo.files.len() >= MEMO_MAX {
+                memo.files.clear();
+            }
+            memo.files.insert((who.dev, who.ino), Seen { change: who.change, record, children });
+        }
+    }
+    (record, children)
+}
+
+/// 状态改动时间离现在超过 [`RACY`]
+fn settled((seconds, nanos): MacTime) -> bool {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
+    let now = now.as_secs() as i64 * 1_000_000_000 + i64::from(now.subsec_nanos());
+    now - (seconds * 1_000_000_000 + nanos) >= RACY
+}
+
+/// `at` 所在的文件系统是不是 APFS（`man 2 statfs` 的 f_fstypename）
+fn on_apfs(at: Where) -> bool {
+    use std::os::unix::ffi::OsStrExt;
+    let mut fs: libc::statfs = unsafe { std::mem::zeroed() };
+    // 安全：fd 是打开的，或者路径以 0 结尾；fs 是自己的内存
+    let ok = match at {
+        Where::Fd(fd) => unsafe { libc::fstatfs(fd, &mut fs) == 0 },
+        Where::Path(path) => match std::ffi::CString::new(path.as_os_str().as_bytes()) {
+            Ok(path) => unsafe { libc::statfs(path.as_ptr(), &mut fs) == 0 },
+            Err(_) => false,
+        },
+    };
+    // 安全：f_fstypename 是以 0 结尾的名字
+    ok && is_apfs(unsafe { std::ffi::CStr::from_ptr(fs.f_fstypename.as_ptr()) })
+}
+
+fn is_apfs(name: &std::ffi::CStr) -> bool {
+    name.to_bytes() == b"apfs"
 }
 
 /// 给文件夹打上「里面有存过记录的」记号（已经有就不动）。存记录、把有记录的挪进来之前先打：有记录的文件，它在的文件夹一定有记号
@@ -517,6 +615,62 @@ pub(crate) fn after_write(fd: RawFd, frozen: &Frozen) -> Result<(), Status> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    thread_local! {
+        /// 这个线程真去问了 Mac 几次（[`load`]）
+        pub(super) static LOADS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+
+    fn loads() -> usize {
+        LOADS.with(std::cell::Cell::get)
+    }
+
+    /// 记过、状态改动时间没变的不再问 Mac；别人改了扩展属性马上看到；刚改过的不记（ADR 0255）
+    #[test]
+    fn remembered_records_follow_the_change_time() {
+        let dir = std::env::temp_dir().join(format!("keainie-memo-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("f.dat");
+        std::fs::write(&path, b"x").unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(150));
+        let who = |path: &std::path::Path| Identity::of_metadata(&std::fs::metadata(path).unwrap());
+        let before = loads();
+        assert_eq!(lookup(Where::Path(&path), who(&path)), (None, false));
+        assert_eq!(lookup(Where::Path(&path), who(&path)), (None, false));
+        assert_eq!(loads() - before, 1, "第二次是记住的");
+
+        // 别的进程（这里直接 setxattr）存了记录：状态改动时间变了，马上重读
+        let facts = Facts::of_metadata(&std::fs::metadata(&path).unwrap());
+        let record = Record { extra: Some(4), access: None, change: None, witness: Witness::of(&facts) };
+        let c = std::ffi::CString::new(path.to_str().unwrap()).unwrap();
+        let bytes = record.bytes();
+        // 安全：路径、名字以 0 结尾，值是自己的内存
+        assert_eq!(unsafe { libc::setxattr(c.as_ptr(), NAME.as_ptr(), bytes.as_ptr().cast(), SIZE, 0, 0) }, 0);
+        let before = loads();
+        assert_eq!(lookup(Where::Path(&path), who(&path)).0, Some(record));
+        assert_eq!(lookup(Where::Path(&path), who(&path)).0, Some(record));
+        assert_eq!(loads() - before, 2, "刚改过的不记，每次都问");
+        std::thread::sleep(std::time::Duration::from_millis(150));
+        let before = loads();
+        assert_eq!(lookup(Where::Path(&path), who(&path)).0, Some(record));
+        let file = std::fs::File::open(&path).unwrap();
+        use std::os::fd::AsRawFd;
+        let mut stat: libc::stat = unsafe { std::mem::zeroed() };
+        // 安全：fd 是打开的，stat 是自己的内存
+        assert_eq!(unsafe { libc::fstat(file.as_raw_fd(), &mut stat) }, 0);
+        assert_eq!(lookup(Where::Fd(file.as_raw_fd()), Identity::of_stat(&stat)).0, Some(record), "经 fd 问的也认");
+        assert_eq!(loads() - before, 1, "过了 100 毫秒记住了");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// 只记 APFS 上的：别的文件系统扩展属性可能放在旁边的 `._` 文件里，不改状态改动时间
+    #[test]
+    fn only_apfs_is_remembered() {
+        assert!(is_apfs(c"apfs"));
+        for other in [c"hfs", c"msdos", c"exfat", c"smbfs", c"nfs", c""] {
+            assert!(!is_apfs(other), "{other:?}");
+        }
+    }
 
     /// 时间来回换不走样（100 纳秒以下的 Mac 本来就有，换过去截掉）；1970 年以前的也行
     #[test]

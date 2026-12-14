@@ -866,8 +866,10 @@ fn mac_error(e: io::Error) -> Status {
 /// 盘的根 0x16（/drive_root）；只读、隐藏、程序设过的时间照第五十二批。
 pub fn basic_information(found: &Found) -> [u8; 40] {
     let facts = crate::winmeta::Facts::of_metadata(&found.metadata);
-    let (times, attributes) =
-        crate::winmeta::answer(&facts, crate::winmeta::read_path(&found.path).as_ref(), found.root);
+    // 记过、Mac 上没改过的不再问扩展属性（ADR 0255）
+    let at = crate::winmeta::Where::Path(&found.path);
+    let (record, _) = crate::winmeta::lookup(at, crate::winmeta::Identity::of_metadata(&found.metadata));
+    let (times, attributes) = crate::winmeta::answer(&facts, record.as_ref(), found.root);
     basic_bytes(times, attributes)
 }
 
@@ -1569,8 +1571,9 @@ impl Storage for MacFile {
             return Err(Status::NOT_IMPLEMENTED);
         }
         let facts = crate::winmeta::Facts::of_stat(&stat);
-        let (times, attributes) =
-            crate::winmeta::answer(&facts, crate::winmeta::read_fd(self.raw()).as_ref(), self.root);
+        let at = crate::winmeta::Where::Fd(self.raw());
+        let (record, _) = crate::winmeta::lookup(at, crate::winmeta::Identity::of_stat(&stat));
+        let (times, attributes) = crate::winmeta::answer(&facts, record.as_ref(), self.root);
         Ok(basic_bytes(times, attributes))
     }
 
@@ -1580,9 +1583,14 @@ impl Storage for MacFile {
     fn entries(&self) -> Result<Vec<base_nt::listing::Entry>, Status> {
         use std::ffi::CStr;
         use std::os::unix::ffi::OsStrExt;
-        let here = self.mac_path().ok();
-        // 文件夹自己记的（`.`）和里面有没有存过记录的，一次问完（ADR 0251）
-        let (own, children) = crate::winmeta::folder(self.raw());
+        // 文件夹自己的路径：只有要按路径读记录时才问（记过的不用，ADR 0255）
+        let here = std::cell::OnceCell::new();
+        let here = || here.get_or_init(|| self.mac_path().ok()).as_ref();
+        // 文件夹自己记的（`.`）和里面有没有存过记录的，一次问完（ADR 0251），记过、没改过的不问（ADR 0255）
+        let (own, children) = crate::winmeta::lookup(
+            crate::winmeta::Where::Fd(self.raw()),
+            crate::winmeta::Identity::of_stat(&self.stat()?),
+        );
         // 安全：dup 出来的 fd 交给 fdopendir，之后只经 closedir 关
         let dir = unsafe {
             let fd = libc::dup(self.raw());
@@ -1621,14 +1629,16 @@ impl Storage for MacFile {
             }
             let text = String::from_utf8_lossy(std::ffi::OsStr::from_bytes(name.to_bytes()).as_bytes()).into_owned();
             let folder = stat.st_mode & libc::S_IFMT == libc::S_IFDIR;
-            // 属性、时间和按名字查的一样（ADR 0251）。别的按 Mac 的路径读，文件夹没有记号的就都没有记录
-            let read = |dir: &std::path::PathBuf| {
-                crate::winmeta::read_path(&dir.join(std::ffi::OsStr::from_bytes(name.to_bytes())))
+            // 属性、时间和按名字查的一样（ADR 0251）。别的按 Mac 的路径读，文件夹没有记号的就都没有记录；
+            // 记过、状态改动时间没变的不再问（ADR 0255）
+            let read = || {
+                let path = here()?.join(std::ffi::OsStr::from_bytes(name.to_bytes()));
+                crate::winmeta::lookup(crate::winmeta::Where::Path(&path), crate::winmeta::Identity::of_stat(&stat)).0
             };
             let record = match name.to_bytes() {
                 b"." => own,
-                b".." => here.as_ref().and_then(read),
-                _ if children => here.as_ref().and_then(read),
+                b".." => read(),
+                _ if children => read(),
                 _ => None,
             };
             let (times, attributes) =

@@ -385,3 +385,4 @@
 | 2026-12-14 | 底座：删除的边界照真 Windows 补齐（正在删的链接数、有映射的不能删、正在删的不能改名），借来的 SetFileAttributesW 能设属性了；整卷 1945 / 2009 | [ADR 0253](docs/adr/0253-delete-edges-and-set-attributes-access.md) |
 | 2026-12-14 | 主线：共享盘出错的 14 句搬进语言文件，英文系统里报英文 | [ADR 0213](docs/adr/0213-ui-text-in-replaceable-language-files.md) |
 | 2026-12-14 | 底座：硬链接能建、删除挂在名字上，修掉可能删错名字的隐患；第五十五批 13 道全对，整卷 1962 / 2022 | [ADR 0254](docs/adr/0254-hard-links-and-delete-per-name.md) |
+| 2026-12-14 | 底座：记住读过的属性记录，Mac 上没改过不再问；按名字查属性 0.90、列文件夹 0.93，分数不变 | [ADR 0255](docs/adr/0255-remember-records-by-change-time.md) |

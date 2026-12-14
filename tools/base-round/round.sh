@@ -13,7 +13,13 @@
 #
 # 每样的输出在工作文件夹里（whole.tsv、window.out、real.tsv、tests-arm.txt……），记分牌也存一份 score.txt。
 set -u
-here=$(cd "$(dirname "$0")" && pwd)
+# bash 边读边执行：跑着的时候改了这个文件，后面会读错（ADR 0255 那一轮踩到）。先复制一份到工作文件夹再跑那一份
+if [ -z "${ROUND_COPY:-}" ]; then
+    mkdir -p "${1:?用法：round.sh <工作文件夹> [上一轮的工作文件夹]}"
+    cp "$0" "$1/round.sh"
+    ROUND_COPY=$(cd "$(dirname "$0")" && pwd) exec bash "$1/round.sh" "$@"
+fi
+here=$ROUND_COPY
 repo=$(cd "$here/../.." && pwd)
 W=${1:?用法：round.sh <工作文件夹> [上一轮的工作文件夹]}
 P=${2:-}
@@ -71,6 +77,9 @@ fi
     if command -v actionlint > /dev/null; then actionlint || bad=1; fi
     tools/nt-answers/answers.sh --self-test > /dev/null 2>&1 || { echo "answers.sh 自测没过"; bad=1; }
     (cd base && cargo fmt --all --check > /dev/null 2>&1) || { echo "base 没 cargo fmt"; bad=1; }
+    # 底座依赖的 Mac 行为还在不在（ADR 0255）：苹果改了，靠它的缓存、核对要重新看
+    facts="$W/mac-facts"
+    mkdir -p "$facts.d" && cc -O1 -o "$facts" tools/base-round/mac-facts.c && "$facts" "$facts.d" || { echo "Mac 的行为变了，见上"; bad=1; }
     echo "退出 $bad"
 ) > "$W/static.txt" 2>&1
 wait
