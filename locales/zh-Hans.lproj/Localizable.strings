@@ -163,3 +163,81 @@
 "install.drive_not_folder" = "环境的 C 盘不是普通目录";
 "install.programs_not_folder" = "程序目录不是普通目录";
 "install.too_many_files" = "程序目录的文件太多，请用 keainie launcher create 选择主程序";
+
+/* 压缩包（archive.rs）、Steam 启动器（steam.rs），ADR 0213 第八轮 */
+"archive.no_parent" = "压缩包没有上级目录";
+/* %1$@ 压缩包，%2$@ 解出来要多大，%3$@ 压缩包所在的文件夹，%4$@ 那个磁盘还剩多少 */
+"archive.not_enough_space" = "%1$@ 解压出来要 %2$@，%3$@ 所在的磁盘只剩 %4$@：先腾出空间再打开";
+"archive.tar_failed" = "运行 tar 失败";
+"archive.unreadable_names" = "读不懂压缩包里的文件名";
+"archive.unreadable_listing" = "读不懂压缩包的目录，未解压";
+"archive.special_entry" = "压缩包里有链接或特殊文件，请用其他解压软件检查内容";
+"archive.empty_name" = "压缩包里有空文件名";
+"archive.invalid_path" = "压缩包里的路径不是普通相对路径，未解压";
+/* %@：压缩包 */
+"archive.password_required" = "%@ 有密码：Keainie 不处理密码，请用能输入密码的解压软件解开，再打开里面的程序";
+/* %1$@ 压缩包，%2$@ tar 报的前几行（用 archive.error_separator 连起来） */
+"archive.extract_failed" = "解压不了 %1$@：%2$@";
+/* 把 tar 报的几行连起来用 */
+"archive.error_separator" = "；";
+/* %@：压缩包所在的文件夹 */
+"archive.temp_folder_failed" = "在 %@ 里建不了临时目录";
+"archive.temp_names_taken" = "临时目录重名太多，未解压";
+/* %@：压缩包 */
+"archive.extracting" = "解压 %@ ……";
+"archive.marker_failed" = "不能创建解压记号，压缩包可能已有同名文件";
+/* %@：压缩包 */
+"archive.dest_names_taken" = "%@ 旁边同名的文件夹太多了";
+"archive.folder_expected" = "解压结果里有非目录的路径";
+"archive.special_file_extracted" = "解压结果里有链接或特殊文件，未保留解压结果";
+"archive.xattr_failed" = "运行 xattr 失败";
+/* %@：xattr 报的错 */
+"archive.quarantine_failed" = "给解出来的文件加不上「从网上下载」的标记（%@），为了安全不保留解出来的文件";
+/* 下面四个是读不全的库，显示在 steam.libraries_incomplete 里 */
+"steam.unmapped_library" = "未映射的库";
+"steam.main_library" = "Steam 主库";
+"steam.cannot_list_library" = "无法列目录的库";
+"steam.incomplete_library" = "未读全的库";
+/* %1$@ 游戏名，%2$@ 反作弊的名字（用 steam.list_separator 连起来） */
+"steam.anti_cheat_reminder" = "%1$@ 带 %2$@ 反作弊（内核驱动）。实测（2026-12，绝区零）：反作弊驱动在 Wine 里加载失败，游戏启动十几秒后闪退，现在玩不了。Keainie 不做任何绕过；以后能玩了会写在更新说明里";
+/* 把几个名字连起来用 */
+"steam.list_separator" = "、";
+"steam.record_fix" = "修好或删掉这个文件再同步（删掉的话，你删过的启动器会被建回来）";
+/* %1$@ 记录文件，%2$@ 读的时候出的错，%3$@ 是 steam.record_fix */
+"steam.record_unreadable" = "读不了 Steam 启动器记录 %1$@：%2$@；%3$@";
+/* %1$@ 记录文件，%2$@ 第几行，%3$@ 是 steam.record_fix */
+"steam.record_invalid_appid" = "Steam 启动器记录 %1$@ 第 %2$@ 行不是 appid；%3$@";
+/* %@：环境名 */
+"steam.no_env" = "没有环境 %@";
+"steam.lock_failed" = "等不到 Steam 启动器同步的锁";
+/* %@：环境名 */
+"steam.not_installed" = "环境 %@ 里没有装 Windows 版 Steam（找不到 Program Files (x86)\\Steam\\steam.exe）";
+"steam.no_windows_path" = "换算不出 steam.exe 的 Windows 路径";
+/* %@：反作弊的名字 */
+"steam.anti_cheat_blocked" = "带 %@ 反作弊，Wine 里不能玩";
+/* %@：环境名（命令要带上它） */
+"steam.launcher_deleted" = "你删过它的启动器，不自动建回来；要的话运行 keainie steam sync %@";
+/* %@：启动器的名字 */
+"steam.name_taken" = "「%@」这个名字已经被别的 App 占用";
+/* %@：出的错 */
+"steam.create_failed" = "建不了：%@";
+"steam.vac_warning" = "多人游戏可能带 Steam 的 VAC 这类认不出来的反作弊：在 Wine 里联网对战可能被当成异常，有风险，用不用自己决定（Keainie 不做任何绕过）";
+/* %@：没读全的库（盘符或上面四个标签） */
+"steam.libraries_incomplete" = "Steam 的库清单或目录没有读全（%@），这一轮不删启动器";
+/* %@：出的错 */
+"steam.remove_failed" = "卸载了，但启动器删不掉：%@";
+/* %1$@ 游戏名，%2$@ 启动器在哪；预览（--dry-run）时用 */
+"steam.will_create" = "会给 Steam 游戏「%1$@」建启动器：%2$@";
+/* %1$@ 游戏名，%2$@ 启动器在哪 */
+"steam.created" = "已给 Steam 游戏「%1$@」建启动器：%2$@";
+/* %@：游戏名；预览（--dry-run）时用 */
+"steam.will_remove" = "「%@」已经卸载，会把它的启动器移到废纸篓";
+/* %@：游戏名 */
+"steam.removed" = "「%@」已经卸载，已把它的启动器移到废纸篓";
+/* %1$@ 游戏名，%2$@ 为什么没建 */
+"steam.skipped" = "没给「%1$@」建启动器：%2$@";
+/* %@：几个 */
+"steam.kept_count" = "已经有启动器的游戏 %@ 个";
+/* %@：环境名 */
+"steam.no_games" = "环境 %@ 的 Steam 里还没有装好的游戏";
+"steam.launcher_info" = "启动器在启动台、聚焦搜索里都能找到，点了由 Windows 版 Steam 启动游戏（要先登录过）。下载和更新还是在 Windows 版 Steam 里做；只能玩你账户里有的游戏";

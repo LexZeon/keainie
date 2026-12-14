@@ -51,16 +51,10 @@ pub fn unpack(archive: &Path, extract: bool) -> Result<Unpacked> {
     let charset = zip_charset(archive)?;
     let (entries, size) = list(archive, charset.as_deref())?;
     // 压缩炸弹、磁盘快满：按压缩包里写的大小先算一下（预览时就能说）
-    let parent = archive.parent().context("压缩包没有上级目录")?;
+    let parent = archive.parent().with_context(|| tr!("archive.no_parent"))?;
     if let Some(free) = free_space(parent) {
         if size > free / 10 * 9 {
-            bail!(
-                "{} 解压出来要 {}，{} 所在的磁盘只剩 {}：先腾出空间再打开",
-                archive.display(),
-                human(size),
-                parent.display(),
-                human(free)
-            );
+            bail!(tr!("archive.not_enough_space", archive.display(), human(size), parent.display(), human(free)));
         }
     }
     if !extract {
@@ -120,7 +114,7 @@ fn stem(archive: &Path) -> String {
         .file_stem()
         .map(|s| s.to_string_lossy().into_owned())
         .filter(|s| !matches!(s.as_str(), "" | "." | ".."))
-        .unwrap_or_else(|| "解压".into())
+        .unwrap_or_else(|| "解压".into()) // 不是界面文字
 }
 
 /// 运行 tar：固定用 UTF-8 的区域设置，文件名按 UTF-8 输出、写盘。
@@ -135,21 +129,25 @@ fn tar(charset: Option<&str>) -> Command {
 
 /// 压缩包里的文件（不含文件夹，按 `/` 分隔）和解压出来的总大小。
 fn list(archive: &Path, charset: Option<&str>) -> Result<(Vec<String>, u64)> {
-    let out = tar(charset).args(["--numeric-owner", "-tvf"]).arg(archive).output().context("运行 tar 失败")?;
+    let out = tar(charset)
+        .args(["--numeric-owner", "-tvf"])
+        .arg(archive)
+        .output()
+        .with_context(|| tr!("archive.tar_failed"))?;
     if !out.status.success() {
         bail!("{}", failure(archive, &out.stderr));
     }
     let mut size = 0u64;
     let mut names = Vec::new();
-    for line in std::str::from_utf8(&out.stdout).context("读不懂压缩包里的文件名")?.lines() {
-        let (bytes, name) = parse_tv(line).context("读不懂压缩包的目录，未解压")?;
+    for line in std::str::from_utf8(&out.stdout).with_context(|| tr!("archive.unreadable_names"))?.lines() {
+        let (bytes, name) = parse_tv(line).with_context(|| tr!("archive.unreadable_listing"))?;
         if !line.starts_with(['-', 'd']) {
-            bail!("压缩包里有链接或特殊文件，请用其他解压软件检查内容");
+            bail!(tr!("archive.special_entry"));
         }
         let name = relative_name(&name)?;
         if line.starts_with('-') {
             if name.is_empty() {
-                bail!("压缩包里有空文件名");
+                bail!(tr!("archive.empty_name"));
             }
             size = size.saturating_add(bytes);
             names.push(name);
@@ -171,7 +169,7 @@ fn relative_name(name: &str) -> Result<String> {
         || parts.contains(&"..")
         || drive
     {
-        bail!("压缩包里的路径不是普通相对路径，未解压");
+        bail!(tr!("archive.invalid_path"));
     }
     Ok(parts.join("/"))
 }
@@ -201,7 +199,7 @@ fn zip_charset(archive: &Path) -> Result<Option<String>> {
     if !archive.extension().is_some_and(|e| e.eq_ignore_ascii_case("zip")) {
         return Ok(None);
     }
-    let out = tar(None).arg("-tf").arg(archive).output().context("运行 tar 失败")?;
+    let out = tar(None).arg("-tf").arg(archive).output().with_context(|| tr!("archive.tar_failed"))?;
     if !out.status.success() {
         bail!("{}", failure(archive, &out.stderr));
     }
@@ -255,19 +253,16 @@ fn codepage_for(langs: &[&str]) -> &'static str {
 fn failure(archive: &Path, stderr: &[u8]) -> String {
     let err = String::from_utf8_lossy(stderr);
     if err.to_ascii_lowercase().contains("passphrase") {
-        return format!(
-            "{} 有密码：Keainie 不处理密码，请用能输入密码的解压软件解开，再打开里面的程序",
-            archive.display()
-        );
+        return tr!("archive.password_required", archive.display());
     }
     let first: Vec<&str> = err.lines().filter(|l| !l.trim().is_empty()).take(3).collect();
-    format!("解压不了 {}：{}", archive.display(), first.join("；"))
+    tr!("archive.extract_failed", archive.display(), first.join(&tr!("archive.error_separator")))
 }
 
 /// 解压到压缩包旁边：先解到一个临时文件夹，只有一个顶层文件夹时把它拿出来（和访达的归档实用工具一样），
 /// 再改成压缩包的名字；重名时加 2、3。
 fn extract_to(archive: &Path, charset: Option<&str>) -> Result<PathBuf> {
-    let parent = archive.parent().context("压缩包没有上级目录")?;
+    let parent = archive.parent().with_context(|| tr!("archive.no_parent"))?;
     // 只清理由这次调用独占创建的目录，其他解压任务和上次中断的目录都不能动。
     let staging = create_staging(parent)?;
     let result = extract_owned(archive, charset, &staging);
@@ -287,17 +282,17 @@ fn create_staging(parent: &Path) -> Result<PathBuf> {
         match fs::DirBuilder::new().mode(0o700).create(&path) {
             Ok(()) => return Ok(path),
             Err(e) if e.kind() == ErrorKind::AlreadyExists => continue,
-            Err(e) => return Err(e).with_context(|| format!("在 {} 里建不了临时目录", parent.display())),
+            Err(e) => return Err(e).with_context(|| tr!("archive.temp_folder_failed", parent.display())),
         }
     }
-    bail!("临时目录重名太多，未解压")
+    bail!(tr!("archive.temp_names_taken"))
 }
 
 fn extract_owned(archive: &Path, charset: Option<&str>, staging: &Path) -> Result<PathBuf> {
     let tree = staging.join("files");
     fs::create_dir(&tree)?;
     if std::io::stderr().is_terminal() {
-        eprintln!("解压 {} ……", archive.display());
+        eprintln!("{}", tr!("archive.extracting", archive.display()));
     }
     let out = tar(charset)
         .args([
@@ -313,7 +308,7 @@ fn extract_owned(archive: &Path, charset: Option<&str>, staging: &Path) -> Resul
         .arg("-C")
         .arg(&tree)
         .output()
-        .context("运行 tar 失败")?;
+        .with_context(|| tr!("archive.tar_failed"))?;
     if !out.status.success() {
         bail!("{}", failure(archive, &out.stderr));
     }
@@ -327,7 +322,7 @@ fn extract_owned(archive: &Path, charset: Option<&str>, staging: &Path) -> Resul
     let meta = fs::metadata(archive)?;
     let marker = serde_json::json!({ "archive": archive, "size": meta.len(), "modified": mtime(&meta) });
     fs::File::create_new(root.join(MARKER))
-        .context("不能创建解压记号，压缩包可能已有同名文件")?
+        .with_context(|| tr!("archive.marker_failed"))?
         .write_all(marker.to_string().as_bytes())?;
     copy_quarantine(archive, &root)?;
     for dest in destinations(archive)? {
@@ -343,7 +338,7 @@ fn extract_owned(archive: &Path, charset: Option<&str>, staging: &Path) -> Resul
             Err(e) => return Err(e.into()),
         }
     }
-    bail!("{} 旁边同名的文件夹太多了", archive.display())
+    bail!(tr!("archive.dest_names_taken", archive.display()))
 }
 
 /// 解压后的真实条目也要检查，不能只依赖 tar 面向人的目录输出。
@@ -351,7 +346,7 @@ fn check_extracted_types(root: &Path) -> Result<()> {
     let mut dirs = vec![root.to_owned()];
     while let Some(dir) = dirs.pop() {
         if !fs::symlink_metadata(&dir)?.is_dir() {
-            bail!("解压结果里有非目录的路径");
+            bail!(tr!("archive.folder_expected"));
         }
         for entry in fs::read_dir(dir)? {
             let entry = entry?;
@@ -359,7 +354,7 @@ fn check_extracted_types(root: &Path) -> Result<()> {
             if meta.is_dir() {
                 dirs.push(entry.path());
             } else if !meta.is_file() || meta.nlink() != 1 {
-                bail!("解压结果里有链接或特殊文件，未保留解压结果");
+                bail!(tr!("archive.special_file_extracted"));
             }
         }
     }
@@ -376,12 +371,9 @@ fn copy_quarantine(archive: &Path, dest: &Path) -> Result<()> {
         .arg(dest)
         .stdin(Stdio::null())
         .output()
-        .context("运行 xattr 失败")?;
+        .with_context(|| tr!("archive.xattr_failed"))?;
     if !out.status.success() {
-        bail!(
-            "给解出来的文件加不上「从网上下载」的标记（{}），为了安全不保留解出来的文件",
-            String::from_utf8_lossy(&out.stderr).trim()
-        );
+        bail!(tr!("archive.quarantine_failed", String::from_utf8_lossy(&out.stderr).trim()));
     }
     Ok(())
 }
@@ -402,11 +394,11 @@ fn mtime(meta: &std::fs::Metadata) -> u64 {
 fn free_dest(archive: &Path) -> Result<PathBuf> {
     destinations(archive)?
         .find(|p| fs::symlink_metadata(p).is_err_and(|e| e.kind() == ErrorKind::NotFound))
-        .with_context(|| format!("{} 旁边同名的文件夹太多了", archive.display()))
+        .with_context(|| tr!("archive.dest_names_taken", archive.display()))
 }
 
 fn destinations(archive: &Path) -> Result<impl Iterator<Item = PathBuf> + '_> {
-    let parent = archive.parent().context("压缩包没有上级目录")?;
+    let parent = archive.parent().with_context(|| tr!("archive.no_parent"))?;
     let stem = stem(archive);
     Ok((1..100).map(move |k| parent.join(if k == 1 { stem.clone() } else { format!("{stem} {k}") })))
 }

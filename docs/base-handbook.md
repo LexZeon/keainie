@@ -358,9 +358,12 @@
     题 `NtMapViewOfSection/image_other_bits` 不确定（首选基址那时被没被占），题里先确认首选基址是空的再问。
     **GDI 前一半探路做完了**（[ADR 0222](adr/0222-gdi-first-half-map.md)）：window.c 加了 32 道（库存对象、系统颜色画刷、屏幕和窗口的 DC、BeginPaint、FillRect），
     真 Windows 两版一样；底座上 GetStockObject 就崩（PEB 里没有 GDI 对象表），建窗口那一串也全没做。
-    **下一轮是主线轮**：搬 archive.rs、steam.rs 的界面文字（Codex T-252 的表，桥上 `研究成果/Codex/成品/T-252/`）；它说 texts.rs 的检查在 steam.rs:147 就停了，
-    先让检查扫完整个生产代码。第一条命令：`grep -n "fn scan\|cfg(test)" crates/keainie/src/texts.rs`。
-    之后两个定型轮：① 上面顾问审 e2072b3 的两处 + image_other_bits 的题；② GDI 对象表 + 库存对象 + 系统颜色画刷 + `NtGdiExtGetObjectW`（ADR 0222「决定」1）。
+    主线轮做完了：archive.rs、steam.rs 的界面文字搬进语言文件（48 个键，ADR 0213 第八轮），检查也改成扫完整个生产代码。
+    **下一轮是定型轮 ①**：上面顾问审 e2072b3 的两处 + image_other_bits 的题。第一条命令：
+    `grep -n "fn give_up_spare\|fn use_spare\|fn spare_room\|fn find_room\|TOP_DOWN" base/crates/nt/src/space.rs base/crates/host/src/calls.rs`。
+    然后：② GDI 对象表 + 库存对象 + 系统颜色画刷 + `NtGdiExtGetObjectW`（ADR 0222「决定」1）。
+    顾问提醒：对象表的布局（每项 24 字节、类型号怎么编、库存在第 32 + N 项）是 Wine 的 ntgdi.h 定的，进 `base_host::wine` 那张对接表、受版本核对管；
+    程序看得见的那层（GetObjectType、GetObject 的结果）照真 Windows 的答案。
     再一个探路轮：建窗口那一串。
     GDI 对象（Codex T-247 的题稿在桥上 `研究成果/Codex/成品/T-247/`）。顾问提醒（ADR 0214 第 1 条，按游戏那一片划范围）：
     题分两半，先问游戏窗口要的那一半（GetStockObject 的画刷、系统颜色画刷 COLOR_WINDOW+1、GetDC/ReleaseDC、BeginPaint/EndPaint、擦背景的 FillRect）；

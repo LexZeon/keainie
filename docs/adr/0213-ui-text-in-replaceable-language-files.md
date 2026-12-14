@@ -88,3 +88,18 @@
   测试列出 12 处写死的中文、失败；搬进 `install.*` 12 个键（中文原文照旧，英文新写），改完 CLI 125 / 125、Swift 的语言文件检查（键、占位符两边一样）都过。
   报错的话改用 `with_context(|| tr!(…))`，成功时不取字。App 认这几句靠的是 `--events` 的 `launcher_created`（ADR 0103），不看文字，搬了不影响。
   CLI 还剩写死中文的（按行数）：archive 32、steam 32、launcher 37、doctor 72、diagnose 78、mcp 107、main 130、open 143；下一个主线轮先搬 archive、steam。
+- 2026-12-14 第八轮（主线轮）：**搬了压缩包（`archive.rs`）和 Steam 启动器（`steam.rs`）**，照 Codex T-252 的表（键名、英文是它起草的，逐条看过）。
+  - **检查以前漏了一大段**：`keys_exist_and_moved_files_stay_moved` 扫到第一个 `#[cfg(test)]` 就停，`steam.rs` 第 147 行是一个只在测试里用的函数，
+    后面 380 多行生产代码都没扫（T-252 指出）。现在扫到「`#[cfg(test)]` 下一行是 `mod`」（真的测试模块）为止，单拿出来成 `hardcoded`；
+    新测试 `a_lone_test_item_does_not_end_the_scan` 拿旧规则跑是失败的（一处都找不出），新规则找得出。
+  - 两个文件加进 `MOVED` 名单，测试列出 51 行写死的中文、失败；搬进 48 个键（`archive.*` 20、`steam.*` 28），改完 CLI 127 / 127、Swift 测试全过，
+    两份语言文件 plutil 都认、键一一对上、占位符一样。中文原文一字不差，只有下面一处改了话。
+  - **不搬的**：解压出来的默认文件夹名「解压」（是文件名，标了 `// 不是界面文字`）；重名时的「（Steam）」后缀（建 .app 和查重用，不能跟着语言变）。
+  - **库的标签换了做法**：读不全的库以前直接记中文（「未映射的库」「Steam 主库」…），它们还参与排序、去重和签名（`signature`，库接上拔掉也算变化）。
+    现在内部记固定的英文标识，只在显示「这一轮不删启动器」那句时换成用户的语言（`library_labels`），盘符和 `libraryfolders.vdf` 照原样，重复的只说一次（以前会重复）。
+  - **改了一句话**：自动同步跳过用户删过的启动器时说「要的话运行 keainie steam sync」，少了环境名，照着打会报错。现在带上环境名（T-252 问的，环境名只有字母数字和 `-_.`，不用加引号）。
+  - 「会」「已」两个字以前单独拼进句子，现在预览和完成各一整句（`steam.will_create` / `steam.created`、`steam.will_remove` / `steam.removed`），别的语言好翻。
+  - `tr!` 改成先把参数放进数组再借：只有一个 `String` 参数时 `&[x.to_string()]` 被 clippy 当成该用 `slice::from_ref`。
+  - `tests/cli_options.rs` 跑真的程序、按中文原文查报错，程序的语言跟着这台机器的系统语言（英文），`steam sync` 的报错搬了以后就对不上了；测试里定成 `KEAINIE_LANGUAGE=zh-Hans`。
+  - 实测：没有的环境 `steam sync`、坏的 `.zip` 交给 `open`，`zh-Hans` 是原来的中文，`en` 是英文；外层的「错误：」和下层 `keainie_core` 的话还是中文（没搬）。
+  - CLI 还剩写死中文的（按新的扫法，按行数）：launcher 25、diagnose 42、doctor 63、mcp 85、open 113、main 116；`keainie_core` 里的还没算。下一个主线轮搬 launcher、diagnose。

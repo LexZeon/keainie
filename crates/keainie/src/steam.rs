@@ -83,6 +83,30 @@ pub struct Scan {
     pub missing_libraries: Vec<String>,
 }
 
+/// 读不全的库的内部标识：排序、去重、算签名都用它，显示时才换成用户的语言（[`library_labels`]）
+const UNMAPPED_LIBRARY: &str = "unmapped library";
+const MAIN_LIBRARY: &str = "main library";
+const UNLISTABLE_LIBRARY: &str = "unlistable library";
+const INCOMPLETE_LIBRARY: &str = "incomplete library";
+
+/// 没读全的库给人看的样子：内部标识换成用户的语言，盘符和 libraryfolders.vdf 照原样，重复的只说一次
+fn library_labels(missing: &[String]) -> String {
+    let mut labels: Vec<String> = vec![];
+    for m in missing {
+        let label = match m.as_str() {
+            UNMAPPED_LIBRARY => tr!("steam.unmapped_library"),
+            MAIN_LIBRARY => tr!("steam.main_library"),
+            UNLISTABLE_LIBRARY => tr!("steam.cannot_list_library"),
+            INCOMPLETE_LIBRARY => tr!("steam.incomplete_library"),
+            other => other.to_string(),
+        };
+        if !labels.contains(&label) {
+            labels.push(label);
+        }
+    }
+    labels.join(&tr!("steam.list_separator"))
+}
+
 /// 环境里的 steam.exe（Mac 路径）。
 pub fn steam_exe(prefix: &Path) -> Option<PathBuf> {
     ["drive_c/Program Files (x86)/Steam/steam.exe", "drive_c/Program Files/Steam/steam.exe"]
@@ -123,7 +147,7 @@ fn libraries(prefix: &Path, steam_dir: &Path) -> (Vec<PathBuf>, Vec<String>) {
                         if drive.first().is_some_and(u8::is_ascii_alphabetic) && drive.get(1) == Some(&b':') {
                             format!("{}:\\", char::from(drive[0]).to_ascii_uppercase())
                         } else {
-                            "未映射的库".into()
+                            UNMAPPED_LIBRARY.into()
                         },
                     );
                 }
@@ -134,7 +158,7 @@ fn libraries(prefix: &Path, steam_dir: &Path) -> (Vec<PathBuf>, Vec<String>) {
         missing.push("libraryfolders.vdf".into());
     }
     if !out[0].is_dir() {
-        missing.push("Steam 主库".into());
+        missing.push(MAIN_LIBRARY.into());
     }
     missing.sort();
     missing.dedup();
@@ -157,12 +181,12 @@ pub fn scan(prefix: &Path) -> Scan {
     s.missing_libraries = missing;
     for lib in libs {
         let Ok(rd) = std::fs::read_dir(&lib) else {
-            s.missing_libraries.push("无法列目录的库".into());
+            s.missing_libraries.push(UNLISTABLE_LIBRARY.into());
             continue;
         };
         for entry in rd {
             let Ok(e) = entry else {
-                s.missing_libraries.push("未读全的库".into());
+                s.missing_libraries.push(INCOMPLETE_LIBRARY.into());
                 continue;
             };
             let name = e.file_name().to_string_lossy().into_owned();
@@ -246,11 +270,7 @@ fn read_manifest(lib: &Path, acf: &Path) -> Option<Manifest> {
 
 /// 只提醒的反作弊的提示（ADR 0082、0085）：说实测结果，不提任何绕过的办法（docs/LEGAL.md）。
 pub fn remind_note(game: &str, found: &[&str]) -> String {
-    format!(
-        "{game} 带 {} 反作弊（内核驱动）。实测（2026-12，绝区零）：反作弊驱动在 Wine 里加载失败，\
-         游戏启动十几秒后闪退，现在玩不了。Keainie 不做任何绕过；以后能玩了会写在更新说明里",
-        found.join("、")
-    )
+    tr!("steam.anti_cheat_reminder", game, found.join(&tr!("steam.list_separator")))
 }
 
 /// 只留字母和数字的小写，比较名字用。
@@ -343,11 +363,11 @@ fn record_path(home: &Home, env: &str) -> Result<PathBuf> {
 /// 当成空的话，用户删掉的启动器会被自动同步建回来，记录也会被覆盖。报错里不带文件内容。
 fn read_record(home: &Home, env: &str) -> Result<BTreeSet<u32>> {
     let path = record_path(home, env)?;
-    let fix = "修好或删掉这个文件再同步（删掉的话，你删过的启动器会被建回来）";
+    let fix = || tr!("steam.record_fix");
     let text = match std::fs::read_to_string(&path) {
         Ok(text) => text,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(BTreeSet::new()),
-        Err(e) => bail!("读不了 Steam 启动器记录 {}：{e}；{fix}", path.display()),
+        Err(e) => bail!(tr!("steam.record_unreadable", path.display(), e, fix())),
     };
     let mut ids = BTreeSet::new();
     for (n, line) in text.lines().enumerate() {
@@ -356,7 +376,7 @@ fn read_record(home: &Home, env: &str) -> Result<BTreeSet<u32>> {
             continue;
         }
         let Ok(id) = line.parse() else {
-            bail!("Steam 启动器记录 {} 第 {} 行不是 appid；{fix}", path.display(), n + 1);
+            bail!(tr!("steam.record_invalid_appid", path.display(), n + 1, fix()));
         };
         ids.insert(id);
     }
@@ -377,17 +397,17 @@ fn write_record(home: &Home, env: &str, ids: &BTreeSet<u32>) -> Result<()> {
 /// 手动的 `keainie steam sync` 会重建。
 pub fn sync(home: &Home, env: &str, folder: &Path, keainie: &Path, dry_run: bool, auto: bool) -> Result<Report> {
     let env_dir = home.env_dir(env)?;
-    EnvConfig::load(&env_dir).with_context(|| format!("没有环境 {env}"))?;
+    EnvConfig::load(&env_dir).with_context(|| tr!("steam.no_env", env))?;
     // 后台线程、Steam 退出时、手动 steam sync 可能同时跑：排队，一次一个（锁在函数返回时放开）
     let lock = std::fs::OpenOptions::new().create(true).write(true).truncate(false).open(env_dir.join(LOCK))?;
-    lock.lock().context("等不到 Steam 启动器同步的锁")?;
+    lock.lock().with_context(|| tr!("steam.lock_failed"))?;
     let prefix = EnvConfig::prefix_dir(&env_dir);
     let Some(steam) = steam_exe(&prefix) else {
-        bail!("环境 {env} 里没有装 Windows 版 Steam（找不到 Program Files (x86)\\Steam\\steam.exe）");
+        bail!(tr!("steam.not_installed", env));
     };
     // 盘符按真实路径比较（/var 这类路径是符号链接）
     let steam = steam.canonicalize().unwrap_or(steam);
-    let steam_win = winpath::to_windows(&prefix, &steam).context("换算不出 steam.exe 的 Windows 路径")?;
+    let steam_win = winpath::to_windows(&prefix, &steam).with_context(|| tr!("steam.no_windows_path"))?;
     let mut report = Report { env: env.into(), steam: steam_win.clone(), dry_run, ..Default::default() };
     let scan = scan(&prefix);
     let games = &scan.games;
@@ -400,7 +420,10 @@ pub fn sync(home: &Home, env: &str, folder: &Path, keainie: &Path, dry_run: bool
         let item =
             |app: Option<PathBuf>, reason: Option<String>| Item { appid: g.appid, name: g.name.clone(), app, reason };
         if !g.anti_cheat.is_empty() {
-            report.skipped.push(item(None, Some(format!("带 {} 反作弊，Wine 里不能玩", g.anti_cheat.join("、")))));
+            report.skipped.push(item(
+                None,
+                Some(tr!("steam.anti_cheat_blocked", g.anti_cheat.join(&tr!("steam.list_separator")))),
+            ));
             continue;
         }
         wanted.insert(g.appid);
@@ -410,15 +433,13 @@ pub fn sync(home: &Home, env: &str, folder: &Path, keainie: &Path, dry_run: bool
             continue;
         }
         if auto && record.contains(&g.appid) {
-            report
-                .skipped
-                .push(item(None, Some("你删过它的启动器，不自动建回来；要的话运行 keainie steam sync".into())));
+            report.skipped.push(item(None, Some(tr!("steam.launcher_deleted", env))));
             continue;
         }
         let base = launcher::safe_name(&g.name);
         let free = |n: &str| !folder.join(format!("{n}.app")).exists();
         let Some(name) = [base.clone(), format!("{base}（Steam）")].into_iter().find(|n| free(n)) else {
-            report.skipped.push(item(None, Some(format!("「{base}」这个名字已经被别的 App 占用"))));
+            report.skipped.push(item(None, Some(tr!("steam.name_taken", base))));
             continue;
         };
         let app = folder.join(format!("{name}.app"));
@@ -436,23 +457,18 @@ pub fn sync(home: &Home, env: &str, folder: &Path, keainie: &Path, dry_run: bool
                 record.insert(g.appid);
                 report.created.push(item(Some(l.app), None));
             }
-            Err(e) => report.skipped.push(item(None, Some(format!("建不了：{e:#}")))),
+            Err(e) => report.skipped.push(item(None, Some(tr!("steam.create_failed", format!("{e:#}"))))),
         }
     }
     // EasyAntiCheat、BattlEye 这类认得出来的不建；Steam 自己的 VAC 没有单独的文件，认不出来，照常建。
     // 只提醒，不做任何绕过（docs/LEGAL.md）；只在这一轮建了新启动器时说一次，自动同步不会反复提醒
     if !report.created.is_empty() {
-        report.notes.push(
-            "多人游戏可能带 Steam 的 VAC 这类认不出来的反作弊：在 Wine 里联网对战可能被当成异常，有风险，用不用自己决定（Keainie 不做任何绕过）"
-                .to_string(),
-        );
+        report.notes.push(tr!("steam.vac_warning"));
     }
     // 有库访问不了时，那里的游戏看不到，不能当成卸载：这一轮只建不删
     let can_remove = scan.missing_libraries.is_empty();
     if !can_remove {
-        report
-            .notes
-            .push(format!("Steam 的库清单或目录没有读全（{}），这一轮不删启动器", scan.missing_libraries.join("、")));
+        report.notes.push(tr!("steam.libraries_incomplete", library_labels(&scan.missing_libraries)));
     }
     for l in ours.iter().filter(|l| l.steam_app.is_some_and(|id| !wanted.contains(&id))) {
         let id = l.steam_app.unwrap_or_default();
@@ -465,9 +481,7 @@ pub fn sync(home: &Home, env: &str, folder: &Path, keainie: &Path, dry_run: bool
         }
         if !dry_run {
             if let Err(e) = launcher::delete(folder, &l.name) {
-                report
-                    .skipped
-                    .push(Item { reason: Some(format!("卸载了，但启动器删不掉：{e:#}")), ..gone });
+                report.skipped.push(Item { reason: Some(tr!("steam.remove_failed", format!("{e:#}"))), ..gone });
                 continue;
             }
             record.remove(&id);
@@ -503,12 +517,13 @@ pub fn signature(prefix: &Path) -> Vec<(PathBuf, Option<SystemTime>, u64)> {
 
 /// 给人看的结果（自动同步时只说有变化的）。
 pub fn print(r: &Report, quiet_when_unchanged: bool) {
-    let verb = if r.dry_run { "会" } else { "已" };
     for i in &r.created {
-        println!("{verb}给 Steam 游戏「{}」建启动器：{}", i.name, i.app.as_deref().unwrap_or(Path::new("")).display());
+        let app = i.app.as_deref().unwrap_or(Path::new("")).display();
+        let line = if r.dry_run { tr!("steam.will_create", i.name, app) } else { tr!("steam.created", i.name, app) };
+        println!("{line}");
     }
     for i in &r.removed {
-        println!("「{}」已经卸载，{verb}把它的启动器移到废纸篓", i.name);
+        println!("{}", if r.dry_run { tr!("steam.will_remove", i.name) } else { tr!("steam.removed", i.name) });
     }
     // 自动同步只在库有变化时才跑，库没接上的提示不会反复出现
     for n in &r.notes {
@@ -518,27 +533,34 @@ pub fn print(r: &Report, quiet_when_unchanged: bool) {
         return;
     }
     for i in &r.skipped {
-        println!("没给「{}」建启动器：{}", i.name, i.reason.as_deref().unwrap_or(""));
+        println!("{}", tr!("steam.skipped", i.name, i.reason.as_deref().unwrap_or("")));
     }
     if !quiet_when_unchanged {
         if !r.kept.is_empty() {
-            println!("已经有启动器的游戏 {} 个", r.kept.len());
+            println!("{}", tr!("steam.kept_count", r.kept.len()));
         }
         if r.created.is_empty() && r.kept.is_empty() && r.skipped.is_empty() {
-            println!("环境 {} 的 Steam 里还没有装好的游戏", r.env);
+            println!("{}", tr!("steam.no_games", r.env));
         }
     }
     if !r.created.is_empty() {
-        println!(
-            "启动器在启动台、聚焦搜索里都能找到，点了由 Windows 版 Steam 启动游戏（要先登录过）。\
-             下载和更新还是在 Windows 版 Steam 里做；只能玩你账户里有的游戏"
-        );
+        println!("{}", tr!("steam.launcher_info"));
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 读不全的库：内部标识显示时换成用户的语言，盘符照原样，重复的只说一次
+    #[test]
+    fn library_labels_translate_only_for_display() {
+        let missing: Vec<String> =
+            ["D:\\", UNMAPPED_LIBRARY, INCOMPLETE_LIBRARY, "libraryfolders.vdf", INCOMPLETE_LIBRARY, MAIN_LIBRARY]
+                .map(String::from)
+                .into();
+        assert_eq!(library_labels(&missing), "D:\\、未映射的库、未读全的库、libraryfolders.vdf、Steam 主库");
+    }
 
     fn acf(appid: u32, name: &str, dir: &str, flags: u32) -> String {
         format!(

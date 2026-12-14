@@ -36,9 +36,11 @@ macro_rules! tr {
     ($key:literal) => {
         $crate::texts::text($key, &[])
     };
-    ($key:literal, $($arg:expr),+ $(,)?) => {
-        $crate::texts::text($key, &[$($arg.to_string()),+])
-    };
+    ($key:literal, $($arg:expr),+ $(,)?) => {{
+        // 先放进数组再借：只有一个 String 参数时 `&[x.to_string()]` 会被 clippy 当成该用 slice::from_ref
+        let args = [$($arg.to_string()),+];
+        $crate::texts::text($key, &args)
+    }};
 }
 
 /// 取一句话，把占位符换成参数
@@ -467,7 +469,7 @@ mod tests {
     use super::*;
 
     /// 搬过的文件：测试以外的代码里不能再有写死的中文字串（行尾写了 `// 不是界面文字` 的除外）
-    const MOVED: [&str; 3] = ["texts.rs", "disc.rs", "post_install.rs"];
+    const MOVED: [&str; 5] = ["texts.rs", "disc.rs", "post_install.rs", "archive.rs", "steam.rs"];
 
     fn table(pairs: &[(&str, &str)]) -> Table {
         pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()
@@ -650,17 +652,39 @@ mod tests {
             if !MOVED.contains(&name.as_ref()) {
                 continue;
             }
-            for (number, line) in code.lines().enumerate().take_while(|(_, l)| !l.starts_with("#[cfg(test)]")) {
-                let trimmed = line.trim_start();
-                if trimmed.starts_with("//") || line.trim_end().ends_with("// 不是界面文字") {
-                    continue;
-                }
-                let quoted = line.split('"').skip(1).step_by(2);
-                if quoted.into_iter().any(|s| s.chars().any(|c| ('\u{4e00}'..='\u{9fff}').contains(&c))) {
-                    problems.push(format!("{name}:{}：写死的中文 {}", number + 1, line.trim()));
-                }
+            for (number, line) in hardcoded(&code) {
+                problems.push(format!("{name}:{number}：写死的中文 {line}"));
             }
         }
         assert!(problems.is_empty(), "{}", problems.join("\n"));
+    }
+
+    /// 测试模块以外写死的中文字串：行号（从 1 起）和那一行。注释、行尾写了 `// 不是界面文字` 的不算。
+    /// 扫到测试模块（`#[cfg(test)]` 下一行是 `mod`）为止；单个只在测试里用的函数后面还是生产代码，接着扫（Codex T-252）
+    fn hardcoded(code: &str) -> Vec<(usize, String)> {
+        let lines: Vec<&str> = code.lines().collect();
+        let end = (0..lines.len())
+            .find(|&i| {
+                lines[i].starts_with("#[cfg(test)]") && lines.get(i + 1).is_some_and(|next| next.starts_with("mod "))
+            })
+            .unwrap_or(lines.len());
+        let mut found = vec![];
+        for (number, line) in lines[..end].iter().enumerate() {
+            let trimmed = line.trim_start();
+            if trimmed.starts_with("//") || line.trim_end().ends_with("// 不是界面文字") {
+                continue;
+            }
+            let quoted = line.split('"').skip(1).step_by(2);
+            if quoted.into_iter().any(|s| s.chars().any(|c| ('\u{4e00}'..='\u{9fff}').contains(&c))) {
+                found.push((number + 1, line.trim().to_string()));
+            }
+        }
+        found
+    }
+
+    #[test]
+    fn a_lone_test_item_does_not_end_the_scan() {
+        let code = "#[cfg(test)]\nfn helper() {}\n\nfn real() { println!(\"写死\"); }\n#[cfg(test)]\nmod tests {\n    fn t() { let _ = \"测试里\"; }\n}\n";
+        assert_eq!(hardcoded(code), vec![(4, "fn real() { println!(\"写死\"); }".to_string())]);
     }
 }

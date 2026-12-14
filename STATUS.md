@@ -337,3 +337,4 @@
 | 2026-12-14 | 底座答得出系统颜色了（窗口、按钮、菜单该用什么颜色），照真 Windows 默认主题；记事本在这一类调用上不缺了 | [ADR 0220](docs/adr/0220-system-colors.md) |
 | 2026-12-14 | 原子加到上限（同一个名字第 65,536 次）照真 Windows 钉住、删不掉，不再提前没了；整卷 1597 / 1662 → 1614 / 1679 | [ADR 0221](docs/adr/0221-atoms-pinned-at-the-limit.md) |
 | 2026-12-14 | 探路 GDI 的前一半（游戏窗口要的画刷、画笔、画图的 DC、重画）：问清了真 Windows 的答案，底座缺的和先后定了，下一步先做 GDI 对象表 | [ADR 0222](docs/adr/0222-gdi-first-half-map.md) |
+| 2026-12-14 | 压缩包、Steam 启动器的界面文字搬进语言文件（48 句，配了英文），漏扫的检查修好了，steam sync 的提示补上环境名 | [ADR 0213](docs/adr/0213-ui-text-in-replaceable-language-files.md) |

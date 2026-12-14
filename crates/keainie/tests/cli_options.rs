@@ -36,6 +36,8 @@ fn documented_flags_reach_their_commands() {
             .env("TMPDIR", &root)
             .env("KEAINIE_HOME", home.root())
             .env("PATH", "/usr/bin:/bin")
+            // 下面按中文原文查报错：不随这台机器的系统语言变
+            .env("KEAINIE_LANGUAGE", "zh-Hans")
             .output()
             .unwrap()
     };

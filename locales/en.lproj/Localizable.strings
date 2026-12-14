@@ -148,3 +148,81 @@
 "install.drive_not_folder" = "The environment’s C: drive isn’t a regular folder";
 "install.programs_not_folder" = "A program folder isn’t a regular folder";
 "install.too_many_files" = "The program folders have too many files; choose the main program with keainie launcher create";
+
+/* 压缩包（archive.rs）、Steam 启动器（steam.rs），ADR 0213 第八轮 */
+"archive.no_parent" = "The archive has no parent folder";
+/* %1$@ 压缩包，%2$@ 解出来要多大，%3$@ 压缩包所在的文件夹，%4$@ 那个磁盘还剩多少 */
+"archive.not_enough_space" = "Extracting %1$@ requires %2$@. Only %4$@ is free on the drive containing %3$@. Free up space and try again";
+"archive.tar_failed" = "Couldn’t run tar";
+"archive.unreadable_names" = "Can’t read the file names in the archive";
+"archive.unreadable_listing" = "Can’t read the archive’s file list. Nothing was extracted";
+"archive.special_entry" = "The archive contains a link or a special file. Check its contents with another archive tool";
+"archive.empty_name" = "The archive contains an empty file name";
+"archive.invalid_path" = "The archive contains a path that isn’t a standard relative path. Nothing was extracted";
+/* %@：压缩包 */
+"archive.password_required" = "%@ is password protected. Keainie doesn’t handle passwords. Extract the archive with a tool that accepts a password, then open the program inside";
+/* %1$@ 压缩包，%2$@ tar 报的前几行（用 archive.error_separator 连起来） */
+"archive.extract_failed" = "Can’t extract %1$@. %2$@";
+/* 把 tar 报的几行连起来用 */
+"archive.error_separator" = " · ";
+/* %@：压缩包所在的文件夹 */
+"archive.temp_folder_failed" = "Can’t create a temporary folder in %@";
+"archive.temp_names_taken" = "Too many temporary folder names are already in use. Nothing was extracted";
+/* %@：压缩包 */
+"archive.extracting" = "Extracting %@…";
+"archive.marker_failed" = "Can’t create the extraction marker. The archive may already contain a file with that name";
+/* %@：压缩包 */
+"archive.dest_names_taken" = "Too many folders next to %@ already use that name";
+"archive.folder_expected" = "One of the extracted items should have been a folder";
+"archive.special_file_extracted" = "The extracted files included a link or a special file, so Keainie didn’t keep them";
+"archive.xattr_failed" = "Couldn’t run xattr";
+/* %@：xattr 报的错 */
+"archive.quarantine_failed" = "Keainie couldn’t mark the extracted files as downloaded from the internet (%@). For safety, it didn’t keep them";
+/* 下面四个是读不全的库，显示在 steam.libraries_incomplete 里 */
+"steam.unmapped_library" = "unmapped library";
+"steam.main_library" = "main Steam library";
+"steam.cannot_list_library" = "library whose contents couldn’t be listed";
+"steam.incomplete_library" = "partially read library";
+/* %1$@ 游戏名，%2$@ 反作弊的名字（用 steam.list_separator 连起来） */
+"steam.anti_cheat_reminder" = "%1$@ uses %2$@ anti-cheat, which relies on a kernel driver. In our December 2026 test of Zenless Zone Zero, the driver failed to load in Wine and the game crashed just over ten seconds after launch. The game is currently unplayable. Keainie doesn’t bypass anti-cheat. We’ll mention it in the release notes if the game becomes playable.";
+/* 把几个名字连起来用 */
+"steam.list_separator" = ", ";
+"steam.record_fix" = "Fix or delete this file before syncing again. If you delete it, the next sync will recreate launchers you previously removed.";
+/* %1$@ 记录文件，%2$@ 读的时候出的错，%3$@ 是 steam.record_fix */
+"steam.record_unreadable" = "Couldn’t read the Steam launcher record %1$@ (%2$@). %3$@";
+/* %1$@ 记录文件，%2$@ 第几行，%3$@ 是 steam.record_fix */
+"steam.record_invalid_appid" = "Line %2$@ in the Steam launcher record %1$@ isn’t a valid appid. %3$@";
+/* %@：环境名 */
+"steam.no_env" = "The environment “%@” doesn’t exist";
+"steam.lock_failed" = "Couldn’t get the Steam launcher sync lock";
+/* %@：环境名 */
+"steam.not_installed" = "Steam for Windows isn’t installed in the environment “%@” (couldn’t find Program Files (x86)\\Steam\\steam.exe)";
+"steam.no_windows_path" = "Couldn’t work out the Windows path for steam.exe";
+/* %@：反作弊的名字 */
+"steam.anti_cheat_blocked" = "This game uses %@ anti-cheat and can’t be played in Wine";
+/* %@：环境名（命令要带上它） */
+"steam.launcher_deleted" = "You deleted this launcher, so it won’t be recreated automatically. To restore it, run keainie steam sync %@";
+/* %@：启动器的名字 */
+"steam.name_taken" = "Another app is already using the name “%@”";
+/* %@：出的错 */
+"steam.create_failed" = "Couldn’t create the launcher (%@)";
+"steam.vac_warning" = "Multiplayer games may use anti-cheat systems that Keainie can’t detect, such as Steam’s VAC. Playing online in Wine may be flagged as unusual activity. Decide whether you’re willing to take that risk. Keainie doesn’t bypass anti-cheat.";
+/* %@：没读全的库（盘符或上面四个标签） */
+"steam.libraries_incomplete" = "Keainie couldn’t read the full Steam library list or all library folders (%@). No launchers will be removed during this sync.";
+/* %@：出的错 */
+"steam.remove_failed" = "The game was uninstalled, but its launcher couldn’t be removed (%@)";
+/* %1$@ 游戏名，%2$@ 启动器在哪；预览（--dry-run）时用 */
+"steam.will_create" = "Will create a launcher for the Steam game “%1$@” at %2$@";
+/* %1$@ 游戏名，%2$@ 启动器在哪 */
+"steam.created" = "Created a launcher for the Steam game “%1$@” at %2$@";
+/* %@：游戏名；预览（--dry-run）时用 */
+"steam.will_remove" = "“%@” has been uninstalled. Its launcher will be moved to the Trash.";
+/* %@：游戏名 */
+"steam.removed" = "“%@” has been uninstalled. Its launcher was moved to the Trash.";
+/* %1$@ 游戏名，%2$@ 为什么没建 */
+"steam.skipped" = "No launcher was created for “%1$@”. %2$@";
+/* %@：几个 */
+"steam.kept_count" = "Games with existing launchers (%@)";
+/* %@：环境名 */
+"steam.no_games" = "No Steam games are installed in the environment “%@” yet";
+"steam.launcher_info" = "Find your launchers in Launchpad or Spotlight. Open one to start the game through Steam for Windows. Sign in to Steam for Windows first, and use it for downloads and updates. You can only play games you own on that account.";
