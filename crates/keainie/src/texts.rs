@@ -7,6 +7,7 @@
 //! - 包里的：编译时把仓库的 `locales/zh-Hans.lproj`、`locales/en.lproj` 的 `Localizable.strings` 放进程序，CLI 单独拿出来也有字。
 //!   设了 `KEAINIE_LOCALES` 就只读那个文件夹（同样的排法，不读用户的），测试和改翻译时用。
 //! - 用户自己的：`~/.keainie/languages/<语言>.strings`（跟着 `KEAINIE_HOME` 走），盖过包里的同一句，也能新加一种语言。
+//!   给 AI 助手看的说明（`mcp.agent.`、`mcp.desc.`、`mcp.param.` 开头的键）除外：只用包里的（[`BUNDLED_ONLY`]）。
 //! - 中文（zh-Hans）是原文，也是找不到时的退路；只认中文原文里有的键；占位符和原文对不上的、全是空白的那句不用；
 //!   一句能用的都没有的语言不算有。语言名不分大小写、`_` 和 `-` 一样。
 //! - 占位符只有 `%@` 和带编号的 `%1$@`（译文可以换顺序），`%%` 是一个百分号；每个参数用几次要和原文一样。
@@ -30,6 +31,10 @@ const BUNDLED: [(&str, &str); 2] = [
 ];
 
 type Table = BTreeMap<String, String>;
+
+/// 只用随包审过的那份的键：给 AI 助手看的说明（初始化指引、不可信输出的提醒、工具和参数的描述）。它们决定助手选哪个工具、
+/// 怎么填参数、要不要先问用户，外部文件能改就等于能改助手的行为，所以用户的语言文件里这些键不用（ADR 0213 第十一轮，Codex T-258）
+const BUNDLED_ONLY: [&str; 3] = ["mcp.agent.", "mcp.desc.", "mcp.param."];
 
 /// 取一句给用户看的话：`tr!("键")`、`tr!("键", 参数, …)`，参数能 `to_string` 就行（键在 `locales/zh-Hans.lproj/Localizable.strings`）
 macro_rules! tr {
@@ -100,8 +105,11 @@ impl Texts {
         for (from_user, side) in [(false, &bundled), (true, &user)] {
             for (language, table) in side {
                 // 包里的中文是原文，照原样；用户的中文也要过一遍（只能改字，不能改占位符）
-                let checked =
+                let mut checked =
                     if tag(language) == source && !from_user { table.clone() } else { usable(table, &original) };
+                if from_user {
+                    checked.retain(|key, _| !BUNDLED_ONLY.iter().any(|prefix| key.starts_with(prefix)));
+                }
                 tables.entry(tag(language)).or_default().extend(checked);
             }
         }
@@ -469,8 +477,17 @@ mod tests {
     use super::*;
 
     /// 搬过的文件：测试以外的代码里不能再有写死的中文字串（行尾写了 `// 不是界面文字` 的除外）
-    const MOVED: [&str; 8] =
-        ["texts.rs", "disc.rs", "post_install.rs", "archive.rs", "steam.rs", "launcher.rs", "diagnose.rs", "doctor.rs"];
+    const MOVED: [&str; 9] = [
+        "texts.rs",
+        "disc.rs",
+        "post_install.rs",
+        "archive.rs",
+        "steam.rs",
+        "launcher.rs",
+        "diagnose.rs",
+        "doctor.rs",
+        "mcp.rs",
+    ];
 
     fn table(pairs: &[(&str, &str)]) -> Table {
         pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()
@@ -546,6 +563,26 @@ mod tests {
         ]);
         assert_eq!(make(user.clone(), &["en"]).text("k", &["1".into()]), "mine 1");
         assert_eq!(make(user.clone(), &["ja", "fr"]).text("k", &["1".into()]), "fr 1", "坏的日文不算有");
+    }
+
+    /// 给 AI 助手看的说明（工具和参数的描述、初始化指引、不可信输出的提醒）决定助手选哪个工具、怎么填参数、要不要先问用户：
+    /// 只用随包审过的那份，用户的语言文件改不了，新加的语言也退回包里的（ADR 0213 第十一轮，Codex T-258）
+    #[test]
+    fn assistant_guidance_comes_only_from_the_bundle() {
+        let zh = table(&[("mcp.agent.x", "原"), ("mcp.desc.x", "原"), ("mcp.param.x", "原"), ("mcp.title.x", "原")]);
+        let en = table(&[("mcp.agent.x", "en"), ("mcp.desc.x", "en"), ("mcp.param.x", "en"), ("mcp.title.x", "en")]);
+        let mine = table(&[("mcp.agent.x", "改"), ("mcp.desc.x", "改"), ("mcp.param.x", "改"), ("mcp.title.x", "改")]);
+        let user = languages(&[("en", mine.clone()), ("fr", mine)]);
+        let make = |prefs: &[&str]| {
+            let prefs: Vec<String> = prefs.iter().map(|p| p.to_string()).collect();
+            Texts::make(languages(&[("zh-Hans", zh.clone()), ("en", en.clone())]), user.clone(), &prefs)
+        };
+        for key in ["mcp.agent.x", "mcp.desc.x", "mcp.param.x"] {
+            assert_eq!(make(&["en"]).text(key, &[]), "en", "{key}");
+            assert_eq!(make(&["fr"]).text(key, &[]), "原", "{key}：只有用户文件里有的语言，退回原文");
+        }
+        assert_eq!(make(&["en"]).text("mcp.title.x", &[]), "改", "界面上的显示名照旧能换");
+        assert_eq!(make(&["fr"]).text("mcp.title.x", &[]), "改");
     }
 
     #[test]
@@ -661,45 +698,88 @@ mod tests {
     }
 
     /// 测试模块以外写死的中文字串：行号（从 1 起）和那一行。注释、行尾写了 `// 不是界面文字` 的不算。
-    /// `r#"…"#` 跨行的字串（生成的脚本、Info.plist）里的行也算，只是生成出来的文件里的注释（`#`、`<!--` 开头）不算（Codex T-253：
-    /// 以前只看双引号中间，访达里的说明、日志路径的提示漏了）。
+    /// 逐字跟着引号走：普通字串跨行（行尾的 `\` 续行、字串里直接换行）的后几行也算（Codex T-258：mcp.rs 给助手的那一整段以前漏了）；
+    /// `r#"…"#` 跨行的字串（生成的脚本、Info.plist）里的行也算，只是生成出来的文件里的注释（`#`、`<!--` 开头）不算（Codex T-253）；
+    /// `'"'` 这种字符字面量里的引号不算字串开头。
     /// 扫到测试模块（`#[cfg(test)]` 下一行是 `mod`）为止；单个只在测试里用的函数后面还是生产代码，接着扫（Codex T-252）
     fn hardcoded(code: &str) -> Vec<(usize, String)> {
+        #[derive(PartialEq)]
+        enum In {
+            Code,
+            Text,
+            Raw,
+        }
         let lines: Vec<&str> = code.lines().collect();
         let end = (0..lines.len())
             .find(|&i| {
                 lines[i].starts_with("#[cfg(test)]") && lines.get(i + 1).is_some_and(|next| next.starts_with("mod "))
             })
             .unwrap_or(lines.len());
-        let chinese = |s: &str| s.chars().any(|c| ('\u{4e00}'..='\u{9fff}').contains(&c));
-        let quoted = |s: &str| s.split('"').skip(1).step_by(2).any(chinese);
+        let chinese = |c: char| ('\u{4e00}'..='\u{9fff}').contains(&c);
+        let word = |c: char| c.is_alphanumeric() || c == '_';
+        let mut state = In::Code;
         let mut found = vec![];
-        let mut raw = false;
         for (number, line) in lines[..end].iter().enumerate() {
+            let generated = state == In::Raw && {
+                let t = line.trim_start();
+                t.starts_with('#') || t.starts_with("<!--")
+            };
+            let chars: Vec<char> = line.chars().collect();
             let mut hit = false;
-            let mut rest: &str = line;
-            loop {
-                if raw {
-                    let (inside, after) = rest.split_once("\"#").map_or((rest, None), |(a, b)| (a, Some(b)));
-                    let generated = inside.trim_start();
-                    hit |= chinese(inside) && !generated.starts_with('#') && !generated.starts_with("<!--");
-                    let Some(after) = after else { break };
-                    raw = false;
-                    rest = after;
-                } else {
-                    let (before, after) = rest.split_once("r#\"").map_or((rest, None), |(a, b)| (a, Some(b)));
-                    let code = before.trim_start();
-                    hit |= !code.starts_with("//") && quoted(before);
-                    let Some(after) = after else { break };
-                    raw = true;
-                    rest = after;
+            let mut i = 0;
+            while i < chars.len() {
+                let next = |n: usize| chars.get(i + n).copied();
+                match state {
+                    In::Code if chars[i] == '/' && next(1) == Some('/') => break,
+                    In::Code if chars[i] == 'r' && next(1) == Some('#') && next(2) == Some('"') => {
+                        if i == 0 || !word(chars[i - 1]) {
+                            state = In::Raw;
+                            i += 3;
+                            continue;
+                        }
+                    }
+                    // 字符字面量 'x'、'\x'；不是的（生命周期 'a）只跳过这一个
+                    In::Code if chars[i] == '\'' => {
+                        let close = if next(1) == Some('\\') {
+                            (i + 3..chars.len().min(i + 12)).find(|&j| chars[j] == '\'')
+                        } else {
+                            (next(2) == Some('\'')).then_some(i + 2)
+                        };
+                        i = close.map_or(i + 1, |c| c + 1);
+                        continue;
+                    }
+                    In::Code if chars[i] == '"' => state = In::Text,
+                    In::Code => {}
+                    In::Text if chars[i] == '\\' => {
+                        i += 2;
+                        continue;
+                    }
+                    In::Text if chars[i] == '"' => state = In::Code,
+                    In::Text => hit |= chinese(chars[i]),
+                    In::Raw if chars[i] == '"' && next(1) == Some('#') => {
+                        state = In::Code;
+                        i += 2;
+                        continue;
+                    }
+                    In::Raw => hit |= chinese(chars[i]) && !generated,
                 }
+                i += 1;
             }
             if hit && !line.trim_end().ends_with("// 不是界面文字") {
                 found.push((number + 1, line.trim().to_string()));
             }
         }
         found
+    }
+
+    /// 普通字串跨行：续行后面几行的中文也算；字符字面量里的引号、字串里的 `//` 不打乱
+    #[test]
+    fn continued_strings_are_scanned_line_by_line() {
+        let code = "const A: &str = \"\\\nfirst line\\\n第二行\\\n\";\nlet q = '\"'; let u = \"http://x\"; // 注释 \"不算\"\nlet c = '，'; let s = \"写死\";\n";
+        assert_eq!(
+            hardcoded(code),
+            vec![(3, "第二行\\".to_string()), (6, "let c = '，'; let s = \"写死\";".to_string())]
+        );
     }
 
     #[test]

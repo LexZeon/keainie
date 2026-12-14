@@ -383,12 +383,12 @@
     **共享数据页的时间走起来了**（[ADR 0231](adr/0231-shared-data-time.md)）：同一块内存放两处，先写 High2、再 Low、最后 High1（顾问提醒，测试压过并发读），
     kqueue 周期定时器加 NOTE_CRITICAL 每 15.625 毫秒写一次（实测每步 15.4～15.9 毫秒；thread::sleep 平均要 21.5 毫秒），闲着时约 0.2% 一个核。
     整卷加 5 道 SharedTime（真 Windows 两版一样），1619 / 1684、按调用 55 / 61。window.exe 跑过消息循环，0.33 秒答完，窗口题 198 / 225。
-    **下一轮是主线轮**：mcp.rs 的界面文字搬进语言文件（Codex T-258 的表：45 个界面键照现有办法，38 个给 AI 助手的说明键只用随包的那份、外部译文不能盖掉）。
-    第一条命令：`ls ~/Desktop/codex-沟通桥/研究成果/Codex/成品/T-258/; grep -c "[一-龥]" src/mcp.rs`。
-    **再下一轮底座**：先收 Codex T-260 的两条（回调机器帧的 rip 照 Wine 取入口里第一个返回处 0x14；线程在回调里结束时出口清掉 CALL 和 callback），
+    主线轮（第十一轮界面文字）做完了：mcp.rs 搬进语言文件（ADR 0213 第十一轮），给 AI 助手看的 38 个键只用随包的那份；扫法改成逐字跟着引号走。
+    **下一轮是底座**：先收 Codex T-260 的两条（回调机器帧的 rip 照 Wine 取入口里第一个返回处 0x14；线程在回调里结束时出口清掉 CALL 和 callback），
     再做显示和销毁窗口：NtUserShowWindow、NtUserDestroyWindow 和 IsWindow 一起（`after_destroy` 现在是碰巧对）、NtUserPeekMessage。
     计时精度（NtSetTimerResolution）等问过真 Windows 再做：借来的 kernel32 的 timeBeginPeriod 不调它，timeGetTime 读计数器本来就是毫秒级。
-    之后一轮主线（mcp.rs 的界面文字，Codex T-258 交了表：45 个界面键、38 个给 AI 助手的说明键，后一类要不要能被外部译文盖掉先定）。
+    第一条命令：`cat ~/Desktop/codex-沟通桥/研究成果/Codex/成品/T-260/测试草稿.md | head -80; grep -n "fn call_back\|exit_point" base/crates/host/src/thread.rs | head`。
+    3 轮底座以后一轮主线：先把 texts.rs 的 `MOVED` 改成按路径列（盖到 `diagnose/mcp_report.rs` 这种子文件夹），再搬 open.rs（113 行）。
     GDI 对象（Codex T-247 的题稿在桥上 `研究成果/Codex/成品/T-247/`）。顾问提醒（ADR 0214 第 1 条，按游戏那一片划范围）：
     题分两半，先问游戏窗口要的那一半（GetStockObject 的画刷、系统颜色画刷 COLOR_WINDOW+1、GetDC/ReleaseDC、BeginPaint/EndPaint、擦背景的 FillRect）；
     字体、文字、位图、DIB 是记事本要的，等 D3D11 小程序在底座上画出三角形以后再做。之后主线轮搬 archive.rs、steam.rs 的界面文字（Codex T-252 的表）。
