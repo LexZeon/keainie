@@ -345,6 +345,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             "NtOpenProcessToken" => Self::open_process_token,
             "NtOpenProcessTokenEx" => Self::open_process_token_ex,
             "NtSetEvent" => Self::set_event,
+            "NtCreateSemaphore" => Self::create_semaphore,
+            "NtReleaseSemaphore" => Self::release_semaphore,
+            "NtQuerySemaphore" => Self::query_semaphore,
             "NtResumeThread" => Self::resume_thread,
             "NtTerminateThread" => Self::terminate_thread,
             "NtDuplicateObject" => Self::duplicate_object,
@@ -589,6 +592,67 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             Ok(status)
         };
         create().unwrap_or_else(|status| status)
+    }
+
+    /// 建信号量（第四十六批）：句柄放在哪、权限、OBJECT_ATTRIBUTES（可以没有；有名字的和事件放在同一个名字空间里，
+    /// 文档「CreateSemaphoreW」：已经有了就给原来的，名字是别的类型的失败）、一开始的计数、上限（规矩在 [`base_nt::Semaphore::new`]）
+    fn create_semaphore(&self, a: &Arguments) -> Status {
+        let create = || {
+            let given = match a.get(2) {
+                0 => None,
+                at => Some(Name::read(&self.memory, at)?),
+            };
+            let flags =
+                given.as_ref().map_or_else(HandleFlags::default, |name| HandleFlags::from_attributes(name.flags));
+            let name = given.filter(|name| name.text.is_some());
+            let semaphore = base_nt::Semaphore::new(a.get(3) as u32 as i32, a.get(4) as u32 as i32)?;
+            if !self.memory.can_write(a.get(0), 8) {
+                return Err(Status::ACCESS_VIOLATION);
+            }
+            let semaphore = Object::Semaphore(Arc::new(semaphore));
+            let access = base_nt::Semaphore::specific_access(a.get(1) as u32);
+            let (handle, status) = match name {
+                None => (self.handles.insert_with(semaphore, access, flags, None), Status::SUCCESS),
+                Some(name) => self.names.insert(&self.handles, &name, semaphore, access)?,
+            };
+            self.memory.write(a.get(0), &handle.to_ne_bytes());
+            Ok(status)
+        };
+        create().unwrap_or_else(|status| status)
+    }
+
+    /// 放信号量：句柄、放几个、原来的计数放在哪（可以不给，/no_previous）。失败时原来的计数不写（/exceed_max 的 prev 是没动过的）
+    fn release_semaphore(&self, a: &Arguments) -> Status {
+        let at = a.get(2);
+        if at != 0 && !self.memory.can_write(at, 4) {
+            return Status::ACCESS_VIOLATION;
+        }
+        match wait::release_semaphore(&self.handles, a.handle(0), a.get(1) as u32) {
+            Ok(was) => {
+                if at != 0 {
+                    self.memory.write(at, &was.to_le_bytes());
+                }
+                Status::SUCCESS
+            }
+            Err(status) => status,
+        }
+    }
+
+    /// 查信号量：句柄、哪一类、放在哪、多长、写了多少放在哪（可以不给）。失败时都不写（/short 的大小是没动过的）
+    fn query_semaphore(&self, a: &Arguments) -> Status {
+        let (at, written_at) = (a.get(2), a.get(4));
+        let bytes = match wait::query_semaphore(&self.handles, a.handle(0), a.get(1) as u32, a.get(3) as u32) {
+            Ok(bytes) => bytes,
+            Err(status) => return status,
+        };
+        if !self.memory.can_write(at, 8) || (written_at != 0 && !self.memory.can_write(written_at, 4)) {
+            return Status::ACCESS_VIOLATION;
+        }
+        self.memory.write(at, &bytes);
+        if written_at != 0 {
+            self.memory.write(written_at, &8u32.to_le_bytes());
+        }
+        Status::SUCCESS
     }
 
     /// 文档「ZwDuplicateObject」的 7 个参数：源进程、源句柄、目标进程、新句柄放在哪、权限、句柄属性、选项（ADR 0171，

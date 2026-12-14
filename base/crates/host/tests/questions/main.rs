@@ -1175,7 +1175,11 @@ fn ask_with(call: &str, run: impl Fn(&CStr) -> c_int) {
             } else {
                 question.starts_with(ASKED_WITH_LISTING)
             };
-            not_here.contains(&question) || asked_with_links(question) || elsewhere || NOT_YET.contains(&question)
+            not_here.contains(&question)
+                || asked_with_links(question)
+                || elsewhere
+                || NOT_YET.contains(&question)
+                || SYNC_IN_THE_WHOLE_PROBE.iter().any(|start| question.starts_with(start))
         });
     }
     let skip = |question: &str| {
@@ -1250,6 +1254,10 @@ const MEMORY_CALLS: [&str; 8] = [
     "NtUnmapViewOfSection",
     "NtQuerySection",
 ];
+/// 第四十六批（q_sync.h）里名字算在 NtWaitForSingleObject 下的几道：要开线程、建互斥体信号量，single.c 那个什么都不导入的小 dll 问不了，
+/// 只在「整卷」里问（answers.yml 的 later 也跳过这几道），底座的答案由整卷和 tests/semaphores.rs 对照（ADR 0216）
+const SYNC_IN_THE_WHOLE_PROBE: &[&str] =
+    &["NtWaitForSingleObject/mutant_", "NtWaitForSingleObject/kernel32_abandoned", "NtWaitForSingleObject/semaphore_"];
 /// 拿探针自己这个 exe 当样本的几道，只有「整卷」答得了（.github/workflows/answers.yml 的 later 也是这几道）
 const ONLY_IN_THE_WHOLE_PROBE: &[&str] = &[
     "NtCreateSection/image",

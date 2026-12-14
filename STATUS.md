@@ -324,3 +324,4 @@
 | 2026-12-13 | CLI 的字也从语言文件里取（和 App 同一份、挑语言跟着 App），光盘这一块搬完 | [ADR 0213](docs/adr/0213-ui-text-in-replaceable-language-files.md) |
 | 2026-12-13 | 底座的电脑名、C: 盘从会被系统清掉的临时文件夹挪到 ~/.keainie/base（顾问审出的） | [ADR 0215](docs/adr/0215-first-process-environment.md) |
 | 2026-12-13 | 自动重置事件触发也上锁，全都要复原到一半时不会被看见、触发不会丢（Codex 审出的） | [ADR 0179](docs/adr/0179-wait-for-single-object.md) |
+| 2026-12-13 | 底座有了信号量：建、放、查、等都和真 Windows 答得一样（放 0 个 Wine 都答错），整卷 1510 / 1603；互斥体下一轮 | [ADR 0216](docs/adr/0216-semaphores-and-mutexes.md) |

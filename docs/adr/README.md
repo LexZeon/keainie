@@ -198,6 +198,7 @@
 | [0192](0192-divide-overflow.md) | 除法的商放不下，底座答整数溢出 C0000095：Rosetta 给的和除以零一模一样，解码那条 div/idiv（寄存器、内存、相对 rip、SIB）看除数是不是 0。整卷对上 1208 / 1325 | 已采用 |
 | [0193](0193-raised-exceptions-in-ntdll.md) | 程序自己抛的异常照真 Windows 带标志 0x80、叫「继续」处理函数：Wine 在程序这一侧就交完了，改的是借来的 ntdll.dll（`base/wine-patches/0002`，草稿）；先问了真 Windows 3 道。整卷对上 1214 / 1328 | 已采用 |
 | [0215](0215-first-process-environment.md) | 第一个进程的起始环境由底座照真 Windows 的默认环境造（第四十四批和补题），按名字排；用户名固定是 Keainie，电脑名每个环境第一次起时生成 DESKTOP-XXXXXXX，都不用 Mac 的 | 已采用 |
+| [0216](0216-semaphores-and-mutexes.md) | 信号量和互斥体（第四十六批）：一套「拿走」的规矩不分类型（按地址排锁、一起拿）；信号量的计数、上限、放、查照真 Windows；互斥体下一个定型轮 |
 | [0214](0214-own-window-layer.md) | 窗口层自己写：底座直接答 win32u 的系统调用，窗口用 AppKit 建，不对接 wineserver 的窗口协议、不借 winemac.drv（第三轮探路实测：最小窗口 49 种系统调用、去掉注册表 276 次请求；慢在 Cocoa 主线程、输入法窗、显示设备刷新，不在请求次数上） | 已采用 |
 | [0213](0213-ui-text-in-replaceable-language-files.md) | 界面文字放进可替换的语言文件（用户 2026-12-13 要的）：给用户看的字和代码分开，每种语言一个纯文本文件，中文是原文和退路、先加英文；App 用苹果的本地化，另认用户自己的语言文件夹；App 读 CLI 只走 `--json`；新字走语言文件，旧字先搬 App 再搬 CLI | 已采用 |
 | [0212](0212-explore-rounds-and-lighter-records.md) | 分探路轮和定型轮（每 4 轮：2 轮底座定型、1 轮探路、1 轮主线；探路在本机分支上做，不推不合并、不走门禁，没成写一行）；只有方向、架构、难改的决定才写新 ADR，小步骤写提交说明或原 ADR 的「后来」；没证据的风险先记 BACKLOG，误关游戏、丢数据照旧插队 | 已采用 |

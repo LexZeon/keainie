@@ -323,9 +323,15 @@
     **主线轮做过了**（ADR 0213 第五轮）：CLI 的语言层建好（`crates/keainie/src/texts.rs`，和 App 同一份文件），`disc.rs` 搬完。
     **顾问审 f36997b 的一处改了**：电脑名、C: 盘从会被系统清掉的临时文件夹挪到 `~/.keainie/base`（`KEAINIE_HOME` 跟着走，ADR 0215「后来」）。
     **Codex T-242 审出的一处改了**：自动重置事件的触发也在它的锁里改（全都要复原到一半时触发会看到 01、还会丢，ADR 0179「后来」）。
-    **下一轮是底座定型轮**：第四十六批互斥体、信号量。第一条命令：`ls ~/Desktop/codex-沟通桥/研究成果/Codex/成品/T-240/`。
-    之后的两个定型轮：第四十六批（互斥体、信号量，Codex T-240 的 49 道当题稿，走 `Event::take_together` 那条路），
-    再是原子（`NtAddAtom`、`NtFindAtom`、`NtQueryInformationAtom`、`NtDeleteAtom`，从 GlobalAddAtom 这些问真 Windows）。
+    **信号量做过了**（定型轮，[ADR 0216](adr/0216-semaphores-and-mutexes.md)）：第四十六批 50 道（`q_sync.h`，Codex T-240 的题稿），
+    真 Windows 四份一模一样。底座有了 `NtCreateSemaphore`、`NtReleaseSemaphore`、`NtQuerySemaphore`，有名字的和事件同一个名字空间；
+    一起拿的规矩不分类型（`base_nt::take_together` 收 `Taken`）。放 0 个、-1 个真 Windows 答 C000000D（Wine 不对）。
+    整卷 **1510 / 1603**、补丁版 **1516**，按调用 44 / 55，原来的题一道没变。
+    第一次交卷卡到作业超时、什么都没拿到：收尾「放到放不动为止」在真 Windows 上停不下来；现在最多放 8 次，workflow 每遍限时 4 分钟。
+    **下一个底座定型轮**：互斥体（同一批的另外 28 道，答案已经在 `windows/` 里）。拥有者、递归数、被放弃都要，加进 `Taken`；
+    放失败时原来的计数不写，被放弃又没人拥有的再放一次答 0x80。第一条命令：
+    `cd $S/b249 && keainie-base --ntdll-start … probe.exe only Sync | diff - <(grep -F -f <(cut -f1 sync-base.tsv) win-windows-2022.tsv)`。
+    再下一个定型轮是原子（`NtAddAtom`、`NtFindAtom`、`NtQueryInformationAtom`、`NtDeleteAtom`，Codex T-244 出题稿）。
     另记：Codex T-236 建议开子进程改用 `posix_spawn` 加苹果公开的 `POSIX_SPAWN_CLOEXEC_DEFAULT`，默认不带任何 fd，只放要交的，从根上不漏；
     T-238 审完了（X-057，桥上 `研究成果/Codex/成品/T-238/`），这一轮一起修 3 处：同一个文件的两个句柄交过去后在子进程里分成两个对象
     （按父表里同一个 Arc 分组，一组只交一个 fd）；显式清单最多读 65536 字节、超了悄悄截尾（读全或明确报错，先问真 Windows 过长时答什么）；

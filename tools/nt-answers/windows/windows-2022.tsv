@@ -1018,6 +1018,56 @@ NtWaitForMultipleObjects/kernel32_all	102
 NtWaitForMultipleObjects/kernel32_count_65	ffffffff error=87
 NtWaitForMultipleObjects/all_not_reserved	single=0 all=00000000 after=00 thread=1
 NtWaitForMultipleObjects/all_reverse_rounds	rounds=500 done=500 after=00 threads=1
+NtCreateMutant/free	00000000 handle=1 q=00000000/8/1/0/0
+NtCreateMutant/owned	00000000 handle=1 q=00000000/8/0/1/0
+NtCreateMutant/owner_two	00000000 handle=1 q=00000000/8/0/1/0
+NtQueryMutant/basic	q=00000000/8/1/0/0
+NtQueryMutant/short	q=C0000004/5a5a5a5a/1515870810/90/90
+NtQueryMutant/long	q=C0000004/5a5a5a5a/1515870810/90/90
+NtQueryMutant/other_class	q=C0000003/5a5a5a5a/1515870810/90/90
+NtQueryMutant/sync_only	q=C0000022/5a5a5a5a/1515870810/90/90
+NtReleaseMutant/free	q=00000000/8/1/0/0 r=C0000046 prev=1515870810 q=00000000/8/1/0/0
+NtReleaseMutant/twice	q=00000000/8/0/1/0 r=00000000 prev=0 q=00000000/8/1/0/0 r=C0000046 prev=1515870810 q=00000000/8/1/0/0
+NtReleaseMutant/no_previous	q=00000000/8/0/1/0 r=00000000 prev=1515870810 q=00000000/8/1/0/0
+NtWaitForSingleObject/mutant_recursive	q=00000000/8/1/0/0 w=00000000 q=00000000/8/0/1/0 w=00000000 q=00000000/8/-1/1/0 r=00000000 prev=-1 q=00000000/8/0/1/0 r=00000000 prev=0 q=00000000/8/1/0/0
+NtWaitForSingleObject/mutant_owned_recursive	q=00000000/8/0/1/0 w=00000000 q=00000000/8/-1/1/0 w=00000000 q=00000000/8/-2/1/0 r=00000000 prev=-2 q=00000000/8/-1/1/0 r=00000000 prev=-1 q=00000000/8/0/1/0 r=00000000 prev=0 q=00000000/8/1/0/0
+NtReleaseMutant/other_thread	C0000046 prev=1515870810 q=00000000/8/0/1/0
+NtWaitForSingleObject/mutant_held_elsewhere	thread=00000000 w=00000102 q=00000000/8/0/0/0 after=00000000 q=00000000/8/0/1/0
+NtWaitForSingleObject/mutant_abandoned	thread=00000000 q=00000000/8/1/0/1 w=00000080 q=00000000/8/0/1/0
+NtWaitForSingleObject/mutant_abandoned_twice	thread=00000000 q=00000000/8/1/0/1 w=00000080 q=00000000/8/0/1/0 r=00000000 prev=0 q=00000000/8/1/0/0 w=00000000 q=00000000/8/1/0/0
+NtWaitForSingleObject/kernel32_abandoned	thread=00000000 q=00000000/8/1/0/1 w=00000080 q=00000000/8/0/1/0
+NtWaitForMultipleObjects/any_abandoned_second	00000081 q=00000000/8/0/1/0 r=00000000
+NtWaitForMultipleObjects/all_abandoned_second	00000080 q=00000000/8/0/1/0 r=00000000
+NtWaitForMultipleObjects/all_partial_abandoned	00000102 q=00000000/8/1/0/1 r=00000080
+NtCreateSemaphore/empty	00000000 handle=1 q=00000000/8/0/2
+NtCreateSemaphore/full	00000000 handle=1 q=00000000/8/2/2
+NtCreateSemaphore/negative_initial	C000000D handle=0
+NtCreateSemaphore/above_max	C000000D handle=0
+NtCreateSemaphore/zero_max	C000000D handle=0
+NtCreateSemaphore/negative_max	C000000D handle=0
+NtCreateSemaphore/max_long	00000000 handle=1 q=00000000/8/0/2147483647
+NtQuerySemaphore/basic	q=00000000/8/2/3
+NtQuerySemaphore/short	q=C0000004/5a5a5a5a/1515870810/1515870810
+NtQuerySemaphore/long	q=C0000004/5a5a5a5a/1515870810/1515870810
+NtQuerySemaphore/other_class	q=C0000003/5a5a5a5a/1515870810/1515870810
+NtQuerySemaphore/sync_only	q=C0000022/5a5a5a5a/1515870810/1515870810
+NtReleaseSemaphore/to_max	00000000 prev=1 q=00000000/8/3/3
+NtReleaseSemaphore/exceed_max	C0000047 prev=1515870810 q=00000000/8/2/3
+NtReleaseSemaphore/already_full	C0000047 prev=1515870810 q=00000000/8/3/3
+NtReleaseSemaphore/zero	C000000D prev=1515870810 q=00000000/8/1/3
+NtReleaseSemaphore/minus_one_bits	C000000D prev=1515870810 q=00000000/8/1/3
+NtReleaseSemaphore/over_long	C0000047 prev=1515870810 q=00000000/8/2147483646/2147483647
+NtReleaseSemaphore/no_previous	00000000 prev=1515870810 q=00000000/8/1/2
+NtReleaseSemaphore/sync_only	C0000022 prev=1515870810 q=00000000/8/0/2
+NtReleaseSemaphore/other_thread	00000000 prev=0 q=00000000/8/1/2
+NtWaitForSingleObject/semaphore_twice_then_empty	q=00000000/8/2/3 w=00000000 q=00000000/8/1/3 w=00000000 q=00000000/8/0/3 w=00000102 q=00000000/8/0/3
+NtWaitForMultipleObjects/any_mutant_sem	00000000 mutant=00000000/8/0/1/0 semaphore=00000000/8/1/3
+NtWaitForMultipleObjects/any_sem_mutant	00000000 mutant=00000000/8/1/0/0 semaphore=00000000/8/0/3
+NtWaitForMultipleObjects/any_empty_then_mutant	00000001 mutant=00000000/8/0/1/0 semaphore=00000000/8/0/3
+NtWaitForMultipleObjects/all_mutant_sem	00000000 mutant=00000000/8/0/1/0 semaphore=00000000/8/1/3
+NtWaitForMultipleObjects/all_sem_owned	00000000 mutant=00000000/8/-1/1/0 semaphore=00000000/8/0/3
+NtWaitForMultipleObjects/all_mutant_empty	00000102 mutant=00000000/8/1/0/0 semaphore=00000000/8/0/3
+NtWaitForMultipleObjects/all_owned_empty	00000102 mutant=00000000/8/0/1/0 semaphore=00000000/8/0/3
 NtDelayExecution/zero	either
 NtDelayExecution/zero_alertable	either
 NtDelayExecution/zero_odd_alertable	either

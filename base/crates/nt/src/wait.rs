@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 use crate::handles::{Handle, Handles, Opened, CURRENT_PROCESS, CURRENT_THREAD};
 use crate::process::Process;
 use crate::thread::Thread;
-use crate::{Event, Host, Memory, Object, Status};
+use crate::{Host, Memory, Object, Semaphore, Status, Taken, SEMAPHORE_MODIFY_STATE, SEMAPHORE_QUERY_STATE};
 
 /// 文档「Synchronization Object Security and Access Rights」：等要这个权限
 pub const SYNCHRONIZE: u32 = 0x10_0000;
@@ -82,6 +82,9 @@ fn ready<H: Host>(object: &Object<H>, take: bool) -> Result<bool, Status> {
     match object {
         Object::Event(event) if take => Ok(event.take()),
         Object::Event(event) => Ok(event.is_set()),
+        // 信号量计数大于 0 就算触发，等到一次减 1（文档「Semaphore Objects」，/semaphore_twice_then_empty）
+        Object::Semaphore(semaphore) if take => Ok(semaphore.take()),
+        Object::Semaphore(semaphore) => Ok(semaphore.count() > 0),
         // 同步、异步打开的，读过没读过，管道的两端，都是马上等到（/file_*、/pipe_*）
         Object::File(_) => Ok(true),
         Object::Process(process) if process.is_this_process() => Ok(false),
@@ -175,16 +178,17 @@ impl<H: Host> Many<H> {
         if !self.all {
             return self.objects.iter().position(|object| ready(object, true) == Ok(true)).map(|i| i as u32);
         }
-        let events: Vec<&Event> = self
+        let taking: Vec<Taken> = self
             .objects
             .iter()
             .filter_map(|object| match object {
-                Object::Event(event) => Some(&**event),
+                Object::Event(event) => Some(Taken::Event(event)),
+                Object::Semaphore(semaphore) => Some(Taken::Semaphore(semaphore)),
                 _ => None,
             })
             .collect();
         let all_ready = || self.objects.iter().all(|object| ready(object, false) == Ok(true));
-        Event::take_together(&events, all_ready).then_some(0)
+        crate::take_together(&taking, all_ready).then_some(0)
     }
 }
 
@@ -200,6 +204,45 @@ pub fn set_event<H: Host>(handles: &Handles<Object<H>>, handle: Handle) -> Resul
                 Err(Status::ACCESS_DENIED)
             }
             Opened { object: Object::Event(event), .. } => Ok(event.set()),
+            _ => Err(Status::OBJECT_TYPE_MISMATCH),
+        },
+    }
+}
+
+/// `NtReleaseSemaphore`：放几个，返回原来的计数（第四十六批，规矩在 [`Semaphore::release`]）。
+/// 要 SEMAPHORE_MODIFY_STATE（/sync_only）；不是信号量的 C0000024。别的线程放也行，信号量没有拥有者（/other_thread）。
+/// 权限不够又放 0 个先答哪个没问过，这里先看句柄
+pub fn release_semaphore<H: Host>(handles: &Handles<Object<H>>, handle: Handle, n: u32) -> Result<i32, Status> {
+    semaphore(handles, handle, SEMAPHORE_MODIFY_STATE)?.release(n)
+}
+
+/// `NtQuerySemaphore` 的第 0 类（SemaphoreBasicInformation）：现在的计数、上限，各 4 个字节。
+/// 要 SEMAPHORE_QUERY_STATE（/sync_only）；别的类 C0000003（/other_class）；长度不是正好 8 是 C0000004，多了也不行（/short、/long）
+pub fn query_semaphore<H: Host>(
+    handles: &Handles<Object<H>>,
+    handle: Handle,
+    class: u32,
+    length: u32,
+) -> Result<[u8; 8], Status> {
+    let semaphore = semaphore(handles, handle, SEMAPHORE_QUERY_STATE)?;
+    if class != 0 {
+        return Err(Status::INVALID_INFO_CLASS);
+    }
+    if length != 8 {
+        return Err(Status::INFO_LENGTH_MISMATCH);
+    }
+    let mut out = [0u8; 8];
+    out[..4].copy_from_slice(&semaphore.count().to_le_bytes());
+    out[4..].copy_from_slice(&semaphore.max().to_le_bytes());
+    Ok(out)
+}
+
+fn semaphore<H: Host>(handles: &Handles<Object<H>>, handle: Handle, need: u32) -> Result<Arc<Semaphore>, Status> {
+    match handle {
+        CURRENT_PROCESS | CURRENT_THREAD => Err(Status::OBJECT_TYPE_MISMATCH),
+        handle => match handles.get(handle)? {
+            Opened { object: Object::Semaphore(_), access } if access & need == 0 => Err(Status::ACCESS_DENIED),
+            Opened { object: Object::Semaphore(semaphore), .. } => Ok(semaphore),
             _ => Err(Status::OBJECT_TYPE_MISMATCH),
         },
     }

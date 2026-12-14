@@ -63,8 +63,9 @@ jobs:
           for bits in "" 32; do
               # 中途崩了也先把答出来的打出来，才看得到停在哪道题。退出码用 PowerShell 拿：Git Bash 只拿得到低 8 位，
               # 看不出是崩了（C0000005 这类）还是少了 dll（C0000135），这里拿完整的 32 位、按十六进制打出来
+              # 每遍最多 4 分钟：一道题一直等下去时杀掉它、退出码记成 TIMEOUT，前面答出来的照样打出来（先碰一下 Handle，不然不带 -Wait 时退出码拿不到；第四十六批第一次交卷卡到整个作业超时，什么都没拿到）
               run() {
-                  powershell -NoProfile -Command "\$p = Start-Process -FilePath '.\\answers$bits.exe' -NoNewWindow -PassThru -Wait -RedirectStandardOutput '$1.raw'; '{0:X8}' -f \$p.ExitCode" | tr -d '\r'
+                  powershell -NoProfile -Command "\$p = Start-Process -FilePath '.\\answers$bits.exe' -NoNewWindow -PassThru -RedirectStandardOutput '$1.raw'; \$null = \$p.Handle; if (\$p.WaitForExit(240000)) { '{0:X8}' -f \$p.ExitCode } else { Stop-Process -Id \$p.Id -Force; 'TIMEOUT' }" | tr -d '\r'
                   tr -d '\r' < "$1.raw" > "$1.tsv"
               }
               code=$(run "first$bits"); again=$(run "second$bits")
@@ -72,6 +73,7 @@ jobs:
               cat "first$bits.tsv"
               echo "==== 答案结束 ===="
               # 失败分两类（顾问建议）：这一步的都是出题这一侧坏了，每次都要看；只缺新题的答案在最后一步，是警告
+              case "$code$again" in *TIMEOUT*) echo "::error::【卡住了】answers$bits.exe 跑了 4 分钟没完（${code}、${again}），停在上面最后一道题的下一道"; exit 1;; esac
               [ "$code$again" = 0000000000000000 ] || { echo "::error::【崩了】answers$bits.exe 退出码 0x${code}、0x${again}"; exit 1; }
               diff "first$bits.tsv" "second$bits.tsv" || { echo "::error::【两遍不一样】answers$bits.exe"; exit 1; }
               grep -q '^END' "first$bits.tsv" || { echo "::error::【没答完】answers$bits.exe"; exit 1; }
@@ -81,8 +83,9 @@ jobs:
           tools/nt-answers/answers.sh build-single single.dll
           ./answers.exe single single.dll | tr -d '\r' > single.tsv
           test -s single.tsv
-          # 拿探针自己这个 exe 当样本的几道，要在主线程上问的启动时的内存（start_），要接异常的保护页（guard_touch_），只有「整卷」有
-          later='^((NtCreateSection/image|NtMapViewOfSection/(running_image|image_(first|second)_view(_header|_pointer)?|image_tail_after_virtual_size))[[:space:]]|NtQueryVirtualMemory/start_|NtProtectVirtualMemory/guard_touch_)'
+          # 拿探针自己这个 exe 当样本的几道，要在主线程上问的启动时的内存（start_），要接异常的保护页（guard_touch_），
+          # 要开线程、建互斥体信号量的（第四十六批 q_sync.h：mutant_、kernel32_abandoned、semaphore_），只有「整卷」有
+          later='^((NtCreateSection/image|NtMapViewOfSection/(running_image|image_(first|second)_view(_header|_pointer)?|image_tail_after_virtual_size))[[:space:]]|NtQueryVirtualMemory/start_|NtProtectVirtualMemory/guard_touch_|NtWaitForSingleObject/(mutant_|kernel32_abandoned|semaphore_))'
           diff <(sort single.tsv) <(grep -F -f <(cut -d/ -f1 single.tsv | sort -u | sed 's|$|/|') first.tsv | grep -vE "$later" | sort)
           echo "单题 $(wc -l < single.tsv) 道，和整卷一样"
       - name: 启动时拿到的东西（start.h，不算分）

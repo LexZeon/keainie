@@ -77,6 +77,8 @@ impl Status {
     pub const ALREADY_COMMITTED: Status = Status(0xC000_0021);
     pub const ACCESS_DENIED: Status = Status(0xC000_0022);
     pub const OBJECT_TYPE_MISMATCH: Status = Status(0xC000_0024);
+    /// 信号量放了以后会超过上限（文档「ReleaseSemaphore」，NtReleaseSemaphore/exceed_max）
+    pub const SEMAPHORE_LIMIT_EXCEEDED: Status = Status(0xC000_0047);
     pub const OBJECT_NAME_INVALID: Status = Status(0xC000_0033);
     pub const OBJECT_NAME_NOT_FOUND: Status = Status(0xC000_0034);
     pub const OBJECT_NAME_COLLISION: Status = Status(0xC000_0035);
@@ -222,23 +224,137 @@ impl Event {
         }
     }
 
-    /// 几个一起拿（同时等几个、全都要，ADR 0179「后来」）：自动重置的按地址排好，一把一把锁上，`ready` 说全都能拿了才一起复原，
-    /// 不然一个也不碰。别的线程这时拿其中哪个都要等这里锁完，看不到拿了一半的样子；同时全都要的锁的次序一样，不会互相等、互相让。
-    /// 锁着的时候 `ready` 还能看这几个触发没有（[`Event::is_set`] 不锁）。
+    /// 几个事件一起拿：见 [`take_together`]
     pub fn take_together(events: &[&Event], ready: impl FnOnce() -> bool) -> bool {
-        let mut auto: Vec<&Event> = events.iter().copied().filter(|e| e.auto_reset).collect();
-        auto.sort_by_key(|e| std::ptr::from_ref::<Event>(e) as usize);
-        auto.dedup_by(|a, b| std::ptr::eq(*a, *b));
-        let _gates: Vec<_> = auto.iter().map(|e| e.gate()).collect();
-        if !ready() {
-            return false;
-        }
-        for event in &auto {
-            event.set.store(false, Ordering::Release);
-        }
-        true
+        take_together(&events.iter().map(|e| Taken::Event(e)).collect::<Vec<_>>(), ready)
     }
 
+    fn gate(&self) -> std::sync::MutexGuard<'_, ()> {
+        self.gate.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+}
+
+/// 等到了要拿走一点的东西：自动重置事件（复原）、信号量（计数减一）。手动重置事件等到了也不变，不用拿
+#[derive(Clone, Copy)]
+pub enum Taken<'a> {
+    Event(&'a Event),
+    Semaphore(&'a Semaphore),
+}
+
+impl Taken<'_> {
+    fn address(&self) -> usize {
+        match self {
+            Taken::Event(event) => std::ptr::from_ref::<Event>(event) as usize,
+            Taken::Semaphore(semaphore) => std::ptr::from_ref::<Semaphore>(semaphore) as usize,
+        }
+    }
+    fn consumes(&self) -> bool {
+        match self {
+            Taken::Event(event) => event.auto_reset,
+            Taken::Semaphore(_) => true,
+        }
+    }
+    fn gate(&self) -> std::sync::MutexGuard<'_, ()> {
+        match self {
+            Taken::Event(event) => event.gate(),
+            Taken::Semaphore(semaphore) => semaphore.gate(),
+        }
+    }
+    /// 拿走一点。锁着、`ready` 说过能拿了才调
+    fn consume(&self) {
+        match self {
+            Taken::Event(event) => event.set.store(false, Ordering::Release),
+            Taken::Semaphore(semaphore) => {
+                semaphore.count.fetch_sub(1, Ordering::AcqRel);
+            }
+        }
+    }
+}
+
+/// 几个一起拿（同时等几个、全都要，ADR 0179「后来」）：要拿的按地址排好（不分类型），一把一把锁上，`ready` 说全都能拿了才一起拿，
+/// 不然一个也不碰（文档「WaitForMultipleObjects」：全都触发以前不改任何一个的状态）。别的线程这时拿、触发、放其中哪个都要等这里锁完，
+/// 看不到拿了一半的样子；同时全都要的锁的次序一样，不会互相等、互相让。
+/// 锁着的时候 `ready` 还能看这几个能不能拿（[`Event::is_set`]、[`Semaphore::count`] 不锁）；它不能再去锁这几个。
+pub fn take_together(items: &[Taken], ready: impl FnOnce() -> bool) -> bool {
+    let mut taking: Vec<Taken> = items.iter().copied().filter(Taken::consumes).collect();
+    taking.sort_by_key(Taken::address);
+    taking.dedup_by_key(|t| t.address());
+    let _gates: Vec<_> = taking.iter().map(Taken::gate).collect();
+    if !ready() {
+        return false;
+    }
+    for item in &taking {
+        item.consume();
+    }
+    true
+}
+
+/// 信号量（文档「Semaphore Objects」，第四十六批）：计数大于 0 就算触发，等到一次减 1，放的时候加，不能超过上限。
+/// 改计数都在 `gate` 里（等到了拿、放、全都要的一起拿），看计数不锁。
+pub struct Semaphore {
+    count: std::sync::atomic::AtomicI32,
+    max: i32,
+    gate: std::sync::Mutex<()>,
+}
+
+/// 文档「Synchronization Object Security and Access Rights」：SEMAPHORE_ALL_ACCESS、查（SEMAPHORE_QUERY_STATE）、放（SEMAPHORE_MODIFY_STATE）
+pub const SEMAPHORE_ALL_ACCESS: u32 = 0x1F_0003;
+pub const SEMAPHORE_QUERY_STATE: u32 = 1;
+pub const SEMAPHORE_MODIFY_STATE: u32 = 2;
+
+impl Semaphore {
+    /// 一开始的计数、上限：上限要大于 0，计数在 0 和上限之间，不然 C000000D（/negative_initial、/above_max、/zero_max、/negative_max）
+    pub fn new(initial: i32, max: i32) -> Result<Semaphore, Status> {
+        if max <= 0 || initial < 0 || initial > max {
+            return Err(Status::INVALID_PARAMETER);
+        }
+        Ok(Semaphore { count: initial.into(), max, gate: std::sync::Mutex::new(()) })
+    }
+    pub fn count(&self) -> i32 {
+        self.count.load(Ordering::Acquire)
+    }
+    pub fn max(&self) -> i32 {
+        self.max
+    }
+    /// GENERIC_ALL 是全部（和事件一样）；别的通用权限没问过，照原样
+    pub fn specific_access(access: u32) -> u32 {
+        const GENERIC_ALL: u32 = 0x1000_0000;
+        if access & GENERIC_ALL != 0 {
+            access & !GENERIC_ALL | SEMAPHORE_ALL_ACCESS
+        } else {
+            access
+        }
+    }
+    /// 放 n 个，返回原来的计数。n 按有符号的 4 字节看，要大于 0：0 和 0xFFFFFFFF（-1）都是 C000000D（/zero、/minus_one_bits，
+    /// 文档「ReleaseSemaphore」：lReleaseCount 要大于 0；Wine 放 0 个答成功，真 Windows 不是）。
+    /// 放了会超过上限是 C0000047，什么都不改（/exceed_max、/already_full、/over_long）。放了以后叫醒等着的
+    pub fn release(&self, n: u32) -> Result<i32, Status> {
+        let n = n as i32;
+        if n <= 0 {
+            return Err(Status::INVALID_PARAMETER);
+        }
+        let was = {
+            let _gate = self.gate();
+            let was = self.count();
+            let now = i64::from(was) + i64::from(n);
+            if now > i64::from(self.max) {
+                return Err(Status::SEMAPHORE_LIMIT_EXCEEDED);
+            }
+            self.count.store(now as i32, Ordering::Release);
+            was
+        };
+        crate::wait::changed();
+        Ok(was)
+    }
+    /// 等它：计数大于 0 就等到，减 1
+    pub fn take(&self) -> bool {
+        let _gate = self.gate();
+        let count = self.count();
+        if count > 0 {
+            self.count.store(count - 1, Ordering::Release);
+        }
+        count > 0
+    }
     fn gate(&self) -> std::sync::MutexGuard<'_, ()> {
         self.gate.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
     }
@@ -254,6 +370,7 @@ pub trait Host {
 /// 句柄能指的东西。
 pub enum Object<H: Host> {
     Event(Arc<Event>),
+    Semaphore(Arc<Semaphore>),
     File(Arc<file::File<H::File>>),
     Process(Arc<H::Process>),
     Section(Arc<section::Section<<H::Pages as space::Pages>::Source>>),
@@ -268,6 +385,7 @@ impl<H: Host> Clone for Object<H> {
     fn clone(&self) -> Self {
         match self {
             Object::Event(e) => Object::Event(e.clone()),
+            Object::Semaphore(s) => Object::Semaphore(s.clone()),
             Object::File(f) => Object::File(f.clone()),
             Object::Process(p) => Object::Process(p.clone()),
             Object::Section(s) => Object::Section(s.clone()),
@@ -287,6 +405,7 @@ impl<H: Host> Object<H> {
         use crate::process::Process;
         match (self, other) {
             (Object::Event(a), Object::Event(b)) => Arc::ptr_eq(a, b),
+            (Object::Semaphore(a), Object::Semaphore(b)) => Arc::ptr_eq(a, b),
             (Object::File(a), Object::File(b)) => Arc::ptr_eq(a, b),
             (Object::Process(a), Object::Process(b)) => Arc::ptr_eq(a, b) || a.is_this_process() && b.is_this_process(),
             (Object::Section(a), Object::Section(b)) => Arc::ptr_eq(a, b),

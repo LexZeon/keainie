@@ -9,7 +9,7 @@ use crate::handles::{Handle, HandleFlags, Handles, NameHold, Opened};
 use crate::link::Link;
 use crate::section::Section;
 use crate::space::Pages;
-use crate::{Event, Host, Memory, Object, Status};
+use crate::{Event, Host, Memory, Object, Semaphore, Status};
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 
@@ -84,6 +84,7 @@ pub enum Kind {
     Directory,
     Section,
     Event,
+    Semaphore,
     Link,
     Other,
 }
@@ -94,6 +95,7 @@ impl Kind {
             Object::Directory(_) => Kind::Directory,
             Object::Section(_) => Kind::Section,
             Object::Event(_) => Kind::Event,
+            Object::Semaphore(_) => Kind::Semaphore,
             Object::Link(_) => Kind::Link,
             Object::File(_) | Object::Process(_) | Object::Thread(_) | Object::Token(_) | Object::Key(_) => Kind::Other,
         }
@@ -128,6 +130,7 @@ enum Held<H: Host> {
 
 enum Temporary<H: Host> {
     Event(Weak<Event>),
+    Semaphore(Weak<Semaphore>),
     Section(Weak<Section<<H::Pages as Pages>::Source>>),
 }
 
@@ -144,6 +147,7 @@ impl<H: Host> Held<H> {
     fn temporary(object: &Object<H>, hold: &Arc<NameHold>) -> Option<Held<H>> {
         let object = match object {
             Object::Event(event) => Temporary::Event(Arc::downgrade(event)),
+            Object::Semaphore(semaphore) => Temporary::Semaphore(Arc::downgrade(semaphore)),
             Object::Section(section) => Temporary::Section(Arc::downgrade(section)),
             _ => return None,
         };
@@ -156,6 +160,7 @@ impl<H: Host> Held<H> {
                 let hold = hold.upgrade()?;
                 let object = match object {
                     Temporary::Event(event) => Object::Event(event.upgrade()?),
+                    Temporary::Semaphore(semaphore) => Object::Semaphore(semaphore.upgrade()?),
                     Temporary::Section(section) => Object::Section(section.upgrade()?),
                 };
                 Some(Found { object, allowed: u32::MAX, hold: Some(hold) })
