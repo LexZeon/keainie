@@ -284,6 +284,8 @@ struct Entry<H: Host, P> {
     name: String,
     handler: Option<Handler<H, P>>,
     told: AtomicBool,
+    /// 还没做时答 0 的窗口调用（[`crate::wine::fails_with_zero`]，借来的 win32u.dll 核过才算）
+    fails_with_zero: bool,
 }
 
 impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
@@ -444,6 +446,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     ///
     /// 还没写的（整个调用，或者其中一种用法）返回 STATUS_NOT_IMPLEMENTED，每种在终端里说一次，免得程序出了怪事却不知道为什么。
     /// 表里没有的编号也答它，每个编号说一次（ADR 0214「后来」：以前悄悄答，程序拿它当窗口句柄用，崩了也看不出是哪个）。
+    /// 答的不是状态码的窗口调用（类的原子、窗口句柄、BOOL……）答 0，失败的值；借来的 win32u.dll 核过才这样分（ADR 0226：
+    /// 以前答 C0000002，RegisterClassExW、CreateWindowExW 把它当成了原子和窗口句柄）。
     pub fn by_number(self: Arc<Self>, numbers: BTreeMap<u32, String>) -> impl Fn(u32, Arguments) -> u32 + Send + Sync
     where
         H: 'static,
@@ -455,11 +459,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         table.resize_with(highest, || None);
         for (number, name) in numbers {
             let handler = Self::named(&name);
-            table[number as usize] = Some(Entry { name, handler, told: AtomicBool::new(false) });
+            let fails_with_zero = crate::wine::fails_with_zero(&name);
+            table[number as usize] = Some(Entry { name, handler, told: AtomicBool::new(false), fails_with_zero });
         }
         let unknown = std::sync::Mutex::new(std::collections::BTreeSet::new());
         move |number, arguments| {
-            let Some(Some(Entry { name, handler, told })) = table.get(number as usize) else {
+            let Some(Some(Entry { name, handler, told, fails_with_zero })) = table.get(number as usize) else {
                 if unknown.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(number) {
                     eprintln!("底座不认识这个系统调用编号：{number:#x}");
                 }
@@ -469,6 +474,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             if status == Status::NOT_IMPLEMENTED && !told.swap(true, Ordering::Relaxed) {
                 let what = if handler.is_some() { "这个系统调用的这种用法" } else { "这个系统调用" };
                 eprintln!("底座还没做{what}：{name}（{number:#x}）");
+            }
+            if status == Status::NOT_IMPLEMENTED && *fails_with_zero && self.wine_checked.load(Ordering::Relaxed) {
+                return 0;
             }
             status.0
         }

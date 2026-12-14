@@ -190,11 +190,11 @@ fn unknown_handles_and_short_buffers() {
     assert_eq!(buffer[..8], [0, 0, 0, 0, 0xFF, 0xFF, 0x5A, 0x5A]);
 }
 
-/// 借来的 win32u.dll 没核过：表不放，系统颜色画刷「还没做」；核过了但表还没放，也「还没做」
+/// 借来的 win32u.dll 没核过：表不放，系统颜色画刷「还没做」；核过了但表还没放，没有画刷（答 0，ADR 0226）
 #[test]
 fn nothing_without_the_checked_win32u() {
     let calls = calls();
     assert!(calls.place_gdi().is_err());
     assert_eq!(sys_color_brush(&calls, 5), NOT_IMPLEMENTED);
-    assert_eq!(sys_color_brush(&checked(), 5), NOT_IMPLEMENTED);
+    assert_eq!(sys_color_brush(&checked(), 5), 0);
 }

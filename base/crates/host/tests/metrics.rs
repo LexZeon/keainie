@@ -105,7 +105,7 @@ fn unknown_indexes_answer_zero() {
     }
 }
 
-/// 借来的 win32u.dll 没核过（或者不是那一版）：Wine 私有的子号一律「还没做」；核过了，没做的子号也是「还没做」
+/// 借来的 win32u.dll 没核过（或者不是那一版）：Wine 私有的子号一律「还没做」；核过了，没做的子号答 0
 #[test]
 fn wine_private_codes_need_the_checked_win32u() {
     let calls = calls();
@@ -113,9 +113,10 @@ fn wine_private_codes_need_the_checked_win32u() {
     assert_eq!(one_param(&calls, 4, ONE_PARAM_GET_SYSTEM_METRICS), NOT_IMPLEMENTED);
     calls.set_wine_checked(true);
     assert_eq!(one_param(&calls, 4, ONE_PARAM_GET_SYSTEM_METRICS), 23);
+    // 没放 GDI 对象表时没有系统颜色画刷；认不得的子号也答 0（没做的窗口调用答失败的值，ADR 0226）
     let sys_color_brush = ONE_PARAM.iter().position(|&n| n == "GetSysColorBrush").unwrap() as u32;
-    assert_eq!(one_param(&calls, 5, sys_color_brush), NOT_IMPLEMENTED);
-    assert_eq!(one_param(&calls, 0, ONE_PARAM.len() as u32), NOT_IMPLEMENTED);
+    assert_eq!(one_param(&calls, 5, sys_color_brush), 0);
+    assert_eq!(one_param(&calls, 0, ONE_PARAM.len() as u32), 0);
 }
 
 /// 真 Windows 答的 Window/color_N 的颜色（第一个字段，十六进制）

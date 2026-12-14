@@ -368,8 +368,12 @@
     （register、created 两道是假的对上，实际 156），接着拿假句柄用就崩；窗口过程要底座在系统调用里反过来调用程序（用户态回调），底座还没有。
     先后：没做的窗口调用答失败的值 → 用户态回调 → 窗口类（先问真 Windows）→ 看不见的窗口 → 显示和消息 → 屏幕的 DC 和画。
     **主线轮做完了**（ADR 0213 第九轮）：launcher.rs、diagnose.rs 搬进语言文件（62 个键），检查也扫跨行的原样字串了。下一个主线轮搬 doctor.rs（63 行）。
-    **下一轮是定型轮 ③**：没做的窗口调用答失败的值（Wine 原型答 NTSTATUS 的 56 个照旧答 C0000002，名单进 `wine.rs`）。第一条命令：
-    `grep -hE "^W32KAPI NTSTATUS +WINAPI +Nt(User|Gdi)" ~/.keainie/build/wine-cx/src/wine/include/ntuser.h ~/.keainie/build/wine-cx/src/wine/include/ntgdi.h | wc -l`（应是 56）。
+    **定型轮 ③ 做完了**（[ADR 0226](adr/0226-missing-window-calls-answer-failure.md)）：没做的窗口调用答 0（答状态码的 56 个照旧，名单进 `wine.rs`），
+    window.exe 不崩了，在注册类失败处正常退出；窗口题 158 → 156（去掉 2 道假的），整卷 1614 / 1679 不变。
+    **下一轮是探路轮**：窗口类的题（Codex T-256 的题稿交了就用它，没交就照文档自己写），问真 Windows：类的原子范围、重名再注册、GetClassInfoExW、UnregisterClassW。第一条命令：
+    `ls ~/Desktop/codex-沟通桥/研究成果/Codex/成品/T-256/ 2>/dev/null; grep -n "RegisterClassExW" tools/nt-answers/window.c`。
+    **再下一轮是定型轮 ④**：用户态回调（KiUserCallbackDispatcher 的摆法进对接表，NtCallbackReturn 跳回发起的地方，先用单测跑一小段 Windows 代码），
+    顺手做 NtUserGetProcessDpiAwarenessContext。Codex T-257 的线索表交了先看。
     GDI 对象（Codex T-247 的题稿在桥上 `研究成果/Codex/成品/T-247/`）。顾问提醒（ADR 0214 第 1 条，按游戏那一片划范围）：
     题分两半，先问游戏窗口要的那一半（GetStockObject 的画刷、系统颜色画刷 COLOR_WINDOW+1、GetDC/ReleaseDC、BeginPaint/EndPaint、擦背景的 FillRect）；
     字体、文字、位图、DIB 是记事本要的，等 D3D11 小程序在底座上画出三角形以后再做。之后主线轮搬 archive.rs、steam.rs 的界面文字（Codex T-252 的表）。

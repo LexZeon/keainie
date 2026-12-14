@@ -50,3 +50,6 @@ ADR 0224 以后，底座上的 window.exe 不在 GetStockObject 崩了，往下�
 
 ## 后果
 - 这一轮没改底座代码，整卷 1614 / 1679 不变。
+
+## 后来
+- 2026-12-14 「决定」1 做了，见 [ADR 0226](0226-missing-window-calls-answer-failure.md)：没做的窗口调用答 0，window.exe 在注册类失败处正常退出，窗口题 158 → 156（去掉 2 道假的）。

@@ -58,6 +58,73 @@ pub const ONE_PARAM_GET_SYS_COLOR_BRUSH: u32 = 7;
 /// `NtUserCallOneParam` 的 GetSystemMetrics（参数是 SM_ 的号，答的是值本身）
 pub const ONE_PARAM_GET_SYSTEM_METRICS: u32 = 9;
 
+/// 答 NTSTATUS 的窗口调用（Wine 11.0 的 `include/ntuser.h`、`include/ntgdi.h` 里原型答 NTSTATUS 的，按名字排好）。
+/// 别的 NtUser、NtGdi 调用答的是原子、句柄、BOOL、个数：底座还没做的，这些答 0（公开文档里对应的函数失败都答 0 / NULL / FALSE），
+/// 这里的照旧答 STATUS_NOT_IMPLEMENTED（ADR 0226）
+pub const STATUS_CALLS: [&str; 56] = [
+    "NtGdiDdDDIAcquireKeyedMutex",
+    "NtGdiDdDDIAcquireKeyedMutex2",
+    "NtGdiDdDDICheckOcclusion",
+    "NtGdiDdDDICheckVidPnExclusiveOwnership",
+    "NtGdiDdDDICloseAdapter",
+    "NtGdiDdDDICreateAllocation",
+    "NtGdiDdDDICreateAllocation2",
+    "NtGdiDdDDICreateDCFromMemory",
+    "NtGdiDdDDICreateDevice",
+    "NtGdiDdDDICreateKeyedMutex",
+    "NtGdiDdDDICreateKeyedMutex2",
+    "NtGdiDdDDICreateSynchronizationObject",
+    "NtGdiDdDDICreateSynchronizationObject2",
+    "NtGdiDdDDIDestroyAllocation",
+    "NtGdiDdDDIDestroyAllocation2",
+    "NtGdiDdDDIDestroyDCFromMemory",
+    "NtGdiDdDDIDestroyDevice",
+    "NtGdiDdDDIDestroyKeyedMutex",
+    "NtGdiDdDDIDestroySynchronizationObject",
+    "NtGdiDdDDIEnumAdapters",
+    "NtGdiDdDDIEnumAdapters2",
+    "NtGdiDdDDIEscape",
+    "NtGdiDdDDIOpenAdapterFromDeviceName",
+    "NtGdiDdDDIOpenAdapterFromHdc",
+    "NtGdiDdDDIOpenAdapterFromLuid",
+    "NtGdiDdDDIOpenKeyedMutex",
+    "NtGdiDdDDIOpenKeyedMutex2",
+    "NtGdiDdDDIOpenKeyedMutexFromNtHandle",
+    "NtGdiDdDDIOpenNtHandleFromName",
+    "NtGdiDdDDIOpenResource",
+    "NtGdiDdDDIOpenResource2",
+    "NtGdiDdDDIOpenResourceFromNtHandle",
+    "NtGdiDdDDIOpenSyncObjectFromNtHandle",
+    "NtGdiDdDDIOpenSyncObjectFromNtHandle2",
+    "NtGdiDdDDIOpenSyncObjectNtHandleFromName",
+    "NtGdiDdDDIOpenSynchronizationObject",
+    "NtGdiDdDDIQueryAdapterInfo",
+    "NtGdiDdDDIQueryResourceInfo",
+    "NtGdiDdDDIQueryResourceInfoFromNtHandle",
+    "NtGdiDdDDIQueryStatistics",
+    "NtGdiDdDDIQueryVideoMemoryInfo",
+    "NtGdiDdDDIReleaseKeyedMutex",
+    "NtGdiDdDDIReleaseKeyedMutex2",
+    "NtGdiDdDDISetQueuedLimit",
+    "NtGdiDdDDISetVidPnSourceOwner",
+    "NtGdiDdDDIShareObjects",
+    "NtGdiDdDDISignalSynchronizationObjectFromCpu",
+    "NtGdiDdDDIWaitForSynchronizationObjectFromCpu",
+    "NtUserBuildHimcList",
+    "NtUserBuildHwndList",
+    "NtUserBuildNameList",
+    "NtUserBuildPropList",
+    "NtUserDisplayConfigGetDeviceInfo",
+    "NtUserEnumDisplayDevices",
+    "NtUserInitializeClientPfnArrays",
+    "NtUserSetClipboardData",
+];
+
+/// 还没做的时候答 0 的：NtUser、NtGdi 开头、原型不答 NTSTATUS 的（[`STATUS_CALLS`]）。别的（ntdll 的、win32u 里合成那一组）不知道答什么，照旧
+pub fn fails_with_zero(name: &str) -> bool {
+    (name.starts_with("NtUser") || name.starts_with("NtGdi")) && STATUS_CALLS.binary_search(&name).is_err()
+}
+
 /// PEB 里放 GDI 对象表地址的地方（64 位，`include/winternl.h` 的 PEB.GdiSharedHandleTable；gdi32 的 get_gdi_shared 读它）
 pub const PEB_GDI_SHARED_HANDLE_TABLE: u64 = 0xf8;
 /// 表有几项、每项几个字节（`include/ntgdi.h` 的 GDI_MAX_HANDLE_COUNT、GDI_HANDLE_ENTRY）
@@ -212,6 +279,16 @@ mod tests {
         }
         assert_eq!(gdi_unique(99, false), None);
         assert_eq!(one_param(ONE_PARAM_GET_SYS_COLOR_BRUSH), Some("GetSysColorBrush"));
+    }
+
+    /// 答状态码的名单照头文件排好、不重复，都是窗口调用；D3DKMT 那一组和列表那一类在里面，建窗口、注册类的不在
+    #[test]
+    fn status_calls_are_sorted_window_calls() {
+        assert!(STATUS_CALLS.windows(2).all(|w| w[0] < w[1]));
+        assert!(STATUS_CALLS.iter().all(|n| n.starts_with("NtUser") || n.starts_with("NtGdi")));
+        assert!(!fails_with_zero("NtGdiDdDDICreateDevice") && !fails_with_zero("NtUserBuildHwndList"));
+        assert!(fails_with_zero("NtUserCreateWindowEx") && fails_with_zero("NtGdiOpenDCW"));
+        assert!(!fails_with_zero("NtCreateFile") && !fails_with_zero("NtBindCompositionSurface"));
     }
 
     #[test]
