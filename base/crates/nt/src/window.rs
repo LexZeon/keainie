@@ -11,8 +11,12 @@
 //! 只有细边框的是 SM_CXBORDER、SM_CYBORDER；有标题栏（WS_CAPTION）的上边再加 SM_CYCAPTION，工具窗口加 SM_CYSMCAPTION；
 //! WS_EX_CLIENTEDGE 四边再加 SM_CXEDGE、SM_CYEDGE。真 Windows 2022、2025 上 WS_OVERLAPPEDWINDOW 的 320×240 客户区是 304×201
 //! （ADR 0230 引的 `Window/after_create`），和这样算的一样。菜单栏、滚动条还没算。
+//!
+//! 输入的状态（ADR 0233，文档「Keyboard Input」的 Keyboard Focus and Activation、「Foreground and Background Windows」）：
+//! 整个桌面一个前台窗口；每条线程各有自己的活动窗口和键盘焦点（[`Input`]）。
 
 use crate::metrics::{system_metric, Rect, Screen};
+use std::collections::HashMap;
 use std::sync::Mutex;
 
 pub const WS_VISIBLE: u32 = 0x1000_0000;
@@ -31,6 +35,106 @@ pub const WM_CREATE: u32 = 0x0001;
 pub const WM_GETMINMAXINFO: u32 = 0x0024;
 pub const WM_NCCREATE: u32 = 0x0081;
 pub const WM_NCCALCSIZE: u32 = 0x0083;
+
+/// 显示、激活、画的时候发的消息（文档「Window Messages」「Keyboard Input Notifications」「Painting and Drawing Messages」
+/// 「Input Method Manager Messages」里各条消息的页面）
+pub const WM_MOVE: u32 = 0x0003;
+pub const WM_SIZE: u32 = 0x0005;
+pub const WM_ACTIVATE: u32 = 0x0006;
+pub const WM_SETFOCUS: u32 = 0x0007;
+pub const WM_KILLFOCUS: u32 = 0x0008;
+pub const WM_PAINT: u32 = 0x000F;
+pub const WM_ERASEBKGND: u32 = 0x0014;
+pub const WM_SHOWWINDOW: u32 = 0x0018;
+pub const WM_ACTIVATEAPP: u32 = 0x001C;
+pub const WM_WINDOWPOSCHANGING: u32 = 0x0046;
+pub const WM_WINDOWPOSCHANGED: u32 = 0x0047;
+pub const WM_GETICON: u32 = 0x007F;
+pub const WM_NCPAINT: u32 = 0x0085;
+pub const WM_NCACTIVATE: u32 = 0x0086;
+pub const WM_IME_SETCONTEXT: u32 = 0x0281;
+pub const WM_IME_NOTIFY: u32 = 0x0282;
+
+/// WM_ACTIVATE 的 wParam 低 16 位（文档「WM_ACTIVATE」）
+pub const WA_INACTIVE: u32 = 0;
+pub const WA_ACTIVE: u32 = 1;
+/// WM_SIZE 的 wParam（文档「WM_SIZE」）
+pub const SIZE_RESTORED: u64 = 0;
+
+/// ShowWindow 的命令（文档「ShowWindow」）
+pub const SW_HIDE: u32 = 0;
+pub const SW_SHOWNORMAL: u32 = 1;
+pub const SW_SHOWNOACTIVATE: u32 = 4;
+pub const SW_SHOW: u32 = 5;
+pub const SW_SHOWNA: u32 = 8;
+pub const SW_SHOWDEFAULT: u32 = 10;
+
+/// SetWindowPos 的标志（文档「SetWindowPos」「WINDOWPOS」）
+pub const SWP_NOSIZE: u32 = 0x0001;
+pub const SWP_NOMOVE: u32 = 0x0002;
+pub const SWP_NOZORDER: u32 = 0x0004;
+pub const SWP_NOREDRAW: u32 = 0x0008;
+pub const SWP_NOACTIVATE: u32 = 0x0010;
+pub const SWP_FRAMECHANGED: u32 = 0x0020;
+pub const SWP_SHOWWINDOW: u32 = 0x0040;
+pub const SWP_HIDEWINDOW: u32 = 0x0080;
+pub const SWP_NOOWNERZORDER: u32 = 0x0200;
+pub const SWP_NOSENDCHANGING: u32 = 0x0400;
+/// 「WINDOWPOS」里列着、SetWindowPos 不收的：客户区大小没变、位置没变，状态变了
+pub const SWP_NOCLIENTSIZE: u32 = 0x0800;
+pub const SWP_NOCLIENTMOVE: u32 = 0x1000;
+pub const SWP_STATECHANGED: u32 = 0x8000;
+/// 放到最上面（文档「SetWindowPos」的 hWndInsertAfter）
+pub const HWND_TOP: u64 = 0;
+
+/// RedrawWindow 的标志（文档「RedrawWindow」）
+pub const RDW_INVALIDATE: u32 = 0x0001;
+pub const RDW_ERASE: u32 = 0x0004;
+pub const RDW_VALIDATE: u32 = 0x0008;
+pub const RDW_UPDATENOW: u32 = 0x0100;
+pub const RDW_ERASENOW: u32 = 0x0200;
+pub const RDW_FRAME: u32 = 0x0400;
+
+/// 文档「WINDOWPOS」：窗口、放在谁后面、x、y、宽、高、标志（x64 上 40 字节，最后 4 个字节是对齐空出来的）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WindowPos {
+    pub hwnd: u64,
+    pub after: u64,
+    pub x: i32,
+    pub y: i32,
+    pub cx: i32,
+    pub cy: i32,
+    pub flags: u32,
+}
+
+pub const WINDOW_POS_SIZE: usize = 40;
+
+impl WindowPos {
+    pub fn to_bytes(&self) -> [u8; WINDOW_POS_SIZE] {
+        let mut b = [0u8; WINDOW_POS_SIZE];
+        b[0..8].copy_from_slice(&self.hwnd.to_le_bytes());
+        b[8..16].copy_from_slice(&self.after.to_le_bytes());
+        for (i, v) in [self.x, self.y, self.cx, self.cy].into_iter().enumerate() {
+            b[16 + i * 4..20 + i * 4].copy_from_slice(&v.to_le_bytes());
+        }
+        b[32..36].copy_from_slice(&self.flags.to_le_bytes());
+        b
+    }
+
+    pub fn from_bytes(b: &[u8]) -> Option<WindowPos> {
+        let b: &[u8; WINDOW_POS_SIZE] = b.get(..WINDOW_POS_SIZE)?.try_into().ok()?;
+        let word = |at: usize| u32::from_le_bytes(b[at..at + 4].try_into().unwrap());
+        Some(WindowPos {
+            hwnd: u64::from_le_bytes(b[0..8].try_into().unwrap()),
+            after: u64::from_le_bytes(b[8..16].try_into().unwrap()),
+            x: word(16) as i32,
+            y: word(20) as i32,
+            cx: word(24) as i32,
+            cy: word(28) as i32,
+            flags: word(32),
+        })
+    }
+}
 
 /// 文档「CREATESTRUCTW」（64 位 80 字节）：0 lpCreateParams、8 hInstance、0x10 hMenu、0x18 hwndParent、0x20 cy、0x24 cx、
 /// 0x28 y、0x2c x、0x30 style、0x38 lpszName、0x40 lpszClass、0x48 dwExStyle
@@ -141,6 +245,10 @@ pub struct Window {
     pub thread: u64,
     /// 窗口的文字（标题），不带结尾的 0
     pub text: Vec<u16>,
+    /// 有没有要画的地方（更新区域不是空的）：有的话 UpdateWindow 发 WM_PAINT（文档「The WM_PAINT Message」）
+    pub paint: bool,
+    /// 还没收到过 WM_SIZE、WM_MOVE（建窗口时不发，第一次显示时发）
+    pub need_size: bool,
 }
 
 struct Slot {
@@ -212,6 +320,75 @@ impl Windows {
     }
 }
 
+/// 一条线程的活动窗口和键盘焦点；0 是没有
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct Focus {
+    pub active: u32,
+    pub focus: u32,
+}
+
+#[derive(Default)]
+struct InputState {
+    foreground: u32,
+    threads: HashMap<u64, Focus>,
+}
+
+/// 前台窗口、每条线程的活动窗口和焦点（见模块说明）
+#[derive(Default)]
+pub struct Input {
+    state: Mutex<InputState>,
+}
+
+impl Input {
+    pub fn new() -> Input {
+        Input::default()
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, InputState> {
+        self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// 前台窗口，没有是 0
+    pub fn foreground(&self) -> u32 {
+        self.lock().foreground
+    }
+
+    /// 换前台窗口，答原来的
+    pub fn set_foreground(&self, hwnd: u32) -> u32 {
+        std::mem::replace(&mut self.lock().foreground, hwnd)
+    }
+
+    /// `thread` 这条线程的活动窗口和焦点
+    pub fn of(&self, thread: u64) -> Focus {
+        self.lock().threads.get(&thread).copied().unwrap_or_default()
+    }
+
+    /// 换 `thread` 的活动窗口，答原来的
+    pub fn set_active(&self, thread: u64, hwnd: u32) -> u32 {
+        std::mem::replace(&mut self.lock().threads.entry(thread).or_default().active, hwnd)
+    }
+
+    /// 换 `thread` 的焦点，答原来的
+    pub fn set_focus(&self, thread: u64, hwnd: u32) -> u32 {
+        std::mem::replace(&mut self.lock().threads.entry(thread).or_default().focus, hwnd)
+    }
+
+    /// 窗口没了：前台、活动、焦点里是它的都清掉
+    pub fn forget(&self, hwnd: u32) {
+        let mut state = self.lock();
+        if state.foreground == hwnd {
+            state.foreground = 0;
+        }
+        for focus in state.threads.values_mut() {
+            for slot in [&mut focus.active, &mut focus.focus] {
+                if *slot == hwnd {
+                    *slot = 0;
+                }
+            }
+        }
+    }
+}
+
 /// 默认的非客户区处理：窗口矩形 `window` 换成客户区（见模块说明）。边框比窗口还大时客户区是空的
 pub fn client_rect(style: u32, ex_style: u32, window: Rect) -> Rect {
     let metric = |index| system_metric(index, &Screen::FALLBACK);
@@ -259,6 +436,8 @@ mod tests {
             menu: 0,
             thread: 1,
             text: Vec::new(),
+            paint: false,
+            need_size: true,
         }
     }
 
@@ -298,6 +477,21 @@ mod tests {
         let client = client_rect(WS_OVERLAPPEDWINDOW, 0, window);
         assert_eq!((client.width(), client.height()), (304, 201));
         assert_eq!((client.left, client.top), (108, 131));
+    }
+
+    /// 前台窗口整个桌面一个；活动窗口、焦点每条线程各一个；窗口没了，记着它的地方都清掉
+    #[test]
+    fn input_is_per_thread_except_the_foreground() {
+        let input = Input::new();
+        assert_eq!(input.set_foreground(0x20), 0);
+        assert_eq!(input.set_active(1, 0x20), 0);
+        assert_eq!(input.set_focus(1, 0x22), 0);
+        assert_eq!(input.set_active(2, 0x24), 0);
+        assert_eq!(input.of(1), Focus { active: 0x20, focus: 0x22 });
+        assert_eq!(input.of(2), Focus { active: 0x24, focus: 0 });
+        assert_eq!(input.of(3), Focus::default());
+        input.forget(0x20);
+        assert_eq!((input.foreground(), input.of(1)), (0, Focus { active: 0, focus: 0x22 }));
     }
 
     #[test]

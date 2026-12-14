@@ -386,9 +386,13 @@
     主线轮（第十一轮界面文字）做完了：mcp.rs 搬进语言文件（ADR 0213 第十一轮），给 AI 助手看的 38 个键只用随包的那份；扫法改成逐字跟着引号走。
     **回调里结束线程收好了**（[ADR 0232](adr/0232-ending-a-thread-inside-a-callback.md)，Codex T-260）：开回调的各层收到 STATUS_THREAD_IS_TERMINATING 照常回来、
     放掉拿着的东西，最外面那次系统调用回答完再结束；机器帧的 rip 照 Wine 填 0x14。普通系统调用照旧回到 0x1f：改了每次慢 4～5 纳秒（28 → 32～34），退回。分数不变。
-    **下一轮是底座**：显示和销毁窗口：NtUserShowWindow、NtUserDestroyWindow 和 IsWindow 一起（`after_destroy` 现在是碰巧对；线程结束时销毁它的窗口也一起想）、
-    NtUserPeekMessage。计时精度（NtSetTimerResolution）等问过真 Windows 再做：借来的 kernel32 的 timeBeginPeriod 不调它，timeGetTime 读计数器本来就是毫秒级。
-    第一条命令：`cd $S/b260 && KEAINIE_BASE_VERBOSE=1 timeout 120 $S/base-target/x86_64-apple-darwin/release/keainie-base --ntdll-start $S/rt-0012/lib/wine/x86_64-windows/ntdll.dll window.exe 2>&1 | grep -i "没做\|missing" | sort | uniq -c | sort -rn | head`。
+    **窗口显示出来了**（[ADR 0233](adr/0233-showing-a-window.md)）：ShowWindow 照真 Windows 的 17 条消息（先给 window.c 加了每段的细节行、问过两版），
+    前台、活动窗口、焦点，UpdateWindow 发 WM_PAINT。窗口题 198 / 225 → 201 / 225（加细节行 203 / 231），整卷不变。
+    **下一轮是底座**（这一组 3 轮的最后一轮）：销毁窗口。DestroyWindow 先隐藏、换激活，次序照 `Window/destroy_detail`
+    （0090 → 0046(0097) → 0047(20001897) → 0086(0) → 0006(0) → 001c(0) → 0008 → 0281(0) → 0282(1) → 0002 → 0082），IsWindow 一起（`after_destroy` 现在是碰巧对），
+    线程结束时销毁它的窗口也想好。再下一轮主线。之后的底座：DC（BeginPaint、EndPaint、GetDC、擦背景）、PeekMessage、改大小。
+    计时精度（NtSetTimerResolution）等问过真 Windows 再做。
+    第一条命令：`grep -n "destroy" ~/.keainie/build/new-answers/window/windows-2022.tsv; grep -n "fn show_window\|fn activate\|fn set_focus" base/crates/host/src/calls.rs`。
     3 轮底座以后一轮主线：先把 texts.rs 的 `MOVED` 改成按路径列（盖到 `diagnose/mcp_report.rs` 这种子文件夹），再搬 open.rs（113 行）。
     GDI 对象（Codex T-247 的题稿在桥上 `研究成果/Codex/成品/T-247/`）。顾问提醒（ADR 0214 第 1 条，按游戏那一片划范围）：
     题分两半，先问游戏窗口要的那一半（GetStockObject 的画刷、系统颜色画刷 COLOR_WINDOW+1、GetDC/ReleaseDC、BeginPaint/EndPaint、擦背景的 FillRect）；

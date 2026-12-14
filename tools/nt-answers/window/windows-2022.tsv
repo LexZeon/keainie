@@ -224,3 +224,9 @@ Window/after_resize	client=384x261 window=400x300 visible=1 foreground=1 focus=1
 Window/destroy	0090 0046 0047 0086(0) 0006(0) 001c(0) 0008 0281 0282 0002 0082
 Window/after_destroy	alive=0
 END	ok
+Window/create_detail	0024 0081 0083 0001
+Window/show_detail	0018[1 0] 0046[after=w 0,0 0x0 flags=0043] 0046[after=w 0,0 0x0 flags=0003] 001c[1 thread=1] 0086[1 0] 007f[2 dpi=0] 007f[0 dpi=0] 007f[1 dpi=0] 0006[1 other=0] 0281[1 C000000F] 0282[2 0] 0007[0] 0085[1] 0014[dc=3] 0047[after=w 100,100 320x240 flags=10001843] 0005 0003[108,131]
+Window/update_detail	000f
+Window/pump_detail	007f[1 dpi=96] 031f reg 0024 007f[2 dpi=96] 007f[0 dpi=96]
+Window/resize_detail	0046[after=0 0,0 400x300 flags=0016] 0024 0083 0085[region] 0014[dc=3] 0047[after=0 100,100 400x300 flags=1016] 0005
+Window/destroy_detail	0090 0046[after=0 0,0 0x0 flags=0097] 0047[after=0 100,100 400x300 flags=20001897] 0086[0 0] 0006[0 other=0] 001c[0 thread=1] 0008[0] 0281[0 C000000F] 0282[1 0] 0002 0082

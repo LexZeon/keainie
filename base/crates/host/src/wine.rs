@@ -226,6 +226,11 @@ pub const CALL_HWND_IS_CURRENT_THREAD_WINDOW: u32 = 17;
 pub const CALL_HWND_PARAM_GET_WINDOW_RECT: u32 = 13;
 pub const CALL_HWND_PARAM_GET_CLIENT_RECT: u32 = 14;
 
+/// `NtUserGetThreadState` 的种类（`include/ntuser.h` 的 `USERTHREADSTATECLASS`，user32 的 GetFocus、GetActiveWindow 用前两个）
+pub const THREAD_STATE_FOCUS_WINDOW: u32 = 0;
+pub const THREAD_STATE_ACTIVE_WINDOW: u32 = 1;
+pub const THREAD_STATE_IS_FOREGROUND: u32 = 10;
+
 /// `NtUserCreateWindowEx` 的 17 个参数（`include/ntuser.h`、`dlls/user32/win.c` 怎么调，ADR 0230）：
 /// 0 扩展样式、1 类名（UNICODE_STRING *，查类用）、2 类的版本、3 标题（UNICODE_STRING *，Buffer 空是没有标题）、4 样式、
 /// 5～8 x、y、宽、高、9 父窗口、10 菜单、11 类所属的实例（查类用）、12 建窗口的参数（lpCreateParams）、13 标志（0）、

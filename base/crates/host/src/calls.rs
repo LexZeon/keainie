@@ -51,6 +51,11 @@ impl Arguments {
     }
 }
 
+/// 两个 16 位拼成一个 lParam，低的在前（文档「MAKELPARAM」）；负数取它的低 16 位
+fn low_high(low: i32, high: i32) -> u64 {
+    u64::from(low as u16) | u64::from(high as u16) << 16
+}
+
 /// 新开一条线程要的（ADR 0194）：`NtCreateThreadEx` 交给启动程序装上的 [`Calls::set_spawn`]。
 pub struct NewThread {
     pub object: Arc<base_nt::thread::Thread>,
@@ -187,6 +192,8 @@ pub struct Calls<H: Host, P> {
     classes: base_nt::class::Classes<[u8; crate::wine::CLIENT_MENU_NAME_SIZE]>,
     /// 窗口（ADR 0230）
     windows: base_nt::window::Windows,
+    /// 前台窗口、每条线程的活动窗口和焦点（ADR 0233）
+    input: base_nt::window::Input,
     /// 借来的 win32u.dll 是不是对接表认得的那一版（[`crate::wine::check`]，[`Calls::set_wine_checked`]）。
     /// 不是（或者还没核）的话，照 Wine 私有约定答的（NtUserCallOneParam 的子号这些）都答「还没做」
     wine_checked: std::sync::atomic::AtomicBool,
@@ -353,6 +360,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             user_atoms: base_nt::atom::Atoms::new(),
             classes: base_nt::class::Classes::new(),
             windows: base_nt::window::Windows::new(),
+            input: base_nt::window::Input::new(),
             wine_checked: std::sync::atomic::AtomicBool::new(false),
             gdi: std::sync::Mutex::new(None),
             screen: std::sync::OnceLock::new(),
@@ -483,6 +491,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             "NtUserCallHwnd" => Self::call_hwnd,
             "NtUserCallHwndParam" => Self::call_hwnd_param,
             "NtUserGetProcessDpiAwarenessContext" => Self::process_dpi_context,
+            "NtUserShowWindow" => Self::show_window,
+            "NtUserGetForegroundWindow" => Self::foreground_window,
+            "NtUserGetThreadState" => Self::thread_state,
+            "NtUserRedrawWindow" => Self::redraw_window,
             "NtGdiDeleteObjectApp" => Self::gdi_delete_object,
             _ => return None,
         })
@@ -1905,10 +1917,17 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 把消息交给窗口过程（ADR 0230）：开 4 号用户态回调（借来的 user32 的 `User32CallWinProc`，摆法见 [`crate::wine::WIN_PROC_PARAMS`]），
     /// 答窗口过程的返回值和带回来的数据。窗口不在、回调开不了、程序没带回 8 个字节，答 None。
     /// 回调里程序会再进系统调用：叫这个时不能拿着锁
-    fn send_to_procedure(&self, hwnd: u32, message: u32, packed: &[u8]) -> Option<(i64, Vec<u8>)> {
+    fn send_to_procedure(
+        &self,
+        hwnd: u32,
+        message: u32,
+        wparam: u64,
+        lparam: u64,
+        packed: &[u8],
+    ) -> Option<(i64, Vec<u8>)> {
         use crate::wine::{win_proc_params, CALL_WIN_PROC, WIN_PROC_PACKED};
         let (procedure, ansi) = self.windows.with(u64::from(hwnd), |w| (w.procedure, w.ansi))?;
-        let mut block = win_proc_params(procedure, hwnd, message, 0, 0, ansi).to_vec();
+        let mut block = win_proc_params(procedure, hwnd, message, wparam, lparam, ansi).to_vec();
         if !packed.is_empty() {
             block.resize(WIN_PROC_PACKED, 0);
             block.extend_from_slice(packed);
@@ -2024,6 +2043,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             menu: a.get(10),
             thread,
             text: Vec::new(),
+            paint: false,
+            need_size: true,
         };
         let Some(hwnd) = self.windows.add(window) else {
             self.set_last_error(ERROR_NOT_ENOUGH_MEMORY);
@@ -2039,7 +2060,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if style & WS_THICKFRAME != 0 || style & (WS_POPUP | WS_CHILD) == 0 {
             let screen = self.screen.get_or_init(crate::display::screen);
             let info: Vec<u8> = min_max_info(screen).iter().flat_map(|v| v.to_le_bytes()).collect();
-            let back = self.send_to_procedure(hwnd, WM_GETMINMAXINFO, &info).map(|(_, back)| back);
+            let back = self.send_to_procedure(hwnd, WM_GETMINMAXINFO, 0, 0, &info).map(|(_, back)| back);
             if gone() {
                 return Status(0);
             }
@@ -2054,7 +2075,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         // CREATESTRUCT 和两个名字一起带过去（`crate::wine::pack_create_struct`）；窗口过程改了的字段带回来
         let send_create = |message: u32, cs: &mut CreateStruct| -> Option<i64> {
             let packed = crate::wine::pack_create_struct(cs, title.as_deref(), class_text.as_deref());
-            let (result, back) = self.send_to_procedure(hwnd, message, &packed).unwrap_or((0, Vec::new()));
+            let (result, back) = self.send_to_procedure(hwnd, message, 0, 0, &packed).unwrap_or((0, Vec::new()));
             if let Some(changed) = CreateStruct::from_bytes(&back) {
                 *cs = CreateStruct { name: cs.name, class: cs.class, ..changed };
             }
@@ -2069,7 +2090,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         // 窗口矩形换客户区：窗口过程不带回来的话，客户区就是整个窗口
         let Some(window) = self.windows.with(u64::from(hwnd), |w| w.window) else { return Status(0) };
         let rect = rect_bytes(window);
-        let back = self.send_to_procedure(hwnd, WM_NCCALCSIZE, &rect).map(|(_, back)| back);
+        let back = self.send_to_procedure(hwnd, WM_NCCALCSIZE, 0, 0, &rect).map(|(_, back)| back);
         let client = back.as_deref().and_then(rect_from).unwrap_or(window);
         if self.windows.with(u64::from(hwnd), |w| w.client = client).is_none() {
             return Status(0);
@@ -2101,10 +2122,56 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// - WM_NCCALCSIZE：窗口矩形换成客户区（[`base_nt::window::client_rect`]）。wParam 不是 0 时换 NCCALCSIZE_PARAMS 的第一个矩形，
     ///   两种都是 lParam 指着的第一个矩形（文档「WM_NCCALCSIZE」「NCCALCSIZE_PARAMS」）。
     ///
-    /// 别的答 0。
-    fn def_window_proc(&self, hwnd: u64, message: u32, _wparam: u64, lparam: u64, ansi: bool) -> i64 {
+    /// - WM_NCACTIVATE：要画标题栏的图标，依次问 WM_GETICON 小图标（ICON_SMALL2、ICON_SMALL）、大图标（ICON_BIG），答 TRUE；
+    /// - WM_ACTIVATE：激活了（不是 WA_INACTIVE）就把键盘焦点给它；
+    /// - WM_IME_SETCONTEXT：交给输入法，它发 WM_IME_NOTIFY 打开（1）或关掉（0）状态窗口（IMN_OPENSTATUSWINDOW 2、IMN_CLOSESTATUSWINDOW 1）；
+    /// - WM_WINDOWPOSCHANGED：客户区大小变了发 WM_SIZE、位置变了发 WM_MOVE（标志里没有 SWP_NOCLIENTSIZE、SWP_NOCLIENTMOVE）；
+    /// - WM_ERASEBKGND：答 1（擦过了；DC 还没做，还没真的画）。
+    ///
+    /// 后面这几样的消息次序、参数照真 Windows 的 `Window/show_detail`、`Window/destroy_detail`（ADR 0233）。别的答 0。
+    fn def_window_proc(&self, hwnd: u64, message: u32, wparam: u64, lparam: u64, ansi: bool) -> i64 {
         use base_nt::window::*;
+        /// 文档「WM_GETICON」
+        const ICON_SMALL: u64 = 0;
+        const ICON_BIG: u64 = 1;
+        const ICON_SMALL2: u64 = 2;
+        /// 文档「WM_IME_NOTIFY」
+        const IMN_CLOSESTATUSWINDOW: u64 = 1;
+        const IMN_OPENSTATUSWINDOW: u64 = 2;
+        let Some(full) = self.windows.full(hwnd) else { return 0 };
         match message {
+            WM_NCACTIVATE => {
+                for icon in [ICON_SMALL2, ICON_SMALL, ICON_BIG] {
+                    if self.send(full, WM_GETICON, icon, 0).is_none() {
+                        break;
+                    }
+                }
+                1
+            }
+            WM_ACTIVATE => {
+                if wparam as u32 & 0xffff != WA_INACTIVE {
+                    self.set_focus(full);
+                }
+                0
+            }
+            WM_IME_SETCONTEXT => {
+                let notify = if wparam != 0 { IMN_OPENSTATUSWINDOW } else { IMN_CLOSESTATUSWINDOW };
+                let _ = self.send(full, WM_IME_NOTIFY, notify, 0);
+                0
+            }
+            WM_WINDOWPOSCHANGED => {
+                let mut bytes = [0u8; WINDOW_POS_SIZE];
+                if lparam == 0 || !self.memory.read(lparam, &mut bytes) {
+                    return 0;
+                }
+                let Some(pos) = WindowPos::from_bytes(&bytes) else { return 0 };
+                let alive = pos.flags & SWP_NOCLIENTSIZE != 0 || self.send_size(full);
+                if alive && pos.flags & SWP_NOCLIENTMOVE == 0 {
+                    self.send_move(full);
+                }
+                0
+            }
+            WM_ERASEBKGND => 1,
             WM_NCCREATE => {
                 let mut bytes = [0u8; CREATE_STRUCT_SIZE];
                 if lparam != 0 && !ansi && self.memory.read(lparam, &mut bytes) {
@@ -2203,6 +2270,237 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
         let at = u64::from_le_bytes(params);
         Status(u32::from(at != 0 && self.memory.write(at, &rect_bytes(rect))))
+    }
+
+    /// 发一个不带数据的消息给窗口过程，答它的结果；窗口不在、回调开不了答 None
+    fn send(&self, hwnd: u32, message: u32, wparam: u64, lparam: u64) -> Option<i64> {
+        self.send_to_procedure(hwnd, message, wparam, lparam, &[]).map(|(result, _)| result)
+    }
+
+    /// 发 WM_WINDOWPOSCHANGING、WM_WINDOWPOSCHANGED：WINDOWPOS 带过去（同一个进程里原样放，Wine 的 `user_message_size`），
+    /// 窗口过程改了的带回来
+    fn send_window_pos(&self, message: u32, pos: &mut base_nt::window::WindowPos) {
+        use base_nt::window::WindowPos;
+        let back = self.send_to_procedure(pos.hwnd as u32, message, 0, 0, &pos.to_bytes()).map(|(_, back)| back);
+        if let Some(changed) = back.as_deref().and_then(WindowPos::from_bytes) {
+            *pos = WindowPos { hwnd: pos.hwnd, ..changed };
+        }
+    }
+
+    /// 这条线程的号（底座的线程表里的）；不是底座开的线程答 0
+    fn thread_id() -> u64 {
+        base_nt::thread::Thread::current().map_or(0, |t| t.id())
+    }
+
+    /// 显示窗口（文档「ShowWindow」，ADR 0233）：答原来看不看得见。照真 Windows 2022、2025 的 `Window/show`：
+    /// WM_SHOWWINDOW(1, 0)，再照 SetWindowPos 的样子显示（[`Calls::place`]），要激活的顺带激活；
+    /// 第一次显示时补发建窗口时没发的 WM_SIZE、WM_MOVE（WM_WINDOWPOSCHANGED 的标志里客户区没变，这两条不是 DefWindowProc 发的）。
+    /// 做了的命令：显示（SW_SHOWNORMAL、SW_SHOW、SW_SHOWDEFAULT 激活，SW_SHOWNOACTIVATE、SW_SHOWNA 不激活），
+    /// 已经看得见的不再发消息。隐藏、最小化、最大化还没做，原样答
+    fn show_window(&self, a: &Arguments) -> Status {
+        use base_nt::window::*;
+        const ERROR_INVALID_WINDOW_HANDLE: u32 = 1400;
+        if !self.wine_checked.load(Ordering::Relaxed) {
+            return Status::NOT_IMPLEMENTED;
+        }
+        let hwnd = a.get(0);
+        let Some((style, full)) = self.windows.with(hwnd, |w| w.style).zip(self.windows.full(hwnd)) else {
+            self.set_last_error(ERROR_INVALID_WINDOW_HANDLE);
+            return Status(0);
+        };
+        let was = style & WS_VISIBLE != 0;
+        let command = a.get(1) as u32;
+        let activate = match command {
+            SW_SHOWNORMAL | SW_SHOW | SW_SHOWDEFAULT => true,
+            SW_SHOWNOACTIVATE | SW_SHOWNA => false,
+            _ => return Status(u32::from(was)),
+        };
+        if was {
+            return Status(1);
+        }
+        if self.send(full, WM_SHOWWINDOW, 1, 0).is_none() {
+            return Status(0);
+        }
+        let child = style & WS_CHILD != 0;
+        let mut flags = SWP_SHOWWINDOW | SWP_NOSIZE | SWP_NOMOVE;
+        if !activate || child {
+            flags |= SWP_NOACTIVATE | SWP_NOZORDER;
+        }
+        self.place(full, HWND_TOP, 0, 0, 0, 0, flags);
+        if self.windows.with(hwnd, |w| std::mem::replace(&mut w.need_size, false)) == Some(true) && self.send_size(full)
+        {
+            self.send_move(full);
+        }
+        Status(0)
+    }
+
+    /// WM_SIZE：SIZE_RESTORED、客户区的宽高（文档「WM_SIZE」）。答窗口还在不在
+    fn send_size(&self, hwnd: u32) -> bool {
+        use base_nt::window::*;
+        let Some(client) = self.windows.with(u64::from(hwnd), |w| w.client) else { return false };
+        self.send(hwnd, WM_SIZE, SIZE_RESTORED, low_high(client.width(), client.height())).is_some()
+    }
+
+    /// WM_MOVE：客户区左上角，顶层窗口是屏幕坐标，子窗口从父窗口的客户区算（文档「WM_MOVE」）。答窗口还在不在
+    fn send_move(&self, hwnd: u32) -> bool {
+        use base_nt::window::*;
+        let Some((client, parent)) = self.windows.with(u64::from(hwnd), |w| (w.client, w.parent)) else { return false };
+        let (left, top) = match parent {
+            0 => (0, 0),
+            parent => self.windows.with(u64::from(parent), |p| (p.client.left, p.client.top)).unwrap_or((0, 0)),
+        };
+        self.send(hwnd, WM_MOVE, 0, low_high(client.left - left, client.top - top)).is_some()
+    }
+
+    /// SetWindowPos 的核心（文档「SetWindowPos」「WM_WINDOWPOSCHANGING」「WM_WINDOWPOSCHANGED」）：先问 WM_WINDOWPOSCHANGING，
+    /// 照它带回来的显示；要激活的顶层窗口激活（[`Calls::activate`]）；刚看得见的整个窗口都要画，边框和背景当场画
+    /// （WM_NCPAINT、WM_ERASEBKGND），客户区等 WM_PAINT；最后 WM_WINDOWPOSCHANGED，带上真的位置、大小。
+    /// 次序照真 Windows 的 `Window/show`、`Window/show_detail`。挪位置、改大小、z 序还没做（下一轮和 `Window/resize` 一起做）
+    #[allow(clippy::too_many_arguments)]
+    fn place(&self, hwnd: u32, after: u64, x: i32, y: i32, cx: i32, cy: i32, flags: u32) {
+        use base_nt::window::*;
+        /// 真 Windows 在刚显示的那次 WM_WINDOWPOSCHANGED 的标志里多给的一位（`Window/show_detail` 的 10001843），文档没写它的意思
+        const SHOWN: u32 = 0x1000_0000;
+        let mut pos = WindowPos { hwnd: u64::from(hwnd), after, x, y, cx, cy, flags };
+        if flags & SWP_NOSENDCHANGING == 0 {
+            self.send_window_pos(WM_WINDOWPOSCHANGING, &mut pos);
+        }
+        let show = pos.flags & SWP_SHOWWINDOW != 0;
+        let Some((shown, child)) = self.windows.with(u64::from(hwnd), |w| {
+            let shown = show && w.style & WS_VISIBLE == 0;
+            if shown {
+                w.style |= WS_VISIBLE;
+                w.paint = true;
+            }
+            (shown, w.style & WS_CHILD != 0)
+        }) else {
+            return;
+        };
+        if pos.flags & SWP_NOACTIVATE == 0 && !child {
+            self.activate(hwnd);
+        }
+        if shown && pos.flags & SWP_NOREDRAW == 0 {
+            // 整个窗口都要画：边框（wParam 1 是整个窗口，文档「WM_NCPAINT」）、背景（DC 还没做，先给 0），客户区等 UpdateWindow
+            if self.send(hwnd, WM_NCPAINT, 1, 0).is_none() || self.send(hwnd, WM_ERASEBKGND, 0, 0).is_none() {
+                return;
+            }
+        }
+        let Some(window) = self.windows.with(u64::from(hwnd), |w| w.window) else { return };
+        pos.x = window.left;
+        pos.y = window.top;
+        pos.cx = window.width();
+        pos.cy = window.height();
+        pos.flags |= SWP_NOCLIENTSIZE | SWP_NOCLIENTMOVE;
+        if shown {
+            pos.flags |= SHOWN;
+        }
+        self.send_window_pos(WM_WINDOWPOSCHANGED, &mut pos);
+    }
+
+    /// 激活一个顶层窗口（文档「SetActiveWindow」「SetForegroundWindow」「WM_ACTIVATEAPP」「WM_NCACTIVATE」「WM_ACTIVATE」）：
+    /// 先放到最上面（只问 WM_WINDOWPOSCHANGING，没别的窗口时什么也不变，不发 WM_WINDOWPOSCHANGED）；变成前台窗口，
+    /// 原来的前台窗口不是这条线程的，发 WM_ACTIVATEAPP(1, 原来那条线程)；再 WM_NCACTIVATE(1, 0)、WM_ACTIVATE(WA_ACTIVE, 原来的活动窗口)，
+    /// 键盘焦点由 DefWindowProc 收到 WM_ACTIVATE 时给。原来的活动窗口失去激活还没做（要第二个窗口，和销毁窗口一起做）
+    fn activate(&self, hwnd: u32) {
+        use base_nt::window::*;
+        let me = Self::thread_id();
+        let old = self.input.of(me).active;
+        if old == hwnd {
+            return;
+        }
+        let mut top = WindowPos {
+            hwnd: u64::from(hwnd),
+            after: HWND_TOP,
+            x: 0,
+            y: 0,
+            cx: 0,
+            cy: 0,
+            flags: SWP_NOSIZE | SWP_NOMOVE,
+        };
+        self.send_window_pos(WM_WINDOWPOSCHANGING, &mut top);
+        let before = self.input.set_foreground(hwnd);
+        let before_thread = self.windows.with(u64::from(before), |w| w.thread);
+        self.input.set_active(me, hwnd);
+        if before_thread != Some(me) && self.send(hwnd, WM_ACTIVATEAPP, 1, before_thread.unwrap_or(0)).is_none() {
+            return;
+        }
+        if self.send(hwnd, WM_NCACTIVATE, 1, 0).is_none() {
+            return;
+        }
+        let _ = self.send(hwnd, WM_ACTIVATE, u64::from(WA_ACTIVE), u64::from(old));
+    }
+
+    /// 键盘焦点给 `hwnd`（文档「SetFocus」「WM_SETFOCUS」「WM_IME_SETCONTEXT」）：WM_IME_SETCONTEXT(1, ISC_SHOWUIALL)，
+    /// 再 WM_SETFOCUS(原来的焦点)。原来的焦点失去焦点（WM_KILLFOCUS）还没做，和销毁窗口一起做
+    fn set_focus(&self, hwnd: u32) {
+        use base_nt::window::*;
+        /// 文档「WM_IME_SETCONTEXT」的 ISC_SHOWUIALL（真 Windows `Window/show_detail` 的 C000000F）
+        const ISC_SHOWUIALL: u64 = 0xC000_000F;
+        let old = self.input.set_focus(Self::thread_id(), hwnd);
+        if old == hwnd {
+            return;
+        }
+        if self.send(hwnd, WM_IME_SETCONTEXT, 1, ISC_SHOWUIALL).is_none() {
+            return;
+        }
+        let _ = self.send(hwnd, WM_SETFOCUS, u64::from(old), 0);
+    }
+
+    /// `NtUserGetForegroundWindow`：前台窗口（文档「GetForegroundWindow」），没有答 0
+    fn foreground_window(&self, _: &Arguments) -> Status {
+        if !self.wine_checked.load(Ordering::Relaxed) {
+            return Status::NOT_IMPLEMENTED;
+        }
+        Status(self.input.foreground())
+    }
+
+    /// `NtUserGetThreadState(种类)`（种类见 [`crate::wine::THREAD_STATE_FOCUS_WINDOW`] 那一组）：GetFocus、GetActiveWindow 答这条线程的；
+    /// 前台窗口是不是这条线程的。别的种类（捕获鼠标的窗口、输入法、消息时间这些）还没做，答 0
+    fn thread_state(&self, a: &Arguments) -> Status {
+        use crate::wine::*;
+        if !self.wine_checked.load(Ordering::Relaxed) {
+            return Status::NOT_IMPLEMENTED;
+        }
+        let me = Self::thread_id();
+        let answer = match a.get(0) as u32 {
+            THREAD_STATE_FOCUS_WINDOW => self.input.of(me).focus,
+            THREAD_STATE_ACTIVE_WINDOW => self.input.of(me).active,
+            THREAD_STATE_IS_FOREGROUND => {
+                let foreground = u64::from(self.input.foreground());
+                u32::from(self.windows.with(foreground, |w| w.thread) == Some(me))
+            }
+            _ => 0,
+        };
+        Status(answer)
+    }
+
+    /// `NtUserRedrawWindow(窗口, 矩形, 区域, 标志)`（文档「RedrawWindow」）。整个窗口当一块算（矩形、区域还没做）：
+    /// RDW_INVALIDATE 记下要画、RDW_VALIDATE 记下不用画，RDW_UPDATENOW 时要画的发 WM_PAINT（UpdateWindow 就是这个，
+    /// 真 Windows 的 `Window/update`）。看不见的窗口不画。窗口不在答 0、错误码 1400
+    fn redraw_window(&self, a: &Arguments) -> Status {
+        use base_nt::window::*;
+        const ERROR_INVALID_WINDOW_HANDLE: u32 = 1400;
+        if !self.wine_checked.load(Ordering::Relaxed) {
+            return Status::NOT_IMPLEMENTED;
+        }
+        let flags = a.get(3) as u32;
+        let hwnd = a.get(0);
+        let Some(paint) = self.windows.with(hwnd, |w| {
+            if flags & RDW_INVALIDATE != 0 {
+                w.paint = true;
+            }
+            if flags & RDW_VALIDATE != 0 {
+                w.paint = false;
+            }
+            w.paint && w.style & WS_VISIBLE != 0
+        }) else {
+            self.set_last_error(ERROR_INVALID_WINDOW_HANDLE);
+            return Status(0);
+        };
+        if flags & RDW_UPDATENOW != 0 && paint && self.visible(hwnd) {
+            let _ = self.send(hwnd as u32, WM_PAINT, 0, 0);
+        }
+        Status(1)
     }
 
     /// 进程的 DPI 上下文：还没做设的那一半，都答不感知（[`crate::wine::DPI_UNAWARE`]）

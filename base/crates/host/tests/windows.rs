@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 //! 建窗口（ADR 0230，照真 Windows 2022、2025 的 `Window/create`、`Window/after_create`）：先问最大最小，再 WM_NCCREATE、
 //! WM_NCCALCSIZE、WM_CREATE，每个消息经 4 号用户态回调交给窗口过程（摆法是 Wine 的 user32 认的，`base_host::wine` 的对接表）。
+//! 显示窗口（ADR 0233，照 `Window/show`、`Window/show_detail`、`Window/update`、`Window/after_show`）：17 条消息的次序和参数，
+//! 显示以后看得见、是前台窗口、活动窗口、有焦点，UpdateWindow 发 WM_PAINT。
 //!
 //! 这里用一段自己写的代码当 ntdll.dll 的 KiUserCallbackDispatcher 加 user32 加程序的窗口过程：照 user32 的样子拆开那一块，
 //! 记下消息、长度、CREATESTRUCT，再经和 ntdll.dll 一样的入口调 NtUserMessageCall（DefWindowProc），照 user32 的样子带结果回去。
@@ -23,6 +25,10 @@ const RETURN: u32 = 0x62;
 const MESSAGE: u32 = 0x63;
 const HWND_PARAM: u32 = 0x64;
 const HWND: u32 = 0x65;
+const SHOW: u32 = 0x66;
+const REDRAW: u32 = 0x67;
+const FOREGROUND: u32 = 0x68;
+const THREAD_STATE: u32 = 0x69;
 const NOT_IMPLEMENTED: u32 = 0xC000_0002;
 
 const WS_OVERLAPPEDWINDOW: u64 = 0x00CF_0000;
@@ -36,8 +42,13 @@ const PARAMS: u64 = 0x77;
 static KEAINIE_WINDOW_RETURN: AtomicU64 = AtomicU64::new(0);
 static MESSAGE_STUB: AtomicU64 = AtomicU64::new(0);
 /// 窗口过程看到的：消息、回调带来的长度、窗口过程的地址
-static SEEN: [AtomicU32; 16] = [const { AtomicU32::new(0) }; 16];
-static LENGTHS: [AtomicU32; 16] = [const { AtomicU32::new(0) }; 16];
+static SEEN: [AtomicU32; 32] = [const { AtomicU32::new(0) }; 32];
+static LENGTHS: [AtomicU32; 32] = [const { AtomicU32::new(0) }; 32];
+/// 窗口过程看到的 wParam、lParam；WM_WINDOWPOSCHANGING、WM_WINDOWPOSCHANGED 的 lParam 记 WINDOWPOS 的标志，
+/// CHANGED 另记位置和大小
+static WPARAMS: [AtomicU64; 32] = [const { AtomicU64::new(0) }; 32];
+static LPARAMS: [AtomicU64; 32] = [const { AtomicU64::new(0) }; 32];
+static PLACED: [AtomicI64; 4] = [const { AtomicI64::new(0) }; 4];
 static COUNT: AtomicUsize = AtomicUsize::new(0);
 static FUNC: AtomicU64 = AtomicU64::new(0);
 /// WM_NCCREATE 拆开以后的 CREATESTRUCT（80 字节）和两个名字的头 20 个字
@@ -101,6 +112,19 @@ extern "win64" fn keainie_window_procedure(params: *mut u8, length: u32, out: *m
         let buffer = params.add(wine::WIN_PROC_PACKED);
         // 照 user32 的 unpack_message：带数据的消息 lParam 指着数据；CREATESTRUCT 里换成 0xffffffff 的名字指着后面的字
         let lparam = if packed { buffer as u64 } else { params.add(0x20).cast::<u64>().read() };
+        if n < SEEN.len() {
+            WPARAMS[n].store(params.add(0x18).cast::<u64>().read(), Ordering::Relaxed);
+            let seen_l = match message {
+                WM_WINDOWPOSCHANGING | WM_WINDOWPOSCHANGED if packed => u64::from(buffer.add(32).cast::<u32>().read()),
+                _ => lparam,
+            };
+            LPARAMS[n].store(seen_l, Ordering::Relaxed);
+            if message == WM_WINDOWPOSCHANGED && packed {
+                for (i, slot) in PLACED.iter().enumerate() {
+                    slot.store(i64::from(buffer.add(16 + i * 4).cast::<i32>().read()), Ordering::Relaxed);
+                }
+            }
+        }
         if message == WM_NCCREATE || message == WM_CREATE {
             let mut text = buffer.add(CREATE_STRUCT_SIZE) as u64;
             for at in [0x38, 0x40] {
@@ -205,6 +229,10 @@ fn names() -> std::collections::BTreeMap<u32, String> {
         (MESSAGE, "NtUserMessageCall"),
         (HWND_PARAM, "NtUserCallHwndParam"),
         (HWND, "NtUserCallHwnd"),
+        (SHOW, "NtUserShowWindow"),
+        (REDRAW, "NtUserRedrawWindow"),
+        (FOREGROUND, "NtUserGetForegroundWindow"),
+        (THREAD_STATE, "NtUserGetThreadState"),
     ]
     .into_iter()
     .map(|(n, s)| (n, s.to_string()))
@@ -216,6 +244,8 @@ struct Probe {
     calls: Arc<TestCalls>,
     process: Process,
     create_stub: u64,
+    show_stub: u64,
+    redraw_stub: u64,
     teb: Box<[u64; 0x200]>,
     nt: Arc<NtThread>,
     class: Text,
@@ -225,7 +255,7 @@ impl Probe {
     fn new() -> Probe {
         let calls = calls();
         calls.set_wine_checked(true);
-        let stubs = stubs(&[CREATE, RETURN, MESSAGE]);
+        let stubs = stubs(&[CREATE, RETURN, MESSAGE, SHOW, REDRAW]);
         KEAINIE_WINDOW_RETURN.store(stubs[1], Ordering::Relaxed);
         MESSAGE_STUB.store(stubs[2], Ordering::Relaxed);
         let mut process = Process::new(calls.clone().by_number(names())).unwrap();
@@ -233,7 +263,9 @@ impl Probe {
         let teb = Box::new([0u64; 0x200]);
         let nt = Arc::new(NtThread::new(0));
         nt.set_teb(teb.as_ptr() as u64);
-        let probe = Probe { calls, process, create_stub: stubs[0], teb, nt, class: text("KeainieWindowProbe") };
+        let (create_stub, show_stub, redraw_stub) = (stubs[0], stubs[3], stubs[4]);
+        let probe =
+            Probe { calls, process, create_stub, show_stub, redraw_stub, teb, nt, class: text("KeainieWindowProbe") };
         // 文档「WNDCLASSEXW」：cbSize 80、窗口过程、实例
         let mut wc = [0u8; 80];
         wc[0..4].copy_from_slice(&80u32.to_le_bytes());
@@ -292,6 +324,32 @@ impl Probe {
             create(0, class, 0, title.at(), style, x, y, cx, cy, parent, 0, SELF, PARAMS, 0, SELF, class_chars, 0)
         });
         hwnd as u32
+    }
+
+    /// 从 Windows 那一侧调一个 4 个参数的入口（能开回调）
+    fn call(&self, stub: u64, arguments: [u64; 4]) -> u32 {
+        COUNT.store(0, Ordering::Relaxed);
+        let _in = self.nt.enter();
+        let thread = Thread::new(&self.process).unwrap();
+        type Call = extern "win64" fn(u64, u64, u64, u64) -> u64;
+        // 安全：入口是和 ntdll.dll 一样的那段
+        let call: Call = unsafe { std::mem::transmute(stub) };
+        let [a, b, c, d] = arguments;
+        thread.windows(|| call(a, b, c, d)) as u32
+    }
+
+    /// 窗口过程看到的：消息、wParam、lParam（WINDOWPOS 的记标志）
+    fn messages(&self) -> Vec<(u32, u64, u64)> {
+        let n = COUNT.load(Ordering::Relaxed).min(SEEN.len());
+        (0..n)
+            .map(|i| {
+                (
+                    SEEN[i].load(Ordering::Relaxed),
+                    WPARAMS[i].load(Ordering::Relaxed),
+                    LPARAMS[i].load(Ordering::Relaxed),
+                )
+            })
+            .collect()
     }
 
     fn seen(&self) -> Vec<(u32, u32)> {
@@ -419,7 +477,92 @@ fn unchecked_win32u_has_no_windows() {
     let answer = calls.clone().by_number(names());
     let args = [0u64; 17];
     // 安全：参数在这次调用里一直在
-    for number in [CREATE, MESSAGE, HWND, HWND_PARAM] {
+    for number in [CREATE, MESSAGE, HWND, HWND_PARAM, SHOW, REDRAW, FOREGROUND, THREAD_STATE] {
         assert_eq!(answer(number, unsafe { Arguments::new(args.as_ptr()) }), NOT_IMPLEMENTED);
     }
+}
+
+/// 真 Windows 2022、2025 的 `Window/show`、`Window/show_detail`（ADR 0233）：ShowWindow(SW_SHOWNORMAL) 依次发
+/// WM_SHOWWINDOW(1, 0)、WM_WINDOWPOSCHANGING（显示：0043）、WM_WINDOWPOSCHANGING（激活时放到最上面：0003）、WM_ACTIVATEAPP(1)、
+/// WM_NCACTIVATE(1, 0) 里问三次图标（2、0、1）、WM_ACTIVATE(WA_ACTIVE, 0) 里给焦点：WM_IME_SETCONTEXT(1, C000000F)、
+/// WM_IME_NOTIFY(2, 0)、WM_SETFOCUS(0)；画边框 WM_NCPAINT(1)、擦背景 WM_ERASEBKGND；WM_WINDOWPOSCHANGED（10001843，100,100 320×240），
+/// 再补发 WM_SIZE(0, 304×201)、WM_MOVE(108,131)。之后看得见、是前台窗口、活动窗口、有焦点（`Window/after_show`）；
+/// UpdateWindow 发一次 WM_PAINT（`Window/update`）。已经看得见的再 ShowWindow 答 1，不发消息
+#[test]
+fn showing_a_window_activates_and_focuses_it() {
+    use base_nt::window::*;
+    let _serial = one_at_a_time();
+    reset_answers();
+    let probe = Probe::new();
+    let hwnd = probe.create(WS_OVERLAPPEDWINDOW, [100, 100, 320, 240], 0);
+    assert_ne!(hwnd, 0);
+    assert_eq!(probe.ask(FOREGROUND, &[]), 0);
+    assert_eq!(probe.call(probe.show_stub, [u64::from(hwnd), u64::from(SW_SHOWNORMAL), 0, 0]), 0, "原来看不见");
+    let pair = |low: u64, high: u64| low | high << 16;
+    assert_eq!(
+        probe.messages(),
+        vec![
+            (WM_SHOWWINDOW, 1, 0),
+            (WM_WINDOWPOSCHANGING, 0, 0x0043),
+            (WM_WINDOWPOSCHANGING, 0, 0x0003),
+            (WM_ACTIVATEAPP, 1, 0),
+            (WM_NCACTIVATE, 1, 0),
+            (WM_GETICON, 2, 0),
+            (WM_GETICON, 0, 0),
+            (WM_GETICON, 1, 0),
+            (WM_ACTIVATE, 1, 0),
+            (WM_IME_SETCONTEXT, 1, 0xC000_000F),
+            (WM_IME_NOTIFY, 2, 0),
+            (WM_SETFOCUS, 0, 0),
+            (WM_NCPAINT, 1, 0),
+            (WM_ERASEBKGND, 0, 0),
+            (WM_WINDOWPOSCHANGED, 0, 0x1000_1843),
+            (WM_SIZE, 0, pair(304, 201)),
+            (WM_MOVE, 0, pair(108, 131)),
+        ]
+    );
+    let placed: Vec<i64> = PLACED.iter().map(|p| p.load(Ordering::Relaxed)).collect();
+    assert_eq!(placed, vec![100, 100, 320, 240], "WM_WINDOWPOSCHANGED 带的是真的位置、大小");
+    assert_eq!(probe.hwnd(hwnd, wine::CALL_HWND_IS_WINDOW_VISIBLE), 1);
+    assert_eq!(probe.ask(FOREGROUND, &[]), hwnd);
+    assert_eq!(probe.ask(THREAD_STATE, &[u64::from(wine::THREAD_STATE_FOCUS_WINDOW)]), hwnd);
+    assert_eq!(probe.ask(THREAD_STATE, &[u64::from(wine::THREAD_STATE_ACTIVE_WINDOW)]), hwnd);
+    assert_eq!(probe.ask(THREAD_STATE, &[u64::from(wine::THREAD_STATE_IS_FOREGROUND)]), 1);
+    assert_eq!(probe.rect(hwnd, wine::CALL_HWND_PARAM_GET_CLIENT_RECT), Some([0, 0, 304, 201]));
+
+    // UpdateWindow：RDW_UPDATENOW | RDW_ALLCHILDREN
+    assert_eq!(probe.call(probe.redraw_stub, [u64::from(hwnd), 0, 0, 0x0180]), 1);
+    assert_eq!(probe.messages(), vec![(WM_PAINT, 0, 0)]);
+
+    // 已经看得见：答 1，什么也不发
+    assert_eq!(probe.call(probe.show_stub, [u64::from(hwnd), u64::from(SW_SHOWNORMAL), 0, 0]), 1);
+    assert!(probe.messages().is_empty());
+}
+
+/// SW_SHOWNA 只显示、不激活：没有激活和焦点那一串（文档「ShowWindow」）；看不见的窗口 UpdateWindow 什么也不发
+#[test]
+fn showing_without_activation_leaves_focus_alone() {
+    use base_nt::window::*;
+    let _serial = one_at_a_time();
+    reset_answers();
+    let probe = Probe::new();
+    let hwnd = probe.create(WS_OVERLAPPEDWINDOW, [100, 100, 320, 240], 0);
+    assert_eq!(probe.call(probe.redraw_stub, [u64::from(hwnd), 0, 0, 0x0180]), 1);
+    assert!(probe.messages().is_empty(), "看不见的不画");
+    assert_eq!(probe.call(probe.show_stub, [u64::from(hwnd), u64::from(SW_SHOWNA), 0, 0]), 0);
+    let messages: Vec<u32> = probe.messages().iter().map(|m| m.0).collect();
+    assert_eq!(
+        messages,
+        vec![WM_SHOWWINDOW, WM_WINDOWPOSCHANGING, WM_NCPAINT, WM_ERASEBKGND, WM_WINDOWPOSCHANGED, WM_SIZE, WM_MOVE]
+    );
+    assert_eq!(
+        probe.messages()[1].2,
+        u64::from(SWP_SHOWWINDOW | SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE | SWP_NOZORDER)
+    );
+    assert_eq!(probe.ask(FOREGROUND, &[]), 0);
+    assert_eq!(probe.ask(THREAD_STATE, &[u64::from(wine::THREAD_STATE_FOCUS_WINDOW)]), 0);
+    assert_eq!(probe.hwnd(hwnd, wine::CALL_HWND_IS_WINDOW_VISIBLE), 1);
+    // 不是窗口：答 0、错误码 1400
+    assert_eq!(probe.call(probe.show_stub, [u64::from(hwnd ^ 0x1_0000), u64::from(SW_SHOW), 0, 0]), 0);
+    assert_eq!(probe.last_error(), 1400);
 }

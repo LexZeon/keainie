@@ -14,6 +14,9 @@
  * 换一个实例、全局类、名字多长、拿原子查、注销以后。错误码在调用后单独一句读，不和别的调用放在同一个 printf 的参数里。
  * 类的原子和别的表（ADR 0228，顾问提醒）：和全局原子表（「GlobalAddAtomW」「GlobalFindAtomW」「GlobalGetAtomNameW」）、
  * 注册的窗口消息（「RegisterWindowMessageW」）、注册的剪贴板格式（「RegisterClipboardFormatW」「GetClipboardFormatNameW」）是不是同一张表、同名是不是同一个号。
+ * 每一段另打一行细节（`Window/<段>_detail`，ADR 0233）：几种消息收到时的参数，照文档「WINDOWPOS」「WM_WINDOWPOSCHANGING」「WM_GETICON」
+ * 「WM_IME_SETCONTEXT」「WM_IME_NOTIFY」「WM_NCPAINT」「WM_ERASEBKGND」「WM_MOVE」「WM_ACTIVATE」「WM_NCACTIVATE」「WM_ACTIVATEAPP」「WM_SETFOCUS」
+ * 「WM_KILLFOCUS」「WM_SHOWWINDOW」：别的窗口只打有没有（w）、线程号只打是不是 0，DC 打是哪一类；原来那一行不变。
  * 依据：文档「CreateWindowExW」「ShowWindow」「UpdateWindow」「DestroyWindow」「Window Messages」；
  * 环境（会话、窗口站、桌面）：「ProcessIdToSessionId」「GetUserObjectInformationW」「Window Stations」。
  * 20 秒还没完就自己退出（卡在等别的进程答消息时，不拖住整个工作流）。
@@ -26,6 +29,8 @@
 static UINT seen[MOST];
 static WPARAM seen_w[MOST];
 static LPARAM seen_l[MOST];
+/* 收到时就记下的细节（WINDOWPOS 这类指针过后就不在了）；空的是这种消息不打细节 */
+static char seen_d[MOST][72];
 static int count;
 static HWND main_window;
 /* 第一次 WM_PAINT 里看到的：DC 是哪一类、要不要擦背景、要画的地方是不是整个客户区、两次 FillRect、EndPaint 答什么 */
@@ -265,9 +270,47 @@ static void class_atoms(void)
     if (klass) UnregisterClassW(L"KeainieAtomX", self);
 }
 
+/* 别的窗口：没有（0）、HWND_TOP 这几个特别的值原样，真的窗口打 w */
+static const char *other(HWND h)
+{
+    static char text[4][16]; static int next;
+    char *t = text[next++ % 4];
+    if (h == NULL) return "0";
+    if (h == HWND_BOTTOM) return "bottom";
+    if (h == HWND_TOPMOST) return "topmost";
+    if (h == HWND_NOTOPMOST) return "notopmost";
+    if (h == main_window) return "self";
+    snprintf(t, 16, "w");
+    return t;
+}
+
+static void detail(char *d, UINT msg, WPARAM wp, LPARAM lp)
+{
+    d[0] = 0;
+    switch (msg) {
+    case WM_WINDOWPOSCHANGING: case WM_WINDOWPOSCHANGED: {
+        const WINDOWPOS *p = (const WINDOWPOS *)lp;
+        snprintf(d, 72, "after=%s %d,%d %dx%d flags=%04X", other(p->hwndInsertAfter), p->x, p->y, p->cx, p->cy, p->flags);
+        break;
+    }
+    case WM_GETICON: snprintf(d, 72, "%lu dpi=%ld", (unsigned long)wp, (long)lp); break;
+    case WM_IME_SETCONTEXT: snprintf(d, 72, "%lu %08lX", (unsigned long)wp, (unsigned long)lp); break;
+    case WM_IME_NOTIFY: snprintf(d, 72, "%lu %ld", (unsigned long)wp, (long)lp); break;
+    case WM_NCPAINT: snprintf(d, 72, "%s", wp == 1 ? "1" : wp ? (GetObjectType((HGDIOBJ)wp) == OBJ_REGION ? "region" : "other") : "0"); break;
+    case WM_ERASEBKGND: snprintf(d, 72, "dc=%lu", wp ? (unsigned long)GetObjectType((HGDIOBJ)wp) : 0UL); break;
+    case WM_MOVE: snprintf(d, 72, "%d,%d", (short)LOWORD(lp), (short)HIWORD(lp)); break;
+    case WM_ACTIVATE: snprintf(d, 72, "%lu other=%s", (unsigned long)LOWORD(wp), other((HWND)lp)); break;
+    case WM_NCACTIVATE: snprintf(d, 72, "%lu %s", (unsigned long)wp, lp == 0 ? "0" : lp == -1 ? "-1" : "h"); break;
+    case WM_ACTIVATEAPP: snprintf(d, 72, "%lu thread=%d", (unsigned long)wp, lp != 0); break;
+    case WM_SETFOCUS: case WM_KILLFOCUS: snprintf(d, 72, "%s", other((HWND)wp)); break;
+    case WM_SHOWWINDOW: snprintf(d, 72, "%lu %ld", (unsigned long)wp, (long)lp); break;
+    default: break;
+    }
+}
+
 static LRESULT CALLBACK record(HWND w, UINT msg, WPARAM wp, LPARAM lp)
 {
-    if (count < MOST) { seen[count] = msg; seen_w[count] = wp; seen_l[count] = lp; count++; }
+    if (count < MOST) { seen[count] = msg; seen_w[count] = wp; seen_l[count] = lp; detail(seen_d[count], msg, wp, lp); count++; }
     if (msg == WM_PAINT) { first_paint(w); return 0; }
     return DefWindowProcW(w, msg, wp, lp);
 }
@@ -285,6 +328,14 @@ static void phase(const char *name)
             printf("(%lu)", (unsigned long)(seen_w[i] & 0xffff));
     }
     if (count >= MOST) printf(" …");
+    printf("\n");
+    /* 细节：同样一个接一个，有细节的消息带上 [ ] */
+    printf("Window/%s_detail\t", name);
+    for (i = 0; i < count && i < MOST; i++) {
+        if (seen[i] >= 0xC000) printf(i ? " reg" : "reg");
+        else printf(i ? " %04x" : "%04x", seen[i]);
+        if (seen_d[i][0]) printf("[%s]", seen_d[i]);
+    }
     printf("\n");
     count = 0;
 }
