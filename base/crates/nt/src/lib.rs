@@ -25,6 +25,7 @@ pub mod numbers;
 pub mod object;
 pub mod pipe;
 pub mod process;
+pub mod queue;
 pub mod registry;
 pub mod section;
 pub mod space;

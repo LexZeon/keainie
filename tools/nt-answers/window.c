@@ -349,6 +349,8 @@ static void where(const char *name)
            GetForegroundWindow() == main_window, GetFocus() == main_window, GetActiveWindow() == main_window);
 }
 
+#include "w_queue.h"
+
 static DWORD WINAPI watchdog(void *p)
 {
     (void)p; Sleep(20000);
@@ -446,6 +448,8 @@ int main(void)
         printf("Window/owner_after_destroy\t%lu error=%lu process=%s\n", (unsigned long)thread, (unsigned long)GetLastError(),
                process == 0x5a5a5a5a ? "untouched" : process == 0 ? "zero" : "other");
     }
+    /* 消息队列八题（w_queue.h）：答错了也照样走到 END，END 只说程序走完了 */
+    probe_queue();
     printf("END\tok\n");
     return 0;
 }

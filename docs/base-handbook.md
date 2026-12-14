@@ -21,7 +21,7 @@
 - 第 1 条要靠真程序检验：挑一个真的开源程序当靶子（NEEDS_YOU.md 第 4 项等用户点头）。
 
 ## 现在在哪
-- **三角形画出来了**（2026-12-14，[ADR 0239](adr/0239-triangle-drawn-on-the-base.md)）：自己编的 D3D11 小程序（`tools/nt-answers/triangle.c`，用编好的着色器）在底座上经 DXMT 画进真的 Mac 窗口，读回的像素、每一步的答案和 Wine k7 + DXMT 一字不差（**三角形 12 / 12**），整个程序 390 毫秒（Wine k7 557）。每轮手动跑：`tools/nt-answers/triangle.sh <keainie-base> <ntdll.dll> <工作文件夹>`（会在屏幕上开窗口，不进 check.sh）。
+- **三角形画出来了**（2026-12-14，[ADR 0239](adr/0239-triangle-drawn-on-the-base.md)）：自己编的 D3D11 小程序（`tools/nt-answers/triangle.c`，用编好的着色器）在底座上经 DXMT 画进真的 Mac 窗口，读回的像素、每一步的答案和**真 Windows**（GitHub 的 Server 2022、2025 用 WARP 画，[ADR 0240](adr/0240-message-queue-and-real-windows-triangle.md)）、和 Wine k7 + DXMT 都一字不差（**三角形 12 / 12**），整个程序 390 毫秒（Wine k7 557）。每轮手动跑：`tools/nt-answers/triangle.sh <keainie-base> <ntdll.dll> <工作文件夹>`（会在屏幕上开窗口，不进 check.sh）。
 - **第 ① 关过了，现在是第 ② 关（考卷）**（2026-12-12，Rosetta 恢复后第一次在 x86_64 上跑）：自己编的最小 exe（`tools/nt-answers/hello.c`）
   由启动程序 `keainie-base` 跑起来，打印一行字、退出码 0。进程里只有系统的库和 `keainie-base` 自己（`DYLD_PRINT_LIBRARIES` 看过，47 个），
   没有 Wine 的 unix 侧代码，没开 wineserver。一条命令复现：`keainie-base <钉死的 k6 ntdll.dll> hello.exe`（`tests/run_exe.rs`）。
@@ -409,9 +409,10 @@
     下一个主线轮搬 `diagnose/` 的两个文件（T-264 的 `diagnose.tsv`）。
     **真窗口有了**（[ADR 0238](adr/0238-real-mac-window-for-dxmt.md)，新一组底座 3 轮的第一轮）：顶层窗口在 Mac 主线程上建 NSWindow 加客户区视图（有人要时才建），可执行文件导出 `macdrv_functions`，只填 DXMT 用的 5 项；先认 winemetal.so 的 LC_UUID，对过布局的两版 v0.81 才给表（顾问提醒）。三角形题过了建 Metal 视图，设备和交换链都建好，停在编着色器：Wine 的 d3dcompiler_47.dll 导入 wined3d.dll，wined3d 要它的 unix 那一半，底座不装运行时自己的 unix 库。
     **三角形画出来了**（[ADR 0239](adr/0239-triangle-drawn-on-the-base.md)，这一组底座 3 轮的第二轮）：triangle.c 有编好的着色器就直接用（Wine k7 上 `--save-shaders` 写出来、进了仓库），底座上 12 行和 Wine k7 一字不差，读回的像素对。
-    **下一轮底座**（这一组第三轮）：PeekMessage。先问真 Windows（Codex T-269 的题稿到了就用）：发来的和投递的谁先、PM_NOREMOVE、过滤范围、WM_PAINT / WM_TIMER 排最后、WM_QUIT；底座照答，取消息时顺带把 Mac 窗口的事件清掉（主线程上 `nextEventMatchingMask` 那一套经 on_main 做，或者主线程自己清，先量）。顺带：ShowWindow 不激活的命令（SW_SHOWNOACTIVATE、SW_SHOWNA）Mac 窗口不抢前台。三角形的停留模式（`triangle.exe 3000`）能正常收消息、窗口不转圈算过。
+    **消息队列有了投递的一半**（[ADR 0240](adr/0240-message-queue-and-real-windows-triangle.md)，这一组第三轮）：PostMessage、PeekMessage、GetMessage、PostQuitMessage、GetQueueStatus；窗口题加了消息队列九行（Codex T-269，真 Windows 两版全是 1），底座对 3 行，窗口题 208 / 241；三角形加了 WARP 跑法，真 Windows 两版和底座一字不差；空队列 PeekMessage 底座 73 纳秒、Wine k7 299。
+    **下一组底座**：消息队列的另一半。1）跨线程 SendMessage（同步发来的在 Peek、Get 里先处理，`send_order_*`）；2）SetTimer、KillTimer、WM_TIMER 和 WM_PAINT 排在投递的后面、ValidateRect（`priority_*`，做完 `queue_quit` 也跑得到）；3）取 Mac 窗口自己的事件（等 Codex T-271），三角形停留模式窗口不转圈；顺带 ShowWindow 不激活的命令 Mac 窗口不抢前台。
     之后：DestroyWindow（拆 Mac 那一半，Codex T-266 的表）→ GDI（别的窗口上 Mac 屏幕）、DC、改大小。计时精度（NtSetTimerResolution）等问过真 Windows 再做。
-    底座那一轮的第一条命令：`grep -n "PeekMessage\|PEEK_MESSAGE" base/crates/host/src/*.rs base/crates/host/src/wine.rs | head -20`。
+    底座那一轮的第一条命令：`grep -n "MESSAGE_CALL_\|fn message_call" base/crates/host/src/wine.rs base/crates/host/src/calls.rs | head -20`（跨线程 SendMessage 从 NtUserMessageCall 的子号进来）。
     主线轮还要记一件：英文系统下运行日志结尾那行半中半英（`==== 程序结束：Exit code 0，运行 2.0 秒 ====`，结尾的框是 `keainie_core::runlog::footer` 写死的中文），搬 keainie_core 那一轮一起改。
     三角形怎么跑：`mkdir -p tri && cp triangle.exe tri/ && ln -s ~/.keainie/components/keainie-dxmt-v0.81-k1/x86_64-windows/{d3d11,dxgi,winemetal}.dll tri/`，
     再在 tri 里 `keainie-base --ntdll-start <运行时>/lib/wine/x86_64-windows/ntdll.dll triangle.exe`。
@@ -575,6 +576,7 @@
 | 内存题偶尔答 C0000018（2026-12-13） | `questions` 测试 17 次里 1 次：`NtMapViewOfSection/address` 先放掉 1 MB、再往里映射，答「地址冲突」。放掉的内存底座直接 `munmap` 还给 Mac，中间底座自己（记答案、Mac 的内存分配器）可能刚好拿走那一段；同一批题一次只跑一组（`turn()`），不是别的测试抢的 | 不是这一轮的改动带来的（只挪了时间；改动前的版本 8 次没碰上，次数太少说明不了） | **解决了（2026-12-14，ADR 0219）**：放掉的盖成 `PROT_NONE` 占位留在底座手里，再要先用留着的；复现测试 200 轮 149 → 0 |
 | 子进程环境里多一项 `PROCESSOR_ARCHITECTURE`（2026-12-13） | 第四十四批给子进程 4 项，子进程看到 5 项（空块看到 1 项）；真 Windows 原样到。临时打印核对过底座交出去的块一字不差，多的那项是子进程里借来的 ntdll.dll 启动时自己补的（它里面有 PROCESSOR_ARCHITECTURE、ProgramW6432 这几个字串，ADR 0215） | 排除了「底座读块、传块时加的」 | 找它在 ntdll.dll 启动的哪一步（Wine 源码当线索），看能不能在那一步之前把块交给它而不让它改；不行就等那一步换成底座自己的 |
 | 底座上 Wine 的 d3dcompiler_47.dll 装不上（2026-12-14） | 它导入 wined3d.dll（Wine 把 vkd3d-shader 编在 wined3d 里），wined3d 初始化要它的 unix 库 wined3d.so；底座不装运行时自己的 unix 库（ADR 0235），wined3d 拿空句柄调 2 号，初始化失败，`LoadLibrary("d3dcompiler_47.dll")` 答空。真 Windows 的 d3dcompiler 不靠 wined3d | 不用微软的 d3dcompiler 文件（LEGAL.md）；不为 wined3d 单开特例 | 三角形先用编好的着色器绕过去（ADR 0238 下一轮）；之后看运行时编着色器的程序多不多，再在「给 wined3d 的 unix 那一半装一个底座自己的替身」和「换一个不靠 wined3d 的着色器编译器」之间定 |
+| 进出底座的固定开销涨了（2026-12-14） | bench 的「编号不存在的调用」ADR 0208 量的是 27 纳秒，现在 45；同一时刻改之前、改之后的底座一样（45、45），Wine 同期看时间 52 → 49 | 不是 ADR 0240 这一轮（交替量过）；整台机器慢了说不通（Wine 没慢）。空程序启动也对代码摆放敏感：ADR 0240 多 21 KB 代码、启动时不多做事，启动慢 1 毫秒（代码在不登记也慢，代码拿掉就不慢） | 拿 ADR 0208 以后每一轮的底座各编一份，交替量「编号不存在的调用」和空程序启动，找是哪一轮涨的；再看 Rosetta 下启动时间和二进制大小、函数摆放的关系 |
 | arm64 原生时按节设权限 | 现在能按 4 KB 设，靠的是 Rosetta 进程用 4 KB 的页；arm64 进程的页是 16 KB，相邻两节会落在同一页（顾问提醒） | 程序自己申请的内存已经能处理：按最宽的放行（ADR 0135） | exe 的代码节和数据节落在同一页时，macOS 不许又写又执行，做 arm64 时再定 |
 
 ## 每轮规矩

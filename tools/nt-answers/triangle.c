@@ -7,7 +7,9 @@
 // 窗口大小、显卡名、特性等级和机器有关，不打。
 //
 // 编译（mingw-w64）：x86_64-w64-mingw32-gcc -O2 -Wall -Wextra -o triangle.exe triangle.c -ld3d11 -ldxguid
-// 运行：triangle.exe [停留的毫秒数，默认 0] [--save-shaders]。
+// 运行：triangle.exe [停留的毫秒数，默认 0] [--save-shaders] [--warp]。
+// --warp：用 D3D 自带的软件光栅化（D3D_DRIVER_TYPE_WARP）代替显卡，给没有显卡的真 Windows（GitHub 的机器）答题用（ADR 0240）；
+// 读的两个像素都不在三角形的边上（中心在三角形正中、角上是清屏色），各家光栅化在边上的差别碰不到。
 // 着色器：当前文件夹里有编好的 triangle.vs.dxbc、triangle.ps.dxbc 就直接用（游戏一般也带编好的着色器，打 shaders=file）；
 // 没有就在运行时用 d3dcompiler_47.dll 编（真 Windows 自带，Wine 也有），带 --save-shaders 时把编出来的写成这两个文件（ADR 0239）。
 #define COBJMACROS
@@ -96,7 +98,11 @@ static void pixel(ID3D11DeviceContext *context, ID3D11Texture2D *staging, UINT x
 
 int main(int argc, char **argv) {
     int hold = argc > 1 ? atoi(argv[1]) : 0;
-    int save_shaders = argc > 2 && strcmp(argv[2], "--save-shaders") == 0;
+    int save_shaders = 0, warp = 0;
+    for (int i = 2; i < argc; i++) {
+        save_shaders |= strcmp(argv[i], "--save-shaders") == 0;
+        warp |= strcmp(argv[i], "--warp") == 0;
+    }
     HINSTANCE instance = GetModuleHandleW(NULL);
     WNDCLASSW window_class = {0};
     window_class.lpfnWndProc = procedure;
@@ -128,8 +134,8 @@ int main(int argc, char **argv) {
     IDXGISwapChain *chain = NULL;
     ID3D11Device *device = NULL;
     ID3D11DeviceContext *context = NULL;
-    HRESULT hr = D3D11CreateDeviceAndSwapChain(NULL, D3D_DRIVER_TYPE_HARDWARE, NULL, 0, NULL, 0, D3D11_SDK_VERSION,
-                                               &desc, &chain, &device, NULL, &context);
+    HRESULT hr = D3D11CreateDeviceAndSwapChain(NULL, warp ? D3D_DRIVER_TYPE_WARP : D3D_DRIVER_TYPE_HARDWARE, NULL, 0, NULL, 0,
+                                               D3D11_SDK_VERSION, &desc, &chain, &device, NULL, &context);
     result("device", hr);
     if (FAILED(hr)) {
         return 1;

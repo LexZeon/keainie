@@ -208,6 +208,10 @@ pub struct Calls<H: Host, P> {
     one_param_told: std::sync::Mutex<std::collections::BTreeSet<u32>>,
     /// GDI 对象表（ADR 0224，[`Calls::place_gdi`]）：放了才有
     gdi: std::sync::Mutex<Option<crate::gdi::Table>>,
+    /// 每条线程的消息队列（ADR 0240），按线程号；第一次投递、取的时候才有
+    queues: std::sync::Mutex<std::collections::HashMap<u64, base_nt::queue::Queue>>,
+    /// 有人投递了：在 GetMessage 里等的线程醒来再看一眼自己的队列
+    queue_changed: std::sync::Condvar,
 }
 
 type Handler<H, P> = fn(&Calls<H, P>, &Arguments) -> Status;
@@ -371,6 +375,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             gdi: std::sync::Mutex::new(None),
             screen: std::sync::OnceLock::new(),
             one_param_told: std::sync::Mutex::new(std::collections::BTreeSet::new()),
+            queues: std::sync::Mutex::new(std::collections::HashMap::new()),
+            queue_changed: std::sync::Condvar::new(),
         }
     }
 
@@ -501,6 +507,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             "NtUserGetForegroundWindow" => Self::foreground_window,
             "NtUserGetThreadState" => Self::thread_state,
             "NtUserRedrawWindow" => Self::redraw_window,
+            "NtUserPostMessage" => Self::post_message,
+            "NtUserPostQuitMessage" => Self::post_quit_message,
+            "NtUserPeekMessage" => Self::peek_message,
+            "NtUserGetMessage" => Self::get_message,
+            "NtUserGetQueueStatus" => Self::queue_status,
             "NtGdiDeleteObjectApp" => Self::gdi_delete_object,
             _ => return None,
         })
@@ -2134,6 +2145,137 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// 文档「SendMessage」那一类调用的入口（7 个参数见 [`crate::wine::MESSAGE_CALL_DEF_WINDOW_PROC`]）。现在只做 DefWindowProc，
     /// 别的种类答 0
+    /// 文档「PostMessageW」：放进建这个窗口的线程的队列，马上答 TRUE；窗口给 0 是投给自己这条线程（同 PostThreadMessage）。
+    /// 窗口不在答 FALSE、错误码 1400。HWND_BROADCAST 还没做（也答窗口不在）
+    fn post_message(&self, a: &Arguments) -> Status {
+        const ERROR_INVALID_WINDOW_HANDLE: u32 = 1400;
+        let hwnd = a.get(0);
+        let (full, thread) = if hwnd == 0 {
+            (0, Self::thread_id())
+        } else {
+            match self.windows.full(hwnd).zip(self.windows.with(hwnd, |w| w.thread)) {
+                Some(found) => found,
+                None => {
+                    self.set_last_error(ERROR_INVALID_WINDOW_HANDLE);
+                    return Status(0);
+                }
+            }
+        };
+        let message = base_nt::queue::Message {
+            hwnd: full,
+            message: a.get(1) as u32,
+            wparam: a.get(2),
+            lparam: a.get(3),
+            time: Self::tick_count(),
+        };
+        self.queues.lock().unwrap_or_else(std::sync::PoisonError::into_inner).entry(thread).or_default().post(message);
+        self.queue_changed.notify_all();
+        Status(1)
+    }
+
+    /// 文档「PostQuitMessage」：给自己这条线程记一个 WM_QUIT（[`base_nt::queue::Queue::post_quit`]）
+    fn post_quit_message(&self, a: &Arguments) -> Status {
+        let thread = Self::thread_id();
+        self.queues
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .entry(thread)
+            .or_default()
+            .post_quit(a.get(0) as u32 as i32);
+        self.queue_changed.notify_all();
+        Status(1)
+    }
+
+    /// 文档「GetQueueStatus」：现在只认得投递的消息（QS_POSTMESSAGE）
+    fn queue_status(&self, a: &Arguments) -> Status {
+        let thread = Self::thread_id();
+        let mut queues = self.queues.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        Status(queues.entry(thread).or_default().status(a.get(0) as u32))
+    }
+
+    /// PeekMessage、GetMessage 的窗口参数（文档「PeekMessageW」的 hWnd）：0 是全要，-1 是只要线程消息；
+    /// 别的要是还在的窗口，不在答 None
+    fn message_filter(&self, hwnd: u64, first: u64, last: u64) -> Option<base_nt::queue::Filter> {
+        use base_nt::queue::{Filter, Window};
+        let window = match hwnd {
+            0 => Window::Any,
+            _ if hwnd as u32 == u32::MAX => Window::ThreadOnly,
+            _ => Window::Only(self.windows.full(hwnd)?),
+        };
+        Some(Filter { window, first: first as u32, last: last as u32 })
+    }
+
+    /// 照过滤条件从自己的队列里取一条，写进程序给的 MSG（写不进去的不取走）。答取到的消息号，没有可取的答 None
+    fn take_message(
+        queues: &mut std::collections::HashMap<u64, base_nt::queue::Queue>,
+        memory: &ProgramMemory,
+        filter: base_nt::queue::Filter,
+        remove: bool,
+        at: u64,
+    ) -> Option<Result<u32, ()>> {
+        let queue = queues.entry(Self::thread_id()).or_default();
+        let found = queue.take(filter, false)?;
+        if !memory.write(at, &found.to_bytes()) {
+            return Some(Err(()));
+        }
+        if remove {
+            queue.take(filter, true);
+        }
+        Some(Ok(found.message))
+    }
+
+    /// 文档「PeekMessageW」：有就答 TRUE、写进 MSG，PM_REMOVE 时取走；没有答 FALSE，不等。
+    /// 高 16 位给了种类（PM_QS_*）又不含投递的，投递的不取。窗口不在答 FALSE、错误码 1400
+    fn peek_message(&self, a: &Arguments) -> Status {
+        const ERROR_INVALID_WINDOW_HANDLE: u32 = 1400;
+        const ERROR_NOACCESS: u32 = 998;
+        let Some(filter) = self.message_filter(a.get(1), a.get(2), a.get(3)) else {
+            self.set_last_error(ERROR_INVALID_WINDOW_HANDLE);
+            return Status(0);
+        };
+        let flags = a.get(4) as u32;
+        let kinds = flags >> 16;
+        if kinds != 0 && kinds & base_nt::queue::QS_POSTMESSAGE == 0 {
+            return Status(0);
+        }
+        let mut queues = self.queues.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        match Self::take_message(&mut queues, &self.memory, filter, flags & base_nt::queue::PM_REMOVE != 0, a.get(0)) {
+            Some(Ok(_)) => Status(1),
+            Some(Err(())) => {
+                self.set_last_error(ERROR_NOACCESS);
+                Status(0)
+            }
+            None => Status(0),
+        }
+    }
+
+    /// 文档「GetMessageW」：等到有一条照过滤条件取得到的，取走、写进 MSG；是 WM_QUIT 答 0，别的答 1；
+    /// 窗口不在答 -1、错误码 1400
+    fn get_message(&self, a: &Arguments) -> Status {
+        const ERROR_INVALID_WINDOW_HANDLE: u32 = 1400;
+        const ERROR_NOACCESS: u32 = 998;
+        let Some(filter) = self.message_filter(a.get(1), a.get(2), a.get(3)) else {
+            self.set_last_error(ERROR_INVALID_WINDOW_HANDLE);
+            return Status(u32::MAX);
+        };
+        let mut queues = self.queues.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        loop {
+            match Self::take_message(&mut queues, &self.memory, filter, true, a.get(0)) {
+                Some(Ok(message)) => return Status(u32::from(message != base_nt::queue::WM_QUIT)),
+                Some(Err(())) => {
+                    self.set_last_error(ERROR_NOACCESS);
+                    return Status(u32::MAX);
+                }
+                None => queues = self.queue_changed.wait(queues).unwrap_or_else(std::sync::PoisonError::into_inner),
+            }
+        }
+    }
+
+    /// GetTickCount 现在答的（共享数据页里那一格就是中断时间的毫秒数，[`crate::clock`]）
+    fn tick_count() -> u32 {
+        (counter() / 10_000) as u32
+    }
+
     fn message_call(&self, a: &Arguments) -> Status {
         if !self.wine_checked.load(Ordering::Relaxed) {
             return Status::NOT_IMPLEMENTED;

@@ -8,6 +8,8 @@
  * 先空跑一批热身。只用 ntdll 的入口（按名字找），量的是从 ntdll 往下的那一截，和程序自己的代码无关。
  * 选哪几种：每帧最常用的（看时间、睡 0、等一个已经好了的事件、触发事件），和 Wine 里贵的（读注册表值、复制再关句柄），
  * 见 docs/research/nt-traffic.md。
+ * 「PeekMessageW_empty」：游戏每帧都调的 PeekMessageW（PM_REMOVE），队列是空的（ADR 0240）。user32 到量的时候才装，
+ * 不改冷启动那一项（`bench.exe start` 照旧只有 kernel32、ntdll）。
  * 另有一种「编号不存在的调用」：照 ntdll 入口的样子直接调 0x7ffe1000 里写着的函数，编号 0xfff 两边都没有，
  * 量的是进出一次、什么都不做的固定开销（ADR 0208）。
  */
@@ -67,6 +69,9 @@ static void unknown_call(void)
     last = status == (NTS)0xC0000002 || status == (NTS)0xC000001C ? 0 : status;
 }
 
+static BOOL (WINAPI *pPeekMessageW)(MSG *, HWND, UINT, UINT, UINT);
+static void peek_empty(void) { MSG m; last = pPeekMessageW(&m, NULL, 0, 0, PM_REMOVE) ? -1 : 0; }
+
 static LONGLONG now(void) { LARGE_INTEGER t; pNtQuerySystemTime(&t); return t.QuadPart; }
 
 static void measure(const char *name, void (*one)(void))
@@ -112,8 +117,10 @@ int main(int argc, char **argv)
     value_name.Buffer = name;
     value_name.Length = value_name.MaximumLength = (USHORT)(wcslen(name) * sizeof(WCHAR));
 
-    /* 最低位不是 1 时 ntdll 的入口走 syscall 指令，这里不照抄 */
-    if (*(volatile BYTE *)0x7ffe0308 & 1) measure("unknown_number", unknown_call);
+    /* 最低位不是 1 时 ntdll 的入口走 syscall 指令，这里不照抄。Wine 的分派函数照这样进去回不来（程序崩在回来以后），
+     * run.py 跑 Wine 那一边时设 KEAINIE_BENCH_NO_UNKNOWN，跳过这一项、量别的（ADR 0240） */
+    if (GetEnvironmentVariableA("KEAINIE_BENCH_NO_UNKNOWN", NULL, 0)) printf("unknown_number\t-\t跳过（Wine 的分派函数这样进去回不来）\n");
+    else if (*(volatile BYTE *)0x7ffe0308 & 1) measure("unknown_number", unknown_call);
     else printf("unknown_number\t-\t入口不经 0x7ffe1000\n");
     measure("NtQuerySystemTime", query_system_time);
     measure("NtQueryPerformanceCounter", pNtQueryPerformanceCounter ? query_performance_counter : NULL);
@@ -124,6 +131,11 @@ int main(int argc, char **argv)
     if (key) measure("NtQueryValueKey", pNtQueryValueKey ? query_value : NULL);
     else printf("NtQueryValueKey\t-\t建不了键\n");
     measure("NtDuplicateObject_NtClose", pNtDuplicateObject && pNtClose ? duplicate_close : NULL);
+    {
+        HMODULE user32 = LoadLibraryW(L"user32.dll");
+        pPeekMessageW = user32 ? (void *)GetProcAddress(user32, "PeekMessageW") : NULL;
+        measure("PeekMessageW_empty", pPeekMessageW ? peek_empty : NULL);
+    }
 
     if (key) { RegDeleteKeyW(HKEY_CURRENT_USER, L"Software\\KeainieBench"); RegCloseKey((HKEY)key); }
     pNtClose(event);

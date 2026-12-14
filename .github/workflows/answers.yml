@@ -107,6 +107,24 @@ jobs:
           cat window.tsv
           echo "==== 答案结束 ===="
           diff window.tsv window2.tsv && echo "开窗口两遍一样" || echo "::warning::【开窗口两遍不一样】"
+      - name: 三角形（triangle.c，D3D11，探路，不算分，ADR 0239、ADR 0240）
+        # 运行器没有显卡：用 WARP（D3D 自带的软件光栅化）画，读的两个像素不在三角形的边上。
+        # triangle：用仓库里编好的着色器，和底座、Wine 比的就是这一份；triangle_compile：运行时用系统的 d3dcompiler_47 编；
+        # triangle_hardware：不用 WARP，看没有显卡的机器上 HARDWARE 答什么
+        continue-on-error: true
+        run: |
+          gcc -O2 -Wall -Wextra -o triangle.exe tools/nt-answers/triangle.c -ld3d11 -ldxguid
+          mkdir -p tri-file tri-compile
+          cp triangle.exe tools/nt-answers/triangle/triangle.vs.dxbc tools/nt-answers/triangle/triangle.ps.dxbc tri-file/
+          cp triangle.exe tri-compile/
+          (cd tri-file && ./triangle.exe 0 --warp) | tr -d '\r' > triangle.tsv || true
+          (cd tri-compile && ./triangle.exe 0 --warp) | tr -d '\r' > triangle_compile.tsv || true
+          (cd tri-file && ./triangle.exe 0) | tr -d '\r' > triangle_hardware.tsv || true
+          for t in triangle triangle_compile triangle_hardware; do
+              echo "==== 答案 $t ${{ matrix.os }} ===="
+              cat "$t.tsv"
+              echo "==== 答案结束 ===="
+          done
       - name: 底座第 ① 关的 exe 在真 Windows 上也打印这一行、退出 0（文件、管道、控制台）
         run: |
           CC=gcc tools/nt-answers/answers.sh build-hello hello.exe

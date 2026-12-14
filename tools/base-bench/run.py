@@ -39,7 +39,8 @@ def main():
     runs = out / "runs"
     runs.mkdir(exist_ok=True)
     notes = []
-    wine_env = dict(os.environ, WINEPREFIX=prefix, WINEMSYNC="1", WINEDEBUG="-all,err+all")
+    # KEAINIE_BENCH_NO_UNKNOWN：Wine 那一边跳过「编号不存在的调用」（Wine 的分派函数那样进去回不来，ADR 0240）
+    wine_env = dict(os.environ, WINEPREFIX=prefix, WINEMSYNC="1", WINEDEBUG="-all,err+all", KEAINIE_BENCH_NO_UNKNOWN="1")
     wine = [str(pathlib.Path(wine_bin) / "wine"), str(exe)]
     wineserver = [str(pathlib.Path(wine_bin) / "wineserver")]
     sides = {

@@ -232,3 +232,12 @@ Window/update_detail	000f
 Window/pump_detail	007f[1 dpi=96] 031f reg 007f[2 dpi=96] 007f[0 dpi=96]
 Window/resize_detail	0046[after=0 0,0 400x300 flags=0016] 0024 0083 0085[region] 0014[dc=3] 0047[after=0 100,100 400x300 flags=1016] 0005
 Window/destroy_detail	0090 0046[after=0 0,0 0x0 flags=0097] 0047[after=0 100,100 400x300 flags=20001897] 0086[0 0] 0006[0 other=0] 001c[0 thread=1] 0008[0] 0281[0 C000000F] 0282[1 0] 0002 0082
+Window/send_order_peek	posted=1 worker=1 both=1 before_none=1 during_once=1 at_return_once=1 post_match=1 blocked_once=1 total_once=1 reply=1 joined=1 clean=1 quit=0 error=0
+Window/send_order_get	posted=1 worker=1 both=1 before_none=1 during_once=1 at_return_once=1 post_match=1 blocked_once=1 total_once=1 reply=1 joined=1 clean=1 quit=0 error=0
+Window/peek_keep	queued=1 first=1 again=1 remove=1 empty=1
+Window/range_peek	ready=1 upper=1 lower=1 left=1 empty=1 error=0
+Window/range_get	ready=1 upper=1 lower=1 left=1 empty=1 error=0
+Window/priority_peek	due=1 invalid=1 posted=1 ready=1 first_post=1 second_paint=1 last_timer=1 paint_done=1 killed=1 clean=1 error=0
+Window/priority_get	due=1 invalid=1 posted=1 ready=1 first_post=1 second_paint=1 last_timer=1 paint_done=1 killed=1 clean=1 error=0
+Window/queue_quit	peek=1 kept=1 get_zero=1 code37=1 empty=1 error=0
+Window/queue_setup	joined=1 complete=1
