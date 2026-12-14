@@ -18,6 +18,12 @@ const LINE_CHARS: usize = 400;
 /// 每个日志只读最后这么多字节：Wine 的日志可能有几百 MB。
 const TAIL_BYTES: u64 = 512 * 1024;
 
+// 抹掉以后留下的记号：报告用什么语言都一样，一眼认得出是抹过的（Codex T-253）
+const USER: &str = "<用户名>"; // 不是界面文字
+const HOST: &str = "<电脑名>"; // 不是界面文字
+const STEAM_ACCOUNT: &str = "<Steam 账号>"; // 不是界面文字
+const HIDDEN: &str = "<已隐藏>"; // 不是界面文字
+
 /// 抹掉隐私：Mac 的用户目录、用户名、电脑名、邮箱、Steam 账号、IP 地址。
 /// 宁可多抹：报告是要贴到公开的 issue 里的。
 pub struct Redactor {
@@ -29,14 +35,14 @@ pub struct Redactor {
 impl Redactor {
     pub fn new(home: &Path, user: &str, hosts: &[String]) -> Self {
         let mut words = Vec::new();
-        add_word(&mut words, user, "<用户名>");
+        add_word(&mut words, user, USER);
         if let Some(n) = home.file_name() {
-            add_word(&mut words, &n.to_string_lossy(), "<用户名>");
+            add_word(&mut words, &n.to_string_lossy(), USER);
         }
         for h in hosts.iter().filter(|h| !generic_host(h)) {
-            add_word(&mut words, h, "<电脑名>");
+            add_word(&mut words, h, HOST);
             // Wine 里的电脑名是 NetBIOS 名：最多 15 个字符
-            add_word(&mut words, &h.chars().take(15).collect::<String>(), "<电脑名>");
+            add_word(&mut words, &h.chars().take(15).collect::<String>(), HOST);
         }
         words.sort_by_key(|(w, _)| std::cmp::Reverse(w.len()));
         let home = home.to_string_lossy().trim_end_matches('/').to_ascii_lowercase();
@@ -58,7 +64,7 @@ impl Redactor {
         let mut r = Self::new(&home, user.as_deref().unwrap_or_default(), &hosts);
         // 全名（常常是真名）也当用户名抹
         if let Some(full) = output("/usr/bin/id", &["-F"]) {
-            r.add(&full, "<用户名>");
+            r.add(&full, USER);
         }
         r
     }
@@ -91,7 +97,7 @@ impl Redactor {
                 for (_, user) in v.get("users").map(keainie_core::vdf::Value::items).unwrap_or_default() {
                     for key in ["AccountName", "PersonaName"] {
                         if let Some(name) = user.str(key) {
-                            self.add(name, "<Steam 账号>");
+                            self.add(name, STEAM_ACCOUNT);
                         }
                     }
                 }
@@ -179,7 +185,7 @@ fn steam_accounts(s: &str) -> String {
         }
         if q > p && e > q {
             out.push_str(&s[last..q]);
-            out.push_str("<Steam 账号>");
+            out.push_str(STEAM_ACCOUNT);
             last = e;
         }
         from = e;
@@ -239,36 +245,33 @@ pub struct Input<'a> {
 /// 拼出整份报告，返回报告和放进去的日志文件名。
 pub fn report(home: &Home, r: &Redactor, input: &Input, explain: bool) -> (String, Vec<String>) {
     let mut s = String::new();
-    let _ = writeln!(s, "Keainie 诊断报告（keainie {}，{}）", input.version, input.when);
-    s.push_str(
-        "发出去之前请自己打开看一遍：已经抹掉了用户名、电脑名、邮箱、Steam 账号和 IP 地址，\
-         但日志里可能还有别的私人信息（比如文件和存档的名字），不想公开的直接删掉。\n",
-    );
-    let _ = write!(s, "\n## 自检\n{}\n", r.apply(input.doctor.trim_end()));
-    let _ = write!(s, "\n## 运行时\n{}\n", r.apply(input.runtimes.trim_end()));
-    s.push_str("\n## 环境\n");
+    let _ = writeln!(s, "{}", tr!("diagnose.report_title", input.version, input.when));
+    s.push_str(&tr!("diagnose.review_before_sharing"));
+    s.push_str(&tr!("diagnose.self_check", r.apply(input.doctor.trim_end())));
+    s.push_str(&tr!("diagnose.runtimes", r.apply(input.runtimes.trim_end())));
+    s.push_str(&tr!("diagnose.environments"));
     let (envs, problems) = keainie_core::env::list(home);
     if envs.is_empty() {
-        s.push_str("（还没有环境）\n");
+        s.push_str(&tr!("diagnose.no_environments"));
     }
     for e in &envs {
         s.push_str(&r.apply(&env_lines(e)));
     }
     for p in problems {
-        let _ = writeln!(s, "！{}", r.apply(&p));
+        let _ = writeln!(s, "{}", tr!("diagnose.problem", r.apply(&p)));
     }
-    s.push_str("\n## 最近的日志\n");
+    s.push_str(&tr!("diagnose.recent_logs"));
     let logs = newest_logs(&home.logs());
     if logs.is_empty() {
-        s.push_str("（没有日志）\n");
+        s.push_str(&tr!("diagnose.no_logs"));
     }
     let mut names = Vec::new();
     let mut notes = Vec::new();
     for (path, meta) in logs {
         let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         let lines = tail_lines(&path, LOG_LINES, r);
-        let _ =
-            writeln!(s, "\n### {}（{}，{}，最后 {} 行）", r.apply(&name), size(meta.len()), age(&meta), lines.len());
+        let heading = tr!("diagnose.log_heading", r.apply(&name), size(meta.len()), age(&meta), lines.len());
+        let _ = writeln!(s, "{heading}");
         // 开头的启动记录（跑的是什么、什么设置）：日志长的话最后几行里看不到它
         let head = head_lines(&path);
         if !head.is_empty() && lines.first() != head.first() {
@@ -276,7 +279,7 @@ pub fn report(home: &Home, r: &Redactor, input: &Input, explain: bool) -> (Strin
                 s.push_str(&r.apply(l));
                 s.push('\n');
             }
-            s.push_str("……\n");
+            s.push_str(&tr!("diagnose.log_gap"));
         }
         for l in &lines {
             s.push_str(l);
@@ -287,18 +290,18 @@ pub fn report(home: &Home, r: &Redactor, input: &Input, explain: bool) -> (Strin
             for hint in lines.iter().filter_map(|l| explain::hint(l)) {
                 if !seen.contains(&hint) {
                     seen.push(hint);
-                    notes.push(format!("- {}　{hint}", r.apply(&name)));
+                    notes.push(tr!("diagnose.hint_line", r.apply(&name), hint));
                 }
             }
         }
         names.push(name);
     }
     if explain {
-        s.push_str("\n## 可能的原因\n");
+        s.push_str(&tr!("diagnose.possible_causes"));
         if notes.is_empty() {
-            s.push_str("最近的日志片段中没有识别到已知报错。\n");
+            s.push_str(&tr!("diagnose.no_known_errors"));
         } else {
-            s.push_str("以下线索来自最近的日志片段，同一日志中重复的报错只列一次。\n");
+            s.push_str(&tr!("diagnose.hint_intro"));
             for note in notes {
                 let _ = writeln!(s, "{note}");
             }
@@ -311,16 +314,16 @@ fn env_lines(e: &EnvConfig) -> String {
     let text = |v: serde_json::Result<serde_json::Value>| {
         v.ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_else(|| "?".into())
     };
-    let on = |b: bool| if b { "开" } else { "关" };
-    let applied = |same: bool| if same { "已写入" } else { "下次启动时写入" };
+    let on = |b: bool| if b { tr!("diagnose.on") } else { tr!("diagnose.off") };
+    let applied = |same: bool| if same { tr!("diagnose.applied") } else { tr!("diagnose.apply_next_launch") };
     let user = match e.username.as_deref() {
-        None => "运行时默认",
-        Some(keainie_core::env::NEW_ENV_USERNAME) => keainie_core::env::NEW_ENV_USERNAME,
+        None => tr!("diagnose.username_default"),
+        Some(keainie_core::env::NEW_ENV_USERNAME) => keainie_core::env::NEW_ENV_USERNAME.to_string(),
         // 自己起的用户名可能是真名
-        Some(_) => "自定义（已隐藏）",
+        Some(_) => tr!("diagnose.username_custom"),
     };
-    let mut s = format!(
-        "- {}：运行时 {}，图形 {}，同步 {}，Retina {}（{}），DPI {}（{}），外壳 {}（{}），手柄 {}（{}），AVX {}，设置版本 {}，Windows 用户名 {user}\n",
+    let mut s = tr!(
+        "diagnose.environment",
         e.name,
         e.runtime,
         text(serde_json::to_value(e.graphics)),
@@ -331,18 +334,19 @@ fn env_lines(e: &EnvConfig) -> String {
         applied(e.dpi == e.dpi_applied),
         on(e.shell),
         applied(e.shell == e.shell_applied),
-        if e.gamepad_raw { "原样" } else { "XInput" },
+        if e.gamepad_raw { tr!("diagnose.controller_raw") } else { "XInput".to_string() },
         applied(e.gamepad_raw == e.gamepad_raw_applied),
-        if e.advertise_avx { "声明" } else { "不声明" },
+        if e.advertise_avx { tr!("diagnose.avx_advertised") } else { tr!("diagnose.avx_not_advertised") },
         e.prefix_rev,
+        user,
     );
     if !e.env.is_empty() {
         let vars: Vec<String> =
-            e.env.iter().map(|(k, v)| if show_var(k) { format!("{k}={v}") } else { format!("{k}=<已隐藏>") }).collect();
-        let _ = writeln!(s, "    环境变量：{}", vars.join("、"));
+            e.env.iter().map(|(k, v)| if show_var(k) { format!("{k}={v}") } else { format!("{k}={HIDDEN}") }).collect();
+        let _ = writeln!(s, "{}", tr!("diagnose.environment_variables", vars.join("、")));
     }
     if let Some(p) = &e.opened_from {
-        let _ = writeln!(s, "    从 {} 打开", p.display());
+        let _ = writeln!(s, "{}", tr!("diagnose.opened_from", p.display()));
     }
     s
 }
@@ -362,7 +366,7 @@ fn newest_logs(dir: &Path) -> Vec<(PathBuf, std::fs::Metadata)> {
 
 fn size(bytes: u64) -> String {
     match bytes {
-        0..1024 => format!("{bytes} 字节"),
+        0..1024 => tr!("diagnose.bytes", bytes),
         1024..1_048_576 => format!("{} KB", bytes / 1024),
         _ => format!("{:.1} MB", bytes as f64 / 1_048_576.0),
     }
@@ -376,13 +380,13 @@ fn noise(line: &str) -> bool {
 
 fn age(meta: &std::fs::Metadata) -> String {
     let Some(secs) = meta.modified().ok().and_then(|t| t.elapsed().ok()).map(|d| d.as_secs()) else {
-        return "刚刚".into();
+        return tr!("diagnose.just_now");
     };
     match secs {
-        0..60 => "刚刚".into(),
-        60..3600 => format!("{} 分钟前", secs / 60),
-        3600..86400 => format!("{} 小时前", secs / 3600),
-        _ => format!("{} 天前", secs / 86400),
+        0..60 => tr!("diagnose.just_now"),
+        60..3600 => tr!("diagnose.minutes_ago", secs / 60),
+        3600..86400 => tr!("diagnose.hours_ago", secs / 3600),
+        _ => tr!("diagnose.days_ago", secs / 86400),
     }
 }
 
@@ -424,7 +428,7 @@ fn tail_lines(path: &Path, n: usize, r: &Redactor) -> Vec<String> {
             if l.chars().count() <= LINE_CHARS {
                 l
             } else {
-                l.chars().take(LINE_CHARS).collect::<String>() + "（这一行太长，后面省略）"
+                l.chars().take(LINE_CHARS).collect::<String>() + &tr!("diagnose.line_truncated")
             }
         })
         .collect()
@@ -434,7 +438,7 @@ fn tail_lines(path: &Path, n: usize, r: &Redactor) -> Vec<String> {
 pub fn write(path: &Path, text: &str) -> Result<()> {
     use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
     if let Some(d) = path.parent() {
-        std::fs::create_dir_all(d).with_context(|| format!("创建 {} 失败", d.display()))?;
+        std::fs::create_dir_all(d).with_context(|| tr!("diagnose.create_dir_failed", d.display()))?;
     }
     let mut f = std::fs::File::options()
         .write(true)
@@ -442,9 +446,9 @@ pub fn write(path: &Path, text: &str) -> Result<()> {
         .truncate(true)
         .mode(0o600)
         .open(path)
-        .with_context(|| format!("写入 {} 失败", path.display()))?;
+        .with_context(|| tr!("diagnose.write_failed", path.display()))?;
     f.set_permissions(std::fs::Permissions::from_mode(0o600))?;
-    f.write_all(text.as_bytes()).with_context(|| format!("写入 {} 失败", path.display()))?;
+    f.write_all(text.as_bytes()).with_context(|| tr!("diagnose.write_failed", path.display()))?;
     Ok(())
 }
 
@@ -469,26 +473,26 @@ fn runtimes(home: &Home) -> String {
     let (rts, problems) = keainie_wine::discover(home, host.rosetta);
     let mut s = String::new();
     if rts.is_empty() {
-        s.push_str("（没有运行时）\n");
+        s.push_str(&tr!("diagnose.no_runtimes"));
     }
     for r in &rts {
         let i = r.info();
         let f = i.features;
-        let _ = writeln!(
-            s,
-            "{} {} [{}] msync {} DXMT {} 外壳 {}{} {}",
+        let line = tr!(
+            "diagnose.runtime",
             i.id,
             i.version,
             i.archs.join("+"),
             f.msync,
             f.dxmt(),
             f.shell_taskbar,
-            if i.needs_rosetta { " 需要 Rosetta" } else { "" },
+            if i.needs_rosetta { tr!("diagnose.needs_rosetta") } else { String::new() },
             i.entry.display()
         );
+        let _ = writeln!(s, "{line}");
     }
     for p in problems {
-        let _ = writeln!(s, "！{p}");
+        let _ = writeln!(s, "{}", tr!("diagnose.problem", p));
     }
     s
 }
@@ -699,9 +703,10 @@ mod tests {
         let (explained, explained_logs) = report(&home, &r(), &input, true);
         std::fs::remove_dir_all(root).unwrap();
         assert_eq!(logs, explained_logs);
-        assert!(!plain.contains("## 可能的原因"));
+        let causes = tr!("diagnose.possible_causes");
+        assert!(!plain.contains(&causes));
         let extra = explained.strip_prefix(&plain).unwrap();
-        assert!(extra.contains("## 可能的原因"));
+        assert!(extra.contains(&causes));
         assert!(extra.contains("sample.log") && extra.matches("找不到需要的 DLL").count() == 1);
         assert!(!extra.contains("example.dll"), "说明只使用固定提示");
     }
@@ -721,10 +726,13 @@ mod tests {
         let vk = root.join("vk.log");
         std::fs::write(&vk, "a\nb\n\tVK_KHR_surface v25\n\tVK_EXT_metal_objects v2\nc\n").unwrap();
         assert_eq!(tail_lines(&vk, 3, &r()), ["a", "b", "c"]);
-        assert_eq!((size(512), size(23_871), size(1_200_000)), ("512 字节".into(), "23 KB".into(), "1.1 MB".into()));
+        assert_eq!(
+            (size(512), size(23_871), size(1_200_000)),
+            (tr!("diagnose.bytes", 512), "23 KB".into(), "1.1 MB".into())
+        );
         assert_eq!(tail.len(), 3);
         assert_eq!(tail[0], "开头");
-        assert!(tail[2].chars().count() < 600 && tail[2].ends_with("（这一行太长，后面省略）"), "{}", tail[2]);
+        assert!(tail[2].chars().count() < 600 && tail[2].ends_with(&tr!("diagnose.line_truncated")), "{}", tail[2]);
         std::fs::remove_dir_all(&root).unwrap();
     }
 

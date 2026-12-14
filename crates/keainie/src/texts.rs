@@ -469,7 +469,8 @@ mod tests {
     use super::*;
 
     /// 搬过的文件：测试以外的代码里不能再有写死的中文字串（行尾写了 `// 不是界面文字` 的除外）
-    const MOVED: [&str; 5] = ["texts.rs", "disc.rs", "post_install.rs", "archive.rs", "steam.rs"];
+    const MOVED: [&str; 7] =
+        ["texts.rs", "disc.rs", "post_install.rs", "archive.rs", "steam.rs", "launcher.rs", "diagnose.rs"];
 
     fn table(pairs: &[(&str, &str)]) -> Table {
         pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()
@@ -660,6 +661,8 @@ mod tests {
     }
 
     /// 测试模块以外写死的中文字串：行号（从 1 起）和那一行。注释、行尾写了 `// 不是界面文字` 的不算。
+    /// `r#"…"#` 跨行的字串（生成的脚本、Info.plist）里的行也算，只是生成出来的文件里的注释（`#`、`<!--` 开头）不算（Codex T-253：
+    /// 以前只看双引号中间，访达里的说明、日志路径的提示漏了）。
     /// 扫到测试模块（`#[cfg(test)]` 下一行是 `mod`）为止；单个只在测试里用的函数后面还是生产代码，接着扫（Codex T-252）
     fn hardcoded(code: &str) -> Vec<(usize, String)> {
         let lines: Vec<&str> = code.lines().collect();
@@ -668,18 +671,47 @@ mod tests {
                 lines[i].starts_with("#[cfg(test)]") && lines.get(i + 1).is_some_and(|next| next.starts_with("mod "))
             })
             .unwrap_or(lines.len());
+        let chinese = |s: &str| s.chars().any(|c| ('\u{4e00}'..='\u{9fff}').contains(&c));
+        let quoted = |s: &str| s.split('"').skip(1).step_by(2).any(chinese);
         let mut found = vec![];
+        let mut raw = false;
         for (number, line) in lines[..end].iter().enumerate() {
-            let trimmed = line.trim_start();
-            if trimmed.starts_with("//") || line.trim_end().ends_with("// 不是界面文字") {
-                continue;
+            let mut hit = false;
+            let mut rest: &str = line;
+            loop {
+                if raw {
+                    let (inside, after) = rest.split_once("\"#").map_or((rest, None), |(a, b)| (a, Some(b)));
+                    let generated = inside.trim_start();
+                    hit |= chinese(inside) && !generated.starts_with('#') && !generated.starts_with("<!--");
+                    let Some(after) = after else { break };
+                    raw = false;
+                    rest = after;
+                } else {
+                    let (before, after) = rest.split_once("r#\"").map_or((rest, None), |(a, b)| (a, Some(b)));
+                    let code = before.trim_start();
+                    hit |= !code.starts_with("//") && quoted(before);
+                    let Some(after) = after else { break };
+                    raw = true;
+                    rest = after;
+                }
             }
-            let quoted = line.split('"').skip(1).step_by(2);
-            if quoted.into_iter().any(|s| s.chars().any(|c| ('\u{4e00}'..='\u{9fff}').contains(&c))) {
+            if hit && !line.trim_end().ends_with("// 不是界面文字") {
                 found.push((number + 1, line.trim().to_string()));
             }
         }
         found
+    }
+
+    #[test]
+    fn raw_strings_are_scanned_but_generated_comments_are_not() {
+        let code = "fn plist() -> String {\n    format!(r#\"<dict>\n# 生成的注释\n\t<!-- 也是注释 -->\n\t<string>由 Keainie 运行</string>\nlog=\"日志\" \"#, x = \"写死\")\n}\n// 注释 \"不算\"\n";
+        assert_eq!(
+            hardcoded(code),
+            vec![
+                (5, "<string>由 Keainie 运行</string>".to_string()),
+                (6, "log=\"日志\" \"#, x = \"写死\")".to_string()),
+            ]
+        );
     }
 
     #[test]

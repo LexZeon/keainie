@@ -226,3 +226,78 @@
 /* %@：环境名 */
 "steam.no_games" = "No Steam games are installed in the environment “%@” yet";
 "steam.launcher_info" = "Find your launchers in Launchpad or Spotlight. Open one to start the game through Steam for Windows. Sign in to Steam for Windows first, and use it for downloads and updates. You can only play games you own on that account.";
+
+/* 启动器（launcher.rs）、诊断报告（diagnose.rs），ADR 0213 第九轮 */
+"launcher.no_home" = "The HOME environment variable isn’t set";
+"launcher.no_env" = "The environment “%@” doesn’t exist";
+/* %1$@：环境名，%2$@：程序 */
+"launcher.program_not_found" = "Can’t find %2$@ in the environment “%1$@”";
+"launcher.app_exists" = "%@ already exists. The existing app was left unchanged";
+"launcher.not_overwritten" = "%@ already exists. It isn’t a Keainie launcher, so it won’t be overwritten";
+"launcher.create_folder_failed" = "Can’t create %@";
+"launcher.create_staging_failed" = "Can’t create the temporary launcher folder %@";
+"launcher.replace_failed" = "Couldn’t replace the existing app at %@";
+"launcher.exclusive_create_failed" = "Couldn’t reserve %@ for the new launcher. The existing app was left unchanged";
+"launcher.update_failed" = "Couldn’t update %@";
+"launcher.not_found" = "No launcher named “%@” was found";
+"launcher.not_removed" = "%@ isn’t a Keainie launcher, so it was left unchanged";
+"launcher.trash_run_failed" = "Couldn’t run /usr/bin/trash";
+/* %1$@：App 的路径，%2$@：trash 的退出状态，%3$@：trash 说的话 */
+"launcher.trash_failed" = "Couldn’t move %1$@ to the Trash (trash returned %2$@). %3$@";
+"launcher.invalid_name" = "“%@” isn’t a valid launcher name. Use 1 to 64 characters. Don’t start with a period (.) or use a slash (/) or colon (:).";
+/* 同上，通过 Windows 版 Steam 启动的；%@：环境名 */
+"launcher.info_steam" = "Launched by Keainie through Steam for Windows in the environment “%@”";
+/* 访达「显示简介」里的说明，生成或更新启动器时写进去；%@：环境名 */
+"launcher.info" = "Launched by Keainie in the environment “%@”";
+/* 启动器（生成的脚本）找不到 keainie 时弹窗的标题 */
+"launcher.cli_missing" = "Can’t find keainie";
+"launcher.cli_missing_info" = "This launcher needs the keainie command-line tool or Keainie.app. Reinstall Keainie and try again.";
+"launcher.launch_failed" = "Couldn’t launch the program";
+/* 启动失败的弹窗最后一行；%@：日志的路径 */
+"launcher.log_path" = "Log: %@";
+"launcher.no_icon" = "The program has no icon";
+"launcher.sips_run_failed" = "Couldn’t run sips";
+"launcher.sips_failed" = "sips failed (%@)";
+/* %1$@：keainie 的版本，%2$@：时间 */
+"diagnose.report_title" = "Keainie diagnostic report (keainie %1$@, %2$@)";
+"diagnose.review_before_sharing" = "Review this report before sharing it. Usernames, computer names, email addresses, Steam accounts and IP addresses have been removed. Logs may still contain private information such as file names and saved game names. Delete anything you don’t want to make public.\n";
+"diagnose.self_check" = "\n## Self-check\n%@\n";
+"diagnose.runtimes" = "\n## Runtimes\n%@\n";
+"diagnose.environments" = "\n## Environments\n";
+"diagnose.no_environments" = "(No environments yet)\n";
+"diagnose.problem" = "! %@";
+"diagnose.recent_logs" = "\n## Recent logs\n";
+"diagnose.no_logs" = "(No logs)\n";
+/* %1$@：日志文件名，%2$@：大小，%3$@：多久以前改的，%4$@：几行 */
+"diagnose.log_heading" = "\n### %1$@ (%2$@, %3$@, last %4$@ lines)";
+"diagnose.log_gap" = "…\n";
+/* %1$@：日志文件名，%2$@：线索 */
+"diagnose.hint_line" = "- %1$@ — %2$@";
+"diagnose.possible_causes" = "\n## Possible causes\n";
+"diagnose.no_known_errors" = "Keainie didn’t recognize any known errors in the recent log excerpts.\n";
+"diagnose.hint_intro" = "These clues come from recent log excerpts. Repeated errors are listed only once per log.\n";
+"diagnose.on" = "on";
+"diagnose.off" = "off";
+"diagnose.applied" = "applied";
+"diagnose.apply_next_launch" = "will be applied on next launch";
+"diagnose.username_default" = "runtime default";
+"diagnose.username_custom" = "custom (hidden)";
+/* 环境设置一行：%1$@ 环境名，%2$@ 运行时，%3$@ 图形，%4$@ 同步，%5$@ Retina，%7$@ DPI，%9$@ 外壳，%11$@ 手柄，%13$@ AVX，%14$@ 设置版本，%15$@ Windows 用户名；%6$@、%8$@、%10$@、%12$@ 是前一项写入了没有 */
+"diagnose.environment" = "- %1$@ — runtime %2$@, graphics %3$@, sync %4$@, Retina %5$@ (%6$@), DPI %7$@ (%8$@), Windows shell %9$@ (%10$@), controller %11$@ (%12$@), AVX %13$@, settings revision %14$@, Windows username %15$@\n";
+"diagnose.controller_raw" = "raw input";
+"diagnose.avx_advertised" = "reported to applications";
+"diagnose.avx_not_advertised" = "not reported to applications";
+"diagnose.environment_variables" = "    Environment variables — %@";
+"diagnose.opened_from" = "    Opened from %@";
+"diagnose.bytes" = "%@ bytes";
+"diagnose.just_now" = "just now";
+"diagnose.minutes_ago" = "%@ min ago";
+"diagnose.hours_ago" = "%@ h ago";
+"diagnose.days_ago" = "%@ d ago";
+"diagnose.line_truncated" = " (line too long, remainder omitted)";
+"diagnose.create_dir_failed" = "Couldn’t create the folder %@";
+"diagnose.write_failed" = "Couldn’t write to %@";
+"diagnose.no_runtimes" = "(No runtimes)\n";
+/* %1$@ 标识，%2$@ 版本，%3$@ 架构，%4$@ msync，%5$@ DXMT，%6$@ 外壳，%7$@ 是不是要 Rosetta（diagnose.needs_rosetta 或空），%8$@ 路径 */
+"diagnose.runtime" = "%1$@ %2$@ [%3$@] msync %4$@ DXMT %5$@ Windows shell %6$@%7$@ %8$@";
+"diagnose.needs_rosetta" = " requires Rosetta";

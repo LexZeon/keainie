@@ -49,7 +49,7 @@ impl<'a> Target<'a> {
 
 /// 放启动器的文件夹：`~/Applications/Keainie`（启动台和聚焦搜索都会找这里）。
 pub fn dir() -> Result<PathBuf> {
-    let home = std::env::var_os("HOME").context("没有 HOME 环境变量")?;
+    let home = std::env::var_os("HOME").with_context(|| tr!("launcher.no_home"))?;
     Ok(PathBuf::from(home).join("Applications/Keainie"))
 }
 
@@ -73,11 +73,11 @@ fn create_bundle(
 ) -> Result<Launcher> {
     let (env, program) = (t.env, t.program);
     let env_dir = home.env_dir(env)?;
-    EnvConfig::load(&env_dir).with_context(|| format!("没有环境 {env}"))?;
+    EnvConfig::load(&env_dir).with_context(|| tr!("launcher.no_env", env))?;
     let prefix = EnvConfig::prefix_dir(&env_dir);
     let mac = winpath::to_mac(&prefix, program).unwrap_or_else(|| PathBuf::from(program));
     if !mac.is_file() {
-        bail!("在环境 {env} 里找不到 {program}");
+        bail!(tr!("launcher.program_not_found", env, program));
     }
     let name = match name {
         Some(n) => n.trim().to_string(),
@@ -88,17 +88,17 @@ fn create_bundle(
     keainie_core::paths::check_managed_path(folder, &app.join("Contents/Info.plist"))?;
     if std::fs::symlink_metadata(&app).is_ok() {
         if !update {
-            bail!("{} 已经存在，保留已有的 App", app.display());
+            bail!(tr!("launcher.app_exists", app.display()));
         }
         if read_marker(&app).is_none() {
-            bail!("{} 已经存在，而且不是 Keainie 建的启动器，不覆盖", app.display());
+            bail!(tr!("launcher.not_overwritten", app.display()));
         }
     }
-    std::fs::create_dir_all(folder).with_context(|| format!("建不了 {}", folder.display()))?;
+    std::fs::create_dir_all(folder).with_context(|| tr!("launcher.create_folder_failed", folder.display()))?;
     // 只清理由本次调用新建的临时目录。用户已有的同名目录、其它进程正在建的 App 都保留。
     let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_nanos();
     let staging = folder.join(format!(".keainie-launcher-{}-{stamp}.new", std::process::id()));
-    std::fs::create_dir(&staging).with_context(|| format!("建不了启动器临时目录 {}", staging.display()))?;
+    std::fs::create_dir(&staging).with_context(|| tr!("launcher.create_staging_failed", staging.display()))?;
     let build = || -> Result<bool> {
         let contents = staging.join("Contents");
         std::fs::create_dir_all(contents.join("MacOS"))?;
@@ -111,12 +111,12 @@ fn create_bundle(
         if update {
             if app.exists() {
                 if read_marker(&app).is_none() {
-                    bail!("{} 已经存在，保留已有的 App", app.display());
+                    bail!(tr!("launcher.app_exists", app.display()));
                 }
-                std::fs::remove_dir_all(&app).with_context(|| format!("换不掉旧的 {}", app.display()))?;
+                std::fs::remove_dir_all(&app).with_context(|| tr!("launcher.replace_failed", app.display()))?;
             }
         } else {
-            std::fs::create_dir(&app).with_context(|| format!("不能独占创建 {}，保留已有的 App", app.display()))?;
+            std::fs::create_dir(&app).with_context(|| tr!("launcher.exclusive_create_failed", app.display()))?;
         }
         if let Err(e) = std::fs::rename(&staging, &app) {
             if !update {
@@ -178,7 +178,7 @@ pub fn update(home: &Home, folder: &Path, keainie: &Path) -> Result<Vec<String>>
         let tmp = l.app.join("Contents/MacOS/.launch.new");
         std::fs::write(&tmp, launch_script(home, &t, keainie))?;
         std::fs::set_permissions(&tmp, std::os::unix::fs::PermissionsExt::from_mode(0o755))?;
-        std::fs::rename(&tmp, &script).with_context(|| format!("更新不了 {}", script.display()))?;
+        std::fs::rename(&tmp, &script).with_context(|| tr!("launcher.update_failed", script.display()))?;
         done.push(l.name);
     }
     Ok(done)
@@ -192,10 +192,10 @@ pub fn delete(folder: &Path, name: &str) -> Result<PathBuf> {
     let app = folder.join(format!("{name}.app"));
     keainie_core::paths::check_managed_path(folder, &app.join("Contents/Info.plist"))?;
     if !app.exists() {
-        bail!("没有叫「{name}」的启动器");
+        bail!(tr!("launcher.not_found", name));
     }
     if read_marker(&app).is_none() {
-        bail!("{} 不是 Keainie 建的启动器，不动它", app.display());
+        bail!(tr!("launcher.not_removed", app.display()));
     }
     // 单元测试不碰用户的废纸篓：直接删掉临时目录里的测试 App
     if cfg!(test) {
@@ -204,16 +204,15 @@ pub fn delete(folder: &Path, name: &str) -> Result<PathBuf> {
     }
     // 先取消登记：移走以后原来的路径就不存在了，再取消不起作用
     let _ = Command::new(LSREGISTER).arg("-u").arg(&app).output();
-    let out = Command::new("/usr/bin/trash").arg("-v").arg(&app).output().context("运行 /usr/bin/trash 失败")?;
+    let out = Command::new("/usr/bin/trash")
+        .arg("-v")
+        .arg(&app)
+        .output()
+        .with_context(|| tr!("launcher.trash_run_failed"))?;
     if !out.status.success() {
-        bail!(
-            "把 {} 移到废纸篓失败（trash 退出码 {}）：{}",
-            app.display(),
-            out.status,
-            String::from_utf8_lossy(&out.stderr).trim()
-        );
+        bail!(tr!("launcher.trash_failed", app.display(), out.status, String::from_utf8_lossy(&out.stderr).trim()));
     }
-    let home = std::env::var_os("HOME").context("没有 HOME 环境变量")?;
+    let home = std::env::var_os("HOME").with_context(|| tr!("launcher.no_home"))?;
     Ok(trash_dest(&String::from_utf8_lossy(&out.stdout))
         .unwrap_or_else(|| PathBuf::from(home).join(".Trash").join(format!("{name}.app"))))
 }
@@ -234,7 +233,8 @@ fn default_name(program: &Path) -> String {
     product
         .filter(|p| check_name(p).is_ok())
         .or_else(|| program.file_stem().map(|s| s.to_string_lossy().into_owned()))
-        .unwrap_or_else(|| "Windows 程序".into())
+        // 启动器的文件名，不跟着换语言改名
+        .unwrap_or_else(|| "Windows 程序".into()) // 不是界面文字
 }
 
 /// 把游戏名之类改成能用的启动器名字：「A: B」写成「A - B」，/ 和 : 换成全角，去掉控制字符和开头的点，最长 64 个字。
@@ -243,7 +243,7 @@ pub fn safe_name(s: &str) -> String {
     let s: String = s.chars().filter(|c| !c.is_control()).collect();
     let s: String = s.trim().trim_start_matches('.').trim().chars().take(64).collect();
     if s.is_empty() {
-        "Windows 程序".into()
+        "Windows 程序".into() // 不是界面文字
     } else {
         s
     }
@@ -256,7 +256,7 @@ pub fn check_name(name: &str) -> Result<()> {
         || name.chars().count() > 64
         || name.chars().any(|c| c == '/' || c == ':' || c.is_control())
     {
-        bail!("启动器的名字「{name}」不能用：不能为空、不能以 . 开头、不能有 / 和 :，最长 64 个字");
+        bail!(tr!("launcher.invalid_name", name));
     }
     Ok(())
 }
@@ -318,7 +318,8 @@ fn info_plist(name: &str, t: &Target, icon: bool) -> String {
     if let Some(id) = t.steam_app {
         extra.push_str(&format!("\t<key>KeainieSteamApp</key>\n\t<string>{id}</string>\n"));
     }
-    let how = if t.steam_app.is_some() { "通过 Windows 版 Steam " } else { "" };
+    // 访达「显示简介」里的说明：生成、更新时用当时的语言，换语言不重写已有的
+    let about = if t.steam_app.is_some() { tr!("launcher.info_steam", env) } else { tr!("launcher.info", env) };
     format!(
         r#"<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -346,7 +347,7 @@ fn info_plist(name: &str, t: &Target, icon: bool) -> String {
 	<key>LSUIElement</key>
 	<true/>
 {icon_key}	<key>NSHumanReadableCopyright</key>
-	<string>由 Keainie 在环境 {env_x} 里{how}运行</string>
+	<string>{about}</string>
 	<key>{MARKER}</key>
 	<string>{env_x}</string>
 	<key>KeainieProgram</key>
@@ -357,6 +358,7 @@ fn info_plist(name: &str, t: &Target, icon: bool) -> String {
         name = xml_escape(name),
         env_x = xml_escape(env),
         program_x = xml_escape(program),
+        about = xml_escape(&about),
     )
 }
 
@@ -373,6 +375,11 @@ fn launch_script(home: &Home, t: &Target, keainie: &Path) -> String {
     if !args.is_empty() {
         args.insert_str(0, " --");
     }
+    // 弹窗的字：生成、更新时用当时的语言。每句单独用单引号包起来，译文里有什么字都不会被 sh 当成别的；
+    // 日志路径那一句拆成路径前、后两段，中间接上 "$log"
+    const AT: &str = "\u{1}log\u{1}";
+    let log_line = tr!("launcher.log_path", AT);
+    let (log_before, log_after) = log_line.split_once(AT).unwrap_or((&log_line, ""));
     format!(
         r#"#!/bin/sh
 # Keainie 生成的启动器（ADR 0055）
@@ -385,7 +392,7 @@ alert() {{
     /usr/bin/osascript -e 'on run argv' -e 'display alert (item 1 of argv) message (item 2 of argv) as critical' -e 'end run' "$1" "$2" >/dev/null 2>&1
 }}
 if [ ! -x "$K" ]; then
-    alert "找不到 keainie" "启动器要用 keainie 命令行或 Keainie.app。重新装 Keainie 以后再试。"
+    alert {cli_missing} {cli_missing_info}
     exit 1
 fi
 # 按住 Option 双击：先请 Keainie.app 打开这个启动器的启动设置，用户点「启动」后它再打开这个启动器（ADR 0077）。
@@ -398,9 +405,9 @@ mkdir -p "$KEAINIE_HOME/logs"
 log={log}
 # 后台作业单独一个进程组：这个脚本退出以后，程序不跟着被结束
 set -m
-( "$K" run {env_q} {program_q}{args} >"$log" 2>&1 || alert "没能启动" "$(tail -n 2 "$log")
+( "$K" run {env_q} {program_q}{args} >"$log" 2>&1 || alert {launch_failed} "$(tail -n 2 "$log")
 
-日志：$log" ) </dev/null >/dev/null 2>&1 &
+"{log_before}"$log"{log_after} ) </dev/null >/dev/null 2>&1 &
 exit 0
 "#,
         home = sh_quote(&home.root().to_string_lossy()),
@@ -408,19 +415,24 @@ exit 0
         log = sh_quote(&log.to_string_lossy()),
         env_q = sh_quote(env),
         program_q = sh_quote(program),
+        cli_missing = sh_quote(&tr!("launcher.cli_missing")),
+        cli_missing_info = sh_quote(&tr!("launcher.cli_missing_info")),
+        launch_failed = sh_quote(&tr!("launcher.launch_failed")),
+        log_before = sh_quote(log_before),
+        log_after = sh_quote(log_after),
     )
 }
 
 /// 程序的图标做成 `icon.icns`：从 exe 里取 .ico，用系统自带的 sips 转成 256×256 的 PNG，再转成 icns。
 fn make_icon(program: &Path, resources: &Path) -> Result<()> {
-    let ico = keainie_core::pe::icon(program)?.context("程序里没有图标")?;
+    let ico = keainie_core::pe::icon(program)?.with_context(|| tr!("launcher.no_icon"))?;
     let (ico_path, png, icns) = (resources.join("icon.ico"), resources.join("icon.png"), resources.join("icon.icns"));
     std::fs::write(&ico_path, ico)?;
     // sips 出错时退出码有时也是 0：每一步都看输出文件在不在
     let sips = |args: &[&std::ffi::OsStr], out: &Path| -> Result<()> {
-        let r = Command::new("/usr/bin/sips").args(args).output().context("运行 sips 失败")?;
+        let r = Command::new("/usr/bin/sips").args(args).output().with_context(|| tr!("launcher.sips_run_failed"))?;
         if !r.status.success() || !out.is_file() {
-            bail!("sips 失败：{}", String::from_utf8_lossy(&r.stderr).trim());
+            bail!(tr!("launcher.sips_failed", String::from_utf8_lossy(&r.stderr).trim()));
         }
         Ok(())
     };
@@ -539,6 +551,43 @@ printf '%s\0' "$KEAINIE_HOME" "$@" > "$KEAINIE_HOME/result.tmp" &&
         let mut expected = vec![home.root().to_str().unwrap(), "run", target.env, target.program, "--"];
         expected.extend(args.iter().map(String::as_str));
         assert_eq!(bytes, (expected.join("\0") + "\0").as_bytes());
+        std::fs::remove_dir_all(&tmp).unwrap();
+    }
+
+    /// 启动失败的弹窗：标题、日志路径那一句照当前语言，路径接在译文中间也不会被 sh 当成别的（弹窗换成写文件）
+    #[test]
+    fn failure_alert_uses_the_language_file() {
+        use std::os::unix::fs::PermissionsExt;
+        use std::time::{Duration, Instant};
+
+        let tmp = std::env::temp_dir().join(format!("keainie-alert-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir(&tmp).unwrap();
+        let home = Home::at(tmp.join("数据 ' \" $"));
+        let k = tmp.join("keainie");
+        std::fs::write(&k, "#!/bin/sh\necho boom\nexit 3\n").unwrap();
+        std::fs::set_permissions(&k, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let target = Target::program("sample", "Game.exe");
+        let real = launch_script(&home, &target, &k);
+        let shown = "/usr/bin/osascript -e 'on run argv' -e 'display alert (item 1 of argv) message (item 2 of argv) as critical' -e 'end run' \"$1\" \"$2\"";
+        assert_eq!(real.matches(shown).count(), 1);
+        let script = tmp.join("launch");
+        std::fs::write(&script, real.replace(shown, r#"printf '%s\0' "$1" "$2" > "$KEAINIE_HOME/alert"; true"#))
+            .unwrap();
+        let mut sh = Command::new("/bin/sh");
+        sh.env_clear().env("HOME", &tmp).env("PATH", "/bin:/usr/bin");
+        assert!(sh.arg(&script).status().unwrap().success());
+        let alert = home.root().join("alert");
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while std::fs::metadata(&alert).map_or(true, |m| m.len() == 0) && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        std::thread::sleep(Duration::from_millis(50));
+        let log = home.logs().join("launcher-sample.log");
+        let want = format!("{}\0boom\n\n{}\0", tr!("launcher.launch_failed"), tr!("launcher.log_path", log.display()));
+        assert_eq!(std::fs::read_to_string(&alert).unwrap(), want);
+        let plist = info_plist("演示", &Target { steam_app: Some(1), ..target }, false);
+        assert!(plist.contains(&format!("<string>{}</string>", xml_escape(&tr!("launcher.info_steam", "sample")))));
         std::fs::remove_dir_all(&tmp).unwrap();
     }
 

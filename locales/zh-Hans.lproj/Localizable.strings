@@ -241,3 +241,78 @@
 /* %@：环境名 */
 "steam.no_games" = "环境 %@ 的 Steam 里还没有装好的游戏";
 "steam.launcher_info" = "启动器在启动台、聚焦搜索里都能找到，点了由 Windows 版 Steam 启动游戏（要先登录过）。下载和更新还是在 Windows 版 Steam 里做；只能玩你账户里有的游戏";
+
+/* 启动器（launcher.rs）、诊断报告（diagnose.rs），ADR 0213 第九轮 */
+"launcher.no_home" = "没有 HOME 环境变量";
+"launcher.no_env" = "没有环境 %@";
+/* %1$@：环境名，%2$@：程序 */
+"launcher.program_not_found" = "在环境 %1$@ 里找不到 %2$@";
+"launcher.app_exists" = "%@ 已经存在，保留已有的 App";
+"launcher.not_overwritten" = "%@ 已经存在，而且不是 Keainie 建的启动器，不覆盖";
+"launcher.create_folder_failed" = "建不了 %@";
+"launcher.create_staging_failed" = "建不了启动器临时目录 %@";
+"launcher.replace_failed" = "换不掉旧的 %@";
+"launcher.exclusive_create_failed" = "不能独占创建 %@，保留已有的 App";
+"launcher.update_failed" = "更新不了 %@";
+"launcher.not_found" = "没有叫「%@」的启动器";
+"launcher.not_removed" = "%@ 不是 Keainie 建的启动器，不动它";
+"launcher.trash_run_failed" = "运行 /usr/bin/trash 失败";
+/* %1$@：App 的路径，%2$@：trash 的退出状态，%3$@：trash 说的话 */
+"launcher.trash_failed" = "把 %1$@ 移到废纸篓失败（trash 退出码 %2$@）：%3$@";
+"launcher.invalid_name" = "启动器的名字「%@」不能用：不能为空、不能以 . 开头、不能有 / 和 :，最长 64 个字";
+/* 同上，通过 Windows 版 Steam 启动的；%@：环境名 */
+"launcher.info_steam" = "由 Keainie 在环境 %@ 里通过 Windows 版 Steam 运行";
+/* 访达「显示简介」里的说明，生成或更新启动器时写进去；%@：环境名 */
+"launcher.info" = "由 Keainie 在环境 %@ 里运行";
+/* 启动器（生成的脚本）找不到 keainie 时弹窗的标题 */
+"launcher.cli_missing" = "找不到 keainie";
+"launcher.cli_missing_info" = "启动器要用 keainie 命令行或 Keainie.app。重新装 Keainie 以后再试。";
+"launcher.launch_failed" = "没能启动";
+/* 启动失败的弹窗最后一行；%@：日志的路径 */
+"launcher.log_path" = "日志：%@";
+"launcher.no_icon" = "程序里没有图标";
+"launcher.sips_run_failed" = "运行 sips 失败";
+"launcher.sips_failed" = "sips 失败：%@";
+/* %1$@：keainie 的版本，%2$@：时间 */
+"diagnose.report_title" = "Keainie 诊断报告（keainie %1$@，%2$@）";
+"diagnose.review_before_sharing" = "发出去之前请自己打开看一遍：已经抹掉了用户名、电脑名、邮箱、Steam 账号和 IP 地址，但日志里可能还有别的私人信息（比如文件和存档的名字），不想公开的直接删掉。\n";
+"diagnose.self_check" = "\n## 自检\n%@\n";
+"diagnose.runtimes" = "\n## 运行时\n%@\n";
+"diagnose.environments" = "\n## 环境\n";
+"diagnose.no_environments" = "（还没有环境）\n";
+"diagnose.problem" = "！%@";
+"diagnose.recent_logs" = "\n## 最近的日志\n";
+"diagnose.no_logs" = "（没有日志）\n";
+/* %1$@：日志文件名，%2$@：大小，%3$@：多久以前改的，%4$@：几行 */
+"diagnose.log_heading" = "\n### %1$@（%2$@，%3$@，最后 %4$@ 行）";
+"diagnose.log_gap" = "……\n";
+/* %1$@：日志文件名，%2$@：线索 */
+"diagnose.hint_line" = "- %1$@　%2$@";
+"diagnose.possible_causes" = "\n## 可能的原因\n";
+"diagnose.no_known_errors" = "最近的日志片段中没有识别到已知报错。\n";
+"diagnose.hint_intro" = "以下线索来自最近的日志片段，同一日志中重复的报错只列一次。\n";
+"diagnose.on" = "开";
+"diagnose.off" = "关";
+"diagnose.applied" = "已写入";
+"diagnose.apply_next_launch" = "下次启动时写入";
+"diagnose.username_default" = "运行时默认";
+"diagnose.username_custom" = "自定义（已隐藏）";
+/* 环境设置一行：%1$@ 环境名，%2$@ 运行时，%3$@ 图形，%4$@ 同步，%5$@ Retina，%7$@ DPI，%9$@ 外壳，%11$@ 手柄，%13$@ AVX，%14$@ 设置版本，%15$@ Windows 用户名；%6$@、%8$@、%10$@、%12$@ 是前一项写入了没有 */
+"diagnose.environment" = "- %1$@：运行时 %2$@，图形 %3$@，同步 %4$@，Retina %5$@（%6$@），DPI %7$@（%8$@），外壳 %9$@（%10$@），手柄 %11$@（%12$@），AVX %13$@，设置版本 %14$@，Windows 用户名 %15$@\n";
+"diagnose.controller_raw" = "原样";
+"diagnose.avx_advertised" = "声明";
+"diagnose.avx_not_advertised" = "不声明";
+"diagnose.environment_variables" = "    环境变量：%@";
+"diagnose.opened_from" = "    从 %@ 打开";
+"diagnose.bytes" = "%@ 字节";
+"diagnose.just_now" = "刚刚";
+"diagnose.minutes_ago" = "%@ 分钟前";
+"diagnose.hours_ago" = "%@ 小时前";
+"diagnose.days_ago" = "%@ 天前";
+"diagnose.line_truncated" = "（这一行太长，后面省略）";
+"diagnose.create_dir_failed" = "创建 %@ 失败";
+"diagnose.write_failed" = "写入 %@ 失败";
+"diagnose.no_runtimes" = "（没有运行时）\n";
+/* %1$@ 标识，%2$@ 版本，%3$@ 架构，%4$@ msync，%5$@ DXMT，%6$@ 外壳，%7$@ 是不是要 Rosetta（diagnose.needs_rosetta 或空），%8$@ 路径 */
+"diagnose.runtime" = "%1$@ %2$@ [%3$@] msync %4$@ DXMT %5$@ 外壳 %6$@%7$@ %8$@";
+"diagnose.needs_rosetta" = " 需要 Rosetta";
