@@ -1021,6 +1021,10 @@ pub struct Dispose {
 const DISPOSE_DELETE: u32 = 1;
 const DISPOSE_POSIX: u32 = 2;
 const DISPOSE_IGNORE_READ_ONLY: u32 = 0x10;
+/// 查映像 section（FILE_DISPOSITION_FORCE_IMAGE_SECTION_CHECK）：只是附带的，删不删照 DELETE（/dispose2_ex_4）
+const DISPOSE_FORCE_IMAGE_SECTION_CHECK: u32 = 4;
+/// 关掉时删除那个状态（FILE_DISPOSITION_ON_CLOSE）：单给什么都不改（/dispose2_ex_8），和删一起给是 C00000BB（/dispose2_ex_9）
+const DISPOSE_ON_CLOSE: u32 = 8;
 
 /// 第 13 类要 1 个字节、第 64 类要 4 个（真 Windows：给 0 个、第 64 类给 1 个都是 C0000004，/dispose_len0、/dispose_ex_short；
 /// 第 13 类给 4 个照第一个字节，/dispose_len4）
@@ -1032,22 +1036,30 @@ fn dispose_size(class: u32) -> Option<u32> {
     }
 }
 
-/// 从程序给的那几个字节读出要怎么做。第 64 类别的标志（ON_CLOSE 8、FORCE_IMAGE_SECTION_CHECK 4 这些）没问过，答还没做
-pub fn dispose_from(class: u32, bytes: &[u8]) -> Result<Dispose, Status> {
+/// 从程序给的那几个字节读出要怎么做；None 是什么都不改（只给了 ON_CLOSE）。第 64 类别的标志没问过，答还没做
+pub fn dispose_from(class: u32, bytes: &[u8]) -> Result<Option<Dispose>, Status> {
     if class == FILE_DISPOSITION_INFORMATION {
         let delete = *bytes.first().ok_or(Status::INFO_LENGTH_MISMATCH)? != 0;
-        return Ok(Dispose { delete, posix: false, ignore_read_only: false });
+        return Ok(Some(Dispose { delete, posix: false, ignore_read_only: false }));
     }
     let flags = u32::from_le_bytes(bytes.get(..4).and_then(|b| b.try_into().ok()).ok_or(Status::INFO_LENGTH_MISMATCH)?);
-    if flags & !(DISPOSE_DELETE | DISPOSE_POSIX | DISPOSE_IGNORE_READ_ONLY) != 0 {
+    let known = DISPOSE_DELETE
+        | DISPOSE_POSIX
+        | DISPOSE_IGNORE_READ_ONLY
+        | DISPOSE_FORCE_IMAGE_SECTION_CHECK
+        | DISPOSE_ON_CLOSE;
+    if flags & !known != 0 {
         return Err(Status::NOT_IMPLEMENTED);
     }
     let delete = flags & DISPOSE_DELETE != 0;
-    Ok(Dispose {
+    if flags & DISPOSE_ON_CLOSE != 0 {
+        return if delete { Err(Status::NOT_SUPPORTED) } else { Ok(None) };
+    }
+    Ok(Some(Dispose {
         delete,
         posix: delete && flags & DISPOSE_POSIX != 0,
         ignore_read_only: flags & DISPOSE_IGNORE_READ_ONLY != 0,
-    })
+    }))
 }
 
 /// 设成关掉时删除（NtSetInformationFile 第 13、64 类，第五十一批，ADR 0249）。先看类和长度（不够是 C0000004，IOSB 不动），
@@ -1067,7 +1079,10 @@ pub fn dispose<H: Host>(
     if !memory.read(call.buffer, &mut bytes[..need]) {
         return Err(Status::ACCESS_VIOLATION);
     }
-    file.storage().dispose(dispose_from(call.class, &bytes[..need])?)
+    match dispose_from(call.class, &bytes[..need])? {
+        Some(how) => file.storage().dispose(how),
+        None => Ok(()),
+    }
 }
 
 #[cfg(test)]
@@ -1129,24 +1144,29 @@ mod tests {
     #[test]
     fn disposition_reads_one_byte_or_the_flags() {
         let plain = |delete| Dispose { delete, posix: false, ignore_read_only: false };
-        assert_eq!(dispose_from(13, &[1]), Ok(plain(true)));
-        assert_eq!(dispose_from(13, &[0]), Ok(plain(false)));
-        assert_eq!(dispose_from(13, &[1, 0, 0, 0]), Ok(plain(true)));
+        assert_eq!(dispose_from(13, &[1]), Ok(Some(plain(true))));
+        assert_eq!(dispose_from(13, &[0]), Ok(Some(plain(false))));
+        assert_eq!(dispose_from(13, &[1, 0, 0, 0]), Ok(Some(plain(true))));
         assert_eq!(dispose_from(13, &[]), Err(Status::INFO_LENGTH_MISMATCH));
-        assert_eq!(dispose_from(64, &1u32.to_le_bytes()), Ok(plain(true)));
-        assert_eq!(dispose_from(64, &0u32.to_le_bytes()), Ok(plain(false)));
+        assert_eq!(dispose_from(64, &1u32.to_le_bytes()), Ok(Some(plain(true))));
+        assert_eq!(dispose_from(64, &0u32.to_le_bytes()), Ok(Some(plain(false))));
         assert_eq!(
             dispose_from(64, &3u32.to_le_bytes()),
-            Ok(Dispose { delete: true, posix: true, ignore_read_only: false })
+            Ok(Some(Dispose { delete: true, posix: true, ignore_read_only: false }))
         );
         assert_eq!(
             dispose_from(64, &0x11u32.to_le_bytes()),
-            Ok(Dispose { delete: true, posix: false, ignore_read_only: true })
+            Ok(Some(Dispose { delete: true, posix: false, ignore_read_only: true }))
         );
         // 不删的时候 POSIX 没有意思
-        assert_eq!(dispose_from(64, &2u32.to_le_bytes()), Ok(plain(false)));
+        assert_eq!(dispose_from(64, &2u32.to_le_bytes()), Ok(Some(plain(false))));
         assert_eq!(dispose_from(64, &[1]), Err(Status::INFO_LENGTH_MISMATCH));
-        assert_eq!(dispose_from(64, &9u32.to_le_bytes()), Err(Status::NOT_IMPLEMENTED));
+        // 第五十三批（/dispose2_ex_4、_8、_9）：4（查映像 section）只是附带的；8（ON_CLOSE）单给什么都不改；和删一起给是 C00000BB
+        assert_eq!(dispose_from(64, &4u32.to_le_bytes()), Ok(Some(plain(false))));
+        assert_eq!(dispose_from(64, &5u32.to_le_bytes()), Ok(Some(plain(true))));
+        assert_eq!(dispose_from(64, &8u32.to_le_bytes()), Ok(None));
+        assert_eq!(dispose_from(64, &9u32.to_le_bytes()), Err(Status::NOT_SUPPORTED));
+        assert_eq!(dispose_from(64, &0x20u32.to_le_bytes()), Err(Status::NOT_IMPLEMENTED));
         assert_eq!((dispose_size(13), dispose_size(64), dispose_size(14)), (Some(1), Some(4), None));
     }
 

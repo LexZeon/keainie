@@ -1,0 +1,47 @@
+From: Keainie contributors
+Subject: [PATCH] kernelbase: Ask for FILE_WRITE_ATTRIBUTES in SetFileAttributesW.
+
+SetFileAttributesW() opens the file with SYNCHRONIZE only and then sets
+FileBasicInformation on that handle. Wine's own ntdll does not check the
+handle's access for that class, so it works there. Real Windows does: on
+Windows Server 2022 and 2025, 64-bit and 32-bit, NtSetInformationFile with
+FileBasicInformation on a handle opened with SYNCHRONIZE only returns
+STATUS_ACCESS_DENIED (tools/nt-answers, NtSetInformationFile/basic_sync_only;
+the read-attributes-only handle is refused too, basic_ra_only), while
+SetFileAttributesW itself succeeds (basic_via_attr_hidden,
+basic_via_attr_normal). So the handle has to carry FILE_WRITE_ATTRIBUTES,
+which is what the documentation of FILE_BASIC_INFORMATION asks for.
+
+Keainie's own base (base/) answers like real Windows, so without this
+change SetFileAttributesW fails there with ERROR_ACCESS_DENIED (ADR 0251).
+
+wineserver counts FILE_WRITE_ATTRIBUTES as write access and opens the Unix
+file for writing, which a read-only file refuses (server/fd.c,
+FILE_UNIX_WRITE_ACCESS). That is presumably why SYNCHRONIZE alone was used:
+clearing the read-only attribute must keep working. So when the open with
+FILE_WRITE_ATTRIBUTES is refused, the old open with SYNCHRONIZE alone is
+tried; on Wine itself the result is the same as before.
+
+Not applied by scripts/build-wine.sh yet: it moves to patches/wine/ together
+with 0001 and 0002, once the pending changes there are committed.
+
+License: LGPL-2.1-or-later, the same as the files it changes.
+---
+--- a/dlls/kernelbase/file.c	2026-12-14 13:49:29
++++ b/dlls/kernelbase/file.c	2026-12-14 13:50:35
+@@ -3011,8 +3011,14 @@
+     }
+ 
+     InitializeObjectAttributes( &attr, &nt_name, OBJ_CASE_INSENSITIVE, 0, NULL );
+-    status = NtOpenFile( &handle, SYNCHRONIZE, &attr, &io, 0,
++    status = NtOpenFile( &handle, FILE_WRITE_ATTRIBUTES | SYNCHRONIZE, &attr, &io, 0,
+                          FILE_SYNCHRONOUS_IO_NONALERT | FILE_OPEN_REPARSE_POINT );
++    /* wineserver opens the Unix file for writing when FILE_WRITE_ATTRIBUTES is
++     * asked for, which a read-only file refuses; Wine's own ntdll does not check
++     * the access for FileBasicInformation, so fall back to what was done before */
++    if (status == STATUS_ACCESS_DENIED)
++        status = NtOpenFile( &handle, SYNCHRONIZE, &attr, &io, 0,
++                             FILE_SYNCHRONOUS_IO_NONALERT | FILE_OPEN_REPARSE_POINT );
+     RtlFreeUnicodeString( &nt_name );
+ 
+     if (status == STATUS_SUCCESS)

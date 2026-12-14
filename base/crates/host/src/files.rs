@@ -40,6 +40,10 @@ pub struct MacFile {
     /// 经这个打开设过 -1 冻住的时间（ADR 0251，[`crate::winmeta::Frozen`]）；`frozen_any` 是有没有，写的时候只看它
     frozen: std::sync::Mutex<crate::winmeta::Frozen>,
     frozen_any: std::sync::atomic::AtomicBool,
+    /// 这个打开最近一次设的是照 POSIX 删（第 64 类的 FILE_DISPOSITION_POSIX_SEMANTICS）：文件正在删时它一关名字就没了，别的句柄还开着也是。
+    /// 记在打开上，只有它自己再设才换掉：别的打开取消、再设普通删除，它关了照样马上删（第五十三批 /dispose2_cancel_reset 的 afterA；
+    /// 推翻了 ADR 0249「后来」照 Codex T-290 记在文件上的做法）
+    posix: std::sync::atomic::AtomicBool,
 }
 
 /// 这个进程每个文件（设备号、inode）上开着的共享方式（ADR 0245），规矩见 [`base_nt::share`]；
@@ -138,9 +142,9 @@ static OPEN_FILES: std::sync::Mutex<std::collections::BTreeMap<(u64, u64), Opens
 struct Opens {
     count: usize,
     doomed: bool,
-    /// 照 POSIX 删（第 64 类的 FILE_DISPOSITION_POSIX_SEMANTICS）是哪个打开（[`MacFile::owner`]）设的：它一关名字就没了，
-    /// 别的句柄还开着也是。记在文件上，谁再设一次就换掉（Codex T-290：别的打开取消、改成普通删除以后，它关了不会先删）
-    posix: Option<u64>,
+    /// 名字已经删了（照 POSIX 删的那个打开先关了）：别的打开还看得到正在删、链接数 0（第五十三批 /dispose2_cancel_reset 的 afterA），
+    /// 最后一个关的时候不再按路径删一次——那时同名的可能已经是别的文件了
+    gone: bool,
 }
 
 /// 设成关掉时删除、还开着的文件有几个：0 的时候按名字找不用去拿 [`OPEN_FILES`] 的锁
@@ -199,6 +203,11 @@ static MAPPED: std::sync::Mutex<std::collections::BTreeMap<(u64, u64), usize>> =
 fn mapped() -> std::sync::MutexGuard<'static, std::collections::BTreeMap<(u64, u64), usize>> {
     MAPPED.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
+/// 这个进程或者别的还在的底座进程有没有这个文件的 section（截短、普通删除都不许，ADR 0243、0244，第五十三批）
+fn has_sections(id: (u64, u64)) -> bool {
+    mapped().contains_key(&id)
+        || crate::shared::shared().is_some_and(|shared| shared.others_have(id, crate::shared::Kind::Section))
+}
 /// 建了一个这个文件的 section（[`crate::pages::MacSource`]）
 pub(crate) fn mapped_begin(id: (u64, u64)) {
     let mut all = mapped();
@@ -248,15 +257,18 @@ impl Drop for MacFile {
                 if self.remove.is_some() {
                     set_doomed(opens, true);
                 }
-                if opens.doomed && (opens.count == 0 || opens.posix == Some(self.owner)) {
+                if opens.doomed
+                    && !opens.gone
+                    && (opens.count == 0 || self.posix.load(std::sync::atomic::Ordering::Acquire))
+                {
                     if let Some(path) = self.mac_path().ok().or_else(|| self.remove.clone()) {
                         let _ = std::fs::remove_file(&path).or_else(|_| std::fs::remove_dir(&path));
                     }
                     GONE.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
-                    set_doomed(opens, false);
-                    opens.posix = None;
+                    opens.gone = true;
                 }
                 if opens.count == 0 {
+                    set_doomed(opens, false);
                     open.remove(&id);
                 }
             }
@@ -379,6 +391,7 @@ fn wrap_with(
             _sharing: sharing,
             frozen: std::sync::Mutex::new([None; 4]),
             frozen_any: std::sync::atomic::AtomicBool::new(false),
+            posix: std::sync::atomic::AtomicBool::new(false),
         },
         kind,
     ))
@@ -733,6 +746,10 @@ pub fn beside(file: &File<MacFile>, name: &str) -> Result<Place, Status> {
 pub fn rename(file: &File<MacFile>, to: Place, last: &[u16], replace: bool) -> Result<(), Status> {
     use std::os::unix::ffi::OsStrExt;
     use std::os::unix::fs::MetadataExt;
+    // 正在删的不能改名，谁设的都一样（第五十三批 /dispose2_rename_self、_other）
+    if file.storage().id.is_some_and(is_doomed) {
+        return Err(Status::ACCESS_DENIED);
+    }
     let from = file.storage().mac_path()?;
     let (target, exclusive) = match to {
         Place::Missing { read_only: true, .. } => return Err(Status::ACCESS_DENIED),
@@ -745,6 +762,9 @@ pub fn rename(file: &File<MacFile>, to: Place, last: &[u16], replace: bool) -> R
                 (folder.join(name), false)
             } else if !replace {
                 return Err(Status::OBJECT_NAME_COLLISION);
+            } else if is_doomed((found.metadata.dev(), found.metadata.ino())) {
+                // 目标正在删，替换答 C0000056（/dispose2_target_simple_replace）
+                return Err(Status::DELETE_PENDING);
             } else if found.metadata.is_dir()
                 || found.read_only
                 || open_files().contains_key(&(found.metadata.dev(), found.metadata.ino()))
@@ -1081,7 +1101,10 @@ impl Storage for MacFile {
             libc::S_IFDIR => (0, 0, 1, true),
             _ => return Err(Status::NOT_IMPLEMENTED),
         };
-        Ok(Standard { allocation, end_of_file, links, delete_pending: self.id.is_some_and(is_doomed), directory })
+        let delete_pending = self.id.is_some_and(is_doomed);
+        // 设了删除的文件链接数少一个（第五十三批 /dispose2_doc_set_a 的 18:0:1）；文件夹没问过
+        let links = if delete_pending && !directory { links.saturating_sub(1) } else { links };
+        Ok(Standard { allocation, end_of_file, links, delete_pending, directory })
     }
 
     /// 这个文件所在的盘有多大、还剩多少（ADR 0250）：问 Mac（`man statfs` 的 f_bsize、f_blocks、f_bavail、f_bfree）。
@@ -1131,11 +1154,15 @@ impl Storage for MacFile {
             if !self.regular && std::fs::read_dir(self.mac_path()?).map_err(mac_error)?.next().is_some() {
                 return Err(Status::DIRECTORY_NOT_EMPTY);
             }
+            // 有 section 或视图的：普通删除 C0000121，照 POSIX 删可以（第五十三批 /dispose2_sec、_view、/dispose2_posix_sec）
+            if self.regular && !how.posix && has_sections(id) {
+                return Err(Status::CANNOT_DELETE);
+            }
         }
         let mut open = open_files();
         let opens = open.entry(id).or_default();
         set_doomed(opens, how.delete);
-        opens.posix = how.posix.then_some(self.owner);
+        self.posix.store(how.delete && how.posix, std::sync::atomic::Ordering::Release);
         Ok(())
     }
 
@@ -1223,13 +1250,8 @@ impl Storage for MacFile {
             return Err(Status::NOT_IMPLEMENTED);
         }
         let now = self.stat()?.st_size as u64;
-        if let Some(id) = self.id.filter(|_| end < now) {
-            let here = mapped().contains_key(&id);
-            if here
-                || crate::shared::shared().is_some_and(|shared| shared.others_have(id, crate::shared::Kind::Section))
-            {
-                return Err(Status::USER_MAPPED_FILE);
-            }
+        if self.id.filter(|_| end < now).is_some_and(has_sections) {
+            return Err(Status::USER_MAPPED_FILE);
         }
         // 安全：fd 是打开的；end 不超过 16 TB（base_nt::file::set_end 查过），放得进 off_t
         if unsafe { libc::ftruncate(self.raw(), end as libc::off_t) } != 0 {
@@ -1662,9 +1684,55 @@ mod tests {
         std::fs::remove_dir_all(&root).unwrap();
     }
 
-    /// Codex T-290：照 POSIX 删的记在文件上、记是哪个打开设的；别的打开取消、再设普通删除以后，设 POSIX 的那个关了不会先删
+    /// 第五十三批（Codex T-291）：设了删除以后链接数少一个（/dispose2_doc_set_a 的 18:0:1）；正在删的不能改名（/dispose2_rename_self、
+    /// _other 的 C0000022）；目标正在删，替换答 C0000056、不替换 C0000035（/dispose2_target_*）；有 section、视图的普通删除答 C0000121，
+    /// 照 POSIX 删可以（/dispose2_sec、_view、/dispose2_posix_sec）
     #[test]
-    fn posix_follows_the_latest_setting() {
+    fn deleting_follows_batch_53() {
+        use base_nt::file::{Dispose, Storage};
+        let (root, _drives) = dispose_drive("dispose-53");
+        let delete = Dispose { delete: true, posix: false, ignore_read_only: false };
+        let open = |name: &str| {
+            let path = root.join(name);
+            if !path.exists() {
+                std::fs::write(&path, b"x").unwrap();
+            }
+            wrap(std::fs::OpenOptions::new().read(true).write(true).open(&path).unwrap().into(), true).unwrap()
+        };
+        let (a, b) = (open("x.dat"), open("x.dat"));
+        a.storage().dispose(delete).unwrap();
+        for file in [&a, &b] {
+            let standard = file.storage().standard().unwrap();
+            assert_eq!((standard.links, standard.delete_pending), (0, true));
+        }
+        let to = || Place::Missing { folder: root.clone(), name: "z.dat".into(), read_only: false };
+        let z: Vec<u16> = "z.dat".encode_utf16().collect();
+        assert_eq!(rename(&a, to(), &z, false), Err(Status::ACCESS_DENIED), "自己设的");
+        assert_eq!(rename(&b, to(), &z, false), Err(Status::ACCESS_DENIED), "别的打开设的");
+
+        let (y, other) = (open("y.dat"), open("w.dat"));
+        y.storage().dispose(delete).unwrap();
+        let target = || beside(&other, "y.dat").unwrap();
+        let named: Vec<u16> = "y.dat".encode_utf16().collect();
+        assert_eq!(rename(&other, target(), &named, false), Err(Status::OBJECT_NAME_COLLISION));
+        assert_eq!(rename(&other, target(), &named, true), Err(Status::DELETE_PENDING));
+
+        let mapped_file = open("m.dat");
+        let id = mapped_file.storage().id.unwrap();
+        mapped_begin(id);
+        assert_eq!(mapped_file.storage().dispose(delete), Err(Status::CANNOT_DELETE));
+        assert!(!mapped_file.storage().standard().unwrap().delete_pending);
+        mapped_file.storage().dispose(Dispose { posix: true, ..delete }).unwrap();
+        assert!(mapped_file.storage().standard().unwrap().delete_pending, "照 POSIX 删可以");
+        mapped_end(id);
+        drop((a, b, y, other, mapped_file));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// 照 POSIX 删记在设它的那个打开上（第五十三批）：别的打开取消、再设普通删除，它关了照样马上删（/dispose2_cancel_reset）；
+    /// 取消以后没人再设，它关了不删（/dispose2_cancel）。Codex T-290 建议记在文件上、别的打开能换掉，真 Windows 不是这样
+    #[test]
+    fn posix_belongs_to_the_open_that_set_it() {
         let (root, drives) = dispose_drive("dispose-posix");
         let status = |name| status_of_name(&drives, name);
         let path = root.join("p.dat");
@@ -1675,9 +1743,26 @@ mod tests {
         b.storage().dispose(KEEP).unwrap();
         b.storage().dispose(DELETE).unwrap();
         drop(a);
-        assert_eq!(status("p.dat"), Some(Status::DELETE_PENDING.0), "A 设的 POSIX 已经被换掉了");
+        assert_eq!(status("p.dat"), Some(Status::OBJECT_NAME_NOT_FOUND.0), "A 设的 POSIX 还在：A 一关就没了");
+        let standard = b.storage().standard().unwrap();
+        assert_eq!(
+            (standard.links, standard.delete_pending),
+            (0, true),
+            "B 还看得到正在删（/dispose2_cancel_reset 的 afterA）"
+        );
+        // 名字已经删过：同名建了新文件，B 关的时候不能再删一次
+        std::fs::write(&path, b"new").unwrap();
         drop(b);
-        assert_eq!(status("p.dat"), Some(Status::OBJECT_NAME_NOT_FOUND.0));
+        assert_eq!(std::fs::read(&path).unwrap(), b"new");
+        std::fs::remove_file(&path).unwrap();
+        // 别的打开取消以后没再设：A 关了不删（/dispose2_cancel）
+        std::fs::write(&path, b"").unwrap();
+        let (a, b) = (open(), open());
+        a.storage().dispose(Dispose { posix: true, ..DELETE }).unwrap();
+        b.storage().dispose(KEEP).unwrap();
+        drop(a);
+        assert_eq!(status("p.dat"), None);
+        drop(b);
         std::fs::remove_dir_all(&root).unwrap();
     }
 

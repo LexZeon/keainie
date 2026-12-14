@@ -3478,7 +3478,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             _ => return Err(Status::ACCESS_DENIED),
         };
         let last = path.parts.last().cloned().unwrap_or_default();
-        crate::files::rename(&opened, crate::files::locate(&self.drives, &path)?, &last, to.replace)
+        // 目标正在删：按名字找答 C0000056，不替换时照「已经有了」答 C0000035（第五十三批 /dispose2_target_full）
+        let place = match crate::files::locate(&self.drives, &path) {
+            Err(status) if status == Status::DELETE_PENDING && !to.replace => Err(Status::OBJECT_NAME_COLLISION),
+            other => other,
+        }?;
+        crate::files::rename(&opened, place, &last, to.replace)
     }
 }
 

@@ -57,6 +57,22 @@ if ! skip clippy; then
     (cd "$repo/base" && cargo clippy -q -p base-host -p base-nt --all-targets -- -D warnings > "$W/clippy-arm.txt" 2>&1; echo "退出 $?" >> "$W/clippy-arm.txt") &
     (cd "$repo/base" && cargo clippy -q -p base-host -p base-nt --all-targets --target x86_64-apple-darwin -- -D warnings > "$W/clippy-x86.txt" 2>&1; echo "退出 $?" >> "$W/clippy-x86.txt") &
 fi
+# check.sh 里几秒就能做完的静态检查也在这里先过一遍，免得提交时才被退回（ADR 0252 流程改进日志）
+(
+    cd "$repo" || exit 1
+    bad=0
+    perl -ne 'if (/\$[A-Za-z_]\w*[^\x00-\x7f]/) { print "$ARGV:$.: $_"; $bad = 1 } close ARGV if eof; END { exit($bad ? 1 : 0) }' \
+        scripts/*.sh tools/*/*.sh .github/workflows/*.yml || bad=1
+    if command -v shellcheck > /dev/null; then
+        shs=()
+        for f in scripts/*.sh tools/*/*.sh; do grep -q zsh < <(head -1 "$f") || shs+=("$f"); done
+        shellcheck -S warning "${shs[@]}" || bad=1
+    fi
+    if command -v actionlint > /dev/null; then actionlint || bad=1; fi
+    tools/nt-answers/answers.sh --self-test > /dev/null 2>&1 || { echo "answers.sh 自测没过"; bad=1; }
+    (cd base && cargo fmt --all --check > /dev/null 2>&1) || { echo "base 没 cargo fmt"; bad=1; }
+    echo "退出 $bad"
+) > "$W/static.txt" 2>&1
 wait
 if [ ! -x "$B" ]; then
     echo "release 没编过：" && tail -20 "$W/build.txt"
@@ -120,6 +136,7 @@ ran=$(date +%s)
     [ -f "$W/triangle.txt" ] && echo "三角形  $(tail -1 "$W/triangle.txt")"
     [ -f "$W/pipes.txt" ] && echo "管道  $(cat "$W/pipes.txt")"
     [ -f "$W/real.txt" ] && echo "真程序  $(grep -m1 '真程序' "$W/real.txt") $(grep '不对' "$W/real.txt" | tr '\n' ' ')"
+    [ -f "$W/static.txt" ] && echo "静态检查（check.sh 里快的那几样）  $(tail -1 "$W/static.txt")"
     for a in arm x86; do
         [ -f "$W/tests-$a.txt" ] && echo "测试 $a  $(grep -c 'test result: ok' "$W/tests-$a.txt") 组过，$(grep -c 'FAILED' "$W/tests-$a.txt") 处失败，$(tail -1 "$W/tests-$a.txt")"
         [ -f "$W/clippy-$a.txt" ] && echo "clippy $a  $(tail -1 "$W/clippy-$a.txt")"

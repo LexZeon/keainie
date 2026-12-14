@@ -426,7 +426,8 @@
     **映射的文件能写回去，底座整个库一起优化**（[ADR 0248](adr/0248-flush-and-one-codegen-unit.md)，新一组底座的第一轮）：`NtFlushVirtualMemory` 照 2025（地址取整到页、长度不动、Information 0，解除映射的 C0000019），盘上的文件 `msync`。Codex T-280～T-282 和自己出的第五十一批（关掉时删除，`q_dispose.h`）共 65 道新题问过真 Windows 两次。量出加了刷新等事件慢 9 纳秒，这条路没动，函数对齐也一样，改成一块编（`base/Cargo.toml` 的 `codegen-units = 1`）差距就没了，几乎每样还快 2%～11%。整卷新探针 1834 / 1937、按调用 59 / 69（旧探针 1816 → 1817）；真程序 46 / 47、窗口题 208 / 241、三角形 12 / 12、管道 50 / 50 不变。这一轮还修好了 GitHub 上从 39f9074 起一直红的 ci（ADR 0235「后来」：路径里有符号链接时认不出运行时自己的 unix 库）。
     **设成关掉时删除，程序能删文件夹了**（[ADR 0249](adr/0249-dispose-on-close.md)，这一组第二轮）：`NtSetInformationFile` 第 13、64 类。删除记在文件上（`files::OPEN_FILES` 多记一个），最后一个打开关了才删，照 POSIX 删的那个一关就删；按名字找到的答 C0000056（`files::locate`），查标准信息的待删也是真的；只读的（Mac 上没有写的权限）C0000121、不空的文件夹 C0000101。第五十一批 17 / 18（只读那道要等建文件时的属性），目录共享题跟着多对 7 道（以前删不掉文件夹就撞名）。整卷 1834 → 1858 / 1937、按调用 59 / 69；真程序 46 / 47、窗口题 208 / 241、三角形 12 / 12、管道 50 / 50 不变。
     **查卷的容量**（[ADR 0250](adr/0250-volume-capacity.md)，这一组第三轮）：`NtQueryVolumeInformationFile` 第 3、7 类（24、32 个字节），Mac 那边 `fstatfs`（一个簇是盘上的一块，按 512 字节一个扇区，调用者能用的是 f_bavail），`GetDiskFreeSpaceW`、`GetDiskFreeSpaceExW` 在底座上能用了。T-281 的 17 道全对，整卷 1858 → 1875 / 1937、按调用 59 / 69；真程序、窗口题、三角形、管道不变。这一组底座 3 轮做完了。
-    **设属性、设时间、建文件带属性**（[ADR 0251](adr/0251-file-attributes-and-times.md)，这一组第二轮，开发流程 v4 的第一轮，[ADR 0252](adr/0252-dev-process-v4.md)）：第五十二批 40 道合进来（`q_basic.h`），`NtSetInformationFile` 第 4 类能设了，`NtCreateFile` 带的属性留下。Mac 能表达的用 Mac 的（只读是写权限、隐藏是 `UF_HIDDEN`、创建和写入是 Mac 的时间），别的记在扩展属性 `io.github.lexzeon.keainie.ntbasic`（`base/crates/host/src/winmeta.rs`），带文件指纹，对不上就照 Mac 答。整卷 1878 → 1915 / 1977、按调用 60 / 69，没对的两道是 `SetFileAttributesW`：Wine 的 kernelbase 只要同步权限就去设，底座照真 Windows 答 C0000022。**下一轮（这组第三轮）**：改借来的 kernelbase，`SetFileAttributesW` 打开时要 FILE_WRITE_ATTRIBUTES（`base/wine-patches` 第二栏），同时出第五十三批（写过以后存档位、清空和换新带属性、文件夹只读）问真 Windows。检查用 `tools/base-round/round.sh`（见「开发流程 v4」）。第一条命令：`sed -n 2997,3035p ~/.keainie/build/wine-dev/src/wine/dlls/kernelbase/file.c`（开发目录里已有源码；先 `git -C ~/.keainie/build/wine-dev/src/wine status --short` 看有没有别人的改动，改完 `scripts/wine-dev.sh build ~/.keainie/build/wine-dev kernelbase` 几秒重编，补丁存成 `base/wine-patches/0003`，记分牌算「再加改答案的 Wine 补丁」那一栏，ADR 0193）。第五十三批（T-291，32 道）已在真 Windows 跑两次（49397910116、49397942225），`python3 -I tools/base-round/take-answers.py 49397910116 49397942225` 看两次一不一样
+    **设属性、设时间、建文件带属性**（[ADR 0251](adr/0251-file-attributes-and-times.md)，这一组第二轮，开发流程 v4 的第一轮，[ADR 0252](adr/0252-dev-process-v4.md)）：第五十二批 40 道合进来（`q_basic.h`），`NtSetInformationFile` 第 4 类能设了，`NtCreateFile` 带的属性留下。Mac 能表达的用 Mac 的（只读是写权限、隐藏是 `UF_HIDDEN`、创建和写入是 Mac 的时间），别的记在扩展属性 `io.github.lexzeon.keainie.ntbasic`（`base/crates/host/src/winmeta.rs`），带文件指纹，对不上就照 Mac 答。整卷 1878 → 1915 / 1977、按调用 60 / 69，没对的两道是 `SetFileAttributesW`：Wine 的 kernelbase 只要同步权限就去设，底座照真 Windows 答 C0000022。第三轮见下一条。
+    **删除的边界、借来的 SetFileAttributesW**（[ADR 0253](adr/0253-delete-edges-and-set-attributes-access.md)，这一组第三轮）：第五十三批 32 道合进来（`q_dispose2.h`），正在删的链接数少一个、有 section 的不能普通删、正在删的不能改名、第 64 类的 4 和 8，照 POSIX 删记回打开上（真 Windows 推翻了 ADR 0249 后来第 3 条）；`base/wine-patches/0003` 让 `SetFileAttributesW` 先要写属性的权限、被拒再照原来（wineserver 把它算写，只读文件会拒）。整卷 1915 → 1945 / 2009（只换底座 1943）、按调用 60 / 69，剩 4 道硬链接（/dispose2_link_*）。**这一组底座 3 轮做完了，下一轮是主线轮**：接着把界面文字搬进语言文件（ADR 0213 第十九轮），先 `grep -rn '"[^"]*[一-龥][^"]*"' crates/keainie/src/*.rs | grep -v texts:: | head -30` 找还写死的中文。再下一组底座第一轮：硬链接（NtSetInformationFile 第 11 类、`CreateHardLinkW`，删除挂在名字上），先出题问真 Windows。
     主线轮把 regfile 读文件出错的 6 句搬进了语言文件（ADR 0213 第十八轮，`core.regfile.error.*`，`read_file_with`、`parse_with`）：英文系统下坏的 .reg 报英文，中文和以前一字不差。新一组底座第一轮修了 Codex T-290 挑出的三处（ADR 0249「后来」：先删再清「正在删」、按名字找的前后看 `GONE`；带 FILE_DELETE_ON_CLOSE 的关了等别的打开；照 POSIX 删记在文件上）：整卷 1876 / 1937、按调用 60 / 69，share_all_delete_on_close 对了。第二轮见下一条。
     主线轮搬了运行日志的最后一行和开头的启动记录（ADR 0213 第十五、十六轮）：英文系统下标签和设置那一行都是英文，中文和以前一字不差；两头的框「==== Keainie 启动记录 ====」「==== 下面是程序的输出 ====」不翻，诊断按它们找，新旧日志都认得。主线轮做了注册表预览（ADR 0213 第十七轮）：提醒先按类别去重（`regfile::Risk`，十四类），再搬 30 个键，英文里没有中文了；下一个主线轮搬 regfile 读文件出错的那几句。这一组的主线轮做完了，下一轮回到底座（上面「下一组底座」第一轮）。
     三角形怎么跑：`mkdir -p tri && cp triangle.exe tri/ && ln -s ~/.keainie/components/keainie-dxmt-v0.81-k1/x86_64-windows/{d3d11,dxgi,winemetal}.dll tri/`，
@@ -619,7 +620,7 @@
 - **不等，先做**：外面的调研（Codex 的 T-xxx）是复核，不是门槛；自己先定方案做出来，调研交了再对照，挑出的错下一轮修。
 - **检查一条命令**：`tools/base-round/round.sh <这一轮的文件夹> <上一轮的文件夹>`，先并行编、再并行跑，打一页记分牌、逐题和上一轮比；
   `ROUND_TIME=名字,名字:轮数` 只量这一轮动过的路（`tools/base-bench/bench.c` 现在有按名字查属性、写 4 个字节、列 8 个文件）。
-  本机的参数：`KEAINIE_BASE_RT=$S/rt-0012 KEAINIE_BASE_KEEP=$S/b266-base.keep.tsv CARGO_TARGET_DIR=$S/base-target`。
+  本机的参数：`KEAINIE_BASE_RT=$S/rt-0013 KEAINIE_BASE_KEEP=$S/b266-base.keep.tsv CARGO_TARGET_DIR=$S/base-target`（rt-0013 = rt-0012 + `base/wine-patches/0003` 的 kernelbase，ADR 0253）。看某一组题错在哪：`python3 -I tools/base-round/wrong.py <whole.tsv> tools/nt-answers/windows <前缀>`。
 - **冒险可以，失败要记**：拿不准的路也可以试，时间上限一轮；没成的照样写进困难地图（试了什么、为什么不成、下次试什么），
   main 上只进 check.sh 过的。
 - **记录变轻**：提交信息 5 行以内（做了什么、分数、下一步），细节进 ADR；ADR 用固定的五段（背景、真 Windows 怎么答、决定、结果、下一步）。
@@ -630,8 +631,12 @@
 - 2026-12-14 第五十二批那轮：检查合成 `tools/base-round/round.sh`（编 19 秒、跑 28 秒，以前手敲 7、8 条要 10 分钟上下），逐题和上一轮比；
   取答案合成 `take-answers.py`；`bench.c` 加按名字查属性、写、列文件夹三项。教训：脚本里编译命令的参数顺序写反，gcc 把 `bench.c` 当输出删了，
   从 git 恢复；编出来的东西一律经函数给出输出路径，不用 `sh -c` 拼参数。
+- 同一轮：提交时 check.sh 因为脚本里 `$P）` 退回一次（变量后面紧跟中文），round.sh 加上 check.sh 里快的静态检查（中文、shellcheck、actionlint、答案自测、fmt）。
 - 同一轮：新加的三项跑分当场抓到列文件夹慢 4.5 倍（每个文件多取一次扩展属性，这台 Mac 上 7 微秒），改成先列名字。
   教训：动了哪条路就先给那条路加跑分，再改；`ROUND_TIME` 写这一轮动过的路。外面交来的调研（T-292）当天对照，挑出一处真问题（拉早创建时间）。
+- 2026-12-14 删除边界那轮：v4 第二轮，一轮做完第五十三批 27 道 + kernelbase 补丁（多对 29 道），题是上一轮就让真 Windows 答好的，开头 1 分钟合进来。
+  新加 `wrong.py`（一组题里没对的逐个列底座和真 Windows、标出不一样的字段），5 类错一眼看清。教训：上一轮照 Codex 审出的意见改的一条被真 Windows 推翻，
+  审出来的意见也先出题再改。
 
 ## 每轮规矩
 - 每轮开头先看上一次推送的 CI：`gh run list -b main -L 3`，ci、smoke 红的先修再干新活（顾问 2026-12-14：ci 红了 30 来个提交没人发现，ADR 0235「后来」）；没分到机器的由 `requeue.yml` 自动再排（ADR 0031「后来」），answers-probe 分支探题时的红不用管。
