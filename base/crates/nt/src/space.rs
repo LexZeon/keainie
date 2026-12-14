@@ -286,6 +286,11 @@ pub struct Space<P: Pages> {
     /// 映像第一次挑地方时向 Mac 占下、还没在那里映射过的（[`Space::empty_place`]）。真 Windows 挑好的随机地址由系统留着，
     /// 同一个进程里别人拿不走（NtQuerySection/image_info_entry，ADR 0161）。只在拿着 `regions` 的锁时动。
     kept: Mutex<Vec<Kept<P::Source>>>,
+    /// 程序放掉了、底座还占着的地方（ADR 0219），开头 → 结尾。不在自己那段低地址里的，放掉时不还给 Mac，
+    /// 在 Mac 那边盖成不许碰的占位（[`Pages::clear`]）：Mac 那边谁都拿不走（Rust 的分配器、dyld、别的线程），
+    /// 程序再要同一个地址照样要得到；程序看来是空的（查不到它，[`Space::query`] 只看 `regions`）。
+    /// 不指定地址的再要先从这里挑（[`Space::spare_room`]），占着的才不会越攒越多。只在拿着 `regions` 的锁时动。
+    spare: Mutex<BTreeMap<u64, u64>>,
 }
 
 /// 占着的一段，给哪个映像的。
@@ -334,7 +339,7 @@ pub struct MapView {
 
 impl<P: Pages> Space<P> {
     pub fn new(pages: P) -> Space<P> {
-        Space { pages, regions: Mutex::default(), kept: Mutex::default() }
+        Space { pages, regions: Mutex::default(), kept: Mutex::default(), spare: Mutex::default() }
     }
 
     /// 记下底座自己放好的一块，比如共享数据页：程序查得到，动不了。
@@ -521,11 +526,19 @@ impl<P: Pages> Space<P> {
         drop(self.kept());
         let mac_size = up(size, self.pages.page_size());
         // 映像自己占着的地方直接盖上去
+        // 程序放掉后底座留着的地方（ADR 0219）也直接盖上去；不指定地址的先从那里挑
         let map = |at: Option<u64>| match at {
-            Some(at) if self.use_kept(&(at..at + mac_size)) => {
+            Some(at) if self.use_kept(&(at..at + mac_size)) || self.use_spare(&(at..at + mac_size)) => {
                 self.pages.map_over(at, mac_size, section.source(), offset)
             }
-            at => self.pages.map(at, mac_size, section.source(), offset),
+            Some(at) => {
+                self.give_up_spare(&(at..at + mac_size));
+                self.pages.map(Some(at), mac_size, section.source(), offset)
+            }
+            None => match self.spare_room(mac_size) {
+                Some(at) => self.pages.map_over(at, mac_size, section.source(), offset),
+                None => self.pages.map(None, mac_size, section.source(), offset),
+            },
         };
         // 最后一个 Mac 页不能和别的块合用：那里要么是映射来的，要么不是
         let check_free = |at: u64| check_free(&regions, &(at..at + mac_size));
@@ -636,43 +649,46 @@ impl<P: Pages> Space<P> {
             regions.insert(at, Region::new(&range, PAGE_NOACCESS, None));
             return Some((range, true));
         }
-        self.pages.reserve(Some(at), range.end - at)?;
+        // 底座留着的地方（ADR 0219）直接拿出来占，不然不指定地址的会从那里挑到它
+        if !self.use_spare(&range) {
+            self.pages.reserve(Some(at), range.end - at)?;
+        }
         Some((range, false))
     }
 
-    /// 映像占着的地方（[`Space::kept`]）。映像已经没了的，顺手还给 Mac。
+    /// 映像占着的地方（[`Space::kept`]）。映像已经没了的，顺手放回底座留着的地方（ADR 0219）。
     fn kept(&self) -> MutexGuard<'_, Vec<Kept<P::Source>>> {
         let mut kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
         kept.retain(|(range, image)| {
             let alive = image.strong_count() > 0;
             if !alive {
-                self.pages.release(range.start, range.end - range.start);
+                self.keep_spare(range);
             }
             alive
         });
         kept
     }
 
-    /// `range` 在映像占着的一段里：拿出来用，多出来的还给 Mac。是 true 时这一段已经占好了，直接盖上去（[`Pages::map_over`]）。
+    /// `range` 在映像占着的一段里：拿出来用，多出来的放回底座留着的地方。是 true 时这一段已经占好了，直接盖上去（[`Pages::map_over`]）。
     fn use_kept(&self, range: &Range<u64>) -> bool {
         let mut kept = self.kept();
         let Some(i) = kept.iter().position(|(k, _)| k.start <= range.start && range.end <= k.end) else { return false };
         let (k, _) = kept.swap_remove(i);
         if k.start < range.start {
-            self.pages.release(k.start, range.start - k.start);
+            self.keep_spare(&(k.start..range.start));
         }
         if range.end < k.end {
-            self.pages.release(range.end, k.end - range.end);
+            self.keep_spare(&(range.end..k.end));
         }
         true
     }
 
-    /// 程序自己要用 `range`：映像占着的地方在程序看来是空的，真 Windows 也给它。放开，映像以后放到别处。
+    /// 程序自己要用 `range`：映像占着的地方在程序看来是空的，真 Windows 也给它。放回底座留着的地方（程序接着从那里拿），映像以后放到别处。
     fn give_up_kept(&self, range: &Range<u64>) {
         self.kept().retain(|(k, _)| {
             let overlaps = k.start < range.end && range.start < k.end;
             if overlaps {
-                self.pages.release(k.start, k.end - k.start);
+                self.keep_spare(k);
             }
             !overlaps
         });
@@ -681,7 +697,7 @@ impl<P: Pages> Space<P> {
     fn let_go(&self, regions: &mut Regions<P::Source>, held: Option<(Range<u64>, bool)>) {
         match held {
             Some((range, true)) => drop(regions.remove(&range.start)),
-            Some((range, false)) => self.pages.release(range.start, range.end - range.start),
+            Some((range, false)) => self.keep_spare(&range),
             None => {}
         }
     }
@@ -787,7 +803,11 @@ impl<P: Pages> Space<P> {
         top_down: bool,
     ) -> Result<Range<u64>, Status> {
         let at = if highest == HIGHEST {
-            self.pages.reserve(None, up(size, self.pages.page_size())).ok_or(Status::NO_MEMORY)?
+            let mac_size = up(size, self.pages.page_size());
+            match self.spare_room(mac_size) {
+                Some(at) => at,
+                None => self.pages.reserve(None, mac_size).ok_or(Status::NO_MEMORY)?,
+            }
         } else {
             self.find_low(regions, size, highest, top_down)?
         };
@@ -829,8 +849,12 @@ impl<P: Pages> Space<P> {
         let shared = regions.range(range.end..up(range.end, mac)).next().is_some();
         let end = if shared { down(range.end, mac) } else { up(range.end, mac) };
         self.give_up_kept(&(range.start..end));
-        if end > range.start && self.pages.reserve(Some(range.start), end - range.start).is_none() {
-            return Err(Status::CONFLICTING_ADDRESSES);
+        if end > range.start && !self.use_spare(&(range.start..end)) {
+            // 只有一部分是留着的：那部分先还给 Mac，整段一起向 Mac 要
+            self.give_up_spare(&(range.start..end));
+            if self.pages.reserve(Some(range.start), end - range.start).is_none() {
+                return Err(Status::CONFLICTING_ADDRESSES);
+            }
         }
         Ok(range)
     }
@@ -984,10 +1008,73 @@ impl<P: Pages> Space<P> {
 
     fn gone(&self, range: &Range<u64>) {
         let size = range.end - range.start;
-        if self.pages.own().contains(&range.start) {
-            self.pages.clear(range.start, size);
-        } else {
-            self.pages.release(range.start, size);
+        self.pages.clear(range.start, size);
+        if !self.pages.own().contains(&range.start) {
+            self.keep_spare(range);
+        }
+    }
+
+    fn spare(&self) -> MutexGuard<'_, BTreeMap<u64, u64>> {
+        self.spare.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// 程序放掉的 `range` 记成留着的（Mac 那边已经盖成占位了），和挨着的合起来
+    fn keep_spare(&self, range: &Range<u64>) {
+        let mut spare = self.spare();
+        let (mut start, mut end) = (range.start, range.end);
+        if let Some((&before, &before_end)) = spare.range(..start).next_back() {
+            if before_end == start {
+                spare.remove(&before);
+                start = before;
+            }
+        }
+        if let Some(after_end) = spare.remove(&end) {
+            end = after_end;
+        }
+        spare.insert(start, end);
+    }
+
+    /// `range` 整个在留着的地方里：拿出来给程序用（Mac 那边已经占着，直接盖上去），答 true
+    fn use_spare(&self, range: &Range<u64>) -> bool {
+        let mut spare = self.spare();
+        let Some((&start, &end)) = spare.range(..=range.start).next_back() else { return false };
+        if end < range.end {
+            return false;
+        }
+        spare.remove(&start);
+        if start < range.start {
+            spare.insert(start, range.start);
+        }
+        if range.end < end {
+            spare.insert(range.end, end);
+        }
+        true
+    }
+
+    /// 留着的地方里挑一块放得下 `size` 的：按 64 KB 对齐，从低往高第一个放得下的，拿出来
+    fn spare_room(&self, size: u64) -> Option<u64> {
+        let at = self.spare().iter().find_map(|(&start, &end)| {
+            let at = up(start, GRANULARITY);
+            at.checked_add(size).filter(|e| *e <= end).map(|_| at)
+        })?;
+        self.use_spare(&(at..at + size)).then_some(at)
+    }
+
+    /// 和 `range` 重叠的留着的地方还给 Mac（程序要的地方只有一部分是留着的，整段要向 Mac 要）
+    fn give_up_spare(&self, range: &Range<u64>) {
+        let mut spare = self.spare();
+        let overlapping: Vec<(u64, u64)> =
+            spare.range(..range.end).filter(|(_, &end)| end > range.start).map(|(&start, &end)| (start, end)).collect();
+        for (start, end) in overlapping {
+            spare.remove(&start);
+            let (from, to) = (start.max(range.start), end.min(range.end));
+            self.pages.release(from, to - from);
+            if start < from {
+                spare.insert(start, from);
+            }
+            if to < end {
+                spare.insert(to, end);
+            }
         }
     }
 }
@@ -1225,10 +1312,28 @@ mod tests {
                 None => self.pages.bytes.borrow().get(&page).copied().unwrap_or(0),
             })
         }
-        /// 表和真的内存对得上：提交了的页至少能做保护准许的事，一个 Mac 页里没有一页准许的事，它也不准；没有主的页都还了
+        /// 程序的东西都没了以后，Mac 那边剩下的只有底座留着的地方（ADR 0219）：不许碰、没有内容
+        fn only_spare_left(&self) -> bool {
+            let spare = self.spare();
+            let in_spare = |at: u64| spare.range(..=at).next_back().is_some_and(|(_, end)| at < *end);
+            let pages = self.pages.pages.borrow();
+            pages.iter().all(|(page, access)| in_spare(*page) && *access == Access::default())
+                && self.pages.bytes.borrow().keys().all(|page| !in_spare(*page))
+        }
+
+        /// 表和真的内存对得上：提交了的页至少能做保护准许的事，一个 Mac 页里没有一页准许的事，它也不准；
+        /// 没有主的页都还了，或者在底座留着的地方里（ADR 0219）；留着的地方在 Mac 那边占着、程序没在用
         fn consistent(&self) {
             let regions = self.lock();
             let real = self.pages.pages.borrow();
+            let spare = self.spare();
+            let in_spare = |at: u64| spare.range(..=at).next_back().is_some_and(|(_, end)| at < *end);
+            for (start, end) in spare.iter() {
+                assert!(check_free(&regions, &(*start..*end)).is_ok(), "留着的 {start:#x} 程序在用");
+                for page in (down(*start, self.pages.page)..*end).step_by(self.pages.page as usize) {
+                    assert!(real.contains_key(&page), "留着的 {page:#x} Mac 那边没占着");
+                }
+            }
             for (start, r) in regions.iter() {
                 assert!(*start < r.end && r.runs.first_key_value().unwrap().0 == start, "{start:#x}");
                 assert!(r.runs.values().zip(r.runs.values().skip(1)).all(|(a, b)| a != b), "没合并 {start:#x}");
@@ -1244,7 +1349,7 @@ mod tests {
                     }
                 }
                 assert_eq!(*access, sum, "{page:#x}");
-                assert!(owners > 0 || OWN.contains(page), "{page:#x} 没还");
+                assert!(owners > 0 || OWN.contains(page) || in_spare(*page), "{page:#x} 没还");
             }
         }
     }
@@ -1274,7 +1379,7 @@ mod tests {
             s.free(p, 0, MEM_RELEASE).unwrap();
             s.free(p + 0x5000, 0, MEM_RELEASE).unwrap();
             s.consistent();
-            assert!(s.pages.pages.borrow().is_empty(), "{mac:#x}");
+            assert!(s.only_spare_left(), "{mac:#x}");
         }
     }
 
@@ -1302,7 +1407,7 @@ mod tests {
             s.pages.left.set(0);
             assert_eq!(s.allocate(0, 0, 0x5000, BOTH, PAGE_READWRITE), Err(Status::NO_MEMORY));
             s.consistent();
-            assert!(s.lock().is_empty() && s.pages.pages.borrow().is_empty());
+            assert!(s.lock().is_empty() && s.only_spare_left());
             // 预留不要内存
             let p = s.allocate(0, 0, 0x5000, MEM_RESERVE, PAGE_READWRITE).unwrap().start;
             assert_eq!(s.allocate(p, 0, 1, MEM_COMMIT, PAGE_READWRITE), Err(Status::NO_MEMORY));
@@ -1372,7 +1477,7 @@ mod tests {
             s.pages.left.set(0);
             assert_eq!(s.map_view(&shared, call), Err(Status::NO_MEMORY));
             s.consistent();
-            assert!(s.lock().is_empty() && s.pages.pages.borrow().is_empty() && s.pages.shared.borrow().is_empty());
+            assert!(s.lock().is_empty() && s.only_spare_left() && s.pages.shared.borrow().is_empty());
             s.pages.left.set(usize::MAX);
             // 前面 0x5000 放掉、后面还留着的一块：同一个 Mac 页里的空地，视图不能用。自己那段低地址里也一样
             for at in [0, 0x4_0000] {
@@ -1742,7 +1847,7 @@ mod tests {
         }
         assert!(worked.iter().all(|n| *n > 100) && refused[2..].iter().all(|n| *n > 100), "{worked:?} {refused:?}");
         views.iter().for_each(|v| s.unmap_view(v.base).unwrap());
-        assert!(s.lock().is_empty() && s.pages.pages.borrow().is_empty() && s.pages.shared.borrow().is_empty());
+        assert!(s.lock().is_empty() && s.only_spare_left() && s.pages.shared.borrow().is_empty());
     }
 
     /// 乱来几千次，和一张笨办法的表（每 4 KB 记一项）对答案，真的内存也一直对得上。

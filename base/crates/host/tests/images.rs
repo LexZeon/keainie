@@ -194,16 +194,16 @@ fn the_place_told_stays_taken_until_the_image_is_mapped_there() {
         assert_eq!((range.start == home, status), (false, Status::IMAGE_NOT_AT_BASE));
         space.free(home, 0, MEM_RELEASE).unwrap();
 
-        // 映像没了：下一次映射时放开
+        // 映像没了：下一次映射时放开。放回底座留着的地方（ADR 0219），不还给 Mac：程序要得到它就是放开了
         let third = section("third");
         let home = space.home_of(third.image().unwrap()).unwrap();
         drop(third);
         let (fourth, _) = space.map_view(&section("fourth"), call).unwrap();
-        // macOS 常把刚还回去的地方直接给下一个：放到那里也说明放开了
+        // 下一个不指定地址的先从留着的地方挑：放到那里也说明放开了
         if round == 1 && fourth.start != home {
-            let again = mac.reserve(Some(home), size);
-            assert_eq!(again, Some(home), "映像没了，{home:#x} 要放开");
-            mac.release(home, size);
+            let again = space.allocate(home, 0, size, MEM_RESERVE, PAGE_NOACCESS).map(|r| r.start);
+            assert_eq!(again, Ok(home), "映像没了，{home:#x} 要放开");
+            space.free(home, 0, MEM_RELEASE).unwrap();
         }
     }
 }

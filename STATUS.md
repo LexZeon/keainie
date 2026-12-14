@@ -333,3 +333,4 @@
 | 2026-12-13 | 底座能告诉程序屏幕多大、边框多宽这些系统设置了：屏幕大小跟着这台 Mac 的显示器，别的照真 Windows 的数 | [ADR 0218](docs/adr/0218-system-metrics.md) |
 | 2026-12-13 | 命令行在安装完建 Mac 启动器时说的话能换语言了（中文、英文都有，用户也能自己加） | [ADR 0213](docs/adr/0213-ui-text-in-replaceable-language-files.md) |
 | 2026-12-13 | 底座核对借来的 Wine 时也看版本号，换了 Wine 版本就不按旧的约定答，免得答错（顾问审出来的） | [ADR 0218](docs/adr/0218-system-metrics.md) |
+| 2026-12-14 | 程序放掉的内存地址底座自己留着，不再还给 Mac：程序再要同一个地址不会偶尔撞上（顾问的建议，专门的测试 200 轮从 149 轮失败到 0） | [ADR 0219](docs/adr/0219-freed-addresses-stay-with-the-base.md) |
