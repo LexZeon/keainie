@@ -112,6 +112,34 @@ enum LanguageFilesTests {
         }
     }
 
+    /// 访达里文件类型的名字（ADR 0213「后来」第四轮）：Info.plist 里的 CFBundleTypeName 是英文，同时当键；
+    /// 每种语言都有一份 InfoPlist.strings，键正好是这些名字，不多不少；Info.plist 里除了注释不再有中文。
+    static func checkInfoPlist(_ repo: URL, locales: [String]) {
+        let plist = repo.appendingPathComponent("apps/macos/Info.plist")
+        guard let data = try? Data(contentsOf: plist),
+              let info = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
+              let types = info["CFBundleDocumentTypes"] as? [[String: Any]]
+        else {
+            check(false, "读不了 \(plist.path) 的 CFBundleDocumentTypes")
+            return
+        }
+        let names = Set(types.compactMap { $0["CFBundleTypeName"] as? String })
+        check(names.count == types.count, "每个文件类型都要有不一样的 CFBundleTypeName")
+        let source = String(decoding: data, as: UTF8.self)
+        let comments = try! NSRegularExpression(pattern: "<!--.*?-->", options: [.dotMatchesLineSeparators])
+        let bare = comments.stringByReplacingMatches(in: source, range: NSRange(source.startIndex..., in: source), withTemplate: "")
+        check(bare.range(of: "[\\x{4e00}-\\x{9fff}]", options: .regularExpression) == nil, "Info.plist 里除了注释还有中文")
+        for language in locales {
+            let file = repo.appendingPathComponent("locales/\(language).lproj/InfoPlist.strings")
+            guard let table = (try? Data(contentsOf: file)).flatMap(Texts.parse) else {
+                check(false, "\(language).lproj 里要有能读的 InfoPlist.strings")
+                continue
+            }
+            check(Set(table.keys) == names, "\(language) 的 InfoPlist.strings 和 Info.plist 的类型名对不上：\(Set(table.keys).symmetricDifference(names).sorted())")
+            check(!table.values.contains { $0.trimmingCharacters(in: .whitespaces).isEmpty }, "\(language) 的 InfoPlist.strings 有空的译文")
+        }
+    }
+
     /// 已经搬到语言文件的源文件：里面不能再有写死的中文字串（ADR 0213 第 5 条）
     static let moved = ["DiagnoseReport.swift", "LauncherScale.swift", "OpenWith.swift", "Texts.swift", "main.swift"]
 
@@ -129,6 +157,7 @@ enum LanguageFilesTests {
                 check(Texts.slots(english) == Texts.slots(source), "「\(key)」英文的占位符和中文不一样")
             }
         }
+        checkInfoPlist(repo, locales: Array(bundled.keys))
         let mac = repo.appendingPathComponent("apps/macos")
         let files = (try? FileManager.default.contentsOfDirectory(atPath: mac.path)) ?? []
         let used = try! NSRegularExpression(pattern: #"\btr\("([^"]+)""#)

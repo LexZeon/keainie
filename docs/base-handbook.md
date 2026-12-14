@@ -307,9 +307,10 @@
     **探路轮做过了**（第五轮，ADR 0214「后来」）：底座从 ntdll.dll 旁边的 win32u.dll 读出窗口调用的编号对名字，没做的每种说一次名字，
     两张表都没有的编号也说。window.c 要 21 种、notepad 22 种、整卷每个进程都要 2 种，合起来 31 种；最先要接的是每个进程都调的
     `NtUserInitializeClientPfnArrays`、`NtUserGetSystemDpiForProcess`。整卷分数不变。Codex T-241 的表用来对一遍。
-    **下一轮是主线轮**：`InfoPlist.strings`（访达里文件类型的名字，ADR 0213「后来」第三轮写的下一步），再 CLI 的输出。
-    第一条命令：`grep -n "CFBundleTypeName\|<string>[^<]*[一-龥]" apps/macos/Info.plist | head`。
-    之后的底座定型轮：第一个进程的起始环境照第四十四批给（ADR 先定：默认环境从哪来、哪些值、TEMP 放哪），给子进程的块不多加。
+    主线轮做过了：访达里 8 个文件类型名进了 `InfoPlist.strings`（ADR 0213「后来」第四轮），下一个主线轮搬 CLI 的输出。
+    **下一轮是底座定型轮**：第一个进程的起始环境照第四十四批给（ADR 先定：默认环境从哪来、哪些值、TEMP 放哪），给子进程的块不多加；
+    userenv 的 CreateEnvironmentBlock 现在出错 109，一起看。第一条命令：
+    `grep -n "PROCESSOR_ARCHITECTURE\|fn environment\|Environment" base/crates/host/src/*.rs | head -20`。
     **做互斥体、信号量以前先改「全都要」怎么拿**（顾问审 4ed0b0a 指出，ADR 0179「后来」）：现在拿到一半被抢就放回去，
     一是别的线程在这中间 0 超时看 A 会看到没触发，二是两条线程反序全都要同一组自动重置事件可能互相让。改法：按对象地址排好，
     在锁里一起看、一起拿（每个对象一把小锁按同一顺序锁，或者先用一把全局锁），不再放回去。先出两道题：全都要时别的线程 0 超时看到的样子、

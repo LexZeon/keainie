@@ -36,11 +36,12 @@
 	<true/>
 	<key>NSHumanReadableCopyright</key>
 	<string>MIT License</string>
+	<!-- 文件类型的名字（访达「种类」那一栏）写英文、同时当键，译文在 locales/<语言>.lproj/InfoPlist.strings（ADR 0213「后来」第四轮） -->
 	<key>CFBundleDocumentTypes</key>
 	<array>
 		<dict>
 			<key>CFBundleTypeName</key>
-			<string>Windows 程序</string>
+			<string>Windows Program</string>
 			<key>CFBundleTypeRole</key>
 			<string>Viewer</string>
 			<!-- Owner：排在只写了 Default 的程序（比如运行时里自带的 Wine Stable.app）前面；用户自己选的默认程序仍然优先 -->
@@ -54,7 +55,7 @@
 		<dict>
 			<!-- 系统没有给这些类型定义 UTI（都是 dyn.*），按扩展名声明；Mac 上一般没有别的程序打开它们，Default 就够了（ADR 0053） -->
 			<key>CFBundleTypeName</key>
-			<string>Windows 安装包、批处理、脚本和快捷方式</string>
+			<string>Windows Installer, Batch File, Script or Shortcut</string>
 			<key>CFBundleTypeRole</key>
 			<string>Viewer</string>
 			<key>LSHandlerRank</key>
@@ -72,7 +73,7 @@
 		<dict>
 			<!-- .chm 用户可能装了 Mac 上的阅读器：只出现在「打开方式」里，不抢默认 -->
 			<key>CFBundleTypeName</key>
-			<string>Windows 帮助文档</string>
+			<string>Windows Help Document</string>
 			<key>CFBundleTypeRole</key>
 			<string>Viewer</string>
 			<key>LSHandlerRank</key>
@@ -85,7 +86,7 @@
 		<dict>
 			<!-- 光盘映像：访达双击还是系统自己挂载（多张盘的游戏换盘时要这样）；「打开方式」里选 Keainie 才挂载并运行安装程序（ADR 0057） -->
 			<key>CFBundleTypeName</key>
-			<string>光盘映像</string>
+			<string>Disc Image</string>
 			<key>CFBundleTypeRole</key>
 			<string>Viewer</string>
 			<key>LSHandlerRank</key>
@@ -99,7 +100,7 @@
 			<!-- 压缩包：解压到旁边再运行里面的程序（ADR 0059）。zip、7z 系统的归档实用工具会解：排 Alternate，双击还是用它。
 			     同一个 dict 里有 LSItemContentTypes 时系统不看 CFBundleTypeExtensions，所以 rar 单独写 -->
 			<key>CFBundleTypeName</key>
-			<string>压缩包</string>
+			<string>Archive</string>
 			<key>CFBundleTypeRole</key>
 			<string>Viewer</string>
 			<key>LSHandlerRank</key>
@@ -113,7 +114,7 @@
 		<dict>
 			<!-- rar 系统没有定义类型，也没有自带的程序能打开；装了别的解压软件（Default 及以上）的话双击还是用它 -->
 			<key>CFBundleTypeName</key>
-			<string>RAR 压缩包</string>
+			<string>RAR Archive</string>
 			<key>CFBundleTypeRole</key>
 			<string>Viewer</string>
 			<key>LSHandlerRank</key>
@@ -127,7 +128,7 @@
 			<!-- 注册表文件 .reg：先列出会改什么，用户点「导入」才导入（ADR 0061）。系统没有定义类型，单独按扩展名写。
 			     Default：文本编辑器常顺带登记 .reg（Alternate），双击还是用 Keainie（ADR 0066） -->
 			<key>CFBundleTypeName</key>
-			<string>注册表文件</string>
+			<string>Registry File</string>
 			<key>CFBundleTypeRole</key>
 			<string>Viewer</string>
 			<key>LSHandlerRank</key>
@@ -141,7 +142,7 @@
 			<!-- Wine 运行不了的 Windows 文件：双击时说明为什么（不然系统只说「没有程序能打开」）。排 Alternate，
 			     别的程序登记了就用别的程序（ADR 0066）。.js 不登记：Mac 上它是 JavaScript 源码 -->
 			<key>CFBundleTypeName</key>
-			<string>Wine 运行不了的 Windows 文件</string>
+			<string>Windows File Wine Can’t Run</string>
 			<key>CFBundleTypeRole</key>
 			<string>Viewer</string>
 			<key>LSHandlerRank</key>

@@ -1,0 +1,10 @@
+/* 访达里文件类型的名字（「种类」那一栏）。键是 apps/macos/Info.plist 里的 CFBundleTypeName，要一字不差；
+   这份跟着 App 走，只有包里的算（访达直接读 App 包里的，~/.keainie/languages 里的管不到这里）。ADR 0213 */
+"Windows Program" = "Windows 程序";
+"Windows Installer, Batch File, Script or Shortcut" = "Windows 安装包、批处理、脚本和快捷方式";
+"Windows Help Document" = "Windows 帮助文档";
+"Disc Image" = "光盘映像";
+"Archive" = "压缩包";
+"RAR Archive" = "RAR 压缩包";
+"Registry File" = "注册表文件";
+"Windows File Wine Can’t Run" = "Wine 运行不了的 Windows 文件";

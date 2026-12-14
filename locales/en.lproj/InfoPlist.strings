@@ -1,0 +1,10 @@
+/* File type names shown in Finder (the Kind column). Keys are the CFBundleTypeName values in apps/macos/Info.plist and must match exactly.
+   Finder reads this file from the app bundle only, so ~/.keainie/languages cannot override it. ADR 0213 */
+"Windows Program" = "Windows Program";
+"Windows Installer, Batch File, Script or Shortcut" = "Windows Installer, Batch File, Script or Shortcut";
+"Windows Help Document" = "Windows Help Document";
+"Disc Image" = "Disc Image";
+"Archive" = "Archive";
+"RAR Archive" = "RAR Archive";
+"Registry File" = "Registry File";
+"Windows File Wine Can’t Run" = "Windows File Wine Can’t Run";
