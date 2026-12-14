@@ -42,3 +42,14 @@
 - 看机器的几个先照真 Windows 英文版答：42 号 SM_DBCSENABLED（以后跟着系统代码页）、43 号鼠标几个键、63 号有没有网络。
 - 100 号以上（SM_REMOTESESSION 0x1000 这些）没问过，答 0。
 - 32 位的 win32u.dll 没核（底座还不跑 32 位的窗口程序）。
+
+## 后来
+- 2026-12-13（顾问审 a0f0648）：**核对还要比 Wine 的版本串**。子号是 `ntuser.h` 里的枚举，Wine 在中间加一项后面的号全挪，
+  win32u.dll 系统调用的编号和名字可以一个不变，只看调用表的指纹抓不到。现在两样都要对上（`wine::matches`）：调用表指纹，
+  加同一个运行时里 unix 侧 `ntdll.so` 的 `wine-<版本>`（就是 `wine_get_version` 答的那个；PE 这边的 ntdll.dll 是运行时才从 unix 侧取，
+  win32u.dll、user32.dll 也没有版本资源，只能从 ntdll.so 读）。找不到、有两个不一样的都算对不上。
+  - 新测试 2 道（版本串怎么找、两样都要对上）先编译不过，改完过。实测：自己编的、补丁版 k7 都是 `wine-11.0`、对上；
+    把 x86_64-windows 单独拷出来（没有 ntdll.so）的，终端说「版本串（找不到）」，这些子号不答。
+  - 普通的 Wine 11.0（`wine-stable-11.0_1`）调用表、版本串和 CrossOver 26.3.0 都一样，这一招分不出两者；
+    两边的 `NtUserCallOneParam` 枚举没逐项对过（手上只有 CrossOver 的源码包）。Keainie 的运行时照固定的源码包编，
+    换源码包时先拿新的 `include/ntuser.h` 对一遍子号表（写在 `wine.rs` 开头）。

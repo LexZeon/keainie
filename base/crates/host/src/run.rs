@@ -217,13 +217,16 @@ fn computer_name_in(folder: &Path) -> std::io::Result<String> {
 }
 
 /// 系统调用的编号：ntdll.dll 的，加上同一个文件夹里 win32u.dll 的窗口调用（有的话，ADR 0214「后来」）。
-/// 两边的编号撞了说明入口的约定变了，不往下跑。另答 win32u.dll 是不是对接表认得的那一版（[`crate::wine::check`]，
-/// 没有 win32u.dll 时答 true：那就没有窗口调用，也用不上那些子号）
+/// 两边的编号撞了说明入口的约定变了，不往下跑。另答借来的 Wine 是不是对接表认得的那一版（[`crate::wine::check`]：
+/// win32u.dll 的调用表，加同一个运行时里 `../x86_64-unix/ntdll.so` 的版本串；没有 win32u.dll 时答 true：那就没有窗口调用，也用不上那些子号）
 fn system_calls(ntdll: &Path, mut numbers: BTreeMap<u32, String>) -> Result<(BTreeMap<u32, String>, bool), Error> {
     let path = ntdll.with_file_name("win32u.dll");
     let Ok(file) = std::fs::read(&path) else { return Ok((numbers, true)) };
     let window = base_nt::numbers::read_file(&file)?;
-    let checked = crate::wine::check(crate::wine::fingerprint(window.iter().map(|(n, name)| (*n, name.as_str()))));
+    let unix = ntdll.parent().and_then(Path::parent).map(|lib| lib.join("x86_64-unix").join("ntdll.so"));
+    let build = unix.and_then(|path| std::fs::read(path).ok()).and_then(|file| crate::wine::build_of(&file));
+    let table = crate::wine::fingerprint(window.iter().map(|(n, name)| (*n, name.as_str())));
+    let checked = crate::wine::check(table, build.as_deref());
     for (number, name) in window {
         if numbers.insert(number, name).is_some() {
             return Err(Error::Unsupported("win32u.dll 和 ntdll.dll 的系统调用编号撞了"));
