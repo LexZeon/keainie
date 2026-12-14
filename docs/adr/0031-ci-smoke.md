@@ -35,3 +35,13 @@
 ## 后果
 - 发布新运行时后，把它钉成默认的那次提交就会自动跑一遍冒烟测试。
 - 图形相关的回归还得靠本机测（`scripts/smoke.sh <keainie>` 默认跑全部阶段）。
+
+## 后来（2026-12-14）：没分到机器的自动再排
+
+- 顾问指出 smoke 在 main 上一连几次都是「取消、15 分钟、没有机器、0 个步骤」。GitHub 在作业上写的是
+  「The job was not acquired by Runner of type hosted even after multiple attempts」和「macOS arm64 的机器不够，排队会更久」：
+  排了约 15 分钟没人接就取消，不是我们的超时（smoke 设的 45 分钟），也没有并发组互相取消。数了 main 上最近 30 次：smoke 11 次、ci 8 次是这样，
+  这几个小时 smoke 实际没测过。
+- 改不了 GitHub 那边等多久，就加 `.github/workflows/requeue.yml`：ci 或 smoke 结束时，有作业一步没跑、也没分到机器，就重跑没成的作业，
+  同一次最多再排 3 回；跑了步骤的失败是真的失败，不重排。它只有重跑本仓库工作流的权限（`actions: write`）。
+- 每轮开头先看上一次推送的 CI（`gh run list -b main -L 3`），红的先修再干新活（`docs/base-handbook.md`「每轮规矩」）。

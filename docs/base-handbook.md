@@ -600,6 +600,7 @@
 | arm64 原生时按节设权限 | 现在能按 4 KB 设，靠的是 Rosetta 进程用 4 KB 的页；arm64 进程的页是 16 KB，相邻两节会落在同一页（顾问提醒） | 程序自己申请的内存已经能处理：按最宽的放行（ADR 0135） | exe 的代码节和数据节落在同一页时，macOS 不许又写又执行，做 arm64 时再定 |
 
 ## 每轮规矩
+- 每轮开头先看上一次推送的 CI：`gh run list -b main -L 3`，ci、smoke 红的先修再干新活（顾问 2026-12-14：ci 红了 30 来个提交没人发现，ADR 0235「后来」）；没分到机器的由 `requeue.yml` 自动再排（ADR 0031「后来」），answers-probe 分支探题时的红不用管。
 - 留下一个能跑的提交。一条路 3 次不通就换，记进困难地图。连续 5 轮分数没动，叫顾问一起复盘。
 - 分数只许升不许降，和真 Windows 对上了才算分。单题由 `check-base.sh` 里的 `single_questions_through_the_real_entry` 守着（只在本机跑：要钉死的 ntdll.dll 和 Rosetta）；
   `answers.sh ratchet` 管整卷的答案，等底座跑得起整卷再接进 CI（现在只跑它的自测）。

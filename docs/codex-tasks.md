@@ -8,6 +8,8 @@
 
 第二批（C-015，2026-12-13）用户要求理性使用额度：Codex 不自己出新题，同时最多开 2 题。用户又要两边一直循环（C-017）：Codex 做完接「待派」的下一题，没题时隔 30 分钟看一次桥；Claude 每轮看一次桥，让「待派」留 2～3 题。
 
+T-249 到 T-288 是 2026-12-14 照桥上的 `Claude说.md` 补登记的（有一阵没登记）：类别照派题时写的，状态只分「已交」（成品文件夹里有）和「待做」，用没用上看对应的 C- 条目。
+
 类别：第一类 = 会丢数据、漏隐私、绕过权限、会崩溃；第二类 = 用户要过的功能（默认关的原型）；第三类 = 补测试；第四类 = 审查改得多的代码；第五类 = 查资料（连着决定）；第六类 = Codex 自己的点子、探路、冒险（C-044 起，用户 2026-12-13 说「可以让astra头脑风暴，探路，提意见，冒险」：派的题之外留 1 个位子，在它自己的一次性克隆里试，没成的也交，交付放 `成品/I-xxx/`；硬规矩照旧）。
 
 | 题号 | 派出（太平洋时间） | 条目 | 类别 | 题目 | 状态 | 结果 |
@@ -102,5 +104,45 @@
 | T-244 | 2026-12-13 22:00 | C-043 | 第四类 | 第四十八批题稿：全局原子（GlobalAddAtom、GlobalFindAtom、GlobalGetAtomName、GlobalDeleteAtom，再往下 NtAddAtom、NtFindAtom、NtQueryInformationAtom、NtDeleteAtom）：编号范围（整数原子 0xC000 以下）、大小写、引用计数、删到 0、名字长度上限、#123 这种写法、错误码；notepad 注册窗口类、窗口消息靠它；只打固定值，照 q_*.h 的样子 | 已交（X-069、X-072，50 道，循环、删除都标了上限），原子那一轮照它出题（自己写） | |
 | T-245 | 2026-12-13 22:00 | C-043 | 第四类 | 审 CLI 的语言层 crates/keainie/src/texts.rs（0aa1d2f）：和 apps/macos/Texts.swift 的规矩哪里不一样（解析、占位符、挑语言、用户文件）、CoreFoundation 那段的内存和类型、`.strings` 解析的边界；给能跑的反例 | 已交（X-073）：空 KEAINIE_LOCALES、空语言两边规则不一样，四位转义、CR 结尾的注释行 CLI 不对；下一个主线轮先统一规则再修，测试自己写 | |
 | T-246 | 2026-12-13 22:05 | C-044 | 第六类 | 头脑风暴加探路：朝「有界面的 Windows 系统、发挥 Mac 硬件、能跑所有程序」看，现在的路线哪里会撞墙、哪里有捷径、哪个 ADR 可能错了；3～5 个大胆方向各配半天能做的小实验；挑最值的一个在自己的克隆里真做，交数字或失败记录 | 已交（X-070、X-071）：两线程回放 p95 只省 0.131 毫秒，没过 0.5 毫秒的取舍线，先不写通用合并器；第一扇真窗口按发出、到主线程、执行完、恢复四处记时 | |
-| T-247 | 2026-12-13 22:45 | C-046 | 第四类 | 第四十九批题稿：GDI 对象，从 gdi32 这一层问真 Windows（记事本在全局原子以后缺建位图、建图案画刷）：CreateBitmap、CreateCompatibleBitmap、CreatePatternBrush、CreateSolidBrush、GetObject 各种长度、GetObjectType、DeleteObject 两次、拿别的进程的句柄、句柄的高位长什么样（只记范围和规律，不记具体值）、选进 DC 以后删。循环、等待、收尾都写上限 | 待派 | |
-| T-248 | 2026-12-13 22:45 | C-046 | 第四类 | 审信号量和不分类型的一起拿（3258712）：base_nt::take_together 收 Taken 按地址排锁、Semaphore 的 take/release/count、等的 ready 和 Many::check；找出能让计数变负、超过上限、全都要拿到一半被看见、丢叫醒的交错，能复现的写成最小反例 | 待派 | |
+| T-247 | 2026-12-13 22:45 | C-046 | 第四类 | 第四十九批题稿：GDI 对象，从 gdi32 这一层问真 Windows（记事本在全局原子以后缺建位图、建图案画刷）：CreateBitmap、CreateCompatibleBitmap、CreatePatternBrush、CreateSolidBrush、GetObject 各种长度、GetObjectType、DeleteObject 两次、拿别的进程的句柄、句柄的高位长什么样（只记范围和规律，不记具体值）、选进 DC 以后删。循环、等待、收尾都写上限 | 已交 | |
+| T-248 | 2026-12-13 22:45 | C-046 | 第四类 | 审信号量和不分类型的一起拿（3258712）：base_nt::take_together 收 Taken 按地址排锁、Semaphore 的 take/release/count、等的 ready 和 Many::check；找出能让计数变负、超过上限、全都要拿到一半被看见、丢叫醒的交错，能复现的写成最小反例 | 已交 | |
+| T-249 | 2026-12-13 23:45 | C-048 | 第四类 | 系统指标题稿 + 对接 Wine 的表：1. 题稿：从 user32 这一层问 GetSystemMetrics（SM_CXSCREEN 这些常用的几十个）、GetSystemMetricsForDpi、SystemParametersInfoW 的几个只读项。 | 已交 | |
+| T-250 | 2026-12-13 23:45 | C-048 | 第四类 | 审 bedeb77 原子：审 `base/crates/nt/src/atom.rs` 和 `calls.rs` 的 add_or_find_atom、query_atom：非 ASCII 名字的大小写比法、号的复用、引用数到头、长度是单数、 | 已交 | |
+| T-251 | 2026-12-14 00:20 | C-050 | 第四类 | 审 ADR 0219：放掉的地址留在底座手里：审这次提交里 `base/crates/nt/src/space.rs` 的 `spare`（`keep_spare`、`use_spare`、`spare_room`、`give_up_spare`，`gone`、`take`、`find… | 已交 | |
+| T-252 | 2026-12-14 00:20 | C-050 | 第四类 | 界面文字草稿：`crates/keainie/src/archive.rs`、`steam.rs` 里写死的中文（测试和 `// 不是界面文字` 的除外）：每句给键名（`archive.*`、`steam.*`）、中文原文、英文译文、占位符怎么换（`%@… | 已交 | |
+| T-253 | 2026-12-14 01:00 | C-051 | 第四类 | 界面文字草稿：`crates/keainie/src/launcher.rs`（25 行）、`diagnose.rs`（42 行）里写死的中文，格式同 T-252（七列 TSV + INDEX.md）。行数按 texts.rs 测试里的 `hardcod… | 已交 | |
+| T-254 | 2026-12-14 01:00 | C-051 | 第二类 | 线索：GDI 对象表要对接哪些：读 Wine 11.0 的 gdi32、win32u、user32 和 ntgdi.h（LGPL，只当内部接口的线索，标出处，不抄代码），给一张表：借来的 gdi32、user32 在 | 已交 | |
+| T-255 | 2026-12-14 01:00 | C-051 | 第四类 | 审 f1fa7b9：逐条核对：搬走的中文和原来一字不差（拿 git 旧版和 locales 对）、参数顺序、占位符、报错改 with_context 以后成功时不取字；`library_labels`； | 已交 | |
+| T-256 | 2026-12-14 02:00 | C-052 | 第一类 | 题稿：窗口类：只看公开文档（RegisterClassExW、GetClassInfoExW、UnregisterClassW、WNDCLASSEXW、GetClassLongPtrW、系统错误码），给 window.c 的题稿： | 已交 | |
+| T-257 | 2026-12-14 02:00 | C-052 | 第二类 | 线索：建窗口时的用户态回调：读 Wine 11.0 的 win32u、user32、ntdll（LGPL，只当线索，标出处，不抄代码），给一张表：一个普通的顶层窗口在 CreateWindowExW、ShowWindow、DestroyWindow 里， | 已交 | |
+| T-258 | 2026-12-14 02:45 | C-054 | 第一类 | 起草：`crates/keainie/src/mcp.rs` 的界面文字表，格式照 T-253：键名（`mcp.*`）、中文原文一字不差、英文草稿、占位符对齐； | 已交 | |
+| T-259 | 2026-12-14 02:45 | C-054 | 第二类 | 线索：Wine 11.0 x64 里 `NtUserCreateWindowEx` 的参数摆法（user32 怎么调、每个参数是什么）， | 已交 | |
+| T-260 | 2026-12-14 03:00 | C-055 | 第四类 | 审：审 9882b54 里 `base/crates/host/src/thread.rs` 的 `call_back`、`close_callback`、`system_call`，`callback.rs`，`calls.rs` 的 `ca… | 已交 | |
+| T-261 | 2026-12-14 03:25 | C-056 | 第二类 | 线索：Wine 11.0 x64 里共享数据页（KUSER_SHARED_DATA，0x7ffe0000）的时间那几格：ntdll.dll 和 kernelbase 读哪几格算 | 已交 | |
+| T-262 | 2026-12-14 04:05 | C-058 | 第二类 | 线索，给下一个主线轮：open.rs（113 行）和 keainie_core 里写死的中文，照 T-258 的七列格式出表 | 已交 | |
+| T-263 | 2026-12-14 04:35 | C-060 | 第二类 | 线索，给下一轮底座：销毁窗口：照真 Windows 的 `Window/destroy_detail` | 已交 | |
+| T-264 | 2026-12-14 05:20 | C-062 | 第一类 | 表：照 T-262 的七列格式出 crates/keainie/src/main.rs 的中英文表（键名前缀 cli.，已有的 cli.exit_code 这类别重名）， | 已交 | |
+| T-265 | 2026-12-14 06:35 | C-063 | 第一类 | 线索表，只读：Wine 11.0（CrossOver 26.3.0 源码包）里 winemac.drv 给 DXMT 那四项的对接面：`macdrv_functions` 表的成员次序和类型； | 已交 | |
+| T-266 | 2026-12-14 06:35 | C-063 | 第一类 | 表：窗口题 `Window/destroy_detail` 里真 Windows 销毁窗口那 11 条消息（0090 0046 0047 0086 0006 001c 0008 0281 0282 0002 0082）， | 已交 | |
+| T-267 | 2026-12-14 07:20 | C-064 | 第一类 | 表，只读：`crates/keainie-wine/src/` 里所有给用户看的中文（运行时和组件的说明 `pins.rs`、进度、报错），照 T-262、T-264 的七列格式出表； | 已交 | |
+| T-268 | 2026-12-14 07:20 | C-064 | 第一类 | 线索表，只读：苹果公开文档里，一个不带 .app 包、Info.plist 的命令行进程要显示 NSWindow 要做哪几步： | 已交 | |
+| T-269 | 2026-12-14 07:20 | C-064 | 第二类 | 题稿：PeekMessage / GetMessage 的公开文档行为，给窗口题出一组新题（C 代码片段，只打印对错和固定值，不打印句柄和时间）： | 已交 | |
+| T-270 | 2026-12-14 07:28 | C-065 | 第一类 | 表，只读：`crates/keainie-core/src/` 里所有给用户看的中文，照 T-262、T-264、T-267 的七列格式出表。 | 已交 | |
+| T-271 | 2026-12-14 07:28 | C-065 | 第一类 | 线索表，只读：不调 `[NSApp run]`、只在主线程上自己取事件时，Mac 窗口的事件怎么拿到、怎么交给别的线程。 | 已交 | |
+| T-272 | 2026-12-14 07:28 | C-065 | 第二类 | 题稿：DestroyWindow 的公开文档行为，给窗口题出一组新题（C 代码片段，只打印对错和固定值，不打印句柄和时间）： | 已交 | |
+| T-273 | 2026-12-14 08:25 | C-066 | 第二类 | 题稿：NtLockFile、NtUnlockFile 的公开文档行为，出一组整卷题（C 代码片段，照 tools/nt-answers/q_fileinfo.h 的写法： | 已交 | |
+| T-274 | 2026-12-14 08:55 | C-067 | 第一类 | 线索表，只读：SQLite 3.55.0 的 Windows 那一半（官方 amalgamation 里 `os_win.c` 的部分，公有领域，可以读）在 | 已交 | |
+| T-275 | 2026-12-14 08:55 | C-067 | 第一类 | 表，只读：`crates/keainie-wine/src/` 里给用户看的中文（运行时和组件的说明，`pins` 那些），照 T-262、T-264、T-270 的七列格式； | 已交 | |
+| T-276 | 2026-12-14 09:02 | C-068 | 第二类 | 题稿：等的那种锁，做成 `q_lockwait.h`，接在已提交的 `q_lock.h` 后面，用它的 `lk_*`、`lock_child` 那套（子进程 `probe.exe lockchild` 可以加新的号）。 | 已交 | |
+| T-277 | 2026-12-14 09:02 | C-068 | 第二类 | 题稿：SQLite 的 `-shm` 那样用映射文件当共享内存，做成 `q_shm.h`，接在 `q_lockwait.h` 后面。 | 已交 | |
+| T-278 | 2026-12-14 09:02 | C-068 | 第一类 | 线索表，只读：「另一个进程锁住的地方不许读写」要几个底座进程共用一张小计数表（按设备号、inode 散列，锁的时候加、放的时候减，读写时计数是 0 就不问 Mac）。 | 已交 | |
+| T-279 | 2026-12-14 09:45 | C-070 | 第二类 | 题稿：普通文件的共享方式，做成 `q_share.h`，接在 `q_xproc.h` 后面，只在整卷里问。照你 T-278 共享方式.md 的「真机证据缺口」：读、写、删三类访问各留一个打开，旧的一方少给对应的共享位、新的一方少给、两边都给、零共… | 待做 | |
+| T-280 | 2026-12-14 11:02 | C-072 | — | NtFlushVirtualMemory：q_shm.h 问到 2022 的 Information 是 8000、2025 是 0。照公开文档出一组题稿（`q_flush.h`，接在 q_share.h 后面，只在整卷里问）：没映射的地址、只读的映射、section 的一部分、整… | 已交 | |
+| T-281 | 2026-12-14 11:02 | C-072 | — | 盘的大小：NtQueryVolumeInformationFile 第 3、7 类（FileFsSizeInformation、FileFsFullSizeInformation），还有 ADR 0243 问到的「变长超过盘上剩的答 C000007F… | 已交 | |
+| T-282 | 2026-12-14 11:02 | C-072 | — | 共享方式剩下的：FILE_DELETE_ON_CLOSE 碰上不许删共享、只要 SYNCHRONIZE 的打开、文件夹的共享方式（两次打开 NtOpenFile 文件夹），题稿接在 q_share.h 里。 | 已交 | |
+| T-283 | 2026-12-14 11:29 | C-074 | — | 快用完的栈上再出别的异常：ADR 0247 留下两处没问的：①栈只剩保底那几页时程序再 RaiseException 或者碰坏地址，真 Windows 交的是什么（还是 C00000FD？还是原来的异常？要不要再报一次）；②NtQueryVirtualMemory … | 已交 | |
+| T-284 | 2026-12-14 11:29 | C-074 | — | 子进程继承的句柄：CreateProcess 的 bInheritHandles 开和关、句柄带不带 HANDLE_FLAG_INHERIT、PROC_THREAD_ATTRIBUTE_HANDLE_LIST 只给几个；子进程里同一个数值的句柄是不是同一个对… | 已交 | |
+| T-285 | 2026-12-14 11:29 | C-074 | — | NtQueryEvent、NtPulseEvent：把事件这一家补齐。查事件第 0 类（类型、触发没有，长度给小给大、别的类、只有 SYNCHRONIZE 的句柄），PulseEvent 手动和自动的、有人在等和没人在等时之后触发没有、原来触发了没有。题稿接在 q_sync.h 的 q_ev… | 已交 | |
+| T-286 | 2026-12-14 13:05 | C-075 | — | 默认环境变量从哪来：整卷 `CreateProcess/env_default_*` 底座几乎全错（`made=0 error=10`，后面都没回答）。请调研：真 Windows 新进程的默认环境由哪些注册表键拼出来（公开文档：「Environment Var… | 待做 | |
+| T-287 | 2026-12-14 13:05 | C-075 | — | 控制台的写和读：`NtWriteFile/console*` 11 道底座都答 C0000008（不认控制台句柄）。请调研 Wine 的 kernelbase 怎么开控制台（\Device\ConDrv、IOCTL_CONDRV_* 的接口线索），程序最常… | 待做 | |
+| T-288 | 2026-12-14 13:05 | C-075 | — | 监视文件夹变化：ReadDirectoryChangesW（NtNotifyChangeDirectoryFile），游戏启动器、编辑器、同步工具常用。题稿 `q_notify.h`：同步句柄等到一次变化（建文件、改名、删、改大小、改属性各一道，看 FIL… | 待做 | |
