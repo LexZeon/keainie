@@ -120,6 +120,66 @@ static void env_user(const char *id, const WCHAR *block)
     SAY(id, "profile=%d appdata=%d local=%d home=%d temp=%d tmp=%d", under, roaming, loc, home, t, tmp);
 }
 
+/* 名字出现的次序（第四十四批补题）：env_names 里的第几个，按块里的先后排，每个用一个字（0-9、a-z 依次） */
+static void env_order(const char *id, const WCHAR *block)
+{
+    static const char digits[] = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ";
+    char got[ENV_NAMES + 1]; int n = 0, i; size_t len;
+    for (; *block && n < ENV_NAMES; block += wcslen(block) + 1) {
+        for (i = 0; i < ENV_NAMES; i++) {
+            len = wcslen(env_names[i]);
+            if (block[0] != '=' && !_wcsnicmp(block, env_names[i], len) && block[len] == '=') { got[n++] = digits[i]; break; }
+        }
+    }
+    got[n] = 0;
+    SAY(id, "%s", got);
+}
+
+/* 和别处对得上吗（只打 1/0，不打值）：处理器个数、PROCESSOR_LEVEL、PROCESSOR_REVISION 和 GetSystemInfo 的；
+ * PROCESSOR_IDENTIFIER 照「<厂商的叫法> Family <级别> Model <型号> Stepping <步进>, <厂商>」的样子能不能由那两个拼出来；
+ * 用户名、电脑名和 GetUserNameW、GetComputerNameW 的，USERDOMAIN 是不是电脑名，USERPROFILE 是不是 \Users\<用户名> */
+static void env_agree(const char *id, const WCHAR *block)
+{
+    SYSTEM_INFO si; WCHAR v[256], w[256], name[256], profile[MAX_PATH]; DWORD n = 256; unsigned family, model, stepping;
+    int cpus = 0, level = 0, revision = 0, identifier = 0, user = 0, computer = 0, domain = 0, folder = 0;
+    GetNativeSystemInfo(&si);
+    if (env_find(block, L"NUMBER_OF_PROCESSORS", v, 256)) cpus = wcstoul(v, NULL, 10) == si.dwNumberOfProcessors;
+    if (env_find(block, L"PROCESSOR_LEVEL", v, 256)) level = wcstoul(v, NULL, 10) == si.wProcessorLevel;
+    swprintf(w, 256, L"%04x", si.wProcessorRevision);
+    if (env_find(block, L"PROCESSOR_REVISION", v, 256)) revision = !_wcsicmp(v, w);
+    if (env_find(block, L"PROCESSOR_IDENTIFIER", v, 256) && swscanf(wcschr(v, L' ') ? wcschr(v, L' ') : v, L" Family %u Model %u Stepping %u,", &family, &model, &stepping) == 3)
+        identifier = family == si.wProcessorLevel && model == (unsigned)(si.wProcessorRevision >> 8) && stepping == (unsigned)(si.wProcessorRevision & 0xff);
+    if (env_find(block, L"USERNAME", v, 256) && GetUserNameW(name, &n)) user = !_wcsicmp(v, name);
+    n = 256;
+    if (env_find(block, L"COMPUTERNAME", v, 256) && GetComputerNameW(w, &n)) {
+        computer = !_wcsicmp(v, w);
+        domain = env_find(block, L"USERDOMAIN", v, 256) && !_wcsicmp(v, w);
+    }
+    if (env_find(block, L"USERPROFILE", profile, MAX_PATH) && env_find(block, L"USERNAME", v, 256)) {
+        swprintf(w, 256, L"\\Users\\%ls", v);
+        folder = wcslen(profile) >= wcslen(w) && !_wcsicmp(profile + wcslen(profile) - wcslen(w), w);
+    }
+    SAY(id, "cpus=%d level=%d revision=%d identifier=%d user=%d computer=%d domain=%d folder=%d", cpus, level, revision, identifier, user, computer, domain, folder);
+}
+
+/* PSModulePath 里有没有两处系统的（%ProgramFiles%\WindowsPowerShell\Modules、系统目录\system32\WindowsPowerShell\v1.0\Modules），先后，一共几段 */
+static void env_psmodules(const char *id, const WCHAR *block)
+{
+    WCHAR path[4096], root[MAX_PATH], files[MAX_PATH], want[MAX_PATH * 2], *part, *next; int n = 0, pf = 0, sys = 0;
+    if (!env_find(block, L"PSModulePath", path, 4096) || !env_find(block, L"SystemRoot", root, MAX_PATH) || !env_find(block, L"ProgramFiles", files, MAX_PATH)) { SAY(id, "-"); return; }
+    for (part = path; part; part = next) {
+        next = wcschr(part, ';');
+        if (next) *next++ = 0;
+        if (!*part) continue;
+        n++;
+        swprintf(want, MAX_PATH * 2, L"%ls\\WindowsPowerShell\\Modules", files);
+        if (!_wcsicmp(part, want)) pf = n;
+        swprintf(want, MAX_PATH * 2, L"%ls\\system32\\WindowsPowerShell\\v1.0\\Modules", root);
+        if (!_wcsicmp(part, want)) sys = n;
+    }
+    SAY(id, "programfiles=%d system=%d parts=%d", pf, sys, n);
+}
+
 static void env_names_of(const char *id, const WCHAR *block)
 {
     char got[ENV_NAMES + 1]; int i;
@@ -192,6 +252,13 @@ static void q_env(void)
         env_say_value("CreateProcess/env_default_driverdata", b, L"DriverData");
         env_path("CreateProcess/env_default_path", b);
         env_user("CreateProcess/env_default_user", b);
+        env_say_value("CreateProcess/env_default_pathext", b, L"PATHEXT");
+        env_say_value("CreateProcess/env_default_homedrive", b, L"HOMEDRIVE");
+        env_say_value("CreateProcess/env_default_commonprogramfiles_x86", b, L"CommonProgramFiles(x86)");
+        env_say_value("CreateProcess/env_default_commonprogramw6432", b, L"CommonProgramW6432");
+        env_order("CreateProcess/env_default_order", b);
+        env_agree("CreateProcess/env_default_agree", b);
+        env_psmodules("CreateProcess/env_default_psmodulepath", b);
         env_shape(b, &count, &hidden, &sorted);
         SAY("CreateProcess/env_default_shape", "hidden=%d sorted=%d", hidden, sorted);
         destroy(made);

@@ -61,12 +61,13 @@ fn start() -> Result<std::convert::Infallible, Box<dyn std::error::Error>> {
     if !directory.ends_with('\\') {
         directory.push('\\');
     }
+    // 照真 Windows 的默认环境造，Mac 这边的环境变量不给：里面可能有密钥（ADR 0133、0215）
+    let environment = base_host::run::default_environment();
     let start = Start {
         image: &image,
         directory: &directory,
         command_line: &command_line(&image, rest),
-        // Mac 这边的环境变量不给：里面可能有密钥，程序也用不上（ADR 0133）
-        environment: &[],
+        environment: &environment,
         input: 0,
         output: 0,
         error: 0,

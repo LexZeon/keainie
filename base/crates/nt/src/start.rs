@@ -165,6 +165,77 @@ pub fn command_line(program: &str, arguments: &[String]) -> String {
     line
 }
 
+/// 底座从 Mac 这边开的第一个进程用的用户名、电脑名（ADR 0215）：固定的，不用 Mac 的登录名和电脑名
+pub const USER: &str = "Keainie";
+pub const COMPUTER: &str = "KEAINIE";
+
+/// 第一个进程的起始环境（ADR 0215）：照第四十四批量到的真 Windows 默认环境（`CreateEnvironmentBlock`，不继承当前进程的）。
+/// 处理器那几项照 `machine`，和底座在 `SystemBasicInformation`、`GetSystemInfo` 里报的对得上；`vendor` 是 CPUID 第 0 叶的厂商名。
+pub fn default_environment(machine: &crate::info::Machine, vendor: &str) -> Vec<String> {
+    let profile = format!(r"C:\Users\{USER}");
+    let local = format!(r"{profile}\AppData\Local");
+    let temp = format!(r"{local}\Temp");
+    let revision = machine.revision();
+    // 厂商的叫法没有问真 Windows，照 Wine 当线索（ADR 0215）
+    let family = if vendor == "GenuineIntel" { "Intel64" } else { "AMD64" };
+    let identifier =
+        format!("{family} Family {} Model {} Stepping {}, {vendor}", machine.level(), revision >> 8, revision & 0xff);
+    [
+        ("ALLUSERSPROFILE", r"C:\ProgramData".to_string()),
+        ("APPDATA", format!(r"{profile}\AppData\Roaming")),
+        ("CommonProgramFiles", r"C:\Program Files\Common Files".into()),
+        ("CommonProgramFiles(x86)", r"C:\Program Files (x86)\Common Files".into()),
+        ("CommonProgramW6432", r"C:\Program Files\Common Files".into()),
+        ("COMPUTERNAME", COMPUTER.into()),
+        ("ComSpec", r"C:\Windows\system32\cmd.exe".into()),
+        ("DriverData", r"C:\Windows\System32\Drivers\DriverData".into()),
+        ("HOMEDRIVE", "C:".into()),
+        ("HOMEPATH", format!(r"\Users\{USER}")),
+        ("LOCALAPPDATA", local.clone()),
+        ("NUMBER_OF_PROCESSORS", machine.processors.to_string()),
+        ("OS", "Windows_NT".into()),
+        (
+            "PATH",
+            r"C:\Windows\system32;C:\Windows;C:\Windows\System32\Wbem;C:\Windows\System32\WindowsPowerShell\v1.0\;C:\Windows\System32\OpenSSH\"
+                .into(),
+        ),
+        ("PATHEXT", ".COM;.EXE;.BAT;.CMD;.VBS;.VBE;.JS;.JSE;.WSF;.WSH;.MSC".into()),
+        ("PROCESSOR_ARCHITECTURE", "AMD64".into()),
+        ("PROCESSOR_IDENTIFIER", identifier),
+        ("PROCESSOR_LEVEL", machine.level().to_string()),
+        ("PROCESSOR_REVISION", format!("{revision:04x}")),
+        ("ProgramData", r"C:\ProgramData".into()),
+        ("ProgramFiles", r"C:\Program Files".into()),
+        ("ProgramFiles(x86)", r"C:\Program Files (x86)".into()),
+        ("ProgramW6432", r"C:\Program Files".into()),
+        ("PSModulePath", r"C:\Program Files\WindowsPowerShell\Modules;C:\Windows\system32\WindowsPowerShell\v1.0\Modules".into()),
+        ("PUBLIC", r"C:\Users\Public".into()),
+        ("SystemDrive", "C:".into()),
+        ("SystemRoot", r"C:\Windows".into()),
+        ("TEMP", temp.clone()),
+        ("TMP", temp),
+        ("USERDOMAIN", COMPUTER.into()),
+        ("USERNAME", USER.into()),
+        ("USERPROFILE", profile),
+        ("windir", r"C:\Windows".into()),
+    ]
+    .into_iter()
+    .map(|(name, value)| format!("{name}={value}"))
+    .collect()
+}
+
+/// 起始环境里提到的、C: 盘上要先建好的文件夹（ADR 0215），从盘的根算起、用反斜杠分段
+pub fn default_folders() -> Vec<String> {
+    vec![
+        format!(r"Users\{USER}\AppData\Roaming"),
+        format!(r"Users\{USER}\AppData\Local\Temp"),
+        r"Users\Public".into(),
+        "ProgramData".into(),
+        r"Program Files\Common Files".into(),
+        r"Program Files (x86)\Common Files".into(),
+    ]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -282,5 +353,148 @@ mod tests {
         let block = start.lay_out(0).unwrap();
         let at = |at: usize| u64::from_le_bytes(block[at..at + 8].try_into().unwrap()) as usize;
         assert_eq!((at(ENVIRONMENT_SIZE), &block[at(ENVIRONMENT)..][..4]), (4, &[0; 4][..]));
+    }
+
+    /// 第一个进程的起始环境（ADR 0215）：照第四十四批真 Windows 的默认环境（q_env.h 的 env_default_*）
+    #[test]
+    fn first_process_environment_is_like_windows() {
+        let machine = crate::info::Machine { processors: 8, physical_pages: 0, signature: 0x0005_0657 };
+        let environment = default_environment(&machine, "GenuineIntel");
+        let value = |name: &str| {
+            environment.iter().find_map(|e| {
+                e.split_once('=').filter(|(n, _)| n.eq_ignore_ascii_case(name)).map(|(_, v)| v.to_string())
+            })
+        };
+        // q_env.h 问的 34 个名字：64 位进程只有 PROCESSOR_ARCHITEW6432 没有（env_default_names）
+        let names = [
+            "SystemRoot",
+            "windir",
+            "ComSpec",
+            "PATH",
+            "PATHEXT",
+            "TEMP",
+            "TMP",
+            "USERPROFILE",
+            "ALLUSERSPROFILE",
+            "ProgramData",
+            "PUBLIC",
+            "ProgramFiles",
+            "ProgramFiles(x86)",
+            "ProgramW6432",
+            "CommonProgramFiles",
+            "CommonProgramFiles(x86)",
+            "CommonProgramW6432",
+            "SystemDrive",
+            "OS",
+            "PROCESSOR_ARCHITECTURE",
+            "PROCESSOR_ARCHITEW6432",
+            "NUMBER_OF_PROCESSORS",
+            "PROCESSOR_IDENTIFIER",
+            "PROCESSOR_LEVEL",
+            "PROCESSOR_REVISION",
+            "COMPUTERNAME",
+            "USERNAME",
+            "USERDOMAIN",
+            "APPDATA",
+            "LOCALAPPDATA",
+            "HOMEDRIVE",
+            "HOMEPATH",
+            "DriverData",
+            "PSModulePath",
+        ];
+        let got: String = names.iter().map(|n| if value(n).is_some() { '1' } else { '0' }).collect();
+        assert_eq!(got, "1111111111111111111101111111111111");
+        // 次序（env_default_order，补题）：按名字排、不分大小写；每个字是上面第几个名字（0-9、a-z）
+        let digits = "0123456789abcdefghijklmnopqrstuvwxyz".as_bytes();
+        let order: String = environment
+            .iter()
+            .filter_map(|e| {
+                names.iter().position(|n| e.split_once('=').is_some_and(|(name, _)| name.eq_ignore_ascii_case(n)))
+            })
+            .map(|i| digits[i] as char)
+            .collect();
+        assert_eq!(order, "8sefgp2wuvtli34jmno9bcdxah056rq71");
+        for (name, want) in [
+            ("SystemRoot", r"C:\Windows"),
+            ("windir", r"C:\Windows"),
+            ("ComSpec", r"C:\Windows\system32\cmd.exe"),
+            ("OS", "Windows_NT"),
+            ("SystemDrive", "C:"),
+            ("ProgramFiles", r"C:\Program Files"),
+            ("ProgramFiles(x86)", r"C:\Program Files (x86)"),
+            ("ProgramW6432", r"C:\Program Files"),
+            ("CommonProgramFiles", r"C:\Program Files\Common Files"),
+            ("ProgramData", r"C:\ProgramData"),
+            ("ALLUSERSPROFILE", r"C:\ProgramData"),
+            ("PUBLIC", r"C:\Users\Public"),
+            ("PROCESSOR_ARCHITECTURE", "AMD64"),
+            ("DriverData", r"C:\Windows\System32\Drivers\DriverData"),
+            // 补题
+            ("PATHEXT", ".COM;.EXE;.BAT;.CMD;.VBS;.VBE;.JS;.JSE;.WSF;.WSH;.MSC"),
+            ("HOMEDRIVE", "C:"),
+            ("CommonProgramFiles(x86)", r"C:\Program Files (x86)\Common Files"),
+            ("CommonProgramW6432", r"C:\Program Files\Common Files"),
+        ] {
+            assert_eq!(value(name).as_deref(), Some(want), "{name}");
+        }
+        // PATH：system32、Windows、Wbem、PowerShell、OpenSSH，就这个次序（env_default_path 是 abcde；不分大小写，末尾的 \ 不算）
+        let path = value("PATH").unwrap();
+        let path: Vec<String> = path.split(';').map(|p| p.trim_end_matches('\\').to_ascii_lowercase()).collect();
+        assert_eq!(
+            path,
+            [
+                r"c:\windows\system32",
+                r"c:\windows",
+                r"c:\windows\system32\wbem",
+                r"c:\windows\system32\windowspowershell\v1.0",
+                r"c:\windows\system32\openssh"
+            ]
+        );
+        // 用户的几样的关系（env_default_user）：TEMP 照标准装好的 Windows，在 LOCALAPPDATA\Temp（ADR 0215）
+        let profile = value("USERPROFILE").unwrap();
+        assert!(profile.starts_with(r"C:\Users\"), "{profile}");
+        assert_eq!(value("APPDATA").unwrap(), format!(r"{profile}\AppData\Roaming"));
+        assert_eq!(value("LOCALAPPDATA").unwrap(), format!(r"{profile}\AppData\Local"));
+        assert_eq!(format!("{}{}", value("HOMEDRIVE").unwrap(), value("HOMEPATH").unwrap()), profile);
+        assert_eq!(value("TEMP").unwrap(), format!(r"{profile}\AppData\Local\Temp"));
+        assert_eq!(value("TMP"), value("TEMP"));
+        assert!(profile.ends_with(&format!(r"\Users\{}", value("USERNAME").unwrap())));
+        assert_eq!(value("USERDOMAIN"), value("COMPUTERNAME"));
+        // 处理器那几项和 GetSystemInfo 拿到的对得上（env_default_agree）：级别 6，修订号 0x5507（型号 85，步进 7）
+        assert_eq!(value("NUMBER_OF_PROCESSORS").as_deref(), Some("8"));
+        assert_eq!(value("PROCESSOR_LEVEL").as_deref(), Some("6"));
+        assert_eq!(value("PROCESSOR_REVISION").as_deref(), Some("5507"));
+        assert_eq!(
+            value("PROCESSOR_IDENTIFIER").as_deref(),
+            Some("Intel64 Family 6 Model 85 Stepping 7, GenuineIntel")
+        );
+        // PSModulePath（补题）：ProgramFiles 下的那段排在系统目录下的那段前面（真 Windows 一共 5 段，另外 3 段没量，不加）
+        let modules = value("PSModulePath").unwrap();
+        let parts: Vec<&str> = modules.split(';').collect();
+        assert_eq!(
+            parts,
+            [r"C:\Program Files\WindowsPowerShell\Modules", r"C:\Windows\system32\WindowsPowerShell\v1.0\Modules"]
+        );
+        // 没有 =C: 这种隐藏的（env_default_shape 的 hidden=0），每条都有名字；摆得进进程参数
+        assert!(environment.iter().all(|e| e.find('=').is_some_and(|at| at > 0)));
+        let start = Start {
+            image: "",
+            directory: "",
+            command_line: "",
+            environment: &environment,
+            input: 0,
+            output: 0,
+            error: 0,
+        };
+        assert!(start.lay_out(0).is_ok());
+        // 要先建好的文件夹里有 TEMP 和用户文件夹
+        let folders = default_folders();
+        for want in [&value("TEMP").unwrap()[3..], &profile[3..], r"Users\Public", "ProgramData"] {
+            assert!(
+                folders.iter().any(|f| f.eq_ignore_ascii_case(want)
+                    || f.to_ascii_lowercase().starts_with(&format!("{}\\", want.to_ascii_lowercase()))),
+                "{want}"
+            );
+        }
     }
 }

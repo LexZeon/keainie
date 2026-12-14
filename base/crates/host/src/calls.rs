@@ -1862,7 +1862,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 }
 
 /// 这台 Mac 有几个处理器、多少内存（`sysctl` 的 hw.memsize，苹果公开的）、处理器签名（CPUID 第 1 叶的 EAX，Rosetta 里是它给的）。
-fn machine() -> Machine {
+pub(crate) fn machine() -> Machine {
     let processors = std::thread::available_parallelism().map_or(1, |n| n.get() as u32);
     let mut bytes = 0u64;
     let mut size = std::mem::size_of::<u64>();

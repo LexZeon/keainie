@@ -317,3 +317,4 @@
 | 2026-12-13 | 第四十四批题：程序一开始拿到的环境变量（真 Windows 给子进程的环境原样到、不添不删） | [攻坚手册](docs/base-handbook.md) |
 | 2026-12-13 | 底座说得出程序调了哪个窗口调用（31 种，最先要接的 2 种每个进程都调） | [ADR 0214](docs/adr/0214-own-window-layer.md) |
 | 2026-12-13 | 访达里文件类型的名字能换语言（中英各一份 InfoPlist.strings） | [ADR 0213](docs/adr/0213-ui-text-in-replaceable-language-files.md) |
+| 2026-12-13 | 第一个进程照真 Windows 的默认环境起（33 个名字、按名字排，用户名电脑名用固定的），整卷 1486 / 1551 | [ADR 0215](docs/adr/0215-first-process-environment.md) |

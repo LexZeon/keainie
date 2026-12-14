@@ -158,6 +158,21 @@ fn standard_handles(calls: &Calls<Mac, Current>, start: &mut Start, inherited: &
 }
 
 /// ntdll.dll 所在的文件夹：运行时的 PE dll 都在这里，挂成 `C:\windows\system32`，API 集合表也从这里拿（ADR 0165）。
+/// 底座从 Mac 这边开的第一个进程的起始环境（ADR 0215）：照真 Windows 的默认环境造，处理器那几项照这台机器。
+/// Mac 的环境变量不给（ADR 0133）。
+pub fn default_environment() -> Vec<String> {
+    #[cfg(target_arch = "x86_64")]
+    let vendor = {
+        // CPUID 第 0 叶：厂商名按 EBX、EDX、ECX 的次序（Intel 手册卷 2「CPUID」）
+        let leaf = std::arch::x86_64::__cpuid(0);
+        let bytes: Vec<u8> = [leaf.ebx, leaf.edx, leaf.ecx].iter().flat_map(|r| r.to_le_bytes()).collect();
+        String::from_utf8_lossy(&bytes).trim_end_matches('\0').to_string()
+    };
+    #[cfg(not(target_arch = "x86_64"))]
+    let vendor = String::new();
+    base_nt::start::default_environment(&crate::calls::machine(), &vendor)
+}
+
 /// 系统调用的编号：ntdll.dll 的，加上同一个文件夹里 win32u.dll 的窗口调用（有的话，ADR 0214「后来」）。
 /// 窗口调用底座还没做，加进来是为了说得出程序调了哪个；两边的编号撞了说明入口的约定变了，不往下跑。
 fn system_calls(ntdll: &Path, mut numbers: BTreeMap<u32, String>) -> Result<BTreeMap<u32, String>, Error> {
@@ -184,6 +199,11 @@ fn system_folder(ntdll: &Path) -> Result<std::path::PathBuf, Error> {
 fn set_drives(drives: &files::Drives, system: &Path) -> Result<(), Error> {
     let c = std::env::temp_dir().join("keainie-base").join("drive_c");
     std::fs::create_dir_all(c.join("windows")).map_err(|e| Error::File(c.clone(), e))?;
+    // 起始环境里提到的文件夹（TEMP、用户文件夹这些，ADR 0215）先建好
+    for folder in base_nt::start::default_folders() {
+        let path = folder.split('\\').fold(c.clone(), |at, part| at.join(part));
+        std::fs::create_dir_all(&path).map_err(|e| Error::File(path, e))?;
+    }
     drives.set(b'Z', "/".into());
     drives.set(b'C', c);
     drives.mount_read_only(b'C', r"windows\system32", system.to_path_buf());

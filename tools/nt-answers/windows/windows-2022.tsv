@@ -1484,6 +1484,13 @@ CreateProcess/env_default_processor_architew6432	-
 CreateProcess/env_default_driverdata	C:\Windows\System32\Drivers\DriverData
 CreateProcess/env_default_path	abcde
 CreateProcess/env_default_user	profile=1 appdata=1 local=1 home=1 temp=0 tmp=1
+CreateProcess/env_default_pathext	.COM;.EXE;.BAT;.CMD;.VBS;.VBE;.JS;.JSE;.WSF;.WSH;.MSC
+CreateProcess/env_default_homedrive	C:
+CreateProcess/env_default_commonprogramfiles_x86	C:\Program Files (x86)\Common Files
+CreateProcess/env_default_commonprogramw6432	C:\Program Files\Common Files
+CreateProcess/env_default_order	8sefgp2wuvtli34jmno9bcdxah056rq71
+CreateProcess/env_default_agree	cpus=1 level=1 revision=1 identifier=1 user=1 computer=1 domain=1 folder=1
+CreateProcess/env_default_psmodulepath	programfiles=3 system=4 parts=5
 CreateProcess/env_default_shape	hidden=0 sorted=0
 CreateProcess/env_self_processor_architecture	AMD64
 CreateProcess/env_self_processor_architew6432	-
