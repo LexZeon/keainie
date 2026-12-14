@@ -322,6 +322,7 @@
     notepad 最先缺 ntdll 的 `NtAddAtom`（全局原子），再是建位图、画刷。
     **主线轮做过了**（ADR 0213 第五轮）：CLI 的语言层建好（`crates/keainie/src/texts.rs`，和 App 同一份文件），`disc.rs` 搬完。
     **顾问审 f36997b 的一处改了**：电脑名、C: 盘从会被系统清掉的临时文件夹挪到 `~/.keainie/base`（`KEAINIE_HOME` 跟着走，ADR 0215「后来」）。
+    **Codex T-242 审出的一处改了**：自动重置事件的触发也在它的锁里改（全都要复原到一半时触发会看到 01、还会丢，ADR 0179「后来」）。
     **下一轮是底座定型轮**：第四十六批互斥体、信号量。第一条命令：`ls ~/Desktop/codex-沟通桥/研究成果/Codex/成品/T-240/`。
     之后的两个定型轮：第四十六批（互斥体、信号量，Codex T-240 的 49 道当题稿，走 `Event::take_together` 那条路），
     再是原子（`NtAddAtom`、`NtFindAtom`、`NtQueryInformationAtom`、`NtDeleteAtom`，从 GlobalAddAtom 这些问真 Windows）。

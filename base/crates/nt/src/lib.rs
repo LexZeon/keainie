@@ -172,8 +172,8 @@ pub struct Event {
     set: AtomicBool,
     /// SynchronizationEvent：等到一次就复原
     auto_reset: bool,
-    /// 拿（复原）之前先锁上：单个拿的（[`Event::take`]）和同时全都要的（[`Event::take_together`]）都锁它，
-    /// 全都要的拿到一半时别人拿不了其中哪一个（ADR 0179「后来」）。触发不用锁：只会多出能拿的，不会让人拿到一半
+    /// 动它之前先锁上：单个拿的（[`Event::take`]）、同时全都要的（[`Event::take_together`]）、触发自动重置的（[`Event::set`]）都锁它，
+    /// 全都要的拿到一半时别人拿不了、也触发不了其中哪一个，看不到一半的样子，触发的那一下也不会被接着复原掉（ADR 0179「后来」，Codex T-242）
     gate: std::sync::Mutex<()>,
 }
 
@@ -197,9 +197,15 @@ impl Event {
             access
         }
     }
-    /// 触发，返回原来触发了没有（文档「ZwSetEvent」的 PreviousState）
+    /// 触发，返回原来触发了没有（文档「ZwSetEvent」的 PreviousState）。自动重置的在锁里改：全都要的正在一起复原时等它复原完，
+    /// 不然会看到第一个已经复原、最后一个还没有，触发的那一下还会被它接着复原掉。放开锁以后才叫醒等着的
     pub fn set(&self) -> bool {
-        let was = self.set.swap(true, Ordering::AcqRel);
+        let was = if self.auto_reset {
+            let _gate = self.gate();
+            self.set.swap(true, Ordering::AcqRel)
+        } else {
+            self.set.swap(true, Ordering::AcqRel)
+        };
         crate::wait::changed();
         was
     }
