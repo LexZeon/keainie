@@ -29,6 +29,7 @@ pub mod process;
 pub mod queue;
 pub mod registry;
 pub mod section;
+pub mod share;
 pub mod space;
 pub mod start;
 pub mod thread;
@@ -109,6 +110,7 @@ impl Status {
     /// 改名改到别的盘上（[MS-ERREF] 的 STATUS_NOT_SAME_DEVICE，ADR 0241）
     pub const NOT_SAME_DEVICE: Status = Status(0xC000_00D4);
     /// 文件锁（[MS-ERREF]，ADR 0242）：读写碰到别人锁住的地方、锁不上、解开没锁的
+    pub const SHARING_VIOLATION: Status = Status(0xC000_0043);
     pub const FILE_LOCK_CONFLICT: Status = Status(0xC000_0054);
     pub const LOCK_NOT_GRANTED: Status = Status(0xC000_0055);
     pub const RANGE_NOT_LOCKED: Status = Status(0xC000_007E);

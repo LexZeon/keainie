@@ -8,6 +8,7 @@
  * 先空跑一批热身。只用 ntdll 的入口（按名字找），量的是从 ntdll 往下的那一截，和程序自己的代码无关。
  * 选哪几种：每帧最常用的（看时间、睡 0、等一个已经好了的事件、触发事件），和 Wine 里贵的（读注册表值、复制再关句柄），
  * 见 docs/research/nt-traffic.md。
+ * 「NtOpenFile_NtClose」：按名字打开一个临时文件（只要读、许别人读写）再关掉，量打开要查的共享方式（ADR 0245）。
  * 「PeekMessageW_empty」：游戏每帧都调的 PeekMessageW（PM_REMOVE），队列是空的（ADR 0240）。user32 到量的时候才装，
  * 不改冷启动那一项（`bench.exe start` 照旧只有 kernel32、ntdll）。
  * 另有一种「编号不存在的调用」：照 ntdll 入口的样子直接调 0x7ffe1000 里写着的函数，编号 0xfff 两边都没有，
@@ -31,6 +32,8 @@ static NTS (WINAPI *pNtClose)(HANDLE);
 static NTS (WINAPI *pNtDuplicateObject)(HANDLE, HANDLE, HANDLE, HANDLE *, ACCESS_MASK, ULONG, ULONG);
 static NTS (WINAPI *pNtQueryValueKey)(HANDLE, USTR *, int, void *, ULONG, ULONG *);
 static NTS (WINAPI *pNtReadFile)(HANDLE, HANDLE, void *, void *, void *, void *, ULONG, LARGE_INTEGER *, ULONG *);
+typedef struct { ULONG Length; HANDLE RootDirectory; USTR *ObjectName; ULONG Attributes; void *SecurityDescriptor, *SecurityQualityOfService; } OATTR;
+static NTS (WINAPI *pNtOpenFile)(HANDLE *, ACCESS_MASK, OATTR *, void *, ULONG, ULONG);
 
 static HANDLE event, key;
 static USTR value_name;
@@ -71,6 +74,15 @@ static void read_four(void)
     struct { NTS status; ULONG_PTR information; } io; char b[4]; LARGE_INTEGER at;
     at.QuadPart = 0;
     last = pNtReadFile(read_file, NULL, NULL, NULL, &io, b, 4, &at, NULL);
+}
+/* 按名字打开再关（ADR 0245：打开时要和开着的比共享方式；没人开着时应该不花什么） */
+static OATTR open_attr;
+static USTR open_name;
+static void open_close(void)
+{
+    struct { NTS status; ULONG_PTR information; } io; HANDLE h;
+    last = pNtOpenFile(&h, FILE_READ_DATA | SYNCHRONIZE, &open_attr, &io, FILE_SHARE_READ | FILE_SHARE_WRITE, 0x20 /* 同步 */);
+    if (!last) pNtClose(h);
 }
 static void unknown_call(void)
 {
@@ -113,7 +125,7 @@ int main(int argc, char **argv)
 
 #define GET(f) p##f = (void *)GetProcAddress(nt, #f)
     GET(NtQuerySystemTime); GET(NtQueryPerformanceCounter); GET(NtDelayExecution); GET(NtWaitForSingleObject);
-    GET(NtSetEvent); GET(NtCreateEvent); GET(NtClose); GET(NtDuplicateObject); GET(NtQueryValueKey); GET(NtReadFile);
+    GET(NtSetEvent); GET(NtCreateEvent); GET(NtClose); GET(NtDuplicateObject); GET(NtQueryValueKey); GET(NtReadFile); GET(NtOpenFile);
     if (!pNtQuerySystemTime || !pNtCreateEvent) { printf("ntdll 里找不到计时或建事件的入口\n"); return 1; }
 
     /* 手动重置、一开始就有信号：等它马上返回 */
@@ -149,6 +161,24 @@ int main(int argc, char **argv)
             measure("NtReadFile_4", pNtReadFile ? read_four : NULL);
         else printf("NtReadFile_4\t-\t建不了临时文件\n");
         if (read_file != INVALID_HANDLE_VALUE) CloseHandle(read_file);
+    }
+    {
+        static WCHAR nt_path[MAX_PATH + 8]; WCHAR path[MAX_PATH]; HANDLE f; DWORD n;
+        GetTempPathW(MAX_PATH, path);
+        wcscat(path, L"keainie-bench-open.tmp");
+        f = CreateFileW(path, GENERIC_WRITE, 7, NULL, CREATE_ALWAYS, 0, NULL);
+        if (f != INVALID_HANDLE_VALUE && wcslen(path) < MAX_PATH && WriteFile(f, "x", 1, &n, NULL)) {
+            CloseHandle(f);
+            wcscpy(nt_path, L"\\??\\"); wcscat(nt_path, path);
+            open_name.Buffer = nt_path;
+            open_name.Length = open_name.MaximumLength = (USHORT)(wcslen(nt_path) * sizeof(WCHAR));
+            open_attr.Length = sizeof(open_attr); open_attr.ObjectName = &open_name; open_attr.Attributes = 0x40; /* OBJ_CASE_INSENSITIVE */
+            measure("NtOpenFile_NtClose", pNtOpenFile && pNtClose ? open_close : NULL);
+        } else {
+            printf("NtOpenFile_NtClose\t-\t建不了临时文件\n");
+            if (f != INVALID_HANDLE_VALUE) CloseHandle(f);
+        }
+        DeleteFileW(path);
     }
     {
         HMODULE user32 = LoadLibraryW(L"user32.dll");

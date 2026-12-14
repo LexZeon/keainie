@@ -3,7 +3,7 @@
  * 子进程（probe.exe killchild <几号> <路径>）自己打开文件，做一件事，再建一个「<路径>.ready」报到（不用有名字的事件：
  * 底座还没有几个进程共用的有名字的对象，这组题问的不是它），然后一直等着；父进程趁它活着试一次，
  * TerminateProcess 结束它、等它真的没了，再试一次。0 号：独占锁 LK_AT 一个字节；1 号：不许共享地打开（共享方式 0）；
- * 2 号：建 section、映射一个视图。文档「TerminateProcess」「NtLockFile」「NtCreateFile」（共享方式）「NtSetInformationFile」。
+ * 2 号：建 section、映射一个视图；3 号：只许别人读地打开（q_share.h 用，ADR 0245）。文档「TerminateProcess」「NtLockFile」「NtCreateFile」（共享方式）「NtSetInformationFile」。
  * 只在整卷里问，放在 q_eof 后面（每道题自己建、删一个文件）。不打时间、句柄、路径。 */
 
 #define XP_WAIT 10000
@@ -15,7 +15,7 @@ static int xproc_child(int what, const WCHAR *path)
     if (!lk_load() || wcslen(path) >= MAX_PATH * 2) return 0x7200;
     swprintf(nt, MAX_PATH * 3, L"\\??\\%ls", path);
     ustr(&u, nt); oattr(&o, NULL, &u);
-    s = pNtCreateFile(&f, FILE_READ_DATA | FILE_WRITE_DATA | SYNCHRONIZE, &o, &io, NULL, 0, what == 1 ? 0 : 7, FILE_OPEN_, FILE_SYNC, NULL, 0);
+    s = pNtCreateFile(&f, FILE_READ_DATA | FILE_WRITE_DATA | SYNCHRONIZE, &o, &io, NULL, 0, what == 1 ? 0 : what == 3 ? 1 : 7, FILE_OPEN_, FILE_SYNC, NULL, 0);
     if (s) return 0x7201;
     if (what == 0) s = lk_lock(f, LK_AT, 1, 0, TRUE);
     if (what == 2) {

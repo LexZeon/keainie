@@ -124,8 +124,12 @@ mod tests {
         let pipes = Pipes::default();
         let name: Vec<u16> = "keainie-standard".encode_utf16().collect();
         let (server, _) = pipes.create(&name, &call, how).unwrap();
-        let open =
-            Open { access: 0x4000_0000 | 0x100 | 0x10_0000, keeps_position: true, want: base_nt::file::Want::File };
+        let open = Open {
+            access: 0x4000_0000 | 0x100 | 0x10_0000,
+            keeps_position: true,
+            want: base_nt::file::Want::File,
+            share: 7,
+        };
         let client = pipes.open(&name, open).unwrap();
         let at = |end_of_file| Standard {
             allocation: 0x4000,

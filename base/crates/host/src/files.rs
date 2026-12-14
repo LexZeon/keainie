@@ -32,6 +32,65 @@ pub struct MacFile {
     id: Option<(u64, u64)>,
     /// 文件锁里的「谁」（ADR 0242）：每打开一次一个号，复制的句柄拿的是同一个 MacFile，所以是同一个人
     owner: u64,
+    /// 这次打开占着的共享方式（ADR 0245）：跟着 MacFile 走，复制的句柄是同一个，最后一个句柄关了才放
+    /// （NtCreateFile/share_kept_by_duplicate；section 拿的是自己的 fd，句柄关了就放，/share_after_handle_closed_section_open）
+    _sharing: Option<Sharing>,
+}
+
+/// 这个进程每个文件（设备号、inode）上开着的共享方式（ADR 0245），规矩见 [`base_nt::share`]；
+/// 别的进程的在几个进程共用的表里（[`crate::shared`]，ADR 0244）
+static SHARES: std::sync::Mutex<std::collections::BTreeMap<(u64, u64), base_nt::share::Counts>> =
+    std::sync::Mutex::new(std::collections::BTreeMap::new());
+
+fn shares() -> std::sync::MutexGuard<'static, std::collections::BTreeMap<(u64, u64), base_nt::share::Counts>> {
+    SHARES.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// 一次打开占着的共享方式，丢掉时放（先拿这个进程的表，再拿共用的表，查的时候也是这个次序）
+#[derive(Debug)]
+pub(crate) struct Sharing {
+    id: (u64, u64),
+    opening: base_nt::share::Opening,
+}
+
+impl Sharing {
+    /// `stat` 是刚打开的文件的：`access`（换过的文件权限）、`share` 和这个进程、别的还在的进程开着的合不来就是 C0000043，什么都不记。
+    /// 读、写、删都不要的打开（只要属性这些，/share_none_then_attributes）、不是普通文件的不查不记。文件夹的还没问过
+    fn take(stat: &libc::stat, access: u32, share: u32) -> Result<Option<Sharing>, Status> {
+        let Some(opening) = base_nt::share::Opening::new(access, share) else { return Ok(None) };
+        if stat.st_mode & libc::S_IFMT != libc::S_IFREG {
+            return Ok(None);
+        }
+        let id = (stat.st_dev as u64, stat.st_ino);
+        let mut all = shares();
+        let counts = all.entry(id).or_default();
+        let here = counts.flags();
+        let add = base_nt::share::Flags(opening.flags().0 & !here.0);
+        let fits =
+            opening.fits(here) && crate::shared::shared().is_none_or(|shared| shared.share_take(id, opening, add));
+        if !fits {
+            if counts.is_empty() {
+                all.remove(&id);
+            }
+            return Err(Status::SHARING_VIOLATION);
+        }
+        counts.add(opening);
+        Ok(Some(Sharing { id, opening }))
+    }
+}
+
+impl Drop for Sharing {
+    fn drop(&mut self) {
+        let mut all = shares();
+        let Some(counts) = all.get_mut(&self.id) else { return };
+        let removed = counts.remove(self.opening);
+        if counts.is_empty() {
+            all.remove(&self.id);
+        }
+        if let Some(shared) = crate::shared::shared() {
+            shared.share_drop(self.id, removed);
+        }
+    }
 }
 
 /// 这个进程里每个文件（设备号、inode）上的文件锁（ADR 0242），规矩见 [`base_nt::lock`]。
@@ -136,7 +195,19 @@ impl Drop for MacFile {
 ///
 /// 标成不给子进程：Windows 的句柄默认不继承（文档「Handle Inheritance」）。漏给子进程的话，管道和窗口关了也没人知道。
 pub fn wrap(fd: OwnedFd, keeps_position: bool) -> io::Result<File<MacFile>> {
-    wrap_removing(fd, keeps_position, None, false)
+    wrap_removing(fd, keeps_position, None, false, None)
+}
+
+/// `fd` 的 stat
+fn stat_of(fd: &OwnedFd) -> io::Result<libc::stat> {
+    // 安全：fd 是打开的，stat 是自己的内存
+    unsafe {
+        let mut stat: libc::stat = std::mem::zeroed();
+        if libc::fstat(fd.as_raw_fd(), &mut stat) != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(stat)
+    }
 }
 
 /// 命名管道的一端（ADR 0173）。`quota` 是两个配额之和；`instance` 是建实例的那一端带着的实例，另一端是 None。
@@ -146,7 +217,7 @@ pub(crate) fn wrap_pipe_end(
     quota: u64,
     instance: Option<Arc<crate::pipes::Instance>>,
 ) -> io::Result<File<MacFile>> {
-    wrap_with(fd, keeps_position, None, Some(quota), instance, false)
+    wrap_with(fd, keeps_position, None, Some(quota), instance, false, None)
 }
 
 /// 开子进程时交过去要的（ADR 0211「后来」）：fd，和子进程重新包成文件时要的三项（系统记不记位置、是不是盘的根、管道的配额）。
@@ -160,8 +231,11 @@ pub fn to_inherit(file: &File<MacFile>) -> (BorrowedFd<'_>, bool, bool, Option<u
 /// 子进程这边：把父进程交过来的 fd 重新包成文件（ADR 0211「后来」）。关上时删掉、命名管道的实例留在父进程那边：
 /// 子进程关了不删，父进程最后关了才删（没问过）。
 pub fn wrap_inherited(fd: OwnedFd, inherited: &crate::child::Inherited) -> io::Result<File<MacFile>> {
-    wrap_with(fd, inherited.keeps_position, None, inherited.quota, None, inherited.root)
+    wrap_with(fd, inherited.keeps_position, None, inherited.quota, None, inherited.root, None)
 }
+
+/// 打开时已经知道的：问过的 stat（不用再问一次）、这次打开占着的共享方式
+type Known = (libc::stat, Option<Sharing>);
 
 /// 同 [`wrap`]，`remove` 是关上时要删掉的
 fn wrap_removing(
@@ -169,8 +243,9 @@ fn wrap_removing(
     keeps_position: bool,
     remove: Option<std::path::PathBuf>,
     root: bool,
+    known: Option<Known>,
 ) -> io::Result<File<MacFile>> {
-    wrap_with(fd, keeps_position, remove, None, None, root)
+    wrap_with(fd, keeps_position, remove, None, None, root, known)
 }
 
 fn wrap_with(
@@ -180,13 +255,14 @@ fn wrap_with(
     quota: Option<u64>,
     pipe: Option<Arc<crate::pipes::Instance>>,
     root: bool,
+    known: Option<Known>,
 ) -> io::Result<File<MacFile>> {
-    // 安全：fd 是打开的，stat 是自己的内存
+    let (stat, sharing) = match known {
+        Some(known) => known,
+        None => (stat_of(&fd)?, None),
+    };
+    // 安全：fd 是打开的
     let (flags, mode, id) = unsafe {
-        let mut stat: libc::stat = std::mem::zeroed();
-        if libc::fstat(fd.as_raw_fd(), &mut stat) != 0 {
-            return Err(io::Error::last_os_error());
-        }
         if libc::fcntl(fd.as_raw_fd(), libc::F_SETFD, libc::FD_CLOEXEC) != 0 {
             return Err(io::Error::last_os_error());
         }
@@ -213,7 +289,10 @@ fn wrap_with(
         id
     });
     let owner = NEXT_OWNER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    Ok(File::new(MacFile { fd, always_appends, remove, regular, pipe, quota, root, id, owner }, kind))
+    Ok(File::new(
+        MacFile { fd, always_appends, remove, regular, pipe, quota, root, id, owner, _sharing: sharing },
+        kind,
+    ))
 }
 
 /// 一对连着的 Mac 套接字，当管道的两端（ADR 0173）。两个方向都能走；对面关了读到 0，写报 EPIPE。
@@ -429,10 +508,18 @@ pub fn open_existing(
         options.custom_flags(libc::O_DIRECTORY);
     } else if how.access & (FILE_WRITE_DATA | FILE_APPEND_DATA) != 0 || empty {
         // 清空要能写：程序能不能写还是看句柄的权限
-        options.write(true).truncate(empty);
+        options.write(true);
     }
-    let file = options.open(&found.path).map_err(mac_error)?;
-    wrap_removing(file.into(), how.keeps_position, remove.then(|| found.path.clone()), found.root).map_err(mac_error)
+    let fd: OwnedFd = options.open(&found.path).map_err(mac_error)?.into();
+    let stat = stat_of(&fd).map_err(mac_error)?;
+    // 共享方式合得来才清空：不让开的时候文件不动（NtCreateFile/share_read_then_overwrite、/share_read_then_supersede，ADR 0245）
+    let sharing = if folder { None } else { Sharing::take(&stat, how.access, how.share)? };
+    // 安全：fd 是打开的
+    if empty && unsafe { libc::ftruncate(fd.as_raw_fd(), 0) } != 0 {
+        return Err(mac_error(io::Error::last_os_error()));
+    }
+    wrap_removing(fd, how.keeps_position, remove.then(|| found.path.clone()), found.root, Some((stat, sharing)))
+        .map_err(mac_error)
 }
 
 /// 在 `folder` 里建 `name`（ADR 0168）：要文件夹的建文件夹，别的建空文件，再照 `how` 打开。
@@ -456,11 +543,17 @@ pub fn make(
     } else {
         std::fs::OpenOptions::new().read(true).write(true).create_new(true).open(&path)
     };
-    let file = made.map_err(|e| match e.kind() {
-        io::ErrorKind::AlreadyExists => Status::OBJECT_NAME_COLLISION,
-        _ => mac_error(e),
-    })?;
-    wrap_removing(file.into(), how.keeps_position, remove.then_some(path), false).map_err(mac_error)
+    let fd: OwnedFd = made
+        .map_err(|e| match e.kind() {
+            io::ErrorKind::AlreadyExists => Status::OBJECT_NAME_COLLISION,
+            _ => mac_error(e),
+        })?
+        .into();
+    // 刚建的也记上共享方式：之后再开的要和它比（别的进程刚好同时开了它才会不让，那时建好的文件留着）
+    let stat = stat_of(&fd).map_err(mac_error)?;
+    let sharing =
+        if how.want == base_nt::file::Want::Folder { None } else { Sharing::take(&stat, how.access, how.share)? };
+    wrap_removing(fd, how.keeps_position, remove.then_some(path), false, Some((stat, sharing))).map_err(mac_error)
 }
 
 /// NUL 设备：Mac 的 /dev/null（ADR 0158）
@@ -1186,7 +1279,7 @@ mod tests {
         assert!(!ini.read_only);
 
         // 读可以；要写、改属性、删的权限都不给（文档「Windows Resource Protection」：系统文件只有 TrustedInstaller 能改）
-        let open = |access| Open { access, keeps_position: true, want: Want::File };
+        let open = |access| Open { access, keeps_position: true, want: Want::File, share: 7 };
         assert!(open_found(&dll, open(FILE_READ_DATA)).is_ok());
         for write in [FILE_WRITE_DATA, FILE_APPEND_DATA, 0x10, 0x100, 0x1_0000, 0x4_0000, 0x8_0000] {
             assert_eq!(
@@ -1218,8 +1311,12 @@ mod tests {
                 must_be_folder: true,
             };
             let found = find(&drives, &path).unwrap();
-            let folder =
-                open_existing(&found, Open { access: 1, keeps_position: true, want: Want::Folder }, false, false);
+            let folder = open_existing(
+                &found,
+                Open { access: 1, keeps_position: true, want: Want::Folder, share: 7 },
+                false,
+                false,
+            );
             let mut names: Vec<String> = folder
                 .unwrap()
                 .storage()

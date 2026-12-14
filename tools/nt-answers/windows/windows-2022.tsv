@@ -1816,4 +1816,30 @@ NtReadFile/shm_after_flush	00000000 io=00000000 info=1 wrote=39 read=39
 NtLockFile/killed_child_lock	ready=1 alive=C0000055 gone=1 after=00000000
 NtCreateFile/killed_child_share_none	ready=1 alive=C0000043 gone=1 after=00000000
 NtSetInformationFile/killed_child_section	ready=1 alive=C0000243 gone=1 after=00000000
+NtCreateFile/share_read_then_read	first=00000000 second=00000000 after_close=00000000
+NtCreateFile/share_read_then_write	first=00000000 second=C0000043 after_close=00000000
+NtCreateFile/share_read_then_read_sharing_less	first=00000000 second=00000000 after_close=00000000
+NtCreateFile/share_none_then_read	first=00000000 second=C0000043 after_close=00000000
+NtCreateFile/share_writer_then_reader_sharing_read	first=00000000 second=C0000043 after_close=00000000
+NtCreateFile/share_writer_then_reader_sharing_rw	first=00000000 second=00000000 after_close=00000000
+NtCreateFile/share_append_counts_as_write	first=00000000 second=C0000043 after_close=00000000
+NtCreateFile/share_execute_counts_as_read	first=00000000 second=C0000043 after_close=00000000
+NtCreateFile/share_attributes_then_rw	first=00000000 second=00000000 after_close=00000000
+NtCreateFile/share_none_then_attributes	first=00000000 second=00000000 after_close=00000000
+NtCreateFile/share_none_then_write_attributes	first=00000000 second=00000000 after_close=00000000
+NtCreateFile/share_none_then_read_control	first=00000000 second=00000000 after_close=00000000
+NtCreateFile/share_delete_then_read	first=00000000 second=C0000043 after_close=00000000
+NtCreateFile/share_read_then_delete	first=00000000 second=C0000043 after_close=00000000
+NtCreateFile/share_all_then_delete	first=00000000 second=00000000 after_close=00000000
+NtCreateFile/share_delete_only_none_then_read	first=00000000 second=C0000043 after_close=00000000
+NtCreateFile/share_none_then_delete_only	first=00000000 second=C0000043 after_close=00000000
+NtCreateFile/share_rw_both	first=00000000 second=00000000 after_close=00000000
+NtCreateFile/share_read_then_overwrite	C0000043 text=0123456789abcdef
+NtCreateFile/share_read_then_supersede	C0000043 text=0123456789abcdef
+NtCreateFile/share_kept_by_duplicate	dup=00000000 second=C0000043
+NtCreateFile/share_after_handle_closed_section_open	section=00000000 second=00000000
+NtQueryAttributesFile/while_share_none	00000000
+NtSetInformationFile/share_rename_over_open_share_all	C0000022 src=1 text=0123456789abcdef
+NtSetInformationFile/share_rename_over_open_no_delete	C0000022 src=1 text=0123456789abcdef
+NtCreateFile/other_process_share_read	ready=1 alive=C0000043 gone=1 after=00000000
 END	ok

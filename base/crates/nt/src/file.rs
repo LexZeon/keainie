@@ -144,11 +144,13 @@ pub struct Open {
     /// 带了 FILE_SYNCHRONOUS_IO_*：系统替程序记当前位置
     pub keeps_position: bool,
     pub want: Want,
+    /// 共享方式（FILE_SHARE_READ、_WRITE、_DELETE，查过只有这三位）：和别的打开合不合得来见 [`crate::share`]（ADR 0245）
+    pub share: u32,
 }
 
 /// 打开文件前先查参数（tools/nt-answers/q_open.h）：两种都要（/both_kinds）、同步却没要 SYNCHRONIZE（/sync_without_synchronize，
 /// 文档也这么说；看的是程序给的原样，GENERIC_READ 换出来的不算）、不认识的选项（/bad_option）、不认识的共享方式（/bad_share）都是 C000000D。
-/// 共享方式还只查认不认识：两个人同时打开都让开，下一批问。
+/// 共享方式这里只查认不认识；和已经开着的合不合得来，宿主打开时照 [`crate::share`] 查（ADR 0245）。
 pub fn open_options(access: u32, share: u32, options: u32) -> Result<Open, Status> {
     let sync = options & (FILE_SYNCHRONOUS_IO_ALERT | FILE_SYNCHRONOUS_IO_NONALERT) != 0;
     let both = options & FILE_DIRECTORY_FILE != 0 && options & FILE_NON_DIRECTORY_FILE != 0;
@@ -162,7 +164,7 @@ pub fn open_options(access: u32, share: u32, options: u32) -> Result<Open, Statu
     } else {
         Want::Either
     };
-    Ok(Open { access: file_access(access), keeps_position: sync, want })
+    Ok(Open { access: file_access(access), keeps_position: sync, want, share })
 }
 
 /// 通用权限换成文件的权限（文档「File Security and Access Rights」）。MAXIMUM_ALLOWED 没问过，照原样留着
@@ -996,7 +998,7 @@ mod tests {
         let open = |options| open_options(0x8000_0000 | SYNCHRONIZE, 7, options).unwrap();
         assert_eq!(
             open(FILE_SYNCHRONOUS_IO_NONALERT),
-            Open { access: FILE_GENERIC_READ, keeps_position: true, want: Want::Either }
+            Open { access: FILE_GENERIC_READ, keeps_position: true, want: Want::Either, share: 7 }
         );
         assert!(open(FILE_SYNCHRONOUS_IO_ALERT).keeps_position);
         assert!(!open(0).keeps_position);

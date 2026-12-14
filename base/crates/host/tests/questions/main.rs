@@ -1275,6 +1275,11 @@ const SYNC_IN_THE_WHOLE_PROBE: &[&str] = &[
     "NtReadFile/shm_",
     "NtCreateFile/killed_child",
     "NtSetInformationFile/killed_child",
+    // q_share.h（ADR 0245）：共享方式，建、删 share.dat，有一道要开子进程，放在整卷最后
+    "NtCreateFile/share_",
+    "NtCreateFile/other_process_share",
+    "NtQueryAttributesFile/while_share",
+    "NtSetInformationFile/share_",
 ];
 /// 拿探针自己这个 exe 当样本的几道，只有「整卷」答得了（.github/workflows/answers.yml 的 later 也是这几道）
 const ONLY_IN_THE_WHOLE_PROBE: &[&str] = &[
