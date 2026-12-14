@@ -29,6 +29,21 @@ struct Texts {
         return key
     }
 
+    /// 去掉 keainie 命令行报错的开头（`cli.cmd.error`，中文是「错误：」）。两边挑语言的法子一样，
+    /// 还是哪种语言的开头都认：用户的语言文件夹、`KEAINIE_LANGUAGE` 让两边说的不一样时也去得掉（ADR 0213 第十三轮）
+    func withoutErrorPrefix(_ s: String) -> String {
+        let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
+        let prefixes = tables.values.compactMap { table -> String? in
+            guard let template = table["cli.cmd.error"], template.hasSuffix("%@") || template.hasSuffix("%1$@") else { return nil }
+            let prefix = String(template.dropLast(template.hasSuffix("%1$@") ? 4 : 2))
+            return prefix.isEmpty ? nil : prefix
+        }
+        for prefix in prefixes.sorted(by: { $0.count > $1.count }) where t.hasPrefix(prefix) {
+            return String(t.dropFirst(prefix.count))
+        }
+        return t
+    }
+
     // MARK: - 读文件
 
     /// 解析 .strings（苹果的属性列表格式里的一种）。坏了返回 nil，整个文件不要

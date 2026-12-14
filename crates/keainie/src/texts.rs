@@ -478,7 +478,7 @@ mod tests {
 
     /// 搬过的文件：测试以外的代码里不能再有写死的中文字串（行尾写了 `// 不是界面文字` 的除外）。
     /// 写从 src 起的路径、用 `/` 分开（子文件夹里的 `diagnose/mcp_report.rs` 这种也认得出），每一个都要真有这个文件
-    const MOVED: [&str; 10] = [
+    const MOVED: [&str; 11] = [
         "texts.rs",
         "disc.rs",
         "post_install.rs",
@@ -489,6 +489,7 @@ mod tests {
         "doctor.rs",
         "mcp.rs",
         "open.rs",
+        "main.rs",
     ];
 
     fn table(pairs: &[(&str, &str)]) -> Table {

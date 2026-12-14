@@ -404,8 +404,9 @@
     三角形过了交换链的进程检查，停在 DXMT 要 Mac 的视图：「Failed to create metal view」（winemetal 的 unix 那一侧经 dlsym 找 `macdrv_functions`）。
     **线程摆好了**（[ADR 0237](adr/0237-mac-main-thread-for-mac.md)，这一组底座 3 轮的第三轮）：Windows 的主线程另开一条 Mac 线程（QoS 照主线程的给），
     Mac 的主线程等着做 `main_thread::on_main` 交来的事，头一回有事才装 CoreFoundation、转 run loop。启动、系统调用、窗口题、整卷都不变。
-    **下一轮是主线**：搬 main.rs 的文字（Codex T-264 的表在桥上 `研究成果/Codex/成品/T-264/`，复用 cli.warning、新加 172 键）。
-    **再下一轮底座**：真窗口。ShowWindow 时经 `on_main` 在主线程上建 NSWindow 和客户区视图（头一回起 AppKit）；导出 `macdrv_functions`，
+    主线一轮搬了 main.rs 的文字（ADR 0213 第十三轮）：157 个新键、172 处 `tr!`，41 条命令的中文输出和改之前一字不差，App 哪种语言的「错误：」开头都去得掉。
+    下一个主线轮搬 `diagnose/` 的两个文件（T-264 的 `diagnose.tsv`）。
+    **下一轮底座**：真窗口。ShowWindow 时经 `on_main` 在主线程上建 NSWindow 和客户区视图（头一回起 AppKit）；导出 `macdrv_functions`，
     只给 DXMT 要的四项：`get_win_data`、`release_win_data`（窗口数据里它只读客户区视图）、`macdrv_view_create_metal_view`、`macdrv_view_get_metal_layer`。
     先写测试：建窗口以后经这张表能拿到视图和 CAMetalLayer。Codex T-265 会给 winemac.drv 那四项的对接线索（成员次序、偏移、在哪条线程上做）。
     之后：PeekMessage、销毁 → 三角形画出来。DC、改大小这些画出来以后再补。计时精度（NtSetTimerResolution）等问过真 Windows 再做。
@@ -413,7 +414,7 @@
     （只当对接线索）。
     三角形怎么跑：`mkdir -p tri && cp triangle.exe tri/ && ln -s ~/.keainie/components/keainie-dxmt-v0.81-k1/x86_64-windows/{d3d11,dxgi,winemetal}.dll tri/`，
     再在 tri 里 `keainie-base --ntdll-start <运行时>/lib/wine/x86_64-windows/ntdll.dll triangle.exe`。
-    3 轮底座以后一轮主线：搬 main.rs（116 行，Codex T-264 出表）。
+    3 轮底座以后一轮主线：搬 `diagnose/explain.rs`、`diagnose/mcp_report.rs`（Codex T-264 的 `diagnose.tsv`）。
     GDI 对象（Codex T-247 的题稿在桥上 `研究成果/Codex/成品/T-247/`）。顾问提醒（ADR 0214 第 1 条，按游戏那一片划范围）：
     题分两半，先问游戏窗口要的那一半（GetStockObject 的画刷、系统颜色画刷 COLOR_WINDOW+1、GetDC/ReleaseDC、BeginPaint/EndPaint、擦背景的 FillRect）；
     字体、文字、位图、DIB 是记事本要的，等 D3D11 小程序在底座上画出三角形以后再做。之后主线轮搬 archive.rs、steam.rs 的界面文字（Codex T-252 的表）。

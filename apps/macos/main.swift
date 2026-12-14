@@ -187,10 +187,9 @@ func isQuarantined(_ url: URL) -> Bool {
     }
 }
 
-/// keainie 的错误信息去掉开头的「错误：」。
+/// keainie 的错误信息去掉开头的「错误：」（命令行的报错开头也在语言文件里，哪种语言的都认）。
 func cleanError(_ s: String) -> String {
-    let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
-    return t.hasPrefix("错误：") ? String(t.dropFirst(3)) : t  // 不是界面文字：keainie 命令行报错的开头
+    Texts.shared.withoutErrorPrefix(s)
 }
 
 /// 打开一个程序：一个窗口，里面是 `keainie open` 的输出。

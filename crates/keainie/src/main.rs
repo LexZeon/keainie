@@ -19,94 +19,59 @@ use std::process::{Command, ExitCode};
 use anyhow::{bail, Context, Result};
 use keainie_core::{env, EnvConfig, GraphicsBackend, Home, LaunchRequest, Runtime};
 
-const HELP: &str = "\
-Keainie（可爱捏）：在 Apple 芯片的 Mac 上运行 Windows 游戏和软件
-
-用法：
-  keainie doctor [--json]                 自检：这台 Mac 能不能用、还差什么
-  keainie diagnose [--out <文件>] [--explain] [--json]
-                                          生成诊断报告（自检、运行时、环境设置、最近的日志），抹掉用户名、
-                                          电脑名、邮箱、Steam 账号和 IP，开 issue 时附上；默认写在 ~/.keainie/diagnose/
-                                          --explain 附上常见报错的中文说明
-  keainie runtime list [--json]           列出已安装的运行时
-  keainie runtime available [--json]      列出可以安装的运行时（钉死的版本）
-  keainie runtime install [<id>] [--json] 从钉死的发布页下载并安装运行时，核对 sha256（默认稳定版）
-  keainie runtime remove <id> [--force] [--json]
-                                          把没有环境在用的运行时移到废纸篓（先解开只读的 share/wine）；默认运行时要加 --force
-  keainie component available [--json]    列出可以安装的组件（DXMT 等，钉死的官方版本）
-  keainie component install <id> [--json] 从官方发布页下载并安装组件，核对 sha256（比如 dxmt）
-  keainie cache clean [--json]            删掉下载缓存（下载包装好后本来就会删；这个清以前留下的）
-  keainie env list [--json]               列出环境
-  keainie env create <名字> [--runtime <id>] [--graphics <后端>] [--avx on|off] [--retina on|off] [--dpi <96～480>]
-                    [--shell on|off] [--username <名字>]
-                                          新建一个隔离环境（一个游戏或启动器一份）；Retina 和 DPI 按主屏定；
-                                          Windows 用户名默认 user（运行时支持时；以后不能改，用户目录里有存档）
-  keainie env set <名字> [--graphics <后端>] [--runtime <id> [--force]] [--avx on|off] [--retina on|off]
-                  [--dpi <96～480>] [--shell on|off] [--gamepad xinput|raw]
-                  [--option-alt on|off] [--command-ctrl on|off] [--linger <0～600>] [--json]
-                                          改环境的图形后端、运行时（要先装好）、是否向程序声明 AVX/AVX2、Retina 或 DPI。
-                                          --avx 新环境默认 off：程序走 SSE 代码，在 Rosetta 下快得多（.NET 浮点快 79%，
-                                          x264 编码快 38%）；程序报「需要 AVX」「CPU 不支持」时改成 on
-                                          --dpi 新环境默认 192（Retina 下窗口和字和 Mac 上一样大）；以前建的环境是 96，
-                                          窗口和字只有一半大，要改成 192 由用户决定。下次启动程序时生效
-                                          --retina 新环境按主屏定：Retina 屏开（DPI 192），普通显示器关（DPI 96，
-                                          不白白多画 4 倍像素）；换了主屏时可以改，一般和 --dpi 一起改。下次启动程序时生效
-                                          --shell 默认 off；on 时屏幕底部出一条 Windows 任务栏（开始菜单里是装好的程序，
-                                          运行中的程序有按钮），程序都关掉后它也退出。下次启动程序时生效
-                                          --option-alt 和 --command-ctrl 默认 off；分别把左右 Option 映射为 Alt、
-                                          左右 Command 映射为 Ctrl。若两侧 Command 都用作 Ctrl，建议同时开启 Option 映射。
-                                          --gamepad 默认 xinput：PlayStation 手柄映射成 XInput 手柄，支持手柄的游戏都认；
-                                          raw 照原样交给游戏，只在游戏自己支持 DualSense（自适应扳机、PS 按键图标）时用。
-                                          下次启动程序时生效
-                                          --linger 默认 30：程序都退出后 Wine 的后台进程再留几秒，这期间再打开程序
-                                          快约 1 秒；0 是不留。改设置、换运行时时空着的会话会先停掉。下次启动程序时生效
-                                          --runtime 换到 Wine 版本更低的运行时要加 --force：Wine 会用旧版把环境重写一遍，
-                                          可能出怪问题，想用旧版最好新建环境
-  keainie env share <环境> <Mac 文件夹> [盘符] [--json]
-                                          把选定的文件夹作为可读写的 Windows 盘符，默认从 G: 选空盘，可选 G: 到 Y:。
-  keainie env unshare <环境> <盘符> [--json] 取消该共享，文件保留在 Mac 上。
-  keainie env delete <名字> [--force] [--json]
-                                          删除环境：先停掉里面的程序，再整个移到废纸篓（可以在访达里放回）；
-                                          运行时不可用、没法确认程序都停了时要加 --force
-  keainie run <环境> <程序> [--] [参数…]    在环境里启动程序（当前目录是程序所在的文件夹，和在 Windows 里双击一样）；
-                                          -- 后面的参数原样交给程序，程序的参数里有 --json 这类时用。
-                                          run、open 加 --events 时，程序启动后另外输出一行 {\"event\":\"launched\",…}
-  keainie inspect <exe> [--json]          看 Windows 程序的文件头：32/64 位、窗口还是命令行、用哪种图形接口、
-                                          是不是安装包、旁边有没有反作弊
-  keainie open <文件> [--with <程序>] [--dry-run] [--no-launch] [--create-launcher] [--json]
-                                          打开 Windows 程序：程序在哪个环境里就用哪个环境，新程序新建一个环境
-                                          （名字取产品名），按导入表选图形后端，第一次用时自动装运行时和 DXMT。
-                                          也能打开 .msi .msp（msiexec）、.bat .cmd、.vbs（wscript）、.chm（hh）、环境里的 .lnk、光盘映像 .iso（挂载后运行安装程序）、
-                                          压缩包 .zip .7z .rar（解压到旁边再运行里面的程序）、注册表文件 .reg
-                                          （先列出会改什么，确认后导入；--env <环境> 指定导入到哪里；没有终端时
-                                          要 --yes --expect-sha256 <预览给出的值>；有看不懂的行时不导入）。
-                                          --dry-run 只说打算怎么做；--no-launch 准备好环境但不启动。
-                                          --create-launcher 在安装成功后为 Program Files 里唯一新增的窗口程序建 Mac 启动器。
-                                          --with <程序> 用这个 Windows 程序（.exe、环境里的 .lnk）打开 Mac 上的文件：在程序的环境里运行，\n                                          文件所在的文件夹映射成一个盘符（一直留着），文件的 Windows 路径作为最后一个参数。
-                                          --json 要和 --dry-run 或 --no-launch 一起用。带 EasyAntiCheat、BattlEye 的游戏不打开
-  keainie launcher create <环境> <程序> [--name <名字>] [--json]
-                                          把环境里的程序做成 Mac 应用 ~/Applications/Keainie/<名字>.app（带程序的图标），
-                                          在启动台、聚焦搜索、Dock 里点一下就运行。名字默认取产品名
-  keainie launcher list [--json]          列出 Keainie 建的启动器
-  keainie launcher update [--json]        让已有的启动器用现在这个 keainie、带上新功能（按住 Option 双击先看启动设置）
-  keainie launcher delete <名字> [--json]  把启动器移到废纸篓（不影响环境和程序）
-  keainie steam sync <环境> [--dry-run] [--json]
-                                          给环境里 Windows 版 Steam 装好的游戏各建一个启动器（点了用
-                                          steam://rungameid 启动，正版验证、成就、云存档照常），卸载了的移到废纸篓；
-                                          带反作弊的不建。在 Keainie 里运行 Steam 时会自动做（你删掉的不自动建回来）
-  keainie mcp                             在 stdin/stdout 上提供 MCP 服务（给 Claude 这类客户端用）：
-                                          自检、装运行时和组件、建环境、改设置、启动程序；不能删环境
-
-图形后端：auto（默认：能用 DXMT 就用，否则 wined3d）、dxmt（D3D10/11 → Metal）、wined3d（Wine 自带，走 OpenGL）。
-dxvk-moltenvk、d3dmetal-user 还没实现。
-根目录默认 ~/.keainie，可以用 KEAINIE_HOME 换；KEAINIE_WINE 可以指定自己装的 Wine，KEAINIE_DXMT 可以指定自建的 DXMT。
-";
+/// `keainie help` 打的用法：按次序拼起来的几段（ADR 0213 第十三轮：一段一个键，译文可以各段换行不同）
+fn help() -> String {
+    [
+        tr!("cli.help.title"),
+        tr!("cli.help.usage"),
+        tr!("cli.help.doctor"),
+        tr!("cli.help.diagnose"),
+        tr!("cli.help.runtime.list"),
+        tr!("cli.help.runtime.available"),
+        tr!("cli.help.runtime.install"),
+        tr!("cli.help.runtime.remove"),
+        tr!("cli.help.component.available"),
+        tr!("cli.help.component.install"),
+        tr!("cli.help.cache.clean"),
+        tr!("cli.help.env.list"),
+        tr!("cli.help.env.create"),
+        tr!("cli.help.env.set"),
+        tr!("cli.help.env.avx"),
+        tr!("cli.help.env.dpi"),
+        tr!("cli.help.env.retina"),
+        tr!("cli.help.env.shell"),
+        tr!("cli.help.env.modifiers"),
+        tr!("cli.help.env.gamepad"),
+        tr!("cli.help.env.linger"),
+        tr!("cli.help.env.runtime"),
+        tr!("cli.help.env.share"),
+        tr!("cli.help.env.unshare"),
+        tr!("cli.help.env.delete"),
+        tr!("cli.help.run"),
+        tr!("cli.help.inspect"),
+        tr!("cli.help.open"),
+        tr!("cli.help.open.formats"),
+        tr!("cli.help.open.preview"),
+        tr!("cli.help.open.launcher"),
+        tr!("cli.help.open.with"),
+        tr!("cli.help.open.json"),
+        tr!("cli.help.launcher.create"),
+        tr!("cli.help.launcher.list"),
+        tr!("cli.help.launcher.update"),
+        tr!("cli.help.launcher.delete"),
+        tr!("cli.help.steam.sync"),
+        tr!("cli.help.mcp"),
+        tr!("cli.help.graphics"),
+        tr!("cli.help.paths"),
+    ]
+    .concat()
+}
 
 fn main() -> ExitCode {
     match real_main() {
         Ok(code) => code,
         Err(e) => {
-            eprintln!("错误：{e:#}");
+            eprintln!("{}", tr!("cli.cmd.error", format!("{e:#}")));
             ExitCode::FAILURE
         }
     }
@@ -154,17 +119,17 @@ fn real_main() -> Result<ExitCode> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let Parsed { json, events, pos, rest: passthrough } = Parsed::new(&args);
     if passthrough.is_some() && pos.first() != Some(&"run") {
-        bail!("只有 run 认 --（-- 后面的参数原样交给程序）");
+        bail!(tr!("cli.cmd.passthrough_run_only"));
     }
     if events && !matches!(pos.first(), Some(&"run" | &"open")) {
-        bail!("只有 run、open 认 --events");
+        bail!(tr!("cli.cmd.events_run_open_only"));
     }
     let passthrough = passthrough.unwrap_or_default();
     let home = Home::resolve()?;
 
     match pos.as_slice() {
         [] | ["help"] | ["-h"] | ["--help"] => {
-            print!("{HELP}");
+            print!("{}", help());
             Ok(ExitCode::SUCCESS)
         }
         ["--version"] | ["version"] => {
@@ -187,10 +152,10 @@ fn real_main() -> Result<ExitCode> {
             if json {
                 println!("{}", serde_json::to_string_pretty(&serde_json::json!({ "path": path, "logs": logs }))?);
             } else {
-                println!("诊断报告写好了：{}", path.display());
-                println!("里面有自检结果、运行时和环境的设置、最近 {} 个日志的最后几行。", logs.len());
-                println!("已经抹掉了用户名、电脑名、邮箱、Steam 账号和 IP 地址；发出去之前请自己打开看一遍。");
-                println!("开 issue 时把这个文件拖进输入框就能附上。在访达里显示：open -R '{}'", path.display());
+                println!("{}", tr!("cli.cmd.diagnose_written", path.display()));
+                println!("{}", tr!("cli.cmd.diagnose_contents", logs.len()));
+                println!("{}", tr!("cli.cmd.diagnose_review"));
+                println!("{}", tr!("cli.cmd.diagnose_attach", path.display()));
             }
             Ok(ExitCode::SUCCESS)
         }
@@ -205,12 +170,13 @@ fn real_main() -> Result<ExitCode> {
                 );
             } else {
                 if rts.is_empty() {
-                    println!("还没有运行时（keainie doctor 会说明怎么装）");
+                    println!("{}", tr!("cli.cmd.runtime_empty"));
                 }
                 for r in &rts {
                     let i = r.info();
-                    let rosetta = if i.needs_rosetta { "，需要 Rosetta 2" } else { "" };
+                    let rosetta = if i.needs_rosetta { tr!("cli.cmd.runtime_needs_rosetta") } else { String::new() };
                     let f = i.features;
+                    let shell = tr!("cli.cmd.runtime_shell");
                     let mut feats = Vec::new();
                     if f.msync {
                         feats.push("msync");
@@ -219,10 +185,13 @@ fn real_main() -> Result<ExitCode> {
                         feats.push("DXMT");
                     }
                     if f.shell_taskbar {
-                        feats.push("Windows 外壳");
+                        feats.push(shell.as_str());
                     }
-                    let feats =
-                        if feats.is_empty() { String::new() } else { format!("  支持 {}", feats.join("、")) };
+                    let feats = if feats.is_empty() {
+                        String::new()
+                    } else {
+                        tr!("cli.cmd.runtime_features", feats.join(&tr!("cli.cmd.list_separator")))
+                    };
                     println!(
                         "{}  {}  [{}{}]{feats}  {}",
                         i.id,
@@ -233,7 +202,7 @@ fn real_main() -> Result<ExitCode> {
                     );
                 }
                 for p in &problems {
-                    println!("！{p}");
+                    println!("{}", tr!("cli.cmd.list_problem", p));
                 }
             }
             Ok(ExitCode::SUCCESS)
@@ -254,7 +223,11 @@ fn real_main() -> Result<ExitCode> {
                 println!("{}", serde_json::to_string_pretty(&serde_json::json!({ "available": rows }))?);
             } else {
                 for p in keainie_wine::pins::PINS {
-                    let default = if p.id == keainie_wine::pins::DEFAULT { "（默认）" } else { "" };
+                    let default = if p.id == keainie_wine::pins::DEFAULT {
+                        tr!("cli.cmd.runtime_default")
+                    } else {
+                        String::new()
+                    };
                     println!("{}{default}  {} MB  {}", p.id, p.size_bytes >> 20, p.note);
                 }
             }
@@ -262,11 +235,10 @@ fn real_main() -> Result<ExitCode> {
         }
         ["runtime", "install", rest @ ..] if rest.len() <= 1 => {
             let id = rest.first().copied().unwrap_or(keainie_wine::pins::DEFAULT);
-            let pin = keainie_wine::pins::find(id)
-                .with_context(|| format!("没有叫 {id} 的运行时，运行 keainie runtime available 查看"))?;
+            let pin = keainie_wine::pins::find(id).with_context(|| tr!("cli.cmd.runtime_unknown", id))?;
             let present = home.runtimes().join(pin.id).join(keainie_core::runtime::MANIFEST_FILE).exists();
             if !json && !present {
-                println!("安装 {}：从 {} 下载约 {} MB", pin.id, pin.url, pin.size_bytes >> 20);
+                println!("{}", tr!("cli.cmd.install_download", pin.id, pin.url, pin.size_bytes >> 20));
             }
             let outcome = keainie_wine::install::install(&home, pin, json)?;
             report_install(pin.id, &outcome, json);
@@ -278,7 +250,7 @@ fn real_main() -> Result<ExitCode> {
             if json {
                 println!("{}", serde_json::json!({ "id": id, "state": "trashed", "dir": dir }));
             } else {
-                println!("运行时 {id} 已移到废纸篓（需要的话可以在访达里放回）");
+                println!("{}", tr!("cli.cmd.runtime_trashed", id));
             }
             Ok(ExitCode::SUCCESS)
         }
@@ -298,17 +270,20 @@ fn real_main() -> Result<ExitCode> {
                 println!("{}", serde_json::to_string_pretty(&serde_json::json!({ "available": rows }))?);
             } else {
                 for p in components::COMPONENTS {
-                    let mark = if components::installed(&home, p).is_some() { "（已安装）" } else { "" };
+                    let mark = if components::installed(&home, p).is_some() {
+                        tr!("cli.cmd.component_installed")
+                    } else {
+                        String::new()
+                    };
                     println!("{}{mark}  {} MB  {}", p.id, p.size_bytes >> 20, p.note);
                 }
             }
             Ok(ExitCode::SUCCESS)
         }
         ["component", "install", id] => {
-            let pin = keainie_wine::components::find(id)
-                .with_context(|| format!("没有叫 {id} 的组件，运行 keainie component available 查看"))?;
+            let pin = keainie_wine::components::find(id).with_context(|| tr!("cli.cmd.component_unknown", id))?;
             if !json && keainie_wine::components::installed(&home, pin).is_none() {
-                println!("安装 {}：从 {} 下载约 {} MB", pin.id, pin.url, pin.size_bytes >> 20);
+                println!("{}", tr!("cli.cmd.install_download", pin.id, pin.url, pin.size_bytes >> 20));
             }
             let outcome = keainie_wine::components::install(&home, pin, json)?;
             report_install(pin.id, &outcome, json);
@@ -317,11 +292,11 @@ fn real_main() -> Result<ExitCode> {
         ["env", "set", name, rest @ ..] => {
             let EnvArgs { mut changes, force, .. } = EnvArgs::parse(rest, false)?;
             if changes.is_empty() {
-                bail!("env set 至少要指定一个设置，运行 keainie help 查看选项");
+                bail!(tr!("cli.cmd.env_set_requires_option"));
             }
             let dir = home.env_dir(name)?;
             let _lock = lock_env(&home, name)?;
-            let mut cfg = EnvConfig::load(&dir).with_context(|| format!("没有环境 {name}"))?;
+            let mut cfg = EnvConfig::load(&dir).with_context(|| tr!("cli.cmd.env_missing", name))?;
             // 运行时必须已经装好、在这台机器上能用；不能用就报错，不改配置。
             let runtime = match changes.runtime {
                 Some(id) => {
@@ -353,7 +328,7 @@ fn real_main() -> Result<ExitCode> {
             if new_session {
                 if let Ok(old) = pick_runtime(&home, Some(&cfg.runtime)) {
                     old.wait_idle(&home, &cfg, std::time::Duration::from_secs(15))
-                        .with_context(|| format!("环境 {name} 里还有程序在运行，先关掉它们再改"))?;
+                        .with_context(|| tr!("cli.cmd.env_busy", name))?;
                 }
             }
             let changed = apply_env_set(&mut cfg, &want);
@@ -382,22 +357,31 @@ fn real_main() -> Result<ExitCode> {
                     })
                 );
             } else {
-                let what = if changed.is_empty() { "没有改动" } else { "改好了" };
-                let avx = if cfg.advertise_avx { "声明" } else { "不声明" };
-                let retina = if cfg.retina { "开" } else { "关" };
-                let shell = if cfg.shell { "，Windows 外壳开" } else { "" };
+                let what = if changed.is_empty() { tr!("cli.cmd.env_unchanged") } else { tr!("cli.cmd.env_updated") };
+                let avx = if cfg.advertise_avx { tr!("cli.cmd.avx_reported") } else { tr!("cli.cmd.avx_not_reported") };
+                let retina = if cfg.retina { tr!("cli.cmd.retina_on") } else { tr!("cli.cmd.retina_off") };
+                let shell = if cfg.shell { tr!("cli.cmd.env_shell_on") } else { String::new() };
                 println!(
-                    "环境 {name} {what}：运行时 {}，图形后端 {}，{avx} AVX，Retina {retina}，DPI {}{shell}",
-                    cfg.runtime,
-                    cfg.graphics.id(),
-                    cfg.dpi
+                    "{}",
+                    tr!(
+                        "cli.cmd.env_set_summary",
+                        name,
+                        what,
+                        cfg.runtime,
+                        cfg.graphics.id(),
+                        avx,
+                        retina,
+                        cfg.dpi,
+                        shell
+                    )
                 );
             }
             Ok(ExitCode::SUCCESS)
         }
         ["env", "share", name, folder, rest @ ..] => {
             let drive = Options::optional_positional(rest)?;
-            let user = std::env::var_os("HOME").filter(|v| !v.is_empty()).context("无法确定 Mac 用户主目录")?;
+            let user =
+                std::env::var_os("HOME").filter(|v| !v.is_empty()).with_context(|| tr!("cli.cmd.home_unknown"))?;
             let change = keainie_core::share::share(
                 &home,
                 std::path::Path::new(&user),
@@ -408,19 +392,19 @@ fn real_main() -> Result<ExitCode> {
             if json {
                 println!("{}", serde_json::to_string(&change)?);
             } else {
-                println!("环境 {name} 的 {} 共享文件夹 {folder}，程序可以读写其中的文件", change.drive);
+                println!("{}", tr!("cli.cmd.env_shared", name, change.drive, folder));
             }
             Ok(ExitCode::SUCCESS)
         }
         ["env", "unshare", name, rest @ ..] => {
-            let drive = Options::optional_positional(rest)?.context("env unshare 需要一个盘符，例如 S:")?;
+            let drive = Options::optional_positional(rest)?.with_context(|| tr!("cli.cmd.env_unshare_drive"))?;
             let change = keainie_core::share::unshare(&home, name, drive)?;
             if json {
                 println!("{}", serde_json::to_string(&change)?);
             } else if change.state == "absent" {
-                println!("环境 {name} 的 {} 没有共享", change.drive);
+                println!("{}", tr!("cli.cmd.env_share_absent", name, change.drive));
             } else {
-                println!("环境 {name} 的 {} 已取消共享，Mac 上的文件仍在原处", change.drive);
+                println!("{}", tr!("cli.cmd.env_unshared", name, change.drive));
             }
             Ok(ExitCode::SUCCESS)
         }
@@ -430,9 +414,9 @@ fn real_main() -> Result<ExitCode> {
             if json {
                 println!("{}", serde_json::json!({ "name": name, "state": state }));
             } else if state == "absent" {
-                println!("没有环境 {name}，没有改动");
+                println!("{}", tr!("cli.cmd.env_delete_absent", name));
             } else {
-                println!("环境 {name} 已移到废纸篓（需要的话可以在访达里放回）");
+                println!("{}", tr!("cli.cmd.env_trashed", name));
             }
             Ok(ExitCode::SUCCESS)
         }
@@ -441,9 +425,9 @@ fn real_main() -> Result<ExitCode> {
             if json {
                 println!("{}", serde_json::json!({ "removed": removed, "freed_bytes": freed }));
             } else if removed.is_empty() {
-                println!("下载缓存是空的，没有改动");
+                println!("{}", tr!("cli.cmd.cache_empty"));
             } else {
-                println!("删掉了 {} 个下载包，腾出 {} MB", removed.len(), freed >> 20);
+                println!("{}", tr!("cli.cmd.cache_removed", removed.len(), freed >> 20));
             }
             Ok(ExitCode::SUCCESS)
         }
@@ -456,22 +440,16 @@ fn real_main() -> Result<ExitCode> {
                 );
             } else {
                 if envs.is_empty() && problems.is_empty() {
-                    println!("还没有环境（keainie env create <名字>）");
+                    println!("{}", tr!("cli.cmd.env_empty"));
                 }
                 for e in &envs {
-                    let avx = if e.advertise_avx { "" } else { "  不声明 AVX" };
-                    let retina = if e.retina { "开" } else { "关" };
-                    let avx = if e.shell { format!("{avx}  Windows 外壳") } else { avx.to_string() };
-                    println!(
-                        "{}  运行时 {}  图形 {}  Retina {retina}  DPI {}{avx}",
-                        e.name,
-                        e.runtime,
-                        e.graphics.id(),
-                        e.dpi
-                    );
+                    let avx = if e.advertise_avx { String::new() } else { tr!("cli.cmd.env_list_no_avx") };
+                    let retina = if e.retina { tr!("cli.cmd.retina_on") } else { tr!("cli.cmd.retina_off") };
+                    let avx = if e.shell { tr!("cli.cmd.env_list_shell", avx) } else { avx };
+                    println!("{}", tr!("cli.cmd.env_list_row", e.name, e.runtime, e.graphics.id(), retina, e.dpi, avx));
                 }
                 for p in &problems {
-                    println!("！{p}");
+                    println!("{}", tr!("cli.cmd.list_problem", p));
                 }
             }
             Ok(ExitCode::SUCCESS)
@@ -500,12 +478,8 @@ fn real_main() -> Result<ExitCode> {
             if json {
                 println!("{}", serde_json::to_string_pretty(&l)?);
             } else {
-                println!(
-                    "已建好启动器 {}{}：在启动台、聚焦搜索里找「{}」，或者把它拖到 Dock 上",
-                    l.app.display(),
-                    if l.icon { "" } else { "（程序里没有图标，用的是默认图标）" },
-                    l.name
-                );
+                let icon = if l.icon { String::new() } else { tr!("cli.cmd.launcher_default_icon") };
+                println!("{}", tr!("cli.cmd.launcher_created", l.app.display(), icon, l.name));
             }
             Ok(ExitCode::SUCCESS)
         }
@@ -531,9 +505,12 @@ fn real_main() -> Result<ExitCode> {
             if json {
                 println!("{}", serde_json::json!({ "updated": names }));
             } else if names.is_empty() {
-                println!("没有要更新的启动器");
+                println!("{}", tr!("cli.cmd.launcher_update_empty"));
             } else {
-                println!("更新了 {} 个启动器：{}", names.len(), names.join("、"));
+                println!(
+                    "{}",
+                    tr!("cli.cmd.launcher_updated", names.len(), names.join(&tr!("cli.cmd.list_separator")))
+                );
             }
             Ok(ExitCode::SUCCESS)
         }
@@ -542,10 +519,10 @@ fn real_main() -> Result<ExitCode> {
             if json {
                 println!("{}", serde_json::to_string_pretty(&all)?);
             } else if all.is_empty() {
-                println!("还没有启动器：keainie launcher create <环境> <程序>");
+                println!("{}", tr!("cli.cmd.launcher_empty"));
             } else {
                 for l in all {
-                    println!("{}  环境 {}  {}", l.name, l.env, l.program);
+                    println!("{}", tr!("cli.cmd.launcher_row", l.name, l.env, l.program));
                 }
             }
             Ok(ExitCode::SUCCESS)
@@ -555,7 +532,7 @@ fn real_main() -> Result<ExitCode> {
             if json {
                 println!("{}", serde_json::json!({ "name": name, "state": "trashed", "trash": to }));
             } else {
-                println!("已把启动器「{name}」移到废纸篓：{}", to.display());
+                println!("{}", tr!("cli.cmd.launcher_trashed", name, to.display()));
             }
             Ok(ExitCode::SUCCESS)
         }
@@ -564,20 +541,24 @@ fn real_main() -> Result<ExitCode> {
             if json {
                 println!("{}", serde_json::to_string_pretty(&i)?);
             } else {
-                println!("{}：{}", i.path.display(), open::describe(&i));
+                println!("{}", tr!("cli.cmd.inspect_summary", i.path.display(), open::describe(&i)));
                 let format = i.pe().and_then(|p| p.installer);
                 if i.uninstaller {
-                    println!("  看名字是卸载程序{}", format.map(|f| format!("（{f} 格式）")).unwrap_or_default());
+                    let format = format.map(|f| tr!("cli.cmd.inspect_format", f)).unwrap_or_default();
+                    println!("{}", tr!("cli.cmd.inspect_uninstaller", format));
                 } else if let Some(kind) = format {
-                    println!("  安装包：{kind}");
+                    println!("{}", tr!("cli.cmd.inspect_installer", kind));
                 } else if i.named_like_installer {
-                    println!("  看名字像安装程序");
+                    println!("{}", tr!("cli.cmd.inspect_likely_installer"));
                 }
                 if !i.anti_cheat.is_empty() {
-                    println!("  反作弊：{}", i.anti_cheat.join("、"));
+                    println!(
+                        "{}",
+                        tr!("cli.cmd.inspect_anti_cheat", i.anti_cheat.join(&tr!("cli.cmd.list_separator")))
+                    );
                 }
                 if let Some(pe) = i.pe() {
-                    println!("  导入：{}", pe.imports.join(" "));
+                    println!("{}", tr!("cli.cmd.inspect_imports", pe.imports.join(" ")));
                 }
             }
             Ok(ExitCode::SUCCESS)
@@ -598,20 +579,19 @@ fn real_main() -> Result<ExitCode> {
             let env_name = opts.value("--env");
             let expect = opts.value("--expect-sha256").map(str::to_ascii_lowercase);
             if expect.as_ref().is_some_and(|v| !keainie_core::sha256::is_hex(v)) {
-                bail!("--expect-sha256 要 64 位十六进制");
+                bail!(tr!("cli.cmd.open_invalid_sha256"));
             }
             let is_reg = open::kind_of(std::path::Path::new(path)).ok() == Some(open::Kind::Reg);
             if (yes || expect.is_some()) && !is_reg {
-                bail!("--yes、--expect-sha256 只用于 .reg");
+                bail!(tr!("cli.cmd.open_registry_only"));
             }
             if json && !dry_run && !no_launch && !(is_reg && yes) {
-                bail!(
-                    "open --json 要和 --dry-run 或 --no-launch 一起用：准备好环境以后再用 keainie run 启动（MCP 的 open 工具就是这样做的）"
-                );
+                bail!(tr!("cli.cmd.open_json_mode"));
             }
             let mut plan = open::plan(&home, std::path::Path::new(path), !dry_run, env_name)?;
             if let Some(doc) = document {
-                let user = std::env::var_os("HOME").filter(|v| !v.is_empty()).context("无法确定 Mac 用户主目录")?;
+                let user =
+                    std::env::var_os("HOME").filter(|v| !v.is_empty()).with_context(|| tr!("cli.cmd.home_unknown"))?;
                 plan = plan.with_document(&home, std::path::Path::new(&user), std::path::Path::new(doc))?;
             }
             if !json {
@@ -632,9 +612,9 @@ fn real_main() -> Result<ExitCode> {
             let eject_preview = || {
                 if let Some(m) = &preview_disc {
                     match disc::eject(m) {
-                        Ok(()) if !json => println!("（光盘映像是这次挂上的，已经推出；真正运行时会再挂上）"),
+                        Ok(()) if !json => println!("{}", tr!("cli.cmd.open_preview_ejected")),
                         Ok(()) => {}
-                        Err(e) => eprintln!("警告：{e:#}"),
+                        Err(e) => eprintln!("{}", tr!("cli.warning", format!("{e:#}"))),
                     }
                 }
             };
@@ -651,11 +631,7 @@ fn real_main() -> Result<ExitCode> {
                 })?;
             } else if no_launch {
                 let with = plan.document.as_ref().map(|d| format!("'{}' --with ", d.display())).unwrap_or_default();
-                println!(
-                    "环境 {} 准备好了，再运行一次 keainie open {with}'{}' 就会启动",
-                    plan.env,
-                    plan.program.display()
-                );
+                println!("{}", tr!("cli.cmd.open_prepared", plan.env, with, plan.program.display()));
             }
             Ok(ExitCode::SUCCESS)
         }
@@ -663,7 +639,7 @@ fn real_main() -> Result<ExitCode> {
             mcp::serve(&home)?;
             Ok(ExitCode::SUCCESS)
         }
-        _ => bail!("不认识的命令：{}。运行 keainie help 查看用法", pos.join(" ")),
+        _ => bail!(tr!("cli.cmd.unknown_command", pos.join(" "))),
     }
 }
 
@@ -675,9 +651,9 @@ fn report_install(id: &str, outcome: &keainie_wine::install::Outcome, json: bool
     if json {
         println!("{}", serde_json::json!({ "id": id, "state": state, "dir": dir }));
     } else if state == "installed" {
-        println!("已安装到 {}（sha256 核对通过）", dir.display());
+        println!("{}", tr!("cli.action.install.done", dir.display()));
     } else {
-        println!("{id} 已经装好了，没有改动");
+        println!("{}", tr!("cli.action.install.present", id));
     }
 }
 
@@ -695,12 +671,12 @@ impl<'a> Options<'a> {
                 let value = words
                     .next()
                     .filter(|v| !valued.contains(v) && !flags.contains(v))
-                    .with_context(|| format!("{key} 后面要跟一个值"))?;
+                    .with_context(|| tr!("cli.action.option.missing_value", key))?;
                 if options.insert(key, Some(value)).is_some() {
-                    bail!("{key} 只能指定一次");
+                    bail!(tr!("cli.action.option.duplicate", key));
                 }
             } else {
-                bail!("不认识的参数 {key}");
+                bail!(tr!("cli.action.option.unknown", key));
             }
         }
         Ok(Self(options))
@@ -726,7 +702,7 @@ impl<'a> Options<'a> {
         match self.value(key) {
             Some("on") => Ok(Some(true)),
             Some("off") => Ok(Some(false)),
-            Some(v) => bail!("{key} 只能是 on 或 off，不是 {v}"),
+            Some(v) => bail!(tr!("cli.action.option.boolean", key, v)),
             None => Ok(None),
         }
     }
@@ -737,10 +713,7 @@ impl<'a> Options<'a> {
 fn check_shell(rt: &keainie_wine::WineRuntime, cfg: &EnvConfig) -> Result<()> {
     let info = rt.info();
     if cfg.shell && !info.features.shell_taskbar {
-        bail!(
-            "运行时 {} 不支持 Windows 外壳（要 Keainie Wine k5 起；runtime list --json 里 features.shell_taskbar 为 true 的才行）",
-            info.id
-        );
+        bail!(tr!("cli.action.runtime.shell", info.id));
     }
     Ok(())
 }
@@ -752,7 +725,7 @@ fn switch_runtime(home: &Home, cfg: &EnvConfig, id: &str, force: bool) -> Result
     if id != cfg.runtime {
         let old = pick_runtime_with(home, Some(&cfg.runtime), true).ok();
         if let Some(note) = check_downgrade(cfg, old.as_ref().map(|o| o.info()), rt.info(), force)? {
-            eprintln!("警告：{note}");
+            eprintln!("{}", tr!("cli.warning", note));
         }
     }
     Ok(rt)
@@ -776,17 +749,9 @@ fn check_downgrade(
     if !keainie_wine::version_lower(&to, &from) {
         return Ok(None);
     }
-    let what = format!(
-        "环境 {} 现在用的运行时 {}（{}）比 {}（{}）的 Wine 新。换回旧版时 Wine 会用旧版的 wine.inf 把环境重写一遍：\
-         Wine 自带的 DLL 换成旧的，新版才有的 DLL 留下旧版加载不了的占位文件，新版写的设置旧版不一定认，程序可能出怪问题",
-        cfg.name,
-        old.id,
-        old.version.trim(),
-        new.id,
-        new.version.trim()
-    );
+    let what = tr!("cli.action.runtime.downgrade", cfg.name, old.id, old.version.trim(), new.id, new.version.trim());
     if !force {
-        bail!("{what}。想用旧版最好新建一个环境；确定要换，加 --force");
+        bail!(tr!("cli.action.runtime.downgrade_blocked", what));
     }
     Ok(Some(what))
 }
@@ -796,12 +761,7 @@ fn check_downgrade(
 fn check_username(rt: &keainie_wine::WineRuntime, cfg: &EnvConfig) -> Result<()> {
     let info = rt.info();
     if let Some(user) = cfg.username.as_deref().filter(|_| !info.features.user_name) {
-        bail!(
-            "环境 {} 的 Windows 用户名是 {user}，运行时 {} 不支持按环境设用户名：换过去以后用户目录会变成 \
-             C:\\users\\crossover，原来的存档找不到。换一个 runtime list --json 里 features.user_name 为 true 的运行时",
-            cfg.name,
-            info.id
-        );
+        bail!(tr!("cli.action.runtime.username_changed", cfg.name, user, info.id));
     }
     Ok(())
 }
@@ -811,13 +771,7 @@ fn check_username(rt: &keainie_wine::WineRuntime, cfg: &EnvConfig) -> Result<()>
 fn check_profile(rt: &keainie_wine::WineRuntime, cfg: &EnvConfig, prefix: &std::path::Path) -> Result<()> {
     let user = std::env::var("USER").ok();
     if let Some((now, then)) = keainie_wine::profile::would_change(prefix, &rt.info().features, cfg, user.as_deref()) {
-        bail!(
-            "环境 {} 的用户目录是 C:\\users\\{now}，换到运行时 {} 以后会变成 C:\\users\\{then}，\
-             原来的存档和设置找不到，所以不换。CrossOver 系的运行时（Keainie Wine、CrossOver）之间可以换，\
-             和上游 Wine（Gcenx 构建）之间不行",
-            cfg.name,
-            rt.info().id
-        );
+        bail!(tr!("cli.action.runtime.profile_changed", cfg.name, now, rt.info().id, then));
     }
     Ok(())
 }
@@ -919,7 +873,7 @@ impl<'a> EnvArgs<'a> {
         let changes = EnvChanges {
             graphics: opts
                 .value("--graphics")
-                .map(|g| GraphicsBackend::parse(g).with_context(|| format!("不认识的图形后端 {g}")))
+                .map(|g| GraphicsBackend::parse(g).with_context(|| tr!("cli.action.option.graphics", g)))
                 .transpose()?,
             runtime: opts.value("--runtime"),
             avx: opts.on_off("--avx")?,
@@ -932,7 +886,7 @@ impl<'a> EnvArgs<'a> {
             gamepad_raw: match opts.value("--gamepad") {
                 Some("xinput") => Some(false),
                 Some("raw") => Some(true),
-                Some(v) => bail!("--gamepad 只能是 xinput 或 raw，不是 {v}"),
+                Some(v) => bail!(tr!("cli.action.option.gamepad", v)),
                 None => None,
             },
         };
@@ -955,8 +909,12 @@ fn pick_runtime_with(home: &Home, wanted: Option<&str>, run_version: bool) -> Re
     let rosetta = keainie_core::host::rosetta_installed();
     let (found, problems) = keainie_wine::find(home, rosetta, wanted, run_version);
     found.with_context(|| {
-        let why = if problems.is_empty() { String::new() } else { format!("（{}）", problems.join("；")) };
-        format!("没有能用的运行时{}{why}。先运行 keainie doctor", wanted.map(|w| format!(" {w}")).unwrap_or_default())
+        let why = if problems.is_empty() {
+            String::new()
+        } else {
+            tr!("cli.action.runtime.reasons", problems.join(&tr!("cli.action.runtime.reason_separator")))
+        };
+        tr!("cli.action.runtime.unavailable", wanted.map(|w| format!(" {w}")).unwrap_or_default(), why)
     })
 }
 
@@ -969,15 +927,15 @@ fn lock_env(home: &Home, name: &str) -> Result<std::fs::File> {
         .write(true)
         .truncate(false)
         .open(&path)
-        .with_context(|| format!("无法锁定环境 {name}，请确认环境目录存在并可写"))?;
-    file.lock().with_context(|| format!("锁定环境 {name} 失败"))?;
+        .with_context(|| tr!("cli.action.env.lock_open", name))?;
+    file.lock().with_context(|| tr!("cli.action.env.lock_failed", name))?;
     Ok(file)
 }
 
 fn env_create(home: &Home, name: &str, rest: &[&str]) -> Result<()> {
     match create_env(home, name, rest, None)? {
-        Some(rt) => println!("已建好环境 {name}（运行时 {rt}）"),
-        None => println!("环境 {name} 已经存在，没有改动"),
+        Some(rt) => println!("{}", tr!("cli.action.env.created", name, rt)),
+        None => println!("{}", tr!("cli.action.env.unchanged", name)),
     }
     Ok(())
 }
@@ -995,7 +953,7 @@ fn create_env(
     let _lock = lock_env(home, name)?;
     if dir.join(env::CONFIG_FILE).try_exists()? {
         if opened_from.is_some() && EnvConfig::load(&dir)?.opened_from != opened_from {
-            bail!("环境 {name} 已被其他程序占用，请重新运行 open");
+            bail!(tr!("cli.action.env.taken", name));
         }
         return Ok(None);
     }
@@ -1010,7 +968,7 @@ fn create_env(
     if rt.info().features.user_name {
         cfg.username = Some(username.unwrap_or_else(|| env::NEW_ENV_USERNAME.to_string()));
     } else if username.is_some() {
-        bail!("运行时 {} 不支持按环境设 Windows 用户名（要 Keainie Wine k5 起）", rt.info().id);
+        bail!(tr!("cli.action.runtime.no_username", rt.info().id));
     }
     rt.init_env(home, &mut cfg)?;
     // 初始化成功后才写配置：配置文件存在就代表环境可用。
@@ -1034,21 +992,21 @@ fn env_delete(home: &Home, name: &str, force: bool) -> Result<&'static str> {
     }
     let config = EnvConfig::load(&dir);
     if config.as_ref().is_ok_and(|cfg| cfg.name != name) {
-        bail!("配置里的环境名与要删除的 {name} 不符，请先核对环境目录");
+        bail!(tr!("cli.action.delete.name_mismatch", name));
     }
     let stopped = config.and_then(|cfg| pick_runtime(home, Some(&cfg.runtime))?.stop_env(home, &cfg));
     if let Err(e) = stopped {
         if !force {
-            bail!("没法先停掉环境 {name} 里的程序（{e:#}）；确认里面没有程序在运行后，加 --force 再删");
+            bail!(tr!("cli.action.delete.stop_failed", name, format!("{e:#}")));
         }
     }
     let status = Command::new("/usr/bin/trash")
         .arg(&dir)
         .stdin(std::process::Stdio::null())
         .status()
-        .context("运行 /usr/bin/trash 失败")?;
+        .with_context(|| tr!("cli.action.delete.trash_command"))?;
     if !status.success() || dir.exists() {
-        bail!("把 {} 移到废纸篓失败（trash 退出码 {status}），没有删除任何文件", dir.display());
+        bail!(tr!("cli.action.delete.trash_failed", dir.display(), status));
     }
     Ok("trashed")
 }
@@ -1068,7 +1026,7 @@ fn run_program_in(
 ) -> Result<()> {
     let dir = home.env_dir(name)?;
     let lock = lock_env(home, name)?;
-    let mut cfg = EnvConfig::load(&dir).with_context(|| format!("没有环境 {name}"))?;
+    let mut cfg = EnvConfig::load(&dir).with_context(|| tr!("cli.cmd.env_missing", name))?;
     let rt = pick_runtime(home, Some(&cfg.runtime))?;
     // 旧环境缺的固定设置（比如关掉崩溃对话框）在启动前补上，只做一次。
     if rt.upgrade_env(home, &mut cfg)? {
@@ -1091,7 +1049,7 @@ fn run_program_in(
     let started = std::time::Instant::now();
     let mut child = rt.launch(home, &cfg, &req)?;
     drop(lock); // 不持锁等程序退出
-    println!("已启动（进程 {}，图形后端 {}），日志：{}", child.id(), graphics.id(), log.display());
+    println!("{}", tr!("cli.action.run.started", child.id(), graphics.id(), log.display()));
     if events {
         let fields = serde_json::json!({ "pid": child.id(), "graphics": graphics.id(), "log": log });
         println!("{}", event_line("launched", fields));
@@ -1107,15 +1065,11 @@ fn run_program_in(
     let status = complete_wait(child.wait(), &done, &log, started)?;
     // 被信号结束的才可能是看守动的手；正常结束时不等看守（它下一轮自己停）
     if status.code().is_none() && guard.join().unwrap_or(false) {
-        end_log(&log, "Wine 的后台服务（wineserver）意外退出，Keainie 结束了环境里剩下的程序", started);
-        bail!(
-            "Wine 的后台服务（wineserver）意外退出了，程序没法再运行。Keainie 已经结束了环境 {name} 里剩下的程序\
-             （不然全屏的游戏会一直占着屏幕）。再启动一次试试；反复出现的话请带上日志开 issue。日志：{}",
-            log.display()
-        );
+        end_log(&log, &tr!("cli.action.log.server_exit"), started);
+        bail!(tr!("cli.action.run.server_exit", name, log.display()));
     }
     if !status.success() {
-        let code = status.code().map(|c| c.to_string()).unwrap_or_else(|| "无（被信号终止）".into());
+        let code = status.code().map(|c| c.to_string()).unwrap_or_else(|| tr!("cli.action.run.no_code"));
         // 有的程序启动一个同名的新进程接手，自己以非零退出码结束（Steam 更新后重启，退出码 42）。
         // 这时等接手的进程结束，不算失败（B32，ADR 0034）。
         let new_instances = || -> Vec<u32> {
@@ -1130,19 +1084,19 @@ fn run_program_in(
             next = new_instances();
         }
         if next.is_empty() {
-            end_log(&log, &format!("退出码 {code}"), started);
-            bail!("程序退出码 {code}，日志：{}", log.display());
+            end_log(&log, &tr!("cli.action.log.exit_code", code), started);
+            bail!(tr!("cli.action.run.failed", code, log.display()));
         }
-        let pids = next.iter().map(|p| p.to_string()).collect::<Vec<_>>().join("、");
-        println!("程序以退出码 {code} 结束，同名的新进程（{pids}）接着在运行（比如 Steam 更新后重启），等它结束……");
+        let pids = next.iter().map(|p| p.to_string()).collect::<Vec<_>>().join(&tr!("cli.cmd.list_separator"));
+        println!("{}", tr!("cli.action.run.restarted", code, pids));
         while !next.is_empty() {
             std::thread::sleep(std::time::Duration::from_millis(500));
             next = new_instances();
         }
-        println!("接手的进程已经结束（拿不到它的退出码；它继承了输出的话也写在同一个日志里）");
-        end_log(&log, &format!("退出码 {code}，同名的新进程接手，它也结束了（拿不到它的退出码）"), started);
+        println!("{}", tr!("cli.action.run.replacement_finished"));
+        end_log(&log, &tr!("cli.action.log.replacement_finished", code), started);
     } else {
-        end_log(&log, "退出码 0", started);
+        end_log(&log, &tr!("cli.action.log.success"), started);
     }
     // Steam 退出了：最后再同步一次（期间装好、卸载的都算上）
     if let Some(sync) = steam_sync {
@@ -1159,8 +1113,8 @@ fn complete_wait(
 ) -> Result<std::process::ExitStatus> {
     done.store(true, std::sync::atomic::Ordering::SeqCst);
     result
-        .inspect_err(|_| end_log(log, "等待程序退出失败", started))
-        .with_context(|| format!("等待程序退出失败，日志：{}", log.display()))
+        .inspect_err(|_| end_log(log, &tr!("cli.action.log.wait_failed"), started))
+        .with_context(|| tr!("cli.action.run.wait_failed", log.display()))
 }
 
 /// 运行日志的结尾一行：怎么退出的、运行了多久（B88，ADR 0088）。追加写，写不进去不影响结果。
@@ -1185,7 +1139,7 @@ fn watch_steam(home: &Home, env: &str, prefix: &std::path::Path) -> Option<impl 
         let (home, env, folder, keainie) = (home.clone(), env.to_string(), folder.clone(), keainie.clone());
         move || match steam::sync(&home, &env, &folder, &keainie, false, true) {
             Ok(r) => steam::print(&r, true),
-            Err(e) => println!("给 Steam 游戏建启动器失败：{e:#}"),
+            Err(e) => println!("{}", tr!("cli.action.steam.launcher_failed", format!("{e:#}"))),
         }
     };
     let (prefix, watcher) = (prefix.to_path_buf(), run.clone());
@@ -1207,33 +1161,33 @@ fn watch_steam(home: &Home, env: &str, prefix: &std::path::Path) -> Option<impl 
 /// 预览里有看不懂的行时不导入；导入的是核对过 sha256 的那一份内容的副本，不是再读一遍原文件（ADR 0062）。
 fn import_reg(home: &Home, plan: &open::Plan, yes: bool, expect: Option<&str>, json: bool) -> Result<()> {
     use std::io::{IsTerminal, Write};
-    let preview = plan.registry.as_ref().context("没有注册表预览")?;
+    let preview = plan.registry.as_ref().with_context(|| tr!("cli.action.registry.no_preview"))?;
     let dir = (!plan.env.is_empty()).then(|| home.env_dir(&plan.env)).transpose()?;
     // 先核对内容：调用方看过的预览和现在的文件对不上，别的都不用说了
     let want = expect.unwrap_or(&preview.sha256);
     if want != preview.sha256 {
-        bail!("文件在预览之后变了（预览时 sha256 {want}，现在 {}）：重新看一遍再导入", preview.sha256);
+        bail!(tr!("cli.action.registry.hash_changed", want, preview.sha256));
     }
     if let Some(why) = preview.refusal() {
         let win = dir
             .as_ref()
             .and_then(|d| keainie_core::winpath::to_windows(&EnvConfig::prefix_dir(d), &plan.program))
-            .unwrap_or_else(|| "<文件的 Windows 路径>".into());
-        let env = if plan.env.is_empty() { "<环境>" } else { &plan.env };
-        bail!("{why}。确认要导入的话，自己运行：keainie run {env} reg import '{win}'");
+            .unwrap_or_else(|| tr!("cli.action.registry.path_placeholder"));
+        let env = if plan.env.is_empty() { tr!("cli.action.registry.env_placeholder") } else { plan.env.clone() };
+        bail!(tr!("cli.action.registry.refused", why, env, win));
     }
     if plan.env.is_empty() {
         let names: Vec<String> = env::list(home).0.into_iter().map(|c| c.name).collect();
-        bail!("不知道导入到哪个环境：加 --env <环境>（现有：{}）", names.join("、"));
+        bail!(tr!("cli.action.registry.choose_env", names.join(&tr!("cli.cmd.list_separator"))));
     }
     // 预览过的内容：没有终端时由调用方带来（Keainie.app、MCP 先预览再导入，是两次运行），终端里就是上面刚打印的
     if yes && expect.is_none() {
-        bail!("--yes 要和 --expect-sha256 一起用，保证导入的就是看过的内容。上面这份的 sha256 是 {}", preview.sha256);
+        bail!(tr!("cli.action.registry.hash_required", preview.sha256));
     }
     let confirmed = yes || {
         let ask = std::io::stdin().is_terminal() && !json;
         if ask {
-            print!("导入到环境 {} 吗？[y/N] ", plan.env);
+            print!("{}", tr!("cli.action.registry.confirm", plan.env));
             std::io::stdout().flush()?;
             let mut answer = String::new();
             std::io::stdin().read_line(&mut answer)?;
@@ -1243,16 +1197,16 @@ fn import_reg(home: &Home, plan: &open::Plan, yes: bool, expect: Option<&str>, j
         }
     };
     if !confirmed {
-        bail!("没有导入。看过上面的改动、确认没问题以后加 --yes 再运行");
+        bail!(tr!("cli.action.registry.cancelled"));
     }
-    let dir = dir.context("没有环境")?;
+    let dir = dir.with_context(|| tr!("cli.action.registry.no_env"))?;
     // 再读一次、核对，把这份字节写成副本交给 Wine：核对之后原文件再被换掉也不影响
     let bytes = keainie_core::regfile::read_file(&plan.program)?;
     if keainie_core::sha256::hex(&bytes) != want {
-        bail!("文件在预览之后变了：重新看一遍再导入");
+        bail!(tr!("cli.action.registry.file_changed"));
     }
     let lock = lock_env(home, &plan.env)?;
-    let mut cfg = EnvConfig::load(&dir).with_context(|| format!("没有环境 {}", plan.env))?;
+    let mut cfg = EnvConfig::load(&dir).with_context(|| tr!("cli.cmd.env_missing", plan.env))?;
     let rt = pick_runtime(home, Some(&cfg.runtime))?;
     if rt.upgrade_env(home, &mut cfg)? {
         cfg.save(&dir)?;
@@ -1265,7 +1219,7 @@ fn import_reg(home: &Home, plan: &open::Plan, yes: bool, expect: Option<&str>, j
     let temp = temp.canonicalize()?;
     let copy = temp.join(format!("reg-import-{}-{}.reg", std::process::id(), unix_millis()));
     std::fs::OpenOptions::new().write(true).create_new(true).open(&copy)?.write_all(&bytes)?;
-    let win = keainie_core::winpath::to_windows(&prefix, &copy).context("副本没有对应的 Windows 路径");
+    let win = keainie_core::winpath::to_windows(&prefix, &copy).with_context(|| tr!("cli.action.registry.copy_path"));
     let log = run_log(home, &plan.env, unix_millis(), std::process::id());
     let started = std::time::Instant::now();
     let status = win.and_then(|win| {
@@ -1280,18 +1234,18 @@ fn import_reg(home: &Home, plan: &open::Plan, yes: bool, expect: Option<&str>, j
         Ok(child.wait()?)
     });
     if let Ok(s) = &status {
-        let code = s.code().map(|c| c.to_string()).unwrap_or_else(|| "无（被信号终止）".into());
-        end_log(&log, &format!("退出码 {code}"), started);
+        let code = s.code().map(|c| c.to_string()).unwrap_or_else(|| tr!("cli.action.run.no_code"));
+        end_log(&log, &tr!("cli.action.log.exit_code", code), started);
     }
     let _ = std::fs::remove_file(&copy);
     let status = status?;
     if !status.success() {
-        bail!("Wine 的 reg import 没导入成功（退出码 {}），日志：{}", status.code().unwrap_or(-1), log.display());
+        bail!(tr!("cli.action.registry.import_failed", status.code().unwrap_or(-1), log.display()));
     }
     if json {
         println!("{}", serde_json::json!({ "imported": true, "env": plan.env, "log": log, "open": plan }));
     } else {
-        println!("已导入到环境 {}", plan.env);
+        println!("{}", tr!("cli.action.registry.imported", plan.env));
     }
     Ok(())
 }
@@ -1339,7 +1293,8 @@ mod tests {
 
     #[test]
     fn diagnose_documents_the_optional_explanation() {
-        let usage = HELP.lines().find(|line| line.trim_start().starts_with("keainie diagnose ")).unwrap();
+        let help = help();
+        let usage = help.lines().find(|line| line.trim_start().starts_with("keainie diagnose ")).unwrap();
         assert!(usage.contains("[--explain]"));
     }
 

@@ -159,3 +159,20 @@
   - T-262 另外提醒的两件留着：只有 D3D12 和 D3D10、没有 D3D11 的程序，提醒里还是说「也能用 D3D11」（条件照旧，要不要改另说）；
     `keainie_core` 的路径错误要在显示时取字（`paths.rs` 在语言表初始化时也会被调到，直接在里面取字可能重入），搬 core 那一轮照这样做。
   - CLI 还剩写死中文的：main.rs 116 行、`diagnose/` 两个文件，`keainie_core` 108 行（T-262 的表已经有了）。下一个主线轮搬 main.rs。
+- 2026-12-14 第十三轮（主线轮）：**搬了命令行的主文件（`main.rs`）**，照 Codex T-264 的表。
+  - `main.rs` 加进 `MOVED`，测试列出 196 行写死的中文、失败；照表加了 157 个新键（`cli.help.*` 41 段、`cli.cmd.*`、`cli.action.*`），
+    警告复用已有的 `cli.warning`（表里写的 `cli.cmd.warning` 不另加），172 处换成 `tr!`。
+    - 帮助：以前是一整段常量，现在按表的次序把 41 段拼起来（`help()`），译文每段可以自己换行；`keainie diagnose` 那一行和 `[--explain]` 的测试照旧查到。
+    - 以前在句子里拼几段的（`env set` 改完的一句、`env list` 的每一行、没有能用的运行时的原因），都改成带编号占位符的整句，英文可以换顺序。
+      连名字、进程号的顿号用一个键（`cli.cmd.list_separator`，英文是逗号加空格），原因之间的分号另一个键。
+    - 运行日志结尾那句（退出码几、wineserver 意外退出、等待失败）也跟着语言走：查过没有代码回头读这句，诊断报告照原样带出去。
+    - 报错的开头「错误：」进了语言文件（`cli.cmd.error`）。App 以前只认中文的开头去掉它，现在 `Texts.withoutErrorPrefix` 用每种语言的这句的开头去，
+      两边说的语言不一样时（用户的语言文件夹、`KEAINIE_LANGUAGE`）也去得掉；Swift 测试先失败（没有这个方法）后过，查了中文、英文、没有开头的、少空格的。
+    - 每个 `tr!` 的参数个数和中英文模板的占位符个数用脚本逐个对过：172 处全对。
+  - 用改之前的程序对照 41 条命令（临时 KEAINIE_HOME 的帮助、各种用错的参数、建环境失败、删不存在的、`.reg` 预览和导入的几种拒绝、
+    `inspect`；真 `~/.keainie` 只读的 `runtime list`、`available`、`env list`、`launcher list`）：zh-Hans 的输出和退出码一字不差。
+    en 里 main.rs 的话全是英文；剩下的中文来自别的地方：运行时和组件的说明（`keainie_wine::pins`）、共享盘符的检查和读配置的错误（`keainie_core`）、
+    注册表预览的「键」「默认值」（`keainie_core::regfile`）。
+  - `env_list` 的集成测试按中文查「还没有环境」没出现，以前没固定语言，加了 `KEAINIE_LANGUAGE=zh-Hans`（和 `cli_options` 一样），不随这台机器的系统语言变。
+  - 不搬：`--json` 的字段、代号、确认时认的 y/Y/yes、命令本身（`keainie run`、`/usr/bin/trash`），表里标「保留」的那几行。
+  - CLI 还剩写死中文的：`diagnose/` 两个文件（T-264 的表有）、`keainie_core`（T-262 的表有）、`keainie_wine` 的运行时说明。下一个主线轮搬 `diagnose/`。

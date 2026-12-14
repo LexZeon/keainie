@@ -46,6 +46,16 @@ enum LanguageFilesTests {
         check(texts.text("hi", ["多余"]) == "Hello", "多给的参数不管")
         check(texts.text("both", ["a"]) == " has a", "少给的参数当空")
 
+        // 命令行报错的开头（ADR 0213 第十三轮）：哪种语言的都去掉，App 和命令行说的不一样时也去得掉
+        let errors = Texts.make(
+            bundled: ["zh-Hans": table("\"cli.cmd.error\" = \"错误：%@\";"), "en": table("\"cli.cmd.error\" = \"Error: %@\";")],
+            user: [:], preferences: ["en-US"])
+        for (raw, want) in [
+            ("错误：没有环境 a\n", "没有环境 a"), ("Error: no env a", "no env a"), ("  没有开头 ", "没有开头"), ("Error:x", "Error:x"),
+        ] {
+            check(errors.withoutErrorPrefix(raw) == want, "去掉报错开头：\(raw) 成了 \(errors.withoutErrorPrefix(raw))")
+        }
+
         // 用户的语言文件：盖过包里的；占位符和中文原文对不上的那句不用；只认中文原文里有的键
         let user = [
             "en": table("\"hi\" = \"Hi there\";\n\"both\" = \"%1$@ %2$@ %3$@\";\n\"extra\" = \"x\";"),

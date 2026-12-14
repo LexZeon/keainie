@@ -357,3 +357,4 @@
 | 2026-12-14 | 底座能装 Wine 式 dll 带的 Mac 那一侧的库（unix 库），DXMT 在底座里用 Metal 建起了 D3D11 设备，三角形程序走到建交换链 | [ADR 0235](docs/adr/0235-unix-libraries-of-other-dlls.md) |
 | 2026-12-14 | 底座：程序能问出窗口是哪个线程、哪个进程建的，和真 Windows 一样；DXMT 的三角形程序过了建交换链那一关，下一步给它真的 Mac 窗口 | [ADR 0236](docs/adr/0236-whose-window.md) |
 | 2026-12-14 | 底座：程序的主线程挪到另一条线程上跑，Mac 的主线程空出来给窗口用（下一步建真窗口）；启动速度、系统调用速度都没变 | [ADR 0237](docs/adr/0237-mac-main-thread-for-mac.md) |
+| 2026-12-14 | 命令行 keainie 的帮助、提示和报错都搬进了语言文件（157 句），英文系统下命令行说英文，中文输出和以前一字不差；App 去掉报错开头时中英文都认 | [ADR 0213](docs/adr/0213-ui-text-in-replaceable-language-files.md) |

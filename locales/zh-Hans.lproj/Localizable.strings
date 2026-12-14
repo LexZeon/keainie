@@ -696,3 +696,319 @@
 "open.protection.near" = "程序旁边";
 /* %@ 为 home.envs().display() */
 "open.environment.locate" = "无法定位环境目录 %@";
+
+/* —— 命令行 keainie 的帮助和提示（main.rs，Codex T-264 的表，ADR 0213 第十三轮） —— */
+/* 无参数 */
+"cli.help.title" = "Keainie（可爱捏）：在 Apple 芯片的 Mac 上运行 Windows 游戏和软件\n\n";
+/* 无参数 */
+"cli.help.usage" = "用法：\n";
+/* 无参数 */
+"cli.help.doctor" = "  keainie doctor [--json]                 自检：这台 Mac 能不能用、还差什么\n";
+/* 无参数 */
+"cli.help.diagnose" = "  keainie diagnose [--out <文件>] [--explain] [--json]\n                                          生成诊断报告（自检、运行时、环境设置、最近的日志），抹掉用户名、\n                                          电脑名、邮箱、Steam 账号和 IP，开 issue 时附上；默认写在 ~/.keainie/diagnose/\n                                          --explain 附上常见报错的中文说明\n";
+/* 无参数 */
+"cli.help.runtime.list" = "  keainie runtime list [--json]           列出已安装的运行时\n";
+/* 无参数 */
+"cli.help.runtime.available" = "  keainie runtime available [--json]      列出可以安装的运行时（钉死的版本）\n";
+/* 无参数 */
+"cli.help.runtime.install" = "  keainie runtime install [<id>] [--json] 从钉死的发布页下载并安装运行时，核对 sha256（默认稳定版）\n";
+/* 无参数 */
+"cli.help.runtime.remove" = "  keainie runtime remove <id> [--force] [--json]\n                                          把没有环境在用的运行时移到废纸篓（先解开只读的 share/wine）；默认运行时要加 --force\n";
+/* 无参数 */
+"cli.help.component.available" = "  keainie component available [--json]    列出可以安装的组件（DXMT 等，钉死的官方版本）\n";
+/* 无参数 */
+"cli.help.component.install" = "  keainie component install <id> [--json] 从官方发布页下载并安装组件，核对 sha256（比如 dxmt）\n";
+/* 无参数 */
+"cli.help.cache.clean" = "  keainie cache clean [--json]            删掉下载缓存（下载包装好后本来就会删；这个清以前留下的）\n";
+/* 无参数 */
+"cli.help.env.list" = "  keainie env list [--json]               列出环境\n";
+/* 无参数 */
+"cli.help.env.create" = "  keainie env create <名字> [--runtime <id>] [--graphics <后端>] [--avx on|off] [--retina on|off] [--dpi <96～480>]\n                    [--shell on|off] [--username <名字>]\n                                          新建一个隔离环境（一个游戏或启动器一份）；Retina 和 DPI 按主屏定；\n                                          Windows 用户名默认 user（运行时支持时；以后不能改，用户目录里有存档）\n";
+/* 无参数 */
+"cli.help.env.set" = "  keainie env set <名字> [--graphics <后端>] [--runtime <id> [--force]] [--avx on|off] [--retina on|off]\n                  [--dpi <96～480>] [--shell on|off] [--gamepad xinput|raw]\n                  [--option-alt on|off] [--command-ctrl on|off] [--linger <0～600>] [--json]\n                                          改环境的图形后端、运行时（要先装好）、是否向程序声明 AVX/AVX2、Retina 或 DPI。\n";
+/* 无参数 */
+"cli.help.env.avx" = "                                          --avx 新环境默认 off：程序走 SSE 代码，在 Rosetta 下快得多（.NET 浮点快 79%%，\n                                          x264 编码快 38%%）；程序报「需要 AVX」「CPU 不支持」时改成 on\n";
+/* 无参数 */
+"cli.help.env.dpi" = "                                          --dpi 新环境默认 192（Retina 下窗口和字和 Mac 上一样大）；以前建的环境是 96，\n                                          窗口和字只有一半大，要改成 192 由用户决定。下次启动程序时生效\n";
+/* 无参数 */
+"cli.help.env.retina" = "                                          --retina 新环境按主屏定：Retina 屏开（DPI 192），普通显示器关（DPI 96，\n                                          不白白多画 4 倍像素）；换了主屏时可以改，一般和 --dpi 一起改。下次启动程序时生效\n";
+/* 无参数 */
+"cli.help.env.shell" = "                                          --shell 默认 off；on 时屏幕底部出一条 Windows 任务栏（开始菜单里是装好的程序，\n                                          运行中的程序有按钮），程序都关掉后它也退出。下次启动程序时生效\n";
+/* 无参数 */
+"cli.help.env.modifiers" = "                                          --option-alt 和 --command-ctrl 默认 off；分别把左右 Option 映射为 Alt、\n                                          左右 Command 映射为 Ctrl。若两侧 Command 都用作 Ctrl，建议同时开启 Option 映射。\n";
+/* 无参数 */
+"cli.help.env.gamepad" = "                                          --gamepad 默认 xinput：PlayStation 手柄映射成 XInput 手柄，支持手柄的游戏都认；\n                                          raw 照原样交给游戏，只在游戏自己支持 DualSense（自适应扳机、PS 按键图标）时用。\n                                          下次启动程序时生效\n";
+/* 无参数 */
+"cli.help.env.linger" = "                                          --linger 默认 30：程序都退出后 Wine 的后台进程再留几秒，这期间再打开程序\n                                          快约 1 秒；0 是不留。改设置、换运行时时空着的会话会先停掉。下次启动程序时生效\n";
+/* 无参数 */
+"cli.help.env.runtime" = "                                          --runtime 换到 Wine 版本更低的运行时要加 --force：Wine 会用旧版把环境重写一遍，\n                                          可能出怪问题，想用旧版最好新建环境\n";
+/* 无参数 */
+"cli.help.env.share" = "  keainie env share <环境> <Mac 文件夹> [盘符] [--json]\n                                          把选定的文件夹作为可读写的 Windows 盘符，默认从 G: 选空盘，可选 G: 到 Y:。\n";
+/* 无参数 */
+"cli.help.env.unshare" = "  keainie env unshare <环境> <盘符> [--json] 取消该共享，文件保留在 Mac 上。\n";
+/* 无参数 */
+"cli.help.env.delete" = "  keainie env delete <名字> [--force] [--json]\n                                          删除环境：先停掉里面的程序，再整个移到废纸篓（可以在访达里放回）；\n                                          运行时不可用、没法确认程序都停了时要加 --force\n";
+/* 无参数 */
+"cli.help.run" = "  keainie run <环境> <程序> [--] [参数…]    在环境里启动程序（当前目录是程序所在的文件夹，和在 Windows 里双击一样）；\n                                          -- 后面的参数原样交给程序，程序的参数里有 --json 这类时用。\n                                          run、open 加 --events 时，程序启动后另外输出一行 {\"event\":\"launched\",…}\n";
+/* 无参数 */
+"cli.help.inspect" = "  keainie inspect <exe> [--json]          看 Windows 程序的文件头：32/64 位、窗口还是命令行、用哪种图形接口、\n                                          是不是安装包、旁边有没有反作弊\n";
+/* 无参数 */
+"cli.help.open" = "  keainie open <文件> [--with <程序>] [--dry-run] [--no-launch] [--create-launcher] [--json]\n                                          打开 Windows 程序：程序在哪个环境里就用哪个环境，新程序新建一个环境\n                                          （名字取产品名），按导入表选图形后端，第一次用时自动装运行时和 DXMT。\n";
+/* 无参数 */
+"cli.help.open.formats" = "                                          也能打开 .msi .msp（msiexec）、.bat .cmd、.vbs（wscript）、.chm（hh）、环境里的 .lnk、光盘映像 .iso（挂载后运行安装程序）、\n                                          压缩包 .zip .7z .rar（解压到旁边再运行里面的程序）、注册表文件 .reg\n                                          （先列出会改什么，确认后导入；--env <环境> 指定导入到哪里；没有终端时\n                                          要 --yes --expect-sha256 <预览给出的值>；有看不懂的行时不导入）。\n";
+/* 无参数 */
+"cli.help.open.preview" = "                                          --dry-run 只说打算怎么做；--no-launch 准备好环境但不启动。\n";
+/* 无参数 */
+"cli.help.open.launcher" = "                                          --create-launcher 在安装成功后为 Program Files 里唯一新增的窗口程序建 Mac 启动器。\n";
+/* 无参数 */
+"cli.help.open.with" = "                                          --with <程序> 用这个 Windows 程序（.exe、环境里的 .lnk）打开 Mac 上的文件：在程序的环境里运行，\n                                          文件所在的文件夹映射成一个盘符（一直留着），文件的 Windows 路径作为最后一个参数。\n";
+/* 无参数 */
+"cli.help.open.json" = "                                          --json 要和 --dry-run 或 --no-launch 一起用。带 EasyAntiCheat、BattlEye 的游戏不打开\n";
+/* 无参数 */
+"cli.help.launcher.create" = "  keainie launcher create <环境> <程序> [--name <名字>] [--json]\n                                          把环境里的程序做成 Mac 应用 ~/Applications/Keainie/<名字>.app（带程序的图标），\n                                          在启动台、聚焦搜索、Dock 里点一下就运行。名字默认取产品名\n";
+/* 无参数 */
+"cli.help.launcher.list" = "  keainie launcher list [--json]          列出 Keainie 建的启动器\n";
+/* 无参数 */
+"cli.help.launcher.update" = "  keainie launcher update [--json]        让已有的启动器用现在这个 keainie、带上新功能（按住 Option 双击先看启动设置）\n";
+/* 无参数 */
+"cli.help.launcher.delete" = "  keainie launcher delete <名字> [--json]  把启动器移到废纸篓（不影响环境和程序）\n";
+/* 无参数 */
+"cli.help.steam.sync" = "  keainie steam sync <环境> [--dry-run] [--json]\n                                          给环境里 Windows 版 Steam 装好的游戏各建一个启动器（点了用\n                                          steam://rungameid 启动，正版验证、成就、云存档照常），卸载了的移到废纸篓；\n                                          带反作弊的不建。在 Keainie 里运行 Steam 时会自动做（你删掉的不自动建回来）\n";
+/* 无参数 */
+"cli.help.mcp" = "  keainie mcp                             在 stdin/stdout 上提供 MCP 服务（给 Claude 这类客户端用）：\n                                          自检、装运行时和组件、建环境、改设置、启动程序；不能删环境\n";
+/* 无参数 */
+"cli.help.graphics" = "\n图形后端：auto（默认：能用 DXMT 就用，否则 wined3d）、dxmt（D3D10/11 → Metal）、wined3d（Wine 自带，走 OpenGL）。\ndxvk-moltenvk、d3dmetal-user 还没实现。\n";
+/* 无参数 */
+"cli.help.paths" = "根目录默认 ~/.keainie，可以用 KEAINIE_HOME 换；KEAINIE_WINE 可以指定自己装的 Wine，KEAINIE_DXMT 可以指定自建的 DXMT。\n";
+/* %@ 为 format!("{e:#}")，需保留 anyhow 错误链，直接传 e 会丢失下层原因 */
+"cli.cmd.error" = "错误：%@";
+/* 无参数 */
+"cli.cmd.passthrough_run_only" = "只有 run 认 --（-- 后面的参数原样交给程序）";
+/* 无参数 */
+"cli.cmd.events_run_open_only" = "只有 run、open 认 --events";
+/* %@ 为 path.display() */
+"cli.cmd.diagnose_written" = "诊断报告写好了：%@";
+/* %@ 为 logs.len() */
+"cli.cmd.diagnose_contents" = "里面有自检结果、运行时和环境的设置、最近 %@ 个日志的最后几行。";
+/* 无参数 */
+"cli.cmd.diagnose_review" = "已经抹掉了用户名、电脑名、邮箱、Steam 账号和 IP 地址；发出去之前请自己打开看一遍。";
+/* %@ 为 path.display() */
+"cli.cmd.diagnose_attach" = "开 issue 时把这个文件拖进输入框就能附上。在访达里显示：open -R '%@'";
+/* 无参数 */
+"cli.cmd.runtime_empty" = "还没有运行时（keainie doctor 会说明怎么装）";
+/* 无参数 */
+"cli.cmd.runtime_needs_rosetta" = "，需要 Rosetta 2";
+/* 无参数 */
+"cli.cmd.runtime_shell" = "Windows 外壳";
+/* %@ 为 feats.join(本行分隔符) */
+"cli.cmd.runtime_features" = "  支持 %@";
+/* 无参数 */
+"cli.cmd.list_separator" = "、";
+/* %@ 为 p，由 keainie-wine/src/lib.rs:263 起的 discover 收集运行时问题 */
+"cli.cmd.list_problem" = "！%@";
+/* 无参数 */
+"cli.cmd.runtime_default" = "（默认）";
+/* %@ 为 id，runtime install 查询失败时显示 */
+"cli.cmd.runtime_unknown" = "没有叫 %@ 的运行时，运行 keainie runtime available 查看";
+/* 1 为 pin.id，2 为 pin.url，3 为 pin.size_bytes >> 20 */
+"cli.cmd.install_download" = "安装 %1$@：从 %2$@ 下载约 %3$@ MB";
+/* %@ 为 id */
+"cli.cmd.runtime_trashed" = "运行时 %@ 已移到废纸篓（需要的话可以在访达里放回）";
+/* 无参数 */
+"cli.cmd.component_installed" = "（已安装）";
+/* %@ 为 id，component install 查询失败时显示 */
+"cli.cmd.component_unknown" = "没有叫 %@ 的组件，运行 keainie component available 查看";
+/* 无参数 */
+"cli.cmd.env_set_requires_option" = "env set 至少要指定一个设置，运行 keainie help 查看选项";
+/* %@ 为 name */
+"cli.cmd.env_missing" = "没有环境 %@";
+/* %@ 为 name */
+"cli.cmd.env_busy" = "环境 %@ 里还有程序在运行，先关掉它们再改";
+/* 无参数 */
+"cli.cmd.env_unchanged" = "没有改动";
+/* 无参数 */
+"cli.cmd.env_updated" = "改好了";
+/* 无参数 */
+"cli.cmd.avx_reported" = "声明";
+/* 无参数 */
+"cli.cmd.avx_not_reported" = "不声明";
+/* 无参数 */
+"cli.cmd.retina_on" = "开";
+/* 无参数 */
+"cli.cmd.retina_off" = "关";
+/* 无参数 */
+"cli.cmd.env_shell_on" = "，Windows 外壳开";
+/* 依次为 name、what、cfg.runtime、cfg.graphics.id()、avx、retina、cfg.dpi、shell */
+"cli.cmd.env_set_summary" = "环境 %1$@ %2$@：运行时 %3$@，图形后端 %4$@，%5$@ AVX，Retina %6$@，DPI %7$@%8$@";
+/* 无参数 */
+"cli.cmd.home_unknown" = "无法确定 Mac 用户主目录";
+/* 1 为 name，2 为 change.drive，3 为 folder */
+"cli.cmd.env_shared" = "环境 %1$@ 的 %2$@ 共享文件夹 %3$@，程序可以读写其中的文件";
+/* 无参数 */
+"cli.cmd.env_unshare_drive" = "env unshare 需要一个盘符，例如 S:";
+/* 1 为 name，2 为 change.drive，英文交换次序 */
+"cli.cmd.env_share_absent" = "环境 %1$@ 的 %2$@ 没有共享";
+/* 1 为 name，2 为 change.drive */
+"cli.cmd.env_unshared" = "环境 %1$@ 的 %2$@ 已取消共享，Mac 上的文件仍在原处";
+/* %@ 为 name */
+"cli.cmd.env_delete_absent" = "没有环境 %@，没有改动";
+/* %@ 为 name */
+"cli.cmd.env_trashed" = "环境 %@ 已移到废纸篓（需要的话可以在访达里放回）";
+/* 无参数 */
+"cli.cmd.cache_empty" = "下载缓存是空的，没有改动";
+/* 1 为 removed.len()，2 为 freed >> 20 */
+"cli.cmd.cache_removed" = "删掉了 %1$@ 个下载包，腾出 %2$@ MB";
+/* 无参数 */
+"cli.cmd.env_empty" = "还没有环境（keainie env create <名字>）";
+/* 无参数 */
+"cli.cmd.env_list_no_avx" = "  不声明 AVX";
+/* %@ 为 462 行 avx，可能为空串 */
+"cli.cmd.env_list_shell" = "%@  Windows 外壳";
+/* 1 至 6 按原文顺序为 e.name、e.runtime、e.graphics.id()、retina、e.dpi、464 行 avx */
+"cli.cmd.env_list_row" = "%1$@  运行时 %2$@  图形 %3$@  Retina %4$@  DPI %5$@%6$@";
+/* 1 为 l.app.display()，2 为 506 行默认图标说明或空串，3 为 l.name */
+"cli.cmd.launcher_created" = "已建好启动器 %1$@%2$@：在启动台、聚焦搜索里找「%3$@」，或者把它拖到 Dock 上";
+/* 无参数 */
+"cli.cmd.launcher_default_icon" = "（程序里没有图标，用的是默认图标）";
+/* 无参数 */
+"cli.cmd.launcher_update_empty" = "没有要更新的启动器";
+/* 1 为 names.len()，2 为 names.join(本行分隔符) */
+"cli.cmd.launcher_updated" = "更新了 %1$@ 个启动器：%2$@";
+/* 无参数 */
+"cli.cmd.launcher_empty" = "还没有启动器：keainie launcher create <环境> <程序>";
+/* 1 为 l.name，2 为 l.env，3 为 l.program */
+"cli.cmd.launcher_row" = "%1$@  环境 %2$@  %3$@";
+/* 1 为 name，2 为 to.display() */
+"cli.cmd.launcher_trashed" = "已把启动器「%1$@」移到废纸篓：%2$@";
+/* 1 为 i.path.display()，2 为 open::describe(&i) 的本地化结果 */
+"cli.cmd.inspect_summary" = "%1$@：%2$@";
+/* %@ 为本行的格式说明，未知格式时为空串 */
+"cli.cmd.inspect_uninstaller" = "  看名字是卸载程序%@";
+/* %@ 为 f，原始格式代号不译 */
+"cli.cmd.inspect_format" = "（%@ 格式）";
+/* %@ 为 kind */
+"cli.cmd.inspect_installer" = "  安装包：%@";
+/* 无参数 */
+"cli.cmd.inspect_likely_installer" = "  看名字像安装程序";
+/* %@ 为 i.anti_cheat.join(本行分隔符) */
+"cli.cmd.inspect_anti_cheat" = "  反作弊：%@";
+/* %@ 为 pe.imports.join(" ") */
+"cli.cmd.inspect_imports" = "  导入：%@";
+/* 无参数 */
+"cli.cmd.open_invalid_sha256" = "--expect-sha256 要 64 位十六进制";
+/* 无参数 */
+"cli.cmd.open_registry_only" = "--yes、--expect-sha256 只用于 .reg";
+/* 无参数 */
+"cli.cmd.open_json_mode" = "open --json 要和 --dry-run 或 --no-launch 一起用：准备好环境以后再用 keainie run 启动（MCP 的 open 工具就是这样做的）";
+/* 无参数 */
+"cli.cmd.open_preview_ejected" = "（光盘映像是这次挂上的，已经推出；真正运行时会再挂上）";
+/* 1 为 plan.env，2 为 653 行 with（带引号的文档路径和 --with 及尾空格，或空串），3 为 plan.program.display() */
+"cli.cmd.open_prepared" = "环境 %1$@ 准备好了，再运行一次 keainie open %2$@'%3$@' 就会启动";
+/* %@ 为 pos.join(" ") */
+"cli.cmd.unknown_command" = "不认识的命令：%@。运行 keainie help 查看用法";
+/* %@ 为 dir.display() */
+"cli.action.install.done" = "已安装到 %@（sha256 核对通过）";
+/* %@ 为运行时或组件 id */
+"cli.action.install.present" = "%@ 已经装好了，没有改动";
+/* %@ 为 key 原值 */
+"cli.action.option.missing_value" = "%@ 后面要跟一个值";
+/* %@ 为 key */
+"cli.action.option.duplicate" = "%@ 只能指定一次";
+/* %@ 为原始 key */
+"cli.action.option.unknown" = "不认识的参数 %@";
+/* 1 为 key，2 为 v */
+"cli.action.option.boolean" = "%1$@ 只能是 on 或 off，不是 %2$@";
+/* %@ 为 info.id */
+"cli.action.runtime.shell" = "运行时 %@ 不支持 Windows 外壳（要 Keainie Wine k5 起；runtime list --json 里 features.shell_taskbar 为 true 的才行）";
+/* 1 为 cfg.name，2、3 为 old.id 及 old.version.trim()，4、5 为 new.id 及 new.version.trim() */
+"cli.action.runtime.downgrade" = "环境 %1$@ 现在用的运行时 %2$@（%3$@）比 %4$@（%5$@）的 Wine 新。换回旧版时 Wine 会用旧版的 wine.inf 把环境重写一遍：Wine 自带的 DLL 换成旧的，新版才有的 DLL 留下旧版加载不了的占位文件，新版写的设置旧版不一定认，程序可能出怪问题";
+/* %@ 为 780–781 的 what */
+"cli.action.runtime.downgrade_blocked" = "%@。想用旧版最好新建一个环境；确定要换，加 --force";
+/* 1 为 cfg.name，2 为 user，3 为 info.id */
+"cli.action.runtime.username_changed" = "环境 %1$@ 的 Windows 用户名是 %2$@，运行时 %3$@ 不支持按环境设用户名：换过去以后用户目录会变成 C:\\users\\crossover，原来的存档找不到。换一个 runtime list --json 里 features.user_name 为 true 的运行时";
+/* 1 为 cfg.name，2 为 now，3 为 rt.info().id，4 为 then */
+"cli.action.runtime.profile_changed" = "环境 %1$@ 的用户目录是 C:\\users\\%2$@，换到运行时 %3$@ 以后会变成 C:\\users\\%4$@，原来的存档和设置找不到，所以不换。CrossOver 系的运行时（Keainie Wine、CrossOver）之间可以换，和上游 Wine（Gcenx 构建）之间不行";
+/* %@ 为 --graphics 的原始值 g */
+"cli.action.option.graphics" = "不认识的图形后端 %@";
+/* %@ 为 v */
+"cli.action.option.gamepad" = "--gamepad 只能是 xinput 或 raw，不是 %@";
+/* %@ 为本行连接后的 problems */
+"cli.action.runtime.reasons" = "（%@）";
+/* 无参数 */
+"cli.action.runtime.reason_separator" = "；";
+/* 1 为想用的运行时名，存在时由本行原格式在名字前加空格，否则为空 */
+"cli.action.runtime.unavailable" = "没有能用的运行时%1$@%2$@。先运行 keainie doctor";
+/* %@ 为 name */
+"cli.action.env.lock_open" = "无法锁定环境 %@，请确认环境目录存在并可写";
+/* %@ 为 name */
+"cli.action.env.lock_failed" = "锁定环境 %@ 失败";
+/* 1 为 name，2 为 rt */
+"cli.action.env.created" = "已建好环境 %1$@（运行时 %2$@）";
+/* %@ 为 name */
+"cli.action.env.unchanged" = "环境 %@ 已经存在，没有改动";
+/* %@ 为 name */
+"cli.action.env.taken" = "环境 %@ 已被其他程序占用，请重新运行 open";
+/* %@ 为 rt.info().id */
+"cli.action.runtime.no_username" = "运行时 %@ 不支持按环境设 Windows 用户名（要 Keainie Wine k5 起）";
+/* %@ 为 name */
+"cli.action.delete.name_mismatch" = "配置里的环境名与要删除的 %@ 不符，请先核对环境目录";
+/* 1 为 name，2 为按 {e:#} 预格式化的完整错误链 */
+"cli.action.delete.stop_failed" = "没法先停掉环境 %1$@ 里的程序（%2$@）；确认里面没有程序在运行后，加 --force 再删";
+/* 无参数 */
+"cli.action.delete.trash_command" = "运行 /usr/bin/trash 失败";
+/* 1 为 dir.display()，2 为 status 的 Display 文本，不能简化为数值 */
+"cli.action.delete.trash_failed" = "把 %1$@ 移到废纸篓失败（trash 退出码 %2$@），没有删除任何文件";
+/* 1 为 child.id()，2 为 graphics.id()，3 为 log.display() */
+"cli.action.run.started" = "已启动（进程 %1$@，图形后端 %2$@），日志：%3$@";
+/* 无参数 */
+"cli.action.log.server_exit" = "Wine 的后台服务（wineserver）意外退出，Keainie 结束了环境里剩下的程序";
+/* 1 为 name，2 为 log.display() */
+"cli.action.run.server_exit" = "Wine 的后台服务（wineserver）意外退出了，程序没法再运行。Keainie 已经结束了环境 %1$@ 里剩下的程序（不然全屏的游戏会一直占着屏幕）。再启动一次试试；反复出现的话请带上日志开 issue。日志：%2$@";
+/* 无参数 */
+"cli.action.run.no_code" = "无（被信号终止）";
+/* %@ 为 code 的十进制文本或 1118 的无退出码说明 */
+"cli.action.log.exit_code" = "退出码 %@";
+/* 1 为 code 或 1118 的缺省说明，2 为 log.display() */
+"cli.action.run.failed" = "程序退出码 %1$@，日志：%2$@";
+/* 1 为原程序的 code 或 1118 的说明，2 为 pids，可能有多个 */
+"cli.action.run.restarted" = "程序以退出码 %1$@ 结束，同名的新进程（%2$@）接着在运行（比如 Steam 更新后重启），等它结束……";
+/* 无参数 */
+"cli.action.run.replacement_finished" = "接手的进程已经结束（拿不到它的退出码；它继承了输出的话也写在同一个日志里）";
+/* %@ 为第一个进程的 code 或 1118 的说明 */
+"cli.action.log.replacement_finished" = "退出码 %@，同名的新进程接手，它也结束了（拿不到它的退出码）";
+/* 无参数 */
+"cli.action.log.success" = "退出码 0";
+/* 无参数 */
+"cli.action.log.wait_failed" = "等待程序退出失败";
+/* %@ 为 log.display() */
+"cli.action.run.wait_failed" = "等待程序退出失败，日志：%@";
+/* %@ 为按 {e:#} 预格式化的完整错误链 */
+"cli.action.steam.launcher_failed" = "给 Steam 游戏建启动器失败：%@";
+/* 无参数 */
+"cli.action.registry.no_preview" = "没有注册表预览";
+/* 1 为 want，2 为 preview.sha256 */
+"cli.action.registry.hash_changed" = "文件在预览之后变了（预览时 sha256 %1$@，现在 %2$@）：重新看一遍再导入";
+/* 无参数 */
+"cli.action.registry.path_placeholder" = "<文件的 Windows 路径>";
+/* 无参数 */
+"cli.action.registry.env_placeholder" = "<环境>";
+/* 1 为 keainie-core/src/regfile.rs:106 的 why，2 为 env 或 1222，3 为 win 或 1221 */
+"cli.action.registry.refused" = "%1$@。确认要导入的话，自己运行：keainie run %2$@ reg import '%3$@'";
+/* %@ 为现有环境名，使用本行分隔符，列表可能为空 */
+"cli.action.registry.choose_env" = "不知道导入到哪个环境：加 --env <环境>（现有：%@）";
+/* %@ 为 preview.sha256 */
+"cli.action.registry.hash_required" = "--yes 要和 --expect-sha256 一起用，保证导入的就是看过的内容。上面这份的 sha256 是 %@";
+/* %@ 为 plan.env */
+"cli.action.registry.confirm" = "导入到环境 %@ 吗？[y/N] ";
+/* 无参数 */
+"cli.action.registry.cancelled" = "没有导入。看过上面的改动、确认没问题以后加 --yes 再运行";
+/* 无参数 */
+"cli.action.registry.no_env" = "没有环境";
+/* 无参数 */
+"cli.action.registry.file_changed" = "文件在预览之后变了：重新看一遍再导入";
+/* 无参数 */
+"cli.action.registry.copy_path" = "副本没有对应的 Windows 路径";
+/* 1 为 status.code().unwrap_or(-1)，2 为 log.display() */
+"cli.action.registry.import_failed" = "Wine 的 reg import 没导入成功（退出码 %1$@），日志：%2$@";
+/* %@ 为 plan.env */
+"cli.action.registry.imported" = "已导入到环境 %@";

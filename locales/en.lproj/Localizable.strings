@@ -681,3 +681,319 @@
 "open.protection.near" = "next to the program";
 /* %@ 为 home.envs().display() */
 "open.environment.locate" = "Can’t locate the environments folder %@";
+
+/* —— Command-line help and messages (main.rs, Codex T-264, ADR 0213 round 13) —— */
+/* 无参数 */
+"cli.help.title" = "Keainie runs Windows games and apps on Macs with Apple silicon.\n\n";
+/* 无参数 */
+"cli.help.usage" = "Usage:\n";
+/* 无参数 */
+"cli.help.doctor" = "  keainie doctor [--json]                 Check whether this Mac is ready and what’s missing.\n";
+/* 无参数 */
+"cli.help.diagnose" = "  keainie diagnose [--out <file>] [--explain] [--json]\n                                          Create a report for an issue with self-check results, runtimes,\n                                          environment settings and recent logs. Usernames, computer names, email\n                                          addresses, Steam accounts and IP addresses are redacted. The default\n                                          location is ~/.keainie/diagnose/. Use --explain for explanations of\n                                          common errors.\n";
+/* 无参数 */
+"cli.help.runtime.list" = "  keainie runtime list [--json]           List installed runtimes.\n";
+/* 无参数 */
+"cli.help.runtime.available" = "  keainie runtime available [--json]      List the pinned runtime releases available to install.\n";
+/* 无参数 */
+"cli.help.runtime.install" = "  keainie runtime install [<id>] [--json] Download and install a pinned runtime release, verifying its SHA-256\n                                          checksum. Defaults to the stable release.\n";
+/* 无参数 */
+"cli.help.runtime.remove" = "  keainie runtime remove <id> [--force] [--json]\n                                          Move an unused runtime to the Trash after making share/wine writable.\n                                          The default runtime requires --force.\n";
+/* 无参数 */
+"cli.help.component.available" = "  keainie component available [--json]    List pinned official releases of components such as DXMT.\n";
+/* 无参数 */
+"cli.help.component.install" = "  keainie component install <id> [--json] Download and install a component such as dxmt from its official\n                                          release page and verify its SHA-256 checksum.\n";
+/* 无参数 */
+"cli.help.cache.clean" = "  keainie cache clean [--json]            Remove old downloads from the cache. New downloads are normally\n                                          removed after installation.\n";
+/* 无参数 */
+"cli.help.env.list" = "  keainie env list [--json]               List environments.\n";
+/* 无参数 */
+"cli.help.env.create" = "  keainie env create <name> [--runtime <id>] [--graphics <backend>] [--avx on|off] [--retina on|off]\n                    [--dpi <96–480>] [--shell on|off] [--username <name>]\n                                          Create an isolated environment for a game or launcher. Retina and DPI\n                                          follow the main display. When the runtime supports it, the Windows\n                                          username defaults to user. It can’t be changed later because the user\n                                          folder contains saved games.\n";
+/* 无参数 */
+"cli.help.env.set" = "  keainie env set <name> [--graphics <backend>] [--runtime <id> [--force]] [--avx on|off] [--retina on|off]\n                  [--dpi <96–480>] [--shell on|off] [--gamepad xinput|raw]\n                  [--option-alt on|off] [--command-ctrl on|off] [--linger <0–600>] [--json]\n                                          Change the graphics backend, installed runtime, AVX/AVX2 visibility,\n                                          Retina or DPI.\n";
+/* 无参数 */
+"cli.help.env.avx" = "                                          --avx defaults to off in new environments. SSE runs faster under\n                                          Rosetta (79%% faster for .NET floating point and 38%% faster for x264\n                                          encoding). Turn it on if an app reports that AVX is required or the\n                                          CPU is unsupported.\n";
+/* 无参数 */
+"cli.help.env.dpi" = "                                          --dpi defaults to 192 for new environments to match Mac window and\n                                          text sizes on Retina displays. Older environments use 96, making both\n                                          half size. You can switch to 192 on the next launch.\n";
+/* 无参数 */
+"cli.help.env.retina" = "                                          --retina follows the main display at creation. It’s on at 192 DPI for\n                                          Retina and off at 96 DPI for standard displays to avoid drawing four\n                                          times as many pixels. If you change the main display, adjust this and\n                                          --dpi together. Applies on the next launch.\n";
+/* 无参数 */
+"cli.help.env.shell" = "                                          --shell defaults to off. Turn it on to show a Windows taskbar with a\n                                          Start menu for installed apps and buttons for running apps. It closes\n                                          with the last app. Applies on the next launch.\n";
+/* 无参数 */
+"cli.help.env.modifiers" = "                                          --option-alt and --command-ctrl default to off. They map both Option\n                                          keys to Alt and both Command keys to Ctrl, respectively. If both\n                                          Command keys act as Ctrl, consider enabling the Option mapping too.\n";
+/* 无参数 */
+"cli.help.env.gamepad" = "                                          --gamepad defaults to xinput, which presents PlayStation controllers\n                                          as XInput controllers for games that support controllers. Use raw to\n                                          pass the controller through only if the game supports DualSense\n                                          features such as adaptive triggers or PlayStation button icons.\n                                          Applies on the next launch.\n";
+/* 无参数 */
+"cli.help.env.linger" = "                                          --linger keeps Wine running in the background for 30 seconds by\n                                          default after all apps exit. Reopening an app during this time saves\n                                          about a second. Set it to 0 to stop immediately. Changing settings or\n                                          runtimes stops idle sessions first. Applies on the next launch.\n";
+/* 无参数 */
+"cli.help.env.runtime" = "                                          --runtime requires --force when switching to an older Wine version.\n                                          The older version rewrites the environment and can cause problems. A\n                                          new environment is recommended.\n";
+/* 无参数 */
+"cli.help.env.share" = "  keainie env share <env> <Mac folder> [drive] [--json]\n                                          Share a folder as a read/write Windows drive. Choose G: through Y: or\n                                          let Keainie find a free letter starting at G:.\n";
+/* 无参数 */
+"cli.help.env.unshare" = "  keainie env unshare <env> <drive> [--json]\n                                          Stop sharing the folder. Files stay on your Mac.\n";
+/* 无参数 */
+"cli.help.env.delete" = "  keainie env delete <name> [--force] [--json]\n                                          Stop the apps and move the environment to the Trash. Restore it in\n                                          Finder if needed. If the runtime is unavailable and stopped apps can’t\n                                          be verified, --force is required.\n";
+/* 无参数 */
+"cli.help.run" = "  keainie run <env> <program> [--] [args…]\n                                          Start a program in its own folder, as when you double-click it in\n                                          Windows. Arguments after -- pass through unchanged. Use this for\n                                          program options such as --json. With --events, run and open also print\n                                          a line like {\"event\":\"launched\",…} when the program starts.\n";
+/* 无参数 */
+"cli.help.inspect" = "  keainie inspect <exe> [--json]          Inspect the file header for 32/64-bit architecture, GUI or console\n                                          mode and graphics APIs. Check for an installer and nearby anti-cheat\n                                          files.\n";
+/* 无参数 */
+"cli.help.open" = "  keainie open <file> [--with <program>] [--dry-run] [--no-launch] [--create-launcher] [--json]\n                                          Open a Windows program in its existing environment or create one named\n                                          after the product. Keainie selects a graphics backend from the import\n                                          table and installs the runtime and DXMT on first use.\n";
+/* 无参数 */
+"cli.help.open.formats" = "                                          Also opens .msi and .msp (msiexec), .bat and .cmd, .vbs (wscript),\n                                          .chm (hh), .lnk files inside environments, .iso images (mount and run\n                                          setup), and .zip, .7z and .rar archives (extract next to the archive\n                                          and run the program). For .reg files, preview changes and confirm\n                                          before import. Use --env <env> to choose the destination. Without a\n                                          terminal, supply --yes --expect-sha256 <hash from preview>.\n                                          Unrecognized lines prevent import.\n";
+/* 无参数 */
+"cli.help.open.preview" = "                                          --dry-run shows the plan. --no-launch prepares the environment without\n                                          launching.\n";
+/* 无参数 */
+"cli.help.open.launcher" = "                                          --create-launcher creates a Mac launcher after installation if exactly\n                                          one new GUI program appears in Program Files.\n";
+/* 无参数 */
+"cli.help.open.with" = "                                          --with <program> opens a Mac file using a Windows .exe or an .lnk\n                                          inside an environment. The program runs in its environment. The file’s\n                                          folder stays mapped to a drive, and the Windows path to the file is\n                                          the final argument.\n";
+/* 无参数 */
+"cli.help.open.json" = "                                          --json requires --dry-run or --no-launch. Games using EasyAntiCheat or\n                                          BattlEye won’t open.\n";
+/* 无参数 */
+"cli.help.launcher.create" = "  keainie launcher create <env> <program> [--name <name>] [--json]\n                                          Create ~/Applications/Keainie/<name>.app with the program’s icon. Open\n                                          it from Launchpad, Spotlight or the Dock. The product name is the\n                                          default name.\n";
+/* 无参数 */
+"cli.help.launcher.list" = "  keainie launcher list [--json]          List launchers created by Keainie.\n";
+/* 无参数 */
+"cli.help.launcher.update" = "  keainie launcher update [--json]        Update existing launchers to use the current keainie and its new\n                                          features. Hold Option while double-clicking to see launch settings.\n";
+/* 无参数 */
+"cli.help.launcher.delete" = "  keainie launcher delete <name> [--json] Move a launcher to the Trash. This leaves the environment and program\n                                          in place.\n";
+/* 无参数 */
+"cli.help.steam.sync" = "  keainie steam sync <env> [--dry-run] [--json]\n                                          Create launchers for games installed with Steam for Windows. They open\n                                          via steam://rungameid and keep license checks, achievements and cloud\n                                          saves. Uninstalled games’ launchers go to the Trash. Games with\n                                          anti-cheat are skipped. Running Steam in Keainie syncs automatically\n                                          without recreating launchers you deleted.\n";
+/* 无参数 */
+"cli.help.mcp" = "  keainie mcp                             Serve MCP clients such as Claude over stdin/stdout. Clients can run\n                                          self-checks, install runtimes and components, create environments,\n                                          change settings and start programs. They can’t delete environments.\n";
+/* 无参数 */
+"cli.help.graphics" = "\nGraphics backends: auto (default, DXMT if available, otherwise wined3d), dxmt (D3D10/11 to Metal) and wined3d (Wine’s built-in OpenGL backend).\ndxvk-moltenvk and d3dmetal-user are not implemented yet.\n";
+/* 无参数 */
+"cli.help.paths" = "The default root is ~/.keainie. Set KEAINIE_HOME to change it, KEAINIE_WINE to use your own Wine installation or KEAINIE_DXMT to use your own DXMT build.\n";
+/* %@ 为 format!("{e:#}")，需保留 anyhow 错误链，直接传 e 会丢失下层原因 */
+"cli.cmd.error" = "Error: %@";
+/* 无参数 */
+"cli.cmd.passthrough_run_only" = "Only run accepts --. Arguments after -- are passed to the program unchanged.";
+/* 无参数 */
+"cli.cmd.events_run_open_only" = "Only run and open accept --events";
+/* %@ 为 path.display() */
+"cli.cmd.diagnose_written" = "Diagnostic report saved to %@";
+/* %@ 为 logs.len() */
+"cli.cmd.diagnose_contents" = "The report includes the system check results, runtime and environment settings, and the last few lines of recent logs (log count: %@).";
+/* 无参数 */
+"cli.cmd.diagnose_review" = "Usernames, computer names, email addresses, Steam accounts and IP addresses have been redacted. Open the report and review it before sharing it.";
+/* %@ 为 path.display() */
+"cli.cmd.diagnose_attach" = "To attach the report to an issue, drag the file into the text box. To show it in Finder, run open -R '%@'";
+/* 无参数 */
+"cli.cmd.runtime_empty" = "No runtimes installed yet. Run keainie doctor for installation instructions.";
+/* 无参数 */
+"cli.cmd.runtime_needs_rosetta" = ", requires Rosetta 2";
+/* 无参数 */
+"cli.cmd.runtime_shell" = "Windows shell";
+/* %@ 为 feats.join(本行分隔符) */
+"cli.cmd.runtime_features" = "  Supports %@";
+/* 无参数 */
+"cli.cmd.list_separator" = ", ";
+/* %@ 为 p，由 keainie-wine/src/lib.rs:263 起的 discover 收集运行时问题 */
+"cli.cmd.list_problem" = "! %@";
+/* 无参数 */
+"cli.cmd.runtime_default" = " (default)";
+/* %@ 为 id，runtime install 查询失败时显示 */
+"cli.cmd.runtime_unknown" = "No runtime named “%@” was found. Run keainie runtime available to see the list.";
+/* 1 为 pin.id，2 为 pin.url，3 为 pin.size_bytes >> 20 */
+"cli.cmd.install_download" = "Installing %1$@. Downloading about %3$@ MB from %2$@";
+/* %@ 为 id */
+"cli.cmd.runtime_trashed" = "Runtime “%@” was moved to the Trash. You can put it back in Finder.";
+/* 无参数 */
+"cli.cmd.component_installed" = " (installed)";
+/* %@ 为 id，component install 查询失败时显示 */
+"cli.cmd.component_unknown" = "No component named “%@” was found. Run keainie component available to see the list.";
+/* 无参数 */
+"cli.cmd.env_set_requires_option" = "env set requires at least one setting. Run keainie help to see the options.";
+/* %@ 为 name */
+"cli.cmd.env_missing" = "The environment “%@” doesn’t exist";
+/* %@ 为 name */
+"cli.cmd.env_busy" = "Programs are still running in the environment “%@”. Close them before changing the settings.";
+/* 无参数 */
+"cli.cmd.env_unchanged" = "unchanged";
+/* 无参数 */
+"cli.cmd.env_updated" = "updated";
+/* 无参数 */
+"cli.cmd.avx_reported" = "reported to applications";
+/* 无参数 */
+"cli.cmd.avx_not_reported" = "not reported to applications";
+/* 无参数 */
+"cli.cmd.retina_on" = "on";
+/* 无参数 */
+"cli.cmd.retina_off" = "off";
+/* 无参数 */
+"cli.cmd.env_shell_on" = ", Windows shell on";
+/* 依次为 name、what、cfg.runtime、cfg.graphics.id()、avx、retina、cfg.dpi、shell */
+"cli.cmd.env_set_summary" = "Environment “%1$@” %2$@: runtime %3$@, graphics backend %4$@, AVX %5$@, Retina %6$@, DPI %7$@%8$@";
+/* 无参数 */
+"cli.cmd.home_unknown" = "Can’t determine the location of your Mac home folder";
+/* 1 为 name，2 为 change.drive，3 为 folder */
+"cli.cmd.env_shared" = "In the environment “%1$@”, drive %2$@ shares the folder %3$@. Programs can read and write files in this folder.";
+/* 无参数 */
+"cli.cmd.env_unshare_drive" = "env unshare requires a drive letter, such as S:";
+/* 1 为 name，2 为 change.drive，英文交换次序 */
+"cli.cmd.env_share_absent" = "Drive %2$@ in the environment “%1$@” isn’t shared";
+/* 1 为 name，2 为 change.drive */
+"cli.cmd.env_unshared" = "Drive %2$@ in the environment “%1$@” is no longer shared. The files on your Mac are still in place.";
+/* %@ 为 name */
+"cli.cmd.env_delete_absent" = "The environment “%@” doesn’t exist. No changes were made.";
+/* %@ 为 name */
+"cli.cmd.env_trashed" = "The environment “%@” was moved to the Trash. You can put it back in Finder.";
+/* 无参数 */
+"cli.cmd.cache_empty" = "The download cache is empty. No changes were made.";
+/* 1 为 removed.len()，2 为 freed >> 20 */
+"cli.cmd.cache_removed" = "Downloaded packages removed: %1$@. Space freed: %2$@ MB";
+/* 无参数 */
+"cli.cmd.env_empty" = "No environments yet. Create one with keainie env create <name>";
+/* 无参数 */
+"cli.cmd.env_list_no_avx" = "  AVX not reported to applications";
+/* %@ 为 462 行 avx，可能为空串 */
+"cli.cmd.env_list_shell" = "%@  Windows shell";
+/* 1 至 6 按原文顺序为 e.name、e.runtime、e.graphics.id()、retina、e.dpi、464 行 avx */
+"cli.cmd.env_list_row" = "%1$@  Runtime %2$@  Graphics %3$@  Retina %4$@  DPI %5$@%6$@";
+/* 1 为 l.app.display()，2 为 506 行默认图标说明或空串，3 为 l.name */
+"cli.cmd.launcher_created" = "Created launcher %1$@%2$@. Find “%3$@” in Launchpad or Spotlight, or drag it to the Dock.";
+/* 无参数 */
+"cli.cmd.launcher_default_icon" = " (the program has no icon, so the default icon is used)";
+/* 无参数 */
+"cli.cmd.launcher_update_empty" = "No launchers need updating";
+/* 1 为 names.len()，2 为 names.join(本行分隔符) */
+"cli.cmd.launcher_updated" = "Launchers updated (%1$@): %2$@";
+/* 无参数 */
+"cli.cmd.launcher_empty" = "No launchers yet. Create one with keainie launcher create <environment> <program>";
+/* 1 为 l.name，2 为 l.env，3 为 l.program */
+"cli.cmd.launcher_row" = "%1$@  Environment %2$@  %3$@";
+/* 1 为 name，2 为 to.display() */
+"cli.cmd.launcher_trashed" = "Moved the launcher “%1$@” to the Trash at %2$@";
+/* 1 为 i.path.display()，2 为 open::describe(&i) 的本地化结果 */
+"cli.cmd.inspect_summary" = "%1$@: %2$@";
+/* %@ 为本行的格式说明，未知格式时为空串 */
+"cli.cmd.inspect_uninstaller" = "  The filename suggests this is an uninstaller%@";
+/* %@ 为 f，原始格式代号不译 */
+"cli.cmd.inspect_format" = " (%@ format)";
+/* %@ 为 kind */
+"cli.cmd.inspect_installer" = "  Installer: %@";
+/* 无参数 */
+"cli.cmd.inspect_likely_installer" = "  The filename suggests this is an installer";
+/* %@ 为 i.anti_cheat.join(本行分隔符) */
+"cli.cmd.inspect_anti_cheat" = "  Anti-cheat: %@";
+/* %@ 为 pe.imports.join(" ") */
+"cli.cmd.inspect_imports" = "  Imports: %@";
+/* 无参数 */
+"cli.cmd.open_invalid_sha256" = "--expect-sha256 requires 64 hexadecimal digits";
+/* 无参数 */
+"cli.cmd.open_registry_only" = "--yes and --expect-sha256 apply only to .reg files";
+/* 无参数 */
+"cli.cmd.open_json_mode" = "Use open --json with --dry-run or --no-launch. Once the environment is ready, start the program with keainie run, as the MCP open tool does.";
+/* 无参数 */
+"cli.cmd.open_preview_ejected" = "(The disc image mounted for this preview has been ejected. It will be mounted again when you run the program.)";
+/* 1 为 plan.env，2 为 653 行 with（带引号的文档路径和 --with 及尾空格，或空串），3 为 plan.program.display() */
+"cli.cmd.open_prepared" = "The environment “%1$@” is ready. To launch the program, run keainie open %2$@'%3$@' again.";
+/* %@ 为 pos.join(" ") */
+"cli.cmd.unknown_command" = "Unknown command: %@. Run keainie help for usage.";
+/* %@ 为 dir.display() */
+"cli.action.install.done" = "Installed in %@ (SHA-256 verified)";
+/* %@ 为运行时或组件 id */
+"cli.action.install.present" = "%@ is already installed. No changes were made.";
+/* %@ 为 key 原值 */
+"cli.action.option.missing_value" = "%@ requires a value";
+/* %@ 为 key */
+"cli.action.option.duplicate" = "Specify %@ only once";
+/* %@ 为原始 key */
+"cli.action.option.unknown" = "Unknown argument %@";
+/* 1 为 key，2 为 v */
+"cli.action.option.boolean" = "%1$@ requires on or off. You entered %2$@";
+/* %@ 为 info.id */
+"cli.action.runtime.shell" = "Runtime %@ doesn’t support the Windows shell. Use Keainie Wine k5 or later. Check that runtime list --json shows true for features.shell_taskbar.";
+/* 1 为 cfg.name，2、3 为 old.id 及 old.version.trim()，4、5 为 new.id 及 new.version.trim() */
+"cli.action.runtime.downgrade" = "Environment “%1$@” uses %2$@ (%3$@), which has a newer Wine version than %4$@ (%5$@). Downgrading rewrites the environment using the older wine.inf. Wine replaces its built-in DLLs with older versions. DLLs introduced in the newer version leave behind placeholders the older version can’t load. It may also ignore newer settings, so programs may behave unexpectedly";
+/* %@ 为 780–781 的 what */
+"cli.action.runtime.downgrade_blocked" = "%@. For an older version, it’s best to create a new environment. If you’re sure you want to switch, add --force.";
+/* 1 为 cfg.name，2 为 user，3 为 info.id */
+"cli.action.runtime.username_changed" = "The Windows username in environment “%1$@” is %2$@. Runtime %3$@ doesn’t support a separate username for each environment. Switching would change the user folder to C:\\users\\crossover, so your saved games would no longer be found. Choose a runtime for which runtime list --json shows true for features.user_name.";
+/* 1 为 cfg.name，2 为 now，3 为 rt.info().id，4 为 then */
+"cli.action.runtime.profile_changed" = "Keainie won’t switch runtimes because the user folder in environment “%1$@” would change from C:\\users\\%2$@ to C:\\users\\%4$@ with runtime %3$@. Your saved games and settings would no longer be found. You can switch between CrossOver-based runtimes (Keainie Wine and CrossOver). Switching between these and upstream Wine (the Gcenx build) isn’t supported.";
+/* %@ 为 --graphics 的原始值 g */
+"cli.action.option.graphics" = "Unknown graphics backend %@";
+/* %@ 为 v */
+"cli.action.option.gamepad" = "--gamepad requires xinput or raw. You entered %@";
+/* %@ 为本行连接后的 problems */
+"cli.action.runtime.reasons" = " (%@)";
+/* 无参数 */
+"cli.action.runtime.reason_separator" = "; ";
+/* 1 为想用的运行时名，存在时由本行原格式在名字前加空格，否则为空 */
+"cli.action.runtime.unavailable" = "No usable runtime found%1$@%2$@. Run keainie doctor first.";
+/* %@ 为 name */
+"cli.action.env.lock_open" = "Can’t lock environment “%@”. Make sure its folder exists and is writable.";
+/* %@ 为 name */
+"cli.action.env.lock_failed" = "Couldn’t lock environment “%@”";
+/* 1 为 name，2 为 rt */
+"cli.action.env.created" = "Created environment “%1$@” with runtime %2$@";
+/* %@ 为 name */
+"cli.action.env.unchanged" = "Environment “%@” already exists. No changes were made.";
+/* %@ 为 name */
+"cli.action.env.taken" = "Another program is already using environment “%@”. Run open again.";
+/* %@ 为 rt.info().id */
+"cli.action.runtime.no_username" = "Runtime %@ doesn’t support setting a Windows username for each environment. Use Keainie Wine k5 or later.";
+/* %@ 为 name */
+"cli.action.delete.name_mismatch" = "The environment name in the configuration doesn’t match “%@”, the environment you’re trying to delete. Check the environment folder first.";
+/* 1 为 name，2 为按 {e:#} 预格式化的完整错误链 */
+"cli.action.delete.stop_failed" = "Couldn’t stop the programs in environment “%1$@” (%2$@). After confirming that no programs are running there, add --force to delete the environment.";
+/* 无参数 */
+"cli.action.delete.trash_command" = "Couldn’t run /usr/bin/trash";
+/* 1 为 dir.display()，2 为 status 的 Display 文本，不能简化为数值 */
+"cli.action.delete.trash_failed" = "Couldn’t move %1$@ to the Trash (trash returned %2$@). No files were deleted.";
+/* 1 为 child.id()，2 为 graphics.id()，3 为 log.display() */
+"cli.action.run.started" = "Started process %1$@ with graphics backend %2$@. Log file — %3$@";
+/* 无参数 */
+"cli.action.log.server_exit" = "The Wine background service (wineserver) quit unexpectedly. Keainie stopped the remaining programs in the environment";
+/* 1 为 name，2 为 log.display() */
+"cli.action.run.server_exit" = "The Wine background service (wineserver) quit unexpectedly, so the program can’t continue. Keainie stopped the remaining programs in environment “%1$@” to keep a full-screen game from taking over the screen. Try starting the program again. If this keeps happening, file an issue and include the log at %2$@.";
+/* 无参数 */
+"cli.action.run.no_code" = "none (terminated by a signal)";
+/* %@ 为 code 的十进制文本或 1118 的无退出码说明 */
+"cli.action.log.exit_code" = "Exit code %@";
+/* 1 为 code 或 1118 的缺省说明，2 为 log.display() */
+"cli.action.run.failed" = "Program exit code — %1$@. Log file — %2$@";
+/* 1 为原程序的 code 或 1118 的说明，2 为 pids，可能有多个 */
+"cli.action.run.restarted" = "The program exited (exit code %1$@). A new instance is running, as when Steam restarts after an update. Waiting for it to exit (process IDs — %2$@)…";
+/* 无参数 */
+"cli.action.run.replacement_finished" = "The new process has exited. Its exit code is unavailable. If it inherited the original output streams, its output is in the same log.";
+/* %@ 为第一个进程的 code 或 1118 的说明 */
+"cli.action.log.replacement_finished" = "Exit code %@. A new process with the same name took over and has also exited. Its exit code is unavailable";
+/* 无参数 */
+"cli.action.log.success" = "Exit code 0";
+/* 无参数 */
+"cli.action.log.wait_failed" = "Couldn’t wait for the program to exit";
+/* %@ 为 log.display() */
+"cli.action.run.wait_failed" = "Couldn’t wait for the program to exit. Log file — %@";
+/* %@ 为按 {e:#} 预格式化的完整错误链 */
+"cli.action.steam.launcher_failed" = "Couldn’t create launchers for Steam games (%@)";
+/* 无参数 */
+"cli.action.registry.no_preview" = "No registry preview is available";
+/* 1 为 want，2 为 preview.sha256 */
+"cli.action.registry.hash_changed" = "The file has changed since the preview. The SHA-256 hash was %1$@ and is now %2$@. Review the file again before importing.";
+/* 无参数 */
+"cli.action.registry.path_placeholder" = "<Windows path to the file>";
+/* 无参数 */
+"cli.action.registry.env_placeholder" = "<environment>";
+/* 1 为 keainie-core/src/regfile.rs:106 的 why，2 为 env 或 1222，3 为 win 或 1221 */
+"cli.action.registry.refused" = "%1$@. If you’re sure you want to import it, run this command yourself — keainie run %2$@ reg import '%3$@'";
+/* %@ 为现有环境名，使用本行分隔符，列表可能为空 */
+"cli.action.registry.choose_env" = "Choose an environment for the import with --env <environment>. Available environments — %@";
+/* %@ 为 preview.sha256 */
+"cli.action.registry.hash_required" = "Use --yes with --expect-sha256 to ensure you import exactly what you reviewed. The SHA-256 hash of this preview is %@.";
+/* %@ 为 plan.env */
+"cli.action.registry.confirm" = "Import into environment “%@”? [y/N] ";
+/* 无参数 */
+"cli.action.registry.cancelled" = "Nothing was imported. Review the changes above. If they look right, run the command again with --yes.";
+/* 无参数 */
+"cli.action.registry.no_env" = "No environment was selected";
+/* 无参数 */
+"cli.action.registry.file_changed" = "The file has changed since the preview. Review it again before importing.";
+/* 无参数 */
+"cli.action.registry.copy_path" = "The copy has no corresponding Windows path";
+/* 1 为 status.code().unwrap_or(-1)，2 为 log.display() */
+"cli.action.registry.import_failed" = "Wine’s reg import command failed (exit code %1$@). Log file — %2$@";
+/* %@ 为 plan.env */
+"cli.action.registry.imported" = "Imported into environment “%@”";

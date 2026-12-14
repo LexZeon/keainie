@@ -15,6 +15,8 @@ fn env_list_distinguishes_missing_unreadable_and_partially_readable_catalogs() {
             .env("HOME", &root)
             .env("TMPDIR", &root)
             .env("KEAINIE_HOME", home.root())
+            // 下面按中文原文查「还没有环境」没出现：不随这台机器的系统语言变
+            .env("KEAINIE_LANGUAGE", "zh-Hans")
             .args(["env", "list"])
             .args(args)
             .output()
