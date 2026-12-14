@@ -16,7 +16,7 @@
 **底线**（不是推出来的，是给自己划的边界）：干净、合法；净室规则（[docs/LEGAL.md](LEGAL.md)），不绕反作弊和 DRM，照旧。
 
 对照现状（2026-12-13）：
-- 第 2 条最扎实：考卷 1515 道题全来自真 Windows，底座对上 1480 道（补丁版 1486），按调用全对的 43 / 49。
+- 第 2 条最扎实：考卷 1544 道题全来自真 Windows，底座对上 1483 道（补丁版 1489），按调用全对的 43 / 49。
 - 第 3 条还没量过：下一组底座先量性能（底座和 k7 比，ADR 0203）。
 - 第 1 条要靠真程序检验：挑一个真的开源程序当靶子（NEEDS_YOU.md 第 4 项等用户点头）。
 
@@ -294,10 +294,27 @@
     **主线轮做过了**（2026-12-13）：`main.swift` 的界面文字搬完（54 个键配英文，ADR 0213「后来」第三轮）。
     **底座定型轮做过了**（2026-12-13）：`NtWaitForMultipleObjects` 照第四十五批做了（ADR 0179「后来」），39 道和真 Windows 一模一样。
     整卷 **1480 / 1515**、补丁版 **1486**，按调用 **43 / 49**，变的只有这 38 道；cmd 的管道写进文件 100 / 100 都有输出（以前 10 次丢 1 次）。
-    **下一轮是底座定型轮**（这一组 4 轮的第二个）：Codex T-237 的第四十四批起始环境题（程序一开始拿到的环境变量，cmd 现在找不到 PATH），
-    先出题，题稿在桥上 X-055，第一条命令：`sed -n '/X-055/,/X-056/p' ~/Desktop/codex-沟通桥/Codex说.md`。之后是窗口题（ADR 0214）。
+    **第四十四批题出过了**（2026-12-13，底座定型轮）：起始环境，`tools/nt-answers/q_env.h` 29 道，题名在 `CreateProcess/env_` 下
+    （照 Codex T-237 的思路自己写；默认环境改用 CreateEnvironmentBlock 不继承地问，和谁启动探针无关）。两台真 Windows 64、32 位四份一模一样：
+    默认环境 34 个名字里只有 PROCESSOR_ARCHITEW6432 没有，SystemRoot、windir 是 `C:\Windows`，PATH 依次有 system32、Windows、Wbem、
+    WindowsPowerShell\v1.0、OpenSSH，块没排序、没有隐藏项；32 位进程自己的 PROCESSOR_ARCHITECTURE 是 x86、PROCESSOR_ARCHITEW6432 是 AMD64、
+    ProgramFiles 是 `(x86)` 那个（默认环境里 32 位也一样被改写）。给子进程的：不给就一字不差是父进程的；给了一块就原样到，
+    不添、不删、不排序，`=C:` 也照样到；空块能开、子进程里一项都没有；ANSI 的换成一样的 Unicode。
+    Wine k7 会往子进程里加 10 项（给 4 项看到 14 项）、默认环境没有 PUBLIC、DriverData、PSModulePath。
+    底座：默认环境建不出来（userenv 答 109），自己的环境只有 PROCESSOR_ARCHITECTURE，给子进程的块多 1 项。
+    整卷 **1483 / 1544**、补丁版 **1489**，按调用 43 / 49，原来的题一道没变。`env_default_user` 的 temp=0 是 GitHub 机器的设置
+    （TEMP 不在 LOCALAPPDATA\Temp），底座不追它。
+    **下一轮是探路轮**：底座先说出程序调了哪个窗口调用（现在 win32u 的编号一律悄悄答 C0000002），跑 window.c 和 notepad，
+    列出头几个要接的调用和次序；编号对名字等 Codex T-241 的表，没到就先打编号。第一条命令：`grep -n "fn by_number" -A30 base/crates/host/src/calls.rs`。
+    之后的底座定型轮：第一个进程的起始环境照第四十四批给（ADR 先定：默认环境从哪来、哪些值、TEMP 放哪），给子进程的块不多加。
+    **做互斥体、信号量以前先改「全都要」怎么拿**（顾问审 4ed0b0a 指出，ADR 0179「后来」）：现在拿到一半被抢就放回去，
+    一是别的线程在这中间 0 超时看 A 会看到没触发，二是两条线程反序全都要同一组自动重置事件可能互相让。改法：按对象地址排好，
+    在锁里一起看、一起拿（每个对象一把小锁按同一顺序锁，或者先用一把全局锁），不再放回去。先出两道题：全都要时别的线程 0 超时看到的样子、
+    两条线程反序全都要能不能都等到。
     另记：Codex T-236 建议开子进程改用 `posix_spawn` 加苹果公开的 `POSIX_SPAWN_CLOEXEC_DEFAULT`，默认不带任何 fd，只放要交的，从根上不漏；
-    等 T-238 审完一起改。
+    T-238 审完了（X-057，桥上 `研究成果/Codex/成品/T-238/`），这一轮一起修 3 处：同一个文件的两个句柄交过去后在子进程里分成两个对象
+    （按父表里同一个 Arc 分组，一组只交一个 fd）；显式清单最多读 65536 字节、超了悄悄截尾（读全或明确报错，先问真 Windows 过长时答什么）；
+    暂存要的高位 fd 不够时失败、建管道到标 CLOEXEC 之间别的线程开的子进程会多带一端（posix_spawn 默认关、addinherit_np 按原 fd 留）。
   - **跨进程的命名对象**（排在列文件夹、句柄继承后面；`CreateProcess/after_exit`：子进程打开父进程建的命名事件）。先定路子写 ADR：谁持有名字、
     怎么等、进程结束时谁收；再做句柄继承（`inherit_on`、`inherit_off`，文件可以传 fd，事件跟着上一条）。
     先单问 `probe.exe only CreateProcess`（现在 12 / 15）；`NtTerminateProcess/null_ends_other_threads` 是 ADR 0194 留下的结束别的线程，单独一步；

@@ -623,6 +623,7 @@ static ULONG_PTR exe_entry(void)
 static ULONG thread_exit_code(HANDLE thread) { DWORD code = 0; WaitForSingleObject(thread, 5000); GetExitCodeThread(thread, &code); return code; }
 #include "q_terminate.h"
 #include "q_spawn.h"
+#include "q_env.h"
 #include "q_thread.h"
 #include "q_dup.h"
 #include "q_pipe.h"
@@ -745,6 +746,7 @@ int main(void)
     if (missing) return 2;
     { int argc = 0; WCHAR **argv = CommandLineToArgvW(GetCommandLineW(), &argc);
       if (argv && argc >= 3 && !wcscmp(argv[1], L"spawn")) return spawn_child(argc, argv);
+      if (argv && argc >= 3 && !wcscmp(argv[1], L"env")) return env_child(argc, argv);
       if (argv && argc == 3 && !wcscmp(argv[1], L"child")) return child(_wtoi(argv[2]));
       if (argv && argc == 3 && !wcscmp(argv[1], L"only")) only = argv[2];
       if (argv && argc == 2 && !wcscmp(argv[1], L"crash")) return crash();
@@ -761,7 +763,7 @@ int main(void)
     /* 只问一组（本机先试、对底座单问）：开子进程、列文件夹、同时等几个 */
     if (only) {
         int known = !wcscmp(only, L"CreateProcess") || !wcscmp(only, L"NtQueryDirectoryFile") || !wcscmp(only, L"NtWaitForMultipleObjects");
-        if (!wcscmp(only, L"CreateProcess")) q_spawn();
+        if (!wcscmp(only, L"CreateProcess")) { q_spawn(); q_env(); }
         if (!wcscmp(only, L"NtQueryDirectoryFile")) { q_listdir(); DeleteFileW(test_file()); }
         if (!wcscmp(only, L"NtWaitForMultipleObjects")) q_waitmany();
         RemoveDirectoryW(dir);
@@ -770,7 +772,7 @@ int main(void)
         return 0;
     }
     q_close(); q_memory(); q_sections(); q_images(); q_image(); q_image_copy(); q_start_memory(); q_guard(); q_file(); q_write(); q_read(); q_pipe(); q_position_query(); q_position_set(); q_listdir(); q_wait(); q_waitmany(); q_delay(); q_object_query(); q_object_set(); q_link(); q_registry(); q_info();
-    q_directory(); q_open_section(); q_event(); q_open_key_ex(); q_thread(); q_dup(); q_terminate(); q_spawn(); q_fsctl(); q_exception();
+    q_directory(); q_open_section(); q_event(); q_open_key_ex(); q_thread(); q_dup(); q_terminate(); q_spawn(); q_env(); q_fsctl(); q_exception();
     delete_images(); DeleteFileW(test_file());
     RemoveDirectoryW(dir);
     printf("END\tok\n");

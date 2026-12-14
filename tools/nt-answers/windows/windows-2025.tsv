@@ -1466,6 +1466,35 @@ CreateProcess/inherit_off	exit=2900
 CreateProcess/stdio_roundtrip	exit=3b000d27 out=ab broken err=e broken kept=- after=- again=e109
 CreateProcess/stdio_empty	exit=3b000d07 out=- broken err=e broken kept=- after=- again=e109
 CreateProcess/stdio_hold	exit=3b000d27 out=ab alive err=e broken kept=h after=broken again=e109
+CreateProcess/env_default_names	1111111111111111111101111111111111
+CreateProcess/env_default_systemroot	C:\Windows
+CreateProcess/env_default_windir	C:\Windows
+CreateProcess/env_default_comspec	C:\Windows\system32\cmd.exe
+CreateProcess/env_default_os	Windows_NT
+CreateProcess/env_default_systemdrive	C:
+CreateProcess/env_default_programfiles	C:\Program Files
+CreateProcess/env_default_programfiles_x86	C:\Program Files (x86)
+CreateProcess/env_default_programw6432	C:\Program Files
+CreateProcess/env_default_commonprogramfiles	C:\Program Files\Common Files
+CreateProcess/env_default_programdata	C:\ProgramData
+CreateProcess/env_default_allusersprofile	C:\ProgramData
+CreateProcess/env_default_public	C:\Users\Public
+CreateProcess/env_default_processor_architecture	AMD64
+CreateProcess/env_default_processor_architew6432	-
+CreateProcess/env_default_driverdata	C:\Windows\System32\Drivers\DriverData
+CreateProcess/env_default_path	abcde
+CreateProcess/env_default_user	profile=1 appdata=1 local=1 home=1 temp=0 tmp=1
+CreateProcess/env_default_shape	hidden=0 sorted=0
+CreateProcess/env_self_processor_architecture	AMD64
+CreateProcess/env_self_processor_architew6432	-
+CreateProcess/env_self_programfiles	C:\Program Files
+CreateProcess/env_self_commonprogramfiles	C:\Program Files\Common Files
+CreateProcess/env_self_systemroot	C:\Windows
+CreateProcess/env_child_null_same	exit=440001
+CreateProcess/env_child_given	exit=44040d
+CreateProcess/env_child_unsorted	exit=440301
+CreateProcess/env_child_empty	exit=440000
+CreateProcess/env_child_ansi	exit=440101
 NtFsControlFile/pipe_peek_empty	00000000 iosb=written info=10 state=3 available=0 messages=0 length=0 data=
 NtFsControlFile/pipe_peek	00000000 iosb=written info=13 state=3 available=3 messages=0 length=0 data=abc
 NtFsControlFile/pipe_peek_one_byte	00000000 iosb=written info=11 state=3 available=3 messages=0 length=0 data=a
