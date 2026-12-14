@@ -16,3 +16,8 @@ path = "src/main.rs"
 base-nt = { path = "../nt" }
 base-pe = { path = "../pe" }
 libc = "0.2"
+
+# 要在 Mac 的主线程上查（ADR 0237）：自己当 main，libtest 不在主线程上跑测试
+[[test]]
+name = "main_thread"
+harness = false

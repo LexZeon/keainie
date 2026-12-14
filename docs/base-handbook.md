@@ -402,9 +402,12 @@
     **窗口是谁的也做了**（[ADR 0236](adr/0236-whose-window.md)，这一组底座 3 轮的第二轮）：窗口题加了 GetWindowThreadProcessId 两问，
     真 Windows 两版一样；底座照答 NtUserCallHwndParam 的 17 号。窗口题 205 / 234（销毁那一问等做 DestroyWindow），整卷不变。
     三角形过了交换链的进程检查，停在 DXMT 要 Mac 的视图：「Failed to create metal view」（winemetal 的 unix 那一侧经 dlsym 找 `macdrv_functions`）。
-    **下一轮底座**（这一组的第三轮）：线程照 Wine 摆、AppKit 第一次要窗口时才起（ADR 0234 量过：起 AppKit 17 到 56 毫秒，每次窗口操作来回 9.4 微秒），
-    建窗口时真开一个 NSWindow；`macdrv_functions` 表只给 DXMT 要的四项：`get_win_data`、`release_win_data`（窗口数据里它只读客户区视图）、
-    `macdrv_view_create_metal_view`、`macdrv_view_get_metal_layer`。先写测试：建窗口以后经这张表能拿到视图和 CAMetalLayer。
+    **线程摆好了**（[ADR 0237](adr/0237-mac-main-thread-for-mac.md)，这一组底座 3 轮的第三轮）：Windows 的主线程另开一条 Mac 线程（QoS 照主线程的给），
+    Mac 的主线程等着做 `main_thread::on_main` 交来的事，头一回有事才装 CoreFoundation、转 run loop。启动、系统调用、窗口题、整卷都不变。
+    **下一轮是主线**：搬 main.rs 的文字（Codex T-264 的表在桥上 `研究成果/Codex/成品/T-264/`，复用 cli.warning、新加 172 键）。
+    **再下一轮底座**：真窗口。ShowWindow 时经 `on_main` 在主线程上建 NSWindow 和客户区视图（头一回起 AppKit）；导出 `macdrv_functions`，
+    只给 DXMT 要的四项：`get_win_data`、`release_win_data`（窗口数据里它只读客户区视图）、`macdrv_view_create_metal_view`、`macdrv_view_get_metal_layer`。
+    先写测试：建窗口以后经这张表能拿到视图和 CAMetalLayer。Codex T-265 会给 winemac.drv 那四项的对接线索（成员次序、偏移、在哪条线程上做）。
     之后：PeekMessage、销毁 → 三角形画出来。DC、改大小这些画出来以后再补。计时精度（NtSetTimerResolution）等问过真 Windows 再做。
     底座那一轮的第一条命令：`grep -n "macdrv_functions\|get_win_data\|client_cocoa_view\|dlsym" ~/.keainie/build/dxmt-src/src/winemetal/unix/winemetal_unix.c | head -20`
     （只当对接线索）。

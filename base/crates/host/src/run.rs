@@ -353,15 +353,18 @@ pub fn run_in_ntdll(
         Ok((Arc::new(MacProcess::Child(created.process)), created.thread))
     }));
 
-    let thread = Thread::new(process)?;
-    let main = Arc::new(base_nt::thread::Thread::new(entry));
-    thread.set_ids(base_nt::process::this_id().into(), main.id());
-    main.set_teb(thread.teb() as u64);
-    main.started();
-    let _main = main.enter();
-    // 是别的底座开的子进程：说装好了，等那边放行再跑（ADR 0211）
-    crate::child::ready_and_wait(base_nt::process::this_id(), main.id(), process.peb() as u64);
-    thread.start_in_ntdll(init, thread_start, entry, process.peb() as u64)
+    // Windows 的主线程另开一条 Mac 线程跑，Mac 的主线程留给 Mac 的框架（ADR 0237）
+    crate::main_thread::hand_off(move || {
+        let thread = Thread::new(process)?;
+        let main = Arc::new(base_nt::thread::Thread::new(entry));
+        thread.set_ids(base_nt::process::this_id().into(), main.id());
+        main.set_teb(thread.teb() as u64);
+        main.started();
+        let _main = main.enter();
+        // 是别的底座开的子进程：说装好了，等那边放行再跑（ADR 0211）
+        crate::child::ready_and_wait(base_nt::process::this_id(), main.id(), process.peb() as u64);
+        thread.start_in_ntdll(init, thread_start, entry, process.peb() as u64)
+    })
 }
 
 #[cfg(test)]

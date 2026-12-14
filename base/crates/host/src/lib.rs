@@ -15,6 +15,7 @@ pub mod display;
 pub mod files;
 pub mod gdi;
 pub mod load;
+pub mod main_thread;
 pub mod memory;
 pub mod nls;
 pub mod pages;
