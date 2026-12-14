@@ -295,3 +295,4 @@
 | 2026-12-13 | 新底座看一次时间从 73 纳秒降到 55 纳秒（Wine 52）：查出大半时间花在换算上，改成直接读系统时钟；考卷分数不变 | [ADR 0208](docs/adr/0208-where-a-cheap-call-spends-its-time.md) |
 | 2026-12-13 | 问了真 Windows 开子进程的 15 道题（四台服务器、一台 Windows 11、Wine 答得一样），新底座下一步照着学会开子进程；考卷 1398 / 1459 | [ADR 0209](docs/adr/0209-ask-windows-about-child-processes.md) |
 | 2026-12-13 | 关掉程序后 Wine 的后台进程再留 30 秒：这期间再打开同一个环境里的程序从约 1 秒变成约 0.1 秒；改设置时空着就先停，有程序就等；不想留用 env set --linger 0 | [ADR 0210](docs/adr/0210-keep-the-session-30-seconds.md) |
+| 2026-12-13 | 新底座学会开子进程：程序开别的程序、等它结束、拿回完整的退出码都对了；开子进程的 15 道对了 12 道，结束进程的 15 道对了 14 道（以前都开不了）；考卷 1398 → 1424 / 1459 | [ADR 0211](docs/adr/0211-base-starts-child-processes.md) |

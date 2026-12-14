@@ -116,6 +116,8 @@ impl Machine {
 pub struct ProcessFacts {
     pub peb: u64,
     pub id: u32,
+    /// 结束了的退出码（别的进程，ADR 0211）；还在跑是 `None`
+    pub exit: Option<u32>,
 }
 
 /// 查到的东西：一共多大，和要写的那几格（从哪个字节起、值、几个字节）。别的字节不动：真 Windows 也不写（q_info.h 的 untouched）。
@@ -180,8 +182,9 @@ pub fn process_affinity_mask(machine: Machine, length: u64) -> Answer {
 /// ProcessBasicInformation。长度不对时不写实际要多大（NtQueryInformationProcess/basic_short_need）
 pub fn process_basic_information(this: ProcessFacts, machine: Machine) -> Answer {
     let fields = vec![
-        // 第一格：还在跑的进程是 103（STATUS_PENDING），只写 4 个字节，后面 4 个不动（NtQueryInformationProcess/basic_fields 的 untouched=4,1c）
-        (0, 0x103, 4),
+        // 第一格：还在跑的进程是 103（STATUS_PENDING），结束了是退出码（CreateProcess/after_exit）；
+        // 只写 4 个字节，后面 4 个不动（NtQueryInformationProcess/basic_fields 的 untouched=4,1c）
+        (0, this.exit.unwrap_or(0x103).into(), 4),
         (8, this.peb, 8),
         // 第三格是处理器掩码，第四格是优先级类别的基本优先级，也只写 4 个字节（同上）
         (0x10, machine.affinity(), 8),

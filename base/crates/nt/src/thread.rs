@@ -42,9 +42,22 @@ pub struct Thread {
     start: u64,
     /// 线程号（`GetCurrentThreadId`）
     id: u64,
+    /// 在哪个进程里（`GetProcessIdOfThread`）：这个进程的是 [`crate::process::this_id`]，子进程的主线程是子进程的（ADR 0211）
+    process: u32,
     state: Mutex<State>,
     /// 挂起的线程在这里等恢复
     resumed: Condvar,
+    /// 别的进程里的线程（子进程的主线程，ADR 0211）：恢复到 0 时叫一次，让它那边开始跑
+    elsewhere: Mutex<Option<Gate>>,
+}
+
+/// 别的进程里的线程恢复到 0 时要做的事。
+pub struct Gate(Box<dyn FnOnce() + Send>);
+
+impl std::fmt::Debug for Gate {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Gate")
+    }
 }
 
 #[derive(Debug, Default)]
@@ -80,9 +93,34 @@ impl Thread {
         Thread {
             start,
             id: next_id(),
+            process: crate::process::this_id(),
             state: Mutex::new(State { suspended: times, ..State::default() }),
             resumed: Condvar::new(),
+            elsewhere: Mutex::new(None),
         }
+    }
+    /// 别的进程里的线程（子进程的主线程，ADR 0211）：进程号、线程号是那边给的，挂起一次；恢复到 0 时叫 `run`（只叫一次）。
+    /// 它不算这个进程「还有几条在跑」（[`Thread::last`]），结束由 [`Thread::ended_elsewhere`] 记。
+    pub fn elsewhere(process: u32, id: u64, run: Box<dyn FnOnce() + Send>) -> Thread {
+        Thread {
+            start: 0,
+            id,
+            process,
+            state: Mutex::new(State { suspended: 1, ..State::default() }),
+            resumed: Condvar::new(),
+            elsewhere: Mutex::new(Some(Gate(run))),
+        }
+    }
+    /// 别的进程里的线程结束了：记下退出码（只记第一次），等它的醒过来。不动这个进程「还有几条在跑」。
+    pub fn ended_elsewhere(&self, code: u32) {
+        {
+            let mut state = self.state();
+            if state.exit.is_some() {
+                return;
+            }
+            state.exit = Some(code);
+        }
+        crate::wait::changed();
     }
     pub fn start(&self) -> u64 {
         self.start
@@ -109,11 +147,21 @@ impl Thread {
     }
     /// 恢复一次，返回原来挂起了几次（文档「ResumeThread」：没挂起的返回 0，不变）。减到 0 就让它跑。
     pub fn resume(&self) -> u32 {
-        let mut state = self.state();
-        let before = state.suspended;
-        state.suspended = before.saturating_sub(1);
-        if state.suspended == 0 {
-            self.resumed.notify_all();
+        let before = {
+            let mut state = self.state();
+            let before = state.suspended;
+            state.suspended = before.saturating_sub(1);
+            if state.suspended == 0 {
+                self.resumed.notify_all();
+            }
+            before
+        };
+        // 别的进程里的线程：第一次减到 0 时放它跑。不拿着锁叫（那边可能要等通道）
+        if before == 1 {
+            let gate = self.elsewhere.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take();
+            if let Some(Gate(run)) = gate {
+                run();
+            }
         }
         before
     }
@@ -226,7 +274,7 @@ pub fn target<H: Host>(handles: &Handles<Object<H>>, thread: Handle, needs: u32)
 }
 
 /// `THREAD_BASIC_INFORMATION`（Wine 的 include/winternl.h）：退出码、TEB、进程号和线程号、处理器掩码、优先级、基本优先级。
-/// 进程号是 [`crate::process::this_id`]（ADR 0196）。处理器掩码和两个优先级还没有题：掩码给全部处理器；优先级照借来的 kernelbase 的用法给 0
+/// 进程号是它在的那个进程的（ADR 0196；子进程的主线程，ADR 0211）。处理器掩码和两个优先级还没有题：掩码给全部处理器；优先级照借来的 kernelbase 的用法给 0
 /// （Wine 的 GetThreadPriority 直接返回 Priority，0 是 THREAD_PRIORITY_NORMAL）。
 fn basic(thread: &Thread) -> Vec<(usize, u64, usize)> {
     let processors = std::thread::available_parallelism().map_or(1, |n| n.get()).min(64);
@@ -234,7 +282,7 @@ fn basic(thread: &Thread) -> Vec<(usize, u64, usize)> {
     vec![
         (0, u64::from(thread.exit_code().unwrap_or(STILL_ACTIVE)), 8),
         (0x08, thread.teb(), 8),
-        (0x10, crate::process::this_id().into(), 8),
+        (0x10, thread.process.into(), 8),
         (0x18, thread.id(), 8),
         (0x20, mask, 8),
         (0x28, 0, 4),
@@ -245,6 +293,30 @@ fn basic(thread: &Thread) -> Vec<(usize, u64, usize)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_thread_elsewhere_runs_once_and_never_counts_here() {
+        let runs = Arc::new(AtomicUsize::new(0));
+        let counted = runs.clone();
+        let thread = Thread::elsewhere(
+            0x1000,
+            0x204,
+            Box::new(move || {
+                counted.fetch_add(1, Ordering::SeqCst);
+            }),
+        );
+        assert_eq!((thread.id(), thread.exit_code()), (0x204, None));
+        // 查它时进程号是那边的
+        assert_eq!(basic(&thread)[2].1, 0x1000);
+        // 第一次恢复：原来挂起 1 次，放那边跑；再恢复是 0，不再放
+        assert_eq!(thread.resume(), 1);
+        assert_eq!(thread.resume(), 0);
+        assert_eq!(runs.load(Ordering::SeqCst), 1);
+        // 那边结束：只记第一次的退出码（「还有几条在跑」别的测试也在改，这里不比）
+        thread.ended_elsewhere(0x2345_6700);
+        thread.ended_elsewhere(7);
+        assert_eq!(thread.exit_code(), Some(0x2345_6700));
+    }
 
     #[test]
     fn a_suspended_thread_waits_until_resumed_as_often_as_suspended() {

@@ -96,6 +96,8 @@ impl Status {
     /// 读到了文件末尾，一个字节都没读到（文档「NtReadFile」）
     pub const END_OF_FILE: Status = Status(0xC000_0011);
     pub const UNSUCCESSFUL: Status = Status(0xC000_0001);
+    /// 资源不够（文档「NTSTATUS Values」）：开子进程时系统不给开进程、建通道
+    pub const INSUFFICIENT_RESOURCES: Status = Status(0xC000_009A);
     pub const INVALID_IMAGE_FORMAT: Status = Status(0xC000_007B);
     pub const INVALID_IMAGE_NOT_MZ: Status = Status(0xC000_012F);
     pub const INVALID_IMAGE_PROTECT: Status = Status(0xC000_0130);

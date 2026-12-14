@@ -31,18 +31,40 @@ impl Host for Mac {
     type Pages = MacPages;
 }
 
-/// 进程句柄能指的：现在只有这个进程自己（复制当前进程的伪句柄得来的，ADR 0171）。还没有哪个系统调用能拿到别的进程
+/// 进程句柄能指的：这个进程自己（复制当前进程的伪句柄得来的，ADR 0171），和它开的子进程（ADR 0211）
 pub enum MacProcess {
     This,
+    Child(Arc<crate::child::Child>),
 }
 
 impl process::Process for MacProcess {
     fn is_this_process(&self) -> bool {
-        true
+        matches!(self, MacProcess::This)
     }
-    /// 结束这个进程自己由 `terminate` 先认出来、自己退出，走不到这里
-    fn end(&self, _: u32) -> Result<(), Status> {
-        unreachable!("只有这个进程自己的句柄")
+    fn id(&self) -> u32 {
+        match self {
+            MacProcess::This => process::this_id(),
+            MacProcess::Child(child) => child.id,
+        }
+    }
+    fn exit_code(&self) -> Option<u32> {
+        match self {
+            MacProcess::This => None,
+            MacProcess::Child(child) => child.exit_code(),
+        }
+    }
+    fn peb(&self) -> u64 {
+        match self {
+            MacProcess::This => 0,
+            MacProcess::Child(child) => child.peb,
+        }
+    }
+    fn end(&self, code: u32) -> Result<(), Status> {
+        match self {
+            // 结束这个进程自己由 `terminate` 先认出来、自己退出，走不到这里
+            MacProcess::This => unreachable!("这个进程自己的句柄"),
+            MacProcess::Child(child) => child.end(code),
+        }
     }
     fn this() -> Option<Self> {
         Some(MacProcess::This)
@@ -63,6 +85,8 @@ impl ThisProcess for Current {
 /// 整个进程马上结束，退出码照 Windows 的换成 Mac 的。
 /// 用 _exit：exit 会执行 Mac 这边的收尾函数，别的线程这时可能拿着它们要的锁。
 pub fn exit_now(code: u32) -> ! {
+    // 是别的底座开的子进程：先把完整的退出码交回去（ADR 0211）
+    crate::child::report_exit(code);
     // 安全：不再回来
     unsafe { libc::_exit(mac_exit_code(code).into()) }
 }
@@ -134,6 +158,7 @@ fn set_drives(drives: &files::Drives, system: &Path) -> Result<(), Error> {
 /// 和 [`run`] 一样执行 `exe`，但走 ntdll.dll 自己的启动流程（ADR 0162）：只放 exe 和 ntdll.dll，往 ntdll.dll 里填 unix 调用的入口，
 /// 再照 Wine 的 unix 侧从 `LdrInitializeThunk` 进去。exe 的导入、TLS、要装的 dll 都交给 ntdll.dll 的装载器。
 pub fn run_in_ntdll(ntdll: &Path, exe: &Path, mut start: Start) -> Result<Infallible, Error> {
+    let ntdll_path = ntdll.to_path_buf();
     let file = std::fs::read(exe).map_err(|e| Error::File(exe.to_path_buf(), e))?;
     let image = Image::parse(&file)?;
     if image.characteristics & FILE_DLL != 0 {
@@ -184,6 +209,11 @@ pub fn run_in_ntdll(ntdll: &Path, exe: &Path, mut start: Start) -> Result<Infall
     // 别的线程也要用，跟进程一样长（进程结束时整个 Mac 进程退出）
     let process: &'static Process = Box::leak(Box::new(process));
     calls.set_spawn(Box::new(move |new| crate::thread::spawn(process, init, thread_start, new)));
+    // 子进程用同一个 ntdll.dll（ADR 0211）
+    calls.set_process_spawn(Box::new(move |exe, launch| {
+        let created = crate::child::create(&ntdll_path, &exe, &launch)?;
+        Ok((Arc::new(MacProcess::Child(created.process)), created.thread))
+    }));
 
     let thread = Thread::new(process)?;
     let main = Arc::new(base_nt::thread::Thread::new(entry));
@@ -191,5 +221,7 @@ pub fn run_in_ntdll(ntdll: &Path, exe: &Path, mut start: Start) -> Result<Infall
     main.set_teb(thread.teb() as u64);
     main.started();
     let _main = main.enter();
+    // 是别的底座开的子进程：说装好了，等那边放行再跑（ADR 0211）
+    crate::child::ready_and_wait(base_nt::process::this_id(), main.id(), process.peb() as u64);
     thread.start_in_ntdll(init, thread_start, entry, process.peb() as u64)
 }

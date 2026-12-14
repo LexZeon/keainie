@@ -22,6 +22,25 @@ fn start() -> Result<std::convert::Infallible, Box<dyn std::error::Error>> {
     use base_nt::start::{command_line, windows_path, Start};
     let arguments = std::env::args_os().skip(1).map(|a| a.into_string());
     let mut arguments = arguments.collect::<Result<Vec<String>, _>>().map_err(|a| format!("参数不是 UTF-8：{a:?}"))?;
+    // 别的底座开的子进程（ADR 0211）：程序看到的东西从通道拿
+    if arguments.first().is_some_and(|a| a == "--child") {
+        let [_, ntdll, exe] = &arguments[..] else {
+            return Err("用法：keainie-base --child <ntdll.dll> <程序.exe>".into());
+        };
+        let launch = base_host::child::take_channel()?;
+        let start = Start {
+            image: &launch.image,
+            directory: &launch.directory,
+            command_line: &launch.command_line,
+            environment: &launch.environment,
+            input: 0,
+            output: 0,
+            error: 0,
+        };
+        let Err(error) = base_host::run::run_in_ntdll(ntdll.as_ref(), exe.as_ref(), start);
+        base_host::child::report_failure(base_host::child::status_of(&error));
+        return Err(error.into());
+    }
     let in_ntdll = arguments.first().is_some_and(|a| a == "--ntdll-start");
     if in_ntdll {
         arguments.remove(0);

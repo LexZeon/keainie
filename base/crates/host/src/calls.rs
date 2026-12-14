@@ -61,6 +61,16 @@ pub struct NewThread {
 /// 开线程：返回新线程的 TEB 在哪
 pub type Spawn = Box<dyn Fn(NewThread) -> Result<u64, Status> + Send + Sync>;
 
+/// 开子进程（ADR 0211）：程序在 Mac 上的路径、子程序启动要的东西 → 进程，和它的主线程在这边的替身（挂起着）
+pub type ProcessSpawn<H> = Box<
+    dyn Fn(
+            std::path::PathBuf,
+            crate::child::Launch,
+        ) -> Result<(Arc<<H as Host>::Process>, Arc<base_nt::thread::Thread>), Status>
+        + Send
+        + Sync,
+>;
+
 /// `NtCreateThreadEx` 的标志（Wine 的 include/winternl.h 的 THREAD_CREATE_FLAGS_*）
 const CREATE_SUSPENDED: u32 = 0x1;
 const CREATE_SKIP_THREAD_ATTACH: u32 = 0x2;
@@ -73,6 +83,19 @@ pub const SKIP_LOADER_INIT: u16 = 0x4000;
 /// 属性表里的两种（Wine 的 include/winternl.h：PsAttributeClientId、PsAttributeTebAddress，加上 PS_ATTRIBUTE_THREAD）
 const ATTRIBUTE_CLIENT_ID: u64 = 0x1_0003;
 const ATTRIBUTE_TEB_ADDRESS: u64 = 0x1_0004;
+/// 开进程时程序的 NT 路径（PsAttributeImageName 加 PS_ATTRIBUTE_INPUT，同上）
+const ATTRIBUTE_IMAGE_NAME: u64 = 0x2_0005;
+/// 启动参数（RTL_USER_PROCESS_PARAMETERS）里几样东西的位置，和 [`base_nt::start`] 摆的一样
+mod parameters {
+    pub const FLAGS: u64 = 0x08;
+    pub const CURRENT_DIRECTORY: u64 = 0x38;
+    pub const IMAGE_PATH: u64 = 0x60;
+    pub const COMMAND_LINE: u64 = 0x70;
+    pub const ENVIRONMENT: u64 = 0x80;
+    pub const ENVIRONMENT_SIZE: u64 = 0x3f0;
+    /// FLAGS 的最低位：里面的字符串指针已经是真地址；没有这一位时是从启动参数开头算的偏移（start/flags）
+    pub const NORMALIZED: u32 = 1;
+}
 
 thread_local! {
     /// 这条线程在系统调用里说要结束自己（`NtTerminateThread`），回到 Mac 这一侧以后由 `thread` 照这个退出码收尾
@@ -112,6 +135,8 @@ pub struct Calls<H: Host, P> {
     nls: std::sync::OnceLock<std::path::PathBuf>,
     /// 怎么开一条线程（ADR 0194），由启动程序装上（[`Calls::set_spawn`]）
     spawn: std::sync::OnceLock<Spawn>,
+    /// 怎么开子进程（ADR 0211），由启动程序装上（[`Calls::set_process_spawn`]）
+    processes: std::sync::OnceLock<ProcessSpawn<H>>,
 }
 
 type Handler<H, P> = fn(&Calls<H, P>, &Arguments) -> Status;
@@ -258,7 +283,13 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             reserved_peak: AtomicU64::new(0),
             nls: std::sync::OnceLock::new(),
             spawn: std::sync::OnceLock::new(),
+            processes: std::sync::OnceLock::new(),
         }
+    }
+
+    /// 以后 `NtCreateUserProcess` 用这个开子进程（ADR 0211）。只能设一次。
+    pub fn set_process_spawn(&self, spawn: ProcessSpawn<H>) {
+        let _ = self.processes.set(spawn);
     }
 
     /// 以后 `NtCreateThreadEx` 用这个开线程（ADR 0194）。只能设一次。
@@ -291,6 +322,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             "NtClose" => Self::close,
             "NtCreateEvent" => Self::create_event,
             "NtCreateThreadEx" => Self::create_thread,
+            "NtCreateUserProcess" => Self::create_user_process,
             "NtOpenProcessToken" => Self::open_process_token,
             "NtOpenProcessTokenEx" => Self::open_process_token_ex,
             "NtSetEvent" => Self::set_event,
@@ -895,7 +927,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// 这个进程的 PEB 和进程号。进程号是 Mac 的乘 4（ADR 0196）：线程数据块里也写这个，GetCurrentProcessId 读的是那里
     pub fn this_process(&self) -> ProcessFacts {
-        ProcessFacts { peb: self.peb.load(Ordering::Relaxed), id: base_nt::process::this_id() }
+        ProcessFacts { peb: self.peb.load(Ordering::Relaxed), id: base_nt::process::this_id(), exit: None }
     }
 
     /// 写查到的东西，和实际多大。长度不对、写不了的照真 Windows（q_info.h）
@@ -923,14 +955,17 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     fn query_process(&self, a: &Arguments) -> Status {
         let length = a.get(3) & 0xffff_ffff;
         let query = || {
+            let check = || info::check_process(&self.handles, a.handle(0));
+            // 先看查什么，再看句柄，最后看长度；子进程（ADR 0211）先只答第 0 类
             let answer = match a.get(1) as u32 {
-                info::PROCESS_BASIC_INFORMATION => info::process_basic_information(self.this_process(), self.machine),
-                info::PROCESS_PRIORITY_CLASS => info::process_priority_class(),
-                info::PROCESS_AFFINITY_MASK => info::process_affinity_mask(self.machine, length),
-                info::PROCESS_VM_COUNTERS => info::process_vm_counters(self.usage(), length),
+                info::PROCESS_BASIC_INFORMATION => {
+                    info::process_basic_information(self.process_facts(a.handle(0))?, self.machine)
+                }
+                info::PROCESS_PRIORITY_CLASS => check().map(|()| info::process_priority_class())?,
+                info::PROCESS_AFFINITY_MASK => check().map(|()| info::process_affinity_mask(self.machine, length))?,
+                info::PROCESS_VM_COUNTERS => check().map(|()| info::process_vm_counters(self.usage(), length))?,
                 _ => return Err(Status::INVALID_INFO_CLASS),
             };
-            info::check_process(&self.handles, a.handle(0))?;
             self.give(a.get(2), length, a.get(4), &answer)
         };
         query().err().unwrap_or(Status::SUCCESS)
@@ -1229,7 +1264,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             match wait::wait_for_single(&self.handles, &self.memory, a.handle(0), a.get(2), now) {
                 Wait::Done(status) => {
                     if status == Status::NOT_IMPLEMENTED && crate::verbose() {
-                        eprintln!("底座：NtWaitForSingleObject 还不知道别的进程什么时候结束");
+                        eprintln!("底座：NtWaitForSingleObject 还不会等这种东西");
                     }
                     return status;
                 }
@@ -1240,7 +1275,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                     }
                     wait::wait_for_change(seen, Some(until));
                 }
-                Wait::Forever if base_nt::thread::Thread::last() => {
+                // 子进程还在的话，它结束时会触发（ADR 0211）
+                Wait::Forever if base_nt::thread::Thread::last() && !crate::child::any_running() => {
                     if crate::verbose() {
                         eprintln!(
                             "底座：NtWaitForSingleObject 要一直等一个没触发的东西，只剩这一条线程，没有谁能触发它"
@@ -1379,7 +1415,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let handle = self.handles.insert(Object::Thread(Arc::clone(&object)), access);
         self.memory.write(handle_at, &(handle as u64).to_le_bytes());
         if list != 0 {
-            self.fill_thread_attributes(list, object.id(), teb);
+            self.fill_attributes(list, (base_nt::process::this_id().into(), object.id()), teb);
         }
         // 不是挂起着开的，现在让它跑
         if flags & CREATE_SUSPENDED == 0 {
@@ -1388,23 +1424,175 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         Status::SUCCESS
     }
 
-    /// 属性表（PS_ATTRIBUTE_LIST：总长，后面一项 32 字节：种类、大小、值或地址、放实际大小的地方，Wine 的 include/winternl.h）：
-    /// 要线程号的写 CLIENT_ID（进程号、线程号），要 TEB 地址的写地址，都照给的大小截断，再写实际写了多少（照 Wine 的 update_attr_list）。
-    /// 别的种类不管。读写不了的就不写。
-    fn fill_thread_attributes(&self, list: u64, id: u64, teb: u64) {
-        let Some(total) = self.memory.read_i64(list) else { return };
-        let count = (total as u64).saturating_sub(8) / 32;
-        for i in 0..count.min(64) {
-            let at = list + 8 + i * 32;
-            let mut item = [0u8; 32];
-            if !self.memory.read(at, &mut item) {
-                return;
+    /// 句柄指着的进程的几样东西：这个进程自己的，或者子进程的（ADR 0211）。要能查（文档：PROCESS_QUERY_INFORMATION 或
+    /// PROCESS_QUERY_LIMITED_INFORMATION）。
+    fn process_facts(&self, handle: Handle) -> Result<ProcessFacts, Status> {
+        let access = base_nt::process::PROCESS_QUERY_INFORMATION | base_nt::process::PROCESS_QUERY_LIMITED_INFORMATION;
+        Ok(match base_nt::process::which(&self.handles, handle, access)? {
+            None => self.this_process(),
+            Some(other) => {
+                use process::Process as _;
+                ProcessFacts { peb: other.peb(), id: other.id(), exit: other.exit_code() }
             }
-            let field = |n: usize| u64::from_le_bytes(item[n * 8..n * 8 + 8].try_into().unwrap_or_default());
+        })
+    }
+
+    /// 文档「NtCreateUserProcess」没有公开，11 个参数照 Wine 的 include/winternl.h：放进程句柄、线程句柄的地方，两个权限，
+    /// 两个 OBJECT_ATTRIBUTES，进程的标志、线程的标志，启动参数（RTL_USER_PROCESS_PARAMETERS），PS_CREATE_INFO，属性表。
+    ///
+    /// 第一步（ADR 0211）：程序照属性表的 IMAGE_NAME 找，命令行、当前文件夹、环境变量从启动参数拿，另起一个底座跑它。
+    /// 开好时主线程挂着；线程的标志没有 CREATE_SUSPENDED 时马上放它跑（kernelbase 总是带着，自己再恢复）。
+    /// 句柄继承、父进程、令牌这些还不管。
+    fn create_user_process(&self, a: &Arguments) -> Status {
+        let Some(spawn) = self.processes.get() else { return Status::NOT_IMPLEMENTED };
+        let (process_at, thread_at, thread_flags, list) = (a.get(0), a.get(1), a.get(7) as u32, a.get(10));
+        if !self.memory.can_write(process_at, 8) || !self.memory.can_write(thread_at, 8) {
+            return Status::ACCESS_VIOLATION;
+        }
+        let launch = match self.read_launch(a.get(8)) {
+            Ok(launch) => launch,
+            Err(status) => return status,
+        };
+        let exe = match self.find_image(list) {
+            Ok(exe) => exe,
+            Err(status) => return status,
+        };
+        let (process, thread) = match spawn(exe, launch) {
+            Ok(created) => created,
+            Err(status) => return status,
+        };
+        let ids = {
+            use process::Process as _;
+            (u64::from(process.id()), thread.id())
+        };
+        let access = |given: u64, all: u32| if given as u32 == 0 { all } else { given as u32 };
+        let process_handle =
+            self.handles.insert(Object::Process(process), access(a.get(2), base_nt::duplicate::PROCESS_ALL_ACCESS));
+        let thread_handle = self
+            .handles
+            .insert(Object::Thread(Arc::clone(&thread)), access(a.get(3), base_nt::thread::THREAD_ALL_ACCESS));
+        self.memory.write(process_at, &(process_handle as u64).to_le_bytes());
+        self.memory.write(thread_at, &(thread_handle as u64).to_le_bytes());
+        if list != 0 {
+            // 子进程的 TEB 在它那边，这里不知道
+            self.fill_attributes(list, ids, 0);
+        }
+        if thread_flags & CREATE_SUSPENDED == 0 {
+            thread.resume();
+        }
+        Status::SUCCESS
+    }
+
+    /// 属性表里 IMAGE_NAME 给的程序（NT 路径，`\??\Z:\…`）在 Mac 上的哪里。先照 NtCreateSection 的规矩看它是不是 exe
+    /// （文件不是 PE 的说 C000012F 这些，`base_nt::image::status_of`），不成就不开进程。
+    fn find_image(&self, list: u64) -> Result<std::path::PathBuf, Status> {
+        let item = self.attributes(list).into_iter().find(|item| item[0] == ATTRIBUTE_IMAGE_NAME);
+        // 没给程序：没问过（Wine 的 kernelbase 总是给）
+        let [_, size, at, _] = item.ok_or(Status::INVALID_PARAMETER)?;
+        let text = self.read_utf16(at, size).ok_or(Status::ACCESS_VIOLATION)?;
+        let name = base_nt::names::Name { root: 0, text: Some(text), flags: 0 };
+        let path = match base_nt::dos::parse(&name)? {
+            base_nt::dos::Target::File(path) => path,
+            // NUL、命名管道：没问过
+            _ => return Err(Status::OBJECT_NAME_INVALID),
+        };
+        let found = crate::files::find(&self.drives, &path)?;
+        // 是个文件夹：没问过，照打开文件时「要的是文件、给的是文件夹」说
+        if found.metadata.is_dir() {
+            return Err(Status::FILE_IS_A_DIRECTORY);
+        }
+        let file = std::fs::read(&found.path).map_err(|_| Status::ACCESS_DENIED)?;
+        base_pe::Image::parse(&file).map_err(base_nt::image::status_of)?;
+        Ok(found.path)
+    }
+
+    /// 从程序的内存读 `size` 个字节的 UTF-16（`size` 是单数时丢掉最后一个字节）。
+    fn read_utf16(&self, at: u64, size: u64) -> Option<Vec<u16>> {
+        if size > 1 << 20 {
+            return None;
+        }
+        let mut bytes = vec![0u8; size as usize & !1];
+        (at != 0 || bytes.is_empty()).then_some(())?;
+        self.memory.read(at, &mut bytes).then_some(())?;
+        Some(bytes.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes(*c)).collect())
+    }
+
+    /// 启动参数里子程序要的：程序的 Windows 路径、当前文件夹、命令行、环境变量（文档「RTL_USER_PROCESS_PARAMETERS structure」，
+    /// 位置照 [`base_nt::start`]）。Mac 的路径和字符串是 UTF-8 的：不成对的 UTF-16 换成 U+FFFD（没问过）。
+    fn read_launch(&self, at: u64) -> Result<crate::child::Launch, Status> {
+        use parameters::*;
+        let mut fixed = [0u8; ENVIRONMENT_SIZE as usize + 8];
+        if at == 0 || !self.memory.read(at, &mut fixed) {
+            return Err(Status::ACCESS_VIOLATION);
+        }
+        let u64_at = |n: u64| u64::from_le_bytes(fixed[n as usize..n as usize + 8].try_into().unwrap_or_default());
+        let flags = u64_at(FLAGS) as u32;
+        let base = if flags & NORMALIZED == 0 { at } else { 0 };
+        let text = |n: u64| -> Result<String, Status> {
+            let (size, pointer) = (u64_at(n) & 0xffff, u64_at(n + 8));
+            if size == 0 || pointer == 0 {
+                return Ok(String::new());
+            }
+            let units = self.read_utf16(base + pointer, size).ok_or(Status::ACCESS_VIOLATION)?;
+            Ok(String::from_utf16_lossy(&units))
+        };
+        let mut directory = text(CURRENT_DIRECTORY)?;
+        if !directory.ends_with('\\') {
+            directory.push('\\');
+        }
+        let environment = self.read_environment(u64_at(ENVIRONMENT), u64_at(ENVIRONMENT_SIZE))?;
+        Ok(crate::child::Launch { image: text(IMAGE_PATH)?, directory, command_line: text(COMMAND_LINE)?, environment })
+    }
+
+    /// 环境变量块：一条一条「名字=值」，各以 0 结尾，最后再一个 0（文档「CreateProcessW」的 lpEnvironment）。
+    /// 给了多大就读多大；没给（0）就一段一段读到两个 0 为止。
+    fn read_environment(&self, at: u64, size: u64) -> Result<Vec<String>, Status> {
+        const MOST: u64 = 8 << 20;
+        if at == 0 {
+            return Ok(Vec::new());
+        }
+        let mut units = Vec::new();
+        if size != 0 {
+            units = self.read_utf16(at, size.min(MOST)).ok_or(Status::ACCESS_VIOLATION)?;
+        } else {
+            const PIECE: u64 = 512;
+            while !units.windows(2).any(|w| w == [0, 0]) && (units.len() as u64) * 2 < MOST {
+                let next = at + units.len() as u64 * 2;
+                let piece = self.read_utf16(next, PIECE).or_else(|| self.read_utf16(next, 2));
+                units.extend(piece.ok_or(Status::ACCESS_VIOLATION)?);
+            }
+        }
+        Ok(units.split(|u| *u == 0).take_while(|entry| !entry.is_empty()).map(String::from_utf16_lossy).collect())
+    }
+
+    /// 属性表（PS_ATTRIBUTE_LIST：总长，后面一项 32 字节：种类、大小、值或地址、放实际大小的地方，Wine 的 include/winternl.h）
+    /// 里的每一项：种类、大小、值或地址、放实际大小的地方。最多看 64 项，读不了就停。
+    fn attributes(&self, list: u64) -> Vec<[u64; 4]> {
+        let Some(total) = self.memory.read_i64(list) else { return Vec::new() };
+        let count = (total as u64).saturating_sub(8) / 32;
+        let mut items = Vec::new();
+        for i in 0..count.min(64) {
+            let mut item = [0u8; 32];
+            if !self.memory.read(list + 8 + i * 32, &mut item) {
+                break;
+            }
+            items.push(std::array::from_fn(|n| {
+                u64::from_le_bytes(item[n * 8..n * 8 + 8].try_into().unwrap_or_default())
+            }));
+        }
+        items
+    }
+
+    /// 属性表里要线程号的写 CLIENT_ID（进程号、线程号，文档「CLIENT_ID」），要 TEB 地址的写地址，都照给的大小截断，
+    /// 再写实际写了多少（照 Wine 的 update_attr_list）。别的种类不管。写不了的就不写。
+    fn fill_attributes(&self, list: u64, (process, thread): (u64, u64), teb: u64) {
+        for item in self.attributes(list) {
+            let field = |n: usize| item[n];
             let mut value = [0u8; 16];
             let size = match field(0) {
                 ATTRIBUTE_CLIENT_ID => {
-                    value[8..].copy_from_slice(&id.to_le_bytes());
+                    value[..8].copy_from_slice(&process.to_le_bytes());
+                    value[8..].copy_from_slice(&thread.to_le_bytes());
                     field(1).min(16)
                 }
                 ATTRIBUTE_TEB_ADDRESS => {

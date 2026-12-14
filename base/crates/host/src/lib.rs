@@ -8,6 +8,7 @@
 pub mod api_sets;
 pub mod blocks;
 pub mod calls;
+pub mod child;
 pub mod files;
 pub mod load;
 pub mod memory;

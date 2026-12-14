@@ -39,8 +39,8 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// 建不成时说什么（NtCreateSection/image_*）。
-fn status_of(error: Error) -> Status {
+/// 建不成时说什么（NtCreateSection/image_*）。开子进程时也照它（ADR 0211）。
+pub fn status_of(error: Error) -> Status {
     match error {
         Error::NotMz => Status::INVALID_IMAGE_NOT_MZ,
         Error::NotPe => Status::INVALID_IMAGE_PROTECT,

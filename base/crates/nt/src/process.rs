@@ -30,6 +30,18 @@ fn id_from_mac(mac: u32) -> u32 {
 /// 句柄指着的一个进程。
 pub trait Process {
     fn is_this_process(&self) -> bool;
+    /// 进程号（程序看到的，[`this_id`] 的那种）。
+    fn id(&self) -> u32 {
+        this_id()
+    }
+    /// 结束了的退出码；还在跑、或者不知道的是 `None`（ADR 0211：子进程结束时由那边交回完整的 32 位）。
+    fn exit_code(&self) -> Option<u32> {
+        None
+    }
+    /// 它的 PEB 在它那边的哪个地址（别的进程，ADR 0211）；这个进程自己的由调用方另外知道。
+    fn peb(&self) -> u64 {
+        0
+    }
     /// 指着这个进程自己的：复制当前进程的伪句柄时用（ADR 0171）。给不了的（测试里只用别的进程的）是 `None`，复制时答没做
     fn this() -> Option<Self>
     where
@@ -99,13 +111,25 @@ pub fn terminate<H: Host>(
 ///
 /// 动别的进程的内存还没做，返回 [`Status::NOT_IMPLEMENTED`]。
 pub fn check_is_this<H: Host>(handles: &Handles<Object<H>>, process: Handle, access: u32) -> Result<(), Status> {
+    match which(handles, process, access)? {
+        None => Ok(()),
+        Some(_) => Err(Status::NOT_IMPLEMENTED),
+    }
+}
+
+/// 句柄指着哪个进程：这个进程自己是 `None`，别的进程（子进程，ADR 0211）是它。权限不够、不是进程的错误和 [`check_is_this`] 一样。
+pub fn which<H: Host>(
+    handles: &Handles<Object<H>>,
+    process: Handle,
+    access: u32,
+) -> Result<Option<std::sync::Arc<H::Process>>, Status> {
     match process {
-        CURRENT_PROCESS => Ok(()),
+        CURRENT_PROCESS => Ok(None),
         CURRENT_THREAD => Err(Status::OBJECT_TYPE_MISMATCH),
         handle => match handles.get(handle)? {
             Opened { object: Object::Process(_), access: has } if has & access == 0 => Err(Status::ACCESS_DENIED),
-            Opened { object: Object::Process(p), .. } if p.is_this_process() => Ok(()),
-            Opened { object: Object::Process(_), .. } => Err(Status::NOT_IMPLEMENTED),
+            Opened { object: Object::Process(p), .. } if p.is_this_process() => Ok(None),
+            Opened { object: Object::Process(p), .. } => Ok(Some(p)),
             _ => Err(Status::OBJECT_TYPE_MISMATCH),
         },
     }

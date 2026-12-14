@@ -16,7 +16,7 @@
 **底线**（不是推出来的，是给自己划的边界）：干净、合法；净室规则（[docs/LEGAL.md](LEGAL.md)），不绕反作弊和 DRM，照旧。
 
 对照现状（2026-12-13）：
-- 第 2 条最扎实：考卷 1429 道题全来自两台真 Windows，底座对上 1388 道。
+- 第 2 条最扎实：考卷 1459 道题全来自真 Windows，底座对上 1424 道（ADR 0211）。
 - 第 3 条还没量过：下一组底座先量性能（底座和 k7 比，ADR 0203）。
 - 第 1 条要靠真程序检验：挑一个真的开源程序当靶子（NEEDS_YOU.md 第 4 项等用户点头）。
 
@@ -48,7 +48,7 @@
 
 | 谁 | 单题 | 整卷 | 整卷里对的题：只换底座 | 整卷里对的题：再加改答案的 Wine 补丁 |
 |---|---|---|---|---|
-| 自己的底座 | **35 / 41**（x86_64、经钉死的 k6 ntdll.dll 的入口全对，2026-12-13：`NtClose`、`NtWriteFile`、`NtTerminateProcess`、`NtAllocateVirtualMemory`、`NtFreeVirtualMemory`、`NtProtectVirtualMemory`、`NtQueryVirtualMemory`、`NtCreateSection`、`NtMapViewOfSection`、`NtUnmapViewOfSection`、`NtQuerySection`、`NtOpenDirectoryObject`、`NtOpenSection`、`NtQueryInformationProcess`、`NtQuerySystemInformation`、`NtQuerySystemTime`、`NtQueryInformationThread`、`NtQueryInformationToken`、`NtQueryVolumeInformationFile`、`NtQueryAttributesFile`、`NtOpenFile`、`NtCreateFile`、`NtCreateEvent`、`NtDuplicateObject`、`NtReadFile`、`NtCreateNamedPipeFile`、`NtQueryInformationFile`、`NtSetInformationFile`、`NtWaitForSingleObject`、`NtFsControlFile`、`NtDelayExecution`、`NtQueryObject`、`NtSetInformationObject`、`NtOpenSymbolicLinkObject`、`NtOpenProcessToken`（ADR 0195）；还差注册表 5 种） | **41 / 47**（2026-12-13，ADR 0209：第四十批多了开子进程一组 `CreateProcess`，还没全对；ADR 0204 看时间 `NtQueryPerformanceCounter` 全对时 41 / 46；ADR 0200 列举子键、列举值、查键全对时 40 / 45；ADR 0199 查系统全对时 37 / 42；ADR 0198 注册表 5 种调用全对时 36 / 42；ADR 0196 查进程全对时 31 / 42；ADR 0195 查令牌、打开令牌全对时 30 / 42；ADR 0194 查线程全对时 28 / 41；ADR 0191 第一次跑完全卷时 27，以前跑不完记 0。两种 ntdll.dll 一样） | **1398 / 1459**（ntdll.dll 只带 `0001`，ADR 0209；ADR 0204 时 1397 / 1444） | **1404 / 1459**（再加 `0002`，ADR 0209；ADR 0204 时 1403 / 1444） |
+| 自己的底座 | **35 / 41**（x86_64、经钉死的 k6 ntdll.dll 的入口全对，2026-12-13：`NtClose`、`NtWriteFile`、`NtTerminateProcess`、`NtAllocateVirtualMemory`、`NtFreeVirtualMemory`、`NtProtectVirtualMemory`、`NtQueryVirtualMemory`、`NtCreateSection`、`NtMapViewOfSection`、`NtUnmapViewOfSection`、`NtQuerySection`、`NtOpenDirectoryObject`、`NtOpenSection`、`NtQueryInformationProcess`、`NtQuerySystemInformation`、`NtQuerySystemTime`、`NtQueryInformationThread`、`NtQueryInformationToken`、`NtQueryVolumeInformationFile`、`NtQueryAttributesFile`、`NtOpenFile`、`NtCreateFile`、`NtCreateEvent`、`NtDuplicateObject`、`NtReadFile`、`NtCreateNamedPipeFile`、`NtQueryInformationFile`、`NtSetInformationFile`、`NtWaitForSingleObject`、`NtFsControlFile`、`NtDelayExecution`、`NtQueryObject`、`NtSetInformationObject`、`NtOpenSymbolicLinkObject`、`NtOpenProcessToken`（ADR 0195）；还差注册表 5 种） | **41 / 47**（2026-12-13，ADR 0211 底座开子进程以后照旧：`CreateProcess` 12 / 15、`NtTerminateProcess` 14 / 15 都还没全对；ADR 0209：第四十批多了开子进程一组 `CreateProcess`；ADR 0204 看时间 `NtQueryPerformanceCounter` 全对时 41 / 46；ADR 0200 列举子键、列举值、查键全对时 40 / 45；ADR 0199 查系统全对时 37 / 42；ADR 0198 注册表 5 种调用全对时 36 / 42；ADR 0196 查进程全对时 31 / 42；ADR 0195 查令牌、打开令牌全对时 30 / 42；ADR 0194 查线程全对时 28 / 41；ADR 0191 第一次跑完全卷时 27，以前跑不完记 0。两种 ntdll.dll 一样） | **1424 / 1459**（ntdll.dll 只带 `0001`，ADR 0211 底座开子进程；ADR 0209 时 1398；ADR 0204 时 1397 / 1444） | **1430 / 1459**（再加 `0002`，ADR 0211；ADR 0209 时 1404；ADR 0204 时 1403 / 1444） |
 | k6（参照，只答过前四批） | — | 13 / 21 | 119 / 144 | — |
 
 - **性能**（[ADR 0203](adr/0203-base-performance-column.md)、[0204](adr/0204-performance-counter.md)、[0205](adr/0205-read-the-clock-only-when-needed.md)，2026-12-13 15:01，
@@ -221,14 +221,20 @@
     整卷 1398 / 1404（共 1459）、按调用 41 / 47：底座开不了进程，这组只对了 `bad_directory`（Wine 的 kernelbase 先查目录）。
     `probe.exe only CreateProcess` 只问这一组。这一组底座 3 轮做完了。
   - 主线一轮：B112 程序都退出后会话再留 30 秒（ADR 0210）：退出 5 秒后再打开 1051 → 105 毫秒，冷启动 1028 → 1006；留着时 97 MB、CPU 2%。
-    改设置、换运行时、手柄要重启时空着的会话先停；还有程序就等，不结束程序。**下一轮是再下一组底座第 1 轮**（底座开子进程）。
+    改设置、换运行时、手柄要重启时空着的会话先停；还有程序就等，不结束程序。
+  - 再下一组底座第 1 轮：**底座开子进程**（ADR 0211）：每个子进程另起一个 `keainie-base --child`，父子之间私有的套接字
+    （开始、装好、放行、完整的 32 位退出码），父进程这边每个子进程一条收尾线程。`CreateProcess` 1 → 12 / 15，
+    `NtTerminateProcess` 0 → 14 / 15（题本身要先开子进程），整卷 **1424 / 1430**（共 1459），按调用照旧 41 / 47，没有一道原来对的变错。
+  - **下一轮插队修 ADR 0210 可能误停程序的路径**（Codex T-221，桥上 `研究成果/Codex/成品/T-221/INDEX.md`，没有实机误停证据，但误停会丢用户的东西）：
+    一帧空着就停 → 要连续几帧都空着、扫描读不全时不停；`msiexec` 只认只带服务选项的；停和复查共用一个截止时间、手柄刷新失败要看得见。
+    先把它的 `tests.patch` 里的测试改写成自己的，看着失败，再修。之后回到底座第 2 轮。
   - **性能什么时候做**（ADR 0208「后来」）：某一层比 Wine 慢，或者占到帧时间 1% 以上才做。便宜的调用已经和 Wine 打平。
     `counter()` 比系统时间的钟贵 8 纳秒，不单开一轮，顺手时最多一刻钟比 `mach_absolute_time`、`clock_gettime_nsec_np(CLOCK_UPTIME_RAW)`；
     量一小段：`cargo test --release --target x86_64-apple-darwin -p base-host --lib per_call_pieces -- --ignored --nocapture`；
     改了要用 `python3 -I tools/base-bench/compare.py <改以前> <改以后> <rt-0012 的 ntdll.dll> 7 <结果文件夹>` 比，变慢就退回。
-  - **再下一组底座第 1 轮：底座开子进程**（ADR 0209 的 15 道当门禁，结束进程那 15 道也靠它）。先定路子写 ADR：
-    Codex T-203 建议每个子进程另开一个 `keainie-base`、父子之间私有通道、先不建常驻服务、退出码整 32 位交回（桥上 `研究成果/Codex/成品/T-203/INDEX.md`「两条路线」）。
-    最小一步是 `CreateProcess/return`：开、等、读退出码；先单问 `probe.exe only CreateProcess`；
+  - **底座第 2 轮：跨进程的命名对象**（`CreateProcess/after_exit`：子进程打开父进程建的命名事件）。先定路子写 ADR：谁持有名字、
+    怎么等、进程结束时谁收；再做句柄继承（`inherit_on`、`inherit_off`，文件可以传 fd，事件跟着上一条）。
+    先单问 `probe.exe only CreateProcess`（现在 12 / 15）；`NtTerminateProcess/null_ends_other_threads` 是 ADR 0194 留下的结束别的线程，单独一步；
   - 第四十一批要出的题：`image_other_bits` 拆成 busy、free 两道（Codex T-216 题稿）；计数器跨页、一半能写（Codex T-218 写题稿）；
     `QueryPerformanceCounter` 和 `NtQueryPerformanceCounter` 是不是同一个钟（Codex T-213 的 `inside_win32`）；
   - `QueryPerformanceCounter` 不过桥：借来的 ntdll 自己决定要不要往下调，先读 Wine 的接口（对接），共享数据页的格子只当对接或线索（ADR 0201）；
@@ -248,7 +254,6 @@
     - 控制台句柄（写文件 11 道、查卷 1 道）：探针拿 `GetStdHandle` 的句柄写，底座还不认控制台；
     - Codex 审底座找到的（桥上 T-202，只当线索，修法和测试自己写）：共享区提交到一半失败时，几个视图看到的状态不一样
       （`space.rs` 先改共享区再逐个改视图，中途返回）；关掉的命名管道名字一直留在表里。失败时真 Windows 怎么回退先想办法出题问；
-    - 建子进程 `NtCreateUserProcess`（结束进程 14 道要它，大活，要先定路子；句柄的「继承」标志到那时才用得上）；
     - 程序自己建链接（`NtCreateSymbolicLinkObject`），`\??` 的盘符链接放进名字空间（ADR 0185 的「还没做」）。
   探针先编：`CC=x86_64-w64-mingw32-gcc tools/nt-answers/answers.sh build <探针>.exe`（ADR 0200 起 1429 道）。
   跑整卷：`KEAINIE_BASE_VERBOSE=1 keainie-base --ntdll-start <副本>/lib/wine/x86_64-windows/ntdll.dll <探针>.exe`，

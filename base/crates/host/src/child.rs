@@ -1,0 +1,405 @@
+// SPDX-License-Identifier: LGPL-2.1-or-later
+//! 子进程（ADR 0211）：`NtCreateUserProcess` 另起一个 `keainie-base`（同一个可执行文件，`--child`）跑子程序，
+//! 父子之间一条私有的本地套接字，子进程那边是 3 号 fd。不经 shell，不写盘，Mac 的环境变量不进 Windows 那边。
+//!
+//! 消息（1 字节种类、4 字节长度、内容，都是小端）：
+//! - 父 → 子 [`START`]：程序的 Windows 路径、当前文件夹、命令行、环境变量；
+//! - 子 → 父 [`READY`]：装好了，主线程挂着，带进程号、主线程号；[`FAIL`]：没装成，带状态码；
+//! - 父 → 子 [`RUN`]：主线程第一次恢复到 0（kernelbase 普通启动时自己调 `NtResumeThread`，Wine 的 dlls/kernelbase/process.c）；
+//! - 子 → 父 [`EXIT`]：进程结束的完整 32 位退出码。Mac 的退出码只有 8 位，0x12345600 会变成 1（ADR 0209 的 `return`）。
+//!
+//! 父进程这边每个子进程一条收尾线程：读到 EXIT 或者断开，再等 Mac 进程真的结束，才把退出码记到进程和主线程上。
+
+use base_nt::Status;
+use std::io::{Read, Write};
+use std::os::fd::{AsRawFd, FromRawFd};
+use std::os::unix::net::UnixStream;
+use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::time::Duration;
+
+pub const START: u8 = 1;
+pub const READY: u8 = 2;
+pub const FAIL: u8 = 3;
+pub const RUN: u8 = 4;
+pub const EXIT: u8 = 5;
+
+/// 子进程那边的通道在哪个 fd
+pub const CHANNEL_FD: i32 = 3;
+/// 一条消息最长多少（命令行最多 32767 个字，环境变量块文档没说上限，给宽一点）
+const MOST: usize = 16 << 20;
+/// 等子进程装好最多多久。装好只是放 exe 和 ntdll.dll，平时几十毫秒
+const READY_WITHIN: Duration = Duration::from_secs(60);
+
+/// 还没收完尾的子进程有几个。只剩一条线程、又要一直等时，有它们在就不算「没人能触发」
+static LIVE: AtomicUsize = AtomicUsize::new(0);
+
+pub fn any_running() -> bool {
+    LIVE.load(Ordering::Acquire) > 0
+}
+
+/// 子程序启动要的东西，路径都是 Windows 的写法（和 [`base_nt::start::Start`] 一样）。
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Launch {
+    pub image: String,
+    /// 带最后的反斜杠
+    pub directory: String,
+    pub command_line: String,
+    pub environment: Vec<String>,
+}
+
+impl Launch {
+    pub fn encode(&self) -> Vec<u8> {
+        let mut out = Vec::new();
+        for text in [&self.image, &self.directory, &self.command_line] {
+            put(&mut out, text.as_bytes());
+        }
+        out.extend_from_slice(&(self.environment.len() as u32).to_le_bytes());
+        for entry in &self.environment {
+            put(&mut out, entry.as_bytes());
+        }
+        out
+    }
+
+    pub fn decode(bytes: &[u8]) -> Option<Launch> {
+        let mut from = Fields { bytes, at: 0 };
+        let (image, directory, command_line) = (from.text()?, from.text()?, from.text()?);
+        let count = from.number()? as usize;
+        let environment = (0..count).map(|_| from.text()).collect::<Option<Vec<String>>>()?;
+        (from.at == bytes.len()).then_some(Launch { image, directory, command_line, environment })
+    }
+}
+
+/// 照 [`Launch::encode`] 的格式一项一项读
+struct Fields<'a> {
+    bytes: &'a [u8],
+    at: usize,
+}
+
+impl Fields<'_> {
+    fn number(&mut self) -> Option<u32> {
+        let value = u32_at(self.bytes, self.at)?;
+        self.at += 4;
+        Some(value)
+    }
+    fn text(&mut self) -> Option<String> {
+        let len = self.number()? as usize;
+        let text = String::from_utf8(self.bytes.get(self.at..self.at.checked_add(len)?)?.to_vec()).ok()?;
+        self.at += len;
+        Some(text)
+    }
+}
+
+fn put(out: &mut Vec<u8>, bytes: &[u8]) {
+    out.extend_from_slice(&(bytes.len() as u32).to_le_bytes());
+    out.extend_from_slice(bytes);
+}
+
+/// 写一条消息，一次写完（短写由 write_all 接着写）。
+pub fn send(to: &mut impl Write, kind: u8, body: &[u8]) -> std::io::Result<()> {
+    let mut frame = Vec::with_capacity(5 + body.len());
+    frame.push(kind);
+    frame.extend_from_slice(&(body.len() as u32).to_le_bytes());
+    frame.extend_from_slice(body);
+    to.write_all(&frame)
+}
+
+/// 读一条消息。对方关了（一个字节都没有）是 `Ok(None)`；读到一半断了、太长是错误。
+pub fn receive(from: &mut impl Read) -> std::io::Result<Option<(u8, Vec<u8>)>> {
+    let mut head = [0u8; 5];
+    let mut got = 0;
+    while got < head.len() {
+        match from.read(&mut head[got..])? {
+            0 if got == 0 => return Ok(None),
+            0 => return Err(std::io::ErrorKind::UnexpectedEof.into()),
+            n => got += n,
+        }
+    }
+    let len = u32::from_le_bytes(head[1..].try_into().unwrap_or_default()) as usize;
+    if len > MOST {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "消息太长"));
+    }
+    let mut body = vec![0u8; len];
+    from.read_exact(&mut body)?;
+    Ok(Some((head[0], body)))
+}
+
+fn u32_at(body: &[u8], at: usize) -> Option<u32> {
+    Some(u32::from_le_bytes(body.get(at..at + 4)?.try_into().ok()?))
+}
+
+/// 父进程这边的一个子进程。
+#[derive(Debug)]
+pub struct Child {
+    /// 程序看到的进程号（子进程自己报的）
+    pub id: u32,
+    /// 它的 PEB 在它那边的哪里（子进程自己报的）
+    pub peb: u64,
+    mac: u32,
+    state: Mutex<State>,
+}
+
+#[derive(Debug, Default)]
+struct State {
+    /// 收完尾的退出码
+    exit: Option<u32>,
+    /// 父进程这边结束了它（`NtTerminateProcess`）：给的退出码
+    ended_with: Option<u32>,
+}
+
+impl Child {
+    fn state(&self) -> std::sync::MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+    pub fn exit_code(&self) -> Option<u32> {
+        self.state().exit
+    }
+    /// 结束它（`NtTerminateProcess`）：退出码记成 `code`，Mac 进程用 SIGKILL 结束，收尾线程照常收。已经结束的答 C000010A。
+    pub fn end(&self, code: u32) -> Result<(), Status> {
+        let mut state = self.state();
+        if state.exit.is_some() || state.ended_with.is_some() {
+            return Err(Status::PROCESS_IS_TERMINATING);
+        }
+        state.ended_with = Some(code);
+        // 安全：只发信号给自己开的、还没收尾的进程（收尾以前进程号不会给别人）
+        unsafe { libc::kill(self.mac as i32, libc::SIGKILL) };
+        Ok(())
+    }
+}
+
+/// 开好的子进程：进程，和它的主线程在这边的替身（挂起一次，恢复到 0 时让那边跑）。
+pub struct Created {
+    pub process: Arc<Child>,
+    pub thread: Arc<base_nt::thread::Thread>,
+}
+
+/// 开一个子进程跑 `exe`（Mac 路径）。等它装好才返回。它在 Mac 上的当前文件夹和这个进程一样：
+/// 程序看到的当前文件夹是 `launch` 里的，底座找文件不看 Mac 的。
+pub fn create(ntdll: &Path, exe: &Path, launch: &Launch) -> Result<Created, Status> {
+    let me = std::env::current_exe().map_err(|_| Status::UNSUCCESSFUL)?;
+    let (mut parent, child_end) = UnixStream::pair().map_err(|_| Status::INSUFFICIENT_RESOURCES)?;
+    let mut command = std::process::Command::new(me);
+    command.arg("--child").arg(ntdll).arg(exe);
+    let fd = child_end.as_raw_fd();
+    // 安全：fork 以后、exec 以前只调 dup2、fcntl（异步信号安全）。把子进程那一端放到 3 号；原来的 fd 带着 CLOEXEC，exec 时自己关
+    unsafe {
+        use std::os::unix::process::CommandExt;
+        command.pre_exec(move || {
+            if fd == CHANNEL_FD {
+                if libc::fcntl(fd, libc::F_SETFD, 0) == -1 {
+                    return Err(std::io::Error::last_os_error());
+                }
+            } else if libc::dup2(fd, CHANNEL_FD) == -1 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+    let mut process = command.spawn().map_err(|_| Status::INSUFFICIENT_RESOURCES)?;
+    drop(child_end);
+    let fail = |process: &mut std::process::Child, status: Status| {
+        let _ = process.kill();
+        let _ = process.wait();
+        Err(status)
+    };
+    if send(&mut parent, START, &launch.encode()).is_err() {
+        return fail(&mut process, Status::UNSUCCESSFUL);
+    }
+    let _ = parent.set_read_timeout(Some(READY_WITHIN));
+    let (id, thread_id, peb) = match receive(&mut parent) {
+        Ok(Some((READY, body))) => match (u32_at(&body, 0), u32_at(&body, 4), u32_at(&body, 8), u32_at(&body, 12)) {
+            (Some(id), Some(thread), Some(low), Some(high)) => (id, thread, u64::from(high) << 32 | u64::from(low)),
+            _ => return fail(&mut process, Status::UNSUCCESSFUL),
+        },
+        Ok(Some((FAIL, body))) => {
+            return fail(&mut process, Status(u32_at(&body, 0).unwrap_or(Status::UNSUCCESSFUL.0)))
+        }
+        // 没装好就断了、超时、乱了：算没开成
+        _ => return fail(&mut process, Status::UNSUCCESSFUL),
+    };
+    let _ = parent.set_read_timeout(None);
+    let child = Arc::new(Child { id, peb, mac: process.id(), state: Mutex::new(State::default()) });
+    let gate = parent.try_clone().map_err(|_| Status::INSUFFICIENT_RESOURCES);
+    let mut gate = match gate {
+        Ok(gate) => gate,
+        Err(status) => return fail(&mut process, status),
+    };
+    let thread = Arc::new(base_nt::thread::Thread::elsewhere(
+        id,
+        thread_id.into(),
+        Box::new(move || {
+            // 那边已经没了的话写不进去，收尾线程会照常收
+            let _ = send(&mut gate, RUN, &[]);
+        }),
+    ));
+    LIVE.fetch_add(1, Ordering::AcqRel);
+    let (reaped, main) = (Arc::clone(&child), Arc::clone(&thread));
+    std::thread::spawn(move || reap(parent, process, &reaped, &main));
+    Ok(Created { process: child, thread })
+}
+
+/// 收尾：读到 EXIT 或者断开，等 Mac 进程结束，再把退出码记上、叫醒等它的。
+fn reap(mut channel: UnixStream, mut process: std::process::Child, child: &Child, main: &base_nt::thread::Thread) {
+    // 读到 EXIT 就不再等断开：同时开两个子进程时，通道的一端可能在设好 CLOEXEC 以前被另一个子进程继承，
+    // 那样要等到那个子进程也结束才断开
+    let mut reported = None;
+    while let Ok(Some((kind, body))) = receive(&mut channel) {
+        if kind == EXIT {
+            reported = u32_at(&body, 0);
+            break;
+        }
+    }
+    let status = process.wait();
+    let code = {
+        let mut state = child.state();
+        let code = state.ended_with.or(reported).unwrap_or_else(|| {
+            // 那边没交回退出码就没了（被信号结束、崩了）：拿 Mac 的退出码，至少不是 0
+            let mac = status.as_ref().ok().and_then(std::process::ExitStatus::code).unwrap_or(-1);
+            if crate::verbose() {
+                eprintln!("底座：子进程 {} 没交回退出码就结束了（Mac 的退出状态 {status:?}）", child.id);
+            }
+            match mac {
+                0 => 1,
+                code => code as u32,
+            }
+        });
+        state.exit = Some(code);
+        code
+    };
+    main.ended_elsewhere(code);
+    LIVE.fetch_sub(1, Ordering::AcqRel);
+    base_nt::wait::changed();
+}
+
+/// 子进程这边：从 3 号 fd 拿到的通道。拿到以后标上 CLOEXEC，再开的子进程不继承它。
+static CHANNEL: OnceLock<Mutex<UnixStream>> = OnceLock::new();
+
+/// 子进程开头调：接上通道、读 START。
+pub fn take_channel() -> std::io::Result<Launch> {
+    // 安全：父进程在 exec 以前把通道放在 3 号；只拿一次
+    let mut channel = unsafe { UnixStream::from_raw_fd(CHANNEL_FD) };
+    // 安全：只改这个 fd 的标志
+    unsafe { libc::fcntl(CHANNEL_FD, libc::F_SETFD, libc::FD_CLOEXEC) };
+    let launch = match receive(&mut channel)? {
+        Some((START, body)) => Launch::decode(&body),
+        _ => None,
+    };
+    let launch = launch.ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidData, "没收到 START"))?;
+    let _ = CHANNEL.set(Mutex::new(channel));
+    Ok(launch)
+}
+
+/// 是不是父进程开的子进程（拿到了通道）。
+pub fn is_child() -> bool {
+    CHANNEL.get().is_some()
+}
+
+/// 子进程这边：装好了，告诉父进程（进程号、主线程号、PEB 在哪），等它放行（RUN）。父进程没了就跟着结束。
+/// 不是子进程就马上返回。
+pub fn ready_and_wait(id: u32, thread: u64, peb: u64) {
+    let Some(channel) = CHANNEL.get() else { return };
+    let mut body = id.to_le_bytes().to_vec();
+    body.extend_from_slice(&(thread as u32).to_le_bytes());
+    body.extend_from_slice(&peb.to_le_bytes());
+    let mut reader = {
+        let mut channel = channel.lock().unwrap_or_else(PoisonError::into_inner);
+        if send(&mut *channel, READY, &body).is_err() {
+            give_up();
+        }
+        match channel.try_clone() {
+            Ok(reader) => reader,
+            Err(_) => give_up(),
+        }
+    };
+    loop {
+        match receive(&mut reader) {
+            Ok(Some((RUN, _))) => return,
+            Ok(Some(_)) => continue,
+            // 父进程没放行就没了（它被结束、它取消了）：不跑
+            _ => give_up(),
+        }
+    }
+}
+
+/// 没装成时告诉父进程的状态码：照 NtCreateSection 的（`base_nt::image::status_of`），别的没问过。
+pub fn status_of(error: &crate::load::Error) -> Status {
+    use crate::load::Error;
+    match error {
+        Error::Image(e) => base_nt::image::status_of(e.clone()),
+        Error::Status(status) => *status,
+        Error::File(_, e) if e.kind() == std::io::ErrorKind::NotFound => Status::OBJECT_NAME_NOT_FOUND,
+        Error::File(..) => Status::ACCESS_DENIED,
+        _ => Status::UNSUCCESSFUL,
+    }
+}
+
+/// 子进程这边：父进程没了、通道坏了，程序还没开始跑，直接结束（不交退出码，也没人收）。
+fn give_up() -> ! {
+    // 安全：不再回来；用 _exit 不跑 Mac 这边的收尾函数，和 `run::exit_now` 一样
+    unsafe { libc::_exit(1) }
+}
+
+/// 子进程这边：没装成，告诉父进程为什么。
+pub fn report_failure(status: Status) {
+    if let Some(channel) = CHANNEL.get() {
+        let mut channel = channel.lock().unwrap_or_else(PoisonError::into_inner);
+        let _ = send(&mut *channel, FAIL, &status.0.to_le_bytes());
+    }
+}
+
+/// 子进程这边：要结束了，交回完整的退出码。不是子进程就什么都不做。
+pub fn report_exit(code: u32) {
+    if let Some(channel) = CHANNEL.get() {
+        // 别的线程可能正拿着锁在写（很少）：拿不到就不等，父进程会按 Mac 的退出码收
+        if let Ok(mut channel) = channel.try_lock() {
+            let _ = send(&mut *channel, EXIT, &code.to_le_bytes());
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn launch_survives_the_channel_exactly() {
+        let launch = Launch {
+            image: r"Z:\tmp\probe.exe".into(),
+            directory: r"Z:\tmp\有 空格\".into(),
+            command_line: "\"Z:\\tmp\\probe.exe\" spawn line \"two words\" 雪 \"\"".into(),
+            environment: vec!["KEAINIE_SPAWN=雪".into(), "=C:=C:\\".into(), String::new()],
+        };
+        assert_eq!(Launch::decode(&launch.encode()), Some(launch.clone()));
+        let mut bytes = launch.encode();
+        bytes.push(0);
+        assert_eq!(Launch::decode(&bytes), None, "多出来的不收");
+        assert_eq!(Launch::decode(&launch.encode()[..10]), None, "短了不收");
+    }
+
+    #[test]
+    fn frames_survive_short_reads_and_tell_a_clean_end_from_a_cut() {
+        let mut wire = Vec::new();
+        send(&mut wire, EXIT, &0x1234_5600u32.to_le_bytes()).unwrap();
+        send(&mut wire, RUN, &[]).unwrap();
+        // 一次只给一个字节
+        struct Trickle(Vec<u8>, usize);
+        impl Read for Trickle {
+            fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
+                if self.1 >= self.0.len() || out.is_empty() {
+                    return Ok(0);
+                }
+                out[0] = self.0[self.1];
+                self.1 += 1;
+                Ok(1)
+            }
+        }
+        let mut from = Trickle(wire.clone(), 0);
+        assert_eq!(receive(&mut from).unwrap(), Some((EXIT, 0x1234_5600u32.to_le_bytes().to_vec())));
+        assert_eq!(receive(&mut from).unwrap(), Some((RUN, vec![])));
+        assert_eq!(receive(&mut from).unwrap(), None);
+        // 读到一半断了：是错误，不是「关了」
+        let mut cut = Trickle(wire[..3].to_vec(), 0);
+        assert!(receive(&mut cut).is_err());
+    }
+}

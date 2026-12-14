@@ -80,8 +80,8 @@ fn signaled<H: Host>(handles: &Handles<Object<H>>, handle: Handle) -> Result<boo
         Object::Thread(thread) if Thread::current().is_some_and(|me| Arc::ptr_eq(&me, &thread)) => Ok(false),
         // 线程结束了就算触发，一直是（文档「WaitForSingleObject」，ADR 0194）
         Object::Thread(thread) => Ok(thread.exit_code().is_some()),
-        // 别的进程什么时候结束，底座还不知道
-        Object::Process(_) => Err(Status::NOT_IMPLEMENTED),
+        // 别的进程结束了就算触发，一直是（文档「WaitForSingleObject」；子进程，ADR 0211）
+        Object::Process(process) => Ok(process.exit_code().is_some()),
         // 不能等的（/section、/directory、/directory_synchronize）；链接没问过
         Object::Section(_) | Object::Directory(_) | Object::Link(_) | Object::Token(_) | Object::Key(_) => {
             Err(Status::ACCESS_DENIED)
