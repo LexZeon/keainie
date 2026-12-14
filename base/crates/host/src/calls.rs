@@ -519,6 +519,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             "NtUserPostMessage" => Self::post_message,
             "NtUserPostQuitMessage" => Self::post_quit_message,
             "NtUserPeekMessage" => Self::peek_message,
+            "NtUserTranslateMessage" => Self::translate_message,
             "NtUserGetMessage" => Self::get_message,
             "NtUserGetQueueStatus" => Self::queue_status,
             "NtGdiDeleteObjectApp" => Self::gdi_delete_object,
@@ -2228,6 +2229,27 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         Status(1)
     }
 
+    /// 文档「TranslateMessage」（ADR 0258，[`base_nt::keyboard::translate`]）：按下出字的键，换成字符消息投进自己这条线程的队列；
+    /// 给的是按键消息答 1，别的答 0。MSG 读不到答 0
+    fn translate_message(&self, a: &Arguments) -> Status {
+        let mut bytes = [0u8; base_nt::queue::MSG_SIZE];
+        if !self.memory.read(a.get(0), &mut bytes) {
+            return Status(0);
+        }
+        let (answer, posted) = base_nt::keyboard::translate(&base_nt::queue::Message::from_bytes(&bytes));
+        if let Some(message) = posted {
+            let thread = Self::thread_id();
+            self.queues
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .entry(thread)
+                .or_default()
+                .post(message);
+            self.queue_changed.notify_all();
+        }
+        Status(u32::from(answer))
+    }
+
     /// 文档「PostQuitMessage」：给自己这条线程记一个 WM_QUIT（[`base_nt::queue::Queue::post_quit`]）
     fn post_quit_message(&self, a: &Arguments) -> Status {
         let thread = Self::thread_id();
@@ -2339,8 +2361,42 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             crate::wine::MESSAGE_CALL_DEF_WINDOW_PROC => {
                 Status(self.def_window_proc(a.get(0), a.get(1) as u32, a.get(2), a.get(3), a.get(6) as u32 != 0) as u32)
             }
-            _ => Status(0),
+            crate::wine::MESSAGE_CALL_GET_DISPATCH_PARAMS => self.dispatch_params(a),
+            kind => {
+                // 认不得的种类每种说一次，照旧答 0（ADR 0258：DispatchMessageW 问的 0x3001 是临时打出来才找到的）
+                static TOLD: std::sync::Mutex<std::collections::BTreeSet<u32>> =
+                    std::sync::Mutex::new(std::collections::BTreeSet::new());
+                if TOLD.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(kind) {
+                    eprintln!("底座还没做这种 NtUserMessageCall：{kind:#x}（消息 {:#x}）", a.get(1) as u32);
+                }
+                Status(0)
+            }
         }
+    }
+
+    /// 文档「DispatchMessage」：把消息交给窗口过程。user32 先问这个拿窗口过程和参数（[`crate::wine::dispatch_params`]），
+    /// 拿到了在程序里自己调（ADR 0258）。没给窗口（线程消息）答 FALSE，没有窗口过程可调；窗口不在答 FALSE、错误码 1400；
+    /// 别的线程的窗口不在这条线程上调，答 FALSE、错误码 1159（ERROR_MESSAGE_SYNC_ONLY，Wine 的 win32u 当线索）
+    fn dispatch_params(&self, a: &Arguments) -> Status {
+        const ERROR_INVALID_WINDOW_HANDLE: u32 = 1400;
+        const ERROR_MESSAGE_SYNC_ONLY: u32 = 1159;
+        let hwnd = a.get(0);
+        if hwnd == 0 {
+            return Status(0);
+        }
+        let found = self.windows.with(hwnd, |w| (w.procedure, w.ansi, w.thread)).zip(self.windows.full(hwnd));
+        let Some(((procedure, ansi, thread), full)) = found else {
+            self.set_last_error(ERROR_INVALID_WINDOW_HANDLE);
+            return Status(0);
+        };
+        if thread != Self::thread_id() {
+            self.set_last_error(ERROR_MESSAGE_SYNC_ONLY);
+            return Status(0);
+        }
+        let ansi_message = a.get(6) as u32 != 0;
+        let block =
+            crate::wine::dispatch_params(procedure, full, a.get(1) as u32, a.get(2), a.get(3), ansi_message, ansi);
+        Status(u32::from(self.memory.write(a.get(4), &block)))
     }
 
     /// 默认的窗口过程（文档「DefWindowProcW」）。做了的：

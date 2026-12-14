@@ -46,6 +46,13 @@ impl Message {
         bytes[32..36].copy_from_slice(&self.time.to_le_bytes());
         bytes
     }
+
+    /// 程序给的 MSG 拆回来（[`Message::to_bytes`] 反过来）；窗口句柄只要低 32 位
+    pub fn from_bytes(bytes: &[u8; MSG_SIZE]) -> Message {
+        let word = |at: usize| u64::from_le_bytes(bytes[at..at + 8].try_into().unwrap());
+        let half = |at: usize| u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap());
+        Message { hwnd: word(0) as u32, message: half(8), wparam: word(16), lparam: word(24), time: half(32) }
+    }
 }
 
 /// 取哪些：窗口和消息号范围（文档「PeekMessageW」的 hWnd、wMsgFilterMin、wMsgFilterMax）

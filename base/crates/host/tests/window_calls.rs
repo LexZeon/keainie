@@ -97,3 +97,36 @@ fn the_process_is_on_winsta0_and_the_thread_on_default() {
     let (events, _) = events(&calls, "0");
     assert_eq!(information(&calls, events[0] as u32, UOI_NAME, 64).0, 0);
 }
+
+/// 文档「TranslateMessage」（ADR 0258）：按下空格换成 WM_CHAR 32 投进这条线程的队列，PeekMessage 取得到，lParam 原样；
+/// 按键消息答非零，别的答 0、不投
+#[test]
+fn translate_posts_the_character() {
+    let calls = calls();
+    calls.set_wine_checked(true);
+    let msg = |message: u32, wparam: u64| {
+        let mut bytes = [0u8; 48];
+        bytes[8..12].copy_from_slice(&message.to_le_bytes());
+        bytes[16..24].copy_from_slice(&wparam.to_le_bytes());
+        bytes[24..32].copy_from_slice(&0x0039_0001u64.to_le_bytes());
+        bytes
+    };
+    let mut got = [0u8; 48];
+    let peek = |got: &mut [u8; 48]| ask(&calls, "NtUserPeekMessage", &[got.as_mut_ptr() as u64, 0, 0, 0, 1]);
+    while peek(&mut got) != 0 {}
+
+    let down = msg(0x100, 0x20);
+    assert_ne!(ask(&calls, "NtUserTranslateMessage", &[down.as_ptr() as u64, 0]), 0);
+    assert_eq!(peek(&mut got), 1);
+    assert_eq!(u32::from_le_bytes(got[8..12].try_into().unwrap()), 0x102, "WM_CHAR");
+    assert_eq!(u64::from_le_bytes(got[16..24].try_into().unwrap()), 32);
+    assert_eq!(u64::from_le_bytes(got[24..32].try_into().unwrap()), 0x0039_0001);
+    assert_eq!(peek(&mut got), 0);
+
+    // 松开答非零、不投；不是按键消息答 0
+    let up = msg(0x101, 0x20);
+    assert_ne!(ask(&calls, "NtUserTranslateMessage", &[up.as_ptr() as u64, 0]), 0);
+    let mouse = msg(0x200, 0);
+    assert_eq!(ask(&calls, "NtUserTranslateMessage", &[mouse.as_ptr() as u64, 0]), 0);
+    assert_eq!(peek(&mut got), 0);
+}

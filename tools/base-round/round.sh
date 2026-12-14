@@ -28,6 +28,8 @@ N="$RT/lib/wine/x86_64-windows/ntdll.dll"
 REAL=${KEAINIE_BASE_REAL:-$HOME/.keainie/base/drive_c/real-programs}
 SKIP=" ${ROUND_SKIP:-} "
 mkdir -p "$W/bin" "$W/exe"
+# 先排好版：静态检查里查 cargo fmt，ADR 0257、0258 两轮都是跑完一整轮才发现没排（ADR 0258 那一轮的流程改进）
+(cd "$repo/base" && cargo fmt --all) || echo "base 的 cargo fmt 没跑成" >&2
 W=$(cd "$W" && pwd)
 export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-$W/target}
 B="$W/bin/keainie-base"

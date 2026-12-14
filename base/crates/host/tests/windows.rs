@@ -594,3 +594,49 @@ fn showing_without_activation_leaves_focus_alone() {
     assert_eq!(probe.call(probe.show_stub, [u64::from(hwnd ^ 0x1_0000), u64::from(SW_SHOW), 0, 0]), 0);
     assert_eq!(probe.last_error(), 1400);
 }
+
+/// DispatchMessageW、A 先问派发参数（`NtUserMessageCall` 的「取派发参数」那一种，ADR 0258）：是这条线程的窗口，
+/// 照 `win_proc_params` 摆好窗口过程、消息、wParam、lParam，WM_CHAR 照派发的换法，答 TRUE，user32 拿去自己调窗口过程。
+/// 以前底座答 0，投给自己的按键、鼠标消息窗口过程收不到（小游戏题 `key_down`、`mouse_move`，真 Windows 收得到）
+#[test]
+fn dispatch_hands_the_procedure_back() {
+    let _serial = one_at_a_time();
+    reset_answers();
+    let probe = Probe::new();
+    let hwnd = probe.create(WS_OVERLAPPEDWINDOW, [100, 100, 320, 240], 0);
+    assert_ne!(hwnd, 0);
+    let ask = |window: u32, ansi: u64| {
+        let mut block = [0xA5u8; wine::WIN_PROC_PARAMS];
+        let kind = u64::from(wine::MESSAGE_CALL_GET_DISPATCH_PARAMS);
+        let answer =
+            probe.ask(MESSAGE, &[u64::from(window), 0x100, 0x20, 0x0039_0001, block.as_mut_ptr() as u64, kind, ansi]);
+        (answer, block)
+    };
+    let word = |b: &[u8], at: usize| u64::from_le_bytes(b[at..at + 8].try_into().unwrap());
+    let half = |b: &[u8], at: usize| u32::from_le_bytes(b[at..at + 4].try_into().unwrap());
+
+    let (answer, block) = ask(hwnd, 0);
+    assert_eq!(answer, 1);
+    assert_eq!(word(&block, 0), PROCEDURE, "注册类时给的窗口过程");
+    assert_eq!(word(&block, 8), u64::from(hwnd));
+    assert_eq!(half(&block, 0x10), 0x100, "WM_KEYDOWN");
+    assert_eq!((word(&block, 0x18), word(&block, 0x20)), (0x20, 0x0039_0001), "VK_SPACE，扫描码 0x39");
+    assert_eq!((half(&block, 0x28), half(&block, 0x2c)), (0, 0), "W 版的消息、W 版的过程");
+    assert_eq!(half(&block, 0x30), wine::WMCHAR_MAP_DISPATCHMESSAGE);
+    assert_eq!((word(&block, 0x38), word(&block, 0x40)), (PROCEDURE, PROCEDURE));
+
+    // DispatchMessageA：消息是 A 版的（第 7 个参数只看低 32 位，高位是 user32 没清的）
+    let (answer, block) = ask(hwnd, 0x2_0000_0001);
+    assert_eq!(answer, 1);
+    assert_eq!(half(&block, 0x28), 1);
+    let (answer, block) = ask(hwnd, 0x2_0000_0000);
+    assert_eq!((answer, half(&block, 0x28)), (1, 0));
+
+    // 窗口不在：答 FALSE、错误码 1400，那一块不动
+    let (answer, block) = ask(hwnd ^ 0x1_0000, 0);
+    assert_eq!(answer, 0);
+    assert_eq!(probe.last_error(), 1400);
+    assert!(block.iter().all(|&b| b == 0xA5));
+    // 没给窗口（线程消息）：没有窗口过程可调，答 FALSE
+    assert_eq!(ask(0, 0).0, 0);
+}

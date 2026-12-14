@@ -8,7 +8,7 @@
 #   TRY_BASE          用哪个 keainie-base（默认 $CARGO_TARGET_DIR/x86_64-apple-darwin/release/keainie-base）
 #   TRY_LIBS          编 .c 时多链的库，比如 "-lshell32 -lole32 -luuid"
 #   TRY_KEEP=1        留下底座文件夹，结尾打出它在哪
-# 程序的输出原样打出（去掉 \r）；底座说的话放在临时文件夹的 err.txt，结尾列出底座还没做的系统调用。
+# 程序的输出原样打出（去掉 \r）；底座说的话放在临时文件夹的 err.txt，结尾列出底座还没做的系统调用、NtUserMessageCall 的种类。
 set -euo pipefail
 src=${1:?用法：try.sh <x.c 或 x.exe> [参数…]}
 shift
@@ -26,7 +26,8 @@ case "$src" in
 esac
 status=0
 (cd "$work" && KEAINIE_HOME="$work/home" timeout 120 "$base" --ntdll-start "$RT/lib/wine/x86_64-windows/ntdll.dll" "$exe" "$@" 2> "$work/err.txt") | tr -d '\r' || status=$?
-missing=$(grep -o '还没做这个系统调用：[A-Za-z0-9]*' "$work/err.txt" | sed 's/.*：//' | sort -u | tr '\n' ' ' || true)
+missing=$(grep -oE '还没做这个系统调用：[A-Za-z0-9]*|还没做这种 NtUserMessageCall：0x[0-9a-f]*' "$work/err.txt" |
+    sed -e 's/.*系统调用：//' -e 's/.*NtUserMessageCall：/NtUserMessageCall:/' | sort -u | tr '\n' ' ' || true)
 echo "---- 退出 ${status}；底座还没做的：${missing:-（没有）}" >&2
 if [ -n "${TRY_KEEP:-}" ]; then
     echo "---- 留着：${work}（底座文件夹在 home/base）" >&2

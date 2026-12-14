@@ -16,6 +16,7 @@ pub mod gdi;
 pub mod handles;
 pub mod image;
 pub mod info;
+pub mod keyboard;
 pub mod link;
 pub mod listing;
 pub mod lock;
