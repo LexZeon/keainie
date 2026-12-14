@@ -424,6 +424,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             "NtOpenProcessToken" => Self::open_process_token,
             "NtOpenProcessTokenEx" => Self::open_process_token_ex,
             "NtSetEvent" => Self::set_event,
+            "NtResetEvent" => Self::reset_event,
+            "NtClearEvent" => {
+                |calls, a| wait::reset_event(&calls.handles, a.handle(0)).err().unwrap_or(Status::SUCCESS)
+            }
             "NtCreateMutant" => Self::create_mutant,
             "NtReleaseMutant" => Self::release_mutant,
             "NtQueryMutant" => Self::query_mutant,
@@ -1453,11 +1457,20 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// 文档「ZwSetEvent」的 2 个参数：事件、放原来触发了没有的地方（LONG，可以是空的）。
     pub(crate) fn set_event(&self, a: &Arguments) -> Status {
+        self.change_event(a, wait::set_event)
+    }
+
+    /// `NtResetEvent` 的 2 个参数和 [`Calls::set_event`] 一样；`NtClearEvent` 只有第一个（ADR 0247）。
+    fn reset_event(&self, a: &Arguments) -> Status {
+        self.change_event(a, wait::reset_event)
+    }
+
+    fn change_event(&self, a: &Arguments, change: fn(&Handles<Object<H>>, Handle) -> Result<bool, Status>) -> Status {
         let at = a.get(1);
         if at != 0 && !self.memory.can_write(at, 4) {
             return Status::ACCESS_VIOLATION;
         }
-        match wait::set_event(&self.handles, a.handle(0)) {
+        match change(&self.handles, a.handle(0)) {
             Ok(was) => {
                 if at != 0 {
                     self.memory.write(at, &u32::from(was).to_le_bytes());

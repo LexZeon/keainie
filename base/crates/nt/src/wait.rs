@@ -237,6 +237,20 @@ impl<H: Host> Many<H> {
 /// `NtSetEvent`：触发事件，返回原来触发了没有（文档「ZwSetEvent」）。要 EVENT_MODIFY_STATE（文档「Synchronization Object Security
 /// and Access Rights」）；不是事件的是 C0000024。
 pub fn set_event<H: Host>(handles: &Handles<Object<H>>, handle: Handle) -> Result<bool, Status> {
+    change_event(handles, handle, crate::Event::set)
+}
+
+/// `NtResetEvent`、`NtClearEvent`：复原，返回原来触发了没有（文档「ZwClearEvent」、「ResetEvent」）。权限、句柄不对时和
+/// [`set_event`] 一样（第五十批，ADR 0247）
+pub fn reset_event<H: Host>(handles: &Handles<Object<H>>, handle: Handle) -> Result<bool, Status> {
+    change_event(handles, handle, crate::Event::reset)
+}
+
+fn change_event<H: Host>(
+    handles: &Handles<Object<H>>,
+    handle: Handle,
+    change: impl FnOnce(&crate::Event) -> bool,
+) -> Result<bool, Status> {
     use crate::file::EVENT_MODIFY_STATE;
     match handle {
         CURRENT_PROCESS | CURRENT_THREAD => Err(Status::OBJECT_TYPE_MISMATCH),
@@ -244,7 +258,7 @@ pub fn set_event<H: Host>(handles: &Handles<Object<H>>, handle: Handle) -> Resul
             Opened { object: Object::Event(_), access } if access & EVENT_MODIFY_STATE == 0 => {
                 Err(Status::ACCESS_DENIED)
             }
-            Opened { object: Object::Event(event), .. } => Ok(event.set()),
+            Opened { object: Object::Event(event), .. } => Ok(change(&event)),
             _ => Err(Status::OBJECT_TYPE_MISMATCH),
         },
     }

@@ -247,6 +247,15 @@ impl Event {
         crate::wait::changed();
         was
     }
+    /// 复原，返回原来触发了没有（`NtResetEvent`、`NtClearEvent`，ADR 0247）。自动重置的也在锁里改，和 [`Event::set`] 一样
+    pub fn reset(&self) -> bool {
+        if self.auto_reset {
+            let _gate = self.gate();
+            self.set.swap(false, Ordering::AcqRel)
+        } else {
+            self.set.swap(false, Ordering::AcqRel)
+        }
+    }
     pub fn is_set(&self) -> bool {
         self.set.load(Ordering::Acquire)
     }

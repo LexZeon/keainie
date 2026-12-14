@@ -6,7 +6,7 @@
 //! 这之前先问一下内存表：写时复制的页第一次被写，补好就能接着写（见 [`help_with`]）。
 //! 用的都是公开接口：`sigaction`，和它给的 `ucontext_t`（man sigaction）。
 
-use base_nt::space::Fault;
+use base_nt::space::{Fault, Growth};
 use base_nt::Memory;
 use std::cell::Cell;
 use std::ffi::{c_int, c_void};
@@ -241,6 +241,8 @@ enum Help {
     Again,
     /// 碰的是别处的保护页，保护已经去掉了：底座自己碰的算不行，程序的代码碰的要交给程序（ADR 0141、0175）
     Guard,
+    /// 碰的是这条线程自己的栈，栈用完了：保底那几页已经提交。程序的代码碰的要交 STATUS_STACK_OVERFLOW（ADR 0247）
+    Overflow,
     /// 不行
     No,
 }
@@ -256,13 +258,16 @@ fn helped(pc: u64, at: u64, write: bool) -> Help {
     thread_local!(static LAST: Cell<(u64, u64, u32)> = const { Cell::new((0, 0, 0)) });
     // 安全：存进去以后就不释放
     let Some(helper) = (unsafe { HELPER.load(Ordering::Acquire).as_ref() }) else { return Help::No };
-    // grow：碰到的是不是正在执行 Windows 代码的这条线程自己的栈，是的话往下长一页（ADR 0143、0144）
-    let help = |grow: &dyn Fn(u64) -> bool| {
+    // grow：碰到的是不是正在执行 Windows 代码的这条线程自己的栈，是的话往下长一页（ADR 0143、0144），或者栈用完了（ADR 0247）
+    let help = |grow: &dyn Fn(u64) -> Option<Growth>| {
         let tries = match helper(at, write) {
             Fault::Wrong => return Help::No,
             // 保护已经去掉了。线程自己的栈：往下长一页，接着执行，程序收不到异常（start_stack_grow）
-            Fault::Guard if grow(at) => 0,
-            Fault::Guard => return Help::Guard,
+            Fault::Guard => match grow(at) {
+                Some(Growth::Grew(_)) => 0,
+                Some(Growth::Overflow(_)) => return Help::Overflow,
+                None => return Help::Guard,
+            },
             Fault::Fixed => 0,
             Fault::Writable => match LAST.get() {
                 (last_pc, last_at, tries) if (last_pc, last_at) == (pc, at) => tries + 1,
@@ -278,9 +283,9 @@ fn helped(pc: u64, at: u64, write: bool) -> Help {
     };
     // Windows 代码出的错，要先换回 Mac 这一侧，才能用 Mac 的系统函数
     #[cfg(target_arch = "x86_64")]
-    return crate::thread::on_mac_side(|thread| help(&|at| thread.is_some_and(|t| t.grow_stack(at))));
+    return crate::thread::on_mac_side(|thread| help(&|at| thread.and_then(|t| t.grow_stack(at))));
     #[cfg(not(target_arch = "x86_64"))]
-    help(&|_| false)
+    help(&|_| None)
 }
 
 extern "C" fn on_fault(signal: c_int, info: *mut libc::siginfo_t, context: *mut c_void) {
@@ -308,7 +313,13 @@ extern "C" fn on_fault(signal: c_int, info: *mut libc::siginfo_t, context: *mut 
             return;
         }
         let failed = keainie_base_failed as *const () as u64;
-        if (keainie_base_guarded as *const () as u64..failed).contains(at) {
+        let ours = (keainie_base_guarded as *const () as u64..failed).contains(at);
+        if ours && help == Help::Overflow {
+            // 底座自己碰的（比如把结果写到程序栈上的缓冲区）把栈用完了：保底那几页已经提交，再碰一次就行。
+            // 程序这时收不到异常（真 Windows 这时怎么报，还没问）
+            return;
+        }
+        if ours {
             // 底座自己碰的：算不行，记下是不是保护页，各个调用照真 Windows 回答（guard_touch_by_*，ADR 0141）
             GUARD.set(help == Help::Guard);
             *at = failed;
@@ -321,8 +332,10 @@ extern "C" fn on_fault(signal: c_int, info: *mut libc::siginfo_t, context: *mut 
         #[cfg(target_arch = "x86_64")]
         {
             let kind = (machine.__es.__err >> 1) as u64 & 9;
+            // 栈用完了：两个参数一样是读写和碰的地址（答案 exception/stack_overflow：params=2 info0=1）
             let code = match help {
                 Help::Guard => base_nt::Status::GUARD_PAGE_VIOLATION,
+                Help::Overflow => base_nt::Status::STACK_OVERFLOW,
                 _ => base_nt::Status::ACCESS_VIOLATION,
             };
             if crate::thread::deliver_exception(machine, code, &[kind, address]) {

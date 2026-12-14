@@ -9,7 +9,7 @@ use base_host::calls::Calls;
 use base_host::files::MacFile;
 use base_host::pages::MacPages;
 use base_nt::process::{self, ThisProcess};
-use base_nt::space::{Fault, MEM_FREE};
+use base_nt::space::{Fault, Growth, MEM_FREE};
 use base_nt::start::Start;
 use base_nt::{Host, Status};
 use std::path::Path;
@@ -215,13 +215,14 @@ fn main_stack_with(header: (u64, u64)) {
     assert_eq!(here.allocation_base, bottom);
 
     // 往下长：照题目，从保护页开始一页一页往下写 3 页。碰到保护页时内存表先去掉保护（ADR 0141），再看是不是这条线程的栈
-    let (mut hits, mut now) = (0, limit);
+    // 长的时候程序收不到异常（hits=0）：每一页都该长
+    let (hits, mut now) = (0, limit);
     for i in 1..=3 {
         let at = limit - i * PAGE;
         match calls.space.fault(at, true) {
-            Fault::Guard => match stack.grow(at) {
-                Some(next) => now = next,
-                None => hits += 1,
+            Fault::Guard => match stack.grow(at, 0) {
+                Some(Growth::Grew(next)) => now = next,
+                other => panic!("{at:x} 该长：{other:?}"),
             },
             other => panic!("{at:x}：{other:?}"),
         }
@@ -239,30 +240,47 @@ fn main_stack_with(header: (u64, u64)) {
     let other =
         calls.space.allocate(0, 0, 2 * PAGE, base_nt::space::MEM_RESERVE | base_nt::space::MEM_COMMIT, 0x104).unwrap();
     assert_eq!(calls.space.fault(other.start, false), Fault::Guard);
-    assert_eq!(stack.grow(other.start), None);
+    assert_eq!(stack.grow(other.start, 0), None);
 
     // 别的线程的栈另要一块，各长各的：这条线程不替它长
     let second = process.stack().unwrap();
     let theirs = second.limit() as u64 - PAGE;
     assert_ne!(second.bottom(), stack.bottom());
     assert_eq!(calls.space.fault(theirs, true), Fault::Guard);
-    assert_eq!(stack.grow(theirs), None);
-    assert_eq!(second.grow(theirs), Some(theirs));
+    assert_eq!(stack.grow(theirs, 0), None);
+    assert_eq!(second.grow(theirs, 0), Some(Growth::Grew(theirs)));
     drop(second);
 
-    // 一直往下用到栈用完（答案 stack_overflow，ADR 0146）：底座只跑 64 位，保底按默认的 2 页，碰到离底 3 页的保护页时长不了；
-    // 那时保底那几页已经提交，最底下一页只预留。把异常交给程序还没写，所以这里先答「没长」
+    // 一直往下用到栈用完（答案 stack_overflow，ADR 0146、0247）：底座只跑 64 位，保底按默认的 2 页，碰到离底 3 页的保护页时
+    // 答「用完了」，新的栈底离底 1 页（limit_left=1000），要把 STATUS_STACK_OVERFLOW 交给程序。保底那几页已经提交，最底下一页只预留
     let mut at = now - PAGE;
-    while calls.space.fault(at, true) == Fault::Guard {
-        match stack.grow(at) {
-            Some(next) => at = next - PAGE,
-            None => break,
+    let used_up = loop {
+        assert_eq!(calls.space.fault(at, true), Fault::Guard, "{at:x}");
+        match stack.grow(at, 0) {
+            Some(Growth::Grew(next)) => at = next - PAGE,
+            other => break other,
         }
-    }
+    };
+    assert_eq!(used_up, Some(Growth::Overflow(bottom + PAGE)));
     assert_eq!(at - bottom, 3 * PAGE, "64 位在离底 3 页的地方用完");
     assert_eq!(looks(&calls, bottom + PAGE), looks(&calls, top - 0x100), "保底那几页提交了，和用着的一样");
     assert_eq!(calls.space.query(bottom).unwrap().state, base_nt::space::MEM_RESERVE, "最底下一页只预留");
     assert_eq!(calls.space.fault(bottom, true), Fault::Wrong);
+
+    // 程序设了保底（SetThreadStackGuarantee 0x2345，按页向上取整是 3 页）：离底「1 + 3」页时用完（答案 stack_overflow_guarantee_odd）
+    let other = process.stack().unwrap();
+    let other_bottom = other.bottom() as u64;
+    let mut at = other.limit() as u64 - PAGE;
+    let used_up = loop {
+        assert_eq!(calls.space.fault(at, true), Fault::Guard, "{at:x}");
+        match other.grow(at, 0x2345) {
+            Some(Growth::Grew(next)) => at = next - PAGE,
+            other => break other,
+        }
+    };
+    assert_eq!(used_up, Some(Growth::Overflow(other_bottom + PAGE)));
+    assert_eq!(at - other_bottom, 4 * PAGE, "保底 3 页时在离底 4 页的地方用完");
+    drop(other);
 
     // 线程结束，栈还回去
     drop(stack);

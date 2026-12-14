@@ -7,7 +7,9 @@
  * 下一个等到的答 WAIT_ABANDONED（全都要时答 WAIT_ABANDONED_0 加几）。权限见「Synchronization Object Security and Access Rights」
  * （MUTEX_ALL_ACCESS 0x1F0001、SEMAPHORE_ALL_ACCESS 0x1F0003、SEMAPHORE_MODIFY_STATE 2、MUTEX_MODIFY_STATE 1，等要 SYNCHRONIZE）。
  * ntdll 这几个调用的参数和查询的两种结构（互斥体：计数 LONG、是不是自己拥有、是不是被放弃；信号量：现在的计数、上限）
- * 照 Wine 的 include/winternl.h（线索，以真 Windows 的答案为准）。只用这个进程新建的无名对象；只打状态码和数，不打句柄值。 */
+ * 照 Wine 的 include/winternl.h（线索，以真 Windows 的答案为准）。只用这个进程新建的无名对象；只打状态码和数，不打句柄值。
+ * 第五十批（ADR 0247）：事件触发、复位、清掉（文档「ZwSetEvent」「ZwClearEvent」，「SetEvent」「ResetEvent」：手动重置的复位以后一直
+ * 不触发，直到再触发；要 EVENT_MODIFY_STATE 2）。NtResetEvent 的第二个参数（原来触发了没有）照 Wine 的 winternl.h（线索）。 */
 
 static NTS (NTAPI *pNtCreateMutant)(HANDLE *, ULONG, OATTR *, BOOLEAN);
 static NTS (NTAPI *pNtReleaseMutant)(HANDLE, LONG *);
@@ -15,6 +17,9 @@ static NTS (NTAPI *pNtQueryMutant)(HANDLE, int, void *, ULONG, ULONG *);
 static NTS (NTAPI *pNtCreateSemaphore)(HANDLE *, ULONG, OATTR *, LONG, LONG);
 static NTS (NTAPI *pNtReleaseSemaphore)(HANDLE, ULONG, ULONG *);
 static NTS (NTAPI *pNtQuerySemaphore)(HANDLE, int, void *, ULONG, ULONG *);
+static NTS (NTAPI *pNtSetEvent)(HANDLE, LONG *);
+static NTS (NTAPI *pNtResetEvent)(HANDLE, LONG *);
+static NTS (NTAPI *pNtClearEvent)(HANDLE);
 
 #define SYNC_MUTANT_ALL 0x1F0001
 #define SYNC_SEMAPHORE_ALL 0x1F0003
@@ -260,6 +265,78 @@ static void sync_mixed(const char *id, int how, int sem_first, LONG count, int o
     pNtClose(m); pNtClose(sem);
 }
 
+/* ---- 第五十批：事件触发、复位、清掉 ---- */
+enum { EVS_SET, EVS_RESET, EVS_CLEAR };
+#define EVS_MODIFY 2 /* EVENT_MODIFY_STATE */
+#define EVS_QUERY 1  /* EVENT_QUERY_STATE */
+/* 原来触发了没有放的地方：0 是给空的，1 是给坏地址（不能写的），2 是给好的 */
+enum { EVS_NO_PREV, EVS_BAD_PREV, EVS_PREV };
+
+static NTS event_state_call(int op, HANDLE h, LONG *prev)
+{
+    return op == EVS_SET ? pNtSetEvent(h, prev) : op == EVS_RESET ? pNtResetEvent(h, prev) : pNtClearEvent(h);
+}
+
+/* 建一个事件（type：0 手动、1 自动；initial：一开始触发没有），用只准 access 的句柄做一次 op。
+ * 打：状态、原来触发了没有（没写是 0x5A 的那个数；清掉没有这个参数，不打）、之后触发了没有 */
+static void event_state(const char *id, int op, int type, BOOLEAN initial, ULONG access, int prev_kind)
+{
+    HANDLE h = NULL, use; LONG prev = (LONG)SYNC_MARK; NTS s;
+    if (pNtCreateEvent(&h, EV_ALL, NULL, type, initial) < 0) { SAY(id, "make_failed"); return; }
+    use = access == EV_ALL ? h : weaker_handle(h, access);
+    s = event_state_call(op, use, prev_kind == EVS_PREV ? &prev : prev_kind == EVS_BAD_PREV ? (LONG *)(ULONG_PTR)8 : NULL);
+    if (op == EVS_CLEAR) SAY(id, "%08lX set=%d", CODE(s), event_is_set(h));
+    else SAY(id, "%08lX prev=%ld set=%d", CODE(s), (long)prev, event_is_set(h));
+    if (use != h) pNtClose(use);
+    pNtClose(h);
+}
+
+/* 句柄不是事件：信号量、这个进程（-1）、不存在的句柄 */
+static void event_state_wrong(const char *id, int op, int which)
+{
+    HANDLE h = NULL; LONG prev = (LONG)SYNC_MARK; NTS s, made = 0;
+    if (which == 0) { h = sync_make(SYNC_SEM, 1, 2, &made); if (!h) { SAY(id, "make_failed"); return; } }
+    else h = which == 1 ? (HANDLE)(LONG_PTR)-1 : (HANDLE)(ULONG_PTR)0x7FF0;
+    s = event_state_call(op, h, &prev);
+    if (op == EVS_CLEAR) SAY(id, "%08lX", CODE(s));
+    else SAY(id, "%08lX prev=%ld", CODE(s), (long)prev);
+    if (which == 0) pNtClose(h);
+}
+
+static void q_event_state(void)
+{
+    event_state("NtSetEvent/manual_unset", EVS_SET, 0, 0, EV_ALL, EVS_PREV);
+    event_state("NtSetEvent/manual_set", EVS_SET, 0, 1, EV_ALL, EVS_PREV);
+    event_state("NtSetEvent/auto_unset", EVS_SET, 1, 0, EV_ALL, EVS_PREV);
+    event_state("NtSetEvent/no_previous", EVS_SET, 0, 0, EV_ALL, EVS_NO_PREV);
+    event_state("NtSetEvent/bad_previous", EVS_SET, 0, 0, EV_ALL, EVS_BAD_PREV);
+    event_state("NtSetEvent/modify_only", EVS_SET, 0, 0, EVS_MODIFY, EVS_PREV);
+    event_state("NtSetEvent/query_only", EVS_SET, 0, 0, EVS_QUERY | SYNCHRONIZE, EVS_PREV);
+    event_state_wrong("NtSetEvent/semaphore", EVS_SET, 0);
+    event_state_wrong("NtSetEvent/current_process", EVS_SET, 1);
+    event_state_wrong("NtSetEvent/no_such_handle", EVS_SET, 2);
+
+    event_state("NtResetEvent/manual_set", EVS_RESET, 0, 1, EV_ALL, EVS_PREV);
+    event_state("NtResetEvent/manual_unset", EVS_RESET, 0, 0, EV_ALL, EVS_PREV);
+    event_state("NtResetEvent/auto_set", EVS_RESET, 1, 1, EV_ALL, EVS_PREV);
+    event_state("NtResetEvent/no_previous", EVS_RESET, 0, 1, EV_ALL, EVS_NO_PREV);
+    event_state("NtResetEvent/bad_previous", EVS_RESET, 0, 1, EV_ALL, EVS_BAD_PREV);
+    event_state("NtResetEvent/modify_only", EVS_RESET, 0, 1, EVS_MODIFY, EVS_PREV);
+    event_state("NtResetEvent/query_only", EVS_RESET, 0, 1, EVS_QUERY | SYNCHRONIZE, EVS_PREV);
+    event_state_wrong("NtResetEvent/semaphore", EVS_RESET, 0);
+    event_state_wrong("NtResetEvent/current_process", EVS_RESET, 1);
+    event_state_wrong("NtResetEvent/no_such_handle", EVS_RESET, 2);
+
+    event_state("NtClearEvent/manual_set", EVS_CLEAR, 0, 1, EV_ALL, EVS_NO_PREV);
+    event_state("NtClearEvent/manual_unset", EVS_CLEAR, 0, 0, EV_ALL, EVS_NO_PREV);
+    event_state("NtClearEvent/auto_set", EVS_CLEAR, 1, 1, EV_ALL, EVS_NO_PREV);
+    event_state("NtClearEvent/modify_only", EVS_CLEAR, 0, 1, EVS_MODIFY, EVS_NO_PREV);
+    event_state("NtClearEvent/query_only", EVS_CLEAR, 0, 1, EVS_QUERY | SYNCHRONIZE, EVS_NO_PREV);
+    event_state_wrong("NtClearEvent/semaphore", EVS_CLEAR, 0);
+    event_state_wrong("NtClearEvent/current_process", EVS_CLEAR, 1);
+    event_state_wrong("NtClearEvent/no_such_handle", EVS_CLEAR, 2);
+}
+
 static void q_sync(void)
 {
     /* 互斥体 */
@@ -315,4 +392,5 @@ static void q_sync(void)
     sync_mixed("NtWaitForMultipleObjects/all_sem_owned", 0, 1, 1, 1);
     sync_mixed("NtWaitForMultipleObjects/all_mutant_empty", 0, 0, 0, 0);
     sync_mixed("NtWaitForMultipleObjects/all_owned_empty", 0, 0, 0, 1);
+    q_event_state();
 }

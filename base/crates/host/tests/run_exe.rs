@@ -387,6 +387,70 @@ fn through_a_patched_ntdll_the_program_gets_its_traps() {
     assert_eq!((code, out.as_str()), (Some(0), want), "{err}");
 }
 
+/// 线程把栈用完（ADR 0247，整卷的 exception/stack_overflow）：预留 256 KB，一直递归。碰到离预留的底只剩「1 + 保底」页的保护页时，
+/// 程序收到一次 STATUS_STACK_OVERFLOW（两个参数：写、碰的地址），StackLimit 离底 1 页，保底那几页提交了、最底下一页只预留。
+/// 处理函数把线程换到另一块栈上、等主线程看完再退出（退出码 77）。再来一次，这回线程先设保底 0x5000（5 页）：
+/// 两次之间事件要复位（ResetEvent，`NtResetEvent`），复位不了第二次就看不到。
+const OVERFLOW: &str = r#"
+#include <windows.h>
+#include <stdio.h>
+static HANDLE done, checked;
+static volatile LONG hits; static volatile DWORD code; static volatile ULONG_PTR params, info0, at, limit;
+static char spare[0x10000] __attribute__((aligned(16)));
+static void leave(void) { SetEvent(done); WaitForSingleObject(checked, 10000); ExitThread(77); }
+static LONG WINAPI on_overflow(EXCEPTION_POINTERS *e)
+{
+    EXCEPTION_RECORD *r = e->ExceptionRecord;
+    if (r->ExceptionCode != EXCEPTION_STACK_OVERFLOW) return EXCEPTION_CONTINUE_SEARCH;
+    hits++; code = r->ExceptionCode; params = r->NumberParameters;
+    info0 = params > 0 ? r->ExceptionInformation[0] : 99; at = params > 1 ? r->ExceptionInformation[1] : 0;
+    limit = (ULONG_PTR)((NT_TIB *)NtCurrentTeb())->StackLimit;
+    e->ContextRecord->Rsp = (ULONG_PTR)(spare + sizeof(spare) - 0x108);
+    e->ContextRecord->Rip = (ULONG_PTR)leave;
+    return EXCEPTION_CONTINUE_EXECUTION;
+}
+static volatile int on = 1;
+static int deep(int n) { volatile char pad[0x400]; pad[0] = (char)n; return on ? deep(n + 1) + pad[0] : pad[0]; }
+static DWORD WINAPI body(void *p) { ULONG g = (ULONG)(ULONG_PTR)p; if (g) SetThreadStackGuarantee(&g); return (DWORD)deep(0); }
+static int once(ULONG guarantee)
+{
+    MEMORY_BASIC_INFORMATION m; ULONG_PTR bottom; char pages[9] = "--------"; DWORD exit = 0; int i; HANDLE t;
+    hits = 0; code = 0; params = 0; info0 = 0; at = 0; limit = 0; ResetEvent(done); ResetEvent(checked);
+    t = CreateThread(NULL, 0x40000, body, (void *)(ULONG_PTR)guarantee, STACK_SIZE_PARAM_IS_A_RESERVATION, NULL);
+    if (!t || WaitForSingleObject(done, 10000) != WAIT_OBJECT_0 || !VirtualQuery((void *)limit, &m, sizeof(m))) {
+        printf("not_done hits=%ld\n", hits); return 1;
+    }
+    bottom = (ULONG_PTR)m.AllocationBase;
+    for (i = 0; i < 8; i++)
+        if (VirtualQuery((char *)bottom + i * 0x1000, &m, sizeof(m)))
+            pages[i] = m.State == MEM_RESERVE ? 'r' : m.State != MEM_COMMIT ? '?' : m.Protect & PAGE_GUARD ? 'g' : m.Protect == PAGE_READWRITE ? 'c' : 'x';
+    SetEvent(checked);
+    WaitForSingleObject(t, 10000); GetExitCodeThread(t, &exit);
+    printf("hits=%ld code=%lx params=%lu info0=%lu fault_left=%llx limit_left=%llx exit=%lu pages=%s\n", hits, code,
+           (unsigned long)params, (unsigned long)info0, (unsigned long long)((at & ~(ULONG_PTR)0xfff) - bottom),
+           (unsigned long long)(limit - bottom), exit, pages);
+    CloseHandle(t);
+    return 0;
+}
+int main(void)
+{
+    setvbuf(stdout, NULL, _IONBF, 0);
+    done = CreateEventW(NULL, TRUE, FALSE, NULL); checked = CreateEventW(NULL, TRUE, FALSE, NULL);
+    AddVectoredExceptionHandler(1, on_overflow);
+    return once(0) || once(0x5000);
+}
+"#;
+
+#[test]
+#[ignore = "要带了 base/wine-patches 里两处改动的 ntdll.dll，KEAINIE_BASE_PATCHED_NTDLL 指着它（ADR 0167）"]
+fn through_a_patched_ntdll_a_thread_that_uses_up_its_stack_gets_stack_overflow() {
+    let Some((code, out, err)) = through_patched_ntdll("overflow", OVERFLOW) else { return };
+    // 真 Windows 64 位的答案（exception/stack_overflow、stack_overflow_pages；stack_overflow_guarantee_20k），保底默认 2 页
+    let want = "hits=1 code=c00000fd params=2 info0=1 fault_left=3000 limit_left=1000 exit=77 pages=rccccccc\r\n\
+                hits=1 code=c00000fd params=2 info0=1 fault_left=6000 limit_left=1000 exit=77 pages=rccccccc\r\n";
+    assert_eq!((code, out.as_str()), (Some(0), want), "{err}");
+}
+
 /// 程序开第二条线程（ADR 0194）：`CreateThread` 在 Wine 的 kernelbase 里先建成挂起的、再 `NtResumeThread`，线程号经属性表带回；
 /// 线程返回时 ntdll.dll 问自己是不是最后一条、再 `NtTerminateThread`；主线程等得到它结束、取得到退出码（文档「CreateThread」
 /// 「ResumeThread」「GetExitCodeThread」：还在跑时是 STILL_ACTIVE 0x103，挂起的恢复时答原来挂起几次）。

@@ -17,6 +17,7 @@ use crate::low;
 use crate::module::{Error, Region};
 use crate::resume::{self, Context};
 use base_nt::context::{self, Segments};
+use base_nt::space::Growth;
 use base_nt::start::Start;
 use base_nt::Status;
 use std::arch::asm;
@@ -45,6 +46,9 @@ const STATIC_UNICODE_BUFFER: usize = 0x1268;
 /// 261 个字符
 const STATIC_UNICODE_BYTES: usize = 0x20a;
 const DEALLOCATION_STACK: usize = 0x1478;
+/// 程序设的栈的保底（文档「SetThreadStackGuarantee」）：kernelbase 写在这里，栈用完时照它留（ADR 0247）。
+/// 实测：设 0x5000 以后整个 TEB 只有这 4 个字节变了；位置和 Wine 的 include/winternl.h 的 GuaranteedStackBytes 一样
+const GUARANTEED_STACK_BYTES: usize = 0x1748;
 
 /// Wine 的 64 位 ntdll.dll 认定的线程数据块：64 位 TEB 0x2000、32 位 TEB 0x1000、放调试输出的 0x800
 /// （Wine 的 dlls/ntdll/unix/unix_private.h 里的 teb_size、thread.c 里的 get_info）。小了调试输出会写到块外面（ADR 0162）
@@ -559,11 +563,14 @@ impl<'p> Thread<'p> {
     }
 
     /// 碰到保护页的是不是这条线程自己的栈：是的话往下长一页，TEB 里的 StackLimit 跟着改，返回 true（ADR 0143、0144）。
-    pub(crate) fn grow_stack(&self, at: u64) -> bool {
-        let Some(limit) = self.stack.grow(at) else { return false };
+    pub(crate) fn grow_stack(&self, at: u64) -> Option<Growth> {
+        // 安全：自己的 TEB，按 4 字节对齐
+        let guarantee = unsafe { self.teb.base().add(GUARANTEED_STACK_BYTES).cast::<u32>().read() };
+        let growth = self.stack.grow(at, guarantee)?;
+        let (Growth::Grew(limit) | Growth::Overflow(limit)) = growth;
         // 安全：自己的 TEB，按 8 字节对齐
         unsafe { self.teb.base().add(STACK_LIMIT).cast::<u64>().write(limit) };
-        true
+        Some(growth)
     }
 
     fn deliver(
@@ -627,7 +634,8 @@ impl<'p> Thread<'p> {
                 return true;
             }
             let guard = limit - base_nt::space::PAGE;
-            if !crate::memory::unguard(guard) || !self.grow_stack(guard) {
+            // 摆别的异常时把栈用完了：保底那几页已经提交，放得下就放（真 Windows 这时怎么报，还没问）
+            if !crate::memory::unguard(guard) || self.grow_stack(guard).is_none() {
                 return false;
             }
         }

@@ -798,7 +798,7 @@ int main(void)
     GET(NtDeleteKey); GET(NtEnumerateKey); GET(NtEnumerateValueKey); GET(NtQueryKey); GET(NtQueryInformationProcess); GET(NtQueryInformationToken); GET(NtOpenProcessToken); GET(NtOpenProcessTokenEx); GET(NtQuerySystemInformation); GET(NtQuerySystemTime); GET(NtQueryPerformanceCounter);
     GET(NtQuerySection); GET(NtOpenDirectoryObject); GET(NtOpenSection); GET(NtCreateEvent); GET(NtDuplicateObject); GET(NtReadFile); GET(NtCreateNamedPipeFile); GET(NtQueryInformationFile); GET(NtWaitForSingleObject); GET(NtWaitForMultipleObjects); GET(NtDelayExecution); GET(NtQueryObject); GET(NtSetInformationObject); GET(NtOpenSymbolicLinkObject); GET(NtQuerySymbolicLinkObject); GET(NtSetInformationFile); GET(NtOpenKeyEx); GET(NtQueryInformationThread);
     GET(NtTerminateProcess); GET(NtFsControlFile); GET(NtQueryDirectoryFile);
-    GET(NtCreateMutant); GET(NtReleaseMutant); GET(NtQueryMutant); GET(NtCreateSemaphore); GET(NtReleaseSemaphore); GET(NtQuerySemaphore);
+    GET(NtCreateMutant); GET(NtReleaseMutant); GET(NtQueryMutant); GET(NtCreateSemaphore); GET(NtReleaseSemaphore); GET(NtQuerySemaphore); GET(NtSetEvent); GET(NtResetEvent); GET(NtClearEvent);
     GET(NtAddAtom); GET(NtFindAtom); GET(NtDeleteAtom); GET(NtQueryInformationAtom);
     if (missing) return 2;
     { int argc = 0; WCHAR **argv = CommandLineToArgvW(GetCommandLineW(), &argc);

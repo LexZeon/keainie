@@ -42,8 +42,9 @@ pub trait Blocks: Send + Sync {
         Ok((at, at))
     }
 
-    /// 栈碰到了保护页（那一页的保护内存表已经去掉了），下面再提交一页保护页。返回新的 StackLimit，长不了返回 None。
-    fn grow_stack(&self, _page: u64) -> Option<u64> {
+    /// 栈碰到了保护页（那一页的保护内存表已经去掉了），下面再提交一页保护页，或者栈用完了。带着新的 StackLimit，长不了返回 None。
+    /// `guarantee` 是程序设的保底（文档「SetThreadStackGuarantee」，没设是 0）。
+    fn grow_stack(&self, _page: u64, _guarantee: u32) -> Option<Growth> {
         None
     }
 }
@@ -104,12 +105,9 @@ where
         Ok((bottom as *mut u8, limit as *mut u8))
     }
 
-    fn grow_stack(&self, page: u64) -> Option<u64> {
-        // 底座只跑 64 位，程序还没法设保底，按默认的算。栈用完要把异常交给程序，那一步还没写（ADR 0146），先当作长不了
-        match self.space.grow_stack(page, stack_guarantee(0, true)).ok()? {
-            Growth::Grew(limit) => Some(limit),
-            Growth::Overflow(_) => None,
-        }
+    fn grow_stack(&self, page: u64, guarantee: u32) -> Option<Growth> {
+        // 底座只跑 64 位。用完了由碰的那条线程把异常交给程序（ADR 0247）
+        self.space.grow_stack(page, stack_guarantee(guarantee, true)).ok()
     }
 }
 
@@ -253,14 +251,16 @@ impl StackBlock<'_> {
         self.limit
     }
 
-    /// 碰到保护页（内存表答 `Fault::Guard`，保护已经去掉）以后叫：碰的是这个栈，就往下长一页，返回新的 StackLimit，
-    /// 程序收不到异常（`start_stack_grow` 的 hits=0）。不是这个栈的、或者长到底了，返回 None：要交给程序。
-    pub fn grow(&self, at: u64) -> Option<u64> {
+    /// 碰到保护页（内存表答 `Fault::Guard`，保护已经去掉）以后叫：碰的是这个栈，就往下长一页，带着新的 StackLimit，
+    /// 程序收不到异常（`start_stack_grow` 的 hits=0）；栈用完了也带着新的 StackLimit，要把 STATUS_STACK_OVERFLOW 交给程序
+    /// （ADR 0247）。不是这个栈的返回 None：碰的是别处的保护页，要把 STATUS_GUARD_PAGE_VIOLATION 交给程序。
+    /// `guarantee` 是程序设的保底（没设是 0，见 [`Blocks::grow_stack`]）。
+    pub fn grow(&self, at: u64, guarantee: u32) -> Option<Growth> {
         let bottom = self.bottom as u64;
         if !(bottom..bottom + self.reserve).contains(&at) {
             return None;
         }
-        self.process.blocks.grow_stack(at)
+        self.process.blocks.grow_stack(at, guarantee)
     }
 }
 

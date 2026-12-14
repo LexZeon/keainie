@@ -1066,6 +1066,34 @@ NtWaitForMultipleObjects/all_mutant_sem	00000000 mutant=00000000/8/0/1/0 semapho
 NtWaitForMultipleObjects/all_sem_owned	00000000 mutant=00000000/8/-1/1/0 semaphore=00000000/8/0/3
 NtWaitForMultipleObjects/all_mutant_empty	00000102 mutant=00000000/8/1/0/0 semaphore=00000000/8/0/3
 NtWaitForMultipleObjects/all_owned_empty	00000102 mutant=00000000/8/0/1/0 semaphore=00000000/8/0/3
+NtSetEvent/manual_unset	00000000 prev=0 set=1
+NtSetEvent/manual_set	00000000 prev=1 set=1
+NtSetEvent/auto_unset	00000000 prev=0 set=1
+NtSetEvent/no_previous	00000000 prev=1515870810 set=1
+NtSetEvent/bad_previous	C0000005 prev=1515870810 set=0
+NtSetEvent/modify_only	00000000 prev=0 set=1
+NtSetEvent/query_only	C0000022 prev=1515870810 set=0
+NtSetEvent/semaphore	C0000024 prev=1515870810
+NtSetEvent/current_process	C0000024 prev=1515870810
+NtSetEvent/no_such_handle	C0000008 prev=1515870810
+NtResetEvent/manual_set	00000000 prev=1 set=0
+NtResetEvent/manual_unset	00000000 prev=0 set=0
+NtResetEvent/auto_set	00000000 prev=1 set=0
+NtResetEvent/no_previous	00000000 prev=1515870810 set=0
+NtResetEvent/bad_previous	C0000005 prev=1515870810 set=1
+NtResetEvent/modify_only	00000000 prev=1 set=0
+NtResetEvent/query_only	C0000022 prev=1515870810 set=1
+NtResetEvent/semaphore	C0000024 prev=1515870810
+NtResetEvent/current_process	C0000024 prev=1515870810
+NtResetEvent/no_such_handle	C0000008 prev=1515870810
+NtClearEvent/manual_set	00000000 set=0
+NtClearEvent/manual_unset	00000000 set=0
+NtClearEvent/auto_set	00000000 set=0
+NtClearEvent/modify_only	00000000 set=0
+NtClearEvent/query_only	C0000022 set=1
+NtClearEvent/semaphore	C0000024
+NtClearEvent/current_process	C0000024
+NtClearEvent/no_such_handle	C0000008
 GlobalAtom/missing	find=zero err=2
 NtFindAtom/missing	C0000034 kind=unset
 GlobalAtom/first	kind=string err=0
