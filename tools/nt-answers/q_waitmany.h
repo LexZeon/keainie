@@ -68,6 +68,70 @@ static void many_woken(const char *id, const char *spec, int type, int both)
 
 static DWORD WINAPI many_quick(void *p) { (void)p; return 7; }
 
+/* 第四十五批补题（顾问审 4ed0b0a）：
+ * all_not_reserved：一条线程全都要 A（自动、触发了）、B（自动、没触发）等着的时候，别人 0 超时等 A 拿得到（全都要的不先占着）；
+ *   之后再触发 A、B，那条线程等到，两个都拿走。
+ * all_reverse_rounds：两条线程一条按 A、B，一条按 B、A 全都要，主线程一轮触发一次 A 和 B、等有一条等到再下一轮，500 轮都等得到。
+ *   谁等到的那一轮不打（每次不一样），只打一共几轮、等到几次、最后两个的样子。 */
+struct many_pending { HANDLE h[2]; NTS s; };
+static DWORD WINAPI many_all_waiter(void *p)
+{
+    struct many_pending *w = p; LARGE_INTEGER t;
+    t.QuadPart = -50000000; /* 最多等 5 秒 */
+    w->s = pNtWaitForMultipleObjects(2, w->h, MANY_ALL, FALSE, &t);
+    return 0;
+}
+
+static void many_not_reserved(const char *id)
+{
+    struct many_pending w; HANDLE t; DWORD single = 0xEEEE; char after[3];
+    many_events(w.h, "Aa"); w.s = 0x7777;
+    t = CreateThread(NULL, 0, many_all_waiter, &w, 0, NULL);
+    if (t) {
+        Sleep(100); /* 让它先等上 */
+        single = WaitForSingleObject(w.h[0], 0);
+        SetEvent(w.h[0]); SetEvent(w.h[1]);
+        WaitForSingleObject(t, 10000); CloseHandle(t);
+    }
+    many_after(after, w.h, 2);
+    SAY(id, "single=%lx all=%08lX after=%s thread=%d", (unsigned long)single, (unsigned long)w.s, after, t != NULL);
+}
+
+struct many_rounds { HANDLE a, b; volatile LONG done, stop; };
+struct many_side { struct many_rounds *r; int reverse; };
+static DWORD WINAPI many_round_waiter(void *p)
+{
+    struct many_side *side = p; struct many_rounds *r = side->r; HANDLE h[2]; LARGE_INTEGER t;
+    h[0] = side->reverse ? r->b : r->a; h[1] = side->reverse ? r->a : r->b;
+    while (!r->stop) {
+        t.QuadPart = -1000000; /* 100 毫秒醒一次看要不要停 */
+        if (pNtWaitForMultipleObjects(2, h, MANY_ALL, FALSE, &t) == 0) InterlockedIncrement(&r->done);
+    }
+    return 0;
+}
+
+static void many_reverse_rounds(const char *id, int rounds)
+{
+    struct many_rounds r; struct many_side one = { &r, 0 }, two = { &r, 1 }; HANDLE t[2], h[2]; char after[3];
+    int i = 0; DWORD start;
+    many_events(h, "aa"); r.a = h[0]; r.b = h[1]; r.done = 0; r.stop = 0;
+    t[0] = CreateThread(NULL, 0, many_round_waiter, &one, 0, NULL);
+    t[1] = CreateThread(NULL, 0, many_round_waiter, &two, 0, NULL);
+    start = GetTickCount();
+    if (t[0] && t[1]) {
+        for (i = 0; i < rounds; i++) {
+            SetEvent(r.a); SetEvent(r.b);
+            while (r.done <= i && GetTickCount() - start < 20000) Sleep(0);
+            if (r.done <= i) break;
+        }
+    }
+    r.stop = 1;
+    if (t[0]) { WaitForSingleObject(t[0], 5000); CloseHandle(t[0]); }
+    if (t[1]) { WaitForSingleObject(t[1], 5000); CloseHandle(t[1]); }
+    many_after(after, h, 2);
+    SAY(id, "rounds=%d done=%ld after=%s threads=%d", i, (long)r.done, after, t[0] && t[1]);
+}
+
 static void q_waitmany(void)
 {
     HANDLE h[66], t, one; NTS s; int i; DWORD r; char after[67];
@@ -166,6 +230,9 @@ static void q_waitmany(void)
     r = WaitForMultipleObjects(65, h, FALSE, 0);
     SAY("NtWaitForMultipleObjects/kernel32_count_65", "%lx error=%lu", (unsigned long)r, (unsigned long)GetLastError());
     many_after(after, h, 65);
+
+    many_not_reserved("NtWaitForMultipleObjects/all_not_reserved");
+    many_reverse_rounds("NtWaitForMultipleObjects/all_reverse_rounds", 500);
 }
 
 #undef MANY_ZERO

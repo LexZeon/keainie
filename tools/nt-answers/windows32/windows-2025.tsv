@@ -1014,6 +1014,8 @@ NtWaitForMultipleObjects/woken_any_auto	00000001 after=00 thread=1
 NtWaitForMultipleObjects/kernel32_any	1
 NtWaitForMultipleObjects/kernel32_all	102
 NtWaitForMultipleObjects/kernel32_count_65	ffffffff error=87
+NtWaitForMultipleObjects/all_not_reserved	single=0 all=00000000 after=00 thread=1
+NtWaitForMultipleObjects/all_reverse_rounds	rounds=500 done=500 after=00 threads=1
 NtDelayExecution/zero	either
 NtDelayExecution/zero_alertable	either
 NtDelayExecution/zero_odd_alertable	either

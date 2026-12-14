@@ -172,6 +172,9 @@ pub struct Event {
     set: AtomicBool,
     /// SynchronizationEvent：等到一次就复原
     auto_reset: bool,
+    /// 拿（复原）之前先锁上：单个拿的（[`Event::take`]）和同时全都要的（[`Event::take_together`]）都锁它，
+    /// 全都要的拿到一半时别人拿不了其中哪一个（ADR 0179「后来」）。触发不用锁：只会多出能拿的，不会让人拿到一半
+    gate: std::sync::Mutex<()>,
 }
 
 /// 文档「Synchronization Object Security and Access Rights」的 EVENT_ALL_ACCESS
@@ -179,7 +182,7 @@ pub const EVENT_ALL_ACCESS: u32 = 0x1F_0003;
 
 impl Event {
     pub fn new(auto_reset: bool, set: bool) -> Event {
-        Event { set: AtomicBool::new(set), auto_reset }
+        Event { set: AtomicBool::new(set), auto_reset, gate: std::sync::Mutex::new(()) }
     }
     pub fn auto_reset(&self) -> bool {
         self.auto_reset
@@ -206,10 +209,32 @@ impl Event {
     /// 等它：触发了就是等到了，自动重置的顺手复原，两条线程同时等只有一条等得到
     pub fn take(&self) -> bool {
         if self.auto_reset {
+            let _gate = self.gate();
             self.set.compare_exchange(true, false, Ordering::AcqRel, Ordering::Acquire).is_ok()
         } else {
             self.is_set()
         }
+    }
+
+    /// 几个一起拿（同时等几个、全都要，ADR 0179「后来」）：自动重置的按地址排好，一把一把锁上，`ready` 说全都能拿了才一起复原，
+    /// 不然一个也不碰。别的线程这时拿其中哪个都要等这里锁完，看不到拿了一半的样子；同时全都要的锁的次序一样，不会互相等、互相让。
+    /// 锁着的时候 `ready` 还能看这几个触发没有（[`Event::is_set`] 不锁）。
+    pub fn take_together(events: &[&Event], ready: impl FnOnce() -> bool) -> bool {
+        let mut auto: Vec<&Event> = events.iter().copied().filter(|e| e.auto_reset).collect();
+        auto.sort_by_key(|e| std::ptr::from_ref::<Event>(e) as usize);
+        auto.dedup_by(|a, b| std::ptr::eq(*a, *b));
+        let _gates: Vec<_> = auto.iter().map(|e| e.gate()).collect();
+        if !ready() {
+            return false;
+        }
+        for event in &auto {
+            event.set.store(false, Ordering::Release);
+        }
+        true
+    }
+
+    fn gate(&self) -> std::sync::MutexGuard<'_, ()> {
+        self.gate.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 }
 

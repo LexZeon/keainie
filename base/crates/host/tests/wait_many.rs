@@ -3,85 +3,14 @@
 //! （`tools/nt-answers/q_waitmany.h`，Server 2022、2025，64 位、32 位四份一模一样），题名写在每条后面。
 #![cfg(target_os = "macos")]
 
-use base_host::calls::{Arguments, Calls};
-use base_host::files::MacFile;
-use base_host::pages::MacPages;
-use base_nt::handles::{Handle, CURRENT_PROCESS, CURRENT_THREAD};
-use base_nt::process::{self, ThisProcess};
-use base_nt::{Event, Host, Object, Status, EVENT_ALL_ACCESS};
+mod waits;
+
+use base_host::calls::Arguments;
+use base_nt::handles::{CURRENT_PROCESS, CURRENT_THREAD};
+use base_nt::{Object, Status};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-
-struct TestHost;
-impl Host for TestHost {
-    type File = MacFile;
-    type Process = NoOther;
-    type Pages = MacPages;
-}
-enum NoOther {}
-impl process::Process for NoOther {
-    fn is_this_process(&self) -> bool {
-        match *self {}
-    }
-    fn end(&self, _: u32) -> Result<(), Status> {
-        match *self {}
-    }
-}
-struct Alone;
-impl ThisProcess for Alone {
-    fn end_other_threads(&self, _: u32) {}
-    fn exit(&self, _: u32) -> ! {
-        panic!("这里不该结束进程")
-    }
-}
-
-fn pages() -> MacPages {
-    #[cfg(target_arch = "x86_64")]
-    return MacPages::new().unwrap();
-    #[cfg(not(target_arch = "x86_64"))]
-    MacPages::without_low()
-}
-
-const WAIT_MANY: u32 = 0x40;
-const ALL: u32 = 0;
-const ANY: u32 = 1;
-/// ULONG、枚举的参数高 32 位放垃圾：只该看低 32 位
-const JUNK: u64 = 0x5a5a_5a5a_0000_0000;
-const SYNCHRONIZE: u32 = 0x10_0000;
-const NOW: i64 = 0;
-
-type TestCalls = Calls<TestHost, Alone>;
-
-fn calls() -> Arc<TestCalls> {
-    Arc::new(Calls::new(Alone, pages()))
-}
-
-/// 照 spec 一个字一个事件：0 手动没触发、1 手动触发了、a 自动没触发、A 自动触发了
-fn events(calls: &TestCalls, spec: &str) -> (Vec<Handle>, Vec<Arc<Event>>) {
-    let made: Vec<Arc<Event>> =
-        spec.chars().map(|c| Arc::new(Event::new(c == 'a' || c == 'A', c == '1' || c == 'A'))).collect();
-    let handles = made.iter().map(|e| calls.handles.insert(Object::Event(e.clone()), EVENT_ALL_ACCESS)).collect();
-    (handles, made)
-}
-
-/// 每个事件现在触发没有
-fn after(made: &[Arc<Event>]) -> String {
-    made.iter().map(|e| if e.is_set() { '1' } else { '0' }).collect()
-}
-
-/// 问一次：几个、句柄表在哪、等的方式、超时（`None` 是一直等）
-fn ask(calls: &Arc<TestCalls>, count: u32, list: u64, kind: u32, timeout: Option<i64>) -> Status {
-    let answer = calls.clone().by_number([(WAIT_MANY, "NtWaitForMultipleObjects".to_string())].into());
-    let timeout = timeout.map(Box::new);
-    let timeout_at = timeout.as_ref().map_or(0, |t| &**t as *const i64 as u64);
-    let arguments = [JUNK | u64::from(count), list, JUNK | u64::from(kind), JUNK, timeout_at];
-    // 安全：参数、句柄表、超时在这次调用里一直在
-    Status(answer(WAIT_MANY, unsafe { Arguments::new(arguments.as_ptr()) }))
-}
-
-fn ask_list(calls: &Arc<TestCalls>, list: &[Handle], kind: u32, timeout: Option<i64>) -> Status {
-    ask(calls, list.len() as u32, list.as_ptr() as u64, kind, timeout)
-}
+use waits::*;
 
 /// 照 spec 建事件、马上问，答案和之后的样子
 fn spec(kind: u32, spec: &str) -> (Status, String) {
@@ -242,4 +171,44 @@ fn all_takes_every_one_or_none_even_when_raced() {
     }
     stop.store(true, std::sync::atomic::Ordering::Relaxed);
     thief.join().unwrap();
+}
+
+/// 两条线程反着次序全都要同一对自动重置的事件：一轮触发一次，500 轮每轮都有一条等到，最后两个都拿走了
+/// （/all_reverse_rounds；顾问审 4ed0b0a 说拿了又放回去时反着次序会互相让，ADR 0179「后来」）
+#[test]
+fn reverse_all_waiters_get_every_round() {
+    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+    let calls = calls();
+    let (list, made) = events(&calls, "aa");
+    let (done, stop) = (Arc::new(AtomicU64::new(0)), Arc::new(AtomicBool::new(false)));
+    let orders = [list.clone(), list.iter().rev().copied().collect::<Vec<_>>()];
+    let waiters: Vec<_> = orders
+        .into_iter()
+        .map(|order| {
+            let (calls, done, stop) = (calls.clone(), done.clone(), stop.clone());
+            std::thread::spawn(move || {
+                while !stop.load(Ordering::Relaxed) {
+                    // 100 毫秒醒一次看要不要停
+                    if ask_list(&calls, &order, ALL, Some(-1_000_000)) == Status::SUCCESS {
+                        done.fetch_add(1, Ordering::Relaxed);
+                    }
+                }
+            })
+        })
+        .collect();
+    let start = Instant::now();
+    for round in 1..=500 {
+        made[0].set();
+        made[1].set();
+        while done.load(Ordering::Relaxed) < round {
+            assert!(start.elapsed() < Duration::from_secs(20), "第 {round} 轮没有一条等到");
+            std::thread::yield_now();
+        }
+    }
+    stop.store(true, Ordering::Relaxed);
+    for waiter in waiters {
+        waiter.join().unwrap();
+    }
+    assert_eq!(done.load(Ordering::Relaxed), 500);
+    assert_eq!(after(&made), "00");
 }

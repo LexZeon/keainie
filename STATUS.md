@@ -319,3 +319,4 @@
 | 2026-12-13 | 访达里文件类型的名字能换语言（中英各一份 InfoPlist.strings） | [ADR 0213](docs/adr/0213-ui-text-in-replaceable-language-files.md) |
 | 2026-12-13 | 第一个进程照真 Windows 的默认环境起（33 个名字、按名字排，用户名电脑名用固定的），整卷 1486 / 1551 | [ADR 0215](docs/adr/0215-first-process-environment.md) |
 | 2026-12-13 | 电脑名每个环境第一次起时生成 DESKTOP-XXXXXXX、之后不变，局域网里不撞名 | [ADR 0215](docs/adr/0215-first-process-environment.md) |
+| 2026-12-13 | 「全都要」在锁里一起看一起拿，不再拿了又放回去（顾问审出的两处），整卷 1488 / 1553 | [ADR 0179](docs/adr/0179-wait-for-single-object.md) |

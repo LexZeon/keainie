@@ -169,31 +169,22 @@ impl<H: Host> Many<H> {
     ///
     /// 任意一个的：从前往后看，只拿走答的那一个（/any_auto_both、/any_auto_second）。
     /// 全都要的：全都触发了才一起拿走自动重置的，差一个就一个也不拿（文档「Wait Functions」，/all_auto_partial）。
-    /// 查完到拿走之间别的线程先拿走了一个：已经拿的放回去，算没等到，调用的人会接着等。
+    /// 看和拿在同一次上锁里（[`Event::take_together`]），不会拿了又放回去：等着的时候别人拿得到其中触发了的（/all_not_reserved），
+    /// 两条线程反着次序全都要也一轮一轮都等得到（/all_reverse_rounds；顾问审 4ed0b0a，ADR 0179「后来」）。
     pub fn check(&self) -> Option<u32> {
         if !self.all {
             return self.objects.iter().position(|object| ready(object, true) == Ok(true)).map(|i| i as u32);
-        }
-        if !self.objects.iter().all(|object| ready(object, false) == Ok(true)) {
-            return None;
         }
         let events: Vec<&Event> = self
             .objects
             .iter()
             .filter_map(|object| match object {
-                Object::Event(event) if event.auto_reset() => Some(&**event),
+                Object::Event(event) => Some(&**event),
                 _ => None,
             })
             .collect();
-        for (i, event) in events.iter().enumerate() {
-            if !event.take() {
-                for taken in &events[..i] {
-                    taken.set();
-                }
-                return None;
-            }
-        }
-        Some(0)
+        let all_ready = || self.objects.iter().all(|object| ready(object, false) == Ok(true));
+        Event::take_together(&events, all_ready).then_some(0)
     }
 }
 
