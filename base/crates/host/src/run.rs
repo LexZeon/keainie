@@ -158,9 +158,12 @@ fn standard_handles(calls: &Calls<Mac, Current>, start: &mut Start, inherited: &
 }
 
 /// ntdll.dll 所在的文件夹：运行时的 PE dll 都在这里，挂成 `C:\windows\system32`，API 集合表也从这里拿（ADR 0165）。
-/// 底座从 Mac 这边开的第一个进程的起始环境（ADR 0215）：照真 Windows 的默认环境造，处理器那几项照这台机器。
-/// Mac 的环境变量不给（ADR 0133）。
-pub fn default_environment() -> Vec<String> {
+/// 底座从 Mac 这边开的第一个进程的起始环境（ADR 0215）：照真 Windows 的默认环境造，处理器那几项照这台机器，
+/// 电脑名是这个环境第一次起时生成、存在底座自己的文件夹里的那个。Mac 的环境变量不给（ADR 0133）。
+pub fn default_environment() -> Result<Vec<String>, Error> {
+    let folder = std::env::temp_dir().join("keainie-base");
+    std::fs::create_dir_all(&folder).map_err(|e| Error::File(folder.clone(), e))?;
+    let computer = computer_name_in(&folder).map_err(|e| Error::File(folder.join("computer-name"), e))?;
     #[cfg(target_arch = "x86_64")]
     let vendor = {
         // CPUID 第 0 叶：厂商名按 EBX、EDX、ECX 的次序（Intel 手册卷 2「CPUID」）
@@ -170,7 +173,32 @@ pub fn default_environment() -> Vec<String> {
     };
     #[cfg(not(target_arch = "x86_64"))]
     let vendor = String::new();
-    base_nt::start::default_environment(&crate::calls::machine(), &vendor)
+    Ok(base_nt::start::default_environment(&crate::calls::machine(), &vendor, &computer))
+}
+
+/// 这个环境的电脑名（ADR 0215「后来」）：`folder/computer-name` 里存着能用的就用它；没有或者坏了，用随机数生成一个再存下来。
+/// 先写进临时文件再一下子放到位：两个底座同时第一次起时，后到的用先存好的那个。
+fn computer_name_in(folder: &Path) -> std::io::Result<String> {
+    use std::io::{Read, Write};
+    let path = folder.join("computer-name");
+    let stored = std::fs::read_to_string(&path).ok();
+    if let Some(name) = stored.as_deref().map(str::trim_end).filter(|n| base_nt::start::valid_computer_name(n)) {
+        return Ok(name.to_string());
+    }
+    let mut random = [0u8; 7];
+    std::fs::File::open("/dev/urandom")?.read_exact(&mut random)?;
+    let name = base_nt::start::computer_name(random);
+    let temporary = folder.join(format!("computer-name.{}", std::process::id()));
+    std::fs::File::create(&temporary)?.write_all(format!("{name}\n").as_bytes())?;
+    // 原来没有：建链接（已经有了就失败，不盖掉别人刚存的）；原来是坏的：直接换掉
+    let placed =
+        if stored.is_some() { std::fs::rename(&temporary, &path) } else { std::fs::hard_link(&temporary, &path) };
+    let _ = std::fs::remove_file(&temporary);
+    match placed {
+        Ok(()) => Ok(name),
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => computer_name_in(folder),
+        Err(e) => Err(e),
+    }
 }
 
 /// 系统调用的编号：ntdll.dll 的，加上同一个文件夹里 win32u.dll 的窗口调用（有的话，ADR 0214「后来」）。
@@ -296,4 +324,22 @@ pub fn run_in_ntdll(
     // 是别的底座开的子进程：说装好了，等那边放行再跑（ADR 0211）
     crate::child::ready_and_wait(base_nt::process::this_id(), main.id(), process.peb() as u64);
     thread.start_in_ntdll(init, thread_start, entry, process.peb() as u64)
+}
+
+#[cfg(test)]
+mod tests {
+    /// 电脑名第一次生成、存下来，以后读回同一个；文件坏了就重新生成（ADR 0215「后来」）
+    #[test]
+    fn computer_name_is_made_once_and_kept() {
+        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let folder = std::env::temp_dir().join(format!("keainie-base-test-{}-{nanos}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let first = super::computer_name_in(&folder).unwrap();
+        assert!(base_nt::start::valid_computer_name(&first), "{first}");
+        assert_eq!(super::computer_name_in(&folder).unwrap(), first);
+        std::fs::write(folder.join("computer-name"), "not a name\n").unwrap();
+        let again = super::computer_name_in(&folder).unwrap();
+        assert!(base_nt::start::valid_computer_name(&again), "{again}");
+        assert_eq!(super::computer_name_in(&folder).unwrap(), again);
+    }
 }

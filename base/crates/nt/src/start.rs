@@ -165,13 +165,29 @@ pub fn command_line(program: &str, arguments: &[String]) -> String {
     line
 }
 
-/// 底座从 Mac 这边开的第一个进程用的用户名、电脑名（ADR 0215）：固定的，不用 Mac 的登录名和电脑名
+/// 底座从 Mac 这边开的第一个进程用的用户名（ADR 0215）：固定的，不用 Mac 的登录名
 pub const USER: &str = "Keainie";
-pub const COMPUTER: &str = "KEAINIE";
+
+/// 电脑名（ADR 0215「后来」）：每个环境第一次起时生成一次，之后不变；不用 Mac 的电脑名，大家也不同名（局域网里按电脑名认机器的不撞）。
+/// 照新装的 Windows 常见的样子：`DESKTOP-` 加 7 个大写字母或数字，一共 15 个字（NetBIOS 名字最多 15 个）。
+pub fn computer_name(random: [u8; 7]) -> String {
+    const LETTERS: &[u8; 36] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+    let tail: String = random.iter().map(|b| LETTERS[usize::from(*b) % LETTERS.len()] as char).collect();
+    format!("DESKTOP-{tail}")
+}
+
+/// 存下来的电脑名还能不能用：1 到 15 个字，只有大写字母、数字、连字符，不以连字符开头，不全是数字
+pub fn valid_computer_name(name: &str) -> bool {
+    (1..=15).contains(&name.len())
+        && name.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'-')
+        && !name.starts_with('-')
+        && !name.bytes().all(|b| b.is_ascii_digit())
+}
 
 /// 第一个进程的起始环境（ADR 0215）：照第四十四批量到的真 Windows 默认环境（`CreateEnvironmentBlock`，不继承当前进程的）。
-/// 处理器那几项照 `machine`，和底座在 `SystemBasicInformation`、`GetSystemInfo` 里报的对得上；`vendor` 是 CPUID 第 0 叶的厂商名。
-pub fn default_environment(machine: &crate::info::Machine, vendor: &str) -> Vec<String> {
+/// 处理器那几项照 `machine`，和底座在 `SystemBasicInformation`、`GetSystemInfo` 里报的对得上；`vendor` 是 CPUID 第 0 叶的厂商名；
+/// `computer` 是这个环境的电脑名（[`computer_name`]），本机账户的 `USERDOMAIN` 也是它。
+pub fn default_environment(machine: &crate::info::Machine, vendor: &str, computer: &str) -> Vec<String> {
     let profile = format!(r"C:\Users\{USER}");
     let local = format!(r"{profile}\AppData\Local");
     let temp = format!(r"{local}\Temp");
@@ -186,7 +202,7 @@ pub fn default_environment(machine: &crate::info::Machine, vendor: &str) -> Vec<
         ("CommonProgramFiles", r"C:\Program Files\Common Files".into()),
         ("CommonProgramFiles(x86)", r"C:\Program Files (x86)\Common Files".into()),
         ("CommonProgramW6432", r"C:\Program Files\Common Files".into()),
-        ("COMPUTERNAME", COMPUTER.into()),
+        ("COMPUTERNAME", computer.into()),
         ("ComSpec", r"C:\Windows\system32\cmd.exe".into()),
         ("DriverData", r"C:\Windows\System32\Drivers\DriverData".into()),
         ("HOMEDRIVE", "C:".into()),
@@ -214,7 +230,7 @@ pub fn default_environment(machine: &crate::info::Machine, vendor: &str) -> Vec<
         ("SystemRoot", r"C:\Windows".into()),
         ("TEMP", temp.clone()),
         ("TMP", temp),
-        ("USERDOMAIN", COMPUTER.into()),
+        ("USERDOMAIN", computer.into()),
         ("USERNAME", USER.into()),
         ("USERPROFILE", profile),
         ("windir", r"C:\Windows".into()),
@@ -359,7 +375,7 @@ mod tests {
     #[test]
     fn first_process_environment_is_like_windows() {
         let machine = crate::info::Machine { processors: 8, physical_pages: 0, signature: 0x0005_0657 };
-        let environment = default_environment(&machine, "GenuineIntel");
+        let environment = default_environment(&machine, "GenuineIntel", "DESKTOP-K4E1N2E");
         let value = |name: &str| {
             environment.iter().find_map(|e| {
                 e.split_once('=').filter(|(n, _)| n.eq_ignore_ascii_case(name)).map(|(_, v)| v.to_string())
@@ -460,6 +476,7 @@ mod tests {
         assert_eq!(value("TMP"), value("TEMP"));
         assert!(profile.ends_with(&format!(r"\Users\{}", value("USERNAME").unwrap())));
         assert_eq!(value("USERDOMAIN"), value("COMPUTERNAME"));
+        assert_eq!(value("COMPUTERNAME").as_deref(), Some("DESKTOP-K4E1N2E"));
         // 处理器那几项和 GetSystemInfo 拿到的对得上（env_default_agree）：级别 6，修订号 0x5507（型号 85，步进 7）
         assert_eq!(value("NUMBER_OF_PROCESSORS").as_deref(), Some("8"));
         assert_eq!(value("PROCESSOR_LEVEL").as_deref(), Some("6"));
@@ -495,6 +512,23 @@ mod tests {
                     || f.to_ascii_lowercase().starts_with(&format!("{}\\", want.to_ascii_lowercase()))),
                 "{want}"
             );
+        }
+    }
+
+    /// 电脑名（ADR 0215「后来」）：DESKTOP- 加 7 个大写字母或数字，一共 15 个字（NetBIOS 名字最多 15 个）；给的随机字节不同，名字就不同
+    #[test]
+    fn computer_names_look_like_new_windows_installs() {
+        assert_eq!(computer_name([0; 7]), "DESKTOP-AAAAAAA");
+        let name = computer_name([1, 25, 26, 35, 36, 200, 255]);
+        assert_eq!(name.len(), 15);
+        assert!(
+            name.starts_with("DESKTOP-") && name[8..].bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit()),
+            "{name}"
+        );
+        assert_ne!(name, computer_name([1, 25, 26, 35, 36, 200, 254]));
+        assert!(valid_computer_name(&name) && valid_computer_name("KEAINIE"));
+        for bad in ["", "DESKTOP-ABCDEFGH", "desktop-abc", "DESKTOP ABC", "-DESKTOP", "DESKTOP-ABC\n"] {
+            assert!(!valid_computer_name(bad), "{bad:?}");
         }
     }
 }

@@ -62,7 +62,7 @@ fn start() -> Result<std::convert::Infallible, Box<dyn std::error::Error>> {
         directory.push('\\');
     }
     // 照真 Windows 的默认环境造，Mac 这边的环境变量不给：里面可能有密钥（ADR 0133、0215）
-    let environment = base_host::run::default_environment();
+    let environment = base_host::run::default_environment()?;
     let start = Start {
         image: &image,
         directory: &directory,

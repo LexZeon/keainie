@@ -309,7 +309,7 @@
     `NtUserInitializeClientPfnArrays`、`NtUserGetSystemDpiForProcess`。整卷分数不变。Codex T-241 的表用来对一遍。
     主线轮做过了：访达里 8 个文件类型名进了 `InfoPlist.strings`（ADR 0213「后来」第四轮），下一个主线轮搬 CLI 的输出。
     **起始环境做过了**（定型轮，[ADR 0215](adr/0215-first-process-environment.md)）：底座从 Mac 这边开的第一个进程照真 Windows 的默认环境起，
-    33 个名字、按名字排（补题 7 道量了 PATHEXT、次序、和系统信息对不对得上，四份一模一样），用户名、电脑名用固定的 Keainie、KEAINIE，
+    33 个名字、按名字排（补题 7 道量了 PATHEXT、次序、和系统信息对不对得上，四份一模一样），用户名固定是 Keainie，电脑名每个环境第一次起时生成一个 DESKTOP-XXXXXXX 存下来（顾问提醒局域网里会撞名），
     C: 盘上先建好 TEMP、用户文件夹这些。cmd 的 `set` 看得到整套，`cd /d %TEMP%`、`where cmd` 都行。
     整卷 **1486 / 1551**（新题之前 1483 → 1486 / 1544，变的只有 env_self 的 3 道）、补丁版 **1492**，按调用 43 / 49。
     新加的 7 道补题问的是 `CreateEnvironmentBlock`，底座上它出错 109（userenv 要读注册表），等做注册表时接。

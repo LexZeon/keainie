@@ -31,7 +31,7 @@ ADR 0133 当时说：给 Windows 程序的环境变量（PATH、SystemRoot、TEM
      `PROCESSOR_IDENTIFIER` 照「<厂商的叫法> Family <级别> Model <型号> Stepping <步进>, <厂商>」由它们拼出来
      （厂商从 CPUID 第 0 叶读；GenuineIntel 叫 Intel64，AuthenticAMD 叫 AMD64，这个叫法没有问真 Windows，照 Wine 当线索）。
      补题只问对不对得上，不打值（那是这台机器的处理器型号）；真 Windows 上全都对得上，「Family … Model … Stepping …,」这个样子也对。
-3. **用户名、电脑名用固定的**：`USERNAME` 是 `Keainie`，`COMPUTERNAME`、`USERDOMAIN` 是 `KEAINIE`（本机账户的域就是电脑名，补题核对）。
+3. **用户名、电脑名用固定的**：`USERNAME` 是 `Keainie`，`COMPUTERNAME`、`USERDOMAIN` 是 `KEAINIE`（本机账户的域就是电脑名，补题核对）。电脑名后来改了，见「后来」。
    不用 Mac 的登录名和电脑名：程序的崩溃报告、遥测常常带上这两样，固定的就不会把用户的名字带出去；存档路径在不同的 Mac 上也一样。
    用户文件夹照答案的关系：`USERPROFILE` 是 `C:\Users\Keainie`，`APPDATA`、`LOCALAPPDATA` 在它的 `AppData\Roaming`、`AppData\Local`，
    `HOMEDRIVE` 加 `HOMEPATH` 就是它。
@@ -49,3 +49,14 @@ ADR 0133 当时说：给 Windows 程序的环境变量（PATH、SystemRoot、TEM
   做到注册表时一起对上。
 - 32 位进程的那几项（`PROCESSOR_ARCHITEW6432`、`(x86)` 的路径）等底座能跑 32 位程序时再说。
 - 真 Windows 默认环境里还有 34 个以外的名字，没量，不加。
+
+## 后来
+- 2026-12-13（顾问提醒）：**电脑名不再大家都叫 KEAINIE**。两个朋友在同一个局域网里都用 Keainie 时会撞名，有些局域网游戏、发现房间、存档同步按电脑名认机器。
+  改成每个环境第一次起时生成一次、之后不变：照新装的 Windows 常见的样子，`DESKTOP-` 加 7 个大写字母或数字，一共 15 个字（NetBIOS 名字最多 15 个），
+  随机数从 `/dev/urandom` 拿。还是不用 Mac 的电脑名（隐私）；`USERDOMAIN` 跟着它；用户名照旧固定是 `Keainie`。
+  底座现在还没有「环境」这一层，名字存在底座自己的文件夹（这台 Mac 的临时文件夹里的 `keainie-base/computer-name`），
+  先写临时文件再一下子放到位，两个底座同时第一次起时后到的用先存好的；存的坏了就重新生成。临时文件夹被系统清掉以后会换一个名字，
+  等底座有了自己的环境（和注册表的 ComputerName）就存进环境里。
+  测试：`computer_names_look_like_new_windows_installs`（样子、15 个字、哪些不算能用的名字）、`computer_name_is_made_once_and_kept`（第一次生成、读回同一个、坏了重新生成）。
+  `DESKTOP-` 这个样子没有问真 Windows（GitHub 的机器名是它们自己起的），只当常见的样子用。
+
