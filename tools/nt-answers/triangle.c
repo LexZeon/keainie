@@ -7,7 +7,9 @@
 // 窗口大小、显卡名、特性等级和机器有关，不打。
 //
 // 编译（mingw-w64）：x86_64-w64-mingw32-gcc -O2 -Wall -Wextra -o triangle.exe triangle.c -ld3d11 -ldxguid
-// 运行：triangle.exe [停留的毫秒数，默认 0]。着色器在运行时用 d3dcompiler_47.dll 编（真 Windows 自带，Wine 也有）。
+// 运行：triangle.exe [停留的毫秒数，默认 0] [--save-shaders]。
+// 着色器：当前文件夹里有编好的 triangle.vs.dxbc、triangle.ps.dxbc 就直接用（游戏一般也带编好的着色器，打 shaders=file）；
+// 没有就在运行时用 d3dcompiler_47.dll 编（真 Windows 自带，Wine 也有），带 --save-shaders 时把编出来的写成这两个文件（ADR 0239）。
 #define COBJMACROS
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -15,6 +17,7 @@
 #include <d3dcompiler.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 // 三角形（-0.5,-0.5）（0,0.5）（0.5,-0.5）盖住窗口中心，左上角留着清屏的颜色；顶点用编号算，不用数组（少一种指令）。0.2 = 51/255、0.4 = 102/255，转成 8 位没有舍入的问题
 static const char shader[] =
@@ -32,6 +35,34 @@ typedef HRESULT(WINAPI *compile_fn)(const void *, SIZE_T, const char *, const D3
 static void line(const char *name, const char *value) {
     printf("Triangle/%s\t%s\n", name, value);
     fflush(stdout);
+}
+
+// 读一个编好的着色器文件；没有或者读不全答 NULL
+static void *load(const char *path, SIZE_T *size) {
+    FILE *file = fopen(path, "rb");
+    if (!file) {
+        return NULL;
+    }
+    void *bytes = NULL;
+    long length = fseek(file, 0, SEEK_END) == 0 ? ftell(file) : -1;
+    if (length > 0 && length < (1 << 20) && fseek(file, 0, SEEK_SET) == 0 && (bytes = malloc((size_t)length))) {
+        if (fread(bytes, 1, (size_t)length, file) != (size_t)length) {
+            free(bytes);
+            bytes = NULL;
+        }
+    }
+    fclose(file);
+    *size = bytes ? (SIZE_T)length : 0;
+    return bytes;
+}
+
+static int save(const char *path, const void *bytes, SIZE_T size) {
+    FILE *file = fopen(path, "wb");
+    if (!file) {
+        return 0;
+    }
+    int ok = fwrite(bytes, 1, size, file) == size;
+    return fclose(file) == 0 && ok;
 }
 
 static void result(const char *name, HRESULT hr) {
@@ -65,6 +96,7 @@ static void pixel(ID3D11DeviceContext *context, ID3D11Texture2D *staging, UINT x
 
 int main(int argc, char **argv) {
     int hold = argc > 1 ? atoi(argv[1]) : 0;
+    int save_shaders = argc > 2 && strcmp(argv[2], "--save-shaders") == 0;
     HINSTANCE instance = GetModuleHandleW(NULL);
     WNDCLASSW window_class = {0};
     window_class.lpfnWndProc = procedure;
@@ -103,26 +135,39 @@ int main(int argc, char **argv) {
         return 1;
     }
 
-    HMODULE compiler_dll = LoadLibraryW(L"d3dcompiler_47.dll");
-    compile_fn compile = compiler_dll ? (compile_fn)(void *)GetProcAddress(compiler_dll, "D3DCompile") : NULL;
-    if (!compile) {
-        line("compile", "missing");
-        return 1;
-    }
     ID3DBlob *vs_code = NULL, *ps_code = NULL;
-    HRESULT vs_hr = compile(shader, sizeof shader - 1, "triangle", NULL, NULL, "vs", "vs_4_0", 0, 0, &vs_code, NULL);
-    HRESULT ps_hr = compile(shader, sizeof shader - 1, "triangle", NULL, NULL, "ps", "ps_4_0", 0, 0, &ps_code, NULL);
-    result("compile_vs", vs_hr);
-    result("compile_ps", ps_hr);
-    if (FAILED(vs_hr) || FAILED(ps_hr)) {
-        return 1;
+    SIZE_T vs_size = 0, ps_size = 0;
+    void *vs_file = load("triangle.vs.dxbc", &vs_size), *ps_file = load("triangle.ps.dxbc", &ps_size);
+    const void *vs_bytes = vs_file, *ps_bytes = ps_file;
+    if (vs_file && ps_file) {
+        line("shaders", "file");
+    } else {
+        HMODULE compiler_dll = LoadLibraryW(L"d3dcompiler_47.dll");
+        compile_fn compile = compiler_dll ? (compile_fn)(void *)GetProcAddress(compiler_dll, "D3DCompile") : NULL;
+        if (!compile) {
+            line("compile", "missing");
+            return 1;
+        }
+        HRESULT vs_hr = compile(shader, sizeof shader - 1, "triangle", NULL, NULL, "vs", "vs_4_0", 0, 0, &vs_code, NULL);
+        HRESULT ps_hr = compile(shader, sizeof shader - 1, "triangle", NULL, NULL, "ps", "ps_4_0", 0, 0, &ps_code, NULL);
+        result("compile_vs", vs_hr);
+        result("compile_ps", ps_hr);
+        if (FAILED(vs_hr) || FAILED(ps_hr)) {
+            return 1;
+        }
+        vs_bytes = ID3D10Blob_GetBufferPointer(vs_code);
+        vs_size = ID3D10Blob_GetBufferSize(vs_code);
+        ps_bytes = ID3D10Blob_GetBufferPointer(ps_code);
+        ps_size = ID3D10Blob_GetBufferSize(ps_code);
+        if (save_shaders) {
+            int saved = save("triangle.vs.dxbc", vs_bytes, vs_size) && save("triangle.ps.dxbc", ps_bytes, ps_size);
+            line("save_shaders", saved ? "ok" : "failed");
+        }
     }
     ID3D11VertexShader *vs = NULL;
     ID3D11PixelShader *ps = NULL;
-    result("create_vs", ID3D11Device_CreateVertexShader(device, ID3D10Blob_GetBufferPointer(vs_code),
-                                                        ID3D10Blob_GetBufferSize(vs_code), NULL, &vs));
-    result("create_ps", ID3D11Device_CreatePixelShader(device, ID3D10Blob_GetBufferPointer(ps_code),
-                                                       ID3D10Blob_GetBufferSize(ps_code), NULL, &ps));
+    result("create_vs", ID3D11Device_CreateVertexShader(device, vs_bytes, vs_size, NULL, &vs));
+    result("create_ps", ID3D11Device_CreatePixelShader(device, ps_bytes, ps_size, NULL, &ps));
 
     ID3D11Texture2D *back = NULL;
     result("buffer", IDXGISwapChain_GetBuffer(chain, 0, &IID_ID3D11Texture2D, (void **)&back));
@@ -182,8 +227,14 @@ int main(int argc, char **argv) {
     ID3D11Texture2D_Release(back);
     ID3D11PixelShader_Release(ps);
     ID3D11VertexShader_Release(vs);
-    ID3D10Blob_Release(ps_code);
-    ID3D10Blob_Release(vs_code);
+    if (ps_code) {
+        ID3D10Blob_Release(ps_code);
+    }
+    if (vs_code) {
+        ID3D10Blob_Release(vs_code);
+    }
+    free(ps_file);
+    free(vs_file);
     ID3D11DeviceContext_Release(context);
     IDXGISwapChain_Release(chain);
     ID3D11Device_Release(device);

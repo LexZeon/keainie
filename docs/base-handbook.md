@@ -21,6 +21,7 @@
 - 第 1 条要靠真程序检验：挑一个真的开源程序当靶子（NEEDS_YOU.md 第 4 项等用户点头）。
 
 ## 现在在哪
+- **三角形画出来了**（2026-12-14，[ADR 0239](adr/0239-triangle-drawn-on-the-base.md)）：自己编的 D3D11 小程序（`tools/nt-answers/triangle.c`，用编好的着色器）在底座上经 DXMT 画进真的 Mac 窗口，读回的像素、每一步的答案和 Wine k7 + DXMT 一字不差（**三角形 12 / 12**），整个程序 390 毫秒（Wine k7 557）。每轮手动跑：`tools/nt-answers/triangle.sh <keainie-base> <ntdll.dll> <工作文件夹>`（会在屏幕上开窗口，不进 check.sh）。
 - **第 ① 关过了，现在是第 ② 关（考卷）**（2026-12-12，Rosetta 恢复后第一次在 x86_64 上跑）：自己编的最小 exe（`tools/nt-answers/hello.c`）
   由启动程序 `keainie-base` 跑起来，打印一行字、退出码 0。进程里只有系统的库和 `keainie-base` 自己（`DYLD_PRINT_LIBRARIES` 看过，47 个），
   没有 Wine 的 unix 侧代码，没开 wineserver。一条命令复现：`keainie-base <钉死的 k6 ntdll.dll> hello.exe`（`tests/run_exe.rs`）。
@@ -407,9 +408,11 @@
     主线一轮搬了 main.rs 的文字（ADR 0213 第十三轮）：157 个新键、172 处 `tr!`，41 条命令的中文输出和改之前一字不差，App 哪种语言的「错误：」开头都去得掉。
     下一个主线轮搬 `diagnose/` 的两个文件（T-264 的 `diagnose.tsv`）。
     **真窗口有了**（[ADR 0238](adr/0238-real-mac-window-for-dxmt.md)，新一组底座 3 轮的第一轮）：顶层窗口在 Mac 主线程上建 NSWindow 加客户区视图（有人要时才建），可执行文件导出 `macdrv_functions`，只填 DXMT 用的 5 项；先认 winemetal.so 的 LC_UUID，对过布局的两版 v0.81 才给表（顾问提醒）。三角形题过了建 Metal 视图，设备和交换链都建好，停在编着色器：Wine 的 d3dcompiler_47.dll 导入 wined3d.dll，wined3d 要它的 unix 那一半，底座不装运行时自己的 unix 库。
-    **下一轮底座**：让三角形先绕开编着色器这一步往下走：triangle.c 旁边有编好的 `triangle.vs.dxbc`、`triangle.ps.dxbc` 就直接用（游戏一般也带编好的着色器），没有就照旧运行时编、编完写出来；先在 Wine k7 上跑一次写出这两个文件，再拿到底座上跑，看下一步停在哪（多半是 PeekMessage 或画完交出去）。d3dcompiler 要 wined3d 的事记进困难地图，单独定。
-    之后：PeekMessage、销毁 → 三角形画出来。DC、改大小、别的窗口上 Mac 屏幕（GDI）这些画出来以后再补。计时精度（NtSetTimerResolution）等问过真 Windows 再做。
-    底座那一轮的第一条命令：`grep -n "compile\|D3DCompile\|ID3DBlob" tools/nt-answers/triangle.c | head -20`。
+    **三角形画出来了**（[ADR 0239](adr/0239-triangle-drawn-on-the-base.md)，这一组底座 3 轮的第二轮）：triangle.c 有编好的着色器就直接用（Wine k7 上 `--save-shaders` 写出来、进了仓库），底座上 12 行和 Wine k7 一字不差，读回的像素对。
+    **下一轮底座**（这一组第三轮）：PeekMessage。先问真 Windows（Codex T-269 的题稿到了就用）：发来的和投递的谁先、PM_NOREMOVE、过滤范围、WM_PAINT / WM_TIMER 排最后、WM_QUIT；底座照答，取消息时顺带把 Mac 窗口的事件清掉（主线程上 `nextEventMatchingMask` 那一套经 on_main 做，或者主线程自己清，先量）。顺带：ShowWindow 不激活的命令（SW_SHOWNOACTIVATE、SW_SHOWNA）Mac 窗口不抢前台。三角形的停留模式（`triangle.exe 3000`）能正常收消息、窗口不转圈算过。
+    之后：DestroyWindow（拆 Mac 那一半，Codex T-266 的表）→ GDI（别的窗口上 Mac 屏幕）、DC、改大小。计时精度（NtSetTimerResolution）等问过真 Windows 再做。
+    底座那一轮的第一条命令：`grep -n "PeekMessage\|PEEK_MESSAGE" base/crates/host/src/*.rs base/crates/host/src/wine.rs | head -20`。
+    主线轮还要记一件：英文系统下运行日志结尾那行半中半英（`==== 程序结束：Exit code 0，运行 2.0 秒 ====`，结尾的框是 `keainie_core::runlog::footer` 写死的中文），搬 keainie_core 那一轮一起改。
     三角形怎么跑：`mkdir -p tri && cp triangle.exe tri/ && ln -s ~/.keainie/components/keainie-dxmt-v0.81-k1/x86_64-windows/{d3d11,dxgi,winemetal}.dll tri/`，
     再在 tri 里 `keainie-base --ntdll-start <运行时>/lib/wine/x86_64-windows/ntdll.dll triangle.exe`。
     3 轮底座以后一轮主线：搬 `diagnose/explain.rs`、`diagnose/mcp_report.rs`（Codex T-264 的 `diagnose.tsv`）。
