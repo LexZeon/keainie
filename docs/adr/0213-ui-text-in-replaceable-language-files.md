@@ -84,3 +84,7 @@
   - 测试：Rust 新 4 道（转义、注释换行、没有语言名、候选）先编译不过，改完 125 / 125；Swift `language-files` 新加 10 处检查先编译不过，改完全过。
   - 实测：用户的法文文件用 CR 换行、里面写 `\U00e9`，假的 `.iso` 交给 `keainie open`：改以前整份当注释、说英文；改以后说 `Montage impossible é …`。
   - 没改（T-245 列了、记着）：App 用 Foundation 读，还认 UTF-16、不带引号的键、XML 这些 CLI 不认的写法（CLI 有意只认一小部分，文件头写着）；`%@` 后面跟组合记号、键的 Unicode 归一化两边判法不同（仓库的键都是 ASCII，只在合成例里出现）；CF 转语言名时 128 字节以上的整项丢掉。
+- 2026-12-13 第七轮（主线轮）：**按命令搬 CLI，第一批是安装后建 Mac 启动器**（`post_install.rs`，B60）。先把它加进「搬过的文件」清单，
+  测试列出 12 处写死的中文、失败；搬进 `install.*` 12 个键（中文原文照旧，英文新写），改完 CLI 125 / 125、Swift 的语言文件检查（键、占位符两边一样）都过。
+  报错的话改用 `with_context(|| tr!(…))`，成功时不取字。App 认这几句靠的是 `--events` 的 `launcher_created`（ADR 0103），不看文字，搬了不影响。
+  CLI 还剩写死中文的（按行数）：archive 32、steam 32、launcher 37、doctor 72、diagnose 78、mcp 107、main 130、open 143；下一个主线轮先搬 archive、steam。

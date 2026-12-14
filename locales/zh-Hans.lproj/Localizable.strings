@@ -147,3 +147,19 @@
 "disc.eject_failed" = "推出不了 %@";
 /* %1$@：光盘的名字，%2$@：挂载在哪 */
 "disc.no_installer" = "光盘「%1$@」已经挂载在 %2$@，但没找到安装程序（autorun.inf 或 setup.exe）：在访达里打开它，再打开里面的程序";
+
+/* 安装结束后建 Mac 启动器（keainie open 一个安装程序，B60） */
+"install.not_installer" = "未识别为安装包，这次只运行程序";
+/* %@：建好的启动器 */
+"install.launcher_created" = "已生成 Mac 启动器：%@";
+"install.lock_failed" = "等不到安装启动器的锁";
+"install.too_many_programs" = "新增了很多程序，请用 keainie launcher create 选择主程序";
+"install.several_programs" = "新增了多个窗口程序，请用 keainie launcher create 选择主程序";
+"install.no_new_program" = "在 Program Files 里没有找到唯一新增的窗口程序";
+"install.no_windows_path" = "换算不出新程序的 Windows 路径";
+"install.path_not_exact" = "新程序的 Windows 路径无法逐字还原";
+/* %@：为什么没建 */
+"install.launcher_skipped" = "安装已结束，未生成 Mac 启动器：%@";
+"install.drive_not_folder" = "环境的 C 盘不是普通目录";
+"install.programs_not_folder" = "程序目录不是普通目录";
+"install.too_many_files" = "程序目录的文件太多，请用 keainie launcher create 选择主程序";

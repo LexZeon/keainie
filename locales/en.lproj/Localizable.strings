@@ -135,3 +135,16 @@
 "disc.mount_not_utf8" = "The mount point isn’t UTF-8";
 "disc.eject_failed" = "Can’t eject %@";
 "disc.no_installer" = "The disc “%1$@” is mounted at %2$@, but no installer was found (autorun.inf or setup.exe): open it in Finder, then open the program inside";
+
+"install.not_installer" = "This doesn’t look like an installer, so it will just be run";
+"install.launcher_created" = "Created a Mac launcher: %@";
+"install.lock_failed" = "Couldn’t get the installer launcher lock";
+"install.too_many_programs" = "Many programs were added; choose the main one with keainie launcher create";
+"install.several_programs" = "Several windowed programs were added; choose the main one with keainie launcher create";
+"install.no_new_program" = "Couldn’t find exactly one new windowed program in Program Files";
+"install.no_windows_path" = "Couldn’t work out the new program’s Windows path";
+"install.path_not_exact" = "The new program’s Windows path doesn’t map back exactly";
+"install.launcher_skipped" = "Installation finished, but no Mac launcher was created: %@";
+"install.drive_not_folder" = "The environment’s C: drive isn’t a regular folder";
+"install.programs_not_folder" = "A program folder isn’t a regular folder";
+"install.too_many_files" = "The program folders have too many files; choose the main program with keainie launcher create";

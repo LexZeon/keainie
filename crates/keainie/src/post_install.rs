@@ -21,14 +21,14 @@ pub fn launch(
     let command = plan.launch(&prefix)?;
     let installer = plan.is_installer();
     if create_launcher && !installer {
-        eprintln!("未识别为安装包，这次只运行程序");
+        eprintln!("{}", tr!("install.not_installer"));
     }
     run(home, &plan.env, create_launcher && installer, events, launcher::dir, || run_program(command))
 }
 
 /// 建好启动器后输出的行；--events 时多一行 {"event":"launcher_created","app":…}，Keainie.app 据此告诉用户（ADR 0103）。
 fn created_lines(app: &Path, events: bool) -> Vec<String> {
-    let mut lines = vec![format!("已生成 Mac 启动器：{}", app.display())];
+    let mut lines = vec![tr!("install.launcher_created", app.display())];
     if events {
         lines.push(serde_json::json!({ "event": "launcher_created", "app": app }).to_string());
     }
@@ -55,7 +55,7 @@ fn run(
         keainie_core::paths::check_managed_path(home.root(), &lock_path)?;
         keainie_core::paths::check_managed_path(home.root(), &prefix.join("drive_c"))?;
         let lock = fs::OpenOptions::new().create(true).truncate(false).write(true).open(lock_path)?;
-        lock.lock().context("等不到安装启动器的锁")?;
+        lock.lock().with_context(|| tr!("install.lock_failed"))?;
         Ok((lock, programs(&prefix)?))
     };
     let before = snapshot();
@@ -67,7 +67,7 @@ fn run(
         let mut selected = None;
         // 成批增加程序时交给用户选，避免逐个检查大量游戏文件。
         if candidates.clone().count() > 32 {
-            bail!("新增了很多程序，请用 keainie launcher create 选择主程序");
+            bail!(tr!("install.too_many_programs"));
         }
         for path in &mut candidates {
             let inspected = pe::inspect(path)?;
@@ -78,14 +78,14 @@ fn run(
                 continue;
             }
             if selected.replace(path).is_some() {
-                bail!("新增了多个窗口程序，请用 keainie launcher create 选择主程序");
+                bail!(tr!("install.several_programs"));
             }
         }
-        let target = selected.context("在 Program Files 里没有找到唯一新增的窗口程序")?;
-        let program = winpath::to_windows(&prefix, target).context("换算不出新程序的 Windows 路径")?;
+        let target = selected.with_context(|| tr!("install.no_new_program"))?;
+        let program = winpath::to_windows(&prefix, target).with_context(|| tr!("install.no_windows_path"))?;
         let round_trip = winpath::to_mac(&prefix, &program).and_then(|p| p.canonicalize().ok());
         if round_trip.as_ref() != Some(target) {
-            bail!("新程序的 Windows 路径无法逐字还原");
+            bail!(tr!("install.path_not_exact"));
         }
         let app = launcher::create_new(
             home,
@@ -101,7 +101,7 @@ fn run(
                 println!("{line}");
             }
         }
-        Err(e) => eprintln!("安装已结束，未生成 Mac 启动器：{e:#}"),
+        Err(e) => eprintln!("{}", tr!("install.launcher_skipped", format!("{e:#}"))),
     }
     Ok(())
 }
@@ -110,14 +110,14 @@ fn run(
 fn programs(prefix: &Path) -> Result<BTreeSet<PathBuf>> {
     let drive = prefix.join("drive_c");
     if !fs::symlink_metadata(&drive)?.is_dir() {
-        bail!("环境的 C 盘不是普通目录");
+        bail!(tr!("install.drive_not_folder"));
     }
     let mut pending = Vec::new();
     for name in ["Program Files", "Program Files (x86)"] {
         let path = drive.join(name);
         match fs::symlink_metadata(&path) {
             Ok(m) if m.is_dir() => pending.push(path),
-            Ok(_) => bail!("程序目录不是普通目录"),
+            Ok(_) => bail!(tr!("install.programs_not_folder")),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
             Err(e) => return Err(e.into()),
         }
@@ -127,7 +127,7 @@ fn programs(prefix: &Path) -> Result<BTreeSet<PathBuf>> {
     while let Some(dir) = pending.pop() {
         for entry in fs::read_dir(&dir)? {
             if remaining == 0 {
-                bail!("程序目录的文件太多，请用 keainie launcher create 选择主程序");
+                bail!(tr!("install.too_many_files"));
             }
             remaining -= 1;
             let entry = entry?;
