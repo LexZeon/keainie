@@ -47,10 +47,10 @@ pub struct Libraries {
 
 impl Libraries {
     /// 运行时放 PE dll 的文件夹：旁边的 unix 库不装。只记第一次给的。
-    /// 映像的路径是 F_GETPATH 问出来的真路径（符号链接都解开了），这里也先解开再比
+    /// 映像的路径是 F_GETPATH 问出来的真路径（符号链接都解开了），这里也解开再比。解开的是要比的 unix 文件夹：
+    /// 放 dll 的那个这时可能还没有，解不开，以前就照原样记，路径里有符号链接时就认不出（CI 上 unix_libraries 一直没过）
     pub fn set_runtime_folder(&self, system: &Path) {
-        let system = std::fs::canonicalize(system).unwrap_or_else(|_| system.to_path_buf());
-        if let Some(unix) = beside(&system.join("x")).and_then(|so| so.parent().map(Path::to_path_buf)) {
+        if let Some(unix) = beside(&system.join("x")).and_then(|so| so.parent().map(real)) {
             let _ = self.runtime.set(unix);
         }
     }
@@ -114,6 +114,17 @@ impl Libraries {
         // 安全：表在库的数据段里，这一项数过，是空的或者指向库自己的代码。`Option` 包着的函数指针空的就是 0
         let entry: Option<Entry> = unsafe { (handle as *const Option<Entry>).add(code as usize).read() };
         Some(entry.map_or(Status::NOT_IMPLEMENTED.0, |entry| entry(args as *mut c_void)))
+    }
+}
+
+/// 解开符号链接的真路径。还没有的，解开上一层再接上名字；都不行就照原样
+fn real(path: &Path) -> PathBuf {
+    if let Ok(found) = std::fs::canonicalize(path) {
+        return found;
+    }
+    match (path.parent().map(std::fs::canonicalize), path.file_name()) {
+        (Some(Ok(parent)), Some(name)) => parent.join(name),
+        _ => path.to_path_buf(),
     }
 }
 

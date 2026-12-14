@@ -134,7 +134,10 @@ fn a_dll_gets_the_functions_of_its_unix_library() {
     let (runtime, runtime_unix) = folders(&root.join("runtime"));
     std::fs::create_dir_all(&runtime_unix).unwrap();
     std::fs::copy(concat!(env!("OUT_DIR"), "/fixture.so"), runtime_unix.join("fixture.so")).unwrap();
-    calls.set_runtime_folder(&runtime);
+    // 经过符号链接告诉它，放 dll 的文件夹这时还没有：映像的路径是解开了的真路径，照样要认得（CI 的目录里有符号链接，以前在那里认不出）
+    let link = root.join("link");
+    std::os::unix::fs::symlink(&root, &link).unwrap();
+    calls.set_runtime_folder(&link.join("runtime").join(runtime.file_name().unwrap()));
 
     let image = map(&calls, &windows.join("fixture.dll"));
     let (status, library) = ask(&calls, image, 8);

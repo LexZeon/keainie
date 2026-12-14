@@ -70,3 +70,14 @@ DllMain 失败，三角形题进 main 以前就退了（0xC0000142）。
 - 下一步（底座轮）：`GetWindowThreadProcessId`（NtUserCallHwndParam 的 GetWindowThread），再是线程摆法（Mac 主线程只跑 AppKit）、
   真的 NSWindow 和底座导出的 `macdrv_functions`（ADR 0234 的第二、三样）。
 - 替身 `ntdll.so` 要的函数会越来越多（`KeUserModeCallback` 这种从 unix 侧回到 Windows 那边的，要等用户态回调能从 Mac 线程开）。
+
+## 后来（2026-12-14）：路径里有符号链接时认不出运行时自己的 unix 库
+
+- GitHub 上的 ci 从加了这道测试的 39f9074 起一直没过（`unix_libraries.rs` 的「运行时自己的：答找不到 dll」那一句答了成功），本机一直过，
+  每轮只看了答案机，没有发现。
+- 原因：`set_runtime_folder` 先把放 dll 的文件夹解开符号链接再记，测试设它的时候那个文件夹还没建，解不开就照原样记；
+  映像的路径是 F_GETPATH 问出来的真路径。CI 机器上测试目录的路径里有符号链接，两边就对不上，运行时自己的 unix 库被当成别人的装上了。
+  本机把编译目录放在一个符号链接后面，同样的错就出来了。
+- 改成解开要比的那个 unix 文件夹本身，还没有的解开上一层再接上名字（`unix_libraries::real`）。测试改成经过符号链接告诉它、
+  放 dll 的文件夹这时还没有，改之前本机也过不了。
+- 以后每轮提交后也看 ci 和 smoke 的结论，不只看答案机。
