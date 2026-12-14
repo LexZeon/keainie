@@ -61,11 +61,13 @@ pub struct NewThread {
 /// 开线程：返回新线程的 TEB 在哪
 pub type Spawn = Box<dyn Fn(NewThread) -> Result<u64, Status> + Send + Sync>;
 
-/// 开子进程（ADR 0211）：程序在 Mac 上的路径、子程序启动要的东西 → 进程，和它的主线程在这边的替身（挂起着）
+/// 开子进程（ADR 0211）：程序在 Mac 上的路径、子程序启动要的东西、要交给它的句柄（号码、对象和权限、标志）
+/// → 进程，和它的主线程在这边的替身（挂起着）
 pub type ProcessSpawn<H> = Box<
     dyn Fn(
             std::path::PathBuf,
             crate::child::Launch,
+            Vec<(Handle, base_nt::handles::Opened<Object<H>>, HandleFlags)>,
         ) -> Result<(Arc<<H as Host>::Process>, Arc<base_nt::thread::Thread>), Status>
         + Send
         + Sync,
@@ -85,9 +87,18 @@ const ATTRIBUTE_CLIENT_ID: u64 = 0x1_0003;
 const ATTRIBUTE_TEB_ADDRESS: u64 = 0x1_0004;
 /// 开进程时程序的 NT 路径（PsAttributeImageName 加 PS_ATTRIBUTE_INPUT，同上）
 const ATTRIBUTE_IMAGE_NAME: u64 = 0x2_0005;
+/// 只把这几个句柄交给子进程（文档「UpdateProcThreadAttribute」的 PROC_THREAD_ATTRIBUTE_HANDLE_LIST）。
+/// 号码照 Wine 的 include/winternl.h（PsAttributeHandleList | PS_ATTRIBUTE_INPUT）
+const ATTRIBUTE_HANDLE_LIST: u64 = 0x2_000b;
+/// `NtCreateUserProcess` 的进程标志：把标了继承的句柄交给子进程（CreateProcess 的 bInheritHandles）。
+/// 号码照 Wine 的 include/winternl.h 的 PROCESS_CREATE_FLAGS_INHERIT_HANDLES
+const INHERIT_HANDLES: u32 = 0x4;
 /// 启动参数（RTL_USER_PROCESS_PARAMETERS）里几样东西的位置，和 [`base_nt::start`] 摆的一样
 mod parameters {
     pub const FLAGS: u64 = 0x08;
+    pub const STANDARD_INPUT: u64 = 0x20;
+    pub const STANDARD_OUTPUT: u64 = 0x28;
+    pub const STANDARD_ERROR: u64 = 0x30;
     pub const CURRENT_DIRECTORY: u64 = 0x38;
     pub const IMAGE_PATH: u64 = 0x60;
     pub const COMMAND_LINE: u64 = 0x70;
@@ -1445,10 +1456,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     ///
     /// 第一步（ADR 0211）：程序照属性表的 IMAGE_NAME 找，命令行、当前文件夹、环境变量从启动参数拿，另起一个底座跑它。
     /// 开好时主线程挂着；线程的标志没有 CREATE_SUSPENDED 时马上放它跑（kernelbase 总是带着，自己再恢复）。
-    /// 句柄继承、父进程、令牌这些还不管。
+    /// 开了继承的，标了继承的文件、管道句柄交给子进程，号码不变（ADR 0211「后来」）；父进程、令牌这些还不管。
     fn create_user_process(&self, a: &Arguments) -> Status {
         let Some(spawn) = self.processes.get() else { return Status::NOT_IMPLEMENTED };
-        let (process_at, thread_at, thread_flags, list) = (a.get(0), a.get(1), a.get(7) as u32, a.get(10));
+        let (process_at, thread_at, process_flags, thread_flags, list) =
+            (a.get(0), a.get(1), a.get(6) as u32, a.get(7) as u32, a.get(10));
         if !self.memory.can_write(process_at, 8) || !self.memory.can_write(thread_at, 8) {
             return Status::ACCESS_VIOLATION;
         }
@@ -1460,7 +1472,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             Ok(exe) => exe,
             Err(status) => return status,
         };
-        let (process, thread) = match spawn(exe, launch) {
+        let inherited = if process_flags & INHERIT_HANDLES != 0 { self.to_inherit(list) } else { Vec::new() };
+        let (process, thread) = match spawn(exe, launch, inherited) {
             Ok(created) => created,
             Err(status) => return status,
         };
@@ -1484,6 +1497,22 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             thread.resume();
         }
         Status::SUCCESS
+    }
+
+    /// 交给子进程的句柄：标了继承的（文档「Handle Inheritance」）；属性表给了 HANDLE_LIST 的，只要其中的
+    /// （单子里没标继承的不交，没问过真 Windows 会不会答错）。
+    fn to_inherit(&self, list: u64) -> Vec<(Handle, base_nt::handles::Opened<Object<H>>, HandleFlags)> {
+        let mut all = self.handles.inheritable();
+        if let Some([_, size, at, _]) = self.attributes(list).into_iter().find(|item| item[0] == ATTRIBUTE_HANDLE_LIST)
+        {
+            let mut bytes = vec![0u8; (size as usize).min(1 << 16) & !7];
+            if !self.memory.read(at, &mut bytes) {
+                bytes.clear();
+            }
+            let only: Vec<Handle> = bytes.as_chunks::<8>().0.iter().map(|c| i64::from_le_bytes(*c)).collect();
+            all.retain(|(handle, _, _)| only.contains(handle));
+        }
+        all
     }
 
     /// 属性表里 IMAGE_NAME 给的程序（NT 路径，`\??\Z:\…`）在 Mac 上的哪里。先照 NtCreateSection 的规矩看它是不是 exe
@@ -1544,7 +1573,14 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             directory.push('\\');
         }
         let environment = self.read_environment(u64_at(ENVIRONMENT), u64_at(ENVIRONMENT_SIZE))?;
-        Ok(crate::child::Launch { image: text(IMAGE_PATH)?, directory, command_line: text(COMMAND_LINE)?, environment })
+        Ok(crate::child::Launch {
+            image: text(IMAGE_PATH)?,
+            directory,
+            command_line: text(COMMAND_LINE)?,
+            environment,
+            standard: [u64_at(STANDARD_INPUT), u64_at(STANDARD_OUTPUT), u64_at(STANDARD_ERROR)],
+            handles: Vec::new(),
+        })
     }
 
     /// 环境变量块：一条一条「名字=值」，各以 0 结尾，最后再一个 0（文档「CreateProcessW」的 lpEnvironment）。

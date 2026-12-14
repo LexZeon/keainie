@@ -27,17 +27,20 @@ fn start() -> Result<std::convert::Infallible, Box<dyn std::error::Error>> {
         let [_, ntdll, exe] = &arguments[..] else {
             return Err("用法：keainie-base --child <ntdll.dll> <程序.exe>".into());
         };
-        let launch = base_host::child::take_channel()?;
+        let (launch, fds) = base_host::child::take_channel()?;
+        // 三个标准句柄是父进程给的号码，交过来了就照用（ADR 0211「后来」）
+        let [input, output, error] = launch.standard.map(|handle| handle as i64);
         let start = Start {
             image: &launch.image,
             directory: &launch.directory,
             command_line: &launch.command_line,
             environment: &launch.environment,
-            input: 0,
-            output: 0,
-            error: 0,
+            input,
+            output,
+            error,
         };
-        let Err(error) = base_host::run::run_in_ntdll(ntdll.as_ref(), exe.as_ref(), start);
+        let inherited = launch.handles.iter().copied().zip(fds).collect();
+        let Err(error) = base_host::run::run_in_ntdll(ntdll.as_ref(), exe.as_ref(), start, inherited);
         base_host::child::report_failure(base_host::child::status_of(&error));
         return Err(error.into());
     }
@@ -69,7 +72,7 @@ fn start() -> Result<std::convert::Infallible, Box<dyn std::error::Error>> {
         error: 0,
     };
     if in_ntdll {
-        match base_host::run::run_in_ntdll(ntdll.as_ref(), exe.as_ref(), start)? {}
+        match base_host::run::run_in_ntdll(ntdll.as_ref(), exe.as_ref(), start, Vec::new())? {}
     }
     match base_host::run::run(ntdll.as_ref(), exe.as_ref(), start)? {}
 }

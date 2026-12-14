@@ -47,3 +47,45 @@ fn a_slow_close_does_not_block_the_table() {
     finish.send(()).unwrap();
     assert_eq!(closing.join().unwrap(), Status::SUCCESS);
 }
+
+/// 子进程继承来的句柄号码和父进程一样（文档「Handle Inheritance」：same value and access privileges）：
+/// 放在指定的号码上，之后新开的句柄补空出来的号码，不和它们撞。
+#[test]
+fn an_inherited_handle_keeps_its_value_and_new_handles_fill_around_it() {
+    use base_nt::handles::HandleFlags;
+    let handles = Handles::default();
+    let kept = HandleFlags { inherit: true, protect: false };
+    assert_eq!(handles.insert_at(0x1c, 7, 0x12_0089, kept), Ok(()));
+    assert_eq!(handles.insert_at(0x8, 8, 0x12_0116, kept), Ok(()));
+    let found = handles.get(0x1c).unwrap();
+    assert_eq!((found.object, found.access), (7, 0x12_0089));
+    // 号码被占了、不是句柄的号码：不放
+    assert_eq!(handles.insert_at(0x1c, 9, 0, kept), Err(Status::INVALID_HANDLE));
+    assert_eq!(handles.insert_at(0, 9, 0, kept), Err(Status::INVALID_HANDLE));
+    let fresh: Vec<_> = (0..6).map(|n| handles.insert(100 + n, 0)).collect();
+    for h in &fresh {
+        assert!(![0x1c, 0x8].contains(h), "{h:#x}");
+    }
+    assert_eq!(handles.get(0x8).unwrap().object, 8);
+    // 8 个号码都用上了：中间空的先补
+    let mut all: Vec<_> = fresh.iter().copied().chain([0x8, 0x1c]).collect();
+    all.sort();
+    assert_eq!(all, vec![0x4, 0x8, 0xc, 0x10, 0x14, 0x18, 0x1c, 0x20]);
+}
+
+/// 开子进程时只带标了继承的句柄，标志也跟着去（文档「Handle Inheritance」）。
+#[test]
+fn only_handles_marked_inheritable_are_handed_on() {
+    use base_nt::handles::HandleFlags;
+    let handles = Handles::default();
+    let plain = handles.insert(1, 0x1);
+    let kept = handles.insert_with(2, 0x2, HandleFlags { inherit: true, protect: true }, None);
+    let later = handles.insert(3, 0x3);
+    handles.set_flags(later, HandleFlags { inherit: true, protect: false }).unwrap();
+    let closed = handles.insert_with(4, 0x4, HandleFlags { inherit: true, protect: false }, None);
+    assert_eq!(handles.close(closed), Status::SUCCESS);
+    let listed: Vec<_> =
+        handles.inheritable().into_iter().map(|(h, o, f)| (h, o.object, o.access, f.protect)).collect();
+    assert_eq!(listed, vec![(kept, 2, 0x2, true), (later, 3, 0x3, false)]);
+    assert!(handles.get(plain).is_ok());
+}

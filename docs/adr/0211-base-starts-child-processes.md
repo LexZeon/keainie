@@ -78,3 +78,25 @@
 - 还没做（Codex T-224 列的，没有实际出错的证据，先记着）：READY 以后往程序内存写句柄失败时不放行、收回句柄；
   收尾线程开不起来时撤回；读帧被信号打断时接着读；握手的 60 秒只管一段；主线程比进程先结束时两边的退出码分开；
   控制通道的 SIGPIPE 显式保护（现在靠 Rust 程序启动时忽略 SIGPIPE）。
+
+## 后来：标准输入输出和能继承的句柄交给子进程（2026-12-13，底座定型轮）
+- **做法**：`NtCreateUserProcess` 的进程标志有 `PROCESS_CREATE_FLAGS_INHERIT_HANDLES`（CreateProcess 的 bInheritHandles，号码照 Wine 的
+  `include/winternl.h`）时，把句柄表里标了继承的句柄交给子进程；属性表给了 `PS_ATTRIBUTE_HANDLE_LIST`（文档「UpdateProcThreadAttribute」的
+  `PROC_THREAD_ATTRIBUTE_HANDLE_LIST`）的只交其中的。号码、权限和父进程一样，继承、关不掉两个标志照搬（文档「Handle Inheritance」）。
+  - 有 fd 的（磁盘文件、管道、控制台）才交得过去：开子进程时在 fork 以后、exec 以前把 fd 放到子进程的 4 号起（3 号是通道），
+    先都复制到最大的号码上面再放到位，免得要放的号码上正是另一个要挪的。START 里带着每个句柄的号码、权限、标志，和重新包成文件要的三项
+    （系统记不记位置、是不是盘的根、管道配额）。子进程在开别的句柄以前把它们放到同样的号码上（`Handles::insert_at`）。
+    fd 交过去是同一个打开的文件，当前位置、追加都共用，和 Windows 继承的句柄指着同一个文件对象一样。
+  - 没用 `SCM_RIGHTS` 经通道传：继承只在开进程那一刻发生，exec 时放好最简单，也不用管辅助数据和普通读混在一起。
+  - 启动参数里的三个标准句柄（hStdInput 这些）一起带过去：子进程里是继承来的句柄就照用；不是（没给、给了不能继承的）就照以前
+    用子进程这个 Mac 进程自己的标准输入输出（没问过真 Windows 给了不能继承的句柄会怎样）。
+- **还不交的**：事件、互斥这些没有 fd 的对象（`CreateProcess/inherit_on`、`inherit_off` 用的是命名事件），要跟着跨进程的命名对象一起定。
+  关上时删掉（FILE_DELETE_ON_CLOSE）和命名管道的实例留在父进程那边：子进程关了不删，父进程最后关了才删（没问过）。
+  单子里有没标继承的句柄时不交、不报错（没问过）。
+- **结果**：第四十二批的 `CreateProcess/stdio_roundtrip`、`stdio_empty`、`stdio_hold` 和真 Windows 一模一样（退出码 3b000d27、3b000d07，
+  读到头是 109）。整卷 **1438 → 1441**、补丁版 **1444 → 1447**（共 1476），变的只有这 3 道；按调用照旧 42 / 48（`CreateProcess` 15 / 18）。
+  测试：句柄表 2 道（放在指定号码、只列标了继承的）、通道 1 道（启动信息带上标准句柄和继承的句柄），都先编译不过再实现。
+- **cmd 的管道通了**：Wine 的 `cmd.exe /c "echo zz| …\sort.exe"` 出 `zz`，三个排序、`sort | findstr` 两段也对。
+  但写进文件时 10 次里有 1 次没输出：底座还没做 `NtWaitForMultipleObjects`，cmd 等不了管道里的几个进程就先退出，子进程跟着父进程结束。
+  另外底座给程序的环境变量是空的、没有 PATH，cmd 只认完整路径（起始环境是第四十四批题稿 T-237 要问的）。
+

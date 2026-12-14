@@ -8,17 +8,19 @@
 //! 装 dll、接导入、跑初始化都由 ntdll.dll 的装载器做。能跑通以后它成为默认，近路删掉。
 
 use crate::calls::Calls;
+use crate::child::Inherited;
 use crate::files::{self, MacFile};
 use crate::load::{self, Error};
 use crate::pages::MacPages;
 use crate::thread::{Process, Thread};
+use base_nt::handles::{Handle, HandleFlags};
 use base_nt::process::{self, mac_exit_code, ThisProcess};
 use base_nt::start::Start;
 use base_nt::{Host, Object, Status};
 use base_pe::{Image, DIR_TLS, FILE_DLL};
 use std::convert::Infallible;
 use std::ffi::c_void;
-use std::os::fd::BorrowedFd;
+use std::os::fd::{BorrowedFd, OwnedFd};
 use std::path::Path;
 use std::sync::Arc;
 
@@ -109,7 +111,7 @@ pub fn run(ntdll: &Path, exe: &Path, mut start: Start) -> Result<Infallible, Err
     let module = load::place(&calls, exe, |import| load::from_ntdll(&ntdll, import))?;
     let entry = module.entry().ok_or(Error::Unsupported("没有入口的程序"))?;
 
-    standard_handles(&calls, &mut start)?;
+    standard_handles(&calls, &mut start, &[])?;
     let mut process = Process::in_table(Arc::clone(&calls).by_number(ntdll.system_calls()?), Arc::clone(&calls) as _)?;
     calls.set_peb(process.peb() as u64);
     process.set_start(&start, module.base() as *const u8, (image.stack_reserve, image.stack_commit))?;
@@ -125,9 +127,26 @@ pub fn run(ntdll: &Path, exe: &Path, mut start: Start) -> Result<Infallible, Err
     calls.this.exit(code)
 }
 
-/// `start` 里的三个句柄：这个 Mac 进程自己的标准输入、输出、错误
-fn standard_handles(calls: &Calls<Mac, Current>, start: &mut Start) -> Result<(), Error> {
+/// 父进程交过来的句柄放到同样的号码上（ADR 0211「后来」）。要在开别的句柄以前放。返回放好的号码。
+fn place_inherited(calls: &Calls<Mac, Current>, inherited: Vec<(Inherited, OwnedFd)>) -> Result<Vec<Handle>, Error> {
+    let mut placed = Vec::new();
+    for (handle, fd) in inherited {
+        let file = files::wrap_inherited(fd, &handle).map_err(Error::Memory)?;
+        let flags = HandleFlags { inherit: true, protect: handle.protect };
+        let at = handle.handle as Handle;
+        calls.handles.insert_at(at, Object::File(Arc::new(file)), handle.access, flags).map_err(Error::Status)?;
+        placed.push(at);
+    }
+    Ok(placed)
+}
+
+/// `start` 里的三个句柄。父进程交过来的（`inherited` 里有的号码）照用，
+/// 别的用这个 Mac 进程自己的标准输入、输出、错误（以前都这样，没问过真 Windows 给了不能继承的句柄会怎样）。
+fn standard_handles(calls: &Calls<Mac, Current>, start: &mut Start, inherited: &[Handle]) -> Result<(), Error> {
     for (fd, handle) in [(0, &mut start.input), (1, &mut start.output), (2, &mut start.error)] {
+        if inherited.contains(handle) {
+            continue;
+        }
         // 安全：只是去问系统这个 fd 开没开着；没开的返回 None
         let file = files::standard(unsafe { BorrowedFd::borrow_raw(fd) }).map_err(Error::Memory)?;
         *handle = file.map_or(0, |(file, access)| calls.handles.insert(Object::File(Arc::new(file)), access));
@@ -157,7 +176,12 @@ fn set_drives(drives: &files::Drives, system: &Path) -> Result<(), Error> {
 
 /// 和 [`run`] 一样执行 `exe`，但走 ntdll.dll 自己的启动流程（ADR 0162）：只放 exe 和 ntdll.dll，往 ntdll.dll 里填 unix 调用的入口，
 /// 再照 Wine 的 unix 侧从 `LdrInitializeThunk` 进去。exe 的导入、TLS、要装的 dll 都交给 ntdll.dll 的装载器。
-pub fn run_in_ntdll(ntdll: &Path, exe: &Path, mut start: Start) -> Result<Infallible, Error> {
+pub fn run_in_ntdll(
+    ntdll: &Path,
+    exe: &Path,
+    mut start: Start,
+    inherited: Vec<(Inherited, OwnedFd)>,
+) -> Result<Infallible, Error> {
     let ntdll_path = ntdll.to_path_buf();
     let file = std::fs::read(exe).map_err(|e| Error::File(exe.to_path_buf(), e))?;
     let image = Image::parse(&file)?;
@@ -165,6 +189,7 @@ pub fn run_in_ntdll(ntdll: &Path, exe: &Path, mut start: Start) -> Result<Infall
         return Err(Error::Unsupported("直接执行 dll"));
     }
     let calls = Arc::new(Calls::<Mac, Current>::new(Current, MacPages::new()?));
+    let inherited = place_inherited(&calls, inherited)?;
     calls.watch_faults();
     let system = system_folder(ntdll)?;
     set_drives(&calls.drives, &system)?;
@@ -189,7 +214,7 @@ pub fn run_in_ntdll(ntdll: &Path, exe: &Path, mut start: Start) -> Result<Infall
     calls.patch(export("__wine_unix_call_dispatcher")?, &unix).map_err(Error::Status)?;
     calls.patch(export("__wine_unixlib_handle")?, &crate::unix::HANDLE.to_le_bytes()).map_err(Error::Status)?;
 
-    standard_handles(&calls, &mut start)?;
+    standard_handles(&calls, &mut start, &inherited)?;
     let mut process = Process::in_table(Arc::clone(&calls).by_number(ntdll.system_calls()?), Arc::clone(&calls) as _)?;
     let unix_calls = Arc::clone(&calls);
     process.set_unix_calls(move |handle, code, args| unix_calls.unix_call(handle, code, args));
@@ -210,8 +235,18 @@ pub fn run_in_ntdll(ntdll: &Path, exe: &Path, mut start: Start) -> Result<Infall
     let process: &'static Process = Box::leak(Box::new(process));
     calls.set_spawn(Box::new(move |new| crate::thread::spawn(process, init, thread_start, new)));
     // 子进程用同一个 ntdll.dll（ADR 0211）
-    calls.set_process_spawn(Box::new(move |exe, launch| {
-        let created = crate::child::create(&ntdll_path, &exe, &launch)?;
+    calls.set_process_spawn(Box::new(move |exe, mut launch, inheritable| {
+        // 有 fd 的（文件、管道）才交得过去；事件这些要等跨进程的命名对象（ADR 0211「后来」）
+        let mut fds = Vec::new();
+        for (handle, opened, flags) in &inheritable {
+            let Object::File(file) = &opened.object else { continue };
+            let (fd, keeps_position, root, quota) = files::to_inherit(file);
+            let protect = flags.protect;
+            let handle = *handle as u64;
+            launch.handles.push(Inherited { handle, access: opened.access, protect, keeps_position, root, quota });
+            fds.push(fd);
+        }
+        let created = crate::child::create(&ntdll_path, &exe, &launch, &fds)?;
         Ok((Arc::new(MacProcess::Child(created.process)), created.thread))
     }));
 

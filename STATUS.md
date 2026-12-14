@@ -309,3 +309,4 @@
 | 2026-12-13 | 新底座答对了管道的文件信息：考卷 1438 / 1476，按调用 42 / 48 | [攻坚手册](docs/base-handbook.md) |
 | 2026-12-13 | 量了 Wine 开一扇窗要做什么（建窗口约 70 毫秒、显示约 170 毫秒，慢在输入法窗和 Cocoa 主线程），定了新底座的窗口层自己写（ADR 0214） | [ADR 0214](docs/adr/0214-own-window-layer.md) |
 | 2026-12-13 | 语言文件更结实了（Codex 审出的 7 处都修了），App 主窗口、常用按钮、诊断报告这些字也能换语言了 | [ADR 0213](docs/adr/0213-ui-text-in-replaceable-language-files.md) |
+| 2026-12-13 | 底座开的子进程能拿到父进程给的标准输入输出和文件、管道了，cmd 里的 echo zz | sort 能出结果 | [ADR 0211](docs/adr/0211-base-starts-child-processes.md) |

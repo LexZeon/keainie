@@ -6,7 +6,7 @@ use base_nt::file::{File, Kind, Standard, Storage, Stream, FILE_APPEND_DATA, FIL
 use base_nt::Status;
 use std::ffi::c_void;
 use std::io;
-use std::os::fd::{AsRawFd, BorrowedFd, OwnedFd, RawFd};
+use std::os::fd::{AsFd, AsRawFd, BorrowedFd, OwnedFd, RawFd};
 use std::sync::Arc;
 
 /// macOS 的 read、write 一次最多 2 GB 减 1 个字节，再多就报错（man 2 write 的 EINVAL）；Windows 的长度有 32 位
@@ -54,6 +54,20 @@ pub(crate) fn wrap_pipe_end(
     instance: Option<Arc<crate::pipes::Instance>>,
 ) -> io::Result<File<MacFile>> {
     wrap_with(fd, keeps_position, None, Some(quota), instance, false)
+}
+
+/// 开子进程时交过去要的（ADR 0211「后来」）：fd，和子进程重新包成文件时要的三项（系统记不记位置、是不是盘的根、管道的配额）。
+/// fd 交过去是同一个打开的文件（同一个当前位置、同样的追加），和 Windows 继承的句柄指着同一个文件对象一样。
+pub fn to_inherit(file: &File<MacFile>) -> (BorrowedFd<'_>, bool, bool, Option<u64>) {
+    let keeps_position = matches!(file.kind(), Kind::Disk { keeps_position: true });
+    let mac = file.storage();
+    (mac.fd.as_fd(), keeps_position, mac.root, mac.quota)
+}
+
+/// 子进程这边：把父进程交过来的 fd 重新包成文件（ADR 0211「后来」）。关上时删掉、命名管道的实例留在父进程那边：
+/// 子进程关了不删，父进程最后关了才删（没问过）。
+pub fn wrap_inherited(fd: OwnedFd, inherited: &crate::child::Inherited) -> io::Result<File<MacFile>> {
+    wrap_with(fd, inherited.keeps_position, None, inherited.quota, None, inherited.root)
 }
 
 /// 同 [`wrap`]，`remove` 是关上时要删掉的

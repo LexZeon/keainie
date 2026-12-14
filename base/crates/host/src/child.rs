@@ -12,7 +12,7 @@
 
 use base_nt::Status;
 use std::io::{self, Read, Write};
-use std::os::fd::{AsRawFd, FromRawFd};
+use std::os::fd::{AsRawFd, BorrowedFd, FromRawFd, OwnedFd};
 use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -47,6 +47,61 @@ pub struct Launch {
     pub directory: String,
     pub command_line: String,
     pub environment: Vec<String>,
+    /// 启动参数里的标准输入、输出、错误三个句柄号码（`RTL_USER_PROCESS_PARAMETERS` 的 hStdInput 这些）。
+    /// 子进程里是继承来的句柄就用它，不是就照以前用 Mac 这边的标准输入输出（[`crate::run::run_in_ntdll`]）
+    pub standard: [u64; 3],
+    /// 交给子进程的句柄，fd 按顺序放在子进程的 [`FIRST_INHERITED_FD`] 起
+    pub handles: Vec<Inherited>,
+}
+
+/// 子进程里继承来的句柄的 fd 从这里起，一个挨一个（3 号是通道）
+pub const FIRST_INHERITED_FD: i32 = CHANNEL_FD + 1;
+
+/// 交给子进程的一个文件句柄（磁盘文件、管道这些有 fd 的）。号码、权限和父进程这边一样，
+/// 继承的标志还在（文档「Handle Inheritance」：same value and access privileges），关不掉的标志也照搬。
+/// 后三项是子进程重新包成文件要的（[`crate::files::wrap_inherited`]）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Inherited {
+    pub handle: u64,
+    pub access: u32,
+    pub protect: bool,
+    /// 系统替程序记当前位置（打开时带了 FILE_SYNCHRONOUS_IO_*）
+    pub keeps_position: bool,
+    /// 是盘的根
+    pub root: bool,
+    /// 命名管道的两头：两个配额之和
+    pub quota: Option<u64>,
+}
+
+impl Inherited {
+    const PROTECT: u32 = 1;
+    const KEEPS_POSITION: u32 = 2;
+    const ROOT: u32 = 4;
+    const QUOTA: u32 = 8;
+
+    fn encode(&self, out: &mut Vec<u8>) {
+        let flags =
+            [(self.protect, Self::PROTECT), (self.keeps_position, Self::KEEPS_POSITION), (self.root, Self::ROOT)]
+                .into_iter()
+                .chain([(self.quota.is_some(), Self::QUOTA)])
+                .fold(0, |all, (on, bit)| if on { all | bit } else { all });
+        out.extend_from_slice(&self.handle.to_le_bytes());
+        out.extend_from_slice(&self.access.to_le_bytes());
+        out.extend_from_slice(&flags.to_le_bytes());
+        out.extend_from_slice(&self.quota.unwrap_or(0).to_le_bytes());
+    }
+
+    fn decode(from: &mut Fields) -> Option<Inherited> {
+        let (handle, access, flags, quota) = (from.wide()?, from.number()?, from.number()?, from.wide()?);
+        Some(Inherited {
+            handle,
+            access,
+            protect: flags & Self::PROTECT != 0,
+            keeps_position: flags & Self::KEEPS_POSITION != 0,
+            root: flags & Self::ROOT != 0,
+            quota: (flags & Self::QUOTA != 0).then_some(quota),
+        })
+    }
 }
 
 impl Launch {
@@ -59,6 +114,13 @@ impl Launch {
         for entry in &self.environment {
             put(&mut out, entry.as_bytes());
         }
+        for handle in self.standard {
+            out.extend_from_slice(&handle.to_le_bytes());
+        }
+        out.extend_from_slice(&(self.handles.len() as u32).to_le_bytes());
+        for inherited in &self.handles {
+            inherited.encode(&mut out);
+        }
         out
     }
 
@@ -67,7 +129,11 @@ impl Launch {
         let (image, directory, command_line) = (from.text()?, from.text()?, from.text()?);
         let count = from.number()? as usize;
         let environment = (0..count).map(|_| from.text()).collect::<Option<Vec<String>>>()?;
-        (from.at == bytes.len()).then_some(Launch { image, directory, command_line, environment })
+        let standard = [from.wide()?, from.wide()?, from.wide()?];
+        let count = from.number()? as usize;
+        let handles = (0..count).map(|_| Inherited::decode(&mut from)).collect::<Option<Vec<Inherited>>>()?;
+        let launch = Launch { image, directory, command_line, environment, standard, handles };
+        (from.at == bytes.len()).then_some(launch)
     }
 }
 
@@ -82,6 +148,11 @@ impl Fields<'_> {
         let value = u32_at(self.bytes, self.at)?;
         self.at += 4;
         Some(value)
+    }
+    fn wide(&mut self) -> Option<u64> {
+        let bytes = self.bytes.get(self.at..self.at.checked_add(8)?)?;
+        self.at += 8;
+        Some(u64::from_le_bytes(bytes.try_into().ok()?))
     }
     fn text(&mut self) -> Option<String> {
         let len = self.number()? as usize;
@@ -206,22 +277,35 @@ pub struct Created {
 
 /// 开一个子进程跑 `exe`（Mac 路径）。等它装好才返回。它在 Mac 上的当前文件夹和这个进程一样：
 /// 程序看到的当前文件夹是 `launch` 里的，底座找文件不看 Mac 的。
-pub fn create(ntdll: &Path, exe: &Path, launch: &Launch) -> Result<Created, Status> {
+/// `inherited` 是 `launch.handles` 一项一项的 fd，在子进程里放到 [`FIRST_INHERITED_FD`] 起（ADR 0211「后来」）。
+pub fn create(ntdll: &Path, exe: &Path, launch: &Launch, inherited: &[BorrowedFd]) -> Result<Created, Status> {
+    if inherited.len() != launch.handles.len() {
+        return Err(Status::INVALID_PARAMETER);
+    }
     let me = std::env::current_exe().map_err(|_| Status::UNSUCCESSFUL)?;
     let (mut parent, child_end) = UnixStream::pair().map_err(|_| Status::INSUFFICIENT_RESOURCES)?;
     let mut command = std::process::Command::new(me);
     command.arg("--child").arg(ntdll).arg(exe);
-    let fd = child_end.as_raw_fd();
-    // 安全：fork 以后、exec 以前只调 dup2、fcntl（异步信号安全）。把子进程那一端放到 3 号；原来的 fd 带着 CLOEXEC，exec 时自己关
+    // 通道放到 3 号，继承的从 4 号起。要放的号码上可能正是另一个要挪的 fd，所以先都复制到最大的号码上面，再放到位
+    let mut moves = vec![(child_end.as_raw_fd(), CHANNEL_FD)];
+    moves.extend(inherited.iter().zip(FIRST_INHERITED_FD..).map(|(fd, to)| (fd.as_raw_fd(), to)));
+    let above = moves.iter().map(|&(from, to)| from.max(to)).max().unwrap_or(CHANNEL_FD) + 1;
+    let mut temporary = vec![0; moves.len()];
+    // 安全：fork 以后、exec 以前只调 fcntl、dup2（异步信号安全），不分配内存（两个表在 fork 以前就备好了）。
+    // 临时复制的带着 CLOEXEC、原来的 fd 也带着，exec 时自己关；dup2 放好的不带，子进程拿得到
     unsafe {
         use std::os::unix::process::CommandExt;
         command.pre_exec(move || {
-            if fd == CHANNEL_FD {
-                if libc::fcntl(fd, libc::F_SETFD, 0) == -1 {
+            for (&(from, _), copy) in moves.iter().zip(temporary.iter_mut()) {
+                *copy = libc::fcntl(from, libc::F_DUPFD_CLOEXEC, above);
+                if *copy == -1 {
                     return Err(std::io::Error::last_os_error());
                 }
-            } else if libc::dup2(fd, CHANNEL_FD) == -1 {
-                return Err(std::io::Error::last_os_error());
+            }
+            for (&(_, to), &copy) in moves.iter().zip(temporary.iter()) {
+                if libc::dup2(copy, to) == -1 {
+                    return Err(std::io::Error::last_os_error());
+                }
             }
             Ok(())
         });
@@ -325,8 +409,8 @@ fn has_exited(pid: libc::pid_t) -> bool {
 /// 子进程这边：从 3 号 fd 拿到的通道。拿到以后标上 CLOEXEC，再开的子进程不继承它。
 static CHANNEL: OnceLock<Mutex<UnixStream>> = OnceLock::new();
 
-/// 子进程开头调：接上通道、读 START。
-pub fn take_channel() -> std::io::Result<Launch> {
+/// 子进程开头调：接上通道、读 START，拿到父进程交过来的 fd（`launch.handles` 一项一个，ADR 0211「后来」）。
+pub fn take_channel() -> std::io::Result<(Launch, Vec<OwnedFd>)> {
     // 安全：父进程在 exec 以前把通道放在 3 号；只拿一次
     let mut channel = unsafe { UnixStream::from_raw_fd(CHANNEL_FD) };
     // 安全：只改这个 fd 的标志
@@ -336,8 +420,17 @@ pub fn take_channel() -> std::io::Result<Launch> {
         _ => None,
     };
     let launch = launch.ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidData, "没收到 START"))?;
+    let fds = (FIRST_INHERITED_FD..).take(launch.handles.len()).map(|fd| {
+        // 安全：父进程在 exec 以前把它们放在这里，每个只拿一次；没开着的 fcntl 答 EBADF，不拿
+        if unsafe { libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) } == -1 {
+            return Err(std::io::Error::last_os_error());
+        }
+        // 安全：同上，是开着的
+        Ok(unsafe { OwnedFd::from_raw_fd(fd) })
+    });
+    let fds = fds.collect::<std::io::Result<Vec<OwnedFd>>>()?;
     let _ = CHANNEL.set(Mutex::new(channel));
-    Ok(launch)
+    Ok((launch, fds))
 }
 
 /// 是不是父进程开的子进程（拿到了通道）。
@@ -477,6 +570,25 @@ mod tests {
             directory: r"Z:\tmp\有 空格\".into(),
             command_line: "\"Z:\\tmp\\probe.exe\" spawn line \"two words\" 雪 \"\"".into(),
             environment: vec!["KEAINIE_SPAWN=雪".into(), "=C:=C:\\".into(), String::new()],
+            standard: [0x1c, 0, 0xffff_ffff_ffff_fff4],
+            handles: vec![
+                Inherited {
+                    handle: 0x1c,
+                    access: 0x12_0089,
+                    protect: false,
+                    keeps_position: true,
+                    root: false,
+                    quota: None,
+                },
+                Inherited {
+                    handle: 0x40,
+                    access: 0x12_0116,
+                    protect: true,
+                    keeps_position: false,
+                    root: true,
+                    quota: Some(0x2000),
+                },
+            ],
         };
         assert_eq!(Launch::decode(&launch.encode()), Some(launch.clone()));
         let mut bytes = launch.encode();

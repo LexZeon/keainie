@@ -133,6 +133,42 @@ impl<T: Clone> Handles<T> {
         Ok(new)
     }
 
+    /// 子进程从父进程继承来的句柄，放在父进程那边同一个号码上（文档「Handle Inheritance」：
+    /// 「same value and access privileges」）。要在子进程开别的句柄以前放；号码已经有人用、不是句柄的号码，答 INVALID_HANDLE。
+    /// 前面空出来的号码之后新开的句柄从小到大补上。
+    pub fn insert_at(&self, handle: Handle, object: T, access: u32, flags: HandleFlags) -> Result<(), Status> {
+        // 子进程照父进程的表放，表本身不会大到这样；挡住乱给的大号码，不一下子要一大块内存
+        const MOST: usize = 1 << 20;
+        let i = index(handle).filter(|_| handle & 3 == 0).ok_or(Status::INVALID_HANDLE)?;
+        if i >= MOST {
+            return Err(Status::INSUFFICIENT_RESOURCES);
+        }
+        let mut slots = self.lock();
+        if slots.entries.get(i).is_some_and(Option::is_some) {
+            return Err(Status::INVALID_HANDLE);
+        }
+        while slots.entries.len() <= i {
+            let n = slots.entries.len();
+            slots.entries.push(None);
+            slots.free.push(n);
+        }
+        slots.free.retain(|&free| free != i);
+        // 新开的句柄从 free 的末尾拿：倒着排，先拿小的
+        slots.free.sort_unstable_by(|a, b| b.cmp(a));
+        slots.entries[i] = Some(Entry { opened: Opened { object, access }, flags, name: None });
+        Ok(())
+    }
+
+    /// 标了继承的句柄（文档「Handle Inheritance」：只有这些交给子进程），带着号码、权限和标志，按号码从小到大。
+    pub fn inheritable(&self) -> Vec<(Handle, Opened<T>, HandleFlags)> {
+        let slots = self.lock();
+        let kept = slots.entries.iter().enumerate().filter_map(|(i, entry)| {
+            let entry = entry.as_ref().filter(|e| e.flags.inherit)?;
+            Some(((i as Handle + 1) << 2, entry.opened.clone(), entry.flags))
+        });
+        kept.collect()
+    }
+
     /// 查一个真句柄。伪句柄（-1 到 -6）指什么，由用到它的调用自己决定，这里一律算无效。
     pub fn get(&self, handle: Handle) -> Result<Opened<T>, Status> {
         let slots = self.lock();
