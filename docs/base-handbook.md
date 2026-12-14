@@ -16,7 +16,7 @@
 **底线**（不是推出来的，是给自己划的边界）：干净、合法；净室规则（[docs/LEGAL.md](LEGAL.md)），不绕反作弊和 DRM，照旧。
 
 对照现状（2026-12-13）：
-- 第 2 条最扎实：考卷 1459 道题全来自真 Windows，底座对上 1424 道（ADR 0211）。
+- 第 2 条最扎实：考卷 1470 道题全来自真 Windows，底座对上 1424 道（ADR 0211；第四十一批的 11 道还没做）。
 - 第 3 条还没量过：下一组底座先量性能（底座和 k7 比，ADR 0203）。
 - 第 1 条要靠真程序检验：挑一个真的开源程序当靶子（NEEDS_YOU.md 第 4 项等用户点头）。
 
@@ -232,7 +232,8 @@
   - 第一轮探路做完了（见下面「探路记录」）：Wine 自带的 sort、findstr、cmd、reg 什么都不改就能在底座上跑；粗补三处后 hostname、whoami、dir /b、attrib、del、where 也能跑。
     **定型轮的顺序因此改了**：先修 T-224 的两处，再出第四十一批题问真 Windows「列文件夹」（`NtQueryDirectoryFile`：几种类、通配符、`.` 和 `..`、
     单条和重来、缓冲区不够、没有匹配和到头的两个错误号）和 `NtQueryInformationFile` 第 5 类，和 T-223 跨进程那几道题一起过一次桥；答案回来先做列文件夹，
-    再做句柄继承（cmd 的管道靠它）。
+    再做句柄继承（cmd 的管道靠它）。管道的验收（Codex T-226）：外面的标准输入给空的，左边先输出 b 再输出 a，
+    整条命令的输出要正好是 a、b，两边都正常退出；同样的输入直接喂 sort 做对照。
     起始环境变量（`PATH`、`SystemRoot` 这些从哪来）和电脑名是「系统怎么搭起来」的事，做之前写 ADR。下一轮是底座定型轮（T-224 两处 + 出第四十一批题），再一轮主线。
   - **性能什么时候做**（ADR 0208「后来」）：某一层比 Wine 慢，或者占到帧时间 1% 以上才做。便宜的调用已经和 Wine 打平。
     `counter()` 比系统时间的钟贵 8 纳秒，不单开一轮，顺手时最多一刻钟比 `mach_absolute_time`、`clock_gettime_nsec_np(CLOCK_UPTIME_RAW)`；
@@ -240,10 +241,21 @@
     改了要用 `python3 -I tools/base-bench/compare.py <改以前> <改以后> <rt-0012 的 ntdll.dll> 7 <结果文件夹>` 比，变慢就退回。
   - 主线轮（2026-12-13）：B114 查清了，Wine 会话里那 3% CPU 全是手柄驱动的 SDL 线程在轮询（关掉 SDL 降到 0），产品默认不动，
     改法等下一版运行时 k8 和 IME 的补丁一起做（BACKLOG B114）。用户又要「界面多语言可替换」（ADR 0213）：**下一个主线轮做 B116**，
-    先在 Mac App 里建语言文件这一层。下一轮是底座定型轮：出第四十一批题（列文件夹、`NtQueryInformationFile` 第 5 类，Codex T-225 的题稿到了就照着补）。
+    先在 Mac App 里建语言文件这一层。接着的底座定型轮出了第四十一批题（见下）。
   - 修了 Codex T-224 审出的几处（子进程收尾，ADR 0211「后来」）：交回了退出码以后迟到的结束请求答 C000010A、不盖掉它；
     Mac 进程先等不收、收和定退出码在状态锁里，结束请求不会把信号发给拿到旧进程号的别人；一直等的看到子进程都没了时世代已经变了，会再看一次；
     挂着就结束的子进程放掉放行用的通道；命名管道两端建好就设关闭标志。整卷照旧 1424 / 1430，没有一道变错。
+  - **第四十一批题**（2026-12-13，底座定型轮；照 Codex T-225 的题稿，代码自己写，`tools/nt-answers/q_listdir.h`）：
+    列文件夹 8 道（`NtQueryDirectoryFile` 第 63、12 类：一次一条和一次多条、缓冲区正好够和差两个字节、换条件重来、没匹配到、列到头），
+    文件的标准信息 3 道（`NtQueryInformationFile` 第 5 类：文件、文件夹、管道）。两台真 Windows 的 64、32 位四份答案一样。
+    和 Wine k7 不一样的 5 道：缓冲区不够（80000005，只抄进放得下的部分）以后，**下一次查还是这一条**，Wine 把它跳过了
+    （`c63_one_short`、`c63_next_short`，程序换大缓冲区重查时在 Wine 上会少一个文件）；第 5 类 Windows 写满 24 个字节、补齐的 2 个是 0，
+    Wine 只写 22 个；`CreatePipe` 的管道 Windows 答「待删」、分配量 0x2000。整卷 **1424 / 1470**、补丁版 1430 / 1470，按调用 40 / 48
+    （新题底座都答 C0000002，没有一道原来对的变错）。
+    **下一轮（底座定型）先做第 5 类**：`base/crates/host/src/files.rs` 里已经写好先失败的测试 `standard_information_of_a_file_a_folder_and_a_pipe`
+    （还没提交，接口照它的样子补：`base_nt::file::Standard`、`Storage::standard`）。管道的分配量猜是建管道时两个配额（NtCreateNamedPipeFile
+    第 11、12 个参数）加起来，**没验证**，先补一道两个配额不一样的题再定。然后做列文件夹（不够时不往下走，照真 Windows）。
+    第一条命令：`cd base && CARGO_TARGET_DIR=$S/base-target cargo test -q --target x86_64-apple-darwin -p base-host standard_information`。
   - **跨进程的命名对象**（排在列文件夹、句柄继承后面；`CreateProcess/after_exit`：子进程打开父进程建的命名事件）。先定路子写 ADR：谁持有名字、
     怎么等、进程结束时谁收；再做句柄继承（`inherit_on`、`inherit_off`，文件可以传 fd，事件跟着上一条）。
     先单问 `probe.exe only CreateProcess`（现在 12 / 15）；`NtTerminateProcess/null_ends_other_threads` 是 ADR 0194 留下的结束别的线程，单独一步；
@@ -304,8 +316,9 @@
 - 节奏：3 轮底座配 1 轮主线。B110（32 位画图提速）要 Wine，恢复前测不了；B95（中文候选窗口）里不用 Wine 的部分做完了：补丁 0011 写好、编译过（[ADR 0134](adr/0134-ime-position-before-each-key.md)），等恢复后验证。上一组 3 轮底座（程序的内存、共享内存和文件映射、映射 exe 和 dll）做完了；主线一轮做了 B96（[ADR 0138](adr/0138-chromium-switch-on-direct-launch.md)，等恢复后实测）；这一组底座 3 轮做完了：exe、ntdll.dll 登记进内存表，进程数据块、线程数据块、启动参数登记进去，保护页和栈往下长。主线一轮做了 B105（短链改目标，[ADR 0142](adr/0142-short-chain-releases-idle-performance.md)，只改文档）。这一组底座第 1 轮：线程的栈从内存表要（ADR 0143）；第 2 轮：Windows 代码换到这个栈上跑（ADR 0144）；第 3 轮：照顾问复盘停下往上叠，修了两道题（ADR 0145）。主线一轮：排好验证队列，让真 Windows 答了异常的 25 道题（ADR 0146）。这一组底座第 1 轮：照答案改栈用完的位置（ADR 0146）；第 2 轮：名字空间的题挪成单题、定做法（ADR 0147）；第 3 轮：写名字空间，arm64 上 31 道全对（ADR 0147）。这一组底座第 1 轮：名字空间第二批 20 道边角，照答案改（ADR 0147）；第 2 轮：查进程、查系统、查时间挪成单题，量保留的格子，底座写好（ADR 0149）；第 3 轮：查线程挪成单题，底座有了线程对象（ADR 0150）。主线一轮：B111 的后半，盘符用完时收回指向已经不在了的文件夹的那个（[ADR 0151](adr/0151-reclaim-drive-letters-whose-folder-is-gone.md)）；前半要改 Wine，等恢复。这一组底座第 1 轮：问主线程从哪开始跑，底座记住每条线程当的是谁（ADR 0152）。第 2 轮：出题这一侧扛得住会崩的机器（ADR 0153）。第 3 轮：查令牌挪成单题，底座有了进程的令牌（ADR 0154）。主线：B112 Keainie 这一半，启动程序只查要用的那一个运行时（ADR 0155）。这一组底座第 1 轮：查卷挪成单题，底座分得清磁盘、管道、控制台（ADR 0156）。第 2 轮：按名字查属性，底座有了盘符和文件名（ADR 0157）。第 3 轮：打开已有的文件（ADR 0158）。主线：B112 再快 12 毫秒，找标记用 memchr、启动前不再扫所有进程（ADR 0159）。Rosetta 恢复：x86_64 上跑通底座，第 ① 关过了，单题 21 / 28（ADR 0160、0161）。主线一轮（在前）：B97、B98 查清楚了：D3D12 测试版不另钉提交，同一份 v0.81 源码打开编译开关；DLSS 那部分的许可证和影响（[ADR 0148](adr/0148-dxmt-d3d12-same-source-build-flags.md)），编要等能推送。底座 3 轮：第 ② 关定路、开关做好、线程数据块照 Wine 排（ADR 0161、0162）。主线一轮：B110 做完，32 位 DXMT 关掉 SJLJ 异常登记，32 位 bgfx 快 67～81%，发布 k2 等用户同意（[ADR 0163](adr/0163-dxmt-32bit-without-sjlj-registration.md)）；下一轮主线是 B95。底座这一组第 1 轮：配盘，找到 kernel32.dll（ADR 0164）。第 2 轮：API 集合表（ADR 0165）。第 3 轮：NLS 表、Wine 清栈先碰页（ADR 0166）。主线一轮：B96 在真的 Wine（k7）上用探针确认了 5 种情况（ADR 0138）；B95 的候选窗口探针要前台，锁屏时测不了（安全输入在 loginwindow 手里），等用户在时再跑 `open -W --stdout 结果.txt target/ime-probe/ime-position.app`。底座这一组第 1 轮：`NtContinue`，hello.exe 经 ntdll.dll 自己的启动流程跑完（ADR 0167）。第 2 轮：`NtCreateFile`，单题 21 → 22（ADR 0168）。第 3 轮：`NtCreateEvent`，单题 22 / 28 → 23 / 29，整卷对上 180 → 187（ADR 0169）。之后的主线轮做了 B97 的第一步（ADR 0170；B95 要屏幕没锁，B96 等用户看窗口）。新一组第 1 轮：`NtDuplicateObject`，单题 23 / 29 → 24 / 30，整卷对上 187 → 196（ADR 0171）。第 2 轮：`NtReadFile`，单题 → 25 / 31，整卷对上 → 202（ADR 0172）。第 3 轮：`NtCreateNamedPipeFile`，单题 → 26 / 32，整卷越过 CreatePipe、对上 → 584（ADR 0173）。主线一轮：B111 的前半，程序所在的 Mac 文件夹不在任何盘上时 Wine 不再崩溃、程序找得到自己（补丁 0012，[ADR 0174](adr/0174-paths-outside-every-drive.md)，随 k8；B95 还是因为锁屏测不了）。底座这一组：保护页交给程序（ADR 0175）、处理器信息（ADR 0176）、读写到哪了（ADR 0177）；主线一轮：B107 的前一半（ADR 0178）。底座这一组：等一个东西触发（ADR 0179）、看一眼管道（ADR 0180）、睡一会儿（ADR 0181）；主线一轮：B97 拿 bgfx 的 56 个示例当真的 D3D12 程序，DXMT 测试版跑通 54 个（ADR 0182；B95 还是锁屏测不了）。新一组底座第 1 轮：句柄的标志和对象的信息，单题 31 / 37 → 33 / 39，整卷对上 1039 → 1113（ADR 0183）；第 2 轮：启动时把 ntdll.dll 放进 `\KnownDlls`，整卷对上 → 1120（ADR 0184）；第 3 轮：会话目录和符号链接，单题 → 34 / 40，整卷对上 → 1173（ADR 0185）。主线一轮：B97 的 54-s2h，DXMT 翻 DXIL 改按逆后序翻块（ADR 0186）。新一组底座：标准答案机的两处偶发（ADR 0187）、整卷越过结束进程（ADR 0188）、访问违例交给程序（ADR 0189）；主线一轮：B98 跟测试版一起编、量开关前后（ADR 0190；屏幕还锁着）。新一组底座：除以零这类交给程序、整卷第一次跑完（ADR 0191），商放不下（ADR 0192），程序自己抛的异常改借来的 ntdll.dll（ADR 0193）；主线一轮：屏幕没锁了，B95 的 macOS 那一边测了前 3 种，候选窗口的横向位置定在一次组字的第一次问（ADR 0134「实测」），补丁 0011 还要在 Wine 里验证。新一组底座第 1 轮：开第二条线程，等待真的会等（ADR 0194）；第 2 轮：打开进程的令牌、`NtSetEvent`，底座的令牌算普通用户（ADR 0195）；第 3 轮：进程号、查进程第 18、21 类（ADR 0196）。主线一轮：补丁 0011 在 Wine 里跑过，没过关（ADR 0134「实测：Wine 里」）。新一组第 1 轮：注册表（ADR 0198）；第 2 轮：内存用量和时钟调整（ADR 0199）；第 3 轮：列举子键、列举值、查键（ADR 0200）。主线一轮：补丁 0011 v2，7 种有 6 种对（ADR 0134「实测：v2」）。新一组第 1 轮：量性能（ADR 0203）。第 2 轮：看时间（ADR 0204）。第 3 轮：睡和等省读钟（ADR 0205）。主线一轮（屏幕锁着，B112）：Wine 第一次打开的 1 秒花在哪（ADR 0206）。
 
 ## 探路记录（ADR 0212）
-探路轮在本机单独的分支上做（`git worktree add -b explore/<名字> <scratchpad>/explore-<名字>`），不推、不合并。每次一行：日期、试了什么、结果、学到什么。
-- 2026-12-13 第一轮（分支 `explore/wine-cli`，本机）：在底座上直接跑 Wine 自带的命令行程序（`keainie-base --ntdll-start <rt-0012>/lib/wine/x86_64-windows/ntdll.dll <同一个文件夹>/cmd.exe /c …`）。
+探路轮从干净的 main 在本机另开分支（`git worktree add -b explore/<名字> <scratchpad>/explore-<名字> origin/main`），不推、不合并。
+每次一行（Codex T-226）：日期和第几轮、起点提交和运行时、临时补了什么、最小的输入和实际结果（没改就通、粗补后通、没接通、没验证分开写）、下一题。
+- 2026-12-13 第一轮（分支 `explore/wine-cli`，本机，起点 9365dd0，运行时 rt-0012）：在底座上直接跑 Wine 自带的命令行程序（`keainie-base --ntdll-start <rt-0012>/lib/wine/x86_64-windows/ntdll.dll <同一个文件夹>/cmd.exe /c …`）。
   **什么都不改就能跑**：`sort`（从标准输入）、`findstr`、`cmd /c echo`、`ver`、`exit 7`（退出码对）、`set`、`reg query`、cmd 开子进程、`echo x > t.txt & type t.txt`。
   **看着能跑其实没接上**：管道 `echo zz | sort` 有输出，但 `zz` 是 echo 直接写到屏幕的，sort 读的是外面的标准输入（两边没连起来）；cmd 的管道要把句柄继承给子进程，底座还没做（`CreateProcess/inherit_on`），所以继承比原来想的要紧。
   **粗补三处就能跑**：电脑名那几个注册表项 → `hostname`、`whoami`；`NtQueryDirectoryFile` 第 63 类 → `dir /b`、`attrib`、`del`；第一个进程给 `PATH` 等环境变量 → `where`。

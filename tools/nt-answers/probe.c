@@ -66,6 +66,7 @@ static NTS (NTAPI *pNtOpenSection)(HANDLE *, ACCESS_MASK, OATTR *);
 static NTS (NTAPI *pNtCreateEvent)(HANDLE *, ACCESS_MASK, OATTR *, int, BOOLEAN);
 static NTS (NTAPI *pNtReadFile)(HANDLE, HANDLE, void *, void *, IOSB *, void *, ULONG, LARGE_INTEGER *, ULONG *);
 static NTS (NTAPI *pNtQueryInformationFile)(HANDLE, IOSB *, void *, ULONG, ULONG);
+static NTS (NTAPI *pNtQueryDirectoryFile)(HANDLE, HANDLE, void *, void *, IOSB *, void *, ULONG, ULONG, BOOLEAN, USTR *, BOOLEAN);
 static NTS (NTAPI *pNtSetInformationFile)(HANDLE, IOSB *, void *, ULONG, ULONG);
 static NTS (NTAPI *pNtWaitForSingleObject)(HANDLE, BOOLEAN, LARGE_INTEGER *);
 static NTS (NTAPI *pNtDelayExecution)(BOOLEAN, LARGE_INTEGER *);
@@ -626,6 +627,7 @@ static ULONG thread_exit_code(HANDLE thread) { DWORD code = 0; WaitForSingleObje
 #include "q_dup.h"
 #include "q_pipe.h"
 #include "q_position.h"
+#include "q_listdir.h"
 #include "q_wait.h"
 #include "q_fsctl.h"
 #include "q_delay.h"
@@ -725,7 +727,7 @@ static int single(const WCHAR *dll)
                || run(&host, "NtQueryVolumeInformationFile") || run(&host, "NtQueryAttributesFile")
                || run(&host, "NtOpenFile") || run(&host, "NtCreateFile") || run(&host, "NtCreateEvent") || run(&host, "NtDuplicateObject") ||
                run(&host, "NtReadFile") || run(&host, "NtCreateNamedPipeFile") || run(&host, "NtQueryInformationFile") ||
-               run(&host, "NtSetInformationFile") || run(&host, "NtWaitForSingleObject") || run(&host, "NtFsControlFile") ||
+               run(&host, "NtSetInformationFile") || run(&host, "NtQueryDirectoryFile") || run(&host, "NtWaitForSingleObject") || run(&host, "NtFsControlFile") ||
                run(&host, "NtDelayExecution") || run(&host, "NtQueryObject") || run(&host, "NtSetInformationObject") || run(&host, "NtOpenSymbolicLinkObject");
 }
 
@@ -738,7 +740,7 @@ int main(void)
     GET(NtQueryAttributesFile); GET(NtQueryVolumeInformationFile); GET(NtCreateKey); GET(NtOpenKey); GET(NtSetValueKey); GET(NtQueryValueKey);
     GET(NtDeleteKey); GET(NtEnumerateKey); GET(NtEnumerateValueKey); GET(NtQueryKey); GET(NtQueryInformationProcess); GET(NtQueryInformationToken); GET(NtOpenProcessToken); GET(NtOpenProcessTokenEx); GET(NtQuerySystemInformation); GET(NtQuerySystemTime); GET(NtQueryPerformanceCounter);
     GET(NtQuerySection); GET(NtOpenDirectoryObject); GET(NtOpenSection); GET(NtCreateEvent); GET(NtDuplicateObject); GET(NtReadFile); GET(NtCreateNamedPipeFile); GET(NtQueryInformationFile); GET(NtWaitForSingleObject); GET(NtDelayExecution); GET(NtQueryObject); GET(NtSetInformationObject); GET(NtOpenSymbolicLinkObject); GET(NtQuerySymbolicLinkObject); GET(NtSetInformationFile); GET(NtOpenKeyEx); GET(NtQueryInformationThread);
-    GET(NtTerminateProcess); GET(NtFsControlFile);
+    GET(NtTerminateProcess); GET(NtFsControlFile); GET(NtQueryDirectoryFile);
     if (missing) return 2;
     { int argc = 0; WCHAR **argv = CommandLineToArgvW(GetCommandLineW(), &argc);
       if (argv && argc >= 3 && !wcscmp(argv[1], L"spawn")) return spawn_child(argc, argv);
@@ -755,15 +757,17 @@ int main(void)
     swprintf(dir, MAX_PATH * 2, L"%lskeainie-answers-%lu", tmp, GetCurrentProcessId());
     if (!CreateDirectoryW(dir, NULL)) { fprintf(stderr, "建不了临时文件夹\n"); return 2; }
     if (dll) { missing = single(dll); delete_images(); DeleteFileW(test_file()); RemoveDirectoryW(dir); return missing; }
-    /* 只问一组（本机先试、对底座单问）：现在只有开子进程这一组 */
+    /* 只问一组（本机先试、对底座单问）：开子进程、列文件夹 */
     if (only) {
+        int known = !wcscmp(only, L"CreateProcess") || !wcscmp(only, L"NtQueryDirectoryFile");
         if (!wcscmp(only, L"CreateProcess")) q_spawn();
+        if (!wcscmp(only, L"NtQueryDirectoryFile")) { q_listdir(); DeleteFileW(test_file()); }
         RemoveDirectoryW(dir);
-        if (wcscmp(only, L"CreateProcess")) { fprintf(stderr, "没有这一组\n"); return 2; }
+        if (!known) { fprintf(stderr, "没有这一组\n"); return 2; }
         printf("END\tok\n");
         return 0;
     }
-    q_close(); q_memory(); q_sections(); q_images(); q_image(); q_image_copy(); q_start_memory(); q_guard(); q_file(); q_write(); q_read(); q_pipe(); q_position_query(); q_position_set(); q_wait(); q_delay(); q_object_query(); q_object_set(); q_link(); q_registry(); q_info();
+    q_close(); q_memory(); q_sections(); q_images(); q_image(); q_image_copy(); q_start_memory(); q_guard(); q_file(); q_write(); q_read(); q_pipe(); q_position_query(); q_position_set(); q_listdir(); q_wait(); q_delay(); q_object_query(); q_object_set(); q_link(); q_registry(); q_info();
     q_directory(); q_open_section(); q_event(); q_open_key_ex(); q_thread(); q_dup(); q_terminate(); q_spawn(); q_fsctl(); q_exception();
     delete_images(); DeleteFileW(test_file());
     RemoveDirectoryW(dir);

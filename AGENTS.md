@@ -214,7 +214,7 @@ keainie component install gstreamer --json   # GStreamer 1.28.9 官方 macOS 包
 - 提交前跑 `scripts/check.sh`：依次跑 CI 里的检查（`cargo fmt --all --check`、`cargo clippy --all-targets -- -D warnings`、
   `cargo test --all`、`cargo deny check`、脚本的自测）和 shellcheck、actionlint，哪一步失败停在哪一步。
   底座 `base/` 是单独的工作区（LGPL，ADR 0119），用 `scripts/check-base.sh` 查，`check.sh` 会带上。
-  自主开发循环（一轮一项、先测后改、每个决定一条 ADR）见 [docs/ai-loop.md](docs/ai-loop.md)；项目文件的总目录是 [llms.txt](llms.txt)。
+  自主开发循环（一轮一项、先测后改；哪些决定写 ADR 见 ADR 0212）见 [docs/ai-loop.md](docs/ai-loop.md)；项目文件的总目录是 [llms.txt](llms.txt)。
   改了 apps/macos 的 Swift 代码再跑 `scripts/test-swift.sh`（新加的测试文件要在脚本里登记，CI 也跑它）。
   Rust 版本钉在 `rust-toolchain.toml`（升级时改它）。改 `.github/workflows/` 后跑 `actionlint`；workflow 默认只读，
   要写权限的只放在单独的发布作业里，action 钉提交哈希（ADR 0071）；升级 action 时用 `git ls-remote` 和 `gh api` 两边核对哈希，

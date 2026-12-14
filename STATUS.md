@@ -299,3 +299,4 @@
 | 2026-12-13 | 关掉程序后留着的 Wine 会话，只在连续几次都确认空着时才停，读不全、安装程序还在装时都不停，不会误关正在运行的程序；以后分探路和定型两种轮，探路允许失败 | [ADR 0210](docs/adr/0210-keep-the-session-30-seconds.md)、[ADR 0212](docs/adr/0212-explore-rounds-and-lighter-records.md) |
 | 2026-12-13 | 新底座开的子程序退出时，退出码不会再被晚到的结束请求改掉，结束请求也不会误伤别的进程；第一次试着在新底座上直接跑 Wine 自带的命令行程序，sort、findstr、cmd、reg 不改就能跑 | [ADR 0211](docs/adr/0211-base-starts-child-processes.md) |
 | 2026-12-13 | 定下界面要能换语言：以后界面上的字放进单独的语言文件，先中文和英文，别的语言放个文件就能加；查清了 Wine 后台那 3% CPU 是手柄驱动在不停查手柄，下一版运行时再改 | [ADR 0213](docs/adr/0213-ui-text-in-replaceable-language-files.md) |
+| 2026-12-13 | 给新底座出了 11 道「列文件夹」和「查文件大小」的题，真 Windows 答好了；顺带发现 Wine 列文件夹时缓冲区不够会漏掉一个文件，新底座会照真 Windows 做；考卷 1424 / 1470 | [攻坚手册](docs/base-handbook.md) |

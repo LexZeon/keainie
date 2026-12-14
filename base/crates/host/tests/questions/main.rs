@@ -1103,7 +1103,7 @@ fn ask_with(call: &str, run: impl Fn(&CStr) -> c_int) {
         // 看时间的两种一起问（single.c 的 info_time，ADR 0204）
         let calls: &[&str] = if call == "NtQuerySystemTime" { &[call, "NtQueryPerformanceCounter"] } else { &[call] };
         return answers::check_calls(calls, &got, |question| {
-            not_here.contains(&question) || asked_with_links(question)
+            not_here.contains(&question) || asked_with_links(question) || question.starts_with(ASKED_WITH_LISTING)
         });
     }
     let skip = |question: &str| {
@@ -1131,6 +1131,8 @@ const ASKED_WITH_LINKS: [&str; 4] = [
     "NtCreateEvent/through_",
     "NtCreateEvent/named_like_link",
 ];
+/// 文件的标准信息（第 5 类）在列文件夹那组里问（q_listdir.h，第四十一批），那组还没做
+const ASKED_WITH_LISTING: &str = "NtQueryInformationFile/standard_";
 fn asked_with_links(question: &str) -> bool {
     ASKED_WITH_LINKS.iter().any(|start| question.starts_with(start))
 }

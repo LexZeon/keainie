@@ -46,6 +46,7 @@ static NTS (NTAPI *pNtReadFile)(HANDLE, HANDLE, void *, void *, IOSB *, void *, 
 static NTS (NTAPI *pNtCreateNamedPipeFile)(HANDLE *, ACCESS_MASK, OATTR *, IOSB *, ULONG, ULONG, ULONG, ULONG, ULONG, ULONG, ULONG, ULONG, ULONG, LARGE_INTEGER *);
 static NTS (NTAPI *pNtCreateFile)(HANDLE *, ACCESS_MASK, OATTR *, IOSB *, LARGE_INTEGER *, ULONG, ULONG, ULONG, ULONG, void *, ULONG);
 static NTS (NTAPI *pNtQueryInformationFile)(HANDLE, IOSB *, void *, ULONG, ULONG);
+static NTS (NTAPI *pNtQueryDirectoryFile)(HANDLE, HANDLE, void *, void *, IOSB *, void *, ULONG, ULONG, BOOLEAN, USTR *, BOOLEAN);
 static NTS (NTAPI *pNtWaitForSingleObject)(HANDLE, BOOLEAN, LARGE_INTEGER *);
 static NTS (NTAPI *pNtFsControlFile)(HANDLE, HANDLE, void *, void *, IOSB *, ULONG, const void *, ULONG, void *, ULONG);
 static NTS (NTAPI *pNtDelayExecution)(BOOLEAN, LARGE_INTEGER *);
@@ -233,6 +234,13 @@ static void create_info(void)
 {
     if ((pNtCreateFile = host->ntdll("NtCreateFile"))) q_create();
 }
+#include "q_listdir.h"
+static void listdir_info(void)
+{
+    pNtQueryInformationFile = host->ntdll("NtQueryInformationFile");
+    pNtCreateFile = host->ntdll("NtCreateFile");
+    if ((pNtQueryDirectoryFile = host->ntdll("NtQueryDirectoryFile")) && pNtQueryInformationFile && pNtCreateFile) q_listdir();
+}
 #include "q_open.h"
 static void open_info(void)
 {
@@ -290,6 +298,7 @@ __declspec(dllexport) int WINAPI run(const struct host *h, const char *call)
                                                                       { "NtCreateNamedPipeFile", pipe_info },
                                                                       { "NtQueryInformationFile", position_query_info },
                                                                       { "NtSetInformationFile", position_set_info },
+                                                                      { "NtQueryDirectoryFile", listdir_info },
                                                                       { "NtWaitForSingleObject", wait_info },
                                                                       { "NtFsControlFile", fsctl_info },
                                                                       { "NtDelayExecution", delay_info },

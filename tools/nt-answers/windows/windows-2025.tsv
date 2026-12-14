@@ -931,6 +931,17 @@ NtSetInformationFile/position_event	C0000024 iosb=untouched info=0 now=2
 NtSetInformationFile/position_async	00000000 iosb=written info=0 now=5
 NtSetInformationFile/position_attributes_only	00000000 iosb=written info=0 now=5
 NtSetInformationFile/position_pipe	00000000 iosb=written info=0 now=2
+NtQueryDirectoryFile/c63_wide	00000000 info=7e touched=7e next=0 index=0 times=4 eof=8 attr=20 len=c ea=0 tag=0 id=set short=0 name=A1.txt then=80000006 -
+NtQueryDirectoryFile/c63_one_short	80000005 info=7c touched=7c next=0 index=0 times=4 eof=8 attr=20 len=c ea=0 tag=0 id=set short=0 name=A1.tx then=00000000 A1.txt
+NtQueryDirectoryFile/c63_exact	00000000 info=7e touched=7e next=0 index=0 times=4 eof=8 attr=20 len=c ea=0 tag=0 id=set short=0 name=A1.txt then=80000006 -
+NtQueryDirectoryFile/c63_chain	00000000 info=fe n=2 first=B1.txt second=B2.txt step=80 end=fe
+NtQueryDirectoryFile/c63_next_short	00000000 first=B1.txt short=80000005 info=7c touched=7c again=00000000 name=B2.txt
+NtQueryDirectoryFile/replace_restart	00000000 first=B1.txt restart=00000000 n=1 names=A1.txt,-
+NtQueryDirectoryFile/miss	C000000F then=80000006 restart=80000006 info=0
+NtQueryDirectoryFile/end	00000000 name=A1.txt then=80000006 again=80000006 info=0
+NtQueryInformationFile/standard_file	00000000 info=18 touched=18 alloc=1000 eof=8 links=1 delete=0 dir=0 tail=zero
+NtQueryInformationFile/standard_dir	00000000 info=18 touched=18 alloc=0 eof=0 links=1 delete=0 dir=1 tail=zero
+NtQueryInformationFile/standard_pipe	00000000 info=18 touched=18 alloc=2000 eof=0 links=1 delete=1 dir=0 tail=zero
 NtWaitForSingleObject/manual_set	00000000 set=1
 NtWaitForSingleObject/auto_set	00000000 again=00000102
 NtWaitForSingleObject/manual_unset	00000102
