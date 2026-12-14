@@ -24,6 +24,8 @@ pub struct MacFile {
     regular: bool,
     /// 命名管道建实例的那一端：实例跟着它走（ADR 0173）
     pipe: Option<Arc<crate::pipes::Instance>>,
+    /// 盘的根：列的时候没有 `.`、`..`（根上的 `..` 在 Mac 上是环境外面的文件夹）
+    root: bool,
 }
 
 impl Drop for MacFile {
@@ -39,7 +41,7 @@ impl Drop for MacFile {
 ///
 /// 标成不给子进程：Windows 的句柄默认不继承（文档「Handle Inheritance」）。漏给子进程的话，管道和窗口关了也没人知道。
 pub fn wrap(fd: OwnedFd, keeps_position: bool) -> io::Result<File<MacFile>> {
-    wrap_removing(fd, keeps_position, None)
+    wrap_removing(fd, keeps_position, None, false)
 }
 
 /// 命名管道的一端（ADR 0173）。`instance` 是建实例的那一端带着的实例，另一端是 None。
@@ -48,12 +50,17 @@ pub(crate) fn wrap_pipe_end(
     keeps_position: bool,
     instance: Option<Arc<crate::pipes::Instance>>,
 ) -> io::Result<File<MacFile>> {
-    wrap_with(fd, keeps_position, None, instance)
+    wrap_with(fd, keeps_position, None, instance, false)
 }
 
 /// 同 [`wrap`]，`remove` 是关上时要删掉的
-fn wrap_removing(fd: OwnedFd, keeps_position: bool, remove: Option<std::path::PathBuf>) -> io::Result<File<MacFile>> {
-    wrap_with(fd, keeps_position, remove, None)
+fn wrap_removing(
+    fd: OwnedFd,
+    keeps_position: bool,
+    remove: Option<std::path::PathBuf>,
+    root: bool,
+) -> io::Result<File<MacFile>> {
+    wrap_with(fd, keeps_position, remove, None, root)
 }
 
 fn wrap_with(
@@ -61,6 +68,7 @@ fn wrap_with(
     keeps_position: bool,
     remove: Option<std::path::PathBuf>,
     pipe: Option<Arc<crate::pipes::Instance>>,
+    root: bool,
 ) -> io::Result<File<MacFile>> {
     // 安全：fd 是打开的，stat 是自己的内存
     let (flags, mode) = unsafe {
@@ -88,7 +96,7 @@ fn wrap_with(
         _ => Kind::Stream(Stream::Pipe),
     };
     let regular = mode & libc::S_IFMT == libc::S_IFREG;
-    Ok(File::new(MacFile { fd, always_appends: flags & libc::O_APPEND != 0, remove, regular, pipe }, kind))
+    Ok(File::new(MacFile { fd, always_appends: flags & libc::O_APPEND != 0, remove, regular, pipe, root }, kind))
 }
 
 /// 一对连着的 Mac 套接字，当管道的两端（ADR 0173）。两个方向都能走；对面关了读到 0，写报 EPIPE。
@@ -307,7 +315,7 @@ pub fn open_existing(
         options.write(true).truncate(empty);
     }
     let file = options.open(&found.path).map_err(mac_error)?;
-    wrap_removing(file.into(), how.keeps_position, remove.then(|| found.path.clone())).map_err(mac_error)
+    wrap_removing(file.into(), how.keeps_position, remove.then(|| found.path.clone()), found.root).map_err(mac_error)
 }
 
 /// 在 `folder` 里建 `name`（ADR 0168）：要文件夹的建文件夹，别的建空文件，再照 `how` 打开。
@@ -335,7 +343,7 @@ pub fn make(
         io::ErrorKind::AlreadyExists => Status::OBJECT_NAME_COLLISION,
         _ => mac_error(e),
     })?;
-    wrap_removing(file.into(), how.keeps_position, remove.then_some(path)).map_err(mac_error)
+    wrap_removing(file.into(), how.keeps_position, remove.then_some(path), false).map_err(mac_error)
 }
 
 /// NUL 设备：Mac 的 /dev/null（ADR 0158）
@@ -614,6 +622,9 @@ impl Storage for MacFile {
                 break;
             }
             let name = unsafe { CStr::from_ptr((*one).d_name.as_ptr()) };
+            if self.root && matches!(name.to_bytes(), b"." | b"..") {
+                continue;
+            }
             let mut stat: libc::stat = unsafe { std::mem::zeroed() };
             // 安全：dirfd 属于开着的 dir，name 以 0 结尾，stat 是自己的内存
             let found = unsafe {
@@ -746,6 +757,44 @@ mod tests {
         assert!(open_found(&ini, open(FILE_WRITE_DATA)).is_ok());
         assert_eq!(std::fs::read(system.join("kernel32.dll")).unwrap(), b"MZ");
         std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// 盘的根没有 `.`、`..`（顾问在一台 Windows 11 桌面机上看 `dir /a C:\\` 没有这两条、`dir /a C:\\Windows` 有；第四十三批再问）。
+    /// 根上的 `..` 在 Mac 上是环境外面的文件夹，它的时间、编号不能交给程序。下面的文件夹照常有
+    #[test]
+    fn the_drive_root_lists_no_dots() {
+        use base_nt::dos::FilePath;
+        use base_nt::file::{Open, Storage, Want};
+        let c = std::env::temp_dir().join(format!("keainie-base-root-{}", std::process::id()));
+        std::fs::create_dir_all(c.join("sub")).unwrap();
+        std::fs::write(c.join("a.txt"), b"x").unwrap();
+        let drives = Drives::default();
+        drives.set(b'C', c.clone());
+        let names = |parts: &[&str]| {
+            let path = FilePath {
+                drive: b'C',
+                parts: parts.iter().map(|p| p.encode_utf16().collect()).collect(),
+                must_be_folder: true,
+            };
+            let found = find(&drives, &path).unwrap();
+            let folder =
+                open_existing(&found, Open { access: 1, keeps_position: true, want: Want::Folder }, false, false);
+            let mut names: Vec<String> = folder
+                .unwrap()
+                .storage()
+                .entries()
+                .unwrap()
+                .iter()
+                .map(|e| String::from_utf16(&e.name).unwrap())
+                .collect();
+            names.sort();
+            names
+        };
+        assert_eq!(names(&[]), ["a.txt", "sub"]);
+        assert_eq!(names(&["sub"]), [".", ".."]);
+        std::fs::remove_file(c.join("a.txt")).unwrap();
+        std::fs::remove_dir(c.join("sub")).unwrap();
+        std::fs::remove_dir(&c).unwrap();
     }
 
     #[test]

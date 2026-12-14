@@ -10,7 +10,8 @@
 //!   放不下的那条留到下次。
 //! - 一个都没有：这个句柄第一次查时答 C000000F，之后（包括重来）都答 80000006，Information 是 0（/miss、/end）。
 //!
-//! 名字按大写后的 UTF-16 排序（/c63_chain 里 B1 在 B2 前面）；`.`、`..` 放最前面（没问过，FindFirstFile 的文档说会有）。
+//! 名字按大写后的 UTF-16 排序（/c63_chain 里 B1 在 B2 前面）；`.`、`..` 放最前面（没问过，FindFirstFile 的文档说会有），
+//! 盘的根没有这两条（由读文件夹的那一边不交）。查找条件的通配符照文档「FsRtlIsNameInExpression」，见 [`wildcard`]。
 
 use crate::Status;
 
@@ -187,27 +188,47 @@ fn is_everything(mask: &[u16]) -> bool {
     mask == [u16::from(b'*')] || mask.is_empty()
 }
 
-/// `*` 任意多个、`?` 一个（两边都已经大写）。DOS 的 `<`、`>`、`"` 没问过，当普通字
+/// 名字合不合条件（两边都已经大写）。文档「FsRtlIsNameInExpression」：`*` 任意多个、`?` 一个；
+/// `<`（DOS_STAR）任意多个，但不越过名字里最后一个点；`>`（DOS_QM）一个字，碰到点或者名字完了就跳过连着的这几个、不吃字；
+/// `"`（DOS_DOT）是一个点，或者名字后面的零个字。别的字照原样比。
+/// 从后往前填一张表（`可以[i][j]`：条件从第 i 个起能不能对上名字从第 j 个起），不会因为好几个 `*` 越试越慢。
 fn wildcard(mask: &[u16], name: &[u16]) -> bool {
-    let (star, one) = (u16::from(b'*'), u16::from(b'?'));
-    let (mut m, mut n) = (0, 0);
-    let mut back: Option<(usize, usize)> = None;
-    while n < name.len() {
-        if m < mask.len() && (mask[m] == one || mask[m] == name[n]) {
-            m += 1;
-            n += 1;
-        } else if m < mask.len() && mask[m] == star {
-            back = Some((m, n));
-            m += 1;
-        } else if let Some((star_at, matched)) = back {
-            m = star_at + 1;
-            n = matched + 1;
-            back = Some((star_at, matched + 1));
-        } else {
-            return false;
+    const STAR: u16 = b'*' as u16;
+    const ONE: u16 = b'?' as u16;
+    const DOS_STAR: u16 = b'<' as u16;
+    const DOS_QM: u16 = b'>' as u16;
+    const DOS_DOT: u16 = b'"' as u16;
+    const DOT: u16 = b'.' as u16;
+    let (m, n) = (mask.len(), name.len());
+    let width = n + 1;
+    let mut can = vec![false; (m + 1) * width];
+    can[m * width + n] = true;
+    for i in (0..m).rev() {
+        for j in (0..=n).rev() {
+            let at = |i: usize, j: usize| can[i * width + j];
+            let here = name.get(j).copied();
+            can[i * width + j] = match mask[i] {
+                STAR => at(i + 1, j) || (j < n && at(i, j + 1)),
+                ONE => j < n && at(i + 1, j + 1),
+                DOS_STAR => {
+                    let last_dot = name[j..].iter().rposition(|&c| c == DOT).map_or(n, |k| j + k);
+                    (j..=last_dot).any(|k| at(i + 1, k))
+                }
+                DOS_QM if here.is_none() || here == Some(DOT) => {
+                    let after = mask[i..].iter().position(|&c| c != DOS_QM).map_or(m, |k| i + k);
+                    at(after, j)
+                }
+                DOS_QM => at(i + 1, j + 1),
+                DOS_DOT => match here {
+                    Some(DOT) => at(i + 1, j + 1),
+                    None => at(i + 1, j),
+                    Some(_) => false,
+                },
+                c => here == Some(c) && at(i + 1, j + 1),
+            };
         }
     }
-    mask[m..].iter().all(|&c| c == star)
+    can[0]
 }
 
 #[cfg(test)]
@@ -314,6 +335,26 @@ mod tests {
         assert_eq!(cursor.ask(&ask(12, 4096, false, None, false), || unreachable!()), Ok(no_more));
         let restart = cursor.ask(&ask(12, 4096, false, None, true), || Ok(folder())).unwrap();
         assert_eq!(restart.status, Status::NO_MORE_FILES, "重来没给条件，照旧 Z*");
+    }
+
+    /// 文档「FsRtlIsNameInExpression」：`<`（DOS_STAR）到名字里最后一个点为止，`>`（DOS_QM）一个字、碰到点或名字完了就跳过连着的这几个，
+    /// `"`（DOS_DOT）是一个点或者名字后面的零个字。借来的 kernelbase 把 `*.*` 换成 `*"*`、`*.` 换成 `<`、`?` 换成 `>`
+    /// （对接：Wine `dlls/kernelbase/file.c` 的 `fixup_mask`），所以 `dir *.*` 要列出没扩展名的文件和文件夹
+    #[test]
+    fn dos_wildcards_follow_the_documentation() {
+        let yes = |mask: &str, name: &str| wildcard(&wide(mask), &wide(name));
+        for name in ["A1.TXT", "NOEXT", "SUB", ".", ".."] {
+            assert!(yes("*\"*", name), "*.* 是全部：{name}");
+        }
+        assert!(!yes("*.*", "NOEXT"), "NT 这层的点是普通字");
+        assert!(yes("<", "NOEXT") && !yes("<", "A1.TXT"), "*. 是没扩展名的");
+        assert!(yes("<.C", "A.B.C") && !yes("<.C", "A.B.C.D"));
+        for name in ["AB.TXT", "ABC.TXT", "A.TXT"] {
+            assert!(yes("A>>.TXT", name), "a??.txt：{name}");
+        }
+        assert!(!yes("A>>.TXT", "ABCD.TXT"));
+        assert!(yes("B\"*", "B") && yes("B\"*", "B.TXT") && !yes("B\"*", "B1"), "b.*");
+        assert!(yes("**A", "BA") && !yes("*A?", "A"));
     }
 
     #[test]
