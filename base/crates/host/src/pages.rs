@@ -306,6 +306,15 @@ impl Pages for MacPages {
         self.release(copy, size);
         done
     }
+    /// 盘上的文件才写回：`msync` 等写完（文档「FlushViewOfFile」：写到盘上才返回，不等盘自己的缓存）。
+    /// 共享内存是删了名字的临时文件，没人再读它，不写
+    fn flush(&self, at: u64, size: u64, source: &MacSource) {
+        if source.1.is_none() {
+            return;
+        }
+        // 安全：这一段是视图占着的地方，msync 只把内容写回文件，不改内存
+        unsafe { libc::msync(at as *mut _, size as usize, libc::MS_SYNC) };
+    }
 }
 
 #[cfg(test)]

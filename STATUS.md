@@ -375,3 +375,4 @@
 | 2026-12-14 | 底座：程序的线程把栈用完时收到 Windows 的栈溢出异常（以前整个进程崩），事件能复位；整卷 1779 → 1788 / 1844，带上新问的 28 道 1816 / 1872 | [ADR 0247](docs/adr/0247-stack-overflow-and-event-reset.md) |
 | 2026-12-14 | 主线：打开注册表文件时的提醒按类别只说一次，英文系统里预览不再是中文 | [ADR 0213](docs/adr/0213-ui-text-in-replaceable-language-files.md) |
 | 2026-12-14 | 底座：修好 GitHub 上一直没过的 ci（路径里有符号链接时认不出运行时自己的 unix 库） | [ADR 0235](docs/adr/0235-unix-libraries-of-other-dlls.md) |
+| 2026-12-14 | 底座：映射的文件能写回去（NtFlushVirtualMemory），底座整个库一起优化，几乎每样快 2%～11% | [ADR 0248](docs/adr/0248-flush-and-one-codegen-unit.md) |

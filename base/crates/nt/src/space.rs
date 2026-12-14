@@ -102,6 +102,8 @@ pub trait Pages {
     /// 现在能读的几页换成自己的一份，内容不变，能做 `access` 里的事，以后和别人互不相干。
     /// 要一步换好：别的线程可能正在读它、执行它。内存不够时返回 false，什么都没变
     fn unshare(&self, at: u64, size: u64, access: Access) -> bool;
+    /// 这几页里改过的写回 `source`，写完再返回（`NtFlushVirtualMemory`）。没有要写回的（共享内存）什么都不做
+    fn flush(&self, at: u64, size: u64, source: &Self::Source);
 }
 
 /// 一块内存是怎么来的（文档「MEMORY_BASIC_INFORMATION」的 Type）。
@@ -713,6 +715,27 @@ impl<P: Pages> Space<P> {
     }
 
     /// `NtUnmapViewOfSection`。地址在视图里的哪里都行（/from_middle）。
+    /// `NtFlushVirtualMemory`（文档「ZwFlushVirtualMemory」，答案 flush_*）：`at` 所在的视图，从 `at` 所在的页写回到
+    /// `at + size` 所在的页的末尾，`size` 是 0 就到视图末尾（/flush_zero_inside）。返回取整到页的地址；大小不改，
+    /// 刷了多少也不说（2022 改成整页的长度、Information 是那么多，2025 都不改，照 2025）。不在视图里的（/flush_unmapped）
+    /// 答 STATUS_NOT_MAPPED_VIEW；私有的内存、超出视图的没问过，私有的照不在视图里，超出的刷到视图末尾。
+    /// 映像没有要写回的文件，不刷。写回可能要等盘，在锁外面做
+    pub fn flush(&self, at: u64, size: u64) -> Result<u64, Status> {
+        let (section, range) = {
+            let regions = self.lock();
+            let found = region_at(&regions, at).and_then(|(_, r)| r.view.as_ref().map(|v| (v, r.end)));
+            let (view, end) = found.ok_or(Status::NOT_MAPPED_VIEW)?;
+            let last = if size == 0 { end } else { up(at.saturating_add(size).min(end), PAGE) };
+            (Arc::clone(&view.section), down(at, PAGE)..last)
+        };
+        if section.image().is_none() {
+            let mac = self.pages.page_size();
+            let (start, end) = (down(range.start, mac), up(range.end, mac));
+            self.pages.flush(start, end - start, section.source());
+        }
+        Ok(range.start)
+    }
+
     pub fn unmap_view(&self, at: u64) -> Result<(), Status> {
         let mut regions = self.lock();
         let found = region_at(&regions, at).filter(|(_, r)| r.view.is_some());
@@ -1171,6 +1194,8 @@ mod tests {
         /// 设了的话，还给 Mac 的地方马上被 Mac 那边别的线程拿走（ADR 0219「后来」）
         grab: Cell<bool>,
         outsiders: RefCell<std::collections::BTreeSet<u64>>,
+        /// 写回过的几段
+        flushed: RefCell<Vec<(u64, u64)>>,
     }
     #[derive(Debug, Clone, Default)]
     struct FakeSource(Arc<Mutex<BTreeMap<u64, u8>>>);
@@ -1295,6 +1320,10 @@ mod tests {
             }
             true
         }
+        fn flush(&self, at: u64, size: u64, _: &FakeSource) {
+            assert_eq!(self.each(at, size).count() as u64, size / self.page);
+            self.flushed.borrow_mut().push((at, size));
+        }
     }
 
     const OWN: Range<u64> = 0x1000..0x10_0000;
@@ -1309,6 +1338,7 @@ mod tests {
             shared: RefCell::default(),
             grab: Cell::new(false),
             outsiders: RefCell::default(),
+            flushed: RefCell::default(),
         })
     }
     impl Space<Fake> {
@@ -1588,6 +1618,53 @@ mod tests {
         let top = s.map_view(&shared, MapView { top_down: true, ..low }).unwrap().0;
         assert_eq!((top.start, s.read(top.start)), (0xe_0000 + 0x1_0000, Some(8)));
         assert_eq!(s.allocate(0x1_0000, 0, 1, BOTH, PAGE_READWRITE).map(|r| s.read(r.start)), Ok(Some(0)));
+    }
+
+    /// 刷新（答案 flush_*，2022、2025 不一样的照 2025）：从地址所在的页刷到 `at + size` 所在的页的末尾，大小是 0 就到视图末尾；
+    /// 返回取整到页的地址。Mac 那边刷的是整 Mac 页。不在视图里的（解除了映射的 /flush_unmapped、私有的内存、没东西的地方）答 NOT_MAPPED_VIEW，什么都不刷
+    #[test]
+    fn flush_writes_back_pages_of_one_view() {
+        for mac in [0x1000, 0x4000] {
+            let (s, shared) = (space(mac), section(0x8000, PAGE_READWRITE, false));
+            let v = view(&shared, &s, 0, 0, PAGE_READWRITE).start;
+            let flushed = || s.pages.flushed.take();
+            let whole = |from: u64, to: u64| {
+                if mac == PAGE {
+                    (v + from, to - from)
+                } else {
+                    (v + down(from, mac), up(to, mac) - down(from, mac))
+                }
+            };
+            // flush_two_bytes：0x1fff 起 2 个字节跨两页
+            assert_eq!(s.flush(v + 0x1fff, 2), Ok(v + 0x1000));
+            assert_eq!(flushed(), [whole(0x1000, 0x3000)]);
+            // flush_part、flush_whole
+            assert_eq!(s.flush(v + 0x2000, 0x1000), Ok(v + 0x2000));
+            assert_eq!(flushed(), [whole(0x2000, 0x3000)]);
+            assert_eq!(s.flush(v, 0x8000), Ok(v));
+            assert_eq!(flushed(), [(v, 0x8000)]);
+            // flush_zero、flush_zero_inside：到视图末尾
+            assert_eq!(s.flush(v, 0), Ok(v));
+            assert_eq!(flushed(), [(v, 0x8000)]);
+            assert_eq!(s.flush(v + 0x2000, 0), Ok(v + 0x2000));
+            assert_eq!(flushed(), [whole(0x2000, 0x8000)]);
+            // 没问过：超出视图的只刷到视图末尾
+            assert_eq!(s.flush(v + 0x7000, 0x10_0000), Ok(v + 0x7000));
+            assert_eq!(flushed(), [whole(0x7000, 0x8000)]);
+            // flush_zero_short：短视图里从中间起到它自己的末尾
+            let short = view(&shared, &s, 0, 0x4000, PAGE_READWRITE).start;
+            assert_eq!(s.flush(short + 0x1000, 0), Ok(short + 0x1000));
+            let expected = if mac == PAGE { (short + 0x1000, 0x3000) } else { (short, 0x4000) };
+            assert_eq!(flushed(), [expected]);
+            // 私有的内存、没东西的地方、解除了映射的
+            let p = s.allocate(0, 0, 0x2000, BOTH, PAGE_READWRITE).unwrap().start;
+            assert_eq!(s.flush(p, 0), Err(Status::NOT_MAPPED_VIEW));
+            assert_eq!(s.flush(0x7000_0000, 0), Err(Status::NOT_MAPPED_VIEW));
+            s.unmap_view(v).unwrap();
+            assert_eq!(s.flush(v, 0x8000), Err(Status::NOT_MAPPED_VIEW));
+            assert!(flushed().is_empty());
+            s.consistent();
+        }
     }
 
     /// 写时复制：写过的那一页归自己，改成别的保护再改回来，也不会又变成共用的。内存不够时是真的错。

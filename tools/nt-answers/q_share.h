@@ -76,6 +76,104 @@ static void share_disposition(const char *id, ULONG disposition)
     fi_remove(L"\\share.dat");
 }
 
+/* T-282。NtCreateFile、NtOpenFile、File Access Rights Constants。
+ * access 给 0 的那一侧最终只要 SYNCHRONIZE。目录只用 NtOpenFile，始终带 FILE_DIRECTORY_FILE。
+ * 每行独立新建文件或空目录。重试同一第二次打开，区分双开与单次就打不开。 */
+static NTS share_again(OATTR *o, int folder, int create, ULONG access, ULONG share, HANDLE *h)
+{
+    IOSB io;
+    *h = NULL;
+    if (create)
+        return pNtCreateFile(h, access | SYNCHRONIZE, o, &io, NULL, 0, share, FILE_OPEN_, FILE_SYNC, NULL, 0);
+    return pNtOpenFile(h, access | SYNCHRONIZE, o, &io, share, FILE_SYNC | (folder ? OPEN_DIR : 0));
+}
+
+static void share_pair(const struct share_case *c, int folder, int create)
+{
+    struct fi_name n; OATTR *o = fi_path(&n, folder ? L"\\share282.dir" : L"\\share282.dat");
+    HANDLE a = NULL, b = NULL; IOSB io; NTS first, second, retry;
+    first = pNtCreateFile(&a, SYNCHRONIZE | (folder ? OPEN_LIST : AC_R), o, &io, NULL, 0, SH_ALL,
+                          FILE_CREATE_, FILE_SYNC | (folder ? OPEN_DIR : FILE_NON_DIRECTORY), NULL, 0);
+    if (first < 0 || !a) { SAY(c->id, "setup=new status=%08lX", CODE(first)); return; }
+    pNtClose(a);
+    first = share_again(o, folder, create, c->a1, c->s1, &a);
+    if (first < 0 || !a) {
+        SAY(c->id, "setup=first status=%08lX", CODE(first));
+    } else {
+        second = share_again(o, folder, create, c->a2, c->s2, &b);
+        if (second >= 0 && b) pNtClose(b);
+        pNtClose(a);
+        retry = share_again(o, folder, create, c->a2, c->s2, &b);
+        if (retry >= 0 && b) pNtClose(b);
+        SAY(c->id, "first=%08lX second=%08lX after_close=%08lX", CODE(first), CODE(second), CODE(retry));
+    }
+    fi_remove(folder ? L"\\share282.dir" : L"\\share282.dat");
+}
+
+/* 只有第一次的共享删除位不同。第二次关了先按名字查，第一次也关了再查并重开读标记。 */
+static void share_delete_close(const char *id, ULONG sharing)
+{
+    WCHAR path[MAX_PATH * 3]; HANDLE a, b = NULL; IOSB io; struct fi_name n;
+    OATTR *o = fi_path(&n, L"\\doc282.dat");
+    LONGLONG attr[6]; NTS first, second, held, last, retry;
+    char sample[sizeof(shm_seed)] = {0}; DWORD got = 0; int kept = -1;
+    a = shm_new(path, L"doc282.dat", sizeof(shm_seed));
+    if (a == INVALID_HANDLE_VALUE) { SAY(id, "setup=file"); return; }
+    CloseHandle(a);
+    first = share_again(o, 0, 1, AC_R, sharing, &a);
+    if (first < 0 || !a) { SAY(id, "setup=first status=%08lX", CODE(first)); goto done; }
+    second = pNtCreateFile(&b, AC_DELETE | SYNCHRONIZE, o, &io, NULL, 0, SH_ALL,
+                           FILE_OPEN_, FILE_SYNC | NC_DELETE_ON_CLOSE, NULL, 0);
+    if (second >= 0 && b) pNtClose(b);
+    held = pNtQueryAttributesFile(o, attr);
+    pNtClose(a);
+    last = pNtQueryAttributesFile(o, attr);
+    retry = share_again(o, 0, 0, AC_R, SH_ALL, &b);
+    if (retry >= 0 && b) {
+        if (ReadFile(b, sample, sizeof(sample), &got, NULL))
+            kept = got == sizeof(sample) && !memcmp(sample, shm_seed, sizeof(sample));
+        pNtClose(b);
+    }
+    SAY(id, "first=%08lX second=%08lX held=%08lX last=%08lX reopen=%08lX marker=%d",
+        CODE(first), CODE(second), CODE(held), CODE(last), CODE(retry), kept);
+done:
+    DeleteFileW(path);
+}
+
+static void share_more(void)
+{
+    static const struct share_case sync_create[] = {
+        { "NtCreateFile/share_none_then_sync", AC_R | AC_W, 0, 0, 0 },
+        { "NtCreateFile/share_none_then_sync_all", AC_R | AC_W, 0, 0, SH_ALL },
+        { "NtCreateFile/share_sync_then_rw", 0, 0, AC_R | AC_W, 0 },
+    };
+    static const struct share_case sync_open[] = {
+        { "NtOpenFile/share_none_then_sync", AC_R | AC_W, 0, 0, 0 },
+        { "NtOpenFile/share_none_then_sync_all", AC_R | AC_W, 0, 0, SH_ALL },
+        { "NtOpenFile/share_sync_then_rw", 0, 0, AC_R | AC_W, 0 },
+    };
+    static const struct share_case dirs[] = {
+        { "NtOpenFile/share_dir_none_list", OPEN_LIST, 0, OPEN_LIST, SH_ALL },
+        { "NtOpenFile/share_dir_read_list", OPEN_LIST, SH_R, OPEN_LIST, SH_ALL },
+        { "NtOpenFile/share_dir_list_none", OPEN_LIST, SH_ALL, OPEN_LIST, 0 },
+        { "NtOpenFile/share_dir_both_list", OPEN_LIST, SH_ALL, OPEN_LIST, SH_ALL },
+        { "NtOpenFile/share_dir_read_add", OPEN_LIST, SH_R, FILE_ADD_FILE, SH_ALL },
+        { "NtOpenFile/share_dir_all_add", OPEN_LIST, SH_ALL, FILE_ADD_FILE, SH_ALL },
+        { "NtOpenFile/share_dir_add_read", FILE_ADD_FILE, SH_ALL, OPEN_LIST, SH_R },
+        { "NtOpenFile/share_dir_add_all", FILE_ADD_FILE, SH_ALL, OPEN_LIST, SH_ALL },
+        { "NtOpenFile/share_dir_rw_delete", OPEN_LIST, SH_R | SH_W, AC_DELETE, SH_ALL },
+        { "NtOpenFile/share_dir_all_delete", OPEN_LIST, SH_ALL, AC_DELETE, SH_ALL },
+        { "NtOpenFile/share_dir_none_sync", OPEN_LIST, 0, 0, 0 },
+        { "NtOpenFile/share_dir_sync_list", 0, 0, OPEN_LIST, 0 },
+    };
+    size_t i;
+    share_delete_close("NtCreateFile/share_no_delete_on_close", SH_R | SH_W);
+    share_delete_close("NtCreateFile/share_all_delete_on_close", SH_ALL);
+    for (i = 0; i < sizeof(sync_create) / sizeof(sync_create[0]); i++) share_pair(&sync_create[i], 0, 1);
+    for (i = 0; i < sizeof(sync_open) / sizeof(sync_open[0]); i++) share_pair(&sync_open[i], 0, 0);
+    for (i = 0; i < sizeof(dirs) / sizeof(dirs[0]); i++) share_pair(&dirs[i], 1, 0);
+}
+
 static void q_share(void)
 {
     HANDLE a, b, d, sec; NTS s, s2; size_t i; struct fi_name n; LONGLONG attr[6]; ULONG_PTR info;
@@ -126,4 +224,5 @@ static void q_share(void)
 
     /* 另一个进程只许读地开着（ADR 0244 的子进程，3 号）：这里要写就不行 */
     xproc_one("NtCreateFile/other_process_share_read", 3);
+    share_more();
 }

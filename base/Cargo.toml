@@ -11,3 +11,8 @@ license = "LGPL-2.1-or-later"
 repository = "https://github.com/LexZeon/keainie"
 rust-version = "1.91"
 publish = false
+
+# 整个库一起优化（ADR 0248）。默认切成 16 块分开优化：加一个不相干的函数，切法跟着变，别的调用的代码也跟着变，
+# 量出来忽快忽慢（加 NtFlushVirtualMemory 时等事件慢了 9 纳秒）；一块的几乎每样都快 2%～11%，dylib 小 10%，改一个文件重编 3 秒变 9 秒
+[profile.release]
+codegen-units = 1

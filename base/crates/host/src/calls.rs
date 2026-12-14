@@ -478,6 +478,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             "NtQueryVirtualMemory" => Self::query_memory,
             "NtTerminateProcess" => Self::terminate_process,
             "NtUnmapViewOfSection" => Self::unmap_view,
+            "NtFlushVirtualMemory" => Self::flush_memory,
             "NtWriteFile" => Self::write_file,
             "NtOpenKey" => Self::open_key,
             "NtOpenKeyEx" => Self::open_key_ex,
@@ -1265,6 +1266,30 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             return Status::ACCESS_VIOLATION;
         }
         crate::callback::callback_return(a.get(2) as u32, data)
+    }
+
+    /// 文档「ZwFlushVirtualMemory」的 4 个参数：进程、地址放在哪、大小放在哪、IO_STATUS_BLOCK。规矩在 [`Space::flush`]。
+    /// 成功和不在视图里都写 IO_STATUS_BLOCK：那个状态、Information 0（/flush_unmapped 照 2025）；成功时写回取整的地址，大小不动
+    fn flush_memory(&self, a: &Arguments) -> Status {
+        let [base_at, size_at, io] = [1, 2, 3].map(|which| a.get(which));
+        let flush = || {
+            let read = |at| self.memory.read_i64(at).filter(|_| self.memory.can_write(at, 8)).map(|v| v as u64);
+            let (Some(base), Some(size)) = (read(base_at), read(size_at)) else { return Err(Status::ACCESS_VIOLATION) };
+            if !self.memory.can_write(io, 16) {
+                return Err(Status::ACCESS_VIOLATION);
+            }
+            process::check_is_this(&self.handles, a.handle(0), PROCESS_VM_OPERATION)?;
+            let flushed = self.space.flush(base, size);
+            let status = flushed.err().unwrap_or(Status::SUCCESS);
+            let mut block = [0; 16];
+            block[..4].copy_from_slice(&status.0.to_ne_bytes());
+            self.memory.write(io, &block);
+            if let Ok(start) = flushed {
+                self.memory.write(base_at, &start.to_ne_bytes());
+            }
+            Ok(status)
+        };
+        flush().unwrap_or_else(|status| status)
     }
 
     /// 文档「ZwUnmapViewOfSection」的 2 个参数：进程、地址。

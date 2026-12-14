@@ -1280,6 +1280,11 @@ const SYNC_IN_THE_WHOLE_PROBE: &[&str] = &[
     "NtCreateFile/other_process_share",
     "NtQueryAttributesFile/while_share",
     "NtSetInformationFile/share_",
+    // q_share.h 的第二批（Codex T-282：只要同步权限、目录）、q_capacity.h（T-281：卷的容量）、q_dispose.h（第五十一批：关掉时删除），
+    // 都建、删测试用的文件，放在整卷最后（ADR 0248）
+    "NtOpenFile/share_",
+    "NtQueryVolumeInformationFile/cap",
+    "NtSetInformationFile/dispose_",
 ];
 /// 拿探针自己这个 exe 当样本的几道，只有「整卷」答得了（.github/workflows/answers.yml 的 later 也是这几道）
 const ONLY_IN_THE_WHOLE_PROBE: &[&str] = &[

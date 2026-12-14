@@ -1870,4 +1870,69 @@ NtQueryAttributesFile/while_share_none	00000000
 NtSetInformationFile/share_rename_over_open_share_all	C0000022 src=1 text=0123456789abcdef
 NtSetInformationFile/share_rename_over_open_no_delete	C0000022 src=1 text=0123456789abcdef
 NtCreateFile/other_process_share_read	ready=1 alive=C0000043 gone=1 after=00000000
+NtCreateFile/share_no_delete_on_close	first=00000000 second=C0000043 held=00000000 last=00000000 reopen=00000000 marker=1
+NtCreateFile/share_all_delete_on_close	first=00000000 second=00000000 held=C0000056 last=C0000034 reopen=C0000034 marker=-1
+NtCreateFile/share_none_then_sync	first=00000000 second=00000000 after_close=00000000
+NtCreateFile/share_none_then_sync_all	first=00000000 second=00000000 after_close=00000000
+NtCreateFile/share_sync_then_rw	first=00000000 second=00000000 after_close=00000000
+NtOpenFile/share_none_then_sync	first=00000000 second=00000000 after_close=00000000
+NtOpenFile/share_none_then_sync_all	first=00000000 second=00000000 after_close=00000000
+NtOpenFile/share_sync_then_rw	first=00000000 second=00000000 after_close=00000000
+NtOpenFile/share_dir_none_list	first=00000000 second=C0000043 after_close=00000000
+NtOpenFile/share_dir_read_list	first=00000000 second=00000000 after_close=00000000
+NtOpenFile/share_dir_list_none	first=00000000 second=C0000043 after_close=00000000
+NtOpenFile/share_dir_both_list	first=00000000 second=00000000 after_close=00000000
+NtOpenFile/share_dir_read_add	first=00000000 second=C0000043 after_close=00000000
+NtOpenFile/share_dir_all_add	first=00000000 second=00000000 after_close=00000000
+NtOpenFile/share_dir_add_read	first=00000000 second=C0000043 after_close=00000000
+NtOpenFile/share_dir_add_all	first=00000000 second=00000000 after_close=00000000
+NtOpenFile/share_dir_rw_delete	first=00000000 second=C0000043 after_close=00000000
+NtOpenFile/share_dir_all_delete	first=00000000 second=00000000 after_close=00000000
+NtOpenFile/share_dir_none_sync	first=00000000 second=00000000 after_close=00000000
+NtOpenFile/share_dir_sync_list	first=00000000 second=00000000 after_close=00000000
+NtFlushVirtualMemory/flush_unmapped	C0000019 io=00000000 info=0 offset=0 size=32768
+NtFlushVirtualMemory/flush_readonly	00000000 io=00000000 info=8000 offset=0 size=32768
+NtFlushVirtualMemory/flush_unwritten	00000000 io=00000000 info=8000 offset=0 size=32768
+NtFlushVirtualMemory/flush_whole	00000000 io=00000000 info=8000 offset=0 size=32768
+NtFlushVirtualMemory/flush_part	00000000 io=00000000 info=1000 offset=8192 size=4096
+NtFlushVirtualMemory/flush_two_bytes	00000000 io=00000000 info=2000 offset=4096 size=8192
+NtFlushVirtualMemory/flush_short_view	00000000 io=00000000 info=4000 offset=0 size=16384
+NtFlushVirtualMemory/flush_zero	00000000 io=00000000 info=8000 offset=0 size=32768
+NtFlushVirtualMemory/flush_zero_inside	00000000 io=00000000 info=6000 offset=8192 size=24576
+NtFlushVirtualMemory/flush_zero_short	00000000 io=00000000 info=3000 offset=4096 size=12288
+NtQueryVolumeInformationFile/cap3_exact	00000000 io=00000000 info=18 untouched=0 tail=1 bound=1 unit=1
+NtQueryVolumeInformationFile/cap7_exact	00000000 io=00000000 info=20 untouched=0 tail=1 bound=1 unit=1
+NtQueryVolumeInformationFile/cap_classes	total=1 sectors=1 bytes=1
+NtQueryVolumeInformationFile/cap_geometry	root=1 basic=1 sectors=1 bytes=1
+NtQueryVolumeInformationFile/cap_bytes	ex=1 total=1 aligned=1 bound=1
+NtQueryVolumeInformationFile/cap3_short	C0000004 io=5A5A5A5A info=5a5a untouched=1 tail=1 bound=-1 unit=-1
+NtQueryVolumeInformationFile/cap7_short	C0000004 io=5A5A5A5A info=5a5a untouched=1 tail=1 bound=-1 unit=-1
+NtQueryVolumeInformationFile/cap3_long	00000000 io=00000000 info=18 untouched=0 tail=1 bound=1 unit=1
+NtQueryVolumeInformationFile/cap7_long	00000000 io=00000000 info=20 untouched=0 tail=1 bound=1 unit=1
+NtQueryVolumeInformationFile/cap3_sync	00000000 io=00000000 info=18 untouched=0 tail=1 bound=1 unit=1
+NtQueryVolumeInformationFile/cap7_sync	00000000 io=00000000 info=20 untouched=0 tail=1 bound=1 unit=1
+NtQueryVolumeInformationFile/cap3_folder	00000000 io=00000000 info=18 untouched=0 tail=1 bound=1 unit=1
+NtQueryVolumeInformationFile/cap7_folder	00000000 io=00000000 info=20 untouched=0 tail=1 bound=1 unit=1
+NtQueryVolumeInformationFile/cap3_closed	C0000008 io=5A5A5A5A info=5a5a untouched=1 tail=1 bound=-1 unit=-1
+NtQueryVolumeInformationFile/cap7_closed	C0000008 io=5A5A5A5A info=5a5a untouched=1 tail=1 bound=-1 unit=-1
+NtQueryVolumeInformationFile/cap3_closed_short	C0000004 io=5A5A5A5A info=5a5a untouched=1 tail=1 bound=-1 unit=-1
+NtQueryVolumeInformationFile/cap7_closed_short	C0000004 io=5A5A5A5A info=5a5a untouched=1 tail=1 bound=-1 unit=-1
+NtSetInformationFile/dispose_file	00000000 io=00000000 info=0 held=C0000056 again=C0000056 mid=- gone=C0000034
+NtSetInformationFile/dispose_false	00000000 io=00000000 info=0 held=00000000 again=00000000 mid=- gone=00000000
+NtSetInformationFile/dispose_undo	00000000 io=00000000 info=0 held=00000000 again=00000000 mid=- gone=00000000
+NtSetInformationFile/dispose_len0	C0000004 io=A5A5A5A5 info=a5a5 held=00000000 again=00000000 mid=- gone=00000000
+NtSetInformationFile/dispose_len4	00000000 io=00000000 info=0 held=C0000056 again=C0000056 mid=- gone=C0000034
+NtSetInformationFile/dispose_no_delete_access	C0000022 io=A5A5A5A5 info=a5a5 held=00000000 again=00000000 mid=- gone=00000000
+NtSetInformationFile/dispose_readonly	C0000121 io=A5A5A5A5 info=a5a5 held=00000000 again=00000000 mid=- gone=00000000
+NtSetInformationFile/dispose_other_open	00000000 io=00000000 info=0 held=C0000056 again=C0000056 mid=C0000056 gone=C0000034
+NtSetInformationFile/dispose_folder	00000000 io=00000000 info=0 held=C0000056 again=C0000056 mid=- gone=C0000034
+NtSetInformationFile/dispose_folder_not_empty	C0000101 io=A5A5A5A5 info=a5a5 held=00000000 again=00000000 mid=- gone=00000000
+NtSetInformationFile/dispose_folder_list_only	C0000022 io=A5A5A5A5 info=a5a5 held=00000000 again=00000000 mid=- gone=00000000
+NtSetInformationFile/dispose_on_close_then_false	00000000 io=00000000 info=0 held=00000000 again=00000000 mid=- gone=C0000034
+NtSetInformationFile/dispose_closed_handle	C0000008 io=A5A5A5A5 info=a5a5 held=00000000 again=00000000 mid=- gone=00000000
+NtSetInformationFile/dispose_ex_delete	00000000 io=00000000 info=0 held=C0000056 again=C0000056 mid=- gone=C0000034
+NtSetInformationFile/dispose_ex_zero	00000000 io=00000000 info=0 held=00000000 again=00000000 mid=- gone=00000000
+NtSetInformationFile/dispose_ex_posix	00000000 io=00000000 info=0 held=C0000056 again=C0000056 mid=C0000034 gone=C0000034
+NtSetInformationFile/dispose_ex_ignore_readonly	00000000 io=00000000 info=0 held=C0000056 again=C0000056 mid=- gone=C0000034
+NtSetInformationFile/dispose_ex_short	C0000004 io=A5A5A5A5 info=a5a5 held=00000000 again=00000000 mid=- gone=00000000
 END	ok
