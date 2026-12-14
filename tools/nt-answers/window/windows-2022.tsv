@@ -176,7 +176,7 @@ Window/class_other_case	ok=0 range=none err=1410
 Window/class_info	ok=1 same_atom=1 err=0 style=B cls=8 wnd=16 proc=1 instance=1 cursor=1 brush=1 menu=1 icon=1 small=1 name=1
 Window/class_info_case	ok=1 same_atom=1 err=0
 Window/class_info_atom	ok=1 same_atom=1 err=0
-Window/class_info_missing	ok=0 same_atom=0 err=1411
+Window/class_info_missing	ok=0 err=1411
 Window/class_info_null_instance	ok=0 same_atom=0 err=1411
 Window/class_info_other_instance	ok=0 same_atom=0 err=1411
 Window/class_system_button	ok=1 range=c000 err=0 style=8B
@@ -185,7 +185,7 @@ Window/class_other_instance_atom	same=1
 Window/class_drop_other_instance	ok=1 err=0
 Window/class_global	ok=1 range=c000 err=0
 Window/class_global_other_instance	ok=0 range=none err=1410
-Window/class_global_info_null_instance	ok=1 same_atom=0 err=0
+Window/class_global_info_null_instance	ok=1 same_atom=1 err=0
 Window/class_global_drop	ok=1 err=0
 Window/class_name_255	ok=1 range=c000 err=0
 Window/class_name_255_drop	ok=1 err=0
@@ -197,7 +197,7 @@ Window/class_no_proc	ok=1 range=c000 err=0
 Window/class_no_proc_drop	ok=1 err=0
 Window/class_drop	ok=1 err=0
 Window/class_drop_again	ok=0 err=1411
-Window/class_info_after_drop	ok=0 same_atom=0 err=1411
+Window/class_info_after_drop	ok=0 err=1411
 Window/class_after_drop	ok=1 range=c000 err=0
 Window/class_after_drop_atom	same=1
 Window/class_drop_by_atom	ok=1 err=0

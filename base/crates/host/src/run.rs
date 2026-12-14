@@ -318,6 +318,8 @@ pub fn run_in_ntdll(
     process.set_unix_calls(move |handle, code, args| unix_calls.unix_call(handle, code, args));
     // 程序自己的代码出错时交给它的异常从这里进（ADR 0175）
     process.set_exception_dispatcher(export("KiUserExceptionDispatcher")?);
+    // 回答窗口调用时开的用户态回调从这里进（ADR 0229）
+    process.set_callback_dispatcher(export("KiUserCallbackDispatcher")?);
     calls.set_peb(process.peb() as u64);
     place_gdi(&calls, process.peb() as u64)?;
     process.set_start(&start, module.base() as *const u8, (image.stack_reserve, image.stack_commit))?;

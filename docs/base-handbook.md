@@ -374,11 +374,14 @@
     **定型轮 ④ 做完了**（[ADR 0228](adr/0228-window-classes.md)）：先按顾问提醒补问 7 道，类的原子在窗口系统自己那张表里（和注册的窗口消息、剪贴板格式共用，
     不在全局原子表）；做了窗口类表和 6 个调用，错误码写进 TEB。类的题 38 道对 37 道（差系统的 Button），注册类成功，停在建窗口；窗口题 194 / 212，整卷 1614 / 1679 不变。
     **主线轮做完了**（ADR 0213 第十轮）：doctor.rs 搬进语言文件（68 个键），zh 和原来一字不差、en 全英文；CLI 还剩 mcp 85、open 113、main 116。
-    **下一轮是定型轮 ⑤：用户态回调**（建窗口要它）。先改两处题：Codex T-256 指出 window.c 里三处 same_atom 拿 0 比、恒假
-    （global_info_null_instance 成功了却打 same_atom=0，像是原子不同；改成传全局类的原子，info_missing、info_after_drop 去掉这一栏），
-    GetClassInfoExW 按完整的 BOOL 判成败，再问一次真 Windows。然后照 Codex T-257（桥上 `研究成果/Codex/成品/T-257/`）先接 16、4 号回调的长短两路。
-    第一条命令：`grep -n "same_atom" tools/nt-answers/window.c; ls ~/Desktop/codex-沟通桥/研究成果/Codex/成品/T-257/`。
-    （定型轮 ⑤ 顺手做 NtUserGetProcessDpiAwarenessContext。）Codex T-257 的线索表交了先看。
+    **定型轮 ⑤ 做完了**（[ADR 0229](adr/0229-user-callbacks.md)）：用户态回调。照 Wine 的 ntdll 在程序的栈上摆头、从 KiUserCallbackDispatcher 开始执行，
+    回调里能再进系统调用、能套着开，NtCallbackReturn 带着数据跳回开它的那一层（`base_host::callback::user_callback`，开之前要放掉所有的锁）。
+    顺带改了类题里 3 处恒假的比较（Codex T-256），真 Windows 两版一样。新测试 6 道；window.exe 不变（窗口题 194 / 212，类 37 / 38），整卷 1614 / 1679 不变。
+    **下一轮是定型轮 ⑥：建一个看不见的窗口**（NtUserCreateWindowEx）。先看 Codex T-259 的线索表（参数怎么摆、win32u 那一侧先后开哪几号回调），
+    参数摆法进 `wine.rs` 的对接表；照 T-257 先开 16 号、再开 4 号（WM_NCCREATE、WM_CREATE……）回调，窗口过程的返回值决定建不建得成。
+    窗口句柄怎么分、窗口表放哪先写 ADR。顺手做 NtUserGetProcessDpiAwarenessContext（上一轮没做）。
+    第一条命令：`ls ~/Desktop/codex-沟通桥/研究成果/Codex/成品/T-259/; grep -n "Window/created\|Window/create_" tools/nt-answers/window/windows-2025.tsv | head`。
+    之后再一轮底座，再一轮主线（mcp.rs 的界面文字，Codex T-258）。
     GDI 对象（Codex T-247 的题稿在桥上 `研究成果/Codex/成品/T-247/`）。顾问提醒（ADR 0214 第 1 条，按游戏那一片划范围）：
     题分两半，先问游戏窗口要的那一半（GetStockObject 的画刷、系统颜色画刷 COLOR_WINDOW+1、GetDC/ReleaseDC、BeginPaint/EndPaint、擦背景的 FillRect）；
     字体、文字、位图、DIB 是记事本要的，等 D3D11 小程序在底座上画出三角形以后再做。之后主线轮搬 archive.rs、steam.rs 的界面文字（Codex T-252 的表）。

@@ -123,15 +123,18 @@ static ATOM class_register(const char *id, const WNDCLASSEXW *wc)
     return a;
 }
 
-/* 查一次：成功没有（打成是不是 0）、答的是不是这个原子、失败时的错误码 */
+/* 查一次：成功没有（文档说答 BOOL，按整个值判）、失败时的错误码；给了原子（不是 0）的再打答的低 16 位是不是这个原子
+ * （Codex T-256：以前拿 0 比，恒假） */
 static void class_find(const char *id, HINSTANCE instance, LPCWSTR name, ATOM atom)
 {
-    WNDCLASSEXW got; ATOM a; DWORD e;
+    WNDCLASSEXW got; BOOL r; DWORD e;
     ZeroMemory(&got, sizeof(got)); got.cbSize = sizeof(got);
     SetLastError(0);
-    a = (ATOM)GetClassInfoExW(instance, name, &got);
+    r = GetClassInfoExW(instance, name, &got);
     e = GetLastError();
-    printf("Window/class_%s\tok=%d same_atom=%d err=%lu\n", id, a != 0, a != 0 && a == atom, a ? 0UL : (unsigned long)e);
+    printf("Window/class_%s\tok=%d", id, r != 0);
+    if (atom) printf(" same_atom=%d", r != 0 && LOWORD(r) == atom);
+    printf(" err=%lu\n", r ? 0UL : (unsigned long)e);
 }
 
 /* 注销一次：答什么、失败时的错误码 */
@@ -147,7 +150,7 @@ static void class_drop(const char *id, LPCWSTR name, HINSTANCE instance)
 static void classes(void)
 {
     HINSTANCE self = GetModuleHandleW(NULL), other = GetModuleHandleW(L"kernel32.dll");
-    WNDCLASSEXW wc, got; ATOM a, b; WCHAR name[300]; int i; BOOL ok; DWORD e;
+    WNDCLASSEXW wc, got; ATOM a, b, g; WCHAR name[300]; int i; BOOL ok, r; DWORD e;
     ZeroMemory(&wc, sizeof(wc));
     wc.cbSize = sizeof(wc); wc.style = CS_HREDRAW | CS_VREDRAW | CS_DBLCLKS; wc.lpfnWndProc = class_proc; wc.cbClsExtra = 8; wc.cbWndExtra = 16;
     wc.hInstance = self; wc.hCursor = LoadCursorW(NULL, (LPCWSTR)IDC_ARROW); wc.hbrBackground = (HBRUSH)(COLOR_WINDOW + 1);
@@ -161,10 +164,11 @@ static void classes(void)
     /* 读回来：样式、额外字节、窗口过程、实例、光标、背景是不是注册时给的，菜单、小图标是不是空的 */
     ZeroMemory(&got, sizeof(got)); got.cbSize = sizeof(got);
     SetLastError(0);
-    b = (ATOM)GetClassInfoExW(self, L"KeainieClassA", &got);
+    r = GetClassInfoExW(self, L"KeainieClassA", &got);
     e = GetLastError();
+    b = r ? LOWORD(r) : 0;
     printf("Window/class_info\tok=%d same_atom=%d err=%lu style=%X cls=%d wnd=%d proc=%d instance=%d cursor=%d brush=%d menu=%d icon=%d small=%d name=%d\n",
-           b != 0, b != 0 && b == a, b ? 0UL : (unsigned long)e, got.style, got.cbClsExtra, got.cbWndExtra, got.lpfnWndProc == class_proc,
+           r != 0, r != 0 && b == a, r ? 0UL : (unsigned long)e, got.style, got.cbClsExtra, got.cbWndExtra, got.lpfnWndProc == class_proc,
            got.hInstance == self, got.hCursor == wc.hCursor, got.hbrBackground == wc.hbrBackground, got.lpszMenuName == NULL,
            got.hIcon == NULL, got.hIconSm == NULL, got.lpszClassName == wc.lpszClassName);
     class_find("info_case", self, L"KEAINIECLASSA", a);
@@ -176,9 +180,10 @@ static void classes(void)
         /* 系统的类：拿空实例查按钮 */
         ZeroMemory(&got, sizeof(got)); got.cbSize = sizeof(got);
         SetLastError(0);
-        b = (ATOM)GetClassInfoExW(NULL, L"Button", &got);
+        r = GetClassInfoExW(NULL, L"Button", &got);
         e = GetLastError();
-        printf("Window/class_system_button\tok=%d range=%s err=%lu style=%X\n", b != 0, atom_range(b), b ? 0UL : (unsigned long)e, got.style);
+        b = r ? LOWORD(r) : 0;
+        printf("Window/class_system_button\tok=%d range=%s err=%lu style=%X\n", r != 0, atom_range(b), r ? 0UL : (unsigned long)e, got.style);
     }
 
     /* 换一个实例注册同一个名字：不是全局类，各管各的 */
@@ -190,11 +195,11 @@ static void classes(void)
 
     /* 全局类：别的实例再注册同名的 */
     wc.style = CS_GLOBALCLASS; wc.lpszClassName = L"KeainieGlobal";
-    class_register("global", &wc);
+    g = class_register("global", &wc);
     wc.hInstance = other;
     class_register("global_other_instance", &wc);
     wc.hInstance = self;
-    class_find("global_info_null_instance", NULL, L"KeainieGlobal", 0);
+    class_find("global_info_null_instance", NULL, L"KeainieGlobal", g);
     class_drop("global_drop", L"KeainieGlobal", self);
     wc.style = 0;
 

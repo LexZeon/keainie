@@ -125,6 +125,24 @@ pub fn fails_with_zero(name: &str) -> bool {
     (name.starts_with("NtUser") || name.starts_with("NtGdi")) && STATUS_CALLS.binary_search(&name).is_err()
 }
 
+/// 用户态回调在程序的栈上摆的头有多长（ADR 0229；Wine 的 `dlls/ntdll/unix/signal_x86_64.c` 里的 `struct callback_stack_layout`，
+/// ntdll.dll 的 `KiUserCallbackDispatcher` 照它读）。头按 16 字节对齐，从 `KiUserCallbackDispatcher` 开始执行时栈指针指着它，
+/// 参数紧接在后面
+pub const CALLBACK_HEAD: usize = 0x58;
+
+/// 摆好回调的头（[`CALLBACK_HEAD`]）：前 4 格留给被调的函数存参数；0x20 参数在哪（`at` 是头自己的地址，参数紧接在后面）、
+/// 0x28 多长、0x2c 第几号（各 4 字节）；0x30 起是机器帧（rip、cs、eflags、rsp、ss 各 8 字节），Wine 只填 rip、rsp：
+/// 回到系统调用的入口里、入口返回以后的栈顶，ntdll.dll 回溯时照它跳过回调这一层
+pub fn callback_head(at: u64, length: u32, id: u32, rip: u64, rsp: u64) -> [u8; CALLBACK_HEAD] {
+    let mut head = [0; CALLBACK_HEAD];
+    head[0x20..0x28].copy_from_slice(&(at + CALLBACK_HEAD as u64).to_le_bytes());
+    head[0x28..0x2c].copy_from_slice(&length.to_le_bytes());
+    head[0x2c..0x30].copy_from_slice(&id.to_le_bytes());
+    head[0x30..0x38].copy_from_slice(&rip.to_le_bytes());
+    head[0x48..0x50].copy_from_slice(&rsp.to_le_bytes());
+    head
+}
+
 /// TEB 里放错误码（GetLastError 读的）的地方（64 位，`include/winternl.h` 的 TEB.LastErrorValue）。
 /// Wine 的 win32u 失败时自己写它（RtlSetLastWin32Error），借来的 user32 大多不再设，底座的窗口调用要写（ADR 0228）
 pub const TEB_LAST_ERROR: u64 = 0x68;

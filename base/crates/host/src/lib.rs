@@ -7,6 +7,7 @@
 
 pub mod api_sets;
 pub mod blocks;
+pub mod callback;
 pub mod calls;
 pub mod child;
 pub mod display;

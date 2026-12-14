@@ -194,6 +194,49 @@ extern "C" {
     fn keainie_base_leave_thread(exit: u64) -> !;
 }
 
+// 进用户态回调（ADR 0229）：栈指针换成 rdi（摆好的头，16 字节对齐），跳到 rsi（ntdll.dll 的 KiUserCallbackDispatcher）。
+// 不回来：程序用 NtCallbackReturn 回去时，线程从开回调的那一层（keainie_base_run_thread 记下的地方）接着执行。
+std::arch::global_asm!(".globl _keainie_base_call_back", "_keainie_base_call_back:", "mov rsp, rdi", "jmp rsi",);
+
+extern "C" {
+    fn keainie_base_call_back(frame: u64, to: u64) -> !;
+}
+
+thread_local! {
+    /// 正在回答的系统调用：哪条线程（`Thread`，生命期抹掉了）、参数从哪里起。开回调要知道回到哪；
+    /// 只在 Mac 这一侧回答的时候有，套着的调用回答完换回外面那一次的
+    static CALL: Cell<Option<(*const c_void, u64)>> = const { Cell::new(None) };
+}
+
+/// 开着的一层回调，放在开它的那一层的 Mac 栈上：从哪里接着执行、外面一层、程序带回来的
+struct Opened {
+    /// keainie_base_run_thread 记下的栈指针
+    point: u64,
+    outer: *mut Opened,
+    /// 开它的 `Thread`（生命期抹掉了）
+    thread: *const c_void,
+    frame: u64,
+    dispatcher: u64,
+    result: Option<(u32, Vec<u8>)>,
+}
+
+/// 见 [`crate::callback::user_callback`]
+pub(crate) fn call_back(id: u32, arguments: &[u8]) -> Result<(u32, Vec<u8>), Status> {
+    let Some(call) = CALL.get() else { return Err(Status::NOT_IMPLEMENTED) };
+    // 安全：CALL 只在这条线程回答系统调用的时候有，那时它的 Thread 一直在
+    let thread = unsafe { &*call.0.cast::<Thread>() };
+    let back = thread.call_back(call.1, id, arguments);
+    // 回调里的系统调用回答完都换回去了；从回调跳回来的那一次没有，这里补上
+    CALL.set(Some(call));
+    back
+}
+
+/// 见 [`crate::callback::active`]
+pub(crate) fn in_callback() -> bool {
+    // 安全：同 call_back
+    CALL.get().is_some_and(|(thread, _)| unsafe { !(*thread.cast::<Thread>()).callback.get().is_null() })
+}
+
 /// 这台机器上真在用的段寄存器（Wine 的 unix 侧也照这样填 CONTEXT）
 fn segments() -> Segments {
     let (cs, ds, es, fs, gs, ss): (u16, u16, u16, u16, u16, u16);
@@ -261,6 +304,8 @@ pub struct Process {
     exception_dispatcher: u64,
     /// 在 Rosetta 里：信号现场里的 MXCSR 不对，要用信号处理里读到的（见 [`deliver_exception`]）
     translated: bool,
+    /// 开用户态回调时从这里开始执行（ntdll.dll 的 `KiUserCallbackDispatcher`，ADR 0229）。0 是开不了
+    callback_dispatcher: u64,
 }
 
 type UnixCall = Box<dyn Fn(u64, u32, u64) -> u32 + Send + Sync>;
@@ -287,6 +332,7 @@ impl Process {
             on_unix_call: None,
             exception_dispatcher: 0,
             translated: false,
+            callback_dispatcher: 0,
         })
     }
 
@@ -309,6 +355,12 @@ impl Process {
     pub fn set_exception_dispatcher(&mut self, dispatcher: u64) {
         self.exception_dispatcher = dispatcher;
         self.translated = translated();
+    }
+
+    /// 回答系统调用时开的用户态回调从 `dispatcher` 开始执行（ntdll.dll 的 `KiUserCallbackDispatcher`，ADR 0229）。
+    /// 不设就开不了。`&mut`：还没有线程的时候才能设。
+    pub fn set_callback_dispatcher(&mut self, dispatcher: u64) {
+        self.callback_dispatcher = dispatcher;
     }
 }
 
@@ -375,6 +427,8 @@ pub struct Thread<'p> {
     resume: UnsafeCell<Context>,
     /// 新开的线程结束时跳回哪（[`Thread::run_until_exit`]）。0 是没有：主线程
     exit_point: Cell<u64>,
+    /// 最里面那一层开着的回调（ADR 0229），没有是空指针
+    callback: Cell<*mut Opened>,
     process: &'p Process,
 }
 
@@ -397,6 +451,7 @@ impl<'p> Thread<'p> {
             in_windows: Cell::new(false),
             resume: UnsafeCell::new(Context([0; base_nt::context::SIZE])),
             exit_point: Cell::new(0),
+            callback: Cell::new(std::ptr::null_mut()),
             process,
         };
         let base = thread.teb.base() as usize;
@@ -592,9 +647,14 @@ impl<'p> Thread<'p> {
     /// （那里能放心地释放内存），回到 Windows 这一侧以后再跳：这时 Mac 那一侧的几层都已经结束，什么也没拿着（ADR 0167）。
     pub(crate) fn system_call(&self, number: u32, arguments: Arguments) -> u32 {
         let (status, resume) = self.mac(|| {
+            let outer = CALL.replace(Some(((self as *const Thread).cast(), arguments.address())));
             let status = (self.process.on_call)(number, arguments);
+            CALL.set(outer);
             if let Some(code) = crate::calls::take_thread_exit() {
                 self.end(code);
+            }
+            if let Some(back) = crate::callback::take_return() {
+                self.close_callback(back);
             }
             let Some(context) = resume::take() else { return (status, false) };
             // 安全：自己线程上的格子，只有这里写、下面读
@@ -606,6 +666,72 @@ impl<'p> Thread<'p> {
             unsafe { keainie_base_resume(self.resume.get()) }
         }
         status
+    }
+
+    /// 开 `id` 号回调（ADR 0229）。`at` 是这次系统调用的参数从哪里起：前面两格是回到 ntdll.dll 入口里、回到程序的返回地址
+    /// （entry.rs），机器帧照 Wine 填回到入口里的地方、入口返回以后的栈顶。
+    ///
+    /// 头和参数摆在程序那一侧现在用到的地方下面：系统调用进来的几层 Rust 也在程序的栈上，不能盖掉。
+    /// 回调里程序再进系统调用，Mac 这一侧从开回调的这一层下面接着用；带结果回来以后，两边的栈都换回开回调以前的。
+    fn call_back(&self, at: u64, id: u32, arguments: &[u8]) -> Result<(u32, Vec<u8>), Status> {
+        use crate::wine::{callback_head, CALLBACK_HEAD};
+        let dispatcher = self.process.callback_dispatcher;
+        if dispatcher == 0 {
+            return Err(Status::NOT_IMPLEMENTED);
+        }
+        let length = u32::try_from(arguments.len()).map_err(|_| Status::INVALID_PARAMETER)?;
+        // 安全：at 是这次系统调用的参数，前面两格是入口压的返回地址，在程序的栈上
+        let rip = unsafe { ((at - 0x10) as *const u64).read() };
+        let rsp = at - 8;
+        let used = self.windows_stack.get().min(rsp);
+        let frame = used.checked_sub((CALLBACK_HEAD + arguments.len()) as u64).ok_or(Status::STACK_OVERFLOW)? & !15;
+        if !self.room_on_stack(frame, used) {
+            return Err(Status::STACK_OVERFLOW);
+        }
+        let head = callback_head(frame, length, id, rip, rsp);
+        // 安全：room_on_stack 查过，这一段在这条线程自己的栈里、已经提交了，在程序正用着的地方下面
+        unsafe {
+            std::ptr::copy_nonoverlapping(head.as_ptr(), frame as *mut u8, CALLBACK_HEAD);
+            std::ptr::copy_nonoverlapping(arguments.as_ptr(), (frame as *mut u8).add(CALLBACK_HEAD), arguments.len());
+        }
+        extern "C" fn open(opened: *mut c_void) {
+            // 安全：下面传进来的就是它，在 keainie_base_run_thread 回来以前一直在
+            let opened = unsafe { &*opened.cast::<Opened>() };
+            // 安全：开它的线程，这时在 Mac 这一侧等着
+            let thread = unsafe { &*opened.thread.cast::<Thread>() };
+            thread.mac_stack.set(opened.point);
+            thread.enter();
+            // 安全：头摆好了；dispatcher 是 ntdll.dll 里的入口，这时 gs 已经换成 Windows 的
+            unsafe { keainie_base_call_back(opened.frame, opened.dispatcher) }
+        }
+        let mut opened = Opened {
+            point: 0,
+            outer: self.callback.get(),
+            thread: (self as *const Thread).cast(),
+            frame,
+            dispatcher,
+            result: None,
+        };
+        let (mac, windows) = (self.mac_stack.get(), self.windows_stack.get());
+        self.callback.set(&raw mut opened);
+        // 安全：open 不返回，只会被 close_callback 用 keainie_base_leave_thread 带回来；这时在 Mac 这一侧，什么锁也没拿着
+        unsafe { keainie_base_run_thread(open, (&raw mut opened).cast(), &raw mut opened.point) };
+        self.callback.set(opened.outer);
+        self.mac_stack.set(mac);
+        self.windows_stack.set(windows);
+        opened.result.take().ok_or(Status::NO_CALLBACK_ACTIVE)
+    }
+
+    /// 程序用 `NtCallbackReturn` 带回了结果：跳回最里面那一层开回调的地方（[`Thread::call_back`]）。
+    /// 在 Mac 这一侧、这次系统调用回答完以后叫，什么也没拿着；中间那几层（回调、这次系统调用进来的几层）不再回去。
+    fn close_callback(&self, back: (u32, Vec<u8>)) -> ! {
+        let opened = self.callback.get();
+        assert!(!opened.is_null(), "没有开着的回调");
+        // 安全：开着的那一层在 Mac 的栈上等着，只有这条线程碰它
+        unsafe {
+            (*opened).result = Some(back);
+            keainie_base_leave_thread((*opened).point)
+        }
     }
 
     pub(crate) fn unix_call(&self, handle: u64, code: u32, args: u64) -> u32 {

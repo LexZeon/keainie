@@ -65,6 +65,8 @@ impl Status {
     pub const GUARD_PAGE_VIOLATION: Status = Status(0x8000_0001);
     /// 线程的栈用完了（文档「Thread Stack Size」）
     pub const STACK_OVERFLOW: Status = Status(0xC000_00FD);
+    /// 不在用户态回调里却要从回调回去（[MS-ERREF] 的 NTSTATUS 表 STATUS_NO_CALLBACK_ACTIVE）
+    pub const NO_CALLBACK_ACTIVE: Status = Status(0xC000_0258);
     /// 程序执行 int3（[MS-ERREF] 的 NTSTATUS 表 STATUS_BREAKPOINT）。不是错误码，是警告
     pub const BREAKPOINT: Status = Status(0x8000_0003);
     /// 不认识的指令（STATUS_ILLEGAL_INSTRUCTION）

@@ -346,3 +346,4 @@
 | 2026-12-14 | 窗口类的 31 道题问了真 Windows，两版一样；底座下一步照这个做注册、查、注销窗口类 | [ADR 0227](docs/adr/0227-window-classes-map.md) |
 | 2026-12-14 | 窗口类做好了：类的原子放在窗口系统自己的表里（和窗口消息、剪贴板格式共用），注册、查、注销照真 Windows；类的题 38 道对 37 道 | [ADR 0228](docs/adr/0228-window-classes.md) |
 | 2026-12-14 | 体检报告（keainie doctor）的文字搬进语言文件，中文不变，换成英文时整份都是英文 | [ADR 0213](docs/adr/0213-ui-text-in-replaceable-language-files.md) |
+| 2026-12-14 | 底座能在系统调用里回到程序那一侧执行一段代码再回来了（用户态回调），建窗口要靠它；分数不变 | [ADR 0229](docs/adr/0229-user-callbacks.md) |

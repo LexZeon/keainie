@@ -44,6 +44,11 @@ impl Arguments {
     fn handle(&self, which: usize) -> Handle {
         self.get(which) as Handle
     }
+    /// 第一个参数在哪：入口把参数摆在程序的栈上，开用户态回调时照它找回到哪（ADR 0229）
+    #[cfg(target_arch = "x86_64")]
+    pub(crate) fn address(&self) -> u64 {
+        self.0 as u64
+    }
 }
 
 /// 新开一条线程要的（ADR 0194）：`NtCreateThreadEx` 交给启动程序装上的 [`Calls::set_spawn`]。
@@ -390,6 +395,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             "NtTerminateThread" => Self::terminate_thread,
             "NtDuplicateObject" => Self::duplicate_object,
             "NtContinue" => Self::continue_from,
+            "NtCallbackReturn" => Self::callback_return,
             "NtCreateSection" => Self::create_section,
             "NtFreeVirtualMemory" => Self::free_memory,
             "NtGetNlsSectionPtr" => Self::get_nls_section,
@@ -1152,6 +1158,25 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
         crate::resume::request(context);
         Status::SUCCESS
+    }
+
+    /// 从用户态回调回去（ADR 0229）。文档没有公开，3 个参数照 Wine 的 ntdll（`dlls/ntdll/ntdll.spec`、user32 怎么调）：
+    /// 带回去的数据在哪、多长、状态。不回到调用的地方，回到开回调的那一层；不在回调里答 STATUS_NO_CALLBACK_ACTIVE。
+    /// 数据这时抄下来：它多半在回调自己的栈上，回去以后就没了
+    fn callback_return(&self, a: &Arguments) -> Status {
+        if !crate::callback::active() {
+            return Status::NO_CALLBACK_ACTIVE;
+        }
+        let length = a.get(1) as u32 as usize;
+        let mut data = Vec::new();
+        if data.try_reserve_exact(length).is_err() {
+            return Status::NO_MEMORY;
+        }
+        data.resize(length, 0);
+        if length > 0 && !self.memory.read(a.get(0), &mut data) {
+            return Status::ACCESS_VIOLATION;
+        }
+        crate::callback::callback_return(a.get(2) as u32, data)
     }
 
     /// 文档「ZwUnmapViewOfSection」的 2 个参数：进程、地址。
