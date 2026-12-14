@@ -194,6 +194,8 @@ pub struct Calls<H: Host, P> {
     classes: base_nt::class::Classes<[u8; crate::wine::CLIENT_MENU_NAME_SIZE]>,
     /// 窗口（ADR 0230）
     windows: base_nt::window::Windows,
+    /// 顶层窗口在 Mac 上的那一半（ADR 0238）：有人要（DXMT 借窗口记录）时才建
+    cocoa: std::sync::Mutex<std::collections::HashMap<u32, std::sync::Arc<crate::cocoa::Window>>>,
     /// 前台窗口、每条线程的活动窗口和焦点（ADR 0233）
     input: base_nt::window::Input,
     /// 借来的 win32u.dll 是不是对接表认得的那一版（[`crate::wine::check`]，[`Calls::set_wine_checked`]）。
@@ -363,6 +365,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             user_atoms: base_nt::atom::Atoms::new(),
             classes: base_nt::class::Classes::new(),
             windows: base_nt::window::Windows::new(),
+            cocoa: std::sync::Mutex::new(std::collections::HashMap::new()),
             input: base_nt::window::Input::new(),
             wine_checked: std::sync::atomic::AtomicBool::new(false),
             gdi: std::sync::Mutex::new(None),
@@ -2369,7 +2372,39 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         {
             self.send_move(full);
         }
+        // 已经有 Mac 那一半的，摆到屏幕上（ADR 0238）
+        let cocoa = self.cocoa.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(&full).cloned();
+        if let Some(window) = cocoa.filter(|_| !child) {
+            window.show();
+        }
         Status(0)
+    }
+
+    /// 顶层窗口在 Mac 上的那一半（ADR 0238），没有就建：照客户区的位置、大小，标题，WS_THICKFRAME 的能改大小，
+    /// 已经看得见的摆到屏幕上。子窗口、不认得的答 None（子窗口在 Wine 里是父窗口里的子视图，以后做）
+    pub fn cocoa_window(&self, hwnd: u32) -> Option<std::sync::Arc<crate::cocoa::Window>> {
+        use base_nt::window::*;
+        let mut cocoa = self.cocoa.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(window) = cocoa.get(&hwnd) {
+            return Some(window.clone());
+        }
+        let (client, style, text) = self.windows.with(u64::from(hwnd), |w| (w.client, w.style, w.text.clone()))?;
+        if style & WS_CHILD != 0 {
+            return None;
+        }
+        let window = crate::cocoa::Window::create(
+            client.left,
+            client.top,
+            client.width(),
+            client.height(),
+            &text,
+            style & WS_THICKFRAME != 0,
+        )?;
+        if style & WS_VISIBLE != 0 {
+            window.show();
+        }
+        cocoa.insert(hwnd, window.clone());
+        Some(window)
     }
 
     /// WM_SIZE：SIZE_RESTORED、客户区的宽高（文档「WM_SIZE」）。答窗口还在不在

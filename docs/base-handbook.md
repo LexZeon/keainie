@@ -406,12 +406,10 @@
     Mac 的主线程等着做 `main_thread::on_main` 交来的事，头一回有事才装 CoreFoundation、转 run loop。启动、系统调用、窗口题、整卷都不变。
     主线一轮搬了 main.rs 的文字（ADR 0213 第十三轮）：157 个新键、172 处 `tr!`，41 条命令的中文输出和改之前一字不差，App 哪种语言的「错误：」开头都去得掉。
     下一个主线轮搬 `diagnose/` 的两个文件（T-264 的 `diagnose.tsv`）。
-    **下一轮底座**：真窗口。ShowWindow 时经 `on_main` 在主线程上建 NSWindow 和客户区视图（头一回起 AppKit）；导出 `macdrv_functions`，
-    只给 DXMT 要的四项：`get_win_data`、`release_win_data`（窗口数据里它只读客户区视图）、`macdrv_view_create_metal_view`、`macdrv_view_get_metal_layer`。
-    先写测试：建窗口以后经这张表能拿到视图和 CAMetalLayer。Codex T-265 会给 winemac.drv 那四项的对接线索（成员次序、偏移、在哪条线程上做）。
-    之后：PeekMessage、销毁 → 三角形画出来。DC、改大小这些画出来以后再补。计时精度（NtSetTimerResolution）等问过真 Windows 再做。
-    底座那一轮的第一条命令：`grep -n "macdrv_functions\|get_win_data\|client_cocoa_view\|dlsym" ~/.keainie/build/dxmt-src/src/winemetal/unix/winemetal_unix.c | head -20`
-    （只当对接线索）。
+    **真窗口有了**（[ADR 0238](adr/0238-real-mac-window-for-dxmt.md)，新一组底座 3 轮的第一轮）：顶层窗口在 Mac 主线程上建 NSWindow 加客户区视图（有人要时才建），可执行文件导出 `macdrv_functions`，只填 DXMT 用的 5 项；先认 winemetal.so 的 LC_UUID，对过布局的两版 v0.81 才给表（顾问提醒）。三角形题过了建 Metal 视图，设备和交换链都建好，停在编着色器：Wine 的 d3dcompiler_47.dll 导入 wined3d.dll，wined3d 要它的 unix 那一半，底座不装运行时自己的 unix 库。
+    **下一轮底座**：让三角形先绕开编着色器这一步往下走：triangle.c 旁边有编好的 `triangle.vs.dxbc`、`triangle.ps.dxbc` 就直接用（游戏一般也带编好的着色器），没有就照旧运行时编、编完写出来；先在 Wine k7 上跑一次写出这两个文件，再拿到底座上跑，看下一步停在哪（多半是 PeekMessage 或画完交出去）。d3dcompiler 要 wined3d 的事记进困难地图，单独定。
+    之后：PeekMessage、销毁 → 三角形画出来。DC、改大小、别的窗口上 Mac 屏幕（GDI）这些画出来以后再补。计时精度（NtSetTimerResolution）等问过真 Windows 再做。
+    底座那一轮的第一条命令：`grep -n "compile\|D3DCompile\|ID3DBlob" tools/nt-answers/triangle.c | head -20`。
     三角形怎么跑：`mkdir -p tri && cp triangle.exe tri/ && ln -s ~/.keainie/components/keainie-dxmt-v0.81-k1/x86_64-windows/{d3d11,dxgi,winemetal}.dll tri/`，
     再在 tri 里 `keainie-base --ntdll-start <运行时>/lib/wine/x86_64-windows/ntdll.dll triangle.exe`。
     3 轮底座以后一轮主线：搬 `diagnose/explain.rs`、`diagnose/mcp_report.rs`（Codex T-264 的 `diagnose.tsv`）。
@@ -573,6 +571,7 @@
 | debug 编译的底座走 ntdll.dll 自己的启动流程时整个进程卡住（2026-12-13） | `KEAINIE_BASE_VERBOSE=1` 时 5 次都卡，不带时 5 次都照常崩在线程数据块；release 编译 6 次都没卡。卡住时占满一个核，SIGALRM、SIGUSR1 都送不进去，另开的看门狗线程连一句不申请内存的 `write` 都执行不了，像是卡在 Rosetta 里面（多半是翻译用的全局锁）。卡的位置跟着加的跟踪代码挪 | 排除了栈不够：给信号换 1 MB 的备用栈照样卡；排除了底座的系统调用在转圈：卡住前那个调用（`NtOpenFile`）每一步都打印过，正常返回 | **已解决（2026-12-13）**：线程数据块照 Wine 排到 0x3800 以后不卡了，改回原来的布局又卡。原因是调试输出写出了数据块（ADR 0162「进展」第二步） |
 | 内存题偶尔答 C0000018（2026-12-13） | `questions` 测试 17 次里 1 次：`NtMapViewOfSection/address` 先放掉 1 MB、再往里映射，答「地址冲突」。放掉的内存底座直接 `munmap` 还给 Mac，中间底座自己（记答案、Mac 的内存分配器）可能刚好拿走那一段；同一批题一次只跑一组（`turn()`），不是别的测试抢的 | 不是这一轮的改动带来的（只挪了时间；改动前的版本 8 次没碰上，次数太少说明不了） | **解决了（2026-12-14，ADR 0219）**：放掉的盖成 `PROT_NONE` 占位留在底座手里，再要先用留着的；复现测试 200 轮 149 → 0 |
 | 子进程环境里多一项 `PROCESSOR_ARCHITECTURE`（2026-12-13） | 第四十四批给子进程 4 项，子进程看到 5 项（空块看到 1 项）；真 Windows 原样到。临时打印核对过底座交出去的块一字不差，多的那项是子进程里借来的 ntdll.dll 启动时自己补的（它里面有 PROCESSOR_ARCHITECTURE、ProgramW6432 这几个字串，ADR 0215） | 排除了「底座读块、传块时加的」 | 找它在 ntdll.dll 启动的哪一步（Wine 源码当线索），看能不能在那一步之前把块交给它而不让它改；不行就等那一步换成底座自己的 |
+| 底座上 Wine 的 d3dcompiler_47.dll 装不上（2026-12-14） | 它导入 wined3d.dll（Wine 把 vkd3d-shader 编在 wined3d 里），wined3d 初始化要它的 unix 库 wined3d.so；底座不装运行时自己的 unix 库（ADR 0235），wined3d 拿空句柄调 2 号，初始化失败，`LoadLibrary("d3dcompiler_47.dll")` 答空。真 Windows 的 d3dcompiler 不靠 wined3d | 不用微软的 d3dcompiler 文件（LEGAL.md）；不为 wined3d 单开特例 | 三角形先用编好的着色器绕过去（ADR 0238 下一轮）；之后看运行时编着色器的程序多不多，再在「给 wined3d 的 unix 那一半装一个底座自己的替身」和「换一个不靠 wined3d 的着色器编译器」之间定 |
 | arm64 原生时按节设权限 | 现在能按 4 KB 设，靠的是 Rosetta 进程用 4 KB 的页；arm64 进程的页是 16 KB，相邻两节会落在同一页（顾问提醒） | 程序自己申请的内存已经能处理：按最宽的放行（ADR 0135） | exe 的代码节和数据节落在同一页时，macOS 不许又写又执行，做 arm64 时再定 |
 
 ## 每轮规矩

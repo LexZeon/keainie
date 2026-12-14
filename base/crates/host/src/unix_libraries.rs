@@ -80,7 +80,7 @@ impl Libraries {
             Status::DLL_NOT_FOUND
         };
         let needs = needs(so).map_err(refuse)?;
-        if let Some(other) = needs.iter().find(|name| !allowed(name)) {
+        if let Some(other) = needs.libraries.iter().find(|name| !allowed(name)) {
             return Err(refuse(format!("它要 {other}，底座还没有")));
         }
         stand_ins().map_err(|why| refuse(why.clone()))?;
@@ -90,6 +90,9 @@ impl Libraries {
         if library.is_null() {
             return Err(refuse(last_error()));
         }
+        // 对过布局的 DXMT 才给它窗口表（ADR 0238）
+        let file_name = so.file_name().map(|name| name.to_string_lossy()).unwrap_or_default();
+        crate::macdrv::library_loaded(&file_name, needs.uuid);
         // 安全：名字以 0 结尾，库开着
         let table = unsafe { libc::dlsym(library, c"__wine_unix_call_funcs".as_ptr()) };
         if table.is_null() {
@@ -134,9 +137,19 @@ fn allowed(name: &str) -> bool {
 /// 这台 Mac 的处理器在 Mach-O 里的编号（`<mach/machine.h>` 的 CPU_TYPE_X86_64、CPU_TYPE_ARM64）
 const CPU: u32 = if cfg!(target_arch = "x86_64") { 0x0100_0007 } else { 0x0100_000c };
 
-/// 照苹果公开的 `<mach-o/loader.h>` 读 `.so` 要装哪些库。只认 64 位、这台 Mac 的处理器的（Wine 也只装这种）。
-pub fn needs(so: &Path) -> Result<Vec<String>, String> {
+/// 从 `.so` 的加载命令里读出来的
+#[derive(Debug)]
+pub struct Needs {
+    /// 要跟着装的库
+    pub libraries: Vec<String>,
+    /// 这一次编出来的 UUID（LC_UUID）：认 DXMT 是哪一版用（ADR 0238）
+    pub uuid: Option<[u8; 16]>,
+}
+
+/// 照苹果公开的 `<mach-o/loader.h>` 读 `.so` 要装哪些库、它的 UUID。只认 64 位、这台 Mac 的处理器的（Wine 也只装这种）。
+pub fn needs(so: &Path) -> Result<Needs, String> {
     const MH_MAGIC_64: u32 = 0xfeed_facf;
+    const LC_UUID: u32 = 0x1b;
     // LC_LOAD_DYLIB、LC_LOAD_WEAK_DYLIB、LC_REEXPORT_DYLIB、LC_LAZY_LOAD_DYLIB、LC_LOAD_UPWARD_DYLIB
     const LOADS: [u32; 5] = [0xc, 0x8000_0018, 0x8000_001f, 0x20, 0x8000_0023];
     let file = std::fs::File::open(so).map_err(|e| e.to_string())?;
@@ -157,6 +170,7 @@ pub fn needs(so: &Path) -> Result<Vec<String>, String> {
     let mut commands = vec![0u8; size as usize];
     file.read_exact_at(&mut commands, 32).map_err(|e| e.to_string())?;
     let mut names = Vec::new();
+    let mut uuid = None;
     let mut at = 0usize;
     for _ in 0..count {
         let (Some(kind), Some(length)) = (word(&commands, at), word(&commands, at + 4)) else {
@@ -167,10 +181,12 @@ pub fn needs(so: &Path) -> Result<Vec<String>, String> {
             let name = word(command, 8).and_then(|offset| command.get(offset as usize..)).ok_or("库名不完整")?;
             let name = CStr::from_bytes_until_nul(name).map_err(|_| "库名不完整")?;
             names.push(name.to_string_lossy().into_owned());
+        } else if kind == LC_UUID {
+            uuid = command.get(8..24).map(|bytes| bytes.try_into().expect("16 个字节"));
         }
         at += length as usize;
     }
-    Ok(names)
+    Ok(Needs { libraries: names, uuid })
 }
 
 /// 先装上替身，再填上替身调回底座的函数。整个进程一次。
@@ -288,8 +304,10 @@ mod tests {
         }
         // build.rs 编的测试用 unix 库：要系统库和替身 ntdll.so
         let needs = needs(Path::new(concat!(env!("OUT_DIR"), "/fixture.so"))).unwrap();
-        assert!(needs.iter().any(|n| n == "@rpath/ntdll.so"), "{needs:?}");
-        assert!(needs.iter().all(|n| allowed(n)), "{needs:?}");
+        assert!(needs.libraries.iter().any(|n| n == "@rpath/ntdll.so"), "{needs:?}");
+        assert!(needs.libraries.iter().all(|n| allowed(n)), "{needs:?}");
+        // 链接器给每个编出来的库一个 UUID（ADR 0238 认 DXMT 的版本用）
+        assert!(needs.uuid.is_some_and(|uuid| uuid != [0; 16]), "{needs:?}");
         // 不是 Mach-O 的
         assert!(super::needs(Path::new(env!("CARGO_MANIFEST_DIR")).join("build.rs").as_path()).is_err());
     }

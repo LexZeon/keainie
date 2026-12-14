@@ -358,3 +358,4 @@
 | 2026-12-14 | 底座：程序能问出窗口是哪个线程、哪个进程建的，和真 Windows 一样；DXMT 的三角形程序过了建交换链那一关，下一步给它真的 Mac 窗口 | [ADR 0236](docs/adr/0236-whose-window.md) |
 | 2026-12-14 | 底座：程序的主线程挪到另一条线程上跑，Mac 的主线程空出来给窗口用（下一步建真窗口）；启动速度、系统调用速度都没变 | [ADR 0237](docs/adr/0237-mac-main-thread-for-mac.md) |
 | 2026-12-14 | 命令行 keainie 的帮助、提示和报错都搬进了语言文件（157 句），英文系统下命令行说英文，中文输出和以前一字不差；App 去掉报错开头时中英文都认 | [ADR 0213](docs/adr/0213-ui-text-in-replaceable-language-files.md) |
+| 2026-12-14 | 底座：程序的窗口在 Mac 上有了真窗口，DXMT 能在上面挂画图的图层；三角形程序建好了 D3D11 设备和交换链，下一步卡在编着色器 | [ADR 0238](docs/adr/0238-real-mac-window-for-dxmt.md) |

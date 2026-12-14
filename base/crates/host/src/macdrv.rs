@@ -1,0 +1,130 @@
+//! 给 DXMT 的窗口表 `macdrv_functions`（ADR 0238，接 ADR 0234、ADR 0235）。
+//!
+//! DXMT 的 winemetal.so 要在客户区上挂 Metal 视图时，用 `dlsym(RTLD_DEFAULT, "macdrv_functions")` 找 Wine 的 Mac 驱动导出的这张表，
+//! 只用里面的 5 项（winemetal_unix.c:1671–1738；Wine 11.0 的 winemac.drv/d3dmetal.c:37–66、397–423，Codex T-265，LGPL，只当对接线索）：
+//!
+//! | 从 1 数 | 偏移 | 做什么 |
+//! |---|---|---|
+//! | 2 | 8 | `get_win_data(hwnd)`：借窗口记录（前 4 项：hwnd、NSWindow、留空、客户区视图） |
+//! | 3 | 16 | `release_win_data(记录)`：还 |
+//! | 7 | 48 | `macdrv_view_create_metal_view(客户区视图, 设备)` |
+//! | 8 | 56 | `macdrv_view_get_metal_layer(Metal 视图)` |
+//! | 9 | 64 | `macdrv_view_release_metal_view(Metal 视图)` |
+//!
+//! 这张表的布局是 DXMT 和 Wine 的 Mac 驱动之间私下的约定，不是公开接口：哪天 DXMT 的表多一项、挪一格，拿错函数就直接崩，还很难查。
+//! 所以底座先认 winemetal.so 是哪一版（Mach-O 的 LC_UUID，每次编出来都不一样），对过布局的才填表；
+//! 不认得的表一直空着，DXMT 见了空的就说建不了 Metal 视图（不崩），底座在标准错误里说这版还没对过。
+
+use std::ffi::c_void;
+use std::sync::atomic::{AtomicPtr, Ordering};
+use std::sync::{Arc, PoisonError, RwLock};
+
+use crate::cocoa;
+
+/// Wine 的表有 24 项（x86_64 上 192 字节），DXMT 只读前 9 项。别的空着
+#[repr(C)]
+pub struct Functions([AtomicPtr<c_void>; 24]);
+
+/// DXMT 找的那张表。可执行文件导出它（`no_mangle`），`used` 让链接器的 dead_strip 留着它
+#[allow(non_upper_case_globals)]
+#[no_mangle]
+#[used]
+pub static macdrv_functions: Functions = Functions([const { AtomicPtr::new(std::ptr::null_mut()) }; 24]);
+
+/// 对过表的布局的 DXMT：winemetal.so 的 LC_UUID 和说明。都是 v0.81（winemetal_unix.c:1671–1682 的表，用前 9 项）
+const KNOWN: [([u8; 16], &str); 2] = [
+    (
+        [0xC2, 0x13, 0xE1, 0x42, 0x92, 0xEF, 0x36, 0x2A, 0xAF, 0x54, 0xA1, 0x71, 0xCD, 0xC1, 0xA5, 0x64],
+        "DXMT v0.81 官方",
+    ),
+    (
+        [0x56, 0x97, 0x10, 0x66, 0x4F, 0xE6, 0x3A, 0x2D, 0xB3, 0x4C, 0x31, 0xD2, 0x83, 0xAA, 0xBF, 0x61],
+        "Keainie DXMT v0.81-k1",
+    ),
+];
+
+/// 认得这个 UUID 的 winemetal.so 就答它是哪一版
+pub fn recognised(uuid: &[u8; 16]) -> Option<&'static str> {
+    KNOWN.iter().find(|(known, _)| known == uuid).map(|(_, name)| *name)
+}
+
+/// 装上了一个 unix 库：是对过的 DXMT 就填表；叫 winemetal.so 却不认得的，说一声（ADR 0238）
+pub fn library_loaded(file_name: &str, uuid: Option<[u8; 16]>) {
+    if uuid.as_ref().and_then(recognised).is_some() {
+        offer();
+    } else if file_name == "winemetal.so" {
+        let uuid = uuid.map_or_else(|| "没有".into(), |u| u.iter().map(|b| format!("{b:02X}")).collect::<String>());
+        eprintln!("底座：这版 DXMT（winemetal.so，UUID {uuid}）底座还没对过窗口表的布局，不给表：它建不了 Metal 视图");
+    }
+}
+
+/// 填上 DXMT 用的 5 项
+pub fn offer() {
+    type Get = extern "C" fn(u64) -> *mut Record;
+    type Release = extern "C" fn(*mut Record);
+    type Create = extern "C" fn(cocoa::Id, cocoa::Id) -> cocoa::Id;
+    type Layer = extern "C" fn(cocoa::Id) -> cocoa::Id;
+    type Remove = extern "C" fn(cocoa::Id);
+    let entries: [(usize, *mut c_void); 5] = [
+        (1, get_win_data as Get as *mut c_void),
+        (2, release_win_data as Release as *mut c_void),
+        (6, create_metal_view as Create as *mut c_void),
+        (7, get_metal_layer as Layer as *mut c_void),
+        (8, release_metal_view as Remove as *mut c_void),
+    ];
+    for (index, function) in entries {
+        macdrv_functions.0[index].store(function, Ordering::Release);
+    }
+}
+
+/// 按窗口句柄找它在 Mac 上的那一半（没有就建）：[`serve`] 装上的。子窗口、不认得的答 None
+type Provider = Box<dyn Fn(u32) -> Option<Arc<cocoa::Window>> + Send + Sync>;
+static PROVIDER: RwLock<Option<Provider>> = RwLock::new(None);
+
+/// 一个进程一份：DXMT 从它自己的线程上调进来，找不到 `Calls`，经这里找
+pub fn serve(provider: Provider) {
+    *PROVIDER.write().unwrap_or_else(PoisonError::into_inner) = Some(provider);
+}
+
+/// 借出去的窗口记录。前 4 项照 Wine 给 D3DMetal 的兼容记录（d3dmetal.c:69–90），DXMT 只读第 4 项；
+/// 后面是底座自己的：借着的时候窗口在 Mac 上的那一半不会没了（窗口销毁了也等还了才放）
+#[repr(C)]
+struct Record {
+    hwnd: u64,
+    window: cocoa::Id,
+    /// 兼容记录里留空的旧视图位置
+    view: cocoa::Id,
+    client: cocoa::Id,
+    keep: Option<Arc<cocoa::Window>>,
+}
+
+/// 第 2 项。Wine 对不认得的窗口答空指针，DXMT 不查就读第 4 项会崩：这里给一份视图都空着的记录，DXMT 接着说建不了视图
+extern "C" fn get_win_data(hwnd: u64) -> *mut Record {
+    let keep = PROVIDER.read().unwrap_or_else(PoisonError::into_inner).as_ref().and_then(|find| find(hwnd as u32));
+    let (window, client) =
+        keep.as_ref().map_or((std::ptr::null_mut(), std::ptr::null_mut()), |w| (w.window(), w.client()));
+    Box::into_raw(Box::new(Record { hwnd, window, view: std::ptr::null_mut(), client, keep }))
+}
+
+/// 第 3 项：还记录（不拆 Metal 视图，那是第 9 项的事）
+extern "C" fn release_win_data(record: *mut Record) {
+    if !record.is_null() {
+        // 安全：get_win_data 给的，每份只还一次
+        drop(unsafe { Box::from_raw(record) });
+    }
+}
+
+/// 第 7 项
+extern "C" fn create_metal_view(parent: cocoa::Id, device: cocoa::Id) -> cocoa::Id {
+    cocoa::create_metal_view(parent, device)
+}
+
+/// 第 8 项
+extern "C" fn get_metal_layer(view: cocoa::Id) -> cocoa::Id {
+    cocoa::metal_layer(view)
+}
+
+/// 第 9 项
+extern "C" fn release_metal_view(view: cocoa::Id) {
+    cocoa::release_metal_view(view);
+}

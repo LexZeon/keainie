@@ -21,3 +21,8 @@ libc = "0.2"
 [[test]]
 name = "main_thread"
 harness = false
+
+# Cocoa 的窗口要在 Mac 的主线程上建（ADR 0238）：一样自己当 main
+[[test]]
+name = "mac_window"
+harness = false

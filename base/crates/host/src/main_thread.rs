@@ -139,6 +139,12 @@ fn serve_until_finished() {
     MAIN_LOOP.store(null_mut(), Ordering::Release);
 }
 
+/// 现在能不能碰 Cocoa 的东西：这就是 Mac 的主线程，或者主线程在等活、还没收工（ADR 0238）。
+/// 不能的时候（Windows 的代码还没交出去、程序在退出）不要碰 AppKit
+pub fn can_use_cocoa() -> bool {
+    is_main() || (WAITING.load(Ordering::Acquire) && !FINISHED.load(Ordering::Acquire))
+}
+
 /// 在 Mac 的主线程上做 `f`，等它做完，带回结果（`f` 出了 panic 也带回来）。已经在主线程上、或者主线程没在等活，就在原地做。
 pub fn on_main<R: Send + 'static>(f: impl FnOnce() -> R + Send + 'static) -> R {
     if is_main() || !WAITING.load(Ordering::Acquire) {

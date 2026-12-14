@@ -112,5 +112,8 @@ where
             // 安全：两个参数都在 arguments 里，调用结束以前一直在
             calls.set_event(&unsafe { Arguments::new(arguments.as_ptr()) }).0
         }));
+        // DXMT 借窗口记录时找窗口在 Mac 上的那一半（ADR 0238）
+        let calls = std::sync::Arc::downgrade(self);
+        crate::macdrv::serve(Box::new(move |hwnd| calls.upgrade()?.cocoa_window(hwnd)));
     }
 }
