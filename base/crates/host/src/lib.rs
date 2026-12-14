@@ -21,6 +21,7 @@ pub mod pages;
 pub mod pipes;
 pub mod resume;
 pub mod unix;
+pub mod unix_libraries;
 pub mod usage;
 pub mod wine;
 

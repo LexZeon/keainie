@@ -123,6 +123,10 @@ impl Status {
     pub const INSUFFICIENT_RESOURCES: Status = Status(0xC000_009A);
     pub const INVALID_IMAGE_FORMAT: Status = Status(0xC000_007B);
     pub const INVALID_IMAGE_NOT_MZ: Status = Status(0xC000_012F);
+    /// 找不到 dll（[MS-ERREF] 的 NTSTATUS 表 STATUS_DLL_NOT_FOUND）。Wine 的 1000 类在 dll 没有 unix 库时也这样答（ADR 0235）
+    pub const DLL_NOT_FOUND: Status = Status(0xC000_0135);
+    /// dll 里没有要的入口（[MS-ERREF] STATUS_ENTRYPOINT_NOT_FOUND）。Wine 的 1000 类在 unix 库没有函数表时这样答（ADR 0235）
+    pub const ENTRYPOINT_NOT_FOUND: Status = Status(0xC000_0139);
     pub const INVALID_IMAGE_PROTECT: Status = Status(0xC000_0130);
     pub const DISK_FULL: Status = Status(0xC000_007F);
     pub const BUFFER_TOO_SMALL: Status = Status(0xC000_0023);

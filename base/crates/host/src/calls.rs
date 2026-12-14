@@ -173,6 +173,8 @@ pub struct Calls<H: Host, P> {
     peb: AtomicU64,
     /// 程序占下的地址最多的时候（ADR 0199）：查内存计数时记
     reserved_peak: AtomicU64,
+    /// 别的 dll 的 unix 库（ADR 0235）
+    pub(crate) unix_libraries: crate::unix_libraries::Libraries,
     /// NLS 表的文件在哪个文件夹（ADR 0166），由启动程序告诉这里（[`Calls::set_nls_folder`]）
     nls: std::sync::OnceLock<std::path::PathBuf>,
     /// 怎么开一条线程（ADR 0194），由启动程序装上（[`Calls::set_spawn`]）
@@ -350,6 +352,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             pipes: crate::pipes::Pipes::default(),
             peb: AtomicU64::new(0),
             reserved_peak: AtomicU64::new(0),
+            unix_libraries: crate::unix_libraries::Libraries::default(),
             nls: std::sync::OnceLock::new(),
             spawn: std::sync::OnceLock::new(),
             processes: std::sync::OnceLock::new(),
@@ -591,8 +594,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 文档「ZwQueryVirtualMemory」的 6 个参数：进程、地址、问什么、答案放在哪、多大、写了多少放在哪（可以不要）。
     fn query_memory(&self, a: &Arguments) -> Status {
         const MEMORY_BASIC_INFORMATION: u32 = 0;
+        // Wine 自己的一类（MemoryWineUnixFuncs），不是 Windows 的：dll 问自己的 unix 库（ADR 0235）
+        const MEMORY_WINE_UNIX_FUNCS: u32 = 1000;
         match a.get(2) as u32 {
             MEMORY_BASIC_INFORMATION => {}
+            MEMORY_WINE_UNIX_FUNCS => return self.unix_functions(a),
             1..=0xff => return Status::NOT_IMPLEMENTED,
             _ => return Status::INVALID_INFO_CLASS,
         }
@@ -616,6 +622,26 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             if a.get(5) != 0 {
                 self.memory.write(a.get(5), &(Information::SIZE as u64).to_ne_bytes());
             }
+            Ok(())
+        };
+        answer().err().unwrap_or(Status::SUCCESS)
+    }
+
+    /// Wine 的 1000 类（ADR 0235）：地址是 dll 映像的开头，答案是 8 个字节，写它的 unix 库的函数表在哪。
+    /// 照 Wine 的 virtual.c：先看长度（不是正好 8 个字节答 C0000004），再看是不是这个进程；没有 unix 库答 C0000135，
+    /// 库里没有表答 C0000139。写了多少不写。
+    fn unix_functions(&self, a: &Arguments) -> Status {
+        if a.get(4) != 8 {
+            return Status::INFO_LENGTH_MISMATCH;
+        }
+        let answer = || {
+            process::check_is_this(&self.handles, a.handle(0), PROCESS_QUERY_INFORMATION)?;
+            if !self.memory.can_write(a.get(3), 8) {
+                return Err(Status::ACCESS_VIOLATION);
+            }
+            let image = self.space.image_at(a.get(1)).ok_or(Status::DLL_NOT_FOUND)?;
+            let table = self.unix_libraries.functions_of(image.origin().ok_or(Status::DLL_NOT_FOUND)?)?;
+            self.memory.write(a.get(3), &table.to_le_bytes());
             Ok(())
         };
         answer().err().unwrap_or(Status::SUCCESS)
@@ -1408,7 +1434,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     /// 文档「ZwSetEvent」的 2 个参数：事件、放原来触发了没有的地方（LONG，可以是空的）。
-    fn set_event(&self, a: &Arguments) -> Status {
+    pub(crate) fn set_event(&self, a: &Arguments) -> Status {
         let at = a.get(1);
         if at != 0 && !self.memory.can_write(at, 4) {
             return Status::ACCESS_VIOLATION;

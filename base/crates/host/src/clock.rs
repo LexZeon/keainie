@@ -169,31 +169,34 @@ mod tests {
     use std::sync::atomic::AtomicBool;
     use std::sync::Arc;
 
-    /// 一条线程一直写、跨过低 32 位回绕的值，另一条照 GetTickCount64 的读法读：读到的每一个都是写过的（写的值高低两半有关系，撕开的就对不上），
-    /// 而且不往回走
+    /// 一条线程一直写往上走、一再跨过低 32 位回绕的值，另一条照 GetTickCount64 的读法读：读到的每一个都是写过的、而且不往回走。
+    ///
+    /// 这种读法（两个 High 夹着 Low）只在时间不往回走时可靠：以前这道题写到 0x8_0000_002f 又写回 0x7_ffff_fff0，读的一方在两次读 High
+    /// 之间停得久一点，会读到 High1 = 8、写回去那次的 Low、再往后又写到 8 的 High2，拼出 0x8_ffff_fff0 当真（2026-12-14 check.sh 里碰到过一次）。
+    /// 真的时间只往上走，不会这样。现在写的值每次加 `STEP`：低 32 位大约每 32 次回绕一次；撕开的（高低两半来自不同的两次）
+    /// 差 2^32 的整数倍，不在 `START + k * STEP` 上，也会往回走，两样都查
     #[test]
     fn a_reader_never_sees_half_a_time() {
+        const START: u64 = 0x7_ffff_fff0;
+        const STEP: u64 = 0x0800_0001;
         let time = Arc::new([AtomicU32::new(0), AtomicU32::new(0), AtomicU32::new(0)]);
-        // 写的值：高 32 位 h，低 32 位从 0xffff_fff0 往上走、回绕时高位加一
-        let value = |n: u64| 0x7_ffff_fff0 + n;
-        store(&time, value(0));
+        store(&time, START);
         let done = Arc::new(AtomicBool::new(false));
         let writer = {
             let (time, done) = (time.clone(), done.clone());
             std::thread::spawn(move || {
-                for n in 0..2_000_000u64 {
-                    store(&time, value(n % 64));
-                    if n % 64 == 63 {
-                        store(&time, value(0));
-                    }
+                for n in 1..2_000_000u64 {
+                    store(&time, START + n * STEP);
                 }
                 done.store(true, Ordering::Release);
             })
         };
-        let mut reads = 0u64;
+        let (mut reads, mut last) = (0u64, START);
         while !done.load(Ordering::Acquire) {
             let seen = load(&time);
-            assert!((value(0)..value(64)).contains(&seen), "读到撕开的 {seen:#x}");
+            assert!(seen >= START && (seen - START).is_multiple_of(STEP), "读到撕开的 {seen:#x}");
+            assert!(seen >= last, "往回走：{last:#x} 以后读到 {seen:#x}");
+            last = seen;
             reads += 1;
         }
         writer.join().unwrap();

@@ -8,7 +8,7 @@
 //! 编号和参数块照 Wine 的源码读接口（CrossOver 26.3.0 的 `dlls/ntdll/unixlib.h`、`dlls/ntdll/unix/loader.c`，LGPL-2.1-or-later），
 //! 没有抄实现。和处理器无关，arm64 上也能测。
 
-use crate::calls::Calls;
+use crate::calls::{Arguments, Calls};
 use base_nt::{Host, Memory, Status};
 use std::io::Write;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -42,6 +42,10 @@ impl<H: Host, P> Calls<H, P> {
     /// 一次 unix 调用，返回状态码。还没做的返回 STATUS_NOT_IMPLEMENTED，每种在终端里说一次（和系统调用一样）。
     pub fn unix_call(&self, handle: u64, code: u32, args: u64) -> u32 {
         if handle != HANDLE {
+            // 别的 dll 的 unix 库（ADR 0235）
+            if let Some(status) = self.unix_libraries.call(handle, code, args) {
+                return status;
+            }
             if !TOLD[NAMES.len() + 1].swap(true, Ordering::Relaxed) {
                 eprintln!("底座不认得这个 unix 库：{handle:#x}（第一次是 {code} 号调用）");
             }
@@ -86,5 +90,27 @@ impl<H: Host, P> Calls<H, P> {
         // 终端关了就算了：调试输出丢了不影响程序
         let _ = std::io::stderr().lock().write_all(&text);
         len as u32
+    }
+}
+
+impl<H: Host<File = crate::files::MacFile> + 'static, P: base_nt::process::ThisProcess + 'static> Calls<H, P>
+where
+    Self: Send + Sync,
+{
+    /// 运行时放 PE dll 的文件夹（挂成 system32 的那个，ADR 0164）。旁边 `<处理器>-unix` 里的是 Wine 自己 unix 那一半，
+    /// 底座顶替了它们：这些 dll 来问 1000 类时直接答没有，不去试着装（ADR 0235）。
+    pub fn set_runtime_folder(&self, system: &std::path::Path) {
+        self.unix_libraries.set_runtime_folder(system);
+    }
+
+    /// unix 库从 Mac 那一侧调回来时找这个进程（ADR 0235）：替身 ntdll.so 的 NtSetEvent。启动程序建好以后装上。
+    pub fn serve_mac_side(self: &std::sync::Arc<Self>) {
+        let calls = std::sync::Arc::downgrade(self);
+        crate::unix_libraries::serve(Box::new(move |handle, previous| {
+            let Some(calls) = calls.upgrade() else { return Status::INVALID_HANDLE.0 };
+            let arguments = [handle, previous];
+            // 安全：两个参数都在 arguments 里，调用结束以前一直在
+            calls.set_event(&unsafe { Arguments::new(arguments.as_ptr()) }).0
+        }));
     }
 }

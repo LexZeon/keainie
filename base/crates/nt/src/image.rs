@@ -33,6 +33,8 @@ pub struct Image<S> {
     relocations: Option<Relocations>,
     /// 入口的地址还没填
     information: [u8; INFORMATION_SIZE],
+    /// 从 Mac 上的哪个文件来的（[`Source::origin`]）
+    origin: Option<std::path::PathBuf>,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -122,6 +124,7 @@ impl<S: Source> Image<S> {
             preferred,
             information: information(&image, file_size, relocations.is_some()),
             relocations,
+            origin: file.origin(),
         })
     }
 
@@ -142,6 +145,10 @@ impl<S: Source> Image<S> {
 }
 
 impl<S> Image<S> {
+    /// 从 Mac 上的哪个文件来的。问不出来的是 None
+    pub fn origin(&self) -> Option<&std::path::Path> {
+        self.origin.as_deref()
+    }
     pub fn source(&self) -> &S {
         &self.source
     }

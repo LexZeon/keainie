@@ -1,0 +1,296 @@
+// SPDX-License-Identifier: LGPL-2.1-or-later
+//! 别的 dll 的 unix 库（ADR 0235）。
+//!
+//! Wine 的 dll 有些事要在 Mac 那一侧做，就带着自己的 unix 库（`<处理器>-unix/<名字>.so`）。dll 拿自己映像的开头问
+//! `NtQueryVirtualMemory` 的 1000 类（Wine 叫 MemoryWineUnixFuncs），答案是 unix 库里 `__wine_unix_call_funcs` 这张表的地址；
+//! 以后带着这个数、一个编号、一个参数块调 `__wine_unix_call_dispatcher`，就是调表里那一项（`NTSTATUS (*)(void *)`，
+//! 普通的 C 调用约定）。接口照 Wine 读（CrossOver 26.3.0 的 dlls/ntdll/unix/virtual.c、loader.c 的 get_builtin_unix_funcs、
+//! find_builtin_dll，include/wine/unixlib.h，LGPL-2.1-or-later），没有抄实现。
+//!
+//! 底座的做法：
+//! - 映像的文件在 `<处理器>-windows` 文件夹里、旁边的 `<处理器>-unix` 里有同名（扩展名换成 `.so`）的，才算有 unix 库，
+//!   和 Wine 装自己的 dll 时找的地方一样；
+//! - 运行时自己的 dll（`win32u.dll` 这些）旁边的 unix 库是 Wine 自己 unix 那一半，底座顶替了它们，不装也不试：
+//!   以前每个开窗口的程序都试一次 `win32u.so`，装到一半缺函数失败，白花 20 毫秒；
+//! - 装以前先看它要装哪些库：只许系统的（`/usr/lib/`、`/System/Library/`）和底座的替身（`@rpath/ntdll.so`、`@rpath/winemac.so`）。
+//!   Wine 的 unix 库要的别的东西底座还没有，硬装会把 Wine 自己 unix 那一半的库带进来；
+//! - 替身在第一次装 unix 库以前装上（build.rs 编的，源码在 `unix/`）：unix 库里写着要的是这两个名字，macOS 看到同名的已经在了就用它；
+//! - 表有多长没地方写：从头数到第一项既不是空的、也不指向这个库自己的代码为止，编号超出的不调；
+//!   表里空着的（DXMT 的表中间有一项是 NULL）也不调。两种都答 STATUS_NOT_IMPLEMENTED，Wine 照调，会崩。
+//!
+//! 装上的不再卸下，Wine 也一样。
+
+use base_nt::Status;
+use std::collections::HashMap;
+use std::ffi::{c_char, c_void, CStr, CString};
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::FileExt;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock, PoisonError, RwLock};
+
+/// 底座的替身，install name 和 Wine 的一样
+const STAND_INS: [(&str, &str); 2] = [("winemac.so", "@rpath/winemac.so"), ("ntdll.so", "@rpath/ntdll.so")];
+
+/// 表里一项：Wine 的 `unixlib_entry_t`
+type Entry = extern "C" fn(*mut c_void) -> u32;
+
+/// 这个进程装上的 unix 库。
+#[derive(Default)]
+pub struct Libraries {
+    /// 按 `.so` 的路径记：问过的不再装，答案一样
+    asked: Mutex<HashMap<PathBuf, Result<u64, Status>>>,
+    /// 给出去的表和它有几项。unix 调用每次都要查，先查这里
+    tables: RwLock<Vec<(u64, usize)>>,
+    /// 运行时自己的 unix 库在哪个文件夹：不装
+    runtime: OnceLock<PathBuf>,
+}
+
+impl Libraries {
+    /// 运行时放 PE dll 的文件夹：旁边的 unix 库不装。只记第一次给的。
+    /// 映像的路径是 F_GETPATH 问出来的真路径（符号链接都解开了），这里也先解开再比
+    pub fn set_runtime_folder(&self, system: &Path) {
+        let system = std::fs::canonicalize(system).unwrap_or_else(|_| system.to_path_buf());
+        if let Some(unix) = beside(&system.join("x")).and_then(|so| so.parent().map(Path::to_path_buf)) {
+            let _ = self.runtime.set(unix);
+        }
+    }
+
+    /// 1000 类：映像的文件在 Mac 上的 `image`，答它的 unix 库的表在哪。
+    pub fn functions_of(&self, image: &Path) -> Result<u64, Status> {
+        let so = beside(image).ok_or(Status::DLL_NOT_FOUND)?;
+        if self.runtime.get().is_some_and(|runtime| so.parent() == Some(runtime.as_path())) {
+            return Err(Status::DLL_NOT_FOUND);
+        }
+        let mut asked = self.asked.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(answer) = asked.get(&so) {
+            return *answer;
+        }
+        let answer = self.load(&so);
+        asked.insert(so, answer);
+        answer
+    }
+
+    fn load(&self, so: &Path) -> Result<u64, Status> {
+        // 和 Wine 一样：打不开就是没有
+        if !so.is_file() {
+            return Err(Status::DLL_NOT_FOUND);
+        }
+        let refuse = |why: String| {
+            eprintln!("底座：不装 unix 库 {}：{why}", so.display());
+            Status::DLL_NOT_FOUND
+        };
+        let needs = needs(so).map_err(refuse)?;
+        if let Some(other) = needs.iter().find(|name| !allowed(name)) {
+            return Err(refuse(format!("它要 {other}，底座还没有")));
+        }
+        stand_ins().map_err(|why| refuse(why.clone()))?;
+        let path = CString::new(so.as_os_str().as_bytes()).map_err(|_| Status::DLL_NOT_FOUND)?;
+        // 安全：路径以 0 结尾；装的库的初始化代码在这里跑
+        let library = unsafe { libc::dlopen(path.as_ptr(), libc::RTLD_NOW | libc::RTLD_LOCAL) };
+        if library.is_null() {
+            return Err(refuse(last_error()));
+        }
+        // 安全：名字以 0 结尾，库开着
+        let table = unsafe { libc::dlsym(library, c"__wine_unix_call_funcs".as_ptr()) };
+        if table.is_null() {
+            return Err(Status::ENTRYPOINT_NOT_FOUND);
+        }
+        let table = table as u64;
+        self.tables.write().unwrap_or_else(PoisonError::into_inner).push((table, length(table)));
+        Ok(table)
+    }
+
+    /// 一次 unix 调用。`handle` 不是给出去过的表是 None；编号超出表的、那一项空着的答 STATUS_NOT_IMPLEMENTED。
+    pub fn call(&self, handle: u64, code: u32, args: u64) -> Option<u32> {
+        let tables = self.tables.read().unwrap_or_else(PoisonError::into_inner);
+        let length = tables.iter().find(|(table, _)| *table == handle)?.1;
+        drop(tables);
+        if code as usize >= length {
+            return Some(Status::NOT_IMPLEMENTED.0);
+        }
+        // 安全：表在库的数据段里，这一项数过，是空的或者指向库自己的代码。`Option` 包着的函数指针空的就是 0
+        let entry: Option<Entry> = unsafe { (handle as *const Option<Entry>).add(code as usize).read() };
+        Some(entry.map_or(Status::NOT_IMPLEMENTED.0, |entry| entry(args as *mut c_void)))
+    }
+}
+
+/// Wine 放 dll 的地方旁边放 unix 库的地方：`…/x86_64-windows/a.dll` 对 `…/x86_64-unix/a.so`
+fn beside(image: &Path) -> Option<PathBuf> {
+    let arch = std::env::consts::ARCH;
+    let folder = image.parent()?;
+    if folder.file_name()? != format!("{arch}-windows").as_str() {
+        return None;
+    }
+    let mut name = image.file_stem()?.to_os_string();
+    name.push(".so");
+    Some(folder.parent()?.join(format!("{arch}-unix")).join(name))
+}
+
+/// 能跟着 unix 库一起装的：系统的，和底座的替身
+fn allowed(name: &str) -> bool {
+    name.starts_with("/usr/lib/") || name.starts_with("/System/Library/") || STAND_INS.iter().any(|(_, id)| *id == name)
+}
+
+/// 这台 Mac 的处理器在 Mach-O 里的编号（`<mach/machine.h>` 的 CPU_TYPE_X86_64、CPU_TYPE_ARM64）
+const CPU: u32 = if cfg!(target_arch = "x86_64") { 0x0100_0007 } else { 0x0100_000c };
+
+/// 照苹果公开的 `<mach-o/loader.h>` 读 `.so` 要装哪些库。只认 64 位、这台 Mac 的处理器的（Wine 也只装这种）。
+pub fn needs(so: &Path) -> Result<Vec<String>, String> {
+    const MH_MAGIC_64: u32 = 0xfeed_facf;
+    // LC_LOAD_DYLIB、LC_LOAD_WEAK_DYLIB、LC_REEXPORT_DYLIB、LC_LAZY_LOAD_DYLIB、LC_LOAD_UPWARD_DYLIB
+    const LOADS: [u32; 5] = [0xc, 0x8000_0018, 0x8000_001f, 0x20, 0x8000_0023];
+    let file = std::fs::File::open(so).map_err(|e| e.to_string())?;
+    let mut head = [0u8; 32];
+    file.read_exact_at(&mut head, 0).map_err(|e| e.to_string())?;
+    let word =
+        |bytes: &[u8], at: usize| bytes.get(at..at + 4).map(|w| u32::from_le_bytes(w.try_into().expect("4 个字节")));
+    if word(&head, 0) != Some(MH_MAGIC_64) {
+        return Err("不是 64 位的 Mach-O".into());
+    }
+    if word(&head, 4) != Some(CPU) {
+        return Err("不是给这种处理器的".into());
+    }
+    let (count, size) = (word(&head, 16).unwrap_or(0), word(&head, 20).unwrap_or(0));
+    if size > 1 << 20 {
+        return Err("加载命令太长".into());
+    }
+    let mut commands = vec![0u8; size as usize];
+    file.read_exact_at(&mut commands, 32).map_err(|e| e.to_string())?;
+    let mut names = Vec::new();
+    let mut at = 0usize;
+    for _ in 0..count {
+        let (Some(kind), Some(length)) = (word(&commands, at), word(&commands, at + 4)) else {
+            return Err("加载命令不完整".into());
+        };
+        let command = commands.get(at..at + length as usize).filter(|_| length >= 8).ok_or("加载命令不完整")?;
+        if LOADS.contains(&kind) {
+            let name = word(command, 8).and_then(|offset| command.get(offset as usize..)).ok_or("库名不完整")?;
+            let name = CStr::from_bytes_until_nul(name).map_err(|_| "库名不完整")?;
+            names.push(name.to_string_lossy().into_owned());
+        }
+        at += length as usize;
+    }
+    Ok(names)
+}
+
+/// 先装上替身，再填上替身调回底座的函数。整个进程一次。
+fn stand_ins() -> Result<(), &'static String> {
+    static DONE: OnceLock<Result<(), String>> = OnceLock::new();
+    DONE.get_or_init(|| {
+        let mut ntdll = std::ptr::null_mut();
+        for (file, _) in STAND_INS {
+            let path = CString::new(format!("{}/{file}", env!("OUT_DIR"))).map_err(|e| e.to_string())?;
+            // 安全：路径以 0 结尾。RTLD_GLOBAL：以后装的库按 install name 找得到它
+            let library = unsafe { libc::dlopen(path.as_ptr(), libc::RTLD_NOW | libc::RTLD_GLOBAL) };
+            if library.is_null() {
+                return Err(format!("替身 {file} 装不上：{}", last_error()));
+            }
+            ntdll = library;
+        }
+        // 安全：名字以 0 结尾，替身开着
+        let slot = unsafe { libc::dlsym(ntdll, c"KEAINIE_BASE_SET_EVENT".as_ptr()) };
+        if slot.is_null() {
+            return Err("替身 ntdll.so 里没有 KEAINIE_BASE_SET_EVENT".into());
+        }
+        // 安全：替身里这个就是一个 AtomicPtr<()>
+        let slot = unsafe { &*slot.cast::<std::sync::atomic::AtomicPtr<()>>() };
+        slot.store(set_event_from_mac as *mut (), std::sync::atomic::Ordering::Release);
+        Ok(())
+    })
+    .as_ref()
+    .map(|_| ())
+}
+
+/// 替身调回来时找谁：[`serve`] 装上的
+type MacSide = Box<dyn Fn(u64, u64) -> u32 + Send + Sync>;
+static MAC_SIDE: RwLock<Option<MacSide>> = RwLock::new(None);
+
+/// 装上替身调回底座时用的 NtSetEvent（句柄、放原来触发了没有的地方）。一个进程只有一份替身，所以放在全局。
+pub fn serve(set_event: MacSide) {
+    *MAC_SIDE.write().unwrap_or_else(PoisonError::into_inner) = Some(set_event);
+}
+
+/// 替身 ntdll.so 的 NtSetEvent 调到这里：可能在任何一条 Mac 线程上（DXMT 从 Metal 的线程上调）
+extern "C" fn set_event_from_mac(handle: u64, previous: *mut i32) -> u32 {
+    let side = MAC_SIDE.read().unwrap_or_else(PoisonError::into_inner);
+    side.as_ref().map_or(Status::INVALID_HANDLE.0, |set_event| set_event(handle, previous as u64))
+}
+
+/// `dlerror` 说的
+fn last_error() -> String {
+    // 安全：dlerror 返回以 0 结尾的字符串或者空的
+    let text = unsafe { libc::dlerror() };
+    if text.is_null() {
+        return "原因不明".into();
+    }
+    // 安全：同上
+    unsafe { CStr::from_ptr(text) }.to_string_lossy().into_owned()
+}
+
+// `<mach-o/getsect.h>`：库里一个段装在哪、多长（已经算上装的时候挪的距离）
+extern "C" {
+    fn getsegmentdata(header: *const c_void, name: *const c_char, size: *mut std::ffi::c_ulong) -> *mut u8;
+}
+
+/// 表有几项：从头数到第一项不在这个库的数据段里、或者既不是空的也不指向这个库的代码（`__TEXT`）为止。
+fn length(table: u64) -> usize {
+    let mut info: libc::Dl_info = unsafe { std::mem::zeroed() };
+    // 安全：info 是给 dladdr 写的
+    if unsafe { libc::dladdr(table as *const c_void, &mut info) } == 0 || info.dli_fbase.is_null() {
+        return 0;
+    }
+    let segment = |name: &CStr| {
+        let mut size = 0;
+        // 安全：dli_fbase 是这个库的 mach header，名字以 0 结尾
+        let start = unsafe { getsegmentdata(info.dli_fbase, name.as_ptr(), &mut size) } as u64;
+        (start != 0).then(|| start..start + size)
+    };
+    let Some(code) = segment(c"__TEXT") else { return 0 };
+    let Some(data) = [c"__DATA_CONST", c"__DATA"].into_iter().filter_map(segment).find(|data| data.contains(&table))
+    else {
+        return 0;
+    };
+    let mut count = 0;
+    while table + (count as u64 + 1) * 8 <= data.end && count < 1 << 16 {
+        // 安全：这一项还在库的数据段里
+        let entry = unsafe { (table as *const u64).add(count).read() };
+        if entry != 0 && !code.contains(&entry) {
+            break;
+        }
+        count += 1;
+    }
+    count
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unix_libraries_are_beside_the_dll_folder() {
+        let arch = std::env::consts::ARCH;
+        let dll = PathBuf::from(format!("/a/b/{arch}-windows/winemetal.dll"));
+        assert_eq!(beside(&dll), Some(PathBuf::from(format!("/a/b/{arch}-unix/winemetal.so"))));
+        // winemac.drv 这种也是换掉扩展名
+        let drv = PathBuf::from(format!("/a/{arch}-windows/winemac.drv"));
+        assert_eq!(beside(&drv), Some(PathBuf::from(format!("/a/{arch}-unix/winemac.so"))));
+        assert_eq!(beside(Path::new("/a/b/system32/winemetal.dll")), None);
+    }
+
+    #[test]
+    fn only_system_libraries_and_stand_ins_come_along() {
+        for name in ["/usr/lib/libSystem.B.dylib", "/System/Library/Frameworks/Metal.framework/Versions/A/Metal"] {
+            assert!(allowed(name), "{name}");
+        }
+        assert!(allowed("@rpath/ntdll.so") && allowed("@rpath/winemac.so"));
+        for name in ["@rpath/win32u.so", "@loader_path/other.so", "/opt/homebrew/lib/libz.dylib", "/usr/libexec/x"] {
+            assert!(!allowed(name), "{name}");
+        }
+        // build.rs 编的测试用 unix 库：要系统库和替身 ntdll.so
+        let needs = needs(Path::new(concat!(env!("OUT_DIR"), "/fixture.so"))).unwrap();
+        assert!(needs.iter().any(|n| n == "@rpath/ntdll.so"), "{needs:?}");
+        assert!(needs.iter().all(|n| allowed(n)), "{needs:?}");
+        // 不是 Mach-O 的
+        assert!(super::needs(Path::new(env!("CARGO_MANIFEST_DIR")).join("build.rs").as_path()).is_err());
+    }
+}

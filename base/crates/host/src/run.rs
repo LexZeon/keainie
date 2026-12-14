@@ -316,6 +316,8 @@ pub fn run_in_ntdll(
     let mut process = Process::in_table(Arc::clone(&calls).by_number(numbers), Arc::clone(&calls) as _)?;
     let unix_calls = Arc::clone(&calls);
     process.set_unix_calls(move |handle, code, args| unix_calls.unix_call(handle, code, args));
+    calls.serve_mac_side();
+    calls.set_runtime_folder(&system);
     // 程序自己的代码出错时交给它的异常从这里进（ADR 0175）
     process.set_exception_dispatcher(export("KiUserExceptionDispatcher")?);
     // 回答窗口调用时开的用户态回调从这里进（ADR 0229）

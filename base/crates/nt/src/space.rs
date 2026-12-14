@@ -705,6 +705,13 @@ impl<P: Pages> Space<P> {
         image.settle(|| self.empty_place(&mut regions, image))
     }
 
+    /// 正好从 `at` 开始的映像视图映射的是哪个映像。在映像中间、不是映像的都是 None（ADR 0235：Wine 的 dll 拿自己的开头问）。
+    pub fn image_at(&self, at: u64) -> Option<Arc<Image<P::Source>>> {
+        let regions = self.lock();
+        let region = regions.get(&at)?;
+        region.view.as_ref()?.section.image().cloned()
+    }
+
     /// `NtUnmapViewOfSection`。地址在视图里的哪里都行（/from_middle）。
     pub fn unmap_view(&self, at: u64) -> Result<(), Status> {
         let mut regions = self.lock();

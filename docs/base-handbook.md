@@ -395,11 +395,16 @@
     线程照 Wine 摆：Mac 主线程只跑 AppKit，Windows 主线程另开（甲乙两种量过）。三角形题 `tools/nt-answers/triangle.c` 在 Wine k7 + DXMT 上画对了
     （`WINEDLLPATH_PREPEND=~/.keainie/components/keainie-dxmt-v0.81-k1 WINEDLLOVERRIDES="d3d11,dxgi=b"`）；在底座上进 main 以前就退了（0xC0000142，dll 初始化失败）。
     **主线轮做过了**（ADR 0213 第十二轮）：`MOVED` 按路径列、每个都要真有；open.rs 搬了 116 个键，中文输出一字不差。下一个主线轮搬 main.rs。
-    **下一轮是底座**（这一组 3 轮的第一轮）。
-    **再下一轮底座**：unix 库和「先在这个文件夹里找 dll」，三角形能进 main、DXMT 建得起设备。之后：线程照乙摆 → 真窗口和 `macdrv_functions` → PeekMessage、销毁 → 三角形。
-    DC、改大小这些画出来以后再补。计时精度（NtSetTimerResolution）等问过真 Windows 再做。
-    底座那一轮的第一条命令：`grep -n "fn unix_call\|HANDLE" base/crates/host/src/unix.rs; grep -n "MemoryWineUnixFuncs\|fn query_virtual_memory\|fn query_memory" base/crates/host/src/*.rs | head`。
-    3 轮底座以后一轮主线：先把 texts.rs 的 `MOVED` 改成按路径列（盖到 `diagnose/mcp_report.rs` 这种子文件夹），再搬 open.rs（113 行）。
+    **unix 库接上了**（[ADR 0235](adr/0235-unix-libraries-of-other-dlls.md)，这一组底座 3 轮的第一轮）：1000 类照 Wine 答、unix 调用照表调，
+    替身 `ntdll.so`（只有 NtSetEvent，转回底座）、`winemac.so`（空的）由 build.rs 编；只许系统库和替身跟着装，运行时自己的 unix 库不装。
+    三角形题在底座上（旁边放 DXMT 的 d3d11.dll、dxgi.dll、winemetal.dll 的符号链接，不用别的开关）进了 main，DXMT 用 Metal 建好设备，
+    建交换链时停：`GetWindowThreadProcessId` 底座答 0、不写进程号（NtUserCallHwndParam 的 GetWindowThread 子号没做），`Triangle/device 80004005`。整卷、窗口题不变。
+    **下一轮底座**：GetWindowThreadProcessId（先查窗口题有没有这一问，没有就加进 window.c、问真 Windows），三角形走到要图层那一步。
+    之后：线程照乙摆 → 真窗口和 `macdrv_functions` → PeekMessage、销毁 → 三角形。DC、改大小这些画出来以后再补。计时精度（NtSetTimerResolution）等问过真 Windows 再做。
+    底座那一轮的第一条命令：`grep -n "CALL_HWND_PARAM\|fn call_hwnd_param" base/crates/host/src/wine.rs base/crates/host/src/calls.rs; grep -n "ThreadProcessId" tools/nt-answers/window.c`。
+    三角形怎么跑：`mkdir -p tri && cp triangle.exe tri/ && ln -s ~/.keainie/components/keainie-dxmt-v0.81-k1/x86_64-windows/{d3d11,dxgi,winemetal}.dll tri/`，
+    再在 tri 里 `keainie-base --ntdll-start <运行时>/lib/wine/x86_64-windows/ntdll.dll triangle.exe`。
+    3 轮底座以后一轮主线：搬 main.rs（116 行，Codex T-264 出表）。
     GDI 对象（Codex T-247 的题稿在桥上 `研究成果/Codex/成品/T-247/`）。顾问提醒（ADR 0214 第 1 条，按游戏那一片划范围）：
     题分两半，先问游戏窗口要的那一半（GetStockObject 的画刷、系统颜色画刷 COLOR_WINDOW+1、GetDC/ReleaseDC、BeginPaint/EndPaint、擦背景的 FillRect）；
     字体、文字、位图、DIB 是记事本要的，等 D3D11 小程序在底座上画出三角形以后再做。之后主线轮搬 archive.rs、steam.rs 的界面文字（Codex T-252 的表）。

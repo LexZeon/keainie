@@ -7,6 +7,7 @@ use base_nt::{section, Status};
 use std::io;
 use std::ops::Range;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::OpenOptionsExt;
 use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -86,6 +87,17 @@ impl section::Source for MacSource {
 
     fn size(&self) -> Result<u64, Status> {
         Ok(self.stat()?.st_size as u64)
+    }
+
+    /// 问 macOS 这个 fd 是哪个文件（`man fcntl` 的 F_GETPATH）。临时文件夹里删了名字的共享内存问不出来
+    fn origin(&self) -> Option<std::path::PathBuf> {
+        let mut path = [0u8; libc::PATH_MAX as usize];
+        // 安全：fd 开着，地方有 PATH_MAX 个字节，F_GETPATH 写的就是这么长以内、以 0 结尾的路径
+        if unsafe { libc::fcntl(self.0.as_raw_fd(), libc::F_GETPATH, path.as_mut_ptr()) } < 0 {
+            return None;
+        }
+        let end = path.iter().position(|b| *b == 0)?;
+        Some(std::path::PathBuf::from(std::ffi::OsStr::from_bytes(&path[..end])))
     }
 
     fn identity(&self) -> Result<[i64; 7], Status> {

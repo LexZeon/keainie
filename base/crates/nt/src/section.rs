@@ -41,6 +41,10 @@ pub trait Source: Sized {
     /// 把文件变长，多出来的是 0
     fn grow(&self, size: u64) -> Result<(), Status>;
     fn identity(&self) -> Result<Self::Identity, Status>;
+    /// 文件在 Mac 上的哪里：Wine 的 dll 要找旁边的 unix 库（ADR 0235）。不是从文件来的、问不出来的是 None
+    fn origin(&self) -> Option<std::path::PathBuf> {
+        None
+    }
     /// 从文件的 `at` 读，返回读了多少。只有到了末尾才会比 `out` 少
     fn read(&self, at: u64, out: &mut [u8]) -> Result<usize, Status>;
     /// 直接改共享内存的前 `size` 个字节。这时候不能有别人在用
