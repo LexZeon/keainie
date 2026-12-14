@@ -49,6 +49,8 @@ impl Status {
     pub const IMAGE_NOT_AT_BASE: Status = Status(0x4000_0003);
     /// 成功，但映像是给别的处理器的
     pub const IMAGE_MACHINE_TYPE_MISMATCH: Status = Status(0x4000_000E);
+    /// 成功，但什么都没做：钉住的原子删不掉（ADR 0221，/NtDeleteAtom/limit_one；[MS-ERREF] 2.3.1 STATUS_WAS_LOCKED）
+    pub const WAS_LOCKED: Status = Status(0x4000_0019);
     /// 成功，但这个名字的对象原来就有，打开的是原来的（文档「CreateFileMapping」）
     pub const OBJECT_NAME_EXISTS: Status = Status(0x4000_0000);
     /// 等到时候了，等的东西还没触发（文档「ZwWaitForSingleObject」）。不是错误码

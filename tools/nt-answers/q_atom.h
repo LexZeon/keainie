@@ -6,7 +6,10 @@
  * ntdll 这四个调用的参数和第 0 类（基本信息：引用数、标志、名字的字节数、名字）照 Wine 的 include/winternl.h（线索，以真 Windows 的答案为准）。
  * 全局原子表整个窗口站共用，别的程序也在用：名字每次现造（进程号加计时器，不打出来），找不到才加；只删自己这次加出来的引用，
  * 删到 0 以后不再拿那个号去查、去删（号可能已经给了别人）；不打字符串原子的号（动态分的），不列整张表。
- * 循环都有上限（造名字最多 256 次，比名字最多 40 次），没有等待。 */
+ * 循环都有上限（造名字最多 256 次，比名字最多 40 次），没有等待。
+ * 后加的（第四十八批「后来」，Codex T-250 审出来的）：截短时零写在哪（看截断的地方，不看原长），255 个字的名字读回来，
+ * 同一个名字加到引用数到头（65,535 往上）答什么、删得掉删不掉。加到头那组在 GitHub 用完就扔的机器上问：
+ * 名字这次独有，加、删各最多 65,537 次、最多 30 秒，第一次失败就停。 */
 
 static NTS (NTAPI *pNtAddAtom)(const WCHAR *, ULONG, USHORT *);
 static NTS (NTAPI *pNtFindAtom)(const WCHAR *, ULONG, USHORT *);
@@ -183,6 +186,96 @@ static void atom_long(const char *id, int nt, int n, int tag)
     }
 }
 
+/* 第 0 类给 len 个字节，看截短的地方：状态、写了几个字节、名字的字节数、前面几个字一样、截断的地方（名字的字节数那里）是不是 0、
+ * 写了的后面一个字节动没动（还是 5a 说 1） */
+static void atom_cut(const char *id, USHORT a, const WCHAR *want, ULONG len)
+{
+    union { ULONGLONG align; BYTE room[sizeof(struct atom_basic) + 8]; } u;
+    struct atom_basic *b = (struct atom_basic *)u.room;
+    ULONG size = 0x5A5A5A5AUL; NTS st; size_t n = wcslen(want), i = 0, chars;
+    memset(&u, 0x5A, sizeof u);
+    st = pNtQueryInformationAtom(a, 0, b, len, &size);
+    chars = b->bytes / sizeof(WCHAR);
+    while (i < n && i < chars && b->name[i] == want[i]) i++;
+    SAY(id, "%08lX size=%lx bytes=%x same=%u cut_nul=%s after=%s", (unsigned long)st, size, b->bytes, (unsigned)i,
+        chars < 260 ? (b->name[chars] == 0 ? "1" : "0") : "NA", size < sizeof u.room ? (u.room[size] == 0x5A ? "1" : "0") : "NA");
+}
+
+/* 截短：40 个字（80 字节）、255 个字（510 字节）的名字，结果区是 6 加名字的字节数再减 2、减 1、刚好、加 1、加 2（加 2 放得下零） */
+static void atom_cuts(void)
+{
+    static const struct { int n, tag; const char *id[5]; } names[2] = {
+        { 40, 13, { "NtQueryInformationAtom/cut_40_minus_2", "NtQueryInformationAtom/cut_40_minus_1", "NtQueryInformationAtom/cut_40_exact", "NtQueryInformationAtom/cut_40_plus_1", "NtQueryInformationAtom/cut_40_plus_2" } },
+        { 255, 14, { "NtQueryInformationAtom/cut_255_minus_2", "NtQueryInformationAtom/cut_255_minus_1", "NtQueryInformationAtom/cut_255_exact", "NtQueryInformationAtom/cut_255_plus_1", "NtQueryInformationAtom/cut_255_plus_2" } },
+    };
+    int k, j;
+    for (k = 0; k < 2; k++) {
+        WCHAR s[257]; USHORT a = ATOM_MARK; NTS st; ULONG bytes = (ULONG)names[k].n * sizeof(WCHAR);
+        if (!atom_fresh(s, names[k].n, names[k].tag)) { SAY(names[k].id[0], "setup=taken"); continue; }
+        st = pNtAddAtom(s, bytes, &a);
+        if (st < 0 || a == ATOM_MARK || !a) { SAY(names[k].id[0], "add=%08lX", (unsigned long)st); continue; }
+        for (j = 0; j < 5; j++) atom_cut(names[k].id[j], a, s, 6 + bytes - 2 + (ULONG)j);
+        atom_drop(a, 1);
+    }
+}
+
+/* 第 0 类的引用数、标志（查不到说状态）；放的地方按 8 对齐（不然 32 位的落在没对齐的地方，答 80000002） */
+static void atom_refs(char *out, size_t cap, USHORT a)
+{
+    union { ULONGLONG align; struct atom_basic b; } u; ULONG size = 0; NTS st;
+    memset(&u, 0x5A, sizeof u);
+    st = pNtQueryInformationAtom(a, 0, &u.b, sizeof u.b, &size);
+    if (st < 0) snprintf(out, cap, "query=%08lX", (unsigned long)st);
+    else snprintf(out, cap, "refs=%x flags=%x", u.b.refs, u.b.flags);
+}
+
+/* 引用数到头：Nt 同一个名字加 65,535 次、第 65,536、65,537 次，再删一次、删到加成功的次数，最后还找不找得到。
+ * 号都应当一样（不一样说 same=0 就停）；第一次失败就停，打第几次、状态 */
+static void atom_limit(void)
+{
+    enum { MOST = 65537 };
+    WCHAR s[41]; USHORT a = ATOM_MARK, b; NTS st = 0; ULONG bytes = 40 * sizeof(WCHAR);
+    ULONGLONG start = GetTickCount64();
+    long added = 0, dropped = 0, fail_at = 0; int same = 1, late = 0; char refs[64], at[2][64] = { "NA", "NA" }; NTS fail = 0;
+    if (!atom_fresh(s, 40, 15)) { SAY("NtAddAtom/limit", "setup=taken"); return; }
+    while (added < MOST) {
+        b = ATOM_MARK;
+        st = pNtAddAtom(s, bytes, &b);
+        if (st < 0) { fail_at = added + 1; fail = st; break; }
+        if (a == ATOM_MARK) a = b;
+        if (b != a) { same = 0; added++; break; }
+        added++;
+        if ((added & 1023) == 0 && GetTickCount64() - start > 30000) { late = 1; break; }
+        if (added == 65535 || added == 65536) atom_refs(at[added - 65535], sizeof at[0], a);
+    }
+    if (a == ATOM_MARK) { SAY("NtAddAtom/limit", "first=%08lX", (unsigned long)st); return; }
+    atom_refs(refs, sizeof refs, a);
+    SAY("NtAddAtom/limit", "added=%ld same=%d late=%d fail_at=%ld fail=%08lX", added, same, late, fail_at, (unsigned long)fail);
+    SAY("NtQueryInformationAtom/limit_65535", "%s", at[0]);
+    SAY("NtQueryInformationAtom/limit_65536", "%s", at[1]);
+    SAY("NtQueryInformationAtom/limit_end", "%s", refs);
+    st = pNtDeleteAtom(a);
+    if (st >= 0) dropped++;
+    atom_refs(refs, sizeof refs, a);
+    SAY("NtDeleteAtom/limit_one", "%08lX %s", (unsigned long)st, refs);
+    fail_at = 0; fail = 0;
+    while (st >= 0 && dropped < added) {
+        st = pNtDeleteAtom(a);
+        if (st < 0) { fail_at = dropped + 1; fail = st; break; }
+        dropped++;
+        if ((dropped & 1023) == 0 && GetTickCount64() - start > 60000) { late = 1; break; }
+    }
+    b = ATOM_MARK; st = pNtFindAtom(s, bytes, &b);
+    atom_refs(refs, sizeof refs, a);
+    SAY("NtDeleteAtom/limit_all", "dropped=%ld late=%d fail_at=%ld fail=%08lX find=%08lX same=%d %s", dropped, late, fail_at, (unsigned long)fail,
+        (unsigned long)st, st >= 0 && b == a, st >= 0 ? refs : "");
+    if (st >= 0 && b == a) {
+        st = pNtDeleteAtom(a);
+        b = ATOM_MARK;
+        SAY("NtDeleteAtom/limit_more", "%08lX find=%08lX", (unsigned long)st, (unsigned long)pNtFindAtom(s, bytes, &b));
+    }
+}
+
 static void q_atom(void)
 {
     USHORT a = ATOM_MARK; NTS st; ATOM left; DWORD err;
@@ -223,4 +316,6 @@ static void q_atom(void)
     atom_long("NtAddAtom/chars_254", 1, 254, 10);
     atom_long("NtAddAtom/chars_255", 1, 255, 11);
     atom_long("NtAddAtom/chars_256", 1, 256, 12);
+    atom_cuts();
+    atom_limit();
 }

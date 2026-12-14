@@ -1127,6 +1127,23 @@ NtAddAtom/chars_128	00000000 kind=string
 NtAddAtom/chars_254	00000000 kind=string
 NtAddAtom/chars_255	00000000 kind=string
 NtAddAtom/chars_256	C000000D kind=unset
+NtQueryInformationAtom/cut_40_minus_2	00000000 size=54 bytes=4c same=38 cut_nul=1 after=1
+NtQueryInformationAtom/cut_40_minus_1	00000000 size=54 bytes=4c same=38 cut_nul=1 after=1
+NtQueryInformationAtom/cut_40_exact	00000000 size=56 bytes=4e same=39 cut_nul=1 after=1
+NtQueryInformationAtom/cut_40_plus_1	00000000 size=56 bytes=4e same=39 cut_nul=1 after=1
+NtQueryInformationAtom/cut_40_plus_2	00000000 size=58 bytes=50 same=40 cut_nul=1 after=1
+NtQueryInformationAtom/cut_255_minus_2	00000000 size=202 bytes=1fa same=253 cut_nul=1 after=1
+NtQueryInformationAtom/cut_255_minus_1	00000000 size=202 bytes=1fa same=253 cut_nul=1 after=1
+NtQueryInformationAtom/cut_255_exact	00000000 size=204 bytes=1fc same=254 cut_nul=1 after=1
+NtQueryInformationAtom/cut_255_plus_1	00000000 size=204 bytes=1fc same=254 cut_nul=1 after=1
+NtQueryInformationAtom/cut_255_plus_2	00000000 size=206 bytes=1fe same=255 cut_nul=1 after=1
+NtAddAtom/limit	added=65537 same=1 late=0 fail_at=0 fail=00000000
+NtQueryInformationAtom/limit_65535	refs=ffff flags=0
+NtQueryInformationAtom/limit_65536	refs=ffff flags=1
+NtQueryInformationAtom/limit_end	refs=ffff flags=1
+NtDeleteAtom/limit_one	40000019 refs=ffff flags=1
+NtDeleteAtom/limit_all	dropped=65537 late=0 fail_at=0 fail=00000000 find=00000000 same=1 refs=ffff flags=1
+NtDeleteAtom/limit_more	40000019 find=00000000
 NtDelayExecution/zero	either
 NtDelayExecution/zero_alertable	either
 NtDelayExecution/zero_odd_alertable	either

@@ -370,9 +370,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             "NtQueryMutant" => Self::query_mutant,
             "NtAddAtom" => |calls, a| calls.add_or_find_atom(a, true),
             "NtFindAtom" => |calls, a| calls.add_or_find_atom(a, false),
-            "NtDeleteAtom" => {
-                |calls, a| calls.atoms.delete(a.get(0) as u16).map_or_else(|status| status, |()| Status::SUCCESS)
-            }
+            "NtDeleteAtom" => |calls, a| calls.atoms.delete(a.get(0) as u16).unwrap_or_else(|status| status),
             "NtQueryInformationAtom" => Self::query_atom,
             "NtCreateSemaphore" => Self::create_semaphore,
             "NtReleaseSemaphore" => Self::release_semaphore,

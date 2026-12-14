@@ -6,6 +6,8 @@
 //! 细处照真 Windows 的答案（`tools/nt-answers/q_atom.h`，Server 2022、2025，64 位、32 位）：
 //! - 名字 1～255 个字：空的 C0000033，256 个字以上 C000000D；"#0" 和超过 0xBFFF 的 "#…" 是 C000000D；失败都不写原子号。
 //! - 找不到 C0000034；删原子 0 是 C0000008，删整数原子答成功。
+//! - 引用数到头（ADR 0221，`NtAddAtom/limit` 这几道）：引用数是 2 个字节，加到 65,535 次是 ffff；再加照样成功、同一个号，引用数不动、钉住（标志 1），
+//!   之后删都答 40000019（STATUS_WAS_LOCKED）、什么都不改，一直都在。整数原子查到的标志也是 1。
 //! - 查第 0 类（基本信息）：引用数、标志（整数原子 1，字符串原子 0）、名字的字节数各 2 个字节，后面是名字和一个 0；
 //!   名字放不全就截短，0 总要留（名字的字节数是截短后的）；放的地方要按 4 个字节对齐。
 //!
@@ -25,8 +27,8 @@ pub const MAX_CHARS: usize = 255;
 pub const HEADER: usize = 6;
 /// 查的时候放的地方要按 4 个字节对齐（/aligned_two 是 80000002，/aligned_four 可以；第一次交卷 32 位的就是栈上没对齐才答 80000002）
 pub const ALIGNMENT: u64 = 4;
-/// 整数原子查到的标志（/integer：1）
-const INTEGER_FLAGS: u16 = 1;
+/// 钉住的原子查到的标志：整数原子（/integer：1），引用数到头的字符串原子（/NtQueryInformationAtom/limit_65536：1）
+const PINNED: u16 = 1;
 
 /// 一个进程的全局原子表
 #[derive(Default)]
@@ -41,6 +43,8 @@ struct Entry {
     /// 不分大小写比的样子
     key: Vec<u16>,
     refs: u16,
+    /// 引用数到头以后钉住了：删不掉，引用数不再变
+    pinned: bool,
 }
 
 /// 一个原子的基本信息
@@ -91,7 +95,7 @@ impl Atoms {
         Atoms::default()
     }
 
-    /// `NtAddAtom`：答原子号。已有的（不分大小写）引用数加 1；表满了（0x4000 个）C0000017（没问过）
+    /// `NtAddAtom`：答原子号。已有的（不分大小写）引用数加 1，已经是 ffff 的钉住；表满了（0x4000 个）C0000017（没问过）
     pub fn add(&self, name: &[u16]) -> Result<u16, Status> {
         let name = match named(name)? {
             Named::Integer(atom) => return Ok(atom),
@@ -100,10 +104,13 @@ impl Atoms {
         let key = key(name);
         let mut table = lock(&self.table);
         if let Some((index, entry)) = Self::lookup(&mut table, &key) {
-            entry.refs = entry.refs.saturating_add(1);
+            match entry.refs.checked_add(1) {
+                Some(refs) if !entry.pinned => entry.refs = refs,
+                _ => entry.pinned = true,
+            }
             return Ok(FIRST_STRING + index as u16);
         }
-        let entry = Some(Entry { name: name.to_vec(), key, refs: 1 });
+        let entry = Some(Entry { name: name.to_vec(), key, refs: 1, pinned: false });
         let index = match table.iter().position(Option::is_none) {
             Some(free) => {
                 table[free] = entry;
@@ -130,19 +137,22 @@ impl Atoms {
             .ok_or(Status::OBJECT_NAME_NOT_FOUND)
     }
 
-    /// `NtDeleteAtom`：引用数减 1，减到 0 就没了。整数原子答成功、什么都不改（/integer）；
-    /// 原子 0 是 C0000008（/zero），没有的字符串原子也答它（没问过）
-    pub fn delete(&self, atom: u16) -> Result<(), Status> {
+    /// `NtDeleteAtom`：引用数减 1，减到 0 就没了，答成功。整数原子答成功、什么都不改（/integer）；
+    /// 钉住的答 40000019、什么都不改（/NtDeleteAtom/limit_one）；原子 0 是 C0000008（/zero），没有的字符串原子也答它（没问过）
+    pub fn delete(&self, atom: u16) -> Result<Status, Status> {
         if atom == 0 {
             return Err(Status::INVALID_HANDLE);
         }
         if atom < FIRST_STRING {
-            return Ok(());
+            return Ok(Status::SUCCESS);
         }
         let mut table = lock(&self.table);
         let index = usize::from(atom - FIRST_STRING);
         let slot = table.get_mut(index).ok_or(Status::INVALID_HANDLE)?;
         let entry = slot.as_mut().ok_or(Status::INVALID_HANDLE)?;
+        if entry.pinned {
+            return Ok(Status::WAS_LOCKED);
+        }
         entry.refs -= 1;
         if entry.refs == 0 {
             *slot = None;
@@ -150,7 +160,7 @@ impl Atoms {
                 table.pop();
             }
         }
-        Ok(())
+        Ok(Status::SUCCESS)
     }
 
     /// 一个原子的基本信息。整数原子：引用数 1、标志 1、名字 "#十进制"（/integer）；
@@ -161,11 +171,13 @@ impl Atoms {
         }
         if atom < FIRST_STRING {
             let name = format!("#{atom}").encode_utf16().collect();
-            return Ok(Basic { refs: 1, flags: INTEGER_FLAGS, name });
+            return Ok(Basic { refs: 1, flags: PINNED, name });
         }
         let table = lock(&self.table);
         match table.get(usize::from(atom - FIRST_STRING)) {
-            Some(Some(entry)) => Ok(Basic { refs: entry.refs, flags: 0, name: entry.name.clone() }),
+            Some(Some(entry)) => {
+                Ok(Basic { refs: entry.refs, flags: if entry.pinned { PINNED } else { 0 }, name: entry.name.clone() })
+            }
             _ => Err(Status::INVALID_PARAMETER),
         }
     }
@@ -202,6 +214,32 @@ mod tests {
 
     fn wide(text: &str) -> Vec<u16> {
         text.encode_utf16().collect()
+    }
+
+    /// 引用数到头（ADR 0221，`NtAddAtom/limit` 这几道）：加到 65,535 次是 ffff、标志 0；再加照样成功、同一个号，引用数还是 ffff、标志变 1（钉住）；
+    /// 之后删都答 40000019、什么都不改，删多少次都还在
+    #[test]
+    fn an_atom_added_too_often_stays_for_good() {
+        let atoms = Atoms::new();
+        let name = wide("a");
+        let atom = atoms.add(&name).unwrap();
+        for _ in 1..0xFFFF {
+            assert_eq!(atoms.add(&name), Ok(atom));
+        }
+        let state = |atoms: &Atoms| atoms.basic(atom).map(|b| (b.refs, b.flags));
+        assert_eq!(state(&atoms), Ok((0xFFFF, 0)));
+        assert_eq!(atoms.delete(atom), Ok(Status::SUCCESS));
+        assert_eq!(atoms.add(&name), Ok(atom));
+        assert_eq!(state(&atoms), Ok((0xFFFF, 0)));
+        for _ in 0..2 {
+            assert_eq!(atoms.add(&name), Ok(atom));
+            assert_eq!(state(&atoms), Ok((0xFFFF, 1)));
+        }
+        for _ in 0..0x10001 {
+            assert_eq!(atoms.delete(atom), Ok(Status::WAS_LOCKED));
+        }
+        assert_eq!(atoms.find(&wide("A")), Ok(atom));
+        assert_eq!(state(&atoms), Ok((0xFFFF, 1)));
     }
 
     #[test]
