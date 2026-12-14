@@ -110,3 +110,47 @@ fn relocated_home_keeps_private_paths_and_existing_drives() {
     assert_eq!(results, ["G:", "H:"]);
     std::fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn share_errors_follow_the_language() {
+    // ADR 0213 第十九轮：共享盘出错的话照用户的语言说，中文和以前一字不差
+    let root = std::env::temp_dir().join(format!("keainie-share-words-cli-{}", std::process::id()));
+    let mac = root.join("mac");
+    let home = Home::at(mac.join(".keainie"));
+    let dir = home.env_dir("game").unwrap();
+    EnvConfig::new("game", "test").unwrap().save(&dir).unwrap();
+    std::fs::create_dir_all(dir.join("prefix/dosdevices")).unwrap();
+    std::os::unix::fs::symlink(&mac, dir.join("prefix/dosdevices/t:")).unwrap();
+    let said = |language: &str, args: &[&str]| {
+        let o = Command::new(env!("CARGO_BIN_EXE_keainie"))
+            .env_clear()
+            .env("HOME", &mac)
+            .env("KEAINIE_HOME", home.root())
+            .env("KEAINIE_LANGUAGE", language)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(!o.status.success());
+        String::from_utf8_lossy(&o.stderr).into_owned()
+    };
+    let home_folder = mac.to_str().unwrap();
+    for (language, letter, foreign, whole_home) in [
+        (
+            "en",
+            "A shared drive letter can be G to Y, for example S:",
+            "T: is managed by Wine, another tool or you, so env unshare can’t remove it",
+            "Can’t share your whole home folder or a folder that contains it",
+        ),
+        (
+            "zh-Hans",
+            "共享盘符可选 G 到 Y，例如 S:",
+            "T: 由 Wine、其它工具或用户管理，无法用 env unshare 取消",
+            "不能共享整个用户主目录或它的上级目录",
+        ),
+    ] {
+        assert!(said(language, &["env", "unshare", "game", "Z"]).contains(letter), "{language}");
+        assert!(said(language, &["env", "unshare", "game", "T"]).contains(foreign), "{language}");
+        assert!(said(language, &["env", "share", "game", home_folder]).contains(whole_home), "{language}");
+    }
+    std::fs::remove_dir_all(root).unwrap();
+}

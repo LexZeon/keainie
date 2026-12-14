@@ -235,4 +235,13 @@
     「Error: Not a registry file: the first line should be Windows Registry Editor Version 5.00 or REGEDIT4」「Error: The registry file’s UTF-16 encoding is incomplete」。
   - regfile.rs 里除了 `Words` 的默认原文，给人看的中文都搬完了。下一个主线轮：keainie_core 里别的文字（T-270 的表：env、lnk、paths、pe、share、winpath），
     或者回到「k7 验证、中文候选窗口、Chromium 黑窗口」那条线，看哪个不用 Wine 也能往前走。
+- 2026-12-14 第十九轮（主线轮）：**共享盘出错的 14 句搬了**。英文系统里 `env share`、`env unshare`、`open --with` 共享文件所在的文件夹出错，以前报中文
+  （「共享盘符可选 G 到 Y，例如 S:」「不能共享整个用户主目录或它的上级目录」）。
+  - 照 T-270 的表搬了 14 个键（`core.share.*`）：盘符不对、找不到文件夹、选了磁盘本身、主目录和 Keainie 根目录找不到、不能共享主目录和数据目录、
+    找不到环境的配置（带名字）、等不到锁、还没有盘符目录（带名字）、没有空盘符、清理和建盘符失败、别人管的盘符（带盘符）。
+  - 还是注册表那几轮的办法：`share::Words` 默认是中文原文，`share_with`、`unshare_with`、`shareable_with` 照传进来的字说，不带字的照旧；
+    命令行（`main.rs` 的 env share、env unshare，`open.rs` 的文档共享）都用 `texts::share_words()`。英文的环境名照已有的写法加弯引号，主目录那句和命令行原有的一致。
+  - 先写测试：基础库里换一套字以后，能做出来的 11 种出错都照字说（等不到锁、清理和建盘符失败做不出来，没测），不带字的和以前一字不差；
+    语言文件里中文和默认的字一字不差，英文没有中文、占位符个数一样；命令行在英文、中文下各跑 3 种出错。把命令行的取消共享改回不带字的，英文那道被抓住。
+  - 下一个主线轮：T-270 表里剩下的 env.rs（14 句：留几秒、DPI、用户名、读写配置出错），再是 paths、winpath、lnk、pe。
 

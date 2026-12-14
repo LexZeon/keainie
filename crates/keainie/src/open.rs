@@ -396,7 +396,7 @@ impl Plan {
         let folder = doc.parent().with_context(|| tr!("open.document.no_parent"))?;
         let own_drive = home.env_dir(&self.env).ok().and_then(|d| EnvConfig::prefix_dir(&d).canonicalize().ok());
         if !own_drive.is_some_and(|c| folder.starts_with(c)) {
-            keainie_core::share::shareable(home, mac_home, folder)
+            keainie_core::share::shareable_with(home, mac_home, folder, &crate::texts::share_words())
                 .map_err(|e| anyhow::anyhow!(tr!("open.document.cannot_share", doc.display(), e)))?;
             self.notes.push(tr!("open.document.folder_mapping", doc.display(), folder.display(), self.env));
         }

@@ -86,6 +86,32 @@ pub fn reg_words() -> keainie_core::regfile::Words {
     registry_words(shared())
 }
 
+/// 共享盘出错时的话，照用户的语言（ADR 0213 第十九轮）
+pub fn share_words() -> keainie_core::share::Words {
+    sharing_words(shared())
+}
+
+/// 从 `texts` 里取共享盘的字，键是 `core.share.*`
+fn sharing_words(texts: &Texts) -> keainie_core::share::Words {
+    let say = |key: &str| texts.template(key).unwrap_or(key).to_string();
+    keainie_core::share::Words {
+        invalid_drive: say("core.share.invalid_drive"),
+        folder_missing: say("core.share.folder_missing"),
+        choose_folder: say("core.share.choose_folder"),
+        home_unknown: say("core.share.home_unknown"),
+        root_missing: say("core.share.root_missing"),
+        home_protected: say("core.share.home_protected"),
+        data_protected: say("core.share.data_protected"),
+        config_missing: say("core.share.config_missing"),
+        lock_failed: say("core.share.lock_failed"),
+        not_initialized: say("core.share.not_initialized"),
+        no_free_drive: say("core.share.no_free_drive"),
+        cleanup_failed: say("core.share.cleanup_failed"),
+        link_failed: say("core.share.link_failed"),
+        foreign: say("core.share.foreign"),
+    }
+}
+
 /// 从 `texts` 里取注册表预览的字，键是 `core.regfile.*`
 fn registry_words(texts: &Texts) -> keainie_core::regfile::Words {
     let say = |key: &str| texts.template(key).unwrap_or(key).to_string();
@@ -825,6 +851,43 @@ mod tests {
         assert_eq!(
             bad.to_string(),
             "Not a registry file: the first line should be Windows Registry Editor Version 5.00 or REGEDIT4"
+        );
+    }
+
+    #[test]
+    fn share_errors_in_both_languages() {
+        // 共享盘出错的话（ADR 0213 第十九轮）：中文和 keainie_core 里的原文一字不差；英文里没有中文，占位符个数一样
+        use keainie_core::share::Words;
+        let words = |language: &str| sharing_words(&Texts::make(bundled(), BTreeMap::new(), &[language.to_string()]));
+        assert_eq!(words("zh-Hans"), Words::default());
+        let (zh, en) = (Words::default(), words("en"));
+        let pairs = [
+            (&zh.invalid_drive, &en.invalid_drive),
+            (&zh.folder_missing, &en.folder_missing),
+            (&zh.choose_folder, &en.choose_folder),
+            (&zh.home_unknown, &en.home_unknown),
+            (&zh.root_missing, &en.root_missing),
+            (&zh.home_protected, &en.home_protected),
+            (&zh.data_protected, &en.data_protected),
+            (&zh.config_missing, &en.config_missing),
+            (&zh.lock_failed, &en.lock_failed),
+            (&zh.not_initialized, &en.not_initialized),
+            (&zh.no_free_drive, &en.no_free_drive),
+            (&zh.cleanup_failed, &en.cleanup_failed),
+            (&zh.link_failed, &en.link_failed),
+            (&zh.foreign, &en.foreign),
+        ];
+        for (zh, en) in pairs {
+            assert!(
+                !en.chars().any(|c| ('\u{4e00}'..='\u{9fff}').contains(&c) || "，。：；（）、".contains(c)),
+                "英文里还有中文：{en}"
+            );
+            assert!(!en.starts_with("core.share."), "英文里没有这个键：{en}");
+            assert_eq!(zh.matches("%@").count(), en.matches("%@").count(), "{zh} / {en}");
+        }
+        assert_eq!(
+            keainie_core::runlog::fill(&en.foreign, &["T"]),
+            "T: is managed by Wine, another tool or you, so env unshare can’t remove it"
         );
     }
 

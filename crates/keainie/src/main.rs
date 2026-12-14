@@ -382,12 +382,13 @@ fn real_main() -> Result<ExitCode> {
             let drive = Options::optional_positional(rest)?;
             let user =
                 std::env::var_os("HOME").filter(|v| !v.is_empty()).with_context(|| tr!("cli.cmd.home_unknown"))?;
-            let change = keainie_core::share::share(
+            let change = keainie_core::share::share_with(
                 &home,
                 std::path::Path::new(&user),
                 name,
                 std::path::Path::new(folder),
                 drive,
+                &crate::texts::share_words(),
             )?;
             if json {
                 println!("{}", serde_json::to_string(&change)?);
@@ -398,7 +399,7 @@ fn real_main() -> Result<ExitCode> {
         }
         ["env", "unshare", name, rest @ ..] => {
             let drive = Options::optional_positional(rest)?.with_context(|| tr!("cli.cmd.env_unshare_drive"))?;
-            let change = keainie_core::share::unshare(&home, name, drive)?;
+            let change = keainie_core::share::unshare_with(&home, name, drive, &crate::texts::share_words())?;
             if json {
                 println!("{}", serde_json::to_string(&change)?);
             } else if change.state == "absent" {

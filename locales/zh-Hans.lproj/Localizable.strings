@@ -1056,6 +1056,24 @@
 "core.regfile.error.not_registry" = "不是注册表文件：第一行应该是 Windows Registry Editor Version 5.00 或 REGEDIT4";
 "core.regfile.error.too_many" = "注册表里的值和重复键名太多，请拆分成较小的设置文件";
 "core.regfile.error.bad_utf16" = "注册表文件的 UTF-16 编码不完整";
+/* 共享盘出错时的话（ADR 0213 第十九轮） */
+"core.share.invalid_drive" = "共享盘符可选 G 到 Y，例如 S:";
+"core.share.folder_missing" = "找不到要共享的文件夹";
+"core.share.choose_folder" = "请选择磁盘根目录下面的具体文件夹";
+"core.share.home_unknown" = "无法确认 Mac 用户主目录";
+"core.share.root_missing" = "找不到 Keainie 根目录";
+"core.share.home_protected" = "不能共享整个用户主目录或它的上级目录";
+"core.share.data_protected" = "不能共享 Keainie 的数据目录、它的子目录或包含它的上级目录";
+/* %@ 为环境的名字 */
+"core.share.config_missing" = "找不到环境 %@ 的配置";
+"core.share.lock_failed" = "等不到环境的共享盘锁";
+/* %@ 为环境的名字 */
+"core.share.not_initialized" = "环境 %@ 还没有初始化盘符目录";
+"core.share.no_free_drive" = "没有可用的共享盘符，请换一个 G 到 Y 的空盘符";
+"core.share.cleanup_failed" = "清理未完成的共享记录失败";
+"core.share.link_failed" = "建立共享盘符失败";
+/* %@ 为盘符的字母（不带冒号） */
+"core.share.foreign" = "%@: 由 Wine、其它工具或用户管理，无法用 env unshare 取消";
 /* %@ 为 log.display() */
 "cli.action.run.wait_failed" = "等待程序退出失败，日志：%@";
 /* %@ 为按 {e:#} 预格式化的完整错误链 */

@@ -1041,6 +1041,24 @@
 "core.regfile.error.not_registry" = "Not a registry file: the first line should be Windows Registry Editor Version 5.00 or REGEDIT4";
 "core.regfile.error.too_many" = "The registry file has too many values and repeated key names. Split it into smaller settings files";
 "core.regfile.error.bad_utf16" = "The registry file’s UTF-16 encoding is incomplete";
+/* 共享盘出错时的话（ADR 0213 第十九轮） */
+"core.share.invalid_drive" = "A shared drive letter can be G to Y, for example S:";
+"core.share.folder_missing" = "Can’t find the folder to share";
+"core.share.choose_folder" = "Choose a folder inside a disk, not the disk itself";
+"core.share.home_unknown" = "Can’t determine the location of your Mac home folder";
+"core.share.root_missing" = "Can’t find the Keainie data folder";
+"core.share.home_protected" = "Can’t share your whole home folder or a folder that contains it";
+"core.share.data_protected" = "Can’t share Keainie’s data folder, a folder inside it, or a folder that contains it";
+/* %@ 为环境的名字 */
+"core.share.config_missing" = "Can’t find the settings of the environment “%@”";
+"core.share.lock_failed" = "Couldn’t get the lock on the environment’s shared drives";
+/* %@ 为环境的名字 */
+"core.share.not_initialized" = "The environment “%@” has no drive folder yet";
+"core.share.no_free_drive" = "No drive letter is free. Choose another empty drive letter from G to Y";
+"core.share.cleanup_failed" = "Couldn’t clean up an unfinished share record";
+"core.share.link_failed" = "Couldn’t create the shared drive";
+/* %@ 为盘符的字母（不带冒号） */
+"core.share.foreign" = "%@: is managed by Wine, another tool or you, so env unshare can’t remove it";
 /* %@ 为 log.display() */
 "cli.action.run.wait_failed" = "Couldn’t wait for the program to exit. Log file — %@";
 /* %@ 为按 {e:#} 预格式化的完整错误链 */
