@@ -290,7 +290,8 @@ impl Taken<'_> {
 /// 几个一起拿（同时等几个、全都要，ADR 0179「后来」）：要拿的按地址排好（不分类型），一把一把锁上，`ready` 说全都能拿了才一起拿，
 /// 不然一个也不碰（文档「WaitForMultipleObjects」：全都触发以前不改任何一个的状态）。别的线程这时拿、触发、放其中哪个都要等这里锁完，
 /// 看不到拿了一半的样子；同时全都要的锁的次序一样，不会互相等、互相让。
-/// 锁着的时候 `ready` 还能看这几个能不能拿（[`Event::is_set`]、[`Semaphore::count`]、[`Mutant::ready`] 不锁这把）；它不能再去锁这几个。
+/// 锁着的时候 `ready` 还能看这几个能不能拿（[`Event::is_set`]、[`Semaphore::available`]、[`Mutant::ready`] 不锁这把）；它不能再去锁这几个
+/// （[`Semaphore::count`]、[`Mutant::basic`] 要锁，在 `ready` 里调会自己等自己）。
 /// 拿到了答其中有没有被放弃的互斥体（全都要的这时答 0x80，/all_abandoned_second），没拿是 `None`。
 pub fn take_together(items: &[Taken], ready: impl FnOnce() -> bool) -> Option<bool> {
     let mut taking: Vec<Taken> = items.iter().copied().filter(Taken::consumes).collect();
@@ -308,7 +309,7 @@ pub fn take_together(items: &[Taken], ready: impl FnOnce() -> bool) -> Option<bo
 }
 
 /// 信号量（文档「Semaphore Objects」，第四十六批）：计数大于 0 就算触发，等到一次减 1，放的时候加，不能超过上限。
-/// 改计数都在 `gate` 里（等到了拿、放、全都要的一起拿），看计数不锁。
+/// 改计数都在 `gate` 里（等到了拿、放、全都要的一起拿）；对外查计数（[`Semaphore::count`]）也锁，看不到全都要拿了一半（Codex T-248）。
 pub struct Semaphore {
     count: std::sync::atomic::AtomicI32,
     max: i32,
@@ -328,7 +329,17 @@ impl Semaphore {
         }
         Ok(Semaphore { count: initial.into(), max, gate: std::sync::Mutex::new(()) })
     }
+    /// 现在的计数（`NtQuerySemaphore`）。锁着 `gate` 读：全都要的正在一个个拿时，等它拿完再读（Codex T-248：
+    /// 不锁时依次查最先拿、最后拿的两个能看到 0、1，真 Windows 只可能 11、10、00）。`gate` 已经锁着的地方用 [`Semaphore::available`]
     pub fn count(&self) -> i32 {
+        let _gate = self.gate();
+        self.now()
+    }
+    /// 能不能拿（计数大于 0），不锁：全都要的 `ready` 里、单个等之前先看一眼用（[`take_together`]）
+    pub fn available(&self) -> bool {
+        self.now() > 0
+    }
+    fn now(&self) -> i32 {
         self.count.load(Ordering::Acquire)
     }
     pub fn max(&self) -> i32 {
@@ -353,7 +364,7 @@ impl Semaphore {
         }
         let was = {
             let _gate = self.gate();
-            let was = self.count();
+            let was = self.now();
             let now = i64::from(was) + i64::from(n);
             if now > i64::from(self.max) {
                 return Err(Status::SEMAPHORE_LIMIT_EXCEEDED);
@@ -367,7 +378,7 @@ impl Semaphore {
     /// 等它：计数大于 0 就等到，减 1
     pub fn take(&self) -> bool {
         let _gate = self.gate();
-        let count = self.count();
+        let count = self.now();
         if count > 0 {
             self.count.store(count - 1, Ordering::Release);
         }

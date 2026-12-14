@@ -336,12 +336,15 @@
     **原子定型轮做完了（ADR 0217）**：`NtAddAtom`、`NtFindAtom`、`NtDeleteAtom`、`NtQueryInformationAtom`，第四十八批 59 道（`q_atom.h`）全对。
     整卷 **1597 / 1662**、补丁版 **1603**，按调用 **54 / 60**；记事本缺的调用 23 → 22 种，下一个是 `NtGdiCreateBitmap`、`NtGdiCreatePatternBrushInternal`。
     原子表先放在进程里（子进程看不到父进程加的）。题里 GlobalAtom/ 问 Win32 那一层，计分单算一项。
-    **下一轮是定型轮：系统指标**（`NtUserCallOneParam` 子号 9，window.c 的屏幕大小还答 C0000002 当成的数）。照 ADR 0214「后来」的三条（顾问提醒）：
+    **查信号量、互斥体计数上锁做完了**（ADR 0216「后来」，Codex T-248）：全都要拿到一半时别的线程查计数不会再看到 01（1497、1485 轮 → 0 轮）。
+    T-248 另一条（任一等待先放首后放尾、可能取到尾留下首）要真 Windows 才能定，先不改。
+    **下一轮是探路：系统指标**（`NtUserCallOneParam` 子号 9，window.c 的屏幕大小还答 C0000002 当成的数）。照 ADR 0214「后来」的三条（顾问提醒）：
     Wine 私有的子号集中进一张「对接 Wine」的表、注明版本；启动时核 win32u 调用表的指纹；题问 user32 层（GetSystemMetrics）。
     第一条命令：`grep -n "screen\|GetSystemMetrics" tools/nt-answers/window.c`。
     同一轮顺手修 window.c 的 `Window/pump`：它把收到的消息号原样打出来，里面有注册的窗口消息（0xC000 以上，动态分的），
     第二次交卷 2022 两遍不一样（c0fb、c0fc）；改成 0xC000 以上的打 `reg`，再问一次真 Windows 的窗口题。
-    再下一轮探路；之后主线轮照 BACKLOG.md 往下。GDI 对象（建位图、画刷）等 Codex T-247 的题稿。
+    Codex T-249（子号表、GetSystemMetrics 题稿）到了就照它，没到先自己写题。之后是主线轮（照 BACKLOG.md 往下）；
+    再下一组的定型轮做 GDI 对象（建位图、画刷，Codex T-247 的题稿在桥上 `研究成果/Codex/成品/T-247/`）。
     另记：Codex T-236 建议开子进程改用 `posix_spawn` 加苹果公开的 `POSIX_SPAWN_CLOEXEC_DEFAULT`，默认不带任何 fd，只放要交的，从根上不漏；
     T-238 审完了（X-057，桥上 `研究成果/Codex/成品/T-238/`），这一轮一起修 3 处：同一个文件的两个句柄交过去后在子进程里分成两个对象
     （按父表里同一个 Arc 分组，一组只交一个 fd）；显式清单最多读 65536 字节、超了悄悄截尾（读全或明确报错，先问真 Windows 过长时答什么）；

@@ -107,7 +107,7 @@ fn ready<H: Host>(object: &Object<H>, take: bool) -> Result<Got, Status> {
         Object::Event(event) => Ok(event.is_set().into()),
         // 信号量计数大于 0 就算触发，等到一次减 1（文档「Semaphore Objects」，/semaphore_twice_then_empty）
         Object::Semaphore(semaphore) if take => Ok(semaphore.take().into()),
-        Object::Semaphore(semaphore) => Ok((semaphore.count() > 0).into()),
+        Object::Semaphore(semaphore) => Ok(semaphore.available().into()),
         // 互斥体没人拥有、或者就是调用的线程拥有，算触发（文档「Mutex Objects」，/mutant_recursive、/mutant_held_elsewhere）
         Object::Mutant(mutant) if take => Ok(match mutant.take() {
             None => Got::No,

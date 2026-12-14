@@ -153,7 +153,10 @@ impl Mutant {
         crate::wait::changed();
     }
 
+    /// 计数、是不是调用的线程拥有、被放弃了没有（`NtQueryMutant`）。先锁 `gate` 再看：全都要的正在一个个拿时，等它拿完再看
+    /// （和 [`crate::Semaphore::count`] 一样，Codex T-248）。`gate` 已经锁着的地方不能调
     pub fn basic(&self) -> Basic {
+        let _gate = self.gate();
         let state = self.state();
         Basic {
             count: 1 - state.depth as i32,
