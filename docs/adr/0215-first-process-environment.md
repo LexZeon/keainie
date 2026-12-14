@@ -59,4 +59,10 @@ ADR 0133 当时说：给 Windows 程序的环境变量（PATH、SystemRoot、TEM
   等底座有了自己的环境（和注册表的 ComputerName）就存进环境里。
   测试：`computer_names_look_like_new_windows_installs`（样子、15 个字、哪些不算能用的名字）、`computer_name_is_made_once_and_kept`（第一次生成、读回同一个、坏了重新生成）。
   `DESKTOP-` 这个样子没有问真 Windows（GitHub 的机器名是它们自己起的），只当常见的样子用。
-
+- 2026-12-13 顾问审 f36997b 指出：电脑名存在 `std::env::temp_dir()/keainie-base`，Mac 上那是 `/var/folders/…/T`，系统会定期清掉好几天没碰的文件，
+  一清电脑名就变了（「生成一次、之后不变」不成立，按电脑名认机器的程序会当成新机器），C: 盘也放在那里，上面的东西也会没。
+  **改了**：底座自己的东西放在 Keainie 的根目录下面的 `base`（`KEAINIE_HOME`，没有就是 `~/.keainie`；`run::base_folder`），电脑名是 `base/computer-name`，
+  C: 盘是 `base/drive_c`。和 Keainie 的环境（`envs`）分开放，不碰它们。现在还是整个底座一份；以后底座有了自己的环境，
+  再挪进每个环境的文件夹，和 B117（着色器缓存也在临时文件夹）一起定「环境自己的东西放哪」。旧位置的不搬（只有开发时跑过）。
+  新测试 `base_folder_is_kept_under_keainie_home` 先编译不过（`KEAINIE_HOME`、`HOME`、空值、都没有，没设 `KEAINIE_HOME` 时真的位置不在临时文件夹里）。
+  cmd 连开两次：第一次在新位置生成 DESKTOP-2QRO1EG，第二次读回同一个，`%TEMP%` 照旧。

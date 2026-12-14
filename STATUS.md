@@ -322,3 +322,4 @@
 | 2026-12-13 | 「全都要」在锁里一起看一起拿，不再拿了又放回去（顾问审出的两处），整卷 1488 / 1553 | [ADR 0179](docs/adr/0179-wait-for-single-object.md) |
 | 2026-12-13 | 窗口层第一步：接上每个进程都调的两个窗口调用（回调表、系统 DPI 96），记事本下一个缺全局原子 | [ADR 0214](docs/adr/0214-own-window-layer.md) |
 | 2026-12-13 | CLI 的字也从语言文件里取（和 App 同一份、挑语言跟着 App），光盘这一块搬完 | [ADR 0213](docs/adr/0213-ui-text-in-replaceable-language-files.md) |
+| 2026-12-13 | 底座的电脑名、C: 盘从会被系统清掉的临时文件夹挪到 ~/.keainie/base（顾问审出的） | [ADR 0215](docs/adr/0215-first-process-environment.md) |

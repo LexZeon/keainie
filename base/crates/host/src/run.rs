@@ -161,7 +161,7 @@ fn standard_handles(calls: &Calls<Mac, Current>, start: &mut Start, inherited: &
 /// 底座从 Mac 这边开的第一个进程的起始环境（ADR 0215）：照真 Windows 的默认环境造，处理器那几项照这台机器，
 /// 电脑名是这个环境第一次起时生成、存在底座自己的文件夹里的那个。Mac 的环境变量不给（ADR 0133）。
 pub fn default_environment() -> Result<Vec<String>, Error> {
-    let folder = std::env::temp_dir().join("keainie-base");
+    let folder = base_folder()?;
     std::fs::create_dir_all(&folder).map_err(|e| Error::File(folder.clone(), e))?;
     let computer = computer_name_in(&folder).map_err(|e| Error::File(folder.join("computer-name"), e))?;
     #[cfg(target_arch = "x86_64")]
@@ -174,6 +174,20 @@ pub fn default_environment() -> Result<Vec<String>, Error> {
     #[cfg(not(target_arch = "x86_64"))]
     let vendor = String::new();
     Ok(base_nt::start::default_environment(&crate::calls::machine(), &vendor, &computer))
+}
+
+/// 底座自己的文件夹（电脑名、C: 盘放在这里）：Keainie 的根目录（`KEAINIE_HOME`，没有就是 `~/.keainie`）下面的 `base`。
+/// 不放 Mac 的临时文件夹：系统会定期清掉好几天没碰的文件，一清电脑名就变了、C: 盘上的东西也没了（ADR 0215「后来」，顾问审 f36997b）。
+/// 和 Keainie 的环境（`envs`）分开放，不碰它们；以后底座有了自己的环境，再挪进每个环境的文件夹（和 B117 一起定）。
+pub fn base_folder() -> Result<std::path::PathBuf, Error> {
+    base_folder_from(|name| std::env::var_os(name))
+        .ok_or(Error::Unsupported("没有 HOME 环境变量，不知道底座的文件夹放在哪"))
+}
+
+fn base_folder_from(var: impl Fn(&str) -> Option<std::ffi::OsString>) -> Option<std::path::PathBuf> {
+    let set = |name: &str| var(name).filter(|v| !v.is_empty()).map(std::path::PathBuf::from);
+    let root = set("KEAINIE_HOME").or_else(|| set("HOME").map(|home| home.join(".keainie")))?;
+    Some(root.join("base"))
 }
 
 /// 这个环境的电脑名（ADR 0215「后来」）：`folder/computer-name` 里存着能用的就用它；没有或者坏了，用随机数生成一个再存下来。
@@ -221,11 +235,11 @@ fn system_folder(ntdll: &Path) -> Result<std::path::PathBuf, Error> {
 
 /// ntdll.dll 自己找 dll 时要的盘（ADR 0164）。
 /// - Z: 对 Mac 的 `/`：程序路径、当前文件夹都写成 `Z:\…`（`base_nt::start::windows_path`，和 Wine 一样）。
-/// - C: 对底座自己的文件夹（这台 Mac 的临时文件夹里的 `keainie-base/drive_c`，里面先建好 `windows`），
+/// - C: 对底座自己的文件夹（[`base_folder`] 里的 `drive_c`，里面先建好 `windows`），
 ///   `C:\windows\system32` 只读地挂 ntdll.dll 所在的文件夹：Wine 的 ntdll 照「程序所在文件夹、当前文件夹、
 ///   `C:\windows\system32`、`C:\windows\system`、`C:\windows`」找 kernel32.dll 这些（文档「Dynamic-link library search order」）。
 fn set_drives(drives: &files::Drives, system: &Path) -> Result<(), Error> {
-    let c = std::env::temp_dir().join("keainie-base").join("drive_c");
+    let c = base_folder()?.join("drive_c");
     std::fs::create_dir_all(c.join("windows")).map_err(|e| Error::File(c.clone(), e))?;
     // 起始环境里提到的文件夹（TEMP、用户文件夹这些，ADR 0215）先建好
     for folder in base_nt::start::default_folders() {
@@ -328,6 +342,30 @@ pub fn run_in_ntdll(
 
 #[cfg(test)]
 mod tests {
+    /// 底座自己的东西（电脑名、C: 盘）放在 Keainie 的根目录下面，不放系统会定期清的临时文件夹（ADR 0215「后来」，顾问审 f36997b）
+    #[test]
+    fn base_folder_is_kept_under_keainie_home() {
+        use std::ffi::OsString;
+        use std::path::PathBuf;
+        let vars = |pairs: &'static [(&str, &str)]| {
+            move |name: &str| pairs.iter().find(|(n, _)| *n == name).map(|(_, v)| OsString::from(v))
+        };
+        assert_eq!(
+            super::base_folder_from(vars(&[("KEAINIE_HOME", "/k"), ("HOME", "/h")])),
+            Some(PathBuf::from("/k/base"))
+        );
+        assert_eq!(super::base_folder_from(vars(&[("HOME", "/h")])), Some(PathBuf::from("/h/.keainie/base")));
+        assert_eq!(
+            super::base_folder_from(vars(&[("KEAINIE_HOME", ""), ("HOME", "/h")])),
+            Some(PathBuf::from("/h/.keainie/base"))
+        );
+        assert_eq!(super::base_folder_from(vars(&[("HOME", "")])), None);
+        if std::env::var_os("KEAINIE_HOME").is_none() {
+            let real = super::base_folder().unwrap();
+            assert!(!real.starts_with(std::env::temp_dir()), "{} 在临时文件夹里", real.display());
+        }
+    }
+
     /// 电脑名第一次生成、存下来，以后读回同一个；文件坏了就重新生成（ADR 0215「后来」）
     #[test]
     fn computer_name_is_made_once_and_kept() {

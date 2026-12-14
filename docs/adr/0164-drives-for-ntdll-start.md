@@ -16,7 +16,7 @@ ntdll.dll 找 kernel32.dll 的顺序（读 Wine 的 `dlls/ntdll/loader.c`，LGPL
 `run_in_ntdll` 开始时配好三样（`run::set_drives`）：
 
 1. **Z: 对 Mac 的 `/`**，和程序路径的写法对上。
-2. **C: 对底座自己的文件夹**：这台 Mac 的临时文件夹里的 `keainie-base/drive_c`，里面先建好 `windows`。几次运行共用，不碰用户的环境。
+2. **C: 对底座自己的文件夹**：这台 Mac 的临时文件夹里的 `keainie-base/drive_c`（2026-12-13 起挪到 `~/.keainie/base/drive_c`，ADR 0215「后来」），里面先建好 `windows`。几次运行共用，不碰用户的环境。
    以后到了要给用户用的时候，C: 跟着环境走，那时再定。
 3. **`C:\windows\system32` 只读地挂 ntdll.dll 所在的文件夹**（运行时的 `lib/wine/x86_64-windows`）。里面就是 Wine 的 PE dll，
    不需要 Wine 前缀那种占位的假 dll。

@@ -58,5 +58,5 @@ ADR 0168 以后，整卷探针经底座答到第 208 道、180 道对上。对�
 
   还是卡在开管道（`NtCreateNamedPipeFile`）。
 - **底座给程序的进程号是 0**（真 Windows 不给普通程序这个号）。探针的临时文件夹因此总叫 `keainie-answers-0`。
-  被停掉的那次没删掉，下一次就建不了，要先删 `$TMPDIR/keainie-base/drive_c/windows/keainie-answers-0`。
+  被停掉的那次没删掉，下一次就建不了，要先删 `$TMPDIR/keainie-base/drive_c/windows/keainie-answers-0`。（2026-12-13 起 C: 盘在 `~/.keainie/base/drive_c`，ADR 0215「后来」）
   进程号要照真 Windows 给一个不是 0、每次不一样的，记进下一步。
