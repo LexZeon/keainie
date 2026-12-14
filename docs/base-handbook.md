@@ -364,9 +364,12 @@
     **定型轮 ② 做完了**（[ADR 0224](adr/0224-gdi-table-and-stock-objects.md)）：GDI 对象表（布局进 `wine.rs`、受版本核对管）、
     库存对象 0～19、默认位图、系统颜色画刷照真 Windows 答，删了照样在；GetStockObject(20)、(21) 是借来的 gdi32 自己答的，改不了。
     底座上 window.exe 窗口题对上 130 → 158，往下到屏幕的 DC（NtUserGetDCEx）和建窗口那一串。整卷 1614 / 1679 不变。
-    **下一轮是探路轮**：建窗口那一串（注册类、建、显示、收消息）和屏幕的 DC，按 window.exe 在底座上缺的次序列清单、定先后。第一条命令：
-    `S=/private/tmp/claude-501/s/707370732437/scratchpad; KEAINIE_BASE_VERBOSE=1 $S/base-target/x86_64-apple-darwin/release/keainie-base --ntdll-start $S/rt-0012/lib/wine/x86_64-windows/ntdll.dll $S/b260/window.exe 2>&1 >/dev/null | grep 还没做`。
-    再之后一轮主线。
+    **探路轮做完了**（[ADR 0225](adr/0225-window-chain-map.md)）：没做的窗口调用答 C0000002，被 RegisterClassExW、CreateWindowExW 当成了原子和窗口句柄
+    （register、created 两道是假的对上，实际 156），接着拿假句柄用就崩；窗口过程要底座在系统调用里反过来调用程序（用户态回调），底座还没有。
+    先后：没做的窗口调用答失败的值 → 用户态回调 → 窗口类（先问真 Windows）→ 看不见的窗口 → 显示和消息 → 屏幕的 DC 和画。
+    **下一轮是主线轮**：launcher.rs、diagnose.rs 的界面文字（Codex T-253 的表在桥上 `研究成果/Codex/成品/T-253/`，先处理内部标志再译展示文字）。
+    **再下一轮是定型轮 ③**：没做的窗口调用答失败的值（Wine 原型答 NTSTATUS 的 56 个照旧答 C0000002，名单进 `wine.rs`）。第一条命令：
+    `grep -hE "^W32KAPI NTSTATUS +WINAPI +Nt(User|Gdi)" ~/.keainie/build/wine-cx/src/wine/include/ntuser.h ~/.keainie/build/wine-cx/src/wine/include/ntgdi.h | wc -l`（应是 56）。
     GDI 对象（Codex T-247 的题稿在桥上 `研究成果/Codex/成品/T-247/`）。顾问提醒（ADR 0214 第 1 条，按游戏那一片划范围）：
     题分两半，先问游戏窗口要的那一半（GetStockObject 的画刷、系统颜色画刷 COLOR_WINDOW+1、GetDC/ReleaseDC、BeginPaint/EndPaint、擦背景的 FillRect）；
     字体、文字、位图、DIB 是记事本要的，等 D3D11 小程序在底座上画出三角形以后再做。之后主线轮搬 archive.rs、steam.rs 的界面文字（Codex T-252 的表）。

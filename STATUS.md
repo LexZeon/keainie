@@ -340,3 +340,4 @@
 | 2026-12-14 | 压缩包、Steam 启动器的界面文字搬进语言文件（48 句，配了英文），漏扫的检查修好了，steam sync 的提示补上环境名 | [ADR 0213](docs/adr/0213-ui-text-in-replaceable-language-files.md) |
 | 2026-12-14 | 程序要的地址一部分在底座手里时整段占下来、不再先还给 Mac（不会再撞上地址被占），要求高地址的从高往低挑；一道偶发的 32 位题改稳了 | [ADR 0223](docs/adr/0223-hold-partly-spare-ranges.md) |
 | 2026-12-14 | 底座给 Wine 的绘图库放好 GDI 对象表：系统自带的画刷、画笔、字体、调色板和系统颜色画刷照真 Windows 答，窗口题对上 130 到 158 | [ADR 0224](docs/adr/0224-gdi-table-and-stock-objects.md) |
+| 2026-12-14 | 探路建窗口：没做的窗口调用被当成了成功（两道题是假的对上），窗口过程要底座反过来调用程序，定下先后 | [ADR 0225](docs/adr/0225-window-chain-map.md) |
