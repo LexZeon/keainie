@@ -153,9 +153,7 @@ pub fn in_prefix(prefix: &Path) -> Vec<u32> {
 
 // 子程序可能继承 WINEPREFIX。看守只处理仍在指定环境里的 Wine 加载器和服务端。
 fn guarded_wine_process(data: &[u8], prefix: &Path) -> bool {
-    let Some(exec) = exec_path(data) else { return false };
-    let name = Path::new(&exec).file_name().and_then(|s| s.to_str());
-    matches!(name, Some("wine" | "wine64" | "wine-preloader" | "wine64-preloader" | "wineserver"))
+    exec_path(data).is_some_and(|exec| wine_image(&exec))
         && parse_procargs(data).is_some_and(|(_, env)| has_prefix(&env, prefix))
 }
 
@@ -197,8 +195,10 @@ pub fn role(exec: &str, argv: &[String]) -> Role {
         return Role::Program;
     };
     let (name, args) = rest.split_once(' ').unwrap_or((rest, ""));
-    // msiexec 平时是装程序的（算程序），只有 /V 是 Windows Installer 服务
-    let service = WINE_SERVICES.contains(&name) || (name == "msiexec.exe" && args.trim_start().starts_with("/v"));
+    // msiexec 平时是装程序的（算程序），只带一个 /V（或 -V）、别的什么都不做时才是 Windows Installer 服务。
+    // Wine 的 programs/msiexec 认整个选项、不分大小写，有安装工作时先装（Codex T-221，ADR 0212）
+    let only_service = matches!(args.split_whitespace().collect::<Vec<_>>()[..], ["/v" | "-v"]);
+    let service = WINE_SERVICES.contains(&name) || (name == "msiexec.exe" && only_service);
     if service {
         Role::Service
     } else {
@@ -215,6 +215,8 @@ pub enum Session {
     Idle,
     /// wineserver 在，还有程序（或认不出来的进程）。
     Busy,
+    /// 说不准（ADR 0212）：有 Wine 进程读不到它在哪个环境、是什么，或者进程表都没读到。不当空着，也不当没了
+    Unsure,
 }
 
 /// 由环境里各个 Wine 进程的身份得出会话状态。
@@ -231,34 +233,93 @@ pub fn session_of(roles: impl IntoIterator<Item = Role>) -> Session {
     }
 }
 
-/// 这个环境现在的会话：只看 Wine 的加载器和服务端（和看守认的一样），别的 unix 进程不算。
-pub fn session(prefix: &Path) -> Session {
-    let me = std::process::id();
-    session_of(sys::all_pids().into_iter().filter(|pid| *pid != me).filter_map(|pid| {
-        let data = sys::procargs(pid)?;
-        if !guarded_wine_process(&data, prefix) {
-            return None;
-        }
-        let (argv, _) = parse_procargs(&data)?;
-        Some(role(&exec_path(&data)?, &argv))
-    }))
+/// 扫描时看到的一个进程（ADR 0212）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Sighting {
+    /// 这个环境里的 Wine 进程，是什么
+    Is(Role),
+    /// 不是这个环境的 Wine 进程
+    Other,
+    /// 是 Wine 的，但读不到它在哪个环境、是什么（刚开始、正要退出、读的时候变了）
+    Unsure,
 }
 
-/// 等会话结束（为了能测试，扫描、停服务端、等一会都由调用方给）：会话空闲（只剩留着的服务端和 Wine 的服务）就停一次服务端；
-/// 还有程序就只等，不动它。会话没了返回 true；`more` 说时间到了返回 false。
+fn wine_image(path: &str) -> bool {
+    let name = Path::new(path).file_name().and_then(|s| s.to_str());
+    matches!(name, Some("wine" | "wine64" | "wine-preloader" | "wine64-preloader" | "wineserver"))
+}
+
+/// 一个进程：`data` 是 `KERN_PROCARGS2` 读到的（读不到是 None），`image` 是它的映像路径（只在读不到时要）。
+/// 只看 Wine 的加载器和服务端（和看守认的一样），别的 unix 进程不算。
+pub fn sighting(data: Option<&[u8]>, image: Option<&Path>, prefix: &Path) -> Sighting {
+    let exec = data.and_then(exec_path).or_else(|| image.map(|p| p.to_string_lossy().into_owned()));
+    match exec {
+        Some(exec) if wine_image(&exec) => match data.and_then(parse_procargs) {
+            Some((argv, env)) if has_prefix(&env, prefix) => Sighting::Is(role(&exec, &argv)),
+            Some(_) => Sighting::Other,
+            None => Sighting::Unsure,
+        },
+        _ => Sighting::Other,
+    }
+}
+
+/// 由扫描看到的得出会话状态（`listed`：进程表读到了没有）。有说不准的进程时，只有「确实有程序在用」能确定，
+/// 空着、没了都不能确定：读不到的那个可能就是程序，也可能就是服务端。
+pub fn session_from(listed: bool, seen: impl IntoIterator<Item = Sighting>) -> Session {
+    if !listed {
+        return Session::Unsure;
+    }
+    let (mut roles, mut unsure) = (Vec::new(), false);
+    for s in seen {
+        match s {
+            Sighting::Is(r) => roles.push(r),
+            Sighting::Unsure => unsure = true,
+            Sighting::Other => {}
+        }
+    }
+    match session_of(roles) {
+        Session::Busy => Session::Busy,
+        _ if unsure => Session::Unsure,
+        known => known,
+    }
+}
+
+/// 这个环境现在的会话。
+pub fn session(prefix: &Path) -> Session {
+    let me = std::process::id();
+    let pids = sys::all_pids();
+    let listed = !pids.is_empty();
+    session_from(
+        listed,
+        pids.into_iter().filter(|pid| *pid != me).map(|pid| {
+            let data = sys::procargs(pid);
+            let image = if data.is_none() { sys::image_path(pid) } else { None };
+            sighting(data.as_deref(), image.as_deref(), prefix)
+        }),
+    )
+}
+
+/// 连续几次看到空着才停（ADR 0212）：交接时旧程序刚走、新的还没读到，只会空一下（Codex T-221）。每次之间等 0.1 秒，约 0.2 秒
+pub const STEADY: usize = 3;
+
+/// 等会话结束（为了能测试，扫描、停服务端、等一会都由调用方给）：连续 [`STEADY`] 次看到空着（只剩留着的服务端和 Wine 的服务）
+/// 才停一次服务端；还有程序、说不准就只等，不动它。会话没了返回 true；`more` 说时间到了，最后再看一次，还没没就返回 false。
 pub fn settle(mut scan: impl FnMut() -> Session, mut stop: impl FnMut(), mut more: impl FnMut() -> bool) -> bool {
-    let mut stopped = false;
+    let (mut idle, mut stopped) = (0, false);
     loop {
         match scan() {
             Session::Gone => return true,
-            Session::Idle if !stopped => {
-                stop();
-                stopped = true;
+            Session::Idle => {
+                idle += 1;
+                if idle >= STEADY && !stopped {
+                    stop();
+                    stopped = true;
+                }
             }
-            Session::Idle | Session::Busy => {}
+            Session::Busy | Session::Unsure => idle = 0,
         }
         if !more() {
-            return false;
+            return scan() == Session::Gone;
         }
     }
 }
@@ -504,14 +565,15 @@ mod tests {
     fn settle_stops_an_idle_server_once_and_never_a_busy_one() {
         use Session::*;
         // 依次看到的会话、最多等几次；结果、停了几次
-        let cases: [(&[Session], usize, bool, usize); 6] = [
+        let cases: [(&[Session], usize, bool, usize); 7] = [
             (&[Gone], 5, true, 0),
-            (&[Idle, Idle, Gone], 5, true, 1),
+            (&[Idle, Idle, Gone], 5, true, 0),
+            (&[Idle, Idle, Idle, Gone], 5, true, 1),
             (&[Busy, Busy, Idle, Idle, Idle, Gone], 9, true, 1),
             (&[Busy; 20], 5, false, 0),
             (&[Idle; 20], 5, false, 1),
             // 空闲时停过一次以后又来了程序：只等，不再停
-            (&[Idle, Busy, Busy, Idle, Gone], 9, true, 1),
+            (&[Idle, Idle, Idle, Busy, Busy, Idle, Idle, Idle, Gone], 12, true, 1),
         ];
         for (seen, limit, gone, stops) in cases {
             let (mut at, mut stopped, mut waits) = (0, 0, 0);
@@ -530,6 +592,118 @@ mod tests {
             assert_eq!((result, stopped), (gone, stops), "{seen:?}");
         }
     }
+    #[test]
+    fn msiexec_is_a_service_only_when_it_has_nothing_else_to_do() {
+        // Codex T-221：选项要整个是 /V（Wine 的 programs/msiexec 不分大小写、也认 -V），后面还有安装工作的算程序
+        let loader = "/rt/bin/wine-preloader";
+        let msiexec = r"C:\windows\system32\msiexec.exe";
+        for (rest, expected) in [
+            (&["/V"][..], Role::Service),
+            (&["/v", ""], Role::Service),
+            (&["-V"], Role::Service),
+            (&["/Version", "/i", "sample.msi"], Role::Program),
+            (&["/V", "/i", "sample.msi"], Role::Program),
+            (&["/i", "sample.msi", "/V"], Role::Program),
+            (&["/Vx"], Role::Program),
+            (&[], Role::Program),
+        ] {
+            let line: Vec<&str> = std::iter::once(msiexec).chain(rest.iter().copied()).collect();
+            assert_eq!(role(loader, &argv(&line)), expected, "{rest:?}");
+        }
+    }
+
+    /// 照给的会话一个一个看，最多等 `limit` 次；返回结果和在第几次看以后停的
+    fn settle_on(seen: &[Session], limit: usize) -> (bool, Vec<usize>) {
+        let (at, mut stops, mut waits) = (Cell::new(0), Vec::new(), 0);
+        let result = settle(
+            || {
+                let s = seen[at.get().min(seen.len() - 1)];
+                at.set(at.get() + 1);
+                s
+            },
+            || stops.push(at.get()),
+            || {
+                waits += 1;
+                waits <= limit
+            },
+        );
+        (result, stops)
+    }
+
+    #[test]
+    fn settle_stops_only_after_steady_idleness() {
+        use Session::*;
+        // 交接时只空了一下：不停（Codex T-221）
+        assert_eq!(settle_on(&[Busy, Idle, Busy, Gone], 9), (true, vec![]));
+        assert_eq!(settle_on(&[Idle, Idle, Busy, Idle, Idle, Busy, Gone], 9), (true, vec![]));
+        // 连续三次都空着才停，停一次
+        assert_eq!(settle_on(&[Busy, Idle, Idle, Idle, Gone], 9), (true, vec![4]));
+        assert_eq!(settle_on(&[Idle; 20], 9), (false, vec![3]));
+        // 读不全的那次不算空着
+        assert_eq!(settle_on(&[Idle, Idle, Unsure, Idle, Idle, Busy, Gone], 9), (true, vec![]));
+        assert_eq!(settle_on(&[Unsure; 20], 9), (false, vec![]));
+    }
+
+    #[test]
+    fn settle_looks_once_more_when_time_is_up() {
+        use Session::*;
+        // 等到时间了，最后再看一次：这时没了就算没了
+        assert_eq!(settle_on(&[Busy, Busy, Gone], 1), (true, vec![]));
+        assert_eq!(settle_on(&[Busy, Busy, Busy], 1), (false, vec![]));
+    }
+
+    #[test]
+    fn what_a_scan_sees_in_one_process() {
+        use std::path::Path;
+        let prefix = Path::new("/envs/a/prefix");
+        // KERN_PROCARGS2 的样子：argc、可执行文件、参数、环境变量
+        let args = |exec: &str, argv: &[&str], env: &[&str]| {
+            let mut d = (argv.len() as i32).to_ne_bytes().to_vec();
+            d.extend_from_slice(exec.as_bytes());
+            d.extend_from_slice(&[0, 0, 0]);
+            for s in argv.iter().chain(env) {
+                d.extend_from_slice(s.as_bytes());
+                d.push(0);
+            }
+            d
+        };
+        let here = "WINEPREFIX=/envs/a/prefix";
+        let game = args("/rt/bin/wine-preloader", &[r"C:\game\game.exe"], &[here]);
+        let service = args("/rt/bin/wine-preloader", &[r"C:\windows\system32\services.exe"], &[here]);
+        let server = args("/rt/bin/wineserver", &["/rt/bin/wineserver", "-p30"], &[here]);
+        let elsewhere = args("/rt/bin/wine-preloader", &[r"C:\game\game.exe"], &["WINEPREFIX=/envs/b/prefix"]);
+        let shell = args("/bin/zsh", &["-zsh"], &[here]);
+        let wine = Some(Path::new("/rt/bin/wine-preloader"));
+        assert_eq!(sighting(Some(&game), wine, prefix), Sighting::Is(Role::Program));
+        assert_eq!(sighting(Some(&service), wine, prefix), Sighting::Is(Role::Service));
+        assert_eq!(sighting(Some(&server), Some(Path::new("/rt/bin/wineserver")), prefix), Sighting::Is(Role::Server));
+        assert_eq!(sighting(Some(&elsewhere), wine, prefix), Sighting::Other);
+        assert_eq!(sighting(Some(&shell), Some(Path::new("/bin/zsh")), prefix), Sighting::Other);
+        // 读不到参数、读到的对不上（说有 9 个参数，只有 2 个串）：是 Wine 的就不能确定
+        assert_eq!(sighting(None, wine, prefix), Sighting::Unsure);
+        let mut broken = game.clone();
+        broken[..4].copy_from_slice(&9i32.to_ne_bytes());
+        assert_eq!(sighting(Some(&broken), wine, prefix), Sighting::Unsure);
+        assert_eq!(sighting(None, Some(Path::new("/usr/sbin/cfprefsd")), prefix), Sighting::Other);
+        // 连映像都看不到（已经退出、不是这个用户的）：不算
+        assert_eq!(sighting(None, None, prefix), Sighting::Other);
+    }
+
+    #[test]
+    fn a_session_with_unsure_processes_is_never_idle() {
+        use Sighting::{Is, Other, Unsure};
+        let idle = [Is(Role::Server), Is(Role::Service)];
+        assert_eq!(session_from(true, idle), Session::Idle);
+        assert_eq!(session_from(true, [idle[0], idle[1], Unsure]), Session::Unsure);
+        assert_eq!(session_from(true, [Unsure]), Session::Unsure, "服务端可能就是读不到的那个");
+        assert_eq!(session_from(true, [Unsure, Is(Role::Program)]), Session::Unsure, "同上");
+        assert_eq!(session_from(true, [idle[0], Unsure, Is(Role::Program)]), Session::Busy);
+        assert_eq!(session_from(true, [Is(Role::Program), Other]), Session::Gone);
+        assert_eq!(session_from(true, [Other, Other]), Session::Gone);
+        // 进程表都没读到
+        assert_eq!(session_from(false, []), Session::Unsure);
+    }
+
     use std::cell::{Cell, RefCell};
 
     /// 按「第几次看」给出 wineserver 和程序活没活着，跑看守的循环。

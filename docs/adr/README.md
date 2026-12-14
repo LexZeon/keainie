@@ -197,6 +197,7 @@
 | [0191](0191-traps-to-the-program.md) | 除以零、断点、坏指令、特权指令，底座也交给程序（SIGFPE、SIGTRAP、SIGILL，hlt 这类是陷阱号 13 的 SIGSEGV；Rosetta 把读控制寄存器报成坏指令，也认成特权指令）；标准答案第三十二批 3 道。整卷第一次经底座跑完，记分牌「整卷」0 → 27 / 41，对上 1207 / 1325 | 已采用 |
 | [0192](0192-divide-overflow.md) | 除法的商放不下，底座答整数溢出 C0000095：Rosetta 给的和除以零一模一样，解码那条 div/idiv（寄存器、内存、相对 rip、SIB）看除数是不是 0。整卷对上 1208 / 1325 | 已采用 |
 | [0193](0193-raised-exceptions-in-ntdll.md) | 程序自己抛的异常照真 Windows 带标志 0x80、叫「继续」处理函数：Wine 在程序这一侧就交完了，改的是借来的 ntdll.dll（`base/wine-patches/0002`，草稿）；先问了真 Windows 3 道。整卷对上 1214 / 1328 | 已采用 |
+| [0212](0212-explore-rounds-and-lighter-records.md) | 分探路轮和定型轮（每 4 轮：2 轮底座定型、1 轮探路、1 轮主线；探路在本机分支上做，不推不合并、不走门禁，没成写一行）；只有方向、架构、难改的决定才写新 ADR，小步骤写提交说明或原 ADR 的「后来」；没证据的风险先记 BACKLOG，误关游戏、丢数据照旧插队 | 已采用 |
 | [0211](0211-base-starts-child-processes.md) | 底座开子进程：每个子进程另起一个 `keainie-base`（`--child`），父子之间私有的套接字：开始、装好、放行、完整的 32 位退出码；`CreateProcess` 1 → 12 / 15、`NtTerminateProcess` 0 → 14 / 15，整卷 1424 / 1430（共 1459）、41 / 47 | 已采用 |
 | [0210](0210-keep-the-session-30-seconds.md) | 程序都退出后会话再留 30 秒（B112 第 1 条）：`wineserver -p30`；照 Wine 的规矩认「空着」，认不出来的算程序；改设置、换运行时、手柄重启时空着就先停，有程序就等；`--linger 0` 不留；退出 5 秒后再打开 1051 → 105 毫秒，冷启动 1028 → 1006，留着时 97 MB、CPU 2% | 已采用 |
 | [0209](0209-ask-windows-about-child-processes.md) | 先问真 Windows 开子进程（第四十批，`CreateProcess/` 15 道，经公开的 CreateProcessW 开探针自己）：四台服务器、Windows 11 桌面机、k7 答得一样，旧答案一道没变；`compare.awk` 把这组单算一项；整卷 1398 / 1404（共 1459）、41 / 47 | 已采用 |

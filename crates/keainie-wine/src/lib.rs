@@ -761,8 +761,13 @@ impl Runtime for WineRuntime {
             && procs::session(&prefix) != procs::Session::Busy
             && self.wait_idle(home, cfg, Duration::from_secs(10)).is_ok()
             && procs::in_prefix(&prefix).is_empty();
+        let pending = (cfg.gamepad_raw || !sdl) != cfg.gamepad_raw_applied && !restart;
         self.apply_settings(home, cfg, &log_path, None)?;
         let config = self.apply_config(home, cfg, &log_path)?;
+        // 手柄的新设置写好了，但这次没重启会话（还有程序在用、等不到它空着）：说一声，不然以为已经生效了（Codex T-221）
+        if pending {
+            eprintln!("（环境 {} 的手柄设置改好了，环境里还有程序在运行，等它们都退出、下次启动时生效）", cfg.name);
+        }
         if restart {
             self.wait_idle(home, cfg, Duration::from_secs(15))
                 .context("等待手柄设置生效失败，请关闭环境里的程序后重试")?;
@@ -794,15 +799,20 @@ impl Runtime for WineRuntime {
             return Ok(());
         }
         // 以前用 `wineserver -w` 等服务端自己退出（程序都结束后它只留 3 秒）。现在它可能留着等下次启动（ADR 0210）：
-        // 只剩它和 Wine 自带的服务时停掉它；还有程序就只等。
+        // 连续几次都只剩它和 Wine 自带的服务时停掉它；还有程序、说不准就只等（ADR 0212）。
         let start = Instant::now();
         let gone = procs::settle(
             || procs::session(&prefix),
             || {
+                // 停也算在总的时限里：剩下的不够就不停了，最后再看一次（Codex T-221）
+                let left = limit.saturating_sub(start.elapsed()).min(Duration::from_secs(10));
+                if left.is_zero() {
+                    return;
+                }
                 let mut kill = Command::new(self.info.entry.with_file_name("wineserver"));
                 kill.env("WINEPREFIX", &prefix).arg("-k").stdout(Stdio::null()).stderr(Stdio::null());
                 // 这期间服务端自己退出了的话 -k 返回非零，不算错；结果看下一次扫描
-                let _ = run_to_end(&mut kill, Duration::from_secs(10));
+                let _ = run_to_end(&mut kill, left);
             },
             || {
                 std::thread::sleep(Duration::from_millis(100));
