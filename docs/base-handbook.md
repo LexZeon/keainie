@@ -370,10 +370,12 @@
     **主线轮做完了**（ADR 0213 第九轮）：launcher.rs、diagnose.rs 搬进语言文件（62 个键），检查也扫跨行的原样字串了。下一个主线轮搬 doctor.rs（63 行）。
     **定型轮 ③ 做完了**（[ADR 0226](adr/0226-missing-window-calls-answer-failure.md)）：没做的窗口调用答 0（答状态码的 56 个照旧，名单进 `wine.rs`），
     window.exe 不崩了，在注册类失败处正常退出；窗口题 158 → 156（去掉 2 道假的），整卷 1614 / 1679 不变。
-    **下一轮是探路轮**：窗口类的题（Codex T-256 的题稿交了就用它，没交就照文档自己写），问真 Windows：类的原子范围、重名再注册、GetClassInfoExW、UnregisterClassW。第一条命令：
-    `ls ~/Desktop/codex-沟通桥/研究成果/Codex/成品/T-256/ 2>/dev/null; grep -n "RegisterClassExW" tools/nt-answers/window.c`。
-    **再下一轮是定型轮 ④**：用户态回调（KiUserCallbackDispatcher 的摆法进对接表，NtCallbackReturn 跳回发起的地方，先用单测跑一小段 Windows 代码），
-    顺手做 NtUserGetProcessDpiAwarenessContext。Codex T-257 的线索表交了先看。
+    **探路轮做完了**（[ADR 0227](adr/0227-window-classes-map.md)）：窗口类 31 道问了真 Windows，两版一样、Wine 也一样，答案进 `tools/nt-answers/window/`；底座对上 4 道（碰巧）。
+    **下一轮是定型轮 ④：窗口类**（排到用户态回调前面）：（实例、名字）→ 类的表，原子从 0xC000 起分、同名共用，照 ADR 0227 的规矩答
+    NtUserRegisterClassExWOW、NtUserGetClassInfoEx、NtUserUnregisterClass；参数怎么摆进 `wine.rs`。第一条命令：
+    `grep -n "NtUserRegisterClassExWOW\|NtUserGetClassInfoEx\|NtUserUnregisterClass" ~/.keainie/build/wine-cx/src/wine/include/ntuser.h`。
+    **再下一轮是主线轮**：doctor.rs 的界面文字（63 行，先派 Codex 起草键名和英文）。
+    **再往后是定型轮 ⑤：用户态回调**，顺手做 NtUserGetProcessDpiAwarenessContext。Codex T-257 的线索表交了先看。
     GDI 对象（Codex T-247 的题稿在桥上 `研究成果/Codex/成品/T-247/`）。顾问提醒（ADR 0214 第 1 条，按游戏那一片划范围）：
     题分两半，先问游戏窗口要的那一半（GetStockObject 的画刷、系统颜色画刷 COLOR_WINDOW+1、GetDC/ReleaseDC、BeginPaint/EndPaint、擦背景的 FillRect）；
     字体、文字、位图、DIB 是记事本要的，等 D3D11 小程序在底座上画出三角形以后再做。之后主线轮搬 archive.rs、steam.rs 的界面文字（Codex T-252 的表）。
@@ -528,7 +530,7 @@
 | 调试 x86_64 程序把 Rosetta 卡住（2026-12-12 13:46） | 开发者模式是关的时候用 `lldb` 启动 x86_64 的测试程序，60 秒超时后停掉它。从那以后，新启动的 x86_64 程序（包括 Wine）全停在启动那一刻，状态 `U`；系统自带的 x86_64 程序和 arm64 程序正常；编译 DXMT、Wine 也会卡，因为 `winebuild` 是 x86_64 的。停掉残留的 `debugserver` 没用，等 40 分钟也没自己恢复。同一秒系统弹了一个要密码的窗口（`SecurityAgent`），17:00 查过，它还在屏幕上，占着键盘焦点，别的程序到不了前台。**它是不是卡住的原因仍是推断**，系统日志没读到 | 不在这台 Mac 上用 `lldb` 调试 x86_64 程序，也不为了证实原因再试一次 | 看系统自己写的崩溃报告（`~/Library/Logs/DiagnosticReports`），里面有函数名，够用。重启后先用 `wine --version` 和一个自己编的 x86_64 小程序确认恢复，再跑别的。**2026-12-13 用户开了开发者模式**（`DevToolsSecurity -status` 是开着的），要密码的那个窗口不会再因为调试工具弹出来；照旧先看崩溃报告，真要用调试器时，先拿一个自己编的 x86_64 小程序、带短超时试一次，看 x86_64 程序还能不能正常启动 |
 | Mac 非正常重启（2026-12-13 11:25） | 第一次自动跑输入法测试，刚用带补丁 0011 的运行时打开第一个探针（还没送键），系统日志停在 11:24:47 那一刻，开机记录 `uncleanReboot yes`，没有内核崩溃报告，也没有关机记录。之后同一个运行时又打开了 14 次，都没事。用户没有按重启 | 排除了「送按键引起的」：那次 `ime-keys` 还没运行 | 再出现时先看 `/Library/Logs/DiagnosticReports` 有没有 `.panic`，`log show` 看停在哪；同一个运行时第一次打开时多看一眼。测试前提醒用户存好手上的东西 |
 | macOS 的 `write` 碰到坏地址会先写进一半（2026-12-12） | 真 Windows 一个字节都不写；`pwrite` 8 个字节、只有 4 个能读时，文件的前 4 个字节已经变了 | 排除了「不检查、让写的那一步自己发现」 | 已解决：写之前每页碰一下，1.8 纳秒（ADR 0131） |
-| 栈用完那道题在 Server 2025 的某些机器上把整个出题程序弄崩（2026-12-12） | 运行 49072490050：`exception/stack_overflow` 两次都是整个程序退出码 C00000FD，停在这道题，32 位一道没跑；十几分钟前同一个镜像版本（20261207.335.1）的运行 49072260268 全部答完 | 排除了「镜像版本变了」（两次一样）、「这轮的新题引起的」（崩在后面的异常组）、「光是 AVX-512」（6 台机器里 AMD EPYC 9V74 有 AVX-512，交异常用 0x1048 字节，离底还剩 10 KB，没崩，ADR 0153） | 已经扛得住：那组挪进子进程，崩了只丢这一组；每遍都先打出处理器和寄存器区大小。下一步等它再出现，看打出来的处理器是不是带更大寄存器区的（比如 Intel 带 AMX 的） |
+| 栈用完那道题在 Server 2025 的某些机器上把整个出题程序弄崩（2026-12-12） | 运行 49072490050：`exception/stack_overflow` 两次都是整个程序退出码 C00000FD，停在这道题，32 位一道没跑；十几分钟前同一个镜像版本（20261207.335.1）的运行 49072260268 全部答完 | 排除了「镜像版本变了」（两次一样）、「这轮的新题引起的」（崩在后面的异常组）、「光是 AVX-512」（6 台机器里 AMD EPYC 9V74 有 AVX-512，交异常用 0x1048 字节，离底还剩 10 KB，没崩，ADR 0153） | 已经扛得住：那组挪进子进程，崩了只丢这一组；每遍都先打出处理器和寄存器区大小。2026-12-14 又碰上了（运行 49259542145）：Intel Xeon Platinum 8573C，特性位 0x608e7 带 AMX，带扩展状态的 CONTEXT 0x2d2f 字节（约 11.5 KB）比栈上剩的 10 KB 多，猜得对（ADR 0227「顺带」）。不用再追 |
 | debug 编译的底座走 ntdll.dll 自己的启动流程时整个进程卡住（2026-12-13） | `KEAINIE_BASE_VERBOSE=1` 时 5 次都卡，不带时 5 次都照常崩在线程数据块；release 编译 6 次都没卡。卡住时占满一个核，SIGALRM、SIGUSR1 都送不进去，另开的看门狗线程连一句不申请内存的 `write` 都执行不了，像是卡在 Rosetta 里面（多半是翻译用的全局锁）。卡的位置跟着加的跟踪代码挪 | 排除了栈不够：给信号换 1 MB 的备用栈照样卡；排除了底座的系统调用在转圈：卡住前那个调用（`NtOpenFile`）每一步都打印过，正常返回 | **已解决（2026-12-13）**：线程数据块照 Wine 排到 0x3800 以后不卡了，改回原来的布局又卡。原因是调试输出写出了数据块（ADR 0162「进展」第二步） |
 | 内存题偶尔答 C0000018（2026-12-13） | `questions` 测试 17 次里 1 次：`NtMapViewOfSection/address` 先放掉 1 MB、再往里映射，答「地址冲突」。放掉的内存底座直接 `munmap` 还给 Mac，中间底座自己（记答案、Mac 的内存分配器）可能刚好拿走那一段；同一批题一次只跑一组（`turn()`），不是别的测试抢的 | 不是这一轮的改动带来的（只挪了时间；改动前的版本 8 次没碰上，次数太少说明不了） | **解决了（2026-12-14，ADR 0219）**：放掉的盖成 `PROT_NONE` 占位留在底座手里，再要先用留着的；复现测试 200 轮 149 → 0 |
 | 子进程环境里多一项 `PROCESSOR_ARCHITECTURE`（2026-12-13） | 第四十四批给子进程 4 项，子进程看到 5 项（空块看到 1 项）；真 Windows 原样到。临时打印核对过底座交出去的块一字不差，多的那项是子进程里借来的 ntdll.dll 启动时自己补的（它里面有 PROCESSOR_ARCHITECTURE、ProgramW6432 这几个字串，ADR 0215） | 排除了「底座读块、传块时加的」 | 找它在 ntdll.dll 启动的哪一步（Wine 源码当线索），看能不能在那一步之前把块交给它而不让它改；不行就等那一步换成底座自己的 |

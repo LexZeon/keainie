@@ -343,3 +343,4 @@
 | 2026-12-14 | 探路建窗口：没做的窗口调用被当成了成功（两道题是假的对上），窗口过程要底座反过来调用程序，定下先后 | [ADR 0225](docs/adr/0225-window-chain-map.md) |
 | 2026-12-14 | 启动器和诊断报告的界面文字搬进语言文件（62 句，配了英文），检查也能看到生成的启动脚本和说明里的中文了 | [ADR 0213](docs/adr/0213-ui-text-in-replaceable-language-files.md) |
 | 2026-12-14 | 底座还没做的窗口调用如实答失败，程序不再把它当成建好的窗口、崩掉；窗口题去掉 2 道假的对上 | [ADR 0226](docs/adr/0226-missing-window-calls-answer-failure.md) |
+| 2026-12-14 | 窗口类的 31 道题问了真 Windows，两版一样；底座下一步照这个做注册、查、注销窗口类 | [ADR 0227](docs/adr/0227-window-classes-map.md) |
