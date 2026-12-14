@@ -426,7 +426,8 @@
     **映射的文件能写回去，底座整个库一起优化**（[ADR 0248](adr/0248-flush-and-one-codegen-unit.md)，新一组底座的第一轮）：`NtFlushVirtualMemory` 照 2025（地址取整到页、长度不动、Information 0，解除映射的 C0000019），盘上的文件 `msync`。Codex T-280～T-282 和自己出的第五十一批（关掉时删除，`q_dispose.h`）共 65 道新题问过真 Windows 两次。量出加了刷新等事件慢 9 纳秒，这条路没动，函数对齐也一样，改成一块编（`base/Cargo.toml` 的 `codegen-units = 1`）差距就没了，几乎每样还快 2%～11%。整卷新探针 1834 / 1937、按调用 59 / 69（旧探针 1816 → 1817）；真程序 46 / 47、窗口题 208 / 241、三角形 12 / 12、管道 50 / 50 不变。这一轮还修好了 GitHub 上从 39f9074 起一直红的 ci（ADR 0235「后来」：路径里有符号链接时认不出运行时自己的 unix 库）。
     **设成关掉时删除，程序能删文件夹了**（[ADR 0249](adr/0249-dispose-on-close.md)，这一组第二轮）：`NtSetInformationFile` 第 13、64 类。删除记在文件上（`files::OPEN_FILES` 多记一个），最后一个打开关了才删，照 POSIX 删的那个一关就删；按名字找到的答 C0000056（`files::locate`），查标准信息的待删也是真的；只读的（Mac 上没有写的权限）C0000121、不空的文件夹 C0000101。第五十一批 17 / 18（只读那道要等建文件时的属性），目录共享题跟着多对 7 道（以前删不掉文件夹就撞名）。整卷 1834 → 1858 / 1937、按调用 59 / 69；真程序 46 / 47、窗口题 208 / 241、三角形 12 / 12、管道 50 / 50 不变。
     **查卷的容量**（[ADR 0250](adr/0250-volume-capacity.md)，这一组第三轮）：`NtQueryVolumeInformationFile` 第 3、7 类（24、32 个字节），Mac 那边 `fstatfs`（一个簇是盘上的一块，按 512 字节一个扇区，调用者能用的是 f_bavail），`GetDiskFreeSpaceW`、`GetDiskFreeSpaceExW` 在底座上能用了。T-281 的 17 道全对，整卷 1858 → 1875 / 1937、按调用 59 / 69；真程序、窗口题、三角形、管道不变。这一组底座 3 轮做完了。
-    主线轮把 regfile 读文件出错的 6 句搬进了语言文件（ADR 0213 第十八轮，`core.regfile.error.*`，`read_file_with`、`parse_with`）：英文系统下坏的 .reg 报英文，中文和以前一字不差。新一组底座第一轮修了 Codex T-290 挑出的三处（ADR 0249「后来」：先删再清「正在删」、按名字找的前后看 `GONE`；带 FILE_DELETE_ON_CLOSE 的关了等别的打开；照 POSIX 删记在文件上）：整卷 1876 / 1937、按调用 60 / 69，share_all_delete_on_close 对了。**下一轮（这组第二轮）**：第五十二批（T-289，q_basic.h，设基本信息 40 道）真 Windows 跑了两次，先比两次一不一样（49388112944、49389315533），一样就把题、接线、answers.yml 的 later、`SYNC_IN_THE_WHOLE_PROBE` 的三个前缀和答案合进 main，再做第 4 类「设」和建文件时的属性（dispose_readonly 跟着能对）。第一条命令：`gh run view 49389315533 --json status,conclusion`
+    **设属性、设时间、建文件带属性**（[ADR 0251](adr/0251-file-attributes-and-times.md)，这一组第二轮，开发流程 v4 的第一轮，[ADR 0252](adr/0252-dev-process-v4.md)）：第五十二批 40 道合进来（`q_basic.h`），`NtSetInformationFile` 第 4 类能设了，`NtCreateFile` 带的属性留下。Mac 能表达的用 Mac 的（只读是写权限、隐藏是 `UF_HIDDEN`、创建和写入是 Mac 的时间），别的记在扩展属性 `io.github.lexzeon.keainie.ntbasic`（`base/crates/host/src/winmeta.rs`），带文件指纹，对不上就照 Mac 答。整卷 1878 → 1915 / 1977、按调用 60 / 69，没对的两道是 `SetFileAttributesW`：Wine 的 kernelbase 只要同步权限就去设，底座照真 Windows 答 C0000022。**下一轮（这组第三轮）**：改借来的 kernelbase，`SetFileAttributesW` 打开时要 FILE_WRITE_ATTRIBUTES（`base/wine-patches` 第二栏），同时出第五十三批（写过以后存档位、清空和换新带属性、文件夹只读）问真 Windows。检查用 `tools/base-round/round.sh`（见「开发流程 v4」）。第一条命令：`sed -n 2997,3035p ~/.keainie/build/wine-dev/src/wine/dlls/kernelbase/file.c`（开发目录里已有源码；先 `git -C ~/.keainie/build/wine-dev/src/wine status --short` 看有没有别人的改动，改完 `scripts/wine-dev.sh build ~/.keainie/build/wine-dev kernelbase` 几秒重编，补丁存成 `base/wine-patches/0003`，记分牌算「再加改答案的 Wine 补丁」那一栏，ADR 0193）。第五十三批（T-291，32 道）已在真 Windows 跑两次（49397910116、49397942225），`python3 -I tools/base-round/take-answers.py 49397910116 49397942225` 看两次一不一样
+    主线轮把 regfile 读文件出错的 6 句搬进了语言文件（ADR 0213 第十八轮，`core.regfile.error.*`，`read_file_with`、`parse_with`）：英文系统下坏的 .reg 报英文，中文和以前一字不差。新一组底座第一轮修了 Codex T-290 挑出的三处（ADR 0249「后来」：先删再清「正在删」、按名字找的前后看 `GONE`；带 FILE_DELETE_ON_CLOSE 的关了等别的打开；照 POSIX 删记在文件上）：整卷 1876 / 1937、按调用 60 / 69，share_all_delete_on_close 对了。第二轮见下一条。
     主线轮搬了运行日志的最后一行和开头的启动记录（ADR 0213 第十五、十六轮）：英文系统下标签和设置那一行都是英文，中文和以前一字不差；两头的框「==== Keainie 启动记录 ====」「==== 下面是程序的输出 ====」不翻，诊断按它们找，新旧日志都认得。主线轮做了注册表预览（ADR 0213 第十七轮）：提醒先按类别去重（`regfile::Risk`，十四类），再搬 30 个键，英文里没有中文了；下一个主线轮搬 regfile 读文件出错的那几句。这一组的主线轮做完了，下一轮回到底座（上面「下一组底座」第一轮）。
     三角形怎么跑：`mkdir -p tri && cp triangle.exe tri/ && ln -s ~/.keainie/components/keainie-dxmt-v0.81-k1/x86_64-windows/{d3d11,dxgi,winemetal}.dll tri/`，
     再在 tri 里 `keainie-base --ntdll-start <运行时>/lib/wine/x86_64-windows/ntdll.dll triangle.exe`。
@@ -599,7 +600,38 @@
 | 启动时间跟着代码摆放变（2026-12-14，ADR 0244） | 已解决（ADR 0246）：原因是 Rosetta 不预先翻译带着 8 GB 零填充段的可执行文件（ADR 0245 量出），底座的代码搬进 dylib 以后空程序启动 59 → 32 毫秒、指令 5.73 → 2.83 亿条 | 排除了工具链变了、退出时写回映射的文件、拿着 OFD 锁退出（ADR 0244）；排除了缺页（ADR 0245）；只是不随机挪地址（-no_pie、8 GB 以后）不会这样 | 测试还是把库静态链进去（现翻），对错不受影响；看时间这一项慢了约 3 纳秒，像是翻译出来的代码摆放，以后再量 |
 | 只读打开的文件在 Mac 上锁不成独占（2026-12-14，ADR 0242） | Mac 的独占锁（F_WRLCK）要能写的 fd，只读的答 EBADF；真 Windows 只读的句柄能锁独占 | 排除了「为上锁另开一个能写的 fd」：只读打开的文件可能本来就写不了（权限、只读的盘） | 退一步在 Mac 上锁成共享：这个进程里照样按独占算，别的进程要独占锁不上，要共享还锁得上（这一点和真 Windows 不一样，没出题）；有程序靠它再说 |
 | 借来的 kernelbase 锁文件时 IO_STATUS_BLOCK 给 0（2026-12-14，ADR 0242） | Wine 的 LockFile、LockFileEx 调 NtLockFile 给 0，真 Windows 对 0 答 C0000005（`NtLockFile/null_iosb`）；照真 Windows，SQLite 就说库锁着 | — | 底座有意照样锁（1 道不对）；有自己的 kernelbase 时改回来 |
+| 属性、时间从扩展属性来的开销（ADR 0251） | 这台 Mac 上取一个扩展属性约 7 微秒（有没有都一样），列名字约 1 微秒；按名字查属性多 1.5 微秒（1.10 倍），列文件夹每次多约 4.6 微秒（8 个文件 1.17 倍，和文件多少无关） | 每个文件都取（列 8 个文件慢 4.5 倍）；sticky 位当记号（`man 2 chmod` 说文件上只有超级用户能设，记号丢了属性悄悄没了）；XATTR_NOSECURITY 这些选项（getxattr 答 EINVAL）；openat 再 flistxattr（9 微秒） | 进程内记住「这个文件夹没有记号」，共享表（ADR 0244）里放一个记号计数，哪个进程打了新记号就加一，计数没变就不问；`..` 那一条看能不能也靠记号（文件夹自己存记录时给下一层文件夹打记号） |
 | arm64 原生时按节设权限 | 现在能按 4 KB 设，靠的是 Rosetta 进程用 4 KB 的页；arm64 进程的页是 16 KB，相邻两节会落在同一页（顾问提醒） | 程序自己申请的内存已经能处理：按最宽的放行（ADR 0135） | exe 的代码节和数据节落在同一页时，macOS 不许又写又执行，做 arm64 时再定 |
+
+## 开发流程 v4（2026-12-14 起，用户要提速：创造力、冒险、不怕失败优先；ADR 0252）
+
+**复盘（用数字说）**：最近 12 个提交每轮 12～16 分钟，底座轮多对 1、17、24 道题；时间多花在三处：
+1. 检查是一条一条敲、一条一条等（整卷、窗口、三角形、管道、真程序、两种架构的测试和 clippy、成对量快慢，7、8 条命令）；
+2. 一轮只做一类（一个信息类、一种参数），同一块能力要切成好几轮，每轮都付一遍检查和记录的固定成本；
+3. 等别人：Codex 的调研、真 Windows 跑两遍，等的时候这条线就停着；从日志里取答案靠手写 Python。
+第五十二批那一轮试了反过来做：不等 T-292，一轮做完属性、4 个时间、建文件时的属性，整卷多对 37 道。
+
+**新做法**：
+- **一轮做一块能力**：挑活按「这一轮能拿下多少题、多少真程序用得上」排，相关的几类一起做（例：设属性 + 设时间 + 建文件带属性）。
+  切太大做不完就把做完的部分提交，剩下的进下一轮；不为了「小步」把一块能力拆成好几轮。
+- **两条线并行**：答案线永远提前 1～2 轮——这一轮动手时，下一块能力的题已经在 answers-probe 上问真 Windows；
+  实现线只做答案已经到了的。取答案：`python3 -I tools/base-round/take-answers.py <运行 1> <运行 2> [--write]`（两次一字不差才写）。
+- **不等，先做**：外面的调研（Codex 的 T-xxx）是复核，不是门槛；自己先定方案做出来，调研交了再对照，挑出的错下一轮修。
+- **检查一条命令**：`tools/base-round/round.sh <这一轮的文件夹> <上一轮的文件夹>`，先并行编、再并行跑，打一页记分牌、逐题和上一轮比；
+  `ROUND_TIME=名字,名字:轮数` 只量这一轮动过的路（`tools/base-bench/bench.c` 现在有按名字查属性、写 4 个字节、列 8 个文件）。
+  本机的参数：`KEAINIE_BASE_RT=$S/rt-0012 KEAINIE_BASE_KEEP=$S/b266-base.keep.tsv CARGO_TARGET_DIR=$S/base-target`。
+- **冒险可以，失败要记**：拿不准的路也可以试，时间上限一轮；没成的照样写进困难地图（试了什么、为什么不成、下次试什么），
+  main 上只进 check.sh 过的。
+- **记录变轻**：提交信息 5 行以内（做了什么、分数、下一步），细节进 ADR；ADR 用固定的五段（背景、真 Windows 怎么答、决定、结果、下一步）。
+- **持续地改（用户补的「持续的修改」）**：每轮收尾都问一句「这一轮最慢、最别扭的是哪里」，改掉一处（脚本、检查、手册里的一条），
+  在下面的「流程改进日志」记一行；每 5 轮再写 3 行复盘（哪里慢、改了什么、下次看什么数），改大的。
+
+**流程改进日志**（新的在下面）：
+- 2026-12-14 第五十二批那轮：检查合成 `tools/base-round/round.sh`（编 19 秒、跑 28 秒，以前手敲 7、8 条要 10 分钟上下），逐题和上一轮比；
+  取答案合成 `take-answers.py`；`bench.c` 加按名字查属性、写、列文件夹三项。教训：脚本里编译命令的参数顺序写反，gcc 把 `bench.c` 当输出删了，
+  从 git 恢复；编出来的东西一律经函数给出输出路径，不用 `sh -c` 拼参数。
+- 同一轮：新加的三项跑分当场抓到列文件夹慢 4.5 倍（每个文件多取一次扩展属性，这台 Mac 上 7 微秒），改成先列名字。
+  教训：动了哪条路就先给那条路加跑分，再改；`ROUND_TIME` 写这一轮动过的路。外面交来的调研（T-292）当天对照，挑出一处真问题（拉早创建时间）。
 
 ## 每轮规矩
 - 每轮开头先看上一次推送的 CI：`gh run list -b main -L 3`，ci、smoke 红的先修再干新活（顾问 2026-12-14：ci 红了 30 来个提交没人发现，ADR 0235「后来」）；没分到机器的由 `requeue.yml` 自动再排（ADR 0031「后来」），answers-probe 分支探题时的红不用管。

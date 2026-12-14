@@ -1,0 +1,139 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# 底座一轮的检查，一条命令（ADR 0252）：先并行编（release、两种架构的测试和 clippy），再并行跑
+# 整卷、窗口题、三角形、管道、真程序、两种架构的测试，最后打一页记分牌，和上一轮逐题比。
+#
+# 用法：tools/base-round/round.sh <这一轮的工作文件夹> [上一轮的工作文件夹]
+#   KEAINIE_BASE_RT     运行时副本（必须，里面有 lib/wine/x86_64-windows/ntdll.dll）
+#   KEAINIE_BASE_KEEP   棘轮的底（answers.sh ratchet 用的 .keep.tsv，没有就不比棘轮）
+#   KEAINIE_BASE_REAL   真程序文件夹（默认 ~/.keainie/base/drive_c/real-programs）
+#   CARGO_TARGET_DIR    x86_64 的编译目录（默认 <工作文件夹>/target）；arm64 用仓库默认的
+#   ROUND_SKIP          不跑的几样，空格分开：whole window triangle pipes real tests clippy
+#   ROUND_TIME          跑完以后和上一轮的程序交替成对量快慢：名字,名字[:轮数]（量的时候别的都停了，不互相挤）
+#
+# 每样的输出在工作文件夹里（whole.tsv、window.out、real.tsv、tests-arm.txt……），记分牌也存一份 score.txt。
+set -u
+here=$(cd "$(dirname "$0")" && pwd)
+repo=$(cd "$here/../.." && pwd)
+W=${1:?用法：round.sh <工作文件夹> [上一轮的工作文件夹]}
+P=${2:-}
+RT=${KEAINIE_BASE_RT:?要 KEAINIE_BASE_RT（运行时副本）}
+N="$RT/lib/wine/x86_64-windows/ntdll.dll"
+REAL=${KEAINIE_BASE_REAL:-$HOME/.keainie/base/drive_c/real-programs}
+SKIP=" ${ROUND_SKIP:-} "
+mkdir -p "$W/bin" "$W/exe"
+W=$(cd "$W" && pwd)
+export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-$W/target}
+B="$W/bin/keainie-base"
+skip() { [[ "$SKIP" == *" $1 "* ]]; }
+started=$(date +%s)
+
+# ---- 第一段：编 ----
+build_bench() { # 和 tools/base-bench/timing.py 的 compile_bench 一样编；输出只给 $1
+    x86_64-w64-mingw32-gcc -O2 -Wall -Wextra -Wno-cast-function-type -o "$1" "$repo/tools/base-bench/bench.c" -ladvapi32
+}
+build_exe() { # 源码比 exe 新才编
+    local out=$1 src=$2; shift 2
+    [ -f "$W/exe/$out" ] && [ "$W/exe/$out" -nt "$src" ] && return 0
+    "$@" "$W/exe/$out" > "$W/exe/$out.log" 2>&1
+}
+(
+    cd "$repo/base" && cargo build -q --release --target x86_64-apple-darwin -p base-host > "$W/build.txt" 2>&1 &&
+        cp "$CARGO_TARGET_DIR/x86_64-apple-darwin/release/keainie-base" \
+            "$CARGO_TARGET_DIR/x86_64-apple-darwin/release/libbase_host.dylib" "$W/bin/"
+) &
+(
+    t="$repo/tools/nt-answers"
+    newest=$(ls -t "$t"/probe.c "$t"/q_*.h | head -1)
+    build_exe probe.exe "$newest" "$t/answers.sh" build
+    build_exe window.exe "$t/window.c" "$t/answers.sh" build-window
+    build_exe bench.exe "$repo/tools/base-bench/bench.c" build_bench
+) &
+if ! skip tests; then
+    (cd "$repo/base" && cargo test -q -p base-host -p base-nt --no-run > /dev/null 2>&1) &
+    (cd "$repo/base" && cargo test -q -p base-host -p base-nt --no-run --target x86_64-apple-darwin > /dev/null 2>&1) &
+fi
+if ! skip clippy; then
+    (cd "$repo/base" && cargo clippy -q -p base-host -p base-nt --all-targets -- -D warnings > "$W/clippy-arm.txt" 2>&1; echo "退出 $?" >> "$W/clippy-arm.txt") &
+    (cd "$repo/base" && cargo clippy -q -p base-host -p base-nt --all-targets --target x86_64-apple-darwin -- -D warnings > "$W/clippy-x86.txt" 2>&1; echo "退出 $?" >> "$W/clippy-x86.txt") &
+fi
+wait
+if [ ! -x "$B" ]; then
+    echo "release 没编过：" && tail -20 "$W/build.txt"
+    exit 1
+fi
+built=$(date +%s)
+
+# ---- 第二段：跑 ----
+if ! skip whole; then
+    (
+        cd "$W/exe" || exit 1
+        KEAINIE_BASE_VERBOSE=1 timeout 300 "$B" --ntdll-start "$N" "$W/exe/probe.exe" > "$W/whole.raw" 2> "$W/whole.err"
+        tr -d '\r' < "$W/whole.raw" > "$W/whole.tsv"
+        LC_ALL=C awk -f "$repo/tools/nt-answers/compare.awk" "$W/whole.tsv" "$repo"/tools/nt-answers/windows/*.tsv > "$W/whole.score"
+        if [ -n "${KEAINIE_BASE_KEEP:-}" ]; then
+            bash "$repo/tools/nt-answers/answers.sh" ratchet "$W/whole.tsv" "$KEAINIE_BASE_KEEP" > "$W/ratchet.txt" 2>&1
+            echo "退出 $?" >> "$W/ratchet.txt"
+        fi
+    ) &
+fi
+if ! skip window; then
+    (cd "$W/exe" && timeout 120 "$B" --ntdll-start "$N" "$W/exe/window.exe" 2> /dev/null | tr -d '\r' > "$W/window.out") &
+fi
+if ! skip triangle; then
+    ("$repo/tools/nt-answers/triangle.sh" "$B" "$N" "$W/triangle" > "$W/triangle.txt" 2>&1) &
+fi
+if ! skip pipes; then
+    (
+        R="$RT/lib/wine/x86_64-windows"
+        win="Z:$(printf '%s' "$R" | tr / '\\')"
+        good=0
+        for _ in $(seq 20); do
+            got=$(cd "$W" && timeout 30 "$B" --ntdll-start "$N" "$R/cmd.exe" /c "echo zz| $win\\sort.exe" 2> /dev/null | tr -d '\r')
+            [ "$got" = "zz" ] && good=$((good + 1))
+        done
+        echo "$good / 20" > "$W/pipes.txt"
+    ) &
+fi
+if ! skip real && [ -d "$REAL" ]; then
+    (
+        bash "$repo/tools/real-programs/run.sh" "$REAL" "$B" --ntdll-start "$N" > "$W/real.tsv" 2> "$W/real.err"
+        bash "$repo/tools/real-programs/score.sh" "$W/real.tsv" > "$W/real.txt" 2>&1
+    ) &
+fi
+if ! skip tests; then
+    (cd "$repo/base" && cargo test -q -p base-host -p base-nt --no-fail-fast > "$W/tests-arm.txt" 2>&1; echo "退出 $?" >> "$W/tests-arm.txt") &
+    (cd "$repo/base" && cargo test -q -p base-host -p base-nt --no-fail-fast --target x86_64-apple-darwin > "$W/tests-x86.txt" 2>&1; echo "退出 $?" >> "$W/tests-x86.txt") &
+fi
+wait
+ran=$(date +%s)
+
+# ---- 记分牌 ----
+{
+    echo "== 底座这一轮（编 $((built - started)) 秒，跑 $((ran - built)) 秒）=="
+    if [ -f "$W/whole.score" ]; then
+        sed -n 's/^题\t/整卷  /p; s/^分数\t/按调用  /p' "$W/whole.score"
+        grep "^没全对" "$W/whole.score" | cut -c1-200
+    fi
+    [ -f "$W/ratchet.txt" ] && echo "棘轮  $(tail -1 "$W/ratchet.txt")；不是新题的：$(grep -vc '新题，还没对\|^退出' "$W/ratchet.txt")"
+    [ -f "$W/window.out" ] && echo "窗口  $(awk -f "$here/wscore.awk" "$W/window.out" "$repo"/tools/nt-answers/window/windows-{2022,2025}.tsv)"
+    [ -f "$W/triangle.txt" ] && echo "三角形  $(tail -1 "$W/triangle.txt")"
+    [ -f "$W/pipes.txt" ] && echo "管道  $(cat "$W/pipes.txt")"
+    [ -f "$W/real.txt" ] && echo "真程序  $(grep -m1 '真程序' "$W/real.txt") $(grep '不对' "$W/real.txt" | tr '\n' ' ')"
+    for a in arm x86; do
+        [ -f "$W/tests-$a.txt" ] && echo "测试 $a  $(grep -c 'test result: ok' "$W/tests-$a.txt") 组过，$(grep -c 'FAILED' "$W/tests-$a.txt") 处失败，$(tail -1 "$W/tests-$a.txt")"
+        [ -f "$W/clippy-$a.txt" ] && echo "clippy $a  $(tail -1 "$W/clippy-$a.txt")"
+    done
+    if [ -n "$P" ] && [ -f "$P/whole.tsv" ] && [ -f "$W/whole.tsv" ]; then
+        echo "-- 和上一轮比（${P}）--"
+        python3 -I "$here/diff.py" "$P/whole.tsv" "$W/whole.tsv" "$repo/tools/nt-answers/windows"
+    fi
+} | tee "$W/score.txt"
+
+# ---- 要的话再量快慢（别的都跑完了才量） ----
+if [ -n "${ROUND_TIME:-}" ] && [ -n "$P" ] && [ -x "$P/bin/keainie-base" ]; then
+    names=${ROUND_TIME%%:*}
+    rounds=16
+    [[ "$ROUND_TIME" == *:* ]] && rounds=${ROUND_TIME##*:}
+    (cd "$W/exe" && python3 -I "$here/pair.py" "$P/bin/keainie-base" "$B" "$N" "$W/exe/bench.exe" "$rounds" "$names") | tee -a "$W/score.txt"
+fi

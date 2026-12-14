@@ -1589,7 +1589,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// 文档「NtCreateFile」的 11 个参数：句柄放在哪、权限、OBJECT_ATTRIBUTES、IOSB、初始大小、属性、共享方式、
     /// 有没有时怎么做（disposition）、选项、扩展属性、它的长度（ADR 0168）。
-    /// 初始大小、属性、扩展属性还没管（tools/nt-answers/q_create.h 都给的空）。
+    /// 属性建的时候带上（ADR 0251，打开有的不管，/basic_open_readonly）；初始大小、扩展属性还没管（tools/nt-answers/q_create.h 都给的空）。
     /// 先查的和 `NtOpenFile` 一样；成功时 IOSB 是 {0, 做了什么}，不成的时候句柄和 IOSB 都不动（64 位，/full_open_missing）。
     fn create_file(&self, a: &Arguments) -> Status {
         use crate::files::Place;
@@ -1614,7 +1614,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                     },
                     Place::Missing { folder, name, read_only } => {
                         let (_, information) = file::decide(how.disposition, None)?;
-                        (crate::files::make(&folder, &name, read_only, how.open, how.delete_on_close)?, information)
+                        let attributes = a.get(5) as u32;
+                        (
+                            crate::files::make(&folder, &name, read_only, how.open, how.delete_on_close, attributes)?,
+                            information,
+                        )
                     }
                 },
             };
@@ -3450,6 +3454,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             file::FILE_DISPOSITION_INFORMATION | file::FILE_DISPOSITION_INFORMATION_EX => {
                 file::dispose(&self.handles, &self.memory, call)
             }
+            // 设属性、时间（ADR 0251）：SetFileAttributesW、SetFileTime 走第 4 类
+            file::FILE_BASIC_INFORMATION => file::set_basic(&self.handles, &self.memory, call),
             _ => file::set_position(&self.handles, &self.memory, call),
         };
         match done {

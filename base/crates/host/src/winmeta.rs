@@ -1,0 +1,615 @@
+// SPDX-License-Identifier: LGPL-2.1-or-later
+//! Mac 上的文件、文件夹怎么带 Windows 的属性和 4 个时间（ADR 0251，第五十二批 q_basic.h）。
+//!
+//! 能用 Mac 自己的就用 Mac 自己的，Mac 上别的程序（Finder）也看得到：
+//! - 文件夹位：Mac 上是不是文件夹；
+//! - 文件的只读：谁都没有写的权限（`chmod a-w`），Mac 上也写不了；关掉时删除早就这样认（ADR 0249）；
+//! - 隐藏：`UF_HIDDEN`（`man chflags`），Finder 也不显示；
+//! - 创建、写入时间：Mac 的生日（`setattrlist` 的 ATTR_CMN_CRTIME）、修改时间（`futimens`）。
+//!
+//! Mac 表达不了的记在扩展属性 [`NAME`] 里（[`Record`]）：系统、存档、临时这些位和文件夹的只读，
+//! 程序设的访问时间、元数据变更时间。Mac 的访问时间读的时候会变（访问早于修改时读一下就变成现在），Windows 不会；
+//! Mac 的状态改动时间设不了。记的时候顺手记下文件的「指纹」（修改时间、大小、权限、标记、生日、链接数）：
+//! 指纹对得上就照记的答；对不上（写过、Mac 上别的程序改过）就照 Mac 的答：
+//! 访问是 Mac 的访问、修改里晚的那个（Windows 写的时候也更新访问，/basic_zero_then_write），变更是 Mac 的状态改动时间。
+//! 所以普通的写一个系统调用都不多；只有设过 -1 冻住时间的打开，写完要补记一次（[`after_write`]）。
+
+use base_nt::file::SetBasic;
+use base_nt::Status;
+use std::io;
+use std::os::fd::RawFd;
+
+/// 扩展属性的名字（苹果的扩展属性按反写的域名起名）
+pub(crate) const NAME: &std::ffi::CStr = c"io.github.lexzeon.keainie.ntbasic";
+/// 文件夹上的记号：里面有文件或文件夹存过记录（[`folder`]、[`mark_folder`]）。只多不少，去掉记录不收回
+pub(crate) const CHILDREN: &std::ffi::CStr = c"io.github.lexzeon.keainie.ntbasic.children";
+/// 记录的样子：第 1 版，72 个字节，小端
+const VERSION: u8 = 1;
+const SIZE: usize = 72;
+/// FILETIME 的 0 是 1601 年，Mac 的 0 是 1970 年：差这么多个 100 纳秒
+const FROM_1601: i64 = 116_444_736_000_000_000;
+/// 能设的属性（文档「SetFileAttributes」），见 [`base_nt::file::SETTABLE_ATTRIBUTES`]
+const SETTABLE: u32 = base_nt::file::SETTABLE_ATTRIBUTES;
+const READONLY: u32 = 0x1;
+const HIDDEN: u32 = 0x2;
+const DIRECTORY: u32 = 0x10;
+const ARCHIVE: u32 = 0x20;
+const NORMAL: u32 = 0x80;
+
+/// Mac 上的一个时间：秒、纳秒
+pub(crate) type MacTime = (i64, i64);
+
+/// Mac 的时间换成 FILETIME
+pub(crate) fn file_time((seconds, nanos): MacTime) -> i64 {
+    seconds.saturating_mul(10_000_000).saturating_add(nanos.div_euclid(100)).saturating_add(FROM_1601)
+}
+
+/// FILETIME 换成 Mac 的时间
+fn mac_time(time: i64) -> libc::timespec {
+    let since_1970 = time - FROM_1601;
+    libc::timespec { tv_sec: since_1970.div_euclid(10_000_000), tv_nsec: since_1970.rem_euclid(10_000_000) * 100 }
+}
+
+/// 现在（FILETIME）
+fn now() -> i64 {
+    let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
+    file_time((since.as_secs() as i64, i64::from(since.subsec_nanos())))
+}
+
+/// Mac 上一个文件的样子（`stat` 里用得着的）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Facts {
+    pub mode: u32,
+    pub flags: u32,
+    pub size: u64,
+    pub links: u64,
+    pub birth: MacTime,
+    pub access: MacTime,
+    pub write: MacTime,
+    pub change: MacTime,
+}
+
+impl Facts {
+    pub(crate) fn of_stat(stat: &libc::stat) -> Facts {
+        Facts {
+            mode: u32::from(stat.st_mode),
+            flags: stat.st_flags,
+            size: stat.st_size as u64,
+            links: u64::from(stat.st_nlink),
+            birth: (stat.st_birthtime, stat.st_birthtime_nsec),
+            access: (stat.st_atime, stat.st_atime_nsec),
+            write: (stat.st_mtime, stat.st_mtime_nsec),
+            change: (stat.st_ctime, stat.st_ctime_nsec),
+        }
+    }
+
+    pub(crate) fn of_metadata(m: &std::fs::Metadata) -> Facts {
+        use std::os::macos::fs::MetadataExt;
+        Facts {
+            mode: m.st_mode(),
+            flags: m.st_flags(),
+            size: m.st_size(),
+            links: m.st_nlink(),
+            birth: (m.st_birthtime(), m.st_birthtime_nsec()),
+            access: (m.st_atime(), m.st_atime_nsec()),
+            write: (m.st_mtime(), m.st_mtime_nsec()),
+            change: (m.st_ctime(), m.st_ctime_nsec()),
+        }
+    }
+
+    fn folder(&self) -> bool {
+        self.mode & u32::from(libc::S_IFMT) == u32::from(libc::S_IFDIR)
+    }
+}
+
+/// 文件的指纹：写、改大小、改权限和标记、改生日、加减链接都会变；只改扩展属性、读不会
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+struct Witness {
+    write: MacTime,
+    size: u64,
+    mode: u32,
+    flags: u32,
+    birth: MacTime,
+    links: u64,
+}
+
+impl Witness {
+    fn of(f: &Facts) -> Witness {
+        Witness { write: f.write, size: f.size, mode: f.mode, flags: f.flags, birth: f.birth, links: f.links }
+    }
+}
+
+/// 扩展属性里记的
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) struct Record {
+    /// Mac 表达不了的属性位（系统、存档、临时……，文件夹的只读）；None 是照默认：文件只有存档、文件夹什么都没有
+    extra: Option<u32>,
+    /// 程序设的、冻住的访问时间（FILETIME），指纹对得上才算
+    access: Option<i64>,
+    /// 程序设的、冻住的元数据变更时间，指纹对得上才算
+    change: Option<i64>,
+    witness: Witness,
+}
+
+impl Record {
+    fn empty(&self) -> bool {
+        self.extra.is_none() && self.access.is_none() && self.change.is_none()
+    }
+
+    fn bytes(&self) -> [u8; SIZE] {
+        let mut out = [0u8; SIZE];
+        out[0] = VERSION;
+        out[1] = u8::from(self.extra.is_some())
+            | u8::from(self.access.is_some()) << 1
+            | u8::from(self.change.is_some()) << 2;
+        out[4..8].copy_from_slice(&self.extra.unwrap_or(0).to_le_bytes());
+        out[8..16].copy_from_slice(&self.access.unwrap_or(0).to_le_bytes());
+        out[16..24].copy_from_slice(&self.change.unwrap_or(0).to_le_bytes());
+        let w = &self.witness;
+        out[24..32].copy_from_slice(&w.write.0.to_le_bytes());
+        out[32..36].copy_from_slice(&(w.write.1 as u32).to_le_bytes());
+        out[36..40].copy_from_slice(&w.mode.to_le_bytes());
+        out[40..48].copy_from_slice(&w.size.to_le_bytes());
+        out[48..56].copy_from_slice(&w.birth.0.to_le_bytes());
+        out[56..60].copy_from_slice(&(w.birth.1 as u32).to_le_bytes());
+        out[60..64].copy_from_slice(&w.flags.to_le_bytes());
+        out[64..68].copy_from_slice(&(w.links.min(u64::from(u32::MAX)) as u32).to_le_bytes());
+        out
+    }
+
+    fn from_bytes(bytes: &[u8]) -> Option<Record> {
+        if bytes.len() != SIZE || bytes[0] != VERSION {
+            return None;
+        }
+        let u32_at = |at: usize| u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap_or_default());
+        let i64_at = |at: usize| i64::from_le_bytes(bytes[at..at + 8].try_into().unwrap_or_default());
+        let has = bytes[1];
+        Some(Record {
+            extra: (has & 1 != 0).then(|| u32_at(4)),
+            access: (has & 2 != 0).then(|| i64_at(8)),
+            change: (has & 4 != 0).then(|| i64_at(16)),
+            witness: Witness {
+                write: (i64_at(24), i64::from(u32_at(32))),
+                mode: u32_at(36),
+                size: i64_at(40) as u64,
+                birth: (i64_at(48), i64::from(u32_at(56))),
+                flags: u32_at(60),
+                links: u64::from(u32_at(64)),
+            },
+        })
+    }
+
+    /// 和现在的文件比的指纹：存的时候截成了存得下的样子，比的时候也截
+    fn matches(&self, f: &Facts) -> bool {
+        let now = Record { witness: Witness::of(f), ..*self };
+        Record::from_bytes(&now.bytes()).is_some_and(|now| now.witness == self.witness)
+    }
+}
+
+/// 读开着的文件上记的
+pub(crate) fn read_fd(fd: RawFd) -> Option<Record> {
+    let mut names = [0u8; 256];
+    // 安全：fd 是打开的，names 是自己的内存
+    let listed = unsafe { libc::flistxattr(fd, names.as_mut_ptr().cast(), names.len(), 0) };
+    if !listed_has(&names, listed, NAME) {
+        return None;
+    }
+    let mut bytes = [0u8; SIZE];
+    // 安全：fd 是打开的，名字以 0 结尾，bytes 是自己的内存
+    let got = unsafe { libc::fgetxattr(fd, NAME.as_ptr(), bytes.as_mut_ptr().cast(), SIZE, 0, 0) };
+    (got == SIZE as isize).then(|| Record::from_bytes(&bytes)).flatten()
+}
+
+/// 按 Mac 的路径读记的（跟着链接走，和 `std::fs::metadata` 一样）
+pub(crate) fn read_path(path: &std::path::Path) -> Option<Record> {
+    use std::os::unix::ffi::OsStrExt;
+    let path = std::ffi::CString::new(path.as_os_str().as_bytes()).ok()?;
+    let mut names = [0u8; 256];
+    // 安全：路径以 0 结尾，names 是自己的内存
+    let listed = unsafe { libc::listxattr(path.as_ptr(), names.as_mut_ptr().cast(), names.len(), 0) };
+    if !listed_has(&names, listed, NAME) {
+        return None;
+    }
+    let mut bytes = [0u8; SIZE];
+    // 安全：路径、名字以 0 结尾，bytes 是自己的内存
+    let got = unsafe { libc::getxattr(path.as_ptr(), NAME.as_ptr(), bytes.as_mut_ptr().cast(), SIZE, 0, 0) };
+    (got == SIZE as isize).then(|| Record::from_bytes(&bytes)).flatten()
+}
+
+/// 先列名字再取：这台 Mac 上取一个扩展属性约 7 微秒，有没有都一样；列名字约 1 微秒（2026-12-14 本机实测，ADR 0251）。
+/// 列出来的名字里有 [`NAME`] 才去取；名字太多放不下（-1、ERANGE）就当可能有，照样去取
+fn listed_has(names: &[u8], listed: isize, wanted: &std::ffi::CStr) -> bool {
+    if listed < 0 {
+        return io::Error::last_os_error().raw_os_error() == Some(libc::ERANGE);
+    }
+    let wanted = wanted.to_bytes_with_nul();
+    names[..listed as usize].split_inclusive(|&b| b == 0).any(|name| name == wanted)
+}
+
+/// 一个文件夹自己记的，和里面有没有存过记录的（[`CHILDREN`]），一次 flistxattr。
+/// 列文件夹时用：没有记号就不逐个去问，列多少个文件都只多这一次（ADR 0251）
+pub(crate) fn folder(fd: RawFd) -> (Option<Record>, bool) {
+    let mut names = [0u8; 256];
+    // 安全：fd 是打开的，names 是自己的内存
+    let listed = unsafe { libc::flistxattr(fd, names.as_mut_ptr().cast(), names.len(), 0) };
+    let children = listed_has(&names, listed, CHILDREN);
+    if !listed_has(&names, listed, NAME) {
+        return (None, children);
+    }
+    let mut bytes = [0u8; SIZE];
+    // 安全：fd 是打开的，名字以 0 结尾，bytes 是自己的内存
+    let got = unsafe { libc::fgetxattr(fd, NAME.as_ptr(), bytes.as_mut_ptr().cast(), SIZE, 0, 0) };
+    ((got == SIZE as isize).then(|| Record::from_bytes(&bytes)).flatten(), children)
+}
+
+/// 给文件夹打上「里面有存过记录的」记号（已经有就不动）。存记录、把有记录的挪进来之前先打：有记录的文件，它在的文件夹一定有记号
+pub(crate) fn mark_folder(dir: &std::path::Path) -> Result<(), Status> {
+    use std::os::unix::ffi::OsStrExt;
+    let path = std::ffi::CString::new(dir.as_os_str().as_bytes()).map_err(|_| Status::OBJECT_NAME_INVALID)?;
+    let mut names = [0u8; 256];
+    // 安全：路径以 0 结尾，names 是自己的内存
+    let listed = unsafe { libc::listxattr(path.as_ptr(), names.as_mut_ptr().cast(), names.len(), 0) };
+    if listed >= 0 && listed_has(&names, listed, CHILDREN) {
+        return Ok(());
+    }
+    // 安全：路径、名字以 0 结尾，值是一个字节
+    if unsafe { libc::setxattr(path.as_ptr(), CHILDREN.as_ptr(), b"1".as_ptr().cast(), 1, 0, 0) } != 0 {
+        return Err(last_error());
+    }
+    Ok(())
+}
+
+/// 有记录的文件（或文件夹）挪到 `to` 以前：给要去的文件夹打上记号
+pub(crate) fn before_moving(fd: RawFd, to: &std::path::Path) -> Result<(), Status> {
+    match (read_fd(fd), to.parent()) {
+        (Some(_), Some(dir)) => mark_folder(dir),
+        _ => Ok(()),
+    }
+}
+
+/// 经 fd 找到它在的文件夹（`fcntl` 的 F_GETPATH），打上记号
+fn mark_parent_of(fd: RawFd) -> Result<(), Status> {
+    use std::os::unix::ffi::OsStrExt;
+    let mut buf = [0u8; libc::PATH_MAX as usize];
+    // 安全：fd 是打开的，buf 有 MAXPATHLEN 那么长（fcntl(2) 的 F_GETPATH）
+    if unsafe { libc::fcntl(fd, libc::F_GETPATH, buf.as_mut_ptr()) } != 0 {
+        return Err(last_error());
+    }
+    let path = std::ffi::CStr::from_bytes_until_nul(&buf).map_err(|_| Status::OBJECT_NAME_INVALID)?;
+    match std::path::Path::new(std::ffi::OsStr::from_bytes(path.to_bytes())).parent() {
+        Some(dir) => mark_folder(dir),
+        None => Ok(()),
+    }
+}
+
+/// Windows 看到的 4 个时间（FILETIME）和属性。`root` 是盘的根：0x16（隐藏、系统、文件夹，/drive_root）
+pub(crate) fn answer(f: &Facts, record: Option<&Record>, root: bool) -> ([i64; 4], u32) {
+    let still = record.filter(|r| r.matches(f));
+    let access = still.and_then(|r| r.access).unwrap_or_else(|| file_time(f.access.max(f.write)));
+    let change = still.and_then(|r| r.change).unwrap_or_else(|| file_time(f.change));
+    let times = [file_time(f.birth), access, file_time(f.write), change];
+    (times, if root { 0x16 } else { attributes(f, record.and_then(|r| r.extra)) })
+}
+
+/// 属性：文件夹位、只读（文件看 Mac 的写权限，文件夹看记的）、隐藏（`UF_HIDDEN`），别的照记的；一位都没有是 NORMAL
+fn attributes(f: &Facts, extra: Option<u32>) -> u32 {
+    let folder = f.folder();
+    let mut a = extra.unwrap_or(if folder { 0 } else { ARCHIVE }) & SETTABLE & !HIDDEN;
+    if folder {
+        a |= DIRECTORY;
+    } else {
+        a &= !READONLY;
+        if f.mode & 0o222 == 0 {
+            a |= READONLY;
+        }
+    }
+    if f.flags & libc::UF_HIDDEN != 0 {
+        a |= HIDDEN;
+    }
+    if a == 0 {
+        NORMAL
+    } else {
+        a
+    }
+}
+
+fn last_error() -> Status {
+    crate::files::status_of(&io::Error::last_os_error())
+}
+
+fn stat(fd: RawFd) -> Result<libc::stat, Status> {
+    // 安全：fd 是打开的，stat 是自己的内存
+    unsafe {
+        let mut stat: libc::stat = std::mem::zeroed();
+        if libc::fstat(fd, &mut stat) != 0 {
+            return Err(last_error());
+        }
+        Ok(stat)
+    }
+}
+
+/// 改访问、修改时间（`man futimens`，不改的是 UTIME_OMIT）
+fn set_mac_times(fd: RawFd, access: Option<i64>, write: Option<i64>) -> Result<(), Status> {
+    if access.is_none() && write.is_none() {
+        return Ok(());
+    }
+    let spec = |time: Option<i64>| time.map_or(libc::timespec { tv_sec: 0, tv_nsec: libc::UTIME_OMIT }, mac_time);
+    let times = [spec(access), spec(write)];
+    // 安全：fd 是打开的，times 是两个
+    if unsafe { libc::futimens(fd, times.as_ptr()) } != 0 {
+        return Err(last_error());
+    }
+    Ok(())
+}
+
+/// 改生日（`man setattrlist` 的 ATTR_CMN_CRTIME）
+fn set_birth(fd: RawFd, time: i64) -> Result<(), Status> {
+    // 安全：attrlist 清零后只填要的，时间是一个 timespec
+    unsafe {
+        let mut list: libc::attrlist = std::mem::zeroed();
+        list.bitmapcount = libc::ATTR_BIT_MAP_COUNT;
+        list.commonattr = libc::ATTR_CMN_CRTIME;
+        let mut spec = mac_time(time);
+        let size = std::mem::size_of::<libc::timespec>();
+        if libc::fsetattrlist(fd, (&raw mut list).cast(), (&raw mut spec).cast(), size, 0) != 0 {
+            return Err(last_error());
+        }
+    }
+    Ok(())
+}
+
+/// 存记录：空的就去掉扩展属性。谁都不能写的文件 Mac 不让改扩展属性，先给自己加上写权限、存完还原
+fn store(fd: RawFd, record: &Record) -> Result<(), Status> {
+    if !record.empty() {
+        mark_parent_of(fd)?;
+    }
+    let attempt = || {
+        // 安全：fd 是打开的，名字以 0 结尾，bytes 是自己的内存
+        let done = if record.empty() {
+            unsafe { libc::fremovexattr(fd, NAME.as_ptr(), 0) }
+        } else {
+            let bytes = record.bytes();
+            unsafe { libc::fsetxattr(fd, NAME.as_ptr(), bytes.as_ptr().cast(), SIZE, 0, 0) }
+        };
+        match done {
+            0 => Ok(()),
+            _ => Err(io::Error::last_os_error()),
+        }
+    };
+    match attempt() {
+        Ok(()) => Ok(()),
+        Err(e) if e.raw_os_error() == Some(libc::ENOATTR) => Ok(()),
+        Err(e) if e.raw_os_error() == Some(libc::EACCES) || e.raw_os_error() == Some(libc::EPERM) => {
+            let mode = stat(fd)?.st_mode & 0o7777;
+            // 安全：fd 是打开的
+            if mode & 0o200 != 0 || unsafe { libc::fchmod(fd, mode | 0o200) } != 0 {
+                return Err(crate::files::status_of(&e));
+            }
+            let again = attempt();
+            // 安全：同上，还原
+            unsafe { libc::fchmod(fd, mode) };
+            match again {
+                Ok(()) => Ok(()),
+                Err(e) if e.raw_os_error() == Some(libc::ENOATTR) => Ok(()),
+                Err(e) => Err(crate::files::status_of(&e)),
+            }
+        }
+        Err(e) => Err(crate::files::status_of(&e)),
+    }
+}
+
+/// 冻住的时间（设过 -1 的，[`SetBasic::frozen`]）：冻住时的值，经这个打开的写不再改它们
+pub(crate) type Frozen = [Option<i64>; 4];
+
+/// 照程序给的设（第 4 类「设」，规矩在 [`base_nt::file::set_basic`]）。`frozen` 是这个打开冻住的时间，-1 的记进去。
+/// - 4 个时间：0 不改；生日、修改用 Mac 的，访问、变更记进扩展属性（访问也同步给 Mac）；
+///   设了创建、访问、写入、属性里的任何一样，没设变更的，变更就是现在（/basic_creation 这些的 same=6、5、3）。
+/// - 属性：整个换掉，见 [`attributes`]。
+/// - 只给了 0、-1 的什么都不改（/basic_zero、/basic_*_minus）；冻住访问、变更的记下现在的值，读写都不会改它们。
+pub(crate) fn set(fd: RawFd, how: &SetBasic, frozen: &mut Frozen) -> Result<(), Status> {
+    let before = Facts::of_stat(&stat(fd)?);
+    let old = read_fd(fd);
+    let (times, _) = answer(&before, old.as_ref(), false);
+    let still = old.filter(|r| r.matches(&before));
+    for (i, slot) in frozen.iter_mut().enumerate() {
+        if how.frozen[i] {
+            *slot = Some(times[i]);
+        }
+    }
+    let [creation, access, write, change] = how.times;
+    let changes = creation.is_some() || access.is_some() || write.is_some() || how.attributes.is_some();
+    if !changes && change.is_none() {
+        // 冻住访问、变更的：把现在的值记下，Mac 读的时候改了访问也不算
+        if how.frozen[1] || how.frozen[3] {
+            let record = Record {
+                extra: old.and_then(|r| r.extra),
+                access: Some(times[1]),
+                change: Some(times[3]),
+                witness: Witness::of(&before),
+            };
+            store(fd, &record)?;
+        }
+        return Ok(());
+    }
+    set_mac_times(fd, access, write)?;
+    // 修改时间设得比生日早，Mac 把生日也拉早（本机实测）；没要改创建的，放回原来的
+    match creation {
+        Some(time) => set_birth(fd, time)?,
+        None if write.is_some_and(|w| w < times[0]) => set_birth(fd, times[0])?,
+        None => {}
+    }
+    let mut extra = old.and_then(|r| r.extra);
+    if let Some(wanted) = how.attributes {
+        extra = set_attributes(fd, &before, wanted)?;
+    }
+    let after = Facts::of_stat(&stat(fd)?);
+    let record = Record {
+        extra,
+        // 访问：给了的；没给的留着以前记的（还对得上指纹的）
+        access: access.or(still.and_then(|r| r.access)).or(frozen[1]),
+        // 变更：给了的；改了别的就是现在，除非冻住了
+        change: change.or(if changes { frozen[3] } else { still.and_then(|r| r.change) }),
+        witness: Witness::of(&after),
+    };
+    store(fd, &record)
+}
+
+/// 换属性：只读（文件改 Mac 的写权限）、隐藏（`UF_HIDDEN`）用 Mac 的，返回要记的别的位（和默认一样是 None）
+fn set_attributes(fd: RawFd, before: &Facts, wanted: u32) -> Result<Option<u32>, Status> {
+    let folder = before.folder();
+    let flags = if wanted & HIDDEN != 0 { before.flags | libc::UF_HIDDEN } else { before.flags & !libc::UF_HIDDEN };
+    // 安全：fd 是打开的
+    if flags != before.flags && unsafe { libc::fchflags(fd, flags) } != 0 {
+        return Err(last_error());
+    }
+    let mut extra = wanted & SETTABLE & !HIDDEN;
+    if !folder {
+        extra &= !READONLY;
+        let mode = before.mode & 0o7777;
+        let mode_now = if wanted & READONLY != 0 {
+            mode & !0o222
+        } else if mode & 0o222 == 0 {
+            mode | 0o200
+        } else {
+            mode
+        };
+        // 安全：fd 是打开的
+        if mode_now != mode && unsafe { libc::fchmod(fd, mode_now as libc::mode_t) } != 0 {
+            return Err(last_error());
+        }
+    }
+    let default = if folder { 0 } else { ARCHIVE };
+    Ok((extra != default).then_some(extra))
+}
+
+/// 刚建的文件、文件夹带上程序给的属性（`NtCreateFile` 的第 6 个参数，/basic_new_readonly、/basic_new_hidden）：
+/// 文件总还有存档（0x21、0x22）；NORMAL、能设以外的位不算
+pub(crate) fn set_new(fd: RawFd, given: u32) -> Result<(), Status> {
+    let before = Facts::of_stat(&stat(fd)?);
+    let wanted = given & SETTABLE | if before.folder() { 0 } else { ARCHIVE };
+    if wanted == if before.folder() { 0 } else { ARCHIVE } {
+        return Ok(());
+    }
+    let extra = set_attributes(fd, &before, wanted)?;
+    if extra.is_some() {
+        let after = Facts::of_stat(&stat(fd)?);
+        store(fd, &Record { extra, witness: Witness::of(&after), ..Record::default() })?;
+    }
+    Ok(())
+}
+
+/// 经冻住了时间的打开写过以后（/basic_nomtime_then_write、/basic_nochange_then_write、/basic_via_time_minus）：
+/// 冻住的修改时间改回去；访问是现在（没冻住的话），变更冻住的照旧、没冻住的就是 Mac 的（现在）
+pub(crate) fn after_write(fd: RawFd, frozen: &Frozen) -> Result<(), Status> {
+    if let Some(write) = frozen[2] {
+        set_mac_times(fd, None, Some(write))?;
+    }
+    let after = Facts::of_stat(&stat(fd)?);
+    let record = Record {
+        extra: read_fd(fd).and_then(|r| r.extra),
+        access: Some(frozen[1].unwrap_or_else(now)),
+        change: frozen[3],
+        witness: Witness::of(&after),
+    };
+    store(fd, &record)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 时间来回换不走样（100 纳秒以下的 Mac 本来就有，换过去截掉）；1970 年以前的也行
+    #[test]
+    fn times_go_back_and_forth() {
+        for time in [132_537_600_000_000_000i64, 1, FROM_1601 - 7, FROM_1601 + 12_345_678_901] {
+            let spec = mac_time(time);
+            assert_eq!(file_time((spec.tv_sec, spec.tv_nsec)), time);
+        }
+    }
+
+    /// 记录存进去读出来一样；指纹里存的和比的都是存得下的样子
+    #[test]
+    fn records_round_trip() {
+        let facts = Facts {
+            mode: 0o100644,
+            flags: libc::UF_HIDDEN | 0x2_0000,
+            size: 1,
+            links: 1,
+            birth: (100, 5),
+            access: (200, 6),
+            write: (300, 7),
+            change: (400, 8),
+        };
+        let record = Record { extra: Some(4), access: Some(9), change: None, witness: Witness::of(&facts) };
+        let back = Record::from_bytes(&record.bytes()).unwrap();
+        assert!(back.matches(&facts));
+        assert_eq!((back.extra, back.access, back.change), (Some(4), Some(9), None));
+        assert!(!back.matches(&Facts { write: (300, 8), ..facts }), "写过就对不上");
+        assert!(!back.matches(&Facts { mode: 0o100444, ..facts }), "改了只读也对不上");
+        assert!(back.matches(&Facts { access: (999, 0), change: (999, 0), ..facts }), "读过、改扩展属性不算");
+    }
+
+    /// 属性：文件默认存档，没有一位是 NORMAL；文件的只读看 Mac 的写权限，隐藏看 UF_HIDDEN
+    #[test]
+    fn attributes_come_from_the_mac_and_the_record() {
+        let file = Facts {
+            mode: 0o100644,
+            flags: 0,
+            size: 0,
+            links: 1,
+            birth: (0, 0),
+            access: (0, 0),
+            write: (0, 0),
+            change: (0, 0),
+        };
+        let folder = Facts { mode: 0o040755, ..file };
+        assert_eq!(attributes(&file, None), 0x20);
+        assert_eq!(attributes(&file, Some(0)), 0x80);
+        assert_eq!(attributes(&Facts { mode: 0o100444, ..file }, Some(0)), 0x1);
+        assert_eq!(attributes(&Facts { mode: 0o100444, ..file }, None), 0x21);
+        assert_eq!(attributes(&Facts { flags: libc::UF_HIDDEN, ..file }, None), 0x22);
+        assert_eq!(attributes(&file, Some(0x5)), 0x4, "文件的只读不看记的");
+        assert_eq!(attributes(&folder, None), 0x10);
+        assert_eq!(attributes(&folder, Some(0x1)), 0x11);
+        assert_eq!(attributes(&Facts { flags: libc::UF_HIDDEN, ..folder }, None), 0x12);
+    }
+
+    /// 列名字：有自己的才算，别的名字、名字的前一截不算；放不下的当可能有
+    #[test]
+    fn only_our_name_counts() {
+        let ours = NAME.to_bytes_with_nul();
+        let mut list = b"com.apple.provenance\0".to_vec();
+        assert!(!listed_has(&list, list.len() as isize, NAME));
+        list.extend_from_slice(ours);
+        assert!(listed_has(&list, list.len() as isize, NAME));
+        let cut = &ours[..ours.len() - 2];
+        let mut longer = cut.to_vec();
+        longer.extend_from_slice(b"x\0");
+        assert!(!listed_has(&longer, longer.len() as isize, NAME), "差一个字也不算");
+        assert!(!listed_has(&[], 0, NAME));
+    }
+
+    /// Mac 把修改时间设得比生日早时，生日也跟着拉早（2026-12-14 本机实测，T-292 提醒）；Windows 只设写入时创建不动
+    #[test]
+    fn an_early_write_time_leaves_the_creation_time() {
+        use std::os::fd::AsRawFd;
+        let dir = std::env::temp_dir().join(format!("keainie-winmeta-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("early.dat");
+        let file = std::fs::File::create(&path).unwrap();
+        let fd = file.as_raw_fd();
+        let (before, _) = answer(&Facts::of_stat(&stat(fd).unwrap()), read_fd(fd).as_ref(), false);
+        let year_2000 = 125_911_584_000_000_000;
+        let how = base_nt::file::SetBasic {
+            times: [None, None, Some(year_2000), None],
+            frozen: [false; 4],
+            attributes: None,
+        };
+        set(fd, &how, &mut [None; 4]).unwrap();
+        let (after, _) = answer(&Facts::of_stat(&stat(fd).unwrap()), read_fd(fd).as_ref(), false);
+        drop(file);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(after[2], year_2000);
+        assert_eq!(after[0], before[0], "创建时间不该跟着写入拉早");
+    }
+}

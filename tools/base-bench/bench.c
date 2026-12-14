@@ -9,6 +9,9 @@
  * 选哪几种：每帧最常用的（看时间、睡 0、等一个已经好了的事件、触发事件），和 Wine 里贵的（读注册表值、复制再关句柄），
  * 见 docs/research/nt-traffic.md。
  * 「NtOpenFile_NtClose」：按名字打开一个临时文件（只要读、许别人读写）再关掉，量打开要查的共享方式（ADR 0245）。
+ * 带参数时只量参数里点名的几项（`bench.exe NtReadFile_4 NtSetEvent`）。
+ * 「NtQueryAttributesFile」：按名字查同一个文件的基本信息；「NtWriteFile_4」：往开头写 4 个字节；
+ * 「NtQueryDirectoryFile_8」：从头列一个有 8 个文件的文件夹（第 63 类，FindFirstFile 用的）。这三样量属性、时间怎么从 Mac 来（ADR 0251、0252）。
  * 「PeekMessageW_empty」：游戏每帧都调的 PeekMessageW（PM_REMOVE），队列是空的（ADR 0240）。user32 到量的时候才装，
  * 不改冷启动那一项（`bench.exe start` 照旧只有 kernel32、ntdll）。
  * 另有一种「编号不存在的调用」：照 ntdll 入口的样子直接调 0x7ffe1000 里写着的函数，编号 0xfff 两边都没有，
@@ -34,6 +37,9 @@ static NTS (WINAPI *pNtQueryValueKey)(HANDLE, USTR *, int, void *, ULONG, ULONG 
 static NTS (WINAPI *pNtReadFile)(HANDLE, HANDLE, void *, void *, void *, void *, ULONG, LARGE_INTEGER *, ULONG *);
 typedef struct { ULONG Length; HANDLE RootDirectory; USTR *ObjectName; ULONG Attributes; void *SecurityDescriptor, *SecurityQualityOfService; } OATTR;
 static NTS (WINAPI *pNtOpenFile)(HANDLE *, ACCESS_MASK, OATTR *, void *, ULONG, ULONG);
+static NTS (WINAPI *pNtQueryAttributesFile)(OATTR *, void *);
+static NTS (WINAPI *pNtWriteFile)(HANDLE, HANDLE, void *, void *, void *, const void *, ULONG, LARGE_INTEGER *, ULONG *);
+static NTS (WINAPI *pNtQueryDirectoryFile)(HANDLE, HANDLE, void *, void *, void *, void *, ULONG, int, BOOLEAN, USTR *, BOOLEAN);
 
 static HANDLE event, key;
 static USTR value_name;
@@ -84,6 +90,24 @@ static void open_close(void)
     last = pNtOpenFile(&h, FILE_READ_DATA | SYNCHRONIZE, &open_attr, &io, FILE_SHARE_READ | FILE_SHARE_WRITE, 0x20 /* 同步 */);
     if (!last) pNtClose(h);
 }
+static void query_attributes(void)
+{
+    LONGLONG basic[5];
+    last = pNtQueryAttributesFile(&open_attr, basic);
+}
+static void write_four(void)
+{
+    struct { NTS status; ULONG_PTR information; } io; LARGE_INTEGER at;
+    at.QuadPart = 0;
+    last = pNtWriteFile(read_file, NULL, NULL, NULL, &io, "abcd", 4, &at, NULL);
+}
+static HANDLE list_dir;
+static void list_eight(void)
+{
+    struct { NTS status; ULONG_PTR information; } io; static BYTE buf[8192];
+    last = pNtQueryDirectoryFile(list_dir, NULL, NULL, NULL, &io, buf, sizeof(buf), 63 /* FileIdExtdBothDirectoryInformation */,
+                                 FALSE, NULL, TRUE);
+}
 static void unknown_call(void)
 {
     NTS status = unknown_number();
@@ -95,10 +119,23 @@ static void peek_empty(void) { MSG m; last = pPeekMessageW(&m, NULL, 0, 0, PM_RE
 
 static LONGLONG now(void) { LARGE_INTEGER t; pNtQuerySystemTime(&t); return t.QuadPart; }
 
+/* 命令行给了名字就只量这几项（ADR 0252：成对量快慢只量这一轮动过的路，别的不占时间、不互相挤） */
+static char **only;
+static int only_count;
+static int wanted(const char *name)
+{
+    int i;
+    if (!only_count) return 1;
+    for (i = 0; i < only_count; i++)
+        if (!strcmp(only[i], name)) return 1;
+    return 0;
+}
+
 static void measure(const char *name, void (*one)(void))
 {
     LONGLONG start, end;
     long n = 0, i;
+    if (!wanted(name)) return;
     if (!one) { printf("%s\t-\t找不到入口\n", name); return; }
     one();
     if (last < 0) { printf("%s\t-\t%08lX\n", name, (unsigned long)last); return; }
@@ -122,10 +159,13 @@ int main(int argc, char **argv)
     static WCHAR name[] = L"v";
 
     if (argc > 1 && !strcmp(argv[1], "start")) return 0;
+    only = argv + 1;
+    only_count = argc - 1;
 
 #define GET(f) p##f = (void *)GetProcAddress(nt, #f)
     GET(NtQuerySystemTime); GET(NtQueryPerformanceCounter); GET(NtDelayExecution); GET(NtWaitForSingleObject);
     GET(NtSetEvent); GET(NtCreateEvent); GET(NtClose); GET(NtDuplicateObject); GET(NtQueryValueKey); GET(NtReadFile); GET(NtOpenFile);
+    GET(NtQueryAttributesFile); GET(NtWriteFile); GET(NtQueryDirectoryFile);
     if (!pNtQuerySystemTime || !pNtCreateEvent) { printf("ntdll 里找不到计时或建事件的入口\n"); return 1; }
 
     /* 手动重置、一开始就有信号：等它马上返回 */
@@ -157,9 +197,10 @@ int main(int argc, char **argv)
         GetTempPathW(MAX_PATH, path);
         wcscat(path, L"keainie-bench-read.tmp");
         read_file = CreateFileW(path, GENERIC_READ | GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_FLAG_DELETE_ON_CLOSE, NULL);
-        if (read_file != INVALID_HANDLE_VALUE && WriteFile(read_file, "0123456789abcdef", 16, &n, NULL))
+        if (read_file != INVALID_HANDLE_VALUE && WriteFile(read_file, "0123456789abcdef", 16, &n, NULL)) {
             measure("NtReadFile_4", pNtReadFile ? read_four : NULL);
-        else printf("NtReadFile_4\t-\t建不了临时文件\n");
+            measure("NtWriteFile_4", pNtWriteFile ? write_four : NULL);
+        } else printf("NtReadFile_4\t-\t建不了临时文件\n");
         if (read_file != INVALID_HANDLE_VALUE) CloseHandle(read_file);
     }
     {
@@ -174,11 +215,33 @@ int main(int argc, char **argv)
             open_name.Length = open_name.MaximumLength = (USHORT)(wcslen(nt_path) * sizeof(WCHAR));
             open_attr.Length = sizeof(open_attr); open_attr.ObjectName = &open_name; open_attr.Attributes = 0x40; /* OBJ_CASE_INSENSITIVE */
             measure("NtOpenFile_NtClose", pNtOpenFile && pNtClose ? open_close : NULL);
+            measure("NtQueryAttributesFile", pNtQueryAttributesFile ? query_attributes : NULL);
         } else {
             printf("NtOpenFile_NtClose\t-\t建不了临时文件\n");
             if (f != INVALID_HANDLE_VALUE) CloseHandle(f);
         }
         DeleteFileW(path);
+    }
+    {
+        WCHAR path[MAX_PATH], one[MAX_PATH + 16]; int i; HANDLE f;
+        GetTempPathW(MAX_PATH, path);
+        wcscat(path, L"keainie-bench-dir");
+        CreateDirectoryW(path, NULL);
+        for (i = 0; i < 8; i++) {
+            swprintf(one, MAX_PATH + 16, L"%ls\\f%d.tmp", path, i);
+            f = CreateFileW(one, GENERIC_WRITE, 7, NULL, CREATE_ALWAYS, 0, NULL);
+            if (f != INVALID_HANDLE_VALUE) CloseHandle(f);
+        }
+        list_dir = CreateFileW(path, FILE_LIST_DIRECTORY | SYNCHRONIZE, 7, NULL, OPEN_EXISTING,
+                               FILE_FLAG_BACKUP_SEMANTICS, NULL);
+        if (list_dir != INVALID_HANDLE_VALUE) measure("NtQueryDirectoryFile_8", pNtQueryDirectoryFile ? list_eight : NULL);
+        else printf("NtQueryDirectoryFile_8\t-\t开不了文件夹\n");
+        if (list_dir != INVALID_HANDLE_VALUE) CloseHandle(list_dir);
+        for (i = 0; i < 8; i++) {
+            swprintf(one, MAX_PATH + 16, L"%ls\\f%d.tmp", path, i);
+            DeleteFileW(one);
+        }
+        RemoveDirectoryW(path);
     }
     {
         HMODULE user32 = LoadLibraryW(L"user32.dll");

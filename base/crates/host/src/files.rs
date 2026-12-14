@@ -37,6 +37,9 @@ pub struct MacFile {
     /// 这次打开占着的共享方式（ADR 0245）：跟着 MacFile 走，复制的句柄是同一个，最后一个句柄关了才放
     /// （NtCreateFile/share_kept_by_duplicate；section 拿的是自己的 fd，句柄关了就放，/share_after_handle_closed_section_open）
     _sharing: Option<Sharing>,
+    /// 经这个打开设过 -1 冻住的时间（ADR 0251，[`crate::winmeta::Frozen`]）；`frozen_any` 是有没有，写的时候只看它
+    frozen: std::sync::Mutex<crate::winmeta::Frozen>,
+    frozen_any: std::sync::atomic::AtomicBool,
 }
 
 /// 这个进程每个文件（设备号、inode）上开着的共享方式（ADR 0245），规矩见 [`base_nt::share`]；
@@ -363,7 +366,20 @@ fn wrap_with(
     });
     let owner = NEXT_OWNER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     Ok(File::new(
-        MacFile { fd, always_appends, remove, regular, pipe, quota, root, id, owner, _sharing: sharing },
+        MacFile {
+            fd,
+            always_appends,
+            remove,
+            regular,
+            pipe,
+            quota,
+            root,
+            id,
+            owner,
+            _sharing: sharing,
+            frozen: std::sync::Mutex::new([None; 4]),
+            frozen_any: std::sync::atomic::AtomicBool::new(false),
+        },
         kind,
     ))
 }
@@ -577,6 +593,13 @@ pub fn open_existing(
         (Want::File, true) => return Err(Status::FILE_IS_A_DIRECTORY),
         _ => {}
     }
+    // 只读的文件带 FILE_DELETE_ON_CLOSE 打开：C0000121（文档「NtCreateFile」；DeleteFileW 走这条，/basic_via_delete_readonly 答 5）
+    if remove && !folder && {
+        use std::os::unix::fs::PermissionsExt;
+        found.metadata.permissions().mode() & 0o222 == 0
+    } {
+        return Err(Status::CANNOT_DELETE);
+    }
     let mut options = std::fs::OpenOptions::new();
     options.read(true);
     if folder {
@@ -606,6 +629,7 @@ pub fn make(
     read_only: bool,
     how: base_nt::file::Open,
     remove: bool,
+    attributes: u32,
 ) -> Result<File<MacFile>, Status> {
     use std::os::unix::fs::OpenOptionsExt;
     if how.access == 0 || read_only {
@@ -624,6 +648,8 @@ pub fn make(
             _ => mac_error(e),
         })?
         .into();
+    // 带上程序给的属性（ADR 0251）：只读的先建好、打开了再去掉写权限，这个打开照样能写
+    crate::winmeta::set_new(fd.as_raw_fd(), attributes)?;
     // 刚建的也记上共享方式：之后再开的要和它比（别的进程刚好同时开了它才会不让，那时建好的文件留着）
     let stat = stat_of(&fd).map_err(mac_error)?;
     let sharing =
@@ -651,33 +677,20 @@ fn mac_error(e: io::Error) -> Status {
 
 /// 文档「FILE_BASIC_INFORMATION」：建立、访问、写、改动 4 个时间，再是属性，64 位程序里后面补 4 个字节的 0
 /// （NtQueryAttributesFile/file 的 after）。Mac 上对应生日、访问、修改、状态改动的时间。
+/// 时间、属性怎么从 Mac 来见 [`crate::winmeta`]（ADR 0251）：属性文件夹 0x10、文件 0x20（/folder、/file），
+/// 盘的根 0x16（/drive_root）；只读、隐藏、程序设过的时间照第五十二批。
 pub fn basic_information(found: &Found) -> [u8; 40] {
-    use std::os::macos::fs::MetadataExt;
-    let m = &found.metadata;
-    let times = [
-        (m.st_birthtime(), m.st_birthtime_nsec()),
-        (m.st_atime(), m.st_atime_nsec()),
-        (m.st_mtime(), m.st_mtime_nsec()),
-        (m.st_ctime(), m.st_ctime_nsec()),
-    ];
-    basic_bytes(times, attributes(found.root, m.is_dir()))
+    let facts = crate::winmeta::Facts::of_metadata(&found.metadata);
+    let (times, attributes) =
+        crate::winmeta::answer(&facts, crate::winmeta::read_path(&found.path).as_ref(), found.root);
+    basic_bytes(times, attributes)
 }
 
-/// 属性：文件夹 0x10，文件 0x20（文档「File Attribute Constants」的 DIRECTORY、ARCHIVE，/folder、/file），
-/// 盘的根还多隐藏、系统（0x16，/drive_root）。只读、隐藏的文件没问过。
-fn attributes(root: bool, folder: bool) -> u32 {
-    match (root, folder) {
-        (true, _) => 0x16,
-        (false, true) => 0x10,
-        (false, false) => 0x20,
-    }
-}
-
-/// 4 个时间（秒、纳秒）和属性摆成 40 个字节，最后 4 个是 0
-fn basic_bytes(times: [(i64, i64); 4], attributes: u32) -> [u8; 40] {
+/// 4 个时间（FILETIME）和属性摆成 40 个字节，最后 4 个是 0
+fn basic_bytes(times: [i64; 4], attributes: u32) -> [u8; 40] {
     let mut out = [0u8; 40];
-    for (i, (seconds, nanos)) in times.into_iter().enumerate() {
-        out[i * 8..i * 8 + 8].copy_from_slice(&file_time(seconds, nanos).to_le_bytes());
+    for (i, time) in times.into_iter().enumerate() {
+        out[i * 8..i * 8 + 8].copy_from_slice(&time.to_le_bytes());
     }
     out[32..36].copy_from_slice(&attributes.to_le_bytes());
     out
@@ -742,6 +755,8 @@ pub fn rename(file: &File<MacFile>, to: Place, last: &[u16], replace: bool) -> R
             }
         }
     };
+    // 有记录的挪过去以前，给那边的文件夹打上记号（ADR 0251）
+    crate::winmeta::before_moving(file.storage().raw(), &target)?;
     let c =
         |p: &std::path::Path| std::ffi::CString::new(p.as_os_str().as_bytes()).map_err(|_| Status::OBJECT_NAME_INVALID);
     let (from, target) = (c(&from)?, c(&target)?);
@@ -764,12 +779,6 @@ pub fn rename(file: &File<MacFile>, to: Place, last: &[u16], replace: bool) -> R
         Some(libc::EACCES | libc::EPERM | libc::ENOTEMPTY | libc::EISDIR | libc::ENOTDIR) => Status::ACCESS_DENIED,
         _ => status_of(&error),
     })
-}
-
-/// Windows 的时间：从 1601 年起，以 100 纳秒为单位（文档「FILETIME」）
-fn file_time(seconds: i64, nanos: i64) -> i64 {
-    const FROM_1601_TO_1970: i64 = 11_644_473_600;
-    (seconds + FROM_1601_TO_1970) * 10_000_000 + nanos / 100
 }
 
 /// 这个 Mac 进程自己的标准输入、输出或错误，包成 Windows 的文件，加上该给的权限。启动时就关着的是 None。
@@ -947,6 +956,15 @@ impl MacFile {
         self.fd.as_raw_fd()
     }
 
+    /// 写成了以后：经这个打开冻住过时间的，照冻住的改回去（ADR 0251）；没冻住的（几乎都是）只看一个数
+    fn after_write(&self) -> Result<(), Status> {
+        if !self.frozen_any.load(std::sync::atomic::Ordering::Acquire) {
+            return Ok(());
+        }
+        let frozen = *self.frozen.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        crate::winmeta::after_write(self.raw(), &frozen)
+    }
+
     /// 盘上的文件、文件夹是哪个（设备号、inode），别的是 None
     pub(crate) fn id(&self) -> Option<(u64, u64)> {
         self.id
@@ -957,28 +975,32 @@ impl MacFile {
 impl Storage for MacFile {
     fn write_here(&self, data: u64, len: u32) -> Result<(), Status> {
         self.check_locks(|| self.position(), len, true)?;
-        self.write_all(data, len, |from, part, _| unsafe { libc::write(self.raw(), from, part) })
+        self.write_all(data, len, |from, part, _| unsafe { libc::write(self.raw(), from, part) })?;
+        self.after_write()
     }
 
     fn write_at(&self, data: u64, len: u32, at: u64) -> Result<(), Status> {
         self.check_locks(|| at, len, true)?;
         self.write_all(data, len, |from, part, done| unsafe {
             libc::pwrite(self.raw(), from, part, (at + done) as libc::off_t)
-        })
+        })?;
+        self.after_write()
     }
 
     fn append(&self, data: u64, len: u32) -> Result<(), Status> {
         self.check_locks(|| self.stat().map_or(0, |stat| stat.st_size as u64), len, true)?;
         let write = |from, part, _| unsafe { libc::write(self.raw(), from, part) };
         if self.always_appends {
-            return self.write_all(data, len, write);
+            self.write_all(data, len, write)?;
+            return self.after_write();
         }
         // 先问末尾再写不行：中间别的程序可能也写在那里，就盖掉了。借 O_APPEND 让 macOS 一步做完，写完还原
         let flags = unsafe { libc::fcntl(self.raw(), libc::F_GETFL) };
         unsafe { libc::fcntl(self.raw(), libc::F_SETFL, flags | libc::O_APPEND) };
         let result = self.write_all(data, len, write);
         unsafe { libc::fcntl(self.raw(), libc::F_SETFL, flags) };
-        result
+        result?;
+        self.after_write()
     }
 
     fn set_position(&self, at: u64) {
@@ -1117,6 +1139,17 @@ impl Storage for MacFile {
         Ok(())
     }
 
+    /// 设基本信息（第 4 类，ADR 0251）：盘上的文件、文件夹做了，盘的根和别的没问过。怎么存见 [`crate::winmeta`]
+    fn set_basic(&self, how: base_nt::file::SetBasic) -> Result<(), Status> {
+        if self.id.is_none() || self.root {
+            return Err(Status::NOT_IMPLEMENTED);
+        }
+        let mut frozen = self.frozen.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let done = crate::winmeta::set(self.raw(), &how, &mut frozen);
+        self.frozen_any.store(frozen.iter().any(Option::is_some), std::sync::atomic::Ordering::Release);
+        done
+    }
+
     /// 锁一段（ADR 0242）：先看这个进程的表（同一个文件对象自己跟自己冲突、长度 0 的不冲突这些 Mac 的锁不管），
     /// 再在 Mac 上把这个文件对象在这一段里比要的弱的地方升上去：别的进程（和这个进程别的文件对象）锁着的，Mac 答 EAGAIN，
     /// 升过的退回原样，答 C0000055。只有盘上的普通文件做了
@@ -1243,18 +1276,13 @@ impl Storage for MacFile {
     /// 基本信息（第 4 类，ADR 0241）：和按名字查的一样算（[`basic_information`]）。管道、终端没问过
     fn basic(&self) -> Result<[u8; 40], Status> {
         let stat = self.stat()?;
-        let folder = match stat.st_mode & libc::S_IFMT {
-            libc::S_IFREG => false,
-            libc::S_IFDIR => true,
-            _ => return Err(Status::NOT_IMPLEMENTED),
-        };
-        let times = [
-            (stat.st_birthtime, stat.st_birthtime_nsec),
-            (stat.st_atime, stat.st_atime_nsec),
-            (stat.st_mtime, stat.st_mtime_nsec),
-            (stat.st_ctime, stat.st_ctime_nsec),
-        ];
-        Ok(basic_bytes(times, attributes(self.root, folder)))
+        if !matches!(stat.st_mode & libc::S_IFMT, libc::S_IFREG | libc::S_IFDIR) {
+            return Err(Status::NOT_IMPLEMENTED);
+        }
+        let facts = crate::winmeta::Facts::of_stat(&stat);
+        let (times, attributes) =
+            crate::winmeta::answer(&facts, crate::winmeta::read_fd(self.raw()).as_ref(), self.root);
+        Ok(basic_bytes(times, attributes))
     }
 
     /// 读文件夹：另开一个 fd 给 `fdopendir`（`man fdopendir`：它接管这个 fd，从 fd 当前的位置读，所以先 `rewinddir`），
@@ -1263,6 +1291,9 @@ impl Storage for MacFile {
     fn entries(&self) -> Result<Vec<base_nt::listing::Entry>, Status> {
         use std::ffi::CStr;
         use std::os::unix::ffi::OsStrExt;
+        let here = self.mac_path().ok();
+        // 文件夹自己记的（`.`）和里面有没有存过记录的，一次问完（ADR 0251）
+        let (own, children) = crate::winmeta::folder(self.raw());
         // 安全：dup 出来的 fd 交给 fdopendir，之后只经 closedir 关
         let dir = unsafe {
             let fd = libc::dup(self.raw());
@@ -1301,19 +1332,24 @@ impl Storage for MacFile {
             }
             let text = String::from_utf8_lossy(std::ffi::OsStr::from_bytes(name.to_bytes()).as_bytes()).into_owned();
             let folder = stat.st_mode & libc::S_IFMT == libc::S_IFDIR;
-            let times = [
-                (stat.st_birthtime, stat.st_birthtime_nsec),
-                (stat.st_atime, stat.st_atime_nsec),
-                (stat.st_mtime, stat.st_mtime_nsec),
-                (stat.st_ctime, stat.st_ctime_nsec),
-            ]
-            .map(|(seconds, nanos)| file_time(seconds, nanos));
+            // 属性、时间和按名字查的一样（ADR 0251）。别的按 Mac 的路径读，文件夹没有记号的就都没有记录
+            let read = |dir: &std::path::PathBuf| {
+                crate::winmeta::read_path(&dir.join(std::ffi::OsStr::from_bytes(name.to_bytes())))
+            };
+            let record = match name.to_bytes() {
+                b"." => own,
+                b".." => here.as_ref().and_then(read),
+                _ if children => here.as_ref().and_then(read),
+                _ => None,
+            };
+            let (times, attributes) =
+                crate::winmeta::answer(&crate::winmeta::Facts::of_stat(&stat), record.as_ref(), false);
             entries.push(base_nt::listing::Entry {
                 name: text.encode_utf16().collect(),
                 times,
                 end_of_file: if folder { 0 } else { stat.st_size as u64 },
                 allocation: if folder { 0 } else { stat.st_blocks as u64 * 512 },
-                attributes: if folder { 0x10 } else { 0x20 },
+                attributes,
                 id: u128::from(stat.st_ino),
             });
         }
@@ -1476,6 +1512,128 @@ mod tests {
 
         let (one, _two) = socket_pair().unwrap();
         assert_eq!(wrap(one, false).unwrap().storage().dispose(DELETE), Err(Status::NOT_IMPLEMENTED));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// 第五十二批（ADR 0251）：设的 4 个时间关了再开还在；属性的只读、隐藏落在 Mac 的写权限、UF_HIDDEN 上，NORMAL 是都去掉
+    #[test]
+    fn basic_settings_stay_on_the_mac() {
+        use base_nt::file::SetBasic;
+        let (root, _drives) = dispose_drive("basic-set");
+        let path = root.join("b.dat");
+        std::fs::write(&path, b"A").unwrap();
+        let open =
+            || wrap(std::fs::OpenOptions::new().read(true).write(true).open(&path).unwrap().into(), true).unwrap();
+        let basic = |file: &File<MacFile>| {
+            let bytes = file.storage().basic().unwrap();
+            let time = |i: usize| i64::from_le_bytes(bytes[i * 8..i * 8 + 8].try_into().unwrap());
+            ([time(0), time(1), time(2), time(3)], u32::from_le_bytes(bytes[32..36].try_into().unwrap()))
+        };
+        let mark = |i: i64| 132_537_600_000_000_000 + i * 864_000_000_000;
+        let file = open();
+        let seed = [mark(0), mark(1), mark(2), mark(3)];
+        file.storage().set_basic(SetBasic { times: seed.map(Some), ..SetBasic::default() }).unwrap();
+        assert_eq!(basic(&file).0, seed);
+        drop(file);
+        let file = open();
+        assert_eq!(basic(&file).0, seed, "关了再开还在");
+        // 读不改访问时间（Mac 读的时候会改，Windows 不会，/basic_zero_then_read）
+        let _ = std::fs::read(&path).unwrap();
+        assert_eq!(basic(&file).0, seed);
+
+        // 冻住写入时间以后写：写入不动，访问、变更是现在（/basic_nomtime_then_write）
+        file.storage().set_basic(SetBasic { frozen: [false, false, true, false], ..SetBasic::default() }).unwrap();
+        assert_eq!(basic(&file).0, seed);
+        file.storage().write_at(b"B".as_ptr() as u64, 1, 0).unwrap();
+        let (now, _) = basic(&file);
+        assert_eq!((now[0], now[2]), (seed[0], seed[2]));
+        assert!(now[1] > seed[3] && now[3] > seed[3], "访问、变更是现在：{now:?}");
+
+        // 属性
+        let set = |attributes: u32| {
+            file.storage().set_basic(SetBasic { attributes: Some(attributes), ..SetBasic::default() })
+        };
+        let mac = || {
+            let m = std::fs::metadata(&path).unwrap();
+            use std::os::macos::fs::MetadataExt;
+            (m.st_mode() & 0o222 != 0, m.st_flags() & libc::UF_HIDDEN != 0)
+        };
+        assert_eq!(basic(&file).1, 0x20);
+        set(0x1).unwrap();
+        assert_eq!((basic(&file).1, mac()), (0x1, (false, false)), "只读：Mac 上谁都不能写，存档也没了");
+        set(0x6).unwrap();
+        assert_eq!((basic(&file).1, mac()), (0x6, (true, true)), "隐藏、系统：Mac 上藏起来，又能写了");
+        set(0).unwrap();
+        assert_eq!(basic(&file).1, 0x80, "NORMAL：什么都不留");
+        assert_eq!(mac(), (true, false));
+        drop(file);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// 列文件夹看得到记的属性；挪到别的文件夹也看得到（ADR 0251：列的时候只在文件夹有记号时逐个问）
+    #[test]
+    fn listings_see_the_records() {
+        use base_nt::dos::FilePath;
+        use base_nt::file::{Open, SetBasic, Storage, Want};
+        let (root, drives) = dispose_drive("basic-list");
+        std::fs::create_dir_all(root.join("one")).unwrap();
+        std::fs::create_dir_all(root.join("two")).unwrap();
+        std::fs::write(root.join("one").join("s.dat"), b"S").unwrap();
+        let listed = |folder: &str| {
+            let path = FilePath { drive: b'C', parts: vec![folder.encode_utf16().collect()], must_be_folder: true };
+            let found = find(&drives, &path).unwrap();
+            let opened = open_existing(
+                &found,
+                Open { access: 1, keeps_position: true, want: Want::Folder, share: 7 },
+                false,
+                false,
+            )
+            .unwrap();
+            let entries = opened.storage().entries().unwrap();
+            entries
+                .iter()
+                .map(|e| (String::from_utf16(&e.name).unwrap(), e.attributes))
+                .filter(|(name, _)| name == "s.dat")
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(listed("one"), [("s.dat".to_string(), 0x20)]);
+        let file = wrap(
+            std::fs::OpenOptions::new().read(true).write(true).open(root.join("one").join("s.dat")).unwrap().into(),
+            true,
+        )
+        .unwrap();
+        file.storage().set_basic(SetBasic { attributes: Some(0x4), ..SetBasic::default() }).unwrap();
+        assert_eq!(listed("one"), [("s.dat".to_string(), 0x4)], "设过的系统位列得出来");
+        let to = Place::Missing { folder: root.join("two"), name: "s.dat".into(), read_only: false };
+        rename(&file, to, &"s.dat".encode_utf16().collect::<Vec<_>>(), false).unwrap();
+        assert_eq!(listed("two"), [("s.dat".to_string(), 0x4)], "挪到别的文件夹还列得出来");
+        drop(file);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// 建的时候带的属性留下，文件还多存档（/basic_new_readonly 的 21）；只读的这个打开照样能写；
+    /// 只读的带 FILE_DELETE_ON_CLOSE 打开是 C0000121（DeleteFileW，/basic_via_delete_readonly）
+    #[test]
+    fn new_files_take_the_given_attributes() {
+        let (root, drives) = dispose_drive("basic-new");
+        let how = base_nt::file::open_options(0x0012_0116 | 0x1_0000, 7, 0x20).unwrap();
+        let made = make(&root, "n.dat", false, how, false, 0x1).unwrap();
+        assert_eq!(u32::from_le_bytes(made.storage().basic().unwrap()[32..36].try_into().unwrap()), 0x21);
+        made.storage().write_at(b"x".as_ptr() as u64, 1, 0).unwrap();
+        drop(made);
+        let path = base_nt::dos::FilePath {
+            drive: b'C',
+            parts: vec!["n.dat".encode_utf16().collect()],
+            must_be_folder: false,
+        };
+        let Ok(Place::Found(found)) = locate(&drives, &path) else { panic!("找不到刚建的") };
+        assert_eq!(open_existing(&found, how, false, true).err(), Some(Status::CANNOT_DELETE));
+        assert_eq!(std::fs::read(root.join("n.dat")).unwrap(), b"x");
+        let hidden = make(&root, "h.dat", false, how, false, 0x2 | 0x80).unwrap();
+        assert_eq!(u32::from_le_bytes(hidden.storage().basic().unwrap()[32..36].try_into().unwrap()), 0x22);
+        drop(hidden);
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(root.join("n.dat"), std::fs::Permissions::from_mode(0o644)).unwrap();
         std::fs::remove_dir_all(&root).unwrap();
     }
 
@@ -1646,6 +1804,6 @@ mod tests {
         assert!(same_name("W-1.TXT", "w-1.txt"));
         assert!(same_name("Ärger", "ärger"));
         assert!(!same_name("w-1.txt", "w-1.txt."));
-        assert_eq!(file_time(0, 0), 116_444_736_000_000_000, "1970 年 1 月 1 日（文档「FILETIME」）");
+        assert_eq!(crate::winmeta::file_time((0, 0)), 116_444_736_000_000_000, "1970 年 1 月 1 日（文档「FILETIME」）");
     }
 }

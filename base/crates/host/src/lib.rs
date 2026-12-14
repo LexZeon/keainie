@@ -28,6 +28,7 @@ pub mod unix;
 pub mod unix_libraries;
 pub mod usage;
 pub mod wine;
+mod winmeta;
 
 pub use load::Error;
 

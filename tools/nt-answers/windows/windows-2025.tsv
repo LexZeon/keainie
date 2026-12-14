@@ -1935,4 +1935,44 @@ NtSetInformationFile/dispose_ex_zero	00000000 io=00000000 info=0 held=00000000 a
 NtSetInformationFile/dispose_ex_posix	00000000 io=00000000 info=0 held=C0000056 again=C0000056 mid=C0000034 gone=C0000034
 NtSetInformationFile/dispose_ex_ignore_readonly	00000000 io=00000000 info=0 held=C0000056 again=C0000056 mid=- gone=C0000034
 NtSetInformationFile/dispose_ex_short	C0000004 io=A5A5A5A5 info=a5a5 held=00000000 again=00000000 mid=- gone=00000000
+NtSetInformationFile/basic_zero	before=20 seed=f set=00000000 io=00000000 info=0 now=20 same=f mark=0 minus=0 closed=20 same=f mark=0 minus=0
+NtSetInformationFile/basic_creation	before=20 seed=f set=00000000 io=00000000 info=0 now=20 same=6 mark=1 minus=0 closed=20 same=6 mark=1 minus=0
+NtSetInformationFile/basic_access	before=20 seed=f set=00000000 io=00000000 info=0 now=20 same=5 mark=2 minus=0 closed=20 same=5 mark=2 minus=0
+NtSetInformationFile/basic_write	before=20 seed=f set=00000000 io=00000000 info=0 now=20 same=3 mark=4 minus=0 closed=20 same=3 mark=4 minus=0
+NtSetInformationFile/basic_change	before=20 seed=f set=00000000 io=00000000 info=0 now=20 same=7 mark=8 minus=0 closed=20 same=7 mark=8 minus=0
+NtSetInformationFile/basic_creation_minus	before=20 seed=f set=00000000 io=00000000 info=0 now=20 same=f mark=0 minus=0 closed=20 same=f mark=0 minus=0
+NtSetInformationFile/basic_access_minus	before=20 seed=f set=00000000 io=00000000 info=0 now=20 same=f mark=0 minus=0 closed=20 same=f mark=0 minus=0
+NtSetInformationFile/basic_write_minus	before=20 seed=f set=00000000 io=00000000 info=0 now=20 same=f mark=0 minus=0 closed=20 same=f mark=0 minus=0
+NtSetInformationFile/basic_change_minus	before=20 seed=f set=00000000 io=00000000 info=0 now=20 same=f mark=0 minus=0 closed=20 same=f mark=0 minus=0
+NtSetInformationFile/basic_zero_then_read	before=20 seed=f set=00000000 io=00000000 info=0 now=20 same=f mark=0 minus=0 data=1 after=20 same=f mark=0 minus=0 closed=20 same=f mark=0 minus=0
+NtSetInformationFile/basic_minus_then_read	before=20 seed=f set=00000000 io=00000000 info=0 now=20 same=f mark=0 minus=0 data=1 after=20 same=f mark=0 minus=0 closed=20 same=f mark=0 minus=0
+NtSetInformationFile/basic_zero_then_write	before=20 seed=f set=00000000 io=00000000 info=0 now=20 same=f mark=0 minus=0 data=1 after=20 same=1 mark=0 minus=0 closed=20 same=1 mark=0 minus=0
+NtSetInformationFile/basic_nomtime_then_write	before=20 seed=f set=00000000 io=00000000 info=0 now=20 same=f mark=0 minus=0 data=1 after=20 same=5 mark=0 minus=0 closed=20 same=5 mark=0 minus=0
+NtSetInformationFile/basic_nochange_then_write	before=20 seed=f set=00000000 io=00000000 info=0 now=20 same=f mark=0 minus=0 data=1 after=20 same=9 mark=0 minus=0 closed=20 same=9 mark=0 minus=0
+NtSetInformationFile/basic_readonly	before=20 set=00000000 io=00000000 info=0 now=1 closed=1
+NtSetInformationFile/basic_hidden	before=20 set=00000000 io=00000000 info=0 now=2 closed=2
+NtSetInformationFile/basic_system	before=20 set=00000000 io=00000000 info=0 now=4 closed=4
+NtSetInformationFile/basic_archive	before=22 set=00000000 io=00000000 info=0 now=20 closed=20
+NtSetInformationFile/basic_normal	before=22 set=00000000 io=00000000 info=0 now=80 closed=80
+NtSetInformationFile/basic_keep_attrs	before=22 set=00000000 io=00000000 info=0 now=22 closed=22
+NtSetInformationFile/basic_hidden_normal	before=20 set=00000000 io=00000000 info=0 now=2 closed=2
+NtSetInformationFile/basic_dir_on_file	before=20 set=C000000D io=A5A5A5A5 info=a5a5 now=20 closed=20
+NtSetInformationFile/basic_dir_on_dir	before=10 set=00000000 io=00000000 info=0 now=10 closed=10
+NtSetInformationFile/basic_hidden_dir	before=10 set=00000000 io=00000000 info=0 now=12 closed=12
+NtSetInformationFile/basic_wa_only	open=00000000 set=00000000 io=00000000 info=0 closed=2
+NtSetInformationFile/basic_ra_only	open=00000000 set=C0000022 io=A5A5A5A5 info=a5a5 closed=20
+NtSetInformationFile/basic_sync_only	open=00000000 set=C0000022 io=A5A5A5A5 info=a5a5 closed=20
+NtSetInformationFile/basic_short	before=20 set=C0000004 io=A5A5A5A5 info=a5a5 now=20 closed=20
+NtSetInformationFile/basic_long	before=20 set=00000000 io=00000000 info=0 now=2 closed=2
+NtOpenFile/basic_readonly_write_data	before=21 open=C0000022 closed=21
+NtSetInformationFile/basic_via_delete_readonly	before=21 win=0 error=5 closed=21
+NtSetInformationFile/basic_rename_readonly	before=21 open=00000000 rename=00000000 info=0 old=0 new=1 closed=21
+NtCreateFile/basic_new_readonly	create=00000000 info=2 now=21 closed=21
+NtCreateFile/basic_new_hidden	create=00000000 info=2 now=22 closed=22
+NtCreateFile/basic_open_readonly	before=20 open=00000000 info=1 now=20 closed=20
+NtCreateFile/basic_open_hidden	before=20 open=00000000 info=1 now=20 closed=20
+NtSetInformationFile/basic_via_attr_hidden	before=20 win=1 error=0 closed=2
+NtSetInformationFile/basic_via_attr_normal	before=22 win=1 error=0 closed=80
+NtSetInformationFile/basic_via_time_write	before=20 seed=f win=1 error=0 now=20 same=3 mark=4 minus=0 closed=20 same=3 mark=4 minus=0
+NtSetInformationFile/basic_via_time_minus	before=20 seed=f win=1 error=0 now=20 same=f mark=0 minus=0 data=1 after=20 same=5 mark=0 minus=0 closed=20 same=5 mark=0 minus=0
 END	ok

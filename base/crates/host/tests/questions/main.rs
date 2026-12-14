@@ -1285,6 +1285,10 @@ const SYNC_IN_THE_WHOLE_PROBE: &[&str] = &[
     "NtOpenFile/share_",
     "NtQueryVolumeInformationFile/cap",
     "NtSetInformationFile/dispose_",
+    // q_basic.h（第五十二批，Codex T-289：设基本信息、建文件时的属性），建、删测试用的文件，放在整卷最后
+    "NtSetInformationFile/basic_",
+    "NtCreateFile/basic_",
+    "NtOpenFile/basic_",
 ];
 /// 拿探针自己这个 exe 当样本的几道，只有「整卷」答得了（.github/workflows/answers.yml 的 later 也是这几道）
 const ONLY_IN_THE_WHOLE_PROBE: &[&str] = &[
