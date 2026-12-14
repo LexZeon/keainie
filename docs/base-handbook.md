@@ -388,11 +388,16 @@
     放掉拿着的东西，最外面那次系统调用回答完再结束；机器帧的 rip 照 Wine 填 0x14。普通系统调用照旧回到 0x1f：改了每次慢 4～5 纳秒（28 → 32～34），退回。分数不变。
     **窗口显示出来了**（[ADR 0233](adr/0233-showing-a-window.md)）：ShowWindow 照真 Windows 的 17 条消息（先给 window.c 加了每段的细节行、问过两版），
     前台、活动窗口、焦点，UpdateWindow 发 WM_PAINT。窗口题 198 / 225 → 201 / 225（加细节行 203 / 231），整卷不变。
-    **下一轮是底座**（这一组 3 轮的最后一轮）：销毁窗口。DestroyWindow 先隐藏、换激活，次序照 `Window/destroy_detail`
-    （0090 → 0046(0097) → 0047(20001897) → 0086(0) → 0006(0) → 001c(0) → 0008 → 0281(0) → 0282(1) → 0002 → 0082），IsWindow 一起（`after_destroy` 现在是碰巧对），
-    线程结束时销毁它的窗口也想好。再下一轮主线。之后的底座：DC（BeginPaint、EndPaint、GetDC、擦背景）、PeekMessage、改大小。
-    计时精度（NtSetTimerResolution）等问过真 Windows 再做。
-    第一条命令：`grep -n "destroy" ~/.keainie/build/new-answers/window/windows-2022.tsv; grep -n "fn show_window\|fn activate\|fn set_focus" base/crates/host/src/calls.rs`。
+    **顾问 2026-12-14 的方向（收下，改了次序）**：窗口还只在底座的表里，屏幕上什么也没有；ADR 0214「后来」那两条（第一关照游戏排、尽早读 DXMT 的
+    winemetal 定对接）还没动。目标改成：自己编的 D3D11 小程序在底座上经 DXMT 画出三角形。窗口消息的细节先够三角形用就停，剩下的画出来以后再补。
+    **探路轮做过了**（[ADR 0234](adr/0234-handing-windows-to-dxmt.md)）：DXMT 要底座给 Wine 的 unix 库（NtQueryVirtualMemory 1000 类、按句柄调 .so 的表，
+    winemetal.so 装时要的 `@rpath/ntdll.so`、`@rpath/winemac.so` 先装底座的替身就行）、自己导出的 `macdrv_functions` 表、窗口客户区的 NSView。
+    线程照 Wine 摆：Mac 主线程只跑 AppKit，Windows 主线程另开（甲乙两种量过）。三角形题 `tools/nt-answers/triangle.c` 在 Wine k7 + DXMT 上画对了
+    （`WINEDLLPATH_PREPEND=~/.keainie/components/keainie-dxmt-v0.81-k1 WINEDLLOVERRIDES="d3d11,dxgi=b"`）；在底座上进 main 以前就退了（0xC0000142，dll 初始化失败）。
+    **下一轮是主线**（open.rs 搬进语言文件，Codex T-262 的表已经交了；先让 texts.rs 的 MOVED 按路径认，盖住 `diagnose/mcp_report.rs` 这种子文件夹）。
+    **再下一轮底座**：unix 库和「先在这个文件夹里找 dll」，三角形能进 main、DXMT 建得起设备。之后：线程照乙摆 → 真窗口和 `macdrv_functions` → PeekMessage、销毁 → 三角形。
+    DC、改大小这些画出来以后再补。计时精度（NtSetTimerResolution）等问过真 Windows 再做。
+    底座那一轮的第一条命令：`grep -n "fn unix_call\|HANDLE" base/crates/host/src/unix.rs; grep -n "MemoryWineUnixFuncs\|fn query_virtual_memory\|fn query_memory" base/crates/host/src/*.rs | head`。
     3 轮底座以后一轮主线：先把 texts.rs 的 `MOVED` 改成按路径列（盖到 `diagnose/mcp_report.rs` 这种子文件夹），再搬 open.rs（113 行）。
     GDI 对象（Codex T-247 的题稿在桥上 `研究成果/Codex/成品/T-247/`）。顾问提醒（ADR 0214 第 1 条，按游戏那一片划范围）：
     题分两半，先问游戏窗口要的那一半（GetStockObject 的画刷、系统颜色画刷 COLOR_WINDOW+1、GetDC/ReleaseDC、BeginPaint/EndPaint、擦背景的 FillRect）；

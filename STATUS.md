@@ -352,3 +352,4 @@
 | 2026-12-14 | 给 AI 助手用的 MCP 服务端能说英文了；告诉助手怎么用工具的那些话只用 Keainie 自带审过的版本，外部语言文件改不了 | [ADR 0213](docs/adr/0213-ui-text-in-replaceable-language-files.md) |
 | 2026-12-14 | 底座：程序在窗口过程里结束线程时，底座这一侧各层照常收尾、不留挂着的东西；系统调用的速度不变 | [ADR 0232](docs/adr/0232-ending-a-thread-inside-a-callback.md) |
 | 2026-12-14 | 底座：程序的窗口能显示出来了，激活、键盘焦点、前台窗口和真 Windows 一样；窗口题 198 到 201 / 225 | [ADR 0233](docs/adr/0233-showing-a-window.md) |
+| 2026-12-14 | 底座探路：定了怎么把窗口交给 DXMT 画（unix 库、Mac 驱动的表、主线程只跑界面），三角形小程序在 Wine 加 DXMT 上画对了 | [ADR 0234](docs/adr/0234-handing-windows-to-dxmt.md) |
