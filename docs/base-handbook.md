@@ -333,6 +333,18 @@
   **粗补三处就能跑**：电脑名那几个注册表项 → `hostname`、`whoami`；`NtQueryDirectoryFile` 第 63 类 → `dir /b`、`attrib`、`del`；第一个进程给 `PATH` 等环境变量 → `where`。
   **还卡着**：`NtQueryInformationFile` 第 5 类（`sort a.txt`）；`vol`、`dir` 卡在 `GetVolumeInformationW` 走的 `NtDeviceIoControlFile`；没做的还有 `NtWaitForMultipleObjects`、`NtSetInformationProcess`、`NtQueryDefaultLocale`。
   学到的：真程序最先缺的是列文件夹、文件信息、起始环境、句柄继承，跨进程的命名对象没碰到；定型轮的顺序照这个排（见上面「现在在哪」）。
+- 2026-12-13 第二轮（没开分支，什么都没改；起点 77d5fa0，运行时 rt-0012）：列文件夹做完后，在底座上用 cmd 跑 25 条命令，再直接开两个带窗口的程序。
+  **没改就通**：`dir /b`、`type`、`more`、`md`、`cd`、`del`、`for %f in (*.txt)`、`if exist`、`date /t`、`time /t`。
+  **没接通**：外部命令全都「不认识」（`sort a.txt`、`find`、`fc`、`xcopy`、`tasklist`、`whoami`、`hostname`、`ipconfig`、`where`、`attrib`），
+  因为第一个进程没有 `PATH` 这些起始环境，**这一项卡住的程序最多**（没环境也传不进 `WINEDEBUG`）；
+  `copy` 卡在 `NtQueryInformationFile` 第 4、68 类，`rd` 卡在 `NtSetInformationFile` 第 13 类（文件夹待删）；
+  `echo zz | sort` 卡在 `NtSetInformationProcess`（句柄继承那边），现在直接失败、退出码 255，不再假装能跑；
+  不带 /b 的 `dir` 和 `vol` 卡在 `GetVolumeInformationW`（Wine 的 cmd 先印卷名和序列号，失败就整条退出；参考 Wine：`programs/cmd/directory.c`），
+  卷信息在 Wine 里走它自己的挂载管理设备（`NtDeviceIoControlFile`），是一道较深的墙。每条命令都先报 `NtSetDefaultLocale`、`NtQueryDefaultLocale` 没做（不挡路）。
+  **带窗口的**：`notepad`、`winver` 最先缺 `NtAddAtom`（全局原子表），接着在一个空指针附近读 0x3e 出错。底座还完全没有 win32u 那一张系统调用表，
+  窗口、消息、画图都在那里，是另一个量级的活，先要一条 ADR 定「借 Wine 的 win32u 还是自己写窗口层」，现在不动。
+  下一题：定型轮先做第四十二批（句柄继承、不等配额），再出第四十三批（文件的基本信息第 4 类、第 68 类，文件夹待删第 13 类，默认区域设置），
+  起始环境要先写 ADR（第一个进程拿到哪些变量、从哪来）。
 
 ## 目标
 从零写出自己的 Windows 底座，把闲着的性能放出来。用户的原则：「短链原则不在短，在创造性的留出与释放性能。」
