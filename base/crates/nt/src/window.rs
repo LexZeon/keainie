@@ -1,0 +1,313 @@
+// SPDX-License-Identifier: LGPL-2.1-or-later
+//! 窗口（ADR 0230）：窗口表、窗口句柄、默认的非客户区。
+//!
+//! 句柄：文档「Interprocess Communication Between 32-bit and 64-bit Applications」说 64 位系统上的窗口句柄只有低 32 位有意义，
+//! 所以句柄都在 32 位以内。低 16 位是窗口表里的第几格（从 0x20 起、每格隔 2），避开文档里有特殊意思的小数
+//! （HWND_BOTTOM 1、HWND_BROADCAST 0xFFFF 这些）；高 16 位是这一格用到第几次了，同一格再用时句柄不一样，
+//! 旧句柄不会碰到新窗口。
+//!
+//! 非客户区：文档「WM_NCCALCSIZE」说默认的处理把窗口矩形换成客户区；边框多宽、标题栏多高照文档「GetSystemMetrics」：
+//! 能拖大小的窗口（WS_THICKFRAME）四边是 SM_CXFRAME、SM_CYFRAME，有标题栏不能拖的是 SM_CXDLGFRAME、SM_CYDLGFRAME（SM_CXFIXEDFRAME），
+//! 只有细边框的是 SM_CXBORDER、SM_CYBORDER；有标题栏（WS_CAPTION）的上边再加 SM_CYCAPTION，工具窗口加 SM_CYSMCAPTION；
+//! WS_EX_CLIENTEDGE 四边再加 SM_CXEDGE、SM_CYEDGE。真 Windows 2022、2025 上 WS_OVERLAPPEDWINDOW 的 320×240 客户区是 304×201
+//! （ADR 0230 引的 `Window/after_create`），和这样算的一样。菜单栏、滚动条还没算。
+
+use crate::metrics::{system_metric, Rect, Screen};
+use std::sync::Mutex;
+
+pub const WS_VISIBLE: u32 = 0x1000_0000;
+pub const WS_CHILD: u32 = 0x4000_0000;
+pub const WS_POPUP: u32 = 0x8000_0000;
+pub const WS_CAPTION: u32 = 0x00C0_0000;
+pub const WS_BORDER: u32 = 0x0080_0000;
+pub const WS_DLGFRAME: u32 = 0x0040_0000;
+pub const WS_THICKFRAME: u32 = 0x0004_0000;
+pub const WS_EX_DLGMODALFRAME: u32 = 0x0000_0001;
+pub const WS_EX_TOOLWINDOW: u32 = 0x0000_0080;
+pub const WS_EX_CLIENTEDGE: u32 = 0x0000_0200;
+
+/// 建窗口时依次发的消息（文档「Window Messages」「WM_GETMINMAXINFO」「WM_NCCREATE」「WM_NCCALCSIZE」「WM_CREATE」）
+pub const WM_CREATE: u32 = 0x0001;
+pub const WM_GETMINMAXINFO: u32 = 0x0024;
+pub const WM_NCCREATE: u32 = 0x0081;
+pub const WM_NCCALCSIZE: u32 = 0x0083;
+
+/// 文档「CREATESTRUCTW」（64 位 80 字节）：0 lpCreateParams、8 hInstance、0x10 hMenu、0x18 hwndParent、0x20 cy、0x24 cx、
+/// 0x28 y、0x2c x、0x30 style、0x38 lpszName、0x40 lpszClass、0x48 dwExStyle
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CreateStruct {
+    pub params: u64,
+    pub instance: u64,
+    pub menu: u64,
+    pub parent: u64,
+    pub cy: i32,
+    pub cx: i32,
+    pub y: i32,
+    pub x: i32,
+    pub style: u32,
+    pub name: u64,
+    pub class: u64,
+    pub ex_style: u32,
+}
+
+pub const CREATE_STRUCT_SIZE: usize = 80;
+
+impl CreateStruct {
+    pub fn to_bytes(&self) -> [u8; CREATE_STRUCT_SIZE] {
+        let mut b = [0; CREATE_STRUCT_SIZE];
+        for (at, v) in [
+            (0, self.params),
+            (8, self.instance),
+            (0x10, self.menu),
+            (0x18, self.parent),
+            (0x38, self.name),
+            (0x40, self.class),
+        ] {
+            b[at..at + 8].copy_from_slice(&v.to_le_bytes());
+        }
+        for (at, v) in [(0x20, self.cy), (0x24, self.cx), (0x28, self.y), (0x2c, self.x)] {
+            b[at..at + 4].copy_from_slice(&v.to_le_bytes());
+        }
+        b[0x30..0x34].copy_from_slice(&self.style.to_le_bytes());
+        b[0x48..0x4c].copy_from_slice(&self.ex_style.to_le_bytes());
+        b
+    }
+
+    /// 不够 80 字节答 None
+    pub fn from_bytes(b: &[u8]) -> Option<CreateStruct> {
+        let b = b.get(..CREATE_STRUCT_SIZE)?;
+        let long = |at: usize| u64::from_le_bytes(b[at..at + 8].try_into().unwrap());
+        let word = |at: usize| u32::from_le_bytes(b[at..at + 4].try_into().unwrap());
+        Some(CreateStruct {
+            params: long(0),
+            instance: long(8),
+            menu: long(0x10),
+            parent: long(0x18),
+            cy: word(0x20) as i32,
+            cx: word(0x24) as i32,
+            y: word(0x28) as i32,
+            x: word(0x2c) as i32,
+            style: word(0x30),
+            name: long(0x38),
+            class: long(0x40),
+            ex_style: word(0x48),
+        })
+    }
+}
+
+/// 发 WM_GETMINMAXINFO 以前填好的 MINMAXINFO（文档「MINMAXINFO」，5 个 POINT）：保留的一个、最大化时多大（SM_CXMAXIMIZED、
+/// SM_CYMAXIMIZED，61、62 号）、最大化时在哪（工作区左上角往外一个边框：最大化的窗口边框在工作区外面，所以比工作区大两个边框）、
+/// 最小能拖到多小（SM_CXMINTRACK、SM_CYMINTRACK，34、35 号）、最大能拖到多大（SM_CXMAXTRACK、SM_CYMAXTRACK，59、60 号）
+pub fn min_max_info(screen: &Screen) -> [i32; 10] {
+    let metric = |index| system_metric(index, screen);
+    let frame = metric(32);
+    [
+        0,
+        0,
+        metric(61),
+        metric(62),
+        screen.work.left - frame,
+        screen.work.top - frame,
+        metric(34),
+        metric(35),
+        metric(59),
+        metric(60),
+    ]
+}
+
+/// 窗口表最多几格：低 16 位从 0x20 起、隔 2，到 0xFFFE 为止
+const MOST: usize = (0x1_0000 - 0x20) / 2;
+
+/// 一个窗口。矩形都是屏幕坐标
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Window {
+    /// 类的原子
+    pub class: u16,
+    /// 窗口过程（注册类时给的）、类是不是 A 版注册的
+    pub procedure: u64,
+    pub ansi: bool,
+    pub style: u32,
+    pub ex_style: u32,
+    pub window: Rect,
+    pub client: Rect,
+    /// 子窗口的父窗口；不是子窗口的是 0（父窗口是桌面）
+    pub parent: u32,
+    /// 不是子窗口时，建窗口给的父窗口当主人（文档「Window Features」的 Owned Windows）
+    pub owner: u32,
+    pub instance: u64,
+    /// 菜单，子窗口是它的号
+    pub menu: u64,
+    /// 哪条线程建的
+    pub thread: u64,
+    /// 窗口的文字（标题），不带结尾的 0
+    pub text: Vec<u16>,
+}
+
+struct Slot {
+    /// 这一格用到第几次了（句柄的高 16 位）
+    uses: u16,
+    window: Option<Window>,
+}
+
+/// 窗口表
+#[derive(Default)]
+pub struct Windows {
+    slots: Mutex<Vec<Slot>>,
+}
+
+fn index_of(handle: u64) -> Option<usize> {
+    let low = (handle & 0xffff) as usize;
+    (low >= 0x20 && low.is_multiple_of(2)).then(|| (low - 0x20) / 2)
+}
+
+fn handle_of(index: usize, uses: u16) -> u32 {
+    u32::from(uses) << 16 | (0x20 + 2 * index) as u32
+}
+
+impl Windows {
+    pub fn new() -> Windows {
+        Windows::default()
+    }
+
+    /// 放进一个窗口，答它的句柄。满了答 None
+    pub fn add(&self, window: Window) -> Option<u32> {
+        let mut slots = self.slots.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(index) = slots.iter().position(|slot| slot.window.is_none()) {
+            let slot = &mut slots[index];
+            slot.uses = slot.uses.wrapping_add(1).max(1);
+            slot.window = Some(window);
+            return Some(handle_of(index, slot.uses));
+        }
+        if slots.len() >= MOST {
+            return None;
+        }
+        slots.push(Slot { uses: 1, window: Some(window) });
+        Some(handle_of(slots.len() - 1, 1))
+    }
+
+    /// 句柄对得上的那个窗口的格子号；只看低 32 位
+    fn find(slots: &[Slot], handle: u64) -> Option<usize> {
+        let index = index_of(handle)?;
+        let slot = slots.get(index)?;
+        (slot.window.is_some() && handle as u32 == handle_of(index, slot.uses)).then_some(index)
+    }
+
+    /// 有没有这个窗口，有的话答它完整的句柄
+    pub fn full(&self, handle: u64) -> Option<u32> {
+        self.with(handle, |_| ()).map(|()| handle as u32)
+    }
+
+    /// 对这个窗口做 `f`。不在答 None。`f` 里不要再碰窗口表
+    pub fn with<R>(&self, handle: u64, f: impl FnOnce(&mut Window) -> R) -> Option<R> {
+        let mut slots = self.slots.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let index = Windows::find(&slots, handle)?;
+        slots[index].window.as_mut().map(f)
+    }
+
+    /// 拿走这个窗口
+    pub fn remove(&self, handle: u64) -> Option<Window> {
+        let mut slots = self.slots.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let index = Windows::find(&slots, handle)?;
+        slots[index].window.take()
+    }
+}
+
+/// 默认的非客户区处理：窗口矩形 `window` 换成客户区（见模块说明）。边框比窗口还大时客户区是空的
+pub fn client_rect(style: u32, ex_style: u32, window: Rect) -> Rect {
+    let metric = |index| system_metric(index, &Screen::FALLBACK);
+    let (mut x, mut y) = if style & WS_THICKFRAME != 0 {
+        (metric(32), metric(33))
+    } else if style & WS_DLGFRAME != 0 || ex_style & WS_EX_DLGMODALFRAME != 0 {
+        (metric(7), metric(8))
+    } else if style & WS_BORDER != 0 {
+        (metric(5), metric(6))
+    } else {
+        (0, 0)
+    };
+    if ex_style & WS_EX_CLIENTEDGE != 0 {
+        x += metric(45);
+        y += metric(46);
+    }
+    let caption = match style & WS_CAPTION == WS_CAPTION {
+        true if ex_style & WS_EX_TOOLWINDOW != 0 => metric(51),
+        true => metric(4),
+        false => 0,
+    };
+    let left = window.left + x;
+    let top = window.top + y + caption;
+    Rect { left, top, right: (window.right - x).max(left), bottom: (window.bottom - y).max(top) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const WS_OVERLAPPEDWINDOW: u32 = 0x00CF_0000;
+
+    fn plain() -> Window {
+        Window {
+            class: 0xC000,
+            procedure: 0x1000,
+            ansi: false,
+            style: 0,
+            ex_style: 0,
+            window: Rect { left: 0, top: 0, right: 10, bottom: 10 },
+            client: Rect { left: 0, top: 0, right: 10, bottom: 10 },
+            parent: 0,
+            owner: 0,
+            instance: 0,
+            menu: 0,
+            thread: 1,
+            text: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn handles_are_32_bit_and_avoid_the_special_small_values() {
+        let windows = Windows::new();
+        let a = windows.add(plain()).unwrap();
+        let b = windows.add(plain()).unwrap();
+        assert_ne!(a, b);
+        for h in [a, b] {
+            assert!(!matches!(h & 0xffff, 0 | 1 | 0xffff), "{h:#x}");
+            assert_eq!(windows.full(u64::from(h)), Some(h));
+        }
+        // 64 位里高 32 位不算（文档：只有低 32 位有意义）
+        assert_eq!(windows.full(0xffff_ffff_0000_0000 | u64::from(a)), Some(a));
+        assert_eq!(windows.full(0), None);
+        assert_eq!(windows.full(1), None);
+    }
+
+    #[test]
+    fn a_reused_slot_gets_a_new_handle() {
+        let windows = Windows::new();
+        let a = windows.add(plain()).unwrap();
+        assert!(windows.remove(u64::from(a)).is_some());
+        assert_eq!(windows.full(u64::from(a)), None);
+        assert!(windows.remove(u64::from(a)).is_none());
+        let b = windows.add(plain()).unwrap();
+        assert_eq!(a & 0xffff, b & 0xffff, "同一格");
+        assert_ne!(a, b);
+        assert_eq!(windows.full(u64::from(a)), None, "旧句柄碰不到新窗口");
+    }
+
+    #[test]
+    fn the_overlapped_window_gets_the_client_area_windows_gave() {
+        // 真 Windows 2022、2025：320×240 的 WS_OVERLAPPEDWINDOW 客户区 304×201
+        let window = Rect { left: 100, top: 100, right: 420, bottom: 340 };
+        let client = client_rect(WS_OVERLAPPEDWINDOW, 0, window);
+        assert_eq!((client.width(), client.height()), (304, 201));
+        assert_eq!((client.left, client.top), (108, 131));
+    }
+
+    #[test]
+    fn borderless_windows_are_all_client() {
+        let window = Rect { left: 5, top: 6, right: 50, bottom: 60 };
+        assert_eq!(client_rect(WS_POPUP, 0, window), window);
+        assert_eq!(client_rect(WS_CHILD, 0, window), window);
+        // 太小的：空的客户区，不倒过来
+        let tiny = Rect { left: 0, top: 0, right: 4, bottom: 4 };
+        let client = client_rect(WS_OVERLAPPEDWINDOW, 0, tiny);
+        assert_eq!((client.width(), client.height()), (0, 0));
+    }
+}

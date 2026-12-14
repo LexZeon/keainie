@@ -32,6 +32,7 @@ pub mod start;
 pub mod thread;
 pub mod token;
 pub mod wait;
+pub mod window;
 pub mod winstation;
 
 pub use mutant::Mutant;

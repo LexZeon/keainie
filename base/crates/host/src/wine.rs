@@ -143,6 +143,90 @@ pub fn callback_head(at: u64, length: u32, id: u32, rip: u64, rsp: u64) -> [u8; 
     head
 }
 
+/// 用户态回调的号（PEB 的 KernelCallbackTable 的下标，`include/ntuser.h` 的 `NtUserCallWinProc`）：调窗口过程（ADR 0230）
+pub const CALL_WIN_PROC: u32 = 4;
+
+/// 调窗口过程交给 user32 的那一块（`include/ntuser.h` 的 `struct win_proc_params`，x64 72 字节）：
+/// 0 窗口过程、8 窗口、0x10 消息号（4 字节）、0x18 wParam、0x20 lParam、0x28 消息是不是 A 版的、0x2c 窗口过程要不要 A 版的、
+/// 0x30 WM_CHAR 怎么换（`enum wm_char_mapping`）、0x34 DPI 上下文、0x38 A 版的过程、0x40 W 版的过程。
+/// 消息带数据时，数据从这一块往上对齐到 16 的地方（[`WIN_PROC_PACKED`]）接着放，user32 把 lParam 换成指着它；
+/// 窗口过程答完，user32 带回 8 字节的 LRESULT，带数据的消息后面接着数据（`dlls/user32/winproc.c` 的 `User32CallWinProc`）
+pub const WIN_PROC_PARAMS: usize = 72;
+pub const WIN_PROC_PACKED: usize = 80;
+
+/// `WMCHAR_MAP_SENDMESSAGE`：系统自己发的消息照这样换 WM_CHAR
+const WMCHAR_MAP_SENDMESSAGE: u32 = 1;
+
+/// 没声明 DPI 感知的进程的 DPI 上下文（`include/ntuser.h` 的 `NTUSER_DPI_UNAWARE`：不感知、第 1 版、96 DPI）。
+/// 文档「Setting the default DPI awareness for a process」：不声明的程序默认不感知
+pub const DPI_UNAWARE: u32 = 0x6010;
+
+/// 摆好调窗口过程的那一块（[`WIN_PROC_PARAMS`]）。消息按 W 版给；类是 A 版注册的，user32 换成 A 版再调。
+/// A、W 两个过程都填注册类时给的那个（Wine 的 win32u 也这样回退）
+pub fn win_proc_params(
+    procedure: u64,
+    window: u32,
+    message: u32,
+    wparam: u64,
+    lparam: u64,
+    ansi_procedure: bool,
+) -> [u8; WIN_PROC_PARAMS] {
+    let mut block = [0; WIN_PROC_PARAMS];
+    block[0..8].copy_from_slice(&procedure.to_le_bytes());
+    block[8..16].copy_from_slice(&u64::from(window).to_le_bytes());
+    block[0x10..0x14].copy_from_slice(&message.to_le_bytes());
+    block[0x18..0x20].copy_from_slice(&wparam.to_le_bytes());
+    block[0x20..0x28].copy_from_slice(&lparam.to_le_bytes());
+    block[0x2c..0x30].copy_from_slice(&u32::from(ansi_procedure).to_le_bytes());
+    block[0x30..0x34].copy_from_slice(&WMCHAR_MAP_SENDMESSAGE.to_le_bytes());
+    block[0x34..0x38].copy_from_slice(&DPI_UNAWARE.to_le_bytes());
+    block[0x38..0x40].copy_from_slice(&procedure.to_le_bytes());
+    block[0x40..0x48].copy_from_slice(&procedure.to_le_bytes());
+    block
+}
+
+/// WM_NCCREATE、WM_CREATE 带的数据（`dlls/win32u/message.c` 的 `pack_user_message`，user32 的 `unpack_message` 照它拆）：
+/// CREATESTRUCTW 后面接着标题、类名（各带结尾的 0，UTF-16）；有字的那一项指针换成 0xffffffff，user32 拆的时候换成指着后面的字。
+/// 没有字的（空的、资源号、整数原子）照原样留在 CREATESTRUCTW 里
+pub fn pack_create_struct(cs: &base_nt::window::CreateStruct, title: Option<&[u16]>, class: Option<&[u16]>) -> Vec<u8> {
+    const INLINE: u64 = 0xffff_ffff;
+    let mut cs = *cs;
+    let mut tail = Vec::new();
+    for (text, field) in [(title, &mut cs.name), (class, &mut cs.class)] {
+        if let Some(text) = text {
+            *field = INLINE;
+            tail.extend(text.iter().chain([&0]).flat_map(|c| c.to_le_bytes()));
+        }
+    }
+    let mut packed = cs.to_bytes().to_vec();
+    packed.extend(tail);
+    packed
+}
+
+/// `NtUserMessageCall` 的第 6 个参数：DefWindowProc（`include/ntuser.h` 的 `NtUserDefWindowProc`）。
+/// 7 个参数：窗口、消息号、wParam、lParam、结果放哪、种类、是不是 A 版的；答 LRESULT
+pub const MESSAGE_CALL_DEF_WINDOW_PROC: u32 = 0x029e;
+
+/// `NtUserCallHwnd(窗口, 子号)` 的子号（`include/ntuser.h` 的 `NtUserCallHwnd_*`，0 起）
+pub const CALL_HWND_GET_PARENT: u32 = 5;
+pub const CALL_HWND_IS_WINDOW_UNICODE: u32 = 12;
+pub const CALL_HWND_IS_WINDOW_VISIBLE: u32 = 13;
+/// 给 16 位的句柄答完整的；不认识的原样答
+pub const CALL_HWND_GET_FULL_WINDOW_HANDLE: u32 = 15;
+/// 是这个进程（这条线程）的窗口答完整的句柄，不是答 0。user32 的 DefWindowProc 先问这个
+pub const CALL_HWND_IS_CURRENT_PROCESS_WINDOW: u32 = 16;
+pub const CALL_HWND_IS_CURRENT_THREAD_WINDOW: u32 = 17;
+
+/// `NtUserCallHwndParam(窗口, 参数, 子号)` 的子号：参数指着 `struct get_window_rects_params`（0 放矩形的地方、8 DPI）
+pub const CALL_HWND_PARAM_GET_WINDOW_RECT: u32 = 13;
+pub const CALL_HWND_PARAM_GET_CLIENT_RECT: u32 = 14;
+
+/// `NtUserCreateWindowEx` 的 17 个参数（`include/ntuser.h`、`dlls/user32/win.c` 怎么调，ADR 0230）：
+/// 0 扩展样式、1 类名（UNICODE_STRING *，查类用）、2 类的版本、3 标题（UNICODE_STRING *，Buffer 空是没有标题）、4 样式、
+/// 5～8 x、y、宽、高、9 父窗口、10 菜单、11 类所属的实例（查类用）、12 建窗口的参数（lpCreateParams）、13 标志（0）、
+/// 14 窗口的实例（空时用 11 的）、15 原来给的类名或原子（整数原子原样放进 CREATESTRUCT）、16 是不是 A 版的。答窗口句柄，失败答 0
+pub const CREATE_WINDOW_ARGUMENTS: usize = 17;
+
 /// TEB 里放错误码（GetLastError 读的）的地方（64 位，`include/winternl.h` 的 TEB.LastErrorValue）。
 /// Wine 的 win32u 失败时自己写它（RtlSetLastWin32Error），借来的 user32 大多不再设，底座的窗口调用要写（ADR 0228）
 pub const TEB_LAST_ERROR: u64 = 0x68;

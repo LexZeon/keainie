@@ -377,11 +377,13 @@
     **定型轮 ⑤ 做完了**（[ADR 0229](adr/0229-user-callbacks.md)）：用户态回调。照 Wine 的 ntdll 在程序的栈上摆头、从 KiUserCallbackDispatcher 开始执行，
     回调里能再进系统调用、能套着开，NtCallbackReturn 带着数据跳回开它的那一层（`base_host::callback::user_callback`，开之前要放掉所有的锁）。
     顺带改了类题里 3 处恒假的比较（Codex T-256），真 Windows 两版一样。新测试 6 道；window.exe 不变（窗口题 194 / 212，类 37 / 38），整卷 1614 / 1679 不变。
-    **下一轮是定型轮 ⑥：建一个看不见的窗口**（NtUserCreateWindowEx）。先看 Codex T-259 的线索表（参数怎么摆、win32u 那一侧先后开哪几号回调），
-    参数摆法进 `wine.rs` 的对接表；照 T-257 先开 16 号、再开 4 号（WM_NCCREATE、WM_CREATE……）回调，窗口过程的返回值决定建不建得成。
-    窗口句柄怎么分、窗口表放哪先写 ADR。顺手做 NtUserGetProcessDpiAwarenessContext（上一轮没做）。
-    第一条命令：`ls ~/Desktop/codex-沟通桥/研究成果/Codex/成品/T-259/; grep -n "Window/created\|Window/create_" tools/nt-answers/window/windows-2025.tsv | head`。
-    之后再一轮底座，再一轮主线（mcp.rs 的界面文字，Codex T-258）。
+    **定型轮 ⑥ 做完了**（[ADR 0230](adr/0230-create-hidden-window.md)）：窗口表、NtUserCreateWindowEx（照真 Windows 发 0024 0081 0083 0001）、
+    DefWindowProc 的 NCCREATE、NCCALCSIZE（照文档的边框指标，304×201 和真 Windows 一样）、NtUserCallHwnd / CallHwndParam 的几个子号。
+    window.exe 上建窗口的三道题和真 Windows 一字不差，窗口题 194 / 212 → 197 / 217。往下卡在消息循环：共享数据页里的时间不走，GetTickCount 不动，转不出来。
+    **下一轮是底座第 3 轮：共享数据页的时间走起来**（TickCount、InterruptTime、SystemTime，文档「KUSER_SHARED_DATA」只有部分公开，
+    位置照借来的 ntdll 读哪几格；先写测试量 GetTickCount 会不会动、多久走一次）。做完 window.exe 能跑过消息循环，再往下是显示和消息。
+    第一条命令：`grep -rn "user_shared_data\|TickCount\|InterruptTime" ~/.keainie/build/wine-cx/src/wine/dlls/ntdll/time.c | head`。
+    之后一轮主线（mcp.rs 的界面文字，Codex T-258 交了表：45 个界面键、38 个给 AI 助手的说明键，后一类要不要能被外部译文盖掉先定）。
     GDI 对象（Codex T-247 的题稿在桥上 `研究成果/Codex/成品/T-247/`）。顾问提醒（ADR 0214 第 1 条，按游戏那一片划范围）：
     题分两半，先问游戏窗口要的那一半（GetStockObject 的画刷、系统颜色画刷 COLOR_WINDOW+1、GetDC/ReleaseDC、BeginPaint/EndPaint、擦背景的 FillRect）；
     字体、文字、位图、DIB 是记事本要的，等 D3D11 小程序在底座上画出三角形以后再做。之后主线轮搬 archive.rs、steam.rs 的界面文字（Codex T-252 的表）。

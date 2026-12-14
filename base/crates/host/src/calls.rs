@@ -124,6 +124,21 @@ pub fn take_thread_exit() -> Option<u32> {
     THREAD_EXIT.take()
 }
 
+/// 文档「RECT」：左、上、右、下各 4 字节
+fn rect_bytes(rect: base_nt::metrics::Rect) -> [u8; 16] {
+    let mut b = [0u8; 16];
+    for (i, v) in [rect.left, rect.top, rect.right, rect.bottom].into_iter().enumerate() {
+        b[i * 4..i * 4 + 4].copy_from_slice(&v.to_le_bytes());
+    }
+    b
+}
+
+fn rect_from(b: &[u8]) -> Option<base_nt::metrics::Rect> {
+    let b = b.get(..16)?;
+    let v = |i: usize| i32::from_le_bytes(b[i * 4..i * 4 + 4].try_into().unwrap());
+    Some(base_nt::metrics::Rect { left: v(0), top: v(1), right: v(2), bottom: v(3) })
+}
+
 /// 一个 Windows 进程的系统调用要用到的全部状态。
 pub struct Calls<H: Host, P> {
     pub handles: Handles<Object<H>>,
@@ -165,6 +180,8 @@ pub struct Calls<H: Host, P> {
     user_atoms: base_nt::atom::Atoms,
     /// 窗口类（ADR 0228）：留着借来的 user32 准备的菜单名（[`crate::wine::CLIENT_MENU_NAME_SIZE`]），注销时还回去
     classes: base_nt::class::Classes<[u8; crate::wine::CLIENT_MENU_NAME_SIZE]>,
+    /// 窗口（ADR 0230）
+    windows: base_nt::window::Windows,
     /// 借来的 win32u.dll 是不是对接表认得的那一版（[`crate::wine::check`]，[`Calls::set_wine_checked`]）。
     /// 不是（或者还没核）的话，照 Wine 私有约定答的（NtUserCallOneParam 的子号这些）都答「还没做」
     wine_checked: std::sync::atomic::AtomicBool,
@@ -330,6 +347,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             atoms: base_nt::atom::Atoms::new(),
             user_atoms: base_nt::atom::Atoms::new(),
             classes: base_nt::class::Classes::new(),
+            windows: base_nt::window::Windows::new(),
             wine_checked: std::sync::atomic::AtomicBool::new(false),
             gdi: std::sync::Mutex::new(None),
             screen: std::sync::OnceLock::new(),
@@ -455,6 +473,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             "NtUserGetAtomName" => Self::user_atom_name,
             "NtUserRegisterWindowMessage" => Self::register_window_message,
             "NtUserGetClipboardFormatName" => Self::clipboard_format_name,
+            "NtUserCreateWindowEx" => Self::create_window,
+            "NtUserMessageCall" => Self::message_call,
+            "NtUserCallHwnd" => Self::call_hwnd,
+            "NtUserCallHwndParam" => Self::call_hwnd_param,
+            "NtUserGetProcessDpiAwarenessContext" => Self::process_dpi_context,
             "NtGdiDeleteObjectApp" => Self::gdi_delete_object,
             _ => return None,
         })
@@ -1847,6 +1870,342 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         };
         let room = usize::try_from(a.get(2) as u32 as i32).unwrap_or(0).saturating_mul(2);
         self.put_atom_name(&name.name, a.get(1), room)
+    }
+
+    /// 程序内存里以 0 结尾的一串 UTF-16，最多 `most` 个字（不含结尾）。读不到、太长答 None
+    fn wide_z(&self, at: u64, most: usize) -> Option<Vec<u16>> {
+        let mut text = Vec::new();
+        let mut at = at;
+        loop {
+            // 一次读到这一页的末尾为止：后面那页可能不能读
+            let room = (base_nt::space::PAGE - at % base_nt::space::PAGE).min(256) as usize;
+            let mut chunk = vec![0u8; room & !1];
+            if chunk.is_empty() {
+                chunk = vec![0u8; 2];
+            }
+            if !self.memory.read(at, &mut chunk) {
+                return None;
+            }
+            for pair in chunk.as_chunks::<2>().0 {
+                match u16::from_le_bytes(*pair) {
+                    0 => return Some(text),
+                    c if text.len() < most => text.push(c),
+                    _ => return None,
+                }
+            }
+            at += chunk.len() as u64;
+        }
+    }
+
+    /// 把消息交给窗口过程（ADR 0230）：开 4 号用户态回调（借来的 user32 的 `User32CallWinProc`，摆法见 [`crate::wine::WIN_PROC_PARAMS`]），
+    /// 答窗口过程的返回值和带回来的数据。窗口不在、回调开不了、程序没带回 8 个字节，答 None。
+    /// 回调里程序会再进系统调用：叫这个时不能拿着锁
+    fn send_to_procedure(&self, hwnd: u32, message: u32, packed: &[u8]) -> Option<(i64, Vec<u8>)> {
+        use crate::wine::{win_proc_params, CALL_WIN_PROC, WIN_PROC_PACKED};
+        let (procedure, ansi) = self.windows.with(u64::from(hwnd), |w| (w.procedure, w.ansi))?;
+        let mut block = win_proc_params(procedure, hwnd, message, 0, 0, ansi).to_vec();
+        if !packed.is_empty() {
+            block.resize(WIN_PROC_PACKED, 0);
+            block.extend_from_slice(packed);
+        }
+        let (status, data) = crate::callback::user_callback(CALL_WIN_PROC, &block).ok()?;
+        if status != 0 || data.len() < 8 {
+            return None;
+        }
+        Some((i64::from_le_bytes(data[..8].try_into().unwrap()), data[8..].to_vec()))
+    }
+
+    /// 建窗口（ADR 0230，17 个参数见 [`crate::wine::CREATE_WINDOW_ARGUMENTS`]）：答窗口句柄，失败答 0。
+    /// 照文档「CreateWindowExW」「WM_NCCREATE」「WM_CREATE」和真 Windows 的 `Window/create`（0024 0081 0083 0001）：
+    /// 先登记窗口（还看不见），问窗口过程最大最小（WM_GETMINMAXINFO），WM_NCCREATE 答 0 就不建了，
+    /// WM_NCCALCSIZE 拿窗口矩形换客户区，WM_CREATE 答 -1 也不建了。要显示（WS_VISIBLE）、系统菜单还没做
+    fn create_window(&self, a: &Arguments) -> Status {
+        use base_nt::metrics::Rect;
+        use base_nt::window::*;
+        const ERROR_NOT_ENOUGH_MEMORY: u32 = 8;
+        const ERROR_INVALID_WINDOW_HANDLE: u32 = 1400;
+        const ERROR_TLW_WITH_WSCHILD: u32 = 1406;
+        const ERROR_CANNOT_FIND_WND_CLASS: u32 = 1407;
+        const HWND_MESSAGE: u64 = -3i64 as u64;
+        if !self.wine_checked.load(Ordering::Relaxed) {
+            return Status::NOT_IMPLEMENTED;
+        }
+        let word = |i: usize| a.get(i) as u32;
+        let (ex_style, style) = (word(0), word(4));
+        let Ok(class_name) = self.unicode_string(a.get(1)) else { return Status(0) };
+        let Some(class) = self.classes.find(&self.user_atoms, &class_name, a.get(11)) else {
+            self.set_last_error(ERROR_CANNOT_FIND_WND_CLASS);
+            return Status(0);
+        };
+        // 标题：UNICODE_STRING 的 Buffer 空是没有标题；比 0x10000 小的是资源号，原样放
+        let mut head = [0u8; 16];
+        if a.get(3) != 0 && !self.memory.read(a.get(3), &mut head) {
+            return Status(0);
+        }
+        let title_at = u64::from_le_bytes(head[8..16].try_into().unwrap());
+        let title = match title_at {
+            0..0x10000 => None,
+            _ => match self.unicode_string(a.get(3)) {
+                Ok(title) => Some(title),
+                Err(_) => return Status(0),
+            },
+        };
+        // 类名：给的是整数原子就原样放；给的是名字，放类自己的名字（Wine 的 win32u 也这样）
+        let class_given = a.get(15);
+        let class_text = match class_given {
+            1..0x10000 => None,
+            _ => match self.user_atoms.basic(class.atom) {
+                Ok(basic) => Some(basic.name),
+                Err(_) => return Status(0),
+            },
+        };
+        let given_parent = a.get(9);
+        let child = style & (WS_CHILD | WS_POPUP) == WS_CHILD;
+        // 子窗口的位置从父窗口客户区的左上角算；不是子窗口的，给的父窗口当主人（文档「Window Features」）
+        let (parent, owner, origin) = if child {
+            match self.windows.with(given_parent, |p| (p.client.left, p.client.top)) {
+                Some(origin) => (given_parent as u32, 0, origin),
+                None if given_parent == 0 => {
+                    self.set_last_error(ERROR_TLW_WITH_WSCHILD);
+                    return Status(0);
+                }
+                None => {
+                    self.set_last_error(ERROR_INVALID_WINDOW_HANDLE);
+                    return Status(0);
+                }
+            }
+        } else if given_parent == 0 || given_parent == HWND_MESSAGE {
+            (0, 0, (0, 0))
+        } else {
+            match self.windows.full(given_parent) {
+                Some(owner) => (0, owner, (0, 0)),
+                None => {
+                    self.set_last_error(ERROR_INVALID_WINDOW_HANDLE);
+                    return Status(0);
+                }
+            }
+        };
+        let instance = if a.get(14) != 0 { a.get(14) } else { a.get(11) };
+        let mut cs = CreateStruct {
+            params: a.get(12),
+            instance,
+            menu: a.get(10),
+            parent: given_parent,
+            cy: word(8) as i32,
+            cx: word(7) as i32,
+            y: word(6) as i32,
+            x: word(5) as i32,
+            style,
+            name: if title.is_some() { 0 } else { title_at },
+            class: if class_text.is_some() { 0 } else { class_given },
+            ex_style,
+        };
+        let place = |cs: &CreateStruct| {
+            let (left, top) = (origin.0.saturating_add(cs.x), origin.1.saturating_add(cs.y));
+            Rect { left, top, right: left.saturating_add(cs.cx.max(0)), bottom: top.saturating_add(cs.cy.max(0)) }
+        };
+        let thread = base_nt::thread::Thread::current().map_or(0, |t| t.id());
+        let window = Window {
+            class: class.atom,
+            procedure: class.fields.procedure,
+            ansi: class.ansi,
+            style: style & !WS_VISIBLE,
+            ex_style,
+            window: place(&cs),
+            client: place(&cs),
+            parent,
+            owner,
+            instance,
+            menu: a.get(10),
+            thread,
+            text: Vec::new(),
+        };
+        let Some(hwnd) = self.windows.add(window) else {
+            self.set_last_error(ERROR_NOT_ENOUGH_MEMORY);
+            return Status(0);
+        };
+        let gone = || self.windows.full(u64::from(hwnd)).is_none();
+        let fail = || {
+            self.windows.remove(u64::from(hwnd));
+            Status(0)
+        };
+
+        // 能拖大小的、重叠窗口先问最大最小，宽高照答的夹住（文档「WM_GETMINMAXINFO」「MINMAXINFO」）
+        if style & WS_THICKFRAME != 0 || style & (WS_POPUP | WS_CHILD) == 0 {
+            let screen = self.screen.get_or_init(crate::display::screen);
+            let info: Vec<u8> = min_max_info(screen).iter().flat_map(|v| v.to_le_bytes()).collect();
+            let back = self.send_to_procedure(hwnd, WM_GETMINMAXINFO, &info).map(|(_, back)| back);
+            if gone() {
+                return Status(0);
+            }
+            let info = back.filter(|b| b.len() >= 40).unwrap_or(info);
+            let point = |i: usize| i32::from_le_bytes(info[i * 4..i * 4 + 4].try_into().unwrap());
+            cs.cx = cs.cx.min(point(8)).max(point(6)).max(0);
+            cs.cy = cs.cy.min(point(9)).max(point(7)).max(0);
+            let rect = place(&cs);
+            self.windows.with(u64::from(hwnd), |w| (w.window, w.client) = (rect, rect));
+        }
+
+        // CREATESTRUCT 和两个名字一起带过去（`crate::wine::pack_create_struct`）；窗口过程改了的字段带回来
+        let send_create = |message: u32, cs: &mut CreateStruct| -> Option<i64> {
+            let packed = crate::wine::pack_create_struct(cs, title.as_deref(), class_text.as_deref());
+            let (result, back) = self.send_to_procedure(hwnd, message, &packed).unwrap_or((0, Vec::new()));
+            if let Some(changed) = CreateStruct::from_bytes(&back) {
+                *cs = CreateStruct { name: cs.name, class: cs.class, ..changed };
+            }
+            (!gone()).then_some(result)
+        };
+        match send_create(WM_NCCREATE, &mut cs) {
+            None => return Status(0),
+            Some(0) => return fail(),
+            Some(_) => {}
+        }
+
+        // 窗口矩形换客户区：窗口过程不带回来的话，客户区就是整个窗口
+        let Some(window) = self.windows.with(u64::from(hwnd), |w| w.window) else { return Status(0) };
+        let rect = rect_bytes(window);
+        let back = self.send_to_procedure(hwnd, WM_NCCALCSIZE, &rect).map(|(_, back)| back);
+        let client = back.as_deref().and_then(rect_from).unwrap_or(window);
+        if self.windows.with(u64::from(hwnd), |w| w.client = client).is_none() {
+            return Status(0);
+        }
+
+        match send_create(WM_CREATE, &mut cs) {
+            None => Status(0),
+            Some(-1) => fail(),
+            Some(_) => Status(hwnd),
+        }
+    }
+
+    /// 文档「SendMessage」那一类调用的入口（7 个参数见 [`crate::wine::MESSAGE_CALL_DEF_WINDOW_PROC`]）。现在只做 DefWindowProc，
+    /// 别的种类答 0
+    fn message_call(&self, a: &Arguments) -> Status {
+        if !self.wine_checked.load(Ordering::Relaxed) {
+            return Status::NOT_IMPLEMENTED;
+        }
+        match a.get(5) as u32 {
+            crate::wine::MESSAGE_CALL_DEF_WINDOW_PROC => {
+                Status(self.def_window_proc(a.get(0), a.get(1) as u32, a.get(2), a.get(3), a.get(6) as u32 != 0) as u32)
+            }
+            _ => Status(0),
+        }
+    }
+
+    /// 默认的窗口过程（文档「DefWindowProcW」）。做了的：
+    /// - WM_NCCREATE：照 CREATESTRUCT 里的标题设窗口的文字，答 TRUE（不答 TRUE 窗口就建不成）；A 版的标题还没换（要代码页）；
+    /// - WM_NCCALCSIZE：窗口矩形换成客户区（[`base_nt::window::client_rect`]）。wParam 不是 0 时换 NCCALCSIZE_PARAMS 的第一个矩形，
+    ///   两种都是 lParam 指着的第一个矩形（文档「WM_NCCALCSIZE」「NCCALCSIZE_PARAMS」）。
+    ///
+    /// 别的答 0。
+    fn def_window_proc(&self, hwnd: u64, message: u32, _wparam: u64, lparam: u64, ansi: bool) -> i64 {
+        use base_nt::window::*;
+        match message {
+            WM_NCCREATE => {
+                let mut bytes = [0u8; CREATE_STRUCT_SIZE];
+                if lparam != 0 && !ansi && self.memory.read(lparam, &mut bytes) {
+                    let name = CreateStruct::from_bytes(&bytes).map_or(0, |cs| cs.name);
+                    if name >= 0x10000 {
+                        if let Some(text) = self.wide_z(name, 0x7fff) {
+                            self.windows.with(hwnd, |w| w.text = text);
+                        }
+                    }
+                }
+                1
+            }
+            WM_NCCALCSIZE => {
+                let mut bytes = [0u8; 16];
+                if lparam == 0 || !self.memory.read(lparam, &mut bytes) {
+                    return 0;
+                }
+                let Some(window) = rect_from(&bytes) else { return 0 };
+                if let Some(client) = self.windows.with(hwnd, |w| client_rect(w.style, w.ex_style, window)) {
+                    self.memory.write(lparam, &rect_bytes(client));
+                }
+                0
+            }
+            _ => 0,
+        }
+    }
+
+    /// `NtUserCallHwnd(窗口, 子号)`（子号见 [`crate::wine::CALL_HWND_GET_PARENT`] 那一组）。没做的子号、窗口不在答 0
+    fn call_hwnd(&self, a: &Arguments) -> Status {
+        use crate::wine::*;
+        use base_nt::window::*;
+        if !self.wine_checked.load(Ordering::Relaxed) {
+            return Status::NOT_IMPLEMENTED;
+        }
+        let hwnd = a.get(0);
+        let answer = match a.get(1) as u32 {
+            // 文档「GetParent」：子窗口答父窗口，WS_POPUP 的答主人，别的答 0
+            CALL_HWND_GET_PARENT => self.windows.with(hwnd, |w| match w.style & (WS_CHILD | WS_POPUP) {
+                WS_CHILD => w.parent,
+                WS_POPUP => w.owner,
+                _ => 0,
+            }),
+            // 文档「IsWindowUnicode」
+            CALL_HWND_IS_WINDOW_UNICODE => self.windows.with(hwnd, |w| u32::from(!w.ansi)),
+            // 文档「IsWindowVisible」：自己、父窗口、父窗口的父窗口……都有 WS_VISIBLE 才答非 0
+            CALL_HWND_IS_WINDOW_VISIBLE => Some(u32::from(self.visible(hwnd))),
+            CALL_HWND_GET_FULL_WINDOW_HANDLE => Some(self.windows.full(hwnd).unwrap_or(hwnd as u32)),
+            CALL_HWND_IS_CURRENT_PROCESS_WINDOW => self.windows.full(hwnd),
+            CALL_HWND_IS_CURRENT_THREAD_WINDOW => {
+                let me = base_nt::thread::Thread::current().map_or(0, |t| t.id());
+                self.windows.with(hwnd, |w| w.thread).filter(|&t| t == me).and_then(|_| self.windows.full(hwnd))
+            }
+            _ => None,
+        };
+        Status(answer.unwrap_or(0))
+    }
+
+    fn visible(&self, hwnd: u64) -> bool {
+        use base_nt::window::*;
+        let mut at = hwnd;
+        // 父窗口一层层往上，最多窗口表那么多层（防转圈）
+        for _ in 0..0x8000 {
+            match self.windows.with(at, |w| (w.style & WS_VISIBLE != 0, w.style & WS_CHILD != 0, w.parent)) {
+                Some((true, true, parent)) => at = u64::from(parent),
+                Some((true, false, _)) => return true,
+                _ => return false,
+            }
+        }
+        false
+    }
+
+    /// `NtUserCallHwndParam(窗口, 参数, 子号)`：GetWindowRect（屏幕坐标）、GetClientRect（客户区自己的坐标，左上角是 0,0），
+    /// 参数指着放矩形的地方和 DPI（DPI 先不管：进程不感知 DPI，都是 96）。窗口不在答 0、错误码 1400。没做的子号答 0
+    fn call_hwnd_param(&self, a: &Arguments) -> Status {
+        use crate::wine::*;
+        use base_nt::metrics::Rect;
+        const ERROR_INVALID_WINDOW_HANDLE: u32 = 1400;
+        if !self.wine_checked.load(Ordering::Relaxed) {
+            return Status::NOT_IMPLEMENTED;
+        }
+        let code = a.get(2) as u32;
+        if code != CALL_HWND_PARAM_GET_WINDOW_RECT && code != CALL_HWND_PARAM_GET_CLIENT_RECT {
+            return Status(0);
+        }
+        let Some((window, client)) = self.windows.with(a.get(0), |w| (w.window, w.client)) else {
+            self.set_last_error(ERROR_INVALID_WINDOW_HANDLE);
+            return Status(0);
+        };
+        let rect = match code {
+            CALL_HWND_PARAM_GET_WINDOW_RECT => window,
+            _ => Rect { left: 0, top: 0, right: client.width(), bottom: client.height() },
+        };
+        let mut params = [0u8; 8];
+        if !self.memory.read(a.get(1), &mut params) {
+            return Status(0);
+        }
+        let at = u64::from_le_bytes(params);
+        Status(u32::from(at != 0 && self.memory.write(at, &rect_bytes(rect))))
+    }
+
+    /// 进程的 DPI 上下文：还没做设的那一半，都答不感知（[`crate::wine::DPI_UNAWARE`]）
+    fn process_dpi_context(&self, _: &Arguments) -> Status {
+        if !self.wine_checked.load(Ordering::Relaxed) {
+            return Status::NOT_IMPLEMENTED;
+        }
+        Status(crate::wine::DPI_UNAWARE)
     }
 
     /// 文档「GetUserObjectInformationW」的 5 个参数：句柄、哪一类、放在哪、多大（字节）、要几个字节放在哪（可以不给）。
