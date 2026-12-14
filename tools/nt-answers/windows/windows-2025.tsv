@@ -942,6 +942,9 @@ NtQueryDirectoryFile/end	00000000 name=A1.txt then=80000006 again=80000006 info=
 NtQueryInformationFile/standard_file	00000000 info=18 touched=18 alloc=1000 eof=8 links=1 delete=0 dir=0 tail=zero
 NtQueryInformationFile/standard_dir	00000000 info=18 touched=18 alloc=0 eof=0 links=1 delete=0 dir=1 tail=zero
 NtQueryInformationFile/standard_pipe	00000000 info=18 touched=18 alloc=2000 eof=0 links=1 delete=1 dir=0 tail=zero
+NtQueryInformationFile/standard_quota_13	write=00000000 r=00000000/18/4000/0/1/1/0/zero w=00000000/18/4000/0/1/1/0/zero r_ab=00000000/18/4000/2/1/1/0/zero w_ab=00000000/18/4000/0/1/1/0/zero
+NtQueryInformationFile/standard_quota_31	write=00000000 r=00000000/18/4000/0/1/1/0/zero w=00000000/18/4000/0/1/1/0/zero r_ab=00000000/18/4000/2/1/1/0/zero w_ab=00000000/18/4000/0/1/1/0/zero
+NtQueryInformationFile/standard_quota_12	write=00000000 r=00000000/18/3000/0/1/1/0/zero w=00000000/18/3000/0/1/1/0/zero r_ab=00000000/18/3000/2/1/1/0/zero w_ab=00000000/18/3000/0/1/1/0/zero
 NtWaitForSingleObject/manual_set	00000000 set=1
 NtWaitForSingleObject/auto_set	00000000 again=00000102
 NtWaitForSingleObject/manual_unset	00000102
@@ -1421,6 +1424,9 @@ CreateProcess/after_exit	wait=0 exit=23456700 again=0 thread_wait=0 thread_exit=
 CreateProcess/suspended	before=103 wait=102 resume=1 after=0 exit=12345600
 CreateProcess/inherit_on	exit=2905
 CreateProcess/inherit_off	exit=2900
+CreateProcess/stdio_roundtrip	exit=3b000d27 out=ab broken err=e broken kept=- after=- again=e109
+CreateProcess/stdio_empty	exit=3b000d07 out=- broken err=e broken kept=- after=- again=e109
+CreateProcess/stdio_hold	exit=3b000d27 out=ab alive err=e broken kept=h after=broken again=e109
 NtFsControlFile/pipe_peek_empty	00000000 iosb=written info=10 state=3 available=0 messages=0 length=0 data=
 NtFsControlFile/pipe_peek	00000000 iosb=written info=13 state=3 available=3 messages=0 length=0 data=abc
 NtFsControlFile/pipe_peek_one_byte	00000000 iosb=written info=11 state=3 available=3 messages=0 length=0 data=a

@@ -16,7 +16,7 @@
 **底线**（不是推出来的，是给自己划的边界）：干净、合法；净室规则（[docs/LEGAL.md](LEGAL.md)），不绕反作弊和 DRM，照旧。
 
 对照现状（2026-12-13）：
-- 第 2 条最扎实：考卷 1470 道题全来自真 Windows，底座对上 1434 道（第四十一批只剩管道的标准信息 1 道）。
+- 第 2 条最扎实：考卷 1476 道题全来自真 Windows，底座对上 1434 道（管道的标准信息 4 道、标准输入输出交给子进程 3 道还没做）。
 - 第 3 条还没量过：下一组底座先量性能（底座和 k7 比，ADR 0203）。
 - 第 1 条要靠真程序检验：挑一个真的开源程序当靶子（NEEDS_YOU.md 第 4 项等用户点头）。
 
@@ -264,9 +264,17 @@
     实际效果：Wine 自带的 `cmd /c dir /b` 在底座上按名字列出文件夹（不要探路分支的临时补丁）；不带 /b 的 `dir` 还缺卷信息
     （`NtDeviceIoControlFile`）和 `NtQueryDefaultLocale`。题测试的单题版借 Mac 的 printf，`%lx` 会读 64 位，q_listdir.h 改成显式 64 位，打出来的字不变。
   - **顾问审 77d5fa0 改了两处**（2026-12-13，插队）：盘的根不交 `.`、`..`（顾问在一台 Windows 11 桌面机上看 `dir /a C:\` 没有、`dir /a C:\Windows` 有；根上的 `..` 在 Mac 上是环境外面的文件夹，原来会把它的时间、编号交给程序）；查找条件照文档「FsRtlIsNameInExpression」认 `<`、`>`、`"` 三个 DOS 通配符（借来的 kernelbase 把 `*.*` 换成 `*"*`，对接：Wine `dlls/kernelbase/file.c` 的 `fixup_mask`），`dir /b *.*`、`for %f in (*.*)` 现在列得出没扩展名的文件，`*.`、`a??.txt` 也照文档。分数没变（1434 / 1440），没有一道变错。挂上的文件夹（`C:\windows\system32`）的 `..` 还是 Mac 那边的上一层，没问过、先不管。要真 Windows 答的加进第四十三批（Codex T-232）：根有没有 `.`、`..`，NT 这层 `*.*` 对没扩展名的文件和文件夹、`<`、`>`、`"` 各一次。
-    **下一步**：句柄继承（cmd 的管道，验收见上面 Codex T-226 的设计），先出第四十二批（Codex T-228：继承 4 道、不等配额 3 道）。
+  - **第四十二批出了、答了**（2026-12-13，底座定型轮，照 Codex T-228 的题稿、代码自己写）：6 道，四台一样。
+    `CreateProcess/stdio_roundtrip`、`stdio_empty`、`stdio_hold`：三根匿名管道只把交给子进程的三端设成可继承，`STARTF_USESTDHANDLES`；
+    子进程的三个标准句柄就是父进程放进去的那三个号码，读到头是失败且 `ERROR_BROKEN_PIPE`，父进程留着写端时输出还连着（`PeekNamedPipe` 不会等）。
+    真 Windows 和 Wine k7 一模一样；底座答 `exit=3b000c00`（子进程拿到的不是那三个号码，什么也没读到）。
+    `NtQueryInformationFile/standard_quota_13`、`_31`、`_12`：两头的分配量都是**进来和出去两个配额之和**（交换不变、改总量跟着变），
+    读的一头文件尾是管道里现有的字节数、写的一头是 0，**两头都答待删**，链接数 1，补齐的是 0。Wine 的和对，只是待删答 0、补齐没写。
+    四份事件继承题没出：旧的 `inherit_on`、`inherit_off` 已经用 CompareObjectHandles 问过同一个对象传没传过去。
+    考卷 1476 道，底座照旧 1434、补丁版 1440，没有一道变错。
+    **下一步**：管道的第 5 类（照上面这几道：和、待删、读的一头文件尾是现有字节数），4 道一起过；再做标准输入输出交给子进程（句柄继承），
+    验收是这 3 道加上 cmd 的 `echo zz | sort`。第一条命令：`cd base && grep -n "fn standard" crates/host/src/*.rs crates/nt/src/*.rs`。
     **下下轮探路（顾问建议，我定了）**：量窗口这堵墙。最小的开窗程序（notepad，加一个只开窗、建 D3D11 设备的自编小程序）从启动到出窗口要哪些 win32u 调用、各多少次；比三条路：自己在 AppKit 上写窗口层、只实现 Wine 内部协议里窗口相关的一小部分让 Wine 的 win32u 和 winemac.drv 原样跑（对接）、先后者出窗口再一块块换成前者；各估工作量、层数、性能代价，定了写 ADR。
-    第一条命令：`sed -n 1,40p ~/Desktop/codex-沟通桥/研究成果/Codex/成品/T-228/INDEX.md`。
   - **跨进程的命名对象**（排在列文件夹、句柄继承后面；`CreateProcess/after_exit`：子进程打开父进程建的命名事件）。先定路子写 ADR：谁持有名字、
     怎么等、进程结束时谁收；再做句柄继承（`inherit_on`、`inherit_off`，文件可以传 fd，事件跟着上一条）。
     先单问 `probe.exe only CreateProcess`（现在 12 / 15）；`NtTerminateProcess/null_ends_other_threads` 是 ADR 0194 留下的结束别的线程，单独一步；

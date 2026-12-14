@@ -1175,8 +1175,13 @@ const ASKED_WITH_LINKS: [&str; 4] = [
 /// 列文件夹（q_listdir.h，第四十一批）；文件的标准信息（第 5 类）也在这组里问
 const LISTING: &str = "NtQueryDirectoryFile";
 const ASKED_WITH_LISTING: &str = "NtQueryInformationFile/standard_";
-/// 还没做的：管道的标准信息只有一个数据点，等第四十二批（不等配额的题）
-const NOT_YET: &[&str] = &["NtQueryInformationFile/standard_pipe"];
+/// 还没做的：管道的标准信息（第四十二批问了两头配额不一样时怎么答，下一轮照答案做）
+const NOT_YET: &[&str] = &[
+    "NtQueryInformationFile/standard_pipe",
+    "NtQueryInformationFile/standard_quota_13",
+    "NtQueryInformationFile/standard_quota_31",
+    "NtQueryInformationFile/standard_quota_12",
+];
 fn asked_with_links(question: &str) -> bool {
     ASKED_WITH_LINKS.iter().any(|start| question.starts_with(start))
 }

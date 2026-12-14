@@ -55,7 +55,113 @@ static int spawn_child(int argc, WCHAR **argv)
         if (!same || !own) return 0x29F0;
         return 0x2900 | (has_a && same(a, own) ? 1 : 0) | (has_b && same(b, own) ? 2 : 0) | (has_a && fa & HANDLE_FLAG_INHERIT ? 4 : 0);
     }
+    if (!wcscmp(mode, L"stdio") && argc == 6) {
+        /* 标准输入、输出、错误交给子进程（第四十二批）：三个号码是不是父进程放进 STARTUPINFO 的那三个（1、2、4）；
+         * 一个字节一个字节读标准输入到头，读到几个放在 4..7（满 15 停）；最后一次读：0 成功读到 0 个，1 失败且是 ERROR_BROKEN_PIPE，
+         * 2 失败别的错，3 没读到头，放在 8..9；读到的倒过来一个字节一个字节写到输出，都成了是 10；错误写一个 e，成了是 11 */
+        HANDLE in = GetStdHandle(STD_INPUT_HANDLE), out = GetStdHandle(STD_OUTPUT_HANDLE), err = GetStdHandle(STD_ERROR_HANDLE);
+        char got[16]; DWORD n, total = 0, done; int end = 3, out_ok = 1, i;
+        if (in == (HANDLE)(ULONG_PTR)wcstoul(argv[3], NULL, 16)) bits |= 1;
+        if (out == (HANDLE)(ULONG_PTR)wcstoul(argv[4], NULL, 16)) bits |= 2;
+        if (err == (HANDLE)(ULONG_PTR)wcstoul(argv[5], NULL, 16)) bits |= 4;
+        while (total < 15) {
+            n = 0;
+            if (!ReadFile(in, got + total, 1, &n, NULL)) { end = GetLastError() == ERROR_BROKEN_PIPE ? 1 : 2; break; }
+            if (!n) { end = 0; break; }
+            total += n;
+        }
+        for (i = (int)total - 1; i >= 0; i--) if (!WriteFile(out, got + i, 1, &done, NULL) || done != 1) out_ok = 0;
+        bits |= (int)total << 4 | end << 8 | out_ok << 10;
+        if (WriteFile(err, "e", 1, &done, NULL) && done == 1) bits |= 1 << 11;
+        return 0x3B000000 | bits;
+    }
     return 2;
+}
+
+static ULONG spawn_end(PROCESS_INFORMATION *pi);
+
+/* 把管道里现在有的读出来（最多 7 个字节，一个一个读）；读之前先看有没有，不会去等一个还连着的空管道。
+ * 读完以后管道怎样：broken（对面都关了，失败且是 ERROR_BROKEN_PIPE）、alive（还连着、空的）、别的错误号 */
+static const char *spawn_drain(HANDLE h, char *buf, char *state)
+{
+    DWORD avail, done; int n = 0;
+    for (;;) {
+        avail = 0;
+        if (!PeekNamedPipe(h, NULL, 0, NULL, &avail, NULL)) {
+            DWORD e = GetLastError();
+            if (e == ERROR_BROKEN_PIPE) strcpy(state, "broken"); else sprintf(state, "e%lu", (unsigned long)e);
+            break;
+        }
+        if (!avail || n == 7) { strcpy(state, avail ? "more" : "alive"); break; }
+        done = 0;
+        if (!ReadFile(h, buf + n, 1, &done, NULL) || done != 1) { sprintf(state, "read_e%lu", (unsigned long)GetLastError()); break; }
+        n++;
+    }
+    if (!n) buf[n++] = '-';
+    buf[n] = 0;
+    return buf;
+}
+
+/* 管道断了以后再读一次：BOOL 和错误号（不会等：只在 spawn_drain 说 broken 以后读） */
+static const char *spawn_read_end(HANDLE h, char *out)
+{
+    char c; DWORD done = 0;
+    if (ReadFile(h, &c, 1, &done, NULL)) sprintf(out, "ok%lu", (unsigned long)done);
+    else sprintf(out, "e%lu", (unsigned long)GetLastError());
+    return out;
+}
+
+/* 标准输入输出交给子进程（第四十二批，Codex T-228 的题稿，代码自己写）。三根匿名管道，只有交给子进程的那三端可继承，
+ * STARTF_USESTDHANDLES，继承总开关开（文档「STARTUPINFOW」「Pipe Handle Inheritance」「CreatePipe」「PeekNamedPipe」）。
+ * feed：往标准输入写 ba 再关；hold：父进程留着自己的输出写端，子进程走了以后输出还连着，写一个 h 读回来，再关掉看它断。 */
+static void spawn_stdio(const char *id, int feed, int hold)
+{
+    SECURITY_ATTRIBUTES sa; HANDLE in_r = NULL, in_w = NULL, out_r = NULL, out_w = NULL, err_r = NULL, err_w = NULL;
+    STARTUPINFOW si; PROCESS_INFORMATION pi; WCHAR exe[MAX_PATH], line[MAX_PATH * 3];
+    char out[8], err[8], out_state[16], err_state[16], again[16], back[4] = "-", after[16] = "-"; DWORD done; ULONG code;
+
+    sa.nLength = sizeof(sa); sa.lpSecurityDescriptor = NULL; sa.bInheritHandle = FALSE;
+    if (!CreatePipe(&in_r, &in_w, &sa, 0) || !CreatePipe(&out_r, &out_w, &sa, 0) || !CreatePipe(&err_r, &err_w, &sa, 0)
+        || !SetHandleInformation(in_r, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT)
+        || !SetHandleInformation(out_w, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT)
+        || !SetHandleInformation(err_w, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT)) {
+        SAY(id, "setup=0 error=%lu", (unsigned long)GetLastError());
+        goto done;
+    }
+    memset(&si, 0, sizeof(si)); si.cb = sizeof(si); si.dwFlags = STARTF_USESTDHANDLES;
+    si.hStdInput = in_r; si.hStdOutput = out_w; si.hStdError = err_w;
+    GetModuleFileNameW(NULL, exe, MAX_PATH);
+    swprintf(line, MAX_PATH * 3, L"\"%ls\" spawn stdio %lx %lx %lx", exe, (unsigned long)(ULONG_PTR)in_r,
+             (unsigned long)(ULONG_PTR)out_w, (unsigned long)(ULONG_PTR)err_w);
+    if (!CreateProcessW(NULL, line, NULL, NULL, TRUE, 0, NULL, NULL, &si, &pi)) {
+        SAY(id, "created=0 error=%lu", (unsigned long)GetLastError());
+        goto done;
+    }
+    CloseHandle(in_r); in_r = NULL; CloseHandle(err_w); err_w = NULL;
+    if (!hold) { CloseHandle(out_w); out_w = NULL; }
+    if (feed) WriteFile(in_w, "ba", 2, &done, NULL);
+    CloseHandle(in_w); in_w = NULL;
+    code = spawn_end(&pi);
+    spawn_drain(out_r, out, out_state);
+    spawn_drain(err_r, err, err_state);
+    if (hold && out_w && !strcmp(out_state, "alive")) {
+        /* 还连着：自己写一个 h 读回来，再关掉写端看它断 */
+        char h[8], state[16];
+        WriteFile(out_w, "h", 1, &done, NULL);
+        spawn_drain(out_r, h, state); back[0] = h[0]; back[1] = 0;
+        CloseHandle(out_w); out_w = NULL;
+        spawn_drain(out_r, h, after);
+    }
+    strcpy(again, "-");
+    if (!strcmp(hold ? after : out_state, "broken")) spawn_read_end(out_r, again);
+    SAY(id, "exit=%lx out=%s %s err=%s %s kept=%s after=%s again=%s", (unsigned long)code, out, out_state, err, err_state, back, after, again);
+done:
+    if (in_r) CloseHandle(in_r);
+    if (in_w) CloseHandle(in_w);
+    if (out_r) CloseHandle(out_r);
+    if (out_w) CloseHandle(out_w);
+    if (err_r) CloseHandle(err_r);
+    if (err_w) CloseHandle(err_w);
 }
 
 /* 父进程这边：开探针自己。app 是 NULL 时命令行是「"探针路径" spawn <rest>」，否则命令行就是 rest。成了返回 1，两个句柄都在 pi 里 */
@@ -172,4 +278,9 @@ static void q_spawn(void)
     } else { SAY("CreateProcess/inherit_on", "no_event"); SAY("CreateProcess/inherit_off", "no_event"); }
     if (other) CloseHandle(other);
     if (kept) CloseHandle(kept);
+
+    /* 第四十二批：标准输入输出交给子进程 */
+    spawn_stdio("CreateProcess/stdio_roundtrip", 1, 0);
+    spawn_stdio("CreateProcess/stdio_empty", 0, 0);
+    spawn_stdio("CreateProcess/stdio_hold", 1, 1);
 }

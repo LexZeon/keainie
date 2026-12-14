@@ -128,6 +128,42 @@ static void ld_c63_first(const char *id, ULONG length)
     pNtClose(h);
 }
 
+/* 第 5 类的一次查询，记下要报的格子 */
+struct ld_std { NTS s; unsigned long long info, alloc, eof, links; int del, dir; const char *tail; };
+static void ld_standard(HANDLE h, struct ld_std *r)
+{
+    ld_fresh(); r->s = pNtQueryInformationFile(h, &ld_io, ld_buf, 24, 5);
+    r->info = ld_info(); r->alloc = ld_u64(0); r->eof = ld_u64(8); r->links = ld_u32(16);
+    r->del = ld_buf[20]; r->dir = ld_buf[21]; r->tail = ld_tail(22);
+}
+#define LD_STD "%08lX/%llx/%llx/%llx/%llx/%x/%x/%s"
+#define LD_STD_OF(r) CODE((r).s), (r).info, (r).alloc, (r).eof, (r).links, (r).del, (r).dir, (r).tail
+
+/* 管道两头的配额不一样时，第 5 类两头各答什么（第四十二批，Codex T-228 的题稿，代码自己写）。
+ * 照 q_pipe.h 的单向字节管道建读的一端（文档「NtCreateNamedPipeFile function」第 11、12 个参数是进来、出去的配额），
+ * 打开写的一端；两头各查一次，写的一端写 ab 不读，两头再各查一次。每次报 状态/Information/分配量/文件尾/链接数/待删/文件夹/补齐。
+ * 准备不成的只报到哪一步。 */
+static void ld_quota(const char *id, ULONG inbound, ULONG outbound)
+{
+    struct pipe_name p; HANDLE r = PIPE_UNTOUCHED, w = PIPE_UNTOUCHED; IOSB io; LARGE_INTEGER timeout; NTS s;
+    struct ld_std r1, w1, r2, w2;
+    timeout.QuadPart = -500000;
+    pipe_iosb_fresh(&io);
+    s = pNtCreateNamedPipeFile(&r, PIPE_READ_END, pipe_fresh(&p), &io, PIPE_SHARE_WRITE, PIPE_OPEN_IF, PIPE_SYNC, 0, 0, 0, 1,
+                               inbound, outbound, &timeout);
+    if (s < 0) { SAY(id, "make=%08lX", CODE(s)); return; }
+    pipe_iosb_fresh(&io);
+    s = pNtOpenFile(&w, PIPE_WRITE_END, &p.o, &io, 0, PIPE_SYNC | PIPE_NON_DIR);
+    if (s < 0) { SAY(id, "open=%08lX", CODE(s)); pNtClose(r); return; }
+    ld_standard(r, &r1); ld_standard(w, &w1);
+    pipe_iosb_fresh(&io);
+    s = pNtWriteFile(w, NULL, NULL, NULL, &io, "ab", 2, NULL, NULL);
+    ld_standard(r, &r2); ld_standard(w, &w2);
+    SAY(id, "write=%08lX r=" LD_STD " w=" LD_STD " r_ab=" LD_STD " w_ab=" LD_STD, CODE(s),
+        LD_STD_OF(r1), LD_STD_OF(w1), LD_STD_OF(r2), LD_STD_OF(w2));
+    pNtClose(w); pNtClose(r);
+}
+
 static void q_listdir(void)
 {
     HANDLE h; NTS s, s2, s3; unsigned long long at, count, last, info; char one[32], two[32], three[32];
@@ -213,4 +249,9 @@ static void q_listdir(void)
     pNtClose(h); pNtClose(pipe_reader());
 #undef STANDARD
     ld_remove();
+
+    /* 第四十二批：管道两头配额不一样（交换、改总量），分配量跟着谁变 */
+    ld_quota("NtQueryInformationFile/standard_quota_13", 0x1000, 0x3000);
+    ld_quota("NtQueryInformationFile/standard_quota_31", 0x3000, 0x1000);
+    ld_quota("NtQueryInformationFile/standard_quota_12", 0x1000, 0x2000);
 }
