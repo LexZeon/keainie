@@ -8,7 +8,7 @@ work=$(mktemp -d "${TMPDIR:-/tmp}/keainie-swift-tests.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 
 # 登记表：测试文件名（不带 .swift）和要一起编译的源文件、编译选项
-registered=" diagnose-report job-output launcher-scale open-with progress-text settings-changes "
+registered=" diagnose-report job-output language-files launcher-scale open-with progress-text settings-changes "
 for f in "$mac"/tests/*.swift; do
     name=$(basename "$f" .swift)
     case "$registered" in
@@ -19,6 +19,10 @@ for f in "$mac"/tests/*.swift; do
             ;;
     esac
 done
+
+# 界面文字从仓库里的语言文件读，用中文（原文）；不读 ~/.keainie/languages（ADR 0213）。
+# language-files 还查仓库里的语言文件（KEAINIE_REPO）
+export KEAINIE_LOCALES="$root/locales" KEAINIE_LANGUAGE=zh-Hans KEAINIE_REPO="$root"
 
 failed=0
 run() {
@@ -40,10 +44,11 @@ run() {
     fi
 }
 
-run diagnose-report "$mac/DiagnoseReport.swift"
+run diagnose-report "$mac/DiagnoseReport.swift" "$mac/Texts.swift"
 run job-output -D JOB_OUTPUT_TEST "$mac/main.swift"
-run launcher-scale "$mac/LauncherScale.swift"
-run open-with "$mac/OpenWith.swift"
+run language-files "$mac/Texts.swift"
+run launcher-scale "$mac/LauncherScale.swift" "$mac/Texts.swift"
+run open-with "$mac/OpenWith.swift" "$mac/Texts.swift"
 run progress-text "$mac/ProgressText.swift"
 run settings-changes "$mac/SettingsChoice.swift"
 

@@ -1,0 +1,20 @@
+/* Keainie interface text: English. ADR 0213.
+   The Simplified Chinese file (zh-Hans.lproj) is the original; a key missing here falls back to it.
+   Format: Apple .strings, "key" = "text";
+   Placeholders are %@ or numbered %1$@, %2$@ (you may reorder them); %% is a percent sign.
+   To change wording or add a language without touching the app, put <language>.strings in ~/.keainie/languages/. */
+
+/* Shown after a diagnostic report is written. %1$@: report file name, %2$@: number of logs included */
+"diagnose.advice" = "It is selected in Finder: %1$@.\nIt contains the self-check results, the runtime and environment settings, and the last lines of the %2$@ most recent logs. User names, computer names, email addresses, Steam accounts and IP addresses have been removed; please open it and check it yourself before sending.\nWhen you open an issue, say which program it was and what you did, then drag this file into the text box.";
+
+/* Launch settings, interface scale: the current DPI when it is not one of the presets */
+"scale.current_dpi" = "%@ DPI (current)";
+
+/* Open a file with a Windows program: confirmation. %1$@: environment name, %2$@: program file name */
+"openwith.new_env" = "A new environment “%1$@” will be created to run “%2$@”.";
+"openwith.in_env" = "“%2$@” will run in the environment “%1$@”.";
+/* A note from keainie, with a marker in front */
+"openwith.note" = "! %@";
+"openwith.downloaded" = "! “%@” was downloaded from the internet. Wine is not a security sandbox: Windows programs can read and write files on your Mac. Only open programs you trust from reputable sources.";
+/* %1$@: program file name, %2$@: file to open */
+"openwith.title" = "Open “%2$@” with “%1$@”?";

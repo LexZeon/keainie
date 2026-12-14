@@ -1,0 +1,117 @@
+// Texts.swift 的测试：语言文件怎么读、挑哪种语言、找不到怎么退（ADR 0213）。MIT。
+// 设了 KEAINIE_REPO 时还查仓库里的语言文件：英文和中文的键一样、占位符一样，代码里用到的键都有，搬过的文件里没有写死的中文。
+import Foundation
+
+@main
+enum LanguageFilesTests {
+    static var failures = 0
+
+    static func check(_ ok: Bool, _ what: String) {
+        if !ok {
+            FileHandle.standardError.write(Data("没过：\(what)\n".utf8))
+            failures += 1
+        }
+    }
+
+    static func table(_ text: String) -> [String: String] {
+        Texts.parse(Data(text.utf8)) ?? [:]
+    }
+
+    static func main() {
+        // 格式就是苹果的 .strings：注释、转义都认；坏了整个文件不要
+        let parsed = Texts.parse(Data("/* 注释 */\n\"a\" = \"x\\\"y\\nz\"; // 行尾注释\n\"b\"=\"%1$@ 和 %2$@\";\n".utf8))
+        check(parsed == ["a": "x\"y\nz", "b": "%1$@ 和 %2$@"], "解析：\(String(describing: parsed))")
+        check(Texts.parse(Data("\"a\" = \"没有结尾".utf8)) == nil, "坏的文件不要")
+
+        // 挑语言：照系统的首选语言，去掉地区再找；中文的都退到简体；都没有用英文
+        let both = ["zh-Hans", "en"]
+        for (preferences, want) in [
+            (["zh-Hans-CN"], "zh-Hans"), (["en-GB"], "en"), (["fr-FR", "zh-Hans-CN"], "zh-Hans"), (["fr-FR"], "en"),
+            (["zh-CN"], "zh-Hans"), (["zh-Hant-TW"], "zh-Hans"), (["zh_TW"], "zh-Hans"), ([], "en"),
+            (["ja-JP", "en-US"], "en"),
+        ] {
+            let got = Texts.choose(available: both, preferences: preferences)
+            check(got == want, "\(preferences) 应该挑 \(want)，挑了 \(got)")
+        }
+        check(Texts.choose(available: both + ["ja"], preferences: ["ja-JP"]) == "ja", "用户加的日文")
+
+        let zh = table("\"hi\" = \"你好\";\n\"both\" = \"%1$@ 在 %2$@\";\n\"only.zh\" = \"只有中文\";\n\"pct\" = \"100%% 和 %@\";")
+        let en = table("\"hi\" = \"Hello\";\n\"both\" = \"%2$@ has %1$@\";\n\"pct\" = \"100%% and %@\";")
+        let texts = Texts.make(bundled: ["zh-Hans": zh, "en": en], user: [:], preferences: ["en-US"])
+        check(texts.text("hi", []) == "Hello", "英文")
+        check(texts.text("only.zh", []) == "只有中文", "英文没有的退回中文")
+        check(texts.text("nowhere", []) == "nowhere", "哪里都没有给键")
+        check(texts.text("both", ["a", "b"]) == "b has a", "按编号换：\(texts.text("both", ["a", "b"]))")
+        check(texts.text("pct", ["x"]) == "100% and x", "%% 和按顺序的 %@：\(texts.text("pct", ["x"]))")
+        check(texts.text("hi", ["多余"]) == "Hello", "多给的参数不管")
+        check(texts.text("both", ["a"]) == " has a", "少给的参数当空")
+
+        // 用户的语言文件：盖过包里的；占位符和中文原文对不上的那句不用；只认中文原文里有的键
+        let user = [
+            "en": table("\"hi\" = \"Hi there\";\n\"both\" = \"%1$@ %2$@ %3$@\";\n\"extra\" = \"x\";"),
+            "ja": table("\"hi\" = \"こんにちは\";\n\"pct\" = \"%d\";"),
+        ]
+        let mixed = Texts.make(bundled: ["zh-Hans": zh, "en": en], user: user, preferences: ["en"])
+        check(mixed.text("hi", []) == "Hi there", "用户的盖过包里的")
+        check(mixed.text("both", ["a", "b"]) == "b has a", "占位符不对的不用，退回包里的英文")
+        check(mixed.text("extra", []) == "extra", "中文原文里没有的键不认")
+        let japanese = Texts.make(bundled: ["zh-Hans": zh, "en": en], user: user, preferences: ["ja-JP"])
+        check(japanese.text("hi", []) == "こんにちは", "用户新加的语言")
+        check(japanese.text("pct", ["x"]) == "100% 和 x", "%d 这种不认，退回中文")
+
+        // 用户的文件夹：只认 <语言>.strings，坏的跳过
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("keainie-languages-\(getpid())")
+        try! FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try! Data("\"hi\" = \"こんにちは\";".utf8).write(to: folder.appendingPathComponent("ja.strings"))
+        try! Data("\"hi\" = ".utf8).write(to: folder.appendingPathComponent("ko.strings"))
+        try! Data("\"hi\" = \"x\";".utf8).write(to: folder.appendingPathComponent("notes.txt"))
+        let read = Texts.readUser(folder)
+        check(read == ["ja": ["hi": "こんにちは"]], "读用户的文件夹：\(read)")
+        try! FileManager.default.removeItem(at: folder)
+
+        if let repo = ProcessInfo.processInfo.environment["KEAINIE_REPO"] {
+            checkRepository(URL(fileURLWithPath: repo))
+        }
+        if failures > 0 {
+            exit(1)
+        }
+    }
+
+    /// 已经搬到语言文件的源文件：里面不能再有写死的中文字串（ADR 0213 第 5 条）
+    static let moved = ["DiagnoseReport.swift", "LauncherScale.swift", "OpenWith.swift", "Texts.swift"]
+
+    static func checkRepository(_ repo: URL) {
+        let locales = repo.appendingPathComponent("locales")
+        let bundled = Texts.readBundled(locales)
+        guard let zh = bundled["zh-Hans"], let en = bundled["en"] else {
+            check(false, "\(locales.path) 里要有 zh-Hans.lproj 和 en.lproj 的 Localizable.strings")
+            return
+        }
+        check(Set(zh.keys) == Set(en.keys), "英文和中文的键不一样：\(Set(zh.keys).symmetricDifference(en.keys).sorted())")
+        for (key, source) in zh {
+            check(Texts.slots(source) != nil, "中文「\(key)」的占位符只能是 %@、%1$@ 这种")
+            if let english = en[key] {
+                check(Texts.slots(english) == Texts.slots(source), "「\(key)」英文的占位符和中文不一样")
+            }
+        }
+        let mac = repo.appendingPathComponent("apps/macos")
+        let files = (try? FileManager.default.contentsOfDirectory(atPath: mac.path)) ?? []
+        let used = try! NSRegularExpression(pattern: #"\btr\("([^"]+)""#)
+        let chinese = try! NSRegularExpression(pattern: #""[^"\n]*[\x{4e00}-\x{9fff}][^"\n]*""#)
+        for name in files where name.hasSuffix(".swift") {
+            guard let source = try? String(contentsOf: mac.appendingPathComponent(name), encoding: .utf8) else { continue }
+            let whole = NSRange(source.startIndex..., in: source)
+            for match in used.matches(in: source, range: whole) {
+                let key = String(source[Range(match.range(at: 1), in: source)!])
+                check(zh[key] != nil, "\(name) 用的键「\(key)」中文语言文件里没有")
+            }
+            guard moved.contains(name) else { continue }
+            for line in source.split(separator: "\n") {
+                let code = String(line).trimmingCharacters(in: .whitespaces)
+                if code.hasPrefix("//") { continue }
+                let range = NSRange(code.startIndex..., in: code)
+                check(chinese.firstMatch(in: code, range: range) == nil, "\(name) 里有写死的中文：\(code)")
+            }
+        }
+    }
+}

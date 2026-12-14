@@ -36,14 +36,14 @@ enum OpenWith {
         let name = program.lastPathComponent
         var info =
             plan["env_state"] as? String == "create"
-            ? "会新建环境「\(env)」来运行「\(name)」。" : "在环境「\(env)」里运行「\(name)」。"
+            ? tr("openwith.new_env", env, name) : tr("openwith.in_env", env, name)
         for n in plan["notes"] as? [String] ?? [] {
-            info += "\n！\(n)"
+            info += "\n" + tr("openwith.note", n)
         }
         // 和双击下载的程序一样：只对第一次用的程序提醒（decide 里同样的规则）
         if downloaded && plan["reason"] as? String == "new" {
-            info += "\n！「\(name)」是从网上下载的。Wine 不是安全沙盒：Windows 程序能读写你 Mac 上的文件，只打开你信任、来源正规的程序。"
+            info += "\n" + tr("openwith.downloaded", name)
         }
-        return ("用「\(name)」打开「\(document.lastPathComponent)」？", info)
+        return (tr("openwith.title", name, document.lastPathComponent), info)
     }
 }
