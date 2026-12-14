@@ -125,6 +125,22 @@ pub fn fails_with_zero(name: &str) -> bool {
     (name.starts_with("NtUser") || name.starts_with("NtGdi")) && STATUS_CALLS.binary_search(&name).is_err()
 }
 
+/// TEB 里放错误码（GetLastError 读的）的地方（64 位，`include/winternl.h` 的 TEB.LastErrorValue）。
+/// Wine 的 win32u 失败时自己写它（RtlSetLastWin32Error），借来的 user32 大多不再设，底座的窗口调用要写（ADR 0228）
+pub const TEB_LAST_ERROR: u64 = 0x68;
+
+/// 窗口类那几个调用的参数（ADR 0228，`include/ntuser.h`，`dlls/user32/class.c` 怎么调）：
+/// - `NtUserRegisterClassExWOW(WNDCLASSEXW *, UNICODE_STRING *名字, UNICODE_STRING *版本, struct client_menu_name *, fnid, flags, DWORD *wow)`：
+///   fnid 不是 0 是系统里的类，flags 1 是 A 版注册的，答原子；
+/// - `NtUserGetClassInfoEx(实例, UNICODE_STRING *名字, WNDCLASSEXW *, struct client_menu_name *, ansi)`：答原子，
+///   查不到答 0、错误码 user32 自己设；空实例 user32 先换成它自己的实例；
+/// - `NtUserUnregisterClass(UNICODE_STRING *名字, 实例, struct client_menu_name *)`：成功时把注册时的菜单名写回去，user32 拿去放掉；
+/// - `NtUserGetAtomName(原子, UNICODE_STRING *)`：user32 拿 MAKEINTATOM 查、注销时先换成名字，答几个字。
+///
+/// 名字放在 user32 栈上 256 个字的地方里，UNICODE_STRING 的长度是名字的字节数（不算结尾的 0）。
+/// `struct client_menu_name` 是三个指针（nameA、nameW、nameUS），底座不看，原样留着
+pub const CLIENT_MENU_NAME_SIZE: usize = 24;
+
 /// PEB 里放 GDI 对象表地址的地方（64 位，`include/winternl.h` 的 PEB.GdiSharedHandleTable；gdi32 的 get_gdi_shared 读它）
 pub const PEB_GDI_SHARED_HANDLE_TABLE: u64 = 0xf8;
 /// 表有几项、每项几个字节（`include/ntgdi.h` 的 GDI_MAX_HANDLE_COUNT、GDI_HANDLE_ENTRY）

@@ -201,6 +201,13 @@ Window/class_info_after_drop	ok=0 same_atom=0 err=1411
 Window/class_after_drop	ok=1 range=c000 err=0
 Window/class_after_drop_atom	same=1
 Window/class_drop_by_atom	ok=1 err=0
+Window/class_atom_global_find	class=1 found=0 same=0
+Window/class_atom_global_name	got=0 same=0
+Window/class_atom_message	message=1 range=c000 same=1
+Window/class_atom_format	format=1 same_class=1 same_message=1
+Window/class_atom_format_name	got=1 same=1
+Window/class_atom_after_global	global=1 class=1 same=0
+Window/class_atom_after_global_message	same_class=1 same_global=0
 Window/register	1
 Window/created	1 error=0
 Window/create	0024 0081 0083 0001

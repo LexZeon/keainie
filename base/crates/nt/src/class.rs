@@ -1,0 +1,188 @@
+// SPDX-License-Identifier: LGPL-2.1-or-later
+//! 窗口类（ADR 0228）：`RegisterClassExW`、`GetClassInfoExW`、`UnregisterClassW` 后面的那张表。
+//!
+//! 文档「About Window Classes」「RegisterClassExW」「GetClassInfoExW」「UnregisterClassW」「WNDCLASSEXW」，
+//! 细处照真 Windows 2022、2025 的答案（`tools/nt-answers/window/` 的 `Window/class_*`，ADR 0227，两版一样）：
+//! - 类的原子是字符串原子（0xC000 以上），名字的规矩和原子一样：不分大小写，255 个字可以，256 个字 87，空的 123。
+//!   原子在窗口系统自己那张表里（[`crate::atom::Atoms`] 另一份，ADR 0228），同名的类共用一个原子：别的实例注册同名的、注销以后再注册，都是同一个。
+//! - 按（实例、名字）分：同一个实例重名 1410；别的实例可以注册同名的；查只找得到自己实例的和全局类（CS_GLOBALCLASS）；
+//!   全局类别的实例再注册同名的 1410。
+//! - cbSize 不是 80（64 位）、额外字节是负的 87；没有窗口过程照样成功。
+//! - 注销：没有的 1411。
+//!
+//! 没问过的先这样：查的时候先找自己实例的、再找全局的；注销也是这样找；全局类和别的实例已有的局部类同名照样能注册。
+
+use std::sync::{Mutex, MutexGuard, PoisonError};
+
+use crate::atom::Atoms;
+use crate::Status;
+
+/// 文档「WNDCLASSEXW」64 位的大小
+pub const SIZE: u32 = 80;
+/// 文档「Window Class Styles」
+pub const CS_GLOBALCLASS: u32 = 0x4000;
+
+/// 系统错误码（文档「System Error Codes」）
+pub const ERROR_NOT_ENOUGH_MEMORY: u32 = 8;
+pub const ERROR_INVALID_PARAMETER: u32 = 87;
+pub const ERROR_INVALID_NAME: u32 = 123;
+pub const ERROR_CLASS_ALREADY_EXISTS: u32 = 1410;
+pub const ERROR_CLASS_DOES_NOT_EXIST: u32 = 1411;
+
+/// 注册时给的、查的时候读回来的那些（WNDCLASSEXW 里除了 cbSize、菜单名、类名的；菜单名是调用的那一边留着的，在 [`Class::kept`] 里）
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Fields {
+    pub style: u32,
+    pub procedure: u64,
+    pub class_extra: i32,
+    pub window_extra: i32,
+    pub instance: u64,
+    pub icon: u64,
+    pub cursor: u64,
+    pub background: u64,
+    pub small_icon: u64,
+}
+
+/// 注册时交过来的
+pub struct Registration<T> {
+    /// cbSize
+    pub size: u32,
+    pub fields: Fields,
+    /// 用 A 版注册的
+    pub ansi: bool,
+    /// 系统里的类（按钮这些）
+    pub system: bool,
+    pub kept: T,
+}
+
+/// 一个类
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Class<T> {
+    pub atom: u16,
+    pub fields: Fields,
+    /// 用 A 版注册的（窗口过程收 ANSI 的消息）
+    pub ansi: bool,
+    /// 系统里的类（按钮这些）和 CS_GLOBALCLASS：哪个实例都查得到
+    pub global: bool,
+    /// 调用的那一边要留着的东西（借来的 user32 的菜单名），注销时还回去
+    pub kept: T,
+}
+
+/// 一个进程的窗口类
+pub struct Classes<T> {
+    list: Mutex<Vec<Class<T>>>,
+}
+
+impl<T> Default for Classes<T> {
+    fn default() -> Self {
+        Classes { list: Mutex::new(Vec::new()) }
+    }
+}
+
+/// 原子的错误换成系统错误码：空名字 C0000033 是 123，太长 C000000D 是 87
+fn atom_error(status: Status) -> u32 {
+    match status {
+        Status::OBJECT_NAME_INVALID => ERROR_INVALID_NAME,
+        Status::NO_MEMORY => ERROR_NOT_ENOUGH_MEMORY,
+        _ => ERROR_INVALID_PARAMETER,
+    }
+}
+
+impl<T: Clone> Classes<T> {
+    pub fn new() -> Classes<T> {
+        Classes::default()
+    }
+
+    // 持锁时只查表、改表，上一个持锁的线程崩了，表也是完整的
+    fn lock(&self) -> MutexGuard<'_, Vec<Class<T>>> {
+        self.list.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// 注册：答原子，失败答系统错误码
+    pub fn register(&self, atoms: &Atoms, name: &[u16], registration: Registration<T>) -> Result<u16, u32> {
+        let Registration { size, fields, ansi, system, kept } = registration;
+        if size != SIZE || fields.class_extra < 0 || fields.window_extra < 0 {
+            return Err(ERROR_INVALID_PARAMETER);
+        }
+        let global = system || fields.style & CS_GLOBALCLASS != 0;
+        let mut list = self.lock();
+        // 先看名字对不对、有没有同名的，再加原子的引用：失败的不留引用
+        if let Ok(atom) = atoms.find(name) {
+            if list.iter().any(|c| c.atom == atom && (c.global || c.fields.instance == fields.instance)) {
+                return Err(ERROR_CLASS_ALREADY_EXISTS);
+            }
+        }
+        let atom = atoms.add(name).map_err(atom_error)?;
+        list.push(Class { atom, fields, ansi, global, kept });
+        Ok(atom)
+    }
+
+    /// 第几个：先找这个实例的，再找全局的
+    fn position(list: &[Class<T>], atoms: &Atoms, name: &[u16], instance: u64) -> Option<usize> {
+        let atom = atoms.find(name).ok()?;
+        let named = |c: &Class<T>| c.atom == atom;
+        list.iter()
+            .position(|c| named(c) && c.fields.instance == instance)
+            .or_else(|| list.iter().position(|c| named(c) && c.global))
+    }
+
+    /// 查：没有的答 None（错误码借来的 user32 自己设）
+    pub fn find(&self, atoms: &Atoms, name: &[u16], instance: u64) -> Option<Class<T>> {
+        let list = self.lock();
+        Self::position(&list, atoms, name, instance).map(|at| list[at].clone())
+    }
+
+    /// 注销：答注册时留着的东西，没有的答 1411。原子的引用放掉一个
+    pub fn unregister(&self, atoms: &Atoms, name: &[u16], instance: u64) -> Result<T, u32> {
+        let mut list = self.lock();
+        let at = Self::position(&list, atoms, name, instance).ok_or(ERROR_CLASS_DOES_NOT_EXIST)?;
+        let class = list.remove(at);
+        let _ = atoms.delete(class.atom);
+        Ok(class.kept)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn wide(text: &str) -> Vec<u16> {
+        text.encode_utf16().collect()
+    }
+
+    fn plain(instance: u64) -> Registration<()> {
+        let fields = Fields { instance, procedure: 0x1000, ..Fields::default() };
+        Registration { size: SIZE, fields, ansi: false, system: false, kept: () }
+    }
+
+    /// 失败的注册不留原子的引用：注销以后原子就没了，再注册别的名字用回这个号
+    #[test]
+    fn a_refused_registration_keeps_no_reference() {
+        let (atoms, classes) = (Atoms::new(), Classes::<()>::new());
+        let a = classes.register(&atoms, &wide("A"), plain(1)).unwrap();
+        assert_eq!(classes.register(&atoms, &wide("a"), plain(1)), Err(ERROR_CLASS_ALREADY_EXISTS));
+        classes.unregister(&atoms, &wide("A"), 1).unwrap();
+        assert!(atoms.find(&wide("A")).is_err());
+        assert_eq!(classes.register(&atoms, &wide("B"), plain(1)), Ok(a));
+    }
+
+    /// 两个实例共用一个原子：都注销了原子才没了
+    #[test]
+    fn the_atom_lives_while_any_instance_has_the_class() {
+        let (atoms, classes) = (Atoms::new(), Classes::<()>::new());
+        let a = classes.register(&atoms, &wide("A"), plain(1)).unwrap();
+        assert_eq!(classes.register(&atoms, &wide("A"), plain(2)), Ok(a));
+        classes.unregister(&atoms, &wide("A"), 1).unwrap();
+        assert_eq!(atoms.find(&wide("A")), Ok(a));
+        classes.unregister(&atoms, &wide("A"), 2).unwrap();
+        assert!(atoms.find(&wide("A")).is_err());
+    }
+
+    /// 系统里的类算全局的
+    #[test]
+    fn system_classes_are_global() {
+        let (atoms, classes) = (Atoms::new(), Classes::<()>::new());
+        classes.register(&atoms, &wide("Button"), Registration { system: true, ..plain(7) }).unwrap();
+        assert!(classes.find(&atoms, &wide("BUTTON"), 9).is_some_and(|c| c.global));
+    }
+}

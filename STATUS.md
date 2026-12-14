@@ -344,3 +344,4 @@
 | 2026-12-14 | 启动器和诊断报告的界面文字搬进语言文件（62 句，配了英文），检查也能看到生成的启动脚本和说明里的中文了 | [ADR 0213](docs/adr/0213-ui-text-in-replaceable-language-files.md) |
 | 2026-12-14 | 底座还没做的窗口调用如实答失败，程序不再把它当成建好的窗口、崩掉；窗口题去掉 2 道假的对上 | [ADR 0226](docs/adr/0226-missing-window-calls-answer-failure.md) |
 | 2026-12-14 | 窗口类的 31 道题问了真 Windows，两版一样；底座下一步照这个做注册、查、注销窗口类 | [ADR 0227](docs/adr/0227-window-classes-map.md) |
+| 2026-12-14 | 窗口类做好了：类的原子放在窗口系统自己的表里（和窗口消息、剪贴板格式共用），注册、查、注销照真 Windows；类的题 38 道对 37 道 | [ADR 0228](docs/adr/0228-window-classes.md) |

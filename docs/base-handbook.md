@@ -371,11 +371,11 @@
     **定型轮 ③ 做完了**（[ADR 0226](adr/0226-missing-window-calls-answer-failure.md)）：没做的窗口调用答 0（答状态码的 56 个照旧，名单进 `wine.rs`），
     window.exe 不崩了，在注册类失败处正常退出；窗口题 158 → 156（去掉 2 道假的），整卷 1614 / 1679 不变。
     **探路轮做完了**（[ADR 0227](adr/0227-window-classes-map.md)）：窗口类 31 道问了真 Windows，两版一样、Wine 也一样，答案进 `tools/nt-answers/window/`；底座对上 4 道（碰巧）。
-    **下一轮是定型轮 ④：窗口类**（排到用户态回调前面）：（实例、名字）→ 类的表，原子从 0xC000 起分、同名共用，照 ADR 0227 的规矩答
-    NtUserRegisterClassExWOW、NtUserGetClassInfoEx、NtUserUnregisterClass；参数怎么摆进 `wine.rs`。第一条命令：
-    `grep -n "NtUserRegisterClassExWOW\|NtUserGetClassInfoEx\|NtUserUnregisterClass" ~/.keainie/build/wine-cx/src/wine/include/ntuser.h`。
-    **再下一轮是主线轮**：doctor.rs 的界面文字（63 行，先派 Codex 起草键名和英文）。
-    **再往后是定型轮 ⑤：用户态回调**，顺手做 NtUserGetProcessDpiAwarenessContext。Codex T-257 的线索表交了先看。
+    **定型轮 ④ 做完了**（[ADR 0228](adr/0228-window-classes.md)）：先按顾问提醒补问 7 道，类的原子在窗口系统自己那张表里（和注册的窗口消息、剪贴板格式共用，
+    不在全局原子表）；做了窗口类表和 6 个调用，错误码写进 TEB。类的题 38 道对 37 道（差系统的 Button），注册类成功，停在建窗口；窗口题 194 / 212，整卷 1614 / 1679 不变。
+    **下一轮是主线轮**：doctor.rs 的界面文字（63 行，先派 Codex 起草键名和英文，或者照前几轮自己搬）。第一条命令：
+    `grep -c '"[^"]*[一-龥]' crates/keainie/src/doctor.rs`。
+    **再下一轮是定型轮 ⑤：用户态回调**（建窗口要它），顺手做 NtUserGetProcessDpiAwarenessContext。Codex T-257 的线索表交了先看。
     GDI 对象（Codex T-247 的题稿在桥上 `研究成果/Codex/成品/T-247/`）。顾问提醒（ADR 0214 第 1 条，按游戏那一片划范围）：
     题分两半，先问游戏窗口要的那一半（GetStockObject 的画刷、系统颜色画刷 COLOR_WINDOW+1、GetDC/ReleaseDC、BeginPaint/EndPaint、擦背景的 FillRect）；
     字体、文字、位图、DIB 是记事本要的，等 D3D11 小程序在底座上画出三角形以后再做。之后主线轮搬 archive.rs、steam.rs 的界面文字（Codex T-252 的表）。

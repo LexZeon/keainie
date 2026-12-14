@@ -12,6 +12,8 @@
  * 窗口类（ADR 0227，文档「RegisterClassExW」「GetClassInfoExW」「UnregisterClassW」「WNDCLASSEXW」「About Window Classes」、系统错误码）：
  * 原子在不在 0xC000～0xFFFF、重名和大小写、GetClassInfoExW 读回来的字段（只打「是不是同一个」，不打句柄、地址、原子的号）、
  * 换一个实例、全局类、名字多长、拿原子查、注销以后。错误码在调用后单独一句读，不和别的调用放在同一个 printf 的参数里。
+ * 类的原子和别的表（ADR 0228，顾问提醒）：和全局原子表（「GlobalAddAtomW」「GlobalFindAtomW」「GlobalGetAtomNameW」）、
+ * 注册的窗口消息（「RegisterWindowMessageW」）、注册的剪贴板格式（「RegisterClipboardFormatW」「GetClipboardFormatNameW」）是不是同一张表、同名是不是同一个号。
  * 依据：文档「CreateWindowExW」「ShowWindow」「UpdateWindow」「DestroyWindow」「Window Messages」；
  * 环境（会话、窗口站、桌面）：「ProcessIdToSessionId」「GetUserObjectInformationW」「Window Stations」。
  * 20 秒还没完就自己退出（卡在等别的进程答消息时，不拖住整个工作流）。
@@ -228,6 +230,36 @@ static void classes(void)
     printf("Window/class_drop_by_atom\tok=%d err=%lu\n", ok != 0, ok ? 0UL : (unsigned long)e);
 }
 
+/* 类的原子从哪张表来：拿同一个名字问几张表，只打「有没有」「是不是同一个号」 */
+static void class_atoms(void)
+{
+    HINSTANCE self = GetModuleHandleW(NULL);
+    WNDCLASSW wc; ATOM klass, global, again; UINT message, format; WCHAR text[64]; int got;
+    ZeroMemory(&wc, sizeof(wc));
+    wc.lpfnWndProc = class_proc; wc.hInstance = self; wc.lpszClassName = L"KeainieAtomX";
+    klass = RegisterClassW(&wc);
+    global = GlobalFindAtomW(L"KeainieAtomX");
+    printf("Window/class_atom_global_find\tclass=%d found=%d same=%d\n", klass != 0, global != 0, global != 0 && global == klass);
+    got = klass ? (int)GlobalGetAtomNameW(klass, text, 64) : 0;
+    printf("Window/class_atom_global_name\tgot=%d same=%d\n", got > 0, got > 0 && lstrcmpW(text, L"KeainieAtomX") == 0);
+    message = RegisterWindowMessageW(L"KeainieAtomX");
+    printf("Window/class_atom_message\tmessage=%d range=%s same=%d\n", message != 0, message >= 0xC000 && message <= 0xFFFF ? "c000" : "other",
+           message != 0 && message == klass);
+    format = RegisterClipboardFormatW(L"KeainieAtomX");
+    printf("Window/class_atom_format\tformat=%d same_class=%d same_message=%d\n", format != 0, format != 0 && format == klass, format != 0 && format == message);
+    got = klass ? GetClipboardFormatNameW(klass, text, 64) : 0;
+    printf("Window/class_atom_format_name\tgot=%d same=%d\n", got > 0, got > 0 && lstrcmpW(text, L"KeainieAtomX") == 0);
+    global = GlobalAddAtomW(L"KeainieAtomY");
+    wc.lpszClassName = L"KeainieAtomY";
+    again = RegisterClassW(&wc);
+    printf("Window/class_atom_after_global\tglobal=%d class=%d same=%d\n", global != 0, again != 0, again != 0 && again == global);
+    message = RegisterWindowMessageW(L"KeainieAtomY");
+    printf("Window/class_atom_after_global_message\tsame_class=%d same_global=%d\n", message != 0 && message == again, message != 0 && message == global);
+    if (again) UnregisterClassW(L"KeainieAtomY", self);
+    if (global) GlobalDeleteAtom(global);
+    if (klass) UnregisterClassW(L"KeainieAtomX", self);
+}
+
 static LRESULT CALLBACK record(HWND w, UINT msg, WPARAM wp, LPARAM lp)
 {
     if (count < MOST) { seen[count] = msg; seen_w[count] = wp; seen_l[count] = lp; count++; }
@@ -305,6 +337,7 @@ int main(void)
 
     gdi_first_half();
     classes();
+    class_atoms();
     wc.cbSize = sizeof(wc); wc.lpfnWndProc = record; wc.hInstance = GetModuleHandleW(NULL);
     wc.hCursor = LoadCursorW(NULL, (LPCWSTR)IDC_ARROW); wc.hbrBackground = (HBRUSH)(COLOR_WINDOW + 1); wc.lpszClassName = L"KeainieWindowProbe";
     printf("Window/register\t%d\n", RegisterClassExW(&wc) != 0);

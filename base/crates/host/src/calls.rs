@@ -156,6 +156,10 @@ pub struct Calls<H: Host, P> {
     desktop: std::sync::OnceLock<Handle>,
     /// 全局原子表（ADR 0217）：先放在进程里，子进程看不到父进程加的
     atoms: base_nt::atom::Atoms,
+    /// 窗口系统自己的原子表（ADR 0228）：窗口类、注册的窗口消息、注册的剪贴板格式共用，和全局原子表是两张（真 Windows 的 Window/class_atom_*）
+    user_atoms: base_nt::atom::Atoms,
+    /// 窗口类（ADR 0228）：留着借来的 user32 准备的菜单名（[`crate::wine::CLIENT_MENU_NAME_SIZE`]），注销时还回去
+    classes: base_nt::class::Classes<[u8; crate::wine::CLIENT_MENU_NAME_SIZE]>,
     /// 借来的 win32u.dll 是不是对接表认得的那一版（[`crate::wine::check`]，[`Calls::set_wine_checked`]）。
     /// 不是（或者还没核）的话，照 Wine 私有约定答的（NtUserCallOneParam 的子号这些）都答「还没做」
     wine_checked: std::sync::atomic::AtomicBool,
@@ -319,6 +323,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             station: std::sync::OnceLock::new(),
             desktop: std::sync::OnceLock::new(),
             atoms: base_nt::atom::Atoms::new(),
+            user_atoms: base_nt::atom::Atoms::new(),
+            classes: base_nt::class::Classes::new(),
             wine_checked: std::sync::atomic::AtomicBool::new(false),
             gdi: std::sync::Mutex::new(None),
             screen: std::sync::OnceLock::new(),
@@ -437,6 +443,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             "NtUserGetObjectInformation" => Self::object_information,
             "NtUserCallOneParam" => Self::call_one_param,
             "NtGdiExtGetObjectW" => Self::gdi_get_object,
+            "NtUserRegisterClassExWOW" => Self::register_class,
+            "NtUserGetClassInfoEx" => Self::class_info,
+            "NtUserUnregisterClass" => Self::unregister_class,
+            "NtUserGetAtomName" => Self::user_atom_name,
+            "NtUserRegisterWindowMessage" => Self::register_window_message,
+            "NtUserGetClipboardFormatName" => Self::clipboard_format_name,
             "NtGdiDeleteObjectApp" => Self::gdi_delete_object,
             _ => return None,
         })
@@ -1630,6 +1642,186 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     fn gdi_delete_object(&self, a: &Arguments) -> Status {
         let gdi = self.gdi.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         Status(u32::from(gdi.as_ref().and_then(|t| t.find(a.get(0) as u32)).is_some()))
+    }
+
+    /// 窗口调用失败时的错误码写进这条线程 TEB 的 LastErrorValue（[`crate::wine::TEB_LAST_ERROR`]，ADR 0228）：
+    /// Wine 的 win32u 失败时自己写，借来的 user32 大多不再设。不是底座开的线程（没有 TEB）不写
+    fn set_last_error(&self, code: u32) {
+        if let Some(teb) = base_nt::thread::Thread::current().map(|t| t.teb()).filter(|&teb| teb != 0) {
+            self.memory.write(teb + crate::wine::TEB_LAST_ERROR, &code.to_le_bytes());
+        }
+    }
+
+    /// 注册窗口类（ADR 0228，参数见 [`crate::wine::CLIENT_MENU_NAME_SIZE`] 上面）：答原子，失败答 0、写错误码（规矩在 [`base_nt::class`]）。
+    /// 结构、名字、菜单名读不了答 0（没问过）
+    fn register_class(&self, a: &Arguments) -> Status {
+        use base_nt::class::{Fields, Registration};
+        if !self.wine_checked.load(Ordering::Relaxed) {
+            return Status::NOT_IMPLEMENTED;
+        }
+        let mut wc = [0u8; base_nt::class::SIZE as usize];
+        let mut kept = [0u8; crate::wine::CLIENT_MENU_NAME_SIZE];
+        if !self.memory.read(a.get(0), &mut wc) || (a.get(3) != 0 && !self.memory.read(a.get(3), &mut kept)) {
+            return Status(0);
+        }
+        let Ok(name) = self.unicode_string(a.get(1)) else { return Status(0) };
+        let word = |at: usize| u32::from_le_bytes(wc[at..at + 4].try_into().unwrap());
+        let long = |at: usize| u64::from_le_bytes(wc[at..at + 8].try_into().unwrap());
+        // 文档「WNDCLASSEXW」64 位：cbSize 0、style 4、lpfnWndProc 8、cbClsExtra 16、cbWndExtra 20、hInstance 24、hIcon 32、
+        // hCursor 40、hbrBackground 48、lpszMenuName 56、lpszClassName 64、hIconSm 72
+        let fields = Fields {
+            style: word(4),
+            procedure: long(8),
+            class_extra: word(16) as i32,
+            window_extra: word(20) as i32,
+            instance: long(24),
+            icon: long(32),
+            cursor: long(40),
+            background: long(48),
+            small_icon: long(72),
+        };
+        let registration =
+            Registration { size: word(0), fields, ansi: a.get(5) as u32 != 0, system: a.get(4) as u32 != 0, kept };
+        match self.classes.register(&self.user_atoms, &name, registration) {
+            Ok(atom) => Status(u32::from(atom)),
+            Err(code) => {
+                self.set_last_error(code);
+                Status(0)
+            }
+        }
+    }
+
+    /// 查窗口类：实例、名字、放 WNDCLASSEXW 的地方、放菜单名的地方（可以不给）、要不要 A 版的。答原子，查不到答 0（错误码 user32 自己设）。
+    /// cbSize、类名不写（类名 user32 自己填）；菜单名答 user32 注册时留着的那份（A 版、W 版各一个指针）。
+    /// 实例答类自己的（拿别的实例查到全局类时答什么没问过）
+    fn class_info(&self, a: &Arguments) -> Status {
+        if !self.wine_checked.load(Ordering::Relaxed) {
+            return Status::NOT_IMPLEMENTED;
+        }
+        let Ok(name) = self.unicode_string(a.get(1)) else { return Status(0) };
+        let Some(class) = self.classes.find(&self.user_atoms, &name, a.get(0)) else { return Status(0) };
+        let menu = if a.get(4) as u32 != 0 { &class.kept[0..8] } else { &class.kept[8..16] };
+        let f = class.fields;
+        let mut out = [0u8; 60];
+        out[0..4].copy_from_slice(&f.style.to_le_bytes());
+        out[4..12].copy_from_slice(&f.procedure.to_le_bytes());
+        out[12..16].copy_from_slice(&f.class_extra.to_le_bytes());
+        out[16..20].copy_from_slice(&f.window_extra.to_le_bytes());
+        for (at, value) in [(20, f.instance), (28, f.icon), (36, f.cursor), (44, f.background)] {
+            out[at..at + 8].copy_from_slice(&value.to_le_bytes());
+        }
+        out[52..60].copy_from_slice(menu);
+        let wc = a.get(2);
+        // 从 style（4）写到 lpszMenuName（56 起 8 个字节），跳过 lpszClassName（64），再写 hIconSm（72）
+        let written =
+            wc != 0 && self.memory.write(wc + 4, &out[..60]) && self.memory.write(wc + 72, &f.small_icon.to_le_bytes());
+        if wc != 0 && !written {
+            return Status(0);
+        }
+        if a.get(3) != 0 && !self.memory.write(a.get(3), &class.kept) {
+            return Status(0);
+        }
+        Status(u32::from(class.atom))
+    }
+
+    /// 注销窗口类：名字、实例、放菜单名的地方。答 1，把注册时留着的菜单名写回去（user32 拿去放掉）；没有的答 0、1411。
+    /// 文档「WNDCLASSEXW」说注销时系统删掉类的背景画刷：底座现在还没有程序自己建的画刷，以后和画刷一起做
+    fn unregister_class(&self, a: &Arguments) -> Status {
+        if !self.wine_checked.load(Ordering::Relaxed) {
+            return Status::NOT_IMPLEMENTED;
+        }
+        let Ok(name) = self.unicode_string(a.get(0)) else { return Status(0) };
+        match self.classes.unregister(&self.user_atoms, &name, a.get(1)) {
+            Ok(kept) => {
+                if a.get(2) != 0 {
+                    self.memory.write(a.get(2), &kept);
+                }
+                Status(1)
+            }
+            Err(code) => {
+                self.set_last_error(code);
+                Status(0)
+            }
+        }
+    }
+
+    /// 窗口系统的原子换成名字，放进 `buffer`（`room` 个字节，0 要留地方）：答放了几个字，放不全就截短；
+    /// 一个字都放不下答 0、122（ERROR_INSUFFICIENT_BUFFER）
+    fn put_atom_name(&self, name: &[u16], buffer: u64, room: usize) -> Status {
+        if room < 2 {
+            self.set_last_error(122);
+            return Status(0);
+        }
+        let chars = name.len().min((room - 2) / 2);
+        let bytes: Vec<u8> = name[..chars].iter().chain(&[0]).flat_map(|c| c.to_le_bytes()).collect();
+        if !self.memory.write(buffer, &bytes) {
+            return Status(0);
+        }
+        Status(chars as u32)
+    }
+
+    /// 窗口系统的原子的名字：原子、UNICODE_STRING（用它的最大长度和指针）。借来的 user32 拿 MAKEINTATOM 查类、注销类时先用它换成名字。
+    /// 整数原子答 "#十进制"；原子 0、没有的答 0、87
+    fn user_atom_name(&self, a: &Arguments) -> Status {
+        if !self.wine_checked.load(Ordering::Relaxed) {
+            return Status::NOT_IMPLEMENTED;
+        }
+        let name = match self.user_atoms.basic(a.get(0) as u16) {
+            Ok(basic) => basic.name,
+            Err(_) => {
+                self.set_last_error(base_nt::class::ERROR_INVALID_PARAMETER);
+                return Status(0);
+            }
+        };
+        let mut head = [0u8; 16];
+        if !self.memory.read(a.get(1), &mut head) {
+            return Status(0);
+        }
+        let room = usize::from(u16::from_le_bytes([head[2], head[3]]));
+        self.put_atom_name(&name, u64::from_le_bytes(head[8..].try_into().unwrap()), room)
+    }
+
+    /// 文档「RegisterWindowMessageW」「RegisterClipboardFormatW」（借来的 user32 都走这一个）：UNICODE_STRING。
+    /// 答窗口系统的原子，同名的和窗口类的原子是同一个（Window/class_atom_message、class_atom_format）；名字的规矩和原子一样，失败答 0、写错误码
+    fn register_window_message(&self, a: &Arguments) -> Status {
+        if !self.wine_checked.load(Ordering::Relaxed) {
+            return Status::NOT_IMPLEMENTED;
+        }
+        if a.get(0) == 0 {
+            self.set_last_error(base_nt::class::ERROR_INVALID_PARAMETER);
+            return Status(0);
+        }
+        let Ok(name) = self.unicode_string(a.get(0)) else { return Status(0) };
+        match self.user_atoms.add(&name) {
+            Ok(atom) => Status(u32::from(atom)),
+            Err(status) => {
+                let code = if status == Status::OBJECT_NAME_INVALID {
+                    base_nt::class::ERROR_INVALID_NAME
+                } else {
+                    base_nt::class::ERROR_INVALID_PARAMETER
+                };
+                self.set_last_error(code);
+                Status(0)
+            }
+        }
+    }
+
+    /// 文档「GetClipboardFormatNameW」：格式、放名字的地方、最多几个字（借来的 user32 原样转过来）。答放了几个字；
+    /// 预先定义的格式（0xC000 以下）没有名字，答 0。拿类的原子问也答类的名字（Window/class_atom_format_name）
+    fn clipboard_format_name(&self, a: &Arguments) -> Status {
+        if !self.wine_checked.load(Ordering::Relaxed) {
+            return Status::NOT_IMPLEMENTED;
+        }
+        let format = a.get(0) as u32;
+        let Some(name) = u16::try_from(format)
+            .ok()
+            .filter(|&atom| atom >= base_nt::atom::FIRST_STRING)
+            .and_then(|atom| self.user_atoms.basic(atom).ok())
+        else {
+            return Status(0);
+        };
+        let room = usize::try_from(a.get(2) as u32 as i32).unwrap_or(0).saturating_mul(2);
+        self.put_atom_name(&name.name, a.get(1), room)
     }
 
     /// 文档「GetUserObjectInformationW」的 5 个参数：句柄、哪一类、放在哪、多大（字节）、要几个字节放在哪（可以不给）。
