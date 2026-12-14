@@ -298,6 +298,21 @@
 "diagnose.create_dir_failed" = "Couldn’t create the folder %@";
 "diagnose.write_failed" = "Couldn’t write to %@";
 "diagnose.no_runtimes" = "(No runtimes)\n";
+"diagnose.hint.missing_import" = "A required DLL is missing. Run the program's official installer in repair mode in the same environment, and check the missing components listed above.";
+"diagnose.hint.dependency_load" = "A dependency failed to load (C0000135). A DLL may be missing, or an earlier load error may have ended up here. Look for the first library load message first.";
+"diagnose.hint.image_format" = "The program or one of its libraries has the wrong image format (C000007B). Check the program's architecture with inspect, and check that the installed components are the matching 32-bit or 64-bit version.";
+"diagnose.hint.entry_point" = "A library is missing an entry point the program needs (C0000139). Check the component versions and repair them with the program's official installer.";
+"diagnose.hint.library_init" = "A dependency failed to initialize (C0000142). Look at the first load error before this line.";
+"diagnose.hint.driver_init" = "The program's log reports a driver initialization failure (1114). This line alone doesn't tell which driver it was or why it failed.";
+"diagnose.hint.bluetooth" = "Wine's Bluetooth driver didn't start. Programs that don't need Bluetooth can usually ignore this; keep reading the errors after it.";
+"diagnose.hint.unimplemented" = "The program called an interface this Wine doesn't implement yet. Note the interface name and the runtime version, and report the compatibility problem to the maintainers.";
+"diagnose.hint.page_fault" = "The program hit an exception while accessing memory. Keep the nearby call stack, the program version and the debug output that follows, so the maintainers can find the cause.";
+"diagnose.hint.display_driver" = "Wine couldn't load the display driver it needs to create windows. Check the driver error on the next line and the runtime check in doctor, and make sure you're in the Mac's graphical desktop.";
+"diagnose.hint.com_registration" = "This lookup didn't find the registration of a COM component it needs. Wine may try other ways. If the program really fails, repair that component with its official installer in the same environment.";
+"diagnose.mcp.list_failed" = "Can't list the diagnostics folder";
+"diagnose.mcp.entry_failed" = "Couldn't read an entry in the diagnostics folder";
+"diagnose.mcp.invalid_root" = "Set a specific Keainie management folder";
+"diagnose.mcp.root_missing" = "The management folder hasn't been created yet";
 /* %1$@ 标识，%2$@ 版本，%3$@ 架构，%4$@ msync，%5$@ DXMT，%6$@ 外壳，%7$@ 是不是要 Rosetta（diagnose.needs_rosetta 或空），%8$@ 路径 */
 "diagnose.runtime" = "%1$@ %2$@ [%3$@] msync %4$@ DXMT %5$@ Windows shell %6$@%7$@ %8$@";
 "diagnose.needs_rosetta" = " requires Rosetta";

@@ -414,12 +414,13 @@
     之后：DestroyWindow（拆 Mac 那一半，Codex T-266 的表）→ GDI（别的窗口上 Mac 屏幕）、DC、改大小。计时精度（NtSetTimerResolution）等问过真 Windows 再做。
     底座那一轮的第一条命令：`grep -n "MESSAGE_CALL_\|fn message_call" base/crates/host/src/wine.rs base/crates/host/src/calls.rs | head -20`（跨线程 SendMessage 从 NtUserMessageCall 的子号进来）。
     **头一回跑别人写的程序**（[ADR 0241](adr/0241-first-real-programs-lua-sqlite.md)，用户点名插队）：Lua 5.5.1、SQLite 3.55.0 从官网下载、核对校验值、用 mingw 编（`tools/real-programs/build.sh`），`run.sh` 一行一题、`score.sh` 和真 Windows 比。Lua 在底座上全过：版本、算术、文件读写改名删除，官方测试 30 个文件 29 个走完，剩下的 files.lua 和 Wine 一样停在第 377 行（Wine 的 msvcrt.dll 的事，困难地图）。为它补了：栈最下面 64 KB 以上建线程时就提交（Rosetta 碰到 push 中途缺页交不出异常，Lua 递归深的 4 个文件以前进程直接退出）、NtQueryFullAttributesFile、按句柄查基本信息（第 4 类）、改名（第 10 类，新题 23 道，对 22 道）、在底座 C 盘里跑的当前文件夹写成 `C:\…`。整卷 1619 → 1623 / 1684、按调用 55 → 56 / 61，加上新题 1645 / 1707、56 / 62。**真程序 32 / 47**（真 Windows 两版一字不差的 47 行，`tools/real-programs/windows/`）。SQLite 打开了库，停在锁文件（NtLockFile）。Lua 的计算类测试底座和 Wine 一样快（同一套 Rosetta 翻译的代码）。
-    下一轮是主线轮（`diagnose/` 的文字搬进语言文件）。**再下一组底座**第一轮先做 SQLite 的锁：出 NtLockFile、NtUnlockFile 的题问真 Windows（独占、共享、重叠、同一个句柄、立刻失败、解开不存在的、关句柄放锁、锁着的地方别的句柄读写），再做；然后照上面消息队列的另一半往下。
+    主线一轮搬了 `diagnose/` 两个文件的文字（ADR 0213 第十四轮）：15 个键，命令行 crate 全搬完，中文输出一字不差、英文里没有中文了；下一个主线轮搬 `keainie_core`（Codex T-270 的表）。
+    **下一组底座**第一轮先做 SQLite 的锁：出 NtLockFile、NtUnlockFile 的题问真 Windows（独占、共享、重叠、同一个句柄、立刻失败、解开不存在的、关句柄放锁、锁着的地方别的句柄读写），再做；然后照上面消息队列的另一半往下。
     锁那一轮的第一条命令：`bash tools/real-programs/run.sh ~/.keainie/base/drive_c/real-programs <keainie-base> --ntdll-start <ntdll.dll> | grep sqlite`（看 SQLite 停在哪；工作文件夹先用 `tools/real-programs/build.sh` 编好）。
     主线轮还要记一件：英文系统下运行日志结尾那行半中半英（`==== 程序结束：Exit code 0，运行 2.0 秒 ====`，结尾的框是 `keainie_core::runlog::footer` 写死的中文），搬 keainie_core 那一轮一起改。
     三角形怎么跑：`mkdir -p tri && cp triangle.exe tri/ && ln -s ~/.keainie/components/keainie-dxmt-v0.81-k1/x86_64-windows/{d3d11,dxgi,winemetal}.dll tri/`，
     再在 tri 里 `keainie-base --ntdll-start <运行时>/lib/wine/x86_64-windows/ntdll.dll triangle.exe`。
-    3 轮底座以后一轮主线：搬 `diagnose/explain.rs`、`diagnose/mcp_report.rs`（Codex T-264 的 `diagnose.tsv`）。
+    3 轮底座以后一轮主线：搬 `keainie_core` 的文字（Codex T-270 的表，先换运行日志的最后一行）。
     GDI 对象（Codex T-247 的题稿在桥上 `研究成果/Codex/成品/T-247/`）。顾问提醒（ADR 0214 第 1 条，按游戏那一片划范围）：
     题分两半，先问游戏窗口要的那一半（GetStockObject 的画刷、系统颜色画刷 COLOR_WINDOW+1、GetDC/ReleaseDC、BeginPaint/EndPaint、擦背景的 FillRect）；
     字体、文字、位图、DIB 是记事本要的，等 D3D11 小程序在底座上画出三角形以后再做。之后主线轮搬 archive.rs、steam.rs 的界面文字（Codex T-252 的表）。

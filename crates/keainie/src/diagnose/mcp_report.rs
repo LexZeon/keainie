@@ -25,8 +25,8 @@ fn entries(root: &Path, section: &str) -> Result<Vec<PathBuf>> {
         return Ok(vec![]);
     }
     let mut paths = Vec::new();
-    for entry in std::fs::read_dir(dir).context("无法列出诊断目录")?.take(ENTRIES) {
-        let entry = entry.context("读取诊断目录条目失败")?;
+    for entry in std::fs::read_dir(dir).with_context(|| tr!("diagnose.mcp.list_failed"))?.take(ENTRIES) {
+        let entry = entry.with_context(|| tr!("diagnose.mcp.entry_failed"))?;
         if !entry.file_name().as_encoded_bytes().starts_with(b".") {
             paths.push(entry.path());
         }
@@ -109,17 +109,17 @@ fn recent_logs(root: &Path, redactor: &Redactor) -> Result<Vec<Value>> {
 pub(crate) fn read(home: &Home) -> Result<Value> {
     let root: PathBuf = home.root().components().collect();
     if !root.is_absolute() || root.parent().is_none() || root.components().any(|c| c == Component::ParentDir) {
-        bail!("请设置具体的 Keainie 管理目录");
+        bail!(tr!("diagnose.mcp.invalid_root"));
     }
     // 管理根本身可以指向外接盘。根下面的每个子项由 check_managed_path 检查。
     let root = match root.canonicalize() {
         Ok(path) if path.parent().is_some() && path.is_dir() => path,
         Err(err) if err.kind() == ErrorKind::NotFound => {
             return Ok(json!({
-                "status": "管理目录还没有创建", "environments": [], "runtimes": [], "recent_logs": []
+                "status": tr!("diagnose.mcp.root_missing"), "environments": [], "runtimes": [], "recent_logs": []
             }))
         }
-        _ => bail!("请设置具体的 Keainie 管理目录"),
+        _ => bail!(tr!("diagnose.mcp.invalid_root")),
     };
     let mac_home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
     let redactor = Redactor::new(&mac_home, &std::env::var("USER").unwrap_or_default(), &[]);

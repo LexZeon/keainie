@@ -289,8 +289,8 @@ pub fn report(home: &Home, r: &Redactor, input: &Input, explain: bool) -> (Strin
             let mut seen = Vec::new();
             for hint in lines.iter().filter_map(|l| explain::hint(l)) {
                 if !seen.contains(&hint) {
-                    seen.push(hint);
                     notes.push(tr!("diagnose.hint_line", r.apply(&name), hint));
+                    seen.push(hint);
                 }
             }
         }

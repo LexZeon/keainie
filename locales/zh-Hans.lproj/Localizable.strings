@@ -313,6 +313,21 @@
 "diagnose.create_dir_failed" = "创建 %@ 失败";
 "diagnose.write_failed" = "写入 %@ 失败";
 "diagnose.no_runtimes" = "（没有运行时）\n";
+"diagnose.hint.missing_import" = "找不到需要的 DLL。请在同一环境中用程序的官方安装器执行修复，并查看前面列出的缺失组件。";
+"diagnose.hint.dependency_load" = "依赖库未能加载（C0000135）。可能缺少 DLL，也可能是先前的加载错误汇总到了这里。请先找第一条库加载日志。";
+"diagnose.hint.image_format" = "程序或依赖库的映像格式不合适（C000007B）。请用 inspect 查看程序架构，并核对安装的组件位数。";
+"diagnose.hint.entry_point" = "库里找不到程序需要的入口点（C0000139）。请核对组件版本，并用程序的官方安装器修复。";
+"diagnose.hint.library_init" = "依赖库初始化失败（C0000142）。请先查看这行之前的第一条加载错误。";
+"diagnose.hint.driver_init" = "程序日志报告驱动初始化失败（1114）。单看这一行无法确定涉及哪个驱动或初始化失败的原因。";
+"diagnose.hint.bluetooth" = "Wine 的蓝牙驱动没有启动。不需要蓝牙的程序通常可以忽略这一条，继续看后续报错。";
+"diagnose.hint.unimplemented" = "程序调用了当前 Wine 尚未实现的接口。请记下接口名和运行时版本，向维护者反馈兼容性问题。";
+"diagnose.hint.page_fault" = "程序访问内存时发生异常。请保留相邻的调用栈、程序版本和后续调试输出，供维护者定位。";
+"diagnose.hint.display_driver" = "Wine 没能加载创建窗口所需的显示驱动。请查看下一行的驱动错误和 doctor 的运行时检查，确认当前在 Mac 图形桌面中。";
+"diagnose.hint.com_registration" = "本次查询没有找到所需 COM 组件的注册信息。Wine 可能继续尝试其他方式。若程序确实失败，请在同一环境用官方安装器修复相应组件。";
+"diagnose.mcp.list_failed" = "无法列出诊断目录";
+"diagnose.mcp.entry_failed" = "读取诊断目录条目失败";
+"diagnose.mcp.invalid_root" = "请设置具体的 Keainie 管理目录";
+"diagnose.mcp.root_missing" = "管理目录还没有创建";
 /* %1$@ 标识，%2$@ 版本，%3$@ 架构，%4$@ msync，%5$@ DXMT，%6$@ 外壳，%7$@ 是不是要 Rosetta（diagnose.needs_rosetta 或空），%8$@ 路径 */
 "diagnose.runtime" = "%1$@ %2$@ [%3$@] msync %4$@ DXMT %5$@ 外壳 %6$@%7$@ %8$@";
 "diagnose.needs_rosetta" = " 需要 Rosetta";

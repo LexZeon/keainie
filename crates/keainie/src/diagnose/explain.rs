@@ -45,29 +45,25 @@ fn load_status(line: &str) -> Option<&str> {
         .or_else(|| line.strip_prefix("wine: failed to load start.exe: "))
 }
 
-pub(super) fn hint(line: &str) -> Option<&'static str> {
+pub(super) fn hint(line: &str) -> Option<String> {
     let text = line.trim().to_ascii_lowercase();
     let line = without_wine_ids(&text);
     if let Some(details) = line.strip_prefix("err:module:import_dll library ") {
         let (library, owner) = details.split_once(" (which is needed by ")?;
         return (!library.is_empty() && !owner.strip_suffix(") not found")?.is_empty())
-            .then_some("找不到需要的 DLL。请在同一环境中用程序的官方安装器执行修复，并查看前面列出的缺失组件。");
+            .then(|| tr!("diagnose.hint.missing_import"));
     }
     if let Some(status) = load_status(line) {
         return match status.strip_prefix("0x").unwrap_or(status) {
-            "c0000135" => Some(
-                "依赖库未能加载（C0000135）。可能缺少 DLL，也可能是先前的加载错误汇总到了这里。请先找第一条库加载日志。",
-            ),
-            "c000007b" => {
-                Some("程序或依赖库的映像格式不合适（C000007B）。请用 inspect 查看程序架构，并核对安装的组件位数。")
-            }
-            "c0000139" => Some("库里找不到程序需要的入口点（C0000139）。请核对组件版本，并用程序的官方安装器修复。"),
-            "c0000142" => Some("依赖库初始化失败（C0000142）。请先查看这行之前的第一条加载错误。"),
+            "c0000135" => Some(tr!("diagnose.hint.dependency_load")),
+            "c000007b" => Some(tr!("diagnose.hint.image_format")),
+            "c0000139" => Some(tr!("diagnose.hint.entry_point")),
+            "c0000142" => Some(tr!("diagnose.hint.library_init")),
             _ => None,
         };
     }
     if line == "initdriver failed: error [4,1114,0]" {
-        return Some("程序日志报告驱动初始化失败（1114）。单看这一行无法确定涉及哪个驱动或初始化失败的原因。");
+        return Some(tr!("diagnose.hint.driver_init"));
     }
     if let Some(driver) = line.strip_prefix("err:ntoskrnl:zwloaddriver failed to create driver ") {
         let (path, status) = driver.strip_prefix("l\"")?.split_once("\": ")?;
@@ -75,7 +71,7 @@ pub(super) fn hint(line: &str) -> Option<&'static str> {
             return None;
         }
         if path.rsplit('\\').filter(|p| !p.is_empty()).take(2).eq(["winebth", "services"]) {
-            return Some("Wine 的蓝牙驱动没有启动。不需要蓝牙的程序通常可以忽略这一条，继续看后续报错。");
+            return Some(tr!("diagnose.hint.bluetooth"));
         }
     }
     if (line.starts_with("wine: call from ")
@@ -83,20 +79,16 @@ pub(super) fn hint(line: &str) -> Option<&'static str> {
         && line.ends_with(", aborting"))
         || (line.starts_with("wine: unimplemented function ") && line.contains(" called at address "))
     {
-        return Some("程序调用了当前 Wine 尚未实现的接口。请记下接口名和运行时版本，向维护者反馈兼容性问题。");
+        return Some(tr!("diagnose.hint.unimplemented"));
     }
     if line.starts_with("wine: unhandled page fault ") {
-        return Some("程序访问内存时发生异常。请保留相邻的调用栈、程序版本和后续调试输出，供维护者定位。");
+        return Some(tr!("diagnose.hint.page_fault"));
     }
     if line.starts_with("err:winediag:nodrv_createwindow ") && line.contains("no driver could be loaded") {
-        return Some(
-            "Wine 没能加载创建窗口所需的显示驱动。请查看下一行的驱动错误和 doctor 的运行时检查，确认当前在 Mac 图形桌面中。",
-        );
+        return Some(tr!("diagnose.hint.display_driver"));
     }
     if line.starts_with("err:ole:com_get_class_object class ") && line.ends_with(" not registered") {
-        return Some(
-            "本次查询没有找到所需 COM 组件的注册信息。Wine 可能继续尝试其他方式。若程序确实失败，请在同一环境用官方安装器修复相应组件。",
-        );
+        return Some(tr!("diagnose.hint.com_registration"));
     }
     None
 }

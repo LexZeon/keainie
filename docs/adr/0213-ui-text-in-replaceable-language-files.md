@@ -176,3 +176,13 @@
   - `env_list` 的集成测试按中文查「还没有环境」没出现，以前没固定语言，加了 `KEAINIE_LANGUAGE=zh-Hans`（和 `cli_options` 一样），不随这台机器的系统语言变。
   - 不搬：`--json` 的字段、代号、确认时认的 y/Y/yes、命令本身（`keainie run`、`/usr/bin/trash`），表里标「保留」的那几行。
   - CLI 还剩写死中文的：`diagnose/` 两个文件（T-264 的表有）、`keainie_core`（T-262 的表有）、`keainie_wine` 的运行时说明。下一个主线轮搬 `diagnose/`。
+- 2026-12-14 第十四轮（主线轮）：**搬了诊断的两个子文件（`diagnose/explain.rs`、`diagnose/mcp_report.rs`）**，命令行这个 crate 的 13 个源文件全搬完了。
+  - 两个文件加进 `MOVED`，测试列出 16 行写死的中文、失败；加了 15 个键，键名照 Codex T-264 的 `diagnose.tsv`，前缀用文件里已有的 `diagnose.`（表里写的是 `cli.diagnose.`）：
+    `diagnose.hint.*` 11 句（`--explain` 认得的 Wine 报错说明）、`diagnose.mcp.*` 4 句（MCP 诊断的报错和「管理目录还没有创建」）。英文自己写的，和表里的意思对过。
+  - `explain::hint` 以前回 `&'static str`，现在回 `String`；报告里按整句去重的地方先取字再放进去重的表，次序和以前一样。
+  - 用改之前的程序对照：临时 KEAINIE_HOME 里放一个含 11 种报错的日志跑 `diagnose --explain`，再经 `keainie mcp` 调 diagnose 三次
+    （管理目录不在、管理目录是个文件、日志文件夹读不了）：zh-Hans 的输出一字不差；en 里报告和 MCP 的回答一个中文字都没有了（以前这 15 句全是中文）。
+    剩下没对照的一句是「读取诊断目录条目失败」（列文件夹列到一半出错，造不出来）。
+  - MCP 回答里 `status` 的说明跟着语言走：查过没有代码回头读这句（Codex T-264 也查过），字段名、三个空数组不变。
+  - 命令行还剩写死中文的：`keainie_core`（Codex T-270 的表：519 处，搬 100、拆 7、留 412）、`keainie_wine` 的运行时说明。下一个主线轮搬 `keainie_core`，
+    先换运行日志的最后一行（T-270：没有代码按最后一行解析），旧日志照样读得出来；路径的错误在显示的地方取字。
