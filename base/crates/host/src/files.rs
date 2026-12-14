@@ -3,7 +3,7 @@
 
 use base_nt::control::Peeked;
 use base_nt::file::{
-    Dispose, File, Kind, Standard, Storage, Stream, FILE_APPEND_DATA, FILE_READ_DATA, FILE_WRITE_DATA,
+    Capacity, Dispose, File, Kind, Standard, Storage, Stream, FILE_APPEND_DATA, FILE_READ_DATA, FILE_WRITE_DATA,
 };
 use base_nt::Status;
 use std::ffi::c_void;
@@ -1048,6 +1048,37 @@ impl Storage for MacFile {
             _ => return Err(Status::NOT_IMPLEMENTED),
         };
         Ok(Standard { allocation, end_of_file, links, delete_pending: self.id.is_some_and(is_doomed), directory })
+    }
+
+    /// 这个文件所在的盘有多大、还剩多少（ADR 0250）：问 Mac（`man statfs` 的 f_bsize、f_blocks、f_bavail、f_bfree）。
+    /// 一个簇就是 Mac 盘上的一块；Mac 不说扇区多大（要开盘的设备才问得到），一块是 512 的倍数时按 512 字节一个扇区
+    /// （文档「Advanced format (4K) sector hard drives」：多数盘对外说 512），不是就当一块一个扇区。
+    /// 调用者能用的是普通用户能用的（f_bavail），真剩的是 f_bfree。管道、控制台这些还没问过
+    fn capacity(&self) -> Result<Capacity, Status> {
+        const SECTOR: u32 = 512;
+        if self.id.is_none() {
+            return Err(Status::NOT_IMPLEMENTED);
+        }
+        // 安全：fd 是打开的，stat 是自己的内存
+        let stat = unsafe {
+            let mut stat: libc::statfs = std::mem::zeroed();
+            if libc::fstatfs(self.raw(), &mut stat) != 0 {
+                return Err(status_of(&io::Error::last_os_error()));
+            }
+            stat
+        };
+        let block = stat.f_bsize;
+        let (sectors_per_unit, bytes_per_sector) =
+            if block >= SECTOR && block % SECTOR == 0 { (block / SECTOR, SECTOR) } else { (1, block.max(1)) };
+        let total = stat.f_blocks;
+        let actual_free = stat.f_bfree.min(total);
+        Ok(Capacity {
+            total,
+            caller_free: stat.f_bavail.min(actual_free),
+            actual_free,
+            sectors_per_unit,
+            bytes_per_sector,
+        })
     }
 
     /// 设成关掉时删除、或者取消（ADR 0249）。删的话：只读的文件（Mac 上谁都没有写的权限，`chmod a-w`）答 C0000121，

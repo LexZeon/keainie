@@ -245,6 +245,10 @@ pub trait Storage {
         let _ = size;
         Err(Status::NOT_IMPLEMENTED)
     }
+    /// 这个文件所在的卷有多大、还剩多少（NtQueryVolumeInformationFile 第 3、7 类，ADR 0250）。只有盘上的文件、文件夹做了
+    fn capacity(&self) -> Result<Capacity, Status> {
+        Err(Status::NOT_IMPLEMENTED)
+    }
     /// 设成关掉时删除、或者取消（第 13、64 类，ADR 0249），规矩见 [`dispose`]。只有盘上的文件、文件夹做了
     fn dispose(&self, _how: Dispose) -> Result<(), Status> {
         Err(Status::NOT_IMPLEMENTED)
@@ -691,20 +695,51 @@ impl<S: Storage> File<S> {
 /// 文档「FS_INFORMATION_CLASS」：4 是 FileFsDeviceInformation，程序问标准输入输出是哪类设备（GetFileType）用的就是它。
 pub const FILE_FS_DEVICE_INFORMATION: u32 = 4;
 
-/// `NtQueryVolumeInformationFile` 查到的（tools/nt-answers/q_volume.h）。只答 FileFsDeviceInformation。
+/// 3 是卷的大小（FileFsSizeInformation，24 个字节），7 是多了调用者能用多少的（FileFsFullSizeInformation，32 个字节）（ADR 0250）
+pub const FILE_FS_SIZE_INFORMATION: u32 = 3;
+pub const FILE_FS_FULL_SIZE_INFORMATION: u32 = 7;
+
+/// 卷有多大、还剩多少（文档「FILE_FS_FULL_SIZE_INFORMATION」）：前三个按分配单位（簇）数，一个簇几个扇区、一个扇区几个字节。
+/// 调用者能用的不比真剩的多，真剩的不比总的多
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Capacity {
+    pub total: u64,
+    pub caller_free: u64,
+    pub actual_free: u64,
+    pub sectors_per_unit: u32,
+    pub bytes_per_sector: u32,
+}
+
+/// 摆成第 3 类（总数、能用的、每簇扇区、每扇区字节，24 个字节）或第 7 类（总数、调用者能用的、真剩的、每簇扇区、每扇区字节，32 个字节）
+pub fn capacity_answer(class: u32, c: Capacity) -> Answer {
+    let units = |at| [(at, u64::from(c.sectors_per_unit), 4), (at + 4, u64::from(c.bytes_per_sector), 4)];
+    let (size, mut fields) = if class == FILE_FS_SIZE_INFORMATION {
+        (24, vec![(0, c.total, 8), (8, c.caller_free, 8)])
+    } else {
+        (32, vec![(0, c.total, 8), (8, c.caller_free, 8), (16, c.actual_free, 8)])
+    };
+    fields.extend(units(size - 8));
+    Answer { size, fields, need_when_wrong: false }
+}
+
+/// `NtQueryVolumeInformationFile` 查到的（tools/nt-answers/q_volume.h、q_capacity.h）。答 FileFsDeviceInformation（8 个字节）
+/// 和卷的容量（第 3 类 24 个、第 7 类 32 个，ADR 0250）。
 /// 先看类别，再看长度，最后看句柄：句柄关了又给了不认识的类别是 C0000003（/closed_bad_class），
-/// 句柄关了长度又太短是 C0000004（/closed_short）。长度只要够 8 个字节，多了也只写 8 个（/device_disk 的 after）。
-/// 不要权限：只准 SYNCHRONIZE 的句柄也能查（/synchronize_only）。
+/// 句柄关了长度又太短是 C0000004（/closed_short、/cap3_closed_short）。长度够了，多了也只写那么多（/device_disk 的 after、/cap3_long）。
+/// 不要权限：只准 SYNCHRONIZE 的句柄也能查（/synchronize_only、/cap3_sync）。
 pub fn query_volume<H: Host>(
     handles: &Handles<Object<H>>,
     handle: Handle,
     class: u32,
     length: u64,
 ) -> Result<Answer, Status> {
-    if class != FILE_FS_DEVICE_INFORMATION {
-        return Err(Status::INVALID_INFO_CLASS);
-    }
-    if length < 8 {
+    let size = match class {
+        FILE_FS_DEVICE_INFORMATION => 8,
+        FILE_FS_SIZE_INFORMATION => 24,
+        FILE_FS_FULL_SIZE_INFORMATION => 32,
+        _ => return Err(Status::INVALID_INFO_CLASS),
+    };
+    if length < size {
         return Err(Status::INFO_LENGTH_MISMATCH);
     }
     let file = match handle {
@@ -715,6 +750,9 @@ pub fn query_volume<H: Host>(
             _ => return Err(Status::OBJECT_TYPE_MISMATCH),
         },
     };
+    if class != FILE_FS_DEVICE_INFORMATION {
+        return Ok(capacity_answer(class, file.storage().capacity()?));
+    }
     let (device, characteristics) = file.kind.device();
     Ok(Answer { size: 8, fields: vec![(0, device.into(), 4), (4, characteristics.into(), 4)], need_when_wrong: false })
 }
@@ -966,6 +1004,32 @@ pub fn dispose<H: Host>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 文档「FILE_FS_SIZE_INFORMATION」「FILE_FS_FULL_SIZE_INFORMATION」的摆法：第 3 类的扇区在 16、20，第 7 类的在 24、28
+    #[test]
+    fn capacity_is_laid_out_like_the_documents() {
+        let c = Capacity {
+            total: 0x1111,
+            caller_free: 0x22,
+            actual_free: 0x33,
+            sectors_per_unit: 8,
+            bytes_per_sector: 512,
+        };
+        let lay = |class| {
+            let answer = capacity_answer(class, c);
+            let mut buffer = vec![0xa5; 40];
+            answer.lay_out(&mut buffer);
+            (answer.size, buffer)
+        };
+        let (size, three) = lay(FILE_FS_SIZE_INFORMATION);
+        assert_eq!(size, 24);
+        assert_eq!(&three[..24], &[0x11, 0x11, 0, 0, 0, 0, 0, 0, 0x22, 0, 0, 0, 0, 0, 0, 0, 8, 0, 0, 0, 0, 2, 0, 0]);
+        assert!(three[24..].iter().all(|&b| b == 0xa5));
+        let (size, seven) = lay(FILE_FS_FULL_SIZE_INFORMATION);
+        assert_eq!(size, 32);
+        assert_eq!((seven[8], seven[16], seven[24], seven[29]), (0x22, 0x33, 8, 2));
+        assert!(seven[32..].iter().all(|&b| b == 0xa5));
+    }
 
     /// 第五十一批：第 13 类只看第一个字节（给 4 个也是），第 64 类的 Flags：1 删、0 不删、3 照 POSIX 删、0x11 只读的也删
     #[test]

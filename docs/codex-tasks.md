@@ -143,6 +143,8 @@ T-249 到 T-288 是 2026-12-14 照桥上的 `Claude说.md` 补登记的（有一
 | T-283 | 2026-12-14 11:29 | C-074 | — | 快用完的栈上再出别的异常：ADR 0247 留下两处没问的：①栈只剩保底那几页时程序再 RaiseException 或者碰坏地址，真 Windows 交的是什么（还是 C00000FD？还是原来的异常？要不要再报一次）；②NtQueryVirtualMemory … | 已交 | |
 | T-284 | 2026-12-14 11:29 | C-074 | — | 子进程继承的句柄：CreateProcess 的 bInheritHandles 开和关、句柄带不带 HANDLE_FLAG_INHERIT、PROC_THREAD_ATTRIBUTE_HANDLE_LIST 只给几个；子进程里同一个数值的句柄是不是同一个对… | 已交 | |
 | T-285 | 2026-12-14 11:29 | C-074 | — | NtQueryEvent、NtPulseEvent：把事件这一家补齐。查事件第 0 类（类型、触发没有，长度给小给大、别的类、只有 SYNCHRONIZE 的句柄），PulseEvent 手动和自动的、有人在等和没人在等时之后触发没有、原来触发了没有。题稿接在 q_sync.h 的 q_ev… | 已交 | |
-| T-286 | 2026-12-14 13:05 | C-075 | — | 默认环境变量从哪来：整卷 `CreateProcess/env_default_*` 底座几乎全错（`made=0 error=10`，后面都没回答）。请调研：真 Windows 新进程的默认环境由哪些注册表键拼出来（公开文档：「Environment Var… | 待做 | |
-| T-287 | 2026-12-14 13:05 | C-075 | — | 控制台的写和读：`NtWriteFile/console*` 11 道底座都答 C0000008（不认控制台句柄）。请调研 Wine 的 kernelbase 怎么开控制台（\Device\ConDrv、IOCTL_CONDRV_* 的接口线索），程序最常… | 待做 | |
-| T-288 | 2026-12-14 13:05 | C-075 | — | 监视文件夹变化：ReadDirectoryChangesW（NtNotifyChangeDirectoryFile），游戏启动器、编辑器、同步工具常用。题稿 `q_notify.h`：同步句柄等到一次变化（建文件、改名、删、改大小、改属性各一道，看 FIL… | 待做 | |
+| T-286 | 2026-12-14 13:05 | C-075 | — | 默认环境变量从哪来：整卷 `CreateProcess/env_default_*` 底座几乎全错（`made=0 error=10`，后面都没回答）。请调研：真 Windows 新进程的默认环境由哪些注册表键拼出来（公开文档：「Environment Var… | 已交 | |
+| T-287 | 2026-12-14 13:05 | C-075 | — | 控制台的写和读：`NtWriteFile/console*` 11 道底座都答 C0000008（不认控制台句柄）。请调研 Wine 的 kernelbase 怎么开控制台（\Device\ConDrv、IOCTL_CONDRV_* 的接口线索），程序最常… | 已交 | |
+| T-288 | 2026-12-14 13:05 | C-075 | — | 监视文件夹变化：ReadDirectoryChangesW（NtNotifyChangeDirectoryFile），游戏启动器、编辑器、同步工具常用。题稿 `q_notify.h`：同步句柄等到一次变化（建文件、改名、删、改大小、改属性各一道，看 FIL… | 已交 | |
+| T-289 | 2026-12-14 14:10 | C-076 | 第四类 | 第五十二批题稿：设基本信息（`q_basic.h`）：第 4 类设时间（0 不改、-1）、设属性（只读、隐藏、系统、存档、NORMAL）、权限和长度、只读以后能做什么、建文件时带的属性、SetFileAttributesW 和 SetFileTime 走第几类 | 已交 | |
+| T-290 | 2026-12-14 14:10 | C-076 | 第四类 | 审 ADR 0249（设成关掉时删除）的提交：竞态、锁的先后、删不掉时、改名、硬链接、映射着的文件、计数 | 已交 | 三处要修（最后关时先清标记再删、打开时带的关上时删除不等别的打开、跨打开取消后 POSIX 标记残留），排进下一组底座第一轮（ADR 0250 下一步） |
