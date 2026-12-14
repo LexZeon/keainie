@@ -112,7 +112,7 @@ static HANDLE ld_folder(void)
 /* 第 63 类第一次只要 A1.txt、只要一条，缓冲区给 length；再用同一个句柄、不给名字、给够地方接着要一条（截短了算不算往前走） */
 static void ld_c63_first(const char *id, ULONG length)
 {
-    HANDLE h = ld_folder(); NTS s, again; ULONG touched, len, times = 0, k, idset = 0, next, index, ea, tag, attr, shortlen;
+    HANDLE h = ld_folder(); NTS s, again; ULONG k, idset = 0; unsigned long long touched, len, times = 0, next, index, ea, tag, attr, shortlen;
     unsigned long long info, eof; char name[32], after[32];
     s = ld_query(h, length, 63, TRUE, "A1.txt", FALSE);
     touched = ld_touched(); info = ld_info(); len = ld_u32(60); next = ld_u32(0); index = ld_u32(4); eof = ld_u64(40);
@@ -122,7 +122,7 @@ static void ld_c63_first(const char *id, ULONG length)
     ld_name(name, LD_NAME63, len, touched);
     again = ld_query(h, LD_SIZE, 63, TRUE, NULL, FALSE);
     if (again) { after[0] = '-'; after[1] = 0; } else ld_name(after, LD_NAME63, ld_u32(60), ld_touched());
-    SAY(id, "%08lX info=%llx touched=%lx next=%lx index=%lx times=%lu eof=%llx attr=%lx len=%lx ea=%lx tag=%lx id=%s short=%lx name=%s "
+    SAY(id, "%08lX info=%llx touched=%llx next=%llx index=%llx times=%llu eof=%llx attr=%llx len=%llx ea=%llx tag=%llx id=%s short=%llx name=%s "
         "then=%08lX %s", CODE(s), info, touched, next, index, times, eof, attr, len, ea, tag, idset ? "set" : "0", shortlen, name,
         CODE(again), after);
     pNtClose(h);
@@ -130,7 +130,7 @@ static void ld_c63_first(const char *id, ULONG length)
 
 static void q_listdir(void)
 {
-    HANDLE h; NTS s, s2, s3; ULONG at, count, last; unsigned long long info; char one[32], two[32], three[32];
+    HANDLE h; NTS s, s2, s3; unsigned long long at, count, last, info; char one[32], two[32], three[32];
 
     ld_make();
     ld_c63_first("NtQueryDirectoryFile/c63_wide", LD_SIZE);
@@ -148,8 +148,8 @@ static void q_listdir(void)
             if (!ld_u32(at) || count == 8) break;
             at += ld_u32(at);
         }
-    SAY("NtQueryDirectoryFile/c63_chain", "%08lX info=%llx n=%lu first=%s second=%s step=%lx end=%lx", CODE(s), ld_info(), count, one, two,
-        s ? 0 : ld_u32(0), s ? 0 : last + LD_NAME63 + ld_u32(last + 60));
+    SAY("NtQueryDirectoryFile/c63_chain", "%08lX info=%llx n=%llu first=%s second=%s step=%llx end=%llx", CODE(s), ld_info(), count, one, two,
+        s ? 0ULL : (unsigned long long)ld_u32(0), s ? 0ULL : last + LD_NAME63 + ld_u32((ULONG)last + 60));
     pNtClose(h);
 
     /* 先要一条，接着要的时候差一个字放不下，再给够 */
@@ -160,7 +160,7 @@ static void q_listdir(void)
     at = ld_touched(); info = ld_info();
     s3 = ld_query(h, LD_SIZE, 63, TRUE, NULL, FALSE);
     if (s3) { two[0] = '-'; two[1] = 0; } else ld_name(two, LD_NAME63, ld_u32(60), ld_touched());
-    SAY("NtQueryDirectoryFile/c63_next_short", "%08lX first=%s short=%08lX info=%llx touched=%lx again=%08lX name=%s", CODE(s), one, CODE(s2),
+    SAY("NtQueryDirectoryFile/c63_next_short", "%08lX first=%s short=%08lX info=%llx touched=%llx again=%08lX name=%s", CODE(s), one, CODE(s2),
         info, at, CODE(s3), two);
     pNtClose(h);
 
@@ -174,7 +174,7 @@ static void q_listdir(void)
         ld_name(two, LD_NAME12, ld_u32(8), LD_SIZE); count = 1;
         if (ld_u32(0)) { at = ld_u32(0); ld_name(three, at + LD_NAME12, ld_u32(at + 8), LD_SIZE); count = 2; if (ld_u32(at)) count = 3; }
     }
-    SAY("NtQueryDirectoryFile/replace_restart", "%08lX first=%s restart=%08lX n=%lu names=%s,%s", CODE(s), one, CODE(s2), count, two, three);
+    SAY("NtQueryDirectoryFile/replace_restart", "%08lX first=%s restart=%08lX n=%llu names=%s,%s", CODE(s), one, CODE(s2), count, two, three);
     pNtClose(h);
 
     /* 一个都没有：第一次、接着要、重来各答什么 */
@@ -197,8 +197,8 @@ static void q_listdir(void)
     /* 第 5 类：文件、文件夹、管道 */
 #define STANDARD(id, file) do { \
         ld_fresh(); s = pNtQueryInformationFile(file, &ld_io, ld_buf, 24, 5); \
-        SAY(id, "%08lX info=%llx touched=%lx alloc=%llx eof=%llx links=%lx delete=%x dir=%x tail=%s", CODE(s), ld_info(), \
-            ld_touched(), ld_u64(0), ld_u64(8), ld_u32(16), ld_buf[20], ld_buf[21], ld_tail(22)); \
+        SAY(id, "%08lX info=%llx touched=%llx alloc=%llx eof=%llx links=%llx delete=%x dir=%x tail=%s", CODE(s), ld_info(), \
+            (unsigned long long)ld_touched(), ld_u64(0), ld_u64(8), (unsigned long long)ld_u32(16), ld_buf[20], ld_buf[21], ld_tail(22)); \
     } while (0)
     set_file("abcdefgh");
     h = open_file(GENERIC_READ, 1);

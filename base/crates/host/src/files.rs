@@ -584,6 +584,68 @@ impl Storage for MacFile {
         };
         Ok(Standard { allocation, end_of_file, links, delete_pending: false, directory })
     }
+
+    /// 读文件夹：另开一个 fd 给 `fdopendir`（`man fdopendir`：它接管这个 fd，从 fd 当前的位置读，所以先 `rewinddir`），
+    /// 每一条再 `fstatat` 拿大小、时间（跟着链接走，链接坏了就看链接本身）。名字是 UTF-8 的换成 UTF-16。
+    /// 属性、时间、分配量和 NtQueryAttributesFile、第 5 类一样算；编号是 inode。
+    fn entries(&self) -> Result<Vec<base_nt::listing::Entry>, Status> {
+        use std::ffi::CStr;
+        use std::os::unix::ffi::OsStrExt;
+        // 安全：dup 出来的 fd 交给 fdopendir，之后只经 closedir 关
+        let dir = unsafe {
+            let fd = libc::dup(self.raw());
+            if fd < 0 {
+                return Err(status_of(&io::Error::last_os_error()));
+            }
+            let dir = libc::fdopendir(fd);
+            if dir.is_null() {
+                let error = io::Error::last_os_error();
+                libc::close(fd);
+                return Err(status_of(&error));
+            }
+            libc::rewinddir(dir);
+            dir
+        };
+        let mut entries = Vec::new();
+        loop {
+            // 安全：dir 是开着的；读到的这一条在下一次 readdir 之前有效
+            let one = unsafe { libc::readdir(dir) };
+            if one.is_null() {
+                break;
+            }
+            let name = unsafe { CStr::from_ptr((*one).d_name.as_ptr()) };
+            let mut stat: libc::stat = unsafe { std::mem::zeroed() };
+            // 安全：dirfd 属于开着的 dir，name 以 0 结尾，stat 是自己的内存
+            let found = unsafe {
+                libc::fstatat(libc::dirfd(dir), name.as_ptr(), &mut stat, 0) == 0
+                    || libc::fstatat(libc::dirfd(dir), name.as_ptr(), &mut stat, libc::AT_SYMLINK_NOFOLLOW) == 0
+            };
+            if !found {
+                // 读的时候刚被删了
+                continue;
+            }
+            let text = String::from_utf8_lossy(std::ffi::OsStr::from_bytes(name.to_bytes()).as_bytes()).into_owned();
+            let folder = stat.st_mode & libc::S_IFMT == libc::S_IFDIR;
+            let times = [
+                (stat.st_birthtime, stat.st_birthtime_nsec),
+                (stat.st_atime, stat.st_atime_nsec),
+                (stat.st_mtime, stat.st_mtime_nsec),
+                (stat.st_ctime, stat.st_ctime_nsec),
+            ]
+            .map(|(seconds, nanos)| file_time(seconds, nanos));
+            entries.push(base_nt::listing::Entry {
+                name: text.encode_utf16().collect(),
+                times,
+                end_of_file: if folder { 0 } else { stat.st_size as u64 },
+                allocation: if folder { 0 } else { stat.st_blocks as u64 * 512 },
+                attributes: if folder { 0x10 } else { 0x20 },
+                id: u128::from(stat.st_ino),
+            });
+        }
+        // 安全：只关一次
+        unsafe { libc::closedir(dir) };
+        Ok(entries)
+    }
 }
 
 impl AsRawFd for MacFile {

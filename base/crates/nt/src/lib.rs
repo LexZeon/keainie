@@ -14,6 +14,7 @@ pub mod handles;
 pub mod image;
 pub mod info;
 pub mod link;
+pub mod listing;
 pub mod names;
 pub mod numbers;
 pub mod object;
@@ -124,6 +125,10 @@ impl Status {
     pub const BUFFER_OVERFLOW: Status = Status(0x8000_0005);
     /// 列举到头了（文档「ZwEnumerateKey」）
     pub const NO_MORE_ENTRIES: Status = Status(0x8000_001A);
+    /// 列文件夹到头了（NtQueryDirectoryFile/end）；警告
+    pub const NO_MORE_FILES: Status = Status(0x8000_0006);
+    /// 列文件夹第一次就一个都没有（NtQueryDirectoryFile/miss）
+    pub const NO_SUCH_FILE: Status = Status(0xC000_000F);
     pub const KEY_DELETED: Status = Status(0xC000_017C);
     pub const CANNOT_DELETE: Status = Status(0xC000_0121);
     /// 没对齐（[MS-ERREF] 2.3.1）。是警告，不是错误码：放睡多久的地址不是 4 的倍数（NtDelayExecution/misaligned_by_1）

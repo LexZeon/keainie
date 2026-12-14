@@ -214,6 +214,10 @@ pub trait Storage {
     fn standard(&self) -> Result<Standard, Status> {
         Err(Status::NOT_IMPLEMENTED)
     }
+    /// 文件夹里现在有的，包括 `.`、`..`，不用排序（列文件夹，[`crate::listing`]）。只有文件夹会叫到。
+    fn entries(&self) -> Result<Vec<crate::listing::Entry>, Status> {
+        Err(Status::NOT_IMPLEMENTED)
+    }
 }
 
 /// 文档「FILE_STANDARD_INFORMATION」：分配量、文件尾、链接数、待删、是不是文件夹。
@@ -279,14 +283,23 @@ pub struct File<S> {
     kind: Kind,
     /// 用到当前位置或者末尾的，一次一个
     turn: Mutex<()>,
+    /// 文件夹列到哪了（NtQueryDirectoryFile）
+    listing: Mutex<crate::listing::Cursor>,
 }
 
 impl<S> File<S> {
     pub fn new(storage: S, kind: Kind) -> File<S> {
-        File { storage, kind, turn: Mutex::default() }
+        File { storage, kind, turn: Mutex::default(), listing: Mutex::default() }
     }
     pub fn is_disk(&self) -> bool {
         matches!(self.kind, Kind::Disk { .. })
+    }
+    pub fn is_folder(&self) -> bool {
+        matches!(self.kind, Kind::Folder)
+    }
+    /// 列文件夹的进度，一次一个人列
+    pub fn listing(&self) -> std::sync::MutexGuard<'_, crate::listing::Cursor> {
+        self.listing.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
     }
     pub fn storage(&self) -> &S {
         &self.storage

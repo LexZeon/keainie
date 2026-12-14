@@ -3,7 +3,7 @@
 
 use crate::memory::{self, ProgramMemory};
 use base_nt::control::{self, Answer, Control};
-use base_nt::file::{self, FileInformation, Read, Write};
+use base_nt::file::{self, FileInformation, Read, Storage, Write};
 use base_nt::handles::{Handle, HandleFlags, Handles};
 use base_nt::image::{self, Images};
 use base_nt::info::{self, Machine, ProcessFacts};
@@ -347,6 +347,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             "NtCreateFile" => Self::create_file,
             "NtCreateNamedPipeFile" => Self::create_named_pipe,
             "NtQueryInformationFile" => Self::query_file,
+            "NtQueryDirectoryFile" => Self::query_directory,
             "NtSetInformationFile" => Self::set_file_information,
             "NtWaitForSingleObject" => Self::wait_for_single_object,
             "NtFsControlFile" => Self::fs_control,
@@ -1717,6 +1718,51 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             eprintln!("底座：{name} 还没做第 {} 类", call.class);
         }
         status
+    }
+
+    /// 文档「NtQueryDirectoryFile」的 11 个参数：句柄、事件、APC、APC 上下文、IO_STATUS_BLOCK、放在哪、长度、第几类、
+    /// 只要一条、查找条件、重来。规矩在 [`base_nt::listing`]。事件和 APC 没做（同步打开的不用）。
+    /// 先看类和长度，再看放结果、IO_STATUS_BLOCK 的地方，最后看句柄（没问过，照 NtQueryInformationFile 的先后）。
+    /// 成功和两种警告都写 IO_STATUS_BLOCK；不是文件夹的句柄没问过，答还没做。
+    fn query_directory(&self, a: &Arguments) -> Status {
+        let query = || {
+            let (status_block, buffer, length, class) = (a.get(4), a.get(5), a.get(6) as u32, a.get(7) as u32);
+            let fixed = base_nt::listing::fixed_size(class)?;
+            if (length as usize) < fixed {
+                return Err(Status::INFO_LENGTH_MISMATCH);
+            }
+            let mask = if a.get(9) == 0 { None } else { Some(self.unicode_string(a.get(9))?) };
+            let ask = base_nt::listing::Ask {
+                class,
+                length,
+                single: a.get(8) as u8 != 0,
+                mask,
+                restart: a.get(10) as u8 != 0,
+            };
+            if !self.memory.can_write(buffer, length as usize) || !self.memory.can_write(status_block, 16) {
+                return Err(Status::ACCESS_VIOLATION);
+            }
+            let file = match a.handle(0) {
+                base_nt::handles::CURRENT_PROCESS | base_nt::handles::CURRENT_THREAD => {
+                    return Err(Status::OBJECT_TYPE_MISMATCH)
+                }
+                handle => match self.handles.get(handle)?.object {
+                    Object::File(file) => file,
+                    _ => return Err(Status::OBJECT_TYPE_MISMATCH),
+                },
+            };
+            if !file.is_folder() {
+                return Err(Status::NOT_IMPLEMENTED);
+            }
+            let listed = file.listing().ask(&ask, || file.storage().entries())?;
+            self.memory.write(buffer, &listed.bytes);
+            let mut result = [0u8; 16];
+            result[..4].copy_from_slice(&listed.status.0.to_le_bytes());
+            result[8..].copy_from_slice(&listed.information.to_le_bytes());
+            self.memory.write(status_block, &result);
+            Ok(listed.status)
+        };
+        query().unwrap_or_else(|status| status)
     }
 
     fn query_file(&self, a: &Arguments) -> Status {

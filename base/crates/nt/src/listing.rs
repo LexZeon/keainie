@@ -1,0 +1,343 @@
+// SPDX-License-Identifier: LGPL-2.1-or-later
+//! 列文件夹：`NtQueryDirectoryFile`（文档「NtQueryDirectoryFile」「ZwQueryDirectoryFile」）。
+//!
+//! 照第四十一批真 Windows 的答案（tools/nt-answers/q_listdir.h，四台一样）：
+//! - 第一次查（或者带「重来」）时给的查找条件记下来，之后不带「重来」时给的条件不算；带「重来」又给了条件就换成新的
+//!   （/replace_restart）。第一次没给条件就是全部。
+//! - 缓冲区连一条都放不下：写进放得下的部分，答 80000005，Information 是缓冲区长度，名字长度一格照写全长，
+//!   **这一条不算列过**，下次还给它（/c63_one_short、/c63_next_short）。
+//! - 一次给多条时每条从 8 的倍数开始，上一条的「下一条在哪」指过去，最后一条是 0；Information 是最后一条的末尾（/c63_chain）。
+//!   放不下的那条留到下次。
+//! - 一个都没有：这个句柄第一次查时答 C000000F，之后（包括重来）都答 80000006，Information 是 0（/miss、/end）。
+//!
+//! 名字按大写后的 UTF-16 排序（/c63_chain 里 B1 在 B2 前面）；`.`、`..` 放最前面（没问过，FindFirstFile 的文档说会有）。
+
+use crate::Status;
+
+/// 文档「FILE_INFORMATION_CLASS」：12 是 FileNamesInformation，63 是 FileIdExtdBothDirectoryInformation
+pub const FILE_NAMES_INFORMATION: u32 = 12;
+pub const FILE_ID_EXTD_BOTH_DIRECTORY_INFORMATION: u32 = 63;
+const FILE_MAXIMUM_INFORMATION: u32 = 84;
+/// 两类一条的固定部分有多长（名字从这里开始）
+const NAMES_FIXED: usize = 12;
+const ID_EXTD_BOTH_FIXED: usize = 114;
+
+/// 文件夹里的一条：名字（UTF-16）、四个时间（FILETIME）、文件尾、分配量、属性、编号
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Entry {
+    pub name: Vec<u16>,
+    /// 建立、访问、写、改动
+    pub times: [i64; 4],
+    pub end_of_file: u64,
+    pub allocation: u64,
+    pub attributes: u32,
+    pub id: u128,
+}
+
+/// 一个打开的文件夹句柄列到哪了
+#[derive(Debug, Default)]
+pub struct Cursor {
+    /// 查过没有：第一次一个都没有答 C000000F，之后答 80000006
+    asked: bool,
+    /// 记下的查找条件（大写），None 是全部
+    mask: Option<Vec<u16>>,
+    /// 按条件筛过、排好的
+    entries: Vec<Entry>,
+    next: usize,
+}
+
+/// 一次查询要的
+#[derive(Debug, Clone)]
+pub struct Ask {
+    pub class: u32,
+    pub length: u32,
+    pub single: bool,
+    pub mask: Option<Vec<u16>>,
+    pub restart: bool,
+}
+
+/// 查到的：状态（成功或 80000005、80000006）、要写进缓冲区的字节、Information
+#[derive(Debug, PartialEq, Eq)]
+pub struct Listed {
+    pub status: Status,
+    pub bytes: Vec<u8>,
+    pub information: u64,
+}
+
+/// 这一类做了没有、一条的固定部分多长。别的类没做；不是能查的类答 C0000003（没问过，照 NtQueryInformationFile）。
+pub fn fixed_size(class: u32) -> Result<usize, Status> {
+    match class {
+        FILE_NAMES_INFORMATION => Ok(NAMES_FIXED),
+        FILE_ID_EXTD_BOTH_DIRECTORY_INFORMATION => Ok(ID_EXTD_BOTH_FIXED),
+        0 | FILE_MAXIMUM_INFORMATION.. => Err(Status::INVALID_INFO_CLASS),
+        _ => Err(Status::NOT_IMPLEMENTED),
+    }
+}
+
+impl Cursor {
+    /// 查一次。`read` 读出文件夹里现在有的（第一次和重来时才读）。
+    pub fn ask(&mut self, ask: &Ask, read: impl FnOnce() -> Result<Vec<Entry>, Status>) -> Result<Listed, Status> {
+        let fixed = fixed_size(ask.class)?;
+        // 连固定部分都放不下：没问过，照别的查询答长度不对
+        if (ask.length as usize) < fixed {
+            return Err(Status::INFO_LENGTH_MISMATCH);
+        }
+        let first = !self.asked;
+        if first || ask.restart {
+            if first || ask.mask.is_some() {
+                self.mask = ask.mask.as_ref().map(|m| upper(m)).filter(|m| !is_everything(m));
+            }
+            let mut entries: Vec<Entry> = read()?.into_iter().filter(|e| self.matches(&e.name)).collect();
+            entries.sort_by_cached_key(|e| order(&e.name));
+            self.entries = entries;
+            self.next = 0;
+        }
+        self.asked = true;
+        if self.next >= self.entries.len() {
+            return if first { Err(Status::NO_SUCH_FILE) } else { Ok(Listed::nothing()) };
+        }
+        let length = ask.length as usize;
+        let mut out = Vec::new();
+        let mut last = None;
+        while let Some(entry) = self.entries.get(self.next) {
+            let one = layout(ask.class, entry);
+            let start = last.map_or(0, |_| out.len().next_multiple_of(8));
+            if start + one.len() > length {
+                if last.is_none() {
+                    out.extend_from_slice(&one[..length]);
+                    return Ok(Listed { status: Status::BUFFER_OVERFLOW, bytes: out, information: length as u64 });
+                }
+                break;
+            }
+            if let Some(previous) = last {
+                let step = (start - previous) as u32;
+                out[previous..previous + 4].copy_from_slice(&step.to_le_bytes());
+                out.resize(start, 0);
+            }
+            out.extend_from_slice(&one);
+            last = Some(start);
+            self.next += 1;
+            if ask.single {
+                break;
+            }
+        }
+        let information = out.len() as u64;
+        Ok(Listed { status: Status::SUCCESS, bytes: out, information })
+    }
+
+    fn matches(&self, name: &[u16]) -> bool {
+        self.mask.as_ref().is_none_or(|mask| wildcard(mask, &upper(name)))
+    }
+}
+
+impl Listed {
+    fn nothing() -> Listed {
+        Listed { status: Status::NO_MORE_FILES, bytes: Vec::new(), information: 0 }
+    }
+}
+
+/// 一条的字节（名字写全，不补齐）
+fn layout(class: u32, entry: &Entry) -> Vec<u8> {
+    let name_bytes: Vec<u8> = entry.name.iter().flat_map(|c| c.to_le_bytes()).collect();
+    let mut out = match class {
+        // 文档「FILE_NAMES_INFORMATION」：下一条、索引、名字长度、名字
+        FILE_NAMES_INFORMATION => vec![0u8; NAMES_FIXED],
+        // 文档「FILE_ID_EXTD_BOTH_DIR_INFORMATION」：下一条、索引、4 个时间、文件尾、分配量、属性、名字长度、EA 长度、
+        // 重解析标记、128 位编号、短名长度（1 字节）、补 1 字节、短名 12 个 WCHAR、名字。索引是 0（/c63_wide 的 index=0），没有短名
+        _ => {
+            let mut fixed = vec![0u8; ID_EXTD_BOTH_FIXED];
+            for (i, time) in entry.times.iter().enumerate() {
+                fixed[8 + i * 8..16 + i * 8].copy_from_slice(&time.to_le_bytes());
+            }
+            fixed[40..48].copy_from_slice(&entry.end_of_file.to_le_bytes());
+            fixed[48..56].copy_from_slice(&entry.allocation.to_le_bytes());
+            fixed[56..60].copy_from_slice(&entry.attributes.to_le_bytes());
+            fixed[72..88].copy_from_slice(&entry.id.to_le_bytes());
+            fixed
+        }
+    };
+    let length_at = if class == FILE_NAMES_INFORMATION { 8 } else { 60 };
+    out[length_at..length_at + 4].copy_from_slice(&(name_bytes.len() as u32).to_le_bytes());
+    out.extend_from_slice(&name_bytes);
+    out
+}
+
+/// 排序用的：`.`、`..` 最前，别的按大写后的 UTF-16
+fn order(name: &[u16]) -> (u8, Vec<u16>) {
+    match name {
+        [0x2e] => (0, Vec::new()),
+        [0x2e, 0x2e] => (1, Vec::new()),
+        _ => (2, upper(name)),
+    }
+}
+
+fn upper(name: &[u16]) -> Vec<u16> {
+    name.iter()
+        .map(|&c| {
+            let mut upper = char::from_u32(c.into()).map(char::to_uppercase);
+            match (upper.as_mut().and_then(Iterator::next), upper.as_mut().and_then(Iterator::next)) {
+                (Some(one), None) if (one as u32) <= 0xffff => one as u16,
+                _ => c,
+            }
+        })
+        .collect()
+}
+
+fn is_everything(mask: &[u16]) -> bool {
+    mask == [u16::from(b'*')] || mask.is_empty()
+}
+
+/// `*` 任意多个、`?` 一个（两边都已经大写）。DOS 的 `<`、`>`、`"` 没问过，当普通字
+fn wildcard(mask: &[u16], name: &[u16]) -> bool {
+    let (star, one) = (u16::from(b'*'), u16::from(b'?'));
+    let (mut m, mut n) = (0, 0);
+    let mut back: Option<(usize, usize)> = None;
+    while n < name.len() {
+        if m < mask.len() && (mask[m] == one || mask[m] == name[n]) {
+            m += 1;
+            n += 1;
+        } else if m < mask.len() && mask[m] == star {
+            back = Some((m, n));
+            m += 1;
+        } else if let Some((star_at, matched)) = back {
+            m = star_at + 1;
+            n = matched + 1;
+            back = Some((star_at, matched + 1));
+        } else {
+            return false;
+        }
+    }
+    mask[m..].iter().all(|&c| c == star)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn wide(s: &str) -> Vec<u16> {
+        s.encode_utf16().collect()
+    }
+    fn file(name: &str, size: u64) -> Entry {
+        Entry { name: wide(name), times: [1, 2, 3, 4], end_of_file: size, allocation: 0x1000, attributes: 0x20, id: 7 }
+    }
+    /// 第四十一批的测试文件夹，故意不按顺序
+    fn folder() -> Vec<Entry> {
+        vec![file("B2.txt", 5), file("A1.txt", 8), file("B1.txt", 3)]
+    }
+    fn ask(class: u32, length: u32, single: bool, mask: Option<&str>, restart: bool) -> Ask {
+        Ask { class, length, single, mask: mask.map(wide), restart }
+    }
+    fn name_at(bytes: &[u8], at: usize, length_at: usize, fixed: usize) -> String {
+        let len = u32::from_le_bytes(bytes[at + length_at..at + length_at + 4].try_into().unwrap()) as usize;
+        let units: Vec<u16> =
+            bytes[at + fixed..at + fixed + len].chunks(2).map(|p| u16::from_le_bytes([p[0], p[1]])).collect();
+        String::from_utf16(&units).unwrap()
+    }
+
+    /// /c63_wide、/c63_exact：一条 126 字节，名字从 114 起
+    #[test]
+    fn one_entry_of_class_63() {
+        for length in [4096, 126] {
+            let mut cursor = Cursor::default();
+            let got = cursor.ask(&ask(63, length, true, Some("A1.txt"), false), || Ok(folder())).unwrap();
+            assert_eq!((got.status, got.information, got.bytes.len()), (Status::SUCCESS, 0x7e, 0x7e));
+            assert_eq!(name_at(&got.bytes, 0, 60, 114), "A1.txt");
+            assert_eq!(u64::from_le_bytes(got.bytes[40..48].try_into().unwrap()), 8);
+            assert_eq!(u32::from_le_bytes(got.bytes[56..60].try_into().unwrap()), 0x20);
+            assert_eq!(&got.bytes[0..8], &[0; 8], "下一条、索引都是 0");
+            let then = cursor.ask(&ask(63, 4096, true, None, false), || unreachable!()).unwrap();
+            assert_eq!((then.status, then.information), (Status::NO_MORE_FILES, 0));
+        }
+    }
+
+    /// /c63_one_short：差 2 个字节，写放得下的 124 个，名字长度照写 12，下次还给这一条
+    #[test]
+    fn too_short_keeps_the_entry() {
+        let mut cursor = Cursor::default();
+        let got = cursor.ask(&ask(63, 124, true, Some("A1.txt"), false), || Ok(folder())).unwrap();
+        assert_eq!((got.status, got.information, got.bytes.len()), (Status::BUFFER_OVERFLOW, 124, 124));
+        assert_eq!(u32::from_le_bytes(got.bytes[60..64].try_into().unwrap()), 12);
+        let again = cursor.ask(&ask(63, 4096, true, None, false), || unreachable!()).unwrap();
+        assert_eq!(again.status, Status::SUCCESS);
+        assert_eq!(name_at(&again.bytes, 0, 60, 114), "A1.txt");
+    }
+
+    /// /c63_chain：B1 在 128 之前，B2 从 128 开始，Information 0xfe；/c63_next_short 接着要时差一点也不往下走
+    #[test]
+    fn several_entries_are_aligned_and_sorted() {
+        let mut cursor = Cursor::default();
+        let got = cursor.ask(&ask(63, 4096, false, Some("B*"), false), || Ok(folder())).unwrap();
+        assert_eq!((got.status, got.information), (Status::SUCCESS, 0xfe));
+        assert_eq!(u32::from_le_bytes(got.bytes[0..4].try_into().unwrap()), 0x80);
+        assert_eq!(
+            (name_at(&got.bytes, 0, 60, 114), name_at(&got.bytes, 0x80, 60, 114)),
+            ("B1.txt".into(), "B2.txt".into())
+        );
+        assert_eq!(&got.bytes[0x80..0x84], &[0; 4], "最后一条的下一条是 0");
+
+        let mut cursor = Cursor::default();
+        cursor.ask(&ask(63, 4096, true, Some("B*"), false), || Ok(folder())).unwrap();
+        let short = cursor.ask(&ask(63, 124, true, None, false), || unreachable!()).unwrap();
+        assert_eq!((short.status, short.information), (Status::BUFFER_OVERFLOW, 124));
+        let again = cursor.ask(&ask(63, 4096, true, None, false), || unreachable!()).unwrap();
+        assert_eq!(name_at(&again.bytes, 0, 60, 114), "B2.txt");
+    }
+
+    /// 放得下第一条、放不下第二条：只给第一条，第二条留到下次（没问过，照「放不下的留着」）
+    #[test]
+    fn the_entry_that_does_not_fit_waits() {
+        let mut cursor = Cursor::default();
+        let got = cursor.ask(&ask(63, 200, false, Some("B*"), false), || Ok(folder())).unwrap();
+        assert_eq!((got.status, got.information), (Status::SUCCESS, 0x7e));
+        let next = cursor.ask(&ask(63, 200, false, None, false), || unreachable!()).unwrap();
+        assert_eq!(name_at(&next.bytes, 0, 60, 114), "B2.txt");
+    }
+
+    /// /replace_restart：第 12 类，重来时换成新条件
+    #[test]
+    fn restart_with_a_new_mask_replaces_it() {
+        let mut cursor = Cursor::default();
+        let got = cursor.ask(&ask(12, 4096, true, Some("B*"), false), || Ok(folder())).unwrap();
+        assert_eq!(name_at(&got.bytes, 0, 8, 12), "B1.txt");
+        let restart = cursor.ask(&ask(12, 4096, false, Some("A*"), true), || Ok(folder())).unwrap();
+        assert_eq!((restart.status, restart.information), (Status::SUCCESS, 12 + 12));
+        assert_eq!(name_at(&restart.bytes, 0, 8, 12), "A1.txt");
+        assert_eq!(&restart.bytes[0..4], &[0; 4]);
+    }
+
+    /// /miss、/end：第一次一个都没有是 C000000F，之后（重来也是）80000006、Information 0
+    #[test]
+    fn nothing_found_first_then_no_more() {
+        let mut cursor = Cursor::default();
+        assert_eq!(cursor.ask(&ask(12, 4096, false, Some("Z*"), false), || Ok(folder())), Err(Status::NO_SUCH_FILE));
+        let no_more = Listed { status: Status::NO_MORE_FILES, bytes: Vec::new(), information: 0 };
+        assert_eq!(cursor.ask(&ask(12, 4096, false, None, false), || unreachable!()), Ok(no_more));
+        let restart = cursor.ask(&ask(12, 4096, false, None, true), || Ok(folder())).unwrap();
+        assert_eq!(restart.status, Status::NO_MORE_FILES, "重来没给条件，照旧 Z*");
+    }
+
+    #[test]
+    fn masks_ignore_case_and_dots_come_first() {
+        assert!(wildcard(&upper(&wide("a?.TXT")), &upper(&wide("A1.txt"))));
+        assert!(wildcard(&wide("*.TXT"), &wide("B2.TXT")));
+        assert!(!wildcard(&wide("*.TXT"), &wide("B2.TX")));
+        assert!(wildcard(&wide("*1*"), &wide("A1.TXT")));
+        let mut cursor = Cursor::default();
+        let mut entries = folder();
+        entries.push(file("..", 0));
+        entries.push(file(".", 0));
+        entries.push(file("!a", 0));
+        let got = cursor.ask(&ask(12, 4096, false, None, false), || Ok(entries)).unwrap();
+        let mut names = Vec::new();
+        let mut at = 0;
+        loop {
+            names.push(name_at(&got.bytes, at, 8, 12));
+            let step = u32::from_le_bytes(got.bytes[at..at + 4].try_into().unwrap()) as usize;
+            if step == 0 {
+                break;
+            }
+            at += step;
+        }
+        assert_eq!(names, [".", "..", "!a", "A1.txt", "B1.txt", "B2.txt"]);
+    }
+}

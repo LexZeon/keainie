@@ -325,6 +325,36 @@ extern "efiapi" fn nt_query_information_file(
     let arguments = [file as u64, io_status_block, buffer, JUNK | u64::from(size), JUNK | u64::from(class)];
     call("NtQueryInformationFile", &arguments)
 }
+/// 文档「NtQueryDirectoryFile」：句柄、事件、APC、APC 上下文、IOSB、放在哪、长度、第几类、只要一条、查找条件、重来
+#[allow(clippy::too_many_arguments)]
+extern "efiapi" fn nt_query_directory_file(
+    file: Handle,
+    event: Handle,
+    apc: u64,
+    context: u64,
+    io_status_block: u64,
+    buffer: u64,
+    length: u32,
+    class: u32,
+    single: u8,
+    mask: u64,
+    restart: u8,
+) -> i32 {
+    let arguments = [
+        file as u64,
+        event as u64,
+        apc,
+        context,
+        io_status_block,
+        buffer,
+        JUNK | u64::from(length),
+        JUNK | u64::from(class),
+        JUNK | u64::from(single),
+        mask,
+        JUNK | u64::from(restart),
+    ];
+    call("NtQueryDirectoryFile", &arguments)
+}
 extern "efiapi" fn nt_set_information_file(
     file: Handle,
     io_status_block: u64,
@@ -462,6 +492,7 @@ extern "efiapi" fn ntdll(name: *const c_char) -> *const c_void {
         "NtWriteFile" => nt_write_file as *const c_void,
         "NtReadFile" => nt_read_file as *const c_void,
         "NtQueryInformationFile" => nt_query_information_file as *const c_void,
+        "NtQueryDirectoryFile" => nt_query_directory_file as *const c_void,
         "NtSetInformationFile" => nt_set_information_file as *const c_void,
         "NtWaitForSingleObject" => nt_wait_for_single_object as *const c_void,
         "NtFsControlFile" => nt_fs_control_file as *const c_void,
@@ -1101,9 +1132,19 @@ fn ask_with(call: &str, run: impl Fn(&CStr) -> c_int) {
     if call != MEMORY {
         let not_here = if cfg!(target_arch = "x86_64") { &[][..] } else { NOT_ON_ARM64 };
         // 看时间的两种一起问（single.c 的 info_time，ADR 0204）
-        let calls: &[&str] = if call == "NtQuerySystemTime" { &[call, "NtQueryPerformanceCounter"] } else { &[call] };
+        // 列文件夹那组也问文件的标准信息（q_listdir.h）
+        let calls: &[&str] = match call {
+            "NtQuerySystemTime" => &[call, "NtQueryPerformanceCounter"],
+            LISTING => &[call, "NtQueryInformationFile"],
+            _ => &[call],
+        };
         return answers::check_calls(calls, &got, |question| {
-            not_here.contains(&question) || asked_with_links(question) || question.starts_with(ASKED_WITH_LISTING)
+            let elsewhere = if call == LISTING {
+                question.starts_with("NtQueryInformationFile/") && !question.starts_with(ASKED_WITH_LISTING)
+            } else {
+                question.starts_with(ASKED_WITH_LISTING)
+            };
+            not_here.contains(&question) || asked_with_links(question) || elsewhere || NOT_YET.contains(&question)
         });
     }
     let skip = |question: &str| {
@@ -1131,12 +1172,15 @@ const ASKED_WITH_LINKS: [&str; 4] = [
     "NtCreateEvent/through_",
     "NtCreateEvent/named_like_link",
 ];
-/// 文件的标准信息（第 5 类）在列文件夹那组里问（q_listdir.h，第四十一批），那组还没做
+/// 列文件夹（q_listdir.h，第四十一批）；文件的标准信息（第 5 类）也在这组里问
+const LISTING: &str = "NtQueryDirectoryFile";
 const ASKED_WITH_LISTING: &str = "NtQueryInformationFile/standard_";
+/// 还没做的：管道的标准信息只有一个数据点，等第四十二批（不等配额的题）
+const NOT_YET: &[&str] = &["NtQueryInformationFile/standard_pipe"];
 fn asked_with_links(question: &str) -> bool {
     ASKED_WITH_LINKS.iter().any(|start| question.starts_with(start))
 }
-const INFO_CALLS: [&str; 22] = [
+const INFO_CALLS: [&str; 23] = [
     "NtQueryInformationProcess",
     "NtQuerySystemInformation",
     "NtQuerySystemTime",
@@ -1152,6 +1196,7 @@ const INFO_CALLS: [&str; 22] = [
     "NtReadFile",
     "NtCreateNamedPipeFile",
     "NtQueryInformationFile",
+    LISTING,
     "NtSetInformationFile",
     "NtWaitForSingleObject",
     "NtFsControlFile",
