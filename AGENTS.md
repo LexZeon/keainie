@@ -6,16 +6,30 @@ Keainie（可爱捏）是在 Apple 芯片的 Mac 上运行 Windows 游戏和软�
 
 ## 部署（当前阶段）
 
-还没有一键安装脚本和预编译版本，从源码装：
+要 Apple 芯片的 Mac、macOS 15 起。在终端运行 README「安装」里的那一行，不要加 sudo：
 
 ```bash
-git clone https://github.com/LexZeon/keainie.git ~/keainie
-cd ~/keainie && cargo install --path crates/keainie --locked
-keainie doctor --json
+curl -fsSL https://raw.githubusercontent.com/LexZeon/keainie/main/scripts/install.sh | sh
 ```
 
-- **成功的判定**：`cargo install` 退出码为 0，`keainie --version` 有输出。
-- **失败时**：没有 Rust 工具链就停下，告诉用户安装 rustup（https://rustup.rs），不要替用户装。
+它下载预先构建好的 Keainie.app（版本和 sha256 钉在 `scripts/install.sh` 的 `app_tag`、`app_sha256`），装到 `/Applications`
+（不能写时装到 `~/Applications`），再装默认的 Wine 运行时。不用 Xcode、Rust 和管理员密码。
+
+- **命令行不在 PATH 里**：在 `Keainie.app/Contents/Helpers/keainie`，脚本最后「命令行（给开发者和 Claude 用）」那一行给的就是它的完整路径。
+  后面的命令都用这个完整路径，例如：
+
+  ```bash
+  "/Applications/Keainie.app/Contents/Helpers/keainie" doctor --json
+  ```
+
+- **成功的判定**：脚本退出码为 0、最后说「装好了」，用上面的完整路径运行 `--version` 有输出。
+- **失败时**：
+  - 说「只支持 Apple 芯片」或「要 macOS 15 起」：停下，照原话告诉用户。
+  - 最后提醒「还差一步：Wine 运行时要苹果的 Rosetta 2」：请用户自己运行 `softwareupdate --install-rosetta`、自己同意苹果的许可协议，不要替用户同意。
+  - 说运行时没装好：用完整路径运行 `runtime install` 重试。
+- **预编译包可能比源码旧**：只在发新版时更新。要源码里最新的功能，或者要改代码，就从源码装：`curl … | KEAINIE_FROM_SOURCE=1 sh`，
+  或者 clone 以后在源码目录里运行 `scripts/install.sh`。这要 Xcode 命令行工具和 Rust：脚本会打开苹果的安装窗口、问用户要不要用官方的 rustup
+  装 Rust，都由用户自己点、自己答，不要替用户装。
 
 ## 读自检结果
 
