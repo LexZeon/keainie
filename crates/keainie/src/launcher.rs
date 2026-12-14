@@ -73,7 +73,7 @@ fn create_bundle(
 ) -> Result<Launcher> {
     let (env, program) = (t.env, t.program);
     let env_dir = home.env_dir(env)?;
-    EnvConfig::load(&env_dir).with_context(|| tr!("launcher.no_env", env))?;
+    EnvConfig::load_with(&env_dir, &crate::texts::env_words()).with_context(|| tr!("launcher.no_env", env))?;
     let prefix = EnvConfig::prefix_dir(&env_dir);
     let mac = winpath::to_mac(&prefix, program).unwrap_or_else(|| PathBuf::from(program));
     if !mac.is_file() {

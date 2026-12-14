@@ -612,8 +612,8 @@ fn reg_plan(home: &Home, program: PathBuf, env: Option<&str>) -> Result<Plan> {
     let notes = Vec::new();
     let (cfg, reason) = match env {
         Some(name) => {
-            let cfg =
-                EnvConfig::load(&home.env_dir(name)?).with_context(|| tr!("open.registry.no_environment", name))?;
+            let cfg = EnvConfig::load_with(&home.env_dir(name)?, &crate::texts::env_words())
+                .with_context(|| tr!("open.registry.no_environment", name))?;
             (Some(cfg), "chosen")
         }
         None => match env_containing(home, &program)? {
@@ -750,7 +750,7 @@ fn env_containing(home: &Home, program: &Path) -> Result<Option<EnvConfig>> {
     // 直接放在 envs 下的文件没有所属环境。
     let Some(parent) = relative.parent() else { return Ok(None) };
     let Some(name) = parent.iter().next().and_then(|n| n.to_str()) else { return Ok(None) };
-    EnvConfig::load(&home.env_dir(name)?).map(Some)
+    EnvConfig::load_with(&home.env_dir(name)?, &crate::texts::env_words()).map(Some)
 }
 
 /// 新环境的名字：产品名或文件名，去掉 setup、版本号这类词，只留字母、数字和 -；重名时加 -2、-3。

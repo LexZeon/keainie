@@ -1074,6 +1074,34 @@
 "core.share.link_failed" = "建立共享盘符失败";
 /* %@ 为盘符的字母（不带冒号） */
 "core.share.foreign" = "%@: 由 Wine、其它工具或用户管理，无法用 env unshare 取消";
+/* %@ 为输入的 */
+"core.env.linger_number" = "留几秒要是数字，不是 %@";
+/* %1$@、%2$@ 为范围，%3$@ 为输入的 */
+"core.env.linger_range" = "留几秒要在 %1$@ 到 %2$@ 之间（0 是不留），不是 %3$@";
+/* %@ 为输入的 */
+"core.env.dpi_number" = "DPI 要是数字，不是 %@";
+/* %1$@、%2$@ 为范围，%3$@ 为输入的；%% 是百分号 */
+"core.env.dpi_range" = "DPI 要在 %1$@ 到 %2$@ 之间（96 是 100%%，192 是 200%%），不是 %3$@";
+/* %@ 为带引号的名字 */
+"core.env.invalid_username" = "用户名 %@ 不能用：要 1～20 个字符，不能有 \"/\\[]:;|=,+*?<>@，不能以空格开头或结尾、不能以 . 结尾";
+/* %@ 为路径 */
+"core.io.read" = "读取 %@ 失败";
+/* %@ 为路径 */
+"core.io.invalid_format" = "%@ 格式不对";
+/* %1$@ 为路径，%2$@ 为 schema */
+"core.env.newer_schema" = "%1$@ 是更新版本的 Keainie 写的（schema %2$@），请先升级 Keainie";
+/* %@ 为路径 */
+"core.io.create_dir" = "创建 %@ 失败";
+/* %@ 为临时文件的路径 */
+"core.env.write" = "写入 %@ 失败";
+/* %@ 为路径 */
+"core.env.save" = "保存 %@ 失败";
+/* %1$@ 为环境目录，%2$@ 为 Mac 说的错误 */
+"core.env.read_folder" = "读取环境目录 %1$@ 失败：%2$@";
+/* %1$@ 为环境目录，%2$@ 为 Mac 说的错误 */
+"core.env.read_entry" = "读取 %1$@ 内的条目失败：%2$@";
+/* %1$@ 为路径，%2$@ 为 Mac 说的错误 */
+"core.env.read_metadata" = "读取 %1$@ 失败：%2$@";
 /* %@ 为 log.display() */
 "cli.action.run.wait_failed" = "等待程序退出失败，日志：%@";
 /* %@ 为按 {e:#} 预格式化的完整错误链 */

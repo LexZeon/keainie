@@ -296,7 +296,8 @@ fn real_main() -> Result<ExitCode> {
             }
             let dir = home.env_dir(name)?;
             let _lock = lock_env(&home, name)?;
-            let mut cfg = EnvConfig::load(&dir).with_context(|| tr!("cli.cmd.env_missing", name))?;
+            let mut cfg = EnvConfig::load_with(&dir, &crate::texts::env_words())
+                .with_context(|| tr!("cli.cmd.env_missing", name))?;
             // 运行时必须已经装好、在这台机器上能用；不能用就报错，不改配置。
             let runtime = match changes.runtime {
                 Some(id) => {
@@ -336,7 +337,7 @@ fn real_main() -> Result<ExitCode> {
                 check_shell(&pick_runtime(&home, Some(&cfg.runtime))?, &cfg)?;
             }
             if !changed.is_empty() {
-                cfg.save(&dir)?;
+                cfg.save_with(&dir, &crate::texts::env_words())?;
             }
             if json {
                 println!(
@@ -433,7 +434,7 @@ fn real_main() -> Result<ExitCode> {
             Ok(ExitCode::SUCCESS)
         }
         ["env", "list"] => {
-            let (envs, problems) = env::list(&home);
+            let (envs, problems) = env::list_with(&home, &crate::texts::env_words());
             if json {
                 println!(
                     "{}",
@@ -879,11 +880,14 @@ impl<'a> EnvArgs<'a> {
             runtime: opts.value("--runtime"),
             avx: opts.on_off("--avx")?,
             retina: opts.on_off("--retina")?,
-            dpi: opts.value("--dpi").map(env::parse_dpi).transpose()?,
+            dpi: opts.value("--dpi").map(|s| env::parse_dpi_with(s, &crate::texts::env_words())).transpose()?,
             shell: opts.on_off("--shell")?,
             option_alt: opts.on_off("--option-alt")?,
             command_ctrl: opts.on_off("--command-ctrl")?,
-            linger: opts.value("--linger").map(env::parse_linger).transpose()?,
+            linger: opts
+                .value("--linger")
+                .map(|s| env::parse_linger_with(s, &crate::texts::env_words()))
+                .transpose()?,
             gamepad_raw: match opts.value("--gamepad") {
                 Some("xinput") => Some(false),
                 Some("raw") => Some(true),
@@ -894,7 +898,10 @@ impl<'a> EnvArgs<'a> {
         Ok(Self {
             changes,
             force: opts.has("--force"),
-            username: opts.value("--username").map(env::parse_username).transpose()?,
+            username: opts
+                .value("--username")
+                .map(|s| env::parse_username_with(s, &crate::texts::env_words()))
+                .transpose()?,
         })
     }
 }
@@ -953,7 +960,7 @@ fn create_env(
     let dir = home.env_dir(name)?;
     let _lock = lock_env(home, name)?;
     if dir.join(env::CONFIG_FILE).try_exists()? {
-        if opened_from.is_some() && EnvConfig::load(&dir)?.opened_from != opened_from {
+        if opened_from.is_some() && EnvConfig::load_with(&dir, &crate::texts::env_words())?.opened_from != opened_from {
             bail!(tr!("cli.action.env.taken", name));
         }
         return Ok(None);
@@ -973,7 +980,7 @@ fn create_env(
     }
     rt.init_env(home, &mut cfg)?;
     // 初始化成功后才写配置：配置文件存在就代表环境可用。
-    cfg.save(&dir)?;
+    cfg.save_with(&dir, &crate::texts::env_words())?;
     Ok(Some(rt.info().id.clone()))
 }
 
@@ -991,7 +998,7 @@ fn env_delete(home: &Home, name: &str, force: bool) -> Result<&'static str> {
     if !dir.try_exists()? {
         return Ok("absent");
     }
-    let config = EnvConfig::load(&dir);
+    let config = EnvConfig::load_with(&dir, &crate::texts::env_words());
     if config.as_ref().is_ok_and(|cfg| cfg.name != name) {
         bail!(tr!("cli.action.delete.name_mismatch", name));
     }
@@ -1027,11 +1034,12 @@ fn run_program_in(
 ) -> Result<()> {
     let dir = home.env_dir(name)?;
     let lock = lock_env(home, name)?;
-    let mut cfg = EnvConfig::load(&dir).with_context(|| tr!("cli.cmd.env_missing", name))?;
+    let mut cfg =
+        EnvConfig::load_with(&dir, &crate::texts::env_words()).with_context(|| tr!("cli.cmd.env_missing", name))?;
     let rt = pick_runtime(home, Some(&cfg.runtime))?;
     // 旧环境缺的固定设置（比如关掉崩溃对话框）在启动前补上，只做一次。
     if rt.upgrade_env(home, &mut cfg)? {
-        cfg.save(&dir)?;
+        cfg.save_with(&dir, &crate::texts::env_words())?;
     }
     let log = run_log(home, name, unix_millis(), std::process::id());
     let prefix = EnvConfig::prefix_dir(&dir);
@@ -1180,7 +1188,8 @@ fn import_reg(home: &Home, plan: &open::Plan, yes: bool, expect: Option<&str>, j
         bail!(tr!("cli.action.registry.refused", why, env, win));
     }
     if plan.env.is_empty() {
-        let names: Vec<String> = env::list(home).0.into_iter().map(|c| c.name).collect();
+        let names: Vec<String> =
+            env::list_with(home, &crate::texts::env_words()).0.into_iter().map(|c| c.name).collect();
         bail!(tr!("cli.action.registry.choose_env", names.join(&tr!("cli.cmd.list_separator"))));
     }
     // 预览过的内容：没有终端时由调用方带来（Keainie.app、MCP 先预览再导入，是两次运行），终端里就是上面刚打印的
@@ -1209,10 +1218,11 @@ fn import_reg(home: &Home, plan: &open::Plan, yes: bool, expect: Option<&str>, j
         bail!(tr!("cli.action.registry.file_changed"));
     }
     let lock = lock_env(home, &plan.env)?;
-    let mut cfg = EnvConfig::load(&dir).with_context(|| tr!("cli.cmd.env_missing", plan.env))?;
+    let mut cfg =
+        EnvConfig::load_with(&dir, &crate::texts::env_words()).with_context(|| tr!("cli.cmd.env_missing", plan.env))?;
     let rt = pick_runtime(home, Some(&cfg.runtime))?;
     if rt.upgrade_env(home, &mut cfg)? {
-        cfg.save(&dir)?;
+        cfg.save_with(&dir, &crate::texts::env_words())?;
     }
     let prefix = EnvConfig::prefix_dir(&dir);
     // 副本放进环境的 C 盘（C:\windows\temp）：新环境没有整盘的 Z:，放在缓存文件夹里 Wine 看不到（ADR 0075）

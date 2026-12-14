@@ -110,7 +110,7 @@ fn report<'a>(
         ),
     });
 
-    let (envs, errors) = keainie_core::env::list(home);
+    let (envs, errors) = keainie_core::env::list_with(home, &crate::texts::env_words());
     checks.push(if errors.is_empty() {
         Check::pass("env-config", Level::Recommended, tr!("doctor.envs", envs.len()))
     } else {

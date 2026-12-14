@@ -1059,6 +1059,34 @@
 "core.share.link_failed" = "Couldn’t create the shared drive";
 /* %@ 为盘符的字母（不带冒号） */
 "core.share.foreign" = "%@: is managed by Wine, another tool or you, so env unshare can’t remove it";
+/* %@ 为输入的 */
+"core.env.linger_number" = "Enter a whole number of seconds for the session to stay open. You entered %@";
+/* %1$@、%2$@ 为范围，%3$@ 为输入的 */
+"core.env.linger_range" = "The session can stay open for %1$@ to %2$@ seconds. Use 0 for no extra time. You entered %3$@";
+/* %@ 为输入的 */
+"core.env.dpi_number" = "Enter a whole number for DPI. You entered %@";
+/* %1$@、%2$@ 为范围，%3$@ 为输入的；%% 是百分号 */
+"core.env.dpi_range" = "DPI must be between %1$@ and %2$@. At 96 DPI the scale is 100%%, and at 192 DPI it’s 200%%. You entered %3$@";
+/* %@ 为带引号的名字 */
+"core.env.invalid_username" = "The username %@ can’t be used. Use 1–20 characters, none of \"/\\[]:;|=,+*?<>@, with no space at the start or end and no . at the end";
+/* %@ 为路径 */
+"core.io.read" = "Can’t read %@";
+/* %@ 为路径 */
+"core.io.invalid_format" = "%@ has an invalid format";
+/* %1$@ 为路径，%2$@ 为 schema */
+"core.env.newer_schema" = "A newer version of Keainie wrote %1$@ (schema %2$@). Update Keainie first.";
+/* %@ 为路径 */
+"core.io.create_dir" = "Can’t create %@";
+/* %@ 为临时文件的路径 */
+"core.env.write" = "Can’t write to %@";
+/* %@ 为路径 */
+"core.env.save" = "Can’t save %@";
+/* %1$@ 为环境目录，%2$@ 为 Mac 说的错误 */
+"core.env.read_folder" = "Can’t read the environments folder %1$@ (%2$@)";
+/* %1$@ 为环境目录，%2$@ 为 Mac 说的错误 */
+"core.env.read_entry" = "Can’t read an entry in %1$@ (%2$@)";
+/* %1$@ 为路径，%2$@ 为 Mac 说的错误 */
+"core.env.read_metadata" = "Can’t read %1$@ (%2$@)";
 /* %@ 为 log.display() */
 "cli.action.run.wait_failed" = "Couldn’t wait for the program to exit. Log file — %@";
 /* %@ 为按 {e:#} 预格式化的完整错误链 */

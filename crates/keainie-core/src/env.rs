@@ -13,6 +13,7 @@ use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
 
 use crate::paths::validate_name;
+use crate::runlog::fill;
 use crate::{GraphicsBackend, Home};
 
 pub const SCHEMA: u32 = 1;
@@ -35,11 +36,67 @@ fn default_linger() -> u32 {
     DEFAULT_LINGER
 }
 
+/// 环境配置出错时说的话（ADR 0213 第二十轮）：默认是中文原文，命令行照用户的语言换（`keainie` 的 `texts::env_words`）。
+/// `%@`、`%1$@` 是占位，用 [`crate::runlog::fill`] 填；`%%` 是百分号。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Words {
+    /// %@ 是输入的
+    pub linger_number: String,
+    /// %1$@、%2$@ 是范围，%3$@ 是输入的
+    pub linger_range: String,
+    pub dpi_number: String,
+    pub dpi_range: String,
+    /// %@ 是带引号的名字
+    pub invalid_username: String,
+    /// 以下 %@ 是路径
+    pub read: String,
+    pub invalid_format: String,
+    /// %1$@ 是路径，%2$@ 是 schema
+    pub newer_schema: String,
+    pub create_dir: String,
+    pub write: String,
+    pub save: String,
+    /// %1$@ 是路径，%2$@ 是 Mac 说的错误
+    pub read_folder: String,
+    pub read_entry: String,
+    pub read_metadata: String,
+}
+
+impl Default for Words {
+    fn default() -> Self {
+        let owned = |s: &str| s.to_string();
+        Self {
+            linger_number: owned("留几秒要是数字，不是 %@"),
+            linger_range: owned("留几秒要在 %1$@ 到 %2$@ 之间（0 是不留），不是 %3$@"),
+            dpi_number: owned("DPI 要是数字，不是 %@"),
+            dpi_range: owned("DPI 要在 %1$@ 到 %2$@ 之间（96 是 100%%，192 是 200%%），不是 %3$@"),
+            invalid_username: owned(
+                "用户名 %@ 不能用：要 1～20 个字符，不能有 \"/\\[]:;|=,+*?<>@，不能以空格开头或结尾、不能以 . 结尾",
+            ),
+            read: owned("读取 %@ 失败"),
+            invalid_format: owned("%@ 格式不对"),
+            newer_schema: owned("%1$@ 是更新版本的 Keainie 写的（schema %2$@），请先升级 Keainie"),
+            create_dir: owned("创建 %@ 失败"),
+            write: owned("写入 %@ 失败"),
+            save: owned("保存 %@ 失败"),
+            read_folder: owned("读取环境目录 %1$@ 失败：%2$@"),
+            read_entry: owned("读取 %1$@ 内的条目失败：%2$@"),
+            read_metadata: owned("读取 %1$@ 失败：%2$@"),
+        }
+    }
+}
+
 /// 检查用户给的留几秒。
 pub fn parse_linger(s: &str) -> Result<u32> {
-    let secs: u32 = s.parse().with_context(|| format!("留几秒要是数字，不是 {s}"))?;
+    parse_linger_with(s, &Words::default())
+}
+
+/// 同 [`parse_linger`]，出错照 `words` 说
+pub fn parse_linger_with(s: &str, words: &Words) -> Result<u32> {
+    let secs: u32 = s.parse().with_context(|| fill(&words.linger_number, &[s]))?;
     if !LINGER_RANGE.contains(&secs) {
-        bail!("留几秒要在 {} 到 {} 之间（0 是不留），不是 {secs}", LINGER_RANGE.start(), LINGER_RANGE.end());
+        let (low, high) = (LINGER_RANGE.start().to_string(), LINGER_RANGE.end().to_string());
+        bail!(fill(&words.linger_range, &[&low, &high, &secs.to_string()]));
     }
     Ok(secs)
 }
@@ -54,9 +111,15 @@ fn default_dpi() -> u32 {
 
 /// 检查用户给的 DPI。
 pub fn parse_dpi(s: &str) -> Result<u32> {
-    let dpi: u32 = s.parse().with_context(|| format!("DPI 要是数字，不是 {s}"))?;
+    parse_dpi_with(s, &Words::default())
+}
+
+/// 同 [`parse_dpi`]，出错照 `words` 说
+pub fn parse_dpi_with(s: &str, words: &Words) -> Result<u32> {
+    let dpi: u32 = s.parse().with_context(|| fill(&words.dpi_number, &[s]))?;
     if !DPI_RANGE.contains(&dpi) {
-        bail!("DPI 要在 {} 到 {} 之间（96 是 100%，192 是 200%），不是 {dpi}", DPI_RANGE.start(), DPI_RANGE.end());
+        let (low, high) = (DPI_RANGE.start().to_string(), DPI_RANGE.end().to_string());
+        bail!(fill(&words.dpi_range, &[&low, &high, &dpi.to_string()]));
     }
     Ok(dpi)
 }
@@ -146,10 +209,15 @@ pub const NEW_ENV_USERNAME: &str = "user";
 
 /// Windows 账户名的规则（和补丁 0005 一样）：1～20 个字符，不能有控制字符和 `"/\[]:;|=,+*?<>@`，不能以 `.` 结尾。
 pub fn parse_username(s: &str) -> Result<String> {
+    parse_username_with(s, &Words::default())
+}
+
+/// 同 [`parse_username`]，出错照 `words` 说
+pub fn parse_username_with(s: &str, words: &Words) -> Result<String> {
     let n = s.chars().count();
     let bad = s.chars().any(|c| (c as u32) < 0x20 || "\"/\\[]:;|=,+*?<>@".contains(c));
     if n == 0 || n > 20 || bad || s.ends_with('.') || s.trim() != s {
-        bail!("用户名 {s:?} 不能用：要 1～20 个字符，不能有 \"/\\[]:;|=,+*?<>@，不能以空格开头或结尾、不能以 . 结尾");
+        bail!(fill(&words.invalid_username, &[&format!("{s:?}")]));
     }
     Ok(s.to_string())
 }
@@ -191,30 +259,46 @@ impl EnvConfig {
     }
 
     pub fn load(env_dir: &Path) -> Result<Self> {
+        Self::load_with(env_dir, &Words::default())
+    }
+
+    /// 同 [`EnvConfig::load`]，出错照 `words` 说
+    pub fn load_with(env_dir: &Path, words: &Words) -> Result<Self> {
         let path = env_dir.join(CONFIG_FILE);
-        let text = std::fs::read_to_string(&path).with_context(|| format!("读取 {} 失败", path.display()))?;
-        let cfg: Self = serde_json::from_str(&text).with_context(|| format!("{} 格式不对", path.display()))?;
+        let shown = path.display().to_string();
+        let text = std::fs::read_to_string(&path).with_context(|| fill(&words.read, &[&shown]))?;
+        let cfg: Self = serde_json::from_str(&text).with_context(|| fill(&words.invalid_format, &[&shown]))?;
         if cfg.schema > SCHEMA {
-            bail!("{} 是更新版本的 Keainie 写的（schema {}），请先升级 Keainie", path.display(), cfg.schema);
+            bail!(fill(&words.newer_schema, &[&shown, &cfg.schema.to_string()]));
         }
         Ok(cfg)
     }
 
     /// 先写临时文件再改名，中途断电也不会留下写了一半的配置。
     pub fn save(&self, env_dir: &Path) -> Result<()> {
-        std::fs::create_dir_all(env_dir).with_context(|| format!("创建 {} 失败", env_dir.display()))?;
+        self.save_with(env_dir, &Words::default())
+    }
+
+    /// 同 [`EnvConfig::save`]，出错照 `words` 说
+    pub fn save_with(&self, env_dir: &Path, words: &Words) -> Result<()> {
+        std::fs::create_dir_all(env_dir).with_context(|| fill(&words.create_dir, &[&env_dir.display().to_string()]))?;
         let path = env_dir.join(CONFIG_FILE);
         let tmp = env_dir.join(format!(".{CONFIG_FILE}.tmp"));
         let mut text = serde_json::to_string_pretty(self)?;
         text.push('\n');
-        std::fs::write(&tmp, text).with_context(|| format!("写入 {} 失败", tmp.display()))?;
-        std::fs::rename(&tmp, &path).with_context(|| format!("保存 {} 失败", path.display()))?;
+        std::fs::write(&tmp, text).with_context(|| fill(&words.write, &[&tmp.display().to_string()]))?;
+        std::fs::rename(&tmp, &path).with_context(|| fill(&words.save, &[&path.display().to_string()]))?;
         Ok(())
     }
 }
 
 /// 列出所有环境，按名字排序。读不了的目录跳过并在第二个返回值里说明原因。
 pub fn list(home: &Home) -> (Vec<EnvConfig>, Vec<String>) {
+    list_with(home, &Words::default())
+}
+
+/// 同 [`list`]，说明原因照 `words` 说
+pub fn list_with(home: &Home, words: &Words) -> (Vec<EnvConfig>, Vec<String>) {
     let mut envs = Vec::new();
     let mut problems = Vec::new();
     use std::io::ErrorKind;
@@ -226,7 +310,7 @@ pub fn list(home: &Home) -> (Vec<EnvConfig>, Vec<String>) {
             if e.kind() != ErrorKind::NotFound
                 || !root.symlink_metadata().is_err_and(|e| e.kind() == ErrorKind::NotFound)
             {
-                problems.push(format!("读取环境目录 {} 失败：{e}", root.display()));
+                problems.push(fill(&words.read_folder, &[&root.display().to_string(), &e.to_string()]));
             }
             return (envs, problems);
         }
@@ -235,7 +319,7 @@ pub fn list(home: &Home) -> (Vec<EnvConfig>, Vec<String>) {
         let dir = match entry {
             Ok(entry) => entry.path(),
             Err(e) => {
-                problems.push(format!("读取 {} 内的条目失败：{e}", root.display()));
+                problems.push(fill(&words.read_entry, &[&root.display().to_string(), &e.to_string()]));
                 continue;
             }
         };
@@ -244,12 +328,12 @@ pub fn list(home: &Home) -> (Vec<EnvConfig>, Vec<String>) {
             // 跳过尚无配置的目录以及 envs 下的无关普通文件。
             Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => continue,
             Err(e) => {
-                problems.push(format!("读取 {} 失败：{e}", config.display()));
+                problems.push(fill(&words.read_metadata, &[&config.display().to_string(), &e.to_string()]));
                 continue;
             }
             Ok(_) => {}
         }
-        match EnvConfig::load(&dir) {
+        match EnvConfig::load_with(&dir, words) {
             Ok(cfg) => envs.push(cfg),
             Err(e) => problems.push(format!("{e:#}")),
         }
@@ -346,6 +430,83 @@ mod tests {
         assert!(parse_linger("601").is_err());
         assert!(parse_linger("-1").is_err());
         assert!(parse_linger("half").is_err());
+    }
+
+    #[test]
+    fn errors_follow_the_words() {
+        let named = Words {
+            linger_number: "<linger_number %@>".into(),
+            linger_range: "<linger_range %1$@ %2$@ %3$@>".into(),
+            dpi_number: "<dpi_number %@>".into(),
+            dpi_range: "<dpi_range %1$@ %2$@ %3$@ 100%%>".into(),
+            invalid_username: "<invalid_username %@>".into(),
+            read: "<read %@>".into(),
+            invalid_format: "<invalid_format %@>".into(),
+            newer_schema: "<newer_schema %2$@ %1$@>".into(),
+            create_dir: "<create_dir %@>".into(),
+            write: "<write %@>".into(),
+            save: "<save %@>".into(),
+            read_folder: "<read_folder %1$@ %2$@>".into(),
+            read_entry: "<read_entry %1$@ %2$@>".into(),
+            read_metadata: "<read_metadata %1$@ %2$@>".into(),
+        };
+        let said = |e: anyhow::Error| e.to_string();
+        let (low, high) = (DPI_RANGE.start(), DPI_RANGE.end());
+        assert_eq!(said(parse_linger_with("x", &named).unwrap_err()), "<linger_number x>");
+        assert_eq!(said(parse_linger_with("601", &named).unwrap_err()), "<linger_range 0 600 601>");
+        assert_eq!(said(parse_dpi_with("x", &named).unwrap_err()), "<dpi_number x>");
+        assert_eq!(said(parse_dpi_with("1", &named).unwrap_err()), format!("<dpi_range {low} {high} 1 100%>"));
+        assert_eq!(said(parse_username_with("a/b", &named).unwrap_err()), "<invalid_username \"a/b\">");
+
+        let home = tmp_home("words");
+        let dir = home.env_dir("x").unwrap();
+        let config = dir.join(CONFIG_FILE).display().to_string();
+        assert_eq!(said(EnvConfig::load_with(&dir, &named).unwrap_err()), format!("<read {config}>"));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(CONFIG_FILE), "{").unwrap();
+        assert_eq!(said(EnvConfig::load_with(&dir, &named).unwrap_err()), format!("<invalid_format {config}>"));
+        let mut cfg = EnvConfig::new("x", "r").unwrap();
+        cfg.schema = SCHEMA + 1;
+        cfg.save(&dir).unwrap();
+        let newer = format!("<newer_schema {} {config}>", SCHEMA + 1);
+        assert_eq!(said(EnvConfig::load_with(&dir, &named).unwrap_err()), newer);
+
+        // 存不了：上一层是个文件、临时文件的地方是个文件夹、配置的地方是个文件夹
+        let blocked = dir.join(CONFIG_FILE).join("y");
+        let shown = blocked.display().to_string();
+        assert_eq!(said(cfg.save_with(&blocked, &named).unwrap_err()), format!("<create_dir {shown}>"));
+        let other = home.env_dir("w").unwrap();
+        let tmp = other.join(format!(".{CONFIG_FILE}.tmp"));
+        std::fs::create_dir_all(&tmp).unwrap();
+        assert_eq!(said(cfg.save_with(&other, &named).unwrap_err()), format!("<write {}>", tmp.display()));
+        std::fs::remove_dir(&tmp).unwrap();
+        std::fs::create_dir_all(other.join(CONFIG_FILE).join("占着")).unwrap();
+        let target = other.join(CONFIG_FILE).display().to_string();
+        assert_eq!(said(cfg.save_with(&other, &named).unwrap_err()), format!("<save {target}>"));
+
+        // 列环境：读不了的配置照字说；环境目录是个文件
+        let (_, problems) = list_with(&home, &named);
+        assert!(problems.iter().any(|p| p == &newer), "{problems:?}");
+        std::fs::remove_dir_all(home.root()).unwrap();
+        std::fs::create_dir_all(home.root()).unwrap();
+        std::fs::write(home.envs(), "").unwrap();
+        let (_, problems) = list_with(&home, &named);
+        assert_eq!(problems.len(), 1);
+        assert!(problems[0].starts_with(&format!("<read_folder {} ", home.envs().display())), "{problems:?}");
+
+        // 不带字的照旧是中文原文
+        assert_eq!(
+            said(parse_dpi("1").unwrap_err()),
+            format!("DPI 要在 {low} 到 {high} 之间（96 是 100%，192 是 200%），不是 1")
+        );
+        assert_eq!(said(parse_linger("601").unwrap_err()), "留几秒要在 0 到 600 之间（0 是不留），不是 601");
+        let bad =
+            "用户名 \"a/b\" 不能用：要 1～20 个字符，不能有 \"/\\[]:;|=,+*?<>@，不能以空格开头或结尾、不能以 . 结尾";
+        assert_eq!(said(parse_username("a/b").unwrap_err()), bad);
+        let (_, problems) = list(&home);
+        assert!(problems[0].starts_with(&format!("读取环境目录 {} 失败：", home.envs().display())), "{problems:?}");
+        assert_eq!(said(EnvConfig::load(&dir).unwrap_err()), format!("读取 {config} 失败"));
+        std::fs::remove_dir_all(home.root()).unwrap();
     }
 
     #[test]

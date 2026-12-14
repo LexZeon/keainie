@@ -54,3 +54,50 @@ fn env_list_distinguishes_missing_unreadable_and_partially_readable_catalogs() {
     assert!(partial["problems"][0].as_str().unwrap().contains("broken"));
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn env_errors_follow_the_language() {
+    // ADR 0213 第二十轮：环境配置出错的话照用户的语言说，中文和以前一字不差
+    let root = std::env::temp_dir().join(format!("keainie-env-words-cli-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root).unwrap();
+    let home = Home::at(root.join("data"));
+    EnvConfig::new("game", "test").unwrap().save(&home.env_dir("game").unwrap()).unwrap();
+    // 更新版本写的配置：env list 照语言说是谁写的
+    let newer = home.env_dir("newer").unwrap();
+    EnvConfig::new("newer", "test").unwrap().save(&newer).unwrap();
+    let mut json: Value = serde_json::from_slice(&fs::read(newer.join("keainie.json")).unwrap()).unwrap();
+    json["schema"] = Value::from(999);
+    fs::write(newer.join("keainie.json"), serde_json::to_vec(&json).unwrap()).unwrap();
+    let said = |language: &str, args: &[&str]| {
+        let o = Command::new(env!("CARGO_BIN_EXE_keainie"))
+            .env_clear()
+            .env("HOME", &root)
+            .env("TMPDIR", &root)
+            .env("KEAINIE_HOME", home.root())
+            .env("KEAINIE_LANGUAGE", language)
+            .args(args)
+            .output()
+            .unwrap();
+        format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr))
+    };
+    for (language, dpi, username, schema) in [
+        (
+            "en",
+            "Enter a whole number for DPI. You entered abc",
+            "The username \"a/b\" can’t be used. Use 1–20 characters",
+            "A newer version of Keainie wrote",
+        ),
+        (
+            "zh-Hans",
+            "DPI 要是数字，不是 abc",
+            "用户名 \"a/b\" 不能用：要 1～20 个字符",
+            "是更新版本的 Keainie 写的（schema 999），请先升级 Keainie",
+        ),
+    ] {
+        assert!(said(language, &["env", "set", "game", "--dpi", "abc"]).contains(dpi), "{language}");
+        assert!(said(language, &["env", "create", "fresh", "--username", "a/b"]).contains(username), "{language}");
+        assert!(said(language, &["env", "list"]).contains(schema), "{language}");
+    }
+    fs::remove_dir_all(root).unwrap();
+}

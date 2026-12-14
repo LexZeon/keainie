@@ -397,7 +397,7 @@ fn write_record(home: &Home, env: &str, ids: &BTreeSet<u32>) -> Result<()> {
 /// 手动的 `keainie steam sync` 会重建。
 pub fn sync(home: &Home, env: &str, folder: &Path, keainie: &Path, dry_run: bool, auto: bool) -> Result<Report> {
     let env_dir = home.env_dir(env)?;
-    EnvConfig::load(&env_dir).with_context(|| tr!("steam.no_env", env))?;
+    EnvConfig::load_with(&env_dir, &crate::texts::env_words()).with_context(|| tr!("steam.no_env", env))?;
     // 后台线程、Steam 退出时、手动 steam sync 可能同时跑：排队，一次一个（锁在函数返回时放开）
     let lock = std::fs::OpenOptions::new().create(true).write(true).truncate(false).open(env_dir.join(LOCK))?;
     lock.lock().with_context(|| tr!("steam.lock_failed"))?;

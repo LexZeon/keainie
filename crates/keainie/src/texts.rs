@@ -112,6 +112,32 @@ fn sharing_words(texts: &Texts) -> keainie_core::share::Words {
     }
 }
 
+/// 环境配置出错时的话，照用户的语言（ADR 0213 第二十轮）
+pub fn env_words() -> keainie_core::env::Words {
+    environment_words(shared())
+}
+
+/// 从 `texts` 里取环境配置的字，键是 `core.env.*` 和几处共用的 `core.io.*`
+fn environment_words(texts: &Texts) -> keainie_core::env::Words {
+    let say = |key: &str| texts.template(key).unwrap_or(key).to_string();
+    keainie_core::env::Words {
+        linger_number: say("core.env.linger_number"),
+        linger_range: say("core.env.linger_range"),
+        dpi_number: say("core.env.dpi_number"),
+        dpi_range: say("core.env.dpi_range"),
+        invalid_username: say("core.env.invalid_username"),
+        read: say("core.io.read"),
+        invalid_format: say("core.io.invalid_format"),
+        newer_schema: say("core.env.newer_schema"),
+        create_dir: say("core.io.create_dir"),
+        write: say("core.env.write"),
+        save: say("core.env.save"),
+        read_folder: say("core.env.read_folder"),
+        read_entry: say("core.env.read_entry"),
+        read_metadata: say("core.env.read_metadata"),
+    }
+}
+
 /// 从 `texts` 里取注册表预览的字，键是 `core.regfile.*`
 fn registry_words(texts: &Texts) -> keainie_core::regfile::Words {
     let say = |key: &str| texts.template(key).unwrap_or(key).to_string();
@@ -852,6 +878,41 @@ mod tests {
             bad.to_string(),
             "Not a registry file: the first line should be Windows Registry Editor Version 5.00 or REGEDIT4"
         );
+    }
+
+    #[test]
+    fn env_errors_in_both_languages() {
+        // 环境配置出错的话（ADR 0213 第二十轮）：中文和 keainie_core 里的原文一字不差；英文里没有中文，占位符个数一样
+        use keainie_core::env::Words;
+        let words =
+            |language: &str| environment_words(&Texts::make(bundled(), BTreeMap::new(), &[language.to_string()]));
+        assert_eq!(words("zh-Hans"), Words::default());
+        let (zh, en) = (Words::default(), words("en"));
+        let pairs = [
+            (&zh.linger_number, &en.linger_number),
+            (&zh.linger_range, &en.linger_range),
+            (&zh.dpi_number, &en.dpi_number),
+            (&zh.dpi_range, &en.dpi_range),
+            (&zh.invalid_username, &en.invalid_username),
+            (&zh.read, &en.read),
+            (&zh.invalid_format, &en.invalid_format),
+            (&zh.newer_schema, &en.newer_schema),
+            (&zh.create_dir, &en.create_dir),
+            (&zh.write, &en.write),
+            (&zh.save, &en.save),
+            (&zh.read_folder, &en.read_folder),
+            (&zh.read_entry, &en.read_entry),
+            (&zh.read_metadata, &en.read_metadata),
+        ];
+        let holes = |t: &str| (t.matches("%@").count(), (1..=3).filter(|n| t.contains(&format!("%{n}$@"))).count());
+        for (zh, en) in pairs {
+            assert!(
+                !en.chars().any(|c| ('\u{4e00}'..='\u{9fff}').contains(&c) || "，。：；（）、".contains(c)),
+                "英文里还有中文：{en}"
+            );
+            assert!(!en.starts_with("core."), "英文里没有这个键：{en}");
+            assert_eq!(holes(zh), holes(en), "{zh} / {en}");
+        }
     }
 
     #[test]

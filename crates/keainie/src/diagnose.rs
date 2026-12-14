@@ -78,7 +78,7 @@ impl Redactor {
     /// 环境里 Windows 版 Steam 记住的登录名和昵称：Steam 的输出会进日志。
     pub fn add_steam_users(&mut self, home: &Home) {
         let Ok(root) = home.root().canonicalize() else { return };
-        let (envs, _) = keainie_core::env::list(home);
+        let (envs, _) = keainie_core::env::list_with(home, &crate::texts::env_words());
         for e in envs {
             let Ok(dir) = home.env_dir(&e.name) else { continue };
             let Ok(prefix) = EnvConfig::prefix_dir(&dir).canonicalize() else { continue };
@@ -250,7 +250,7 @@ pub fn report(home: &Home, r: &Redactor, input: &Input, explain: bool) -> (Strin
     s.push_str(&tr!("diagnose.self_check", r.apply(input.doctor.trim_end())));
     s.push_str(&tr!("diagnose.runtimes", r.apply(input.runtimes.trim_end())));
     s.push_str(&tr!("diagnose.environments"));
-    let (envs, problems) = keainie_core::env::list(home);
+    let (envs, problems) = keainie_core::env::list_with(home, &crate::texts::env_words());
     if envs.is_empty() {
         s.push_str(&tr!("diagnose.no_environments"));
     }

@@ -245,3 +245,14 @@
     语言文件里中文和默认的字一字不差，英文没有中文、占位符个数一样；命令行在英文、中文下各跑 3 种出错。把命令行的取消共享改回不带字的，英文那道被抓住。
   - 下一个主线轮：T-270 表里剩下的 env.rs（14 句：留几秒、DPI、用户名、读写配置出错），再是 paths、winpath、lnk、pe。
 
+- 2026-12-14 第二十轮（主线轮）：**环境配置出错的 14 句搬了**。英文系统里 `env create`、`env set` 给错留几秒、DPI、用户名，`env list`
+  读到坏的、更新版本写的配置，读写 `keainie.json` 出错，以前报中文。照 Codex T-270 的表（`core-env.tsv`）搬 11 个 `core.env.*` 和 3 个共用的
+  `core.io.*`（读、格式不对、创建文件夹；runtime.rs、paths.rs 以后搬的时候直接用）。还是共享盘那一轮的办法：`env::Words` 默认是中文原文，
+  `parse_linger_with`、`parse_dpi_with`、`parse_username_with`、`EnvConfig::load_with`、`save_with`、`list_with` 照传进来的字说，不带字的照旧；
+  命令行（`main.rs`、`steam.rs`、`launcher.rs`、`diagnose.rs`、`doctor.rs`、`open.rs`）都用 `texts::env_words()`。
+  - 先写测试：基础库里换一套字，能做出来的 12 种出错都照字说（读条目、读属性失败做不出来，没测），不带字的和以前一字不差；
+    语言文件里中文和默认的字一字不差，英文没有中文、`%@` 和 `%n$@` 个数一样；命令行在英文、中文下各跑 3 种出错（DPI、用户名、更新版本写的配置）。
+    把命令行的 `--dpi` 改回不带字的，英文那道被抓住。
+  - 实际跑：`Error: Enter a whole number for DPI. You entered abc: invalid digit found in string`（后半句是 Rust 解析数字的原话，以前中文也带）。
+  - 新工具 `tools/locale-move/move.py`：读 T-270 表，列出还剩几句、打出两份语言文件的块和 `Words` 字段，`--write` 接进去再 `plutil -lint`。
+    现在还剩 35 个键：pe.rs 8、winpath.rs 8、paths.rs 8、regfile.rs 6、lnk.rs 4、runlog.rs 1。下一个主线轮搬 paths.rs。
