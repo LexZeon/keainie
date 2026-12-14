@@ -1170,7 +1170,7 @@ fn import_reg(home: &Home, plan: &open::Plan, yes: bool, expect: Option<&str>, j
     if want != preview.sha256 {
         bail!(tr!("cli.action.registry.hash_changed", want, preview.sha256));
     }
-    if let Some(why) = preview.refusal() {
+    if let Some(why) = preview.refusal(&texts::reg_words()) {
         let win = dir
             .as_ref()
             .and_then(|d| keainie_core::winpath::to_windows(&EnvConfig::prefix_dir(d), &plan.program))

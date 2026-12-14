@@ -12,6 +12,7 @@ use std::path::Path;
 use anyhow::{bail, Context, Result};
 use serde::Serialize;
 
+use crate::runlog::fill;
 use crate::sha256;
 
 /// 预览里最多列多少行。
@@ -85,8 +86,10 @@ pub struct Preview {
     pub values: usize,
     pub deleted_keys: usize,
     pub deleted_values: usize,
-    /// 要特别注意的改动（自动运行、劫持程序、服务……）。
+    /// 要特别注意的改动（自动运行、劫持程序、服务……），按 [`Words`] 写成句子：看不懂的行排第一条，删除键排最后。
     pub warnings: Vec<String>,
+    /// 碰了哪几类要特别注意的地方，一类一个，按第一次碰到的次序（给程序看，不随语言变）。
+    pub risks: Vec<Risk>,
     /// 逐条说明（最多 40 行）。
     pub lines: Vec<String>,
     /// 没列出来的行数。
@@ -99,11 +102,149 @@ pub struct Preview {
 
 impl Preview {
     /// 不能导入的原因：有看不懂的行时，Wine 的 `reg import` 可能照样执行它们，预览里看不到会改什么（宁可错拒，ADR 0062）。
-    pub fn refusal(&self) -> Option<String> {
+    pub fn refusal(&self, words: &Words) -> Option<String> {
         if self.bad_lines.is_empty() {
             return None;
         }
-        Some(format!("有 {} 行预览看不懂，Wine 导入时可能照样执行、看不到会改什么，所以不导入", self.bad_lines.len()))
+        Some(fill(&words.refusal, &[&self.bad_lines.len().to_string()]))
+    }
+}
+
+/// 要特别提醒的一类改动。同一类只提醒一次（以前按句子去重，两类译成同一句就会少一条，Codex T-270）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Risk {
+    /// 开机自动运行（…\CurrentVersion\Run）
+    Autorun,
+    /// 程序启动时挂的调试器（Image File Execution Options）
+    Debugger,
+    /// Windows 服务、驱动
+    Services,
+    /// 登录时运行的程序（Winlogon）
+    Winlogon,
+    /// AppInit_DLLs
+    Appinit,
+    /// Windows 键下的 Load、Run 值
+    Login,
+    /// Active Setup 的 StubPath
+    ActiveSetup,
+    /// 资源管理器启动或打开东西时加载的组件
+    Explorer,
+    /// 浏览器加载项（Browser Helper Objects）
+    Browser,
+    /// KnownDLLs
+    KnownDlls,
+    /// 某类文件用什么程序打开
+    Association,
+    /// Wine 自己的设置
+    Wine,
+    /// 环境变量
+    Environment,
+    /// 策略设置
+    Policies,
+}
+
+/// 预览里给人看的字（ADR 0213 第十七轮）：调用方按用户的语言取好（命令行从语言文件里取，键是 `core.regfile.*`）；
+/// keainie_core 拿不到语言文件，默认是中文原文，和语言文件里的一字不差（keainie 的测试对过）。模板见 [`fill`]。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Words {
+    /// 每一类要特别提醒的改动一句，见 [`Words::risk`]
+    pub autorun: String,
+    pub debugger: String,
+    pub services: String,
+    pub winlogon: String,
+    pub appinit: String,
+    pub login: String,
+    pub active_setup: String,
+    pub explorer: String,
+    pub browser: String,
+    pub known_dlls: String,
+    pub association: String,
+    pub wine: String,
+    pub environment: String,
+    pub policies: String,
+    /// 「第 %1$@%2$@ 行看不懂……」：行号（用 `line_separator` 连起来，最多 10 个）、多于 10 个时的 `more_lines`
+    pub bad_lines: String,
+    pub line_separator: String,
+    pub more_lines: String,
+    /// 「会删除 %@ 个键，连同下面的所有内容」
+    pub deleted_keys: String,
+    /// 不导入的原因：「有 %@ 行预览看不懂……」
+    pub refusal: String,
+    /// 逐条说明：「键 %@」「删除键 %@（连同下面的所有内容）」「删除 %@」（值；前面的缩进不算字）
+    pub key: String,
+    pub delete_key: String,
+    pub delete_value: String,
+    /// 默认值的名字：「（默认值）」
+    pub default_value: String,
+    /// 值的样子：可展开字符串「"%@"（可展开字符串）」、多字符串「%@（多字符串）」和它的分隔、DWORD「%1$@（DWORD 0x%2$@）」、
+    /// QWORD「%@（QWORD）」、二进制「%@ 字节二进制」、别的类型「%1$@ 字节（类型 %2$@）」
+    pub expand_string: String,
+    pub multi_string: String,
+    pub multi_separator: String,
+    pub dword: String,
+    pub qword: String,
+    pub binary: String,
+    pub other_type: String,
+}
+
+impl Words {
+    /// 这一类的那一句
+    pub fn risk(&self, risk: Risk) -> &str {
+        match risk {
+            Risk::Autorun => &self.autorun,
+            Risk::Debugger => &self.debugger,
+            Risk::Services => &self.services,
+            Risk::Winlogon => &self.winlogon,
+            Risk::Appinit => &self.appinit,
+            Risk::Login => &self.login,
+            Risk::ActiveSetup => &self.active_setup,
+            Risk::Explorer => &self.explorer,
+            Risk::Browser => &self.browser,
+            Risk::KnownDlls => &self.known_dlls,
+            Risk::Association => &self.association,
+            Risk::Wine => &self.wine,
+            Risk::Environment => &self.environment,
+            Risk::Policies => &self.policies,
+        }
+    }
+}
+
+impl Default for Words {
+    fn default() -> Words {
+        let owned = |s: &str| s.to_string();
+        Words {
+            autorun: owned("开机自动运行：环境每次启动时会自动运行某个程序"),
+            debugger: owned("改程序启动时挂的调试器：常被恶意软件用来劫持别的程序"),
+            services: owned("加或改 Windows 服务、驱动"),
+            winlogon: owned("改登录时运行的程序"),
+            appinit: owned("让每个程序都加载某个 DLL（AppInit_DLLs）"),
+            login: owned("登录时运行程序（Windows 键下的 Load、Run 值）"),
+            active_setup: owned("Active Setup：用户登录时运行一次某个程序（StubPath）"),
+            explorer: owned("资源管理器启动或打开东西时加载某个组件"),
+            browser: owned("浏览器加载项（Browser Helper Objects）"),
+            known_dlls: owned("改系统 DLL 从哪里加载（KnownDLLs）"),
+            association: owned("改某类文件用什么程序打开"),
+            wine: owned("改 Wine 自己的设置（DLL 替换、显卡……），会影响这个环境里的所有程序"),
+            environment: owned("改环境变量"),
+            policies: owned("改策略设置"),
+            bad_lines: owned("第 %1$@%2$@ 行看不懂：Wine 导入时可能照样执行，预览里看不到会改什么，所以不导入"),
+            line_separator: owned("、"),
+            more_lines: owned("……"),
+            deleted_keys: owned("会删除 %@ 个键，连同下面的所有内容"),
+            refusal: owned("有 %@ 行预览看不懂，Wine 导入时可能照样执行、看不到会改什么，所以不导入"),
+            key: owned("键 %@"),
+            delete_key: owned("删除键 %@（连同下面的所有内容）"),
+            delete_value: owned("删除 %@"),
+            default_value: owned("（默认值）"),
+            expand_string: owned("\"%@\"（可展开字符串）"),
+            multi_string: owned("%@（多字符串）"),
+            multi_separator: owned("；"),
+            dword: owned("%1$@（DWORD 0x%2$@）"),
+            qword: owned("%@（QWORD）"),
+            binary: owned("%@ 字节二进制"),
+            other_type: owned("%1$@ 字节（类型 %2$@）"),
+        }
     }
 }
 
@@ -164,21 +305,23 @@ fn parse_limited(bytes: &[u8], mut remaining: usize) -> Result<(String, Vec<Op>,
     Ok((format.to_string(), ops, bad))
 }
 
-/// 读出来再做成预览。
+/// 读出来再做成预览，字是中文原文。
 pub fn preview(bytes: &[u8]) -> Result<Preview> {
+    preview_with(bytes, &Words::default())
+}
+
+/// 读出来再做成预览，给人看的字用 `words`。
+pub fn preview_with(bytes: &[u8], words: &Words) -> Result<Preview> {
     let (format, ops, bad_lines) = parse(bytes)?;
     let mut p = Preview { format, bad_lines, sha256: sha256::hex(bytes), ..Default::default() };
     if !p.bad_lines.is_empty() {
         let shown: Vec<String> = p.bad_lines.iter().take(10).map(|n| n.to_string()).collect();
-        let more = if p.bad_lines.len() > 10 { "……" } else { "" };
-        p.warnings.push(format!(
-            "第 {}{more} 行看不懂：Wine 导入时可能照样执行，预览里看不到会改什么，所以不导入",
-            shown.join("、")
-        ));
+        let more = if p.bad_lines.len() > 10 { words.more_lines.as_str() } else { "" };
+        p.warnings.push(fill(&words.bad_lines, &[&shown.join(&words.line_separator), more]));
     }
-    let mut warn = |w: String| {
-        if !p.warnings.contains(&w) {
-            p.warnings.push(w);
+    let mut warn = |risk: Risk| {
+        if !p.risks.contains(&risk) {
+            p.risks.push(risk);
         }
     };
     for op in &ops {
@@ -202,15 +345,17 @@ pub fn preview(bytes: &[u8]) -> Result<Preview> {
         }
         if p.lines.len() < MAX_LINES {
             p.lines.push(match op {
-                Op::Key(k) => format!("键 {k}"),
-                Op::DeleteKey(k) => format!("删除键 {k}（连同下面的所有内容）"),
-                Op::Set { name, value, .. } => format!("  {} = {}", show_name(name), show_value(value)),
-                Op::DeleteValue { name, .. } => format!("  删除 {}", show_name(name)),
+                Op::Key(k) => fill(&words.key, &[k]),
+                Op::DeleteKey(k) => fill(&words.delete_key, &[k]),
+                Op::Set { name, value, .. } => format!("  {} = {}", show_name(name, words), show_value(value, words)),
+                Op::DeleteValue { name, .. } => format!("  {}", fill(&words.delete_value, &[&show_name(name, words)])),
             });
         }
     }
+    let risks: Vec<String> = p.risks.iter().map(|&r| words.risk(r).to_string()).collect();
+    p.warnings.extend(risks);
     if p.deleted_keys > 0 {
-        p.warnings.push(format!("会删除 {} 个键，连同下面的所有内容", p.deleted_keys));
+        p.warnings.push(fill(&words.deleted_keys, &[&p.deleted_keys.to_string()]));
     }
     p.more = ops.len() - p.lines.len();
     Ok(p)
@@ -231,66 +376,66 @@ fn root(key: &str) -> Option<&'static str> {
 }
 
 /// 要特别提醒的键和值。键名不分大小写；64 位系统上 32 位程序的 Wow6432Node 也算。
-fn warn_key(key: &str, name: Option<&str>, warn: &mut impl FnMut(String)) {
+fn warn_key(key: &str, name: Option<&str>, warn: &mut impl FnMut(Risk)) {
     let k = key.to_ascii_uppercase().replace("\\WOW6432NODE", "");
     let under = |p: &str| k.contains(p);
     let rest = k.split_once('\\').map(|(_, r)| r).unwrap_or("");
     if under("\\SOFTWARE\\MICROSOFT\\WINDOWS\\CURRENTVERSION\\RUN") {
-        warn("开机自动运行：环境每次启动时会自动运行某个程序".into());
+        warn(Risk::Autorun);
     }
     if under("\\IMAGE FILE EXECUTION OPTIONS") {
-        warn("改程序启动时挂的调试器：常被恶意软件用来劫持别的程序".into());
+        warn(Risk::Debugger);
     }
     if under("\\CURRENTCONTROLSET\\SERVICES") || under("\\CONTROLSET001\\SERVICES") {
-        warn("加或改 Windows 服务、驱动".into());
+        warn(Risk::Services);
     }
     if under("\\WINLOGON") {
-        warn("改登录时运行的程序".into());
+        warn(Risk::Winlogon);
     }
     let windows_key = k.ends_with("\\WINDOWS NT\\CURRENTVERSION\\WINDOWS");
     let named = |want: &str| name.is_some_and(|n| n.eq_ignore_ascii_case(want));
     if under("\\APPINIT_DLLS") || (windows_key && named("AppInit_DLLs")) {
-        warn("让每个程序都加载某个 DLL（AppInit_DLLs）".into());
+        warn(Risk::Appinit);
     }
     if windows_key && (named("Load") || named("Run")) {
-        warn("登录时运行程序（Windows 键下的 Load、Run 值）".into());
+        warn(Risk::Login);
     }
     if under("\\ACTIVE SETUP\\INSTALLED COMPONENTS") {
-        warn("Active Setup：用户登录时运行一次某个程序（StubPath）".into());
+        warn(Risk::ActiveSetup);
     }
     if under("\\EXPLORER\\SHELLEXECUTEHOOKS") || under("\\SHELLSERVICEOBJECTDELAYLOAD") {
-        warn("资源管理器启动或打开东西时加载某个组件".into());
+        warn(Risk::Explorer);
     }
     if under("\\EXPLORER\\BROWSER HELPER OBJECTS") {
-        warn("浏览器加载项（Browser Helper Objects）".into());
+        warn(Risk::Browser);
     }
     if under("\\SESSION MANAGER\\KNOWNDLLS") {
-        warn("改系统 DLL 从哪里加载（KnownDLLs）".into());
+        warn(Risk::KnownDlls);
     }
     let classes = root(key) == Some("HKEY_CLASSES_ROOT") || under("\\SOFTWARE\\CLASSES\\");
     if classes && under("\\SHELL\\") && k.ends_with("\\COMMAND") {
-        warn("改某类文件用什么程序打开".into());
+        warn(Risk::Association);
     }
     if rest.starts_with("SOFTWARE\\WINE") {
-        warn("改 Wine 自己的设置（DLL 替换、显卡……），会影响这个环境里的所有程序".into());
+        warn(Risk::Wine);
     }
     if rest == "ENVIRONMENT" || under("\\SESSION MANAGER\\ENVIRONMENT") {
-        warn("改环境变量".into());
+        warn(Risk::Environment);
     }
     if under("\\POLICIES\\") || k.ends_with("\\POLICIES") {
-        warn("改策略设置".into());
+        warn(Risk::Policies);
     }
 }
 
-fn show_name(name: &str) -> String {
+fn show_name(name: &str, words: &Words) -> String {
     if name.is_empty() {
-        "（默认值）".into()
+        words.default_value.clone()
     } else {
         format!("\"{name}\"")
     }
 }
 
-fn show_value(v: &Value) -> String {
+fn show_value(v: &Value, words: &Words) -> String {
     let short = |s: &str| {
         let cut: String = s.chars().take(80).collect();
         if cut.len() < s.len() {
@@ -301,12 +446,12 @@ fn show_value(v: &Value) -> String {
     };
     match v {
         Value::Sz(s) => format!("\"{}\"", short(s)),
-        Value::ExpandSz(s) => format!("\"{}\"（可展开字符串）", short(s)),
-        Value::MultiSz(v) => format!("{}（多字符串）", short(&v.join("；"))),
-        Value::Dword(d) => format!("{d}（DWORD 0x{d:08x}）"),
-        Value::Qword(q) => format!("{q}（QWORD）"),
-        Value::Bytes { kind: 3, len } => format!("{len} 字节二进制"),
-        Value::Bytes { kind, len } => format!("{len} 字节（类型 {kind}）"),
+        Value::ExpandSz(s) => fill(&words.expand_string, &[&short(s)]),
+        Value::MultiSz(v) => fill(&words.multi_string, &[&short(&v.join(&words.multi_separator))]),
+        Value::Dword(d) => fill(&words.dword, &[&d.to_string(), &format!("{d:08x}")]),
+        Value::Qword(q) => fill(&words.qword, &[&q.to_string()]),
+        Value::Bytes { kind: 3, len } => fill(&words.binary, &[&len.to_string()]),
+        Value::Bytes { kind, len } => fill(&words.other_type, &[&len.to_string(), &kind.to_string()]),
     }
 }
 
@@ -449,7 +594,7 @@ mod tests {
         for fragment in ["@=hex(2):61", "@=hex(7):00,d8", "@=hex:01,\\", "@=\"unfinished", "@=\"notes\" extra"] {
             let p = preview(format!("{heading}{fragment}").as_bytes()).unwrap();
             assert_eq!(p.bad_lines, [3]);
-            assert!(p.refusal().is_some());
+            assert!(p.refusal(&Words::default()).is_some());
         }
         let text = format!("{heading}@=dword:1\n");
         assert!(parse_limited(text.as_bytes(), 0).is_err());
@@ -510,7 +655,8 @@ mod tests {
         assert!(p.lines.contains(&"  （默认值） = \"default\"".to_string()));
         assert_eq!(p.warnings, ["会删除 1 个键，连同下面的所有内容"]);
         assert_eq!(p.sha256, sha256::hex(&utf16(V5)));
-        assert!(p.refusal().is_none());
+        assert!(p.refusal(&Words::default()).is_none());
+        assert!(p.risks.is_empty());
 
         let risky = "REGEDIT4\n\
             [HKEY_LOCAL_MACHINE\\SOFTWARE\\Wow6432Node\\Microsoft\\Windows\\CurrentVersion\\Run]\n\"x\"=\"C:\\\\x.exe\"\n\
@@ -541,9 +687,80 @@ mod tests {
         ] {
             assert!(p.warnings.iter().any(|x| x.contains(w)), "{w}: {:?}", p.warnings);
         }
+        assert_eq!(
+            p.risks,
+            [
+                Risk::Autorun,
+                Risk::Debugger,
+                Risk::Services,
+                Risk::Association,
+                Risk::Wine,
+                Risk::Environment,
+                Risk::ActiveSetup,
+                Risk::Explorer,
+                Risk::Browser,
+                Risk::KnownDlls,
+                Risk::Login,
+            ]
+        );
         // 普通的游戏设置没有提醒
         let plain = "REGEDIT4\n[HKEY_CURRENT_USER\\Software\\Valve\\Half-Life\\Settings]\n\"Language\"=\"schinese\"\n";
         assert!(preview(plain.as_bytes()).unwrap().warnings.is_empty());
+    }
+
+    /// 同一类只提醒一次；按类别去重，不按句子：两类译成同一句也各留一条（Codex T-270）。看不懂的行排第一，删除键排最后
+    #[test]
+    fn warnings_are_one_per_kind() {
+        let reg = b"REGEDIT4\n[HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run]\n\"a\"=\"a.exe\"\n\
+            [HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\RunOnce]\n\"b\"=\"b.exe\"\n\
+            [HKLM\\SYSTEM\\CurrentControlSet\\Services\\x]\n[-HKCU\\Software\\Old]\n\"bad line\n";
+        let p = preview(reg).unwrap();
+        assert_eq!(p.risks, [Risk::Autorun, Risk::Services]);
+        assert_eq!(
+            p.warnings,
+            [
+                "第 8 行看不懂：Wine 导入时可能照样执行，预览里看不到会改什么，所以不导入",
+                "开机自动运行：环境每次启动时会自动运行某个程序",
+                "加或改 Windows 服务、驱动",
+                "会删除 1 个键，连同下面的所有内容",
+            ]
+        );
+        let same = Words { services: Words::default().autorun, ..Words::default() };
+        let p = preview_with(reg, &same).unwrap();
+        assert_eq!(p.warnings[1], p.warnings[2], "两类同一句也各留一条");
+        assert_eq!(p.warnings.len(), 4);
+    }
+
+    /// 换了字：行号的分隔、太多时的省略、逐条说明和值的样子都照 `words`；行首的缩进和名字的引号不算字
+    #[test]
+    fn other_words() {
+        let words = Words {
+            bad_lines: "lines %1$@%2$@ unreadable".into(),
+            line_separator: ", ".into(),
+            more_lines: "…".into(),
+            key: "Key %@".into(),
+            delete_value: "Delete %@".into(),
+            default_value: "(Default)".into(),
+            dword: "%1$@ (DWORD 0x%2$@)".into(),
+            multi_string: "%@ (multi-string)".into(),
+            multi_separator: ", ".into(),
+            ..Words::default()
+        };
+        let mut reg = String::from("REGEDIT4\n[HKEY_CURRENT_USER\\Software\\Game]\n@=dword:2a\n\"M\"=hex(7):61,00,00,00,62,00,00,00,00,00\n\"Old\"=-\n");
+        for _ in 0..11 {
+            reg += "junk\n";
+        }
+        let p = preview_with(reg.as_bytes(), &words).unwrap();
+        assert_eq!(p.warnings[0], "lines 6, 7, 8, 9, 10, 11, 12, 13, 14, 15… unreadable");
+        assert_eq!(
+            p.lines,
+            [
+                "Key HKEY_CURRENT_USER\\Software\\Game",
+                "  (Default) = 42 (DWORD 0x0000002a)",
+                "  \"M\" = a, b (multi-string)",
+                "  Delete \"Old\""
+            ]
+        );
     }
 
     #[test]
@@ -557,7 +774,7 @@ mod tests {
         // 有看不懂的行：提醒排第一条，不能导入
         let p = preview(b"REGEDIT4\n[HKCU\\ok]\n\"n\"=dword:zz\n\"ok\"=dword:1\n").unwrap();
         assert!(p.warnings[0].starts_with("第 3 行看不懂"), "{:?}", p.warnings);
-        assert!(p.refusal().unwrap().contains("1 行"));
+        assert!(p.refusal(&Words::default()).unwrap().contains("1 行"));
         // 别的键下同名的 Load、Run 值不提醒
         let p = preview(b"REGEDIT4\n[HKCU\\Software\\Game]\n\"Run\"=\"fast\"\n\"Load\"=dword:1\n").unwrap();
         assert!(p.warnings.is_empty(), "{:?}", p.warnings);

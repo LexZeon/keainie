@@ -81,6 +81,48 @@ fn run_log_words(texts: &Texts) -> keainie_core::runlog::Words {
     }
 }
 
+/// 注册表预览用的字（ADR 0213 第十七轮）：keainie_core 拿不到语言文件，取好了交给 `regfile::preview_with`
+pub fn reg_words() -> keainie_core::regfile::Words {
+    registry_words(shared())
+}
+
+/// 从 `texts` 里取注册表预览的字，键是 `core.regfile.*`
+fn registry_words(texts: &Texts) -> keainie_core::regfile::Words {
+    let say = |key: &str| texts.template(key).unwrap_or(key).to_string();
+    keainie_core::regfile::Words {
+        autorun: say("core.regfile.warning.autorun"),
+        debugger: say("core.regfile.warning.debugger"),
+        services: say("core.regfile.warning.services"),
+        winlogon: say("core.regfile.warning.winlogon"),
+        appinit: say("core.regfile.warning.appinit"),
+        login: say("core.regfile.warning.login"),
+        active_setup: say("core.regfile.warning.active_setup"),
+        explorer: say("core.regfile.warning.explorer"),
+        browser: say("core.regfile.warning.browser"),
+        known_dlls: say("core.regfile.warning.known_dlls"),
+        association: say("core.regfile.warning.association"),
+        wine: say("core.regfile.warning.wine"),
+        environment: say("core.regfile.warning.environment"),
+        policies: say("core.regfile.warning.policies"),
+        bad_lines: say("core.regfile.warning.bad_lines"),
+        line_separator: say("core.regfile.warning.line_separator"),
+        more_lines: say("core.regfile.warning.more_lines"),
+        deleted_keys: say("core.regfile.warning.deleted_keys"),
+        refusal: say("core.regfile.refusal"),
+        key: say("core.regfile.key"),
+        delete_key: say("core.regfile.delete_key"),
+        delete_value: say("core.regfile.delete_value"),
+        default_value: say("core.regfile.default_value"),
+        expand_string: say("core.regfile.expand_string"),
+        multi_string: say("core.regfile.multi_string"),
+        multi_separator: say("core.regfile.multi_separator"),
+        dword: say("core.regfile.dword"),
+        qword: say("core.regfile.qword"),
+        binary: say("core.regfile.binary"),
+        other_type: say("core.regfile.other_type"),
+    }
+}
+
 /// 这个进程用的那一份：第一次要字时才挑语言、读文件（`--json` 这些不要字的不花这个时间）。
 /// 单元测试不看系统、不读用户的文件，一律中文原文，断言才稳。
 fn shared() -> &'static Texts {
@@ -735,6 +777,39 @@ mod tests {
         );
         assert_eq!(text, want);
         assert_eq!(read_header(&(text + "output\n")).map(|lines| lines.len()), Some(10));
+    }
+
+    #[test]
+    fn registry_preview_in_both_languages() {
+        // 注册表预览（ADR 0213 第十七轮）：中文和 keainie_core 里的原文一字不差（那边的测试锁着以前的样子）；英文里没有中文
+        use keainie_core::regfile::{preview_with, Words};
+        let words = |language: &str| registry_words(&Texts::make(bundled(), BTreeMap::new(), &[language.to_string()]));
+        assert_eq!(words("zh-Hans"), Words::default());
+        let reg = "Windows Registry Editor Version 5.00\n\
+            [HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Run]\n\"x\"=\"C:\\\\x.exe\"\n\
+            [HKEY_CURRENT_USER\\Software\\Wine\\DllOverrides]\n@=hex(2):43,00,00,00\n\"m\"=hex(7):61,00,00,00,62,00,00,00,00,00\n\
+            \"d\"=dword:0000002a\n\"q\"=hex(b):01,00,00,00,00,00,00,00\n\"b\"=hex:01,02\n\"o\"=hex(4a):01\n\"gone\"=-\n\
+            [-HKEY_CURRENT_USER\\Software\\Old]\nnonsense\n";
+        let en = words("en");
+        let p = preview_with(reg.as_bytes(), &en).unwrap();
+        let shown: Vec<String> = p.warnings.iter().chain(&p.lines).cloned().chain(p.refusal(&en)).collect();
+        let cjk: Vec<&String> = shown
+            .iter()
+            .filter(|l| l.chars().any(|c| ('\u{4e00}'..='\u{9fff}').contains(&c) || "，。：；（）、".contains(c)))
+            .collect();
+        assert!(cjk.is_empty(), "英文里还有中文：{cjk:?}");
+        assert_eq!(
+            p.warnings,
+            [
+                "Can’t read line 13. Wine might still apply it when importing, and the preview can’t show what it changes, so the file won’t be imported",
+                "Runs a program automatically every time the environment starts",
+                "Changes Wine’s own settings (DLL overrides, graphics…), which affects every program in this environment",
+                "Keys to delete, including everything under them (1)",
+            ]
+        );
+        assert_eq!(p.lines[3], "  (Default) = \"C\" (expandable string)");
+        assert_eq!(p.lines[5], "  \"d\" = 42 (DWORD 0x0000002a)");
+        assert_eq!(p.lines[10], "Delete key HKEY_CURRENT_USER\\Software\\Old and everything under it");
     }
 
     /// 代码里 `tr!` 用到的键中文原文里都要有，搬过的文件里不能再写死中文

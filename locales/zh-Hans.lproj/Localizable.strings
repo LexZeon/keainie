@@ -1012,6 +1012,42 @@
 "core.runlog.graphics_chosen" = "%1$@（设置是 %2$@）";
 /* 拿不到本地时间时：%@ 是 Unix 纪元起的秒数 */
 "core.runlog.unix_time" = "Unix 时间 %@";
+/* 注册表预览（keainie_core::regfile，ADR 0213 第十七轮）：要特别提醒的改动，一类一句 */
+"core.regfile.warning.autorun" = "开机自动运行：环境每次启动时会自动运行某个程序";
+"core.regfile.warning.debugger" = "改程序启动时挂的调试器：常被恶意软件用来劫持别的程序";
+"core.regfile.warning.services" = "加或改 Windows 服务、驱动";
+"core.regfile.warning.winlogon" = "改登录时运行的程序";
+"core.regfile.warning.appinit" = "让每个程序都加载某个 DLL（AppInit_DLLs）";
+"core.regfile.warning.login" = "登录时运行程序（Windows 键下的 Load、Run 值）";
+"core.regfile.warning.active_setup" = "Active Setup：用户登录时运行一次某个程序（StubPath）";
+"core.regfile.warning.explorer" = "资源管理器启动或打开东西时加载某个组件";
+"core.regfile.warning.browser" = "浏览器加载项（Browser Helper Objects）";
+"core.regfile.warning.known_dlls" = "改系统 DLL 从哪里加载（KnownDLLs）";
+"core.regfile.warning.association" = "改某类文件用什么程序打开";
+"core.regfile.warning.wine" = "改 Wine 自己的设置（DLL 替换、显卡……），会影响这个环境里的所有程序";
+"core.regfile.warning.environment" = "改环境变量";
+"core.regfile.warning.policies" = "改策略设置";
+/* 看不懂的行：%1$@ 行号（用 core.regfile.warning.line_separator 连起来，最多 10 个），%2$@ 多于 10 个时是 core.regfile.warning.more_lines，不然是空的 */
+"core.regfile.warning.bad_lines" = "第 %1$@%2$@ 行看不懂：Wine 导入时可能照样执行，预览里看不到会改什么，所以不导入";
+"core.regfile.warning.line_separator" = "、";
+"core.regfile.warning.more_lines" = "……";
+/* %@ 是要删除的键有几个 */
+"core.regfile.warning.deleted_keys" = "会删除 %@ 个键，连同下面的所有内容";
+/* 不导入的原因：%@ 是看不懂的行有几行 */
+"core.regfile.refusal" = "有 %@ 行预览看不懂，Wine 导入时可能照样执行、看不到会改什么，所以不导入";
+/* 预览的逐条说明：%@ 是键的全名、值的名字（带引号，默认值是 core.regfile.default_value） */
+"core.regfile.key" = "键 %@";
+"core.regfile.delete_key" = "删除键 %@（连同下面的所有内容）";
+"core.regfile.delete_value" = "删除 %@";
+"core.regfile.default_value" = "（默认值）";
+/* 值的样子：dword 的 %1$@ 是十进制、%2$@ 是 8 位十六进制；multi_string 的 %@ 是用 core.regfile.multi_separator 连起来的几个字符串；binary、other_type 的 %1$@ 是字节数，other_type 的 %2$@ 是类型号 */
+"core.regfile.expand_string" = "\"%@\"（可展开字符串）";
+"core.regfile.multi_string" = "%@（多字符串）";
+"core.regfile.multi_separator" = "；";
+"core.regfile.dword" = "%1$@（DWORD 0x%2$@）";
+"core.regfile.qword" = "%@（QWORD）";
+"core.regfile.binary" = "%@ 字节二进制";
+"core.regfile.other_type" = "%1$@ 字节（类型 %2$@）";
 /* %@ 为 log.display() */
 "cli.action.run.wait_failed" = "等待程序退出失败，日志：%@";
 /* %@ 为按 {e:#} 预格式化的完整错误链 */

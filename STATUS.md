@@ -373,3 +373,4 @@
 | 2026-12-14 | 底座：底座的代码搬进单独的动态库，空程序启动从 59 毫秒降到 32 毫秒（更新后第一次多 0.4 秒），分数不变 | [ADR 0246](docs/adr/0246-base-code-in-a-dylib.md) |
 | 2026-12-14 | 主线：给 AI 看的安装说明（AGENTS.md）改成和一行命令安装一致，AI 照着装不会再去装 Rust | [AGENTS.md](AGENTS.md) |
 | 2026-12-14 | 底座：程序的线程把栈用完时收到 Windows 的栈溢出异常（以前整个进程崩），事件能复位；整卷 1779 → 1788 / 1844，带上新问的 28 道 1816 / 1872 | [ADR 0247](docs/adr/0247-stack-overflow-and-event-reset.md) |
+| 2026-12-14 | 主线：打开注册表文件时的提醒按类别只说一次，英文系统里预览不再是中文 | [ADR 0213](docs/adr/0213-ui-text-in-replaceable-language-files.md) |

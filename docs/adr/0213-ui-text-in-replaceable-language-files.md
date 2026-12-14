@@ -212,3 +212,17 @@
     「Settings: Runtime keainie-wine-cx26.3.0-k7, environment k7probe, graphics dxmt (setting: auto), sync auto, AVX not reported to applications, Retina on, DPI 192, Windows shell off, controller XInput」，
     整个日志只有两头的框是中文。`diagnose` 同一份报告里两份日志的启动记录都读出来了。
   - 下一个主线轮：注册表预览（T-270：警告按整句去重，要先改成按类别去重），再往后是 keainie_core 里别的文字（T-270 的表）。
+- 2026-12-14 第十七轮（主线轮）：**注册表预览先按类别去重，再搬字**。英文系统里打开 .reg，提醒、逐条说明以前都是中文（「！开机自动运行：…」「键 HKEY_…」「42（DWORD 0x0000002a）」）。
+  - 先改去重（Codex T-270 指出的）：以前按整句判断提醒有没有了，两类译成同一句就会少一条。改成 `keainie_core::regfile::Risk` 十四类，
+    一类只提醒一次，按第一次碰到的次序；`Preview` 多一个 `risks`（给程序看的类别名，比如 `autorun`，不随语言变），`warnings` 还是给人看的句子，
+    次序不变：看不懂的行排第一，删除键排最后。Keainie.app 和 MCP 读的 `warnings` 照旧是字符串。
+  - 搬了 30 个键（`core.regfile.*`，名字照 T-270 的表）：十四类提醒、看不懂的行（行号的分隔和多于 10 个时的省略也是字）、要删的键、不导入的原因、
+    逐条说明（键、删除键、删除值、默认值）和值的样子（可展开字符串、多字符串和它的分隔、DWORD、QWORD、二进制、别的类型）。
+    行首的缩进、值名两边的引号、字符串截断的「…」不算字，留在代码里。读文件出错的那几句（不是注册表文件、太大、UTF-16 不完整）下一轮再搬，
+    照 T-270 改成在显示的一边取字。
+  - keainie_core 拿不到语言文件：`regfile::Words` 装这些字，默认是中文原文；命令行用 `texts::reg_words()` 取好交给 `preview_with`，
+    `refusal` 也带上它。模板用 `runlog::fill`。
+  - 先写测试：同一类的两处（Run、RunOnce）只提醒一次；两类换成同一句时各留一条（改之前的写法过不了）；换了字以后行号、省略、逐条说明都照字；
+    命令行从中文语言文件取的字和默认一字不差，英文整段没有中文、几句逐字对。实际跑一遍 `open x.reg --dry-run`：中文和以前一样，英文是
+    「! Runs a program automatically every time the environment starts」「Key HKEY_CURRENT_USER\…\Run」「"y" = 1 (DWORD 0x00000001)」，`--json` 里 `risks` 是 `["autorun"]`。
+  - 下一个主线轮：regfile 读文件出错的那几句、再往后是 keainie_core 里别的文字（T-270 的表：env、lnk、paths、pe、share、winpath）。

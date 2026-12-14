@@ -607,7 +607,7 @@ fn print_reg(plan: &Plan) {
 
 /// .reg：选环境（不新建环境：往新环境里导入设置没有意义）、做预览。
 fn reg_plan(home: &Home, program: PathBuf, env: Option<&str>) -> Result<Plan> {
-    let registry = regfile::preview(&regfile::read_file(&program)?)?;
+    let registry = regfile::preview_with(&regfile::read_file(&program)?, &crate::texts::reg_words())?;
     let notes = Vec::new();
     let (cfg, reason) = match env {
         Some(name) => {

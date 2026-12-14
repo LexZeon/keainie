@@ -997,6 +997,42 @@
 "core.runlog.graphics_chosen" = "%1$@ (setting: %2$@)";
 /* When local time is unavailable: %@ is seconds since the Unix epoch */
 "core.runlog.unix_time" = "Unix time %@";
+/* Registry preview (keainie_core::regfile, ADR 0213 round 17): changes that need extra attention, one sentence per kind */
+"core.regfile.warning.autorun" = "Runs a program automatically every time the environment starts";
+"core.regfile.warning.debugger" = "Changes the debugger attached when a program starts, a trick malware uses to hijack other programs";
+"core.regfile.warning.services" = "Adds or changes Windows services or drivers";
+"core.regfile.warning.winlogon" = "Changes the programs that run at sign-in";
+"core.regfile.warning.appinit" = "Makes every program load a DLL (AppInit_DLLs)";
+"core.regfile.warning.login" = "Runs a program at sign-in (the Load or Run value under the Windows key)";
+"core.regfile.warning.active_setup" = "Active Setup: runs a program once when a user signs in (StubPath)";
+"core.regfile.warning.explorer" = "Loads a component when File Explorer starts or opens something";
+"core.regfile.warning.browser" = "Browser add-ons (Browser Helper Objects)";
+"core.regfile.warning.known_dlls" = "Changes where system DLLs are loaded from (KnownDLLs)";
+"core.regfile.warning.association" = "Changes which program opens a file type";
+"core.regfile.warning.wine" = "Changes Wine’s own settings (DLL overrides, graphics…), which affects every program in this environment";
+"core.regfile.warning.environment" = "Changes environment variables";
+"core.regfile.warning.policies" = "Changes policy settings";
+/* Unreadable lines: %1$@ the line numbers (joined with core.regfile.warning.line_separator, at most 10), %2$@ core.regfile.warning.more_lines when there are more than 10, otherwise empty */
+"core.regfile.warning.bad_lines" = "Can’t read line %1$@%2$@. Wine might still apply it when importing, and the preview can’t show what it changes, so the file won’t be imported";
+"core.regfile.warning.line_separator" = ", ";
+"core.regfile.warning.more_lines" = "…";
+/* %@ is the number of keys to delete */
+"core.regfile.warning.deleted_keys" = "Keys to delete, including everything under them (%@)";
+/* Why the file isn’t imported: %@ is the number of unreadable lines */
+"core.regfile.refusal" = "Unreadable lines in the preview (%@). Wine might still apply them when importing without showing what they change, so the file isn’t imported";
+/* Preview lines: %@ is the full key name or the value name (quoted; the default value is core.regfile.default_value) */
+"core.regfile.key" = "Key %@";
+"core.regfile.delete_key" = "Delete key %@ and everything under it";
+"core.regfile.delete_value" = "Delete %@";
+"core.regfile.default_value" = "(Default)";
+/* Value forms: dword %1$@ decimal, %2$@ 8 hex digits; multi_string %@ the strings joined with core.regfile.multi_separator; binary and other_type %1$@ the byte count, other_type %2$@ the type number */
+"core.regfile.expand_string" = "\"%@\" (expandable string)";
+"core.regfile.multi_string" = "%@ (multi-string)";
+"core.regfile.multi_separator" = "; ";
+"core.regfile.dword" = "%1$@ (DWORD 0x%2$@)";
+"core.regfile.qword" = "%@ (QWORD)";
+"core.regfile.binary" = "%@ bytes of binary data";
+"core.regfile.other_type" = "%1$@ bytes (type %2$@)";
 /* %@ 为 log.display() */
 "cli.action.run.wait_failed" = "Couldn’t wait for the program to exit. Log file — %@";
 /* %@ 为按 {e:#} 预格式化的完整错误链 */
