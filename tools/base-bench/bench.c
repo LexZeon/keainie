@@ -30,6 +30,7 @@ static NTS (WINAPI *pNtCreateEvent)(HANDLE *, ACCESS_MASK, void *, int, BOOLEAN)
 static NTS (WINAPI *pNtClose)(HANDLE);
 static NTS (WINAPI *pNtDuplicateObject)(HANDLE, HANDLE, HANDLE, HANDLE *, ACCESS_MASK, ULONG, ULONG);
 static NTS (WINAPI *pNtQueryValueKey)(HANDLE, USTR *, int, void *, ULONG, ULONG *);
+static NTS (WINAPI *pNtReadFile)(HANDLE, HANDLE, void *, void *, void *, void *, ULONG, LARGE_INTEGER *, ULONG *);
 
 static HANDLE event, key;
 static USTR value_name;
@@ -63,6 +64,14 @@ __asm__(".text\n.globl unknown_number\nunknown_number:\n"
         "callq *0x7ffe1000\n"
         "ret\n");
 /* 该答「没有这个调用」：底座答 C0000002（没做），Wine 答 C000001C（编号不对）；答别的才算量不了 */
+/* 从开头读 4 个字节（ADR 0242：读写前要看文件锁，没有锁时应该不花什么） */
+static HANDLE read_file;
+static void read_four(void)
+{
+    struct { NTS status; ULONG_PTR information; } io; char b[4]; LARGE_INTEGER at;
+    at.QuadPart = 0;
+    last = pNtReadFile(read_file, NULL, NULL, NULL, &io, b, 4, &at, NULL);
+}
 static void unknown_call(void)
 {
     NTS status = unknown_number();
@@ -104,7 +113,7 @@ int main(int argc, char **argv)
 
 #define GET(f) p##f = (void *)GetProcAddress(nt, #f)
     GET(NtQuerySystemTime); GET(NtQueryPerformanceCounter); GET(NtDelayExecution); GET(NtWaitForSingleObject);
-    GET(NtSetEvent); GET(NtCreateEvent); GET(NtClose); GET(NtDuplicateObject); GET(NtQueryValueKey);
+    GET(NtSetEvent); GET(NtCreateEvent); GET(NtClose); GET(NtDuplicateObject); GET(NtQueryValueKey); GET(NtReadFile);
     if (!pNtQuerySystemTime || !pNtCreateEvent) { printf("ntdll 里找不到计时或建事件的入口\n"); return 1; }
 
     /* 手动重置、一开始就有信号：等它马上返回 */
@@ -131,6 +140,16 @@ int main(int argc, char **argv)
     if (key) measure("NtQueryValueKey", pNtQueryValueKey ? query_value : NULL);
     else printf("NtQueryValueKey\t-\t建不了键\n");
     measure("NtDuplicateObject_NtClose", pNtDuplicateObject && pNtClose ? duplicate_close : NULL);
+    {
+        WCHAR path[MAX_PATH]; DWORD n;
+        GetTempPathW(MAX_PATH, path);
+        wcscat(path, L"keainie-bench-read.tmp");
+        read_file = CreateFileW(path, GENERIC_READ | GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_FLAG_DELETE_ON_CLOSE, NULL);
+        if (read_file != INVALID_HANDLE_VALUE && WriteFile(read_file, "0123456789abcdef", 16, &n, NULL))
+            measure("NtReadFile_4", pNtReadFile ? read_four : NULL);
+        else printf("NtReadFile_4\t-\t建不了临时文件\n");
+        if (read_file != INVALID_HANDLE_VALUE) CloseHandle(read_file);
+    }
     {
         HMODULE user32 = LoadLibraryW(L"user32.dll");
         pPeekMessageW = user32 ? (void *)GetProcAddress(user32, "PeekMessageW") : NULL;

@@ -1703,4 +1703,72 @@ NtSetInformationFile/rename_missing_folder	C000003A old=1
 NtSetInformationFile/rename_over_folder	C0000022 old=1
 NtSetInformationFile/rename_case_only	00000000 info=0 there=1
 NtSetInformationFile/rename_folder	00000000 info=0 old=0 new=1
+NtLockFile/exclusive	00000000 io=00000000 info=0
+NtLockFile/exclusive_again_same_handle	C0000055
+NtLockFile/shared_same_handle_over_exclusive	00000000
+NtLockFile/exclusive_other_handle	C0000055 io=C0000055 info=0
+NtLockFile/shared_other_handle_over_exclusive	C0000055
+NtLockFile/next_byte_other_handle	00000000
+NtUnlockFile/other_handle	C000007E
+NtUnlockFile/exclusive	00000000 io=00000000 info=0
+NtUnlockFile/again	00000000
+NtLockFile/exclusive_other_handle_after_unlock	00000000
+NtLockFile/shared	00000000
+NtLockFile/shared_other_handle	00000000
+NtLockFile/exclusive_over_both_shared	C0000055
+NtLockFile/exclusive_over_own_shared	C0000055
+NtLockFile/shared_twice_same_handle	00000000
+NtUnlockFile/shared_first	00000000
+NtLockFile/exclusive_other_handle_one_shared_left	C0000055
+NtUnlockFile/shared_second	00000000
+NtUnlockFile/shared_third	C000007E
+NtUnlockFile/part	C000007E
+NtUnlockFile/bigger	C000007E
+NtUnlockFile/later_start	C000007E
+NtUnlockFile/exact	00000000
+NtUnlockFile/across_two	C000007E
+NtUnlockFile/other_key	C000007E
+NtUnlockFile/same_key	00000000
+NtLockFile/other_key_same_handle	C0000055
+NtLockFile/zero_length	00000000
+NtLockFile/other_handle_over_zero_length	00000000
+NtLockFile/zero_length_again_same_handle	00000000
+NtUnlockFile/zero_length	00000000
+NtUnlockFile/zero_length_second	00000000
+NtLockFile/far	00000000
+NtUnlockFile/far	00000000
+NtLockFile/negative_offset	00000000
+NtLockFile/wraps	00000000
+NtLockFile/read_other_handle_exclusive	C0000054
+NtLockFile/write_other_handle_exclusive	C0000054
+NtLockFile/read_own_exclusive	00000000
+NtLockFile/write_own_exclusive	00000000
+NtLockFile/read_other_handle_outside	00000000
+NtLockFile/read_other_handle_partly_locked	C0000054
+NtLockFile/other_process_read_exclusive	C0000054
+NtLockFile/other_process_write_exclusive	C0000054
+NtLockFile/read_other_handle_shared	00000000
+NtLockFile/write_other_handle_shared	C0000054
+NtLockFile/write_own_shared	C0000054
+NtLockFile/other_process_read_shared	00000000
+NtLockFile/other_process_write_shared	C0000054
+NtLockFile/write_other_handle_after_unlock	00000000
+NtLockFile/other_process_exclusive	C0000055
+NtLockFile/other_process_after_unlock	00000000
+NtLockFile/other_process_shared_over_shared	00000000
+NtLockFile/duplicate_again	C0000055
+NtUnlockFile/through_duplicate	00000000
+NtLockFile/other_handle_after_duplicate_closed	C0000055
+NtLockFile/other_handle_after_owner_closed	00000000
+NtLockFile/without_data_access	C0000022
+NtLockFile/read_only_handle_exclusive	00000000
+NtLockFile/write_only_handle_shared	00000000
+NtLockFile/null_iosb	C0000005
+NtUnlockFile/null_iosb	C0000005
+NtUnlockFile/not_locked_iosb	C000007E io=C000007E info=0
+NtFlushBuffersFile/file	00000000 io=00000000 info=0
+NtFlushBuffersFile/null_iosb	C0000005
+NtFlushBuffersFile/read_only	C0000022
+NtFlushBuffersFile/append_only	00000000
+NtFlushBuffersFile/folder	C0000022
 END	ok

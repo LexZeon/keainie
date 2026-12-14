@@ -363,3 +363,4 @@
 | 2026-12-14 | 底座：程序能收发自己的消息了（投递、取、退出消息），空的时候取一次 73 纳秒，Wine 要 299；三角形在真 Windows 上答的和底座一字不差 | [ADR 0240](docs/adr/0240-message-queue-and-real-windows-triangle.md) |
 | 2026-12-14 | 底座：头一回跑别人写的程序：Lua 的 33 道对 32 道（差的那道是借来的 Wine 运行库的毛病），SQLite 打开了库、停在锁文件；修了递归深的程序在底座上直接退出 | [ADR 0241](docs/adr/0241-first-real-programs-lua-sqlite.md) |
 | 2026-12-14 | 界面多语言：诊断报告里对 Wine 报错的解释、给助手的诊断回答也跟着语言走了，命令行这一块的文字全搬完 | [ADR 0213](docs/adr/0213-ui-text-in-replaceable-language-files.md) |
+| 2026-12-14 | 底座：SQLite 跑起来了：做了文件锁和写到盘上（真 Windows 68 道对 64 道），真程序 32 到 39 / 47，SQLite 建表、两万行、改、删、完整性都对，停在 WAL 要改文件大小 | [ADR 0242](docs/adr/0242-file-locks-for-sqlite.md) |

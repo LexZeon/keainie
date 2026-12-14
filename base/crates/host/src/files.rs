@@ -30,6 +30,34 @@ pub struct MacFile {
     root: bool,
     /// 盘上的文件、文件夹：在 [`OPEN_FILES`] 里记着（设备号、inode）
     id: Option<(u64, u64)>,
+    /// 文件锁里的「谁」（ADR 0242）：每打开一次一个号，复制的句柄拿的是同一个 MacFile，所以是同一个人
+    owner: u64,
+}
+
+/// 这个进程里每个文件（设备号、inode）上的文件锁（ADR 0242），规矩见 [`base_nt::lock`]。
+/// 两个进程之间靠 Mac 的 OFD 锁（`man fcntl`：锁跟着打开的那个文件走，不跟着进程；关掉别的 fd 不会放掉，最后一个引用关了才放）
+static LOCKS: std::sync::Mutex<std::collections::BTreeMap<(u64, u64), base_nt::lock::Locks>> =
+    std::sync::Mutex::new(std::collections::BTreeMap::new());
+/// [`LOCKS`] 里有锁的文件有几个：是 0 时读写不用查（一次原子读）
+static LOCKED_FILES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+static NEXT_OWNER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+fn locks() -> std::sync::MutexGuard<'static, std::collections::BTreeMap<(u64, u64), base_nt::lock::Locks>> {
+    LOCKS.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// 表空了就拿掉，有锁的文件少一个
+fn forget_if_empty(
+    all: &mut std::collections::BTreeMap<(u64, u64), base_nt::lock::Locks>,
+    id: (u64, u64),
+    counted: bool,
+) {
+    if all.get(&id).is_some_and(base_nt::lock::Locks::is_empty) {
+        all.remove(&id);
+        if counted {
+            LOCKED_FILES.fetch_sub(1, std::sync::atomic::Ordering::Release);
+        }
+    }
 }
 
 /// 这个进程开着的盘上的文件，各有几个（ADR 0241）：开着的文件不能被改名盖掉（NtSetInformationFile/rename_replace_open）。
@@ -46,6 +74,14 @@ impl Drop for MacFile {
     /// 删的是它现在叫的名字：中间改过名的，删改过以后的（ADR 0241）。
     fn drop(&mut self) {
         if let Some(id) = self.id {
+            // 最后一个句柄关了：这个文件对象的锁都放掉（NtLockFile/other_handle_after_owner_closed）。Mac 上的 OFD 锁跟着 fd 关掉放
+            if LOCKED_FILES.load(std::sync::atomic::Ordering::Acquire) != 0 {
+                let mut all = locks();
+                if let Some(table) = all.get_mut(&id) {
+                    table.release(self.owner);
+                    forget_if_empty(&mut all, id, true);
+                }
+            }
             let mut open = open_files();
             match open.get_mut(&id) {
                 Some(1) | None => drop(open.remove(&id)),
@@ -139,7 +175,8 @@ fn wrap_with(
         *open_files().entry(id).or_default() += 1;
         id
     });
-    Ok(File::new(MacFile { fd, always_appends, remove, regular, pipe, quota, root, id }, kind))
+    let owner = NEXT_OWNER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    Ok(File::new(MacFile { fd, always_appends, remove, regular, pipe, quota, root, id, owner }, kind))
 }
 
 /// 一对连着的 Mac 套接字，当管道的两端（ADR 0173）。两个方向都能走；对面关了读到 0，写报 EPIPE。
@@ -564,6 +601,47 @@ pub(crate) fn status_of(error: &io::Error) -> Status {
 }
 
 impl MacFile {
+    /// 在 Mac 上把 `[start, start + length)` 设成 `shape`（OFD 锁，不等，`man fcntl` 的 F_OFD_SETLK）。
+    /// Mac 的位置是有符号的：2^63 以后的那部分设不了，只在这个进程的表里算
+    fn mac_lock(&self, start: u64, length: u64, shape: base_nt::lock::Shape) -> io::Result<()> {
+        use base_nt::lock::Shape;
+        let Ok(begin) = i64::try_from(start) else { return Ok(()) };
+        let stop = (u128::from(start) + u128::from(length)).min(i64::MAX as u128) as i64;
+        if stop <= begin {
+            return Ok(());
+        }
+        // 安全：flock 是自己的内存，全填 0 再设要的几项
+        let mut range: libc::flock = unsafe { std::mem::zeroed() };
+        range.l_type = match shape {
+            Shape::None => libc::F_UNLCK,
+            Shape::Shared => libc::F_RDLCK,
+            Shape::Exclusive => libc::F_WRLCK,
+        } as libc::c_short;
+        range.l_whence = libc::SEEK_SET as libc::c_short;
+        range.l_start = begin;
+        range.l_len = stop - begin;
+        // 安全：fd 是打开的，range 是自己的
+        if unsafe { libc::fcntl(self.raw(), libc::F_OFD_SETLK, &range) } != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(())
+    }
+
+    /// 读写之前看锁（ADR 0242）：别人的独占挡读，别人的锁、自己的共享挡写，答 C0000054。
+    /// 没有文件有锁时只是一次原子读；`at` 要问 Mac 的（当前位置、文件尾）有锁时才问。
+    /// 两个进程之间的还没做：别的进程锁住的地方，这里照样读写（记在困难地图）
+    fn check_locks(&self, at: impl FnOnce() -> u64, len: u32, write: bool) -> Result<(), Status> {
+        if len == 0 || LOCKED_FILES.load(std::sync::atomic::Ordering::Acquire) == 0 {
+            return Ok(());
+        }
+        let Some(id) = self.id else { return Ok(()) };
+        let at = at();
+        match locks().get(&id) {
+            Some(table) if table.blocks(self.owner, at, u64::from(len), write) => Err(Status::FILE_LOCK_CONFLICT),
+            _ => Ok(()),
+        }
+    }
+
     /// 这个 fd 现在在 Mac 上叫什么（`man fcntl` 的 F_GETPATH）：改过名的是改过以后的
     pub(crate) fn mac_path(&self) -> Result<std::path::PathBuf, Status> {
         use std::os::unix::ffi::OsStrExt;
@@ -652,23 +730,27 @@ impl MacFile {
 // 下面几处 unsafe 都一样：地址是程序给的，可能是坏的，macOS 自己会查，坏了报 EFAULT，不会崩
 impl Storage for MacFile {
     fn write_here(&self, data: u64, len: u32) -> Result<(), Status> {
+        self.check_locks(|| self.position(), len, true)?;
         self.write_all(data, len, |from, part, _| unsafe { libc::write(self.raw(), from, part) })
     }
 
     fn write_at(&self, data: u64, len: u32, at: u64) -> Result<(), Status> {
+        self.check_locks(|| at, len, true)?;
         self.write_all(data, len, |from, part, done| unsafe {
             libc::pwrite(self.raw(), from, part, (at + done) as libc::off_t)
         })
     }
 
     fn append(&self, data: u64, len: u32) -> Result<(), Status> {
+        self.check_locks(|| self.stat().map_or(0, |stat| stat.st_size as u64), len, true)?;
+        let write = |from, part, _| unsafe { libc::write(self.raw(), from, part) };
         if self.always_appends {
-            return self.write_here(data, len);
+            return self.write_all(data, len, write);
         }
         // 先问末尾再写不行：中间别的程序可能也写在那里，就盖掉了。借 O_APPEND 让 macOS 一步做完，写完还原
         let flags = unsafe { libc::fcntl(self.raw(), libc::F_GETFL) };
         unsafe { libc::fcntl(self.raw(), libc::F_SETFL, flags | libc::O_APPEND) };
-        let result = self.write_here(data, len);
+        let result = self.write_all(data, len, write);
         unsafe { libc::fcntl(self.raw(), libc::F_SETFL, flags) };
         result
     }
@@ -687,10 +769,12 @@ impl Storage for MacFile {
     }
 
     fn read_here(&self, into: u64, len: u32) -> Result<u32, Status> {
+        self.check_locks(|| self.position(), len, false)?;
         self.read_some(into, len, |to, part, _| unsafe { libc::read(self.raw(), to, part) })
     }
 
     fn read_at(&self, into: u64, len: u32, at: u64) -> Result<u32, Status> {
+        self.check_locks(|| at, len, false)?;
         self.read_some(into, len, |to, part, done| unsafe {
             libc::pread(self.raw(), to, part, (at + done) as libc::off_t)
         })
@@ -750,6 +834,78 @@ impl Storage for MacFile {
             _ => return Err(Status::NOT_IMPLEMENTED),
         };
         Ok(Standard { allocation, end_of_file, links, delete_pending: false, directory })
+    }
+
+    /// 锁一段（ADR 0242）：先看这个进程的表（同一个文件对象自己跟自己冲突、长度 0 的不冲突这些 Mac 的锁不管），
+    /// 再在 Mac 上把这个文件对象在这一段里比要的弱的地方升上去：别的进程（和这个进程别的文件对象）锁着的，Mac 答 EAGAIN，
+    /// 升过的退回原样，答 C0000055。只有盘上的普通文件做了
+    fn lock(&self, start: u64, length: u64, key: u32, exclusive: bool) -> Result<(), Status> {
+        use base_nt::lock::{Held, Shape};
+        let Some(id) = self.id.filter(|_| self.regular) else { return Err(Status::NOT_IMPLEMENTED) };
+        let want = Held { owner: self.owner, start, length, key, exclusive };
+        let mut all = locks();
+        let counted = all.contains_key(&id);
+        let table = all.entry(id).or_default();
+        if table.conflicts(&want) {
+            return Err(Status::LOCK_NOT_GRANTED);
+        }
+        let target = if exclusive { Shape::Exclusive } else { Shape::Shared };
+        let mut raised = Vec::new();
+        for (from, part, shape) in table.shape(self.owner, start, length) {
+            if shape >= target {
+                continue;
+            }
+            // 只读打开的 fd 在 Mac 上上不了独占锁（EBADF），Windows 可以（NtLockFile/read_only_handle_exclusive）：
+            // 退一步在 Mac 上锁成共享。这个进程里照样全按独占算；别的进程要独占锁不上，要共享还锁得上（记在 ADR 0242）
+            let result = match self.mac_lock(from, part, target) {
+                Err(error) if error.raw_os_error() == Some(libc::EBADF) && target == Shape::Exclusive => {
+                    self.mac_lock(from, part, Shape::Shared)
+                }
+                other => other,
+            };
+            if let Err(error) = result {
+                for (from, part, shape) in raised.into_iter().rev() {
+                    let _ = self.mac_lock(from, part, shape);
+                }
+                forget_if_empty(&mut all, id, counted);
+                return Err(match error.raw_os_error() {
+                    Some(libc::EAGAIN | libc::EACCES) => Status::LOCK_NOT_GRANTED,
+                    _ => status_of(&error),
+                });
+            }
+            raised.push((from, part, shape));
+        }
+        table.lock(want)?;
+        if !counted {
+            LOCKED_FILES.fetch_add(1, std::sync::atomic::Ordering::Release);
+        }
+        Ok(())
+    }
+
+    /// 解开一把（ADR 0242）：表里拿掉以后，这一段在 Mac 上照剩下的重新设（只会变弱，不会失败）
+    fn unlock(&self, start: u64, length: u64, key: u32) -> Result<(), Status> {
+        let Some(id) = self.id.filter(|_| self.regular) else { return Err(Status::NOT_IMPLEMENTED) };
+        let mut all = locks();
+        let Some(table) = all.get_mut(&id) else { return Err(Status::RANGE_NOT_LOCKED) };
+        table.unlock(self.owner, start, length, key)?;
+        for (from, part, shape) in table.shape(self.owner, start, length) {
+            let _ = self.mac_lock(from, part, shape);
+        }
+        forget_if_empty(&mut all, id, true);
+        Ok(())
+    }
+
+    /// 写到盘上（ADR 0242）：`man fcntl` 的 F_FULLFSYNC，连硬盘自己的缓存也写下去，和 Windows 的 FlushFileBuffers 一样保证断电不丢；
+    /// 光 fsync 只交给硬盘，硬盘的缓存里的断电会丢。这台 Mac 上一次约 0.94 毫秒（fsync 0.03）。不支持的文件系统退回 fsync
+    fn flush(&self) -> Result<(), Status> {
+        if !self.regular {
+            return Err(Status::NOT_IMPLEMENTED);
+        }
+        // 安全：fd 是打开的
+        if unsafe { libc::fcntl(self.raw(), libc::F_FULLFSYNC) } == 0 || unsafe { libc::fsync(self.raw()) } == 0 {
+            return Ok(());
+        }
+        Err(status_of(&io::Error::last_os_error()))
     }
 
     /// 基本信息（第 4 类，ADR 0241）：和按名字查的一样算（[`basic_information`]）。管道、终端没问过

@@ -18,6 +18,7 @@ pub mod image;
 pub mod info;
 pub mod link;
 pub mod listing;
+pub mod lock;
 pub mod metrics;
 pub mod mutant;
 pub mod names;
@@ -107,6 +108,10 @@ impl Status {
     pub const OBJECT_PATH_SYNTAX_BAD: Status = Status(0xC000_003B);
     /// 改名改到别的盘上（[MS-ERREF] 的 STATUS_NOT_SAME_DEVICE，ADR 0241）
     pub const NOT_SAME_DEVICE: Status = Status(0xC000_00D4);
+    /// 文件锁（[MS-ERREF]，ADR 0242）：读写碰到别人锁住的地方、锁不上、解开没锁的
+    pub const FILE_LOCK_CONFLICT: Status = Status(0xC000_0054);
+    pub const LOCK_NOT_GRANTED: Status = Status(0xC000_0055);
+    pub const RANGE_NOT_LOCKED: Status = Status(0xC000_007E);
     pub const NOT_COMMITTED: Status = Status(0xC000_002D);
     pub const SECTION_TOO_BIG: Status = Status(0xC000_0040);
     pub const INVALID_PAGE_PROTECTION: Status = Status(0xC000_0045);

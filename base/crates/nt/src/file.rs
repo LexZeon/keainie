@@ -220,6 +220,18 @@ pub trait Storage {
     fn basic(&self) -> Result<[u8; 40], Status> {
         Err(Status::NOT_IMPLEMENTED)
     }
+    /// 锁一段（[`crate::lock`]，ADR 0242）：冲突答 C0000055，不等。只有盘上的普通文件做了，别的答「还没做」
+    fn lock(&self, _start: u64, _length: u64, _key: u32, _exclusive: bool) -> Result<(), Status> {
+        Err(Status::NOT_IMPLEMENTED)
+    }
+    /// 解开一把起点、长度、键都一样的；没有答 C000007E
+    fn unlock(&self, _start: u64, _length: u64, _key: u32) -> Result<(), Status> {
+        Err(Status::NOT_IMPLEMENTED)
+    }
+    /// 写到盘上（NtFlushBuffersFile，ADR 0242）：程序写过的真到了盘上才回来。只有盘上的普通文件做了
+    fn flush(&self) -> Result<(), Status> {
+        Err(Status::NOT_IMPLEMENTED)
+    }
     /// 文件夹里现在有的，包括 `.`、`..`，不用排序（列文件夹，[`crate::listing`]）。只有文件夹会叫到。
     fn entries(&self) -> Result<Vec<crate::listing::Entry>, Status> {
         Err(Status::NOT_IMPLEMENTED)
@@ -476,6 +488,123 @@ enum Place {
     Current,
     End,
     At(u64),
+}
+
+/// `NtLockFile` 的参数（文档「NtLockFile」的 10 个）：地址都是程序给的原值，没有检查过；没给的是 0
+#[derive(Debug, Clone, Copy)]
+pub struct Lock {
+    pub file: Handle,
+    pub event: Handle,
+    pub apc: u64,
+    pub io_status_block: u64,
+    pub byte_offset: u64,
+    pub length: u64,
+    pub key: u32,
+    pub fail_immediately: bool,
+    pub exclusive: bool,
+}
+
+/// `NtUnlockFile` 的参数（文档「NtUnlockFile」的 5 个）
+#[derive(Debug, Clone, Copy)]
+pub struct Unlock {
+    pub file: Handle,
+    pub io_status_block: u64,
+    pub byte_offset: u64,
+    pub length: u64,
+    pub key: u32,
+}
+
+/// 锁、解锁一次的结果：`Ok` 里的写进 IO_STATUS_BLOCK（Information 是 0），调用也答它；`Err` 的 IO_STATUS_BLOCK 不动
+pub type Locked = Result<Status, Status>;
+
+/// 句柄、权限、三个地址（ADR 0242）：不是文件 C0000024；读写数据的权限都没有 C0000022（NtLockFile/without_data_access，
+/// 只读的、只写的都能锁，/read_only_handle_exclusive、/write_only_handle_shared）；碰不了的地址 C0000005。先后没问过，照 NtReadFile
+fn lock_target<H: Host>(
+    handles: &Handles<Object<H>>,
+    memory: &impl Memory,
+    file: Handle,
+    io_status_block: u64,
+    byte_offset: u64,
+    length: u64,
+    null_io_status_block: bool,
+) -> Result<(OpenFile<H>, u64, u64), Status> {
+    let Opened { object, access } = handles.get(file)?;
+    let Object::File(file) = object else { return Err(Status::OBJECT_TYPE_MISMATCH) };
+    if access & (FILE_READ_DATA | FILE_WRITE_DATA) == 0 {
+        return Err(Status::ACCESS_DENIED);
+    }
+    // 锁的时候 IO_STATUS_BLOCK 给 0 的照样锁、不写结果：借来的 Wine 的 kernelbase.dll 的 LockFile、LockFileEx 给的是 0
+    // （SQLite 在底座上就是这样调的）。真 Windows 答 C0000005（NtLockFile/null_iosb），它自己的 kernelbase 不给 0，
+    // 照它就用不了借来的 kernelbase，这一道有意不对（ADR 0242）。解锁照真 Windows（NtUnlockFile/null_iosb）
+    if !(null_io_status_block && io_status_block == 0) && !memory.can_write(io_status_block, 16) {
+        return Err(Status::ACCESS_VIOLATION);
+    }
+    let start = memory.read_i64(byte_offset).ok_or(Status::ACCESS_VIOLATION)? as u64;
+    let length = memory.read_i64(length).ok_or(Status::ACCESS_VIOLATION)? as u64;
+    Ok((file, start, length))
+}
+
+/// `NtLockFile`（ADR 0242，规矩见 [`crate::lock`]）。成功、锁不上都写 IO_STATUS_BLOCK（/exclusive 写 0、/exclusive_other_handle 写 C0000055）。
+/// 不「立刻失败」的等到锁上为止（文档「LockFileEx」），每毫秒再试一次；APC 还没做。给了事件的，锁上、锁不上都触发
+pub fn lock<H: Host>(handles: &Handles<Object<H>>, memory: &impl Memory, call: Lock) -> Locked {
+    if call.apc != 0 {
+        return Err(Status::NOT_IMPLEMENTED);
+    }
+    let (file, start, length) =
+        lock_target(handles, memory, call.file, call.io_status_block, call.byte_offset, call.length, true)?;
+    let event = match call.event {
+        0 => None,
+        handle => match handles.get(handle)? {
+            Opened { object: Object::Event(event), .. } => Some(event),
+            _ => return Err(Status::OBJECT_TYPE_MISMATCH),
+        },
+    };
+    let answer = loop {
+        match file.storage().lock(start, length, call.key, call.exclusive) {
+            Err(Status::LOCK_NOT_GRANTED) if !call.fail_immediately => {
+                std::thread::sleep(std::time::Duration::from_millis(1))
+            }
+            Ok(()) => break Status::SUCCESS,
+            Err(Status::LOCK_NOT_GRANTED) => break Status::LOCK_NOT_GRANTED,
+            Err(other) => return Err(other),
+        }
+    };
+    if let Some(event) = event {
+        event.set();
+    }
+    Ok(answer)
+}
+
+/// `NtFlushBuffersFile`（文档「NtFlushBuffersFile」「FlushFileBuffers」，ADR 0242）：要写或追加的权限，没有答 C0000022
+/// （/read_only、/folder，只追加的行，/append_only）；IO_STATUS_BLOCK 碰不了的 C0000005（给 0 的 Server 2022 答这个，2025 答 C000000D）。
+/// 成功写 IO_STATUS_BLOCK
+pub fn flush<H: Host>(
+    handles: &Handles<Object<H>>,
+    memory: &impl Memory,
+    file: Handle,
+    io_status_block: u64,
+) -> Locked {
+    let Opened { object, access } = handles.get(file)?;
+    let Object::File(file) = object else { return Err(Status::OBJECT_TYPE_MISMATCH) };
+    if access & (FILE_WRITE_DATA | FILE_APPEND_DATA) == 0 {
+        return Err(Status::ACCESS_DENIED);
+    }
+    if !memory.can_write(io_status_block, 16) {
+        return Err(Status::ACCESS_VIOLATION);
+    }
+    file.storage().flush()?;
+    Ok(Status::SUCCESS)
+}
+
+/// `NtUnlockFile`（ADR 0242）。成功写 IO_STATUS_BLOCK（/exclusive 写 0）；没锁过的答 C000007E，也写（/not_locked_iosb）
+pub fn unlock<H: Host>(handles: &Handles<Object<H>>, memory: &impl Memory, call: Unlock) -> Locked {
+    let (file, start, length) =
+        lock_target(handles, memory, call.file, call.io_status_block, call.byte_offset, call.length, false)?;
+    match file.storage().unlock(start, length, call.key) {
+        Ok(()) => Ok(Status::SUCCESS),
+        Err(Status::RANGE_NOT_LOCKED) => Ok(Status::RANGE_NOT_LOCKED),
+        Err(other) => Err(other),
+    }
 }
 
 impl<S: Storage> File<S> {

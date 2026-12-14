@@ -485,6 +485,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             "NtEnumerateValueKey" => Self::enumerate_value_key,
             "NtQueryKey" => Self::query_key,
             "NtReadFile" => Self::read_file,
+            "NtLockFile" => Self::lock_file,
+            "NtUnlockFile" => Self::unlock_file,
+            "NtFlushBuffersFile" => Self::flush_file,
             // 窗口层（ADR 0214「后来」）：编号在 win32u.dll 里
             "NtUserInitializeClientPfnArrays" => Self::initialize_client_procedures,
             "NtUserGetSystemDpiForProcess" => Self::system_dpi_for_process,
@@ -3233,6 +3236,57 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 // 写之前查过这里能写。万一别的线程刚把它收走，数据已经写出去了，还是算成功
                 self.memory.write(call.io_status_block, &result);
                 Status::SUCCESS
+            }
+            Err(status) => status,
+        }
+    }
+
+    /// 文档「NtLockFile」的 10 个参数：文件、事件、APC、APC 的参数、IO_STATUS_BLOCK、起点、长度（两个都是地址）、键、立刻失败、独占
+    /// （ADR 0242）。后两个是 BOOLEAN，只看最低一个字节
+    fn lock_file(&self, a: &Arguments) -> Status {
+        let call = file::Lock {
+            file: a.handle(0),
+            event: a.handle(1),
+            apc: a.get(2),
+            io_status_block: a.get(4),
+            byte_offset: a.get(5),
+            length: a.get(6),
+            key: a.get(7) as u32,
+            fail_immediately: a.get(8) as u8 != 0,
+            exclusive: a.get(9) as u8 != 0,
+        };
+        let done = file::lock(&self.handles, &self.memory, call);
+        self.locked(call.io_status_block, done)
+    }
+
+    /// 文档「NtUnlockFile」的 5 个参数：文件、IO_STATUS_BLOCK、起点、长度（两个都是地址）、键（ADR 0242）
+    fn unlock_file(&self, a: &Arguments) -> Status {
+        let call = file::Unlock {
+            file: a.handle(0),
+            io_status_block: a.get(1),
+            byte_offset: a.get(2),
+            length: a.get(3),
+            key: a.get(4) as u32,
+        };
+        let done = file::unlock(&self.handles, &self.memory, call);
+        self.locked(call.io_status_block, done)
+    }
+
+    /// 文档「NtFlushBuffersFile」的 2 个参数：文件、IO_STATUS_BLOCK（ADR 0242）
+    fn flush_file(&self, a: &Arguments) -> Status {
+        let done = file::flush(&self.handles, &self.memory, a.handle(0), a.get(1));
+        self.locked(a.get(1), done)
+    }
+
+    /// 锁、解锁的结果：`Ok` 的写进 IO_STATUS_BLOCK（Information 0）再答它；IO_STATUS_BLOCK 是 0 的不写（见 [`file::lock`]）
+    fn locked(&self, io_status_block: u64, done: file::Locked) -> Status {
+        match done {
+            Ok(status) if io_status_block == 0 => status,
+            Ok(status) => {
+                let mut result = [0; 16];
+                result[..4].copy_from_slice(&status.0.to_ne_bytes());
+                self.memory.write(io_status_block, &result);
+                status
             }
             Err(status) => status,
         }
