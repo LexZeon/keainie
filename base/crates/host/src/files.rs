@@ -2,7 +2,9 @@
 //! 真的往 Mac 的文件、管道和终端里写。
 
 use base_nt::control::Peeked;
-use base_nt::file::{File, Kind, Standard, Storage, Stream, FILE_APPEND_DATA, FILE_READ_DATA, FILE_WRITE_DATA};
+use base_nt::file::{
+    Dispose, File, Kind, Standard, Storage, Stream, FILE_APPEND_DATA, FILE_READ_DATA, FILE_WRITE_DATA,
+};
 use base_nt::Status;
 use std::ffi::c_void;
 use std::io;
@@ -35,6 +37,8 @@ pub struct MacFile {
     /// 这次打开占着的共享方式（ADR 0245）：跟着 MacFile 走，复制的句柄是同一个，最后一个句柄关了才放
     /// （NtCreateFile/share_kept_by_duplicate；section 拿的是自己的 fd，句柄关了就放，/share_after_handle_closed_section_open）
     _sharing: Option<Sharing>,
+    /// 用这个打开设了照 POSIX 删（第 64 类的 FILE_DISPOSITION_POSIX_SEMANTICS，ADR 0249）：它一关名字就没了，别的句柄还开着也是
+    posix: std::sync::atomic::AtomicBool,
 }
 
 /// 这个进程每个文件（设备号、inode）上开着的共享方式（ADR 0245），规矩见 [`base_nt::share`]；
@@ -122,13 +126,43 @@ fn forget_if_empty(
     }
 }
 
-/// 这个进程开着的盘上的文件，各有几个（ADR 0241）：开着的文件不能被改名盖掉（NtSetInformationFile/rename_replace_open）。
+/// 这个进程开着的盘上的文件（ADR 0241）：开着的文件不能被改名盖掉（NtSetInformationFile/rename_replace_open）。
 /// 别的进程开着的还看不到。
-static OPEN_FILES: std::sync::Mutex<std::collections::BTreeMap<(u64, u64), usize>> =
+static OPEN_FILES: std::sync::Mutex<std::collections::BTreeMap<(u64, u64), Opens>> =
     std::sync::Mutex::new(std::collections::BTreeMap::new());
 
-fn open_files() -> std::sync::MutexGuard<'static, std::collections::BTreeMap<(u64, u64), usize>> {
+/// 一个文件开着几个，设成了关掉时删除没有（ADR 0249）。删除是记在文件上的，不是哪个句柄的：
+/// 哪个有 DELETE 权限的句柄都能设、能取消，最后一个关了才删（NtSetInformationFile/dispose_other_open 的 mid）
+#[derive(Debug, Default)]
+struct Opens {
+    count: usize,
+    doomed: bool,
+}
+
+/// 设成关掉时删除、还开着的文件有几个：0 的时候按名字找不用去拿 [`OPEN_FILES`] 的锁
+static DOOMED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+fn open_files() -> std::sync::MutexGuard<'static, std::collections::BTreeMap<(u64, u64), Opens>> {
     OPEN_FILES.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// 改「设成关掉时删除」：[`DOOMED`] 跟着改
+fn set_doomed(opens: &mut Opens, doomed: bool) {
+    use std::sync::atomic::Ordering;
+    if opens.doomed != doomed {
+        opens.doomed = doomed;
+        if doomed {
+            DOOMED.fetch_add(1, Ordering::AcqRel);
+        } else {
+            DOOMED.fetch_sub(1, Ordering::AcqRel);
+        }
+    }
+}
+
+/// 这个文件（设备号、inode）设成了关掉时删除、还有句柄开着：按名字找到它的都答 C0000056（/dispose_file 的 held、again），
+/// 查标准信息的待删是真的
+fn is_doomed(id: (u64, u64)) -> bool {
+    DOOMED.load(std::sync::atomic::Ordering::Acquire) != 0 && open_files().get(&id).is_some_and(|opens| opens.doomed)
 }
 
 /// 这个进程里还在的文件 section 各有几个（ADR 0243）：（设备号、inode）→ 个数，section 的句柄、视图都还拿着它，最后一个没了才减。
@@ -168,6 +202,8 @@ pub(crate) fn mapped_end(id: (u64, u64)) {
 impl Drop for MacFile {
     /// 删不掉的就留着：不是空的文件夹关上时照样在（NtCreateFile/delete_on_close_folder_not_empty）。
     /// 删的是它现在叫的名字：中间改过名的，删改过以后的（ADR 0241）。
+    /// 设成了关掉时删除的（ADR 0249）：这个文件最后一个打开关了才删，照 POSIX 删的这一个关了就删；在表的锁里删，
+    /// 删之前按名字找的还答 C0000056，不会在中间开到一个快要没了的文件
     fn drop(&mut self) {
         if let Some(id) = self.id {
             // 最后一个句柄关了：这个文件对象的锁都放掉（NtLockFile/other_handle_after_owner_closed）。Mac 上的 OFD 锁跟着 fd 关掉放
@@ -179,9 +215,18 @@ impl Drop for MacFile {
                 }
             }
             let mut open = open_files();
-            match open.get_mut(&id) {
-                Some(1) | None => drop(open.remove(&id)),
-                Some(n) => *n -= 1,
+            if let Some(opens) = open.get_mut(&id) {
+                opens.count -= 1;
+                let posix = self.posix.load(std::sync::atomic::Ordering::Acquire);
+                if opens.doomed && (opens.count == 0 || posix) {
+                    set_doomed(opens, false);
+                    if let Ok(path) = self.mac_path() {
+                        let _ = std::fs::remove_file(&path).or_else(|_| std::fs::remove_dir(&path));
+                    }
+                }
+                if opens.count == 0 {
+                    open.remove(&id);
+                }
             }
         }
         if let Some(opened_as) = &self.remove {
@@ -285,12 +330,24 @@ fn wrap_with(
     let regular = mode & libc::S_IFMT == libc::S_IFREG;
     let always_appends = flags & libc::O_APPEND != 0;
     let id = matches!(kind, Kind::Disk { .. } | Kind::Folder).then(|| {
-        *open_files().entry(id).or_default() += 1;
+        open_files().entry(id).or_default().count += 1;
         id
     });
     let owner = NEXT_OWNER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     Ok(File::new(
-        MacFile { fd, always_appends, remove, regular, pipe, quota, root, id, owner, _sharing: sharing },
+        MacFile {
+            fd,
+            always_appends,
+            remove,
+            regular,
+            pipe,
+            quota,
+            root,
+            id,
+            owner,
+            _sharing: sharing,
+            posix: std::sync::atomic::AtomicBool::new(false),
+        },
         kind,
     ))
 }
@@ -440,6 +497,12 @@ pub fn locate(drives: &Drives, path: &base_nt::dos::FilePath) -> Result<Place, S
     }
     if path.must_be_folder && !metadata.is_dir() {
         return Err(Status::NOT_A_DIRECTORY);
+    }
+    if is_doomed({
+        use std::os::unix::fs::MetadataExt;
+        (metadata.dev(), metadata.ino())
+    }) {
+        return Err(Status::DELETE_PENDING);
     }
     Ok(Place::Found(Found { path: at, metadata, root: path.parts.is_empty(), read_only }))
 }
@@ -967,7 +1030,7 @@ impl Storage for MacFile {
 
     /// 普通文件：分配量是 Mac 上真占的块（`man stat` 的 st_blocks，每块 512 字节；APFS 按 4 KB 分，8 字节的文件正好 0x1000，
     /// 和真 Windows 一样），链接数照实。文件夹：分配量、文件尾都是 0，1 个链接（Mac 上文件夹的链接数是另一回事）。
-    /// 待删只在删除请求之后才是真的，这里打开着的都还没删。命名管道的两头照 [`base_nt::pipe::standard`]：文件尾是这一头
+    /// 待删：设成了关掉时删除、还开着的是真的（ADR 0249）。命名管道的两头照 [`base_nt::pipe::standard`]：文件尾是这一头
     /// 现在能读的字节数（`man ioctl` 的 FIONREAD，套接字收着还没读的）。别的管道、控制台还没问，答还没做。
     fn standard(&self) -> Result<Standard, Status> {
         if let Some(quota) = self.quota {
@@ -984,7 +1047,31 @@ impl Storage for MacFile {
             libc::S_IFDIR => (0, 0, 1, true),
             _ => return Err(Status::NOT_IMPLEMENTED),
         };
-        Ok(Standard { allocation, end_of_file, links, delete_pending: false, directory })
+        Ok(Standard { allocation, end_of_file, links, delete_pending: self.id.is_some_and(is_doomed), directory })
+    }
+
+    /// 设成关掉时删除、或者取消（ADR 0249）。删的话：只读的文件（Mac 上谁都没有写的权限，`chmod a-w`）答 C0000121，
+    /// 除非带了只读的也删（/dispose_readonly、/dispose_ex_ignore_readonly；文档「File Attribute Constants」说文件夹不管只读）；
+    /// 文件夹里有东西答 C0000101（/dispose_folder_not_empty），关上的时候又有了就留着；盘的根不给删（没问过）。
+    /// 取消的只是这个：打开时带的 FILE_DELETE_ON_CLOSE 照样删（/dispose_on_close_then_false）
+    fn dispose(&self, how: Dispose) -> Result<(), Status> {
+        let Some(id) = self.id else { return Err(Status::NOT_IMPLEMENTED) };
+        if how.delete {
+            if self.root {
+                return Err(Status::CANNOT_DELETE);
+            }
+            if self.regular && self.stat()?.st_mode & 0o222 == 0 && !how.ignore_read_only {
+                return Err(Status::CANNOT_DELETE);
+            }
+            if !self.regular && std::fs::read_dir(self.mac_path()?).map_err(mac_error)?.next().is_some() {
+                return Err(Status::DIRECTORY_NOT_EMPTY);
+            }
+        }
+        let mut open = open_files();
+        let opens = open.entry(id).or_default();
+        set_doomed(opens, how.delete);
+        self.posix.store(how.posix, std::sync::atomic::Ordering::Release);
+        Ok(())
     }
 
     /// 锁一段（ADR 0242）：先看这个进程的表（同一个文件对象自己跟自己冲突、长度 0 的不冲突这些 Mac 的锁不管），
@@ -1235,6 +1322,118 @@ mod tests {
             let flags = unsafe { libc::fcntl(fd.as_raw_fd(), libc::F_GETFD) };
             assert_ne!(flags & libc::FD_CLOEXEC, 0);
         }
+    }
+
+    /// 设成关掉时删除的一个盘和几样找法：C 盘是 `root`，找 `name` 答的状态（找到了是 None）
+    fn dispose_drive(name: &str) -> (std::path::PathBuf, Drives) {
+        let root = std::env::temp_dir().join(format!("keainie-base-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let drives = Drives::default();
+        drives.set(b'C', root.clone());
+        (root, drives)
+    }
+
+    fn status_of_name(drives: &Drives, name: &str) -> Option<u32> {
+        let path =
+            base_nt::dos::FilePath { drive: b'C', parts: vec![name.encode_utf16().collect()], must_be_folder: false };
+        find(drives, &path).err().map(|e| e.0)
+    }
+
+    const DELETE: Dispose = Dispose { delete: true, posix: false, ignore_read_only: false };
+    const KEEP: Dispose = Dispose { delete: false, posix: false, ignore_read_only: false };
+
+    /// 第五十一批（ADR 0249）：设了以后按名字找、再开都是 C0000056，查标准信息待删是真的；删除记在文件上，
+    /// 最后一个打开关了才删（/dispose_file、/dispose_other_open），取消了就不删（/dispose_undo），
+    /// 照 POSIX 删的那个一关名字就没了、别的还开着也是（/dispose_ex_posix 的 mid）
+    #[test]
+    fn a_disposed_file_is_pending_until_its_last_open_closes() {
+        let (root, drives) = dispose_drive("dispose");
+        let open = |name: &str| wrap(std::fs::File::open(root.join(name)).unwrap().into(), true).unwrap();
+        let status = |name| status_of_name(&drives, name);
+        let gone = Some(Status::OBJECT_NAME_NOT_FOUND.0);
+        let pending = Some(Status::DELETE_PENDING.0);
+        for name in ["a.dat", "b.dat", "c.dat", "d.dat"] {
+            std::fs::write(root.join(name), b"").unwrap();
+        }
+
+        let a = open("a.dat");
+        assert!(!a.storage().standard().unwrap().delete_pending);
+        a.storage().dispose(DELETE).unwrap();
+        assert_eq!(status("a.dat"), pending);
+        assert!(a.storage().standard().unwrap().delete_pending);
+        drop(a);
+        assert_eq!(status("a.dat"), gone);
+
+        let b = open("b.dat");
+        b.storage().dispose(DELETE).unwrap();
+        b.storage().dispose(KEEP).unwrap();
+        assert_eq!(status("b.dat"), None);
+        drop(b);
+        assert_eq!(status("b.dat"), None);
+
+        let (other, c) = (open("c.dat"), open("c.dat"));
+        c.storage().dispose(DELETE).unwrap();
+        drop(c);
+        assert_eq!(status("c.dat"), pending);
+        assert!(other.storage().standard().unwrap().delete_pending);
+        drop(other);
+        assert_eq!(status("c.dat"), gone);
+
+        let (other, d) = (open("d.dat"), open("d.dat"));
+        d.storage().dispose(Dispose { posix: true, ..DELETE }).unwrap();
+        assert_eq!(status("d.dat"), pending);
+        drop(d);
+        assert_eq!(status("d.dat"), gone);
+        drop(other);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// 第五十一批（ADR 0249）：只读的文件不给删（C0000121），带了只读的也删就删（/dispose_readonly、/dispose_ex_ignore_readonly）；
+    /// 不空的文件夹 C0000101，空的关了就删（/dispose_folder_not_empty、/dispose_folder）；打开时带的关上时删除取消不了
+    /// （/dispose_on_close_then_false）；管道这些还没做
+    #[test]
+    fn read_only_files_and_full_folders_are_not_disposed() {
+        use std::os::unix::fs::PermissionsExt;
+        let (root, drives) = dispose_drive("dispose-refused");
+        let open = |name: &str| wrap(std::fs::File::open(root.join(name)).unwrap().into(), true).unwrap();
+        let status = |name| status_of_name(&drives, name);
+        let gone = Some(Status::OBJECT_NAME_NOT_FOUND.0);
+
+        std::fs::write(root.join("r.dat"), b"").unwrap();
+        std::fs::set_permissions(root.join("r.dat"), std::fs::Permissions::from_mode(0o444)).unwrap();
+        let r = open("r.dat");
+        assert_eq!(r.storage().dispose(DELETE), Err(Status::CANNOT_DELETE));
+        assert_eq!(status("r.dat"), None);
+        r.storage().dispose(Dispose { ignore_read_only: true, ..DELETE }).unwrap();
+        drop(r);
+        assert_eq!(status("r.dat"), gone);
+
+        std::fs::create_dir_all(root.join("full")).unwrap();
+        std::fs::write(root.join("full").join("c.dat"), b"").unwrap();
+        let full = open("full");
+        assert_eq!(full.storage().dispose(DELETE), Err(Status::DIRECTORY_NOT_EMPTY));
+        drop(full);
+        assert_eq!(status("full"), None);
+
+        std::fs::create_dir_all(root.join("empty")).unwrap();
+        let empty = open("empty");
+        empty.storage().dispose(DELETE).unwrap();
+        assert_eq!(status("empty"), Some(Status::DELETE_PENDING.0));
+        drop(empty);
+        assert_eq!(status("empty"), gone);
+
+        std::fs::write(root.join("o.dat"), b"").unwrap();
+        let fd = std::fs::File::open(root.join("o.dat")).unwrap().into();
+        let on_close = wrap_removing(fd, true, Some(root.join("o.dat")), false, None).unwrap();
+        on_close.storage().dispose(KEEP).unwrap();
+        assert_eq!(status("o.dat"), None);
+        drop(on_close);
+        assert_eq!(status("o.dat"), gone);
+
+        let (one, _two) = socket_pair().unwrap();
+        assert_eq!(wrap(one, false).unwrap().storage().dispose(DELETE), Err(Status::NOT_IMPLEMENTED));
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     /// ADR 0164：盘下面挂一个只读的 Mac 文件夹（`C:\windows\system32` 挂运行时的 dll 文件夹）。

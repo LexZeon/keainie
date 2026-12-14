@@ -245,6 +245,10 @@ pub trait Storage {
         let _ = size;
         Err(Status::NOT_IMPLEMENTED)
     }
+    /// 设成关掉时删除、或者取消（第 13、64 类，ADR 0249），规矩见 [`dispose`]。只有盘上的文件、文件夹做了
+    fn dispose(&self, _how: Dispose) -> Result<(), Status> {
+        Err(Status::NOT_IMPLEMENTED)
+    }
     /// 文件夹里现在有的，包括 `.`、`..`，不用排序（列文件夹，[`crate::listing`]）。只有文件夹会叫到。
     fn entries(&self) -> Result<Vec<crate::listing::Entry>, Status> {
         Err(Status::NOT_IMPLEMENTED)
@@ -727,6 +731,10 @@ pub const FILE_RENAME_INFORMATION: u32 = 10;
 /// 20 是文件尾（FileEndOfFileInformation），19 是分配量（FileAllocationInformation），都只能设（ADR 0243）
 pub const FILE_END_OF_FILE_INFORMATION: u32 = 20;
 pub const FILE_ALLOCATION_INFORMATION: u32 = 19;
+/// 13 是设成关掉时删除（FileDispositionInformation，一个字节的 DeleteFile），64 是带标志的（FileDispositionInformationEx，
+/// 4 个字节的 Flags），都只能设（ADR 0249）
+pub const FILE_DISPOSITION_INFORMATION: u32 = 13;
+pub const FILE_DISPOSITION_INFORMATION_EX: u32 = 64;
 /// 文件最大多大：文档「NTFS overview」簇是 4 KB 时最大 16 TB；1 PiB、0x7fff_ffff_ffff_ffff 真 Windows 都答 C000000D
 /// （/eof_huge、/eof_max）。Mac 的盘（APFS）能建稀疏的大文件，Wine 照建（1 PiB 答 0），这里照真 Windows
 const LARGEST_FILE: u64 = 1 << 44;
@@ -893,9 +901,96 @@ pub fn rename<H: Host>(
     Ok((file, rename_from(&bytes)?))
 }
 
+/// 设成关掉时删除要怎么做（文档「FILE_DISPOSITION_INFORMATION_EX」的 Flags）：
+/// `delete` 删不删（第 13 类的 DeleteFile、第 64 类的 FILE_DISPOSITION_DELETE 1，0 是不删、取消前面设的）；
+/// `posix` 照 POSIX 删（2）：设的那个句柄一关名字就没了，别的句柄还开着也是；`ignore_read_only` 只读的也删（0x10）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Dispose {
+    pub delete: bool,
+    pub posix: bool,
+    pub ignore_read_only: bool,
+}
+
+const DISPOSE_DELETE: u32 = 1;
+const DISPOSE_POSIX: u32 = 2;
+const DISPOSE_IGNORE_READ_ONLY: u32 = 0x10;
+
+/// 第 13 类要 1 个字节、第 64 类要 4 个（真 Windows：给 0 个、第 64 类给 1 个都是 C0000004，/dispose_len0、/dispose_ex_short；
+/// 第 13 类给 4 个照第一个字节，/dispose_len4）
+fn dispose_size(class: u32) -> Option<u32> {
+    match class {
+        FILE_DISPOSITION_INFORMATION => Some(1),
+        FILE_DISPOSITION_INFORMATION_EX => Some(4),
+        _ => None,
+    }
+}
+
+/// 从程序给的那几个字节读出要怎么做。第 64 类别的标志（ON_CLOSE 8、FORCE_IMAGE_SECTION_CHECK 4 这些）没问过，答还没做
+pub fn dispose_from(class: u32, bytes: &[u8]) -> Result<Dispose, Status> {
+    if class == FILE_DISPOSITION_INFORMATION {
+        let delete = *bytes.first().ok_or(Status::INFO_LENGTH_MISMATCH)? != 0;
+        return Ok(Dispose { delete, posix: false, ignore_read_only: false });
+    }
+    let flags = u32::from_le_bytes(bytes.get(..4).and_then(|b| b.try_into().ok()).ok_or(Status::INFO_LENGTH_MISMATCH)?);
+    if flags & !(DISPOSE_DELETE | DISPOSE_POSIX | DISPOSE_IGNORE_READ_ONLY) != 0 {
+        return Err(Status::NOT_IMPLEMENTED);
+    }
+    let delete = flags & DISPOSE_DELETE != 0;
+    Ok(Dispose {
+        delete,
+        posix: delete && flags & DISPOSE_POSIX != 0,
+        ignore_read_only: flags & DISPOSE_IGNORE_READ_ONLY != 0,
+    })
+}
+
+/// 设成关掉时删除（NtSetInformationFile 第 13、64 类，第五十一批，ADR 0249）。先看类和长度（不够是 C0000004，IOSB 不动），
+/// 再看放的地方、句柄（关了的是 C0000008），要有 DELETE 权限（没有是 C0000022，文件夹只有列的权限也是，/dispose_folder_list_only）。
+/// 只读的文件、不空的文件夹由 [`Storage::dispose`] 答（C0000121、C0000101）。成功时 Information 是 0
+pub fn dispose<H: Host>(
+    handles: &Handles<Object<H>>,
+    memory: &impl Memory,
+    call: FileInformation,
+) -> Result<(), Status> {
+    let file = information_file(handles, memory, call, dispose_size, |at, len| memory.can_read(at, len as usize))?;
+    if handles.get(call.file)?.access & DELETE == 0 {
+        return Err(Status::ACCESS_DENIED);
+    }
+    let mut bytes = [0; 4];
+    let need = dispose_size(call.class).unwrap_or(4) as usize;
+    if !memory.read(call.buffer, &mut bytes[..need]) {
+        return Err(Status::ACCESS_VIOLATION);
+    }
+    file.storage().dispose(dispose_from(call.class, &bytes[..need])?)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 第五十一批：第 13 类只看第一个字节（给 4 个也是），第 64 类的 Flags：1 删、0 不删、3 照 POSIX 删、0x11 只读的也删
+    #[test]
+    fn disposition_reads_one_byte_or_the_flags() {
+        let plain = |delete| Dispose { delete, posix: false, ignore_read_only: false };
+        assert_eq!(dispose_from(13, &[1]), Ok(plain(true)));
+        assert_eq!(dispose_from(13, &[0]), Ok(plain(false)));
+        assert_eq!(dispose_from(13, &[1, 0, 0, 0]), Ok(plain(true)));
+        assert_eq!(dispose_from(13, &[]), Err(Status::INFO_LENGTH_MISMATCH));
+        assert_eq!(dispose_from(64, &1u32.to_le_bytes()), Ok(plain(true)));
+        assert_eq!(dispose_from(64, &0u32.to_le_bytes()), Ok(plain(false)));
+        assert_eq!(
+            dispose_from(64, &3u32.to_le_bytes()),
+            Ok(Dispose { delete: true, posix: true, ignore_read_only: false })
+        );
+        assert_eq!(
+            dispose_from(64, &0x11u32.to_le_bytes()),
+            Ok(Dispose { delete: true, posix: false, ignore_read_only: true })
+        );
+        // 不删的时候 POSIX 没有意思
+        assert_eq!(dispose_from(64, &2u32.to_le_bytes()), Ok(plain(false)));
+        assert_eq!(dispose_from(64, &[1]), Err(Status::INFO_LENGTH_MISMATCH));
+        assert_eq!(dispose_from(64, &9u32.to_le_bytes()), Err(Status::NOT_IMPLEMENTED));
+        assert_eq!((dispose_size(13), dispose_size(64), dispose_size(14)), (Some(1), Some(4), None));
+    }
 
     fn rename_bytes(replace: u8, root: u64, name: &str, extra: usize) -> Vec<u8> {
         let units: Vec<u16> = name.encode_utf16().collect();

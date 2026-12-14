@@ -3446,6 +3446,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             file::FILE_END_OF_FILE_INFORMATION | file::FILE_ALLOCATION_INFORMATION => {
                 file::set_end(&self.handles, &self.memory, call)
             }
+            // 设成关掉时删除（ADR 0249）：RemoveDirectoryW 走第 13 类
+            file::FILE_DISPOSITION_INFORMATION | file::FILE_DISPOSITION_INFORMATION_EX => {
+                file::dispose(&self.handles, &self.memory, call)
+            }
             _ => file::set_position(&self.handles, &self.memory, call),
         };
         match done {

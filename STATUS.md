@@ -377,3 +377,4 @@
 | 2026-12-14 | 底座：修好 GitHub 上一直没过的 ci（路径里有符号链接时认不出运行时自己的 unix 库） | [ADR 0235](docs/adr/0235-unix-libraries-of-other-dlls.md) |
 | 2026-12-14 | 底座：映射的文件能写回去（NtFlushVirtualMemory），底座整个库一起优化，几乎每样快 2%～11% | [ADR 0248](docs/adr/0248-flush-and-one-codegen-unit.md) |
 | 2026-12-14 | CI：GitHub 的 Mac 机器不够、作业没分到机器时自动再排；每轮开头先看 CI | [ADR 0031](docs/adr/0031-ci-smoke.md) |
+| 2026-12-14 | 底座：设成关掉时删除，程序能删文件夹了；整卷 1858 / 1937 | [ADR 0249](docs/adr/0249-dispose-on-close.md) |

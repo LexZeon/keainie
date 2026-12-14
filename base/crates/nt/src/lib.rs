@@ -169,6 +169,10 @@ impl Status {
     pub const NO_SUCH_FILE: Status = Status(0xC000_000F);
     pub const KEY_DELETED: Status = Status(0xC000_017C);
     pub const CANNOT_DELETE: Status = Status(0xC000_0121);
+    /// 正在删：设成了关掉时删除、还有句柄开着，按名字查、再打开都是它（NtSetInformationFile/dispose_file 的 held、again）
+    pub const DELETE_PENDING: Status = Status(0xC000_0056);
+    /// 文件夹里还有东西，不能删（NtSetInformationFile/dispose_folder_not_empty）
+    pub const DIRECTORY_NOT_EMPTY: Status = Status(0xC000_0101);
     /// 没对齐（[MS-ERREF] 2.3.1）。是警告，不是错误码：放睡多久的地址不是 4 的倍数（NtDelayExecution/misaligned_by_1）
     pub const DATATYPE_MISALIGNMENT: Status = Status(0x8000_0002);
     /// 没有别的线程要跑，没让出去（[MS-ERREF] 2.3.1）：睡 0（NtDelayExecution/zero）
