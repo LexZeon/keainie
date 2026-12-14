@@ -124,9 +124,13 @@ fn ready<H: Host>(object: &Object<H>, take: bool) -> Result<Got, Status> {
         // 别的进程结束了就算触发，一直是（文档「WaitForSingleObject」；子进程，ADR 0211）
         Object::Process(process) => Ok(process.exit_code().is_some().into()),
         // 不能等的（/section、/directory、/directory_synchronize）；链接没问过
-        Object::Section(_) | Object::Directory(_) | Object::Link(_) | Object::Token(_) | Object::Key(_) => {
-            Err(Status::ACCESS_DENIED)
-        }
+        // 窗口站、桌面能不能等没问过，先和这些一样
+        Object::Section(_)
+        | Object::Directory(_)
+        | Object::Link(_)
+        | Object::Token(_)
+        | Object::Key(_)
+        | Object::User(_) => Err(Status::ACCESS_DENIED),
     }
 }
 

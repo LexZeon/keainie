@@ -326,3 +326,4 @@
 | 2026-12-13 | 自动重置事件触发也上锁，全都要复原到一半时不会被看见、触发不会丢（Codex 审出的） | [ADR 0179](docs/adr/0179-wait-for-single-object.md) |
 | 2026-12-13 | 底座有了信号量：建、放、查、等都和真 Windows 答得一样（放 0 个 Wine 都答错），整卷 1510 / 1603；互斥体下一轮 | [ADR 0216](docs/adr/0216-semaphores-and-mutexes.md) |
 | 2026-12-13 | 底座有了互斥体：拥有、递归、线程结束时被放弃都和真 Windows 答得一样，第四十六批 50 道全对，整卷 1538 / 1603 | [ADR 0216](docs/adr/0216-semaphores-and-mutexes.md) |
+| 2026-12-13 | 窗口层第七步：程序问得到自己在哪个窗口站、哪个桌面（WinSta0、Default，和真 Windows 一样），开窗口的小程序缺的调用 23 → 20 种 | [ADR 0214](docs/adr/0214-own-window-layer.md) |

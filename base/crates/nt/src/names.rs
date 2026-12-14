@@ -99,7 +99,12 @@ impl Kind {
             Object::Semaphore(_) => Kind::Semaphore,
             Object::Mutant(_) => Kind::Mutant,
             Object::Link(_) => Kind::Link,
-            Object::File(_) | Object::Process(_) | Object::Thread(_) | Object::Token(_) | Object::Key(_) => Kind::Other,
+            Object::File(_)
+            | Object::Process(_)
+            | Object::Thread(_)
+            | Object::Token(_)
+            | Object::Key(_)
+            | Object::User(_) => Kind::Other,
         }
     }
 }

@@ -106,3 +106,12 @@
   （退出码 134，崩之前 ntdll 要 unix 调用 `unwind_builtin_dll`）；屏幕大小答的是 C0000002 当成的数。notepad 最先缺的是 ntdll 的 `NtAddAtom`
   （全局原子，不是窗口层；注册窗口类、注册窗口消息也都靠原子），再是 `NtGdiCreateBitmap`、`NtGdiCreatePatternBrushInternal`，退出码 5。
   下一步候选：原子（`NtAddAtom` 这一组，真 Windows 能从 GlobalAddAtom 这些问）出一批题做掉；窗口站、桌面那三个等 T-243 的题稿。
+- 2026-12-13（第七轮探路）：接上窗口站、桌面、对象信息三个窗口调用（`base_nt::winstation`，新的对象种类 `Object::User`）。
+  - `NtUserGetProcessWindowStation`：答进程的窗口站句柄，第一次问时放进句柄表，之后一直是这个（文档「GetProcessWindowStation」：不要关它）。
+  - `NtUserGetThreadDesktop`：参数是线程号，现在只认调用的线程自己的号，答桌面句柄（和窗口站不是同一个）；别的号答空，以后做。
+  - `NtUserGetObjectInformation`：名字（WinSta0、Default）、类型名（WindowStation、Desktop）、USEROBJECTFLAGS（窗口站有 WSF_VISIBLE）；
+    给的地方不够时写要几个字节、答 FALSE、不放（文档「GetUserObjectInformationW」）。失败时 GetLastError 还没写：底座还不往 TEB 里写错误码，
+    以后和别的窗口调用一起做。依据是真 Windows 的窗口题（`tools/nt-answers/window/`：WinSta0、看得见、Default）和 Codex T-241 的清单（线索）。
+  - 新测试在 `crates/host/tests/window_calls.rs`（先失败）。window.c 前 4 道答案和真 Windows 一样（会话号是机器的，不算），
+    没做的调用 23 → 20 种；下一个是 `NtUserCallOneParam`（子号 9 是系统指标：屏幕现在还答成 C0000002 当成的数），再是 `NtGdiOpenDCW`、光标。
+    notepad 照旧先缺 `NtAddAtom`。整卷 1538 / 1603 不变。

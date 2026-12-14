@@ -28,6 +28,7 @@ pub mod start;
 pub mod thread;
 pub mod token;
 pub mod wait;
+pub mod winstation;
 
 pub use mutant::Mutant;
 
@@ -388,6 +389,8 @@ pub enum Object<H: Host> {
     Event(Arc<Event>),
     Semaphore(Arc<Semaphore>),
     Mutant(Arc<Mutant>),
+    /// 窗口站、桌面（ADR 0214「后来」）
+    User(Arc<winstation::UserObject>),
     File(Arc<file::File<H::File>>),
     Process(Arc<H::Process>),
     Section(Arc<section::Section<<H::Pages as space::Pages>::Source>>),
@@ -404,6 +407,7 @@ impl<H: Host> Clone for Object<H> {
             Object::Event(e) => Object::Event(e.clone()),
             Object::Semaphore(s) => Object::Semaphore(s.clone()),
             Object::Mutant(m) => Object::Mutant(m.clone()),
+            Object::User(u) => Object::User(u.clone()),
             Object::File(f) => Object::File(f.clone()),
             Object::Process(p) => Object::Process(p.clone()),
             Object::Section(s) => Object::Section(s.clone()),
@@ -425,6 +429,7 @@ impl<H: Host> Object<H> {
             (Object::Event(a), Object::Event(b)) => Arc::ptr_eq(a, b),
             (Object::Semaphore(a), Object::Semaphore(b)) => Arc::ptr_eq(a, b),
             (Object::Mutant(a), Object::Mutant(b)) => Arc::ptr_eq(a, b),
+            (Object::User(a), Object::User(b)) => Arc::ptr_eq(a, b),
             (Object::File(a), Object::File(b)) => Arc::ptr_eq(a, b),
             (Object::Process(a), Object::Process(b)) => Arc::ptr_eq(a, b) || a.is_this_process() && b.is_this_process(),
             (Object::Section(a), Object::Section(b)) => Arc::ptr_eq(a, b),

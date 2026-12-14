@@ -4,7 +4,7 @@
 use crate::memory::{self, ProgramMemory};
 use base_nt::control::{self, Answer, Control};
 use base_nt::file::{self, FileInformation, Read, Storage, Write};
-use base_nt::handles::{Handle, HandleFlags, Handles};
+use base_nt::handles::{Handle, HandleFlags, Handles, Opened};
 use base_nt::image::{self, Images};
 use base_nt::info::{self, Machine, ProcessFacts};
 use base_nt::names::{Kind, Name, Names};
@@ -19,6 +19,7 @@ use base_nt::space::{
     PAGE_READWRITE,
 };
 use base_nt::wait::{self, Delay, Wait};
+use base_nt::winstation::{self, UserObject};
 use base_nt::{Host, Memory, Object, Status};
 use std::collections::BTreeMap;
 use std::ops::Range;
@@ -150,6 +151,9 @@ pub struct Calls<H: Host, P> {
     processes: std::sync::OnceLock<ProcessSpawn<H>>,
     /// user32 交过来的回调表（窗口层，ADR 0214「后来」；[`Calls::client_procedures`]）
     client: std::sync::Mutex<Option<[u64; 4]>>,
+    /// 进程的窗口站、线程的桌面的句柄：第一次问时放进句柄表，之后一直是这个（ADR 0214「后来」）
+    station: std::sync::OnceLock<Handle>,
+    desktop: std::sync::OnceLock<Handle>,
 }
 
 type Handler<H, P> = fn(&Calls<H, P>, &Arguments) -> Status;
@@ -298,6 +302,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             spawn: std::sync::OnceLock::new(),
             processes: std::sync::OnceLock::new(),
             client: std::sync::Mutex::new(None),
+            station: std::sync::OnceLock::new(),
+            desktop: std::sync::OnceLock::new(),
         }
     }
 
@@ -403,6 +409,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             // 窗口层（ADR 0214「后来」）：编号在 win32u.dll 里
             "NtUserInitializeClientPfnArrays" => Self::initialize_client_procedures,
             "NtUserGetSystemDpiForProcess" => Self::system_dpi_for_process,
+            "NtUserGetProcessWindowStation" => Self::process_window_station,
+            "NtUserGetThreadDesktop" => Self::thread_desktop,
+            "NtUserGetObjectInformation" => Self::object_information,
             _ => return None,
         })
     }
@@ -1399,7 +1408,6 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         query().err().unwrap_or(Status::SUCCESS)
     }
 
-    /// 文档「NtQuerySystemTime」：1 个参数，放在哪。
     /// 窗口层（ADR 0214「后来」）：user32 的 PE 半边一开始把它的几张回调表交过来，4 个参数依次是 A 版、W 版的回调表、
     /// worker 表、user32 自己的地址（Wine 内部的约定，照 Wine 源码当线索；真 Windows 没有这个调用可问）。
     /// 底座先记下来，等要回调 user32 时用（[`Calls::client_procedures`]）；答成功。
@@ -1413,6 +1421,47 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// USER_DEFAULT_SCREEN_DPI）；底座还没有显示器这一层，先一律答 96，问哪个进程都一样。
     fn system_dpi_for_process(&self, _: &Arguments) -> Status {
         Status(96)
+    }
+
+    /// 进程的窗口站，答的是句柄本身（没有参数；文档「GetProcessWindowStation」：不要关它）。第一次问时放进句柄表，之后一直是这个。
+    /// 现在只有 WinSta0 一个（[`base_nt::winstation`]）
+    fn process_window_station(&self, _: &Arguments) -> Status {
+        let station = self.station.get_or_init(|| {
+            self.handles.insert(Object::User(UserObject::window_station()), winstation::WINSTA_ALL_ACCESS)
+        });
+        Status(*station as u32)
+    }
+
+    /// 线程的桌面，答的是句柄本身；参数是线程号（文档「GetThreadDesktop」）。现在只认调用的这条线程自己的号，
+    /// 都在 Default 上；别的线程号（同一个进程里别的线程也算）答空，以后做
+    fn thread_desktop(&self, a: &Arguments) -> Status {
+        let id = u64::from(a.get(0) as u32);
+        if !base_nt::thread::Thread::current().is_some_and(|me| me.id() == id) {
+            return Status(0);
+        }
+        let desktop = self
+            .desktop
+            .get_or_init(|| self.handles.insert(Object::User(UserObject::desktop()), winstation::DESKTOP_ALL_ACCESS));
+        Status(*desktop as u32)
+    }
+
+    /// 文档「GetUserObjectInformationW」的 5 个参数：句柄、哪一类、放在哪、多大（字节）、要几个字节放在哪（可以不给）。
+    /// 答 BOOL。要的字节比给的多：写要几个，答 FALSE，什么都不放（文档的 lpnLengthNeeded）。不是窗口站、桌面的句柄，
+    /// 不认识的类：FALSE。失败时的 GetLastError 还没写（底座还不往 TEB 里写错误码，以后和别的窗口调用一起做）
+    fn object_information(&self, a: &Arguments) -> Status {
+        let object = match self.handles.get(a.handle(0)) {
+            Ok(Opened { object: Object::User(object), .. }) => object,
+            _ => return Status(0),
+        };
+        let Some(bytes) = object.information(a.get(1) as u32) else { return Status(0) };
+        let (at, length, needed_at) = (a.get(2), a.get(3) as u32 as usize, a.get(4));
+        if needed_at != 0 && !self.memory.write(needed_at, &(bytes.len() as u32).to_le_bytes()) {
+            return Status(0);
+        }
+        if bytes.len() > length || !self.memory.write(at, &bytes) {
+            return Status(0);
+        }
+        Status(1)
     }
 
     fn query_system_time(&self, a: &Arguments) -> Status {

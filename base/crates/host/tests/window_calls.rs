@@ -4,22 +4,48 @@
 
 mod waits;
 
+use std::sync::Arc;
+
 use base_host::calls::Arguments;
+use base_nt::thread::Thread;
 use waits::*;
 
 /// 按名字问一次，答原样的 32 位
-fn ask(calls: &std::sync::Arc<TestCalls>, name: &str, arguments: [u64; 4]) -> u32 {
+fn ask(calls: &Arc<TestCalls>, name: &str, arguments: &[u64]) -> u32 {
     const NUMBER: u32 = 0x1400;
     let answer = calls.clone().by_number([(NUMBER, name.to_string())].into());
+    let mut padded = arguments.to_vec();
+    padded.resize(8, 0);
     // 安全：参数在这次调用里一直在
-    answer(NUMBER, unsafe { Arguments::new(arguments.as_ptr()) })
+    answer(NUMBER, unsafe { Arguments::new(padded.as_ptr()) })
+}
+
+const UOI_FLAGS: u64 = 1;
+const UOI_NAME: u64 = 2;
+const UOI_TYPE: u64 = 3;
+const MARK: u32 = 0x5A5A_5A5A;
+
+/// 查一个窗口站、桌面的信息（文档「GetUserObjectInformationW」）：答的 BOOL、要几个字节、放进来的（`length` 是给的大小）
+fn information(calls: &Arc<TestCalls>, handle: u32, index: u64, length: u32) -> (u32, u32, Vec<u8>) {
+    let mut buffer = vec![0x5Au8; 64];
+    let mut needed = MARK;
+    let arguments =
+        [u64::from(handle), JUNK | index, buffer.as_mut_ptr() as u64, JUNK | u64::from(length), &raw mut needed as u64];
+    let ok = ask(calls, "NtUserGetObjectInformation", &arguments);
+    (ok, needed, buffer)
+}
+
+/// 放进来的 UTF-16 名字，到第一个 0 为止
+fn text(bytes: &[u8]) -> String {
+    let units: Vec<u16> = bytes.chunks(2).map(|c| u16::from_le_bytes([c[0], c[1]])).take_while(|&u| u != 0).collect();
+    String::from_utf16_lossy(&units)
 }
 
 /// 系统 DPI：100% 缩放是 96（文档「GetDpiForSystem」、USER_DEFAULT_SCREEN_DPI）；自己这个进程用伪句柄问
 #[test]
 fn system_dpi_is_96() {
     let calls = calls();
-    assert_eq!(ask(&calls, "NtUserGetSystemDpiForProcess", [u64::MAX, 0, 0, 0]), 96);
+    assert_eq!(ask(&calls, "NtUserGetSystemDpiForProcess", &[u64::MAX]), 96);
 }
 
 /// user32 交过来的回调表（A 版、W 版、worker 表、user32 自己的地址）记下来，以后回调 user32 用；答成功
@@ -28,6 +54,46 @@ fn client_procedures_are_kept() {
     let calls = calls();
     assert_eq!(calls.client_procedures(), None);
     let given = [0x1000, 0x2000, 0x3000, 0x7ff0_0000];
-    assert_eq!(ask(&calls, "NtUserInitializeClientPfnArrays", given), 0);
+    assert_eq!(ask(&calls, "NtUserInitializeClientPfnArrays", &given), 0);
     assert_eq!(calls.client_procedures(), Some(given));
+}
+
+/// 进程的窗口站、线程的桌面（第七轮探路，ADR 0214「后来」）：真 Windows 的 Window/station 是 WinSta0、看得见（WSF_VISIBLE），
+/// Window/desktop 是 Default（tools/nt-answers/window/ 两份）。窗口站每次问是同一个句柄（文档「GetProcessWindowStation」：
+/// 不要关它），桌面是另一个；问别的线程号的没做，答空。
+#[test]
+fn the_process_is_on_winsta0_and_the_thread_on_default() {
+    let thread = Arc::new(Thread::new(0));
+    let _entered = thread.enter();
+    let calls = calls();
+    let station = ask(&calls, "NtUserGetProcessWindowStation", &[]);
+    assert_ne!(station, 0);
+    assert_eq!(ask(&calls, "NtUserGetProcessWindowStation", &[]), station, "每次是同一个");
+    let desktop = ask(&calls, "NtUserGetThreadDesktop", &[JUNK | thread.id()]);
+    assert!(desktop != 0 && desktop != station);
+    assert_eq!(ask(&calls, "NtUserGetThreadDesktop", &[thread.id()]), desktop, "每次是同一个");
+    assert_eq!(ask(&calls, "NtUserGetThreadDesktop", &[thread.id() + 4]), 0, "别的线程号");
+
+    // 名字连末尾的 0 一起算字节（Wine 是这样，线索；真 Windows 的窗口题只看了名字）
+    let (ok, needed, bytes) = information(&calls, station, UOI_NAME, 64);
+    assert_eq!((ok, needed, text(&bytes)), (1, 16, "WinSta0".to_string()));
+    let (ok, needed, bytes) = information(&calls, desktop, UOI_NAME, 64);
+    assert_eq!((ok, needed, text(&bytes)), (1, 16, "Default".to_string()));
+    let (ok, _, bytes) = information(&calls, station, UOI_TYPE, 64);
+    assert_eq!((ok, text(&bytes)), (1, "WindowStation".to_string()));
+    let (ok, _, bytes) = information(&calls, desktop, UOI_TYPE, 64);
+    assert_eq!((ok, text(&bytes)), (1, "Desktop".to_string()));
+
+    // USEROBJECTFLAGS：fInherit、fReserved、dwFlags 各 4 个字节；看得见的窗口站 dwFlags 有 WSF_VISIBLE（1）
+    let (ok, needed, bytes) = information(&calls, station, UOI_FLAGS, 12);
+    assert_eq!((ok, needed), (1, 12));
+    assert_eq!(u32::from_le_bytes(bytes[8..12].try_into().unwrap()) & 1, 1);
+
+    // 给的地方不够：答 FALSE，要几个字节照样写，名字一个字节也不放（文档「GetUserObjectInformationW」的 lpnLengthNeeded）
+    let (ok, needed, bytes) = information(&calls, station, UOI_NAME, 15);
+    assert_eq!((ok, needed, bytes[0]), (0, 16, 0x5A));
+    // 不认识的类、不是窗口站桌面的句柄：FALSE
+    assert_eq!(information(&calls, station, 99, 64).0, 0);
+    let (events, _) = events(&calls, "0");
+    assert_eq!(information(&calls, events[0] as u32, UOI_NAME, 64).0, 0);
 }
