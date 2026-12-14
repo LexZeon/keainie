@@ -1,0 +1,219 @@
+// SPDX-License-Identifier: LGPL-2.1-or-later
+//! 共享数据页里的时间（ADR 0231）。程序读 GetTickCount、GetTickCount64、QueryInterruptTime 不进系统调用，直接读 0x7ffe0000 上的几格
+//! （[`crate::wine::SHARED_TICK_COUNT`] 那几个）。底座在 Mac 这一侧开一条线程，每隔一段时间写一次；多久写一次默认是系统时钟的一格，
+//! 15.625 毫秒（[`base_nt::info::TICK`]，文档「GetTickCount」：精度受系统时钟限制，一般 10～16 毫秒）。
+
+use crate::wine::{
+    SHARED_INTERRUPT_TIME, SHARED_SYSTEM_TIME, SHARED_TICK_COUNT, SHARED_TICK_COUNT_LOW_DEPRECATED,
+    SHARED_TICK_COUNT_MULTIPLIER,
+};
+use std::io;
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::time::Duration;
+
+/// 多久写一次，100 纳秒为单位
+static PERIOD: AtomicU64 = AtomicU64::new(base_nt::info::TICK);
+
+/// 三格的 64 位时间：Low、High1、High2
+pub type Time = [AtomicU32; 3];
+
+/// 写一个 64 位的时间。读的一方先读 High1、再读 Low、最后读 High2，两个 High 一样才算数（[`load`]）；
+/// 所以这里反过来：先 High2、再 Low、最后 High1，每一格都是 Release，前面写的一定先被看见。
+/// 读到的 High1 是新的，Low 和 High2 也就是新的（或者更新的）；读到一半正在写，两个 High 就对不上，重读
+pub fn store(time: &Time, value: u64) {
+    let high = (value >> 32) as u32;
+    time[2].store(high, Ordering::Release);
+    time[0].store(value as u32, Ordering::Release);
+    time[1].store(high, Ordering::Release);
+}
+
+/// 照借来的 kernelbase 的 GetTickCount64 那样读（`dlls/kernelbase/sync.c` 196–201 行）
+pub fn load(time: &Time) -> u64 {
+    loop {
+        let high = time[1].load(Ordering::Acquire);
+        let low = time[0].load(Ordering::Acquire);
+        if time[2].load(Ordering::Acquire) == high {
+            return u64::from(high) << 32 | u64::from(low);
+        }
+        std::hint::spin_loop();
+    }
+}
+
+/// 这一页里 `offset` 那一格的时间
+///
+/// # Safety
+/// `page` 指着一直在、能读写的一页，`offset` 按 4 对齐、后面还有 12 字节
+unsafe fn at(page: *mut u8, offset: usize) -> &'static Time {
+    // 安全：见上；AtomicU32 和 u32 一样大、一样对齐
+    unsafe { &*page.add(offset).cast::<Time>() }
+}
+
+/// 写一次：中断时间（就是 NtQueryPerformanceCounter 用的那个 Mac 的钟）、系统时间（1601 年起）、TickCount（中断时间的毫秒数）。
+/// 次序照 Wine 的服务器：系统时间、中断时间、TickCount（`server/fd.c` 404–415 行）
+///
+/// # Safety
+/// `page` 指着一直在、能读写的一页
+pub unsafe fn update(page: *mut u8, interrupt: u64, system: u64) {
+    // 安全：时间那几格都在这一页里、按 4 对齐
+    unsafe {
+        store(at(page, SHARED_SYSTEM_TIME), system);
+        store(at(page, SHARED_INTERRUPT_TIME), interrupt);
+        let tick = interrupt / 10_000;
+        store(at(page, SHARED_TICK_COUNT), tick);
+        AtomicU32::from_ptr(page.add(SHARED_TICK_COUNT_LOW_DEPRECATED).cast()).store(tick as u32, Ordering::Release);
+    }
+}
+
+/// 现在的中断时间、系统时间
+fn now() -> (u64, u64) {
+    (crate::calls::counter(), crate::calls::now())
+}
+
+/// 程序看得见这一页以前：填好乘数、写第一次
+///
+/// # Safety
+/// `page` 指着一直在、能读写的一页
+pub unsafe fn prepare(page: *mut u8) {
+    let (interrupt, system) = now();
+    // 安全：见上
+    unsafe {
+        page.add(SHARED_TICK_COUNT_MULTIPLIER).cast::<u32>().write(1 << 24);
+        update(page, interrupt, system);
+    }
+}
+
+struct Page(*mut u8);
+// 安全：只是一个地址，那一页一直在；里面每一格都按原子的读写
+unsafe impl Send for Page {}
+
+/// 一下一下地等，每隔 [`PERIOD`] 一下。用 kqueue 的周期定时器（man kqueue：EVFILT_TIMER、NOTE_NSECONDS），带 NOTE_CRITICAL，
+/// macOS 不拿它和别的定时器合并：实测 15.625 毫秒一下时每一步 15.4～15.9 毫秒（12 个核都占满时 14.4～16.6）。
+/// `thread::sleep` 睡 15.625 毫秒平均要 21.5 毫秒，把线程的服务质量调到最高也一样（ADR 0231）
+struct Ticker(libc::c_int);
+
+impl Ticker {
+    fn new() -> Option<Ticker> {
+        // 安全：要一个新的 kqueue，失败答 -1
+        let queue = unsafe { libc::kqueue() };
+        if queue < 0 {
+            return None;
+        }
+        let ticker = Ticker(queue);
+        let nanoseconds = PERIOD.load(Ordering::Relaxed) * 100;
+        let timer = libc::kevent {
+            ident: 1,
+            filter: libc::EVFILT_TIMER,
+            flags: libc::EV_ADD | libc::EV_ENABLE,
+            fflags: libc::NOTE_NSECONDS | libc::NOTE_CRITICAL,
+            data: nanoseconds as isize,
+            udata: std::ptr::null_mut(),
+        };
+        // 安全：只交一个改动、不收事件
+        let added = unsafe { libc::kevent(queue, &timer, 1, std::ptr::null_mut(), 0, std::ptr::null()) };
+        (added == 0).then_some(ticker)
+    }
+
+    /// 等下一下；kqueue 出了错答 false
+    fn wait(&self) -> bool {
+        // 安全：只往自己栈上的一个事件里收
+        let mut event: libc::kevent = unsafe { std::mem::zeroed() };
+        loop {
+            // 安全：同上，一直等到有一下
+            match unsafe { libc::kevent(self.0, std::ptr::null(), 0, &mut event, 1, std::ptr::null()) } {
+                1 => return true,
+                -1 if io::Error::last_os_error().kind() == io::ErrorKind::Interrupted => continue,
+                _ => return false,
+            }
+        }
+    }
+}
+
+impl Drop for Ticker {
+    fn drop(&mut self) {
+        // 安全：自己开的 kqueue
+        unsafe { libc::close(self.0) };
+    }
+}
+
+/// 开一条线程一直写，每隔 [`PERIOD`] 一次。kqueue 用不了时按时刻表睡：每一步不准，平均快慢还是对的
+///
+/// # Safety
+/// `page` 指着一直在、能读写的一页（这个 Mac 进程结束以前都在）
+pub unsafe fn start(page: *mut u8) -> io::Result<()> {
+    let page = Page(page);
+    std::thread::Builder::new().name("keainie-clock".into()).spawn(move || {
+        let page = page;
+        let write = || {
+            let (interrupt, system) = now();
+            // 安全：start 的调用者保证这一页一直在
+            unsafe { update(page.0, interrupt, system) };
+        };
+        if let Some(ticker) = Ticker::new() {
+            while ticker.wait() {
+                write();
+            }
+        }
+        let mut due = std::time::Instant::now();
+        loop {
+            due += Duration::from_nanos(PERIOD.load(Ordering::Relaxed) * 100);
+            std::thread::sleep(due.saturating_duration_since(std::time::Instant::now()));
+            write();
+        }
+    })?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::AtomicBool;
+    use std::sync::Arc;
+
+    /// 一条线程一直写、跨过低 32 位回绕的值，另一条照 GetTickCount64 的读法读：读到的每一个都是写过的（写的值高低两半有关系，撕开的就对不上），
+    /// 而且不往回走
+    #[test]
+    fn a_reader_never_sees_half_a_time() {
+        let time = Arc::new([AtomicU32::new(0), AtomicU32::new(0), AtomicU32::new(0)]);
+        // 写的值：高 32 位 h，低 32 位从 0xffff_fff0 往上走、回绕时高位加一
+        let value = |n: u64| 0x7_ffff_fff0 + n;
+        store(&time, value(0));
+        let done = Arc::new(AtomicBool::new(false));
+        let writer = {
+            let (time, done) = (time.clone(), done.clone());
+            std::thread::spawn(move || {
+                for n in 0..2_000_000u64 {
+                    store(&time, value(n % 64));
+                    if n % 64 == 63 {
+                        store(&time, value(0));
+                    }
+                }
+                done.store(true, Ordering::Release);
+            })
+        };
+        let mut reads = 0u64;
+        while !done.load(Ordering::Acquire) {
+            let seen = load(&time);
+            assert!((value(0)..value(64)).contains(&seen), "读到撕开的 {seen:#x}");
+            reads += 1;
+        }
+        writer.join().unwrap();
+        assert!(reads > 0);
+    }
+
+    /// 写一次：TickCount 是中断时间的毫秒数，旧的那一格是它的低 32 位
+    #[test]
+    fn one_update_fills_every_clock() {
+        let mut page = vec![0u32; 0x400];
+        let at = page.as_mut_ptr().cast::<u8>();
+        // 安全：自己的一块内存，比一页大
+        unsafe {
+            prepare(at);
+            update(at, 0x1_2345_6789_0000, 0x01dc_0000_0000_0000);
+            assert_eq!(load(super::at(at, SHARED_INTERRUPT_TIME)), 0x1_2345_6789_0000);
+            assert_eq!(load(super::at(at, SHARED_SYSTEM_TIME)), 0x01dc_0000_0000_0000);
+            assert_eq!(load(super::at(at, SHARED_TICK_COUNT)), 0x1_2345_6789_0000 / 10_000);
+        }
+        assert_eq!(page[SHARED_TICK_COUNT_LOW_DEPRECATED / 4], (0x1_2345_6789_0000u64 / 10_000) as u32);
+        assert_eq!(page[SHARED_TICK_COUNT_MULTIPLIER / 4], 1 << 24);
+    }
+}

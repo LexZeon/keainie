@@ -2846,8 +2846,8 @@ pub(crate) fn machine() -> Machine {
 }
 
 /// 看时间的计数器（ADR 0204）：Mac 的 `CLOCK_MONOTONIC_RAW`（`man clock_gettime`：只增不减、不受校时影响、睡眠时也走），
-/// 换成 100 纳秒，单位和 [`info::PERFORMANCE_FREQUENCY`] 对得上。
-fn counter() -> u64 {
+/// 换成 100 纳秒，单位和 [`info::PERFORMANCE_FREQUENCY`] 对得上。共享数据页里的中断时间也用它（[`crate::clock`]）。
+pub(crate) fn counter() -> u64 {
     let mut now = libc::timespec { tv_sec: 0, tv_nsec: 0 };
     // 安全：只往自己栈上的 timespec 写；这个时钟在 macOS 上一直有，读不了就答 0
     if unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC_RAW, &mut now) } != 0 {

@@ -213,6 +213,7 @@
 | [0228](0228-window-classes.md) | 窗口类：补问 7 道（顾问提醒），类的原子在窗口系统自己那张表里、和注册的窗口消息、剪贴板格式共用，不在全局原子表；照 ADR 0227 做类表和注册、查、注销，错误码写进 TEB；类的题 38 道对 37 道 |
 | [0229](0229-user-callbacks.md) | 用户态回调：照 Wine 的 ntdll 在程序的栈上摆头、从 KiUserCallbackDispatcher 开始执行，回调里能再进系统调用、能套着开，NtCallbackReturn 带着数据跳回开它的那一层；顺带改掉类题里 3 处恒假的比较 |
 | [0230](0230-create-hidden-window.md) | 建一个看不见的窗口：窗口表和 32 位句柄，照真 Windows 先后发 WM_GETMINMAXINFO、WM_NCCREATE、WM_NCCALCSIZE、WM_CREATE（4 号回调），DefWindowProc 照文档的边框指标算客户区；建窗口的三道题和真 Windows 一样 |
+| [0231](0231-shared-data-time.md) | 共享数据页里的时间走起来：TickCount、中断时间、系统时间同一块内存放两处，先写 High2、再 Low、最后 High1；kqueue 周期定时器加 NOTE_CRITICAL 每 15.625 毫秒写一次（实测每步 15.4～15.9 毫秒，闲着时约 0.2% 一个核）；整卷加 5 道 SharedTime，1619 / 1684 |
 | [0214](0214-own-window-layer.md) | 窗口层自己写：底座直接答 win32u 的系统调用，窗口用 AppKit 建，不对接 wineserver 的窗口协议、不借 winemac.drv（第三轮探路实测：最小窗口 49 种系统调用、去掉注册表 276 次请求；慢在 Cocoa 主线程、输入法窗、显示设备刷新，不在请求次数上） | 已采用 |
 | [0213](0213-ui-text-in-replaceable-language-files.md) | 界面文字放进可替换的语言文件（用户 2026-12-13 要的）：给用户看的字和代码分开，每种语言一个纯文本文件，中文是原文和退路、先加英文；App 用苹果的本地化，另认用户自己的语言文件夹；App 读 CLI 只走 `--json`；新字走语言文件，旧字先搬 App 再搬 CLI | 已采用 |
 | [0212](0212-explore-rounds-and-lighter-records.md) | 分探路轮和定型轮（每 4 轮：2 轮底座定型、1 轮探路、1 轮主线；探路在本机分支上做，不推不合并、不走门禁，没成写一行）；只有方向、架构、难改的决定才写新 ADR，小步骤写提交说明或原 ADR 的「后来」；没证据的风险先记 BACKLOG，误关游戏、丢数据照旧插队 | 已采用 |

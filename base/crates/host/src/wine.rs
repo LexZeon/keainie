@@ -231,6 +231,21 @@ pub const CREATE_WINDOW_ARGUMENTS: usize = 17;
 /// Wine 的 win32u 失败时自己写它（RtlSetLastWin32Error），借来的 user32 大多不再设，底座的窗口调用要写（ADR 0228）
 pub const TEB_LAST_ERROR: u64 = 0x68;
 
+/// 共享数据页（0x7ffe0000）里时间的几格（ADR 0231）。程序不进系统调用、直接读：借来的 kernelbase 的 GetTickCount、GetTickCount64、
+/// QueryInterruptTime（Wine 11.0 `dlls/kernelbase/sync.c` 185–219 行）、ntdll 的 NtGetTickCount、RtlQueryUnbiasedInterruptTime
+/// （`dlls/ntdll/time.c` 405、475–478 行）。位置照 Wine 的 `include/ddk/wdm.h` 1247–1321 行（LGPL，只当对接线索）。
+/// 64 位的时间是三格：Low、High1、High2（每格 4 字节）。上面几个函数都先读 High1、再读 Low、最后读 High2，两个 High 不一样就重读，
+/// 所以写的一方反过来：先 High2、再 Low、最后 High1（[`crate::clock`]）。
+pub const SHARED_TICK_COUNT_LOW_DEPRECATED: usize = 0x000;
+/// 旧的算法是 TickCountLowDeprecated 乘它、右移 24 位；Wine 填 1 << 24（`dlls/ntdll/unix/virtual.c` 4455 行），上面那一格就直接是毫秒
+pub const SHARED_TICK_COUNT_MULTIPLIER: usize = 0x004;
+/// 中断时间：100 纳秒为单位（文档「QueryInterruptTime」）
+pub const SHARED_INTERRUPT_TIME: usize = 0x008;
+/// 系统时间：1601 年起的 100 纳秒数
+pub const SHARED_SYSTEM_TIME: usize = 0x014;
+/// TickCount：借来的 kernelbase 不管乘数，直接当毫秒数（`dlls/kernelbase/sync.c` 184、200 行的注释）
+pub const SHARED_TICK_COUNT: usize = 0x320;
+
 /// 窗口类那几个调用的参数（ADR 0228，`include/ntuser.h`，`dlls/user32/class.c` 怎么调）：
 /// - `NtUserRegisterClassExWOW(WNDCLASSEXW *, UNICODE_STRING *名字, UNICODE_STRING *版本, struct client_menu_name *, fnid, flags, DWORD *wow)`：
 ///   fnid 不是 0 是系统里的类，flags 1 是 A 版注册的，答原子；

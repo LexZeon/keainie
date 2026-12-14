@@ -348,3 +348,4 @@
 | 2026-12-14 | 体检报告（keainie doctor）的文字搬进语言文件，中文不变，换成英文时整份都是英文 | [ADR 0213](docs/adr/0213-ui-text-in-replaceable-language-files.md) |
 | 2026-12-14 | 底座能在系统调用里回到程序那一侧执行一段代码再回来了（用户态回调），建窗口要靠它；分数不变 | [ADR 0229](docs/adr/0229-user-callbacks.md) |
 | 2026-12-14 | 底座第一次建出了窗口（还看不见）：建窗口时程序收到的四个消息、客户区大小都和真 Windows 一样；窗口题 194 → 197 | [ADR 0230](docs/adr/0230-create-hidden-window.md) |
+| 2026-12-14 | 底座里程序看到的时间会走了（以前一直停在 0）：每 15.6 毫秒一格，和真 Windows 一样；整卷 1619 / 1684，窗口探针跑完全程 | [ADR 0231](docs/adr/0231-shared-data-time.md) |

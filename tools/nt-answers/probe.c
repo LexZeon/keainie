@@ -523,6 +523,51 @@ static void system_facts(ULONG_PTR *f)
 static LONGLONG file_time(void) { FILETIME t; GetSystemTimeAsFileTime(&t); return (LONGLONG)t.dwHighDateTime << 32 | t.dwLowDateTime; }
 static void wait_ms(ULONG ms) { Sleep(ms); }
 #include "q_info.h"
+/* 文档「GetTickCount」：开机以来的毫秒数，精度受系统时钟限制，一般 10～16 毫秒走一格；「GetTickCount64」一样，不回绕；
+ * 「QueryInterruptTime」「QueryUnbiasedInterruptTime」：中断时间，100 纳秒为单位，每个时钟中断走一格。
+ * 程序不进系统调用、直接读共享数据页里的这几格（借来的 kernelbase 也这样读），ADR 0231。用的是 kernel32，只有「整卷」有。
+ * 每次转圈都有上限：一秒内看不到它走就算不走 */
+static void (WINAPI *pQueryInterruptTime)(ULONGLONG *);
+static void q_tick_count(void)
+{
+    DWORD a, b, start, step, low = 0xffffffff, high = 0; ULONGLONG t64, it = 0, unbiased = 0; LONGLONG diff;
+    int i, n, moved = 0, same = 0; BOOL ok;
+    HMODULE base = GetModuleHandleW(L"kernelbase.dll");
+
+    /* 走不走：转到它变一下（最多一秒，看 QueryPerformanceCounter） */
+    LARGE_INTEGER c0, c, f; QueryPerformanceFrequency(&f); QueryPerformanceCounter(&c0);
+    a = GetTickCount();
+    do { b = GetTickCount(); QueryPerformanceCounter(&c); } while (b == a && c.QuadPart - c0.QuadPart < f.QuadPart);
+    moved = b != a;
+    SAY("SharedTime/tick_moves", "%d", moved);
+    /* 一格多大：接着看 10 次变化，最小一步、最大一步（被换下去的话会大，只问在不在 100 毫秒以内） */
+    for (i = 0; moved && i < 10; i++)
+    {
+        start = b; QueryPerformanceCounter(&c0);
+        do { b = GetTickCount(); QueryPerformanceCounter(&c); } while (b == start && c.QuadPart - c0.QuadPart < f.QuadPart);
+        step = b - start;
+        if (step < low) low = step;
+        if (step > high) high = step;
+    }
+    SAY("SharedTime/tick_step", "low_10_to_16=%d high_under_100=%d", low >= 10 && low <= 16, high < 100);
+    /* GetTickCount64 的低 32 位就是 GetTickCount（两次中间可能刚好走一格，试 3 次） */
+    for (n = 0; n < 3 && !same; n++) { t64 = GetTickCount64(); same = (DWORD)t64 == GetTickCount(); }
+    SAY("SharedTime/tick64_low_part_is_tick_count", "%d", same);
+    /* 和中断时间是同一个钟：毫秒数差不过两格 */
+    pQueryInterruptTime = base ? (void *)GetProcAddress(base, "QueryInterruptTime") : NULL;
+    if (pQueryInterruptTime)
+    {
+        t64 = GetTickCount64(); pQueryInterruptTime(&it);
+        diff = (LONGLONG)(it / 10000) - (LONGLONG)t64;
+        SAY("SharedTime/tick_same_clock_as_interrupt_time", "%d", diff >= -32 && diff <= 32);
+        /* 不算睡眠的中断时间不比算睡眠的大 */
+        /* 先调完再打：参数的求值次序 C 不管 */
+        pQueryInterruptTime(&it); ok = QueryUnbiasedInterruptTime(&unbiased);
+        SAY("SharedTime/unbiased_not_after_interrupt_time", "%d %d", ok, unbiased > 0 && unbiased <= it + 320000);
+    }
+    else SAY("SharedTime/tick_same_clock_as_interrupt_time", "no_QueryInterruptTime");
+}
+
 static HANDLE process_token(ULONG access) { HANDLE t; return OpenProcessToken(GetCurrentProcess(), access, &t) ? t : NULL; }
 #include "q_token.h"
 
@@ -533,6 +578,7 @@ static void q_info(void)
     q_token();
     q_token_open();
     q_system_time();
+    q_tick_count();
 }
 
 /* 文档「NtQuerySection」：基址、分配属性、大小。页面没写类别的编号，0 是试出来的：结果和页面上的结构对得上 */

@@ -53,10 +53,37 @@ pub fn prepare() -> Result<(), Error> {
         return Err(Error::NotLow { at, slide });
     }
     place(LOW.start, LOW.end - LOW.start, libc::PROT_NONE)?;
-    page_with(SYSTEM_CALL_FLAG as usize, 1u8)?;
+    shared_data()?;
     page_with(DISPATCHER_POINTER as usize, keainie_base_entry as *const () as usize)?;
     *done = true;
     Ok(())
+}
+
+/// 共享数据页（ADR 0129、0231）：系统调用那一格是 1，时间那几格一直在走。同一块内存放两处：0x7ffe0000 那处只读，程序看；
+/// 另一处只有底座知道，[`crate::clock`] 的线程往那里写。Windows 上程序也不能改这一页。
+fn shared_data() -> Result<(), Error> {
+    let page = SYSTEM_CALL_FLAG as usize & !(PAGE - 1);
+    let both = libc::PROT_READ | libc::PROT_WRITE;
+    // 安全：要一页新的，不碰别的
+    let writer = unsafe { libc::mmap(ptr::null_mut(), PAGE, both, libc::MAP_PRIVATE | libc::MAP_ANON, -1, 0) };
+    if writer == libc::MAP_FAILED {
+        return Err(Error::Memory(io::Error::last_os_error()));
+    }
+    let writer = writer.cast::<u8>();
+    // 安全：刚要来的一页，这个 Mac 进程结束以前一直留着
+    unsafe {
+        writer.add(SYSTEM_CALL_FLAG as usize - page).write(1);
+        crate::clock::prepare(writer);
+    }
+    if !crate::pages::same_memory(page as u64, writer as u64, PAGE as u64) {
+        return Err(Error::Memory(io::Error::other("共享数据页放不到 0x7ffe0000")));
+    }
+    // 安全：prepare 已经确认这一段是自己的
+    if unsafe { libc::mprotect(page as *mut _, PAGE, libc::PROT_READ) } != 0 {
+        return Err(Error::Memory(io::Error::last_os_error()));
+    }
+    // 安全：同上，writer 一直留着
+    unsafe { crate::clock::start(writer) }.map_err(Error::Memory)
 }
 
 /// 在 `at` 所在的那一页放 `value`，别处是 0，然后改成只读：Windows 上程序也不能改这一页。

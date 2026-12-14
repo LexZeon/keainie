@@ -10,6 +10,7 @@ pub mod blocks;
 pub mod callback;
 pub mod calls;
 pub mod child;
+pub mod clock;
 pub mod display;
 pub mod files;
 pub mod gdi;

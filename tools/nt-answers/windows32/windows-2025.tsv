@@ -1425,6 +1425,11 @@ NtQueryPerformanceCounter/frequency_misaligned_by_4	00000000 written=1
 NtQueryPerformanceCounter/counter_readonly	C0000005 frequency_written=0
 NtQueryPerformanceCounter/frequency_readonly	C0000005 counter_written=0
 NtQueryPerformanceCounter/frequency_unmapped	C0000005 counter_written=0
+SharedTime/tick_moves	1
+SharedTime/tick_step	low_10_to_16=1 high_under_100=1
+SharedTime/tick64_low_part_is_tick_count	1
+SharedTime/tick_same_clock_as_interrupt_time	1
+SharedTime/unbiased_not_after_interrupt_time	1 1
 NtOpenDirectoryObject/root	00000000
 NtOpenDirectoryObject/base_named_objects	00000000
 NtOpenDirectoryObject/other_case	00000000

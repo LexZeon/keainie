@@ -334,7 +334,7 @@
     window.c 没做的调用 23 → 20 种，下一个是 `NtUserCallOneParam`（子号 9 系统指标，屏幕还答成 C0000002 当成的数）。整卷 1538 / 1603 不变。
     主线轮（第六轮界面文字）做完了：CLI 和 App 挑语言、读语言文件的规矩照 Codex T-245 对齐（ADR 0213「后来」第六轮）。
     **原子定型轮做完了（ADR 0217）**：`NtAddAtom`、`NtFindAtom`、`NtDeleteAtom`、`NtQueryInformationAtom`，第四十八批 59 道（`q_atom.h`）全对。
-    整卷 **1614 / 1679**（2026-12-14 原子到头的 17 道进卷以后；以前 1597 / 1662）、补丁版 **1620**，按调用 **54 / 60**；记事本缺的调用 23 → 22 种，下一个是 `NtGdiCreateBitmap`、`NtGdiCreatePatternBrushInternal`。
+    整卷 **1619 / 1684**（2026-12-14 共享页时间的 5 道进卷以后，ADR 0231；以前 1614 / 1679）、补丁版 **1620**，按调用 **55 / 61**；记事本缺的调用 23 → 22 种，下一个是 `NtGdiCreateBitmap`、`NtGdiCreatePatternBrushInternal`。
     原子表先放在进程里（子进程看不到父进程加的）。题里 GlobalAtom/ 问 Win32 那一层，计分单算一项。
     **查信号量、互斥体计数上锁做完了**（ADR 0216「后来」，Codex T-248）：全都要拿到一半时别的线程查计数不会再看到 01（1497、1485 轮 → 0 轮）。
     T-248 另一条（任一等待先放首后放尾、可能取到尾留下首）要真 Windows 才能定，先不改。
@@ -380,9 +380,14 @@
     **定型轮 ⑥ 做完了**（[ADR 0230](adr/0230-create-hidden-window.md)）：窗口表、NtUserCreateWindowEx（照真 Windows 发 0024 0081 0083 0001）、
     DefWindowProc 的 NCCREATE、NCCALCSIZE（照文档的边框指标，304×201 和真 Windows 一样）、NtUserCallHwnd / CallHwndParam 的几个子号。
     window.exe 上建窗口的三道题和真 Windows 一字不差，窗口题 194 / 212 → 197 / 217。往下卡在消息循环：共享数据页里的时间不走，GetTickCount 不动，转不出来。
-    **下一轮是底座第 3 轮：共享数据页的时间走起来**（TickCount、InterruptTime、SystemTime，文档「KUSER_SHARED_DATA」只有部分公开，
-    位置照借来的 ntdll 读哪几格；先写测试量 GetTickCount 会不会动、多久走一次）。做完 window.exe 能跑过消息循环，再往下是显示和消息。
-    第一条命令：`grep -rn "user_shared_data\|TickCount\|InterruptTime" ~/.keainie/build/wine-cx/src/wine/dlls/ntdll/time.c | head`。
+    **共享数据页的时间走起来了**（[ADR 0231](adr/0231-shared-data-time.md)）：同一块内存放两处，先写 High2、再 Low、最后 High1（顾问提醒，测试压过并发读），
+    kqueue 周期定时器加 NOTE_CRITICAL 每 15.625 毫秒写一次（实测每步 15.4～15.9 毫秒；thread::sleep 平均要 21.5 毫秒），闲着时约 0.2% 一个核。
+    整卷加 5 道 SharedTime（真 Windows 两版一样），1619 / 1684、按调用 55 / 61。window.exe 跑过消息循环，0.33 秒答完，窗口题 198 / 225。
+    **下一轮是主线轮**：mcp.rs 的界面文字搬进语言文件（Codex T-258 的表：45 个界面键照现有办法，38 个给 AI 助手的说明键只用随包的那份、外部译文不能盖掉）。
+    第一条命令：`ls ~/Desktop/codex-沟通桥/研究成果/Codex/成品/T-258/; grep -c "[一-龥]" src/mcp.rs`。
+    **再下一轮底座**：先收 Codex T-260 的两条（回调机器帧的 rip 照 Wine 取入口里第一个返回处 0x14；线程在回调里结束时出口清掉 CALL 和 callback），
+    再做显示和销毁窗口：NtUserShowWindow、NtUserDestroyWindow 和 IsWindow 一起（`after_destroy` 现在是碰巧对）、NtUserPeekMessage。
+    计时精度（NtSetTimerResolution）等问过真 Windows 再做：借来的 kernel32 的 timeBeginPeriod 不调它，timeGetTime 读计数器本来就是毫秒级。
     之后一轮主线（mcp.rs 的界面文字，Codex T-258 交了表：45 个界面键、38 个给 AI 助手的说明键，后一类要不要能被外部译文盖掉先定）。
     GDI 对象（Codex T-247 的题稿在桥上 `研究成果/Codex/成品/T-247/`）。顾问提醒（ADR 0214 第 1 条，按游戏那一片划范围）：
     题分两半，先问游戏窗口要的那一半（GetStockObject 的画刷、系统颜色画刷 COLOR_WINDOW+1、GetDC/ReleaseDC、BeginPaint/EndPaint、擦背景的 FillRect）；

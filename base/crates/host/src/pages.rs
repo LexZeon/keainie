@@ -174,6 +174,17 @@ extern "C" {
 const VM_FLAGS_OVERWRITE: libc::c_int = 0x4000;
 const VM_INHERIT_NONE: libc::c_uint = 2;
 
+/// 让 `at` 那一段和 `from` 那一段是同一块内存（不抄，一边写另一边看得见），`at` 那里原来的换掉。能做什么照 `from` 的，要改另外 `mprotect`
+pub(crate) fn same_memory(at: u64, from: u64, size: u64) -> bool {
+    let (mut to, mut now, mut most) = (at, 0, 0);
+    // 不带 VM_FLAGS_ANYWHERE，就是固定在 at
+    // 安全：调用者保证 at 那一段是自己的、可以换掉
+    unsafe {
+        let me = mach_task_self_;
+        mach_vm_remap(me, &mut to, size, 0, VM_FLAGS_OVERWRITE, me, from, 0, &mut now, &mut most, VM_INHERIT_NONE) == 0
+    }
+}
+
 impl Pages for MacPages {
     type Source = MacSource;
 
@@ -265,16 +276,8 @@ impl Pages for MacPages {
             unsafe { (copy as *mut u8).copy_from_nonoverlapping(at as *const u8, size as usize) };
             access == plain || self.allow(copy, size, access)
         };
-        let done = copied && {
-            let (mut to, mut now, mut most) = (at, 0, 0);
-            // 不带 VM_FLAGS_ANYWHERE，就是固定在 at
-            let flags = VM_FLAGS_OVERWRITE;
-            // 安全：换掉的是程序自己的内存
-            unsafe {
-                let me = mach_task_self_;
-                mach_vm_remap(me, &mut to, size, 0, flags, me, copy, 0, &mut now, &mut most, VM_INHERIT_NONE) == 0
-            }
-        };
+        // 换掉的是程序自己的内存
+        let done = copied && same_memory(at, copy, size);
         self.release(copy, size);
         done
     }
