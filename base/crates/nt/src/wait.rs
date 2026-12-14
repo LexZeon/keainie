@@ -15,9 +15,10 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use crate::handles::{Handle, Handles, Opened, CURRENT_PROCESS, CURRENT_THREAD};
+use crate::mutant::{Basic, MUTANT_QUERY_STATE};
 use crate::process::Process;
 use crate::thread::Thread;
-use crate::{Host, Memory, Object, Semaphore, Status, Taken, SEMAPHORE_MODIFY_STATE, SEMAPHORE_QUERY_STATE};
+use crate::{Host, Memory, Mutant, Object, Semaphore, Status, Taken, SEMAPHORE_MODIFY_STATE, SEMAPHORE_QUERY_STATE};
 
 /// 文档「Synchronization Object Security and Access Rights」：等要这个权限
 pub const SYNCHRONIZE: u32 = 0x10_0000;
@@ -50,8 +51,9 @@ pub fn wait_for_single<H: Host>(
         },
     };
     match signaled(handles, handle) {
-        Ok(true) => Wait::Done(Status::SUCCESS),
-        Ok(false) => match timeout {
+        Ok(Got::Yes) => Wait::Done(Status::SUCCESS),
+        Ok(Got::Abandoned) => Wait::Done(Status::ABANDONED),
+        Ok(Got::No) => match timeout {
             None => Wait::Forever,
             Some(value) => left(value, now).map_or(Wait::Done(Status::TIMEOUT), Wait::Sleep),
         },
@@ -60,10 +62,10 @@ pub fn wait_for_single<H: Host>(
 }
 
 /// 触发了没有。自动重置的事件等到了就复原（文档「EVENT_TYPE」，/auto_set）。
-fn signaled<H: Host>(handles: &Handles<Object<H>>, handle: Handle) -> Result<bool, Status> {
+fn signaled<H: Host>(handles: &Handles<Object<H>>, handle: Handle) -> Result<Got, Status> {
     match handle {
         // 伪句柄什么权限都有；自己这个进程、这条线程还在跑，没触发（/current_process、/current_thread）
-        CURRENT_PROCESS | CURRENT_THREAD => Ok(false),
+        CURRENT_PROCESS | CURRENT_THREAD => Ok(Got::No),
         handle => ready(&waitable(handles, handle)?, true),
     }
 }
@@ -77,22 +79,50 @@ fn waitable<H: Host>(handles: &Handles<Object<H>>, handle: Handle) -> Result<Obj
     Ok(opened.object)
 }
 
-/// 触发了没有；`take` 时自动重置的事件等到了就复原。不能等的东西答 C0000022。
-fn ready<H: Host>(object: &Object<H>, take: bool) -> Result<bool, Status> {
+/// 等的一个东西现在的样子
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Got {
+    /// 没触发
+    No,
+    /// 触发了（`take` 时拿到了）
+    Yes,
+    /// 拿到的是被放弃的互斥体（答 0x80，[`Status::ABANDONED`]）
+    Abandoned,
+}
+
+impl From<bool> for Got {
+    fn from(yes: bool) -> Got {
+        if yes {
+            Got::Yes
+        } else {
+            Got::No
+        }
+    }
+}
+
+/// 触发了没有；`take` 时自动重置的事件等到了就复原，信号量减一，互斥体归调用的线程。不能等的东西答 C0000022。
+fn ready<H: Host>(object: &Object<H>, take: bool) -> Result<Got, Status> {
     match object {
-        Object::Event(event) if take => Ok(event.take()),
-        Object::Event(event) => Ok(event.is_set()),
+        Object::Event(event) if take => Ok(event.take().into()),
+        Object::Event(event) => Ok(event.is_set().into()),
         // 信号量计数大于 0 就算触发，等到一次减 1（文档「Semaphore Objects」，/semaphore_twice_then_empty）
-        Object::Semaphore(semaphore) if take => Ok(semaphore.take()),
-        Object::Semaphore(semaphore) => Ok(semaphore.count() > 0),
+        Object::Semaphore(semaphore) if take => Ok(semaphore.take().into()),
+        Object::Semaphore(semaphore) => Ok((semaphore.count() > 0).into()),
+        // 互斥体没人拥有、或者就是调用的线程拥有，算触发（文档「Mutex Objects」，/mutant_recursive、/mutant_held_elsewhere）
+        Object::Mutant(mutant) if take => Ok(match mutant.take() {
+            None => Got::No,
+            Some(false) => Got::Yes,
+            Some(true) => Got::Abandoned,
+        }),
+        Object::Mutant(mutant) => Ok(mutant.ready().into()),
         // 同步、异步打开的，读过没读过，管道的两端，都是马上等到（/file_*、/pipe_*）
-        Object::File(_) => Ok(true),
-        Object::Process(process) if process.is_this_process() => Ok(false),
-        Object::Thread(thread) if Thread::current().is_some_and(|me| Arc::ptr_eq(&me, thread)) => Ok(false),
+        Object::File(_) => Ok(Got::Yes),
+        Object::Process(process) if process.is_this_process() => Ok(Got::No),
+        Object::Thread(thread) if Thread::current().is_some_and(|me| Arc::ptr_eq(&me, thread)) => Ok(Got::No),
         // 线程结束了就算触发，一直是（文档「WaitForSingleObject」，ADR 0194）
-        Object::Thread(thread) => Ok(thread.exit_code().is_some()),
+        Object::Thread(thread) => Ok(thread.exit_code().is_some().into()),
         // 别的进程结束了就算触发，一直是（文档「WaitForSingleObject」；子进程，ADR 0211）
-        Object::Process(process) => Ok(process.exit_code().is_some()),
+        Object::Process(process) => Ok(process.exit_code().is_some().into()),
         // 不能等的（/section、/directory、/directory_synchronize）；链接没问过
         Object::Section(_) | Object::Directory(_) | Object::Link(_) | Object::Token(_) | Object::Key(_) => {
             Err(Status::ACCESS_DENIED)
@@ -168,7 +198,8 @@ pub fn many<H: Host>(
 }
 
 impl<H: Host> Many<H> {
-    /// 等到了没有：等到了答第几个（任意一个的答触发了的最小的号，全都要的答 0），没有是 `None`。
+    /// 等到了没有：等到了答要答的状态（任意一个的答触发了的最小的号，全都要的答 0；拿到被放弃的互斥体时加 0x80，
+    /// 任意一个是 0x80 加第几个、全都要是 0x80，/any_abandoned_second、/all_abandoned_second），没有是 `None`。
     ///
     /// 任意一个的：从前往后看，只拿走答的那一个（/any_auto_both、/any_auto_second）。
     /// 全都要的：全都触发了才一起拿走自动重置的，差一个就一个也不拿（文档「Wait Functions」，/all_auto_partial）。
@@ -176,7 +207,11 @@ impl<H: Host> Many<H> {
     /// 两条线程反着次序全都要也一轮一轮都等得到（/all_reverse_rounds；顾问审 4ed0b0a，ADR 0179「后来」）。
     pub fn check(&self) -> Option<u32> {
         if !self.all {
-            return self.objects.iter().position(|object| ready(object, true) == Ok(true)).map(|i| i as u32);
+            return self.objects.iter().enumerate().find_map(|(i, object)| match ready(object, true) {
+                Ok(Got::Yes) => Some(i as u32),
+                Ok(Got::Abandoned) => Some(Status::ABANDONED.0 + i as u32),
+                _ => None,
+            });
         }
         let taking: Vec<Taken> = self
             .objects
@@ -184,11 +219,13 @@ impl<H: Host> Many<H> {
             .filter_map(|object| match object {
                 Object::Event(event) => Some(Taken::Event(event)),
                 Object::Semaphore(semaphore) => Some(Taken::Semaphore(semaphore)),
+                Object::Mutant(mutant) => Some(Taken::Mutant(mutant)),
                 _ => None,
             })
             .collect();
-        let all_ready = || self.objects.iter().all(|object| ready(object, false) == Ok(true));
-        crate::take_together(&taking, all_ready).then_some(0)
+        let all_ready =
+            || self.objects.iter().all(|object| matches!(ready(object, false), Ok(Got::Yes | Got::Abandoned)));
+        crate::take_together(&taking, all_ready).map(|abandoned| if abandoned { Status::ABANDONED.0 } else { 0 })
     }
 }
 
@@ -243,6 +280,48 @@ fn semaphore<H: Host>(handles: &Handles<Object<H>>, handle: Handle, need: u32) -
         handle => match handles.get(handle)? {
             Opened { object: Object::Semaphore(_), access } if access & need == 0 => Err(Status::ACCESS_DENIED),
             Opened { object: Object::Semaphore(semaphore), .. } => Ok(semaphore),
+            _ => Err(Status::OBJECT_TYPE_MISMATCH),
+        },
+    }
+}
+
+/// `NtReleaseMutant`：放一次，答原来的计数（规矩在 [`Mutant::release`]）。不是互斥体的 C0000024。
+/// 要什么权限没问过（文档说 MUTEX_MODIFY_STATE 是留着以后用的），这里不查
+pub fn release_mutant<H: Host>(handles: &Handles<Object<H>>, handle: Handle) -> Result<i32, Status> {
+    mutant(handles, handle, 0)?.release()
+}
+
+/// `NtQueryMutant` 的第 0 类（MutantBasicInformation）：计数 4 个字节、是不是调用的线程拥有 1 个、被放弃了没有 1 个，一共 8 个。
+/// 要 MUTANT_QUERY_STATE（/sync_only）；别的类 C0000003（/other_class）；长度不是正好 8 是 C0000004（/short、/long）
+pub fn query_mutant<H: Host>(
+    handles: &Handles<Object<H>>,
+    handle: Handle,
+    class: u32,
+    length: u32,
+) -> Result<[u8; 8], Status> {
+    let mutant = mutant(handles, handle, MUTANT_QUERY_STATE)?;
+    if class != 0 {
+        return Err(Status::INVALID_INFO_CLASS);
+    }
+    if length != 8 {
+        return Err(Status::INFO_LENGTH_MISMATCH);
+    }
+    let Basic { count, mine, abandoned } = mutant.basic();
+    let mut out = [0u8; 8];
+    out[..4].copy_from_slice(&count.to_le_bytes());
+    out[4] = mine.into();
+    out[5] = abandoned.into();
+    Ok(out)
+}
+
+fn mutant<H: Host>(handles: &Handles<Object<H>>, handle: Handle, need: u32) -> Result<Arc<Mutant>, Status> {
+    match handle {
+        CURRENT_PROCESS | CURRENT_THREAD => Err(Status::OBJECT_TYPE_MISMATCH),
+        handle => match handles.get(handle)? {
+            Opened { object: Object::Mutant(_), access } if need != 0 && access & need == 0 => {
+                Err(Status::ACCESS_DENIED)
+            }
+            Opened { object: Object::Mutant(mutant), .. } => Ok(mutant),
             _ => Err(Status::OBJECT_TYPE_MISMATCH),
         },
     }

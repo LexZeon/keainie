@@ -5,7 +5,7 @@
 use crate::handles::{Handle, HandleFlags, Handles, Opened, CURRENT_PROCESS, CURRENT_THREAD};
 use crate::process::{Process, PROCESS_DUP_HANDLE};
 use crate::thread::Thread;
-use crate::{Event, Host, Object, Semaphore, Status};
+use crate::{Event, Host, Mutant, Object, Semaphore, Status};
 use std::sync::Arc;
 
 /// 文档「DuplicateHandle」的选项。别的位不管（/bad_options 照样成功）。
@@ -41,6 +41,7 @@ fn specific_access<H: Host>(object: &Object<H>, access: u32) -> u32 {
     match object {
         Object::Event(_) => Event::specific_access(access),
         Object::Semaphore(_) => Semaphore::specific_access(access),
+        Object::Mutant(_) => Mutant::specific_access(access),
         Object::Key(_) => crate::registry::specific_access(access),
         _ => access,
     }

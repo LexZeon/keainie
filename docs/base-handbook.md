@@ -328,9 +328,11 @@
     一起拿的规矩不分类型（`base_nt::take_together` 收 `Taken`）。放 0 个、-1 个真 Windows 答 C000000D（Wine 不对）。
     整卷 **1510 / 1603**、补丁版 **1516**，按调用 44 / 55，原来的题一道没变。
     第一次交卷卡到作业超时、什么都没拿到：收尾「放到放不动为止」在真 Windows 上停不下来；现在最多放 8 次，workflow 每遍限时 4 分钟。
-    **下一个底座定型轮**：互斥体（同一批的另外 28 道，答案已经在 `windows/` 里）。拥有者、递归数、被放弃都要，加进 `Taken`；
-    放失败时原来的计数不写，被放弃又没人拥有的再放一次答 0x80。第一条命令：
-    `cd $S/b249 && keainie-base --ntdll-start … probe.exe only Sync | diff - <(grep -F -f <(cut -f1 sync-base.tsv) win-windows-2022.tsv)`。
+    **互斥体做过了**（定型轮，ADR 0216）：拥有者、递归、被放弃（线程结束时 `Thread::exit` 先放弃它拥有的），加进 `Taken` 一起拿。
+    第四十六批 50 道底座单问和真 Windows 一字不差。整卷 **1538 / 1603**、补丁版 **1544**，按调用 **49 / 55**；cmd 管道写文件 50 / 50。
+    **下一轮是探路轮**（第七轮）：window.c 下一批没做的窗口调用（窗口站、桌面、对象信息，Codex T-241 的清单当线索）。第一条命令：
+    `cd $S/b248 && KEAINIE_BASE_VERBOSE=1 keainie-base --ntdll-start … window.exe 2>&1 | grep 还没做 | sort | uniq -c`。
+    之后的主线轮：照 Codex T-245 统一 CLI 和 App 挑语言的规则（空 KEAINIE_LOCALES、空语言），再修四位转义、CR 结尾的注释行。
     再下一个定型轮是原子（`NtAddAtom`、`NtFindAtom`、`NtQueryInformationAtom`、`NtDeleteAtom`，Codex T-244 出题稿）。
     另记：Codex T-236 建议开子进程改用 `posix_spawn` 加苹果公开的 `POSIX_SPAWN_CLOEXEC_DEFAULT`，默认不带任何 fd，只放要交的，从根上不漏；
     T-238 审完了（X-057，桥上 `研究成果/Codex/成品/T-238/`），这一轮一起修 3 处：同一个文件的两个句柄交过去后在子进程里分成两个对象

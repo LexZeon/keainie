@@ -68,6 +68,8 @@ struct State {
     exit: Option<u32>,
     /// 线程数据块在哪
     teb: u64,
+    /// 拥有的互斥体（拿到时记、放完时去掉），结束时一个个放弃（ADR 0216）
+    owned: Vec<std::sync::Weak<crate::Mutant>>,
 }
 
 /// 下一个线程号：跳过进程号（真 Windows 的进程号和线程号是同一套号，不会重，ADR 0196）。
@@ -177,6 +179,17 @@ impl Thread {
     /// 结束了：记下退出码，等它的都醒过来（[`crate::wait::changed`]）。只记第一次的。
     /// 返回是不是一条也不剩了（这时整个进程该结束，文档「Terminating a Thread」）。
     pub fn exit(&self, code: u32) -> bool {
+        // 先放弃拥有的互斥体，再算结束：等这条线程结束的醒过来时，互斥体已经被放弃了
+        let owned = {
+            let mut state = self.state();
+            if state.exit.is_some() {
+                return false;
+            }
+            std::mem::take(&mut state.owned)
+        };
+        for mutant in owned.iter().filter_map(std::sync::Weak::upgrade) {
+            mutant.abandon(self.id);
+        }
         {
             let mut state = self.state();
             if state.exit.is_some() {
@@ -187,6 +200,14 @@ impl Thread {
         let none_left = RUNNING.fetch_sub(1, Ordering::AcqRel) == 1;
         crate::wait::changed();
         none_left
+    }
+    /// 拿到了一个互斥体（[`crate::Mutant`]）：记下来，结束时放弃它
+    pub(crate) fn owns(&self, mutant: std::sync::Weak<crate::Mutant>) {
+        self.state().owned.push(mutant);
+    }
+    /// 放完了一个互斥体：不记了
+    pub(crate) fn disowns(&self, mutant: &crate::Mutant) {
+        self.state().owned.retain(|owned| !std::ptr::eq(owned.as_ptr(), mutant));
     }
     /// 结束了没有，结束了的退出码
     pub fn exit_code(&self) -> Option<u32> {

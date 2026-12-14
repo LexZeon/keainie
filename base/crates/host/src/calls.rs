@@ -345,6 +345,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             "NtOpenProcessToken" => Self::open_process_token,
             "NtOpenProcessTokenEx" => Self::open_process_token_ex,
             "NtSetEvent" => Self::set_event,
+            "NtCreateMutant" => Self::create_mutant,
+            "NtReleaseMutant" => Self::release_mutant,
+            "NtQueryMutant" => Self::query_mutant,
             "NtCreateSemaphore" => Self::create_semaphore,
             "NtReleaseSemaphore" => Self::release_semaphore,
             "NtQuerySemaphore" => Self::query_semaphore,
@@ -619,6 +622,68 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             Ok(status)
         };
         create().unwrap_or_else(|status| status)
+    }
+
+    /// 建互斥体（第四十六批，ADR 0216）：句柄放在哪、权限、OBJECT_ATTRIBUTES（可以没有；有名字的和事件、信号量同一个名字空间）、
+    /// 一开始是不是建的线程拥有（BOOLEAN，只看那一个字节，/owner_two）。名字已经有了时给原来的，这个参数不管
+    /// （文档「CreateMutexW」：bInitialOwner 这时被忽略；新建的那个没人用，丢掉）
+    fn create_mutant(&self, a: &Arguments) -> Status {
+        let create = || {
+            let given = match a.get(2) {
+                0 => None,
+                at => Some(Name::read(&self.memory, at)?),
+            };
+            let flags =
+                given.as_ref().map_or_else(HandleFlags::default, |name| HandleFlags::from_attributes(name.flags));
+            let name = given.filter(|name| name.text.is_some());
+            if !self.memory.can_write(a.get(0), 8) {
+                return Err(Status::ACCESS_VIOLATION);
+            }
+            let mutant = Object::Mutant(base_nt::Mutant::new(a.get(3) as u8 != 0));
+            let access = base_nt::Mutant::specific_access(a.get(1) as u32);
+            let (handle, status) = match name {
+                None => (self.handles.insert_with(mutant, access, flags, None), Status::SUCCESS),
+                Some(name) => self.names.insert(&self.handles, &name, mutant, access)?,
+            };
+            self.memory.write(a.get(0), &handle.to_ne_bytes());
+            Ok(status)
+        };
+        create().unwrap_or_else(|status| status)
+    }
+
+    /// 放互斥体：句柄、原来的计数放在哪（可以不给，/no_previous）。失败时原来的计数不写（/free、/other_thread；Wine 写）；
+    /// 被放弃又没人拥有的答 0x80，也不写（[`base_nt::Mutant::release`]）
+    fn release_mutant(&self, a: &Arguments) -> Status {
+        let at = a.get(1);
+        if at != 0 && !self.memory.can_write(at, 4) {
+            return Status::ACCESS_VIOLATION;
+        }
+        match wait::release_mutant(&self.handles, a.handle(0)) {
+            Ok(was) => {
+                if at != 0 {
+                    self.memory.write(at, &was.to_le_bytes());
+                }
+                Status::SUCCESS
+            }
+            Err(status) => status,
+        }
+    }
+
+    /// 查互斥体：句柄、哪一类、放在哪、多长、写了多少放在哪（可以不给）。失败时都不写（/short 的大小是没动过的）
+    fn query_mutant(&self, a: &Arguments) -> Status {
+        let (at, written_at) = (a.get(2), a.get(4));
+        let bytes = match wait::query_mutant(&self.handles, a.handle(0), a.get(1) as u32, a.get(3) as u32) {
+            Ok(bytes) => bytes,
+            Err(status) => return status,
+        };
+        if !self.memory.can_write(at, 8) || (written_at != 0 && !self.memory.can_write(written_at, 4)) {
+            return Status::ACCESS_VIOLATION;
+        }
+        self.memory.write(at, &bytes);
+        if written_at != 0 {
+            self.memory.write(written_at, &8u32.to_le_bytes());
+        }
+        Status::SUCCESS
     }
 
     /// 放信号量：句柄、放几个、原来的计数放在哪（可以不给，/no_previous）。失败时原来的计数不写（/exceed_max 的 prev 是没动过的）

@@ -15,6 +15,7 @@ pub mod image;
 pub mod info;
 pub mod link;
 pub mod listing;
+pub mod mutant;
 pub mod names;
 pub mod numbers;
 pub mod object;
@@ -27,6 +28,8 @@ pub mod start;
 pub mod thread;
 pub mod token;
 pub mod wait;
+
+pub use mutant::Mutant;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -79,6 +82,11 @@ impl Status {
     pub const OBJECT_TYPE_MISMATCH: Status = Status(0xC000_0024);
     /// 信号量放了以后会超过上限（文档「ReleaseSemaphore」，NtReleaseSemaphore/exceed_max）
     pub const SEMAPHORE_LIMIT_EXCEEDED: Status = Status(0xC000_0047);
+    /// 放的互斥体不是调用的线程拥有的（文档「ReleaseMutex」，NtReleaseMutant/free、/other_thread）
+    pub const MUTANT_NOT_OWNED: Status = Status(0xC000_0046);
+    /// 等到的互斥体是被放弃的（STATUS_ABANDONED_WAIT_0，文档「WaitForSingleObject」的 WAIT_ABANDONED；/mutant_abandoned）。
+    /// 任意一个时加上第几个（/any_abandoned_second 是 0x81）。不算失败
+    pub const ABANDONED: Status = Status(0x80);
     pub const OBJECT_NAME_INVALID: Status = Status(0xC000_0033);
     pub const OBJECT_NAME_NOT_FOUND: Status = Status(0xC000_0034);
     pub const OBJECT_NAME_COLLISION: Status = Status(0xC000_0035);
@@ -226,7 +234,7 @@ impl Event {
 
     /// 几个事件一起拿：见 [`take_together`]
     pub fn take_together(events: &[&Event], ready: impl FnOnce() -> bool) -> bool {
-        take_together(&events.iter().map(|e| Taken::Event(e)).collect::<Vec<_>>(), ready)
+        take_together(&events.iter().map(|e| Taken::Event(e)).collect::<Vec<_>>(), ready).is_some()
     }
 
     fn gate(&self) -> std::sync::MutexGuard<'_, ()> {
@@ -234,11 +242,13 @@ impl Event {
     }
 }
 
-/// 等到了要拿走一点的东西：自动重置事件（复原）、信号量（计数减一）。手动重置事件等到了也不变，不用拿
+/// 等到了要拿走一点的东西：自动重置事件（复原）、信号量（计数减一）、互斥体（调用的线程拥有，拿的次数加一）。
+/// 手动重置事件等到了也不变，不用拿
 #[derive(Clone, Copy)]
 pub enum Taken<'a> {
     Event(&'a Event),
     Semaphore(&'a Semaphore),
+    Mutant(&'a Arc<Mutant>),
 }
 
 impl Taken<'_> {
@@ -246,47 +256,53 @@ impl Taken<'_> {
         match self {
             Taken::Event(event) => std::ptr::from_ref::<Event>(event) as usize,
             Taken::Semaphore(semaphore) => std::ptr::from_ref::<Semaphore>(semaphore) as usize,
+            Taken::Mutant(mutant) => Arc::as_ptr(mutant) as usize,
         }
     }
     fn consumes(&self) -> bool {
         match self {
             Taken::Event(event) => event.auto_reset,
-            Taken::Semaphore(_) => true,
+            Taken::Semaphore(_) | Taken::Mutant(_) => true,
         }
     }
     fn gate(&self) -> std::sync::MutexGuard<'_, ()> {
         match self {
             Taken::Event(event) => event.gate(),
             Taken::Semaphore(semaphore) => semaphore.gate(),
+            Taken::Mutant(mutant) => mutant.gate(),
         }
     }
-    /// 拿走一点。锁着、`ready` 说过能拿了才调
-    fn consume(&self) {
+    /// 拿走一点，答拿到的是不是被放弃的互斥体。锁着、`ready` 说过能拿了才调
+    fn consume(&self) -> bool {
         match self {
             Taken::Event(event) => event.set.store(false, Ordering::Release),
             Taken::Semaphore(semaphore) => {
                 semaphore.count.fetch_sub(1, Ordering::AcqRel);
             }
+            Taken::Mutant(mutant) => return mutant.take_held().unwrap_or(false),
         }
+        false
     }
 }
 
 /// 几个一起拿（同时等几个、全都要，ADR 0179「后来」）：要拿的按地址排好（不分类型），一把一把锁上，`ready` 说全都能拿了才一起拿，
 /// 不然一个也不碰（文档「WaitForMultipleObjects」：全都触发以前不改任何一个的状态）。别的线程这时拿、触发、放其中哪个都要等这里锁完，
 /// 看不到拿了一半的样子；同时全都要的锁的次序一样，不会互相等、互相让。
-/// 锁着的时候 `ready` 还能看这几个能不能拿（[`Event::is_set`]、[`Semaphore::count`] 不锁）；它不能再去锁这几个。
-pub fn take_together(items: &[Taken], ready: impl FnOnce() -> bool) -> bool {
+/// 锁着的时候 `ready` 还能看这几个能不能拿（[`Event::is_set`]、[`Semaphore::count`]、[`Mutant::ready`] 不锁这把）；它不能再去锁这几个。
+/// 拿到了答其中有没有被放弃的互斥体（全都要的这时答 0x80，/all_abandoned_second），没拿是 `None`。
+pub fn take_together(items: &[Taken], ready: impl FnOnce() -> bool) -> Option<bool> {
     let mut taking: Vec<Taken> = items.iter().copied().filter(Taken::consumes).collect();
     taking.sort_by_key(Taken::address);
     taking.dedup_by_key(|t| t.address());
     let _gates: Vec<_> = taking.iter().map(Taken::gate).collect();
     if !ready() {
-        return false;
+        return None;
     }
+    let mut abandoned = false;
     for item in &taking {
-        item.consume();
+        abandoned |= item.consume();
     }
-    true
+    Some(abandoned)
 }
 
 /// 信号量（文档「Semaphore Objects」，第四十六批）：计数大于 0 就算触发，等到一次减 1，放的时候加，不能超过上限。
@@ -371,6 +387,7 @@ pub trait Host {
 pub enum Object<H: Host> {
     Event(Arc<Event>),
     Semaphore(Arc<Semaphore>),
+    Mutant(Arc<Mutant>),
     File(Arc<file::File<H::File>>),
     Process(Arc<H::Process>),
     Section(Arc<section::Section<<H::Pages as space::Pages>::Source>>),
@@ -386,6 +403,7 @@ impl<H: Host> Clone for Object<H> {
         match self {
             Object::Event(e) => Object::Event(e.clone()),
             Object::Semaphore(s) => Object::Semaphore(s.clone()),
+            Object::Mutant(m) => Object::Mutant(m.clone()),
             Object::File(f) => Object::File(f.clone()),
             Object::Process(p) => Object::Process(p.clone()),
             Object::Section(s) => Object::Section(s.clone()),
@@ -406,6 +424,7 @@ impl<H: Host> Object<H> {
         match (self, other) {
             (Object::Event(a), Object::Event(b)) => Arc::ptr_eq(a, b),
             (Object::Semaphore(a), Object::Semaphore(b)) => Arc::ptr_eq(a, b),
+            (Object::Mutant(a), Object::Mutant(b)) => Arc::ptr_eq(a, b),
             (Object::File(a), Object::File(b)) => Arc::ptr_eq(a, b),
             (Object::Process(a), Object::Process(b)) => Arc::ptr_eq(a, b) || a.is_this_process() && b.is_this_process(),
             (Object::Section(a), Object::Section(b)) => Arc::ptr_eq(a, b),
