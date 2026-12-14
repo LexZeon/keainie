@@ -156,6 +156,14 @@ pub struct Calls<H: Host, P> {
     desktop: std::sync::OnceLock<Handle>,
     /// 全局原子表（ADR 0217）：先放在进程里，子进程看不到父进程加的
     atoms: base_nt::atom::Atoms,
+    /// 借来的 win32u.dll 是不是对接表认得的那一版（[`crate::wine::check`]，[`Calls::set_wine_checked`]）。
+    /// 不是（或者还没核）的话，照 Wine 私有约定答的（NtUserCallOneParam 的子号这些）都答「还没做」
+    wine_checked: std::sync::atomic::AtomicBool,
+    /// 屏幕（系统指标里和屏幕有关的那些，ADR 0218）：第一次要时问 Mac（[`crate::display`]），之后一直用这个。
+    /// 显示器插拔、换分辨率后跟着变还没做（要和 WM_DISPLAYCHANGE 一起做）
+    screen: std::sync::OnceLock<base_nt::metrics::Screen>,
+    /// NtUserCallOneParam 还没做的子号，每种在终端里说一次
+    one_param_told: std::sync::Mutex<std::collections::BTreeSet<u32>>,
 }
 
 type Handler<H, P> = fn(&Calls<H, P>, &Arguments) -> Status;
@@ -307,6 +315,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             station: std::sync::OnceLock::new(),
             desktop: std::sync::OnceLock::new(),
             atoms: base_nt::atom::Atoms::new(),
+            wine_checked: std::sync::atomic::AtomicBool::new(false),
+            screen: std::sync::OnceLock::new(),
+            one_param_told: std::sync::Mutex::new(std::collections::BTreeSet::new()),
         }
     }
 
@@ -421,6 +432,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             "NtUserGetProcessWindowStation" => Self::process_window_station,
             "NtUserGetThreadDesktop" => Self::thread_desktop,
             "NtUserGetObjectInformation" => Self::object_information,
+            "NtUserCallOneParam" => Self::call_one_param,
             _ => return None,
         })
     }
@@ -1156,6 +1168,16 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         query().err().unwrap_or(Status::SUCCESS)
     }
 
+    /// 启动程序核过借来的 win32u.dll（[`crate::wine::check`]）：true 才照 Wine 私有的子号答
+    pub fn set_wine_checked(&self, checked: bool) {
+        self.wine_checked.store(checked, Ordering::Relaxed);
+    }
+
+    /// 定下屏幕的样子（测试用；不定的话第一次要时问 Mac）。已经定了（或者已经问过）答 false
+    pub fn set_screen(&self, screen: base_nt::metrics::Screen) -> bool {
+        self.screen.set(screen).is_ok()
+    }
+
     /// PEB 放好了：程序查这个进程时看得到（NtQueryInformationProcess/basic_fields）。
     pub fn set_peb(&self, peb: u64) {
         self.peb.store(peb, Ordering::Relaxed);
@@ -1512,6 +1534,29 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             .desktop
             .get_or_init(|| self.handles.insert(Object::User(UserObject::desktop()), winstation::DESKTOP_ALL_ACCESS));
         Status(*desktop as u32)
+    }
+
+    /// Wine 私有的「一个调用按子号分好多用法」（对接 Wine，[`crate::wine`]）：参数是那种用法要的一个数、子号，答的是值本身。
+    /// 借来的 win32u.dll 不是对接表认得的那一版（[`Calls::set_wine_checked`]）就一律「还没做」。做了的子号：
+    /// - GetSystemMetrics：第几号系统指标（[`base_nt::metrics::system_metric`]，ADR 0218）
+    fn call_one_param(&self, a: &Arguments) -> Status {
+        if !self.wine_checked.load(Ordering::Relaxed) {
+            return Status::NOT_IMPLEMENTED;
+        }
+        let code = a.get(1) as u32;
+        match code {
+            crate::wine::ONE_PARAM_GET_SYSTEM_METRICS => {
+                let screen = self.screen.get_or_init(crate::display::screen);
+                Status(base_nt::metrics::system_metric(a.get(0) as i32, screen) as u32)
+            }
+            _ => {
+                if self.one_param_told.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(code) {
+                    let name = crate::wine::one_param(code).unwrap_or("对接表里没有的");
+                    eprintln!("底座还没做 NtUserCallOneParam 的 {name}（子号 {code}）");
+                }
+                Status::NOT_IMPLEMENTED
+            }
+        }
     }
 
     /// 文档「GetUserObjectInformationW」的 5 个参数：句柄、哪一类、放在哪、多大（字节）、要几个字节放在哪（可以不给）。

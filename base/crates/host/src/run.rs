@@ -114,7 +114,8 @@ pub fn run(ntdll: &Path, exe: &Path, mut start: Start) -> Result<Infallible, Err
     let entry = module.entry().ok_or(Error::Unsupported("没有入口的程序"))?;
 
     standard_handles(&calls, &mut start, &[])?;
-    let numbers = system_calls(ntdll_path, ntdll.system_calls()?)?;
+    let (numbers, checked) = system_calls(ntdll_path, ntdll.system_calls()?)?;
+    calls.set_wine_checked(checked);
     let mut process = Process::in_table(Arc::clone(&calls).by_number(numbers), Arc::clone(&calls) as _)?;
     calls.set_peb(process.peb() as u64);
     process.set_start(&start, module.base() as *const u8, (image.stack_reserve, image.stack_commit))?;
@@ -216,16 +217,19 @@ fn computer_name_in(folder: &Path) -> std::io::Result<String> {
 }
 
 /// 系统调用的编号：ntdll.dll 的，加上同一个文件夹里 win32u.dll 的窗口调用（有的话，ADR 0214「后来」）。
-/// 窗口调用底座还没做，加进来是为了说得出程序调了哪个；两边的编号撞了说明入口的约定变了，不往下跑。
-fn system_calls(ntdll: &Path, mut numbers: BTreeMap<u32, String>) -> Result<BTreeMap<u32, String>, Error> {
+/// 两边的编号撞了说明入口的约定变了，不往下跑。另答 win32u.dll 是不是对接表认得的那一版（[`crate::wine::check`]，
+/// 没有 win32u.dll 时答 true：那就没有窗口调用，也用不上那些子号）
+fn system_calls(ntdll: &Path, mut numbers: BTreeMap<u32, String>) -> Result<(BTreeMap<u32, String>, bool), Error> {
     let path = ntdll.with_file_name("win32u.dll");
-    let Ok(file) = std::fs::read(&path) else { return Ok(numbers) };
-    for (number, name) in base_nt::numbers::read_file(&file)? {
+    let Ok(file) = std::fs::read(&path) else { return Ok((numbers, true)) };
+    let window = base_nt::numbers::read_file(&file)?;
+    let checked = crate::wine::check(crate::wine::fingerprint(window.iter().map(|(n, name)| (*n, name.as_str()))));
+    for (number, name) in window {
         if numbers.insert(number, name).is_some() {
             return Err(Error::Unsupported("win32u.dll 和 ntdll.dll 的系统调用编号撞了"));
         }
     }
-    Ok(numbers)
+    Ok((numbers, checked))
 }
 
 fn system_folder(ntdll: &Path) -> Result<std::path::PathBuf, Error> {
@@ -293,7 +297,8 @@ pub fn run_in_ntdll(
     calls.patch(export("__wine_unixlib_handle")?, &crate::unix::HANDLE.to_le_bytes()).map_err(Error::Status)?;
 
     standard_handles(&calls, &mut start, &inherited)?;
-    let numbers = system_calls(&ntdll_path, ntdll.system_calls()?)?;
+    let (numbers, checked) = system_calls(&ntdll_path, ntdll.system_calls()?)?;
+    calls.set_wine_checked(checked);
     let mut process = Process::in_table(Arc::clone(&calls).by_number(numbers), Arc::clone(&calls) as _)?;
     let unix_calls = Arc::clone(&calls);
     process.set_unix_calls(move |handle, code, args| unix_calls.unix_call(handle, code, args));

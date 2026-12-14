@@ -3,6 +3,106 @@ Window/station	WinSta0
 Window/station_visible	1
 Window/desktop	Default
 Window/screen	1024x768 monitors=1
+Window/metric_00	1024
+Window/metric_01	768
+Window/metric_02	17
+Window/metric_03	17
+Window/metric_04	23
+Window/metric_05	1
+Window/metric_06	1
+Window/metric_07	3
+Window/metric_08	3
+Window/metric_09	17
+Window/metric_10	17
+Window/metric_11	32
+Window/metric_12	32
+Window/metric_13	32
+Window/metric_14	32
+Window/metric_15	20
+Window/metric_16	1024
+Window/metric_17	697
+Window/metric_18	0
+Window/metric_19	1
+Window/metric_20	17
+Window/metric_21	17
+Window/metric_22	0
+Window/metric_23	0
+Window/metric_24	0
+Window/metric_25	0
+Window/metric_26	0
+Window/metric_27	0
+Window/metric_28	136
+Window/metric_29	39
+Window/metric_30	36
+Window/metric_31	22
+Window/metric_32	8
+Window/metric_33	8
+Window/metric_34	136
+Window/metric_35	39
+Window/metric_36	4
+Window/metric_37	4
+Window/metric_38	75
+Window/metric_39	75
+Window/metric_40	0
+Window/metric_41	0
+Window/metric_42	0
+Window/metric_43	5
+Window/metric_44	0
+Window/metric_45	2
+Window/metric_46	2
+Window/metric_47	160
+Window/metric_48	28
+Window/metric_49	16
+Window/metric_50	16
+Window/metric_51	23
+Window/metric_52	22
+Window/metric_53	22
+Window/metric_54	19
+Window/metric_55	19
+Window/metric_56	8
+Window/metric_57	160
+Window/metric_58	28
+Window/metric_59	1044
+Window/metric_60	788
+Window/metric_61	1040
+Window/metric_62	736
+Window/metric_63	3
+Window/metric_64	0
+Window/metric_65	0
+Window/metric_66	0
+Window/metric_67	0
+Window/metric_68	4
+Window/metric_69	4
+Window/metric_70	0
+Window/metric_71	15
+Window/metric_72	15
+Window/metric_73	0
+Window/metric_74	0
+Window/metric_75	1
+Window/metric_76	0
+Window/metric_77	0
+Window/metric_78	1024
+Window/metric_79	768
+Window/metric_80	1
+Window/metric_81	1
+Window/metric_82	1
+Window/metric_83	1
+Window/metric_84	1
+Window/metric_85	4
+Window/metric_86	0
+Window/metric_87	0
+Window/metric_88	0
+Window/metric_89	0
+Window/metric_90	0
+Window/metric_91	0
+Window/metric_92	0
+Window/metric_93	6580
+Window/metric_94	0
+Window/metric_95	0
+Window/metric_96	0
+Window/metric_97	0
+Window/metric_98	0
+Window/metric_99	0
 Window/register	1
 Window/created	1 error=0
 Window/create	0024 0081 0083 0001
@@ -10,7 +110,7 @@ Window/after_create	client=304x201 window=320x240 visible=0 foreground=0 focus=0
 Window/show	0018(1) 0046 0046 001c(1) 0086(1) 007f 007f 007f 0006(1) 0281 0282 0007 0085 0014 0047 0005(0:304x201) 0003
 Window/update	000f
 Window/after_show	client=304x201 window=320x240 visible=1 foreground=1 focus=1 active=1
-Window/pump	007f 007f 031f c0c3 007f
+Window/pump	007f 031f reg 007f 007f
 Window/resize	0046 0024 0083 0085 0014 0047 0005(0:384x261)
 Window/after_resize	client=384x261 window=400x300 visible=1 foreground=1 focus=1 active=1
 Window/destroy	0090 0046 0047 0086(0) 0006(0) 001c(0) 0008 0281 0282 0002 0082

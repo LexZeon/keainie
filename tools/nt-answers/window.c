@@ -1,7 +1,9 @@
 /* SPDX-License-Identifier: MIT
  * 探路（ADR 0214）：GitHub 上的真 Windows 能不能开窗口、窗口过程收到哪些消息、次序稳不稳。不算分，答案在 window/。
  * 开一个普通的顶层窗口，分段记下窗口过程收到的消息号：建窗口、显示、画一次、收 200 毫秒的消息、销毁。
- * 只打和机器无关的：消息号的次序、几个稳定的参数（客户区多大、显示的标志），不打句柄和屏幕上的位置。
+ * 只打和机器无关的：消息号的次序、几个稳定的参数（客户区多大、显示的标志），不打句柄和屏幕上的位置；
+ * 注册的窗口消息（0xC000 以上，号是动态分的，同一台机器两次都可能不一样）打成 reg。
+ * 系统指标（GetSystemMetrics 0～99，文档「GetSystemMetrics」）原样打：底座照这个答和机器无关的那些，和屏幕有关的照 Mac 的显示器。
  * 依据：文档「CreateWindowExW」「ShowWindow」「UpdateWindow」「DestroyWindow」「Window Messages」；
  * 环境（会话、窗口站、桌面）：「ProcessIdToSessionId」「GetUserObjectInformationW」「Window Stations」。
  * 20 秒还没完就自己退出（卡在等别的进程答消息时，不拖住整个工作流）。
@@ -29,7 +31,8 @@ static void phase(const char *name)
     int i;
     printf("Window/%s\t", name);
     for (i = 0; i < count; i++) {
-        printf(i ? " %04x" : "%04x", seen[i]);
+        if (seen[i] >= 0xC000) printf(i ? " reg" : "reg");
+        else printf(i ? " %04x" : "%04x", seen[i]);
         if (seen[i] == WM_SIZE) printf("(%lu:%ux%u)", (unsigned long)seen_w[i], LOWORD(seen_l[i]), HIWORD(seen_l[i]));
         if (seen[i] == WM_SHOWWINDOW || seen[i] == WM_ACTIVATE || seen[i] == WM_ACTIVATEAPP || seen[i] == WM_NCACTIVATE)
             printf("(%lu)", (unsigned long)(seen_w[i] & 0xffff));
@@ -72,6 +75,7 @@ int main(void)
     text[0] = 0; GetUserObjectInformationW(desk, UOI_NAME, text, sizeof(text), &need);
     printf("Window/desktop\t%ls\n", text);
     printf("Window/screen\t%dx%d monitors=%d\n", GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN), GetSystemMetrics(SM_CMONITORS));
+    { int i; for (i = 0; i < 100; i++) printf("Window/metric_%02d\t%d\n", i, GetSystemMetrics(i)); }
 
     wc.cbSize = sizeof(wc); wc.lpfnWndProc = record; wc.hInstance = GetModuleHandleW(NULL);
     wc.hCursor = LoadCursorW(NULL, (LPCWSTR)IDC_ARROW); wc.hbrBackground = (HBRUSH)(COLOR_WINDOW + 1); wc.lpszClassName = L"KeainieWindowProbe";

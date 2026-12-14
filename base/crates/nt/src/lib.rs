@@ -16,6 +16,7 @@ pub mod image;
 pub mod info;
 pub mod link;
 pub mod listing;
+pub mod metrics;
 pub mod mutant;
 pub mod names;
 pub mod numbers;

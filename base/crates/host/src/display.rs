@@ -1,0 +1,100 @@
+// SPDX-License-Identifier: LGPL-2.1-or-later
+//! Mac 的显示器，给系统指标里和屏幕有关的那些用（ADR 0218）。
+//!
+//! 用苹果公开的 CoreGraphics：`CGGetActiveDisplayList`（有哪几个）、`CGDisplayBounds`（每个在全局坐标里的位置和大小）、
+//! `CGMainDisplayID`（主显示器）。全局坐标的原点是主显示器的左上角、往下是正，和 Windows 的虚拟屏幕一样（主显示器在 0,0，
+//! 文档「The Virtual Screen」）。单位是「点」，和底座答的系统 DPI 96（100% 缩放）配套：Retina 屏 2560×1440 像素、
+//! 按 1280×720 点显示的，答 1280×720。
+//!
+//! 第一次要时才 dlopen，不开窗口的程序不多花这份时间；打不开、问不到（没有图形界面）就当一台 1024×768 的显示器。
+
+use base_nt::metrics::{Rect, Screen};
+use std::ffi::{c_void, CStr};
+use std::sync::OnceLock;
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct CgRect {
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+}
+
+type ActiveList = unsafe extern "C" fn(u32, *mut u32, *mut u32) -> i32;
+type Bounds = unsafe extern "C" fn(u32) -> CgRect;
+type Main = unsafe extern "C" fn() -> u32;
+
+const FRAMEWORK: &CStr = c"/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics";
+/// 最多问几个显示器（再多的不算进虚拟屏幕）
+const MOST: usize = 16;
+
+/// 显示器现在的样子。每次都重新问（显示器会插拔、换分辨率）；CoreGraphics 只打开一次
+pub fn screen() -> Screen {
+    ask().unwrap_or(Screen::FALLBACK)
+}
+
+fn functions() -> Option<(ActiveList, Bounds, Main)> {
+    static FOUND: OnceLock<Option<(usize, usize, usize)>> = OnceLock::new();
+    let found = FOUND.get_or_init(|| {
+        // 安全：路径是 0 结尾的字符串；打开的框架一直不关
+        let library = unsafe { libc::dlopen(FRAMEWORK.as_ptr(), libc::RTLD_LAZY | libc::RTLD_LOCAL) };
+        if library.is_null() {
+            return None;
+        }
+        let symbol = |name: &CStr| {
+            // 安全：library 是上面打开的
+            let address = unsafe { libc::dlsym(library, name.as_ptr()) };
+            (!address.is_null()).then_some(address as usize)
+        };
+        Some((symbol(c"CGGetActiveDisplayList")?, symbol(c"CGDisplayBounds")?, symbol(c"CGMainDisplayID")?))
+    });
+    let (list, bounds, main) = (*found)?;
+    // 安全：这三个地址是 CoreGraphics 导出的同名函数，签名照苹果的文档
+    unsafe {
+        Some((
+            std::mem::transmute::<*mut c_void, ActiveList>(list as *mut c_void),
+            std::mem::transmute::<*mut c_void, Bounds>(bounds as *mut c_void),
+            std::mem::transmute::<*mut c_void, Main>(main as *mut c_void),
+        ))
+    }
+}
+
+fn ask() -> Option<Screen> {
+    let (list, bounds, main) = functions()?;
+    let mut ids = [0u32; MOST];
+    let mut count = 0u32;
+    // 安全：ids 放得下 MOST 个
+    if unsafe { list(MOST as u32, ids.as_mut_ptr(), &raw mut count) } != 0 || count == 0 {
+        return None;
+    }
+    let rect = |id| {
+        // 安全：id 是上面列出来的
+        let r = unsafe { bounds(id) };
+        Rect { left: r.x as i32, top: r.y as i32, right: (r.x + r.width) as i32, bottom: (r.y + r.height) as i32 }
+    };
+    let ids = &ids[..count.min(MOST as u32) as usize];
+    // 安全：没有参数
+    let primary = rect(unsafe { main() });
+    if primary.right <= primary.left || primary.bottom <= primary.top {
+        return None;
+    }
+    let all = ids.iter().map(|&id| rect(id)).fold(primary, Rect::union);
+    Some(Screen { primary, work: primary, all, monitors: ids.len() as i32 })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 这台 Mac 上问得到：主显示器在 0,0，虚拟屏幕包着它，至少一个
+    #[test]
+    fn the_main_display_is_at_the_origin() {
+        let screen = screen();
+        assert_eq!((screen.primary.left, screen.primary.top), (0, 0));
+        assert!(screen.primary.right > 0 && screen.primary.bottom > 0);
+        assert!(screen.monitors >= 1);
+        assert!(screen.all.left <= 0 && screen.all.top <= 0);
+        assert!(screen.all.right >= screen.primary.right && screen.all.bottom >= screen.primary.bottom);
+    }
+}

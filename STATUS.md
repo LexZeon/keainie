@@ -330,3 +330,4 @@
 | 2026-12-13 | 命令行和 App 挑界面语言的规矩对齐了：空设置当没设、用户的语言文件夹两边一样、CR 换行和转义 CLI 读对了（Codex T-245 找出的 20 组不一样） | [ADR 0213](docs/adr/0213-ui-text-in-replaceable-language-files.md) |
 | 2026-12-13 | 底座有了全局原子：加、找、删、查都和真 Windows 答得一样（第四十八批 59 道全对），整卷 1597 / 1662，记事本不再卡在第一个缺的调用上 | [ADR 0217](docs/adr/0217-global-atoms.md) |
 | 2026-12-13 | 一次等好几个信号量或互斥体时，别的线程查数量不会再看到只拿了一半的样子（Codex 审出的，和真 Windows 一样是一下子的事） | [ADR 0216](docs/adr/0216-semaphores-and-mutexes.md) |
+| 2026-12-13 | 底座能告诉程序屏幕多大、边框多宽这些系统设置了：屏幕大小跟着这台 Mac 的显示器，别的照真 Windows 的数 | [ADR 0218](docs/adr/0218-system-metrics.md) |

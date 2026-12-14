@@ -9,6 +9,7 @@ pub mod api_sets;
 pub mod blocks;
 pub mod calls;
 pub mod child;
+pub mod display;
 pub mod files;
 pub mod load;
 pub mod memory;
@@ -18,6 +19,7 @@ pub mod pipes;
 pub mod resume;
 pub mod unix;
 pub mod usage;
+pub mod wine;
 
 pub use load::Error;
 
