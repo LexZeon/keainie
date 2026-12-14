@@ -40,7 +40,8 @@ struct Texts {
     /// 包里的（或者 `KEAINIE_LOCALES`）：`<文件夹>/<语言>.lproj/Localizable.strings`
     static func readBundled(_ folder: URL) -> [String: [String: String]] {
         var tables: [String: [String: String]] = [:]
-        for name in (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? [] where name.hasSuffix(".lproj") {
+        for name in (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+        where name.hasSuffix(".lproj") && name.count > ".lproj".count {
             let file = folder.appendingPathComponent(name).appendingPathComponent("Localizable.strings")
             if let data = try? Data(contentsOf: file), let table = parse(data) {
                 tables[String(name.dropLast(".lproj".count))] = table
@@ -52,7 +53,9 @@ struct Texts {
     /// 用户的：`<文件夹>/<语言>.strings`
     static func readUser(_ folder: URL) -> [String: [String: String]] {
         var tables: [String: [String: String]] = [:]
-        for name in (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? [] where name.hasSuffix(".strings") {
+        // 文件名去掉后缀是空的（`.strings`）不算一种语言，CLI 也是
+        for name in (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+        where name.hasSuffix(".strings") && name.count > ".strings".count {
             if let data = try? Data(contentsOf: folder.appendingPathComponent(name)), let table = parse(data) {
                 tables[String(name.dropLast(".strings".count))] = table
             }
@@ -194,17 +197,41 @@ struct Texts {
 
     // MARK: - App 里用的那一份
 
-    /// `KEAINIE_LOCALES`：只读这个文件夹（不读用户的），测试和改翻译时用；`KEAINIE_LANGUAGE`：不看系统，就用这种语言
     static let shared: Texts = {
-        let environment = ProcessInfo.processInfo.environment
-        let preferences = environment["KEAINIE_LANGUAGE"].map { [$0] } ?? Locale.preferredLanguages
-        if let folder = environment["KEAINIE_LOCALES"] {
-            return make(bundled: readBundled(URL(fileURLWithPath: folder)), user: [:], preferences: preferences)
+        let chosen = sources(
+            environment: ProcessInfo.processInfo.environment,
+            home: FileManager.default.homeDirectoryForCurrentUser, systemPreferred: Locale.preferredLanguages)
+        if let folder = chosen.locales {
+            return make(bundled: readBundled(folder), user: [:], preferences: chosen.preferences)
         }
-        let user = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".keainie/languages")
         return make(
-            bundled: Bundle.main.resourceURL.map(readBundled) ?? [:], user: readUser(user), preferences: preferences)
+            bundled: Bundle.main.resourceURL.map(readBundled) ?? [:], user: readUser(chosen.user),
+            preferences: chosen.preferences)
     }()
+
+    /// 读哪些文件夹、先找哪种语言，和 CLI（`crates/keainie/src/texts.rs`）同一套规矩（Codex T-245）：
+    /// - `KEAINIE_LOCALES`：只读这个文件夹（不读用户的），测试和改翻译时用；空串当没设（以前空串读了当前文件夹），非空的照原样不修剪
+    /// - `KEAINIE_LANGUAGE`：不看系统，就用这种语言；全是空白当没设
+    /// - 用户的：`<Keainie 的根目录>/languages`（`keainieHome(environment:home:)`）
+    static func sources(environment: [String: String], home: URL, systemPreferred: [String]) -> (
+        locales: URL?, user: URL, preferences: [String]
+    ) {
+        let language = environment["KEAINIE_LANGUAGE"].flatMap { $0.trimmingCharacters(in: .whitespaces).isEmpty ? nil : $0 }
+        let locales = environment["KEAINIE_LOCALES"].flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0) }
+        return (
+            locales, keainieHome(environment: environment, home: home).appendingPathComponent("languages"),
+            language.map { [$0] } ?? systemPreferred
+        )
+    }
+
+    /// Keainie 的根目录：`KEAINIE_HOME` 是绝对路径就是它，不然 `~/.keainie`（App 里都照这个，`OpenWith.envsFolder` 也是）。
+    /// CLI 还认相对路径（从它启动时的文件夹算），App 没有像样的「当前文件夹」，不认
+    static func keainieHome(environment: [String: String], home: URL) -> URL {
+        if let h = environment["KEAINIE_HOME"], h.hasPrefix("/") {
+            return URL(fileURLWithPath: h)
+        }
+        return home.appendingPathComponent(".keainie")
+    }
 }
 
 /// 取一句给用户看的话（键在 `locales/zh-Hans.lproj/Localizable.strings`）

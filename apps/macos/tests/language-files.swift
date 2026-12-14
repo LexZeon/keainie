@@ -100,9 +100,35 @@ enum LanguageFilesTests {
         try! Data("\"hi\" = \"こんにちは\";".utf8).write(to: folder.appendingPathComponent("ja.strings"))
         try! Data("\"hi\" = ".utf8).write(to: folder.appendingPathComponent("ko.strings"))
         try! Data("\"hi\" = \"x\";".utf8).write(to: folder.appendingPathComponent("notes.txt"))
+        // 文件名去掉后缀是空的不算一种语言（Codex T-245 的 empty-tag；CLI 也是）
+        try! Data("\"hi\" = \"x\";".utf8).write(to: folder.appendingPathComponent(".strings"))
         let read = Texts.readUser(folder)
         check(read == ["ja": ["hi": "こんにちは"]], "读用户的文件夹：\(read)")
+        try! FileManager.default.createDirectory(
+            at: folder.appendingPathComponent(".lproj"), withIntermediateDirectories: true)
+        try! Data("\"hi\" = \"x\";".utf8).write(to: folder.appendingPathComponent(".lproj/Localizable.strings"))
+        check(Texts.readBundled(folder).isEmpty, "没有语言名的 .lproj 不读：\(Texts.readBundled(folder))")
         try! FileManager.default.removeItem(at: folder)
+
+        // 读哪些文件夹、先找哪种语言：和 CLI（crates/keainie/src/texts.rs）一样的规矩（Codex T-245）
+        let home = URL(fileURLWithPath: "/Users/someone")
+        let system = ["ja-JP"]
+        var got = Texts.sources(environment: [:], home: home, systemPreferred: system)
+        check(got.locales == nil && got.user.path == "/Users/someone/.keainie/languages" && got.preferences == system, "什么都没设：\(got)")
+        got = Texts.sources(environment: ["KEAINIE_LOCALES": ""], home: home, systemPreferred: system)
+        check(got.locales == nil, "KEAINIE_LOCALES 是空串当没设（以前读了当前文件夹）：\(got)")
+        got = Texts.sources(environment: ["KEAINIE_LOCALES": "/tmp/x y"], home: home, systemPreferred: system)
+        check(got.locales?.path == "/tmp/x y", "非空的照原样，不修剪：\(got)")
+        for blank in ["", "  "] {
+            got = Texts.sources(environment: ["KEAINIE_LANGUAGE": blank], home: home, systemPreferred: system)
+            check(got.preferences == system, "KEAINIE_LANGUAGE「\(blank)」当没设：\(got)")
+        }
+        got = Texts.sources(environment: ["KEAINIE_LANGUAGE": "fr"], home: home, systemPreferred: system)
+        check(got.preferences == ["fr"], "说了语言就只用它：\(got)")
+        got = Texts.sources(environment: ["KEAINIE_HOME": "/Volumes/k"], home: home, systemPreferred: system)
+        check(got.user.path == "/Volumes/k/languages", "用户的语言文件跟着 KEAINIE_HOME 走：\(got)")
+        got = Texts.sources(environment: ["KEAINIE_HOME": "relative"], home: home, systemPreferred: system)
+        check(got.user.path == "/Users/someone/.keainie/languages", "KEAINIE_HOME 不是绝对路径不用（和 OpenWith 一样）：\(got)")
 
         if let repo = ProcessInfo.processInfo.environment["KEAINIE_REPO"] {
             checkRepository(URL(fileURLWithPath: repo))

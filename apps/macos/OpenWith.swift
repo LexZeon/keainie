@@ -22,10 +22,7 @@ enum OpenWith {
 
     /// 选程序时先打开的文件夹：环境都在 KEAINIE_HOME（默认 ~/.keainie）的 envs 里，装好的程序在各个环境的 drive_c 里
     static func envsFolder(environment: [String: String], home: URL) -> URL {
-        if let h = environment["KEAINIE_HOME"], h.hasPrefix("/") {
-            return URL(fileURLWithPath: h).appendingPathComponent("envs")
-        }
-        return home.appendingPathComponent(".keainie/envs")
+        Texts.keainieHome(environment: environment, home: home).appendingPathComponent("envs")
     }
 
     /// 确认框的标题和说明。`plan` 是 keainie open --dry-run --json 的输出；`downloaded`：程序带着从网上下载的标记

@@ -2,15 +2,17 @@
 //!
 //! 和 App（`apps/macos/Texts.swift`）用同一份语言文件、同一套规矩，一句话不用翻两遍：
 //! - 格式：苹果公开的 `.strings`（`"键" = "这句话";`，可以有注释）。这里只认它的一小部分：键和话都带引号，
-//!   转义只有 `\n` `\t` `\r` `\"` `\'` `\\` 和 `\U` 加 4 位十六进制；别的写法整个文件不要（测试拿 plutil 对过仓库里的两份）。
+//!   转义只有 `\n` `\t` `\r` `\"` `\'` `\\` 和 `\U`（`\u` 也行，plutil 认）加正好 4 位十六进制（代理对要高低两半连着写）；`//` 注释到哪种换行都算完；
+//!   别的写法整个文件不要（测试拿 plutil 对过仓库里的两份）。
 //! - 包里的：编译时把仓库的 `locales/zh-Hans.lproj`、`locales/en.lproj` 的 `Localizable.strings` 放进程序，CLI 单独拿出来也有字。
 //!   设了 `KEAINIE_LOCALES` 就只读那个文件夹（同样的排法，不读用户的），测试和改翻译时用。
 //! - 用户自己的：`~/.keainie/languages/<语言>.strings`（跟着 `KEAINIE_HOME` 走），盖过包里的同一句，也能新加一种语言。
 //! - 中文（zh-Hans）是原文，也是找不到时的退路；只认中文原文里有的键；占位符和原文对不上的、全是空白的那句不用；
 //!   一句能用的都没有的语言不算有。语言名不分大小写、`_` 和 `-` 一样。
 //! - 占位符只有 `%@` 和带编号的 `%1$@`（译文可以换顺序），`%%` 是一个百分号；每个参数用几次要和原文一样。
-//! - 挑语言：`KEAINIE_LANGUAGE` 有就只看它；没有就照 App 的挑法——系统设置里给 Keainie 单独选的语言、系统的首选语言，
-//!   最后才看 `LC_ALL`、`LC_MESSAGES`、`LANG`（不是 Mac 的时候）。这样 App 和 CLI 说同一种话。
+//! - 挑语言：`KEAINIE_LANGUAGE` 有（不全是空白）就只看它；没有就照 App 的挑法——系统设置里给 Keainie 单独选的语言、系统的首选语言；
+//!   不是 Mac 的时候最后才看 `LC_ALL`、`LC_MESSAGES`、`LANG`，Mac 上不看（App 不看，两边才说同一种话，Codex T-245）。
+//!   `KEAINIE_LOCALES` 是空串当没设（App 也是）。
 //! - 给机器读的（`--json`）不走这里，换语言不会弄坏 App（ADR 0213 第 4 条）。
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -153,11 +155,22 @@ fn choose<'a>(available: impl Iterator<Item = &'a str>, preferences: &[String]) 
 
 /// `KEAINIE_LANGUAGE` 有就只看它；没有就是 Keainie 单独选的和系统的首选语言，再是 `LC_ALL`、`LC_MESSAGES`、`LANG`
 fn preferences() -> Vec<String> {
-    if let Some(language) = std::env::var("KEAINIE_LANGUAGE").ok().filter(|l| !l.trim().is_empty()) {
+    preferences_from(
+        std::env::var("KEAINIE_LANGUAGE").ok(),
+        system_languages(),
+        posix_language(|name| std::env::var(name).ok()),
+    )
+}
+
+/// 照给的三样排出候选：说了语言（不全是空白）就只用它；不然系统的，不是 Mac 时再加 POSIX 的
+fn preferences_from(language: Option<String>, system: Vec<String>, posix: Option<String>) -> Vec<String> {
+    if let Some(language) = language.filter(|l| !l.trim().is_empty()) {
         return vec![language];
     }
-    let mut out = system_languages();
-    out.extend(posix_language(|name| std::env::var(name).ok()));
+    let mut out = system;
+    if !cfg!(target_os = "macos") {
+        out.extend(posix);
+    }
     out
 }
 
@@ -264,7 +277,7 @@ fn read_bundled(folder: &Path) -> BTreeMap<String, Table> {
     let mut tables = BTreeMap::new();
     for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
-        if let Some(language) = name.strip_suffix(".lproj") {
+        if let Some(language) = name.strip_suffix(".lproj").filter(|l| !l.is_empty()) {
             let file = entry.path().join("Localizable.strings");
             if let Some(table) = std::fs::read_to_string(file).ok().as_deref().and_then(parse) {
                 tables.insert(language.to_string(), table);
@@ -279,7 +292,7 @@ fn read_user(folder: &Path) -> BTreeMap<String, Table> {
     let mut tables = BTreeMap::new();
     for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
-        if let Some(language) = name.strip_suffix(".strings") {
+        if let Some(language) = name.strip_suffix(".strings").filter(|l| !l.is_empty()) {
             if let Some(table) = std::fs::read_to_string(entry.path()).ok().as_deref().and_then(parse) {
                 tables.insert(language.to_string(), table);
             }
@@ -326,9 +339,10 @@ fn skip_blank(chars: &mut Chars) -> Option<()> {
                             break;
                         }
                     },
+                    // 到哪种换行都算完（Foundation 是这样：CR、U+2028、U+2029 也是，Codex T-245）
                     '/' => {
                         for c in chars.by_ref() {
-                            if c == '\n' {
+                            if matches!(c, '\n' | '\r' | '\u{2028}' | '\u{2029}') {
                                 break;
                             }
                         }
@@ -352,15 +366,30 @@ fn quoted(chars: &mut Chars) -> Option<String> {
                 't' => '\t',
                 'r' => '\r',
                 c @ ('"' | '\'' | '\\') => c,
-                'U' => {
-                    let hex: String = (0..4).map(|_| chars.next()).collect::<Option<_>>()?;
-                    char::from_u32(u32::from_str_radix(&hex, 16).ok()?)?
-                }
+                'U' | 'u' => match hex4(chars)? {
+                    // 高半个：后面要紧跟 `\U` 加低半个，接成一个字（\UD83D\UDE00 是 😀）
+                    high @ 0xD800..=0xDBFF => {
+                        (chars.next()? == '\\' && matches!(chars.next()?, 'U' | 'u')).then_some(())?;
+                        let low = hex4(chars).filter(|low| (0xDC00..=0xDFFF).contains(low))?;
+                        char::from_u32(0x10000 + ((high - 0xD800) << 10) + (low - 0xDC00))?
+                    }
+                    // 单独的低半个不是字
+                    code => char::from_u32(code)?,
+                },
                 _ => return None,
             }),
             c => out.push(c),
         }
     }
+}
+
+/// 正好 4 位十六进制数字（`+`、空格这些不算，`\U+041` 不是 A）
+fn hex4(chars: &mut Chars) -> Option<u32> {
+    let mut value = 0;
+    for _ in 0..4 {
+        value = value * 16 + chars.next()?.to_digit(16)?;
+    }
+    Some(value)
 }
 
 // ---- 占位符 ----
@@ -525,6 +554,65 @@ mod tests {
         assert_eq!(posix_language(vars(&[("LANG", "en_US.UTF-8"), ("LC_ALL", "ja_JP@x")])), Some("ja_JP".into()));
         assert_eq!(posix_language(vars(&[("LANG", "C.UTF-8")])), None);
         assert_eq!(posix_language(vars(&[("LC_ALL", ""), ("LANG", "POSIX")])), None);
+    }
+
+    /// `\U` 后面正好 4 位十六进制数字（`\U+041` 不是 A，整个文件不要）；高低两半的代理对接成一个字，单独半个不要
+    /// （和 App 用的 Foundation 一样，Codex T-245 的 uplus、surrogate）
+    #[test]
+    fn escapes_take_four_hex_digits_and_whole_surrogate_pairs() {
+        assert_eq!(parse("\"a\" = \"\\u0041\\u00e9\";"), Some(table(&[("a", "Aé")])), "小写 u 也认（plutil 认）");
+        assert_eq!(parse(r#""a" = "\U0041\U00e9";"#), Some(table(&[("a", "Aé")])));
+        assert_eq!(parse(r#""a" = "\UD83D\UDE00";"#), Some(table(&[("a", "😀")])));
+        for bad in [
+            r#""a" = "\U+041";"#,
+            r#""a" = "\U00g1";"#,
+            r#""a" = "\UD83D";"#,
+            r#""a" = "\UD83Dx";"#,
+            r#""a" = "\UDE00\UD83D";"#,
+        ] {
+            assert_eq!(parse(bad), None, "{bad}");
+        }
+    }
+
+    /// `//` 注释到哪种换行都算完：LF、CR、CRLF、U+2028、U+2029（Foundation 是这样，Codex T-245 的 comment-cr 这几组）
+    #[test]
+    fn line_comments_end_at_any_line_break() {
+        for end in ["\n", "\r", "\r\n", "\u{2028}", "\u{2029}"] {
+            assert_eq!(parse(&format!("// 注释{end}\"k\" = \"v\";")), Some(table(&[("k", "v")])), "{end:?}");
+        }
+    }
+
+    /// 文件名去掉后缀是空的（`.strings`、`.lproj`）不算一种语言
+    #[test]
+    fn files_without_a_language_name_are_skipped() {
+        let dir = std::env::temp_dir().join(format!("keainie-texts-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join(".lproj")).unwrap();
+        std::fs::create_dir_all(dir.join("fr.lproj")).unwrap();
+        for file in [
+            dir.join(".strings"),
+            dir.join("fr.strings"),
+            dir.join(".lproj/Localizable.strings"),
+            dir.join("fr.lproj/Localizable.strings"),
+        ] {
+            std::fs::write(file, "\"hi\" = \"Salut\";").unwrap();
+        }
+        assert_eq!(read_user(&dir).into_keys().collect::<Vec<_>>(), ["fr"]);
+        assert_eq!(read_bundled(&dir).into_keys().collect::<Vec<_>>(), ["fr"]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// 挑语言的候选：`KEAINIE_LANGUAGE` 全是空白的当没设；Mac 上不看 LANG 这些（App 也不看，两边才说同一种话，Codex T-245 的 language-chain）
+    #[test]
+    fn preference_candidates_match_the_app() {
+        let system = || vec!["ja".to_string()];
+        let posix = Some("zh_CN".to_string());
+        assert_eq!(preferences_from(Some("fr".into()), system(), posix.clone()), ["fr"]);
+        assert_eq!(
+            preferences_from(Some("  ".into()), system(), posix.clone()),
+            preferences_from(None, system(), posix.clone())
+        );
+        let want: &[&str] = if cfg!(target_os = "macos") { &["ja"] } else { &["ja", "zh_CN"] };
+        assert_eq!(preferences_from(None, system(), posix), want);
     }
 
     /// 代码里 `tr!` 用到的键中文原文里都要有，搬过的文件里不能再写死中文

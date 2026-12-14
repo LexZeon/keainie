@@ -115,3 +115,10 @@
   - 新测试在 `crates/host/tests/window_calls.rs`（先失败）。window.c 前 4 道答案和真 Windows 一样（会话号是机器的，不算），
     没做的调用 23 → 20 种；下一个是 `NtUserCallOneParam`（子号 9 是系统指标：屏幕现在还答成 C0000002 当成的数），再是 `NtGdiOpenDCW`、光标。
     notepad 照旧先缺 `NtAddAtom`。整卷 1538 / 1603 不变。
+- 2026-12-13（顾问提醒，定成窗口层的规矩）：`NtUserCallOneParam` 这类调用的子号、`__wine_` 开头的、`NtUserInitializeClientPfnArrays` 的回调表，
+  都是 Wine 自己的 user32 和 win32u 之间的私有约定，不是 Windows 的；程序看得见的是 user32 那一层，下面的编号各版本 Wine 都可能改。
+  所以底座在这一层也绑着 Wine 的内部接口（和不选「整个窗口层照 Wine 写」的理由同一类，只是窄得多）。从下一个窗口调用起照这三条做：
+  1. 凡是照 Wine 私有约定答的（子号、回调表、私有调用），标成「对接 Wine」，集中放一张表（子号 → 含义），注明来自哪个 Wine 版本（现在是 CrossOver 26.3.0 的源码包）；
+  2. 启动时核一下借来的 user32、win32u 是不是那一版（比如 win32u.dll 调用表的指纹），对不上就明说，不悄悄答错；
+  3. 窗口题照旧问 user32 这一层（GetSystemMetrics、GetUserObjectInformationW 这些），不问 syscall 这一层。
+  已经接的 `NtUserInitializeClientPfnArrays` 下一个窗口轮一起挪进那张表。

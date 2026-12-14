@@ -332,10 +332,11 @@
     第四十六批 50 道底座单问和真 Windows 一字不差。整卷 **1538 / 1603**、补丁版 **1544**，按调用 **49 / 55**；cmd 管道写文件 50 / 50。
     **第七轮探路做过了**（ADR 0214「后来」）：接上窗口站、桌面、对象信息（WinSta0、Default、看得见，和真 Windows 的窗口题一样），
     window.c 没做的调用 23 → 20 种，下一个是 `NtUserCallOneParam`（子号 9 系统指标，屏幕还答成 C0000002 当成的数）。整卷 1538 / 1603 不变。
-    **下一轮是主线轮**：照 Codex T-245（桥上 `研究成果/Codex/成品/T-245/`）统一 CLI 和 App 挑语言的规则。第一条命令：
-    `ls ~/Desktop/codex-沟通桥/研究成果/Codex/成品/T-245/`。
-    要修的：空 KEAINIE_LOCALES、空语言两边规则不一样；四位转义、CR 结尾的注释行 CLI 不对。之后两个定型轮：原子（Codex T-244 题稿）、系统指标。
-    再下一个定型轮是原子（`NtAddAtom`、`NtFindAtom`、`NtQueryInformationAtom`、`NtDeleteAtom`，Codex T-244 出题稿）。
+    主线轮（第六轮界面文字）做完了：CLI 和 App 挑语言、读语言文件的规矩照 Codex T-245 对齐（ADR 0213「后来」第六轮）。
+    **下一轮是定型轮（新的一组四轮的第一轮）：原子。** 照 Codex T-244 的题稿（桥上 `研究成果/Codex/成品/T-244/`）写 `tools/nt-answers/q_atom.h`，
+    先问真 Windows，再在底座上做。第一条命令：`ls ~/Desktop/codex-沟通桥/研究成果/Codex/成品/T-244/`。
+    再下一个定型轮是系统指标，照 ADR 0214「后来」的三条（顾问提醒）：Wine 私有的子号集中进一张「对接 Wine」的表、注明版本；启动时核 win32u 调用表的指纹；题问 user32 层。
+    原子要做的：`NtAddAtom`、`NtFindAtom`、`NtQueryInformationAtom`、`NtDeleteAtom`（notepad 第一个缺的就是 `NtAddAtom`）。
     另记：Codex T-236 建议开子进程改用 `posix_spawn` 加苹果公开的 `POSIX_SPAWN_CLOEXEC_DEFAULT`，默认不带任何 fd，只放要交的，从根上不漏；
     T-238 审完了（X-057，桥上 `研究成果/Codex/成品/T-238/`），这一轮一起修 3 处：同一个文件的两个句柄交过去后在子进程里分成两个对象
     （按父表里同一个 Arc 分组，一组只交一个 fd）；显式清单最多读 65536 字节、超了悄悄截尾（读全或明确报错，先问真 Windows 过长时答什么）；
