@@ -431,6 +431,13 @@
 先自己写一个「小游戏」题：在三角形上加键盘鼠标（WM_KEYDOWN、WM_INPUT 原始输入、XInput 枚举）、声音（XAudio2 或 WASAPI 放 1 秒正弦波）、
 改窗口大小和全屏切换（ResizeBuffers、SetFullscreenState）、固定帧率循环（QueryPerformanceCounter、Sleep、timeBeginPeriod）、存档写到 %APPDATA%；
 跑到哪停就补到哪，困难地图按它排。之后挑一个开源的 D3D11 小游戏当真程序靶子：候选列给用户（NEEDS_YOU.md），点头了再下载。
+    **新一组底座第一轮：小游戏题**（[ADR 0257](adr/0257-game-probe-and-user-folders.md)）：`tools/nt-answers/game.c` 分八段（计时、存档、用户文件夹、手柄、
+    窗口和输入、D3D11 改大小、固定帧率、声音），真 Windows 两版一样；`game.sh` 比、`round.sh` 每轮跑，记分牌多一行「小游戏」。第一次在底座上跑卡在
+    存档（运行时问用户名的 `KEAINIE_USERNAME` 没设，用户文件夹拼成 `crossover`），这一轮补了：起始环境设它、先建好文档、Saved Games、`AppData\LocalLow`、
+    桌面、图片。小游戏 20 → 36 / 47（剩下 11 行是窗口和输入、改大小、WASAPI）；整卷 1987 / 2047 等别的都不变。**下一轮**补投给自己的按键、鼠标收不到（困难地图第一行：`DispatchMessageW` 要的那一种
+    `NtUserMessageCall`），第一条命令：`KEAINIE_BASE_RT=$S/rt-0013 CARGO_TARGET_DIR=$S/base-target TMPDIR=$S tools/base-round/try.sh tools/nt-answers/game.c`
+    （要 `TRY_LIBS="-ld3d11 -ldxguid -lwinmm -lole32 -lshell32 -luuid"`，DXMT 三个 dll 要链到旁边时用 `game.sh`）。再往下：窗口客户区、`NtUserSetWindowPos`、
+    原始输入、声音。
     主线轮把 regfile 读文件出错的 6 句搬进了语言文件（ADR 0213 第十八轮，`core.regfile.error.*`，`read_file_with`、`parse_with`）：英文系统下坏的 .reg 报英文，中文和以前一字不差。新一组底座第一轮修了 Codex T-290 挑出的三处（ADR 0249「后来」：先删再清「正在删」、按名字找的前后看 `GONE`；带 FILE_DELETE_ON_CLOSE 的关了等别的打开；照 POSIX 删记在文件上）：整卷 1876 / 1937、按调用 60 / 69，share_all_delete_on_close 对了。第二轮见下一条。
     主线轮搬了运行日志的最后一行和开头的启动记录（ADR 0213 第十五、十六轮）：英文系统下标签和设置那一行都是英文，中文和以前一字不差；两头的框「==== Keainie 启动记录 ====」「==== 下面是程序的输出 ====」不翻，诊断按它们找，新旧日志都认得。主线轮做了注册表预览（ADR 0213 第十七轮）：提醒先按类别去重（`regfile::Risk`，十四类），再搬 30 个键，英文里没有中文了；下一个主线轮搬 regfile 读文件出错的那几句。这一组的主线轮做完了，下一轮回到底座（上面「下一组底座」第一轮）。
     三角形怎么跑：`mkdir -p tri && cp triangle.exe tri/ && ln -s ~/.keainie/components/keainie-dxmt-v0.81-k1/x86_64-windows/{d3d11,dxgi,winemetal}.dll tri/`，
@@ -586,6 +593,10 @@
 
 | 难点 | 卡在哪 | 排除了什么 | 下一步 |
 |---|---|---|---|
+| 真 Windows 2025 的 32 位：硬链接出错时 IO_STATUS_BLOCK 一遍写一遍没写（2026-12-14，ADR 0257 那一轮） | 运行 49420606590：`link_exists`、`link_open_target_replace`、`link_self`、`link2_ex_*` 等 7 道，第一遍 `set=C0000035:C0000035:0`，第二遍 `C0000035:A5A5A5A5:a5a5`；ADR 0254、0256 那几次 2022、2025 的 64、32 位都是写了。和下面「2025 上 NtReadFile 一遍写一遍没写」像是同一类 | 排除了题本身（同一个 exe、同一台机器的两遍） | 再碰到就数一数 2025 上各题写和不写的比例；考卷照写了的答（2022 一直写），底座不改 |
+| 小游戏题：投给自己的按键、鼠标消息窗口过程收不到（2026-12-14，ADR 0257） | `PostMessageW` 进了队列、`PeekMessageW` 取得到，窗口过程没被调；真 Windows `key_down 1`、`key_char 32`、`mouse_move 10,20` | 排除了投递本身（底座的 `post_message` 放进建窗口的线程的队列） | 运行时的 `DispatchMessageW` 先用 `NtUserMessageCall` 的另一种（取派发参数）拿窗口过程，底座只做了 DefWindowProc 那种、别的答 0：照 `win_proc_params` 做这一种 |
+| 小游戏题：改窗口大小没反应、客户区算小了（2026-12-14，ADR 0257） | `NtUserSetWindowPos` 没做，没有 `WM_SIZE`、交换链缓冲不变；`AdjustWindowRectEx` 算出的窗口建出来客户区 304×201（真 Windows 320×240） | — | 先查 `AdjustWindowRectEx` 走哪条（运行时 user32 自己算还是问底座），和底座的 `client_rect` 对一下边框；再把 ShowWindow 用的 `place` 接到 `NtUserSetWindowPos` |
+| 小游戏题：XAudio2 建好以后进程退出码 5（2026-12-14，ADR 0257） | `xaudio2_create 0` 之后没有下一行，err 里没有说明；之前 WASAPI 的枚举器 80040154（类没注册） | — | `KEAINIE_BASE_VERBOSE=1` 跑声音那一段，看退出在哪个 dll；先让 MMDevAPI 的类能建（注册表的 CLSID） |
 | 真 Windows 上一道老题两遍答得不一样（2026-12-14） | 运行 49405536139 的 2025 64 位：`NtReadFile/no_position_at_offset` 一遍 00000103 一遍 0、`NtReadFile/empty_file` 一遍写了 IO_STATUS_BLOCK 一遍没写，「各运行两遍」那一步红，那次的新答案不能用 | 不是第五十五批的题，也不是底座的问题 | 多数时候两遍一样；再碰到两次就把这两道挪进「两遍可以不一样」的名单（answers.yml），或者改成等它真的做完再看 |
 | unix 库调用（DXMT 这类）的次数数不出来 | Wine 的跟踪只有系统调用和 wineserver 请求，没有 unix 库调用 | — | 写自己的入口时自带计数 |
 | 调试 x86_64 程序把 Rosetta 卡住（2026-12-12 13:46） | 开发者模式是关的时候用 `lldb` 启动 x86_64 的测试程序，60 秒超时后停掉它。从那以后，新启动的 x86_64 程序（包括 Wine）全停在启动那一刻，状态 `U`；系统自带的 x86_64 程序和 arm64 程序正常；编译 DXMT、Wine 也会卡，因为 `winebuild` 是 x86_64 的。停掉残留的 `debugserver` 没用，等 40 分钟也没自己恢复。同一秒系统弹了一个要密码的窗口（`SecurityAgent`），17:00 查过，它还在屏幕上，占着键盘焦点，别的程序到不了前台。**它是不是卡住的原因仍是推断**，系统日志没读到 | 不在这台 Mac 上用 `lldb` 调试 x86_64 程序，也不为了证实原因再试一次 | 看系统自己写的崩溃报告（`~/Library/Logs/DiagnosticReports`），里面有函数名，够用。重启后先用 `wine --version` 和一个自己编的 x86_64 小程序确认恢复，再跑别的。**2026-12-13 用户开了开发者模式**（`DevToolsSecurity -status` 是开着的），要密码的那个窗口不会再因为调试工具弹出来；照旧先看崩溃报告，真要用调试器时，先拿一个自己编的 x86_64 小程序、带短超时试一次，看 x86_64 程序还能不能正常启动 |
@@ -661,6 +672,9 @@
 - 2026-12-14 env.rs 搬字那轮（主线）：语言文件的块、`Words` 字段以前每轮照 T-270 表手抄。新加 `tools/locale-move/move.py`：
   不带源文件列出各文件还剩几句（共用的键搬过就不算），带源文件打出两份语言文件的块和字段，`--after <键> --write` 接进去再 `plutil -lint`。
   五步清单第 ③ 步换成它。命令名先 `keainie help` 查（这一轮测试里把 `env create` 写成了 `env new`）。
+- 2026-12-14 小游戏题那轮（底座，ADR 0257）：查存档时随手写的试验程序带了 `CSIDL_FLAG_CREATE`，在真的 `~/.keainie/base/drive_c` 上
+  建了 `users\crossover`（当场删了）。新加 `tools/base-round/try.sh <x.c|x.exe>`：每次用新的、用完就删的 `KEAINIE_HOME` 跑，
+  结尾列出底座还没做的系统调用；以后临时试验一律走它。新靶子的题照「分段打、info_ 不比」写，第一次跑就能列出「卡在哪」的表（ADR 0257 第二节）。
 
 ## 每轮规矩
 - 每轮开头先看上一次推送的 CI：`gh run list -b main -L 3`，ci、smoke 红的先修再干新活（顾问 2026-12-14：ci 红了 30 来个提交没人发现，ADR 0235「后来」）；没分到机器的由 `requeue.yml` 自动再排（ADR 0031「后来」），answers-probe 分支探题时的红不用管。

@@ -225,6 +225,7 @@
 | [0254](0254-hard-links-and-delete-per-name.md) | 硬链接（第 11 类，第五十五批）；删除挂在名字上（经 x 设的删除 y 看不到）；删和改名不再信 F_GETPATH（几个名字时答的是最近查过的那个，以前可能删错名字） |
 | [0255](0255-remember-records-by-change-time.md) | 记住读过的属性记录：Mac 上状态改动时间没变（改扩展属性一定改它）就不再问；只记 APFS 上、100 毫秒以前改的；底座依赖的 Mac 行为做成每轮重跑的检查（mac-facts.c） | 已采纳 |
 | [0256](0256-link-flags-and-names.md) | 硬链接第二批（第五十六批 25 道）：第 72 类 FileLinkInformationEx 的 Flags（POSIX 换开着的、忽略只读、文档没列的位 C00000BB）；两个名字各设删除互不取消；第 9 类的边界 | 已采纳 |
+| [0257](0257-game-probe-and-user-folders.md) | 新靶子小游戏题（`game.c`：计时、存档、用户文件夹、手柄、窗口和输入、D3D11 改大小、固定帧率、声音），真 Windows 两版一样；底座设 `KEAINIE_USERNAME`、先建好游戏放存档的用户文件夹，存档那段全对 |
 | [0247](0247-stack-overflow-and-event-reset.md) | 线程把栈用完时把 STATUS_STACK_OVERFLOW 交给程序（以前整个进程崩），程序设的保底（TEB+0x1748，量出来的）也照着留；底座会复位、清掉事件（`NtResetEvent`、`NtClearEvent`，第五十批 28 道，真 Windows 四份一字不差）。栈用完那组 9 道全对，整卷 1788 / 1844，带上新题 1816 / 1872、按调用 60 / 69 | 已采用 |
 | [0246](0246-base-code-in-a-dylib.md) | 底座的代码搬进 `libbase_host.dylib`，可执行文件只占住低地址、打开它：带着 8 GB 空段的可执行文件 Rosetta 不预先翻译。空程序启动 59 → 32 毫秒、指令 5.73 → 2.83 亿条，多数调用快 1%～9%，看时间慢约 3 纳秒；更新后第一次多 0.4 秒。占地址的段单独编成目标文件，开始用以前照段表核对；跑程序代码的线程自己装备用信号栈（以前靠标准库顺手装的）；测试用不拆开的 `keainie-base-static`，check-base.sh 编一次这一对、跑一次。整卷 1779 / 1844 不变 | 已采用 |
 | [0242](0242-file-locks-for-sqlite.md) | SQLite 在底座上跑起来了：文件锁（NtLockFile、NtUnlockFile）、写到盘上（NtFlushBuffersFile），先问真 Windows 68 道（两版、64 和 32 位一字不差），底座对 64 道；两个进程之间用 Mac 的 OFD 锁，读写只查这个进程的表（另一个进程锁住的 3 道没做）；整卷 1709 / 1775、按调用 58 / 65，真程序 32 → 39 / 47，SQLite 停在 WAL 要改文件尾 | 已采用 |

@@ -250,6 +250,10 @@ pub fn default_environment(machine: &crate::info::Machine, vendor: &str, compute
         ("USERDOMAIN", computer.into()),
         ("USERNAME", USER.into()),
         ("USERPROFILE", profile),
+        // 不是 Windows 的：运行时问用户名用它（我们自己的 Wine 补丁 patches/wine/0005，主线每个环境都设；ADR 0257）。
+        // 没有它 advapi32 的 GetUserNameW 答 CrossOver 写死的 crossover，shell32 照用户名拼用户文件夹，
+        // SHGetFolderPathW(CSIDL_APPDATA) 答 C:\users\crossover\…、文件夹不在答 0x80070002，游戏存不了档
+        ("KEAINIE_USERNAME", USER.into()),
         ("windir", r"C:\Windows".into()),
     ]
     .into_iter()
@@ -257,11 +261,18 @@ pub fn default_environment(machine: &crate::info::Machine, vendor: &str, compute
     .collect()
 }
 
-/// 起始环境里提到的、C: 盘上要先建好的文件夹（ADR 0215），从盘的根算起、用反斜杠分段
+/// 起始环境里提到的、C: 盘上要先建好的文件夹（ADR 0215），从盘的根算起、用反斜杠分段。
+/// 用户文件夹里游戏放存档的那几个也先建好（ADR 0257）：真 Windows 上它们本来就在，`SHGetKnownFolderPath`、`SHGetFolderPathW`
+/// 不带「建」的标志问，不在就答 0x80070002（小游戏题的 `folder_*`）。文档「KNOWNFOLDERID」写了默认放在 %USERPROFILE% 下哪一层
 pub fn default_folders() -> Vec<String> {
     vec![
         format!(r"Users\{USER}\AppData\Roaming"),
         format!(r"Users\{USER}\AppData\Local\Temp"),
+        format!(r"Users\{USER}\AppData\LocalLow"),
+        format!(r"Users\{USER}\Documents"),
+        format!(r"Users\{USER}\Saved Games"),
+        format!(r"Users\{USER}\Desktop"),
+        format!(r"Users\{USER}\Pictures"),
         r"Users\Public".into(),
         "ProgramData".into(),
         r"Program Files\Common Files".into(),
@@ -456,6 +467,8 @@ mod tests {
             .map(|i| digits[i] as char)
             .collect();
         assert_eq!(order, "8sefgp2wuvtli34jmno9bcdxah056rq71");
+        // 运行时问用户名的那个变量（ADR 0257）：和 USERNAME 一样，不然 advapi32 答 crossover、shell32 的用户文件夹全对不上
+        assert_eq!(value("KEAINIE_USERNAME").as_deref(), Some(USER));
         for (name, want) in [
             ("SystemRoot", r"C:\Windows"),
             ("windir", r"C:\Windows"),
@@ -530,9 +543,23 @@ mod tests {
             error: 0,
         };
         assert!(start.lay_out(0).is_ok());
-        // 要先建好的文件夹里有 TEMP 和用户文件夹
+        // 要先建好的文件夹里有 TEMP 和用户文件夹；游戏放存档的那几个也在（小游戏题的 folder_*，ADR 0257）
         let folders = default_folders();
-        for want in [&value("TEMP").unwrap()[3..], &profile[3..], r"Users\Public", "ProgramData"] {
+        let user = |tail: &str| format!(r"{}\{tail}", &profile[3..]);
+        let games = [
+            "Documents",
+            "Saved Games",
+            r"AppData\LocalLow",
+            r"AppData\Local",
+            r"AppData\Roaming",
+            "Desktop",
+            "Pictures",
+        ]
+        .map(user);
+        for want in [&value("TEMP").unwrap()[3..], &profile[3..], r"Users\Public", "ProgramData"]
+            .into_iter()
+            .chain(games.iter().map(String::as_str))
+        {
             assert!(
                 folders.iter().any(|f| f.eq_ignore_ascii_case(want)
                     || f.to_ascii_lowercase().starts_with(&format!("{}\\", want.to_ascii_lowercase()))),

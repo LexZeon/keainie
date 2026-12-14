@@ -126,6 +126,17 @@ jobs:
               cat "$t.tsv"
               echo "==== 答案结束 ===="
           done
+      - name: 小游戏（game.c，探路，不算分，ADR 0257）
+        # 一个游戏开头那几秒要用的：计时、存档、手柄、窗口和输入、D3D11 改大小、固定帧率、声音；跑两遍看稳不稳
+        continue-on-error: true
+        run: |
+          gcc -O2 -Wall -Wextra -o game.exe tools/nt-answers/game.c -ld3d11 -ldxguid -lwinmm -lole32 -lshell32 -luuid
+          ./game.exe --warp | tr -d '\r' > game.tsv || true
+          ./game.exe --warp | tr -d '\r' > game2.tsv || true
+          echo "==== 答案 game ${{ matrix.os }} ===="
+          cat game.tsv
+          echo "==== 答案结束 ===="
+          diff game.tsv game2.tsv && echo "小游戏两遍一样" || echo "::warning::【小游戏两遍不一样】"
       - name: 真程序（Lua、SQLite，探路，不算分，ADR 0241）
         # 从官网下载源码、核对校验值、用运行器的 gcc 编，跑 tools/real-programs 的题；只打和机器无关的
         continue-on-error: true

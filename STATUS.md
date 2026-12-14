@@ -388,3 +388,4 @@
 | 2026-12-14 | 底座：记住读过的属性记录，Mac 上没改过不再问；按名字查属性 0.90、列文件夹 0.93，分数不变 | [ADR 0255](docs/adr/0255-remember-records-by-change-time.md) |
 | 2026-12-14 | 底座：第 72 类建硬链接带 Flags、两个名字各设删除、查名字的边界；第五十六批 25 道全对，整卷 1987 / 2047 | [ADR 0256](docs/adr/0256-link-flags-and-names.md) |
 | 2026-12-14 | 主线：环境配置出错的 14 句搬进语言文件（env::Words）；新工具 locale-move/move.py，T-270 还剩 35 个键 | [ADR 0213](docs/adr/0213-ui-text-in-replaceable-language-files.md) |
+| 2026-12-14 | 底座：小游戏题当新靶子（game.c 八段）；设 KEAINIE_USERNAME、先建好游戏存档的用户文件夹，小游戏 20 → 36 / 47 | [ADR 0257](docs/adr/0257-game-probe-and-user-folders.md) |
