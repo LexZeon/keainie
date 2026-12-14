@@ -42,9 +42,18 @@ impl MacPages {
     }
 }
 
-/// 共享内存或者文件。两种在 macOS 上都是一个 fd。
+/// 共享内存或者文件。两种在 macOS 上都是一个 fd。盘上的文件另记它是哪个（设备号、inode），
+/// 还在的时候记在 [`crate::files`] 的映射表里（文件不能截短，ADR 0243）
 #[derive(Debug)]
-pub struct MacSource(OwnedFd);
+pub struct MacSource(OwnedFd, Option<(u64, u64)>);
+
+impl Drop for MacSource {
+    fn drop(&mut self) {
+        if let Some(id) = self.1 {
+            crate::files::mapped_end(id);
+        }
+    }
+}
 
 impl section::Source for MacSource {
     type File = MacFile;
@@ -70,7 +79,7 @@ impl section::Source for MacSource {
             };
             // 名字删不掉也不要紧：内容照样只有这个 fd 用，只是临时文件夹里多一个空名字
             let _ = std::fs::remove_file(&path);
-            let source = MacSource(file.into());
+            let source = MacSource(file.into(), None);
             return section::Source::grow(&source, size).is_ok().then_some(source);
         }
     }
@@ -81,8 +90,12 @@ impl section::Source for MacSource {
         if fd < 0 {
             return Err(status_of(&io::Error::last_os_error()));
         }
+        let id = file.id();
+        if let Some(id) = id {
+            crate::files::mapped_begin(id);
+        }
         // 安全：刚打开的，没有别人在用
-        Ok(MacSource(unsafe { OwnedFd::from_raw_fd(fd) }))
+        Ok(MacSource(unsafe { OwnedFd::from_raw_fd(fd) }, id))
     }
 
     fn size(&self) -> Result<u64, Status> {

@@ -1771,4 +1771,32 @@ NtFlushBuffersFile/null_iosb	C000000D
 NtFlushBuffersFile/read_only	C0000022
 NtFlushBuffersFile/append_only	00000000
 NtFlushBuffersFile/folder	C0000022
+NtSetInformationFile/eof_grow	00000000 io=00000000 info=0 eof=20 alloc_covers=1 at=3
+NtSetInformationFile/eof_grow_bytes	cdef........
+NtSetInformationFile/eof_shrink	00000000 io=00000000 info=0 eof=4 alloc_covers=1 at=a
+NtSetInformationFile/eof_shrink_bytes	0123
+NtSetInformationFile/eof_same	00000000 io=00000000 info=0 eof=4 alloc_covers=1 at=4
+NtSetInformationFile/eof_zero	00000000 io=00000000 info=0 eof=0 alloc_covers=1 at=4
+NtSetInformationFile/eof_short_length	C0000004 io=A5A5A5A5 info=a5a5 eof=10 alloc_covers=1 at=10
+NtSetInformationFile/eof_long_length	00000000 io=00000000 info=0 eof=8 alloc_covers=1 at=10
+NtSetInformationFile/eof_negative	C000000D io=A5A5A5A5 info=a5a5 eof=10 alloc_covers=1 at=10
+NtSetInformationFile/eof_huge	C000000D io=A5A5A5A5 info=a5a5 eof=10 alloc_covers=1 at=10
+NtSetInformationFile/eof_max	C000000D io=A5A5A5A5 info=a5a5 eof=10 alloc_covers=1 at=10
+NtSetInformationFile/eof_null_iosb	C0000005
+NtSetInformationFile/eof_read_only	C0000022 io=A5A5A5A5 info=a5a5 eof=10 alloc_covers=1 at=0
+NtSetInformationFile/eof_append_only	C0000022 io=A5A5A5A5 info=a5a5 eof=10 alloc_covers=1 at=0
+NtSetInformationFile/eof_write_attributes_only	C0000022 io=A5A5A5A5 info=a5a5 eof=10 alloc_covers=1 at=0
+NtSetInformationFile/eof_folder	C000000D io=A5A5A5A5
+NtSetInformationFile/eof_mapped_shrink	C0000243 io=A5A5A5A5 info=a5a5 eof=10 alloc_covers=1 at=10
+NtSetInformationFile/eof_mapped_grow	00000000 io=00000000 info=0 eof=2000 alloc_covers=1 at=10
+NtSetInformationFile/eof_mapped_shrink_back	C0000243 io=A5A5A5A5 info=a5a5 eof=2000 alloc_covers=1 at=10
+NtSetInformationFile/alloc_mapped_shrink	C0000243 io=A5A5A5A5 info=a5a5 eof=2000 alloc_covers=1 at=10
+NtSetInformationFile/eof_section_no_view_shrink	C0000243 io=A5A5A5A5 info=a5a5 eof=2000 alloc_covers=1 at=10
+NtSetInformationFile/eof_section_closed_shrink	00000000 io=00000000 info=0 eof=4 alloc_covers=1 at=10
+NtSetInformationFile/alloc_shrink_below_eof	00000000 io=00000000 info=0 eof=10 alloc_covers=1 at=10
+NtSetInformationFile/alloc_shrink_bytes	0123456789abcdef
+NtSetInformationFile/alloc_grow	00000000 io=00000000 info=0 eof=10 alloc_covers=1 at=10
+NtSetInformationFile/alloc_zero	00000000 io=00000000 info=0 eof=0 alloc_covers=1 at=10
+NtSetInformationFile/alloc_short_length	C0000004 io=A5A5A5A5 info=a5a5 eof=10 alloc_covers=1 at=10
+NtSetInformationFile/alloc_read_only	C0000022 io=A5A5A5A5 info=a5a5 eof=10 alloc_covers=1 at=0
 END	ok

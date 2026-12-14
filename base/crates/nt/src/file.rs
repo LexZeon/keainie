@@ -232,6 +232,17 @@ pub trait Storage {
     fn flush(&self) -> Result<(), Status> {
         Err(Status::NOT_IMPLEMENTED)
     }
+    /// 把文件尾改成 `end`（第 20 类，ADR 0243）：变长补的读出来是 0，变短截掉，当前位置不动；
+    /// 这个文件有 section 时不许变短（C0000243）。只有盘上的普通文件做了
+    fn set_end(&self, end: u64) -> Result<(), Status> {
+        let _ = end;
+        Err(Status::NOT_IMPLEMENTED)
+    }
+    /// 把分配量改成 `size`（第 19 类，ADR 0243）：照簇往上取整，取整以后比文件尾小才把文件尾截到那里，别的不动
+    fn set_allocation(&self, size: u64) -> Result<(), Status> {
+        let _ = size;
+        Err(Status::NOT_IMPLEMENTED)
+    }
     /// 文件夹里现在有的，包括 `.`、`..`，不用排序（列文件夹，[`crate::listing`]）。只有文件夹会叫到。
     fn entries(&self) -> Result<Vec<crate::listing::Entry>, Status> {
         Err(Status::NOT_IMPLEMENTED)
@@ -711,6 +722,12 @@ pub const FILE_STANDARD_INFORMATION: u32 = 5;
 pub const FILE_BASIC_INFORMATION: u32 = 4;
 /// 10 是改名（FileRenameInformation），只能设
 pub const FILE_RENAME_INFORMATION: u32 = 10;
+/// 20 是文件尾（FileEndOfFileInformation），19 是分配量（FileAllocationInformation），都只能设（ADR 0243）
+pub const FILE_END_OF_FILE_INFORMATION: u32 = 20;
+pub const FILE_ALLOCATION_INFORMATION: u32 = 19;
+/// 文件最大多大：文档「NTFS overview」簇是 4 KB 时最大 16 TB；1 PiB、0x7fff_ffff_ffff_ffff 真 Windows 都答 C000000D
+/// （/eof_huge、/eof_max）。Mac 的盘（APFS）能建稀疏的大文件，Wine 照建（1 PiB 答 0），这里照真 Windows
+const LARGEST_FILE: u64 = 1 << 44;
 const FILE_MAXIMUM_INFORMATION: u32 = 84;
 
 /// `NtQueryInformationFile`、`NtSetInformationFile` 的参数（两个调用一样）
@@ -795,6 +812,32 @@ pub fn set_position<H: Host>(
     let at = u64::try_from(at).map_err(|_| Status::INVALID_PARAMETER)?;
     file.storage().set_position(at);
     Ok(())
+}
+
+/// `NtSetInformationFile` 改文件尾（第 20 类）、分配量（第 19 类）（真 Windows 的答案，q_eof.h，ADR 0243）：
+/// 先照 [`information_file`] 的先后（给的长度不到 8 C0000004，/eof_short_length；多了不管，/eof_long_length）；
+/// 再看权限：要写数据的，只读、只追加、只有写属性的都是 C0000022（/eof_read_only、/eof_append_only、/eof_write_attributes_only）；
+/// 文件夹 C000000D（/eof_folder）；值是负的、比 [`LARGEST_FILE`] 大 C000000D（/eof_negative、/eof_huge、/eof_max）。
+/// 失败时 IO_STATUS_BLOCK 不动，成功时 Information 是 0
+pub fn set_end<H: Host>(
+    handles: &Handles<Object<H>>,
+    memory: &impl Memory,
+    call: FileInformation,
+) -> Result<(), Status> {
+    let size = |class| matches!(class, FILE_END_OF_FILE_INFORMATION | FILE_ALLOCATION_INFORMATION).then_some(8);
+    let file = information_file(handles, memory, call, size, |at, len| memory.can_read(at, len as usize))?;
+    if handles.get(call.file)?.access & FILE_WRITE_DATA == 0 {
+        return Err(Status::ACCESS_DENIED);
+    }
+    if file.is_folder() {
+        return Err(Status::INVALID_PARAMETER);
+    }
+    let value = memory.read_i64(call.buffer).ok_or(Status::ACCESS_VIOLATION)?;
+    let value = u64::try_from(value).ok().filter(|value| *value <= LARGEST_FILE).ok_or(Status::INVALID_PARAMETER)?;
+    match call.class {
+        FILE_END_OF_FILE_INFORMATION => file.storage().set_end(value),
+        _ => file.storage().set_allocation(value),
+    }
 }
 
 /// 打开着的文件：句柄指着的那个

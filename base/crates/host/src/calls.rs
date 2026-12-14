@@ -3405,6 +3405,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let call = Self::information(a);
         let done = match call.class {
             file::FILE_RENAME_INFORMATION => self.rename(call),
+            file::FILE_END_OF_FILE_INFORMATION | file::FILE_ALLOCATION_INFORMATION => {
+                file::set_end(&self.handles, &self.memory, call)
+            }
             _ => file::set_position(&self.handles, &self.memory, call),
         };
         match done {

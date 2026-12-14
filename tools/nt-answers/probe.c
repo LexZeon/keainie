@@ -427,6 +427,7 @@ static HANDLE open_nul(void) { return CreateFileW(L"NUL", GENERIC_READ | GENERIC
 #include "q_open.h"
 #include "q_fileinfo.h"
 #include "q_lock.h"
+#include "q_eof.h"
 
 static void q_file(void)
 {
@@ -814,9 +815,9 @@ int main(void)
     swprintf(dir, MAX_PATH * 2, L"%lskeainie-answers-%lu", tmp, GetCurrentProcessId());
     if (!CreateDirectoryW(dir, NULL)) { fprintf(stderr, "建不了临时文件夹\n"); return 2; }
     if (dll) { missing = single(dll); delete_images(); DeleteFileW(test_file()); RemoveDirectoryW(dir); return missing; }
-    /* 只问一组（本机先试、对底座单问）：开子进程、列文件夹、同时等几个、信号量和互斥体、全局原子、真程序要的文件信息、锁文件 */
+    /* 只问一组（本机先试、对底座单问）：开子进程、列文件夹、同时等几个、信号量和互斥体、全局原子、真程序要的文件信息、锁文件、改文件尾 */
     if (only) {
-        int known = !wcscmp(only, L"CreateProcess") || !wcscmp(only, L"NtQueryDirectoryFile") || !wcscmp(only, L"NtWaitForMultipleObjects") || !wcscmp(only, L"Sync") || !wcscmp(only, L"Atom") || !wcscmp(only, L"FileInfo") || !wcscmp(only, L"Lock");
+        int known = !wcscmp(only, L"CreateProcess") || !wcscmp(only, L"NtQueryDirectoryFile") || !wcscmp(only, L"NtWaitForMultipleObjects") || !wcscmp(only, L"Sync") || !wcscmp(only, L"Atom") || !wcscmp(only, L"FileInfo") || !wcscmp(only, L"Lock") || !wcscmp(only, L"Eof");
         if (!wcscmp(only, L"CreateProcess")) { q_spawn(); q_env(); }
         if (!wcscmp(only, L"NtQueryDirectoryFile")) { q_listdir(); DeleteFileW(test_file()); }
         if (!wcscmp(only, L"NtWaitForMultipleObjects")) q_waitmany();
@@ -824,6 +825,7 @@ int main(void)
         if (!wcscmp(only, L"Atom")) q_atom();
         if (!wcscmp(only, L"FileInfo")) { q_fileinfo(); DeleteFileW(test_file()); }
         if (!wcscmp(only, L"Lock")) q_lock();
+        if (!wcscmp(only, L"Eof")) q_eof();
         RemoveDirectoryW(dir);
         if (!known) { fprintf(stderr, "没有这一组\n"); return 2; }
         printf("END\tok\n");
@@ -834,6 +836,7 @@ int main(void)
     /* 真程序要的文件题（ADR 0241）放在最后：它改名、删掉测试文件，放前面会改了后面文件题看到的（NTFS 给新建的小文件的分配量不一样） */
     q_fileinfo();
     q_lock();
+    q_eof();
     delete_images(); DeleteFileW(test_file());
     RemoveDirectoryW(dir);
     printf("END\tok\n");

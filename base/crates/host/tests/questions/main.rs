@@ -1264,6 +1264,9 @@ const SYNC_IN_THE_WHOLE_PROBE: &[&str] = &[
     // 底座的答案由整卷对照（answers.yml 的 later 也跳过这几道）
     "NtQueryInformationFile/basic_",
     "NtSetInformationFile/rename",
+    // q_eof.h（ADR 0243）：改文件尾、分配大小，放在整卷最后问（建、删 eof.dat）
+    "NtSetInformationFile/eof_",
+    "NtSetInformationFile/alloc_",
 ];
 /// 拿探针自己这个 exe 当样本的几道，只有「整卷」答得了（.github/workflows/answers.yml 的 later 也是这几道）
 const ONLY_IN_THE_WHOLE_PROBE: &[&str] = &[

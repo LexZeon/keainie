@@ -69,6 +69,30 @@ fn open_files() -> std::sync::MutexGuard<'static, std::collections::BTreeMap<(u6
     OPEN_FILES.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
+/// 这个进程里还在的文件 section 各有几个（ADR 0243）：（设备号、inode）→ 个数，section 的句柄、视图都还拿着它，最后一个没了才减。
+/// 有的时候文件不能截短（NtSetInformationFile/eof_mapped_shrink、/eof_section_no_view_shrink：没有视图、只剩 section 也不行）。
+/// 别的进程的 section 还看不到
+static MAPPED: std::sync::Mutex<std::collections::BTreeMap<(u64, u64), usize>> =
+    std::sync::Mutex::new(std::collections::BTreeMap::new());
+
+fn mapped() -> std::sync::MutexGuard<'static, std::collections::BTreeMap<(u64, u64), usize>> {
+    MAPPED.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+/// 建了一个这个文件的 section（[`crate::pages::MacSource`]）
+pub(crate) fn mapped_begin(id: (u64, u64)) {
+    *mapped().entry(id).or_insert(0) += 1;
+}
+/// 这个文件的一个 section 没了
+pub(crate) fn mapped_end(id: (u64, u64)) {
+    let mut all = mapped();
+    if let Some(count) = all.get_mut(&id) {
+        *count -= 1;
+        if *count == 0 {
+            all.remove(&id);
+        }
+    }
+}
+
 impl Drop for MacFile {
     /// 删不掉的就留着：不是空的文件夹关上时照样在（NtCreateFile/delete_on_close_folder_not_empty）。
     /// 删的是它现在叫的名字：中间改过名的，删改过以后的（ADR 0241）。
@@ -725,6 +749,11 @@ impl MacFile {
     fn raw(&self) -> RawFd {
         self.fd.as_raw_fd()
     }
+
+    /// 盘上的文件、文件夹是哪个（设备号、inode），别的是 None
+    pub(crate) fn id(&self) -> Option<(u64, u64)> {
+        self.id
+    }
 }
 
 // 下面几处 unsafe 都一样：地址是程序给的，可能是坏的，macOS 自己会查，坏了报 EFAULT，不会崩
@@ -892,6 +921,45 @@ impl Storage for MacFile {
             let _ = self.mac_lock(from, part, shape);
         }
         forget_if_empty(&mut all, id, true);
+        Ok(())
+    }
+
+    /// 改文件尾（ADR 0243）：`ftruncate`，变长的部分读出来是 0（/eof_grow_bytes），当前位置不动（/eof_shrink）。
+    /// 变短时这个进程里有这个文件的 section 答 C0000243（[`MAPPED`]）。APFS 变长不先占盘（稀疏），NTFS 先占；盘不够时答什么还没问
+    fn set_end(&self, end: u64) -> Result<(), Status> {
+        if !self.regular {
+            return Err(Status::NOT_IMPLEMENTED);
+        }
+        let now = self.stat()?.st_size as u64;
+        if end < now && self.id.is_some_and(|id| mapped().contains_key(&id)) {
+            return Err(Status::USER_MAPPED_FILE);
+        }
+        // 安全：fd 是打开的；end 不超过 16 TB（base_nt::file::set_end 查过），放得进 off_t
+        if unsafe { libc::ftruncate(self.raw(), end as libc::off_t) } != 0 {
+            return Err(status_of(&io::Error::last_os_error()));
+        }
+        Ok(())
+    }
+
+    /// 改分配量（ADR 0243）：照这个盘的块大小（`statfs` 的 f_bsize，查标准信息时的分配量也是按它占的）往上取整，
+    /// 比文件尾小才截（/alloc_zero 截到 0；/alloc_shrink_below_eof 要 4 个字节、取整成一块，16 个字节的文件不变）。
+    /// 变大不先占盘（Windows 会先占），文件尾不变（/alloc_grow）
+    fn set_allocation(&self, size: u64) -> Result<(), Status> {
+        if !self.regular {
+            return Err(Status::NOT_IMPLEMENTED);
+        }
+        // 安全：fd 是打开的，fs 是自己的内存
+        let block = unsafe {
+            let mut fs: libc::statfs = std::mem::zeroed();
+            if libc::fstatfs(self.raw(), &mut fs) != 0 {
+                return Err(status_of(&io::Error::last_os_error()));
+            }
+            u64::from(fs.f_bsize).max(1)
+        };
+        let rounded = size.div_ceil(block) * block;
+        if rounded < self.stat()?.st_size as u64 {
+            return self.set_end(rounded);
+        }
         Ok(())
     }
 

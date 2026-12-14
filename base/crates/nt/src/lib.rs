@@ -137,6 +137,8 @@ impl Status {
     pub const ENTRYPOINT_NOT_FOUND: Status = Status(0xC000_0139);
     pub const INVALID_IMAGE_PROTECT: Status = Status(0xC000_0130);
     pub const DISK_FULL: Status = Status(0xC000_007F);
+    /// 文件有映射着的 section，不能截短（[MS-ERREF] STATUS_USER_MAPPED_FILE，ADR 0243）
+    pub const USER_MAPPED_FILE: Status = Status(0xC000_0243);
     pub const BUFFER_TOO_SMALL: Status = Status(0xC000_0023);
     pub const NO_TOKEN: Status = Status(0xC000_007C);
     pub const NOT_A_DIRECTORY: Status = Status(0xC000_0103);
