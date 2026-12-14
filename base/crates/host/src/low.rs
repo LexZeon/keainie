@@ -2,7 +2,8 @@
 //! 低 8 GB 地址：留给 Windows 代码，和里面两页固定位置的东西（ADR 0129、0132）。
 //!
 //! 32 位程序只能用低 4 GB；不能搬家的老式 64 位 exe 默认要放在 0x140000000；共享数据页固定在 0x7ffe0000。
-//! 这一段在链接时就划好（build.rs），进程一开始就占着，macOS 的 malloc、动态库都放不进来。
+//! 这一段在链接时就划好（build.rs、`link/low_segment.rs`，只在可执行文件里），进程一开始就占着，macOS 的 malloc、动态库都放不进来。
+//! 底座的代码在 dylib 里（ADR 0246），开始用以前照可执行文件的段表核对这一段在不在、在不在该在的地方。
 //! 做法参考了 Wine：loader/main.c 的 WINE_RESERVE（CrossOver 26.3.0 的源码），
 //! Copyright 2000 Alexandre Julliard，LGPL-2.1-or-later。
 
@@ -17,22 +18,13 @@ use std::{io, ptr};
 pub const LOW: Range<usize> = 0x1000..0x2_0000_0000;
 const PAGE: usize = 0x1000;
 
-// 一个不占磁盘、只占地址的空段。大小就是 LOW 的大小
-std::arch::global_asm!(".zerofill KEAINIE_LOW,KEAINIE_LOW,_keainie_base_low,0x1fffff000,12");
-
-extern "C" {
-    static keainie_base_low: u8;
-}
-
-struct Address(*const u8);
-// 安全：只是一个地址，不通过它读写
-unsafe impl Sync for Address {}
-/// 离代码 8 GB 远，指令里的 32 位偏移够不着，所以地址存成数据
-static LOW_START: Address = Address(&raw const keainie_base_low);
-
 unsafe extern "C" {
     /// 公开的 dyld 接口（man 3 dyld，<mach-o/dyld.h>）。libc crate 把它标成过时、让改用 mach2，为一个数不值得多一个依赖
     fn _dyld_get_image_vmaddr_slide(image_index: u32) -> isize;
+    /// 同上：一个映像的 Mach-O 头，0 号是程序自己
+    fn _dyld_get_image_header(image_index: u32) -> *const libc::c_void;
+    /// 公开的头文件 <mach-o/getsect.h>：这个映像里一段在内存里的地址（已经算上挪动）和大小，没有这一段是空指针
+    fn getsegmentdata(header: *const libc::c_void, segment: *const libc::c_char, size: *mut libc::c_ulong) -> *mut u8;
 }
 
 /// 占好低地址，放好共享数据页和它后面那一页。只做一次，以后直接返回。
@@ -44,10 +36,11 @@ pub fn prepare() -> Result<(), Error> {
     if *done {
         return Ok(());
     }
-    // 链接参数漏了的话，这一段会在别的地方。这时绝不能往固定地址上放东西，会盖掉别人的内存
-    // 安全：读自己的静态变量；不让编译器提前算，它会算成够不着的偏移
-    let at = unsafe { ptr::read_volatile(&raw const LOW_START.0) } as usize;
-    if at != LOW.start {
+    // 链接时漏了那个目标文件或链接参数的话，这一段不在或在别的地方。这时绝不能往固定地址上放东西，会盖掉别人的内存
+    let mut size: libc::c_ulong = 0;
+    // 安全：只问 dyld；段名以 0 结尾，size 是自己的变量
+    let at = unsafe { getsegmentdata(_dyld_get_image_header(0), c"KEAINIE_LOW".as_ptr(), &mut size) } as usize;
+    if at != LOW.start || size as usize != LOW.end - LOW.start {
         // 安全：只问一个数；0 号是程序自己（man 3 dyld）
         let slide = unsafe { _dyld_get_image_vmaddr_slide(0) };
         return Err(Error::NotLow { at, slide });

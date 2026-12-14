@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
-//! 给执行 Windows 代码的程序留出低 8 GB 地址（ADR 0132）。别的 crate 要做这种程序，也得带上同样的链接参数。
+//! 给执行 Windows 代码的程序留出低 8 GB 地址（ADR 0132）：占地址的空段单独编成目标文件（`link/low_segment.rs`），
+//! 和链接参数一起只给可执行文件和测试，不进 `libbase_host.dylib`（ADR 0246）。别的 crate 要做这种程序，也得带上同样的东西。
 //! 再编出 Mac 那一侧的几个小 dylib（ADR 0235）：替身 `ntdll.so`、`winemac.so`，和测试用的 unix 库。
 //!
 //! 参考了 Wine：configure.ac 的 WINELOADER_LDFLAGS（CrossOver 26.3.0 的源码，LGPL-2.1-or-later）。各参数见 `man ld`。
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 fn main() {
@@ -14,6 +15,9 @@ fn main() {
     if target != ["macos", "x86_64"] {
         return;
     }
+    let low = low_segment();
+    println!("cargo:rustc-link-arg-tests={}", low.display());
+    println!("cargo:rustc-link-arg-bins={}", low.display());
     for arg in [
         "-pagezero_size,0x1000",       // 默认禁用低 4 GB，只留一页
         "-image_base,0x200000000",     // 程序自己搬到 8 GB 以后
@@ -21,11 +25,30 @@ fn main() {
         "-no_huge",         // Xcode 15.3 起要有它，大的零填充段才放在指定的地址（Wine 的 configure.ac 也这样）
         "-no_fixup_chains", // 新的指针格式指不到程序前面的地址
         "-segalign,0x1000", // x86_64 的内存页
-        "-segaddr,KEAINIE_LOW,0x1000", // src/low.rs 里的空段，占住前面的 8 GB
+        "-segaddr,KEAINIE_LOW,0x1000", // link/low_segment.rs 里的空段，占住前面的 8 GB
     ] {
         println!("cargo:rustc-link-arg-tests=-Wl,{arg}");
         println!("cargo:rustc-link-arg-bins=-Wl,{arg}");
     }
+}
+
+/// `link/low_segment.rs` 编成 OUT_DIR 里的一个目标文件，返回它在哪。用编这个 crate 的同一个 rustc
+fn low_segment() -> PathBuf {
+    let out = PathBuf::from(std::env::var("OUT_DIR").expect("cargo 给了 OUT_DIR"));
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("link").join("low_segment.rs");
+    println!("cargo:rerun-if-changed={}", source.display());
+    let object = out.join("low_segment.o");
+    let rustc = std::env::var("RUSTC").unwrap_or_else(|_| "rustc".into());
+    let target = std::env::var("TARGET").expect("cargo 给了 TARGET");
+    let status = Command::new(rustc)
+        .args(["--edition", "2021", "--crate-type", "lib", "--emit", "obj", "-C", "panic=abort"])
+        .args(["--target", &target, "-o"])
+        .arg(&object)
+        .arg(&source)
+        .status()
+        .expect("运行 rustc");
+    assert!(status.success(), "编 {} 失败", source.display());
+    object
 }
 
 /// `unix/` 里的几个文件各编成一个 dylib，放在 OUT_DIR：底座照 `env!("OUT_DIR")` 找（src/unix_libraries.rs）。

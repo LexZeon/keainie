@@ -126,6 +126,54 @@ const SIGNALS: [c_int; 5] = [libc::SIGSEGV, libc::SIGBUS, libc::SIGFPE, libc::SI
 const SIGNALS: [c_int; 2] = [libc::SIGSEGV, libc::SIGBUS];
 static BEFORE: OnceLock<[libc::sigaction; SIGNALS.len()]> = OnceLock::new();
 
+/// 这条线程的备用信号栈（ADR 0246）。接信号的函数带着 `SA_ONSTACK`：程序的栈用完时（碰到栈底那一页），信号要在另一块栈上交。
+///
+/// 以前靠 Rust 标准库给它开的线程顺手装上；底座的代码搬进 dylib 以后，dylib 里的那份标准库没做过主程序的初始化，不再装，
+/// 程序的栈用完时线程就卡住（exception/stack_overflow 那组题）。所以跑程序代码的线程开头自己装。
+/// 已经有了就不动，返回的东西什么也不做；没有就要一块（前面一页不许碰，用穿了是错而不是盖掉别的），放好，丢掉时拆掉。
+#[must_use = "丢掉就拆了"]
+pub struct SignalStack(Option<(*mut c_void, usize)>);
+
+/// 大小和标准库给的一样：macOS 的 SIGSTKSZ（<sys/signal.h>）
+const SIGNAL_STACK: usize = libc::SIGSTKSZ;
+
+/// 给这条线程装上备用信号栈，见 [`SignalStack`]。装不上（内存不够）就照没有的样子跑
+pub fn signal_stack() -> SignalStack {
+    // 安全：只问、只改这条线程自己的备用栈；要来的内存这条线程用完以前一直留着
+    unsafe {
+        let mut now: libc::stack_t = std::mem::zeroed();
+        if libc::sigaltstack(std::ptr::null(), &mut now) == 0 && now.ss_flags & libc::SS_DISABLE == 0 {
+            return SignalStack(None);
+        }
+        let page = libc::sysconf(libc::_SC_PAGESIZE) as usize;
+        let total = page + SIGNAL_STACK;
+        let both = libc::PROT_READ | libc::PROT_WRITE;
+        let start = libc::mmap(null_mut(), total, both, libc::MAP_PRIVATE | libc::MAP_ANON, -1, 0);
+        if start == libc::MAP_FAILED {
+            return SignalStack(None);
+        }
+        let stack = libc::stack_t { ss_sp: start.cast::<u8>().add(page).cast(), ss_size: SIGNAL_STACK, ss_flags: 0 };
+        if libc::mprotect(start, page, libc::PROT_NONE) != 0 || libc::sigaltstack(&stack, null_mut()) != 0 {
+            libc::munmap(start, total);
+            return SignalStack(None);
+        }
+        SignalStack(Some((start, total)))
+    }
+}
+
+impl Drop for SignalStack {
+    fn drop(&mut self) {
+        let Some((start, total)) = self.0 else { return };
+        // macOS 关掉时也要给不小于 MINSIGSTKSZ 的大小（标准库里也这样写）
+        let off = libc::stack_t { ss_sp: null_mut(), ss_size: SIGNAL_STACK, ss_flags: libc::SS_DISABLE };
+        // 安全：关的是这条线程自己装的，关了以后才还内存
+        unsafe {
+            libc::sigaltstack(&off, null_mut());
+            libc::munmap(start, total);
+        }
+    }
+}
+
 /// 程序给的地址，底座按原值碰。
 #[derive(Debug, Clone, Copy)]
 pub struct ProgramMemory(());
@@ -455,5 +503,44 @@ impl Memory for ProgramMemory {
     }
     fn write(&self, at: u64, bytes: &[u8]) -> bool {
         ProgramMemory::write(self, at, bytes)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn now() -> libc::stack_t {
+        // 安全：只问这条线程自己的
+        unsafe {
+            let mut stack: libc::stack_t = std::mem::zeroed();
+            assert_eq!(libc::sigaltstack(std::ptr::null(), &mut stack), 0);
+            stack
+        }
+    }
+
+    #[test]
+    fn a_thread_without_a_signal_stack_gets_one_until_it_is_dropped() {
+        std::thread::spawn(|| {
+            // 测试程序里标准库给新线程装了一块：先关掉，像 dylib 里的标准库开的线程那样（ADR 0246）
+            let before = now();
+            let off = libc::stack_t { ss_sp: null_mut(), ss_size: SIGNAL_STACK, ss_flags: libc::SS_DISABLE };
+            // 安全：只改这条线程自己的，最后还原
+            unsafe { assert_eq!(libc::sigaltstack(&off, null_mut()), 0) };
+            let ours = signal_stack();
+            let on = now();
+            assert_eq!((on.ss_flags & libc::SS_DISABLE, on.ss_size), (0, SIGNAL_STACK));
+            // 已经有了就不动，丢掉也不拆
+            drop(signal_stack());
+            assert_eq!((now().ss_sp, now().ss_flags & libc::SS_DISABLE), (on.ss_sp, 0));
+            drop(ours);
+            assert_ne!(now().ss_flags & libc::SS_DISABLE, 0);
+            if before.ss_flags & libc::SS_DISABLE == 0 {
+                // 安全：还回标准库那一块，线程结束时它自己拆
+                unsafe { assert_eq!(libc::sigaltstack(&before, null_mut()), 0) };
+            }
+        })
+        .join()
+        .unwrap();
     }
 }

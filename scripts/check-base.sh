@@ -16,6 +16,15 @@ if grep -qx "$target" < <(rustup target list --installed 2>/dev/null); then
     run_windows=1
     cargo clippy --all-targets --locked --target "$target" -- -D warnings
     cargo test --all --locked --target "$target"
+    # keainie-base 只占住低地址、打开旁边的 libbase_host.dylib（ADR 0246）。cargo test 不把 dylib 放到它旁边（测试用不拆开的
+    # keainie-base-static），这里同一次编出这一对，不带参数跑一次：dylib 打开了、命令的代码在跑，才会说「用法」
+    cargo build --locked --target "$target" -p base-host
+    pair=$CARGO_TARGET_DIR/$target/debug/keainie-base
+    said=$("$pair" 2>&1) && { echo "keainie-base 不带参数不该成功" >&2; exit 1; }
+    case $said in
+        *用法*) echo "keainie-base 和 libbase_host.dylib 合起来能跑" ;;
+        *) echo "keainie-base 没跑到命令的代码：$said" >&2; exit 1 ;;
+    esac
 elif [ -n "${KEAINIE_BASE_REQUIRE_MINGW:-}" ]; then
     echo "没有 ${target} 的 Rust 标准库（rustup target add ${target}）" >&2
     exit 1

@@ -8,9 +8,18 @@ repository.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 
+# rlib 给测试；cdylib 是 keainie-base 打开的 libbase_host.dylib，底座的代码都在这里，Rosetta 预先翻译它（ADR 0246）
+[lib]
+crate-type = ["rlib", "cdylib"]
+
 [[bin]]
 name = "keainie-base"
 path = "src/main.rs"
+
+# 不拆开的：代码都在这一个程序里（Rosetta 现翻译，慢）。cargo test 不把 dylib 放到 keainie-base 旁边，测命令本身用它（ADR 0246）
+[[bin]]
+name = "keainie-base-static"
+path = "src/static_main.rs"
 
 [dependencies]
 base-nt = { path = "../nt" }

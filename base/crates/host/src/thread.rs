@@ -822,6 +822,7 @@ pub fn spawn(process: &'static Process, init: u64, start: u64, new: crate::calls
     std::thread::Builder::new()
         .name(name)
         .spawn(move || {
+            let _signals = crate::memory::signal_stack();
             let thread = match Thread::with_stack(process, new.reserve, new.commit) {
                 Ok(thread) => thread,
                 Err(e) => {

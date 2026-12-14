@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 //! 第 ① 关：一个自己写的 exe（tools/nt-answers/hello.c）打印一行字，退出码 0。同一个 exe 在真 Windows 上也这样
 //! （.github/workflows/answers.yml）。不经过 ntdll.dll 自己的启动流程（ADR 0133）。
+//!
+//! 跑的是不拆开的 `keainie-base-static`（ADR 0246）：cargo test 不把 `libbase_host.dylib` 放到 `keainie-base` 旁边。
+//! 拆开的那一对由 scripts/check-base.sh 在测试以后编一次、跑一次。
 #![cfg(target_arch = "x86_64")]
 
 use std::fs::{self, File};
@@ -27,7 +30,7 @@ fn hello(name: &str) -> PathBuf {
 }
 
 fn run(exe: &Path) -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_keainie-base"));
+    let mut command = Command::new(env!("CARGO_BIN_EXE_keainie-base-static"));
     command.arg(std::env::var_os("KEAINIE_BASE_NTDLL").expect("KEAINIE_BASE_NTDLL")).arg(exe);
     command
 }
@@ -36,6 +39,18 @@ fn run(exe: &Path) -> Command {
 fn seen(output: Output) -> (Option<i32>, String, String) {
     let text = |b| String::from_utf8(b).unwrap();
     (output.status.code(), text(output.stdout), text(output.stderr))
+}
+
+#[test]
+fn alone_it_says_where_its_library_goes() {
+    // keainie-base 只占住低地址、打开旁边的 libbase_host.dylib（ADR 0246）：单独拷走的说清楚，不往下跑
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("alone");
+    fs::create_dir_all(&dir).unwrap();
+    let alone = dir.join("keainie-base");
+    fs::copy(env!("CARGO_BIN_EXE_keainie-base"), &alone).unwrap();
+    let (code, out, err) = seen(Command::new(&alone).output().unwrap());
+    assert_eq!((code, out.as_str()), (Some(126), ""), "{err}");
+    assert!(err.starts_with("没能运行：打不开底座") && err.contains("libbase_host.dylib"), "{err}");
 }
 
 #[test]
@@ -98,9 +113,9 @@ fn what_cannot_run_says_why() {
     );
     refused(&mut run(Path::new("/etc/hosts")), "不是 Windows 的 exe");
     refused(&mut run(Path::new("/没有这个文件.exe")), "读不了");
-    refused(&mut Command::new(env!("CARGO_BIN_EXE_keainie-base")), "用法");
+    refused(&mut Command::new(env!("CARGO_BIN_EXE_keainie-base-static")), "用法");
     // 给的 ntdll.dll 不对
-    let mut command = Command::new(env!("CARGO_BIN_EXE_keainie-base"));
+    let mut command = Command::new(env!("CARGO_BIN_EXE_keainie-base-static"));
     refused(command.arg("/etc/hosts").arg(hello("hello2")), "不是 Windows 的 exe 或 dll");
 }
 
@@ -122,7 +137,7 @@ fn through_ntdlls_own_start_it_finds_kernel32_in_system32() {
     // 找到了 kernel32.dll。钉死的 k6 ntdll.dll 打开它时只要了读权限，再建能执行的映像 section：真 Windows 不给
     // （NtCreateSection/image_file_read），底座也不给，ntdll.dll 照规矩说一句、退出（c0000022 的低 8 位）。
     // 不崩，也不卡：卡住 30 秒就算错
-    let mut command = Command::new(env!("CARGO_BIN_EXE_keainie-base"));
+    let mut command = Command::new(env!("CARGO_BIN_EXE_keainie-base-static"));
     command.arg("--ntdll-start").arg(std::env::var_os("KEAINIE_BASE_NTDLL").expect("KEAINIE_BASE_NTDLL"));
     command.arg(hello("hello-ntdll")).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped());
     let mut child = command.spawn().unwrap();
@@ -155,7 +170,7 @@ fn through_a_patched_ntdlls_own_start_a_tiny_exe_runs_to_the_end() {
         eprintln!("跳过：没给 KEAINIE_BASE_PATCHED_NTDLL");
         return;
     };
-    let mut command = Command::new(env!("CARGO_BIN_EXE_keainie-base"));
+    let mut command = Command::new(env!("CARGO_BIN_EXE_keainie-base-static"));
     command.arg("--ntdll-start").arg(ntdll).arg(hello("hello-patched"));
     command.stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped());
     let mut child = command.spawn().unwrap();
@@ -230,7 +245,7 @@ fn through_patched_ntdll(name: &str, source: &str) -> Option<(Option<i32>, Strin
         eprintln!("跳过：没给 KEAINIE_BASE_PATCHED_NTDLL");
         return None;
     };
-    let mut command = Command::new(env!("CARGO_BIN_EXE_keainie-base"));
+    let mut command = Command::new(env!("CARGO_BIN_EXE_keainie-base-static"));
     command.arg("--ntdll-start").arg(ntdll).arg(exe(name, source, &[]));
     command.stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped());
     let mut child = command.spawn().unwrap();

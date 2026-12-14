@@ -61,6 +61,7 @@ pub fn hand_off<E: Send + 'static>(
     let spawned = std::thread::Builder::new().name("windows-main".into()).stack_size(STACK).spawn(move || {
         // 安全：只改这条线程自己的；给不上就照默认的跑
         unsafe { pthread_set_qos_class_self_np(qos, 0) };
+        let _signals = crate::memory::signal_stack();
         let work = theirs.lock().unwrap_or_else(PoisonError::into_inner).take();
         let _stop = StopMain;
         work.map(|work| work())
