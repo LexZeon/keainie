@@ -86,3 +86,14 @@
   也不比。所以上面「先记着」的第 3 条先不用顾问的桌面机；DPI、多显示器、输入法这些桌面才有的再说。
   和 Wine k7 比：建窗口一段一样；显示时 Windows 多一次 `WM_WINDOWPOSCHANGING`、多 `WM_IME_NOTIFY`（0x282），`WM_GETICON` 在 `WM_NCACTIVATE` 后面，
   Wine 多 `WM_QUERYNEWPALETTE`；销毁时 Windows 先来一条 0x0090（文档里没有）。答案先放在 `tools/nt-answers/window/`，不算分。
+- 2026-12-13 第五轮探路：**底座说得出程序调了哪个窗口调用了**。窗口调用的入口在 win32u.dll 里，样子和 ntdll.dll 的一样，
+  底座启动时从 ntdll.dll 旁边的 win32u.dll 文件读出编号对名字（`base_nt::numbers::read_file`，不装进内存），并进调用表；
+  两边编号撞了就不往下跑。窗口调用还是答 C0000002，但每种在终端里说一次名字；两张表都没有的编号也每个说一次（以前悄悄答）。
+  测试 `wine_ntdll.rs` 的 `window_calls_are_numbered_in_win32u`（钉死的 k6）：500 多个，都在 0x1000 以上，不和 ntdll 的撞。
+  实测（rt-0012）：window.c 依次要 21 种，notepad 退出前要 22 种，整卷的探针（经 shell32 带进 user32）每个进程都要两种；
+  合起来 31 种。每个进程最先的两个是 `NtUserInitializeClientPfnArrays`（user32 交出回调表）、`NtUserGetSystemDpiForProcess`；
+  开窗口的依次还有窗口站、桌面、对象信息、DPI 感知、`NtUserCallOneParam` 这类按编号分派的（编号是 Wine 内部的约定，照 Wine 的头文件当线索）、
+  `NtGdiOpenDCW`、光标、注册和查窗口类、`NtUserCreateWindowEx`、`NtUserShowWindow`、`NtUserRedrawWindow`、`NtUserPeekMessage`、
+  `NtUserTranslateMessage`、`NtUserMessageCall`；notepad 另有 `NtUserRegisterWindowMessage`、`NtGdiCreateBitmap`、`NtUserGetDC`、
+  `NtUserSystemParametersInfo`、`NtGdiHfontCreate` 这些。整卷分数不变（1483 / 1544），答案一道没变。
+  下一步：先接每个进程都要的两个（回调表记下来，系统 DPI 答 96），再照窗口题（五段消息）一段段接。

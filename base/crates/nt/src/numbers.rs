@@ -59,6 +59,15 @@ pub fn read(ntdll: &Image, laid_out: &[u8]) -> Result<BTreeMap<u32, String>, Err
     Ok(table)
 }
 
+/// 从文件读一个 dll 的系统调用编号，不装进内存：照第一次映射到首选地址的样子摆好再读（入口里没有要改的地址）。
+/// 窗口那些调用的编号在 win32u.dll 里，入口的样子和 ntdll.dll 的一样（ADR 0214「后来」）。
+pub fn read_file(file: &[u8]) -> Result<BTreeMap<u32, String>, Error> {
+    let image = Image::parse(file)?;
+    let mut laid_out = vec![0u8; image.size_of_image as usize];
+    image.lay_out(image.preferred_base, &mut laid_out)?;
+    read(&image, &laid_out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

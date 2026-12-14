@@ -83,3 +83,20 @@ fn last_error_is_kept_per_thread() {
         }
     });
 }
+
+/// 窗口那些系统调用的编号在 win32u.dll 里，入口和 ntdll.dll 的一个样（ADR 0214「后来」）：不装进内存，从文件读得出来，
+/// 编号都在 0x1000 以上、和 ntdll.dll 的不撞，建窗口的那个在里面。
+#[test]
+#[ignore = "要本机装了钉死的运行时，scripts/check-base.sh 会带上"]
+fn window_calls_are_numbered_in_win32u() {
+    let ntdll = std::path::PathBuf::from(std::env::var_os("KEAINIE_BASE_NTDLL").expect("KEAINIE_BASE_NTDLL"));
+    let base = base_nt::numbers::read_file(&std::fs::read(&ntdll).unwrap()).unwrap();
+    let windows = base_nt::numbers::read_file(&std::fs::read(ntdll.with_file_name("win32u.dll")).unwrap()).unwrap();
+    assert!(windows.len() > 500, "只读到 {} 个", windows.len());
+    assert!(windows.keys().all(|n| *n >= 0x1000), "{:?}", windows.first_key_value());
+    assert!(windows.keys().all(|n| !base.contains_key(n)));
+    assert!(windows.values().any(|name| name == "NtUserCreateWindowEx"));
+    assert!(windows
+        .values()
+        .all(|name| name.starts_with("NtUser") || name.starts_with("NtGdi") || name.starts_with("Nt")));
+}

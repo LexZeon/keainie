@@ -315,3 +315,4 @@
 | 2026-12-13 | App 的界面文字全部能换语言了（启动设置、导入注册表、运行窗口都有英文） | [ADR 0213](docs/adr/0213-ui-text-in-replaceable-language-files.md) |
 | 2026-12-13 | 底座能同时等几个东西了（39 道和真 Windows 一样，整卷 1480 / 1515），cmd 的管道不再丢输出 | [ADR 0179](docs/adr/0179-wait-for-single-object.md) |
 | 2026-12-13 | 第四十四批题：程序一开始拿到的环境变量（真 Windows 给子进程的环境原样到、不添不删） | [攻坚手册](docs/base-handbook.md) |
+| 2026-12-13 | 底座说得出程序调了哪个窗口调用（31 种，最先要接的 2 种每个进程都调） | [ADR 0214](docs/adr/0214-own-window-layer.md) |

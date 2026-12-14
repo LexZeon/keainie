@@ -18,6 +18,7 @@ use base_nt::process::{self, mac_exit_code, ThisProcess};
 use base_nt::start::Start;
 use base_nt::{Host, Object, Status};
 use base_pe::{Image, DIR_TLS, FILE_DLL};
+use std::collections::BTreeMap;
 use std::convert::Infallible;
 use std::ffi::c_void;
 use std::os::fd::{BorrowedFd, OwnedFd};
@@ -107,12 +108,14 @@ pub fn run(ntdll: &Path, exe: &Path, mut start: Start) -> Result<Infallible, Err
     }
     let calls = Arc::new(Calls::<Mac, Current>::new(Current, MacPages::new()?));
     calls.watch_faults();
+    let ntdll_path = ntdll;
     let ntdll = load::place(&calls, ntdll, |_| Err(Error::Unsupported("要从别的 dll 导入东西的 ntdll.dll")))?;
     let module = load::place(&calls, exe, |import| load::from_ntdll(&ntdll, import))?;
     let entry = module.entry().ok_or(Error::Unsupported("没有入口的程序"))?;
 
     standard_handles(&calls, &mut start, &[])?;
-    let mut process = Process::in_table(Arc::clone(&calls).by_number(ntdll.system_calls()?), Arc::clone(&calls) as _)?;
+    let numbers = system_calls(ntdll_path, ntdll.system_calls()?)?;
+    let mut process = Process::in_table(Arc::clone(&calls).by_number(numbers), Arc::clone(&calls) as _)?;
     calls.set_peb(process.peb() as u64);
     process.set_start(&start, module.base() as *const u8, (image.stack_reserve, image.stack_commit))?;
 
@@ -155,6 +158,19 @@ fn standard_handles(calls: &Calls<Mac, Current>, start: &mut Start, inherited: &
 }
 
 /// ntdll.dll 所在的文件夹：运行时的 PE dll 都在这里，挂成 `C:\windows\system32`，API 集合表也从这里拿（ADR 0165）。
+/// 系统调用的编号：ntdll.dll 的，加上同一个文件夹里 win32u.dll 的窗口调用（有的话，ADR 0214「后来」）。
+/// 窗口调用底座还没做，加进来是为了说得出程序调了哪个；两边的编号撞了说明入口的约定变了，不往下跑。
+fn system_calls(ntdll: &Path, mut numbers: BTreeMap<u32, String>) -> Result<BTreeMap<u32, String>, Error> {
+    let path = ntdll.with_file_name("win32u.dll");
+    let Ok(file) = std::fs::read(&path) else { return Ok(numbers) };
+    for (number, name) in base_nt::numbers::read_file(&file)? {
+        if numbers.insert(number, name).is_some() {
+            return Err(Error::Unsupported("win32u.dll 和 ntdll.dll 的系统调用编号撞了"));
+        }
+    }
+    Ok(numbers)
+}
+
 fn system_folder(ntdll: &Path) -> Result<std::path::PathBuf, Error> {
     let path = std::fs::canonicalize(ntdll).map_err(|e| Error::File(ntdll.to_path_buf(), e))?;
     Ok(path.parent().ok_or(Error::Unsupported("ntdll.dll 不在文件夹里"))?.to_path_buf())
@@ -215,7 +231,8 @@ pub fn run_in_ntdll(
     calls.patch(export("__wine_unixlib_handle")?, &crate::unix::HANDLE.to_le_bytes()).map_err(Error::Status)?;
 
     standard_handles(&calls, &mut start, &inherited)?;
-    let mut process = Process::in_table(Arc::clone(&calls).by_number(ntdll.system_calls()?), Arc::clone(&calls) as _)?;
+    let numbers = system_calls(&ntdll_path, ntdll.system_calls()?)?;
+    let mut process = Process::in_table(Arc::clone(&calls).by_number(numbers), Arc::clone(&calls) as _)?;
     let unix_calls = Arc::clone(&calls);
     process.set_unix_calls(move |handle, code, args| unix_calls.unix_call(handle, code, args));
     // 程序自己的代码出错时交给它的异常从这里进（ADR 0175）

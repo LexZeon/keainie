@@ -390,9 +390,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         })
     }
 
-    /// 给 `Process::new` 的那个函数。`numbers` 从装进来的 ntdll.dll 里读。
+    /// 给 `Process::new` 的那个函数。`numbers` 从装进来的 ntdll.dll 里读，再加上旁边 win32u.dll 的窗口调用（[`crate::run::system_calls`]）。
     ///
     /// 还没写的（整个调用，或者其中一种用法）返回 STATUS_NOT_IMPLEMENTED，每种在终端里说一次，免得程序出了怪事却不知道为什么。
+    /// 表里没有的编号也答它，每个编号说一次（ADR 0214「后来」：以前悄悄答，程序拿它当窗口句柄用，崩了也看不出是哪个）。
     pub fn by_number(self: Arc<Self>, numbers: BTreeMap<u32, String>) -> impl Fn(u32, Arguments) -> u32 + Send + Sync
     where
         H: 'static,
@@ -406,8 +407,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             let handler = Self::named(&name);
             table[number as usize] = Some(Entry { name, handler, told: AtomicBool::new(false) });
         }
+        let unknown = std::sync::Mutex::new(std::collections::BTreeSet::new());
         move |number, arguments| {
             let Some(Some(Entry { name, handler, told })) = table.get(number as usize) else {
+                if unknown.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(number) {
+                    eprintln!("底座不认识这个系统调用编号：{number:#x}");
+                }
                 return Status::NOT_IMPLEMENTED.0;
             };
             let status = handler.map_or(Status::NOT_IMPLEMENTED, |handler| handler(&self, &arguments));
