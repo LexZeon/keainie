@@ -33,8 +33,25 @@ pub struct Create {
     pub pipe_type: u32,
     pub read_mode: u32,
     pub most: u32,
+    /// 进来、出去的配额（文档第 12、13 个参数）
+    pub inbound: u32,
+    pub outbound: u32,
     /// 给了默认超时没有
     pub timeout: bool,
+}
+
+impl Create {
+    /// 两个配额之和：管道两头的第 5 类都拿它当分配量（[`standard`]）
+    pub fn quota(&self) -> u64 {
+        u64::from(self.inbound) + u64::from(self.outbound)
+    }
+}
+
+/// 管道一头的标准信息（第 5 类，第四十二批，四份真 Windows 一样）：分配量是建管道时两个配额之和，两头一样，交换不变
+/// （/standard_quota_13、_31、_12）；文件尾是这一头现在能读的字节数（读的一头写了 ab 以后是 2，写的一头一直是 0）；
+/// 1 个链接；两头都答待删；不是文件夹。只问过 0x1000 的倍数，配额是 0 或不整的时候怎么答还没问。
+pub fn standard(quota: u64, readable: u64) -> file::Standard {
+    file::Standard { allocation: quota, end_of_file: readable, links: 1, delete_pending: true, directory: false }
 }
 
 /// 参数本身对不对，和有没有这个名字无关。都是 C000000D，除了不要任何权限是 C0000022（/no_access）。
@@ -106,8 +123,32 @@ mod tests {
             pipe_type: 0,
             read_mode: 0,
             most: 1,
+            inbound: 0x1000,
+            outbound: 0x1000,
             timeout: true,
         }
+    }
+
+    /// 第四十二批 NtQueryInformationFile/standard_quota_13、_31、_12（四份真 Windows 一样）：两头的分配量都是两个配额之和，
+    /// 交换不变、改总量跟着变；文件尾是这一头现在能读的字节数；1 个链接；两头都答待删；不是文件夹
+    #[test]
+    fn both_ends_answer_the_sum_of_the_quotas_and_delete_pending() {
+        let call = Create { inbound: 0x1000, outbound: 0x3000, ..like_create_pipe() };
+        let at = |readable| file::Standard {
+            allocation: 0x4000,
+            end_of_file: readable,
+            links: 1,
+            delete_pending: true,
+            directory: false,
+        };
+        assert_eq!(standard(call.quota(), 0), at(0));
+        assert_eq!(standard(call.quota(), 2), at(2));
+        assert_eq!(Create { inbound: 0x3000, outbound: 0x1000, ..call }.quota(), 0x4000);
+        assert_eq!(Create { inbound: 0x1000, outbound: 0x2000, ..call }.quota(), 0x3000);
+        // CreatePipe 大小给 0（standard_pipe）：借来的 kernelbase 两个配额都给 4096，答 0x2000
+        assert_eq!(like_create_pipe().quota(), 0x2000);
+        // 配额是 ULONG，两个加起来不会溢出
+        assert_eq!(Create { inbound: u32::MAX, outbound: u32::MAX, ..call }.quota(), 2 * u64::from(u32::MAX));
     }
 
     #[test]

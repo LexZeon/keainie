@@ -24,6 +24,8 @@ pub struct MacFile {
     regular: bool,
     /// 命名管道建实例的那一端：实例跟着它走（ADR 0173）
     pipe: Option<Arc<crate::pipes::Instance>>,
+    /// 命名管道的两头：建管道时两个配额之和（第 5 类的分配量）。别的管道、套接字是 None
+    quota: Option<u64>,
     /// 盘的根：列的时候没有 `.`、`..`（根上的 `..` 在 Mac 上是环境外面的文件夹）
     root: bool,
 }
@@ -44,13 +46,14 @@ pub fn wrap(fd: OwnedFd, keeps_position: bool) -> io::Result<File<MacFile>> {
     wrap_removing(fd, keeps_position, None, false)
 }
 
-/// 命名管道的一端（ADR 0173）。`instance` 是建实例的那一端带着的实例，另一端是 None。
+/// 命名管道的一端（ADR 0173）。`quota` 是两个配额之和；`instance` 是建实例的那一端带着的实例，另一端是 None。
 pub(crate) fn wrap_pipe_end(
     fd: OwnedFd,
     keeps_position: bool,
+    quota: u64,
     instance: Option<Arc<crate::pipes::Instance>>,
 ) -> io::Result<File<MacFile>> {
-    wrap_with(fd, keeps_position, None, instance, false)
+    wrap_with(fd, keeps_position, None, Some(quota), instance, false)
 }
 
 /// 同 [`wrap`]，`remove` 是关上时要删掉的
@@ -60,13 +63,14 @@ fn wrap_removing(
     remove: Option<std::path::PathBuf>,
     root: bool,
 ) -> io::Result<File<MacFile>> {
-    wrap_with(fd, keeps_position, remove, None, root)
+    wrap_with(fd, keeps_position, remove, None, None, root)
 }
 
 fn wrap_with(
     fd: OwnedFd,
     keeps_position: bool,
     remove: Option<std::path::PathBuf>,
+    quota: Option<u64>,
     pipe: Option<Arc<crate::pipes::Instance>>,
     root: bool,
 ) -> io::Result<File<MacFile>> {
@@ -96,7 +100,8 @@ fn wrap_with(
         _ => Kind::Stream(Stream::Pipe),
     };
     let regular = mode & libc::S_IFMT == libc::S_IFREG;
-    Ok(File::new(MacFile { fd, always_appends: flags & libc::O_APPEND != 0, remove, regular, pipe, root }, kind))
+    let always_appends = flags & libc::O_APPEND != 0;
+    Ok(File::new(MacFile { fd, always_appends, remove, regular, pipe, quota, root }, kind))
 }
 
 /// 一对连着的 Mac 套接字，当管道的两端（ADR 0173）。两个方向都能走；对面关了读到 0，写报 EPIPE。
@@ -575,8 +580,17 @@ impl Storage for MacFile {
 
     /// 普通文件：分配量是 Mac 上真占的块（`man stat` 的 st_blocks，每块 512 字节；APFS 按 4 KB 分，8 字节的文件正好 0x1000，
     /// 和真 Windows 一样），链接数照实。文件夹：分配量、文件尾都是 0，1 个链接（Mac 上文件夹的链接数是另一回事）。
-    /// 待删只在删除请求之后才是真的，这里打开着的都还没删。管道、控制台还没问够，答还没做。
+    /// 待删只在删除请求之后才是真的，这里打开着的都还没删。命名管道的两头照 [`base_nt::pipe::standard`]：文件尾是这一头
+    /// 现在能读的字节数（`man ioctl` 的 FIONREAD，套接字收着还没读的）。别的管道、控制台还没问，答还没做。
     fn standard(&self) -> Result<Standard, Status> {
+        if let Some(quota) = self.quota {
+            let mut readable: libc::c_int = 0;
+            // 安全：fd 是打开的，readable 是自己的内存
+            if unsafe { libc::ioctl(self.raw(), libc::FIONREAD, &mut readable) } != 0 {
+                return Err(status_of(&io::Error::last_os_error()));
+            }
+            return Ok(base_nt::pipe::standard(quota, readable.max(0) as u64));
+        }
         // 安全：fd 是打开的，stat 是自己的内存
         let stat = unsafe {
             let mut stat: libc::stat = std::mem::zeroed();

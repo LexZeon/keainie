@@ -1200,6 +1200,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 pipe_type: a.get(7) as u32,
                 read_mode: a.get(8) as u32,
                 most: a.get(10) as u32,
+                inbound: a.get(11) as u32,
+                outbound: a.get(12) as u32,
                 timeout: a.get(13) != 0,
             };
             let name = Name::read(&self.memory, a.get(2))?;

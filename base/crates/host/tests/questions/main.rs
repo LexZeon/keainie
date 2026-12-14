@@ -639,13 +639,44 @@ fn read_now(from: &mut std::fs::File) -> Vec<u8> {
     let _ = from.read_to_end(&mut all);
     all
 }
-/// 和底座开管道一样用一对 Mac 套接字（ADR 0173）：看一眼不取走（FSCTL_PIPE_PEEK，ADR 0180）要靠套接字的 MSG_PEEK
+/// 照借来的 kernelbase 的 CreatePipe（大小给 0）调底座：`NtCreateNamedPipeFile` 建读的一头，单向、字节、1 个实例、
+/// 两个配额都是 4096（所以第 5 类的分配量是 0x2000，NtQueryInformationFile/standard_pipe），同步、默认超时 50 毫秒；
+/// 再 `NtOpenFile` 打开写的一头。两头在底座里是一对 Mac 套接字（ADR 0173）
 extern "efiapi" fn open_pipe() -> Handle {
+    static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    const SYNCHRONIZE: u64 = 0x10_0000;
+    const SYNC_IO: u64 = 0x20;
     on_mac(|| {
-        let (reader, writer) = files::socket_pair().unwrap();
-        let reader = insert(reader, true, READ);
+        let number = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let text: Vec<u16> =
+            format!(r"\??\pipe\keainie-questions.{:08x}.{number:08x}", std::process::id()).encode_utf16().collect();
+        let string = UnicodeString::new(&text);
+        let attributes = ObjectAttributes::new(0, &string, OBJ_CASE_INSENSITIVE);
+        let (mut reader, mut writer, mut io, timeout): (Handle, Handle, [u64; 2], i64) = (0, 0, [0; 2], -500_000);
+        let read_end = u64::from(READ) | 0x100 | SYNCHRONIZE;
+        let arguments = [
+            &raw mut reader as u64,
+            read_end,
+            &raw const attributes as u64,
+            &raw mut io as u64,
+            2,
+            3,
+            SYNC_IO,
+            0,
+            0,
+            0,
+            1,
+            4096,
+            4096,
+            &raw const timeout as u64,
+        ];
+        assert_eq!(call("NtCreateNamedPipeFile", &arguments), 0);
+        let write_end = u64::from(WRITE) | 0x80 | SYNCHRONIZE;
+        let arguments =
+            [&raw mut writer as u64, write_end, &raw const attributes as u64, &raw mut io as u64, 0, SYNC_IO | 0x40];
+        assert_eq!(call("NtOpenFile", &arguments), 0);
         with(|w| w.pipe_reader = reader);
-        insert(writer, true, WRITE)
+        writer
     })
 }
 extern "efiapi" fn pipe_reader() -> Handle {
@@ -1175,13 +1206,8 @@ const ASKED_WITH_LINKS: [&str; 4] = [
 /// 列文件夹（q_listdir.h，第四十一批）；文件的标准信息（第 5 类）也在这组里问
 const LISTING: &str = "NtQueryDirectoryFile";
 const ASKED_WITH_LISTING: &str = "NtQueryInformationFile/standard_";
-/// 还没做的：管道的标准信息（第四十二批问了两头配额不一样时怎么答，下一轮照答案做）
-const NOT_YET: &[&str] = &[
-    "NtQueryInformationFile/standard_pipe",
-    "NtQueryInformationFile/standard_quota_13",
-    "NtQueryInformationFile/standard_quota_31",
-    "NtQueryInformationFile/standard_quota_12",
-];
+/// 还没做的
+const NOT_YET: &[&str] = &[];
 fn asked_with_links(question: &str) -> bool {
     ASKED_WITH_LINKS.iter().any(|start| question.starts_with(start))
 }

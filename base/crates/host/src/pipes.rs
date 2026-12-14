@@ -12,10 +12,11 @@ use std::collections::HashMap;
 use std::os::fd::OwnedFd;
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 
-/// 一个实例。还没人连上时，另一头在 `other_end` 里等着。
+/// 一个实例。还没人连上时，另一头在 `other_end` 里等着。`quota` 是建它时两个配额之和，两头的第 5 类都答它。
 #[derive(Debug)]
 pub struct Instance {
     other_end: Mutex<Option<OwnedFd>>,
+    quota: u64,
 }
 
 impl Instance {
@@ -61,9 +62,9 @@ impl Pipes {
         };
         let information = pipe::decide(existing, call)?;
         let (mine, other) = files::socket_pair().map_err(|_| Status::NO_MEMORY)?;
-        let instance = Arc::new(Instance { other_end: Mutex::new(Some(other)) });
-        let file =
-            files::wrap_pipe_end(mine, open.keeps_position, Some(instance.clone())).map_err(|_| Status::NO_MEMORY)?;
+        let instance = Arc::new(Instance { other_end: Mutex::new(Some(other)), quota: call.quota() });
+        let file = files::wrap_pipe_end(mine, open.keeps_position, call.quota(), Some(instance.clone()))
+            .map_err(|_| Status::NO_MEMORY)?;
         let pipe = all
             .entry(key)
             .or_insert_with(|| Pipe { shape: Shape { share: call.share, most: call.most }, instances: Vec::new() });
@@ -87,13 +88,57 @@ impl Pipes {
             return Err(Status::OBJECT_NAME_NOT_FOUND);
         }
         pipe::other_end_allowed(pipe.shape, open.access)?;
-        let waiting = pipe
-            .instances
-            .iter()
-            .filter_map(Weak::upgrade)
-            .find_map(|instance| instance.other_end.lock().unwrap_or_else(PoisonError::into_inner).take());
+        let waiting = pipe.instances.iter().filter_map(Weak::upgrade).find_map(|instance| {
+            let fd = instance.other_end.lock().unwrap_or_else(PoisonError::into_inner).take();
+            fd.map(|fd| (fd, instance.quota))
+        });
         // 实例都有人连着了，连过又走了的也算（/open_other_end_again、/open_after_writer_left）
-        let fd = waiting.ok_or(Status::PIPE_NOT_AVAILABLE)?;
-        files::wrap_pipe_end(fd, open.keeps_position, None).map_err(|_| Status::NO_MEMORY)
+        let (fd, quota) = waiting.ok_or(Status::PIPE_NOT_AVAILABLE)?;
+        // 另一端不拿着实例：实例只跟着建它的那一端走
+        files::wrap_pipe_end(fd, open.keeps_position, quota, None).map_err(|_| Status::NO_MEMORY)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use base_nt::file::{Standard, Storage};
+
+    /// 第四十二批 standard_quota_13：建的一头、打开的一头都答分配量 0x4000、待删；打开的一头写了 ab，
+    /// 建的一头文件尾是 2，写的一头还是 0
+    #[test]
+    fn both_ends_of_a_named_pipe_answer_standard_information() {
+        let call = pipe::Create {
+            access: 0x8000_0000 | 0x100 | 0x10_0000,
+            share: 2,
+            disposition: 3,
+            options: 0x20,
+            pipe_type: 0,
+            read_mode: 0,
+            most: 1,
+            inbound: 0x1000,
+            outbound: 0x3000,
+            timeout: true,
+        };
+        let how = pipe::check(&call).unwrap();
+        let pipes = Pipes::default();
+        let name: Vec<u16> = "keainie-standard".encode_utf16().collect();
+        let (server, _) = pipes.create(&name, &call, how).unwrap();
+        let open =
+            Open { access: 0x4000_0000 | 0x100 | 0x10_0000, keeps_position: true, want: base_nt::file::Want::File };
+        let client = pipes.open(&name, open).unwrap();
+        let at = |end_of_file| Standard {
+            allocation: 0x4000,
+            end_of_file,
+            links: 1,
+            delete_pending: true,
+            directory: false,
+        };
+        assert_eq!(server.storage().standard(), Ok(at(0)));
+        assert_eq!(client.storage().standard(), Ok(at(0)));
+        let data = b"ab";
+        client.storage().write_here(data.as_ptr() as u64, 2).unwrap();
+        assert_eq!(server.storage().standard(), Ok(at(2)));
+        assert_eq!(client.storage().standard(), Ok(at(0)));
     }
 }
