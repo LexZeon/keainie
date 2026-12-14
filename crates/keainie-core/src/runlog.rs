@@ -332,9 +332,10 @@ pub fn now_text() -> String {
         })
 }
 
-/// 结尾一行。`outcome` 例如「退出码 0」「退出码 无（被信号终止）」。
-pub fn footer(outcome: &str, secs: f64) -> String {
-    format!("\n==== 程序结束：{outcome}，运行 {secs:.1} 秒 ====\n")
+/// 结尾一行：`line` 是调用方按用户的语言取好的字（「程序结束：退出码 0，运行 2.0 秒」，键 `cli.action.log.footer`），
+/// 这里只加两头的框（ADR 0213 第十五轮）。
+pub fn footer(line: &str) -> String {
+    format!("\n==== {line} ====\n")
 }
 
 /// 日志开头的启动记录（没有就是 None）：从 [`HEADER_START`] 到 [`HEADER_END`]，最多 20 行。
@@ -517,9 +518,9 @@ mod tests {
         assert!(text.contains(r"程序：C:\Games\x.exe") && text.contains("参数：-AUTH_PASSWORD=<隐藏> -fullscreen"));
         assert!(text.contains("DXMT_LOG_LEVEL=info") && text.contains("MY_API_KEY=<隐藏>"));
         assert!(!text.contains("zzz111") && !text.contains("sk-live"));
-        let log = text.clone() + "程序的输出\n" + &footer("退出码 3", 12.34);
+        let log = text.clone() + "程序的输出\n" + &footer("程序结束：退出码 3，运行 12.3 秒");
         assert_eq!(read_header(&log).unwrap().last(), Some(&HEADER_END));
-        assert!(log.ends_with("==== 程序结束：退出码 3，运行 12.3 秒 ====\n"));
+        assert!(log.ends_with("\n==== 程序结束：退出码 3，运行 12.3 秒 ====\n"));
         assert!(read_header("别的日志\n").is_none());
     }
 }

@@ -420,7 +420,8 @@
     **SQLite 全对了**（[ADR 0243](adr/0243-file-end-and-allocation.md)，这一组第二轮）：改文件尾（第 20 类）、分配量（第 19 类）。先问真 Windows 28 道（`q_eof.h`，两版、64 和 32 位一字不差；Wine k7 18 道不一样），底座全对：变长补 0、位置不动，负的和比 16 TB 大的 C000000D，要写数据的权限，有 section 的文件不许截短（C0000243，这个进程里的 section 记在 `files::MAPPED`），分配量按盘的块大小取整、比文件尾小才截。整卷 1737 / 1803、按调用 58 / 65。**真程序 46 / 47**：SQLite 14 行全对（WAL、检查点、VACUUM、退出码 0），只剩 Lua 的 files.lua（Wine 的 msvcrt.dll）。补了两道题下次问：截在视图以外行不行、变长超过盘上剩的答什么。
     **这一组底座**还剩一轮：几个底座进程共用的一张表（等 Codex T-278 的线索表），先做「另一个进程锁住的地方不许读写」（`NtLockFile/other_process_*` 3 道），再把「别的进程的 section 不许截短」「别的进程开着的文件不许改名盖掉」接上去。之后回到上面消息队列的另一半。
     下一轮的第一条命令：`grep -n "LOCKED_FILES\|fn check_locks\|static MAPPED\|static OPEN_FILES" base/crates/host/src/files.rs`（这个进程的三张表，要搬到几个进程共用的地方）。
-    主线轮还要记一件：英文系统下运行日志结尾那行半中半英（`==== 程序结束：Exit code 0，运行 2.0 秒 ====`，结尾的框是 `keainie_core::runlog::footer` 写死的中文），搬 keainie_core 那一轮一起改。
+    主线一轮搬了运行日志的最后一行（ADR 0213 第十五轮）：英文系统下是「==== Program ended (Exit code 0), elapsed time 0.1 s ====」，中文和以前一字不差；输入法脚本改从 `launched` 事件取日志路径（Codex T-275）。下一个主线轮搬日志开头的启动记录（诊断会读回来，先写新旧两种头都读得出来的测试），再往后是注册表预览。
+    这一组的主线轮先做了（底座第三轮等 Codex T-278 的线索表）；下一轮回到底座：几个进程共用的表，照顾问的意见每一项记进程号加进程开始时间（防号复用，对不上的当进程没了、顺手清掉），加一道「子进程被 kill -9 以后父进程马上能改名、截短、锁」的测试，共享方式（FILE_SHARE_*）的冲突也用这张表。
     三角形怎么跑：`mkdir -p tri && cp triangle.exe tri/ && ln -s ~/.keainie/components/keainie-dxmt-v0.81-k1/x86_64-windows/{d3d11,dxgi,winemetal}.dll tri/`，
     再在 tri 里 `keainie-base --ntdll-start <运行时>/lib/wine/x86_64-windows/ntdll.dll triangle.exe`。
     3 轮底座以后一轮主线：搬 `keainie_core` 的文字（Codex T-270 的表，先换运行日志的最后一行）。

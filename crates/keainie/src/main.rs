@@ -1121,7 +1121,8 @@ fn complete_wait(
 fn end_log(log: &std::path::Path, outcome: &str, started: std::time::Instant) {
     use std::io::Write as _;
     if let Ok(mut f) = std::fs::File::options().append(true).open(log) {
-        let _ = f.write_all(keainie_core::runlog::footer(outcome, started.elapsed().as_secs_f64()).as_bytes());
+        let line = tr!("cli.action.log.footer", outcome, format!("{:.1}", started.elapsed().as_secs_f64()));
+        let _ = f.write_all(keainie_core::runlog::footer(&line).as_bytes());
     }
 }
 

@@ -660,6 +660,19 @@ mod tests {
         assert_eq!(preferences_from(None, system(), posix), want);
     }
 
+    #[test]
+    fn run_log_last_line_in_both_languages() {
+        // 运行日志最后一行（ADR 0213 第十五轮，Codex T-270）：中文和以前一字不差，英文里没有中文；外面的框由 keainie_core 加
+        let line = |language: &str, outcome: &str| {
+            let texts = Texts::make(bundled(), BTreeMap::new(), &[language.to_string()]);
+            keainie_core::runlog::footer(
+                &texts.text("cli.action.log.footer", &[outcome.to_string(), "2.0".to_string()]),
+            )
+        };
+        assert_eq!(line("zh-Hans", "退出码 0"), "\n==== 程序结束：退出码 0，运行 2.0 秒 ====\n");
+        assert_eq!(line("en", "Exit code 0"), "\n==== Program ended (Exit code 0), elapsed time 2.0 s ====\n");
+    }
+
     /// 代码里 `tr!` 用到的键中文原文里都要有，搬过的文件里不能再写死中文
     #[test]
     fn keys_exist_and_moved_files_stay_moved() {

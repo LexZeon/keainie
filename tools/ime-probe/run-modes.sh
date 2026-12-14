@@ -36,10 +36,14 @@ for m in "$@"; do
     if [ "$end" -gt 0 ] && [ "$(idle)" -lt $(( $(date +%s) - end - 2 )) ]; then
         echo "${m}：上一种做完以后有人动过电脑，停"; break
     fi
-    "$root/target/release/keainie" run "$env" "$root/target/ime-probe/ime-probe-x86_64.exe" "$m" 25 > "$out/$m.out" 2> "$out/$m.err" &
+    # --events：启动后多打一行 JSON（launched 事件，log 字段是日志路径），不按给人看的那句话取，换了语言也取得到（Codex T-275）
+    "$root/target/release/keainie" run --events "$env" "$root/target/ime-probe/ime-probe-x86_64.exe" "$m" 25 > "$out/$m.out" 2> "$out/$m.err" &
     run=$!
     log=
-    for _ in $(seq 60); do log=$(sed -n 's/.*日志：//p' "$out/$m.out" 2>/dev/null | head -1); [ -n "$log" ] && break; sleep 0.5; done
+    for _ in $(seq 60); do
+        log=$(sed -n 's/^{.*"event":"launched".*"log":"\([^"]*\)".*}$/\1/p' "$out/$m.out" 2>/dev/null | head -1)
+        [ -n "$log" ] && break; sleep 0.5
+    done
     if [ -z "$log" ]; then echo "${m}：30 秒没等到日志，停"; wait $run; break; fi
     for _ in $(seq 120); do grep -aq "^ready" "$log" 2>/dev/null && break; sleep 0.5; done
     # 探针进程的命令行以 exe 的 Mac 路径开头（Wine 换过 argv[0]）
