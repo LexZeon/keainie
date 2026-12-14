@@ -361,6 +361,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             "NtQueryDirectoryFile" => Self::query_directory,
             "NtSetInformationFile" => Self::set_file_information,
             "NtWaitForSingleObject" => Self::wait_for_single_object,
+            "NtWaitForMultipleObjects" => Self::wait_for_multiple_objects,
             "NtFsControlFile" => Self::fs_control,
             "NtDelayExecution" => Self::delay_execution,
             "NtQueryObject" => Self::query_object,
@@ -1299,6 +1300,38 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                     return Status::NOT_IMPLEMENTED;
                 }
                 Wait::Forever => wait::wait_for_change(seen, None),
+            }
+        }
+    }
+
+    /// 5 个参数：几个、句柄表在哪、等的方式、能不能被叫醒（底座还没有 APC，不管）、放超时的地方（文档「WaitForMultipleObjects」，
+    /// 参数的样子照 Wine 的 winternl.h，是线索，以第四十五批真 Windows 的答案为准）。查参数、等到没有见 [`wait::many`]；
+    /// 怎么等和 [`Self::wait_for_single_object`] 一样：没等到就睡，有东西变了再看一遍，到了时间答超时。
+    fn wait_for_multiple_objects(&self, a: &Arguments) -> Status {
+        let many = match wait::many(&self.handles, &self.memory, a.get(0) as u32, a.get(1), a.get(2) as u32, a.get(4)) {
+            Ok(many) => many,
+            Err(status) => return status,
+        };
+        // 超时是 0、早就过了：看一眼就答；`now` 只在超时是哪个时刻时才读（ADR 0205）
+        let until = many.timeout.map(|value| wait::left(value, now).map(|left| std::time::Instant::now() + left));
+        loop {
+            let seen = wait::generation();
+            if let Some(index) = many.check() {
+                // STATUS_WAIT_0 加上第几个
+                return Status(index);
+            }
+            match until {
+                Some(None) => return Status::TIMEOUT,
+                Some(Some(until)) if std::time::Instant::now() >= until => return Status::TIMEOUT,
+                Some(Some(until)) => wait::wait_for_change(seen, Some(until)),
+                // 子进程还在的话，它结束时会触发（ADR 0211）
+                None if nobody_can_signal(seen) => {
+                    if crate::verbose() {
+                        eprintln!("底座：NtWaitForMultipleObjects 要一直等，只剩这一条线程，没有谁能触发");
+                    }
+                    return Status::NOT_IMPLEMENTED;
+                }
+                None => wait::wait_for_change(seen, None),
             }
         }
     }

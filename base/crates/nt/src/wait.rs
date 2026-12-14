@@ -1,4 +1,4 @@
-//! 等一个东西触发（NtWaitForSingleObject，ADR 0179）。
+//! 等一个东西触发（NtWaitForSingleObject，ADR 0179），同时等几个（NtWaitForMultipleObjects，[`many`]）。
 //!
 //! 依据：文档「ZwWaitForSingleObject function (ntifs.h)」「NtWaitForSingleObject function (winternl.h)」，
 //! 和真 Windows 的答案（第二十七批，`tools/nt-answers/q_wait.h`，Server 2022、2025 和 32 位答得一样）：
@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 use crate::handles::{Handle, Handles, Opened, CURRENT_PROCESS, CURRENT_THREAD};
 use crate::process::Process;
 use crate::thread::Thread;
-use crate::{Host, Memory, Object, Status};
+use crate::{Event, Host, Memory, Object, Status};
 
 /// 文档「Synchronization Object Security and Access Rights」：等要这个权限
 pub const SYNCHRONIZE: u32 = 0x10_0000;
@@ -61,23 +61,31 @@ pub fn wait_for_single<H: Host>(
 
 /// 触发了没有。自动重置的事件等到了就复原（文档「EVENT_TYPE」，/auto_set）。
 fn signaled<H: Host>(handles: &Handles<Object<H>>, handle: Handle) -> Result<bool, Status> {
-    let object = match handle {
+    match handle {
         // 伪句柄什么权限都有；自己这个进程、这条线程还在跑，没触发（/current_process、/current_thread）
-        CURRENT_PROCESS | CURRENT_THREAD => return Ok(false),
-        handle => {
-            let opened = handles.get(handle)?;
-            if opened.access & SYNCHRONIZE == 0 {
-                return Err(Status::ACCESS_DENIED);
-            }
-            opened.object
-        }
-    };
+        CURRENT_PROCESS | CURRENT_THREAD => Ok(false),
+        handle => ready(&waitable(handles, handle)?, true),
+    }
+}
+
+/// 查一个真句柄能不能拿来等：不对 C0000008，没有 SYNCHRONIZE C0000022。
+fn waitable<H: Host>(handles: &Handles<Object<H>>, handle: Handle) -> Result<Object<H>, Status> {
+    let opened = handles.get(handle)?;
+    if opened.access & SYNCHRONIZE == 0 {
+        return Err(Status::ACCESS_DENIED);
+    }
+    Ok(opened.object)
+}
+
+/// 触发了没有；`take` 时自动重置的事件等到了就复原。不能等的东西答 C0000022。
+fn ready<H: Host>(object: &Object<H>, take: bool) -> Result<bool, Status> {
     match object {
-        Object::Event(event) => Ok(event.take()),
+        Object::Event(event) if take => Ok(event.take()),
+        Object::Event(event) => Ok(event.is_set()),
         // 同步、异步打开的，读过没读过，管道的两端，都是马上等到（/file_*、/pipe_*）
         Object::File(_) => Ok(true),
         Object::Process(process) if process.is_this_process() => Ok(false),
-        Object::Thread(thread) if Thread::current().is_some_and(|me| Arc::ptr_eq(&me, &thread)) => Ok(false),
+        Object::Thread(thread) if Thread::current().is_some_and(|me| Arc::ptr_eq(&me, thread)) => Ok(false),
         // 线程结束了就算触发，一直是（文档「WaitForSingleObject」，ADR 0194）
         Object::Thread(thread) => Ok(thread.exit_code().is_some()),
         // 别的进程结束了就算触发，一直是（文档「WaitForSingleObject」；子进程，ADR 0211）
@@ -86,6 +94,106 @@ fn signaled<H: Host>(handles: &Handles<Object<H>>, handle: Handle) -> Result<boo
         Object::Section(_) | Object::Directory(_) | Object::Link(_) | Object::Token(_) | Object::Key(_) => {
             Err(Status::ACCESS_DENIED)
         }
+    }
+}
+
+/// 文档「WaitForMultipleObjects」：最多等这么多个（MAXIMUM_WAIT_OBJECTS）
+pub const MAXIMUM_WAIT_OBJECTS: u32 = 64;
+/// 等的方式（WAIT_TYPE）：0 是全都要，1 是任意一个。认的依据是真 Windows 的 /any_second_set、/all_one_set
+pub const WAIT_ALL: u32 = 0;
+pub const WAIT_ANY: u32 = 1;
+
+/// 同时等的几个东西，句柄都查过了（[`many`]）。拿着东西本身：等的时候句柄被关了照样等。
+pub struct Many<H: Host> {
+    objects: Vec<Object<H>>,
+    all: bool,
+    /// 超时（程序给的 LARGE_INTEGER，算法和 [`wait_for_single`] 一样），`None` 是一直等
+    pub timeout: Option<i64>,
+}
+
+/// `NtWaitForMultipleObjects` 的 5 个参数里的 4 个：几个、句柄表在哪、等的方式、放超时的地方（能不能被叫醒，底座还没有 APC，不管）。
+///
+/// 依据：文档「WaitForMultipleObjects function (synchapi.h)」「Wait Functions」，和真 Windows 的答案
+/// （第四十五批，`tools/nt-answers/q_waitmany.h`，Server 2022、2025，64 位、32 位四份一模一样）：
+/// 1. 0 个、超过 64 个：C00000EF（/count_zero、/count_65）；
+/// 2. 方式不是 0、1：C00000F1（/bad_type）；
+/// 3. 句柄表、放超时的地方读不了：C0000005（/null_list、/bad_timeout）；
+/// 4. 表里每个句柄都要对：有一个不对、是空的，前面的触发了也答 C0000008（/bad_handle_*、/null_handle_any）；
+///    伪句柄在这里也不认，和等一个时不一样（/current_process、/current_thread）；没有 SYNCHRONIZE C0000022（/no_synchronize）；
+/// 5. 全都要的，表里同一个句柄或者同一个东西两次：C0000030；任意一个的照样等（/same_handle_*、/same_object_*）。
+///
+/// 几样同时不对时先说哪个没问过，照上面的顺序。真要等的在 [`Many::check`]。
+pub fn many<H: Host>(
+    handles: &Handles<Object<H>>,
+    memory: &impl Memory,
+    count: u32,
+    list_at: u64,
+    wait_type: u32,
+    timeout_at: u64,
+) -> Result<Many<H>, Status> {
+    if count == 0 || count > MAXIMUM_WAIT_OBJECTS {
+        return Err(Status::INVALID_PARAMETER_1);
+    }
+    let all = match wait_type {
+        WAIT_ALL => true,
+        WAIT_ANY => false,
+        _ => return Err(Status::INVALID_PARAMETER_3),
+    };
+    let mut list = vec![0u8; count as usize * 8];
+    if !memory.read(list_at, &mut list) {
+        return Err(Status::ACCESS_VIOLATION);
+    }
+    let timeout = match timeout_at {
+        0 => None,
+        at => Some(memory.read_i64(at).ok_or(Status::ACCESS_VIOLATION)?),
+    };
+    let mut objects: Vec<Object<H>> = Vec::with_capacity(count as usize);
+    for raw in list.as_chunks::<8>().0 {
+        let handle = Handle::from_le_bytes(*raw);
+        let object = match handle {
+            CURRENT_PROCESS | CURRENT_THREAD => return Err(Status::INVALID_HANDLE),
+            handle => waitable(handles, handle)?,
+        };
+        // section、目录这些不能等的，和等一个时一样答 C0000022（这里没单问过）
+        ready(&object, false)?;
+        if all && objects.iter().any(|seen| seen.same(&object)) {
+            return Err(Status::INVALID_PARAMETER_MIX);
+        }
+        objects.push(object);
+    }
+    Ok(Many { objects, all, timeout })
+}
+
+impl<H: Host> Many<H> {
+    /// 等到了没有：等到了答第几个（任意一个的答触发了的最小的号，全都要的答 0），没有是 `None`。
+    ///
+    /// 任意一个的：从前往后看，只拿走答的那一个（/any_auto_both、/any_auto_second）。
+    /// 全都要的：全都触发了才一起拿走自动重置的，差一个就一个也不拿（文档「Wait Functions」，/all_auto_partial）。
+    /// 查完到拿走之间别的线程先拿走了一个：已经拿的放回去，算没等到，调用的人会接着等。
+    pub fn check(&self) -> Option<u32> {
+        if !self.all {
+            return self.objects.iter().position(|object| ready(object, true) == Ok(true)).map(|i| i as u32);
+        }
+        if !self.objects.iter().all(|object| ready(object, false) == Ok(true)) {
+            return None;
+        }
+        let events: Vec<&Event> = self
+            .objects
+            .iter()
+            .filter_map(|object| match object {
+                Object::Event(event) if event.auto_reset() => Some(&**event),
+                _ => None,
+            })
+            .collect();
+        for (i, event) in events.iter().enumerate() {
+            if !event.take() {
+                for taken in &events[..i] {
+                    taken.set();
+                }
+                return None;
+            }
+        }
+        Some(0)
     }
 }
 
@@ -163,7 +271,7 @@ pub fn delay(memory: &impl Memory, interval_at: u64, now: impl FnOnce() -> u64) 
 }
 
 /// 超时还剩多久；0 或者已经过了是 `None`。负数是从现在起多久，正数是到哪个时刻：只有正数才读 `now`。
-fn left(value: i64, now: impl FnOnce() -> u64) -> Option<Duration> {
+pub fn left(value: i64, now: impl FnOnce() -> u64) -> Option<Duration> {
     let ticks = match value {
         0 => 0,
         ..0 => value.unsigned_abs(),

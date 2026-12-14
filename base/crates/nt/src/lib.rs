@@ -138,6 +138,8 @@ impl Status {
     pub const IO_DEVICE_ERROR: Status = Status(0xC000_0185);
     /// 第 3 个参数不对（[MS-ERREF] 2.3.1）：`NtCreateThreadEx` 的 zero_bits 在 22～31 之间（照 Wine 的 unix 侧）
     pub const INVALID_PARAMETER_3: Status = Status(0xC000_00F1);
+    /// 参数各自都对、放在一起不行（[MS-ERREF] 2.3.1 STATUS_INVALID_PARAMETER_MIX）。全都要的等，表里同一个东西两次（NtWaitForMultipleObjects/same_object_all）
+    pub const INVALID_PARAMETER_MIX: Status = Status(0xC000_0030);
     pub const PROCESS_IS_TERMINATING: Status = Status(0xC000_010A);
     pub const MAPPED_FILE_SIZE_ZERO: Status = Status(0xC000_011E);
     pub const MAPPED_ALIGNMENT: Status = Status(0xC000_0220);

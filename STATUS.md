@@ -313,3 +313,4 @@
 | 2026-12-13 | 考卷加了 39 道「同时等几个东西」的题，答案来自真 Windows；底座下一步照着做，cmd 的管道就不会丢输出了 | [攻坚手册](docs/base-handbook.md) |
 | 2026-12-13 | 探路：GitHub 上的真 Windows 能开窗口，窗口收到的消息两台一模一样，以后的窗口题可以在那里出 | [ADR 0214](docs/adr/0214-own-window-layer.md) |
 | 2026-12-13 | App 的界面文字全部能换语言了（启动设置、导入注册表、运行窗口都有英文） | [ADR 0213](docs/adr/0213-ui-text-in-replaceable-language-files.md) |
+| 2026-12-13 | 底座能同时等几个东西了（39 道和真 Windows 一样，整卷 1480 / 1515），cmd 的管道不再丢输出 | [ADR 0179](docs/adr/0179-wait-for-single-object.md) |
