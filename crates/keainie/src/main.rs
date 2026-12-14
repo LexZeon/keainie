@@ -41,7 +41,7 @@ Keainie（可爱捏）：在 Apple 芯片的 Mac 上运行 Windows 游戏和软�
                                           Windows 用户名默认 user（运行时支持时；以后不能改，用户目录里有存档）
   keainie env set <名字> [--graphics <后端>] [--runtime <id> [--force]] [--avx on|off] [--retina on|off]
                   [--dpi <96～480>] [--shell on|off] [--gamepad xinput|raw]
-                  [--option-alt on|off] [--command-ctrl on|off] [--json]
+                  [--option-alt on|off] [--command-ctrl on|off] [--linger <0～600>] [--json]
                                           改环境的图形后端、运行时（要先装好）、是否向程序声明 AVX/AVX2、Retina 或 DPI。
                                           --avx 新环境默认 off：程序走 SSE 代码，在 Rosetta 下快得多（.NET 浮点快 79%，
                                           x264 编码快 38%）；程序报「需要 AVX」「CPU 不支持」时改成 on
@@ -56,6 +56,8 @@ Keainie（可爱捏）：在 Apple 芯片的 Mac 上运行 Windows 游戏和软�
                                           --gamepad 默认 xinput：PlayStation 手柄映射成 XInput 手柄，支持手柄的游戏都认；
                                           raw 照原样交给游戏，只在游戏自己支持 DualSense（自适应扳机、PS 按键图标）时用。
                                           下次启动程序时生效
+                                          --linger 默认 30：程序都退出后 Wine 的后台进程再留几秒，这期间再打开程序
+                                          快约 1 秒；0 是不留。改设置、换运行时时空着的会话会先停掉。下次启动程序时生效
                                           --runtime 换到 Wine 版本更低的运行时要加 --force：Wine 会用旧版把环境重写一遍，
                                           可能出怪问题，想用旧版最好新建环境
   keainie env share <环境> <Mac 文件夹> [盘符] [--json]
@@ -374,6 +376,7 @@ fn real_main() -> Result<ExitCode> {
                         "option_alt": cfg.option_alt,
                         "command_ctrl": cfg.command_ctrl,
                         "gamepad": if cfg.gamepad_raw { "raw" } else { "xinput" },
+                        "linger": cfg.linger,
                     })
                 );
             } else {
@@ -829,6 +832,7 @@ struct EnvChanges<'a> {
     gamepad_raw: Option<bool>,
     option_alt: Option<bool>,
     command_ctrl: Option<bool>,
+    linger: Option<u32>,
 }
 
 impl EnvChanges<'_> {
@@ -842,6 +846,7 @@ impl EnvChanges<'_> {
             && self.gamepad_raw.is_none()
             && self.option_alt.is_none()
             && self.command_ctrl.is_none()
+            && self.linger.is_none()
     }
 }
 
@@ -885,6 +890,10 @@ fn apply_env_set(cfg: &mut EnvConfig, want: &EnvChanges) -> Vec<&'static str> {
         cfg.command_ctrl = value;
         changed.push("command_ctrl");
     }
+    if let Some(secs) = want.linger.filter(|s| *s != cfg.linger) {
+        cfg.linger = secs;
+        changed.push("linger");
+    }
     changed
 }
 
@@ -901,7 +910,7 @@ impl<'a> EnvArgs<'a> {
             valued.push("--username");
             &[]
         } else {
-            valued.extend(["--gamepad", "--option-alt", "--command-ctrl"]);
+            valued.extend(["--gamepad", "--option-alt", "--command-ctrl", "--linger"]);
             &["--force"]
         };
         let opts = Options::parse(words, &valued, flags)?;
@@ -917,6 +926,7 @@ impl<'a> EnvArgs<'a> {
             shell: opts.on_off("--shell")?,
             option_alt: opts.on_off("--option-alt")?,
             command_ctrl: opts.on_off("--command-ctrl")?,
+            linger: opts.value("--linger").map(env::parse_linger).transpose()?,
             gamepad_raw: match opts.value("--gamepad") {
                 Some("xinput") => Some(false),
                 Some("raw") => Some(true),
@@ -1071,6 +1081,9 @@ fn run_program_in(
         log: Some(log.clone()),
     };
     let graphics = rt.resolve_graphics(home, &cfg)?;
+    // 环境里还没有会话时先起服务端，程序都退出后让它再留 cfg.linger 秒：这期间再启动快约 1 秒（ADR 0210）。
+    // 只在这里（正常启动程序）做，初始化、写注册表、导入这些不留
+    rt.keep_session(home, &cfg)?;
     // 启动前已经在运行的同名进程（比如另一个实例）不算接手的进程：只认这以后才开始的（ADR 0159）
     let launched_at = std::time::SystemTime::now();
     let started = std::time::Instant::now();
@@ -1645,6 +1658,7 @@ mod tests {
             gamepad_raw: Some(false),
             option_alt: Some(false),
             command_ctrl: Some(false),
+            linger: Some(30),
         };
         assert!(apply_env_set(&mut cfg, &same).is_empty());
         let runtime = EnvChanges { runtime: Some("keainie-wine-cx26.3.0-k2"), ..Default::default() };
@@ -1680,5 +1694,16 @@ mod tests {
         assert_eq!(EnvArgs::parse(&["--gamepad", "xinput"], false).unwrap().changes.gamepad_raw, Some(false));
         assert!(EnvArgs::parse(&["--gamepad", "ps"], false).is_err());
         assert!(EnvChanges::default().is_empty());
+        // 会话留几秒（ADR 0210）：默认 30，同样的值不算改
+        assert_eq!(apply_env_set(&mut cfg, &EnvChanges { linger: Some(30), ..Default::default() }), Vec::<&str>::new());
+        assert_eq!(apply_env_set(&mut cfg, &EnvChanges { linger: Some(0), ..Default::default() }), vec!["linger"]);
+        assert_eq!(cfg.linger, 0);
+        assert_eq!(EnvArgs::parse(&["--linger", "0"], false).unwrap().changes.linger, Some(0));
+        assert!(!EnvChanges { linger: Some(0), ..Default::default() }.is_empty());
+        for bad in [&["--linger", "601"][..], &["--linger", "-1"], &["--linger"]] {
+            assert!(EnvArgs::parse(bad, false).is_err(), "{bad:?}");
+        }
+        // 新建环境时不收这一项：先用默认，要改再 env set
+        assert!(EnvArgs::parse(&["--linger", "0"], true).is_err());
     }
 }

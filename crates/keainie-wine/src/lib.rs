@@ -755,8 +755,12 @@ impl Runtime for WineRuntime {
         let before = cfg.prefix_rev;
         // 手柄模式 winebus 只在环境启动时读：写注册表时启动的会话里它已经按旧设置起来了。环境本来空着时，
         // 写完等会话自然退出，避免误停检查之后启动的程序，接着启动的程序就是新设置；本来有程序在运行就不动它，下次环境重启时生效。
+        // 只剩上次留着的服务端也算空着：先停掉它（ADR 0210），不然它让环境看着不空，新设置要等它自己退出才生效。
         let prefix = EnvConfig::prefix_dir(&home.env_dir(&cfg.name)?);
-        let restart = (cfg.gamepad_raw || !sdl) != cfg.gamepad_raw_applied && procs::in_prefix(&prefix).is_empty();
+        let restart = (cfg.gamepad_raw || !sdl) != cfg.gamepad_raw_applied
+            && procs::session(&prefix) != procs::Session::Busy
+            && self.wait_idle(home, cfg, Duration::from_secs(10)).is_ok()
+            && procs::in_prefix(&prefix).is_empty();
         self.apply_settings(home, cfg, &log_path, None)?;
         let config = self.apply_config(home, cfg, &log_path)?;
         if restart {
@@ -789,10 +793,47 @@ impl Runtime for WineRuntime {
         if !prefix.is_dir() {
             return Ok(());
         }
-        // -w：等服务端退出（程序都结束后它还会留几秒）；没有在运行就立即返回。
-        let mut wait = Command::new(self.info.entry.with_file_name("wineserver"));
-        wait.env("WINEPREFIX", &prefix).arg("-w").stdout(Stdio::null()).stderr(Stdio::null());
-        run_to_end(&mut wait, limit)
+        // 以前用 `wineserver -w` 等服务端自己退出（程序都结束后它只留 3 秒）。现在它可能留着等下次启动（ADR 0210）：
+        // 只剩它和 Wine 自带的服务时停掉它；还有程序就只等。
+        let start = Instant::now();
+        let gone = procs::settle(
+            || procs::session(&prefix),
+            || {
+                let mut kill = Command::new(self.info.entry.with_file_name("wineserver"));
+                kill.env("WINEPREFIX", &prefix).arg("-k").stdout(Stdio::null()).stderr(Stdio::null());
+                // 这期间服务端自己退出了的话 -k 返回非零，不算错；结果看下一次扫描
+                let _ = run_to_end(&mut kill, Duration::from_secs(10));
+            },
+            || {
+                std::thread::sleep(Duration::from_millis(100));
+                start.elapsed() <= limit
+            },
+        );
+        if !gone {
+            bail!("等了 {} 秒还没结束", limit.as_secs());
+        }
+        Ok(())
+    }
+
+    fn keep_session(&self, home: &Home, cfg: &EnvConfig) -> Result<bool> {
+        let prefix = EnvConfig::prefix_dir(&home.env_dir(&cfg.name)?);
+        if cfg.linger == 0 || !prefix.is_dir() || procs::server_pid(&prefix).is_some() {
+            return Ok(false);
+        }
+        // 服务端拿到的环境变量和 wine 自己起它时一样（前缀、同步方式这些两边要一致）
+        let wine = self.command(home, cfg)?;
+        let mut server = Command::new(self.info.entry.with_file_name("wineserver"));
+        for (key, value) in wine.get_envs() {
+            match value {
+                Some(v) => server.env(key, v),
+                None => server.env_remove(key),
+            };
+        }
+        // -p 秒数：没有程序以后再留这么久（Wine 默认 3 秒）。它准备好才返回、自己转到后台。
+        // 输出不接 keainie 的：它留在后台拿着管道的写端，读的一方（Keainie.app）就等不到结束（ADR 0207）
+        server.arg(format!("-p{}", cfg.linger)).stdout(Stdio::null()).stderr(Stdio::null());
+        // 起不来（比如这时另一个刚起来）不要紧：wine 会照常自己起一个
+        Ok(run_to_end(&mut server, Duration::from_secs(10)).is_ok())
     }
 
     fn launch(&self, home: &Home, cfg: &EnvConfig, req: &LaunchRequest) -> Result<Child> {
@@ -944,6 +985,8 @@ fn probe_version(entry: &Path) -> Result<String> {
 fn run_to_end(cmd: &mut Command, limit: Duration) -> Result<()> {
     let mut child = cmd.stdin(Stdio::null()).spawn()?;
     let start = Instant::now();
+    // 先密后疏：1 毫秒起翻倍到 100 毫秒。`wineserver -p30` 约 29 毫秒就返回，每次睡 100 毫秒的话冷启动要白等七十来毫秒（ADR 0210）
+    let mut nap = Duration::from_millis(1);
     loop {
         if let Some(status) = child.try_wait()? {
             if !status.success() {
@@ -956,7 +999,8 @@ fn run_to_end(cmd: &mut Command, limit: Duration) -> Result<()> {
             let _ = child.wait();
             bail!("超过 {} 秒没结束，已停止", limit.as_secs());
         }
-        std::thread::sleep(Duration::from_millis(100));
+        std::thread::sleep(nap);
+        nap = (nap * 2).min(Duration::from_millis(100));
     }
 }
 

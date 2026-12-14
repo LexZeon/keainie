@@ -106,6 +106,8 @@ keainie env set <名字> --dpi 192 --json       # Windows 的 DPI（新环境默
 keainie env set <名字> --retina off --json    # Wine 的 Retina 模式（新环境按主屏定：Retina 屏开，普通显示器关）
 keainie env set <名字> --shell on --json      # Windows 任务栏和开始菜单（默认关；要 Keainie Wine k5 起）
 keainie env set <名字> --gamepad raw --json   # PlayStation 手柄照原样交给游戏（默认 xinput：映射成 XInput 手柄，ADR 0086）
+keainie env set <名字> --linger 0 --json      # 程序都退出后会话不留（默认留 30 秒：这期间再打开快约 1 秒，ADR 0210）
+                                               # 改设置、换运行时时空着的会话先停掉；还有程序在运行就等，等不到就报错，不会结束程序
 keainie run <名字> <程序路径> [--] [参数…]     # 日志写到 ~/.keainie/logs/；-- 后面原样交给程序（ADR 0078）
                                                # 日志开头是启动记录（程序、参数、设置），结尾是退出码；参数里的凭证已抹掉（ADR 0088）
 ```

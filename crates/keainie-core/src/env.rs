@@ -26,6 +26,24 @@ pub const RETINA_DPI: u32 = 192;
 /// 允许设的 DPI 范围（100%～500%）。
 pub const DPI_RANGE: std::ops::RangeInclusive<u32> = 96..=480;
 
+/// 程序都退出后，环境的会话再留几秒（ADR 0210）：这期间再启动不用等会话重新开机（约 1 秒），代价是这几秒里
+/// Wine 的服务端和几个服务还占着内存（约 97 MB）。0 是不留，和以前一样（Wine 自己留 3 秒）。
+pub const DEFAULT_LINGER: u32 = 30;
+pub const LINGER_RANGE: std::ops::RangeInclusive<u32> = 0..=600;
+
+fn default_linger() -> u32 {
+    DEFAULT_LINGER
+}
+
+/// 检查用户给的留几秒。
+pub fn parse_linger(s: &str) -> Result<u32> {
+    let secs: u32 = s.parse().with_context(|| format!("留几秒要是数字，不是 {s}"))?;
+    if !LINGER_RANGE.contains(&secs) {
+        bail!("留几秒要在 {} 到 {} 之间（0 是不留），不是 {secs}", LINGER_RANGE.start(), LINGER_RANGE.end());
+    }
+    Ok(secs)
+}
+
 fn default_true() -> bool {
     true
 }
@@ -111,6 +129,9 @@ pub struct EnvConfig {
     pub option_alt_applied: bool,
     #[serde(default)]
     pub command_ctrl_applied: bool,
+    /// 程序都退出后会话再留几秒（[`DEFAULT_LINGER`]）。以前的配置没有这项，也按默认的 30 秒。
+    #[serde(default = "default_linger")]
+    pub linger: u32,
     /// Windows 里的用户名（ADR 0039），建环境时定，之后不改：用户目录 `C:\users\<名字>` 里有存档。
     /// `None` 是运行时自己的默认：CrossOver 系写死的 crossover。以前建的环境、在不支持改名的运行时上建的环境都是它。
     #[serde(default)]
@@ -159,6 +180,7 @@ impl EnvConfig {
             command_ctrl: false,
             option_alt_applied: false,
             command_ctrl_applied: false,
+            linger: DEFAULT_LINGER,
             username: None,
             opened_from: None,
         })
@@ -283,6 +305,8 @@ mod tests {
         assert!(!new.gamepad_raw && new.gamepad_raw_applied);
         // 也没有 username：用运行时默认的 crossover，存档在 C:\users\crossover
         assert_eq!(cfg.username, None);
+        // 也没有 linger：和新环境一样留 30 秒（ADR 0210）
+        assert_eq!((cfg.linger, new.linger), (DEFAULT_LINGER, DEFAULT_LINGER));
         std::fs::remove_dir_all(home.root()).unwrap();
     }
 
@@ -312,6 +336,16 @@ mod tests {
         assert!(parse_dpi("95").is_err());
         assert!(parse_dpi("481").is_err());
         assert!(parse_dpi("big").is_err());
+    }
+
+    #[test]
+    fn linger_parsing() {
+        assert_eq!(parse_linger("0").unwrap(), 0);
+        assert_eq!(parse_linger("30").unwrap(), 30);
+        assert_eq!(parse_linger("600").unwrap(), 600);
+        assert!(parse_linger("601").is_err());
+        assert!(parse_linger("-1").is_err());
+        assert!(parse_linger("half").is_err());
     }
 
     #[test]

@@ -159,6 +159,110 @@ fn guarded_wine_process(data: &[u8], prefix: &Path) -> bool {
         && parse_procargs(data).is_some_and(|(_, env)| has_prefix(&env, prefix))
 }
 
+/// 环境里一个 Wine 进程是什么（ADR 0210）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Role {
+    /// 这个环境的 wineserver。
+    Server,
+    /// Wine 自带的服务（services.exe 和它起的服务进程）。
+    Service,
+    /// 别的：用户的程序、安装程序、桌面进程、程序自己装的服务，还有认不出来的。
+    Program,
+}
+
+/// Wine 自带、以服务身份运行的程序。Wine 里 services.exe 和服务进程（叫 StartServiceCtrlDispatcher 的）会把自己标成系统进程，
+/// 没有别的进程时 wineserver 就开始倒计时退出（Wine 源码 server/process.c、programs/services/rpc.c、dlls/sechost/service.c，
+/// LGPL，只当对接的依据）。只认 Wine 自带的这些：程序自己装的服务算 [`Role::Program`]，认不出来只会多等，不会误停。
+const WINE_SERVICES: [&str; 10] = [
+    "services.exe",
+    "winedevice.exe",
+    "plugplay.exe",
+    "svchost.exe",
+    "rpcss.exe",
+    "spoolsv.exe",
+    "winmgmt.exe",
+    "wuauserv.exe",
+    "termsv.exe",
+    "presentationfontcache.exe",
+];
+
+/// 按可执行文件和 argv（Wine 把 argv[0] 换成了 Windows 路径）认这个 Wine 进程。
+pub fn role(exec: &str, argv: &[String]) -> Role {
+    if Path::new(exec).file_name().is_some_and(|n| n == "wineserver") {
+        return Role::Server;
+    }
+    let line = argv.join(" ").to_ascii_lowercase();
+    let Some(rest) = line.strip_prefix(r"c:\windows\system32\").or_else(|| line.strip_prefix(r"c:\windows\syswow64\"))
+    else {
+        return Role::Program;
+    };
+    let (name, args) = rest.split_once(' ').unwrap_or((rest, ""));
+    // msiexec 平时是装程序的（算程序），只有 /V 是 Windows Installer 服务
+    let service = WINE_SERVICES.contains(&name) || (name == "msiexec.exe" && args.trim_start().starts_with("/v"));
+    if service {
+        Role::Service
+    } else {
+        Role::Program
+    }
+}
+
+/// 一个环境的会话现在怎样（ADR 0210）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Session {
+    /// 这个环境的 wineserver 没在运行（和以前 `wineserver -w` 立即返回一样，别的进程不管）。
+    Gone,
+    /// wineserver 在，只剩 Wine 自带的服务：没有程序要用它，是留着等下次启动的。
+    Idle,
+    /// wineserver 在，还有程序（或认不出来的进程）。
+    Busy,
+}
+
+/// 由环境里各个 Wine 进程的身份得出会话状态。
+pub fn session_of(roles: impl IntoIterator<Item = Role>) -> Session {
+    let (mut server, mut program) = (false, false);
+    for r in roles {
+        server |= r == Role::Server;
+        program |= r == Role::Program;
+    }
+    match (server, program) {
+        (false, _) => Session::Gone,
+        (true, false) => Session::Idle,
+        (true, true) => Session::Busy,
+    }
+}
+
+/// 这个环境现在的会话：只看 Wine 的加载器和服务端（和看守认的一样），别的 unix 进程不算。
+pub fn session(prefix: &Path) -> Session {
+    let me = std::process::id();
+    session_of(sys::all_pids().into_iter().filter(|pid| *pid != me).filter_map(|pid| {
+        let data = sys::procargs(pid)?;
+        if !guarded_wine_process(&data, prefix) {
+            return None;
+        }
+        let (argv, _) = parse_procargs(&data)?;
+        Some(role(&exec_path(&data)?, &argv))
+    }))
+}
+
+/// 等会话结束（为了能测试，扫描、停服务端、等一会都由调用方给）：会话空闲（只剩留着的服务端和 Wine 的服务）就停一次服务端；
+/// 还有程序就只等，不动它。会话没了返回 true；`more` 说时间到了返回 false。
+pub fn settle(mut scan: impl FnMut() -> Session, mut stop: impl FnMut(), mut more: impl FnMut() -> bool) -> bool {
+    let mut stopped = false;
+    loop {
+        match scan() {
+            Session::Gone => return true,
+            Session::Idle if !stopped => {
+                stop();
+                stopped = true;
+            }
+            Session::Idle | Session::Busy => {}
+        }
+        if !more() {
+            return false;
+        }
+    }
+}
+
 /// 进程还在不在。
 pub fn alive(pid: u32) -> bool {
     sys::alive(pid)
@@ -348,6 +452,84 @@ mod sys {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn argv(line: &[&str]) -> Vec<String> {
+        line.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn wine_services_are_known_by_their_windows_path() {
+        let server = "/rt/bin/wineserver";
+        let loader = "/rt/bin/wine-preloader";
+        assert_eq!(role(server, &argv(&["/rt/bin/wineserver", "-p30"])), Role::Server);
+        for line in [
+            &[r"C:\windows\system32\services.exe"][..],
+            &[r"C:\windows\system32\winedevice.exe"],
+            &[r"C:\windows\system32\plugplay.exe"],
+            &[r"C:\windows\system32\svchost.exe", "-k", "LocalServiceNetworkRestricted"],
+            &[r"C:\WINDOWS\SysWOW64\RPCSS.EXE"],
+            &[r"C:\windows\system32\msiexec.exe", "/V"],
+            &[r"C:\windows\system32\services.exe", ""],
+        ] {
+            assert_eq!(role(loader, &argv(line)), Role::Service, "{line:?}");
+        }
+        for line in [
+            &[r"C:\windows\system32\msiexec.exe", "/i", r"C:\setup.msi"][..],
+            &[r"C:\windows\system32\notepad.exe"],
+            &[r"C:\windows\system32\explorer.exe", "/desktop"],
+            &[r"C:\windows\system32\services.exe.bak"],
+            &[r"C:\windows\system32\sub\services.exe"],
+            &[r"C:\Program Files\Game\services.exe"],
+            &[r"D:\windows\system32\services.exe"],
+            &["/rt/bin/wine", "game.exe"],
+            &[],
+        ] {
+            assert_eq!(role(loader, &argv(line)), Role::Program, "{line:?}");
+        }
+    }
+
+    #[test]
+    fn session_is_idle_only_with_a_server_and_wine_services() {
+        use Role::*;
+        assert_eq!(session_of([]), Session::Gone);
+        // 没有服务端：和以前 `wineserver -w` 一样当作结束了
+        assert_eq!(session_of([Service, Program]), Session::Gone);
+        assert_eq!(session_of([Server]), Session::Idle);
+        assert_eq!(session_of([Service, Server, Service]), Session::Idle);
+        assert_eq!(session_of([Server, Service, Program]), Session::Busy);
+        assert_eq!(session_of([Program, Server]), Session::Busy);
+    }
+
+    #[test]
+    fn settle_stops_an_idle_server_once_and_never_a_busy_one() {
+        use Session::*;
+        // 依次看到的会话、最多等几次；结果、停了几次
+        let cases: [(&[Session], usize, bool, usize); 6] = [
+            (&[Gone], 5, true, 0),
+            (&[Idle, Idle, Gone], 5, true, 1),
+            (&[Busy, Busy, Idle, Idle, Idle, Gone], 9, true, 1),
+            (&[Busy; 20], 5, false, 0),
+            (&[Idle; 20], 5, false, 1),
+            // 空闲时停过一次以后又来了程序：只等，不再停
+            (&[Idle, Busy, Busy, Idle, Gone], 9, true, 1),
+        ];
+        for (seen, limit, gone, stops) in cases {
+            let (mut at, mut stopped, mut waits) = (0, 0, 0);
+            let result = settle(
+                || {
+                    let s = seen[at.min(seen.len() - 1)];
+                    at += 1;
+                    s
+                },
+                || stopped += 1,
+                || {
+                    waits += 1;
+                    waits <= limit
+                },
+            );
+            assert_eq!((result, stopped), (gone, stops), "{seen:?}");
+        }
+    }
     use std::cell::{Cell, RefCell};
 
     /// 按「第几次看」给出 wineserver 和程序活没活着，跑看守的循环。

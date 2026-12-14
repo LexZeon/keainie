@@ -219,7 +219,9 @@
     改成直接读 `CLOCK_REALTIME`、u64 换算，73 → 55 纳秒（Wine 52）。整卷照旧 1397 / 1403、41 / 46。
   - 新一组第 3 轮：第四十批，先问真 Windows 开子进程（ADR 0209，`CreateProcess/` 15 道，四台服务器、顾问的 Windows 11 桌面机、k7 答得一样）。
     整卷 1398 / 1404（共 1459）、按调用 41 / 47：底座开不了进程，这组只对了 `bad_directory`（Wine 的 kernelbase 先查目录）。
-    `probe.exe only CreateProcess` 只问这一组。这一组底座 3 轮做完了，**下一轮是主线**（B112 退出后留 30 秒，ADR 0206「后来」）。
+    `probe.exe only CreateProcess` 只问这一组。这一组底座 3 轮做完了。
+  - 主线一轮：B112 程序都退出后会话再留 30 秒（ADR 0210）：退出 5 秒后再打开 1051 → 105 毫秒，冷启动 1028 → 1006；留着时 97 MB、CPU 2%。
+    改设置、换运行时、手柄要重启时空着的会话先停；还有程序就等，不结束程序。**下一轮是再下一组底座第 1 轮**（底座开子进程）。
   - **性能什么时候做**（ADR 0208「后来」）：某一层比 Wine 慢，或者占到帧时间 1% 以上才做。便宜的调用已经和 Wine 打平。
     `counter()` 比系统时间的钟贵 8 纳秒，不单开一轮，顺手时最多一刻钟比 `mach_absolute_time`、`clock_gettime_nsec_np(CLOCK_UPTIME_RAW)`；
     量一小段：`cargo test --release --target x86_64-apple-darwin -p base-host --lib per_call_pieces -- --ignored --nocapture`；

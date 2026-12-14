@@ -47,6 +47,13 @@ curl -fsSL https://raw.githubusercontent.com/LexZeon/keainie/main/scripts/instal
   游戏自己支持 DualSense（自适应扳机、PS 按键图标）时，可以改成原样交给游戏：
   `keainie env set <环境> --gamepad raw`，改回来是 `--gamepad xinput`。下次启动程序时生效（[ADR 0086](docs/adr/0086-gamepad-mode.md)）。
 
+## 关掉程序以后
+
+- 关掉游戏后，「活动监视器」里还会看到 wineserver、services.exe、winedevice.exe 这几个进程，约 30 秒后自己退出。
+  它们留着是为了这 30 秒里再打开同一个环境里的程序时不用等 Wine 重新开机：实测从约 1 秒变成约 0.1 秒。
+  留着时占约 100 MB 内存、2% 左右的 CPU。改设置、换运行时时 Keainie 会先停掉空着的它们。
+- 不想留：`keainie env set <环境> --linger 0`（[ADR 0210](docs/adr/0210-keep-the-session-30-seconds.md)）。
+
 ## 帮助和参与
 
 - 用着有问题、有建议：[开一个 issue](https://github.com/LexZeon/keainie/issues)，写清楚是哪个程序。

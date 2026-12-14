@@ -130,6 +130,11 @@ pub trait Runtime {
     /// 停掉环境里所有正在运行的程序（删除环境前用）。没有在运行的也算成功。
     fn stop_env(&self, home: &Home, cfg: &EnvConfig) -> Result<()>;
 
-    /// 等环境里的程序和后台进程都退出（不主动结束它们）。超过 `limit` 还有在运行的就返回错误。
+    /// 等环境里的会话结束。只剩留着的服务端和 Wine 自带的服务时先停掉它们（ADR 0210）；还有程序在运行就不动，
+    /// 超过 `limit` 还没结束就返回错误。
     fn wait_idle(&self, home: &Home, cfg: &EnvConfig, limit: std::time::Duration) -> Result<()>;
+
+    /// 正常启动程序前调用：环境里还没有会话时先起服务端，让它在程序都退出后再留 `cfg.linger` 秒，
+    /// 这期间再启动就不用等会话重新开机（ADR 0210）。已经有会话、或者 `linger` 是 0 时什么都不做。返回起没起。
+    fn keep_session(&self, home: &Home, cfg: &EnvConfig) -> Result<bool>;
 }
