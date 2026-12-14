@@ -226,3 +226,13 @@
     命令行从中文语言文件取的字和默认一字不差，英文整段没有中文、几句逐字对。实际跑一遍 `open x.reg --dry-run`：中文和以前一样，英文是
     「! Runs a program automatically every time the environment starts」「Key HKEY_CURRENT_USER\…\Run」「"y" = 1 (DWORD 0x00000001)」，`--json` 里 `risks` 是 `["autorun"]`。
   - 下一个主线轮：regfile 读文件出错的那几句、再往后是 keainie_core 里别的文字（T-270 的表：env、lnk、paths、pe、share、winpath）。
+- 2026-12-14 第十八轮（主线轮）：**注册表文件读不了、认不出的那几句也搬了**。英文系统里打开坏的 .reg，以前报中文（「不是注册表文件：第一行应该是……」）。
+  - 搬了 6 个键（`core.regfile.error.*`）：不是普通文件、文件超过 16 MiB（带路径）、读到的超过 16 MiB、第一行不对、值和重复的键名太多、UTF-16 不完整。
+  - 还是上一轮的办法：`regfile::Words` 多 6 个字，默认是中文原文；读文件、解析各多一个带字的版本（`read_file_with`、`parse_with`），
+    `preview_with` 解析时也用传进来的字；不带字的 `read_file`、`parse` 照旧是中文。命令行导入前预览（`open.rs`）、核对后再读一次（`main.rs`）都用 `texts::reg_words()`。
+  - 先写测试：换了字以后 6 种出错都照字说（不是文件的用文件夹，太大的用 16 MiB 多 1 个字节的稀疏文件，值太多的把限额调成 1）；默认的字和以前写死的一字不差；
+    命令行从英文语言文件取的 6 句没有中文，第一行不对那句逐字对。实际跑 `open 坏文件.reg --dry-run`：中文和以前一样，英文是
+    「Error: Not a registry file: the first line should be Windows Registry Editor Version 5.00 or REGEDIT4」「Error: The registry file’s UTF-16 encoding is incomplete」。
+  - regfile.rs 里除了 `Words` 的默认原文，给人看的中文都搬完了。下一个主线轮：keainie_core 里别的文字（T-270 的表：env、lnk、paths、pe、share、winpath），
+    或者回到「k7 验证、中文候选窗口、Chromium 黑窗口」那条线，看哪个不用 Wine 也能往前走。
+

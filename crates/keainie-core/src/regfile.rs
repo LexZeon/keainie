@@ -22,23 +22,28 @@ const MAX_LINES: usize = 40;
 const MAX_REG_BYTES: usize = 16 << 20;
 
 pub fn read_file(path: &Path) -> Result<Vec<u8>> {
+    read_file_with(path, &Words::default())
+}
+
+/// 同 [`read_file`]，出错的话用 `words`（ADR 0213 第十八轮）
+pub fn read_file_with(path: &Path, words: &Words) -> Result<Vec<u8>> {
     let file = std::fs::File::open(path)?;
     let meta = file.metadata()?;
     if !meta.is_file() {
-        bail!("需要普通的注册表文件");
+        bail!(words.not_regular.clone());
     }
     if meta.len() > MAX_REG_BYTES as u64 {
-        bail!("{} 超过 16 MiB，太大了，不像是普通的设置文件", path.display());
+        bail!(fill(&words.too_big_file, &[&path.display().to_string()]));
     }
     let mut bytes = Vec::new();
     file.take(MAX_REG_BYTES as u64 + 1).read_to_end(&mut bytes)?;
-    check_size(bytes.len())?;
+    check_size(bytes.len(), words)?;
     Ok(bytes)
 }
 
-fn check_size(size: usize) -> Result<()> {
+fn check_size(size: usize, words: &Words) -> Result<()> {
     if size > MAX_REG_BYTES {
-        bail!("注册表文件超过 16 MiB，太大了，不像是普通的设置文件");
+        bail!(words.too_big.clone());
     }
     Ok(())
 }
@@ -186,6 +191,14 @@ pub struct Words {
     pub qword: String,
     pub binary: String,
     pub other_type: String,
+    /// 读文件、认格式出错的话（ADR 0213 第十八轮）：不是普通文件；超过 16 MiB（%@ 是文件的路径）；读到的超过 16 MiB；
+    /// 第一行不对；值和重复的键名太多；UTF-16 不完整
+    pub not_regular: String,
+    pub too_big_file: String,
+    pub too_big: String,
+    pub not_registry: String,
+    pub too_many: String,
+    pub bad_utf16: String,
 }
 
 impl Words {
@@ -244,25 +257,36 @@ impl Default for Words {
             qword: owned("%@（QWORD）"),
             binary: owned("%@ 字节二进制"),
             other_type: owned("%1$@ 字节（类型 %2$@）"),
+            not_regular: owned("需要普通的注册表文件"),
+            too_big_file: owned("%@ 超过 16 MiB，太大了，不像是普通的设置文件"),
+            too_big: owned("注册表文件超过 16 MiB，太大了，不像是普通的设置文件"),
+            not_registry: owned("不是注册表文件：第一行应该是 Windows Registry Editor Version 5.00 或 REGEDIT4"),
+            too_many: owned("注册表里的值和重复键名太多，请拆分成较小的设置文件"),
+            bad_utf16: owned("注册表文件的 UTF-16 编码不完整"),
         }
     }
 }
 
 /// 读 .reg 文件的内容。不是注册表文件时报错。
 pub fn parse(bytes: &[u8]) -> Result<(String, Vec<Op>, Vec<usize>)> {
-    parse_limited(bytes, MAX_REG_BYTES * 4)
+    parse_with(bytes, &Words::default())
 }
 
-fn parse_limited(bytes: &[u8], mut remaining: usize) -> Result<(String, Vec<Op>, Vec<usize>)> {
-    check_size(bytes.len())?;
-    let text = decode(bytes)?;
+/// 同 [`parse`]，出错的话用 `words`（ADR 0213 第十八轮）
+pub fn parse_with(bytes: &[u8], words: &Words) -> Result<(String, Vec<Op>, Vec<usize>)> {
+    parse_limited(bytes, MAX_REG_BYTES * 4, words)
+}
+
+fn parse_limited(bytes: &[u8], mut remaining: usize, words: &Words) -> Result<(String, Vec<Op>, Vec<usize>)> {
+    check_size(bytes.len(), words)?;
+    let text = decode(bytes, words)?;
     let mut lines = logical_lines(&text);
     let format = loop {
         match lines.next() {
             Some((_, l)) if l.trim().is_empty() => continue,
             Some((_, l)) if l.trim() == "Windows Registry Editor Version 5.00" => break "5.00",
             Some((_, l)) if l.trim() == "REGEDIT4" => break "REGEDIT4",
-            _ => bail!("不是注册表文件：第一行应该是 Windows Registry Editor Version 5.00 或 REGEDIT4"),
+            _ => bail!(words.not_registry.clone()),
         }
     };
     let (mut ops, mut bad) = (Vec::new(), Vec::new());
@@ -291,9 +315,8 @@ fn parse_limited(bytes: &[u8], mut remaining: usize) -> Result<(String, Vec<Op>,
         }
         if let (Some(k), Some((name, value))) = (key.as_ref(), value_line(l, format == "5.00")) {
             // 每个值在结果中保存一份所在键的名字。输入的字节数不能约束这种重复的开销。
-            remaining = remaining
-                .checked_sub(k.len() + std::mem::size_of::<Op>())
-                .context("注册表里的值和重复键名太多，请拆分成较小的设置文件")?;
+            remaining =
+                remaining.checked_sub(k.len() + std::mem::size_of::<Op>()).with_context(|| words.too_many.clone())?;
             ops.push(match value {
                 None => Op::DeleteValue { key: k.clone(), name },
                 Some(value) => Op::Set { key: k.clone(), name, value },
@@ -312,7 +335,7 @@ pub fn preview(bytes: &[u8]) -> Result<Preview> {
 
 /// 读出来再做成预览，给人看的字用 `words`。
 pub fn preview_with(bytes: &[u8], words: &Words) -> Result<Preview> {
-    let (format, ops, bad_lines) = parse(bytes)?;
+    let (format, ops, bad_lines) = parse_with(bytes, words)?;
     let mut p = Preview { format, bad_lines, sha256: sha256::hex(bytes), ..Default::default() };
     if !p.bad_lines.is_empty() {
         let shown: Vec<String> = p.bad_lines.iter().take(10).map(|n| n.to_string()).collect();
@@ -529,9 +552,9 @@ fn hex_bytes(s: &str) -> Option<Vec<u8>> {
 }
 
 /// 带 BOM 的 UTF-16 或 UTF-8；没有 BOM 的按 UTF-8 读（REGEDIT4 的本地代码页里非 ASCII 的字读不准，只影响显示）。
-fn decode(bytes: &[u8]) -> Result<String> {
+fn decode(bytes: &[u8], words: &Words) -> Result<String> {
     if let Some(rest) = bytes.strip_prefix(&[0xff, 0xfe]) {
-        return utf16_le(rest).context("注册表文件的 UTF-16 编码不完整");
+        return utf16_le(rest).with_context(|| words.bad_utf16.clone());
     }
     Ok(String::from_utf8_lossy(bytes.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(bytes)).into_owned())
 }
@@ -597,9 +620,10 @@ mod tests {
             assert!(p.refusal(&Words::default()).is_some());
         }
         let text = format!("{heading}@=dword:1\n");
-        assert!(parse_limited(text.as_bytes(), 0).is_err());
-        assert!(parse_limited(text.as_bytes(), 1024).is_ok());
-        assert!(check_size(MAX_REG_BYTES).is_ok() && check_size(MAX_REG_BYTES + 1).is_err());
+        let words = Words::default();
+        assert!(parse_limited(text.as_bytes(), 0, &words).is_err());
+        assert!(parse_limited(text.as_bytes(), 1024, &words).is_ok());
+        assert!(check_size(MAX_REG_BYTES, &words).is_ok() && check_size(MAX_REG_BYTES + 1, &words).is_err());
         let p = preview(format!("{heading}@=\"notes\" ; comment").as_bytes()).unwrap();
         assert!(p.bad_lines.is_empty());
         let long = "z".repeat(64 << 10);
@@ -729,6 +753,53 @@ mod tests {
         let p = preview_with(reg, &same).unwrap();
         assert_eq!(p.warnings[1], p.warnings[2], "两类同一句也各留一条");
         assert_eq!(p.warnings.len(), 4);
+    }
+
+    /// 读文件、认格式出错的话也照 `words`（ADR 0213 第十八轮）；默认是以前的中文原文
+    #[test]
+    fn read_errors_follow_the_words() {
+        let dir = std::env::temp_dir().join(format!("keainie-regfile-errors-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let big = dir.join("big.reg");
+        std::fs::File::create(&big).unwrap().set_len(MAX_REG_BYTES as u64 + 1).unwrap();
+        let odd = [0xff, 0xfe, b'R'];
+        let words = Words {
+            not_regular: "not a file".into(),
+            too_big_file: "%@ is too big".into(),
+            too_big: "too big".into(),
+            not_registry: "not a registry file".into(),
+            too_many: "too many".into(),
+            bad_utf16: "bad UTF-16".into(),
+            ..Words::default()
+        };
+        let say = |e: anyhow::Error| format!("{e:#}");
+        assert_eq!(say(read_file_with(&dir, &words).unwrap_err()), "not a file");
+        assert_eq!(say(read_file_with(&big, &words).unwrap_err()), format!("{} is too big", big.display()));
+        assert_eq!(say(parse_with(b"hello\n", &words).unwrap_err()), "not a registry file");
+        assert_eq!(say(parse_with(&odd, &words).unwrap_err()), "bad UTF-16");
+        assert_eq!(say(check_size(MAX_REG_BYTES + 1, &words).unwrap_err()), "too big");
+        assert_eq!(say(preview_with(b"hello\n", &words).unwrap_err()), "not a registry file");
+        let many = b"REGEDIT4\n[HKEY_CURRENT_USER\\Software\\Game]\n\"a\"=dword:1\n";
+        assert_eq!(say(parse_limited(many, 1, &words).unwrap_err()), "too many");
+
+        // 默认的字和以前写死的一字不差
+        let zh = Words::default();
+        assert_eq!(say(read_file(&dir).unwrap_err()), "需要普通的注册表文件");
+        assert_eq!(
+            say(read_file(&big).unwrap_err()),
+            format!("{} 超过 16 MiB，太大了，不像是普通的设置文件", big.display())
+        );
+        assert_eq!(
+            say(parse(b"hello\n").unwrap_err()),
+            "不是注册表文件：第一行应该是 Windows Registry Editor Version 5.00 或 REGEDIT4"
+        );
+        assert_eq!(say(parse(&odd).unwrap_err()), "注册表文件的 UTF-16 编码不完整");
+        assert_eq!(
+            say(check_size(MAX_REG_BYTES + 1, &zh).unwrap_err()),
+            "注册表文件超过 16 MiB，太大了，不像是普通的设置文件"
+        );
+        assert_eq!(say(parse_limited(many, 1, &zh).unwrap_err()), "注册表里的值和重复键名太多，请拆分成较小的设置文件");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// 换了字：行号的分隔、太多时的省略、逐条说明和值的样子都照 `words`；行首的缩进和名字的引号不算字

@@ -1033,6 +1033,14 @@
 "core.regfile.qword" = "%@ (QWORD)";
 "core.regfile.binary" = "%@ bytes of binary data";
 "core.regfile.other_type" = "%1$@ bytes (type %2$@)";
+/* 读 .reg 文件、认格式出错的话（ADR 0213 第十八轮） */
+"core.regfile.error.not_regular" = "A registry file must be a regular file";
+/* %@ 为文件的路径 */
+"core.regfile.error.too_big_file" = "%@ is larger than 16 MiB, too big to be an ordinary settings file";
+"core.regfile.error.too_big" = "The registry file is larger than 16 MiB, too big to be an ordinary settings file";
+"core.regfile.error.not_registry" = "Not a registry file: the first line should be Windows Registry Editor Version 5.00 or REGEDIT4";
+"core.regfile.error.too_many" = "The registry file has too many values and repeated key names. Split it into smaller settings files";
+"core.regfile.error.bad_utf16" = "The registry file’s UTF-16 encoding is incomplete";
 /* %@ 为 log.display() */
 "cli.action.run.wait_failed" = "Couldn’t wait for the program to exit. Log file — %@";
 /* %@ 为按 {e:#} 预格式化的完整错误链 */

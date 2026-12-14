@@ -1048,6 +1048,14 @@
 "core.regfile.qword" = "%@（QWORD）";
 "core.regfile.binary" = "%@ 字节二进制";
 "core.regfile.other_type" = "%1$@ 字节（类型 %2$@）";
+/* 读 .reg 文件、认格式出错的话（ADR 0213 第十八轮） */
+"core.regfile.error.not_regular" = "需要普通的注册表文件";
+/* %@ 为文件的路径 */
+"core.regfile.error.too_big_file" = "%@ 超过 16 MiB，太大了，不像是普通的设置文件";
+"core.regfile.error.too_big" = "注册表文件超过 16 MiB，太大了，不像是普通的设置文件";
+"core.regfile.error.not_registry" = "不是注册表文件：第一行应该是 Windows Registry Editor Version 5.00 或 REGEDIT4";
+"core.regfile.error.too_many" = "注册表里的值和重复键名太多，请拆分成较小的设置文件";
+"core.regfile.error.bad_utf16" = "注册表文件的 UTF-16 编码不完整";
 /* %@ 为 log.display() */
 "cli.action.run.wait_failed" = "等待程序退出失败，日志：%@";
 /* %@ 为按 {e:#} 预格式化的完整错误链 */

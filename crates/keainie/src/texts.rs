@@ -120,6 +120,12 @@ fn registry_words(texts: &Texts) -> keainie_core::regfile::Words {
         qword: say("core.regfile.qword"),
         binary: say("core.regfile.binary"),
         other_type: say("core.regfile.other_type"),
+        not_regular: say("core.regfile.error.not_regular"),
+        too_big_file: say("core.regfile.error.too_big_file"),
+        too_big: say("core.regfile.error.too_big"),
+        not_registry: say("core.regfile.error.not_registry"),
+        too_many: say("core.regfile.error.too_many"),
+        bad_utf16: say("core.regfile.error.bad_utf16"),
     }
 }
 
@@ -810,6 +816,16 @@ mod tests {
         assert_eq!(p.lines[3], "  (Default) = \"C\" (expandable string)");
         assert_eq!(p.lines[5], "  \"d\" = 42 (DWORD 0x0000002a)");
         assert_eq!(p.lines[10], "Delete key HKEY_CURRENT_USER\\Software\\Old and everything under it");
+
+        // 读文件、认格式出错的话（ADR 0213 第十八轮）：英文里也没有中文
+        for said in [&en.not_regular, &en.too_big_file, &en.too_big, &en.not_registry, &en.too_many, &en.bad_utf16] {
+            assert!(!said.chars().any(|c| ('\u{4e00}'..='\u{9fff}').contains(&c)), "英文里还有中文：{said}");
+        }
+        let bad = keainie_core::regfile::parse_with(b"hello\n", &en).unwrap_err();
+        assert_eq!(
+            bad.to_string(),
+            "Not a registry file: the first line should be Windows Registry Editor Version 5.00 or REGEDIT4"
+        );
     }
 
     /// 代码里 `tr!` 用到的键中文原文里都要有，搬过的文件里不能再写死中文

@@ -379,3 +379,4 @@
 | 2026-12-14 | CI：GitHub 的 Mac 机器不够、作业没分到机器时自动再排；每轮开头先看 CI | [ADR 0031](docs/adr/0031-ci-smoke.md) |
 | 2026-12-14 | 底座：设成关掉时删除，程序能删文件夹了；整卷 1858 / 1937 | [ADR 0249](docs/adr/0249-dispose-on-close.md) |
 | 2026-12-14 | 底座：查卷的容量，程序问盘还剩多少地方能答了；整卷 1875 / 1937 | [ADR 0250](docs/adr/0250-volume-capacity.md) |
+| 2026-12-14 | 主线：坏的 .reg 文件出错的话也能换语言，英文系统下报英文 | [ADR 0213](docs/adr/0213-ui-text-in-replaceable-language-files.md) |
