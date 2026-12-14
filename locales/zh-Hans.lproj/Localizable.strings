@@ -54,3 +54,65 @@
 "openwith.not_program_info" = "请选择 .exe，或者环境里的快捷方式 .lnk。";
 /* %1$@：程序的文件名，%2$@：要打开的文件名 */
 "openwith.failed" = "没法用「%1$@」打开「%2$@」";
+
+/* 跑程序的窗口（main.swift 的 Job） */
+"run.clipped" = "（本行前文已省略）";
+"cli.start_failed" = "启动 %1$@ 失败：%2$@";
+"run.failed" = "没有正常结束（退出码 %@）。上面是 keainie 的输出，日志的位置也在里面。";
+"run.report_hint" = "要报告这个问题：点下面的「%@」，开 issue 时把报告附上。";
+
+/* 启动设置（按住 Option 双击启动器） */
+"settings.title" = "「%@」的启动设置";
+"settings.clarity" = "清晰度";
+"settings.clarity_sharp" = "清楚：Retina 原生分辨率";
+"settings.clarity_smooth" = "流畅：一半分辨率，更省性能";
+"settings.scale" = "界面缩放";
+"settings.graphics" = "图形";
+"settings.graphics_auto" = "自动（推荐）";
+"settings.graphics_dxmt" = "DXMT：D3D10、D3D11 直接到 Metal";
+"settings.graphics_wined3d" = "wined3d：兼容性兜底，最慢";
+"settings.shell" = "显示 Windows 任务栏和开始菜单";
+"settings.shell_needs_k5" = "显示 Windows 任务栏（运行时 k5 起才支持）";
+"settings.gamepad" = "手柄";
+"settings.gamepad_xinput" = "XInput：PlayStation 手柄当 Xbox 手柄用（推荐）";
+"settings.gamepad_raw" = "原样：游戏自己支持 DualSense 时用";
+"settings.keyboard" = "键盘";
+"settings.option_alt" = "左右 Option 键当 Alt 键用";
+"settings.command_ctrl" = "左右 Command 键当 Ctrl 键用（Command+C 就是 Ctrl+C）";
+"settings.reading" = "正在读环境的设置…";
+"settings.note" = "这些是环境「%@」的设置：这个环境里的其他程序（比如同一个 Steam 里的别的游戏）也会跟着变。已经开着的程序要关掉重新打开才生效。\n清晰度选「清楚」时，界面缩放 200%% 和 Mac 上的字一样大；选「流畅」时是 100%%。\n想全屏：在游戏的视频设置里把显示模式选「全屏窗口化」（无边框），会盖住菜单栏和 Dock。";
+"settings.start" = "启动";
+"settings.env_missing" = "找不到环境「%@」";
+"settings.env_missing_info" = "这个启动器要用的环境可能已经删掉了。";
+"settings.not_ready" = "启动设置还没有选好";
+"settings.not_ready_info" = "选好清晰度、界面缩放和图形后再启动。";
+"settings.not_changed" = "没改成";
+"settings.launch_failed" = "没能启动「%@」";
+
+/* 打开文件 */
+"open.not_file" = "请选择文件";
+"open.not_file_info" = "请在访达中选取要交给 Keainie 的程序或启动器。";
+"open.failed" = "没法打开「%@」";
+"open.downloaded" = "「%@」是从网上下载的";
+"open.downloaded_info" = "Keainie 会新建环境「%@」来运行它。Wine 不是安全沙盒：Windows 程序能读写你 Mac 上的文件。只打开你信任、来源正规的程序。";
+
+/* 导入 .reg 文件 */
+"reg.no_env" = "没有环境可以导入「%@」";
+"reg.no_env_info" = "先用 Keainie 打开要用这些设置的程序（会新建一个环境），再打开这个 .reg 文件。";
+"reg.counts" = "会改 %1$@ 个键、%2$@ 个值；删除 %3$@ 个键、%4$@ 个值。";
+"reg.reason_inside" = "文件就在这个环境里";
+"reg.reason_near" = "旁边的程序装在这个环境里";
+"reg.pick_env_below" = "导入到哪个环境：在下面选。";
+"reg.into_env" = "导入到环境「%@」。";
+"reg.into_env_because" = "导入到环境「%1$@」（%2$@）。";
+"reg.warning" = "！%@";
+"reg.downloaded" = "这个文件是从网上下载的：只导入你信任、来源正规的文件。";
+"reg.more" = "……还有 %@ 行";
+"reg.pick_env" = "选择环境…";
+"reg.confirm" = "把「%@」导入注册表？";
+"reg.unreadable" = "「%@」里有看不懂的行，不导入";
+"reg.cant_import" = "没法导入「%@」";
+"reg.no_sha" = "预览里没有文件的 sha256：Keainie.app 和里面的 keainie 版本对不上，重新构建一次。";
+"reg.import" = "导入";
+"reg.not_imported" = "没有导入「%@」";
+"reg.no_env_chosen" = "没有选导入到哪个环境。";

@@ -45,7 +45,7 @@ run() {
 }
 
 run diagnose-report "$mac/DiagnoseReport.swift" "$mac/Texts.swift"
-run job-output -D JOB_OUTPUT_TEST "$mac/main.swift"
+run job-output -D JOB_OUTPUT_TEST "$mac/main.swift" "$mac/Texts.swift"
 run language-files "$mac/Texts.swift"
 run launcher-scale "$mac/LauncherScale.swift" "$mac/Texts.swift"
 run open-with "$mac/OpenWith.swift" "$mac/Texts.swift"

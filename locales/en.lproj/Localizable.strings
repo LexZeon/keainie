@@ -55,3 +55,65 @@
 "openwith.not_program_info" = "Choose an .exe, or a .lnk shortcut inside an environment.";
 /* %1$@: program file name, %2$@: file to open */
 "openwith.failed" = "Couldn’t open “%2$@” with “%1$@”";
+
+/* The window that runs a program (Job in main.swift) */
+"run.clipped" = "(start of this line omitted) ";
+"cli.start_failed" = "Couldn’t start %1$@: %2$@";
+"run.failed" = "Didn’t finish normally (exit code %@). The output above is from keainie and says where the log is.";
+"run.report_hint" = "To report this, click “%@” below and attach the report to the issue.";
+
+/* Launch settings (Option-double-click a launcher) */
+"settings.title" = "Launch Settings for “%@”";
+"settings.clarity" = "Clarity";
+"settings.clarity_sharp" = "Sharp: native Retina resolution";
+"settings.clarity_smooth" = "Smooth: half resolution, faster";
+"settings.scale" = "Scaling";
+"settings.graphics" = "Graphics";
+"settings.graphics_auto" = "Automatic (recommended)";
+"settings.graphics_dxmt" = "DXMT: D3D10 and D3D11 straight to Metal";
+"settings.graphics_wined3d" = "wined3d: compatibility fallback, slowest";
+"settings.shell" = "Show the Windows taskbar and Start menu";
+"settings.shell_needs_k5" = "Show the Windows taskbar (needs runtime k5 or later)";
+"settings.gamepad" = "Controller";
+"settings.gamepad_xinput" = "XInput: PlayStation pads act as Xbox (recommended)";
+"settings.gamepad_raw" = "As is: for games with their own DualSense support";
+"settings.keyboard" = "Keyboard";
+"settings.option_alt" = "Option keys act as Alt";
+"settings.command_ctrl" = "Command keys act as Ctrl (Command-C is Ctrl+C)";
+"settings.reading" = "Reading the environment’s settings…";
+"settings.note" = "These are the settings of the environment “%@”: other programs in it (such as other games in the same Steam) change too. Programs that are already open need to be closed and reopened.\nWith Clarity set to Sharp, 200%% scaling makes text the same size as on the Mac; with Smooth it’s 100%%.\nFor full screen, choose borderless (full screen windowed) in the game’s video settings; it covers the menu bar and Dock.";
+"settings.start" = "Launch";
+"settings.env_missing" = "Can’t find the environment “%@”";
+"settings.env_missing_info" = "The environment this launcher uses may have been deleted.";
+"settings.not_ready" = "Launch settings aren’t complete";
+"settings.not_ready_info" = "Choose Clarity, Scaling and Graphics, then launch.";
+"settings.not_changed" = "Couldn’t change the settings";
+"settings.launch_failed" = "Couldn’t launch “%@”";
+
+/* Opening files */
+"open.not_file" = "Choose a File";
+"open.not_file_info" = "In Finder, choose the program or launcher to open with Keainie.";
+"open.failed" = "Couldn’t open “%@”";
+"open.downloaded" = "“%@” was downloaded from the internet";
+"open.downloaded_info" = "Keainie will create the environment “%@” to run it. Wine isn’t a security sandbox: Windows programs can read and write files on your Mac. Only open programs you trust from reputable sources.";
+
+/* Importing .reg files */
+"reg.no_env" = "No environment to import “%@” into";
+"reg.no_env_info" = "First open the program that needs these settings with Keainie (this creates an environment), then open this .reg file.";
+"reg.counts" = "Keys changed: %1$@, values changed: %2$@; keys deleted: %3$@, values deleted: %4$@.";
+"reg.reason_inside" = "the file is inside this environment";
+"reg.reason_near" = "the program next to it is installed in this environment";
+"reg.pick_env_below" = "Choose below which environment to import into.";
+"reg.into_env" = "Imports into the environment “%@”.";
+"reg.into_env_because" = "Imports into the environment “%1$@” (%2$@).";
+"reg.warning" = "! %@";
+"reg.downloaded" = "This file was downloaded from the internet: only import files you trust from reputable sources.";
+"reg.more" = "…and %@ more lines";
+"reg.pick_env" = "Choose Environment…";
+"reg.confirm" = "Import “%@” into the registry?";
+"reg.unreadable" = "“%@” has lines Keainie can’t read, so it won’t be imported";
+"reg.cant_import" = "Couldn’t import “%@”";
+"reg.no_sha" = "The preview has no sha256 for the file: Keainie.app and the keainie inside it don’t match. Build the app again.";
+"reg.import" = "Import";
+"reg.not_imported" = "“%@” wasn’t imported";
+"reg.no_env_chosen" = "No environment was chosen.";

@@ -291,7 +291,9 @@
     答 C0000030（Wine 照样等）；任意一个时可以；伪句柄（当前进程、线程）答 C0000008；坏句柄、空句柄先报 C0000008，不管前面有没有触发的。
     Wine k7 这一组 36 / 39。整卷 **1442 / 1515**、补丁版 **1448**，按调用 **42 / 49**（新加的这种调用 1 / 39：65 个那道 kernelbase 自己先挡了）。
     **探路轮做过了**（第四轮，下面「探路记录」）：GitHub 上的真 Windows 能开窗口、答窗口题，建、显示、画、改大小、销毁五段两台一模一样。
-    **下一轮是主线轮**：先搬完 `main.swift` 剩下的 52 处界面文字（ADR 0213「后来」），第一条命令：`grep -n '"[^"]*[一-龥]' apps/macos/main.swift | head`。
+    **主线轮做过了**（2026-12-13）：`main.swift` 的界面文字搬完（54 个键配英文，ADR 0213「后来」第三轮）。
+    **下一轮是底座定型轮**：照第四十五批实现 `NtWaitForMultipleObjects`，第一条命令：`grep -n "fn wait_for_single\|WaitForSingleObject" base/crates/host/src/calls.rs | head`；
+    验收是那 39 道加上 cmd 的管道写进文件 20 次都有输出。
     之后的底座定型轮：照第四十五批实现 `NtWaitForMultipleObjects`（底座现在答 C0000002），验收是这 39 道加上 cmd 的管道写进文件 20 次都有输出。
     另记：Codex T-236 建议开子进程改用 `posix_spawn` 加苹果公开的 `POSIX_SPAWN_CLOEXEC_DEFAULT`，默认不带任何 fd，只放要交的，从根上不漏；
     等 T-238 审完一起改。

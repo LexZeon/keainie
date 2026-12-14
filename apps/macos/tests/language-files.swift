@@ -113,7 +113,7 @@ enum LanguageFilesTests {
     }
 
     /// 已经搬到语言文件的源文件：里面不能再有写死的中文字串（ADR 0213 第 5 条）
-    static let moved = ["DiagnoseReport.swift", "LauncherScale.swift", "OpenWith.swift", "Texts.swift"]
+    static let moved = ["DiagnoseReport.swift", "LauncherScale.swift", "OpenWith.swift", "Texts.swift", "main.swift"]
 
     static func checkRepository(_ repo: URL) {
         let locales = repo.appendingPathComponent("locales")
@@ -143,7 +143,8 @@ enum LanguageFilesTests {
             guard moved.contains(name) else { continue }
             for line in source.split(separator: "\n") {
                 let code = String(line).trimmingCharacters(in: .whitespaces)
-                if code.hasPrefix("//") { continue }
+                // 用户看不到的（比如认 keainie 命令行报错开头的「错误：」）在行尾写明「// 不是界面文字」
+                if code.hasPrefix("//") || code.contains("// 不是界面文字") { continue }
                 let range = NSRange(code.startIndex..., in: code)
                 check(chinese.firstMatch(in: code, range: range) == nil, "\(name) 里有写死的中文：\(code)")
             }

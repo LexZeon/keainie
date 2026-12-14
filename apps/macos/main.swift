@@ -109,7 +109,7 @@ struct JobOutput {
     private mutating func finishLine(actions: inout [Action], shown: inout String) {
         let line = pending.finish()
         if line.clipped {
-            shown += "（本行前文已省略）" + line.text + "\n"
+            shown += tr("run.clipped") + line.text + "\n"
         } else if let event = event(line.text) {
             if event["event"] as? String == "launched" { actions.append(.launched) }
             // 安装包装好后建了 Mac 启动器（ADR 0103）：位置得是绝对路径才认
@@ -163,7 +163,7 @@ func runCLI(_ args: [String]) -> (Int32, String, String) {
     do {
         try p.run()
     } catch {
-        return (-1, "", "启动 \(cliURL().path) 失败：\(error.localizedDescription)")
+        return (-1, "", tr("cli.start_failed", cliURL().path, error.localizedDescription))
     }
     // 两个管道同时读，免得一边写满了卡住
     var errData = Data()
@@ -190,7 +190,7 @@ func isQuarantined(_ url: URL) -> Bool {
 /// keainie 的错误信息去掉开头的「错误：」。
 func cleanError(_ s: String) -> String {
     let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
-    return t.hasPrefix("错误：") ? String(t.dropFirst(3)) : t
+    return t.hasPrefix("错误：") ? String(t.dropFirst(3)) : t  // 不是界面文字：keainie 命令行报错的开头
 }
 
 /// 打开一个程序：一个窗口，里面是 `keainie open` 的输出。
@@ -286,7 +286,7 @@ final class Job: NSObject, NSWindowDelegate {
             try process.run()
         } catch {
             pipe.fileHandleForReading.readabilityHandler = nil
-            append("启动 \(cliURL().path) 失败：\(error.localizedDescription)\n")
+            append(tr("cli.start_failed", cliURL().path, error.localizedDescription) + "\n")
             receive(.data(Data()))
             receive(.exited(-1))
         }
@@ -332,8 +332,8 @@ final class Job: NSObject, NSWindowDelegate {
             }
         } else {
             failed = true
-            append("\n没有正常结束（退出码 \(status)）。上面是 keainie 的输出，日志的位置也在里面。\n")
-            append("要报告这个问题：点下面的「生成诊断报告…」，开 issue 时把报告附上。\n")
+            append("\n" + tr("run.failed", "\(status)") + "\n")
+            append(tr("run.report_hint", tr("common.diagnose")) + "\n")
             showDiagnoseButton()
             window.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
@@ -369,7 +369,7 @@ struct LauncherInfo {
 /// 改动用 `keainie env set` 写进环境（只传改了的项），然后照常打开启动器。
 final class LauncherSettings: NSObject, NSWindowDelegate {
     static let backends: [(String, String)] = [
-        ("auto", "自动（推荐）"), ("dxmt", "DXMT：D3D10、D3D11 直接到 Metal"), ("wined3d", "wined3d：兼容性兜底，最慢"),
+        ("auto", tr("settings.graphics_auto")), ("dxmt", tr("settings.graphics_dxmt")), ("wined3d", tr("settings.graphics_wined3d")),
     ]
 
     let launcher: LauncherInfo
@@ -378,13 +378,13 @@ final class LauncherSettings: NSObject, NSWindowDelegate {
     let clarity = NSPopUpButton()
     let scale = NSPopUpButton()
     let graphics = NSPopUpButton()
-    let shell = NSButton(checkboxWithTitle: "显示 Windows 任务栏和开始菜单", target: nil, action: nil)
+    let shell = NSButton(checkboxWithTitle: tr("settings.shell"), target: nil, action: nil)
     let gamepad = NSPopUpButton()
-    let optionAlt = NSButton(checkboxWithTitle: "左右 Option 键当 Alt 键用", target: nil, action: nil)
-    let commandCtrl = NSButton(checkboxWithTitle: "左右 Command 键当 Ctrl 键用（Command+C 就是 Ctrl+C）", target: nil, action: nil)
-    let note = NSTextField(wrappingLabelWithString: "正在读环境的设置…")
-    let start = NSButton(title: "启动", target: nil, action: nil)
-    let cancel = NSButton(title: "取消", target: nil, action: nil)
+    let optionAlt = NSButton(checkboxWithTitle: tr("settings.option_alt"), target: nil, action: nil)
+    let commandCtrl = NSButton(checkboxWithTitle: tr("settings.command_ctrl"), target: nil, action: nil)
+    let note = NSTextField(wrappingLabelWithString: tr("settings.reading"))
+    let start = NSButton(title: tr("settings.start"), target: nil, action: nil)
+    let cancel = NSButton(title: tr("common.cancel"), target: nil, action: nil)
     var closed = false
     var current: [String: Any] = [:]
     var shellSupported = false
@@ -396,7 +396,7 @@ final class LauncherSettings: NSObject, NSWindowDelegate {
             contentRect: NSRect(x: 0, y: 0, width: 520, height: 460), styleMask: [.titled, .closable],
             backing: .buffered, defer: false)
         super.init()
-        window.title = "「\(launcher.name)」的启动设置"
+        window.title = tr("settings.title", launcher.name)
         window.isReleasedWhenClosed = false
         window.delegate = self
         let view = window.contentView!
@@ -408,22 +408,22 @@ final class LauncherSettings: NSObject, NSWindowDelegate {
             view.addSubview(label)
             view.addSubview(control)
         }
-        clarity.addItems(withTitles: ["清楚：Retina 原生分辨率", "流畅：一半分辨率，更省性能"])
+        clarity.addItems(withTitles: [tr("settings.clarity_sharp"), tr("settings.clarity_smooth")])
         clarity.target = self
         clarity.action = #selector(clarityChanged)
         for (value, title) in Self.backends {
             graphics.addItem(withTitle: title)
             graphics.lastItem?.representedObject = value
         }
-        gamepad.addItem(withTitle: "XInput：PlayStation 手柄当 Xbox 手柄用（推荐）")
-        gamepad.addItem(withTitle: "原样：游戏自己支持 DualSense 时用")
-        row("清晰度", clarity, 400)
-        row("界面缩放", scale, 360)
-        row("图形", graphics, 320)
+        gamepad.addItem(withTitle: tr("settings.gamepad_xinput"))
+        gamepad.addItem(withTitle: tr("settings.gamepad_raw"))
+        row(tr("settings.clarity"), clarity, 400)
+        row(tr("settings.scale"), scale, 360)
+        row(tr("settings.graphics"), graphics, 320)
         shell.frame = NSRect(x: 130, y: 284, width: 360, height: 24)
         view.addSubview(shell)
-        row("手柄", gamepad, 240)
-        let keyboard = NSTextField(labelWithString: "键盘")
+        row(tr("settings.gamepad"), gamepad, 240)
+        let keyboard = NSTextField(labelWithString: tr("settings.keyboard"))
         keyboard.alignment = .right
         keyboard.frame = NSRect(x: 20, y: 206, width: 100, height: 20)
         view.addSubview(keyboard)
@@ -462,7 +462,7 @@ final class LauncherSettings: NSObject, NSWindowDelegate {
                 guard !self.closed else { return }
                 let list = (try? JSONSerialization.jsonObject(with: Data(envs.1.utf8))) as? [String: Any]
                 guard let cfg = (list?["envs"] as? [[String: Any]])?.first(where: { $0["name"] as? String == env }) else {
-                    self.owner?.alert("找不到环境「\(env)」", "这个启动器要用的环境可能已经删掉了。")
+                    self.owner?.alert(tr("settings.env_missing", env), tr("settings.env_missing_info"))
                     self.close()
                     return
                 }
@@ -499,13 +499,9 @@ final class LauncherSettings: NSObject, NSWindowDelegate {
         optionAlt.state = (cfg["option_alt"] as? Bool ?? false) ? .on : .off
         commandCtrl.state = (cfg["command_ctrl"] as? Bool ?? false) ? .on : .off
         if !shellSupported {
-            shell.title = "显示 Windows 任务栏（运行时 k5 起才支持）"
+            shell.title = tr("settings.shell_needs_k5")
         }
-        note.stringValue =
-            "这些是环境「\(launcher.env)」的设置：这个环境里的其他程序（比如同一个 Steam 里的别的游戏）也会跟着变。"
-            + "已经开着的程序要关掉重新打开才生效。\n"
-            + "清晰度选「清楚」时，界面缩放 200% 和 Mac 上的字一样大；选「流畅」时是 100%。\n"
-            + "想全屏：在游戏的视频设置里把显示模式选「全屏窗口化」（无边框），会盖住菜单栏和 Dock。"
+        note.stringValue = tr("settings.note", launcher.env)
         start.isEnabled = true
     }
 
@@ -538,7 +534,7 @@ final class LauncherSettings: NSObject, NSWindowDelegate {
 
     @objc func launch() {
         guard let args = changes() else {
-            owner?.alert("启动设置还没有选好", "选好清晰度、界面缩放和图形后再启动。")
+            owner?.alert(tr("settings.not_ready"), tr("settings.not_ready_info"))
             return
         }
         start.isEnabled = false
@@ -548,7 +544,7 @@ final class LauncherSettings: NSObject, NSWindowDelegate {
             DispatchQueue.main.async {
                 guard !self.closed else { return }
                 if r.0 != 0 {
-                    self.owner?.alert("没改成", cleanError(r.2.isEmpty ? r.1 : r.2))
+                    self.owner?.alert(tr("settings.not_changed"), cleanError(r.2.isEmpty ? r.1 : r.2))
                     self.start.isEnabled = true
                     return
                 }
@@ -556,7 +552,7 @@ final class LauncherSettings: NSObject, NSWindowDelegate {
                 NSWorkspace.shared.openApplication(at: self.launcher.url, configuration: NSWorkspace.OpenConfiguration()) {
                     _, error in
                     if let error {
-                        DispatchQueue.main.async { self.owner?.alert("没能启动「\(self.launcher.name)」", error.localizedDescription) }
+                        DispatchQueue.main.async { self.owner?.alert(tr("settings.launch_failed", self.launcher.name), error.localizedDescription) }
                     }
                 }
                 self.close()
@@ -594,7 +590,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         gotFiles = true
         for url in urls {
             guard url.isFileURL else {
-                alert("请选择文件", "请在访达中选取要交给 Keainie 的程序或启动器。")
+                alert(tr("open.not_file"), tr("open.not_file_info"))
                 continue
             }
             // 按住 Option 双击启动器：先看启动设置（ADR 0077）
@@ -630,7 +626,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func decide(_ url: URL, _ r: (Int32, String, String)) {
         let name = url.lastPathComponent
         guard r.0 == 0, let plan = (try? JSONSerialization.jsonObject(with: Data(r.1.utf8))) as? [String: Any] else {
-            alert("没法打开「\(name)」", cleanError(r.2.isEmpty ? r.1 : r.2), offerDiagnose: true)
+            alert(tr("open.failed", name), cleanError(r.2.isEmpty ? r.1 : r.2), offerDiagnose: true)
             checkQuit()
             return
         }
@@ -640,12 +636,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         if plan["reason"] as? String == "new" && isQuarantined(url) {
             let a = NSAlert()
-            a.messageText = "「\(name)」是从网上下载的"
-            a.informativeText =
-                "Keainie 会新建环境「\(plan["env"] as? String ?? "")」来运行它。Wine 不是安全沙盒："
-                + "Windows 程序能读写你 Mac 上的文件。只打开你信任、来源正规的程序。"
-            a.addButton(withTitle: "打开")
-            a.addButton(withTitle: "取消")
+            a.messageText = tr("open.downloaded", name)
+            a.informativeText = tr("open.downloaded_info", plan["env"] as? String ?? "")
+            a.addButton(withTitle: tr("common.open"))
+            a.addButton(withTitle: tr("common.cancel"))
             NSApp.activate(ignoringOtherApps: true)
             if a.runModal() != .alertFirstButtonReturn {
                 checkQuit()
@@ -671,26 +665,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             let list = (try? JSONSerialization.jsonObject(with: Data(r.1.utf8))) as? [String: Any]
             names = (list?["envs"] as? [[String: Any]] ?? []).compactMap { $0["name"] as? String }
             if names.isEmpty {
-                alert("没有环境可以导入「\(url.lastPathComponent)」", "先用 Keainie 打开要用这些设置的程序（会新建一个环境），再打开这个 .reg 文件。")
+                alert(tr("reg.no_env", url.lastPathComponent), tr("reg.no_env_info"))
                 checkQuit()
                 return
             }
         }
-        var info = "会改 \(n("keys")) 个键、\(n("values")) 个值；删除 \(n("deleted_keys")) 个键、\(n("deleted_values")) 个值。"
-        let reason = ["inside-env": "文件就在这个环境里", "near-program": "旁边的程序装在这个环境里"][plan["reason"] as? String ?? ""]
+        var info = tr("reg.counts", "\(n("keys"))", "\(n("values"))", "\(n("deleted_keys"))", "\(n("deleted_values"))")
+        let reason = ["inside-env": tr("reg.reason_inside"), "near-program": tr("reg.reason_near")][plan["reason"] as? String ?? ""]
         if !blocked {
-            info += env.isEmpty ? "\n导入到哪个环境：在下面选。" : "\n导入到环境「\(env)」\(reason.map { "（\($0)）" } ?? "")。"
+            info += "\n" + (env.isEmpty ? tr("reg.pick_env_below") : reason.map { tr("reg.into_env_because", env, $0) } ?? tr("reg.into_env", env))
         }
         for w in (reg["warnings"] as? [String] ?? []) + (plan["notes"] as? [String] ?? []) {
-            info += "\n！\(w)"
+            info += "\n" + tr("reg.warning", w)
         }
         if isQuarantined(url) {
-            info += "\n！这个文件是从网上下载的：只导入你信任、来源正规的文件。"
+            info += "\n" + tr("reg.warning", tr("reg.downloaded"))
         }
         // 逐条改动放在能滚动的框里；环境没定时上面加一个选择框
         var details = (reg["lines"] as? [String] ?? []).joined(separator: "\n")
         if let more = reg["more"] as? Int, more > 0 {
-            details += "\n……还有 \(more) 行"
+            details += "\n" + tr("reg.more", "\(more)")
         }
         let width: CGFloat = 520
         let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: width, height: 180))
@@ -709,7 +703,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         } else {
             // 不预选：默认选中第一个环境的话，顺手点「导入」就导进了不相干的环境
             let p = NSPopUpButton(frame: NSRect(x: 0, y: 188, width: 260, height: 26))
-            p.addItem(withTitle: "选择环境…")
+            p.addItem(withTitle: tr("reg.pick_env"))
             p.addItems(withTitles: names)
             popup = p
             accessory = NSView(frame: NSRect(x: 0, y: 0, width: width, height: 216))
@@ -717,25 +711,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             accessory.addSubview(p)
         }
         let a = NSAlert()
-        a.messageText = "把「\(url.lastPathComponent)」导入注册表？"
+        a.messageText = tr("reg.confirm", url.lastPathComponent)
         a.informativeText = info
         a.accessoryView = accessory
         if blocked {
-            a.messageText = "「\(url.lastPathComponent)」里有看不懂的行，不导入"
+            a.messageText = tr("reg.unreadable", url.lastPathComponent)
             a.alertStyle = .warning
-            a.addButton(withTitle: "好")
+            a.addButton(withTitle: tr("common.ok"))
             NSApp.activate(ignoringOtherApps: true)
             a.runModal()
             checkQuit()
             return
         }
         guard let sha = reg["sha256"] as? String, !sha.isEmpty else {
-            alert("没法导入「\(url.lastPathComponent)」", "预览里没有文件的 sha256：Keainie.app 和里面的 keainie 版本对不上，重新构建一次。")
+            alert(tr("reg.cant_import", url.lastPathComponent), tr("reg.no_sha"))
             checkQuit()
             return
         }
-        a.addButton(withTitle: "导入")
-        a.addButton(withTitle: "取消")
+        a.addButton(withTitle: tr("reg.import"))
+        a.addButton(withTitle: tr("common.cancel"))
         if !(reg["warnings"] as? [String] ?? []).isEmpty {
             // 有要特别注意的改动：回车键是「取消」，要导入得点按钮
             a.alertStyle = .warning
@@ -749,7 +743,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         if let popup {
             guard popup.indexOfSelectedItem > 0, let chosen = popup.titleOfSelectedItem else {
-                alert("没有导入「\(url.lastPathComponent)」", "没有选导入到哪个环境。")
+                alert(tr("reg.not_imported", url.lastPathComponent), tr("reg.no_env_chosen"))
                 checkQuit()
                 return
             }
