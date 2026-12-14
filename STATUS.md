@@ -384,3 +384,4 @@
 | 2026-12-14 | 底座：程序能设文件属性和 4 个时间，建文件时带的只读、隐藏留下；整卷 1915 / 1977（多对 37 道）。开发流程 v4：一轮做一块能力，检查合成一条命令 | [ADR 0251](docs/adr/0251-file-attributes-and-times.md)、[ADR 0252](docs/adr/0252-dev-process-v4.md) |
 | 2026-12-14 | 底座：删除的边界照真 Windows 补齐（正在删的链接数、有映射的不能删、正在删的不能改名），借来的 SetFileAttributesW 能设属性了；整卷 1945 / 2009 | [ADR 0253](docs/adr/0253-delete-edges-and-set-attributes-access.md) |
 | 2026-12-14 | 主线：共享盘出错的 14 句搬进语言文件，英文系统里报英文 | [ADR 0213](docs/adr/0213-ui-text-in-replaceable-language-files.md) |
+| 2026-12-14 | 底座：硬链接能建、删除挂在名字上，修掉可能删错名字的隐患；第五十五批 13 道全对，整卷 1962 / 2022 | [ADR 0254](docs/adr/0254-hard-links-and-delete-per-name.md) |

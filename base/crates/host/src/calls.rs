@@ -3434,6 +3434,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     fn query_file(&self, a: &Arguments) -> Status {
         let call = Self::information(a);
+        if call.class == file::FILE_NAME_INFORMATION {
+            return self.query_name(call);
+        }
         match file::query(&self.handles, &self.memory, call) {
             Ok(bytes) => {
                 self.memory.write(call.buffer, &bytes);
@@ -3447,6 +3450,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let call = Self::information(a);
         let done = match call.class {
             file::FILE_RENAME_INFORMATION => self.rename(call),
+            // 建硬链接（ADR 0254）：CreateHardLinkW 走第 11 类，IO_STATUS_BLOCK 自己写
+            file::FILE_LINK_INFORMATION => return self.link(call),
             file::FILE_END_OF_FILE_INFORMATION | file::FILE_ALLOCATION_INFORMATION => {
                 file::set_end(&self.handles, &self.memory, call)
             }
@@ -3461,6 +3466,76 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         match done {
             Ok(()) => self.finish(call, 0),
             Err(status) => Self::not_yet("NtSetInformationFile", call, status),
+        }
+    }
+
+    /// 建硬链接（ADR 0254）：名字和改名一样找（只有一段的在源文件所在的文件夹里），成功时 Information 是 0。
+    /// 找到目标那一层以后出的错（目标已经有了、开着、正在删，源是文件夹）IO_STATUS_BLOCK 也写上错误、Information 0；
+    /// 长度不够、目标文件夹没有这些前面的错不写（第五十五批 /link_exists 对 /link_short、/link_no_folder）
+    fn link(&self, call: FileInformation) -> Status {
+        let (opened, to) = match file::link(&self.handles, &self.memory, call) {
+            Ok(got) => got,
+            Err(status) => return status,
+        };
+        let done = match self.target_of(&opened, &to) {
+            Err(status) if status != Status::DELETE_PENDING && status != Status::OBJECT_NAME_COLLISION => {
+                return status
+            }
+            Err(status) => Err(status),
+            Ok(place) => crate::files::link(&opened, place, to.replace),
+        };
+        match done {
+            Ok(()) => self.finish(call, 0),
+            Err(status) => {
+                let mut result = [0; 16];
+                result[..4].copy_from_slice(&status.0.to_le_bytes());
+                self.memory.write(call.io_status_block, &result);
+                status
+            }
+        }
+    }
+
+    /// 查名字（第 9 类，ADR 0254）：经哪个名字开的答哪个（几个名字的见 [`crate::files::MacFile::mac_path`]），不带盘符
+    fn query_name(&self, call: FileInformation) -> Status {
+        let named = || -> Result<(Vec<u8>, Status), Status> {
+            let file = file::name_query(&self.handles, &self.memory, call)?;
+            let mac = file.storage().mac_path()?;
+            let name = self.drives.windows_name(&mac).ok_or(Status::NOT_IMPLEMENTED)?;
+            Ok(file::name_bytes(&name, call.length))
+        };
+        match named() {
+            Ok((bytes, status)) => {
+                self.memory.write(call.buffer, &bytes);
+                let mut result = [0; 16];
+                result[..4].copy_from_slice(&status.0.to_le_bytes());
+                result[8..].copy_from_slice(&(bytes.len() as u64).to_le_bytes());
+                self.memory.write(call.io_status_block, &result);
+                status
+            }
+            Err(status) => Self::not_yet("NtQueryInformationFile", call, status),
+        }
+    }
+
+    /// 改名、建链接的目标在哪（ADR 0241、0254）：只有一段、不带反斜杠的在 `opened` 现在所在的文件夹里（/rename_simple_name）；
+    /// 别的照打开文件的规矩找（从一个打开的文件夹算起的还没做），只能是盘上的文件。
+    /// 目标正在删：按名字找答 C0000056，不替换时照「已经有了」答 C0000035（第五十三批 /dispose2_target_full）
+    fn target_of(
+        &self,
+        opened: &base_nt::file::File<crate::files::MacFile>,
+        to: &file::Rename,
+    ) -> Result<crate::files::Place, Status> {
+        if to.root == 0 && !to.name.is_empty() && !to.name.contains(&u16::from(b'\\')) {
+            let name = String::from_utf16(&to.name).map_err(|_| Status::OBJECT_NAME_INVALID)?;
+            return crate::files::beside(opened, &name);
+        }
+        let name = Name { root: to.root, text: Some(to.name.clone()), flags: base_nt::names::OBJ_CASE_INSENSITIVE };
+        let path = match base_nt::dos::parse(&name)? {
+            base_nt::dos::Target::File(path) => path,
+            _ => return Err(Status::ACCESS_DENIED),
+        };
+        match crate::files::locate(&self.drives, &path) {
+            Err(status) if status == Status::DELETE_PENDING && !to.replace => Err(Status::OBJECT_NAME_COLLISION),
+            other => other,
         }
     }
 

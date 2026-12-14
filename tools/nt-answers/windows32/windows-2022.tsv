@@ -2005,4 +2005,17 @@ NtSetInformationFile/dispose2_ex_2	new oa=00000000 [start x=00000000 a=00000000:
 NtSetInformationFile/dispose2_ex_4	new oa=00000000 [start x=00000000 a=00000000:18:1:0] set=00000000:00000000:0 [held x=00000000 a=00000000:18:1:0] ca=00000000 [last x=00000000]
 NtSetInformationFile/dispose2_ex_8	new oa=00000000 [start x=00000000 a=00000000:18:1:0] set=00000000:00000000:0 [held x=00000000 a=00000000:18:1:0] ca=00000000 [last x=00000000]
 NtSetInformationFile/dispose2_ex_9	new oa=00000000 [start x=00000000 a=00000000:18:1:0] set=C00000BB:A5A5A5A5:a5a5 [held x=00000000 a=00000000:18:1:0] ca=00000000 [last x=00000000]
+NtSetInformationFile/link_sync	new oa=00000000 set=00000000:00000000:0 x=00000000 y=00000000 ly=00000000:2:0 ny=00000000:lky00.dat ca=00000000 mx=X my=X mz=-
+NtSetInformationFile/link_read_attr	new oa=00000000 set=00000000:00000000:0 x=00000000 y=00000000 ly=00000000:2:0 ny=00000000:lky01.dat la=00000000:2:0 ca=00000000 mx=X my=X mz=-
+NtSetInformationFile/link_simple_name	new oa=00000000 set=00000000:00000000:0 x=00000000 y=00000000 ly=00000000:2:0 ny=00000000:lky02.dat la=00000000:2:0 ca=00000000 mx=X my=X mz=-
+NtSetInformationFile/link_exists	new oa=00000000 set=C0000035:C0000035:0 x=00000000 y=00000000 ca=00000000 mx=X my=Y mz=-
+NtSetInformationFile/link_exists_replace	new oa=00000000 set=00000000:00000000:0 x=00000000 y=00000000 ly=00000000:2:0 ny=00000000:lky04.dat ca=00000000 mx=X my=X mz=-
+NtSetInformationFile/link_open_target_replace	new oa=00000000 ob=00000000 set=C0000022:C0000022:0 x=00000000 y=00000000 cb=00000000 ca=00000000 mx=X my=Y mz=-
+NtSetInformationFile/link_pending_target_replace	new oa=00000000 ob=00000000 pend=00000000 set=C0000056:C0000056:0 x=00000000 y=C0000056 cb=00000000 ca=00000000 mx=X my=- mz=-
+NtSetInformationFile/link_self	new oa=00000000 set=C0000035:C0000035:0 x=00000000 y=C0000034 ca=00000000 mx=X my=- mz=-
+NtSetInformationFile/link_self_replace	new oa=00000000 set=00000000:00000000:0 x=00000000 y=C0000034 ca=00000000 mx=X my=- mz=-
+NtSetInformationFile/link_folder	new oa=00000000 set=C00000BA:C00000BA:0 x=00000000 y=C0000034 ca=00000000
+NtSetInformationFile/link_short	new oa=00000000 set=C0000004:A5A5A5A5:a5a5 x=00000000 y=C0000034 ca=00000000 mx=X my=- mz=-
+NtSetInformationFile/link_no_folder	new oa=00000000 set=C000003A:A5A5A5A5:a5a5 x=00000000 y=C0000034 ca=00000000 mx=X my=- mz=-
+NtSetInformationFile/link_then_rename	new oa=00000000 set=00000000:00000000:0 x=00000000 y=00000000 ly=00000000:2:0 ny=00000000:lky12.dat la=00000000:2:0 ren=00000000:0 x=C0000034 y=00000000 z=00000000 la=00000000:2:0 ly=00000000:2:0 ny=00000000:lky12.dat ca=00000000 mx=- my=X mz=X
 END	ok

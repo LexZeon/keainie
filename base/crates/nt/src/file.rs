@@ -769,8 +769,12 @@ pub const FILE_POSITION_INFORMATION: u32 = 14;
 pub const FILE_STANDARD_INFORMATION: u32 = 5;
 /// 4 是基本信息（FileBasicInformation）
 pub const FILE_BASIC_INFORMATION: u32 = 4;
+/// 9 是名字（FileNameInformation，ADR 0254）：不带盘符、从 `\` 起的路径，只能查
+pub const FILE_NAME_INFORMATION: u32 = 9;
 /// 10 是改名（FileRenameInformation），只能设
 pub const FILE_RENAME_INFORMATION: u32 = 10;
+/// 11 是建硬链接（FileLinkInformation，ADR 0254）：和改名一样的结构（文档「FILE_LINK_INFORMATION」），只能设
+pub const FILE_LINK_INFORMATION: u32 = 11;
 /// 20 是文件尾（FileEndOfFileInformation），19 是分配量（FileAllocationInformation），都只能设（ADR 0243）
 pub const FILE_END_OF_FILE_INFORMATION: u32 = 20;
 pub const FILE_ALLOCATION_INFORMATION: u32 = 19;
@@ -850,6 +854,31 @@ pub fn query<H: Host>(
         FILE_BASIC_INFORMATION => file.storage().basic()?.to_vec(),
         _ => file.storage().standard()?.bytes().to_vec(),
     })
+}
+
+/// `NtQueryInformationFile` 第 9 类的前一半（ADR 0254）：照 [`information_file`] 查，至少 8 个字节（名字长度和一个字符，
+/// 文档「FILE_NAME_INFORMATION」的大小）。不看权限（第五十五批只读属性的句柄能查，别的没问过）。名字在外面找
+pub fn name_query<H: Host>(
+    handles: &Handles<Object<H>>,
+    memory: &impl Memory,
+    call: FileInformation,
+) -> Result<OpenFile<H>, Status> {
+    let size = |class| (class == FILE_NAME_INFORMATION).then_some(8);
+    information_file(handles, memory, call, size, |at, len| memory.can_write(at, len as usize))
+}
+
+/// 第 9 类的答案：4 个字节的名字长度（字节数），再是名字（UTF-16，不带结尾的 0），给的地方有 `room` 个字节。
+/// 放不下时写放得下的、长度照全的写，答 80000005（文档「NtQueryInformationFile」的 STATUS_BUFFER_OVERFLOW；没问过）
+pub fn name_bytes(name: &str, room: u32) -> (Vec<u8>, Status) {
+    let wide: Vec<u8> = name.encode_utf16().flat_map(u16::to_le_bytes).collect();
+    let mut out = (wide.len() as u32).to_le_bytes().to_vec();
+    out.extend_from_slice(&wide);
+    if out.len() > room as usize {
+        out.truncate(room as usize & !1);
+        (out, Status::BUFFER_OVERFLOW)
+    } else {
+        (out, Status::SUCCESS)
+    }
 }
 
 /// `NtSetInformationFile` 设当前位置：成功时 Information 是 0。末尾以后也行，文件不变长（/position_past_end_text），
@@ -1001,6 +1030,22 @@ pub fn rename<H: Host>(
     if handles.get(call.file)?.access & DELETE == 0 {
         return Err(Status::ACCESS_DENIED);
     }
+    let mut bytes = vec![0; call.length as usize];
+    if !memory.read(call.buffer, &mut bytes) {
+        return Err(Status::ACCESS_VIOLATION);
+    }
+    Ok((file, rename_from(&bytes)?))
+}
+
+/// `NtSetInformationFile` 建硬链接的前一半（ADR 0254）：照 [`information_file`] 查，读名字。不看句柄的权限：
+/// 借来的 kernelbase 的 `CreateHardLinkW` 只要同步权限就开源文件（真 Windows 要不要什么权限，第五十五批问着）
+pub fn link<H: Host>(
+    handles: &Handles<Object<H>>,
+    memory: &impl Memory,
+    call: FileInformation,
+) -> Result<(OpenFile<H>, Rename), Status> {
+    let size = |class| (class == FILE_LINK_INFORMATION).then_some(RENAME_SIZE);
+    let file = information_file(handles, memory, call, size, |at, len| memory.can_read(at, len as usize))?;
     let mut bytes = vec![0; call.length as usize];
     if !memory.read(call.buffer, &mut bytes) {
         return Err(Status::ACCESS_VIOLATION);
@@ -1180,6 +1225,17 @@ mod tests {
             bytes[RENAME_NAME_AT + i * 2..][..2].copy_from_slice(&u.to_le_bytes());
         }
         bytes
+    }
+
+    #[test]
+    fn names_are_a_length_then_utf16() {
+        // 第 9 类（ADR 0254）：4 个字节的字节数，再是不带结尾 0 的 UTF-16；放不下写放得下的，长度照全的
+        let (whole, status) = name_bytes("\\d\\y.dat", 64);
+        assert_eq!(status, Status::SUCCESS);
+        assert_eq!(&whole[..4], &16u32.to_le_bytes());
+        assert_eq!(whole.len(), 20);
+        let (part, status) = name_bytes("\\d\\y.dat", 9);
+        assert_eq!((status, part.len(), &part[..4]), (Status::BUFFER_OVERFLOW, 8, &16u32.to_le_bytes()[..]));
     }
 
     #[test]

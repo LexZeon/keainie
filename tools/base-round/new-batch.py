@@ -1,0 +1,98 @@
+#!/usr/bin/env python3
+"""出新一批题：一条命令把文件和四处接线弄好（开发流程 v4，ADR 0252「流程改进日志」）。
+
+    python3 -I tools/base-round/new-batch.py <文件名> <前缀> <批次说明> [--write]
+
+- 文件名是 tools/nt-answers 下的 q_xxx.h（不带路径），已经有了就拒绝（2026-12-14 新建 q_link.h 时把已有的覆盖了）；
+- 前缀是题名的开头，比如 NtSetInformationFile/link_，已经有题用了就拒绝；
+- 接在整卷最后一批后面：probe.c 的 #include 和调用、answers.yml 里只在整卷问的 later、
+  base/crates/host/tests/questions/main.rs 的 SYNC_IN_THE_WHOLE_PROBE。
+- 不带 --write 只说要改什么。写出来的 .h 只是个架子，题自己写。
+"""
+import pathlib
+import re
+import sys
+
+ROOT = pathlib.Path(__file__).resolve().parents[2]
+ANSWERS = ROOT / "tools/nt-answers"
+
+
+def main(argv):
+    args = [a for a in argv if a != "--write"]
+    write = "--write" in argv
+    if len(args) != 3:
+        print(__doc__)
+        return 2
+    file_name, prefix, note = args
+    if not re.fullmatch(r"q_[a-z0-9_]+\.h", file_name):
+        print(f"文件名要像 q_xxx.h：{file_name}")
+        return 2
+    stem = file_name[:-2]
+    header = ANSWERS / file_name
+    if header.exists():
+        print(f"已经有 {header.relative_to(ROOT)} 了，换个名字（不覆盖）")
+        return 1
+    probe = ANSWERS / "probe.c"
+    probe_text = probe.read_text(encoding="utf-8")
+    if re.search(rf"\b{stem}\(", probe_text):
+        print(f"probe.c 里已经有 {stem}() 了，换个名字")
+        return 1
+    for table in sorted(ANSWERS.glob("windows*/windows-*.tsv")):
+        if any(line.startswith(prefix) for line in table.read_text(encoding="utf-8").splitlines()):
+            print(f"{table.relative_to(ROOT)} 里已经有 {prefix} 开头的题，换个前缀")
+            return 1
+
+    # 整卷最后一批：main 里最后一行单独的 q_xxx(); 调用，和它的 #include
+    calls = re.findall(r"^    (q_[a-z0-9_]+)\(\);$", probe_text, re.M)
+    last = calls[-1]
+    include_line = f'#include "{last}.h"\n'
+    call_line = f"    {last}();\n"
+    if probe_text.count(include_line) != 1 or probe_text.count(call_line) != 1:
+        print(f"probe.c 里找不到唯一的 {include_line.strip()} 和 {call_line.strip()}，手动接")
+        return 1
+    probe_new = probe_text.replace(include_line, include_line + f'#include "{stem}.h"\n').replace(
+        call_line, call_line + f"    {stem}();\n"
+    )
+
+    workflow = ROOT / ".github/workflows/answers.yml"
+    workflow_text = workflow.read_text(encoding="utf-8")
+    later = re.search(r"^(\s*later='\^.*)\)'$", workflow_text, re.M)
+    if not later:
+        print("answers.yml 里找不到 later='^...)'，手动接")
+        return 1
+    workflow_new = workflow_text.replace(later.group(0), later.group(1) + "|" + re.escape(prefix) + ")'", 1)
+
+    questions = ROOT / "base/crates/host/tests/questions/main.rs"
+    questions_text = questions.read_text(encoding="utf-8")
+    start = questions_text.index("const SYNC_IN_THE_WHOLE_PROBE: &[&str] = &[")
+    end = questions_text.index("\n];", start)
+    questions_new = (
+        questions_text[:end] + f"\n    // {note}（{file_name}），只在整卷问\n    \"{prefix}\"," + questions_text[end:]
+    )
+
+    skeleton = f"""/* SPDX-License-Identifier: MIT
+ * {note}。整卷 {last} 后。只在本轮试卷建的新目录内建新文件，单次，不等不重试。
+ * 公开依据：（写上用到的公开文档）。观察点按发生顺序记，所有 NT 数值为十六进制。 */
+
+static void {stem}(void)
+{{
+    printf("{prefix}todo\\tnew\\n");
+}}
+"""
+    print(f"新文件 {header.relative_to(ROOT)}（架子）")
+    print(f"probe.c：{last} 后面接 {stem}")
+    print(f"answers.yml：later 加 {re.escape(prefix)}")
+    print(f"questions/main.rs：SYNC_IN_THE_WHOLE_PROBE 加 {prefix}")
+    if not write:
+        print("（没写，加 --write 才写）")
+        return 0
+    header.write_text(skeleton, encoding="utf-8")
+    probe.write_text(probe_new, encoding="utf-8")
+    workflow.write_text(workflow_new, encoding="utf-8")
+    questions.write_text(questions_new, encoding="utf-8")
+    print("写好了。题写完后：两种位宽编一遍（answers.sh build），推到 answers-probe 跑两次，再 take-answers.py")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

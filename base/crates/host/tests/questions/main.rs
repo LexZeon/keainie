@@ -1291,6 +1291,8 @@ const SYNC_IN_THE_WHOLE_PROBE: &[&str] = &[
     "NtOpenFile/basic_",
     // 第五十三批（Codex T-291，q_dispose2.h）：删除的边界，只在整卷问
     "NtSetInformationFile/dispose2_",
+    // 第五十五批（ADR 0254，q_hardlink.h）：建硬链接（第 11 类），只在整卷问
+    "NtSetInformationFile/link_",
 ];
 /// 拿探针自己这个 exe 当样本的几道，只有「整卷」答得了（.github/workflows/answers.yml 的 later 也是这几道）
 const ONLY_IN_THE_WHOLE_PROBE: &[&str] = &[
