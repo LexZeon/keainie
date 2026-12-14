@@ -316,3 +316,119 @@
 /* %1$@ 标识，%2$@ 版本，%3$@ 架构，%4$@ msync，%5$@ DXMT，%6$@ 外壳，%7$@ 是不是要 Rosetta（diagnose.needs_rosetta 或空），%8$@ 路径 */
 "diagnose.runtime" = "%1$@ %2$@ [%3$@] msync %4$@ DXMT %5$@ 外壳 %6$@%7$@ %8$@";
 "diagnose.needs_rosetta" = " 需要 Rosetta";
+
+/* 体检报告（doctor.rs），ADR 0213 第十轮 */
+/* 几条提示、几个问题连起来用的 */
+"doctor.separator" = "；";
+/* 几个名字连起来用的 */
+"doctor.list_separator" = "、";
+/* %@ 芯片的名字 */
+"doctor.chip" = "Apple 芯片：%@";
+"doctor.chip_missing" = "不是 Apple 芯片的 Mac";
+"doctor.chip_fix" = "Keainie 只支持 Apple 芯片（M 系列）的 Mac";
+"doctor.translated" = "Keainie 自己正在被 Rosetta 转译运行";
+"doctor.translated_fix" = "请用 arm64 原生的 Keainie（在 arm64 终端里重新编译安装）";
+/* %1$@ 版本号，%2$@ 构建号 */
+"doctor.macos" = "macOS %1$@（%2$@）";
+/* %1$@ 现在的版本，%2$@ 最低要的大版本 */
+"doctor.macos_old" = "macOS %1$@ 太旧，至少要 %2$@";
+/* %@ 最低要的大版本 */
+"doctor.macos_fix" = "把系统升级到 macOS %@ 或更新";
+"doctor.rosetta" = "已装 Rosetta 2（x64 游戏靠它转译）";
+"doctor.rosetta_missing" = "没装 Rosetta 2：x64 的 Windows 游戏和目前的 Wine 构建都要靠它";
+"doctor.rosetta_fix" = "安装时要接受苹果的许可协议，请你本人在「终端」里运行";
+/* %1$@ 运行时的标识，%2$@ 版本 */
+"doctor.runtime" = "Wine 运行时 %1$@：%2$@";
+/* %@ 运行时的标识 */
+"doctor.runtime_needs_rosetta" = "找到 Wine 运行时 %@，但它要 Rosetta 2 才能运行";
+"doctor.runtime_needs_rosetta_fix" = "先装 Rosetta 2";
+"doctor.runtime_none" = "还没有 Wine 运行时";
+/* %@ 找到的问题（用 doctor.separator 连起来） */
+"doctor.runtime_unusable" = "没有能用的 Wine 运行时（%@）";
+/* %1$@ 默认运行时的标识，%2$@ 下载多少 MB */
+"doctor.runtime_fix" = "下载钉死版本的 Wine（默认 %1$@，连同它依赖的 Gcenx 构建共约 %2$@ MB）并核对 sha256";
+/* %@ 几个 */
+"doctor.envs" = "读到 %@ 个环境配置";
+/* %@ 出的错（用 doctor.separator 连起来） */
+"doctor.envs_failed" = "环境配置读取失败：%@";
+"doctor.envs_fix" = "请检查提示中的配置文件，先备份再修复";
+/* %1$@ 运行时的标识，%2$@ 组件的标识 */
+"doctor.dxmt" = "D3D10/11 可以走 DXMT（运行时 %1$@，组件 %2$@）";
+/* %@ 装着的组件 */
+"doctor.dxmt_old" = "装的是 %@：能用，但窗口里有帧延迟的 bug（用 bgfx 的程序慢一半）";
+/* %@ 多少 MB */
+"doctor.dxmt_old_fix" = "装默认的 Keainie 版 DXMT（官方源码加补丁，约 %@ MB，核对 sha256），装好后自动改用它";
+/* %@ 运行时的标识 */
+"doctor.dxmt_missing" = "运行时 %@ 支持 DXMT，但还没装 DXMT 组件";
+/* %@ 多少 MB */
+"doctor.dxmt_missing_fix" = "从 Keainie 的发布页下载钉死版本的 DXMT（官方源码加补丁，约 %@ MB）并核对 sha256";
+"doctor.dxmt_none" = "没有支持 DXMT 的运行时：D3D10/11 游戏只能用 wined3d，基本跑不起来";
+/* %@ 多少 MB */
+"doctor.dxmt_none_fix" = "装 Keainie 从 CrossOver LGPL 源码自建的 Wine（预编译版，连同依赖的 Gcenx 构建共约 %@ MB，核对 sha256）";
+/* %@ 多少 GB */
+"doctor.disk" = "剩余磁盘 %@ GB";
+/* %@ 多少 GB */
+"doctor.disk_low" = "剩余磁盘只有 %@ GB，大型游戏一般要几十 GB";
+/* %@ 多少 GB */
+"doctor.disk_fix" = "建议至少留出 %@ GB";
+"doctor.disk_unknown" = "读不出剩余磁盘空间";
+/* %1$@ 性能核几个，%2$@ 效率核几个，%3$@ 内存多少 GB */
+"doctor.cpu_memory" = "%1$@ 个性能核 + %2$@ 个效率核，内存 %3$@ GB";
+"doctor.gpu_unknown" = "读不出显卡信息";
+/* %1$@ 显卡名字，%2$@ 几核（doctor.gpu_cores 或空），%3$@ Metal（doctor.gpu_metal 或空），%4$@ 代号（doctor.gpu_generation 或空） */
+"doctor.gpu" = "显卡 %1$@%2$@%3$@%4$@";
+/* %@ 几核 */
+"doctor.gpu_cores" = "，%@ 核";
+/* %@ Metal 的级别 */
+"doctor.gpu_metal" = "，Metal %@";
+/* %@ 代号 */
+"doctor.gpu_generation" = "，代号 %@";
+/* %@ 运行时的标识（用 doctor.list_separator 连起来） */
+"doctor.bundle" = "运行时 %@ 还是 Mac 应用包：在访达里双击 exe 可能会用它运行，绕过 Keainie 的环境";
+"doctor.bundle_fix" = "改成普通目录并在系统里取消它的登记，不重新下载；运行时里有程序在跑时要等它们结束";
+/* %1$@ 芯片，%2$@ 性能核几个，%3$@ 效率核几个，%4$@ 内存多少 GB，%5$@ macOS 版本 */
+"doctor.heading" = "Keainie 自检（%1$@ · %2$@ 性能核 + %3$@ 效率核 · %4$@ GB · macOS %5$@）";
+/* 谁去补：用户本人 */
+"doctor.by_user" = "需要你本人";
+/* 谁去补：Keainie 或 AI 助手 */
+"doctor.by_agent" = "可以自动处理";
+/* %1$@ 谁去补（doctor.by_user 或 doctor.by_agent），%2$@ 怎么补 */
+"doctor.fix" = "%1$@：%2$@";
+/* %1$@ 谁去补，%2$@ 怎么补，%3$@ 命令 */
+"doctor.fix_command" = "%1$@：%2$@。命令：%3$@";
+"doctor.usable" = "结论：可以使用";
+/* %@ 几项 */
+"doctor.not_usable" = "结论：还不能用（%@ 项必需条件没通过）";
+"doctor.logs" = "当前用户可写入并访问日志目录或其上级目录";
+/* %@ 日志目录 */
+"doctor.logs_failed" = "无法在 %@ 写入日志";
+"doctor.logs_fix" = "请检查日志目录的位置和写入权限";
+/* %1$@ 主屏的缩放系数，%2$@ 环境（用 doctor.list_separator 连起来），%3$@ 普通的 DPI */
+"doctor.dpi_waste" = "主屏不是 Retina（缩放系数 %1$@），环境 %2$@ 开着 Retina 模式：Windows 程序按 2 倍分辨率画、再缩小显示，白白多画 4 倍像素；要改用 keainie env set <名字> --retina off --dpi %3$@（由用户决定：游戏的界面大小会跟着变）";
+/* %1$@ 环境（用 doctor.list_separator 连起来），%2$@ 普通的 DPI，%3$@ Retina 的 DPI */
+"doctor.dpi_small" = "环境 %1$@ 开着 Retina、DPI 还是 %2$@，窗口和字只有一半大；要改用 keainie env set <名字> --dpi %3$@（由用户决定：游戏的界面大小会跟着变）";
+/* %1$@ 环境（用 doctor.list_separator 连起来），%2$@ Retina 的 DPI */
+"doctor.dpi_blurry" = "主屏是 Retina，环境 %1$@ 关着 Retina 模式：画面按一半的分辨率画再放大，会发糊；要改用 keainie env set <名字> --retina on --dpi %2$@（由用户决定：游戏的界面大小会跟着变）";
+"doctor.dpi_ok" = "环境的 Retina、DPI 设置和主屏匹配";
+/* %@ 默认运行时的标识 */
+"doctor.runtime_not_current" = "默认运行时已更新到 %@，还没装";
+"doctor.runtime_not_current_fix" = "装好后新建的环境用它；已有环境不会自动换，要换用 keainie env set <名字> --runtime <id>（由用户决定）";
+/* %@ 默认运行时的标识 */
+"doctor.runtime_current" = "默认运行时 %@ 已装好";
+/* %1$@ 环境（用 doctor.list_separator 连起来），%2$@ 默认运行时的标识 */
+"doctor.runtime_older" = "环境 %1$@ 还在用别的运行时，要换的话用 keainie env set <名字> --runtime %2$@（由用户决定）";
+/* %1$@ 环境（用 doctor.list_separator 连起来），%2$@ 默认运行时的标识 */
+"doctor.runtime_stuck" = "环境 %1$@ 用的是上游 Wine（Gcenx 构建），换到 %2$@ 会换用户目录（存档找不到），不能换，要用新运行时就新建环境";
+"doctor.data_readonly" = "运行时的 share/wine（新环境里的 Z: 盘）都是只读的";
+/* %@ 运行时的标识（用 doctor.list_separator 连起来） */
+"doctor.data_writable" = "运行时 %@ 的 share/wine 还能写：一个环境里的程序经 Z: 盘能改别的环境要加载的 Gecko、Mono";
+"doctor.data_fix" = "在用它的环境里运行一次程序也会自动改成只读；Wine 不往这里写";
+"doctor.media_no_runtime" = "还没有能用的运行时，先装运行时";
+/* %1$@ 运行时的标识，%2$@ 默认运行时的标识 */
+"doctor.media_no_gstreamer" = "运行时 %1$@ 不带 winegstreamer：游戏里的视频（过场动画）放不了；默认运行时 %2$@ 带，用 keainie runtime install 装上，再用 keainie env set <名字> --runtime 换过去";
+/* %1$@ 运行时的标识，%2$@ 组件的标识 */
+"doctor.media" = "视频和音频解码可以用（运行时 %1$@，组件 %2$@）";
+/* %@ 运行时的标识 */
+"doctor.media_missing" = "运行时 %@ 能解码视频，但还没装 GStreamer 组件：游戏的过场动画、视频放不了";
+/* %@ 安装包多少 MB */
+"doctor.media_fix" = "从 GStreamer 官网下载钉死版本的安装包（约 %@ MB，核对 sha256），解开到 Keainie 自己的目录（约 180 MB），不装进系统、不要密码；装的时候建插件索引约 1 分钟。里面有 H.264、AAC、WMV 这类在部分国家和地区可能受专利限制的解码器，装之前告诉用户（docs/LEGAL.md）";

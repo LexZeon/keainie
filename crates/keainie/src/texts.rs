@@ -469,8 +469,8 @@ mod tests {
     use super::*;
 
     /// 搬过的文件：测试以外的代码里不能再有写死的中文字串（行尾写了 `// 不是界面文字` 的除外）
-    const MOVED: [&str; 7] =
-        ["texts.rs", "disc.rs", "post_install.rs", "archive.rs", "steam.rs", "launcher.rs", "diagnose.rs"];
+    const MOVED: [&str; 8] =
+        ["texts.rs", "disc.rs", "post_install.rs", "archive.rs", "steam.rs", "launcher.rs", "diagnose.rs", "doctor.rs"];
 
     fn table(pairs: &[(&str, &str)]) -> Table {
         pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()

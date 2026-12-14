@@ -116,3 +116,14 @@
   - **诊断报告**：抹掉以后留的记号（`<用户名>`、`<电脑名>`、`<Steam 账号>`、`<已隐藏>`）各种语言一样，收成常量；环境变量之间的顿号照旧。
     自检、日志读不出时的提示、「可能的原因」里的线索还是中文（在 doctor、keainie_core、explain 里，没搬）。
   - CLI 还剩写死中文的（按新的扫法，按行数）：doctor 63、mcp 85、open 113、main 116；`keainie_core` 里的还没算。下一个主线轮搬 doctor。
+- 2026-12-14 第十轮（主线轮）：**搬了自检（`doctor.rs`）**，`keainie doctor` 打的、诊断报告里放的自检那一段，加上 `--json` 里每项的 summary、修法的 note。
+  这一轮没派 Codex 起草（它在审窗口类的题），键名、英文自己写的。
+  - `doctor.rs` 加进 `MOVED`，测试列出 63 行、失败；搬进 68 个键（`doctor.*`）。扫法只认汉字，全角括号、逗号也是界面文字：
+    `macOS 版本（构建号）`、显卡后面的「，30 核」这些一起搬了；几个名字、几条提示连起来用的顿号、分号也进语言文件（`doctor.list_separator`、`doctor.separator`，
+    和 archive、steam 一样各管各的）。默认运行时那一项以前在句子里拼「；环境……」，改成几段分开取、再用分隔符连。
+  - `--json` 里的 summary、note 现在跟着语言走。第 4 条说的是机器只认字段和代号（id、ok、level、by、command），这些没变；App 不读这两句，
+    给 AI 助手看的 MCP 也只是多一种语言。`--json` 也要第一次取字时读语言文件，多花一点点时间。
+  - 改完 CLI 9 组测试全过（文件里的测试照旧用中文原文断言）、clippy 过、Swift 测试全过，两份语言文件各 289 个键、plutil 都认、占位符一样。
+    用改之前的版本对照实测（临时 HOME、KEAINIE_HOME）：zh-Hans 的自检和原来一字不差，en 每一行都是英文；英文里避开单复数（「required checks failed: 1」）。
+  - 不搬：✓ ✗ ! 和 → 这几个记号、项目的代号（`apple-silicon` 这些）、命令本身。
+  - CLI 还剩写死中文的（按行数）：mcp 85、open 113、main 116；`keainie_core` 里的还没算。下一个主线轮搬 mcp。

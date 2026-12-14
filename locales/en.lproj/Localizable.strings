@@ -301,3 +301,119 @@
 /* %1$@ 标识，%2$@ 版本，%3$@ 架构，%4$@ msync，%5$@ DXMT，%6$@ 外壳，%7$@ 是不是要 Rosetta（diagnose.needs_rosetta 或空），%8$@ 路径 */
 "diagnose.runtime" = "%1$@ %2$@ [%3$@] msync %4$@ DXMT %5$@ Windows shell %6$@%7$@ %8$@";
 "diagnose.needs_rosetta" = " requires Rosetta";
+
+/* 体检报告（doctor.rs），ADR 0213 第十轮 */
+/* 几条提示、几个问题连起来用的 */
+"doctor.separator" = "; ";
+/* 几个名字连起来用的 */
+"doctor.list_separator" = ", ";
+/* %@ 芯片的名字 */
+"doctor.chip" = "Apple chip: %@";
+"doctor.chip_missing" = "This Mac doesn’t have an Apple chip";
+"doctor.chip_fix" = "Keainie supports only Macs with an Apple chip (M series)";
+"doctor.translated" = "Keainie itself is running under Rosetta translation";
+"doctor.translated_fix" = "Use a native arm64 Keainie (rebuild and reinstall it from an arm64 Terminal)";
+/* %1$@ 版本号，%2$@ 构建号 */
+"doctor.macos" = "macOS %1$@ (%2$@)";
+/* %1$@ 现在的版本，%2$@ 最低要的大版本 */
+"doctor.macos_old" = "macOS %1$@ is too old; %2$@ or later is required";
+/* %@ 最低要的大版本 */
+"doctor.macos_fix" = "Update to macOS %@ or later";
+"doctor.rosetta" = "Rosetta 2 is installed (x64 games run through it)";
+"doctor.rosetta_missing" = "Rosetta 2 isn’t installed: x64 Windows games and the current Wine builds both need it";
+"doctor.rosetta_fix" = "Installing it means accepting Apple’s license agreement, so please run this yourself in Terminal";
+/* %1$@ 运行时的标识，%2$@ 版本 */
+"doctor.runtime" = "Wine runtime %1$@: %2$@";
+/* %@ 运行时的标识 */
+"doctor.runtime_needs_rosetta" = "Found Wine runtime %@, but it needs Rosetta 2 to run";
+"doctor.runtime_needs_rosetta_fix" = "Install Rosetta 2 first";
+"doctor.runtime_none" = "No Wine runtime yet";
+/* %@ 找到的问题（用 doctor.separator 连起来） */
+"doctor.runtime_unusable" = "No usable Wine runtime (%@)";
+/* %1$@ 默认运行时的标识，%2$@ 下载多少 MB */
+"doctor.runtime_fix" = "Download a pinned Wine version (default %1$@; about %2$@ MB together with the Gcenx build it depends on) and verify its sha256";
+/* %@ 几个 */
+"doctor.envs" = "Environment configurations read: %@";
+/* %@ 出的错（用 doctor.separator 连起来） */
+"doctor.envs_failed" = "Couldn’t read environment configurations: %@";
+"doctor.envs_fix" = "Check the configuration files named above; back them up before fixing them";
+/* %1$@ 运行时的标识，%2$@ 组件的标识 */
+"doctor.dxmt" = "D3D10/11 can use DXMT (runtime %1$@, component %2$@)";
+/* %@ 装着的组件 */
+"doctor.dxmt_old" = "%@ is installed: it works, but has a frame-latency bug in windowed mode (programs using bgfx run at half speed)";
+/* %@ 多少 MB */
+"doctor.dxmt_old_fix" = "Install the default Keainie build of DXMT (official source plus patches, about %@ MB, sha256 verified); it’s used automatically once installed";
+/* %@ 运行时的标识 */
+"doctor.dxmt_missing" = "Runtime %@ supports DXMT, but the DXMT component isn’t installed";
+/* %@ 多少 MB */
+"doctor.dxmt_missing_fix" = "Download a pinned DXMT version from Keainie’s releases page (official source plus patches, about %@ MB) and verify its sha256";
+"doctor.dxmt_none" = "No runtime supports DXMT: D3D10/11 games can only use wined3d and mostly won’t run";
+/* %@ 多少 MB */
+"doctor.dxmt_none_fix" = "Install Keainie’s own Wine built from the CrossOver LGPL source (prebuilt; about %@ MB together with the Gcenx build it depends on, sha256 verified)";
+/* %@ 多少 GB */
+"doctor.disk" = "%@ GB of disk space free";
+/* %@ 多少 GB */
+"doctor.disk_low" = "Only %@ GB of disk space free; large games usually need tens of GB";
+/* %@ 多少 GB */
+"doctor.disk_fix" = "Keep at least %@ GB free";
+"doctor.disk_unknown" = "Couldn’t read the free disk space";
+/* %1$@ 性能核几个，%2$@ 效率核几个，%3$@ 内存多少 GB */
+"doctor.cpu_memory" = "%1$@ performance cores + %2$@ efficiency cores, %3$@ GB memory";
+"doctor.gpu_unknown" = "Couldn’t read the graphics information";
+/* %1$@ 显卡名字，%2$@ 几核（doctor.gpu_cores 或空），%3$@ Metal（doctor.gpu_metal 或空），%4$@ 代号（doctor.gpu_generation 或空） */
+"doctor.gpu" = "GPU: %1$@%2$@%3$@%4$@";
+/* %@ 几核 */
+"doctor.gpu_cores" = ", %@ cores";
+/* %@ Metal 的级别 */
+"doctor.gpu_metal" = ", Metal %@";
+/* %@ 代号 */
+"doctor.gpu_generation" = ", family %@";
+/* %@ 运行时的标识（用 doctor.list_separator 连起来） */
+"doctor.bundle" = "Runtime %@ is still a Mac app bundle: double-clicking an exe in Finder may run it there, bypassing Keainie’s environments";
+"doctor.bundle_fix" = "Turns it into a plain folder and unregisters it from the system, without downloading again; waits for programs running in it to finish";
+/* %1$@ 芯片，%2$@ 性能核几个，%3$@ 效率核几个，%4$@ 内存多少 GB，%5$@ macOS 版本 */
+"doctor.heading" = "Keainie checkup (%1$@ · %2$@ performance + %3$@ efficiency cores · %4$@ GB · macOS %5$@)";
+/* 谁去补：用户本人 */
+"doctor.by_user" = "Needs you";
+/* 谁去补：Keainie 或 AI 助手 */
+"doctor.by_agent" = "Can be done automatically";
+/* %1$@ 谁去补（doctor.by_user 或 doctor.by_agent），%2$@ 怎么补 */
+"doctor.fix" = "%1$@: %2$@";
+/* %1$@ 谁去补，%2$@ 怎么补，%3$@ 命令 */
+"doctor.fix_command" = "%1$@: %2$@. Command: %3$@";
+"doctor.usable" = "Result: ready to use";
+/* %@ 几项 */
+"doctor.not_usable" = "Result: not ready yet (required checks failed: %@)";
+"doctor.logs" = "The current user can write to and open the log folder or its parent";
+/* %@ 日志目录 */
+"doctor.logs_failed" = "Can’t write logs in %@";
+"doctor.logs_fix" = "Check the log folder’s location and write permissions";
+/* %1$@ 主屏的缩放系数，%2$@ 环境（用 doctor.list_separator 连起来），%3$@ 普通的 DPI */
+"doctor.dpi_waste" = "The main display isn’t Retina (scale factor %1$@), but Retina mode is on in environments %2$@: Windows programs draw at twice the resolution and are scaled down, drawing 4 times the pixels for nothing; to change it use keainie env set <name> --retina off --dpi %3$@ (your call: game interfaces change size with it)";
+/* %1$@ 环境（用 doctor.list_separator 连起来），%2$@ 普通的 DPI，%3$@ Retina 的 DPI */
+"doctor.dpi_small" = "Environments %1$@ have Retina on but DPI still at %2$@, so windows and text are half size; to change it use keainie env set <name> --dpi %3$@ (your call: game interfaces change size with it)";
+/* %1$@ 环境（用 doctor.list_separator 连起来），%2$@ Retina 的 DPI */
+"doctor.dpi_blurry" = "The main display is Retina, but Retina mode is off in environments %1$@: they draw at half resolution and are scaled up, so they look blurry; to change it use keainie env set <name> --retina on --dpi %2$@ (your call: game interfaces change size with it)";
+"doctor.dpi_ok" = "The environments’ Retina and DPI settings match the main display";
+/* %@ 默认运行时的标识 */
+"doctor.runtime_not_current" = "The default runtime is now %@, which isn’t installed";
+"doctor.runtime_not_current_fix" = "New environments use it once installed; existing ones don’t switch automatically, to switch use keainie env set <name> --runtime <id> (your call)";
+/* %@ 默认运行时的标识 */
+"doctor.runtime_current" = "Default runtime %@ is installed";
+/* %1$@ 环境（用 doctor.list_separator 连起来），%2$@ 默认运行时的标识 */
+"doctor.runtime_older" = "Environments %1$@ still use another runtime; to switch use keainie env set <name> --runtime %2$@ (your call)";
+/* %1$@ 环境（用 doctor.list_separator 连起来），%2$@ 默认运行时的标识 */
+"doctor.runtime_stuck" = "Environments %1$@ use upstream Wine (a Gcenx build); switching to %2$@ would change the user folder (saves wouldn’t be found), so they can’t switch; create a new environment to use the new runtime";
+"doctor.data_readonly" = "The runtimes’ share/wine (drive Z: in new environments) is read-only";
+/* %@ 运行时的标识（用 doctor.list_separator 连起来） */
+"doctor.data_writable" = "share/wine of runtime %@ is still writable: a program in one environment could use drive Z: to change the Gecko and Mono that other environments load";
+"doctor.data_fix" = "Running any program in an environment that uses it also makes it read-only; Wine doesn’t write here";
+"doctor.media_no_runtime" = "No usable runtime yet; install a runtime first";
+/* %1$@ 运行时的标识，%2$@ 默认运行时的标识 */
+"doctor.media_no_gstreamer" = "Runtime %1$@ has no winegstreamer, so in-game videos (cutscenes) can’t play; the default runtime %2$@ has it: install it with keainie runtime install, then switch with keainie env set <name> --runtime";
+/* %1$@ 运行时的标识，%2$@ 组件的标识 */
+"doctor.media" = "Video and audio decoding work (runtime %1$@, component %2$@)";
+/* %@ 运行时的标识 */
+"doctor.media_missing" = "Runtime %@ can decode video, but the GStreamer component isn’t installed, so game cutscenes and videos can’t play";
+/* %@ 安装包多少 MB */
+"doctor.media_fix" = "Downloads a pinned installer from the GStreamer website (about %@ MB, sha256 verified) and unpacks it into Keainie’s own folder (about 180 MB), not into the system and without a password; building the plugin index takes about a minute. It includes decoders such as H.264, AAC and WMV that may be patent-restricted in some countries and regions, so tell the user before installing (docs/LEGAL.md)";
