@@ -193,11 +193,7 @@ pub fn windows_name(path: &Path) -> Option<String> {
     base_nt::start::windows_path_in(path.to_str()?, c.as_deref().and_then(Path::to_str))
 }
 
-fn base_folder_from(var: impl Fn(&str) -> Option<std::ffi::OsString>) -> Option<std::path::PathBuf> {
-    let set = |name: &str| var(name).filter(|v| !v.is_empty()).map(std::path::PathBuf::from);
-    let root = set("KEAINIE_HOME").or_else(|| set("HOME").map(|home| home.join(".keainie")))?;
-    Some(root.join("base"))
-}
+use crate::base_folder_from;
 
 /// 这个环境的电脑名（ADR 0215「后来」）：`folder/computer-name` 里存着能用的就用它；没有或者坏了，用随机数生成一个再存下来。
 /// 先写进临时文件再一下子放到位：两个底座同时第一次起时，后到的用先存好的那个。

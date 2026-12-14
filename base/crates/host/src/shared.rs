@@ -2,9 +2,11 @@
 //!
 //! Windows 上文件锁、section 是整个系统一份；底座每个 Windows 进程是一个 Mac 进程，各记各的就看不到别人的：
 //! 别的进程锁住的地方照样读写，别的进程映射着的文件照样截短（Mac 上截短别人映射着的文件，那个进程再碰就是 SIGBUS）。
-//! 这张表放在这个用户的临时文件夹里（环境变量 TMPDIR，没有才问 `man confstr` 的 `_CS_DARWIN_USER_TEMP_DIR`：
-//! 只有这个用户进得去，重启就清掉；问 confstr 头一回要 0.8～1.5 毫秒，每个进程启动都问就慢了，量过），
-//! 每个进程 `mmap` 同一个文件（MAP_SHARED）。表的样子改了就换文件名，新旧两版互相看不到；TMPDIR 不一样的进程也互相看不到。
+//! 这张表放在底座自己的文件夹里（[`crate::base_folder_from`]，`KEAINIE_HOME/base`，和 C: 盘在一起），每个进程 `mmap` 同一个文件（MAP_SHARED）。
+//! 不放 Mac 的临时文件夹：系统会定期删掉好几天没碰过的文件，开了好几天的底座进程还拿着旧表，新开的建了一张新表，
+//! 两边就各看各的了（顾问审 ADR 0244；电脑名早就为这个搬过，ADR 0215「后来」）。重启以后表还在，里面的东西
+//! 照下面「槽的锁没了就是进程没了」的办法当作没了。表的样子改了就换文件名，新旧两版互相看不到；
+//! `KEAINIE_HOME` 不一样的进程用的是两个底座，也互相看不到。
 //!
 //! - **进程槽**，128 个：进程第一次要往表里记东西时，在这个文件 1 TB 处往后的一个字节上用 OFD 锁占一个
 //!   （`man fcntl`：OFD 锁跟着打开的那个文件走；fd 不给子进程，进程没了 Mac 自己放）。槽的锁还在就是那个进程还在：
@@ -85,7 +87,9 @@ pub(crate) fn shared() -> Option<&'static Shared> {
     static SHARED: OnceLock<Option<Shared>> = OnceLock::new();
     SHARED
         .get_or_init(|| {
-            let path = user_temp_folder()?.join("keainie-base-shared-1");
+            let folder = crate::base_folder_from(|name| std::env::var_os(name))?;
+            let _ = std::fs::create_dir_all(&folder);
+            let path = folder.join("shared-table-1");
             Shared::open(&path)
                 .inspect_err(|error| {
                     if crate::verbose() {
@@ -98,22 +102,6 @@ pub(crate) fn shared() -> Option<&'static Shared> {
                 .ok()
         })
         .as_ref()
-}
-
-/// 这个用户的临时文件夹：环境变量 TMPDIR（得是绝对路径），没有才问 `man confstr` 的 _CS_DARWIN_USER_TEMP_DIR
-fn user_temp_folder() -> Option<std::path::PathBuf> {
-    use std::os::unix::ffi::OsStringExt;
-    if let Some(folder) = std::env::var_os("TMPDIR").map(std::path::PathBuf::from).filter(|f| f.is_absolute()) {
-        return Some(folder);
-    }
-    let mut buffer = vec![0u8; libc::PATH_MAX as usize];
-    // 安全：buffer 是自己的，长度照实给
-    let length = unsafe { libc::confstr(libc::_CS_DARWIN_USER_TEMP_DIR, buffer.as_mut_ptr().cast(), buffer.len()) };
-    if length <= 1 || length > buffer.len() {
-        return None;
-    }
-    buffer.truncate(length - 1);
-    Some(std::ffi::OsString::from_vec(buffer).into())
 }
 
 /// 在 `fd` 的 `[at, at + 1)` 上设 OFD 锁（`kind` 是 F_WRLCK、F_UNLCK）；`wait` 时等到拿到

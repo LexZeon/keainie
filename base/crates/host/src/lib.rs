@@ -38,6 +38,14 @@ pub fn verbose() -> bool {
     *VERBOSE.get_or_init(|| std::env::var_os("KEAINIE_BASE_VERBOSE").is_some())
 }
 
+/// 底座自己的文件夹在哪（`run::base_folder` 用它，说明在那里）：`KEAINIE_HOME/base`，没有就是 `~/.keainie/base`。
+/// 放在这里是因为几个进程共用的表（[`shared`]，ADR 0244）在 arm64 上也要编、要测，`run` 只在 x86_64 上有
+pub(crate) fn base_folder_from(var: impl Fn(&str) -> Option<std::ffi::OsString>) -> Option<std::path::PathBuf> {
+    let set = |name: &str| var(name).filter(|v| !v.is_empty()).map(std::path::PathBuf::from);
+    let root = set("KEAINIE_HOME").or_else(|| set("HOME").map(|home| home.join(".keainie")))?;
+    Some(root.join("base"))
+}
+
 /// 和 [`verbose`] 一样，但还没人问过就算没设：不读环境变量、不申请内存，信号处理里也能用。
 #[cfg(target_arch = "x86_64")]
 pub(crate) fn verbose_if_known() -> bool {
