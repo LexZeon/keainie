@@ -1190,6 +1190,9 @@ fn ask_with(call: &str, run: impl Fn(&CStr) -> c_int) {
             || question.starts_with("NtQueryVirtualMemory/start_")
             // 碰保护页要把异常交给程序，底座还不会（ADR 0141）；只在整卷里有
             || question.starts_with("NtProtectVirtualMemory/guard_touch_")
+            // 映射文件共享那组（q_shm.h，Codex T-277，ADR 0244）：要建文件、开子进程，只在整卷里有
+            || question.starts_with("NtCreateSection/shm_")
+            || question.starts_with("NtMapViewOfSection/shm_")
             || cfg!(not(target_arch = "x86_64")) && NOT_ON_ARM64.contains(&question)
     };
     answers::check_calls(&MEMORY_CALLS, &got, skip);
@@ -1267,6 +1270,11 @@ const SYNC_IN_THE_WHOLE_PROBE: &[&str] = &[
     // q_eof.h（ADR 0243）：改文件尾、分配大小，放在整卷最后问（建、删 eof.dat）
     "NtSetInformationFile/eof_",
     "NtSetInformationFile/alloc_",
+    // q_shm.h、q_xproc.h（ADR 0244）：映射文件共享、别的进程结束以后，要开子进程，放在整卷最后
+    "NtSetInformationFile/shm_",
+    "NtReadFile/shm_",
+    "NtCreateFile/killed_child",
+    "NtSetInformationFile/killed_child",
 ];
 /// 拿探针自己这个 exe 当样本的几道，只有「整卷」答得了（.github/workflows/answers.yml 的 later 也是这几道）
 const ONLY_IN_THE_WHOLE_PROBE: &[&str] = &[

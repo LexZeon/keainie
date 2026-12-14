@@ -1793,10 +1793,25 @@ NtSetInformationFile/eof_mapped_shrink_back	C0000243 io=A5A5A5A5 info=a5a5 eof=2
 NtSetInformationFile/alloc_mapped_shrink	C0000243 io=A5A5A5A5 info=a5a5 eof=2000 alloc_covers=1 at=10
 NtSetInformationFile/eof_section_no_view_shrink	C0000243 io=A5A5A5A5 info=a5a5 eof=2000 alloc_covers=1 at=10
 NtSetInformationFile/eof_section_closed_shrink	00000000 io=00000000 info=0 eof=4 alloc_covers=1 at=10
+NtSetInformationFile/eof_section_grow_far	00000000 io=00000000 info=0 eof=10000 alloc_covers=1 at=10
+NtSetInformationFile/eof_section_shrink_outside_view	C0000243 io=A5A5A5A5 info=a5a5 eof=10000 alloc_covers=1 at=10
+NtSetInformationFile/eof_beyond_free_space	C000007F io=A5A5A5A5 info=a5a5 eof=10 alloc_covers=1 at=10
 NtSetInformationFile/alloc_shrink_below_eof	00000000 io=00000000 info=0 eof=10 alloc_covers=1 at=10
 NtSetInformationFile/alloc_shrink_bytes	0123456789abcdef
 NtSetInformationFile/alloc_grow	00000000 io=00000000 info=0 eof=10 alloc_covers=1 at=10
 NtSetInformationFile/alloc_zero	00000000 io=00000000 info=0 eof=0 alloc_covers=1 at=10
 NtSetInformationFile/alloc_short_length	C0000004 io=A5A5A5A5 info=a5a5 eof=10 alloc_covers=1 at=10
 NtSetInformationFile/alloc_read_only	C0000022 io=A5A5A5A5 info=a5a5 eof=10 alloc_covers=1 at=0
+NtCreateSection/shm_short_aligned	00000000 max=32768 q0=00000000 before=13 q1=00000000 after=32768
+NtCreateSection/shm_short_unaligned	00000000 max=32769 q0=00000000 before=13 q1=00000000 after=32769
+NtSetInformationFile/shm_mapped_shrink	C0000243 io=A5A5A5A5 info=a5a5 target=16384 q0=00000000 before=32768 q1=00000000 after=32768
+NtSetInformationFile/shm_mapped_extend	00000000 io=00000000 info=0 target=65536 q0=00000000 before=32768 q1=00000000 after=65536
+NtMapViewOfSection/shm_two_handles	write_a=39 read_b=39 write_b=6C read_a=6C
+NtMapViewOfSection/shm_two_processes	write_parent=39 read_child=39 write_child=6C read_parent=6C
+NtReadFile/shm_before_flush	00000000 io=00000000 info=1 wrote=39 read=39
+NtFlushVirtualMemory/shm_file	00000000 io=00000000 info=8000 same_base=1 size=32768
+NtReadFile/shm_after_flush	00000000 io=00000000 info=1 wrote=39 read=39
+NtLockFile/killed_child_lock	ready=1 alive=C0000055 gone=1 after=00000000
+NtCreateFile/killed_child_share_none	ready=1 alive=C0000043 gone=1 after=00000000
+NtSetInformationFile/killed_child_section	ready=1 alive=C0000243 gone=1 after=00000000
 END	ok

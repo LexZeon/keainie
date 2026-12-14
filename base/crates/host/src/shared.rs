@@ -1,0 +1,622 @@
+//! 几个底座进程共用的一张表（ADR 0244）。
+//!
+//! Windows 上文件锁、section 是整个系统一份；底座每个 Windows 进程是一个 Mac 进程，各记各的就看不到别人的：
+//! 别的进程锁住的地方照样读写，别的进程映射着的文件照样截短（Mac 上截短别人映射着的文件，那个进程再碰就是 SIGBUS）。
+//! 这张表放在这个用户的临时文件夹里（环境变量 TMPDIR，没有才问 `man confstr` 的 `_CS_DARWIN_USER_TEMP_DIR`：
+//! 只有这个用户进得去，重启就清掉；问 confstr 头一回要 0.8～1.5 毫秒，每个进程启动都问就慢了，量过），
+//! 每个进程 `mmap` 同一个文件（MAP_SHARED）。表的样子改了就换文件名，新旧两版互相看不到；TMPDIR 不一样的进程也互相看不到。
+//!
+//! - **进程槽**，128 个：进程第一次要往表里记东西时，在这个文件 1 TB 处往后的一个字节上用 OFD 锁占一个
+//!   （`man fcntl`：OFD 锁跟着打开的那个文件走；fd 不给子进程，进程没了 Mac 自己放）。槽的锁还在就是那个进程还在：
+//!   被 kill -9 的进程不用谁替它收尾，碰到它记的东西的人看它的锁没了就当它没了、清掉；下一个占这个槽的人也先清一遍，
+//!   只清这个槽记过东西的那几页（每个槽在头里有一张「写过哪几页」的位图），不用把 177 页都摸一遍。
+//!   不靠进程号：进程号会被重新用（顾问的意见；Codex T-278 比过几种办法）。
+//! - **锁的提示**，4096 个桶，每个进程一位：这个进程在某个文件上有锁，就在那个文件散列到的桶里点上自己的位。
+//!   读写时桶里有别人的位才问 Mac 那一段有没有别人的锁（F_OFD_GETLK），没有就只是两次原子读。
+//!   位只是提示：多了（散列碰上了、进程没了还没清）只是多问一次，不会答错。
+//! - **文件记录**，16384 项：按（设备号、inode、哪一种）记哪些进程槽有，现在只有 section 一种。查、改都拿表锁：
+//!   进程里一把 Mutex，进程之间是这个文件另一个字节的 OFD 锁（拿着锁的进程死了 Mac 也放，不会卡住别人）。
+//!
+//! 打不开、文件不对、槽满了：照以前那样只管这个进程自己的，`KEAINIE_BASE_VERBOSE` 时说一句。
+//! 一个用户同时开着的底座进程超过 128 个时，多出来的进程的锁、section 别人看不到（记在 ADR 0244）。
+
+use std::io;
+use std::os::fd::{AsRawFd, OwnedFd, RawFd};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, OnceLock, PoisonError};
+
+const SLOTS: usize = 128;
+/// 一个桶、一项的掩码有几个 64 位的字
+const WORDS: usize = SLOTS / 64;
+const BUCKETS: usize = 4096;
+const ENTRIES: usize = 16384;
+const MAGIC: u64 = u64::from_le_bytes(*b"KNBASE01");
+
+/// 文件里各部分从哪开始：头（魔数，每个槽写过哪几页）、桶、文件记录（设备号、inode、种类、掩码）
+const PAGES_AT: usize = 1024;
+const BUCKET_AT: usize = 4096;
+const ENTRY_AT: usize = BUCKET_AT + BUCKETS * WORDS * 8;
+const ENTRY_WORDS: usize = 3 + WORDS;
+pub(crate) const SIZE: usize = ENTRY_AT + ENTRIES * ENTRY_WORDS * 8;
+/// 每个槽「写过哪几页」用几个 64 位的字
+const PAGE_WORDS: usize = 3;
+// 整个表是整页（4096 + 4096 × 16 + 16384 × 40 = 724992 个字节，177 页），每个槽的页图放得下 177 页、放得进头里
+const _: () = assert!(
+    SIZE.is_multiple_of(4096)
+        && SIZE == 724_992
+        && SIZE / 4096 <= PAGE_WORDS * 64
+        && PAGES_AT + SLOTS * PAGE_WORDS * 8 <= BUCKET_AT
+);
+
+/// OFD 锁用的字节，在文件尾以后（Mac 上文件尾以后照样能锁）：表锁一个，每个槽一个
+const TABLE_BYTE: i64 = 1 << 40;
+const SLOT_BYTE: i64 = TABLE_BYTE + 1;
+
+/// 文件记录的种类
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Kind {
+    /// 这个文件的 section（[`crate::pages::MacSource`]）：有的时候文件不能截短
+    Section = 1,
+}
+
+pub(crate) struct Shared {
+    file: OwnedFd,
+    base: *mut u8,
+    /// 进程里的那一半表锁（OFD 锁是跟着打开的文件走的，同一个进程的几个线程挡不住彼此）
+    table: Mutex<()>,
+    slot: OnceLock<Option<usize>>,
+    /// 这个进程在每个桶里有几个有锁的文件：从 0 变 1 点上位，回到 0 擦掉
+    hints: Mutex<Vec<u32>>,
+}
+
+// 安全：base 是一直映射着的共享内存，只用原子操作碰；别的都是 Sync 的
+unsafe impl Send for Shared {}
+unsafe impl Sync for Shared {}
+
+impl Drop for Shared {
+    fn drop(&mut self) {
+        // 安全：base 是 open 映射的 SIZE 个字节，以后没人再用
+        unsafe { libc::munmap(self.base.cast(), SIZE) };
+    }
+}
+
+/// 这个用户的那张表；第一次用的时候打开
+pub(crate) fn shared() -> Option<&'static Shared> {
+    static SHARED: OnceLock<Option<Shared>> = OnceLock::new();
+    SHARED
+        .get_or_init(|| {
+            let path = user_temp_folder()?.join("keainie-base-shared-1");
+            Shared::open(&path)
+                .inspect_err(|error| {
+                    if crate::verbose() {
+                        eprintln!(
+                            "几个进程共用的表打不开（{error}），只管这个进程自己的锁和 section：{}",
+                            path.display()
+                        );
+                    }
+                })
+                .ok()
+        })
+        .as_ref()
+}
+
+/// 这个用户的临时文件夹：环境变量 TMPDIR（得是绝对路径），没有才问 `man confstr` 的 _CS_DARWIN_USER_TEMP_DIR
+fn user_temp_folder() -> Option<std::path::PathBuf> {
+    use std::os::unix::ffi::OsStringExt;
+    if let Some(folder) = std::env::var_os("TMPDIR").map(std::path::PathBuf::from).filter(|f| f.is_absolute()) {
+        return Some(folder);
+    }
+    let mut buffer = vec![0u8; libc::PATH_MAX as usize];
+    // 安全：buffer 是自己的，长度照实给
+    let length = unsafe { libc::confstr(libc::_CS_DARWIN_USER_TEMP_DIR, buffer.as_mut_ptr().cast(), buffer.len()) };
+    if length <= 1 || length > buffer.len() {
+        return None;
+    }
+    buffer.truncate(length - 1);
+    Some(std::ffi::OsString::from_vec(buffer).into())
+}
+
+/// 在 `fd` 的 `[at, at + 1)` 上设 OFD 锁（`kind` 是 F_WRLCK、F_UNLCK）；`wait` 时等到拿到
+fn ofd(fd: RawFd, at: i64, kind: libc::c_short, wait: bool) -> io::Result<()> {
+    // 安全：flock 是自己的内存，全填 0 再设要的几项
+    let mut range: libc::flock = unsafe { std::mem::zeroed() };
+    range.l_type = kind;
+    range.l_whence = libc::SEEK_SET as libc::c_short;
+    range.l_start = at;
+    range.l_len = 1;
+    loop {
+        // 安全：fd 是打开的，range 是自己的
+        if unsafe { libc::fcntl(fd, if wait { libc::F_OFD_SETLKW } else { libc::F_OFD_SETLK }, &range) } == 0 {
+            return Ok(());
+        }
+        let error = io::Error::last_os_error();
+        if error.raw_os_error() != Some(libc::EINTR) {
+            return Err(error);
+        }
+    }
+}
+
+/// 别的打开（别的进程，或者这个进程里别的 fd）在 `fd` 的文件 `[at, at + length)` 上有没有和 `kind`（F_RDLCK、F_WRLCK）冲突的 OFD 锁
+pub(crate) fn held_elsewhere(fd: RawFd, at: i64, length: i64, kind: libc::c_short) -> io::Result<bool> {
+    // 安全：flock 是自己的内存，全填 0 再设要的几项
+    let mut range: libc::flock = unsafe { std::mem::zeroed() };
+    range.l_type = kind;
+    range.l_whence = libc::SEEK_SET as libc::c_short;
+    range.l_start = at;
+    range.l_len = length;
+    // 安全：fd 是打开的，range 是自己的
+    if unsafe { libc::fcntl(fd, libc::F_OFD_GETLK, &mut range) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(range.l_type != libc::F_UNLCK)
+}
+
+/// 文件身份散列成一个 64 位数：桶取高 12 位，记录从高 14 位开始找。几个进程用的是同一个算法
+fn mix(id: (u64, u64)) -> u64 {
+    (id.0.rotate_left(32) ^ id.1).wrapping_mul(0x9E37_79B9_7F4A_7C15)
+}
+fn bucket_of(id: (u64, u64)) -> usize {
+    (mix(id) >> (64 - 12)) as usize
+}
+fn entry_of(id: (u64, u64)) -> usize {
+    (mix(id) >> (64 - 14)) as usize
+}
+
+impl Shared {
+    /// 打开（没有就建）`path` 这张表：要是这个用户自己的普通文件，长度是 0（刚建的）或者 [`SIZE`]，魔数对得上或者还是 0
+    pub(crate) fn open(path: &std::path::Path) -> io::Result<Shared> {
+        use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+        let file = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .mode(0o600)
+            .custom_flags(libc::O_NOFOLLOW)
+            .open(path)?;
+        let metadata = file.metadata()?;
+        // 安全：geteuid 没有前提
+        if !metadata.file_type().is_file() || metadata.uid() != unsafe { libc::geteuid() } {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        // std 打开的 fd 本来就不给子进程（O_CLOEXEC）：槽的锁不会被子进程带走
+        let file: OwnedFd = file.into();
+        ofd(file.as_raw_fd(), TABLE_BYTE, libc::F_WRLCK, true)?;
+        let prepared = prepare(&file, metadata.len());
+        let _ = ofd(file.as_raw_fd(), TABLE_BYTE, libc::F_UNLCK, false);
+        Ok(Shared {
+            file,
+            base: prepared?,
+            table: Mutex::new(()),
+            slot: OnceLock::new(),
+            hints: Mutex::new(vec![0; BUCKETS]),
+        })
+    }
+
+    fn raw(&self) -> RawFd {
+        self.file.as_raw_fd()
+    }
+
+    fn word(&self, at: usize) -> &AtomicU64 {
+        debug_assert!(at.is_multiple_of(8) && at + 8 <= SIZE);
+        // 安全：at 在映射的 SIZE 个字节里、8 字节对齐（各部分的起点都是 8 的倍数），映射一直在
+        unsafe { &*self.base.add(at).cast::<AtomicU64>() }
+    }
+    /// 槽 `slot` 写过哪几页的第 `word` 个字
+    fn pages(&self, slot: usize, word: usize) -> &AtomicU64 {
+        self.word(PAGES_AT + (slot * PAGE_WORDS + word) * 8)
+    }
+    fn bucket_at(bucket: usize, word: usize) -> usize {
+        BUCKET_AT + (bucket * WORDS + word) * 8
+    }
+    fn bucket(&self, bucket: usize, word: usize) -> &AtomicU64 {
+        self.word(Self::bucket_at(bucket, word))
+    }
+    /// 一项的第几个字：0 设备号、1 inode、2 种类（0 是没用过）、3 往后是掩码
+    fn field_at(entry: usize, field: usize) -> usize {
+        ENTRY_AT + (entry * ENTRY_WORDS + field) * 8
+    }
+    fn field(&self, entry: usize, field: usize) -> &AtomicU64 {
+        self.word(Self::field_at(entry, field))
+    }
+    fn used(&self, entry: usize) -> bool {
+        (0..WORDS).any(|w| self.field(entry, 3 + w).load(Ordering::Acquire) != 0)
+    }
+
+    /// 拿着表锁做 `f`
+    fn locked<R>(&self, f: impl FnOnce() -> R) -> R {
+        let _inside = self.table.lock().unwrap_or_else(PoisonError::into_inner);
+        let held = ofd(self.raw(), TABLE_BYTE, libc::F_WRLCK, true).is_ok();
+        let out = f();
+        if held {
+            let _ = ofd(self.raw(), TABLE_BYTE, libc::F_UNLCK, false);
+        }
+        out
+    }
+
+    /// 这个进程的槽：第一次要的时候拿着表锁一个一个试着占。占到的槽以前的人记过东西（它已经没了），先替它清掉。
+    /// 占槽都在表锁里：别人拿着表锁看「某个槽的锁没了」的时候，没人能同时占它
+    fn slot(&self) -> Option<usize> {
+        *self.slot.get_or_init(|| {
+            let slot = self.locked(|| {
+                let slot = (0..SLOTS).find(|&s| ofd(self.raw(), SLOT_BYTE + s as i64, libc::F_WRLCK, false).is_ok())?;
+                self.forget(slot);
+                Some(slot)
+            });
+            if slot.is_none() && crate::verbose() {
+                eprintln!("几个进程共用的表：{SLOTS} 个槽都有人，这个进程的锁和 section 别的进程看不到");
+            }
+            slot
+        })
+    }
+
+    /// 槽 `slot` 以前的人写过的那几页里，它的位在桶和记录里全擦掉，页图清空（在表锁里）
+    fn forget(&self, slot: usize) {
+        let (word, bit) = (slot / 64, 1u64 << (slot % 64));
+        for w in 0..PAGE_WORDS {
+            let mut pages = self.pages(slot, w).swap(0, Ordering::AcqRel);
+            while pages != 0 {
+                let page = w * 64 + pages.trailing_zeros() as usize;
+                pages &= pages - 1;
+                let (low, high) = (page * 4096, page * 4096 + 4096);
+                // 这一页里有字的桶、项（项 40 个字节，会跨页：两头各往外多算一个）
+                if high > BUCKET_AT && low < ENTRY_AT {
+                    let first = (low.max(BUCKET_AT) - BUCKET_AT) / (WORDS * 8);
+                    let last = (high.min(ENTRY_AT) - BUCKET_AT).div_ceil(WORDS * 8).min(BUCKETS);
+                    for b in first..last {
+                        let at = self.bucket(b, word);
+                        if at.load(Ordering::Relaxed) & bit != 0 {
+                            at.fetch_and(!bit, Ordering::AcqRel);
+                        }
+                    }
+                }
+                if high > ENTRY_AT {
+                    let first = (low.max(ENTRY_AT) - ENTRY_AT) / (ENTRY_WORDS * 8);
+                    let last = ((high - ENTRY_AT) / (ENTRY_WORDS * 8) + 1).min(ENTRIES);
+                    for e in first..last {
+                        let at = self.field(e, 3 + word);
+                        if at.load(Ordering::Relaxed) & bit != 0 {
+                            at.fetch_and(!bit, Ordering::AcqRel);
+                            self.tidy(e);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// 要在 `at` 那个字上点自己的位之前：先在页图里记下这一页（页图只会比实际多，死在中间也清得到）
+    fn mark(&self, slot: usize, at: usize) {
+        let page = at / 4096;
+        let word = self.pages(slot, page / 64);
+        let bit = 1u64 << (page % 64);
+        if word.load(Ordering::Relaxed) & bit == 0 {
+            word.fetch_or(bit, Ordering::AcqRel);
+        }
+    }
+
+    /// 这个进程在 `id` 上有锁了（在上 Mac 的锁之前）
+    pub(crate) fn hint_add(&self, id: (u64, u64)) {
+        let Some(slot) = self.slot() else { return };
+        let bucket = bucket_of(id);
+        let mut counts = self.hints.lock().unwrap_or_else(PoisonError::into_inner);
+        counts[bucket] += 1;
+        if counts[bucket] == 1 {
+            self.mark(slot, Self::bucket_at(bucket, slot / 64));
+            self.bucket(bucket, slot / 64).fetch_or(1 << (slot % 64), Ordering::AcqRel);
+        }
+    }
+
+    /// 这个进程在 `id` 上的锁都放了（在放了 Mac 的锁以后）
+    pub(crate) fn hint_remove(&self, id: (u64, u64)) {
+        let Some(&Some(slot)) = self.slot.get() else { return };
+        let bucket = bucket_of(id);
+        let mut counts = self.hints.lock().unwrap_or_else(PoisonError::into_inner);
+        if counts[bucket] == 0 {
+            return;
+        }
+        counts[bucket] -= 1;
+        if counts[bucket] == 0 {
+            self.bucket(bucket, slot / 64).fetch_and(!(1 << (slot % 64)), Ordering::AcqRel);
+        }
+    }
+
+    /// 别的进程在 `id` 散列到的桶里有没有位（读写之前问，不拿锁）
+    pub(crate) fn others_may_lock(&self, id: (u64, u64)) -> bool {
+        let bucket = bucket_of(id);
+        let mine = self.slot.get().copied().flatten();
+        (0..WORDS).any(|w| {
+            let mut bits = self.bucket(bucket, w).load(Ordering::Acquire);
+            if let Some(slot) = mine.filter(|s| s / 64 == w) {
+                bits &= !(1 << (slot % 64));
+            }
+            bits != 0
+        })
+    }
+
+    /// 在表锁里：从 `id` 散列到的位置往后找这个文件这一种的那一项；没有的话给路上第一个空着的（用过又空了的，或者没用过的）
+    fn find(&self, id: (u64, u64), kind: Kind) -> (Option<usize>, Option<usize>) {
+        let start = entry_of(id);
+        let mut free = None;
+        for step in 0..ENTRIES {
+            let e = (start + step) % ENTRIES;
+            let k = self.field(e, 2).load(Ordering::Acquire);
+            if k == 0 {
+                // 没用过的：再往后不会有这个文件了
+                return (None, free.or(Some(e)));
+            }
+            if !self.used(e) {
+                free = free.or(Some(e));
+            } else if k == kind as u64
+                && self.field(e, 0).load(Ordering::Acquire) == id.0
+                && self.field(e, 1).load(Ordering::Acquire) == id.1
+            {
+                return (Some(e), free);
+            }
+        }
+        (None, free)
+    }
+
+    /// 在表锁里：`entry` 空了、后面一项没用过，就把它和前面挨着的空项都改回没用过，以后找的时候不用走那么远
+    fn tidy(&self, entry: usize) {
+        if self.used(entry) || self.field((entry + 1) % ENTRIES, 2).load(Ordering::Acquire) != 0 {
+            return;
+        }
+        let mut e = entry;
+        loop {
+            self.field(e, 2).store(0, Ordering::Release);
+            e = (e + ENTRIES - 1) % ENTRIES;
+            if e == entry || self.used(e) || self.field(e, 2).load(Ordering::Acquire) == 0 {
+                break;
+            }
+        }
+    }
+
+    /// 这个进程有了 `id` 这一种的东西（第一个）
+    pub(crate) fn record_add(&self, id: (u64, u64), kind: Kind) {
+        let Some(slot) = self.slot() else { return };
+        let full = self.locked(|| {
+            let (found, free) = self.find(id, kind);
+            let Some(e) = found.or(free) else { return true };
+            if found.is_none() {
+                self.field(e, 0).store(id.0, Ordering::Release);
+                self.field(e, 1).store(id.1, Ordering::Release);
+                self.field(e, 2).store(kind as u64, Ordering::Release);
+            }
+            self.mark(slot, Self::field_at(e, 3 + slot / 64));
+            self.field(e, 3 + slot / 64).fetch_or(1 << (slot % 64), Ordering::AcqRel);
+            false
+        });
+        if full && crate::verbose() {
+            eprintln!("几个进程共用的表：{ENTRIES} 项都满了，这个文件的 {kind:?} 别的进程看不到");
+        }
+    }
+
+    /// 这个进程 `id` 这一种的东西都没了（最后一个）
+    pub(crate) fn record_remove(&self, id: (u64, u64), kind: Kind) {
+        let Some(&Some(slot)) = self.slot.get() else { return };
+        self.locked(|| {
+            if let (Some(e), _) = self.find(id, kind) {
+                self.field(e, 3 + slot / 64).fetch_and(!(1 << (slot % 64)), Ordering::AcqRel);
+                self.tidy(e);
+            }
+        });
+    }
+
+    /// 别的还在的进程有没有 `id` 这一种的东西。碰到没了的进程（槽的锁没人拿着）的位就擦掉：
+    /// 表锁拿着，这时候没人能占那个槽
+    pub(crate) fn others_have(&self, id: (u64, u64), kind: Kind) -> bool {
+        let mine = self.slot.get().copied().flatten();
+        self.locked(|| {
+            let (Some(e), _) = self.find(id, kind) else { return false };
+            let mut alive = false;
+            for w in 0..WORDS {
+                let mut bits = self.field(e, 3 + w).load(Ordering::Acquire);
+                while bits != 0 {
+                    let bit = bits.trailing_zeros() as usize;
+                    bits &= bits - 1;
+                    let slot = w * 64 + bit;
+                    if Some(slot) == mine {
+                        continue;
+                    }
+                    // 问不出来的当它还在：宁可多挡一次，也不截短别人映射着的文件
+                    if held_elsewhere(self.raw(), SLOT_BYTE + slot as i64, 1, libc::F_WRLCK).unwrap_or(true) {
+                        alive = true;
+                    } else {
+                        self.field(e, 3 + w).fetch_and(!(1 << bit), Ordering::AcqRel);
+                    }
+                }
+            }
+            self.tidy(e);
+            alive
+        })
+    }
+}
+
+/// 拿着表锁：刚建的（长度 0）补到 [`SIZE`]（补的是 0，就是空表），映射，看魔数：
+/// 还是 0（刚建的，或者建的那个进程写魔数之前没了）就写上；不是 0 也不对就是别的东西，不用
+fn prepare(file: &OwnedFd, length: u64) -> io::Result<*mut u8> {
+    let fd = file.as_raw_fd();
+    if length == 0 {
+        // 安全：fd 是打开的
+        if unsafe { libc::ftruncate(fd, SIZE as libc::off_t) } != 0 {
+            return Err(io::Error::last_os_error());
+        }
+    } else if length != SIZE as u64 {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    // 安全：映射 fd 的前 SIZE 个字节，文件有这么长
+    let base =
+        unsafe { libc::mmap(std::ptr::null_mut(), SIZE, libc::PROT_READ | libc::PROT_WRITE, libc::MAP_SHARED, fd, 0) };
+    if base == libc::MAP_FAILED {
+        return Err(io::Error::last_os_error());
+    }
+    // 安全：base 是刚映射的，开头 8 个字节对齐
+    let magic = unsafe { &*base.cast::<AtomicU64>() };
+    match magic.load(Ordering::Acquire) {
+        MAGIC => Ok(base.cast()),
+        0 => {
+            magic.store(MAGIC, Ordering::Release);
+            Ok(base.cast())
+        }
+        _ => {
+            // 安全：刚映射的，没人用
+            unsafe { libc::munmap(base, SIZE) };
+            Err(io::ErrorKind::InvalidData.into())
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 测试自己的表，不碰这个用户真用的那张
+    fn table(name: &str) -> (std::path::PathBuf, Shared) {
+        let folder = std::env::temp_dir().join(format!("keainie-shared-test-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(&folder).unwrap();
+        let path = folder.join("table");
+        let shared = Shared::open(&path).unwrap();
+        (path, shared)
+    }
+
+    const FILE: (u64, u64) = (0x1_0000_0004, 0x0123_4567);
+
+    /// 看「关了、死了以后锁就没了」的两道题一个一个跑：别的测试线程开子进程的那一下，子进程在 exec 之前拿着这个进程所有 fd 的副本
+    /// （exec 时才按 O_CLOEXEC 关），这时候关掉的表，它的锁要等子进程 exec 完才放
+    static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+
+    #[test]
+    fn two_openings_of_one_table_see_each_other() {
+        let (path, a) = table("two");
+        let b = Shared::open(&path).unwrap();
+        assert!(!b.others_have(FILE, Kind::Section));
+        a.record_add(FILE, Kind::Section);
+        // 同一个进程里两次打开：OFD 锁是两个人的，a 的槽对 b 来说是别人还拿着
+        assert!(b.others_have(FILE, Kind::Section));
+        assert!(!a.others_have(FILE, Kind::Section));
+        assert!(!b.others_may_lock(FILE));
+        a.hint_add(FILE);
+        assert!(b.others_may_lock(FILE));
+        assert!(!a.others_may_lock(FILE));
+        a.hint_remove(FILE);
+        assert!(!b.others_may_lock(FILE));
+        a.record_remove(FILE, Kind::Section);
+        assert!(!b.others_have(FILE, Kind::Section));
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn a_closed_table_counts_as_gone_and_its_slot_is_cleaned() {
+        let _one = ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
+        let (path, b) = table("closed");
+        let a = Shared::open(&path).unwrap();
+        a.record_add(FILE, Kind::Section);
+        a.hint_add(FILE);
+        let slot = a.slot().unwrap();
+        drop(a); // fd 关了，槽的锁 Mac 放了：和进程没了一样
+        assert!(b.others_may_lock(FILE), "桶里的位还在，只是多问一次");
+        assert!(!b.others_have(FILE, Kind::Section), "没人拿着的槽当它没了");
+        // 下一个占到这个槽的先把旧位擦掉
+        let c = Shared::open(&path).unwrap();
+        c.record_add((9, 9), Kind::Section);
+        assert_eq!(c.slot(), Some(slot));
+        assert!(!b.others_may_lock(FILE));
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    /// 新占到槽的人只清以前的人写过的那几页：几百项散在各页（项会跨页），清完一项都不能算到新的人头上
+    #[test]
+    fn a_new_owner_of_a_slot_does_not_inherit_old_records() {
+        let _one = ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
+        let (path, b) = table("inherit");
+        let files: Vec<(u64, u64)> = (0..600).map(|i| (3, i)).collect();
+        let a = Shared::open(&path).unwrap();
+        for &id in &files {
+            a.record_add(id, Kind::Section);
+            a.hint_add(id);
+        }
+        let slot = a.slot();
+        drop(a);
+        let c = Shared::open(&path).unwrap();
+        c.record_add((4, 4), Kind::Section);
+        assert_eq!(c.slot(), slot);
+        // c 的槽的锁拿着：旧位没擦掉的话，b 会当成 c 的
+        assert!(files.iter().all(|&id| !b.others_have(id, Kind::Section)));
+        assert!(files.iter().all(|&id| !b.others_may_lock(id)));
+        assert!(b.others_have((4, 4), Kind::Section));
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn records_with_one_start_line_up_and_tidy_back() {
+        let (path, a) = table("probe");
+        let b = Shared::open(&path).unwrap();
+        // 找几个散列到同一个起点的文件，一个挨一个放
+        let start = entry_of(FILE);
+        let same: Vec<(u64, u64)> = (0u64..).map(|i| (7, i)).filter(|&id| entry_of(id) == start).take(3).collect();
+        for &id in &same {
+            a.record_add(id, Kind::Section);
+        }
+        for &id in &same {
+            assert!(b.others_have(id, Kind::Section));
+        }
+        // 拿掉中间的，后面的还找得到；全拿掉以后都变回没用过
+        a.record_remove(same[1], Kind::Section);
+        assert!(b.others_have(same[2], Kind::Section));
+        assert!(!b.others_have(same[1], Kind::Section));
+        a.record_remove(same[2], Kind::Section);
+        a.record_remove(same[0], Kind::Section);
+        for step in 0..3 {
+            assert_eq!(a.field((start + step) % ENTRIES, 2).load(Ordering::Acquire), 0);
+        }
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn something_else_in_the_file_is_not_used() {
+        let (path, a) = table("other");
+        drop(a);
+        std::fs::write(&path, b"not a table").unwrap();
+        assert!(Shared::open(&path).is_err());
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    /// 被 kill -9 的进程（顾问要的测试）：子进程是这个测试程序自己，只跑 [`child_holds`]，记好了打一行再睡；
+    /// 父进程看见它的记录、桶里的位，SIGKILL 它、等它没了，马上再看：记录当它没了，占它的槽的人把位擦掉
+    #[test]
+    fn a_killed_process_leaves_nothing_that_blocks() {
+        use std::io::BufRead;
+        let _one = ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
+        let (path, parent) = table("killed");
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "shared::tests::child_holds", "--nocapture", "--test-threads=1"])
+            .env("KEAINIE_SHARED_TEST_TABLE", &path)
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut lines = io::BufReader::new(child.stdout.take().unwrap()).lines();
+        assert!(lines.any(|line| line.is_ok_and(|l| l.contains("记好了"))));
+        assert!(parent.others_have(FILE, Kind::Section));
+        assert!(parent.others_may_lock(FILE));
+        child.kill().unwrap(); // SIGKILL
+        child.wait().unwrap();
+        assert!(!parent.others_have(FILE, Kind::Section));
+        let next = Shared::open(&path).unwrap();
+        next.hint_add((5, 5));
+        next.hint_remove((5, 5));
+        assert!(!parent.others_may_lock(FILE), "占到那个槽的人擦掉了旧位");
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    /// 上面那道题的子进程；单独跑的时候什么都不做
+    #[test]
+    fn child_holds() {
+        let Some(path) = std::env::var_os("KEAINIE_SHARED_TEST_TABLE") else { return };
+        let table = Shared::open(std::path::Path::new(&path)).unwrap();
+        table.record_add(FILE, Kind::Section);
+        table.hint_add(FILE);
+        println!("记好了");
+        std::thread::sleep(std::time::Duration::from_secs(60));
+    }
+}

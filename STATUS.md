@@ -366,3 +366,4 @@
 | 2026-12-14 | 底座：SQLite 跑起来了：做了文件锁和写到盘上（真 Windows 68 道对 64 道），真程序 32 到 39 / 47，SQLite 建表、两万行、改、删、完整性都对，停在 WAL 要改文件大小 | [ADR 0242](docs/adr/0242-file-locks-for-sqlite.md) |
 | 2026-12-14 | 底座：SQLite 全对了：做了改文件大小（真 Windows 28 道全对），真程序 39 到 46 / 47，只差一道是借来的 Wine 运行库的毛病 | [ADR 0243](docs/adr/0243-file-end-and-allocation.md) |
 | 2026-12-14 | 界面多语言：英文系统里运行日志的最后一行不再半中半英 | [ADR 0213](docs/adr/0213-ui-text-in-replaceable-language-files.md) |
+| 2026-12-14 | 底座：几个底座进程之间看得见彼此的文件锁和映射了：别的程序锁住的地方不许读写、映射着的文件不许截短，程序被强行结束以后马上能用；真 Windows 15 道新题对 12 道 | [ADR 0244](docs/adr/0244-shared-table-between-base-processes.md) |

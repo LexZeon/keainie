@@ -85,8 +85,8 @@ jobs:
           test -s single.tsv
           # 拿探针自己这个 exe 当样本的几道，要在主线程上问的启动时的内存（start_），要接异常的保护页（guard_touch_），
           # 要开线程、建互斥体信号量的（第四十六批 q_sync.h：mutant_、kernel32_abandoned、semaphore_），
-          # 要用 kernel32 建文件、文件夹的真程序文件题（q_fileinfo.h：basic_、rename，ADR 0241；q_eof.h：eof_、alloc_，ADR 0243），只有「整卷」有
-          later='^((NtCreateSection/image|NtMapViewOfSection/(running_image|image_(first|second)_view(_header|_pointer)?|image_tail_after_virtual_size))[[:space:]]|NtQueryVirtualMemory/start_|NtProtectVirtualMemory/guard_touch_|NtWaitForSingleObject/(mutant_|kernel32_abandoned|semaphore_)|NtQueryInformationFile/basic_|NtSetInformationFile/(rename|eof_|alloc_))'
+          # 要用 kernel32 建文件、文件夹的真程序文件题（q_fileinfo.h：basic_、rename，ADR 0241；q_eof.h：eof_、alloc_，ADR 0243；q_shm.h、q_xproc.h：shm_、killed_child，ADR 0244），只有「整卷」有
+          later='^((NtCreateSection/image|NtMapViewOfSection/(running_image|image_(first|second)_view(_header|_pointer)?|image_tail_after_virtual_size))[[:space:]]|NtQueryVirtualMemory/start_|NtProtectVirtualMemory/guard_touch_|NtWaitForSingleObject/(mutant_|kernel32_abandoned|semaphore_)|NtQueryInformationFile/basic_|NtSetInformationFile/(rename|eof_|alloc_|shm_|killed_child)|NtCreateFile/killed_child|NtReadFile/shm_|(NtCreateSection|NtMapViewOfSection)/shm_)'
           diff <(sort single.tsv) <(grep -F -f <(cut -d/ -f1 single.tsv | sort -u | sed 's|$|/|') first.tsv | grep -vE "$later" | sort)
           echo "单题 $(wc -l < single.tsv) 道，和整卷一样"
       - name: 启动时拿到的东西（start.h，不算分）

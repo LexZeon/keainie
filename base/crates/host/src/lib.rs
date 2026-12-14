@@ -23,6 +23,7 @@ pub mod nls;
 pub mod pages;
 pub mod pipes;
 pub mod resume;
+mod shared;
 pub mod unix;
 pub mod unix_libraries;
 pub mod usage;

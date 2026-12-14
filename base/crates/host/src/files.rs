@@ -46,7 +46,7 @@ fn locks() -> std::sync::MutexGuard<'static, std::collections::BTreeMap<(u64, u6
     LOCKS.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-/// 表空了就拿掉，有锁的文件少一个
+/// 表空了就拿掉，有锁的文件少一个；几个进程共用的表里的提示也擦掉（ADR 0244，Mac 上的锁这时已经放了）
 fn forget_if_empty(
     all: &mut std::collections::BTreeMap<(u64, u64), base_nt::lock::Locks>,
     id: (u64, u64),
@@ -56,6 +56,9 @@ fn forget_if_empty(
         all.remove(&id);
         if counted {
             LOCKED_FILES.fetch_sub(1, std::sync::atomic::Ordering::Release);
+        }
+        if let Some(shared) = crate::shared::shared() {
+            shared.hint_remove(id);
         }
     }
 }
@@ -71,7 +74,7 @@ fn open_files() -> std::sync::MutexGuard<'static, std::collections::BTreeMap<(u6
 
 /// 这个进程里还在的文件 section 各有几个（ADR 0243）：（设备号、inode）→ 个数，section 的句柄、视图都还拿着它，最后一个没了才减。
 /// 有的时候文件不能截短（NtSetInformationFile/eof_mapped_shrink、/eof_section_no_view_shrink：没有视图、只剩 section 也不行）。
-/// 别的进程的 section 还看不到
+/// 第一个建了、最后一个没了的时候在几个进程共用的表里记上、擦掉（ADR 0244），别的进程也就不能截短了
 static MAPPED: std::sync::Mutex<std::collections::BTreeMap<(u64, u64), usize>> =
     std::sync::Mutex::new(std::collections::BTreeMap::new());
 
@@ -80,7 +83,14 @@ fn mapped() -> std::sync::MutexGuard<'static, std::collections::BTreeMap<(u64, u
 }
 /// 建了一个这个文件的 section（[`crate::pages::MacSource`]）
 pub(crate) fn mapped_begin(id: (u64, u64)) {
-    *mapped().entry(id).or_insert(0) += 1;
+    let mut all = mapped();
+    let count = all.entry(id).or_insert(0);
+    *count += 1;
+    if *count == 1 {
+        if let Some(shared) = crate::shared::shared() {
+            shared.record_add(id, crate::shared::Kind::Section);
+        }
+    }
 }
 /// 这个文件的一个 section 没了
 pub(crate) fn mapped_end(id: (u64, u64)) {
@@ -89,6 +99,9 @@ pub(crate) fn mapped_end(id: (u64, u64)) {
         *count -= 1;
         if *count == 0 {
             all.remove(&id);
+            if let Some(shared) = crate::shared::shared() {
+                shared.record_remove(id, crate::shared::Kind::Section);
+            }
         }
     }
 }
@@ -652,18 +665,34 @@ impl MacFile {
     }
 
     /// 读写之前看锁（ADR 0242）：别人的独占挡读，别人的锁、自己的共享挡写，答 C0000054。
-    /// 没有文件有锁时只是一次原子读；`at` 要问 Mac 的（当前位置、文件尾）有锁时才问。
-    /// 两个进程之间的还没做：别的进程锁住的地方，这里照样读写（记在困难地图）
+    /// 先看这个进程的表；别的进程的（ADR 0244，NtLockFile/other_process_read_exclusive 这些）看几个进程共用的表里的提示，
+    /// 这个文件的桶里有别的进程的位才问 Mac 这一段有没有别人的 OFD 锁（F_OFD_GETLK）。
+    /// 这个进程里别的文件对象的锁 Mac 也会答，那些这个进程的表都已经算过（Mac 上的锁只会比表里的弱），不会多挡。
+    /// 都没有时是几次原子读；`at` 要问 Mac 的（当前位置、文件尾），要查的时候才问
     fn check_locks(&self, at: impl FnOnce() -> u64, len: u32, write: bool) -> Result<(), Status> {
-        if len == 0 || LOCKED_FILES.load(std::sync::atomic::Ordering::Acquire) == 0 {
+        let Some(id) = self.id.filter(|_| len != 0) else { return Ok(()) };
+        let here = LOCKED_FILES.load(std::sync::atomic::Ordering::Acquire) != 0;
+        let others = crate::shared::shared().is_some_and(|shared| shared.others_may_lock(id));
+        if !here && !others {
             return Ok(());
         }
-        let Some(id) = self.id else { return Ok(()) };
         let at = at();
-        match locks().get(&id) {
-            Some(table) if table.blocks(self.owner, at, u64::from(len), write) => Err(Status::FILE_LOCK_CONFLICT),
-            _ => Ok(()),
+        if here && locks().get(&id).is_some_and(|table| table.blocks(self.owner, at, u64::from(len), write)) {
+            return Err(Status::FILE_LOCK_CONFLICT);
         }
+        if others && self.mac_conflict(at, len, write) {
+            return Err(Status::FILE_LOCK_CONFLICT);
+        }
+        Ok(())
+    }
+
+    /// Mac 上别的打开在 `[at, at + len)` 里有没有挡这次读写的 OFD 锁：读问共享锁、写问独占锁冲不冲突。
+    /// 2^63 以后的部分 Mac 上没锁（[`Self::mac_lock`]），问不出来的当没有
+    fn mac_conflict(&self, at: u64, len: u32, write: bool) -> bool {
+        let Ok(begin) = i64::try_from(at) else { return false };
+        let stop = (u128::from(at) + u128::from(len)).min(i64::MAX as u128) as i64;
+        let kind = if write { libc::F_WRLCK } else { libc::F_RDLCK };
+        stop > begin && crate::shared::held_elsewhere(self.raw(), begin, stop - begin, kind).unwrap_or(false)
     }
 
     /// 这个 fd 现在在 Mac 上叫什么（`man fcntl` 的 F_GETPATH）：改过名的是改过以后的
@@ -878,6 +907,12 @@ impl Storage for MacFile {
         if table.conflicts(&want) {
             return Err(Status::LOCK_NOT_GRANTED);
         }
+        // 这个文件头一回有锁：先在几个进程共用的表里点上提示，再上 Mac 的锁（ADR 0244：先点后锁、先放后擦，别的进程不会漏问）
+        if !counted {
+            if let Some(shared) = crate::shared::shared() {
+                shared.hint_add(id);
+            }
+        }
         let target = if exclusive { Shape::Exclusive } else { Shape::Shared };
         let mut raised = Vec::new();
         for (from, part, shape) in table.shape(self.owner, start, length) {
@@ -925,14 +960,20 @@ impl Storage for MacFile {
     }
 
     /// 改文件尾（ADR 0243）：`ftruncate`，变长的部分读出来是 0（/eof_grow_bytes），当前位置不动（/eof_shrink）。
-    /// 变短时这个进程里有这个文件的 section 答 C0000243（[`MAPPED`]）。APFS 变长不先占盘（稀疏），NTFS 先占；盘不够时答什么还没问
+    /// 变短时这个进程（[`MAPPED`]）或者别的还在的进程（几个进程共用的表，ADR 0244，NtSetInformationFile/killed_child_section）
+    /// 有这个文件的 section 答 C0000243。APFS 变长不先占盘（稀疏），NTFS 先占；盘不够时答什么还没做（/eof_beyond_free_space）
     fn set_end(&self, end: u64) -> Result<(), Status> {
         if !self.regular {
             return Err(Status::NOT_IMPLEMENTED);
         }
         let now = self.stat()?.st_size as u64;
-        if end < now && self.id.is_some_and(|id| mapped().contains_key(&id)) {
-            return Err(Status::USER_MAPPED_FILE);
+        if let Some(id) = self.id.filter(|_| end < now) {
+            let here = mapped().contains_key(&id);
+            if here
+                || crate::shared::shared().is_some_and(|shared| shared.others_have(id, crate::shared::Kind::Section))
+            {
+                return Err(Status::USER_MAPPED_FILE);
+            }
         }
         // 安全：fd 是打开的；end 不超过 16 TB（base_nt::file::set_end 查过），放得进 off_t
         if unsafe { libc::ftruncate(self.raw(), end as libc::off_t) } != 0 {
