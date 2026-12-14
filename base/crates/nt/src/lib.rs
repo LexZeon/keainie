@@ -105,6 +105,8 @@ impl Status {
     pub const OBJECT_NAME_COLLISION: Status = Status(0xC000_0035);
     pub const OBJECT_PATH_NOT_FOUND: Status = Status(0xC000_003A);
     pub const OBJECT_PATH_SYNTAX_BAD: Status = Status(0xC000_003B);
+    /// 改名改到别的盘上（[MS-ERREF] 的 STATUS_NOT_SAME_DEVICE，ADR 0241）
+    pub const NOT_SAME_DEVICE: Status = Status(0xC000_00D4);
     pub const NOT_COMMITTED: Status = Status(0xC000_002D);
     pub const SECTION_TOO_BIG: Status = Status(0xC000_0040);
     pub const INVALID_PAGE_PROTECTION: Status = Status(0xC000_0045);

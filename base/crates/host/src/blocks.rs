@@ -48,6 +48,14 @@ pub trait Blocks: Send + Sync {
     }
 }
 
+/// 栈最下面这一段照真 Windows 一页一页往下长，上面的在建线程时就整块提交（ADR 0241）。
+///
+/// Rosetta 碰到连着几条 push 中途缺页时交不出异常，进程直接退出（「unexpectedly need to EmulateForward on a synchronous
+/// exception」，Lua 官方测试里递归深的 4 个文件实测）；Wine 是整个栈一开始就提交的。程序看得到的不同只有 StackLimit 更低、
+/// 提交的那段更大：保护页还在 StackLimit 下面一页，往下碰还是一页一页长（start_stack_grow），预留的大小不变
+/// （start_stack_bottom），快用完时的摆法照旧。Mac 的匿名内存碰了才真占物理内存，多提交的不花内存。
+pub const STACK_GROWS_BELOW: u64 = 0x1_0000;
+
 /// 栈的大小照文档「Thread Stack Size」取整：预留的取到分配粒度（64 KB）的整数倍，提交的取到页，至少一页；
 /// 提交的不比预留的小，预留的改成提交的取到 1 MB 的整数倍。栈最多长到预留的减一页，最下面那一页留作保护页，
 /// 所以提交的最多是预留的减一页（两个一样大时真 Windows 怎么摆，文档没说，还没问，ADR 0143）。
@@ -82,7 +90,8 @@ where
 
     fn stack(&self, reserve: u64, commit: u64) -> Result<(*mut u8, *mut u8), Error> {
         let bottom = self.space.allocate(0, 0, reserve, MEM_RESERVE, PAGE_READWRITE).map_err(Error::Status)?.start;
-        // stack_sizes 保证提交的加保护页放得下
+        // stack_sizes 保证提交的加保护页放得下；最下面 STACK_GROWS_BELOW 以上的一开始就提交
+        let commit = commit.max(reserve.saturating_sub(STACK_GROWS_BELOW));
         let limit = bottom + reserve - commit;
         let laid = self
             .space

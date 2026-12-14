@@ -19,7 +19,7 @@ fn main() -> std::process::ExitCode {
 
 #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
 fn start() -> Result<std::convert::Infallible, Box<dyn std::error::Error>> {
-    use base_nt::start::{command_line, windows_path, Start};
+    use base_nt::start::{command_line, Start};
     let arguments = std::env::args_os().skip(1).map(|a| a.into_string());
     let mut arguments = arguments.collect::<Result<Vec<String>, _>>().map_err(|a| format!("参数不是 UTF-8：{a:?}"))?;
     // 别的底座开的子进程（ADR 0211）：程序看到的东西从通道拿
@@ -52,7 +52,7 @@ fn start() -> Result<std::convert::Infallible, Box<dyn std::error::Error>> {
         return Err("用法：keainie-base [--ntdll-start] <ntdll.dll> <程序.exe> [参数…]".into());
     };
     let windows = |path: std::path::PathBuf| {
-        let name = path.to_str().and_then(windows_path);
+        let name = base_host::run::windows_name(&path);
         name.ok_or_else(|| format!("路径里有 Windows 不许用的字：{}", path.display()))
     };
     // 找不到文件时在这里就说清楚（以前先读文件，说的是「读不了」）

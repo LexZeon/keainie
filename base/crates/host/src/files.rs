@@ -28,13 +28,33 @@ pub struct MacFile {
     quota: Option<u64>,
     /// 盘的根：列的时候没有 `.`、`..`（根上的 `..` 在 Mac 上是环境外面的文件夹）
     root: bool,
+    /// 盘上的文件、文件夹：在 [`OPEN_FILES`] 里记着（设备号、inode）
+    id: Option<(u64, u64)>,
+}
+
+/// 这个进程开着的盘上的文件，各有几个（ADR 0241）：开着的文件不能被改名盖掉（NtSetInformationFile/rename_replace_open）。
+/// 别的进程开着的还看不到。
+static OPEN_FILES: std::sync::Mutex<std::collections::BTreeMap<(u64, u64), usize>> =
+    std::sync::Mutex::new(std::collections::BTreeMap::new());
+
+fn open_files() -> std::sync::MutexGuard<'static, std::collections::BTreeMap<(u64, u64), usize>> {
+    OPEN_FILES.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 impl Drop for MacFile {
-    /// 删不掉的就留着：不是空的文件夹关上时照样在（NtCreateFile/delete_on_close_folder_not_empty）
+    /// 删不掉的就留着：不是空的文件夹关上时照样在（NtCreateFile/delete_on_close_folder_not_empty）。
+    /// 删的是它现在叫的名字：中间改过名的，删改过以后的（ADR 0241）。
     fn drop(&mut self) {
-        if let Some(path) = &self.remove {
-            let _ = std::fs::remove_file(path).or_else(|_| std::fs::remove_dir(path));
+        if let Some(id) = self.id {
+            let mut open = open_files();
+            match open.get_mut(&id) {
+                Some(1) | None => drop(open.remove(&id)),
+                Some(n) => *n -= 1,
+            }
+        }
+        if let Some(opened_as) = &self.remove {
+            let path = self.mac_path().unwrap_or_else(|_| opened_as.clone());
+            let _ = std::fs::remove_file(&path).or_else(|_| std::fs::remove_dir(&path));
         }
     }
 }
@@ -89,7 +109,7 @@ fn wrap_with(
     root: bool,
 ) -> io::Result<File<MacFile>> {
     // 安全：fd 是打开的，stat 是自己的内存
-    let (flags, mode) = unsafe {
+    let (flags, mode, id) = unsafe {
         let mut stat: libc::stat = std::mem::zeroed();
         if libc::fstat(fd.as_raw_fd(), &mut stat) != 0 {
             return Err(io::Error::last_os_error());
@@ -97,7 +117,7 @@ fn wrap_with(
         if libc::fcntl(fd.as_raw_fd(), libc::F_SETFD, libc::FD_CLOEXEC) != 0 {
             return Err(io::Error::last_os_error());
         }
-        (libc::fcntl(fd.as_raw_fd(), libc::F_GETFL), stat.st_mode)
+        (libc::fcntl(fd.as_raw_fd(), libc::F_GETFL), stat.st_mode, (stat.st_dev as u64, stat.st_ino))
     };
     if flags == -1 {
         return Err(io::Error::last_os_error());
@@ -115,7 +135,11 @@ fn wrap_with(
     };
     let regular = mode & libc::S_IFMT == libc::S_IFREG;
     let always_appends = flags & libc::O_APPEND != 0;
-    Ok(File::new(MacFile { fd, always_appends, remove, regular, pipe, quota, root }, kind))
+    let id = matches!(kind, Kind::Disk { .. } | Kind::Folder).then(|| {
+        *open_files().entry(id).or_default() += 1;
+        id
+    });
+    Ok(File::new(MacFile { fd, always_appends, remove, regular, pipe, quota, root, id }, kind))
 }
 
 /// 一对连着的 Mac 套接字，当管道的两端（ADR 0173）。两个方向都能走；对面关了读到 0，写报 EPIPE。
@@ -385,28 +409,119 @@ fn mac_error(e: io::Error) -> Status {
 
 /// 文档「FILE_BASIC_INFORMATION」：建立、访问、写、改动 4 个时间，再是属性，64 位程序里后面补 4 个字节的 0
 /// （NtQueryAttributesFile/file 的 after）。Mac 上对应生日、访问、修改、状态改动的时间。
-/// 属性：文件夹 0x10，文件 0x20（文档「File Attribute Constants」的 DIRECTORY、ARCHIVE，/folder、/file），
-/// 盘的根还多隐藏、系统（0x16，/drive_root）。只读、隐藏的文件没问过。
 pub fn basic_information(found: &Found) -> [u8; 40] {
     use std::os::macos::fs::MetadataExt;
     let m = &found.metadata;
-    let attributes: u32 = match (found.root, m.is_dir()) {
-        (true, _) => 0x16,
-        (false, true) => 0x10,
-        (false, false) => 0x20,
-    };
     let times = [
         (m.st_birthtime(), m.st_birthtime_nsec()),
         (m.st_atime(), m.st_atime_nsec()),
         (m.st_mtime(), m.st_mtime_nsec()),
         (m.st_ctime(), m.st_ctime_nsec()),
     ];
+    basic_bytes(times, attributes(found.root, m.is_dir()))
+}
+
+/// 属性：文件夹 0x10，文件 0x20（文档「File Attribute Constants」的 DIRECTORY、ARCHIVE，/folder、/file），
+/// 盘的根还多隐藏、系统（0x16，/drive_root）。只读、隐藏的文件没问过。
+fn attributes(root: bool, folder: bool) -> u32 {
+    match (root, folder) {
+        (true, _) => 0x16,
+        (false, true) => 0x10,
+        (false, false) => 0x20,
+    }
+}
+
+/// 4 个时间（秒、纳秒）和属性摆成 40 个字节，最后 4 个是 0
+fn basic_bytes(times: [(i64, i64); 4], attributes: u32) -> [u8; 40] {
     let mut out = [0u8; 40];
     for (i, (seconds, nanos)) in times.into_iter().enumerate() {
         out[i * 8..i * 8 + 8].copy_from_slice(&file_time(seconds, nanos).to_le_bytes());
     }
     out[32..36].copy_from_slice(&attributes.to_le_bytes());
     out
+}
+
+/// 文档「FILE_NETWORK_OPEN_INFORMATION」（NtQueryFullAttributesFile，ADR 0241）：4 个时间、分配量、文件尾各 8 个字节，
+/// 再是属性，后面补 4 个字节的 0，一共 56 个。时间、属性和 [`basic_information`] 一样；分配量、文件尾和第 5 类一样算，
+/// 文件夹都是 0。
+pub fn network_open_information(found: &Found) -> [u8; 56] {
+    use std::os::macos::fs::MetadataExt;
+    let basic = basic_information(found);
+    let m = &found.metadata;
+    let (allocation, end_of_file) = if m.is_dir() { (0, 0) } else { (m.st_blocks() * 512, m.len()) };
+    let mut out = [0u8; 56];
+    out[..32].copy_from_slice(&basic[..32]);
+    out[32..40].copy_from_slice(&allocation.to_le_bytes());
+    out[40..48].copy_from_slice(&end_of_file.to_le_bytes());
+    out[48..52].copy_from_slice(&basic[32..36]);
+    out
+}
+
+/// 改名时只给了一段名字（不带反斜杠）：在 `file` 现在所在的文件夹里找（/rename_simple_name）。
+pub fn beside(file: &File<MacFile>, name: &str) -> Result<Place, Status> {
+    let here = file.storage().mac_path()?;
+    let folder = here.parent().ok_or(Status::ACCESS_DENIED)?;
+    match entry(folder, name) {
+        Some(path) => {
+            let metadata = std::fs::metadata(&path).map_err(mac_error)?;
+            Ok(Place::Found(Found { path, metadata, root: false, read_only: false }))
+        }
+        None => Ok(Place::Missing { folder: folder.to_path_buf(), name: name.to_string(), read_only: false }),
+    }
+}
+
+/// 改名（NtSetInformationFile 第 10 类，ADR 0241）：`file` 改成 `to`，`last` 是程序给的最后一段（只改大小写时要用它）。
+/// 目标已经有了：是这个文件自己（只改大小写）照改；不替换的答 C0000035；是文件夹、开着的答 C0000022
+/// （/rename_exists、/rename_over_folder、/rename_replace_open）。
+/// 不替换时用 `renamex_np` 的 RENAME_EXCL（`man rename`），找和改之间别人建了同名的也不会盖掉。
+/// 不在同一个盘上（EXDEV）答 C00000D4（[MS-ERREF] 的 STATUS_NOT_SAME_DEVICE）。
+pub fn rename(file: &File<MacFile>, to: Place, last: &[u16], replace: bool) -> Result<(), Status> {
+    use std::os::unix::ffi::OsStrExt;
+    use std::os::unix::fs::MetadataExt;
+    let from = file.storage().mac_path()?;
+    let (target, exclusive) = match to {
+        Place::Missing { read_only: true, .. } => return Err(Status::ACCESS_DENIED),
+        Place::Missing { folder, name, .. } => (folder.join(name), true),
+        Place::Found(found) => {
+            let here = std::fs::metadata(&from).map_err(mac_error)?;
+            let folder = found.path.parent().ok_or(Status::ACCESS_DENIED)?.to_path_buf();
+            if found.metadata.dev() == here.dev() && found.metadata.ino() == here.ino() {
+                let name = String::from_utf16(last).map_err(|_| Status::OBJECT_NAME_INVALID)?;
+                (folder.join(name), false)
+            } else if !replace {
+                return Err(Status::OBJECT_NAME_COLLISION);
+            } else if found.metadata.is_dir()
+                || found.read_only
+                || open_files().contains_key(&(found.metadata.dev(), found.metadata.ino()))
+            {
+                return Err(Status::ACCESS_DENIED);
+            } else {
+                (found.path, false)
+            }
+        }
+    };
+    let c =
+        |p: &std::path::Path| std::ffi::CString::new(p.as_os_str().as_bytes()).map_err(|_| Status::OBJECT_NAME_INVALID);
+    let (from, target) = (c(&from)?, c(&target)?);
+    // 安全：两个都是以 0 结尾的字符串
+    let done = unsafe {
+        if exclusive {
+            libc::renamex_np(from.as_ptr(), target.as_ptr(), libc::RENAME_EXCL)
+        } else {
+            libc::rename(from.as_ptr(), target.as_ptr())
+        }
+    };
+    if done == 0 {
+        return Ok(());
+    }
+    let error = io::Error::last_os_error();
+    Err(match error.raw_os_error() {
+        Some(libc::EEXIST) => Status::OBJECT_NAME_COLLISION,
+        Some(libc::EXDEV) => Status::NOT_SAME_DEVICE,
+        Some(libc::ENOENT) => Status::OBJECT_PATH_NOT_FOUND,
+        Some(libc::EACCES | libc::EPERM | libc::ENOTEMPTY | libc::EISDIR | libc::ENOTDIR) => Status::ACCESS_DENIED,
+        _ => status_of(&error),
+    })
 }
 
 /// Windows 的时间：从 1601 年起，以 100 纳秒为单位（文档「FILETIME」）
@@ -449,6 +564,29 @@ pub(crate) fn status_of(error: &io::Error) -> Status {
 }
 
 impl MacFile {
+    /// 这个 fd 现在在 Mac 上叫什么（`man fcntl` 的 F_GETPATH）：改过名的是改过以后的
+    pub(crate) fn mac_path(&self) -> Result<std::path::PathBuf, Status> {
+        use std::os::unix::ffi::OsStrExt;
+        let mut path = vec![0u8; libc::PATH_MAX as usize];
+        // 安全：fd 是打开的，F_GETPATH 要的是 MAXPATHLEN 那么大的地方
+        if unsafe { libc::fcntl(self.raw(), libc::F_GETPATH, path.as_mut_ptr()) } != 0 {
+            return Err(status_of(&io::Error::last_os_error()));
+        }
+        let len = path.iter().position(|&b| b == 0).unwrap_or(path.len());
+        Ok(std::ffi::OsStr::from_bytes(&path[..len]).into())
+    }
+
+    fn stat(&self) -> Result<libc::stat, Status> {
+        // 安全：fd 是打开的，stat 是自己的内存
+        unsafe {
+            let mut stat: libc::stat = std::mem::zeroed();
+            if libc::fstat(self.raw(), &mut stat) != 0 {
+                return Err(status_of(&io::Error::last_os_error()));
+            }
+            Ok(stat)
+        }
+    }
+
     /// 一段一段写完。`once` 写一次：从哪、多少、前面已经写了多少。
     ///
     /// 中途出错就算没写成，哪怕已经写了一部分：只说「写少了」的话，不检查长度的程序会以为写好了。
@@ -605,20 +743,30 @@ impl Storage for MacFile {
             }
             return Ok(base_nt::pipe::standard(quota, readable.max(0) as u64));
         }
-        // 安全：fd 是打开的，stat 是自己的内存
-        let stat = unsafe {
-            let mut stat: libc::stat = std::mem::zeroed();
-            if libc::fstat(self.raw(), &mut stat) != 0 {
-                return Err(status_of(&io::Error::last_os_error()));
-            }
-            stat
-        };
+        let stat = self.stat()?;
         let (allocation, end_of_file, links, directory) = match stat.st_mode & libc::S_IFMT {
             libc::S_IFREG => (stat.st_blocks as u64 * 512, stat.st_size as u64, u32::from(stat.st_nlink), false),
             libc::S_IFDIR => (0, 0, 1, true),
             _ => return Err(Status::NOT_IMPLEMENTED),
         };
         Ok(Standard { allocation, end_of_file, links, delete_pending: false, directory })
+    }
+
+    /// 基本信息（第 4 类，ADR 0241）：和按名字查的一样算（[`basic_information`]）。管道、终端没问过
+    fn basic(&self) -> Result<[u8; 40], Status> {
+        let stat = self.stat()?;
+        let folder = match stat.st_mode & libc::S_IFMT {
+            libc::S_IFREG => false,
+            libc::S_IFDIR => true,
+            _ => return Err(Status::NOT_IMPLEMENTED),
+        };
+        let times = [
+            (stat.st_birthtime, stat.st_birthtime_nsec),
+            (stat.st_atime, stat.st_atime_nsec),
+            (stat.st_mtime, stat.st_mtime_nsec),
+            (stat.st_ctime, stat.st_ctime_nsec),
+        ];
+        Ok(basic_bytes(times, attributes(self.root, folder)))
     }
 
     /// 读文件夹：另开一个 fd 给 `fdopendir`（`man fdopendir`：它接管这个 fd，从 fd 当前的位置读，所以先 `rewinddir`），

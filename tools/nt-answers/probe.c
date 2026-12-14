@@ -10,6 +10,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <stddef.h>
 #ifdef _MSC_VER /* MSVC 没有 cpuid.h，用 intrin.h 的 __cpuid（文档「__cpuid, __cpuidex」） */
 #include <intrin.h>
 static unsigned cpuid_top(unsigned leaf) { int r[4]; __cpuid(r, (int)leaf); return (unsigned)r[0]; }
@@ -424,6 +425,7 @@ static HANDLE open_nul(void) { return CreateFileW(L"NUL", GENERIC_READ | GENERIC
 #include "q_attributes.h"
 #include "q_create.h"
 #include "q_open.h"
+#include "q_fileinfo.h"
 
 static void q_file(void)
 {
@@ -810,14 +812,15 @@ int main(void)
     swprintf(dir, MAX_PATH * 2, L"%lskeainie-answers-%lu", tmp, GetCurrentProcessId());
     if (!CreateDirectoryW(dir, NULL)) { fprintf(stderr, "建不了临时文件夹\n"); return 2; }
     if (dll) { missing = single(dll); delete_images(); DeleteFileW(test_file()); RemoveDirectoryW(dir); return missing; }
-    /* 只问一组（本机先试、对底座单问）：开子进程、列文件夹、同时等几个、信号量和互斥体、全局原子 */
+    /* 只问一组（本机先试、对底座单问）：开子进程、列文件夹、同时等几个、信号量和互斥体、全局原子、真程序要的文件信息 */
     if (only) {
-        int known = !wcscmp(only, L"CreateProcess") || !wcscmp(only, L"NtQueryDirectoryFile") || !wcscmp(only, L"NtWaitForMultipleObjects") || !wcscmp(only, L"Sync") || !wcscmp(only, L"Atom");
+        int known = !wcscmp(only, L"CreateProcess") || !wcscmp(only, L"NtQueryDirectoryFile") || !wcscmp(only, L"NtWaitForMultipleObjects") || !wcscmp(only, L"Sync") || !wcscmp(only, L"Atom") || !wcscmp(only, L"FileInfo");
         if (!wcscmp(only, L"CreateProcess")) { q_spawn(); q_env(); }
         if (!wcscmp(only, L"NtQueryDirectoryFile")) { q_listdir(); DeleteFileW(test_file()); }
         if (!wcscmp(only, L"NtWaitForMultipleObjects")) q_waitmany();
         if (!wcscmp(only, L"Sync")) q_sync();
         if (!wcscmp(only, L"Atom")) q_atom();
+        if (!wcscmp(only, L"FileInfo")) { q_fileinfo(); DeleteFileW(test_file()); }
         RemoveDirectoryW(dir);
         if (!known) { fprintf(stderr, "没有这一组\n"); return 2; }
         printf("END\tok\n");
@@ -825,6 +828,8 @@ int main(void)
     }
     q_close(); q_memory(); q_sections(); q_images(); q_image(); q_image_copy(); q_start_memory(); q_guard(); q_file(); q_write(); q_read(); q_pipe(); q_position_query(); q_position_set(); q_listdir(); q_wait(); q_waitmany(); q_sync(); q_atom(); q_delay(); q_object_query(); q_object_set(); q_link(); q_registry(); q_info();
     q_directory(); q_open_section(); q_event(); q_open_key_ex(); q_thread(); q_dup(); q_terminate(); q_spawn(); q_env(); q_fsctl(); q_exception();
+    /* 真程序要的文件题（ADR 0241）放在最后：它改名、删掉测试文件，放前面会改了后面文件题看到的（NTFS 给新建的小文件的分配量不一样） */
+    q_fileinfo();
     delete_images(); DeleteFileW(test_file());
     RemoveDirectoryW(dir);
     printf("END\tok\n");

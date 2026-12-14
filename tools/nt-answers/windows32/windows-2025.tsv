@@ -1680,4 +1680,27 @@ exception/stack_overflow_process	exit=0
 exception/stack_guarantee	ok=1 main=0 new_thread=0
 exception/stack_guarantee_after_set	odd=3000 small=1000
 exception/unhandled_with_filter	exit=e0000042
+NtQueryFullAttributesFile/file	00000000 alloc=1000 eof=8 attributes=20 after=0 same_times=1 tail=1
+NtQueryFullAttributesFile/folder	00000000 alloc=c000 eof=c000 attributes=10 after=0 same_times=1 tail=1
+NtQueryFullAttributesFile/missing	C0000034 untouched=0
+NtQueryFullAttributesFile/missing_folder	C000003A untouched=0
+NtQueryFullAttributesFile/null_buffer	C0000005
+NtQueryInformationFile/basic_file	00000000 info=28 attributes=20 after=0 same_times=1 tail=1
+NtQueryInformationFile/basic_short	C0000004 untouched=1
+NtQueryInformationFile/basic_long	00000000 info=28 attributes=20 after=0 same_times=1 tail=1
+NtQueryInformationFile/basic_folder	00000000 info=28 attributes=10 after=0 same_times=1 tail=1
+NtQueryInformationFile/basic_without_read_attributes	C0000022 untouched=1
+NtSetInformationFile/rename	00000000 info=0 old=0 new=1 text=abc
+NtSetInformationFile/rename_after_close	old=0 new=1
+NtSetInformationFile/rename_simple_name	00000000 info=0 old=0 new=1
+NtSetInformationFile/rename_exists	C0000035 info=a5a5 old=1 text=xyz
+NtSetInformationFile/rename_exists_replace	00000000 info=0 old=0 text=abc
+NtSetInformationFile/rename_replace_open	C0000022 old=1 text=xyz
+NtSetInformationFile/rename_without_delete	C0000022 old=1 new=0
+NtSetInformationFile/rename_short	C0000004 old=1 new=0
+NtSetInformationFile/rename_name_past_length	C000000D old=1 new=0
+NtSetInformationFile/rename_missing_folder	C000003A old=1
+NtSetInformationFile/rename_over_folder	C0000022 old=1
+NtSetInformationFile/rename_case_only	00000000 info=0 there=1
+NtSetInformationFile/rename_folder	00000000 info=0 old=0 new=1
 END	ok

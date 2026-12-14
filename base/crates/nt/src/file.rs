@@ -11,6 +11,7 @@ use std::sync::{Mutex, PoisonError};
 pub const FILE_READ_DATA: u32 = 0x1;
 pub const FILE_WRITE_DATA: u32 = 0x2;
 pub const FILE_APPEND_DATA: u32 = 0x4;
+pub const FILE_READ_ATTRIBUTES: u32 = 0x80;
 pub const FILE_EXECUTE: u32 = 0x20;
 /// 文档「Synchronization Object Security and Access Rights」。
 pub const EVENT_MODIFY_STATE: u32 = 0x2;
@@ -212,6 +213,11 @@ pub trait Storage {
     }
     /// 查文件的标准信息（第 5 类）。问过的只有普通文件、文件夹（第四十一批）；别的先答「还没做」。
     fn standard(&self) -> Result<Standard, Status> {
+        Err(Status::NOT_IMPLEMENTED)
+    }
+    /// 查文件的基本信息（第 4 类，文档「FILE_BASIC_INFORMATION」）：4 个时间、属性，再是 4 个字节的 0，一共 40 个字节。
+    /// 管道、控制台这种还没问过，答「还没做」。
+    fn basic(&self) -> Result<[u8; 40], Status> {
         Err(Status::NOT_IMPLEMENTED)
     }
     /// 文件夹里现在有的，包括 `.`、`..`，不用排序（列文件夹，[`crate::listing`]）。只有文件夹会叫到。
@@ -572,6 +578,10 @@ pub fn query_volume<H: Host>(
 pub const FILE_POSITION_INFORMATION: u32 = 14;
 /// 5 是标准信息（FileStandardInformation），只能查
 pub const FILE_STANDARD_INFORMATION: u32 = 5;
+/// 4 是基本信息（FileBasicInformation）
+pub const FILE_BASIC_INFORMATION: u32 = 4;
+/// 10 是改名（FileRenameInformation），只能设
+pub const FILE_RENAME_INFORMATION: u32 = 10;
 const FILE_MAXIMUM_INFORMATION: u32 = 84;
 
 /// `NtQueryInformationFile`、`NtSetInformationFile` 的参数（两个调用一样）
@@ -628,11 +638,17 @@ pub fn query<H: Host>(
     let size = |class| match class {
         FILE_POSITION_INFORMATION => Some(8),
         FILE_STANDARD_INFORMATION => Some(24),
+        FILE_BASIC_INFORMATION => Some(40),
         _ => None,
     };
     let file = information_file(handles, memory, call, size, |at, len| memory.can_write(at, len as usize))?;
+    // 基本信息要读属性的权限，没有答 C0000022（/basic_without_read_attributes）；当前位置不要（/position_attributes_only）
+    if call.class == FILE_BASIC_INFORMATION && handles.get(call.file)?.access & FILE_READ_ATTRIBUTES == 0 {
+        return Err(Status::ACCESS_DENIED);
+    }
     Ok(match call.class {
         FILE_POSITION_INFORMATION => file.storage().position().to_le_bytes().to_vec(),
+        FILE_BASIC_INFORMATION => file.storage().basic()?.to_vec(),
         _ => file.storage().standard()?.bytes().to_vec(),
     })
 }
@@ -652,9 +668,92 @@ pub fn set_position<H: Host>(
     Ok(())
 }
 
+/// 打开着的文件：句柄指着的那个
+pub type OpenFile<H> = std::sync::Arc<File<<H as Host>::File>>;
+
+/// 改名要改成什么（文档「FILE_RENAME_INFORMATION」）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Rename {
+    /// 已经有这个名字时换掉它
+    pub replace: bool,
+    /// 名字从哪个打开的文件夹算起，0 是名字从头写起
+    pub root: Handle,
+    pub name: Vec<u16>,
+}
+
+/// 64 位的 FILE_RENAME_INFORMATION：替换不替换在 0（一个字节的 BOOLEAN，和 4 个字节的 Flags 同一处）、根在 8、
+/// 名字的字节数在 16、名字从 20 起；连补齐一共 24 个字节。
+const RENAME_NAME_AT: usize = 20;
+const RENAME_SIZE: u32 = 24;
+
+/// 从程序给的那块里读出要改成什么。名字比给的长度长：C000000D（没问过，真 Windows 的答案回来以前先这样）。
+pub fn rename_from(bytes: &[u8]) -> Result<Rename, Status> {
+    let field = |at: usize, len: usize| bytes.get(at..at + len).ok_or(Status::INFO_LENGTH_MISMATCH);
+    let replace = field(0, 1)?[0] != 0;
+    let root = u64::from_le_bytes(field(8, 8)?.try_into().unwrap());
+    let size = u32::from_le_bytes(field(16, 4)?.try_into().unwrap()) as usize;
+    let name = bytes.get(RENAME_NAME_AT..RENAME_NAME_AT + size).ok_or(Status::INVALID_PARAMETER)?;
+    Ok(Rename {
+        replace,
+        root: root as Handle,
+        name: name.as_chunks::<2>().0.iter().map(|&c| u16::from_le_bytes(c)).collect(),
+    })
+}
+
+/// `NtSetInformationFile` 改名的前一半：先后照 [`information_file`]，再要句柄有删除的权限（C0000022），最后读名字。
+/// 真的改名（找目标、动 Mac 上的文件）在外面做。
+pub fn rename<H: Host>(
+    handles: &Handles<Object<H>>,
+    memory: &impl Memory,
+    call: FileInformation,
+) -> Result<(OpenFile<H>, Rename), Status> {
+    let size = |class| (class == FILE_RENAME_INFORMATION).then_some(RENAME_SIZE);
+    let file = information_file(handles, memory, call, size, |at, len| memory.can_read(at, len as usize))?;
+    if handles.get(call.file)?.access & DELETE == 0 {
+        return Err(Status::ACCESS_DENIED);
+    }
+    let mut bytes = vec![0; call.length as usize];
+    if !memory.read(call.buffer, &mut bytes) {
+        return Err(Status::ACCESS_VIOLATION);
+    }
+    Ok((file, rename_from(&bytes)?))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn rename_bytes(replace: u8, root: u64, name: &str, extra: usize) -> Vec<u8> {
+        let units: Vec<u16> = name.encode_utf16().collect();
+        let mut bytes = vec![0u8; RENAME_NAME_AT + units.len() * 2 + extra];
+        bytes[0] = replace;
+        bytes[8..16].copy_from_slice(&root.to_le_bytes());
+        bytes[16..20].copy_from_slice(&(units.len() as u32 * 2).to_le_bytes());
+        for (i, u) in units.iter().enumerate() {
+            bytes[RENAME_NAME_AT + i * 2..][..2].copy_from_slice(&u.to_le_bytes());
+        }
+        bytes
+    }
+
+    #[test]
+    fn rename_reads_replace_root_and_name_at_their_offsets() {
+        let got = rename_from(&rename_bytes(1, 0x44, "\\??\\C:\\r1.txt", 0)).unwrap();
+        assert!(got.replace);
+        assert_eq!(got.root, 0x44);
+        assert_eq!(String::from_utf16(&got.name).unwrap(), "\\??\\C:\\r1.txt");
+        // 替换不替换只看第一个字节，后面三个是 Flags 的高位
+        let mut bytes = rename_bytes(0, 0, "a", 4);
+        bytes[1] = 1;
+        assert!(!rename_from(&bytes).unwrap().replace);
+    }
+
+    #[test]
+    fn rename_name_longer_than_what_was_given_is_refused() {
+        let mut bytes = rename_bytes(0, 0, "abcdef", 0);
+        bytes.truncate(RENAME_NAME_AT + 4);
+        assert_eq!(rename_from(&bytes), Err(Status::INVALID_PARAMETER));
+        assert_eq!(rename_from(&bytes[..12]), Err(Status::INFO_LENGTH_MISMATCH));
+    }
 
     #[test]
     fn standard_information_fills_24_bytes_with_zero_padding() {

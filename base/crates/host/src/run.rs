@@ -186,6 +186,13 @@ pub fn base_folder() -> Result<std::path::PathBuf, Error> {
         .ok_or(Error::Unsupported("没有 HOME 环境变量，不知道底座的文件夹放在哪"))
 }
 
+/// Mac 上的路径换成 Windows 的写法：在底座的 C 盘（[`base_folder`] 里的 `drive_c`）里的写成 `C:\…`，别的是 `Z:\…`
+/// （[`base_nt::start::windows_path_in`]，ADR 0241）。`path` 要是 canonicalize 过的。
+pub fn windows_name(path: &Path) -> Option<String> {
+    let c = base_folder().ok().and_then(|folder| std::fs::canonicalize(folder.join("drive_c")).ok());
+    base_nt::start::windows_path_in(path.to_str()?, c.as_deref().and_then(Path::to_str))
+}
+
 fn base_folder_from(var: impl Fn(&str) -> Option<std::ffi::OsString>) -> Option<std::path::PathBuf> {
     let set = |name: &str| var(name).filter(|v| !v.is_empty()).map(std::path::PathBuf::from);
     let root = set("KEAINIE_HOME").or_else(|| set("HOME").map(|home| home.join(".keainie")))?;
@@ -252,7 +259,7 @@ fn system_folder(ntdll: &Path) -> Result<std::path::PathBuf, Error> {
 }
 
 /// ntdll.dll 自己找 dll 时要的盘（ADR 0164）。
-/// - Z: 对 Mac 的 `/`：程序路径、当前文件夹都写成 `Z:\…`（`base_nt::start::windows_path`，和 Wine 一样）。
+/// - Z: 对 Mac 的 `/`：程序路径、当前文件夹不在 C 盘里的都写成 `Z:\…`（[`windows_name`]，和 Wine 一样）。
 /// - C: 对底座自己的文件夹（[`base_folder`] 里的 `drive_c`，里面先建好 `windows`），
 ///   `C:\windows\system32` 只读地挂 ntdll.dll 所在的文件夹：Wine 的 ntdll 照「程序所在文件夹、当前文件夹、
 ///   `C:\windows\system32`、`C:\windows\system`、`C:\windows`」找 kernel32.dll 这些（文档「Dynamic-link library search order」）。

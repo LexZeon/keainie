@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 //! 线程的栈在内存表里（ADR 0143），Windows 代码真的在它上面跑（ADR 0144）：碰到保护页往下长一页，程序收不到异常，
 //! TEB 里的 StackLimit 跟着改。照的是真 Windows 的那道题（tools/nt-answers 的 `NtQueryVirtualMemory/start_stack_grow`）。
+//! 最下面 64 KB 以上建线程时就提交了（ADR 0241），往下长只在最下面那一段。
 #![cfg(target_arch = "x86_64")]
 
 mod common;
@@ -66,7 +67,8 @@ fn the_stack_grows_when_windows_code_touches_its_guard_page() {
     // 文档「NT_TIB」：第 2、3 项是栈的最高处和最低处
     let teb = thread.teb().cast::<u64>();
     let (base, limit) = unsafe { (*teb.add(1), *teb.add(2)) };
-    assert_eq!(base - limit, PAGE, "最上面提交一页");
+    // 文件头只要提交一页；底座把最下面 64 KB 以上的一开始就提交了（ADR 0241：Rosetta 碰到 push 中途缺页交不出异常）
+    assert_eq!(base - limit, 0x20_0000 - base_host::blocks::STACK_GROWS_BELOW, "最下面 64 KB 以上一开始就提交");
     assert_eq!(calls.space.query(limit - PAGE).unwrap().protect, PAGE_READWRITE | PAGE_GUARD);
     assert_eq!(base - calls.space.query(limit).unwrap().allocation_base, 0x20_0000, "预留的是文件头里写的");
 

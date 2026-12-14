@@ -124,8 +124,25 @@ fn wide(text: &str) -> Result<Vec<u8>, Error> {
 ///
 /// 名字里有 Windows 不许用的字时返回 None（文档「Naming Files, Paths, and Namespaces」）：照抄过去，程序会当成别的路径。
 pub fn windows_path(path: &str) -> Option<String> {
+    windows_path_in(path, None)
+}
+
+/// 同 [`windows_path`]，`drive_c` 是 C 盘对的 Mac 文件夹：在它里面的写成 `C:\…`（ADR 0241）。和 Wine 一样挑最深的那个盘：
+/// 在 C 盘里跑的程序，当前文件夹是 `C:\…`，`/dev/null` 这种写法找的是 `C:\dev\null`，不会碰到 Mac 自己的。
+pub fn windows_path_in(path: &str, drive_c: Option<&str>) -> Option<String> {
     let forbidden = |c: char| c < ' ' || r#"<>:"\|?*"#.contains(c);
-    (path.starts_with('/') && !path.contains(forbidden)).then(|| format!("Z:{}", path.replace('/', r"\")))
+    if !path.starts_with('/') || path.contains(forbidden) {
+        return None;
+    }
+    let in_c = drive_c.map(|c| c.trim_end_matches('/')).filter(|c| !c.is_empty()).and_then(|c| {
+        let rest = path.strip_prefix(c)?;
+        (rest.is_empty() || rest.starts_with('/')).then_some(rest)
+    });
+    Some(match in_c {
+        Some("") => r"C:\".to_string(),
+        Some(rest) => format!("C:{}", rest.replace('/', r"\")),
+        None => format!("Z:{}", path.replace('/', r"\")),
+    })
 }
 
 /// 把一个个参数拼成一行命令行，程序那边拆开以后和原来一样。
@@ -349,6 +366,15 @@ mod tests {
     #[test]
     fn mac_paths_become_windows_paths() {
         assert_eq!(windows_path("/").as_deref(), Some(r"Z:\"));
+        let c = Some("/Users/某人/.keainie/base/drive_c");
+        assert_eq!(windows_path_in("/Users/某人/.keainie/base/drive_c", c).as_deref(), Some(r"C:\"));
+        assert_eq!(windows_path_in("/Users/某人/.keainie/base/drive_c/a b/x.exe", c).as_deref(), Some(r"C:\a b\x.exe"));
+        assert_eq!(
+            windows_path_in("/Users/某人/.keainie/base/drive_cc/x.exe", c).as_deref(),
+            Some(r"Z:\Users\某人\.keainie\base\drive_cc\x.exe")
+        );
+        assert_eq!(windows_path_in("/tmp/x.exe", c).as_deref(), Some(r"Z:\tmp\x.exe"));
+        assert_eq!(windows_path_in("/Users/某人/.keainie/base/drive_c/a|b", c), None);
         assert_eq!(windows_path("/Users/某人/a b.exe").as_deref(), Some(r"Z:\Users\某人\a b.exe"));
         for bad in ["relative", "", r"/a\b", "/a:b", "/a\"b", "/a\nb", "/a?"] {
             assert_eq!(windows_path(bad), None, "{bad}");

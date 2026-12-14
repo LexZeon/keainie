@@ -1256,8 +1256,15 @@ const MEMORY_CALLS: [&str; 8] = [
 ];
 /// 第四十六批（q_sync.h）里名字算在 NtWaitForSingleObject 下的几道：要开线程、建互斥体信号量，single.c 那个什么都不导入的小 dll 问不了，
 /// 只在「整卷」里问（answers.yml 的 later 也跳过这几道），底座的答案由整卷和 tests/semaphores.rs 对照（ADR 0216）
-const SYNC_IN_THE_WHOLE_PROBE: &[&str] =
-    &["NtWaitForSingleObject/mutant_", "NtWaitForSingleObject/kernel32_abandoned", "NtWaitForSingleObject/semaphore_"];
+const SYNC_IN_THE_WHOLE_PROBE: &[&str] = &[
+    "NtWaitForSingleObject/mutant_",
+    "NtWaitForSingleObject/kernel32_abandoned",
+    "NtWaitForSingleObject/semaphore_",
+    // q_fileinfo.h（ADR 0241）：按句柄查基本信息、改名，放在整卷最后问（改名、删掉测试文件），single.c 不问；
+    // 底座的答案由整卷对照（answers.yml 的 later 也跳过这几道）
+    "NtQueryInformationFile/basic_",
+    "NtSetInformationFile/rename",
+];
 /// 拿探针自己这个 exe 当样本的几道，只有「整卷」答得了（.github/workflows/answers.yml 的 later 也是这几道）
 const ONLY_IN_THE_WHOLE_PROBE: &[&str] = &[
     "NtCreateSection/image",

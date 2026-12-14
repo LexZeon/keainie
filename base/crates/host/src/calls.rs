@@ -452,6 +452,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             "NtQueryInformationToken" => Self::query_token,
             "NtQueryVolumeInformationFile" => Self::query_volume,
             "NtQueryAttributesFile" => Self::query_attributes,
+            "NtQueryFullAttributesFile" => Self::query_full_attributes,
             "NtOpenFile" => Self::open_file,
             "NtCreateFile" => Self::create_file,
             "NtCreateNamedPipeFile" => Self::create_named_pipe,
@@ -1628,6 +1629,16 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// 文档「NtQueryAttributesFile」的 2 个参数：OBJECT_ATTRIBUTES、放在哪（ADR 0157）。不成的时候答案一个字节都不动。
     fn query_attributes(&self, a: &Arguments) -> Status {
+        self.attributes_by_name(a, |found| crate::files::basic_information(found).to_vec())
+    }
+
+    /// 文档「NtQueryFullAttributesFile」：同 NtQueryAttributesFile，答的是 FILE_NETWORK_OPEN_INFORMATION（ADR 0241）
+    fn query_full_attributes(&self, a: &Arguments) -> Status {
+        self.attributes_by_name(a, |found| crate::files::network_open_information(found).to_vec())
+    }
+
+    /// 按名字查属性的两个调用：参数是 OBJECT_ATTRIBUTES 和放答案的地方
+    fn attributes_by_name(&self, a: &Arguments, answer: impl Fn(&crate::files::Found) -> Vec<u8>) -> Status {
         let query = || {
             let found = match base_nt::dos::parse(&Name::read(&self.memory, a.get(0))?)? {
                 // NUL 设备不答这个（/nul）
@@ -1636,9 +1647,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 base_nt::dos::Target::Pipe(_) => return Err(Status::NOT_IMPLEMENTED),
                 base_nt::dos::Target::File(path) => crate::files::find(&self.drives, &path)?,
             };
-            let answer = crate::files::basic_information(&found);
             // 放在哪是空的：C0000005（/null_buffer）
-            if !self.memory.write(a.get(1), &answer) {
+            if !self.memory.write(a.get(1), &answer(&found)) {
                 return Err(Status::ACCESS_VIOLATION);
             }
             Ok(())
@@ -3339,10 +3349,31 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     fn set_file_information(&self, a: &Arguments) -> Status {
         let call = Self::information(a);
-        match file::set_position(&self.handles, &self.memory, call) {
+        let done = match call.class {
+            file::FILE_RENAME_INFORMATION => self.rename(call),
+            _ => file::set_position(&self.handles, &self.memory, call),
+        };
+        match done {
             Ok(()) => self.finish(call, 0),
             Err(status) => Self::not_yet("NtSetInformationFile", call, status),
         }
+    }
+
+    /// 改名（ADR 0241）：名字照打开文件的规矩找（[`base_nt::dos::parse`]，从一个打开的文件夹算起的还没做），
+    /// 只能改成盘上的文件；只有一段、不带反斜杠的，在原来的文件夹里改（/rename_simple_name）。成功时 Information 是 0。
+    fn rename(&self, call: FileInformation) -> Result<(), Status> {
+        let (opened, to) = file::rename(&self.handles, &self.memory, call)?;
+        if to.root == 0 && !to.name.is_empty() && !to.name.contains(&u16::from(b'\\')) {
+            let name = String::from_utf16(&to.name).map_err(|_| Status::OBJECT_NAME_INVALID)?;
+            return crate::files::rename(&opened, crate::files::beside(&opened, &name)?, &to.name, to.replace);
+        }
+        let name = Name { root: to.root, text: Some(to.name), flags: base_nt::names::OBJ_CASE_INSENSITIVE };
+        let path = match base_nt::dos::parse(&name)? {
+            base_nt::dos::Target::File(path) => path,
+            _ => return Err(Status::ACCESS_DENIED),
+        };
+        let last = path.parts.last().cloned().unwrap_or_default();
+        crate::files::rename(&opened, crate::files::locate(&self.drives, &path)?, &last, to.replace)
     }
 }
 

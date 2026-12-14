@@ -84,8 +84,9 @@ jobs:
           ./answers.exe single single.dll | tr -d '\r' > single.tsv
           test -s single.tsv
           # 拿探针自己这个 exe 当样本的几道，要在主线程上问的启动时的内存（start_），要接异常的保护页（guard_touch_），
-          # 要开线程、建互斥体信号量的（第四十六批 q_sync.h：mutant_、kernel32_abandoned、semaphore_），只有「整卷」有
-          later='^((NtCreateSection/image|NtMapViewOfSection/(running_image|image_(first|second)_view(_header|_pointer)?|image_tail_after_virtual_size))[[:space:]]|NtQueryVirtualMemory/start_|NtProtectVirtualMemory/guard_touch_|NtWaitForSingleObject/(mutant_|kernel32_abandoned|semaphore_))'
+          # 要开线程、建互斥体信号量的（第四十六批 q_sync.h：mutant_、kernel32_abandoned、semaphore_），
+          # 要用 kernel32 建文件、文件夹的真程序文件题（q_fileinfo.h：basic_、rename，ADR 0241），只有「整卷」有
+          later='^((NtCreateSection/image|NtMapViewOfSection/(running_image|image_(first|second)_view(_header|_pointer)?|image_tail_after_virtual_size))[[:space:]]|NtQueryVirtualMemory/start_|NtProtectVirtualMemory/guard_touch_|NtWaitForSingleObject/(mutant_|kernel32_abandoned|semaphore_)|NtQueryInformationFile/basic_|NtSetInformationFile/rename)'
           diff <(sort single.tsv) <(grep -F -f <(cut -d/ -f1 single.tsv | sort -u | sed 's|$|/|') first.tsv | grep -vE "$later" | sort)
           echo "单题 $(wc -l < single.tsv) 道，和整卷一样"
       - name: 启动时拿到的东西（start.h，不算分）
@@ -125,6 +126,15 @@ jobs:
               cat "$t.tsv"
               echo "==== 答案结束 ===="
           done
+      - name: 真程序（Lua、SQLite，探路，不算分，ADR 0241）
+        # 从官网下载源码、核对校验值、用运行器的 gcc 编，跑 tools/real-programs 的题；只打和机器无关的
+        continue-on-error: true
+        run: |
+          CC=gcc tools/real-programs/build.sh real
+          tools/real-programs/run.sh real > real.tsv || true
+          echo "==== 答案 real ${{ matrix.os }} ===="
+          cat real.tsv
+          echo "==== 答案结束 ===="
       - name: 底座第 ① 关的 exe 在真 Windows 上也打印这一行、退出 0（文件、管道、控制台）
         run: |
           CC=gcc tools/nt-answers/answers.sh build-hello hello.exe
