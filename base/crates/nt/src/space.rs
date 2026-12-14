@@ -526,16 +526,13 @@ impl<P: Pages> Space<P> {
         drop(self.kept());
         let mac_size = up(size, self.pages.page_size());
         // 映像自己占着的地方直接盖上去
-        // 程序放掉后底座留着的地方（ADR 0219）也直接盖上去；不指定地址的先从那里挑
+        // 别的指定地址的先整段占下来（底座留着的地方直接拿，缺的向 Mac 要，ADR 0219）再盖；不指定地址的先从留着的地方挑
         let map = |at: Option<u64>| match at {
-            Some(at) if self.use_kept(&(at..at + mac_size)) || self.use_spare(&(at..at + mac_size)) => {
+            Some(at) if self.use_kept(&(at..at + mac_size)) || self.hold(&(at..at + mac_size)) => {
                 self.pages.map_over(at, mac_size, section.source(), offset)
             }
-            Some(at) => {
-                self.give_up_spare(&(at..at + mac_size));
-                self.pages.map(Some(at), mac_size, section.source(), offset)
-            }
-            None => match self.spare_room(mac_size) {
+            Some(_) => None,
+            None => match self.spare_room(mac_size, call.top_down) {
                 Some(at) => self.pages.map_over(at, mac_size, section.source(), offset),
                 None => self.pages.map(None, mac_size, section.source(), offset),
             },
@@ -649,11 +646,8 @@ impl<P: Pages> Space<P> {
             regions.insert(at, Region::new(&range, PAGE_NOACCESS, None));
             return Some((range, true));
         }
-        // 底座留着的地方（ADR 0219）直接拿出来占，不然不指定地址的会从那里挑到它
-        if !self.use_spare(&range) {
-            self.pages.reserve(Some(at), range.end - at)?;
-        }
-        Some((range, false))
+        // 底座留着的地方（ADR 0219）直接拿出来占，不然不指定地址的会从那里挑到它；缺的向 Mac 要
+        self.hold(&range).then_some((range, false))
     }
 
     /// 映像占着的地方（[`Space::kept`]）。映像已经没了的，顺手放回底座留着的地方（ADR 0219）。
@@ -804,7 +798,7 @@ impl<P: Pages> Space<P> {
     ) -> Result<Range<u64>, Status> {
         let at = if highest == HIGHEST {
             let mac_size = up(size, self.pages.page_size());
-            match self.spare_room(mac_size) {
+            match self.spare_room(mac_size, top_down) {
                 Some(at) => at,
                 None => self.pages.reserve(None, mac_size).ok_or(Status::NO_MEMORY)?,
             }
@@ -849,12 +843,8 @@ impl<P: Pages> Space<P> {
         let shared = regions.range(range.end..up(range.end, mac)).next().is_some();
         let end = if shared { down(range.end, mac) } else { up(range.end, mac) };
         self.give_up_kept(&(range.start..end));
-        if end > range.start && !self.use_spare(&(range.start..end)) {
-            // 只有一部分是留着的：那部分先还给 Mac，整段一起向 Mac 要
-            self.give_up_spare(&(range.start..end));
-            if self.pages.reserve(Some(range.start), end - range.start).is_none() {
-                return Err(Status::CONFLICTING_ADDRESSES);
-            }
+        if end > range.start && !self.hold(&(range.start..end)) {
+            return Err(Status::CONFLICTING_ADDRESSES);
         }
         Ok(range)
     }
@@ -1034,49 +1024,74 @@ impl<P: Pages> Space<P> {
         spare.insert(start, end);
     }
 
-    /// `range` 整个在留着的地方里：拿出来给程序用（Mac 那边已经占着，直接盖上去），答 true
-    fn use_spare(&self, range: &Range<u64>) -> bool {
+    /// 把 `range` 整段占下来给程序用（Mac 那边占着、不许碰）：底座留着的几段直接拿出来，中间缺的向 Mac 要。
+    /// 以前只有一部分留着时，先把留着的还给 Mac 再整段要，中间那一下 Mac 那边别的线程能拿走刚还的（ADR 0219「后来」，顾问审 e2072b3）。
+    /// 缺的哪一段要不到，这次要到的都还回去、留着的不动，答 false。整段在自己那段低地址里的本来就占着
+    fn hold(&self, range: &Range<u64>) -> bool {
+        let own = self.pages.own();
+        if own.start <= range.start && range.end <= own.end {
+            return true;
+        }
         let mut spare = self.spare();
-        let Some((&start, &end)) = spare.range(..=range.start).next_back() else { return false };
-        if end < range.end {
-            return false;
+        let pieces: Vec<Range<u64>> = spare
+            .range(..range.end)
+            .filter(|(_, &end)| end > range.start)
+            .map(|(&start, &end)| start.max(range.start)..end.min(range.end))
+            .collect();
+        let mut gaps = vec![];
+        let mut from = range.start;
+        for piece in pieces.iter().chain([&(range.end..range.end)]) {
+            if from < piece.start {
+                gaps.push(from..piece.start);
+            }
+            from = piece.end;
         }
-        spare.remove(&start);
-        if start < range.start {
-            spare.insert(start, range.start);
+        for (i, gap) in gaps.iter().enumerate() {
+            if self.pages.reserve(Some(gap.start), gap.end - gap.start).is_none() {
+                for got in &gaps[..i] {
+                    self.pages.release(got.start, got.end - got.start);
+                }
+                return false;
+            }
         }
-        if range.end < end {
-            spare.insert(range.end, end);
+        for piece in &pieces {
+            cut_spare(&mut spare, piece);
         }
         true
     }
 
-    /// 留着的地方里挑一块放得下 `size` 的：按 64 KB 对齐，从低往高第一个放得下的，拿出来
-    fn spare_room(&self, size: u64) -> Option<u64> {
-        let at = self.spare().iter().find_map(|(&start, &end)| {
-            let at = up(start, GRANULARITY);
-            at.checked_add(size).filter(|e| *e <= end).map(|_| at)
-        })?;
-        self.use_spare(&(at..at + size)).then_some(at)
-    }
-
-    /// 和 `range` 重叠的留着的地方还给 Mac（程序要的地方只有一部分是留着的，整段要向 Mac 要）
-    fn give_up_spare(&self, range: &Range<u64>) {
+    /// 留着的地方里挑一块放得下 `size` 的，按 64 KB 对齐，拿出来：从低往高第一个放得下的；
+    /// `top_down`（MEM_TOP_DOWN，文档「VirtualAlloc」：放在能放的最高处）从高往低
+    fn spare_room(&self, size: u64, top_down: bool) -> Option<u64> {
         let mut spare = self.spare();
-        let overlapping: Vec<(u64, u64)> =
-            spare.range(..range.end).filter(|(_, &end)| end > range.start).map(|(&start, &end)| (start, end)).collect();
-        for (start, end) in overlapping {
-            spare.remove(&start);
-            let (from, to) = (start.max(range.start), end.min(range.end));
-            self.pages.release(from, to - from);
-            if start < from {
-                spare.insert(start, from);
+        let fits = |(&start, &end): (&u64, &u64)| {
+            if top_down {
+                let at = down(end.checked_sub(size)?, GRANULARITY);
+                (at >= start).then_some(at)
+            } else {
+                let at = up(start, GRANULARITY);
+                at.checked_add(size).filter(|e| *e <= end).map(|_| at)
             }
-            if to < end {
-                spare.insert(to, end);
-            }
-        }
+        };
+        let at = if top_down { spare.iter().rev().find_map(fits) } else { spare.iter().find_map(fits) }?;
+        cut_spare(&mut spare, &(at..at + size)).then_some(at)
     }
+}
+
+/// `range` 整个在留着的一段里：从 `spare` 里切出来，答 true；不在的什么都不动
+fn cut_spare(spare: &mut BTreeMap<u64, u64>, range: &Range<u64>) -> bool {
+    let Some((&start, &end)) = spare.range(..=range.start).next_back() else { return false };
+    if end < range.end {
+        return false;
+    }
+    spare.remove(&start);
+    if start < range.start {
+        spare.insert(start, range.start);
+    }
+    if range.end < end {
+        spare.insert(range.end, end);
+    }
+    true
 }
 
 /// 限定地址的上限时，最高能用到哪里。不合规矩的是 None（NtAllocateVirtualMemory/zero_bits_*）。
@@ -1146,6 +1161,9 @@ mod tests {
         bytes: RefCell<BTreeMap<u64, u8>>,
         /// 每 4 KB 用的是哪个来源的哪里；没有的就在 `bytes` 里
         shared: RefCell<BTreeMap<u64, (FakeSource, u64)>>,
+        /// 设了的话，还给 Mac 的地方马上被 Mac 那边别的线程拿走（ADR 0219「后来」）
+        grab: Cell<bool>,
+        outsiders: RefCell<std::collections::BTreeSet<u64>>,
     }
     #[derive(Debug, Clone, Default)]
     struct FakeSource(Arc<Mutex<BTreeMap<u64, u8>>>);
@@ -1196,7 +1214,10 @@ mod tests {
         fn reserve(&self, at: Option<u64>, size: u64) -> Option<u64> {
             let start = at.unwrap_or(self.next.get());
             assert!(!self.own.contains(&start));
-            if self.each(start, size).any(|p| self.pages.borrow().contains_key(&p)) {
+            if self
+                .each(start, size)
+                .any(|p| self.pages.borrow().contains_key(&p) || self.outsiders.borrow().contains(&p))
+            {
                 return None;
             }
             if at.is_none() {
@@ -1209,6 +1230,9 @@ mod tests {
             assert!(!self.own.contains(&at));
             for page in self.each(at, size) {
                 assert!(self.pages.borrow_mut().remove(&page).is_some(), "还了没占的 {page:#x}");
+            }
+            if self.grab.get() {
+                self.outsiders.borrow_mut().extend(self.each(at, size));
             }
             self.forget(at, size);
         }
@@ -1276,6 +1300,8 @@ mod tests {
             pages: RefCell::default(),
             bytes: RefCell::default(),
             shared: RefCell::default(),
+            grab: Cell::new(false),
+            outsiders: RefCell::default(),
         })
     }
     impl Space<Fake> {
@@ -1465,6 +1491,55 @@ mod tests {
     fn view(section: &Arc<Section<FakeSource>>, s: &Space<Fake>, offset: u64, size: u64, protect: u32) -> Range<u64> {
         let call = MapView { base: 0, zero_bits: 0, commit_size: 0, offset, size, top_down: false, protect };
         s.map_view(section, call).unwrap().0
+    }
+
+    /// 程序要的地方只有一部分是底座留着的（ADR 0219「后来」，顾问审 e2072b3）：留着的那部分不先还给 Mac，只向 Mac 要缺的几段。
+    /// 以前先还再整段要，中间 Mac 那边别的线程拿走刚还的，程序就要不到了（这里的假 Mac 还了马上被拿走）
+    #[test]
+    fn a_partly_spare_range_is_not_handed_back_first() {
+        let s = space(PAGE);
+        let at = s.allocate(0, 0, 0x2_0000, MEM_RESERVE, PAGE_READWRITE).unwrap().start;
+        s.free(at, 0, MEM_RELEASE).unwrap();
+        s.pages.grab.set(true);
+        // 前一半留着、后一半没人用
+        let want = at + 0x1_0000..at + 0x3_0000;
+        assert_eq!(s.allocate(want.start, 0, 0x2_0000, MEM_RESERVE, PAGE_READWRITE), Ok(want.clone()));
+        // 视图也一样：再放掉，留着的是 at..at+3，映射到 at+2..at+4
+        s.free(want.start, 0, MEM_RELEASE).unwrap();
+        let shared = section(0x2_0000, PAGE_READWRITE, false);
+        let call = MapView {
+            base: at + 0x2_0000,
+            zero_bits: 0,
+            commit_size: 0,
+            offset: 0,
+            size: 0x2_0000,
+            top_down: false,
+            protect: 4,
+        };
+        assert_eq!(s.map_view(&shared, call).map(|(range, _)| range), Ok(at + 0x2_0000..at + 0x4_0000));
+        assert!(s.pages.outsiders.borrow().is_empty(), "留着的先还给了 Mac");
+        s.consistent();
+    }
+
+    /// MEM_TOP_DOWN 从底座留着的地方里也挑最高的（文档「VirtualAlloc」：放在能放的最高处；顾问审 e2072b3）。不带的照旧从低往高
+    #[test]
+    fn top_down_takes_the_highest_spare() {
+        let s = space(PAGE);
+        let low = s.allocate(0, 0, 0x2_0000, MEM_RESERVE, PAGE_READWRITE).unwrap();
+        let _between = s.allocate(0, 0, 0x1_0000, MEM_RESERVE, PAGE_READWRITE).unwrap();
+        let high = s.allocate(0, 0, 0x2_0000, MEM_RESERVE, PAGE_READWRITE).unwrap();
+        for range in [&low, &high] {
+            s.free(range.start, 0, MEM_RELEASE).unwrap();
+        }
+        let top = s.allocate(0, 0, 0x1_0000, MEM_RESERVE | MEM_TOP_DOWN, PAGE_READWRITE).unwrap();
+        assert_eq!(top, high.start + 0x1_0000..high.end);
+        let bottom = s.allocate(0, 0, 0x1_0000, MEM_RESERVE, PAGE_READWRITE).unwrap();
+        assert_eq!(bottom, low.start..low.start + 0x1_0000);
+        let shared = section(0x1_0000, PAGE_READWRITE, false);
+        let call =
+            MapView { base: 0, zero_bits: 0, commit_size: 0, offset: 0, size: 0x1_0000, top_down: true, protect: 4 };
+        assert_eq!(s.map_view(&shared, call).unwrap().0, high.start..high.start + 0x1_0000);
+        s.consistent();
     }
 
     /// 视图占满整个 Mac 页，别的块不能挤进来；哪一步内存不够，都什么也不留下。

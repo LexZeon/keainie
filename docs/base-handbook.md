@@ -359,9 +359,10 @@
     **GDI 前一半探路做完了**（[ADR 0222](adr/0222-gdi-first-half-map.md)）：window.c 加了 32 道（库存对象、系统颜色画刷、屏幕和窗口的 DC、BeginPaint、FillRect），
     真 Windows 两版一样；底座上 GetStockObject 就崩（PEB 里没有 GDI 对象表），建窗口那一串也全没做。
     主线轮做完了：archive.rs、steam.rs 的界面文字搬进语言文件（48 个键，ADR 0213 第八轮），检查也改成扫完整个生产代码。
-    **下一轮是定型轮 ①**：上面顾问审 e2072b3 的两处 + image_other_bits 的题。第一条命令：
-    `grep -n "fn give_up_spare\|fn use_spare\|fn spare_room\|fn find_room\|TOP_DOWN" base/crates/nt/src/space.rs base/crates/host/src/calls.rs`。
-    然后：② GDI 对象表 + 库存对象 + 系统颜色画刷 + `NtGdiExtGetObjectW`（ADR 0222「决定」1）。
+    **定型轮 ① 做完了**（[ADR 0223](adr/0223-hold-partly-spare-ranges.md)）：一部分留着的地址整段占下来（只向 Mac 要缺的几段，不再先还再要），
+    MEM_TOP_DOWN 从留着的里挑最高的；32 位 `image_other_bits` 的题改成不带 DYNAMICBASE、放在空着的地方。整卷 1614 / 1679 不变。
+    **下一轮是定型轮 ②**：GDI 对象表 + 库存对象 + 系统颜色画刷 + `NtGdiExtGetObjectW`（ADR 0222「决定」1）。第一条命令：
+    `grep -n "GdiSharedHandleTable\|0xf8\|fn peb\|ONE_PARAM" base/crates/host/src/*.rs | head -20`。
     顾问提醒：对象表的布局（每项 24 字节、类型号怎么编、库存在第 32 + N 项）是 Wine 的 ntgdi.h 定的，进 `base_host::wine` 那张对接表、受版本核对管；
     程序看得见的那层（GetObjectType、GetObject 的结果）照真 Windows 的答案。
     再一个探路轮：建窗口那一串。

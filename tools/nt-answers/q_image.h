@@ -277,8 +277,12 @@ static void q_image_odd(void)
     put4(table(DATA) + 20, get4(table(DATA) + 12)); put4(OPT + 32, 0x20); put4(OPT + 36, 0x20); odd("low_alignment_20");
     put4(OPT + 32, 0x200); put4(OPT + 36, 0x20); odd("low_alignment_two_kinds");
     /* 另一种位数的映像。样本带 DYNAMICBASE，放在哪由系统给这个文件挑；32 位进程里挑的地方偶尔已经有东西，就放到别处、答 40000003
-     * （运行 49108400985、49118319913、49134125811，ADR 0187）。和 image_view 一样换个新文件重来 */
-    wide = !WIDE; sample(0x10000000); odd_again("other_bits", 1); still_wide();
+     * （运行 49108400985、49118319913、49134125811，ADR 0187）。和 image_view 一样换个新文件重来，可换 20 个新文件也有一次全碰上
+     * （2022，ADR 0221 记的）。32 位进程改成不带 DYNAMICBASE、首选基址是刚问过空着的地方（ADR 0223，顾问提的）；64 位进程一直答得一样，不动 */
+    wide = !WIDE;
+    if (WIDE) sample(0x10000000);
+    else { sample(free_place(0x100000)); flag(0, DYNAMIC_BASE); }
+    odd_again("other_bits", 1); still_wide();
 }
 
 /* 八种权限的节各一页，后面四种「共用」的 */

@@ -205,6 +205,7 @@
 | [0220](0220-system-colors.md) | 系统颜色（GetSysColor，Wine 私有子号 6）照真 Windows 2022、2025 默认主题答；两版只有强调色（13、29 号）不一样，照新的那版。画刷、画笔等 GDI |
 | [0221](0221-atoms-pinned-at-the-limit.md) | 原子的引用数到头（同一个名字加到第 65,536 次）就钉住：引用数停在 ffff、标志 1，之后删都答 40000019、一直都在（真 Windows 四卷一样）。截短时取双数字节、截断处写 0，底座本来就对 |
 | [0222](0222-gdi-first-half-map.md) | 探路 GDI 的前一半（游戏窗口要的）：问了真 Windows 库存对象、系统颜色画刷、屏幕和窗口的 DC、BeginPaint、FillRect；底座卡在建窗口之前，GetStockObject 就崩（没给 PEB 里的 GDI 对象表）。先后：GDI 对象表和库存对象 → 建窗口那一串 → DC 和画 |
+| [0223](0223-hold-partly-spare-ranges.md) | 程序要的地址只有一部分是底座留着的：留着的直接拿、只向 Mac 要缺的几段，整段占好再盖，不再先还再要（中间 Mac 能拿走）；MEM_TOP_DOWN 从留着的里挑最高的；32 位 image_other_bits 的题改成不带 DYNAMICBASE、放在空着的地方 |
 | [0214](0214-own-window-layer.md) | 窗口层自己写：底座直接答 win32u 的系统调用，窗口用 AppKit 建，不对接 wineserver 的窗口协议、不借 winemac.drv（第三轮探路实测：最小窗口 49 种系统调用、去掉注册表 276 次请求；慢在 Cocoa 主线程、输入法窗、显示设备刷新，不在请求次数上） | 已采用 |
 | [0213](0213-ui-text-in-replaceable-language-files.md) | 界面文字放进可替换的语言文件（用户 2026-12-13 要的）：给用户看的字和代码分开，每种语言一个纯文本文件，中文是原文和退路、先加英文；App 用苹果的本地化，另认用户自己的语言文件夹；App 读 CLI 只走 `--json`；新字走语言文件，旧字先搬 App 再搬 CLI | 已采用 |
 | [0212](0212-explore-rounds-and-lighter-records.md) | 分探路轮和定型轮（每 4 轮：2 轮底座定型、1 轮探路、1 轮主线；探路在本机分支上做，不推不合并、不走门禁，没成写一行）；只有方向、架构、难改的决定才写新 ADR，小步骤写提交说明或原 ADR 的「后来」；没证据的风险先记 BACKLOG，误关游戏、丢数据照旧插队 | 已采用 |
