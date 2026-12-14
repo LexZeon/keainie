@@ -53,6 +53,34 @@ pub fn text(key: &str, args: &[String]) -> String {
     shared().text(key, args)
 }
 
+/// 运行日志开头的启动记录用的字，按这个进程的语言取（ADR 0213 第十六轮）
+pub fn log_words() -> keainie_core::runlog::Words {
+    run_log_words(shared())
+}
+
+/// 从 `texts` 里取启动记录用的字。keainie_core 和运行时拿不到语言文件，取好了放进启动请求交给它们；
+/// 开关、AVX、手柄原样这几个和诊断报告里的环境设置用同一些字
+fn run_log_words(texts: &Texts) -> keainie_core::runlog::Words {
+    let say = |key: &str| texts.template(key).unwrap_or(key).to_string();
+    keainie_core::runlog::Words {
+        time: say("core.runlog.time"),
+        program: say("core.runlog.program"),
+        args: say("core.runlog.args"),
+        cwd: say("core.runlog.cwd"),
+        settings: say("core.runlog.settings"),
+        vars: say("core.runlog.vars"),
+        winedebug: say("core.runlog.winedebug"),
+        settings_line: say("core.runlog.settings_line"),
+        graphics_chosen: say("core.runlog.graphics_chosen"),
+        on: say("diagnose.on"),
+        off: say("diagnose.off"),
+        avx_on: say("diagnose.avx_advertised"),
+        avx_off: say("diagnose.avx_not_advertised"),
+        gamepad_raw: say("diagnose.controller_raw"),
+        unix_time: say("core.runlog.unix_time"),
+    }
+}
+
 /// 这个进程用的那一份：第一次要字时才挑语言、读文件（`--json` 这些不要字的不花这个时间）。
 /// 单元测试不看系统、不读用户的文件，一律中文原文，断言才稳。
 fn shared() -> &'static Texts {
@@ -86,12 +114,12 @@ pub struct Texts {
 impl Texts {
     /// 取一句话。哪里都没有就给键本身，免得什么都不说
     pub fn text(&self, key: &str, args: &[String]) -> String {
-        for language in &self.chain {
-            if let Some(template) = self.tables.get(language).and_then(|t| t.get(key)) {
-                return fill(template, args);
-            }
-        }
-        key.to_string()
+        self.template(key).map_or_else(|| key.to_string(), |template| fill(template, args))
+    }
+
+    /// 没换占位符的原样（交给拿不到语言文件、自己填值的地方，比如运行日志的启动记录）
+    fn template(&self, key: &str) -> Option<&str> {
+        self.chain.iter().find_map(|language| self.tables.get(language)?.get(key)).map(String::as_str)
     }
 
     /// 包里的先、用户的后，后来的盖过先前的；同一边几张是同一种语言时按原来的名字排好再合（`BTreeMap` 本来就排好了）
@@ -671,6 +699,42 @@ mod tests {
         };
         assert_eq!(line("zh-Hans", "退出码 0"), "\n==== 程序结束：退出码 0，运行 2.0 秒 ====\n");
         assert_eq!(line("en", "Exit code 0"), "\n==== Program ended (Exit code 0), elapsed time 2.0 s ====\n");
+    }
+
+    #[test]
+    fn run_log_header_in_both_languages() {
+        // 运行日志开头的启动记录（ADR 0213 第十六轮，Codex T-270）：中文和 keainie_core 里的原文一字不差（那边的测试锁着以前的样子）；
+        // 英文里除了两头的框（diagnose 按它们找这一段，新旧日志都认得）没有中文
+        use keainie_core::runlog::{fill, header, read_header, Header, Words, HEADER_END, HEADER_START};
+        let words = |language: &str| run_log_words(&Texts::make(bundled(), BTreeMap::new(), &[language.to_string()]));
+        assert_eq!(words("zh-Hans"), Words::default());
+        let en = words("en");
+        let graphics = fill(&en.graphics_chosen, &["dxmt", "auto"]);
+        let settings = fill(
+            &en.settings_line,
+            &["k7", "demo", &graphics, "msync", &en.avx_off, &en.on, "192", &en.off, &en.gamepad_raw],
+        );
+        let vars = BTreeMap::from([("DXMT_LOG_LEVEL".to_string(), "info".to_string())]);
+        let args = ["-fullscreen".to_string()];
+        let text = header(&Header {
+            when: &fill(&en.unix_time, &["1800000000"]),
+            program: r"C:\Games\x.exe",
+            args: &args,
+            cwd: Some(r"C:\Games"),
+            settings: &settings,
+            vars: &vars,
+            winedebug: "-all",
+            words: &en,
+        });
+        let want = format!(
+            "{HEADER_START}\nTime: Unix time 1800000000\nKeainie {}\nProgram: C:\\Games\\x.exe\nArguments: -fullscreen\n\
+             Working directory: C:\\Games\nSettings: Runtime k7, environment demo, graphics dxmt (setting: auto), sync msync, \
+             AVX not reported to applications, Retina on, DPI 192, Windows shell off, controller raw input\n\
+             Environment variables: DXMT_LOG_LEVEL=info\nWINEDEBUG: -all\n{HEADER_END}\n",
+            env!("CARGO_PKG_VERSION")
+        );
+        assert_eq!(text, want);
+        assert_eq!(read_header(&(text + "output\n")).map(|lines| lines.len()), Some(10));
     }
 
     /// 代码里 `tr!` 用到的键中文原文里都要有，搬过的文件里不能再写死中文

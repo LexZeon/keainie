@@ -1039,6 +1039,7 @@ fn run_program_in(
         args: args.iter().map(|s| s.to_string()).collect(),
         cwd: cwd.or_else(|| program_dir(&prefix, program)),
         log: Some(log.clone()),
+        log_words: texts::log_words(),
     };
     let graphics = rt.resolve_graphics(home, &cfg)?;
     // 环境里还没有会话时先起服务端，程序都退出后让它再留 cfg.linger 秒：这期间再启动快约 1 秒（ADR 0210）。
@@ -1229,6 +1230,7 @@ fn import_reg(home: &Home, plan: &open::Plan, yes: bool, expect: Option<&str>, j
             args: vec!["import".into(), win],
             cwd: None,
             log: Some(log.clone()),
+            log_words: texts::log_words(),
         };
         let mut child = rt.launch(home, &cfg, &req)?;
         drop(lock);

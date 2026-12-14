@@ -5,7 +5,7 @@
 
 use std::collections::BTreeMap;
 
-/// 日志开头这一段的第一行和最后一行。diagnose 按它们找出开头这一段。
+/// 日志开头这一段的第一行和最后一行。diagnose 按它们找出开头这一段：哪种语言都用这两行，新旧日志都认得（ADR 0213 第十六轮，Codex T-270）。
 pub const HEADER_START: &str = "==== Keainie 启动记录 ====";
 pub const HEADER_END: &str = "==== 下面是程序的输出 ====";
 /// 抹掉的值换成这个。
@@ -288,6 +288,94 @@ pub fn vars_text(env: &BTreeMap<String, String>) -> String {
         .join(" ")
 }
 
+/// 启动记录里给人看的字（ADR 0213 第十六轮）：调用方按用户的语言取好（命令行从语言文件里取，键是 `core.runlog.*`，
+/// 开关这几个和 diagnose 共用 `diagnose.*`）；keainie_core 和运行时拿不到语言文件，默认是中文原文，和语言文件里的一字不差
+/// （keainie 的测试对过）。模板里的 `%@`、`%1$@` 换成值，见 [`fill`]。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Words {
+    /// 「时间：%@」
+    pub time: String,
+    /// 「程序：%@」
+    pub program: String,
+    /// 「参数：%@」
+    pub args: String,
+    /// 「工作目录：%@」
+    pub cwd: String,
+    /// 「设置：%@」
+    pub settings: String,
+    /// 「环境变量：%@」
+    pub vars: String,
+    /// 「WINEDEBUG：%@」
+    pub winedebug: String,
+    /// 设置那一行的内容：运行时、环境、图形、同步、AVX、Retina、DPI、外壳、手柄，九个值（运行时那边填）
+    pub settings_line: String,
+    /// 实际用的图形和设置的不一样时：「%1$@（设置是 %2$@）」
+    pub graphics_chosen: String,
+    pub on: String,
+    pub off: String,
+    /// 向程序声明有 AVX：「声明」「不声明」
+    pub avx_on: String,
+    pub avx_off: String,
+    /// 手柄原样交给程序：「原样」（另一种是 XInput，不用翻）
+    pub gamepad_raw: String,
+    /// 拿不到本地时间时：「Unix 时间 %@」
+    pub unix_time: String,
+}
+
+impl Default for Words {
+    fn default() -> Words {
+        let owned = |s: &str| s.to_string();
+        Words {
+            time: owned("时间：%@"),
+            program: owned("程序：%@"),
+            args: owned("参数：%@"),
+            cwd: owned("工作目录：%@"),
+            settings: owned("设置：%@"),
+            vars: owned("环境变量：%@"),
+            winedebug: owned("WINEDEBUG：%@"),
+            settings_line: owned(
+                "运行时 %1$@，环境 %2$@，图形 %3$@，同步 %4$@，AVX %5$@，Retina %6$@，DPI %7$@，外壳 %8$@，手柄 %9$@",
+            ),
+            graphics_chosen: owned("%1$@（设置是 %2$@）"),
+            on: owned("开"),
+            off: owned("关"),
+            avx_on: owned("声明"),
+            avx_off: owned("不声明"),
+            gamepad_raw: owned("原样"),
+            unix_time: owned("Unix 时间 %@"),
+        }
+    }
+}
+
+/// 把模板里的 `%@`（一个接一个）、`%1$@`（第几个）换成值，`%%` 是百分号，别的 `%` 照原样。
+/// 和命令行取字时一样的写法（语言文件里的译文只能改字、不能改占位符，那边查过）；值里的 `%` 不再换。
+pub fn fill(template: &str, values: &[&str]) -> String {
+    let (mut out, mut rest, mut next) = (String::new(), template, 0);
+    while let Some(at) = rest.find('%') {
+        out.push_str(&rest[..at]);
+        let after = &rest[at + 1..];
+        let digits = after.len() - after.trim_start_matches(|c: char| c.is_ascii_digit()).len();
+        if let Some(more) = after.strip_prefix('%') {
+            out.push('%');
+            rest = more;
+        } else if let Some(more) = after.strip_prefix('@') {
+            out.push_str(values.get(next).copied().unwrap_or_default());
+            next += 1;
+            rest = more;
+        } else if let (Ok(index @ 1..), Some(more)) =
+            (after[..digits].parse::<usize>(), after[digits..].strip_prefix("$@"))
+        {
+            out.push_str(values.get(index - 1).copied().unwrap_or_default());
+            rest = more;
+        } else {
+            out.push('%');
+            rest = after;
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
 pub struct Header<'a> {
     pub when: &'a str,
     pub program: &'a str,
@@ -297,27 +385,36 @@ pub struct Header<'a> {
     pub settings: &'a str,
     pub vars: &'a BTreeMap<String, String>,
     pub winedebug: &'a str,
+    pub words: &'a Words,
 }
 
+/// 启动记录：两头的框、Keainie 的版本和换行由这里拼，每一项的字按 `h.words`（值先抹掉凭证，整段再抹邮箱、用户名）
 pub fn header(h: &Header) -> String {
-    let mut s = format!("{HEADER_START}\n时间：{}\nKeainie {}\n", h.when, env!("CARGO_PKG_VERSION"));
-    s.push_str(&format!("程序：{}\n", hide_text(h.program)));
+    let w = h.words;
+    let mut s = format!("{HEADER_START}\n{}\nKeainie {}\n", fill(&w.time, &[h.when]), env!("CARGO_PKG_VERSION"));
+    let mut line = |template: &str, value: &str| {
+        s.push_str(&fill(template, &[value]));
+        s.push('\n');
+    };
+    line(&w.program, &hide_text(h.program));
     if !h.args.is_empty() {
-        s.push_str(&format!("参数：{}\n", join_args(&hide_args(h.args))));
+        line(&w.args, &join_args(&hide_args(h.args)));
     }
     if let Some(cwd) = h.cwd {
-        s.push_str(&format!("工作目录：{}\n", hide_text(cwd)));
+        line(&w.cwd, &hide_text(cwd));
     }
-    s.push_str(&format!("设置：{}\n", hide_text(h.settings)));
+    line(&w.settings, &hide_text(h.settings));
     if !h.vars.is_empty() {
-        s.push_str(&format!("环境变量：{}\n", vars_text(h.vars)));
+        line(&w.vars, &vars_text(h.vars));
     }
-    s.push_str(&format!("WINEDEBUG：{}\n{HEADER_END}\n", hide_text(h.winedebug)));
+    line(&w.winedebug, &hide_text(h.winedebug));
+    s.push_str(HEADER_END);
+    s.push('\n');
     user_dirs(&emails(&s))
 }
 
-/// 本地时间，例如 `2026-12-11 14:00:00 +0800`（`/bin/date`，约 2 毫秒）；拿不到就写 Unix 秒数。
-pub fn now_text() -> String {
+/// 本地时间，例如 `2026-12-11 14:00:00 +0800`（`/bin/date`，约 2 毫秒）；拿不到就按 `words.unix_time` 写 Unix 秒数。
+pub fn now_text(words: &Words) -> String {
     std::process::Command::new("/bin/date")
         .arg("+%Y-%m-%d %H:%M:%S %z")
         .output()
@@ -328,7 +425,7 @@ pub fn now_text() -> String {
         .unwrap_or_else(|| {
             let secs =
                 std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
-            format!("Unix 时间 {secs}")
+            fill(&words.unix_time, &[&secs.to_string()])
         })
 }
 
@@ -494,9 +591,45 @@ mod tests {
             settings: "dxmt",
             vars: &vars,
             winedebug: "-all",
+            words: &Words::default(),
         });
         assert!(!text.contains("SamplePerson") && !text.contains("demo@example.test"));
         assert!(text.contains("game.exe") && text.contains("<邮箱>"));
+    }
+
+    /// 中文的启动记录和搬进语言文件以前一字不差（ADR 0213 第十六轮）
+    #[test]
+    fn header_in_chinese_is_unchanged() {
+        let vars = BTreeMap::from([("DXMT_LOG_LEVEL".to_string(), "info".to_string())]);
+        let args = s(&["-fullscreen"]);
+        let text = header(&Header {
+            when: "2026-12-11 14:00:00 +0800",
+            program: r"C:\Games\x.exe",
+            args: &args,
+            cwd: Some(r"C:\Games"),
+            settings: "运行时 k4，图形 dxmt",
+            vars: &vars,
+            winedebug: "-all",
+            words: &Words::default(),
+        });
+        let want = format!(
+            "==== Keainie 启动记录 ====\n时间：2026-12-11 14:00:00 +0800\nKeainie {}\n程序：C:\\Games\\x.exe\n参数：-fullscreen\n\
+             工作目录：C:\\Games\n设置：运行时 k4，图形 dxmt\n环境变量：DXMT_LOG_LEVEL=info\nWINEDEBUG：-all\n==== 下面是程序的输出 ====\n",
+            env!("CARGO_PKG_VERSION")
+        );
+        assert_eq!(text, want);
+    }
+
+    #[test]
+    fn fill_puts_values_in_order_or_by_number() {
+        assert_eq!(fill("时间：%@", &["now"]), "时间：now");
+        assert_eq!(fill("%2$@ before %1$@, 100%% %@", &["a", "b"]), "b before a, 100% a");
+        assert_eq!(fill("%@ and %@ and %@", &["x", "%1$@"]), "x and %1$@ and ");
+        assert_eq!(fill("50% off %0$@ %x", &["v"]), "50% off %0$@ %x");
+        assert_eq!(
+            fill(&Words::default().settings_line, &["1", "2", "3", "4", "5", "6", "7", "8", "9"]),
+            "运行时 1，环境 2，图形 3，同步 4，AVX 5，Retina 6，DPI 7，外壳 8，手柄 9"
+        );
     }
 
     #[test]
@@ -513,6 +646,7 @@ mod tests {
             settings: "运行时 k4，图形 dxmt",
             vars: &vars,
             winedebug: "-all,err+all",
+            words: &Words::default(),
         });
         assert!(text.starts_with(HEADER_START) && text.ends_with(&format!("{HEADER_END}\n")));
         assert!(text.contains(r"程序：C:\Games\x.exe") && text.contains("参数：-AUTH_PASSWORD=<隐藏> -fullscreen"));

@@ -551,25 +551,30 @@ impl WineRuntime {
         Ok(true)
     }
 
-    /// 运行日志的开头：时间、程序、参数（抹掉凭证）、设置、WINEDEBUG（B88，ADR 0088）。
+    /// 运行日志的开头：时间、程序、参数（抹掉凭证）、设置、WINEDEBUG（B88，ADR 0088）。字按 `req.log_words`（ADR 0213 第十六轮）。
     fn log_header(&self, home: &Home, cfg: &EnvConfig, req: &LaunchRequest) -> String {
-        use keainie_core::runlog;
+        use keainie_core::runlog::{self, fill};
+        let words = &req.log_words;
         let graphics = match self.resolve_graphics(home, cfg) {
             Ok(g) if g == cfg.graphics => g.id().to_string(),
-            Ok(g) => format!("{}（设置是 {}）", g.id(), cfg.graphics.id()),
+            Ok(g) => fill(&words.graphics_chosen, &[g.id(), cfg.graphics.id()]),
             Err(_) => cfg.graphics.id().to_string(),
         };
-        let on = |b: bool| if b { "开" } else { "关" };
-        let settings = format!(
-            "运行时 {}，环境 {}，图形 {graphics}，同步 {}，AVX {}，Retina {}，DPI {}，外壳 {}，手柄 {}",
-            self.info.id,
-            cfg.name,
-            serde_json::to_value(cfg.sync).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default(),
-            if cfg.advertise_avx { "声明" } else { "不声明" },
-            on(cfg.retina),
-            cfg.dpi,
-            on(cfg.shell),
-            if cfg.gamepad_raw { "原样" } else { "XInput" },
+        let on = |b: bool| if b { words.on.as_str() } else { words.off.as_str() };
+        let sync = serde_json::to_value(cfg.sync).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default();
+        let settings = fill(
+            &words.settings_line,
+            &[
+                &self.info.id,
+                &cfg.name,
+                &graphics,
+                &sync,
+                if cfg.advertise_avx { &words.avx_on } else { &words.avx_off },
+                on(cfg.retina),
+                &cfg.dpi.to_string(),
+                on(cfg.shell),
+                if cfg.gamepad_raw { &words.gamepad_raw } else { "XInput" },
+            ],
         );
         let winedebug = cfg
             .env
@@ -579,13 +584,14 @@ impl WineRuntime {
             .unwrap_or_else(|| DEFAULT_WINEDEBUG.to_string());
         let cwd = req.cwd.as_ref().map(|d| d.display().to_string());
         runlog::header(&runlog::Header {
-            when: &runlog::now_text(),
+            when: &runlog::now_text(words),
             program: &req.program,
             args: &req.args,
             cwd: cwd.as_deref(),
             settings: &settings,
             vars: &cfg.env,
             winedebug: &winedebug,
+            words,
         })
     }
 
@@ -1148,6 +1154,7 @@ mod tests {
                 args: args.iter().map(|s| s.to_string()).collect(),
                 cwd: Some(dir.clone()),
                 log: Some(log.clone()),
+                log_words: Default::default(),
             };
             assert!(rt.launch(&home, &cfg, &req).unwrap().wait().unwrap().success());
             std::fs::read_to_string(&log).unwrap()
@@ -1224,6 +1231,7 @@ pwd
             args: vec!["one argument".into()],
             cwd: Some(cwd.clone()),
             log: Some(log.clone()),
+            log_words: Default::default(),
         };
         assert!(rt.launch(&home, &cfg, &req).unwrap().wait().unwrap().success());
         let text = std::fs::read_to_string(&log).unwrap();

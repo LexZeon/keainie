@@ -196,3 +196,19 @@
     改成 `run --events`，从 `launched` 那一行 JSON 的 `log` 字段取（MCP 也是这样认的）。
   - 日志开头的启动记录（时间、程序、参数、工作目录、设置、环境变量、WINEDEBUG 这几个标签）这一轮没动：诊断会把它们读回来，
     要先写「旧的中文头、新的英文头都读得出来」的测试再搬。下一个主线轮做它，再往后是注册表预览（T-270：警告按整句去重，要先改成按类别去重）。
+- 2026-12-14 第十六轮（主线轮）：**搬了运行日志开头的启动记录**，英文系统里不再是「时间：…」「设置：运行时 …，图形 dxmt（设置是 auto）…」这样中文的标签和中文的设置行。
+  - 两头的框「==== Keainie 启动记录 ====」「==== 下面是程序的输出 ====」不翻（Codex T-270 的建议）：诊断按这两行整行找出这一段，
+    哪种语言都写这两行，新旧日志不用另外认就都读得出来；它们是给机器认的记号，和 `WINEDEBUG` 这个名字一样。
+  - 搬了 7 个标签（`core.runlog.time`、`program`、`args`、`cwd`、`settings`、`vars`、`winedebug`，名字照 T-270）、拿不到本地时间时的
+    「Unix 时间 %@」（`core.runlog.unix_time`），还有 T-270 没管到的设置那一行（它在 keainie-wine 里拼）：`core.runlog.settings_line`
+    九个值、`core.runlog.graphics_chosen`（「%1$@（设置是 %2$@）」）；开关、AVX 声明不声明、手柄原样和诊断报告的环境设置用同一些键
+    （`diagnose.on`、`diagnose.off`、`diagnose.avx_*`、`diagnose.controller_raw`，中文本来就一字不差）。共 10 个新键。
+  - keainie_core 和运行时拿不到语言文件：`keainie_core::runlog::Words` 装这些字，命令行按用户的语言取好（`texts::log_words`，取没换占位符的原样），
+    放进启动请求（`LaunchRequest::log_words`）交给运行时；别的地方（运行时自己的测试）用默认，默认是中文原文。
+    `runlog::fill` 填 `%@`、`%1$@`，写法和语言文件一样，译文能不能用（占位符对不对）命令行读文件时已经查过。值先抹掉凭证，整段再抹邮箱、用户名，和以前一样。
+  - 先写测试：中文的启动记录和以前一字不差（新加的 `header_in_chinese_is_unchanged`，改之前就过、改之后也过）；命令行从中文语言文件取的字和默认一字不差，
+    英文的整段逐字对（除了两头的框没有中文），诊断读得出 10 行。改之前编不过。
+  - 实际跑一遍：在 k7probe 环境里各用 zh-Hans、en 跑 `cmd /c exit 0`，中文日志开头和以前一样；英文是「Time: …」「Program: cmd」「Arguments: /c exit 0」
+    「Settings: Runtime keainie-wine-cx26.3.0-k7, environment k7probe, graphics dxmt (setting: auto), sync auto, AVX not reported to applications, Retina on, DPI 192, Windows shell off, controller XInput」，
+    整个日志只有两头的框是中文。`diagnose` 同一份报告里两份日志的启动记录都读出来了。
+  - 下一个主线轮：注册表预览（T-270：警告按整句去重，要先改成按类别去重），再往后是 keainie_core 里别的文字（T-270 的表）。

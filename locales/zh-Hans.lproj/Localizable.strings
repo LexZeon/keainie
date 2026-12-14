@@ -997,6 +997,21 @@
 "cli.action.log.wait_failed" = "等待程序退出失败";
 /* 运行日志的最后一行，两头的框由代码加。%1$@：怎么结束的（cli.action.log.exit_code 这些），%2$@：运行了多少秒，一位小数 */
 "cli.action.log.footer" = "程序结束：%1$@，运行 %2$@ 秒";
+/* 运行日志开头的启动记录（ADR 0213 第十六轮）。两头的框「==== Keainie 启动记录 ====」「==== 下面是程序的输出 ====」不翻：诊断按它们找这一段，新旧日志都认得。%@ 是值，已经抹掉了凭证 */
+"core.runlog.time" = "时间：%@";
+"core.runlog.program" = "程序：%@";
+"core.runlog.args" = "参数：%@";
+"core.runlog.cwd" = "工作目录：%@";
+"core.runlog.settings" = "设置：%@";
+"core.runlog.vars" = "环境变量：%@";
+/* WINEDEBUG 是变量名，不翻 */
+"core.runlog.winedebug" = "WINEDEBUG：%@";
+/* 设置那一行：%1$@ 运行时，%2$@ 环境，%3$@ 图形（可能是 core.runlog.graphics_chosen），%4$@ 同步，%5$@ AVX（diagnose.avx_advertised 这些），%6$@ Retina 和 %8$@ 外壳（diagnose.on / diagnose.off），%7$@ DPI，%9$@ 手柄（diagnose.controller_raw 或 XInput） */
+"core.runlog.settings_line" = "运行时 %1$@，环境 %2$@，图形 %3$@，同步 %4$@，AVX %5$@，Retina %6$@，DPI %7$@，外壳 %8$@，手柄 %9$@";
+/* 实际用的图形和设置的不一样时：%1$@ 实际用的，%2$@ 设置的 */
+"core.runlog.graphics_chosen" = "%1$@（设置是 %2$@）";
+/* 拿不到本地时间时：%@ 是 Unix 纪元起的秒数 */
+"core.runlog.unix_time" = "Unix 时间 %@";
 /* %@ 为 log.display() */
 "cli.action.run.wait_failed" = "等待程序退出失败，日志：%@";
 /* %@ 为按 {e:#} 预格式化的完整错误链 */

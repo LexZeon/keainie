@@ -368,3 +368,4 @@
 | 2026-12-14 | 界面多语言：英文系统里运行日志的最后一行不再半中半英 | [ADR 0213](docs/adr/0213-ui-text-in-replaceable-language-files.md) |
 | 2026-12-14 | 底座：几个底座进程之间看得见彼此的文件锁和映射了：别的程序锁住的地方不许读写、映射着的文件不许截短，程序被强行结束以后马上能用；真 Windows 15 道新题对 12 道 | [ADR 0244](docs/adr/0244-shared-table-between-base-processes.md) |
 | 2026-12-14 | 底座：几个进程共用的表挪到底座自己的文件夹，开了好几天的程序也不会和新开的各看各的 | [ADR 0244](docs/adr/0244-shared-table-between-base-processes.md) |
+| 2026-12-14 | 界面多语言：英文系统里运行日志开头的启动记录（时间、程序、设置这些）也是英文了 | [ADR 0213](docs/adr/0213-ui-text-in-replaceable-language-files.md) |

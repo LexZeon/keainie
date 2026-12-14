@@ -112,6 +112,8 @@ pub struct LaunchRequest {
     pub cwd: Option<PathBuf>,
     /// 标准输出和错误写到这里；不给就继承当前终端。
     pub log: Option<PathBuf>,
+    /// 日志开头的启动记录用的字，调用方按用户的语言取好；默认中文原文（ADR 0213 第十六轮）
+    pub log_words: crate::runlog::Words,
 }
 
 pub trait Runtime {

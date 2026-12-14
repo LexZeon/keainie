@@ -982,6 +982,21 @@
 "cli.action.log.wait_failed" = "Couldn’t wait for the program to exit";
 /* Last line of a run log; the code adds the ==== frame around it. %1$@: how it ended (cli.action.log.exit_code and the like), %2$@: seconds it ran, one decimal */
 "cli.action.log.footer" = "Program ended (%1$@), elapsed time %2$@ s";
+/* Start-of-log launch record (ADR 0213 round 16). The frame lines "==== Keainie 启动记录 ====" and "==== 下面是程序的输出 ====" are not translated: diagnostics finds the record by them, in old and new logs alike. %@ is the value, credentials already hidden */
+"core.runlog.time" = "Time: %@";
+"core.runlog.program" = "Program: %@";
+"core.runlog.args" = "Arguments: %@";
+"core.runlog.cwd" = "Working directory: %@";
+"core.runlog.settings" = "Settings: %@";
+"core.runlog.vars" = "Environment variables: %@";
+/* WINEDEBUG is a variable name; keep it */
+"core.runlog.winedebug" = "WINEDEBUG: %@";
+/* Settings line: %1$@ runtime, %2$@ environment, %3$@ graphics (may be core.runlog.graphics_chosen), %4$@ sync, %5$@ AVX (diagnose.avx_advertised and the like), %6$@ Retina and %8$@ shell (diagnose.on / diagnose.off), %7$@ DPI, %9$@ controller (diagnose.controller_raw or XInput) */
+"core.runlog.settings_line" = "Runtime %1$@, environment %2$@, graphics %3$@, sync %4$@, AVX %5$@, Retina %6$@, DPI %7$@, Windows shell %8$@, controller %9$@";
+/* When the graphics in use differ from the setting: %1$@ in use, %2$@ the setting */
+"core.runlog.graphics_chosen" = "%1$@ (setting: %2$@)";
+/* When local time is unavailable: %@ is seconds since the Unix epoch */
+"core.runlog.unix_time" = "Unix time %@";
 /* %@ 为 log.display() */
 "cli.action.run.wait_failed" = "Couldn’t wait for the program to exit. Log file — %@";
 /* %@ 为按 {e:#} 预格式化的完整错误链 */
