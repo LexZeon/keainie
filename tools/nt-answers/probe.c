@@ -437,6 +437,7 @@ static HANDLE open_nul(void) { return CreateFileW(L"NUL", GENERIC_READ | GENERIC
 #include "q_basic.h"
 #include "q_dispose2.h"
 #include "q_hardlink.h"
+#include "q_hardlink2.h"
 
 static void q_file(void)
 {
@@ -863,6 +864,7 @@ int main(void)
     q_basic();
     q_dispose2();
     q_hardlink();
+    q_hardlink2();
     delete_images(); DeleteFileW(test_file());
     RemoveDirectoryW(dir);
     printf("END\tok\n");

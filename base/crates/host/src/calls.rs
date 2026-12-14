@@ -3451,7 +3451,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let done = match call.class {
             file::FILE_RENAME_INFORMATION => self.rename(call),
             // 建硬链接（ADR 0254）：CreateHardLinkW 走第 11 类，IO_STATUS_BLOCK 自己写
-            file::FILE_LINK_INFORMATION => return self.link(call),
+            file::FILE_LINK_INFORMATION | file::FILE_LINK_INFORMATION_EX => return self.link(call),
             file::FILE_END_OF_FILE_INFORMATION | file::FILE_ALLOCATION_INFORMATION => {
                 file::set_end(&self.handles, &self.memory, call)
             }
@@ -3473,7 +3473,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 找到目标那一层以后出的错（目标已经有了、开着、正在删，源是文件夹）IO_STATUS_BLOCK 也写上错误、Information 0；
     /// 长度不够、目标文件夹没有这些前面的错不写（第五十五批 /link_exists 对 /link_short、/link_no_folder）
     fn link(&self, call: FileInformation) -> Status {
-        let (opened, to) = match file::link(&self.handles, &self.memory, call) {
+        let (opened, to, how) = match file::link(&self.handles, &self.memory, call) {
             Ok(got) => got,
             Err(status) => return status,
         };
@@ -3482,7 +3482,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 return status
             }
             Err(status) => Err(status),
-            Ok(place) => crate::files::link(&opened, place, to.replace),
+            // 文档没列的 Flags：目标找到了才说不支持（第五十六批 /link2_ex_unknown_flag），IO_STATUS_BLOCK 也写
+            Ok(_) if how.unknown => Err(Status::NOT_SUPPORTED),
+            Ok(place) => crate::files::link(&opened, place, how),
         };
         match done {
             Ok(()) => self.finish(call, 0),

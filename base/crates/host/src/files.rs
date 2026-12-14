@@ -985,7 +985,7 @@ pub fn rename(file: &File<MacFile>, to: Place, last: &[u16], replace: bool) -> R
 /// （/link_pending_target_replace），开着的答 C0000022（/link_open_target_replace），就是这个文件自己的成功、什么都不改
 /// （/link_self_replace），别的先删再建（/link_exists_replace）。源是文件夹答 C00000BA（/link_folder）。
 /// 是文件夹、在只读的地方的目标照改名答 C0000022（ADR 0241，没问过）；不在同一个盘上答 C00000D4。
-pub fn link(file: &File<MacFile>, to: Place, replace: bool) -> Result<(), Status> {
+pub fn link(file: &File<MacFile>, to: Place, how: base_nt::file::LinkHow) -> Result<(), Status> {
     use std::os::unix::fs::MetadataExt;
     let mac = file.storage();
     if mac.id.is_none() {
@@ -998,7 +998,7 @@ pub fn link(file: &File<MacFile>, to: Place, replace: bool) -> Result<(), Status
     let target = match to {
         Place::Missing { read_only: true, .. } => return Err(Status::ACCESS_DENIED),
         Place::Missing { folder, name, .. } => folder.join(name),
-        Place::Found(_) if !replace => return Err(Status::OBJECT_NAME_COLLISION),
+        Place::Found(_) if !how.replace => return Err(Status::OBJECT_NAME_COLLISION),
         Place::Found(found) => {
             let id = (found.metadata.dev(), found.metadata.ino());
             if mac.id == Some(id) {
@@ -1007,7 +1007,12 @@ pub fn link(file: &File<MacFile>, to: Place, replace: bool) -> Result<(), Status
             if is_doomed_name(id, &found.path, names(found.metadata.mode(), found.metadata.nlink())) {
                 return Err(Status::DELETE_PENDING);
             }
-            if found.metadata.is_dir() || found.read_only || open_files().contains_key(&id) {
+            // 只读的、开着的不换，除非第 72 类说了忽略只读、照 POSIX（ADR 0256）。Mac 上删名字不碍着开着的 fd，
+            // 开着的句柄照旧读原来的
+            // 只读是 Mac 上谁都没有写的权限（ADR 0251）；挂上的只读文件夹里的怎么都不换
+            let open = open_files().contains_key(&id);
+            let read_only = found.metadata.mode() & 0o222 == 0;
+            if found.metadata.is_dir() || found.read_only || read_only && !how.ignore_read_only || open && !how.posix {
                 return Err(Status::ACCESS_DENIED);
             }
             std::fs::remove_file(&found.path).map_err(mac_error)?;
@@ -2075,16 +2080,17 @@ mod tests {
         let open = |name: &str, access, want| {
             open_found(&found(name), base_nt::file::Open { access, keeps_position: true, want, share: 7 }).unwrap()
         };
+        let how = base_nt::file::LinkHow::from_flags;
         let a = open("x.dat", 0x1_0000 | 0x10_0000, Want::File);
-        link(&a, beside(&a, "y.dat").unwrap(), false).unwrap();
+        link(&a, beside(&a, "y.dat").unwrap(), how(0)).unwrap();
         let (x, y) = (std::fs::metadata(root.join("x.dat")).unwrap(), std::fs::metadata(root.join("y.dat")).unwrap());
         assert_eq!(((x.dev(), x.ino()), x.nlink()), ((y.dev(), y.ino()), 2));
-        assert_eq!(link(&a, beside(&a, "y.dat").unwrap(), false), Err(Status::OBJECT_NAME_COLLISION));
-        assert_eq!(link(&a, beside(&a, "x.dat").unwrap(), false), Err(Status::OBJECT_NAME_COLLISION), "/link_self");
-        assert_eq!(link(&a, beside(&a, "x.dat").unwrap(), true), Ok(()), "/link_self_replace");
+        assert_eq!(link(&a, beside(&a, "y.dat").unwrap(), how(0)), Err(Status::OBJECT_NAME_COLLISION));
+        assert_eq!(link(&a, beside(&a, "x.dat").unwrap(), how(0)), Err(Status::OBJECT_NAME_COLLISION), "/link_self");
+        assert_eq!(link(&a, beside(&a, "x.dat").unwrap(), how(1)), Ok(()), "/link_self_replace");
         assert_eq!(std::fs::metadata(root.join("x.dat")).unwrap().nlink(), 2);
         let folder = open("d", 0x10_0000, Want::Folder);
-        assert_eq!(link(&folder, beside(&a, "e").unwrap(), false), Err(Status::FILE_IS_A_DIRECTORY));
+        assert_eq!(link(&folder, beside(&a, "e").unwrap(), how(0)), Err(Status::FILE_IS_A_DIRECTORY));
 
         assert_eq!(status_of_name(&drives, "y.dat"), None);
         let z: Vec<u16> = "z.dat".encode_utf16().collect();
@@ -2093,6 +2099,49 @@ mod tests {
         assert_eq!((there("x.dat"), there("y.dat"), there("z.dat")), (false, true, true));
         assert_eq!(a.storage().mac_path().unwrap().file_name().unwrap(), "z.dat", "改了名的跟着");
         drop((a, folder));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// 第 72 类的 Flags（ADR 0256，文档「FILE_LINK_INFORMATION」）：目标开着只替换答 C0000022，加 POSIX 换得掉、开着的照旧读原来的；
+    /// 目标只读只替换答 C0000022，加忽略只读换得掉；文档没有的位 C000000D
+    #[test]
+    fn link_flags_replace_open_and_read_only_targets() {
+        use base_nt::file::{LinkHow, Want};
+        use std::io::Read;
+        let (root, drives) = dispose_drive("link-72");
+        std::fs::write(root.join("x.dat"), b"X").unwrap();
+        std::fs::write(root.join("y.dat"), b"Y").unwrap();
+        std::fs::write(root.join("r.dat"), b"R").unwrap();
+        let found = |name: &str| {
+            let path = base_nt::dos::FilePath {
+                drive: b'C',
+                parts: vec![name.encode_utf16().collect()],
+                must_be_folder: false,
+            };
+            find(&drives, &path).unwrap()
+        };
+        let open = |name: &str, access| {
+            open_found(&found(name), base_nt::file::Open { access, keeps_position: true, want: Want::File, share: 7 })
+                .unwrap()
+        };
+        let how = LinkHow::from_flags;
+        let a = open("x.dat", 0x10_0000);
+        let b = open("y.dat", 0x1 | 0x10_0000);
+        assert_eq!(link(&a, beside(&a, "y.dat").unwrap(), how(1)), Err(Status::ACCESS_DENIED), "开着的");
+        assert_eq!(link(&a, beside(&a, "y.dat").unwrap(), how(3)), Ok(()), "POSIX");
+        let mut old = String::new();
+        std::fs::File::open(format!("/dev/fd/{}", b.storage().raw())).unwrap().read_to_string(&mut old).unwrap();
+        assert_eq!((old.as_str(), std::fs::read(root.join("y.dat")).unwrap()), ("Y", b"X".to_vec()), "开着的读原来的");
+
+        let mut perms = std::fs::metadata(root.join("r.dat")).unwrap().permissions();
+        perms.set_readonly(true);
+        std::fs::set_permissions(root.join("r.dat"), perms).unwrap();
+        assert_eq!(link(&a, beside(&a, "r.dat").unwrap(), how(1)), Err(Status::ACCESS_DENIED), "只读的");
+        assert_eq!(link(&a, beside(&a, "r.dat").unwrap(), how(0x41)), Ok(()), "忽略只读");
+        assert_eq!(std::fs::read(root.join("r.dat")).unwrap(), b"X".to_vec());
+        assert!(LinkHow::from_flags(0x200).unknown, "文档没列的位");
+        assert_eq!(LinkHow::from_flags(8), LinkHow::default(), "不继承存储保留区：Mac 上没有，不做什么");
+        drop((a, b));
         std::fs::remove_dir_all(&root).unwrap();
     }
 

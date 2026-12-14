@@ -2020,4 +2020,29 @@ NtSetInformationFile/link_folder	new oa=00000000 set=C00000BA:C00000BA:0 x=00000
 NtSetInformationFile/link_short	new oa=00000000 set=C0000004:A5A5A5A5:a5a5 x=00000000 y=C0000034 ca=00000000 mx=X my=- mz=-
 NtSetInformationFile/link_no_folder	new oa=00000000 set=C000003A:A5A5A5A5:a5a5 x=00000000 y=C0000034 ca=00000000 mx=X my=- mz=-
 NtSetInformationFile/link_then_rename	new oa=00000000 set=00000000:00000000:0 x=00000000 y=00000000 ly=00000000:2:0 ny=00000000:lky12.dat la=00000000:2:0 ren=00000000:0 x=C0000034 y=00000000 z=00000000 la=00000000:2:0 ly=00000000:2:0 ny=00000000:lky12.dat ca=00000000 mx=- my=X mz=X
+NtSetInformationFile/link2_y_cancels_x	new lk=00000000 oa=00000000 ob=00000000 sa=00000000:00000000:0 sb=00000000:00000000:0 la=00000000:1:1 lb=00000000:1:0 set[x=C0000056 y=00000000] ca=00000000 afterA[x=C0000034 y=00000000] cb=00000000 last[x=C0000034 y=00000000] mx=- my=X
+NtSetInformationFile/link2_both_close_x_first	new lk=00000000 oa=00000000 ob=00000000 sa=00000000:00000000:0 sb=00000000:00000000:0 la=00000000:0:1 lb=00000000:0:1 set[x=C0000056 y=C0000056] ca=00000000 afterA[x=C0000034 y=C0000056] cb=00000000 last[x=C0000034 y=C0000034] mx=- my=-
+NtSetInformationFile/link2_both_close_y_first	new lk=00000000 oa=00000000 ob=00000000 sa=00000000:00000000:0 sb=00000000:00000000:0 la=00000000:0:1 lb=00000000:0:1 set[x=C0000056 y=C0000056] cb=00000000 afterB[x=C0000056 y=C0000034] ca=00000000 last[x=C0000034 y=C0000034] mx=- my=-
+NtSetInformationFile/link2_y_seen_from_x	new lk=00000000 oa=00000000 ob=00000000 sb=00000000:00000000:0 la=00000000:1:0 lb=00000000:1:1 set[x=00000000 y=C0000056] ca=00000000 afterA[x=00000000 y=C0000056] cb=00000000 last[x=00000000 y=C0000034] mx=X my=-
+NtSetInformationFile/link2_posix_y	new lk=00000000 oa=00000000 ob=00000000 sb=00000000:00000000:0 la=00000000:1:0 lb=00000000:1:1 set[x=00000000 y=C0000056] cb=00000000 afterB[x=00000000 y=C0000034] ca=00000000 last[x=00000000 y=C0000034] mx=X my=-
+NtSetInformationFile/link2_ex_none	new oa=00000000 set=00000000:00000000:0 x=00000000 y=00000000 ly=00000000:2:0 ny=00000000:l2ey00.dat ca=00000000 mx=X my=X
+NtSetInformationFile/link2_ex_exists	new oa=00000000 set=C0000035:C0000035:0 x=00000000 y=00000000 ca=00000000 mx=X my=Y
+NtSetInformationFile/link2_ex_replace	new oa=00000000 set=00000000:00000000:0 x=00000000 y=00000000 ly=00000000:2:0 ny=00000000:l2ey02.dat ca=00000000 mx=X my=X
+NtSetInformationFile/link2_ex_open_target_replace	new ob=00000000 oa=00000000 set=C0000022:C0000022:0 x=00000000 y=00000000 rb=Y cb=00000000 ca=00000000 mx=X my=Y
+NtSetInformationFile/link2_ex_open_target_posix	new ob=00000000 oa=00000000 set=00000000:00000000:0 x=00000000 y=00000000 rb=Y ly=00000000:2:0 ny=00000000:l2ey04.dat cb=00000000 ca=00000000 mx=X my=X
+NtSetInformationFile/link2_ex_posix_without_replace	new oa=00000000 set=C0000035:C0000035:0 x=00000000 y=00000000 ca=00000000 mx=X my=Y
+NtSetInformationFile/link2_ex_readonly_target	new oa=00000000 set=C0000022:C0000022:0 x=00000000 y=00000000 ca=00000000 mx=X my=Y
+NtSetInformationFile/link2_ex_ignore_readonly	new oa=00000000 set=00000000:00000000:0 x=00000000 y=00000000 ly=00000000:2:0 ny=00000000:l2ey07.dat ca=00000000 mx=X my=X
+NtSetInformationFile/link2_ex_suppress_reserve	new oa=00000000 set=00000000:00000000:0 x=00000000 y=00000000 ly=00000000:2:0 ny=00000000:l2ey08.dat ca=00000000 mx=X my=X
+NtSetInformationFile/link2_ex_unknown_flag	new oa=00000000 set=C00000BB:C00000BB:0 x=00000000 y=C0000034 ca=00000000 mx=X my=-
+NtSetInformationFile/link2_ex_short	new oa=00000000 set=C0000004:A5A5A5A5:a5a5 x=00000000 y=C0000034 ca=00000000 mx=X my=-
+NtQueryInformationFile/name_whole	new open=00000000 q=00000000:00000000:all len=full name=same
+NtQueryInformationFile/name_room_4	new open=00000000 q=C0000004:A5A5A5A5:a5a5 len=a5a5a5a5
+NtQueryInformationFile/name_room_8	new open=00000000 q=80000005:80000005:8 len=full
+NtQueryInformationFile/name_room_11	new open=00000000 q=80000005:80000005:a len=full
+NtQueryInformationFile/name_room_3	new open=00000000 q=C0000004:A5A5A5A5:a5a5 len=a5a5a5a5
+NtQueryInformationFile/name_sync_only	new open=00000000 q=00000000:00000000:all len=full name=same
+NtQueryInformationFile/name_folder	new open=00000000 q=00000000:00000000:all len=full name=same
+NtQueryInformationFile/name_root	new open=00000000 q=00000000:00000000:all len=full name=same
+NtQueryInformationFile/name_open_case	new open=00000000 q=00000000:00000000:all len=full name=same
 END	ok

@@ -4,7 +4,7 @@
     python3 -I tools/base-round/new-batch.py <文件名> <前缀> <批次说明> [--write]
 
 - 文件名是 tools/nt-answers 下的 q_xxx.h（不带路径），已经有了就拒绝（2026-12-14 新建 q_link.h 时把已有的覆盖了）；
-- 前缀是题名的开头，比如 NtSetInformationFile/link_，已经有题用了就拒绝；
+- 前缀是题名的开头，比如 NtSetInformationFile/link_，已经有题用了就拒绝；几个前缀用逗号隔开（问到几个调用的一批）；
 - 接在整卷最后一批后面：probe.c 的 #include 和调用、answers.yml 里只在整卷问的 later、
   base/crates/host/tests/questions/main.rs 的 SYNC_IN_THE_WHOLE_PROBE。
 - 不带 --write 只说要改什么。写出来的 .h 只是个架子，题自己写。
@@ -23,7 +23,12 @@ def main(argv):
     if len(args) != 3:
         print(__doc__)
         return 2
-    file_name, prefix, note = args
+    file_name, prefix_list, note = args
+    prefixes = [p for p in prefix_list.split(",") if p]
+    if not prefixes:
+        print("要至少一个前缀")
+        return 2
+    prefix = prefixes[0]
     if not re.fullmatch(r"q_[a-z0-9_]+\.h", file_name):
         print(f"文件名要像 q_xxx.h：{file_name}")
         return 2
@@ -38,9 +43,11 @@ def main(argv):
         print(f"probe.c 里已经有 {stem}() 了，换个名字")
         return 1
     for table in sorted(ANSWERS.glob("windows*/windows-*.tsv")):
-        if any(line.startswith(prefix) for line in table.read_text(encoding="utf-8").splitlines()):
-            print(f"{table.relative_to(ROOT)} 里已经有 {prefix} 开头的题，换个前缀")
-            return 1
+        lines = table.read_text(encoding="utf-8").splitlines()
+        for one in prefixes:
+            if any(line.startswith(one) for line in lines):
+                print(f"{table.relative_to(ROOT)} 里已经有 {one} 开头的题，换个前缀")
+                return 1
 
     # 整卷最后一批：main 里最后一行单独的 q_xxx(); 调用，和它的 #include
     calls = re.findall(r"^    (q_[a-z0-9_]+)\(\);$", probe_text, re.M)
@@ -60,19 +67,27 @@ def main(argv):
     if not later:
         print("answers.yml 里找不到 later='^...)'，手动接")
         return 1
-    workflow_new = workflow_text.replace(later.group(0), later.group(1) + "|" + re.escape(prefix) + ")'", 1)
+    workflow_new = workflow_text.replace(later.group(0), later.group(1) + "".join("|" + re.escape(one) for one in prefixes) + ")'", 1)
 
     questions = ROOT / "base/crates/host/tests/questions/main.rs"
     questions_text = questions.read_text(encoding="utf-8")
     start = questions_text.index("const SYNC_IN_THE_WHOLE_PROBE: &[&str] = &[")
     end = questions_text.index("\n];", start)
     questions_new = (
-        questions_text[:end] + f"\n    // {note}（{file_name}），只在整卷问\n    \"{prefix}\"," + questions_text[end:]
+        questions_text[:end]
+        + f"\n    // {note}（{file_name}），只在整卷问"
+        + "".join(f'\n    "{one}",' for one in prefixes)
+        + questions_text[end:]
     )
 
     skeleton = f"""/* SPDX-License-Identifier: MIT
  * {note}。整卷 {last} 后。只在本轮试卷建的新目录内建新文件，单次，不等不重试。
- * 公开依据：（写上用到的公开文档）。观察点按发生顺序记，所有 NT 数值为十六进制。 */
+ * 公开依据：（写上用到的公开文档）。观察点按发生顺序记，所有 NT 数值为十六进制。
+ * 出题清单（写完删掉这一段）：
+ * - 打出来的数不能跟着机器、进程变：试卷目录带进程号，名字、路径的长度要和应有的比（打 same、full），别打原数（第五十六批踩过）；
+ * - IO_STATUS_BLOCK、放结果的地方先填 0xa5，才看得出写没写；
+ * - 每道自己建、自己删，删不掉打 cleanup=；只在试卷目录里动；
+ * - 不等、不重试、不靠时间；会卡的调用放最后。 */
 
 static void {stem}(void)
 {{
@@ -81,8 +96,8 @@ static void {stem}(void)
 """
     print(f"新文件 {header.relative_to(ROOT)}（架子）")
     print(f"probe.c：{last} 后面接 {stem}")
-    print(f"answers.yml：later 加 {re.escape(prefix)}")
-    print(f"questions/main.rs：SYNC_IN_THE_WHOLE_PROBE 加 {prefix}")
+    print(f"answers.yml：later 加 {'|'.join(re.escape(one) for one in prefixes)}")
+    print(f"questions/main.rs：SYNC_IN_THE_WHOLE_PROBE 加 {', '.join(prefixes)}")
     if not write:
         print("（没写，加 --write 才写）")
         return 0

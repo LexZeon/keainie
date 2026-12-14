@@ -44,10 +44,20 @@ def main():
     a, b = new_lines(args[0]), new_lines(args[1])
     if not a:
         sys.exit("两次运行里都没有新答案")
+    unstable = False
     for key in sorted(set(a) | set(b)):
         if a.get(key) != b.get(key):
-            sys.exit(f"{key} 两次不一样，不当标准")
+            # 列出哪几道不一样，好决定是题不稳（改题）还是只差一次（再跑一次）
+            first, second = a.get(key, []), b.get(key, [])
+            print(f"{key[0]} {key[1]}：两次不一样，不当标准（{len(first)}、{len(second)} 道）")
+            for p, q in zip(first, second):
+                if p != q:
+                    print(f"  一 {p[:220]}\n  二 {q[:220]}")
+            unstable = True
+            continue
         print(f"{key[0]} {key[1]}：{len(a[key])} 道，两次一样")
+    if unstable:
+        sys.exit("有两次不一样的，没写")
     for kind in ("windows", "windows32"):
         x, y = a.get(("2022", kind), []), a.get(("2025", kind), [])
         diff = [(p, q) for p, q in zip(x, y) if p != q]

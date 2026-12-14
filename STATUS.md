@@ -386,3 +386,4 @@
 | 2026-12-14 | 主线：共享盘出错的 14 句搬进语言文件，英文系统里报英文 | [ADR 0213](docs/adr/0213-ui-text-in-replaceable-language-files.md) |
 | 2026-12-14 | 底座：硬链接能建、删除挂在名字上，修掉可能删错名字的隐患；第五十五批 13 道全对，整卷 1962 / 2022 | [ADR 0254](docs/adr/0254-hard-links-and-delete-per-name.md) |
 | 2026-12-14 | 底座：记住读过的属性记录，Mac 上没改过不再问；按名字查属性 0.90、列文件夹 0.93，分数不变 | [ADR 0255](docs/adr/0255-remember-records-by-change-time.md) |
+| 2026-12-14 | 底座：第 72 类建硬链接带 Flags、两个名字各设删除、查名字的边界；第五十六批 25 道全对，整卷 1987 / 2047 | [ADR 0256](docs/adr/0256-link-flags-and-names.md) |

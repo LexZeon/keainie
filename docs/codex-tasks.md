@@ -152,4 +152,4 @@ T-249 到 T-288 是 2026-12-14 照桥上的 `Claude说.md` 补登记的（有一
 | T-292 | 2026-12-14 14:55 | C-077 | 第五类 | Mac 这边怎么存 Windows 的属性和四个时间（只看苹果公开文档）：哪些时间能设、只读用写权限还是 UF_IMMUTABLE、隐藏对 UF_HIDDEN、系统和存档放不放扩展属性 | 已交 | ADR 0251（对照后改了扩展属性名、补了拉早创建时间） |
 | T-293 | 2026-12-14 13:35 | C-078 | 第三类 | 审 ADR 0251 的提交：`winmeta.rs`（指纹、冻住的时间、存记录时临时加写权限、列名字）和 `files.rs`、`nt/src/file.rs` 设基本信息那几段 | 待做 | |
 | T-294 | 2026-12-14 13:35 | C-078 | 第四类 | 第五十四批题稿：属性的后续（`q_basic2.h`）：写过以后的存档位、清空和换新带属性、文件夹只读、经 kernel32 的对照、第 34、68 类读回 | 待做 | |
-| T-295 | 2026-12-14 14:40 | C-080 | 第三类 | 第五十六批题稿（硬链接第二批）：经 y 设删除能不能取消 x 的、两个名字都设删除、第 9 类放不下和权限、文件夹和盘根的名字、第 72 类 FileLinkInformationEx 的 Flags；前缀 `NtSetInformationFile/link2_`、`NtQueryInformationFile/name_` | 待做 | |
+| T-295 | 2026-12-14 14:40 | C-080 | 第三类 | 第五十六批题稿（硬链接第二批）：经 y 设删除能不能取消 x 的、两个名字都设删除、第 9 类放不下和权限、文件夹和盘根的名字、第 72 类 FileLinkInformationEx 的 Flags；前缀 `NtSetInformationFile/link2_`、`NtQueryInformationFile/name_` | 收回 | Codex 暂停，Claude 自己出了第五十六批（ADR 0256，`q_hardlink2.h`） |

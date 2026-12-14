@@ -775,6 +775,8 @@ pub const FILE_NAME_INFORMATION: u32 = 9;
 pub const FILE_RENAME_INFORMATION: u32 = 10;
 /// 11 是建硬链接（FileLinkInformation，ADR 0254）：和改名一样的结构（文档「FILE_LINK_INFORMATION」），只能设
 pub const FILE_LINK_INFORMATION: u32 = 11;
+/// 72 是建硬链接带 Flags（FileLinkInformationEx，文档「FILE_LINK_INFORMATION」：Windows 10 1809 起，ADR 0256）
+pub const FILE_LINK_INFORMATION_EX: u32 = 72;
 /// 20 是文件尾（FileEndOfFileInformation），19 是分配量（FileAllocationInformation），都只能设（ADR 0243）
 pub const FILE_END_OF_FILE_INFORMATION: u32 = 20;
 pub const FILE_ALLOCATION_INFORMATION: u32 = 19;
@@ -1037,20 +1039,54 @@ pub fn rename<H: Host>(
     Ok((file, rename_from(&bytes)?))
 }
 
-/// `NtSetInformationFile` 建硬链接的前一半（ADR 0254）：照 [`information_file`] 查，读名字。不看句柄的权限：
-/// 借来的 kernelbase 的 `CreateHardLinkW` 只要同步权限就开源文件（真 Windows 要不要什么权限，第五十五批问着）
+/// 建硬链接时怎么对待已经有的目标（第 72 类的 Flags，文档「FILE_LINK_INFORMATION」；第 11 类只有替换不替换）
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct LinkHow {
+    /// FILE_LINK_REPLACE_IF_EXISTS（1）：换掉已经有的
+    pub replace: bool,
+    /// FILE_LINK_POSIX_SEMANTICS（2）：和替换一起，目标还开着也换，开着的句柄照旧用原来的
+    pub posix: bool,
+    /// FILE_LINK_IGNORE_READONLY_ATTRIBUTE（0x40）：和替换一起，只读的也换
+    pub ignore_read_only: bool,
+    /// 有文档没列的位：找到目标以后答 C00000BB（[`LINK_FLAGS`]）
+    pub unknown: bool,
+}
+
+/// 文档列的 Flags：替换 1、POSIX 2、不继承存储保留区 8、存储保留区那几个 0x10、0x20、0x80、0x100（Mac 上没有存储保留区，不做什么）、
+/// 忽略只读 0x40。别的位 C00000BB，找到目标以后才说、IO_STATUS_BLOCK 也写（第五十六批 /link2_ex_unknown_flag）
+pub const LINK_FLAGS: u32 = 0x1 | 0x2 | 0x8 | 0x10 | 0x20 | 0x40 | 0x80 | 0x100;
+
+impl LinkHow {
+    pub fn from_flags(flags: u32) -> LinkHow {
+        LinkHow {
+            replace: flags & 1 != 0,
+            posix: flags & 2 != 0,
+            ignore_read_only: flags & 0x40 != 0,
+            unknown: flags & !LINK_FLAGS != 0,
+        }
+    }
+}
+
+/// `NtSetInformationFile` 建硬链接的前一半（ADR 0254、0256）：照 [`information_file`] 查，读名字和怎么替换。不看句柄的权限：
+/// 只有同步权限的也能建（第五十五批 /link_sync）
 pub fn link<H: Host>(
     handles: &Handles<Object<H>>,
     memory: &impl Memory,
     call: FileInformation,
-) -> Result<(OpenFile<H>, Rename), Status> {
-    let size = |class| (class == FILE_LINK_INFORMATION).then_some(RENAME_SIZE);
+) -> Result<(OpenFile<H>, Rename, LinkHow), Status> {
+    let size = |class| matches!(class, FILE_LINK_INFORMATION | FILE_LINK_INFORMATION_EX).then_some(RENAME_SIZE);
     let file = information_file(handles, memory, call, size, |at, len| memory.can_read(at, len as usize))?;
     let mut bytes = vec![0; call.length as usize];
     if !memory.read(call.buffer, &mut bytes) {
         return Err(Status::ACCESS_VIOLATION);
     }
-    Ok((file, rename_from(&bytes)?))
+    let to = rename_from(&bytes)?;
+    let how = if call.class == FILE_LINK_INFORMATION_EX {
+        LinkHow::from_flags(u32::from_le_bytes(bytes[..4].try_into().unwrap()))
+    } else {
+        LinkHow { replace: to.replace, ..LinkHow::default() }
+    };
+    Ok((file, to, how))
 }
 
 /// 设成关掉时删除要怎么做（文档「FILE_DISPOSITION_INFORMATION_EX」的 Flags）：
