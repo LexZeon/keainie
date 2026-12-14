@@ -354,7 +354,14 @@
     （引用数 ffff、标志 1，删都答 40000019、一直在），底座照改；截短取双数、截断处写 0 本来就对。新题 17 道进整卷。
     另记：32 位 2022 的 `NtMapViewOfSection/image_other_bits` 两次问答得不一样（00000000、40000003，映像有时没放在自己的地址上），
     答案文件留着原来的；以后比答案时这道要认两个都对。
-    **下一轮是探路轮：GDI 对象的前一半**（见下面顾问的提醒）。第一条命令：`ls ~/Desktop/codex-沟通桥/研究成果/Codex/成品/T-247/`。
+    顾问审 e2072b3（ADR 0219「后来」）攒下的定型活：一部分留着的先还再要有空档（只向 Mac 要缺的那几段再整段盖）、MEM_TOP_DOWN 从高往低挑留着的；
+    题 `NtMapViewOfSection/image_other_bits` 不确定（首选基址那时被没被占），题里先确认首选基址是空的再问。
+    **GDI 前一半探路做完了**（[ADR 0222](adr/0222-gdi-first-half-map.md)）：window.c 加了 32 道（库存对象、系统颜色画刷、屏幕和窗口的 DC、BeginPaint、FillRect），
+    真 Windows 两版一样；底座上 GetStockObject 就崩（PEB 里没有 GDI 对象表），建窗口那一串也全没做。
+    **下一轮是主线轮**：搬 archive.rs、steam.rs 的界面文字（Codex T-252 的表，桥上 `研究成果/Codex/成品/T-252/`）；它说 texts.rs 的检查在 steam.rs:147 就停了，
+    先让检查扫完整个生产代码。第一条命令：`grep -n "fn scan\|cfg(test)" crates/keainie/src/texts.rs`。
+    之后两个定型轮：① 上面顾问审 e2072b3 的两处 + image_other_bits 的题；② GDI 对象表 + 库存对象 + 系统颜色画刷 + `NtGdiExtGetObjectW`（ADR 0222「决定」1）。
+    再一个探路轮：建窗口那一串。
     GDI 对象（Codex T-247 的题稿在桥上 `研究成果/Codex/成品/T-247/`）。顾问提醒（ADR 0214 第 1 条，按游戏那一片划范围）：
     题分两半，先问游戏窗口要的那一半（GetStockObject 的画刷、系统颜色画刷 COLOR_WINDOW+1、GetDC/ReleaseDC、BeginPaint/EndPaint、擦背景的 FillRect）；
     字体、文字、位图、DIB 是记事本要的，等 D3D11 小程序在底座上画出三角形以后再做。之后主线轮搬 archive.rs、steam.rs 的界面文字（Codex T-252 的表）。

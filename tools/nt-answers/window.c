@@ -6,6 +6,9 @@
  * 系统指标（GetSystemMetrics 0～99，文档「GetSystemMetrics」）原样打：底座照这个答和机器无关的那些，和屏幕有关的照 Mac 的显示器。
  * 系统颜色（文档「GetSysColor」「GetSysColorBrush」「GetObject」「LOGBRUSH」）：0～30 号加几个超范围的，颜色原样打；
  * 画刷只打有没有、是不是纯色、颜色和 GetSysColor 的一不一样（不打句柄）。题单照 Codex T-249 的题稿。
+ * GDI 的前一半（游戏窗口要的那些，ADR 0222，顾问划的范围）：库存对象（文档「GetStockObject」，0～19 号加几个超范围的）是哪一类、
+ * GetObject 要几个字节、画刷画笔的样式颜色；删库存对象、系统颜色画刷答什么、删了还在不在；屏幕的 DC（「GetDC」「GetDeviceCaps」）；
+ * 窗口的 DC、WM_PAINT 里 BeginPaint 给的（「BeginPaint」「PAINTSTRUCT」）、FillRect 用系统颜色加 1 和库存画刷答什么（「FillRect」）。不打句柄。
  * 依据：文档「CreateWindowExW」「ShowWindow」「UpdateWindow」「DestroyWindow」「Window Messages」；
  * 环境（会话、窗口站、桌面）：「ProcessIdToSessionId」「GetUserObjectInformationW」「Window Stations」。
  * 20 秒还没完就自己退出（卡在等别的进程答消息时，不拖住整个工作流）。
@@ -20,11 +23,89 @@ static WPARAM seen_w[MOST];
 static LPARAM seen_l[MOST];
 static int count;
 static HWND main_window;
+/* 第一次 WM_PAINT 里看到的：DC 是哪一类、要不要擦背景、要画的地方是不是整个客户区、两次 FillRect、EndPaint 答什么 */
+static int paints;
+static DWORD paint_type;
+static int paint_erase, paint_whole, paint_fill_color, paint_fill_stock, paint_end;
+
+static void first_paint(HWND w)
+{
+    PAINTSTRUCT ps; RECT c = {0};
+    HDC dc = BeginPaint(w, &ps);
+    if (paints++ == 0) {
+        GetClientRect(w, &c);
+        paint_type = dc ? GetObjectType(dc) : 0;
+        paint_erase = ps.fErase != 0;
+        paint_whole = EqualRect(&ps.rcPaint, &c) != 0;
+        paint_fill_color = FillRect(dc, &ps.rcPaint, (HBRUSH)(COLOR_WINDOW + 1));
+        paint_fill_stock = FillRect(dc, &ps.rcPaint, (HBRUSH)GetStockObject(WHITE_BRUSH));
+        paint_end = EndPaint(w, &ps);
+    } else {
+        EndPaint(w, &ps);
+    }
+}
+
+/* 一个 GDI 对象：哪一类、GetObject 不给地方要几个字节；画刷打样式、颜色，画笔打样式、宽、颜色，调色板打几项 */
+static void gdi_object(const char *id, HGDIOBJ h)
+{
+    DWORD type = h ? GetObjectType(h) : 0;
+    printf("Window/%s\tthere=%d type=%lu size=%d", id, h != NULL, (unsigned long)type, h ? GetObjectW(h, 0, NULL) : 0);
+    if (type == OBJ_BRUSH) {
+        union { LOGBRUSH b; ULONGLONG align; } u;
+        int got = GetObjectW(h, sizeof(u.b), &u.b);
+        printf(" got=%d style=%u color=%06lX", got, u.b.lbStyle, (unsigned long)u.b.lbColor);
+    } else if (type == OBJ_PEN) {
+        union { LOGPEN p; ULONGLONG align; } u;
+        int got = GetObjectW(h, sizeof(u.p), &u.p);
+        printf(" got=%d style=%u width=%ld color=%06lX", got, u.p.lopnStyle, u.p.lopnWidth.x, (unsigned long)u.p.lopnColor);
+    } else if (type == OBJ_PAL) {
+        WORD entries = 0;
+        int got = GetObjectW(h, sizeof(entries), &entries);
+        printf(" got=%d entries=%u", got, entries);
+    }
+    printf("\n");
+}
+
+/* GDI 的前一半里不用窗口的：库存对象、删库存对象、系统颜色画刷、屏幕的 DC */
+static void gdi_first_half(void)
+{
+    static const int beyond[] = {-1, 9, 20, 21, 255};
+    char id[64]; int i; HGDIOBJ h; HBRUSH brush; HDC dc;
+    for (i = 0; i < 20 + (int)(sizeof(beyond) / sizeof(beyond[0])); i++) {
+        int index = i < 20 ? i : beyond[i - 20];
+        if (index == 9) continue;
+        snprintf(id, sizeof id, "stock_%d", index);
+        h = GetStockObject(index);
+        gdi_object(id, h);
+    }
+    printf("Window/stock_9\tthere=%d\n", GetStockObject(9) != NULL);
+    printf("Window/stock_same\t%d\n", GetStockObject(BLACK_BRUSH) == GetStockObject(BLACK_BRUSH));
+    h = GetStockObject(BLACK_BRUSH);
+    SetLastError(0);
+    printf("Window/stock_delete\tdeleted=%d err=%lu", DeleteObject(h), (unsigned long)GetLastError());
+    printf(" type_after=%lu same_after=%d\n", (unsigned long)GetObjectType(h), GetStockObject(BLACK_BRUSH) == h);
+    brush = GetSysColorBrush(COLOR_WINDOW);
+    gdi_object("syscolor_window", brush);
+    SetLastError(0);
+    printf("Window/syscolor_delete\tdeleted=%d err=%lu", DeleteObject(brush), (unsigned long)GetLastError());
+    printf(" type_after=%lu same_after=%d\n", (unsigned long)GetObjectType(brush), GetSysColorBrush(COLOR_WINDOW) == brush);
+    dc = GetDC(NULL);
+    printf("Window/screen_dc\tthere=%d type=%lu", dc != NULL, dc ? (unsigned long)GetObjectType(dc) : 0UL);
+    if (dc) {
+        printf(" dpi=%dx%d planes=%d bits_32=%d width_same=%d height_same=%d brush=%s",
+               GetDeviceCaps(dc, LOGPIXELSX), GetDeviceCaps(dc, LOGPIXELSY), GetDeviceCaps(dc, PLANES), GetDeviceCaps(dc, BITSPIXEL) == 32,
+               GetDeviceCaps(dc, HORZRES) == GetSystemMetrics(SM_CXSCREEN), GetDeviceCaps(dc, VERTRES) == GetSystemMetrics(SM_CYSCREEN),
+               GetCurrentObject(dc, OBJ_BRUSH) == GetStockObject(WHITE_BRUSH) ? "white" : "other");
+        printf(" released=%d", ReleaseDC(NULL, dc));
+        printf(" type_after=%lu", (unsigned long)GetObjectType(dc));
+    }
+    printf("\n");
+}
 
 static LRESULT CALLBACK record(HWND w, UINT msg, WPARAM wp, LPARAM lp)
 {
     if (count < MOST) { seen[count] = msg; seen_w[count] = wp; seen_l[count] = lp; count++; }
-    if (msg == WM_PAINT) { PAINTSTRUCT ps; BeginPaint(w, &ps); EndPaint(w, &ps); return 0; }
+    if (msg == WM_PAINT) { first_paint(w); return 0; }
     return DefWindowProcW(w, msg, wp, lp);
 }
 
@@ -96,6 +177,7 @@ int main(void)
         }
     }
 
+    gdi_first_half();
     wc.cbSize = sizeof(wc); wc.lpfnWndProc = record; wc.hInstance = GetModuleHandleW(NULL);
     wc.hCursor = LoadCursorW(NULL, (LPCWSTR)IDC_ARROW); wc.hbrBackground = (HBRUSH)(COLOR_WINDOW + 1); wc.lpszClassName = L"KeainieWindowProbe";
     printf("Window/register\t%d\n", RegisterClassExW(&wc) != 0);
@@ -115,6 +197,19 @@ int main(void)
         Sleep(10);
     }
     phase("pump");
+    printf("Window/paint\tseen=%d type=%lu erase=%d whole=%d fill_color=%d fill_stock=%d end=%d\n", paints > 0, (unsigned long)paint_type,
+           paint_erase, paint_whole, paint_fill_color, paint_fill_stock, paint_end);
+    {
+        /* 先查再还，分开写（参数谁先算没定，第一次交卷就是先还了再查的） */
+        PAINTSTRUCT ps; HDC dc = BeginPaint(main_window, &ps);
+        DWORD type = dc ? GetObjectType(dc) : 0; int empty = IsRectEmpty(&ps.rcPaint) != 0, erase = ps.fErase != 0, done = EndPaint(main_window, &ps);
+        printf("Window/paint_valid\ttype=%lu empty=%d erase=%d end=%d type_after=%lu\n", (unsigned long)type, empty, erase, done,
+               dc ? (unsigned long)GetObjectType(dc) : 0UL);
+        dc = GetDC(main_window);
+        type = dc ? GetObjectType(dc) : 0;
+        done = dc ? ReleaseDC(main_window, dc) : 0;
+        printf("Window/window_dc\tthere=%d type=%lu released=%d type_after=%lu\n", dc != NULL, (unsigned long)type, done, dc ? (unsigned long)GetObjectType(dc) : 0UL);
+    }
     SetWindowPos(main_window, NULL, 0, 0, 400, 300, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
     phase("resize");
     where("after_resize");

@@ -141,6 +141,35 @@ Window/color_255	000000 brush=0 object=0
 Window/color_65536	000000 brush=0 object=0
 Window/color_2147483647	000000 brush=0 object=0
 Window/color_-2147483648	000000 brush=0 object=0
+Window/stock_0	there=1 type=2 size=16 got=16 style=0 color=FFFFFF
+Window/stock_1	there=1 type=2 size=16 got=16 style=0 color=C0C0C0
+Window/stock_2	there=1 type=2 size=16 got=16 style=0 color=808080
+Window/stock_3	there=1 type=2 size=16 got=16 style=0 color=404040
+Window/stock_4	there=1 type=2 size=16 got=16 style=0 color=000000
+Window/stock_5	there=1 type=2 size=16 got=16 style=1 color=000000
+Window/stock_6	there=1 type=1 size=16 got=16 style=0 width=0 color=FFFFFF
+Window/stock_7	there=1 type=1 size=16 got=16 style=0 width=0 color=000000
+Window/stock_8	there=1 type=1 size=16 got=16 style=5 width=1 color=000000
+Window/stock_10	there=1 type=6 size=92
+Window/stock_11	there=1 type=6 size=92
+Window/stock_12	there=1 type=6 size=92
+Window/stock_13	there=1 type=6 size=92
+Window/stock_14	there=1 type=6 size=92
+Window/stock_15	there=1 type=5 size=2 got=2 entries=20
+Window/stock_16	there=1 type=6 size=92
+Window/stock_17	there=1 type=6 size=92
+Window/stock_18	there=1 type=2 size=16 got=16 style=0 color=FFFFFF
+Window/stock_19	there=1 type=1 size=16 got=16 style=0 width=0 color=000000
+Window/stock_-1	there=0 type=0 size=0
+Window/stock_20	there=1 type=14 size=0
+Window/stock_21	there=1 type=7 size=32
+Window/stock_255	there=0 type=0 size=0
+Window/stock_9	there=0
+Window/stock_same	1
+Window/stock_delete	deleted=1 err=0 type_after=2 same_after=1
+Window/syscolor_window	there=1 type=2 size=16 got=16 style=0 color=FFFFFF
+Window/syscolor_delete	deleted=1 err=0 type_after=2 same_after=1
+Window/screen_dc	there=1 type=3 dpi=96x96 planes=1 bits_32=1 width_same=1 height_same=1 brush=white released=1 type_after=0
 Window/register	1
 Window/created	1 error=0
 Window/create	0024 0081 0083 0001
@@ -149,6 +178,9 @@ Window/show	0018(1) 0046 0046 001c(1) 0086(1) 007f 007f 007f 0006(1) 0281 0282 0
 Window/update	000f
 Window/after_show	client=304x201 window=320x240 visible=1 foreground=1 focus=1 active=1
 Window/pump	007f 031f reg 0024 007f 007f
+Window/paint	seen=1 type=3 erase=0 whole=1 fill_color=1 fill_stock=1 end=1
+Window/paint_valid	type=3 empty=1 erase=0 end=1 type_after=0
+Window/window_dc	there=1 type=3 released=1 type_after=0
 Window/resize	0046 0024 0083 0085 0014 0047 0005(0:384x261)
 Window/after_resize	client=384x261 window=400x300 visible=1 foreground=1 focus=1 active=1
 Window/destroy	0090 0046 0047 0086(0) 0006(0) 001c(0) 0008 0281 0282 0002 0082
