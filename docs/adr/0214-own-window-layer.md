@@ -79,3 +79,10 @@
     先读 DXMT 的 winemetal 源码（LGPL，公开），看它具体调什么，再定底座给它什么。这是 (a) 里唯一还要碰 Wine unix 侧接口的地方。
   - **先记着：窗口题要不要在真桌面上答。** GitHub 的 Windows 机器没有真桌面，DPI、显示器、焦点、输入法可能和桌面机答得不一样。
     顾问那台 Windows 11 桌面机可以当桌面那一边，要用户点头。先在 GitHub 的机器上出题，看到答案真靠不住时再写进 NEEDS_YOU.md 问用户。
+- 2026-12-13 第四轮探路（手册「探路记录」）：**GitHub 的 Windows 机器能开窗口、答窗口题。** 它跑在一个能看见的桌面上（会话 2、窗口站 WinSta0 标着
+  看得见、桌面 Default、1024×768、一个显示器），窗口拿得到前台和焦点。`tools/nt-answers/window.c` 开一个普通顶层窗口，两台（2022、2025）
+  建窗口、显示、画一次、改大小、销毁五段收到的消息号一模一样，跑两遍也一样；只有空收消息那一段会变（外壳来要图标 `WM_GETICON`、
+  注册的消息号 0xC0xx 是每台机器自己分的），出题时这一段不比或者只比自己发的。客户区大小跟主题边框走（Windows 304×201，Wine 在 Mac 上 312×206），
+  也不比。所以上面「先记着」的第 3 条先不用顾问的桌面机；DPI、多显示器、输入法这些桌面才有的再说。
+  和 Wine k7 比：建窗口一段一样；显示时 Windows 多一次 `WM_WINDOWPOSCHANGING`、多 `WM_IME_NOTIFY`（0x282），`WM_GETICON` 在 `WM_NCACTIVATE` 后面，
+  Wine 多 `WM_QUERYNEWPALETTE`；销毁时 Windows 先来一条 0x0090（文档里没有）。答案先放在 `tools/nt-answers/window/`，不算分。

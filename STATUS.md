@@ -311,3 +311,4 @@
 | 2026-12-13 | 语言文件更结实了（Codex 审出的 7 处都修了），App 主窗口、常用按钮、诊断报告这些字也能换语言了 | [ADR 0213](docs/adr/0213-ui-text-in-replaceable-language-files.md) |
 | 2026-12-13 | 底座开的子进程能拿到父进程给的标准输入输出和文件、管道了，cmd 里的 echo zz | sort 能出结果 | [ADR 0211](docs/adr/0211-base-starts-child-processes.md) |
 | 2026-12-13 | 考卷加了 39 道「同时等几个东西」的题，答案来自真 Windows；底座下一步照着做，cmd 的管道就不会丢输出了 | [攻坚手册](docs/base-handbook.md) |
+| 2026-12-13 | 探路：GitHub 上的真 Windows 能开窗口，窗口收到的消息两台一模一样，以后的窗口题可以在那里出 | [ADR 0214](docs/adr/0214-own-window-layer.md) |

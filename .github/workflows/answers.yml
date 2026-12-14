@@ -93,6 +93,17 @@ jobs:
           cat start.tsv
           echo "==== 答案结束 ===="
           test -s start.tsv
+      - name: 开窗口（window.c，探路，不算分，ADR 0214）
+        # 运行器能不能开窗口、窗口过程收到哪些消息；跑两遍看次序稳不稳。程序自己 20 秒没完就退出，这一步不拦后面的
+        continue-on-error: true
+        run: |
+          CC=gcc tools/nt-answers/answers.sh build-window window.exe
+          ./window.exe | tr -d '\r' > window.tsv || true
+          ./window.exe | tr -d '\r' > window2.tsv || true
+          echo "==== 答案 window ${{ matrix.os }} ===="
+          cat window.tsv
+          echo "==== 答案结束 ===="
+          diff window.tsv window2.tsv && echo "开窗口两遍一样" || echo "::warning::【开窗口两遍不一样】"
       - name: 底座第 ① 关的 exe 在真 Windows 上也打印这一行、退出 0（文件、管道、控制台）
         run: |
           CC=gcc tools/nt-answers/answers.sh build-hello hello.exe

@@ -1,0 +1,18 @@
+Window/session	2
+Window/station	WinSta0
+Window/station_visible	1
+Window/desktop	Default
+Window/screen	1024x768 monitors=1
+Window/register	1
+Window/created	1 error=0
+Window/create	0024 0081 0083 0001
+Window/after_create	client=304x201 window=320x240 visible=0 foreground=0 focus=0 active=0
+Window/show	0018(1) 0046 0046 001c(1) 0086(1) 007f 007f 007f 0006(1) 0281 0282 0007 0085 0014 0047 0005(0:304x201) 0003
+Window/update	000f
+Window/after_show	client=304x201 window=320x240 visible=1 foreground=1 focus=1 active=1
+Window/pump	007f 007f 031f c0c3 007f
+Window/resize	0046 0024 0083 0085 0014 0047 0005(0:384x261)
+Window/after_resize	client=384x261 window=400x300 visible=1 foreground=1 focus=1 active=1
+Window/destroy	0090 0046 0047 0086(0) 0006(0) 001c(0) 0008 0281 0282 0002 0082
+Window/after_destroy	alive=0
+END	ok
