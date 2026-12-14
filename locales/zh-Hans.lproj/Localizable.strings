@@ -17,3 +17,40 @@
 "openwith.downloaded" = "！「%@」是从网上下载的。Wine 不是安全沙盒：Windows 程序能读写你 Mac 上的文件，只打开你信任、来源正规的程序。";
 /* %1$@：程序的文件名，%2$@：要打开的文件名 */
 "openwith.title" = "用「%1$@」打开「%2$@」？";
+
+/* 常用按钮 */
+"common.ok" = "好";
+"common.cancel" = "取消";
+"common.open" = "打开";
+"common.diagnose" = "生成诊断报告…";
+
+/* 安装包装好、建了启动器以后。%@：程序名（标题）、启动器所在的文件夹（说明） */
+"installed.title" = "装好了：%@";
+"installed.info" = "它的启动器在「%@」里，启动台和聚焦搜索里也找得到。双击直接启动；按住 Option 双击，可以先改清晰度、界面大小这些设置。";
+"installed.show" = "在访达里显示";
+
+/* 诊断报告 */
+"diagnose.failed" = "诊断报告没生成";
+"diagnose.done" = "诊断报告写好了";
+"diagnose.open_issue" = "去开 issue";
+
+/* 说明窗口（没给文件就打开 Keainie 时） */
+"welcome.how" = "在访达里双击 Windows 程序（.exe）、安装包（.msi）或批处理（.bat），或者把它拖到 Dock 里的 Keainie 图标上，就会在 Keainie 的环境里运行。\n「应用程序/Keainie」里的启动器：双击直接启动；按住 Option 双击，先改清晰度、界面缩放这些设置再启动。";
+"welcome.default_is_us" = "现在双击 exe 用的就是 Keainie。";
+/* %@：现在打开 exe 的 App；按钮的名字要和 welcome.make_default 一样 */
+"welcome.default_is" = "现在双击 exe 用的是：%@。点「让 Keainie 打开 exe」改成 Keainie（系统可能会请你确认）。";
+"welcome.no_program" = "没有程序";
+"welcome.pick" = "选择程序…";
+"welcome.make_default" = "让 Keainie 打开 exe";
+"welcome.make_default_failed" = "没有改成 Keainie";
+"welcome.open_with" = "用 Windows 程序打开文件…";
+
+/* 用 Windows 程序打开文件：选文件、选程序 */
+"openwith.pick_document" = "选择要用 Windows 程序打开的文件";
+"openwith.next" = "下一步";
+/* %@：要打开的文件名 */
+"openwith.pick_program" = "选择用哪个 Windows 程序打开「%@」（.exe，或者环境里的快捷方式 .lnk）";
+"openwith.not_program" = "「%@」不是 Windows 程序";
+"openwith.not_program_info" = "请选择 .exe，或者环境里的快捷方式 .lnk。";
+/* %1$@：程序的文件名，%2$@：要打开的文件名 */
+"openwith.failed" = "没法用「%1$@」打开「%2$@」";

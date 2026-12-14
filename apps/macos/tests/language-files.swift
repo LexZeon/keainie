@@ -59,6 +59,41 @@ enum LanguageFilesTests {
         check(japanese.text("hi", []) == "こんにちは", "用户新加的语言")
         check(japanese.text("pct", ["x"]) == "100% 和 x", "%d 这种不认，退回中文")
 
+        // Codex T-235 审出来的 7 处（C-036 定了怎么办）
+        // 1 同一个编号多用一次：原文 1、2 各一次，译文 2、1、1 不用；换顺序照样可以
+        check(Texts.slots("%2$@ %1$@ %1$@") != Texts.slots("%1$@ 和 %2$@"), "多用一次 1 号参数要看得出来")
+        check(Texts.slots("%2$@ %1$@") == Texts.slots("%@ 和 %@"), "换顺序、按顺序的 %@ 和带编号的一样")
+        let repeated = Texts.make(
+            bundled: ["zh-Hans": zh, "en": en], user: ["en": table("\"both\" = \"%2$@ %1$@ %1$@\";")], preferences: ["en"])
+        check(repeated.text("both", ["a", "b"]) == "b has a", "多用一次参数的译文不用：\(repeated.text("both", ["a", "b"]))")
+        // 2 编号只认十进制数字：正号、空格不认
+        check(Texts.slots("%+1$@") == nil, "%+1$@ 不认")
+        check(Texts.slots("% 1$@") == nil, "% 1$@ 不认")
+        check(Texts.slots("%0$@") == nil, "%0$@ 不认")
+        check(Texts.slots("%99999999999999999999$@") == nil, "放不下的编号不认")
+        // 3 整张都不能用的地区表不参加挑语言：用户的 en-GB 只有一句坏的，还是用包里的英文
+        let badBritish = Texts.make(
+            bundled: ["zh-Hans": zh, "en": en], user: ["en-GB": table("\"hi\" = \"%d\";")], preferences: ["en-GB"])
+        check(badBritish.text("hi", []) == "Hello", "整张坏的 en-GB 不挡英文：\(badBritish.text("hi", []))")
+        check(badBritish.text("pct", ["x"]) == "100% and x", "别的键也还是英文")
+        // 4 只有中文原文里没有的键的表也不参加：日文只有陌生的键，首选 ja、en 时用英文
+        let strangeJapanese = Texts.make(
+            bundled: ["zh-Hans": zh, "en": en], user: ["ja": table("\"nothing\" = \"なし\";")], preferences: ["ja", "en"])
+        check(strangeJapanese.text("hi", []) == "Hello", "没有能用的句子的日文不挡第二首选")
+        // 5 文件名用下划线（en_GB.strings）、首选是 en-GB，也对得上
+        let underscore = Texts.make(
+            bundled: ["zh-Hans": zh, "en": en], user: ["en_GB": table("\"hi\" = \"Hiya\";")], preferences: ["en-GB"])
+        check(underscore.text("hi", []) == "Hiya", "en_GB 对上 en-GB：\(underscore.text("hi", []))")
+        // 6 大小写不同的是同一种语言：用户的 EN 只盖一句，别的还是包里的英文
+        let upper = Texts.make(
+            bundled: ["zh-Hans": zh, "en": en], user: ["EN": table("\"hi\" = \"Yo\";")], preferences: ["en-US"])
+        check(upper.text("hi", []) == "Yo", "用户的 EN 盖过包里的 en：\(upper.text("hi", []))")
+        check(upper.text("pct", ["x"]) == "100% and x", "EN 没盖的句子还是包里的英文：\(upper.text("pct", ["x"]))")
+        // 7 全是空白的译文不用，退回包里的
+        let blank = Texts.make(
+            bundled: ["zh-Hans": zh, "en": en], user: ["en": table("\"hi\" = \"  \\n \";")], preferences: ["en"])
+        check(blank.text("hi", []) == "Hello", "全是空白的译文不用：\(blank.text("hi", []).debugDescription)")
+
         // 用户的文件夹：只认 <语言>.strings，坏的跳过
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("keainie-languages-\(getpid())")
         try! FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)

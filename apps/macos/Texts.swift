@@ -4,14 +4,17 @@
 // - 包里的：`Keainie.app/Contents/Resources/<语言>.lproj/Localizable.strings`，仓库里放在 `locales/`（以后 CLI 也用这一份）。
 //   设了 `KEAINIE_LOCALES` 就从那个文件夹读（同样的排法），测试和改翻译时用。
 // - 用户自己的：`~/.keainie/languages/<语言>.strings`，盖过包里的同一句，也能新加一种语言。App 包签了名，不能改包里的东西。
-// - 中文（zh-Hans）是原文，也是找不到时的退路；只认中文原文里有的键。译文的占位符和原文对不上的那句不用（坏文件不会弄崩界面）。
-// - 占位符只有 `%@` 和带编号的 `%1$@`（译文可以换顺序），`%%` 是一个百分号；参数都是字。
+// - 中文（zh-Hans）是原文，也是找不到时的退路；只认中文原文里有的键。译文的占位符和原文对不上的那句不用（坏文件不会弄崩界面），
+//   全是空白的那句也不用；一句能用的都没有的语言不算有（Codex T-235，C-036）。
+// - 语言名不分大小写、`_` 和 `-` 一样（`EN`、`en_GB` 就是 `en`、`en-GB`），同一种语言的几张表合成一张，用户的盖过包里的。
+// - 占位符只有 `%@` 和带编号的 `%1$@`（译文可以换顺序，编号只认十进制数字），`%%` 是一个百分号；参数都是字。
+//   每个参数用几次要和原文一样（原文用一次的，译文不能用两次）。
 import Foundation
 
 struct Texts {
     static let source = "zh-Hans"
 
-    /// 每种语言一张表：键 → 这句话（已经去掉了不能用的译文）
+    /// 每种语言一张表（语言名是 [`tag`] 过的）：键 → 这句话（已经去掉了不能用的译文）
     let tables: [String: [String: String]]
     /// 先找哪种语言，再找哪种（最后总是中文）
     let chain: [String]
@@ -59,23 +62,35 @@ struct Texts {
 
     // MARK: - 合起来
 
-    /// 用户的盖过包里的；只留中文原文里有、占位符和原文一样的句子
+    /// 语言名的同一种写法：`_` 换成 `-`、都小写（`EN_gb` → `en-gb`）
+    static func tag(_ language: String) -> String {
+        language.replacingOccurrences(of: "_", with: "-").lowercased()
+    }
+
+    /// 包里的先、用户的后，后来的盖过先前的；同一边有几张是同一种语言（`en`、`EN`）时按原来的名字排好再合，结果每次一样。
+    /// 只留中文原文里有、占位符和原文一样、不全是空白的句子；一句都不剩的语言不参加挑语言
     static func make(bundled: [String: [String: String]], user: [String: [String: String]], preferences: [String]) -> Texts {
-        let original = bundled[source] ?? [:]
-        var tables: [String: [String: String]] = [:]
-        for (language, table) in bundled {
-            tables[language] = language == source ? table : usable(table, against: original)
+        let sourceTag = tag(source)
+        let original = bundled.filter { tag($0.key) == sourceTag }.sorted { $0.key < $1.key }
+            .reduce(into: [String: String]()) { all, next in all.merge(next.value) { _, later in later } }
+        var tables: [String: [String: String]] = [sourceTag: original]
+        for (fromUser, side) in [(false, bundled), (true, user)] {
+            for (language, table) in side.sorted(by: { $0.key < $1.key }) {
+                // 包里的中文是原文，照原样；用户的中文也要过一遍（只能改字，不能改占位符）
+                let isSource = tag(language) == sourceTag && !fromUser
+                tables[tag(language), default: [:]].merge(isSource ? table : usable(table, against: original)) { _, later in
+                    later
+                }
+            }
         }
-        for (language, table) in user {
-            tables[language, default: [:]].merge(usable(table, against: original)) { _, mine in mine }
-        }
+        tables = tables.filter { $0.key == sourceTag || !$0.value.isEmpty }
         let chosen = choose(available: Array(tables.keys), preferences: preferences)
-        return Texts(tables: tables, chain: chosen == source ? [source] : [chosen, source])
+        return Texts(tables: tables, chain: chosen == sourceTag ? [sourceTag] : [chosen, sourceTag])
     }
 
     static func usable(_ table: [String: String], against original: [String: String]) -> [String: String] {
         table.filter { key, text in
-            guard let source = original[key] else { return false }
+            guard let source = original[key], !text.allSatisfy(\.isWhitespace) else { return false }
             return slots(text) != nil && slots(text) == slots(source)
         }
     }
@@ -83,28 +98,28 @@ struct Texts {
     /// 挑语言：照首选语言的先后，去掉地区、文字再找（`en-GB` → `en`）；中文的都退到简体（繁体还没有，简体比英文好读）。
     /// 一个都对不上时用英文，没有英文才用中文
     static func choose(available: [String], preferences: [String]) -> String {
-        let have = Dictionary(available.map { ($0.lowercased(), $0) }, uniquingKeysWith: { first, _ in first })
+        let have = Dictionary(available.sorted().map { (tag($0), $0) }, uniquingKeysWith: { first, _ in first })
         for preference in preferences {
-            var tag = preference.replacingOccurrences(of: "_", with: "-").lowercased()
+            var wanted = tag(preference)
             while true {
-                if let found = have[tag] {
+                if let found = have[wanted] {
                     return found
                 }
-                guard let dash = tag.lastIndex(of: "-") else { break }
-                tag = String(tag[..<dash])
+                guard let dash = wanted.lastIndex(of: "-") else { break }
+                wanted = String(wanted[..<dash])
             }
-            if tag == "zh", let simplified = have[source.lowercased()] {
+            if wanted == "zh", let simplified = have[tag(source)] {
                 return simplified
             }
         }
-        return have["en"] ?? source
+        return have["en"] ?? have[tag(source)] ?? source
     }
 
     // MARK: - 占位符
 
-    /// 用到的参数编号（从 1 起，去重排好）；有 `%@`、`%1$@`、`%%` 以外的 `%` 就是 nil
+    /// 用到的参数编号（从 1 起，排好，用几次就有几个）；有 `%@`、`%1$@`、`%%` 以外的 `%` 就是 nil
     static func slots(_ template: String) -> [Int]? {
-        var used = Set<Int>()
+        var used: [Int] = []
         var next = 1
         var ok = true
         walk(template) { token in
@@ -112,9 +127,9 @@ struct Texts {
             case .literal: break
             case .argument(let index):
                 if let index {
-                    used.insert(index)
+                    used.append(index)
                 } else {
-                    used.insert(next)
+                    used.append(next)
                     next += 1
                 }
             case .bad: ok = false
@@ -157,17 +172,24 @@ struct Texts {
             } else if after.hasPrefix("@") {
                 each(.argument(nil))
                 rest = after.dropFirst()
-            } else if let dollar = after.firstIndex(of: "$"), let index = Int(after[..<dollar]), index > 0,
-                after[after.index(after: dollar)...].hasPrefix("@")
-            {
+            } else if let (index, end) = numbered(after) {
                 each(.argument(index))
-                rest = after[after.index(after: dollar)...].dropFirst()
+                rest = after[end...]
             } else {
                 each(.bad("%"))
                 rest = after
             }
         }
         each(.literal(String(rest)))
+    }
+
+    /// `%` 后面紧跟的十进制数字、`$`、`@`：返回编号和 `@` 后面的位置。正号、空格、0、放不下的数都不算
+    static func numbered(_ text: Substring) -> (Int, Substring.Index)? {
+        let digits = text.prefix { $0.isASCII && $0.isNumber }
+        guard !digits.isEmpty, let index = Int(digits), index > 0 else { return nil }
+        let after = text[digits.endIndex...]
+        guard after.hasPrefix("$@") else { return nil }
+        return (index, after.index(after.startIndex, offsetBy: 2))
     }
 
     // MARK: - App 里用的那一份

@@ -18,3 +18,40 @@
 "openwith.downloaded" = "! “%@” was downloaded from the internet. Wine is not a security sandbox: Windows programs can read and write files on your Mac. Only open programs you trust from reputable sources.";
 /* %1$@: program file name, %2$@: file to open */
 "openwith.title" = "Open “%2$@” with “%1$@”?";
+
+/* Common buttons */
+"common.ok" = "OK";
+"common.cancel" = "Cancel";
+"common.open" = "Open";
+"common.diagnose" = "Diagnostic Report…";
+
+/* After an installer finishes and a launcher was made. %@: program name (title), folder holding the launcher (info) */
+"installed.title" = "Installed: %@";
+"installed.info" = "Its launcher is in “%@”, and Launchpad and Spotlight can find it too. Double-click to start it; hold Option while double-clicking to change sharpness, interface size and other settings first.";
+"installed.show" = "Show in Finder";
+
+/* Diagnostic report */
+"diagnose.failed" = "The diagnostic report wasn’t created";
+"diagnose.done" = "The diagnostic report is ready";
+"diagnose.open_issue" = "Open an Issue";
+
+/* Help window (when Keainie is opened without a file) */
+"welcome.how" = "Double-click a Windows program (.exe), installer (.msi) or batch file (.bat) in Finder, or drag it onto Keainie in the Dock, and it runs in a Keainie environment.\nLaunchers in “Applications/Keainie”: double-click to start; hold Option while double-clicking to change sharpness, interface scale and other settings first.";
+"welcome.default_is_us" = "Double-clicking an exe already opens it with Keainie.";
+/* %@: the app that opens exe files now; the button name must match welcome.make_default */
+"welcome.default_is" = "Double-clicking an exe opens it with: %@. Click “Use Keainie for exe” to switch to Keainie (macOS may ask you to confirm).";
+"welcome.no_program" = "no app";
+"welcome.pick" = "Choose Program…";
+"welcome.make_default" = "Use Keainie for exe";
+"welcome.make_default_failed" = "Couldn’t switch to Keainie";
+"welcome.open_with" = "Open File with Windows App…";
+
+/* Open a file with a Windows program: choosing the file and the program */
+"openwith.pick_document" = "Choose the file to open with a Windows program";
+"openwith.next" = "Next";
+/* %@: the file to open */
+"openwith.pick_program" = "Choose which Windows program opens “%@” (an .exe, or a .lnk shortcut inside an environment)";
+"openwith.not_program" = "“%@” is not a Windows program";
+"openwith.not_program_info" = "Choose an .exe, or a .lnk shortcut inside an environment.";
+/* %1$@: program file name, %2$@: file to open */
+"openwith.failed" = "Couldn’t open “%2$@” with “%1$@”";

@@ -243,7 +243,7 @@ final class Job: NSObject, NSWindowDelegate {
         guard let container = window.contentView, let scroll, scroll.frame.minY == 0 else { return }
         let bar: CGFloat = 44
         scroll.frame = NSRect(x: 0, y: bar, width: container.bounds.width, height: container.bounds.height - bar)
-        let b = NSButton(title: "生成诊断报告…", target: app, action: #selector(AppDelegate.makeDiagnose))
+        let b = NSButton(title: tr("common.diagnose"), target: app, action: #selector(AppDelegate.makeDiagnose))
         b.bezelStyle = .rounded
         b.sizeToFit()
         b.frame.origin = NSPoint(x: container.bounds.width - b.frame.width - 12, y: 8)
@@ -769,12 +769,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             DispatchQueue.main.async { self.checkQuit() }
         }
         let a = NSAlert()
-        a.messageText = "装好了：\(app.deletingPathExtension().lastPathComponent)"
-        a.informativeText =
-            "它的启动器在「\(app.deletingLastPathComponent().path)」里，启动台和聚焦搜索里也找得到。"
-            + "双击直接启动；按住 Option 双击，可以先改清晰度、界面大小这些设置。"
-        a.addButton(withTitle: "在访达里显示")
-        a.addButton(withTitle: "好")
+        a.messageText = tr("installed.title", app.deletingPathExtension().lastPathComponent)
+        a.informativeText = tr("installed.info", app.deletingLastPathComponent().path)
+        a.addButton(withTitle: tr("installed.show"))
+        a.addButton(withTitle: tr("common.ok"))
         NSApp.activate(ignoringOtherApps: true)
         if a.runModal() == .alertFirstButtonReturn {
             NSWorkspace.shared.activateFileViewerSelecting([app])
@@ -799,9 +797,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         a.messageText = title
         a.informativeText = detail
         a.alertStyle = .warning
-        a.addButton(withTitle: "好")
+        a.addButton(withTitle: tr("common.ok"))
         if offerDiagnose {
-            a.addButton(withTitle: "生成诊断报告…")
+            a.addButton(withTitle: tr("common.diagnose"))
         }
         NSApp.activate(ignoringOtherApps: true)
         if a.runModal() == .alertSecondButtonReturn {
@@ -831,15 +829,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func diagnoseDone(_ r: (Int32, String, String)) {
         guard r.0 == 0, let report = DiagnoseReport(json: r.1) else {
-            alert("诊断报告没生成", cleanError(r.2.isEmpty ? r.1 : r.2))
+            alert(tr("diagnose.failed"), cleanError(r.2.isEmpty ? r.1 : r.2))
             return
         }
         NSWorkspace.shared.activateFileViewerSelecting([report.file])
         let a = NSAlert()
-        a.messageText = "诊断报告写好了"
+        a.messageText = tr("diagnose.done")
         a.informativeText = report.advice
-        a.addButton(withTitle: "去开 issue")
-        a.addButton(withTitle: "好")
+        a.addButton(withTitle: tr("diagnose.open_issue"))
+        a.addButton(withTitle: tr("common.ok"))
         NSApp.activate(ignoringOtherApps: true)
         if a.runModal() == .alertFirstButtonReturn {
             NSWorkspace.shared.open(DiagnoseReport.issueURL)
@@ -857,33 +855,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let label = NSTextField(wrappingLabelWithString: "")
         let current = NSWorkspace.shared.urlForApplication(toOpen: exeType)
         let isUs = current.map { $0.standardizedFileURL == Bundle.main.bundleURL.standardizedFileURL } ?? false
-        var s = "在访达里双击 Windows 程序（.exe）、安装包（.msi）或批处理（.bat），或者把它拖到 Dock 里的 Keainie 图标上，"
-            + "就会在 Keainie 的环境里运行。\n"
-            + "「应用程序/Keainie」里的启动器：双击直接启动；按住 Option 双击，先改清晰度、界面缩放这些设置再启动。\n\n"
+        var s = tr("welcome.how") + "\n\n"
         if isUs {
-            s += "现在双击 exe 用的就是 Keainie。"
+            s += tr("welcome.default_is_us")
         } else {
-            let name = current?.deletingPathExtension().lastPathComponent ?? "没有程序"
-            s += "现在双击 exe 用的是：\(name)。点「让 Keainie 打开 exe」改成 Keainie（系统可能会请你确认）。"
+            s += tr("welcome.default_is", current?.deletingPathExtension().lastPathComponent ?? tr("welcome.no_program"))
         }
         label.stringValue = s
         label.frame = NSRect(x: 20, y: 110, width: 500, height: 180)
-        let pick = NSButton(title: "选择程序…", target: self, action: #selector(pickFile))
+        let pick = NSButton(title: tr("welcome.pick"), target: self, action: #selector(pickFile))
         pick.frame = NSRect(x: 20, y: 20, width: 140, height: 32)
         pick.keyEquivalent = "\r"
         w.contentView!.addSubview(label)
         w.contentView!.addSubview(pick)
         if !isUs {
-            let def = NSButton(title: "让 Keainie 打开 exe", target: self, action: #selector(makeDefault))
+            let def = NSButton(title: tr("welcome.make_default"), target: self, action: #selector(makeDefault))
             def.frame = NSRect(x: 170, y: 20, width: 190, height: 32)
             w.contentView!.addSubview(def)
         }
         // 用着有问题：生成诊断报告附到 issue 上，不用开终端（B63）
-        let diag = NSButton(title: "生成诊断报告…", target: self, action: #selector(makeDiagnose))
+        let diag = NSButton(title: tr("common.diagnose"), target: self, action: #selector(makeDiagnose))
         diag.frame = NSRect(x: 370, y: 20, width: 150, height: 32)
         w.contentView!.addSubview(diag)
         // 用环境里的 Windows 程序打开 Mac 上的文件：存档、模组、文档（B61c，ADR 0109）
-        let with = NSButton(title: "用 Windows 程序打开文件…", target: self, action: #selector(pickOpenWith))
+        let with = NSButton(title: tr("welcome.open_with"), target: self, action: #selector(pickOpenWith))
         with.frame = NSRect(x: 20, y: 60, width: 220, height: 32)
         w.contentView!.addSubview(with)
         w.delegate = self
@@ -910,14 +905,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     /// 先选 Mac 上的文件，再选用哪个 Windows 程序打开（B61c，ADR 0109）
     @objc func pickOpenWith() {
         let doc = NSOpenPanel()
-        doc.message = "选择要用 Windows 程序打开的文件"
-        doc.prompt = "下一步"
+        doc.message = tr("openwith.pick_document")
+        doc.prompt = tr("openwith.next")
         doc.allowsMultipleSelection = false
         doc.canChooseDirectories = false
         guard doc.runModal() == .OK, let document = doc.url else { return }
         let prog = NSOpenPanel()
-        prog.message = "选择用哪个 Windows 程序打开「\(document.lastPathComponent)」（.exe，或者环境里的快捷方式 .lnk）"
-        prog.prompt = "打开"
+        prog.message = tr("openwith.pick_program", document.lastPathComponent)
+        prog.prompt = tr("common.open")
         prog.allowsMultipleSelection = false
         prog.allowedContentTypes = [exeType] + OpenWith.programExtensions.compactMap { UTType(filenameExtension: $0) }
         let envs = OpenWith.envsFolder(
@@ -927,7 +922,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         guard prog.runModal() == .OK, let program = prog.url else { return }
         guard OpenWith.isProgram(program) else {
-            alert("「\(program.lastPathComponent)」不是 Windows 程序", "请选择 .exe，或者环境里的快捷方式 .lnk。")
+            alert(tr("openwith.not_program", program.lastPathComponent), tr("openwith.not_program_info"))
             return
         }
         welcome?.orderOut(nil)
@@ -945,7 +940,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func decideOpenWith(_ document: URL, _ program: URL, _ r: (Int32, String, String)) {
         guard r.0 == 0, let plan = (try? JSONSerialization.jsonObject(with: Data(r.1.utf8))) as? [String: Any] else {
             alert(
-                "没法用「\(program.lastPathComponent)」打开「\(document.lastPathComponent)」",
+                tr("openwith.failed", program.lastPathComponent, document.lastPathComponent),
                 cleanError(r.2.isEmpty ? r.1 : r.2), offerDiagnose: true)
             checkQuit()
             return
@@ -955,8 +950,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let a = NSAlert()
         a.messageText = c.title
         a.informativeText = c.info
-        a.addButton(withTitle: "打开")
-        a.addButton(withTitle: "取消")
+        a.addButton(withTitle: tr("common.open"))
+        a.addButton(withTitle: tr("common.cancel"))
         NSApp.activate(ignoringOtherApps: true)
         guard a.runModal() == .alertFirstButtonReturn else {
             checkQuit()
@@ -972,7 +967,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         NSWorkspace.shared.setDefaultApplication(at: Bundle.main.bundleURL, toOpen: exeType) { error in
             DispatchQueue.main.async {
                 if let error {
-                    self.alert("没有改成 Keainie", error.localizedDescription)
+                    self.alert(tr("welcome.make_default_failed"), error.localizedDescription)
                 } else {
                     self.welcome?.close()
                     self.showWelcome()
