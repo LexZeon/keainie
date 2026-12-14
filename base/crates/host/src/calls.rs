@@ -15,8 +15,8 @@ use base_nt::process::{
 use base_nt::registry::{self, Key, Registry};
 use base_nt::section::{self, Rights, SECTION_QUERY};
 use base_nt::space::{
-    self, Information, MapView, Space, MEM_COMMIT, PAGE, PAGE_EXECUTE_READ, PAGE_EXECUTE_WRITECOPY, PAGE_READONLY,
-    PAGE_READWRITE,
+    self, Information, MapView, Space, MEM_COMMIT, MEM_RESERVE, PAGE, PAGE_EXECUTE_READ, PAGE_EXECUTE_WRITECOPY,
+    PAGE_READONLY, PAGE_READWRITE,
 };
 use base_nt::wait::{self, Delay, Wait};
 use base_nt::winstation::{self, UserObject};
@@ -164,6 +164,8 @@ pub struct Calls<H: Host, P> {
     screen: std::sync::OnceLock<base_nt::metrics::Screen>,
     /// NtUserCallOneParam 还没做的子号，每种在终端里说一次
     one_param_told: std::sync::Mutex<std::collections::BTreeSet<u32>>,
+    /// GDI 对象表（ADR 0224，[`Calls::place_gdi`]）：放了才有
+    gdi: std::sync::Mutex<Option<crate::gdi::Table>>,
 }
 
 type Handler<H, P> = fn(&Calls<H, P>, &Arguments) -> Status;
@@ -316,6 +318,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             desktop: std::sync::OnceLock::new(),
             atoms: base_nt::atom::Atoms::new(),
             wine_checked: std::sync::atomic::AtomicBool::new(false),
+            gdi: std::sync::Mutex::new(None),
             screen: std::sync::OnceLock::new(),
             one_param_told: std::sync::Mutex::new(std::collections::BTreeSet::new()),
         }
@@ -431,6 +434,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             "NtUserGetThreadDesktop" => Self::thread_desktop,
             "NtUserGetObjectInformation" => Self::object_information,
             "NtUserCallOneParam" => Self::call_one_param,
+            "NtGdiExtGetObjectW" => Self::gdi_get_object,
+            "NtGdiDeleteObjectApp" => Self::gdi_delete_object,
             _ => return None,
         })
     }
@@ -1167,6 +1172,25 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     /// 启动程序核过借来的 win32u.dll（[`crate::wine::check`]）：true 才照 Wine 私有的子号答
+    /// 放 GDI 对象表（ADR 0224）：程序内存里要 0x10000 项、每项 24 个字节，库存对象写好，答表在哪
+    /// （启动时写进 PEB 的 GdiSharedHandleTable，[`crate::wine::PEB_GDI_SHARED_HANDLE_TABLE`]）。
+    /// 表的布局是 Wine 的：借来的 win32u.dll 没核过（[`Calls::set_wine_checked`]）不放，答 NOT_IMPLEMENTED
+    pub fn place_gdi(&self) -> Result<u64, Status> {
+        if !self.wine_checked.load(Ordering::Relaxed) {
+            return Err(Status::NOT_IMPLEMENTED);
+        }
+        let size = crate::wine::GDI_HANDLE_COUNT * crate::wine::GDI_ENTRY_SIZE;
+        let at = self.space.allocate(0, 0, size, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE)?.start;
+        let (table, writes) = crate::gdi::Table::new(at);
+        for (address, entry) in writes {
+            if !self.memory.write(address, &entry) {
+                return Err(Status::ACCESS_VIOLATION);
+            }
+        }
+        *self.gdi.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(table);
+        Ok(at)
+    }
+
     pub fn set_wine_checked(&self, checked: bool) {
         self.wine_checked.store(checked, Ordering::Relaxed);
     }
@@ -1544,6 +1568,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let code = a.get(1) as u32;
         match code {
             crate::wine::ONE_PARAM_GET_SYS_COLOR => Status(base_nt::metrics::system_color(a.get(0) as i32)),
+            crate::wine::ONE_PARAM_GET_SYS_COLOR_BRUSH => self.sys_color_brush(a.get(0) as i32),
             crate::wine::ONE_PARAM_GET_SYSTEM_METRICS => {
                 let screen = self.screen.get_or_init(crate::display::screen);
                 Status(base_nt::metrics::system_metric(a.get(0) as i32, screen) as u32)
@@ -1556,6 +1581,47 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 Status::NOT_IMPLEMENTED
             }
         }
+    }
+
+    /// 文档「GetSysColorBrush」：第几号系统颜色的画刷，答句柄；超范围的答 0（Window/color_N）。GDI 对象表还没放答「还没做」
+    fn sys_color_brush(&self, index: i32) -> Status {
+        let mut gdi = self.gdi.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let Some(table) = gdi.as_mut() else { return Status::NOT_IMPLEMENTED };
+        let Some((handle, write)) = table.sys_color_brush(index) else { return Status(0) };
+        match write {
+            Some((at, entry)) if !self.memory.write(at, &entry) => Status(0),
+            _ => Status(handle),
+        }
+    }
+
+    /// 文档「GetObject」的 3 个参数：句柄、给的地方有几个字节、放在哪（不给就是问要几个字节）。答放了几个字节
+    /// （给的地方比对象小，只放给的那么多）；认不得的句柄、还没问过里面写什么的（字体、位图给了地方时）答 0（ADR 0224）
+    fn gdi_get_object(&self, a: &Arguments) -> Status {
+        let found = self
+            .gdi
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .as_ref()
+            .and_then(|t| t.find(a.get(0) as u32));
+        let Some(object) = found else { return Status(0) };
+        let (count, at) = (a.get(1) as u32 as i32, a.get(2));
+        if at == 0 {
+            return Status(object.size());
+        }
+        let Some(bytes) = object.bytes() else { return Status(0) };
+        let n = bytes.len().min(usize::try_from(count).unwrap_or(0));
+        if self.memory.write(at, &bytes[..n]) {
+            Status(n as u32)
+        } else {
+            Status(0)
+        }
+    }
+
+    /// 删 GDI 对象：现在表里只有库存对象和系统颜色画刷，都删不掉，答成功、什么都不变（Window/stock_delete、syscolor_delete）；
+    /// 认不得的句柄答 0
+    fn gdi_delete_object(&self, a: &Arguments) -> Status {
+        let gdi = self.gdi.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        Status(u32::from(gdi.as_ref().and_then(|t| t.find(a.get(0) as u32)).is_some()))
     }
 
     /// 文档「GetUserObjectInformationW」的 5 个参数：句柄、哪一类、放在哪、多大（字节）、要几个字节放在哪（可以不给）。

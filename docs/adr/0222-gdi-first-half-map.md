@@ -50,3 +50,7 @@
 2. **再下一个探路轮**：建窗口那一串（注册类、建、显示、收消息），游戏窗口最大的一块；先列出 window.exe 走到的每个调用和次序。
 3. 窗口有了以后：屏幕和窗口的 DC、BeginPaint/EndPaint、FillRect（DC 的属性、画到哪里，和 Mac 的窗口怎么接）。
 4. 字体、文字、位图、DIB（Codex T-247）：D3D11 小程序在底座上画出三角形以后。
+
+## 后来
+- 2026-12-14 「决定」1 做了，见 [ADR 0224](0224-gdi-table-and-stock-objects.md)：GDI 对象表、库存对象、系统颜色画刷、NtGdiExtGetObjectW、删库存对象。
+  底座上 window.exe 不在 GetStockObject 崩了，往下到屏幕的 DC 和建窗口那一串。

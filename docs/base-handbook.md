@@ -361,11 +361,12 @@
     主线轮做完了：archive.rs、steam.rs 的界面文字搬进语言文件（48 个键，ADR 0213 第八轮），检查也改成扫完整个生产代码。
     **定型轮 ① 做完了**（[ADR 0223](adr/0223-hold-partly-spare-ranges.md)）：一部分留着的地址整段占下来（只向 Mac 要缺的几段，不再先还再要），
     MEM_TOP_DOWN 从留着的里挑最高的；32 位 `image_other_bits` 的题改成不带 DYNAMICBASE、放在空着的地方。整卷 1614 / 1679 不变。
-    **下一轮是定型轮 ②**：GDI 对象表 + 库存对象 + 系统颜色画刷 + `NtGdiExtGetObjectW`（ADR 0222「决定」1）。第一条命令：
-    `grep -n "GdiSharedHandleTable\|0xf8\|fn peb\|ONE_PARAM" base/crates/host/src/*.rs | head -20`。
-    顾问提醒：对象表的布局（每项 24 字节、类型号怎么编、库存在第 32 + N 项）是 Wine 的 ntgdi.h 定的，进 `base_host::wine` 那张对接表、受版本核对管；
-    程序看得见的那层（GetObjectType、GetObject 的结果）照真 Windows 的答案。
-    再一个探路轮：建窗口那一串。
+    **定型轮 ② 做完了**（[ADR 0224](adr/0224-gdi-table-and-stock-objects.md)）：GDI 对象表（布局进 `wine.rs`、受版本核对管）、
+    库存对象 0～19、默认位图、系统颜色画刷照真 Windows 答，删了照样在；GetStockObject(20)、(21) 是借来的 gdi32 自己答的，改不了。
+    底座上 window.exe 窗口题对上 130 → 158，往下到屏幕的 DC（NtUserGetDCEx）和建窗口那一串。整卷 1614 / 1679 不变。
+    **下一轮是探路轮**：建窗口那一串（注册类、建、显示、收消息）和屏幕的 DC，按 window.exe 在底座上缺的次序列清单、定先后。第一条命令：
+    `S=/private/tmp/claude-501/s/707370732437/scratchpad; KEAINIE_BASE_VERBOSE=1 $S/base-target/x86_64-apple-darwin/release/keainie-base --ntdll-start $S/rt-0012/lib/wine/x86_64-windows/ntdll.dll $S/b260/window.exe 2>&1 >/dev/null | grep 还没做`。
+    再之后一轮主线。
     GDI 对象（Codex T-247 的题稿在桥上 `研究成果/Codex/成品/T-247/`）。顾问提醒（ADR 0214 第 1 条，按游戏那一片划范围）：
     题分两半，先问游戏窗口要的那一半（GetStockObject 的画刷、系统颜色画刷 COLOR_WINDOW+1、GetDC/ReleaseDC、BeginPaint/EndPaint、擦背景的 FillRect）；
     字体、文字、位图、DIB 是记事本要的，等 D3D11 小程序在底座上画出三角形以后再做。之后主线轮搬 archive.rs、steam.rs 的界面文字（Codex T-252 的表）。

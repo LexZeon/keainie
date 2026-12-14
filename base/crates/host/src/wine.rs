@@ -13,6 +13,11 @@
 //!    剩下没防住的：同一个 Wine 版本上发行方（CodeWeavers 这些）自己改了枚举。Keainie 的运行时是照固定的源码包编的，
 //!    **换源码包时**先拿新的 `include/ntuser.h` 对一遍 [`ONE_PARAM`]，再改 [`VERSION`]、[`WINE_BUILD`]、[`WIN32U_FINGERPRINT`]。
 //! 3. 题照旧从程序看得见的那一层问（GetSystemMetrics 这些，`tools/nt-answers/window.c`），不问这些子号。
+//!
+//! GDI 对象表也在这里（ADR 0224，顾问提醒）：借来的 gdi32 从 PEB 的 GdiSharedHandleTable 直接读表认对象
+//! （`dlls/gdi32/objects.c` 的 handle_entry、GetObjectType、GetStockObject），表的布局、类型号、库存在第几项都是
+//! `include/ntgdi.h`、`dlls/win32u/gdiobj.c` 约好的，和子号一样受版本核对管：没核过不放表。程序看得见的那层（类型、GetObject 答什么）
+//! 照真 Windows 的答案，在 `base_nt::gdi`。
 
 /// 子号表来自哪一版 Wine（源码包里的 `include/ntuser.h`，LGPL，只当对接资料）
 pub const VERSION: &str = "CrossOver 26.3.0";
@@ -47,8 +52,58 @@ pub const ONE_PARAM: [&str; 16] = [
 /// `NtUserCallOneParam` 的 GetSysColor（参数是 COLOR_ 的号，答的是 COLORREF 本身）
 pub const ONE_PARAM_GET_SYS_COLOR: u32 = 6;
 
+/// `NtUserCallOneParam` 的 GetSysColorBrush（参数是 COLOR_ 的号，答的是画刷的句柄，超范围的答 0）
+pub const ONE_PARAM_GET_SYS_COLOR_BRUSH: u32 = 7;
+
 /// `NtUserCallOneParam` 的 GetSystemMetrics（参数是 SM_ 的号，答的是值本身）
 pub const ONE_PARAM_GET_SYSTEM_METRICS: u32 = 9;
+
+/// PEB 里放 GDI 对象表地址的地方（64 位，`include/winternl.h` 的 PEB.GdiSharedHandleTable；gdi32 的 get_gdi_shared 读它）
+pub const PEB_GDI_SHARED_HANDLE_TABLE: u64 = 0xf8;
+/// 表有几项、每项几个字节（`include/ntgdi.h` 的 GDI_MAX_HANDLE_COUNT、GDI_HANDLE_ENTRY）
+pub const GDI_HANDLE_COUNT: u64 = 0x1_0000;
+pub const GDI_ENTRY_SIZE: u64 = 24;
+/// 前 32 项不用；库存对象第 n 个放在第 32 + n 项（`dlls/gdi32/objects.c` 的 FIRST_GDI_HANDLE，GetStockObject 照这个取）
+pub const FIRST_GDI_HANDLE: u32 = 32;
+/// 1×1 的默认位图放在库存的 STOCK_LAST + 1（20）：gdi32 的 GetStockObject(20) 给它、21 答 0。
+/// 真 Windows 的 20 是别的（类型 14、GetObject 答 0），21 才是它（Window/stock_20、stock_21）：这一处是借来的 gdi32 定的，底座改不了
+pub const DEFAULT_BITMAP_STOCK: u32 = 20;
+/// 句柄里的库存标志（`NTGDI_HANDLE_STOCK_OBJECT`：Unique 低字节的最高位，gdi32 的 is_stock_object 看它）
+pub const GDI_STOCK_FLAG: u32 = 0x0080_0000;
+
+/// GetObjectType 的类型 ↔ 表里的 ExtType（`include/ntgdi.h` 的 NTGDI_OBJ_* 右移 16 位；gdi32 的 GetObjectType 照这个换）
+pub const GDI_TYPES: [(u32, u8); 5] = [
+    (base_nt::gdi::OBJ_PEN, 0x30),
+    (base_nt::gdi::OBJ_BRUSH, 0x10),
+    (base_nt::gdi::OBJ_PAL, 0x08),
+    (base_nt::gdi::OBJ_FONT, 0x0a),
+    (base_nt::gdi::OBJ_BITMAP, 0x09),
+];
+
+/// 表里的 ExtType 是 GetObjectType 的哪一类；表里没有的是 None
+pub fn gdi_object_type(ext: u8) -> Option<u32> {
+    GDI_TYPES.iter().find(|&&(_, e)| e == ext).map(|&(kind, _)| kind)
+}
+
+/// 一项的 Unique：低 7 位 ExtType、第 8 位库存标志、高字节第几代（Wine 每用一次这一项加 1，从 1 起）。认不得的类型是 None
+pub fn gdi_unique(kind: u32, stock: bool) -> Option<u16> {
+    let (_, ext) = GDI_TYPES.iter().find(|&&(k, _)| k == kind)?;
+    Some(u16::from(*ext) | u16::from(stock) << 7 | 1 << 8)
+}
+
+/// 表里的一项（GDI_HANDLE_ENTRY）：Object、Owner 放 0（gdi32 不看，Wine 的 unix 侧才看），Unique，
+/// Type（ExtType 的低 5 位；是 0 就当这一项空着），Flags 0，UserPointer 0（gdi32 自己写，DC 用）
+pub fn gdi_entry(unique: u16) -> [u8; 24] {
+    let mut entry = [0u8; 24];
+    entry[12..14].copy_from_slice(&unique.to_le_bytes());
+    entry[14] = (unique & 0x1f) as u8;
+    entry
+}
+
+/// 第 `slot` 项的句柄：第几项 | Unique << 16（gdi32 的 entry_to_handle）
+pub fn gdi_handle(slot: u32, unique: u16) -> u32 {
+    slot | u32::from(unique) << 16
+}
 
 /// `NtUserCallOneParam` 第 `code` 种用法叫什么；表里没有的是 None
 pub fn one_param(code: u32) -> Option<&'static str> {
@@ -140,6 +195,23 @@ mod tests {
         assert!(!matches(WIN32U_FINGERPRINT, Some("wine-11.1")));
         assert!(!matches(WIN32U_FINGERPRINT, None));
         assert!(!matches(WIN32U_FINGERPRINT ^ 1, Some(WINE_BUILD)));
+    }
+
+    /// 表里一项照 ntgdi.h 的样子：库存的白画刷在第 32 项，句柄 0x01900020（ExtType 0x10、库存标志、第 1 代），Type 0x10
+    #[test]
+    fn gdi_entries_follow_the_header() {
+        let unique = gdi_unique(base_nt::gdi::OBJ_BRUSH, true).unwrap();
+        assert_eq!(gdi_handle(FIRST_GDI_HANDLE, unique), 0x0190_0020);
+        assert_eq!(gdi_handle(FIRST_GDI_HANDLE, unique) & GDI_STOCK_FLAG, GDI_STOCK_FLAG);
+        let entry = gdi_entry(unique);
+        assert_eq!((entry[12], entry[13], entry[14], entry[15]), (0x90, 0x01, 0x10, 0));
+        assert_eq!(gdi_entry(gdi_unique(base_nt::gdi::OBJ_PEN, false).unwrap())[14], 0x10);
+        for (kind, ext) in GDI_TYPES {
+            assert_eq!(gdi_object_type(ext), Some(kind));
+            assert_ne!(ext & 0x1f, 0, "Type 是 0 的项算空着");
+        }
+        assert_eq!(gdi_unique(99, false), None);
+        assert_eq!(one_param(ONE_PARAM_GET_SYS_COLOR_BRUSH), Some("GetSysColorBrush"));
     }
 
     #[test]

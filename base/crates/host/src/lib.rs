@@ -11,6 +11,7 @@ pub mod calls;
 pub mod child;
 pub mod display;
 pub mod files;
+pub mod gdi;
 pub mod load;
 pub mod memory;
 pub mod nls;

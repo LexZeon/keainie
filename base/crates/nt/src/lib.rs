@@ -11,6 +11,7 @@ pub mod dos;
 pub mod duplicate;
 pub mod exception;
 pub mod file;
+pub mod gdi;
 pub mod handles;
 pub mod image;
 pub mod info;

@@ -118,6 +118,7 @@ pub fn run(ntdll: &Path, exe: &Path, mut start: Start) -> Result<Infallible, Err
     calls.set_wine_checked(checked);
     let mut process = Process::in_table(Arc::clone(&calls).by_number(numbers), Arc::clone(&calls) as _)?;
     calls.set_peb(process.peb() as u64);
+    place_gdi(&calls, process.peb() as u64)?;
     process.set_start(&start, module.base() as *const u8, (image.stack_reserve, image.stack_commit))?;
 
     let thread = Thread::new(&process)?;
@@ -235,6 +236,16 @@ fn system_calls(ntdll: &Path, mut numbers: BTreeMap<u32, String>) -> Result<(BTr
     Ok((numbers, checked))
 }
 
+/// GDI 对象表放好、地址写进 PEB（ADR 0224）。借来的 win32u.dll 没核过就不放（gdi32 一用就出错，和以前一样）
+fn place_gdi(calls: &Calls<Mac, Current>, peb: u64) -> Result<(), Error> {
+    match calls.place_gdi() {
+        Ok(table) => {
+            calls.patch(peb + crate::wine::PEB_GDI_SHARED_HANDLE_TABLE, &table.to_le_bytes()).map_err(Error::Status)
+        }
+        Err(_) => Ok(()),
+    }
+}
+
 fn system_folder(ntdll: &Path) -> Result<std::path::PathBuf, Error> {
     let path = std::fs::canonicalize(ntdll).map_err(|e| Error::File(ntdll.to_path_buf(), e))?;
     Ok(path.parent().ok_or(Error::Unsupported("ntdll.dll 不在文件夹里"))?.to_path_buf())
@@ -308,6 +319,7 @@ pub fn run_in_ntdll(
     // 程序自己的代码出错时交给它的异常从这里进（ADR 0175）
     process.set_exception_dispatcher(export("KiUserExceptionDispatcher")?);
     calls.set_peb(process.peb() as u64);
+    place_gdi(&calls, process.peb() as u64)?;
     process.set_start(&start, module.base() as *const u8, (image.stack_reserve, image.stack_commit))?;
 
     // 照 Wine 的 unix 侧：表放不了，说一句，接着跑（找 api-ms-win-* 的 dll 时才会出错）
