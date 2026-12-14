@@ -44,6 +44,9 @@ pub const ONE_PARAM: [&str; 16] = [
     "GetDeskPattern",
 ];
 
+/// `NtUserCallOneParam` 的 GetSysColor（参数是 COLOR_ 的号，答的是 COLORREF 本身）
+pub const ONE_PARAM_GET_SYS_COLOR: u32 = 6;
+
 /// `NtUserCallOneParam` 的 GetSystemMetrics（参数是 SM_ 的号，答的是值本身）
 pub const ONE_PARAM_GET_SYSTEM_METRICS: u32 = 9;
 
@@ -142,6 +145,7 @@ mod tests {
     #[test]
     fn one_param_names_follow_the_header() {
         assert_eq!(one_param(ONE_PARAM_GET_SYSTEM_METRICS), Some("GetSystemMetrics"));
+        assert_eq!(one_param(ONE_PARAM_GET_SYS_COLOR), Some("GetSysColor"));
         assert_eq!(one_param(0), Some("CreateCursorIcon"));
         assert_eq!(one_param(16), None);
     }

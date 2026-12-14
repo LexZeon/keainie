@@ -1545,6 +1545,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
         let code = a.get(1) as u32;
         match code {
+            crate::wine::ONE_PARAM_GET_SYS_COLOR => Status(base_nt::metrics::system_color(a.get(0) as i32)),
             crate::wine::ONE_PARAM_GET_SYSTEM_METRICS => {
                 let screen = self.screen.get_or_init(crate::display::screen);
                 Status(base_nt::metrics::system_metric(a.get(0) as i32, screen) as u32)

@@ -113,7 +113,48 @@ fn wine_private_codes_need_the_checked_win32u() {
     assert_eq!(one_param(&calls, 4, ONE_PARAM_GET_SYSTEM_METRICS), NOT_IMPLEMENTED);
     calls.set_wine_checked(true);
     assert_eq!(one_param(&calls, 4, ONE_PARAM_GET_SYSTEM_METRICS), 23);
-    let sys_color = ONE_PARAM.iter().position(|&n| n == "GetSysColor").unwrap() as u32;
-    assert_eq!(one_param(&calls, 5, sys_color), NOT_IMPLEMENTED);
+    let sys_color_brush = ONE_PARAM.iter().position(|&n| n == "GetSysColorBrush").unwrap() as u32;
+    assert_eq!(one_param(&calls, 5, sys_color_brush), NOT_IMPLEMENTED);
     assert_eq!(one_param(&calls, 0, ONE_PARAM.len() as u32), NOT_IMPLEMENTED);
+}
+
+/// 真 Windows 答的 Window/color_N 的颜色（第一个字段，十六进制）
+fn colors(version: &str) -> Vec<(i32, u32)> {
+    let path = format!("{}/../../../tools/nt-answers/window/windows-{version}.tsv", env!("CARGO_MANIFEST_DIR"));
+    let text = std::fs::read_to_string(&path).expect(&path);
+    let found: Vec<(i32, u32)> = text
+        .lines()
+        .filter_map(|line| line.strip_prefix("Window/color_"))
+        .map(|rest| {
+            let (index, answer) = rest.split_once('\t').unwrap();
+            let color = answer.split_whitespace().next().unwrap();
+            (index.parse().unwrap(), u32::from_str_radix(color, 16).unwrap())
+        })
+        .collect();
+    assert_eq!(found.len(), 38, "{path}");
+    found
+}
+
+/// 系统颜色（ADR 0220）：0～30 号和超范围的 7 个（文档「GetSysColor」：超范围的答 0）。
+/// 两版一样的照答；不一样的（13、29 号，强调色）照新的那版（2025）答
+#[test]
+fn colors_match_windows() {
+    let calls = checked(github(40));
+    let code = ONE_PARAM.iter().position(|&n| n == "GetSysColor").unwrap() as u32;
+    let (old, new) = (colors("2022"), colors("2025"));
+    let mut differ = Vec::new();
+    let wrong: Vec<String> = old
+        .iter()
+        .zip(&new)
+        .filter_map(|(&(index, before), &(same_index, want))| {
+            assert_eq!(index, same_index);
+            if before != want {
+                differ.push(index);
+            }
+            let got = one_param(&calls, index as u32 as u64, code);
+            (got != want).then(|| format!("{index}: 答 {got:06X}，真 Windows {want:06X}"))
+        })
+        .collect();
+    assert!(wrong.is_empty(), "{wrong:?}");
+    assert_eq!(differ, [13, 29]);
 }

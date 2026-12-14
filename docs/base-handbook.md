@@ -348,9 +348,11 @@
     `questions` 改前改后各 200 次见 ADR 0219「量」。另：核对借来的 Wine 也比版本串了（ADR 0218「后来」，顾问审出来的）。
     Codex T-250 审原子（桥上 `研究成果/Codex/成品/T-250/`）：引用数 u16 到 65,535 不再涨、加照样答成功，删一次少一份；
     `no_nul_room` 查的是原长的位置。之后一个原子小轮：在 GitHub 的真 Windows 上问到头的行为（拒绝还是照加），再改；补截断位、长名读回的题。
-    **下一轮是定型轮：系统颜色**（GetSysColor、GetSysColorBrush，子号 6、7，题稿是 Codex T-249 的 `q_color249.h`，照系统指标那一轮的办法：
-    window.c 加 `Window/color_00`～`30`，问真 Windows，表放进 `base_nt::metrics` 旁边）。
-    第一条命令：`grep -n "metric_" tools/nt-answers/window.c`。再下一个是 GDI 对象（建位图、画刷，Codex T-247 的题稿在桥上 `研究成果/Codex/成品/T-247/`）。
+    **系统颜色做完了**（定型轮，[ADR 0220](adr/0220-system-colors.md)）：GetSysColor（子号 6）照真 Windows 两版答，强调色（13、29 号）照 2025；
+    记事本缺的调用里 `NtUserCallOneParam` 整个没了。画刷、画笔（子号 7、8）等 GDI 对象。
+    **下一轮是定型轮：原子的引用数到头**（Codex T-250）：先在 window.c 或单题里问真 Windows 同一个名字加 65,536 次以后再删一次还在不在、
+    加到头答什么，再改 `base_nt::atom`；顺带补截断位、长名读回的题。第一条命令：`grep -n "refs" base/crates/nt/src/atom.rs`。
+    再下一个是探路轮 GDI 对象（建位图、画刷，Codex T-247 的题稿在桥上 `研究成果/Codex/成品/T-247/`），之后主线轮搬 archive.rs、steam.rs 的界面文字（Codex T-252 的表）。
     另记：Codex T-236 建议开子进程改用 `posix_spawn` 加苹果公开的 `POSIX_SPAWN_CLOEXEC_DEFAULT`，默认不带任何 fd，只放要交的，从根上不漏；
     T-238 审完了（X-057，桥上 `研究成果/Codex/成品/T-238/`），这一轮一起修 3 处：同一个文件的两个句柄交过去后在子进程里分成两个对象
     （按父表里同一个 Arc 分组，一组只交一个 fd）；显式清单最多读 65536 字节、超了悄悄截尾（读全或明确报错，先问真 Windows 过长时答什么）；

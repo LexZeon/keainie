@@ -4,12 +4,15 @@
  * 只打和机器无关的：消息号的次序、几个稳定的参数（客户区多大、显示的标志），不打句柄和屏幕上的位置；
  * 注册的窗口消息（0xC000 以上，号是动态分的，同一台机器两次都可能不一样）打成 reg。
  * 系统指标（GetSystemMetrics 0～99，文档「GetSystemMetrics」）原样打：底座照这个答和机器无关的那些，和屏幕有关的照 Mac 的显示器。
+ * 系统颜色（文档「GetSysColor」「GetSysColorBrush」「GetObject」「LOGBRUSH」）：0～30 号加几个超范围的，颜色原样打；
+ * 画刷只打有没有、是不是纯色、颜色和 GetSysColor 的一不一样（不打句柄）。题单照 Codex T-249 的题稿。
  * 依据：文档「CreateWindowExW」「ShowWindow」「UpdateWindow」「DestroyWindow」「Window Messages」；
  * 环境（会话、窗口站、桌面）：「ProcessIdToSessionId」「GetUserObjectInformationW」「Window Stations」。
  * 20 秒还没完就自己退出（卡在等别的进程答消息时，不拖住整个工作流）。
  * 编译：answers.sh build-window <输出.exe> */
 #include <windows.h>
 #include <stdio.h>
+#include <limits.h>
 
 #define MOST 512
 static UINT seen[MOST];
@@ -76,6 +79,22 @@ int main(void)
     printf("Window/desktop\t%ls\n", text);
     printf("Window/screen\t%dx%d monitors=%d\n", GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN), GetSystemMetrics(SM_CMONITORS));
     { int i; for (i = 0; i < 100; i++) printf("Window/metric_%02d\t%d\n", i, GetSystemMetrics(i)); }
+    {
+        static const int beyond[] = {-1, 31, 32, 255, 65536, INT_MAX, INT_MIN};
+        int i;
+        for (i = 0; i < 31 + (int)(sizeof(beyond) / sizeof(beyond[0])); i++) {
+            int index = i < 31 ? i : beyond[i - 31];
+            union { LOGBRUSH b; ULONGLONG align; } u;
+            DWORD color = GetSysColor(index);
+            HBRUSH brush = GetSysColorBrush(index);
+            int got = brush ? GetObjectW(brush, sizeof(u.b), &u.b) : 0;
+            printf("Window/color_%d\t%06lX brush=%d", index, (unsigned long)color, brush != NULL);
+            if (got == (int)sizeof(u.b))
+                printf(" solid=%d same=%d\n", u.b.lbStyle == BS_SOLID, u.b.lbStyle == BS_SOLID && u.b.lbColor == color);
+            else
+                printf(" object=%d\n", got);
+        }
+    }
 
     wc.cbSize = sizeof(wc); wc.lpfnWndProc = record; wc.hInstance = GetModuleHandleW(NULL);
     wc.hCursor = LoadCursorW(NULL, (LPCWSTR)IDC_ARROW); wc.hbrBackground = (HBRUSH)(COLOR_WINDOW + 1); wc.lpszClassName = L"KeainieWindowProbe";
