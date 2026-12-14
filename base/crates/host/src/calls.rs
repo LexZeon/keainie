@@ -124,6 +124,11 @@ pub fn take_thread_exit() -> Option<u32> {
     THREAD_EXIT.take()
 }
 
+/// 这次系统调用回答完以后结束这条线程（`NtTerminateThread` 结束自己），退出码是 `code`。在回答系统调用时用。
+pub fn end_this_thread(code: u32) {
+    THREAD_EXIT.set(Some(code));
+}
+
 /// 文档「RECT」：左、上、右、下各 4 字节
 fn rect_bytes(rect: base_nt::metrics::Rect) -> [u8; 16] {
     let mut b = [0u8; 16];
@@ -2680,7 +2685,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if !base_nt::thread::Thread::current().is_some_and(|me| Arc::ptr_eq(&me, &thread)) {
             return Status::NOT_IMPLEMENTED;
         }
-        THREAD_EXIT.set(Some(a.get(1) as u32));
+        end_this_thread(a.get(1) as u32);
         Status::SUCCESS
     }
 

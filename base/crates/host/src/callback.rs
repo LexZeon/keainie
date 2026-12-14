@@ -17,6 +17,8 @@ thread_local! {
 /// 在回答系统调用的时候开 `id` 号回调：从 ntdll.dll 的 `KiUserCallbackDispatcher` 开始执行，交给它 `arguments`，
 /// 等程序带回状态和数据。不在回答系统调用、底座没有接 ntdll.dll 的回调入口、或者在 arm64 上，答 `STATUS_NOT_IMPLEMENTED`；
 /// 程序的栈放不下，答 `STATUS_STACK_OVERFLOW`。
+/// 线程在回调里结束了（或者已经在结束），答 `STATUS_THREAD_IS_TERMINATING`：照常收尾、放掉拿着的东西，从这次系统调用回去，
+/// 不要再开回调；最外面那次系统调用回答完线程才结束（ADR 0229 后来）。
 ///
 /// 回调里程序会再进系统调用：叫这个以前要放掉所有的锁。
 pub fn user_callback(id: u32, arguments: &[u8]) -> Result<(u32, Vec<u8>), Status> {

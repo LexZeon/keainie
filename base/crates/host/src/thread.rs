@@ -429,6 +429,8 @@ pub struct Thread<'p> {
     exit_point: Cell<u64>,
     /// 最里面那一层开着的回调（ADR 0229），没有是空指针
     callback: Cell<*mut Opened>,
+    /// 回调里结束了这条线程（ADR 0229 后来）：退出码。开回调的各层照常回来以后，最外面那次系统调用回答完再结束
+    exiting: Cell<Option<u32>>,
     process: &'p Process,
 }
 
@@ -452,6 +454,7 @@ impl<'p> Thread<'p> {
             resume: UnsafeCell::new(Context([0; base_nt::context::SIZE])),
             exit_point: Cell::new(0),
             callback: Cell::new(std::ptr::null_mut()),
+            exiting: Cell::new(None),
             process,
         };
         let base = thread.teb.base() as usize;
@@ -651,10 +654,18 @@ impl<'p> Thread<'p> {
             let status = (self.process.on_call)(number, arguments);
             CALL.set(outer);
             if let Some(code) = crate::calls::take_thread_exit() {
-                self.end(code);
+                self.exiting.set(Some(code));
+            }
+            if let Some(code) = self.exiting.get() {
+                // 在回调里结束的：先回到开回调的那一层，它收到 STATUS_THREAD_IS_TERMINATING，照常回来、放掉拿着的东西；
+                // 一层层回到最外面那次系统调用，回答完再结束。程序那一侧的几层不再回去（Codex T-260 B、C）
+                if self.callback.get().is_null() {
+                    self.end(code);
+                }
+                self.close_callback(None);
             }
             if let Some(back) = crate::callback::take_return() {
-                self.close_callback(back);
+                self.close_callback(Some(back));
             }
             let Some(context) = resume::take() else { return (status, false) };
             // 安全：自己线程上的格子，只有这里写、下面读
@@ -674,14 +685,17 @@ impl<'p> Thread<'p> {
     /// 头和参数摆在程序那一侧现在用到的地方下面：系统调用进来的几层 Rust 也在程序的栈上，不能盖掉。
     /// 回调里程序再进系统调用，Mac 这一侧从开回调的这一层下面接着用；带结果回来以后，两边的栈都换回开回调以前的。
     fn call_back(&self, at: u64, id: u32, arguments: &[u8]) -> Result<(u32, Vec<u8>), Status> {
-        use crate::wine::{callback_head, CALLBACK_HEAD};
+        use crate::wine::{callback_head, CALLBACK_HEAD, SYSTEM_CALL_RIP_BACK};
         let dispatcher = self.process.callback_dispatcher;
         if dispatcher == 0 {
             return Err(Status::NOT_IMPLEMENTED);
         }
+        if self.exiting.get().is_some() {
+            return Err(Status::THREAD_IS_TERMINATING);
+        }
         let length = u32::try_from(arguments.len()).map_err(|_| Status::INVALID_PARAMETER)?;
         // 安全：at 是这次系统调用的参数，前面两格是入口压的返回地址，在程序的栈上
-        let rip = unsafe { ((at - 0x10) as *const u64).read() };
+        let rip = unsafe { ((at - 0x10) as *const u64).read() } - SYSTEM_CALL_RIP_BACK;
         let rsp = at - 8;
         let used = self.windows_stack.get().min(rsp);
         let frame = used.checked_sub((CALLBACK_HEAD + arguments.len()) as u64).ok_or(Status::STACK_OVERFLOW)? & !15;
@@ -719,17 +733,18 @@ impl<'p> Thread<'p> {
         self.callback.set(opened.outer);
         self.mac_stack.set(mac);
         self.windows_stack.set(windows);
-        opened.result.take().ok_or(Status::NO_CALLBACK_ACTIVE)
+        // 没带结果回来的：线程在回调里结束了
+        opened.result.take().ok_or(Status::THREAD_IS_TERMINATING)
     }
 
-    /// 程序用 `NtCallbackReturn` 带回了结果：跳回最里面那一层开回调的地方（[`Thread::call_back`]）。
-    /// 在 Mac 这一侧、这次系统调用回答完以后叫，什么也没拿着；中间那几层（回调、这次系统调用进来的几层）不再回去。
-    fn close_callback(&self, back: (u32, Vec<u8>)) -> ! {
+    /// 程序用 `NtCallbackReturn` 带回了结果（`back`），或者线程在回调里结束了（None）：跳回最里面那一层开回调的地方
+    /// （[`Thread::call_back`]）。在 Mac 这一侧、这次系统调用回答完以后叫，什么也没拿着；中间那几层（回调、这次系统调用进来的几层）不再回去。
+    fn close_callback(&self, back: Option<(u32, Vec<u8>)>) -> ! {
         let opened = self.callback.get();
         assert!(!opened.is_null(), "没有开着的回调");
         // 安全：开着的那一层在 Mac 的栈上等着，只有这条线程碰它
         unsafe {
-            (*opened).result = Some(back);
+            (*opened).result = back;
             keainie_base_leave_thread((*opened).point)
         }
     }

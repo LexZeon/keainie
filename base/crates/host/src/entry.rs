@@ -8,6 +8,10 @@ use crate::thread::Thread;
 // [rsp] 回到 ntdll.dll 的入口，[rsp+8] 回到调用它的程序，从 [rsp+0x10] 起的 4 格是 Windows 的调用约定留给被调用的人存参数用的，
 // 后面紧接着第 5 个参数。所以把前 4 个存进去，全部参数就连成一排，不用管这个调用有几个参数。
 // 该保存的寄存器（rbx、rsi、rdi、r12～r15、xmm6～xmm15）由 `extern "win64"` 的 system_call 保存。
+//
+// 回到入口里 `call [0x7ffe1000]` 后面的 ret（0x1f）。Wine 改成回到 syscall 后面的 ret（0x14，真 Windows 上 syscall 回来的地方），
+// 这里不改：返回地址和压进去的不一样，ret 就猜错，实测每次系统调用慢 4～5 纳秒（27～30.5 → 31.6～34.5，ADR 0229 后来）。
+// 只有开用户态回调时给程序看的机器帧照 Wine 填 0x14（`wine::SYSTEM_CALL_RIP_BACK`）。
 std::arch::global_asm!(
     ".globl _keainie_base_entry",
     "_keainie_base_entry:",

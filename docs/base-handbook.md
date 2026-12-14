@@ -384,10 +384,11 @@
     kqueue 周期定时器加 NOTE_CRITICAL 每 15.625 毫秒写一次（实测每步 15.4～15.9 毫秒；thread::sleep 平均要 21.5 毫秒），闲着时约 0.2% 一个核。
     整卷加 5 道 SharedTime（真 Windows 两版一样），1619 / 1684、按调用 55 / 61。window.exe 跑过消息循环，0.33 秒答完，窗口题 198 / 225。
     主线轮（第十一轮界面文字）做完了：mcp.rs 搬进语言文件（ADR 0213 第十一轮），给 AI 助手看的 38 个键只用随包的那份；扫法改成逐字跟着引号走。
-    **下一轮是底座**：先收 Codex T-260 的两条（回调机器帧的 rip 照 Wine 取入口里第一个返回处 0x14；线程在回调里结束时出口清掉 CALL 和 callback），
-    再做显示和销毁窗口：NtUserShowWindow、NtUserDestroyWindow 和 IsWindow 一起（`after_destroy` 现在是碰巧对）、NtUserPeekMessage。
-    计时精度（NtSetTimerResolution）等问过真 Windows 再做：借来的 kernel32 的 timeBeginPeriod 不调它，timeGetTime 读计数器本来就是毫秒级。
-    第一条命令：`cat ~/Desktop/codex-沟通桥/研究成果/Codex/成品/T-260/测试草稿.md | head -80; grep -n "fn call_back\|exit_point" base/crates/host/src/thread.rs | head`。
+    **回调里结束线程收好了**（[ADR 0232](adr/0232-ending-a-thread-inside-a-callback.md)，Codex T-260）：开回调的各层收到 STATUS_THREAD_IS_TERMINATING 照常回来、
+    放掉拿着的东西，最外面那次系统调用回答完再结束；机器帧的 rip 照 Wine 填 0x14。普通系统调用照旧回到 0x1f：改了每次慢 4～5 纳秒（28 → 32～34），退回。分数不变。
+    **下一轮是底座**：显示和销毁窗口：NtUserShowWindow、NtUserDestroyWindow 和 IsWindow 一起（`after_destroy` 现在是碰巧对；线程结束时销毁它的窗口也一起想）、
+    NtUserPeekMessage。计时精度（NtSetTimerResolution）等问过真 Windows 再做：借来的 kernel32 的 timeBeginPeriod 不调它，timeGetTime 读计数器本来就是毫秒级。
+    第一条命令：`cd $S/b260 && KEAINIE_BASE_VERBOSE=1 timeout 120 $S/base-target/x86_64-apple-darwin/release/keainie-base --ntdll-start $S/rt-0012/lib/wine/x86_64-windows/ntdll.dll window.exe 2>&1 | grep -i "没做\|missing" | sort | uniq -c | sort -rn | head`。
     3 轮底座以后一轮主线：先把 texts.rs 的 `MOVED` 改成按路径列（盖到 `diagnose/mcp_report.rs` 这种子文件夹），再搬 open.rs（113 行）。
     GDI 对象（Codex T-247 的题稿在桥上 `研究成果/Codex/成品/T-247/`）。顾问提醒（ADR 0214 第 1 条，按游戏那一片划范围）：
     题分两半，先问游戏窗口要的那一半（GetStockObject 的画刷、系统颜色画刷 COLOR_WINDOW+1、GetDC/ReleaseDC、BeginPaint/EndPaint、擦背景的 FillRect）；

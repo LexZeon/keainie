@@ -130,6 +130,11 @@ pub fn fails_with_zero(name: &str) -> bool {
 /// 参数紧接在后面
 pub const CALLBACK_HEAD: usize = 0x58;
 
+/// 机器帧里的 rip 从入口压的返回地址往前挪多少（ADR 0229 后来，Codex T-260）：Wine 的 `__wine_syscall_dispatcher`
+/// （`dlls/ntdll/unix/signal_x86_64.c`「subq $0xb,0x70(%rcx)」）把 `call [0x7ffe1000]` 后面的 ret（入口里 0x1f）
+/// 换成 syscall 后面的 ret（0x14，入口的样子见 `include/wine/asm.h` 的 `__ASM_SYSCALL_FUNC`、`base_nt::numbers::entry`）
+pub const SYSTEM_CALL_RIP_BACK: u64 = 0xb;
+
 /// 摆好回调的头（[`CALLBACK_HEAD`]）：前 4 格留给被调的函数存参数；0x20 参数在哪（`at` 是头自己的地址，参数紧接在后面）、
 /// 0x28 多长、0x2c 第几号（各 4 字节）；0x30 起是机器帧（rip、cs、eflags、rsp、ss 各 8 字节），Wine 只填 rip、rsp：
 /// 回到系统调用的入口里、入口返回以后的栈顶，ntdll.dll 回溯时照它跳过回调这一层

@@ -46,4 +46,4 @@ ADR 0227 的类题里，`GetClassInfoExW` 后面打的 `same_atom` 有 3 处拿 
 ## 没做的
 - 建窗口（NtUserCreateWindowEx）、照 T-257 开 16、4 号回调：下一轮起做，参数怎么摆另立对接表（Codex T-259 在整理线索）。
 - 回调里出了异常：ntdll.dll 的 `KiUserCallbackDispatcher` 有自己的处理（Wine 的 `user_callback_handler`），底座交异常照旧，没专门测。
-- 回调里结束线程：新开的线程照旧跳回出口，主线程照旧在 Mac 这一侧睡；开着的那几层不再回去，没专门测。
+- ~~回调里结束线程~~：做了，开回调的各层照常回来再结束（[ADR 0232](0232-ending-a-thread-inside-a-callback.md)）。
