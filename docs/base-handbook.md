@@ -238,6 +238,9 @@
     `counter()` 比系统时间的钟贵 8 纳秒，不单开一轮，顺手时最多一刻钟比 `mach_absolute_time`、`clock_gettime_nsec_np(CLOCK_UPTIME_RAW)`；
     量一小段：`cargo test --release --target x86_64-apple-darwin -p base-host --lib per_call_pieces -- --ignored --nocapture`；
     改了要用 `python3 -I tools/base-bench/compare.py <改以前> <改以后> <rt-0012 的 ntdll.dll> 7 <结果文件夹>` 比，变慢就退回。
+  - 主线轮（2026-12-13）：B114 查清了，Wine 会话里那 3% CPU 全是手柄驱动的 SDL 线程在轮询（关掉 SDL 降到 0），产品默认不动，
+    改法等下一版运行时 k8 和 IME 的补丁一起做（BACKLOG B114）。用户又要「界面多语言可替换」（ADR 0213）：**下一个主线轮做 B116**，
+    先在 Mac App 里建语言文件这一层。下一轮是底座定型轮：出第四十一批题（列文件夹、`NtQueryInformationFile` 第 5 类，Codex T-225 的题稿到了就照着补）。
   - 修了 Codex T-224 审出的几处（子进程收尾，ADR 0211「后来」）：交回了退出码以后迟到的结束请求答 C000010A、不盖掉它；
     Mac 进程先等不收、收和定退出码在状态锁里，结束请求不会把信号发给拿到旧进程号的别人；一直等的看到子进程都没了时世代已经变了，会再看一次；
     挂着就结束的子进程放掉放行用的通道；命名管道两端建好就设关闭标志。整卷照旧 1424 / 1430，没有一道变错。
