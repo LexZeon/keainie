@@ -394,7 +394,8 @@
     winemetal.so 装时要的 `@rpath/ntdll.so`、`@rpath/winemac.so` 先装底座的替身就行）、自己导出的 `macdrv_functions` 表、窗口客户区的 NSView。
     线程照 Wine 摆：Mac 主线程只跑 AppKit，Windows 主线程另开（甲乙两种量过）。三角形题 `tools/nt-answers/triangle.c` 在 Wine k7 + DXMT 上画对了
     （`WINEDLLPATH_PREPEND=~/.keainie/components/keainie-dxmt-v0.81-k1 WINEDLLOVERRIDES="d3d11,dxgi=b"`）；在底座上进 main 以前就退了（0xC0000142，dll 初始化失败）。
-    **下一轮是主线**（open.rs 搬进语言文件，Codex T-262 的表已经交了；先让 texts.rs 的 MOVED 按路径认，盖住 `diagnose/mcp_report.rs` 这种子文件夹）。
+    **主线轮做过了**（ADR 0213 第十二轮）：`MOVED` 按路径列、每个都要真有；open.rs 搬了 116 个键，中文输出一字不差。下一个主线轮搬 main.rs。
+    **下一轮是底座**（这一组 3 轮的第一轮）。
     **再下一轮底座**：unix 库和「先在这个文件夹里找 dll」，三角形能进 main、DXMT 建得起设备。之后：线程照乙摆 → 真窗口和 `macdrv_functions` → PeekMessage、销毁 → 三角形。
     DC、改大小这些画出来以后再补。计时精度（NtSetTimerResolution）等问过真 Windows 再做。
     底座那一轮的第一条命令：`grep -n "fn unix_call\|HANDLE" base/crates/host/src/unix.rs; grep -n "MemoryWineUnixFuncs\|fn query_virtual_memory\|fn query_memory" base/crates/host/src/*.rs | head`。

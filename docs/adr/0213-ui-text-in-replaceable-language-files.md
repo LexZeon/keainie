@@ -143,3 +143,19 @@
     在子文件夹里，`MOVED` 按文件名列，盖不到它）。
   - 不搬：协议版本、方法名、工具名、字段名、枚举值、错误码、`confirm: true`、`open.registry.sha256` 这些代号；子命令给的 JSON、程序的输出、日志、路径原样。
   - CLI 还剩写死中文的（按行数）：open 113、main 116，加上 `keainie_core` 和子文件夹里的。下一个主线轮先把 `MOVED` 改成按路径列、盖到子文件夹，再搬 open。
+- 2026-12-14 第十二轮（主线轮）：**`MOVED` 按路径列，搬了打开文件（`open.rs`）**。
+  - **`MOVED` 改成写从 src 起的路径**（`diagnose/mcp_report.rs` 这种子文件夹里的也认得出），以前按文件名比，子文件夹里的写进去也对不上、悄悄不查。
+    新测试 `moved_files_exist`：名单里每一个都要真有这个文件，写错了、改了名就失败（临时写成 `diagnose/mcp.rs` 时失败，改回来过）。
+  - `open.rs` 加进 `MOVED`，测试列出 120 行（和 Codex T-262 数的一样，包括 7 个续行）、失败；照 T-262 的表搬进 116 个键，64 处换成 `tr!`：
+    - 不能打开的文件类型和原因、打开前的提醒、`--with` 打开文件、换算路径和快捷方式的错误、压缩包里定不下来运行哪个、装运行时和 DXMT 的进度、
+      `open --dry-run` 打出来的计划（程序、环境、注册表预览）、`describe` 的一句话说明（`inspect` 也用）、拒绝运行的原因、光盘防拷贝的提示。
+    - 两处以前在句子后面拼一段的，按 T-262 改成整句：快捷方式不在环境里时有没有目标（`open.plan.shortcut_outside`、`…_target`）、
+      D3D12 的提醒带不带「也能用 D3D11」（`open.plan.d3d12`、`…_alternative`）。连名字用的顿号进语言文件（`open.list_separator`，英文是逗号加空格）。
+    - 每个 `tr!` 带的参数个数逐个和中英文模板核对过（脚本数的，换行写的 3 处手看）。
+  - 改完 CLI 测试全过、clippy 过、Swift 测试全过，两份语言文件都多了 116 个键、plutil 都认。
+  - 用改之前的程序对照实测（临时 KEAINIE_HOME，27 种文件各跑 `open --dry-run` 和加 `--json`，另跑 `--with`、`--env` 用错的两种）：zh-Hans 一字不差；
+    en 里 open.rs 的话全是英文，剩下的中文是 main.rs 的「错误：」前缀和注册表预览的「键」（`keainie_core::regfile`）。
+  - 不搬：扩展名、命令（`msiexec`、`wscript`、`/usr/bin/open`）、`--json` 的字段和代号（`inside-env`、`create` 这些）、`unreachable!` 里的内部说明（行尾标了不是界面文字）。
+  - T-262 另外提醒的两件留着：只有 D3D12 和 D3D10、没有 D3D11 的程序，提醒里还是说「也能用 D3D11」（条件照旧，要不要改另说）；
+    `keainie_core` 的路径错误要在显示时取字（`paths.rs` 在语言表初始化时也会被调到，直接在里面取字可能重入），搬 core 那一轮照这样做。
+  - CLI 还剩写死中文的：main.rs 116 行、`diagnose/` 两个文件，`keainie_core` 108 行（T-262 的表已经有了）。下一个主线轮搬 main.rs。

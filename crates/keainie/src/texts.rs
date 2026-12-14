@@ -476,8 +476,9 @@ fn fill(template: &str, args: &[String]) -> String {
 mod tests {
     use super::*;
 
-    /// 搬过的文件：测试以外的代码里不能再有写死的中文字串（行尾写了 `// 不是界面文字` 的除外）
-    const MOVED: [&str; 9] = [
+    /// 搬过的文件：测试以外的代码里不能再有写死的中文字串（行尾写了 `// 不是界面文字` 的除外）。
+    /// 写从 src 起的路径、用 `/` 分开（子文件夹里的 `diagnose/mcp_report.rs` 这种也认得出），每一个都要真有这个文件
+    const MOVED: [&str; 10] = [
         "texts.rs",
         "disc.rs",
         "post_install.rs",
@@ -487,6 +488,7 @@ mod tests {
         "diagnose.rs",
         "doctor.rs",
         "mcp.rs",
+        "open.rs",
     ];
 
     fn table(pairs: &[(&str, &str)]) -> Table {
@@ -686,8 +688,8 @@ mod tests {
                     }
                 }
             }
-            let name = path.file_name().unwrap().to_string_lossy();
-            if !MOVED.contains(&name.as_ref()) {
+            let name = relative(path);
+            if !MOVED.contains(&name.as_str()) {
                 continue;
             }
             for (number, line) in hardcoded(&code) {
@@ -695,6 +697,20 @@ mod tests {
             }
         }
         assert!(problems.is_empty(), "{}", problems.join("\n"));
+    }
+
+    /// 从 src 起的路径，用 `/` 分开（Windows 上编也一样）
+    fn relative(path: &Path) -> String {
+        let inner = path.strip_prefix(src()).unwrap();
+        inner.components().map(|c| c.as_os_str().to_string_lossy()).collect::<Vec<_>>().join("/")
+    }
+
+    /// 名单里写错了、文件改了名，检查就会悄悄不做：每一个都要真有
+    #[test]
+    fn moved_files_exist() {
+        let missing: Vec<&str> = MOVED.iter().copied().filter(|name| !src().join(name).is_file()).collect();
+        assert!(missing.is_empty(), "MOVED 里这些文件不在：{missing:?}");
+        assert_eq!(relative(&src().join("diagnose").join("mcp_report.rs")), "diagnose/mcp_report.rs");
     }
 
     /// 测试模块以外写死的中文字串：行号（从 1 起）和那一行。注释、行尾写了 `// 不是界面文字` 的不算。

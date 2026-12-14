@@ -61,49 +61,27 @@ pub fn kind_of(path: &Path) -> Result<Kind> {
         "iso" => Kind::Iso,
         "zip" | "7z" | "rar" => Kind::Archive,
         "reg" => Kind::Reg,
-        "scr" => bail!(
-            "这是屏幕保护程序（.scr）。它其实就是 exe，常被用来伪装病毒，所以不直接打开；\
-             确定来源可靠的话，用 keainie run <环境> <文件> /s 运行"
-        ),
-        "dll" | "ocx" => bail!("这是 DLL（给别的程序用的库），不能单独运行"),
-        "sys" | "drv" => bail!("这是 Windows 的驱动程序，Wine 加载不了驱动（要驱动的反作弊、加密狗、虚拟光驱都不行）"),
-        "inf" => bail!("这是驱动或组件的安装说明（.inf），Wine 里装不了驱动"),
-        "cpl" => bail!("这是控制面板项（.cpl），现在不能直接打开"),
-        "appx" | "msix" | "appxbundle" | "msixbundle" => {
-            bail!("这是 Microsoft Store 的应用包，Wine 不支持；找一下这个程序的普通安装版（exe 或 msi）")
-        }
-        "img" => bail!("这是 .img 映像，格式不一定是光盘映像：先在访达里双击试着挂载，挂上了再打开里面的 setup.exe"),
-        "cab" => bail!("这是 Windows 的 .cab 压缩包，一般是驱动、系统更新或者安装程序自己用的组件，不能单独打开"),
+        "scr" => bail!(tr!("open.plan.screen_saver")),
+        "dll" | "ocx" => bail!(tr!("open.plan.dll")),
+        "sys" | "drv" => bail!(tr!("open.plan.driver")),
+        "inf" => bail!(tr!("open.plan.inf")),
+        "cpl" => bail!(tr!("open.plan.control_panel")),
+        "appx" | "msix" | "appxbundle" | "msixbundle" => bail!(tr!("open.plan.store_package")),
+        "img" => bail!(tr!("open.plan.img")),
+        "cab" => bail!(tr!("open.plan.cab")),
         // 下面这些按 ADR 0066：Wine 里实测或者看源码确认运行不了的，说明为什么
         "vbe" | "jse" => {
             let plain = if ext == "jse" { ".js" } else { ".vbs" };
-            bail!(
-                "这是加密过的 Windows 脚本（.{ext}）。Wine 的 wscript 不认这种格式，运行不了；病毒也常用它藏代码。\
-                 要运行的话请找没加密的版本（{plain}）"
-            )
+            bail!(tr!("open.plan.encoded_script", ext, plain))
         }
-        "wsf" => bail!("这是 Windows 脚本文件（.wsf）。Wine 的 wscript 还不支持这种格式，运行不了"),
-        "js" => bail!(
-            "Mac 上的 .js 一般是网页或者 Node.js 用的 JavaScript 源码，Keainie 不打开。确定是 Windows 脚本（JScript）、\
-             来源可靠的话，用 keainie run <环境> wscript <文件的 Windows 路径> 运行"
-        ),
-        "msu" => bail!(
-            "这是 Windows 更新包（.msu），只能装在真的 Windows 上，Wine 里装不了，也用不着。\
-             如果是某个程序要求先装的组件（比如 .NET、VC++ 运行库），找那个组件的普通安装包（exe）"
-        ),
-        "appref-ms" | "application" => bail!(
-            "这是 ClickOnce 应用的入口（.{ext}），要从发布者的网站在线安装，Wine 里没有 ClickOnce；\
-             找一下这个程序的普通安装版（exe 或 msi）"
-        ),
-        "hta" => bail!("这是 HTML 应用（.hta）。Wine 里运行它的 mshta 只是个空壳，运行不了；病毒也常用 .hta"),
-        "pif" => bail!(
-            "这是老式 DOS 程序的设置文件（.pif）。Mac 上的 Wine 运行不了 DOS 程序；病毒也常把 exe 改名成 .pif。\
-             DOS 游戏可以用 DOSBox 这类模拟器"
-        ),
-        "" => bail!("{} 没有扩展名，不知道是什么文件", path.display()),
-        other => bail!(
-            "不认识 .{other} 文件：Keainie 能打开 .exe、.msi、.msp、.bat、.cmd、.vbs、.lnk、.chm、.iso、.zip、.7z、.rar、.reg"
-        ),
+        "wsf" => bail!(tr!("open.plan.wsf")),
+        "js" => bail!(tr!("open.plan.javascript")),
+        "msu" => bail!(tr!("open.plan.update_package")),
+        "appref-ms" | "application" => bail!(tr!("open.plan.clickonce", ext)),
+        "hta" => bail!(tr!("open.plan.hta")),
+        "pif" => bail!(tr!("open.plan.pif")),
+        "" => bail!(tr!("open.plan.no_extension", path.display())),
+        other => bail!(tr!("open.plan.unknown_extension", other)),
     })
 }
 
@@ -160,13 +138,13 @@ pub struct Launch {
 /// 看文件、选环境，不改任何东西。例外：光盘映像要先只读挂载，才能看光盘上有什么；
 /// 压缩包在 `unpack` 时解压（`--dry-run` 只看目录）。`env` 是用户指定的环境（只用于 .reg）。
 pub fn plan(home: &Home, path: &Path, unpack: bool, env: Option<&str>) -> Result<Plan> {
-    let program = path.canonicalize().with_context(|| format!("找不到 {}", path.display()))?;
+    let program = path.canonicalize().with_context(|| tr!("open.plan.not_found", path.display()))?;
     if !program.is_file() {
-        bail!("{} 不是文件", program.display());
+        bail!(tr!("open.plan.not_file", program.display()));
     }
     let kind = kind_of(&program)?;
     if env.is_some() && kind != Kind::Reg {
-        bail!("--env 只用于 .reg；在指定的环境里运行程序用 keainie run <环境> <程序>");
+        bail!(tr!("open.plan.env_for_reg"));
     }
     if kind == Kind::Iso {
         let (mount, newly_mounted) = disc::mount(&program)?;
@@ -194,51 +172,50 @@ fn plan_file(
     let inspection = match kind {
         Kind::Exe => {
             if is_dos_com(&program) {
-                bail!("这是 DOS 程序（.com）。Mac 上的 Wine 只能运行 32 位和 64 位的 Windows 程序；DOS 游戏可以用 DOSBox 这类模拟器");
+                bail!(tr!("open.plan.dos_com"));
             }
             Some(pe::inspect(&program)?)
         }
         Kind::Lnk => {
             let s = lnk::read(&program)?;
             let Some(cfg) = &inside else {
-                bail!(
-                    "这是 Windows 快捷方式{}。它不在 Keainie 的环境里，不知道指的是哪个环境的盘：请打开环境里的那个程序",
-                    s.target.as_deref().map(|t| format!("，指向 {t}")).unwrap_or_default()
-                );
+                match s.target.as_deref() {
+                    Some(t) => bail!(tr!("open.plan.shortcut_outside_target", t)),
+                    None => bail!(tr!("open.plan.shortcut_outside")),
+                }
             };
             let t = shortcut_target(home, cfg, &program, &s)?;
             if kind_of(&t).ok() != Some(Kind::Exe) {
-                bail!("这个快捷方式指向的不是程序：{}", t.display());
+                bail!(tr!("open.plan.shortcut_not_program", t.display()));
             }
             let i = pe::inspect(&t)?;
             (shortcut, target) = (Some(s), Some(t));
             Some(i)
         }
         Kind::Msi => {
-            notes.push("这是 Windows Installer 安装包：用 msiexec 装进这个环境".into());
+            notes.push(tr!("open.plan.msi"));
             None
         }
         Kind::Msp => {
             if inside.is_none() && !opened_before(home, &program) {
-                bail!("这是 Windows Installer 补丁（.msp），要打在装了原程序的环境里：keainie run <环境> msiexec /p <补丁的 Windows 路径>");
+                bail!(tr!("open.plan.msp_needs_environment"));
             }
-            notes.push("这是 Windows Installer 补丁：用 msiexec 打补丁".into());
+            notes.push(tr!("open.plan.msp"));
             None
         }
         Kind::Batch => {
-            notes.push("这是批处理文件：会运行里面写的命令，没有窗口时输出写在日志里".into());
+            notes.push(tr!("open.plan.batch"));
             None
         }
         Kind::Script => {
-            notes
-                .push("这是 VBScript 脚本：用 Wine 的 wscript 运行，它和 Windows 程序一样能读写你 Mac 上的文件".into());
+            notes.push(tr!("open.plan.vbscript"));
             None
         }
         Kind::Chm => None,
         Kind::Iso => {
-            let d = disc.as_ref().context("没有找到已挂载的光盘")?;
+            let d = disc.as_ref().with_context(|| tr!("open.plan.disc_missing"))?;
             if kind_of(&d.program).ok() != Some(Kind::Exe) {
-                bail!("光盘指定的安装程序不是 exe：{}", d.program.display());
+                bail!(tr!("open.plan.disc_not_exe", d.program.display()));
             }
             let mut i = pe::inspect(&d.program)?;
             refuse(&i)?;
@@ -248,27 +225,24 @@ fn plan_file(
                     i.copy_protection.push(p);
                 }
             }
-            notes.push(format!(
-                "光盘映像已挂载在 {}，Wine 里是一个光驱盘。装好以后不用了，在访达里推出；装到一半要下一张盘时，在访达里推出这张、双击下一张挂上",
-                d.mount.display()
-            ));
+            notes.push(tr!("open.plan.disc_mounted", d.mount.display()));
             target = Some(d.program.clone());
             Some(i)
         }
-        Kind::Reg => unreachable!("上面已经处理"),
+        Kind::Reg => unreachable!("上面已经处理"), // 不是界面文字
         Kind::Archive => {
             let u = archive::unpack(&program, unpack)?;
             if u.size > archive::BIG {
-                notes.push(format!("解压出来约 {}，要一会儿", archive::human(u.size)));
+                notes.push(tr!("open.plan.archive_large", archive::human(u.size)));
             }
             let inspection = match (&u.program, u.extracted) {
                 (Some(p), true) => {
                     let i = pe::inspect(p)?;
-                    notes.push(format!("解压在 {}", u.dest.display()));
+                    notes.push(tr!("open.plan.archive_extracted", u.dest.display()));
                     Some(i)
                 }
                 (Some(p), false) => {
-                    notes.push(format!("会先解压到 {}，再运行 {}", u.dest.display(), p.display()));
+                    notes.push(tr!("open.plan.archive_preview", u.dest.display(), p.display()));
                     None
                 }
                 (None, true) => {
@@ -293,14 +267,7 @@ fn plan_file(
     // 同时导入 D3D11 的，大多能在游戏设置里选 DirectX 11，按 auto 走 DXMT 更快。
     let d3d12_only = has("d3d12") && !has("d3d11") && !has("d3d10");
     if has("d3d12") {
-        notes.push(
-            "这个程序用 D3D12：现在只支持到功能级别 11_0，启动就要求 12_0 的游戏会报错".to_string()
-                + if d3d12_only {
-                    ""
-                } else {
-                    "；它也能用 D3D11，游戏设置里有 DirectX 11 的话选它更稳"
-                },
-        );
+        notes.push(if d3d12_only { tr!("open.plan.d3d12") } else { tr!("open.plan.d3d12_alternative") });
     }
     if let Some(i) = inspection.as_ref().filter(|i| !i.copy_protection.is_empty()) {
         notes.push(copy_protection_note(&i.copy_protection, kind == Kind::Iso));
@@ -311,14 +278,14 @@ fn plan_file(
     }
     if let (Some(pe), Some(i)) = (pe, &inspection) {
         if !pe.gui() {
-            notes.push("这是命令行程序：没有窗口，输出写在日志里".into());
+            notes.push(tr!("open.plan.console"));
         }
         if i.uninstaller {
-            notes.push("看名字是卸载程序：会把程序从这个环境里删掉".into());
+            notes.push(tr!("open.plan.uninstaller"));
         } else if let Some(kind) = pe.installer {
-            notes.push(format!("这是安装程序（{}）：程序会装进这个环境", installer_name(kind)));
+            notes.push(tr!("open.plan.installer", installer_name(kind)));
         } else if i.named_like_installer {
-            notes.push("看名字是安装程序：程序会装进这个环境".into());
+            notes.push(tr!("open.plan.likely_installer"));
         }
     }
 
@@ -336,15 +303,10 @@ fn plan_file(
             let rt = super::pick_runtime(home, Some(&cfg.runtime))?;
             let f = rt.info().features;
             if d3d12_only && cfg.graphics != GraphicsBackend::Wined3d {
-                notes.push(format!(
-                    "环境 {} 的图形后端是 {}，D3D12 要 wined3d：keainie env set {} --graphics wined3d",
-                    cfg.name,
-                    cfg.graphics.id(),
-                    cfg.name
-                ));
+                notes.push(tr!("open.plan.d3d12_backend", cfg.name, cfg.graphics.id(), cfg.name));
             }
             if dotnet && !f.mono {
-                notes.push(format!("这是 .NET 程序，运行时 {} 没带 Mono，可能打不开", cfg.runtime));
+                notes.push(tr!("open.plan.missing_mono", cfg.runtime));
             }
             Plan {
                 program,
@@ -371,7 +333,7 @@ fn plan_file(
             let runtime = keainie_wine::pins::DEFAULT;
             let installed = home.runtimes().join(runtime).join(keainie_core::runtime::MANIFEST_FILE).exists();
             if !installed && !host.rosetta {
-                bail!("要先装 Rosetta 2：请用户本人在「终端」里运行 softwareupdate --install-rosetta（要同意苹果的许可协议）");
+                bail!(tr!("open.plan.rosetta_required"));
             }
             Plan {
                 // 光盘的安装程序的产品名常是 InstallShield 这类通用名字，用映像的文件名；
@@ -422,30 +384,21 @@ impl Plan {
     /// 不能是 Keainie 的数据目录（这个环境自己的 C 盘里的文件除外，不用映射）。
     pub fn with_document(mut self, home: &Home, mac_home: &Path, doc: &Path) -> Result<Self> {
         if !matches!(self.kind, Kind::Exe | Kind::Lnk) {
-            bail!("--with 后面要是 Windows 程序（.exe）或者环境里的快捷方式（.lnk），不能用它打开别的文件");
+            bail!(tr!("open.document.program"));
         }
-        let doc = doc.canonicalize().with_context(|| format!("找不到 {}", doc.display()))?;
+        let doc = doc.canonicalize().with_context(|| tr!("open.plan.not_found", doc.display()))?;
         if !doc.is_file() {
-            bail!("{} 不是文件", doc.display());
+            bail!(tr!("open.plan.not_file", doc.display()));
         }
         if !doc.file_name().is_some_and(winpath::windows_file_name) {
-            bail!("{} 的文件名不能逐字换成普通 Windows 文件名，请改名后打开", doc.display());
+            bail!(tr!("open.document.file_name", doc.display()));
         }
-        let folder = doc.parent().context("文件没有上级目录")?;
+        let folder = doc.parent().with_context(|| tr!("open.document.no_parent"))?;
         let own_drive = home.env_dir(&self.env).ok().and_then(|d| EnvConfig::prefix_dir(&d).canonicalize().ok());
         if !own_drive.is_some_and(|c| folder.starts_with(c)) {
-            keainie_core::share::shareable(home, mac_home, folder).map_err(|e| {
-                anyhow::anyhow!(
-                    "不能把 {} 交给 Windows 程序：{e}。把文件挪到一个单独的文件夹里（比如在「文稿」里新建一个）再打开",
-                    doc.display()
-                )
-            })?;
-            self.notes.push(format!(
-                "会把 {} 交给这个程序：它所在的文件夹 {} 映射成环境 {} 的一个盘符（一直留着），这个环境里的程序都能读写这个文件夹",
-                doc.display(),
-                folder.display(),
-                self.env
-            ));
+            keainie_core::share::shareable(home, mac_home, folder)
+                .map_err(|e| anyhow::anyhow!(tr!("open.document.cannot_share", doc.display(), e)))?;
+            self.notes.push(tr!("open.document.folder_mapping", doc.display(), folder.display(), self.env));
         }
         self.document = Some(doc);
         Ok(self)
@@ -463,8 +416,7 @@ impl Plan {
     fn command(&self, prefix: &Path) -> Result<Launch> {
         let win = || windows_path(prefix, &self.program);
         let here = self.program.parent().map(Path::to_path_buf);
-        let utf8 =
-            |p: &Path| p.to_str().map(str::to_string).with_context(|| format!("路径不是 UTF-8：{}", p.display()));
+        let utf8 = |p: &Path| p.to_str().map(str::to_string).with_context(|| tr!("open.launch.path_utf8", p.display()));
         let tool = |program: &str, args: Vec<String>| Launch { program: program.into(), args, cwd: here.clone() };
         Ok(match self.kind {
             Kind::Exe | Kind::Batch => Launch { program: utf8(&self.program)?, args: vec![], cwd: None },
@@ -474,17 +426,17 @@ impl Plan {
             Kind::Chm => tool("hh", vec![win()?]),
             // 和 Windows 的自动播放一样，在光盘根目录运行
             Kind::Iso => {
-                let d = self.disc.as_ref().context("没有光盘的内容")?;
+                let d = self.disc.as_ref().with_context(|| tr!("open.launch.no_disc"))?;
                 Launch { program: utf8(&d.program)?, args: d.args.clone(), cwd: Some(d.mount.clone()) }
             }
             Kind::Reg => tool("reg", vec!["import".into(), win()?]),
             Kind::Archive => {
-                let p = self.target.as_deref().context("压缩包里没有定下来要运行的程序")?;
+                let p = self.target.as_deref().with_context(|| tr!("open.launch.no_archive_target"))?;
                 Launch { program: utf8(p)?, args: vec![], cwd: None }
             }
             Kind::Lnk => {
-                let s = self.shortcut.as_ref().context("没有快捷方式的内容")?;
-                let target = self.target.as_deref().context("没有快捷方式指向的程序")?;
+                let s = self.shortcut.as_ref().with_context(|| tr!("open.launch.no_shortcut"))?;
+                let target = self.target.as_deref().with_context(|| tr!("open.launch.no_shortcut_target"))?;
                 let cwd = s.working_dir.as_deref().and_then(|w| winpath::to_mac(prefix, w)).filter(|d| d.is_dir());
                 Launch {
                     program: utf8(target)?,
@@ -499,36 +451,39 @@ impl Plan {
 /// Mac 上的文件在环境里的 Windows 路径。新环境没有整盘的 Z:，文件所在的文件夹先映射成盘符（ADR 0075）。
 fn windows_path(prefix: &Path, file: &Path) -> Result<String> {
     if !file.file_name().is_some_and(winpath::windows_file_name) {
-        bail!("{} 的文件名不能逐字换成普通 Windows 文件名，请改名后打开", file.display());
+        bail!(tr!("open.document.file_name", file.display()));
     }
     if let Some(dir) = file.parent() {
         winpath::map_folder(prefix, dir)?;
     }
-    winpath::to_windows(prefix, file).with_context(|| format!("换算不出 {} 的 Windows 路径", file.display()))
+    winpath::to_windows(prefix, file).with_context(|| tr!("open.launch.no_windows_path", file.display()))
 }
 
 /// 快捷方式指向的程序在 Mac 上的路径：完整路径按环境的盘符换算；没有完整路径时用相对路径（相对于快捷方式所在的文件夹）。
 fn shortcut_target(home: &Home, cfg: &EnvConfig, link: &Path, s: &Shortcut) -> Result<PathBuf> {
     let prefix = EnvConfig::prefix_dir(&home.env_dir(&cfg.name)?);
     let mac = match (&s.target, &s.relative_path) {
-        (Some(t), _) => winpath::to_mac(&prefix, t).with_context(|| format!("快捷方式指向 {t}，不是本机的盘"))?,
-        (None, Some(r)) => link.parent().context("快捷方式没有上级目录")?.join(r.replace('\\', "/")),
-        (None, None) => bail!("读不出这个快捷方式指向哪里（可能是安装程序建的「通告式」快捷方式）"),
+        (Some(t), _) => winpath::to_mac(&prefix, t).with_context(|| tr!("open.shortcut.nonlocal", t))?,
+        (None, Some(r)) => link.parent().with_context(|| tr!("open.shortcut.no_parent"))?.join(r.replace('\\', "/")),
+        (None, None) => bail!(tr!("open.shortcut.unknown_target")),
     };
-    mac.canonicalize().with_context(|| format!("快捷方式指向的 {} 不存在", s.target.as_deref().unwrap_or("程序")))
+    mac.canonicalize().with_context(|| {
+        let target = s.target.clone().unwrap_or_else(|| tr!("open.shortcut.fallback"));
+        tr!("open.shortcut.target_missing", target)
+    })
 }
 
 /// 压缩包里定不下来运行哪个程序时的说明。`preview`：还没解压。
 fn ambiguous(u: &Unpacked, preview: bool) -> String {
     let d = u.dest.display();
     let what = match u.candidates.len() {
-        0 => "里面没有 Windows 程序（exe）".to_string(),
-        n => format!("里面有 {n} 个程序（{}），双击你要运行的那个", u.candidates.join("、")),
+        0 => tr!("open.archive.no_exe"),
+        n => tr!("open.archive.candidates", n, u.candidates.join(&tr!("open.list_separator"))),
     };
     if preview {
-        format!("会解压到 {d}，再在访达里打开这个文件夹：{what}")
+        tr!("open.archive.preview", d, what)
     } else {
-        format!("解压到了 {d}，已在访达里打开：{what}")
+        tr!("open.archive.extracted", d, what)
     }
 }
 
@@ -548,24 +503,25 @@ fn opened_before(home: &Home, program: &Path) -> bool {
 /// 准备好环境：装运行时和 DXMT、新建环境。`quiet` 时不打印下载进度（给 --json 用）。
 pub fn prepare(home: &Home, plan: &mut Plan, quiet: bool) -> Result<()> {
     if let Some(id) = plan.install_runtime {
-        let pin = keainie_wine::pins::find(id).context("默认运行时不在钉死的列表里")?;
+        let pin = keainie_wine::pins::find(id).with_context(|| tr!("open.install.missing_runtime"))?;
         if !quiet {
-            println!("第一次使用，先装运行时 {id}（约 {} MB）……", keainie_wine::pins::download_bytes(pin) >> 20);
+            println!("{}", tr!("open.install.runtime", id, keainie_wine::pins::download_bytes(pin) >> 20));
         }
         keainie_wine::install::install(home, pin, quiet)?;
         plan.install_runtime = None;
     }
     if plan.install_dxmt {
-        let pin = keainie_wine::components::find(keainie_wine::components::DXMT).context("DXMT 不在钉死的列表里")?;
+        let pin = keainie_wine::components::find(keainie_wine::components::DXMT)
+            .with_context(|| tr!("open.install.missing_dxmt"))?;
         if !quiet {
-            println!("先装 DXMT（D3D10/11 走 Metal，约 {} MB）……", pin.size_bytes >> 20);
+            println!("{}", tr!("open.install.dxmt", pin.size_bytes >> 20));
         }
         keainie_wine::components::install(home, pin, quiet)?;
         plan.install_dxmt = false;
     }
     if plan.env_state == "create" {
         if !quiet {
-            println!("新建环境 {}（约 10 秒）……", plan.env);
+            println!("{}", tr!("open.install.environment", plan.env));
         }
         let graphics = plan.graphics.id();
         // 压缩包记解压出来的程序：以后直接双击它也用这个环境
@@ -578,74 +534,74 @@ pub fn prepare(home: &Home, plan: &mut Plan, quiet: bool) -> Result<()> {
 
 pub fn print_plan(plan: &Plan) {
     let what = match (plan.kind, &plan.inspection) {
-        (Kind::Msi, _) => "Windows Installer 安装包".to_string(),
-        (Kind::Msp, _) => "Windows Installer 补丁".to_string(),
-        (Kind::Batch, _) => "批处理文件".to_string(),
-        (Kind::Script, _) => "VBScript 脚本".to_string(),
-        (Kind::Chm, _) => "帮助文档".to_string(),
-        (Kind::Lnk, Some(i)) => format!(
-            "快捷方式 → {}，{}",
+        (Kind::Msi, _) => tr!("open.kind.msi"),
+        (Kind::Msp, _) => tr!("open.kind.msp"),
+        (Kind::Batch, _) => tr!("open.kind.batch"),
+        (Kind::Script, _) => tr!("open.kind.script"),
+        (Kind::Chm, _) => tr!("open.kind.chm"),
+        (Kind::Lnk, Some(i)) => tr!(
+            "open.kind.shortcut",
             plan.shortcut.as_ref().and_then(|s| s.target.as_deref()).unwrap_or("?"),
             describe(i)
         ),
-        (Kind::Iso, Some(i)) => format!(
-            "光盘映像 → {}，{}",
+        (Kind::Iso, Some(i)) => tr!(
+            "open.kind.disc",
             plan.disc.as_ref().map(|d| d.program.display().to_string()).unwrap_or_default(),
             describe(i)
         ),
-        (Kind::Archive, Some(i)) => format!(
-            "压缩包 → {}，{}",
+        (Kind::Archive, Some(i)) => tr!(
+            "open.kind.archive_target",
             plan.target.as_ref().map(|t| t.display().to_string()).unwrap_or_default(),
             describe(i)
         ),
-        (Kind::Archive, None) => "压缩包（还没解压）".to_string(),
-        (Kind::Reg, _) => format!("注册表文件，{}", plan.registry.as_ref().map(|r| r.format.as_str()).unwrap_or("?")),
+        (Kind::Archive, None) => tr!("open.kind.archive_pending"),
+        (Kind::Reg, _) => tr!("open.kind.registry", plan.registry.as_ref().map(|r| r.format.as_str()).unwrap_or("?")),
         (_, Some(i)) => describe(i),
         (_, None) => "?".to_string(),
     };
-    let label = if plan.kind == Kind::Reg { "文件" } else { "程序" };
-    println!("{label}：{}（{what}）", plan.program.display());
+    let label = if plan.kind == Kind::Reg { tr!("open.label.file") } else { tr!("open.label.program") };
+    println!("{}", tr!("open.summary.file", label, plan.program.display(), what));
     if plan.kind == Kind::Reg {
         print_reg(plan);
         return;
     }
     let state = match plan.env_state {
-        "create" => "新建",
-        "created" => "刚建好",
-        _ if plan.reason == "inside-env" => "程序装在这个环境里",
-        _ => "以前打开过",
+        "create" => tr!("open.state.new"),
+        "created" => tr!("open.state.created"),
+        _ if plan.reason == "inside-env" => tr!("open.state.installed"),
+        _ => tr!("open.state.opened"),
     };
-    println!("环境：{}（{state}，运行时 {}，图形 {}）", plan.env, plan.runtime, plan.graphics.id());
+    println!("{}", tr!("open.summary.environment", plan.env, state, plan.runtime, plan.graphics.id()));
     for n in &plan.notes {
-        println!("！{n}");
+        println!("{}", tr!("open.warning", n));
     }
 }
 
 fn print_reg(plan: &Plan) {
     match plan.env_state {
-        "choose" => println!("环境：还没定，用 --env <环境> 指定"),
+        "choose" => println!("{}", tr!("open.registry.choose")),
         _ => {
             let why = match plan.reason {
-                "inside-env" => "文件就在这个环境里",
-                "near-program" => "旁边的程序装在这个环境里",
-                _ => "你指定的",
+                "inside-env" => tr!("open.registry.inside"),
+                "near-program" => tr!("open.registry.near"),
+                _ => tr!("open.registry.chosen"),
             };
-            println!("环境：{}（{why}）", plan.env);
+            println!("{}", tr!("open.registry.environment", plan.env, why));
         }
     }
     let Some(r) = &plan.registry else { return };
-    println!("会改：{} 个键、{} 个值；删除 {} 个键、{} 个值", r.keys, r.values, r.deleted_keys, r.deleted_values);
+    println!("{}", tr!("open.registry.counts", r.keys, r.values, r.deleted_keys, r.deleted_values));
     for w in &r.warnings {
-        println!("！{w}");
+        println!("{}", tr!("open.warning", w));
     }
     for n in &plan.notes {
-        println!("！{n}");
+        println!("{}", tr!("open.warning", n));
     }
     for l in &r.lines {
         println!("  {l}");
     }
     if r.more > 0 {
-        println!("  ……还有 {} 行", r.more);
+        println!("{}", tr!("open.registry.more", r.more));
     }
 }
 
@@ -655,7 +611,8 @@ fn reg_plan(home: &Home, program: PathBuf, env: Option<&str>) -> Result<Plan> {
     let notes = Vec::new();
     let (cfg, reason) = match env {
         Some(name) => {
-            let cfg = EnvConfig::load(&home.env_dir(name)?).with_context(|| format!("没有环境 {name}"))?;
+            let cfg =
+                EnvConfig::load(&home.env_dir(name)?).with_context(|| tr!("open.registry.no_environment", name))?;
             (Some(cfg), "chosen")
         }
         None => match env_containing(home, &program)? {
@@ -706,24 +663,24 @@ fn env_near(home: &Home, reg: &Path) -> Option<EnvConfig> {
 pub fn describe(i: &Inspection) -> String {
     let Some(pe) = i.pe() else {
         return match i.exe {
-            Exe::Ne => "16 位 Windows 程序".into(),
-            Exe::Le => "LE/LX 格式（OS/2 或驱动）".into(),
-            _ => "DOS 程序".into(),
+            Exe::Ne => tr!("open.describe.win16"),
+            Exe::Le => tr!("open.describe.le"),
+            _ => tr!("open.describe.dos"),
         };
     };
     let bits = match pe.arch.as_str() {
-        "i386" => "32 位",
-        "x86_64" => "64 位",
-        "arm64" => "ARM64",
-        "arm" => "ARM",
-        _ => "未知架构的",
+        "i386" => tr!("open.describe.x86"),
+        "x86_64" => tr!("open.describe.x64"),
+        "arm64" => "ARM64".to_string(),
+        "arm" => "ARM".to_string(),
+        _ => tr!("open.describe.unknown_arch"),
     };
     let kind = if pe.dll {
-        "DLL"
+        "DLL".to_string()
     } else if pe.gui() {
-        "窗口程序"
+        tr!("open.describe.gui")
     } else {
-        "命令行程序"
+        tr!("open.describe.console")
     };
     // 中文和英文、数字之间留空格
     let gap = if bits.ends_with(|c: char| c.is_ascii_alphanumeric())
@@ -735,13 +692,13 @@ pub fn describe(i: &Inspection) -> String {
     };
     let mut s = format!("{bits}{gap}{kind}");
     if pe.dotnet {
-        s += "，.NET";
+        s += &tr!("open.describe.dotnet");
     }
     if let Some(p) = pe.product() {
-        s += &format!("，{p}");
+        s += &tr!("open.describe.product", p);
     }
     if !i.graphics_apis.is_empty() {
-        s += &format!("，用 {}", i.graphics_apis.join("、"));
+        s += &tr!("open.describe.graphics", i.graphics_apis.join(&tr!("open.list_separator")));
     }
     s
 }
@@ -759,36 +716,26 @@ fn installer_name(kind: &str) -> &str {
 /// 不能打开的程序：说清楚为什么。能打开时返回 PE 信息。
 pub(crate) fn refuse(i: &Inspection) -> Result<&pe::PeInfo> {
     let Some(pe) = i.pe() else {
-        bail!(
-            "这是 {}。Mac 上的 Wine 只能运行 32 位和 64 位的 Windows 程序；DOS 游戏可以用 DOSBox 这类模拟器",
-            describe(i)
-        );
+        bail!(tr!("open.refuse.legacy", describe(i)));
     };
     if pe.dll {
-        bail!("这是 DLL（给别的程序用的库），不能单独运行");
+        bail!(tr!("open.plan.dll"));
     }
     match pe.arch.as_str() {
         "i386" | "x86_64" => {}
-        "arm64" | "arm" => bail!("这是 ARM 版的 Windows 程序，现在只能运行 x86 和 x64 程序；找一下这个程序的 x64 版"),
-        other => bail!("不认识这个程序的 CPU 架构（{other}）"),
+        "arm64" | "arm" => bail!(tr!("open.refuse.arm")),
+        other => bail!(tr!("open.refuse.cpu", other)),
     }
     if !i.anti_cheat.is_empty() {
-        bail!(
-            "这个游戏带 {} 反作弊，现在不支持：反作弊程序不认 Wine，进不了游戏，还可能被当成作弊封号",
-            i.anti_cheat.join("、")
-        );
+        bail!(tr!("open.refuse.anti_cheat", i.anti_cheat.join(&tr!("open.list_separator"))));
     }
     Ok(pe)
 }
 
 /// 认出光盘防拷贝时的提示（ADR 0074）：只提示，照样能装能运行；不提任何绕过的办法（LEGAL.md）。
 fn copy_protection_note(found: &[&str], on_disc: bool) -> String {
-    format!(
-        "{}有 {} 防拷贝的标记文件：这类防拷贝要装 Windows 驱动，Wine 对它的支持不完整，能装上，但游戏可能启动不了，\
-         或者说找不到光盘（Keainie 不做任何绕过）。这个游戏在 Steam、GOG 这类商店有重新发行的版本的话，那种版本一般不用光盘",
-        if on_disc { "光盘上" } else { "程序旁边" },
-        found.join("、")
-    )
+    let place = if on_disc { tr!("open.protection.disc") } else { tr!("open.protection.near") };
+    tr!("open.protection.notice", place, found.join(&tr!("open.list_separator")))
 }
 
 /// program 已经规范化。确定了所属环境后，配置读不了也不能改按新程序处理。
@@ -796,7 +743,7 @@ fn env_containing(home: &Home, program: &Path) -> Result<Option<EnvConfig>> {
     let root = match home.envs().canonicalize() {
         Ok(root) => root,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(e) => return Err(e).with_context(|| format!("无法定位环境目录 {}", home.envs().display())),
+        Err(e) => return Err(e).with_context(|| tr!("open.environment.locate", home.envs().display())),
     };
     let Ok(relative) = program.strip_prefix(root) else { return Ok(None) };
     // 直接放在 envs 下的文件没有所属环境。
