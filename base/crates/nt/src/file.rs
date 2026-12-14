@@ -210,6 +210,34 @@ pub trait Storage {
     fn peek(&self, _into: u64, _len: u32) -> Result<crate::control::Peeked, Status> {
         Err(Status::NOT_IMPLEMENTED)
     }
+    /// 查文件的标准信息（第 5 类）。问过的只有普通文件、文件夹（第四十一批）；别的先答「还没做」。
+    fn standard(&self) -> Result<Standard, Status> {
+        Err(Status::NOT_IMPLEMENTED)
+    }
+}
+
+/// 文档「FILE_STANDARD_INFORMATION」：分配量、文件尾、链接数、待删、是不是文件夹。
+/// 第四十一批的真 Windows：8 字节的文件分配量 0x1000、文件尾 8、1 个链接；文件夹 0、0、1 个链接；两种都不待删。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Standard {
+    pub allocation: u64,
+    pub end_of_file: u64,
+    pub links: u32,
+    pub delete_pending: bool,
+    pub directory: bool,
+}
+
+impl Standard {
+    /// 写满 24 个字节，最后 2 个补齐的是 0（/standard_file 的 touched=18、tail=zero）
+    pub fn bytes(&self) -> [u8; 24] {
+        let mut out = [0; 24];
+        out[0..8].copy_from_slice(&self.allocation.to_le_bytes());
+        out[8..16].copy_from_slice(&self.end_of_file.to_le_bytes());
+        out[16..20].copy_from_slice(&self.links.to_le_bytes());
+        out[20] = self.delete_pending.into();
+        out[21] = self.directory.into();
+        out
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -529,6 +557,8 @@ pub fn query_volume<H: Host>(
 /// 查、设文件信息的「查什么、设什么」（文档「FILE_INFORMATION_CLASS enumeration (wdm.h)」）：14 是当前位置；
 /// 文档里最后一个是 FileMaximumInformation（84），它和比它大的、还有 0 都不是能查的（/class_zero、/bad_class）。
 pub const FILE_POSITION_INFORMATION: u32 = 14;
+/// 5 是标准信息（FileStandardInformation），只能查
+pub const FILE_STANDARD_INFORMATION: u32 = 5;
 const FILE_MAXIMUM_INFORMATION: u32 = 84;
 
 /// `NtQueryInformationFile`、`NtSetInformationFile` 的参数（两个调用一样）
@@ -544,23 +574,23 @@ pub struct FileInformation {
 /// 两个调用共同的先后（真 Windows 的答案，q_position.h，ADR 0177），每一步都在句柄之前：
 /// 查什么不对 C0000003（句柄不对、长度不够时也先说它）→ 长度不够 C0000004（句柄不对时也先说它）→
 /// 放结果（拿值）、IO_STATUS_BLOCK 的地方不能用 C0000005 → 句柄不对 C0000008、不是文件 C0000024。
-/// 只做了当前位置：别的类答「还没做」（C0000002）。
+/// `size` 是这个调用做了的类要多少字节，没做的类答「还没做」（C0000002）。
 fn information_file<H: Host>(
     handles: &Handles<Object<H>>,
     memory: &impl Memory,
     call: FileInformation,
-    buffer_ok: impl Fn(u64) -> bool,
+    size: impl Fn(u32) -> Option<u32>,
+    buffer_ok: impl Fn(u64, u32) -> bool,
 ) -> Result<std::sync::Arc<File<H::File>>, Status> {
-    match call.class {
-        0 | FILE_MAXIMUM_INFORMATION.. => return Err(Status::INVALID_INFO_CLASS),
-        FILE_POSITION_INFORMATION => {}
-        _ => return Err(Status::NOT_IMPLEMENTED),
+    if call.class == 0 || call.class >= FILE_MAXIMUM_INFORMATION {
+        return Err(Status::INVALID_INFO_CLASS);
     }
-    if call.length < 8 {
+    let need = size(call.class).ok_or(Status::NOT_IMPLEMENTED)?;
+    if call.length < need {
         return Err(Status::INFO_LENGTH_MISMATCH);
     }
     // IO_STATUS_BLOCK 在 64 位程序里是两个 8 字节
-    if !buffer_ok(call.buffer) || !memory.can_write(call.io_status_block, 16) {
+    if !buffer_ok(call.buffer, need) || !memory.can_write(call.io_status_block, 16) {
         return Err(Status::ACCESS_VIOLATION);
     }
     match call.file {
@@ -573,15 +603,25 @@ fn information_file<H: Host>(
     }
 }
 
-/// `NtQueryInformationFile` 查当前位置：成功时 IO_STATUS_BLOCK 的 Information 是 8，只写 8 个字节，给的地方再大也是
-/// （/position_long）。不看权限，只有读属性的也行（/position_attributes_only）；异步打开的、管道也答，读写不动它（/position_async、/position_pipe）。
-pub fn query_position<H: Host>(
+/// `NtQueryInformationFile` 查到的：要写的字节（Information 就是它的长度）。
+/// 当前位置：Information 是 8，只写 8 个字节，给的地方再大也是（/position_long）。不看权限，只有读属性的也行
+/// （/position_attributes_only）；异步打开的、管道也答，读写不动它（/position_async、/position_pipe）。
+/// 标准信息：24 个字节都写（/standard_file、/standard_dir）。
+pub fn query<H: Host>(
     handles: &Handles<Object<H>>,
     memory: &impl Memory,
     call: FileInformation,
-) -> Result<u64, Status> {
-    let file = information_file(handles, memory, call, |at| memory.can_write(at, 8))?;
-    Ok(file.storage().position())
+) -> Result<Vec<u8>, Status> {
+    let size = |class| match class {
+        FILE_POSITION_INFORMATION => Some(8),
+        FILE_STANDARD_INFORMATION => Some(24),
+        _ => None,
+    };
+    let file = information_file(handles, memory, call, size, |at, len| memory.can_write(at, len as usize))?;
+    Ok(match call.class {
+        FILE_POSITION_INFORMATION => file.storage().position().to_le_bytes().to_vec(),
+        _ => file.storage().standard()?.bytes().to_vec(),
+    })
 }
 
 /// `NtSetInformationFile` 设当前位置：成功时 Information 是 0。末尾以后也行，文件不变长（/position_past_end_text），
@@ -591,7 +631,8 @@ pub fn set_position<H: Host>(
     memory: &impl Memory,
     call: FileInformation,
 ) -> Result<(), Status> {
-    let file = information_file(handles, memory, call, |at| memory.can_read(at, 8))?;
+    let size = |class| (class == FILE_POSITION_INFORMATION).then_some(8);
+    let file = information_file(handles, memory, call, size, |at, len| memory.can_read(at, len as usize))?;
     let at = memory.read_i64(call.buffer).ok_or(Status::ACCESS_VIOLATION)?;
     let at = u64::try_from(at).map_err(|_| Status::INVALID_PARAMETER)?;
     file.storage().set_position(at);
@@ -601,6 +642,18 @@ pub fn set_position<H: Host>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn standard_information_fills_24_bytes_with_zero_padding() {
+        let file = Standard { allocation: 0x1000, end_of_file: 8, links: 1, delete_pending: false, directory: false };
+        let mut want = [0u8; 24];
+        want[1] = 0x10;
+        want[8] = 8;
+        want[16] = 1;
+        assert_eq!(file.bytes(), want);
+        let folder = Standard { allocation: 0, end_of_file: 0, links: 1, delete_pending: true, directory: true };
+        assert_eq!(&folder.bytes()[16..], &[1, 0, 0, 0, 1, 1, 0, 0]);
+    }
 
     #[test]
     fn create_checks_what_open_does_and_more() {

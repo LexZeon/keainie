@@ -2,7 +2,7 @@
 //! 真的往 Mac 的文件、管道和终端里写。
 
 use base_nt::control::Peeked;
-use base_nt::file::{File, Kind, Storage, Stream, FILE_APPEND_DATA, FILE_READ_DATA, FILE_WRITE_DATA};
+use base_nt::file::{File, Kind, Standard, Storage, Stream, FILE_APPEND_DATA, FILE_READ_DATA, FILE_WRITE_DATA};
 use base_nt::Status;
 use std::ffi::c_void;
 use std::io;
@@ -564,6 +564,26 @@ impl Storage for MacFile {
         };
         Ok(Peeked { available, copied, other_end_closed })
     }
+
+    /// 普通文件：分配量是 Mac 上真占的块（`man stat` 的 st_blocks，每块 512 字节；APFS 按 4 KB 分，8 字节的文件正好 0x1000，
+    /// 和真 Windows 一样），链接数照实。文件夹：分配量、文件尾都是 0，1 个链接（Mac 上文件夹的链接数是另一回事）。
+    /// 待删只在删除请求之后才是真的，这里打开着的都还没删。管道、控制台还没问够，答还没做。
+    fn standard(&self) -> Result<Standard, Status> {
+        // 安全：fd 是打开的，stat 是自己的内存
+        let stat = unsafe {
+            let mut stat: libc::stat = std::mem::zeroed();
+            if libc::fstat(self.raw(), &mut stat) != 0 {
+                return Err(status_of(&io::Error::last_os_error()));
+            }
+            stat
+        };
+        let (allocation, end_of_file, links, directory) = match stat.st_mode & libc::S_IFMT {
+            libc::S_IFREG => (stat.st_blocks as u64 * 512, stat.st_size as u64, u32::from(stat.st_nlink), false),
+            libc::S_IFDIR => (0, 0, 1, true),
+            _ => return Err(Status::NOT_IMPLEMENTED),
+        };
+        Ok(Standard { allocation, end_of_file, links, delete_pending: false, directory })
+    }
 }
 
 impl AsRawFd for MacFile {
@@ -575,6 +595,29 @@ impl AsRawFd for MacFile {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 第四十一批 NtQueryInformationFile/standard_file、standard_dir（四份真 Windows 一样）：
+    /// 8 字节的文件分配量 0x1000、文件尾 8、1 个链接；文件夹 0、0、1 个链接、是文件夹。管道等第四十二批
+    #[test]
+    fn standard_information_of_a_file_and_a_folder() {
+        let dir = std::env::temp_dir().join(format!("keainie-base-standard-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("a.txt");
+        std::fs::write(&path, b"abcdefgh").unwrap();
+        let file = wrap(std::fs::File::open(&path).unwrap().into(), true).unwrap();
+        let folder = wrap(std::fs::File::open(&dir).unwrap().into(), false).unwrap();
+        assert_eq!(
+            file.storage().standard(),
+            Ok(Standard { allocation: 0x1000, end_of_file: 8, links: 1, delete_pending: false, directory: false })
+        );
+        assert_eq!(
+            folder.storage().standard(),
+            Ok(Standard { allocation: 0, end_of_file: 0, links: 1, delete_pending: false, directory: true })
+        );
+        drop((file, folder));
+        std::fs::remove_file(&path).unwrap();
+        std::fs::remove_dir(&dir).unwrap();
+    }
 
     /// Codex T-224：命名管道没人连的那一端在实例里等着，这时开的子进程不能继承它（不然对面关了也等不到断开）
     #[test]

@@ -16,7 +16,7 @@
 **底线**（不是推出来的，是给自己划的边界）：干净、合法；净室规则（[docs/LEGAL.md](LEGAL.md)），不绕反作弊和 DRM，照旧。
 
 对照现状（2026-12-13）：
-- 第 2 条最扎实：考卷 1470 道题全来自真 Windows，底座对上 1424 道（ADR 0211；第四十一批的 11 道还没做）。
+- 第 2 条最扎实：考卷 1470 道题全来自真 Windows，底座对上 1426 道（第四十一批的列文件夹 8 道、管道 1 道还没做）。
 - 第 3 条还没量过：下一组底座先量性能（底座和 k7 比，ADR 0203）。
 - 第 1 条要靠真程序检验：挑一个真的开源程序当靶子（NEEDS_YOU.md 第 4 项等用户点头）。
 
@@ -251,11 +251,14 @@
     和 Wine k7 不一样的 5 道：缓冲区不够（80000005，只抄进放得下的部分）以后，**下一次查还是这一条**，Wine 把它跳过了
     （`c63_one_short`、`c63_next_short`，程序换大缓冲区重查时在 Wine 上会少一个文件）；第 5 类 Windows 写满 24 个字节、补齐的 2 个是 0，
     Wine 只写 22 个；`CreatePipe` 的管道 Windows 答「待删」、分配量 0x2000。整卷 **1424 / 1470**、补丁版 1430 / 1470，按调用 40 / 48
-    （新题底座都答 C0000002，没有一道原来对的变错）。
-    **下一轮（底座定型）先做第 5 类**：`base/crates/host/src/files.rs` 里已经写好先失败的测试 `standard_information_of_a_file_a_folder_and_a_pipe`
-    （还没提交，接口照它的样子补：`base_nt::file::Standard`、`Storage::standard`）。管道的分配量猜是建管道时两个配额（NtCreateNamedPipeFile
-    第 11、12 个参数）加起来，**没验证**，先补一道两个配额不一样的题再定。然后做列文件夹（不够时不往下走，照真 Windows）。
-    第一条命令：`cd base && CARGO_TARGET_DIR=$S/base-target cargo test -q --target x86_64-apple-darwin -p base-host standard_information`。
+    （新题底座都答 C0000002，没有一道原来对的变错）。顾问在一台 Windows 11 桌面机（普通用户）上 64、32 位各跑两遍，1439 / 1437 道全和服务器的一样。
+  - **第 5 类做了文件和文件夹**（2026-12-13，底座定型轮）：`Storage::standard`，24 个字节写满、补齐的是 0；文件的分配量是 Mac 上真占的块
+    （st_blocks × 512，APFS 按 4 KB 分），链接数照实；文件夹分配量、文件尾 0，1 个链接；打开着的都不待删。查、设共用的先后不变，
+    每类要多少字节由调用自己说（查：位置 8、标准 24；设：位置 8）。整卷 **1426 / 1470**、补丁版 1432 / 1470，`NtQueryInformationFile` 19 / 20，
+    没有一道原来对的变错。**管道那道没做**：只有一个数据点（CreatePipe 不给大小时 0x2000、待删），猜是两个配额加起来，
+    等第四十二批（Codex T-228 的 3 道不等配额题）答了再定。
+    **下一步做列文件夹**（照 Codex T-229：先逐项读、缓冲区不够时留住当前这一条，换条件成功了才换掉旧的；用第四十一批的 8 道验收）。
+    第一条命令：`cd base && grep -n "NtQueryDirectoryFile" crates/host/src/calls.rs`。
   - **跨进程的命名对象**（排在列文件夹、句柄继承后面；`CreateProcess/after_exit`：子进程打开父进程建的命名事件）。先定路子写 ADR：谁持有名字、
     怎么等、进程结束时谁收；再做句柄继承（`inherit_on`、`inherit_off`，文件可以传 fd，事件跟着上一条）。
     先单问 `probe.exe only CreateProcess`（现在 12 / 15）；`NtTerminateProcess/null_ends_other_threads` 是 ADR 0194 留下的结束别的线程，单独一步；

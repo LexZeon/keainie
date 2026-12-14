@@ -1721,10 +1721,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     fn query_file(&self, a: &Arguments) -> Status {
         let call = Self::information(a);
-        match file::query_position(&self.handles, &self.memory, call) {
-            Ok(at) => {
-                self.memory.write(call.buffer, &at.to_le_bytes());
-                self.finish(call, 8)
+        match file::query(&self.handles, &self.memory, call) {
+            Ok(bytes) => {
+                self.memory.write(call.buffer, &bytes);
+                self.finish(call, bytes.len() as u64)
             }
             Err(status) => Self::not_yet("NtQueryInformationFile", call, status),
         }
