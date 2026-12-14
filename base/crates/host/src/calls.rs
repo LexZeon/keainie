@@ -1276,7 +1276,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                     wait::wait_for_change(seen, Some(until));
                 }
                 // 子进程还在的话，它结束时会触发（ADR 0211）
-                Wait::Forever if base_nt::thread::Thread::last() && !crate::child::any_running() => {
+                Wait::Forever if nobody_can_signal(seen) => {
                     if crate::verbose() {
                         eprintln!(
                             "底座：NtWaitForSingleObject 要一直等一个没触发的东西，只剩这一条线程，没有谁能触发它"
@@ -1778,9 +1778,23 @@ pub(crate) fn now() -> u64 {
     info::system_time_from_unix(now.tv_sec, now.tv_nsec)
 }
 
+/// 一直等、又没人能触发：只剩这一条线程、没有子进程，而且从查等的东西以来什么都没变过（变了就再看一次，
+/// 最后一个子进程刚好在这中间结束的那种，Codex T-224）。
+fn nobody_can_signal(seen: u64) -> bool {
+    base_nt::thread::Thread::last() && !crate::child::any_running() && wait::generation() == seen
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Codex T-224：查完等的东西到判断「没人能触发」之间，最后一个子进程刚好结束了：要再看一次，不能直接答 C0000002
+    #[test]
+    fn a_change_after_the_look_means_look_again() {
+        let seen = wait::generation();
+        wait::changed();
+        assert!(!nobody_can_signal(seen));
+    }
 
     /// 第三十九批 NtQueryPerformanceCounter/never_back、rate_matches_system_time 在底座这一层的样子：
     /// 连读不往回走，走的快慢和频率说的一样（等 50 毫秒，差 10% 以内）。

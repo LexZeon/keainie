@@ -228,15 +228,20 @@
   - 插队一轮：修 ADR 0210 可能误停程序的路径（Codex T-221，写在 ADR 0210「后来」）：连续 3 次都空着才停、读不全算「说不准」不停、
     `msiexec` 只认纯 `/V`、停也算在总时限里、手柄新设置没生效时说一声。空着时改设置 0.395 → 0.67 秒。
   - **流程改了（ADR 0212，用户经顾问转来的建议）**：每 4 轮是 2 轮底座定型、1 轮探路、1 轮主线；探路在本机分支上做，不推不合并、不走门禁；
-    只有方向、架构、难改的决定才写新 ADR。**下一轮是第一轮探路**：在底座上跑 Wine 自己的命令行程序（见下面「探路记录」）。
-    之后底座定型轮做跨进程的命名对象，再一轮主线。
+    只有方向、架构、难改的决定才写新 ADR。
+  - 第一轮探路做完了（见下面「探路记录」）：Wine 自带的 sort、findstr、cmd、reg 什么都不改就能在底座上跑；粗补三处后 hostname、whoami、dir /b、attrib、del、where 也能跑。
+    **定型轮的顺序因此改了**：先修 T-224 的两处，再出第四十一批题问真 Windows「列文件夹」（`NtQueryDirectoryFile`：几种类、通配符、`.` 和 `..`、
+    单条和重来、缓冲区不够、没有匹配和到头的两个错误号）和 `NtQueryInformationFile` 第 5 类，和 T-223 跨进程那几道题一起过一次桥；答案回来先做列文件夹，
+    再做句柄继承（cmd 的管道靠它）。
+    起始环境变量（`PATH`、`SystemRoot` 这些从哪来）和电脑名是「系统怎么搭起来」的事，做之前写 ADR。下一轮是底座定型轮（T-224 两处 + 出第四十一批题），再一轮主线。
   - **性能什么时候做**（ADR 0208「后来」）：某一层比 Wine 慢，或者占到帧时间 1% 以上才做。便宜的调用已经和 Wine 打平。
     `counter()` 比系统时间的钟贵 8 纳秒，不单开一轮，顺手时最多一刻钟比 `mach_absolute_time`、`clock_gettime_nsec_np(CLOCK_UPTIME_RAW)`；
     量一小段：`cargo test --release --target x86_64-apple-darwin -p base-host --lib per_call_pieces -- --ignored --nocapture`；
     改了要用 `python3 -I tools/base-bench/compare.py <改以前> <改以后> <rt-0012 的 ntdll.dll> 7 <结果文件夹>` 比，变慢就退回。
-  - 底座定型轮开头先修 Codex T-224 审出的两处（桥上 `研究成果/Codex/成品/T-224/INDEX.md`）：子进程已经交回 EXIT 时，迟到的结束请求不能盖掉它的退出码
-    （`child.rs` 的 `reap` 现在是 `ended_with.or(reported)`，改成先看交回的）；只剩一条线程又要一直等时，世代变了要再看一次，不能直接答「没人能触发」。
-  - **底座第 2 轮：跨进程的命名对象**（`CreateProcess/after_exit`：子进程打开父进程建的命名事件）。先定路子写 ADR：谁持有名字、
+  - 修了 Codex T-224 审出的几处（子进程收尾，ADR 0211「后来」）：交回了退出码以后迟到的结束请求答 C000010A、不盖掉它；
+    Mac 进程先等不收、收和定退出码在状态锁里，结束请求不会把信号发给拿到旧进程号的别人；一直等的看到子进程都没了时世代已经变了，会再看一次；
+    挂着就结束的子进程放掉放行用的通道；命名管道两端建好就设关闭标志。整卷照旧 1424 / 1430，没有一道变错。
+  - **跨进程的命名对象**（排在列文件夹、句柄继承后面；`CreateProcess/after_exit`：子进程打开父进程建的命名事件）。先定路子写 ADR：谁持有名字、
     怎么等、进程结束时谁收；再做句柄继承（`inherit_on`、`inherit_off`，文件可以传 fd，事件跟着上一条）。
     先单问 `probe.exe only CreateProcess`（现在 12 / 15）；`NtTerminateProcess/null_ends_other_threads` 是 ADR 0194 留下的结束别的线程，单独一步；
   - 第四十一批要出的题：`image_other_bits` 拆成 busy、free 两道（Codex T-216 题稿）；计数器跨页、一半能写（Codex T-218 写题稿）；
@@ -297,8 +302,12 @@
 
 ## 探路记录（ADR 0212）
 探路轮在本机单独的分支上做（`git worktree add -b explore/<名字> <scratchpad>/explore-<名字>`），不推、不合并。每次一行：日期、试了什么、结果、学到什么。
-- （下一轮）在底座上跑 Wine 自己的命令行程序：`keainie-base --ntdll-start <rt-0012 的 ntdll.dll> <k7 运行时>/lib/wine/x86_64-windows/cmd.exe /c echo hi`，
-  再试 `hostname.exe`、`whoami.exe`、`reg.exe query HKCU`、`findstr`、`sort`；缺什么先凑上，看能跑到哪。
+- 2026-12-13 第一轮（分支 `explore/wine-cli`，本机）：在底座上直接跑 Wine 自带的命令行程序（`keainie-base --ntdll-start <rt-0012>/lib/wine/x86_64-windows/ntdll.dll <同一个文件夹>/cmd.exe /c …`）。
+  **什么都不改就能跑**：`sort`（从标准输入）、`findstr`、`cmd /c echo`、`ver`、`exit 7`（退出码对）、`set`、`reg query`、cmd 开子进程、`echo x > t.txt & type t.txt`。
+  **看着能跑其实没接上**：管道 `echo zz | sort` 有输出，但 `zz` 是 echo 直接写到屏幕的，sort 读的是外面的标准输入（两边没连起来）；cmd 的管道要把句柄继承给子进程，底座还没做（`CreateProcess/inherit_on`），所以继承比原来想的要紧。
+  **粗补三处就能跑**：电脑名那几个注册表项 → `hostname`、`whoami`；`NtQueryDirectoryFile` 第 63 类 → `dir /b`、`attrib`、`del`；第一个进程给 `PATH` 等环境变量 → `where`。
+  **还卡着**：`NtQueryInformationFile` 第 5 类（`sort a.txt`）；`vol`、`dir` 卡在 `GetVolumeInformationW` 走的 `NtDeviceIoControlFile`；没做的还有 `NtWaitForMultipleObjects`、`NtSetInformationProcess`、`NtQueryDefaultLocale`。
+  学到的：真程序最先缺的是列文件夹、文件信息、起始环境、句柄继承，跨进程的命名对象没碰到；定型轮的顺序照这个排（见上面「现在在哪」）。
 
 ## 目标
 从零写出自己的 Windows 底座，把闲着的性能放出来。用户的原则：「短链原则不在短，在创造性的留出与释放性能。」

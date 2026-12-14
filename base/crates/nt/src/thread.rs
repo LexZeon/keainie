@@ -112,6 +112,7 @@ impl Thread {
         }
     }
     /// 别的进程里的线程结束了：记下退出码（只记第一次），等它的醒过来。不动这个进程「还有几条在跑」。
+    /// 还没放它跑的，放行用的东西（ADR 0211 是通道）这时就放掉，之后恢复也不会再叫（Codex T-224）。
     pub fn ended_elsewhere(&self, code: u32) {
         {
             let mut state = self.state();
@@ -120,6 +121,7 @@ impl Thread {
             }
             state.exit = Some(code);
         }
+        drop(self.elsewhere.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take());
         crate::wait::changed();
     }
     pub fn start(&self) -> u64 {
@@ -293,6 +295,27 @@ fn basic(thread: &Thread) -> Vec<(usize, u64, usize)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Codex T-224：挂着就结束了的子进程，之后恢复不再放它跑，放行用的东西（通道）结束时就放掉
+    #[test]
+    fn resuming_after_the_end_elsewhere_runs_nothing() {
+        use std::sync::atomic::AtomicU32;
+        let runs = Arc::new(AtomicU32::new(0));
+        let held = Arc::new(());
+        let (counter, keep) = (Arc::clone(&runs), Arc::clone(&held));
+        let thread = Thread::elsewhere(
+            9,
+            99,
+            Box::new(move || {
+                let _keep = keep;
+                counter.fetch_add(1, Ordering::AcqRel);
+            }),
+        );
+        thread.ended_elsewhere(5);
+        assert_eq!(Arc::strong_count(&held), 1, "结束时放行的东西就放掉了");
+        thread.resume();
+        assert_eq!(runs.load(Ordering::Acquire), 0);
+    }
 
     #[test]
     fn a_thread_elsewhere_runs_once_and_never_counts_here() {

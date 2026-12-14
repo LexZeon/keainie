@@ -103,6 +103,12 @@ pub fn socket_pair() -> io::Result<(OwnedFd, OwnedFd)> {
     // 安全：刚建的，只有这里拿着
     let ends = unsafe { (OwnedFd::from_raw_fd(fds[0]), OwnedFd::from_raw_fd(fds[1])) };
     for fd in [&ends.0, &ends.1] {
+        // 开子进程时不带过去（Codex T-224）：没人连的那一端要在实例里等着，比包成文件早。
+        // macOS 的 socketpair 没有 SOCK_CLOEXEC，建完马上设；同时另一条线程开子进程还有一点空隙（ADR 0211 记过）
+        // 安全：fd 是打开的
+        if unsafe { libc::fcntl(fd.as_raw_fd(), libc::F_SETFD, libc::FD_CLOEXEC) } != 0 {
+            return Err(io::Error::last_os_error());
+        }
         let one: libc::c_int = 1;
         // 安全：fd 是打开的，one 是自己的
         let set = unsafe {
@@ -569,6 +575,17 @@ impl AsRawFd for MacFile {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Codex T-224：命名管道没人连的那一端在实例里等着，这时开的子进程不能继承它（不然对面关了也等不到断开）
+    #[test]
+    fn both_socket_ends_close_on_exec() {
+        let (a, b) = socket_pair().unwrap();
+        for fd in [&a, &b] {
+            // 安全：fd 是打开的
+            let flags = unsafe { libc::fcntl(fd.as_raw_fd(), libc::F_GETFD) };
+            assert_ne!(flags & libc::FD_CLOEXEC, 0);
+        }
+    }
 
     /// ADR 0164：盘下面挂一个只读的 Mac 文件夹（`C:\windows\system32` 挂运行时的 dll 文件夹）。
     #[test]

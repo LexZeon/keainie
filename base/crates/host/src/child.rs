@@ -11,7 +11,7 @@
 //! 父进程这边每个子进程一条收尾线程：读到 EXIT 或者断开，再等 Mac 进程真的结束，才把退出码记到进程和主线程上。
 
 use base_nt::Status;
-use std::io::{Read, Write};
+use std::io::{self, Read, Write};
 use std::os::fd::{AsRawFd, FromRawFd};
 use std::os::unix::net::UnixStream;
 use std::path::Path;
@@ -146,6 +146,31 @@ struct State {
     exit: Option<u32>,
     /// 父进程这边结束了它（`NtTerminateProcess`）：给的退出码
     ended_with: Option<u32>,
+    /// 那边交回的退出码（[`EXIT`]），一收到就记：之后父进程再结束它答 C000010A，不盖掉它（Codex T-224）
+    reported: Option<u32>,
+}
+
+impl State {
+    /// 结束请求：收完尾、结束过、已经交回退出码的都答 C000010A，不再找 Mac。`stop` 是 Mac 那边
+    /// （看它是不是已经没了、发信号），它不成就什么都不记，下一次照常。
+    fn request_end(&mut self, code: u32, stop: impl FnOnce() -> Result<(), Status>) -> Result<(), Status> {
+        if self.exit.is_some() || self.ended_with.is_some() || self.reported.is_some() {
+            return Err(Status::PROCESS_IS_TERMINATING);
+        }
+        stop()?;
+        self.ended_with = Some(code);
+        Ok(())
+    }
+    /// 收尾时定退出码，只定一次：受理过的结束请求给的；不然那边交回的；都没有（被信号结束、崩了）用 Mac 的，
+    /// 0 改成 1（至少不是成功），拿不到是 FFFFFFFF。这是本项目的规矩，真 Windows 没有对应的题。
+    fn finish(&mut self, mac: Option<i32>) -> u32 {
+        let code = self.ended_with.or(self.reported).unwrap_or(match mac.unwrap_or(-1) {
+            0 => 1,
+            code => code as u32,
+        });
+        self.exit = Some(code);
+        code
+    }
 }
 
 impl Child {
@@ -156,15 +181,20 @@ impl Child {
         self.state().exit
     }
     /// 结束它（`NtTerminateProcess`）：退出码记成 `code`，Mac 进程用 SIGKILL 结束，收尾线程照常收。已经结束的答 C000010A。
+    /// 拿着状态锁看、发信号：收尾在同一把锁里才真的收（[`reap`]），所以信号只会发给还是它的进程号。
     pub fn end(&self, code: u32) -> Result<(), Status> {
-        let mut state = self.state();
-        if state.exit.is_some() || state.ended_with.is_some() {
-            return Err(Status::PROCESS_IS_TERMINATING);
-        }
-        state.ended_with = Some(code);
-        // 安全：只发信号给自己开的、还没收尾的进程（收尾以前进程号不会给别人）
-        unsafe { libc::kill(self.mac as i32, libc::SIGKILL) };
-        Ok(())
+        let pid = self.mac as libc::pid_t;
+        self.state().request_end(code, || {
+            // 已经自己结束了、只等收尾：和交回了退出码一样，算已经结束
+            if has_exited(pid) {
+                return Err(Status::PROCESS_IS_TERMINATING);
+            }
+            // 安全：只发给自己开的、还没收尾的进程
+            match unsafe { libc::kill(pid, libc::SIGKILL) } {
+                0 => Ok(()),
+                _ => Err(Status::UNSUCCESSFUL),
+            }
+        })
     }
 }
 
@@ -243,33 +273,53 @@ pub fn create(ntdll: &Path, exe: &Path, launch: &Launch) -> Result<Created, Stat
 fn reap(mut channel: UnixStream, mut process: std::process::Child, child: &Child, main: &base_nt::thread::Thread) {
     // 读到 EXIT 就不再等断开：同时开两个子进程时，通道的一端可能在设好 CLOEXEC 以前被另一个子进程继承，
     // 那样要等到那个子进程也结束才断开
-    let mut reported = None;
     while let Ok(Some((kind, body))) = receive(&mut channel) {
         if kind == EXIT {
-            reported = u32_at(&body, 0);
+            if let Some(code) = u32_at(&body, 0) {
+                child.state().reported.get_or_insert(code);
+            }
             break;
         }
     }
-    let status = process.wait();
+    // 先等它结束但不收（WNOWAIT）：收之前进程号一直是它的。真收（`wait`，这时马上回来）和定退出码在状态锁里，
+    // 和结束请求排着队：收完以后来的结束请求答 C000010A，不会把信号发给拿到这个进程号的别人（Codex T-224）
+    wait_without_reaping(process.id() as libc::pid_t);
     let code = {
         let mut state = child.state();
-        let code = state.ended_with.or(reported).unwrap_or_else(|| {
-            // 那边没交回退出码就没了（被信号结束、崩了）：拿 Mac 的退出码，至少不是 0
-            let mac = status.as_ref().ok().and_then(std::process::ExitStatus::code).unwrap_or(-1);
-            if crate::verbose() {
-                eprintln!("底座：子进程 {} 没交回退出码就结束了（Mac 的退出状态 {status:?}）", child.id);
-            }
-            match mac {
-                0 => 1,
-                code => code as u32,
-            }
-        });
-        state.exit = Some(code);
-        code
+        let status = process.wait();
+        let mac = status.as_ref().ok().and_then(std::process::ExitStatus::code);
+        if state.ended_with.is_none() && state.reported.is_none() && crate::verbose() {
+            eprintln!("底座：子进程 {} 没交回退出码就结束了（Mac 的退出状态 {status:?}）", child.id);
+        }
+        state.finish(mac)
     };
+    // 先叫醒（`ended_elsewhere` 里有一次）再减「还有几个子进程」：一直等的看到一个也不剩时，世代一定已经变了，
+    // 会再看一次自己等的东西（`NtWaitForSingleObject` 的 nobody_can_signal）。减完再叫一次，让还在等的重新判断
     main.ended_elsewhere(code);
     LIVE.fetch_sub(1, Ordering::AcqRel);
     base_nt::wait::changed();
+}
+
+/// 等子进程结束，但不收（`waitid` 带 WNOWAIT，macOS 的 waitid(2)）。被信号打断就再等；别的错误就不等了，交给后面的 `wait`。
+fn wait_without_reaping(pid: libc::pid_t) {
+    loop {
+        // 安全：info 是自己的
+        let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+        let done = unsafe { libc::waitid(libc::P_PID, pid as libc::id_t, &mut info, libc::WEXITED | libc::WNOWAIT) };
+        if done == 0 || io::Error::last_os_error().kind() != io::ErrorKind::Interrupted {
+            return;
+        }
+    }
+}
+
+/// 子进程已经结束、还没收（不等，也不收）
+fn has_exited(pid: libc::pid_t) -> bool {
+    // 安全：info 是自己的
+    let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+    let done = unsafe {
+        libc::waitid(libc::P_PID, pid as libc::id_t, &mut info, libc::WEXITED | libc::WNOHANG | libc::WNOWAIT)
+    };
+    done == 0 && info.si_pid == pid
 }
 
 /// 子进程这边：从 3 号 fd 拿到的通道。拿到以后标上 CLOEXEC，再开的子进程不继承它。
@@ -361,6 +411,64 @@ pub fn report_exit(code: u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Codex T-224：那边交回了完整的退出码以后，迟到的结束请求不能把它盖掉
+    #[test]
+    fn a_late_end_request_never_replaces_the_reported_code() {
+        let mut state = State { reported: Some(0x1234_5600), ..State::default() };
+        let mut asked = false;
+        assert_eq!(
+            state.request_end(7, || {
+                asked = true;
+                Ok(())
+            }),
+            Err(Status::PROCESS_IS_TERMINATING)
+        );
+        assert!(!asked, "已经交回退出码的不再发信号");
+        assert_eq!(state.finish(Some(0)), 0x1234_5600);
+    }
+
+    #[test]
+    fn an_accepted_end_request_gives_the_code() {
+        let mut state = State::default();
+        assert_eq!(state.request_end(7, || Ok(())), Ok(()));
+        // 信号到之前那边刚好交回了退出码：结束请求先受理，照它给的
+        state.reported = Some(0x1234_5600);
+        assert_eq!(state.finish(None), 7);
+        assert_eq!(state.request_end(8, || Ok(())), Err(Status::PROCESS_IS_TERMINATING));
+    }
+
+    #[test]
+    fn a_refused_end_request_leaves_nothing_behind() {
+        let mut state = State::default();
+        assert_eq!(state.request_end(7, || Err(Status::PROCESS_IS_TERMINATING)), Err(Status::PROCESS_IS_TERMINATING));
+        assert_eq!(state.ended_with, None);
+        assert_eq!(state.request_end(9, || Ok(())), Ok(()), "没受理的不算结束过，下一次照常");
+        assert_eq!(state.finish(None), 9);
+    }
+
+    #[test]
+    fn after_the_end_nothing_changes() {
+        let mut state = State::default();
+        assert_eq!(state.finish(Some(3)), 3);
+        let mut asked = false;
+        assert_eq!(
+            state.request_end(7, || {
+                asked = true;
+                Ok(())
+            }),
+            Err(Status::PROCESS_IS_TERMINATING)
+        );
+        assert!(!asked, "收完尾的进程号可能给了别人，不能再发信号");
+        assert_eq!(state.exit, Some(3));
+    }
+
+    #[test]
+    fn without_a_report_the_mac_code_is_used_and_never_zero() {
+        assert_eq!(State::default().finish(Some(0)), 1);
+        assert_eq!(State::default().finish(Some(42)), 42);
+        assert_eq!(State::default().finish(None), u32::MAX);
+    }
 
     #[test]
     fn launch_survives_the_channel_exactly() {
