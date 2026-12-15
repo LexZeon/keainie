@@ -6,7 +6,9 @@
 - 文件名是 tools/nt-answers 下的 q_xxx.h（不带路径），已经有了就拒绝（2026-12-14 新建 q_link.h 时把已有的覆盖了）；
 - 前缀是题名的开头，比如 NtSetInformationFile/link_，已经有题用了就拒绝；几个前缀用逗号隔开（问到几个调用的一批）；
 - 接在整卷最后一批后面：probe.c 的 #include 和调用、answers.yml 里只在整卷问的 later、
-  base/crates/host/tests/questions/main.rs 的 SYNC_IN_THE_WHOLE_PROBE。
+  base/crates/host/tests/questions/main.rs 的 SYNC_IN_THE_WHOLE_PROBE；
+- 前缀不是 Nt 开头的（比如 fastfail/、TimerResolution/），compare.awk 认得的前缀里也加上，不然整卷不算它的分
+  （2026-12-14 TimerResolution/ 这一批漏了，round.sh 说新对 15 道，整卷分数却没动）。
 - 不带 --write 只说要改什么。写出来的 .h 只是个架子，题自己写。
 """
 import pathlib
@@ -80,6 +82,24 @@ def main(argv):
         + questions_text[end:]
     )
 
+    compare = ROOT / "tools/nt-answers/compare.awk"
+    compare_text = compare.read_text(encoding="utf-8")
+    known = re.search(r"^\$1 !~ /\^\(([^)]*)\)", compare_text, re.M)
+    if not known:
+        print("compare.awk 里找不到认得的前缀，手动接")
+        return 1
+    groups = known.group(1).split("|")
+    new_groups = []
+    for one in prefixes:
+        group = one.split("/")[0]
+        if not re.fullmatch(r"Nt[A-Za-z]+", group) and group not in groups and group not in new_groups:
+            new_groups.append(group)
+    compare_new = compare_text
+    if new_groups:
+        compare_new = compare_text.replace(known.group(0), known.group(0)[:-1] + "".join("|" + g for g in new_groups) + ")", 1)
+        notes = "".join(f"# {note}（{g}/，{file_name}）也单算一项。\n" for g in new_groups)
+        compare_new = compare_new.replace("BEGIN { FS", notes + "BEGIN { FS", 1)
+
     skeleton = f"""/* SPDX-License-Identifier: MIT
  * {note}。整卷 {last} 后。只在本轮试卷建的新目录内建新文件，单次，不等不重试。
  * 公开依据：（写上用到的公开文档）。观察点按发生顺序记，所有 NT 数值为十六进制。
@@ -98,6 +118,8 @@ static void {stem}(void)
     print(f"probe.c：{last} 后面接 {stem}")
     print(f"answers.yml：later 加 {'|'.join(re.escape(one) for one in prefixes)}")
     print(f"questions/main.rs：SYNC_IN_THE_WHOLE_PROBE 加 {', '.join(prefixes)}")
+    if new_groups:
+        print(f"compare.awk：认得的前缀加 {', '.join(new_groups)}")
     if not write:
         print("（没写，加 --write 才写）")
         return 0
@@ -105,6 +127,7 @@ static void {stem}(void)
     probe.write_text(probe_new, encoding="utf-8")
     workflow.write_text(workflow_new, encoding="utf-8")
     questions.write_text(questions_new, encoding="utf-8")
+    compare.write_text(compare_new, encoding="utf-8")
     print("写好了。题写完后：两种位宽编一遍（answers.sh build），推到 answers-probe 跑两次，再 take-answers.py")
     return 0
 

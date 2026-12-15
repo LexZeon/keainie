@@ -2091,4 +2091,21 @@ fastfail/int29_code_large	exit=C0000409 seen=none
 fastfail/raise_null	exit=C0000602 seen=none
 fastfail/raise_record	exit=E0000042 seen=none
 fastfail/raise_record_address	exit=E0000042 seen=none
+TimerResolution/query	00000000 written=1 coarsest_is_15_625ms=1 finest_within_1ms=1 finest_le_coarsest=1 now_in_range=1
+TimerResolution/query_null_coarsest	C0000005
+TimerResolution/query_null_finest	C0000005
+TimerResolution/query_null_now	C0000005
+TimerResolution/unset_never_set	C0000245 now_written=1
+TimerResolution/set_1ms	00000000 now_within_1ms=1
+TimerResolution/query_after_set_1ms	00000000 now_within_1ms=1
+TimerResolution/set_finer_than_finest	00000000 now_is_finest=1
+TimerResolution/unset_after_two_sets	00000000 now_in_range=1
+TimerResolution/unset_again	C0000245
+TimerResolution/set_null_now	C0000005
+TimerResolution/unset_after_set_null_now	C0000245
+TimerResolution/set_coarser_than_coarsest	00000000 now_in_range=1
+TimerResolution/unset_after_set_coarse	00000000
+TimerResolution/before_time_begin_period_unset	C0000245
+TimerResolution/time_begin_period_sets	begin=0 unset_after=00000000
+TimerResolution/time_end_period	0
 END	ok

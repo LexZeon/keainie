@@ -85,6 +85,9 @@ pub type ProcessSpawn<H> = Box<
 >;
 
 /// `NtCreateThreadEx` 的标志（Wine 的 include/winternl.h 的 THREAD_CREATE_FLAGS_*）
+/// 这个进程要的时钟精度（ADR 0269）。一个 Mac 进程里只有一个 Windows 进程，所以是全局的
+static RESOLUTION: base_nt::resolution::Resolution = base_nt::resolution::Resolution::new();
+
 const CREATE_SUSPENDED: u32 = 0x1;
 const CREATE_SKIP_THREAD_ATTACH: u32 = 0x2;
 const CREATE_HIDE_FROM_DEBUGGER: u32 = 0x4;
@@ -470,6 +473,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             "NtWaitForMultipleObjects" => Self::wait_for_multiple_objects,
             "NtFsControlFile" => Self::fs_control,
             "NtDelayExecution" => Self::delay_execution,
+            "NtQueryTimerResolution" => Self::query_timer_resolution,
+            "NtSetTimerResolution" => Self::set_timer_resolution,
             "NtQueryObject" => Self::query_object,
             "NtSetInformationObject" => Self::set_information_object,
             "NtOpenSymbolicLinkObject" => Self::open_symbolic_link,
@@ -3199,6 +3204,19 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             }
             Err(status) => status,
         }
+    }
+
+    /// 3 个参数：放最粗、最细、现在的精度的地方（ADR 0269）
+    fn query_timer_resolution(&self, a: &Arguments) -> Status {
+        RESOLUTION.query(&self.memory, a.get(0), a.get(1), a.get(2))
+    }
+
+    /// 3 个参数：要的精度（100 纳秒为单位）、设还是撤（BOOLEAN）、放现在的精度的地方（ADR 0269）。
+    /// 设完、撤完告诉 clock：要了 1 毫秒或更细的，等得短的线程开时间约束调度
+    fn set_timer_resolution(&self, a: &Arguments) -> Status {
+        let status = RESOLUTION.set(&self.memory, a.get(0) as u32, a.get(1) as u8 != 0, a.get(2));
+        crate::clock::fine_timers(RESOLUTION.current() <= 10_000);
+        status
     }
 
     /// 文档「NtFsControlFile」的 10 个参数：文件、事件、APC、APC 的参数、IO_STATUS_BLOCK、控制码、给的东西和长度、放回答的地方和长度

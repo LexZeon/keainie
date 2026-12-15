@@ -7,10 +7,11 @@
 # 共享数据页里的时间（SharedTime/，经 GetTickCount、GetTickCount64、QueryInterruptTime 问，程序直接读那一页）也单算一项（ADR 0231）。
 # 共享数据页里的处理器特性（Processor/，经 IsProcessorFeaturePresent 问）也单算一项（ADR 0264）。
 # fail-fast（fastfail/，经 __fastfail 的 int 0x29 和 RaiseFailFastException 问）也单算一项（ADR 0265）。
+# 系统时钟的精度（TimerResolution/，经 NtQueryTimerResolution、NtSetTimerResolution 和 winmm 的 timeBeginPeriod 问）也单算一项（ADR 0269）。
 BEGIN { FS = "\t" }
 { sub(/\r$/, "") }
 $1 == "END" { ended[FILENAME] = 1; next }
-$1 !~ /^(Nt[A-Za-z]+|exception|CreateProcess|GlobalAtom|SharedTime|Processor|fastfail)\/[a-z0-9_]+$/ { next }
+$1 !~ /^(Nt[A-Za-z]+|exception|CreateProcess|GlobalAtom|SharedTime|Processor|fastfail|TimerResolution)\/[a-z0-9_]+$/ { next }
 FILENAME == ARGV[1] { got[$1] = $2; next }
 {
     if (!($1 in seen)) { seen[$1] = ++total; order[total] = $1 }

@@ -153,6 +153,113 @@ pub fn sleep(time: Duration) {
     }
 }
 
+/// 程序要了 1 毫秒或更细的时钟精度（NtSetTimerResolution，ADR 0269）
+static FINE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// 开着时间约束调度的线程有几条
+static URGENT_THREADS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+/// 最多几条线程开（ADR 0269）：开着的线程算活时也先拿 CPU，一个程序开太多会挤着整台 Mac。
+/// 帧循环、声音、输入一般各一条，4 条够用
+const MOST_URGENT: usize = 4;
+/// 等这么久以内的才开：一帧（60 Hz）。等得更久的不在乎差零点几毫秒
+const SHORT: Duration = Duration::from_millis(16);
+
+/// 程序要没要 1 毫秒或更细的精度（calls 的 NtSetTimerResolution 设完、撤完告诉这里）
+pub fn fine_timers(on: bool) {
+    FINE.store(on, Ordering::Relaxed);
+}
+
+/// 这条线程开着时间约束调度没有（测试、排查用）
+pub fn urgent() -> bool {
+    URGENT.try_with(|urgent| urgent.0.get()).unwrap_or(false)
+}
+
+/// 这条线程开着时间约束调度没有；线程结束时把名额还回去（调度策略跟着线程没了）
+struct Urgent(std::cell::Cell<bool>);
+
+impl Drop for Urgent {
+    fn drop(&mut self) {
+        if self.0.get() {
+            URGENT_THREADS.fetch_sub(1, Ordering::Relaxed);
+        }
+    }
+}
+
+thread_local! {
+    static URGENT: Urgent = const { Urgent(std::cell::Cell::new(false)) };
+}
+
+/// 等之前看一眼（ADR 0269）：程序要了 1 毫秒精度、这次等得短、还有名额，就给这条线程开时间约束调度，开了一直开着；
+/// 程序撤了，开着的线程下一次等时回到普通。量过（经 Rosetta 的 x86_64 小程序，等 1 毫秒 400 次，12 个核占满）：
+/// 不开平均 1.19、最慢 1% 2.0 毫秒；开一次一直开着 1.017、1.03，每次的 CPU 一样；每次等前开、醒了关 1.05、1.5～1.8，CPU 多一倍
+fn follow_resolution(wait: Duration) {
+    let fine = FINE.load(Ordering::Relaxed);
+    let _ = URGENT.try_with(|urgent| {
+        if fine && !urgent.0.get() && wait <= SHORT {
+            if URGENT_THREADS.fetch_add(1, Ordering::Relaxed) < MOST_URGENT && time_constraint(true) {
+                urgent.0.set(true);
+            } else {
+                URGENT_THREADS.fetch_sub(1, Ordering::Relaxed);
+            }
+        } else if !fine && urgent.0.get() {
+            time_constraint(false);
+            urgent.0.set(false);
+            URGENT_THREADS.fetch_sub(1, Ordering::Relaxed);
+        }
+    });
+}
+
+/// `<mach/mach_time.h>`：Mach 的时间单位和纳秒怎么换（libc 这个 crate 里的那份标了不建议用）
+#[repr(C)]
+struct Timebase {
+    numer: u32,
+    denom: u32,
+}
+
+unsafe extern "C" {
+    fn mach_timebase_info(info: *mut Timebase) -> libc::c_int;
+}
+
+/// 这条线程开、关 Mach 的时间约束调度（`thread_policy_set`，THREAD_TIME_CONSTRAINT_POLICY，公开接口）：
+/// 不定周期，每次醒来要 0.1 毫秒 CPU、1 毫秒内跑完，能被抢。关就是回到普通（THREAD_STANDARD_POLICY）
+fn time_constraint(on: bool) -> bool {
+    // 安全：自己这条线程的 Mach 端口（不加引用，不用还）
+    let me = unsafe { libc::pthread_mach_thread_np(libc::pthread_self()) };
+    let status = if on {
+        let mut timebase = Timebase { numer: 0, denom: 0 };
+        // 安全：往自己栈上的一个结构里写
+        unsafe { mach_timebase_info(&mut timebase) };
+        let units =
+            |nanoseconds: u64| (nanoseconds * u64::from(timebase.denom) / u64::from(timebase.numer.max(1))) as u32;
+        let mut policy = libc::thread_time_constraint_policy {
+            period: 0,
+            computation: units(100_000),
+            constraint: units(1_000_000),
+            preemptible: 1,
+        };
+        // 安全：交自己栈上的一个结构，个数是它的
+        unsafe {
+            libc::thread_policy_set(
+                me,
+                libc::THREAD_TIME_CONSTRAINT_POLICY as _,
+                (&mut policy as *mut libc::thread_time_constraint_policy).cast(),
+                libc::THREAD_TIME_CONSTRAINT_POLICY_COUNT,
+            )
+        }
+    } else {
+        let mut policy: libc::thread_standard_policy = unsafe { std::mem::zeroed() };
+        // 安全：交自己栈上的一个结构，个数是它的
+        unsafe {
+            libc::thread_policy_set(
+                me,
+                libc::THREAD_STANDARD_POLICY as _,
+                (&mut policy as *mut libc::thread_standard_policy).cast(),
+                libc::THREAD_STANDARD_POLICY_COUNT as _,
+            )
+        }
+    };
+    status == 0
+}
+
 /// 一条线程等待用的 kqueue（ADR 0268，`base_nt::wait::Sleeper`）：超时是一次性定时器带 NOTE_CRITICAL（和 [`sleep`] 一样不合并），
 /// 叫醒是用户事件（EVFILT_USER，EV_CLEAR：收到一次就复位；还没睡下就叫了的，睡下时马上收到）。
 /// 量过（经 Rosetta 的 x86_64 小程序，各 400 次等 1 毫秒没人叫）：条件变量的超时空闲 1.25、12 个核占满 1.46 毫秒，
@@ -191,6 +298,7 @@ impl Waiting {
                 if left.is_zero() {
                     return true;
                 }
+                follow_resolution(left);
                 let nanoseconds = left.as_nanos().min(isize::MAX as u128) as isize;
                 let flags = libc::EV_ADD | libc::EV_ONESHOT;
                 Some(event(TIMER, libc::EVFILT_TIMER, flags, libc::NOTE_NSECONDS | libc::NOTE_CRITICAL, nanoseconds))

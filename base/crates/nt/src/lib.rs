@@ -32,6 +32,7 @@ pub mod queue;
 pub mod raw_input;
 pub mod registrar;
 pub mod registry;
+pub mod resolution;
 pub mod section;
 pub mod seed;
 pub mod share;
@@ -66,6 +67,8 @@ impl Status {
     pub const OBJECT_NAME_EXISTS: Status = Status(0x4000_0000);
     /// 等到时候了，等的东西还没触发（文档「ZwWaitForSingleObject」）。不是错误码
     pub const TIMEOUT: Status = Status(0x0000_0102);
+    /// 撤时钟精度时这个进程没设过（[MS-ERREF] 2.3.1 STATUS_TIMER_RESOLUTION_NOT_SET）：TimerResolution/unset_never_set（ADR 0269）
+    pub const TIMER_RESOLUTION_NOT_SET: Status = Status(0xC000_0245);
     pub const NOT_IMPLEMENTED: Status = Status(0xC000_0002);
     pub const INVALID_INFO_CLASS: Status = Status(0xC000_0003);
     pub const INFO_LENGTH_MISMATCH: Status = Status(0xC000_0004);

@@ -487,12 +487,12 @@
     **新一组底座第一轮：带超时的等待也用不合并的定时器**（[ADR 0268](adr/0268-precise-timed-waits.md)）：标准库里的条件变量、`park_timeout`、
     `sleep` 量下来一样不准，`base_nt::wait` 定了个 `Sleeper` 接口，底座给每条线程一个 kqueue（超时是 NOTE_CRITICAL 定时器，叫醒是 EVFILT_USER）。
     `WaitForSingleObject(…, 1)` 空闲 1.25 → 1.03 毫秒，占满 1.35 → 1.12，CPU 一样。
-    **答案线**：`q_timer_resolution.h` 17 道（最粗、最细、现在的精度，设、撤、没设过就撤、要得比最细还细，winmm 的 `timeBeginPeriod(1)` 进不进 ntdll）
-    已接好线（还没提交）、推到 `answers-probe` 跑两次（运行 49450880996、49450891633），底座现在全答 C0000002。
-    **下一轮（这一组第二轮）：答案回来以前先做替身第三批**：`ntdll_get_unix_file_name` 成批过桥（mountmgr、winspool 只缺它），
+    **这一组第二轮：系统时钟的精度**（[ADR 0269](adr/0269-timer-resolution.md)）：真 Windows 的 17 道对 16 道，整卷 2046 / 2107、按调用 62 / 72；程序要了 1 毫秒时，
+    等得短的线程开 Mach 的时间约束调度（最多 4 条）。直接调 `NtSetTimerResolution` 的程序 12 核占满时 `Sleep(1)` 1.06～1.11 → 1.019 毫秒。
+    还错的一道：借来的 kernel32 里 `timeBeginPeriod` 是空壳，进不了 ntdll（困难地图）。
+    **下一轮（这一组第三轮）：替身第三批**：`ntdll_get_unix_file_name` 成批过桥（mountmgr、winspool 只缺它），
     第一条命令：`grep -n "ntdll_get_unix_file_name" ~/.keainie/build/wine-cx/src/wine/dlls/ntdll/unix/*.c | head`（只看接口）。
-    **第三轮：照答案做时钟精度**：`python3 -I tools/base-round/take-answers.py 49450880996 49450891633 --write`，程序要了 1 毫秒的才在等的那一下开时间约束调度。
-    之后主线轮：pe.rs 的 8 句（T-270 最后一个文件）；再往后底座：Mac 的键盘鼠标。
+    之后主线轮：pe.rs 的 8 句（T-270 最后一个文件）；再往后底座：`timeBeginPeriod` 经过 ntdll（见困难地图）、Mac 的键盘鼠标。
     主线轮把 regfile 读文件出错的 6 句搬进了语言文件（ADR 0213 第十八轮，`core.regfile.error.*`，`read_file_with`、`parse_with`）：英文系统下坏的 .reg 报英文，中文和以前一字不差。新一组底座第一轮修了 Codex T-290 挑出的三处（ADR 0249「后来」：先删再清「正在删」、按名字找的前后看 `GONE`；带 FILE_DELETE_ON_CLOSE 的关了等别的打开；照 POSIX 删记在文件上）：整卷 1876 / 1937、按调用 60 / 69，share_all_delete_on_close 对了。第二轮见下一条。
     主线轮搬了运行日志的最后一行和开头的启动记录（ADR 0213 第十五、十六轮）：英文系统下标签和设置那一行都是英文，中文和以前一字不差；两头的框「==== Keainie 启动记录 ====」「==== 下面是程序的输出 ====」不翻，诊断按它们找，新旧日志都认得。主线轮做了注册表预览（ADR 0213 第十七轮）：提醒先按类别去重（`regfile::Risk`，十四类），再搬 30 个键，英文里没有中文了；下一个主线轮搬 regfile 读文件出错的那几句。这一组的主线轮做完了，下一轮回到底座（上面「下一组底座」第一轮）。
     三角形怎么跑：`mkdir -p tri && cp triangle.exe tri/ && ln -s ~/.keainie/components/keainie-dxmt-v0.81-k1/x86_64-windows/{d3d11,dxgi,winemetal}.dll tri/`，
@@ -648,7 +648,7 @@
 
 | 难点 | 卡在哪 | 排除了什么 | 下一步 |
 |---|---|---|---|
-| 机器忙时睡眠和时钟不准（2026-12-14，ADR 0266 那一轮） | 整轮检查（整卷、窗口、小游戏、测试一起跑）时：`SharedTime/tick_step` 错过一次（最小的一步不在 10～16 毫秒），小游戏 `sleep_1ms` 错过一次（`timeBeginPeriod(1)` 以后 20 次 `Sleep(1)` 平均超过 3 毫秒）；单独跑各 5 遍都对 | TickCount 那道是底座的毛病：按醒来那一刻写，醒晚了下一步就短，改成按格取整（ADR 0231 后来）。睡眠那道排除了「这一轮改坏了」：这一轮没碰睡眠，单独跑 47 / 47 | ~~`NtDelayExecution` 用 `std::thread::sleep`~~、~~等待带超时用条件变量~~ 都换成 kqueue 不合并的定时器（ADR 0267、0268，占满时 `Sleep(1)` 1.6 → 1.1、`WaitForSingleObject(…, 1)` 1.35 → 1.12 毫秒）。还剩：程序要了 1 毫秒精度时在等的那一下开时间约束调度，先做 `NtSetTimerResolution` |
+| 机器忙时睡眠和时钟不准（2026-12-14，ADR 0266 那一轮） | 整轮检查（整卷、窗口、小游戏、测试一起跑）时：`SharedTime/tick_step` 错过一次（最小的一步不在 10～16 毫秒），小游戏 `sleep_1ms` 错过一次（`timeBeginPeriod(1)` 以后 20 次 `Sleep(1)` 平均超过 3 毫秒）；单独跑各 5 遍都对 | TickCount 那道是底座的毛病：按醒来那一刻写，醒晚了下一步就短，改成按格取整（ADR 0231 后来）。睡眠那道排除了「这一轮改坏了」：这一轮没碰睡眠，单独跑 47 / 47 | ~~`NtDelayExecution` 用 `std::thread::sleep`~~、~~等待带超时用条件变量~~ 都换成 kqueue 不合并的定时器（ADR 0267、0268）；~~程序要了 1 毫秒精度时开时间约束调度~~（ADR 0269，占满时 1.02 毫秒）。还卡着：借来的 kernel32 里 `timeBeginPeriod` 是空壳、进不了 ntdll，大多数游戏用的正是它。排除了：底座里猜（看不到程序要没要）。下一步试：给运行时的 kernel32 打补丁（`patches/wine` 里有别的没提交的改动，等它落地），或者底座装 kernel32 时把这个导出换成自己的 |
 | Mac 的键盘鼠标手柄接进来（WM_INPUT、WM_KEYDOWN 这些，2026-12-14，ADR 0261 后的下一步；顾问提醒） | 底座还没有真的输入，原始输入只能登记 | 排除 IOHIDManager、CGEventTap：要「输入监控」「辅助功能」权限，会弹系统授权框，违背用户方便 | 自己窗口的 NSEvent（deltaX、deltaY）；锁鼠标用 `CGAssociateMouseAndMouseCursorPosition` 加隐藏光标；手柄用 GameController（GCController）；只在前台收；和键盘布局（UCKeyTranslate）、中文输入法一起做 |
 | ~~fail-fast：`int 0x29` 照真 Windows 结束进程（2026-12-14，ADR 0264）~~ 做了（ADR 0265） | 共享数据页的 PF_FASTFAIL_AVAILABLE 真 Windows 是 1，底座先答 0：底座的信号处理还不认 `int 0x29`，答了 1 运行库出错时就会变成交给程序的访问违规 | 不能先答 1 再说（出错时比现在糟） | 先出题：子进程 `__fastfail(7)` 以后的退出码（C0000409）、异常处理有没有被叫到；底座在信号里认出 `CD 29` 直接结束进程，再把第 23 格改成 1 |
 | TranslateMessage 只有美式布局（2026-12-14，ADR 0258 的已知限制；顾问提醒） | `base_nt::keyboard::us_character` 写死美式、没有按住的键：法式、德式这些键盘的人打字会出错字（比如法式 AZERTY 按 A 的位置得到 q） | 排除了照 Windows 的布局表自己抄一份（要的是用户 Mac 上正在用的那个） | 接 Mac 键盘输入时一起做：照 Mac 当前的输入源换字（Carbon 公开的 `TISCopyCurrentKeyboardLayoutInputSource` 加 `UCKeyTranslate`），和中文输入法那条主线一起；按键状态（Shift、Caps Lock）同时做 |
@@ -768,6 +768,8 @@
   ② 慢在三处：整轮检查抖（时间题、clippy 新写法、脚本里 `$变量` 接中文）一轮要跑两三遍；提交队列跑的 `check.sh` 和整轮检查给的运行时不一样，握手那道测试进队列才失败；拿旧底座比前后时用的是新替身，白查一阵。③ 改了：`keep-base.sh` 连替身一起留；`round.sh` 每轮跑经运行时 ntdll 的 7 道测试；时钟按格取整、`Sleep` 换不合并的定时器，整轮检查少抖；下一组先把等待的超时也换了，再做 `NtSetTimerResolution` 和键盘鼠标。
 - 2026-12-14（等待轮）：换掉底层机制（叫醒的办法）时，除了量「到时间回来」，也量「另一条线程触发、等着的醒来要多久」（乒乓小程序 `wake.c`），两头都不变慢才算数；量的时候等整轮检查跑完、机器闲下来。
 - 2026-12-14（文件数那一轮）：给每条线程加一样「开着的东西」（kqueue、管道、映射）时，先算最坏要开多少个，再看从访达开的进程软上限（256）够不够；要测的时候在 `ulimit -n 256` 的 shell 里跑（顾问指出 ADR 0268 漏了这一条）。
+- 2026-12-14（时钟精度轮）：给调度、优先级这类「会挤别人」的东西做实验时，除了量自己快没快，也量醒来以后算一段活时自己拿多少 CPU、同时跑的普通程序慢多少（`macrt.c` 加 work 参数、`other.c` 数 3 秒算了多少），再定条数上限。
+- 2026-12-14（时钟精度轮，又一条）：`new-batch.py` 出前缀不是 Nt 开头的一批时，`compare.awk` 认得的前缀也一起加上（这一批起先 round.sh 说新对 15 道、整卷分数没动，才发现 `compare.awk` 不认 `TimerResolution/`）。
 
 ## 每轮规矩
 - 每轮开头先看上一次推送的 CI：`gh run list -b main -L 3`，ci、smoke 红的先修再干新活（顾问 2026-12-14：ci 红了 30 来个提交没人发现，ADR 0235「后来」）；没分到机器的由 `requeue.yml` 自动再排（ADR 0031「后来」），answers-probe 分支探题时的红不用管。

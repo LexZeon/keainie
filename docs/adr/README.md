@@ -233,6 +233,7 @@
 | [0262](0262-registry-seed-from-runtime-scripts.md) | 注册表的种子：运行时 dll 的注册脚本（COM 类、时区）每个环境跑一次存成文件，用到哪把键才展开；子键按大写名字排好、二分查找。hello 不变慢，小游戏 45 → 46 / 47 | 已采纳 |
 | [0263](0263-runtime-unix-libraries-and-batched-stand-in.md) | 运行时的 unix 库也装（底座顶替的 ntdll、win32u、winemac 除外），装以前读符号表、替身缺函数就不装并一次说全；替身 ntdll.so 成批过桥：一份名单两边 include!，按编号调底座的系统调用。声音驱动报出 Mac 的扬声器，运行时装得上的 unix 库 0 → 14 个 | 已采纳 |
 | [0264](0264-processor-features.md) | 共享数据页里的处理器特性：和 CPU 有关的照 cpuid、XCR0 填，和 CPU 无关的照真 Windows 实测（DAZ 答 0），fail-fast 等会处理 int 0x29 再开。FAudio 不再调空指针，小游戏 46 → 47 / 47 | 已采纳 |
+| [0269](0269-timer-resolution.md) | 系统时钟的精度：照真 Windows 答 NtQueryTimerResolution、NtSetTimerResolution（17 道对 16）；程序要了 1 毫秒时，等得短的线程开 Mach 的时间约束调度（最多 4 条），12 核占满时 `Sleep(1)` 1.06～1.11 → 1.019 毫秒、最慢 1% 1.56～1.93 → 1.03，CPU 一样；`timeBeginPeriod` 还进不了 ntdll | 已采纳 |
 | [0268](0268-precise-timed-waits.md) | 带超时的等待也用不合并的定时器：`base_nt::wait` 定 `Sleeper` 接口，底座给每条线程一个 kqueue（定时器 NOTE_CRITICAL、叫醒 EVFILT_USER）；`WaitForSingleObject(…, 1)` 空闲 1.25 → 1.03 毫秒、占满 1.35 → 1.12，CPU 一样；后来：启动时把能打开的文件数抬高（访达开的进程只有 256），睡和等共用一个 kqueue | 已采纳 |
 | [0267](0267-precise-sleep.md) | `Sleep` 用 kqueue 不合并的定时器（NOTE_CRITICAL）：1 毫秒的睡空闲时平均 1.46 → 1.03 毫秒，12 核占满时 1.6 → 1.1，CPU 一样；时间约束调度等底座认得程序要 1 毫秒精度再开 | 已采纳 |
 | [0266](0266-stand-in-strings.md) | 替身第二批：Mac 和 Windows 的字互换、不分大小写比的 4 个小函数做在替身里（不过桥，Mac 的分解字合成 NFC），查域名、加密连接、打印、手柄的 unix 库装得上了；替身先在底座旁边找 | 已采纳 |

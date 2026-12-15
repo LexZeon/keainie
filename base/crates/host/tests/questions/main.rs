@@ -1298,6 +1298,8 @@ const SYNC_IN_THE_WHOLE_PROBE: &[&str] = &[
     "NtQueryInformationFile/name_",
     // fail-fast：int 0x29 和 RaiseFailFastException 的退出码、哪些处理被叫到（q_fastfail.h），只在整卷问
     "fastfail/",
+    // 系统时钟的精度（NtQueryTimerResolution、NtSetTimerResolution）（q_timer_resolution.h），只在整卷问
+    "TimerResolution/",
 ];
 /// 拿探针自己这个 exe 当样本的几道，只有「整卷」答得了（.github/workflows/answers.yml 的 later 也是这几道）
 const ONLY_IN_THE_WHOLE_PROBE: &[&str] = &[
