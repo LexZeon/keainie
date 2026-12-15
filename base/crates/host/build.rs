@@ -62,6 +62,9 @@ fn unix_side() {
     // 替身 ntdll.so 转给底座的名单是 include! 进来的另一个文件（底座自己也 include!，ADR 0263）
     let list = Path::new(env!("CARGO_MANIFEST_DIR")).join("unix").join("ntdll_calls.rs");
     println!("cargo:rerun-if-changed={}", list.display());
+    // 字符串小函数也是替身和底座的测试共用一份（ADR 0266）
+    let strings = Path::new(env!("CARGO_MANIFEST_DIR")).join("unix").join("strings.rs");
+    println!("cargo:rerun-if-changed={}", strings.display());
     build(&out, "ntdll_so.rs", "ntdll.so", &["-Wl,-install_name,@rpath/ntdll.so"]);
     build(&out, "winemac_so.rs", "winemac.so", &["-Wl,-install_name,@rpath/winemac.so"]);
     let ntdll = out.join("ntdll.so");

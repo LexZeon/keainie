@@ -48,7 +48,14 @@ unsafe fn at(page: *mut u8, offset: usize) -> &'static Time {
     unsafe { &*page.add(offset).cast::<Time>() }
 }
 
-/// 写一次：中断时间（就是 NtQueryPerformanceCounter 用的那个 Mac 的钟）、系统时间（1601 年起）、TickCount（中断时间的毫秒数）。
+/// 中断时间这一刻的 TickCount（毫秒）。真 Windows 的 TickCount 只在时钟中断时走，一步一格（15 或 16 毫秒）；这里按格取整：
+/// 写的线程醒晚了，这一步多走、下一步不会只走几毫秒（ADR 0231 后来，SharedTime/tick_step 在机器忙时答错过）。
+/// 消息里的时间也用它，和 GetTickCount 对得上
+pub fn tick_count(interrupt: u64) -> u64 {
+    interrupt / base_nt::info::TICK * base_nt::info::TICK / 10_000
+}
+
+/// 写一次：中断时间（就是 NtQueryPerformanceCounter 用的那个 Mac 的钟）、系统时间（1601 年起）、TickCount（中断时间按格取整的毫秒数）。
 /// 次序照 Wine 的服务器：系统时间、中断时间、TickCount（`server/fd.c` 404–415 行）
 ///
 /// # Safety
@@ -58,7 +65,7 @@ pub unsafe fn update(page: *mut u8, interrupt: u64, system: u64) {
     unsafe {
         store(at(page, SHARED_SYSTEM_TIME), system);
         store(at(page, SHARED_INTERRUPT_TIME), interrupt);
-        let tick = interrupt / 10_000;
+        let tick = tick_count(interrupt);
         store(at(page, SHARED_TICK_COUNT), tick);
         AtomicU32::from_ptr(page.add(SHARED_TICK_COUNT_LOW_DEPRECATED).cast()).store(tick as u32, Ordering::Release);
     }
@@ -166,6 +173,7 @@ pub unsafe fn start(page: *mut u8) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use base_nt::info::TICK;
     use std::sync::atomic::AtomicBool;
     use std::sync::Arc;
 
@@ -203,7 +211,26 @@ mod tests {
         assert!(reads > 0);
     }
 
-    /// 写一次：TickCount 是中断时间的毫秒数，旧的那一格是它的低 32 位
+    /// TickCount 一格一格走（ADR 0231 后来）：第 n 格是 n × 15.625 毫秒取整；写的线程醒晚了，这一步多走、下一步不少走
+    #[test]
+    fn the_tick_count_moves_in_whole_ticks() {
+        let mut page = vec![0u32; 0x400];
+        let at = page.as_mut_ptr().cast::<u8>();
+        // 安全：自己的一块内存，比一页大
+        let tick = |interrupt: u64| unsafe {
+            update(at, interrupt, 0);
+            load(super::at(at, SHARED_TICK_COUNT))
+        };
+        for n in 0..64 {
+            assert_eq!(tick(n * TICK), n * TICK / 10_000, "第 {n} 格");
+            assert_eq!(tick(n * TICK + TICK - 1), n * TICK / 10_000, "第 {n} 格快完了");
+        }
+        // 第 10 格晚醒 10 毫秒，第 11 格准时：两步都是一格（16、15 毫秒），以前是 26 和 5
+        let (before, late, on_time) = (tick(9 * TICK), tick(10 * TICK + 100_000), tick(11 * TICK));
+        assert_eq!((late - before, on_time - late), (16, 15));
+    }
+
+    /// 写一次：TickCount 是中断时间按格取整的毫秒数，旧的那一格是它的低 32 位
     #[test]
     fn one_update_fills_every_clock() {
         let mut page = vec![0u32; 0x400];
@@ -214,9 +241,9 @@ mod tests {
             update(at, 0x1_2345_6789_0000, 0x01dc_0000_0000_0000);
             assert_eq!(load(super::at(at, SHARED_INTERRUPT_TIME)), 0x1_2345_6789_0000);
             assert_eq!(load(super::at(at, SHARED_SYSTEM_TIME)), 0x01dc_0000_0000_0000);
-            assert_eq!(load(super::at(at, SHARED_TICK_COUNT)), 0x1_2345_6789_0000 / 10_000);
+            assert_eq!(load(super::at(at, SHARED_TICK_COUNT)), 0x1_2345_6789_0000 / TICK * TICK / 10_000);
         }
-        assert_eq!(page[SHARED_TICK_COUNT_LOW_DEPRECATED / 4], (0x1_2345_6789_0000u64 / 10_000) as u32);
+        assert_eq!(page[SHARED_TICK_COUNT_LOW_DEPRECATED / 4], (0x1_2345_6789_0000u64 / TICK * TICK / 10_000) as u32);
         assert_eq!(page[SHARED_TICK_COUNT_MULTIPLIER / 4], 1 << 24);
     }
 }

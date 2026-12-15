@@ -233,6 +233,7 @@
 | [0262](0262-registry-seed-from-runtime-scripts.md) | 注册表的种子：运行时 dll 的注册脚本（COM 类、时区）每个环境跑一次存成文件，用到哪把键才展开；子键按大写名字排好、二分查找。hello 不变慢，小游戏 45 → 46 / 47 | 已采纳 |
 | [0263](0263-runtime-unix-libraries-and-batched-stand-in.md) | 运行时的 unix 库也装（底座顶替的 ntdll、win32u、winemac 除外），装以前读符号表、替身缺函数就不装并一次说全；替身 ntdll.so 成批过桥：一份名单两边 include!，按编号调底座的系统调用。声音驱动报出 Mac 的扬声器，运行时装得上的 unix 库 0 → 14 个 | 已采纳 |
 | [0264](0264-processor-features.md) | 共享数据页里的处理器特性：和 CPU 有关的照 cpuid、XCR0 填，和 CPU 无关的照真 Windows 实测（DAZ 答 0），fail-fast 等会处理 int 0x29 再开。FAudio 不再调空指针，小游戏 46 → 47 / 47 | 已采纳 |
+| [0266](0266-stand-in-strings.md) | 替身第二批：Mac 和 Windows 的字互换、不分大小写比的 4 个小函数做在替身里（不过桥，Mac 的分解字合成 NFC），查域名、加密连接、打印、手柄的 unix 库装得上了；替身先在底座旁边找 | 已采纳 |
 | [0265](0265-fail-fast.md) | fail-fast：`int 0x29` 照真 Windows 马上以 C0000409 结束进程，`NtRaiseException` 第二次机会以记录里的代码结束，共享数据页第 23 格开了 | 已采纳 |
 | [0247](0247-stack-overflow-and-event-reset.md) | 线程把栈用完时把 STATUS_STACK_OVERFLOW 交给程序（以前整个进程崩），程序设的保底（TEB+0x1748，量出来的）也照着留；底座会复位、清掉事件（`NtResetEvent`、`NtClearEvent`，第五十批 28 道，真 Windows 四份一字不差）。栈用完那组 9 道全对，整卷 1788 / 1844，带上新题 1816 / 1872、按调用 60 / 69 | 已采用 |
 | [0246](0246-base-code-in-a-dylib.md) | 底座的代码搬进 `libbase_host.dylib`，可执行文件只占住低地址、打开它：带着 8 GB 空段的可执行文件 Rosetta 不预先翻译。空程序启动 59 → 32 毫秒、指令 5.73 → 2.83 亿条，多数调用快 1%～9%，看时间慢约 3 纳秒；更新后第一次多 0.4 秒。占地址的段单独编成目标文件，开始用以前照段表核对；跑程序代码的线程自己装备用信号栈（以前靠标准库顺手装的）；测试用不拆开的 `keainie-base-static`，check-base.sh 编一次这一对、跑一次。整卷 1779 / 1844 不变 | 已采用 |

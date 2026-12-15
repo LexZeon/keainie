@@ -153,6 +153,19 @@ struct Debug {
     output: i32,
 }
 
+/// fixture_so.rs 的 `Strings`
+#[repr(C)]
+#[derive(Debug, Default)]
+struct Strings {
+    wide: [u16; 8],
+    wide_count: u32,
+    strict: i32,
+    loose: i32,
+    narrow: [u8; 8],
+    same: i32,
+    first_three: i32,
+}
+
 /// 替身转给底座的（unix/ntdll_calls.rs）：除了 NtCurrentTeb，每一个底座都要有自己的实现，不然编号对上了也没人答
 #[test]
 fn every_call_of_the_stand_in_has_an_answer() {
@@ -238,6 +251,12 @@ fn a_dll_gets_the_functions_of_its_unix_library() {
         assert_eq!(calls.unix_call(library, 4, (&raw mut debug) as u64), Status::SUCCESS.0);
         assert_eq!((debug.header, debug.flags, debug.copied, debug.output), (-1, 0, 1, 0), "{debug:?}");
     }
+    // 5 号：替身里的字符串小函数（ADR 0266）。Mac 给的分解的「Café」合成 4 个字；落单的代理项严格换 -1、不严格 4 个字节
+    let mut strings = Strings::default();
+    assert_eq!(calls.unix_call(library, 5, (&raw mut strings) as u64), Status::SUCCESS.0);
+    let cafe: Vec<u16> = "Café".encode_utf16().collect();
+    assert_eq!((&strings.wide[..strings.wide_count as usize], strings.strict, strings.loose), (cafe.as_slice(), -1, 4));
+    assert_eq!((&strings.narrow[..4], strings.same, strings.first_three), (&b"A\xef\xbf\xbd"[..], 0, 0), "{strings:?}");
 
     // 运行时自己的 unix 库也装（声音驱动这些底座没有顶替），和别人的一样
     let (status, from_runtime) = ask(&calls, map(&calls, &runtime.join("fixture.dll")), 8);

@@ -544,3 +544,47 @@ fn through_a_patched_ntdll_the_program_runs_a_second_thread() {
                 event still=103 set=1 wait=0 exit=5\r\n";
     assert_eq!((code, out.as_str()), (Some(0), want), "{err}");
 }
+
+/// 运行时自己的 unix 库要替身里的字符串小函数（ADR 0266）：加密连接（secur32 的 unix 那一半）以前装不上，
+/// 拿凭据答 SEC_E_SECPKG_NOT_FOUND。微软文档（Creating a Secure Connection Using Schannel）：拿到凭据答 SEC_E_OK，
+/// 握手第一步答 SEC_I_CONTINUE_NEEDED 并给出要发给对方的令牌。第一步在本机生成，不用联网。
+/// 带 C 运行库的程序要经运行时 ntdll.dll 自己的启动流程跑，k6 的 ntdll 走不到 kernel32（上面那道），所以和那几道一样要
+/// KEAINIE_BASE_PATCHED_NTDLL；tools/base-round/round.sh 每轮拿当时的运行时跑
+#[test]
+#[ignore = "要能走完 ntdll.dll 自己启动流程的运行时，KEAINIE_BASE_PATCHED_NTDLL 指着它（tools/base-round/round.sh 会带上）"]
+fn through_a_patched_ntdll_a_secure_connection_gets_its_first_message() {
+    let Some(ntdll) = std::env::var_os("KEAINIE_BASE_PATCHED_NTDLL") else {
+        return eprintln!("跳过：没给 KEAINIE_BASE_PATCHED_NTDLL");
+    };
+    let source = r#"
+#define SECURITY_WIN32
+#include <windows.h>
+#include <security.h>
+#include <schannel.h>
+#include <stdio.h>
+int main(void)
+{
+    CredHandle cred; CtxtHandle ctx; TimeStamp expiry; SCHANNEL_CRED sc = { 0 };
+    SecBuffer buf = { 0, SECBUFFER_TOKEN, NULL }; SecBufferDesc out = { SECBUFFER_VERSION, 1, &buf }; ULONG attrs = 0;
+    SECURITY_STATUS got, hello = 0;
+    sc.dwVersion = SCHANNEL_CRED_VERSION;
+    got = AcquireCredentialsHandleW(NULL, (WCHAR *)UNISP_NAME_W, SECPKG_CRED_OUTBOUND, NULL, &sc, NULL, NULL, &cred, &expiry);
+    if (got == SEC_E_OK)
+        hello = InitializeSecurityContextW(&cred, NULL, (WCHAR *)L"example.com", ISC_REQ_ALLOCATE_MEMORY | ISC_REQ_CONFIDENTIALITY,
+                                           0, 0, NULL, 0, &ctx, &out, &attrs, &expiry);
+    printf("credentials=%08lx hello=%08lx token=%s\n", (unsigned long)got, (unsigned long)hello, buf.cbBuffer ? "yes" : "no");
+    return 0;
+}
+"#;
+    // 带 C 运行库的程序走运行时 ntdll.dll 自己的启动流程；底座文件夹用这道测试自己的，不碰 ~/.keainie
+    let home = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("schannel-home");
+    let mut command = Command::new(env!("CARGO_BIN_EXE_keainie-base-static"));
+    command.arg("--ntdll-start").arg(ntdll).arg(exe("schannel", source, &["-lsecur32"])).env("KEAINIE_HOME", &home);
+    let (exit, out, err) = seen(command.output().unwrap());
+    assert_eq!(
+        (exit, out.replace('\r', "").as_str()),
+        (Some(0), "credentials=00000000 hello=00090312 token=yes\n"),
+        "{err}"
+    );
+    let _ = fs::remove_dir_all(&home);
+}

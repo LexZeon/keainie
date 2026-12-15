@@ -133,7 +133,11 @@ if ! skip real && [ -d "$REAL" ]; then
 fi
 if ! skip tests; then
     (cd "$repo/base" && cargo test -q -p base-host -p base-nt --no-fail-fast > "$W/tests-arm.txt" 2>&1; echo "退出 $?" >> "$W/tests-arm.txt") &
-    (cd "$repo/base" && cargo test -q -p base-host -p base-nt --no-fail-fast --target x86_64-apple-darwin > "$W/tests-x86.txt" 2>&1; echo "退出 $?" >> "$W/tests-x86.txt") &
+    (cd "$repo/base" && cargo test -q -p base-host -p base-nt --no-fail-fast --target x86_64-apple-darwin > "$W/tests-x86.txt" 2>&1; echo "退出 $?" >> "$W/tests-x86.txt"
+        # 经运行时 ntdll.dll 自己的启动流程跑的那几道（through_a_patched_ntdll_*，ADR 0167、0266）：check.sh 给的是 k6 的 ntdll，
+        # 它们没给 KEAINIE_BASE_PATCHED_NTDLL 就跳过、从来没自动跑过；这里拿这一轮的运行时跑
+        KEAINIE_BASE_NTDLL=$N KEAINIE_BASE_PATCHED_NTDLL=$N cargo test -q -p base-host --target x86_64-apple-darwin --test run_exe \
+            -- --ignored through_a_patched_ntdll > "$W/tests-patched.txt" 2>&1; echo "退出 $?" >> "$W/tests-patched.txt") &
 fi
 wait
 ran=$(date +%s)
@@ -156,6 +160,7 @@ ran=$(date +%s)
         [ -f "$W/tests-$a.txt" ] && echo "测试 $a  $(grep -c 'test result: ok' "$W/tests-$a.txt") 组过，$(grep -c 'FAILED' "$W/tests-$a.txt") 处失败，$(tail -1 "$W/tests-$a.txt")"
         [ -f "$W/clippy-$a.txt" ] && echo "clippy $a  $(tail -1 "$W/clippy-$a.txt")"
     done
+    [ -f "$W/tests-patched.txt" ] && echo "经运行时 ntdll 的测试  $(grep -o '[0-9]* passed; [0-9]* failed' "$W/tests-patched.txt" | tail -1)，$(tail -1 "$W/tests-patched.txt")"
     if [ -n "$P" ] && [ -f "$P/whole.tsv" ] && [ -f "$W/whole.tsv" ]; then
         echo "-- 和上一轮比（${P}）--"
         python3 -I "$here/diff.py" "$P/whole.tsv" "$W/whole.tsv" "$repo/tools/nt-answers/windows"

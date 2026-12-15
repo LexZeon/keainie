@@ -293,8 +293,10 @@ fn stand_ins() -> Result<&'static [(&'static str, usize)], &'static String> {
     static DONE: OnceLock<Result<Vec<(&'static str, usize)>, String>> = OnceLock::new();
     DONE.get_or_init(|| {
         let mut opened = Vec::new();
+        let beside = std::env::current_exe().ok().and_then(|me| me.parent().map(Path::to_path_buf));
         for (file, id) in STAND_INS {
-            let path = CString::new(format!("{}/{file}", env!("OUT_DIR"))).map_err(|e| e.to_string())?;
+            let path = stand_in_path(file, beside.as_deref());
+            let path = CString::new(path.as_os_str().as_bytes()).map_err(|e| e.to_string())?;
             // 安全：路径以 0 结尾。RTLD_GLOBAL：以后装的库按 install name 找得到它
             let library = unsafe { libc::dlopen(path.as_ptr(), libc::RTLD_NOW | libc::RTLD_GLOBAL) };
             if library.is_null() {
@@ -314,6 +316,15 @@ fn stand_ins() -> Result<&'static [(&'static str, usize)], &'static String> {
         Ok(opened)
     })
     .as_deref()
+}
+
+/// 替身在哪（ADR 0266）：底座程序旁边有就用旁边的（整个文件夹搬走也找得到，换一版替身也只换旁边的），
+/// 没有就用编底座时编出来的那一份
+fn stand_in_path(file: &str, beside: Option<&Path>) -> PathBuf {
+    beside
+        .map(|folder| folder.join(file))
+        .filter(|path| path.is_file())
+        .unwrap_or_else(|| Path::new(env!("OUT_DIR")).join(file))
 }
 
 /// 替身调回来时找谁：[`serve`] 装上的。参数是 [`STAND_IN_CALLS`] 里的编号、排成一列的参数
@@ -377,6 +388,62 @@ fn length(table: u64) -> usize {
     count
 }
 
+/// 替身里的字符串小函数（ADR 0266），替身和这里的测试用同一份
+#[cfg(test)]
+mod strings {
+    include!("../unix/strings.rs");
+
+    fn wide(text: &str) -> Vec<u16> {
+        text.encode_utf16().collect()
+    }
+
+    #[test]
+    fn utf8_becomes_utf16_and_bad_bytes_become_replacements() {
+        let mut out = [0u16; 16];
+        let n = utf8_to_utf16("a表😀".as_bytes(), &mut out);
+        assert_eq!(&out[..n], wide("a表😀").as_slice());
+        // 坏的：落单的续字节、少一个字节的三字节字、编码的代理项（ED A0 80），各换成 U+FFFD
+        let n = utf8_to_utf16(b"x\x80y\xe8\xa1z\xed\xa0\x80", &mut out);
+        assert_eq!(&out[..n], wide("x\u{fffd}y\u{fffd}z\u{fffd}\u{fffd}\u{fffd}").as_slice());
+        // 放不下：截断，代理对不拆开
+        let mut small = [0u16; 2];
+        assert_eq!(utf8_to_utf16("a😀".as_bytes(), &mut small), 1);
+        assert_eq!(utf8_to_utf16("ab😀".as_bytes(), &mut small), 2);
+        assert_eq!(utf8_to_utf16(b"", &mut small), 0);
+    }
+
+    #[test]
+    fn utf16_becomes_utf8_and_says_when_something_was_replaced() {
+        let mut out = [0u8; 16];
+        let (n, all) = utf16_to_utf8(&wide("a表😀"), &mut out);
+        assert_eq!((&out[..n], all), ("a表😀".as_bytes(), true));
+        // 落单的高代理项换成 EF BF BD，说不是都换得了（ntdll_wcstoumbs 带 strict 时答 -1）
+        let (n, all) = utf16_to_utf8(&[0x41, 0xd800, 0x42], &mut out);
+        assert_eq!((&out[..n], all), (&b"A\xef\xbf\xbdB"[..], false));
+        // 放不下：一个字不拆开
+        let mut small = [0u8; 3];
+        assert_eq!(utf16_to_utf8(&wide("a表"), &mut small).0, 1);
+        assert_eq!(utf16_to_utf8(&wide("表a"), &mut small).0, 3);
+    }
+
+    #[test]
+    fn comparing_ignores_case_and_stops_at_the_end() {
+        let at = |text: &'static str| {
+            let units = wide(text);
+            move |i: usize| units.get(i).copied().unwrap_or(0)
+        };
+        assert_eq!(compare_ignoring_case(at("Hello"), at("hELLO"), None), 0);
+        assert!(compare_ignoring_case(at("Straße"), at("STRASSE"), None) != 0, "ß 大写是两个字，不算一样");
+        assert_eq!(compare_ignoring_case(at("ÄbC"), at("äBc"), None), 0);
+        assert!(compare_ignoring_case(at("abc"), at("abd"), None) < 0);
+        assert!(compare_ignoring_case(at("abcd"), at("abc"), None) > 0);
+        // 只比前几个
+        assert_eq!(compare_ignoring_case(at("abcX"), at("ABCy"), Some(3)), 0);
+        assert!(compare_ignoring_case(at("abcX"), at("ABCy"), Some(4)) < 0);
+        assert_eq!(compare_ignoring_case(at("a"), at("b"), Some(0)), 0);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -423,5 +490,40 @@ mod tests {
         assert_eq!(missing(&more, stand_ins), ["ntdll.so:NtNotThere", "ntdll.so:KEAINIE_NOT_EITHER"]);
         // 不是 Mach-O 的
         assert!(super::needs(Path::new(env!("CARGO_MANIFEST_DIR")).join("build.rs").as_path()).is_err());
+    }
+
+    #[test]
+    fn stand_ins_beside_the_base_come_first() {
+        let folder = std::env::temp_dir().join(format!("keainie-stand-in-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let built = Path::new(env!("OUT_DIR")).join("ntdll.so");
+        // 旁边没有、不给旁边：编出来的那一份
+        assert_eq!(stand_in_path("ntdll.so", Some(&folder)), built);
+        assert_eq!(stand_in_path("ntdll.so", None), built);
+        // 旁边有：用旁边的；旁边同名的是文件夹不算
+        std::fs::write(folder.join("ntdll.so"), b"").unwrap();
+        assert_eq!(stand_in_path("ntdll.so", Some(&folder)), folder.join("ntdll.so"));
+        std::fs::create_dir(folder.join("winemac.so")).unwrap();
+        assert_eq!(stand_in_path("winemac.so", Some(&folder)), Path::new(env!("OUT_DIR")).join("winemac.so"));
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    /// 钉死的运行时里自己的 unix 库还缺替身的什么（ADR 0263、0266）：字符串小函数做在替身里以后，DNS、打印、安全、
+    /// 手柄、声音的不缺了；挂载管理、打印池只缺换路径的 `ntdll_get_unix_file_name`；网络状态要 wineserver 的 `wine_server_call`
+    #[test]
+    #[cfg(target_arch = "x86_64")]
+    #[ignore = "要本机装了钉死的运行时，scripts/check-base.sh 会带上"]
+    fn what_the_runtimes_own_libraries_still_lack() {
+        let ntdll = std::env::var_os("KEAINIE_BASE_NTDLL").expect("KEAINIE_BASE_NTDLL");
+        let unix = Path::new(&ntdll).parent().and_then(Path::parent).unwrap().join("x86_64-unix");
+        let stand_ins = stand_ins().unwrap();
+        let lack = |name: &str| missing(&needs(&unix.join(name)).unwrap(), stand_ins);
+        for name in ["dnsapi.so", "localspl.so", "secur32.so", "winebus.so", "winecoreaudio.so"] {
+            assert_eq!(lack(name), Vec::<String>::new(), "{name}");
+        }
+        for name in ["mountmgr.so", "winspool.so"] {
+            assert_eq!(lack(name), ["ntdll.so:ntdll_get_unix_file_name"], "{name}");
+        }
+        assert_eq!(lack("nsiproxy.so"), ["ntdll.so:wine_server_call"]);
     }
 }

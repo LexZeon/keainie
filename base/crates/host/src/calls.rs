@@ -2381,9 +2381,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
     }
 
-    /// GetTickCount 现在答的（共享数据页里那一格就是中断时间的毫秒数，[`crate::clock`]）
+    /// GetTickCount 现在答的（共享数据页里那一格，[`crate::clock::tick_count`]）
     fn tick_count() -> u32 {
-        (counter() / 10_000) as u32
+        crate::clock::tick_count(counter()) as u32
     }
 
     fn message_call(&self, a: &Arguments) -> Status {

@@ -34,6 +34,11 @@ extern "C" {
     fn __wine_dbg_header(class: u32, channel: *mut Channel, function: *const c_char) -> i32;
     fn __wine_dbg_output(text: *const c_char) -> i32;
     fn __wine_dbg_strdup(text: *const c_char) -> *const c_char;
+    // Wine 的 include/wine/unixlib.h（ADR 0266）
+    fn ntdll_umbstowcs(src: *const u8, src_length: u32, dst: *mut u16, dst_length: u32) -> u32;
+    fn ntdll_wcstoumbs(src: *const u16, src_length: u32, dst: *mut u8, dst_length: u32, strict: i32) -> i32;
+    fn ntdll_wcsicmp(a: *const u16, b: *const u16) -> i32;
+    fn ntdll_wcsnicmp(a: *const u16, b: *const u16, most: i32) -> i32;
 }
 
 /// 文档「UNICODE_STRING」
@@ -171,7 +176,37 @@ extern "C" fn debug(args: *mut c_void) -> u32 {
     0
 }
 
+/// 字符串小函数各调一次（ADR 0266）：Mac 给的分解的「Café」（e 加一撇）换成 Windows 的字、合成 4 个；
+/// 落单的代理项严格换答 -1、不严格换成 4 个字节；不分大小写比、只比前 3 个
+#[repr(C)]
+pub struct Strings {
+    wide: [u16; 8],
+    wide_count: u32,
+    strict: i32,
+    loose: i32,
+    narrow: [u8; 8],
+    same: i32,
+    first_three: i32,
+}
+
+extern "C" fn strings(args: *mut c_void) -> u32 {
+    // 安全：同上
+    let out = unsafe { &mut *args.cast::<Strings>() };
+    let lone = [0x41u16, 0xd800];
+    let (hello, shout) = ([0x48u16, 0x65, 0x6c, 0x6c, 0x6f, 0], [0x68u16, 0x45, 0x4c, 0x4c, 0x4f, 0]);
+    let (abcx, abcy) = ([0x61u16, 0x62, 0x63, 0x58, 0], [0x41u16, 0x42, 0x43, 0x79, 0]);
+    let cafe = "Cafe\u{301}".as_bytes();
+    unsafe {
+        out.wide_count = ntdll_umbstowcs(cafe.as_ptr(), cafe.len() as u32, out.wide.as_mut_ptr(), 8);
+        out.strict = ntdll_wcstoumbs(lone.as_ptr(), 2, out.narrow.as_mut_ptr(), 8, 1);
+        out.loose = ntdll_wcstoumbs(lone.as_ptr(), 2, out.narrow.as_mut_ptr(), 8, 0);
+        out.same = ntdll_wcsicmp(hello.as_ptr(), shout.as_ptr());
+        out.first_three = ntdll_wcsnicmp(abcx.as_ptr(), abcy.as_ptr(), 3);
+    }
+    0
+}
+
 /// 空着的那一项是空指针（`Option` 包着的函数指针和 C 的一样大，None 就是 0）
 #[no_mangle]
-pub static __wine_unix_call_funcs: [Option<extern "C" fn(*mut c_void) -> u32>; 5] =
-    [Some(add), None, Some(set_event), Some(bridge), Some(debug)];
+pub static __wine_unix_call_funcs: [Option<extern "C" fn(*mut c_void) -> u32>; 6] =
+    [Some(add), None, Some(set_event), Some(bridge), Some(debug), Some(strings)];

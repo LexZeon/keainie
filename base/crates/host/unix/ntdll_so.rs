@@ -185,3 +185,138 @@ pub unsafe extern "C" fn __wine_dbg_strdup(text: *const c_char) -> *const c_char
     });
     at
 }
+
+/// 字符串小函数（ADR 0266）：Mac 的字（UTF-8）和 Windows 的字（UTF-16）互换、不分大小写比。都在替身里做，不过桥
+mod strings {
+    include!("strings.rs");
+}
+
+/// CoreFoundation（Apple 公开的 C 接口，`CFString.h`）：把分解的字合成 NFC 用
+#[allow(non_snake_case)]
+mod core_foundation {
+    use std::ffi::c_void;
+
+    pub type CFIndex = isize;
+    #[repr(C)]
+    pub struct CFRange {
+        pub location: CFIndex,
+        pub length: CFIndex,
+    }
+    /// `kCFStringNormalizationFormC`（`CFStringNormalizationForm`：D、KD、C、KC 依次是 0～3）
+    pub const NORMALIZATION_FORM_C: CFIndex = 2;
+
+    #[link(name = "CoreFoundation", kind = "framework")]
+    extern "C" {
+        pub fn CFStringCreateMutable(allocator: *const c_void, most: CFIndex) -> *mut c_void;
+        pub fn CFStringAppendCharacters(string: *mut c_void, characters: *const u16, count: CFIndex);
+        pub fn CFStringNormalize(string: *mut c_void, form: CFIndex);
+        pub fn CFStringGetLength(string: *const c_void) -> CFIndex;
+        pub fn CFStringGetCharacters(string: *const c_void, range: CFRange, buffer: *mut u16);
+        pub fn CFRelease(object: *const c_void);
+    }
+}
+
+/// 合成 NFC：Mac 的文件系统给的名字是分解的（é 是 e 加上面的一撇），Windows 程序比名字时要合起来的
+/// （Wine 在 Mac 上也这样做，`ntdll_umbstowcs` 的 `compose_string`）。合不了（CoreFoundation 答空）就原样
+fn composed(units: &[u16]) -> Vec<u16> {
+    use core_foundation::*;
+    // 安全：CFStringCreateMutable 给的串用完就放掉；字数、缓冲区大小都照 CFStringGetLength
+    unsafe {
+        let string = CFStringCreateMutable(std::ptr::null(), 0);
+        if string.is_null() {
+            return units.to_vec();
+        }
+        CFStringAppendCharacters(string, units.as_ptr(), units.len() as CFIndex);
+        CFStringNormalize(string, NORMALIZATION_FORM_C);
+        let length = CFStringGetLength(string);
+        let mut out = vec![0u16; length.max(0) as usize];
+        CFStringGetCharacters(string, CFRange { location: 0, length }, out.as_mut_ptr());
+        CFRelease(string);
+        out
+    }
+}
+
+/// 给的指针和长度当成一段：长度是 0 或者指针是空的当空的
+///
+/// # Safety
+/// 不是空的时 `at` 后面有 `count` 个读得到的
+unsafe fn units<'a, T>(at: *const T, count: u32) -> &'a [T] {
+    if at.is_null() || count == 0 {
+        return &[];
+    }
+    // 安全：见上
+    unsafe { std::slice::from_raw_parts(at, count as usize) }
+}
+
+/// 同上，写的
+///
+/// # Safety
+/// 不是空的时 `at` 后面有 `count` 个写得了的
+unsafe fn units_mut<'a, T>(at: *mut T, count: u32) -> &'a mut [T] {
+    if at.is_null() || count == 0 {
+        return &mut [];
+    }
+    // 安全：见上
+    unsafe { std::slice::from_raw_parts_mut(at, count as usize) }
+}
+
+/// Mac 的字（UTF-8）换成 Windows 的字，最多写 `dst_length` 个，返回写了几个；有不是 ASCII 的字时先合成 NFC
+///
+/// # Safety
+/// `src` 有 `src_length` 个字节读得到，`dst` 有 `dst_length` 个写得了
+#[no_mangle]
+pub unsafe extern "C" fn ntdll_umbstowcs(src: *const u8, src_length: u32, dst: *mut u16, dst_length: u32) -> u32 {
+    // 安全：见上
+    let (src, dst) = unsafe { (units(src, src_length), units_mut(dst, dst_length)) };
+    if src.is_ascii() {
+        let n = src.len().min(dst.len());
+        for (to, &from) in dst.iter_mut().zip(&src[..n]) {
+            *to = u16::from(from);
+        }
+        return n as u32;
+    }
+    let mut wide = vec![0u16; src.len()];
+    let n = strings::utf8_to_utf16(src, &mut wide);
+    let wide = composed(&wide[..n]);
+    let mut n = wide.len().min(dst.len());
+    // 代理对不拆开
+    if n < wide.len() && n > 0 && (0xd800..0xdc00).contains(&wide[n - 1]) {
+        n -= 1;
+    }
+    dst[..n].copy_from_slice(&wide[..n]);
+    n as u32
+}
+
+/// Windows 的字换成 Mac 的字（UTF-8），最多写 `dst_length` 个字节，返回写了几个；`strict` 时有落单的代理项答 -1
+///
+/// # Safety
+/// `src` 有 `src_length` 个 16 位单位读得到，`dst` 有 `dst_length` 个字节写得了
+#[no_mangle]
+pub unsafe extern "C" fn ntdll_wcstoumbs(src: *const u16, src_length: u32, dst: *mut u8, dst_length: u32, strict: i32) -> i32 {
+    // 安全：见上
+    let (src, dst) = unsafe { (units(src, src_length), units_mut(dst, dst_length)) };
+    match strings::utf16_to_utf8(src, dst) {
+        (_, false) if strict != 0 => -1,
+        (n, _) => n as i32,
+    }
+}
+
+/// 不分大小写比两串以 0 结尾的 Windows 的字
+///
+/// # Safety
+/// 两个都以 0 结尾
+#[no_mangle]
+pub unsafe extern "C" fn ntdll_wcsicmp(a: *const u16, b: *const u16) -> i32 {
+    // 安全：比到不一样或者 a 的结尾就停，两串都读不过结尾
+    strings::compare_ignoring_case(|i| unsafe { *a.add(i) }, |i| unsafe { *b.add(i) }, None)
+}
+
+/// 同上，最多比 `most` 个
+///
+/// # Safety
+/// 两个都以 0 结尾，或者都有 `most` 个读得到
+#[no_mangle]
+pub unsafe extern "C" fn ntdll_wcsnicmp(a: *const u16, b: *const u16, most: i32) -> i32 {
+    // 安全：见上
+    strings::compare_ignoring_case(|i| unsafe { *a.add(i) }, |i| unsafe { *b.add(i) }, Some(most.max(0) as usize))
+}
