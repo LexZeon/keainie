@@ -9,8 +9,92 @@ use std::fs::File;
 use std::os::unix::fs::FileExt;
 use std::path::{Path, PathBuf};
 
-use anyhow::{bail, Context, Result};
+use anyhow::Result;
 use serde::Serialize;
+
+/// 读程序头出错时说的话（ADR 0213 第二十四轮）。keainie_core 拿不到语言文件：默认是中文原文，
+/// 命令行打印出错时取好用户语言的字，照 [`PeError::say`] 说（`texts::error_text`）。`%@` 用 [`crate::runlog::fill`] 填
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Words {
+    pub open_failed: String,
+    pub unrecognized: String,
+    pub short_file: String,
+    pub missing_mz: String,
+    pub incomplete_header: String,
+    pub incomplete_optional_header: String,
+    pub unknown_optional_header: String,
+    pub incomplete_section_table: String,
+}
+
+impl Default for Words {
+    fn default() -> Self {
+        let owned = |s: &str| s.to_string();
+        Self {
+            open_failed: owned("打不开 %@"),
+            unrecognized: owned("%@ 不是能识别的 Windows 程序"),
+            short_file: owned("文件太短"),
+            missing_mz: owned("开头不是 MZ"),
+            incomplete_header: owned("PE 头不完整"),
+            incomplete_optional_header: owned("可选头不完整"),
+            unknown_optional_header: owned("可选头的类型不认识"),
+            incomplete_section_table: owned("节表不完整"),
+        }
+    }
+}
+
+/// 读程序头出错（ADR 0260：到处都在用的函数出错带类型，命令行打印时换成用户的语言）
+#[derive(Debug)]
+pub enum PeError {
+    /// 打不开、读不了大小；`source` 是 Mac 说的原因，出错链里跟在后面
+    Open { path: PathBuf, source: std::io::Error },
+    /// 认不出：`source` 是里面哪一处不对
+    Unrecognized { path: PathBuf, source: Box<PeError> },
+    /// 不够 DOS 头的 64 字节
+    ShortFile,
+    /// 开头不是 MZ
+    MissingMz,
+    /// PE 头（COFF 头）不完整
+    IncompleteHeader,
+    /// 可选头不完整
+    IncompleteOptionalHeader,
+    /// 可选头的类型不是 PE32、PE32+
+    UnknownOptionalHeader,
+    /// 节表不完整
+    IncompleteSectionTable,
+}
+
+impl PeError {
+    /// 照 `words` 说这个出错（不带原因）
+    pub fn say(&self, words: &Words) -> String {
+        use crate::runlog::fill;
+        match self {
+            Self::Open { path, .. } => fill(&words.open_failed, &[&path.display().to_string()]),
+            Self::Unrecognized { path, .. } => fill(&words.unrecognized, &[&path.display().to_string()]),
+            Self::ShortFile => words.short_file.clone(),
+            Self::MissingMz => words.missing_mz.clone(),
+            Self::IncompleteHeader => words.incomplete_header.clone(),
+            Self::IncompleteOptionalHeader => words.incomplete_optional_header.clone(),
+            Self::UnknownOptionalHeader => words.unknown_optional_header.clone(),
+            Self::IncompleteSectionTable => words.incomplete_section_table.clone(),
+        }
+    }
+}
+
+impl std::fmt::Display for PeError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.say(&Words::default()))
+    }
+}
+
+impl std::error::Error for PeError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Open { source, .. } => Some(source),
+            Self::Unrecognized { source, .. } => Some(source.as_ref()),
+            _ => None,
+        }
+    }
+}
 
 /// 文件是什么格式。
 #[derive(Debug, Clone, Serialize)]
@@ -84,14 +168,22 @@ pub const SUBSYSTEM_CONSOLE: u16 = 3;
 
 /// 读文件头。不是 MZ 开头（不是 Windows 或 DOS 程序）时报错。
 pub fn read(path: &Path) -> Result<Exe> {
-    let f = File::open(path).with_context(|| format!("打不开 {}", path.display()))?;
-    let len = f.metadata()?.len();
-    parse(&FileSrc { f, len }).with_context(|| format!("{} 不是能识别的 Windows 程序", path.display()))
+    let (f, len) = open(path)?;
+    parse(&FileSrc { f, len })
+        .map_err(|inner| PeError::Unrecognized { path: path.to_path_buf(), source: Box::new(inner) }.into())
+}
+
+/// 打开文件、读大小；出错带路径和 Mac 说的原因
+fn open(path: &Path) -> std::result::Result<(File, u64), PeError> {
+    let opened = |source| PeError::Open { path: path.to_path_buf(), source };
+    let f = File::open(path).map_err(opened)?;
+    let len = f.metadata().map_err(opened)?.len();
+    Ok((f, len))
 }
 
 /// 从内存里的字节读（测试用，也给以后不落盘的场景用）。
 pub fn parse_bytes(b: &[u8]) -> Result<Exe> {
-    parse(&b)
+    Ok(parse(&b)?)
 }
 
 /// 能按位置读的数据源。
@@ -227,10 +319,10 @@ impl Headers<'_> {
 }
 
 /// 读 DOS 头、PE 头和节表。不是 PE 的（NE、LE、纯 DOS）在 Err 里带回去。
-fn headers(src: &dyn Src) -> Result<std::result::Result<Headers<'_>, Exe>> {
-    let dos = src.at(0, 64).context("文件太短")?;
+fn headers(src: &dyn Src) -> std::result::Result<std::result::Result<Headers<'_>, Exe>, PeError> {
+    let dos = src.at(0, 64).ok_or(PeError::ShortFile)?;
     if &dos[..2] != b"MZ" {
-        bail!("开头不是 MZ");
+        return Err(PeError::MissingMz);
     }
     let pe_off = u64::from(le32(&dos, 0x3c).unwrap_or(0));
     match src.at(pe_off, 4).as_deref() {
@@ -239,17 +331,17 @@ fn headers(src: &dyn Src) -> Result<std::result::Result<Headers<'_>, Exe>> {
         Some([b'L', b'E', ..]) | Some([b'L', b'X', ..]) => return Ok(Err(Exe::Le)),
         _ => return Ok(Err(Exe::Dos)),
     }
-    let coff = src.at(pe_off + 4, 20).context("PE 头不完整")?;
+    let coff = src.at(pe_off + 4, 20).ok_or(PeError::IncompleteHeader)?;
     let machine = le16(&coff, 0).unwrap_or(0);
     let nsect = usize::from(le16(&coff, 2).unwrap_or(0)).min(MAX_SECTIONS);
     let opt_size = usize::from(le16(&coff, 16).unwrap_or(0));
     let characteristics = le16(&coff, 18).unwrap_or(0);
     let opt_off = pe_off + 24;
-    let opt = src.at(opt_off, opt_size.min(4096)).context("可选头不完整")?;
+    let opt = src.at(opt_off, opt_size.min(4096)).ok_or(PeError::IncompleteOptionalHeader)?;
     let (pe32, image_base, ndirs_at, dirs_at) = match le16(&opt, 0) {
         Some(0x10b) => (true, u64::from(le32(&opt, 28).unwrap_or(0)), 92, 96),
         Some(0x20b) => (false, le64(&opt, 24).unwrap_or(0), 108, 112),
-        _ => bail!("可选头的类型不认识"),
+        _ => return Err(PeError::UnknownOptionalHeader),
     };
     let subsystem = le16(&opt, 68).unwrap_or(0);
     let headers_size = le32(&opt, 60).unwrap_or(0);
@@ -263,7 +355,7 @@ fn headers(src: &dyn Src) -> Result<std::result::Result<Headers<'_>, Exe>> {
 
     let mut sections = Vec::new();
     let sect_off = opt_off + opt_size as u64;
-    let table = src.at(sect_off, nsect * 40).context("节表不完整")?;
+    let table = src.at(sect_off, nsect * 40).ok_or(PeError::IncompleteSectionTable)?;
     for s in table.as_chunks::<40>().0 {
         let name = String::from_utf8_lossy(&s[..8]).trim_end_matches('\0').to_string();
         sections.push(Section {
@@ -277,7 +369,7 @@ fn headers(src: &dyn Src) -> Result<std::result::Result<Headers<'_>, Exe>> {
     Ok(Ok(Headers { img, machine, characteristics, subsystem, dirs }))
 }
 
-fn parse(src: &dyn Src) -> Result<Exe> {
+fn parse(src: &dyn Src) -> std::result::Result<Exe, PeError> {
     let h = match headers(src)? {
         Ok(h) => h,
         Err(other) => return Ok(other),
@@ -373,16 +465,15 @@ fn resource(img: &Image, root_rva: u32, kind: u32, name: Option<u32>, limit: usi
 /// 程序的图标：资源里第一个图标组中最大、颜色最多的那一张，包成只有这一张图的 .ico 文件（图可能是 PNG 或位图）。
 /// 没有图标、不是 PE 时返回 None。给 Mac 上的启动器做图标用（B50d，ADR 0055）。
 pub fn icon(path: &Path) -> Result<Option<Vec<u8>>> {
-    let f = File::open(path).with_context(|| format!("打不开 {}", path.display()))?;
-    let len = f.metadata()?.len();
-    icon_from(&FileSrc { f, len })
+    let (f, len) = open(path)?;
+    Ok(icon_from(&FileSrc { f, len })?)
 }
 
 pub fn icon_bytes(b: &[u8]) -> Result<Option<Vec<u8>>> {
-    icon_from(&b)
+    Ok(icon_from(&b)?)
 }
 
-fn icon_from(src: &dyn Src) -> Result<Option<Vec<u8>>> {
+fn icon_from(src: &dyn Src) -> std::result::Result<Option<Vec<u8>>, PeError> {
     let Ok(h) = headers(src)? else { return Ok(None) };
     let Some((root, _)) = h.dir(2) else { return Ok(None) };
     let Some(group) = resource(&h.img, root, RT_GROUP_ICON, None, 64 * 1024) else { return Ok(None) };
@@ -720,6 +811,73 @@ pub fn anti_cheat(path: &Path) -> Vec<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 读程序头出错带类型，照 `Words` 说（ADR 0213 第二十四轮、ADR 0260）：8 种都真的造出来，中文和以前一字不差
+    #[test]
+    fn pe_errors_have_a_type_and_follow_words() {
+        let kind = |e: &anyhow::Error| {
+            e.downcast_ref::<PeError>().map(|e| format!("{e:?}").split([' ', '{', '(']).next().unwrap().to_string())
+        };
+        // 打不开：带路径，Mac 的原因在后面
+        let missing = std::env::temp_dir().join(format!("keainie-no-such-{}.exe", std::process::id()));
+        let error = read(&missing).unwrap_err();
+        assert_eq!(kind(&error).as_deref(), Some("Open"));
+        assert!(format!("{error:#}").starts_with(&format!("打不开 {}: ", missing.display())), "{error:#}");
+        // 头坏了的几种
+        let dos = |pe_at: u32| {
+            let mut b = vec![0u8; 64];
+            b[..2].copy_from_slice(b"MZ");
+            b[0x3c..0x40].copy_from_slice(&pe_at.to_le_bytes());
+            b
+        };
+        let coff = |sections: u16, optional: u16| {
+            let mut b = dos(0x40);
+            b.extend_from_slice(b"PE\0\0");
+            let mut c = [0u8; 20];
+            c[..2].copy_from_slice(&0x8664u16.to_le_bytes());
+            c[2..4].copy_from_slice(&sections.to_le_bytes());
+            c[16..18].copy_from_slice(&optional.to_le_bytes());
+            b.extend_from_slice(&c);
+            b
+        };
+        let mut bad_magic = coff(0, 2);
+        bad_magic.extend_from_slice(&[0, 0]);
+        let mut no_sections = coff(1, 2);
+        no_sections.extend_from_slice(&0x20bu16.to_le_bytes());
+        let mut header_cut = dos(0x40);
+        header_cut.extend_from_slice(b"PE\0\0");
+        for (bytes, want_kind, want) in [
+            (b"MZ".to_vec(), "ShortFile", "文件太短"),
+            (vec![0u8; 64], "MissingMz", "开头不是 MZ"),
+            (header_cut, "IncompleteHeader", "PE 头不完整"),
+            (coff(0, 0xf0), "IncompleteOptionalHeader", "可选头不完整"),
+            (bad_magic, "UnknownOptionalHeader", "可选头的类型不认识"),
+            (no_sections, "IncompleteSectionTable", "节表不完整"),
+        ] {
+            let error = parse_bytes(&bytes).unwrap_err();
+            assert_eq!(kind(&error).as_deref(), Some(want_kind), "{want}");
+            assert_eq!(format!("{error:#}"), want);
+        }
+        // 认不出：外面一层带路径，里面那层是原因；{:#} 和以前的 with_context 一样
+        let file = std::env::temp_dir().join(format!("keainie-not-pe-{}.exe", std::process::id()));
+        std::fs::write(&file, vec![0u8; 64]).unwrap();
+        let error = read(&file).unwrap_err();
+        std::fs::remove_file(&file).unwrap();
+        assert_eq!(kind(&error).as_deref(), Some("Unrecognized"));
+        assert_eq!(format!("{error:#}"), format!("{} 不是能识别的 Windows 程序: 开头不是 MZ", file.display()));
+        // 给了字照字说
+        let words = Words {
+            open_failed: "cannot open %@".into(),
+            unrecognized: "%@ is not a program".into(),
+            ..Words::default()
+        };
+        let opened = PeError::Open { path: "/x.exe".into(), source: std::io::Error::other("why") };
+        assert_eq!(opened.say(&words), "cannot open /x.exe");
+        assert_eq!(
+            PeError::Unrecognized { path: "/y.exe".into(), source: Box::new(PeError::MissingMz) }.say(&words),
+            "/y.exe is not a program"
+        );
+    }
 
     /// 拼一个最小的 PE 文件：一个节（.rdata），里面放导入表、延迟导入表和版本资源。
     pub(crate) struct Fake {

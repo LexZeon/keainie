@@ -492,10 +492,11 @@
     还错的一道：借来的 kernel32 里 `timeBeginPeriod` 是空壳，进不了 ntdll（困难地图）。
     **这一组第三轮：替身第三批**（[ADR 0270](adr/0270-unix-file-name-bridge.md)）：`ntdll_get_unix_file_name` 过桥，
     挂载管理、打印池的 unix 库不缺了，winspool.so 装得上（打印驱动 wineps.so 还要 win32u.so）。
-    **下一轮：主线轮 pe.rs 的 8 句**（T-270 最后一个文件，照 ADR 0260 让出错带类型），第一条命令：
-    `python3 -I tools/locale-move/move.py crates/keainie-core/src/pe.rs`。
-    之后底座新一组：`timeBeginPeriod` 经过 ntdll（运行时 kernel32 补丁，ADR 0269「还没做」；`patches/wine` 里别人的改动落地以前先做别的）、
-    win32u.so 替身（wineps 要）、Mac 的键盘鼠标。
+    **主线轮：pe.rs 的 8 句**（ADR 0213 第二十四轮）：读程序头出错带类型（`pe::PeError`），英文系统下 `keainie inspect` 坏的 exe 报英文；T-270 搬完了。
+    **下一轮：底座新一组第一轮，win32u.so 替身**：要它的不只打印驱动，还有 `opengl32.so`、`winevulkan.so`、`winemac.so`（OpenGL、Vulkan、Mac 窗口驱动的 unix 那一半）。
+    第一条命令：`U=$S/rt-0013/lib/wine/x86_64-unix; for f in opengl32 winevulkan winemac wineps; do nm -u $U/$f.so; done | sort -u > $S/win32u-needs.txt`，
+    再和 `nm -gU $U/win32u.so` 比，看要的是哪几类（NtGdi*、NtUser*、别的），成批过桥还是替身里自己做。
+    之后：`timeBeginPeriod` 经过 ntdll（运行时 kernel32 补丁，ADR 0269「还没做」；`patches/wine` 里别人的改动落地以前先做别的）、Mac 的键盘鼠标。
     主线轮把 regfile 读文件出错的 6 句搬进了语言文件（ADR 0213 第十八轮，`core.regfile.error.*`，`read_file_with`、`parse_with`）：英文系统下坏的 .reg 报英文，中文和以前一字不差。新一组底座第一轮修了 Codex T-290 挑出的三处（ADR 0249「后来」：先删再清「正在删」、按名字找的前后看 `GONE`；带 FILE_DELETE_ON_CLOSE 的关了等别的打开；照 POSIX 删记在文件上）：整卷 1876 / 1937、按调用 60 / 69，share_all_delete_on_close 对了。第二轮见下一条。
     主线轮搬了运行日志的最后一行和开头的启动记录（ADR 0213 第十五、十六轮）：英文系统下标签和设置那一行都是英文，中文和以前一字不差；两头的框「==== Keainie 启动记录 ====」「==== 下面是程序的输出 ====」不翻，诊断按它们找，新旧日志都认得。主线轮做了注册表预览（ADR 0213 第十七轮）：提醒先按类别去重（`regfile::Risk`，十四类），再搬 30 个键，英文里没有中文了；下一个主线轮搬 regfile 读文件出错的那几句。这一组的主线轮做完了，下一轮回到底座（上面「下一组底座」第一轮）。
     三角形怎么跑：`mkdir -p tri && cp triangle.exe tri/ && ln -s ~/.keainie/components/keainie-dxmt-v0.81-k1/x86_64-windows/{d3d11,dxgi,winemetal}.dll tri/`，
@@ -774,6 +775,9 @@
 - 2026-12-14（时钟精度轮）：给调度、优先级这类「会挤别人」的东西做实验时，除了量自己快没快，也量醒来以后算一段活时自己拿多少 CPU、同时跑的普通程序慢多少（`macrt.c` 加 work 参数、`other.c` 数 3 秒算了多少），再定条数上限。
 - 2026-12-14（时钟精度轮，又一条）：`new-batch.py` 出前缀不是 Nt 开头的一批时，`compare.awk` 认得的前缀也一起加上（这一批起先 round.sh 说新对 15 道、整卷分数没动，才发现 `compare.awk` 不认 `TimerResolution/`）。
 - 2026-12-14（替身第三批）：一个函数到底由哪个 dll 实现，先看运行时里那个 dll 的导入表（`x86_64-w64-mingw32-objdump -p <dll> | grep -n "DLL Name\|<函数名>"`），不凭源码目录或文档里写的 dll 猜（`timeBeginPeriod` 文档写 winmm，这份运行时里 winmm 是从 kernel32 导入再导出的）。
+- 2026-12-14（pe 搬字轮）：`move.py` 只给源文件时自己找表（手册里写的命令少了表，它把 .rs 当表读、什么都不说退出 0）；换了键名搬过的单独列出来，不算没搬。手册里写「下一轮第一条命令」时，先真的跑一遍再写。
+- **五轮复盘**（等待、文件数、时钟精度、替身第三批、pe 搬字）：① 整卷 2030 / 2090 → 2046 / 2107，按调用 62 / 71 → 62 / 72；1 毫秒的等待、睡眠空闲 1.25 → 1.03 毫秒，程序要了 1 毫秒精度时 12 核占满也是 1.02；底座能开的文件 256 → 上万；打印池、挂载管理的 unix 库装得上；T-270 搬完。
+  ② 慢在三处：顾问指出的漏洞（文件数上限、timeBeginPeriod 在哪个 dll）是事后补的，设计时没先问「最坏要开多少」「到底是哪个 dll」；新一批题 compare.awk 不认、分数没动才发现；手册里下一轮的命令没跑过、写错了。③ 改了：流程日志加了「先算最坏」「先看导入表」两条，`new-batch.py` 自动接 compare.awk，`move.py` 只给源文件也能跑、认得换了键名的。
 
 ## 每轮规矩
 - 每轮开头先看上一次推送的 CI：`gh run list -b main -L 3`，ci、smoke 红的先修再干新活（顾问 2026-12-14：ci 红了 30 来个提交没人发现，ADR 0235「后来」）；没分到机器的由 `requeue.yml` 自动再排（ADR 0031「后来」），answers-probe 分支探题时的红不用管。

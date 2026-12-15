@@ -405,3 +405,4 @@
 | 2026-12-14 | 底座：启动时把能打开的文件数抬高（访达开的进程只有 256），睡和等共用一个 kqueue；软上限 256 时开 1000 个文件句柄从 234 个就失败到全开成 | [ADR 0268](docs/adr/0268-precise-timed-waits.md) |
 | 2026-12-14 | 底座：系统时钟的精度照真 Windows 答（17 道对 16），程序要了 1 毫秒时等得短的线程开时间约束调度，12 核占满时 Sleep(1) 1.06～1.11 → 1.019 毫秒；timeBeginPeriod 还进不了 ntdll | [ADR 0269](docs/adr/0269-timer-resolution.md) |
 | 2026-12-14 | 底座：替身第三批，换路径的 ntdll_get_unix_file_name 过桥，挂载管理、打印池的 unix 库不缺了，winspool.so 装得上 | [ADR 0270](docs/adr/0270-unix-file-name-bridge.md) |
+| 2026-12-14 | 主线：读程序头出错的 8 句搬进语言文件，出错带类型，英文系统报英文，T-270 搬完了 | [ADR 0213](docs/adr/0213-ui-text-in-replaceable-language-files.md) |

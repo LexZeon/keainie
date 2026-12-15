@@ -3,6 +3,7 @@
 
     python3 -I tools/locale-move/move.py <表.tsv>                     各个源文件还剩几句没搬
     python3 -I tools/locale-move/move.py <表.tsv> <源文件> [--after <键>] [--write]
+    python3 -I tools/locale-move/move.py <源文件> [--after <键>] [--write]       表从桥上 成品/T-270 里找列了这个文件的那一份
 
 - 表是桥上 `成品/T-270/*.tsv`：列是 行号、处理、键名、中文原文、中文模板、英文模板、占位符与说明；
   模板已经是 .strings 的写法（`\\"`、`\\\\`、`%%`），照抄。
@@ -21,6 +22,17 @@ import sys
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 FILES = {lang: ROOT / f"locales/{lang}.lproj/Localizable.strings" for lang in ("zh-Hans", "en")}
+TABLES = pathlib.Path.home() / "Desktop/codex-沟通桥/研究成果/Codex/成品/T-270"
+
+
+def table_for(source):
+    """桥上哪份表列了 `source`（短名字或完整路径都认）：手册里的命令只写源文件时，不用先翻是哪份表"""
+    found = []
+    for table in sorted(TABLES.glob("*.tsv")):
+        names = {r["行号"].split(":")[0] for r in rows(table)}
+        if any(source == n or source.endswith("/" + n) for n in names):
+            found.append(table)
+    return found
 
 
 def rows(table):
@@ -33,6 +45,20 @@ def known():
     for lang, path in FILES.items():
         keys[lang] = {line.split('"')[1] for line in path.read_text(encoding="utf-8").splitlines() if line.startswith('"')}
     return keys
+
+
+def chinese_values():
+    """中文语言文件里已有的字（去掉前后的换行和 `=`）：换了键名搬过的，表里的中文模板在这里找得到"""
+    values = {}
+    for line in FILES["zh-Hans"].read_text(encoding="utf-8").splitlines():
+        if line.startswith('"') and '" = "' in line:
+            key, value = line.split('" = "', 1)
+            values.setdefault(trimmed(value.rsplit('";', 1)[0]), key[1:])
+    return values
+
+
+def trimmed(template):
+    return template.replace("\\n", "").strip(" =")
 
 
 def note(text):
@@ -60,15 +86,34 @@ def main(argv):
     if not args:
         print(__doc__)
         return 2
+    # 只给了源文件（ADR 0213 第二十四轮那一次手册里的命令就这样写，以前把 .rs 当表读、什么都不说就退出 0）
+    if not args[0].endswith(".tsv"):
+        found = table_for(args[0])
+        if len(found) != 1:
+            print(f"{args[0]} 不是表；桥上 {TABLES} 里列了它的表有 {len(found)} 份：" + "、".join(t.name for t in found))
+            return 1
+        print(f"（表是 {found[0]}）")
+        args = [str(found[0])] + args
     table = args[0]
+    if not rows(table):
+        print(f"{table} 里没有「处理」是「搬」的行：不是 T-270 的表，或者列名不对")
+        return 1
     have = known()
     todo = [r for r in rows(table) if r["键名"] not in have["zh-Hans"] or r["键名"] not in have["en"]]
     if len(args) == 1:
-        left = {}
+        # 换了键名搬过的（ADR 0213 搬 regfile.rs 时用的是 core.regfile.error.*）单独列出来，不算没搬
+        values = chinese_values()
+        left, renamed = {}, {}
         for r in todo:
-            left.setdefault(r["行号"].split(":")[0], set()).add(r["键名"])
+            elsewhere = values.get(trimmed(r["中文模板"]))
+            if elsewhere:
+                renamed[r["键名"]] = elsewhere
+            else:
+                left.setdefault(r["行号"].split(":")[0], set()).add(r["键名"])
         for source, keys in sorted(left.items(), key=lambda kv: -len(kv[1])):
-            print(f"{source}\t还剩 {len(keys)} 个键")
+            print(f"{source}\t还剩 {len(keys)} 个键：" + "、".join(sorted(keys)))
+        for key, elsewhere in sorted(renamed.items()):
+            print(f"（{key} 换了键名搬过：{elsewhere}）")
         return 0
     # 表里写的是 lnk.rs、diagnose/explain.rs 这样的短名字；给完整路径（crates/keainie-core/src/lnk.rs）也认。
     # 表里压根没有的说没有，不说「搬完了」（ADR 0213 第二十三轮那一次手册里的命令写成完整路径，看着像搬完了）

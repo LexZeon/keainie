@@ -1142,6 +1142,22 @@
 "core.lnk.too_large" = "快捷方式超过 %@ 字节";
 /* 无参数 */
 "core.lnk.invalid" = "不是 Windows 快捷方式，或者文件损坏了";
+/* %@ 为 path.display()，保留路径与 I/O 原因 */
+"core.pe.open_failed" = "打不开 %@";
+/* %@ 为 path.display()，外层摘要保留内部解析错误链 */
+"core.pe.unrecognized" = "%@ 不是能识别的 Windows 程序";
+/* 无参数 */
+"core.pe.short_file" = "文件太短";
+/* 无参数 */
+"core.pe.missing_mz" = "开头不是 MZ";
+/* 无参数 */
+"core.pe.incomplete_header" = "PE 头不完整";
+/* 无参数 */
+"core.pe.incomplete_optional_header" = "可选头不完整";
+/* 无参数 */
+"core.pe.unknown_optional_header" = "可选头的类型不认识";
+/* 无参数 */
+"core.pe.incomplete_section_table" = "节表不完整";
 /* %@ 为 log.display() */
 "cli.action.run.wait_failed" = "等待程序退出失败，日志：%@";
 /* %@ 为按 {e:#} 预格式化的完整错误链 */

@@ -113,14 +113,16 @@ fn sharing_words(texts: &Texts) -> keainie_core::share::Words {
 }
 
 /// 出错照用户的语言说（ADR 0213 第二十一轮）：和 anyhow 的 `{:#}` 一样把出错链用「: 」接起来；
-/// 链里认得的带类型的出错（目录布局的 [`keainie_core::paths::PathError`]、盘符的 [`keainie_core::winpath::WinpathError`]）照语言文件的字说，别的原样。
+/// 链里认得的带类型的出错（目录布局的 [`keainie_core::paths::PathError`]、盘符的 [`keainie_core::winpath::WinpathError`]、
+/// 快捷方式的 [`keainie_core::lnk::LnkError`]、程序头的 [`keainie_core::pe::PeError`]）照语言文件的字说，别的原样。
 /// 到处都在用的 keainie_core 函数出错带类型、在这里换字，不用每个调用的地方都传字
 pub fn error_text(error: &anyhow::Error) -> String {
     error_text_in(error, shared())
 }
 
 fn error_text_in(error: &anyhow::Error, texts: &Texts) -> String {
-    let (paths, drives, shortcuts) = (path_words(texts), drive_words(texts), shortcut_words(texts));
+    let (paths, drives, shortcuts, programs) =
+        (path_words(texts), drive_words(texts), shortcut_words(texts), pe_words(texts));
     let parts: Vec<String> = error
         .chain()
         .map(|e| {
@@ -130,6 +132,8 @@ fn error_text_in(error: &anyhow::Error, texts: &Texts) -> String {
                 known.say(&drives)
             } else if let Some(known) = e.downcast_ref::<keainie_core::lnk::LnkError>() {
                 known.say(&shortcuts)
+            } else if let Some(known) = e.downcast_ref::<keainie_core::pe::PeError>() {
+                known.say(&programs)
             } else {
                 e.to_string()
             }
@@ -161,6 +165,21 @@ fn shortcut_words(texts: &Texts) -> keainie_core::lnk::Words {
         unexpected_size: say("core.lnk.unexpected_size"),
         too_large: say("core.lnk.too_large"),
         invalid: say("core.lnk.invalid"),
+    }
+}
+
+/// 从 `texts` 里取读程序头出错的字，键是 `core.pe.*`（ADR 0213 第二十四轮）
+fn pe_words(texts: &Texts) -> keainie_core::pe::Words {
+    let say = |key: &str| texts.template(key).unwrap_or(key).to_string();
+    keainie_core::pe::Words {
+        open_failed: say("core.pe.open_failed"),
+        unrecognized: say("core.pe.unrecognized"),
+        short_file: say("core.pe.short_file"),
+        missing_mz: say("core.pe.missing_mz"),
+        incomplete_header: say("core.pe.incomplete_header"),
+        incomplete_optional_header: say("core.pe.incomplete_optional_header"),
+        unknown_optional_header: say("core.pe.unknown_optional_header"),
+        incomplete_section_table: say("core.pe.incomplete_section_table"),
     }
 }
 
@@ -1090,6 +1109,50 @@ mod tests {
         assert_eq!(error_text_in(&error, &texts("zh-Hans")), format!("{error:#}"));
         let bad = keainie_core::lnk::parse(b"not a link").unwrap_err();
         assert_eq!(error_text_in(&bad, &texts("en")), "This file is either damaged or not a Windows shortcut");
+    }
+
+    #[test]
+    fn pe_errors_in_both_languages() {
+        // 读程序头出错的话（ADR 0213 第二十四轮）：中文和 keainie_core 里的原文一字不差；英文里没有中文，占位符一样
+        use keainie_core::pe::Words;
+        let texts = |language: &str| Texts::make(bundled(), BTreeMap::new(), &[language.to_string()]);
+        assert_eq!(pe_words(&texts("zh-Hans")), Words::default());
+        let (zh, en) = (Words::default(), pe_words(&texts("en")));
+        for (zh, en) in [
+            (&zh.open_failed, &en.open_failed),
+            (&zh.unrecognized, &en.unrecognized),
+            (&zh.short_file, &en.short_file),
+            (&zh.missing_mz, &en.missing_mz),
+            (&zh.incomplete_header, &en.incomplete_header),
+            (&zh.incomplete_optional_header, &en.incomplete_optional_header),
+            (&zh.unknown_optional_header, &en.unknown_optional_header),
+            (&zh.incomplete_section_table, &en.incomplete_section_table),
+        ] {
+            assert!(
+                !en.chars().any(|c| ('\u{4e00}'..='\u{9fff}').contains(&c) || "，。：；（）、～".contains(c)),
+                "英文里还有中文：{en}"
+            );
+            assert!(!en.starts_with("core.pe."), "英文里没有这个键：{en}");
+            assert_eq!(zh.matches("%@").count(), en.matches("%@").count(), "{zh} / {en}");
+        }
+        // 真走一遍：认不出的文件，外面再套一层；英文两层都换，中文和 {:#} 一字不差
+        let file = std::env::temp_dir().join(format!("keainie-not-pe-{}.exe", std::process::id()));
+        std::fs::write(&file, [0u8; 64]).unwrap();
+        let error = keainie_core::pe::read(&file).unwrap_err().context("outer");
+        std::fs::remove_file(&file).unwrap();
+        assert_eq!(
+            error_text_in(&error, &texts("en")),
+            format!(
+                "outer: Keainie can’t recognize {} as a Windows program: The file doesn’t start with MZ",
+                file.display()
+            )
+        );
+        assert_eq!(error_text_in(&error, &texts("zh-Hans")), format!("{error:#}"));
+        // 打不开：Mac 的原因照留
+        let missing = std::env::temp_dir().join(format!("keainie-no-such-{}.exe", std::process::id()));
+        let english = error_text_in(&keainie_core::pe::read(&missing).unwrap_err(), &texts("en"));
+        assert!(english.starts_with(&format!("Can’t open {}: ", missing.display())), "{english}");
+        assert!(english.contains("No such file or directory"), "{english}");
     }
 
     /// 代码里 `tr!` 用到的键中文原文里都要有，搬过的文件里不能再写死中文

@@ -1127,6 +1127,22 @@
 "core.lnk.too_large" = "The shortcut exceeds %@ bytes";
 /* 无参数 */
 "core.lnk.invalid" = "This file is either damaged or not a Windows shortcut";
+/* %@ 为 path.display()，保留路径与 I/O 原因 */
+"core.pe.open_failed" = "Can’t open %@";
+/* %@ 为 path.display()，外层摘要保留内部解析错误链 */
+"core.pe.unrecognized" = "Keainie can’t recognize %@ as a Windows program";
+/* 无参数 */
+"core.pe.short_file" = "The file is too short";
+/* 无参数 */
+"core.pe.missing_mz" = "The file doesn’t start with MZ";
+/* 无参数 */
+"core.pe.incomplete_header" = "The PE header is incomplete";
+/* 无参数 */
+"core.pe.incomplete_optional_header" = "The optional header is incomplete";
+/* 无参数 */
+"core.pe.unknown_optional_header" = "Unrecognized optional header type";
+/* 无参数 */
+"core.pe.incomplete_section_table" = "The section table is incomplete";
 /* %@ 为 log.display() */
 "cli.action.run.wait_failed" = "Couldn’t wait for the program to exit. Log file — %@";
 /* %@ 为按 {e:#} 预格式化的完整错误链 */

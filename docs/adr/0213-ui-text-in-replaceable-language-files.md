@@ -278,3 +278,15 @@
     中文报「错误：不是 Windows 快捷方式，或者文件损坏了」（临时的 `KEAINIE_HOME`，不碰用户的环境）。
   - `move.py` 也认完整路径（`crates/keainie-core/src/lnk.rs`）；表里压根没有的说「表里没有」，不再说「没有要搬的了」。
     T-270 还剩 8 个键：pe.rs（调用 92 处），下一个主线轮搬。
+- 2026-12-14 第二十四轮（主线轮）：**读程序头出错的 8 句搬了**（`core.pe.*`），T-270 的表到这里都搬完了。`pe.rs` 的函数在别处被调用 97 处，
+  照 [ADR 0260](0260-typed-errors-translated-where-printed.md) 让出错带类型（`pe::PeError`：打不开、认不出，和认不出的 6 种原因：
+  文件太短、开头不是 MZ、PE 头不完整、可选头不完整、可选头的类型不认识、节表不完整），`texts::error_text` 认得它。
+  认不出的一层带路径、`source` 是里面哪一处不对；打不开的 `source` 是 Mac 说的原因。读文件大小出错以前只有 Mac 的原因，现在也说是哪个文件。
+  - 先写测试：核心库里 8 种都真的造出来（不在的文件、全是 0 的文件、只有 MZ 两个字节、PE 头被截断、可选头比文件长、可选头类型不对、节表比文件长），
+    拿得到类型，`{:#}` 和以前的 `with_context` 一字不差，给了字照字说；命令行这一头英文里没有中文、`%@` 个数一样，套一层别的出错两层都换成英文，
+    中文和 `{:#}` 一字不差，打不开时 Mac 的原因照留。把 `error_text` 认程序头那一支去掉，测试抓得住。
+  - 从命令行实际跑：`KEAINIE_LANGUAGE=en keainie inspect zero.exe` 报
+    `Error: Keainie can’t recognize …/zero.exe as a Windows program: The file doesn’t start with MZ`，中文和以前一样（临时的 `KEAINIE_HOME`）。
+  - `move.py` 只给源文件时自己去桥上找列了它的表（以前把 .rs 当表读、什么都不说就退出 0）；表里一行「搬」都没有时说出来；
+    数还剩几句时，中文已经在语言文件里、只是换了键名的单独列出来（`regfile.rs` 的 6 句是 `core.regfile.error.*`，运行日志的结尾是 `cli.action.log.footer`），
+    这样才看得出 T-270 真的搬完了——第二十三轮记的「只剩 pe.rs」碰巧是对的，但以前的数法会说 regfile.rs 还剩 6 个、runlog.rs 还剩 1 个。
