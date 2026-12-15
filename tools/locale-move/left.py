@@ -8,7 +8,8 @@
 - `#[cfg(test)]` 以后（测试里的中文是拿来比的）；
 - `//` 开头的注释行，行尾写了 `// 不是界面文字` 的；
 - `impl Default for Words` 那一块：那是中文原文，命令行按用户的语言另取一份交进来（env.rs、regfile.rs 那样）；
-- 运行时、组件表里的 `note:`（连着几行续写的也算一句）：说明照 `wine.note.<id>` 取，代码里的是中文原文、新加的还没翻时的退路。
+- 运行时、组件表里的 `note:`（连着几行续写的也算一句）：说明照 `wine.note.<id>` 取，代码里的是中文原文、新加的还没翻时的退路；
+  环境设置表（`PREFIX_SETTINGS`）的 `what:` 一样，照 `wine.setting.<版本>` 取（`what:` 单独一行、字串在下一行的也认）。
 - [`KEPT`] 里的：定好了各种语言都一样的记号，单独列出来。
 只认 `"…"` 字串里有汉字的；`r"…"` 和跨行的字串当一句数到开头那一行。
 """
@@ -46,8 +47,8 @@ def left(path):
         if in_note:
             in_note = text.endswith("\\")
             continue
-        if text.startswith("note:"):
-            in_note = text.endswith("\\")
+        if text.startswith("note:") or text.startswith("what:"):
+            in_note = text.endswith("\\") or text == "what:"
             continue
         if text.startswith("//") or "不是界面文字" in line:
             continue

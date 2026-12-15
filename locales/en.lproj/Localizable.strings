@@ -1043,6 +1043,35 @@
 "wine.install.index_failed" = "Could not build the GStreamer plugin index (gst-inspect exit code %@)";
 "wine.install.index_timeout" = "Building the GStreamer plugin index took more than 10 minutes and was stopped";
 "wine.install.index_missing" = "gst-inspect finished but did not create %@";
+/* Errors while preparing an environment or launching (keainie_wine, ADR 0213 round 27). Placeholders are described in Words in crates/keainie-wine/src/lib.rs */
+"wine.start.entry_missing" = "Cannot find the Wine program %@";
+"wine.start.read_failed_why" = "Could not read %1$@: %2$@";
+"wine.start.dxmt_not_installed" = "DXMT is not installed yet; run keainie component install dxmt first";
+"wine.start.graphics_unknown" = "Graphics backend %@ is not implemented yet; you can use auto, dxmt or wined3d";
+"wine.start.log_open_failed" = "Could not open log %@";
+"wine.start.setting_failed" = "Could not apply environment setting version %1$@ (%2$@); log: %3$@";
+"wine.start.reg_not_mergeable" = "Not a registry write that can be merged: %@";
+"wine.start.reg_import_failed" = "Could not import the registry settings; log: %@";
+"wine.start.config_failed" = "Could not write the environment's display, shell or input settings; log: %@";
+"wine.start.prefix_conflict" = "The environment variable WINEPREFIX does not match the chosen environment; remove WINEPREFIX from the environment's custom variables";
+"wine.start.log_create_failed" = "Could not create log %@";
+"wine.start.wineboot_failed" = "wineboot could not set up the environment; log: %@";
+"wine.start.unlink_folders_failed" = "Could not replace the user folders with folders inside the environment";
+"wine.start.gamepad_wait_failed" = "Could not wait for the controller settings to take effect; close the programs in the environment and try again";
+"wine.start.stop_wait_failed" = "Could not wait for the programs in the environment to exit";
+"wine.start.wait_timeout" = "Still not finished after %@ seconds";
+"wine.start.log_write_failed" = "Could not write log %@";
+"wine.start.start_failed" = "Could not start %@";
+"wine.start.permission_failed" = "Could not change the permissions of %@";
+"wine.start.no_version" = "wine --version gave no version";
+"wine.start.exit_code" = "exit code %@";
+"wine.start.stopped_after" = "Did not finish within %@ seconds and was stopped";
+"wine.start.problem_at" = "%1$@: %2$@";
+/* What each version of the environment settings does, by version (PREFIX_SETTINGS), used in the error when applying one fails */
+"wine.setting.1" = "Turn off the crash dialog: when a program crashes, winedbg writes the call stack to the log and ends the process without waiting for a click (otherwise keainie run would hang)";
+"wine.setting.2" = "Enable Mono and Gecko: older environments were set up with them disabled; run the environment update again so .NET and the web control are registered (without it the web control works, but programs crash when they exit)";
+"wine.setting.3" = "Programs whose interface is built with Chromium (for now only Steam's steamwebhelper) do the GPU work in the browser process: Wine's Mac driver cannot draw into a window from another process, so otherwise the window is black (ADR 0035; needs Keainie's kernelbase patch in the runtime)";
+"wine.setting.4" = "The HoYoPlay launcher (HYP.exe, shipped with the Steam versions of games such as Zenless Zone Zero) also builds its interface with Chromium and likewise does the GPU work in the browser process: otherwise its GPU process draws into another process's window, which DXMT does not support, and the window is white (ADR 0084)";
 /* What each item of runtime available and component available is, keyed by its id */
 "wine.note.wine-stable-11.0_1" = "Wine stable";
 "wine.note.wine-devel-11.23" = "Wine development release: newer and possibly better for new games, but not proven over time";

@@ -1058,6 +1058,35 @@
 "wine.install.index_failed" = "建 GStreamer 插件索引失败（gst-inspect 退出码 %@）";
 "wine.install.index_timeout" = "建 GStreamer 插件索引超过 10 分钟没结束，已停止";
 "wine.install.index_missing" = "gst-inspect 运行完了，但没有生成 %@";
+/* 准备环境、启动出错（keainie_wine，ADR 0213 第二十七轮）。占位符的意思见 crates/keainie-wine/src/lib.rs 的 Words */
+"wine.start.entry_missing" = "找不到 Wine 程序 %@";
+"wine.start.read_failed_why" = "读取 %1$@ 失败：%2$@";
+"wine.start.dxmt_not_installed" = "还没装 DXMT，先运行 keainie component install dxmt";
+"wine.start.graphics_unknown" = "图形后端 %@ 还没实现，目前可以用 auto、dxmt、wined3d";
+"wine.start.log_open_failed" = "打开日志 %@ 失败";
+"wine.start.setting_failed" = "写入环境设置第 %1$@ 版（%2$@）失败，日志：%3$@";
+"wine.start.reg_not_mergeable" = "不是能合并的注册表写入：%@";
+"wine.start.reg_import_failed" = "导入注册表设置失败，日志：%@";
+"wine.start.config_failed" = "写入环境显示、外壳或输入设置失败，日志：%@";
+"wine.start.prefix_conflict" = "环境变量 WINEPREFIX 和所选环境不一致，请从环境的自定义变量中移除 WINEPREFIX";
+"wine.start.log_create_failed" = "创建日志 %@ 失败";
+"wine.start.wineboot_failed" = "wineboot 初始化环境失败，日志：%@";
+"wine.start.unlink_folders_failed" = "把用户文件夹换成环境里的文件夹失败";
+"wine.start.gamepad_wait_failed" = "等待手柄设置生效失败，请关闭环境里的程序后重试";
+"wine.start.stop_wait_failed" = "等待环境里的程序退出失败";
+"wine.start.wait_timeout" = "等了 %@ 秒还没结束";
+"wine.start.log_write_failed" = "写日志 %@ 失败";
+"wine.start.start_failed" = "启动 %@ 失败";
+"wine.start.permission_failed" = "改不了 %@ 的权限";
+"wine.start.no_version" = "wine --version 没有给出版本";
+"wine.start.exit_code" = "退出码 %@";
+"wine.start.stopped_after" = "超过 %@ 秒没结束，已停止";
+"wine.start.problem_at" = "%1$@：%2$@";
+/* 每一版环境设置做什么，按版本号（PREFIX_SETTINGS），写在「写入环境设置第几版失败」里 */
+"wine.setting.1" = "关掉崩溃对话框：程序崩溃时 winedbg 把调用栈写进日志后结束进程，不等人点（否则 keainie run 会一直卡住）";
+"wine.setting.2" = "启用 Mono 和 Gecko：旧环境是禁用它们初始化的，重新跑一遍环境更新，把 .NET 和网页控件注册上（不跑的话网页控件能用，但程序退出时会崩溃）";
+"wine.setting.3" = "Chromium 做界面的程序（先只有 Steam 的 steamwebhelper）在浏览器进程里做 GPU 的活：Wine 的 Mac 驱动不支持跨进程往窗口上画，不这样窗口是黑的（ADR 0035；运行时要带 Keainie 的 kernelbase 补丁才生效）";
+"wine.setting.4" = "米哈游的 HoYoPlay 启动器（HYP.exe，绝区零等游戏的 Steam 版带的）也用 Chromium 做界面，同样在浏览器进程里做 GPU 的活：不这样它的 GPU 进程要往别的进程的窗口上画，DXMT 不支持，窗口是白的（ADR 0084）";
 /* runtime available、component available 里每一项的说明，键是它的 id */
 "wine.note.wine-stable-11.0_1" = "Wine 稳定版";
 "wine.note.wine-devel-11.23" = "Wine 开发版：更新，对新游戏可能更好，未经长期验证";

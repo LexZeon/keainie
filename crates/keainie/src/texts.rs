@@ -89,7 +89,7 @@ pub fn wine_words() -> keainie_wine::Words {
     runtime_words(shared())
 }
 
-/// 从 `texts` 里取运行时的字，键是 `wine.version.*`、`wine.notice.*`
+/// 从 `texts` 里取运行时的字，键是 `wine.version.*`、`wine.notice.*`、`wine.install.*`、`wine.start.*`、`wine.setting.<版本>`
 fn runtime_words(texts: &Texts) -> keainie_wine::Words {
     let say = |key: &str| texts.template(key).unwrap_or(key).to_string();
     keainie_wine::Words {
@@ -125,6 +125,36 @@ fn runtime_words(texts: &Texts) -> keainie_wine::Words {
         index_failed: say("wine.install.index_failed"),
         index_timeout: say("wine.install.index_timeout"),
         index_missing: say("wine.install.index_missing"),
+        entry_missing: say("wine.start.entry_missing"),
+        read_failed_why: say("wine.start.read_failed_why"),
+        dxmt_not_installed: say("wine.start.dxmt_not_installed"),
+        graphics_unknown: say("wine.start.graphics_unknown"),
+        log_open_failed: say("wine.start.log_open_failed"),
+        setting_failed: say("wine.start.setting_failed"),
+        reg_not_mergeable: say("wine.start.reg_not_mergeable"),
+        reg_import_failed: say("wine.start.reg_import_failed"),
+        config_failed: say("wine.start.config_failed"),
+        prefix_conflict: say("wine.start.prefix_conflict"),
+        log_create_failed: say("wine.start.log_create_failed"),
+        wineboot_failed: say("wine.start.wineboot_failed"),
+        unlink_folders_failed: say("wine.start.unlink_folders_failed"),
+        gamepad_wait_failed: say("wine.start.gamepad_wait_failed"),
+        stop_wait_failed: say("wine.start.stop_wait_failed"),
+        wait_timeout: say("wine.start.wait_timeout"),
+        log_write_failed: say("wine.start.log_write_failed"),
+        start_failed: say("wine.start.start_failed"),
+        permission_failed: say("wine.start.permission_failed"),
+        no_version: say("wine.start.no_version"),
+        exit_code: say("wine.start.exit_code"),
+        stopped_after: say("wine.start.stopped_after"),
+        problem_at: say("wine.start.problem_at"),
+        settings: keainie_wine::PREFIX_SETTINGS
+            .iter()
+            .map(|s| {
+                let what = texts.template(&format!("wine.setting.{}", s.rev));
+                (s.rev, what.map_or_else(|| s.what.to_string(), |t| keainie_core::runlog::fill(t, &[])))
+            })
+            .collect(),
     }
 }
 
@@ -1106,6 +1136,29 @@ mod tests {
             (&zh.index_failed, &en.index_failed),
             (&zh.index_timeout, &en.index_timeout),
             (&zh.index_missing, &en.index_missing),
+            (&zh.entry_missing, &en.entry_missing),
+            (&zh.read_failed_why, &en.read_failed_why),
+            (&zh.dxmt_not_installed, &en.dxmt_not_installed),
+            (&zh.graphics_unknown, &en.graphics_unknown),
+            (&zh.log_open_failed, &en.log_open_failed),
+            (&zh.setting_failed, &en.setting_failed),
+            (&zh.reg_not_mergeable, &en.reg_not_mergeable),
+            (&zh.reg_import_failed, &en.reg_import_failed),
+            (&zh.config_failed, &en.config_failed),
+            (&zh.prefix_conflict, &en.prefix_conflict),
+            (&zh.log_create_failed, &en.log_create_failed),
+            (&zh.wineboot_failed, &en.wineboot_failed),
+            (&zh.unlink_folders_failed, &en.unlink_folders_failed),
+            (&zh.gamepad_wait_failed, &en.gamepad_wait_failed),
+            (&zh.stop_wait_failed, &en.stop_wait_failed),
+            (&zh.wait_timeout, &en.wait_timeout),
+            (&zh.log_write_failed, &en.log_write_failed),
+            (&zh.start_failed, &en.start_failed),
+            (&zh.permission_failed, &en.permission_failed),
+            (&zh.no_version, &en.no_version),
+            (&zh.exit_code, &en.exit_code),
+            (&zh.stopped_after, &en.stopped_after),
+            (&zh.problem_at, &en.problem_at),
         ];
         for (zh, en) in pairs {
             assert!(!has_chinese(en), "英文里还有中文：{en}");
@@ -1122,6 +1175,16 @@ mod tests {
         assert_eq!(fill(&en.chromium_listed, &[]), r"listed in HKCU\Software\Keainie\InProcessGpu");
         assert_eq!(fill(&zh.chromium_listed, &[]), r"登记在 HKCU\Software\Keainie\InProcessGpu 里");
         assert_eq!(fill(&en.version_not_run, &["wine-11.0"]), "wine-11.0 (not run to check)");
+        // 每一版环境设置做什么（ADR 0213 第二十七轮）：每一版两份语言文件里都有，中文和代码里的一字不差，英文里没有中文
+        assert_eq!(en.settings.len(), keainie_wine::PREFIX_SETTINGS.len());
+        for s in keainie_wine::PREFIX_SETTINGS {
+            assert_eq!(zh.settings[&s.rev], s.what);
+            assert!(!has_chinese(&en.settings[&s.rev]), "第 {} 版英文里还有中文", s.rev);
+        }
+        assert_eq!(
+            fill(&en.setting_failed, &["1", &en.settings[&1][..25], "/tmp/x.log"]),
+            "Could not apply environment setting version 1 (Turn off the crash dialog); log: /tmp/x.log"
+        );
     }
 
     #[test]

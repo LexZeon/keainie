@@ -315,3 +315,19 @@
     说 `KEAINIE_DXMT=/nonexistent/dxmt has no x86_64-windows/d3d11.dll`，中文和以前一字不差。
   - `left.py`：95 → 70 句，还剩装运行时出错（`install.rs` 37）、准备环境和启动出错（`lib.rs` 31）、`keainie_core::runtime` 2。`install.rs` 里一样的话
     （运行 tar、解压、改名、读取）这一轮的键能直接用。
+- 2026-12-15 第二十七轮（主线轮）：**准备环境、启动出错的话搬了**（`wine.start.*` 23 个键、`wine.setting.<版本>` 4 个：`lib.rs` 30 句，加 4 版环境设置的说明，`left.py` 原来只数到第 1 版那一句）。屏幕还锁着，B119 实测还是做不了。
+  - 搬的：找不到 Wine 程序、读不了、还没装 DXMT、图形后端还没实现、打开或建日志失败、写入环境设置第几版失败、注册表写入不能合并、导入注册表失败、
+    写显示外壳输入设置失败、WINEPREFIX 和所选环境不一致、wineboot 失败、换用户文件夹失败、等手柄设置生效失败、等程序退出失败和超时、启动失败、改不了权限、
+    `wine --version` 没给版本、退出码、超时已停止。和第二十六轮一样的话（读取、写入、运行 %@ 失败）用那几个键。
+  - 环境设置表（`PREFIX_SETTINGS`）每一版的 `what` 会出现在「写入环境设置第几版（…）失败」里，照运行时表的 `note` 那样办：键是 `wine.setting.<版本>`，
+    语言文件里没有的（新加了一版、还没翻）用代码里的中文；`left.py` 不数 `what:`（`what:` 单独一行、字串在下一行的也认）。
+  - 顺手：找运行时时哪一个出了问题那一行（`<文件夹>：<错>`）以前写死中文的冒号，英文里也是「：」，加一个 `wine.start.problem_at`。
+    退出码以前打 Rust 的 `exit status: 1`，改成只打数字（被信号停掉的照旧打样子）。
+  - 怎么交进去：还是运行时带着的 `keainie_wine::Words`；`lock_data`、`unlock_data` 各加 `_with`（`install.rs` 下一轮改用），不带字的照旧用中文原文；
+    私有的 `run_to_end`、`probe_version`、找运行时的几处直接多传一个 `&Words`。
+  - 先写测试：运行时给英文的字，WINEPREFIX 不一致报英文，默认是中文原文；`run_to_end` 退出码不是 0、超时照交进来的字说；语言文件这边新的键中文和
+    `Words::default()` 一字不差、英文里没有中文、占位符个数一样，每一版设置的说明两份语言文件里都有、中文和代码一字不差。故意把一处改回写死的中文，测试抓到了。
+  - 从命令行实际跑（临时的 `KEAINIE_HOME`，里面放一个 Wine 程序不在的运行时、一个读不了的 runtimes）：`KEAINIE_LANGUAGE=en keainie runtime list` 说
+    `! …/runtimes/broken: Cannot find the Wine program …/bin/wine`、`! Could not read …/runtimes: Not a directory (os error 20)`，中文和以前一字不差。
+  - `left.py`：70 → 39 句，还剩装运行时出错（`install.rs` 37）、`keainie_core::runtime` 2。下一个主线轮搬 `install.rs`：`lock_data_with`、`unlock_data_with`
+    和第二十六轮的读取、写入、运行、改名、解压几个键都能直接用。

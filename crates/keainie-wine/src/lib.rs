@@ -330,6 +330,48 @@ pub struct Words {
     pub index_timeout: String,
     /// 装组件、找 DXMT 出错（ADR 0213 第二十六轮）：%@ 是索引文件名
     pub index_missing: String,
+    /// 准备环境、启动出错（ADR 0213 第二十七轮，下同）：%@ 是 Wine 程序的路径
+    pub entry_missing: String,
+    /// %1$@ 是文件夹，%2$@ 是出的错
+    pub read_failed_why: String,
+    pub dxmt_not_installed: String,
+    /// %@ 是图形后端的名字
+    pub graphics_unknown: String,
+    /// %@ 是日志文件
+    pub log_open_failed: String,
+    /// %1$@ 是第几版，%2$@ 是这一版做什么（[`Words::settings`]），%3$@ 是日志文件
+    pub setting_failed: String,
+    /// %@ 是那一条写入的参数
+    pub reg_not_mergeable: String,
+    /// %@ 是日志文件
+    pub reg_import_failed: String,
+    /// %@ 是日志文件
+    pub config_failed: String,
+    pub prefix_conflict: String,
+    /// %@ 是日志文件
+    pub log_create_failed: String,
+    /// %@ 是日志文件
+    pub wineboot_failed: String,
+    pub unlink_folders_failed: String,
+    pub gamepad_wait_failed: String,
+    pub stop_wait_failed: String,
+    /// %@ 是秒数
+    pub wait_timeout: String,
+    /// %@ 是日志文件
+    pub log_write_failed: String,
+    /// %@ 是 Wine 程序
+    pub start_failed: String,
+    /// %@ 是文件或文件夹
+    pub permission_failed: String,
+    pub no_version: String,
+    /// %@ 是退出码（被信号停掉的是退出的样子）
+    pub exit_code: String,
+    /// %@ 是秒数
+    pub stopped_after: String,
+    /// 找运行时时哪一个出了问题：%1$@ 是哪个（文件夹或运行时），%2$@ 是出的错
+    pub problem_at: String,
+    /// 每一版环境设置做什么（[`PREFIX_SETTINGS`] 的 `what`），按版本号：键是 `wine.setting.<版本>`，语言文件里没有的用代码里的中文
+    pub settings: std::collections::BTreeMap<u32, String>,
 }
 
 impl Default for Words {
@@ -368,6 +410,30 @@ impl Default for Words {
             index_failed: owned("建 GStreamer 插件索引失败（gst-inspect 退出码 %@）"),
             index_timeout: owned("建 GStreamer 插件索引超过 10 分钟没结束，已停止"),
             index_missing: owned("gst-inspect 运行完了，但没有生成 %@"),
+            entry_missing: owned("找不到 Wine 程序 %@"),
+            read_failed_why: owned("读取 %1$@ 失败：%2$@"),
+            dxmt_not_installed: owned("还没装 DXMT，先运行 keainie component install dxmt"),
+            graphics_unknown: owned("图形后端 %@ 还没实现，目前可以用 auto、dxmt、wined3d"),
+            log_open_failed: owned("打开日志 %@ 失败"),
+            setting_failed: owned("写入环境设置第 %1$@ 版（%2$@）失败，日志：%3$@"),
+            reg_not_mergeable: owned("不是能合并的注册表写入：%@"),
+            reg_import_failed: owned("导入注册表设置失败，日志：%@"),
+            config_failed: owned("写入环境显示、外壳或输入设置失败，日志：%@"),
+            prefix_conflict: owned("环境变量 WINEPREFIX 和所选环境不一致，请从环境的自定义变量中移除 WINEPREFIX"),
+            log_create_failed: owned("创建日志 %@ 失败"),
+            wineboot_failed: owned("wineboot 初始化环境失败，日志：%@"),
+            unlink_folders_failed: owned("把用户文件夹换成环境里的文件夹失败"),
+            gamepad_wait_failed: owned("等待手柄设置生效失败，请关闭环境里的程序后重试"),
+            stop_wait_failed: owned("等待环境里的程序退出失败"),
+            wait_timeout: owned("等了 %@ 秒还没结束"),
+            log_write_failed: owned("写日志 %@ 失败"),
+            start_failed: owned("启动 %@ 失败"),
+            permission_failed: owned("改不了 %@ 的权限"),
+            no_version: owned("wine --version 没有给出版本"),
+            exit_code: owned("退出码 %@"),
+            stopped_after: owned("超过 %@ 秒没结束，已停止"),
+            problem_at: owned("%1$@：%2$@"),
+            settings: PREFIX_SETTINGS.iter().map(|s| (s.rev, s.what.to_string())).collect(),
         }
     }
 }
@@ -380,12 +446,12 @@ pub fn discover(home: &Home, rosetta: bool) -> (Vec<WineRuntime>, Vec<String>) {
 
 /// 同 [`discover`]，版本说明和启动时的提示照 `words` 说
 pub fn discover_with(home: &Home, rosetta: bool, words: &Words) -> (Vec<WineRuntime>, Vec<String>) {
-    let (candidates, mut problems) = candidates(home);
+    let (candidates, mut problems) = candidates(home, words);
     let mut found = Vec::new();
     for c in candidates {
         match c.load(rosetta, true, words) {
             Ok(rt) => found.push(rt),
-            Err(e) => problems.push(format!("{}：{e:#}", c.label)),
+            Err(e) => problems.push(fill(&words.problem_at, &[&c.label, &format!("{e:#}")])),
         }
     }
     (found, problems)
@@ -406,13 +472,13 @@ pub fn find_with(
     run_version: bool,
     words: &Words,
 ) -> (Option<WineRuntime>, Vec<String>) {
-    let (candidates, mut problems) = candidates(home);
+    let (candidates, mut problems) = candidates(home, words);
     let mut usable = Vec::new();
     for c in candidates {
-        match c.needs_rosetta() {
+        match c.needs_rosetta(words) {
             Ok(needs) if needs && !rosetta => {}
             Ok(_) => usable.push(c),
-            Err(e) => problems.push(format!("{}：{e:#}", c.label)),
+            Err(e) => problems.push(fill(&words.problem_at, &[&c.label, &format!("{e:#}")])),
         }
     }
     let chosen = match wanted {
@@ -423,7 +489,9 @@ pub fn find_with(
         }
     };
     let rt = chosen.and_then(|c| {
-        c.load(rosetta, run_version, words).map_err(|e| problems.push(format!("{}：{e:#}", c.label))).ok()
+        c.load(rosetta, run_version, words)
+            .map_err(|e| problems.push(fill(&words.problem_at, &[&c.label, &format!("{e:#}")])))
+            .ok()
     });
     (rt, problems)
 }
@@ -439,11 +507,13 @@ struct Candidate {
 }
 
 impl Candidate {
-    fn needs_rosetta(&self) -> Result<bool> {
+    fn needs_rosetta(&self, words: &Words) -> Result<bool> {
         if !self.entry.is_file() {
-            bail!("找不到 Wine 程序 {}", self.entry.display());
+            bail!(fill(&words.entry_missing, &[&self.entry.display().to_string()]));
         }
-        Ok(macho::inspect(&self.entry).with_context(|| format!("读取 {} 失败", self.entry.display()))?.needs_rosetta())
+        let kind = macho::inspect(&self.entry)
+            .with_context(|| fill(&words.read_failed, &[&self.entry.display().to_string()]))?;
+        Ok(kind.needs_rosetta())
     }
 
     fn load(&self, rosetta: bool, run_version: bool, words: &Words) -> Result<WineRuntime> {
@@ -459,7 +529,7 @@ impl Candidate {
 }
 
 /// `KEAINIE_WINE` 指的（有的话）在最前，再是装好的，按文件夹名排序。只读说明文件。
-fn candidates(home: &Home) -> (Vec<Candidate>, Vec<String>) {
+fn candidates(home: &Home, words: &Words) -> (Vec<Candidate>, Vec<String>) {
     let mut found = Vec::new();
     let mut problems = Vec::new();
     if let Some(path) = std::env::var_os("KEAINIE_WINE").filter(|v| !v.is_empty()) {
@@ -472,16 +542,16 @@ fn candidates(home: &Home) -> (Vec<Candidate>, Vec<String>) {
             label: "KEAINIE_WINE".to_string(),
         });
     }
-    discover_installed(&home.runtimes(), &mut found, &mut problems);
+    discover_installed(&home.runtimes(), &mut found, &mut problems, words);
     (found, problems)
 }
 
-fn discover_installed(root: &Path, found: &mut Vec<Candidate>, problems: &mut Vec<String>) {
+fn discover_installed(root: &Path, found: &mut Vec<Candidate>, problems: &mut Vec<String>, words: &Words) {
     let rd = match std::fs::read_dir(root) {
         Ok(rd) => rd,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return,
         Err(e) => {
-            problems.push(format!("读取 {} 失败：{e}", root.display()));
+            problems.push(fill(&words.read_failed_why, &[&root.display().to_string(), &e.to_string()]));
             return;
         }
     };
@@ -491,9 +561,11 @@ fn discover_installed(root: &Path, found: &mut Vec<Candidate>, problems: &mut Ve
             Ok(e) => match std::fs::metadata(e.path()) {
                 Ok(m) if m.is_dir() => dirs.push(e.path()),
                 Ok(_) => {}
-                Err(err) => problems.push(format!("{}：{err}", e.path().display())),
+                Err(err) => {
+                    problems.push(fill(&words.problem_at, &[&e.path().display().to_string(), &err.to_string()]))
+                }
             },
-            Err(e) => problems.push(format!("{}：{e}", root.display())),
+            Err(e) => problems.push(fill(&words.problem_at, &[&root.display().to_string(), &e.to_string()])),
         }
     }
     dirs.sort();
@@ -501,7 +573,7 @@ fn discover_installed(root: &Path, found: &mut Vec<Candidate>, problems: &mut Ve
         match load_installed(&dir) {
             Ok(Some(c)) => found.push(c),
             Ok(None) => {}
-            Err(e) => problems.push(format!("{}：{e:#}", dir.display())),
+            Err(e) => problems.push(fill(&words.problem_at, &[&dir.display().to_string(), &format!("{e:#}")])),
         }
     }
 }
@@ -533,9 +605,9 @@ impl WineRuntime {
         words: &Words,
     ) -> Result<Self> {
         if !entry.is_file() {
-            bail!("找不到 Wine 程序 {}", entry.display());
+            bail!(fill(&words.entry_missing, &[&entry.display().to_string()]));
         }
-        let kind = macho::inspect(entry).with_context(|| format!("读取 {} 失败", entry.display()))?;
+        let kind = macho::inspect(entry).with_context(|| fill(&words.read_failed, &[&entry.display().to_string()]))?;
         let needs_rosetta = kind.needs_rosetta();
         let version = if needs_rosetta && !rosetta {
             // 没有 Rosetta 跑不了它，只能信说明文件里的版本。
@@ -547,7 +619,7 @@ impl WineRuntime {
                 .map(|v| fill(&words.version_not_run, &[v]))
                 .unwrap_or_else(|| fill(&words.version_unknown_not_run, &[]))
         } else {
-            probe_version(entry).unwrap_or_else(|e| fill(&words.version_unknown, &[&format!("{e:#}")]))
+            probe_version(entry, words).unwrap_or_else(|e| fill(&words.version_unknown, &[&format!("{e:#}")]))
         };
         Ok(Self {
             info: RuntimeInfo {
@@ -580,11 +652,11 @@ impl WineRuntime {
                     );
                 }
                 if !dxmt_ready {
-                    bail!("还没装 DXMT，先运行 keainie component install dxmt");
+                    bail!(self.words.dxmt_not_installed.clone());
                 }
                 Ok(GraphicsBackend::Dxmt)
             }
-            other => bail!("图形后端 {} 还没实现，目前可以用 auto、dxmt、wined3d", other.id()),
+            other => bail!(fill(&self.words.graphics_unknown, &[other.id()])),
         }
     }
 
@@ -641,7 +713,7 @@ impl WineRuntime {
             .create(true)
             .append(true)
             .open(log_path)
-            .with_context(|| format!("打开日志 {} 失败", log_path.display()))?;
+            .with_context(|| fill(&self.words.log_open_failed, &[&log_path.display().to_string()]))?;
         let addons = self.info.features.mono && self.info.features.gecko;
         for s in pending_settings(cfg.prefix_rev) {
             if s.needs_addons && !addons {
@@ -655,8 +727,9 @@ impl WineRuntime {
             } else {
                 let mut cmd = self.command(home, cfg)?;
                 cmd.args(s.args).stdout(log.try_clone()?).stderr(log.try_clone()?);
-                run_to_end(&mut cmd, Duration::from_secs(300)).with_context(|| {
-                    format!("写入环境设置第 {} 版（{}）失败，日志：{}", s.rev, s.what, log_path.display())
+                run_to_end(&mut cmd, Duration::from_secs(300), &self.words).with_context(|| {
+                    let what = self.words.settings.get(&s.rev).map_or(s.what, String::as_str);
+                    fill(&self.words.setting_failed, &[&s.rev.to_string(), what, &log_path.display().to_string()])
                 })?;
             }
             cfg.prefix_rev = s.rev;
@@ -668,7 +741,7 @@ impl WineRuntime {
     fn import_reg(&self, home: &Home, cfg: &EnvConfig, adds: &[Vec<String>], log_path: &Path) -> Result<()> {
         let mut text = String::from("Windows Registry Editor Version 5.00\r\n");
         for a in adds {
-            let entry = reg_add_entry(a).with_context(|| format!("不是能合并的注册表写入：{}", a.join(" ")))?;
+            let entry = reg_add_entry(a).with_context(|| fill(&self.words.reg_not_mergeable, &[&a.join(" ")]))?;
             text.push_str("\r\n");
             text.push_str(&entry);
         }
@@ -678,17 +751,17 @@ impl WineRuntime {
         let file = dir.join("keainie-init.reg");
         keainie_core::paths::check_managed_path(home.root(), &file)?;
         std::fs::create_dir_all(&dir)?;
-        std::fs::write(&file, text).with_context(|| format!("写入 {} 失败", file.display()))?;
+        std::fs::write(&file, text).with_context(|| fill(&self.words.write_failed, &[&file.display().to_string()]))?;
         let log = std::fs::OpenOptions::new()
             .create(true)
             .append(true)
             .open(log_path)
-            .with_context(|| format!("打开日志 {} 失败", log_path.display()))?;
+            .with_context(|| fill(&self.words.log_open_failed, &[&log_path.display().to_string()]))?;
         let mut cmd = self.command(home, cfg)?;
         cmd.args(["reg", "import", r"C:\windows\temp\keainie-init.reg"]).stdout(log.try_clone()?).stderr(log);
-        let done = run_to_end(&mut cmd, Duration::from_secs(60));
+        let done = run_to_end(&mut cmd, Duration::from_secs(60), &self.words);
         let _ = std::fs::remove_file(&file);
-        done.with_context(|| format!("导入注册表设置失败，日志：{}", log_path.display()))
+        done.with_context(|| fill(&self.words.reg_import_failed, &[&log_path.display().to_string()]))
     }
 
     /// `cfg.dpi` 和已经写进环境的不一样时写进去。写了返回 true，调用方负责保存配置。
@@ -700,7 +773,7 @@ impl WineRuntime {
             return Ok(false);
         }
         self.import_reg(home, cfg, &adds, log_path)
-            .with_context(|| format!("写入环境显示、外壳或输入设置失败，日志：{}", log_path.display()))?;
+            .with_context(|| fill(&self.words.config_failed, &[&log_path.display().to_string()]))?;
         cfg.retina_applied = cfg.retina;
         cfg.dpi_applied = cfg.dpi;
         cfg.shell_applied = cfg.shell;
@@ -777,7 +850,7 @@ impl WineRuntime {
             keainie_core::winpath::set_data_drive(prefix, &data, &home.runtimes())?;
             // 所有环境共用这份数据：设成只读，一个环境里的程序经 Z: 改不了别的环境要加载的 Gecko、Mono（顾问审查 e630e2d）
             if data_writable(&data) {
-                lock_data(&data)?;
+                lock_data_with(&data, &self.words)?;
             }
         }
         Ok(())
@@ -787,7 +860,7 @@ impl WineRuntime {
         let env_dir = home.env_dir(&cfg.name)?;
         let prefix = EnvConfig::prefix_dir(&env_dir);
         if cfg.env.get("WINEPREFIX").is_some_and(|p| Path::new(p) != prefix) {
-            bail!("环境变量 WINEPREFIX 和所选环境不一致，请从环境的自定义变量中移除 WINEPREFIX");
+            bail!(self.words.prefix_conflict.clone());
         }
         self.data_drive(home, &prefix)?;
         let mut cmd = Command::new(&self.info.entry);
@@ -856,7 +929,8 @@ impl Runtime for WineRuntime {
         // 初始化时 Wine 会打印大量信息（比如 Vulkan 扩展列表），写进日志，不刷屏。
         std::fs::create_dir_all(home.logs())?;
         let log_path = home.logs().join(format!("{}-init.log", cfg.name));
-        let log = std::fs::File::create(&log_path).with_context(|| format!("创建日志 {} 失败", log_path.display()))?;
+        let log = std::fs::File::create(&log_path)
+            .with_context(|| fill(&self.words.log_create_failed, &[&log_path.display().to_string()]))?;
         let to_log = |cmd: &mut Command| -> Result<()> {
             cmd.stdout(log.try_clone()?).stderr(log.try_clone()?);
             Ok(())
@@ -870,8 +944,8 @@ impl Runtime for WineRuntime {
         let mut boot = self.command(home, cfg)?;
         boot.arg("wineboot");
         to_log(&mut boot)?;
-        run_to_end(&mut boot, Duration::from_secs(300))
-            .with_context(|| format!("wineboot 初始化环境失败，日志：{}", log_path.display()))?;
+        run_to_end(&mut boot, Duration::from_secs(300), &self.words)
+            .with_context(|| fill(&self.words.wineboot_failed, &[&log_path.display().to_string()]))?;
         // Retina、固定设置里的注册表项、DPI 合成一次导入（每多启动一次 Wine 的程序约多 0.45 秒，B35）。
         let mut batch = vec![retina_args(cfg.retina)];
         cfg.prefix_rev = 0;
@@ -900,7 +974,7 @@ impl Runtime for WineRuntime {
         // 文稿、下载等文件夹不链到 Mac 上的真实文件夹，存档留在环境里（ADR 0040）。会话结束后再改。
         let prefix = EnvConfig::prefix_dir(&home.env_dir(&cfg.name)?);
         keainie_core::paths::check_managed_path(home.root(), &prefix.join("drive_c/users"))?;
-        folders::unlink_host_folders(&prefix).context("把用户文件夹换成环境里的文件夹失败")?;
+        folders::unlink_host_folders(&prefix).with_context(|| self.words.unlink_folders_failed.clone())?;
         // 不把整个 Mac 文件系统映射成 Z:，环境外的程序要用时只映射它所在的文件夹；
         // Z: 改成指向运行时的 share/wine，Gecko、Mono 靠它找到（ADR 0075）
         keainie_core::paths::check_managed_path(home.root(), &prefix.join("dosdevices"))?;
@@ -935,7 +1009,7 @@ impl Runtime for WineRuntime {
         }
         if restart {
             self.wait_idle(home, cfg, Duration::from_secs(15))
-                .context("等待手柄设置生效失败，请关闭环境里的程序后重试")?;
+                .with_context(|| self.words.gamepad_wait_failed.clone())?;
         }
         Ok(cfg.prefix_rev != before || config)
     }
@@ -954,8 +1028,8 @@ impl Runtime for WineRuntime {
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .status()
-            .with_context(|| format!("运行 {} 失败", server.display()))?;
-        self.wait_idle(home, cfg, Duration::from_secs(30)).context("等待环境里的程序退出失败")
+            .with_context(|| fill(&self.words.run_failed, &[&server.display().to_string()]))?;
+        self.wait_idle(home, cfg, Duration::from_secs(30)).with_context(|| self.words.stop_wait_failed.clone())
     }
 
     fn wait_idle(&self, home: &Home, cfg: &EnvConfig, limit: Duration) -> Result<()> {
@@ -977,7 +1051,7 @@ impl Runtime for WineRuntime {
                 let mut kill = Command::new(self.info.entry.with_file_name("wineserver"));
                 kill.env("WINEPREFIX", &prefix).arg("-k").stdout(Stdio::null()).stderr(Stdio::null());
                 // 这期间服务端自己退出了的话 -k 返回非零，不算错；结果看下一次扫描
-                let _ = run_to_end(&mut kill, left);
+                let _ = run_to_end(&mut kill, left, &self.words);
             },
             || {
                 std::thread::sleep(Duration::from_millis(100));
@@ -985,7 +1059,7 @@ impl Runtime for WineRuntime {
             },
         );
         if !gone {
-            bail!("等了 {} 秒还没结束", limit.as_secs());
+            bail!(fill(&self.words.wait_timeout, &[&limit.as_secs().to_string()]));
         }
         Ok(())
     }
@@ -1008,7 +1082,7 @@ impl Runtime for WineRuntime {
         // 输出不接 keainie 的：它留在后台拿着管道的写端，读的一方（Keainie.app）就等不到结束（ADR 0207）
         server.arg(format!("-p{}", cfg.linger)).stdout(Stdio::null()).stderr(Stdio::null());
         // 起不来（比如这时另一个刚起来）不要紧：wine 会照常自己起一个
-        Ok(run_to_end(&mut server, Duration::from_secs(10)).is_ok())
+        Ok(run_to_end(&mut server, Duration::from_secs(10), &self.words).is_ok())
     }
 
     fn launch(&self, home: &Home, cfg: &EnvConfig, req: &LaunchRequest) -> Result<Child> {
@@ -1069,13 +1143,13 @@ impl Runtime for WineRuntime {
                 .create(true)
                 .append(true)
                 .open(log)
-                .with_context(|| format!("创建日志 {} 失败", log.display()))?;
+                .with_context(|| fill(&self.words.log_create_failed, &[&log.display().to_string()]))?;
             use std::io::Write as _;
             f.write_all(self.log_header(home, cfg, req).as_bytes())
-                .with_context(|| format!("写日志 {} 失败", log.display()))?;
+                .with_context(|| fill(&self.words.log_write_failed, &[&log.display().to_string()]))?;
             cmd.stdout(f.try_clone()?).stderr(f);
         }
-        cmd.spawn().with_context(|| format!("启动 {} 失败", self.info.entry.display()))
+        cmd.spawn().with_context(|| fill(&self.words.start_failed, &[&self.info.entry.display().to_string()]))
     }
 }
 
@@ -1089,31 +1163,41 @@ pub fn data_writable(data: &Path) -> bool {
 /// 最后改它自己，中途失败下次还会重来。已经只读时什么也不做，返回 false。
 /// Wine 运行时不往这里写（实测所有装好的运行时，安装以后都没有改动过的文件）。删运行时前要先 `chmod -R u+w`。
 pub fn lock_data(data: &Path) -> Result<bool> {
+    lock_data_with(data, &Words::default())
+}
+
+/// 同 [`lock_data`]，出错照 `words` 说
+pub fn lock_data_with(data: &Path, words: &Words) -> Result<bool> {
     use std::os::unix::fs::PermissionsExt;
-    fn strip(p: &Path) -> Result<()> {
+    fn strip(p: &Path, words: &Words) -> Result<()> {
         let m = std::fs::symlink_metadata(p)?;
         if m.file_type().is_symlink() {
             return Ok(());
         }
         if m.is_dir() {
             for e in std::fs::read_dir(p)? {
-                strip(&e?.path())?;
+                strip(&e?.path(), words)?;
             }
         }
         let mut perm = m.permissions();
         perm.set_mode(perm.mode() & !0o222);
-        std::fs::set_permissions(p, perm).with_context(|| format!("改不了 {} 的权限", p.display()))
+        std::fs::set_permissions(p, perm).with_context(|| fill(&words.permission_failed, &[&p.display().to_string()]))
     }
     if !data_writable(data) {
         return Ok(false);
     }
-    strip(data)?;
+    strip(data, words)?;
     Ok(true)
 }
 
 /// [`lock_data`] 的反过来：`dir` 连同里面的东西都加上自己的写权限（删运行时、往 share/wine 里补东西之前，顾问审查 938a38e）。
 /// 符号链接不动。
 pub fn unlock_data(dir: &Path) -> Result<()> {
+    unlock_data_with(dir, &Words::default())
+}
+
+/// 同 [`unlock_data`]，出错照 `words` 说
+pub fn unlock_data_with(dir: &Path, words: &Words) -> Result<()> {
     use std::os::unix::fs::{MetadataExt, PermissionsExt};
     let m = std::fs::symlink_metadata(dir)?;
     // 多处共用同一个文件时，改权限会影响其它名字。只需父目录可写就能移走这里这一份。
@@ -1123,11 +1207,12 @@ pub fn unlock_data(dir: &Path) -> Result<()> {
     let mut perm = m.permissions();
     if perm.mode() & 0o200 == 0 {
         perm.set_mode(perm.mode() | 0o200);
-        std::fs::set_permissions(dir, perm).with_context(|| format!("改不了 {} 的权限", dir.display()))?;
+        std::fs::set_permissions(dir, perm)
+            .with_context(|| fill(&words.permission_failed, &[&dir.display().to_string()]))?;
     }
     if m.is_dir() {
         for e in std::fs::read_dir(dir)? {
-            unlock_data(&e?.path())?;
+            unlock_data_with(&e?.path(), words)?;
         }
     }
     Ok(())
@@ -1148,17 +1233,17 @@ pub fn version_lower(a: &[u32], b: &[u32]) -> bool {
     pad(a) < pad(b)
 }
 
-fn probe_version(entry: &Path) -> Result<String> {
+fn probe_version(entry: &Path, words: &Words) -> Result<String> {
     let out = Command::new(entry).arg("--version").stdin(Stdio::null()).output()?;
     let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
     if !out.status.success() || text.is_empty() {
-        bail!("wine --version 没有给出版本");
+        bail!(words.no_version.clone());
     }
     Ok(text)
 }
 
 /// 运行到结束，超时就杀掉。Wine 的初始化偶尔会卡在弹窗上，不能无限等。
-fn run_to_end(cmd: &mut Command, limit: Duration) -> Result<()> {
+fn run_to_end(cmd: &mut Command, limit: Duration, words: &Words) -> Result<()> {
     let mut child = cmd.stdin(Stdio::null()).spawn()?;
     let start = Instant::now();
     // 先密后疏：1 毫秒起翻倍到 100 毫秒。`wineserver -p30` 约 29 毫秒就返回，每次睡 100 毫秒的话冷启动要白等七十来毫秒（ADR 0210）
@@ -1166,14 +1251,15 @@ fn run_to_end(cmd: &mut Command, limit: Duration) -> Result<()> {
     loop {
         if let Some(status) = child.try_wait()? {
             if !status.success() {
-                bail!("退出码 {status}");
+                let code = status.code().map_or_else(|| status.to_string(), |c| c.to_string());
+                bail!(fill(&words.exit_code, &[&code]));
             }
             return Ok(());
         }
         if start.elapsed() > limit {
             let _ = child.kill();
             let _ = child.wait();
-            bail!("超过 {} 秒没结束，已停止", limit.as_secs());
+            bail!(fill(&words.stopped_after, &[&limit.as_secs().to_string()]));
         }
         std::thread::sleep(nap);
         nap = (nap * 2).min(Duration::from_millis(100));
@@ -1282,6 +1368,27 @@ mod tests {
         cfg.env
             .insert("WINEPREFIX".into(), EnvConfig::prefix_dir(&home.env_dir("game").unwrap()).display().to_string());
         assert!(rt.command(&home, &cfg).is_ok());
+
+        // 照交进来的字说（ADR 0213 第二十七轮）：英文的字报英文，默认是中文原文
+        cfg.env.insert("WINEPREFIX".into(), home.root().join("other").display().to_string());
+        let mut english = recording_runtime(home.root().join("record"));
+        english.words.prefix_conflict = "WINEPREFIX does not match".into();
+        assert_eq!(english.command(&home, &cfg).unwrap_err().to_string(), "WINEPREFIX does not match");
+        assert!(rt.command(&home, &cfg).unwrap_err().to_string().starts_with("环境变量 WINEPREFIX 和所选环境不一致"));
+    }
+
+    /// 等程序结束超时、退出码不是 0 时的话照交进来的字说（ADR 0213 第二十七轮）
+    #[test]
+    fn waiting_errors_follow_the_words() {
+        let mut words =
+            Words { exit_code: "exit code %@".into(), stopped_after: "stopped after %@ s".into(), ..Words::default() };
+        let failed = run_to_end(Command::new("/usr/bin/false").arg("x"), Duration::from_secs(10), &words);
+        assert_eq!(failed.unwrap_err().to_string(), "exit code 1");
+        let slow = run_to_end(Command::new("/bin/sleep").arg("5"), Duration::from_millis(200), &words);
+        assert_eq!(slow.unwrap_err().to_string(), "stopped after 0 s");
+        words = Words::default();
+        let failed = run_to_end(Command::new("/usr/bin/false").arg("x"), Duration::from_secs(10), &words);
+        assert_eq!(failed.unwrap_err().to_string(), "退出码 1");
     }
 
     /// 直接启动的 Chromium 程序：开关紧跟在程序名后面，日志开头写的参数也带着它（B96，ADR 0138）。
@@ -1665,10 +1772,10 @@ pwd
         std::fs::create_dir(&root).unwrap();
         let path = root.join("runtimes");
         let mut problems = Vec::new();
-        discover_installed(&path, &mut Vec::new(), &mut problems);
+        discover_installed(&path, &mut Vec::new(), &mut problems, &Words::default());
         assert!(problems.is_empty());
         std::fs::write(&path, b"").unwrap();
-        discover_installed(&path, &mut Vec::new(), &mut problems);
+        discover_installed(&path, &mut Vec::new(), &mut problems, &Words::default());
         assert_eq!(problems.len(), 1);
         assert!(problems[0].contains("runtimes"));
         std::fs::remove_dir_all(root).unwrap();

@@ -601,11 +601,14 @@
     关住时 `CGAssociateMouseAndMouseCursorPosition(false)` 只收移动量、底座夹好再 `CGWarpMouseCursorPosition`，**切走马上接回去、放开**。
     Mac 输入题加关住、藏、三次移动量、放开一段。窗口 458 / 540 → 508 / 614（新对 50 道，没有新错），Mac 输入 62 / 62 → 74 / 74，别的分数不变。
     **这一组底座 3 轮做完**：过关线「MessageBoxW 出错框有字、按钮能点」能弹、有字、能点、答对，图标也有了；画出来还没对过（区域和裁剪、ExtCreatePen 还没有），屏幕锁着。
-    **下一轮：主线**（这一组的第五轮，写五轮复盘）。照下面「下一个主线轮」：屏幕不锁先做 B119 实测；锁着就接着搬写死的中文（还剩 70 句：
-    装运行时出错 `install.rs` 37、准备环境和启动出错 `lib.rs` 31、`keainie_core::runtime` 2），第一条命令 `python3 -I tools/locale-move/left.py`。
-    **再下一组底座**：区域和裁剪（`CreateRectRgn`、`ExtSelectClipRgn`、`IntersectClipRect`、`GetRandomRgn`）、`ExtCreatePen`、`GetSysColorPen`、`SetCapture`，
+    **主线轮做过了**（ADR 0213 第二十七轮，屏幕还锁着）：准备环境、启动出错的话搬进语言文件（`wine.start.*` 23 个键、每一版环境设置的说明 `wine.setting.<版本>`），
+    英文里找运行时出问题那一行的冒号也对了；写死的中文 70 → 39 句，下一个主线轮搬 `install.rs`。
+    **下一轮起是新一组底座**（顾问 2026-12-15 建议，我同意：真游戏靠有名字的 mutex 防开两个、启动器和游戏靠有名字的 event、file mapping 握手）：
+    第一轮**有名字的对象跨进程**：event、mutex、semaphore、section 的 Create 和 Open（`NtOpenEvent`、`NtOpenMutant`、`NtOpenSemaphore`，现在只有 KnownDlls 的 `NtOpenSection`），
+    名字空间照 `\BaseNamedObjects`、`Local\`、`Global\`，挂在 ADR 0244 的共享表上，进程被 kill -9 时清掉；先出题，父子进程两边开、等、放，
+    看 ERROR_ALREADY_EXISTS、名字撞了别的类型、最后一个句柄关了名字没了。顺带 0287 的子进程两道（关住光标的状态跨进程）。
+    后面几轮：区域和裁剪（`CreateRectRgn`、`ExtSelectClipRgn`、`IntersectClipRect`、`GetRandomRgn`）、`ExtCreatePen`、`GetSysColorPen`、`SetCapture`，
     把出错框画出来读回对一遍；第一条命令先看窗口题还没做的清单（整轮检查输出文件夹里的 `window.todo`）。
-    过关用 Mac 输入题：锁住以后造鼠标移动（用假输入，不挪用户的真光标），读回 WM_INPUT、WM_MOUSEMOVE 的增量。
     第一条命令：`grep -n "FindExistingCursorIcon\|CreateCursorIcon\|SetCursorIconData" ~/.keainie/build/wine-cx/src/wine/dlls/user32/cursoricon.c | head`。
     再下一轮主线（3 轮底座配 1 轮主线），之后底座：区域和裁剪（CreateRectRgn、ExtSelectClipRgn、IntersectClipRect、GetRandomRgn）、ExtCreatePen、GetSysColorPen、
     鼠标捕获（SetCapture），然后 Mac 输入题加一条「出错框有字、点确定关掉」当过关线的另一半。
@@ -961,6 +964,13 @@
 - 2026-12-15（光标轮，ADR 0287，新一组第三轮）：题打出来的「状态」先想想跟不跟着跑题的机器走（CURSORINFO 的标志在没有鼠标的 CI 机器上一直是 2），
   这种不进题；两版只有一版能信的（2025 那台 SetCursorPos 不起作用）照能信的那版写、在 ADR 里写明。Mac 那边要碰真光标的（挪、断开、换样子）一律经
   `touches_real_cursor()` 一个开关，造假输入、不开窗口时都不碰，Mac 输入题就能在用户用着电脑时照样跑。
+- 2026-12-15（启动出错搬字轮，主线，ADR 0213 第二十七轮）：从命令行实际跑出错的话，这一轮试了三次才让 `runtime list` 报出来（清单文件名不对、读不出就不报）。
+  记下做法，下一轮照做：临时的 `KEAINIE_HOME` 里 `runtimes/broken/keainie-runtime.json` 拷一份装好的、id 改成 broken（Wine 程序不在）；`runtimes` 换成一个文件就是读不了；
+  `KEAINIE_LANGUAGE=en`、`zh-Hans` 各跑一次 `keainie runtime list`，输出里的临时路径换成 `<home>` 再比。
+- **五轮复盘**（装组件搬字、系统参数、出错框、光标图标、启动出错搬字）：① 窗口 438 / 498 → 508 / 614（新对 70 道，没有新错），Mac 输入 62 → 74 / 74（关住光标），
+  写死的中文 95 → 39 句；整卷 2046 / 2107、按调用 62 / 72、三角形、小游戏、管道、真程序不变。过关线「出错框有字、按钮能点」过了，画出来还没对。
+  ② 慢在一轮推几版题（系统参数五版、出错框四版、光标两版），第一版常常少问能分辨几种猜法的一行，或者问到跟着跑题机器走的值；屏幕一直锁着，画出来、光标的样子都没亲眼看。
+  ③ 改了：题拷自己改 exe 头开子进程并排比、上层功能先写同一条线程的小程序照「还没做」清单补、跟机器走的状态不进题、碰真光标的经一个开关。下次看：一轮推几版题（目标两版以内）。
 
 ## 每轮规矩
 - 每轮开头先看上一次推送的 CI：`gh run list -b main -L 3`，ci、smoke 红的先修再干新活（顾问 2026-12-14：ci 红了 30 来个提交没人发现，ADR 0235「后来」）；没分到机器的由 `requeue.yml` 自动再排（ADR 0031「后来」），answers-probe 分支探题时的红不用管。

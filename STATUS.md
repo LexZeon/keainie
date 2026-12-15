@@ -426,3 +426,4 @@
 | 2026-12-15 | 底座：系统参数 SystemParametersInfo、ForDpi 照真 Windows（消息字体 Segoe UI -12、ForDpi 照 DPI 乘除），子系统版本 6 以上的新程序窗口框和 SM_CXFRAME 照新的答；窗口 450 / 510 | [ADR 0285](docs/adr/0285-system-parameters.md) |
 | 2026-12-15 | 底座：出错框 MessageBoxW 能弹、有字、按钮能点；自带的 14 个类、找窗口、列窗口、GetWindow、桌面窗口照真 Windows；窗口 458 / 540 | [ADR 0286](docs/adr/0286-message-box.md) |
 | 2026-12-15 | 底座：光标和图标照真 Windows（系统光标、换光标、ShowCursor 计数、ClipCursor、DrawIconEx、WM_SETCURSOR），Mac 上换光标样子、关住时只收移动量、切走放开；窗口 508 / 614、Mac 输入 74 / 74 | [ADR 0287](docs/adr/0287-cursor-and-icon.md) |
+| 2026-12-15 | 主线：准备环境、启动出错的 31 句照用户的语言说（wine.start.*、每一版环境设置的说明 wine.setting.*），写死的中文 70 到 39 句；五轮复盘 | [ADR 0213](docs/adr/0213-ui-text-in-replaceable-language-files.md) |
