@@ -183,19 +183,23 @@ pub fn scan_code(vk: u8) -> (u16, bool) {
         0x70..=0x79 => u16::from(vk - 0x70) + 0x3B, // F1-F10
         0x7A => 0x57,                               // F11
         0x7B => 0x58,                               // F12
-        0x90 => 0x45,                               // VK_NUMLOCK
-        0x91 => 0x46,                               // VK_SCROLL
-        0xBA => 0x27,                               // ;
-        0xBB => 0x0D,                               // =
-        0xBC => 0x33,                               // ,
-        0xBD => 0x0C,                               // -
-        0xBE => 0x34,                               // .
-        0xBF => 0x35,                               // /
-        0xC0 => 0x29,                               // `
-        0xDB => 0x1A,                               // [
-        0xDC => 0x2B,                               // \
-        0xDD => 0x1B,                               // ]
-        0xDE => 0x28,                               // '
+        // F13-F24（文档「Keyboard Input Overview」的扫描码表）
+        0x7C..=0x86 => u16::from(vk - 0x7C) + 0x64,
+        0x87 => 0x76,
+        0xE2 => 0x56, // VK_OEM_102：102 键键盘左 Shift 右边那个
+        0x90 => 0x45, // VK_NUMLOCK
+        0x91 => 0x46, // VK_SCROLL
+        0xBA => 0x27, // ;
+        0xBB => 0x0D, // =
+        0xBC => 0x33, // ,
+        0xBD => 0x0C, // -
+        0xBE => 0x34, // .
+        0xBF => 0x35, // /
+        0xC0 => 0x29, // `
+        0xDB => 0x1A, // [
+        0xDC => 0x2B, // \
+        0xDD => 0x1B, // ]
+        0xDE => 0x28, // '
         _ => 0,
     };
     if plain != 0 {
@@ -467,7 +471,7 @@ mod tests {
 
     #[test]
     fn scan_codes_go_both_ways() {
-        for vk in [b'A', b'Z', b'0', b'5', 0x0D, 0x20, 0x70, 0x7B, 0x25, 0x2E, VK_RCONTROL] {
+        for vk in [b'A', b'Z', b'0', b'5', 0x0D, 0x20, 0x70, 0x7B, 0x7C, 0x86, 0x87, 0xE2, 0x25, 0x2E, VK_RCONTROL] {
             let (scan, extended) = scan_code(vk);
             assert_ne!(scan, 0, "{vk:#x}");
             // 分左右的反查回来是分左右的那个（消息里再换成不分左右的）
@@ -475,6 +479,8 @@ mod tests {
         }
         assert_eq!(key_of_scan(0x2A, false), VK_SHIFT);
         assert_eq!(key_of_scan(0x36, false), VK_RSHIFT);
+        // F13、F24、102 键那个键（文档的扫描码表）
+        assert_eq!((scan_code(0x7C), scan_code(0x87), scan_code(0xE2)), ((0x64, false), (0x76, false), (0x56, false)));
     }
 
     #[test]

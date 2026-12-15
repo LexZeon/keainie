@@ -1,0 +1,42 @@
+MacInput/origin	108,131
+MacInput/device	ok
+MacInput/01	key 0100:41:001e0001
+MacInput/02	char 0102:61
+MacInput/03	key 0101:41:c01e0001
+MacInput/04	key 0100:10:002a0001
+MacInput/05	key 0100:41:001e0001
+MacInput/06	char 0102:41
+MacInput/07	key 0101:41:c01e0001
+MacInput/08	key 0101:10:c02a0001
+MacInput/09	key 0104:12:20380001
+MacInput/10	key 0104:41:201e0001
+MacInput/11	char 0106:61
+MacInput/12	key 0105:41:e01e0001
+MacInput/13	key 0101:12:c0380001
+MacInput/14	key 0100:27:014d0001
+MacInput/15	key 0101:27:c14d0001
+MacInput/16	key 0100:d:001c0001
+MacInput/17	char 0102:d
+MacInput/18	key 0101:d:c01c0001
+MacInput/19	key 0100:53:001f0001
+MacInput/20	char 0102:73
+MacInput/21	key 0100:53:401f0001
+MacInput/22	char 0102:73
+MacInput/23	key 0101:53:c01f0001
+MacInput/24	key 0100:11:001d0001
+MacInput/25	key 0101:11:c01d0001
+MacInput/26	key 0100:10:00360001
+MacInput/27	key 0101:10:c0360001
+MacInput/28	mouse 0200:0:50,40
+MacInput/29	mouse 0201:1:50,40
+MacInput/30	mouse 0202:0:50,40
+MacInput/31	mouse 0200:0:60,45
+MacInput/32	mouse 0204:2:60,45
+MacInput/33	mouse 0205:0:60,45
+MacInput/34	mouse 0207:10:60,45
+MacInput/35	mouse 0208:0:60,45
+MacInput/36	wheel 120:0:60,45
+MacInput/37	wheel -120:0:60,45
+MacInput/38	wheel 360:0:60,45
+MacInput/state	shift=0000 menu=0001 a=0001 cursor=60,45
+END	ok

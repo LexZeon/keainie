@@ -497,10 +497,14 @@
     查下来底座的 Mac 主线程只转 CFRunLoop、从不取 NSEvent，底座里也没有「输入」。先出题 `w_input.h` 33 道（GitHub 的 Windows 是交互桌面，SendInput 进得去），
     真 Windows 2022、2025 一样；底座做了 SendInput、两份键的状态、光标、输入另排一队并合并移动和滚轮、TEB 里的消息时间和位置、ClientToScreen，
     33 道全对（改前 SendInput 答 0）。整卷 2046 / 2107、按调用 62 / 72 不变。开源游戏靶子的调研在 [real-game-targets.md](research/real-game-targets.md)，等用户点头下载（NEEDS_YOU 第 6 项）。
-    **下一轮：这一组第二轮，Mac 窗口的事件接进来**：主线程取 NSEvent（`nextEventMatchingMask` 再 `sendEvent`，公开的 AppKit），
-    按键（Mac 的 keyCode 换成扫描码、虚拟键）、鼠标、滚轮交给 ADR 0271 的同一条路。第一条命令：`grep -n "CFRunLoopRun" base/crates/host/src/*.rs`，
-    看主线程在哪转、窗口在哪建；先写 keyCode 对照表的测试，再用 computer use 对自己开的测试窗口按键验证。
-    之后：锁鼠标和相对移动（原始输入 WM_INPUT）、键盘布局、win32u.so 替身（OpenGL、Vulkan 的 unix 那一半，驱动表照顾问说的钉版本）、`timeBeginPeriod` 经过 ntdll。
+    **这一组第二轮：Mac 窗口的事件接进来**（[ADR 0272](adr/0272-mac-events-into-the-input-pipeline.md)）：主线程改转 AppKit 的事件循环，
+    键码（SDK 的 `kVK_*`）按美式键盘的位置换成虚拟键、扫描码，Option 当 Alt，一条输入线程交给 ADR 0271 那条路；TranslateMessage 认 Shift、Caps Lock、Ctrl。
+    新的自动题「Mac 输入」（`tools/nt-answers/macinput.sh`）：底座照脚本造 CGEvent 放进 AppKit 的队列，42 / 42，每轮都跑。整卷、按调用、窗口不变。
+    查出来普通（GDI）窗口在 Mac 上还没有窗口，现在只有 D3D 程序收得到键盘鼠标。
+    **下一轮：这一组第三轮，SetForegroundWindow、SetFocus、SetTimer**（三个都还答「没做」，游戏常用，`macinput.c` 因此只能用 PeekMessage 加 Sleep 转）。
+    第一条命令：`grep -n "fn activate\|fn set_focus\|NtUserSetTimer" base/crates/host/src/calls.rs`，先在 `w_input.h` 旁边出题（前台、焦点、计时器的答法），
+    再接到已有的 `activate`、`set_focus` 上；计时器照文档「SetTimer」放进队列（WM_TIMER 是取消息时才生成的低优先级消息）。
+    之后：普通窗口也建 Mac 那一半（GDI 上屏）、键盘布局（`UCKeyTranslate`）、锁鼠标和原始输入、win32u.so 替身、`timeBeginPeriod` 经过 ntdll。
     主线轮把 regfile 读文件出错的 6 句搬进了语言文件（ADR 0213 第十八轮，`core.regfile.error.*`，`read_file_with`、`parse_with`）：英文系统下坏的 .reg 报英文，中文和以前一字不差。新一组底座第一轮修了 Codex T-290 挑出的三处（ADR 0249「后来」：先删再清「正在删」、按名字找的前后看 `GONE`；带 FILE_DELETE_ON_CLOSE 的关了等别的打开；照 POSIX 删记在文件上）：整卷 1876 / 1937、按调用 60 / 69，share_all_delete_on_close 对了。第二轮见下一条。
     主线轮搬了运行日志的最后一行和开头的启动记录（ADR 0213 第十五、十六轮）：英文系统下标签和设置那一行都是英文，中文和以前一字不差；两头的框「==== Keainie 启动记录 ====」「==== 下面是程序的输出 ====」不翻，诊断按它们找，新旧日志都认得。主线轮做了注册表预览（ADR 0213 第十七轮）：提醒先按类别去重（`regfile::Risk`，十四类），再搬 30 个键，英文里没有中文了；下一个主线轮搬 regfile 读文件出错的那几句。这一组的主线轮做完了，下一轮回到底座（上面「下一组底座」第一轮）。
     三角形怎么跑：`mkdir -p tri && cp triangle.exe tri/ && ln -s ~/.keainie/components/keainie-dxmt-v0.81-k1/x86_64-windows/{d3d11,dxgi,winemetal}.dll tri/`，
@@ -783,6 +787,7 @@
 - **五轮复盘**（等待、文件数、时钟精度、替身第三批、pe 搬字）：① 整卷 2030 / 2090 → 2046 / 2107，按调用 62 / 71 → 62 / 72；1 毫秒的等待、睡眠空闲 1.25 → 1.03 毫秒，程序要了 1 毫秒精度时 12 核占满也是 1.02；底座能开的文件 256 → 上万；打印池、挂载管理的 unix 库装得上；T-270 搬完。
   ② 慢在三处：顾问指出的漏洞（文件数上限、timeBeginPeriod 在哪个 dll）是事后补的，设计时没先问「最坏要开多少」「到底是哪个 dll」；新一批题 compare.awk 不认、分数没动才发现；手册里下一轮的命令没跑过、写错了。③ 改了：流程日志加了「先算最坏」「先看导入表」两条，`new-batch.py` 自动接 compare.awk，`move.py` 只给源文件也能跑、认得换了键名的。
 - 2026-12-14（输入管道，ADR 0271）：round.sh 的「和上一轮比」以前只逐题比整卷，窗口题只给个总数；这一轮窗口多对了 2 道，一查是这台 Mac 少接了一个显示器（显示器个数、虚拟屏幕顶边），不是改出来的。现在窗口题也逐题比，跟着显示器变的一眼看得出。答题机「各运行两遍」以前把只打给人看的 info_ 行也比，2022 上系统时钟精度两遍之间会变，连着三次失败没人管；现在不比 info_。
+- 2026-12-14（Mac 事件轮，ADR 0272）：Mac 这一侧的功能以前只能靠人坐在屏幕前按，现在有每轮自动跑的题：底座照脚本造 CGEvent、`postEvent:` 放进自己的事件队列，走真键盘鼠标的同一条路，不碰真光标、不要辅助功能权限。查问题时先加临时打印找断在哪一段（这次一眼看出事件循环根本没起来：GDI 窗口没有 Mac 那一半），查完删掉再提交。
 
 ## 每轮规矩
 - 每轮开头先看上一次推送的 CI：`gh run list -b main -L 3`，ci、smoke 红的先修再干新活（顾问 2026-12-14：ci 红了 30 来个提交没人发现，ADR 0235「后来」）；没分到机器的由 `requeue.yml` 自动再排（ADR 0031「后来」），answers-probe 分支探题时的红不用管。

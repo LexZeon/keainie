@@ -46,3 +46,4 @@
   （Carbon 公开的 `TISCopyCurrentKeyboardLayoutInputSource` 加 `UCKeyTranslate`），接 Mac 键盘输入时和中文输入法那条主线一起做。
   `0x3001`、`WMCHAR_MAP_DISPATCHMESSAGE`、`win_proc_params` 的摆法都在 `wine.rs` 的对接表里，`NtUserMessageCall` 没核过版本（`wine_checked`）不答。
 - 2026-12-14 [ADR 0259](0259-window-rect-and-set-window-pos.md)：下一步做了，窗口客户区、SetWindowPos 改大小，小游戏 39 → 43 / 47。
+- 2026-12-14 [ADR 0272](0272-mac-events-into-the-input-pipeline.md)：有了真的按键状态，TranslateMessage 看这条线程看到的键：Shift、Caps Lock 换大小写和上档符号，只按 Ctrl 出控制字符；还是美式布局。

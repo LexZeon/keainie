@@ -407,3 +407,4 @@
 | 2026-12-14 | 底座：替身第三批，换路径的 ntdll_get_unix_file_name 过桥，挂载管理、打印池的 unix 库不缺了，winspool.so 装得上 | [ADR 0270](docs/adr/0270-unix-file-name-bridge.md) |
 | 2026-12-14 | 主线：读程序头出错的 8 句搬进语言文件，出错带类型，英文系统报英文，T-270 搬完了 | [ADR 0213](docs/adr/0213-ui-text-in-replaceable-language-files.md) |
 | 2026-12-14 | 底座：键盘、鼠标输入走一条路，SendInput 进输入队列，键的状态、光标、消息里的时间和位置照真 Windows，33 道新输入题全对，窗口 285 / 315 | [ADR 0271](docs/adr/0271-input-pipeline.md) |
+| 2026-12-14 | 底座：Mac 窗口里的键盘、鼠标进来了，主线程转 AppKit 的事件循环，一条输入线程交给输入管道，TranslateMessage 认 Shift、Caps Lock、Ctrl；新自动题 Mac 输入 42 / 42 | [ADR 0272](docs/adr/0272-mac-events-into-the-input-pipeline.md) |

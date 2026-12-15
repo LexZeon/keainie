@@ -1,0 +1,243 @@
+// SPDX-License-Identifier: LGPL-2.1-or-later
+//! Mac 窗口里的键盘、鼠标（ADR 0272）：主线程从 AppKit 取到事件（[`crate::cocoa`] 的事件循环），在这里换成 Windows 那边的说法，
+//! 交给一条专门的输入线程，由它走 ADR 0271 的同一条路（和程序自己的 SendInput 一样）。
+//!
+//! 为什么另开一条线程：走那条路要拿底座的几把锁（键盘、光标、窗口表、消息队列），而 Windows 的线程可能正拿着其中一把等主线程
+//! 建窗口、摆窗口（`on_main`）。主线程只往通道里放、从不等锁，就不会互相等死。真 Windows 也是一条专门的线程（原始输入线程）
+//! 把硬件的输入分给各个线程的队列。
+//!
+//! 键：Mac 的键码（苹果 SDK 公开的 `HIToolbox/Events.h` 的 `kVK_*`，按键的位置，不看键盘布局）先按美式键盘的位置换成
+//! Windows 的虚拟键，扫描码照 [`base_nt::input::scan_code`]（文档的扫描码表）。键盘布局（法式、德式这些）以后照布局换虚拟键。
+//! Option 当 Alt；Command 留给 Mac（Command 组合键不交给程序），以后可以设成 Windows 键或 Ctrl。
+
+use base_nt::input::{scan_code, Button};
+use std::sync::mpsc::{channel, Sender};
+use std::sync::OnceLock;
+
+/// 换好的一次输入
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum MacInput {
+    /// 一个键按下、松开：Mac 的键码
+    Key { code: u16, up: bool },
+    /// 光标挪到了 Windows 的屏幕坐标
+    Move { x: i32, y: i32 },
+    /// 鼠标键按下、松开，那一刻光标在 Windows 的屏幕坐标
+    Button { button: Button, up: bool, x: i32, y: i32 },
+    /// 滚轮：往前正，一格 120（文档「WM_MOUSEWHEEL」的 WHEEL_DELTA）
+    Wheel { delta: i32 },
+}
+
+/// Mac 的键码（`kVK_*`）换成分左右的虚拟键、扫描码、是不是扩展键；不交给程序的键（Command、Fn、音量、JIS 的几个）答 None
+pub fn key(code: u16) -> Option<(u8, u16, bool)> {
+    // 键码按 kVK_ 的值排，一个位置一个虚拟键（美式键盘）；0 是没有
+    #[rustfmt::skip]
+    const US: [u8; 0x80] = [
+        // 0x00 A S D F H G Z X C V §(ISO) B Q W E R
+        b'A', b'S', b'D', b'F', b'H', b'G', b'Z', b'X', b'C', b'V', 0xE2, b'B', b'Q', b'W', b'E', b'R',
+        // 0x10 Y T 1 2 3 4 6 5 = 9 7 - 8 0 ] O
+        b'Y', b'T', b'1', b'2', b'3', b'4', b'6', b'5', 0xBB, b'9', b'7', 0xBD, b'8', b'0', 0xDD, b'O',
+        // 0x20 U [ I P Return L J ' K ; \ , / N M .
+        b'U', 0xDB, b'I', b'P', 0x0D, b'L', b'J', 0xDE, b'K', 0xBA, 0xDC, 0xBC, 0xBF, b'N', b'M', 0xBE,
+        // 0x30 Tab Space ` Delete(退格) - Escape 右Command Command Shift CapsLock Option Control 右Shift 右Option 右Control Fn
+        0x09, 0x20, 0xC0, 0x08, 0, 0x1B, 0, 0, 0xA0, 0x14, 0xA4, 0xA2, 0xA1, 0xA5, 0xA3, 0,
+        // 0x40 F17 小键盘. - 小键盘* - 小键盘+ - Clear 音量+ 音量- 静音 小键盘/ 小键盘Enter - 小键盘- F18
+        0x80, 0x6E, 0, 0x6A, 0, 0x6B, 0, 0, 0, 0, 0, 0x6F, 0x0D, 0, 0x6D, 0x81,
+        // 0x50 F19 小键盘= 小键盘0-7 F20 小键盘8 9 ¥ _ 小键盘,
+        0x82, 0, 0x60, 0x61, 0x62, 0x63, 0x64, 0x65, 0x66, 0x67, 0x83, 0x68, 0x69, 0, 0, 0,
+        // 0x60 F5 F6 F7 F3 F8 F9 英数 F11 かな F13 F16 F14 - F10 菜单 F12
+        0x74, 0x75, 0x76, 0x72, 0x77, 0x78, 0, 0x7A, 0, 0x7C, 0x7F, 0x7D, 0, 0x79, 0x5D, 0x7B,
+        // 0x70 - F15 Help(Insert 的位置) Home PageUp 向前删除 F4 End F2 PageDown F1 左 右 下 上 -
+        0, 0x7E, 0x2D, 0x24, 0x21, 0x2E, 0x73, 0x23, 0x71, 0x22, 0x70, 0x25, 0x27, 0x28, 0x26, 0,
+    ];
+    /// 小键盘的 Enter：VK_RETURN，扫描码和大键盘的一样、带扩展位（文档的扫描码表）
+    const KEYPAD_ENTER: u16 = 0x4C;
+    let vk = *US.get(usize::from(code))?;
+    if vk == 0 {
+        return None;
+    }
+    if code == KEYPAD_ENTER {
+        return Some((vk, 0x1C, true));
+    }
+    let (scan, extended) = scan_code(vk);
+    Some((vk, scan, extended))
+}
+
+/// AppKit 的修饰键位（`NSEvent.h` 的 NSEventModifierFlag*）
+const SHIFT: u64 = 1 << 17;
+const CONTROL: u64 = 1 << 18;
+const OPTION: u64 = 1 << 19;
+const COMMAND: u64 = 1 << 20;
+
+/// `kVK_CapsLock`
+const CAPS_LOCK: u16 = 0x39;
+/// 左右两个修饰键的键码和它们共用的那一位：Shift、Control、Option、Command
+const MODIFIERS: [(u16, u16, u64); 4] =
+    [(0x38, 0x3C, SHIFT), (0x3B, 0x3E, CONTROL), (0x3A, 0x3D, OPTION), (0x37, 0x36, COMMAND)];
+
+/// 修饰键：AppKit 只给 flagsChanged（哪个键变了、变了以后的修饰键位），不说按下还是松开，这里记着每个键按没按着来分
+#[derive(Default, Debug)]
+pub struct Modifiers {
+    /// 按着的修饰键：第几位是哪个键码（修饰键的键码都小于 0x40）
+    down: u64,
+}
+
+impl Modifiers {
+    /// 一次 flagsChanged：答这次哪几个键按下、松开（键码、松开）。
+    /// - Caps Lock 每按一下 AppKit 只来一次（灯亮、灯灭各一次），Windows 那边是按下再松开，一起给。
+    /// - 别的：那一位没了，左右两个都算松开；那一位还在，这个键原来按着就是松开（另一边还按着），没按着就是按下
+    pub fn changed(&mut self, code: u16, flags: u64) -> Vec<(u16, bool)> {
+        if code == CAPS_LOCK {
+            return vec![(code, false), (code, true)];
+        }
+        let Some(&(left, right, bit)) = MODIFIERS.iter().find(|(l, r, _)| *l == code || *r == code) else {
+            return Vec::new();
+        };
+        let mut changes = Vec::new();
+        if flags & bit == 0 {
+            for side in [left, right] {
+                if self.down & 1 << side != 0 {
+                    self.down &= !(1 << side);
+                    changes.push((side, true));
+                }
+            }
+        } else {
+            let was = self.down & 1 << code != 0;
+            self.down ^= 1 << code;
+            changes.push((code, was));
+        }
+        changes
+    }
+
+    /// Command 按着：这时的按键留给 Mac
+    pub fn command(flags: u64) -> bool {
+        flags & COMMAND != 0
+    }
+}
+
+/// 滚轮：AppKit 的 `deltaY` 是行（带小数，滚得快时加速），Windows 一格 120。不够一个单位的留到下一次，慢慢滚也不会丢
+#[derive(Default, Debug)]
+pub struct Wheel {
+    rest: f64,
+}
+
+impl Wheel {
+    /// 这次转了 `lines` 行：答这次交给程序的量（可以是 0）
+    pub fn turn(&mut self, lines: f64) -> i32 {
+        let total = self.rest + lines * 120.0;
+        let whole = total.trunc();
+        self.rest = total - whole;
+        whole as i32
+    }
+}
+
+/// 输入线程做的：走 ADR 0271 那条路（底座起来时 [`set_sink`] 给）
+type Sink = Box<dyn Fn(MacInput) + Send + Sync>;
+static SINK: OnceLock<Sink> = OnceLock::new();
+/// 往输入线程送的通道，头一回有输入时开线程
+static SENDER: OnceLock<Option<Sender<MacInput>>> = OnceLock::new();
+
+/// 底座起来时给一次：输入线程拿到一次输入怎么做
+pub fn set_sink(sink: impl Fn(MacInput) + Send + Sync + 'static) {
+    let _ = SINK.set(Box::new(sink));
+}
+
+/// 主线程交一次输入，马上回来（不拿底座的锁）；还没给 [`set_sink`]、开不了线程时丢掉
+pub fn deliver(input: MacInput) {
+    let sender = SENDER.get_or_init(|| {
+        let (sender, receiver) = channel::<MacInput>();
+        std::thread::Builder::new()
+            .name("keainie-input".into())
+            .spawn(move || {
+                // 和 Mac 的主线程一样排（QOS_CLASS_USER_INTERACTIVE，`pthread/qos.h`）：按键、鼠标不该等
+                // 安全：只改这条线程自己的
+                unsafe { pthread_set_qos_class_self_np(0x21, 0) };
+                while let Ok(input) = receiver.recv() {
+                    if let Some(sink) = SINK.get() {
+                        sink(input);
+                    }
+                }
+            })
+            .ok()
+            .map(|_| sender)
+    });
+    if let Some(sender) = sender {
+        let _ = sender.send(input);
+    }
+}
+
+unsafe extern "C" {
+    fn pthread_set_qos_class_self_np(qos: u32, relative_priority: i32) -> i32;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use base_nt::input::{VK_LMENU, VK_LSHIFT, VK_RCONTROL, VK_RSHIFT};
+
+    /// 键码照苹果 SDK 的 `Events.h`，虚拟键、扫描码照美式键盘的同一个位置（文档的虚拟键表、扫描码表）
+    #[test]
+    fn mac_keys_become_the_key_in_the_same_place() {
+        assert_eq!(key(0x00), Some((b'A', 0x1E, false))); // kVK_ANSI_A
+        assert_eq!(key(0x0C), Some((b'Q', 0x10, false))); // kVK_ANSI_Q
+        assert_eq!(key(0x1D), Some((b'0', 0x0B, false))); // kVK_ANSI_0
+        assert_eq!(key(0x32), Some((0xC0, 0x29, false))); // kVK_ANSI_Grave：`
+        assert_eq!(key(0x24), Some((0x0D, 0x1C, false))); // kVK_Return
+        assert_eq!(key(0x4C), Some((0x0D, 0x1C, true))); // kVK_ANSI_KeypadEnter
+        assert_eq!(key(0x33), Some((0x08, 0x0E, false))); // kVK_Delete 是退格
+        assert_eq!(key(0x75), Some((0x2E, 0x53, true))); // kVK_ForwardDelete
+        assert_eq!(key(0x7B), Some((0x25, 0x4B, true))); // kVK_LeftArrow
+        assert_eq!(key(0x7E), Some((0x26, 0x48, true))); // kVK_UpArrow
+        assert_eq!(key(0x7A), Some((0x70, 0x3B, false))); // kVK_F1
+        assert_eq!(key(0x6D), Some((0x79, 0x44, false))); // kVK_F10
+        assert_eq!(key(0x69), Some((0x7C, 0x64, false))); // kVK_F13
+        assert_eq!(key(0x52), Some((0x60, 0x52, false))); // kVK_ANSI_Keypad0
+        assert_eq!(key(0x4B), Some((0x6F, 0x35, true))); // kVK_ANSI_KeypadDivide
+        assert_eq!(key(0x38), Some((VK_LSHIFT, 0x2A, false))); // kVK_Shift
+        assert_eq!(key(0x3C), Some((VK_RSHIFT, 0x36, false))); // kVK_RightShift
+        assert_eq!(key(0x3A), Some((VK_LMENU, 0x38, false))); // kVK_Option 当 Alt
+        assert_eq!(key(0x3E), Some((VK_RCONTROL, 0x1D, true))); // kVK_RightControl
+                                                                // Command、Fn、音量、Clear、JIS 的英数和かな：不交给程序
+        for code in [0x37, 0x36, 0x3F, 0x48, 0x47, 0x66, 0x68, 0x80, 0xFFFF] {
+            assert_eq!(key(code), None, "{code:#x}");
+        }
+        // 每个交给程序的键都有扫描码
+        for code in 0..0x80 {
+            if let Some((vk, scan, _)) = key(code) {
+                assert_ne!(scan, 0, "{code:#x} → {vk:#x}");
+            }
+        }
+    }
+
+    #[test]
+    fn modifiers_tell_down_from_up() {
+        let mut m = Modifiers::default();
+        // 左 Shift 按下、右 Shift 按下、左 Shift 松开（位还在）、右 Shift 松开（位没了）
+        assert_eq!(m.changed(0x38, SHIFT), [(0x38, false)]);
+        assert_eq!(m.changed(0x3C, SHIFT), [(0x3C, false)]);
+        assert_eq!(m.changed(0x38, SHIFT), [(0x38, true)]);
+        assert_eq!(m.changed(0x3C, 0), [(0x3C, true)]);
+        // 位没了：按着的都松开（少来了一次也对得上）
+        m.changed(0x3A, OPTION);
+        m.changed(0x3D, OPTION);
+        assert_eq!(m.changed(0x3A, 0), [(0x3A, true), (0x3D, true)]);
+        // Caps Lock：每次都是按下再松开
+        assert_eq!(m.changed(CAPS_LOCK, 1 << 16), [(CAPS_LOCK, false), (CAPS_LOCK, true)]);
+        assert_eq!(m.changed(CAPS_LOCK, 0), [(CAPS_LOCK, false), (CAPS_LOCK, true)]);
+        // 不是修饰键：什么都不变
+        assert!(m.changed(0x00, SHIFT).is_empty());
+        assert!(Modifiers::command(COMMAND | SHIFT) && !Modifiers::command(SHIFT));
+    }
+
+    #[test]
+    fn the_wheel_keeps_what_is_left() {
+        let mut w = Wheel::default();
+        assert_eq!(w.turn(1.0), 120);
+        assert_eq!(w.turn(-2.0), -240);
+        // 不够一个单位的留着：八次 1/64 行（每次 1.875）一共 15，最后不剩
+        let each: Vec<i32> = (0..8).map(|_| w.turn(1.0 / 64.0)).collect();
+        assert_eq!(each, [1, 2, 2, 2, 2, 2, 2, 2]);
+        assert_eq!(w.turn(0.0), 0);
+        // 往回滚也一样
+        assert_eq!(w.turn(-1.0 / 64.0), -1);
+    }
+}

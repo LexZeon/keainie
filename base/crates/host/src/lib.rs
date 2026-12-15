@@ -17,6 +17,7 @@ pub mod files;
 pub mod gdi;
 pub mod limits;
 pub mod load;
+pub mod mac_input;
 pub mod macdrv;
 pub mod main_thread;
 pub mod memory;

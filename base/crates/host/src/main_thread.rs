@@ -36,6 +36,14 @@ static MAIN_LOOP: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
 static SOURCE: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
 /// 开出去的那条线程做完了
 static FINISHED: AtomicBool = AtomicBool::new(false);
+/// AppKit 起来以后主线程转的事件循环（ADR 0272）
+struct Pump {
+    /// 一直取事件，[`finished`] 了才回来
+    run: fn(),
+    /// 让它马上从等事件里出来
+    wake: fn(),
+}
+static PUMP: OnceLock<Pump> = OnceLock::new();
 
 /// 这条线程是不是 Mac 的主线程
 pub fn is_main() -> bool {
@@ -133,11 +141,33 @@ fn serve_until_finished() {
         // 换过来以前排进来的：转起来先做
         (cf.signal)(source);
         while !FINISHED.load(Ordering::Acquire) {
-            (cf.run)();
+            match PUMP.get() {
+                Some(pump) => (pump.run)(),
+                None => (cf.run)(),
+            }
         }
     }
     SOURCE.store(null_mut(), Ordering::Release);
     MAIN_LOOP.store(null_mut(), Ordering::Release);
+}
+
+/// 在主线程上、AppKit 头一回起来时叫（ADR 0272）：以后主线程不转 CFRunLoopRun，转 `pump`（AppKit 的事件只有它去取才有，
+/// 不取的话窗口收不到键盘鼠标，过一会儿还算「没有响应」）。`pump` 一直取事件，[`finished`] 了才回来；`wake` 让它马上从等事件里出来。
+/// 交给主线程的事照样做：`pump` 取事件时转的 run loop 也在「通用」那组模式里，源挂在那儿。
+/// 换法：叫停现在转着的 run loop，[`serve_until_finished`] 的循环转回来就换成 `pump`
+pub fn use_event_pump(pump: fn(), wake: fn()) {
+    if !is_main() || PUMP.set(Pump { run: pump, wake }).is_err() {
+        return;
+    }
+    if let Some(cf) = core_foundation() {
+        // 安全：在主线程上叫它自己的 run loop
+        unsafe { (cf.stop)((cf.get_current)()) }
+    }
+}
+
+/// 开出去的线程做完了，主线程别再等（[`use_event_pump`] 的 `pump` 看它）
+pub fn finished() -> bool {
+    FINISHED.load(Ordering::Acquire)
 }
 
 /// 现在能不能碰 Cocoa 的东西：这就是 Mac 的主线程，或者主线程在等活、还没收工（ADR 0238）。
@@ -198,6 +228,10 @@ impl Drop for StopMain {
             if let Some(cf) = core_foundation() {
                 // 安全：在主线程上叫它自己的 run loop
                 unsafe { (cf.stop)((cf.get_current)()) }
+            }
+            // 转着 AppKit 的事件循环时，叫停 run loop 不一定让它回来（它会接着等事件），另外叫醒它
+            if let Some(pump) = PUMP.get() {
+                (pump.wake)();
             }
         }));
     }

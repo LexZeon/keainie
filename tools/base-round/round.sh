@@ -1,14 +1,14 @@
 #!/bin/bash
 # SPDX-License-Identifier: MIT
 # 底座一轮的检查，一条命令（ADR 0252）：先并行编（release、两种架构的测试和 clippy），再并行跑
-# 整卷、窗口题、三角形、小游戏、管道、真程序、两种架构的测试，最后打一页记分牌，和上一轮逐题比。
+# 整卷、窗口题、三角形、小游戏、Mac 真输入、管道、真程序、两种架构的测试，最后打一页记分牌，和上一轮逐题比。
 #
 # 用法：tools/base-round/round.sh <这一轮的工作文件夹> [上一轮的工作文件夹]
 #   KEAINIE_BASE_RT     运行时副本（必须，里面有 lib/wine/x86_64-windows/ntdll.dll）
 #   KEAINIE_BASE_KEEP   棘轮的底（answers.sh ratchet 用的 .keep.tsv，没有就不比棘轮）
 #   KEAINIE_BASE_REAL   真程序文件夹（默认 ~/.keainie/base/drive_c/real-programs）
 #   CARGO_TARGET_DIR    x86_64 的编译目录（默认 <工作文件夹>/target）；arm64 用仓库默认的
-#   ROUND_SKIP          不跑的几样，空格分开：whole window triangle game pipes real tests clippy
+#   ROUND_SKIP          不跑的几样，空格分开：whole window triangle game macinput pipes real tests clippy
 #   ROUND_TIME          跑完以后和上一轮的程序交替成对量快慢：名字,名字[:轮数]（量的时候别的都停了，不互相挤）
 #
 # 每样的输出在工作文件夹里（whole.tsv、window.out、real.tsv、tests-arm.txt……），记分牌也存一份 score.txt。
@@ -113,6 +113,9 @@ fi
 if ! skip game; then
     ("$repo/tools/nt-answers/game.sh" "$B" "$N" "$W/game" > "$W/game.txt" 2>&1) &
 fi
+if ! skip macinput; then
+    ("$repo/tools/nt-answers/macinput.sh" "$B" "$N" "$W/macinput" > "$W/macinput.txt" 2>&1) &
+fi
 if ! skip pipes; then
     (
         R="$RT/lib/wine/x86_64-windows"
@@ -153,6 +156,7 @@ ran=$(date +%s)
     [ -f "$W/window.out" ] && echo "窗口  $(awk -f "$here/wscore.awk" "$W/window.out" "$repo"/tools/nt-answers/window/windows-{2022,2025}.tsv)"
     [ -f "$W/triangle.txt" ] && echo "三角形  $(tail -1 "$W/triangle.txt")"
     [ -f "$W/game.txt" ] && echo "小游戏  $(grep -m1 '^小游戏' "$W/game.txt")"
+    [ -f "$W/macinput.txt" ] && echo "Mac 输入  $(grep -m1 '^Mac 输入' "$W/macinput.txt")"
     [ -f "$W/pipes.txt" ] && echo "管道  $(cat "$W/pipes.txt")"
     [ -f "$W/real.txt" ] && echo "真程序  $(grep -m1 '真程序' "$W/real.txt") $(grep '不对' "$W/real.txt" | tr '\n' ' ')"
     [ -f "$W/static.txt" ] && echo "静态检查（check.sh 里快的那几样）  $(tail -1 "$W/static.txt")"

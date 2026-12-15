@@ -107,6 +107,13 @@ pub fn run(ntdll: &Path, exe: &Path, mut start: Start) -> Result<Infallible, Err
         return Err(Error::Unsupported("有线程局部变量（TLS）的程序"));
     }
     let calls = Arc::new(Calls::<Mac, Current>::new(Current, MacPages::new()?));
+    // Mac 窗口里的键盘鼠标由输入线程交给它（ADR 0272）；进程里只有这一个
+    let weak = Arc::downgrade(&calls);
+    crate::mac_input::set_sink(move |input| {
+        if let Some(calls) = weak.upgrade() {
+            calls.mac_input(input);
+        }
+    });
     calls.watch_faults();
     let ntdll_path = ntdll;
     let ntdll = load::place(&calls, ntdll, |_| Err(Error::Unsupported("要从别的 dll 导入东西的 ntdll.dll")))?;
@@ -288,6 +295,13 @@ pub fn run_in_ntdll(
         return Err(Error::Unsupported("直接执行 dll"));
     }
     let calls = Arc::new(Calls::<Mac, Current>::new(Current, MacPages::new()?));
+    // Mac 窗口里的键盘鼠标由输入线程交给它（ADR 0272）；进程里只有这一个
+    let weak = Arc::downgrade(&calls);
+    crate::mac_input::set_sink(move |input| {
+        if let Some(calls) = weak.upgrade() {
+            calls.mac_input(input);
+        }
+    });
     let inherited = place_inherited(&calls, inherited)?;
     calls.watch_faults();
     let system = system_folder(ntdll)?;

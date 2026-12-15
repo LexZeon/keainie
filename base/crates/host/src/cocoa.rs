@@ -211,6 +211,8 @@ impl Window {
                 }
                 // 关窗口时不要自己放掉：我们持有它，丢掉时再放
                 with_bool(runtime, window, c"setReleasedWhenClosed:", false);
+                // 光标在窗口上挪也要事件（WM_MOUSEMOVE，ADR 0272）；AppKit 默认不给
+                with_bool(runtime, window, c"setAcceptsMouseMovedEvents:", true);
                 let text = object(runtime, class(runtime, c"NSString"), c"alloc");
                 let init = send::<extern "C" fn(Id, Id, *const u16, u64) -> Id>(runtime);
                 let text = init(text, sel(runtime, c"initWithCharacters:length:"), title.as_ptr(), title.len() as u64);
@@ -239,6 +241,11 @@ impl Window {
                 LAUNCHED.get_or_init(|| {
                     with_integer(runtime, application, c"setActivationPolicy:", 0);
                     object(runtime, application, c"finishLaunching");
+                    // 从此主线程转 AppKit 的事件循环，键盘鼠标才进得来（ADR 0272）
+                    crate::main_thread::use_event_pump(pump, wake);
+                    if let Some(script) = std::env::var_os("KEAINIE_BASE_FAKE_INPUT") {
+                        play_fake_input(script.into());
+                    }
                 });
                 with_object(runtime, window as Id, c"makeKeyAndOrderFront:", std::ptr::null_mut());
                 with_bool(runtime, application, c"activateIgnoringOtherApps:", true);
@@ -423,4 +430,290 @@ pub fn device_of(layer: Id) -> Id {
     let layer = layer as usize;
     // 安全：同上
     on_main(move |runtime| unsafe { object(runtime, layer as Id, c"device") as usize }).unwrap_or(0) as Id
+}
+
+/// `NSPoint` / `CGPoint`
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+struct Point {
+    x: f64,
+    y: f64,
+}
+
+/// `NSEvent.h` 的 NSEventType
+mod event_type {
+    pub const LEFT_DOWN: u64 = 1;
+    pub const LEFT_UP: u64 = 2;
+    pub const RIGHT_DOWN: u64 = 3;
+    pub const RIGHT_UP: u64 = 4;
+    pub const KEY_DOWN: u64 = 10;
+    pub const KEY_UP: u64 = 11;
+    pub const FLAGS_CHANGED: u64 = 12;
+    pub const APPLICATION_DEFINED: u64 = 15;
+    pub const SCROLL_WHEEL: u64 = 22;
+    pub const OTHER_DOWN: u64 = 25;
+    pub const OTHER_UP: u64 = 26;
+}
+
+/// 主线程的事件循环（ADR 0272，[`crate::main_thread::use_event_pump`]）：一个个取 AppKit 的事件（`nextEventMatchingMask:…`），
+/// 键盘、鼠标换好交给输入线程（[`take_event`]），要 AppKit 自己做的（拖标题栏、改大小、关窗口按钮、Command 组合键）再 `sendEvent:`。
+/// 每个事件包在自己的 autorelease pool 里；开出去的线程做完了就回来
+fn pump() {
+    let Some(runtime) = runtime() else { return };
+    // 安全：在主线程上；类、方法、常量照 AppKit、Foundation 的头文件，参数类型照方法的声明
+    unsafe {
+        let outer = object(runtime, class(runtime, c"NSAutoreleasePool"), c"new");
+        let application = object(runtime, class(runtime, c"NSApplication"), c"sharedApplication");
+        let until = object(runtime, class(runtime, c"NSDate"), c"distantFuture");
+        // NSDefaultRunLoopMode（Foundation 导出的 NSString 常量）
+        let mode = libc::dlsym(libc::RTLD_DEFAULT, c"NSDefaultRunLoopMode".as_ptr()).cast::<Id>();
+        if mode.is_null() {
+            object(runtime, outer, c"drain");
+            return;
+        }
+        let mode = mode.read();
+        let next = send::<extern "C" fn(Id, Id, u64, Id, Id, bool) -> Id>(runtime);
+        let next_event = sel(runtime, c"nextEventMatchingMask:untilDate:inMode:dequeue:");
+        while !crate::main_thread::finished() {
+            let pool = object(runtime, class(runtime, c"NSAutoreleasePool"), c"new");
+            // NSEventMaskAny 是 NSUIntegerMax
+            let event = next(application, next_event, u64::MAX, until, mode, true);
+            if !event.is_null() && take_event(runtime, event) {
+                with_object(runtime, application, c"sendEvent:", event);
+            }
+            object(runtime, pool, c"drain");
+        }
+        object(runtime, outer, c"drain");
+    }
+}
+
+/// 让 [`pump`] 马上从等事件里出来：放一个程序自己的事件（NSEventTypeApplicationDefined）到最前面。在主线程上叫
+fn wake() {
+    let Some(runtime) = runtime() else { return };
+    // 安全：在主线程上；方法照 `NSEvent.h`、`NSApplication.h` 的声明
+    unsafe {
+        let make = send::<extern "C" fn(Id, Id, u64, Point, u64, f64, i64, Id, i16, i64, i64) -> Id>(runtime);
+        let event = make(
+            class(runtime, c"NSEvent"),
+            sel(
+                runtime,
+                c"otherEventWithType:location:modifierFlags:timestamp:windowNumber:context:subtype:data1:data2:",
+            ),
+            event_type::APPLICATION_DEFINED,
+            Point::default(),
+            0,
+            0.0,
+            0,
+            std::ptr::null_mut(),
+            0,
+            0,
+            0,
+        );
+        if !event.is_null() {
+            let application = object(runtime, class(runtime, c"NSApplication"), c"sharedApplication");
+            send::<extern "C" fn(Id, Id, Id, bool)>(runtime)(
+                application,
+                sel(runtime, c"postEvent:atStart:"),
+                event,
+                true,
+            );
+        }
+    }
+}
+
+/// 一个事件：键盘、鼠标、滚轮换成 [`crate::mac_input::MacInput`] 交给输入线程；答还要不要交给 AppKit。
+/// 按键不交（没有哪个视图收，AppKit 会「嘟」一声），Command 组合键除外；鼠标照样交（标题栏、边框、按钮要它）
+///
+/// 安全：在主线程上，`event` 是取到的 NSEvent
+unsafe fn take_event(runtime: &Runtime, event: Id) -> bool {
+    use crate::mac_input::{deliver, MacInput, Modifiers, Wheel};
+    use base_nt::input::Button;
+    use event_type::*;
+    use std::sync::Mutex;
+    // 只有主线程碰
+    static MODIFIERS: Mutex<Option<Modifiers>> = Mutex::new(None);
+    static WHEEL: Mutex<Option<Wheel>> = Mutex::new(None);
+    let unsigned = |name: &CStr| send::<extern "C" fn(Id, Id) -> u64>(runtime)(event, sel(runtime, name));
+    let key_code = || send::<extern "C" fn(Id, Id) -> u16>(runtime)(event, sel(runtime, c"keyCode"));
+    let kind = unsigned(c"type");
+    match kind {
+        KEY_DOWN | KEY_UP => {
+            if Modifiers::command(unsigned(c"modifierFlags")) {
+                return true;
+            }
+            deliver(MacInput::Key { code: key_code(), up: kind == KEY_UP });
+            false
+        }
+        FLAGS_CHANGED => {
+            let changes = MODIFIERS
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .get_or_insert_with(Modifiers::default)
+                .changed(key_code(), unsigned(c"modifierFlags"));
+            for (code, up) in changes {
+                deliver(MacInput::Key { code, up });
+            }
+            false
+        }
+        1..=7 | 25..=27 => {
+            let (x, y) = screen_point(runtime, event);
+            let button = match kind {
+                LEFT_DOWN | LEFT_UP => Some(Button::Left),
+                RIGHT_DOWN | RIGHT_UP => Some(Button::Right),
+                // buttonNumber：0 左、1 右、2 中（`NSEvent.h`）；侧键以后做
+                OTHER_DOWN | OTHER_UP if unsigned(c"buttonNumber") == 2 => Some(Button::Middle),
+                _ => None,
+            };
+            match (kind, button) {
+                (LEFT_DOWN | RIGHT_DOWN | OTHER_DOWN, Some(button)) => {
+                    deliver(MacInput::Button { button, up: false, x, y })
+                }
+                (LEFT_UP | RIGHT_UP | OTHER_UP, Some(button)) => deliver(MacInput::Button { button, up: true, x, y }),
+                (LEFT_DOWN | RIGHT_DOWN | OTHER_DOWN | LEFT_UP | RIGHT_UP | OTHER_UP, None) => {}
+                // 挪、拖
+                _ => deliver(MacInput::Move { x, y }),
+            }
+            true
+        }
+        SCROLL_WHEEL => {
+            let lines = send::<extern "C" fn(Id, Id) -> f64>(runtime)(event, sel(runtime, c"deltaY"));
+            let delta = WHEEL
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .get_or_insert_with(Wheel::default)
+                .turn(lines);
+            if delta != 0 {
+                deliver(MacInput::Wheel { delta });
+            }
+            true
+        }
+        _ => true,
+    }
+}
+
+/// 鼠标事件在 Windows 屏幕坐标的哪一点：`locationInWindow` 在窗口里（没有窗口时就是屏幕上的），换到屏幕上，再上下翻过来
+///
+/// 安全：在主线程上，`event` 是鼠标事件
+unsafe fn screen_point(runtime: &Runtime, event: Id) -> (i32, i32) {
+    let at = send::<extern "C" fn(Id, Id) -> Point>(runtime)(event, sel(runtime, c"locationInWindow"));
+    let window = object(runtime, event, c"window");
+    let at = if window.is_null() {
+        at
+    } else {
+        send::<extern "C" fn(Id, Id, Point) -> Point>(runtime)(window, sel(runtime, c"convertPointToScreen:"), at)
+    };
+    (at.x.floor() as i32, (main_screen_height(runtime) - at.y).floor() as i32)
+}
+
+/// 测试用（ADR 0272）：环境变量 `KEAINIE_BASE_FAKE_INPUT` 给一个文件，头一个窗口摆出来以后照它一行行造事件，放进 AppKit 的事件队列，
+/// 和真的键盘鼠标走同一条路（[`pump`]、[`take_event`]、输入线程），不碰真的光标和别的程序。每行一件：
+/// - `wait <毫秒>`
+/// - `key <Mac 键码，十六进制> down|up`；`flags <Mac 键码> <修饰键位，十六进制>`（修饰键变了，flagsChanged）
+/// - `move <x> <y>`；`left|right|middle down|up <x> <y>`（Windows 屏幕坐标）
+/// - `wheel <行数>`
+///
+/// 事件用 CoreGraphics 公开的 `CGEventCreateKeyboardEvent`、`CGEventCreateMouseEvent`、`CGEventCreateScrollWheelEvent` 造，
+/// `+[NSEvent eventWithCGEvent:]` 换成 NSEvent，`-[NSApplication postEvent:atStart:]` 放进队列
+fn play_fake_input(script: std::path::PathBuf) {
+    let Ok(text) = std::fs::read_to_string(&script) else { return };
+    let lines: Vec<String> = text.lines().map(str::to_owned).collect();
+    let _ = std::thread::Builder::new().name("keainie-fake-input".into()).spawn(move || {
+        for line in lines {
+            let words: Vec<&str> = line.split_whitespace().collect();
+            match words.as_slice() {
+                ["wait", ms] => std::thread::sleep(std::time::Duration::from_millis(ms.parse().unwrap_or(0))),
+                [] => {}
+                _ => {
+                    let words: Vec<String> = words.iter().map(|w| (*w).to_owned()).collect();
+                    on_main(move |runtime| {
+                        // 安全：在主线程上；CoreGraphics、AppKit 公开的函数和方法
+                        unsafe { post_fake_event(runtime, &words) }
+                    });
+                }
+            }
+        }
+    });
+}
+
+/// 照一行造一个事件放进队列（[`play_fake_input`]）；看不懂的行不管
+///
+/// 安全：在主线程上
+unsafe fn post_fake_event(runtime: &Runtime, words: &[String]) {
+    type KeyboardEvent = unsafe extern "C" fn(*const c_void, u16, bool) -> *mut c_void;
+    type MouseEvent = unsafe extern "C" fn(*const c_void, u32, Point, u32) -> *mut c_void;
+    // 只给一个轮子：后面可变的参数一个也不带，照不可变参数的样子叫
+    type ScrollEvent = unsafe extern "C" fn(*const c_void, u32, u32, i32) -> *mut c_void;
+    type SetType = unsafe extern "C" fn(*mut c_void, u32);
+    type SetFlags = unsafe extern "C" fn(*mut c_void, u64);
+    type Release = unsafe extern "C" fn(*const c_void);
+    let find = |name: &CStr| libc::dlsym(libc::RTLD_DEFAULT, name.as_ptr());
+    let functions = [
+        c"CGEventCreateKeyboardEvent",
+        c"CGEventCreateMouseEvent",
+        c"CGEventCreateScrollWheelEvent",
+        c"CGEventSetType",
+        c"CGEventSetFlags",
+        c"CFRelease",
+    ]
+    .map(find);
+    if functions.iter().any(|f| f.is_null()) {
+        return;
+    }
+    let [keyboard, mouse, scroll, set_type, set_flags, release] = functions;
+    let hex = |w: &str| u64::from_str_radix(w.trim_start_matches("0x"), 16).ok();
+    let number = |w: &str| w.parse::<f64>().ok();
+    let words: Vec<&str> = words.iter().map(String::as_str).collect();
+    let event = match words.as_slice() {
+        ["key", code, state] => {
+            let Some(code) = hex(code) else { return };
+            std::mem::transmute::<*mut c_void, KeyboardEvent>(keyboard)(std::ptr::null(), code as u16, *state == "down")
+        }
+        ["flags", code, flags] => {
+            let (Some(code), Some(flags)) = (hex(code), hex(flags)) else { return };
+            let event =
+                std::mem::transmute::<*mut c_void, KeyboardEvent>(keyboard)(std::ptr::null(), code as u16, true);
+            if !event.is_null() {
+                // kCGEventFlagsChanged 是 12；修饰键位和 AppKit 的一样
+                std::mem::transmute::<*mut c_void, SetType>(set_type)(event, 12);
+                std::mem::transmute::<*mut c_void, SetFlags>(set_flags)(event, flags);
+            }
+            event
+        }
+        [button @ ("move" | "left" | "right" | "middle"), rest @ ..] => {
+            // CGEventType、CGMouseButton（`CGEventTypes.h`）：挪 5；左 1、2；右 3、4；别的键 25、26，中键是 2 号
+            let (kind, which, place) = match (*button, rest) {
+                ("move", place) => (5, 0, place),
+                ("left", ["down", place @ ..]) => (1, 0, place),
+                ("left", ["up", place @ ..]) => (2, 0, place),
+                ("right", ["down", place @ ..]) => (3, 1, place),
+                ("right", ["up", place @ ..]) => (4, 1, place),
+                ("middle", ["down", place @ ..]) => (25, 2, place),
+                ("middle", ["up", place @ ..]) => (26, 2, place),
+                _ => return,
+            };
+            let [Some(x), Some(y)] = [place.first(), place.get(1)].map(|w| w.and_then(|w| number(w))) else { return };
+            // CoreGraphics 的屏幕坐标也从主屏左上角往下算，和 Windows 一样
+            std::mem::transmute::<*mut c_void, MouseEvent>(mouse)(std::ptr::null(), kind, Point { x, y }, which)
+        }
+        ["wheel", lines] => {
+            let Some(lines) = number(lines) else { return };
+            // kCGScrollEventUnitLine 是 1，一个轮子
+            std::mem::transmute::<*mut c_void, ScrollEvent>(scroll)(std::ptr::null(), 1, 1, lines as i32)
+        }
+        _ => return,
+    };
+    if event.is_null() {
+        return;
+    }
+    let ns_event = with_object(runtime, class(runtime, c"NSEvent"), c"eventWithCGEvent:", event);
+    if !ns_event.is_null() {
+        let application = object(runtime, class(runtime, c"NSApplication"), c"sharedApplication");
+        send::<extern "C" fn(Id, Id, Id, bool)>(runtime)(
+            application,
+            sel(runtime, c"postEvent:atStart:"),
+            ns_event,
+            false,
+        );
+    }
+    std::mem::transmute::<*mut c_void, Release>(release)(event);
 }

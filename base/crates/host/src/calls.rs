@@ -2288,15 +2288,15 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if !self.memory.read(a.get(0), &mut bytes) {
             return Status(0);
         }
-        let (answer, posted) = base_nt::keyboard::translate(&base_nt::queue::Message::from_bytes(&bytes));
+        let message = base_nt::queue::Message::from_bytes(&bytes);
+        let thread = Self::thread_id();
+        let mut queues = self.queues.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let queue = queues.entry(thread).or_default();
+        // 按着的键看这条线程看到的（ADR 0272）
+        let (answer, posted) = base_nt::keyboard::translate(&message, queue.keys());
         if let Some(message) = posted {
-            let thread = Self::thread_id();
-            self.queues
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .entry(thread)
-                .or_default()
-                .post(message);
+            queue.post(message);
+            drop(queues);
             self.queue_changed.notify_all();
         }
         Status(u32::from(answer))
@@ -2373,12 +2373,35 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             return;
         }
         // 只给了不分左右的 Shift、Ctrl、Alt：照扫描码、扩展位定是哪一边（线程看到的键要分左右）
-        let key = Key { vk: side_of(vk, scan, extended), scan, extended, up: flags & KEY_UP != 0 };
+        self.press(Key { vk: side_of(vk, scan, extended), scan, extended, up: flags & KEY_UP != 0 });
+    }
+
+    /// 一次按键（分左右的虚拟键）：此刻的键先变，换成消息给键盘焦点。SendInput、Mac 的键盘都走这里
+    fn press(&self, key: base_nt::input::Key) {
         let (message, wparam, lparam) =
             self.keyboard.lock().unwrap_or_else(std::sync::PoisonError::into_inner).key(key);
         let target = self.key_target();
         if target != 0 {
             self.post_input(target, message, wparam, lparam, key.vk);
+        }
+    }
+
+    /// Mac 窗口里的一次输入（ADR 0272，在输入线程上，[`crate::mac_input`]）：和程序的 SendInput 走同一条路。
+    /// 鼠标键先把光标挪到按下的那一点（AppKit 的按键事件自己带着位置，前面不一定有挪的事件）
+    pub fn mac_input(&self, input: crate::mac_input::MacInput) {
+        use crate::mac_input::MacInput;
+        match input {
+            MacInput::Key { code, up } => {
+                if let Some((vk, scan, extended)) = crate::mac_input::key(code) {
+                    self.press(base_nt::input::Key { vk, scan, extended, up });
+                }
+            }
+            MacInput::Move { x, y } => self.move_cursor(x, y),
+            MacInput::Button { button, up, x, y } => {
+                self.move_cursor(x, y);
+                self.mouse_button(button, up);
+            }
+            MacInput::Wheel { delta } => self.wheel(delta),
         }
     }
 

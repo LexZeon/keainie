@@ -235,6 +235,7 @@
 | [0264](0264-processor-features.md) | 共享数据页里的处理器特性：和 CPU 有关的照 cpuid、XCR0 填，和 CPU 无关的照真 Windows 实测（DAZ 答 0），fail-fast 等会处理 int 0x29 再开。FAudio 不再调空指针，小游戏 46 → 47 / 47 | 已采纳 |
 | [0270](0270-unix-file-name-bridge.md) | 替身第三批：换路径的 `ntdll_get_unix_file_name` 过桥（底座在 unix.rs 单独接，用打开文件的同一套找法，名字 malloc 交回），挂载管理、打印池的 unix 库不缺了，winspool.so 装得上 | 已采纳 |
 | [0271](0271-input-pipeline.md) | 键盘、鼠标输入走一条路：SendInput 进输入队列，此刻的和线程看到的两份键的状态、光标、合并移动和滚轮、消息里的时间和位置照真 Windows（33 道新题全对）；Mac 窗口的事件下一轮接上 | 已采纳 |
+| [0272](0272-mac-events-into-the-input-pipeline.md) | Mac 窗口里的键盘、鼠标进来：主线程转 AppKit 的事件循环，键码按美式键盘的位置换成虚拟键和扫描码，一条输入线程交给 ADR 0271 那条路；TranslateMessage 认 Shift、Caps Lock、Ctrl；造事件的自动题「Mac 输入」42 / 42 | 已采纳 |
 | [0269](0269-timer-resolution.md) | 系统时钟的精度：照真 Windows 答 NtQueryTimerResolution、NtSetTimerResolution（17 道对 16）；程序要了 1 毫秒时，等得短的线程开 Mach 的时间约束调度（最多 4 条），12 核占满时 `Sleep(1)` 1.06～1.11 → 1.019 毫秒、最慢 1% 1.56～1.93 → 1.03，CPU 一样；`timeBeginPeriod` 还进不了 ntdll | 已采纳 |
 | [0268](0268-precise-timed-waits.md) | 带超时的等待也用不合并的定时器：`base_nt::wait` 定 `Sleeper` 接口，底座给每条线程一个 kqueue（定时器 NOTE_CRITICAL、叫醒 EVFILT_USER）；`WaitForSingleObject(…, 1)` 空闲 1.25 → 1.03 毫秒、占满 1.35 → 1.12，CPU 一样；后来：启动时把能打开的文件数抬高（访达开的进程只有 256），睡和等共用一个 kqueue | 已采纳 |
 | [0267](0267-precise-sleep.md) | `Sleep` 用 kqueue 不合并的定时器（NOTE_CRITICAL）：1 毫秒的睡空闲时平均 1.46 → 1.03 毫秒，12 核占满时 1.6 → 1.1，CPU 一样；时间约束调度等底座认得程序要 1 毫秒精度再开 | 已采纳 |

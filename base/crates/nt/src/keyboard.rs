@@ -7,10 +7,15 @@
 //! 「Virtual-Key Codes」（各键的号；VK_OEM_1 到 VK_OEM_7 写了美式键盘上是哪个键）。
 //! 真 Windows 2022、2025 的小游戏题 `Game/key_char`：投给自己的空格键，TranslateMessage 以后窗口过程收到 WM_CHAR 32。
 //!
-//! 现在只有美式布局、没有按住的键：底座还没有真的键盘输入，按键状态都是「没按」（`Game/key_state_after_post` 真 Windows 也是没按），
-//! 所以没有 Shift、Caps Lock、Ctrl 的换法，小键盘的数字（要看 Num Lock）、死键也还没做。
+//! 现在只有美式布局。按着的键看这条线程看到的（ADR 0272：有了真的键盘输入以后，取到按键消息时线程看到的键才变，
+//! TranslateMessage 换的正是刚取到的那条）：Shift、Caps Lock 换大小写和上档的符号，Ctrl 加字母是控制字符（1 到 26）。
+//! 小键盘的数字（要看 Num Lock）、死键、别的布局还没做。
 
+use crate::input::{Keys, VK_CONTROL, VK_MENU, VK_SHIFT};
 use crate::queue::Message;
+
+/// Caps Lock 键（文档「Virtual-Key Codes」的 VK_CAPITAL）
+const VK_CAPITAL: u8 = 0x14;
 
 /// 文档「WM_KEYDOWN」「WM_KEYUP」「WM_CHAR」「WM_SYSKEYDOWN」「WM_SYSKEYUP」「WM_SYSCHAR」
 pub const WM_KEYDOWN: u32 = 0x0100;
@@ -51,15 +56,81 @@ pub fn us_character(vk: u64) -> Option<u16> {
     Some(u16::from(c))
 }
 
-/// TranslateMessage 答什么、要投的字符消息：给的是那四种按键消息答 true；按下的键出字的，换成字符消息（lParam 原样）
-pub fn translate(message: &Message) -> (bool, Option<Message>) {
+/// 美式键盘按着 Shift 时上档的字符（数字键、符号键；字母另算）
+fn us_shifted(vk: u64) -> Option<u16> {
+    let c = match vk {
+        0x30 => b')',
+        0x31 => b'!',
+        0x32 => b'@',
+        0x33 => b'#',
+        0x34 => b'$',
+        0x35 => b'%',
+        0x36 => b'^',
+        0x37 => b'&',
+        0x38 => b'*',
+        0x39 => b'(',
+        0xBA => b':',
+        0xBB => b'+',
+        0xBC => b'<',
+        0xBD => b'_',
+        0xBE => b'>',
+        0xBF => b'?',
+        0xC0 => b'~',
+        0xDB => b'{',
+        0xDC => b'|',
+        0xDD => b'}',
+        0xDE => b'"',
+        _ => return us_character(vk),
+    };
+    Some(u16::from(c))
+}
+
+/// 美式键盘、按着 `keys` 里这些键时按下这个键出的字符：
+/// - 字母：Shift 和 Caps Lock（亮着）只有一个时大写；
+/// - 数字、符号：Shift 出上档的；
+/// - 只按着 Ctrl（没按 Alt）：字母出控制字符 1 到 26，`[` `\` `]` 出 27 到 29，回车出 10（换行），退格出 127，别的不出字
+pub fn us_character_with(vk: u64, keys: &Keys) -> Option<u16> {
+    let shift = keys.down(VK_SHIFT);
+    if keys.down(VK_CONTROL) {
+        if keys.down(VK_MENU) {
+            return None;
+        }
+        let c = match vk {
+            0x41..=0x5A => vk as u8 - 0x40,
+            0xDB => 0x1B,
+            0xDC => 0x1C,
+            0xDD => 0x1D,
+            0x0D => 0x0A,
+            0x08 => 0x7F,
+            _ => return None,
+        };
+        return Some(u16::from(c));
+    }
+    if (0x41..=0x5A).contains(&vk) {
+        let caps = keys.0[usize::from(VK_CAPITAL)] & 1 != 0;
+        return Some(u16::from(if shift != caps { vk as u8 } else { vk as u8 + (b'a' - b'A') }));
+    }
+    if shift {
+        us_shifted(vk)
+    } else {
+        us_character(vk)
+    }
+}
+
+/// TranslateMessage 答什么、要投的字符消息：给的是那四种按键消息答 true；按下的键出字的，换成字符消息（lParam 原样）。
+/// `keys` 是这条线程看到的键（[`us_character_with`]）
+pub fn translate(message: &Message, keys: &Keys) -> (bool, Option<Message>) {
     let character = match message.message {
         WM_KEYDOWN => WM_CHAR,
         WM_SYSKEYDOWN => WM_SYSCHAR,
         WM_KEYUP | WM_SYSKEYUP => return (true, None),
         _ => return (false, None),
     };
-    let posted = us_character(message.wparam).map(|c| Message { message: character, wparam: u64::from(c), ..*message });
+    let posted = us_character_with(message.wparam, keys).map(|c| Message {
+        message: character,
+        wparam: u64::from(c),
+        ..*message
+    });
     (true, posted)
 }
 
@@ -74,7 +145,7 @@ mod tests {
     /// 小游戏题：空格键换成 WM_CHAR 32，窗口、lParam、时间原样
     #[test]
     fn space_becomes_a_char() {
-        let (answer, posted) = translate(&key(WM_KEYDOWN, 0x20));
+        let (answer, posted) = translate(&key(WM_KEYDOWN, 0x20), &Keys::default());
         assert!(answer);
         assert_eq!(
             posted,
@@ -97,17 +168,55 @@ mod tests {
     #[test]
     fn keys_without_characters() {
         for vk in [0x10, 0x25, 0x70, 0x60] {
-            assert_eq!(translate(&key(WM_KEYDOWN, vk)), (true, None), "{vk:#x}");
+            assert_eq!(translate(&key(WM_KEYDOWN, vk), &Keys::default()), (true, None), "{vk:#x}");
         }
+    }
+
+    /// 按着的键（线程看到的）：Shift、Caps Lock 换大小写和上档，Ctrl 出控制字符，Ctrl+Alt 不出字
+    #[test]
+    fn shift_caps_lock_and_control() {
+        use crate::input::{VK_LCONTROL, VK_LMENU, VK_LSHIFT};
+        let with = |held: &[u8], caps: bool, vk: u64| {
+            let mut keys = Keys::default();
+            for &k in held {
+                keys.set(k, true);
+            }
+            if caps {
+                keys.set(VK_CAPITAL, true);
+                keys.set(VK_CAPITAL, false);
+            }
+            us_character_with(vk, &keys).map(|c| char::from_u32(u32::from(c)).unwrap())
+        };
+        assert_eq!(with(&[VK_LSHIFT], false, 0x41), Some('A'));
+        assert_eq!(with(&[], true, 0x41), Some('A'));
+        assert_eq!(with(&[VK_LSHIFT], true, 0x41), Some('a'));
+        assert_eq!(with(&[VK_LSHIFT], false, 0x31), Some('!'));
+        assert_eq!(with(&[], true, 0x31), Some('1'));
+        assert_eq!(with(&[VK_LSHIFT], false, 0xDE), Some('"'));
+        assert_eq!(with(&[VK_LSHIFT], false, 0x20), Some(' '));
+        assert_eq!(with(&[VK_LCONTROL], false, 0x41), Some('\u{1}'));
+        assert_eq!(with(&[VK_LCONTROL], false, 0x5A), Some('\u{1a}'));
+        assert_eq!(with(&[VK_LCONTROL], false, 0xDB), Some('\u{1b}'));
+        assert_eq!(with(&[VK_LCONTROL], false, 0x0D), Some('\n'));
+        assert_eq!(with(&[VK_LCONTROL], false, 0x31), None);
+        assert_eq!(with(&[VK_LCONTROL, VK_LMENU], false, 0x41), None);
+        // Alt+Shift+A 的 WM_SYSCHAR 是大写
+        let mut keys = Keys::default();
+        keys.set(VK_LSHIFT, true);
+        keys.set(VK_LMENU, true);
+        assert_eq!(translate(&key(WM_SYSKEYDOWN, 0x41), &keys).1.map(|m| m.wparam), Some(0x41));
     }
 
     /// 文档「TranslateMessage」：松开也答非零，不投；不是按键消息答 0；系统键换成 WM_SYSCHAR
     #[test]
     fn answers_follow_the_documentation() {
-        assert_eq!(translate(&key(WM_KEYUP, 0x20)), (true, None));
-        assert_eq!(translate(&key(WM_SYSKEYUP, 0x41)), (true, None));
-        assert_eq!(translate(&key(0x0200, 0x20)), (false, None));
-        assert_eq!(translate(&key(WM_CHAR, 0x20)), (false, None));
-        assert_eq!(translate(&key(WM_SYSKEYDOWN, 0x41)).1.map(|m| (m.message, m.wparam)), Some((WM_SYSCHAR, 97)));
+        assert_eq!(translate(&key(WM_KEYUP, 0x20), &Keys::default()), (true, None));
+        assert_eq!(translate(&key(WM_SYSKEYUP, 0x41), &Keys::default()), (true, None));
+        assert_eq!(translate(&key(0x0200, 0x20), &Keys::default()), (false, None));
+        assert_eq!(translate(&key(WM_CHAR, 0x20), &Keys::default()), (false, None));
+        assert_eq!(
+            translate(&key(WM_SYSKEYDOWN, 0x41), &Keys::default()).1.map(|m| (m.message, m.wparam)),
+            Some((WM_SYSCHAR, 97))
+        );
     }
 }
