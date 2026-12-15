@@ -321,7 +321,7 @@ static void q_timer(void)
         CloseHandle(h);
     }
 
-    /* 完成例程：能被叫醒地等时调一次，参数照给的；不能被叫醒的等计时器照样等到、例程不调，之后能被叫醒地等 0 时才调 */
+    /* 完成例程：能被叫醒地等时调一次，参数照给的；不能被叫醒的等计时器照样等到、例程不调，之后能被叫醒地等时才调 */
     h = CreateWaitableTimerW(NULL, TRUE, NULL);
     tm_apc_calls = 0;
     tm_apc_arg = NULL;
@@ -334,7 +334,9 @@ static void q_timer(void)
     ok = SetWaitableTimer(h, &due, 0, tm_apc, NULL, FALSE);
     w1 = WaitForSingleObject(h, 2000);
     count = tm_apc_calls;
-    w2 = SleepEx(0, TRUE);
+    /* 计时器先触发、例程稍后才排进线程的队列：等 0 毫秒有时赶在前面（main 上两遍答得不一样过一次，ADR 0294「后来」），
+       所以能被叫醒地等最多 200 毫秒，排进来了马上返回 192 */
+    w2 = SleepEx(200, TRUE);
     SAY("NtSetTimer/apc_not_alertable", "ok=%d wait=%lX calls_before=%d sleep=%lu calls_after=%ld", ok, w1, count, w2, tm_apc_calls);
     /* 取消以后还没送的例程不送 */
     tm_apc_calls = 0;

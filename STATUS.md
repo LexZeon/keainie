@@ -438,3 +438,4 @@
 | 2026-12-15 | 出题程序崩了时也打出崩的那一遍答到哪（answers 在 Server 2025 偶尔崩一次 C0000005，记进困难地图）；分数不变 | [ADR 0293](docs/adr/0293-keyboard-layout-and-thread-alerts.md) |
 | 2026-12-15 | 底座：按句柄查文件的其余几类和卷的序列号、文件系统名字（真游戏乙 DOOM Retro 不再找不到数据文件，跑到标题画面，画面位置还不对）；整卷 2253 / 2316、按调用 69 / 82，别的不变 | [ADR 0294](docs/adr/0294-file-information-by-handle.md) |
 | 2026-12-15 | 出题程序判没写看整段（修 answers 偶尔两遍不一样）；查到乙走 GDI 是 DXMT 的 SetRotation 没做、SDL2 退回软件渲染，下一轮补；分数不变 | [ADR 0294](docs/adr/0294-file-information-by-handle.md) |
+| 2026-12-15 | 计时器完成例程那道题等的时候给个上限（修 answers 偶尔两遍不一样）；分数不变 | [ADR 0294](docs/adr/0294-file-information-by-handle.md) |
