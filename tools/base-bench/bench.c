@@ -16,6 +16,8 @@
  * 不改冷启动那一项（`bench.exe start` 照旧只有 kernel32、ntdll）。
  * 「BitBlt_dib_1080p」：软件渲染每帧的那一拷（ADR 0281）：1920×1080 的 32 位 DIB section 整块 SRCCOPY 到一样大的兼容位图，
  * 都在内存 DC 里，不开窗口（上屏那一段 ADR 0277 量过）。gdi32 也是到量的时候才装；一次几毫秒，一批 20 次。
+ * 「StretchDIBits_540to1080」：游戏把 960×540 的一帧画在自己的内存里、放大两倍上屏（ADR 0282）：32 位从上往下的 DIB，
+ * StretchDIBits 到 1920×1080 的兼容位图（内存 DC，不开窗口），默认的缩放方式；一批 20 次。
  * 另有一种「编号不存在的调用」：照 ntdll 入口的样子直接调 0x7ffe1000 里写着的函数，编号 0xfff 两边都没有，
  * 量的是进出一次、什么都不做的固定开销（ADR 0208）。
  */
@@ -159,6 +161,13 @@ static void measure(const char *name, void (*one)(void)) { measure_batch(name, o
 static HDC blt_from, blt_to;
 static BOOL (WINAPI *pBitBlt)(HDC, int, int, int, int, HDC, int, int, DWORD);
 static void blt_dib(void) { last = pBitBlt(blt_to, 0, 0, 1920, 1080, blt_from, 0, 0, SRCCOPY) ? 0 : -1; }
+static int (WINAPI *pStretchDIBits)(HDC, int, int, int, int, int, int, int, int, const void *, const BITMAPINFO *, UINT, DWORD);
+static BITMAPINFO stretch_info;
+static void *stretch_bits;
+static void stretch_dib(void)
+{
+    last = pStretchDIBits(blt_to, 0, 0, 1920, 1080, 0, 0, 960, 540, stretch_bits, &stretch_info, DIB_RGB_COLORS, SRCCOPY) ? 0 : -1;
+}
 
 int main(int argc, char **argv)
 {
@@ -287,6 +296,31 @@ int main(int argc, char **argv)
                 measure_batch("BitBlt_dib_1080p", blt_dib, 20);
             } else printf("BitBlt_dib_1080p\t-\t建不了位图\n");
         } else printf("BitBlt_dib_1080p\t-\t找不到入口\n");
+    }
+    if (wanted("StretchDIBits_540to1080")) {
+        HMODULE gdi32 = LoadLibraryW(L"gdi32.dll");
+        HDC (WINAPI *pCreateCompatibleDC)(HDC) = gdi32 ? (void *)GetProcAddress(gdi32, "CreateCompatibleDC") : NULL;
+        HBITMAP (WINAPI *pCreateCompatibleBitmap)(HDC, int, int) = gdi32 ? (void *)GetProcAddress(gdi32, "CreateCompatibleBitmap") : NULL;
+        HGDIOBJ (WINAPI *pSelectObject)(HDC, HGDIOBJ) = gdi32 ? (void *)GetProcAddress(gdi32, "SelectObject") : NULL;
+        pStretchDIBits = gdi32 ? (void *)GetProcAddress(gdi32, "StretchDIBits") : NULL;
+        stretch_bits = HeapAlloc(GetProcessHeap(), 0, 960 * 540 * 4);
+        if (pCreateCompatibleDC && pCreateCompatibleBitmap && pSelectObject && pStretchDIBits && stretch_bits) {
+            HBITMAP ddb;
+            memset(stretch_bits, 0x5a, 960 * 540 * 4);
+            memset(&stretch_info, 0, sizeof stretch_info);
+            stretch_info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+            stretch_info.bmiHeader.biWidth = 960;
+            stretch_info.bmiHeader.biHeight = -540;
+            stretch_info.bmiHeader.biPlanes = 1;
+            stretch_info.bmiHeader.biBitCount = 32;
+            stretch_info.bmiHeader.biCompression = BI_RGB;
+            blt_to = pCreateCompatibleDC(NULL);
+            ddb = pCreateCompatibleBitmap(blt_to, 1920, 1080);
+            if (ddb) {
+                pSelectObject(blt_to, ddb);
+                measure_batch("StretchDIBits_540to1080", stretch_dib, 20);
+            } else printf("StretchDIBits_540to1080\t-\t建不了位图\n");
+        } else printf("StretchDIBits_540to1080\t-\t找不到入口\n");
     }
 
     if (key) { RegDeleteKeyW(HKEY_CURRENT_USER, L"Software\\KeainieBench"); RegCloseKey((HKEY)key); }

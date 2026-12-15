@@ -655,6 +655,14 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             "NtGdiBitBlt" => Self::bit_blt,
             "NtGdiFlush" => Self::gdi_flush,
             "NtGdiGetAndSetDCDword" => Self::get_and_set_dc_dword,
+            // 缩放拷贝、程序内存的像素直接画、读回像素（ADR 0282）
+            "NtGdiStretchBlt" => Self::stretch_blt,
+            "NtGdiStretchDIBitsInternal" => Self::stretch_dibits,
+            "NtGdiSetDIBitsToDeviceInternal" => Self::set_dibits_to_device,
+            "NtGdiGetDIBitsInternal" => Self::get_dibits,
+            "NtGdiGetBitmapBits" => Self::get_bitmap_bits,
+            "NtGdiSetBitmapBits" => Self::set_bitmap_bits,
+            "NtGdiCreateDIBitmapInternal" => Self::create_dibitmap,
             _ => return None,
         })
     }

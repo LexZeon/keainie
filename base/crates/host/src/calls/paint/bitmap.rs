@@ -14,6 +14,8 @@ use base_nt::paint::{color, pixel, uses_pattern, uses_source};
 
 use super::*;
 
+mod stretch;
+
 thread_local! {
     /// BitBlt 读来源用的缓冲：一次几 MB，每条线程留一块接着用
     static SCRATCH: std::cell::RefCell<Vec<u32>> = const { std::cell::RefCell::new(Vec::new()) };
@@ -575,20 +577,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 return;
             }
             self.read_pixels_into(from, offset(&r, shift_x, shift_y), source);
-            match (Self::is_mono(&from), Self::is_mono(&target)) {
-                (true, false) => {
-                    let text = pixel(self.attr_color(dst, crate::wine::dc_attr::TEXT_COLOR));
-                    let back = pixel(self.attr_color(dst, crate::wine::dc_attr::BACKGROUND_COLOR));
-                    source.iter_mut().for_each(|p| *p = if *p & 0x00ff_ffff == 0 { text } else { back });
-                }
-                (false, true) => {
-                    let back = pixel(self.attr_color(&src, crate::wine::dc_attr::BACKGROUND_COLOR)) & 0x00ff_ffff;
-                    source
-                        .iter_mut()
-                        .for_each(|p| *p = if *p & 0x00ff_ffff == back { 0xffff_ffff } else { 0xff00_0000 });
-                }
-                _ => {}
-            }
+            self.convert_source(dst, &src, &from, &target, source);
         } else {
             r = intersect(&r, &bounds);
             if is_empty(&r) {
@@ -603,6 +592,23 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             if !dst.painting {
                 self.present(top);
             }
+        }
+    }
+
+    /// 来源和目标一个单色一个彩色时换颜色（文档「BitBlt」）：单色来源画到彩色上，黑的成目标 DC 的文字颜色、白的成背景颜色；
+    /// 彩色来源画到单色上，和来源 DC 背景颜色一样的成白、别的成黑
+    fn convert_source(&self, dst: &Dc, src: &Dc, from: &Target, target: &Target, source: &mut [u32]) {
+        match (Self::is_mono(from), Self::is_mono(target)) {
+            (true, false) => {
+                let text = pixel(self.attr_color(dst, crate::wine::dc_attr::TEXT_COLOR));
+                let back = pixel(self.attr_color(dst, crate::wine::dc_attr::BACKGROUND_COLOR));
+                source.iter_mut().for_each(|p| *p = if *p & 0x00ff_ffff == 0 { text } else { back });
+            }
+            (false, true) => {
+                let back = pixel(self.attr_color(src, crate::wine::dc_attr::BACKGROUND_COLOR)) & 0x00ff_ffff;
+                source.iter_mut().for_each(|p| *p = if *p & 0x00ff_ffff == back { 0xffff_ffff } else { 0xff00_0000 });
+            }
+            _ => {}
         }
     }
 

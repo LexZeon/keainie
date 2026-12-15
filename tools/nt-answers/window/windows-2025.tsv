@@ -401,6 +401,26 @@ Window/memdc_negative	width=1 FFFFFF,FFFFFF,FFFFFF,FFFFFF,1,2,FFFFFF,FFFFFF heig
 Window/memdc_dib_more	small=32 between=32 fields=0,0,0 section=0 offset=0 pels=0,0 used=0,0 planes=1 d24=1 104 3x2,12,24 image=24 read=332211 row1=EFCDAB,00 right=000000
 Window/memdc_delete	selected=1 still=1 dc=1 after_dc=1 dc2=1 kept=1 reselect=1 unselected=1 rest=11011111
 Window/memdc_delete_dc	by_object=1 after=3 by_dc=0 last=3 null_dc=1
+Window/stretch_mode	default=1 prev=1 now=3 half=3 back=4 after=3
+Window/stretch_mode_bad	zero=3,0 five=0,0 after=5
+Window/stretch_wide	16=1:0011223344556677?[FFFFFFFF] 12=1:011233455677. 5=1:02457. 3=1:146. 1=1:4. 3to8=1:00011222. 5to7=1:1223445.
+Window/stretch_pick	2to1=1:0 3to1=1:1 4to1=1:2 8to1=1:4 3to2=1:01 4to2=1:13 5to2=1:13 5to3=1:024 6to4=1:0235 7to3=1:135 8to3=1:146 8to5=1:02457 8to7=1:0123456 7to2=1:15 tall=1111:0,012,2,01 left=1:112233. left_shrink=1:467.
+Window/stretch_combine_1	2to1=1:30F010 3to1=1:30D000 3to2=1:30F010,37DC28 5to2=1:30D000,048040 8to3=1:30D000,048040,520880 4to2=1:30D000,048040
+Window/stretch_combine_2	2to1=1:30F010 3to1=1:37FC38 3to2=1:30F010,37DC28 5to2=1:37FC38,7FFC58 8to3=1:37FC38,7FFC78,5BFCA8 4to2=1:37FC38,7FFC58
+Window/stretch_halftone	4to1=1:60556B 4to2=1:8F73AB,32372B 4to3=1:5F22DC,BCDA54,050111 pairs=11111:7F6996,414140,8A4798,C08040,C08040,8F73AB,32372B,C08040,C08040
+Window/stretch_mirror	dst8=1:.76543210. dst7=1:76543210.. src=1:7654321... both=1:01234567..
+Window/stretch_tall	ok=111 4to7=0012233. 4to3=012. flip=.3210.
+Window/stretch_shrink	1=11:550FF0,000330,000000 2=11:550FF0,FFCFFC,838281 3=11:550FF0,AAC33C,030201 4=11:7F6996,8F73AB,32372B
+Window/stretch_up_modes	1=1:550FF0,550FF0,AAC33C,AAC33C 2=1:550FF0,550FF0,AAC33C,AAC33C 3=1:550FF0,550FF0,AAC33C,AAC33C 4=1:550FF0,550FF0,AAC33C,AAC33C
+Window/stretch_rop	ok=111110 CF0FEF,C823D7,CF0FEF,C823D7 row=????????..kk....[CF0FEF,CF0FEF,C823D7,C823D7,CF0FEF,CF0FEF,C823D7,C823D7] past=1:6677..... below=1:7012./.....
+Window/stretch_dibits	down=4:01234567./34567012. part=4:345./456. up=4:34567012./01234567. up_part=4:456./345. wide=4:3344556677001122/3344556677001122 mirror=4:.21076543.
+Window/dib_to_device	all=4:01234567./34567012. up_lines=......../12345670/01234567/........,2 down_lines=......../01234567/12345670/........,2 part=4:345./456. up_part=3:456./345. one=4,4,1,2,4:34567012/23456701/01234567/12345670/567012..
+Window/getdibits_query	ret=1 8x4 planes=1 bits=32 comp=3 size=128 used=0 masks=00000000,00000000,00000000 rgb=1 8x4 size=128 rgb24=1 size=96
+Window/getdibits_read	down=4,0010F030,00B86461,00B86461,00B86461,00B86461 up=4,0058B445,0040C83E,0010F030,00A0785A,0070A04C lines=2,0040C83E,0028DC37,55555555 size=128 down_lines=2,0028DC37,0040C83E,55555555
+Window/getdibits_24	ret=2 size=24 bytes=30F01037DC283EC84000000045B4584CA070538C88000000
+Window/setdibits	down=4:01234567/34567012 up_lines=2:......../12345670/01234567/........
+Window/bitmap_bits	need=128 got=40 0010F030,00B86461,0028DC37,0040C83E,55555555,55555555 set=8 562
+Window/create_dibitmap	init=1 8x4,32:01234567/34567012 empty=1 8x4,32:kk
 END	ok
 Window/create_detail	0024 0081 0083 0001
 Window/show_detail	0018[1 0] 0046[after=w 0,0 0x0 flags=0043] 0046[after=w 0,0 0x0 flags=0003] 001c[1 thread=1] 0086[1 0] 007f[2 dpi=0] 007f[0 dpi=0] 007f[1 dpi=0] 0006[1 other=0] 0281[1 C000000F] 0282[2 0] 0007[0] 0085[1] 0014[dc=3] 0047[after=w 100,100 320x240 flags=10001843] 0005 0003[108,131]

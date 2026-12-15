@@ -419,3 +419,4 @@
 | 2026-12-15 | 底座：无边框全屏，GetWindowLong、SetWindowLong、显示器、摆位、置顶照真 Windows，系统调用能答 64 位；Mac 窗口跟着换样式、盖满屏时藏起菜单栏和 Dock；窗口 380 / 405，Mac 输入 61 / 61 | [ADR 0280](docs/adr/0280-borderless-fullscreen.md) |
 | 2026-12-15 | 底座：内存 DC、位图、BitBlt、DIB section 照真 Windows（光栅操作 256 种一次做全，单色存黑白里近的），程序内存的安全拷贝一次 32 字节，1080p BitBlt 17.7 到 1.4 毫秒；窗口 395 / 421，Mac 输入 62 / 62 | [ADR 0281](docs/adr/0281-memory-dc-bitblt.md) |
 | 2026-12-15 | 主线：运行时、组件的说明、运行时的版本说明、启动时的提示（23 句）搬进语言文件，英文系统里说英文；新工具 locale-move/left.py 数还剩几句（95 句，都是出错时的话） | [ADR 0213](docs/adr/0213-ui-text-in-replaceable-language-files.md) |
+| 2026-12-15 | 底座：缩放拷贝、StretchDIBits、SetDIBitsToDevice、GetDIBits 照真 Windows（挑中间那一点、只少一点的去掉最后一点，DIB 的纵坐标从下边数），540p 放到 1080p 一帧 1.5 毫秒；窗口 412 / 441 | [ADR 0282](docs/adr/0282-stretch-blt.md) |

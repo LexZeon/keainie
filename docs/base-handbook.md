@@ -556,9 +556,14 @@
     **主线轮：运行时的说明和启动提示照用户的语言**（[ADR 0213](adr/0213-ui-text-in-replaceable-language-files.md) 第二十五轮，B116）：屏幕还锁着，B119 实测做不了。
     `runtime available`、`component available` 的说明（12 项）、运行时的版本说明（5 句）、启动时的提示（6 句）搬进语言文件，`keainie_wine::Words` 由命令行交进去；
     新工具 `tools/locale-move/left.py` 数还剩几句写死的中文：95 句，都是装运行时、组件和准备环境出错的话。底座分数不变（这一轮没动底座）。
-    **下一轮：新一组底座第二轮**，画的后续里挑最常用的一样：Codex 交了 T-298（缩放拷贝题稿）就做 StretchBlt、StretchDIBits；没交就自己出题（`w_stretch.h`）。
-    第一条命令：`ls ~/Desktop/codex-沟通桥/研究成果/Codex/成品/ | tail -3`。之后两轮底座，再一轮主线（屏幕解锁先做 B119 实测，没解锁接着搬装运行时和组件出错的话，先跑 `left.py`）。
-    画的后续（之后的底座轮挑）：StretchBlt、StretchDIBits、SetDIBitsToDevice、GetDIBits（Codex T-298 题稿，`w_stretch.h`）、16、8 位 DIB 和调色板、图案画刷、画线、文字、
+    **新一组底座第二轮：缩放拷贝、程序内存的像素直接画、读回像素**（[ADR 0282](adr/0282-stretch-blt.md)，Codex T-298 没交，自己出题）：`w_stretch.h` 两版、20 道，2022、2025 一字不差。
+    看出来的规矩：挑盖住那段中间那一点，只少一点的（8→7、3→2、2→1）去掉最后一点；BLACKONWHITE、WHITEONBLACK 合「上一个挑的点后面到这一个」；StretchDIBits、SetDIBitsToDevice
+    的纵坐标从图的下边数（从上往下的图也是）。纯算法放 `base_nt::stretch`、`base_nt::dib`（1、4、8、16、24、32 位，BI_BITFIELDS），七个新调用在 `paint/bitmap/stretch.rs`。
+    StretchDIBits 960×540 放到 1920×1080 一帧 1.50～1.58 毫秒。窗口 395 / 421 → 412 / 441（新对 17 道，没有新错；对不上的是 gdi32 拦的不合法缩放方式、HALFTONE 非整数倍的两道）。
+    **下一轮：新一组底座第三轮：画线**（钢笔：MoveToEx、LineTo、Polyline、Rectangle 的边框、钢笔的样子和宽度，照真 Windows 的点），先出题 `w_line.h`；
+    Codex 交了 T-299（画线题稿）就用它的。第一条命令：`ls ~/Desktop/codex-沟通桥/研究成果/Codex/成品/ | tail -3`。之后一轮底座，再一轮主线（屏幕解锁先做 B119 实测，
+    没解锁接着搬装运行时和组件出错的话，先跑 `left.py`）。
+    画的后续（之后的底座轮挑）：HALFTONE 的滤波（Codex T-300 探路）、8 位 DIB 的调色板（DIB_PAL_COLORS、CreatePalette）、图案画刷、文字、
     屏幕 DC 的画面、DIB 不拷直接上屏、程序声明 DPI 感知、按显示器刷新合并上屏（顾问③后半，等量出主线程跟不上再做）。
     同一组以后：SendMessage 给别的线程的窗口（要先出题）、非客户区的命中测试和 WM_NCLBUTTONDOWN、光标的样子、WM_SYSCOMMAND 别的命令；
     Mac 那边换了前台告诉 Windows（WM_ACTIVATEAPP(0)，之后 SetForegroundWindow 才能照前台锁答 FALSE）、直接销毁子窗口时的 WM_PARENTNOTIFY、
@@ -724,6 +729,7 @@
 
 | 难点 | 卡在哪 | 排除了什么 | 下一步 |
 |---|---|---|---|
+| HALFTONE 缩小不是取平均（2026-12-15，ADR 0282） | 真 Windows 整数倍缩成一点是平均（4→1、2→1），4→2、4→3 不是：4→3 第二点绿 218，比来源最大的 195 还大，有负瓣；`stretch_halftone` 两道对不上 | 排除了「盖住那块的平均」「上一个挑的点后面到这一个的平均」（两种都对不上 4→2） | 出题量单独一个亮点在不同位置、几种比例时周围几点各分到多少，拟合权重（Codex T-300 探路） |
 | 机器忙时睡眠和时钟不准（2026-12-14，ADR 0266 那一轮） | 整轮检查（整卷、窗口、小游戏、测试一起跑）时：`SharedTime/tick_step` 错过一次（最小的一步不在 10～16 毫秒），小游戏 `sleep_1ms` 错过一次（`timeBeginPeriod(1)` 以后 20 次 `Sleep(1)` 平均超过 3 毫秒）；单独跑各 5 遍都对 | TickCount 那道是底座的毛病：按醒来那一刻写，醒晚了下一步就短，改成按格取整（ADR 0231 后来）。睡眠那道排除了「这一轮改坏了」：这一轮没碰睡眠，单独跑 47 / 47 | ~~`NtDelayExecution` 用 `std::thread::sleep`~~、~~等待带超时用条件变量~~ 都换成 kqueue 不合并的定时器（ADR 0267、0268）；~~程序要了 1 毫秒精度时开时间约束调度~~（ADR 0269，占满时 1.02 毫秒）。还卡着：借来的 kernel32 里 `timeBeginPeriod` 是空壳、进不了 ntdll，大多数游戏用的正是它。排除了：底座里猜（看不到程序要没要）。下一步试：给运行时的 kernel32 打补丁（`patches/wine` 里有别的没提交的改动，等它落地），或者底座装 kernel32 时把这个导出换成自己的 |
 | Mac 的键盘鼠标手柄接进来（WM_INPUT、WM_KEYDOWN 这些，2026-12-14，ADR 0261 后的下一步；顾问提醒） | 底座还没有真的输入，原始输入只能登记 | 排除 IOHIDManager、CGEventTap：要「输入监控」「辅助功能」权限，会弹系统授权框，违背用户方便 | 自己窗口的 NSEvent（deltaX、deltaY）；锁鼠标用 `CGAssociateMouseAndMouseCursorPosition` 加隐藏光标；手柄用 GameController（GCController）；只在前台收；和键盘布局（UCKeyTranslate）、中文输入法一起做 |
 | ~~fail-fast：`int 0x29` 照真 Windows 结束进程（2026-12-14，ADR 0264）~~ 做了（ADR 0265） | 共享数据页的 PF_FASTFAIL_AVAILABLE 真 Windows 是 1，底座先答 0：底座的信号处理还不认 `int 0x29`，答了 1 运行库出错时就会变成交给程序的访问违规 | 不能先答 1 再说（出错时比现在糟） | 先出题：子进程 `__fastfail(7)` 以后的退出码（C0000409）、异常处理有没有被叫到；底座在信号里认出 `CD 29` 直接结束进程，再把第 23 格改成 1 |
@@ -875,6 +881,8 @@
   新做的功能先拿真负载量一次（这一轮 1080p BitBlt 量出 17.7 毫秒，找到的是所有系统调用都走的安全拷贝一个字节一个字节，改完别的调用也快了 0～10%）。
 - 2026-12-15（多语言轮，主线，ADR 0213 第二十五轮）：BACKLOG 那一行的「下一步」好几轮没改，照它找了半天才发现早做完了；
   改成数出来的：`tools/locale-move/left.py` 一条命令看还剩哪些文件几句，BACKLOG 只写「用它数」和下一块是什么。
+- 2026-12-15（缩放拷贝轮，ADR 0282，新一组第二轮）：第二版题推上去以后就照第一版的答案写纯算法和底座，第二版回来只差缩小挑点的规矩，
+  一轮只等了一次真 Windows；题问完改了 DC 状态（缩放方式）的马上改回来，第一版没改回来，后面几道是在别的方式下答的。
 
 ## 每轮规矩
 - 每轮开头先看上一次推送的 CI：`gh run list -b main -L 3`，ci、smoke 红的先修再干新活（顾问 2026-12-14：ci 红了 30 来个提交没人发现，ADR 0235「后来」）；没分到机器的由 `requeue.yml` 自动再排（ADR 0031「后来」），answers-probe 分支探题时的红不用管。

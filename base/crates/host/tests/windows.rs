@@ -63,6 +63,13 @@ const GET_PIXEL: u32 = 0x89;
 const SET_PIXEL: u32 = 0x8a;
 const BIT_BLT: u32 = 0x8b;
 const DC_DWORD: u32 = 0x8c;
+const STRETCH_BLT: u32 = 0x8d;
+const STRETCH_DIBITS: u32 = 0x8e;
+const SET_DIBITS_TO_DEVICE: u32 = 0x8f;
+const GET_DIBITS: u32 = 0x90;
+const GET_BITMAP_BITS: u32 = 0x91;
+const SET_BITMAP_BITS: u32 = 0x92;
+const CREATE_DIBITMAP: u32 = 0x93;
 const NOT_IMPLEMENTED: u32 = 0xC000_0002;
 
 const WS_OVERLAPPEDWINDOW: u64 = 0x00CF_0000;
@@ -313,6 +320,13 @@ fn names() -> std::collections::BTreeMap<u32, String> {
         (SET_PIXEL, "NtGdiSetPixel"),
         (BIT_BLT, "NtGdiBitBlt"),
         (DC_DWORD, "NtGdiGetAndSetDCDword"),
+        (STRETCH_BLT, "NtGdiStretchBlt"),
+        (STRETCH_DIBITS, "NtGdiStretchDIBitsInternal"),
+        (SET_DIBITS_TO_DEVICE, "NtGdiSetDIBitsToDeviceInternal"),
+        (GET_DIBITS, "NtGdiGetDIBitsInternal"),
+        (GET_BITMAP_BITS, "NtGdiGetBitmapBits"),
+        (SET_BITMAP_BITS, "NtGdiSetBitmapBits"),
+        (CREATE_DIBITMAP, "NtGdiCreateDIBitmapInternal"),
     ]
     .into_iter()
     .map(|(n, s)| (n, s.to_string()))
@@ -1075,6 +1089,142 @@ fn memory_dcs_draw_into_bitmaps_and_blit() {
     assert_eq!(bitmap(dib).0, 0);
     assert_eq!(ask(DELETE_OBJECT, &[u64::from(default)]), 1, "库存的删不掉、答 1");
     assert_eq!(bitmap(default).0, 32);
+}
+
+/// 缩放拷贝、程序内存的像素直接画、读回像素（ADR 0282，照真 Windows 2022、2025 的 `Window/stretch_*`、`dib_to_device`、
+/// `getdibits_*`、`setdibits`、`bitmap_bits`、`create_dibitmap`）：来源 8×4，(x, y) 是第 (x + y) % 8 种颜色
+#[test]
+fn stretching_and_dib_bits_follow_windows() {
+    use base_nt::window::*;
+    const SRCCOPY: u64 = 0x00CC_0020;
+    const WHITENESS: u64 = 0x00FF_0062;
+    let _serial = one_at_a_time();
+    reset_answers();
+    let probe = Probe::new();
+    let table = probe.calls.place_gdi().unwrap();
+    let hwnd = probe.create(WS_OVERLAPPEDWINDOW, [100, 100, 320, 240], 0);
+    assert_eq!(probe.call(probe.show_stub, [u64::from(hwnd), u64::from(SW_SHOWNORMAL), 0, 0]), 0);
+    let ask = |n: u32, a: &[u64]| probe.ask(n, a);
+    let wdc = u64::from(ask(GET_DC, &[u64::from(hwnd), 0, 0]));
+    let (s, d, m) = (ask(COMPATIBLE_DC, &[wdc]), ask(COMPATIBLE_DC, &[wdc]), ask(COMPATIBLE_DC, &[wdc]));
+    let (s, d, m) = (u64::from(s), u64::from(d), u64::from(m));
+    let sb = u64::from(ask(COMPATIBLE_BITMAP, &[wdc, 8, 4]));
+    ask(SELECT_BITMAP, &[s, sb]);
+    ask(SELECT_BITMAP, &[d, u64::from(ask(COMPATIBLE_BITMAP, &[wdc, 16, 8]))]);
+    // 第 i 种颜色：COLORREF（0x00BBGGRR）和 DIB 里的（0x00RRGGBB）
+    let (r, g, b) = (|i: u32| 0x10 + i * 0x18, |i: u32| 0xf0 - i * 0x14, |i: u32| 0x30 + i * 7);
+    let color = |i: u32| b(i) << 16 | g(i) << 8 | r(i);
+    let dib = |i: u32| r(i) << 16 | g(i) << 8 | b(i);
+    for y in 0..4u32 {
+        for x in 0..8u32 {
+            ask(SET_PIXEL, &[s, u64::from(x), u64::from(y), u64::from(color((x + y) % 8))]);
+        }
+    }
+    let id = |c: u32| match (0..8).find(|&i| color(i) == c) {
+        Some(i) => char::from(b'0' + i as u8),
+        None if c == 0xff_ffff => '.',
+        None => '?',
+    };
+    let line = |dc: u64, y: u64, n: u64| (0..n).map(|x| id(ask(GET_PIXEL, &[dc, x, y]))).collect::<String>();
+    let clear = || ask(PAT_BLT, &[d, 0, 0, 16, 8, WHITENESS]);
+    // 缩放方式在 DC 属性里（gdi32 自己写）
+    // 安全：GDI 表在测试进程的内存里，第 slot 项第 16 个字节起是 DC 属性的地址
+    let attr = unsafe {
+        ((table + (d & 0xffff) * wine::GDI_ENTRY_SIZE + wine::GDI_ENTRY_USER_POINTER as u64) as *const u64).read()
+    };
+    let mode = |m: u16| unsafe { ((attr + wine::dc_attr::STRETCH_BLT_MODE as u64) as *mut u16).write(m) };
+
+    // StretchBlt：默认 BLACKONWHITE 缩小按位与（stretch_combine_1 的 3to1）、放大取中间那一点、只少一点的去掉最后一点
+    clear();
+    assert_eq!(ask(STRETCH_BLT, &[d, 0, 0, 1, 1, s, 0, 0, 3, 1, SRCCOPY, 0]), 1);
+    assert_eq!(ask(GET_PIXEL, &[d, 0, 0]), color(0) & color(1));
+    mode(3);
+    clear();
+    ask(STRETCH_BLT, &[d, 0, 0, 12, 1, s, 0, 0, 8, 1, SRCCOPY, 0]);
+    ask(STRETCH_BLT, &[d, 0, 1, 5, 1, s, 0, 0, 8, 1, SRCCOPY, 0]);
+    ask(STRETCH_BLT, &[d, 0, 2, 7, 1, s, 0, 0, 8, 1, SRCCOPY, 0]);
+    assert_eq!(
+        (line(d, 0, 13), line(d, 1, 6), line(d, 2, 8)),
+        ("011233455677.".into(), "02457.".into(), "0123456.".into())
+    );
+    // 照镜子、来源出界、宽给 0、要来源没给
+    clear();
+    ask(STRETCH_BLT, &[d, 8, 0, (-8i64) as u64, 1, s, 0, 0, 8, 1, SRCCOPY, 0]);
+    ask(STRETCH_BLT, &[d, 0, 1, 8, 1, s, 8, 0, (-8i64) as u64, 1, SRCCOPY, 0]);
+    ask(STRETCH_BLT, &[d, 0, 2, 8, 1, s, 6, 0, 4, 1, SRCCOPY, 0]);
+    assert_eq!(
+        (line(d, 0, 10), line(d, 1, 9), line(d, 2, 9)),
+        (".76543210.".into(), "7654321..".into(), "6677.....".into())
+    );
+    assert_eq!(ask(STRETCH_BLT, &[d, 0, 0, 0, 1, s, 0, 0, 2, 1, SRCCOPY, 0]), 1, "宽是 0 答 1");
+    assert_eq!(ask(STRETCH_BLT, &[d, 0, 0, 2, 1, 0, 0, 0, 1, 1, SRCCOPY, 0]), 0, "要来源没给");
+
+    // StretchDIBits：来源的纵坐标从图的下边往上数（从上往下的图也是），答图有几行
+    let bits: Vec<u32> = (0..32u32).map(|k| dib((k % 8 + k / 8) % 8)).collect();
+    let info = |h: i32| {
+        let mut i = [0u8; 40];
+        i[0..4].copy_from_slice(&40u32.to_le_bytes());
+        i[4..8].copy_from_slice(&8i32.to_le_bytes());
+        i[8..12].copy_from_slice(&h.to_le_bytes());
+        i[12..14].copy_from_slice(&1u16.to_le_bytes());
+        i[14..16].copy_from_slice(&32u16.to_le_bytes());
+        i
+    };
+    let (down, up) = (info(-4), info(4));
+    let (px, di, ui) = (bits.as_ptr() as u64, down.as_ptr() as u64, up.as_ptr() as u64);
+    clear();
+    assert_eq!(ask(STRETCH_DIBITS, &[d, 0, 0, 16, 2, 0, 0, 8, 1, px, di, 0, SRCCOPY, 0, 0, 0]), 4);
+    assert_eq!(line(d, 1, 16), "3344556677001122");
+    clear();
+    assert_eq!(ask(STRETCH_DIBITS, &[d, 0, 0, 3, 2, 2, 1, 3, 2, px, ui, 0, SRCCOPY, 0, 0, 0]), 4);
+    assert_eq!((line(d, 0, 4), line(d, 1, 4)), ("456.".into(), "345.".into()));
+
+    // SetDIBitsToDevice：只给第 1、2 条扫描线；从下往上的答数到要的那块的上边
+    clear();
+    assert_eq!(ask(SET_DIBITS_TO_DEVICE, &[d, 0, 0, 8, 4, 0, 0, 1, 2, px, ui, 0, 0, 0, 0, 0]), 2);
+    let rows = (0..4).map(|y| line(d, y, 8)).collect::<Vec<_>>();
+    assert_eq!(rows, ["........", "12345670", "01234567", "........"]);
+    clear();
+    assert_eq!(ask(SET_DIBITS_TO_DEVICE, &[d, 0, 0, 8, 1, 0, 0, 0, 4, px, di, 0, 0, 0, 0, 0]), 4);
+    assert_eq!(ask(SET_DIBITS_TO_DEVICE, &[d, 0, 1, 8, 1, 0, 1, 0, 4, px, ui, 0, 0, 0, 0, 0]), 2);
+    assert_eq!((line(d, 0, 8), line(d, 1, 8)), ("34567012".into(), "12345670".into()));
+
+    // GetDIBits：只问格式的 32 位设备相关位图答 BI_BITFIELDS；从下往上读第 1、2 条
+    let mut q = [0u8; 40 + 12];
+    q[0..4].copy_from_slice(&40u32.to_le_bytes());
+    assert_eq!(ask(GET_DIBITS, &[wdc, sb, 0, 0, 0, q.as_mut_ptr() as u64, 0, 0, 0]), 1);
+    let word = |b: &[u8], i: usize| u32::from_le_bytes(b[i..i + 4].try_into().unwrap());
+    assert_eq!((word(&q, 4), word(&q, 8), word(&q, 12), word(&q, 16), word(&q, 20)), (8, 4, 1 | 32 << 16, 3, 128));
+    let mut read = up;
+    let mut out = [0x5555_5555u32; 32];
+    assert_eq!(ask(GET_DIBITS, &[wdc, sb, 1, 2, out.as_mut_ptr() as u64, read.as_mut_ptr() as u64, 0, 0, 0]), 2);
+    assert_eq!((out[0], out[8], out[16]), (dib(2), dib(1), 0x5555_5555));
+    assert_eq!(word(&read, 20), 128, "图多大");
+    let mut out24 = [0x55u8; 2 * 24];
+    let mut i24 = info(-2);
+    i24[14] = 24;
+    assert_eq!(ask(GET_DIBITS, &[wdc, sb, 0, 2, out24.as_mut_ptr() as u64, i24.as_mut_ptr() as u64, 0, 0, 0]), 2);
+    assert_eq!(&out24[..3], &[0x30, 0xf0, 0x10], "B、G、R");
+
+    // SetDIBits（位图句柄在最后一个参数）、GetBitmapBits、SetBitmapBits、CreateDIBitmap
+    let t = u64::from(ask(COMPATIBLE_BITMAP, &[wdc, 8, 4]));
+    assert_eq!(ask(SET_DIBITS_TO_DEVICE, &[wdc, 0, 0, 0, 0, 0, 0, 0, 4, px, di, 0, 0, 0, 0, t]), 4);
+    ask(SELECT_BITMAP, &[m, t]);
+    assert_eq!((line(m, 0, 8), line(m, 3, 8)), ("01234567".into(), "34567012".into()));
+    assert_eq!(ask(GET_BITMAP_BITS, &[sb, 0, 0]), 128);
+    let mut got = [0x5555_5555u32; 12];
+    assert_eq!(ask(GET_BITMAP_BITS, &[sb, 40, got.as_mut_ptr() as u64]), 40);
+    assert_eq!((got[0], got[9], got[10]), (dib(0), dib(2), 0x5555_5555));
+    let two = [dib(5), dib(6)];
+    assert_eq!(ask(SET_BITMAP_BITS, &[sb, 8, two.as_ptr() as u64]), 8);
+    assert_eq!(line(s, 0, 3), "562");
+    let made = u64::from(ask(CREATE_DIBITMAP, &[wdc, 8, (-4i64) as u64, 4, px, di, 0, 0, 0, 0, 0]));
+    assert_ne!(made, 0);
+    ask(SELECT_BITMAP, &[m, made]);
+    assert_eq!(line(m, 3, 8), "34567012");
+    let empty = u64::from(ask(CREATE_DIBITMAP, &[wdc, 8, 4, 0, 0, 0, 0, 0, 0, 0, 0]));
+    ask(SELECT_BITMAP, &[m, empty]);
+    assert_eq!(ask(GET_PIXEL, &[m, 0, 0]), 0, "不给像素的是黑的");
 }
 
 /// SW_SHOWNA 只显示、不激活：没有激活和焦点那一串（文档「ShowWindow」）；看不见的窗口 UpdateWindow 什么也不发
