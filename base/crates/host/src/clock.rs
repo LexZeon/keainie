@@ -181,6 +181,82 @@ pub fn sleep(time: Duration) {
     }
 }
 
+/// 一条线程等待用的 kqueue（ADR 0268，`base_nt::wait::Sleeper`）：超时是一次性定时器带 NOTE_CRITICAL（和 [`sleep`] 一样不合并），
+/// 叫醒是用户事件（EVFILT_USER，EV_CLEAR：收到一次就复位；还没睡下就叫了的，睡下时马上收到）。
+/// 量过（经 Rosetta 的 x86_64 小程序，各 400 次等 1 毫秒没人叫）：条件变量的超时空闲 1.25、12 个核占满 1.46 毫秒，
+/// 这样等空闲 1.02、占满 1.19～1.23，CPU 一样；标准库的 `park_timeout`、`sleep` 和条件变量一样不准
+pub struct Waiting(libc::c_int);
+
+const TIMER: usize = 1;
+const CALL: usize = 2;
+
+fn event(ident: usize, filter: i16, flags: u16, fflags: u32, data: isize) -> libc::kevent {
+    libc::kevent { ident, filter, flags, fflags, data, udata: std::ptr::null_mut() }
+}
+
+impl Waiting {
+    pub fn new() -> Option<Waiting> {
+        // 安全：要一个新的 kqueue，失败答 -1
+        let queue = unsafe { libc::kqueue() };
+        if queue < 0 {
+            return None;
+        }
+        let waiting = Waiting(queue);
+        let call = event(CALL, libc::EVFILT_USER, libc::EV_ADD | libc::EV_CLEAR, 0, 0);
+        // 安全：只交一个事件，不收
+        let added = unsafe { libc::kevent(queue, &call, 1, std::ptr::null_mut(), 0, std::ptr::null()) };
+        (added == 0).then_some(waiting)
+    }
+}
+
+impl base_nt::wait::Sleeper for Waiting {
+    fn sleep(&self, until: Option<std::time::Instant>) {
+        let timer = match until {
+            None => None,
+            Some(until) => {
+                let left = until.saturating_duration_since(std::time::Instant::now());
+                if left.is_zero() {
+                    return;
+                }
+                let nanoseconds = left.as_nanos().min(isize::MAX as u128) as isize;
+                let flags = libc::EV_ADD | libc::EV_ONESHOT;
+                Some(event(TIMER, libc::EVFILT_TIMER, flags, libc::NOTE_NSECONDS | libc::NOTE_CRITICAL, nanoseconds))
+            }
+        };
+        let changes = timer.as_ref().map_or(std::ptr::null(), |timer| timer as *const libc::kevent);
+        // 安全：交零或一个事件、往自己栈上的一个事件里收，一直等到定时器到或者被叫醒（被信号打断就回去，调用的人会再查）
+        let mut got: libc::kevent = unsafe { std::mem::zeroed() };
+        let count = unsafe { libc::kevent(self.0, changes, i32::from(timer.is_some()), &mut got, 1, std::ptr::null()) };
+        // 叫醒先到、定时器还挂着：摘掉，免得下一次一直睡时被它叫醒（已经到过的一次性定时器没了，摘的时候答 ENOENT，不管）
+        if timer.is_some() && !(count == 1 && got.filter == libc::EVFILT_TIMER) {
+            let remove = event(TIMER, libc::EVFILT_TIMER, libc::EV_DELETE, 0, 0);
+            // 安全：只交一个事件，不收
+            unsafe { libc::kevent(self.0, &remove, 1, std::ptr::null_mut(), 0, std::ptr::null()) };
+        }
+    }
+
+    fn wake(&self) {
+        let call = event(CALL, libc::EVFILT_USER, 0, libc::NOTE_TRIGGER, 0);
+        // 安全：只交一个事件，不收
+        unsafe { libc::kevent(self.0, &call, 1, std::ptr::null_mut(), 0, std::ptr::null()) };
+    }
+}
+
+impl Drop for Waiting {
+    fn drop(&mut self) {
+        // 安全：自己开的 kqueue
+        unsafe { libc::close(self.0) };
+    }
+}
+
+/// 这条线程等待用的（[`start`] 交给 `base_nt::wait::use_sleeper`）：第一次问时开，线程结束时关；开不了答 None，照旧用条件变量
+pub fn waiting() -> Option<std::sync::Arc<dyn base_nt::wait::Sleeper>> {
+    thread_local! {
+        static ME: Option<std::sync::Arc<Waiting>> = Waiting::new().map(std::sync::Arc::new);
+    }
+    ME.with(|me| me.clone().map(|me| me as std::sync::Arc<dyn base_nt::wait::Sleeper>))
+}
+
 /// 一条线程自己的 kqueue，线程结束时关
 struct Queue(libc::c_int);
 
@@ -203,6 +279,8 @@ impl Drop for Ticker {
 /// # Safety
 /// `page` 指着一直在、能读写的一页（这个 Mac 进程结束以前都在）
 pub unsafe fn start(page: *mut u8) -> io::Result<()> {
+    // 等待带超时也用不合并的定时器（ADR 0268）
+    base_nt::wait::use_sleeper(waiting);
     let page = Page(page);
     std::thread::Builder::new().name("keainie-clock".into()).spawn(move || {
         let page = page;
@@ -265,6 +343,40 @@ mod tests {
         }
         writer.join().unwrap();
         assert!(reads > 0);
+    }
+
+    /// 等待用的 kqueue（ADR 0268）：别的线程叫得醒；到时间回来、不早回；睡下以前先被叫过的，睡下马上回来（不漏）；
+    /// 叫醒以后定时器摘了，下一次一直睡也不会被上一次的定时器叫醒
+    #[test]
+    fn a_waiting_queue_wakes_on_a_call_or_its_deadline() {
+        use base_nt::wait::Sleeper;
+        let me = Waiting::new().unwrap();
+        // 先被叫过：睡下马上回来
+        me.wake();
+        let started = std::time::Instant::now();
+        me.sleep(Some(started + Duration::from_secs(5)));
+        assert!(started.elapsed() < Duration::from_secs(1));
+        // 到时间回来、不早回
+        for wanted in [Duration::from_micros(200), Duration::from_millis(1), Duration::from_millis(5)] {
+            let started = std::time::Instant::now();
+            me.sleep(Some(started + wanted));
+            assert!(started.elapsed() >= wanted, "要等 {wanted:?}，只等了 {:?}", started.elapsed());
+        }
+        // 别的线程叫醒一直睡的；上一次的定时器已经摘了，不会把这一次叫醒
+        let me = std::sync::Arc::new(me);
+        me.wake();
+        me.sleep(Some(std::time::Instant::now() + Duration::from_millis(30)));
+        let caller = {
+            let me = me.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(60));
+                me.wake();
+            })
+        };
+        let started = std::time::Instant::now();
+        me.sleep(None);
+        assert!(started.elapsed() >= Duration::from_millis(50), "被上一次的定时器叫醒了：{:?}", started.elapsed());
+        caller.join().unwrap();
     }
 
     /// 睡（ADR 0267）：不会早醒；0 马上回来；几次连着睡也一样

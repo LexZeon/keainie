@@ -401,3 +401,4 @@
 | 2026-12-14 | 底座：替身第二批，字符串小函数做在替身里，查域名、加密连接、打印、手柄的 unix 库装上了；TickCount 按格取整，整卷 2030 / 2090 | [ADR 0266](docs/adr/0266-stand-in-strings.md) |
 | 2026-12-14 | 底座：Sleep 用 kqueue 不合并的定时器，Sleep(1) 空闲平均 1.46 → 1.03 毫秒、12 核占满 1.6 → 1.1，CPU 一样 | [ADR 0267](docs/adr/0267-precise-sleep.md) |
 | 2026-12-14 | 主线：读快捷方式出错的 4 句搬进语言文件，出错带类型，英文系统报英文 | [ADR 0213](docs/adr/0213-ui-text-in-replaceable-language-files.md) |
+| 2026-12-14 | 底座：带超时的等待也用 kqueue 不合并的定时器，WaitForSingleObject(…, 1) 空闲 1.25 → 1.03 毫秒、12 核占满 1.35 → 1.12，叫醒一样快 | [ADR 0268](docs/adr/0268-precise-timed-waits.md) |

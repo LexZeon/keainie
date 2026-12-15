@@ -11,7 +11,7 @@
 //! 底座现在只有一条 Windows 线程，读写也都做完才返回：等的时候没有谁能把没触发的东西触发。
 //! 所以没触发的就等到超时为止（[`Wait::Sleep`]），一直等的还没做（[`Wait::Forever`]），以后有了别的线程再换成真的等。
 
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use crate::handles::{Handle, Handles, Opened, CURRENT_PROCESS, CURRENT_THREAD};
@@ -347,22 +347,59 @@ fn mutant<H: Host>(handles: &Handles<Object<H>>, handle: Handle, need: u32) -> R
 
 /// 有东西变了（事件触发、线程结束）就加一，等着的线程都叫醒（ADR 0194）。一个 Mac 进程里只有一个 Windows 进程，所以是全局的。
 /// 等的人先记下 [`generation`]，再查等的东西，没触发才 [`wait_for_change`]：查完到睡下之间变了也不会错过。
-static CHANGES: Mutex<u64> = Mutex::new(0);
+/// `sleeping` 是正在用自己的 [`Sleeper`] 睡的（ADR 0268），变了一个个叫醒；用条件变量睡的由 `CHANGED` 叫醒
+struct Changes {
+    generation: u64,
+    sleeping: Vec<Arc<dyn Sleeper>>,
+}
+
+static CHANGES: Mutex<Changes> = Mutex::new(Changes { generation: 0, sleeping: Vec::new() });
 static CHANGED: Condvar = Condvar::new();
 
+fn changes() -> std::sync::MutexGuard<'static, Changes> {
+    CHANGES.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// 等着的线程怎么睡、怎么被叫醒（ADR 0268）。底座在 Mac 上给的是每条线程一个 kqueue：定时器不合并，
+/// 1 毫秒的超时比条件变量准（条件变量的超时 macOS 会推迟）。没给就用条件变量。
+pub trait Sleeper: Send + Sync {
+    /// 睡到被 [`Sleeper::wake`] 叫醒或者到了 `until`（`None` 是一直睡）。可以早回来，调用的人会再查
+    fn sleep(&self, until: Option<Instant>);
+    /// 叫醒正在睡的；还没睡下的，下一次睡马上回来
+    fn wake(&self);
+}
+
+/// 每条线程问它要自己的 [`Sleeper`]（[`use_sleeper`]）
+pub type ThisThread = fn() -> Option<Arc<dyn Sleeper>>;
+
+static SLEEPER: OnceLock<ThisThread> = OnceLock::new();
+
+/// 底座启动时给：每条线程问它要自己的 [`Sleeper`]，答 `None` 的照旧用条件变量。只认第一次给的
+pub fn use_sleeper(this_thread: ThisThread) {
+    let _ = SLEEPER.set(this_thread);
+}
+
 pub fn changed() {
-    *CHANGES.lock().unwrap_or_else(std::sync::PoisonError::into_inner) += 1;
+    let mut changes = changes();
+    changes.generation += 1;
+    for sleeper in &changes.sleeping {
+        sleeper.wake();
+    }
+    drop(changes);
     CHANGED.notify_all();
 }
 
 pub fn generation() -> u64 {
-    *CHANGES.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    changes().generation
 }
 
 /// 等到 [`generation`] 不再是 `seen`，或者到了 `until`。
 pub fn wait_for_change(seen: u64, until: Option<Instant>) {
-    let mut now = CHANGES.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    while *now == seen {
+    if let Some(me) = SLEEPER.get().and_then(|this_thread| this_thread()) {
+        return wait_with(seen, until, &me);
+    }
+    let mut now = changes();
+    while now.generation == seen {
         now = match until {
             None => CHANGED.wait(now).unwrap_or_else(std::sync::PoisonError::into_inner),
             Some(until) => {
@@ -370,6 +407,22 @@ pub fn wait_for_change(seen: u64, until: Option<Instant>) {
                 CHANGED.wait_timeout(now, left).unwrap_or_else(std::sync::PoisonError::into_inner).0
             }
         };
+    }
+}
+
+/// 用 `me` 睡：查过没变、没到时间才挂到 `sleeping` 上（和查在同一把锁里，查完到睡下之间变了，`me` 已经被叫过，睡下马上回来），
+/// 醒了摘下来再查
+fn wait_with(seen: u64, until: Option<Instant>, me: &Arc<dyn Sleeper>) {
+    loop {
+        {
+            let mut changes = changes();
+            if changes.generation != seen || until.is_some_and(|until| Instant::now() >= until) {
+                return;
+            }
+            changes.sleeping.push(me.clone());
+        }
+        me.sleep(until);
+        changes().sleeping.retain(|other| !Arc::ptr_eq(other, me));
     }
 }
 
@@ -424,9 +477,68 @@ mod tests {
         waiter.join().unwrap();
         // 已经变过了：马上回来
         wait_for_change(seen, None);
-        let started = Instant::now();
-        wait_for_change(generation(), Some(started + Duration::from_millis(30)));
-        assert!(started.elapsed() >= Duration::from_millis(30));
+        // 到时间回来、不早回（别的测试也在调 changed()：真的变过了就算它对）
+        let (started, now) = (Instant::now(), generation());
+        wait_for_change(now, Some(started + Duration::from_millis(30)));
+        assert!(started.elapsed() >= Duration::from_millis(30) || generation() != now);
+    }
+
+    /// 测试用的「睡和叫醒」：里面是条件变量，记着叫醒过几次
+    #[derive(Default)]
+    struct Fake {
+        woken: Mutex<bool>,
+        bell: Condvar,
+        wakes: std::sync::atomic::AtomicUsize,
+    }
+
+    impl Sleeper for Fake {
+        fn sleep(&self, until: Option<Instant>) {
+            let mut woken = self.woken.lock().unwrap();
+            while !*woken {
+                woken = match until {
+                    None => self.bell.wait(woken).unwrap(),
+                    Some(until) => {
+                        let Some(left) = until.checked_duration_since(Instant::now()) else { break };
+                        self.bell.wait_timeout(woken, left).unwrap().0
+                    }
+                };
+            }
+            *woken = false;
+        }
+
+        fn wake(&self) {
+            self.wakes.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            *self.woken.lock().unwrap() = true;
+            self.bell.notify_all();
+        }
+    }
+
+    /// 底座给了自己的「睡和叫醒」时（ADR 0268）：有变化叫醒它；睡下以前就变了的不会漏；到时间回来、不早回；回来以后不再挂着
+    #[test]
+    fn a_given_sleeper_is_woken_by_changes_and_by_its_deadline() {
+        let fake = Arc::new(Fake::default());
+        let me: Arc<dyn Sleeper> = fake.clone();
+        let seen = generation();
+        let waiter = {
+            let me = me.clone();
+            std::thread::spawn(move || wait_with(seen, None, &me))
+        };
+        while fake.wakes.load(std::sync::atomic::Ordering::Relaxed) == 0 && !waiter.is_finished() {
+            changed();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        waiter.join().unwrap();
+        // 已经变过了：不睡，马上回来
+        wait_with(seen, None, &me);
+        // 到时间回来、不早回（别的测试也在调 changed()：真的变过了就算它对）
+        let (started, now) = (Instant::now(), generation());
+        wait_with(now, Some(started + Duration::from_millis(30)), &me);
+        assert!(started.elapsed() >= Duration::from_millis(30) || generation() != now);
+        // 回来以后名单里没有它：别人的变化不再叫它
+        assert_eq!(Arc::strong_count(&fake), 2, "名单里还挂着");
+        let before = fake.wakes.load(std::sync::atomic::Ordering::Relaxed);
+        changed();
+        assert_eq!(fake.wakes.load(std::sync::atomic::Ordering::Relaxed), before);
     }
 
     #[test]
