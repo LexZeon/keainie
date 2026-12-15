@@ -435,3 +435,4 @@
 | 2026-12-15 | 底座：可等待计时器（建、设、取消、查，到点等的线程自己醒）；甲的 SDL3 精确等待不再每帧失败；整卷 2141 / 2203、按调用 66 / 78 | [ADR 0292](docs/adr/0292-waitable-timers.md) |
 | 2026-12-15 | 底座：计时器的宿主测试在 CI 上放宽周期的次数（修 CI） | [ADR 0292](docs/adr/0292-waitable-timers.md) |
 | 2026-12-15 | 底座：键盘布局（美式，MapVirtualKeyEx、ToUnicodeEx、键名、VkKeyScan）和按线程号等提醒；甲的键盘调用不再答还没做；整卷 2163 / 2225、按调用 69 / 81、窗口 878 / 999 | [ADR 0293](docs/adr/0293-keyboard-layout-and-thread-alerts.md) |
+| 2026-12-15 | 出题程序崩了时也打出崩的那一遍答到哪（answers 在 Server 2025 偶尔崩一次 C0000005，记进困难地图）；分数不变 | [ADR 0293](docs/adr/0293-keyboard-layout-and-thread-alerts.md) |

@@ -82,6 +82,10 @@ jobs:
               echo "==== 答案 windows$bits ${{ matrix.os }} ===="
               cat "first$bits.tsv"
               echo "==== 答案结束 ===="
+              # 崩了的那一遍（常常是第二遍）答到哪也打出来：上面只打第一遍，第二遍崩在哪道题以前看不到（ADR 0293「后来」）
+              for pass in "first$bits:$code" "second$bits:$again"; do
+                  case "${pass##*:}" in 00000000) ;; *) echo "==== ${pass%%:*} 退出码 ${pass##*:}，最后 8 行 ===="; tail -8 "${pass%%:*}.tsv";; esac
+              done
               # 失败分两类（顾问建议）：这一步的都是出题这一侧坏了，每次都要看；只缺新题的答案在最后一步，是警告
               case "$code$again" in *TIMEOUT*) echo "::error::【卡住了】answers$bits.exe 跑了 4 分钟没完（${code}、${again}），停在上面最后一道题的下一道"; exit 1;; esac
               [ "$code$again" = 0000000000000000 ] || { echo "::error::【崩了】answers$bits.exe 退出码 0x${code}、0x${again}"; exit 1; }

@@ -83,3 +83,10 @@
 - 别的键盘布局（法式、德式这些）、死键、右 Alt 上的字；`ActivateKeyboardLayout`、`LoadKeyboardLayout`。Mac 那边按用户的输入源换布局（`UCKeyTranslate`）。
 - `NtAlertMultipleThreadByThreadId` 没出题（照单个的答）；提醒只在本进程里找线程号。
 - 甲剩的「还没做」：显示设备（`EnumDisplayDevices`、`QueryDisplayConfig`）、原始输入设备、图案画刷、剪贴板序号、`NtSetThreadExecutionState`、默认区域设置。
+
+## 后来
+
+- 2026-12-15：提交以后 main 上的 answers 运行 49636740342 第一次失败：Server 2025 的 64 位出题程序第一遍答完，第二遍退出码 C0000005；
+  2022、32 位没事，重跑那个作业通过。以前 main 上每次都过，答题分支上同样的题跑了十几遍也没崩，最像是这一轮的 `q_alert.h` 偶尔出事，
+  可工作流只打第一遍的答案，看不到第二遍停在哪。改了 `.github/workflows/answers.yml`：哪一遍崩了（或超时），把那一遍的最后 8 行也打出来。
+  记进困难地图，再碰上先看停在哪道题。
