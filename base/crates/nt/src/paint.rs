@@ -5,7 +5,9 @@
 //!   真 Windows 记的是区域（一堆矩形），这里先记包住它们的最小矩形，GetUpdateRect 答的就是这个；
 //!   去掉一块时只有整条边被盖住才缩（真 Windows 的 `Window/paint_validate_*`）。
 //! - [`Surface`]：顶层窗口客户区的画面（一个像素 4 个字节，B、G、R、不用的一个，和 CoreGraphics 的
-//!   32 位小端、alpha 不用的摆法一样），画过的地方记在 [`Surface::dirty`]，上屏时只传它。
+//!   32 位小端、alpha 不用的摆法一样），画过的地方记在 [`Surface::dirty`]，上屏时只传它。底座自己存像素的位图也用它（ADR 0281）。
+//! - [`ternary`]：文档「Ternary Raster Operations」的 256 种光栅操作（BitBlt、PatBlt 的第几种是 rop 的第 16～23 位，
+//!   每一位是图案 P、来源 S、目标 D 那一位的一种组合答几），一次做全，不一种种写。
 
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -129,6 +131,30 @@ pub enum Fill {
     Xor(u32),
 }
 
+/// 文档「Ternary Raster Operations」：光栅操作 `rop`（rop 的第 16～23 位）用图案 `p`、来源 `s`、目标 `d` 算出来的像素。
+/// `rop` 的第 i 位是 P、S、D 那一位分别是 i 的第 2、1、0 位时答的（PATCOPY 0xF0、SRCCOPY 0xCC、DSTINVERT 0x55 就是这么来的）；
+/// 每一位单独算，所以对整个像素一起算就行。答的像素不用的那个字节是 0xFF
+pub fn ternary(rop: u8, p: u32, s: u32, d: u32) -> u32 {
+    let mut out = 0u32;
+    for i in 0..8u8 {
+        if rop >> i & 1 == 1 {
+            let pick = |bit: u8, v: u32| if i & bit != 0 { v } else { !v };
+            out |= pick(4, p) & pick(2, s) & pick(1, d);
+        }
+    }
+    0xff00_0000 | out & 0x00ff_ffff
+}
+
+/// 光栅操作要不要来源：S 那一位换一下答的有没有变（BitBlt 不给来源 DC 时，要来源的做不了）
+pub fn uses_source(rop: u8) -> bool {
+    (rop ^ rop >> 2) & 0x33 != 0
+}
+
+/// 光栅操作要不要图案（DC 选着的画刷）
+pub fn uses_pattern(rop: u8) -> bool {
+    (rop ^ rop >> 4) & 0x0f != 0
+}
+
 /// COLORREF（0x00BBGGRR）换成画面里的一个像素（内存里 B、G、R、不用，小端读成 0xFFRRGGBB）
 pub fn pixel(color: u32) -> u32 {
     let (r, g, b) = (color & 0xff, (color >> 8) & 0xff, (color >> 16) & 0xff);
@@ -146,11 +172,71 @@ pub struct Surface {
     pub dirty: Rect,
 }
 
+/// 画面里的像素换成 COLORREF
+pub fn color(p: u32) -> u32 {
+    (p >> 16) & 0xff | (p & 0xff00) | (p & 0xff) << 16
+}
+
 impl Surface {
     /// 新的画面，全是白的（程序还没画以前 Mac 那边显示的）
     pub fn new(width: i32, height: i32) -> Surface {
+        Surface::blank(width, height, 0xff_ffff)
+    }
+
+    /// 新的画面，全是 `color`（COLORREF）
+    pub fn blank(width: i32, height: i32, color: u32) -> Surface {
         let (w, h) = (width.max(0), height.max(0));
-        Surface { width: w, height: h, pixels: vec![pixel(0xff_ffff); (w as usize) * (h as usize)], dirty: EMPTY }
+        Surface { width: w, height: h, pixels: vec![pixel(color); (w as usize) * (h as usize)], dirty: EMPTY }
+    }
+
+    /// `r`（裁到画面里）那块的像素，一行行从上往下
+    pub fn read(&self, r: Rect) -> Vec<u32> {
+        let mut out = Vec::new();
+        self.read_into(r, &mut out);
+        out
+    }
+
+    /// 同 [`Surface::read`]，放进 `out`（先清空；BitBlt 每次几 MB，缓冲接着用，不每次新要）
+    pub fn read_into(&self, r: Rect, out: &mut Vec<u32>) {
+        let r = intersect(&r, &self.bounds());
+        let width = self.width as usize;
+        out.clear();
+        out.reserve(r.width().max(0) as usize * r.height().max(0) as usize);
+        for row in r.top.max(0) as usize..r.bottom.max(0) as usize {
+            out.extend_from_slice(&self.pixels[row * width + r.left as usize..row * width + r.right as usize]);
+        }
+    }
+
+    /// 在 `r`（画面坐标，要整个在画面里）照光栅操作 `rop` 画：来源是 `source`（`r` 那么大，一行行；不要来源的给空的），
+    /// 图案是一个颜色的像素 `pattern`。记下画过的地方。`r` 出了画面、来源不够大的什么也不画、答 false
+    pub fn blt(&mut self, r: Rect, source: &[u32], pattern: u32, rop: u8) -> bool {
+        if is_empty(&r) {
+            return true;
+        }
+        if intersect(&r, &self.bounds()) != r {
+            return false;
+        }
+        let (w, width) = (r.width() as usize, self.width as usize);
+        let need = uses_source(rop);
+        if need && source.len() < w * r.height() as usize {
+            return false;
+        }
+        for (n, row) in (r.top as usize..r.bottom as usize).enumerate() {
+            let line = &mut self.pixels[row * width + r.left as usize..row * width + r.right as usize];
+            let from = if need { &source[n * w..n * w + w] } else { &[][..] };
+            match rop {
+                // 最常见的两种直接拷、直接涂
+                0xcc => line.iter_mut().zip(from).for_each(|(d, &s)| *d = 0xff00_0000 | s),
+                0xf0 => line.fill(0xff00_0000 | pattern),
+                _ => {
+                    for (i, d) in line.iter_mut().enumerate() {
+                        *d = ternary(rop, pattern, if need { from[i] } else { 0 }, *d);
+                    }
+                }
+            }
+        }
+        self.dirty = bound(&self.dirty, &r);
+        true
     }
 
     /// 改大小：重叠的那块留着，新出来的是白的，整个算画过
@@ -206,8 +292,7 @@ impl Surface {
         if x < 0 || y < 0 || x >= self.width || y >= self.height {
             return None;
         }
-        let p = self.pixels[(y * self.width + x) as usize];
-        Some((p >> 16) & 0xff | (p & 0xff00) | (p & 0xff) << 16)
+        Some(color(self.pixels[(y * self.width + x) as usize]))
     }
 }
 
@@ -295,6 +380,43 @@ mod tests {
 
     fn rect(left: i32, top: i32, right: i32, bottom: i32) -> Rect {
         Rect { left, top, right, bottom }
+    }
+
+    #[test]
+    fn raster_operations_follow_their_truth_table() {
+        let (p, s, d) = (0xff12_3456, 0xff0f_f0aa, 0xff55_00cc);
+        let low = |v: u32| v & 0x00ff_ffff;
+        assert_eq!(low(ternary(0xcc, p, s, d)), low(s), "SRCCOPY");
+        assert_eq!(low(ternary(0xf0, p, s, d)), low(p), "PATCOPY");
+        assert_eq!(low(ternary(0x55, p, s, d)), low(!d), "DSTINVERT");
+        assert_eq!(low(ternary(0x66, p, s, d)), low(s ^ d), "SRCINVERT");
+        assert_eq!(low(ternary(0x88, p, s, d)), low(s & d), "SRCAND");
+        assert_eq!(low(ternary(0xee, p, s, d)), low(s | d), "SRCPAINT");
+        assert_eq!(low(ternary(0x33, p, s, d)), low(!s), "NOTSRCCOPY");
+        assert_eq!(low(ternary(0x5a, p, s, d)), low(p ^ d), "PATINVERT");
+        assert_eq!(low(ternary(0xc0, p, s, d)), low(p & s), "MERGECOPY");
+        assert_eq!(low(ternary(0xbb, p, s, d)), low(!s | d), "MERGEPAINT");
+        assert_eq!(ternary(0x00, p, s, d), 0xff00_0000, "BLACKNESS");
+        assert_eq!(ternary(0xff, p, s, d), 0xffff_ffff, "WHITENESS");
+        assert!(uses_source(0xcc) && uses_source(0x66) && !uses_source(0xf0) && !uses_source(0x55) && !uses_source(0));
+        assert!(uses_pattern(0xf0) && uses_pattern(0x5a) && !uses_pattern(0xcc) && !uses_pattern(0x55));
+    }
+
+    #[test]
+    fn blitting_copies_and_combines() {
+        let mut s = Surface::blank(4, 3, 0);
+        assert_eq!(s.color_at(0, 0), Some(0));
+        let red = pixel(0x0000ff);
+        assert!(s.blt(rect(1, 1, 3, 2), &[red, pixel(0x00ff00)], 0, 0xcc));
+        assert_eq!((s.color_at(1, 1), s.color_at(2, 1), s.color_at(0, 1)), (Some(0xff), Some(0xff00), Some(0)));
+        assert_eq!(s.take_dirty(), Some(rect(1, 1, 3, 2)));
+        assert!(s.blt(rect(1, 1, 2, 2), &[pixel(0x0000ff)], 0, 0x66), "异或两次回到黑");
+        assert_eq!(s.color_at(1, 1), Some(0));
+        assert!(s.blt(rect(0, 0, 4, 1), &[], pixel(0x112233), 0xf0));
+        assert_eq!(s.color_at(3, 0), Some(0x112233));
+        assert!(!s.blt(rect(3, 2, 5, 3), &[0; 2], 0, 0xcc), "出了画面");
+        assert!(!s.blt(rect(0, 2, 2, 3), &[0], 0, 0xcc), "来源不够");
+        assert_eq!(s.read(rect(2, 0, 9, 2)), vec![pixel(0x112233), pixel(0x112233), pixel(0x00ff00), 0xff00_0000]);
     }
 
     #[test]

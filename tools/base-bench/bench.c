@@ -14,6 +14,8 @@
  * 「NtQueryDirectoryFile_8」：从头列一个有 8 个文件的文件夹（第 63 类，FindFirstFile 用的）。这三样量属性、时间怎么从 Mac 来（ADR 0251、0252）。
  * 「PeekMessageW_empty」：游戏每帧都调的 PeekMessageW（PM_REMOVE），队列是空的（ADR 0240）。user32 到量的时候才装，
  * 不改冷启动那一项（`bench.exe start` 照旧只有 kernel32、ntdll）。
+ * 「BitBlt_dib_1080p」：软件渲染每帧的那一拷（ADR 0281）：1920×1080 的 32 位 DIB section 整块 SRCCOPY 到一样大的兼容位图，
+ * 都在内存 DC 里，不开窗口（上屏那一段 ADR 0277 量过）。gdi32 也是到量的时候才装；一次几毫秒，一批 20 次。
  * 另有一种「编号不存在的调用」：照 ntdll 入口的样子直接调 0x7ffe1000 里写着的函数，编号 0xfff 两边都没有，
  * 量的是进出一次、什么都不做的固定开销（ADR 0208）。
  */
@@ -131,7 +133,7 @@ static int wanted(const char *name)
     return 0;
 }
 
-static void measure(const char *name, void (*one)(void))
+static void measure_batch(const char *name, void (*one)(void), long batch)
 {
     LONGLONG start, end;
     long n = 0, i;
@@ -139,18 +141,24 @@ static void measure(const char *name, void (*one)(void))
     if (!one) { printf("%s\t-\t找不到入口\n", name); return; }
     one();
     if (last < 0) { printf("%s\t-\t%08lX\n", name, (unsigned long)last); return; }
-    for (i = 0; i < 1000; i++) one(); /* 热身 */
+    for (i = 0; i < batch; i++) one(); /* 热身 */
     start = now();
     do
     {
-        for (i = 0; i < 1000; i++) one();
-        n += 1000;
+        for (i = 0; i < batch; i++) one();
+        n += batch;
         end = now();
     } while (end - start < 3000000 && n < 100000000);
     if (last < 0) { printf("%s\t-\t%08lX\n", name, (unsigned long)last); return; }
     printf("%s\t%.1f\t%ld\n", name, (double)(end - start) * 100.0 / (double)n, n);
     fflush(stdout);
 }
+
+static void measure(const char *name, void (*one)(void)) { measure_batch(name, one, 1000); }
+
+static HDC blt_from, blt_to;
+static BOOL (WINAPI *pBitBlt)(HDC, int, int, int, int, HDC, int, int, DWORD);
+static void blt_dib(void) { last = pBitBlt(blt_to, 0, 0, 1920, 1080, blt_from, 0, 0, SRCCOPY) ? 0 : -1; }
 
 int main(int argc, char **argv)
 {
@@ -247,6 +255,38 @@ int main(int argc, char **argv)
         HMODULE user32 = LoadLibraryW(L"user32.dll");
         pPeekMessageW = user32 ? (void *)GetProcAddress(user32, "PeekMessageW") : NULL;
         measure("PeekMessageW_empty", pPeekMessageW ? peek_empty : NULL);
+    }
+    if (wanted("BitBlt_dib_1080p")) {
+        HMODULE gdi32 = LoadLibraryW(L"gdi32.dll");
+        HDC (WINAPI *pCreateCompatibleDC)(HDC) = gdi32 ? (void *)GetProcAddress(gdi32, "CreateCompatibleDC") : NULL;
+        HBITMAP (WINAPI *pCreateDIBSection)(HDC, const BITMAPINFO *, UINT, void **, HANDLE, DWORD) =
+            gdi32 ? (void *)GetProcAddress(gdi32, "CreateDIBSection") : NULL;
+        HBITMAP (WINAPI *pCreateCompatibleBitmap)(HDC, int, int) = gdi32 ? (void *)GetProcAddress(gdi32, "CreateCompatibleBitmap") : NULL;
+        HGDIOBJ (WINAPI *pSelectObject)(HDC, HGDIOBJ) = gdi32 ? (void *)GetProcAddress(gdi32, "SelectObject") : NULL;
+        pBitBlt = gdi32 ? (void *)GetProcAddress(gdi32, "BitBlt") : NULL;
+        if (pCreateCompatibleDC && pCreateDIBSection && pCreateCompatibleBitmap && pSelectObject && pBitBlt) {
+            BITMAPINFO bi;
+            void *bits = NULL;
+            HBITMAP dib, ddb;
+            memset(&bi, 0, sizeof bi);
+            bi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+            bi.bmiHeader.biWidth = 1920;
+            bi.bmiHeader.biHeight = -1080;
+            bi.bmiHeader.biPlanes = 1;
+            bi.bmiHeader.biBitCount = 32;
+            bi.bmiHeader.biCompression = BI_RGB;
+            blt_from = pCreateCompatibleDC(NULL);
+            blt_to = pCreateCompatibleDC(NULL);
+            dib = pCreateDIBSection(blt_from, &bi, DIB_RGB_COLORS, &bits, NULL, 0);
+            ddb = pCreateCompatibleBitmap(blt_from, 1920, 1080);
+            if (dib && bits && ddb) {
+                memset(bits, 0x5a, 1920 * 1080 * 4);
+                pSelectObject(blt_from, dib);
+                /* 跟屏幕一样的 DC 选兼容位图（blt_from 选进了 DIB，再建的兼容位图是 DIB；这张跟 NULL 建的是 32 位的） */
+                pSelectObject(blt_to, ddb);
+                measure_batch("BitBlt_dib_1080p", blt_dib, 20);
+            } else printf("BitBlt_dib_1080p\t-\t建不了位图\n");
+        } else printf("BitBlt_dib_1080p\t-\t找不到入口\n");
     }
 
     if (key) { RegDeleteKeyW(HKEY_CURRENT_USER, L"Software\\KeainieBench"); RegCloseKey((HKEY)key); }

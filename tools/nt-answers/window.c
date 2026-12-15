@@ -359,6 +359,7 @@ static void where(const char *name)
 #include "w_paint.h"
 #include "w_endsession.h"
 #include "w_fullscreen.h"
+#include "w_memdc.h"
 
 static DWORD WINAPI watchdog(void *p)
 {
@@ -482,6 +483,8 @@ int main(void)
     probe_endsession();
     /* 无边框全屏要用的几样（w_fullscreen.h，ADR 0280） */
     probe_fullscreen();
+    /* 内存 DC、位图、BitBlt（w_memdc.h，ADR 0281） */
+    probe_memdc();
     printf("END\tok\n");
     return 0;
 }

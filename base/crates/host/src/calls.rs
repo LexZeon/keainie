@@ -643,6 +643,18 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             "NtGdiSelectBrush" => Self::select_brush,
             "NtGdiSelectPen" => Self::select_pen,
             "NtGdiPatBlt" => Self::pat_blt,
+            // 内存 DC、位图、BitBlt（ADR 0281）
+            "NtGdiCreateSolidBrush" => Self::create_solid_brush,
+            "NtGdiCreateCompatibleDC" => Self::create_compatible_dc,
+            "NtGdiCreateCompatibleBitmap" => Self::create_compatible_bitmap,
+            "NtGdiCreateBitmap" => Self::create_bitmap,
+            "NtGdiCreateDIBSection" => Self::create_dib_section,
+            "NtGdiSelectBitmap" => Self::select_bitmap,
+            "NtGdiGetPixel" => Self::get_pixel,
+            "NtGdiSetPixel" => Self::set_pixel,
+            "NtGdiBitBlt" => Self::bit_blt,
+            "NtGdiFlush" => Self::gdi_flush,
+            "NtGdiGetAndSetDCDword" => Self::get_and_set_dc_dword,
             _ => return None,
         })
     }
@@ -2011,7 +2023,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if at == 0 {
             return Status(object.size());
         }
-        let Some(bytes) = object.bytes() else { return Status(0) };
+        // DIB section 给的地方放得下 DIBSECTION 就放 DIBSECTION，不然放 BITMAP（真 Windows 的 Window/memdc_dib）
+        let section = object.dib_section().filter(|s| usize::try_from(count).unwrap_or(0) >= s.len());
+        let Some(bytes) = section.or_else(|| object.bytes()) else { return Status(0) };
         let n = bytes.len().min(usize::try_from(count).unwrap_or(0));
         if self.memory.write(at, &bytes[..n]) {
             Status(n as u32)
@@ -2021,14 +2035,17 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     /// 删 GDI 对象：库存对象和系统颜色画刷删不掉，答成功、什么都不变（Window/stock_delete、syscolor_delete）；
-    /// DC（DeleteDC 也走这里）、区域删掉（ADR 0277）；认不得的句柄答 0
+    /// DC（DeleteDC 也走这里）、区域删掉（ADR 0277）；选进 DC 的位图答成功、不删（ADR 0281）；认不得的句柄答 0
     fn gdi_delete_object(&self, a: &Arguments) -> Status {
         let handle = a.get(0) as u32;
         let found =
             self.gdi.lock().unwrap_or_else(std::sync::PoisonError::into_inner).as_ref().and_then(|t| t.find(handle));
         match found {
             None => Status(0),
-            Some(base_nt::gdi::Object::Dc) => Status(u32::from(self.free_dc(a.get(0)))),
+            Some(base_nt::gdi::Object::Dc | base_nt::gdi::Object::MemoryDc) => {
+                Status(u32::from(self.free_dc(a.get(0))))
+            }
+            Some(base_nt::gdi::Object::Bitmap { .. }) => Status(u32::from(self.delete_bitmap(handle))),
             Some(_) => {
                 let removed = self
                     .gdi

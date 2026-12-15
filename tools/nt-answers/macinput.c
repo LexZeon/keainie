@@ -120,6 +120,30 @@ static LRESULT CALLBACK proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lpar
         RECT black = {10, 10, 60, 40}, gray = {60, 10, 110, 40};
         FillRect(dc, &black, (HBRUSH)GetStockObject(BLACK_BRUSH));
         FillRect(dc, &gray, (HBRUSH)GetStockObject(GRAY_BRUSH));
+        // 在内存里画好再一次拷上屏（ADR 0281）：程序自己写 DIB section 的像素，BitBlt 到客户区
+        {
+            BITMAPINFO bi;
+            void *bits = NULL;
+            HDC memory = CreateCompatibleDC(dc);
+            HBITMAP dib;
+            ZeroMemory(&bi, sizeof bi);
+            bi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+            bi.bmiHeader.biWidth = 20;
+            bi.bmiHeader.biHeight = -10;
+            bi.bmiHeader.biPlanes = 1;
+            bi.bmiHeader.biBitCount = 32;
+            bi.bmiHeader.biCompression = BI_RGB;
+            dib = CreateDIBSection(dc, &bi, DIB_RGB_COLORS, &bits, NULL, 0);
+            if (dib && bits) {
+                DWORD *px = (DWORD *)bits;
+                int i;
+                for (i = 0; i < 20 * 10; i++) px[i] = 0x00123456;
+                SelectObject(memory, dib);
+                BitBlt(dc, 110, 10, 20, 10, memory, 0, 0, SRCCOPY);
+            }
+            DeleteDC(memory);
+            if (dib) DeleteObject(dib);
+        }
         EndPaint(hwnd, &ps);
         return 0;
     }

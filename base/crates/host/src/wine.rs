@@ -392,7 +392,7 @@ pub const DEFAULT_BITMAP_STOCK: u32 = 20;
 pub const GDI_STOCK_FLAG: u32 = 0x0080_0000;
 
 /// GetObjectType 的类型 ↔ 表里的 ExtType（`include/ntgdi.h` 的 NTGDI_OBJ_* 右移 16 位；gdi32 的 GetObjectType 照这个换）
-pub const GDI_TYPES: [(u32, u8); 7] = [
+pub const GDI_TYPES: [(u32, u8); 8] = [
     (base_nt::gdi::OBJ_PEN, 0x30),
     (base_nt::gdi::OBJ_BRUSH, 0x10),
     (base_nt::gdi::OBJ_PAL, 0x08),
@@ -400,10 +400,23 @@ pub const GDI_TYPES: [(u32, u8); 7] = [
     (base_nt::gdi::OBJ_BITMAP, 0x09),
     (base_nt::gdi::OBJ_DC, 0x01),
     (base_nt::gdi::OBJ_REGION, 0x04),
+    // 内存 DC：Wine 自己加的 NTGDI_OBJ_MEMDC（gdi32 的 GetObjectType 照它答 OBJ_MEMDC，ADR 0281）
+    (base_nt::gdi::OBJ_MEMDC, 0x41),
 ];
 
 /// 表里一项的 UserPointer 在第几个字节（`GDI_HANDLE_ENTRY`；gdi32 的 get_dc_attr 照它找 DC_ATTR）
 pub const GDI_ENTRY_USER_POINTER: usize = 16;
+
+/// `NtGdiGetAndSetDCDword(DC, 哪一项, 新值, 旧值放在哪)` 的哪一项（`include/ntgdi.h`，Wine 自己的号，ADR 0281）：
+/// gdi32 的 SetBkColor、SetTextColor、SetDCBrushColor、SetDCPenColor、SetGraphicsMode、SetMapMode 走它，改的是 DC 属性里那一格
+pub mod dc_dword {
+    pub const SET_MAP_MODE: u32 = 8;
+    pub const SET_BK_COLOR: u32 = 100;
+    pub const SET_TEXT_COLOR: u32 = 102;
+    pub const SET_DC_BRUSH_COLOR: u32 = 103;
+    pub const SET_DC_PEN_COLOR: u32 = 104;
+    pub const SET_GRAPHICS_MODE: u32 = 105;
+}
 
 /// gdi32 读写的 DC 属性（`include/ntgdi.h` 的 `DC_ATTR`，192 个字节，ADR 0277）：颜色、模式这些 gdi32 自己读写，
 /// 不过底座。在哪个字节是 Wine 的；默认是什么照文档「SetBkColor」「SetTextColor」「SetGraphicsMode」「SetArcDirection」

@@ -27,7 +27,15 @@ std::arch::global_asm!(
     ".globl _keainie_base_copy",
     ".alt_entry _keainie_base_copy", // (到哪, 从哪, 多少字节)
     "_keainie_base_copy:",
-    "cbz x2, 3f",
+    // 一次 32 个字节（q0、q1 调用者自己保存，不用存），剩下的一个一个（ADR 0281：BitBlt 一次拷几 MB，以前一个字节一个字节慢）
+    "cmp x2, #32",
+    "b.lo 4f",
+    "1: ldp q0, q1, [x1], #32",
+    "stp q0, q1, [x0], #32",
+    "sub x2, x2, #32",
+    "cmp x2, #32",
+    "b.hs 1b",
+    "4: cbz x2, 3f",
     "2: ldrb w8, [x1], #1",
     "strb w8, [x0], #1",
     "subs x2, x2, #1",
@@ -70,7 +78,19 @@ std::arch::global_asm!(
     ".globl _keainie_base_copy",
     ".alt_entry _keainie_base_copy",
     "_keainie_base_copy:",
-    "test rdx, rdx",
+    // 一次 32 个字节（xmm0、xmm1 调用者自己保存），剩下的一个一个（同上）
+    "cmp rdx, 32",
+    "jb 4f",
+    "1: movups xmm0, xmmword ptr [rsi]",
+    "movups xmm1, xmmword ptr [rsi + 16]",
+    "movups xmmword ptr [rdi], xmm0",
+    "movups xmmword ptr [rdi + 16], xmm1",
+    "add rsi, 32",
+    "add rdi, 32",
+    "sub rdx, 32",
+    "cmp rdx, 32",
+    "jae 1b",
+    "4: test rdx, rdx",
     "je 3f",
     "2: mov al, byte ptr [rsi]",
     "mov byte ptr [rdi], al",
@@ -537,6 +557,41 @@ impl Memory for ProgramMemory {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 一次 32 个字节地拷（ADR 0281）：整块能碰的照样拷对，长短不齐的尾巴也对；拷到一半碰到不许碰的页答 false、不崩
+    #[test]
+    fn copies_run_in_blocks_and_still_stop_at_bad_pages() {
+        let memory = ProgramMemory::new();
+        let page = PAGE * 4; // 比 Apple 芯片的 16 KB 页大也行
+                             // 安全：要两页新的，第二页改成不许碰；测完还回去
+        let base = unsafe {
+            let at = libc::mmap(
+                null_mut(),
+                page * 2,
+                libc::PROT_READ | libc::PROT_WRITE,
+                libc::MAP_PRIVATE | libc::MAP_ANON,
+                -1,
+                0,
+            );
+            assert_ne!(at, libc::MAP_FAILED);
+            assert_eq!(libc::mprotect(at.cast::<u8>().add(page).cast(), page, libc::PROT_NONE), 0);
+            at as u64
+        };
+        let pattern: Vec<u8> = (0..1000u32).map(|i| (i * 7 + 3) as u8).collect();
+        for (len, skew) in [(1usize, 0u64), (31, 1), (32, 0), (33, 5), (100, 3), (1000, 7)] {
+            assert!(memory.write(base + skew, &pattern[..len]), "{len}");
+            let mut back = vec![0u8; len];
+            assert!(memory.read(base + skew, &mut back), "{len}");
+            assert_eq!(back, pattern[..len], "{len} 个、错开 {skew}");
+        }
+        let edge = base + page as u64 - 40;
+        let mut back = vec![0u8; 100];
+        assert!(!memory.read(edge, &mut back), "跨进不许碰的页");
+        assert!(!memory.write(edge, &pattern[..100]));
+        assert!(memory.read(edge, &mut back[..40]), "刚好到边上");
+        // 安全：还回去
+        unsafe { libc::munmap(base as *mut c_void, page * 2) };
+    }
 
     fn now() -> libc::stack_t {
         // 安全：只问这条线程自己的

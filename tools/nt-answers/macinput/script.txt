@@ -38,6 +38,7 @@ wait 100
 picture 5 5
 picture 20 20
 picture 70 20
+picture 115 15
 key 0x67 down
 key 0x67 up
 wait 300

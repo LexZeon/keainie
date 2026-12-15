@@ -548,11 +548,15 @@
     Mac 那边 SWP_FRAMECHANGED 换 styleMask、置顶的在前台时 NSFloatingWindowLevel、盖满屏时用 `presentationOptions` 藏起菜单栏和 Dock（不用自动藏，ADR 里写了为什么）。
     窗口 359 / 378 → 380 / 405（新对 21 道，没有新错；还没做的调用还是 9 种，user32 读第 8 字节时问的 GetDialogInfo 答 0），Mac 输入 53 → 61 / 61（两次 F11：切过去无边框、盖满、藏菜单栏和 Dock，切回来照原样），别的分数不变。
     对不上的几道是真 Windows 指着任务栏（别的进程的窗口），底座里没有任务栏；Mac 的菜单栏、Dock 算不算任务栏以后单独一轮定。
-    **下一轮：新一组底座第一轮，内存 DC 和 BitBlt**（Codex T-297 的题稿）：CreateCompatibleDC、CreateCompatibleBitmap、SelectObject、BitBlt，
-    游戏和播放器先画进内存再一次拷上屏最常见。第一条命令：`ls ~/Desktop/codex-沟通桥/研究成果/Codex/成品/ | tail -5`。
-    屏幕解锁以后的主线轮先做 B119 激活那条路的实测（`~/.keainie/build/b119/ab.sh before|after <次数>`），再 B95、B107、B96。
-    画的后续（之后的底座轮挑）：CreateSolidBrush 这些建对象的调用、画线、文字、BitBlt 和内存 DC（`window.todo` 里的 NtGdiCreateCompatibleDC）、
-    程序声明 DPI 感知、按显示器刷新合并上屏（顾问③后半，等量出主线程跟不上再做）。
+    **新一组底座第一轮：内存 DC 和 BitBlt**（[ADR 0281](adr/0281-memory-dc-bitblt.md)，Codex T-297 没交，自己出题）：`w_memdc.h` 两版、16 道，2022、2025 一字不差。
+    底座：内存 DC 是 GDI 表里一类（Wine 的 NTGDI_OBJ_MEMDC），设备相关的位图底座存一块画面、DIB section 的像素在程序内存里；画在哪抽成三种（窗口画面、底座的位图、DIB），
+    光栅操作照文档的三元表一次做全 256 种（`base_nt::paint::ternary`），单色存黑白里近的，单色彩色互拷照 DC 的文字、背景颜色（`NtGdiGetAndSetDCDword` 也做了）。
+    新功能先量了一次真负载：1080p DIB 整块 BitBlt 第一版 17.7 毫秒，慢在程序内存的安全拷贝一个字节一个字节；改成一次 32 个字节以后 1.4 毫秒，普通系统调用前后 7 轮 0.90～1.02。
+    窗口 380 / 405 → 395 / 421（新对 15 道，没有新错，还没做的调用 9 → 8 种；对不上的 `memdc_delete_dc` 是 DeleteObject 给 DC，借来的 gdi32 当 DeleteDC，分不出），Mac 输入 61 → 62 / 62（DIB 写像素、BitBlt 上屏、从 Mac 窗口读回），别的分数不变。
+    **下一轮：主线**。屏幕解锁的话先做 B119 激活那条路的实测（`~/.keainie/build/b119/ab.sh before|after <次数>`），再 B95、B107、B96；没解锁按 BACKLOG.md 往下挑。
+    第一条命令：`sed -n 1,40p BACKLOG.md`。
+    画的后续（之后的底座轮挑）：StretchBlt、StretchDIBits、SetDIBitsToDevice、GetDIBits（Codex T-298 题稿，`w_stretch.h`）、16、8 位 DIB 和调色板、图案画刷、画线、文字、
+    屏幕 DC 的画面、DIB 不拷直接上屏、程序声明 DPI 感知、按显示器刷新合并上屏（顾问③后半，等量出主线程跟不上再做）。
     同一组以后：SendMessage 给别的线程的窗口（要先出题）、非客户区的命中测试和 WM_NCLBUTTONDOWN、光标的样子、WM_SYSCOMMAND 别的命令；
     Mac 那边换了前台告诉 Windows（WM_ACTIVATEAPP(0)，之后 SetForegroundWindow 才能照前台锁答 FALSE）、直接销毁子窗口时的 WM_PARENTNOTIFY、
     被拥有的窗口在 Mac 上浮在主人上面。
@@ -864,6 +868,8 @@
   整卷 2046 / 2107、按调用 62 / 72、三角形、小游戏、管道、真程序不变；主线一轮着色器缓存（B117）。
   ② 慢在等真 Windows 答题：每轮两到三版，一版约 10 分钟；第一版常常少一道能分辨几种猜法的题，或者答出认不出的值。
   ③ 改了：第二、三版的题和底座实现同时跑、探路行查认不出的值、每个探路步骤有自己的时限、Mac 那一侧每多一样能力 Mac 输入题多一条能读回结果的命令。
+- 2026-12-15（内存 DC 轮，ADR 0281，新一组第一轮）：题里有先后的调用先存进变量再打（C 不管 printf 参数谁先算，第一版 mingw 先算了后面的 GetPixel，读出来的意思是反的）；
+  新做的功能先拿真负载量一次（这一轮 1080p BitBlt 量出 17.7 毫秒，找到的是所有系统调用都走的安全拷贝一个字节一个字节，改完别的调用也快了 0～10%）。
 
 ## 每轮规矩
 - 每轮开头先看上一次推送的 CI：`gh run list -b main -L 3`，ci、smoke 红的先修再干新活（顾问 2026-12-14：ci 红了 30 来个提交没人发现，ADR 0235「后来」）；没分到机器的由 `requeue.yml` 自动再排（ADR 0031「后来」），answers-probe 分支探题时的红不用管。

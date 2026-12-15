@@ -51,6 +51,18 @@ const SET_LONG_PTR: u32 = 0x7d;
 const GET_PLACEMENT: u32 = 0x7e;
 const SET_PLACEMENT: u32 = 0x7f;
 const TWO_PARAM: u32 = 0x80;
+const GET_OBJECT: u32 = 0x81;
+const DELETE_OBJECT: u32 = 0x82;
+const SOLID_BRUSH: u32 = 0x83;
+const COMPATIBLE_DC: u32 = 0x84;
+const COMPATIBLE_BITMAP: u32 = 0x85;
+const CREATE_BITMAP: u32 = 0x86;
+const DIB_SECTION: u32 = 0x87;
+const SELECT_BITMAP: u32 = 0x88;
+const GET_PIXEL: u32 = 0x89;
+const SET_PIXEL: u32 = 0x8a;
+const BIT_BLT: u32 = 0x8b;
+const DC_DWORD: u32 = 0x8c;
 const NOT_IMPLEMENTED: u32 = 0xC000_0002;
 
 const WS_OVERLAPPEDWINDOW: u64 = 0x00CF_0000;
@@ -289,6 +301,18 @@ fn names() -> std::collections::BTreeMap<u32, String> {
         (GET_PLACEMENT, "NtUserGetWindowPlacement"),
         (SET_PLACEMENT, "NtUserSetWindowPlacement"),
         (TWO_PARAM, "NtUserCallTwoParam"),
+        (GET_OBJECT, "NtGdiExtGetObjectW"),
+        (DELETE_OBJECT, "NtGdiDeleteObjectApp"),
+        (SOLID_BRUSH, "NtGdiCreateSolidBrush"),
+        (COMPATIBLE_DC, "NtGdiCreateCompatibleDC"),
+        (COMPATIBLE_BITMAP, "NtGdiCreateCompatibleBitmap"),
+        (CREATE_BITMAP, "NtGdiCreateBitmap"),
+        (DIB_SECTION, "NtGdiCreateDIBSection"),
+        (SELECT_BITMAP, "NtGdiSelectBitmap"),
+        (GET_PIXEL, "NtGdiGetPixel"),
+        (SET_PIXEL, "NtGdiSetPixel"),
+        (BIT_BLT, "NtGdiBitBlt"),
+        (DC_DWORD, "NtGdiGetAndSetDCDword"),
     ]
     .into_iter()
     .map(|(n, s)| (n, s.to_string()))
@@ -341,7 +365,7 @@ impl Probe {
         let _in = self.nt.enter();
         let answer = self.calls.clone().by_number(names());
         let mut padded = arguments.to_vec();
-        padded.resize(8, 0);
+        padded.resize(padded.len().max(12), 0);
         // 安全：参数在这次调用里一直在
         answer(number, unsafe { Arguments::new(padded.as_ptr()) })
     }
@@ -915,6 +939,142 @@ fn painting_lands_in_the_window_picture() {
     assert_eq!(probe.calls.canvas_color(hwnd, 12, 22), Some(0), "要画的那块外面不动");
     assert_eq!(probe.ask(END_PAINT, &[u64::from(hwnd), ps.as_ptr() as u64]), 1);
     assert_eq!(probe.ask(PAT_BLT, &[u64::from(hdc), 0, 0, 1, 1, PATCOPY]), 0, "EndPaint 放掉了 DC");
+}
+
+/// 内存 DC、位图、BitBlt（ADR 0281，照真 Windows 2022、2025 的 `Window/memdc_*`）：新内存 DC 选着库存的 1×1 单色位图；
+/// 跟窗口 DC 的位图是 32 位、跟还选着单色那张的内存 DC 的是单色；一张位图只能选进一个 DC；画在内存里、BitBlt 上屏；
+/// 单色位图只存黑白；DIB section 的像素在程序内存里，程序写的 GDI 读得到、GDI 画的不用的那个字节写 0；
+/// 选着的位图 DeleteObject 答 1 不删
+#[test]
+fn memory_dcs_draw_into_bitmaps_and_blit() {
+    use base_nt::window::*;
+    const PATCOPY: u64 = 0x00F0_0021;
+    const SRCCOPY: u64 = 0x00CC_0020;
+    const SRCINVERT: u64 = 0x0066_0046;
+    const WHITENESS: u64 = 0x00FF_0062;
+    const CLR_INVALID: u32 = 0xFFFF_FFFF;
+    let _serial = one_at_a_time();
+    reset_answers();
+    let probe = Probe::new();
+    probe.calls.place_gdi().unwrap();
+    let hwnd = probe.create(WS_OVERLAPPEDWINDOW, [100, 100, 320, 240], 0);
+    assert_eq!(probe.call(probe.show_stub, [u64::from(hwnd), u64::from(SW_SHOWNORMAL), 0, 0]), 0);
+    let ask = |n: u32, a: &[u64]| probe.ask(n, a);
+    let bitmap = |handle: u32| {
+        let mut bm = [0u8; 32];
+        let got = ask(GET_OBJECT, &[u64::from(handle), 32, bm.as_mut_ptr() as u64]);
+        let at = |i: usize| i32::from_le_bytes(bm[i..i + 4].try_into().unwrap());
+        (got, at(4), at(8), at(12), u16::from_le_bytes([bm[18], bm[19]]))
+    };
+
+    let wdc = u64::from(ask(GET_DC, &[u64::from(hwnd), 0, 0]));
+    let m = u64::from(ask(COMPATIBLE_DC, &[wdc]));
+    assert_ne!(m, 0);
+    assert_ne!(ask(COMPATIBLE_DC, &[0]), 0, "给 0 是跟屏幕一样的");
+    assert_eq!(ask(COMPATIBLE_DC, &[0x7777]), 0, "认不得的 DC");
+    let default = ask(DC_OBJECT, &[m, 0x05_0000]);
+    assert_eq!(bitmap(default), (32, 1, 1, 2, 1), "1×1 单色");
+    assert_eq!(ask(DEVICE_CAPS, &[m, 12]), 32, "BITSPIXEL 和屏幕一样");
+
+    let b = u64::from(ask(COMPATIBLE_BITMAP, &[wdc, 16, 8]));
+    let mono = u64::from(ask(COMPATIBLE_BITMAP, &[m, 16, 8]));
+    assert_eq!(bitmap(b as u32), (32, 16, 8, 64, 32));
+    assert_eq!(bitmap(mono as u32), (32, 16, 8, 2, 1), "还选着单色那张的内存 DC 建单色的");
+    assert_eq!(ask(COMPATIBLE_BITMAP, &[wdc, 0, 0]), default, "宽高是 0 答库存那张");
+
+    // 选位图
+    assert_eq!(ask(SELECT_BITMAP, &[m, b]), default);
+    assert_eq!(ask(SELECT_BITMAP, &[m, b]), b as u32, "再选一次答它自己");
+    let m2 = u64::from(ask(COMPATIBLE_DC, &[wdc]));
+    assert_eq!(ask(SELECT_BITMAP, &[m2, b]), 0, "已经选进别的 DC");
+    assert_eq!(ask(SELECT_BITMAP, &[wdc, mono]), 0, "窗口 DC 不选位图");
+    assert_eq!(ask(SELECT_BITMAP, &[m2, mono]), default);
+
+    // 在内存里画
+    assert_eq!(ask(GET_PIXEL, &[m, 0, 0]), 0, "新位图是黑的");
+    let brush = u64::from(ask(SOLID_BRUSH, &[0x1e_140a, 0]));
+    assert_ne!(brush, 0);
+    ask(SELECT_BRUSH, &[m, brush]);
+    assert_eq!(ask(PAT_BLT, &[m, 2, 1, 8, 4, PATCOPY]), 1);
+    assert_eq!((ask(GET_PIXEL, &[m, 2, 1]), ask(GET_PIXEL, &[m, 10, 5])), (0x1e_140a, 0));
+    assert_eq!(ask(GET_PIXEL, &[m, 16, 0]), CLR_INVALID, "位图外面");
+    assert_eq!(ask(SET_PIXEL, &[m, 0, 0, 0x33_2211]), 0x33_2211);
+    assert_eq!(ask(SET_PIXEL, &[m, 16, 0, 0x33_2211]), CLR_INVALID);
+    assert_eq!(ask(SET_PIXEL, &[m2, 0, 0, 0xc8_c8c8]), 0xff_ffff, "单色的只有黑白");
+    assert_eq!(ask(SET_PIXEL, &[m2, 1, 0, 0x1e_140a]), 0);
+
+    // 上屏、读回来
+    assert_eq!(ask(BIT_BLT, &[wdc, 0, 0, 16, 8, m, 0, 0, SRCCOPY, 0, 0]), 1);
+    assert_eq!(probe.calls.canvas_color(hwnd, 0, 0), Some(0x33_2211));
+    assert_eq!(probe.calls.canvas_color(hwnd, 2, 1), Some(0x1e_140a));
+    assert_eq!(ask(BIT_BLT, &[wdc, 0, 0, 1, 1, 0, 0, 0, SRCCOPY, 0, 0]), 0, "要来源没给");
+    assert_eq!(ask(BIT_BLT, &[wdc, 20, 0, 1, 1, 0, 0, 0, WHITENESS, 0, 0]), 1, "不要来源的不用给");
+    assert_eq!(ask(BIT_BLT, &[m, 0, 0, 1, 1, wdc, 0, 0, SRCINVERT, 0, 0]), 1, "窗口拷回内存");
+    assert_eq!(ask(GET_PIXEL, &[m, 0, 0]), 0, "自己和自己异或");
+    // 单色拷到彩色：黑的成文字颜色、白的成背景颜色
+    let mut old = 0u32;
+    assert_eq!(
+        ask(DC_DWORD, &[m, u64::from(wine::dc_dword::SET_TEXT_COLOR), 0x11_2233, &mut old as *mut u32 as u64]),
+        1
+    );
+    assert_eq!(old, 0, "默认黑");
+    ask(DC_DWORD, &[m, u64::from(wine::dc_dword::SET_BK_COLOR), 0x44_5566, 0]);
+    assert_eq!(ask(BIT_BLT, &[m, 0, 0, 2, 1, m2, 0, 0, SRCCOPY, 0, 0]), 1);
+    assert_eq!((ask(GET_PIXEL, &[m, 0, 0]), ask(GET_PIXEL, &[m, 1, 0])), (0x44_5566, 0x11_2233));
+
+    // DIB section：像素在程序内存里
+    let mut info = [0u8; 40];
+    info[0..4].copy_from_slice(&40u32.to_le_bytes());
+    info[4..8].copy_from_slice(&8i32.to_le_bytes());
+    info[8..12].copy_from_slice(&(-4i32).to_le_bytes());
+    info[12..14].copy_from_slice(&1u16.to_le_bytes());
+    info[14..16].copy_from_slice(&32u16.to_le_bytes());
+    let mut bits = 0u64;
+    let dib = ask(DIB_SECTION, &[wdc, 0, 0, info.as_ptr() as u64, 0, 0, 0, 0, &mut bits as *mut u64 as u64]);
+    assert_ne!(dib, 0);
+    assert_ne!(bits, 0);
+    let px = bits as *mut u32;
+    // 安全：底座在程序内存里给的 8×4×4 个字节
+    unsafe {
+        assert_eq!(px.read(), 0, "新的是 0");
+        px.write(0x0011_2233);
+        px.add(9).write(0xff44_5566);
+    }
+    let m3 = u64::from(ask(COMPATIBLE_DC, &[wdc]));
+    ask(SELECT_BITMAP, &[m3, u64::from(dib)]);
+    assert_eq!((ask(GET_PIXEL, &[m3, 0, 0]), ask(GET_PIXEL, &[m3, 1, 1])), (0x33_2211, 0x66_5544));
+    ask(SELECT_BRUSH, &[m3, brush]);
+    assert_eq!(ask(PAT_BLT, &[m3, 2, 0, 2, 1, PATCOPY]), 1);
+    // 安全：同上
+    assert_eq!(unsafe { (px.add(2).read(), px.add(1).read()) }, (0x000a_141e, 0), "不用的字节写 0，外面的不动");
+    let mut section = [0u8; 104];
+    assert_eq!(ask(GET_OBJECT, &[u64::from(dib), 104, section.as_mut_ptr() as u64]), 104);
+    assert_eq!(u64::from_le_bytes(section[24..32].try_into().unwrap()), bits);
+    assert_eq!(i32::from_le_bytes(section[40..44].try_into().unwrap()), 4, "从上往下的高也写正的");
+    assert_eq!(ask(GET_OBJECT, &[u64::from(dib), 0, 0]), 32);
+    assert_eq!(ask(BIT_BLT, &[wdc, 40, 0, 8, 4, m3, 0, 0, SRCCOPY, 0, 0]), 1);
+    assert_eq!(probe.calls.canvas_color(hwnd, 40, 0), Some(0x33_2211));
+
+    // CreateBitmap 给像素：单色的 1 是白
+    let rows = [0xa0u8, 0, 0x50, 0];
+    let given = u64::from(ask(CREATE_BITMAP, &[4, 2, 1, 1, rows.as_ptr() as u64]));
+    ask(SELECT_BITMAP, &[m2, given]);
+    assert_eq!(
+        (ask(GET_PIXEL, &[m2, 0, 0]), ask(GET_PIXEL, &[m2, 1, 0]), ask(GET_PIXEL, &[m2, 1, 1])),
+        (0xff_ffff, 0, 0xff_ffff)
+    );
+
+    // 删：选着的答 1 不删；DC 删了以后再删就删了，DIB 的内存还回去
+    assert_eq!(ask(DELETE_OBJECT, &[b]), 1);
+    assert_eq!(bitmap(b as u32).0, 32, "还在");
+    assert_eq!(ask(DELETE_OBJECT, &[m]), 1);
+    assert_eq!(ask(DELETE_OBJECT, &[b]), 1);
+    assert_eq!(bitmap(b as u32).0, 0, "没了");
+    assert_eq!(ask(DELETE_OBJECT, &[m3]), 1);
+    assert_eq!(ask(DELETE_OBJECT, &[u64::from(dib)]), 1);
+    assert_eq!(bitmap(dib).0, 0);
+    assert_eq!(ask(DELETE_OBJECT, &[u64::from(default)]), 1, "库存的删不掉、答 1");
+    assert_eq!(bitmap(default).0, 32);
 }
 
 /// SW_SHOWNA 只显示、不激活：没有激活和焦点那一串（文档「ShowWindow」）；看不见的窗口 UpdateWindow 什么也不发

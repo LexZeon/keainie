@@ -14,6 +14,7 @@ pub const OBJ_PAL: u32 = 5;
 pub const OBJ_FONT: u32 = 6;
 pub const OBJ_BITMAP: u32 = 7;
 pub const OBJ_REGION: u32 = 8;
+pub const OBJ_MEMDC: u32 = 10;
 
 /// 文档「LOGBRUSH」：实心、空的画刷
 pub const BS_SOLID: u32 = 0;
@@ -33,10 +34,13 @@ pub enum Object {
     Palette { entries: u16 },
     /// 字体：GetObject 答 LOGFONTW 的大小；里面写什么还没问过真 Windows
     Font,
-    /// 位图：GetObject 答 BITMAP 的大小；里面写什么还没问过
-    Bitmap,
+    /// 位图（ADR 0281）：宽、高、每个像素几位。DIB section 的 `bits` 是像素在程序内存里的地址（别的是 0），
+    /// `top_down` 是从上往下一行行排（BITMAPINFOHEADER 的高是负的）
+    Bitmap { width: i32, height: i32, bpp: u16, bits: u64, top_down: bool },
     /// 设备上下文（文档「Device Contexts」）：画在哪、选了什么记在底座的 DC 表里（ADR 0277）
     Dc,
+    /// 内存 DC（文档「CreateCompatibleDC」，ADR 0281）：画在选进去的位图上，GetObjectType 答 OBJ_MEMDC
+    MemoryDc,
     /// 区域（文档「Regions」）：现在只有矩形的，屏幕坐标
     Region { rect: crate::metrics::Rect },
 }
@@ -49,8 +53,9 @@ impl Object {
             Object::Pen { .. } => OBJ_PEN,
             Object::Palette { .. } => OBJ_PAL,
             Object::Font => OBJ_FONT,
-            Object::Bitmap => OBJ_BITMAP,
+            Object::Bitmap { .. } => OBJ_BITMAP,
             Object::Dc => OBJ_DC,
+            Object::MemoryDc => OBJ_MEMDC,
             Object::Region { .. } => OBJ_REGION,
         }
     }
@@ -61,9 +66,9 @@ impl Object {
             Object::Brush { .. } | Object::Pen { .. } => 16,
             Object::Palette { .. } => 2,
             Object::Font => 92,
-            Object::Bitmap => 32,
+            Object::Bitmap { .. } => BITMAP_SIZE,
             // GetObject 不认 DC、区域，答 0
-            Object::Dc | Object::Region { .. } => 0,
+            Object::Dc | Object::MemoryDc | Object::Region { .. } => 0,
         }
     }
 
@@ -85,11 +90,66 @@ impl Object {
                 out.extend(color.to_le_bytes());
             }
             Object::Palette { entries } => out.extend(entries.to_le_bytes()),
-            Object::Font | Object::Bitmap | Object::Dc | Object::Region { .. } => return None,
+            // BITMAP：bmType 0、宽、高、每行字节、面数 1、每像素位数，64 位程序里 bmBits 对齐到第 24 字节
+            Object::Bitmap { width, height, bpp, bits, .. } => {
+                out.extend(0i32.to_le_bytes());
+                out.extend(width.to_le_bytes());
+                out.extend(height.to_le_bytes());
+                out.extend(self.row_bytes().to_le_bytes());
+                out.extend(1u16.to_le_bytes());
+                out.extend(bpp.to_le_bytes());
+                out.extend(0u32.to_le_bytes());
+                out.extend(bits.to_le_bytes());
+            }
+            Object::Font | Object::Dc | Object::MemoryDc | Object::Region { .. } => return None,
         }
         Some(out)
     }
 }
+
+impl Object {
+    /// 位图一行几个字节：DIB section 对齐到 4 字节，别的（设备相关的位图）对齐到 2 字节（文档「BITMAP」的 bmWidthBytes、
+    /// 「BITMAPINFOHEADER」）。不是位图答 0
+    pub fn row_bytes(&self) -> i32 {
+        match *self {
+            Object::Bitmap { width, bpp, bits, .. } => {
+                let bits_per_row = width.max(0).saturating_mul(i32::from(bpp));
+                if bits != 0 {
+                    bits_per_row.saturating_add(31) / 32 * 4
+                } else {
+                    bits_per_row.saturating_add(15) / 16 * 2
+                }
+            }
+            _ => 0,
+        }
+    }
+
+    /// DIB section 的 DIBSECTION（文档「DIBSECTION」，64 位程序里 104 个字节）：BITMAP、BITMAPINFOHEADER（高是正的，biSizeImage 是
+    /// 每行字节乘高）、3 个 DWORD 的 dsBitfields（BI_RGB 是 0）、对齐 4 个、dshSection 8 个（底座不用文件映射，0）、
+    /// dsOffset 4 个、对齐 4 个。不是 DIB section 答 None
+    pub fn dib_section(&self) -> Option<Vec<u8>> {
+        let Object::Bitmap { width, height, bpp, bits, .. } = *self else { return None };
+        if bits == 0 {
+            return None;
+        }
+        let mut out = self.bytes()?;
+        out.extend(40u32.to_le_bytes());
+        out.extend(width.to_le_bytes());
+        // 从上往下的也写正的高（真 Windows 的 Window/memdc_dib：给的是 -4，读回来 4）
+        out.extend(height.to_le_bytes());
+        out.extend(1u16.to_le_bytes());
+        out.extend(bpp.to_le_bytes());
+        out.extend(0u32.to_le_bytes());
+        out.extend((self.row_bytes().saturating_mul(height) as u32).to_le_bytes());
+        out.resize(DIBSECTION_SIZE as usize, 0);
+        Some(out)
+    }
+}
+
+/// 文档「BITMAP」在 64 位程序里的大小
+pub const BITMAP_SIZE: u32 = 32;
+/// 文档「DIBSECTION」在 64 位程序里的大小
+pub const DIBSECTION_SIZE: u32 = 104;
 
 const fn solid(color: u32) -> Option<Object> {
     Some(Object::Brush { style: BS_SOLID, color })
@@ -120,8 +180,8 @@ pub fn stock(index: u32) -> Option<Object> {
     }
 }
 
-/// 1×1 的默认位图（真 Windows 是库存的第 21 号，Window/stock_21）
-pub const DEFAULT_BITMAP: Object = Object::Bitmap;
+/// 1×1 的单色默认位图（真 Windows 是库存的第 21 号，Window/stock_21；新的内存 DC 选着它，文档「CreateCompatibleDC」）
+pub const DEFAULT_BITMAP: Object = Object::Bitmap { width: 1, height: 1, bpp: 1, bits: 0, top_down: false };
 
 /// 系统颜色画刷（文档「GetSysColorBrush」）：0～30 号是纯色、颜色和系统颜色一样；超范围的没有（Window/color_N，ADR 0220）
 pub fn sys_color_brush(index: i32) -> Option<Object> {
@@ -141,5 +201,28 @@ mod tests {
         }
         let pen = stock(8).unwrap().bytes().unwrap();
         assert_eq!(pen, [5, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    }
+
+    #[test]
+    fn bitmap_rows_are_aligned() {
+        let ddb = |width, bpp| Object::Bitmap { width, height: 1, bpp, bits: 0, top_down: false };
+        assert_eq!(ddb(16, 32).row_bytes(), 64);
+        assert_eq!(ddb(16, 1).row_bytes(), 2);
+        assert_eq!(ddb(17, 1).row_bytes(), 4, "2 字节对齐");
+        assert_eq!(ddb(3, 24).row_bytes(), 10);
+        let dib = Object::Bitmap { width: 3, height: 1, bpp: 24, bits: 0x1000, top_down: true };
+        assert_eq!(dib.row_bytes(), 12, "DIB 4 字节对齐");
+        let bytes =
+            Object::Bitmap { width: 16, height: 8, bpp: 32, bits: 0x1234_5678_9000, top_down: false }.bytes().unwrap();
+        assert_eq!(bytes.len(), 32);
+        assert_eq!(&bytes[4..16], &[16, 0, 0, 0, 8, 0, 0, 0, 64, 0, 0, 0]);
+        assert_eq!(&bytes[16..20], &[1, 0, 32, 0]);
+        assert_eq!(&bytes[24..32], &0x1234_5678_9000u64.to_le_bytes());
+        let dib = Object::Bitmap { width: 8, height: 4, bpp: 32, bits: 0x5000, top_down: true };
+        let section = dib.dib_section().unwrap();
+        assert_eq!(section.len(), 104);
+        assert_eq!(&section[32..44], &[40, 0, 0, 0, 8, 0, 0, 0, 4, 0, 0, 0], "从上往下的高也是正的");
+        assert_eq!(&section[52..56], &128u32.to_le_bytes(), "biSizeImage");
+        assert_eq!(Object::Bitmap { width: 8, height: 4, bpp: 32, bits: 0, top_down: false }.dib_section(), None);
     }
 }

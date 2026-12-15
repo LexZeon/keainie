@@ -385,6 +385,22 @@ Window/create_size_popup_hidden	there=1 seen=0083[0] 0005[0 120x90] 0003[20,30]
 Window/create_size_child_hidden	there=1 seen=0083[0] 0005[0 120x90] 0003[20,30]
 Window/create_size_child_visible	there=1 seen=0083[0] 0005[0 120x90] 0003[20,30] 0018[1]
 Window/full_popup	there=1 style=94000000 ex=00000000 window=0,0,WxH client=WxH seen=0083[0] 0005[0 WxH] 0003[0,0] 0018[1] 0046[w 0,0 0x0 0043] 0046[w 0,0 0x0 0003] 0086 0006 0085 0014 0047[w 0,0 WxH 10001847]
+Window/memdc_new	window=type=10 bits=32 planes=1 tech=1 horz=W bitmap=32:1x1,2,1,1,0 null=type=10 bits=32 planes=1 tech=1 horz=W bitmap=32:1x1,2,1,1,0 same_default=1
+Window/memdc_bitmap	window=32:16x8,64,1,32,0 memory=32:16x8,2,1,1,0 zero=32:1x1,2,1,1,0 type=7 size=32,32
+Window/memdc_select	old_default=1 current=1 again=1 second_dc=0 mono=1 dc=type=10 bits=32 planes=1 tech=1 horz=W bitmap=32:16x8,64,1,32,0
+Window/memdc_fill	fresh=000000 fill=1 1E140A,1E140A,000000,000000 pat=1111 1E140A,000000,FFFFFF,E1EBF5 set=030201,030201 set_outside=FFFFFFFF outside=FFFFFFFF,FFFFFFFF,FFFFFFFF
+Window/memdc_mono	fresh=000000 FFFFFF=FFFFFF,FFFFFF 000000=000000,000000 1E140A=000000,000000 C8C8C8=FFFFFF,FFFFFF 7F7F7F=000000,000000 808080=FFFFFF,FFFFFF 0000FF=000000,000000 00FF00=000000,000000 FF0000=000000,000000 00FFFF=FFFFFF,FFFFFF 7F8080=FFFFFF,FFFFFF C0C0C0=FFFFFF,FFFFFF
+Window/memdc_blt	copy=1 332211,665544,E1EBF5 offset=1 332211,FFFFFF,FFFFFF past=1 665544,FFFFFF,FFFFFF negative=1 FFFFFF,FFFFFF,FFFFFF
+Window/memdc_rop	ok=1111110 662DE1,110210,772FF1,CCDDEE,000000,FFFFFF
+Window/memdc_window	to_window=1 332211,E1EBF5,665544 from_window=1 1E140A,FFFFFF outside=FFFFFFFF
+Window/memdc_dib	there=1 bits=1 getobject=104,32 8x4,32,32 bmbits=1 header=40,8,4,32,128,0 zero=00000000 read=332211,665544 wrote=000A141E,000A141E,00ABCDEF to_window=1 332211
+Window/memdc_dib_up	bottom=FF0000 top=000000
+Window/memdc_create_bitmap	mono=32:4x2,2,1,1,0 FFFFFF,000000,000000 color=32:2x2,8,1,32,0 302010,C0B0A0
+Window/memdc_mono_blt	to_color=1 665544,332211 to_mono=1 000000,FFFFFF,000000,000000
+Window/memdc_negative	width=1 FFFFFF,FFFFFF,FFFFFF,FFFFFF,1,2,FFFFFF,FFFFFF height=1 1,100 pat=1 FFFFFF,FFFFFF,0,0,FFFFFF,FFFFFF,FFFFFF,FFFFFF
+Window/memdc_dib_more	small=32 between=32 fields=0,0,0 section=0 offset=0 pels=0,0 used=0,0 planes=1 d24=1 104 3x2,12,24 image=24 read=332211 row1=EFCDAB,00 right=000000
+Window/memdc_delete	selected=1 still=1 dc=1 after_dc=1 dc2=1 kept=1 reselect=1 unselected=1 rest=11011111
+Window/memdc_delete_dc	by_object=1 after=3 by_dc=0 last=3 null_dc=1
 END	ok
 Window/create_detail	0024 0081 0083 0001
 Window/show_detail	0018[1 0] 0046[after=w 0,0 0x0 flags=0043] 0046[after=w 0,0 0x0 flags=0003] 001c[1 thread=1] 0086[1 0] 007f[2 dpi=0] 007f[0 dpi=0] 007f[1 dpi=0] 0006[1 other=0] 0281[1 C000000F] 0282[2 0] 0007[0] 0085[1] 0014[dc=3] 0047[after=w 100,100 320x240 flags=10001843] 0005 0003[108,131]

@@ -8,15 +8,18 @@
 //!   只拷变过的地方（[`base_nt::paint::Frames`]）。
 //! - 要画的地方（[`base_nt::paint::Update`]）照真 Windows 的 `Window/paint_*`：看不见的窗口不记；
 //!   看得见、有要画的地方，队列里就有 WM_PAINT（[`base_nt::queue::Queue::set_paint`]）。
+//! - 内存 DC、位图、BitBlt 在 [`bitmap`]（ADR 0281）。
 
 use std::collections::HashMap;
 use std::sync::PoisonError;
 
 use base_nt::gdi::Object as GdiObject;
 use base_nt::metrics::Rect;
-use base_nt::paint::{intersect, is_empty, offset, Fill, Frames, Surface};
+use base_nt::paint::{intersect, is_empty, offset, pixel, uses_pattern, uses_source, Fill, Frames, Surface};
 
 use super::*;
+
+mod bitmap;
 
 /// 程序内存里一次要多少放 DC 属性（一块放 341 个）
 const ATTR_BLOCK: u64 = 0x1_0000;
@@ -48,6 +51,8 @@ struct Dc {
     palette: u32,
     /// BeginPaint 给的：画完不马上上屏，EndPaint 时一起
     painting: bool,
+    /// 内存 DC（文档「CreateCompatibleDC」）：画在选着的位图上，`window` 是 0
+    memory: bool,
 }
 
 /// 一个顶层窗口的画面和上屏用的缓冲
@@ -73,6 +78,8 @@ pub(super) struct State {
     attrs: std::sync::Mutex<Attrs>,
     /// 顶层窗口 → 它的画面
     canvases: std::sync::Mutex<HashMap<u32, Canvas>>,
+    /// 表里第几项 → 底座记着的位图（[`bitmap::Held`]）
+    bitmaps: std::sync::Mutex<HashMap<u32, bitmap::Held>>,
 }
 
 /// 像素换成毫米（文档「GetDeviceCaps」的 HORZSIZE：一英寸 96 个像素、25.4 毫米，四舍五入）
@@ -92,23 +99,6 @@ fn rect_bytes(r: &Rect) -> [u8; 16] {
         b[i * 4..i * 4 + 4].copy_from_slice(&v.to_le_bytes());
     }
     b
-}
-
-/// 文档「PatBlt」的光栅操作换成画法：外层 None 是还没做的，里层 None 是什么也不画（空画刷）
-fn raster_fill(rop: u32, brush: Option<u32>) -> Option<Option<Fill>> {
-    const PATCOPY: u32 = 0x00F0_0021;
-    const PATINVERT: u32 = 0x005A_0049;
-    const DSTINVERT: u32 = 0x0055_0009;
-    const BLACKNESS: u32 = 0x0000_0042;
-    const WHITENESS: u32 = 0x00FF_0062;
-    Some(match rop {
-        PATCOPY => brush.map(Fill::Color),
-        PATINVERT => brush.map(Fill::Xor),
-        DSTINVERT => Some(Fill::Invert),
-        BLACKNESS => Some(Fill::Color(0)),
-        WHITENESS => Some(Fill::Color(0x00ff_ffff)),
-        _ => return None,
-    })
 }
 
 impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
@@ -158,10 +148,20 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// 新建一个 DC：画在 `window`（0 是屏幕）上，答句柄。GDI 对象表还没放、表满了、程序内存不够答 None
     fn new_dc(&self, window: u32, whole: bool, clip: Option<Rect>, painting: bool) -> Option<u32> {
+        self.make_dc(false, window, whole, clip, painting)
+    }
+
+    /// 新建一个内存 DC（文档「CreateCompatibleDC」：选着 1×1 的单色位图），答句柄
+    fn new_memory_dc(&self) -> Option<u32> {
+        self.make_dc(true, 0, false, None, false)
+    }
+
+    fn make_dc(&self, memory: bool, window: u32, whole: bool, clip: Option<Rect>, painting: bool) -> Option<u32> {
         let attr = self.new_attr()?;
         let mut gdi = self.gdi.lock().unwrap_or_else(PoisonError::into_inner);
         let table = gdi.as_mut()?;
-        let Some((handle, (at, entry))) = table.add(GdiObject::Dc, attr) else {
+        let kind = if memory { GdiObject::MemoryDc } else { GdiObject::Dc };
+        let Some((handle, (at, entry))) = table.add(kind, attr) else {
             drop(gdi);
             self.paint.attrs.lock().unwrap_or_else(PoisonError::into_inner).free.push(attr);
             return None;
@@ -180,9 +180,14 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             bitmap: stock(crate::wine::DEFAULT_BITMAP_STOCK),
             palette: stock(15),
             painting,
+            memory,
         };
         drop(gdi);
-        let (_, visible) = self.dc_place(&dc).unwrap_or_default();
+        let visible = if memory {
+            Rect { left: 0, top: 0, right: 1, bottom: 1 }
+        } else {
+            self.dc_place(&dc).unwrap_or_default().1
+        };
         let screen = self.screen.get_or_init(crate::display::screen);
         let pixels = (screen.primary.width(), screen.primary.height());
         let attributes =
@@ -196,6 +201,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 放掉一个 DC：表里那一项空出来、DC 属性放回去；画过的交给 Mac。认不得的答 false
     pub(super) fn free_dc(&self, hdc: u64) -> bool {
         let Some(dc) = self.find_dc(hdc) else { return false };
+        if dc.memory {
+            self.deselect(&dc);
+        }
         self.dcs().remove(&(dc.handle & 0xffff));
         let removed =
             self.gdi.lock().unwrap_or_else(PoisonError::into_inner).as_mut().and_then(|t| t.remove(dc.handle));
@@ -211,31 +219,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         true
     }
 
-    /// 在 DC 上画：`rect` 是 DC 坐标（MM_TEXT，一个逻辑单位一个像素），裁到 DC 能画的那块、顶层窗口的客户区里，画进画面。
-    /// 不在 BeginPaint 里的画完马上上屏
+    /// 在 DC 上画：`rect` 是 DC 坐标（MM_TEXT，一个逻辑单位一个像素），裁到 DC 能画的那块里（窗口的是顶层窗口的画面，
+    /// 内存 DC 的是选着的位图）。窗口的不在 BeginPaint 里的画完马上上屏；屏幕 DC 还没有桌面的画面，画了看不见
     fn fill_on(&self, dc: &Dc, rect: Rect, fill: Fill) {
-        if dc.window == 0 {
-            // 屏幕 DC：还没有桌面的画面，画了看不见（答成功）
-            return;
-        }
-        let Some(((x, y), bounds)) = self.dc_place(dc) else { return };
-        let target = intersect(&offset(&rect, x, y), &bounds);
-        let Some(top) = self.windows.top_level(u64::from(dc.window)) else { return };
-        let Some(client) = self.windows.with(u64::from(top), |w| w.client) else { return };
-        let on = offset(&intersect(&target, &client), -client.left, -client.top);
-        if is_empty(&on) {
-            return;
-        }
-        {
-            let mut canvases = self.paint.canvases.lock().unwrap_or_else(PoisonError::into_inner);
-            let canvas = canvases.entry(top).or_default();
-            let surface = canvas.surface.get_or_insert_with(|| Surface::new(client.width(), client.height()));
-            surface.resize(client.width(), client.height());
-            surface.fill(on, fill);
-        }
-        if !dc.painting {
-            self.present(top);
-        }
+        self.paint_on(dc, rect, |surface, r| surface.fill(r, fill));
     }
 
     /// 顶层窗口 `top` 画过的地方交给它的 Mac 窗口（没有 Mac 窗口的留着）
@@ -624,6 +611,37 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         Status(answer as u32)
     }
 
+    /// `NtGdiGetAndSetDCDword(DC, 哪一项, 新值, 旧值放在哪)`（[`crate::wine::dc_dword`]）：DC 属性里那一格换成新值，旧值写给程序，
+    /// 答 1。文档「SetGraphicsMode」只认 GM_COMPATIBLE、GM_ADVANCED；「SetMapMode」现在只做 MM_TEXT（别的要改坐标换算，
+    /// 说一次、答 0）。认不得的 DC、哪一项答 0
+    pub(super) fn get_and_set_dc_dword(&self, a: &Arguments) -> Status {
+        use crate::wine::{dc_attr, dc_dword};
+        let Some(dc) = self.find_dc(a.get(0)) else { return Status(0) };
+        let (method, value) = (a.get(1) as u32, a.get(2) as u32);
+        let at = match method {
+            dc_dword::SET_BK_COLOR => dc_attr::BACKGROUND_COLOR,
+            dc_dword::SET_TEXT_COLOR => dc_attr::TEXT_COLOR,
+            dc_dword::SET_DC_BRUSH_COLOR => dc_attr::BRUSH_COLOR,
+            dc_dword::SET_DC_PEN_COLOR => dc_attr::PEN_COLOR,
+            dc_dword::SET_GRAPHICS_MODE if matches!(value, 1 | 2) => dc_attr::GRAPHICS_MODE,
+            dc_dword::SET_MAP_MODE if value == 1 => dc_attr::MAP_MODE,
+            dc_dword::SET_GRAPHICS_MODE => return Status(0),
+            _ => {
+                self.not_done("NtGdiGetAndSetDCDword", method | value << 16, None);
+                return Status(0);
+            }
+        };
+        let mut old = [0u8; 4];
+        if !self.memory.read(dc.attr + at as u64, &mut old) {
+            return Status(0);
+        }
+        self.memory.write(dc.attr + at as u64, &value.to_le_bytes());
+        if a.get(3) != 0 {
+            self.memory.write(a.get(3), &old);
+        }
+        Status(1)
+    }
+
     /// `NtGdiGetDCObject(DC, 哪一类)`（文档「GetCurrentObject」；类是 Wine 的 NTGDI_OBJ_*）：选着的那个；认不得的 DC、类答 0
     pub(super) fn dc_object(&self, a: &Arguments) -> Status {
         let Some(dc) = self.find_dc(a.get(0)) else { return Status(0) };
@@ -669,21 +687,28 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         self.select(a, base_nt::gdi::OBJ_PEN)
     }
 
-    /// `NtGdiPatBlt(DC, 左, 上, 宽, 高, 光栅操作)`（文档「PatBlt」）：用选着的画刷涂一块（FillRect 就是这个）。
-    /// 宽高是负的往左、往上算。认不得的 DC 答 0；还没做的光栅操作说一次、答 0
+    /// `NtGdiPatBlt(DC, 左, 上, 宽, 高, 光栅操作)`（文档「PatBlt」）：用选着的画刷照光栅操作涂一块（FillRect 就是这个；
+    /// 不要来源的 256 种里哪种都行，[`base_nt::paint::ternary`]）。宽高是负的往左、往上算；要图案的、画刷是空的什么也不画。
+    /// 认不得的 DC 答 0；要来源的光栅操作说一次、答 0
     pub(super) fn pat_blt(&self, a: &Arguments) -> Status {
         let Some(dc) = self.find_dc(a.get(0)) else { return Status(0) };
         let at = |i: usize| a.get(i) as u32 as i32;
-        let (left, top, width, height, rop) = (at(1), at(2), at(3), at(4), a.get(5) as u32);
+        let (left, top, width, height, rop) = (at(1), at(2), at(3), at(4), (a.get(5) as u32 >> 16) as u8);
         let (x0, x1) = (left.min(left.saturating_add(width)), left.max(left.saturating_add(width)));
         let (y0, y1) = (top.min(top.saturating_add(height)), top.max(top.saturating_add(height)));
-        let Some(fill) = raster_fill(rop, self.brush_color(dc.brush, Some(&dc))) else {
-            self.not_done("NtGdiPatBlt", rop, None);
+        if uses_source(rop) {
+            self.not_done("NtGdiPatBlt", a.get(5) as u32, Some("要来源的光栅操作"));
             return Status(0);
-        };
-        if let Some(fill) = fill {
-            self.fill_on(&dc, Rect { left: x0, top: y0, right: x1, bottom: y1 }, fill);
         }
+        let pattern = if uses_pattern(rop) {
+            let Some(color) = self.brush_color(dc.brush, Some(&dc)) else { return Status(1) };
+            pixel(color)
+        } else {
+            0
+        };
+        self.paint_on(&dc, Rect { left: x0, top: y0, right: x1, bottom: y1 }, |surface, r| {
+            surface.blt(r, &[], pattern, rop);
+        });
         Status(1)
     }
 
@@ -723,12 +748,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn rops_turn_into_fills() {
-        assert_eq!(raster_fill(0x00F0_0021, Some(0x12)), Some(Some(Fill::Color(0x12))));
-        assert_eq!(raster_fill(0x00F0_0021, None), Some(None), "空画刷什么也不画");
-        assert_eq!(raster_fill(0x0055_0009, None), Some(Some(Fill::Invert)));
-        assert_eq!(raster_fill(0x0000_0042, None), Some(Some(Fill::Color(0))));
-        assert_eq!(raster_fill(0x00CC_0020, None), None, "SRCCOPY 要来源，还没做");
+    fn sizes_and_rects() {
         assert_eq!(millimetres(1024), 271);
         assert_eq!(rect_from(&rect_bytes(&Rect { left: -1, top: 2, right: 3, bottom: 4 })).left, -1);
     }

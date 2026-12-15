@@ -1,0 +1,630 @@
+// SPDX-License-Identifier: LGPL-2.1-or-later
+//! 位图、内存 DC、BitBlt（ADR 0281）：程序先画进内存，再一次拷上屏。
+//!
+//! - 内存 DC（文档「CreateCompatibleDC」「Memory Device Contexts」）画在选进去的位图上；新建的选着库存的 1×1 单色位图。
+//! - 位图的像素放在哪：设备相关的位图（CreateCompatibleBitmap、CreateBitmap）底座自己存（[`Held`]，一个
+//!   [`base_nt::paint::Surface`]，单色的只存黑白两种）；DIB section（CreateDIBSection）的像素在程序内存里，
+//!   程序直接写、GDI 画的程序马上读得到，底座画的时候读写那几行。
+//! - 画在哪由 DC 定（[`Target`]）：窗口的画面、底座存的位图、程序内存里的 DIB。光栅操作照文档的三元操作表一次做全
+//!   （[`base_nt::paint::ternary`]）；单色和彩色之间照文档「BitBlt」换颜色。
+//! - 一张位图同时只能选进一个 DC（文档「SelectObject」），库存的那张不算。
+
+use base_nt::gdi::Object as GdiObject;
+use base_nt::paint::{color, pixel, uses_pattern, uses_source};
+
+use super::*;
+
+thread_local! {
+    /// BitBlt 读来源用的缓冲：一次几 MB，每条线程留一块接着用
+    static SCRATCH: std::cell::RefCell<Vec<u32>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// 文档「GetPixel」「SetPixel」失败答的
+const CLR_INVALID: u32 = 0xFFFF_FFFF;
+/// 一张位图最多多少个像素（再大就答失败，免得一次要几个 GB）
+const MOST_PIXELS: i64 = 1 << 28;
+/// 文档「CreateDIBSection」的 BITMAPINFOHEADER 大小、BI_RGB
+const INFO_HEADER_SIZE: u32 = 40;
+const BI_RGB: u32 = 0;
+
+/// 底座自己记着的一张位图：设备相关的位图有像素，DIB section 的像素在程序内存里（`surface` 是 None）
+pub(super) struct Held {
+    surface: Option<Surface>,
+    /// 选进了哪个 DC（表里第几项）
+    selected: Option<u32>,
+}
+
+/// 画在哪块像素上
+#[derive(Clone, Copy, Debug)]
+pub(super) enum Target {
+    /// 顶层窗口客户区的画面
+    Canvas(u32),
+    /// 底座存像素的位图（表里第几项）
+    Bitmap { slot: u32, width: i32, height: i32, mono: bool },
+    /// 像素在程序内存里的位图
+    Dib(Dib),
+}
+
+/// 程序内存里的一张 DIB：从 `bits` 起一行 `stride` 个字节，从下往上的最后一行在最前面
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Dib {
+    bits: u64,
+    height: i32,
+    bpp: u16,
+    stride: i32,
+    top_down: bool,
+}
+
+/// 单色位图里一个像素存成黑还是白：黑白里离得近的那个（文档「SetPixel」答「最接近的颜色」）。离白的距离平方减离黑的是
+/// 195075 - 510 × (R + G + B)，所以 R + G + B 到 383 就是白（真 Windows 的 Window/memdc_mono：(128,128,127) 白、
+/// (127,127,127) 黑、纯绿 黑、黄 白）
+fn mono_pixel(p: u32) -> u32 {
+    let sum = (p & 0xff) + (p >> 8 & 0xff) + (p >> 16 & 0xff);
+    if sum >= 383 {
+        0xffff_ffff
+    } else {
+        0xff00_0000
+    }
+}
+
+impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
+    fn bitmaps(&self) -> std::sync::MutexGuard<'_, HashMap<u32, Held>> {
+        self.paint.bitmaps.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// 放进 GDI 对象表，答句柄；表还没放、满了答 None
+    fn add_object(&self, object: GdiObject) -> Option<u32> {
+        let (handle, (at, entry)) = self.gdi.lock().unwrap_or_else(PoisonError::into_inner).as_mut()?.add(object, 0)?;
+        self.memory.write(at, &entry);
+        Some(handle)
+    }
+
+    /// 表里这个句柄的对象和完整句柄
+    fn object_of(&self, handle: u32) -> Option<(GdiObject, u32)> {
+        let gdi = self.gdi.lock().unwrap_or_else(PoisonError::into_inner);
+        let table = gdi.as_ref()?;
+        let object = table.find(handle)?;
+        Some((object, table.full(handle).unwrap_or(handle)))
+    }
+
+    /// 位图画在哪、多大
+    fn bitmap_target(&self, handle: u32) -> Option<(Target, Rect)> {
+        let (GdiObject::Bitmap { width, height, bpp, bits, top_down }, full) = self.object_of(handle)? else {
+            return None;
+        };
+        let bounds = Rect { left: 0, top: 0, right: width, bottom: height };
+        let target = if bits != 0 {
+            let stride = GdiObject::Bitmap { width, height, bpp, bits, top_down }.row_bytes();
+            Target::Dib(Dib { bits, height, bpp, stride, top_down })
+        } else {
+            Target::Bitmap { slot: full & 0xffff, width, height, mono: bpp == 1 }
+        };
+        Some((target, bounds))
+    }
+
+    /// DC 画在哪：哪块像素、DC 坐标的 (0, 0) 在那块像素的哪里、能画的那块（像素坐标）。屏幕 DC（还没有桌面的画面）、
+    /// 窗口没了答 None
+    pub(super) fn pixels_of(&self, dc: &Dc) -> Option<(Target, (i32, i32), Rect)> {
+        if dc.memory {
+            let (target, bounds) = self.bitmap_target(dc.bitmap)?;
+            return Some((target, (0, 0), bounds));
+        }
+        if dc.window == 0 {
+            return None;
+        }
+        let ((x, y), bounds) = self.dc_place(dc)?;
+        let top = self.windows.top_level(u64::from(dc.window))?;
+        let client = self.windows.with(u64::from(top), |w| w.client)?;
+        let on = offset(&intersect(&bounds, &client), -client.left, -client.top);
+        Some((Target::Canvas(top), (x - client.left, y - client.top), on))
+    }
+
+    /// `r`（在那块像素里）的像素，一行行从上往下
+    fn read_pixels(&self, target: Target, r: Rect) -> Vec<u32> {
+        let mut out = Vec::new();
+        self.read_pixels_into(target, r, &mut out);
+        out
+    }
+
+    /// 同 [`Self::read_pixels`]，放进 `out`（先清空）
+    fn read_pixels_into(&self, target: Target, r: Rect, out: &mut Vec<u32>) {
+        let count = r.width().max(0) as usize * r.height().max(0) as usize;
+        let blank = |out: &mut Vec<u32>, color| {
+            out.clear();
+            out.resize(count, pixel(color));
+        };
+        match target {
+            Target::Canvas(top) => {
+                let canvases = self.paint.canvases.lock().unwrap_or_else(PoisonError::into_inner);
+                match canvases.get(&top).and_then(|c| c.surface.as_ref()) {
+                    Some(surface) => surface.read_into(r, out),
+                    // 还没画过的窗口是白的（和 Mac 那边显示的一样）
+                    None => blank(out, 0xff_ffff),
+                }
+            }
+            Target::Bitmap { slot, .. } => match self.bitmaps().get(&slot).and_then(|h| h.surface.as_ref()) {
+                Some(surface) => surface.read_into(r, out),
+                // 还没画过的位图是黑的
+                None => blank(out, 0),
+            },
+            Target::Dib(dib) => self.dib_read(&dib, r, out),
+        }
+    }
+
+    /// 在那块像素的 `r` 上画（`f` 拿到画面和 `r` 在画面里的位置）
+    fn edit(&self, target: Target, r: Rect, f: impl FnOnce(&mut Surface, Rect)) {
+        match target {
+            Target::Canvas(top) => {
+                let Some(client) = self.windows.with(u64::from(top), |w| w.client) else { return };
+                let mut canvases = self.paint.canvases.lock().unwrap_or_else(PoisonError::into_inner);
+                let canvas = canvases.entry(top).or_default();
+                let surface = canvas.surface.get_or_insert_with(|| Surface::new(client.width(), client.height()));
+                surface.resize(client.width(), client.height());
+                f(surface, r);
+            }
+            Target::Bitmap { slot, width, height, mono } => {
+                let mut bitmaps = self.bitmaps();
+                let held = bitmaps.entry(slot).or_insert_with(|| Held { surface: None, selected: None });
+                let surface = held.surface.get_or_insert_with(|| Surface::blank(width, height, 0));
+                f(surface, r);
+                if mono {
+                    let w = surface.width as usize;
+                    for row in r.top as usize..r.bottom as usize {
+                        for p in &mut surface.pixels[row * w + r.left as usize..row * w + r.right as usize] {
+                            *p = mono_pixel(*p);
+                        }
+                    }
+                }
+            }
+            Target::Dib(dib) => {
+                let mut pixels = Vec::new();
+                self.dib_read(&dib, r, &mut pixels);
+                let mut surface = Surface { width: r.width(), height: r.height(), pixels, dirty: Rect::default() };
+                f(&mut surface, Rect { left: 0, top: 0, right: r.width(), bottom: r.height() });
+                self.dib_write(&dib, r, &mut surface.pixels);
+            }
+        }
+    }
+
+    /// 程序内存里第 `row` 行（从上往下数）从第 `left` 个像素起的地址
+    fn dib_at(dib: &Dib, row: i32, left: i32) -> u64 {
+        let line = if dib.top_down { row } else { dib.height - 1 - row };
+        dib.bits + line as u64 * dib.stride as u64 + left as u64 * u64::from(dib.bpp / 8)
+    }
+
+    /// DIB 里 `r` 的像素放进 `out`（先清空；32 位、24 位：B、G、R 各一个字节，32 位多一个不用的）。
+    /// 32 位的和画面的像素一样摆（Mac、Windows 都是小端），整行直接读进 `out`，再把不用的那个字节写成 0xFF
+    fn dib_read(&self, dib: &Dib, r: Rect, out: &mut Vec<u32>) {
+        let (w, h) = (r.width().max(0) as usize, r.height().max(0) as usize);
+        out.clear();
+        if dib.bpp == 32 {
+            out.resize(w * h, 0);
+            for (n, row) in (r.top..r.bottom).enumerate() {
+                let line = &mut out[n * w..n * w + w];
+                // 安全：u32 的每种字节都是合法的值，u8 不用对齐
+                let bytes = unsafe { std::slice::from_raw_parts_mut(line.as_mut_ptr().cast::<u8>(), w * 4) };
+                if !self.memory.read(Self::dib_at(dib, row, r.left), bytes) {
+                    line.fill(0);
+                }
+            }
+            out.iter_mut().for_each(|p| *p |= 0xff00_0000);
+            return;
+        }
+        let size = usize::from(dib.bpp / 8);
+        let mut line = vec![0u8; w * size];
+        out.reserve(w * h);
+        for row in r.top..r.bottom {
+            if !self.memory.read(Self::dib_at(dib, row, r.left), &mut line) {
+                line.fill(0);
+            }
+            out.extend(
+                line.chunks_exact(size)
+                    .map(|c| 0xff00_0000 | u32::from(c[0]) | u32::from(c[1]) << 8 | u32::from(c[2]) << 16),
+            );
+        }
+    }
+
+    /// 把像素写回 DIB 的 `r`：32 位的不用的那个字节写 0（真 Windows 的 Window/memdc_dib；`pixels` 会被改成写进去的样子）
+    fn dib_write(&self, dib: &Dib, r: Rect, pixels: &mut [u32]) {
+        let (size, w) = (usize::from(dib.bpp / 8), r.width().max(0) as usize);
+        if dib.bpp == 32 {
+            pixels.iter_mut().for_each(|p| *p &= 0x00ff_ffff);
+            for (n, row) in (r.top..r.bottom).enumerate() {
+                let line = &pixels[n * w..n * w + w];
+                // 安全：同 dib_read
+                let bytes = unsafe { std::slice::from_raw_parts(line.as_ptr().cast::<u8>(), w * 4) };
+                self.memory.write(Self::dib_at(dib, row, r.left), bytes);
+            }
+            return;
+        }
+        let mut line = vec![0u8; w * size];
+        for (n, row) in (r.top..r.bottom).enumerate() {
+            for (i, &p) in pixels[n * w..n * w + w].iter().enumerate() {
+                line[i * size..i * size + 3].copy_from_slice(&p.to_le_bytes()[..3]);
+            }
+            self.memory.write(Self::dib_at(dib, row, r.left), &line);
+        }
+    }
+
+    /// 在 DC 上画：`rect` 是 DC 坐标，裁到能画的那块里，`f` 在那块像素上画。窗口的不在 BeginPaint 里的画完马上上屏。
+    /// 画不了的 DC（屏幕）答 false
+    pub(super) fn paint_on(&self, dc: &Dc, rect: Rect, f: impl FnOnce(&mut Surface, Rect)) -> bool {
+        let Some((target, (x, y), bounds)) = self.pixels_of(dc) else { return false };
+        let r = intersect(&offset(&rect, x, y), &bounds);
+        if is_empty(&r) {
+            return true;
+        }
+        self.edit(target, r, f);
+        if let Target::Canvas(top) = target {
+            if !dc.painting {
+                self.present(top);
+            }
+        }
+        true
+    }
+
+    /// DC 属性里的一个颜色（文字颜色、背景颜色，gdi32 自己写）
+    fn attr_color(&self, dc: &Dc, at: usize) -> u32 {
+        let mut b = [0u8; 4];
+        if self.memory.read(dc.attr + at as u64, &mut b) {
+            u32::from_le_bytes(b)
+        } else {
+            0
+        }
+    }
+
+    /// DC 画的是不是单色位图
+    fn is_mono(target: &Target) -> bool {
+        matches!(target, Target::Bitmap { mono: true, .. })
+    }
+
+    /// `NtGdiCreateSolidBrush(颜色, 画刷)`（文档「CreateSolidBrush」）：答新画刷；第二个参数 Wine 不用
+    pub(crate) fn create_solid_brush(&self, a: &Arguments) -> Status {
+        let brush = GdiObject::Brush { style: base_nt::gdi::BS_SOLID, color: a.get(0) as u32 };
+        Status(self.add_object(brush).unwrap_or(0))
+    }
+
+    /// `NtGdiCreateCompatibleDC(DC)`（文档「CreateCompatibleDC」）：给 0 是跟屏幕一样的；给的 DC 认不得答 0
+    pub(crate) fn create_compatible_dc(&self, a: &Arguments) -> Status {
+        if a.get(0) != 0 && self.find_dc(a.get(0)).is_none() {
+            return Status(0);
+        }
+        Status(self.new_memory_dc().unwrap_or(0))
+    }
+
+    /// 新建一张底座存像素的位图（全黑），答句柄
+    fn new_bitmap(&self, width: i32, height: i32, bpp: u16) -> Option<u32> {
+        if width <= 0 || height <= 0 || i64::from(width) * i64::from(height) > MOST_PIXELS {
+            return None;
+        }
+        let handle = self.add_object(GdiObject::Bitmap { width, height, bpp, bits: 0, top_down: false })?;
+        let surface = Surface::blank(width, height, 0);
+        self.bitmaps().insert(handle & 0xffff, Held { surface: Some(surface), selected: None });
+        Some(handle)
+    }
+
+    /// 库存的 1×1 单色位图
+    fn default_bitmap(&self) -> u32 {
+        let gdi = self.gdi.lock().unwrap_or_else(PoisonError::into_inner);
+        gdi.as_ref().map_or(0, |t| Self::stock_handle(t, crate::wine::DEFAULT_BITMAP_STOCK))
+    }
+
+    /// `NtGdiCreateCompatibleBitmap(DC, 宽, 高)`（文档「CreateCompatibleBitmap」）：跟着 DC 的样子——窗口、屏幕的是 32 位；
+    /// 内存 DC 的跟着它选着的位图（还选着单色那张的建单色的，选着 DIB section 的建一样的 DIB section）。
+    /// 宽高有一个是 0 答库存的 1×1 单色位图；DC 认不得、负的、太大答 0
+    pub(crate) fn create_compatible_bitmap(&self, a: &Arguments) -> Status {
+        let Some(dc) = self.find_dc(a.get(0)) else { return Status(0) };
+        let (width, height) = (a.get(1) as u32 as i32, a.get(2) as u32 as i32);
+        if width == 0 || height == 0 {
+            return Status(self.default_bitmap());
+        }
+        let selected = if dc.memory { self.object_of(dc.bitmap).map(|(o, _)| o) } else { None };
+        let handle = match selected {
+            Some(GdiObject::Bitmap { bpp: 1, .. }) => self.new_bitmap(width, height, 1),
+            Some(GdiObject::Bitmap { bpp, bits, top_down, .. }) if bits != 0 => {
+                self.new_dib(width, if top_down { -height } else { height }, bpp)
+            }
+            _ => self.new_bitmap(width, height, 32),
+        };
+        Status(handle.unwrap_or(0))
+    }
+
+    /// `NtGdiCreateBitmap(宽, 高, 面数, 每像素位数, 像素)`（文档「CreateBitmap」）：像素一行对齐到 2 个字节，单色的 1 是白、
+    /// 0 是黑，24、32 位的是 B、G、R（32 位多一个不用的）。宽高有一个是 0 答库存的 1×1 单色位图；
+    /// 别的位数先不读给的像素（说一次）
+    pub(crate) fn create_bitmap(&self, a: &Arguments) -> Status {
+        let (width, height) = (a.get(0) as u32 as i32, a.get(1) as u32 as i32);
+        let (planes, bpp, bits) = (a.get(2) as u32, a.get(3) as u32, a.get(4));
+        if width == 0 || height == 0 {
+            return Status(self.default_bitmap());
+        }
+        if planes != 1 || !matches!(bpp, 1 | 4 | 8 | 16 | 24 | 32) {
+            return Status(0);
+        }
+        let Some(handle) = self.new_bitmap(width, height, bpp as u16) else { return Status(0) };
+        if bits != 0 {
+            if matches!(bpp, 1 | 24 | 32) {
+                self.load_bits(handle, width, height, bpp, bits);
+            } else {
+                self.not_done("NtGdiCreateBitmap", bpp, Some("这种位数给的像素"));
+            }
+        }
+        Status(handle)
+    }
+
+    /// 把程序给的设备相关位图的像素读进底座存的那张
+    fn load_bits(&self, handle: u32, width: i32, height: i32, bpp: u32, bits: u64) {
+        let row = GdiObject::Bitmap { width, height, bpp: bpp as u16, bits: 0, top_down: false }.row_bytes() as usize;
+        let mut data = vec![0u8; row * height as usize];
+        if !self.memory.read(bits, &mut data) {
+            return;
+        }
+        let mut bitmaps = self.bitmaps();
+        let Some(surface) = bitmaps.get_mut(&(handle & 0xffff)).and_then(|h| h.surface.as_mut()) else { return };
+        for y in 0..height as usize {
+            let line = &data[y * row..y * row + row];
+            for x in 0..width as usize {
+                let p = match bpp {
+                    1 => {
+                        if line[x / 8] >> (7 - x % 8) & 1 == 1 {
+                            0xffff_ffff
+                        } else {
+                            0xff00_0000
+                        }
+                    }
+                    _ => {
+                        let c = &line[x * (bpp as usize / 8)..];
+                        0xff00_0000 | u32::from(c[0]) | u32::from(c[1]) << 8 | u32::from(c[2]) << 16
+                    }
+                };
+                surface.pixels[y * width as usize + x] = p;
+            }
+        }
+    }
+
+    /// 新建一张 DIB section：像素放在程序内存里（新要的一块，全是 0），答句柄。`height` 是负的从上往下
+    fn new_dib(&self, width: i32, height: i32, bpp: u16) -> Option<u32> {
+        let (top_down, rows) = (height < 0, height.checked_abs()?);
+        if width <= 0 || rows == 0 || i64::from(width) * i64::from(rows) > MOST_PIXELS {
+            return None;
+        }
+        let object = GdiObject::Bitmap { width, height: rows, bpp, bits: 1, top_down };
+        let size = object.row_bytes() as u64 * rows as u64;
+        let bits = self.space.allocate(0, 0, size, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE).ok()?.start;
+        let Some(handle) = self.add_object(GdiObject::Bitmap { width, height: rows, bpp, bits, top_down }) else {
+            let _ = self.space.free(bits, 0, base_nt::space::MEM_RELEASE);
+            return None;
+        };
+        self.bitmaps().insert(handle & 0xffff, Held { surface: None, selected: None });
+        Some(handle)
+    }
+
+    /// `NtGdiCreateDIBSection(DC, 文件映射, 偏移, BITMAPINFO *, 颜色用法, 头大小, 标志, 颜色空间, void **像素)`
+    /// （文档「CreateDIBSection」）：答新位图，像素的地址写进最后一个参数。现在做 BI_RGB 的 24、32 位，像素放在新要的内存里；
+    /// 给文件映射的、别的位数和压缩说一次、答 0
+    pub(crate) fn create_dib_section(&self, a: &Arguments) -> Status {
+        let mut header = [0u8; 20];
+        if !self.memory.read(a.get(3), &mut header) {
+            return Status(0);
+        }
+        let word = |i: usize| u32::from_le_bytes(header[i..i + 4].try_into().unwrap());
+        let (size, width, height) = (word(0), word(4) as i32, word(8) as i32);
+        let (planes, bpp, compression) =
+            (u16::from_le_bytes([header[12], header[13]]), u16::from_le_bytes([header[14], header[15]]), word(16));
+        if size < INFO_HEADER_SIZE || planes != 1 || width <= 0 || height == 0 {
+            return Status(0);
+        }
+        if a.get(1) != 0 || compression != BI_RGB || !matches!(bpp, 24 | 32) {
+            self.not_done(
+                "NtGdiCreateDIBSection",
+                u32::from(bpp) | compression << 16,
+                Some("文件映射、这种位数或压缩"),
+            );
+            return Status(0);
+        }
+        let Some(handle) = self.new_dib(width, height, bpp) else { return Status(0) };
+        if a.get(8) != 0 {
+            let bits = match self.object_of(handle) {
+                Some((GdiObject::Bitmap { bits, .. }, _)) => bits,
+                _ => 0,
+            };
+            self.memory.write(a.get(8), &bits.to_le_bytes());
+        }
+        Status(handle)
+    }
+
+    /// `NtGdiSelectBitmap(DC, 位图)`（文档「SelectObject」）：只有内存 DC 能选位图；已经选进别的 DC 的答 0（库存的那张不算）。
+    /// 答原来选着的
+    pub(crate) fn select_bitmap(&self, a: &Arguments) -> Status {
+        let Some(dc) = self.find_dc(a.get(0)) else { return Status(0) };
+        if !dc.memory {
+            return Status(0);
+        }
+        let Some((GdiObject::Bitmap { width, height, .. }, full)) = self.object_of(a.get(1) as u32) else {
+            return Status(0);
+        };
+        if full == dc.bitmap {
+            return Status(full);
+        }
+        let here = dc.handle & 0xffff;
+        let stock = full & crate::wine::GDI_STOCK_FLAG != 0;
+        {
+            let mut bitmaps = self.bitmaps();
+            if !stock {
+                let held = bitmaps.entry(full & 0xffff).or_insert_with(|| Held { surface: None, selected: None });
+                if held.selected.is_some_and(|s| s != here) {
+                    return Status(0);
+                }
+                held.selected = Some(here);
+            }
+            if let Some(old) = bitmaps.get_mut(&(dc.bitmap & 0xffff)) {
+                if old.selected == Some(here) {
+                    old.selected = None;
+                }
+            }
+        }
+        if let Some(kept) = self.dcs().get_mut(&here) {
+            kept.bitmap = full;
+        }
+        let visible = Rect { left: 0, top: 0, right: width, bottom: height };
+        self.memory.write(dc.attr + crate::wine::dc_attr::VIS_RECT as u64, &rect_bytes(&visible));
+        Status(dc.bitmap)
+    }
+
+    /// 内存 DC 放掉时，它选着的位图不再算选着
+    pub(super) fn deselect(&self, dc: &Dc) {
+        if let Some(held) = self.bitmaps().get_mut(&(dc.bitmap & 0xffff)) {
+            if held.selected == Some(dc.handle & 0xffff) {
+                held.selected = None;
+            }
+        }
+    }
+
+    /// 删位图：表里那一项空出来，DIB section 的内存还回去。库存的、还选在 DC 里的答成功、什么都不变
+    /// （真 Windows 的 Window/memdc_delete：选着的 DeleteObject 答 1，DeleteDC 以后那张也还在）
+    pub(crate) fn delete_bitmap(&self, handle: u32) -> bool {
+        if self.bitmaps().get(&(handle & 0xffff)).is_some_and(|h| h.selected.is_some()) {
+            return true;
+        }
+        let removed = self.gdi.lock().unwrap_or_else(PoisonError::into_inner).as_mut().and_then(|t| t.remove(handle));
+        let Some((object, (at, blank))) = removed else { return true };
+        self.memory.write(at, &blank);
+        self.bitmaps().remove(&(handle & 0xffff));
+        if let GdiObject::Bitmap { bits, .. } = object {
+            if bits != 0 {
+                let _ = self.space.free(bits, 0, base_nt::space::MEM_RELEASE);
+            }
+        }
+        true
+    }
+
+    /// `NtGdiGetPixel(DC, x, y)`（文档「GetPixel」）：答那个点的颜色；DC 认不得、点在能画的那块外面答 CLR_INVALID
+    pub(crate) fn get_pixel(&self, a: &Arguments) -> Status {
+        let Some(dc) = self.find_dc(a.get(0)) else { return Status(CLR_INVALID) };
+        let Some((target, (x, y), bounds)) = self.pixels_of(&dc) else { return Status(CLR_INVALID) };
+        let (px, py) = ((a.get(1) as u32 as i32).saturating_add(x), (a.get(2) as u32 as i32).saturating_add(y));
+        let one = Rect { left: px, top: py, right: px.saturating_add(1), bottom: py.saturating_add(1) };
+        if intersect(&one, &bounds) != one {
+            return Status(CLR_INVALID);
+        }
+        Status(self.read_pixels(target, one).first().map_or(CLR_INVALID, |&p| color(p)))
+    }
+
+    /// `NtGdiSetPixel(DC, x, y, 颜色)`（文档「SetPixel」）：画一个点，答实际画上的颜色（单色位图上是黑或白）；
+    /// 点在外面、DC 画不了答 CLR_INVALID
+    pub(crate) fn set_pixel(&self, a: &Arguments) -> Status {
+        let Some(dc) = self.find_dc(a.get(0)) else { return Status(CLR_INVALID) };
+        let (x, y, want) = (a.get(1) as u32 as i32, a.get(2) as u32 as i32, a.get(3) as u32);
+        let one = Rect { left: x, top: y, right: x.saturating_add(1), bottom: y.saturating_add(1) };
+        let Some((target, (ox, oy), bounds)) = self.pixels_of(&dc) else { return Status(CLR_INVALID) };
+        let at = offset(&one, ox, oy);
+        if intersect(&at, &bounds) != at {
+            return Status(CLR_INVALID);
+        }
+        self.paint_on(&dc, one, |s, r| {
+            s.blt(r, &[], pixel(want), 0xf0);
+        });
+        Status(self.read_pixels(target, at).first().map_or(CLR_INVALID, |&p| color(p)))
+    }
+
+    /// `NtGdiBitBlt(目标 DC, x, y, 宽, 高, 来源 DC, 来源 x, 来源 y, 光栅操作, 背景色, 标志)`（文档「BitBlt」）：
+    /// 照光栅操作把来源那块和目标那块、目标 DC 的画刷合起来画到目标上。要来源的没给来源（或认不得）答 0；
+    /// 两边都裁到各自能画的那块里。单色来源画到彩色上：黑的成目标 DC 的文字颜色、白的成背景颜色；
+    /// 彩色来源画到单色上：和来源 DC 背景颜色一样的成白、别的成黑（文档「BitBlt」）
+    pub(crate) fn bit_blt(&self, a: &Arguments) -> Status {
+        let Some(dst) = self.find_dc(a.get(0)) else { return Status(0) };
+        let at = |i: usize| a.get(i) as u32 as i32;
+        let (x, y, width, height, x_src, y_src) = (at(1), at(2), at(3), at(4), at(6), at(7));
+        let rop = (a.get(8) as u32 >> 16) as u8;
+        let src = if uses_source(rop) {
+            let Some(src) = self.find_dc(a.get(5)) else { return Status(0) };
+            Some(src)
+        } else {
+            None
+        };
+        // 宽高是负的往左、往上算（两边一起挪）
+        let (x, x_src, width) = if width < 0 { (x + width, x_src + width, -width) } else { (x, x_src, width) };
+        let (y, y_src, height) = if height < 0 { (y + height, y_src + height, -height) } else { (y, y_src, height) };
+        let Some((target, (dx, dy), bounds)) = self.pixels_of(&dst) else { return Status(1) };
+        let r = Rect { left: x + dx, top: y + dy, right: x + dx + width, bottom: y + dy + height };
+        SCRATCH.with_borrow_mut(|source| {
+            self.blt_with(&dst, target, bounds, r, src.map(|s| (s, x_src, y_src)), rop, source)
+        });
+        Status(1)
+    }
+
+    /// BitBlt 裁好、读好来源以后画：`r` 是目标那块（目标像素坐标），`source` 是接着用的缓冲
+    #[allow(clippy::too_many_arguments)]
+    fn blt_with(
+        &self,
+        dst: &Dc,
+        target: Target,
+        bounds: Rect,
+        mut r: Rect,
+        src: Option<(Dc, i32, i32)>,
+        rop: u8,
+        source: &mut Vec<u32>,
+    ) {
+        source.clear();
+        if let Some((src, x_src, y_src)) = src {
+            let Some((from, (sx, sy), from_bounds)) = self.pixels_of(&src) else { return };
+            // 来源那块在目标坐标里差多少
+            let (shift_x, shift_y) = (x_src + sx - r.left, y_src + sy - r.top);
+            r = intersect(&intersect(&r, &bounds), &offset(&from_bounds, -shift_x, -shift_y));
+            if is_empty(&r) {
+                return;
+            }
+            self.read_pixels_into(from, offset(&r, shift_x, shift_y), source);
+            match (Self::is_mono(&from), Self::is_mono(&target)) {
+                (true, false) => {
+                    let text = pixel(self.attr_color(dst, crate::wine::dc_attr::TEXT_COLOR));
+                    let back = pixel(self.attr_color(dst, crate::wine::dc_attr::BACKGROUND_COLOR));
+                    source.iter_mut().for_each(|p| *p = if *p & 0x00ff_ffff == 0 { text } else { back });
+                }
+                (false, true) => {
+                    let back = pixel(self.attr_color(&src, crate::wine::dc_attr::BACKGROUND_COLOR)) & 0x00ff_ffff;
+                    source
+                        .iter_mut()
+                        .for_each(|p| *p = if *p & 0x00ff_ffff == back { 0xffff_ffff } else { 0xff00_0000 });
+                }
+                _ => {}
+            }
+        } else {
+            r = intersect(&r, &bounds);
+            if is_empty(&r) {
+                return;
+            }
+        }
+        let pattern = if uses_pattern(rop) { self.brush_color(dst.brush, Some(dst)).map_or(0, pixel) } else { 0 };
+        self.edit(target, r, |s, at| {
+            s.blt(at, source, pattern, rop);
+        });
+        if let Target::Canvas(top) = target {
+            if !dst.painting {
+                self.present(top);
+            }
+        }
+    }
+
+    /// `NtGdiFlush()`（文档「GdiFlush」）：底座画的马上就画了，没有攒着的，答 1
+    pub(crate) fn gdi_flush(&self, _: &Arguments) -> Status {
+        Status(1)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mono_keeps_black_and_white() {
+        assert_eq!(mono_pixel(pixel(0xff_ffff)), 0xffff_ffff);
+        assert_eq!(mono_pixel(pixel(0)), 0xff00_0000);
+        assert_eq!(mono_pixel(pixel(0x1e140a)), 0xff00_0000);
+        assert_eq!(mono_pixel(pixel(0xc8c8c8)), 0xffff_ffff);
+        assert_eq!(mono_pixel(pixel(0x7f8080)), 0xffff_ffff, "383");
+        assert_eq!(mono_pixel(pixel(0x7f7f7f)), 0xff00_0000, "381");
+        assert_eq!(mono_pixel(pixel(0x00ff00)), 0xff00_0000, "纯绿离黑近");
+        assert_eq!(mono_pixel(pixel(0x00ffff)), 0xffff_ffff, "黄离白近");
+    }
+}
