@@ -7,10 +7,14 @@
 //!
 //! 改状态都在 `gate` 里（等到了拿、放、放弃、全都要的一起拿，和 [`crate::Event`]、[`crate::Semaphore`] 一样）；
 //! 看状态只锁 `state`，所以全都要锁着 `gate` 时还能看。线程记着自己拥有哪些（[`Thread`] 的 `owned`），结束时一个个放弃。
+//!
+//! 有名字、几个进程共用的（ADR 0288）：状态塞进共享内存里的一个字（[`crate::shared::pack`]），门也在共享内存里；
+//! 拥有者是「进程槽 + 线程号」（几个进程的线程号会重）。拥有它的进程没了（被 kill -9、退出了），看的时候当它放弃了。
 
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 
+use crate::shared::{self, Gate, GateGuard, Link, Shelf};
 use crate::thread::Thread;
 use crate::Status;
 
@@ -19,11 +23,18 @@ pub const MUTANT_ALL_ACCESS: u32 = 0x1F_0001;
 pub const MUTANT_QUERY_STATE: u32 = 1;
 
 pub struct Mutant {
-    gate: Mutex<()>,
-    state: Mutex<State>,
+    gate: Gate,
+    state: Cell,
+    link: Option<Link>,
 }
 
-#[derive(Default)]
+/// 状态放在哪：这个进程里，或者共享内存的一个字里
+enum Cell {
+    Local(Mutex<State>),
+    Shared { word: &'static AtomicU64, shelf: &'static dyn Shelf },
+}
+
+#[derive(Default, Clone, Copy)]
 struct State {
     /// 拥有它的线程号（[`me`]）
     owner: Option<u64>,
@@ -59,25 +70,89 @@ fn me() -> (u64, Option<Arc<Thread>>) {
 impl Mutant {
     /// `owned`：建它的线程一开始就拥有（NtCreateMutant 的 InitialOwner，/owned、/owner_two）
     pub fn new(owned: bool) -> Arc<Mutant> {
-        let mutant = Arc::new(Mutant { gate: Mutex::new(()), state: Mutex::new(State::default()) });
+        let mutant = Arc::new(Mutant { gate: Gate::local(), state: Cell::Local(Mutex::default()), link: None });
         if owned {
             let _gate = mutant.gate();
-            mutant.acquire(&mut mutant.state());
+            mutant.take_held();
         }
         mutant
     }
-
-    pub(crate) fn gate(&self) -> MutexGuard<'_, ()> {
-        self.gate.lock().unwrap_or_else(PoisonError::into_inner)
+    /// 几个进程共用的（ADR 0288）：状态在 `record` 里
+    pub fn shared(record: &shared::Record) -> Arc<Mutant> {
+        Arc::new(Mutant {
+            gate: Gate::shared(record),
+            state: Cell::Shared { word: record.state, shelf: record.shelf },
+            link: Some(Link::of(record)),
+        })
     }
-    fn state(&self) -> MutexGuard<'_, State> {
-        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    /// 建共用的那一项时的样子：没人拥有。一开始就拥有的，建好以后再拿（[`Mutant::take`]）
+    pub fn fresh() -> shared::Fresh {
+        shared::Fresh { kind: shared::SharedKind::Mutant, state: 0, extra: 0 }
+    }
+    /// 一开始就是调用的线程拥有的（NtCreateMutant 的 InitialOwner）
+    pub fn owned_by_me(&self) -> bool {
+        self.view().owner == Some(self.me().0)
+    }
+    pub(crate) fn link(&self) -> Option<&Link> {
+        self.link.as_ref()
+    }
+
+    pub(crate) fn gate(&self) -> GateGuard<'_> {
+        self.gate.lock()
+    }
+    /// 现在的状态。共用的：拥有它的进程没了，当没人拥有、被放弃了
+    fn view(&self) -> State {
+        match &self.state {
+            Cell::Local(state) => *state.lock().unwrap_or_else(PoisonError::into_inner),
+            Cell::Shared { word, shelf } => {
+                let (owner, depth, abandoned) = shared::unpack(word.load(Ordering::Acquire));
+                match owner {
+                    Some(owner) if !shelf.alive(shared::owner_slot(owner)) => {
+                        State { owner: None, depth: 0, abandoned: true }
+                    }
+                    _ => State { owner, depth, abandoned },
+                }
+            }
+        }
+    }
+    /// 改状态。`gate` 要锁着
+    fn edit<R>(&self, change: impl FnOnce(&mut State) -> R) -> R {
+        match &self.state {
+            Cell::Local(state) => change(&mut state.lock().unwrap_or_else(PoisonError::into_inner)),
+            Cell::Shared { word, .. } => {
+                let mut state = self.view();
+                let out = change(&mut state);
+                word.store(shared::pack(state.owner, state.depth, state.abandoned), Ordering::Release);
+                out
+            }
+        }
+    }
+    /// 调用的这条线程在这个互斥体上是谁：共用的加上进程槽
+    fn me(&self) -> (u64, Option<Arc<Thread>>) {
+        let (id, thread) = me();
+        match &self.state {
+            Cell::Local(_) => (id, thread),
+            Cell::Shared { shelf, .. } => (shared::owner_id(shelf.me(), id), thread),
+        }
+    }
+    /// 最多拿几次
+    fn most(&self) -> u32 {
+        match self.state {
+            Cell::Local(_) => MOST,
+            Cell::Shared { .. } => shared::MOST_SHARED,
+        }
+    }
+    fn changed(&self) {
+        crate::wait::changed();
+        if let Some(link) = &self.link {
+            link.shelf.changed();
+        }
     }
 
     /// 调用的线程现在等得到它没有（没人拥有，或者就是它拥有）。不拿
     pub fn ready(&self) -> bool {
-        let state = self.state();
-        state.owner.is_none_or(|owner| owner == me().0) && state.depth < MOST
+        let state = self.view();
+        state.owner.is_none_or(|owner| owner == self.me().0) && state.depth < self.most()
     }
 
     /// 等它：等得到就拿，答拿到的是不是被放弃的；等不到是 `None`
@@ -88,79 +163,84 @@ impl Mutant {
 
     /// 和 [`Mutant::take`] 一样，`gate` 已经锁着（全都要的一起拿，[`crate::take_together`]）
     pub(crate) fn take_held(self: &Arc<Self>) -> Option<bool> {
-        self.acquire(&mut self.state())
-    }
-
-    fn acquire(self: &Arc<Self>, state: &mut State) -> Option<bool> {
-        let (id, thread) = me();
-        match state.owner {
+        let (id, thread) = self.me();
+        let most = self.most();
+        let (got, first) = self.edit(|state| match state.owner {
             None => {
                 state.owner = Some(id);
                 state.depth = 1;
-                if let Some(thread) = thread {
-                    thread.owns(Arc::downgrade(self));
-                }
-                Some(std::mem::take(&mut state.abandoned))
+                (Some(std::mem::take(&mut state.abandoned)), true)
             }
-            Some(owner) if owner == id && state.depth < MOST => {
+            Some(owner) if owner == id && state.depth < most => {
                 state.depth += 1;
-                Some(false)
+                (Some(false), false)
             }
-            Some(_) => None,
+            Some(_) => (None, false),
+        });
+        if let (true, Some(thread)) = (first, thread) {
+            thread.owns(Arc::downgrade(self));
         }
+        got
     }
 
     /// 放一次，答原来的计数（/twice：0；/mutant_recursive：-1、0）。减到没人拥有时叫醒等着的。
     /// 不是调用的线程拥有的：C0000046（/free、/other_thread）；被放弃了又没人拥有的答 0x80（/all_partial_abandoned，
     /// 这时状态变不变没问过，这里不变）。这两种原来的计数都不写（Wine 写）。
     pub fn release(&self) -> Result<i32, Status> {
+        let (id, thread) = self.me();
         let freed = {
             let _gate = self.gate();
-            let mut state = self.state();
-            let (id, thread) = me();
-            match state.owner {
+            self.edit(|state| match state.owner {
                 Some(owner) if owner == id => {
                     let was = 1 - state.depth as i32;
                     state.depth -= 1;
                     if state.depth == 0 {
                         state.owner = None;
-                        if let Some(thread) = thread {
-                            thread.disowns(self);
-                        }
                     }
-                    (was, state.depth == 0)
+                    Ok((was, state.depth == 0))
                 }
-                None if state.abandoned => return Err(Status::ABANDONED),
-                _ => return Err(Status::MUTANT_NOT_OWNED),
-            }
+                None if state.abandoned => Err(Status::ABANDONED),
+                _ => Err(Status::MUTANT_NOT_OWNED),
+            })?
         };
         if freed.1 {
-            crate::wait::changed();
+            if let Some(thread) = thread {
+                thread.disowns(self);
+            }
+            self.changed();
         }
         Ok(freed.0)
     }
 
     /// 拥有它的线程 `thread` 结束了：不管拿了几次，都没人拥有了，记「被放弃了」，叫醒等着的
     pub(crate) fn abandon(&self, thread: u64) {
-        {
+        let owner = match &self.state {
+            Cell::Local(_) => thread,
+            Cell::Shared { shelf, .. } => shared::owner_id(shelf.me(), thread),
+        };
+        let abandoned = {
             let _gate = self.gate();
-            let mut state = self.state();
-            if state.owner != Some(thread) {
-                return;
-            }
-            *state = State { owner: None, depth: 0, abandoned: true };
+            self.edit(|state| {
+                let mine = state.owner == Some(owner);
+                if mine {
+                    *state = State { owner: None, depth: 0, abandoned: true };
+                }
+                mine
+            })
+        };
+        if abandoned {
+            self.changed();
         }
-        crate::wait::changed();
     }
 
     /// 计数、是不是调用的线程拥有、被放弃了没有（`NtQueryMutant`）。先锁 `gate` 再看：全都要的正在一个个拿时，等它拿完再看
     /// （和 [`crate::Semaphore::count`] 一样，Codex T-248）。`gate` 已经锁着的地方不能调
     pub fn basic(&self) -> Basic {
         let _gate = self.gate();
-        let state = self.state();
+        let state = self.view();
         Basic {
             count: 1 - state.depth as i32,
-            mine: state.owner.is_some_and(|owner| owner == me().0),
+            mine: state.owner.is_some_and(|owner| owner == self.me().0),
             abandoned: state.abandoned,
         }
     }

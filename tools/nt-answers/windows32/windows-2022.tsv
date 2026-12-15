@@ -2106,4 +2106,34 @@ TimerResolution/unset_after_set_coarse	00000000
 TimerResolution/before_time_begin_period_unset	C0000245
 TimerResolution/time_begin_period_sets	begin=0 unset_after=00000000
 TimerResolution/time_end_period	0
+Named/event_twice	ok=1 first=0 again=183 before=102 after=0 still=0
+Named/open_event	ok=1 err=0 reset=1 now=0
+Named/open_missing	ok=0 err=2
+Named/open_other_case	ok=0 err=2
+Named/wrong_type	open_mutex=0/6 create_mutex=0/6 create_semaphore=0/6 open_mapping=0/6
+Named/open_sync_only	ok=1 set=0 err=5 wait=102
+Named/open_modify_only	ok=1 wait=FFFFFFFF err=5
+Named/gone_after_close	ok=0 err=2
+Named/local	ok=1 err=0 plain=1/0 global=0/2
+Named/global	ok=1 err=0 plain=0/2 again=1
+Named/backslash	ok=0 err=3
+Named/empty	ok=1 err=0 again=0
+Named/nt_empty_name_with_root	dir=00000000 first=00000000 again=00000000 same=0
+Named/nt_empty_name_without_root	openif=00000000 plain=00000000
+Named/mutex_twice	ok=1 first=0 again=183 release=1 release_again=0 err=288 open=1
+Named/semaphore_twice	ok=1 first=0 again=183 release=1 prev=1 too_many=0 err=298 open=1
+Named/mapping_twice	ok=1 first=0 again=183 open=1 same=1 size=1000
+Named/mapping_gone	ok=0 err=2
+Named/xp_set_event	child=0 seen=0
+Named/xp_wait_event	early=102 child=0
+Named/xp_create_exists	child=10B7
+Named/xp_single_instance	while_open=B7 after_close=0
+Named/xp_abandoned_exit	child=0 wait=80 release=1
+Named/xp_abandoned_kill	ready=1 gone=1 wait=80 release=1
+Named/xp_mutex_wait	early=102 child=0 mine=0
+Named/xp_semaphore	child=0 takes=0,0,102
+Named/xp_mapping	child=0 back=1
+Named/xp_gone_after_exit	child=0 ok=0 err=2
+Named/xp_kept_after_kill	ready=1 open=1 gone=1 wait=0 again=1
+Named/xp_local_global	child=3
 END	ok

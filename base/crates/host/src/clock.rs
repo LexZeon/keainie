@@ -232,6 +232,15 @@ unsafe extern "C" {
     fn mach_timebase_info(info: *mut Timebase) -> libc::c_int;
 }
 
+/// 纳秒换成 Mach 绝对时间的单位（Apple 芯片上不是纳秒，照 `mach_timebase_info` 换）
+#[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
+pub(crate) fn mach_units(nanoseconds: u64) -> u64 {
+    let mut timebase = Timebase { numer: 0, denom: 0 };
+    // 安全：往自己栈上的一个结构里写
+    unsafe { mach_timebase_info(&mut timebase) };
+    (u128::from(nanoseconds) * u128::from(timebase.denom.max(1)) / u128::from(timebase.numer.max(1))) as u64
+}
+
 /// 这条线程开、关 Mach 的时间约束调度（`thread_policy_set`，THREAD_TIME_CONSTRAINT_POLICY，公开接口）：
 /// 不定周期，每次醒来要 0.1 毫秒 CPU、1 毫秒内跑完，能被抢。关就是回到普通（THREAD_STANDARD_POLICY）
 fn time_constraint(on: bool) -> bool {

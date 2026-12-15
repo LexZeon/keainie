@@ -19,6 +19,8 @@
 //! - **文件记录**，16384 项：按（设备号、inode、哪一种）记哪些进程槽有，现在只有 section 一种。查、改都拿表锁：
 //!   进程里一把 Mutex，进程之间是这个文件另一个字节的 OFD 锁（拿着锁的进程死了 Mac 也放，不会卡住别人）。
 //!
+//! - **有名字的对象**（ADR 0288，[`named`]）：两个 BaseNamedObjects 里的事件、互斥体、信号量的名字和状态，几个进程共用。
+//!
 //! 打不开、文件不对、槽满了：照以前那样只管这个进程自己的，`KEAINIE_BASE_VERBOSE` 时说一句。
 //! 一个用户同时开着的底座进程超过 128 个时，多出来的进程的锁、section 别人看不到（记在 ADR 0244）。
 
@@ -27,27 +29,36 @@ use std::os::fd::{AsRawFd, OwnedFd, RawFd};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock, PoisonError};
 
+mod named;
+#[cfg(target_arch = "x86_64")]
+pub(crate) use named::Named;
+
 const SLOTS: usize = 128;
 /// 一个桶、一项的掩码有几个 64 位的字
 const WORDS: usize = SLOTS / 64;
 const BUCKETS: usize = 4096;
 const ENTRIES: usize = 16384;
-const MAGIC: u64 = u64::from_le_bytes(*b"KNBASE01");
+const MAGIC: u64 = u64::from_le_bytes(*b"KNBASE02");
 
 /// 文件里各部分从哪开始：头（魔数，每个槽写过哪几页）、桶、文件记录（设备号、inode、种类、掩码）
 const PAGES_AT: usize = 1024;
 const BUCKET_AT: usize = 4096;
 const ENTRY_AT: usize = BUCKET_AT + BUCKETS * WORDS * 8;
 const ENTRY_WORDS: usize = 3 + WORDS;
-pub(crate) const SIZE: usize = ENTRY_AT + ENTRIES * ENTRY_WORDS * 8;
+/// 有名字的对象（[`named`]）：头一页，后面一项一项
+const NAMED_AT: usize = ENTRY_AT + ENTRIES * ENTRY_WORDS * 8;
+pub(crate) const SIZE: usize = NAMED_AT + named::HEADER + named::NAMED * named::RECORD_WORDS * 8;
 /// 每个槽「写过哪几页」用几个 64 位的字
 const PAGE_WORDS: usize = 3;
-// 整个表是整页（4096 + 4096 × 16 + 16384 × 40 = 724992 个字节，177 页），每个槽的页图放得下 177 页、放得进头里
+// 桶和文件记录是整页（4096 + 4096 × 16 + 16384 × 40 = 724992 个字节，177 页），每个槽的页图放得下 177 页、放得进头里；
+// 有名字的对象接在后面（4096 + 1024 × 592，149 页），不记页图，新占到槽的人一项项看（[`named`]）
 const _: () = assert!(
-    SIZE.is_multiple_of(4096)
-        && SIZE == 724_992
-        && SIZE / 4096 <= PAGE_WORDS * 64
+    NAMED_AT.is_multiple_of(4096)
+        && NAMED_AT == 724_992
+        && NAMED_AT / 4096 <= PAGE_WORDS * 64
         && PAGES_AT + SLOTS * PAGE_WORDS * 8 <= BUCKET_AT
+        && SIZE.is_multiple_of(4096)
+        && SIZE == 1_335_296
 );
 
 /// OFD 锁用的字节，在文件尾以后（Mac 上文件尾以后照样能锁）：表锁一个，每个槽一个
@@ -104,7 +115,9 @@ pub(crate) fn shared() -> Option<&'static Shared> {
         .get_or_init(|| {
             let folder = crate::base_folder_from(|name| std::env::var_os(name))?;
             let _ = std::fs::create_dir_all(&folder);
-            let path = folder.join("shared-table-1");
+            // 表的样子改了就换文件名（第 2 版加了有名字的对象，ADR 0288）。名字里带上有几页：改了样子忘了换版本号、
+            // 长短又变了的，也不会去开长短不对的旧表、悄悄只管自己（ADR 0288 开发时踩过）
+            let path = folder.join(format!("shared-table-2-{}", SIZE / 4096));
             Shared::open(&path)
                 .inspect_err(|error| {
                     if crate::verbose() {
@@ -117,6 +130,13 @@ pub(crate) fn shared() -> Option<&'static Shared> {
                 .ok()
         })
         .as_ref()
+}
+
+/// 几个进程共用的有名字的对象（ADR 0288）：表打不开就没有
+#[cfg(target_arch = "x86_64")]
+pub(crate) fn named() -> Option<&'static Named> {
+    static NAMED: OnceLock<Option<Named>> = OnceLock::new();
+    NAMED.get_or_init(|| shared().map(Named::new)).as_ref()
 }
 
 /// 在 `fd` 的 `[at, at + 1)` 上设 OFD 锁（`kind` 是 F_WRLCK、F_UNLCK）；`wait` 时等到拿到
@@ -197,6 +217,14 @@ impl Shared {
 
     fn raw(&self) -> RawFd {
         self.file.as_raw_fd()
+    }
+
+    /// 测试里装作这个进程没了：放开槽的锁
+    #[cfg(test)]
+    fn die(&self) {
+        if let Some(&Some(slot)) = self.slot.get() {
+            let _ = ofd(self.raw(), SLOT_BYTE + slot as i64, libc::F_UNLCK, false);
+        }
     }
 
     fn word(&self, at: usize) -> &AtomicU64 {
@@ -285,6 +313,7 @@ impl Shared {
                 }
             }
         }
+        self.forget_named(slot);
     }
 
     /// 要在 `at` 那个字上点自己的位之前：先在页图里记下这一页（页图只会比实际多，死在中间也清得到）
@@ -538,7 +567,7 @@ mod tests {
     use super::*;
 
     /// 测试自己的表，不碰这个用户真用的那张
-    fn table(name: &str) -> (std::path::PathBuf, Shared) {
+    pub(super) fn table(name: &str) -> (std::path::PathBuf, Shared) {
         let folder = std::env::temp_dir().join(format!("keainie-shared-test-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&folder);
         std::fs::create_dir_all(&folder).unwrap();
@@ -551,7 +580,7 @@ mod tests {
 
     /// 看「关了、死了以后锁就没了」的两道题一个一个跑：别的测试线程开子进程的那一下，子进程在 exec 之前拿着这个进程所有 fd 的副本
     /// （exec 时才按 O_CLOEXEC 关），这时候关掉的表，它的锁要等子进程 exec 完才放
-    static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+    pub(super) static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
 
     #[test]
     fn two_openings_of_one_table_see_each_other() {

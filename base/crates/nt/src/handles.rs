@@ -20,8 +20,21 @@ pub struct Opened<T> {
 
 /// 有名字的对象（[`crate::names`]），它的每个句柄都拿着同一个：最后一个句柄关了，这个就没了，名字也就找不到了。
 /// 视图拿着对象本身，不拿这个：视图还映射着、句柄都关了，名字照样没了（NtOpenSection/named_while_mapped）。
-#[derive(Debug, Default)]
-pub struct NameHold(());
+/// 几个进程共用的（ADR 0288）还带着宿主给的「这个进程有句柄」（[`crate::shared::Record::holder`]），一起丢掉。
+#[derive(Default)]
+pub struct NameHold(Option<Arc<dyn std::any::Any + Send + Sync>>);
+
+impl NameHold {
+    pub fn shared(holder: Arc<dyn std::any::Any + Send + Sync>) -> NameHold {
+        NameHold(Some(holder))
+    }
+}
+
+impl std::fmt::Debug for NameHold {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(if self.0.is_some() { "NameHold(shared)" } else { "NameHold" })
+    }
+}
 
 /// 句柄自己的两个标志（文档「SetHandleInformation」）：子进程继承（HANDLE_FLAG_INHERIT）、保护不让关（HANDLE_FLAG_PROTECT_FROM_CLOSE）。
 /// 只在这一个句柄上，同一个对象的别的句柄不受影响（NtSetInformationObject/other_handle_untouched）。

@@ -552,6 +552,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             "NtMapViewOfSection" => Self::map_view,
             "NtOpenDirectoryObject" => Self::open_directory,
             "NtOpenSection" => Self::open_section,
+            "NtOpenEvent" => Self::open_event,
+            "NtOpenMutant" => Self::open_mutant,
+            "NtOpenSemaphore" => Self::open_semaphore,
             "NtProtectVirtualMemory" => Self::protect_memory,
             "NtQueryInformationProcess" => Self::query_process,
             "NtQueryInformationThread" => Self::query_thread,
@@ -932,7 +935,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             };
             let flags =
                 given.as_ref().map_or_else(HandleFlags::default, |name| HandleFlags::from_attributes(name.flags));
-            let name = given.filter(|name| name.text.is_some());
+            // 名字长度是 0 的是没名字的，带不带目录都是新建一个（Named/nt_empty_name_with_root、/nt_empty_name_without_root、/empty）
+            let name = given.filter(Self::has_name);
             let auto_reset = match a.get(3) as u32 {
                 0 => false,
                 1 => true,
@@ -953,6 +957,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         create().unwrap_or_else(|status| status)
     }
 
+    /// 事件、信号量、互斥体有没有名字：没给、长度是 0 的都没有（ADR 0288，事件问过，另两个同一个名字空间照它）
+    fn has_name(name: &Name) -> bool {
+        name.text.as_ref().is_some_and(|text| !text.is_empty())
+    }
+
     /// 建信号量（第四十六批）：句柄放在哪、权限、OBJECT_ATTRIBUTES（可以没有；有名字的和事件放在同一个名字空间里，
     /// 文档「CreateSemaphoreW」：已经有了就给原来的，名字是别的类型的失败）、一开始的计数、上限（规矩在 [`base_nt::Semaphore::new`]）
     fn create_semaphore(&self, a: &Arguments) -> Status {
@@ -963,7 +972,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             };
             let flags =
                 given.as_ref().map_or_else(HandleFlags::default, |name| HandleFlags::from_attributes(name.flags));
-            let name = given.filter(|name| name.text.is_some());
+            let name = given.filter(Self::has_name);
             let semaphore = base_nt::Semaphore::new(a.get(3) as u32 as i32, a.get(4) as u32 as i32)?;
             if !self.memory.can_write(a.get(0), 8) {
                 return Err(Status::ACCESS_VIOLATION);
@@ -991,7 +1000,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             };
             let flags =
                 given.as_ref().map_or_else(HandleFlags::default, |name| HandleFlags::from_attributes(name.flags));
-            let name = given.filter(|name| name.text.is_some());
+            let name = given.filter(Self::has_name);
             if !self.memory.can_write(a.get(0), 8) {
                 return Err(Status::ACCESS_VIOLATION);
             }
@@ -1179,6 +1188,19 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
     fn open_section(&self, a: &Arguments) -> Status {
         self.open_named(a, Kind::Section, section::specific_access(a.get(1) as u32))
+    }
+    /// 文档「ZwOpenEvent」：句柄放在哪、权限、OBJECT_ATTRIBUTES，和打开 section 一样（ADR 0288）。
+    /// Win32 的 OpenEventW 不给 OBJ_CASE_INSENSITIVE，名字分大小写（Named/open_other_case）；名字是别的类型 C0000024（/wrong_type）
+    fn open_event(&self, a: &Arguments) -> Status {
+        self.open_named(a, Kind::Event, base_nt::Event::specific_access(a.get(1) as u32))
+    }
+    /// 文档「ZwOpenMutant」没有公开，参数照 NtOpenEvent 的样子：句柄放在哪、权限、OBJECT_ATTRIBUTES（OpenMutexW 走它，ADR 0288）
+    fn open_mutant(&self, a: &Arguments) -> Status {
+        self.open_named(a, Kind::Mutant, base_nt::Mutant::specific_access(a.get(1) as u32))
+    }
+    /// 和 [`Self::open_mutant`] 一样（OpenSemaphoreW 走它，ADR 0288）
+    fn open_semaphore(&self, a: &Arguments) -> Status {
+        self.open_named(a, Kind::Semaphore, base_nt::Semaphore::specific_access(a.get(1) as u32))
     }
     /// 文档「ZwOpenSymbolicLinkObject」：句柄放在哪、权限、OBJECT_ATTRIBUTES，和打开目录一样（ADR 0185）
     fn open_symbolic_link(&self, a: &Arguments) -> Status {

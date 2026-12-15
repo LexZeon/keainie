@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
-//! 有名字的对象（ADR 0147）：一棵目录树，先只在本进程里，别的进程看不到。`NtOpenDirectoryObject`、`NtOpenSection`、
+//! 有名字的对象（ADR 0147）：一棵目录树，在本进程里。两个 BaseNamedObjects 里的事件、互斥体、信号量几个进程共用（ADR 0288）：
+//! 这个进程里没有时去宿主给的表（[`Shelf`]）里找、建，找到的也放进这棵树，这个进程的句柄都关了再从树上没掉。`NtOpenDirectoryObject`、`NtOpenSection`、
 //! `NtOpenSymbolicLinkObject`、带名字的 `NtCreateSection`、`NtCreateEvent` 用它。走名字时碰到符号链接就跟过去（ADR 0185）。
 //!
 //! 依据：文档「OBJECT_ATTRIBUTES structure」「InitializeObjectAttributes macro」「Kernel object namespaces」「CreateFileMapping」，
@@ -8,10 +9,11 @@
 use crate::handles::{Handle, HandleFlags, Handles, NameHold, Opened};
 use crate::link::Link;
 use crate::section::Section;
+use crate::shared::{Record, SharedKind, Shelf};
 use crate::space::Pages;
 use crate::{Event, Host, Memory, Mutant, Object, Semaphore, Status};
 use std::collections::BTreeMap;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 
 /// 名字不分大小写（文档「InitializeObjectAttributes macro」）
 pub const OBJ_CASE_INSENSITIVE: u32 = 0x40;
@@ -115,11 +117,13 @@ pub struct Directory<H: Host> {
     entries: Mutex<BTreeMap<Vec<u16>, Vec<Entry<H>>>>,
     /// 程序能不能在这里建有名字的对象。`\KnownDlls` 不能：C0000022（NtCreateSection/named_in_known_dlls）；根目录没问过，也不能
     open_to_programs: bool,
+    /// 几个进程共用的目录在表里的号（ADR 0288）：`\BaseNamedObjects` 是 1，会话的是 2；别的目录只在这个进程里
+    shared: Option<u8>,
 }
 
 impl<H: Host> Directory<H> {
-    fn new(open_to_programs: bool) -> Directory<H> {
-        Directory { entries: Mutex::default(), open_to_programs }
+    fn new(open_to_programs: bool, shared: Option<u8>) -> Directory<H> {
+        Directory { entries: Mutex::default(), open_to_programs, shared }
     }
 }
 
@@ -191,7 +195,7 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 /// 不分大小写时比的样子：每个字换成大写。换出来不止一个字、或者超出两个字节的不换：非 ASCII 的没问过
-pub(crate) fn key(part: &[u16]) -> Vec<u16> {
+pub fn key(part: &[u16]) -> Vec<u16> {
     let upper = |unit: u16| {
         let mut upper = char::from_u32(u32::from(unit))?.to_uppercase();
         match (upper.next(), upper.next()) {
@@ -249,25 +253,27 @@ const MOST_HOPS: u32 = 32;
 /// （/sessions_0_bno、NtOpenDirectoryObject/sessions_0_bno）。
 pub struct Names<H: Host> {
     root: Arc<Directory<H>>,
+    /// 几个进程共用的表，宿主启动时给（[`Names::share_with`]）；没给的只在这个进程里
+    shelf: OnceLock<&'static dyn Shelf>,
 }
 
 impl<H: Host> Default for Names<H> {
     fn default() -> Self {
-        let names = Names { root: Arc::new(Directory::new(false)) };
+        let names = Names { root: Arc::new(Directory::new(false, None)), shelf: OnceLock::new() };
         let session = format!("\\Sessions\\{SESSION}\\BaseNamedObjects");
         // 程序能在两个 BaseNamedObjects 里建对象（NtCreateEvent/through_local、/through_global），\KnownDlls 不能；
         // \Sessions 那几个没问过，不让建
         let directories = [
-            ("\\BaseNamedObjects".to_string(), true),
-            ("\\KnownDlls".to_string(), false),
-            ("\\Sessions".to_string(), false),
-            ("\\Sessions\\BNOLINKS".to_string(), false),
-            ("\\Sessions\\0".to_string(), false),
-            (format!("\\Sessions\\{SESSION}"), false),
-            (session.clone(), true),
+            ("\\BaseNamedObjects".to_string(), true, Some(1)),
+            ("\\KnownDlls".to_string(), false, None),
+            ("\\Sessions".to_string(), false, None),
+            ("\\Sessions\\BNOLINKS".to_string(), false, None),
+            ("\\Sessions\\0".to_string(), false, None),
+            (format!("\\Sessions\\{SESSION}"), false, None),
+            (session.clone(), true, Some(2)),
         ];
-        for (path, open_to_programs) in directories {
-            let directory = Object::Directory(Arc::new(Directory::new(open_to_programs)));
+        for (path, open_to_programs, shared) in directories {
+            let directory = Object::Directory(Arc::new(Directory::new(open_to_programs, shared)));
             // 目录要什么权限都给：没问过
             names.keep(&path, directory, u32::MAX).expect("一开始的目录");
         }
@@ -393,8 +399,12 @@ impl<H: Host> Names<H> {
         let found = match place.last {
             // 给的目录本身、根目录本身。根目录是系统放的，权限照目录的给：没问过
             None => Found { object: Object::Directory(place.directory), allowed: u32::MAX, hold: None },
-            // 最后一段找不到：C0000034（NtOpenDirectoryObject/missing、NtOpenSection/known_dll_missing）
-            Some(last) => place.directory.find(&last, ignore_case).ok_or(Status::OBJECT_NAME_NOT_FOUND)?,
+            // 最后一段找不到：C0000034（NtOpenDirectoryObject/missing、NtOpenSection/known_dll_missing、Named/open_missing）。
+            // 这个进程里没有的，再去几个进程共用的表里找（ADR 0288，Named/xp_set_event）
+            Some(last) => match place.directory.find(&last, ignore_case) {
+                Some(found) => found,
+                None => self.find_shared(&place.directory, &last, ignore_case).ok_or(Status::OBJECT_NAME_NOT_FOUND)?,
+            },
         };
         // 最后一段是链接：打开链接本身时不跟（/global_through_local），打开别的就跟过去（NtOpenDirectoryObject/through_global）
         let found = if kind == Kind::Link { found } else { self.follow(found, &mut 0)? };
@@ -434,8 +444,11 @@ impl<H: Host> Names<H> {
         if !place.directory.open_to_programs {
             return Err(Status::ACCESS_DENIED);
         }
-        let hold = Arc::new(NameHold::default());
         let flags = HandleFlags::from_attributes(name.flags);
+        if let Some(done) = self.insert_shared(handles, &place.directory, &last, name.flags, &object, access) {
+            return done;
+        }
+        let hold = Arc::new(NameHold::default());
         let held = Held::temporary(&object, &hold).ok_or(Status::NOT_IMPLEMENTED)?;
         match place.directory.put(&last, held, ignore_case) {
             Ok(()) => Ok((handles.insert_with(object, access, flags, Some(hold)), Status::SUCCESS)),
@@ -447,6 +460,96 @@ impl<H: Host> Names<H> {
                 Ok((handles.insert_with(existing.object, access, flags, existing.hold), Status::OBJECT_NAME_EXISTS))
             }
         }
+    }
+
+    /// 几个进程共用的表（ADR 0288）。只认第一次给的
+    pub fn share_with(&self, shelf: &'static dyn Shelf) {
+        let _ = self.shelf.set(shelf);
+    }
+
+    /// 共用的目录里这个进程没有的名字，去表里找；找到了照它做一个对象，也放进这个进程的树里（同一个进程以后直接找到）
+    fn find_shared(&self, directory: &Directory<H>, last: &[u16], ignore_case: bool) -> Option<Found<H>> {
+        let (shelf, number) = (self.shelf.get()?, directory.shared?);
+        let record = shelf.find(number, last, ignore_case)?;
+        Self::adopt(directory, last, ignore_case, &record, false)
+    }
+
+    /// 表里的一项做成这个进程的对象，放进 `directory`。同一个进程里两条线程同时放的，用先放进去的那个。
+    /// section 的内存找不到（`create` 是这个进程刚建的这一项，要新建一块）答 None
+    fn adopt(
+        directory: &Directory<H>,
+        last: &[u16],
+        ignore_case: bool,
+        record: &Record,
+        create: bool,
+    ) -> Option<Found<H>> {
+        let object = match record.kind {
+            SharedKind::Event | SharedKind::AutoEvent => Object::Event(Arc::new(Event::shared(record))),
+            SharedKind::Semaphore => Object::Semaphore(Arc::new(Semaphore::shared(record))),
+            SharedKind::Mutant => Object::Mutant(Mutant::shared(record)),
+            SharedKind::Section => Object::Section(Arc::new(Section::shared(record, create)?)),
+        };
+        let hold = Arc::new(NameHold::shared(record.holder.clone()));
+        let held = Held::temporary(&object, &hold).expect("共用的几种都能有名字");
+        Some(match directory.put(last, held, ignore_case) {
+            Ok(()) => Found { object, allowed: u32::MAX, hold: Some(hold) },
+            Err(existing) => existing,
+        })
+    }
+
+    /// 在共用的目录里建事件、信号量、互斥体（ADR 0288）。不是共用的目录、别的种类、没有表、表里放不下的答 None，照只在这个进程里建。
+    /// 规矩和 [`Names::insert`] 一样：这个进程里、表里已经有了，种类不一样 C0000024，没给 OBJ_OPENIF 是 C0000035，给了就打开原来的
+    /// （Named/event_twice、/mutex_twice、/semaphore_twice、/xp_create_exists、/xp_single_instance）。
+    /// 新建的互斥体程序要一开始就拥有，建好了再拿；原来就有的这一条不管（文档「CreateMutexW」的 bInitialOwner）
+    fn insert_shared(
+        &self,
+        handles: &Handles<Object<H>>,
+        directory: &Directory<H>,
+        last: &[u16],
+        flags: u32,
+        object: &Object<H>,
+        access: u32,
+    ) -> Option<Result<(Handle, Status), Status>> {
+        let (shelf, number) = (self.shelf.get()?, directory.shared?);
+        let fresh = match object {
+            Object::Event(event) => event.fresh(),
+            Object::Semaphore(semaphore) => semaphore.fresh(),
+            Object::Mutant(_) => Mutant::fresh(),
+            Object::Section(section) => section.fresh()?,
+            _ => return None,
+        };
+        let ignore_case = flags & OBJ_CASE_INSENSITIVE != 0;
+        let handle_flags = HandleFlags::from_attributes(flags);
+        let existing = match directory.find(last, ignore_case) {
+            Some(found) => found,
+            None => {
+                let (record, existed) = shelf.create(number, last, ignore_case, fresh)?;
+                // section 的内存做不出来：这一项丢掉（没人拿着就空出来），只在这个进程里建
+                let found = Self::adopt(directory, last, ignore_case, &record, !existed)?;
+                if existed {
+                    found
+                } else {
+                    if let (Object::Mutant(mine), Object::Mutant(new)) = (object, &found.object) {
+                        if mine.owned_by_me() {
+                            let _ = new.take();
+                        }
+                    }
+                    return Some(Ok((
+                        handles.insert_with(found.object, access, handle_flags, found.hold),
+                        Status::SUCCESS,
+                    )));
+                }
+            }
+        };
+        Some(if Kind::of(&existing.object) != Kind::of(object) {
+            Err(Status::OBJECT_TYPE_MISMATCH)
+        } else if flags & OBJ_OPENIF == 0 {
+            Err(Status::OBJECT_NAME_COLLISION)
+        } else if access & !existing.allowed != 0 {
+            Err(Status::ACCESS_DENIED)
+        } else {
+            Ok((handles.insert_with(existing.object, access, handle_flags, existing.hold), Status::OBJECT_NAME_EXISTS))
+        })
     }
 
     /// 系统自己放、一直在的对象，比如 `\KnownDlls\ntdll.dll`、会话目录里的链接。`path` 从根写起，上一级要已经有了。程序打开它只能要 `allowed` 里的权限。

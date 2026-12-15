@@ -49,6 +49,12 @@ pub trait Source: Sized {
     fn read(&self, at: u64, out: &mut [u8]) -> Result<usize, Status>;
     /// 直接改共享内存的前 `size` 个字节。这时候不能有别人在用
     fn edit<R>(&self, size: u64, change: impl FnOnce(&mut [u8]) -> R) -> Result<R, Status>;
+    /// 几个进程共用的共享内存（有名字的 section，ADR 0288），按号 `key` 找：`create` 时新建一块 `size` 字节、内容是 0 的，
+    /// 不然打开已经有的。做不了的答 None（这时有名字的 section 只在这个进程里）
+    fn shared(key: u64, size: u64, create: bool) -> Option<Self> {
+        let _ = (key, size, create);
+        None
+    }
 }
 
 /// 读、写、执行三样，用 SECTION_MAP_* 的位表示。
@@ -103,13 +109,36 @@ pub struct Section<S> {
     size: u64,
     /// 先预留的 section：哪些地方提交过了（开头 → 末尾，互不相连）。在一个视图里提交，别的视图也算数。别的种类全都提交了，是 None
     committed: Option<Mutex<BTreeMap<u64, u64>>>,
+    /// 几个进程共用的（ADR 0288）：拿着表里那一项。提交过哪些只记在这个进程里
+    _link: Option<crate::shared::Link>,
+}
+
+impl<S: Source> Section<S> {
+    /// 几个进程共用的有名字的 section（ADR 0288）：内存是表里那一项的号对应的那一块。`create` 是这个进程刚建的这一项
+    pub fn shared(record: &crate::shared::Record, create: bool) -> Option<Section<S>> {
+        let state = record.state.load(std::sync::atomic::Ordering::Acquire);
+        let (protect, attributes, size) = (state as u32, (state >> 32) as u32, record.extra);
+        let source = S::shared(record.serial, size, create)?;
+        let committed = (attributes == SEC_RESERVE).then(Mutex::default);
+        let link = Some(crate::shared::Link::of(record));
+        Some(Section { content: Content::Plain(source), protect, attributes, size, committed, _link: link })
+    }
 }
 
 impl<S> Section<S> {
     #[cfg(test)]
     pub(crate) fn for_test(source: S, size: u64, protect: u32, reserved: bool) -> Section<S> {
         let (attributes, committed) = if reserved { (SEC_RESERVE, Some(Mutex::default())) } else { (SEC_COMMIT, None) };
-        Section { content: Content::Plain(source), protect, attributes, size, committed }
+        Section { content: Content::Plain(source), protect, attributes, size, committed, _link: None }
+    }
+    /// 几个进程共用的样子：没有文件、不是映像的才能共用（[`Source::shared`]）；保护和种类放在状态字里，大小放在 extra 里
+    pub fn fresh(&self) -> Option<crate::shared::Fresh> {
+        let plain = matches!(self.content, Content::Plain(_)) && self.attributes & SEC_FILE == 0;
+        plain.then(|| crate::shared::Fresh {
+            kind: crate::shared::SharedKind::Section,
+            state: u64::from(self.protect) | u64::from(self.attributes) << 32,
+            extra: self.size,
+        })
     }
     pub fn source(&self) -> &S {
         match &self.content {
@@ -273,7 +302,7 @@ pub fn build<H: Host>(
         let size = wanted.next_multiple_of(PAGE);
         let source = <H::Pages as Pages>::Source::memory(size).ok_or(Status::NO_MEMORY)?;
         let committed = (kind == SEC_RESERVE).then(Mutex::default);
-        Section { content: Content::Plain(source), protect, attributes: kind, size, committed }
+        Section { content: Content::Plain(source), protect, attributes: kind, size, committed, _link: None }
     } else {
         let Opened { object, access } = handles.get(call.file)?;
         let Object::File(file) = object else { return Err(Status::OBJECT_TYPE_MISMATCH) };
@@ -291,7 +320,14 @@ pub fn build<H: Host>(
                 return Err(Status::SECTION_TOO_BIG);
             }
             let content = Content::Image { image, runs };
-            return Ok(Arc::new(Section { content, protect, attributes: SEC_IMAGE | SEC_FILE, size, committed: None }));
+            return Ok(Arc::new(Section {
+                content,
+                protect,
+                attributes: SEC_IMAGE | SEC_FILE,
+                size,
+                committed: None,
+                _link: None,
+            }));
         }
         let size = source.size()?;
         if wanted > size {
@@ -306,7 +342,7 @@ pub fn build<H: Host>(
             return Err(Status::MAPPED_FILE_SIZE_ZERO);
         }
         // 文档：SEC_RESERVE 对文件不起作用
-        Section { content: Content::Plain(source), protect, attributes: SEC_FILE, size, committed: None }
+        Section { content: Content::Plain(source), protect, attributes: SEC_FILE, size, committed: None, _link: None }
     };
     Ok(Arc::new(section))
 }

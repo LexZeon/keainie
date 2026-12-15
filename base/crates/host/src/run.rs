@@ -107,6 +107,10 @@ pub fn run(ntdll: &Path, exe: &Path, mut start: Start) -> Result<Infallible, Err
         return Err(Error::Unsupported("有线程局部变量（TLS）的程序"));
     }
     let calls = Arc::new(Calls::<Mac, Current>::new(Current, MacPages::new()?));
+    // 两个 BaseNamedObjects 里的事件、互斥体、信号量几个进程共用（ADR 0288）
+    if let Some(shelf) = crate::shared::named() {
+        calls.names.share_with(shelf);
+    }
     // Mac 窗口里的键盘鼠标由输入线程交给它（ADR 0272）；进程里只有这一个
     let weak = Arc::downgrade(&calls);
     crate::mac_input::set_sink(move |input| {
@@ -297,6 +301,10 @@ pub fn run_in_ntdll(
         return Err(Error::Unsupported("直接执行 dll"));
     }
     let calls = Arc::new(Calls::<Mac, Current>::new(Current, MacPages::new()?));
+    // 两个 BaseNamedObjects 里的事件、互斥体、信号量几个进程共用（ADR 0288）
+    if let Some(shelf) = crate::shared::named() {
+        calls.names.share_with(shelf);
+    }
     // Mac 窗口里的键盘鼠标由输入线程交给它（ADR 0272）；进程里只有这一个
     let weak = Arc::downgrade(&calls);
     crate::mac_input::set_sink(move |input| {

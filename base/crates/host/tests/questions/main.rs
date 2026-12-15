@@ -1300,6 +1300,8 @@ const SYNC_IN_THE_WHOLE_PROBE: &[&str] = &[
     "fastfail/",
     // 系统时钟的精度（NtQueryTimerResolution、NtSetTimerResolution）（q_timer_resolution.h），只在整卷问
     "TimerResolution/",
+    // 有名字的对象：打开、两次建、类型不对、Local 和 Global、跨进程开、等、放、死了放开（ADR 0288）（q_named.h），只在整卷问
+    "Named/",
 ];
 /// 拿探针自己这个 exe 当样本的几道，只有「整卷」答得了（.github/workflows/answers.yml 的 later 也是这几道）
 const ONLY_IN_THE_WHOLE_PROBE: &[&str] = &[

@@ -1,0 +1,578 @@
+//! 几个进程共用的有名字的对象（ADR 0288）：事件、互斥体、信号量的名字和状态，放在共用的表（[`super::Shared`]）后面一段里。
+//!
+//! - 表头一页，第 0 个字是「变了几次」：共用的对象变了就加一，再用 `os_sync_wake_by_address_all` 叫醒睡在它上面的
+//!   （`<os/os_sync_wait_on_address.h>`，macOS 14.4 起有，带 SHARED 标志的几个进程之间也行）。每个用到共用对象的进程有一条看守线程睡在它上面，
+//!   醒了就叫醒这个进程里等着的（[`base_nt::wait::changed`]），它们自己再看等的东西。老系统没有这两个函数，就每 5 毫秒看一次。
+//! - 表头第 1 个字是「建过几项」，新建的一项拿它加一当号（[`Record::serial`]）：没有文件的 section 的内存是底座文件夹里
+//!   `named-sections/<号>` 这个文件（[`crate::pages::MacSource`] 的 `shared`），别的进程按号打开同一个文件映射；这一项空出来时删掉它。
+//! - 后面 [`NAMED`] 项，每项 [`RECORD_WORDS`] 个字：种类、哪个目录、名字多长；名字的散列；有句柄的槽、在用的槽（各 128 位）；门；状态；
+//!   上限（section 是大小）；号；名字（最多 [`NAME_UNITS`] 个字，再长的只在这个进程里）。种类是 0 的是空的。
+//! - 查、建、放都拿表锁。还有活着的槽有句柄的才找得到；有句柄的、在用的都没了，这一项就空出来。槽的锁没了的位当它没了、擦掉。
+//! - 新占到一个槽的进程（[`super::Shared::forget`]）先替以前的人擦掉它的位、放开它拿着的门、放弃它拥有的互斥体：
+//!   不然线程号一样的新线程会被当成拥有者。
+//! - 拥有互斥体的进程被 kill -9 时没人叫醒等着的：这个进程还开着共用的互斥体时，看守线程每 100 毫秒也醒一次，等着的再看一眼拥有者还在不在。
+
+// 只有 x86_64 上开进程时（run.rs）接上；arm64 上只有测试用
+#![cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
+
+use super::{held_elsewhere, Shared, SLOTS, SLOT_BYTE, WORDS};
+use base_nt::shared::{Fresh, Record, SharedKind, Shelf};
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, Once, PoisonError};
+use std::time::Duration;
+
+/// 几项
+pub(super) const NAMED: usize = 1024;
+/// 名字最多几个字
+pub(super) const NAME_UNITS: usize = 256;
+/// 一项的字：头、散列、有句柄的槽、在用的槽、门、状态、上限、名字
+const HEAD: usize = 0;
+const HASH: usize = 1;
+const HOLDERS: usize = 2;
+const USERS: usize = HOLDERS + WORDS;
+const GATE: usize = USERS + WORDS;
+const STATE: usize = GATE + 1;
+const EXTRA: usize = STATE + 1;
+const SERIAL: usize = EXTRA + 1;
+const NAME: usize = SERIAL + 1;
+pub(super) const RECORD_WORDS: usize = NAME + NAME_UNITS / 4;
+/// 表头那一页
+pub(super) const HEADER: usize = 4096;
+
+/// 拥有互斥体的进程被杀了，等着的最晚多久发现
+const OWNER_CHECK: Duration = Duration::from_millis(100);
+
+/// 这个进程这边：每一项这个进程有几个「有句柄」「在用」（[`Guard`]），从 0 变 1 点上位，回到 0 擦掉
+pub(crate) struct Named {
+    shared: &'static Shared,
+    local: Mutex<HashMap<u32, [u32; 2]>>,
+    watcher: Once,
+    /// 这个进程开着几个共用的互斥体（看守线程要不要定时醒）
+    mutants: AtomicUsize,
+}
+
+/// 拿着它就算这个进程有句柄（`holder`）或者在用；丢掉最后一个时擦掉这个进程的位
+struct Guard {
+    named: &'static Named,
+    index: u32,
+    holder: bool,
+    mutant: bool,
+}
+
+impl Drop for Guard {
+    fn drop(&mut self) {
+        if self.mutant {
+            self.named.mutants.fetch_sub(1, Ordering::Relaxed);
+        }
+        self.named.release(self.index, self.holder);
+    }
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// 名字散列：目录号和不分大小写的写法（分不分大小写找都落在同一个散列上，再比写法）
+fn hash(directory: u8, name: &[u16]) -> u64 {
+    let mut h = 0xcbf2_9ce4_8422_2325u64 ^ u64::from(directory);
+    for unit in base_nt::names::key(name) {
+        h = (h ^ u64::from(unit)).wrapping_mul(0x0100_0000_01b3);
+    }
+    h
+}
+
+impl Shared {
+    fn named_at(record: usize, field: usize) -> usize {
+        super::NAMED_AT + HEADER + (record * RECORD_WORDS + field) * 8
+    }
+    fn named(&self, record: usize, field: usize) -> &AtomicU64 {
+        self.word(Self::named_at(record, field))
+    }
+    /// 「变了几次」
+    fn generation(&self) -> &AtomicU64 {
+        self.word(super::NAMED_AT)
+    }
+    /// 「建过几项」
+    fn serials(&self) -> &AtomicU64 {
+        self.word(super::NAMED_AT + 8)
+    }
+
+    /// 槽 `slot` 的进程还在不在：自己的算在；问不出来的当它还在
+    pub(super) fn alive(&self, slot: usize) -> bool {
+        self.slot.get().copied().flatten() == Some(slot)
+            || held_elsewhere(self.raw(), SLOT_BYTE + slot as i64, 1, libc::F_WRLCK).unwrap_or(true)
+    }
+
+    /// 在表锁里：`field`（有句柄、在用）上还有没有活着的槽。死了的位擦掉
+    fn any_alive(&self, record: usize, field: usize) -> bool {
+        let mut alive = false;
+        for w in 0..WORDS {
+            let mut bits = self.named(record, field + w).load(Ordering::Acquire);
+            while bits != 0 {
+                let bit = bits.trailing_zeros() as usize;
+                bits &= bits - 1;
+                if self.alive(w * 64 + bit) {
+                    alive = true;
+                } else {
+                    self.named(record, field + w).fetch_and(!(1 << bit), Ordering::AcqRel);
+                }
+            }
+        }
+        alive
+    }
+
+    /// 在表锁里：没有活着的槽有句柄、在用，就空出来
+    fn tidy_named(&self, record: usize) -> bool {
+        if self.named(record, HEAD).load(Ordering::Acquire) == 0 {
+            return true;
+        }
+        if self.any_alive(record, HOLDERS) || self.any_alive(record, USERS) {
+            return false;
+        }
+        let head = self.named(record, HEAD).swap(0, Ordering::AcqRel);
+        if SharedKind::from_number(head & 0xff) == Some(SharedKind::Section) {
+            if let Some(path) = crate::pages::shared_section_path(self.named(record, SERIAL).load(Ordering::Acquire)) {
+                let _ = std::fs::remove_file(path);
+            }
+        }
+        for field in (0..WORDS).flat_map(|w| [HOLDERS + w, USERS + w]).chain([GATE, STATE]) {
+            self.named(record, field).store(0, Ordering::Release);
+        }
+        true
+    }
+
+    /// 在表锁里：新占到槽 `slot` 的进程替以前的人收尾（见本模块的说明）
+    pub(super) fn forget_named(&self, slot: usize) {
+        let (word, bit) = (slot / 64, 1u64 << (slot % 64));
+        let gate_holder = slot as u64 + 1;
+        for r in 0..NAMED {
+            let head = self.named(r, HEAD).load(Ordering::Acquire);
+            if head == 0 {
+                continue;
+            }
+            for field in [HOLDERS + word, USERS + word] {
+                self.named(r, field).fetch_and(!bit, Ordering::AcqRel);
+            }
+            let _ = self.named(r, GATE).compare_exchange(gate_holder, 0, Ordering::AcqRel, Ordering::Acquire);
+            if SharedKind::from_number(head & 0xff) == Some(SharedKind::Mutant) {
+                let state = self.named(r, STATE);
+                let (owner, _, _) = base_nt::shared::unpack(state.load(Ordering::Acquire));
+                if owner.is_some_and(|owner| base_nt::shared::owner_slot(owner) == slot as u32) {
+                    state.store(base_nt::shared::pack(None, 0, true), Ordering::Release);
+                }
+            }
+            self.tidy_named(r);
+        }
+    }
+
+    /// 在表锁里：第 `record` 项是不是 `directory` 里的 `name`
+    fn named_is(&self, record: usize, directory: u8, name: &[u16], ignore_case: bool, hash: u64) -> bool {
+        let head = self.named(record, HEAD).load(Ordering::Acquire);
+        if head == 0
+            || (head >> 8 & 0xff) as u8 != directory
+            || self.named(record, HASH).load(Ordering::Acquire) != hash
+        {
+            return false;
+        }
+        let stored = self.name_of(record, (head >> 16 & 0xffff) as usize);
+        if ignore_case {
+            base_nt::names::key(&stored) == base_nt::names::key(name)
+        } else {
+            stored == name
+        }
+    }
+
+    fn name_of(&self, record: usize, units: usize) -> Vec<u16> {
+        (0..units)
+            .map(|i| (self.named(record, NAME + i / 4).load(Ordering::Acquire) >> (16 * (i % 4))) as u16)
+            .collect()
+    }
+}
+
+impl Named {
+    pub(super) fn new(shared: &'static Shared) -> Named {
+        Named { shared, local: Mutex::default(), watcher: Once::new(), mutants: AtomicUsize::new(0) }
+    }
+
+    /// 在表锁里：这个进程有了第 `record` 项（有句柄、在用各一个），点上位，做成 [`Record`]
+    fn hand_out(&'static self, record: usize, slot: usize) -> Record {
+        let (word, bit) = (slot / 64, 1u64 << (slot % 64));
+        self.shared.named(record, HOLDERS + word).fetch_or(bit, Ordering::AcqRel);
+        self.shared.named(record, USERS + word).fetch_or(bit, Ordering::AcqRel);
+        let index = record as u32;
+        {
+            let mut local = lock(&self.local);
+            let counts = local.entry(index).or_default();
+            counts[0] += 1;
+            counts[1] += 1;
+        }
+        let head = self.shared.named(record, HEAD).load(Ordering::Acquire);
+        let kind = SharedKind::from_number(head & 0xff).expect("表里的种类都认得");
+        let mutant = kind == SharedKind::Mutant;
+        if mutant {
+            self.mutants.fetch_add(1, Ordering::Relaxed);
+        }
+        self.watch();
+        Record {
+            index,
+            kind,
+            extra: self.shared.named(record, EXTRA).load(Ordering::Acquire),
+            serial: self.shared.named(record, SERIAL).load(Ordering::Acquire),
+            state: self.word(record, STATE),
+            gate: self.word(record, GATE),
+            shelf: self,
+            user: Arc::new(Guard { named: self, index, holder: false, mutant }),
+            holder: Arc::new(Guard { named: self, index, holder: true, mutant: false }),
+        }
+    }
+
+    /// 映射一直在，给出去的字可以当 'static 用
+    fn word(&'static self, record: usize, field: usize) -> &'static AtomicU64 {
+        self.shared.named(record, field)
+    }
+
+    /// 丢掉一个「有句柄」（`holder`）或「在用」：这个进程的最后一个，就在表锁里擦掉位、看要不要空出来
+    fn release(&self, index: u32, holder: bool) {
+        let which = usize::from(!holder);
+        let last = {
+            let mut local = lock(&self.local);
+            let counts = local.entry(index).or_default();
+            counts[which] = counts[which].saturating_sub(1);
+            counts[which] == 0
+        };
+        if !last {
+            return;
+        }
+        let Some(&Some(slot)) = self.shared.slot.get() else { return };
+        let record = index as usize;
+        self.shared.locked(|| {
+            let mut local = lock(&self.local);
+            let counts = local.entry(index).or_default();
+            if counts[which] != 0 {
+                return;
+            }
+            if *counts == [0, 0] {
+                local.remove(&index);
+            }
+            drop(local);
+            let field = if holder { HOLDERS } else { USERS };
+            self.shared.named(record, field + slot / 64).fetch_and(!(1 << (slot % 64)), Ordering::AcqRel);
+            self.shared.tidy_named(record);
+        });
+    }
+
+    /// 第一次给出共用的对象时开看守线程（见本模块的说明）
+    fn watch(&'static self) {
+        self.watcher.call_once(|| {
+            let spawned = std::thread::Builder::new().name("keainie-named".into()).spawn(move || {
+                let generation = self.shared.generation();
+                loop {
+                    let seen = generation.load(Ordering::Acquire);
+                    let tick = (self.mutants.load(Ordering::Relaxed) > 0).then_some(OWNER_CHECK);
+                    sleep_on(generation, seen, tick);
+                    base_nt::wait::changed();
+                }
+            });
+            if spawned.is_err() && crate::verbose() {
+                eprintln!("几个进程共用的有名字的对象：开不了看守线程，等别的进程触发的对象等不到");
+            }
+        });
+    }
+}
+
+impl Shelf for Named {
+    fn me(&self) -> u32 {
+        self.shared.slot().map_or(u32::MAX, |slot| slot as u32)
+    }
+    fn alive(&self, slot: u32) -> bool {
+        (slot as usize) < SLOTS && self.shared.alive(slot as usize)
+    }
+    fn changed(&self) {
+        let generation = self.shared.generation();
+        generation.fetch_add(1, Ordering::AcqRel);
+        wake_all(generation);
+    }
+    fn find(&'static self, directory: u8, name: &[u16], ignore_case: bool) -> Option<Record> {
+        if name.len() > NAME_UNITS {
+            return None;
+        }
+        let slot = self.shared.slot()?;
+        let hash = hash(directory, name);
+        self.shared.locked(|| {
+            let record = (0..NAMED).find(|&r| {
+                self.shared.named_is(r, directory, name, ignore_case, hash) && {
+                    // 还有活着的槽有句柄才算；都没了的顺手空出来
+                    let named = self.shared.any_alive(r, HOLDERS);
+                    if !named {
+                        self.shared.tidy_named(r);
+                    }
+                    named
+                }
+            })?;
+            Some(self.hand_out(record, slot))
+        })
+    }
+    fn create(&'static self, directory: u8, name: &[u16], ignore_case: bool, fresh: Fresh) -> Option<(Record, bool)> {
+        if name.len() > NAME_UNITS {
+            return None;
+        }
+        let slot = self.shared.slot()?;
+        let hash = hash(directory, name);
+        let found = self.shared.locked(|| {
+            let mut free = None;
+            for r in 0..NAMED {
+                if self.shared.named_is(r, directory, name, ignore_case, hash) {
+                    if self.shared.any_alive(r, HOLDERS) {
+                        return Some((self.hand_out(r, slot), true));
+                    }
+                    self.shared.tidy_named(r);
+                }
+                if free.is_none() && self.shared.tidy_named(r) {
+                    free = Some(r);
+                }
+            }
+            let r = free?;
+            for (i, chunk) in name.chunks(4).enumerate() {
+                let packed = chunk.iter().enumerate().fold(0u64, |word, (j, &unit)| word | u64::from(unit) << (16 * j));
+                self.shared.named(r, NAME + i).store(packed, Ordering::Release);
+            }
+            self.shared.named(r, HASH).store(hash, Ordering::Release);
+            self.shared.named(r, STATE).store(fresh.state, Ordering::Release);
+            self.shared.named(r, EXTRA).store(fresh.extra, Ordering::Release);
+            let serial = self.shared.serials().fetch_add(1, Ordering::AcqRel) + 1;
+            self.shared.named(r, SERIAL).store(serial, Ordering::Release);
+            self.shared.named(r, GATE).store(0, Ordering::Release);
+            let head = fresh.kind as u64 | u64::from(directory) << 8 | (name.len() as u64) << 16;
+            self.shared.named(r, HEAD).store(head, Ordering::Release);
+            Some((self.hand_out(r, slot), false))
+        });
+        if found.is_none() && crate::verbose() {
+            eprintln!("几个进程共用的有名字的对象：{NAMED} 项都满了，这个对象只在这个进程里");
+        }
+        found
+    }
+}
+
+type WaitFn = unsafe extern "C" fn(*mut libc::c_void, u64, libc::size_t, u32) -> libc::c_int;
+type WaitTimeoutFn = unsafe extern "C" fn(*mut libc::c_void, u64, libc::size_t, u32, u32, u64) -> libc::c_int;
+type WakeFn = unsafe extern "C" fn(*mut libc::c_void, libc::size_t, u32) -> libc::c_int;
+
+/// `OS_SYNC_WAIT_ON_ADDRESS_SHARED`、`OS_SYNC_WAKE_BY_ADDRESS_SHARED`、`OS_CLOCK_MACH_ABSOLUTE_TIME`（公开头文件里的值）
+const SHARED_FLAG: u32 = 1;
+const CLOCK_MACH_ABSOLUTE_TIME: u32 = 32;
+
+/// 系统有没有这几个函数（macOS 14.4 起有），按名字问一次
+fn functions() -> Option<(WaitFn, WaitTimeoutFn, WakeFn)> {
+    static FOUND: std::sync::OnceLock<Option<(WaitFn, WaitTimeoutFn, WakeFn)>> = std::sync::OnceLock::new();
+    *FOUND.get_or_init(|| {
+        let find = |name: &std::ffi::CStr| {
+            // 安全：按名字找系统库里的函数，找不到是空的
+            let found = unsafe { libc::dlsym(libc::RTLD_DEFAULT, name.as_ptr()) };
+            (!found.is_null()).then_some(found)
+        };
+        let wait = find(c"os_sync_wait_on_address")?;
+        let wait_timeout = find(c"os_sync_wait_on_address_with_timeout")?;
+        let wake = find(c"os_sync_wake_by_address_all")?;
+        // 安全：头文件里就是这几个签名
+        unsafe {
+            Some((
+                std::mem::transmute::<*mut libc::c_void, WaitFn>(wait),
+                std::mem::transmute::<*mut libc::c_void, WaitTimeoutFn>(wait_timeout),
+                std::mem::transmute::<*mut libc::c_void, WakeFn>(wake),
+            ))
+        }
+    })
+}
+
+/// 睡到 `word` 不是 `seen`，或者过了 `tick`（None 是一直睡）。可以早醒
+fn sleep_on(word: &AtomicU64, seen: u64, tick: Option<Duration>) {
+    let address = std::ptr::from_ref(word).cast_mut().cast();
+    match (functions(), tick) {
+        // 安全：address 是一直映射着的共享内存里 8 字节对齐的一个字
+        (Some((wait, _, _)), None) => unsafe {
+            wait(address, seen, 8, SHARED_FLAG);
+        },
+        (Some((_, wait_timeout, _)), Some(tick)) => {
+            let ticks = crate::clock::mach_units(tick.as_nanos() as u64);
+            // 安全：同上
+            unsafe {
+                wait_timeout(address, seen, 8, SHARED_FLAG, CLOCK_MACH_ABSOLUTE_TIME, ticks.max(1));
+            }
+        }
+        (None, tick) => std::thread::sleep(tick.unwrap_or(Duration::from_millis(5)).min(Duration::from_millis(5))),
+    }
+}
+
+fn wake_all(word: &AtomicU64) {
+    if let Some((_, _, wake)) = functions() {
+        // 安全：同 sleep_on
+        unsafe { wake(std::ptr::from_ref(word).cast_mut().cast(), 8, SHARED_FLAG) };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::tests::table;
+    use super::*;
+    use base_nt::shared::SharedKind;
+
+    fn shelf(shared: Shared) -> &'static Named {
+        let shared: &'static Shared = Box::leak(Box::new(shared));
+        Box::leak(Box::new(Named::new(shared)))
+    }
+    fn units(text: &str) -> Vec<u16> {
+        text.encode_utf16().collect()
+    }
+    const EVENT: Fresh = Fresh { kind: SharedKind::Event, state: 0, extra: 0 };
+
+    #[test]
+    fn two_processes_find_each_others_names_until_the_last_handle_goes() {
+        let _one = super::super::tests::ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
+        let (path, a) = table("named");
+        let (a, b) = (shelf(a), shelf(Shared::open(&path).unwrap()));
+        let (made, existed) = a.create(2, &units("ready"), false, EVENT).unwrap();
+        assert!(!existed);
+        // 别的进程：分大小写找不到 READY，找得到 ready；另一个目录里没有
+        assert!(b.find(2, &units("READY"), false).is_none());
+        assert!(b.find(1, &units("ready"), false).is_none());
+        let seen = b.find(2, &units("READY"), true).unwrap();
+        assert_eq!(seen.index, made.index);
+        // 状态是同一个字
+        made.state.store(1, Ordering::Release);
+        assert_eq!(seen.state.load(Ordering::Acquire), 1);
+        // 再建一次：答原来的
+        let (again, existed) = b.create(2, &units("ready"), false, EVENT).unwrap();
+        assert!(existed && again.index == made.index);
+        // a 的句柄都没了，b 还有：名字还在
+        drop(made);
+        assert!(b.find(2, &units("ready"), false).is_some());
+        drop((seen, again));
+        assert!(a.find(2, &units("ready"), false).is_none(), "最后一个句柄没了，名字就没了");
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn a_dead_process_drops_its_names_and_abandons_its_mutexes() {
+        let _one = super::super::tests::ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
+        let (path, a) = table("named-dead");
+        let a_shared: &'static Shared = Box::leak(Box::new(a));
+        let a = Box::leak(Box::new(Named::new(a_shared)));
+        let b = shelf(Shared::open(&path).unwrap());
+        let (left, _) = a.create(1, &units("left"), false, EVENT).unwrap();
+        let mutex = Fresh { kind: SharedKind::Mutant, state: 0, extra: 0 };
+        let (owned, _) = a.create(1, &units("owned"), false, mutex).unwrap();
+        let owner = base_nt::shared::owner_id(a.me(), 0x104);
+        owned.state.store(base_nt::shared::pack(Some(owner), 1, false), Ordering::Release);
+        let (kept, _) = b.create(1, &units("owned"), false, mutex).unwrap();
+        assert!(b.alive(a.me()));
+        std::mem::forget((left, owned));
+        a_shared.die();
+        assert!(!b.alive(a.me()));
+        // a 没了：它一个人拿着的名字没了；b 也开着的还在
+        assert!(b.find(1, &units("left"), false).is_none());
+        assert!(b.find(1, &units("owned"), false).is_some());
+        // 下一个占到 a 的槽的进程先替 a 收尾：互斥体被放弃，线程号一样的新线程不是拥有者
+        let c = shelf(Shared::open(&path).unwrap());
+        assert!(c.find(1, &units("left"), false).is_none());
+        assert_eq!(c.me(), a.me());
+        let (owner, depth, abandoned) = base_nt::shared::unpack(kept.state.load(Ordering::Acquire));
+        assert_eq!((owner, depth, abandoned), (None, 0, true));
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    struct TestHost;
+    impl base_nt::Host for TestHost {
+        type File = crate::files::MacFile;
+        type Process = NoOther;
+        type Pages = crate::pages::MacPages;
+    }
+    enum NoOther {}
+    impl base_nt::process::Process for NoOther {
+        fn is_this_process(&self) -> bool {
+            match *self {}
+        }
+        fn end(&self, _: u32) -> Result<(), base_nt::Status> {
+            match *self {}
+        }
+    }
+
+    /// 两个「进程」的名字树各接一张表的两次打开：一边建、一边开，状态是同一个；种类不对、重名照真 Windows；
+    /// 拥有互斥体的那边没了，这边拿到时答被放弃了；句柄都关了名字就没了
+    #[test]
+    fn names_trees_of_two_processes_meet_in_the_shared_directories() {
+        use base_nt::handles::{Handles, Opened};
+        use base_nt::names::{Kind, Name, Names, OBJ_OPENIF};
+        use base_nt::{Event, Mutant, Object, Status, EVENT_ALL_ACCESS};
+        let _one = super::super::tests::ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
+        let (path, a) = table("named-names");
+        let a_shared: &'static Shared = Box::leak(Box::new(a));
+        let (a, b) = (Box::leak(Box::new(Named::new(a_shared))), shelf(Shared::open(&path).unwrap()));
+        let (na, nb) = (Names::<TestHost>::default(), Names::<TestHost>::default());
+        na.share_with(a);
+        nb.share_with(b);
+        let (ha, hb) = (Handles::default(), Handles::default());
+        let name = |text: &str, flags| Name::absolute(text, flags);
+        let event = || Object::Event(Arc::new(Event::new(false, false)));
+        let local = "\\Sessions\\1\\BaseNamedObjects\\ready";
+        let (made, status) = na.insert(&ha, &name(local, 0), event(), EVENT_ALL_ACCESS).unwrap();
+        assert_eq!(status, Status::SUCCESS);
+        let opened = nb.open(&hb, &name(local, 0), Kind::Event, EVENT_ALL_ACCESS).unwrap();
+        let Opened { object: Object::Event(theirs), .. } = hb.get(opened).unwrap() else { panic!("不是事件") };
+        let Opened { object: Object::Event(mine), .. } = ha.get(made).unwrap() else { panic!("不是事件") };
+        theirs.set();
+        assert!(mine.is_set());
+        // 在 \BaseNamedObjects 里没有（Named/xp_local_global）
+        let global = name("\\BaseNamedObjects\\ready", 0);
+        assert_eq!(nb.open(&hb, &global, Kind::Event, EVENT_ALL_ACCESS).err(), Some(Status::OBJECT_NAME_NOT_FOUND));
+        // 别的种类 C0000024；同种没给 OBJ_OPENIF 是 C0000035，给了打开原来的（Named/xp_create_exists）
+        let mutant = || Object::Mutant(Mutant::new(true));
+        assert_eq!(
+            nb.insert(&hb, &name(local, OBJ_OPENIF), mutant(), 0x1f0001).err(),
+            Some(Status::OBJECT_TYPE_MISMATCH)
+        );
+        assert_eq!(
+            nb.insert(&hb, &name(local, 0), event(), EVENT_ALL_ACCESS).err(),
+            Some(Status::OBJECT_NAME_COLLISION)
+        );
+        let (again, status) = nb.insert(&hb, &name(local, OBJ_OPENIF), event(), EVENT_ALL_ACCESS).unwrap();
+        assert_eq!(status, Status::OBJECT_NAME_EXISTS);
+        // 一开始就拥有的互斥体：别的进程等不到；拥有的进程没了，拿到时答被放弃了（Named/xp_abandoned_kill）
+        let owned = name("\\BaseNamedObjects\\single", 0);
+        na.insert(&ha, &owned, mutant(), 0x1f0001).unwrap();
+        let theirs = nb.open(&hb, &owned, Kind::Mutant, 0x1f0001).unwrap();
+        let Opened { object: Object::Mutant(theirs), .. } = hb.get(theirs).unwrap() else { panic!("不是互斥体") };
+        assert!(!theirs.ready());
+        a_shared.die();
+        assert!(theirs.ready());
+        assert_eq!(theirs.take(), Some(true));
+        // 这边的句柄都关了：名字没了（Named/xp_gone_after_exit）
+        for handle in [opened, again] {
+            hb.close(handle);
+        }
+        drop(theirs);
+        assert_eq!(
+            nb.open(&hb, &name(local, 0), Kind::Event, EVENT_ALL_ACCESS).err(),
+            Some(Status::OBJECT_NAME_NOT_FOUND)
+        );
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn a_change_wakes_a_sleeper_in_another_opening() {
+        let (path, a) = table("named-wake");
+        let (a, b) = (shelf(a), shelf(Shared::open(&path).unwrap()));
+        let generation = b.shared.generation();
+        let seen = generation.load(Ordering::Acquire);
+        let sleeper = std::thread::spawn(move || {
+            let started = std::time::Instant::now();
+            sleep_on(generation, seen, None);
+            started.elapsed()
+        });
+        std::thread::sleep(Duration::from_millis(30));
+        a.changed();
+        let slept = sleeper.join().unwrap();
+        assert!(slept >= Duration::from_millis(20) && slept < Duration::from_secs(2), "{slept:?}");
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+}

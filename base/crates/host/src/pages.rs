@@ -42,6 +42,11 @@ impl MacPages {
     }
 }
 
+/// 有名字、几个进程共用的 section 的内存放在哪（ADR 0288）：底座文件夹里的 `named-sections/<号>`
+pub(crate) fn shared_section_path(key: u64) -> Option<std::path::PathBuf> {
+    Some(crate::base_folder_from(|name| std::env::var_os(name))?.join("named-sections").join(format!("{key:016x}")))
+}
+
 /// 共享内存或者文件。两种在 macOS 上都是一个 fd。盘上的文件另记它是哪个（设备号、inode），
 /// 还在的时候记在 [`crate::files`] 的映射表里（文件不能截短，ADR 0243）
 #[derive(Debug)]
@@ -82,6 +87,25 @@ impl section::Source for MacSource {
             let source = MacSource(file.into(), None);
             return section::Source::grow(&source, size).is_ok().then_some(source);
         }
+    }
+
+    /// 有名字的 section 几个进程共用（ADR 0288）：底座文件夹里 `named-sections/<号>` 这个普通文件（和 [`MacSource::memory`] 一样
+    /// 能映射成可以执行）。新建时先删掉同号的旧文件（表被删了重建，号会从头数），只有这个用户能读写；表里这一项空出来时删掉
+    fn shared(key: u64, size: u64, create: bool) -> Option<MacSource> {
+        let path = shared_section_path(key)?;
+        let mut options = std::fs::OpenOptions::new();
+        options.read(true).write(true).custom_flags(libc::O_NOFOLLOW);
+        if create {
+            std::fs::create_dir_all(path.parent()?).ok()?;
+            let _ = std::fs::remove_file(&path);
+            options.create_new(true).mode(0o600);
+        }
+        let file = options.open(&path).ok()?;
+        let source = MacSource(file.into(), None);
+        if create {
+            section::Source::grow(&source, size).ok()?;
+        }
+        Some(source)
     }
 
     fn file(file: &MacFile) -> Result<MacSource, Status> {

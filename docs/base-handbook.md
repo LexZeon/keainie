@@ -603,15 +603,17 @@
     **这一组底座 3 轮做完**：过关线「MessageBoxW 出错框有字、按钮能点」能弹、有字、能点、答对，图标也有了；画出来还没对过（区域和裁剪、ExtCreatePen 还没有），屏幕锁着。
     **主线轮做过了**（ADR 0213 第二十七轮，屏幕还锁着）：准备环境、启动出错的话搬进语言文件（`wine.start.*` 23 个键、每一版环境设置的说明 `wine.setting.<版本>`），
     英文里找运行时出问题那一行的冒号也对了；写死的中文 70 → 39 句，下一个主线轮搬 `install.rs`。
-    **下一轮起是新一组底座**（顾问 2026-12-15 建议，我同意：真游戏靠有名字的 mutex 防开两个、启动器和游戏靠有名字的 event、file mapping 握手）：
-    第一轮**有名字的对象跨进程**：event、mutex、semaphore、section 的 Create 和 Open（`NtOpenEvent`、`NtOpenMutant`、`NtOpenSemaphore`，现在只有 KnownDlls 的 `NtOpenSection`），
-    名字空间照 `\BaseNamedObjects`、`Local\`、`Global\`，挂在 ADR 0244 的共享表上，进程被 kill -9 时清掉；先出题，父子进程两边开、等、放，
-    看 ERROR_ALREADY_EXISTS、名字撞了别的类型、最后一个句柄关了名字没了。顺带 0287 的子进程两道（关住光标的状态跨进程）。
-    后面几轮：区域和裁剪（`CreateRectRgn`、`ExtSelectClipRgn`、`IntersectClipRect`、`GetRandomRgn`）、`ExtCreatePen`、`GetSysColorPen`、`SetCapture`，
-    把出错框画出来读回对一遍；第一条命令先看窗口题还没做的清单（整轮检查输出文件夹里的 `window.todo`）。
-    第一条命令：`grep -n "FindExistingCursorIcon\|CreateCursorIcon\|SetCursorIconData" ~/.keainie/build/wine-cx/src/wine/dlls/user32/cursoricon.c | head`。
-    再下一轮主线（3 轮底座配 1 轮主线），之后底座：区域和裁剪（CreateRectRgn、ExtSelectClipRgn、IntersectClipRect、GetRandomRgn）、ExtCreatePen、GetSysColorPen、
-    鼠标捕获（SetCapture），然后 Mac 输入题加一条「出错框有字、点确定关掉」当过关线的另一半。
+    **有名字的对象跨进程**（[ADR 0288](adr/0288-named-objects-across-processes.md)，新一组底座第一轮，顾问建议）：事件、互斥体、信号量、没有文件的 file mapping
+    几个进程共用。先出题 `q_named.h`（前缀 `Named/`，子进程 `probe.exe namedchild <几号> <父进程号>`，退出码是答案），推三版：同一个进程 18 道（其中系统调用这一层的空名字 2 道：
+    长度 0 就是没名字的新对象）、父子进程 12 道。纯算法 `base_nt::shared`（宿主给的表 `Shelf`、状态字 `Word`、共享内存里的门 `Gate`、
+    互斥体拥有者是「槽 + 线程号」塞进一个字），名字树的两个 BaseNamedObjects 先看本进程、再去表里找和建；宿主在 ADR 0244 的表后面加一段（`shared/named.rs`，
+    文件名 `shared-table-2-326`），`NtOpenEvent`、`NtOpenMutant`、`NtOpenSemaphore`，叫醒别的进程用公开的 `os_sync_wake_by_address_all`（SHARED），
+    每个进程一条看守线程；有名字的 section 的内存放 `named-sections/<号>`。拥有者被杀：槽锁没了就当放弃，下一个拿到答 0x80。`Named/` 30 道全对（以前 0），老题 `CreateProcess/after_exit`、`inherit_off` 也对了；
+    整卷 2046 / 2107 → 2078 / 2137、按调用 62 / 72 → 63 / 73，别的分数不变。
+    **下一轮是这一组第二轮**：区域和裁剪（`CreateRectRgn`、`ExtSelectClipRgn`、`IntersectClipRect`、`GetRandomRgn`）、`ExtCreatePen`、`GetSysColorPen`、`SetCapture`，
+    把出错框画出来读回对一遍；第一条命令先看窗口题还没做的清单（整轮检查输出文件夹里的 `window.todo`）：
+    `grep -n "Rgn\|ClipRect\|ExtCreatePen\|SetCapture" $S/r340/window.todo | head -30`。
+    这一组第三轮：Mac 输入题加一条「出错框有字、点确定关掉」当过关线的另一半；之后一轮主线（搬 `install.rs`）。
     字的后续：中文找别的字体时的宽（拟合）、`GetCharWidth`、`GetCharABCWidths`、`GetGlyphIndices`、`EnumFontFamiliesEx`、`NtGdiOpenDCW`。
     画的后续（之后的底座轮挑）：HALFTONE 的滤波（Codex T-300 探路）、粗线的确切几点、多边形和椭圆、8 位 DIB 的调色板（DIB_PAL_COLORS、CreatePalette）、图案画刷、
     屏幕 DC 的画面、DIB 不拷直接上屏、程序声明 DPI 感知、按显示器刷新合并上屏（顾问③后半，等量出主线程跟不上再做）。
@@ -780,7 +782,9 @@
 | 难点 | 卡在哪 | 排除了什么 | 下一步 |
 |---|---|---|---|
 | 系统光标是 Wine 的资源（2026-12-15，ADR 0287） | `Window/cursor_shape_*`、`cursor_sys_*`：形状、热点和 Windows 的不一样（箭头、帮助、禁止三个正好一样）；pin、person 借来的 user32 没有，IDC_SIZE、IDC_ICON Windows 答 NULL 我们有；LR_SHARED 要 48 的 Windows 给同一个、我们给新的（user32 在程序那一侧先挑大小再问）；不带 LR_SHARED 装系统光标 Windows 失败、我们成；`LoadImage(user32.dll, 32512, LR_SHARED)` Windows 和系统箭头不是同一个，借来的 user32 把 NULL 模块当 user32.dll 分不出来 | 排除「宿主改答案去凑」：大小、模块是 user32 在程序那一侧定的；排除打包 Windows 的光标文件（LEGAL） | 题里已打每个点的样子：照答案自己画一套光标资源（自己的文件、MIT）放进运行时；装法的几处给 Wine 的 user32 打补丁（`patches/wine`），先数游戏里用不用得到 |
-| 跨进程的光标状态（2026-12-15，ADR 0287） | `Window/cursor_clip_child_exit`、`cursor_clip_child_take`：子进程关住光标、前台换过去、子进程退出，底座的状态各进程一份，子进程要的 `NtOpenEvent` 也没有，两道都等到超时 | — | 先做 `NtOpenEvent`；关住的那块、前台在哪个进程放进各进程共用的地方（和以后的跨进程消息一起想） |
+| 跨进程的光标状态（2026-12-15，ADR 0287） | `Window/cursor_clip_child_exit`、`cursor_clip_child_take`：子进程关住光标、前台换过去、子进程退出，底座的状态各进程一份 | ~~子进程要的 `NtOpenEvent` 没有~~（ADR 0288 做了，有名字的事件几个进程共用） | 关住的那块、前台在哪个进程放进 ADR 0244 那张共用的表（和以后的跨进程消息一起想） |
+| 拥有互斥体的进程被 kill -9，等着的最晚 100 毫秒才发现（2026-12-15，ADR 0288） | 进程没了靠槽的 OFD 锁没了看出来，没人去叫醒等着的；看守线程开着共用的互斥体时每 100 毫秒醒一次再看 | 排除「一直每几毫秒醒一次」（闲着也费电）；`Named/xp_abandoned_*` 是先等子进程结束再看，答案对 | 表里记每个槽的 Mac 进程号，看守线程再用 kqueue 的 EVFILT_PROC NOTE_EXIT 等拥有者的进程，没了马上叫醒 |
+| 有文件的有名字的 section 只在本进程里（2026-12-15，ADR 0288） | `CreateFileMapping(文件, 名字)` 别的进程按名字打开找不到；先预留（SEC_RESERVE）的共用 section 提交过哪些各进程各记 | — | 表里记文件的设备号、inode，别的进程按它重新打开同一个文件；先出题问两个进程各自提交一页、另一边看得到没有 |
 | 借来的 user32 排的出错框和真 Windows 不一样（2026-12-15，ADR 0286） | `Window/msgbox_*`：MB_OK 的按钮真 Windows 是 ID 2、点了答 1，借来的是 ID 1，发 WM_CLOSE 答 2（真的答 1）；DM_GETDEFID 真的答默认按钮，借来的总是 1；对话框字体真的是 Segoe UI -11；大小、摆放算法不一样 | 排除「底座改系统调用的答案去凑」：这些都是 user32 在程序这一侧自己排的，系统调用答得再对也改不了 | 先数真程序里有多少看 MB_OK 的按钮 ID、返回值；要改就给 Wine 的 user32 打补丁（`patches/wine`，LGPL）照真 Windows 的模板和 DM_GETDEFID，或者以后换自己的 user32 |
 | ANSI 窗口的字（2026-12-15，ADR 0286） | DefWindowProcA 的 WM_SETTEXT、WM_GETTEXT 底座只照 ASCII 转，别的字节先照 Latin-1（说一声）；中文系统上的老程序（936）标题会乱 | — | 照 PEB 里的 ANSI 代码页（运行时带的 nls 文件）转；先出题问 936、1252 下 SetWindowTextA、GetWindowTextA 的字节 |
 | 等待测试偶发少数（2026-12-15，ADR 0286 那一轮） | `wait_all_whole` 的 `all_never_puts_back_what_it_took`：整个工作区一起跑、机器负载 5.5 时 arm 上错一次，「变了」的次数比设的次数少（断言消息里的减法溢出）；单独跑 5 次都过 | 排除这一轮的改动（没碰等待；r336、r337 的整轮检查都过） | 看两次 set 挨得很近时 generation 会不会只加一次；先把断言消息里的减法改成有符号的，打出差多少 |
@@ -971,6 +975,8 @@
   写死的中文 95 → 39 句；整卷 2046 / 2107、按调用 62 / 72、三角形、小游戏、管道、真程序不变。过关线「出错框有字、按钮能点」过了，画出来还没对。
   ② 慢在一轮推几版题（系统参数五版、出错框四版、光标两版），第一版常常少问能分辨几种猜法的一行，或者问到跟着跑题机器走的值；屏幕一直锁着，画出来、光标的样子都没亲眼看。
   ③ 改了：题拷自己改 exe 头开子进程并排比、上层功能先写同一条线程的小程序照「还没做」清单补、跟机器走的状态不进题、碰真光标的经一个开关。下次看：一轮推几版题（目标两版以内）。
+- 有名字的对象跨进程那一轮（ADR 0288）：改了共用表的样子却没换文件名，本机上一次跑留下的长短不对的表让底座悄悄只管自己（跨进程全错、什么也不说）。
+  改成文件名里带页数（`shared-table-2-326`）；推题前先看新题的前缀会不会撞上「单题和整卷要一样」那一步（`NtCreateEvent/` 撞了，多推了一版），新题一律用这一批自己的前缀。
 
 ## 每轮规矩
 - 每轮开头先看上一次推送的 CI：`gh run list -b main -L 3`，ci、smoke 红的先修再干新活（顾问 2026-12-14：ci 红了 30 来个提交没人发现，ADR 0235「后来」）；没分到机器的由 `requeue.yml` 自动再排（ADR 0031「后来」），answers-probe 分支探题时的红不用管。
