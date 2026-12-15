@@ -458,6 +458,12 @@
     小游戏的 `CoCreateInstance(MMDeviceEnumerator)` 答 80040154（类没注册）。第一条命令：
     `KEAINIE_BASE_RT=$S/rt-0013 CARGO_TARGET_DIR=$S/base-target TMPDIR=$S TRY_LIBS="-lole32 -luuid" tools/base-round/try.sh <只建 MMDeviceEnumerator 的小程序>`，
     看运行时里有没有 mmdevapi.dll、它的类登记在注册表哪里、底座的注册表里缺什么。
+    **这一组第二轮：注册表的种子**（[ADR 0262](adr/0262-registry-seed-from-runtime-scripts.md)）：运行时 dll 的注册脚本（203 个文件 271 段）
+    每个环境跑一次存成 `runtime-registry.seed`，注册表用到哪把键才展开；子键按大写名字排好、二分查找。hello 每次仍是 42 毫秒，
+    小游戏 46 / 47。**下一轮**：最后一行，XAudio2 建主声道时在 xaudio2_9.dll 里读空指针（退出码 5 是 C0000005 的最后一字节）。
+    `GetDefaultAudioEndpoint` 答 80070490：winecoreaudio.drv 载入了但没报出设备。第一条命令：
+    `KEAINIE_BASE_RT=$S/rt-0013 CARGO_TARGET_DIR=$S/base-target TMPDIR=$S TRY_LIBS="-lole32 -luuid" tools/base-round/try.sh <只问 GetDefaultAudioEndpoint 的小程序>`，
+    看 winecoreaudio.so 在底座上载入、`process_attach`、`get_endpoint_ids` 各答什么。
     主线轮把 regfile 读文件出错的 6 句搬进了语言文件（ADR 0213 第十八轮，`core.regfile.error.*`，`read_file_with`、`parse_with`）：英文系统下坏的 .reg 报英文，中文和以前一字不差。新一组底座第一轮修了 Codex T-290 挑出的三处（ADR 0249「后来」：先删再清「正在删」、按名字找的前后看 `GONE`；带 FILE_DELETE_ON_CLOSE 的关了等别的打开；照 POSIX 删记在文件上）：整卷 1876 / 1937、按调用 60 / 69，share_all_delete_on_close 对了。第二轮见下一条。
     主线轮搬了运行日志的最后一行和开头的启动记录（ADR 0213 第十五、十六轮）：英文系统下标签和设置那一行都是英文，中文和以前一字不差；两头的框「==== Keainie 启动记录 ====」「==== 下面是程序的输出 ====」不翻，诊断按它们找，新旧日志都认得。主线轮做了注册表预览（ADR 0213 第十七轮）：提醒先按类别去重（`regfile::Risk`，十四类），再搬 30 个键，英文里没有中文了；下一个主线轮搬 regfile 读文件出错的那几句。这一组的主线轮做完了，下一轮回到底座（上面「下一组底座」第一轮）。
     三角形怎么跑：`mkdir -p tri && cp triangle.exe tri/ && ln -s ~/.keainie/components/keainie-dxmt-v0.81-k1/x86_64-windows/{d3d11,dxgi,winemetal}.dll tri/`，
@@ -613,11 +619,12 @@
 
 | 难点 | 卡在哪 | 排除了什么 | 下一步 |
 |---|---|---|---|
+| Mac 的键盘鼠标手柄接进来（WM_INPUT、WM_KEYDOWN 这些，2026-12-15，ADR 0261 后的下一步；顾问提醒） | 底座还没有真的输入，原始输入只能登记 | 排除 IOHIDManager、CGEventTap：要「输入监控」「辅助功能」权限，会弹系统授权框，违背用户方便 | 自己窗口的 NSEvent（deltaX、deltaY）；锁鼠标用 `CGAssociateMouseAndMouseCursorPosition` 加隐藏光标；手柄用 GameController（GCController）；只在前台收；和键盘布局（UCKeyTranslate）、中文输入法一起做 |
 | TranslateMessage 只有美式布局（2026-12-14，ADR 0258 的已知限制；顾问提醒） | `base_nt::keyboard::us_character` 写死美式、没有按住的键：法式、德式这些键盘的人打字会出错字（比如法式 AZERTY 按 A 的位置得到 q） | 排除了照 Windows 的布局表自己抄一份（要的是用户 Mac 上正在用的那个） | 接 Mac 键盘输入时一起做：照 Mac 当前的输入源换字（Carbon 公开的 `TISCopyCurrentKeyboardLayoutInputSource` 加 `UCKeyTranslate`），和中文输入法那条主线一起；按键状态（Shift、Caps Lock）同时做 |
 | 真 Windows 2025 的 32 位：硬链接出错时 IO_STATUS_BLOCK 一遍写一遍没写（2026-12-14，ADR 0257 那一轮） | 运行 49420606590：`link_exists`、`link_open_target_replace`、`link_self`、`link2_ex_*` 等 7 道，第一遍 `set=C0000035:C0000035:0`，第二遍 `C0000035:A5A5A5A5:a5a5`；ADR 0254、0256 那几次 2022、2025 的 64、32 位都是写了。和下面「2025 上 NtReadFile 一遍写一遍没写」像是同一类 | 排除了题本身（同一个 exe、同一台机器的两遍） | 再碰到就数一数 2025 上各题写和不写的比例；考卷照写了的答（2022 一直写），底座不改 |
 | ~~小游戏题：投给自己的按键、鼠标消息窗口过程收不到~~（2026-12-14，ADR 0257；**ADR 0258 解决**） | `PostMessageW` 进了队列、`PeekMessageW` 取得到，窗口过程没被调 | 排除了投递本身 | 解决：DispatchMessageW 问的是 `NtUserMessageCall` 的 0x3001（取派发参数），照 `win_proc_params` 摆好；TranslateMessage 照美式布局换 WM_CHAR |
 | ~~小游戏题：改窗口大小没反应、客户区算小了~~（2026-12-14，ADR 0257；**ADR 0259 解决**） | `NtUserSetWindowPos` 没做；`AdjustWindowRectEx` 走 `NtUserCallTwoParam` 的 AdjustWindowRect 子号，底座没做，矩形原样 | — | 解决：子号表进对接表，`window_rect` 和 `client_rect` 反过来；`place` 照真 Windows 的改大小、大小没变、只挪三种发消息 |
-| 小游戏题：XAudio2 建好以后进程退出码 5（2026-12-14，ADR 0257） | `xaudio2_create 0` 之后没有下一行，err 里没有说明；之前 WASAPI 的枚举器 80040154（类没注册） | — | `KEAINIE_BASE_VERBOSE=1` 跑声音那一段，看退出在哪个 dll；先让 MMDevAPI 的类能建（注册表的 CLSID） |
+| 小游戏题：XAudio2 建好以后进程退出码 5（2026-12-14，ADR 0257；2026-12-15 查清，ADR 0262） | 枚举器的类登记好了（种子）；退出码 5 是访问违规 C0000005：建主声道时 xaudio2_9.dll 偏移 0x181a9 读空指针。`GetDefaultAudioEndpoint` 答 80070490，驱动没报出设备 | 不是类没登记（种子做了）；不是 XAudio2Create（答 0） | 看 winecoreaudio.so 在底座上载入没有、`get_endpoint_ids` 答什么；Mac 上有扬声器，接上后 Wine 的 FAudio 拿得到设备就不会走到空指针 |
 | 真 Windows 上一道老题两遍答得不一样（2026-12-14） | 运行 49405536139 的 2025 64 位：`NtReadFile/no_position_at_offset` 一遍 00000103 一遍 0、`NtReadFile/empty_file` 一遍写了 IO_STATUS_BLOCK 一遍没写，「各运行两遍」那一步红，那次的新答案不能用 | 不是第五十五批的题，也不是底座的问题 | 多数时候两遍一样；再碰到两次就把这两道挪进「两遍可以不一样」的名单（answers.yml），或者改成等它真的做完再看 |
 | unix 库调用（DXMT 这类）的次数数不出来 | Wine 的跟踪只有系统调用和 wineserver 请求，没有 unix 库调用 | — | 写自己的入口时自带计数 |
 | 调试 x86_64 程序把 Rosetta 卡住（2026-12-12 13:46） | 开发者模式是关的时候用 `lldb` 启动 x86_64 的测试程序，60 秒超时后停掉它。从那以后，新启动的 x86_64 程序（包括 Wine）全停在启动那一刻，状态 `U`；系统自带的 x86_64 程序和 arm64 程序正常；编译 DXMT、Wine 也会卡，因为 `winebuild` 是 x86_64 的。停掉残留的 `debugserver` 没用，等 40 分钟也没自己恢复。同一秒系统弹了一个要密码的窗口（`SecurityAgent`），17:00 查过，它还在屏幕上，占着键盘焦点，别的程序到不了前台。**它是不是卡住的原因仍是推断**，系统日志没读到 | 不在这台 Mac 上用 `lldb` 调试 x86_64 程序，也不为了证实原因再试一次 | 看系统自己写的崩溃报告（`~/Library/Logs/DiagnosticReports`），里面有函数名，够用。重启后先用 `wine --version` 和一个自己编的 x86_64 小程序确认恢复，再跑别的。**2026-12-13 用户开了开发者模式**（`DevToolsSecurity -status` 是开着的），要密码的那个窗口不会再因为调试工具弹出来；照旧先看崩溃报告，真要用调试器时，先拿一个自己编的 x86_64 小程序、带短超时试一次，看 x86_64 程序还能不能正常启动 |
@@ -711,6 +718,8 @@
   开工前先看这一行再定办法。
 - 2026-12-15 原始输入那轮（底座，ADR 0261）：真 Windows 那一组被 32 位作业的 apt-get 卡死拖着取消（第二次碰到），两台 Windows 都没跑。
   改流程：`answers.yml` 的 apt-get 每次限 150 秒、最多试 3 次。这一轮照上一轮的新规矩先出题再写，36 行答案第一次就全对上。
+- 2026-12-15 注册表种子那轮（底座，ADR 0262）：功能做对以后先量了一个最小程序（hello.exe）从起到退出的总时间，才发现每个进程多 130 毫秒，
+  单测里量的（arm 上）比 Rosetta 下少一半。改流程：碰到进程启动路径的改动，round 之前先用 `$S/hello` 的前后两个底座各跑 10 次比总时间，数字写进 ADR。
 
 ## 每轮规矩
 - 每轮开头先看上一次推送的 CI：`gh run list -b main -L 3`，ci、smoke 红的先修再干新活（顾问 2026-12-14：ci 红了 30 来个提交没人发现，ADR 0235「后来」）；没分到机器的由 `requeue.yml` 自动再排（ADR 0031「后来」），answers-probe 分支探题时的红不用管。

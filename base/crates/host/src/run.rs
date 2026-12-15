@@ -292,6 +292,14 @@ pub fn run_in_ntdll(
     calls.watch_faults();
     let system = system_folder(ntdll)?;
     set_drives(&calls.drives, &system)?;
+    // 运行时 dll 自己带的注册脚本（COM 类、时区这些，ADR 0262）：每个环境跑一次存成种子，接在注册表上
+    let user = calls.token.user().to_string();
+    let cache = base_folder()?.join("runtime-registry.seed");
+    let (seed, built) = crate::runtime_registry::seed(&system, &user, &cache, crate::verbose());
+    calls.registry.attach_seed(seed);
+    if let Some(count) = built.filter(|c| c.failed != 0) {
+        eprintln!("底座：运行时的注册脚本有 {} 段没跑成（KEAINIE_BASE_VERBOSE=1 看是哪几段）", count.failed);
+    }
     // 照 Wine 的 unix 侧：找不到就说一句，接着跑（ntdll.dll 初始化语言时会出错）
     match crate::nls::folder_next_to(ntdll) {
         Some(folder) => calls.set_nls_folder(folder),

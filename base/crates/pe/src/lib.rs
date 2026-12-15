@@ -18,6 +18,8 @@ pub const MACHINE_ARM64: u16 = 0xaa64;
 /// 数据目录的序号（文档「Optional Header Data Directories」）。
 pub const DIR_EXPORT: usize = 0;
 pub const DIR_IMPORT: usize = 1;
+/// 资源（文档「The .rsrc Section」）
+pub const DIR_RESOURCE: usize = 2;
 pub const DIR_RELOC: usize = 5;
 pub const DIR_TLS: usize = 9;
 /// 延迟导入表（文档「PE Format」的 Delay-Load Import Tables）
@@ -528,6 +530,31 @@ impl<'a> Image<'a> {
         Ok(())
     }
 
+    /// 文件里某一类资源的全部内容（文档「The .rsrc Section」：类型、名字、语言三层目录，叶子是数据项）。
+    /// `kind` 是类型的名字（按名字登记的类型，比较时不分大小写，和文档「FindResource」一样）；按编号登记的类型不在这里找。
+    /// 次序照文件里的：名字、语言都按目录里的次序。没有资源、没有这一类答空的。只读文件里的字节，不用摆进内存
+    pub fn resources(&self, kind: &str) -> Result<Vec<&'a [u8]>> {
+        let dir = self.dirs[DIR_RESOURCE];
+        if dir.rva == 0 || dir.size == 0 {
+            return Ok(Vec::new());
+        }
+        let section = self.file_bytes(dir.rva, dir.size)?;
+        resource_data(section, kind)?.into_iter().map(|(rva, size)| self.file_bytes(rva, size)).collect()
+    }
+
+    /// 映像里 `rva` 起的 `size` 个字节在文件里的样子（照 [`Image::pieces`] 的摆法换算）；不在文件里的答 Truncated
+    fn file_bytes(&self, rva: u32, size: u32) -> Result<&'a [u8]> {
+        let (rva, size) = (u64::from(rva), u64::from(size));
+        let piece = self
+            .pieces()
+            .into_iter()
+            .rev()
+            .find(|p| u64::from(p.at) <= rva && rva + size <= u64::from(p.at) + (p.file.end - p.file.start))
+            .ok_or(Error::Truncated("资源"))?;
+        let from = piece.file.start + (rva - u64::from(piece.at));
+        self.file.get(from as usize..(from + size) as usize).ok_or(Error::Truncated("资源"))
+    }
+
     /// 摆好的映像里所有按名字导出的东西，顺序和文件里一样。
     pub fn export_names(&self, image: &[u8]) -> Result<Vec<String>> {
         let dir = self.dirs[DIR_EXPORT];
@@ -634,4 +661,112 @@ fn c_str(image: &[u8], at: usize) -> Result<&[u8]> {
     let rest = image.get(at..).ok_or(Error::Truncated("名字"))?;
     let end = rest.iter().position(|b| *b == 0).ok_or(Error::Truncated("名字"))?;
     Ok(&rest[..end])
+}
+
+const BAD_RESOURCES: &str = "资源目录";
+
+/// 资源节里找类型名是 `kind` 的那一类，答每个数据项的（RVA，大小）。`section` 是整个资源节（目录的偏移都从它的开头算）。
+/// 目录（文档「Resource Directory Table」）16 个字节，后面按名字的项在前、按编号的在后，每项 8 个字节：
+/// 名字或编号（最高位是 1 就是名字，低 31 位是名字在节里的偏移，名字是 2 字节长度加 UTF-16）、
+/// 下一层（最高位是 1 是子目录，不然是数据项「Resource Data Entry」：RVA、大小、代码页、保留）
+fn resource_data(section: &[u8], kind: &str) -> Result<Vec<(u32, u32)>> {
+    let mut found = Vec::new();
+    for (name, next) in directory(section, 0)? {
+        if name.as_deref().is_none_or(|n| !n.eq_ignore_ascii_case(kind)) {
+            continue;
+        }
+        let names = sub_directory(next)?;
+        for (_, language_dir) in directory(section, names)? {
+            for (_, leaf) in directory(section, sub_directory(language_dir)?)? {
+                if leaf & 0x8000_0000 != 0 {
+                    return Err(Error::Invalid(BAD_RESOURCES));
+                }
+                let at = leaf as usize;
+                found.push((u32_at(section, at, BAD_RESOURCES)?, u32_at(section, at + 4, BAD_RESOURCES)?));
+            }
+        }
+    }
+    Ok(found)
+}
+
+fn sub_directory(next: u32) -> Result<usize> {
+    if next & 0x8000_0000 == 0 {
+        return Err(Error::Invalid(BAD_RESOURCES));
+    }
+    Ok((next & 0x7fff_ffff) as usize)
+}
+
+/// 一层目录的每一项：（名字，按编号的是 None；下一层那个数）
+fn directory(section: &[u8], at: usize) -> Result<Vec<(Option<String>, u32)>> {
+    let named = u16_at(section, at + 12, BAD_RESOURCES)? as usize;
+    let ids = u16_at(section, at + 14, BAD_RESOURCES)? as usize;
+    (0..named + ids)
+        .map(|i| {
+            let entry = at + 16 + i * 8;
+            let id = u32_at(section, entry, BAD_RESOURCES)?;
+            let next = u32_at(section, entry + 4, BAD_RESOURCES)?;
+            let name = if id & 0x8000_0000 != 0 {
+                let name_at = (id & 0x7fff_ffff) as usize;
+                let length = u16_at(section, name_at, BAD_RESOURCES)? as usize;
+                let units =
+                    section.get(name_at + 2..name_at + 2 + length * 2).ok_or(Error::Truncated(BAD_RESOURCES))?;
+                let units: Vec<u16> = units.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes(*c)).collect();
+                Some(String::from_utf16_lossy(&units))
+            } else {
+                None
+            };
+            Ok((name, next))
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 手搭一个资源节：根目录两项（按名字的 "WINE_REGISTRY"、按编号的 16），名字那一类下面一个名字、两种语言
+    fn section() -> Vec<u8> {
+        let mut s = vec![0u8; 0x100];
+        let dir = |s: &mut Vec<u8>, at: usize, named: u16, ids: u16| {
+            s[at + 12..at + 14].copy_from_slice(&named.to_le_bytes());
+            s[at + 14..at + 16].copy_from_slice(&ids.to_le_bytes());
+        };
+        let entry = |s: &mut Vec<u8>, at: usize, id: u32, next: u32| {
+            s[at..at + 4].copy_from_slice(&id.to_le_bytes());
+            s[at + 4..at + 8].copy_from_slice(&next.to_le_bytes());
+        };
+        dir(&mut s, 0, 1, 1);
+        entry(&mut s, 16, 0x8000_00c0, 0x8000_0030);
+        entry(&mut s, 24, 16, 0x8000_0030);
+        dir(&mut s, 0x30, 0, 1);
+        entry(&mut s, 0x40, 1, 0x8000_0048);
+        dir(&mut s, 0x48, 0, 2);
+        entry(&mut s, 0x58, 0x409, 0xa0);
+        entry(&mut s, 0x60, 0x804, 0xb0);
+        s[0xa0..0xa8].copy_from_slice(&[0x00, 0x20, 0, 0, 5, 0, 0, 0]);
+        s[0xb0..0xb8].copy_from_slice(&[0x10, 0x20, 0, 0, 7, 0, 0, 0]);
+        let name: Vec<u8> = "WINE_REGISTRY".encode_utf16().flat_map(u16::to_le_bytes).collect();
+        s[0xc0..0xc2].copy_from_slice(&13u16.to_le_bytes());
+        s[0xc2..0xc2 + name.len()].copy_from_slice(&name);
+        s
+    }
+
+    #[test]
+    fn finds_every_language_of_a_named_kind() {
+        let s = section();
+        assert_eq!(resource_data(&s, "WINE_REGISTRY").unwrap(), [(0x2000, 5), (0x2010, 7)]);
+        assert_eq!(resource_data(&s, "wine_registry").unwrap().len(), 2, "类型名不分大小写");
+        assert!(resource_data(&s, "OTHER").unwrap().is_empty());
+    }
+
+    #[test]
+    fn bad_directories_are_errors_not_panics() {
+        let mut s = section();
+        s.truncate(0x50);
+        assert!(resource_data(&s, "WINE_REGISTRY").is_err());
+        let mut s = section();
+        s[0x5c..0x60].copy_from_slice(&0x8000_0000u32.to_le_bytes());
+        assert!(resource_data(&s, "WINE_REGISTRY").is_err(), "叶子不能是目录");
+        assert!(resource_data(&[0u8; 4], "X").is_err());
+    }
 }

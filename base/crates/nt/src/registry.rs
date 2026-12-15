@@ -81,6 +81,10 @@ pub fn specific_access(access: u32) -> u32 {
 #[derive(Debug)]
 pub struct Key {
     name: Vec<u16>,
+    /// 名字换成大写的样子（[`fold`]）：父键的子键按它排好，找子键用二分（ADR 0262）
+    folded: Vec<u16>,
+    /// 自己：从种子展开子键时，子键的父键指它
+    this: Weak<Key>,
     /// 类名（文档「ZwCreateKey」的 Class），建的时候给，以后不变
     class: Vec<u16>,
     state: Mutex<State>,
@@ -89,6 +93,7 @@ pub struct Key {
 #[derive(Debug)]
 struct State {
     parent: Weak<Key>,
+    /// 按 [`Key::folded`] 排好（列子键的次序，NtEnumerateKey 照它）
     children: Vec<Arc<Key>>,
     values: Vec<Value>,
     /// 存盘时只存不是易失的（文档「ZwCreateKey」的 REG_OPTION_VOLATILE）；查键第 5 类也写它（ADR 0200）
@@ -97,6 +102,15 @@ struct State {
     deleted: bool,
     /// 最后写的时间（文档「KEY_BASIC_INFORMATION」的 LastWriteTime，从 1601 年起的 100 纳秒数）：建的时候、写值、建子键时改
     written: u64,
+    /// 种子里对应的那把键，还没展开（ADR 0262，[`lock`]）
+    seed: Option<Seed>,
+}
+
+/// 种子（[`crate::seed`]）里的一把键：整串字节和它在里面的位置
+#[derive(Debug, Clone)]
+struct Seed {
+    bytes: Arc<[u8]>,
+    at: usize,
 }
 
 #[derive(Debug)]
@@ -174,19 +188,71 @@ pub struct ValueAnswer {
 }
 
 // 持锁时只查表、改表（和 names.rs 一样），上一个持锁的线程崩了，表也是完整的
+/// 锁住一把键。它还连着没展开的种子，就先把这一层展开（ADR 0262）：种子里的值原来没有的加上，种子里的子键原来没有的
+/// 建出来、连着种子里自己那一层；原来就有的子键接上种子里的那一层。这样用到哪把键才展开哪把，没碰的不花时间
 fn lock(key: &Key) -> MutexGuard<'_, State> {
+    let mut state = raw_lock(key);
+    if let Some(seed) = state.seed.take() {
+        grow(key, &mut state, &seed);
+    }
+    state
+}
+
+fn raw_lock(key: &Key) -> MutexGuard<'_, State> {
     key.state.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+fn grow(key: &Key, state: &mut State, seed: &Seed) {
+    // 坏的种子读不出来：当它没有
+    let Some(node) = crate::seed::read(&seed.bytes, seed.at) else { return };
+    for (name, kind, data) in node.values {
+        if !state.values.iter().any(|v| same_name(&v.name, &name)) {
+            state.values.push(Value { name, kind, data: data.to_vec() });
+        }
+    }
+    for at in node.children {
+        let Some(name) = crate::seed::name(&seed.bytes, at) else { continue };
+        let child_seed = Seed { bytes: Arc::clone(&seed.bytes), at };
+        let folded = fold(&name);
+        match state.children.binary_search_by(|c| c.folded.cmp(&folded)) {
+            Ok(found) => {
+                let mut child = raw_lock(&state.children[found]);
+                if child.seed.is_none() && !child.deleted {
+                    child.seed = Some(child_seed);
+                }
+            }
+            Err(at) => {
+                let child = Key::new(&name, &[], key.this.clone(), false, false);
+                raw_lock(&child).seed = Some(child_seed);
+                state.children.insert(at, child);
+            }
+        }
+    }
+}
+
 fn same_name(a: &[u16], b: &[u16]) -> bool {
-    a.len() == b.len() && fold(a) == fold(b)
+    a.len() == b.len() && a.iter().zip(b).all(|(&x, &y)| x == y || fold(&[x]) == fold(&[y]))
 }
 
 impl Key {
     fn new(name: &[u16], class: &[u16], parent: Weak<Key>, volatile: bool, link: bool) -> Arc<Key> {
-        let state =
-            State { parent, children: Vec::new(), values: Vec::new(), volatile, link, deleted: false, written: now() };
-        Arc::new(Key { name: name.to_vec(), class: class.to_vec(), state: Mutex::new(state) })
+        let state = State {
+            parent,
+            children: Vec::new(),
+            values: Vec::new(),
+            volatile,
+            link,
+            deleted: false,
+            written: now(),
+            seed: None,
+        };
+        Arc::new_cyclic(|this| Key {
+            name: name.to_vec(),
+            folded: fold(name),
+            this: this.clone(),
+            class: class.to_vec(),
+            state: Mutex::new(state),
+        })
     }
 
     /// 叫这个名字的子键（不分大小写，NtOpenKey/other_case）。这把键删了：C000017C（没问过，照写值的）。
@@ -195,7 +261,8 @@ impl Key {
         if me.deleted {
             return Err(Status::KEY_DELETED);
         }
-        Ok(me.children.iter().find(|c| same_name(&c.name, name)).cloned())
+        let folded = fold(name);
+        Ok(me.children.binary_search_by(|c| c.folded.cmp(&folded)).ok().map(|at| Arc::clone(&me.children[at])))
     }
 
     /// 是链接、又没说打开链接本身：要跟过去。指向别处的链接还没做（链接的目标是一个值，以后再做），跟不过去，答找不到：
@@ -261,9 +328,7 @@ impl Key {
             if me.deleted {
                 return Err(Status::KEY_DELETED);
             }
-            let mut children: Vec<&Arc<Key>> = me.children.iter().collect();
-            children.sort_by_key(|c| fold(&c.name));
-            Arc::clone(children.get(index).ok_or(Status::NO_MORE_ENTRIES)?)
+            Arc::clone(me.children.get(index).ok_or(Status::NO_MORE_ENTRIES)?)
         };
         child.information(class, &child.name)
     }
@@ -387,6 +452,15 @@ impl Key {
         Ok(ValueAnswer { bytes: out, fixed })
     }
 
+    /// 连子键一起删（文档「RegDeleteTree」）：先删子键，再删自己；注册脚本的 ForceRemove、Delete 用（ADR 0262）
+    pub fn delete_tree(self: &Arc<Self>) -> Result<(), Status> {
+        let children: Vec<Arc<Key>> = lock(self).children.clone();
+        for child in children {
+            child.delete_tree()?;
+        }
+        self.delete()
+    }
+
     /// `NtDeleteKey`：删了以后句柄还在，但写值、读值、在它下面找都是 C000017C（NtSetValueKey/deleted_key）。
     /// 删过的再删、有子键的不能删（C0000121）：没问过，照文档「RegDeleteKey」说的有子键删不了。
     pub fn delete(self: &Arc<Self>) -> Result<(), Status> {
@@ -429,6 +503,16 @@ impl Registry {
             }
         }
         registry
+    }
+
+    /// 接上种子（[`crate::seed`]，ADR 0262）：根键连着种子的根，之后用到哪把键才展开哪把。种子的根要叫 `REGISTRY`，
+    /// 读不出来答 false、什么也不接。要在程序碰注册表以前接
+    pub fn attach_seed(&self, bytes: Arc<[u8]>) -> bool {
+        let fits = crate::seed::read(&bytes, 0).is_some_and(|root| same_name(&root.name, &self.root.name));
+        if fits {
+            raw_lock(&self.root).seed = Some(Seed { bytes, at: 0 });
+        }
+        fits
     }
 
     /// 名字拆成一段段，从哪把键找起：
@@ -501,13 +585,14 @@ impl Registry {
             if parent.deleted {
                 return Err(Status::KEY_DELETED);
             }
-            match parent.children.iter().find(|c| same_name(&c.name, last)) {
-                Some(found) => (Arc::clone(found), REG_OPENED_EXISTING_KEY),
-                None => {
+            let folded = fold(last);
+            match parent.children.binary_search_by(|c| c.folded.cmp(&folded)) {
+                Ok(at) => (Arc::clone(&parent.children[at]), REG_OPENED_EXISTING_KEY),
+                Err(at) => {
                     let volatile = options & REG_OPTION_VOLATILE != 0;
                     let link = options & REG_OPTION_CREATE_LINK != 0;
                     let child = Key::new(last, class, Arc::downgrade(&key), volatile, link);
-                    parent.children.push(Arc::clone(&child));
+                    parent.children.insert(at, Arc::clone(&child));
                     parent.written = now();
                     return Ok((child, REG_CREATED_NEW_KEY));
                 }

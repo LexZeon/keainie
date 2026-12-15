@@ -38,6 +38,10 @@
 ## 还没做
 
 - `WM_INPUT`：要等 Mac 的键盘鼠标接进来（和中文输入法、键盘布局一起，困难地图里那一行）。
+  怎么接（顾问 2026-12-15，照「用户方便」）：**不用** IOHIDManager、CGEventTap（要「输入监控」「辅助功能」权限，会弹系统授权框）；
+  用自己窗口里的 NSEvent（鼠标移动带 deltaX、deltaY，锁住鼠标时照样有增量）；锁鼠标（ClipCursor、相对鼠标的游戏）用
+  `CGAssociateMouseAndMouseCursorPosition` 加隐藏光标；手柄用 GameController 框架（GCController，Xbox、PS 手柄都认）。
+  这几样都是公开接口、不要授权，只在窗口在前台时收，和 Windows 不带 RIDEV_INPUTSINK 时一样。
 - `GetRawInputDeviceInfo`（设备名字、种类详情）、`GetRawInputData`、`GetRawInputBuffer`、RIDEV_DEVNOTIFY 的设备插拔消息。
 - 32 位程序（结构是 12 字节）。
 - 小游戏还剩声音两行：WASAPI（MMDevAPI 的类没注册，80040154）、XAudio2 以后退出码 5。

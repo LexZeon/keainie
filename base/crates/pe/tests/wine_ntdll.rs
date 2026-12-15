@@ -61,3 +61,16 @@ fn ntdll_lays_out_anywhere_and_has_what_we_need() {
         println!("{rva:08x} {name}");
     }
 }
+
+/// 运行时 dll 里的注册脚本（WINE_REGISTRY 类资源，ADR 0262）：mmdevapi.dll 和 ntdll.dll 在同一个文件夹，里面有 MMDeviceEnumerator 的类
+#[test]
+#[ignore = "要本机装了钉死的运行时，scripts/check-base.sh 会带上"]
+fn runtime_dlls_carry_registration_scripts() {
+    let ntdll = std::path::PathBuf::from(std::env::var_os("KEAINIE_BASE_NTDLL").expect("KEAINIE_BASE_NTDLL"));
+    let file = std::fs::read(ntdll.with_file_name("mmdevapi.dll")).unwrap();
+    let scripts = Image::parse(&file).unwrap().resources("WINE_REGISTRY").unwrap();
+    assert!(!scripts.is_empty());
+    let text = String::from_utf8_lossy(scripts[0]);
+    assert!(text.contains("{BCDE0395-E52F-467C-8E3D-C4579291692E}"), "{text}");
+    assert!(Image::parse(&file).unwrap().resources("NO_SUCH_KIND").unwrap().is_empty());
+}
