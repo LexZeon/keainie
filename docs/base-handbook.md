@@ -487,10 +487,12 @@
     **新一组底座第一轮：带超时的等待也用不合并的定时器**（[ADR 0268](adr/0268-precise-timed-waits.md)）：标准库里的条件变量、`park_timeout`、
     `sleep` 量下来一样不准，`base_nt::wait` 定了个 `Sleeper` 接口，底座给每条线程一个 kqueue（超时是 NOTE_CRITICAL 定时器，叫醒是 EVFILT_USER）。
     `WaitForSingleObject(…, 1)` 空闲 1.25 → 1.03 毫秒，占满 1.35 → 1.12，CPU 一样。
-    **下一轮（这一组第二轮）：`NtSetTimerResolution`、`NtQueryTimerResolution` 先出题**（真 Windows 答什么：最粗、最细、现在的精度，
-    设了以后查到的变不变），第一条命令：`grep -n "TimerResolution" ~/.keainie/build/wine-cx/src/wine/dlls/ntdll/unix/sync.c`（只看接口），
-    再照 `tools/base-round/new-batch.py` 出一批 `q_timer_resolution.h`。之后照答案做，程序要了 1 毫秒的才在等的那一下开时间约束调度。
-    之后底座：替身第三批 `ntdll_get_unix_file_name` 过桥；Mac 的键盘鼠标。主线轮：pe.rs 的 8 句（T-270 最后一个文件）。
+    **答案线**：`q_timer_resolution.h` 17 道（最粗、最细、现在的精度，设、撤、没设过就撤、要得比最细还细，winmm 的 `timeBeginPeriod(1)` 进不进 ntdll）
+    已接好线（还没提交）、推到 `answers-probe` 跑两次（运行 49450880996、49450891633），底座现在全答 C0000002。
+    **下一轮（这一组第二轮）：答案回来以前先做替身第三批**：`ntdll_get_unix_file_name` 成批过桥（mountmgr、winspool 只缺它），
+    第一条命令：`grep -n "ntdll_get_unix_file_name" ~/.keainie/build/wine-cx/src/wine/dlls/ntdll/unix/*.c | head`（只看接口）。
+    **第三轮：照答案做时钟精度**：`python3 -I tools/base-round/take-answers.py 49450880996 49450891633 --write`，程序要了 1 毫秒的才在等的那一下开时间约束调度。
+    之后主线轮：pe.rs 的 8 句（T-270 最后一个文件）；再往后底座：Mac 的键盘鼠标。
     主线轮把 regfile 读文件出错的 6 句搬进了语言文件（ADR 0213 第十八轮，`core.regfile.error.*`，`read_file_with`、`parse_with`）：英文系统下坏的 .reg 报英文，中文和以前一字不差。新一组底座第一轮修了 Codex T-290 挑出的三处（ADR 0249「后来」：先删再清「正在删」、按名字找的前后看 `GONE`；带 FILE_DELETE_ON_CLOSE 的关了等别的打开；照 POSIX 删记在文件上）：整卷 1876 / 1937、按调用 60 / 69，share_all_delete_on_close 对了。第二轮见下一条。
     主线轮搬了运行日志的最后一行和开头的启动记录（ADR 0213 第十五、十六轮）：英文系统下标签和设置那一行都是英文，中文和以前一字不差；两头的框「==== Keainie 启动记录 ====」「==== 下面是程序的输出 ====」不翻，诊断按它们找，新旧日志都认得。主线轮做了注册表预览（ADR 0213 第十七轮）：提醒先按类别去重（`regfile::Risk`，十四类），再搬 30 个键，英文里没有中文了；下一个主线轮搬 regfile 读文件出错的那几句。这一组的主线轮做完了，下一轮回到底座（上面「下一组底座」第一轮）。
     三角形怎么跑：`mkdir -p tri && cp triangle.exe tri/ && ln -s ~/.keainie/components/keainie-dxmt-v0.81-k1/x86_64-windows/{d3d11,dxgi,winemetal}.dll tri/`，
@@ -765,6 +767,7 @@
 - **五轮复盘**（winpath 搬字、fail-fast、替身第二批、Sleep、lnk 搬字）：① 整卷 2022 → 2030 / 2090，按调用 60 → 62 / 71，运行时自己的 unix 库多装上 4 个（查域名、加密连接、打印、手柄），`Sleep(1)` 占满时 1.6 → 1.1 毫秒；小游戏、开窗口、三角形、管道、真程序不变。
   ② 慢在三处：整轮检查抖（时间题、clippy 新写法、脚本里 `$变量` 接中文）一轮要跑两三遍；提交队列跑的 `check.sh` 和整轮检查给的运行时不一样，握手那道测试进队列才失败；拿旧底座比前后时用的是新替身，白查一阵。③ 改了：`keep-base.sh` 连替身一起留；`round.sh` 每轮跑经运行时 ntdll 的 7 道测试；时钟按格取整、`Sleep` 换不合并的定时器，整轮检查少抖；下一组先把等待的超时也换了，再做 `NtSetTimerResolution` 和键盘鼠标。
 - 2026-12-14（等待轮）：换掉底层机制（叫醒的办法）时，除了量「到时间回来」，也量「另一条线程触发、等着的醒来要多久」（乒乓小程序 `wake.c`），两头都不变慢才算数；量的时候等整轮检查跑完、机器闲下来。
+- 2026-12-14（文件数那一轮）：给每条线程加一样「开着的东西」（kqueue、管道、映射）时，先算最坏要开多少个，再看从访达开的进程软上限（256）够不够；要测的时候在 `ulimit -n 256` 的 shell 里跑（顾问指出 ADR 0268 漏了这一条）。
 
 ## 每轮规矩
 - 每轮开头先看上一次推送的 CI：`gh run list -b main -L 3`，ci、smoke 红的先修再干新活（顾问 2026-12-14：ci 红了 30 来个提交没人发现，ADR 0235「后来」）；没分到机器的由 `requeue.yml` 自动再排（ADR 0031「后来」），answers-probe 分支探题时的红不用管。

@@ -51,3 +51,7 @@
 
 - 等待（`NtWaitForSingleObject` 这些）带超时的那一下还是条件变量的超时，游戏也拿它控帧，下一步一样换。
 - `NtSetTimerResolution`、`NtQueryTimerResolution`：先出题，再照程序要的精度决定开不开时间约束调度。
+
+## 后来
+
+- 2026-12-14：`sleep` 不再自己另开 kqueue，和等待共用这条线程的那一个（ADR 0268「后来」：文件描述符有上限，底座启动时也把软上限抬高了）。

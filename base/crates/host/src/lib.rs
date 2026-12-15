@@ -15,6 +15,7 @@ pub mod cocoa;
 pub mod display;
 pub mod files;
 pub mod gdi;
+pub mod limits;
 pub mod load;
 pub mod macdrv;
 pub mod main_thread;

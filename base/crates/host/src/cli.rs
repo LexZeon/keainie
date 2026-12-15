@@ -10,6 +10,8 @@ use base_nt::start::{command_line, Start};
 /// （和 shell 的习惯一样：找到了但不能执行），panic 时返回 101（和 Rust 程序 panic 的退出码一样，说明 panic 自己打过了）。
 #[no_mangle]
 pub extern "C" fn keainie_base_main() -> i32 {
+    // 打开的文件够用（ADR 0268「后来」）：访达开的进程软上限只有 256；抬不了照旧跑
+    let _ = crate::limits::more_open_files();
     let Ok(Err(error)) = std::panic::catch_unwind(start) else {
         return 101;
     };

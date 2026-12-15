@@ -138,46 +138,18 @@ impl Ticker {
 /// 睡一会儿（NtDelayExecution 用，ADR 0267）：kqueue 的一次性定时器带 NOTE_CRITICAL，macOS 不拿它和别的定时器合并。
 /// 量过（经 Rosetta 的 x86_64 小程序，每种 400 次 1 毫秒）：`thread::sleep`（nanosleep）空闲时平均 1.47 毫秒、12 个核占满时 1.65；
 /// 这样睡空闲 1.03、占满 1.17，最慢的 1% 从 2.4 到 1.9，每次用的 CPU 一样（7～8 微秒）。不自旋。
-/// 每条线程一个 kqueue，第一次睡时开，线程结束时关；开不了就照旧 `thread::sleep`。被信号打断了接着睡剩下的
+/// 和等待用同一个 kqueue（[`Waiting`]，每条线程一个，第一次用时开，线程结束时关）；开不了就照旧 `thread::sleep`。
+/// 被信号打断、被以前等待时留下的叫醒叫醒、定时器按它的钟早到一点点，都接着睡剩下的
 pub fn sleep(time: Duration) {
     if time.is_zero() {
         return;
     }
-    thread_local! {
-        static QUEUE: Option<Queue> = {
-            // 安全：要一个新的 kqueue，失败答 -1
-            let queue = unsafe { libc::kqueue() };
-            (queue >= 0).then_some(Queue(queue))
-        };
-    }
     let until = std::time::Instant::now() + time;
-    let slept = QUEUE.with(|queue| {
-        let Some(Queue(queue)) = queue else { return false };
-        loop {
-            let left = until.saturating_duration_since(std::time::Instant::now());
-            if left.is_zero() {
-                return true;
-            }
-            let timer = libc::kevent {
-                ident: 1,
-                filter: libc::EVFILT_TIMER,
-                flags: libc::EV_ADD | libc::EV_ONESHOT,
-                fflags: libc::NOTE_NSECONDS | libc::NOTE_CRITICAL,
-                data: left.as_nanos().min(isize::MAX as u128) as isize,
-                udata: std::ptr::null_mut(),
-            };
-            // 安全：交一个事件、往自己栈上的一个事件里收，一直等到定时器到
-            let mut event: libc::kevent = unsafe { std::mem::zeroed() };
-            match unsafe { libc::kevent(*queue, &timer, 1, &mut event, 1, std::ptr::null()) } {
-                -1 if io::Error::last_os_error().kind() == io::ErrorKind::Interrupted => continue,
-                -1 => return false,
-                // 定时器到了；到得早一点点（kqueue 按它的钟算）就接着睡剩下的
-                _ => continue,
-            }
+    let Some(me) = this_thread() else { return std::thread::sleep(time) };
+    while std::time::Instant::now() < until {
+        if !me.wait(Some(until)) {
+            std::thread::sleep(until.saturating_duration_since(std::time::Instant::now()));
         }
-    });
-    if !slept {
-        std::thread::sleep(until.saturating_duration_since(std::time::Instant::now()));
     }
 }
 
@@ -209,14 +181,15 @@ impl Waiting {
     }
 }
 
-impl base_nt::wait::Sleeper for Waiting {
-    fn sleep(&self, until: Option<std::time::Instant>) {
+impl Waiting {
+    /// 睡到被叫醒、到了 `until`（`None` 是一直睡）或者被信号打断；kqueue 出错（不是被信号打断）答 false
+    fn wait(&self, until: Option<std::time::Instant>) -> bool {
         let timer = match until {
             None => None,
             Some(until) => {
                 let left = until.saturating_duration_since(std::time::Instant::now());
                 if left.is_zero() {
-                    return;
+                    return true;
                 }
                 let nanoseconds = left.as_nanos().min(isize::MAX as u128) as isize;
                 let flags = libc::EV_ADD | libc::EV_ONESHOT;
@@ -227,11 +200,25 @@ impl base_nt::wait::Sleeper for Waiting {
         // 安全：交零或一个事件、往自己栈上的一个事件里收，一直等到定时器到或者被叫醒（被信号打断就回去，调用的人会再查）
         let mut got: libc::kevent = unsafe { std::mem::zeroed() };
         let count = unsafe { libc::kevent(self.0, changes, i32::from(timer.is_some()), &mut got, 1, std::ptr::null()) };
+        let failed = count < 0 && io::Error::last_os_error().kind() != io::ErrorKind::Interrupted;
         // 叫醒先到、定时器还挂着：摘掉，免得下一次一直睡时被它叫醒（已经到过的一次性定时器没了，摘的时候答 ENOENT，不管）
         if timer.is_some() && !(count == 1 && got.filter == libc::EVFILT_TIMER) {
             let remove = event(TIMER, libc::EVFILT_TIMER, libc::EV_DELETE, 0, 0);
             // 安全：只交一个事件，不收
             unsafe { libc::kevent(self.0, &remove, 1, std::ptr::null_mut(), 0, std::ptr::null()) };
+        }
+        !failed
+    }
+}
+
+impl base_nt::wait::Sleeper for Waiting {
+    /// kqueue 出错（不是被信号打断）时睡最多 1 毫秒就回去，调用的人再查：不空转
+    fn sleep(&self, until: Option<std::time::Instant>) {
+        if !self.wait(until) {
+            let most = Duration::from_millis(1);
+            std::thread::sleep(
+                until.map_or(most, |until| until.saturating_duration_since(std::time::Instant::now()).min(most)),
+            );
         }
     }
 
@@ -251,20 +238,15 @@ impl Drop for Waiting {
 
 /// 这条线程等待用的（[`start`] 交给 `base_nt::wait::use_sleeper`）：第一次问时开，线程结束时关；开不了答 None，照旧用条件变量
 pub fn waiting() -> Option<std::sync::Arc<dyn base_nt::wait::Sleeper>> {
+    this_thread().map(|me| me as std::sync::Arc<dyn base_nt::wait::Sleeper>)
+}
+
+/// 这条线程的 [`Waiting`]，[`sleep`] 也用它：一条线程只开一个 kqueue（打开的文件数有上限，ADR 0268「后来」）
+fn this_thread() -> Option<std::sync::Arc<Waiting>> {
     thread_local! {
         static ME: Option<std::sync::Arc<Waiting>> = Waiting::new().map(std::sync::Arc::new);
     }
-    ME.with(|me| me.clone().map(|me| me as std::sync::Arc<dyn base_nt::wait::Sleeper>))
-}
-
-/// 一条线程自己的 kqueue，线程结束时关
-struct Queue(libc::c_int);
-
-impl Drop for Queue {
-    fn drop(&mut self) {
-        // 安全：自己开的 kqueue
-        unsafe { libc::close(self.0) };
-    }
+    ME.with(Option::clone)
 }
 
 impl Drop for Ticker {
@@ -343,6 +325,29 @@ mod tests {
         }
         writer.join().unwrap();
         assert!(reads > 0);
+    }
+
+    /// kqueue 坏了（这里拿关掉的描述符当它）：`wait` 答 false，`Sleeper::sleep` 一直睡的那种也只睡 1 毫秒左右就回来，不卡、不空转；
+    /// 睡和等用这条线程的同一个 kqueue
+    #[test]
+    fn a_broken_queue_neither_hangs_nor_spins_and_one_queue_serves_both() {
+        use base_nt::wait::Sleeper;
+        let broken = std::mem::ManuallyDrop::new(Waiting(-1));
+        assert!(!broken.wait(Some(std::time::Instant::now() + Duration::from_millis(10))));
+        let started = std::time::Instant::now();
+        broken.sleep(None);
+        assert!(
+            (Duration::from_micros(900)..Duration::from_secs(1)).contains(&started.elapsed()),
+            "{:?}",
+            started.elapsed()
+        );
+        std::thread::spawn(|| {
+            sleep(Duration::from_micros(100));
+            let first = this_thread().unwrap();
+            assert!(std::sync::Arc::ptr_eq(&first, &this_thread().unwrap()));
+        })
+        .join()
+        .unwrap();
     }
 
     /// 等待用的 kqueue（ADR 0268）：别的线程叫得醒；到时间回来、不早回；睡下以前先被叫过的，睡下马上回来（不漏）；
