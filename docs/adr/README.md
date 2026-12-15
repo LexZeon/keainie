@@ -72,9 +72,9 @@
 | [0066](0066-more-windows-file-types.md) | exe 之外更多的 Windows 文件：.vbs 能运行，其他说明原因 | 已采纳 |
 | [0067](0067-gstreamer-legal-and-dylibs.md) | GStreamer 的法律说明，和 libintl、glib 加载几份的实测 | 已采纳 |
 | [0068](0068-in-process-gpu-after-program.md) | 补丁 0003：--in-process-gpu 插在程序名后面，不加在命令行末尾 | 已采纳 |
-| [0069](0069-steam-game-launchers.md) | Windows 版 Steam 装好的游戏，在 Mac 上各有一个启动器 | 已采纳（0070 修订） |
+| [0069](0069-steam-game-launchers.md) | Windows 版 Steam 装好的游戏，在 Mac 上各有一个启动器 | 已采纳 |
 | [0070](0070-steam-sync-safety.md) | Steam 启动器同步：更新中、库没接上时不删，同步排队 | 已采纳 |
-| [0071](0071-ci-hardening.md) | CI 加固：默认只读、发布单独一个作业、action 钉提交哈希、钉 Rust 版本 | 已采纳（action 版本见 0072） |
+| [0071](0071-ci-hardening.md) | CI 加固：默认只读、发布单独一个作业、action 钉提交哈希、钉 Rust 版本 | 已采纳 |
 | [0072](0072-actions-node24.md) | GitHub action 升到 Node 24 的大版本 | 已采纳 |
 | [0073](0073-bench-report.md) | 硬件测试报告：scripts/bench.sh 和「硬件测试报告」issue 模板 | 已采纳 |
 | [0074](0074-disc-copy-protection-hint.md) | 认出光盘防拷贝时提示「游戏可能启动不了」 | 已采纳 |
@@ -198,41 +198,42 @@
 | [0192](0192-divide-overflow.md) | 除法的商放不下，底座答整数溢出 C0000095：Rosetta 给的和除以零一模一样，解码那条 div/idiv（寄存器、内存、相对 rip、SIB）看除数是不是 0。整卷对上 1208 / 1325 | 已采用 |
 | [0193](0193-raised-exceptions-in-ntdll.md) | 程序自己抛的异常照真 Windows 带标志 0x80、叫「继续」处理函数：Wine 在程序这一侧就交完了，改的是借来的 ntdll.dll（`base/wine-patches/0002`，草稿）；先问了真 Windows 3 道。整卷对上 1214 / 1328 | 已采用 |
 | [0215](0215-first-process-environment.md) | 第一个进程的起始环境由底座照真 Windows 的默认环境造（第四十四批和补题），按名字排；用户名固定是 Keainie，电脑名每个环境第一次起时生成 DESKTOP-XXXXXXX，都不用 Mac 的 | 已采用 |
-| [0216](0216-semaphores-and-mutexes.md) | 信号量和互斥体（第四十六批）：一套「拿走」的规矩不分类型（按地址排锁、一起拿）；信号量的计数、上限、放、查，互斥体的拥有者、递归、被放弃（线程结束时）照真 Windows |
-| [0217](0217-global-atoms.md) | 全局原子（第四十八批）：一张不分大小写、计引用的表，"#十进制" 是整数原子，查要按 4 个字节对齐、名字截短也留 0，照真 Windows；先放在进程里 |
-| [0218](0218-system-metrics.md) | 系统指标（GetSystemMetrics）：和机器无关的照真 Windows 0～99 号，屏幕有关的照 Mac 的显示器（点，配 DPI 96）；Wine 私有的子号集中进「对接 Wine」的表，启动时核 win32u 的指纹，对不上就不答 |
-| [0219](0219-freed-addresses-stay-with-the-base.md) | 程序放掉的地址（低 8 GB 以外的）不还给 Mac，盖成不许碰的占位留在底座手里；程序再要同一个地址、不指定地址的再要，都先用留着的。修掉放掉再要同一个地址偶发撞上（C0000018） |
-| [0220](0220-system-colors.md) | 系统颜色（GetSysColor，Wine 私有子号 6）照真 Windows 2022、2025 默认主题答；两版只有强调色（13、29 号）不一样，照新的那版。画刷、画笔等 GDI |
-| [0221](0221-atoms-pinned-at-the-limit.md) | 原子的引用数到头（同一个名字加到第 65,536 次）就钉住：引用数停在 ffff、标志 1，之后删都答 40000019、一直都在（真 Windows 四卷一样）。截短时取双数字节、截断处写 0，底座本来就对 |
-| [0222](0222-gdi-first-half-map.md) | 探路 GDI 的前一半（游戏窗口要的）：问了真 Windows 库存对象、系统颜色画刷、屏幕和窗口的 DC、BeginPaint、FillRect；底座卡在建窗口之前，GetStockObject 就崩（没给 PEB 里的 GDI 对象表）。先后：GDI 对象表和库存对象 → 建窗口那一串 → DC 和画 |
-| [0223](0223-hold-partly-spare-ranges.md) | 程序要的地址只有一部分是底座留着的：留着的直接拿、只向 Mac 要缺的几段，整段占好再盖，不再先还再要（中间 Mac 能拿走）；MEM_TOP_DOWN 从留着的里挑最高的；32 位 image_other_bits 的题改成不带 DYNAMICBASE、放在空着的地方 |
-| [0224](0224-gdi-table-and-stock-objects.md) | 底座给借来的 gdi32 放 GDI 对象表（布局是 Wine 的，进对接表、受版本核对管）：库存对象 0～19、默认位图、系统颜色画刷照真 Windows 答，删了照样在；GetStockObject(20)、(21) 是 gdi32 自己答的，改不了 |
-| [0225](0225-window-chain-map.md) | 探路建窗口那一串：没做的窗口调用答 C0000002 被当成了类和窗口句柄（2 道假的对上），先改成答失败的值；窗口过程要底座反过来调用程序（用户态回调），底座还没有，排第二；之后窗口类、看不见的窗口、显示和消息 |
-| [0226](0226-missing-window-calls-answer-failure.md) | 底座还没做的窗口调用（NtUser、NtGdi，原型不答 NTSTATUS 的）答 0、失败的值，不再被当成原子和窗口句柄；答状态码的 56 个照旧（名单进对接表）。window.exe 不崩了，假的 2 道去掉 |
-| [0227](0227-window-classes-map.md) | 探路窗口类：31 道题问真 Windows（两版一样、Wine 也一样）——原子在 0xC000 以上、名字不分大小写、按（实例、名字）分、全局类、名字长度、注销；窗口类排到用户态回调前面先做 |
-| [0228](0228-window-classes.md) | 窗口类：补问 7 道（顾问提醒），类的原子在窗口系统自己那张表里、和注册的窗口消息、剪贴板格式共用，不在全局原子表；照 ADR 0227 做类表和注册、查、注销，错误码写进 TEB；类的题 38 道对 37 道 |
-| [0229](0229-user-callbacks.md) | 用户态回调：照 Wine 的 ntdll 在程序的栈上摆头、从 KiUserCallbackDispatcher 开始执行，回调里能再进系统调用、能套着开，NtCallbackReturn 带着数据跳回开它的那一层；顺带改掉类题里 3 处恒假的比较 |
-| [0230](0230-create-hidden-window.md) | 建一个看不见的窗口：窗口表和 32 位句柄，照真 Windows 先后发 WM_GETMINMAXINFO、WM_NCCREATE、WM_NCCALCSIZE、WM_CREATE（4 号回调），DefWindowProc 照文档的边框指标算客户区；建窗口的三道题和真 Windows 一样 |
+| [0216](0216-semaphores-and-mutexes.md) | 信号量和互斥体（第四十六批）：一套「拿走」的规矩不分类型（按地址排锁、一起拿）；信号量的计数、上限、放、查，互斥体的拥有者、递归、被放弃（线程结束时）照真 Windows | 已采用 |
+| [0217](0217-global-atoms.md) | 全局原子（第四十八批）：一张不分大小写、计引用的表，"#十进制" 是整数原子，查要按 4 个字节对齐、名字截短也留 0，照真 Windows；先放在进程里 | 已采用 |
+| [0218](0218-system-metrics.md) | 系统指标（GetSystemMetrics）：和机器无关的照真 Windows 0～99 号，屏幕有关的照 Mac 的显示器（点，配 DPI 96）；Wine 私有的子号集中进「对接 Wine」的表，启动时核 win32u 的指纹，对不上就不答 | 已采用 |
+| [0219](0219-freed-addresses-stay-with-the-base.md) | 程序放掉的地址（低 8 GB 以外的）不还给 Mac，盖成不许碰的占位留在底座手里；程序再要同一个地址、不指定地址的再要，都先用留着的。修掉放掉再要同一个地址偶发撞上（C0000018） | 已采用 |
+| [0220](0220-system-colors.md) | 系统颜色（GetSysColor，Wine 私有子号 6）照真 Windows 2022、2025 默认主题答；两版只有强调色（13、29 号）不一样，照新的那版。画刷、画笔等 GDI | 已采用 |
+| [0221](0221-atoms-pinned-at-the-limit.md) | 原子的引用数到头（同一个名字加到第 65,536 次）就钉住：引用数停在 ffff、标志 1，之后删都答 40000019、一直都在（真 Windows 四卷一样）。截短时取双数字节、截断处写 0，底座本来就对 | 已采用 |
+| [0222](0222-gdi-first-half-map.md) | 探路 GDI 的前一半（游戏窗口要的）：问了真 Windows 库存对象、系统颜色画刷、屏幕和窗口的 DC、BeginPaint、FillRect；底座卡在建窗口之前，GetStockObject 就崩（没给 PEB 里的 GDI 对象表）。先后：GDI 对象表和库存对象 → 建窗口那一串 → DC 和画 | 已采用 |
+| [0223](0223-hold-partly-spare-ranges.md) | 程序要的地址只有一部分是底座留着的：留着的直接拿、只向 Mac 要缺的几段，整段占好再盖，不再先还再要（中间 Mac 能拿走）；MEM_TOP_DOWN 从留着的里挑最高的；32 位 image_other_bits 的题改成不带 DYNAMICBASE、放在空着的地方 | 已采用 |
+| [0224](0224-gdi-table-and-stock-objects.md) | 底座给借来的 gdi32 放 GDI 对象表（布局是 Wine 的，进对接表、受版本核对管）：库存对象 0～19、默认位图、系统颜色画刷照真 Windows 答，删了照样在；GetStockObject(20)、(21) 是 gdi32 自己答的，改不了 | 已采用 |
+| [0225](0225-window-chain-map.md) | 探路建窗口那一串：没做的窗口调用答 C0000002 被当成了类和窗口句柄（2 道假的对上），先改成答失败的值；窗口过程要底座反过来调用程序（用户态回调），底座还没有，排第二；之后窗口类、看不见的窗口、显示和消息 | 已采用 |
+| [0226](0226-missing-window-calls-answer-failure.md) | 底座还没做的窗口调用（NtUser、NtGdi，原型不答 NTSTATUS 的）答 0、失败的值，不再被当成原子和窗口句柄；答状态码的 56 个照旧（名单进对接表）。window.exe 不崩了，假的 2 道去掉 | 已采用 |
+| [0227](0227-window-classes-map.md) | 探路窗口类：31 道题问真 Windows（两版一样、Wine 也一样）——原子在 0xC000 以上、名字不分大小写、按（实例、名字）分、全局类、名字长度、注销；窗口类排到用户态回调前面先做 | 已采用 |
+| [0228](0228-window-classes.md) | 窗口类：补问 7 道（顾问提醒），类的原子在窗口系统自己那张表里、和注册的窗口消息、剪贴板格式共用，不在全局原子表；照 ADR 0227 做类表和注册、查、注销，错误码写进 TEB；类的题 38 道对 37 道 | 已采用 |
+| [0229](0229-user-callbacks.md) | 用户态回调：照 Wine 的 ntdll 在程序的栈上摆头、从 KiUserCallbackDispatcher 开始执行，回调里能再进系统调用、能套着开，NtCallbackReturn 带着数据跳回开它的那一层；顺带改掉类题里 3 处恒假的比较 | 已采用 |
+| [0230](0230-create-hidden-window.md) | 建一个看不见的窗口：窗口表和 32 位句柄，照真 Windows 先后发 WM_GETMINMAXINFO、WM_NCCREATE、WM_NCCALCSIZE、WM_CREATE（4 号回调），DefWindowProc 照文档的边框指标算客户区；建窗口的三道题和真 Windows 一样 | 已采用 |
 | [0243](0243-file-end-and-allocation.md) | 改文件尾（第 20 类）和分配量（第 19 类）：先问真 Windows 28 道（两版、64 和 32 位一字不差），底座全对；有 section 的文件不许截短（这个进程里的），分配量按盘的块大小取整；SQLite 14 行全对，真程序 39 → 46 / 47，整卷 1737 / 1803 | 已采用 |
 | [0244](0244-shared-table-between-base-processes.md) | 几个底座进程共用一张表（临时文件夹里一个文件，mmap 共享）：进程槽用 OFD 锁占（进程没了 Mac 自己放，被 kill -9 的不用谁收尾），锁的提示按桶每进程一位，section 按文件记；别的进程锁住的地方不许读写（3 道对了），映射着的文件别的进程不许截短。先问真 Windows 15 道（映射文件共享 9 道是 Codex T-277 写的），底座对 12 道；整卷 1752 / 1818；启动多约 0.5 毫秒，另有代码摆放的影响 | 已采用 |
 | [0245](0245-share-modes.md) | 共享方式：已经开着的文件再开一次让不让（C0000043）。先问真 Windows 26 道（`q_share.h`，题自己出的），底座全对；规矩在 `base_nt::share`，几个进程之间记在 ADR 0244 那张表里，被结束的进程不会一直占着；覆盖、取代先查再清空。整卷 1779 / 1844；开、关一次多约 1.4 微秒。量出 Rosetta 在运行时翻译底座自己的代码（占住前面 8 GB 的段引起的），下一轮把宿主搬进 dylib | 已采用 |
 | [0248](0248-flush-and-one-codegen-unit.md) | 映射的文件能写回去（`NtFlushVirtualMemory`，两版不一样照 2025：地址取整到页，长度不动，Information 0；盘上的文件 `msync`）；Codex T-280～T-282 和第五十一批（关掉时删除）共 65 道新题问过真 Windows；底座 release 整个库一起优化（`codegen-units = 1`）：切 16 块时加不相干的函数别的调用就忽快忽慢，一块的几乎每样快 2%～11% | 已采纳 |
 | [0249](0249-dispose-on-close.md) | 设成关掉时删除（`NtSetInformationFile` 第 13、64 类）：删除记在文件上，最后一个打开关了才删，照 POSIX 删的那个一关就删；按名字找到的答 C0000056；只读的、不空的文件夹不给删。程序能删文件夹了（`RemoveDirectoryW`），第五十一批 17 / 18，整卷 1834 → 1858 | 已采纳 |
 | [0250](0250-volume-capacity.md) | 查卷的容量（`NtQueryVolumeInformationFile` 第 3、7 类，24、32 个字节）：Mac 那边 `fstatfs`，一个簇是盘上的一块，按 512 字节一个扇区；`GetDiskFreeSpaceW`、`GetDiskFreeSpaceExW` 在底座上能用了，T-281 的 17 道全对，整卷 1858 → 1875 | 已采纳 |
-| [0251](0251-file-attributes-and-times.md) | 设属性、设时间、建文件时带属性（`NtSetInformationFile` 第 4 类，第五十二批）：只读用 Mac 的写权限、隐藏用 `UF_HIDDEN`、创建和写入用 Mac 的时间，系统和存档这些位、访问和变更时间记在扩展属性 `io.github.lexzeon.keainie.ntbasic`，带文件指纹，指纹对不上就照 Mac 的答 |
-| [0252](0252-dev-process-v4.md) | 开发流程 v4：一轮做一块能力、答案线提前 1～2 轮、不等调研；检查合成一条命令 `tools/base-round/round.sh`（并行、记分牌、逐题比），取答案用 `take-answers.py`；每轮收尾改一处流程、记进攻坚手册的流程改进日志 |
-| [0253](0253-delete-edges-and-set-attributes-access.md) | 删除的边界（第五十三批）：正在删的链接数少一个、有 section 的不能普通删、正在删的不能改名、第 64 类的 4 和 8；照 POSIX 删记回打开上（真 Windows 推翻了 ADR 0249 后来第 3 条）；借来的 `SetFileAttributesW` 先要写属性的权限、被拒再照原来（`base/wine-patches/0003`） |
-| [0254](0254-hard-links-and-delete-per-name.md) | 硬链接（第 11 类，第五十五批）；删除挂在名字上（经 x 设的删除 y 看不到）；删和改名不再信 F_GETPATH（几个名字时答的是最近查过的那个，以前可能删错名字） |
+| [0251](0251-file-attributes-and-times.md) | 设属性、设时间、建文件时带属性（`NtSetInformationFile` 第 4 类，第五十二批）：只读用 Mac 的写权限、隐藏用 `UF_HIDDEN`、创建和写入用 Mac 的时间，系统和存档这些位、访问和变更时间记在扩展属性 `io.github.lexzeon.keainie.ntbasic`，带文件指纹，指纹对不上就照 Mac 的答 | 已采纳 |
+| [0252](0252-dev-process-v4.md) | 开发流程 v4：一轮做一块能力、答案线提前 1～2 轮、不等调研；检查合成一条命令 `tools/base-round/round.sh`（并行、记分牌、逐题比），取答案用 `take-answers.py`；每轮收尾改一处流程、记进攻坚手册的流程改进日志 | 已采纳 |
+| [0253](0253-delete-edges-and-set-attributes-access.md) | 删除的边界（第五十三批）：正在删的链接数少一个、有 section 的不能普通删、正在删的不能改名、第 64 类的 4 和 8；照 POSIX 删记回打开上（真 Windows 推翻了 ADR 0249 后来第 3 条）；借来的 `SetFileAttributesW` 先要写属性的权限、被拒再照原来（`base/wine-patches/0003`） | 已采纳 |
+| [0254](0254-hard-links-and-delete-per-name.md) | 硬链接（第 11 类，第五十五批）；删除挂在名字上（经 x 设的删除 y 看不到）；删和改名不再信 F_GETPATH（几个名字时答的是最近查过的那个，以前可能删错名字） | 已采纳 |
 | [0255](0255-remember-records-by-change-time.md) | 记住读过的属性记录：Mac 上状态改动时间没变（改扩展属性一定改它）就不再问；只记 APFS 上、100 毫秒以前改的；底座依赖的 Mac 行为做成每轮重跑的检查（mac-facts.c） | 已采纳 |
 | [0256](0256-link-flags-and-names.md) | 硬链接第二批（第五十六批 25 道）：第 72 类 FileLinkInformationEx 的 Flags（POSIX 换开着的、忽略只读、文档没列的位 C00000BB）；两个名字各设删除互不取消；第 9 类的边界 | 已采纳 |
-| [0257](0257-game-probe-and-user-folders.md) | 新靶子小游戏题（`game.c`：计时、存档、用户文件夹、手柄、窗口和输入、D3D11 改大小、固定帧率、声音），真 Windows 两版一样；底座设 `KEAINIE_USERNAME`、先建好游戏放存档的用户文件夹，存档那段全对 |
-| [0258](0258-dispatch-and-translate.md) | 投给自己的按键、鼠标消息送到窗口过程：`NtUserMessageCall` 的取派发参数（0x3001）照 `win_proc_params` 摆好；`TranslateMessage` 照美式布局把按下的键换成 WM_CHAR 投进队列。小游戏 36 → 39 / 47 |
-| [0259](0259-window-rect-and-set-window-pos.md) | 窗口改大小、挪位置：`NtUserCallTwoParam` 的 AdjustWindowRect（和客户区换算正好反过来）；`NtUserSetWindowPos` 照真 Windows 的改大小、大小没变、只挪三种发消息，Mac 窗口跟着走。小游戏 39 → 43 / 47 |
-| [0260](0260-typed-errors-translated-where-printed.md) | 到处都在用的核心函数出错带类型（`paths::PathError`），命令行打印的地方用 `texts::error_text` 照用户的语言说，不再一个个加 `_with`；目录布局的 8 句先这样搬 |
-| [0261](0261-raw-input-registration.md) | 原始输入的登记、读表、设备表照真 Windows 的三十几题：按用途排、一个不对全不登记、87 和 1004 的边界；设备表一个鼠标一个键盘。小游戏 43 → 45 / 47 |
-| [0262](0262-registry-seed-from-runtime-scripts.md) | 注册表的种子：运行时 dll 的注册脚本（COM 类、时区）每个环境跑一次存成文件，用到哪把键才展开；子键按大写名字排好、二分查找。hello 不变慢，小游戏 45 → 46 / 47 |
-| [0263](0263-runtime-unix-libraries-and-batched-stand-in.md) | 运行时的 unix 库也装（底座顶替的 ntdll、win32u、winemac 除外），装以前读符号表、替身缺函数就不装并一次说全；替身 ntdll.so 成批过桥：一份名单两边 include!，按编号调底座的系统调用。声音驱动报出 Mac 的扬声器，运行时装得上的 unix 库 0 → 14 个 |
-| [0264](0264-processor-features.md) | 共享数据页里的处理器特性：和 CPU 有关的照 cpuid、XCR0 填，和 CPU 无关的照真 Windows 实测（DAZ 答 0），fail-fast 等会处理 int 0x29 再开。FAudio 不再调空指针，小游戏 46 → 47 / 47 |
+| [0257](0257-game-probe-and-user-folders.md) | 新靶子小游戏题（`game.c`：计时、存档、用户文件夹、手柄、窗口和输入、D3D11 改大小、固定帧率、声音），真 Windows 两版一样；底座设 `KEAINIE_USERNAME`、先建好游戏放存档的用户文件夹，存档那段全对 | 已采纳 |
+| [0258](0258-dispatch-and-translate.md) | 投给自己的按键、鼠标消息送到窗口过程：`NtUserMessageCall` 的取派发参数（0x3001）照 `win_proc_params` 摆好；`TranslateMessage` 照美式布局把按下的键换成 WM_CHAR 投进队列。小游戏 36 → 39 / 47 | 已采纳 |
+| [0259](0259-window-rect-and-set-window-pos.md) | 窗口改大小、挪位置：`NtUserCallTwoParam` 的 AdjustWindowRect（和客户区换算正好反过来）；`NtUserSetWindowPos` 照真 Windows 的改大小、大小没变、只挪三种发消息，Mac 窗口跟着走。小游戏 39 → 43 / 47 | 已采纳 |
+| [0260](0260-typed-errors-translated-where-printed.md) | 到处都在用的核心函数出错带类型（`paths::PathError`），命令行打印的地方用 `texts::error_text` 照用户的语言说，不再一个个加 `_with`；目录布局的 8 句先这样搬 | 已采纳 |
+| [0261](0261-raw-input-registration.md) | 原始输入的登记、读表、设备表照真 Windows 的三十几题：按用途排、一个不对全不登记、87 和 1004 的边界；设备表一个鼠标一个键盘。小游戏 43 → 45 / 47 | 已采纳 |
+| [0262](0262-registry-seed-from-runtime-scripts.md) | 注册表的种子：运行时 dll 的注册脚本（COM 类、时区）每个环境跑一次存成文件，用到哪把键才展开；子键按大写名字排好、二分查找。hello 不变慢，小游戏 45 → 46 / 47 | 已采纳 |
+| [0263](0263-runtime-unix-libraries-and-batched-stand-in.md) | 运行时的 unix 库也装（底座顶替的 ntdll、win32u、winemac 除外），装以前读符号表、替身缺函数就不装并一次说全；替身 ntdll.so 成批过桥：一份名单两边 include!，按编号调底座的系统调用。声音驱动报出 Mac 的扬声器，运行时装得上的 unix 库 0 → 14 个 | 已采纳 |
+| [0264](0264-processor-features.md) | 共享数据页里的处理器特性：和 CPU 有关的照 cpuid、XCR0 填，和 CPU 无关的照真 Windows 实测（DAZ 答 0），fail-fast 等会处理 int 0x29 再开。FAudio 不再调空指针，小游戏 46 → 47 / 47 | 已采纳 |
+| [0265](0265-fail-fast.md) | fail-fast：`int 0x29` 照真 Windows 马上以 C0000409 结束进程，`NtRaiseException` 第二次机会以记录里的代码结束，共享数据页第 23 格开了 | 已采纳 |
 | [0247](0247-stack-overflow-and-event-reset.md) | 线程把栈用完时把 STATUS_STACK_OVERFLOW 交给程序（以前整个进程崩），程序设的保底（TEB+0x1748，量出来的）也照着留；底座会复位、清掉事件（`NtResetEvent`、`NtClearEvent`，第五十批 28 道，真 Windows 四份一字不差）。栈用完那组 9 道全对，整卷 1788 / 1844，带上新题 1816 / 1872、按调用 60 / 69 | 已采用 |
 | [0246](0246-base-code-in-a-dylib.md) | 底座的代码搬进 `libbase_host.dylib`，可执行文件只占住低地址、打开它：带着 8 GB 空段的可执行文件 Rosetta 不预先翻译。空程序启动 59 → 32 毫秒、指令 5.73 → 2.83 亿条，多数调用快 1%～9%，看时间慢约 3 纳秒；更新后第一次多 0.4 秒。占地址的段单独编成目标文件，开始用以前照段表核对；跑程序代码的线程自己装备用信号栈（以前靠标准库顺手装的）；测试用不拆开的 `keainie-base-static`，check-base.sh 编一次这一对、跑一次。整卷 1779 / 1844 不变 | 已采用 |
 | [0242](0242-file-locks-for-sqlite.md) | SQLite 在底座上跑起来了：文件锁（NtLockFile、NtUnlockFile）、写到盘上（NtFlushBuffersFile），先问真 Windows 68 道（两版、64 和 32 位一字不差），底座对 64 道；两个进程之间用 Mac 的 OFD 锁，读写只查这个进程的表（另一个进程锁住的 3 道没做）；整卷 1709 / 1775、按调用 58 / 65，真程序 32 → 39 / 47，SQLite 停在 WAL 要改文件尾 | 已采用 |

@@ -438,6 +438,7 @@ static HANDLE open_nul(void) { return CreateFileW(L"NUL", GENERIC_READ | GENERIC
 #include "q_dispose2.h"
 #include "q_hardlink.h"
 #include "q_hardlink2.h"
+#include "q_fastfail.h"
 
 static void q_file(void)
 {
@@ -820,6 +821,7 @@ int main(void)
       if (argv && argc == 4 && !wcscmp(argv[1], L"killchild")) return xproc_child(_wtoi(argv[2]), argv[3]);
       if (argv && argc == 3 && !wcscmp(argv[1], L"only")) only = argv[2];
       if (argv && argc == 2 && !wcscmp(argv[1], L"crash")) return crash();
+      if (argv && argc >= 3 && !wcscmp(argv[1], L"fastfail")) return fastfail_child(argc, argv);
 #ifndef _MSC_VER
       if (argv && argc == 2 && !wcscmp(argv[1], L"machine")) { setvbuf(stdout, NULL, _IONBF, 0); return machine(); }
 #endif
@@ -868,6 +870,7 @@ int main(void)
     q_dispose2();
     q_hardlink();
     q_hardlink2();
+    q_fastfail();
     delete_images(); DeleteFileW(test_file());
     RemoveDirectoryW(dir);
     printf("END\tok\n");

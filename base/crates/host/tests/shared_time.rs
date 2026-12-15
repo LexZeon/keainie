@@ -121,5 +121,6 @@ fn processor_features_are_on_the_page() {
     for pf in [2, 6, 8, 9, 10, 12] {
         assert_eq!(page[pf], 1, "PF {pf}");
     }
-    assert_eq!(page[23], 0);
+    // fail-fast（ADR 0265）：底座会照真 Windows 结束 int 0x29 了
+    assert_eq!(page[23], 1);
 }

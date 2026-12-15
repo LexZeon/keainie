@@ -130,6 +130,32 @@ fn a_crash_says_where_it_happened() {
     assert!(err.starts_with("底座：程序在 0x") && err.contains(" 读或执行 0x0 时出错"), "{err}");
 }
 
+/// fail-fast（ADR 0265，整卷的 fastfail/）：`int 0x29` 不叫任何处理，整个进程马上以 STATUS_STACK_BUFFER_OVERRUN 结束，
+/// 给的代码是几都一样（C0000409，Mac 的退出码留低 8 位：9）。`NtRaiseException` 第二次机会：整个进程以记录里的代码结束
+/// （E0000042 → 0x42）；记录读不了答 STATUS_ACCESS_VIOLATION，不结束（没量过，照底座读不了参数时的一贯答法）
+#[test]
+#[ignore = "要本机装了钉死的运行时，scripts/check-base.sh 会带上"]
+fn fail_fast_ends_the_process_at_once() {
+    for code in [0, 7, 0x1234_5678u32] {
+        let source =
+            format!("int start(void) {{ __asm__ volatile(\"int $0x29\" : : \"c\"({code}u) : \"memory\"); return 1; }}");
+        let (exit, out, err) = seen(run(&exe(&format!("fastfail-{code}"), &source, PLAIN)).output().unwrap());
+        assert_eq!((exit, out.as_str(), err.as_str()), (Some(9), "", ""), "代码 {code}");
+    }
+    let raise = r#"
+        #include <windows.h>
+        __declspec(dllimport) LONG NTAPI NtRaiseException(EXCEPTION_RECORD *, CONTEXT *, BOOLEAN);
+        static EXCEPTION_RECORD record; static CONTEXT context;
+        int start(void) {
+            if (NtRaiseException((EXCEPTION_RECORD *)8, &context, FALSE) != (LONG)0xC0000005) return 3;
+            record.ExceptionCode = 0xE0000042; record.ExceptionFlags = EXCEPTION_NONCONTINUABLE;
+            NtRaiseException(&record, &context, FALSE);
+            return 4;
+        }"#;
+    let (exit, out, err) = seen(run(&exe("raise-second-chance", raise, PLAIN)).output().unwrap());
+    assert_eq!((exit, out.as_str(), err.as_str()), (Some(0x42), "", ""));
+}
+
 #[test]
 #[ignore = "要本机装了钉死的运行时，scripts/check-base.sh 会带上"]
 fn through_ntdlls_own_start_it_finds_kernel32_in_system32() {

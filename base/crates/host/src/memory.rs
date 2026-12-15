@@ -411,6 +411,21 @@ fn trap(signal: c_int, info: &libc::siginfo_t, machine: &mut libc::__darwin_mcon
         (libc::SIGSEGV, GENERAL_PROTECTION) if machine.__es.__err == 0 && privileged() => {
             (Status::PRIVILEGED_INSTRUCTION, &[], 0)
         }
+        // fail-fast（ADR 0265）：`__fastfail` 是 int 0x29，Rosetta 给一般保护错、错误码指着中断表第 0x29 项（实测）。
+        // 真 Windows 不叫任何处理（向量化的、顶层过滤函数、atexit 都没有），整个进程马上以 STATUS_STACK_BUFFER_OVERRUN
+        // 结束，给的代码是几都一样（答案 fastfail/int29_*）
+        (libc::SIGSEGV, GENERAL_PROTECTION)
+            if base_nt::exception::interrupt_vector(machine.__es.__err.into())
+                == Some(base_nt::exception::FAST_FAIL_VECTOR) =>
+        {
+            if crate::verbose_if_known() {
+                say(format_args!(
+                    "底座：程序在 {rip:#x} 要求马上结束（fail-fast，代码 {:#x}）\n",
+                    machine.__ss.__rcx as u32
+                ));
+            }
+            crate::thread::on_mac_side(|_| crate::run::exit_now(Status::STACK_BUFFER_OVERRUN.0))
+        }
         _ => return None,
     };
     machine.__ss.__rip = rip - back;

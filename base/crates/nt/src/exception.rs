@@ -94,6 +94,16 @@ pub fn privileged(byte: impl Fn(usize) -> u8) -> bool {
     false
 }
 
+/// `__fastfail` 用的那一项（文档「__fastfail」：x86、x64 上是 `int 0x29`，代码在 ecx；ADR 0265）
+pub const FAST_FAIL_VECTOR: u8 = 0x29;
+
+/// 一般保护错（陷阱号 13）的错误码指着中断描述符表的第几项：程序执行 `int n`、那一项不许 3 级用时出这种错。
+/// 错误码照 Intel 手册卷 3「Error Code」：第 1 位是 1 说明指着中断表，第 3 位往上是第几项，第 0 位是外部事件。
+/// Rosetta 给的和真 x86 一样（`int 0x29` 是 0x14a，实测）。没指着中断表的（比如特权指令的 0）答 None
+pub fn interrupt_vector(error_code: u64) -> Option<u8> {
+    (error_code & 2 != 0).then_some((error_code >> 3) as u8)
+}
+
 /// 除法指令的除数在哪（[`divisor`]）
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Divisor {
@@ -284,6 +294,18 @@ mod tests {
         for bytes in [&[0xf7, 0xe1][..], &[0xf7, 0xd9], &[0x90], &[0x64, 0xf7, 0x30]] {
             assert_eq!(divisor_of(bytes), None, "{bytes:x?}");
         }
+    }
+
+    /// ADR 0265：`int 0x29` 在 Rosetta 里是一般保护错，错误码 0x14a（实测，和真 x86 一样：第 1 位指着中断表，第 3 位往上是第几项）
+    #[test]
+    fn the_vector_an_int_instruction_asked_for() {
+        assert_eq!(interrupt_vector(0x14a), Some(FAST_FAIL_VECTOR));
+        assert_eq!(interrupt_vector(0x162), Some(0x2c));
+        assert_eq!(interrupt_vector((0xff << 3) | 2), Some(0xff));
+        // 没指着中断表的：特权指令（错误码 0）、段选择子（第 1 位是 0）
+        assert_eq!(interrupt_vector(0), None);
+        assert_eq!(interrupt_vector(0x148), None);
+        assert_eq!(interrupt_vector(0x14a | 1), Some(0x29), "第 0 位是外部事件，不影响第几项");
     }
 
     #[test]

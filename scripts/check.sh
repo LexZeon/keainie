@@ -40,6 +40,14 @@ adr_dates() {
 }
 
 run "ADR 的日期不晚于今天" adr_dates
+
+adr_index() {
+    # ADR 目录（docs/adr/README.md）每一行三列：编号、决定、状态。27 行漏了状态（ADR 0265 那一轮补上）
+    awk -F'|' '/^\| \[[0-9]{4}\]/ && NF != 5 { print FILENAME ":" FNR ": 不是三列：" substr($0, 1, 60); bad = 1 } END { exit bad }' \
+        "${1:-docs/adr/README.md}"
+}
+
+run "ADR 目录每行三列" adr_index
 if command -v shellcheck >/dev/null; then
     run "shellcheck（警告以上）" shellcheck -S warning "${shell_scripts[@]}"
 else

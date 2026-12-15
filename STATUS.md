@@ -397,3 +397,4 @@
 | 2026-12-14 | 底座：注册表种子认运行时每个文件的指纹，原地换了 dll 也重跑（getattrlistbulk，每个进程多 0.8 毫秒） | [ADR 0262](docs/adr/0262-registry-seed-from-runtime-scripts.md) |
 | 2026-12-14 | 底座：声音接通，运行时的 unix 库也装、替身成批过桥，共享数据页填上处理器特性，小游戏 46 → 47 / 47 | [ADR 0263](docs/adr/0263-runtime-unix-libraries-and-batched-stand-in.md)、[ADR 0264](docs/adr/0264-processor-features.md) |
 | 2026-12-14 | 主线：盘符和数据文件夹出错的 8 句搬进语言文件，出错带类型（WinpathError），英文系统里说英文 | [ADR 0213](docs/adr/0213-ui-text-in-replaceable-language-files.md)、[ADR 0260](docs/adr/0260-typed-errors-translated-where-printed.md) |
+| 2026-12-14 | 底座：fail-fast，int 0x29 照真 Windows 马上以 C0000409 结束进程，NtRaiseException 第二次机会以记录里的代码结束，整卷 2022 → 2030 / 2090 | [ADR 0265](docs/adr/0265-fail-fast.md) |

@@ -66,6 +66,10 @@ static void q_processor(void)
         {40, avx && processor_cpuid(7, 0, 1, 5)},         /* AVX2 */
         {41, processor_cpuid(7, 0, 1, 16) && (xcr0 & 0xe6) == 0xe6}, /* AVX-512F：还要系统存 ZMM、掩码寄存器 */
         {42, processor_cpuid(7, 0, 1, 9)},                /* ERMS */
+    };
+    /* 新的几种：Windows 2022 不认识、CPU 有也不报，2025 照 cpuid 报，所以只问「没报 CPU 没有的」
+     * （运行 49441777650：2022 那台 CPU 有 MOVDIR64B，这道「一样不一样」就从 1 变成了 0） */
+    struct { int pf; int want; } newer[] = {
         {60, processor_cpuid(7, 0, 1, 8)},                /* BMI2 */
         {61, processor_cpuid(7, 0, 2, 28)},               /* MOVDIR64B */
     };
@@ -87,6 +91,13 @@ static void q_processor(void)
         if (same[i].want) expected |= 1ull << same[i].pf;
         snprintf(id, sizeof(id), "Processor/pf_%d_matches_cpuid", same[i].pf);
         SAY(id, "%d", got == same[i].want);
+    }
+    for (i = 0; i < sizeof(newer) / sizeof(newer[0]); i++)
+    {
+        int got = IsProcessorFeaturePresent(newer[i].pf) ? 1 : 0;
+        if (newer[i].want) expected |= 1ull << newer[i].pf;
+        snprintf(id, sizeof(id), "Processor/pf_%d_not_beyond_cpuid", newer[i].pf);
+        SAY(id, "%d", !(got && !newer[i].want));
     }
     for (i = 0; i < sizeof(fixed) / sizeof(fixed[0]); i++)
     {

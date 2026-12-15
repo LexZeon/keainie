@@ -6,10 +6,11 @@
 # 开子进程（CreateProcess/）经公开的 CreateProcessW 问，也单算一项（ADR 0209）；全局原子的 Win32 这一层（GlobalAtom/）也是（ADR 0217）。
 # 共享数据页里的时间（SharedTime/，经 GetTickCount、GetTickCount64、QueryInterruptTime 问，程序直接读那一页）也单算一项（ADR 0231）。
 # 共享数据页里的处理器特性（Processor/，经 IsProcessorFeaturePresent 问）也单算一项（ADR 0264）。
+# fail-fast（fastfail/，经 __fastfail 的 int 0x29 和 RaiseFailFastException 问）也单算一项（ADR 0265）。
 BEGIN { FS = "\t" }
 { sub(/\r$/, "") }
 $1 == "END" { ended[FILENAME] = 1; next }
-$1 !~ /^(Nt[A-Za-z]+|exception|CreateProcess|GlobalAtom|SharedTime|Processor)\/[a-z0-9_]+$/ { next }
+$1 !~ /^(Nt[A-Za-z]+|exception|CreateProcess|GlobalAtom|SharedTime|Processor|fastfail)\/[a-z0-9_]+$/ { next }
 FILENAME == ARGV[1] { got[$1] = $2; next }
 {
     if (!($1 in seen)) { seen[$1] = ++total; order[total] = $1 }

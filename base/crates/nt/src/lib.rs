@@ -88,6 +88,8 @@ impl Status {
     pub const INTEGER_OVERFLOW: Status = Status(0xC000_0095);
     /// 只有 0 级能执行的指令（STATUS_PRIVILEGED_INSTRUCTION）
     pub const PRIVILEGED_INSTRUCTION: Status = Status(0xC000_0096);
+    /// fail-fast 的 `int 0x29` 结束进程时的退出码（STATUS_STACK_BUFFER_OVERRUN；答案 fastfail/int29_*，ADR 0265）
+    pub const STACK_BUFFER_OVERRUN: Status = Status(0xC000_0409);
     pub const INVALID_HANDLE: Status = Status(0xC000_0008);
     pub const INVALID_PARAMETER: Status = Status(0xC000_000D);
     pub const NO_MEMORY: Status = Status(0xC000_0017);

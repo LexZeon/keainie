@@ -494,16 +494,36 @@ pub fn report_failure(status: Status) {
 /// 子进程这边：要结束了，交回完整的退出码。不是子进程就什么都不做。
 pub fn report_exit(code: u32) {
     if let Some(channel) = CHANNEL.get() {
-        // 别的线程可能正拿着锁在写（很少）：拿不到就不等，父进程会按 Mac 的退出码收
+        // 别的线程可能正拿着锁在写（很少）：拿不到就不等，父进程会按 Mac 的退出码收。
+        // fail-fast 在信号处理里走到这里（ADR 0265）：消息在栈上拼好，不申请内存，和 send 拼的一样
         if let Ok(mut channel) = channel.try_lock() {
-            let _ = send(&mut *channel, EXIT, &code.to_le_bytes());
+            let _ = channel.write_all(&exit_message(code));
         }
     }
+}
+
+/// 交回退出码的那条消息：种类、长度 4、退出码（和 [`send`] 拼的一样）
+fn exit_message(code: u32) -> [u8; 9] {
+    let mut message = [0u8; 9];
+    message[0] = EXIT;
+    message[1..5].copy_from_slice(&4u32.to_le_bytes());
+    message[5..].copy_from_slice(&code.to_le_bytes());
+    message
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 在栈上拼的退出消息和 send 拼的一字不差，receive 读得回来
+    #[test]
+    fn the_exit_message_is_what_send_would_write() {
+        let mut sent = Vec::new();
+        send(&mut sent, EXIT, &0xC000_0409u32.to_le_bytes()).unwrap();
+        assert_eq!(exit_message(0xC000_0409).as_slice(), sent.as_slice());
+        let (kind, body) = receive(&mut sent.as_slice()).unwrap().unwrap();
+        assert_eq!((kind, body), (EXIT, 0xC000_0409u32.to_le_bytes().to_vec()));
+    }
 
     /// Codex T-224：那边交回了完整的退出码以后，迟到的结束请求不能把它盖掉
     #[test]

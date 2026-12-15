@@ -480,6 +480,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             "NtQueryPerformanceCounter" => Self::query_performance_counter,
             "NtQueryVirtualMemory" => Self::query_memory,
             "NtTerminateProcess" => Self::terminate_process,
+            "NtRaiseException" => Self::raise_exception,
             "NtUnmapViewOfSection" => Self::unmap_view,
             "NtFlushVirtualMemory" => Self::flush_memory,
             "NtWriteFile" => Self::write_file,
@@ -3233,6 +3234,23 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     fn terminate_process(&self, a: &Arguments) -> Status {
         process::terminate(&self.handles, &self.ending, &self.this, a.handle(0), a.get(1) as u32)
+    }
+
+    /// 3 个参数（文档没写，名字和顺序照 Wine 的 include/winternl.h）：异常记录、上下文、是不是第一次机会。ADR 0265。
+    ///
+    /// 第二次机会：借来的 kernelbase 的 `RaiseFailFastException`、没人接的异常走这里。真 Windows 没有调试器时整个进程以
+    /// 记录里的代码结束，什么处理都不再叫（答案 fastfail/raise_*：记录是 E0000042 退出码就是 E0000042，不给记录时
+    /// kernelbase 自己填的 C0000602）。记录读不了答 STATUS_ACCESS_VIOLATION（没量过，照底座读不了参数时的一贯答法）。
+    /// 第一次机会（照给的上下文把异常交给程序）还没做
+    fn raise_exception(&self, a: &Arguments) -> Status {
+        if a.get(2) as u8 != 0 {
+            return Status::NOT_IMPLEMENTED;
+        }
+        let mut code = [0u8; 4];
+        if !self.memory.read(a.get(0), &mut code) {
+            return Status::ACCESS_VIOLATION;
+        }
+        self.this.exit(u32::from_le_bytes(code))
     }
 
     /// 11 个参数（文档没写，名字和顺序照 Wine 的 include/winternl.h，ADR 0194）：放句柄的地方、要的权限、对象属性、进程、

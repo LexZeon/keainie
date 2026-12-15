@@ -38,11 +38,10 @@ const PLAIN: [(usize, Bit); 19] = [
 /// PF_MOVDIR64B_INSTRUCTION_AVAILABLE（61）：cpuid 7 页 ecx 第 28 位
 const MOVDIR64B: (usize, Bit) = (61, (7, 0, 2, 28));
 
-/// 64 位 Windows 一定开着的：PF_PAE_ENABLED（长模式要 PAE）、PF_NX_ENABLED（64 位程序的 DEP 关不掉）。
-/// PF_FASTFAIL_AVAILABLE（23）真 Windows 是 1，可底座还不会照 fail-fast 结束 `int 0x29`：答了 1，运行库出错时就会走那条路，
-/// 先答 0（运行库照文档改用 TerminateProcess），会了再改（ADR 0264「还没做」）。
+/// 64 位 Windows 一定开着的：PF_PAE_ENABLED（长模式要 PAE）、PF_NX_ENABLED（64 位程序的 DEP 关不掉）、
+/// PF_FASTFAIL_AVAILABLE（底座照 fail-fast 结束 `int 0x29` 了，ADR 0265；以前没做时答 0，ADR 0264）。
 /// PF_SSE_DAZ_MODE_AVAILABLE（11）真 Windows 2022、2025 都答 0，哪怕 CPU 有 DAZ（FXSAVE 的 MXCSR_MASK 第 6 位是 1），照答 0
-const ALWAYS: [usize; 2] = [9, 12];
+const ALWAYS: [usize; 3] = [9, 12, 23];
 
 /// 照 cpuid（`cpuid(页, 子页)` 答 eax、ebx、ecx、edx）、XCR0（系统开了哪些寄存器状态，没开 OSXSAVE 时给 0）算出 64 格。
 pub fn features(cpuid: impl Fn(u32, u32) -> [u32; 4], xcr0: u64) -> [u8; COUNT] {
@@ -96,7 +95,7 @@ mod tests {
             ]),
             0,
         );
-        assert_eq!(present(&table), [2, 3, 6, 8, 9, 10, 12, 13, 14, 32, 36, 37, 38]);
+        assert_eq!(present(&table), [2, 3, 6, 8, 9, 10, 12, 13, 14, 23, 32, 36, 37, 38]);
     }
 
     /// AVX 要系统开了 YMM 才算：CPU 有、系统没开（XCR0 没有那两位）不算；AVX2 跟着 AVX；AVX-512 还要 ZMM
@@ -124,15 +123,15 @@ mod tests {
             ((0x8000_0000, 0), [0x8000_0000, 0, 0, 0]),
             ((0x8000_0001, 0), [0, 0, u32::MAX, u32::MAX]),
         ];
-        assert_eq!(present(&features(cpu(&pages), 0)), [9, 12]);
+        assert_eq!(present(&features(cpu(&pages), 0)), [9, 12, 23]);
     }
 
-    /// cpuid 每一位都开着也是 0 的：DAZ（真 Windows 不报）、ARM 的、64 位 Windows 上没有的、虚拟化的、还没做的 fail-fast
+    /// cpuid 每一位都开着也是 0 的：DAZ（真 Windows 不报）、ARM 的、64 位 Windows 上没有的、虚拟化的
     #[test]
     fn the_rest() {
         let all = [((0, 0), [7, 0, 0, 0]), ((1, 0), [u32::MAX; 4]), ((7, 0), [u32::MAX; 4])];
         let table = features(cpu(&all), u64::MAX);
-        for pf in [0, 1, 4, 5, 11, 15, 16, 18, 19, 20, 21, 23, 24, 25, 26, 27, 29, 30, 31, 34, 43, 50, 59, 62, 63] {
+        for pf in [0, 1, 4, 5, 11, 15, 16, 18, 19, 20, 21, 24, 25, 26, 27, 29, 30, 31, 34, 43, 50, 59, 62, 63] {
             assert_eq!(table[pf], 0, "{pf}");
         }
     }

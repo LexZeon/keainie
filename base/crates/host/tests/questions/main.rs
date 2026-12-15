@@ -1296,6 +1296,8 @@ const SYNC_IN_THE_WHOLE_PROBE: &[&str] = &[
     // 第五十六批（ADR 0256）：两个名字各设删除、第 72 类 FileLinkInformationEx、第 9 类的边界（q_hardlink2.h），只在整卷问
     "NtSetInformationFile/link2_",
     "NtQueryInformationFile/name_",
+    // fail-fast：int 0x29 和 RaiseFailFastException 的退出码、哪些处理被叫到（q_fastfail.h），只在整卷问
+    "fastfail/",
 ];
 /// 拿探针自己这个 exe 当样本的几道，只有「整卷」答得了（.github/workflows/answers.yml 的 later 也是这几道）
 const ONLY_IN_THE_WHOLE_PROBE: &[&str] = &[

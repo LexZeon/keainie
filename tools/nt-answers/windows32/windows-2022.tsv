@@ -1480,8 +1480,8 @@ Processor/pf_39_matches_cpuid	1
 Processor/pf_40_matches_cpuid	1
 Processor/pf_41_matches_cpuid	1
 Processor/pf_42_matches_cpuid	1
-Processor/pf_60_matches_cpuid	0
-Processor/pf_61_matches_cpuid	1
+Processor/pf_60_not_beyond_cpuid	1
+Processor/pf_61_not_beyond_cpuid	1
 Processor/pf_0	0
 Processor/pf_1	0
 Processor/pf_4	0
@@ -1494,8 +1494,8 @@ Processor/pf_23	1
 Processor/pf_63	0
 Processor/arm_features	0
 Processor/pf_64_and_up	0
-info_processor_slat_virt	0 1
-info_processor_present	000007f310e2774c
+info_processor_slat_virt	0 0
+info_processor_present	000007f310c2774c
 info_processor_expected	100007f310426d4c xcr0=e7
 NtOpenDirectoryObject/root	00000000
 NtOpenDirectoryObject/base_named_objects	00000000
@@ -2082,4 +2082,11 @@ NtQueryInformationFile/name_sync_only	new open=00000000 q=00000000:00000000:all 
 NtQueryInformationFile/name_folder	new open=00000000 q=00000000:00000000:all len=full name=same
 NtQueryInformationFile/name_root	new open=00000000 q=00000000:00000000:all len=full name=same
 NtQueryInformationFile/name_open_case	new open=00000000 q=00000000:00000000:all len=full name=same
+fastfail/int29_code0	exit=C0000409 seen=none
+fastfail/int29_code2	exit=C0000409 seen=none
+fastfail/int29_code7	exit=C0000409 seen=none
+fastfail/int29_code_large	exit=C0000409 seen=none
+fastfail/raise_null	exit=C0000602 seen=none
+fastfail/raise_record	exit=E0000042 seen=none
+fastfail/raise_record_address	exit=E0000042 seen=none
 END	ok

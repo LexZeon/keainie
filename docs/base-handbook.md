@@ -471,9 +471,15 @@
     驱动报出扬声器以后，放声音时 FAudio 调到空指针：共享数据页里处理器特性全是 0，照 cpuid 填上（出了 36 道真 Windows 题，底座对 35 道，
     fail-fast 先错着）。小游戏 47 / 47，整卷 2022 / 2083。
     主线轮把 winpath.rs 的 8 句搬了（ADR 0213 第二十二轮）：出错带类型 `winpath::WinpathError`，命令行打印时照语言说；T-270 还剩 12 个键
-    （lnk.rs 4、pe.rs 8，都照 ADR 0260）。**下一组底座第一轮：fail-fast**（`int 0x29`），先出题（Codex T-296 是题稿，不等它，自己先出），第一条命令：
-    `python3 -I tools/base-round/new-batch.py q_fastfail.h <前缀> "fail-fast" --write`。
-    之后：替身第二批（`ntdll_umbstowcs` 这些，7 个库等着）、Mac 的键盘鼠标接进来；下一个主线轮搬 lnk.rs。
+    （lnk.rs 4、pe.rs 8，都照 ADR 0260）。
+    **新一组底座第一轮：fail-fast**（[ADR 0265](adr/0265-fail-fast.md)）：自己先出了 7 道题（`q_fastfail.h`），真 Windows 四份一样：
+    `int 0x29` 不叫任何处理、退出码 C0000409；`RaiseFailFastException` 以记录里的代码结束（不给记录 C0000602）。底座在信号处理里认出
+    一般保护错指着中断表第 0x29 项就马上结束进程，`NtRaiseException` 第二次机会以记录里的代码结束，共享数据页第 23 格开了。
+    顺带：处理器题里 BMI2、MOVDIR64B 两道改成只问「没多报」（2022 不认识它们），比答案跳过 `info_` 说明行。
+    **下一轮（这一组第二轮）：替身第二批**，`ntdll_umbstowcs`、`ntdll_wcstoumbs`、`ntdll_wcsicmp`、`ntdll_wcsnicmp` 这些字符串小函数在替身里做
+    （不过桥），看 7 个等着的库能不能装上，第一条命令：
+    `grep -n "ntdll_umbstowcs\|ntdll_wcstoumbs\|ntdll_wcsicmp\|ntdll_wcsnicmp\|ntdll_get_unix_file_name" ~/.keainie/build/wine-cx/src/wine/dlls/ntdll/unix/unix_private.h ~/.keainie/build/wine-cx/src/wine/include/wine/*.h`。
+    之后：Mac 的键盘鼠标接进来；下一个主线轮搬 lnk.rs。
     主线轮把 regfile 读文件出错的 6 句搬进了语言文件（ADR 0213 第十八轮，`core.regfile.error.*`，`read_file_with`、`parse_with`）：英文系统下坏的 .reg 报英文，中文和以前一字不差。新一组底座第一轮修了 Codex T-290 挑出的三处（ADR 0249「后来」：先删再清「正在删」、按名字找的前后看 `GONE`；带 FILE_DELETE_ON_CLOSE 的关了等别的打开；照 POSIX 删记在文件上）：整卷 1876 / 1937、按调用 60 / 69，share_all_delete_on_close 对了。第二轮见下一条。
     主线轮搬了运行日志的最后一行和开头的启动记录（ADR 0213 第十五、十六轮）：英文系统下标签和设置那一行都是英文，中文和以前一字不差；两头的框「==== Keainie 启动记录 ====」「==== 下面是程序的输出 ====」不翻，诊断按它们找，新旧日志都认得。主线轮做了注册表预览（ADR 0213 第十七轮）：提醒先按类别去重（`regfile::Risk`，十四类），再搬 30 个键，英文里没有中文了；下一个主线轮搬 regfile 读文件出错的那几句。这一组的主线轮做完了，下一轮回到底座（上面「下一组底座」第一轮）。
     三角形怎么跑：`mkdir -p tri && cp triangle.exe tri/ && ln -s ~/.keainie/components/keainie-dxmt-v0.81-k1/x86_64-windows/{d3d11,dxgi,winemetal}.dll tri/`，
@@ -630,7 +636,7 @@
 | 难点 | 卡在哪 | 排除了什么 | 下一步 |
 |---|---|---|---|
 | Mac 的键盘鼠标手柄接进来（WM_INPUT、WM_KEYDOWN 这些，2026-12-14，ADR 0261 后的下一步；顾问提醒） | 底座还没有真的输入，原始输入只能登记 | 排除 IOHIDManager、CGEventTap：要「输入监控」「辅助功能」权限，会弹系统授权框，违背用户方便 | 自己窗口的 NSEvent（deltaX、deltaY）；锁鼠标用 `CGAssociateMouseAndMouseCursorPosition` 加隐藏光标；手柄用 GameController（GCController）；只在前台收；和键盘布局（UCKeyTranslate）、中文输入法一起做 |
-| fail-fast：`int 0x29` 照真 Windows 结束进程（2026-12-14，ADR 0264） | 共享数据页的 PF_FASTFAIL_AVAILABLE 真 Windows 是 1，底座先答 0：底座的信号处理还不认 `int 0x29`，答了 1 运行库出错时就会变成交给程序的访问违规 | 不能先答 1 再说（出错时比现在糟） | 先出题：子进程 `__fastfail(7)` 以后的退出码（C0000409）、异常处理有没有被叫到；底座在信号里认出 `CD 29` 直接结束进程，再把第 23 格改成 1 |
+| ~~fail-fast：`int 0x29` 照真 Windows 结束进程（2026-12-14，ADR 0264）~~ 做了（ADR 0265） | 共享数据页的 PF_FASTFAIL_AVAILABLE 真 Windows 是 1，底座先答 0：底座的信号处理还不认 `int 0x29`，答了 1 运行库出错时就会变成交给程序的访问违规 | 不能先答 1 再说（出错时比现在糟） | 先出题：子进程 `__fastfail(7)` 以后的退出码（C0000409）、异常处理有没有被叫到；底座在信号里认出 `CD 29` 直接结束进程，再把第 23 格改成 1 |
 | TranslateMessage 只有美式布局（2026-12-14，ADR 0258 的已知限制；顾问提醒） | `base_nt::keyboard::us_character` 写死美式、没有按住的键：法式、德式这些键盘的人打字会出错字（比如法式 AZERTY 按 A 的位置得到 q） | 排除了照 Windows 的布局表自己抄一份（要的是用户 Mac 上正在用的那个） | 接 Mac 键盘输入时一起做：照 Mac 当前的输入源换字（Carbon 公开的 `TISCopyCurrentKeyboardLayoutInputSource` 加 `UCKeyTranslate`），和中文输入法那条主线一起；按键状态（Shift、Caps Lock）同时做 |
 | 真 Windows 2025 的 32 位：硬链接出错时 IO_STATUS_BLOCK 一遍写一遍没写（2026-12-14，ADR 0257 那一轮） | 运行 49420606590：`link_exists`、`link_open_target_replace`、`link_self`、`link2_ex_*` 等 7 道，第一遍 `set=C0000035:C0000035:0`，第二遍 `C0000035:A5A5A5A5:a5a5`；ADR 0254、0256 那几次 2022、2025 的 64、32 位都是写了。和下面「2025 上 NtReadFile 一遍写一遍没写」像是同一类 | 排除了题本身（同一个 exe、同一台机器的两遍） | 再碰到就数一数 2025 上各题写和不写的比例；考卷照写了的答（2022 一直写），底座不改 |
 | ~~小游戏题：投给自己的按键、鼠标消息窗口过程收不到~~（2026-12-14，ADR 0257；**ADR 0258 解决**） | `PostMessageW` 进了队列、`PeekMessageW` 取得到，窗口过程没被调 | 排除了投递本身 | 解决：DispatchMessageW 问的是 `NtUserMessageCall` 的 0x3001（取派发参数），照 `win_proc_params` 摆好；TranslateMessage 照美式布局换 WM_CHAR |
@@ -740,6 +746,7 @@
   快了；整轮检查还是跑了两次（clippy 新规则 `as_chunks`），进整轮以前先在本机跑两种架构的 clippy。③ 下次看：fail-fast 出题和实现能不能
   一轮做完；替身第二批（字符串小函数）不过桥，看几个库能装上。
 - 2026-12-14（winpath 搬字轮）：`move.py` 对调用 10 处以上的源文件顺带打出核心库 `Words::default()` 的中文原文，带类型的出错照抄就和以前一字不差；Codex 在暂停时也先派好下一组底座的题稿（T-296），题线提前一轮。进队列以前的格式检查写成 `cargo fmt --all --check || echo 格式没过`，没过要打出字来（这一轮 `&& echo` 没打出来被漏看，整轮检查白跑一次）。
+- 2026-12-14（fail-fast 轮）：`check.sh` 加一步 ADR 目录每行三列（27 行漏了状态，补上了）；量底座时几个参数别放进一个变量（zsh 不按空格拆，子进程收到一整个「int 7」，看着像 Rosetta 跳过了 `int 0x29`，白查了半天），出题程序的子进程碰到不认得的方式打 `unknown`。
 
 ## 每轮规矩
 - 每轮开头先看上一次推送的 CI：`gh run list -b main -L 3`，ci、smoke 红的先修再干新活（顾问 2026-12-14：ci 红了 30 来个提交没人发现，ADR 0235「后来」）；没分到机器的由 `requeue.yml` 自动再排（ADR 0031「后来」），answers-probe 分支探题时的红不用管。
