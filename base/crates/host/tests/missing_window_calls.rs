@@ -53,13 +53,12 @@ fn missing_window_calls_answer_zero() {
 #[test]
 fn calls_that_answer_a_status_keep_not_implemented() {
     let calls = checked();
-    for name in
-        ["NtGdiDdDDICreateDevice", "NtUserBuildHwndList", "NtUserEnumDisplayDevices", "NtBindCompositionSurface"]
-    {
+    for name in ["NtGdiDdDDICreateDevice", "NtUserEnumDisplayDevices", "NtBindCompositionSurface"] {
         assert_eq!(ask(&calls, name, &[1, 2, 3, 4]), NOT_IMPLEMENTED, "{name}");
     }
-    // NtUserInitializeClientPfnArrays 底座做了（答成功），不算
-    for name in wine::STATUS_CALLS.into_iter().filter(|&n| n != "NtUserInitializeClientPfnArrays") {
+    // NtUserInitializeClientPfnArrays（答成功）、NtUserBuildHwndList（ADR 0286）底座做了，不算
+    let done = ["NtUserInitializeClientPfnArrays", "NtUserBuildHwndList"];
+    for name in wine::STATUS_CALLS.into_iter().filter(|n| !done.contains(n)) {
         assert_eq!(ask(&calls, name, &[]), NOT_IMPLEMENTED, "{name}");
     }
 }

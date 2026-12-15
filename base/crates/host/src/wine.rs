@@ -50,7 +50,7 @@ pub const ONE_PARAM: [&str; 16] = [
 ];
 
 /// `NtUserCallTwoParam` 的子号（第三个参数），照 `include/ntuser.h:1230-1238` 的次序，0 起
-pub const TWO_PARAM: [&str; 9] = [
+pub const TWO_PARAM: [&str; 10] = [
     "GetDialogProc",
     "GetMenuInfo",
     "GetMonitorInfo",
@@ -60,7 +60,15 @@ pub const TWO_PARAM: [&str; 9] = [
     "SetIMECompositionRect",
     "AdjustWindowRect",
     "GetVirtualScreenRect",
+    "AllocWinProc",
 ];
+
+/// `NtUserCallTwoParam(过程, 是不是 A 版, 0)`：对话框过程拿来调用的样子（ADR 0286）
+pub const TWO_PARAM_GET_DIALOG_PROC: u32 = 0;
+/// `NtUserCallTwoParam(过程, 是不是 A 版, 9)`：给窗口过程换一个 A、W 都能用的句柄（ADR 0286）
+pub const TWO_PARAM_ALLOC_WIN_PROC: u32 = 9;
+/// `NtUserMessageCall` 的 SpyGetMsgName：借来的 user32 打调试信息时问消息的名字（ADR 0286）
+pub const MESSAGE_CALL_SPY_GET_MSG_NAME: u32 = 0x3002;
 
 /// `NtUserCallTwoParam` 的 AdjustWindowRect：第一个参数是 RECT 的地址（客户区进、窗口矩形出），第二个指着
 /// `struct adjust_window_rect_params`（0 样式、4 扩展样式、8 有没有菜单、0xc DPI，各 4 字节），答 BOOL
@@ -294,15 +302,21 @@ pub const MESSAGE_CALL_CALL_WINDOW_PROC: u32 = 0x02ab;
 /// `NtUserMessageCall` 的第 6 个参数：SendMessage（`include/ntuser.h` 的 `NtUserSendMessage`）。SendMessageW、A 先把第 5 个参数
 /// 指着的 win_proc_params 的窗口清零再调；win32u 摆好了（[`send_params`]）user32 就在程序里自己调窗口过程，没摆答的就是结果
 pub const MESSAGE_CALL_SEND_MESSAGE: u32 = 0x02b1;
+/// `NtUserMessageCall` 的 SendMessageTimeout（ADR 0286）
+pub const MESSAGE_CALL_SEND_MESSAGE_TIMEOUT: u32 = 0x02b3;
 
 /// `NtUserCallHwnd(窗口, 子号)` 的子号（`include/ntuser.h` 的 `NtUserCallHwnd_*`，0 起）
 /// GetDialogInfo：user32 的 GetWindowLongPtrW、SetWindowLongPtrW 碰第 8 字节（DWLP_DLGPROC）时先问是不是对话框（ADR 0280）
+/// 窗口要没了或者藏起来了，激活别的（NtUserCallHwnd_ActivateOtherWindow，ADR 0286）
+pub const CALL_HWND_ACTIVATE_OTHER_WINDOW: u32 = 0;
 pub const CALL_HWND_GET_DIALOG_INFO: u32 = 1;
 /// 文档「GetDpiForWindow」（ADR 0277）
 pub const CALL_HWND_GET_DPI_FOR_WINDOW: u32 = 2;
 pub const CALL_HWND_GET_PARENT: u32 = 5;
+pub const CALL_HWND_GET_WINDOW_DPI_AWARENESS_CONTEXT: u32 = 6;
 /// 文档「IsWindow」：窗口在不在（ADR 0275 以前没做，一直答 0）
 pub const CALL_HWND_IS_WINDOW: u32 = 10;
+pub const CALL_HWND_IS_WINDOW_ENABLED: u32 = 11;
 pub const CALL_HWND_IS_WINDOW_UNICODE: u32 = 12;
 pub const CALL_HWND_IS_WINDOW_VISIBLE: u32 = 13;
 /// 给 16 位的句柄答完整的；不认识的原样答
@@ -319,6 +333,18 @@ pub const CALL_HWND_PARAM_GET_WINDOW_RECT: u32 = 13;
 pub const CALL_HWND_PARAM_GET_CLIENT_RECT: u32 = 14;
 /// 参数是放进程号的地方（`DWORD *`，可以是 0），答线程号（`NtUserGetWindowThread`，GetWindowThreadProcessId 用）
 pub const CALL_HWND_PARAM_GET_WINDOW_THREAD: u32 = 17;
+/// GetWindow（NtUserCallHwndParam_GetWindowRelative，ADR 0286）
+pub const CALL_HWND_PARAM_GET_WINDOW_RELATIVE: u32 = 16;
+/// MapWindowPoints（参数指着 `{ HWND 到哪; POINT *点; UINT 几个; UINT DPI }`，ADR 0286）
+/// IsChild（窗口是父窗口，参数是子窗口，ADR 0286）
+pub const CALL_HWND_PARAM_IS_CHILD: u32 = 19;
+pub const CALL_HWND_PARAM_MAP_WINDOW_POINTS: u32 = 20;
+/// 对话框的信息（NtUserCallHwndParam_SetDialogInfo，ADR 0286）
+pub const CALL_HWND_PARAM_SET_DIALOG_INFO: u32 = 24;
+/// 自带控件放自己东西的那几个字节（NtUserCallHwndParam_GetPrivateData、SetPrivateData，ADR 0286）：
+/// 参数指着 `{ UINT 位置; UINT 几个字节; LONG64 新值 }`
+pub const CALL_HWND_PARAM_GET_PRIVATE_DATA: u32 = 30;
+pub const CALL_HWND_PARAM_SET_PRIVATE_DATA: u32 = 31;
 /// 参数是位置，答那一格（GetWindowLongA、W 读 4 个字节，GetWindowLongPtrA、W 读 8 个，ADR 0280）
 pub const CALL_HWND_PARAM_GET_WINDOW_LONG_A: u32 = 9;
 pub const CALL_HWND_PARAM_GET_WINDOW_LONG_W: u32 = 10;
@@ -638,6 +664,7 @@ mod tests {
     fn two_param_names_follow_the_header() {
         assert_eq!(two_param(TWO_PARAM_ADJUST_WINDOW_RECT), Some("AdjustWindowRect"));
         assert_eq!(two_param(0), Some("GetDialogProc"));
-        assert_eq!(two_param(9), None);
+        assert_eq!(two_param(TWO_PARAM_ALLOC_WIN_PROC), Some("AllocWinProc"));
+        assert_eq!(two_param(10), None);
     }
 }

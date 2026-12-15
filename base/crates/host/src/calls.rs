@@ -116,6 +116,7 @@ const ATTRIBUTE_HANDLE_LIST: u64 = 0x2_000b;
 /// `NtCreateUserProcess` 的进程标志：把标了继承的句柄交给子进程（CreateProcess 的 bInheritHandles）。
 /// 号码照 Wine 的 include/winternl.h 的 PROCESS_CREATE_FLAGS_INHERIT_HANDLES
 const INHERIT_HANDLES: u32 = 0x4;
+mod find;
 mod paint;
 mod params;
 
@@ -150,6 +151,11 @@ const NOTHING_AFTER: AfterCall = AfterCall { exit: None, high: 0 };
 
 thread_local! {
     static AFTER_CALL: std::cell::Cell<AfterCall> = const { std::cell::Cell::new(NOTHING_AFTER) };
+}
+
+/// UTF-16 换成 ANSI 字节：代码页还没做（ADR 0286），ASCII 照原样，别的是「?」
+fn ansi_bytes(text: &[u16]) -> Vec<u8> {
+    text.iter().map(|&c| if c < 0x80 { c as u8 } else { b'?' }).collect()
 }
 
 /// 答一个 64 位的值（ADR 0280）：低 32 位照常放进 [`Status`]，高 32 位留给 `thread` 回 Windows 那一侧时拼进 rax
@@ -582,6 +588,24 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             // 窗口层（ADR 0214「后来」）：编号在 win32u.dll 里
             "NtUserInitializeClientPfnArrays" => Self::initialize_client_procedures,
             "NtUserGetSystemDpiForProcess" => Self::system_dpi_for_process,
+            "NtUserBuildHwndList" => Self::build_hwnd_list,
+            "NtUserFindWindowEx" => Self::find_window,
+            "NtUserCallNoParam" => Self::call_no_param,
+            "NtUserModifyUserStartupInfoFlags" => Self::modify_startup_flags,
+            "NtUserSetWindowFNID" => Self::set_window_fnid,
+            "NtGdiOpenDCW" => Self::open_dc,
+            "NtUserSetProp" => Self::set_prop,
+            "NtUserGetProp" => Self::get_prop,
+            "NtUserRemoveProp" => Self::remove_prop,
+            "NtUserAlterWindowStyle" => Self::alter_window_style,
+            "NtUserNotifyWinEvent" => |_, _| Status(0),
+            "NtUserSetWindowContextHelpId" => Self::set_help_id,
+            "NtUserGetClassName" => Self::get_class_name,
+            "NtUserGetAncestor" => Self::get_ancestor,
+            "NtUserGetGUIThreadInfo" => Self::gui_thread_info,
+            "NtUserInternalGetWindowText" => Self::internal_window_text,
+            // 消息过滤的钩子（WH_MSGFILTER）底座还没有，谁也不拦
+            "NtUserCallMsgFilter" => |_, _| Status(0),
             "NtUserSystemParametersInfo" => Self::system_parameters,
             "NtUserSystemParametersInfoForDpi" => Self::system_parameters_for_dpi,
             "NtUserGetProcessWindowStation" => Self::process_window_station,
@@ -1865,7 +1889,40 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     fn initialize_client_procedures(&self, a: &Arguments) -> Status {
         let given = [a.get(0), a.get(1), a.get(2), a.get(3)];
         *self.client.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(given);
+        self.register_builtin_classes(a.get(1));
         Status::SUCCESS
+    }
+
+    /// 系统自带的类（[`base_nt::class::BUILTINS`]，ADR 0286）：窗口过程是 user32 交来的 W 版那张表里的（每格 8 个字节）。
+    /// 一个进程只登记一次；表读不了的不登记
+    fn register_builtin_classes(&self, procedures: u64) {
+        use base_nt::class::{Fields, Registration, BUILTINS};
+        let mut table = [0u8; 17 * 8];
+        if procedures == 0 || !self.memory.read(procedures, &mut table) {
+            return;
+        }
+        for builtin in &BUILTINS {
+            let name: Vec<u16> = builtin.name.encode_utf16().collect();
+            if self.classes.find(&self.user_atoms, &name, 0).is_some() {
+                continue;
+            }
+            let at = builtin.procedure * 8;
+            let fields = Fields {
+                style: builtin.style,
+                procedure: u64::from_le_bytes(table[at..at + 8].try_into().unwrap()),
+                window_extra: builtin.window_extra,
+                background: builtin.background,
+                ..Fields::default()
+            };
+            let registration = Registration {
+                size: base_nt::class::SIZE,
+                fields,
+                ansi: false,
+                system: true,
+                kept: [0; crate::wine::CLIENT_MENU_NAME_SIZE],
+            };
+            let _ = self.classes.register(&self.user_atoms, &name, registration);
+        }
     }
 
     /// 系统 DPI，答的是数本身不是状态码（窗口层，ADR 0214「后来」）。100% 缩放是 96（文档「GetDpiForSystem」、
@@ -1935,6 +1992,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
         let code = a.get(2) as u32;
         match code {
+            // 窗口过程底座不换 A、W 的句柄（GetWindowLongPtr 答的就是程序给的），这两个都照原样答（ADR 0286）
+            crate::wine::TWO_PARAM_GET_DIALOG_PROC | crate::wine::TWO_PARAM_ALLOC_WIN_PROC => wide(a.get(0)),
             crate::wine::TWO_PARAM_ADJUST_WINDOW_RECT => {
                 let (mut rect, mut params) = ([0u8; 16], [0u8; 16]);
                 if !self.memory.read(a.get(0), &mut rect) || !self.memory.read(a.get(1), &mut params) {
@@ -1998,6 +2057,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     fn window_long(&self, hwnd: u64, offset: i32, size: usize) -> Status {
         use base_nt::long::*;
         const ERROR_INVALID_WINDOW_HANDLE: u32 = 1400;
+        // 桌面窗口的样式（真 Windows 的 `Window/desktop_window`：WS_POPUP、WS_VISIBLE、WS_CLIPSIBLINGS、WS_CLIPCHILDREN，ADR 0286），别的答 0
+        if hwnd as u32 == base_nt::window::DESKTOP {
+            return Status(if offset == -16 { 0x9600_0000 } else { 0 });
+        }
         let Some(answer) = self.windows.with(hwnd, |w| {
             Ok(match field(offset, size, w.extra.len())? {
                 Field::Procedure => w.procedure,
@@ -2267,6 +2330,26 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     /// 程序内存里以 0 结尾的一串 UTF-16，最多 `most` 个字（不含结尾）。读不到、太长答 None
+    /// 程序内存里以 0 结尾的 ANSI 字串，最多 `most` 个字节，换成 UTF-16。代码页还没做（ADR 0286）：ASCII 照原样，
+    /// 别的字节照 Latin-1，第一次碰到说一声
+    fn ansi_z(&self, at: u64, most: usize) -> Option<Vec<u16>> {
+        let mut out = Vec::new();
+        let mut byte = [0u8; 1];
+        for i in 0..most as u64 {
+            if !self.memory.read(at + i, &mut byte) {
+                return None;
+            }
+            if byte[0] == 0 {
+                break;
+            }
+            if byte[0] >= 0x80 {
+                self.not_done("ANSI 字串", 0, Some("代码页（非 ASCII 的字节先照 Latin-1）"));
+            }
+            out.push(u16::from(byte[0]));
+        }
+        Some(out)
+    }
+
     fn wide_z(&self, at: u64, most: usize) -> Option<Vec<u16>> {
         let mut text = Vec::new();
         let mut at = at;
@@ -2434,6 +2517,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             extra: vec![0; class.fields.window_extra.clamp(0, base_nt::long::MOST_EXTRA as i32) as usize],
             min_position: (-1, -1),
             max_position: (-1, -1),
+            message: !child && given_parent == HWND_MESSAGE,
+            dialog: 0,
+            fnid: 0,
+            props: Vec::new(),
+            help_id: 0,
         };
         let Some(hwnd) = self.windows.add(window) else {
             self.set_last_error(ERROR_NOT_ENOUGH_MEMORY);
@@ -3307,6 +3395,40 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             crate::wine::MESSAGE_CALL_GET_DISPATCH_PARAMS => self.dispatch_params(a),
             crate::wine::MESSAGE_CALL_CALL_WINDOW_PROC => self.call_window_proc(a),
             crate::wine::MESSAGE_CALL_SEND_MESSAGE => self.send_message(a),
+            // 文档「SendMessageTimeoutW」（ADR 0286）：这条线程的窗口照 SendMessage 直接调窗口过程，等不等都一样；
+            // 第 5 个参数指着 `{ UINT 标志; UINT 等多久; DWORD_PTR 成没成 }`，答窗口过程答的。别的线程的还没做（和 SendMessage 一样）
+            crate::wine::MESSAGE_CALL_SEND_MESSAGE_TIMEOUT => {
+                let (hwnd, params) = (a.get(0), a.get(4));
+                let found = self.windows.full(hwnd).zip(self.windows.with(hwnd, |w| w.thread));
+                let Some((full, thread)) = found else {
+                    self.set_last_error(1400);
+                    self.memory.write(params + 8, &0u64.to_le_bytes());
+                    return Status(0);
+                };
+                if thread != Self::thread_id() {
+                    self.not_done(
+                        "NtUserMessageCall",
+                        crate::wine::MESSAGE_CALL_SEND_MESSAGE_TIMEOUT,
+                        Some("SendMessageTimeout 发给别的线程的窗口"),
+                    );
+                    self.memory.write(params + 8, &0u64.to_le_bytes());
+                    return Status(0);
+                }
+                let result = self.send(full, a.get(1) as u32, a.get(2), a.get(3));
+                self.memory.write(params + 8, &u64::from(result.is_some()).to_le_bytes());
+                wide(result.unwrap_or(0) as u64)
+            }
+            // 只是调试信息：写消息的号（0x 开头的十六进制），放得下多少写多少，最后是 0
+            crate::wine::MESSAGE_CALL_SPY_GET_MSG_NAME => {
+                let room = a.get(2).min(64) as usize;
+                if room > 0 {
+                    let mut name = format!("{:#06x}", a.get(1) as u32).into_bytes();
+                    name.truncate(room - 1);
+                    name.push(0);
+                    self.memory.write(a.get(4), &name);
+                }
+                Status(0)
+            }
             kind => {
                 // 认不得的种类每种说一次，照旧答 0（ADR 0258：DispatchMessageW 问的 0x3001 是临时打出来才找到的）
                 static TOLD: std::sync::Mutex<std::collections::BTreeSet<u32>> =
@@ -3451,6 +3573,50 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 self.default_paint(hwnd);
                 0
             }
+            // 文档「WM_SETTEXT」：DefWindowProc 记下窗口的字，答 TRUE；lParam 是 NULL 的是空的（ADR 0286）
+            WM_SETTEXT => {
+                let text = if lparam == 0 {
+                    Some(Vec::new())
+                } else if ansi {
+                    self.ansi_z(lparam, 0x7fff)
+                } else {
+                    self.wide_z(lparam, 0x7fff)
+                };
+                let Some(text) = text else { return 0 };
+                self.windows.with(hwnd, |w| w.text = text.clone());
+                let mac = self.cocoa.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(&full).cloned();
+                if let Some(mac) = mac {
+                    mac.set_title(&text);
+                }
+                1
+            }
+            // 文档「WM_GETTEXTLENGTH」：字有几个（A 版的是几个字节）
+            WM_GETTEXTLENGTH => {
+                self.windows.with(hwnd, |w| if ansi { ansi_bytes(&w.text).len() } else { w.text.len() }).unwrap_or(0)
+                    as i64
+            }
+            // 文档「WM_GETTEXT」：wParam 是放得下几个（连最后的 0），放不下的截断；答放了几个，不算 0；wParam 是 0 的什么也不放、答 0
+            WM_GETTEXT => {
+                let Some(text) = self.windows.with(hwnd, |w| w.text.clone()) else { return 0 };
+                let room = wparam.min(0x10000) as usize;
+                if room == 0 || lparam == 0 {
+                    return 0;
+                }
+                let (mut bytes, count) = if ansi {
+                    let mut out = ansi_bytes(&text);
+                    out.truncate(room - 1);
+                    let count = out.len();
+                    (out, count)
+                } else {
+                    let count = text.len().min(room - 1);
+                    (text[..count].iter().flat_map(|c| c.to_le_bytes()).collect(), count)
+                };
+                bytes.extend_from_slice(if ansi { &[0] } else { &[0, 0] });
+                if !self.memory.write(lparam, &bytes) {
+                    return 0;
+                }
+                count as i64
+            }
             WM_NCCREATE => {
                 let mut bytes = [0u8; CREATE_STRUCT_SIZE];
                 if lparam != 0 && !ansi && self.memory.read(lparam, &mut bytes) {
@@ -3541,10 +3707,28 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             // 文档「GetDpiForWindow」：程序没声明感知 DPI，窗口都按 96 算（真 Windows 的 `Window/paint_dpi`；Retina 上由 Mac 放大，ADR 0277）；
             // 窗口不在答 0
             CALL_HWND_GET_DPI_FOR_WINDOW => Some(if self.windows.full(hwnd).is_some() { 96 } else { 0 }),
-            // 对话框的信息：底座还没有对话框，都答 0（不是对话框），user32 就照窗口多出来的字节读写第 8 字节（`Window/long_extra`）
-            CALL_HWND_GET_DIALOG_INFO => Some(0),
+            // 窗口要没了或者藏起来了：它是这条线程的活动窗口的，激活下一个（借来的 user32 的对话框结束时调）
+            CALL_HWND_ACTIVATE_OTHER_WINDOW => self.windows.full(hwnd).map(|full| {
+                self.activate_next(full);
+                0
+            }),
+            // 文档「GetWindowDpiAwarenessContext」：程序没声明感知 DPI，窗口都是不感知的（ADR 0286）
+            CALL_HWND_GET_WINDOW_DPI_AWARENESS_CONTEXT => self.windows.full(hwnd).map(|_| crate::wine::DPI_UNAWARE),
+            // 对话框的信息（ADR 0286）：借来的 user32 建对话框时放的 DIALOGINFO 指针；不是对话框的答 0，
+            // user32 就照窗口多出来的字节读写第 8 字节（`Window/long_extra`）
+            CALL_HWND_GET_DIALOG_INFO => return self.windows.with(hwnd, |w| wide(w.dialog)).unwrap_or(Status(0)),
+            // 桌面窗口在、看得见、能用（真 Windows 的 `Window/desktop_window`，ADR 0286）
+            CALL_HWND_IS_WINDOW | CALL_HWND_IS_WINDOW_VISIBLE | CALL_HWND_IS_WINDOW_ENABLED
+                if hwnd as u32 == DESKTOP =>
+            {
+                Some(1)
+            }
             // 文档「IsWindow」：在答 TRUE；销毁到 WM_NCDESTROY 发完才不在
             CALL_HWND_IS_WINDOW => Some(u32::from(self.windows.full(hwnd).is_some())),
+            // 文档「IsWindowEnabled」：没有 WS_DISABLED 的答 TRUE；窗口不在答 FALSE
+            CALL_HWND_IS_WINDOW_ENABLED => {
+                Some(self.windows.with(hwnd, |w| u32::from(w.style & WS_DISABLED == 0)).unwrap_or(0))
+            }
             // 文档「IsWindowUnicode」
             CALL_HWND_IS_WINDOW_UNICODE => self.windows.with(hwnd, |w| u32::from(!w.ansi)),
             // 文档「IsWindowVisible」：自己、父窗口、父窗口的父窗口……都有 WS_VISIBLE 才答非 0
@@ -3619,18 +3803,120 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             return Status(u32::from(self.memory.write(a.get(1), &point)));
         }
         match code {
+            // 文档「GetWindow」（ADR 0286）：桌面窗口的第一个子窗口是最上面的顶层窗口
+            CALL_HWND_PARAM_GET_WINDOW_RELATIVE => {
+                let relation = a.get(1) as u32;
+                if a.get(0) as u32 == base_nt::window::DESKTOP {
+                    let top = self.windows.desktop_children(None);
+                    return Status(if relation == base_nt::window::GW_CHILD {
+                        top.first().copied().unwrap_or(0)
+                    } else {
+                        0
+                    });
+                }
+                if self.windows.full(a.get(0)).is_none() {
+                    self.set_last_error(ERROR_INVALID_WINDOW_HANDLE);
+                    return Status(0);
+                }
+                // 关系不认识的答 0，错误码不动（真 Windows 的 `Window/get_window` 的 bad）
+                return Status(self.windows.relative(a.get(0), relation).unwrap_or(0));
+            }
+            CALL_HWND_PARAM_IS_CHILD => return Status(u32::from(self.is_child(a.get(0), a.get(1)))),
+            // 文档「MapWindowPoints」（ADR 0286）：从一个窗口的客户区挪到另一个的，0 和桌面窗口是屏幕；
+            // 答低 16 位横着挪了多少、高 16 位竖着；窗口不在答 0、错误码 1400。从右往左排的窗口（WS_EX_LAYOUTRTL）还没做
+            CALL_HWND_PARAM_MAP_WINDOW_POINTS => {
+                let mut params = [0u8; 24];
+                if !self.memory.read(a.get(1), &mut params) {
+                    return Status(0);
+                }
+                let to = u64::from_le_bytes(params[..8].try_into().unwrap());
+                let (points, count) = (
+                    u64::from_le_bytes(params[8..16].try_into().unwrap()),
+                    u32::from_le_bytes(params[16..20].try_into().unwrap()) as usize,
+                );
+                let origin = |h: u64| {
+                    if h == 0 || h as u32 == base_nt::window::DESKTOP {
+                        Some((0, 0))
+                    } else {
+                        self.client_origin(h)
+                    }
+                };
+                let (Some(from), Some(to)) = (origin(a.get(0)), origin(to)) else {
+                    self.set_last_error(ERROR_INVALID_WINDOW_HANDLE);
+                    return Status(0);
+                };
+                let (dx, dy) = (from.0 - to.0, from.1 - to.1);
+                let mut bytes = vec![0u8; count.min(0x10000) * 8];
+                if !bytes.is_empty() && self.memory.read(points, &mut bytes) {
+                    for point in bytes.as_chunks_mut::<8>().0 {
+                        let x = i32::from_le_bytes(point[..4].try_into().unwrap()) + dx;
+                        let y = i32::from_le_bytes(point[4..].try_into().unwrap()) + dy;
+                        point[..4].copy_from_slice(&x.to_le_bytes());
+                        point[4..].copy_from_slice(&y.to_le_bytes());
+                    }
+                    self.memory.write(points, &bytes);
+                }
+                return Status(u32::from(dx as u16) | u32::from(dy as u16) << 16);
+            }
+            // 自带控件的那几个字节（ADR 0286）：就是窗口多出来的字节，答原来的值
+            CALL_HWND_PARAM_GET_PRIVATE_DATA | CALL_HWND_PARAM_SET_PRIVATE_DATA => {
+                let mut params = [0u8; 16];
+                let size = if code == CALL_HWND_PARAM_SET_PRIVATE_DATA { 16 } else { 8 };
+                if !self.memory.read(a.get(1), &mut params[..size]) {
+                    return Status(0);
+                }
+                let word = |i: usize| u32::from_le_bytes(params[i..i + 4].try_into().unwrap()) as usize;
+                let (at, bytes, value) = (word(0), word(4), u64::from_le_bytes(params[8..16].try_into().unwrap()));
+                let answer = self.windows.with(a.get(0), |w| {
+                    if !matches!(bytes, 1 | 2 | 4 | 8) || at + bytes > w.extra.len() {
+                        return None;
+                    }
+                    Some(if code == CALL_HWND_PARAM_SET_PRIVATE_DATA {
+                        base_nt::long::write_extra(&mut w.extra, at, bytes, value)
+                    } else {
+                        base_nt::long::read_extra(&w.extra, at, bytes)
+                    })
+                });
+                return match answer {
+                    Some(Some(old)) => wide(old),
+                    Some(None) => {
+                        self.set_last_error(1413);
+                        Status(0)
+                    }
+                    None => {
+                        self.set_last_error(ERROR_INVALID_WINDOW_HANDLE);
+                        Status(0)
+                    }
+                };
+            }
+            // 对话框的信息（ADR 0286）：借来的 user32 建对话框时放
+            CALL_HWND_PARAM_SET_DIALOG_INFO => {
+                let info = a.get(1);
+                return Status(u32::from(self.windows.with(a.get(0), |w| w.dialog = info).is_some()));
+            }
             CALL_HWND_PARAM_GET_WINDOW_LONG_A | CALL_HWND_PARAM_GET_WINDOW_LONG_W => {
                 return self.window_long(a.get(0), a.get(1) as u32 as i32, 4);
             }
             CALL_HWND_PARAM_GET_WINDOW_LONG_PTR_A | CALL_HWND_PARAM_GET_WINDOW_LONG_PTR_W => {
                 return self.window_long(a.get(0), a.get(1) as u32 as i32, 8);
             }
+            // 文档「MonitorFromWindow」：窗口不在（NULL 也是）时照 dwFlags，要主显示器、最近的答主显示器（左上角那一点），
+            // 不要的答 0（ADR 0286；借来的 user32 的 MessageBox 用 MonitorFromWindow(NULL, MONITOR_DEFAULTTOPRIMARY) 摆在正中）
             CALL_HWND_PARAM_MONITOR_FROM_WINDOW => {
-                let Some(window) = self.windows.with(a.get(0), |w| w.window) else {
-                    self.set_last_error(ERROR_INVALID_WINDOW_HANDLE);
-                    return Status(0);
+                let flags = a.get(1) as u32;
+                let window = if a.get(0) as u32 == base_nt::window::DESKTOP {
+                    Some(Rect { left: 0, top: 0, right: 1, bottom: 1 })
+                } else {
+                    self.windows.with(a.get(0), |w| w.window)
                 };
-                return Status(self.monitor_from(window, a.get(1) as u32));
+                let Some(window) = window else {
+                    self.set_last_error(ERROR_INVALID_WINDOW_HANDLE);
+                    if flags & 3 == 0 {
+                        return Status(0);
+                    }
+                    return Status(self.monitor_from(Rect { left: 0, top: 0, right: 1, bottom: 1 }, flags));
+                };
+                return Status(self.monitor_from(window, flags));
             }
             CALL_HWND_PARAM_GET_WINDOW_RECT | CALL_HWND_PARAM_GET_CLIENT_RECT => {}
             _ => {
@@ -3638,7 +3924,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 return Status(0);
             }
         }
-        let Some((window, client)) = self.windows.with(a.get(0), |w| (w.window, w.client)) else {
+        // 桌面窗口是整块主显示器（真 Windows 的 `Window/desktop_window` 的 rect，ADR 0286）
+        let desktop = (a.get(0) as u32 == base_nt::window::DESKTOP).then(|| crate::display::screen().primary);
+        let Some((window, client)) =
+            desktop.map(|r| (r, r)).or_else(|| self.windows.with(a.get(0), |w| (w.window, w.client)))
+        else {
             self.set_last_error(ERROR_INVALID_WINDOW_HANDLE);
             return Status(0);
         };
@@ -3843,6 +4133,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 从窗口表拿掉一个窗口：投递给它的消息、它的计时器一起扔掉（`Window/destroy_queue`），前台、活动、焦点里是它的清掉，
     /// Mac 那一半关掉（放了锁再关：关要等主线程）
     fn forget_window(&self, hwnd: u32) {
+        self.drop_props(hwnd);
         self.windows.remove(u64::from(hwnd));
         for queue in self.queues.lock().unwrap_or_else(std::sync::PoisonError::into_inner).values_mut() {
             queue.forget_window(hwnd);

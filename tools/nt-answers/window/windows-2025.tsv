@@ -490,6 +490,36 @@ Window/spi_misc	work=1:1 unknown=0:57 null_int=0:3e6
 Window/spi_subsystem	ncm=5,0 dpi96=1,4 metrics=1,3,8,8,0,136,39,136,39,2,36,23 screen=20,20,16,16,0,-23 adjust=-8,-31,108,108/-3,-26,103,103/-3,-3,103,103/-1,-1,101,101/-7,-7,107,107/-8,-31,108,108/-3,-3,103,103/-3,-26,103,103/-1,-1,101,101/-3,-3,103,103/-3,-3,103,103/-3,-26,103,103/0,0,100,100/-8,-51,108,108
 Window/spi_subsystem6	ncm=1,4 dpi96=1,4 metrics=1,3,4,4,4,136,39,136,39,2,36,23 screen=20,20,16,16,0,-23 adjust=-8,-31,108,108/-8,-31,108,108/-3,-3,103,103/-1,-1,101,101/-7,-7,107,107/-8,-31,108,108/-3,-3,103,103/-8,-31,108,108/-1,-1,101,101/-3,-3,103,103/-3,-3,103,103/-8,-31,108,108/0,0,100,100/-8,-51,108,108
 Window/spi_scheme	
+Window/builtin_Button	ok=1 err=0 atom=c000 style=8b cls=0 wnd=8 cursor=arrow brush=0 icon=0 small=0 instance=0 proc=1
+Window/builtin_ComboBox	ok=1 err=0 atom=c000 style=8b cls=0 wnd=8 cursor=arrow brush=0 icon=0 small=0 instance=0 proc=1
+Window/builtin_ComboLBox	ok=1 err=0 atom=c000 style=808 cls=0 wnd=8 cursor=arrow brush=0 icon=0 small=0 instance=0 proc=1
+Window/builtin_n32770	ok=1 err=0 atom=32770 style=808 cls=0 wnd=30 cursor=arrow brush=0 icon=0 small=0 instance=0 proc=1
+Window/builtin_Edit	ok=1 err=0 atom=c000 style=88 cls=0 wnd=8 cursor=other brush=0 icon=0 small=0 instance=0 proc=1
+Window/builtin_ListBox	ok=1 err=0 atom=c000 style=88 cls=0 wnd=8 cursor=arrow brush=0 icon=0 small=0 instance=0 proc=1
+Window/builtin_MDIClient	ok=1 err=0 atom=c000 style=0 cls=0 wnd=16 cursor=arrow brush=d icon=0 small=0 instance=0 proc=1
+Window/builtin_Static	ok=1 err=0 atom=c000 style=88 cls=0 wnd=8 cursor=arrow brush=0 icon=0 small=0 instance=0 proc=1
+Window/builtin_n32768	ok=1 err=0 atom=32768 style=20808 cls=0 wnd=24 cursor=0 brush=5 icon=0 small=0 instance=0 proc=1
+Window/builtin_n32772	ok=1 err=0 atom=32772 style=0 cls=0 wnd=0 cursor=arrow brush=0 icon=0 small=0 instance=0 proc=1
+Window/builtin_IME	ok=1 err=0 atom=c000 style=0 cls=0 wnd=8 cursor=arrow brush=0 icon=0 small=0 instance=0 proc=1
+Window/builtin_Message	ok=1 err=0 atom=c000 style=0 cls=0 wnd=4 cursor=arrow brush=0 icon=0 small=0 instance=0 proc=1
+Window/builtin_n32769	ok=1 err=0 atom=32769 style=8 cls=0 wnd=0 cursor=arrow brush=2 icon=0 small=0 instance=0 proc=1
+Window/find_top	both=A class=B title=B child=0 message=M case=A none=0:dead noclass=0:dead
+Window/find_ex	first=C1 after=C2 after_last=0 grandchild=0 message=M top_after_b=A top_after_a=0
+Window/enum_child	getwindow=C1,C2 enum=1:C1,G,C2 count=3 err=dead leaf=0:0:dead
+Window/enum_thread	ok=1:B,A windows=1:B,A bad_thread=1:dead
+Window/get_window	first=C1 last=C2 next=C2 prev=C1 next_last=0 prev_first=0 child=C1 child_leaf=0 owner=B owner_child=0 bad=0:dead top_next=A message_next=?
+Window/msgbox_ok	caption=Probe ok style=94c801c5 ex=10101 def=534b0001 focus=2 active=1 owner=0 font=-11/400/Segoe UI | Button:2:50030001:1:OK:font=-11/400/Segoe UI | Static:65535:50022080:1:Hello, world.:font=-11/400/Segoe UI | result=1
+Window/msgbox_ok1	caption=Probe ok1 style=94c801c5 ex=10101 def=534b0001 focus=2 active=1 owner=0 font=-11/400/Segoe UI | Button:2:50030001:1:OK:font=-11/400/Segoe UI | Static:65535:50022080:1:Press one.:font=-11/400/Segoe UI | nobutton=1 | result=1
+Window/msgbox_mixed	caption=Probe 出错 style=94c801c5 ex=10101 def=534b0001 focus=1 active=1 owner=0 font=-11/400/Segoe UI | Button:1:50030001:1:OK:font=-11/400/Segoe UI | Button:2:50010000:1:Cancel:font=-11/400/Segoe UI | Static:20:50020003:1::font=0 | Static:65535:50022080:1:出错了：File not found（找不到文件）:font=-11/400/Segoe UI | result=2
+Window/msgbox_lines	caption=Probe lines style=94c801c5 ex=10101 def=534b0006 focus=6 active=1 owner=0 font=-11/400/Segoe UI | Button:6:50030001:1:&Yes:font=-11/400/Segoe UI | Button:7:50010000:1:&No:font=-11/400/Segoe UI | Static:20:50020003:1::font=0 | Static:65535:50022080:1:First line\nSecond line\n\nFourth line:font=-11/400/Segoe UI | result=7
+Window/msgbox_long	caption=Probe long style=94c801c5 ex=10101 def=534b0001 focus=2 active=1 owner=0 font=-11/400/Segoe UI | Button:2:50030001:1:OK:font=-11/400/Segoe UI | Static:20:50020003:1::font=0 | Static:65535:50022080:1:abcdefghi klmnopqrs uvwxyzabc efghijklm opqrstuvw yzabcdefg ijklmnopq stuvwxyza cdefghijk mnopqrstu wxyzabcde ghijklmno qrstuvwxy abcdefghi klmnopqrs uvwxyzabc efghijklm opqrstuvw yzabcdefg ijklmnopq stuvwxyza cdefghijk mnopqrstu wxyzabcde ghijklmno qrstuvwxy abcdefghi klmnopqrs uvwxyzabc efghijklm :font=-11/400/Segoe UI | result=1
+Window/msgbox_ync	caption=Probe ync style=94c801c5 ex=10101 def=534b0007 focus=7 active=1 owner=0 font=-11/400/Segoe UI | Button:6:50030000:1:&Yes:font=-11/400/Segoe UI | Button:7:50010001:1:&No:font=-11/400/Segoe UI | Button:2:50010000:1:Cancel:font=-11/400/Segoe UI | Static:20:50020003:1::font=0 | Static:65535:50022080:1:Save changes?:font=-11/400/Segoe UI | result=2
+Window/msgbox_retry	caption=Probe retry style=94c801c5 ex=10101 def=534b0005 focus=5 active=1 owner=0 font=-11/400/Segoe UI | Button:3:50030000:1:&Abort:font=-11/400/Segoe UI | Button:4:50010000:1:&Retry:font=-11/400/Segoe UI | Button:5:50010001:1:&Ignore:font=-11/400/Segoe UI | Static:65535:50022080:1:Disk not ready.:font=-11/400/Segoe UI | result=4
+Window/msgbox_enter	caption=Probe enter style=94c803c5 ex=10101 def=534b0002 focus=2 active=1 owner=0 font=-11/400/Segoe UI | Button:1:50030000:1:OK:font=-11/400/Segoe UI | Button:2:50010001:1:Cancel:font=-11/400/Segoe UI | Static:65535:50022080:1:Press enter.:font=-11/400/Segoe UI | result=2
+Window/msgbox_ctc	caption=Probe ctc style=94c801c5 ex=10101 def=534b0002 focus=2 active=1 owner=0 font=-11/400/Segoe UI | Button:2:50030001:1:Cancel:font=-11/400/Segoe UI | Button:10:50010000:1:&Try Again:font=-11/400/Segoe UI | Button:11:50010000:1:&Continue:font=-11/400/Segoe UI | Static:65535:50022080:1:Try again?:font=-11/400/Segoe UI | result=11
+Window/msgbox_nocaption	caption=Error style=94c801c5 ex=10101 def=534b0001 focus=2 active=1 owner=0 font=-11/400/Segoe UI | Button:2:50030001:1:OK:font=-11/400/Segoe UI | Static:20:50020003:1::font=0 | Static:65535:50022080:1:No caption.:font=-11/400/Segoe UI | result=1
+Window/msgbox_done	10
+Window/msgbox_child	exit=0 late=0
 END	ok
 Window/create_detail	0024 0081 0083 0001
 Window/show_detail	0018[1 0] 0046[after=w 0,0 0x0 flags=0043] 0046[after=w 0,0 0x0 flags=0003] 001c[1 thread=1] 0086[1 0] 007f[2 dpi=0] 007f[0 dpi=0] 007f[1 dpi=0] 0006[1 other=0] 0281[1 C000000F] 0282[2 0] 0007[0] 0085[1] 0014[dc=3] 0047[after=w 100,100 320x240 flags=10001843] 0005 0003[108,131]

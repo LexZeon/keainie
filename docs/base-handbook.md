@@ -581,11 +581,23 @@
     ForDpi 照 DPI 乘除、按钮宽跟着标题栏按 36 : 22；高对比的方案名指着空字符串。纯算法 `base_nt::params`，新老程序是进程的开关（`metrics::set_subsystem_version`，
     启动时照主程序定），系统度量、窗口框、SPI 都看它；宿主 `calls/params.rs` 接 `NtUserSystemParametersInfo`、`ForDpi`。
     窗口 438 / 498 → 450 / 510（新对 12 道，没有新错），整卷 2046 / 2107、按调用 62 / 72 和别的分数不变。
-    **下一轮：底座，这一组第二轮，过关线「MessageBoxW 一个中英文混排的出错框，从 Mac 窗口读回来有字、按钮能点」**：
-    出 MessageBoxW 的题（`w_msgbox.h`：在另一条线程里开 MessageBoxW，主线程 FindWindow 找到它，读窗口多大、在哪、标题、子窗口的类名、文字、
-    位置、按钮的字和 ID，再 PostMessage 点确定、看返回值；中英文混排、很长的一行、几行、MB_OKCANCEL、MB_YESNO、图标几种），
-    看对话框模板、STATIC 和 BUTTON 控件底座缺什么（`NtUserCallNoParam`、`NtUserFindExistingCursorIcon` 先看是不是它要的），Mac 输入题加一条「出错框有字、点确定关掉」。
-    第一条命令：`grep -n "MessageBox\|DialogBox\|CreateDialog" tools/nt-answers/*.h tools/nt-answers/window.c | head`。
+    **这一组第二轮：出错框**（[ADR 0286](adr/0286-message-box.md)）：`w_msgbox.h`（子进程里十种出错框，另一条线程开、主线程找到它读样子再点）、
+    `w_enum.h`（14 个自带的类、找窗口、列窗口、GetWindow、桌面窗口），推了四次。看出来的规矩：自带的类实例 0、`#32770` 是整数原子、多 30 个字节；
+    **子窗口先建的在上面**；找窗口不分大小写、找不到不设错误码、FindWindow 也找消息窗口；GetWindow 关系不认识的答 0 不设错误码；桌面窗口 `#32769`、
+    样式 0x96000000、整块主显示器；MB_OK 那一个按钮 ID 是 2、点了答 1，DM_GETDEFID 答 0x534B 加 ID，对话框字体 -11。
+    底座：`base_nt::class::BUILTINS`（user32 交表时登记），窗口表加消息窗口、对话框信息、FNID、属性，列窗口、GetWindow 的查法；宿主 `calls/find.rs`
+    接 BuildHwndList、FindWindowEx、CallNoParam、GetAncestor、GetGUIThreadInfo、GetClassName、InternalGetWindowText、属性、FNID、AlterWindowStyle、OpenDCW 的显示器，
+    calls.rs 补 WM_SETTEXT（顶层窗口换 Mac 标题）、WM_GETTEXT、SendMessageTimeout、MapWindowPoints、私有数据、IsChild、桌面窗口的几样、MonitorFromWindow(NULL)。
+    同一条线程的小程序在底座上：出错框居中、标题和按钮的字都在、点取消 ESC 回车都答对（MB_OK 发 WM_CLOSE 答 2，借来的 user32 的按钮是 ID 1）。
+    窗口 450 / 510 → 458 / 540（新对 8 道，没有新错），别的分数不变。**过关线只过了一半**：能弹、有字、能点、答对；画出来没核对——按钮、Static 画的时候要的
+    区域和裁剪、画笔、图标还没有，屏幕也锁着读不回 Mac 窗口。
+    **下一轮：底座，这一组第三轮，光标和图标**：`LoadCursor(NULL, IDC_ARROW)` 走 `NtUserFindExistingCursorIcon`、`NtUserCallOneParam` 的 CreateCursorIcon、
+    `NtUserSetCursorIconData`，底座一个都没有：自带的类光标是 0（12 个 `builtin_*` 差的就是它），出错框的图标画不出来，`SetCursor`、`GetCursor` 也空着。
+    先出题（`w_cursor.h`：系统光标几个 IDC_ 的句柄同不同、LR_SHARED 两次是不是同一个、GetIconInfo 的大小和热点、CreateIconIndirect、DestroyIcon 系统光标答什么、
+    DrawIconEx 画出来的点），再做句柄和数据；Mac 上换光标的样子（NSCursor）一起做。
+    第一条命令：`grep -n "FindExistingCursorIcon\|CreateCursorIcon\|SetCursorIconData" ~/.keainie/build/wine-cx/src/wine/dlls/user32/cursoricon.c | head`。
+    再下一轮主线（3 轮底座配 1 轮主线），之后底座：区域和裁剪（CreateRectRgn、ExtSelectClipRgn、IntersectClipRect、GetRandomRgn）、ExtCreatePen、GetSysColorPen、
+    鼠标捕获（SetCapture），然后 Mac 输入题加一条「出错框有字、点确定关掉」当过关线的另一半。
     字的后续：中文找别的字体时的宽（拟合）、`GetCharWidth`、`GetCharABCWidths`、`GetGlyphIndices`、`EnumFontFamiliesEx`、`NtGdiOpenDCW`。
     画的后续（之后的底座轮挑）：HALFTONE 的滤波（Codex T-300 探路）、粗线的确切几点、多边形和椭圆、8 位 DIB 的调色板（DIB_PAL_COLORS、CreatePalette）、图案画刷、
     屏幕 DC 的画面、DIB 不拷直接上屏、程序声明 DPI 感知、按显示器刷新合并上屏（顾问③后半，等量出主线程跟不上再做）。
@@ -753,6 +765,9 @@
 
 | 难点 | 卡在哪 | 排除了什么 | 下一步 |
 |---|---|---|---|
+| 借来的 user32 排的出错框和真 Windows 不一样（2026-12-15，ADR 0286） | `Window/msgbox_*`：MB_OK 的按钮真 Windows 是 ID 2、点了答 1，借来的是 ID 1，发 WM_CLOSE 答 2（真的答 1）；DM_GETDEFID 真的答默认按钮，借来的总是 1；对话框字体真的是 Segoe UI -11；大小、摆放算法不一样 | 排除「底座改系统调用的答案去凑」：这些都是 user32 在程序这一侧自己排的，系统调用答得再对也改不了 | 先数真程序里有多少看 MB_OK 的按钮 ID、返回值；要改就给 Wine 的 user32 打补丁（`patches/wine`，LGPL）照真 Windows 的模板和 DM_GETDEFID，或者以后换自己的 user32 |
+| ANSI 窗口的字（2026-12-15，ADR 0286） | DefWindowProcA 的 WM_SETTEXT、WM_GETTEXT 底座只照 ASCII 转，别的字节先照 Latin-1（说一声）；中文系统上的老程序（936）标题会乱 | — | 照 PEB 里的 ANSI 代码页（运行时带的 nls 文件）转；先出题问 936、1252 下 SetWindowTextA、GetWindowTextA 的字节 |
+| 等待测试偶发少数（2026-12-15，ADR 0286 那一轮） | `wait_all_whole` 的 `all_never_puts_back_what_it_took`：整个工作区一起跑、机器负载 5.5 时 arm 上错一次，「变了」的次数比设的次数少（断言消息里的减法溢出）；单独跑 5 次都过 | 排除这一轮的改动（没碰等待；r336、r337 的整轮检查都过） | 看两次 set 挨得很近时 generation 会不会只加一次；先把断言消息里的减法改成有符号的，打出差多少 |
 | 子系统版本 10.0 的程序开不了（2026-12-15，ADR 0285） | 把探路题拷一份、exe 头的子系统版本和系统版本都改成 10.0，真 Windows 开子进程答 c000007b（映像格式不对），6.0 的能开 | 排除「只改子系统版本」（第二版只改它，10.0 的也是什么都没打） | 用 MSVC 链接器默认的组合（子系统 6.0、系统 6.0）和 10.0 / 10.0 加 MajorImageVersion 几种出题，看是哪一项让装载器不认；底座现在照开 |
 | 缺字找别的字体时的宽（2026-12-15，ADR 0284） | 「中」在 Tahoma、Segoe UI、宋体、微软雅黑下宽就是每 em 像素；Arial、Times 下 -14 是 15、-16 是 15、-20 是 18、-24 是 22，正的字高也不一样（`Window/text_cjk`） | 排除「照基础字体的每 em」（Arial 对不上）；还没试链到哪种字体、按谁的行高缩放 | 拿 `text_cjk` 的 72 个数对几种猜法（链到宋体、雅黑、MS UI Gothic，按基础字体的 win 行高或 em 缩放），先写 Python 拟合 |
 | Mac 自带的字体和 Windows 的版本不一样（2026-12-15，ADR 0284） | Tahoma、Verdana、Microsoft Sans Serif、Trebuchet、Comic Sans、Georgia、Impact：字形数、最宽（head 的 xMax - xMin）、Impact 的平均宽（OS/2 第 1 版）、win 行高、VDMX 都不一样，度量差几点 | 不能打包、下载微软的字体（LEGAL）；同名同版本的 Arial、Courier New、Arial Black 一点不差，说明规矩是对的 | 只记差多少；用户自己装了的字体（`~/Library/Fonts`）以后照用；Segoe UI、微软雅黑的替身挑度量最近的 |
@@ -927,6 +942,9 @@
 - 2026-12-15（系统参数轮，ADR 0285，新一组第一轮）：答案里有一项「怪」（直接问和 ForDpi 96 答的不一样），猜它跟着 exe 头里的什么走，
   就让题把自己拷一份、改 exe 头、带参数开子进程，同一台机器上并排比，一轮内问清（不用另编一个程序、不用改 CI）；
   和屏幕、工作区有关的数一律打差（减虚拟屏幕、减工作区），不然两版 Windows、本机三处都不一样，进不了答案表也对不上（第四版白跑了一次）。
+- 2026-12-15（出错框轮，ADR 0286，新一组第二轮）：上层功能（出错框）先写个十几行的小程序，在同一条线程里用定时器回调去看、去点，
+  在底座上反复跑、照「还没做」的清单一批批补（这一轮跑了七遍，补了四十来个调用，从答 -1 到能弹能点），别的线程才问得到的东西不挡路；
+  用 Python 改代码时 old 串一律先 `assert count == 1` 再替换，不用 `index` 找位置（这一轮 `index` 配到了 `Probe::new` 里同样的一行，把测试文件中间吃掉一大段，从 HEAD 重来）。
 
 ## 每轮规矩
 - 每轮开头先看上一次推送的 CI：`gh run list -b main -L 3`，ci、smoke 红的先修再干新活（顾问 2026-12-14：ci 红了 30 来个提交没人发现，ADR 0235「后来」）；没分到机器的由 `requeue.yml` 自动再排（ADR 0031「后来」），answers-probe 分支探题时的红不用管。

@@ -29,6 +29,44 @@ pub const ERROR_INVALID_NAME: u32 = 123;
 pub const ERROR_CLASS_ALREADY_EXISTS: u32 = 1410;
 pub const ERROR_CLASS_DOES_NOT_EXIST: u32 = 1411;
 
+/// 系统自带的一个类（ADR 0286）：程序不用注册就能用，哪个实例都查得到，实例是 0
+pub struct Builtin {
+    pub name: &'static str,
+    pub style: u32,
+    pub window_extra: i32,
+    /// 背景：系统颜色号加 1，0 是没有
+    pub background: u64,
+    /// 光标：IDC_ARROW、IDC_IBEAM 或者没有（0）。底座还没有光标，先都不给（见 ADR 0286「没做的」）
+    pub cursor: u32,
+    /// 窗口过程在 user32 交来的那张表（NtUserInitializeClientPfnArrays）里的第几个
+    pub procedure: usize,
+}
+
+pub const IDC_ARROW: u32 = 32512;
+pub const IDC_IBEAM: u32 = 32513;
+
+/// 系统自带的类：真 Windows 2022、2025 的 `Window/builtin_*`（GetClassInfoExW(NULL, 名字)：实例 0、类的额外字节 0、没有图标）。
+/// ScrollBar 的样式两版不一样（2022 是 0x8B，2025 是 0x88），照新的那版。
+/// 窗口过程的号是借来的 user32 交表时的次序（接口照 Wine 的 ntuser.h：滚动条 0、消息窗口 1、菜单 2、桌面 3、DefWindowProc 4、
+/// 图标标题 5、按钮 7、组合框 8、组合框的列表 9、对话框 10、编辑框 11、列表框 12、MDI 客户区 13、静态 14、输入法 15）
+#[rustfmt::skip]
+pub const BUILTINS: [Builtin; 14] = [
+    Builtin { name: "Button", style: 0x8B, window_extra: 8, background: 0, cursor: IDC_ARROW, procedure: 7 },
+    Builtin { name: "ComboBox", style: 0x8B, window_extra: 8, background: 0, cursor: IDC_ARROW, procedure: 8 },
+    Builtin { name: "ComboLBox", style: 0x808, window_extra: 8, background: 0, cursor: IDC_ARROW, procedure: 9 },
+    Builtin { name: "#32770", style: 0x808, window_extra: 30, background: 0, cursor: IDC_ARROW, procedure: 10 },
+    Builtin { name: "Edit", style: 0x88, window_extra: 8, background: 0, cursor: IDC_IBEAM, procedure: 11 },
+    Builtin { name: "ListBox", style: 0x88, window_extra: 8, background: 0, cursor: IDC_ARROW, procedure: 12 },
+    Builtin { name: "MDIClient", style: 0, window_extra: 16, background: 13, cursor: IDC_ARROW, procedure: 13 },
+    Builtin { name: "ScrollBar", style: 0x88, window_extra: 80, background: 0, cursor: IDC_ARROW, procedure: 0 },
+    Builtin { name: "Static", style: 0x88, window_extra: 8, background: 0, cursor: IDC_ARROW, procedure: 14 },
+    Builtin { name: "#32768", style: 0x20808, window_extra: 24, background: 5, cursor: 0, procedure: 2 },
+    Builtin { name: "#32772", style: 0, window_extra: 0, background: 0, cursor: IDC_ARROW, procedure: 5 },
+    Builtin { name: "IME", style: 0, window_extra: 8, background: 0, cursor: IDC_ARROW, procedure: 15 },
+    Builtin { name: "Message", style: 0, window_extra: 4, background: 0, cursor: IDC_ARROW, procedure: 1 },
+    Builtin { name: "#32769", style: 8, window_extra: 0, background: 2, cursor: IDC_ARROW, procedure: 3 },
+];
+
 /// 注册时给的、查的时候读回来的那些（WNDCLASSEXW 里除了 cbSize、菜单名、类名的；菜单名是调用的那一边留着的，在 [`Class::kept`] 里）
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Fields {
@@ -144,6 +182,18 @@ impl<T: Clone> Classes<T> {
 
 #[cfg(test)]
 mod tests {
+    /// 自带的类（ADR 0286）：名字不重复，窗口过程的号在 user32 交的表里（17 格），#32770 这几个是整数原子
+    #[test]
+    fn builtin_classes_fit_the_procedure_table() {
+        let mut names: Vec<&str> = BUILTINS.iter().map(|b| b.name).collect();
+        names.sort_unstable();
+        names.dedup();
+        assert_eq!(names.len(), BUILTINS.len());
+        assert!(BUILTINS.iter().all(|b| b.procedure < 17));
+        let dialog = BUILTINS.iter().find(|b| b.name == "#32770").unwrap();
+        assert_eq!((dialog.style, dialog.window_extra, dialog.procedure), (0x808, 30, 10));
+    }
+
     use super::*;
 
     fn wide(text: &str) -> Vec<u16> {

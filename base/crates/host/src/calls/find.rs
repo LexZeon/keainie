@@ -1,0 +1,500 @@
+// SPDX-License-Identifier: LGPL-2.1-or-later
+//! 列窗口、找窗口、桌面窗口（ADR 0286）：`NtUserBuildHwndList`（EnumWindows、EnumThreadWindows、EnumChildWindows、
+//! GetDlgItem 都靠它）、`NtUserFindWindowEx`（FindWindow、FindWindowEx）、`NtUserCallNoParam`（GetDesktopWindow、GetDialogBaseUnits）。
+//! 次序、找不到时答什么照真 Windows 的 `Window/find_*`、`enum_*`（规矩在 [`base_nt::window::Windows`]）；参数的摆法照借来的 user32（Wine）。
+
+use base_nt::window::DESKTOP;
+
+use super::*;
+
+/// 列表的最后一格（借来的 user32 数到它为止）
+const HWND_BOTTOM: u64 = 1;
+const HWND_MESSAGE: u64 = -3i64 as u64;
+/// NtUserCallNoParam 的子号（接口照 Wine 的 ntuser.h）
+const NO_PARAM_GET_DESKTOP_WINDOW: u32 = 0;
+const NO_PARAM_GET_DIALOG_BASE_UNITS: u32 = 1;
+const NO_PARAM_EXITING_THREAD: u32 = 7;
+const NO_PARAM_THREAD_DETACH: u32 = 8;
+
+impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
+    /// NtUserBuildHwndList(桌面, 窗口, 要不要子孙, _, 线程号, 能放几格, 放在哪, 实际几格)：
+    /// - 窗口是 0（或者给了桌面）：桌面上的顶层窗口，给了线程号只要它的（线程号不存在的答空，真 Windows 的 `enum_thread` 的 bad_thread 答 TRUE）；
+    /// - 给了窗口、要子孙：先序列出所有子孙；只给窗口：从它往后列它这一层的；桌面窗口本身：只有它。
+    ///
+    /// 最后一格放 HWND_BOTTOM；放不下答 STATUS_BUFFER_TOO_SMALL，告诉它要几格
+    pub(super) fn build_hwnd_list(&self, a: &Arguments) -> Status {
+        let (hwnd, children, thread) = (a.get(1), a.get(2) as u32 != 0, a.get(4) as u32);
+        let thread = (thread != 0).then_some(u64::from(thread));
+        let list = if a.get(0) != 0 || hwnd == 0 {
+            if children {
+                Vec::new()
+            } else {
+                self.windows.desktop_children(thread)
+            }
+        } else if hwnd as u32 == DESKTOP {
+            if children {
+                let mut all = Vec::new();
+                for top in self.windows.desktop_children(None) {
+                    if self.windows.with(u64::from(top), |w| thread.is_none_or(|t| w.thread == t)) == Some(true) {
+                        all.push(top);
+                    }
+                    all.extend(self.windows.descendants(top, thread));
+                }
+                all
+            } else {
+                vec![DESKTOP]
+            }
+        } else {
+            let Some(me) = self.windows.full(hwnd) else { return Status::INVALID_HANDLE };
+            if children {
+                self.windows.descendants(me, thread)
+            } else {
+                let siblings = self.windows.siblings(hwnd);
+                let from = siblings.iter().position(|&h| h == me).unwrap_or(siblings.len());
+                siblings[from..]
+                    .iter()
+                    .copied()
+                    .filter(|&h| {
+                        self.windows.with(u64::from(h), |w| thread.is_none_or(|t| w.thread == t)) == Some(true)
+                    })
+                    .collect()
+            }
+        };
+        let need = list.len() as u64 + 1;
+        if a.get(7) != 0 && !self.memory.write(a.get(7), &(need as u32).to_le_bytes()) {
+            return Status::ACCESS_VIOLATION;
+        }
+        if a.get(5) < need {
+            return Status::BUFFER_TOO_SMALL;
+        }
+        let mut bytes = Vec::with_capacity(need as usize * 8);
+        for h in list.iter().map(|&h| u64::from(h)).chain([HWND_BOTTOM]) {
+            bytes.extend_from_slice(&h.to_le_bytes());
+        }
+        if !self.memory.write(a.get(6), &bytes) {
+            return Status::ACCESS_VIOLATION;
+        }
+        Status::SUCCESS
+    }
+
+    /// NtUserFindWindowEx(父窗口, 从哪个子窗口往后, 类名, 标题, _)：答窗口，没有答 0、不设错误码（真 Windows 的 `Window/find_top` 的 none、noclass）。
+    /// 只找下一层；父窗口是 0 的先找顶层窗口、再找消息窗口（`find_top` 的 message），给了从哪个往后找的只在它那一层；
+    /// HWND_MESSAGE 的只找消息窗口；
+    /// 类名和标题不分大小写、要整个一样；类名给的是整数原子（Buffer 比 0x10000 小）照原子找
+    pub(super) fn find_window(&self, a: &Arguments) -> Status {
+        let (parent, after) = (a.get(0), a.get(1));
+        let list = match parent {
+            // 从哪个往后找的只在它那一层（真 Windows 的 `Window/find_ex` 的 top_after_a：最后一个顶层窗口后面答 0，不接着找消息窗口）
+            0 if after != 0 => self.windows.siblings(after),
+            0 => {
+                let mut all = self.windows.desktop_children(None);
+                all.extend(self.windows.message_windows());
+                all
+            }
+            HWND_MESSAGE => self.windows.message_windows(),
+            p if p as u32 == DESKTOP => self.windows.desktop_children(None),
+            p => match self.windows.full(p) {
+                Some(p) => self.windows.children(p),
+                None => return Status(0),
+            },
+        };
+        let start = match after {
+            0 => 0,
+            child => match self.windows.full(child).and_then(|c| list.iter().position(|&h| h == c)) {
+                Some(at) => at + 1,
+                None => return Status(0),
+            },
+        };
+        let class = match a.get(2) {
+            0 => None,
+            at => {
+                let mut head = [0u8; 16];
+                if !self.memory.read(at, &mut head) {
+                    return Status(0);
+                }
+                let buffer = u64::from_le_bytes(head[8..16].try_into().unwrap());
+                if buffer < 0x10000 {
+                    Some(buffer as u16)
+                } else {
+                    let Ok(name) = self.unicode_string(at) else { return Status(0) };
+                    match self.user_atoms.find(&name) {
+                        Ok(atom) if !name.is_empty() => Some(atom),
+                        _ => return Status(0),
+                    }
+                }
+            }
+        };
+        let title = match a.get(3) {
+            0 => None,
+            at => match self.unicode_string(at) {
+                Ok(text) => Some(fold(&text)),
+                Err(_) => return Status(0),
+            },
+        };
+        let found = list[start.min(list.len())..].iter().copied().find(|&h| {
+            self.windows.with(u64::from(h), |w| {
+                class.is_none_or(|c| c == w.class) && title.as_ref().is_none_or(|t| *t == fold(&w.text))
+            }) == Some(true)
+        });
+        Status(found.unwrap_or(0))
+    }
+
+    /// NtUserCallNoParam(子号)：桌面窗口、对话框基本单位；别的每种说一次、答「还没做」
+    pub(super) fn call_no_param(&self, a: &Arguments) -> Status {
+        match a.get(0) as u32 {
+            NO_PARAM_GET_DESKTOP_WINDOW => Status(DESKTOP),
+            // 文档「GetDialogBaseUnits」：低 16 位横、高 16 位竖（真 Windows 的 `Window/desktop_window` 的 units）
+            NO_PARAM_GET_DIALOG_BASE_UNITS => Status(16 << 16 | 8),
+            // 线程要走了：先说一声（借来的 user32 接着调 ThreadDetach）
+            NO_PARAM_EXITING_THREAD => Status(0),
+            NO_PARAM_THREAD_DETACH => {
+                self.thread_detach();
+                Status(0)
+            }
+            code => {
+                self.not_done("NtUserCallNoParam", code, None);
+                Status::NOT_IMPLEMENTED
+            }
+        }
+    }
+}
+
+impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
+    /// NtUserModifyUserStartupInfoFlags(哪几位, 改成什么)：借来的 user32 建对话框前清 STARTF_USESHOWWINDOW，
+    /// 让第一次 ShowWindow 不照启动参数。底座的第一次 ShowWindow 还不看启动参数（ADR 0286），记不记都一样，答 TRUE
+    pub(super) fn modify_startup_flags(&self, _a: &Arguments) -> Status {
+        Status(1)
+    }
+
+    /// NtUserSetWindowFNID(窗口, 种类)：自带控件第一次收到消息时记它是哪种（接口照 Wine 的 win32u）。
+    /// 第一次记答 TRUE；记过了一样的答 TRUE，不一样的答 FALSE、错误码 87；窗口不在 1400，桌面 5
+    pub(super) fn set_window_fnid(&self, a: &Arguments) -> Status {
+        let (hwnd, fnid) = (a.get(0), a.get(1) as u16);
+        if hwnd as u32 == DESKTOP {
+            self.set_last_error(5);
+            return Status(0);
+        }
+        match self.windows.with(hwnd, |w| {
+            if w.fnid == 0 {
+                w.fnid = fnid;
+            }
+            w.fnid == fnid
+        }) {
+            Some(true) => Status(1),
+            Some(false) => {
+                self.set_last_error(87);
+                Status(0)
+            }
+            None => {
+                self.set_last_error(1400);
+                Status(0)
+            }
+        }
+    }
+
+    /// NtGdiOpenDCW(设备名, DEVMODE, 输出, 种类, 是不是显示器, ...)：显示器的（CreateDCW("DISPLAY")，借来的 user32 量图标用）
+    /// 和 GetDC(NULL) 一样画在整个屏幕上；打印机还没有，答 0
+    pub(super) fn open_dc(&self, a: &Arguments) -> Status {
+        let display = a.get(4) as u32 != 0
+            || match a.get(0) {
+                0 => false,
+                at => self.unicode_string(at).is_ok_and(|name| {
+                    let name = String::from_utf16_lossy(&name).to_ascii_uppercase();
+                    name == "DISPLAY" || name.starts_with("\\\\.\\DISPLAY")
+                }),
+            };
+        if !display {
+            self.not_done("NtGdiOpenDCW", 0, Some("打印机、别的设备"));
+            return Status(0);
+        }
+        Status(self.screen_dc().unwrap_or(0))
+    }
+}
+
+impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
+    /// 窗口的类名：整数原子的是「#号」（自带的对话框类是 #32770，真 Windows 的 `Window/builtin_n32770`）
+    fn class_name_of(&self, hwnd: u64) -> Option<Vec<u16>> {
+        let atom = if hwnd as u32 == DESKTOP { 32769 } else { self.windows.with(hwnd, |w| w.class)? };
+        if atom < 0xC000 {
+            return Some(format!("#{atom}").encode_utf16().collect());
+        }
+        self.user_atoms.basic(atom).ok().map(|basic| basic.name)
+    }
+
+    /// NtUserGetClassName(窗口, 是不是要真正的类, UNICODE_STRING *)（文档「GetClassNameW」）：放得下多少放多少、后面一个 0，
+    /// 答放了几个字；放的地方只够一个 0 的答 0、错误码 122；窗口不在答 0、错误码 1400
+    pub(super) fn get_class_name(&self, a: &Arguments) -> Status {
+        let mut head = [0u8; 16];
+        if !self.memory.read(a.get(2), &mut head) {
+            return Status(0);
+        }
+        let room = usize::from(u16::from_le_bytes([head[2], head[3]])) / 2;
+        if room <= 1 {
+            self.set_last_error(122);
+            return Status(0);
+        }
+        let Some(mut name) = self.class_name_of(a.get(0)) else {
+            self.set_last_error(1400);
+            return Status(0);
+        };
+        name.truncate(room - 1);
+        let count = name.len();
+        name.push(0);
+        let bytes: Vec<u8> = name.iter().flat_map(|c| c.to_le_bytes()).collect();
+        if !self.memory.write(u64::from_le_bytes(head[8..].try_into().unwrap()), &bytes) {
+            return Status(0);
+        }
+        Status(count as u32)
+    }
+
+    /// NtUserInternalGetWindowText(窗口, 放在哪, 放得下几个字)（文档「InternalGetWindowText」）：不发 WM_GETTEXT，直接给窗口记着的字；
+    /// 放不下的截断、后面一个 0，答放了几个字。桌面窗口是空的；窗口不在答 0、错误码 1400
+    pub(super) fn internal_window_text(&self, a: &Arguments) -> Status {
+        let (hwnd, at, count) = (a.get(0), a.get(1), a.get(2) as u32 as i32);
+        if count <= 0 {
+            return Status(0);
+        }
+        let text = if hwnd as u32 == DESKTOP {
+            Vec::new()
+        } else {
+            match self.windows.with(hwnd, |w| w.text.clone()) {
+                Some(text) => text,
+                None => {
+                    self.set_last_error(1400);
+                    return Status(0);
+                }
+            }
+        };
+        let mut text: Vec<u16> = text.into_iter().take_while(|&c| c != 0).take(count as usize - 1).collect();
+        let length = text.len();
+        text.push(0);
+        let bytes: Vec<u8> = text.iter().flat_map(|c| c.to_le_bytes()).collect();
+        if !self.memory.write(at, &bytes) {
+            return Status(0);
+        }
+        Status(length as u32)
+    }
+
+    /// 文档「IsChild」：`child` 往上一层层的父窗口里有 `parent`，中间每一层都是子窗口（WS_CHILD）才算
+    pub(super) fn is_child(&self, parent: u64, child: u64) -> bool {
+        let Some(parent) = self.windows.full(parent) else { return false };
+        let mut at = child;
+        loop {
+            let Some((style, up)) = self.windows.with(at, |w| (w.style, w.parent)) else { return false };
+            if style & base_nt::window::WS_CHILD == 0 || up == 0 {
+                return false;
+            }
+            if up == parent {
+                return true;
+            }
+            at = u64::from(up);
+        }
+    }
+
+    /// 线程要走了（借来的 user32 的 DllMain 收到 DLL_THREAD_DETACH 时调 NtUserCallNoParam 的 ThreadDetach）：
+    /// 它建的窗口都没了（文档「DestroyWindow」：线程结束时系统销毁它建的窗口），不再发消息；前台是它的就谁都不是前台
+    pub(super) fn thread_detach(&self) {
+        let me = Self::thread_id();
+        let mut gone = self.windows.desktop_children(Some(me));
+        gone.extend(
+            self.windows
+                .message_windows()
+                .into_iter()
+                .filter(|&h| self.windows.with(u64::from(h), |w| w.thread) == Some(me)),
+        );
+        for top in gone {
+            for child in self.windows.descendants(top, None).into_iter().rev() {
+                self.forget_window(child);
+            }
+            if self.input.foreground() == top {
+                self.input.set_foreground(0);
+            }
+            self.forget_window(top);
+        }
+    }
+}
+
+impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
+    /// NtUserGetAncestor(窗口, 哪种)（文档「GetAncestor」）：GA_PARENT 是父窗口，顶层窗口的是桌面窗口；GA_ROOT 一层层往上到桌面下面那一个；
+    /// GA_ROOTOWNER 先到 GA_ROOT，再照 GetParent 一层层找主人。桌面窗口答 0；窗口不在答 0、错误码 1400；种类不认识的答 0
+    pub(super) fn get_ancestor(&self, a: &Arguments) -> Status {
+        const GA_PARENT: u32 = 1;
+        const GA_ROOT: u32 = 2;
+        const GA_ROOTOWNER: u32 = 3;
+        let hwnd = a.get(0);
+        if hwnd as u32 == DESKTOP {
+            return Status(0);
+        }
+        let Some(me) = self.windows.full(hwnd) else {
+            self.set_last_error(1400);
+            return Status(0);
+        };
+        let root = |mut at: u32| {
+            while let Some(up) = self.windows.with(u64::from(at), |w| w.parent).filter(|&p| p != 0) {
+                at = up;
+            }
+            at
+        };
+        Status(match a.get(1) as u32 {
+            GA_PARENT => match self.windows.with(hwnd, |w| (w.parent, w.message)) {
+                Some((0, false)) => DESKTOP,
+                Some((parent, _)) => parent,
+                None => 0,
+            },
+            GA_ROOT => root(me),
+            GA_ROOTOWNER => {
+                let mut at = root(me);
+                // GetParent 的规矩（`Window/parent_*`）：WS_POPUP 的是主人；顶层窗口没有 WS_POPUP 的到这里为止
+                while let Some(owner) = self
+                    .windows
+                    .with(u64::from(at), |w| if w.style & base_nt::window::WS_POPUP != 0 { w.owner } else { 0 })
+                    .filter(|&o| o != 0 && o != at)
+                {
+                    at = root(owner);
+                }
+                at
+            }
+            _ => 0,
+        })
+    }
+
+    /// NtUserGetGUIThreadInfo(线程号, GUITHREADINFO *)（文档「GetGUIThreadInfo」）：线程号是 0 的是前台窗口的线程。
+    /// 有活动窗口和焦点；鼠标捕获、菜单、拖动、光标插入点还没有，都是 0。cbSize 不对答 FALSE、错误码 87
+    pub(super) fn gui_thread_info(&self, a: &Arguments) -> Status {
+        const SIZE: usize = 72;
+        let at = a.get(1);
+        let mut size = [0u8; 4];
+        if !self.memory.read(at, &mut size) || u32::from_le_bytes(size) as usize != SIZE {
+            self.set_last_error(87);
+            return Status(0);
+        }
+        let thread = match a.get(0) as u32 {
+            0 => {
+                let foreground = self.input.foreground();
+                self.windows.with(u64::from(foreground), |w| w.thread).unwrap_or(0)
+            }
+            id => u64::from(id),
+        };
+        let focus = self.input.of(thread);
+        let mut info = [0u8; SIZE];
+        info[..4].copy_from_slice(&(SIZE as u32).to_le_bytes());
+        info[8..16].copy_from_slice(&u64::from(focus.active).to_le_bytes());
+        info[16..24].copy_from_slice(&u64::from(focus.focus).to_le_bytes());
+        Status(u32::from(self.memory.write(at, &info)))
+    }
+}
+
+/// 属性的名字：比 0x10000 小的是原子本身，别的指着一串字（借来的 user32 直接把字串交过来，用全局原子表）
+enum PropName {
+    Atom(u16),
+    Text(Vec<u16>),
+}
+
+impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
+    fn prop_name(&self, at: u64) -> Option<PropName> {
+        if at < 0x10000 {
+            return Some(PropName::Atom(at as u16));
+        }
+        self.wide_z(at, base_nt::atom::MAX_CHARS).map(PropName::Text)
+    }
+
+    /// NtUserSetProp(窗口, 名字, 值)（文档「SetPropW」）：有了的换值，没有的加；用名字加的在全局原子表里加一次。
+    /// 窗口不在答 FALSE、错误码 1400
+    pub(super) fn set_prop(&self, a: &Arguments) -> Status {
+        let (hwnd, value) = (a.get(0), a.get(2));
+        if self.windows.full(hwnd).is_none() {
+            self.set_last_error(1400);
+            return Status(0);
+        }
+        let Some(name) = self.prop_name(a.get(1)) else { return Status(0) };
+        let (atom, named) = match name {
+            PropName::Atom(atom) => (atom, false),
+            PropName::Text(text) => match self.atoms.find(&text) {
+                Ok(atom) if self.windows.with(hwnd, |w| w.props.iter().any(|p| p.0 == atom)) == Some(true) => {
+                    (atom, true)
+                }
+                _ => match self.atoms.add(&text) {
+                    Ok(atom) => (atom, true),
+                    Err(_) => return Status(0),
+                },
+            },
+        };
+        let done = self.windows.with(hwnd, |w| match w.props.iter_mut().find(|p| p.0 == atom) {
+            Some(prop) => prop.1 = value,
+            None => w.props.push((atom, value, named)),
+        });
+        Status(u32::from(done.is_some()))
+    }
+
+    /// NtUserGetProp(窗口, 名字)：没有答 0
+    pub(super) fn get_prop(&self, a: &Arguments) -> Status {
+        let Some(atom) = self.prop_atom(a.get(1)) else { return Status(0) };
+        let value = self.windows.with(a.get(0), |w| w.props.iter().find(|p| p.0 == atom).map_or(0, |p| p.1));
+        wide(value.unwrap_or(0))
+    }
+
+    /// NtUserRemoveProp(窗口, 名字)：拿掉，答原来的值；没有答 0
+    pub(super) fn remove_prop(&self, a: &Arguments) -> Status {
+        let Some(atom) = self.prop_atom(a.get(1)) else { return Status(0) };
+        let removed = self.windows.with(a.get(0), |w| {
+            let at = w.props.iter().position(|p| p.0 == atom)?;
+            Some(w.props.remove(at))
+        });
+        match removed.flatten() {
+            Some((atom, value, named)) => {
+                if named {
+                    let _ = self.atoms.delete(atom);
+                }
+                wide(value)
+            }
+            None => Status(0),
+        }
+    }
+
+    fn prop_atom(&self, at: u64) -> Option<u16> {
+        match self.prop_name(at)? {
+            PropName::Atom(atom) => Some(atom),
+            PropName::Text(text) => self.atoms.find(&text).ok(),
+        }
+    }
+
+    /// 窗口没了：用名字加的属性把全局原子减一次
+    pub(super) fn drop_props(&self, hwnd: u32) {
+        let props = self.windows.with(u64::from(hwnd), |w| std::mem::take(&mut w.props)).unwrap_or_default();
+        for (atom, _, named) in props {
+            if named {
+                let _ = self.atoms.delete(atom);
+            }
+        }
+    }
+
+    /// NtUserAlterWindowStyle(窗口, 哪几位, 新的)：自带控件改自己的样式位，不发 WM_STYLECHANGING（接口照 Wine 的 win32u，
+    /// 只许改控件自己的低 10 位、WS_TABSTOP 和两个滚动条）；答原来的样式是不是非 0
+    pub(super) fn alter_window_style(&self, a: &Arguments) -> Status {
+        const ALLOWED: u32 = 0x0001_0000 | 0x0020_0000 | 0x0010_0000 | 0x23f;
+        let (mask, style) = (a.get(1) as u32 & ALLOWED, a.get(2) as u32);
+        let old = self.windows.with(a.get(0), |w| {
+            let old = w.style;
+            w.style = (old & !mask) | (style & mask);
+            old
+        });
+        Status(u32::from(old.is_some_and(|old| old != 0)))
+    }
+
+    /// NtUserSetWindowContextHelpId(窗口, 号)（文档「SetWindowContextHelpId」）
+    pub(super) fn set_help_id(&self, a: &Arguments) -> Status {
+        let id = a.get(1) as u32;
+        Status(u32::from(self.windows.with(a.get(0), |w| w.help_id = id).is_some()))
+    }
+}
+
+/// 不分大小写比的样子（文档「FindWindowW」没说，真 Windows 的 `find_top` 的 case）
+fn fold(text: &[u16]) -> Vec<u16> {
+    char::decode_utf16(text.iter().copied())
+        .flat_map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER).to_lowercase())
+        .flat_map(|c| {
+            let mut units = [0u16; 2];
+            c.encode_utf16(&mut units).to_vec()
+        })
+        .collect()
+}

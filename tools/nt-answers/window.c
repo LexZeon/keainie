@@ -364,6 +364,8 @@ static void where(const char *name)
 #include "w_line.h"
 #include "w_text.h"
 #include "w_spi.h"
+#include "w_enum.h"
+#include "w_msgbox.h"
 
 static DWORD WINAPI watchdog(void *p)
 {
@@ -378,6 +380,7 @@ int main(void)
     HWINSTA station = GetProcessWindowStation(); HDESK desk = GetThreadDesktop(GetCurrentThreadId()); MSG m; DWORD start;
     setvbuf(stdout, NULL, _IONBF, 0);
     if (wcsstr(GetCommandLineW(), L"--spi-child")) return spi_child(); /* w_spi.h 第二版开的子进程 */
+    if (wcsstr(GetCommandLineW(), L"--msgbox-child")) return msgbox_child(); /* w_msgbox.h 开的子进程 */
     CloseHandle(CreateThread(NULL, 0, watchdog, NULL, 0, NULL));
 
     /* 在哪个会话、窗口站、桌面上；窗口站看不看得见（WSF_VISIBLE）；屏幕多大、几个显示器 */
@@ -496,6 +499,9 @@ int main(void)
     probe_text();
     probe_text_more();
     probe_spi();
+    probe_builtin_classes();
+    probe_enum();
+    probe_msgbox();
     printf("END\tok\n");
     return 0;
 }

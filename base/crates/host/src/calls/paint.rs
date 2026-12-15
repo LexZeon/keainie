@@ -153,6 +153,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         self.make_dc(false, window, whole, clip, painting)
     }
 
+    /// 整个屏幕的 DC（GetDC(NULL)、CreateDCW("DISPLAY")），答句柄
+    pub(super) fn screen_dc(&self) -> Option<u32> {
+        self.new_dc(0, false, None, false)
+    }
+
     /// 新建一个内存 DC（文档「CreateCompatibleDC」：选着 1×1 的单色位图），答句柄
     fn new_memory_dc(&self) -> Option<u32> {
         self.make_dc(true, 0, false, None, false)

@@ -84,6 +84,17 @@ const TEXT_FACE: u32 = 0x9e;
 const TEXT_OUT: u32 = 0x9f;
 const PARAMETERS: u32 = 0xa0;
 const PARAMETERS_FOR_DPI: u32 = 0xa1;
+const FIND_WINDOW: u32 = 0xa2;
+const BUILD_LIST: u32 = 0xa3;
+const NO_PARAM: u32 = 0xa4;
+const ANCESTOR: u32 = 0xa5;
+const SET_PROP: u32 = 0xa6;
+const GET_PROP: u32 = 0xa7;
+const REMOVE_PROP: u32 = 0xa8;
+const CLASS_NAME: u32 = 0xa9;
+const INTERNAL_TEXT: u32 = 0xaa;
+const INIT_CLIENT: u32 = 0xab;
+const CLASS_INFO: u32 = 0xac;
 const NOT_IMPLEMENTED: u32 = 0xC000_0002;
 
 const WS_OVERLAPPEDWINDOW: u64 = 0x00CF_0000;
@@ -355,6 +366,17 @@ fn names() -> std::collections::BTreeMap<u32, String> {
         (TEXT_OUT, "NtGdiExtTextOutW"),
         (PARAMETERS, "NtUserSystemParametersInfo"),
         (PARAMETERS_FOR_DPI, "NtUserSystemParametersInfoForDpi"),
+        (FIND_WINDOW, "NtUserFindWindowEx"),
+        (BUILD_LIST, "NtUserBuildHwndList"),
+        (NO_PARAM, "NtUserCallNoParam"),
+        (ANCESTOR, "NtUserGetAncestor"),
+        (SET_PROP, "NtUserSetProp"),
+        (GET_PROP, "NtUserGetProp"),
+        (REMOVE_PROP, "NtUserRemoveProp"),
+        (CLASS_NAME, "NtUserGetClassName"),
+        (INTERNAL_TEXT, "NtUserInternalGetWindowText"),
+        (INIT_CLIENT, "NtUserInitializeClientPfnArrays"),
+        (CLASS_INFO, "NtUserGetClassInfoEx"),
     ]
     .into_iter()
     .map(|(n, s)| (n, s.to_string()))
@@ -1927,4 +1949,116 @@ fn window_longs_monitors_and_placement() {
     placement[7..].copy_from_slice(&[200, 150, 520, 390]);
     assert_eq!(probe.call(set_placement, [u64::from(o), placement.as_ptr() as u64, 0, 0]), 1);
     assert_eq!(probe.rect(o, wine::CALL_HWND_PARAM_GET_WINDOW_RECT), Some([200, 150, 520, 390]));
+}
+
+/// 自带的类、找窗口、列窗口、GetWindow、GetAncestor、桌面窗口、属性、窗口的字（ADR 0286）：期望都是真 Windows 2022、2025 的答案
+/// （`Window/builtin_*`、`find_top`、`find_ex`、`enum_child`、`enum_thread`、`get_window`、`desktop_window`）
+#[test]
+fn finding_and_listing_follow_windows() {
+    const DESKTOP: u64 = 0x1_0010;
+    const GW_HWNDNEXT: u64 = 2;
+    const GW_CHILD: u64 = 5;
+    let _serial = one_at_a_time();
+    reset_answers();
+    let probe = Probe::new();
+    let ask = |n: u32, a: &[u64]| probe.ask(n, a);
+    let relative = |hwnd: u32, relation: u64| {
+        ask(HWND_PARAM, &[u64::from(hwnd), relation, u64::from(wine::CALL_HWND_PARAM_GET_WINDOW_RELATIVE)])
+    };
+
+    // 自带的类：user32 交来 W 版那张表，Button 的窗口过程是第 7 格，样式 0x8B、多 8 个字节，实例 0
+    let procedures: Vec<u64> = (0..17).map(|i| 0x7000_0000 + i * 0x10).collect();
+    assert_eq!(ask(INIT_CLIENT, &[0, procedures.as_ptr() as u64, 0, 0]), 0);
+    // 答原子和 WNDCLASSEXW 里的样式（4）、过程（8）、窗口多出来的字节（20）、实例（24）
+    let class_info = |name: &Text| {
+        let mut wc = [0u8; 80];
+        let atom = ask(CLASS_INFO, &[0, name.at(), wc.as_mut_ptr() as u64, 0, 0]);
+        let word = |at: usize| u32::from_le_bytes(wc[at..at + 4].try_into().unwrap());
+        let quad = |at: usize| u64::from_le_bytes(wc[at..at + 8].try_into().unwrap());
+        (atom, word(4), quad(8), word(20), quad(24))
+    };
+    let (atom, style, procedure, extra, instance) = class_info(&text("Button"));
+    assert!(atom >= 0xC000);
+    assert_eq!((style, procedure, extra, instance), (0x8B, 0x7000_0070, 8, 0));
+    // #32770 是整数原子 32770，多 30 个字节
+    let (atom, style, _, extra, _) = class_info(&text("#32770"));
+    assert_eq!((atom, style, extra), (32770, 0x808, 30));
+
+    // A、B 两个顶层窗口，A 下面 C1、C2，C1 下面 G
+    let a = probe.create(WS_OVERLAPPEDWINDOW, [0, 0, 100, 100], 0);
+    let b = probe.create(WS_OVERLAPPEDWINDOW, [0, 0, 100, 100], 0);
+    let c1 = probe.create(WS_CHILD, [0, 0, 10, 10], u64::from(a));
+    let c2 = probe.create(WS_CHILD, [0, 0, 10, 10], u64::from(a));
+    let g = probe.create(WS_CHILD, [0, 0, 5, 5], u64::from(c1));
+    assert!(a != 0 && b != 0 && c1 != 0 && c2 != 0 && g != 0);
+
+    // 列窗口：子孙先序，最后一格是 HWND_BOTTOM（1）；顶层窗口后建的在上面。答状态、列出来的、要几格
+    let build = |hwnd: u32, children: u64, room: u64| {
+        let mut list = [0u64; 8];
+        let mut size = 0u32;
+        let status = ask(
+            BUILD_LIST,
+            &[0, u64::from(hwnd), children, 0, 0, room, list.as_mut_ptr() as u64, &mut size as *mut u32 as u64],
+        );
+        (status, list[..(size.min(8) as usize).min(room as usize)].to_vec(), size)
+    };
+    assert_eq!(build(a, 1, 8), (0, vec![u64::from(c1), u64::from(g), u64::from(c2), 1], 4));
+    assert_eq!(build(0, 0, 8), (0, vec![u64::from(b), u64::from(a), 1], 3));
+    let (status, _, size) = build(a, 1, 2);
+    assert_eq!((status, size), (0xC000_0023, 4), "放不下：STATUS_BUFFER_TOO_SMALL，告诉它要几格");
+    assert_eq!(build(0xdead, 1, 8).0, 0xC000_0008);
+
+    // 找窗口：标题不分大小写，从哪个往后找只在那一层，找不到答 0、不设错误码
+    let title = text("keainie");
+    probe.teb_last_error_clear();
+    assert_eq!(ask(FIND_WINDOW, &[0, 0, probe.class.at(), title.at(), 0]), b);
+    assert_eq!(ask(FIND_WINDOW, &[u64::from(a), 0, 0, 0, 0]), c1);
+    assert_eq!(ask(FIND_WINDOW, &[u64::from(a), u64::from(c1), 0, 0, 0]), c2);
+    assert_eq!(ask(FIND_WINDOW, &[u64::from(a), u64::from(c2), 0, 0, 0]), 0);
+    assert_eq!(ask(FIND_WINDOW, &[0, u64::from(a), 0, 0, 0]), 0);
+    let none = text("Nobody");
+    assert_eq!(ask(FIND_WINDOW, &[0, 0, 0, none.at(), 0]), 0);
+    assert_eq!(probe.last_error(), 0);
+
+    // GetWindow：子窗口先建的在上面；关系不认识的答 0
+    assert_eq!(relative(a, GW_CHILD), c1);
+    assert_eq!(relative(c1, GW_HWNDNEXT), c2);
+    assert_eq!(relative(c2, GW_HWNDNEXT), 0);
+    assert_eq!(relative(g, GW_CHILD), 0);
+    assert_eq!(relative(a, 99), 0);
+
+    // GetAncestor：顶层窗口的父窗口是桌面窗口；GA_ROOT 到顶层；桌面窗口答 0
+    assert_eq!(u64::from(ask(ANCESTOR, &[u64::from(a), 1])), DESKTOP);
+    assert_eq!(ask(ANCESTOR, &[u64::from(g), 2]), a);
+    assert_eq!(ask(ANCESTOR, &[u64::from(g), 1]), c1);
+    assert_eq!(ask(ANCESTOR, &[DESKTOP, 1]), 0);
+
+    // 桌面窗口、对话框基本单位；桌面窗口的类名是 #32769
+    assert_eq!(u64::from(ask(NO_PARAM, &[0])), DESKTOP);
+    assert_eq!(ask(NO_PARAM, &[1]), 16 << 16 | 8);
+    let mut name = [0u16; 16];
+    let head = [32u64 << 16, name.as_mut_ptr() as u64];
+    assert_eq!(ask(CLASS_NAME, &[DESKTOP, 0, head.as_ptr() as u64]), 6);
+    assert_eq!(String::from_utf16_lossy(&name[..6]), "#32769");
+
+    // 属性：用名字加的，按名字拿、拿掉答原来的值
+    let prop = text("Keainie.Prop");
+    assert_eq!(ask(SET_PROP, &[u64::from(a), prop.chars_at(), 0x1234]), 1);
+    assert_eq!(ask(GET_PROP, &[u64::from(a), prop.chars_at()]), 0x1234);
+    assert_eq!(ask(GET_PROP, &[u64::from(b), prop.chars_at()]), 0);
+    assert_eq!(ask(REMOVE_PROP, &[u64::from(a), prop.chars_at()]), 0x1234);
+    assert_eq!(ask(GET_PROP, &[u64::from(a), prop.chars_at()]), 0);
+
+    // DefWindowProc 的 WM_SETTEXT、WM_GETTEXTLENGTH、WM_GETTEXT；InternalGetWindowText
+    let def =
+        |message: u64, wparam: u64, lparam: u64| ask(MESSAGE, &[u64::from(a), message, wparam, lparam, 0, 0x029e, 0]);
+    let hello = text("Hello");
+    assert_eq!(def(0x000C, 0, hello.chars_at()), 1);
+    assert_eq!(def(0x000E, 0, 0), 5);
+    let mut got = [0xffffu16; 8];
+    assert_eq!(def(0x000D, 4, got.as_mut_ptr() as u64), 3);
+    assert_eq!(&got[..4], &[u16::from(b'H'), u16::from(b'e'), u16::from(b'l'), 0]);
+    let mut got = [0xffffu16; 8];
+    assert_eq!(ask(INTERNAL_TEXT, &[u64::from(a), got.as_mut_ptr() as u64, 8]), 5);
+    assert_eq!(String::from_utf16_lossy(&got[..5]), "Hello");
 }

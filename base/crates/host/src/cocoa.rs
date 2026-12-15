@@ -678,6 +678,22 @@ impl Window {
         });
     }
 
+    /// 换标题（WM_SETTEXT，ADR 0286）
+    pub fn set_title(&self, title: &[u16]) {
+        let window = self.window;
+        let title = title.to_vec();
+        on_main(move |runtime| {
+            // 安全：在主线程上；窗口我们持有，字串用完就放
+            unsafe {
+                let text = object(runtime, class(runtime, c"NSString"), c"alloc");
+                let init = send::<extern "C" fn(Id, Id, *const u16, u64) -> Id>(runtime);
+                let text = init(text, sel(runtime, c"initWithCharacters:length:"), title.as_ptr(), title.len() as u64);
+                with_object(runtime, window as Id, c"setTitle:", text);
+                object(runtime, text, c"release");
+            }
+        });
+    }
+
     /// 置顶、取消置顶（WS_EX_TOPMOST，ADR 0280）：记下来，这个程序在前台时马上浮起来（[`apply_levels`]）
     pub fn set_topmost(&self, on: bool) {
         let window = self.window;

@@ -424,3 +424,4 @@
 | 2026-12-15 | 底座：文字 建字体、选字体、GetTextMetrics、量宽、GetTextFace、ExtTextOut 照真 Windows（字号照 VDMX 和 win 行高、lfWidth 横着拉、单数宽居中往左），度量读 Mac 自带字体的表算、CoreText 画字，一屏 7200 个字 8.3 毫秒；窗口 438 / 498 | [ADR 0284](docs/adr/0284-text.md) |
 | 2026-12-15 | 主线：装组件、找 DXMT 出错的 25 句照用户的语言说（wine.install.*，keainie_wine::Words 交进 components::install_with），写死的中文 95 到 70 句 | [ADR 0213](docs/adr/0213-ui-text-in-replaceable-language-files.md) |
 | 2026-12-15 | 底座：系统参数 SystemParametersInfo、ForDpi 照真 Windows（消息字体 Segoe UI -12、ForDpi 照 DPI 乘除），子系统版本 6 以上的新程序窗口框和 SM_CXFRAME 照新的答；窗口 450 / 510 | [ADR 0285](docs/adr/0285-system-parameters.md) |
+| 2026-12-15 | 底座：出错框 MessageBoxW 能弹、有字、按钮能点；自带的 14 个类、找窗口、列窗口、GetWindow、桌面窗口照真 Windows；窗口 458 / 540 | [ADR 0286](docs/adr/0286-message-box.md) |

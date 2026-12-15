@@ -82,6 +82,10 @@ pub const WM_ACTIVATE: u32 = 0x0006;
 pub const WM_SETFOCUS: u32 = 0x0007;
 pub const WM_KILLFOCUS: u32 = 0x0008;
 pub const WM_PAINT: u32 = 0x000F;
+/// 文档「WM_SETTEXT」「WM_GETTEXT」「WM_GETTEXTLENGTH」
+pub const WM_SETTEXT: u32 = 0x000C;
+pub const WM_GETTEXT: u32 = 0x000D;
+pub const WM_GETTEXTLENGTH: u32 = 0x000E;
 pub const WM_ERASEBKGND: u32 = 0x0014;
 pub const WM_SHOWWINDOW: u32 = 0x0018;
 pub const WM_ACTIVATEAPP: u32 = 0x001C;
@@ -336,6 +340,17 @@ pub struct Window {
     /// 最小化、最大化时摆在哪（WINDOWPLACEMENT 的 ptMinPosition、ptMaxPosition，SetWindowPlacement 给的；还没给过是 -1,-1）
     pub min_position: (i32, i32),
     pub max_position: (i32, i32),
+    /// 消息窗口（建的时候父窗口给的是 HWND_MESSAGE，ADR 0286）：不在桌面的顶层窗口里，EnumWindows、EnumThreadWindows 不列，
+    /// FindWindow 在顶层窗口后面找它们（真 Windows 的 `Window/find_top`、`enum_thread`）
+    pub message: bool,
+    /// 对话框的信息（借来的 user32 放的 DIALOGINFO 指针，SetDialogInfo、GetDialogInfo，ADR 0286），不是对话框的是 0
+    pub dialog: u64,
+    /// 自带控件的种类（借来的 user32 用 NtUserSetWindowFNID 记，高 8 位是它的字节从哪起、低 8 位几个），0 是还没记
+    pub fnid: u16,
+    /// 窗口的属性（SetProp、GetProp、RemoveProp，ADR 0286）：原子、值、是不是用名字加的（拿掉时要把全局原子减一次）
+    pub props: Vec<(u16, u64, bool)>,
+    /// SetWindowContextHelpId 记的号
+    pub help_id: u32,
 }
 
 struct Slot {
@@ -352,6 +367,22 @@ impl Slot {
         (self.window.as_ref().is_some_and(|w| w.parent == 0 && w.ex_style & WS_EX_TOPMOST != 0), self.z)
     }
 }
+
+/// 子窗口的 Z 值从这里往下数（后建的更小、在下面）；顶层窗口的从 1 往上数，两种不比
+const CHILD_Z: u64 = u64::MAX / 2;
+
+/// 桌面窗口的句柄（GetDesktopWindow，ADR 0286）：不在窗口表里（表里的句柄低 16 位从 0x20 起），
+/// 真 Windows 的 `Window/desktop_window`
+pub const DESKTOP: u32 = 0x1_0010;
+
+/// GetWindow 的几种关系（文档「GetWindow」）
+pub const GW_HWNDFIRST: u32 = 0;
+pub const GW_HWNDLAST: u32 = 1;
+pub const GW_HWNDNEXT: u32 = 2;
+pub const GW_HWNDPREV: u32 = 3;
+pub const GW_OWNER: u32 = 4;
+pub const GW_CHILD: u32 = 5;
+pub const GW_ENABLEDPOPUP: u32 = 6;
 
 /// 窗口表
 #[derive(Default)]
@@ -373,11 +404,23 @@ impl Windows {
         Windows::default()
     }
 
-    /// 放进一个窗口，答它的句柄。满了答 None。新窗口在 Z 序的最上面（文档「Window Features」的 Z-Order）：
-    /// 比表里谁都大，子窗口在兄弟里也是后建的在上面
+    /// 放进一个窗口，答它的句柄。满了答 None。新的顶层窗口在 Z 序的最上面（文档「Window Features」的 Z-Order）；
+    /// **子窗口在兄弟里是后建的在下面**（真 Windows 的 `Window/enum_child`、`find_ex`：GetWindow(GW_CHILD) 是先建的那个，
+    /// 对话框的 Tab 次序就是建的次序，ADR 0286）
     pub fn add(&self, window: Window) -> Option<u32> {
         let mut slots = self.slots.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let z = slots.iter().map(|slot| slot.z).max().unwrap_or(0).max(Windows::highest(&slots)) + 1;
+        let z = if window.parent == 0 {
+            slots
+                .iter()
+                .filter(|slot| slot.window.as_ref().is_some_and(|w| w.parent == 0))
+                .map(|slot| slot.z)
+                .max()
+                .unwrap_or(0)
+                + 1
+        } else {
+            let sibling = |slot: &&Slot| slot.window.as_ref().is_some_and(|w| w.parent == window.parent);
+            slots.iter().filter(sibling).map(|slot| slot.z).min().unwrap_or(CHILD_Z) - 1
+        };
         if let Some(index) = slots.iter().position(|slot| slot.window.is_none()) {
             let slot = &mut slots[index];
             slot.uses = slot.uses.wrapping_add(1).max(1);
@@ -453,9 +496,70 @@ impl Windows {
             .map_or(0, |(index, slot)| handle_of(index, slot.uses))
     }
 
-    /// `thread` 这条线程的顶层窗口，按 Z 序从上往下（WM_ACTIVATEAPP 发给它们，ADR 0273）
+    /// `thread` 这条线程的顶层窗口，按 Z 序从上往下（WM_ACTIVATEAPP 发给它们，ADR 0273）；消息窗口不算
     pub fn top_levels(&self, thread: u64) -> Vec<u32> {
-        self.listed(|w| w.parent == 0 && w.thread == thread)
+        self.listed(|w| w.parent == 0 && !w.message && w.thread == thread)
+    }
+
+    /// 桌面上的顶层窗口（消息窗口不算），按 Z 序从上往下；给了线程只要它的（EnumWindows、EnumThreadWindows，ADR 0286）
+    pub fn desktop_children(&self, thread: Option<u64>) -> Vec<u32> {
+        self.listed(|w| w.parent == 0 && !w.message && thread.is_none_or(|t| w.thread == t))
+    }
+
+    /// 消息窗口，按 Z 序从上往下（FindWindowEx(HWND_MESSAGE, ...)）
+    pub fn message_windows(&self) -> Vec<u32> {
+        self.listed(|w| w.parent == 0 && w.message)
+    }
+
+    /// `parent` 下面所有的子孙，先序：一个子窗口、它的子孙、下一个子窗口（真 Windows 的 `Window/enum_child`）；给了线程只要它的
+    pub fn descendants(&self, parent: u32, thread: Option<u64>) -> Vec<u32> {
+        let mut out = Vec::new();
+        for child in self.children(parent) {
+            if self.with(u64::from(child), |w| thread.is_none_or(|t| w.thread == t)) == Some(true) {
+                out.push(child);
+            }
+            out.extend(self.descendants(child, thread));
+        }
+        out
+    }
+
+    /// 和它同一层的（顶层窗口、消息窗口、同一个父窗口的子窗口），按 Z 序从上往下，连它自己
+    pub fn siblings(&self, handle: u64) -> Vec<u32> {
+        let Some((parent, message)) = self.with(handle, |w| (w.parent, w.message)) else { return Vec::new() };
+        match parent {
+            0 if message => self.message_windows(),
+            0 => self.desktop_children(None),
+            _ => self.children(parent),
+        }
+    }
+
+    /// GetWindow（文档「GetWindow」，真 Windows 的 `Window/get_window`）：没有的答 0；关系不认识的答 None
+    pub fn relative(&self, handle: u64, relation: u32) -> Option<u32> {
+        let me = self.full(handle)?;
+        let siblings = || self.siblings(handle);
+        let at = |list: &[u32]| list.iter().position(|&h| h == me);
+        Some(match relation {
+            GW_HWNDFIRST => siblings().first().copied().unwrap_or(0),
+            GW_HWNDLAST => siblings().last().copied().unwrap_or(0),
+            GW_HWNDNEXT => {
+                let list = siblings();
+                at(&list).and_then(|i| list.get(i + 1)).copied().unwrap_or(0)
+            }
+            GW_HWNDPREV => {
+                let list = siblings();
+                at(&list).and_then(|i| i.checked_sub(1)).map_or(0, |i| list[i])
+            }
+            GW_OWNER => self.with(handle, |w| if w.parent == 0 { w.owner } else { 0 }).unwrap_or(0),
+            GW_CHILD => self.children(me).first().copied().unwrap_or(0),
+            GW_ENABLEDPOPUP => self
+                .owned(me)
+                .into_iter()
+                .find(|&h| {
+                    self.with(u64::from(h), |w| w.style & (WS_VISIBLE | WS_DISABLED) == WS_VISIBLE) == Some(true)
+                })
+                .unwrap_or(me),
+            _ => return None,
+        })
     }
 
     /// 有顶层窗口的线程，照它们最上面那个顶层窗口的 Z 序从上往下（结束会话一条条问，ADR 0279）
@@ -733,6 +837,11 @@ mod tests {
             extra: Vec::new(),
             min_position: (-1, -1),
             max_position: (-1, -1),
+            message: false,
+            dialog: 0,
+            fnid: 0,
+            props: Vec::new(),
+            help_id: 0,
         }
     }
 
@@ -952,6 +1061,43 @@ mod tests {
         assert_eq!(show_hide_extra(false, false, 0, 0), 0);
     }
 
+    /// 列窗口、GetWindow（ADR 0286，真 Windows 的 `Window/enum_child`、`enum_thread`、`get_window`）：
+    /// 顶层窗口后建的在上面，子窗口先建的在上面；子孙先序；消息窗口自己一层，不进桌面的列表
+    #[test]
+    fn listing_and_relatives_follow_windows() {
+        let windows = Windows::new();
+        let a = windows.add(plain()).unwrap();
+        let b = windows.add(plain()).unwrap();
+        let c1 = windows.add(Window { parent: a, style: WS_CHILD, ..plain() }).unwrap();
+        let c2 = windows.add(Window { parent: a, style: WS_CHILD, ..plain() }).unwrap();
+        let g = windows.add(Window { parent: c1, style: WS_CHILD, ..plain() }).unwrap();
+        let o = windows.add(Window { owner: b, style: WS_POPUP, ..plain() }).unwrap();
+        let m = windows.add(Window { message: true, ..plain() }).unwrap();
+        let other = windows.add(Window { thread: 2, ..plain() }).unwrap();
+        assert_eq!(windows.desktop_children(None), vec![other, o, b, a]);
+        assert_eq!(windows.desktop_children(Some(1)), vec![o, b, a]);
+        assert_eq!(windows.message_windows(), vec![m]);
+        assert_eq!(windows.top_levels(1), vec![o, b, a]);
+        assert_eq!(windows.children(a), vec![c1, c2]);
+        assert_eq!(windows.descendants(a, None), vec![c1, g, c2]);
+        assert_eq!(windows.descendants(a, Some(2)), Vec::<u32>::new());
+        assert_eq!(windows.siblings(u64::from(m)), vec![m]);
+        let relative = |h: u32, r: u32| windows.relative(u64::from(h), r);
+        assert_eq!(relative(a, GW_CHILD), Some(c1));
+        assert_eq!(relative(c1, GW_HWNDFIRST), Some(c1));
+        assert_eq!(relative(c1, GW_HWNDLAST), Some(c2));
+        assert_eq!(relative(c1, GW_HWNDNEXT), Some(c2));
+        assert_eq!(relative(c2, GW_HWNDNEXT), Some(0));
+        assert_eq!(relative(c1, GW_HWNDPREV), Some(0));
+        assert_eq!(relative(b, GW_HWNDNEXT), Some(a));
+        assert_eq!(relative(o, GW_OWNER), Some(b));
+        assert_eq!(relative(c1, GW_OWNER), Some(0));
+        assert_eq!(relative(g, GW_CHILD), Some(0));
+        assert_eq!(relative(m, GW_HWNDNEXT), Some(0));
+        assert_eq!(relative(a, 99), None);
+        assert_eq!(windows.relative(0xdead, GW_CHILD), None);
+    }
+
     /// 销毁、隐藏时要的（ADR 0275）：子窗口、拥有的窗口按 Z 序从上往下；下一个活动窗口先给主人，
     /// 主人不合适（看不见、禁用）给 Z 序最上面的；自己、自己拥有的、WS_EX_NOACTIVATE 的、子窗口不算
     #[test]
@@ -964,7 +1110,8 @@ mod tests {
         let c2 = windows.add(Window { parent: p, ..shown(WS_CHILD) }).unwrap();
         let o = windows.add(Window { owner: p, ..shown(WS_POPUP) }).unwrap();
         let quiet = windows.add(Window { ex_style: WS_EX_NOACTIVATE, ..shown(0) }).unwrap();
-        assert_eq!(windows.children(p), vec![c2, c1]);
+        // 子窗口先建的在上面（真 Windows 的 `Window/enum_child`，ADR 0286）
+        assert_eq!(windows.children(p), vec![c1, c2]);
         assert_eq!(windows.children(q), Vec::<u32>::new());
         assert_eq!(windows.children(0), Vec::<u32>::new());
         assert_eq!(windows.owned(p), vec![o]);
