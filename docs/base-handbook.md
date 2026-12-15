@@ -660,12 +660,20 @@
     第三版改成 `info_` 行），八份 91 道一字不差。底座补了按句柄查文件的 11 类和卷的第 1、5 类：整卷 2163 / 2225 → 2253 / 2316（新对 90 道，没有新错），
     按调用 69 / 81 → 69 / 82（新的 `FileByHandle/` 全对，`NtQueryInformationFile` 因为第 70 类一道变成 112 / 113）；别的分数不变。
     乙现在找到数据、写配置、进主循环，每帧经 BitBlt 上屏，画的是标题画面，**可整张挤在窗口下面六成、上面黑的**（`tools/base-round/grid-picture.py` 取的小图）。
-    **下一轮（这一组第二轮）：乙的画面位置，再补乙的「还没做」**。第一条命令：
-    `grep 还没做 $S/doom/e.txt | sed 's/  这种用法的参数.*//' | sort | uniq -c | sort -rn`（跑过：18 样各一次——钩子、分层窗口、`SetClassLongPtr`、热键、
-    显示设备三个、原始输入设备、剪贴板序号、输入法关联、`NtSetThreadExecutionState`、`NtSetInformationThread`、`NtSetInformationProcess`、默认区域设置两个、
-    注册表变化通知、图案画刷、`NtUserCallHwnd` 第 7 号）。画面先看 SDL 建的窗口多大、BitBlt 往哪画（`grep -E "^进 NtUser(CreateWindowEx|SetWindowPos|ShowWindow)" $S/doom/e.txt`），
-    再用 `grid-picture.py` 前后各取一张对。跑乙：`cd $S/doom && KEAINIE_BASE_ONE_DISPLAY=1 <keainie-base> --ntdll-start $S/rt-0013/lib/wine/x86_64-windows/ntdll.dll doomretro.exe -iwad freedoom2.wad -nosound`。
-    甲剩的（显示设备那一组和乙重的）一起补。
+    **乙走 GDI 是 D3D11 退回来的**（提交以后照顾问的提醒查的）：乙的配置写着 `vid_scaleapi "software"`，改成 `"direct3d11"` 跑完又被改回去。
+    把 DXMT 的 d3d11、dxgi、winemetal 链接到 exe 旁边（和三角形题一样）、开真窗口跑：设备（特性级 11_1）、交换链都建好了，
+    接着 DXMT 报 `DXGISwapChain1::SetRotation: not implemented`（答 E_NOTIMPL），SDL2 的 D3D11 渲染器在翻转式交换链上调它、失败就放弃，退回软件渲染。
+    这不是底座独有的：Wine + DXMT 上所有用 SDL2 D3D11 渲染器的程序都会这样。
+    **下一轮（这一组第二轮）：DXMT 补丁 0003，SetRotation 照真 Windows 答**（`patches/dxmt/`，源码 `~/.keainie/build/dxmt-src/src/d3d11/d3d11_swapchain.cpp:939`）。
+    先查文档、出题问真 Windows（翻转式、位块传送式各种转法答什么，GetRotation 之后答什么；三角形题那样用 WARP），再写补丁、编 DXMT 新的一版，
+    乙在底座上走 D3D11 画出标题画面就过。第一条命令：`grep -a -n -E "SetRotation|feature level|swap effect" $S/doom-d3d/e3.txt`
+    （跑过：两遍都是建好设备、交换链以后 SetRotation 没做；`$S/doom-d3d` 是乙的一份副本，三个 DXMT 的 dll 是链接，跑法
+    `KEAINIE_BASE_ONE_DISPLAY=1 MVK_CONFIG_LOG_LEVEL=0 timeout 30 $S/trace-target/x86_64-apple-darwin/release/keainie-base --ntdll-start $S/rt-0013/lib/wine/x86_64-windows/ntdll.dll doomretro.exe -iwad freedoom2.wad -nosound`，
+    跑之前把 `doomretro.cfg` 里的 `vid_scaleapi` 改回 `"direct3d11"`，不开窗口时没有 Metal 视图）。
+    GDI 那条路画面挤在下面六成也要修（`grid-picture.py` 前后各取一张），乙的「还没做」18 样：
+    `grep 还没做 $S/doom/e.txt | sed 's/  这种用法的参数.*//' | sort | uniq -c | sort -rn`（钩子、分层窗口、`SetClassLongPtr`、热键、显示设备三个、原始输入设备、
+    剪贴板序号、输入法关联、`NtSetThreadExecutionState`、`NtSetInformationThread`、`NtSetInformationProcess`、默认区域设置两个、注册表变化通知、图案画刷、
+    `NtUserCallHwnd` 第 7 号）；甲剩的显示设备那一组和乙重的一起补。
     字的后续：中文找别的字体时的宽（拟合）、`GetCharWidth`、`GetCharABCWidths`、`GetGlyphIndices`、`EnumFontFamiliesEx`、`NtGdiOpenDCW`。
     画的后续（之后的底座轮挑）：HALFTONE 的滤波（Codex T-300 探路）、粗线的确切几点、多边形和椭圆、8 位 DIB 的调色板（DIB_PAL_COLORS、CreatePalette）、图案画刷、
     屏幕 DC 的画面、DIB 不拷直接上屏、程序声明 DPI 感知、按显示器刷新合并上屏（顾问③后半，等量出主线程跟不上再做）。
@@ -1070,7 +1078,8 @@
   以前手敲，zsh 把 `$C:refs/...` 里的 `:r` 当成修饰符，推送失败、两次运行跑了旧分支。跟机器、版本走的值（对齐、文件系统属性位、分配量、卷名）
   一开始就打成 `info_` 行，比的那一行只打关系（这一轮推了三版才稳）。只在整卷问的新前缀要登记三处：`compare.awk`、answers.yml 的 `later`、
   `crates/host/tests/questions/main.rs` 的 `SYNC_IN_THE_WHOLE_PROBE`（这一轮漏了第三处，整轮检查的测试才露出来）；
-  结构体加字段先 `grep -rn "名字 {" crates/` 找宿主测试里的字面量。看真程序画成什么样用 `tools/base-round/grid-picture.py`（假输入的 `picture` 拼成小 PNG）。
+  结构体加字段先 `grep -rn "名字 {" crates/` 找宿主测试里的字面量。题里判「没写」要看整段都还是填的值，不能只看第一个字节
+  （写进去的文件号、时间低字节碰巧等于填的值，main 上两遍答得不一样过一次）。看真程序画成什么样用 `tools/base-round/grid-picture.py`（假输入的 `picture` 拼成小 PNG）。
 - **五轮复盘**（真游戏甲的截图模式、计时器、键盘，出题程序偶尔崩，乙找数据文件）：① 窗口 715 / 836 → 878 / 999（新对 163 道），整卷 2078 / 2137 → 2253 / 2316、
   按调用 63 / 73 → 69 / 82，别的不变；甲在底座上截图模式写完 263 张、窗口模式每秒 58 帧、假按键收得到，乙跑到标题画面——第一次拿别人写的真游戏当靶子。
   ② 慢在三处：每批题常要推两三版（跟机器走的值打进了比的那一行）、每轮量性能都要编对照（排布噪声 ±5%，三份编、量约 20 分钟）、整轮检查的输出太长，

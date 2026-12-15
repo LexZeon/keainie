@@ -20,6 +20,14 @@ static NTS (NTAPI *pNtQueryFullAttributesFile_)(OATTR *, void *);
 /* 按字节取（不按类型指针读，免得 -Wstrict-aliasing） */
 static ULONG sf_u32(const void *at, unsigned off) { ULONG v; memcpy(&v, (const char *)at + off, 4); return v; }
 static LONGLONG sf_u64(const void *at, unsigned off) { LONGLONG v; memcpy(&v, (const char *)at + off, 8); return v; }
+/* 前 n 个字节都还是 a5（没写）。只看第一个字节不行：写进去的文件号、时间的低字节碰巧是 a5 的机会有 1/256，
+   main 上的 answers 就碰上过一次，两遍答得不一样（ADR 0294「后来」） */
+static int sf_untouched(const void *at, unsigned n)
+{
+    const unsigned char *b = at; unsigned i;
+    for (i = 0; i < n; i++) if (b[i] != 0xa5) return 0;
+    return 1;
+}
 
 /* 查一次：先把 256 个字节填成 a5，IOSB 也填 */
 static NTS sf_query(HANDLE h, ULONG cls, void *buf, ULONG len, IOSB *io)
@@ -59,16 +67,16 @@ static void sf_sizes_ask(HANDLE h, HANDLE sync_only, HANDLE data_only)
         SAY(id, "%08lX io=%08lX info=%llx after=%d", CODE(s), CODE(io.u.Status), HEX(io.Information), p[c->size] == 0xa5);
         s = sf_query(h, c->cls, b, c->size - 1, &io);
         snprintf(id, sizeof(id), "NtQueryInformationFile/%s_short", c->name);
-        SAY(id, "%08lX io_untouched=%d untouched=%d", CODE(s), io.u.Status == (NTS)0xa5a5a5a5, p[0] == 0xa5);
+        SAY(id, "%08lX io_untouched=%d untouched=%d", CODE(s), io.u.Status == (NTS)0xa5a5a5a5, sf_untouched(p, c->size - 1));
         s = sf_query(h, c->cls, b, c->size + 8, &io);
         snprintf(id, sizeof(id), "NtQueryInformationFile/%s_long", c->name);
         SAY(id, "%08lX info=%llx after=%d", CODE(s), HEX(io.Information), p[c->size] == 0xa5);
         s = sf_query(sync_only, c->cls, b, c->size, &io);
         snprintf(id, sizeof(id), "NtQueryInformationFile/%s_sync_only", c->name);
-        SAY(id, "%08lX untouched=%d", CODE(s), p[0] == 0xa5);
+        SAY(id, "%08lX untouched=%d", CODE(s), sf_untouched(p, c->size));
         s = sf_query(data_only, c->cls, b, c->size, &io);
         snprintf(id, sizeof(id), "NtQueryInformationFile/%s_read_data_only", c->name);
-        SAY(id, "%08lX untouched=%d", CODE(s), p[0] == 0xa5);
+        SAY(id, "%08lX untouched=%d", CODE(s), sf_untouched(p, c->size));
     }
 }
 
@@ -235,7 +243,7 @@ static void q_stat(void)
             s = sf_query(h, 18, b, lens[i], &io);
             snprintf(id, sizeof(id), "NtQueryInformationFile/all_%lu", (unsigned long)lens[i]);
             SAY(id, "%08lX io=%08lX info=%llx name_len_ok=%d first=%d after=%d", CODE(s), CODE(io.u.Status), HEX(io.Information),
-                sf_u32(p, SF_ALL_NAME) == name_len, p[0] != 0xa5, p[lens[i]] == 0xa5);
+                sf_u32(p, SF_ALL_NAME) == name_len, !sf_untouched(p, 8), p[lens[i]] == 0xa5);
         }
         s = sf_query(h, 18, b, SF_ALL_NAME + 4 + name_len, &io);
         SAY("NtQueryInformationFile/all_exact", "%08lX info_fits=%d after=%d", CODE(s), io.Information == SF_ALL_NAME + 4 + name_len,
@@ -262,7 +270,7 @@ static void q_stat(void)
         s = sf_query(h2, 18, b, 256, &io);
         SAY("NtQueryInformationFile/all_read_attributes_only", "%08lX io=%08lX", CODE(s), CODE(io.u.Status));
         s = sf_query(sync_only, 18, b, 256, &io);
-        SAY("NtQueryInformationFile/all_sync_only", "%08lX untouched=%d", CODE(s), p[0] == 0xa5);
+        SAY("NtQueryInformationFile/all_sync_only", "%08lX untouched=%d", CODE(s), sf_untouched(p, 104));
         s = sf_query(folder, 18, b, 256, &io);
         SAY("NtQueryInformationFile/all_folder", "%08lX position=%llx name_len_ok=%d", CODE(s), HEX(sf_u64(p, 80)), sf_u32(p, SF_ALL_NAME) > 0);
     }
@@ -286,7 +294,7 @@ static void q_stat(void)
             room = lens[i] > 18 ? lens[i] - 18 : 0;
             snprintf(id, sizeof(id), "NtQueryVolumeInformationFile/volume_%lu", (unsigned long)lens[i]);
             if (lens[i] < 24) {
-                SAY(id, "%08lX io_untouched=%d untouched=%d", CODE(s), io.u.Status == (NTS)0xa5a5a5a5, p[0] == 0xa5);
+                SAY(id, "%08lX io_untouched=%d untouched=%d", CODE(s), io.u.Status == (NTS)0xa5a5a5a5, sf_untouched(p, lens[i]));
                 continue;
             }
             SAY(id, "status_ok=%d io_ok=%d info_ok=%d serial_ok=%d label_len_ok=%d objects=%x creation_set=%d label_ok=%d",
