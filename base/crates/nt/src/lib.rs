@@ -8,6 +8,7 @@ pub mod atom;
 pub mod class;
 pub mod context;
 pub mod control;
+pub mod cursor;
 pub mod dib;
 pub mod dos;
 pub mod duplicate;

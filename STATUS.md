@@ -425,3 +425,4 @@
 | 2026-12-15 | 主线：装组件、找 DXMT 出错的 25 句照用户的语言说（wine.install.*，keainie_wine::Words 交进 components::install_with），写死的中文 95 到 70 句 | [ADR 0213](docs/adr/0213-ui-text-in-replaceable-language-files.md) |
 | 2026-12-15 | 底座：系统参数 SystemParametersInfo、ForDpi 照真 Windows（消息字体 Segoe UI -12、ForDpi 照 DPI 乘除），子系统版本 6 以上的新程序窗口框和 SM_CXFRAME 照新的答；窗口 450 / 510 | [ADR 0285](docs/adr/0285-system-parameters.md) |
 | 2026-12-15 | 底座：出错框 MessageBoxW 能弹、有字、按钮能点；自带的 14 个类、找窗口、列窗口、GetWindow、桌面窗口照真 Windows；窗口 458 / 540 | [ADR 0286](docs/adr/0286-message-box.md) |
+| 2026-12-15 | 底座：光标和图标照真 Windows（系统光标、换光标、ShowCursor 计数、ClipCursor、DrawIconEx、WM_SETCURSOR），Mac 上换光标样子、关住时只收移动量、切走放开；窗口 508 / 614、Mac 输入 74 / 74 | [ADR 0287](docs/adr/0287-cursor-and-icon.md) |

@@ -14,6 +14,7 @@ use base_nt::paint::{color, pixel, uses_pattern, uses_source};
 
 use super::*;
 
+mod icon;
 mod line;
 mod stretch;
 mod text;
@@ -65,9 +66,9 @@ pub(super) struct Dib {
 fn mono_pixel(p: u32) -> u32 {
     let sum = (p & 0xff) + (p >> 8 & 0xff) + (p >> 16 & 0xff);
     if sum >= 383 {
-        0xffff_ffff
+        0x00ff_ffff
     } else {
-        0xff00_0000
+        0
     }
 }
 
@@ -196,8 +197,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         dib.bits + line as u64 * dib.stride as u64 + left as u64 * u64::from(dib.bpp / 8)
     }
 
-    /// DIB 里 `r` 的像素放进 `out`（先清空；32 位、24 位：B、G、R 各一个字节，32 位多一个不用的）。
-    /// 32 位的和画面的像素一样摆（Mac、Windows 都是小端），整行直接读进 `out`，再把不用的那个字节写成 0xFF
+    /// DIB 里 `r` 的像素放进 `out`（先清空；32 位、24 位：B、G、R 各一个字节，32 位多一个 alpha）。
+    /// 32 位的和画面的像素一样摆（Mac、Windows 都是小端），整行直接读进 `out`，最高字节原样留着（ADR 0287）
     fn dib_read(&self, dib: &Dib, r: Rect, out: &mut Vec<u32>) {
         let (w, h) = (r.width().max(0) as usize, r.height().max(0) as usize);
         out.clear();
@@ -211,7 +212,6 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                     line.fill(0);
                 }
             }
-            out.iter_mut().for_each(|p| *p |= 0xff00_0000);
             return;
         }
         let size = usize::from(dib.bpp / 8);
@@ -221,18 +221,15 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             if !self.memory.read(Self::dib_at(dib, row, r.left), &mut line) {
                 line.fill(0);
             }
-            out.extend(
-                line.chunks_exact(size)
-                    .map(|c| 0xff00_0000 | u32::from(c[0]) | u32::from(c[1]) << 8 | u32::from(c[2]) << 16),
-            );
+            out.extend(line.chunks_exact(size).map(|c| u32::from(c[0]) | u32::from(c[1]) << 8 | u32::from(c[2]) << 16));
         }
     }
 
-    /// 把像素写回 DIB 的 `r`：32 位的不用的那个字节写 0（真 Windows 的 Window/memdc_dib；`pixels` 会被改成写进去的样子）
+    /// 把像素写回 DIB 的 `r`：32 位的最高字节照写（GDI 画的是 0，真 Windows 的 Window/memdc_dib；SRCCOPY 拷来的 alpha 留着，
+    /// Window/draw_alpha_image）
     fn dib_write(&self, dib: &Dib, r: Rect, pixels: &mut [u32]) {
         let (size, w) = (usize::from(dib.bpp / 8), r.width().max(0) as usize);
         if dib.bpp == 32 {
-            pixels.iter_mut().for_each(|p| *p &= 0x00ff_ffff);
             for (n, row) in (r.top..r.bottom).enumerate() {
                 let line = &pixels[n * w..n * w + w];
                 // 安全：同 dib_read
@@ -371,14 +368,16 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 let p = match bpp {
                     1 => {
                         if line[x / 8] >> (7 - x % 8) & 1 == 1 {
-                            0xffff_ffff
+                            0x00ff_ffff
                         } else {
-                            0xff00_0000
+                            0
                         }
                     }
+                    // 32 位的第四个字节是 alpha，带 alpha 的图标靠它（ADR 0287）
+                    32 => u32::from_le_bytes(line[x * 4..x * 4 + 4].try_into().unwrap_or_default()),
                     _ => {
                         let c = &line[x * (bpp as usize / 8)..];
-                        0xff00_0000 | u32::from(c[0]) | u32::from(c[1]) << 8 | u32::from(c[2]) << 16
+                        u32::from(c[0]) | u32::from(c[1]) << 8 | u32::from(c[2]) << 16
                     }
                 };
                 surface.pixels[y * width as usize + x] = p;
@@ -608,7 +607,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             }
             (false, true) => {
                 let back = pixel(self.attr_color(src, crate::wine::dc_attr::BACKGROUND_COLOR)) & 0x00ff_ffff;
-                source.iter_mut().for_each(|p| *p = if *p & 0x00ff_ffff == back { 0xffff_ffff } else { 0xff00_0000 });
+                source.iter_mut().for_each(|p| *p = if *p & 0x00ff_ffff == back { 0x00ff_ffff } else { 0 });
             }
             _ => {}
         }
@@ -626,13 +625,14 @@ mod tests {
 
     #[test]
     fn mono_keeps_black_and_white() {
-        assert_eq!(mono_pixel(pixel(0xff_ffff)), 0xffff_ffff);
-        assert_eq!(mono_pixel(pixel(0)), 0xff00_0000);
-        assert_eq!(mono_pixel(pixel(0x1e140a)), 0xff00_0000);
-        assert_eq!(mono_pixel(pixel(0xc8c8c8)), 0xffff_ffff);
-        assert_eq!(mono_pixel(pixel(0x7f8080)), 0xffff_ffff, "383");
-        assert_eq!(mono_pixel(pixel(0x7f7f7f)), 0xff00_0000, "381");
-        assert_eq!(mono_pixel(pixel(0x00ff00)), 0xff00_0000, "纯绿离黑近");
-        assert_eq!(mono_pixel(pixel(0x00ffff)), 0xffff_ffff, "黄离白近");
+        let (white, black) = (pixel(0xff_ffff), pixel(0));
+        assert_eq!(mono_pixel(pixel(0xff_ffff)), white);
+        assert_eq!(mono_pixel(pixel(0)), black);
+        assert_eq!(mono_pixel(pixel(0x1e140a)), black);
+        assert_eq!(mono_pixel(pixel(0xc8c8c8)), white);
+        assert_eq!(mono_pixel(pixel(0x7f8080)), white, "383");
+        assert_eq!(mono_pixel(pixel(0x7f7f7f)), black, "381");
+        assert_eq!(mono_pixel(pixel(0x00ff00)), black, "纯绿离黑近");
+        assert_eq!(mono_pixel(pixel(0x00ffff)), white, "黄离白近");
     }
 }

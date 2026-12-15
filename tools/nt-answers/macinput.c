@@ -11,6 +11,8 @@
 // 关以前按两次 F11（ADR 0280）：照程序切无边框全屏的常见写法（GetWindowPlacement 记下位置、GetMonitorInfo 拿显示器的矩形、
 // SetWindowLong 去掉 WS_OVERLAPPEDWINDOW、SetWindowPos 盖满屏带 SWP_FRAMECHANGED）切过去，再切回来；
 // 脚本的 frame 读 Mac 窗口的样式、盖没盖满屏、程序的 presentationOptions（盖满屏时藏起菜单栏和 Dock）。
+// 再按 F 把光标关在客户区 (10,10)-(110,60) 里、藏起来（ClipCursor、ShowCursor，ADR 0287），脚本造只带移动量的鼠标事件，
+// 光标要夹在那块里（右下不含）；按 G 打光标在哪、关在哪，放开、显示。
 //
 // 编译（mingw-w64）：x86_64-w64-mingw32-gcc -O2 -Wall -Wextra -o macinput.exe macinput.c -luser32
 #define WIN32_LEAN_AND_MEAN
@@ -67,6 +69,22 @@ static void toggle_full(HWND hwnd) {
     }
 }
 
+// 关光标（ADR 0287）：F 关、藏；G 打在哪、关在哪（客户区坐标），放开、显示
+static void clip(BOOL on) {
+    POINT at;
+    RECT r;
+    if (on) {
+        SetRect(&r, origin.x + 10, origin.y + 10, origin.x + 110, origin.y + 60);
+        say("clip", "%d hide=%d", ClipCursor(&r), ShowCursor(FALSE));
+        return;
+    }
+    GetCursorPos(&at);
+    GetClipCursor(&r);
+    say("clipped", "%ld,%ld in %ld,%ld,%ld,%ld", at.x - origin.x, at.y - origin.y, r.left - origin.x, r.top - origin.y,
+        r.right - origin.x, r.bottom - origin.y);
+    say("unclip", "%d show=%d", ClipCursor(NULL), ShowCursor(TRUE));
+}
+
 static LRESULT CALLBACK proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam) {
     short x = (short)LOWORD(lparam), y = (short)HIWORD(lparam);
     switch (message) {
@@ -77,6 +95,8 @@ static LRESULT CALLBACK proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lpar
         say("key", "%04x:%x:%08lx", message, (unsigned)wparam, (unsigned long)lparam);
         if (message == WM_KEYDOWN && wparam == VK_F11)
             toggle_full(hwnd);
+        if (message == WM_KEYDOWN && (wparam == 'F' || wparam == 'G'))
+            clip(wparam == 'F');
         return 0;
     case WM_CHAR:
     case WM_SYSCHAR:

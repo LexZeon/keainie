@@ -20,6 +20,7 @@
  * 依据：文档「CreateWindowExW」「ShowWindow」「UpdateWindow」「DestroyWindow」「Window Messages」；
  * 环境（会话、窗口站、桌面）：「ProcessIdToSessionId」「GetUserObjectInformationW」「Window Stations」。
  * 原始输入（w_raw.h，ADR 0261）：注册、再注册、去掉、给错，读回来的表。
+ * 光标和图标（w_cursor.h，ADR 0287）：系统光标、自己建的、画出来的点、显示计数、换光标、关在一块里。
  * 20 秒还没完就自己退出（卡在等别的进程答消息时，不拖住整个工作流）。
  * 编译：answers.sh build-window <输出.exe> */
 #include <windows.h>
@@ -366,6 +367,7 @@ static void where(const char *name)
 #include "w_spi.h"
 #include "w_enum.h"
 #include "w_msgbox.h"
+#include "w_cursor.h"
 
 static DWORD WINAPI watchdog(void *p)
 {
@@ -381,6 +383,7 @@ int main(void)
     setvbuf(stdout, NULL, _IONBF, 0);
     if (wcsstr(GetCommandLineW(), L"--spi-child")) return spi_child(); /* w_spi.h 第二版开的子进程 */
     if (wcsstr(GetCommandLineW(), L"--msgbox-child")) return msgbox_child(); /* w_msgbox.h 开的子进程 */
+    if (wcsstr(GetCommandLineW(), L"--cursor-child")) return cursor_child(); /* w_cursor.h 开的子进程 */
     CloseHandle(CreateThread(NULL, 0, watchdog, NULL, 0, NULL));
 
     /* 在哪个会话、窗口站、桌面上；窗口站看不看得见（WSF_VISIBLE）；屏幕多大、几个显示器 */
@@ -502,6 +505,7 @@ int main(void)
     probe_builtin_classes();
     probe_enum();
     probe_msgbox();
+    probe_cursor();
     printf("END\tok\n");
     return 0;
 }

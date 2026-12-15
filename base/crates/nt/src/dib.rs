@@ -105,6 +105,8 @@ pub struct Decoder {
     masks: [u32; 3],
     /// 颜色表（1、4、8 位），已经是底座的像素
     palette: Vec<u32>,
+    /// 32 位 BI_RGB 的最高字节（alpha）原样留着（ADR 0287）；别的格式没有这个字节，是 0
+    alpha: bool,
 }
 
 impl Decoder {
@@ -123,17 +125,17 @@ impl Decoder {
             .0
             .iter()
             .take(info.colors as usize)
-            .map(|c| 0xff00_0000 | u32::from(c[0]) | u32::from(c[1]) << 8 | u32::from(c[2]) << 16)
+            .map(|c| u32::from(c[0]) | u32::from(c[1]) << 8 | u32::from(c[2]) << 16)
             .collect::<Vec<_>>();
         if palette.len() < info.colors as usize {
             return None;
         }
-        Some(Decoder { bpp: info.bpp, masks, palette })
+        Some(Decoder { bpp: info.bpp, masks, palette, alpha: info.bpp == 32 && info.compression == BI_RGB })
     }
 
     /// 一行（`line` 是内存里的那一行）从第 `left` 个像素起的 `count` 个，接在 `out` 后面
     pub fn row(&self, line: &[u8], left: usize, count: usize, out: &mut Vec<u32>) {
-        let entry = |i: usize| self.palette.get(i).copied().unwrap_or(0xff00_0000);
+        let entry = |i: usize| self.palette.get(i).copied().unwrap_or(0);
         match self.bpp {
             32 if self.masks == [0x00ff_0000, 0x0000_ff00, 0x0000_00ff] => {
                 out.extend(
@@ -141,7 +143,7 @@ impl Decoder {
                         .as_chunks::<4>()
                         .0
                         .iter()
-                        .map(|c| 0xff00_0000 | u32::from_le_bytes([c[0], c[1], c[2], 0])),
+                        .map(|c| u32::from_le_bytes([c[0], c[1], c[2], if self.alpha { c[3] } else { 0 }])),
                 );
             }
             24 => out.extend(
@@ -149,7 +151,7 @@ impl Decoder {
                     .as_chunks::<3>()
                     .0
                     .iter()
-                    .map(|c| 0xff00_0000 | u32::from(c[0]) | u32::from(c[1]) << 8 | u32::from(c[2]) << 16),
+                    .map(|c| u32::from(c[0]) | u32::from(c[1]) << 8 | u32::from(c[2]) << 16),
             ),
             16 | 32 => {
                 let size = usize::from(self.bpp / 8);
@@ -159,10 +161,7 @@ impl Decoder {
                     } else {
                         u32::from_le_bytes([c[0], c[1], c[2], c[3]])
                     };
-                    0xff00_0000
-                        | channel(v, self.masks[0]) << 16
-                        | channel(v, self.masks[1]) << 8
-                        | channel(v, self.masks[2])
+                    channel(v, self.masks[0]) << 16 | channel(v, self.masks[1]) << 8 | channel(v, self.masks[2])
                 }));
             }
             8 => out.extend(line[left..left + count].iter().map(|&b| entry(usize::from(b)))),
@@ -205,7 +204,7 @@ pub fn encode_row(bpp: u16, pixels: &[u32], line: &mut [u8]) {
     match bpp {
         32 => {
             for (c, &p) in line.as_chunks_mut::<4>().0.iter_mut().zip(pixels) {
-                c.copy_from_slice(&(p & 0x00ff_ffff).to_le_bytes());
+                c.copy_from_slice(&p.to_le_bytes());
             }
         }
         24 => {
@@ -261,11 +260,11 @@ mod tests {
         let mut out = Vec::new();
         let d32 = Decoder::new(&Info::parse(&header(2, 1, 32, BI_RGB, 0)).unwrap(), &[], &[]).unwrap();
         d32.row(&[0x30, 0xf0, 0x10, 0x55, 1, 2, 3, 4], 0, 2, &mut out);
-        assert_eq!(out, [0xff10_f030, 0xff03_0201], "不用的那个字节不管");
+        assert_eq!(out, [0x5510_f030, 0x0403_0201], "最高字节是 alpha，原样留着（ADR 0287）");
         out.clear();
         let d24 = Decoder::new(&Info::parse(&header(3, 1, 24, BI_RGB, 0)).unwrap(), &[], &[]).unwrap();
         d24.row(&[1, 2, 3, 4, 5, 6, 7, 8, 9, 0, 0, 0], 1, 2, &mut out);
-        assert_eq!(out, [0xff06_0504, 0xff09_0807]);
+        assert_eq!(out, [0x0006_0504, 0x0009_0807]);
         out.clear();
         let d16 = Decoder::new(&Info::parse(&header(2, 1, 16, BI_RGB, 0)).unwrap(), &[], &[]).unwrap();
         d16.row(
@@ -274,26 +273,26 @@ mod tests {
             2,
             &mut out,
         );
-        assert_eq!(out, [0xffff_ffff, 0xff00_00ff], "5-5-5，5 位的 31 是 255");
+        assert_eq!(out, [0x00ff_ffff, 0x0000_00ff], "5-5-5，5 位的 31 是 255");
         out.clear();
         let masks: Vec<u8> = [0xf800u32, 0x07e0, 0x001f].iter().flat_map(|m| m.to_le_bytes()).collect();
         let d565 = Decoder::new(&Info::parse(&header(1, 1, 16, BI_BITFIELDS, 0)).unwrap(), &masks, &[]).unwrap();
         d565.row(&0x07e0u16.to_le_bytes(), 0, 1, &mut out);
-        assert_eq!(out, [0xff00_ff00], "5-6-5 的绿");
+        assert_eq!(out, [0x0000_ff00], "5-6-5 的绿");
         out.clear();
         let table = [0, 0, 0, 0, 0xff, 0xff, 0xff, 0, 0x10, 0x20, 0x30, 0];
         let d1 = Decoder::new(&Info::parse(&header(10, 1, 1, BI_RGB, 2)).unwrap(), &[], &table).unwrap();
         d1.row(&[0b1010_0000, 0b0100_0000], 0, 10, &mut out);
-        assert_eq!(out[..3], [0xffff_ffff, 0xff00_0000, 0xffff_ffff]);
-        assert_eq!(out[9], 0xffff_ffff, "第 10 个在第二个字节的第二位");
+        assert_eq!(out[..3], [0x00ff_ffff, 0, 0x00ff_ffff]);
+        assert_eq!(out[9], 0x00ff_ffff, "第 10 个在第二个字节的第二位");
         out.clear();
         let d4 = Decoder::new(&Info::parse(&header(3, 1, 4, BI_RGB, 3)).unwrap(), &[], &table).unwrap();
         d4.row(&[0x21, 0x50], 0, 3, &mut out);
-        assert_eq!(out, [0xff30_2010, 0xffff_ffff, 0xff00_0000], "颜色表外面的当黑");
+        assert_eq!(out, [0x0030_2010, 0x00ff_ffff, 0], "颜色表外面的当黑");
         out.clear();
         let d8 = Decoder::new(&Info::parse(&header(2, 1, 8, BI_RGB, 3)).unwrap(), &[], &table).unwrap();
         d8.row(&[2, 1], 0, 2, &mut out);
-        assert_eq!(out, [0xff30_2010, 0xffff_ffff]);
+        assert_eq!(out, [0x0030_2010, 0x00ff_ffff]);
         assert!(
             Decoder::new(&Info::parse(&header(2, 1, 8, BI_RGB, 3)).unwrap(), &[], &table[..8]).is_none(),
             "颜色表不够"
@@ -306,8 +305,8 @@ mod tests {
         encode_row(24, &[0xff10_f030, 0xff37_dc28, 0xff3e_c840], &mut line);
         assert_eq!(line, [0x30, 0xf0, 0x10, 0x28, 0xdc, 0x37, 0x40, 0xc8, 0x3e, 0, 0, 0]);
         let mut line = [0x55u8; 8];
-        encode_row(32, &[0xff10_f030, 0xff00_0001], &mut line);
-        assert_eq!(line, [0x30, 0xf0, 0x10, 0, 1, 0, 0, 0]);
+        encode_row(32, &[0x0010_f030, 0x8000_0001], &mut line);
+        assert_eq!(line, [0x30, 0xf0, 0x10, 0, 1, 0, 0, 0x80], "最高字节照写");
         let mut line = [0u8; 4];
         encode_row(16, &[0xffff_ffff, 0xff00_00ff], &mut line);
         assert_eq!(line, [0xff, 0x7f, 0x1f, 0]);

@@ -295,6 +295,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 它建的窗口都没了（文档「DestroyWindow」：线程结束时系统销毁它建的窗口），不再发消息；前台是它的就谁都不是前台
     pub(super) fn thread_detach(&self) {
         let me = Self::thread_id();
+        self.pointer.forget_thread(me);
         let mut gone = self.windows.desktop_children(Some(me));
         gone.extend(
             self.windows

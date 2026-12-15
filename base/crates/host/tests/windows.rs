@@ -95,6 +95,17 @@ const CLASS_NAME: u32 = 0xa9;
 const INTERNAL_TEXT: u32 = 0xaa;
 const INIT_CLIENT: u32 = 0xab;
 const CLASS_INFO: u32 = 0xac;
+const ONE_PARAM: u32 = 0xad;
+const SET_CURSOR: u32 = 0xae;
+const GET_CURSOR: u32 = 0xaf;
+const SHOW_CURSOR: u32 = 0xb0;
+const CURSOR_INFO: u32 = 0xb1;
+const CLIP_CURSOR: u32 = 0xb2;
+const GET_CLIP_CURSOR: u32 = 0xb3;
+const SET_CURSOR_POS: u32 = 0xb4;
+const GET_CURSOR_POS: u32 = 0xb5;
+const DESTROY_CURSOR: u32 = 0xb6;
+const DRAW_ICON: u32 = 0xb7;
 const NOT_IMPLEMENTED: u32 = 0xC000_0002;
 
 const WS_OVERLAPPEDWINDOW: u64 = 0x00CF_0000;
@@ -377,6 +388,17 @@ fn names() -> std::collections::BTreeMap<u32, String> {
         (INTERNAL_TEXT, "NtUserInternalGetWindowText"),
         (INIT_CLIENT, "NtUserInitializeClientPfnArrays"),
         (CLASS_INFO, "NtUserGetClassInfoEx"),
+        (ONE_PARAM, "NtUserCallOneParam"),
+        (SET_CURSOR, "NtUserSetCursor"),
+        (GET_CURSOR, "NtUserGetCursor"),
+        (SHOW_CURSOR, "NtUserShowCursor"),
+        (CURSOR_INFO, "NtUserGetCursorInfo"),
+        (CLIP_CURSOR, "NtUserClipCursor"),
+        (GET_CLIP_CURSOR, "NtUserGetClipCursor"),
+        (SET_CURSOR_POS, "NtUserSetCursorPos"),
+        (GET_CURSOR_POS, "NtUserGetCursorPos"),
+        (DESTROY_CURSOR, "NtUserDestroyCursor"),
+        (DRAW_ICON, "NtUserDrawIconEx"),
     ]
     .into_iter()
     .map(|(n, s)| (n, s.to_string()))
@@ -2061,4 +2083,82 @@ fn finding_and_listing_follow_windows() {
     let mut got = [0xffffu16; 8];
     assert_eq!(ask(INTERNAL_TEXT, &[u64::from(a), got.as_mut_ptr() as u64, 8]), 5);
     assert_eq!(String::from_utf16_lossy(&got[..5]), "Hello");
+}
+
+/// 光标（ADR 0287）：换光标、显示计数、GetCursorInfo、关在一块里、删，照真 Windows 的 `Window/cursor_*`
+#[test]
+fn cursors_follow_windows() {
+    const ERROR_INVALID_CURSOR_HANDLE: u32 = 1402;
+    let _serial = one_at_a_time();
+    reset_answers();
+    let probe = Probe::new();
+    let ask = |n: u32, a: &[u64]| probe.ask(n, a);
+    let error_after = |n: u32, a: &[u64]| {
+        probe.teb_last_error_clear();
+        (ask(n, a), probe.last_error())
+    };
+    // NtUserCallOneParam(0, CreateCursorIcon)：一个空的光标
+    let cursor = u64::from(ask(ONE_PARAM, &[0, u64::from(wine::ONE_PARAM_CREATE_CURSOR_ICON)]));
+    assert_eq!(cursor & 1, 1, "光标的句柄低位是奇数");
+
+    // 换光标：答原来的；认不得的答 0、1402，不换；NULL 是不显示
+    ask(SET_CURSOR, &[cursor]);
+    assert_eq!(u64::from(ask(GET_CURSOR, &[])), cursor);
+    assert_eq!(error_after(SET_CURSOR, &[0x1234]), (0, ERROR_INVALID_CURSOR_HANDLE));
+    assert_eq!(u64::from(ask(GET_CURSOR, &[])), cursor);
+    assert_eq!(u64::from(ask(SET_CURSOR, &[0])), cursor);
+    assert_eq!(ask(GET_CURSOR, &[]), 0);
+
+    // 显示计数：从 0 起，答新的
+    let counts: Vec<i32> = [0, 0, 1, 1, 1, 0, 0, 1].iter().map(|&show| ask(SHOW_CURSOR, &[show]) as i32).collect();
+    assert_eq!(counts, [-1, -2, -1, 0, 1, 0, -1, 0]);
+
+    // GetCursorInfo：cbSize 不是 24 答 0、87；位置和 GetCursorPos 一样
+    let mut info = [0u8; 24];
+    assert_eq!(error_after(CURSOR_INFO, &[info.as_mut_ptr() as u64]), (0, 87));
+    info[0..4].copy_from_slice(&28u32.to_le_bytes());
+    assert_eq!(error_after(CURSOR_INFO, &[info.as_mut_ptr() as u64]), (0, 87));
+    info[0..4].copy_from_slice(&24u32.to_le_bytes());
+    assert_eq!(ask(CURSOR_INFO, &[info.as_mut_ptr() as u64]), 1);
+    let word = |b: &[u8], at: usize| u32::from_le_bytes(b[at..at + 4].try_into().unwrap());
+    assert_eq!(word(&info, 4), 1, "计数不小于 0：CURSOR_SHOWING");
+    let mut at = [0u8; 8];
+    assert_eq!(ask(GET_CURSOR_POS, &[at.as_mut_ptr() as u64]), 1);
+    assert_eq!(&info[16..24], &at[..]);
+
+    // 关在 (10,20)-(110,220) 里：右下不含，关住时光标马上挪进去（Window/cursor_clip）
+    let rect = |r: [i32; 4]| -> Vec<u8> { r.iter().flat_map(|v| v.to_le_bytes()).collect() };
+    let clip = rect([10, 20, 110, 220]);
+    assert_eq!(ask(CLIP_CURSOR, &[clip.as_ptr() as u64]), 1);
+    let position = || {
+        let mut at = [0u8; 8];
+        ask(GET_CURSOR_POS, &[at.as_mut_ptr() as u64]);
+        (word(&at, 0) as i32, word(&at, 4) as i32)
+    };
+    let p = position();
+    assert!((10..110).contains(&p.0) && (20..220).contains(&p.1));
+    for (to, want) in [((0, 0), (10, 20)), ((500, 500), (109, 219)), ((50, 60), (50, 60)), ((110, 220), (109, 219))] {
+        ask(SET_CURSOR_POS, &[to.0 as u64, to.1 as u64]);
+        assert_eq!(position(), want, "挪到 {to:?}");
+    }
+    let mut got = [0u8; 16];
+    assert_eq!(ask(GET_CLIP_CURSOR, &[got.as_mut_ptr() as u64]), 1);
+    assert_eq!(got.to_vec(), clip);
+    assert_eq!(error_after(GET_CLIP_CURSOR, &[0]), (0, 998));
+    // 左大于右的放开（2022）
+    let reversed = rect([200, 200, 100, 100]);
+    assert_eq!(ask(CLIP_CURSOR, &[reversed.as_ptr() as u64]), 1);
+    ask(GET_CLIP_CURSOR, &[got.as_mut_ptr() as u64]);
+    assert_ne!(got.to_vec(), clip);
+    ask(SET_CURSOR_POS, &[500, 500]);
+    assert_eq!(position(), (500, 500));
+    assert_eq!(ask(CLIP_CURSOR, &[0]), 1);
+
+    // 画认不得的图标：0、1402
+    assert_eq!(error_after(DRAW_ICON, &[0, 0, 0, 0x1234, 0, 0, 0, 0, 3]), (0, ERROR_INVALID_CURSOR_HANDLE));
+
+    // 删：第二次答 0、1402，删了的不能再换上
+    assert_eq!(ask(DESTROY_CURSOR, &[cursor, 0]), 1);
+    assert_eq!(error_after(DESTROY_CURSOR, &[cursor, 0]), (0, ERROR_INVALID_CURSOR_HANDLE));
+    assert_eq!(error_after(SET_CURSOR, &[cursor]), (0, ERROR_INVALID_CURSOR_HANDLE));
 }

@@ -194,7 +194,7 @@ impl Plot {
     #[inline]
     pub fn mix(&self, old: u32, pixel: u32) -> u32 {
         match self.rop {
-            0xf0 => 0xff00_0000 | pixel,
+            0xf0 => pixel & 0x00ff_ffff,
             rop => ternary(rop, pixel, 0, old),
         }
     }
@@ -234,7 +234,7 @@ impl Plot {
             let (o, n) = ((old >> shift) & 0xff, (new >> shift) & 0xff);
             ((o * (255 - a) + n * a + 127) / 255) << shift
         };
-        0xff00_0000 | channel(16) | channel(8) | channel(0)
+        channel(16) | channel(8) | channel(0)
     }
 
     /// 画字的一点（DC 坐标），盖住 `cover`/255；0 的、在能画的那块外面的不画。和上一点同一行、挨着、一样的接上去

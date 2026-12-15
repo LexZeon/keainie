@@ -591,10 +591,21 @@
     同一条线程的小程序在底座上：出错框居中、标题和按钮的字都在、点取消 ESC 回车都答对（MB_OK 发 WM_CLOSE 答 2，借来的 user32 的按钮是 ID 1）。
     窗口 450 / 510 → 458 / 540（新对 8 道，没有新错），别的分数不变。**过关线只过了一半**：能弹、有字、能点、答对；画出来没核对——按钮、Static 画的时候要的
     区域和裁剪、画笔、图标还没有，屏幕也锁着读不回 Mac 窗口。
-    **下一轮：底座，这一组第三轮，光标和图标**：`LoadCursor(NULL, IDC_ARROW)` 走 `NtUserFindExistingCursorIcon`、`NtUserCallOneParam` 的 CreateCursorIcon、
-    `NtUserSetCursorIconData`，底座一个都没有：自带的类光标是 0（12 个 `builtin_*` 差的就是它），出错框的图标画不出来，`SetCursor`、`GetCursor` 也空着。
-    先出题（`w_cursor.h`：系统光标几个 IDC_ 的句柄同不同、LR_SHARED 两次是不是同一个、GetIconInfo 的大小和热点、CreateIconIndirect、DestroyIcon 系统光标答什么、
-    DrawIconEx 画出来的点），再做句柄和数据；Mac 上换光标的样子（NSCursor）一起做。
+    **这一组第三轮：光标和图标**（[ADR 0287](adr/0287-cursor-and-icon.md)，顾问补的藏光标、关住光标一起做）：`w_cursor.h` 两版
+    （18 个系统光标的装法和形状、删、CreateIconIndirect、CopyIcon、DrawIconEx 13 种、SetCursor、ShowCursor、GetCursorInfo、ClipCursor 和子进程、WM_SETCURSOR）。
+    看出来的规矩：ShowCursor 计数每条线程自己的、从 0 起；新线程的光标是 IDC_WAIT；GetCursorInfo 的 cbSize 必须 24；ClipCursor 右下不含、先裁到屏幕、反的放开，
+    **前台换到别的进程、关的进程退出时放开**，销毁窗口、同进程换前台、最小化都不放；DrawIconEx 预乘 alpha 照 来源 + 目标 × (255 − a) / 255，
+    DI_MASK、DI_IMAGE 的光栅操作；WM_SETCURSOR 边框各给调整大小的光标；系统光标的模块是「user32」；**GDI 画的像素最高字节写 0**（底座以前写 0xff）。
+    底座：`base_nt::cursor`（光标表、每条线程的光标和计数、关在哪、画图标、做成 Mac 图），宿主 `calls/cursor.rs` 13 个调用、`DrawIconEx`；
+    Mac 那边 `cocoa/cursor.rs`：Mac 自带有的用 NSCursor（斜的两种用 macOS 15 的调整大小光标），别的用程序的图，藏起来是透明的，只在我们窗口内容上换；
+    关住时 `CGAssociateMouseAndMouseCursorPosition(false)` 只收移动量、底座夹好再 `CGWarpMouseCursorPosition`，**切走马上接回去、放开**。
+    Mac 输入题加关住、藏、三次移动量、放开一段。窗口 458 / 540 → 508 / 614（新对 50 道，没有新错），Mac 输入 62 / 62 → 74 / 74，别的分数不变。
+    **这一组底座 3 轮做完**：过关线「MessageBoxW 出错框有字、按钮能点」能弹、有字、能点、答对，图标也有了；画出来还没对过（区域和裁剪、ExtCreatePen 还没有），屏幕锁着。
+    **下一轮：主线**（这一组的第五轮，写五轮复盘）。照下面「下一个主线轮」：屏幕不锁先做 B119 实测；锁着就接着搬写死的中文（还剩 70 句：
+    装运行时出错 `install.rs` 37、准备环境和启动出错 `lib.rs` 31、`keainie_core::runtime` 2），第一条命令 `python3 -I tools/locale-move/left.py`。
+    **再下一组底座**：区域和裁剪（`CreateRectRgn`、`ExtSelectClipRgn`、`IntersectClipRect`、`GetRandomRgn`）、`ExtCreatePen`、`GetSysColorPen`、`SetCapture`，
+    把出错框画出来读回对一遍；第一条命令先看窗口题还没做的清单（整轮检查输出文件夹里的 `window.todo`）。
+    过关用 Mac 输入题：锁住以后造鼠标移动（用假输入，不挪用户的真光标），读回 WM_INPUT、WM_MOUSEMOVE 的增量。
     第一条命令：`grep -n "FindExistingCursorIcon\|CreateCursorIcon\|SetCursorIconData" ~/.keainie/build/wine-cx/src/wine/dlls/user32/cursoricon.c | head`。
     再下一轮主线（3 轮底座配 1 轮主线），之后底座：区域和裁剪（CreateRectRgn、ExtSelectClipRgn、IntersectClipRect、GetRandomRgn）、ExtCreatePen、GetSysColorPen、
     鼠标捕获（SetCapture），然后 Mac 输入题加一条「出错框有字、点确定关掉」当过关线的另一半。
@@ -765,6 +776,8 @@
 
 | 难点 | 卡在哪 | 排除了什么 | 下一步 |
 |---|---|---|---|
+| 系统光标是 Wine 的资源（2026-12-15，ADR 0287） | `Window/cursor_shape_*`、`cursor_sys_*`：形状、热点和 Windows 的不一样（箭头、帮助、禁止三个正好一样）；pin、person 借来的 user32 没有，IDC_SIZE、IDC_ICON Windows 答 NULL 我们有；LR_SHARED 要 48 的 Windows 给同一个、我们给新的（user32 在程序那一侧先挑大小再问）；不带 LR_SHARED 装系统光标 Windows 失败、我们成；`LoadImage(user32.dll, 32512, LR_SHARED)` Windows 和系统箭头不是同一个，借来的 user32 把 NULL 模块当 user32.dll 分不出来 | 排除「宿主改答案去凑」：大小、模块是 user32 在程序那一侧定的；排除打包 Windows 的光标文件（LEGAL） | 题里已打每个点的样子：照答案自己画一套光标资源（自己的文件、MIT）放进运行时；装法的几处给 Wine 的 user32 打补丁（`patches/wine`），先数游戏里用不用得到 |
+| 跨进程的光标状态（2026-12-15，ADR 0287） | `Window/cursor_clip_child_exit`、`cursor_clip_child_take`：子进程关住光标、前台换过去、子进程退出，底座的状态各进程一份，子进程要的 `NtOpenEvent` 也没有，两道都等到超时 | — | 先做 `NtOpenEvent`；关住的那块、前台在哪个进程放进各进程共用的地方（和以后的跨进程消息一起想） |
 | 借来的 user32 排的出错框和真 Windows 不一样（2026-12-15，ADR 0286） | `Window/msgbox_*`：MB_OK 的按钮真 Windows 是 ID 2、点了答 1，借来的是 ID 1，发 WM_CLOSE 答 2（真的答 1）；DM_GETDEFID 真的答默认按钮，借来的总是 1；对话框字体真的是 Segoe UI -11；大小、摆放算法不一样 | 排除「底座改系统调用的答案去凑」：这些都是 user32 在程序这一侧自己排的，系统调用答得再对也改不了 | 先数真程序里有多少看 MB_OK 的按钮 ID、返回值；要改就给 Wine 的 user32 打补丁（`patches/wine`，LGPL）照真 Windows 的模板和 DM_GETDEFID，或者以后换自己的 user32 |
 | ANSI 窗口的字（2026-12-15，ADR 0286） | DefWindowProcA 的 WM_SETTEXT、WM_GETTEXT 底座只照 ASCII 转，别的字节先照 Latin-1（说一声）；中文系统上的老程序（936）标题会乱 | — | 照 PEB 里的 ANSI 代码页（运行时带的 nls 文件）转；先出题问 936、1252 下 SetWindowTextA、GetWindowTextA 的字节 |
 | 等待测试偶发少数（2026-12-15，ADR 0286 那一轮） | `wait_all_whole` 的 `all_never_puts_back_what_it_took`：整个工作区一起跑、机器负载 5.5 时 arm 上错一次，「变了」的次数比设的次数少（断言消息里的减法溢出）；单独跑 5 次都过 | 排除这一轮的改动（没碰等待；r336、r337 的整轮检查都过） | 看两次 set 挨得很近时 generation 会不会只加一次；先把断言消息里的减法改成有符号的，打出差多少 |
@@ -945,6 +958,9 @@
 - 2026-12-15（出错框轮，ADR 0286，新一组第二轮）：上层功能（出错框）先写个十几行的小程序，在同一条线程里用定时器回调去看、去点，
   在底座上反复跑、照「还没做」的清单一批批补（这一轮跑了七遍，补了四十来个调用，从答 -1 到能弹能点），别的线程才问得到的东西不挡路；
   用 Python 改代码时 old 串一律先 `assert count == 1` 再替换，不用 `index` 找位置（这一轮 `index` 配到了 `Probe::new` 里同样的一行，把测试文件中间吃掉一大段，从 HEAD 重来）。
+- 2026-12-15（光标轮，ADR 0287，新一组第三轮）：题打出来的「状态」先想想跟不跟着跑题的机器走（CURSORINFO 的标志在没有鼠标的 CI 机器上一直是 2），
+  这种不进题；两版只有一版能信的（2025 那台 SetCursorPos 不起作用）照能信的那版写、在 ADR 里写明。Mac 那边要碰真光标的（挪、断开、换样子）一律经
+  `touches_real_cursor()` 一个开关，造假输入、不开窗口时都不碰，Mac 输入题就能在用户用着电脑时照样跑。
 
 ## 每轮规矩
 - 每轮开头先看上一次推送的 CI：`gh run list -b main -L 3`，ci、smoke 红的先修再干新活（顾问 2026-12-14：ci 红了 30 来个提交没人发现，ADR 0235「后来」）；没分到机器的由 `requeue.yml` 自动再排（ADR 0031「后来」），answers-probe 分支探题时的红不用管。

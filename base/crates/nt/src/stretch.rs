@@ -165,7 +165,7 @@ pub fn stretch(source: &[u32], x: Axis, y: Axis, mode: u16, part: Rect, out: &mu
             let mut pixels = lines.clone().flat_map(|line| line[left..right].iter().copied());
             let p = match mode {
                 BLACKONWHITE => pixels.fold(0xffff_ffff, |a, p| a & p),
-                WHITEONBLACK => pixels.fold(0xff00_0000, |a, p| a | p),
+                WHITEONBLACK => pixels.fold(0, |a, p| a | p),
                 _ => {
                     let (mut sum, mut n) = ([0u64; 3], 0u64);
                     for p in pixels.by_ref() {
@@ -178,7 +178,7 @@ pub fn stretch(source: &[u32], x: Axis, y: Axis, mode: u16, part: Rect, out: &mu
                     (sum[0] / n) as u32 | ((sum[1] / n) as u32) << 8 | ((sum[2] / n) as u32) << 16
                 }
             };
-            out.push(p | 0xff00_0000);
+            out.push(p);
         }
     }
 }
@@ -288,11 +288,11 @@ mod tests {
         // HALFTONE 4→1 是四点的平均（Window/stretch_halftone：60556B）
         let four = Axis { from: 4, to: 1, flip: false };
         stretch(&source, four, y, HALFTONE, Rect { left: 0, top: 0, right: 1, bottom: 1 }, &mut out);
-        assert_eq!(out, [0xff6b_5560]);
+        assert_eq!(out, [0x006b_5560], "平均出来的最高字节是 0");
         // HALFTONE 两点合一点是平均、往下取整（Window/stretch_shrink 的 4）
         let two = Axis { from: 2, to: 1, flip: false };
         stretch(&source[..2], two, y, HALFTONE, Rect { left: 0, top: 0, right: 1, bottom: 1 }, &mut out);
-        assert_eq!(out, [0xff96_697f]);
+        assert_eq!(out, [0x0096_697f]);
         // 只要一部分：放大两倍以后的第 1～2 点
         let up = Axis { from: 4, to: 8, flip: false };
         stretch(&source, up, y, COLORONCOLOR, Rect { left: 1, top: 0, right: 3, bottom: 1 }, &mut out);

@@ -133,8 +133,14 @@ pub enum Fill {
 
 /// 文档「Ternary Raster Operations」：光栅操作 `rop`（rop 的第 16～23 位）用图案 `p`、来源 `s`、目标 `d` 算出来的像素。
 /// `rop` 的第 i 位是 P、S、D 那一位分别是 i 的第 2、1、0 位时答的（PATCOPY 0xF0、SRCCOPY 0xCC、DSTINVERT 0x55 就是这么来的）；
-/// 每一位单独算，所以对整个像素一起算就行。答的像素不用的那个字节是 0xFF
+/// 每一位单独算，所以对整个像素一起算就行。
+///
+/// 最高那个字节（32 位位图里 Windows 叫它保留的、带 alpha 的图标拿它放 alpha）照真 Windows（ADR 0287，`Window/draw_*`）：
+/// SRCCOPY 原样拷过去，别的操作写 0
 pub fn ternary(rop: u8, p: u32, s: u32, d: u32) -> u32 {
+    if rop == 0xcc {
+        return s;
+    }
     let mut out = 0u32;
     for i in 0..8u8 {
         if rop >> i & 1 == 1 {
@@ -142,7 +148,7 @@ pub fn ternary(rop: u8, p: u32, s: u32, d: u32) -> u32 {
             out |= pick(4, p) & pick(2, s) & pick(1, d);
         }
     }
-    0xff00_0000 | out & 0x00ff_ffff
+    out & 0x00ff_ffff
 }
 
 /// 光栅操作要不要来源：S 那一位换一下答的有没有变（BitBlt 不给来源 DC 时，要来源的做不了）
@@ -155,10 +161,11 @@ pub fn uses_pattern(rop: u8) -> bool {
     (rop ^ rop >> 4) & 0x0f != 0
 }
 
-/// COLORREF（0x00BBGGRR）换成画面里的一个像素（内存里 B、G、R、不用，小端读成 0xFFRRGGBB）
+/// COLORREF（0x00BBGGRR）换成画面里的一个像素（内存里 B、G、R、最高字节，小端读成 0x00RRGGBB）。
+/// 最高字节和 32 位 DIB 里的那个字节一样：GDI 画的是 0，程序给的数据原样留着（ADR 0287）；Mac 那边显示时不看它
 pub fn pixel(color: u32) -> u32 {
     let (r, g, b) = (color & 0xff, (color >> 8) & 0xff, (color >> 16) & 0xff);
-    0xff00_0000 | r << 16 | g << 8 | b
+    r << 16 | g << 8 | b
 }
 
 /// 顶层窗口客户区的画面
@@ -226,8 +233,8 @@ impl Surface {
             let from = if need { &source[n * w..n * w + w] } else { &[][..] };
             match rop {
                 // 最常见的两种直接拷、直接涂
-                0xcc => line.iter_mut().zip(from).for_each(|(d, &s)| *d = 0xff00_0000 | s),
-                0xf0 => line.fill(0xff00_0000 | pattern),
+                0xcc => line.copy_from_slice(from),
+                0xf0 => line.fill(pattern & 0x00ff_ffff),
                 _ => {
                     for (i, d) in line.iter_mut().enumerate() {
                         *d = ternary(rop, pattern, if need { from[i] } else { 0 }, *d);
@@ -271,10 +278,10 @@ impl Surface {
             let line = &mut self.pixels[row * width + r.left as usize..row * width + r.right as usize];
             match fill {
                 Fill::Color(color) => line.fill(pixel(color)),
-                Fill::Invert => line.iter_mut().for_each(|p| *p = 0xff00_0000 | !*p & 0x00ff_ffff),
+                Fill::Invert => line.iter_mut().for_each(|p| *p = !*p & 0x00ff_ffff),
                 Fill::Xor(color) => {
-                    let x = pixel(color) & 0x00ff_ffff;
-                    line.iter_mut().for_each(|p| *p ^= x);
+                    let x = pixel(color);
+                    line.iter_mut().for_each(|p| *p = (*p ^ x) & 0x00ff_ffff);
                 }
             }
         }
@@ -401,8 +408,11 @@ mod tests {
         assert_eq!(low(ternary(0x5a, p, s, d)), low(p ^ d), "PATINVERT");
         assert_eq!(low(ternary(0xc0, p, s, d)), low(p & s), "MERGECOPY");
         assert_eq!(low(ternary(0xbb, p, s, d)), low(!s | d), "MERGEPAINT");
-        assert_eq!(ternary(0x00, p, s, d), 0xff00_0000, "BLACKNESS");
-        assert_eq!(ternary(0xff, p, s, d), 0xffff_ffff, "WHITENESS");
+        assert_eq!(ternary(0x00, p, s, d), 0, "BLACKNESS");
+        assert_eq!(ternary(0xff, p, s, d), 0x00ff_ffff, "WHITENESS");
+        // 最高字节：SRCCOPY 原样拷，别的写 0（Window/draw_alpha_image、draw_normal）
+        assert_eq!(ternary(0xcc, p, 0x8011_2233, d), 0x8011_2233);
+        assert_eq!(ternary(0x66, p, 0x8011_2233, 0x4000_0000) >> 24, 0);
         assert!(uses_source(0xcc) && uses_source(0x66) && !uses_source(0xf0) && !uses_source(0x55) && !uses_source(0));
         assert!(uses_pattern(0xf0) && uses_pattern(0x5a) && !uses_pattern(0xcc) && !uses_pattern(0x55));
     }
@@ -421,7 +431,7 @@ mod tests {
         assert_eq!(s.color_at(3, 0), Some(0x112233));
         assert!(!s.blt(rect(3, 2, 5, 3), &[0; 2], 0, 0xcc), "出了画面");
         assert!(!s.blt(rect(0, 2, 2, 3), &[0], 0, 0xcc), "来源不够");
-        assert_eq!(s.read(rect(2, 0, 9, 2)), vec![pixel(0x112233), pixel(0x112233), pixel(0x00ff00), 0xff00_0000]);
+        assert_eq!(s.read(rect(2, 0, 9, 2)), vec![pixel(0x112233), pixel(0x112233), pixel(0x00ff00), 0]);
     }
 
     #[test]
@@ -468,7 +478,7 @@ mod tests {
         assert_eq!(s.color_at(1, 1), Some(0x00_00ff), "红");
         assert_eq!(s.color_at(3, 1), Some(0x00_00ff));
         assert_eq!(s.color_at(0, 1), Some(0xff_ffff));
-        assert_eq!(s.pixels[5], 0xffff_0000, "内存里 B G R：红在第三个字节");
+        assert_eq!(s.pixels[5], 0x00ff_0000, "内存里 B G R：红在第三个字节");
         assert_eq!(s.take_dirty(), Some(rect(1, 1, 4, 2)), "裁到画面里");
         assert_eq!(s.take_dirty(), None);
         s.fill(rect(0, 0, 1, 1), Fill::Invert);

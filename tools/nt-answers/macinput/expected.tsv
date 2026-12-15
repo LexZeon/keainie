@@ -49,14 +49,26 @@ MacInput/42	key 0100:7a:00570001
 MacInput/43	full off 100,100 400x300
 MacInput/44	key 0101:7a:c0570001
 MacInput/frame	mask=f covers=0 level=0 options=0
-MacInput/45	command f060
-MacInput/46	close ok
-MacInput/state	shift=0000 menu=0001 a=0001 cursor=60,45
-MacInput/47	query 00000001
-MacInput/48	endsession 0:00000001
-MacInput/49	query 00000001
-MacInput/50	endsession 1:00000001
-MacInput/51	close ok
-MacInput/52	destroy ok
+MacInput/45	key 0100:46:00210001
+MacInput/46	clip 1 hide=-1
+MacInput/47	char 0102:66
+MacInput/48	key 0101:46:c0210001
+MacInput/49	mouse 0200:0:109,45
+MacInput/50	mouse 0200:0:10,10
+MacInput/51	mouse 0200:0:13,12
+MacInput/52	key 0100:47:00220001
+MacInput/53	clipped 13,12 in 10,10,110,60
+MacInput/54	unclip 1 show=0
+MacInput/55	char 0102:67
+MacInput/56	key 0101:47:c0220001
+MacInput/57	command f060
+MacInput/58	close ok
+MacInput/state	shift=0000 menu=0001 a=0001 cursor=13,12
+MacInput/59	query 00000001
+MacInput/60	endsession 0:00000001
+MacInput/61	query 00000001
+MacInput/62	endsession 1:00000001
+MacInput/63	close ok
+MacInput/64	destroy ok
 END	ok
 EXIT	0

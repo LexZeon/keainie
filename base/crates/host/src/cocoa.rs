@@ -332,7 +332,10 @@ extern "C" fn became_active(_delegate: Id, _selector: Id, _notification: Id) {
 extern "C" fn resigned_active(_delegate: Id, _selector: Id, _notification: Id) {
     if let Some(runtime) = runtime() {
         // 安全：同上
-        unsafe { apply_levels(runtime, false) }
+        unsafe {
+            apply_levels(runtime, false);
+            cursor::resigned();
+        }
     }
 }
 
@@ -1020,6 +1023,8 @@ struct Point {
 /// `kVK_ANSI_Q`（`Events.h`）：和 Command 一起是退出
 const QUIT_KEY: u16 = 0x0C;
 
+pub mod cursor;
+
 /// `NSEvent.h` 的 NSEventType
 mod event_type {
     pub const LEFT_DOWN: u64 = 1;
@@ -1146,6 +1151,7 @@ unsafe fn take_event(runtime: &Runtime, event: Id) -> bool {
             false
         }
         1..=7 | 25..=27 => {
+            let locked = cursor::locked();
             let (x, y) = screen_point(runtime, event);
             let button = match kind {
                 LEFT_DOWN | LEFT_UP => Some(Button::Left),
@@ -1160,9 +1166,16 @@ unsafe fn take_event(runtime: &Runtime, event: Id) -> bool {
                 }
                 (LEFT_UP | RIGHT_UP | OTHER_UP, Some(button)) => deliver(MacInput::Button { button, up: true, x, y }),
                 (LEFT_DOWN | RIGHT_DOWN | OTHER_DOWN | LEFT_UP | RIGHT_UP | OTHER_UP, None) => {}
-                // 挪、拖
+                // 挪、拖：光标关住时只交挪了多少（ADR 0287）
+                _ if locked => {
+                    let (dx, dy) = cursor::delta(runtime, event);
+                    if (dx, dy) != (0, 0) {
+                        deliver(MacInput::Delta { dx, dy });
+                    }
+                }
                 _ => deliver(MacInput::Move { x, y }),
             }
+            cursor::apply_here(runtime);
             true
         }
         SCROLL_WHEEL => {
@@ -1362,6 +1375,7 @@ unsafe fn post_fake_event(runtime: &Runtime, words: &[String]) {
     type ScrollEvent = unsafe extern "C" fn(*const c_void, u32, u32, i32) -> *mut c_void;
     type SetType = unsafe extern "C" fn(*mut c_void, u32);
     type SetFlags = unsafe extern "C" fn(*mut c_void, u64);
+    type SetField = unsafe extern "C" fn(*mut c_void, u32, i64);
     type Release = unsafe extern "C" fn(*const c_void);
     let find = |name: &CStr| libc::dlsym(libc::RTLD_DEFAULT, name.as_ptr());
     let functions = [
@@ -1371,12 +1385,13 @@ unsafe fn post_fake_event(runtime: &Runtime, words: &[String]) {
         c"CGEventSetType",
         c"CGEventSetFlags",
         c"CFRelease",
+        c"CGEventSetIntegerValueField",
     ]
     .map(find);
     if functions.iter().any(|f| f.is_null()) {
         return;
     }
-    let [keyboard, mouse, scroll, set_type, set_flags, release] = functions;
+    let [keyboard, mouse, scroll, set_type, set_flags, release, set_field] = functions;
     if words.len() == 1 && words[0] == "close" {
         press_close_buttons(runtime);
         return;
@@ -1428,6 +1443,16 @@ unsafe fn post_fake_event(runtime: &Runtime, words: &[String]) {
             let [Some(x), Some(y)] = [place.first(), place.get(1)].map(|w| w.and_then(|w| number(w))) else { return };
             // CoreGraphics 的屏幕坐标也从主屏左上角往下算，和 Windows 一样
             std::mem::transmute::<*mut c_void, MouseEvent>(mouse)(std::ptr::null(), kind, Point { x, y }, which)
+        }
+        ["delta", dx, dy] => {
+            // 光标关住时的挪（ADR 0287）：挪 5，位置随便给，kCGMouseEventDeltaX 4、kCGMouseEventDeltaY 5（`CGEventTypes.h`）
+            let (Some(dx), Some(dy)) = (number(dx), number(dy)) else { return };
+            let event = std::mem::transmute::<*mut c_void, MouseEvent>(mouse)(std::ptr::null(), 5, Point::default(), 0);
+            if !event.is_null() {
+                std::mem::transmute::<*mut c_void, SetField>(set_field)(event, 4, dx as i64);
+                std::mem::transmute::<*mut c_void, SetField>(set_field)(event, 5, dy as i64);
+            }
+            event
         }
         ["wheel", lines] => {
             let Some(lines) = number(lines) else { return };

@@ -116,6 +116,7 @@ const ATTRIBUTE_HANDLE_LIST: u64 = 0x2_000b;
 /// `NtCreateUserProcess` 的进程标志：把标了继承的句柄交给子进程（CreateProcess 的 bInheritHandles）。
 /// 号码照 Wine 的 include/winternl.h 的 PROCESS_CREATE_FLAGS_INHERIT_HANDLES
 const INHERIT_HANDLES: u32 = 0x4;
+mod cursor;
 mod find;
 mod paint;
 mod params;
@@ -292,6 +293,14 @@ pub struct Calls<H: Host, P> {
     keyboard: std::sync::Mutex<base_nt::input::Keyboard>,
     /// 光标在屏幕上的位置（ADR 0271）：GetCursorPos 答它，SetCursorPos、SendInput 挪它；Mac 的光标还没接
     cursor: std::sync::Mutex<(i32, i32)>,
+    /// 光标和图标（ADR 0287）
+    icons: base_nt::cursor::Icons,
+    /// 自带的类的系统光标装过了（[`Calls::load_builtin_cursors`]）
+    builtin_cursors: std::sync::atomic::AtomicBool,
+    /// 每条线程的光标和显示计数、关在哪（ADR 0287）
+    pointer: base_nt::cursor::Pointer,
+    /// Mac 上现在显示的光标（[`Calls::cursor_changed`] 的 key），一样的不再交给 Mac 那边
+    shown_cursor: std::sync::atomic::AtomicU64,
 }
 
 type Handler<H, P> = fn(&Calls<H, P>, &Arguments) -> Status;
@@ -461,6 +470,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             raw_input: std::sync::Mutex::new(base_nt::raw_input::Registry::default()),
             keyboard: std::sync::Mutex::new(base_nt::input::Keyboard::default()),
             cursor: std::sync::Mutex::new((0, 0)),
+            icons: base_nt::cursor::Icons::new(),
+            builtin_cursors: std::sync::atomic::AtomicBool::new(false),
+            pointer: base_nt::cursor::Pointer::new(),
+            shown_cursor: std::sync::atomic::AtomicU64::new(u64::MAX),
             queues: std::sync::Mutex::new(std::collections::HashMap::new()),
             queue_changed: std::sync::Condvar::new(),
             session: std::sync::Mutex::new(None),
@@ -654,6 +667,19 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             "NtUserGetKeyState" => Self::key_state,
             "NtUserGetAsyncKeyState" => Self::async_key_state,
             "NtUserGetKeyboardState" => Self::keyboard_state,
+            "NtUserSetCursorIconData" => Self::set_cursor_icon_data,
+            "NtUserFindExistingCursorIcon" => Self::find_existing_cursor_icon,
+            "NtUserGetIconSize" => Self::get_icon_size,
+            "NtUserGetIconInfo" => Self::get_icon_info,
+            "NtUserGetCursorFrameInfo" => Self::get_cursor_frame_info,
+            "NtUserDestroyCursor" => Self::destroy_cursor,
+            "NtUserSetCursor" => Self::set_cursor,
+            "NtUserGetCursor" => Self::get_cursor,
+            "NtUserShowCursor" => Self::show_cursor,
+            "NtUserGetCursorInfo" => Self::get_cursor_info,
+            "NtUserClipCursor" => Self::clip_cursor,
+            "NtUserGetClipCursor" => Self::get_clip_cursor,
+            "NtUserDrawIconEx" => Self::draw_icon_ex,
             "NtUserGetCursorPos" => Self::cursor_pos,
             "NtUserSetCursorPos" => Self::set_cursor_pos,
             "NtGdiDeleteObjectApp" => Self::gdi_delete_object,
@@ -1912,6 +1938,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 procedure: u64::from_le_bytes(table[at..at + 8].try_into().unwrap()),
                 window_extra: builtin.window_extra,
                 background: builtin.background,
+                // 先记系统光标的号，第一次要时换成句柄（[`Self::load_builtin_cursors`]，ADR 0287）
+                cursor: u64::from(builtin.cursor),
                 ..Fields::default()
             };
             let registration = Registration {
@@ -1962,6 +1990,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
         let code = a.get(1) as u32;
         match code {
+            crate::wine::ONE_PARAM_CREATE_CURSOR_ICON => self.create_cursor_icon(a.get(0) as u32 != 0),
             crate::wine::ONE_PARAM_GET_SYS_COLOR => Status(base_nt::metrics::system_color(a.get(0) as i32)),
             crate::wine::ONE_PARAM_GET_SYS_COLOR_BRUSH => self.sys_color_brush(a.get(0) as i32),
             crate::wine::ONE_PARAM_GET_SYSTEM_METRICS => {
@@ -2204,6 +2233,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             return Status::NOT_IMPLEMENTED;
         }
         let Ok(name) = self.unicode_string(a.get(1)) else { return Status(0) };
+        self.load_builtin_cursors();
         let Some(class) = self.classes.find(&self.user_atoms, &name, a.get(0)) else { return Status(0) };
         let menu = if a.get(4) as u32 != 0 { &class.kept[0..8] } else { &class.kept[8..16] };
         let f = class.fields;
@@ -2901,8 +2931,18 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 }
             }
             MacInput::Move { x, y } => self.move_cursor(x, y),
+            MacInput::Delta { dx, dy } => {
+                let (x, y) = *self.cursor.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                self.move_cursor(x.saturating_add(dx), y.saturating_add(dy));
+                let (x, y) = *self.cursor.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                crate::cocoa::cursor::warp(x, y);
+            }
+            MacInput::Inactive => self.release_clip(),
             MacInput::Button { button, up, x, y } => {
-                self.move_cursor(x, y);
+                // 关住时 Mac 那边的位置不算（光标是底座摆的）
+                if self.pointer.clip().is_none() {
+                    self.move_cursor(x, y);
+                }
                 self.mouse_button(button, up);
             }
             MacInput::Wheel { delta } => self.wheel(delta),
@@ -3139,8 +3179,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         Some((hwnd, x - client.left, y - client.top))
     }
 
-    /// 光标挪到 (`x`, `y`)；真挪了的话，光标下面的窗口收到 WM_MOUSEMOVE（真 Windows：SetCursorPos 以后有，`Window/input_cursor_moves`）
+    /// 光标挪到 (`x`, `y`)，关住了的夹到那块里（[`base_nt::cursor::clamp`]）；真挪了的话，光标下面的窗口收到 WM_MOUSEMOVE
+    /// （真 Windows：SetCursorPos 以后有，`Window/input_cursor_moves`）
     fn move_cursor(&self, x: i32, y: i32) {
+        let (x, y) = self.pointer.clamp((x, y));
         let before =
             std::mem::replace(&mut *self.cursor.lock().unwrap_or_else(std::sync::PoisonError::into_inner), (x, y));
         if before == (x, y) {
@@ -3248,9 +3290,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         Status(u32::from(self.memory.write(a.get(0), &point)))
     }
 
-    /// 文档「SetCursorPos」：挪光标（[`Calls::move_cursor`]），答 1。Mac 上的光标还没跟着挪
+    /// 文档「SetCursorPos」：挪光标（[`Calls::move_cursor`]，关住的夹到那块里），答 1。这个程序在前台时 Mac 的光标跟着挪
+    /// （[`crate::cocoa::cursor::warp`]：转视角的游戏每帧把光标摆回中间）
     fn set_cursor_pos(&self, a: &Arguments) -> Status {
         self.move_cursor(a.get(0) as u32 as i32, a.get(1) as u32 as i32);
+        let (x, y) = *self.cursor.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        crate::cocoa::cursor::warp(x, y);
         Status(1)
     }
 
@@ -3662,7 +3707,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 }
             }
             // 文档「WM_SETCURSOR」：子窗口先交给父窗口，父窗口答 TRUE 就不往下做（真 Windows 的 `Window/activate_child`）；
-            // 光标不在自己身上（wParam 是别的窗口，父窗口收到孩子的）答 FALSE，让孩子自己设。光标的样子还没做，答 FALSE
+            // 光标不在自己身上（wParam 是别的窗口，父窗口收到孩子的）答 FALSE，让孩子自己设。换成什么光标见 [`Self::default_cursor`]
             WM_SETCURSOR => {
                 let parent = self.windows.with(hwnd, |w| if w.style & WS_CHILD != 0 { w.parent } else { 0 });
                 if let Some(parent) = parent.filter(|&parent| parent != 0) {
@@ -3670,7 +3715,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                         return 1;
                     }
                 }
-                0
+                if self.windows.full(wparam) != Some(full) {
+                    return 0;
+                }
+                self.default_cursor(hwnd, lparam as u16 as i16)
             }
             // 文档「WM_SYSCOMMAND」：SC_CLOSE 发 WM_CLOSE（真 Windows 的 `Window/close_syscommand`，答 0）；别的命令还没做
             WM_SYSCOMMAND if wparam as u32 & 0xFFF0 == SC_CLOSE => {
@@ -4783,6 +4831,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             } else {
                 self.push_event(old, Event::Deactivate { to: target });
             }
+        }
+        if before_thread != Some(target) {
+            // 显示的是前台线程的光标（ADR 0287）
+            self.cursor_changed();
         }
         let from = before_thread.unwrap_or(0);
         if target == me {

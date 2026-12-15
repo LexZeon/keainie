@@ -25,7 +25,7 @@ thread_local! {
 
 /// 文档「CreateDIBitmap」的 CBM_INIT、「StretchDIBits」的 DIB_RGB_COLORS
 const CBM_INIT: u64 = 4;
-const DIB_RGB_COLORS: u64 = 0;
+const DIB_RGB_COLORS: u32 = 0;
 /// SRCCOPY 的三元光栅操作
 const SRC_COPY: u8 = 0xcc;
 
@@ -89,8 +89,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
     }
 
-    /// 读 `at` 的 BITMAPINFO：头、掩码、颜色表。压缩的、DIB_PAL_COLORS 的说一次；读不了、不认得的答 None
+    /// 读 `at` 的 BITMAPINFO：头、掩码、颜色表。压缩的、DIB_PAL_COLORS 的说一次；读不了、不认得的答 None。
+    /// 颜色用法是 UINT，只看低 32 位（寄存器的高一半可能是别的东西：借来的 user32 建光标时 DIB_RGB_COLORS 被当成了
+    /// DIB_PAL_COLORS，ADR 0287）
     fn dib_info(&self, call: &'static str, at: u64, usage: u64) -> Option<(Info, Decoder)> {
+        let usage = usage as u32;
         let mut header = [0u8; 40];
         if at == 0 || !self.memory.read(at, &mut header) {
             return None;
@@ -109,7 +112,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let mut table = vec![0u8; info.colors as usize * 4];
         if info.colors > 0 {
             if usage != DIB_RGB_COLORS {
-                self.not_done(call, usage as u32, Some("DIB_PAL_COLORS"));
+                self.not_done(call, usage, Some("DIB_PAL_COLORS"));
                 return None;
             }
             if !self.memory.read(at + u64::from(info.table_offset()), &mut table) {
@@ -128,7 +131,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         for row in r.top..r.bottom {
             let before = out.len();
             let Some(at) = source.address(row) else {
-                out.resize(before + w, 0xff00_0000);
+                out.resize(before + w, 0);
                 continue;
             };
             let read = if bpp >= 8 {
@@ -143,7 +146,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 ok
             };
             if !read {
-                out[before..].fill(0xff00_0000);
+                out[before..].fill(0);
             }
         }
     }

@@ -170,6 +170,38 @@ impl<T: Clone> Classes<T> {
         Self::position(&list, atoms, name, instance).map(|at| list[at].clone())
     }
 
+    /// 窗口的类（窗口记的是原子）：先找实例是 `instance` 的，再找全局的，再找别的实例的
+    pub fn by_atom(&self, atom: u16, instance: u64) -> Option<Class<T>> {
+        let list = self.lock();
+        let named = || list.iter().filter(|c| c.atom == atom);
+        named()
+            .find(|c| c.fields.instance == instance)
+            .or_else(|| named().find(|c| c.global))
+            .or_else(|| named().next())
+            .cloned()
+    }
+
+    /// 全局的类里光标还是系统光标的号（IDC_*，0x10000 以下、不是 0）的那几个号，不重复（ADR 0287）：
+    /// 自带的类注册时记号，等能回调 user32 的 LoadImage 时再换成句柄（[`Self::set_system_cursor`]）
+    pub fn system_cursor_ids(&self) -> Vec<u32> {
+        let mut ids: Vec<u32> = self
+            .lock()
+            .iter()
+            .filter(|c| c.global && c.fields.cursor != 0 && c.fields.cursor < 0x1_0000)
+            .map(|c| c.fields.cursor as u32)
+            .collect();
+        ids.sort_unstable();
+        ids.dedup();
+        ids
+    }
+
+    /// 全局的类里光标是 `id` 这个号的，换成 `handle`
+    pub fn set_system_cursor(&self, id: u32, handle: u64) {
+        for c in self.lock().iter_mut().filter(|c| c.global && c.fields.cursor == u64::from(id)) {
+            c.fields.cursor = handle;
+        }
+    }
+
     /// 注销：答注册时留着的东西，没有的答 1411。原子的引用放掉一个
     pub fn unregister(&self, atoms: &Atoms, name: &[u16], instance: u64) -> Result<T, u32> {
         let mut list = self.lock();
@@ -195,6 +227,40 @@ mod tests {
     }
 
     use super::*;
+
+    /// 自带的类先记系统光标的号，装好以后换成句柄；程序自己的类不动（ADR 0287）
+    #[test]
+    fn system_cursor_ids_become_handles() {
+        let atoms = Atoms::new();
+        let classes: Classes<()> = Classes::new();
+        let system = |cursor| Registration {
+            size: SIZE,
+            fields: Fields { cursor, ..Fields::default() },
+            ansi: false,
+            system: true,
+            kept: (),
+        };
+        classes.register(&atoms, &wide("Button"), system(u64::from(IDC_ARROW))).unwrap();
+        classes.register(&atoms, &wide("Edit"), system(u64::from(IDC_IBEAM))).unwrap();
+        classes.register(&atoms, &wide("Static"), system(u64::from(IDC_ARROW))).unwrap();
+        classes.register(&atoms, &wide("#32768"), system(0)).unwrap();
+        let own = Registration {
+            size: SIZE,
+            fields: Fields { cursor: 0x1234, instance: 7, ..Fields::default() },
+            ansi: false,
+            system: false,
+            kept: (),
+        };
+        classes.register(&atoms, &wide("Mine"), own).unwrap();
+        assert_eq!(classes.system_cursor_ids(), vec![IDC_ARROW, IDC_IBEAM]);
+        classes.set_system_cursor(IDC_ARROW, 0x1_0021);
+        classes.set_system_cursor(IDC_IBEAM, 0x1_0023);
+        assert!(classes.system_cursor_ids().is_empty());
+        assert_eq!(classes.find(&atoms, &wide("Static"), 0).unwrap().fields.cursor, 0x1_0021);
+        assert_eq!(classes.find(&atoms, &wide("Edit"), 0).unwrap().fields.cursor, 0x1_0023);
+        assert_eq!(classes.find(&atoms, &wide("#32768"), 0).unwrap().fields.cursor, 0);
+        assert_eq!(classes.find(&atoms, &wide("Mine"), 7).unwrap().fields.cursor, 0x1234);
+    }
 
     fn wide(text: &str) -> Vec<u16> {
         text.encode_utf16().collect()

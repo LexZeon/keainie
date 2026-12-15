@@ -78,6 +78,13 @@ pub const TWO_PARAM_GET_MONITOR_INFO: u32 = 2;
 /// `NtUserCallTwoParam(RECT 在哪, MONITOR_DEFAULTTO*, 4)`：MonitorFromRect，user32 的 MonitorFromPoint 也走它（1×1 的矩形，ADR 0280）
 pub const TWO_PARAM_MONITOR_FROM_RECT: u32 = 4;
 
+/// `NtUserCallOneParam(是不是图标, 0)`：CreateCursorIcon，要一个空的光标句柄（ADR 0287）
+pub const ONE_PARAM_CREATE_CURSOR_ICON: u32 = 0;
+
+/// user32 的回调表里 LoadImage 是第几个（`include/ntuser.h` 的 ALL_USER32_CALLBACKS，0 起；CallWinProc 是 4）：
+/// 参数是 `struct load_image_params`（实例、名字、类型、宽、高、标志），答一个句柄（ADR 0287）
+pub const CALLBACK_LOAD_IMAGE: u32 = 15;
+
 /// `NtUserCallOneParam` 的 GetSysColor（参数是 COLOR_ 的号，答的是 COLORREF 本身）
 pub const ONE_PARAM_GET_SYS_COLOR: u32 = 6;
 

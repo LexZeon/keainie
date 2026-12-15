@@ -47,6 +47,18 @@ key 0x67 down
 key 0x67 up
 wait 300
 frame
+key 0x03 down
+key 0x03 up
+wait 100
+delta 500 0
+wait 100
+delta -1000 -1000
+wait 100
+delta 3 2
+wait 100
+key 0x05 down
+key 0x05 up
+wait 100
 close
 wait 200
 flags 37 100000

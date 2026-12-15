@@ -520,6 +520,80 @@ Window/msgbox_ctc	caption=Probe ctc style=94c801c5 ex=10101 def=534b0002 focus=2
 Window/msgbox_nocaption	caption=Error style=94c801c5 ex=10101 def=534b0001 focus=2 active=1 owner=0 font=-11/400/Segoe UI | Button:2:50030001:1:OK:font=-11/400/Segoe UI | Static:20:50020003:1::font=0 | Static:65535:50022080:1:No caption.:font=-11/400/Segoe UI | result=1
 Window/msgbox_done	10
 Window/msgbox_child	exit=0 late=0
+Window/cursor_sys_arrow	ok=1 same_as=- again=1 ansi=1 shared=1 unshared=0 big_shared=1
+Window/cursor_sys_ibeam	ok=1 same_as=- again=1 ansi=1 shared=1 unshared=0 big_shared=1
+Window/cursor_sys_wait	ok=1 same_as=- again=1 ansi=1 shared=1 unshared=0 big_shared=1
+Window/cursor_sys_cross	ok=1 same_as=- again=1 ansi=1 shared=1 unshared=0 big_shared=1
+Window/cursor_sys_uparrow	ok=1 same_as=- again=1 ansi=1 shared=1 unshared=0 big_shared=1
+Window/cursor_sys_size	ok=0 same_as=- again=1 ansi=1 shared=1 unshared=0 big_shared=1
+Window/cursor_sys_icon	ok=0 same_as=- again=1 ansi=1 shared=1 unshared=0 big_shared=1
+Window/cursor_sys_sizenwse	ok=1 same_as=- again=1 ansi=1 shared=1 unshared=0 big_shared=1
+Window/cursor_sys_sizenesw	ok=1 same_as=- again=1 ansi=1 shared=1 unshared=0 big_shared=1
+Window/cursor_sys_sizewe	ok=1 same_as=- again=1 ansi=1 shared=1 unshared=0 big_shared=1
+Window/cursor_sys_sizens	ok=1 same_as=- again=1 ansi=1 shared=1 unshared=0 big_shared=1
+Window/cursor_sys_sizeall	ok=1 same_as=- again=1 ansi=1 shared=1 unshared=0 big_shared=1
+Window/cursor_sys_no	ok=1 same_as=- again=1 ansi=1 shared=1 unshared=0 big_shared=1
+Window/cursor_sys_hand	ok=1 same_as=- again=1 ansi=1 shared=1 unshared=0 big_shared=1
+Window/cursor_sys_appstarting	ok=1 same_as=- again=1 ansi=1 shared=1 unshared=0 big_shared=1
+Window/cursor_sys_help	ok=1 same_as=- again=1 ansi=1 shared=1 unshared=0 big_shared=1
+Window/cursor_sys_pin	ok=1 same_as=- again=1 ansi=1 shared=1 unshared=0 big_shared=1
+Window/cursor_sys_person	ok=1 same_as=- again=1 ansi=1 shared=1 unshared=0 big_shared=1
+Window/cursor_shape_arrow	ok=1 icon=0 hot=0,0 mask=32x32/1 color=32x32/32
+Window/cursor_shape_ibeam	ok=1 icon=0 hot=8,9 mask=32x64/1 color=none
+Window/cursor_shape_wait	ok=1 icon=0 hot=16,16 mask=32x32/1 color=32x32/32
+Window/cursor_shape_cross	ok=1 icon=0 hot=16,16 mask=32x64/1 color=none
+Window/cursor_shape_uparrow	ok=1 icon=0 hot=4,0 mask=32x32/1 color=32x32/32
+Window/cursor_shape_size	ok=0 err=1402
+Window/cursor_shape_icon	ok=0 err=1402
+Window/cursor_shape_sizenwse	ok=1 icon=0 hot=8,8 mask=32x32/1 color=32x32/32
+Window/cursor_shape_sizenesw	ok=1 icon=0 hot=8,8 mask=32x32/1 color=32x32/32
+Window/cursor_shape_sizewe	ok=1 icon=0 hot=11,4 mask=32x32/1 color=32x32/32
+Window/cursor_shape_sizens	ok=1 icon=0 hot=4,11 mask=32x32/1 color=32x32/32
+Window/cursor_shape_sizeall	ok=1 icon=0 hot=11,11 mask=32x32/1 color=32x32/32
+Window/cursor_shape_no	ok=1 icon=0 hot=8,8 mask=32x32/1 color=32x32/32
+Window/cursor_shape_hand	ok=1 icon=0 hot=6,0 mask=32x32/1 color=32x32/32
+Window/cursor_shape_appstarting	ok=1 icon=0 hot=0,8 mask=32x32/1 color=32x32/32
+Window/cursor_shape_help	ok=1 icon=0 hot=0,0 mask=32x32/1 color=32x32/32
+Window/cursor_shape_pin	ok=1 icon=0 hot=6,0 mask=32x32/1 color=32x32/32
+Window/cursor_shape_person	ok=1 icon=0 hot=6,0 mask=32x32/1 color=32x32/32
+Window/cursor_destroy_system	ret=1 err=57005 still=1 again=1
+Window/icon_indirect_cursor	ok=1 icon=0 hot=3,1 mask=4x2/1 color=4x2/32
+Window/icon_copy	new=1
+Window/icon_copy_info	ok=1 icon=0 hot=3,1 mask=4x2/1 color=4x2/32
+Window/icon_destroy	first=1 err=57005 second=0 err=1402 copy=1
+Window/icon_after_destroy	ok=0 err=1402
+Window/icon_indirect_icon	ok=1 icon=1 hot=2,1 mask=4x2/1 color=4x2/32
+Window/icon_indirect_mono	ok=1 icon=1 hot=2,1 mask=4x4/1 color=none
+Window/icon_indirect_mono_cursor	ok=1 icon=0 hot=1,1 mask=4x4/1 color=none
+Window/icon_indirect_nomask	ret=0 err=57005
+Window/icon_create_cursor	ok=1 icon=0 hot=2,3 mask=32x64/1 color=none
+Window/icon_invalid	ok=0 err=1402
+Window/icon_destroy_invalid	ret=0 err=1402
+Window/draw_normal	ok=1 00336699,00336699,00336699,00336699,00336699,00336699 00336699,00ff0000,00000000,00336699,00339999,00336699 00336699,000000ff,00cc9966,00123456,00b3e619,00336699 00336699,00336699,00336699,00336699,00336699,00336699
+Window/draw_mask	ok=1 00336699,00336699,00336699,00336699,00336699,00336699 00336699,00000000,00000000,00ffffff,00ffffff,00336699 00336699,00000000,00ffffff,00000000,00ffffff,00336699 00336699,00336699,00336699,00336699,00336699,00336699
+Window/draw_image	ok=1 00336699,00336699,00336699,00336699,00336699,00336699 00336699,00ff0000,00000000,00000000,0000ff00,00336699 00336699,000000ff,00ffffff,00123456,00808080,00336699 00336699,00336699,00336699,00336699,00336699,00336699
+Window/draw_stretch	ok=1 00ff0000,00ff0000,00000000,00000000,00336699,00336699,00339999,00339999 00ff0000,00ff0000,00000000,00000000,00336699,00336699,00339999,00339999 000000ff,000000ff,00cc9966,00cc9966,00123456,00123456,00b3e619,00b3e619 000000ff,000000ff,00cc9966,00cc9966,00123456,00123456,00b3e619,00b3e619
+Window/draw_brush	ok=1 00336699,00336699,00336699,00336699,00336699,00336699 00336699,00ff0000,00000000,00ffffff,00ff00ff,00336699 00336699,000000ff,00000000,00123456,007f7f7f,00336699 00336699,00336699,00336699,00336699,00336699,00336699
+Window/draw_clipped	ok=1 00cc9966,00123456,00b3e619,00336699 00336699,00336699,00336699,00336699
+Window/draw_icon_default	ok=1 00ff0000 00ff0000 00ff0000 00000000 00000000 00000000 00123456 00123456 00b3e619 00b3e619 00b3e619 00336699 00336699 00000000 right=00336699 below=00336699
+Window/draw_alpha	ok=1 00336699,00336699,00336699,00336699,00336699,00336699 00336699,8099334c,ff00ff00,00336699,40264cb3,00336699 00336699,ffffffff,01336698,8059738c,00336699,00336699 00336699,00336699,00336699,00336699,00336699,00336699
+Window/draw_alpha_image	ok=1 00336699,00336699,00336699,00336699,00336699,00336699 00336699,80ff0000,ff00ff00,00000000,400000ff,00336699 00336699,ffffffff,01000000,80808080,00ffffff,00336699 00336699,00336699,00336699,00336699,00336699,00336699
+Window/draw_alpha_mask	ok=1 00336699,00336699,00336699,00336699,00336699,00336699 00336699,00000000,00000000,00000000,00000000,00336699 00336699,00000000,00000000,00000000,00000000,00336699 00336699,00336699,00336699,00336699,00336699,00336699
+Window/icon_alpha_info	ok=1 icon=1 hot=2,1 mask=4x2/1 color=4x2/32
+Window/draw_mono	ok=1 00336699,00336699,00336699,00336699,00336699,00336699 00336699,00ffffff,00000000,00cc9966,00336699,00336699 00336699,00ffffff,00cc9966,00ffffff,00cc9966,00336699 00336699,00336699,00336699,00336699,00336699,00336699
+Window/draw_invalid	ok=0 err=1402 00336699,00336699
+Window/cursor_info	ok=1 size=24 same_pos=1 zero=0/87 bigger=0/87
+Window/cursor_clip_child_exit	 clipped=30,40,130,140 fg_child=1 after_exit=screen
+Window/cursor_wm_setcursor	1:0:cross 2:0:arrow 10:1:sizewe 11:1:sizewe 12:1:sizens 15:1:sizens 13:1:sizenwse 14:1:sizenesw 16:1:sizenesw 17:1:sizenwse 0:0:arrow 7:0:arrow 3:0:arrow 4:0:arrow 18:0:arrow plain:0:ibeam other_hwnd:0:ibeam
+Window/cursor_done	1
+Window/cursor_infoex	ok=1 icon=0 res=32512 module=user32 name=0 full=user32 user32_same=0
+Window/cursor_show	mouse=1 --1 --2 +-1 +0 +1 -0 --1 +0
+Window/cursor_show_thread	hide=-1 show=0 left=-1 main_show=1
+Window/cursor_clip	 start=screen set:1 got=10,20,110,220 0,0>10,20 500,500>109,219 50,60>50,60 110,220>109,219 109,219>109,219
+Window/cursor_clip_edges	 offscreen:1 got=0,0,50,60 empty:1 got=100,100,100,100 0,0>100,100 reversed:1 got=screen outside:1 got=screen null:1 got=screen get_null=0/998
+Window/cursor_clip_destroy	fg=1 set:1 got=10,20,110,220 after_destroy=10,20,110,220
+Window/cursor_clip_foreground	fg=1 set:1 got=10,20,110,220 fg2=1 now2=0 after_switch=10,20,110,220 after_minimize=10,20,110,220
+Window/cursor_clip_child_take	 clipped=30,40,130,140 fg_child=1 take=1 fg_mine=1 after_take=screen after_exit=screen
 END	ok
 Window/create_detail	0024 0081 0083 0001
 Window/show_detail	0018[1 0] 0046[after=w 0,0 0x0 flags=0043] 0046[after=w 0,0 0x0 flags=0003] 001c[1 thread=1] 0086[1 0] 007f[2 dpi=0] 007f[0 dpi=0] 007f[1 dpi=0] 0006[1 other=0] 0281[1 C000000F] 0282[2 0] 0007[0] 0085[1] 0014[dc=3] 0047[after=w 100,100 320x240 flags=10001843] 0005 0003[108,131]
