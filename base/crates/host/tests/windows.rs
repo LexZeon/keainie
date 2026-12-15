@@ -123,6 +123,8 @@ const XFORM: u32 = 0xc5;
 const PT_VISIBLE: u32 = 0xc6;
 const SET_CAPTURE: u32 = 0xc7;
 const RELEASE_CAPTURE: u32 = 0xc8;
+const ENABLE: u32 = 0xc9;
+const FROM_POINT: u32 = 0xca;
 const NOT_IMPLEMENTED: u32 = 0xC000_0002;
 
 const WS_OVERLAPPEDWINDOW: u64 = 0x00CF_0000;
@@ -433,6 +435,8 @@ fn names() -> std::collections::BTreeMap<u32, String> {
         (PT_VISIBLE, "NtGdiPtVisible"),
         (SET_CAPTURE, "NtUserSetCapture"),
         (RELEASE_CAPTURE, "NtUserReleaseCapture"),
+        (ENABLE, "NtUserEnableWindow"),
+        (FROM_POINT, "NtUserWindowFromPoint"),
     ]
     .into_iter()
     .map(|(n, s)| (n, s.to_string()))
@@ -448,6 +452,8 @@ struct Probe {
     redraw_stub: u64,
     set_pos_stub: u64,
     destroy_stub: u64,
+    /// EnableWindow（ADR 0290）：发 WM_CANCELMODE、WM_ENABLE，要能开回调
+    enable_stub: u64,
     teb: Box<[u64; 0x200]>,
     nt: Arc<NtThread>,
     class: Text,
@@ -457,7 +463,7 @@ impl Probe {
     fn new() -> Probe {
         let calls = calls();
         calls.set_wine_checked(true);
-        let stubs = stubs(&[CREATE, RETURN, MESSAGE, SHOW, REDRAW, SET_POS, DESTROY]);
+        let stubs = stubs(&[CREATE, RETURN, MESSAGE, SHOW, REDRAW, SET_POS, DESTROY, ENABLE]);
         KEAINIE_WINDOW_RETURN.store(stubs[1], Ordering::Relaxed);
         MESSAGE_STUB.store(stubs[2], Ordering::Relaxed);
         let mut process = Process::new(calls.clone().by_number(names())).unwrap();
@@ -467,9 +473,20 @@ impl Probe {
         nt.set_teb(teb.as_ptr() as u64);
         let (create_stub, show_stub, redraw_stub, set_pos_stub) = (stubs[0], stubs[3], stubs[4], stubs[5]);
         let class = text("KeainieWindowProbe");
-        let destroy_stub = stubs[6];
-        let probe =
-            Probe { calls, process, create_stub, show_stub, redraw_stub, set_pos_stub, destroy_stub, teb, nt, class };
+        let (destroy_stub, enable_stub) = (stubs[6], stubs[7]);
+        let probe = Probe {
+            calls,
+            process,
+            create_stub,
+            show_stub,
+            redraw_stub,
+            set_pos_stub,
+            destroy_stub,
+            enable_stub,
+            teb,
+            nt,
+            class,
+        };
         // 文档「WNDCLASSEXW」：cbSize 80、窗口过程、实例
         let mut wc = [0u8; 80];
         wc[0..4].copy_from_slice(&80u32.to_le_bytes());
@@ -2305,4 +2322,64 @@ fn regions_and_clipping_follow_windows() {
         assert_eq!(ask(DELETE_OBJECT, &[h]), 1);
     }
     assert_eq!(ask(RGN_BOX, &[a, b.as_mut_ptr() as u64]), 0, "删了");
+}
+
+/// 禁用窗口（ADR 0290，真 Windows 的 `Window/enable_*`）：EnableWindow 答以前是不是禁用的，禁用每次都发 WM_CANCELMODE、
+/// 变了才发 WM_ENABLE；窗口不在答 0、错误码 1400；WindowFromPoint 跳过禁用的子窗口、落在父窗口上
+#[test]
+fn disabled_windows_follow_windows() {
+    const WM_ENABLE: u32 = 0x000A;
+    const WM_CANCELMODE: u32 = 0x001F;
+    const SW_SHOWNORMAL: u64 = 1;
+    let _serial = one_at_a_time();
+    reset_answers();
+    let probe = Probe::new();
+    let ask = |n: u32, a: &[u64]| probe.ask(n, a);
+    let top = probe.create(WS_OVERLAPPEDWINDOW, [100, 100, 320, 240], 0);
+    probe.call(probe.show_stub, [u64::from(top), SW_SHOWNORMAL, 0, 0]);
+    let child = probe.create(WS_CHILD | 0x1000_0000, [20, 20, 100, 60], u64::from(top));
+    // 经能开回调的入口 EnableWindow：答的、窗口过程看到的 WM_CANCELMODE、WM_ENABLE
+    let enable = |h: u32, on: u64| {
+        let answer = probe.call(probe.enable_stub, [u64::from(h), on, 0, 0]);
+        let seen: Vec<(u32, u64)> = probe
+            .messages()
+            .into_iter()
+            .map(|(m, w, _)| (m, w))
+            .filter(|&(m, _)| m == WM_ENABLE || m == WM_CANCELMODE)
+            .collect();
+        (answer, seen)
+    };
+    let enabled = |h: u32| probe.hwnd(h, wine::CALL_HWND_IS_WINDOW_ENABLED);
+
+    // 子窗口在父窗口客户区 (20,20)：屏幕上的一点 = 父窗口在屏幕上的左上角 + 边框 + 20
+    let top_window = probe.rect(top, wine::CALL_HWND_PARAM_GET_WINDOW_RECT).unwrap();
+    let top_client = probe.rect(top, wine::CALL_HWND_PARAM_GET_CLIENT_RECT).unwrap();
+    let border = ((top_window[2] - top_window[0]) - top_client[2]) / 2;
+    let caption = (top_window[3] - top_window[1]) - top_client[3] - border;
+    let point =
+        |x: i32, y: i32| [(top_window[0] + border + x) as u32 as u64, (top_window[1] + caption + y) as u32 as u64];
+    assert_eq!(ask(FROM_POINT, &point(30, 30)), child);
+    assert_eq!(ask(FROM_POINT, &[(top_window[0] + 1) as u64, (top_window[1] + 1) as u64]), top, "边框上的是顶层窗口");
+    assert_eq!(ask(FROM_POINT, &[5000, 5000]), 0);
+
+    assert_eq!(enable(child, 0), (0, vec![(WM_CANCELMODE, 0), (WM_ENABLE, 0)]), "以前能用");
+    assert_eq!(enabled(child), 0);
+    assert_eq!(enable(child, 0), (1, vec![(WM_CANCELMODE, 0)]), "以前就禁用了，照样 WM_CANCELMODE");
+    assert_eq!(ask(FROM_POINT, &point(30, 30)), top, "禁用的子窗口落在父窗口上");
+    assert_eq!(enable(child, 1), (1, vec![(WM_ENABLE, 1)]));
+    assert_eq!(enable(child, 1), (0, vec![]));
+    assert_eq!(enabled(child), 1);
+
+    // 父窗口禁用：子窗口自己还算能用；禁用的顶层窗口 WindowFromPoint 照样答
+    assert_eq!(enable(top, 0).0, 0);
+    assert_eq!((enabled(top), enabled(child)), (0, 1));
+    assert_eq!(ask(FROM_POINT, &point(30, 30)), child);
+    assert_eq!(enable(top, 1).0, 1);
+
+    probe.teb_last_error_clear();
+    assert_eq!(ask(ENABLE, &[0x12345, 0]), 0);
+    assert_eq!(probe.last_error(), 1400);
+    probe.teb_last_error_clear();
+    assert_eq!(enabled(0x12345), 0);
+    assert_eq!(probe.last_error(), 1400);
 }

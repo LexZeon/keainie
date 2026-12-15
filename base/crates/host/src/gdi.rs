@@ -112,11 +112,29 @@ impl Table {
         self.sys_color_object(true, index)
     }
 
+    /// DefWindowProc 给滚动条的画刷（WM_CTLCOLORSCROLLBAR，ADR 0290）：真 Windows 答的不是哪个系统颜色的画刷
+    /// （`Window/enable_ctlcolor_137`），是 3D 面色和 3D 高光交错的棋盘格。底座还没有图案画刷，先用这两个颜色每个分量的平均
+    /// 做一个纯色的，只建一次（和系统颜色画刷一样记在表里）
+    pub fn scroll_bar_brush(&mut self) -> Option<(u32, Option<Write>)> {
+        let (face, light) = (base_nt::metrics::system_color(15), base_nt::metrics::system_color(20));
+        let average =
+            (0..3).fold(0u32, |c, i| c | (((face >> (i * 8) & 0xff) + (light >> (i * 8) & 0xff)) / 2) << (i * 8));
+        self.cached_object(false, -1, Object::Brush { style: gdi::BS_SOLID, color: average })
+    }
+
     fn sys_color_object(&mut self, pen: bool, index: i32) -> Option<(u32, Option<Write>)> {
         if let Some(&handle) = self.sys_brushes.get(&(pen, index)) {
             return Some((handle, None));
         }
         let object = if pen { gdi::sys_color_pen(index)? } else { gdi::sys_color_brush(index)? };
+        self.cached_object(pen, index, object)
+    }
+
+    /// 只建一次的对象（系统颜色的画刷、画笔，滚动条的画刷）：记在 `(pen, index)` 下，再要答同一个句柄
+    fn cached_object(&mut self, pen: bool, index: i32, object: Object) -> Option<(u32, Option<Write>)> {
+        if let Some(&handle) = self.sys_brushes.get(&(pen, index)) {
+            return Some((handle, None));
+        }
         let slot = self.next;
         if u64::from(slot) >= wine::GDI_HANDLE_COUNT {
             return None;

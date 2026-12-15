@@ -263,6 +263,26 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         mac.present(picture);
     }
 
+    /// 顶层窗口 `top` 的 Mac 窗口刚建好：之前画好的整张交上去（出错框这样先画、后显示的，以前画的一直留在画布上没人交，ADR 0290）
+    pub(super) fn present_all(&self, top: u32) {
+        {
+            let mut canvases = self.paint.canvases.lock().unwrap_or_else(PoisonError::into_inner);
+            let Some(surface) = canvases.get_mut(&top).and_then(|c| c.surface.as_mut()) else { return };
+            let whole = Rect { left: 0, top: 0, right: surface.width, bottom: surface.height };
+            surface.touch(whole);
+        }
+        self.present(top);
+    }
+
+    /// DC 的字色、底色（SetTextColor、SetBkColor 改的那两格，COLORREF）；认不得的 DC 不管
+    pub(super) fn set_dc_colors(&self, hdc: u64, text: u32, back: u32) {
+        use crate::wine::dc_attr;
+        if let Some(dc) = self.find_dc(hdc) {
+            self.memory.write(dc.attr + dc_attr::TEXT_COLOR as u64, &text.to_le_bytes());
+            self.memory.write(dc.attr + dc_attr::BACKGROUND_COLOR as u64, &back.to_le_bytes());
+        }
+    }
+
     /// 窗口没了：它的画面也不要了
     pub(super) fn forget_canvas(&self, hwnd: u32) {
         self.paint.canvases.lock().unwrap_or_else(PoisonError::into_inner).remove(&hwnd);
@@ -301,6 +321,24 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
         let mut b = [0u8; 16];
         self.memory.read(at, &mut b).then(|| rect_from(&b))
+    }
+
+    /// 父窗口 `hwnd` 刚显示：看得见的子孙窗口整个客户区都要画、要擦，边框也要画（真 Windows 的 `Window/enable_show_now`：
+    /// 当场不发消息，子窗口的 GetUpdateRect 是整个客户区；取消息时父窗口先画，再照 Z 序画子窗口，`enable_show_pump`）
+    pub(super) fn invalidate_children(&self, hwnd: u32) {
+        for child in self.windows.children(hwnd) {
+            if !self.visible(u64::from(child)) {
+                continue;
+            }
+            if let Some(client) = self.client_size(u64::from(child)) {
+                self.windows.with(u64::from(child), |w| {
+                    w.update.invalidate(client, true);
+                    w.update.frame = true;
+                });
+                self.sync_paint(child);
+            }
+            self.invalidate_children(child);
+        }
     }
 
     /// 窗口加上要画的 `rect`（客户区坐标，裁到客户区里）。看不见的窗口不记（`Window/paint_hidden`）
@@ -480,6 +518,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let paint = update.rect();
         let clip = offset(&paint, client.left, client.top);
         let region = update.region.offset(client.left, client.top);
+        if update.frame && self.send_nc_paint(full, true).is_none() {
+            return Status(0);
+        }
         if update.erase && update.pending() && self.send_erase_in(full, Some(clip), Some(&region)).is_none() {
             return Status(0);
         }
@@ -522,6 +563,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             return;
         };
         self.sync_paint(full);
+        if update.frame && self.send_nc_paint(full, true).is_none() {
+            return;
+        }
         if update.erase && update.pending() {
             let client = self.windows.with(hwnd, |w| w.client).unwrap_or_default();
             let region = update.region.offset(client.left, client.top);

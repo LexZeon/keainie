@@ -117,6 +117,7 @@ const ATTRIBUTE_HANDLE_LIST: u64 = 0x2_000b;
 /// 号码照 Wine 的 include/winternl.h 的 PROCESS_CREATE_FLAGS_INHERIT_HANDLES
 const INHERIT_HANDLES: u32 = 0x4;
 mod cursor;
+mod enable;
 mod find;
 mod paint;
 mod params;
@@ -620,6 +621,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             "NtUserGetAncestor" => Self::get_ancestor,
             "NtUserGetGUIThreadInfo" => Self::gui_thread_info,
             "NtUserSetCapture" => Self::set_capture,
+            "NtUserEnableWindow" => Self::enable_window,
+            "NtUserWindowFromPoint" => Self::window_from_point,
             "NtUserReleaseCapture" => Self::release_capture,
             "NtUserInternalGetWindowText" => Self::internal_window_text,
             // 消息过滤的钩子（WH_MSGFILTER）底座还没有，谁也不拦
@@ -3031,7 +3034,13 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 };
                 if let Some(hwnd) = hwnd {
                     use base_nt::window::{SC_CLOSE, WM_SYSCOMMAND};
-                    self.post(u64::from(hwnd), WM_SYSCOMMAND, u64::from(SC_CLOSE), 0);
+                    if self.takes_mouse(hwnd) {
+                        self.post(u64::from(hwnd), WM_SYSCOMMAND, u64::from(SC_CLOSE), 0);
+                    } else {
+                        // 禁用的窗口收不到用户的输入（文档「Window Features」的 Disabled Windows，ADR 0290）：出错框开着时点主窗口的关闭按钮
+                        // 不关，把它开着的那个能用的窗口（出错框）摆到最前，用户一眼看到要先答哪个
+                        self.bring_enabled_popup(hwnd);
+                    }
                 }
             }
             MacInput::Quit { reason } => {
@@ -3316,7 +3325,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// 光标此刻在哪，就给那里的窗口放一条 WM_MOUSEMOVE
     fn mouse_move_here(&self) {
-        if let Some((hwnd, cx, cy)) = self.under_cursor(self.buttons_held()) {
+        // 禁用的窗口收不到用户的鼠标输入（文档「Window Features」的 Disabled Windows）
+        if let Some((hwnd, cx, cy)) =
+            self.under_cursor(self.buttons_held()).filter(|&(hwnd, _, _)| self.takes_mouse(hwnd))
+        {
             let flags = self.keyboard.lock().unwrap_or_else(std::sync::PoisonError::into_inner).keys.mouse_flags();
             self.post_input(hwnd, base_nt::input::WM_MOUSEMOVE, flags, base_nt::input::point_lparam(cx, cy), 0);
         }
@@ -3367,7 +3379,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             keyboard.keys.set(button.vk(), !up);
             keyboard.keys.mouse_flags()
         };
-        if let Some((hwnd, cx, cy)) = self.under_cursor(held) {
+        if let Some((hwnd, cx, cy)) = self.under_cursor(held).filter(|&(hwnd, _, _)| self.takes_mouse(hwnd)) {
             self.post_input(hwnd, button.message(up), flags, base_nt::input::point_lparam(cx, cy), 0);
         }
     }
@@ -3739,6 +3751,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 0
             }
             WM_ERASEBKGND => self.erase_background(hwnd, wparam),
+            enable::WM_CTLCOLORMSGBOX..=enable::WM_CTLCOLORSTATIC => self.default_control_color(message, wparam),
+            enable::WM_CANCELMODE => {
+                self.default_cancel_mode(full);
+                0
+            }
             WM_PAINT => {
                 self.default_paint(hwnd);
                 0
@@ -3899,8 +3916,13 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             // 文档「IsWindow」：在答 TRUE；销毁到 WM_NCDESTROY 发完才不在
             CALL_HWND_IS_WINDOW => Some(u32::from(self.windows.full(hwnd).is_some())),
             // 文档「IsWindowEnabled」：没有 WS_DISABLED 的答 TRUE；窗口不在答 FALSE
+            // 窗口不在的错误码 1400（真 Windows 的 `Window/enable_bad`）
             CALL_HWND_IS_WINDOW_ENABLED => {
-                Some(self.windows.with(hwnd, |w| u32::from(w.style & WS_DISABLED == 0)).unwrap_or(0))
+                let enabled = self.windows.with(hwnd, |w| u32::from(w.style & WS_DISABLED == 0));
+                if enabled.is_none() {
+                    self.set_last_error(1400);
+                }
+                Some(enabled.unwrap_or(0))
             }
             // 文档「IsWindowUnicode」
             CALL_HWND_IS_WINDOW_UNICODE => self.windows.with(hwnd, |w| u32::from(!w.ansi)),
@@ -4404,6 +4426,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
         cocoa.insert(hwnd, window.clone());
         drop(cocoa);
+        self.present_all(hwnd);
         self.check_covering();
         Some(window)
     }
@@ -4560,6 +4583,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             // 整个客户区都要画（ADR 0277）：看得见了才记得上（[`Calls::invalidate`]）
             let whole = Rect { left: 0, top: 0, right: client.width(), bottom: client.height() };
             self.invalidate(u64::from(hwnd), whole, pos.flags & SWP_NOREDRAW != 0);
+            if shown && pos.flags & SWP_NOREDRAW == 0 {
+                self.invalidate_children(hwnd);
+            }
             if pos.flags & SWP_NOREDRAW == 0 {
                 // 边框、背景当场画：刚显示的 WM_NCPAINT 是 1（整个窗口），挪了、改了大小的是一个区域（文档「WM_NCPAINT」，
                 // `Window/show_detail`、`move_detail`）；背景用一个画在客户区上的 DC 擦（[`Calls::send_erase`]），客户区等 WM_PAINT

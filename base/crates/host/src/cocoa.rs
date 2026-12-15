@@ -1208,10 +1208,19 @@ unsafe fn screen_point(runtime: &Runtime, event: Id) -> (i32, i32) {
     (at.x.floor() as i32, (main_screen_height(runtime) - at.y).floor() as i32)
 }
 
-/// 画面视图 `picture` 的图层上摆着的：宽、高、(`x`, `y`) 那个像素（0xRRGGBB）；还没摆的答 None
+/// 画面视图 `picture` 的图层上摆着的：宽、高、(`x`, `y`) 那个像素（0xRRGGBB），出了画面的答 0；还没摆的答 None
+///
+/// 安全：同 [`picture_pixels`]
+unsafe fn read_picture(runtime: &Runtime, picture: usize, x: usize, y: usize) -> Option<(usize, usize, u32)> {
+    let (width, height, pixels) = picture_pixels(runtime, picture)?;
+    let pixel = if x < width && y < height { pixels.get(y * width + x).copied().unwrap_or(0) } else { 0 };
+    Some((width, height, pixel))
+}
+
+/// 画面视图 `picture` 的图层上摆着的整张：宽、高、一行行从上往下的像素（0xRRGGBB）；还没摆的答 None
 ///
 /// 安全：在主线程上；`picture` 是还在的画面视图。函数都是 CoreGraphics、CoreFoundation 公开的，类型照头文件；拷出来的数据用完放掉
-unsafe fn read_picture(runtime: &Runtime, picture: usize, x: usize, y: usize) -> Option<(usize, usize, u32)> {
+unsafe fn picture_pixels(runtime: &Runtime, picture: usize) -> Option<(usize, usize, Vec<u32>)> {
     let find = |name: &CStr| libc::dlsym(libc::RTLD_DEFAULT, name.as_ptr());
     let names = [
         c"CGImageGetWidth",
@@ -1237,23 +1246,57 @@ unsafe fn read_picture(runtime: &Runtime, picture: usize, x: usize, y: usize) ->
         return None;
     }
     let (width, height, row) = (size(found[0])(image), size(found[1])(image), size(found[2])(image));
-    if x >= width || y >= height {
-        return Some((width, height, 0));
-    }
     let data = object_of(found[4])(object_of(found[3])(image));
     if data.is_null() {
         return None;
     }
     let length = size(found[6])(data);
-    let at = y * row + x * 4;
-    let pixel = if at + 4 <= length {
-        let p = std::slice::from_raw_parts(bytes(data).add(at), 4);
-        u32::from(p[2]) << 16 | u32::from(p[1]) << 8 | u32::from(p[0])
-    } else {
-        0
-    };
+    let all = std::slice::from_raw_parts(bytes(data), length);
+    let mut pixels = Vec::with_capacity(width * height);
+    for y in 0..height {
+        for x in 0..width {
+            let at = y * row + x * 4;
+            pixels.push(
+                all.get(at..at + 4).map_or(0, |p| u32::from(p[2]) << 16 | u32::from(p[1]) << 8 | u32::from(p[0])),
+            );
+        }
+    }
     release(data);
-    Some((width, height, pixel))
+    Some((width, height, pixels))
+}
+
+/// 最新建的那个窗口（出错框、对话框这些后弹出来的）：标题，画面上暗的像素有多少（有字就有一些），客户区左上角在 Windows 屏幕坐标的哪一点
+///
+/// 安全：在主线程上
+unsafe fn newest_window(runtime: &Runtime) -> Option<(String, usize, (f64, f64))> {
+    let picture = PICTURES.lock().unwrap_or_else(std::sync::PoisonError::into_inner).last().copied()?;
+    let view = picture as Id;
+    let window = object(runtime, view, c"window");
+    if window.is_null() {
+        return None;
+    }
+    let title = object(runtime, window, c"title");
+    let text = if title.is_null() {
+        std::ptr::null()
+    } else {
+        send::<extern "C" fn(Id, Id) -> *const std::ffi::c_char>(runtime)(title, sel(runtime, c"UTF8String"))
+    };
+    let title = if text.is_null() { String::new() } else { CStr::from_ptr(text).to_string_lossy().into_owned() };
+    // 暗：红绿蓝加起来不到 0x180（字是黑的，背景、按钮面是浅的）
+    let dark = picture_pixels(runtime, picture).map_or(0, |(_, _, pixels)| {
+        pixels.iter().filter(|&&p| (p >> 16 & 0xff) + (p >> 8 & 0xff) + (p & 0xff) < 0x180).count()
+    });
+    // 视图不翻转，左上角是 (0, 高)；换到窗口、屏幕上，再上下翻过来
+    let bounds = answer_rect(runtime, view, c"bounds");
+    let corner = send::<extern "C" fn(Id, Id, Point, Id) -> Point>(runtime)(
+        view,
+        sel(runtime, c"convertPoint:toView:"),
+        Point { x: 0.0, y: bounds.height },
+        std::ptr::null_mut(),
+    );
+    let corner =
+        send::<extern "C" fn(Id, Id, Point) -> Point>(runtime)(window, sel(runtime, c"convertPointToScreen:"), corner);
+    Some((title, dark, (corner.x, main_screen_height(runtime) - corner.y)))
 }
 
 /// 测试用（ADR 0272）：环境变量 `KEAINIE_BASE_FAKE_INPUT` 给一个文件，头一个窗口摆出来以后照它一行行造事件，放进 AppKit 的事件队列，
@@ -1264,6 +1307,8 @@ unsafe fn read_picture(runtime: &Runtime, picture: usize, x: usize, y: usize) ->
 /// - `wheel <行数>`
 /// - `picture <x> <y>`：头一个窗口的画面上（客户区坐标）那个像素是什么颜色，打一行 `MacInput/picture\t<x>,<y>=<RRGGBB>`（ADR 0277）
 /// - `frame`：头一个窗口的 NSWindowStyleMask、盖没盖满它所在的屏、窗口层级，程序的 presentationOptions，打一行 `MacInput/frame`（ADR 0280）
+/// - `dialog`：最新建的那个窗口的标题、画面上有没有字（暗的像素多于 30 个），打一行 `MacInput/dialog`（ADR 0290）
+/// - `click <x> <y>`：在最新建的那个窗口的客户区 (x, y) 按下、松开左键（出错框的按钮摆在哪是借来的 user32 排的，屏幕多大都一样）
 ///
 /// 事件用 CoreGraphics 公开的 `CGEventCreateKeyboardEvent`、`CGEventCreateMouseEvent`、`CGEventCreateScrollWheelEvent` 造，
 /// `+[NSEvent eventWithCGEvent:]` 换成 NSEvent，`-[NSApplication postEvent:atStart:]` 放进队列
@@ -1308,6 +1353,30 @@ fn play_fake_input(script: std::path::PathBuf) {
                         }
                         None => println!("MacInput/frame\tnone"),
                     }
+                }
+                ["dialog"] => match on_main(|runtime| {
+                    // 安全：在主线程上
+                    unsafe { newest_window(runtime) }
+                })
+                .flatten()
+                {
+                    Some((title, dark, _)) => println!("MacInput/dialog\ttitle={title} text={}", u8::from(dark > 30)),
+                    None => println!("MacInput/dialog\tnone"),
+                },
+                ["click", x, y] => {
+                    let (x, y) = (x.parse::<f64>().unwrap_or(0.0), y.parse::<f64>().unwrap_or(0.0));
+                    on_main(move |runtime| {
+                        // 安全：在主线程上；造的事件和 `left down|up` 一样
+                        unsafe {
+                            if let Some((_, _, (left, top))) = newest_window(runtime) {
+                                for state in ["down", "up"] {
+                                    let words = ["left", state, &(left + x).to_string(), &(top + y).to_string()]
+                                        .map(str::to_owned);
+                                    post_fake_event(runtime, &words);
+                                }
+                            }
+                        }
+                    });
                 }
                 ["picture", x, y] => {
                     let (x, y) = (x.parse().unwrap_or(0), y.parse().unwrap_or(0));

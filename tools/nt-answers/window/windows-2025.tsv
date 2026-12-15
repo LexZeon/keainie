@@ -796,6 +796,26 @@ Window/capture_set_null	answer=a now=0 changed=a<0
 Window/capture_mouse	moves=1 at=270,20 released_moves=0
 Window/capture_hide	now=a changed=-
 Window/capture_destroy	now=0 changed=-
+Window/enable_child_off	child:1f child:08(0) child:0a(0) | answer=0 enabled=0 style=1 focus=0 active=top
+Window/enable_child_off_again	child:1f | answer=1 enabled=0 style=1 focus=0 active=top
+Window/enable_child_on	child:0a(1) | answer=1 enabled=1 style=0 focus=0 active=top
+Window/enable_child_on_again	| answer=0 enabled=1 style=0 focus=0 active=top
+Window/enable_top_off	top:1f top:0a(0) | answer=0 enabled=0 style=1 focus=child active=top
+Window/enable_top_child	child_enabled=1 foreground=top
+Window/enable_top_on	top:0a(1) | answer=1 enabled=1 style=0 focus=child active=top
+Window/enable_bad	answer=0 error=1400 enabled=0 enabled_error=1400
+Window/enable_click_child	top:201 top:202 | point=top foreground=top focus=top
+Window/enable_click_top	| point=top foreground=other focus=other
+Window/enable_msgbox	top:1f top:0a(0) top:0a(1) | answer=1 box=1 owner=top owner_enabled=0 active=box focus=boxchild after=1 active=top focus=top
+Window/enable_ctlcolor_132	brush=15 text=1 back=4 mode=1
+Window/enable_ctlcolor_133	brush=5 text=1 back=5 mode=1
+Window/enable_ctlcolor_134	brush=5 text=1 back=5 mode=1
+Window/enable_ctlcolor_135	brush=15 text=1 back=4 mode=1
+Window/enable_ctlcolor_136	brush=15 text=1 back=4 mode=1
+Window/enable_ctlcolor_137	brush=-1 text=4 back=5 mode=1
+Window/enable_ctlcolor_138	brush=15 text=1 back=4 mode=1
+Window/enable_show_now	sp:18 top:06(0) sp:06(1) top:08(sp) sp:07(top) sp:85 sp:14 | before sp=0 sc1=0 after sp=1 sc1=1 sc1_rect=0,0,80,40
+Window/enable_show_pump	sp:0f sc1:0f sc1:85 sc1:14 sc2:0f sc2:85 sc2:14 | later sp=0 sc1=0 sc2=0
 END	ok
 Window/create_detail	0024 0081 0083 0001
 Window/show_detail	0018[1 0] 0046[after=w 0,0 0x0 flags=0043] 0046[after=w 0,0 0x0 flags=0003] 001c[1 thread=1] 0086[1 0] 007f[2 dpi=0] 007f[0 dpi=0] 007f[1 dpi=0] 0006[1 other=0] 0281[1 C000000F] 0282[2 0] 0007[0] 0085[1] 0014[dc=3] 0047[after=w 100,100 320x240 flags=10001843] 0005 0003[108,131]

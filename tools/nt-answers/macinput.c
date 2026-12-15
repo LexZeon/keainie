@@ -13,6 +13,9 @@
 // 脚本的 frame 读 Mac 窗口的样式、盖没盖满屏、程序的 presentationOptions（盖满屏时藏起菜单栏和 Dock）。
 // 再按 F 把光标关在客户区 (10,10)-(110,60) 里、藏起来（ClipCursor、ShowCursor，ADR 0287），脚本造只带移动量的鼠标事件，
 // 光标要夹在那块里（右下不含）；按 G 打光标在哪、关在哪，放开、显示。
+// 再按 M（松开时）弹出错框 MessageBoxW（MB_OK | MB_ICONERROR，ADR 0290）：脚本的 dialog 读最新那个 Mac 窗口的标题、画面上有没有字，
+// 再在框的客户区 (104,62)（另一条线程打到 stderr 的确定按钮中心）点一下，MessageBoxW 答 IDOK（1）；光标挪回 (13,12)，后面打的光标位置和屏幕多大无关。
+// 按下 M 的 WM_CHAR 在弹以前就到了，松开时队列里没有别的消息。
 //
 // 编译（mingw-w64）：x86_64-w64-mingw32-gcc -O2 -Wall -Wextra -o macinput.exe macinput.c -luser32
 #define WIN32_LEAN_AND_MEAN
@@ -70,6 +73,29 @@ static void toggle_full(HWND hwnd) {
 }
 
 // 关光标（ADR 0287）：F 关、藏；G 打在哪、关在哪（客户区坐标），放开、显示
+// 出错框出来以后找到它；确定按钮中心在框的客户区哪一点打到 stderr（脚本的 click 照它点；摆法是借来的 user32 排的，不进期望）
+static DWORD WINAPI find_box(void *unused) {
+    int i;
+    (void)unused;
+    for (i = 0; i < 300; i++) {
+        HWND box = FindWindowW(L"#32770", L"Keainie box");
+        HWND button = box ? FindWindowExW(box, NULL, L"Button", NULL) : NULL;
+        RECT r;
+        if (button && IsWindowVisible(box) && GetWindowRect(button, &r)) {
+            POINT center = {(r.left + r.right) / 2, (r.top + r.bottom) / 2};
+            ScreenToClient(box, &center);
+            printf("MacInput/boxbutton\tfound\n");
+            fflush(stdout);
+            fprintf(stderr, "确定按钮在出错框客户区的 %ld,%ld\n", center.x, center.y);
+            return 0;
+        }
+        Sleep(10);
+    }
+    printf("MacInput/boxbutton\tnone\n");
+    fflush(stdout);
+    return 0;
+}
+
 static void clip(BOOL on) {
     POINT at;
     RECT r;
@@ -97,6 +123,15 @@ static LRESULT CALLBACK proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lpar
             toggle_full(hwnd);
         if (message == WM_KEYDOWN && (wparam == 'F' || wparam == 'G'))
             clip(wparam == 'F');
+        if (message == WM_KEYUP && wparam == 'M') {
+            HANDLE finder = CreateThread(NULL, 0, find_box, NULL, 0, NULL);
+            int answer = MessageBoxW(hwnd, L"Something went wrong.", L"Keainie box", MB_OK | MB_ICONERROR);
+            say("msgbox", "%d", answer);
+            if (finder) {
+                WaitForSingleObject(finder, 5000);
+                CloseHandle(finder);
+            }
+        }
         return 0;
     case WM_CHAR:
     case WM_SYSCHAR:

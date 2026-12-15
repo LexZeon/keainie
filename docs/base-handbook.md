@@ -618,9 +618,15 @@
     `ExtPen` 和几何笔；宿主 `calls/paint/clip.rs`（区域对象、DC 的裁剪、`SaveDC`、`RestoreDC`、原点），画图都经「被裁的目标」，`SetCapture`、`ReleaseCapture`。
     新的 202 道对 187：椭圆 12 道差一格（试了三条路，先用调过的椭圆，43 种对 31）、`MM_ANISOTROPIC` 1 道、user32 画的勾和叉 2 道，都记进困难地图。
     窗口 508 / 614 → 695 / 816，别的分数不变。
-    **下一轮是这一组第三轮**：Mac 输入题加一条「出错框有字、点确定关掉」当过关线的另一半；第一条命令先看 Mac 输入题现在的脚本和窗口：
-    `grep -n "msgbox\|MessageBox\|picture\|click" tools/nt-answers/macinput.c tools/nt-answers/macinput.sh | head -30`。
-    之后一轮主线（搬 `install.rs` 的 37 句）。
+    **禁用窗口、出错框在 Mac 上画出来**（[ADR 0290](adr/0290-disabled-windows-and-message-box-drawn.md)，新一组底座第三轮）：Mac 输入题加了按 M 弹出错框、
+    脚本 `dialog` 读标题和有没有字、`click` 点确定。出错框在 Mac 上原来一片空白，查出四个原因：`EnableWindow` 没做、DefWindowProc 不答控件颜色、
+    父窗口显示时子窗口不算要画、Mac 窗口建以前画的没人交。先出题 `w_enable.h` 两版 20 道（两台、两次一字不差），照着做了 `calls/enable.rs`
+    （`EnableWindow` 答以前是不是禁用的、每次 `WM_CANCELMODE`；`WindowFromPoint`；控件颜色）、禁用的子窗口点了给父窗口、禁用的顶层窗口不收鼠标、
+    Mac 关闭按钮点在禁用的窗口上把出错框摆到最前、子窗口跟着父窗口显示要画（BeginPaint 先发 `WM_NCPAINT`）。窗口 695 / 816 → 715 / 836，
+    Mac 输入 74 → 81 / 81。出错框存成图看过：灰底、黑字、确定按钮带焦点框；错误图标还没有（困难地图）。**这一组底座 3 轮做完了，这一关的过关线两半都过了**。
+    **下一轮是主线**：搬 `install.rs` 的 37 句交给 Astra 了（桥上 T-304，交补丁我审）；第一条命令先看桥上交了没有：
+    `ls -la ~/Desktop/codex-沟通桥/研究成果/Codex/成品/ | tail -5; tail -30 ~/Desktop/codex-沟通桥/Codex说.md`。
+    交了就审完合进来；没交就做 `keainie_core::runtime` 剩的 2 句，再照 BACKLOG.md 往下挑一项。主线轮写五轮复盘（0288、0289、0290、这一轮主线）。
     字的后续：中文找别的字体时的宽（拟合）、`GetCharWidth`、`GetCharABCWidths`、`GetGlyphIndices`、`EnumFontFamiliesEx`、`NtGdiOpenDCW`。
     画的后续（之后的底座轮挑）：HALFTONE 的滤波（Codex T-300 探路）、粗线的确切几点、多边形和椭圆、8 位 DIB 的调色板（DIB_PAL_COLORS、CreatePalette）、图案画刷、
     屏幕 DC 的画面、DIB 不拷直接上屏、程序声明 DPI 感知、按显示器刷新合并上屏（顾问③后半，等量出主线程跟不上再做）。
@@ -790,6 +796,8 @@
 |---|---|---|---|
 | 椭圆、圆角矩形区域不是真椭圆（2026-12-15，ADR 0289） | `Window/rgn_ellipse_*`、`rgn_roundrect_*` 43 种：比同样大的椭圆削得多（`(0,0,24,18)` 第一行只有 3 点），有的行左右差一格（`(0,0,10,10)` 第 1 行是 1..6），圆角 `(12,8)` 每行缩 5、2、1、1 | 排除真椭圆在像素中心或整数点取样（`(0,0,10,10)` 的第 1、0 行要求的半径互相矛盾）、Bezier 折线再按多边形填（最好 9 / 27）、Zingl 的整数椭圆（6 / 12）；现在用半轴少 0.8、圆心往里挪 0.4 的椭圆，31 / 43 | 把 43 种每行的左右边界列成表，试「整数中点算法、左右两边各自取整」和「八边形加取样」两族，Python 搜参数；对上了换掉 `Region::round_rect` |
 | `MM_ANISOTROPIC` 的缩放（2026-12-15，ADR 0289） | `Window/clip_scaled`：SetMapMode 后裁剪、LPtoDP 要缩放，底座只认原点（`NtGdiGetAndSetDCDword` 子号 524296 还没接） | — | 先出题问 SetMapMode、SetWindowExtEx、SetViewportExtEx 以后 LPtoDP、GetClipBox、画出来的样子，再把 `compute_xform` 从原点换成整个变换 |
+| 出错框的错误图标（2026-12-15，ADR 0290） | `MB_ICONERROR` 的图标没画：借来的 user32 `LoadIcon(NULL, IDI_HAND)` 装 user32 的图标资源，底座的形状和装法还对不上（和 ADR 0287 的光标资源一样） | — | 先在窗口题里问 `LoadIcon(NULL, IDI_HAND)` 这几个的 `GetIconInfo`（大小、掩码、彩色）和 `DrawIconEx` 画出来的点，再看借来的 user32 的资源怎么摆 |
+| 滚动条的棋盘格画刷（2026-12-15，ADR 0290） | DefWindowProc 的 `WM_CTLCOLORSCROLLBAR` 真 Windows 答 3D 面色和 3D 高光交错的图案画刷（`Window/enable_ctlcolor_137` 不是哪个系统颜色的），底座先用两色平均的纯色 | — | 做图案画刷（`CreatePatternBrush`、`CreateDIBPatternBrushPt`）时换成真的棋盘格 |
 | user32 画的勾和叉（2026-12-15，ADR 0289） | `Window/edge_frame_check`、`edge_frame_close`：真 Windows 用 Marlett 字形画勾和叉，借来的 user32 用线画、还带抗锯齿的灰 | 排除改系统调用的答案（是 user32 在程序那一侧画的）；不能打包 Marlett（LEGAL） | 先数真程序用不用 `DrawFrameControl` 的勾和叉；要改就照答案的点自己画那几个形状，给 Wine 的 user32 打补丁 |
 | 系统光标是 Wine 的资源（2026-12-15，ADR 0287） | `Window/cursor_shape_*`、`cursor_sys_*`：形状、热点和 Windows 的不一样（箭头、帮助、禁止三个正好一样）；pin、person 借来的 user32 没有，IDC_SIZE、IDC_ICON Windows 答 NULL 我们有；LR_SHARED 要 48 的 Windows 给同一个、我们给新的（user32 在程序那一侧先挑大小再问）；不带 LR_SHARED 装系统光标 Windows 失败、我们成；`LoadImage(user32.dll, 32512, LR_SHARED)` Windows 和系统箭头不是同一个，借来的 user32 把 NULL 模块当 user32.dll 分不出来 | 排除「宿主改答案去凑」：大小、模块是 user32 在程序那一侧定的；排除打包 Windows 的光标文件（LEGAL） | 题里已打每个点的样子：照答案自己画一套光标资源（自己的文件、MIT）放进运行时；装法的几处给 Wine 的 user32 打补丁（`patches/wine`），先数游戏里用不用得到 |
 | 跨进程的光标状态（2026-12-15，ADR 0287） | `Window/cursor_clip_child_exit`、`cursor_clip_child_take`：子进程关住光标、前台换过去、子进程退出，底座的状态各进程一份 | ~~子进程要的 `NtOpenEvent` 没有~~（ADR 0288 做了，有名字的事件几个进程共用） | 关住的那块、前台在哪个进程放进 ADR 0244 那张共用的表（和以后的跨进程消息一起想） |
@@ -992,6 +1000,9 @@
   拟合不出来的算法（椭圆）一条路试过三次就停：先用调过参数的近似、把对上几种写进测试，答案全进表，剩下的进困难地图。
   量前后时几纳秒的系统调用项动了 8～10%、这一轮又没碰那几条路：**先做排布对照**（改以前的代码只多塞一项什么都不做的名字，三个底座交替跑那几项），
   落在对照的范围里就是排布噪声，写进 ADR，不退回；超出了再找原因。
+- 禁用窗口那一轮（ADR 0290）：出错框在 Mac 上空白，先在交给 Mac 的那一处（`present`）临时打时间戳和画过的范围，一次就分清是没画（子窗口不算要画、
+  拿不到画刷）还是画了没交（Mac 窗口建得晚），不用猜；画出来的样子把画面存成图亲眼看（屏幕锁着也能看），临时的打印收尾前删干净。
+  新题的函数前缀先 grep 一遍有没有撞（`en_` 撞了 `w_enum.h`）。用量紧（用户 2026-12-15 说可以放慢）：一轮里题推两版以内，机械的活交 Astra。
 
 ## 每轮规矩
 - 每轮开头先看上一次推送的 CI：`gh run list -b main -L 3`，ci、smoke 红的先修再干新活（顾问 2026-12-14：ci 红了 30 来个提交没人发现，ADR 0235「后来」）；没分到机器的由 `requeue.yml` 自动再排（ADR 0031「后来」），answers-probe 分支探题时的红不用管。

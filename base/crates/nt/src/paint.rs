@@ -60,6 +60,9 @@ pub struct Update {
     /// 上次擦背景程序答了 0（没擦）：下一次 BeginPaint 不再发 WM_ERASEBKGND 也报 fErase，报过就清；
     /// ValidateRect 不清它（真 Windows 的 `Window/paint_queue`：前一道题擦背景答 0，这一道只要画不要擦，fErase 还是 1）
     pub unerased: bool,
+    /// 边框也要画（父窗口显示时跟着看得见的子窗口，ADR 0290）：BeginPaint 先发 WM_NCPAINT 再擦背景，发了清掉
+    /// （真 Windows 的 `Window/enable_show_pump`：子窗口的 WM_NCPAINT、WM_ERASEBKGND 都在它自己的 WM_PAINT 里）
+    pub frame: bool,
 }
 
 impl Update {
@@ -108,6 +111,7 @@ impl Update {
     pub fn clear(&mut self) {
         self.region = crate::region::Region::empty();
         self.erase = false;
+        self.frame = false;
     }
 }
 

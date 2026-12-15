@@ -61,14 +61,21 @@ MacInput/53	clipped 13,12 in 10,10,110,60
 MacInput/54	unclip 1 show=0
 MacInput/55	char 0102:67
 MacInput/56	key 0101:47:c0220001
-MacInput/57	command f060
-MacInput/58	close ok
-MacInput/state	shift=0000 menu=0001 a=0001 cursor=13,12
-MacInput/59	query 00000001
-MacInput/60	endsession 0:00000001
-MacInput/61	query 00000001
-MacInput/62	endsession 1:00000001
+MacInput/57	key 0100:4d:00320001
+MacInput/58	char 0102:6d
+MacInput/59	key 0101:4d:c0320001
+MacInput/boxbutton	found
+MacInput/dialog	title=Keainie box text=1
+MacInput/60	msgbox 1
+MacInput/61	mouse 0200:0:13,12
+MacInput/62	command f060
 MacInput/63	close ok
-MacInput/64	destroy ok
+MacInput/state	shift=0000 menu=0001 a=0001 cursor=13,12
+MacInput/64	query 00000001
+MacInput/65	endsession 0:00000001
+MacInput/66	query 00000001
+MacInput/67	endsession 1:00000001
+MacInput/68	close ok
+MacInput/69	destroy ok
 END	ok
 EXIT	0

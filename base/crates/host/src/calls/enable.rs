@@ -1,0 +1,125 @@
+// SPDX-License-Identifier: LGPL-2.1-or-later
+//! 禁用窗口（ADR 0290）：`NtUserEnableWindow`（EnableWindow）、`NtUserWindowFromPoint`（WindowFromPoint），
+//! DefWindowProc 的 WM_CANCELMODE。消息、答什么照真 Windows 的 `Window/enable_*`；参数的摆法照借来的 user32（Wine）。
+
+use super::*;
+
+/// 文档「WM_ENABLE」「WM_CANCELMODE」
+pub(super) const WM_ENABLE: u32 = 0x000A;
+pub(super) const WM_CANCELMODE: u32 = 0x001F;
+/// 文档「WM_CTLCOLORMSGBOX」……「WM_CTLCOLORSTATIC」：0x132～0x138
+pub(super) const WM_CTLCOLORMSGBOX: u32 = 0x0132;
+const WM_CTLCOLOREDIT: u32 = 0x0133;
+const WM_CTLCOLORLISTBOX: u32 = 0x0134;
+const WM_CTLCOLORSCROLLBAR: u32 = 0x0137;
+pub(super) const WM_CTLCOLORSTATIC: u32 = 0x0138;
+
+impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
+    /// `NtUserEnableWindow(窗口, 能不能用)`（文档「EnableWindow」）：答以前是不是禁用的（真 Windows 的 `Window/enable_child_*`）。
+    /// 禁用：不管以前怎样都先发 WM_CANCELMODE（`enable_child_off_again` 再禁用一次也发）；真变了才加上 WS_DISABLED，
+    /// 键盘焦点正好在它上面的拿掉（WM_KILLFOCUS，焦点在它的子窗口上的不动，`enable_top_off`），再发 WM_ENABLE(FALSE)。
+    /// 打开：真变了才去掉 WS_DISABLED、发 WM_ENABLE(TRUE)。子窗口自己的样式不变（`enable_top_child`）。窗口不在答 0、错误码 1400
+    pub(super) fn enable_window(&self, a: &Arguments) -> Status {
+        use base_nt::window::WS_DISABLED;
+        let enable = a.get(1) as u32 != 0;
+        let Some(full) = self.windows.full(a.get(0)) else {
+            self.set_last_error(1400);
+            return Status(0);
+        };
+        let Some((was_disabled, thread)) =
+            self.windows.with(u64::from(full), |w| (w.style & WS_DISABLED != 0, w.thread))
+        else {
+            return Status(0);
+        };
+        if enable {
+            if was_disabled {
+                self.windows.with(u64::from(full), |w| w.style &= !WS_DISABLED);
+                let _ = self.send(full, WM_ENABLE, 1, 0);
+            }
+        } else {
+            if self.send(full, WM_CANCELMODE, 0, 0).is_none() {
+                return Status(u32::from(was_disabled));
+            }
+            if !was_disabled {
+                self.windows.with(u64::from(full), |w| w.style |= WS_DISABLED);
+                if thread == Self::thread_id() && self.input.of(thread).focus == full {
+                    self.change_focus(0);
+                }
+                let _ = self.send(full, WM_ENABLE, 0, 0);
+            }
+        }
+        Status(u32::from(was_disabled))
+    }
+
+    /// `NtUserWindowFromPoint(x, y)`（文档「WindowFromPoint」）：那一点上的窗口（[`base_nt::window::Windows::window_at`]：
+    /// 禁用的子窗口落在父窗口上，禁用的顶层窗口照样答）；没有答 0
+    pub(super) fn window_from_point(&self, a: &Arguments) -> Status {
+        Status(self.windows.window_at(a.get(0) as u32 as i32, a.get(1) as u32 as i32).unwrap_or(0))
+    }
+
+    /// 鼠标消息能不能给 `hwnd`：它的顶层窗口禁用了的不给（真 Windows 的 `Window/enable_click_top`：点禁用的顶层窗口什么也不发、前台不换）
+    pub(super) fn takes_mouse(&self, hwnd: u32) -> bool {
+        use base_nt::window::WS_DISABLED;
+        let top = self.windows.top_level(u64::from(hwnd)).unwrap_or(hwnd);
+        self.windows.with(u64::from(top), |w| w.style & WS_DISABLED == 0).unwrap_or(false)
+    }
+
+    /// 禁用的顶层窗口 `hwnd` 拥有的、看得见又能用的窗口（GetWindow 的 GW_ENABLEDPOPUP）有 Mac 窗口的，摆到最前、成为 key 窗口。
+    /// 只动 Mac 那一边，不发 Windows 的消息（那个窗口本来就是前台的：出错框、模态对话框）
+    pub(super) fn bring_enabled_popup(&self, hwnd: u32) {
+        use base_nt::window::{WS_DISABLED, WS_VISIBLE};
+        let popup = self.windows.owned(hwnd).into_iter().find(|&h| {
+            self.windows.with(u64::from(h), |w| w.style & (WS_VISIBLE | WS_DISABLED) == WS_VISIBLE) == Some(true)
+        });
+        let mac =
+            popup.and_then(|p| self.cocoa.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(&p).cloned());
+        if let Some(mac) = mac {
+            mac.bring_forward();
+        }
+    }
+
+    /// DefWindowProc 的 WM_CTLCOLORMSGBOX……WM_CTLCOLORSTATIC（文档「WM_CTLCOLORDLG」等：DefWindowProc 选系统的默认颜色）：
+    /// 照真 Windows 的 `Window/enable_ctlcolor_*` 改 wParam 那个 DC 的字色、底色（底的模式不动），答画刷。
+    /// 编辑框、列表框：窗口色的画刷，字是窗口字色、底是窗口色；滚动条：字是 3D 面色、底是窗口色，画刷见 [`crate::gdi::Table::scroll_bar_brush`]；
+    /// 别的（出错框、按钮、对话框、静态控件）：3D 面色的画刷，字是窗口字色、底是 3D 面色。认不得的 DC 照样答画刷
+    pub(super) fn default_control_color(&self, message: u32, hdc: u64) -> i64 {
+        use base_nt::metrics::system_color;
+        const COLOR_WINDOW: i32 = 5;
+        const COLOR_WINDOWTEXT: i32 = 8;
+        const COLOR_3DFACE: i32 = 15;
+        let (text, back) = match message {
+            WM_CTLCOLOREDIT | WM_CTLCOLORLISTBOX => (COLOR_WINDOWTEXT, COLOR_WINDOW),
+            WM_CTLCOLORSCROLLBAR => (COLOR_3DFACE, COLOR_WINDOW),
+            _ => (COLOR_WINDOWTEXT, COLOR_3DFACE),
+        };
+        self.set_dc_colors(hdc, system_color(text), system_color(back));
+        let brush = if message == WM_CTLCOLORSCROLLBAR {
+            let mut gdi = self.gdi.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            match gdi.as_mut().and_then(|t| t.scroll_bar_brush()) {
+                Some((handle, Some((at, entry)))) => {
+                    drop(gdi);
+                    if self.memory.write(at, &entry) {
+                        handle
+                    } else {
+                        0
+                    }
+                }
+                Some((handle, None)) => handle,
+                None => 0,
+            }
+        } else {
+            let index = if back == COLOR_WINDOW { COLOR_WINDOW } else { COLOR_3DFACE };
+            self.sys_color_brush(index).0
+        };
+        i64::from(brush)
+    }
+
+    /// DefWindowProc 的 WM_CANCELMODE（文档「WM_CANCELMODE」：DefWindowProc 放开鼠标捕获）：这条线程抓着鼠标的是它就放开
+    pub(super) fn default_cancel_mode(&self, hwnd: u32) {
+        let me = Self::thread_id();
+        if self.input.of(me).capture == hwnd {
+            self.input.set_capture(me, 0);
+            let _ = self.send(hwnd, 0x0215, 0, 0);
+        }
+    }
+}

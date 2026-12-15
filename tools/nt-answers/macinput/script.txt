@@ -59,6 +59,14 @@ wait 100
 key 0x05 down
 key 0x05 up
 wait 100
+key 0x2E down
+key 0x2E up
+wait 800
+dialog
+click 104 62
+wait 300
+move 121 143
+wait 100
 close
 wait 200
 flags 37 100000

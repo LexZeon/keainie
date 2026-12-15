@@ -655,6 +655,17 @@ impl Windows {
     /// 一层层找到最里面的（真 Windows 的 `Window/activate_child`：点在子窗口上，消息给子窗口）。答窗口和它的客户区；
     /// 只看客户区，边框、标题栏还没算（Mac 那一半自己有边框）
     pub fn client_at(&self, x: i32, y: i32) -> Option<(u32, Rect)> {
+        self.point_in(x, y, |w| w.client)
+    }
+
+    /// 那一点在哪个窗口上（文档「WindowFromPoint」，ADR 0290）：和 [`Windows::client_at`] 一样找，只是看整个窗口矩形（边框、标题栏也算）
+    pub fn window_at(&self, x: i32, y: i32) -> Option<u32> {
+        self.point_in(x, y, |w| w.window).map(|(hwnd, _)| hwnd)
+    }
+
+    /// 顶层窗口按 Z 序找 `area` 含这一点、看得见的（禁用的也算，真 Windows 的 `Window/enable_click_top`：WindowFromPoint 答它），
+    /// 再一层层往里找看得见、没禁用的子窗口（禁用的子窗口不算，落在父窗口上，`Window/enable_click_child`）
+    fn point_in(&self, x: i32, y: i32, area: impl Fn(&Window) -> Rect) -> Option<(u32, Rect)> {
         let slots = self.slots.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let inside = |c: &Rect| x >= c.left && x < c.right && y >= c.top && y < c.bottom;
         let top_most = |parent: u32| {
@@ -663,11 +674,12 @@ impl Windows {
                 .enumerate()
                 .filter_map(|(index, slot)| {
                     let w = slot.window.as_ref()?;
-                    let hit = w.parent == parent && w.style & WS_VISIBLE != 0 && inside(&w.client);
-                    hit.then(|| (slot.rank(), handle_of(index, slot.uses), w.client))
+                    let usable = parent == 0 || w.style & WS_DISABLED == 0;
+                    let hit = w.parent == parent && w.style & WS_VISIBLE != 0 && usable && inside(&area(w));
+                    hit.then(|| (slot.rank(), handle_of(index, slot.uses), area(w)))
                 })
                 .max_by_key(|&(rank, _, _)| rank)
-                .map(|(_, hwnd, client)| (hwnd, client))
+                .map(|(_, hwnd, rect)| (hwnd, rect))
         };
         let mut found = top_most(0)?;
         while let Some(child) = top_most(found.0) {
@@ -910,6 +922,36 @@ mod tests {
         assert_eq!(windows.client_at(120, 100 + 80), None, "下边那一行不算");
         assert_eq!(windows.client_at(5, 5), None);
         assert_eq!(windows.client_at(5, 305), None);
+        // 禁用的子窗口不算、落在父窗口上；禁用的顶层窗口照样找得到（真 Windows 的 `Window/enable_click_child`、`enable_click_top`）
+        windows.with(u64::from(child), |w| w.style |= WS_DISABLED);
+        assert_eq!(windows.client_at(105, 105).map(|(h, _)| h), Some(back));
+        assert_eq!(windows.client_at(115, 115).map(|(h, _)| h), Some(back), "禁用的子窗口里面的也不算");
+        windows.with(u64::from(back), |w| w.style |= WS_DISABLED);
+        assert_eq!(windows.client_at(105, 105).map(|(h, _)| h), Some(back));
+    }
+
+    /// WindowFromPoint（ADR 0290）：看整个窗口矩形，标题栏上的也是这个窗口
+    #[test]
+    fn the_window_under_a_point() {
+        let windows = Windows::new();
+        let top = windows
+            .add(Window {
+                style: WS_VISIBLE,
+                window: Rect { left: 92, top: 69, right: 508, bottom: 431 },
+                client: Rect { left: 100, top: 100, right: 500, bottom: 423 },
+                ..plain()
+            })
+            .unwrap();
+        let area = Rect { left: 120, top: 120, right: 200, bottom: 160 };
+        let child = windows
+            .add(Window { parent: top, style: WS_CHILD | WS_VISIBLE, window: area, client: area, ..plain() })
+            .unwrap();
+        assert_eq!(windows.window_at(95, 80), Some(top), "标题栏上");
+        assert_eq!(windows.client_at(95, 80), None);
+        assert_eq!(windows.window_at(130, 130), Some(child));
+        windows.with(u64::from(child), |w| w.style |= WS_DISABLED);
+        assert_eq!(windows.window_at(130, 130), Some(top));
+        assert_eq!(windows.window_at(600, 600), None);
     }
 
     #[test]
