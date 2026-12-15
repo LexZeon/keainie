@@ -12,6 +12,7 @@ use std::process::Child;
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
+use crate::runlog::fill;
 use crate::{EnvConfig, Home};
 
 pub const MANIFEST_FILE: &str = "keainie-runtime.json";
@@ -39,10 +40,19 @@ pub struct RuntimeManifest {
 }
 
 impl RuntimeManifest {
+    /// 读 `dir` 里的说明，出错用中文原文说；要照用户的语言说用 [`RuntimeManifest::load_with`]
     pub fn load(dir: &Path) -> Result<Self> {
+        let words = crate::env::Words::default();
+        Self::load_with(dir, &words.read, &words.invalid_format)
+    }
+
+    /// 同 [`RuntimeManifest::load`]，出错照给的字说：`read`、`invalid_format` 里的 %@ 是说明文件的路径
+    /// （和环境配置共用的键 `core.io.read`、`core.io.invalid_format`，ADR 0213 第二十八轮）
+    pub fn load_with(dir: &Path, read: &str, invalid_format: &str) -> Result<Self> {
         let path = dir.join(MANIFEST_FILE);
-        let text = std::fs::read_to_string(&path).with_context(|| format!("读取 {} 失败", path.display()))?;
-        serde_json::from_str(&text).with_context(|| format!("{} 格式不对", path.display()))
+        let shown = path.display().to_string();
+        let text = std::fs::read_to_string(&path).with_context(|| fill(read, &[&shown]))?;
+        serde_json::from_str(&text).with_context(|| fill(invalid_format, &[&shown]))
     }
 }
 

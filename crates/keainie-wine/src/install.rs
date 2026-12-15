@@ -596,7 +596,7 @@ mod tests {
         let staging = home.runtimes().join(".test-runtime.staging");
         std::fs::create_dir(&staging).unwrap();
         std::fs::write(staging.join(MANIFEST_FILE), b"half").unwrap();
-        assert!(crate::load_installed(&staging).unwrap().is_none());
+        assert!(crate::load_installed(&staging, &crate::Words::default()).unwrap().is_none());
         let src = root.join("source");
         std::fs::create_dir_all(src.join("bin")).unwrap();
         std::fs::create_dir_all(src.join("lib/wine")).unwrap();

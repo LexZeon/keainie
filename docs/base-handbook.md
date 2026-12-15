@@ -624,9 +624,16 @@
     （`EnableWindow` 答以前是不是禁用的、每次 `WM_CANCELMODE`；`WindowFromPoint`；控件颜色）、禁用的子窗口点了给父窗口、禁用的顶层窗口不收鼠标、
     Mac 关闭按钮点在禁用的窗口上把出错框摆到最前、子窗口跟着父窗口显示要画（BeginPaint 先发 `WM_NCPAINT`）。窗口 695 / 816 → 715 / 836，
     Mac 输入 74 → 81 / 81。出错框存成图看过：灰底、黑字、确定按钮带焦点框；错误图标还没有（困难地图）。**这一组底座 3 轮做完了，这一关的过关线两半都过了**。
-    **下一轮是主线**：搬 `install.rs` 的 37 句交给 Astra 了（桥上 T-304，交补丁我审）；第一条命令先看桥上交了没有：
-    `ls -la ~/Desktop/codex-沟通桥/研究成果/Codex/成品/ | tail -5; tail -30 ~/Desktop/codex-沟通桥/Codex说.md`。
-    交了就审完合进来；没交就做 `keainie_core::runtime` 剩的 2 句，再照 BACKLOG.md 往下挑一项。主线轮写五轮复盘（0288、0289、0290、这一轮主线）。
+    **主线轮**（ADR 0213 第二十八轮）：Astra 的 T-304 还没交，搬了 `keainie_core::runtime` 剩的 2 句（运行时说明文件读不了、格式不对，
+    用已有的键 `core.io.read`、`core.io.invalid_format`，`RuntimeManifest::load_with`）；`left.py` 39 → 37，只剩 `install.rs`（交给 Astra 了）。
+    用户同意下载了两个开源游戏当真游戏靶子（2026-12-15）：甲 Crisp Game Lib Portable SDL3 v4.0、乙 DOOM Retro v6.3 + Freedoom 0.13.0，
+    sha256 都对过发布页，放在 `~/.keainie/targets/{cglp,doomretro,freedoom}/`（`download` 原包、`unpacked` 解开的），不进仓库。
+    **下一组底座（3 轮）：真游戏靶子甲**。甲一个 exe 里 266 个街机小游戏，默认 SDL3 软件渲染经 GDI 上屏，`-a` 走 D3D11，`-ns` 关声音、
+    `-g <名字>` 直接进某个游戏、`-ms` 每个游戏截一张图。第一条命令：在底座上不开窗口跑一次，看「还没做」的清单停在哪：
+    `mkdir -p $S/cglp && cp ~/.keainie/targets/cglp/unpacked/CglpSDL3/CglpSDL3.exe $S/cglp/ && cd $S/cglp &&
+    KEAINIE_BASE_HEADLESS=1 timeout 60 $S/base-target/x86_64-apple-darwin/release/keainie-base --ntdll-start $S/rt-0013/lib/wine/x86_64-windows/ntdll.dll CglpSDL3.exe -ns 2> e.txt; grep -c 还没做 e.txt`。
+    照出错框那一轮的做法（ADR 0286）：照清单一批批补，每样先出题问真 Windows；画面出来以后用 `-ms` 的截图和真 Windows 的比。甲过了再换乙（D3D11、注册表、文件对话框）。
+    主线下一轮：先看 T-304 交了没有，交了审完合进来；没交就照 BACKLOG.md 往下挑一项。
     字的后续：中文找别的字体时的宽（拟合）、`GetCharWidth`、`GetCharABCWidths`、`GetGlyphIndices`、`EnumFontFamiliesEx`、`NtGdiOpenDCW`。
     画的后续（之后的底座轮挑）：HALFTONE 的滤波（Codex T-300 探路）、粗线的确切几点、多边形和椭圆、8 位 DIB 的调色板（DIB_PAL_COLORS、CreatePalette）、图案画刷、
     屏幕 DC 的画面、DIB 不拷直接上屏、程序声明 DPI 感知、按显示器刷新合并上屏（顾问③后半，等量出主线程跟不上再做）。
@@ -1003,6 +1010,14 @@
 - 禁用窗口那一轮（ADR 0290）：出错框在 Mac 上空白，先在交给 Mac 的那一处（`present`）临时打时间戳和画过的范围，一次就分清是没画（子窗口不算要画、
   拿不到画刷）还是画了没交（Mac 窗口建得晚），不用猜；画出来的样子把画面存成图亲眼看（屏幕锁着也能看），临时的打印收尾前删干净。
   新题的函数前缀先 grep 一遍有没有撞（`en_` 撞了 `w_enum.h`）。用量紧（用户 2026-12-15 说可以放慢）：一轮里题推两版以内，机械的活交 Astra。
+- 搬 runtime 两句那一轮（主线，ADR 0213 第二十八轮）：交给 Astra 的文件（`install.rs`）这边要改到时，公共函数留着不带字的旧入口（`load`）、
+  新加带字的（`load_with`），Astra 那个文件里只改测试里非改不可的一处，换成新入口留给它的补丁，免得两边撞车；下载来的靶子一律放
+  `~/.keainie/targets/<名字>/{download,unpacked}`，sha256 先对发布页（有签名的校验文件就对它）再解开。
+- **五轮复盘**（有名字的对象跨进程、区域和裁剪、禁用窗口和出错框、runtime 搬字）：① 窗口 508 / 614 → 715 / 836（新对 207 道，没有新错），
+  Mac 输入 74 → 81 / 81（出错框在真 Mac 窗口上有字、点确定能关，这一关的过关线两半都过了），整卷 2046 / 2107 → 2078 / 2137、按调用 62 / 72 → 63 / 73；
+  写死的中文 39 → 37（只剩交给 Astra 的 `install.rs`）。② 慢在每轮推题多一版（0288 三版、0289 两版各 200 道）和一个看不见的问题（出错框空白）要先分清没画还是没交；
+  用户说用量紧，可以放慢。③ 改了：共用表文件名带页数、题里 printf 不放有副作用的调用、拟合试三次就近似、看不见先在 `present` 打时间戳、机械活和探路原型交 Astra。
+  下一组换成真游戏（甲），看自己写的题以外第一个真程序卡在哪。
 
 ## 每轮规矩
 - 每轮开头先看上一次推送的 CI：`gh run list -b main -L 3`，ci、smoke 红的先修再干新活（顾问 2026-12-14：ci 红了 30 来个提交没人发现，ADR 0235「后来」）；没分到机器的由 `requeue.yml` 自动再排（ADR 0031「后来」），answers-probe 分支探题时的红不用管。

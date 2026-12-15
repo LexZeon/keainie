@@ -430,3 +430,4 @@
 | 2026-12-15 | 底座：有名字的事件、互斥体、信号量、file mapping 几个进程共用（NtOpenEvent、NtOpenMutant、NtOpenSemaphore），拥有者没了答 WAIT_ABANDONED；Named/ 30 / 30，整卷 2078 / 2137、按调用 63 / 73 | [ADR 0288](docs/adr/0288-named-objects-across-processes.md) |
 | 2026-12-15 | 底座：区域和裁剪（区域对象、IntersectClipRect、ExcludeClipRect、SaveDC、RestoreDC、要画的区域）、ExtCreatePen、SetCapture；窗口 508 / 614 到 695 / 816 | [ADR 0289](docs/adr/0289-regions-and-clipping.md) |
 | 2026-12-15 | 底座：禁用窗口（EnableWindow、WindowFromPoint）、控件颜色、父窗口显示时子窗口跟着画；出错框在 Mac 上有字、点确定能关；窗口 695 / 816 到 715 / 836，Mac 输入 81 / 81 | [ADR 0290](docs/adr/0290-disabled-windows-and-message-box-drawn.md) |
+| 2026-12-15 | 主线：运行时说明文件出错的话进语言文件（写死的中文 39 到 37）；五轮复盘；下一组底座拿开源游戏甲当真游戏靶子 | [ADR 0213](docs/adr/0213-ui-text-in-replaceable-language-files.md) |

@@ -370,6 +370,9 @@ pub struct Words {
     pub stopped_after: String,
     /// 找运行时时哪一个出了问题：%1$@ 是哪个（文件夹或运行时），%2$@ 是出的错
     pub problem_at: String,
+    /// 读运行时的说明文件出错（ADR 0213 第二十八轮）：%@ 是说明文件，和环境配置共用键 `core.io.read`、`core.io.invalid_format`
+    pub manifest_read: String,
+    pub manifest_format: String,
     /// 每一版环境设置做什么（[`PREFIX_SETTINGS`] 的 `what`），按版本号：键是 `wine.setting.<版本>`，语言文件里没有的用代码里的中文
     pub settings: std::collections::BTreeMap<u32, String>,
 }
@@ -433,6 +436,8 @@ impl Default for Words {
             exit_code: owned("退出码 %@"),
             stopped_after: owned("超过 %@ 秒没结束，已停止"),
             problem_at: owned("%1$@：%2$@"),
+            manifest_read: owned("读取 %@ 失败"),
+            manifest_format: owned("%@ 格式不对"),
             settings: PREFIX_SETTINGS.iter().map(|s| (s.rev, s.what.to_string())).collect(),
         }
     }
@@ -570,7 +575,7 @@ fn discover_installed(root: &Path, found: &mut Vec<Candidate>, problems: &mut Ve
     }
     dirs.sort();
     for dir in dirs {
-        match load_installed(&dir) {
+        match load_installed(&dir, words) {
             Ok(Some(c)) => found.push(c),
             Ok(None) => {}
             Err(e) => problems.push(fill(&words.problem_at, &[&dir.display().to_string(), &format!("{e:#}")])),
@@ -578,11 +583,11 @@ fn discover_installed(root: &Path, found: &mut Vec<Candidate>, problems: &mut Ve
     }
 }
 
-fn load_installed(dir: &Path) -> Result<Option<Candidate>> {
+fn load_installed(dir: &Path, words: &Words) -> Result<Option<Candidate>> {
     if install::is_staging(dir) || !dir.join(keainie_core::runtime::MANIFEST_FILE).try_exists()? {
         return Ok(None);
     }
-    let m = RuntimeManifest::load(dir)?;
+    let m = RuntimeManifest::load_with(dir, &words.manifest_read, &words.manifest_format)?;
     if m.kind != RuntimeKind::Wine {
         return Ok(None);
     }
@@ -1778,6 +1783,19 @@ pwd
         discover_installed(&path, &mut Vec::new(), &mut problems, &Words::default());
         assert_eq!(problems.len(), 1);
         assert!(problems[0].contains("runtimes"));
+        // 运行时的说明文件坏了：照给的字说（ADR 0213 第二十八轮），默认是中文原文
+        std::fs::remove_file(&path).unwrap();
+        let broken = path.join("broken");
+        std::fs::create_dir_all(&broken).unwrap();
+        std::fs::write(broken.join(keainie_core::runtime::MANIFEST_FILE), b"{").unwrap();
+        let english = Words { manifest_format: "%@ has an invalid format".into(), ..Words::default() };
+        let mut problems = Vec::new();
+        discover_installed(&path, &mut Vec::new(), &mut problems, &english);
+        assert_eq!(problems.len(), 1);
+        assert!(problems[0].contains("keainie-runtime.json has an invalid format"), "{}", problems[0]);
+        let mut problems = Vec::new();
+        discover_installed(&path, &mut Vec::new(), &mut problems, &Words::default());
+        assert!(problems[0].contains("keainie-runtime.json 格式不对"), "{}", problems[0]);
         std::fs::remove_dir_all(root).unwrap();
     }
 

@@ -331,3 +331,11 @@
     `! …/runtimes/broken: Cannot find the Wine program …/bin/wine`、`! Could not read …/runtimes: Not a directory (os error 20)`，中文和以前一字不差。
   - `left.py`：70 → 39 句，还剩装运行时出错（`install.rs` 37）、`keainie_core::runtime` 2。下一个主线轮搬 `install.rs`：`lock_data_with`、`unlock_data_with`
     和第二十六轮的读取、写入、运行、改名、解压几个键都能直接用。
+- 2026-12-15 第二十八轮（主线轮）：**运行时说明文件读不了、格式不对的话搬了**（`keainie_core::runtime` 2 句）。屏幕还锁着，B119 实测还是做不了。
+  - 不加新键：和环境配置一样的话，用已经有的 `core.io.read`、`core.io.invalid_format`。`RuntimeManifest::load_with(文件夹, 读不了的字, 格式不对的字)`，
+    不带字的 `load` 用 `keainie_core::env::Words` 的中文原文；`keainie_wine::Words` 加 `manifest_read`、`manifest_format`，找运行时时交进去。
+  - `install.rs` 里的三处 `RuntimeManifest::load` 留给 Astra 搬 `install.rs`（T-304）时一起换成 `load_with`，这一轮只改了它测试里的一处调用，免得撞车。
+  - 先写测试：`runtimes` 里一个说明文件坏了，给英文的字报英文，默认是中文原文；语言文件这边新的两个字段中文和 `Words::default()` 一字不差、英文里没有中文。
+    故意把找运行时那一处改回不带字的 `load`，测试抓到了。从命令行实际跑（临时的 `KEAINIE_HOME`，`runtimes/broken` 里的说明文件只有一个 `{`）：
+    `KEAINIE_LANGUAGE=en keainie runtime list` 说 `! …/runtimes/broken: …/keainie-runtime.json has an invalid format: EOF while parsing …`，中文和以前一字不差。
+  - `left.py`：39 → 37 句，只剩装运行时出错（`install.rs` 37），已经交给 Astra（T-304，交补丁，我审了合）。

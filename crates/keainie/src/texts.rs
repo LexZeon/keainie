@@ -148,6 +148,8 @@ fn runtime_words(texts: &Texts) -> keainie_wine::Words {
         exit_code: say("wine.start.exit_code"),
         stopped_after: say("wine.start.stopped_after"),
         problem_at: say("wine.start.problem_at"),
+        manifest_read: say("core.io.read"),
+        manifest_format: say("core.io.invalid_format"),
         settings: keainie_wine::PREFIX_SETTINGS
             .iter()
             .map(|s| {
@@ -1135,6 +1137,8 @@ mod tests {
             (&zh.no_marker, &en.no_marker),
             (&zh.index_failed, &en.index_failed),
             (&zh.index_timeout, &en.index_timeout),
+            (&zh.manifest_read, &en.manifest_read),
+            (&zh.manifest_format, &en.manifest_format),
             (&zh.index_missing, &en.index_missing),
             (&zh.entry_missing, &en.entry_missing),
             (&zh.read_failed_why, &en.read_failed_why),
