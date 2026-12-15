@@ -295,8 +295,11 @@ pub struct Window {
     pub thread: u64,
     /// 窗口的文字（标题），不带结尾的 0
     pub text: Vec<u16>,
-    /// 有没有要画的地方（更新区域不是空的）：有的话 UpdateWindow 发 WM_PAINT（文档「The WM_PAINT Message」）
-    pub paint: bool,
+    /// 还要画的地方（更新区域，客户区坐标，ADR 0277）：不是空的、窗口看得见时队列里有 WM_PAINT，UpdateWindow 当场发
+    /// （文档「The WM_PAINT Message」）
+    pub update: crate::paint::Update,
+    /// 类的背景画刷（注册类时给的 hbrBackground：画刷句柄，或者系统颜色号加 1；0 是没有），DefWindowProc 擦背景用
+    pub background: u64,
     /// 还没收到过 WM_SIZE、WM_MOVE（建窗口时不发，第一次显示时发）
     pub need_size: bool,
 }
@@ -627,7 +630,8 @@ mod tests {
             menu: 0,
             thread: 1,
             text: Vec::new(),
-            paint: false,
+            update: crate::paint::Update::default(),
+            background: 0,
             need_size: true,
         }
     }

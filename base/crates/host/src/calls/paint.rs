@@ -1,0 +1,735 @@
+// SPDX-License-Identifier: LGPL-2.1-or-later
+//! 画（ADR 0277）：DC、要画的地方、BeginPaint、画进窗口的画面、交给 Mac 窗口。
+//!
+//! - DC 是 GDI 对象表里的一项（类型 DC），UserPointer 指着程序内存里的一块 DC 属性（[`crate::wine::dc_attr`]），
+//!   gdi32 的颜色、模式自己读写；画在哪、选了哪个画刷画笔记在这里（[`Dc`]）。
+//! - 每个顶层窗口一块画面（[`base_nt::paint::Surface`]，客户区那么大，一个 Windows 像素一个点）：子窗口画在它父窗口那一块上，
+//!   画框不画（Mac 窗口自己有）。画过的地方攒着，ReleaseDC、EndPaint 时（不在 BeginPaint 里的画完马上）交给 Mac 窗口，
+//!   只拷变过的地方（[`base_nt::paint::Frames`]）。
+//! - 要画的地方（[`base_nt::paint::Update`]）照真 Windows 的 `Window/paint_*`：看不见的窗口不记；
+//!   看得见、有要画的地方，队列里就有 WM_PAINT（[`base_nt::queue::Queue::set_paint`]）。
+
+use std::collections::HashMap;
+use std::sync::PoisonError;
+
+use base_nt::gdi::Object as GdiObject;
+use base_nt::metrics::Rect;
+use base_nt::paint::{intersect, is_empty, offset, Fill, Frames, Surface};
+
+use super::*;
+
+/// 程序内存里一次要多少放 DC 属性（一块放 341 个）
+const ATTR_BLOCK: u64 = 0x1_0000;
+/// 文档「PAINTSTRUCT」在 64 位程序里：hdc 8、fErase 4、rcPaint 16、fRestore 4、fIncUpdate 4、rgbReserved 32，对齐到 72
+const PAINT_STRUCT_SIZE: usize = 72;
+/// 文档「GetDCEx」的标志
+const DCX_WINDOW: u32 = 0x1;
+/// 文档「GetObjectType」不认的句柄
+const ERROR_INVALID_HANDLE: u32 = 6;
+const ERROR_INVALID_WINDOW_HANDLE: u32 = 1400;
+
+/// 底座记着的一个 DC
+#[derive(Clone, Copy, Debug)]
+struct Dc {
+    /// 完整的句柄（高 16 位是表里这一项的 Unique）
+    handle: u32,
+    /// 画在哪个窗口上；0 是整个屏幕
+    window: u32,
+    /// 整个窗口（GetWindowDC、DCX_WINDOW）：原点在窗口左上角；不然在客户区左上角
+    whole: bool,
+    /// BeginPaint 给的：只画在要画的那块里（屏幕坐标）
+    clip: Option<Rect>,
+    /// DC 属性在程序内存里的地址
+    attr: u64,
+    brush: u32,
+    pen: u32,
+    font: u32,
+    bitmap: u32,
+    palette: u32,
+    /// BeginPaint 给的：画完不马上上屏，EndPaint 时一起
+    painting: bool,
+}
+
+/// 一个顶层窗口的画面和上屏用的缓冲
+#[derive(Default)]
+struct Canvas {
+    surface: Option<Surface>,
+    frames: Frames,
+}
+
+/// 放 DC 属性的地方
+#[derive(Default)]
+struct Attrs {
+    free: Vec<u64>,
+    block: u64,
+    used: u64,
+}
+
+/// 画要记着的（[`Calls`] 里的一格）
+#[derive(Default)]
+pub(super) struct State {
+    /// 表里第几项 → DC
+    dcs: std::sync::Mutex<HashMap<u32, Dc>>,
+    attrs: std::sync::Mutex<Attrs>,
+    /// 顶层窗口 → 它的画面
+    canvases: std::sync::Mutex<HashMap<u32, Canvas>>,
+}
+
+/// 像素换成毫米（文档「GetDeviceCaps」的 HORZSIZE：一英寸 96 个像素、25.4 毫米，四舍五入）
+fn millimetres(pixels: i32) -> i32 {
+    (pixels * 254 + 480) / 960
+}
+
+/// 程序给的矩形（文档「RECT」：左、上、右、下各 4 个字节）
+fn rect_from(b: &[u8; 16]) -> Rect {
+    let at = |i: usize| i32::from_le_bytes(b[i * 4..i * 4 + 4].try_into().unwrap());
+    Rect { left: at(0), top: at(1), right: at(2), bottom: at(3) }
+}
+
+fn rect_bytes(r: &Rect) -> [u8; 16] {
+    let mut b = [0u8; 16];
+    for (i, v) in [r.left, r.top, r.right, r.bottom].iter().enumerate() {
+        b[i * 4..i * 4 + 4].copy_from_slice(&v.to_le_bytes());
+    }
+    b
+}
+
+/// 文档「PatBlt」的光栅操作换成画法：外层 None 是还没做的，里层 None 是什么也不画（空画刷）
+fn raster_fill(rop: u32, brush: Option<u32>) -> Option<Option<Fill>> {
+    const PATCOPY: u32 = 0x00F0_0021;
+    const PATINVERT: u32 = 0x005A_0049;
+    const DSTINVERT: u32 = 0x0055_0009;
+    const BLACKNESS: u32 = 0x0000_0042;
+    const WHITENESS: u32 = 0x00FF_0062;
+    Some(match rop {
+        PATCOPY => brush.map(Fill::Color),
+        PATINVERT => brush.map(Fill::Xor),
+        DSTINVERT => Some(Fill::Invert),
+        BLACKNESS => Some(Fill::Color(0)),
+        WHITENESS => Some(Fill::Color(0x00ff_ffff)),
+        _ => return None,
+    })
+}
+
+impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
+    fn dcs(&self) -> std::sync::MutexGuard<'_, HashMap<u32, Dc>> {
+        self.paint.dcs.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// 句柄是哪个 DC（高 16 位是 0 或者对得上，和 gdi32 的认法一样）
+    fn find_dc(&self, hdc: u64) -> Option<Dc> {
+        let hdc = hdc as u32;
+        let dc = self.dcs().get(&(hdc & 0xffff)).copied()?;
+        (hdc >> 16 == 0 || hdc == dc.handle).then_some(dc)
+    }
+
+    /// 库存对象第 `n` 个的句柄
+    fn stock_handle(table: &crate::gdi::Table, n: u32) -> u32 {
+        table.full(crate::wine::FIRST_GDI_HANDLE + n).unwrap_or(0)
+    }
+
+    /// 程序内存里一块放 DC 属性的地方
+    fn new_attr(&self) -> Option<u64> {
+        let mut attrs = self.paint.attrs.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(at) = attrs.free.pop() {
+            return Some(at);
+        }
+        let size = crate::wine::dc_attr::SIZE as u64;
+        if attrs.block == 0 || attrs.used + size > ATTR_BLOCK {
+            attrs.block = self.space.allocate(0, 0, ATTR_BLOCK, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE).ok()?.start;
+            attrs.used = 0;
+        }
+        attrs.used += size;
+        Some(attrs.block + attrs.used - size)
+    }
+
+    /// DC 的 (0, 0) 在屏幕上哪里、能画的那块（屏幕坐标）；窗口没了答 None
+    fn dc_place(&self, dc: &Dc) -> Option<((i32, i32), Rect)> {
+        let (origin, bounds) = if dc.window == 0 {
+            let screen = self.screen.get_or_init(crate::display::screen);
+            ((0, 0), screen.all)
+        } else {
+            let (window, client) = self.windows.with(u64::from(dc.window), |w| (w.window, w.client))?;
+            let r = if dc.whole { window } else { client };
+            ((r.left, r.top), r)
+        };
+        Some((origin, dc.clip.map_or(bounds, |clip| intersect(&bounds, &clip))))
+    }
+
+    /// 新建一个 DC：画在 `window`（0 是屏幕）上，答句柄。GDI 对象表还没放、表满了、程序内存不够答 None
+    fn new_dc(&self, window: u32, whole: bool, clip: Option<Rect>, painting: bool) -> Option<u32> {
+        let attr = self.new_attr()?;
+        let mut gdi = self.gdi.lock().unwrap_or_else(PoisonError::into_inner);
+        let table = gdi.as_mut()?;
+        let Some((handle, (at, entry))) = table.add(GdiObject::Dc, attr) else {
+            drop(gdi);
+            self.paint.attrs.lock().unwrap_or_else(PoisonError::into_inner).free.push(attr);
+            return None;
+        };
+        let stock = |n| Self::stock_handle(table, n);
+        // 新 DC 选着的（文档「Device Context Defaults」）：白画刷、黑画笔、系统字体、默认调色板、1×1 的位图
+        let dc = Dc {
+            handle,
+            window,
+            whole,
+            clip,
+            attr,
+            brush: stock(0),
+            pen: stock(7),
+            font: stock(13),
+            bitmap: stock(crate::wine::DEFAULT_BITMAP_STOCK),
+            palette: stock(15),
+            painting,
+        };
+        drop(gdi);
+        let (_, visible) = self.dc_place(&dc).unwrap_or_default();
+        let screen = self.screen.get_or_init(crate::display::screen);
+        let pixels = (screen.primary.width(), screen.primary.height());
+        let attributes =
+            crate::wine::dc_attr::new(handle, visible, pixels, (millimetres(pixels.0), millimetres(pixels.1)));
+        self.memory.write(attr, &attributes);
+        self.memory.write(at, &entry);
+        self.dcs().insert(handle & 0xffff, dc);
+        Some(handle)
+    }
+
+    /// 放掉一个 DC：表里那一项空出来、DC 属性放回去；画过的交给 Mac。认不得的答 false
+    pub(super) fn free_dc(&self, hdc: u64) -> bool {
+        let Some(dc) = self.find_dc(hdc) else { return false };
+        self.dcs().remove(&(dc.handle & 0xffff));
+        let removed =
+            self.gdi.lock().unwrap_or_else(PoisonError::into_inner).as_mut().and_then(|t| t.remove(dc.handle));
+        if let Some((_, (at, blank))) = removed {
+            self.memory.write(at, &blank);
+        }
+        self.paint.attrs.lock().unwrap_or_else(PoisonError::into_inner).free.push(dc.attr);
+        if dc.window != 0 {
+            if let Some(top) = self.windows.top_level(u64::from(dc.window)) {
+                self.present(top);
+            }
+        }
+        true
+    }
+
+    /// 在 DC 上画：`rect` 是 DC 坐标（MM_TEXT，一个逻辑单位一个像素），裁到 DC 能画的那块、顶层窗口的客户区里，画进画面。
+    /// 不在 BeginPaint 里的画完马上上屏
+    fn fill_on(&self, dc: &Dc, rect: Rect, fill: Fill) {
+        if dc.window == 0 {
+            // 屏幕 DC：还没有桌面的画面，画了看不见（答成功）
+            return;
+        }
+        let Some(((x, y), bounds)) = self.dc_place(dc) else { return };
+        let target = intersect(&offset(&rect, x, y), &bounds);
+        let Some(top) = self.windows.top_level(u64::from(dc.window)) else { return };
+        let Some(client) = self.windows.with(u64::from(top), |w| w.client) else { return };
+        let on = offset(&intersect(&target, &client), -client.left, -client.top);
+        if is_empty(&on) {
+            return;
+        }
+        {
+            let mut canvases = self.paint.canvases.lock().unwrap_or_else(PoisonError::into_inner);
+            let canvas = canvases.entry(top).or_default();
+            let surface = canvas.surface.get_or_insert_with(|| Surface::new(client.width(), client.height()));
+            surface.resize(client.width(), client.height());
+            surface.fill(on, fill);
+        }
+        if !dc.painting {
+            self.present(top);
+        }
+    }
+
+    /// 顶层窗口 `top` 画过的地方交给它的 Mac 窗口（没有 Mac 窗口的留着）
+    fn present(&self, top: u32) {
+        let Some(mac) = self.cocoa.lock().unwrap_or_else(PoisonError::into_inner).get(&top).cloned() else { return };
+        let picture = {
+            let mut canvases = self.paint.canvases.lock().unwrap_or_else(PoisonError::into_inner);
+            let Some(canvas) = canvases.get_mut(&top) else { return };
+            let Some(surface) = canvas.surface.as_mut() else { return };
+            let Some(dirty) = surface.take_dirty() else { return };
+            let frame = canvas.frames.next(surface, dirty);
+            let give = canvas.frames.giver();
+            let generation = frame.generation;
+            crate::cocoa::Picture {
+                width: surface.width,
+                height: surface.height,
+                pixels: frame.pixels,
+                done: Box::new(move |pixels| give(generation, pixels)),
+            }
+        };
+        mac.present(picture);
+    }
+
+    /// 窗口没了：它的画面也不要了
+    pub(super) fn forget_canvas(&self, hwnd: u32) {
+        self.paint.canvases.lock().unwrap_or_else(PoisonError::into_inner).remove(&hwnd);
+    }
+
+    /// 窗口要不要画告诉它那条线程的队列：看得见、有要画的地方才要（[`base_nt::queue::Queue::set_paint`]）
+    pub(super) fn sync_paint(&self, hwnd: u32) {
+        let Some(full) = self.windows.full(u64::from(hwnd)) else { return };
+        let Some((thread, pending)) = self.windows.with(u64::from(hwnd), |w| (w.thread, w.update.pending())) else {
+            return;
+        };
+        let need = pending && self.visible(u64::from(hwnd));
+        self.queues.lock().unwrap_or_else(PoisonError::into_inner).entry(thread).or_default().set_paint(full, need);
+        if need {
+            self.notify_queues();
+        }
+    }
+
+    /// 窗口和它下面所有子窗口（显示、隐藏以后看不看得见跟着变）
+    pub(super) fn sync_paint_tree(&self, hwnd: u32) {
+        self.sync_paint(hwnd);
+        for child in self.windows.children(hwnd) {
+            self.sync_paint_tree(child);
+        }
+    }
+
+    /// 客户区在客户区坐标里（0, 0 起）
+    fn client_size(&self, hwnd: u64) -> Option<Rect> {
+        self.windows.with(hwnd, |w| Rect { left: 0, top: 0, right: w.client.width(), bottom: w.client.height() })
+    }
+
+    /// 程序给的 RECT（客户区坐标）；没给（0）的是整个客户区；读不了答 None
+    fn given_rect(&self, at: u64, hwnd: u64) -> Option<Rect> {
+        if at == 0 {
+            return self.client_size(hwnd);
+        }
+        let mut b = [0u8; 16];
+        self.memory.read(at, &mut b).then(|| rect_from(&b))
+    }
+
+    /// 窗口加上要画的 `rect`（客户区坐标，裁到客户区里）。看不见的窗口不记（`Window/paint_hidden`）
+    pub(super) fn invalidate(&self, hwnd: u64, rect: Rect, erase: bool) {
+        if !self.visible(hwnd) {
+            return;
+        }
+        let Some(client) = self.client_size(hwnd) else { return };
+        self.windows.with(hwnd, |w| w.update.invalidate(intersect(&rect, &client), erase));
+        self.sync_paint(hwnd as u32);
+    }
+
+    /// 发 WM_ERASEBKGND（wParam 是一个画在客户区上的 DC，`clip` 是屏幕坐标里只画哪块），答窗口过程答的；窗口没了答 None。
+    /// 答 0（没擦）的记下来，以后的 BeginPaint 报 fErase 直到擦成了（`Window/paint_erase_later`）
+    pub(super) fn send_erase(&self, hwnd: u32, clip: Option<Rect>) -> Option<i64> {
+        let hdc = self.new_dc(hwnd, false, clip, true);
+        let answer = self.send(hwnd, base_nt::window::WM_ERASEBKGND, hdc.map_or(0, u64::from), 0);
+        if let Some(hdc) = hdc {
+            self.free_dc(u64::from(hdc));
+        }
+        if let Some(answer) = answer {
+            self.windows.with(u64::from(hwnd), |w| w.update.unerased = answer == 0);
+        }
+        answer
+    }
+
+    /// DefWindowProc 的 WM_ERASEBKGND（文档「WM_ERASEBKGND」）：用类的背景画刷涂 wParam 那个 DC 里的客户区，答 1；
+    /// 类没有背景画刷答 0
+    pub(super) fn erase_background(&self, hwnd: u64, hdc: u64) -> i64 {
+        const COLOR_MAX_PLUS_ONE: u64 = 31;
+        let Some(background) = self.windows.with(hwnd, |w| w.background) else { return 0 };
+        if background == 0 {
+            return 0;
+        }
+        let color = if background <= COLOR_MAX_PLUS_ONE {
+            Some(base_nt::metrics::system_color(background as i32 - 1))
+        } else {
+            self.brush_color(background as u32, None)
+        };
+        if let (Some(dc), Some(color)) = (self.find_dc(hdc), color) {
+            // 客户区在这个 DC 里的位置（整个窗口的 DC 要挪一下）
+            if let (Some(((x, y), _)), Some(client)) = (self.dc_place(&dc), self.windows.with(hwnd, |w| w.client)) {
+                self.fill_on(&dc, offset(&client, -x, -y), Fill::Color(color));
+            }
+        }
+        1
+    }
+
+    /// 画刷的颜色：实心的答颜色（DC 画刷答 DC 属性里的），空画刷、认不得的答 None
+    fn brush_color(&self, brush: u32, dc: Option<&Dc>) -> Option<u32> {
+        const DC_BRUSH: u32 = 18;
+        let gdi = self.gdi.lock().unwrap_or_else(PoisonError::into_inner);
+        let table = gdi.as_ref()?;
+        let is_dc_brush = brush & 0xffff == Self::stock_handle(table, DC_BRUSH) & 0xffff;
+        let found = table.find(brush);
+        drop(gdi);
+        match found? {
+            GdiObject::Brush { style: base_nt::gdi::BS_SOLID, color } => match dc {
+                Some(dc) if is_dc_brush => {
+                    let mut b = [0u8; 4];
+                    let at = dc.attr + crate::wine::dc_attr::BRUSH_COLOR as u64;
+                    Some(if self.memory.read(at, &mut b) { u32::from_le_bytes(b) } else { color })
+                }
+                _ => Some(color),
+            },
+            _ => None,
+        }
+    }
+
+    /// `NtUserGetDCEx(窗口, 裁剪区域, 标志)`（文档「GetDCEx」）：窗口是 0 的是整个屏幕；DCX_WINDOW 的原点在窗口左上角。
+    /// 裁剪区域还没做（当没给）。窗口不在答 0、错误码 1400
+    pub(super) fn get_dc(&self, a: &Arguments) -> Status {
+        if !self.wine_checked.load(Ordering::Relaxed) {
+            return Status::NOT_IMPLEMENTED;
+        }
+        let hwnd = a.get(0);
+        let window = if hwnd == 0 {
+            0
+        } else if let Some(full) = self.windows.full(hwnd) {
+            full
+        } else {
+            self.set_last_error(ERROR_INVALID_WINDOW_HANDLE);
+            return Status(0);
+        };
+        let whole = a.get(2) as u32 & DCX_WINDOW != 0;
+        Status(self.new_dc(window, whole, None, false).unwrap_or(0))
+    }
+
+    /// `NtUserGetDC(窗口)`（文档「GetDC」）：窗口是 0 的是整个屏幕，不然是客户区。窗口不在答 0、错误码 1400
+    pub(super) fn get_dc_simple(&self, a: &Arguments) -> Status {
+        if !self.wine_checked.load(Ordering::Relaxed) {
+            return Status::NOT_IMPLEMENTED;
+        }
+        let hwnd = a.get(0);
+        let window = if hwnd == 0 {
+            0
+        } else if let Some(full) = self.windows.full(hwnd) {
+            full
+        } else {
+            self.set_last_error(ERROR_INVALID_WINDOW_HANDLE);
+            return Status(0);
+        };
+        Status(self.new_dc(window, false, None, false).unwrap_or(0))
+    }
+
+    /// `NtUserDispatchMessage(MSG *)`（文档「DispatchMessageW」）：借来的 user32 只拿 WM_PAINT、WM_SYSTIMER 来（别的它自己调窗口过程）。
+    /// 交给窗口过程，答它答的；窗口是 0 的答 0，窗口不在答 0、错误码 1400
+    pub(super) fn dispatch_message(&self, a: &Arguments) -> Status {
+        if !self.wine_checked.load(Ordering::Relaxed) {
+            return Status::NOT_IMPLEMENTED;
+        }
+        let mut msg = [0u8; 32];
+        if a.get(0) == 0 || !self.memory.read(a.get(0), &mut msg) {
+            return Status(0);
+        }
+        let word = |i: usize| u64::from_le_bytes(msg[i..i + 8].try_into().unwrap());
+        let (hwnd, message, wparam, lparam) = (word(0), word(8) as u32, word(16), word(24));
+        if hwnd == 0 {
+            return Status(0);
+        }
+        let Some(full) = self.windows.full(hwnd) else {
+            self.set_last_error(ERROR_INVALID_WINDOW_HANDLE);
+            return Status(0);
+        };
+        let answer = self.send(full, message, wparam, lparam).unwrap_or(0);
+        // 答的是 LRESULT：64 位整个交回去（和 SendMessage 一样）
+        Status(answer as u64 as u32)
+    }
+
+    /// `NtUserGetWindowDC(窗口)`：整个窗口的 DC（文档「GetWindowDC」）
+    pub(super) fn get_window_dc(&self, a: &Arguments) -> Status {
+        if !self.wine_checked.load(Ordering::Relaxed) {
+            return Status::NOT_IMPLEMENTED;
+        }
+        let Some(window) = self.windows.full(a.get(0)) else {
+            self.set_last_error(ERROR_INVALID_WINDOW_HANDLE);
+            return Status(0);
+        };
+        Status(self.new_dc(window, true, None, false).unwrap_or(0))
+    }
+
+    /// `NtUserReleaseDC(窗口, DC)`（文档「ReleaseDC」）：放掉答 1，认不得答 0
+    pub(super) fn release_dc(&self, a: &Arguments) -> Status {
+        Status(u32::from(self.free_dc(a.get(1))))
+    }
+
+    /// `NtUserBeginPaint(窗口, PAINTSTRUCT *)`（文档「BeginPaint」）：给一个只画在要画的那块里的 DC，要画的清掉；
+    /// 要擦的先发 WM_ERASEBKGND，fErase 是「还得程序自己擦」（`Window/paint_erase_*`）；没有要画的也给 DC，rcPaint 是空的
+    /// （`Window/paint_valid`）。窗口不在答 0
+    pub(super) fn begin_paint(&self, a: &Arguments) -> Status {
+        if !self.wine_checked.load(Ordering::Relaxed) {
+            return Status::NOT_IMPLEMENTED;
+        }
+        let hwnd = a.get(0);
+        let Some(full) = self.windows.full(hwnd) else {
+            self.set_last_error(ERROR_INVALID_WINDOW_HANDLE);
+            return Status(0);
+        };
+        let Some((update, client)) = self.windows.with(hwnd, |w| {
+            let update = w.update;
+            w.update.clear();
+            (update, w.client)
+        }) else {
+            return Status(0);
+        };
+        self.sync_paint(full);
+        let paint = if update.pending() { update.rect } else { Rect { left: 0, top: 0, right: 0, bottom: 0 } };
+        let clip = offset(&paint, client.left, client.top);
+        if update.erase && update.pending() && self.send_erase(full, Some(clip)).is_none() {
+            return Status(0);
+        }
+        let erase = self.windows.with(hwnd, |w| w.update.unerased).unwrap_or(false);
+        let Some(hdc) = self.new_dc(full, false, Some(clip), true) else { return Status(0) };
+        let mut ps = [0u8; PAINT_STRUCT_SIZE];
+        ps[0..8].copy_from_slice(&u64::from(hdc).to_le_bytes());
+        ps[8..12].copy_from_slice(&u32::from(erase).to_le_bytes());
+        ps[12..28].copy_from_slice(&rect_bytes(&paint));
+        if a.get(1) == 0 || !self.memory.write(a.get(1), &ps) {
+            self.free_dc(u64::from(hdc));
+            return Status(0);
+        }
+        Status(hdc)
+    }
+
+    /// `NtUserEndPaint(窗口, PAINTSTRUCT *)`（文档「EndPaint」）：放掉 BeginPaint 给的 DC，画的交给 Mac。答 1
+    pub(super) fn end_paint(&self, a: &Arguments) -> Status {
+        if !self.wine_checked.load(Ordering::Relaxed) {
+            return Status::NOT_IMPLEMENTED;
+        }
+        let mut hdc = [0u8; 8];
+        if a.get(1) != 0 && self.memory.read(a.get(1), &mut hdc) {
+            self.free_dc(u64::from_le_bytes(hdc));
+        }
+        Status(1)
+    }
+
+    /// DefWindowProc 的 WM_PAINT：BeginPaint、EndPaint，要画的就清掉了（`Window/paint_default`）
+    pub(super) fn default_paint(&self, hwnd: u64) {
+        let Some(full) = self.windows.full(hwnd) else { return };
+        let Some(update) = self.windows.with(hwnd, |w| {
+            let update = w.update;
+            w.update.clear();
+            update
+        }) else {
+            return;
+        };
+        self.sync_paint(full);
+        if update.erase && update.pending() {
+            let client = self.windows.with(hwnd, |w| w.client).unwrap_or_default();
+            self.send_erase(full, Some(offset(&update.rect, client.left, client.top)));
+        }
+        if let Some(top) = self.windows.top_level(hwnd) {
+            self.present(top);
+        }
+    }
+
+    /// `NtUserInvalidateRect(窗口, RECT *, 擦不擦)`（文档「InvalidateRect」）：加上要画的（没给矩形是整个客户区）；
+    /// 窗口是 0 的是所有顶层窗口。窗口不在答 0、错误码 1400
+    pub(super) fn invalidate_rect(&self, a: &Arguments) -> Status {
+        if !self.wine_checked.load(Ordering::Relaxed) {
+            return Status::NOT_IMPLEMENTED;
+        }
+        let (hwnd, erase) = (a.get(0), a.get(2) as u32 != 0);
+        if hwnd == 0 {
+            let threads: std::collections::BTreeSet<u64> =
+                self.queues.lock().unwrap_or_else(PoisonError::into_inner).keys().copied().collect();
+            for top in threads.into_iter().flat_map(|t| self.windows.top_levels(t)) {
+                if let Some(whole) = self.client_size(u64::from(top)) {
+                    self.invalidate(u64::from(top), whole, erase);
+                }
+            }
+            return Status(1);
+        }
+        if self.windows.full(hwnd).is_none() {
+            self.set_last_error(ERROR_INVALID_WINDOW_HANDLE);
+            return Status(0);
+        }
+        let Some(rect) = self.given_rect(a.get(1), hwnd) else { return Status(0) };
+        self.invalidate(hwnd, rect, erase);
+        Status(1)
+    }
+
+    /// `NtUserValidateRect(窗口, RECT *)`（文档「ValidateRect」）：去掉要画的（没给矩形是全部）。窗口不在答 0、错误码 1400
+    pub(super) fn validate_rect(&self, a: &Arguments) -> Status {
+        if !self.wine_checked.load(Ordering::Relaxed) {
+            return Status::NOT_IMPLEMENTED;
+        }
+        let hwnd = a.get(0);
+        if hwnd == 0 {
+            return Status(1);
+        }
+        let Some(full) = self.windows.full(hwnd) else {
+            self.set_last_error(ERROR_INVALID_WINDOW_HANDLE);
+            return Status(0);
+        };
+        let Some(rect) = self.given_rect(a.get(1), hwnd) else { return Status(0) };
+        self.windows.with(hwnd, |w| w.update.validate(rect));
+        self.sync_paint(full);
+        Status(1)
+    }
+
+    /// `NtUserGetUpdateRect(窗口, RECT *, 擦不擦)`（文档「GetUpdateRect」）：有要画的答 1，矩形写包住它的（客户区坐标），
+    /// 没有的写全 0；要擦、也该擦的先发 WM_ERASEBKGND。窗口不在答 0、错误码 1400
+    pub(super) fn get_update_rect(&self, a: &Arguments) -> Status {
+        if !self.wine_checked.load(Ordering::Relaxed) {
+            return Status::NOT_IMPLEMENTED;
+        }
+        let hwnd = a.get(0);
+        let Some(full) = self.windows.full(hwnd) else {
+            self.set_last_error(ERROR_INVALID_WINDOW_HANDLE);
+            return Status(0);
+        };
+        let Some((update, client)) = self.windows.with(hwnd, |w| (w.update, w.client)) else { return Status(0) };
+        let rect = if update.pending() { update.rect } else { Rect { left: 0, top: 0, right: 0, bottom: 0 } };
+        if a.get(1) != 0 && !self.memory.write(a.get(1), &rect_bytes(&rect)) {
+            return Status(0);
+        }
+        if a.get(2) as u32 != 0 && update.erase && update.pending() {
+            self.windows.with(hwnd, |w| w.update.erase = false);
+            self.send_erase(full, Some(offset(&rect, client.left, client.top)));
+        }
+        Status(u32::from(update.pending()))
+    }
+
+    /// `NtGdiGetDeviceCaps(DC, 第几项)`（文档「GetDeviceCaps」）：屏幕的样子，没感知 DPI 的程序看到 96（真 Windows 的
+    /// `Window/screen_dc`、`paint_dpi`）。还没做的项每种说一次、答 0
+    pub(super) fn device_caps(&self, a: &Arguments) -> Status {
+        const TECHNOLOGY: u32 = 2;
+        const HORZSIZE: u32 = 4;
+        const VERTSIZE: u32 = 6;
+        const HORZRES: u32 = 8;
+        const VERTRES: u32 = 10;
+        const BITSPIXEL: u32 = 12;
+        const PLANES: u32 = 14;
+        const NUMCOLORS: u32 = 24;
+        const LOGPIXELSX: u32 = 88;
+        const LOGPIXELSY: u32 = 90;
+        const DESKTOPVERTRES: u32 = 117;
+        const DESKTOPHORZRES: u32 = 118;
+        /// 文档「GetDeviceCaps」：显示器
+        const DT_RASDISPLAY: u32 = 1;
+        if self.find_dc(a.get(0)).is_none() {
+            self.set_last_error(ERROR_INVALID_HANDLE);
+            return Status(0);
+        }
+        let screen = self.screen.get_or_init(crate::display::screen);
+        let (width, height) = (screen.primary.width(), screen.primary.height());
+        let cap = a.get(1) as u32;
+        let answer = match cap {
+            TECHNOLOGY => DT_RASDISPLAY as i32,
+            HORZSIZE => millimetres(width),
+            VERTSIZE => millimetres(height),
+            HORZRES | DESKTOPHORZRES => width,
+            VERTRES | DESKTOPVERTRES => height,
+            BITSPIXEL => 32,
+            PLANES => 1,
+            // 每个像素超过 8 位的答 -1
+            NUMCOLORS => -1,
+            LOGPIXELSX | LOGPIXELSY => 96,
+            _ => {
+                self.not_done("NtGdiGetDeviceCaps", cap, None);
+                0
+            }
+        };
+        Status(answer as u32)
+    }
+
+    /// `NtGdiGetDCObject(DC, 哪一类)`（文档「GetCurrentObject」；类是 Wine 的 NTGDI_OBJ_*）：选着的那个；认不得的 DC、类答 0
+    pub(super) fn dc_object(&self, a: &Arguments) -> Status {
+        let Some(dc) = self.find_dc(a.get(0)) else { return Status(0) };
+        Status(match a.get(1) as u32 {
+            0x10_0000 => dc.brush,
+            0x30_0000 => dc.pen,
+            0x0a_0000 => dc.font,
+            0x05_0000 => dc.bitmap,
+            0x08_0000 => dc.palette,
+            _ => 0,
+        })
+    }
+
+    /// 选进 DC：`kind` 是 GetObjectType 的类（画刷、画笔），对象不是这一类答 0；答原来选着的
+    fn select(&self, a: &Arguments, kind: u32) -> Status {
+        let Some(dc) = self.find_dc(a.get(0)) else { return Status(0) };
+        let object = a.get(1) as u32;
+        let full = {
+            let gdi = self.gdi.lock().unwrap_or_else(PoisonError::into_inner);
+            let Some(table) = gdi.as_ref() else { return Status(0) };
+            match table.find(object) {
+                Some(found) if found.kind() == kind => table.full(object).unwrap_or(object),
+                _ => return Status(0),
+            }
+        };
+        let mut dcs = self.dcs();
+        let Some(kept) = dcs.get_mut(&(dc.handle & 0xffff)) else { return Status(0) };
+        let old = if kind == base_nt::gdi::OBJ_BRUSH {
+            std::mem::replace(&mut kept.brush, full)
+        } else {
+            std::mem::replace(&mut kept.pen, full)
+        };
+        Status(old)
+    }
+
+    /// `NtGdiSelectBrush(DC, 画刷)`（文档「SelectObject」）
+    pub(super) fn select_brush(&self, a: &Arguments) -> Status {
+        self.select(a, base_nt::gdi::OBJ_BRUSH)
+    }
+
+    /// `NtGdiSelectPen(DC, 画笔)`（文档「SelectObject」）
+    pub(super) fn select_pen(&self, a: &Arguments) -> Status {
+        self.select(a, base_nt::gdi::OBJ_PEN)
+    }
+
+    /// `NtGdiPatBlt(DC, 左, 上, 宽, 高, 光栅操作)`（文档「PatBlt」）：用选着的画刷涂一块（FillRect 就是这个）。
+    /// 宽高是负的往左、往上算。认不得的 DC 答 0；还没做的光栅操作说一次、答 0
+    pub(super) fn pat_blt(&self, a: &Arguments) -> Status {
+        let Some(dc) = self.find_dc(a.get(0)) else { return Status(0) };
+        let at = |i: usize| a.get(i) as u32 as i32;
+        let (left, top, width, height, rop) = (at(1), at(2), at(3), at(4), a.get(5) as u32);
+        let (x0, x1) = (left.min(left.saturating_add(width)), left.max(left.saturating_add(width)));
+        let (y0, y1) = (top.min(top.saturating_add(height)), top.max(top.saturating_add(height)));
+        let Some(fill) = raster_fill(rop, self.brush_color(dc.brush, Some(&dc))) else {
+            self.not_done("NtGdiPatBlt", rop, None);
+            return Status(0);
+        };
+        if let Some(fill) = fill {
+            self.fill_on(&dc, Rect { left: x0, top: y0, right: x1, bottom: y1 }, fill);
+        }
+        Status(1)
+    }
+
+    /// 窗口画面里 (`x`, `y`)（顶层窗口客户区坐标）的颜色（测试用）；还没画过的答 None
+    pub fn canvas_color(&self, top: u32, x: i32, y: i32) -> Option<u32> {
+        let canvases = self.paint.canvases.lock().unwrap_or_else(PoisonError::into_inner);
+        canvases.get(&top)?.surface.as_ref()?.color_at(x, y)
+    }
+
+    /// 发 WM_NCPAINT：`whole` 的 wParam 是 1（整个窗口），不然是一个窗口那么大的区域（屏幕坐标），发完删掉
+    /// （真 Windows：刚显示的是 1，挪了、改了大小的是区域，`Window/show_detail`、`move_detail`）
+    pub(super) fn send_nc_paint(&self, hwnd: u32, whole: bool) -> Option<i64> {
+        if whole {
+            return self.send(hwnd, base_nt::window::WM_NCPAINT, 1, 0);
+        }
+        let rect = self.windows.with(u64::from(hwnd), |w| w.window)?;
+        let added = self
+            .gdi
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_mut()
+            .and_then(|t| t.add(GdiObject::Region { rect }, 0));
+        let Some((region, (at, entry))) = added else { return self.send(hwnd, base_nt::window::WM_NCPAINT, 1, 0) };
+        self.memory.write(at, &entry);
+        let answer = self.send(hwnd, base_nt::window::WM_NCPAINT, u64::from(region), 0);
+        if let Some((_, (at, blank))) =
+            self.gdi.lock().unwrap_or_else(PoisonError::into_inner).as_mut().and_then(|t| t.remove(region))
+        {
+            self.memory.write(at, &blank);
+        }
+        answer
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rops_turn_into_fills() {
+        assert_eq!(raster_fill(0x00F0_0021, Some(0x12)), Some(Some(Fill::Color(0x12))));
+        assert_eq!(raster_fill(0x00F0_0021, None), Some(None), "空画刷什么也不画");
+        assert_eq!(raster_fill(0x0055_0009, None), Some(Some(Fill::Invert)));
+        assert_eq!(raster_fill(0x0000_0042, None), Some(Some(Fill::Color(0))));
+        assert_eq!(raster_fill(0x00CC_0020, None), None, "SRCCOPY 要来源，还没做");
+        assert_eq!(millimetres(1024), 271);
+        assert_eq!(rect_from(&rect_bytes(&Rect { left: -1, top: 2, right: 3, bottom: 4 })).left, -1);
+    }
+}

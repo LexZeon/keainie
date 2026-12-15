@@ -4,7 +4,9 @@
 //! - 头一回要窗口时才装 AppKit（不开窗口的程序不付那 17～56 毫秒，ADR 0234 量的）。
 //! - 只用苹果公开的接口：Objective-C 运行时的 `objc_getClass`、`sel_registerName`、`objc_msgSend`（x86_64 上返回大结构的用
 //!   `objc_msgSend_stret`），建子类的 `objc_allocateClassPair`、`class_addMethod`、`objc_registerClassPair`（`objc/runtime.h`），
-//!   AppKit、QuartzCore 文档里的类和方法，CoreGraphics 的 `CGMainDisplayID`、`CGDisplayBounds`。
+//!   AppKit、QuartzCore 文档里的类和方法，CoreGraphics 的 `CGMainDisplayID`、`CGDisplayBounds`；
+//!   窗口画面（ADR 0277）用 CoreGraphics 文档里的 `CGDataProviderCreateWithData`、`CGImageCreate` 做成 CGImage，
+//!   交给 `CALayer.contents`（QuartzCore 文档写明可以是 CGImage），不直接给 IOSurface。
 //! - 一个 Windows 像素当一个 Mac 点（Retina、DPI 换算以后做）；Windows 的屏幕坐标从主屏左上角往下算，Mac 的从左下角往上算。
 
 use std::ffi::{c_char, c_void, CStr};
@@ -282,6 +284,100 @@ pub fn headless() -> bool {
 pub struct Window {
     window: usize,
     client: usize,
+    /// 客户区最底下铺满的视图，自己托管一个 CALayer，程序画的画面放在它的 contents 上（ADR 0277）；Metal 视图在它上面
+    picture: usize,
+    /// 还没交给主线程摆上去的最新一张（[`Window::present`]）
+    next: std::sync::Mutex<Option<Picture>>,
+    /// 已经叫主线程来摆、它还没来拿
+    posted: std::sync::atomic::AtomicBool,
+}
+
+/// 建着的窗口的画面视图（先建的在前）：脚本的 `picture` 读头一个（[`play_fake_input`]）。只在主线程上改、读
+static PICTURES: std::sync::Mutex<Vec<usize>> = std::sync::Mutex::new(Vec::new());
+
+/// 一张画面：一行行从上往下，一个像素 4 个字节（B、G、R、不用），用完（被新的换下、窗口关了）交给 `done` 放回去
+pub struct Picture {
+    pub width: i32,
+    pub height: i32,
+    pub pixels: Vec<u32>,
+    pub done: Box<dyn FnOnce(Vec<u32>) + Send>,
+}
+
+impl Picture {
+    fn give_back(self) {
+        (self.done)(self.pixels)
+    }
+}
+
+/// 做 CGImage 要的几个 CoreGraphics 函数（文档「CGDataProviderCreateWithData」「CGImageCreate」「CGColorSpaceCreateWithName」）
+struct Graphics {
+    provider: unsafe extern "C" fn(*mut c_void, *const c_void, usize, Option<ReleaseData>) -> Id,
+    image: unsafe extern "C" fn(usize, usize, usize, usize, usize, Id, u32, Id, *const f64, bool, i32) -> Id,
+    release: unsafe extern "C" fn(Id),
+    /// sRGB（Windows 程序的颜色按 sRGB 算）
+    space: usize,
+}
+
+type ReleaseData = unsafe extern "C" fn(*mut c_void, *const c_void, usize);
+
+fn graphics() -> Option<&'static Graphics> {
+    static GRAPHICS: OnceLock<Option<Graphics>> = OnceLock::new();
+    GRAPHICS
+        .get_or_init(|| {
+            runtime()?;
+            // 安全：名字以 0 结尾；AppKit 装进来时 CoreGraphics 跟着进来了
+            let find = |name: &CStr| unsafe { libc::dlsym(libc::RTLD_DEFAULT, name.as_ptr()) };
+            let (provider, image, release, named, srgb) = (
+                find(c"CGDataProviderCreateWithData"),
+                find(c"CGImageCreate"),
+                find(c"CFRelease"),
+                find(c"CGColorSpaceCreateWithName"),
+                find(c"kCGColorSpaceSRGB"),
+            );
+            if [provider, image, release, named, srgb].iter().any(|f| f.is_null()) {
+                return None;
+            }
+            // 安全：都是这几个公开函数和常量，类型照苹果的头文件；kCGColorSpaceSRGB 是一个 CFStringRef 变量
+            unsafe {
+                let named = std::mem::transmute::<*mut c_void, unsafe extern "C" fn(Id) -> Id>(named);
+                let space = named(*(srgb as *const Id));
+                if space.is_null() {
+                    return None;
+                }
+                Some(Graphics {
+                    provider: std::mem::transmute::<
+                        *mut c_void,
+                        unsafe extern "C" fn(*mut c_void, *const c_void, usize, Option<ReleaseData>) -> Id,
+                    >(provider),
+                    image: std::mem::transmute::<
+                        *mut c_void,
+                        unsafe extern "C" fn(
+                            usize,
+                            usize,
+                            usize,
+                            usize,
+                            usize,
+                            Id,
+                            u32,
+                            Id,
+                            *const f64,
+                            bool,
+                            i32,
+                        ) -> Id,
+                    >(image),
+                    release: std::mem::transmute::<*mut c_void, unsafe extern "C" fn(Id)>(release),
+                    space: space as usize,
+                })
+            }
+        })
+        .as_ref()
+}
+
+/// CGImage 不要画面了（换下来、放掉）：CoreGraphics 在哪条线程上都可能叫，把像素交还
+unsafe extern "C" fn picture_released(info: *mut c_void, _: *const c_void, _: usize) {
+    // 安全：info 是 show_picture 里 Box::into_raw 的，只交还这一次
+    let picture = unsafe { Box::from_raw(info.cast::<Picture>()) };
+    picture.give_back();
 }
 
 impl Window {
@@ -295,7 +391,7 @@ impl Window {
         // NSViewWidthSizable | NSViewHeightSizable：跟着窗口改大小
         const FOLLOW_SIZE: u64 = 2 | 16;
         let title = title.to_vec();
-        let (window, client) = on_main(move |runtime| {
+        let (window, client, picture) = on_main(move |runtime| {
             // 安全：在主线程上，类和方法照 AppKit 文档，参数类型照方法的声明
             unsafe {
                 let _application = object(runtime, class(runtime, c"NSApplication"), c"sharedApplication");
@@ -317,7 +413,7 @@ impl Window {
                     false,
                 );
                 if window.is_null() {
-                    return (0, 0);
+                    return (0, 0, 0);
                 }
                 // 关窗口时不要自己放掉：我们持有它，丢掉时再放
                 with_bool(runtime, window, c"setReleasedWhenClosed:", false);
@@ -331,13 +427,34 @@ impl Window {
                 let content = object(runtime, window, c"contentView");
                 let client = object(runtime, class(runtime, c"NSView"), c"alloc");
                 let init = send::<extern "C" fn(Id, Id, Rect) -> Id>(runtime);
-                let client = init(client, sel(runtime, c"initWithFrame:"), Rect { width, height, ..Rect::default() });
+                let bounds = Rect { width, height, ..Rect::default() };
+                let client = init(client, sel(runtime, c"initWithFrame:"), bounds);
                 with_integer(runtime, client, c"setAutoresizingMask:", FOLLOW_SIZE);
                 with_object(runtime, content, c"addSubview:", client);
-                (window as usize, client as usize)
+                // 画面的视图：先给图层再要图层，视图托管这个图层，AppKit 不往里画（AppKit 文档「wantsLayer」）；
+                // 托管图层的视图不该有子视图，所以单独一个，Metal 视图挂在客户区视图上、摆在它上面
+                let picture = object(runtime, class(runtime, c"NSView"), c"alloc");
+                let picture = init(picture, sel(runtime, c"initWithFrame:"), bounds);
+                with_integer(runtime, picture, c"setAutoresizingMask:", FOLLOW_SIZE);
+                let layer = object(runtime, class(runtime, c"CALayer"), c"new");
+                with_bool(runtime, layer, c"setOpaque:", true);
+                with_object(runtime, picture, c"setLayer:", layer);
+                with_bool(runtime, picture, c"setWantsLayer:", true);
+                object(runtime, layer, c"release");
+                with_object(runtime, client, c"addSubview:", picture);
+                PICTURES.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(picture as usize);
+                (window as usize, client as usize, picture as usize)
             }
         })?;
-        (window != 0).then(|| Arc::new(Window { window, client }))
+        (window != 0).then(|| {
+            Arc::new(Window {
+                window,
+                client,
+                picture,
+                next: std::sync::Mutex::new(None),
+                posted: std::sync::atomic::AtomicBool::new(false),
+            })
+        })
     }
 
     /// 是不是这个 NSWindow（地址，[`crate::mac_input::MacInput::Close`] 带来的）
@@ -456,15 +573,95 @@ impl Window {
     pub fn client(&self) -> Id {
         self.client as Id
     }
+
+    /// 把程序画的一张画面摆到客户区上（ADR 0277）：不等，交给主线程；主线程来拿以前又来了新的，旧的直接交还、只摆最新的。
+    /// 摆上去的那张等被换下来才交还（CoreGraphics 放掉 CGImage 时）
+    pub fn present(self: &Arc<Self>, picture: Picture) {
+        use std::sync::atomic::Ordering;
+        let old = self.next.lock().unwrap_or_else(std::sync::PoisonError::into_inner).replace(picture);
+        if let Some(old) = old {
+            old.give_back();
+        }
+        if self.posted.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        let me = Arc::clone(self);
+        if !crate::main_thread::later(move || me.show_picture()) {
+            self.posted.store(false, Ordering::Release);
+            if let Some(picture) = self.next.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take() {
+                picture.give_back();
+            }
+        }
+    }
+
+    /// 画面图层上现在摆着的：宽、高、(`x`, `y`) 那个像素（0xRRGGBB）；还没摆的答 None。查上屏这条路用（mac_window 测试），
+    /// 读法照 CoreGraphics 文档（`CGImageGetWidth`、`CGImageGetDataProvider`、`CGDataProviderCopyData`）
+    pub fn picture_pixel(&self, x: usize, y: usize) -> Option<(usize, usize, u32)> {
+        let picture = self.picture;
+        // 安全：在主线程上；画面视图是这个窗口的，窗口还在
+        on_main(move |runtime| unsafe { read_picture(runtime, picture, x, y) }).flatten()
+    }
+
+    /// 在主线程上：拿最新的一张做成 CGImage，放到画面图层的 contents 上
+    fn show_picture(&self) {
+        self.posted.store(false, std::sync::atomic::Ordering::Release);
+        let Some(picture) = self.next.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take() else { return };
+        let (Some(runtime), Some(graphics)) = (runtime(), graphics()) else { return picture.give_back() };
+        let (width, height) = (picture.width.max(0) as usize, picture.height.max(0) as usize);
+        if width == 0 || height == 0 || picture.pixels.len() < width * height {
+            return picture.give_back();
+        }
+        let layer_of = self.picture;
+        let data = picture.pixels.as_ptr().cast::<c_void>();
+        let info = Box::into_raw(Box::new(picture)).cast::<c_void>();
+        // 安全：在主线程上（show_picture 只经 main_thread::later 来）；像素在 info 里，交还以前不动；
+        // 参数照 CoreGraphics 的头文件：每个分量 8 位、每个像素 32 位、小端、最高字节不用（kCGImageAlphaNoneSkipFirst |
+        // kCGBitmapByteOrder32Little）；provider 建不成时自己交还
+        unsafe {
+            let pool = object(runtime, class(runtime, c"NSAutoreleasePool"), c"new");
+            let provider = (graphics.provider)(info, data, width * height * 4, Some(picture_released));
+            if provider.is_null() {
+                picture_released(info, data, 0);
+            } else {
+                const SKIP_FIRST_LITTLE: u32 = 6 | 2 << 12;
+                let image = (graphics.image)(
+                    width,
+                    height,
+                    8,
+                    32,
+                    width * 4,
+                    graphics.space as Id,
+                    SKIP_FIRST_LITTLE,
+                    provider,
+                    std::ptr::null(),
+                    false,
+                    0,
+                );
+                (graphics.release)(provider);
+                if !image.is_null() {
+                    let layer = object(runtime, layer_of as Id, c"layer");
+                    with_object(runtime, layer, c"setContents:", image);
+                    (graphics.release)(image);
+                }
+            }
+            object(runtime, pool, c"drain");
+        }
+    }
 }
 
 impl Drop for Window {
     fn drop(&mut self) {
-        let (window, client) = (self.window, self.client);
+        let (window, client, picture) = (self.window, self.client, self.picture);
+        if let Some(waiting) = self.next.get_mut().unwrap_or_else(std::sync::PoisonError::into_inner).take() {
+            waiting.give_back();
+        }
         // 主线程已经收工（程序在退出）时不碰 AppKit，留给进程退出收拾
         on_main(move |runtime| {
-            // 安全：在主线程上；两个都是我们持有的
+            PICTURES.lock().unwrap_or_else(std::sync::PoisonError::into_inner).retain(|&p| p != picture);
+            // 安全：在主线程上；三个都是我们持有的
             unsafe {
+                object(runtime, picture as Id, c"removeFromSuperview");
+                object(runtime, picture as Id, c"release");
                 object(runtime, client as Id, c"removeFromSuperview");
                 object(runtime, client as Id, c"release");
                 object(runtime, window as Id, c"close");
@@ -474,7 +671,7 @@ impl Drop for Window {
     }
 }
 
-// 安全：只记着两个对象的地址，碰它们都经主线程
+// 安全：只记着几个对象的地址，碰它们都经主线程
 unsafe impl Send for Window {}
 unsafe impl Sync for Window {}
 
@@ -772,12 +969,61 @@ unsafe fn screen_point(runtime: &Runtime, event: Id) -> (i32, i32) {
     (at.x.floor() as i32, (main_screen_height(runtime) - at.y).floor() as i32)
 }
 
+/// 画面视图 `picture` 的图层上摆着的：宽、高、(`x`, `y`) 那个像素（0xRRGGBB）；还没摆的答 None
+///
+/// 安全：在主线程上；`picture` 是还在的画面视图。函数都是 CoreGraphics、CoreFoundation 公开的，类型照头文件；拷出来的数据用完放掉
+unsafe fn read_picture(runtime: &Runtime, picture: usize, x: usize, y: usize) -> Option<(usize, usize, u32)> {
+    let find = |name: &CStr| libc::dlsym(libc::RTLD_DEFAULT, name.as_ptr());
+    let names = [
+        c"CGImageGetWidth",
+        c"CGImageGetHeight",
+        c"CGImageGetBytesPerRow",
+        c"CGImageGetDataProvider",
+        c"CGDataProviderCopyData",
+        c"CFDataGetBytePtr",
+        c"CFDataGetLength",
+        c"CFRelease",
+    ];
+    let found: Vec<*mut c_void> = names.iter().map(|n| find(n)).collect();
+    if found.iter().any(|f| f.is_null()) {
+        return None;
+    }
+    let size = |f: *mut c_void| std::mem::transmute::<*mut c_void, unsafe extern "C" fn(Id) -> usize>(f);
+    let object_of = |f: *mut c_void| std::mem::transmute::<*mut c_void, unsafe extern "C" fn(Id) -> Id>(f);
+    let bytes = std::mem::transmute::<*mut c_void, unsafe extern "C" fn(Id) -> *const u8>(found[5]);
+    let release = std::mem::transmute::<*mut c_void, unsafe extern "C" fn(Id)>(found[7]);
+    let layer = object(runtime, picture as Id, c"layer");
+    let image = object(runtime, layer, c"contents");
+    if image.is_null() {
+        return None;
+    }
+    let (width, height, row) = (size(found[0])(image), size(found[1])(image), size(found[2])(image));
+    if x >= width || y >= height {
+        return Some((width, height, 0));
+    }
+    let data = object_of(found[4])(object_of(found[3])(image));
+    if data.is_null() {
+        return None;
+    }
+    let length = size(found[6])(data);
+    let at = y * row + x * 4;
+    let pixel = if at + 4 <= length {
+        let p = std::slice::from_raw_parts(bytes(data).add(at), 4);
+        u32::from(p[2]) << 16 | u32::from(p[1]) << 8 | u32::from(p[0])
+    } else {
+        0
+    };
+    release(data);
+    Some((width, height, pixel))
+}
+
 /// 测试用（ADR 0272）：环境变量 `KEAINIE_BASE_FAKE_INPUT` 给一个文件，头一个窗口摆出来以后照它一行行造事件，放进 AppKit 的事件队列，
 /// 和真的键盘鼠标走同一条路（[`pump`]、[`take_event`]、输入线程），不碰真的光标和别的程序。每行一件：
 /// - `wait <毫秒>`
 /// - `key <Mac 键码，十六进制> down|up`；`flags <Mac 键码> <修饰键位，十六进制>`（修饰键变了，flagsChanged）
 /// - `move <x> <y>`；`left|right|middle down|up <x> <y>`（Windows 屏幕坐标）
 /// - `wheel <行数>`
+/// - `picture <x> <y>`：头一个窗口的画面上（客户区坐标）那个像素是什么颜色，打一行 `MacInput/picture\t<x>,<y>=<RRGGBB>`（ADR 0277）
 ///
 /// 事件用 CoreGraphics 公开的 `CGEventCreateKeyboardEvent`、`CGEventCreateMouseEvent`、`CGEventCreateScrollWheelEvent` 造，
 /// `+[NSEvent eventWithCGEvent:]` 换成 NSEvent，`-[NSApplication postEvent:atStart:]` 放进队列
@@ -789,6 +1035,19 @@ fn play_fake_input(script: std::path::PathBuf) {
             let words: Vec<&str> = line.split_whitespace().collect();
             match words.as_slice() {
                 ["wait", ms] => std::thread::sleep(std::time::Duration::from_millis(ms.parse().unwrap_or(0))),
+                ["picture", x, y] => {
+                    let (x, y) = (x.parse().unwrap_or(0), y.parse().unwrap_or(0));
+                    let read = on_main(move |runtime| {
+                        let first =
+                            PICTURES.lock().unwrap_or_else(std::sync::PoisonError::into_inner).first().copied()?;
+                        // 安全：在主线程上；表里的画面视图都还在（拆的时候也在主线程上先从表里去掉）
+                        unsafe { read_picture(runtime, first, x, y) }
+                    });
+                    match read.flatten() {
+                        Some((_, _, pixel)) => println!("MacInput/picture\t{x},{y}={pixel:06x}"),
+                        None => println!("MacInput/picture\t{x},{y}=none"),
+                    }
+                }
                 [] => {}
                 _ => {
                     let words: Vec<String> = words.iter().map(|w| (*w).to_owned()).collect();

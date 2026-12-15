@@ -356,6 +356,7 @@ static void where(const char *name)
 #include "w_focus.h"
 #include "w_destroy.h"
 #include "w_close.h"
+#include "w_paint.h"
 
 static DWORD WINAPI watchdog(void *p)
 {
@@ -473,6 +474,8 @@ int main(void)
     probe_destroy();
     /* 关窗口、点后台窗口的第一下（w_close.h，ADR 0276） */
     probe_close();
+    /* 要画的地方和 WM_PAINT（w_paint.h，ADR 0277） */
+    probe_paint();
     printf("END\tok\n");
     return 0;
 }

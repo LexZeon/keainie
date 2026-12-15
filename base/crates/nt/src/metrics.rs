@@ -9,7 +9,7 @@
 //! 系统颜色（文档「GetSysColor」，ADR 0220）也在这里：[`system_color`]。
 
 /// 一个矩形，右、下不含（和 Windows 的 RECT 一样）
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Rect {
     pub left: i32,
     pub top: i32,

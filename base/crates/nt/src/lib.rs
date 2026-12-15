@@ -26,6 +26,7 @@ pub mod mutant;
 pub mod names;
 pub mod numbers;
 pub mod object;
+pub mod paint;
 pub mod pipe;
 pub mod process;
 pub mod processor;

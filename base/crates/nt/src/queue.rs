@@ -19,7 +19,8 @@
 //!   `Window/timer_noremove_kill`；后投的排在它后面，`timer_noremove_order`；文档「KillTimer」：已经在队列里的 WM_TIMER 不拿走）。
 //!   时间由调的一方给（[`Queue::tick`]）。
 //!
-//! 同步发来的消息（别的线程 SendMessage）、WM_PAINT 还没做，以后接在这里。
+//! WM_PAINT 不排队：要画的窗口记在 [`Queue::set_paint`]，投递的、输入、WM_QUIT 都没有时才生成，取走了也还在，画完（ValidateRect、
+//! BeginPaint）才没有（文档「WM_PAINT」，ADR 0277）。同步发来的消息（别的线程 SendMessage）还没做，以后接在这里。
 
 use std::collections::VecDeque;
 
@@ -35,6 +36,10 @@ pub const PM_REMOVE: u32 = 0x0001;
 pub const WM_TIMER: u32 = 0x0113;
 /// 文档「GetQueueStatus」：有到点的计时器
 pub const QS_TIMER: u32 = 0x0010;
+/// 文档「GetQueueStatus」：有要画的窗口
+pub const QS_PAINT: u32 = 0x0020;
+/// 文档「WM_PAINT」
+pub const WM_PAINT: u32 = 0x000F;
 /// 文档「SetTimer」：间隔比这短的按这个算
 pub const USER_TIMER_MINIMUM: u32 = 0x0000_000A;
 /// 文档「SetTimer」：间隔比这长的按这个算
@@ -191,12 +196,29 @@ pub struct Queue {
     now: Now,
     /// 系统给的事，先来先做（[`Event`]）
     events: VecDeque<Event>,
+    /// 要画的窗口（看得见、更新区域不是空的），先要画的在前
+    paint: Vec<u32>,
 }
 
 impl Queue {
     pub fn post(&mut self, message: Message) {
         self.posted.push_back(message);
         self.changed |= QS_POSTMESSAGE;
+    }
+
+    /// 窗口 `hwnd` 要不要画：要的话没有别的消息时生成 WM_PAINT（[`Queue::take_marked`]）
+    pub fn set_paint(&mut self, hwnd: u32, need: bool) {
+        let there = self.paint.iter().position(|&h| h == hwnd);
+        match (need, there) {
+            (true, None) => {
+                self.paint.push(hwnd);
+                self.changed |= QS_PAINT;
+            }
+            (false, Some(at)) => {
+                self.paint.remove(at);
+            }
+            _ => {}
+        }
     }
 
     /// 文档「PostQuitMessage」：记下退出码；再记一次用新的
@@ -328,6 +350,15 @@ impl Queue {
                 return Some((quit, false));
             }
         }
+        if filter.wants(QS_PAINT) {
+            let now = self.now;
+            let paint =
+                |hwnd: u32| Message { hwnd, message: WM_PAINT, wparam: 0, lparam: 0, time: now.tick, pt: now.pt };
+            // 取走了也不从要画的里去掉：画完才去掉（`Window/paint_queue`）
+            if let Some(&hwnd) = self.paint.iter().find(|&&h| filter.takes(&paint(h))) {
+                return Some((paint(hwnd), false));
+            }
+        }
         if filter.wants(QS_TIMER) {
             let now = self.now;
             let timer = self.timers.iter_mut().find(|t| t.due <= now.at && filter.takes(&t.message(now)))?;
@@ -346,7 +377,8 @@ impl Queue {
     pub fn status(&mut self, flags: u32) -> u32 {
         let posted = if self.posted.is_empty() && self.quit.is_none() { 0 } else { QS_POSTMESSAGE };
         let timer = if self.timer_due() { QS_TIMER } else { 0 };
-        let now = self.input.iter().fold(posted | timer, |now, (m, _)| now | crate::input::kind(m.message));
+        let paint = if self.paint.is_empty() { 0 } else { QS_PAINT };
+        let now = self.input.iter().fold(posted | timer | paint, |now, (m, _)| now | crate::input::kind(m.message));
         let changed = self.changed & now;
         self.changed &= !flags;
         (now & flags) << 16 | (changed & flags)
@@ -361,7 +393,8 @@ impl Queue {
         let mask = if mask & QS_ALLPOSTMESSAGE != 0 { mask | QS_POSTMESSAGE } else { mask };
         let posted = if self.posted.is_empty() && self.quit.is_none() { 0 } else { QS_POSTMESSAGE };
         let timer = if self.timer_due() { QS_TIMER } else { 0 };
-        let now = self.input.iter().fold(posted | timer, |now, (m, _)| now | crate::input::kind(m.message));
+        let paint = if self.paint.is_empty() { 0 } else { QS_PAINT };
+        let now = self.input.iter().fold(posted | timer | paint, |now, (m, _)| now | crate::input::kind(m.message));
         /// 文档「GetQueueStatus」：系统给的事像别的线程发来的消息一样叫醒
         const QS_SENDMESSAGE: u32 = 0x0040;
         (self.changed & now & mask) != 0
@@ -374,6 +407,7 @@ impl Queue {
         self.posted.retain(|m| m.hwnd != hwnd);
         self.input.retain(|(m, _)| m.hwnd != hwnd);
         self.timers.retain(|t| t.hwnd != hwnd);
+        self.paint.retain(|&h| h != hwnd);
     }
 }
 
@@ -539,6 +573,33 @@ mod tests {
 
     /// 计时器（ADR 0273）：到点前没有；到点不取也只有一条，取走以后从取走那一刻重新算；PM_NOREMOVE 留着；投递的先取；
     /// 只要输入的、范围外的取不到；同一个号再设换成新的；线程计时器另给号、再设同一个号还是它；撤掉、窗口销毁以后没有
+    #[test]
+    fn paint_comes_after_posted_before_timers_and_stays_until_painted() {
+        const MS: u64 = 10_000;
+        let any = Filter { window: Window::Any, first: 0, last: 0, kinds: 0 };
+        let mut q = Queue::default();
+        q.tick(Now { at: 1000 * MS, tick: 1000, pt: (1, 2) });
+        q.set_timer(W, 7, 10, 0);
+        q.tick(Now { at: 1100 * MS, tick: 1100, pt: (1, 2) });
+        assert_eq!(q.status(QS_PAINT), 0);
+        q.set_paint(W, true);
+        q.set_paint(W, true);
+        assert_eq!(q.status(QS_PAINT), QS_PAINT << 16 | QS_PAINT);
+        q.post(message(W, MID));
+        let paint = Message { hwnd: W, message: WM_PAINT, wparam: 0, lparam: 0, time: 1100, pt: (1, 2) };
+        assert_eq!(q.take(any, true), Some(message(W, MID)), "投递的先");
+        assert_eq!(q.take(any, true), Some(paint));
+        assert_eq!(q.take(any, true), Some(paint), "取走了还在");
+        assert_eq!(q.take(only(WM_PAINT, WM_PAINT), true), Some(paint));
+        assert_eq!(q.take(Filter { kinds: QS_TIMER, ..any }, true).map(|m| m.message), Some(WM_TIMER));
+        q.set_paint(W, false);
+        assert_eq!(q.status(QS_PAINT), 0);
+        assert_eq!(q.take(only(WM_PAINT, WM_PAINT), true), None);
+        q.set_paint(W, true);
+        q.forget_window(W);
+        assert_eq!(q.take(only(WM_PAINT, WM_PAINT), true), None, "窗口没了不画");
+    }
+
     #[test]
     fn timers_come_when_due_and_only_once() {
         const MS: u64 = 10_000;

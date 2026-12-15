@@ -344,6 +344,19 @@ Window/activate_eat	b:84 b:21(b,1,201) a:86(0) a:06(0,b) b:46(3) b:47(1803) b:86
 Window/activate_no	b:84 b:21(b,1,201) b:20(b,1,201) b:201 b:84 b:20(b,1,202) b:202 | foreground=a active=a focus=a
 Window/activate_no_eat	b:84 b:21(b,1,201) b:20(b,1,201) b:84 b:20(b,1,202) b:202 | foreground=a active=a focus=a
 Window/activate_child	cb:84 cb:21(b,1,201) b:21(b,1,201) a:86(0) a:06(0,b) b:46(3) b:47(1803) b:86(1) b:06(2,a) a:08(b) b:07(a) cb:20(cb,1,201) b:20(cb,1,201) cb:201 cb:84 cb:20(cb,1,202) b:20(cb,1,202) cb:202 cb:84 cb:20(cb,1,200) b:20(cb,1,200) cb:200 | foreground=b active=b focus=b
+Window/paint_merge	update=1 10,10,120,80
+Window/paint_validate_left	update=1 100,0,200,100
+Window/paint_validate_top	update=1 0,50,200,100
+Window/paint_validate_middle	update=1 0,0,200,100
+Window/paint_validate_all	update=0 0,0,0,0
+Window/paint_erase_yes	14 0f(dc=3 erase=0 10,20,50,60) update=0 0,0,0,0
+Window/paint_erase_no	0f(dc=3 erase=0 10,20,50,60) update=0 0,0,0,0
+Window/paint_erase_refused	14 0f(dc=3 erase=1 10,20,50,60) update=0 0,0,0,0
+Window/paint_queue	0f(dc=3 erase=1 0,0,200,100) status=200020 got=1 again=1 after=0 status_after=0
+Window/paint_hidden	85 14 0f(dc=3 erase=0 0,0,200,100) update=0 0,0,0,0 hidden_paint=0 shown_paint=1
+Window/paint_default	0f 14 update=0 0,0,0,0
+Window/paint_dpi	window=96 system=96 aware=0 logpixels=96,96
+Window/paint_erase_later	14 0f(dc=3 erase=1 0,0,200,100) 0f(dc=3 erase=1 0,0,200,100) 0f(dc=3 erase=1 0,0,200,100) 14 0f(dc=3 erase=0 0,0,200,100) 0f(dc=3 erase=0 0,0,200,100)
 END	ok
 Window/create_detail	0024 0081 0083 0001
 Window/show_detail	0018[1 0] 0046[after=w 0,0 0x0 flags=0043] 0046[after=w 0,0 0x0 flags=0003] 001c[1 thread=1] 0086[1 0] 007f[2 dpi=0] 007f[0 dpi=0] 007f[1 dpi=0] 0006[1 other=0] 0281[1 C000000F] 0282[2 0] 0007[0] 0085[1] 0014[dc=3] 0047[after=w 100,100 320x240 flags=10001843] 0005 0003[108,131]

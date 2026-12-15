@@ -34,6 +34,17 @@ const RAW_REGISTER: u32 = 0x6b;
 const RAW_REGISTERED: u32 = 0x6c;
 const RAW_DEVICES: u32 = 0x6d;
 const DESTROY: u32 = 0x6e;
+const GET_DC: u32 = 0x70;
+const RELEASE_DC: u32 = 0x71;
+const SELECT_BRUSH: u32 = 0x72;
+const PAT_BLT: u32 = 0x73;
+const DC_OBJECT: u32 = 0x74;
+const INVALIDATE: u32 = 0x75;
+const VALIDATE: u32 = 0x76;
+const UPDATE_RECT: u32 = 0x77;
+const BEGIN_PAINT: u32 = 0x78;
+const END_PAINT: u32 = 0x79;
+const DEVICE_CAPS: u32 = 0x7a;
 const NOT_IMPLEMENTED: u32 = 0xC000_0002;
 
 const WS_OVERLAPPEDWINDOW: u64 = 0x00CF_0000;
@@ -243,6 +254,17 @@ fn names() -> std::collections::BTreeMap<u32, String> {
         (RAW_REGISTERED, "NtUserGetRegisteredRawInputDevices"),
         (RAW_DEVICES, "NtUserGetRawInputDeviceList"),
         (DESTROY, "NtUserDestroyWindow"),
+        (GET_DC, "NtUserGetDCEx"),
+        (RELEASE_DC, "NtUserReleaseDC"),
+        (SELECT_BRUSH, "NtGdiSelectBrush"),
+        (PAT_BLT, "NtGdiPatBlt"),
+        (DC_OBJECT, "NtGdiGetDCObject"),
+        (INVALIDATE, "NtUserInvalidateRect"),
+        (VALIDATE, "NtUserValidateRect"),
+        (UPDATE_RECT, "NtUserGetUpdateRect"),
+        (BEGIN_PAINT, "NtUserBeginPaint"),
+        (END_PAINT, "NtUserEndPaint"),
+        (DEVICE_CAPS, "NtGdiGetDeviceCaps"),
     ]
     .into_iter()
     .map(|(n, s)| (n, s.to_string()))
@@ -762,6 +784,72 @@ fn set_window_pos_resizes() {
     // 窗口不在
     assert_eq!(probe.set_pos(0x7777, 0, 0, 0, 400, 300, flags), 0);
     assert_eq!(probe.last_error(), 1400);
+}
+
+/// 画（ADR 0277）：GetDCEx 给的 DC 选着白画刷，换成黑的 PatBlt 一块，画进窗口的画面（裁到客户区里）；DSTINVERT 反过来；
+/// ReleaseDC 以后认不得。要画的地方照真 Windows 的 `Window/paint_*`：InvalidateRect 加、GetUpdateRect 答、ValidateRect 去；
+/// BeginPaint 先擦背景（类没有背景画刷，DefWindowProc 答 0，fErase 是 1），rcPaint 是要画的那块
+#[test]
+fn painting_lands_in_the_window_picture() {
+    use base_nt::window::*;
+    const PATCOPY: u64 = 0x00F0_0021;
+    const DSTINVERT: u64 = 0x0055_0009;
+    let _serial = one_at_a_time();
+    reset_answers();
+    let probe = Probe::new();
+    probe.calls.place_gdi().unwrap();
+    let hwnd = probe.create(WS_OVERLAPPEDWINDOW, [100, 100, 320, 240], 0);
+    assert_eq!(probe.call(probe.show_stub, [u64::from(hwnd), u64::from(SW_SHOWNORMAL), 0, 0]), 0);
+    let client = probe.rect(hwnd, wine::CALL_HWND_PARAM_GET_CLIENT_RECT).unwrap();
+
+    let stock =
+        |n: u32| wine::gdi_handle(wine::FIRST_GDI_HANDLE + n, wine::gdi_unique(base_nt::gdi::OBJ_BRUSH, true).unwrap());
+    let hdc = probe.ask(GET_DC, &[u64::from(hwnd), 0, 0]);
+    assert_ne!(hdc, 0);
+    assert_eq!(probe.ask(DC_OBJECT, &[u64::from(hdc), 0x10_0000]), stock(0), "新 DC 选着白画刷");
+    assert_eq!(probe.ask(DEVICE_CAPS, &[u64::from(hdc), 88]), 96, "LOGPIXELSX");
+    assert_eq!(probe.ask(SELECT_BRUSH, &[u64::from(hdc), u64::from(stock(4))]), stock(0));
+    assert_eq!(probe.ask(PAT_BLT, &[u64::from(hdc), 10, 20, 5, 5, PATCOPY]), 1);
+    assert_eq!(probe.calls.canvas_color(hwnd, 12, 22), Some(0));
+    assert_eq!(probe.calls.canvas_color(hwnd, 12, 25), Some(0xff_ffff), "下边不含");
+    assert_eq!(probe.ask(PAT_BLT, &[u64::from(hdc), (-10i64) as u64, (-10i64) as u64, 11, 11, DSTINVERT]), 1);
+    assert_eq!(probe.calls.canvas_color(hwnd, 0, 0), Some(0), "白反过来是黑，客户区外面的裁掉");
+    assert_eq!(probe.calls.canvas_color(hwnd, 1, 1), Some(0xff_ffff));
+    assert_eq!(probe.ask(RELEASE_DC, &[u64::from(hwnd), u64::from(hdc)]), 1);
+    assert_eq!(probe.ask(RELEASE_DC, &[u64::from(hwnd), u64::from(hdc)]), 0, "放过了");
+    assert_eq!(probe.ask(PAT_BLT, &[u64::from(hdc), 0, 0, 1, 1, PATCOPY]), 0);
+
+    // 要画的地方
+    let mut rect = [0i32; 4];
+    let at = rect.as_mut_ptr() as u64;
+    assert_eq!(probe.ask(VALIDATE, &[u64::from(hwnd), 0]), 1);
+    assert_eq!(probe.ask(UPDATE_RECT, &[u64::from(hwnd), at, 0]), 0);
+    let piece = [10i32, 10, 30, 20];
+    assert_eq!(probe.ask(INVALIDATE, &[u64::from(hwnd), piece.as_ptr() as u64, 1]), 1);
+    assert_eq!(probe.ask(UPDATE_RECT, &[u64::from(hwnd), at, 0]), 1);
+    assert_eq!(rect, piece);
+    let left_half = [0i32, 0, client[2] / 2, client[3]];
+    assert_eq!(probe.ask(INVALIDATE, &[u64::from(hwnd), 0, 1]), 1);
+    assert_eq!(probe.ask(VALIDATE, &[u64::from(hwnd), left_half.as_ptr() as u64]), 1);
+    assert_eq!(probe.ask(UPDATE_RECT, &[u64::from(hwnd), at, 0]), 1);
+    assert_eq!(rect, [client[2] / 2, 0, client[2], client[3]], "去掉左半");
+
+    // BeginPaint：先擦背景，类没有背景画刷，fErase 是 1；要画的清掉
+    let begin = stubs(&[BEGIN_PAINT])[0];
+    let mut ps = [0u8; 72];
+    let hdc = probe.call(begin, [u64::from(hwnd), ps.as_mut_ptr() as u64, 0, 0]);
+    assert_ne!(hdc, 0);
+    assert_eq!(probe.messages().iter().map(|m| m.0).collect::<Vec<_>>(), vec![WM_ERASEBKGND]);
+    assert_eq!(u64::from_le_bytes(ps[0..8].try_into().unwrap()), u64::from(hdc));
+    assert_eq!(u32::from_le_bytes(ps[8..12].try_into().unwrap()), 1, "fErase");
+    let paint: Vec<i32> = (0..4).map(|i| i32::from_le_bytes(ps[12 + i * 4..16 + i * 4].try_into().unwrap())).collect();
+    assert_eq!(paint, vec![client[2] / 2, 0, client[2], client[3]]);
+    assert_eq!(probe.ask(UPDATE_RECT, &[u64::from(hwnd), at, 0]), 0, "BeginPaint 以后没有要画的");
+    assert_eq!(probe.ask(PAT_BLT, &[u64::from(hdc), 0, 0, 1000, 1000, PATCOPY]), 1);
+    assert_eq!(probe.calls.canvas_color(hwnd, client[2] / 2 + 1, 5), Some(0xff_ffff), "白画刷涂在要画的那块");
+    assert_eq!(probe.calls.canvas_color(hwnd, 12, 22), Some(0), "要画的那块外面不动");
+    assert_eq!(probe.ask(END_PAINT, &[u64::from(hwnd), ps.as_ptr() as u64]), 1);
+    assert_eq!(probe.ask(PAT_BLT, &[u64::from(hdc), 0, 0, 1, 1, PATCOPY]), 0, "EndPaint 放掉了 DC");
 }
 
 /// SW_SHOWNA 只显示、不激活：没有激活和焦点那一串（文档「ShowWindow」）；看不见的窗口 UpdateWindow 什么也不发

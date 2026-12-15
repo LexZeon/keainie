@@ -79,6 +79,7 @@ fn check() -> Result<(), String> {
     if cocoa::size(window.client()) != (320.0, 240.0) {
         return Err(format!("客户区视图是 {:?}，不是 320×240", cocoa::size(window.client())));
     }
+    check_picture(&window)?;
     const HWND: u64 = 0x1_0020;
     let shared = window.clone();
     macdrv::serve(Box::new(move |hwnd| (u64::from(hwnd) == HWND).then(|| shared.clone())));
@@ -160,13 +161,101 @@ fn check() -> Result<(), String> {
             "Metal 视图不对：父视图 {parent:#x}（应该是 {client:#x}），是 CAMetalLayer {kind}，设备对 {same_device}，大小 {size:?}"
         ));
     }
-    // 第 9 项拆掉子视图（还记录不拆）
+    // 第 9 项拆掉子视图（还记录不拆）；剩下画面的那个视图（ADR 0277）
     release_view(view);
     let left = on_main(move || cocoa::subview_count(client as _));
-    if left != 0 {
-        return Err(format!("拆了 Metal 视图，客户区视图下还有 {left} 个子视图"));
+    if left != 1 {
+        return Err(format!("拆了 Metal 视图，客户区视图下还有 {left} 个子视图（应该只剩画面的那个）"));
     }
     println!("头一回建窗口（连装 AppKit）{first:?}；借记录、建 Metal 视图、取图层 {made:?}");
+    Ok(())
+}
+
+/// 画面上屏（ADR 0277）：交一张 320×240 的，主线程做成 CGImage 摆到画面图层上，读回来颜色对；再交一张换下它，
+/// 第一张的缓冲交还回来。顺便量 1920×1080 的画面整块拷和只拷变过的一块各要多久（顾问的意见③）
+#[cfg(target_os = "macos")]
+fn check_picture(window: &std::sync::Arc<base_host::cocoa::Window>) -> Result<(), String> {
+    use base_host::cocoa::Picture;
+    use base_nt::metrics::Rect;
+    use base_nt::paint::{Fill, Frames, Surface};
+    use std::time::{Duration, Instant};
+
+    let (back, returned) = std::sync::mpsc::channel();
+    let wait_for = |color: u32| -> Result<Duration, String> {
+        let started = Instant::now();
+        loop {
+            match window.picture_pixel(5, 7) {
+                Some((320, 240, pixel)) if pixel == color => return Ok(started.elapsed()),
+                _ if started.elapsed() > Duration::from_secs(5) => {
+                    return Err(format!("5 秒内画面没摆上去：{:?}", window.picture_pixel(5, 7)))
+                }
+                _ => std::thread::sleep(Duration::from_millis(1)),
+            }
+        }
+    };
+    let mut pixels = vec![base_nt::paint::pixel(0x0099_6633); 320 * 240];
+    pixels[7 * 320 + 5] = base_nt::paint::pixel(0x0012_3456);
+    let first_back = back.clone();
+    window.present(Picture {
+        width: 320,
+        height: 240,
+        pixels,
+        done: Box::new(move |p| {
+            let _ = first_back.send(p.len());
+        }),
+    });
+    // COLORREF 0x00BBGGRR 读回来是 0xRRGGBB
+    let shown = wait_for(0x56_3412)?;
+    let second_back = back.clone();
+    let pixels = vec![base_nt::paint::pixel(0x0000_00ff); 320 * 240];
+    window.present(Picture {
+        width: 320,
+        height: 240,
+        pixels,
+        done: Box::new(move |p| {
+            let _ = second_back.send(p.len());
+        }),
+    });
+    wait_for(0xff_0000)?;
+    match returned.recv_timeout(Duration::from_secs(5)) {
+        Ok(n) if n == 320 * 240 => {}
+        other => return Err(format!("换下来的画面没交还：{other:?}")),
+    }
+
+    // 1080p：整块拷、只拷变过的 200×100
+    let mut surface = Surface::new(1920, 1080);
+    let mut frames = Frames::default();
+    let give = frames.giver();
+    let rounds = 30;
+    let (mut full, mut dirty) = (Vec::new(), Vec::new());
+    for i in 0..rounds {
+        surface.fill(Rect { left: 0, top: 0, right: 1920, bottom: 1080 }, Fill::Color(i));
+        let all = surface.take_dirty().unwrap();
+        let mut fresh = Frames::default();
+        let started = Instant::now();
+        let frame = fresh.next(&surface, all);
+        full.push(started.elapsed());
+        drop(frame);
+        // 来回两块：上一块交还了，这一块只补变过的
+        let first = frames.next(&surface, all);
+        give(first.generation, first.pixels);
+        surface.fill(Rect { left: 100, top: 100, right: 300, bottom: 200 }, Fill::Color(i + 1));
+        let small = surface.take_dirty().unwrap();
+        let started = Instant::now();
+        let frame = frames.next(&surface, small);
+        dirty.push(started.elapsed());
+        if frame.copied != 200 * 100 {
+            return Err(format!("只该拷 20000 个像素，拷了 {}", frame.copied));
+        }
+        give(frame.generation, frame.pixels);
+    }
+    full.sort();
+    dirty.sort();
+    println!(
+        "画面上屏：头一张摆上去 {shown:?}；1080p 整块拷中位 {:?}、只拷 200×100 中位 {:?}（各 {rounds} 次）",
+        full[rounds as usize / 2],
+        dirty[rounds as usize / 2]
+    );
     Ok(())
 }
 

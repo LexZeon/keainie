@@ -192,6 +192,19 @@ pub fn on_main<R: Send + 'static>(f: impl FnOnce() -> R + Send + 'static) -> R {
     }
 }
 
+/// 交给主线程做，不等它做完（ADR 0277：窗口画面上屏）。在主线程上就当场做；不能碰 Cocoa 时（[`can_use_cocoa`]）不做、答 false
+pub fn later(f: impl FnOnce() + Send + 'static) -> bool {
+    if is_main() {
+        f();
+        return true;
+    }
+    if !can_use_cocoa() {
+        return false;
+    }
+    post(Box::new(f));
+    true
+}
+
 /// 排进队，叫醒主线程
 fn post(job: Job) {
     JOBS.lock().unwrap_or_else(PoisonError::into_inner).push_back(job);

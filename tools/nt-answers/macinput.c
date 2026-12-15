@@ -57,6 +57,16 @@ static LRESULT CALLBACK proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lpar
         say("destroy", "%s", "ok");
         PostQuitMessage(0);
         return 0;
+    case WM_PAINT: {
+        // 画两块（ADR 0277）：脚本的 picture 在 Mac 窗口的画面上读回来，背景是类的白画刷
+        PAINTSTRUCT ps;
+        HDC dc = BeginPaint(hwnd, &ps);
+        RECT black = {10, 10, 60, 40}, gray = {60, 10, 110, 40};
+        FillRect(dc, &black, (HBRUSH)GetStockObject(BLACK_BRUSH));
+        FillRect(dc, &gray, (HBRUSH)GetStockObject(GRAY_BRUSH));
+        EndPaint(hwnd, &ps);
+        return 0;
+    }
     case WM_MOUSEWHEEL:
         // 滚轮的坐标是屏幕上的：减去客户区左上角，和窗口摆在哪无关
         say("wheel", "%d:%x:%d,%d", (short)HIWORD(wparam), LOWORD(wparam), x - origin.x, y - origin.y);
@@ -71,6 +81,7 @@ int main(void) {
     wc.hInstance = GetModuleHandleW(NULL);
     wc.lpszClassName = L"KeainieMacInput";
     wc.hCursor = LoadCursorW(NULL, (LPCWSTR)IDC_ARROW);
+    wc.hbrBackground = (HBRUSH)GetStockObject(WHITE_BRUSH);
     if (!RegisterClassW(&wc)) {
         printf("MacInput/error\tregister %lu\n", GetLastError());
         return 1;

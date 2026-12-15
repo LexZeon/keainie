@@ -117,6 +117,8 @@ const ATTRIBUTE_HANDLE_LIST: u64 = 0x2_000b;
 /// 号码照 Wine 的 include/winternl.h 的 PROCESS_CREATE_FLAGS_INHERIT_HANDLES
 const INHERIT_HANDLES: u32 = 0x4;
 /// 启动参数（RTL_USER_PROCESS_PARAMETERS）里几样东西的位置，和 [`base_nt::start`] 摆的一样
+mod paint;
+
 mod parameters {
     pub const FLAGS: u64 = 0x08;
     pub const STANDARD_INPUT: u64 = 0x20;
@@ -222,6 +224,8 @@ pub struct Calls<H: Host, P> {
     subcodes_told: std::sync::Mutex<std::collections::BTreeSet<(&'static str, u32)>>,
     /// GDI 对象表（ADR 0224，[`Calls::place_gdi`]）：放了才有
     gdi: std::sync::Mutex<Option<crate::gdi::Table>>,
+    /// DC、窗口的画面（ADR 0277，[`paint`]）
+    paint: paint::State,
     /// 每条线程的消息队列（ADR 0240），按线程号；第一次投递、取的时候才有
     queues: std::sync::Mutex<std::collections::HashMap<u64, base_nt::queue::Queue>>,
     /// 有人投递了：在 GetMessage 里等的线程醒来再看一眼自己的队列
@@ -394,6 +398,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             input: base_nt::window::Input::new(),
             wine_checked: std::sync::atomic::AtomicBool::new(false),
             gdi: std::sync::Mutex::new(None),
+            paint: paint::State::default(),
             screen: std::sync::OnceLock::new(),
             subcodes_told: std::sync::Mutex::new(std::collections::BTreeSet::new()),
             raw_input: std::sync::Mutex::new(base_nt::raw_input::Registry::default()),
@@ -568,6 +573,22 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             "NtUserGetCursorPos" => Self::cursor_pos,
             "NtUserSetCursorPos" => Self::set_cursor_pos,
             "NtGdiDeleteObjectApp" => Self::gdi_delete_object,
+            // 画（ADR 0277，[`paint`]）
+            "NtUserGetDCEx" => Self::get_dc,
+            "NtUserGetDC" => Self::get_dc_simple,
+            "NtUserDispatchMessage" => Self::dispatch_message,
+            "NtUserGetWindowDC" => Self::get_window_dc,
+            "NtUserReleaseDC" => Self::release_dc,
+            "NtUserBeginPaint" => Self::begin_paint,
+            "NtUserEndPaint" => Self::end_paint,
+            "NtUserInvalidateRect" => Self::invalidate_rect,
+            "NtUserValidateRect" => Self::validate_rect,
+            "NtUserGetUpdateRect" => Self::get_update_rect,
+            "NtGdiGetDeviceCaps" => Self::device_caps,
+            "NtGdiGetDCObject" => Self::dc_object,
+            "NtGdiSelectBrush" => Self::select_brush,
+            "NtGdiSelectPen" => Self::select_pen,
+            "NtGdiPatBlt" => Self::pat_blt,
             _ => return None,
         })
     }
@@ -1876,11 +1897,28 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
     }
 
-    /// 删 GDI 对象：现在表里只有库存对象和系统颜色画刷，都删不掉，答成功、什么都不变（Window/stock_delete、syscolor_delete）；
-    /// 认不得的句柄答 0
+    /// 删 GDI 对象：库存对象和系统颜色画刷删不掉，答成功、什么都不变（Window/stock_delete、syscolor_delete）；
+    /// DC（DeleteDC 也走这里）、区域删掉（ADR 0277）；认不得的句柄答 0
     fn gdi_delete_object(&self, a: &Arguments) -> Status {
-        let gdi = self.gdi.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        Status(u32::from(gdi.as_ref().and_then(|t| t.find(a.get(0) as u32)).is_some()))
+        let handle = a.get(0) as u32;
+        let found =
+            self.gdi.lock().unwrap_or_else(std::sync::PoisonError::into_inner).as_ref().and_then(|t| t.find(handle));
+        match found {
+            None => Status(0),
+            Some(base_nt::gdi::Object::Dc) => Status(u32::from(self.free_dc(a.get(0)))),
+            Some(_) => {
+                let removed = self
+                    .gdi
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .as_mut()
+                    .and_then(|t| t.remove(handle));
+                if let Some((_, (at, blank))) = removed {
+                    self.memory.write(at, &blank);
+                }
+                Status(1)
+            }
+        }
     }
 
     /// 窗口调用失败时的错误码写进这条线程 TEB 的 LastErrorValue（[`crate::wine::TEB_LAST_ERROR`]，ADR 0228）：
@@ -2222,7 +2260,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             menu: a.get(10),
             thread,
             text: Vec::new(),
-            paint: false,
+            update: base_nt::paint::Update::default(),
+            background: class.fields.background,
             need_size: true,
         };
         let Some(hwnd) = self.windows.add(window) else {
@@ -3029,7 +3068,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// - WM_IME_SETCONTEXT：答 0。输入法状态窗口的 WM_IME_NOTIFY 是换焦点时两边的 WM_IME_SETCONTEXT 都发完以后才来的
     ///   （真 Windows 的 `Window/focus_switch`，ADR 0273），由 [`Calls::change_focus`] 发；
     /// - WM_WINDOWPOSCHANGED：客户区大小变了发 WM_SIZE、位置变了发 WM_MOVE（标志里没有 SWP_NOCLIENTSIZE、SWP_NOCLIENTMOVE）；
-    /// - WM_ERASEBKGND：答 1（擦过了；DC 还没做，还没真的画）。
+    /// - WM_ERASEBKGND：用类的背景画刷涂 wParam 那个 DC 里的客户区，答 1；类没有背景画刷答 0（[`Calls::erase_background`]）；
+    /// - WM_PAINT：BeginPaint、EndPaint，要画的清掉（真 Windows 的 `Window/paint_default`）。
     ///
     /// 后面这几样的消息次序、参数照真 Windows 的 `Window/show_detail`、`Window/destroy_detail`（ADR 0233）。别的答 0。
     fn def_window_proc(&self, hwnd: u64, message: u32, wparam: u64, lparam: u64, ansi: bool) -> i64 {
@@ -3068,7 +3108,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 }
                 0
             }
-            WM_ERASEBKGND => 1,
+            WM_ERASEBKGND => self.erase_background(hwnd, wparam),
+            WM_PAINT => {
+                self.default_paint(hwnd);
+                0
+            }
             WM_NCCREATE => {
                 let mut bytes = [0u8; CREATE_STRUCT_SIZE];
                 if lparam != 0 && !ansi && self.memory.read(lparam, &mut bytes) {
@@ -3154,6 +3198,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 WS_POPUP => w.owner,
                 _ => 0,
             }),
+            // 文档「GetDpiForWindow」：程序没声明感知 DPI，窗口都按 96 算（真 Windows 的 `Window/paint_dpi`；Retina 上由 Mac 放大，ADR 0277）；
+            // 窗口不在答 0
+            CALL_HWND_GET_DPI_FOR_WINDOW => Some(if self.windows.full(hwnd).is_some() { 96 } else { 0 }),
             // 文档「IsWindow」：在答 TRUE；销毁到 WM_NCDESTROY 发完才不在
             CALL_HWND_IS_WINDOW => Some(u32::from(self.windows.full(hwnd).is_some())),
             // 文档「IsWindowUnicode」
@@ -3431,6 +3478,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             queue.forget_window(hwnd);
         }
         self.input.forget(hwnd);
+        self.forget_canvas(hwnd);
         let mac = self.cocoa.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(&hwnd);
         drop(mac);
     }
@@ -3593,8 +3641,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 w.style &= !WS_VISIBLE;
             }
             let visible = w.style & WS_VISIBLE != 0;
-            if shown || (visible && (resized || moved)) {
-                w.paint = true;
+            if hidden {
+                // 看不见的窗口没有要画的（`Window/paint_hidden`）
+                w.update.clear();
             }
             (shown, hidden, visible, w.style & WS_CHILD != 0)
         }) else {
@@ -3603,11 +3652,21 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if pos.flags & SWP_NOACTIVATE == 0 && !child && !hide {
             self.activate(hwnd);
         }
-        if (shown || (visible && (resized || moved))) && pos.flags & SWP_NOREDRAW == 0 {
-            // 整个窗口都要画：边框（wParam 1 是整个窗口，文档「WM_NCPAINT」）、背景（DC 还没做，先给 0），客户区等 UpdateWindow
-            if self.send(hwnd, WM_NCPAINT, 1, 0).is_none() || self.send(hwnd, WM_ERASEBKGND, 0, 0).is_none() {
-                return;
+        if shown || (visible && (resized || moved)) {
+            // 整个客户区都要画（ADR 0277）：看得见了才记得上（[`Calls::invalidate`]）
+            let whole = Rect { left: 0, top: 0, right: client.width(), bottom: client.height() };
+            self.invalidate(u64::from(hwnd), whole, pos.flags & SWP_NOREDRAW != 0);
+            if pos.flags & SWP_NOREDRAW == 0 {
+                // 边框、背景当场画：刚显示的 WM_NCPAINT 是 1（整个窗口），挪了、改了大小的是一个区域（文档「WM_NCPAINT」，
+                // `Window/show_detail`、`move_detail`）；背景用一个画在客户区上的 DC 擦（[`Calls::send_erase`]），客户区等 WM_PAINT
+                if self.send_nc_paint(hwnd, shown).is_none() || self.send_erase(hwnd, None).is_none() {
+                    return;
+                }
             }
+        }
+        if shown || hidden {
+            // 子窗口跟着看得见、看不见：队列里要不要 WM_PAINT 跟着变
+            self.sync_paint_tree(hwnd);
         }
         if !child {
             // Mac 那一半跟着挪、改大小（ADR 0238）；刚显示的摆出来，没有就建（普通窗口也建，ADR 0275），刚隐藏的拿下来
@@ -4030,31 +4089,44 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         Status(answer)
     }
 
-    /// `NtUserRedrawWindow(窗口, 矩形, 区域, 标志)`（文档「RedrawWindow」）。整个窗口当一块算（矩形、区域还没做）：
-    /// RDW_INVALIDATE 记下要画、RDW_VALIDATE 记下不用画，RDW_UPDATENOW 时要画的发 WM_PAINT（UpdateWindow 就是这个，
+    /// `NtUserRedrawWindow(窗口, 矩形, 区域, 标志)`（文档「RedrawWindow」）：RDW_INVALIDATE 加上要画的（RDW_ERASE 的也要擦），
+    /// RDW_VALIDATE 去掉，矩形没给是整个客户区（区域还没做，当没给）；RDW_UPDATENOW 时有要画的发 WM_PAINT（UpdateWindow 就是这个，
     /// 真 Windows 的 `Window/update`）。看不见的窗口不画。窗口不在答 0、错误码 1400
     fn redraw_window(&self, a: &Arguments) -> Status {
+        use base_nt::metrics::Rect;
         use base_nt::window::*;
         const ERROR_INVALID_WINDOW_HANDLE: u32 = 1400;
+        /// 文档「RedrawWindow」
+        const RDW_ERASE: u32 = 0x4;
         if !self.wine_checked.load(Ordering::Relaxed) {
             return Status::NOT_IMPLEMENTED;
         }
         let flags = a.get(3) as u32;
         let hwnd = a.get(0);
-        let Some(paint) = self.windows.with(hwnd, |w| {
-            if flags & RDW_INVALIDATE != 0 {
-                w.paint = true;
-            }
-            if flags & RDW_VALIDATE != 0 {
-                w.paint = false;
-            }
-            w.paint && w.style & WS_VISIBLE != 0
-        }) else {
+        let Some(full) = self.windows.full(hwnd) else {
             self.set_last_error(ERROR_INVALID_WINDOW_HANDLE);
             return Status(0);
         };
+        let whole =
+            self.windows.with(hwnd, |w| Rect { left: 0, top: 0, right: w.client.width(), bottom: w.client.height() });
+        let mut b = [0u8; 16];
+        let rect = if a.get(1) != 0 && self.memory.read(a.get(1), &mut b) {
+            let at = |i: usize| i32::from_le_bytes(b[i * 4..i * 4 + 4].try_into().unwrap());
+            Some(Rect { left: at(0), top: at(1), right: at(2), bottom: at(3) })
+        } else {
+            whole
+        };
+        let Some(rect) = rect else { return Status(0) };
+        if flags & RDW_INVALIDATE != 0 {
+            self.invalidate(hwnd, rect, flags & RDW_ERASE != 0);
+        }
+        if flags & RDW_VALIDATE != 0 {
+            self.windows.with(hwnd, |w| w.update.validate(rect));
+            self.sync_paint(full);
+        }
+        let paint = self.windows.with(hwnd, |w| w.update.pending()) == Some(true);
         if flags & RDW_UPDATENOW != 0 && paint && self.visible(hwnd) {
-            let _ = self.send(hwnd as u32, WM_PAINT, 0, 0);
+            let _ = self.send(full, WM_PAINT, 0, 0);
         }
         Status(1)
     }

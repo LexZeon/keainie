@@ -520,10 +520,19 @@
     都没做，鼠标消息不经过 WM_NCHITTEST、WM_SETCURSOR，落点不看 Z 序、不进子窗口，子窗口的 ClientToScreen 算重了。都照真 Windows 做了；
     Mac 窗口照样式建（`cocoa::style_mask`），子类 `KeainieWindow` 的 `windowShouldClose:` 答 NO、投 SC_CLOSE，没边框的也能成 key 窗口。
     窗口 325 / 352 → 335 / 362（新对 10 道，没有新错），Mac 输入 41 → 44 / 44（脚本最后点关闭按钮），整卷 2046 / 2107、按调用 62 / 72、三角形 12 / 12、小游戏 47 / 47、管道 20 / 20、真程序 46 / 47 不变。
-    **下一轮：这一组第三轮，画到 Mac 窗口上**：BeginPaint、EndPaint、GetDC、InvalidateRect、ValidateRect（`window.todo` 里那几种），先只画背景色。
-    先出题问 WM_PAINT 什么时候来、BeginPaint 答的矩形和 fErase、InvalidateRect 合并、ValidateRect 以后还来不来；Mac 那边客户区的 NSView 先用
-    `layer` 的背景色，再接位图。第一条命令：`grep -n "WM_PAINT\|fn redraw\|paint: bool\|WM_ERASEBKGND" base/crates/host/src/calls.rs base/crates/nt/src/window.rs`。
-    再一轮主线。顾问的另两条各放一轮（排在画之后，照用户最先碰到的定）：② Cmd-Q、Dock 的「退出」照真 Windows 注销时的 WM_QUERYENDSESSION、
+    **这一组第三轮：画到 Mac 窗口上**（[ADR 0277](adr/0277-paint-into-the-mac-window.md)）：先出题 `w_paint.h`（要画的地方怎么合并、去掉，
+    看不见的窗口，WM_PAINT 什么时候来、取走还在不在，BeginPaint 的 fErase、rcPaint，DefWindowProc 的 WM_PAINT，没声明 DPI 感知看到的 DPI），
+    第一遍 fErase 出乎意料，加一道 `paint_erase_later` 第二遍分清：擦背景答 0 以后一直报 fErase 到擦成为止。底座照着做了要画的地方
+    （`base_nt::paint::Update`，WM_PAINT 不排队、没别的消息时生成）、DC（GDI 表里一项加程序内存里的 DC 属性）、GetDC、BeginPaint、FillRect、
+    GetDeviceCaps 这些 15 个调用；每个顶层窗口一块画面，做成 CGImage 设成 Mac 窗口画面图层的 contents（顾问①），只拷变过的（顾问③：
+    1080p 整块 0.219 毫秒、200×100 只要 0.0023 毫秒），没声明 DPI 感知的看到 96、由 Mac 放大（顾问②）。窗口 335 / 362 → 358 / 377（新对 23 道，
+    没有新错；还没做的调用 14 → 9 种），Mac 输入 44 → 47 / 47（脚本新命令 `picture` 从 Mac 窗口的画面上读回程序画的颜色），别的分数不变。
+    **下一轮：主线轮**（这一组底座 3 轮做完了）：先看屏幕解没解锁，解锁了做 B119 激活那条路的实测（`~/.keainie/build/b119/ab.sh before|after <次数>`
+    换 winemac.so 跑 firstwin 探针），再 B95（中文候选窗口）、B107、B96；还锁着就照 BACKLOG.md 往下挑不用人在场的。
+    第一条命令：`ls ~/.keainie/build/b119/ && sed -n 1,30p tools/firstwin-probe/run.sh`。
+    画的后续（之后的底座轮挑）：CreateSolidBrush 这些建对象的调用、画线、文字、BitBlt 和内存 DC（`window.todo` 里的 NtGdiCreateCompatibleDC）、
+    程序声明 DPI 感知、按显示器刷新合并上屏（顾问③后半，等量出主线程跟不上再做）。
+    顾问的另两条各放一轮（排在画之后，照用户最先碰到的定）：② Cmd-Q、Dock 的「退出」照真 Windows 注销时的 WM_QUERYENDSESSION、
     WM_ENDSESSION 出题问次序和超时，程序拖着不退也保证进程最后结束；④ 无边框全屏：WS_EX_TOPMOST 用 NSFloatingWindowLevel（不用 CGShieldingWindowLevel），
     在前台时用公开的 `presentationOptions` 让菜单栏、Dock 自动隐藏、失去前台恢复，有刘海的屏照程序要的整块矩形给。
     同一组以后：SendMessage 给别的线程的窗口（要先出题）、非客户区的命中测试和 WM_NCLBUTTONDOWN、光标的样子、WM_SYSCOMMAND 别的命令；
@@ -699,6 +708,7 @@
 | ~~小游戏题：改窗口大小没反应、客户区算小了~~（2026-12-14，ADR 0257；**ADR 0259 解决**） | `NtUserSetWindowPos` 没做；`AdjustWindowRectEx` 走 `NtUserCallTwoParam` 的 AdjustWindowRect 子号，底座没做，矩形原样 | — | 解决：子号表进对接表，`window_rect` 和 `client_rect` 反过来；`place` 照真 Windows 的改大小、大小没变、只挪三种发消息 |
 | ~~小游戏题：XAudio2 建好以后进程退出码 5~~（2026-12-14，ADR 0257；ADR 0262 查清；**ADR 0263、0264 解决**） | 枚举器的类登记好了（种子）；退出码 5 是访问违规 C0000005：建主声道时 xaudio2_9.dll 偏移 0x181a9 读空指针。`GetDefaultAudioEndpoint` 答 80070490，驱动没报出设备 | 不是类没登记（种子做了）；不是 XAudio2Create（答 0） | 看 winecoreaudio.so 在底座上载入没有、`get_endpoint_ids` 答什么；Mac 上有扬声器，接上后 Wine 的 FAudio 拿得到设备就不会走到空指针 |
 | 真 Windows 上一道老题两遍答得不一样（2026-12-14） | 运行 49405536139 的 2025 64 位：`NtReadFile/no_position_at_offset` 一遍 00000103 一遍 0、`NtReadFile/empty_file` 一遍写了 IO_STATUS_BLOCK 一遍没写，「各运行两遍」那一步红，那次的新答案不能用 | 不是第五十五批的题，也不是底座的问题 | 多数时候两遍一样；再碰到两次就把这两道挪进「两遍可以不一样」的名单（answers.yml），或者改成等它真的做完再看 |
+| 点后台窗口的题偶尔多一条挪鼠标（2026-12-14，ADR 0277 那一轮的第二遍） | 运行 49477305981：`activate_default` 2025 版开头多了 `b:84 b:20(b,1,200) b:200`（光标挪过去那一下），2022 版没有；上一轮两遍两版都没有、存的答案也没有。`close_wait_move` 最多等 500 毫秒，这次那条移动来得更晚 | 排除了底座（底座照存的答案答）；不删题 | 再碰到就把等的时间放长，或者点之前把已经来了的挪鼠标消息全取掉、再等 100 毫秒没有新的才点 |
 | unix 库调用（DXMT 这类）的次数数不出来 | Wine 的跟踪只有系统调用和 wineserver 请求，没有 unix 库调用 | — | 写自己的入口时自带计数 |
 | 调试 x86_64 程序把 Rosetta 卡住（2026-12-12 13:46） | 开发者模式是关的时候用 `lldb` 启动 x86_64 的测试程序，60 秒超时后停掉它。从那以后，新启动的 x86_64 程序（包括 Wine）全停在启动那一刻，状态 `U`；系统自带的 x86_64 程序和 arm64 程序正常；编译 DXMT、Wine 也会卡，因为 `winebuild` 是 x86_64 的。停掉残留的 `debugserver` 没用，等 40 分钟也没自己恢复。同一秒系统弹了一个要密码的窗口（`SecurityAgent`），17:00 查过，它还在屏幕上，占着键盘焦点，别的程序到不了前台。**它是不是卡住的原因仍是推断**，系统日志没读到 | 不在这台 Mac 上用 `lldb` 调试 x86_64 程序，也不为了证实原因再试一次 | 看系统自己写的崩溃报告（`~/Library/Logs/DiagnosticReports`），里面有函数名，够用。重启后先用 `wine --version` 和一个自己编的 x86_64 小程序确认恢复，再跑别的。**2026-12-13 用户开了开发者模式**（`DevToolsSecurity -status` 是开着的），要密码的那个窗口不会再因为调试工具弹出来；照旧先看崩溃报告，真要用调试器时，先拿一个自己编的 x86_64 小程序、带短超时试一次，看 x86_64 程序还能不能正常启动 |
 | Mac 非正常重启（2026-12-13 11:25） | 第一次自动跑输入法测试，刚用带补丁 0011 的运行时打开第一个探针（还没送键），系统日志停在 11:24:47 那一刻，开机记录 `uncleanReboot yes`，没有内核崩溃报告，也没有关机记录。之后同一个运行时又打开了 14 次，都没事。用户没有按重启 | 排除了「送按键引起的」：那次 `ime-keys` 还没运行 | 再出现时先看 `/Library/Logs/DiagnosticReports` 有没有 `.panic`，`log show` 看停在哪；同一个运行时第一次打开时多看一眼。测试前提醒用户存好手上的东西 |
@@ -824,6 +834,7 @@
 - 2026-12-14（关闭按钮轮，ADR 0276，新一组五轮的第一轮）：两版答得不一样时先看是不是时机，不删题：这一轮光标挪过去那一下的 WM_MOUSEMOVE 有时算进点击里，题改成等那条消息到了、派发完再开始记（`close_wait_move`），第二遍两版一字不差，点击的整串消息全留下了（以前 ADR 0273 是把跟时机有关的两处去掉）。新做的功能顺手加进每轮自动跑的 Mac 输入题（脚本的 `close` 一步），Mac 那一侧每多一样能力就多一行期望。
 - **五轮复盘**（输入管道、Mac 事件、前台焦点、激活重查、Mac 那一半）：① 窗口 250 / 282 → 325 / 352，Mac 输入 0 → 41 / 41（键盘鼠标进得了普通窗口），整卷 2046 / 2107、按调用 62 / 72、三角形、小游戏、管道、真程序不变；一个主线性能补丁（0013，等解锁实测）。
   ② 慢在两处：每轮都要等真 Windows 答两次（这轮第一遍答案里冒出解释不了的一位，又等了一次）；底座里「没做就悄悄答 0」的地方让旧题碰巧对，掩盖了缺的东西（IsWindow、DestroyWindow）。③ 改了：take-section.py --add 自动插答案、窗口题逐题和上一轮比、round.sh 列出还没做的调用、答题不开 Mac 窗口；下一步出题时一次把能分辨几种猜法的变体都放进去，少等一轮。
+- 2026-12-14（画轮，ADR 0277，新一组五轮的第二轮）：出题第一遍有出乎意料的答案时，不照着猜一个规矩写进底座，第二遍加一道把几种猜法分开的题（这一轮 fErase「报一次就清」还是「擦成才清」，原先猜的是错的），第二遍和底座的实现同时跑；Mac 那边新做的一段（画面上屏）给造事件的脚本加一条能读回结果的命令（`picture`），整条线进每轮自动跑的 Mac 输入题。
 
 ## 每轮规矩
 - 每轮开头先看上一次推送的 CI：`gh run list -b main -L 3`，ci、smoke 红的先修再干新活（顾问 2026-12-14：ci 红了 30 来个提交没人发现，ADR 0235「后来」）；没分到机器的由 `requeue.yml` 自动再排（ADR 0031「后来」），answers-probe 分支探题时的红不用管。

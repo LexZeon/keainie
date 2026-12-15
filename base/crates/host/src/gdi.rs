@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 //! 进程的 GDI 对象表（ADR 0224）：程序内存里的那张表（布局是 Wine 的，[`crate::wine`]）和底座记着的每项是什么对象。
-//! 现在只有库存对象和系统颜色画刷：都是删不掉的（删答成功、什么都不变，Window/stock_delete、syscolor_delete）。
+//! 库存对象和系统颜色画刷删不掉（删答成功、什么都不变，Window/stock_delete、syscolor_delete）；
+//! DC、区域（ADR 0277）用完放回，空出来的项下次再用时 Unique 的高字节（第几代）加 1，旧句柄就认不得了。
 
 use std::collections::BTreeMap;
 
@@ -20,12 +21,14 @@ pub struct Table {
     next: u32,
     /// 系统颜色画刷：第几号 → 句柄（第一次要时放进表，之后一直是这个）
     sys_brushes: BTreeMap<i32, u32>,
+    /// 放回来的项：第几项、上次用到第几代
+    free: Vec<(u32, u8)>,
 }
 
 impl Table {
     /// 表在 `at`（全是 0，就是全空着）：放好库存对象，答要写的那些项
     pub fn new(at: u64) -> (Table, Vec<Write>) {
-        let mut table = Table { at, objects: BTreeMap::new(), next: 0, sys_brushes: BTreeMap::new() };
+        let mut table = Table { at, objects: BTreeMap::new(), next: 0, sys_brushes: BTreeMap::new(), free: Vec::new() };
         let stock = (0..wine::DEFAULT_BITMAP_STOCK)
             .filter_map(|n| Some((n, gdi::stock(n)?)))
             .chain([(wine::DEFAULT_BITMAP_STOCK, gdi::DEFAULT_BITMAP)]);
@@ -38,6 +41,58 @@ impl Table {
         let unique = wine::gdi_unique(object.kind(), stock)?;
         self.objects.insert(slot, (unique, object));
         Some((self.at + u64::from(slot) * wine::GDI_ENTRY_SIZE, wine::gdi_entry(unique)))
+    }
+
+    /// 放进一个新对象（不是库存的），`user_pointer` 写进这一项给 gdi32（DC 的是 DC_ATTR 的地址）：答句柄和要写的那一项；
+    /// 表满了、认不得的类型答 None
+    pub fn add(&mut self, object: Object, user_pointer: u64) -> Option<(u32, Write)> {
+        let (slot, generation) = match self.free.pop() {
+            Some((slot, last)) => (slot, last.wrapping_add(1).max(1)),
+            None if u64::from(self.next) < wine::GDI_HANDLE_COUNT => {
+                self.next += 1;
+                (self.next - 1, 1)
+            }
+            None => return None,
+        };
+        let unique = wine::gdi_unique(object.kind(), false)? & 0xff | u16::from(generation) << 8;
+        self.objects.insert(slot, (unique, object));
+        let mut entry = wine::gdi_entry(unique);
+        entry[wine::GDI_ENTRY_USER_POINTER..].copy_from_slice(&user_pointer.to_le_bytes());
+        Some((wine::gdi_handle(slot, unique), (self.at + u64::from(slot) * wine::GDI_ENTRY_SIZE, entry)))
+    }
+
+    /// 拿掉 `handle`（[`Table::add`] 放进来的）：答它和要写的那一项（全是 0，空着）；认不得的、库存的、系统颜色画刷答 None
+    pub fn remove(&mut self, handle: u32) -> Option<(Object, Write)> {
+        self.find(handle)?;
+        let slot = handle & 0xffff;
+        let (unique, _) = self.objects[&slot];
+        if unique & 0x80 != 0 || self.sys_brushes.values().any(|&h| h & 0xffff == slot) {
+            return None;
+        }
+        let (_, object) = self.objects.remove(&slot)?;
+        self.free.push((slot, (unique >> 8) as u8));
+        Some((object, (self.at + u64::from(slot) * wine::GDI_ENTRY_SIZE, [0; 24])))
+    }
+
+    /// 改一个对象（区域换了矩形）；认不得的答 false
+    pub fn replace(&mut self, handle: u32, object: Object) -> bool {
+        if self.find(handle).is_none() {
+            return false;
+        }
+        match self.objects.get_mut(&(handle & 0xffff)) {
+            Some((_, kept)) if kept.kind() == object.kind() => {
+                *kept = object;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// 句柄的完整写法（高 16 位是这一项的 Unique）；认不得的答 None
+    pub fn full(&self, handle: u32) -> Option<u32> {
+        self.find(handle)?;
+        let slot = handle & 0xffff;
+        Some(wine::gdi_handle(slot, self.objects[&slot].0))
     }
 
     /// 句柄是哪个对象：照 gdi32 的认法（Wine 的 handle_entry），高 16 位是 0 或者和这一项的 Unique 一样
@@ -79,5 +134,30 @@ mod tests {
         assert_eq!(table.find(white ^ 0x0100_0000), None, "别的一代");
         assert_eq!(table.find(wine::FIRST_GDI_HANDLE + 9), None);
         assert_eq!(writes[0].0, 0x1_0000 + 32 * 24);
+    }
+
+    #[test]
+    fn added_objects_come_back_with_a_new_generation() {
+        let (mut table, _) = Table::new(0x1_0000);
+        let (dc, (at, entry)) = table.add(Object::Dc, 0x7777_0000).unwrap();
+        assert_eq!(dc & 0xffff, wine::FIRST_GDI_HANDLE + wine::DEFAULT_BITMAP_STOCK + 1);
+        assert_eq!(dc >> 16, 0x0101, "DC 的 ExtType 1，第一代");
+        assert_eq!(at, 0x1_0000 + u64::from(dc & 0xffff) * 24);
+        assert_eq!(entry[14], 1, "Type");
+        assert_eq!(&entry[16..24], &0x7777_0000u64.to_le_bytes());
+        assert_eq!(table.find(dc), Some(Object::Dc));
+        assert_eq!(table.full(dc & 0xffff), Some(dc));
+        let (gone, (_, blank)) = table.remove(dc).unwrap();
+        assert_eq!((gone, blank), (Object::Dc, [0; 24]));
+        assert_eq!(table.find(dc), None);
+        assert_eq!(table.remove(dc), None, "删两次");
+        let (again, _) = table.add(Object::Dc, 0).unwrap();
+        assert_eq!(again & 0xffff, dc & 0xffff, "空出来的项再用");
+        assert_eq!(again >> 16, 0x0201, "第二代");
+        assert_eq!(table.find(dc), None, "旧句柄认不得");
+        let white = wine::gdi_handle(wine::FIRST_GDI_HANDLE, wine::gdi_unique(gdi::OBJ_BRUSH, true).unwrap());
+        assert_eq!(table.remove(white), None, "库存的删不掉");
+        let (brush, _) = table.sys_color_brush(5).unwrap();
+        assert_eq!(table.remove(brush), None, "系统颜色画刷删不掉");
     }
 }

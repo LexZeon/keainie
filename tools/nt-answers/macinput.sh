@@ -14,7 +14,7 @@ ntdll=$2
 work=$3
 here=$(cd "$(dirname "$0")" && pwd)
 mkdir -p "$work"
-x86_64-w64-mingw32-gcc -O2 -Wall -Wextra -o "$work/macinput.exe" "$here/macinput.c" -luser32
+x86_64-w64-mingw32-gcc -O2 -Wall -Wextra -o "$work/macinput.exe" "$here/macinput.c" -luser32 -lgdi32
 cd "$work"
 KEAINIE_BASE_FAKE_INPUT="$here/macinput/script.txt" timeout 60 "$base" --ntdll-start "$ntdll" macinput.exe \
     > out.txt 2> err.txt || echo "退出 $?" >> err.txt

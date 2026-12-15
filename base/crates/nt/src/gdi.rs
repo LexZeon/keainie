@@ -9,9 +9,11 @@ use crate::metrics::system_color;
 /// 文档「GetObjectType」的类型号
 pub const OBJ_PEN: u32 = 1;
 pub const OBJ_BRUSH: u32 = 2;
+pub const OBJ_DC: u32 = 3;
 pub const OBJ_PAL: u32 = 5;
 pub const OBJ_FONT: u32 = 6;
 pub const OBJ_BITMAP: u32 = 7;
+pub const OBJ_REGION: u32 = 8;
 
 /// 文档「LOGBRUSH」：实心、空的画刷
 pub const BS_SOLID: u32 = 0;
@@ -33,6 +35,10 @@ pub enum Object {
     Font,
     /// 位图：GetObject 答 BITMAP 的大小；里面写什么还没问过
     Bitmap,
+    /// 设备上下文（文档「Device Contexts」）：画在哪、选了什么记在底座的 DC 表里（ADR 0277）
+    Dc,
+    /// 区域（文档「Regions」）：现在只有矩形的，屏幕坐标
+    Region { rect: crate::metrics::Rect },
 }
 
 impl Object {
@@ -44,6 +50,8 @@ impl Object {
             Object::Palette { .. } => OBJ_PAL,
             Object::Font => OBJ_FONT,
             Object::Bitmap => OBJ_BITMAP,
+            Object::Dc => OBJ_DC,
+            Object::Region { .. } => OBJ_REGION,
         }
     }
 
@@ -54,6 +62,8 @@ impl Object {
             Object::Palette { .. } => 2,
             Object::Font => 92,
             Object::Bitmap => 32,
+            // GetObject 不认 DC、区域，答 0
+            Object::Dc | Object::Region { .. } => 0,
         }
     }
 
@@ -75,7 +85,7 @@ impl Object {
                 out.extend(color.to_le_bytes());
             }
             Object::Palette { entries } => out.extend(entries.to_le_bytes()),
-            Object::Font | Object::Bitmap => return None,
+            Object::Font | Object::Bitmap | Object::Dc | Object::Region { .. } => return None,
         }
         Some(out)
     }

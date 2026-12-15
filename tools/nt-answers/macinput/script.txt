@@ -35,4 +35,7 @@ wheel -1
 wait 100
 wheel 3
 wait 100
+picture 5 5
+picture 20 20
+picture 70 20
 close

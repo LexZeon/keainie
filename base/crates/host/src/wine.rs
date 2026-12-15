@@ -292,6 +292,8 @@ pub const MESSAGE_CALL_CALL_WINDOW_PROC: u32 = 0x02ab;
 pub const MESSAGE_CALL_SEND_MESSAGE: u32 = 0x02b1;
 
 /// `NtUserCallHwnd(窗口, 子号)` 的子号（`include/ntuser.h` 的 `NtUserCallHwnd_*`，0 起）
+/// 文档「GetDpiForWindow」（ADR 0277）
+pub const CALL_HWND_GET_DPI_FOR_WINDOW: u32 = 2;
 pub const CALL_HWND_GET_PARENT: u32 = 5;
 /// 文档「IsWindow」：窗口在不在（ADR 0275 以前没做，一直答 0）
 pub const CALL_HWND_IS_WINDOW: u32 = 10;
@@ -377,13 +379,76 @@ pub const DEFAULT_BITMAP_STOCK: u32 = 20;
 pub const GDI_STOCK_FLAG: u32 = 0x0080_0000;
 
 /// GetObjectType 的类型 ↔ 表里的 ExtType（`include/ntgdi.h` 的 NTGDI_OBJ_* 右移 16 位；gdi32 的 GetObjectType 照这个换）
-pub const GDI_TYPES: [(u32, u8); 5] = [
+pub const GDI_TYPES: [(u32, u8); 7] = [
     (base_nt::gdi::OBJ_PEN, 0x30),
     (base_nt::gdi::OBJ_BRUSH, 0x10),
     (base_nt::gdi::OBJ_PAL, 0x08),
     (base_nt::gdi::OBJ_FONT, 0x0a),
     (base_nt::gdi::OBJ_BITMAP, 0x09),
+    (base_nt::gdi::OBJ_DC, 0x01),
+    (base_nt::gdi::OBJ_REGION, 0x04),
 ];
+
+/// 表里一项的 UserPointer 在第几个字节（`GDI_HANDLE_ENTRY`；gdi32 的 get_dc_attr 照它找 DC_ATTR）
+pub const GDI_ENTRY_USER_POINTER: usize = 16;
+
+/// gdi32 读写的 DC 属性（`include/ntgdi.h` 的 `DC_ATTR`，192 个字节，ADR 0277）：颜色、模式这些 gdi32 自己读写，
+/// 不过底座。在哪个字节是 Wine 的；默认是什么照文档「SetBkColor」「SetTextColor」「SetGraphicsMode」「SetArcDirection」
+/// 「SetBkMode」「SetPolyFillMode」「SetROP2」「SetStretchBltMode」「SetMapMode」「SetMiterLimit」「SetDCBrushColor」「SetDCPenColor」
+pub mod dc_attr {
+    pub const SIZE: usize = 192;
+    pub const HDC: usize = 0;
+    pub const BACKGROUND_COLOR: usize = 12;
+    pub const BRUSH_COLOR: usize = 16;
+    pub const PEN_COLOR: usize = 20;
+    pub const TEXT_COLOR: usize = 24;
+    pub const GRAPHICS_MODE: usize = 36;
+    pub const ARC_DIRECTION: usize = 40;
+    pub const BACKGROUND_MODE: usize = 50;
+    pub const POLY_FILL_MODE: usize = 52;
+    pub const ROP_MODE: usize = 54;
+    pub const REL_ABS_MODE: usize = 56;
+    pub const STRETCH_BLT_MODE: usize = 58;
+    pub const MAP_MODE: usize = 60;
+    pub const VIS_RECT: usize = 72;
+    pub const MITER_LIMIT: usize = 88;
+    pub const WND_EXT: usize = 108;
+    pub const VPORT_EXT: usize = 124;
+    pub const VIRTUAL_RES: usize = 132;
+    pub const VIRTUAL_SIZE: usize = 140;
+
+    /// 新 DC 的属性：`hdc` 是它的句柄，`visible` 是看得见的那块（屏幕坐标），`pixels`、`millimetres` 是屏幕多大
+    pub fn new(hdc: u32, visible: base_nt::metrics::Rect, pixels: (i32, i32), millimetres: (i32, i32)) -> [u8; SIZE] {
+        let mut b = [0u8; SIZE];
+        let mut put = |at: usize, v: &[u8]| b[at..at + v.len()].copy_from_slice(v);
+        put(HDC, &hdc.to_le_bytes());
+        put(BACKGROUND_COLOR, &0x00ff_ffffu32.to_le_bytes()); // 白
+        put(BRUSH_COLOR, &0x00ff_ffffu32.to_le_bytes()); // DC 画刷白
+        put(PEN_COLOR, &0u32.to_le_bytes()); // DC 画笔黑
+        put(TEXT_COLOR, &0u32.to_le_bytes()); // 黑
+        put(GRAPHICS_MODE, &1u32.to_le_bytes()); // GM_COMPATIBLE
+        put(ARC_DIRECTION, &1u32.to_le_bytes()); // AD_COUNTERCLOCKWISE
+        put(BACKGROUND_MODE, &2u16.to_le_bytes()); // OPAQUE
+        put(POLY_FILL_MODE, &1u16.to_le_bytes()); // ALTERNATE
+        put(ROP_MODE, &13u16.to_le_bytes()); // R2_COPYPEN
+        put(REL_ABS_MODE, &1u16.to_le_bytes()); // ABSOLUTE
+        put(STRETCH_BLT_MODE, &1u16.to_le_bytes()); // BLACKONWHITE
+        put(MAP_MODE, &1u32.to_le_bytes()); // MM_TEXT
+        for (i, v) in [visible.left, visible.top, visible.right, visible.bottom].iter().enumerate() {
+            put(VIS_RECT + i * 4, &v.to_le_bytes());
+        }
+        put(MITER_LIMIT, &10.0f32.to_le_bytes());
+        for at in [WND_EXT, VPORT_EXT] {
+            put(at, &1i32.to_le_bytes());
+            put(at + 4, &1i32.to_le_bytes());
+        }
+        put(VIRTUAL_RES, &pixels.0.to_le_bytes());
+        put(VIRTUAL_RES + 4, &pixels.1.to_le_bytes());
+        put(VIRTUAL_SIZE, &millimetres.0.to_le_bytes());
+        put(VIRTUAL_SIZE + 4, &millimetres.1.to_le_bytes());
+        b
+    }
+}
 
 /// 表里的 ExtType 是 GetObjectType 的哪一类；表里没有的是 None
 pub fn gdi_object_type(ext: u8) -> Option<u32> {
