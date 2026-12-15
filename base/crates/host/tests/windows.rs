@@ -30,6 +30,9 @@ const REDRAW: u32 = 0x67;
 const FOREGROUND: u32 = 0x68;
 const THREAD_STATE: u32 = 0x69;
 const SET_POS: u32 = 0x6a;
+const RAW_REGISTER: u32 = 0x6b;
+const RAW_REGISTERED: u32 = 0x6c;
+const RAW_DEVICES: u32 = 0x6d;
 const NOT_IMPLEMENTED: u32 = 0xC000_0002;
 
 const WS_OVERLAPPEDWINDOW: u64 = 0x00CF_0000;
@@ -235,6 +238,9 @@ fn names() -> std::collections::BTreeMap<u32, String> {
         (FOREGROUND, "NtUserGetForegroundWindow"),
         (THREAD_STATE, "NtUserGetThreadState"),
         (SET_POS, "NtUserSetWindowPos"),
+        (RAW_REGISTER, "NtUserRegisterRawInputDevices"),
+        (RAW_REGISTERED, "NtUserGetRegisteredRawInputDevices"),
+        (RAW_DEVICES, "NtUserGetRawInputDeviceList"),
     ]
     .into_iter()
     .map(|(n, s)| (n, s.to_string()))
@@ -287,6 +293,12 @@ impl Probe {
         padded.resize(8, 0);
         // 安全：参数在这次调用里一直在
         answer(number, unsafe { Arguments::new(padded.as_ptr()) })
+    }
+
+    /// 先把 TEB 里的错误码清成 0（文档「SetLastError(0)」那样），好看出这次调用设没设
+    fn teb_last_error_clear(&self) {
+        // 安全：TEB 是自己的一块内存
+        unsafe { (self.teb.as_ptr() as *mut u8).add(wine::TEB_LAST_ERROR as usize).cast::<u32>().write(0) }
     }
 
     fn last_error(&self) -> u32 {
@@ -720,4 +732,80 @@ fn dispatch_hands_the_procedure_back() {
     assert!(block.iter().all(|&b| b == 0xA5));
     // 没给窗口（线程消息）：没有窗口过程可调，答 FALSE
     assert_eq!(ask(0, 0).0, 0);
+}
+
+/// 文档「RegisterRawInputDevices」「GetRegisteredRawInputDevices」「GetRawInputDeviceList」（ADR 0261），
+/// 照真 Windows 2022、2025 的 `Window/raw_*`：登记两类（键盘先、鼠标后），读回来按用途排；不给地方答 0、个数写回；
+/// 放不下答 -1、122、个数写回；结构大小不对 -1、87、个数不动；给错的登记答 FALSE 和错误码；设备表有鼠标和键盘
+#[test]
+fn raw_input_registration_follows_windows() {
+    let _serial = one_at_a_time();
+    reset_answers();
+    let probe = Probe::new();
+    let hwnd = u64::from(probe.create(WS_OVERLAPPEDWINDOW, [100, 100, 320, 240], 0));
+    let entry = |page: u16, usage: u16, flags: u32, target: u64| -> [u8; 16] {
+        let mut b = [0u8; 16];
+        b[0..2].copy_from_slice(&page.to_le_bytes());
+        b[2..4].copy_from_slice(&usage.to_le_bytes());
+        b[4..8].copy_from_slice(&flags.to_le_bytes());
+        b[8..16].copy_from_slice(&target.to_le_bytes());
+        b
+    };
+    let register = |list: &[[u8; 16]], size: u64| {
+        probe.teb_last_error_clear();
+        let ok = probe.ask(RAW_REGISTER, &[list.as_ptr() as u64, list.len() as u64, size]);
+        (ok, probe.last_error())
+    };
+    assert_eq!(register(&[entry(1, 6, 0, hwnd)], 16), (1, 0));
+    assert_eq!(register(&[entry(1, 2, 0, hwnd)], 16), (1, 0));
+
+    // 不给地方：答 0，个数写回
+    let mut n = 77u32;
+    assert_eq!(probe.ask(RAW_REGISTERED, &[0, &raw mut n as u64, 16]), 0);
+    assert_eq!(n, 2);
+    // 放不下：-1、122、个数写回
+    let mut one = [0u8; 16];
+    let mut n = 1u32;
+    assert_eq!(probe.ask(RAW_REGISTERED, &[one.as_mut_ptr() as u64, &raw mut n as u64, 16]), u32::MAX);
+    assert_eq!((n, probe.last_error()), (2, 122));
+    // 结构大小不对：-1、87，个数不动
+    let mut n = 8u32;
+    assert_eq!(probe.ask(RAW_REGISTERED, &[one.as_mut_ptr() as u64, &raw mut n as u64, 15]), u32::MAX);
+    assert_eq!((n, probe.last_error()), (8, 87));
+    // 放得下：答 2，按用途排（鼠标在前），个数不动
+    let mut got = [[0u8; 16]; 8];
+    let mut n = 8u32;
+    assert_eq!(probe.ask(RAW_REGISTERED, &[got.as_mut_ptr() as u64, &raw mut n as u64, 16]), 2);
+    assert_eq!(n, 8);
+    assert_eq!(got[0], entry(1, 2, 0, hwnd));
+    assert_eq!(got[1], entry(1, 6, 0, hwnd));
+
+    // 给错的：87、1004，什么也不改
+    assert_eq!(register(&[entry(1, 2, 0x100, 0)], 16), (0, 87), "sink_null");
+    assert_eq!(register(&[entry(1, 5, 0x8000_0000, hwnd)], 16), (0, 1004), "bad_flag");
+    assert_eq!(register(&[entry(1, 5, 0, 0x1234)], 16), (0, 87), "bad_window");
+    assert_eq!(register(&[entry(1, 5, 0, hwnd)], 15), (0, 87), "bad_size");
+    assert_eq!(register(&[entry(1, 5, 0, hwnd)], 24), (0, 87), "big_size");
+    assert_eq!(register(&[], 16), (0, 87), "zero_count");
+    probe.teb_last_error_clear();
+    assert_eq!(probe.ask(RAW_REGISTER, &[0, 1, 16]), 0, "null_devices");
+    assert_eq!(probe.last_error(), 87);
+    assert_eq!(register(&[entry(1, 5, 0, hwnd), entry(1, 4, 0x100, 0)], 16), (0, 87), "raw_half");
+    let mut n = 0u32;
+    probe.ask(RAW_REGISTERED, &[0, &raw mut n as u64, 16]);
+    assert_eq!(n, 2, "给错的一个也没登记");
+
+    // 设备表：一个鼠标、一个键盘
+    let mut n = 0u32;
+    assert_eq!(probe.ask(RAW_DEVICES, &[0, &raw mut n as u64, 16]), 0);
+    assert_eq!(n, 2);
+    let mut list = [[0u8; 16]; 4];
+    let mut n = 4u32;
+    assert_eq!(probe.ask(RAW_DEVICES, &[list.as_mut_ptr() as u64, &raw mut n as u64, 16]), 2);
+    let kinds: Vec<u32> = list[..2].iter().map(|e| u32::from_le_bytes(e[8..12].try_into().unwrap())).collect();
+    assert_eq!(kinds, [0, 1], "鼠标 RIM_TYPEMOUSE、键盘 RIM_TYPEKEYBOARD");
+    assert!(list[..2].iter().all(|e| u64::from_le_bytes(e[0..8].try_into().unwrap()) != 0));
+    let mut n = 0u32;
+    assert_eq!(probe.ask(RAW_DEVICES, &[0, &raw mut n as u64, 15]), u32::MAX, "raw_devices_bad_size");
+    assert_eq!((n, probe.last_error()), (0, 87));
 }

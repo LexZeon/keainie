@@ -22,7 +22,17 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: sudo apt-get update -q && sudo apt-get install -qy --no-install-recommends gcc-mingw-w64-i686-win32
+      # apt 有时卡住到整个作业超时（ADR 0257、0261 各碰到一次，两个 Windows 作业跟着不跑）：每次限时，最多试 3 次
+      - run: |
+          for i in 1 2 3; do
+            if timeout 150 sudo apt-get update -q -o Acquire::Retries=3 &&
+               timeout 150 sudo apt-get install -qy --no-install-recommends -o Acquire::Retries=3 gcc-mingw-w64-i686-win32; then
+              exit 0
+            fi
+            echo "::warning::apt-get 第 $i 次没成，再试"
+            sleep 10
+          done
+          exit 1
       - run: CC=i686-w64-mingw32-gcc tools/nt-answers/answers.sh build answers32.exe
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

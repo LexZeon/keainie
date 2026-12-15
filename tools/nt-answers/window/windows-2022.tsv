@@ -228,6 +228,42 @@ Window/after_move	client=384x261 window=400x300 visible=1 foreground=1 focus=1 a
 Window/destroy	0090 0046 0047 0086(0) 0006(0) 001c(0) 0008 0281 0282 0002 0082
 Window/after_destroy	alive=0
 Window/owner_after_destroy	0 error=1400 process=untouched
+Window/raw_window	ok
+Window/raw_empty	ret=0 n=8 error=0
+Window/raw_count_empty	ret=0 n=0 error=0
+Window/raw_keyboard	ok=1 error=0
+Window/raw_mouse	ok=1 error=0
+Window/raw_two	ret=2 n=8 error=0 1:2:0:w 1:6:0:w
+Window/raw_count	ret=0 n=2 error=0
+Window/raw_small	ret=-1 n=2 error=122
+Window/raw_list_bad_size	ret=-1 n=8 error=87
+Window/raw_again_sink	ok=1 error=0
+Window/raw_replaced	ret=2 n=8 error=0 1:2:100:w 1:6:0:w
+Window/raw_again_plain	ok=1 error=0
+Window/raw_replaced_null	ret=2 n=8 error=0 1:2:0:0 1:6:0:w
+Window/raw_sink_null	ok=0 error=87
+Window/raw_remove_hwnd	ok=0 error=87
+Window/raw_bad_size	ok=0 error=87
+Window/raw_big_size	ok=0 error=87
+Window/raw_zero_count	ok=0 error=87
+Window/raw_null_devices	ok=0 error=87
+Window/raw_bad_flag	ok=0 error=1004
+Window/raw_pageonly_usage	ok=0 error=87
+Window/raw_page_zero	ok=0 error=87
+Window/raw_bad_window	ok=0 error=87
+Window/raw_after_errors	ret=2 n=8 error=0 1:2:0:0 1:6:0:w
+Window/raw_half	ok=0 error=87
+Window/raw_after_half	ret=2 n=8 error=0 1:2:0:0 1:6:0:w
+Window/raw_pageonly	ok=1 error=0
+Window/raw_with_page	ret=3 n=8 error=0 1:2:0:0 1:6:0:w c:0:20:w
+Window/raw_remove	ok=1 error=0
+Window/raw_remove_missing	ok=1 error=0
+Window/raw_after_remove	ret=2 n=8 error=0 1:6:0:w c:0:20:w
+Window/raw_devices	ret=0 error=0 count=some
+Window/raw_devices_bad_size	ret=-1 error=87 count=none
+Window/raw_after_destroy	ret=2 n=8 error=0 1:6:0:w c:0:20:w
+Window/raw_cleanup	ok=0
+Window/raw_end	ret=2 n=8 error=0 1:6:0:w c:0:20:w
 END	ok
 Window/create_detail	0024 0081 0083 0001
 Window/show_detail	0018[1 0] 0046[after=w 0,0 0x0 flags=0043] 0046[after=w 0,0 0x0 flags=0003] 001c[1 thread=1] 0086[1 0] 007f[2 dpi=0] 007f[0 dpi=0] 007f[1 dpi=0] 0006[1 other=0] 0281[1 C000000F] 0282[2 0] 0007[0] 0085[1] 0014[dc=3] 0047[after=w 100,100 320x240 flags=10001843] 0005 0003[108,131]

@@ -453,6 +453,11 @@
     主线轮（ADR 0213 第二十一轮、[ADR 0260](adr/0260-typed-errors-translated-where-printed.md)）搬了 paths.rs 的 8 句：出错带类型、命令行打印时换字。
     T-270 表还剩 27 个键，下一个主线轮搬 winpath.rs。**下一轮起是新一组底座**，第一轮做原始输入：
     `KEAINIE_BASE_RT=$S/rt-0013 CARGO_TARGET_DIR=$S/base-target TMPDIR=$S tools/base-round/try.sh <只 RegisterRawInputDevices、GetRegisteredRawInputDevices 的小程序>`。
+    **新一组底座第一轮：原始输入的登记**（[ADR 0261](adr/0261-raw-input-registration.md)）：先出题（`w_raw.h` 三十几题，真 Windows 两版一样），
+    再照答案做三个系统调用（`base_nt::raw_input`）。开窗口 250 / 282、小游戏 45 / 47，只剩声音。**下一轮**：WASAPI，
+    小游戏的 `CoCreateInstance(MMDeviceEnumerator)` 答 80040154（类没注册）。第一条命令：
+    `KEAINIE_BASE_RT=$S/rt-0013 CARGO_TARGET_DIR=$S/base-target TMPDIR=$S TRY_LIBS="-lole32 -luuid" tools/base-round/try.sh <只建 MMDeviceEnumerator 的小程序>`，
+    看运行时里有没有 mmdevapi.dll、它的类登记在注册表哪里、底座的注册表里缺什么。
     主线轮把 regfile 读文件出错的 6 句搬进了语言文件（ADR 0213 第十八轮，`core.regfile.error.*`，`read_file_with`、`parse_with`）：英文系统下坏的 .reg 报英文，中文和以前一字不差。新一组底座第一轮修了 Codex T-290 挑出的三处（ADR 0249「后来」：先删再清「正在删」、按名字找的前后看 `GONE`；带 FILE_DELETE_ON_CLOSE 的关了等别的打开；照 POSIX 删记在文件上）：整卷 1876 / 1937、按调用 60 / 69，share_all_delete_on_close 对了。第二轮见下一条。
     主线轮搬了运行日志的最后一行和开头的启动记录（ADR 0213 第十五、十六轮）：英文系统下标签和设置那一行都是英文，中文和以前一字不差；两头的框「==== Keainie 启动记录 ====」「==== 下面是程序的输出 ====」不翻，诊断按它们找，新旧日志都认得。主线轮做了注册表预览（ADR 0213 第十七轮）：提醒先按类别去重（`regfile::Risk`，十四类），再搬 30 个键，英文里没有中文了；下一个主线轮搬 regfile 读文件出错的那几句。这一组的主线轮做完了，下一轮回到底座（上面「下一组底座」第一轮）。
     三角形怎么跑：`mkdir -p tri && cp triangle.exe tri/ && ln -s ~/.keainie/components/keainie-dxmt-v0.81-k1/x86_64-windows/{d3d11,dxgi,winemetal}.dll tri/`，
@@ -704,6 +709,8 @@
 - 2026-12-15 paths.rs 搬字那轮（主线，ADR 0260）：照前两轮的 `_with` 办法开工前才发现这几个函数被调用一百多处。
   改流程：`move.py` 列键时顺便数源文件每个 `pub fn` 在别处被调用几处，少的加 `_with`，多的出错带类型、在 `texts::error_text` 换字；
   开工前先看这一行再定办法。
+- 2026-12-15 原始输入那轮（底座，ADR 0261）：真 Windows 那一组被 32 位作业的 apt-get 卡死拖着取消（第二次碰到），两台 Windows 都没跑。
+  改流程：`answers.yml` 的 apt-get 每次限 150 秒、最多试 3 次。这一轮照上一轮的新规矩先出题再写，36 行答案第一次就全对上。
 
 ## 每轮规矩
 - 每轮开头先看上一次推送的 CI：`gh run list -b main -L 3`，ci、smoke 红的先修再干新活（顾问 2026-12-14：ci 红了 30 来个提交没人发现，ADR 0235「后来」）；没分到机器的由 `requeue.yml` 自动再排（ADR 0031「后来」），answers-probe 分支探题时的红不用管。

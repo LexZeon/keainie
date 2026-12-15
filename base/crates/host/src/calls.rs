@@ -212,6 +212,8 @@ pub struct Calls<H: Host, P> {
     queues: std::sync::Mutex<std::collections::HashMap<u64, base_nt::queue::Queue>>,
     /// 有人投递了：在 GetMessage 里等的线程醒来再看一眼自己的队列
     queue_changed: std::sync::Condvar,
+    /// 这个进程登记要的原始输入（ADR 0261）
+    raw_input: std::sync::Mutex<base_nt::raw_input::Registry>,
 }
 
 type Handler<H, P> = fn(&Calls<H, P>, &Arguments) -> Status;
@@ -375,6 +377,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             gdi: std::sync::Mutex::new(None),
             screen: std::sync::OnceLock::new(),
             one_param_told: std::sync::Mutex::new(std::collections::BTreeSet::new()),
+            raw_input: std::sync::Mutex::new(base_nt::raw_input::Registry::default()),
             queues: std::sync::Mutex::new(std::collections::HashMap::new()),
             queue_changed: std::sync::Condvar::new(),
         }
@@ -515,6 +518,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             "NtUserGetProcessDpiAwarenessContext" => Self::process_dpi_context,
             "NtUserShowWindow" => Self::show_window,
             "NtUserSetWindowPos" => Self::set_window_pos,
+            "NtUserRegisterRawInputDevices" => Self::register_raw_input,
+            "NtUserGetRegisteredRawInputDevices" => Self::registered_raw_input,
+            "NtUserGetRawInputDeviceList" => Self::raw_input_devices,
             "NtUserGetForegroundWindow" => Self::foreground_window,
             "NtUserGetThreadState" => Self::thread_state,
             "NtUserRedrawWindow" => Self::redraw_window,
@@ -2854,6 +2860,97 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let int = |i: usize| a.get(i) as u32 as i32;
         self.place(full, a.get(1), int(2), int(3), int(4), int(5), a.get(6) as u32);
         Status(1)
+    }
+
+    /// `NtUserRegisterRawInputDevices(数组, 个数, 结构大小)`（文档「RegisterRawInputDevices」，ADR 0261）：
+    /// 照 [`base_nt::raw_input::Registry::register`] 登记，答 TRUE；不对的答 FALSE 和错误码。窗口在不在照底座的窗口表
+    fn register_raw_input(&self, a: &Arguments) -> Status {
+        use base_nt::raw_input::*;
+        let (at, count, size) = (a.get(0), a.get(1) as u32, a.get(2) as u32);
+        if size as usize != RAW_INPUT_DEVICE_SIZE || count == 0 || at == 0 {
+            self.set_last_error(ERROR_INVALID_PARAMETER);
+            return Status(0);
+        }
+        let mut devices = Vec::with_capacity(count.min(64) as usize);
+        for i in 0..u64::from(count) {
+            let mut b = [0u8; RAW_INPUT_DEVICE_SIZE];
+            if !self.memory.read(at + i * RAW_INPUT_DEVICE_SIZE as u64, &mut b) {
+                self.set_last_error(ERROR_INVALID_PARAMETER);
+                return Status(0);
+            }
+            devices.push(Device::from_bytes(&b));
+        }
+        let window = |h: u64| self.windows.full(h).is_some();
+        match self.raw_input.lock().unwrap_or_else(std::sync::PoisonError::into_inner).register(&devices, window) {
+            Ok(()) => Status(1),
+            Err(code) => {
+                self.set_last_error(code);
+                Status(0)
+            }
+        }
+    }
+
+    /// `NtUserGetRegisteredRawInputDevices(数组, 个数在哪, 结构大小)`（文档「GetRegisteredRawInputDevices」，ADR 0261）
+    fn registered_raw_input(&self, a: &Arguments) -> Status {
+        use base_nt::raw_input::*;
+        let entries: Vec<[u8; RAW_INPUT_DEVICE_SIZE]> = self
+            .raw_input
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .registered()
+            .iter()
+            .map(Device::to_bytes)
+            .collect();
+        self.fill_raw_list(a, RAW_INPUT_DEVICE_SIZE, &entries)
+    }
+
+    /// `NtUserGetRawInputDeviceList(数组, 个数在哪, 结构大小)`（文档「GetRawInputDeviceList」「RAWINPUTDEVICELIST」，ADR 0261）：
+    /// 一个鼠标、一个键盘（[`base_nt::raw_input::DEVICES`]）
+    fn raw_input_devices(&self, a: &Arguments) -> Status {
+        use base_nt::raw_input::*;
+        let entries: Vec<[u8; RAW_INPUT_DEVICE_LIST_SIZE]> = DEVICES
+            .iter()
+            .map(|&(handle, kind)| {
+                let mut b = [0u8; RAW_INPUT_DEVICE_LIST_SIZE];
+                b[0..8].copy_from_slice(&handle.to_le_bytes());
+                b[8..12].copy_from_slice(&kind.to_le_bytes());
+                b
+            })
+            .collect();
+        self.fill_raw_list(a, RAW_INPUT_DEVICE_LIST_SIZE, &entries)
+    }
+
+    /// 两个原始输入的表共用的答法（`Window/raw_count`、`raw_small`、`raw_list_bad_size`、`raw_devices_bad_size`）：
+    /// 结构大小不对、没给个数在哪答 -1、87；别的照 [`base_nt::raw_input::fit`]
+    fn fill_raw_list<const N: usize>(&self, a: &Arguments, size: usize, entries: &[[u8; N]]) -> Status {
+        use base_nt::raw_input::*;
+        const FAILED: Status = Status(u32::MAX);
+        let (at, count_at) = (a.get(0), a.get(1));
+        let mut room = [0u8; 4];
+        if a.get(2) as u32 as usize != size || count_at == 0 || !self.memory.read(count_at, &mut room) {
+            self.set_last_error(ERROR_INVALID_PARAMETER);
+            return FAILED;
+        }
+        let room = (at != 0).then(|| u32::from_le_bytes(room));
+        match fit(entries.len(), room) {
+            Fit::Count(n) => {
+                self.memory.write(count_at, &n.to_le_bytes());
+                Status(0)
+            }
+            Fit::TooSmall(n) => {
+                self.memory.write(count_at, &n.to_le_bytes());
+                self.set_last_error(ERROR_INSUFFICIENT_BUFFER);
+                FAILED
+            }
+            Fit::Write(n) => {
+                let bytes: Vec<u8> = entries.iter().flatten().copied().collect();
+                if !bytes.is_empty() && !self.memory.write(at, &bytes) {
+                    self.set_last_error(ERROR_INVALID_PARAMETER);
+                    return FAILED;
+                }
+                Status(n)
+            }
+        }
     }
 
     /// 激活一个顶层窗口（文档「SetActiveWindow」「SetForegroundWindow」「WM_ACTIVATEAPP」「WM_NCACTIVATE」「WM_ACTIVATE」）：

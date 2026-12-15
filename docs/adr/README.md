@@ -229,6 +229,7 @@
 | [0258](0258-dispatch-and-translate.md) | 投给自己的按键、鼠标消息送到窗口过程：`NtUserMessageCall` 的取派发参数（0x3001）照 `win_proc_params` 摆好；`TranslateMessage` 照美式布局把按下的键换成 WM_CHAR 投进队列。小游戏 36 → 39 / 47 |
 | [0259](0259-window-rect-and-set-window-pos.md) | 窗口改大小、挪位置：`NtUserCallTwoParam` 的 AdjustWindowRect（和客户区换算正好反过来）；`NtUserSetWindowPos` 照真 Windows 的改大小、大小没变、只挪三种发消息，Mac 窗口跟着走。小游戏 39 → 43 / 47 |
 | [0260](0260-typed-errors-translated-where-printed.md) | 到处都在用的核心函数出错带类型（`paths::PathError`），命令行打印的地方用 `texts::error_text` 照用户的语言说，不再一个个加 `_with`；目录布局的 8 句先这样搬 |
+| [0261](0261-raw-input-registration.md) | 原始输入的登记、读表、设备表照真 Windows 的三十几题：按用途排、一个不对全不登记、87 和 1004 的边界；设备表一个鼠标一个键盘。小游戏 43 → 45 / 47 |
 | [0247](0247-stack-overflow-and-event-reset.md) | 线程把栈用完时把 STATUS_STACK_OVERFLOW 交给程序（以前整个进程崩），程序设的保底（TEB+0x1748，量出来的）也照着留；底座会复位、清掉事件（`NtResetEvent`、`NtClearEvent`，第五十批 28 道，真 Windows 四份一字不差）。栈用完那组 9 道全对，整卷 1788 / 1844，带上新题 1816 / 1872、按调用 60 / 69 | 已采用 |
 | [0246](0246-base-code-in-a-dylib.md) | 底座的代码搬进 `libbase_host.dylib`，可执行文件只占住低地址、打开它：带着 8 GB 空段的可执行文件 Rosetta 不预先翻译。空程序启动 59 → 32 毫秒、指令 5.73 → 2.83 亿条，多数调用快 1%～9%，看时间慢约 3 纳秒；更新后第一次多 0.4 秒。占地址的段单独编成目标文件，开始用以前照段表核对；跑程序代码的线程自己装备用信号栈（以前靠标准库顺手装的）；测试用不拆开的 `keainie-base-static`，check-base.sh 编一次这一对、跑一次。整卷 1779 / 1844 不变 | 已采用 |
 | [0242](0242-file-locks-for-sqlite.md) | SQLite 在底座上跑起来了：文件锁（NtLockFile、NtUnlockFile）、写到盘上（NtFlushBuffersFile），先问真 Windows 68 道（两版、64 和 32 位一字不差），底座对 64 道；两个进程之间用 Mac 的 OFD 锁，读写只查这个进程的表（另一个进程锁住的 3 道没做）；整卷 1709 / 1775、按调用 58 / 65，真程序 32 → 39 / 47，SQLite 停在 WAL 要改文件尾 | 已采用 |

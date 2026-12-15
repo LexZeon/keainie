@@ -19,6 +19,7 @@
  * 「WM_KILLFOCUS」「WM_SHOWWINDOW」：别的窗口只打有没有（w）、线程号只打是不是 0，DC 打是哪一类；原来那一行不变。
  * 依据：文档「CreateWindowExW」「ShowWindow」「UpdateWindow」「DestroyWindow」「Window Messages」；
  * 环境（会话、窗口站、桌面）：「ProcessIdToSessionId」「GetUserObjectInformationW」「Window Stations」。
+ * 原始输入（w_raw.h，ADR 0261）：注册、再注册、去掉、给错，读回来的表。
  * 20 秒还没完就自己退出（卡在等别的进程答消息时，不拖住整个工作流）。
  * 编译：answers.sh build-window <输出.exe> */
 #include <windows.h>
@@ -350,6 +351,7 @@ static void where(const char *name)
 }
 
 #include "w_queue.h"
+#include "w_raw.h"
 
 static DWORD WINAPI watchdog(void *p)
 {
@@ -457,6 +459,8 @@ int main(void)
     }
     /* 消息队列八题（w_queue.h）：答错了也照样走到 END，END 只说程序走完了 */
     probe_queue();
+    /* 原始输入二十来题（w_raw.h，ADR 0261） */
+    probe_raw();
     printf("END\tok\n");
     return 0;
 }

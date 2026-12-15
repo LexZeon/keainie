@@ -392,3 +392,4 @@
 | 2026-12-14 | 底座：投给自己的按键、鼠标送到窗口过程（取派发参数 0x3001、TranslateMessage 换 WM_CHAR），小游戏 36 → 39 / 47 | [ADR 0258](docs/adr/0258-dispatch-and-translate.md) |
 | 2026-12-14 | 底座：窗口改大小、挪位置（AdjustWindowRectEx 走 NtUserCallTwoParam、SetWindowPos 照真 Windows 三种），小游戏 39 → 43 / 47 | [ADR 0259](docs/adr/0259-window-rect-and-set-window-pos.md) |
 | 2026-12-14 | 主线：目录布局出错的 8 句搬进语言文件，出错带类型、命令行打印时照语言说（texts::error_text） | [ADR 0260](docs/adr/0260-typed-errors-translated-where-printed.md) |
+| 2026-12-14 | 底座：原始输入的登记、读表、设备表照真 Windows 的三十几题，小游戏 43 → 45 / 47 | [ADR 0261](docs/adr/0261-raw-input-registration.md) |
