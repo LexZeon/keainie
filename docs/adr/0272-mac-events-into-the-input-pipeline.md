@@ -50,3 +50,7 @@ ADR 0271 把底座里的输入管道做好了，程序的 SendInput 走它，和
 - 点别的窗口激活它（WM_MOUSEACTIVATE，要在窗口那条线程上做）、SetForegroundWindow、SetFocus、SetTimer 这几个调用。
 - 键盘布局（法式、德式按布局换虚拟键和字符，`UCKeyTranslate`）、输入法、死键；侧键、横向滚轮、触控板的精细滚动；
   锁鼠标和相对移动（原始输入 WM_INPUT）；Retina 上点和像素的换算；Command 设成 Windows 键或 Ctrl 的选项。
+
+## 后来
+
+- 2026-12-14 [ADR 0273](0273-foreground-focus-timers.md)：SetForegroundWindow、SetFocus、SetTimer 做了；Mac 那边显示、激活不再用 `activateIgnoringOtherApps:YES` 硬抢，改用协作式的 `activate`，让不过来就让 Dock 图标跳一下（顾问审 0272 的意见）。

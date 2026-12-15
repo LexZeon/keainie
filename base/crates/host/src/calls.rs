@@ -534,14 +534,20 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             "NtUserGetRegisteredRawInputDevices" => Self::registered_raw_input,
             "NtUserGetRawInputDeviceList" => Self::raw_input_devices,
             "NtUserGetForegroundWindow" => Self::foreground_window,
+            "NtUserSetForegroundWindow" => Self::set_foreground_call,
+            "NtUserSetFocus" => Self::set_focus_call,
             "NtUserGetThreadState" => Self::thread_state,
             "NtUserRedrawWindow" => Self::redraw_window,
             "NtUserPostMessage" => Self::post_message,
+            "NtUserPostThreadMessage" => Self::post_thread_message,
             "NtUserPostQuitMessage" => Self::post_quit_message,
             "NtUserPeekMessage" => Self::peek_message,
             "NtUserTranslateMessage" => Self::translate_message,
             "NtUserGetMessage" => Self::get_message,
             "NtUserGetQueueStatus" => Self::queue_status,
+            "NtUserSetTimer" => Self::set_timer,
+            "NtUserKillTimer" => Self::kill_timer,
+            "NtUserMsgWaitForMultipleObjectsEx" => Self::msg_wait,
             "NtUserSendInput" => Self::send_input,
             "NtUserGetKeyState" => Self::key_state,
             "NtUserGetAsyncKeyState" => Self::async_key_state,
@@ -2108,6 +2114,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if !self.wine_checked.load(Ordering::Relaxed) {
             return Status::NOT_IMPLEMENTED;
         }
+        // 建窗口的线程有了消息队列（PostThreadMessage 认它，ADR 0273）
+        {
+            let mut queues = self.queues.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            queues.entry(Self::thread_id()).or_default();
+        }
         let word = |i: usize| a.get(i) as u32;
         let (ex_style, style) = (word(0), word(4));
         let Ok(class_name) = self.unicode_string(a.get(1)) else { return Status(0) };
@@ -2243,10 +2254,19 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
 
         match send_create(WM_CREATE, &mut cs) {
-            None => Status(0),
-            Some(-1) => fail(),
-            Some(_) => Status(hwnd),
+            None => return Status(0),
+            Some(-1) => return fail(),
+            Some(_) => {}
         }
+        // 给了 WS_VISIBLE 的建好就显示、激活（ADR 0273）
+        if style & WS_VISIBLE != 0 {
+            let Some(now) = self.windows.with(u64::from(hwnd), |w| w.style) else { return Status(0) };
+            self.show(hwnd, now, SW_SHOW);
+        }
+        if gone() {
+            return Status(0);
+        }
+        Status(hwnd)
     }
 
     /// 文档「SendMessage」那一类调用的入口（7 个参数见 [`crate::wine::MESSAGE_CALL_DEF_WINDOW_PROC`]）。现在只做 DefWindowProc，
@@ -2277,7 +2297,32 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             pt: *self.cursor.lock().unwrap_or_else(std::sync::PoisonError::into_inner),
         };
         self.queues.lock().unwrap_or_else(std::sync::PoisonError::into_inner).entry(thread).or_default().post(message);
-        self.queue_changed.notify_all();
+        self.notify_queues();
+        Status(1)
+    }
+
+    /// 文档「PostThreadMessageW」：放进那条线程的队列，窗口是 0；那条线程还没有消息队列（没取过消息、没建过窗口）
+    /// 答 FALSE、错误码 1444（ERROR_INVALID_THREAD_ID）
+    fn post_thread_message(&self, a: &Arguments) -> Status {
+        const ERROR_INVALID_THREAD_ID: u32 = 1444;
+        let thread = a.get(0) as u32 as u64;
+        let message = base_nt::queue::Message {
+            hwnd: 0,
+            message: a.get(1) as u32,
+            wparam: a.get(2),
+            lparam: a.get(3),
+            time: Self::tick_count(),
+            pt: *self.cursor.lock().unwrap_or_else(std::sync::PoisonError::into_inner),
+        };
+        let mut queues = self.queues.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let Some(queue) = queues.get_mut(&thread) else {
+            drop(queues);
+            self.set_last_error(ERROR_INVALID_THREAD_ID);
+            return Status(0);
+        };
+        queue.post(message);
+        drop(queues);
+        self.notify_queues();
         Status(1)
     }
 
@@ -2297,7 +2342,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if let Some(message) = posted {
             queue.post(message);
             drop(queues);
-            self.queue_changed.notify_all();
+            self.notify_queues();
         }
         Status(u32::from(answer))
     }
@@ -2311,15 +2356,143 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             .entry(thread)
             .or_default()
             .post_quit(a.get(0) as u32 as i32);
-        self.queue_changed.notify_all();
+        self.notify_queues();
         Status(1)
     }
 
     /// 文档「GetQueueStatus」：投递的、按键、鼠标移动、鼠标按键（[`base_nt::queue::Queue::status`]）
     fn queue_status(&self, a: &Arguments) -> Status {
         let thread = Self::thread_id();
+        let now = self.queue_now();
         let mut queues = self.queues.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        Status(queues.entry(thread).or_default().status(a.get(0) as u32))
+        let queue = queues.entry(thread).or_default();
+        queue.tick(now);
+        Status(queue.status(a.get(0) as u32))
+    }
+
+    /// 队列里有新东西了：GetMessage 等着的（条件变量）、MsgWaitForMultipleObjectsEx 和等句柄的（[`wait::changed`]）都叫醒
+    fn notify_queues(&self) {
+        self.queue_changed.notify_all();
+        wait::changed();
+    }
+
+    /// 此刻（给队列里的计时器，ADR 0273）：中断时间、GetTickCount、光标
+    fn queue_now(&self) -> base_nt::queue::Now {
+        base_nt::queue::Now {
+            at: counter(),
+            tick: Self::tick_count(),
+            pt: *self.cursor.lock().unwrap_or_else(std::sync::PoisonError::into_inner),
+        }
+    }
+
+    /// `NtUserSetTimer(窗口, 号, 毫秒, 回调, 容差)`（文档「SetTimer」，ADR 0273，[`base_nt::queue::Queue::set_timer`]）：
+    /// 放进窗口那条线程的队列，别的线程的窗口也设得上、答号（真 Windows 2022、2025 的 `Window/timer_other_thread`）；
+    /// 窗口给 0 是这条线程的线程计时器，答新给的号；窗口不在答 0、错误码 1400。容差（合并计时器）不管
+    fn set_timer(&self, a: &Arguments) -> Status {
+        const ERROR_INVALID_WINDOW_HANDLE: u32 = 1400;
+        let (hwnd, id, elapse, callback) = (a.get(0), a.get(1), a.get(2) as u32, a.get(3));
+        let (full, thread) = if hwnd == 0 {
+            (0, Self::thread_id())
+        } else {
+            match self.windows.full(hwnd).zip(self.windows.with(hwnd, |w| w.thread)) {
+                Some(found) => found,
+                None => {
+                    self.set_last_error(ERROR_INVALID_WINDOW_HANDLE);
+                    return Status(0);
+                }
+            }
+        };
+        let now = self.queue_now();
+        let mut queues = self.queues.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let queue = queues.entry(thread).or_default();
+        queue.tick(now);
+        let id = queue.set_timer(full, id, elapse, callback);
+        drop(queues);
+        // 等着的人要按新的到点时间重新算等多久
+        self.notify_queues();
+        // 系统调用只答 32 位：线程计时器的号是底座给的（0x7FFF 以内）；窗口计时器拿指针当号的，低 32 位是 0 时也答非 0
+        Status(if full == 0 { id as u32 } else { (id as u32).max(1) })
+    }
+
+    /// `NtUserKillTimer(窗口, 号)`（文档「KillTimer」）：到窗口那条线程的队列里撤（别的线程的窗口也撤得掉）。
+    /// 没有这个计时器答 FALSE、错误码不动；窗口不在答 FALSE、错误码 1400（真 Windows 的 `Window/timer_kill`、`timer_bad_window`）
+    fn kill_timer(&self, a: &Arguments) -> Status {
+        const ERROR_INVALID_WINDOW_HANDLE: u32 = 1400;
+        let (hwnd, id) = (a.get(0), a.get(1));
+        let (full, thread) = match hwnd {
+            0 => (0, Self::thread_id()),
+            hwnd => match self.windows.full(hwnd).zip(self.windows.with(hwnd, |w| w.thread)) {
+                Some(found) => found,
+                None => {
+                    self.set_last_error(ERROR_INVALID_WINDOW_HANDLE);
+                    return Status(0);
+                }
+            },
+        };
+        let mut queues = self.queues.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        Status(u32::from(queues.entry(thread).or_default().kill_timer(full, id)))
+    }
+
+    /// `NtUserMsgWaitForMultipleObjectsEx(几个, 句柄表, 毫秒, 种类, 标志)`（文档「MsgWaitForMultipleObjectsEx」，ADR 0273）：
+    /// 等到表里有一个触发了（答它是第几个），或者队列里有 `种类` 的消息（答 `几个`，见 [`base_nt::queue::Queue::wakes`]），
+    /// 或者到时候（WAIT_TIMEOUT）。0 个句柄只看队列。全都要的（MWMO_WAITALL）还没做；能被叫醒的（MWMO_ALERTABLE）照不能算，底座没有 APC
+    fn msg_wait(&self, a: &Arguments) -> Status {
+        const WAIT_TIMEOUT: u32 = 258;
+        const WAIT_FAILED: u32 = u32::MAX;
+        const ERROR_INVALID_PARAMETER: u32 = 87;
+        const ERROR_INVALID_HANDLE: u32 = 6;
+        const MWMO_WAITALL: u32 = 0x1;
+        const MWMO_INPUTAVAILABLE: u32 = 0x4;
+        const INFINITE: u32 = u32::MAX;
+        let (count, list, timeout, mask, flags) =
+            (a.get(0) as u32, a.get(1), a.get(2) as u32, a.get(3) as u32, a.get(4) as u32);
+        if flags & MWMO_WAITALL != 0 {
+            return Status::NOT_IMPLEMENTED;
+        }
+        if count >= wait::MAXIMUM_WAIT_OBJECTS {
+            self.set_last_error(ERROR_INVALID_PARAMETER);
+            return Status(WAIT_FAILED);
+        }
+        let many = match count {
+            0 => None,
+            count => match wait::many(&self.handles, &self.memory, count, list, wait::WAIT_ANY, 0) {
+                Ok(many) => Some(many),
+                Err(_) => {
+                    self.set_last_error(ERROR_INVALID_HANDLE);
+                    return Status(WAIT_FAILED);
+                }
+            },
+        };
+        let start = std::time::Instant::now();
+        let until = (timeout != INFINITE).then(|| start + std::time::Duration::from_millis(u64::from(timeout)));
+        let me = Self::thread_id();
+        loop {
+            let seen = wait::generation();
+            if let Some(index) = many.as_ref().and_then(|many| many.check()) {
+                return Status(index);
+            }
+            let now = self.queue_now();
+            let next_due = {
+                let mut queues = self.queues.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                let queue = queues.entry(me).or_default();
+                queue.tick(now);
+                if queue.wakes(mask, flags & MWMO_INPUTAVAILABLE != 0) {
+                    return Status(count);
+                }
+                queue.next_due()
+            };
+            let instant = std::time::Instant::now();
+            if until.is_some_and(|until| instant >= until) {
+                return Status(WAIT_TIMEOUT);
+            }
+            // 计时器到点也要醒来看一眼（到点算新来的 QS_TIMER）
+            let timer = next_due.map(|due| instant + std::time::Duration::from_nanos(due.saturating_sub(now.at) * 100));
+            let wake = match (until, timer) {
+                (Some(a), Some(b)) => Some(a.min(b)),
+                (a, b) => a.or(b),
+            };
+            wait::wait_for_change(seen, wake);
+        }
     }
 
     /// 文档「SendInput」（ADR 0271，[`base_nt::input`]）：一个个照着按键、动鼠标，答做了几个。`size` 不是 INPUT 的大小答 0、
@@ -2460,7 +2633,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             .entry(thread)
             .or_default()
             .post_input(message, key);
-        self.queue_changed.notify_all();
+        self.notify_queues();
     }
 
     /// 光标下面的客户区：窗口和那一点在客户区里的坐标
@@ -2564,8 +2737,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         filter: base_nt::queue::Filter,
         remove: bool,
         at: u64,
+        now: base_nt::queue::Now,
     ) -> Option<Result<u32, ()>> {
         let queue = queues.entry(Self::thread_id()).or_default();
+        queue.tick(now);
         let found = queue.take(filter, false)?;
         if !memory.write(at, &found.to_bytes()) {
             return Some(Err(()));
@@ -2594,8 +2769,17 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         };
         let flags = a.get(4) as u32;
         let filter = base_nt::queue::Filter { kinds: flags >> 16, ..filter };
+        self.run_events();
+        let now = self.queue_now();
         let mut queues = self.queues.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        match Self::take_message(&mut queues, &self.memory, filter, flags & base_nt::queue::PM_REMOVE != 0, a.get(0)) {
+        match Self::take_message(
+            &mut queues,
+            &self.memory,
+            filter,
+            flags & base_nt::queue::PM_REMOVE != 0,
+            a.get(0),
+            now,
+        ) {
             Some(Ok(_)) => Status(1),
             Some(Err(())) => {
                 self.set_last_error(ERROR_NOACCESS);
@@ -2614,15 +2798,33 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             self.set_last_error(ERROR_INVALID_WINDOW_HANDLE);
             return Status(u32::MAX);
         };
-        let mut queues = self.queues.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let me = Self::thread_id();
         loop {
-            match Self::take_message(&mut queues, &self.memory, filter, true, a.get(0)) {
+            // 系统给的事先做（别的线程换了前台，ADR 0273），做的时候不拿队列的锁
+            self.run_events();
+            let mut queues = self.queues.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            if queues.get(&me).is_some_and(|queue| queue.has_events()) {
+                continue;
+            }
+            let now = self.queue_now();
+            match Self::take_message(&mut queues, &self.memory, filter, true, a.get(0), now) {
                 Some(Ok(message)) => return Status(u32::from(message != base_nt::queue::WM_QUIT)),
                 Some(Err(())) => {
                     self.set_last_error(ERROR_NOACCESS);
                     return Status(u32::MAX);
                 }
-                None => queues = self.queue_changed.wait(queues).unwrap_or_else(std::sync::PoisonError::into_inner),
+                // 有计时器的最多等到它到点（ADR 0273）
+                None => match queues.get(&me).and_then(|queue| queue.next_due()) {
+                    Some(due) => {
+                        let left = std::time::Duration::from_nanos(due.saturating_sub(now.at) * 100);
+                        drop(
+                            self.queue_changed
+                                .wait_timeout(queues, left)
+                                .unwrap_or_else(std::sync::PoisonError::into_inner),
+                        );
+                    }
+                    None => drop(self.queue_changed.wait(queues).unwrap_or_else(std::sync::PoisonError::into_inner)),
+                },
             }
         }
     }
@@ -2641,6 +2843,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 Status(self.def_window_proc(a.get(0), a.get(1) as u32, a.get(2), a.get(3), a.get(6) as u32 != 0) as u32)
             }
             crate::wine::MESSAGE_CALL_GET_DISPATCH_PARAMS => self.dispatch_params(a),
+            crate::wine::MESSAGE_CALL_CALL_WINDOW_PROC => self.call_window_proc(a),
             kind => {
                 // 认不得的种类每种说一次，照旧答 0（ADR 0258：DispatchMessageW 问的 0x3001 是临时打出来才找到的）
                 static TOLD: std::sync::Mutex<std::collections::BTreeSet<u32>> =
@@ -2678,14 +2881,29 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         Status(u32::from(self.memory.write(a.get(4), &block)))
     }
 
+    /// 文档「CallWindowProcW」：user32 先问这个拿要调的过程和参数（[`crate::wine::call_window_proc_params`]），拿到了在程序里自己调。
+    /// 带回调的 WM_TIMER 也走这里（DispatchMessage 照 lParam 调回调，ADR 0273）。过程是 0 答 FALSE；窗口照原样换成完整句柄，
+    /// 是 0、不在的照给的（线程计时器的 WM_TIMER 窗口是 0）
+    fn call_window_proc(&self, a: &Arguments) -> Status {
+        let Some(procedure) = self.memory.read_i64(a.get(4)).map(|p| p as u64).filter(|&procedure| procedure != 0)
+        else {
+            return Status(0);
+        };
+        let hwnd = self.windows.full(a.get(0)).unwrap_or(a.get(0) as u32);
+        let ansi = a.get(6) as u32 != 0;
+        let block = crate::wine::call_window_proc_params(procedure, hwnd, a.get(1) as u32, a.get(2), a.get(3), ansi);
+        Status(u32::from(self.memory.write(a.get(4), &block)))
+    }
+
     /// 默认的窗口过程（文档「DefWindowProcW」）。做了的：
     /// - WM_NCCREATE：照 CREATESTRUCT 里的标题设窗口的文字，答 TRUE（不答 TRUE 窗口就建不成）；A 版的标题还没换（要代码页）；
     /// - WM_NCCALCSIZE：窗口矩形换成客户区（[`base_nt::window::client_rect`]）。wParam 不是 0 时换 NCCALCSIZE_PARAMS 的第一个矩形，
     ///   两种都是 lParam 指着的第一个矩形（文档「WM_NCCALCSIZE」「NCCALCSIZE_PARAMS」）。
     ///
     /// - WM_NCACTIVATE：要画标题栏的图标，依次问 WM_GETICON 小图标（ICON_SMALL2、ICON_SMALL）、大图标（ICON_BIG），答 TRUE；
-    /// - WM_ACTIVATE：激活了（不是 WA_INACTIVE）就把键盘焦点给它；
-    /// - WM_IME_SETCONTEXT：交给输入法，它发 WM_IME_NOTIFY 打开（1）或关掉（0）状态窗口（IMN_OPENSTATUSWINDOW 2、IMN_CLOSESTATUSWINDOW 1）；
+    /// - WM_ACTIVATE：激活了（不是 WA_INACTIVE）就把键盘焦点给它（[`Calls::focus`]）；
+    /// - WM_IME_SETCONTEXT：答 0。输入法状态窗口的 WM_IME_NOTIFY 是换焦点时两边的 WM_IME_SETCONTEXT 都发完以后才来的
+    ///   （真 Windows 的 `Window/focus_switch`，ADR 0273），由 [`Calls::change_focus`] 发；
     /// - WM_WINDOWPOSCHANGED：客户区大小变了发 WM_SIZE、位置变了发 WM_MOVE（标志里没有 SWP_NOCLIENTSIZE、SWP_NOCLIENTMOVE）；
     /// - WM_ERASEBKGND：答 1（擦过了；DC 还没做，还没真的画）。
     ///
@@ -2696,9 +2914,6 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         const ICON_SMALL: u64 = 0;
         const ICON_BIG: u64 = 1;
         const ICON_SMALL2: u64 = 2;
-        /// 文档「WM_IME_NOTIFY」
-        const IMN_CLOSESTATUSWINDOW: u64 = 1;
-        const IMN_OPENSTATUSWINDOW: u64 = 2;
         let Some(full) = self.windows.full(hwnd) else { return 0 };
         match message {
             WM_NCACTIVATE => {
@@ -2711,13 +2926,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             }
             WM_ACTIVATE => {
                 if wparam as u32 & 0xffff != WA_INACTIVE {
-                    self.set_focus(full);
+                    self.focus(full);
                 }
-                0
-            }
-            WM_IME_SETCONTEXT => {
-                let notify = if wparam != 0 { IMN_OPENSTATUSWINDOW } else { IMN_CLOSESTATUSWINDOW };
-                let _ = self.send(full, WM_IME_NOTIFY, notify, 0);
                 0
             }
             WM_WINDOWPOSCHANGED => {
@@ -2904,7 +3114,6 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 做了的命令：显示（SW_SHOWNORMAL、SW_SHOW、SW_SHOWDEFAULT 激活，SW_SHOWNOACTIVATE、SW_SHOWNA 不激活），
     /// 已经看得见的不再发消息。隐藏、最小化、最大化还没做，原样答
     fn show_window(&self, a: &Arguments) -> Status {
-        use base_nt::window::*;
         const ERROR_INVALID_WINDOW_HANDLE: u32 = 1400;
         if !self.wine_checked.load(Ordering::Relaxed) {
             return Status::NOT_IMPLEMENTED;
@@ -2914,18 +3123,25 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             self.set_last_error(ERROR_INVALID_WINDOW_HANDLE);
             return Status(0);
         };
+        Status(self.show(full, style, a.get(1) as u32))
+    }
+
+    /// ShowWindow 做的事（[`Calls::show_window`]）；建窗口时带 WS_VISIBLE 的也走这里（文档「CreateWindowExW」：
+    /// 给了 WS_VISIBLE 的，建好以后发显示、激活要的那些消息）。答原来看不看得见
+    fn show(&self, full: u32, style: u32, command: u32) -> u32 {
+        use base_nt::window::*;
+        let hwnd = u64::from(full);
         let was = style & WS_VISIBLE != 0;
-        let command = a.get(1) as u32;
         let activate = match command {
             SW_SHOWNORMAL | SW_SHOW | SW_SHOWDEFAULT => true,
             SW_SHOWNOACTIVATE | SW_SHOWNA => false,
-            _ => return Status(u32::from(was)),
+            _ => return u32::from(was),
         };
         if was {
-            return Status(1);
+            return 1;
         }
         if self.send(full, WM_SHOWWINDOW, 1, 0).is_none() {
-            return Status(0);
+            return 0;
         }
         let child = style & WS_CHILD != 0;
         let mut flags = SWP_SHOWWINDOW | SWP_NOSIZE | SWP_NOMOVE;
@@ -2942,7 +3158,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if let Some(window) = cocoa.filter(|_| !child) {
             window.show();
         }
-        Status(0)
+        0
     }
 
     /// 顶层窗口在 Mac 上的那一半（ADR 0238），没有就建：照客户区的位置、大小，标题，WS_THICKFRAME 的能改大小，
@@ -3233,16 +3449,86 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
     }
 
-    /// 激活一个顶层窗口（文档「SetActiveWindow」「SetForegroundWindow」「WM_ACTIVATEAPP」「WM_NCACTIVATE」「WM_ACTIVATE」）：
-    /// 先放到最上面（只问 WM_WINDOWPOSCHANGING，没别的窗口时什么也不变，不发 WM_WINDOWPOSCHANGED）；变成前台窗口，
-    /// 原来的前台窗口不是这条线程的，发 WM_ACTIVATEAPP(1, 原来那条线程)；再 WM_NCACTIVATE(1, 0)、WM_ACTIVATE(WA_ACTIVE, 原来的活动窗口)，
-    /// 键盘焦点由 DefWindowProc 收到 WM_ACTIVATE 时给。原来的活动窗口失去激活还没做（要第二个窗口，和销毁窗口一起做）
+    /// 激活一个窗口（ShowWindow、SetWindowPos 不带 SWP_NOACTIVATE 时）：换前台（[`Calls::set_foreground`]）
     fn activate(&self, hwnd: u32) {
+        if let Some(top) = self.windows.top_level(u64::from(hwnd)) {
+            self.set_foreground(top);
+        }
+    }
+
+    /// 换前台窗口（文档「SetForegroundWindow」「WM_ACTIVATEAPP」，ADR 0273）：`hwnd` 是顶层窗口。原来的前台窗口在别的线程上的，
+    /// 那条线程失去激活（[`Calls::deactivate_here`]）；`hwnd` 那条线程激活它（[`Calls::activate_here`]）。
+    /// 是自己这条线程的马上做，别的线程的放一件事进它的队列（[`base_nt::queue::Event`]），它取消息时做：窗口过程要在自己的线程上调
+    /// （真 Windows 2022、2025 的 `Window/foreground_other_thread`、`foreground_back`：两边各收各的，WM_ACTIVATEAPP 的 lParam 是对面那条线程）
+    fn set_foreground(&self, hwnd: u32) {
+        use base_nt::queue::Event;
+        let me = Self::thread_id();
+        let Some(target) = self.windows.with(u64::from(hwnd), |w| w.thread) else { return };
+        let before = self.input.set_foreground(hwnd);
+        let before_thread = (before != 0).then(|| self.windows.with(u64::from(before), |w| w.thread)).flatten();
+        if let Some(old) = before_thread.filter(|&old| old != target) {
+            if old == me {
+                self.deactivate_here(target);
+            } else {
+                self.push_event(old, Event::Deactivate { to: target });
+            }
+        }
+        let from = before_thread.unwrap_or(0);
+        if target == me {
+            self.activate_here(hwnd, from);
+        } else {
+            self.push_event(target, Event::Activate { hwnd, from });
+        }
+    }
+
+    /// 放一件系统给的事进 `thread` 的队列，叫醒它
+    fn push_event(&self, thread: u64, event: base_nt::queue::Event) {
+        self.queues
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .entry(thread)
+            .or_default()
+            .push_event(event);
+        self.notify_queues();
+    }
+
+    /// 把这条线程队列里系统给的事做完（取消息之前，[`base_nt::queue::Event`]）。做的时候不拿队列的锁：要调窗口过程
+    fn run_events(&self) {
+        use base_nt::queue::Event;
+        let me = Self::thread_id();
+        loop {
+            let event = self
+                .queues
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .get_mut(&me)
+                .and_then(|q| q.pop_event());
+            match event {
+                Some(Event::Activate { hwnd, from }) => self.activate_here(hwnd, from),
+                Some(Event::Deactivate { to }) => self.deactivate_here(to),
+                None => return,
+            }
+        }
+    }
+
+    /// 在这条线程上激活它的顶层窗口 `hwnd`（文档「WM_ACTIVATE」「WM_NCACTIVATE」「WM_ACTIVATEAPP」，ADR 0273）。
+    /// 次序照真 Windows 2022、2025 的 `Window/foreground_switch`、`focus_switch`、`foreground_back`：
+    /// 这条线程原来的活动窗口 WM_NCACTIVATE(0)、WM_ACTIVATE(WA_INACTIVE, 新的)；新的 WM_WINDOWPOSCHANGING，Z 序真变了再 WM_WINDOWPOSCHANGED；
+    /// 原来的前台不是这条线程的（`from`），这条线程每个顶层窗口按 Z 序 WM_ACTIVATEAPP(1, from)；新的 WM_NCACTIVATE(1)、
+    /// WM_ACTIVATE(WA_ACTIVE, 原来的活动窗口)，焦点由 DefWindowProc 收到 WM_ACTIVATE 时给。已经是活动窗口的什么也不发（`foreground_same`）
+    fn activate_here(&self, hwnd: u32, from: u64) {
         use base_nt::window::*;
         let me = Self::thread_id();
+        if self.windows.full(u64::from(hwnd)).is_none() {
+            return;
+        }
         let old = self.input.of(me).active;
         if old == hwnd {
             return;
+        }
+        if old != 0 && self.windows.full(u64::from(old)).is_some() {
+            let _ = self.send(old, WM_NCACTIVATE, 0, 0);
+            let _ = self.send(old, WM_ACTIVATE, u64::from(WA_INACTIVE), u64::from(hwnd));
         }
         let mut top = WindowPos {
             hwnd: u64::from(hwnd),
@@ -3254,32 +3540,140 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             flags: SWP_NOSIZE | SWP_NOMOVE,
         };
         self.send_window_pos(WM_WINDOWPOSCHANGING, &mut top);
-        let before = self.input.set_foreground(hwnd);
-        let before_thread = self.windows.with(u64::from(before), |w| w.thread);
+        if self.windows.bring_to_top(u64::from(hwnd)) {
+            top.flags |= SWP_NOCLIENTSIZE | SWP_NOCLIENTMOVE;
+            self.send_window_pos(WM_WINDOWPOSCHANGED, &mut top);
+        }
         self.input.set_active(me, hwnd);
-        if before_thread != Some(me) && self.send(hwnd, WM_ACTIVATEAPP, 1, before_thread.unwrap_or(0)).is_none() {
-            return;
+        if from != me {
+            for window in self.windows.top_levels(me) {
+                let _ = self.send(window, WM_ACTIVATEAPP, 1, from);
+            }
         }
         if self.send(hwnd, WM_NCACTIVATE, 1, 0).is_none() {
             return;
         }
         let _ = self.send(hwnd, WM_ACTIVATE, u64::from(WA_ACTIVE), u64::from(old));
+        // 有 Mac 那一半的摆到最前（协作式，不硬抢别的程序，[`crate::cocoa::Window::bring_forward`]）
+        let cocoa = self.cocoa.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(&hwnd).cloned();
+        if let Some(window) = cocoa {
+            window.bring_forward();
+        }
     }
 
-    /// 键盘焦点给 `hwnd`（文档「SetFocus」「WM_SETFOCUS」「WM_IME_SETCONTEXT」）：WM_IME_SETCONTEXT(1, ISC_SHOWUIALL)，
-    /// 再 WM_SETFOCUS(原来的焦点)。原来的焦点失去焦点（WM_KILLFOCUS）还没做，和销毁窗口一起做
-    fn set_focus(&self, hwnd: u32) {
+    /// 前台换到 `to` 那条线程去了，这条线程失去激活（真 Windows 的 `Window/foreground_other_thread`）：活动窗口 WM_NCACTIVATE(0)、
+    /// WM_ACTIVATE(WA_INACTIVE, 0)（另一边的窗口不在这条线程上，给 0）；每个顶层窗口按 Z 序 WM_ACTIVATEAPP(0, to)；
+    /// 没有活动窗口了，焦点也拿走（[`Calls::change_focus`]）
+    fn deactivate_here(&self, to: u64) {
+        use base_nt::window::*;
+        let me = Self::thread_id();
+        let old = self.input.of(me).active;
+        if old != 0 && self.windows.full(u64::from(old)).is_some() {
+            let _ = self.send(old, WM_NCACTIVATE, 0, 0);
+            let _ = self.send(old, WM_ACTIVATE, u64::from(WA_INACTIVE), 0);
+        }
+        for window in self.windows.top_levels(me) {
+            let _ = self.send(window, WM_ACTIVATEAPP, 0, to);
+        }
+        self.input.set_active(me, 0);
+        self.change_focus(0);
+    }
+
+    /// 键盘焦点给这条线程的 `hwnd`（SetFocus、DefWindowProc 收到 WM_ACTIVATE，文档「SetFocus」）：答换之前的焦点。
+    /// 已经是它的什么也不发。它的顶层窗口不是活动窗口的先激活：这条线程有前台（或者谁都没有）时换前台，不然只换这条线程的活动窗口。
+    /// 激活时 DefWindowProc 已经把焦点给了它，真 Windows 接着照样再换一次、答的是那时的焦点（`Window/focus_switch`）
+    fn focus(&self, hwnd: u32) -> u32 {
+        let me = Self::thread_id();
+        let current = self.input.of(me).focus;
+        if current == hwnd {
+            return current;
+        }
+        if let Some(top) = self.windows.top_level(u64::from(hwnd)).filter(|&top| top != self.input.of(me).active) {
+            let foreground = self.input.foreground();
+            let owner = (foreground != 0).then(|| self.windows.with(u64::from(foreground), |w| w.thread)).flatten();
+            if owner.is_none_or(|owner| owner == me) {
+                self.set_foreground(top);
+            } else {
+                self.activate_here(top, me);
+            }
+        }
+        if self.windows.full(u64::from(hwnd)).is_none() {
+            return 0;
+        }
+        self.change_focus(hwnd)
+    }
+
+    /// 换这条线程的键盘焦点（文档「WM_KILLFOCUS」「WM_SETFOCUS」「WM_IME_SETCONTEXT」「WM_IME_NOTIFY」，ADR 0273），答原来的。
+    /// 次序照真 Windows 2022、2025 的 `Window/focus_switch`、`focus_null`、`focus_again`：原来的 WM_KILLFOCUS(新的)、
+    /// WM_IME_SETCONTEXT(0)，新的 WM_IME_SETCONTEXT(1, ISC_SHOWUIALL)；换了窗口的，原来的 WM_IME_NOTIFY(IMN_CLOSESTATUSWINDOW)、
+    /// 新的 WM_IME_NOTIFY(IMN_OPENSTATUSWINDOW)；最后新的 WM_SETFOCUS(原来的)。新旧一样也照发（没有那两条 WM_IME_NOTIFY）
+    fn change_focus(&self, hwnd: u32) -> u32 {
         use base_nt::window::*;
         /// 文档「WM_IME_SETCONTEXT」的 ISC_SHOWUIALL（真 Windows `Window/show_detail` 的 C000000F）
         const ISC_SHOWUIALL: u64 = 0xC000_000F;
+        /// 文档「WM_IME_NOTIFY」
+        const IMN_CLOSESTATUSWINDOW: u64 = 1;
+        const IMN_OPENSTATUSWINDOW: u64 = 2;
         let old = self.input.set_focus(Self::thread_id(), hwnd);
-        if old == hwnd {
-            return;
+        let alive = |w: u32| w != 0 && self.windows.full(u64::from(w)).is_some();
+        if alive(old) {
+            let _ = self.send(old, WM_KILLFOCUS, u64::from(hwnd), 0);
+            let _ = self.send(old, WM_IME_SETCONTEXT, 0, ISC_SHOWUIALL);
         }
-        if self.send(hwnd, WM_IME_SETCONTEXT, 1, ISC_SHOWUIALL).is_none() {
-            return;
+        if alive(hwnd) {
+            let _ = self.send(hwnd, WM_IME_SETCONTEXT, 1, ISC_SHOWUIALL);
         }
-        let _ = self.send(hwnd, WM_SETFOCUS, u64::from(old), 0);
+        if old != hwnd {
+            if alive(old) {
+                let _ = self.send(old, WM_IME_NOTIFY, IMN_CLOSESTATUSWINDOW, 0);
+            }
+            if alive(hwnd) {
+                let _ = self.send(hwnd, WM_IME_NOTIFY, IMN_OPENSTATUSWINDOW, 0);
+            }
+        }
+        if alive(hwnd) {
+            let _ = self.send(hwnd, WM_SETFOCUS, u64::from(old), 0);
+        }
+        old
+    }
+
+    /// `NtUserSetFocus(窗口)`（文档「SetFocus」，ADR 0273）：给 0 是拿走焦点；窗口不在答 0、错误码 1400；
+    /// 别的线程的窗口答 0、错误码 5（真 Windows 的 `Window/focus_bad`、`focus_other_thread`）。答原来的焦点（[`Calls::focus`]）
+    fn set_focus_call(&self, a: &Arguments) -> Status {
+        const ERROR_INVALID_WINDOW_HANDLE: u32 = 1400;
+        const ERROR_ACCESS_DENIED: u32 = 5;
+        if !self.wine_checked.load(Ordering::Relaxed) {
+            return Status::NOT_IMPLEMENTED;
+        }
+        let hwnd = a.get(0);
+        if hwnd == 0 {
+            return Status(self.change_focus(0));
+        }
+        let Some((full, thread)) = self.windows.full(hwnd).zip(self.windows.with(hwnd, |w| w.thread)) else {
+            self.set_last_error(ERROR_INVALID_WINDOW_HANDLE);
+            return Status(0);
+        };
+        if thread != Self::thread_id() {
+            self.set_last_error(ERROR_ACCESS_DENIED);
+            return Status(0);
+        }
+        Status(self.focus(full))
+    }
+
+    /// `NtUserSetForegroundWindow(窗口)`（文档「SetForegroundWindow」，ADR 0273）：子窗口换成它的顶层窗口；窗口是 0、不在答 FALSE、
+    /// 错误码 1400（真 Windows 的 `Window/foreground_null`、`foreground_bad`）；已经是前台的答 TRUE、什么也不发。
+    /// 前台锁（后台的程序不许抢前台）在 Mac 那一边：程序不在前台时只请 Mac 让出来、不硬抢（[`crate::cocoa::Window::bring_forward`]）
+    fn set_foreground_call(&self, a: &Arguments) -> Status {
+        const ERROR_INVALID_WINDOW_HANDLE: u32 = 1400;
+        if !self.wine_checked.load(Ordering::Relaxed) {
+            return Status::NOT_IMPLEMENTED;
+        }
+        let Some(top) = self.windows.top_level(a.get(0)).filter(|_| a.get(0) != 0) else {
+            self.set_last_error(ERROR_INVALID_WINDOW_HANDLE);
+            return Status(0);
+        };
+        self.set_foreground(top);
+        Status(1)
     }
 
     /// `NtUserGetForegroundWindow`：前台窗口（文档「GetForegroundWindow」），没有答 0

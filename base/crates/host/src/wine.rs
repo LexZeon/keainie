@@ -180,6 +180,7 @@ pub const WIN_PROC_PACKED: usize = 80;
 /// 系统自己发的消息照「发送」换（`WMCHAR_MAP_SENDMESSAGE`），DispatchMessage 派发的照「派发」换（`WMCHAR_MAP_DISPATCHMESSAGE`）
 const WMCHAR_MAP_SENDMESSAGE: u32 = 1;
 pub const WMCHAR_MAP_DISPATCHMESSAGE: u32 = 4;
+const WMCHAR_MAP_CALLWINDOWPROC: u32 = 5;
 
 /// 没声明 DPI 感知的进程的 DPI 上下文（`include/ntuser.h` 的 `NTUSER_DPI_UNAWARE`：不感知、第 1 版、96 DPI）。
 /// 文档「Setting the default DPI awareness for a process」：不声明的程序默认不感知
@@ -226,6 +227,22 @@ pub fn dispatch_params(
     block
 }
 
+/// CallWindowProc 要的那一块（[`MESSAGE_CALL_CALL_WINDOW_PROC`]）：和 [`win_proc_params`] 一样，过程是程序给的，
+/// A 版的 CallWindowProcA 给的消息、过程都按 A 版算，WM_CHAR 照 CallWindowProc 的换法
+pub fn call_window_proc_params(
+    procedure: u64,
+    window: u32,
+    message: u32,
+    wparam: u64,
+    lparam: u64,
+    ansi: bool,
+) -> [u8; WIN_PROC_PARAMS] {
+    let mut block = win_proc_params(procedure, window, message, wparam, lparam, ansi);
+    block[0x28..0x2c].copy_from_slice(&u32::from(ansi).to_le_bytes());
+    block[0x30..0x34].copy_from_slice(&WMCHAR_MAP_CALLWINDOWPROC.to_le_bytes());
+    block
+}
+
 /// WM_NCCREATE、WM_CREATE 带的数据（`dlls/win32u/message.c` 的 `pack_user_message`，user32 的 `unpack_message` 照它拆）：
 /// CREATESTRUCTW 后面接着标题、类名（各带结尾的 0，UTF-16）；有字的那一项指针换成 0xffffffff，user32 拆的时候换成指着后面的字。
 /// 没有字的（空的、资源号、整数原子）照原样留在 CREATESTRUCTW 里
@@ -251,6 +268,9 @@ pub const MESSAGE_CALL_DEF_WINDOW_PROC: u32 = 0x029e;
 /// DispatchMessageW、A 先用它拿窗口过程和参数（[`dispatch_params`]，放进第 5 个参数指着的地方），拿到了在程序里自己调；
 /// 第 7 个参数是消息是不是 A 版的。答 TRUE、FALSE（底座上看到的：键盘、鼠标消息派发前各问一次）
 pub const MESSAGE_CALL_GET_DISPATCH_PARAMS: u32 = 0x3001;
+/// `NtUserMessageCall` 的第 6 个参数：CallWindowProc（`include/ntuser.h` 的 `NtUserCallWindowProc`）。第 5 个参数指着
+/// 一块 win_proc_params，开头程序给了要调的过程；摆好其余的（[`call_window_proc_params`]）答 TRUE，user32 照它调
+pub const MESSAGE_CALL_CALL_WINDOW_PROC: u32 = 0x02ab;
 
 /// `NtUserCallHwnd(窗口, 子号)` 的子号（`include/ntuser.h` 的 `NtUserCallHwnd_*`，0 起）
 pub const CALL_HWND_GET_PARENT: u32 = 5;

@@ -54,3 +54,7 @@ window.exe 建完窗口以后，后面的题（显示、画、改大小、销毁
 - 改大小、挪位置、z 序（`Window/resize`）；取消息（PeekMessage，`Window/pump`）。
 - 三次 WM_GETICON 是 DefWindowProc 在 WM_NCACTIVATE 里问的，还是激活时系统问的，次序上分不出来；下一批题让窗口过程自己答 WM_NCACTIVATE、不交给 DefWindowProc 看看。
 - `Window/metric_93` 两次答得不一样（这一次和存着的不同），和机器有关，不算。
+
+## 后来
+
+- 2026-12-14 [ADR 0273](0273-foreground-focus-timers.md)：激活改成照真 Windows 换前台的那一套（原来的活动窗口失去激活、Z 序、每个顶层窗口 WM_ACTIVATEAPP、焦点的 WM_IME_NOTIFY 在两边 WM_IME_SETCONTEXT 以后）；建窗口时给了 WS_VISIBLE 的建好就显示。

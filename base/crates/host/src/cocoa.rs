@@ -131,6 +131,19 @@ unsafe fn answer_bool(runtime: &Runtime, target: Id, name: &CStr) -> bool {
     send::<extern "C" fn(Id, Id) -> u8>(runtime)(target, sel(runtime, name)) != 0
 }
 
+/// 让这个程序到前台，不硬抢别的程序（ADR 0273）：macOS 14 起用 `activate`（AppKit 头文件 NSApplication.h：协作式，
+/// 前台的程序让出来才成，不保证成）；以前的系统用 `activateIgnoringOtherApps:NO`（别的程序在前台时不抢）
+///
+/// 安全：在主线程上，`application` 是 NSApp
+unsafe fn activate_app(runtime: &Runtime, application: Id) {
+    let responds: extern "C" fn(Id, Id, Id) -> u8 = send(runtime);
+    if responds(application, sel(runtime, c"respondsToSelector:"), sel(runtime, c"activate")) != 0 {
+        object(runtime, application, c"activate");
+    } else {
+        with_bool(runtime, application, c"activateIgnoringOtherApps:", false);
+    }
+}
+
 /// 答 `NSRect` 的（`bounds`、`frame`）
 ///
 /// 安全：同 [`send`]
@@ -248,7 +261,31 @@ impl Window {
                     }
                 });
                 with_object(runtime, window as Id, c"makeKeyAndOrderFront:", std::ptr::null_mut());
-                with_bool(runtime, application, c"activateIgnoringOtherApps:", true);
+                activate_app(runtime, application);
+            }
+        });
+    }
+
+    /// 摆到这个程序的窗口最前、成为 key 窗口（激活、SetForegroundWindow，ADR 0273）。程序不在前台时不硬抢：
+    /// 请 Mac 协作式地让过来（[`activate_app`]），让不过来就让 Dock 图标跳一下（文档「SetForegroundWindow」：
+    /// 后台的程序要前台时只让任务栏按钮闪；`requestUserAttention:` 的 NSInformationalRequest 跳一次，程序到前台时自己取消）
+    pub fn bring_forward(&self) {
+        /// AppKit 文档「NSRequestUserAttentionType」
+        const NS_INFORMATIONAL_REQUEST: u64 = 10;
+        let window = self.window;
+        on_main(move |runtime| {
+            // 安全：在主线程上；窗口我们持有
+            unsafe {
+                let application = object(runtime, class(runtime, c"NSApplication"), c"sharedApplication");
+                with_object(runtime, window as Id, c"makeKeyAndOrderFront:", std::ptr::null_mut());
+                if !answer_bool(runtime, application, c"isActive") {
+                    activate_app(runtime, application);
+                    send::<extern "C" fn(Id, Id, u64) -> i64>(runtime)(
+                        application,
+                        sel(runtime, c"requestUserAttention:"),
+                        NS_INFORMATIONAL_REQUEST,
+                    );
+                }
             }
         });
     }

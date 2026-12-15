@@ -13,7 +13,13 @@
 //! - 输入（按键、鼠标，ADR 0271，[`crate::input`]）另排一队，投递的都取不到了才取（文档「About Messages and Message Queues」：
 //!   先同步发来的、再投递的、再输入的），取走按键、鼠标按键时更新这条线程看到的键（GetKeyState）；WM_QUIT 在两队都取完以后。
 //!
-//! 同步发来的消息（别的线程 SendMessage）、WM_PAINT、WM_TIMER 还没做，以后接在这里。
+//! - 计时器（ADR 0273，文档「SetTimer」「KillTimer」「WM_TIMER」）：不在队列里排，到点只记一笔（QS_TIMER），
+//!   别的都取不到了才在取的那一刻生成 WM_TIMER；不取就只有一条，取走以后下次从取走那一刻算起。
+//!   PM_NOREMOVE 看到的那一条变成一条投递的、计时器同样重新算（真 Windows 2022、2025：撤掉计时器以后它还取得到，
+//!   `Window/timer_noremove_kill`；后投的排在它后面，`timer_noremove_order`；文档「KillTimer」：已经在队列里的 WM_TIMER 不拿走）。
+//!   时间由调的一方给（[`Queue::tick`]）。
+//!
+//! 同步发来的消息（别的线程 SendMessage）、WM_PAINT 还没做，以后接在这里。
 
 use std::collections::VecDeque;
 
@@ -25,6 +31,63 @@ pub const WM_QUIT: u32 = 0x0012;
 pub const QS_POSTMESSAGE: u32 = 0x0008;
 /// 文档「PeekMessageW」的 wRemoveMsg
 pub const PM_REMOVE: u32 = 0x0001;
+/// 文档「WM_TIMER」
+pub const WM_TIMER: u32 = 0x0113;
+/// 文档「GetQueueStatus」：有到点的计时器
+pub const QS_TIMER: u32 = 0x0010;
+/// 文档「SetTimer」：间隔比这短的按这个算
+pub const USER_TIMER_MINIMUM: u32 = 0x0000_000A;
+/// 文档「SetTimer」：间隔比这长的按这个算
+pub const USER_TIMER_MAXIMUM: u32 = 0x7FFF_FFFF;
+
+/// 此刻（[`Queue::tick`]）：计时器到没到点、生成的 WM_TIMER 里的时间和光标
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Now {
+    /// 只往前走的时间，100 纳秒为单位
+    pub at: u64,
+    /// 此刻的 GetTickCount（MSG 的 time）
+    pub tick: u32,
+    /// 此刻光标在屏幕上的位置（MSG 的 pt）
+    pub pt: (i32, i32),
+}
+
+/// 系统给这条线程的事（文档「About Messages and Message Queues」里的 system internal events）：别的线程换了前台，
+/// 这条线程要在自己身上激活、失去激活（发 WM_ACTIVATEAPP、WM_ACTIVATE 这些，窗口过程要在自己的线程上调）。
+/// 取消息时先做（PeekMessage、GetMessage），不交给程序（ADR 0273）
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Event {
+    /// 激活这条线程的顶层窗口 `hwnd`；原来的前台窗口是 `from` 那条线程的（WM_ACTIVATEAPP 的 lParam，不知道是 0）
+    Activate { hwnd: u32, from: u64 },
+    /// 前台换到 `to` 那条线程去了：这条线程失去激活
+    Deactivate { to: u64 },
+}
+
+/// 一个计时器（文档「SetTimer」）
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Timer {
+    /// 窗口（完整句柄），线程计时器是 0
+    hwnd: u32,
+    id: u64,
+    /// 间隔，100 纳秒为单位
+    rate: u64,
+    /// 回调（WM_TIMER 的 lParam），没给是 0
+    callback: u64,
+    /// 下次到点的时刻
+    due: u64,
+}
+
+impl Timer {
+    fn message(&self, now: Now) -> Message {
+        Message {
+            hwnd: self.hwnd,
+            message: WM_TIMER,
+            wparam: self.id,
+            lparam: self.callback,
+            time: now.tick,
+            pt: now.pt,
+        }
+    }
+}
 
 /// 投递的一条消息；`hwnd` 是完整的窗口句柄，线程消息是 0
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -122,6 +185,12 @@ pub struct Queue {
     quit: Option<i32>,
     /// 上次 GetQueueStatus、PeekMessage、GetMessage 以后新来的种类（GetQueueStatus 答的低 16 位）
     changed: u32,
+    /// 这条线程的计时器，先设的在前
+    timers: Vec<Timer>,
+    /// 最近一次 [`Queue::tick`] 给的此刻
+    now: Now,
+    /// 系统给的事，先来先做（[`Event`]）
+    events: VecDeque<Event>,
 }
 
 impl Queue {
@@ -158,9 +227,70 @@ impl Queue {
         self.input.push_back((message, key));
     }
 
+    /// 放一件系统给的事（[`Event`]）
+    pub fn push_event(&mut self, event: Event) {
+        self.events.push_back(event);
+    }
+
+    /// 拿一件系统给的事，没有答 None
+    pub fn pop_event(&mut self) -> Option<Event> {
+        self.events.pop_front()
+    }
+
+    /// 有没有系统给的事等着做
+    pub fn has_events(&self) -> bool {
+        !self.events.is_empty()
+    }
+
     /// 这条线程看到的键
     pub fn keys(&self) -> &Keys {
         &self.keys
+    }
+
+    /// 时间走到 `now`（取消息、问队列状态之前调）：有计时器刚到点，记成新来的 QS_TIMER
+    pub fn tick(&mut self, now: Now) {
+        let before = self.timer_due();
+        self.now = now;
+        if !before && self.timer_due() {
+            self.changed |= QS_TIMER;
+        }
+    }
+
+    fn timer_due(&self) -> bool {
+        self.timers.iter().any(|t| t.due <= self.now.at)
+    }
+
+    /// 文档「SetTimer」：`hwnd`（完整句柄，线程计时器给 0）的 `id` 号，`elapse` 毫秒一次（夹到
+    /// [`USER_TIMER_MINIMUM`]～[`USER_TIMER_MAXIMUM`]），从 [`Queue::tick`] 给的此刻算起。已经有同一个窗口、同一个号的，换成新的。
+    /// 线程计时器的号和已有的都不一样（0 也算）时另给一个新号。答号
+    pub fn set_timer(&mut self, hwnd: u32, id: u64, elapse: u32, callback: u64) -> u64 {
+        let rate = u64::from(elapse.clamp(USER_TIMER_MINIMUM, USER_TIMER_MAXIMUM)) * 10_000;
+        let id =
+            if hwnd == 0 && !self.timers.iter().any(|t| t.hwnd == 0 && t.id == id) { self.new_timer_id() } else { id };
+        let timer = Timer { hwnd, id, rate, callback, due: self.now.at + rate };
+        match self.timers.iter_mut().find(|t| t.hwnd == hwnd && t.id == id) {
+            Some(old) => *old = timer,
+            None => self.timers.push(timer),
+        }
+        id
+    }
+
+    /// 线程计时器的新号：不是 0、和这条线程已有的线程计时器不重。从大的往下给，
+    /// 程序自己挑的号多半是小的，碰巧撞上已有的会被当成「换那一个」
+    fn new_timer_id(&self) -> u64 {
+        (1..=0x7FFF).rev().find(|&id| !self.timers.iter().any(|t| t.hwnd == 0 && t.id == id)).unwrap_or(0x8000)
+    }
+
+    /// 文档「KillTimer」：撤掉；没有这个计时器答 false。撤掉以后不再生成 WM_TIMER
+    pub fn kill_timer(&mut self, hwnd: u32, id: u64) -> bool {
+        let before = self.timers.len();
+        self.timers.retain(|t| !(t.hwnd == hwnd && t.id == id));
+        self.timers.len() != before
+    }
+
+    /// 下一个计时器到点的时刻（GetMessage 最多等到这时候），没有计时器答 None
+    pub fn next_due(&self) -> Option<u64> {
+        self.timers.iter().map(|t| t.due).min()
     }
 
     /// 照过滤条件取一条；`remove` 是 PM_REMOVE。先投递的、再输入的，都没有才是 WM_QUIT。没有可取的答 None。
@@ -182,30 +312,67 @@ impl Queue {
             crate::input::take(&mut self.keys, taken.message, key);
             return Some(taken);
         }
-        if !filter.wants(QS_POSTMESSAGE) {
-            return None;
+        if filter.wants(QS_POSTMESSAGE) {
+            if let Some(code) = self.quit {
+                if remove {
+                    self.quit = None;
+                }
+                return Some(Message {
+                    hwnd: 0,
+                    message: WM_QUIT,
+                    wparam: code as u32 as u64,
+                    lparam: 0,
+                    time: 0,
+                    pt: (0, 0),
+                });
+            }
         }
-        let code = self.quit?;
-        if remove {
-            self.quit = None;
+        if filter.wants(QS_TIMER) {
+            let now = self.now;
+            let timer = self.timers.iter_mut().find(|t| t.due <= now.at && filter.takes(&t.message(now)))?;
+            timer.due = now.at + timer.rate;
+            let message = timer.message(now);
+            if !remove {
+                self.posted.push_back(message);
+            }
+            return Some(message);
         }
-        Some(Message { hwnd: 0, message: WM_QUIT, wparam: code as u32 as u64, lparam: 0, time: 0, pt: (0, 0) })
+        None
     }
 
     /// 文档「GetQueueStatus」：高 16 位是队列里现在有的种类，低 16 位是上次问过以后新来、还在的；只答 `flags` 里的，
     /// 答过的那几种「新来的」清零
     pub fn status(&mut self, flags: u32) -> u32 {
         let posted = if self.posted.is_empty() && self.quit.is_none() { 0 } else { QS_POSTMESSAGE };
-        let now = self.input.iter().fold(posted, |now, (m, _)| now | crate::input::kind(m.message));
+        let timer = if self.timer_due() { QS_TIMER } else { 0 };
+        let now = self.input.iter().fold(posted | timer, |now, (m, _)| now | crate::input::kind(m.message));
         let changed = self.changed & now;
         self.changed &= !flags;
         (now & flags) << 16 | (changed & flags)
     }
 
-    /// 把一个窗口的投递消息都扔掉（窗口销毁时，文档「DestroyWindow」：它的消息不再取得到）
+    /// MsgWaitForMultipleObjectsEx 该不该醒（文档「MsgWaitForMultipleObjectsEx」）：`mask` 里的种类上次问过队列以后新来过
+    /// （GetMessage、PeekMessage、GetQueueStatus 算问过）；`available`（MWMO_INPUTAVAILABLE）时队列里有就醒，不管问没问过。
+    /// QS_ALLPOSTMESSAGE 当投递的算。只看不清，问过的记号照旧
+    pub fn wakes(&self, mask: u32, available: bool) -> bool {
+        /// 文档「GetQueueStatus」
+        const QS_ALLPOSTMESSAGE: u32 = 0x0100;
+        let mask = if mask & QS_ALLPOSTMESSAGE != 0 { mask | QS_POSTMESSAGE } else { mask };
+        let posted = if self.posted.is_empty() && self.quit.is_none() { 0 } else { QS_POSTMESSAGE };
+        let timer = if self.timer_due() { QS_TIMER } else { 0 };
+        let now = self.input.iter().fold(posted | timer, |now, (m, _)| now | crate::input::kind(m.message));
+        /// 文档「GetQueueStatus」：系统给的事像别的线程发来的消息一样叫醒
+        const QS_SENDMESSAGE: u32 = 0x0040;
+        (self.changed & now & mask) != 0
+            || (available && now & mask != 0)
+            || (mask & QS_SENDMESSAGE != 0 && self.has_events())
+    }
+
+    /// 把一个窗口的投递消息、计时器都扔掉（窗口销毁时，文档「DestroyWindow」：它的消息不再取得到，计时器跟着撤掉）
     pub fn forget_window(&mut self, hwnd: u32) {
         self.posted.retain(|m| m.hwnd != hwnd);
         self.input.retain(|(m, _)| m.hwnd != hwnd);
+        self.timers.retain(|t| t.hwnd != hwnd);
     }
 }
 
@@ -367,5 +534,82 @@ mod tests {
         q.post_quit(3);
         assert_eq!(q.take(any, true).map(|m| m.message), Some(WM_LBUTTONDOWN));
         assert_eq!(q.take(any, true).map(|m| m.message), Some(WM_QUIT));
+    }
+
+    /// 计时器（ADR 0273）：到点前没有；到点不取也只有一条，取走以后从取走那一刻重新算；PM_NOREMOVE 留着；投递的先取；
+    /// 只要输入的、范围外的取不到；同一个号再设换成新的；线程计时器另给号、再设同一个号还是它；撤掉、窗口销毁以后没有
+    #[test]
+    fn timers_come_when_due_and_only_once() {
+        const MS: u64 = 10_000;
+        let any = Filter { window: Window::Any, first: 0, last: 0, kinds: 0 };
+        let at = |ms: u64| Now { at: ms * MS, tick: ms as u32, pt: (5, 6) };
+        let mut q = Queue::default();
+        q.tick(at(1000));
+        assert_eq!(q.set_timer(W, 7, 30, 0), 7);
+        assert_eq!(q.take(any, true), None);
+        assert_eq!(q.next_due(), Some(1030 * MS));
+        q.tick(at(1029));
+        assert_eq!(q.take(any, true), None);
+        assert_eq!(q.status(QS_TIMER), 0);
+        q.tick(at(1200));
+        assert_eq!(q.status(QS_TIMER), QS_TIMER << 16 | QS_TIMER);
+        assert_eq!(q.status(QS_TIMER), QS_TIMER << 16);
+        let timer = Message { hwnd: W, message: WM_TIMER, wparam: 7, lparam: 0, time: 1200, pt: (5, 6) };
+        q.post(message(W, MID));
+        assert_eq!(q.take(any, true), Some(message(W, MID)));
+        assert_eq!(q.take(any, true), Some(timer));
+        assert_eq!(q.take(any, true), None);
+        assert_eq!(q.next_due(), Some(1230 * MS));
+
+        // PM_NOREMOVE 看到的变成投递的：再看还是它，后投的排在它后面，撤掉计时器以后还取得到；计时器从这一刻重新算
+        q.tick(at(1250));
+        assert_eq!(q.take(any, false), Some(Message { time: 1250, ..timer }));
+        assert_eq!(q.next_due(), Some(1280 * MS));
+        q.post(message(W, MID));
+        assert!(q.kill_timer(W, 7));
+        assert_eq!(q.take(any, true), Some(Message { time: 1250, ..timer }));
+        assert_eq!(q.take(any, true), Some(message(W, MID)));
+        assert_eq!(q.take(any, true), None);
+        assert_eq!(q.set_timer(W, 7, 30, 0), 7);
+        q.tick(at(1281));
+
+        q.tick(at(1300));
+        assert_eq!(q.take(Filter { kinds: crate::input::QS_KEY, ..any }, true), None);
+        assert_eq!(q.take(Filter { first: MID, last: MID, ..any }, true), None);
+        assert_eq!(q.take(Filter { window: Window::ThreadOnly, ..any }, true), None);
+        assert_eq!(q.set_timer(W, 7, 1000, 0), 7);
+        assert_eq!(q.take(any, true), None);
+        assert_eq!(q.next_due(), Some(2300 * MS));
+
+        let id = q.set_timer(0, 0, 5, 0x1234);
+        assert_ne!(id, 0);
+        assert_eq!(q.next_due(), Some(1310 * MS));
+        assert_eq!(q.set_timer(0, id, 20, 0x1234), id);
+        assert_ne!(q.set_timer(0, 0, 50, 0), id);
+        q.tick(at(1320));
+        let thread_only = Filter { window: Window::ThreadOnly, ..any };
+        assert_eq!(q.take(thread_only, true).map(|m| (m.hwnd, m.wparam, m.lparam)), Some((0, id, 0x1234)));
+        assert!(q.kill_timer(0, id));
+        assert!(!q.kill_timer(0, id));
+        q.forget_window(W);
+        assert_eq!(q.next_due(), Some(1350 * MS));
+    }
+
+    /// MsgWaitForMultipleObjectsEx：问过以后新来的才醒；MWMO_INPUTAVAILABLE 有就醒；计时器到点算新来的
+    #[test]
+    fn waking_needs_something_new_unless_available() {
+        let mut q = Queue::default();
+        assert!(!q.wakes(0x04FF, true));
+        q.post(message(W, MID));
+        assert!(q.wakes(QS_POSTMESSAGE, false));
+        assert!(q.wakes(0x0100, false));
+        assert!(!q.wakes(QS_TIMER, true));
+        q.status(QS_POSTMESSAGE);
+        assert!(!q.wakes(QS_POSTMESSAGE, false));
+        assert!(q.wakes(QS_POSTMESSAGE, true));
+        q.tick(Now { at: 0, tick: 0, pt: (0, 0) });
+        q.set_timer(W, 1, 10, 0);
+        q.tick(Now { at: 100_000, tick: 10, pt: (0, 0) });
+        assert!(q.wakes(QS_TIMER, false));
     }
 }

@@ -255,6 +255,8 @@ struct Slot {
     /// 这一格用到第几次了（句柄的高 16 位）
     uses: u16,
     window: Option<Window>,
+    /// 顶层窗口的 Z 序：越大越在上面（ADR 0273）。新建的在最上面
+    z: u64,
 }
 
 /// 窗口表
@@ -277,20 +279,76 @@ impl Windows {
         Windows::default()
     }
 
-    /// 放进一个窗口，答它的句柄。满了答 None
+    /// 放进一个窗口，答它的句柄。满了答 None。新窗口在 Z 序的最上面（文档「Window Features」的 Z-Order）
     pub fn add(&self, window: Window) -> Option<u32> {
         let mut slots = self.slots.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let z = Windows::highest(&slots) + 1;
         if let Some(index) = slots.iter().position(|slot| slot.window.is_none()) {
             let slot = &mut slots[index];
             slot.uses = slot.uses.wrapping_add(1).max(1);
             slot.window = Some(window);
+            slot.z = z;
             return Some(handle_of(index, slot.uses));
         }
         if slots.len() >= MOST {
             return None;
         }
-        slots.push(Slot { uses: 1, window: Some(window) });
+        slots.push(Slot { uses: 1, window: Some(window), z });
         Some(handle_of(slots.len() - 1, 1))
+    }
+
+    /// 顶层窗口里最上面的 Z 值，一个也没有答 0
+    fn highest(slots: &[Slot]) -> u64 {
+        slots
+            .iter()
+            .filter(|slot| slot.window.as_ref().is_some_and(|w| w.parent == 0))
+            .map(|slot| slot.z)
+            .max()
+            .unwrap_or(0)
+    }
+
+    /// 顶层窗口挪到 Z 序最上面（激活时，ADR 0273）：答挪了没有，本来就在最上面的答 false（真 Windows 这时不发 WM_WINDOWPOSCHANGED）
+    pub fn bring_to_top(&self, handle: u64) -> bool {
+        let mut slots = self.slots.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let Some(index) = Windows::find(&slots, handle) else { return false };
+        let highest = Windows::highest(&slots);
+        let alone = slots
+            .iter()
+            .filter(|slot| slot.window.as_ref().is_some_and(|w| w.parent == 0) && slot.z == highest)
+            .count()
+            == 1;
+        if slots[index].z == highest && alone {
+            return false;
+        }
+        slots[index].z = highest + 1;
+        true
+    }
+
+    /// `thread` 这条线程的顶层窗口，按 Z 序从上往下（WM_ACTIVATEAPP 发给它们，ADR 0273）
+    pub fn top_levels(&self, thread: u64) -> Vec<u32> {
+        let slots = self.slots.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut found: Vec<(u64, u32)> = slots
+            .iter()
+            .enumerate()
+            .filter_map(|(index, slot)| {
+                let w = slot.window.as_ref()?;
+                (w.parent == 0 && w.thread == thread).then(|| (slot.z, handle_of(index, slot.uses)))
+            })
+            .collect();
+        found.sort_by_key(|&(z, _)| std::cmp::Reverse(z));
+        found.into_iter().map(|(_, hwnd)| hwnd).collect()
+    }
+
+    /// 往上找到顶层窗口（父窗口是 0 的那个）；不在答 None
+    pub fn top_level(&self, handle: u64) -> Option<u32> {
+        let mut hwnd = self.full(handle)?;
+        for _ in 0..MOST {
+            match self.with(u64::from(hwnd), |w| w.parent)? {
+                0 => return Some(hwnd),
+                parent => hwnd = parent,
+            }
+        }
+        None
     }
 
     /// 句柄对得上的那个窗口的格子号；只看低 32 位
@@ -587,5 +645,24 @@ mod tests {
         let without = window_rect(WS_OVERLAPPEDWINDOW, 0, false, client);
         assert_eq!(without.top - with_menu.top, system_metric(15, &Screen::FALLBACK));
         assert_eq!((with_menu.left, with_menu.right, with_menu.bottom), (without.left, without.right, without.bottom));
+    }
+
+    /// Z 序（ADR 0273）：新建的在上面；挪到最上面答挪了没有，本来就在上面的不算；按线程、从上往下列顶层窗口；子窗口往上找到顶层的
+    #[test]
+    fn z_order_of_top_levels() {
+        let windows = Windows::new();
+        let a = windows.add(Window { thread: 1, ..plain() }).unwrap();
+        let b = windows.add(Window { thread: 1, ..plain() }).unwrap();
+        let c = windows.add(Window { thread: 2, ..plain() }).unwrap();
+        let child = windows.add(Window { thread: 1, parent: b, ..plain() }).unwrap();
+        assert_eq!(windows.top_levels(1), vec![b, a]);
+        assert!(!windows.bring_to_top(u64::from(c)));
+        assert!(windows.bring_to_top(u64::from(a)));
+        assert!(!windows.bring_to_top(u64::from(a)));
+        assert_eq!(windows.top_levels(1), vec![a, b]);
+        assert_eq!(windows.top_levels(2), vec![c]);
+        assert_eq!(windows.top_level(u64::from(child)), Some(b));
+        assert_eq!(windows.top_level(u64::from(a)), Some(a));
+        assert_eq!(windows.top_level(0x1234), None);
     }
 }

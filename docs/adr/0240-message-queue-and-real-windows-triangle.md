@@ -75,3 +75,7 @@
   Wine 同期 52 → 49。下一步：拿 ADR 0208 以后每一轮的底座交替量，看是哪一轮涨的。
 - 同步发送跨线程、WM_PAINT / WM_TIMER 排队、SetTimer、ValidateRect：下一组底座做，做完窗口题的消息队列九行该全对。
 - Mac 窗口自己的事件（关窗、挪动、改大小、键盘鼠标）还没取：程序一直画的时候 macOS 可能显示转圈。等 Codex T-271 的线索表。
+
+## 后来
+
+- 2026-12-14 [ADR 0273](0273-foreground-focus-timers.md)：队列里有了计时器（到点取的时候才生成 WM_TIMER，PM_NOREMOVE 看到的变成投递的）和系统给的事（别的线程换了前台，这条线程取消息时先激活、失去激活）；PostThreadMessage、MsgWaitForMultipleObjectsEx 做了。
