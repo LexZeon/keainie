@@ -76,6 +76,12 @@ const LINE_TO: u32 = 0x96;
 const POLY_DRAW: u32 = 0x97;
 const RECTANGLE: u32 = 0x98;
 const SELECT_PEN: u32 = 0x99;
+const CREATE_FONT: u32 = 0x9a;
+const SELECT_FONT: u32 = 0x9b;
+const TEXT_METRICS: u32 = 0x9c;
+const TEXT_EXTENT: u32 = 0x9d;
+const TEXT_FACE: u32 = 0x9e;
+const TEXT_OUT: u32 = 0x9f;
 const NOT_IMPLEMENTED: u32 = 0xC000_0002;
 
 const WS_OVERLAPPEDWINDOW: u64 = 0x00CF_0000;
@@ -339,6 +345,12 @@ fn names() -> std::collections::BTreeMap<u32, String> {
         (POLY_DRAW, "NtGdiPolyPolyDraw"),
         (RECTANGLE, "NtGdiRectangle"),
         (SELECT_PEN, "NtGdiSelectPen"),
+        (CREATE_FONT, "NtGdiHfontCreate"),
+        (SELECT_FONT, "NtGdiSelectFont"),
+        (TEXT_METRICS, "NtGdiGetTextMetricsW"),
+        (TEXT_EXTENT, "NtGdiGetTextExtentExW"),
+        (TEXT_FACE, "NtGdiGetTextFaceW"),
+        (TEXT_OUT, "NtGdiExtTextOutW"),
     ]
     .into_iter()
     .map(|(n, s)| (n, s.to_string()))
@@ -1237,6 +1249,149 @@ fn stretching_and_dib_bits_follow_windows() {
     let empty = u64::from(ask(CREATE_DIBITMAP, &[wdc, 8, 4, 0, 0, 0, 0, 0, 0, 0, 0]));
     ask(SELECT_BITMAP, &[m, empty]);
     assert_eq!(ask(GET_PIXEL, &[m, 0, 0]), 0, "不给像素的是黑的");
+}
+
+/// 文字（ADR 0284，照真 Windows 的 w_text.h）：建的字体 GetObject 原样给回去；Arial 字高负 16 的度量、字宽、放得下几个；
+/// 背景模式 OPAQUE 时两个空格只涂背景色的字格，照 SetTextAlign 摆；TA_UPDATECP 挪当前位置；ETO_OPAQUE、ETO_CLIPPED、
+/// 给每个字多宽；不抗锯齿的字只有文字颜色、落在字格里
+#[test]
+fn text_follows_windows() {
+    use base_nt::window::*;
+    const WHITENESS: u64 = 0x00FF_0062;
+    let _serial = one_at_a_time();
+    reset_answers();
+    let probe = Probe::new();
+    let table = probe.calls.place_gdi().unwrap();
+    let hwnd = probe.create(WS_OVERLAPPEDWINDOW, [100, 100, 320, 240], 0);
+    assert_eq!(probe.call(probe.show_stub, [u64::from(hwnd), u64::from(SW_SHOWNORMAL), 0, 0]), 0);
+    let ask = |n: u32, a: &[u64]| probe.ask(n, a);
+    let wdc = u64::from(ask(GET_DC, &[u64::from(hwnd), 0, 0]));
+    let d = u64::from(ask(COMPATIBLE_DC, &[wdc]));
+    ask(SELECT_BITMAP, &[d, u64::from(ask(COMPATIBLE_BITMAP, &[wdc, 64, 40]))]);
+    let clear = || ask(PAT_BLT, &[d, 0, 0, 64, 40, WHITENESS]);
+    // 安全：GDI 表在测试进程的内存里，第 slot 项第 16 个字节起是 DC 属性的地址
+    let attr = unsafe {
+        ((table + (d & 0xffff) * wine::GDI_ENTRY_SIZE + wine::GDI_ENTRY_USER_POINTER as u64) as *const u64).read()
+    };
+    let word = |at: usize, v: u16| unsafe { ((attr + at as u64) as *mut u16).write(v) };
+    let long = |at: usize, v: u32| unsafe { ((attr + at as u64) as *mut u32).write(v) };
+    let position = || unsafe { ((attr + wine::dc_attr::CUR_POS as u64) as *const [i32; 2]).read() };
+    // 不是白的点的外接框（都含）
+    let frame = || {
+        let (mut l, mut t, mut r, mut b) = (i32::MAX, i32::MAX, -1, -1);
+        for y in 0..40 {
+            for x in 0..64 {
+                if ask(GET_PIXEL, &[d, x as u64, y as u64]) != 0xff_ffff {
+                    (l, t, r, b) = (l.min(x), t.min(y), r.max(x), b.max(y));
+                }
+            }
+        }
+        (r >= 0).then_some([l, t, r, b])
+    };
+
+    let mut lf = [0u8; 92];
+    lf[..4].copy_from_slice(&(-16i32).to_le_bytes());
+    lf[16..20].copy_from_slice(&400i32.to_le_bytes());
+    lf[23] = 1; // DEFAULT_CHARSET
+    lf[26] = 3; // NONANTIALIASED_QUALITY
+    for (i, c) in "Arial".encode_utf16().enumerate() {
+        lf[28 + i * 2..30 + i * 2].copy_from_slice(&c.to_le_bytes());
+    }
+    let font = u64::from(ask(CREATE_FONT, &[lf.as_ptr() as u64, 420, 0, 0, 0]));
+    assert_ne!(font, 0);
+    let mut back = [0xccu8; 92];
+    assert_eq!(ask(GET_OBJECT, &[font, 92, back.as_mut_ptr() as u64]), 92);
+    assert_eq!(back, lf);
+    assert_eq!(ask(GET_OBJECT, &[font, 0, 0]), 92);
+    assert_ne!(ask(SELECT_FONT, &[d, font]), 0);
+
+    // 度量：高、上、下、内部行距、外部行距、平均宽、最宽、粗细
+    let mut tm = [0u8; 60];
+    assert_eq!(ask(TEXT_METRICS, &[d, tm.as_mut_ptr() as u64, 0]), 1);
+    let longs: Vec<i32> = tm[..32].as_chunks::<4>().0.iter().map(|&c| i32::from_le_bytes(c)).collect();
+    assert_eq!(longs, [18, 15, 3, 2, 1, 7, 43, 400]);
+    let mut face = [0u16; 40];
+    assert_eq!(ask(TEXT_FACE, &[d, 40, face.as_mut_ptr() as u64, 0]), 6);
+    assert_eq!(String::from_utf16_lossy(&face[..5]), "Arial");
+    assert_eq!(ask(TEXT_FACE, &[d, 0, 0, 0]), 6);
+
+    // Hello World 放进 40 宽：放得下 6 个，每个到哪，整串多大
+    let hello: Vec<u16> = "Hello World".encode_utf16().collect();
+    let (mut fit, mut each, mut size) = (-1i32, [0i32; 11], [0i32; 2]);
+    let ok = ask(
+        TEXT_EXTENT,
+        &[
+            d,
+            hello.as_ptr() as u64,
+            11,
+            40,
+            &mut fit as *mut i32 as u64,
+            each.as_mut_ptr() as u64,
+            size.as_mut_ptr() as u64,
+            0,
+        ],
+    );
+    assert_eq!((ok, fit, size), (1, 6, [80, 18]));
+    assert_eq!(&each[..5], [11, 20, 23, 26, 35]);
+
+    // 两个空格（8×18），背景红、OPAQUE：字格照对齐摆
+    let spaces = [0x20u16; 2];
+    long(wine::dc_attr::BACKGROUND_COLOR, 0xff);
+    word(wine::dc_attr::BACKGROUND_MODE, 2);
+    for (align, want) in [
+        (0, [30, 20, 37, 37]),
+        (24, [30, 5, 37, 22]),
+        (8, [30, 2, 37, 19]),
+        (6, [26, 20, 33, 37]),
+        (2, [22, 20, 29, 37]),
+        (10, [22, 2, 29, 19]),
+    ] {
+        clear();
+        word(48, align);
+        assert_eq!(ask(TEXT_OUT, &[d, 30, 20, 0, 0, spaces.as_ptr() as u64, 2, 0, 0]), 1);
+        assert_eq!(frame(), Some(want), "对齐 {align}");
+    }
+    clear();
+    word(48, 1); // TA_UPDATECP
+    unsafe { ((attr + wine::dc_attr::CUR_POS as u64) as *mut [i32; 2]).write([3, 4]) };
+    ask(TEXT_OUT, &[d, 100, 100, 0, 0, spaces.as_ptr() as u64, 2, 0, 0]);
+    assert_eq!(frame(), Some([3, 4, 10, 21]));
+    assert_eq!(position(), [11, 4]);
+    word(48, 0);
+
+    // ETO_OPAQUE 涂矩形；ETO_CLIPPED 只画在矩形里；给每个字多宽
+    let r = [4i32, 6, 20, 14];
+    clear();
+    assert_eq!(ask(TEXT_OUT, &[d, 0, 0, 2, r.as_ptr() as u64, spaces.as_ptr() as u64, 0, 0, 0]), 1);
+    assert_eq!(frame(), Some([4, 6, 19, 13]));
+    let small = [32i32, 22, 36, 26];
+    clear();
+    ask(TEXT_OUT, &[d, 30, 20, 4, small.as_ptr() as u64, spaces.as_ptr() as u64, 2, 0, 0]);
+    assert_eq!(frame(), Some([32, 22, 35, 25]));
+    let dx = [10i32, 3];
+    clear();
+    ask(TEXT_OUT, &[d, 30, 20, 0, 0, spaces.as_ptr() as u64, 2, dx.as_ptr() as u64, 0]);
+    assert_eq!(frame(), Some([30, 20, 42, 37]));
+
+    // 蓝字「W」TRANSPARENT：有墨，只有蓝的，落在字格里
+    word(wine::dc_attr::BACKGROUND_MODE, 1);
+    long(wine::dc_attr::TEXT_COLOR, 0xff_0000);
+    clear();
+    ask(TEXT_OUT, &[d, 10, 8, 0, 0, [0x57u16].as_ptr() as u64, 1, 0, 0]);
+    let (mut ink, mut other) = (0, 0);
+    for y in 0..40u64 {
+        for x in 0..64u64 {
+            match ask(GET_PIXEL, &[d, x, y]) {
+                0xff_0000 => ink += 1,
+                0xff_ffff => {}
+                _ => other += 1,
+            }
+        }
+    }
+    assert!(ink > 20, "{ink}");
+    assert_eq!(other, 0);
+    let [l, t, r, b] = frame().unwrap();
+    assert!(l >= 10 && t >= 8 && r < 10 + 15 && b < 8 + 18, "{l} {t} {r} {b}");
 }
 
 /// 画线（ADR 0283，照真 Windows 的 w_line.h）：LineTo 正好一半取小的、不画终点、当前位置挪到终点；MoveToEx 答以前的位置；

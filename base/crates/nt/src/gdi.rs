@@ -32,8 +32,8 @@ pub enum Object {
     Pen { style: u32, width: i32, color: u32 },
     /// 调色板：GetObject 答的是有几项（一个 WORD）
     Palette { entries: u16 },
-    /// 字体：GetObject 答 LOGFONTW 的大小；里面写什么还没问过真 Windows
-    Font,
+    /// 字体（ADR 0284）：程序给的 LOGFONTW，GetObject 原样给回去
+    Font(crate::font::LogFont),
     /// 位图（ADR 0281）：宽、高、每个像素几位。DIB section 的 `bits` 是像素在程序内存里的地址（别的是 0），
     /// `top_down` 是从上往下一行行排（BITMAPINFOHEADER 的高是负的）
     Bitmap { width: i32, height: i32, bpp: u16, bits: u64, top_down: bool },
@@ -52,7 +52,7 @@ impl Object {
             Object::Brush { .. } => OBJ_BRUSH,
             Object::Pen { .. } => OBJ_PEN,
             Object::Palette { .. } => OBJ_PAL,
-            Object::Font => OBJ_FONT,
+            Object::Font(_) => OBJ_FONT,
             Object::Bitmap { .. } => OBJ_BITMAP,
             Object::Dc => OBJ_DC,
             Object::MemoryDc => OBJ_MEMDC,
@@ -65,14 +65,14 @@ impl Object {
         match self {
             Object::Brush { .. } | Object::Pen { .. } => 16,
             Object::Palette { .. } => 2,
-            Object::Font => 92,
+            Object::Font(_) => crate::font::LOGFONT_SIZE as u32,
             Object::Bitmap { .. } => BITMAP_SIZE,
             // GetObject 不认 DC、区域，答 0
             Object::Dc | Object::MemoryDc | Object::Region { .. } => 0,
         }
     }
 
-    /// GetObject 放进来的字节；还没问过里面写什么的（字体、位图）是 None
+    /// GetObject 放进来的字节；GetObject 不认的（DC、区域）是 None
     pub fn bytes(&self) -> Option<Vec<u8>> {
         let mut out = Vec::with_capacity(16);
         match *self {
@@ -101,7 +101,8 @@ impl Object {
                 out.extend(0u32.to_le_bytes());
                 out.extend(bits.to_le_bytes());
             }
-            Object::Font | Object::Dc | Object::MemoryDc | Object::Region { .. } => return None,
+            Object::Font(lf) => out.extend(lf.to_bytes()),
+            Object::Dc | Object::MemoryDc | Object::Region { .. } => return None,
         }
         Some(out)
     }
@@ -172,7 +173,7 @@ pub fn stock(index: u32) -> Option<Object> {
         6 => pen(PS_SOLID, 0, 0xFF_FFFF),
         7 => pen(PS_SOLID, 0, 0),
         8 => pen(PS_NULL, 1, 0),
-        10..=14 | 16 | 17 => Some(Object::Font),
+        10..=14 | 16 | 17 => Some(Object::Font(crate::font::stock_font(index)?)),
         15 => Some(Object::Palette { entries: 20 }),
         18 => solid(0xFF_FFFF),
         19 => pen(PS_SOLID, 0, 0),

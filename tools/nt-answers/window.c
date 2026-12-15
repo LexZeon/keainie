@@ -362,6 +362,7 @@ static void where(const char *name)
 #include "w_memdc.h"
 #include "w_stretch.h"
 #include "w_line.h"
+#include "w_text.h"
 
 static DWORD WINAPI watchdog(void *p)
 {
@@ -490,6 +491,8 @@ int main(void)
     /* 缩放拷贝、程序内存的像素直接画、读回像素（ADR 0282） */
     probe_stretch();
     probe_line();
+    probe_text();
+    probe_text_more();
     printf("END\tok\n");
     return 0;
 }

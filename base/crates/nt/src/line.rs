@@ -159,11 +159,14 @@ pub struct Plot {
     pub shift: (i32, i32),
     pub rop: u8,
     spans: Vec<Span>,
+    /// 画字的点（ADR 0284）和盖住多少（255 是整个盖住；字的边上不到 255，和底下的颜色按比例合）：
+    /// 在 `spans` 后面画，同一行挨着的一起读写。画线用不着，横条不多带这一个字节
+    soft: Vec<(Span, u8)>,
 }
 
 impl Plot {
     pub fn new(clip: Rect, shift: (i32, i32), rop: u8) -> Plot {
-        Plot { clip, shift, rop, spans: Vec::new() }
+        Plot { clip, shift, rop, spans: Vec::new(), soft: Vec::new() }
     }
 
     /// 能画的那块（DC 坐标）
@@ -182,7 +185,13 @@ impl Plot {
         &self.spans
     }
 
+    /// 画字的点（[`Plot::cover`] 记的）
+    pub fn soft(&self) -> &[(Span, u8)] {
+        &self.soft
+    }
+
     /// 和底下的颜色合
+    #[inline]
     pub fn mix(&self, old: u32, pixel: u32) -> u32 {
         match self.rop {
             0xf0 => 0xff00_0000 | pixel,
@@ -213,6 +222,43 @@ impl Plot {
         self.spans.push(Span { y: py, left: px, right: px + 1, pixel });
     }
 
+    /// `pixel` 盖住 `cover`/255 画在 `old` 上：先照光栅操作合，没整个盖住的再和 `old` 按比例合（每个颜色分量四舍五入）
+    #[inline]
+    pub fn paint(&self, old: u32, pixel: u32, cover: u8) -> u32 {
+        let new = self.mix(old, pixel);
+        if cover == 255 {
+            return new;
+        }
+        let a = u32::from(cover);
+        let channel = |shift: u32| {
+            let (o, n) = ((old >> shift) & 0xff, (new >> shift) & 0xff);
+            ((o * (255 - a) + n * a + 127) / 255) << shift
+        };
+        0xff00_0000 | channel(16) | channel(8) | channel(0)
+    }
+
+    /// 画字的一点（DC 坐标），盖住 `cover`/255；0 的、在能画的那块外面的不画。和上一点同一行、挨着、一样的接上去
+    pub fn cover(&mut self, x: i32, y: i32, pixel: u32, cover: u8) {
+        let (px, py) = (i64::from(x) + i64::from(self.shift.0), i64::from(y) + i64::from(self.shift.1));
+        let c = &self.clip;
+        if cover == 0
+            || px < i64::from(c.left)
+            || px >= i64::from(c.right)
+            || py < i64::from(c.top)
+            || py >= i64::from(c.bottom)
+        {
+            return;
+        }
+        let (px, py) = (px as i32, py as i32);
+        if let Some((last, last_cover)) = self.soft.last_mut() {
+            if last.y == py && last.pixel == pixel && *last_cover == cover && last.right == px {
+                last.right += 1;
+                return;
+            }
+        }
+        self.soft.push((Span { y: py, left: px, right: px + 1, pixel }, cover));
+    }
+
     /// 画 `r`（DC 坐标，右、下不含）那一块
     pub fn fill(&mut self, r: Rect, pixel: u32) {
         let at = Rect {
@@ -241,6 +287,17 @@ impl Plot {
             let row = r.top as usize * width;
             for p in &mut surface.pixels[row + r.left as usize..row + r.right as usize] {
                 *p = self.mix(*p, span.pixel);
+            }
+            touched = bound(&touched, &r);
+        }
+        for (span, cover) in &self.soft {
+            let r = intersect(&Rect { left: span.left, top: span.y, right: span.right, bottom: span.y + 1 }, &bounds);
+            if is_empty(&r) {
+                continue;
+            }
+            let row = r.top as usize * width;
+            for p in &mut surface.pixels[row + r.left as usize..row + r.right as usize] {
+                *p = self.paint(*p, span.pixel, *cover);
             }
             touched = bound(&touched, &r);
         }

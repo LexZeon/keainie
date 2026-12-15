@@ -40,7 +40,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     /// DC 属性里的一个 u16（二元光栅操作、背景模式，gdi32 自己写）
-    fn attr_word(&self, dc: &Dc, at: usize) -> u32 {
+    pub(super) fn attr_word(&self, dc: &Dc, at: usize) -> u32 {
         let mut b = [0u8; 2];
         if self.memory.read(dc.attr + at as u64, &mut b) {
             u32::from(u16::from_le_bytes(b))
@@ -50,7 +50,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     /// 当前位置（DC 属性里，文档「GetCurrentPositionEx」）
-    fn position(&self, dc: &Dc) -> (i32, i32) {
+    pub(super) fn position(&self, dc: &Dc) -> (i32, i32) {
         let mut b = [0u8; 8];
         if !self.memory.read(dc.attr + crate::wine::dc_attr::CUR_POS as u64, &mut b) {
             return (0, 0);
@@ -58,7 +58,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         point(&b)
     }
 
-    fn set_position(&self, dc: &Dc, (x, y): (i32, i32)) {
+    pub(super) fn set_position(&self, dc: &Dc, (x, y): (i32, i32)) {
         let mut b = [0u8; 8];
         b[..4].copy_from_slice(&x.to_le_bytes());
         b[4..].copy_from_slice(&y.to_le_bytes());
@@ -83,6 +83,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// （二元光栅操作照 DC 的），再画上去：程序内存的 DIB 只读写那几段。一点也看不见、画不了的 DC 也调 `f`（虚线的节拍照样要走）
     fn stroke(&self, dc: &Dc, bounds: Rect, f: impl FnOnce(&mut Plot)) {
         let rop = pen_line::ternary_of(self.attr_word(dc, crate::wine::dc_attr::ROP_MODE)).unwrap_or(0xf0);
+        self.plot_on(dc, bounds, rop, f);
+    }
+
+    /// 和 [`Self::stroke`] 一样，光栅操作由调的人给（画字不管二元光栅操作，ADR 0284）
+    pub(super) fn plot_on(&self, dc: &Dc, bounds: Rect, rop: u8, f: impl FnOnce(&mut Plot)) {
         let Some((target, (x, y), on)) = self.pixels_of(dc) else {
             f(&mut Plot::new(Rect::default(), (0, 0), rop));
             return;
@@ -90,7 +95,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let r = intersect(&offset(&bounds, x, y), &on);
         let mut plot = Plot::new(if is_empty(&r) { Rect::default() } else { r }, (x, y), rop);
         f(&mut plot);
-        if plot.spans().is_empty() {
+        if plot.spans().is_empty() && plot.soft().is_empty() {
             return;
         }
         match target {
@@ -103,6 +108,26 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                         *p = plot.mix(*p, span.pixel);
                     }
                     self.dib_write(&dib, one, &mut line);
+                }
+                // 画字的点：一个点一段的多，挨着记下的、同一行的一起读写一次（ADR 0284）；中间没画的照读出来的写回去
+                let soft = plot.soft();
+                let mut i = 0;
+                while i < soft.len() {
+                    let y = soft[i].0.y;
+                    let same = soft[i..].iter().take_while(|s| s.0.y == y).count();
+                    let group = &soft[i..i + same];
+                    let left = group.iter().map(|s| s.0.left).min().unwrap_or(0);
+                    let right = group.iter().map(|s| s.0.right).max().unwrap_or(0);
+                    let row = Rect { left, top: y, right, bottom: y + 1 };
+                    self.dib_read(&dib, row, &mut line);
+                    for (span, cover) in group {
+                        let from = (span.left - left) as usize;
+                        for p in &mut line[from..from + (span.right - span.left) as usize] {
+                            *p = plot.paint(*p, span.pixel, *cover);
+                        }
+                    }
+                    self.dib_write(&dib, row, &mut line);
+                    i += same;
                 }
             }
             _ => self.edit(target, r, |s, _| plot.apply(s)),

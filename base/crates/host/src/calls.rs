@@ -668,6 +668,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             "NtGdiLineTo" => Self::line_to,
             "NtGdiPolyPolyDraw" => Self::poly_poly_draw,
             "NtGdiRectangle" => Self::rectangle,
+            "NtGdiHfontCreate" => Self::create_font,
+            "NtGdiSelectFont" => Self::select_font,
+            "NtGdiGetTextMetricsW" => Self::text_metrics,
+            "NtGdiGetTextExtentExW" => Self::text_extent,
+            "NtGdiGetTextFaceW" => Self::text_face,
+            "NtGdiExtTextOutW" => Self::ext_text_out,
             _ => return None,
         })
     }

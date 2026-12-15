@@ -658,7 +658,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         })
     }
 
-    /// 选进 DC：`kind` 是 GetObjectType 的类（画刷、画笔），对象不是这一类答 0；答原来选着的
+    /// 选进 DC：`kind` 是 GetObjectType 的类（画刷、画笔、字体），对象不是这一类答 0；答原来选着的
     fn select(&self, a: &Arguments, kind: u32) -> Status {
         let Some(dc) = self.find_dc(a.get(0)) else { return Status(0) };
         let object = a.get(1) as u32;
@@ -672,10 +672,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         };
         let mut dcs = self.dcs();
         let Some(kept) = dcs.get_mut(&(dc.handle & 0xffff)) else { return Status(0) };
-        let old = if kind == base_nt::gdi::OBJ_BRUSH {
-            std::mem::replace(&mut kept.brush, full)
-        } else {
-            std::mem::replace(&mut kept.pen, full)
+        let old = match kind {
+            base_nt::gdi::OBJ_BRUSH => std::mem::replace(&mut kept.brush, full),
+            base_nt::gdi::OBJ_FONT => std::mem::replace(&mut kept.font, full),
+            _ => std::mem::replace(&mut kept.pen, full),
         };
         Status(old)
     }
@@ -688,6 +688,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// `NtGdiSelectPen(DC, 画笔)`（文档「SelectObject」）
     pub(super) fn select_pen(&self, a: &Arguments) -> Status {
         self.select(a, base_nt::gdi::OBJ_PEN)
+    }
+
+    /// `NtGdiSelectFont(DC, 字体)`（文档「SelectObject」，ADR 0284）
+    pub(super) fn select_font(&self, a: &Arguments) -> Status {
+        self.select(a, base_nt::gdi::OBJ_FONT)
     }
 
     /// `NtGdiPatBlt(DC, 左, 上, 宽, 高, 光栅操作)`（文档「PatBlt」）：用选着的画刷照光栅操作涂一块（FillRect 就是这个；

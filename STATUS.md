@@ -421,3 +421,4 @@
 | 2026-12-15 | 主线：运行时、组件的说明、运行时的版本说明、启动时的提示（23 句）搬进语言文件，英文系统里说英文；新工具 locale-move/left.py 数还剩几句（95 句，都是出错时的话） | [ADR 0213](docs/adr/0213-ui-text-in-replaceable-language-files.md) |
 | 2026-12-15 | 底座：缩放拷贝、StretchDIBits、SetDIBitsToDevice、GetDIBits 照真 Windows（挑中间那一点、只少一点的去掉最后一点，DIB 的纵坐标从下边数），540p 放到 1080p 一帧 1.5 毫秒；窗口 412 / 441 | [ADR 0282](docs/adr/0282-stretch-blt.md) |
 | 2026-12-15 | 底座：画线 CreatePen、MoveToEx、LineTo、Polyline、PolylineTo、Rectangle 照真 Windows（正好一半取小的、终点不画，虚线接着走，边框从右上角逆时针，粗线两头圆的），1080p DIB 上 64 条斜线 2.3 毫秒；窗口 426 / 459 | [ADR 0283](docs/adr/0283-lines.md) |
+| 2026-12-15 | 底座：文字 建字体、选字体、GetTextMetrics、量宽、GetTextFace、ExtTextOut 照真 Windows（字号照 VDMX 和 win 行高、lfWidth 横着拉、单数宽居中往左），度量读 Mac 自带字体的表算、CoreText 画字，一屏 7200 个字 8.3 毫秒；窗口 438 / 498 | [ADR 0284](docs/adr/0284-text.md) |
