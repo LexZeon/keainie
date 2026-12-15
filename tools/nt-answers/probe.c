@@ -616,6 +616,7 @@ static HANDLE named_section(const char *name) { char full[96]; snprintf(full, si
 static HANDLE named_event(const char *name) { char full[96]; snprintf(full, sizeof(full), "Local\\%s", name); return CreateEventA(NULL, TRUE, FALSE, full); }
 #include "q_names.h"
 #include "q_event.h"
+#include "q_timer.h"
 
 /* 文档「ZwOpenKeyEx」：选项 8 是 REG_OPTION_OPEN_LINK（winnt.h 的公开常量） */
 static void q_open_key_ex(void)
@@ -837,7 +838,7 @@ int main(void)
     if (dll) { missing = single(dll); delete_images(); DeleteFileW(test_file()); RemoveDirectoryW(dir); return missing; }
     /* 只问一组（本机先试、对底座单问）：开子进程、列文件夹、同时等几个、信号量和互斥体、全局原子、真程序要的文件信息、锁文件、改文件尾、映射文件共享、别的进程结束以后、共享方式 */
     if (only) {
-        int known = !wcscmp(only, L"CreateProcess") || !wcscmp(only, L"NtQueryDirectoryFile") || !wcscmp(only, L"NtWaitForMultipleObjects") || !wcscmp(only, L"Sync") || !wcscmp(only, L"Atom") || !wcscmp(only, L"FileInfo") || !wcscmp(only, L"Lock") || !wcscmp(only, L"Eof") || !wcscmp(only, L"Shm") || !wcscmp(only, L"Xproc") || !wcscmp(only, L"Share") || !wcscmp(only, L"Flush") || !wcscmp(only, L"Capacity") || !wcscmp(only, L"Dispose") || !wcscmp(only, L"Named");
+        int known = !wcscmp(only, L"CreateProcess") || !wcscmp(only, L"NtQueryDirectoryFile") || !wcscmp(only, L"NtWaitForMultipleObjects") || !wcscmp(only, L"Sync") || !wcscmp(only, L"Atom") || !wcscmp(only, L"FileInfo") || !wcscmp(only, L"Lock") || !wcscmp(only, L"Eof") || !wcscmp(only, L"Shm") || !wcscmp(only, L"Xproc") || !wcscmp(only, L"Share") || !wcscmp(only, L"Flush") || !wcscmp(only, L"Capacity") || !wcscmp(only, L"Dispose") || !wcscmp(only, L"Named") || !wcscmp(only, L"Timer");
         if (!wcscmp(only, L"CreateProcess")) { q_spawn(); q_env(); }
         if (!wcscmp(only, L"NtQueryDirectoryFile")) { q_listdir(); DeleteFileW(test_file()); }
         if (!wcscmp(only, L"NtWaitForMultipleObjects")) q_waitmany();
@@ -849,6 +850,7 @@ int main(void)
         if (!wcscmp(only, L"Shm")) q_shm();
         if (!wcscmp(only, L"Xproc")) q_xproc();
         if (!wcscmp(only, L"Named")) q_named();
+        if (!wcscmp(only, L"Timer")) q_timer();
         if (!wcscmp(only, L"Share")) q_share();
         if (!wcscmp(only, L"Flush")) q_flush();
         if (!wcscmp(only, L"Capacity")) q_capacity();
@@ -877,6 +879,7 @@ int main(void)
     q_fastfail();
     q_timer_resolution();
     q_named();
+    q_timer();
     delete_images(); DeleteFileW(test_file());
     RemoveDirectoryW(dir);
     printf("END\tok\n");

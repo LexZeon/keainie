@@ -2136,4 +2136,70 @@ Named/xp_mapping	child=0 back=1
 Named/xp_gone_after_exit	child=0 ok=0 err=2
 Named/xp_kept_after_kill	ready=1 open=1 gone=1 wait=0 again=1
 Named/xp_local_global	child=3
+NtCreateTimer/notification	00000000 handle_ok=1 wait=102
+NtCreateTimer/synchronization	00000000 handle_ok=1 wait=102
+NtCreateTimer/bad_type	C00000F2 handle=zero
+NtCreateTimer/bad_type_negative	C00000F2 handle=zero
+NtCreateTimer/no_access	00000000 handle_ok=1 wait=FFFFFFFF
+NtCreateTimer/null_handle	C0000005
+NtCreateTimer/unnamed_attributes	00000000 handle_ok=1 wait=102
+NtCreateTimer/win32_auto	ok=1 error=0 wait=102
+NtCreateTimer/win32_manual	ok=1 error=0 wait=102
+NtCreateTimer/win32_high_resolution	ok=1 error=0 wait=102
+NtCreateTimer/win32_high_resolution_manual	ok=1 error=0 wait=102
+NtCreateTimer/win32_bad_flags	ok=0 error=87 wait=A5A5
+NtSetTimer/relative	00000000 prev=0 before=102 wait=0 elapsed_ok=1
+NtSetTimer/notification_stays	first=0 second=0
+NtSetTimer/resets_state	00000000 prev=1 now=102
+NtCancelTimer/before_due	00000000 state=0 wait=102
+NtCancelTimer/again	00000000 state=0
+NtSetTimer/synchronization_once	00000000 prev=0 first=0 second=102
+NtSetTimer/absolute_past	00000000 now=0
+NtSetTimer/zero	00000000 now=0
+NtCancelTimer/after_signaled	00000000 state=1 now=0
+NtSetTimer/absolute_future	00000000 prev=1 now=102
+NtQueryTimer/absolute_future	00000000 returned=16 remaining=small_pos state=0 after=A5
+NtSetTimer/null_due	C0000005
+NtSetTimer/negative_period	C00000F4
+NtSetTimer/bad_handle	C0000008
+NtSetTimer/event_handle	C0000024
+NtCancelTimer/event_handle	C0000024
+NtCancelTimer/null_state	00000000
+NtCancelTimer/bad_handle	C0000008
+NtSetTimer/win32_negative_period	ok=0 error=87
+NtSetTimer/synchronize_only	C0000022
+NtCancelTimer/synchronize_only	C0000022
+NtQueryTimer/synchronize_only	C0000022 returned=A5A5A5A5
+NtQueryTimer/query_only	00000000 returned=16 remaining=minus_uptime state=0 after=A5
+NtQueryTimer/query_only_wait	wait=FFFFFFFF
+NtQueryTimer/unset	00000000 returned=16 remaining=minus_uptime state=0 after=A5
+NtQueryTimer/set_one_second	00000000 returned=16 remaining=small_pos state=0 after=A5
+NtQueryTimer/bad_class	C0000003 returned=A5A5A5A5
+NtQueryTimer/short_buffer	C0000004 returned=A5A5A5A5
+NtQueryTimer/long_buffer	C0000004 returned=A5A5A5A5
+NtQueryTimer/null_returned	00000000 returned=2779096485 remaining=small_pos state=0 after=A5
+NtQueryTimer/cancelled	00000000 returned=16 remaining=minus_uptime state=0 after=A5
+NtQueryTimer/signaled	00000000 returned=16 remaining=minus_uptime state=1 after=A5
+NtQueryTimer/expired_relative	00000000 returned=16 remaining=minus_uptime state=1 after=A5
+NtQueryTimer/expired_then_cancelled	00000000 returned=16 remaining=minus_uptime state=1 after=A5
+NtQueryTimer/expired_auto_taken	00000000 returned=16 remaining=minus_uptime state=0 after=A5
+NtQueryTimer/periodic_running	00000000 returned=16 remaining=small_pos state=0 after=A5
+NtQueryTimer/absolute_past	00000000 returned=16 remaining=minus_uptime state=1 after=A5
+NtSetTimer/periodic	00000000 count_ok=1 after_cancel=102
+NtSetTimer/high_resolution	ok=1 wait=0 elapsed_ok=1
+NtSetTimer/apc_alertable	ok=1 sleep=192 calls=1 arg_ok=1
+NtSetTimer/apc_not_alertable	ok=1 wait=0 calls_before=0 sleep=192 calls_after=1
+NtCancelTimer/apc_dropped	ok=1 sleep=0 calls=0
+NtSetTimer/wait_any	any=1 all=102
+NtCreateTimer/named	00000000
+NtCreateTimer/named_again	C0000035 handle=zero
+NtCreateTimer/named_again_openif	40000000 handle_ok=1 wait=102
+NtOpenTimer/open	00000000 shared=0
+NtCreateTimer/named_event_clash	C0000024
+NtOpenTimer/missing	C0000034 handle=zero
+NtOpenTimer/event_name	C0000024 handle=zero
+NtOpenTimer/null_attributes	C000000D
+NtCreateTimer/win32_named_again	ok=1 error=183
+NtOpenTimer/win32	ok=1 error=57005
+NtOpenTimer/win32_after_close	ok=0 error=2
 END	ok

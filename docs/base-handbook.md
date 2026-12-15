@@ -637,9 +637,17 @@
     `GetDIBits` 答了 `BI_BITFIELDS` 没写掩码而 `CreateDIBSection` 不认它（建不了渲染器）。出题 `w_monitor.h` 38 道（列显示器、显示器 DPI、显示模式、
     双击时间、掩码、DPI 上下文），补完以后 `-ns -ms` 写了 263 张 BMP、程序自己退出，和游戏自带的截图布局颜色对得上。窗口 715 / 836 → 753 / 874。
     跑分只当一台显示器（`KEAINIE_BASE_ONE_DISPLAY=1`，`round.sh` 带着）；查问题时用 `cargo build --release --features trace` 编，每个系统调用进出各打一行（运行时开关慢 8%，退回了）。
-    甲还说「还没做」的单子在 ADR 0291「没做的」。**甲第二轮**（这一组第二轮）：让窗口模式动起来——先看不带 `-ms`、带假输入跑一会儿卡在哪：
-    先带 `--features trace` 编一份，`cd $S/cglp && KEAINIE_BASE_HEADLESS=1 timeout 30 <keainie-base> --ntdll-start $S/rt-0013/lib/wine/x86_64-windows/ntdll.dll CglpSDL3.exe -ns -g <名字> 2> e.txt; grep 还没做 e.txt | sort | uniq -c | sort -rn`，
-    最可能先碰到计时器（`NtCreateTimer`、`NtSetTimer`）、键盘布局（`NtUserGetKeyboardLayout`、`NtUserMapVirtualKeyEx`）、图案画刷；挑卡住的那几样出一版题。
+    甲还说「还没做」的单子在 ADR 0291「没做的」。
+    **甲第二轮（[ADR 0292](adr/0292-waitable-timers.md)）：可等待计时器**。不带 `-ms` 跑 `-g SURVIVOR`，每一帧都先 `NtCreateTimer` 失败（SDL3 的精确等待），
+    出题 `q_timer.h` 两版 66 道（整卷，`probe.exe only Timer` 单问），底座 63 / 66（剩完成例程 2 道、kernelbase 不查标志 1 道）。
+    状态用到时才算，等的线程把下一次到点当醒来的时刻，自己醒；甲现在只建一次、每帧设一次（20 秒 1165 帧，和以前一样每秒 58 帧）。
+    第一版等已触发的事件慢 2～3%，两处慢路径的代码标不内联以后回到噪声里（见流程日志）。
+    **甲第三轮**（这一组第三轮）：键盘布局。甲每帧问 `NtUserGetKeyboardLayout`、`NtUserMapVirtualKeyEx`（30 秒 506 次，都答还没做），
+    SDL 靠它们把虚拟键换成扫描码，不做按键可能对不上。题库里还没有这一类：出窗口题 `w_keyboard.h`（`GetKeyboardLayout`、`MapVirtualKeyEx` 四种换法、
+    `GetKeyboardLayoutList`、`GetKeyNameTextW`、`ToUnicodeEx`），照答案做，再用 Mac 输入题的假按键看甲认不认。第一条命令：
+    `grep -n "MapVirtualKey\|KeyboardLayout\|ToUnicode\|GetKeyNameText" $S/wine-ref/ntuser-10.0.h`（跑过：列出 7 个 `NtUser*` 的参数，
+    `NtUserGetKeyboardLayout(线程号)`、`NtUserMapVirtualKeyEx(码, 换法, 布局)`、`NtUserToUnicodeEx` 这些；题库里还没有这一类）。
+    同一块里顺带：`NtWaitForAlertByThreadId`、`NtAlertThreadByThreadId`（Wine 的 ntdll 锁争用时用，没做时空转；甲 20 秒 3 次），各几道整卷题。
     主线下一轮：先看 T-304 交了没有，交了审完合进来；没交就照 BACKLOG.md 往下挑一项。
     字的后续：中文找别的字体时的宽（拟合）、`GetCharWidth`、`GetCharABCWidths`、`GetGlyphIndices`、`EnumFontFamiliesEx`、`NtGdiOpenDCW`。
     画的后续（之后的底座轮挑）：HALFTONE 的滤波（Codex T-300 探路）、粗线的确切几点、多边形和椭圆、8 位 DIB 的调色板（DIB_PAL_COLORS、CreatePalette）、图案画刷、
@@ -1029,6 +1037,10 @@
   两步就找到卡在哪（这一轮临时加的追踪留成了编译开关：运行时开关让几十纳秒的调用慢 8%，超出排布对照，退回）。题里跟着机器走的东西（显示器几个、多大）只打和真 Windows 一样的那部分；
   跑分只当一台显示器（`KEAINIE_BASE_ONE_DISPLAY`），用户接不接副屏不改分数。量前后要拷整套：`keainie-base` 只是装 `libbase_host.dylib` 的小程序，
   只拷它两边一模一样（这一轮差点拿两份一样的比）。
+- 可等待计时器那一轮（ADR 0292）：前后一比慢了，先编排布对照（上一轮的代码只在名字表里多塞一项空名字，`git worktree add --detach` 另编）三份一起量，
+  确认超出噪声再找；只在要睡、等计时器时才走的新代码（泛型、带查句柄表、读钟加锁）标 `#[inline(never)]`，别内联进热路径所在的函数
+  （这一轮两处，等已触发的事件 1.022 → 1.002）。题里和时间有关的值一开始就打细分的类别（零、小的正负、负的开机时长、负的系统时间、别的正负）：
+  第一版只分了零和小的正负，没在走的计时器全落进「别的」，分不清是什么，多推了一版。
 
 ## 每轮规矩
 - 每轮开头先看上一次推送的 CI：`gh run list -b main -L 3`，ci、smoke 红的先修再干新活（顾问 2026-12-14：ci 红了 30 来个提交没人发现，ADR 0235「后来」）；没分到机器的由 `requeue.yml` 自动再排（ADR 0031「后来」），answers-probe 分支探题时的红不用管。

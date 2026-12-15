@@ -432,3 +432,4 @@
 | 2026-12-15 | 底座：禁用窗口（EnableWindow、WindowFromPoint）、控件颜色、父窗口显示时子窗口跟着画；出错框在 Mac 上有字、点确定能关；窗口 695 / 816 到 715 / 836，Mac 输入 81 / 81 | [ADR 0290](docs/adr/0290-disabled-windows-and-message-box-drawn.md) |
 | 2026-12-15 | 主线：运行时说明文件出错的话进语言文件（写死的中文 39 到 37）；五轮复盘；下一组底座拿开源游戏甲当真游戏靶子 | [ADR 0213](docs/adr/0213-ui-text-in-replaceable-language-files.md) |
 | 2026-12-15 | 底座：第一个真游戏（SDL3 小游戏合集）截图模式在底座上跑通；列显示器、显示器 DPI、显示模式、DPI 上下文、双击时间、按掩码存的 DIB；窗口 753 / 874 | [ADR 0291](docs/adr/0291-first-real-game-displays-and-masked-dibs.md) |
+| 2026-12-15 | 底座：可等待计时器（建、设、取消、查，到点等的线程自己醒）；甲的 SDL3 精确等待不再每帧失败；整卷 2141 / 2203、按调用 66 / 78 | [ADR 0292](docs/adr/0292-waitable-timers.md) |

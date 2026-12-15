@@ -43,6 +43,7 @@ fn specific_access<H: Host>(object: &Object<H>, access: u32) -> u32 {
         Object::Semaphore(_) => Semaphore::specific_access(access),
         Object::Mutant(_) => Mutant::specific_access(access),
         Object::Key(_) => crate::registry::specific_access(access),
+        Object::Timer(_) => crate::timer::Timer::specific_access(access),
         _ => access,
     }
 }

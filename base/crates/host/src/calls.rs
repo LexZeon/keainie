@@ -122,6 +122,7 @@ mod find;
 mod monitor;
 mod paint;
 mod params;
+mod timer;
 
 /// 启动参数（RTL_USER_PROCESS_PARAMETERS）里几样东西的位置，和 [`base_nt::start`] 摆的一样
 mod parameters {
@@ -530,6 +531,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             "NtAllocateVirtualMemory" => Self::allocate_memory,
             "NtClose" => Self::close,
             "NtCreateEvent" => Self::create_event,
+            "NtCreateTimer" => Self::create_timer,
+            "NtOpenTimer" => Self::open_timer,
+            "NtSetTimer" => Self::set_waitable_timer,
+            "NtCancelTimer" => Self::cancel_timer,
+            "NtQueryTimer" => Self::query_timer,
             "NtCreateThreadEx" => Self::create_thread,
             "NtCreateUserProcess" => Self::create_user_process,
             "NtOpenProcessToken" => Self::open_process_token,
@@ -2942,10 +2948,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             }
             // 计时器到点也要醒来看一眼（到点算新来的 QS_TIMER）
             let timer = next_due.map(|due| instant + std::time::Duration::from_nanos(due.saturating_sub(now.at) * 100));
-            let wake = match (until, timer) {
-                (Some(a), Some(b)) => Some(a.min(b)),
-                (a, b) => a.or(b),
-            };
+            // 等的里面有可等待计时器：到点也醒来看（ADR 0292）
+            let wake = wait::earlier(wait::earlier(until, timer), many.as_ref().and_then(wait::Many::due));
             wait::wait_for_change(seen, wake);
         }
     }
@@ -5353,7 +5357,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                     if std::time::Instant::now() >= until {
                         return Status::TIMEOUT;
                     }
-                    wait::wait_for_change(seen, Some(until));
+                    // 等的是计时器：到点时醒来看（ADR 0292）
+                    wait::wait_for_change(seen, wait::earlier(Some(until), wait::due(&self.handles, a.handle(0))));
+                }
+                // 计时器设了：到点会触发（ADR 0292）
+                Wait::Forever if let Some(due) = wait::due(&self.handles, a.handle(0)) => {
+                    wait::wait_for_change(seen, Some(due));
                 }
                 // 子进程还在的话，它结束时会触发（ADR 0211）
                 Wait::Forever if nobody_can_signal(seen) => {
@@ -5385,10 +5394,13 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 // STATUS_WAIT_0 加上第几个
                 return Status(index);
             }
+            // 等的里面有计时器：最早到点的那个时候醒来看（ADR 0292）
+            let due = many.due();
             match until {
                 Some(None) => return Status::TIMEOUT,
                 Some(Some(until)) if std::time::Instant::now() >= until => return Status::TIMEOUT,
-                Some(Some(until)) => wait::wait_for_change(seen, Some(until)),
+                Some(Some(until)) => wait::wait_for_change(seen, wait::earlier(Some(until), due)),
+                None if due.is_some() => wait::wait_for_change(seen, due),
                 // 子进程还在的话，它结束时会触发（ADR 0211）
                 None if nobody_can_signal(seen) => {
                     if crate::verbose() {

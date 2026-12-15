@@ -52,6 +52,7 @@ pub mod space;
 pub mod start;
 pub mod stretch;
 pub mod thread;
+pub mod timer;
 pub mod token;
 pub mod wait;
 pub mod window;
@@ -351,6 +352,7 @@ pub enum Taken<'a> {
     Event(&'a Event),
     Semaphore(&'a Semaphore),
     Mutant(&'a Arc<Mutant>),
+    Timer(&'a timer::Timer),
 }
 
 impl Taken<'_> {
@@ -361,12 +363,14 @@ impl Taken<'_> {
             Taken::Event(event) => (std::ptr::from_ref::<Event>(event) as u64, event.link.as_ref()),
             Taken::Semaphore(semaphore) => (std::ptr::from_ref::<Semaphore>(semaphore) as u64, semaphore.link.as_ref()),
             Taken::Mutant(mutant) => (Arc::as_ptr(mutant) as u64, mutant.link()),
+            Taken::Timer(timer) => (std::ptr::from_ref::<timer::Timer>(timer) as u64, None),
         };
         link.map_or(address, |link| 1 << 63 | u64::from(link.index))
     }
     fn consumes(&self) -> bool {
         match self {
             Taken::Event(event) => event.auto_reset,
+            Taken::Timer(timer) => timer.auto_reset(),
             Taken::Semaphore(_) | Taken::Mutant(_) => true,
         }
     }
@@ -375,6 +379,7 @@ impl Taken<'_> {
             Taken::Event(event) => event.gate(),
             Taken::Semaphore(semaphore) => semaphore.gate(),
             Taken::Mutant(mutant) => mutant.gate(),
+            Taken::Timer(timer) => timer.gate.lock(),
         }
     }
     /// 拿走一点，答拿到的是不是被放弃的互斥体。锁着、`ready` 说过能拿了才调
@@ -383,6 +388,7 @@ impl Taken<'_> {
             Taken::Event(event) => event.set.store(0, Ordering::Release),
             Taken::Semaphore(semaphore) => semaphore.put(semaphore.now() - 1),
             Taken::Mutant(mutant) => return mutant.take_held().unwrap_or(false),
+            Taken::Timer(timer) => timer.consume(),
         }
         false
     }
@@ -540,6 +546,8 @@ pub enum Object<H: Host> {
     Thread(Arc<thread::Thread>),
     Token(Arc<token::Token>),
     Key(Arc<registry::Key>),
+    /// 可等待计时器（ADR 0292）
+    Timer(Arc<timer::Timer>),
 }
 
 impl<H: Host> Clone for Object<H> {
@@ -557,6 +565,7 @@ impl<H: Host> Clone for Object<H> {
             Object::Thread(t) => Object::Thread(t.clone()),
             Object::Token(t) => Object::Token(t.clone()),
             Object::Key(k) => Object::Key(k.clone()),
+            Object::Timer(t) => Object::Timer(t.clone()),
         }
     }
 }
@@ -579,6 +588,7 @@ impl<H: Host> Object<H> {
             (Object::Thread(a), Object::Thread(b)) => Arc::ptr_eq(a, b),
             (Object::Token(a), Object::Token(b)) => Arc::ptr_eq(a, b),
             (Object::Key(a), Object::Key(b)) => Arc::ptr_eq(a, b),
+            (Object::Timer(a), Object::Timer(b)) => Arc::ptr_eq(a, b),
             _ => false,
         }
     }

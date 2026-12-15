@@ -61,6 +61,25 @@ pub fn wait_for_single<H: Host>(
     }
 }
 
+/// 等的是还没触发的计时器时，什么时候醒来再看：它下一次到点（ADR 0292）。别的东西、句柄不对答 `None`：
+/// 它们变了有人叫（[`changed`]），计时器到点没人叫，等的线程自己按时醒。
+/// 不内联：只在没等到、要睡的时候调，内联进宿主的等待会把那个函数撑大，等已经触发的事件慢 2%（成对 24 轮 1.022，排布对照 0.997）
+#[inline(never)]
+pub fn due<H: Host>(handles: &Handles<Object<H>>, handle: Handle) -> Option<Instant> {
+    match handles.get(handle).ok()?.object {
+        Object::Timer(timer) => timer.due(),
+        _ => None,
+    }
+}
+
+/// 两个醒来的时刻里早的那个，`None` 是没有
+pub fn earlier(a: Option<Instant>, b: Option<Instant>) -> Option<Instant> {
+    match (a, b) {
+        (Some(a), Some(b)) => Some(a.min(b)),
+        (a, b) => a.or(b),
+    }
+}
+
 /// 触发了没有。自动重置的事件等到了就复原（文档「EVENT_TYPE」，/auto_set）。
 fn signaled<H: Host>(handles: &Handles<Object<H>>, handle: Handle) -> Result<Got, Status> {
     match handle {
@@ -115,6 +134,7 @@ fn ready<H: Host>(object: &Object<H>, take: bool) -> Result<Got, Status> {
             Some(true) => Got::Abandoned,
         }),
         Object::Mutant(mutant) => Ok(mutant.ready().into()),
+        Object::Timer(timer) => Ok(timer_ready(timer, take).into()),
         // 同步、异步打开的，读过没读过，管道的两端，都是马上等到（/file_*、/pipe_*）
         Object::File(_) => Ok(Got::Yes),
         Object::Process(process) if process.is_this_process() => Ok(Got::No),
@@ -131,6 +151,17 @@ fn ready<H: Host>(object: &Object<H>, take: bool) -> Result<Got, Status> {
         | Object::Token(_)
         | Object::Key(_)
         | Object::User(_) => Err(Status::ACCESS_DENIED),
+    }
+}
+
+/// 计时器到点了算触发；自动的等到一次就复原（文档「Waitable Timer Objects」，ADR 0292）。不内联：读钟、加锁的代码放进 [`ready`]，
+/// 等已经触发的事件慢 3%（成对 16 轮 1.033，排布对照 0.996）
+#[inline(never)]
+fn timer_ready(timer: &crate::timer::Timer, take: bool) -> bool {
+    if take {
+        timer.take(Instant::now())
+    } else {
+        timer.is_set(Instant::now())
     }
 }
 
@@ -202,6 +233,16 @@ pub fn many<H: Host>(
 }
 
 impl<H: Host> Many<H> {
+    /// 等的几个里最早到点的计时器（[`due`]）：醒来再看
+    pub fn due(&self) -> Option<Instant> {
+        self.objects
+            .iter()
+            .filter_map(|object| match object {
+                Object::Timer(timer) => timer.due(),
+                _ => None,
+            })
+            .min()
+    }
     /// 等到了没有：等到了答要答的状态（任意一个的答触发了的最小的号，全都要的答 0；拿到被放弃的互斥体时加 0x80，
     /// 任意一个是 0x80 加第几个、全都要是 0x80，/any_abandoned_second、/all_abandoned_second），没有是 `None`。
     ///
@@ -224,6 +265,7 @@ impl<H: Host> Many<H> {
                 Object::Event(event) => Some(Taken::Event(event)),
                 Object::Semaphore(semaphore) => Some(Taken::Semaphore(semaphore)),
                 Object::Mutant(mutant) => Some(Taken::Mutant(mutant)),
+                Object::Timer(timer) => Some(Taken::Timer(timer)),
                 _ => None,
             })
             .collect();
