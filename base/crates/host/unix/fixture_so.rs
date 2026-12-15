@@ -39,6 +39,12 @@ extern "C" {
     fn ntdll_wcstoumbs(src: *const u16, src_length: u32, dst: *mut u8, dst_length: u32, strict: i32) -> i32;
     fn ntdll_wcsicmp(a: *const u16, b: *const u16) -> i32;
     fn ntdll_wcsnicmp(a: *const u16, b: *const u16, most: i32) -> i32;
+    // 换路径（ADR 0270）：答的名字是 malloc 的，用完 free
+    fn ntdll_get_unix_file_name(dos: *const u16, unix_name: *mut *mut c_char, disposition: u32) -> u32;
+}
+
+extern "C" {
+    fn free(pointer: *mut c_void);
 }
 
 /// 文档「UNICODE_STRING」
@@ -206,7 +212,34 @@ extern "C" fn strings(args: *mut c_void) -> u32 {
     0
 }
 
+/// 6 号：经替身问 Windows 路径在 Mac 上是哪儿（ADR 0270），名字抄回来、free 掉
+#[repr(C)]
+pub struct UnixName {
+    dos: *const u16,
+    disposition: u32,
+    status: u32,
+    length: u32,
+    path: [u8; 512],
+}
+
+extern "C" fn unix_name(args: *mut c_void) -> u32 {
+    // 安全：同上
+    let out = unsafe { &mut *args.cast::<UnixName>() };
+    let mut name: *mut c_char = std::ptr::null_mut();
+    // 安全：dos 是测试给的以 0 结尾的 UTF-16
+    out.status = unsafe { ntdll_get_unix_file_name(out.dos, &mut name, out.disposition) };
+    if !name.is_null() {
+        // 安全：底座给的是以 0 结尾、malloc 来的
+        let bytes = unsafe { std::ffi::CStr::from_ptr(name) }.to_bytes();
+        let length = bytes.len().min(out.path.len());
+        out.path[..length].copy_from_slice(&bytes[..length]);
+        out.length = length as u32;
+        unsafe { free(name.cast()) };
+    }
+    0
+}
+
 /// 空着的那一项是空指针（`Option` 包着的函数指针和 C 的一样大，None 就是 0）
 #[no_mangle]
-pub static __wine_unix_call_funcs: [Option<extern "C" fn(*mut c_void) -> u32>; 6] =
-    [Some(add), None, Some(set_event), Some(bridge), Some(debug), Some(strings)];
+pub static __wine_unix_call_funcs: [Option<extern "C" fn(*mut c_void) -> u32>; 7] =
+    [Some(add), None, Some(set_event), Some(bridge), Some(debug), Some(strings), Some(unix_name)];

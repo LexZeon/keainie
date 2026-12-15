@@ -68,6 +68,8 @@ ADR 0267、0268 以后，机器空闲时 1 毫秒的睡、等已经是 1.02 毫�
 
 - `timeBeginPeriod` 进不了 ntdll：借来的 kernel32 里它是空壳（只看参数、答 0），底座看不到程序要了 1 毫秒，
   大多数游戏用的正是它，所以现在只有直接调 `NtSetTimerResolution` 的程序得到上面的好处。
-  下一步两条路：给运行时的 kernel32 打补丁，照真 Windows 让它经过 `NtSetTimerResolution`（`patches/wine` 里有别的没提交的改动，等它落地）；
-  或者底座装 kernel32 时把这个导出换成自己的。
+  游戏导入的是 winmm 的（文档「timeBeginPeriod function (timeapi.h)」：Winmm.dll），这份运行时的 `winmm.dll` 导入表里这两个是从
+  `kernel32.dll` 导入再原样导出的，空壳在 `dlls/kernel32/sync.c`（顾问提醒去核对的）。
+  下一步：给运行时打一个补丁，`timeBeginPeriod` 调 `NtSetTimerResolution(period×10000, TRUE)`、`timeEndPeriod` 调 (…, FALSE)，
+  照文档 begin、end 按 period 配对计数（`patches/wine` 里有别的没提交的改动，等它落地）；底座不用换导出。
 - 真 Windows 的「现在」是整台机器所有进程要的里最细的；底座只看这一个进程。

@@ -6,7 +6,8 @@
 // include/minwindef.h 的 WINE_UNIX_LIB），没有抄实现。指针、句柄、SIZE_T 写成 u64；ULONG、枚举写成 u32；BOOLEAN 写成 u8：
 // 替身照真类型收，再放宽成 u64 交给底座，窄的参数高位不会带进垃圾。
 //
-// 除了 NtCurrentTeb，每一个都是底座已经有的系统调用（测试 tests/unix_libraries.rs 逐个查）。加新的照 winternl.h 抄名字和参数类型。
+// 除了 NtCurrentTeb 和 ntdll_get_unix_file_name（include/wine/unixlib.h，换路径，ADR 0270），每一个都是底座已经有的系统调用
+// （测试 tests/unix_libraries.rs 逐个查）。加新的照 winternl.h 抄名字和参数类型。
 ntdll_calls! {
     NtSetEvent(handle: u64, previous: u64) -> u32;
     NtClose(handle: u64) -> u32;
@@ -25,4 +26,5 @@ ntdll_calls! {
     NtQueryValueKey(key: u64, name: u64, class: u32, info: u64, size: u32, returned: u64) -> u32;
     NtSetValueKey(key: u64, name: u64, index: u32, kind: u32, data: u64, size: u32) -> u32;
     NtEnumerateValueKey(key: u64, index: u32, class: u32, info: u64, size: u32, returned: u64) -> u32;
+    ntdll_get_unix_file_name(dos: u64, unix_name: u64, disposition: u32) -> u32;
 }

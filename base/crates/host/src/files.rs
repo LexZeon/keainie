@@ -710,6 +710,48 @@ pub fn locate(drives: &Drives, path: &base_nt::dos::FilePath) -> Result<Place, S
     Ok(Place::Found(Found { path: at, metadata, root: path.parts.is_empty(), read_only }))
 }
 
+/// Windows 路径在 Mac 上是哪儿（ADR 0270）：unix 库经替身 ntdll.so 调的 `ntdll_get_unix_file_name`（Wine 的 `include/wine/unixlib.h`，
+/// 挂载管理、打印池、字体、剪贴板的 unix 库用它）。`disposition` 是 NtCreateFile 的那个：
+/// - 找到了：成功，给路径；
+/// - 只缺最后一段：要已有的（FILE_OPEN、FILE_OVERWRITE）答 C0000034，别的答 C000000F（STATUS_NO_SUCH_FILE）并给出要放在哪儿
+///   （Wine 的接口这样约定，挂载管理拿 FILE_OPEN_IF 问、把 C000000F 当成功）；
+/// - 前面就缺、盘没有对到文件夹：照 [`locate`]。
+///
+/// 认得的写法：`C:\…`、`C:/…`（正斜杠照 DOS 路径的规矩当反斜杠）、`\\?\C:\…`、`\??\C:\…`。调它的库给的都是绝对路径；
+/// 相对路径要这个进程的当前目录（在 PE 那一侧的 ntdll 里），没做，答 C0000002
+pub fn unix_file_name(drives: &Drives, dos: &[u16], disposition: u32) -> (Status, Option<std::path::PathBuf>) {
+    const FILE_OPEN: u32 = 1;
+    const FILE_OVERWRITE: u32 = 4;
+    let backslash = u16::from(b'\\');
+    let to_backslash = |c: &u16| if *c == u16::from(b'/') { backslash } else { *c };
+    let prefix: Vec<u16> = r"\??\".encode_utf16().collect();
+    let nt: Vec<u16> = if dos.starts_with(&prefix) {
+        dos.to_vec()
+    } else if dos.starts_with(&r"\\?\".encode_utf16().collect::<Vec<_>>()) {
+        prefix.iter().chain(&dos[4..]).copied().collect()
+    } else if matches!(dos, [letter, colon, slash, ..] if *letter < 0x80 && (*letter as u8).is_ascii_alphabetic()
+        && *colon == u16::from(b':') && (*slash == backslash || *slash == u16::from(b'/')))
+    {
+        prefix.iter().copied().chain(dos.iter().map(to_backslash)).collect()
+    } else {
+        return (Status::NOT_IMPLEMENTED, None);
+    };
+    let name = base_nt::names::Name { root: 0, text: Some(nt), flags: 0 };
+    let path = match base_nt::dos::parse(&name) {
+        Ok(base_nt::dos::Target::File(path)) => path,
+        Ok(_) => return (Status::NOT_IMPLEMENTED, None),
+        Err(status) => return (status, None),
+    };
+    match locate(drives, &path) {
+        Ok(Place::Found(found)) => (Status::SUCCESS, Some(found.path)),
+        Ok(Place::Missing { .. }) if disposition == FILE_OPEN || disposition == FILE_OVERWRITE => {
+            (Status::OBJECT_NAME_NOT_FOUND, None)
+        }
+        Ok(Place::Missing { folder, name, .. }) => (Status::NO_SUCH_FILE, Some(folder.join(name))),
+        Err(status) => (status, None),
+    }
+}
+
 /// 文件夹 `folder` 里叫 `name` 的（不分大小写）。先按原样试，不成再一个一个比
 fn entry(folder: &std::path::Path, name: &str) -> Option<std::path::PathBuf> {
     let exact = folder.join(name);
@@ -1705,6 +1747,39 @@ mod tests {
             let flags = unsafe { libc::fcntl(fd.as_raw_fd(), libc::F_GETFD) };
             assert_ne!(flags & libc::FD_CLOEXEC, 0);
         }
+    }
+
+    /// unix 库经替身问的「这个 Windows 路径在 Mac 上是哪儿」（ADR 0270，Wine 的 `ntdll_get_unix_file_name`）：
+    /// 盘符路径、正斜杠、`\\?\`、`\??\` 都认；不分大小写找；只缺最后一段时，要已有的（FILE_OPEN、FILE_OVERWRITE）答没有，
+    /// 别的答 C000000F 并给出要放在哪儿；前面就缺、盘没有对到文件夹答 C000003A；相对路径没做
+    #[test]
+    fn unix_file_names_follow_the_drives() {
+        let (root, drives) = dispose_drive("unix-name");
+        std::fs::create_dir_all(root.join("Windows/System32")).unwrap();
+        let ask = |dos: &str, disposition: u32| {
+            let dos: Vec<u16> = dos.encode_utf16().collect();
+            let (status, path) = unix_file_name(&drives, &dos, disposition);
+            // 不分大小写的盘上按程序写的就找到了，给回的是程序写的大小写：比的时候不分
+            let path = path.map(|path| path.strip_prefix(&root).map(|rest| rest.to_path_buf()).unwrap_or(path));
+            (status.0, path.map(|path| path.to_string_lossy().to_lowercase()))
+        };
+        let found = |rest: &str| (0, Some(rest.to_lowercase()));
+        const OPEN: u32 = 1;
+        const OPEN_IF: u32 = 3;
+        const OVERWRITE: u32 = 4;
+        assert_eq!(ask(r"C:\windows\system32", OPEN), found("Windows/System32"));
+        assert_eq!(ask("c:/Windows/System32/", OPEN), found("Windows/System32"));
+        assert_eq!(ask(r"\\?\C:\Windows", OPEN), found("Windows"));
+        assert_eq!(ask(r"\??\C:\Windows", OPEN), found("Windows"));
+        assert_eq!(ask(r"C:\", OPEN), found(""));
+        assert_eq!(ask(r"C:\Windows\new.txt", OPEN_IF), (0xC000_000F, Some("windows/new.txt".into())));
+        assert_eq!(ask(r"C:\Windows\new.txt", OPEN), (0xC000_0034, None));
+        assert_eq!(ask(r"C:\Windows\new.txt", OVERWRITE), (0xC000_0034, None));
+        assert_eq!(ask(r"C:\missing\new.txt", OPEN_IF), (0xC000_003A, None));
+        assert_eq!(ask(r"Q:\anything", OPEN_IF), (0xC000_003A, None));
+        assert_eq!(ask(r"Windows\System32", OPEN), (0xC000_0002, None));
+        assert_eq!(ask("", OPEN), (0xC000_0002, None));
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     /// 设成关掉时删除的一个盘和几样找法：C 盘是 `root`，找 `name` 答的状态（找到了是 None）

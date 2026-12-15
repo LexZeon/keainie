@@ -509,7 +509,8 @@ mod tests {
     }
 
     /// 钉死的运行时里自己的 unix 库还缺替身的什么（ADR 0263、0266）：字符串小函数做在替身里以后，DNS、打印、安全、
-    /// 手柄、声音的不缺了；挂载管理、打印池只缺换路径的 `ntdll_get_unix_file_name`；网络状态要 wineserver 的 `wine_server_call`
+    /// 手柄、声音的不缺了；换路径的 `ntdll_get_unix_file_name` 过桥以后（ADR 0270）挂载管理、打印池也不缺了；
+    /// 网络状态要 wineserver 的 `wine_server_call`
     #[test]
     #[cfg(target_arch = "x86_64")]
     #[ignore = "要本机装了钉死的运行时，scripts/check-base.sh 会带上"]
@@ -518,11 +519,10 @@ mod tests {
         let unix = Path::new(&ntdll).parent().and_then(Path::parent).unwrap().join("x86_64-unix");
         let stand_ins = stand_ins().unwrap();
         let lack = |name: &str| missing(&needs(&unix.join(name)).unwrap(), stand_ins);
-        for name in ["dnsapi.so", "localspl.so", "secur32.so", "winebus.so", "winecoreaudio.so"] {
+        let whole =
+            ["dnsapi.so", "localspl.so", "secur32.so", "winebus.so", "winecoreaudio.so", "mountmgr.so", "winspool.so"];
+        for name in whole {
             assert_eq!(lack(name), Vec::<String>::new(), "{name}");
-        }
-        for name in ["mountmgr.so", "winspool.so"] {
-            assert_eq!(lack(name), ["ntdll.so:ntdll_get_unix_file_name"], "{name}");
         }
         assert_eq!(lack("nsiproxy.so"), ["ntdll.so:wine_server_call"]);
     }

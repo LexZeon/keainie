@@ -490,9 +490,12 @@
     **这一组第二轮：系统时钟的精度**（[ADR 0269](adr/0269-timer-resolution.md)）：真 Windows 的 17 道对 16 道，整卷 2046 / 2107、按调用 62 / 72；程序要了 1 毫秒时，
     等得短的线程开 Mach 的时间约束调度（最多 4 条）。直接调 `NtSetTimerResolution` 的程序 12 核占满时 `Sleep(1)` 1.06～1.11 → 1.019 毫秒。
     还错的一道：借来的 kernel32 里 `timeBeginPeriod` 是空壳，进不了 ntdll（困难地图）。
-    **下一轮（这一组第三轮）：替身第三批**：`ntdll_get_unix_file_name` 成批过桥（mountmgr、winspool 只缺它），
-    第一条命令：`grep -n "ntdll_get_unix_file_name" ~/.keainie/build/wine-cx/src/wine/dlls/ntdll/unix/*.c | head`（只看接口）。
-    之后主线轮：pe.rs 的 8 句（T-270 最后一个文件）；再往后底座：`timeBeginPeriod` 经过 ntdll（见困难地图）、Mac 的键盘鼠标。
+    **这一组第三轮：替身第三批**（[ADR 0270](adr/0270-unix-file-name-bridge.md)）：`ntdll_get_unix_file_name` 过桥，
+    挂载管理、打印池的 unix 库不缺了，winspool.so 装得上（打印驱动 wineps.so 还要 win32u.so）。
+    **下一轮：主线轮 pe.rs 的 8 句**（T-270 最后一个文件，照 ADR 0260 让出错带类型），第一条命令：
+    `python3 -I tools/locale-move/move.py crates/keainie-core/src/pe.rs`。
+    之后底座新一组：`timeBeginPeriod` 经过 ntdll（运行时 kernel32 补丁，ADR 0269「还没做」；`patches/wine` 里别人的改动落地以前先做别的）、
+    win32u.so 替身（wineps 要）、Mac 的键盘鼠标。
     主线轮把 regfile 读文件出错的 6 句搬进了语言文件（ADR 0213 第十八轮，`core.regfile.error.*`，`read_file_with`、`parse_with`）：英文系统下坏的 .reg 报英文，中文和以前一字不差。新一组底座第一轮修了 Codex T-290 挑出的三处（ADR 0249「后来」：先删再清「正在删」、按名字找的前后看 `GONE`；带 FILE_DELETE_ON_CLOSE 的关了等别的打开；照 POSIX 删记在文件上）：整卷 1876 / 1937、按调用 60 / 69，share_all_delete_on_close 对了。第二轮见下一条。
     主线轮搬了运行日志的最后一行和开头的启动记录（ADR 0213 第十五、十六轮）：英文系统下标签和设置那一行都是英文，中文和以前一字不差；两头的框「==== Keainie 启动记录 ====」「==== 下面是程序的输出 ====」不翻，诊断按它们找，新旧日志都认得。主线轮做了注册表预览（ADR 0213 第十七轮）：提醒先按类别去重（`regfile::Risk`，十四类），再搬 30 个键，英文里没有中文了；下一个主线轮搬 regfile 读文件出错的那几句。这一组的主线轮做完了，下一轮回到底座（上面「下一组底座」第一轮）。
     三角形怎么跑：`mkdir -p tri && cp triangle.exe tri/ && ln -s ~/.keainie/components/keainie-dxmt-v0.81-k1/x86_64-windows/{d3d11,dxgi,winemetal}.dll tri/`，
@@ -770,6 +773,7 @@
 - 2026-12-14（文件数那一轮）：给每条线程加一样「开着的东西」（kqueue、管道、映射）时，先算最坏要开多少个，再看从访达开的进程软上限（256）够不够；要测的时候在 `ulimit -n 256` 的 shell 里跑（顾问指出 ADR 0268 漏了这一条）。
 - 2026-12-14（时钟精度轮）：给调度、优先级这类「会挤别人」的东西做实验时，除了量自己快没快，也量醒来以后算一段活时自己拿多少 CPU、同时跑的普通程序慢多少（`macrt.c` 加 work 参数、`other.c` 数 3 秒算了多少），再定条数上限。
 - 2026-12-14（时钟精度轮，又一条）：`new-batch.py` 出前缀不是 Nt 开头的一批时，`compare.awk` 认得的前缀也一起加上（这一批起先 round.sh 说新对 15 道、整卷分数没动，才发现 `compare.awk` 不认 `TimerResolution/`）。
+- 2026-12-14（替身第三批）：一个函数到底由哪个 dll 实现，先看运行时里那个 dll 的导入表（`x86_64-w64-mingw32-objdump -p <dll> | grep -n "DLL Name\|<函数名>"`），不凭源码目录或文档里写的 dll 猜（`timeBeginPeriod` 文档写 winmm，这份运行时里 winmm 是从 kernel32 导入再导出的）。
 
 ## 每轮规矩
 - 每轮开头先看上一次推送的 CI：`gh run list -b main -L 3`，ci、smoke 红的先修再干新活（顾问 2026-12-14：ci 红了 30 来个提交没人发现，ADR 0235「后来」）；没分到机器的由 `requeue.yml` 自动再排（ADR 0031「后来」），answers-probe 分支探题时的红不用管。

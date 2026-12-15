@@ -103,6 +103,33 @@ where
         self.unix_libraries.set_runtime_folder(system);
     }
 
+    /// unix 库经替身问 Windows 路径在 Mac 上是哪儿（ADR 0270，Wine 的 `ntdll_get_unix_file_name`）：`dos` 是以 0 结尾的 UTF-16，
+    /// 给出名字时 malloc 一份以 0 结尾的放进 `unix_name`，调的库用完 free。答什么见 [`crate::files::unix_file_name`]
+    fn unix_file_name(&self, dos: u64, unix_name: u64, disposition: u32) -> Status {
+        if dos == 0 || unix_name == 0 {
+            return Status::ACCESS_VIOLATION;
+        }
+        // 安全：unix 库在这个进程里给的指针，以 0 结尾；最长照 Windows 路径的上限 32767 个字，读到 0 就停
+        let text: Vec<u16> =
+            (0..32_767).map(|i| unsafe { *(dos as *const u16).add(i) }).take_while(|unit| *unit != 0).collect();
+        let (status, path) = crate::files::unix_file_name(&self.drives, &text, disposition);
+        if let Some(path) = path {
+            use std::os::unix::ffi::OsStrExt;
+            let bytes = path.as_os_str().as_bytes();
+            // 安全：要一块够放名字和结尾 0 的；拿到了才写，写完交给调的库
+            let copy = unsafe { libc::malloc(bytes.len() + 1) }.cast::<u8>();
+            if copy.is_null() {
+                return Status::NO_MEMORY;
+            }
+            unsafe {
+                copy.copy_from_nonoverlapping(bytes.as_ptr(), bytes.len());
+                *copy.add(bytes.len()) = 0;
+                *(unix_name as *mut *mut u8) = copy;
+            }
+        }
+        status
+    }
+
     /// unix 库从 Mac 那一侧调回来时找这个进程（ADR 0235、0263）：替身 ntdll.so 名单里的函数按编号找底座自己的系统调用，
     /// NtCurrentTeb 答这条线程的 TEB（不是底座开的线程，比如 CoreAudio 的，答 0：Wine 的 unix 库在那种线程上也不碰 TEB）。
     /// 启动程序建好以后装上。
@@ -112,12 +139,18 @@ where
         let handlers: Vec<_> = names.iter().map(|name| Self::named(name)).collect();
         let told: Vec<AtomicBool> = names.iter().map(|_| AtomicBool::new(false)).collect();
         let current_teb = names.iter().position(|name| *name == "NtCurrentTeb");
+        let unix_file_name = names.iter().position(|name| *name == "ntdll_get_unix_file_name");
         let calls = std::sync::Arc::downgrade(self);
         crate::unix_libraries::serve(Box::new(move |index, arguments| {
             if Some(index) == current_teb {
                 return base_nt::thread::Thread::current().map_or(0, |thread| thread.teb());
             }
             let Some(calls) = calls.upgrade() else { return u64::from(Status::INVALID_HANDLE.0) };
+            if Some(index) == unix_file_name {
+                // 安全：替身把这 3 个参数排在 arguments 里
+                let [dos, unix_name, disposition] = unsafe { *arguments.cast::<[u64; 3]>() };
+                return u64::from(calls.unix_file_name(dos, unix_name, disposition as u32).0);
+            }
             let Some(handler) = handlers.get(index).copied().flatten() else {
                 return u64::from(Status::NOT_IMPLEMENTED.0);
             };

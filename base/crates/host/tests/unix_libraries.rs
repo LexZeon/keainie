@@ -166,12 +166,24 @@ struct Strings {
     first_three: i32,
 }
 
-/// 替身转给底座的（unix/ntdll_calls.rs）：除了 NtCurrentTeb，每一个底座都要有自己的实现，不然编号对上了也没人答
+/// fixture_so.rs 的 `UnixName`
+#[repr(C)]
+struct UnixName {
+    dos: *const u16,
+    disposition: u32,
+    status: u32,
+    length: u32,
+    path: [u8; 512],
+}
+
+/// 替身转给底座的（unix/ntdll_calls.rs）：除了 NtCurrentTeb、ntdll_get_unix_file_name（底座在 unix.rs 单独接），
+/// 每一个底座都要有自己的系统调用，不然编号对上了也没人答
 #[test]
 fn every_call_of_the_stand_in_has_an_answer() {
     assert!(base_host::unix_libraries::STAND_IN_CALLS.len() >= 9);
     for name in base_host::unix_libraries::STAND_IN_CALLS {
-        assert!(*name == "NtCurrentTeb" || TestCalls::named(name).is_some(), "底座没有 {name}");
+        let special = ["NtCurrentTeb", "ntdll_get_unix_file_name"].contains(name);
+        assert!(special || TestCalls::named(name).is_some(), "底座没有 {name}");
     }
 }
 
@@ -257,6 +269,21 @@ fn a_dll_gets_the_functions_of_its_unix_library() {
     let cafe: Vec<u16> = "Café".encode_utf16().collect();
     assert_eq!((&strings.wide[..strings.wide_count as usize], strings.strict, strings.loose), (cafe.as_slice(), -1, 4));
     assert_eq!((&strings.narrow[..4], strings.same, strings.first_three), (&b"A\xef\xbf\xbd"[..], 0, 0), "{strings:?}");
+    // 6 号：经替身问 Windows 路径在 Mac 上是哪儿（ADR 0270）。找到了给路径；只缺最后一段，FILE_OPEN_IF 答 C000000F 也给路径，
+    // FILE_OPEN 答 C0000034 不给
+    let c = root.join("c");
+    std::fs::create_dir_all(c.join("Windows")).unwrap();
+    calls.drives.set(b'C', c.clone());
+    let unix_name = |dos: &str, disposition: u32| {
+        let dos: Vec<u16> = dos.encode_utf16().chain([0]).collect();
+        let mut name = UnixName { dos: dos.as_ptr(), disposition, status: 0, length: 0, path: [0; 512] };
+        assert_eq!(calls.unix_call(library, 6, (&raw mut name) as u64), Status::SUCCESS.0);
+        (name.status, String::from_utf8_lossy(&name.path[..name.length as usize]).into_owned())
+    };
+    let shown = |path: PathBuf| path.to_string_lossy().into_owned();
+    assert_eq!(unix_name(r"C:\Windows", 1), (0, shown(c.join("Windows"))));
+    assert_eq!(unix_name(r"C:\Windows\new.txt", 3), (0xC000_000F, shown(c.join("Windows").join("new.txt"))));
+    assert_eq!(unix_name(r"C:\Windows\new.txt", 1), (0xC000_0034, String::new()));
 
     // 运行时自己的 unix 库也装（声音驱动这些底座没有顶替），和别人的一样
     let (status, from_runtime) = ask(&calls, map(&calls, &runtime.join("fixture.dll")), 8);
