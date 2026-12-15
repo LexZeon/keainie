@@ -246,6 +246,33 @@ impl Window {
         });
     }
 
+    /// 客户区挪到 Windows 的屏幕坐标 (`left`, `top`)、改成 `width`×`height`（SetWindowPos，ADR 0259）：
+    /// 照内容区算出整个 Mac 窗口（`frameRectForContentRect:`）再摆（`setFrame:display:`），客户区视图跟着改大小
+    pub fn place(&self, left: i32, top: i32, width: i32, height: i32) {
+        let window = self.window;
+        on_main(move |runtime| {
+            // 安全：在主线程上；窗口我们持有。两个方法照 AppKit 文档「NSWindow」，NSRect 按值传、按值答
+            unsafe {
+                let (width, height) = (f64::from(width.max(1)), f64::from(height.max(1)));
+                let content = Rect {
+                    x: f64::from(left),
+                    y: main_screen_height(runtime) - f64::from(top) - height,
+                    width,
+                    height,
+                };
+                let frame = std::mem::transmute_copy::<*const c_void, extern "C" fn(Id, Id, Rect) -> Rect>(
+                    &runtime.send_struct,
+                )(window as Id, sel(runtime, c"frameRectForContentRect:"), content);
+                send::<extern "C" fn(Id, Id, Rect, bool)>(runtime)(
+                    window as Id,
+                    sel(runtime, c"setFrame:display:"),
+                    frame,
+                    true,
+                );
+            }
+        });
+    }
+
     /// `NSWindow`（借给别人看，不加引用）
     pub fn window(&self) -> Id {
         self.window as Id

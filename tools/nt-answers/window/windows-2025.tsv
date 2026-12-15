@@ -222,6 +222,9 @@ Window/paint_valid	type=3 empty=1 erase=0 end=1 type_after=0
 Window/window_dc	there=1 type=3 released=1 type_after=0
 Window/resize	0046 0024 0083 0085 0014 0047 0005(0:384x261)
 Window/after_resize	client=384x261 window=400x300 visible=1 foreground=1 focus=1 active=1
+Window/same_size	0046 0024
+Window/move	0046 0085 0014 0047 0003
+Window/after_move	client=384x261 window=400x300 visible=1 foreground=1 focus=1 active=1
 Window/destroy	0090 0046 0047 0086(0) 0006(0) 001c(0) 0008 0281 0282 0002 0082
 Window/after_destroy	alive=0
 Window/owner_after_destroy	0 error=1400 process=untouched
@@ -231,7 +234,9 @@ Window/show_detail	0018[1 0] 0046[after=w 0,0 0x0 flags=0043] 0046[after=w 0,0 0
 Window/update_detail	000f
 Window/pump_detail	007f[1 dpi=96] 031f reg 007f[2 dpi=96] 007f[0 dpi=96]
 Window/resize_detail	0046[after=0 0,0 400x300 flags=0016] 0024 0083 0085[region] 0014[dc=3] 0047[after=0 100,100 400x300 flags=1016] 0005
-Window/destroy_detail	0090 0046[after=0 0,0 0x0 flags=0097] 0047[after=0 100,100 400x300 flags=20001897] 0086[0 0] 0006[0 other=0] 001c[0 thread=1] 0008[0] 0281[0 C000000F] 0282[1 0] 0002 0082
+Window/same_size_detail	0046[after=0 0,0 400x300 flags=0016] 0024
+Window/move_detail	0046[after=0 150,120 0x0 flags=0015] 0085[region] 0014[dc=3] 0047[after=0 150,120 400x300 flags=0815] 0003[158,151]
+Window/destroy_detail	0090 0046[after=0 0,0 0x0 flags=0097] 0047[after=0 150,120 400x300 flags=20001897] 0086[0 0] 0006[0 other=0] 001c[0 thread=1] 0008[0] 0281[0 C000000F] 0282[1 0] 0002 0082
 Window/send_order_peek	posted=1 worker=1 both=1 before_none=1 during_once=1 at_return_once=1 post_match=1 blocked_once=1 total_once=1 reply=1 joined=1 clean=1 quit=0 error=0
 Window/send_order_get	posted=1 worker=1 both=1 before_none=1 during_once=1 at_return_once=1 post_match=1 blocked_once=1 total_once=1 reply=1 joined=1 clean=1 quit=0 error=0
 Window/peek_keep	queued=1 first=1 again=1 remove=1 empty=1

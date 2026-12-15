@@ -500,6 +500,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             "NtUserGetThreadDesktop" => Self::thread_desktop,
             "NtUserGetObjectInformation" => Self::object_information,
             "NtUserCallOneParam" => Self::call_one_param,
+            "NtUserCallTwoParam" => Self::call_two_param,
             "NtGdiExtGetObjectW" => Self::gdi_get_object,
             "NtUserRegisterClassExWOW" => Self::register_class,
             "NtUserGetClassInfoEx" => Self::class_info,
@@ -513,6 +514,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             "NtUserCallHwndParam" => Self::call_hwnd_param,
             "NtUserGetProcessDpiAwarenessContext" => Self::process_dpi_context,
             "NtUserShowWindow" => Self::show_window,
+            "NtUserSetWindowPos" => Self::set_window_pos,
             "NtUserGetForegroundWindow" => Self::foreground_window,
             "NtUserGetThreadState" => Self::thread_state,
             "NtUserRedrawWindow" => Self::redraw_window,
@@ -1764,6 +1766,38 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
     }
 
+    /// `NtUserCallTwoParam`：两个参数加子号（[`crate::wine::TWO_PARAM`]），没核过版本不答。做了的：
+    /// AdjustWindowRect（文档「AdjustWindowRectEx」，[`base_nt::window::window_rect`]，ADR 0259）。别的子号每种说一次、答「还没做」
+    fn call_two_param(&self, a: &Arguments) -> Status {
+        if !self.wine_checked.load(Ordering::Relaxed) {
+            return Status::NOT_IMPLEMENTED;
+        }
+        let code = a.get(2) as u32;
+        match code {
+            crate::wine::TWO_PARAM_ADJUST_WINDOW_RECT => {
+                let (mut rect, mut params) = ([0u8; 16], [0u8; 16]);
+                if !self.memory.read(a.get(0), &mut rect) || !self.memory.read(a.get(1), &mut params) {
+                    return Status(0);
+                }
+                let word = |b: &[u8; 16], i: usize| u32::from_le_bytes(b[i * 4..i * 4 + 4].try_into().unwrap());
+                let side = |i| word(&rect, i) as i32;
+                let client = base_nt::metrics::Rect { left: side(0), top: side(1), right: side(2), bottom: side(3) };
+                let window =
+                    base_nt::window::window_rect(word(&params, 0), word(&params, 1), word(&params, 2) != 0, client);
+                Status(u32::from(self.memory.write(a.get(0), &rect_bytes(window))))
+            }
+            _ => {
+                static TOLD: std::sync::Mutex<std::collections::BTreeSet<u32>> =
+                    std::sync::Mutex::new(std::collections::BTreeSet::new());
+                if TOLD.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(code) {
+                    let name = crate::wine::two_param(code).unwrap_or("对接表里没有的");
+                    eprintln!("底座还没做 NtUserCallTwoParam 的 {name}（子号 {code}）");
+                }
+                Status::NOT_IMPLEMENTED
+            }
+        }
+    }
+
     /// 文档「GetSysColorBrush」：第几号系统颜色的画刷，答句柄；超范围的答 0（Window/color_N）。GDI 对象表还没放答「还没做」
     fn sys_color_brush(&self, index: i32) -> Status {
         let mut gdi = self.gdi.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -2152,18 +2186,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             Status(0)
         };
 
-        // 能拖大小的、重叠窗口先问最大最小，宽高照答的夹住（文档「WM_GETMINMAXINFO」「MINMAXINFO」）
-        if style & WS_THICKFRAME != 0 || style & (WS_POPUP | WS_CHILD) == 0 {
-            let screen = self.screen.get_or_init(crate::display::screen);
-            let info: Vec<u8> = min_max_info(screen).iter().flat_map(|v| v.to_le_bytes()).collect();
-            let back = self.send_to_procedure(hwnd, WM_GETMINMAXINFO, 0, 0, &info).map(|(_, back)| back);
-            if gone() {
-                return Status(0);
-            }
-            let info = back.filter(|b| b.len() >= 40).unwrap_or(info);
-            let point = |i: usize| i32::from_le_bytes(info[i * 4..i * 4 + 4].try_into().unwrap());
-            cs.cx = cs.cx.min(point(8)).max(point(6)).max(0);
-            cs.cy = cs.cy.min(point(9)).max(point(7)).max(0);
+        // 能拖大小的、重叠窗口先问最大最小，宽高照答的夹住（[`Calls::clamp_size`]）
+        if asks_min_max(style) {
+            let Some((cx, cy)) = self.clamp_size(hwnd, cs.cx, cs.cy) else { return Status(0) };
+            (cs.cx, cs.cy) = (cx, cy);
             let rect = place(&cs);
             self.windows.with(u64::from(hwnd), |w| (w.window, w.client) = (rect, rect));
         }
@@ -2678,12 +2704,24 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         self.send(hwnd, WM_MOVE, 0, low_high(client.left - left, client.top - top)).is_some()
     }
 
-    /// SetWindowPos 的核心（文档「SetWindowPos」「WM_WINDOWPOSCHANGING」「WM_WINDOWPOSCHANGED」）：先问 WM_WINDOWPOSCHANGING，
-    /// 照它带回来的显示；要激活的顶层窗口激活（[`Calls::activate`]）；刚看得见的整个窗口都要画，边框和背景当场画
-    /// （WM_NCPAINT、WM_ERASEBKGND），客户区等 WM_PAINT；最后 WM_WINDOWPOSCHANGED，带上真的位置、大小。
-    /// 次序照真 Windows 的 `Window/show`、`Window/show_detail`。挪位置、改大小、z 序还没做（下一轮和 `Window/resize` 一起做）
+    /// SetWindowPos 的核心（文档「SetWindowPos」「WM_WINDOWPOSCHANGING」「WM_WINDOWPOSCHANGED」，ADR 0233、0259）：
+    /// 1. 先问 WM_WINDOWPOSCHANGING，照它带回来的做。
+    /// 2. 要改大小（没有 SWP_NOSIZE）的能拖大小、重叠窗口问最大最小夹住（`Window/resize` 的 0024）。
+    /// 3. 新的窗口矩形：SWP_NOMOVE 不管 x、y（子窗口的 x、y 从父窗口客户区左上角算），SWP_NOSIZE 不管宽高。
+    ///    大小真变了或者有 SWP_FRAMECHANGED，才问 WM_NCCALCSIZE（文档「SetWindowPos」的 SWP_FRAMECHANGED），
+    ///    带 NCCALCSIZE_PARAMS（新窗口、旧窗口、旧客户区）和 WINDOWPOS，wParam TRUE；不然客户区跟着窗口挪。
+    /// 4. 要显示的显示；要激活的顶层窗口激活（[`Calls::activate`]）。
+    ///    大小、位置都没变、不动 z 序、不显示不隐藏的，到这里就完了，不发 WM_WINDOWPOSCHANGED（`Window/same_size`）。
+    /// 5. 刚看得见、或者看得见时挪了、改了大小，边框和背景当场画（WM_NCPAINT、WM_ERASEBKGND，`Window/move` 只挪也画），
+    ///    客户区等 WM_PAINT。
+    /// 6. Mac 那一半跟着挪、改大小（ADR 0238）。
+    /// 7. 最后 WM_WINDOWPOSCHANGED，带真的位置、大小；客户区大小没变加 SWP_NOCLIENTSIZE、左上角没动加 SWP_NOCLIENTMOVE，
+    ///    DefWindowProc 照这两位发 WM_SIZE、WM_MOVE。
+    ///
+    /// 次序照真 Windows 的 `Window/show`、`Window/show_detail`、`Window/resize`、`Window/same_size`、`Window/move`。z 序、隐藏还没做
     #[allow(clippy::too_many_arguments)]
     fn place(&self, hwnd: u32, after: u64, x: i32, y: i32, cx: i32, cy: i32, flags: u32) {
+        use base_nt::metrics::Rect;
         use base_nt::window::*;
         /// 真 Windows 在刚显示的那次 WM_WINDOWPOSCHANGED 的标志里多给的一位（`Window/show_detail` 的 10001843），文档没写它的意思
         const SHOWN: u32 = 0x1000_0000;
@@ -2691,36 +2729,131 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if flags & SWP_NOSENDCHANGING == 0 {
             self.send_window_pos(WM_WINDOWPOSCHANGING, &mut pos);
         }
+        let Some((style, old_window, old_client, parent)) =
+            self.windows.with(u64::from(hwnd), |w| (w.style, w.window, w.client, w.parent))
+        else {
+            return;
+        };
+        if pos.flags & SWP_NOSIZE == 0 && asks_min_max(style) {
+            let Some((cx, cy)) = self.clamp_size(hwnd, pos.cx, pos.cy) else { return };
+            (pos.cx, pos.cy) = (cx, cy);
+        }
+        let origin = match parent {
+            0 => (0, 0),
+            parent => self.windows.with(u64::from(parent), |p| (p.client.left, p.client.top)).unwrap_or((0, 0)),
+        };
+        let (left, top) = if pos.flags & SWP_NOMOVE == 0 {
+            (origin.0 + pos.x, origin.1 + pos.y)
+        } else {
+            (old_window.left, old_window.top)
+        };
+        let (width, height) =
+            if pos.flags & SWP_NOSIZE == 0 { (pos.cx, pos.cy) } else { (old_window.width(), old_window.height()) };
+        let window = Rect { left, top, right: left + width, bottom: top + height };
+        let resized = (width, height) != (old_window.width(), old_window.height());
+        let moved = (left, top) != (old_window.left, old_window.top);
+        // 什么也没变（`Window/same_size`：问过最大最小就没了，没有 WM_WINDOWPOSCHANGED）
+        let changes = SWP_SHOWWINDOW | SWP_HIDEWINDOW | SWP_FRAMECHANGED;
+        if !resized && !moved && pos.flags & SWP_NOZORDER != 0 && pos.flags & changes == 0 {
+            if pos.flags & SWP_NOACTIVATE == 0 && style & WS_CHILD == 0 {
+                self.activate(hwnd);
+            }
+            return;
+        }
+        let client = if resized || pos.flags & SWP_FRAMECHANGED != 0 {
+            // NCCALCSIZE_PARAMS：三个矩形、指着 WINDOWPOS 的指针（user32 收到后指到紧跟着的那一份，Wine 的 `unpack_message`）
+            let mut params = Vec::with_capacity(48 + 8 + WINDOW_POS_SIZE);
+            for rect in [window, old_window, old_client] {
+                params.extend_from_slice(&rect_bytes(rect));
+            }
+            params.extend_from_slice(&[0u8; 8]);
+            params.extend_from_slice(&pos.to_bytes());
+            let back = self.send_to_procedure(hwnd, WM_NCCALCSIZE, 1, 0, &params).map(|(_, back)| back);
+            back.as_deref().and_then(rect_from).unwrap_or(window)
+        } else {
+            let (dx, dy) = (left - old_window.left, top - old_window.top);
+            Rect {
+                left: old_client.left + dx,
+                top: old_client.top + dy,
+                right: old_client.right + dx,
+                bottom: old_client.bottom + dy,
+            }
+        };
         let show = pos.flags & SWP_SHOWWINDOW != 0;
-        let Some((shown, child)) = self.windows.with(u64::from(hwnd), |w| {
+        let Some((shown, visible, child)) = self.windows.with(u64::from(hwnd), |w| {
+            (w.window, w.client) = (window, client);
             let shown = show && w.style & WS_VISIBLE == 0;
             if shown {
                 w.style |= WS_VISIBLE;
+            }
+            let visible = w.style & WS_VISIBLE != 0;
+            if shown || (visible && (resized || moved)) {
                 w.paint = true;
             }
-            (shown, w.style & WS_CHILD != 0)
+            (shown, visible, w.style & WS_CHILD != 0)
         }) else {
             return;
         };
         if pos.flags & SWP_NOACTIVATE == 0 && !child {
             self.activate(hwnd);
         }
-        if shown && pos.flags & SWP_NOREDRAW == 0 {
+        if (shown || (visible && (resized || moved))) && pos.flags & SWP_NOREDRAW == 0 {
             // 整个窗口都要画：边框（wParam 1 是整个窗口，文档「WM_NCPAINT」）、背景（DC 还没做，先给 0），客户区等 UpdateWindow
             if self.send(hwnd, WM_NCPAINT, 1, 0).is_none() || self.send(hwnd, WM_ERASEBKGND, 0, 0).is_none() {
                 return;
             }
         }
+        if (window != old_window || client != old_client) && !child {
+            let cocoa = self.cocoa.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(&hwnd).cloned();
+            if let Some(mac) = cocoa {
+                mac.place(client.left, client.top, client.width(), client.height());
+            }
+        }
         let Some(window) = self.windows.with(u64::from(hwnd), |w| w.window) else { return };
-        pos.x = window.left;
-        pos.y = window.top;
+        pos.x = window.left - origin.0;
+        pos.y = window.top - origin.1;
         pos.cx = window.width();
         pos.cy = window.height();
-        pos.flags |= SWP_NOCLIENTSIZE | SWP_NOCLIENTMOVE;
+        if (client.width(), client.height()) == (old_client.width(), old_client.height()) {
+            pos.flags |= SWP_NOCLIENTSIZE;
+        }
+        if (client.left, client.top) == (old_client.left, old_client.top) {
+            pos.flags |= SWP_NOCLIENTMOVE;
+        }
         if shown {
             pos.flags |= SHOWN;
         }
         self.send_window_pos(WM_WINDOWPOSCHANGED, &mut pos);
+    }
+
+    /// 文档「WM_GETMINMAXINFO」「MINMAXINFO」：问窗口过程最大最小，宽高照答的夹住。窗口没了答 None
+    fn clamp_size(&self, hwnd: u32, cx: i32, cy: i32) -> Option<(i32, i32)> {
+        let screen = self.screen.get_or_init(crate::display::screen);
+        let info: Vec<u8> = base_nt::window::min_max_info(screen).iter().flat_map(|v| v.to_le_bytes()).collect();
+        let back = self.send_to_procedure(hwnd, base_nt::window::WM_GETMINMAXINFO, 0, 0, &info).map(|(_, back)| back);
+        self.windows.full(u64::from(hwnd))?;
+        let info = back.filter(|b| b.len() >= 40).unwrap_or(info);
+        let point = |i: usize| i32::from_le_bytes(info[i * 4..i * 4 + 4].try_into().unwrap());
+        Some((cx.min(point(8)).max(point(6)).max(0), cy.min(point(9)).max(point(7)).max(0)))
+    }
+
+    /// `NtUserSetWindowPos(窗口, 放在谁后面, x, y, 宽, 高, 标志)`（文档「SetWindowPos」，ADR 0259）：这条线程的窗口照
+    /// [`Calls::place`] 挪、改大小，答 TRUE；窗口不在答 FALSE、错误码 1400。别的线程的窗口要把消息送过去，还没做
+    fn set_window_pos(&self, a: &Arguments) -> Status {
+        const ERROR_INVALID_WINDOW_HANDLE: u32 = 1400;
+        if !self.wine_checked.load(Ordering::Relaxed) {
+            return Status::NOT_IMPLEMENTED;
+        }
+        let Some((full, thread)) = self.windows.full(a.get(0)).zip(self.windows.with(a.get(0), |w| w.thread)) else {
+            self.set_last_error(ERROR_INVALID_WINDOW_HANDLE);
+            return Status(0);
+        };
+        if thread != Self::thread_id() {
+            return Status::NOT_IMPLEMENTED;
+        }
+        let int = |i: usize| a.get(i) as u32 as i32;
+        self.place(full, a.get(1), int(2), int(3), int(4), int(5), a.get(6) as u32);
+        Status(1)
     }
 
     /// 激活一个顶层窗口（文档「SetActiveWindow」「SetForegroundWindow」「WM_ACTIVATEAPP」「WM_NCACTIVATE」「WM_ACTIVATE」）：

@@ -443,6 +443,13 @@
     照美式布局、没有按住的键把按下的键换成 WM_CHAR 投进队列。小游戏 36 → 39 / 47，别的都不变。认不得的 `NtUserMessageCall` 种类现在每种说一次
     （`try.sh` 结尾也列出来）。**下一轮**：窗口客户区（`AdjustWindowRectEx` 算出的窗口建出来客户区 304×201，真 Windows 320×240）和
     `NtUserSetWindowPos`（改大小没有 WM_SIZE），第一条命令：`KEAINIE_BASE_RT=$S/rt-0013 CARGO_TARGET_DIR=$S/base-target TMPDIR=$S tools/base-round/try.sh <只建窗口、打 AdjustWindowRectEx 和客户区的小程序>`。
+    **这组第三轮：窗口改大小、挪位置**（[ADR 0259](adr/0259-window-rect-and-set-window-pos.md)）：`AdjustWindowRectEx` 走
+    `NtUserCallTwoParam` 的 AdjustWindowRect 子号（子号表进 `wine.rs`），`window_rect` 和 `client_rect` 正好反过来；`NtUserSetWindowPos`
+    接到 `place`，照真 Windows 的 `Window/resize`、新题 `Window/same_size`（大小没变：问过最大最小就没了）、`Window/move`（只挪也重画边框背景）。
+    Mac 窗口跟着走。小游戏 39 → 43 / 47，开窗口 208 / 241 → 214 / 246，别的不变。这组 3 轮底座做完，**下一轮是主线轮**：搬 paths.rs 的字，
+    第一条命令：`python3 -I tools/locale-move/move.py ~/Desktop/codex-沟通桥/研究成果/Codex/成品/T-270/core-paths.tsv paths.rs`。
+    之后的底座组从小游戏剩下的往下：原始输入（`NtUserRegisterRawInputDevices`）、WASAPI（MMDevAPI 的类）、XAudio2 以后退出码 5；
+    WM_NCPAINT 的区域、WM_ERASEBKGND 的 DC 要等区域和 DC。
     主线轮把 regfile 读文件出错的 6 句搬进了语言文件（ADR 0213 第十八轮，`core.regfile.error.*`，`read_file_with`、`parse_with`）：英文系统下坏的 .reg 报英文，中文和以前一字不差。新一组底座第一轮修了 Codex T-290 挑出的三处（ADR 0249「后来」：先删再清「正在删」、按名字找的前后看 `GONE`；带 FILE_DELETE_ON_CLOSE 的关了等别的打开；照 POSIX 删记在文件上）：整卷 1876 / 1937、按调用 60 / 69，share_all_delete_on_close 对了。第二轮见下一条。
     主线轮搬了运行日志的最后一行和开头的启动记录（ADR 0213 第十五、十六轮）：英文系统下标签和设置那一行都是英文，中文和以前一字不差；两头的框「==== Keainie 启动记录 ====」「==== 下面是程序的输出 ====」不翻，诊断按它们找，新旧日志都认得。主线轮做了注册表预览（ADR 0213 第十七轮）：提醒先按类别去重（`regfile::Risk`，十四类），再搬 30 个键，英文里没有中文了；下一个主线轮搬 regfile 读文件出错的那几句。这一组的主线轮做完了，下一轮回到底座（上面「下一组底座」第一轮）。
     三角形怎么跑：`mkdir -p tri && cp triangle.exe tri/ && ln -s ~/.keainie/components/keainie-dxmt-v0.81-k1/x86_64-windows/{d3d11,dxgi,winemetal}.dll tri/`，
@@ -598,9 +605,10 @@
 
 | 难点 | 卡在哪 | 排除了什么 | 下一步 |
 |---|---|---|---|
+| TranslateMessage 只有美式布局（2026-12-14，ADR 0258 的已知限制；顾问提醒） | `base_nt::keyboard::us_character` 写死美式、没有按住的键：法式、德式这些键盘的人打字会出错字（比如法式 AZERTY 按 A 的位置得到 q） | 排除了照 Windows 的布局表自己抄一份（要的是用户 Mac 上正在用的那个） | 接 Mac 键盘输入时一起做：照 Mac 当前的输入源换字（Carbon 公开的 `TISCopyCurrentKeyboardLayoutInputSource` 加 `UCKeyTranslate`），和中文输入法那条主线一起；按键状态（Shift、Caps Lock）同时做 |
 | 真 Windows 2025 的 32 位：硬链接出错时 IO_STATUS_BLOCK 一遍写一遍没写（2026-12-14，ADR 0257 那一轮） | 运行 49420606590：`link_exists`、`link_open_target_replace`、`link_self`、`link2_ex_*` 等 7 道，第一遍 `set=C0000035:C0000035:0`，第二遍 `C0000035:A5A5A5A5:a5a5`；ADR 0254、0256 那几次 2022、2025 的 64、32 位都是写了。和下面「2025 上 NtReadFile 一遍写一遍没写」像是同一类 | 排除了题本身（同一个 exe、同一台机器的两遍） | 再碰到就数一数 2025 上各题写和不写的比例；考卷照写了的答（2022 一直写），底座不改 |
 | ~~小游戏题：投给自己的按键、鼠标消息窗口过程收不到~~（2026-12-14，ADR 0257；**ADR 0258 解决**） | `PostMessageW` 进了队列、`PeekMessageW` 取得到，窗口过程没被调 | 排除了投递本身 | 解决：DispatchMessageW 问的是 `NtUserMessageCall` 的 0x3001（取派发参数），照 `win_proc_params` 摆好；TranslateMessage 照美式布局换 WM_CHAR |
-| 小游戏题：改窗口大小没反应、客户区算小了（2026-12-14，ADR 0257） | `NtUserSetWindowPos` 没做，没有 `WM_SIZE`、交换链缓冲不变；`AdjustWindowRectEx` 算出的窗口建出来客户区 304×201（真 Windows 320×240） | — | 先查 `AdjustWindowRectEx` 走哪条（运行时 user32 自己算还是问底座），和底座的 `client_rect` 对一下边框；再把 ShowWindow 用的 `place` 接到 `NtUserSetWindowPos` |
+| ~~小游戏题：改窗口大小没反应、客户区算小了~~（2026-12-14，ADR 0257；**ADR 0259 解决**） | `NtUserSetWindowPos` 没做；`AdjustWindowRectEx` 走 `NtUserCallTwoParam` 的 AdjustWindowRect 子号，底座没做，矩形原样 | — | 解决：子号表进对接表，`window_rect` 和 `client_rect` 反过来；`place` 照真 Windows 的改大小、大小没变、只挪三种发消息 |
 | 小游戏题：XAudio2 建好以后进程退出码 5（2026-12-14，ADR 0257） | `xaudio2_create 0` 之后没有下一行，err 里没有说明；之前 WASAPI 的枚举器 80040154（类没注册） | — | `KEAINIE_BASE_VERBOSE=1` 跑声音那一段，看退出在哪个 dll；先让 MMDevAPI 的类能建（注册表的 CLSID） |
 | 真 Windows 上一道老题两遍答得不一样（2026-12-14） | 运行 49405536139 的 2025 64 位：`NtReadFile/no_position_at_offset` 一遍 00000103 一遍 0、`NtReadFile/empty_file` 一遍写了 IO_STATUS_BLOCK 一遍没写，「各运行两遍」那一步红，那次的新答案不能用 | 不是第五十五批的题，也不是底座的问题 | 多数时候两遍一样；再碰到两次就把这两道挪进「两遍可以不一样」的名单（answers.yml），或者改成等它真的做完再看 |
 | unix 库调用（DXMT 这类）的次数数不出来 | Wine 的跟踪只有系统调用和 wineserver 请求，没有 unix 库调用 | — | 写自己的入口时自带计数 |
@@ -683,6 +691,13 @@
 - 2026-12-14 派发那轮（底座，ADR 0258）：找 DispatchMessageW 问的是哪种 `NtUserMessageCall` 靠临时加打印、编、跑、再删。
   现在底座碰到认不得的种类每种说一次「底座还没做这种 NtUserMessageCall」，`try.sh` 结尾一起列；`round.sh` 开头先 `cargo fmt --all`
   （这一轮和上一轮都是跑完一整轮才在静态检查里发现没排版）。
+- 2026-12-15 窗口改大小那轮（底座，ADR 0259）：写测试时才发现「大小没变」「只挪」两种手上没有真 Windows 的答案，照 Wine 写的
+  两种都和真 Windows 不一样（大小没变不发 CHANGED、只挪也重画）。改流程：写测试前先列这一轮要靠的行为和各自的依据（文档哪一节、哪道实测题），
+  没有的当场加题推 `answers-probe`，和实现并行（这一轮两题约 20 分钟，没耽误）。从日志取探路题的答案用 sed 切错过（答案里有 tab），
+  新加 `tools/base-round/take-section.py <运行号> <段名>`：两版各存一份，列出和存的、两版之间不一样的。
+- **五轮复盘**（硬链接第二批、env.rs 搬字、小游戏题、派发、改窗口大小）：① 换了更像游戏的靶子以后，底座每轮都有看得见的进展
+  （小游戏 20 → 36 → 39 → 43），一轮约 1 小时；② 慢在两处：跑完一整轮才发现没排版、clippy 的文档格式（各浪费一次整轮，round.sh 已先排版），
+  和行为没实测就写；③ 下次看：每轮整轮检查跑几次（目标 1 次），出题和实现是不是并行。
 
 ## 每轮规矩
 - 每轮开头先看上一次推送的 CI：`gh run list -b main -L 3`，ci、smoke 红的先修再干新活（顾问 2026-12-14：ci 红了 30 来个提交没人发现，ADR 0235「后来」）；没分到机器的由 `requeue.yml` 自动再排（ADR 0031「后来」），answers-probe 分支探题时的红不用管。

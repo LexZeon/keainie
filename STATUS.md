@@ -390,3 +390,4 @@
 | 2026-12-14 | 主线：环境配置出错的 14 句搬进语言文件（env::Words）；新工具 locale-move/move.py，T-270 还剩 35 个键 | [ADR 0213](docs/adr/0213-ui-text-in-replaceable-language-files.md) |
 | 2026-12-14 | 底座：小游戏题当新靶子（game.c 八段）；设 KEAINIE_USERNAME、先建好游戏存档的用户文件夹，小游戏 20 → 36 / 47 | [ADR 0257](docs/adr/0257-game-probe-and-user-folders.md) |
 | 2026-12-14 | 底座：投给自己的按键、鼠标送到窗口过程（取派发参数 0x3001、TranslateMessage 换 WM_CHAR），小游戏 36 → 39 / 47 | [ADR 0258](docs/adr/0258-dispatch-and-translate.md) |
+| 2026-12-14 | 底座：窗口改大小、挪位置（AdjustWindowRectEx 走 NtUserCallTwoParam、SetWindowPos 照真 Windows 三种），小游戏 39 → 43 / 47 | [ADR 0259](docs/adr/0259-window-rect-and-set-window-pos.md) |

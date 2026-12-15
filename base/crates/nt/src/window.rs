@@ -389,8 +389,8 @@ impl Input {
     }
 }
 
-/// 默认的非客户区处理：窗口矩形 `window` 换成客户区（见模块说明）。边框比窗口还大时客户区是空的
-pub fn client_rect(style: u32, ex_style: u32, window: Rect) -> Rect {
+/// 非客户区有多宽（见模块说明）：左右各几、上下各几、标题栏多高
+fn frame(style: u32, ex_style: u32) -> (i32, i32, i32) {
     let metric = |index| system_metric(index, &Screen::FALLBACK);
     let (mut x, mut y) = if style & WS_THICKFRAME != 0 {
         (metric(32), metric(33))
@@ -410,9 +410,33 @@ pub fn client_rect(style: u32, ex_style: u32, window: Rect) -> Rect {
         true => metric(4),
         false => 0,
     };
+    (x, y, caption)
+}
+
+/// 建窗口、改大小时问不问最大最小（文档「WM_GETMINMAXINFO」）：能拖大小的、重叠窗口（不是弹出、不是子窗口）问
+pub fn asks_min_max(style: u32) -> bool {
+    style & WS_THICKFRAME != 0 || style & (WS_POPUP | WS_CHILD) == 0
+}
+
+/// 默认的非客户区处理：窗口矩形 `window` 换成客户区（见模块说明）。边框比窗口还大时客户区是空的
+pub fn client_rect(style: u32, ex_style: u32, window: Rect) -> Rect {
+    let (x, y, caption) = frame(style, ex_style);
     let left = window.left + x;
     let top = window.top + y + caption;
     Rect { left, top, right: (window.right - x).max(left), bottom: (window.bottom - y).max(top) }
+}
+
+/// 文档「AdjustWindowRectEx」（ADR 0259）：想要客户区 `client`，窗口矩形要多大，和 [`client_rect`] 正好反过来；
+/// 有菜单（`menu`）的上边再加一行菜单（SM_CYMENU，文档说不算菜单折行）
+pub fn window_rect(style: u32, ex_style: u32, menu: bool, client: Rect) -> Rect {
+    let (x, y, caption) = frame(style, ex_style);
+    let bar = if menu { system_metric(15, &Screen::FALLBACK) } else { 0 };
+    Rect {
+        left: client.left - x,
+        top: client.top - y - caption - bar,
+        right: client.right + x,
+        bottom: client.bottom + y,
+    }
 }
 
 #[cfg(test)]
@@ -503,5 +527,32 @@ mod tests {
         let tiny = Rect { left: 0, top: 0, right: 4, bottom: 4 };
         let client = client_rect(WS_OVERLAPPEDWINDOW, 0, tiny);
         assert_eq!((client.width(), client.height()), (0, 0));
+    }
+
+    /// 文档「AdjustWindowRectEx」（ADR 0259）：给想要的客户区，答窗口矩形，和 [`client_rect`] 正好反过来。
+    /// 真 Windows 2022、2025：照它算出 320×240 客户区的 WS_OVERLAPPEDWINDOW 窗口，建出来客户区就是 320×240（小游戏题 `Game/window`）
+    #[test]
+    fn window_rect_is_the_inverse_of_client_rect() {
+        let client = Rect { left: 0, top: 0, right: 320, bottom: 240 };
+        assert_eq!(
+            window_rect(WS_OVERLAPPEDWINDOW, 0, false, client),
+            Rect { left: -8, top: -31, right: 328, bottom: 248 }
+        );
+        for (style, ex_style) in [
+            (WS_OVERLAPPEDWINDOW, 0),
+            (WS_POPUP, 0),
+            (WS_CAPTION, 0),
+            (WS_THICKFRAME, 0),
+            (WS_BORDER, WS_EX_CLIENTEDGE),
+            (WS_CAPTION, WS_EX_TOOLWINDOW | WS_EX_DLGMODALFRAME),
+        ] {
+            let window = window_rect(style, ex_style, false, client);
+            assert_eq!(client_rect(style, ex_style, window), client, "{style:#x} {ex_style:#x}");
+        }
+        // 有菜单的上边再加一行菜单（SM_CYMENU）；客户区换算还不算菜单，所以只比高
+        let with_menu = window_rect(WS_OVERLAPPEDWINDOW, 0, true, client);
+        let without = window_rect(WS_OVERLAPPEDWINDOW, 0, false, client);
+        assert_eq!(without.top - with_menu.top, system_metric(15, &Screen::FALLBACK));
+        assert_eq!((with_menu.left, with_menu.right, with_menu.bottom), (without.left, without.right, without.bottom));
     }
 }

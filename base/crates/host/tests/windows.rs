@@ -29,6 +29,7 @@ const SHOW: u32 = 0x66;
 const REDRAW: u32 = 0x67;
 const FOREGROUND: u32 = 0x68;
 const THREAD_STATE: u32 = 0x69;
+const SET_POS: u32 = 0x6a;
 const NOT_IMPLEMENTED: u32 = 0xC000_0002;
 
 const WS_OVERLAPPEDWINDOW: u64 = 0x00CF_0000;
@@ -233,6 +234,7 @@ fn names() -> std::collections::BTreeMap<u32, String> {
         (REDRAW, "NtUserRedrawWindow"),
         (FOREGROUND, "NtUserGetForegroundWindow"),
         (THREAD_STATE, "NtUserGetThreadState"),
+        (SET_POS, "NtUserSetWindowPos"),
     ]
     .into_iter()
     .map(|(n, s)| (n, s.to_string()))
@@ -246,6 +248,7 @@ struct Probe {
     create_stub: u64,
     show_stub: u64,
     redraw_stub: u64,
+    set_pos_stub: u64,
     teb: Box<[u64; 0x200]>,
     nt: Arc<NtThread>,
     class: Text,
@@ -255,7 +258,7 @@ impl Probe {
     fn new() -> Probe {
         let calls = calls();
         calls.set_wine_checked(true);
-        let stubs = stubs(&[CREATE, RETURN, MESSAGE, SHOW, REDRAW]);
+        let stubs = stubs(&[CREATE, RETURN, MESSAGE, SHOW, REDRAW, SET_POS]);
         KEAINIE_WINDOW_RETURN.store(stubs[1], Ordering::Relaxed);
         MESSAGE_STUB.store(stubs[2], Ordering::Relaxed);
         let mut process = Process::new(calls.clone().by_number(names())).unwrap();
@@ -263,9 +266,9 @@ impl Probe {
         let teb = Box::new([0u64; 0x200]);
         let nt = Arc::new(NtThread::new(0));
         nt.set_teb(teb.as_ptr() as u64);
-        let (create_stub, show_stub, redraw_stub) = (stubs[0], stubs[3], stubs[4]);
-        let probe =
-            Probe { calls, process, create_stub, show_stub, redraw_stub, teb, nt, class: text("KeainieWindowProbe") };
+        let (create_stub, show_stub, redraw_stub, set_pos_stub) = (stubs[0], stubs[3], stubs[4], stubs[5]);
+        let class = text("KeainieWindowProbe");
+        let probe = Probe { calls, process, create_stub, show_stub, redraw_stub, set_pos_stub, teb, nt, class };
         // 文档「WNDCLASSEXW」：cbSize 80、窗口过程、实例
         let mut wc = [0u8; 80];
         wc[0..4].copy_from_slice(&80u32.to_le_bytes());
@@ -336,6 +339,19 @@ impl Probe {
         let call: Call = unsafe { std::mem::transmute(stub) };
         let [a, b, c, d] = arguments;
         thread.windows(|| call(a, b, c, d)) as u32
+    }
+
+    /// 从 Windows 那一侧 SetWindowPos：窗口、放在谁后面、x、y、宽、高、标志（Wine 的 `NtUserSetWindowPos`）
+    #[allow(clippy::too_many_arguments)]
+    fn set_pos(&self, hwnd: u32, after: u64, x: i32, y: i32, cx: i32, cy: i32, flags: u32) -> u32 {
+        COUNT.store(0, Ordering::Relaxed);
+        let _in = self.nt.enter();
+        let thread = Thread::new(&self.process).unwrap();
+        type Call = extern "win64" fn(u64, u64, u64, u64, u64, u64, u64) -> u64;
+        // 安全：入口是和 ntdll.dll 一样的那段
+        let call: Call = unsafe { std::mem::transmute(self.set_pos_stub) };
+        let [x, y, cx, cy] = [x, y, cx, cy].map(|v| v as u32 as u64);
+        thread.windows(|| call(u64::from(hwnd), after, x, y, cx, cy, u64::from(flags))) as u32
     }
 
     /// 窗口过程看到的：消息、wParam、lParam（WINDOWPOS 的记标志）
@@ -565,6 +581,71 @@ fn showing_a_window_activates_and_focuses_it() {
     // 已经看得见：答 1，什么也不发
     assert_eq!(probe.call(probe.show_stub, [u64::from(hwnd), u64::from(SW_SHOWNORMAL), 0, 0]), 1);
     assert!(probe.messages().is_empty());
+}
+
+/// 文档「SetWindowPos」「WM_GETMINMAXINFO」「WM_NCCALCSIZE」「NCCALCSIZE_PARAMS」「WM_WINDOWPOSCHANGED」（ADR 0259）。
+/// 真 Windows 2022、2025 的 `Window/resize`：显示着的 320×240 窗口改成 400×300（SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE）：
+/// WM_WINDOWPOSCHANGING（0016，0,0 400×300）、WM_GETMINMAXINFO、WM_NCCALCSIZE（改大小时 wParam TRUE，文档「NCCALCSIZE_PARAMS」）、
+/// WM_NCPAINT、WM_ERASEBKGND、WM_WINDOWPOSCHANGED（1016：客户区左上角没动，100,100 400×300）、DefWindowProc 发 WM_SIZE(0, 384×261)，
+/// 没有 WM_MOVE；之后客户区 384×261、窗口 400×300（`Window/after_resize`）。大小没变、只挪的照 `Window/same_size`、`Window/move`。
+/// 窗口不在答 0、错误码 1400
+#[test]
+fn set_window_pos_resizes() {
+    use base_nt::window::*;
+    let _serial = one_at_a_time();
+    reset_answers();
+    let probe = Probe::new();
+    let hwnd = probe.create(WS_OVERLAPPEDWINDOW, [100, 100, 320, 240], 0);
+    assert_eq!(probe.call(probe.show_stub, [u64::from(hwnd), u64::from(SW_SHOWNORMAL), 0, 0]), 0);
+    let flags = SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE;
+    assert_eq!(probe.set_pos(hwnd, 0, 0, 0, 400, 300, flags), 1);
+    let messages = probe.messages();
+    let numbers: Vec<u32> = messages.iter().map(|m| m.0).collect();
+    assert_eq!(
+        numbers,
+        vec![
+            WM_WINDOWPOSCHANGING,
+            WM_GETMINMAXINFO,
+            WM_NCCALCSIZE,
+            WM_NCPAINT,
+            WM_ERASEBKGND,
+            WM_WINDOWPOSCHANGED,
+            WM_SIZE
+        ]
+    );
+    assert_eq!(messages[0].2, 0x0016);
+    assert_eq!(messages[2].1, 1, "改大小时 WM_NCCALCSIZE 带 NCCALCSIZE_PARAMS");
+    assert_eq!(messages[5].2, 0x1016);
+    assert_eq!(messages[6], (WM_SIZE, 0, 384 | 261 << 16));
+    let placed: Vec<i64> = PLACED.iter().map(|p| p.load(Ordering::Relaxed)).collect();
+    assert_eq!(placed, vec![100, 100, 400, 300]);
+    assert_eq!(probe.rect(hwnd, wine::CALL_HWND_PARAM_GET_CLIENT_RECT), Some([0, 0, 384, 261]));
+    assert_eq!(probe.rect(hwnd, wine::CALL_HWND_PARAM_GET_WINDOW_RECT), Some([100, 100, 500, 400]));
+    assert_eq!(probe.ask(THREAD_STATE, &[u64::from(wine::THREAD_STATE_ACTIVE_WINDOW)]), hwnd);
+
+    // 大小没变（`Window/same_size`）：问过最大最小就没了，没有 WM_WINDOWPOSCHANGED
+    assert_eq!(probe.set_pos(hwnd, 0, 0, 0, 400, 300, flags), 1);
+    assert_eq!(probe.messages().iter().map(|m| m.0).collect::<Vec<_>>(), vec![WM_WINDOWPOSCHANGING, WM_GETMINMAXINFO]);
+
+    // 只挪不改大小（`Window/move`）：不问最大最小、不算客户区，边框背景照样重画，CHANGED 0815、WM_MOVE 客户区左上角
+    let flags = SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE;
+    assert_eq!(probe.set_pos(hwnd, 0, 150, 120, 0, 0, flags), 1);
+    let messages = probe.messages();
+    assert_eq!(
+        messages.iter().map(|m| m.0).collect::<Vec<_>>(),
+        vec![WM_WINDOWPOSCHANGING, WM_NCPAINT, WM_ERASEBKGND, WM_WINDOWPOSCHANGED, WM_MOVE]
+    );
+    assert_eq!(messages[0].2, 0x0015);
+    assert_eq!(messages[3].2, 0x0815);
+    assert_eq!(messages[4], (WM_MOVE, 0, 158 | 151 << 16));
+    let placed: Vec<i64> = PLACED.iter().map(|p| p.load(Ordering::Relaxed)).collect();
+    assert_eq!(placed, vec![150, 120, 400, 300]);
+    assert_eq!(probe.rect(hwnd, wine::CALL_HWND_PARAM_GET_WINDOW_RECT), Some([150, 120, 550, 420]));
+    assert_eq!(probe.rect(hwnd, wine::CALL_HWND_PARAM_GET_CLIENT_RECT), Some([0, 0, 384, 261]));
+
+    // 窗口不在
+    assert_eq!(probe.set_pos(0x7777, 0, 0, 0, 400, 300, flags), 0);
+    assert_eq!(probe.last_error(), 1400);
 }
 
 /// SW_SHOWNA 只显示、不激活：没有激活和焦点那一串（文档「ShowWindow」）；看不见的窗口 UpdateWindow 什么也不发

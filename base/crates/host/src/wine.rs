@@ -11,7 +11,7 @@
 //!    Wine 在中间加一项后面的号全挪，系统调用的编号和名字可以一个不变（顾问审 a0f0648 指出）；枚举在 Wine 版本之间变，版本串一起比。
 //!    对不上就明说，这些子号一律答「还没做」，不照旧的号悄悄答错。
 //!    剩下没防住的：同一个 Wine 版本上发行方（CodeWeavers 这些）自己改了枚举。Keainie 的运行时是照固定的源码包编的，
-//!    **换源码包时**先拿新的 `include/ntuser.h` 对一遍 [`ONE_PARAM`]，再改 [`VERSION`]、[`WINE_BUILD`]、[`WIN32U_FINGERPRINT`]。
+//!    **换源码包时**先拿新的 `include/ntuser.h` 对一遍 [`ONE_PARAM`]、[`TWO_PARAM`]，再改 [`VERSION`]、[`WINE_BUILD`]、[`WIN32U_FINGERPRINT`]。
 //! 3. 题照旧从程序看得见的那一层问（GetSystemMetrics 这些，`tools/nt-answers/window.c`），不问这些子号。
 //!
 //! GDI 对象表也在这里（ADR 0224，顾问提醒）：借来的 gdi32 从 PEB 的 GdiSharedHandleTable 直接读表认对象
@@ -48,6 +48,23 @@ pub const ONE_PARAM: [&str; 16] = [
     "GetAsyncKeyboardState",
     "GetDeskPattern",
 ];
+
+/// `NtUserCallTwoParam` 的子号（第三个参数），照 `include/ntuser.h:1230-1238` 的次序，0 起
+pub const TWO_PARAM: [&str; 9] = [
+    "GetDialogProc",
+    "GetMenuInfo",
+    "GetMonitorInfo",
+    "GetSystemMetricsForDpi",
+    "MonitorFromRect",
+    "SetIconParam",
+    "SetIMECompositionRect",
+    "AdjustWindowRect",
+    "GetVirtualScreenRect",
+];
+
+/// `NtUserCallTwoParam` 的 AdjustWindowRect：第一个参数是 RECT 的地址（客户区进、窗口矩形出），第二个指着
+/// `struct adjust_window_rect_params`（0 样式、4 扩展样式、8 有没有菜单、0xc DPI，各 4 字节），答 BOOL
+pub const TWO_PARAM_ADJUST_WINDOW_RECT: u32 = 7;
 
 /// `NtUserCallOneParam` 的 GetSysColor（参数是 COLOR_ 的号，答的是 COLORREF 本身）
 pub const ONE_PARAM_GET_SYS_COLOR: u32 = 6;
@@ -345,6 +362,11 @@ pub fn one_param(code: u32) -> Option<&'static str> {
     ONE_PARAM.get(code as usize).copied()
 }
 
+/// `NtUserCallTwoParam` 第几号子号的名字（[`TWO_PARAM`]）
+pub fn two_param(code: u32) -> Option<&'static str> {
+    TWO_PARAM.get(code as usize).copied()
+}
+
 /// 系统调用表的指纹：按编号排好的「编号 名字」一行一行，FNV-1a 64 位。
 /// 只看编号和名字（Wine 换一版，加了、删了、挪了调用，编号就变），不看文件的字节（同一份源码不同人编出来的字节不一样）
 pub fn fingerprint<'a>(calls: impl IntoIterator<Item = (u32, &'a str)>) -> u64 {
@@ -465,5 +487,12 @@ mod tests {
         assert_eq!(one_param(ONE_PARAM_GET_SYS_COLOR), Some("GetSysColor"));
         assert_eq!(one_param(0), Some("CreateCursorIcon"));
         assert_eq!(one_param(16), None);
+    }
+
+    #[test]
+    fn two_param_names_follow_the_header() {
+        assert_eq!(two_param(TWO_PARAM_ADJUST_WINDOW_RECT), Some("AdjustWindowRect"));
+        assert_eq!(two_param(0), Some("GetDialogProc"));
+        assert_eq!(two_param(9), None);
     }
 }

@@ -437,6 +437,13 @@ int main(void)
     SetWindowPos(main_window, NULL, 0, 0, 400, 300, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
     phase("resize");
     where("after_resize");
+    /* 大小没变（ADR 0259）：还问不问最大最小、算不算客户区、标志里多不多 SWP_NOSIZE */
+    SetWindowPos(main_window, NULL, 0, 0, 400, 300, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+    phase("same_size");
+    /* 只挪不改大小（ADR 0259）：问不问最大最小、算不算客户区，WM_MOVE 带什么 */
+    SetWindowPos(main_window, NULL, 150, 120, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+    phase("move");
+    where("after_move");
     DestroyWindow(main_window);
     phase("destroy");
     printf("Window/after_destroy\talive=%d\n", IsWindow(main_window) != 0);

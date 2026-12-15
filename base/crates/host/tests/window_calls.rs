@@ -130,3 +130,31 @@ fn translate_posts_the_character() {
     assert_eq!(ask(&calls, "NtUserTranslateMessage", &[mouse.as_ptr() as u64, 0]), 0);
     assert_eq!(peek(&mut got), 0);
 }
+
+/// 文档「AdjustWindowRectEx」（ADR 0259）：运行时的 user32 经 `NtUserCallTwoParam` 的 AdjustWindowRect 子号问
+/// （矩形放哪、`struct adjust_window_rect_params` 样式、扩展样式、菜单、DPI），底座改好矩形答 TRUE。
+/// 真 Windows：WS_OVERLAPPEDWINDOW 想要 320×240 的客户区，窗口是 (-8,-31)-(328,248)，建出来客户区正好 320×240（小游戏题 `Game/window`）
+#[test]
+fn adjust_window_rect_adds_the_frame() {
+    let calls = calls();
+    calls.set_wine_checked(true);
+    let mut rect = [0i32, 0, 320, 240];
+    let params = [0x00CF_0000u32, 0, 0, 96];
+    let code = u64::from(base_host::wine::TWO_PARAM_ADJUST_WINDOW_RECT);
+    let answer = ask(&calls, "NtUserCallTwoParam", &[rect.as_mut_ptr() as u64, params.as_ptr() as u64, code]);
+    assert_eq!(answer, 1);
+    assert_eq!(rect, [-8, -31, 328, 248]);
+    // 带菜单：上边再加一行菜单
+    let mut rect = [0i32, 0, 320, 240];
+    let params = [0x00CF_0000u32, 0, 1, 96];
+    assert_eq!(ask(&calls, "NtUserCallTwoParam", &[rect.as_mut_ptr() as u64, params.as_ptr() as u64, code]), 1);
+    assert!(rect[1] < -31);
+    // 没核过版本的 win32u：子号对不上就不答
+    let unchecked = waits::calls();
+    let mut rect = [0i32, 0, 320, 240];
+    assert_eq!(
+        ask(&unchecked, "NtUserCallTwoParam", &[rect.as_mut_ptr() as u64, params.as_ptr() as u64, code]),
+        0xC000_0002
+    );
+    assert_eq!(rect, [0, 0, 320, 240]);
+}

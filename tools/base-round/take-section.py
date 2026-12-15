@@ -1,0 +1,65 @@
+# SPDX-License-Identifier: MIT
+"""从 answers.yml 一次运行的日志里取一段探路题的答案（window、game……），两版各一份，和仓库里存的比（ADR 0259）。
+
+用法：python3 -I take-section.py <运行号> <段名> [输出文件夹]
+
+- 段是日志里 `==== 答案 <段名> windows-20xx ====` 到 `==== 答案结束 ====` 之间；打印这两行的 echo 命令本身不算。
+- 日志每行是「作业<tab>步骤<tab>时间 内容」，内容里本身可能有 tab：只按前两个 tab 切开，再去掉时间
+  （ADR 0259 那一轮用 sed 切，答案里带 tab 的行切错了）。
+- 写进 <输出文件夹>（默认当前文件夹）的 <段名>-windows-20xx.tsv，打出两版之间、和 tools/nt-answers/<段名>/windows-20xx.tsv 的不同。
+  只看不改仓库里的答案：新题接进去、旧答案变了要不要换，看过再定。
+"""
+import difflib
+import subprocess
+import sys
+from pathlib import Path
+
+
+def sections(log, name):
+    got, on = {}, None
+    for raw in log.splitlines():
+        parts = raw.split("\t", 2)
+        if len(parts) < 3:
+            continue
+        text = parts[2].split(" ", 1)[1] if " " in parts[2] else ""
+        text = text.rstrip("\r")
+        if text.startswith(f"==== 答案 {name} windows-") and text.endswith(" ===="):
+            on = text.split()[3]
+            got[on] = []
+        elif on and text == "==== 答案结束 ====":
+            on = None
+        elif on:
+            got[on].append(text)
+    return got
+
+
+def main():
+    args = [a for a in sys.argv[1:] if not a.startswith("--")]
+    if len(args) < 2:
+        sys.exit(__doc__)
+    run, name = args[0], args[1]
+    out = Path(args[2]) if len(args) > 2 else Path(".")
+    log = subprocess.run(["gh", "run", "view", run, "--log"], capture_output=True, text=True, check=True).stdout
+    got = sections(log, name)
+    if not got:
+        sys.exit(f"运行 {run} 的日志里没有「答案 {name}」那一段")
+    repo = Path(__file__).resolve().parents[2]
+    for version, lines in sorted(got.items()):
+        (out / f"{name}-{version}.tsv").write_text("\n".join(lines) + "\n", encoding="utf-8")
+        stored = repo / "tools/nt-answers" / name / f"{version}.tsv"
+        old = stored.read_text(encoding="utf-8").splitlines() if stored.exists() else []
+        # 存的文件里行的次序可能和程序打的不一样（细节行放在后面），排好再比
+        changes = difflib.unified_diff(sorted(old), sorted(lines), "存的", "这次", n=0, lineterm="")
+        diff = [d for d in changes if d[:1] in "+-" and d[:3] not in ("+++", "---")]
+        print(f"== {version}：{len(lines)} 行，和存的不同 {len(diff)} 处")
+        for d in diff:
+            print("  " + d[:200])
+    versions = sorted(got)
+    if len(versions) == 2:
+        a, b = (dict(l.split("\t", 1) for l in got[v] if "\t" in l) for v in versions)
+        differ = [k for k in sorted(a.keys() | b.keys()) if a.get(k) != b.get(k)]
+        print(f"== 两版不一样的题：{len(differ)} 道" + (("：" + " ".join(differ[:20])) if differ else ""))
+
+
+if __name__ == "__main__":
+    main()
