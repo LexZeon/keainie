@@ -30,6 +30,16 @@ ascii_check() {
 }
 
 run "脚本里变量后面不能直接跟中文" ascii_check
+
+adr_dates() {
+    # ADR 的日期写本机的日子（date +%F）。答案机日志里的时间是 UTC，照着写过，四条 ADR 写成了第二天（ADR 0264 那一轮改正）
+    local today
+    today=$(date +%F)
+    awk -v today="$today" '/^- 日期：/ { d = $0; sub(/^- 日期：/, "", d); d = substr(d, 1, 10)
+        if (d > today) { print FILENAME ": " $0 "（本机今天是 " today "）"; bad = 1 } } END { exit bad }' "${1:-docs/adr/}"*.md
+}
+
+run "ADR 的日期不晚于今天" adr_dates
 if command -v shellcheck >/dev/null; then
     run "shellcheck（警告以上）" shellcheck -S warning "${shell_scripts[@]}"
 else

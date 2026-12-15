@@ -81,3 +81,9 @@ DllMain 失败，三角形题进 main 以前就退了（0xC0000142）。
 - 改成解开要比的那个 unix 文件夹本身，还没有的解开上一层再接上名字（`unix_libraries::real`）。测试改成经过符号链接告诉它、
   放 dll 的文件夹这时还没有，改之前本机也过不了。
 - 以后每轮提交后也看 ci 和 smoke 的结论，不只看答案机。
+
+## 后来（2026-12-14）：第 3 条改了，替身成批过桥
+
+- [ADR 0263](0263-runtime-unix-libraries-and-batched-stand-in.md)：第 3 条只留底座顶替了的三个（`ntdll.so`、`win32u.so`、`winemac.so`）不装，
+  运行时里别的 unix 库（声音驱动这些）和别人的一样装；装以前读符号表，替身缺函数就不装并一次说全。第 5 条的替身 ntdll.so 不再一个函数一个槽，
+  改成一份名单（`base/crates/host/unix/ntdll_calls.rs`）两边 `include!`，按编号进底座的同一个入口。

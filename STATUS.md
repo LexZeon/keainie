@@ -395,3 +395,4 @@
 | 2026-12-14 | 底座：原始输入的登记、读表、设备表照真 Windows 的三十几题，小游戏 43 → 45 / 47 | [ADR 0261](docs/adr/0261-raw-input-registration.md) |
 | 2026-12-14 | 底座：注册表的种子，运行时 dll 的注册脚本每个环境跑一次、用到哪把键才展开，hello 不变慢，小游戏 45 → 46 / 47 | [ADR 0262](docs/adr/0262-registry-seed-from-runtime-scripts.md) |
 | 2026-12-14 | 底座：注册表种子认运行时每个文件的指纹，原地换了 dll 也重跑（getattrlistbulk，每个进程多 0.8 毫秒） | [ADR 0262](docs/adr/0262-registry-seed-from-runtime-scripts.md) |
+| 2026-12-14 | 底座：声音接通，运行时的 unix 库也装、替身成批过桥，共享数据页填上处理器特性，小游戏 46 → 47 / 47 | [ADR 0263](docs/adr/0263-runtime-unix-libraries-and-batched-stand-in.md)、[ADR 0264](docs/adr/0264-processor-features.md) |

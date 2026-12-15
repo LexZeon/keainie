@@ -464,6 +464,14 @@
     `GetDefaultAudioEndpoint` 答 80070490：winecoreaudio.drv 载入了但没报出设备。第一条命令：
     `KEAINIE_BASE_RT=$S/rt-0013 CARGO_TARGET_DIR=$S/base-target TMPDIR=$S TRY_LIBS="-lole32 -luuid" tools/base-round/try.sh <只问 GetDefaultAudioEndpoint 的小程序>`，
     看 winecoreaudio.so 在底座上载入、`process_attach`、`get_endpoint_ids` 各答什么。
+    种子后来改成认运行时每个文件的指纹（顾问提醒，ADR 0262「后来」）：原地覆盖一个 dll 也会重跑，每个进程多 0.8 毫秒。
+    **这一组第三轮：声音**（[ADR 0263](adr/0263-runtime-unix-libraries-and-batched-stand-in.md)、[ADR 0264](adr/0264-processor-features.md)）：
+    声音驱动的 unix 那一半按 ADR 0235 第 3 条没装。现在运行时的 unix 库也装（底座顶替的 ntdll、win32u、winemac 除外），装以前读符号表、
+    替身缺函数就不装并一次说全；替身 ntdll.so 成批过桥，一份名单 `base/crates/host/unix/ntdll_calls.rs` 两边 `include!`。
+    驱动报出扬声器以后，放声音时 FAudio 调到空指针：共享数据页里处理器特性全是 0，照 cpuid 填上（出了 36 道真 Windows 题，底座对 35 道，
+    fail-fast 先错着）。小游戏 47 / 47，整卷 2022 / 2083。**下一轮是主线轮**：winpath.rs 搬字（T-270 还剩 27 个键），第一条命令：
+    `python3 -I tools/locale-move/move.py ~/Desktop/codex-沟通桥/研究成果/Codex/成品/T-270/core-files.tsv winpath.rs`。
+    之后的底座组：fail-fast（`int 0x29`，先出题）、替身第二批（`ntdll_umbstowcs` 这些，7 个库等着）、Mac 的键盘鼠标接进来。
     主线轮把 regfile 读文件出错的 6 句搬进了语言文件（ADR 0213 第十八轮，`core.regfile.error.*`，`read_file_with`、`parse_with`）：英文系统下坏的 .reg 报英文，中文和以前一字不差。新一组底座第一轮修了 Codex T-290 挑出的三处（ADR 0249「后来」：先删再清「正在删」、按名字找的前后看 `GONE`；带 FILE_DELETE_ON_CLOSE 的关了等别的打开；照 POSIX 删记在文件上）：整卷 1876 / 1937、按调用 60 / 69，share_all_delete_on_close 对了。第二轮见下一条。
     主线轮搬了运行日志的最后一行和开头的启动记录（ADR 0213 第十五、十六轮）：英文系统下标签和设置那一行都是英文，中文和以前一字不差；两头的框「==== Keainie 启动记录 ====」「==== 下面是程序的输出 ====」不翻，诊断按它们找，新旧日志都认得。主线轮做了注册表预览（ADR 0213 第十七轮）：提醒先按类别去重（`regfile::Risk`，十四类），再搬 30 个键，英文里没有中文了；下一个主线轮搬 regfile 读文件出错的那几句。这一组的主线轮做完了，下一轮回到底座（上面「下一组底座」第一轮）。
     三角形怎么跑：`mkdir -p tri && cp triangle.exe tri/ && ln -s ~/.keainie/components/keainie-dxmt-v0.81-k1/x86_64-windows/{d3d11,dxgi,winemetal}.dll tri/`，
@@ -619,12 +627,13 @@
 
 | 难点 | 卡在哪 | 排除了什么 | 下一步 |
 |---|---|---|---|
-| Mac 的键盘鼠标手柄接进来（WM_INPUT、WM_KEYDOWN 这些，2026-12-15，ADR 0261 后的下一步；顾问提醒） | 底座还没有真的输入，原始输入只能登记 | 排除 IOHIDManager、CGEventTap：要「输入监控」「辅助功能」权限，会弹系统授权框，违背用户方便 | 自己窗口的 NSEvent（deltaX、deltaY）；锁鼠标用 `CGAssociateMouseAndMouseCursorPosition` 加隐藏光标；手柄用 GameController（GCController）；只在前台收；和键盘布局（UCKeyTranslate）、中文输入法一起做 |
+| Mac 的键盘鼠标手柄接进来（WM_INPUT、WM_KEYDOWN 这些，2026-12-14，ADR 0261 后的下一步；顾问提醒） | 底座还没有真的输入，原始输入只能登记 | 排除 IOHIDManager、CGEventTap：要「输入监控」「辅助功能」权限，会弹系统授权框，违背用户方便 | 自己窗口的 NSEvent（deltaX、deltaY）；锁鼠标用 `CGAssociateMouseAndMouseCursorPosition` 加隐藏光标；手柄用 GameController（GCController）；只在前台收；和键盘布局（UCKeyTranslate）、中文输入法一起做 |
+| fail-fast：`int 0x29` 照真 Windows 结束进程（2026-12-14，ADR 0264） | 共享数据页的 PF_FASTFAIL_AVAILABLE 真 Windows 是 1，底座先答 0：底座的信号处理还不认 `int 0x29`，答了 1 运行库出错时就会变成交给程序的访问违规 | 不能先答 1 再说（出错时比现在糟） | 先出题：子进程 `__fastfail(7)` 以后的退出码（C0000409）、异常处理有没有被叫到；底座在信号里认出 `CD 29` 直接结束进程，再把第 23 格改成 1 |
 | TranslateMessage 只有美式布局（2026-12-14，ADR 0258 的已知限制；顾问提醒） | `base_nt::keyboard::us_character` 写死美式、没有按住的键：法式、德式这些键盘的人打字会出错字（比如法式 AZERTY 按 A 的位置得到 q） | 排除了照 Windows 的布局表自己抄一份（要的是用户 Mac 上正在用的那个） | 接 Mac 键盘输入时一起做：照 Mac 当前的输入源换字（Carbon 公开的 `TISCopyCurrentKeyboardLayoutInputSource` 加 `UCKeyTranslate`），和中文输入法那条主线一起；按键状态（Shift、Caps Lock）同时做 |
 | 真 Windows 2025 的 32 位：硬链接出错时 IO_STATUS_BLOCK 一遍写一遍没写（2026-12-14，ADR 0257 那一轮） | 运行 49420606590：`link_exists`、`link_open_target_replace`、`link_self`、`link2_ex_*` 等 7 道，第一遍 `set=C0000035:C0000035:0`，第二遍 `C0000035:A5A5A5A5:a5a5`；ADR 0254、0256 那几次 2022、2025 的 64、32 位都是写了。和下面「2025 上 NtReadFile 一遍写一遍没写」像是同一类 | 排除了题本身（同一个 exe、同一台机器的两遍） | 再碰到就数一数 2025 上各题写和不写的比例；考卷照写了的答（2022 一直写），底座不改 |
 | ~~小游戏题：投给自己的按键、鼠标消息窗口过程收不到~~（2026-12-14，ADR 0257；**ADR 0258 解决**） | `PostMessageW` 进了队列、`PeekMessageW` 取得到，窗口过程没被调 | 排除了投递本身 | 解决：DispatchMessageW 问的是 `NtUserMessageCall` 的 0x3001（取派发参数），照 `win_proc_params` 摆好；TranslateMessage 照美式布局换 WM_CHAR |
 | ~~小游戏题：改窗口大小没反应、客户区算小了~~（2026-12-14，ADR 0257；**ADR 0259 解决**） | `NtUserSetWindowPos` 没做；`AdjustWindowRectEx` 走 `NtUserCallTwoParam` 的 AdjustWindowRect 子号，底座没做，矩形原样 | — | 解决：子号表进对接表，`window_rect` 和 `client_rect` 反过来；`place` 照真 Windows 的改大小、大小没变、只挪三种发消息 |
-| 小游戏题：XAudio2 建好以后进程退出码 5（2026-12-14，ADR 0257；2026-12-15 查清，ADR 0262） | 枚举器的类登记好了（种子）；退出码 5 是访问违规 C0000005：建主声道时 xaudio2_9.dll 偏移 0x181a9 读空指针。`GetDefaultAudioEndpoint` 答 80070490，驱动没报出设备 | 不是类没登记（种子做了）；不是 XAudio2Create（答 0） | 看 winecoreaudio.so 在底座上载入没有、`get_endpoint_ids` 答什么；Mac 上有扬声器，接上后 Wine 的 FAudio 拿得到设备就不会走到空指针 |
+| ~~小游戏题：XAudio2 建好以后进程退出码 5~~（2026-12-14，ADR 0257；ADR 0262 查清；**ADR 0263、0264 解决**） | 枚举器的类登记好了（种子）；退出码 5 是访问违规 C0000005：建主声道时 xaudio2_9.dll 偏移 0x181a9 读空指针。`GetDefaultAudioEndpoint` 答 80070490，驱动没报出设备 | 不是类没登记（种子做了）；不是 XAudio2Create（答 0） | 看 winecoreaudio.so 在底座上载入没有、`get_endpoint_ids` 答什么；Mac 上有扬声器，接上后 Wine 的 FAudio 拿得到设备就不会走到空指针 |
 | 真 Windows 上一道老题两遍答得不一样（2026-12-14） | 运行 49405536139 的 2025 64 位：`NtReadFile/no_position_at_offset` 一遍 00000103 一遍 0、`NtReadFile/empty_file` 一遍写了 IO_STATUS_BLOCK 一遍没写，「各运行两遍」那一步红，那次的新答案不能用 | 不是第五十五批的题，也不是底座的问题 | 多数时候两遍一样；再碰到两次就把这两道挪进「两遍可以不一样」的名单（answers.yml），或者改成等它真的做完再看 |
 | unix 库调用（DXMT 这类）的次数数不出来 | Wine 的跟踪只有系统调用和 wineserver 请求，没有 unix 库调用 | — | 写自己的入口时自带计数 |
 | 调试 x86_64 程序把 Rosetta 卡住（2026-12-12 13:46） | 开发者模式是关的时候用 `lldb` 启动 x86_64 的测试程序，60 秒超时后停掉它。从那以后，新启动的 x86_64 程序（包括 Wine）全停在启动那一刻，状态 `U`；系统自带的 x86_64 程序和 arm64 程序正常；编译 DXMT、Wine 也会卡，因为 `winebuild` 是 x86_64 的。停掉残留的 `debugserver` 没用，等 40 分钟也没自己恢复。同一秒系统弹了一个要密码的窗口（`SecurityAgent`），17:00 查过，它还在屏幕上，占着键盘焦点，别的程序到不了前台。**它是不是卡住的原因仍是推断**，系统日志没读到 | 不在这台 Mac 上用 `lldb` 调试 x86_64 程序，也不为了证实原因再试一次 | 看系统自己写的崩溃报告（`~/Library/Logs/DiagnosticReports`），里面有函数名，够用。重启后先用 `wine --version` 和一个自己编的 x86_64 小程序确认恢复，再跑别的。**2026-12-13 用户开了开发者模式**（`DevToolsSecurity -status` 是开着的），要密码的那个窗口不会再因为调试工具弹出来；照旧先看崩溃报告，真要用调试器时，先拿一个自己编的 x86_64 小程序、带短超时试一次，看 x86_64 程序还能不能正常启动 |
@@ -706,20 +715,28 @@
 - 2026-12-14 派发那轮（底座，ADR 0258）：找 DispatchMessageW 问的是哪种 `NtUserMessageCall` 靠临时加打印、编、跑、再删。
   现在底座碰到认不得的种类每种说一次「底座还没做这种 NtUserMessageCall」，`try.sh` 结尾一起列；`round.sh` 开头先 `cargo fmt --all`
   （这一轮和上一轮都是跑完一整轮才在静态检查里发现没排版）。
-- 2026-12-15 窗口改大小那轮（底座，ADR 0259）：写测试时才发现「大小没变」「只挪」两种手上没有真 Windows 的答案，照 Wine 写的
+- 2026-12-14 窗口改大小那轮（底座，ADR 0259）：写测试时才发现「大小没变」「只挪」两种手上没有真 Windows 的答案，照 Wine 写的
   两种都和真 Windows 不一样（大小没变不发 CHANGED、只挪也重画）。改流程：写测试前先列这一轮要靠的行为和各自的依据（文档哪一节、哪道实测题），
   没有的当场加题推 `answers-probe`，和实现并行（这一轮两题约 20 分钟，没耽误）。从日志取探路题的答案用 sed 切错过（答案里有 tab），
   新加 `tools/base-round/take-section.py <运行号> <段名>`：两版各存一份，列出和存的、两版之间不一样的。
 - **五轮复盘**（硬链接第二批、env.rs 搬字、小游戏题、派发、改窗口大小）：① 换了更像游戏的靶子以后，底座每轮都有看得见的进展
   （小游戏 20 → 36 → 39 → 43），一轮约 1 小时；② 慢在两处：跑完一整轮才发现没排版、clippy 的文档格式（各浪费一次整轮，round.sh 已先排版），
   和行为没实测就写；③ 下次看：每轮整轮检查跑几次（目标 1 次），出题和实现是不是并行。
-- 2026-12-15 paths.rs 搬字那轮（主线，ADR 0260）：照前两轮的 `_with` 办法开工前才发现这几个函数被调用一百多处。
+- 2026-12-14 paths.rs 搬字那轮（主线，ADR 0260）：照前两轮的 `_with` 办法开工前才发现这几个函数被调用一百多处。
   改流程：`move.py` 列键时顺便数源文件每个 `pub fn` 在别处被调用几处，少的加 `_with`，多的出错带类型、在 `texts::error_text` 换字；
   开工前先看这一行再定办法。
-- 2026-12-15 原始输入那轮（底座，ADR 0261）：真 Windows 那一组被 32 位作业的 apt-get 卡死拖着取消（第二次碰到），两台 Windows 都没跑。
+- 2026-12-14 原始输入那轮（底座，ADR 0261）：真 Windows 那一组被 32 位作业的 apt-get 卡死拖着取消（第二次碰到），两台 Windows 都没跑。
   改流程：`answers.yml` 的 apt-get 每次限 150 秒、最多试 3 次。这一轮照上一轮的新规矩先出题再写，36 行答案第一次就全对上。
-- 2026-12-15 注册表种子那轮（底座，ADR 0262）：功能做对以后先量了一个最小程序（hello.exe）从起到退出的总时间，才发现每个进程多 130 毫秒，
+- 2026-12-14 注册表种子那轮（底座，ADR 0262）：功能做对以后先量了一个最小程序（hello.exe）从起到退出的总时间，才发现每个进程多 130 毫秒，
   单测里量的（arm 上）比 Rosetta 下少一半。改流程：碰到进程启动路径的改动，round 之前先用 `$S/hello` 的前后两个底座各跑 10 次比总时间，数字写进 ADR。
+- 2026-12-14 声音那轮（底座，ADR 0263、0264）：一个症状底下压着三层（类没登记 → 驱动的 unix 那一半没装 → 处理器特性全 0），
+  查到下一层当轮就做，一轮过了两层。顺带发现 ADR 0259～0262 的日期写成了第二天（照着答案机日志里的 UTC 时间写的），14 处改回本机日子。
+  改流程：`scripts/check.sh` 加一步「ADR 的日期不晚于今天」，日期一律 `date +%F`。出题新办法：和机器有关的事实（CPU 特性）不问值，
+  问「和这台机器的 cpuid 说的一样不一样」，真 Windows 和 Mac 上的答案才比得了。
+- **五轮复盘**（paths.rs 搬字、原始输入、注册表种子、种子指纹、声音）：① 小游戏 43 → 47 / 47 全对，开窗口 246 → 282 题里 250，
+  整卷加了处理器一类（2022 / 2083）；先出题再写的办法用了三轮，答案第一次就对。② 慢在症状底下的层数：一层一轮太慢，这轮当轮连做两层，
+  快了；整轮检查还是跑了两次（clippy 新规则 `as_chunks`），进整轮以前先在本机跑两种架构的 clippy。③ 下次看：fail-fast 出题和实现能不能
+  一轮做完；替身第二批（字符串小函数）不过桥，看几个库能装上。
 
 ## 每轮规矩
 - 每轮开头先看上一次推送的 CI：`gh run list -b main -L 3`，ci、smoke 红的先修再干新活（顾问 2026-12-14：ci 红了 30 来个提交没人发现，ADR 0235「后来」）；没分到机器的由 `requeue.yml` 自动再排（ADR 0031「后来」），answers-probe 分支探题时的红不用管。

@@ -27,6 +27,7 @@ pub mod numbers;
 pub mod object;
 pub mod pipe;
 pub mod process;
+pub mod processor;
 pub mod queue;
 pub mod raw_input;
 pub mod registrar;

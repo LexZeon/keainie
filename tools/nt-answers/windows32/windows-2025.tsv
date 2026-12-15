@@ -1458,6 +1458,45 @@ SharedTime/tick_step	low_10_to_16=1 high_under_100=1
 SharedTime/tick64_low_part_is_tick_count	1
 SharedTime/tick_same_clock_as_interrupt_time	1
 SharedTime/unbiased_not_after_interrupt_time	1 1
+Processor/pf_2_matches_cpuid	1
+Processor/pf_3_matches_cpuid	1
+Processor/pf_6_matches_cpuid	1
+Processor/pf_7_matches_cpuid	1
+Processor/pf_8_matches_cpuid	1
+Processor/pf_10_matches_cpuid	1
+Processor/pf_11_matches_cpuid	0
+Processor/pf_13_matches_cpuid	1
+Processor/pf_14_matches_cpuid	1
+Processor/pf_17_matches_cpuid	1
+Processor/pf_22_matches_cpuid	1
+Processor/pf_28_matches_cpuid	1
+Processor/pf_32_matches_cpuid	1
+Processor/pf_33_matches_cpuid	1
+Processor/pf_35_matches_cpuid	1
+Processor/pf_36_matches_cpuid	1
+Processor/pf_37_matches_cpuid	1
+Processor/pf_38_matches_cpuid	1
+Processor/pf_39_matches_cpuid	1
+Processor/pf_40_matches_cpuid	1
+Processor/pf_41_matches_cpuid	1
+Processor/pf_42_matches_cpuid	1
+Processor/pf_60_matches_cpuid	1
+Processor/pf_61_matches_cpuid	1
+Processor/pf_0	0
+Processor/pf_1	0
+Processor/pf_4	0
+Processor/pf_5	0
+Processor/pf_9	1
+Processor/pf_12	1
+Processor/pf_15	0
+Processor/pf_16	0
+Processor/pf_23	1
+Processor/pf_63	0
+Processor/arm_features	0
+Processor/pf_64_and_up	0
+info_processor_slat_virt	0 1
+info_processor_present	100007f310e2774c
+info_processor_expected	100007f310426d4c xcr0=e7
 NtOpenDirectoryObject/root	00000000
 NtOpenDirectoryObject/base_named_objects	00000000
 NtOpenDirectoryObject/other_case	00000000

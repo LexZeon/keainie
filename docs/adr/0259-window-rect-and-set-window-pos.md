@@ -1,7 +1,7 @@
 # 0259 窗口改大小、挪位置：AdjustWindowRectEx、SetWindowPos
 
 - 状态：已采纳
-- 日期：2026-12-15
+- 日期：2026-12-14
 - 相关：[0257](0257-game-probe-and-user-folders.md)（小游戏题，卡在哪的表）、[0258](0258-dispatch-and-translate.md)（上一轮）、
   [0233](0233-showing-a-window.md)（显示窗口，`place` 的前一半）、[0238](0238-real-mac-window-for-dxmt.md)（Mac 那一半）
 

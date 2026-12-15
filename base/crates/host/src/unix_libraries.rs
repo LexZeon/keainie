@@ -10,11 +10,13 @@
 //! 底座的做法：
 //! - 映像的文件在 `<处理器>-windows` 文件夹里、旁边的 `<处理器>-unix` 里有同名（扩展名换成 `.so`）的，才算有 unix 库，
 //!   和 Wine 装自己的 dll 时找的地方一样；
-//! - 运行时自己的 dll（`win32u.dll` 这些）旁边的 unix 库是 Wine 自己 unix 那一半，底座顶替了它们，不装也不试：
-//!   以前每个开窗口的程序都试一次 `win32u.so`，装到一半缺函数失败，白花 20 毫秒；
+//! - 运行时里底座顶替了的那几个（[`REPLACED`]：Wine 的内核、窗口、Mac 驱动 unix 那一半）不装也不试：
+//!   以前每个开窗口的程序都试一次 `win32u.so`，装到一半缺函数失败，白花 20 毫秒。运行时里别的（声音驱动这些）和别人的一样装（ADR 0263）；
 //! - 装以前先看它要装哪些库：只许系统的（`/usr/lib/`、`/System/Library/`）和底座的替身（`@rpath/ntdll.so`、`@rpath/winemac.so`）。
 //!   Wine 的 unix 库要的别的东西底座还没有，硬装会把 Wine 自己 unix 那一半的库带进来；
+//! - 再看它从替身拿哪些函数（符号表里的导入），替身都有才装：一次说出缺的全部，不用装到一半才发现（ADR 0263）；
 //! - 替身在第一次装 unix 库以前装上（build.rs 编的，源码在 `unix/`）：unix 库里写着要的是这两个名字，macOS 看到同名的已经在了就用它；
+//!   替身 ntdll.so 的系统调用成批过桥：名单在 `unix/ntdll_calls.rs`，替身和这里都 include! 它，编号就是次序；
 //! - 表有多长没地方写：从头数到第一项既不是空的、也不指向这个库自己的代码为止，编号超出的不调；
 //!   表里空着的（DXMT 的表中间有一项是 NULL）也不调。两种都答 STATUS_NOT_IMPLEMENTED，Wine 照调，会崩。
 //!
@@ -30,6 +32,18 @@ use std::sync::{Mutex, OnceLock, PoisonError, RwLock};
 
 /// 底座的替身，install name 和 Wine 的一样
 const STAND_INS: [(&str, &str); 2] = [("winemac.so", "@rpath/winemac.so"), ("ntdll.so", "@rpath/ntdll.so")];
+
+/// 运行时里底座顶替了的 unix 库：Wine 的内核、窗口、Mac 驱动在 Mac 那一侧的那一半。装进来就是两套并存
+pub const REPLACED: [&str; 3] = ["ntdll.so", "win32u.so", "winemac.so"];
+
+macro_rules! ntdll_calls {
+    ($($name:ident($($argument:ident: $kind:ty),*) -> $answer:ty;)*) => {
+        /// 替身 ntdll.so 转给底座的函数，次序就是编号（名单在 `unix/ntdll_calls.rs`，替身也照它展开）
+        pub const STAND_IN_CALLS: &[&str] = &[$(stringify!($name)),*];
+    };
+}
+
+include!("../unix/ntdll_calls.rs");
 
 /// 表里一项：Wine 的 `unixlib_entry_t`
 type Entry = extern "C" fn(*mut c_void) -> u32;
@@ -58,7 +72,8 @@ impl Libraries {
     /// 1000 类：映像的文件在 Mac 上的 `image`，答它的 unix 库的表在哪。
     pub fn functions_of(&self, image: &Path) -> Result<u64, Status> {
         let so = beside(image).ok_or(Status::DLL_NOT_FOUND)?;
-        if self.runtime.get().is_some_and(|runtime| so.parent() == Some(runtime.as_path())) {
+        let replaced = so.file_name().is_some_and(|name| REPLACED.iter().any(|r| name == *r));
+        if replaced && self.runtime.get().is_some_and(|runtime| so.parent() == Some(runtime.as_path())) {
             return Err(Status::DLL_NOT_FOUND);
         }
         let mut asked = self.asked.lock().unwrap_or_else(PoisonError::into_inner);
@@ -83,7 +98,11 @@ impl Libraries {
         if let Some(other) = needs.libraries.iter().find(|name| !allowed(name)) {
             return Err(refuse(format!("它要 {other}，底座还没有")));
         }
-        stand_ins().map_err(|why| refuse(why.clone()))?;
+        let stand_ins = stand_ins().map_err(|why| refuse(why.clone()))?;
+        let missing = missing(&needs, stand_ins);
+        if !missing.is_empty() {
+            return Err(refuse(format!("它要替身里还没有的 {}", missing.join("、"))));
+        }
         let path = CString::new(so.as_os_str().as_bytes()).map_err(|_| Status::DLL_NOT_FOUND)?;
         // 安全：路径以 0 结尾；装的库的初始化代码在这里跑
         let library = unsafe { libc::dlopen(path.as_ptr(), libc::RTLD_NOW | libc::RTLD_LOCAL) };
@@ -155,12 +174,32 @@ pub struct Needs {
     pub libraries: Vec<String>,
     /// 这一次编出来的 UUID（LC_UUID）：认 DXMT 是哪一版用（ADR 0238）
     pub uuid: Option<[u8; 16]>,
+    /// 从哪个库（`libraries` 里第几个）拿哪个函数，名字去掉了开头的下划线。弱导入（没有也能装）不算
+    pub imports: Vec<(usize, String)>,
+}
+
+/// 替身里没有的导入，按 `替身名:函数` 写
+fn missing(needs: &Needs, stand_ins: &[(&'static str, usize)]) -> Vec<String> {
+    let mut missing = Vec::new();
+    for (library, name) in &needs.imports {
+        let Some(&(id, handle)) = needs.libraries.get(*library).and_then(|l| stand_ins.iter().find(|(id, _)| id == l))
+        else {
+            continue;
+        };
+        let Ok(symbol) = CString::new(name.as_str()) else { continue };
+        // 安全：替身开着，名字以 0 结尾
+        if unsafe { libc::dlsym(handle as *mut c_void, symbol.as_ptr()) }.is_null() {
+            missing.push(format!("{}:{name}", id.trim_start_matches("@rpath/")));
+        }
+    }
+    missing
 }
 
 /// 照苹果公开的 `<mach-o/loader.h>` 读 `.so` 要装哪些库、它的 UUID。只认 64 位、这台 Mac 的处理器的（Wine 也只装这种）。
 pub fn needs(so: &Path) -> Result<Needs, String> {
     const MH_MAGIC_64: u32 = 0xfeed_facf;
     const LC_UUID: u32 = 0x1b;
+    const LC_SYMTAB: u32 = 0x2;
     // LC_LOAD_DYLIB、LC_LOAD_WEAK_DYLIB、LC_REEXPORT_DYLIB、LC_LAZY_LOAD_DYLIB、LC_LOAD_UPWARD_DYLIB
     const LOADS: [u32; 5] = [0xc, 0x8000_0018, 0x8000_001f, 0x20, 0x8000_0023];
     let file = std::fs::File::open(so).map_err(|e| e.to_string())?;
@@ -175,6 +214,8 @@ pub fn needs(so: &Path) -> Result<Needs, String> {
         return Err("不是给这种处理器的".into());
     }
     let (count, size) = (word(&head, 16).unwrap_or(0), word(&head, 20).unwrap_or(0));
+    // MH_TWOLEVEL：导入记着从哪个库拿，才分得出哪些找替身要
+    let two_level = word(&head, 24).unwrap_or(0) & 0x80 != 0;
     if size > 1 << 20 {
         return Err("加载命令太长".into());
     }
@@ -182,6 +223,7 @@ pub fn needs(so: &Path) -> Result<Needs, String> {
     file.read_exact_at(&mut commands, 32).map_err(|e| e.to_string())?;
     let mut names = Vec::new();
     let mut uuid = None;
+    let mut symbols = None;
     let mut at = 0usize;
     for _ in 0..count {
         let (Some(kind), Some(length)) = (word(&commands, at), word(&commands, at + 4)) else {
@@ -194,53 +236,99 @@ pub fn needs(so: &Path) -> Result<Needs, String> {
             names.push(name.to_string_lossy().into_owned());
         } else if kind == LC_UUID {
             uuid = command.get(8..24).map(|bytes| bytes.try_into().expect("16 个字节"));
+        } else if kind == LC_SYMTAB {
+            symbols = Some((word(command, 8), word(command, 12), word(command, 16), word(command, 20)));
         }
         at += length as usize;
     }
-    Ok(Needs { libraries: names, uuid })
+    let imports = match symbols {
+        Some((Some(table), Some(count), Some(strings), Some(size))) if two_level => {
+            imports(&file, table, count, strings, size)?
+        }
+        _ => Vec::new(),
+    };
+    Ok(Needs { libraries: names, uuid, imports })
 }
 
-/// 先装上替身，再填上替身调回底座的函数。整个进程一次。
-fn stand_ins() -> Result<(), &'static String> {
-    static DONE: OnceLock<Result<(), String>> = OnceLock::new();
+/// 照 `<mach-o/nlist.h>` 读符号表里的导入：没定义、对外的，`n_desc` 高 8 位是从第几个库拿（从 1 数），N_WEAK_REF 的不算。
+/// 0（自己）、0xfe（整个进程里找）、0xff（主程序）这些特殊的编号也不算
+fn imports(
+    file: &std::fs::File,
+    table: u32,
+    count: u32,
+    strings: u32,
+    size: u32,
+) -> Result<Vec<(usize, String)>, String> {
+    const N_STAB: u8 = 0xe0;
+    const N_TYPE: u8 = 0x0e;
+    const N_EXT: u8 = 0x01;
+    const N_WEAK_REF: u16 = 0x40;
+    if count > 1 << 20 || size > 64 << 20 {
+        return Err("符号表太大".into());
+    }
+    let mut entries = vec![0u8; count as usize * 16];
+    file.read_exact_at(&mut entries, u64::from(table)).map_err(|e| format!("符号表读不了：{e}"))?;
+    let mut names = vec![0u8; size as usize];
+    file.read_exact_at(&mut names, u64::from(strings)).map_err(|e| format!("符号名读不了：{e}"))?;
+    let mut found = Vec::new();
+    for entry in entries.as_chunks::<16>().0 {
+        let (kind, desc) = (entry[4], u16::from_le_bytes([entry[6], entry[7]]));
+        if kind & N_STAB != 0 || kind & N_TYPE != 0 || kind & N_EXT == 0 || desc & N_WEAK_REF != 0 {
+            continue;
+        }
+        let library = usize::from(desc >> 8);
+        if library == 0 || library >= 0xfe {
+            continue;
+        }
+        let at = u32::from_le_bytes(entry[0..4].try_into().expect("4 个字节")) as usize;
+        let name = names.get(at..).and_then(|rest| CStr::from_bytes_until_nul(rest).ok()).ok_or("符号名不完整")?;
+        let name = name.to_string_lossy();
+        found.push((library - 1, name.strip_prefix('_').unwrap_or(&name).to_owned()));
+    }
+    Ok(found)
+}
+
+/// 先装上替身，再填上替身调回底座的入口。整个进程一次。答每个替身的 install name 和 dlopen 给的（当数存）
+fn stand_ins() -> Result<&'static [(&'static str, usize)], &'static String> {
+    static DONE: OnceLock<Result<Vec<(&'static str, usize)>, String>> = OnceLock::new();
     DONE.get_or_init(|| {
-        let mut ntdll = std::ptr::null_mut();
-        for (file, _) in STAND_INS {
+        let mut opened = Vec::new();
+        for (file, id) in STAND_INS {
             let path = CString::new(format!("{}/{file}", env!("OUT_DIR"))).map_err(|e| e.to_string())?;
             // 安全：路径以 0 结尾。RTLD_GLOBAL：以后装的库按 install name 找得到它
             let library = unsafe { libc::dlopen(path.as_ptr(), libc::RTLD_NOW | libc::RTLD_GLOBAL) };
             if library.is_null() {
                 return Err(format!("替身 {file} 装不上：{}", last_error()));
             }
-            ntdll = library;
+            opened.push((id, library as usize));
         }
+        let ntdll = opened.iter().find(|(id, _)| *id == "@rpath/ntdll.so").map_or(0, |(_, h)| *h);
         // 安全：名字以 0 结尾，替身开着
-        let slot = unsafe { libc::dlsym(ntdll, c"KEAINIE_BASE_SET_EVENT".as_ptr()) };
+        let slot = unsafe { libc::dlsym(ntdll as *mut c_void, c"KEAINIE_BASE_CALL".as_ptr()) };
         if slot.is_null() {
-            return Err("替身 ntdll.so 里没有 KEAINIE_BASE_SET_EVENT".into());
+            return Err("替身 ntdll.so 里没有 KEAINIE_BASE_CALL".into());
         }
         // 安全：替身里这个就是一个 AtomicPtr<()>
         let slot = unsafe { &*slot.cast::<std::sync::atomic::AtomicPtr<()>>() };
-        slot.store(set_event_from_mac as *mut (), std::sync::atomic::Ordering::Release);
-        Ok(())
+        slot.store(call_from_mac as *mut (), std::sync::atomic::Ordering::Release);
+        Ok(opened)
     })
-    .as_ref()
-    .map(|_| ())
+    .as_deref()
 }
 
-/// 替身调回来时找谁：[`serve`] 装上的
-type MacSide = Box<dyn Fn(u64, u64) -> u32 + Send + Sync>;
+/// 替身调回来时找谁：[`serve`] 装上的。参数是 [`STAND_IN_CALLS`] 里的编号、排成一列的参数
+pub type MacSide = Box<dyn Fn(usize, *const u64) -> u64 + Send + Sync>;
 static MAC_SIDE: RwLock<Option<MacSide>> = RwLock::new(None);
 
-/// 装上替身调回底座时用的 NtSetEvent（句柄、放原来触发了没有的地方）。一个进程只有一份替身，所以放在全局。
-pub fn serve(set_event: MacSide) {
-    *MAC_SIDE.write().unwrap_or_else(PoisonError::into_inner) = Some(set_event);
+/// 装上替身调回底座时找的那一个。一个进程只有一份替身，所以放在全局。
+pub fn serve(side: MacSide) {
+    *MAC_SIDE.write().unwrap_or_else(PoisonError::into_inner) = Some(side);
 }
 
-/// 替身 ntdll.so 的 NtSetEvent 调到这里：可能在任何一条 Mac 线程上（DXMT 从 Metal 的线程上调）
-extern "C" fn set_event_from_mac(handle: u64, previous: *mut i32) -> u32 {
+/// 替身 ntdll.so 的函数都调到这里：可能在任何一条 Mac 线程上（DXMT 从 Metal 的线程上、声音驱动从 CoreAudio 的线程上）
+extern "C" fn call_from_mac(index: u32, arguments: *const u64) -> u64 {
     let side = MAC_SIDE.read().unwrap_or_else(PoisonError::into_inner);
-    side.as_ref().map_or(Status::INVALID_HANDLE.0, |set_event| set_event(handle, previous as u64))
+    side.as_ref().map_or(u64::from(Status::NOT_IMPLEMENTED.0), |side| side(index as usize, arguments))
 }
 
 /// `dlerror` 说的
@@ -319,6 +407,20 @@ mod tests {
         assert!(needs.libraries.iter().all(|n| allowed(n)), "{needs:?}");
         // 链接器给每个编出来的库一个 UUID（ADR 0238 认 DXMT 的版本用）
         assert!(needs.uuid.is_some_and(|uuid| uuid != [0; 16]), "{needs:?}");
+        // 从替身 ntdll.so 拿的函数（fixture_so.rs 里 extern 的那些），记着是从哪个库拿
+        let ntdll = needs.libraries.iter().position(|n| n == "@rpath/ntdll.so").unwrap();
+        for name in ["NtSetEvent", "NtCreateKey", "NtCurrentTeb", "__wine_dbg_header", "__wine_dbg_strdup"] {
+            assert!(needs.imports.contains(&(ntdll, name.to_owned())), "{name}：{:?}", needs.imports);
+        }
+        // 系统库的也有（memcpy 这些），不是从替身拿的
+        assert!(needs.imports.iter().any(|(library, _)| *library != ntdll), "{:?}", needs.imports);
+        // 替身里都有；名单外的、没写过的名字没有
+        let stand_ins = stand_ins().unwrap();
+        assert_eq!(missing(&needs, stand_ins), Vec::<String>::new());
+        let mut more = needs;
+        more.imports.push((ntdll, "NtNotThere".into()));
+        more.imports.push((ntdll, "KEAINIE_NOT_EITHER".into()));
+        assert_eq!(missing(&more, stand_ins), ["ntdll.so:NtNotThere", "ntdll.so:KEAINIE_NOT_EITHER"]);
         // 不是 Mach-O 的
         assert!(super::needs(Path::new(env!("CARGO_MANIFEST_DIR")).join("build.rs").as_path()).is_err());
     }

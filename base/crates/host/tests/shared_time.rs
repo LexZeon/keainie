@@ -105,3 +105,21 @@ fn the_system_call_flag_stays() {
     // 安全：共享数据页一直在、能读
     assert_eq!(unsafe { (base_nt::numbers::SYSTEM_CALL_FLAG as *const u8).read_volatile() }, 1);
 }
+
+/// 处理器特性那 64 格（ADR 0264）：照这个进程自己执行 cpuid 看到的算（程序执行 cpuid 看到的也是这个）。64 位的 x86 都有
+/// CMPXCHG8B、SSE、RDTSC、SSE2，64 位 Windows 都开着 PAE、NX；fail-fast 底座还不会，先答没有。以前一格都没填，FAudio 照它挑
+/// SSE2 的转换函数，挑不到就调空指针
+#[test]
+fn processor_features_are_on_the_page() {
+    prepare();
+    let mut page = [0u8; base_nt::processor::COUNT];
+    for (pf, value) in page.iter_mut().enumerate() {
+        // 安全：共享数据页一直在、能读
+        *value = unsafe { ((PAGE + wine::SHARED_PROCESSOR_FEATURES + pf) as *const u8).read_volatile() };
+    }
+    assert_eq!(page, base_host::low::processor_features());
+    for pf in [2, 6, 8, 9, 10, 12] {
+        assert_eq!(page[pf], 1, "PF {pf}");
+    }
+    assert_eq!(page[23], 0);
+}

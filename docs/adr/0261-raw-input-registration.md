@@ -1,7 +1,7 @@
 # 0261 原始输入的登记：RegisterRawInputDevices 这一组照真 Windows
 
 - 状态：已采纳
-- 日期：2026-12-15
+- 日期：2026-12-14
 - 相关：[0257](0257-game-probe-and-user-folders.md)（小游戏题，卡在哪的表）、[0259](0259-window-rect-and-set-window-pos.md)（上一轮底座）
 
 ## 背景
@@ -38,7 +38,7 @@
 ## 还没做
 
 - `WM_INPUT`：要等 Mac 的键盘鼠标接进来（和中文输入法、键盘布局一起，困难地图里那一行）。
-  怎么接（顾问 2026-12-15，照「用户方便」）：**不用** IOHIDManager、CGEventTap（要「输入监控」「辅助功能」权限，会弹系统授权框）；
+  怎么接（顾问 2026-12-14，照「用户方便」）：**不用** IOHIDManager、CGEventTap（要「输入监控」「辅助功能」权限，会弹系统授权框）；
   用自己窗口里的 NSEvent（鼠标移动带 deltaX、deltaY，锁住鼠标时照样有增量）；锁鼠标（ClipCursor、相对鼠标的游戏）用
   `CGAssociateMouseAndMouseCursorPosition` 加隐藏光标；手柄用 GameController 框架（GCController，Xbox、PS 手柄都认）。
   这几样都是公开接口、不要授权，只在窗口在前台时收，和 Windows 不带 RIDEV_INPUTSINK 时一样。

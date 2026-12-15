@@ -297,6 +297,9 @@ pub const SHARED_INTERRUPT_TIME: usize = 0x008;
 pub const SHARED_SYSTEM_TIME: usize = 0x014;
 /// TickCount：借来的 kernelbase 不管乘数，直接当毫秒数（`dlls/kernelbase/sync.c` 184、200 行的注释）
 pub const SHARED_TICK_COUNT: usize = 0x320;
+/// 处理器特性那 64 格（`ProcessorFeatures[PROCESSOR_FEATURE_MAX]`，ADR 0264）：借来的 kernelbase 的 IsProcessorFeaturePresent
+/// 经 ntdll 的 RtlIsProcessorFeaturePresent 直接读这一页。位置同上，照 `include/ddk/wdm.h` 的 KUSER_SHARED_DATA
+pub const SHARED_PROCESSOR_FEATURES: usize = 0x274;
 
 /// 窗口类那几个调用的参数（ADR 0228，`include/ntuser.h`，`dlls/user32/class.c` 怎么调）：
 /// - `NtUserRegisterClassExWOW(WNDCLASSEXW *, UNICODE_STRING *名字, UNICODE_STRING *版本, struct client_menu_name *, fnid, flags, DWORD *wow)`：

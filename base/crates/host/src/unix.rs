@@ -103,14 +103,30 @@ where
         self.unix_libraries.set_runtime_folder(system);
     }
 
-    /// unix 库从 Mac 那一侧调回来时找这个进程（ADR 0235）：替身 ntdll.so 的 NtSetEvent。启动程序建好以后装上。
+    /// unix 库从 Mac 那一侧调回来时找这个进程（ADR 0235、0263）：替身 ntdll.so 名单里的函数按编号找底座自己的系统调用，
+    /// NtCurrentTeb 答这条线程的 TEB（不是底座开的线程，比如 CoreAudio 的，答 0：Wine 的 unix 库在那种线程上也不碰 TEB）。
+    /// 启动程序建好以后装上。
     pub fn serve_mac_side(self: &std::sync::Arc<Self>) {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let names = crate::unix_libraries::STAND_IN_CALLS;
+        let handlers: Vec<_> = names.iter().map(|name| Self::named(name)).collect();
+        let told: Vec<AtomicBool> = names.iter().map(|_| AtomicBool::new(false)).collect();
+        let current_teb = names.iter().position(|name| *name == "NtCurrentTeb");
         let calls = std::sync::Arc::downgrade(self);
-        crate::unix_libraries::serve(Box::new(move |handle, previous| {
-            let Some(calls) = calls.upgrade() else { return Status::INVALID_HANDLE.0 };
-            let arguments = [handle, previous];
-            // 安全：两个参数都在 arguments 里，调用结束以前一直在
-            calls.set_event(&unsafe { Arguments::new(arguments.as_ptr()) }).0
+        crate::unix_libraries::serve(Box::new(move |index, arguments| {
+            if Some(index) == current_teb {
+                return base_nt::thread::Thread::current().map_or(0, |thread| thread.teb());
+            }
+            let Some(calls) = calls.upgrade() else { return u64::from(Status::INVALID_HANDLE.0) };
+            let Some(handler) = handlers.get(index).copied().flatten() else {
+                return u64::from(Status::NOT_IMPLEMENTED.0);
+            };
+            // 安全：替身把这个调用的参数都排在 arguments 里，调用结束以前一直在
+            let status = handler(&calls, &unsafe { Arguments::new(arguments) });
+            if status == Status::NOT_IMPLEMENTED && !told[index].swap(true, Ordering::Relaxed) {
+                eprintln!("底座还没做这个系统调用的这种用法：{}（unix 库经替身调的）", names[index]);
+            }
+            u64::from(status.0)
         }));
         // DXMT 借窗口记录时找窗口在 Mac 上的那一半（ADR 0238）
         let calls = std::sync::Arc::downgrade(self);

@@ -45,4 +45,4 @@
 - 2026-12-14 顾问提醒：写死美式布局，法式、德式这些键盘的人打字会出错字。记进困难地图当已知限制；真修法是照 Mac 当前的输入源换字
   （Carbon 公开的 `TISCopyCurrentKeyboardLayoutInputSource` 加 `UCKeyTranslate`），接 Mac 键盘输入时和中文输入法那条主线一起做。
   `0x3001`、`WMCHAR_MAP_DISPATCHMESSAGE`、`win_proc_params` 的摆法都在 `wine.rs` 的对接表里，`NtUserMessageCall` 没核过版本（`wine_checked`）不答。
-- 2026-12-15 [ADR 0259](0259-window-rect-and-set-window-pos.md)：下一步做了，窗口客户区、SetWindowPos 改大小，小游戏 39 → 43 / 47。
+- 2026-12-14 [ADR 0259](0259-window-rect-and-set-window-pos.md)：下一步做了，窗口客户区、SetWindowPos 改大小，小游戏 39 → 43 / 47。

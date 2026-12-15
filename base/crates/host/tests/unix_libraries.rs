@@ -122,6 +122,46 @@ struct Add {
     sum: u64,
 }
 
+/// fixture.so 3 号的参数块（unix/fixture_so.rs）
+#[repr(C)]
+#[derive(Default, Debug)]
+struct Bridge {
+    event: u64,
+    wait: u32,
+    delay: u32,
+    counter: i64,
+    frequency: i64,
+    allocate: u32,
+    free: u32,
+    allocated: u64,
+    teb: u64,
+    create: u32,
+    disposition: u32,
+    set: u32,
+    query: u32,
+    value: u32,
+    close: u32,
+}
+
+/// fixture.so 4 号的参数块
+#[repr(C)]
+#[derive(Default, Debug)]
+struct Debug {
+    header: i32,
+    flags: u8,
+    copied: u8,
+    output: i32,
+}
+
+/// 替身转给底座的（unix/ntdll_calls.rs）：除了 NtCurrentTeb，每一个底座都要有自己的实现，不然编号对上了也没人答
+#[test]
+fn every_call_of_the_stand_in_has_an_answer() {
+    assert!(base_host::unix_libraries::STAND_IN_CALLS.len() >= 9);
+    for name in base_host::unix_libraries::STAND_IN_CALLS {
+        assert!(*name == "NtCurrentTeb" || TestCalls::named(name).is_some(), "底座没有 {name}");
+    }
+}
+
 #[test]
 fn a_dll_gets_the_functions_of_its_unix_library() {
     let calls = Arc::new(TestCalls::new(Alone, MacPages::without_low()));
@@ -130,7 +170,7 @@ fn a_dll_gets_the_functions_of_its_unix_library() {
     let (windows, unix) = folders(&root);
     std::fs::create_dir_all(&unix).unwrap();
     std::fs::copy(concat!(env!("OUT_DIR"), "/fixture.so"), unix.join("fixture.so")).unwrap();
-    // 运行时自己的 dll 文件夹：旁边的 unix 库是 Wine 自己 unix 那一半的，底座顶替了它们，不装（也不试）
+    // 运行时自己的 dll 文件夹：旁边的 unix 库里，底座顶替了的那几个（Wine 的内核、窗口、Mac 驱动 unix 那一半）不装也不试，别的照装（ADR 0263）
     let (runtime, runtime_unix) = folders(&root.join("runtime"));
     std::fs::create_dir_all(&runtime_unix).unwrap();
     std::fs::copy(concat!(env!("OUT_DIR"), "/fixture.so"), runtime_unix.join("fixture.so")).unwrap();
@@ -171,8 +211,60 @@ fn a_dll_gets_the_functions_of_its_unix_library() {
     // 不是给出去过的数：照旧不认得
     assert_eq!(calls.unix_call(library ^ 0x10, 0, 0), Status::NOT_IMPLEMENTED.0);
 
-    // 运行时自己的：答找不到 dll
-    assert_eq!(ask(&calls, map(&calls, &runtime.join("fixture.dll")), 8).0, Status::DLL_NOT_FOUND);
+    // 3 号：unix 库经替身调底座的一串系统调用。这条测试线程不是底座开的：没有 TEB，NtCurrentTeb 答 0
+    let unset = new_event(&calls);
+    let mut bridge = Bridge { event: unset as u64, ..Bridge::default() };
+    assert_eq!(calls.unix_call(library, 3, (&raw mut bridge) as u64), Status::SUCCESS.0);
+    assert_eq!(bridge.wait, Status::TIMEOUT.0, "{bridge:?}");
+    assert_eq!(bridge.delay, Status::SUCCESS.0, "{bridge:?}");
+    assert!(bridge.counter > 0 && bridge.frequency > 0, "{bridge:?}");
+    assert_eq!((bridge.allocate, bridge.free), (0, 0), "{bridge:?}");
+    assert_ne!(bridge.allocated, 0);
+    assert_eq!(bridge.teb, 0);
+    // 第 7 个参数（x86_64 上在栈上）也带过去了：新建的键答 REG_CREATED_NEW_KEY
+    assert_eq!((bridge.create, bridge.disposition), (0, 1), "{bridge:?}");
+    assert_eq!((bridge.set, bridge.query, bridge.value, bridge.close), (0, 0, 0x1234_5678, 0), "{bridge:?}");
+    // 在底座开的线程上：NtCurrentTeb 答这条线程的 TEB；事件触发了不用等；键已经有了答 REG_OPENED_EXISTING_KEY
+    let thread = Arc::new(base_nt::thread::Thread::new(0));
+    thread.set_teb(0x7_1234_0000);
+    let entered = thread.enter();
+    let mut bridge = Bridge { event: event as u64, ..Bridge::default() };
+    assert_eq!(calls.unix_call(library, 3, (&raw mut bridge) as u64), Status::SUCCESS.0);
+    drop(entered);
+    assert_eq!((bridge.wait, bridge.teb, bridge.disposition), (0, 0x7_1234_0000, 2), "{bridge:?}");
+    // 4 号：Wine 打日志的几个函数。没开 KEAINIE_BASE_VERBOSE、WINEDEBUG 时什么都不打：头答 -1，频道记成全关
+    if std::env::var_os("KEAINIE_BASE_VERBOSE").is_none() && std::env::var_os("WINEDEBUG").is_none() {
+        let mut debug = Debug::default();
+        assert_eq!(calls.unix_call(library, 4, (&raw mut debug) as u64), Status::SUCCESS.0);
+        assert_eq!((debug.header, debug.flags, debug.copied, debug.output), (-1, 0, 1, 0), "{debug:?}");
+    }
+
+    // 运行时自己的 unix 库也装（声音驱动这些底座没有顶替），和别人的一样
+    let (status, from_runtime) = ask(&calls, map(&calls, &runtime.join("fixture.dll")), 8);
+    assert_eq!(status, Status::SUCCESS);
+    let mut add = Add { a: 5, b: 6, sum: 0 };
+    assert_eq!(calls.unix_call(from_runtime, 0, (&raw mut add) as u64), Status::SUCCESS.0);
+    assert_eq!(add.sum, 11);
+    // 底座顶替了的那几个（Wine 的内核、窗口、Mac 驱动 unix 那一半）不装，也不试
+    for name in ["ntdll", "win32u", "winemac"] {
+        std::fs::copy(concat!(env!("OUT_DIR"), "/fixture.so"), runtime_unix.join(format!("{name}.so"))).unwrap();
+        let image = map(&calls, &runtime.join(format!("{name}.dll")));
+        assert_eq!(ask(&calls, image, 8).0, Status::DLL_NOT_FOUND, "{name}");
+    }
+    // 要替身 ntdll.so 里没有的函数：不装（装到一半才发现缺）。把一个导入的名字改掉一个字母
+    let bytes = std::fs::read(concat!(env!("OUT_DIR"), "/fixture.so")).unwrap();
+    let (from, to) = (b"_NtClose\0".as_slice(), b"_NtClosX\0".as_slice());
+    let mut changed = bytes.clone();
+    let mut found = 0;
+    for at in 0..changed.len().saturating_sub(from.len()) {
+        if &changed[at..at + from.len()] == from {
+            changed[at..at + to.len()].copy_from_slice(to);
+            found += 1;
+        }
+    }
+    assert!(found >= 1, "fixture.so 里找不到 _NtClose");
+    std::fs::write(unix.join("missing.so"), changed).unwrap();
+    assert_eq!(ask(&calls, map(&calls, &windows.join("missing.dll")), 8).0, Status::DLL_NOT_FOUND);
     // 旁边没有同名的 .so：和 Wine 一样说找不到 dll
     assert_eq!(ask(&calls, map(&calls, &windows.join("lonely.dll")), 8).0, Status::DLL_NOT_FOUND);
     // 不在 <处理器>-windows 文件夹里

@@ -582,6 +582,8 @@ static void q_tick_count(void)
     else SAY("SharedTime/tick_same_clock_as_interrupt_time", "no_QueryInterruptTime");
 }
 
+#include "q_processor.h"
+
 static HANDLE process_token(ULONG access) { HANDLE t; return OpenProcessToken(GetCurrentProcess(), access, &t) ? t : NULL; }
 #include "q_token.h"
 
@@ -593,6 +595,7 @@ static void q_info(void)
     q_token_open();
     q_system_time();
     q_tick_count();
+    q_processor();
 }
 
 /* 文档「NtQuerySection」：基址、分配属性、大小。页面没写类别的编号，0 是试出来的：结果和页面上的结构对得上 */

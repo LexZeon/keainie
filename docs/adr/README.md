@@ -231,6 +231,8 @@
 | [0260](0260-typed-errors-translated-where-printed.md) | 到处都在用的核心函数出错带类型（`paths::PathError`），命令行打印的地方用 `texts::error_text` 照用户的语言说，不再一个个加 `_with`；目录布局的 8 句先这样搬 |
 | [0261](0261-raw-input-registration.md) | 原始输入的登记、读表、设备表照真 Windows 的三十几题：按用途排、一个不对全不登记、87 和 1004 的边界；设备表一个鼠标一个键盘。小游戏 43 → 45 / 47 |
 | [0262](0262-registry-seed-from-runtime-scripts.md) | 注册表的种子：运行时 dll 的注册脚本（COM 类、时区）每个环境跑一次存成文件，用到哪把键才展开；子键按大写名字排好、二分查找。hello 不变慢，小游戏 45 → 46 / 47 |
+| [0263](0263-runtime-unix-libraries-and-batched-stand-in.md) | 运行时的 unix 库也装（底座顶替的 ntdll、win32u、winemac 除外），装以前读符号表、替身缺函数就不装并一次说全；替身 ntdll.so 成批过桥：一份名单两边 include!，按编号调底座的系统调用。声音驱动报出 Mac 的扬声器，运行时装得上的 unix 库 0 → 14 个 |
+| [0264](0264-processor-features.md) | 共享数据页里的处理器特性：和 CPU 有关的照 cpuid、XCR0 填，和 CPU 无关的照真 Windows 实测（DAZ 答 0），fail-fast 等会处理 int 0x29 再开。FAudio 不再调空指针，小游戏 46 → 47 / 47 |
 | [0247](0247-stack-overflow-and-event-reset.md) | 线程把栈用完时把 STATUS_STACK_OVERFLOW 交给程序（以前整个进程崩），程序设的保底（TEB+0x1748，量出来的）也照着留；底座会复位、清掉事件（`NtResetEvent`、`NtClearEvent`，第五十批 28 道，真 Windows 四份一字不差）。栈用完那组 9 道全对，整卷 1788 / 1844，带上新题 1816 / 1872、按调用 60 / 69 | 已采用 |
 | [0246](0246-base-code-in-a-dylib.md) | 底座的代码搬进 `libbase_host.dylib`，可执行文件只占住低地址、打开它：带着 8 GB 空段的可执行文件 Rosetta 不预先翻译。空程序启动 59 → 32 毫秒、指令 5.73 → 2.83 亿条，多数调用快 1%～9%，看时间慢约 3 纳秒；更新后第一次多 0.4 秒。占地址的段单独编成目标文件，开始用以前照段表核对；跑程序代码的线程自己装备用信号栈（以前靠标准库顺手装的）；测试用不拆开的 `keainie-base-static`，check-base.sh 编一次这一对、跑一次。整卷 1779 / 1844 不变 | 已采用 |
 | [0242](0242-file-locks-for-sqlite.md) | SQLite 在底座上跑起来了：文件锁（NtLockFile、NtUnlockFile）、写到盘上（NtFlushBuffersFile），先问真 Windows 68 道（两版、64 和 32 位一字不差），底座对 64 道；两个进程之间用 Mac 的 OFD 锁，读写只查这个进程的表（另一个进程锁住的 3 道没做）；整卷 1709 / 1775、按调用 58 / 65，真程序 32 → 39 / 47，SQLite 停在 WAL 要改文件尾 | 已采用 |

@@ -63,9 +63,12 @@ fn shared_data() -> Result<(), Error> {
         return Err(Error::Memory(io::Error::last_os_error()));
     }
     let writer = writer.cast::<u8>();
+    let features = processor_features();
     // 安全：刚要来的一页，这个 Mac 进程结束以前一直留着
     unsafe {
         writer.add(SYSTEM_CALL_FLAG as usize - page).write(1);
+        let at = writer.add(crate::wine::SHARED_PROCESSOR_FEATURES);
+        at.copy_from_nonoverlapping(features.as_ptr(), features.len());
         crate::clock::prepare(writer);
     }
     if !crate::pages::same_memory(page as u64, writer as u64, PAGE as u64) {
@@ -77,6 +80,28 @@ fn shared_data() -> Result<(), Error> {
     }
     // 安全：同上，writer 一直留着
     unsafe { crate::clock::start(writer) }.map_err(Error::Memory)
+}
+
+/// 共享数据页里处理器特性那 64 格（ADR 0264）：照这个进程自己执行 cpuid 看到的（Mac 上是 Rosetta 给的，程序看到的也是它）
+pub fn processor_features() -> [u8; base_nt::processor::COUNT] {
+    use std::arch::asm;
+    use std::arch::x86_64::__cpuid_count;
+    #[allow(unused_unsafe)]
+    // 安全：64 位的 x86 都有 cpuid
+    let cpuid = |page, sub| {
+        let r = unsafe { __cpuid_count(page, sub) };
+        [r.eax, r.ebx, r.ecx, r.edx]
+    };
+    let osxsave = cpuid(0, 0)[0] >= 1 && cpuid(1, 0)[2] >> 27 & 1 == 1;
+    let xcr0 = if osxsave {
+        let (low, high): (u32, u32);
+        // 安全：OSXSAVE 开着，xgetbv 读 XCR0 只读寄存器
+        unsafe { asm!("xgetbv", in("ecx") 0, out("eax") low, out("edx") high, options(nomem, nostack)) };
+        u64::from(high) << 32 | u64::from(low)
+    } else {
+        0
+    };
+    base_nt::processor::features(cpuid, xcr0)
 }
 
 /// 在 `at` 所在的那一页放 `value`，别处是 0，然后改成只读：Windows 上程序也不能改这一页。
