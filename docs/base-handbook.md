@@ -539,6 +539,8 @@
     底座照着做了：`base_nt::session`（判定、没响应的不等）、队列里的系统给的事 `EndSession`、`Calls::end_session` 在自己的线程上一条条问；
     Mac 那边应用委托 `KeainieApplicationDelegate` 的 `applicationShouldTerminate:`（原因看 `kAEQuitReason`），Cmd-Q 在 `take_event` 里自己叫 `terminate:`。
     窗口 358 / 377 → 359 / 378（新对 `endsession_default`，没有新错），Mac 输入 47 → 53 / 53（两次 Cmd-Q：先不答应、再答应、收到 WM_CLOSE 自己退，比退出码），别的分数不变。
+    顾问审过补一条（ADR 0279「后来」）：程序拒绝以后 5 秒以内再按 Cmd-Q（Dock 的「退出」）就强制，照重启管理器强制关的次序（照样问、再 WM_ENDSESSION(TRUE)、WM_CLOSE），
+    一律答 FALSE 的游戏不用去开「强制退出」；Mac 输入题的程序改成一律不答应，第二次被强制，还是 53 / 53。
     **下一轮：这一组第五轮，无边框全屏**（顾问第 4 条）：WS_POPUP 盖满屏的窗口在 Mac 上怎么摆；WS_EX_TOPMOST 用 NSFloatingWindowLevel（不用 CGShieldingWindowLevel），
     在前台时用公开的 `presentationOptions` 让菜单栏、Dock 自动隐藏，失去前台恢复，有刘海的屏照程序要的整块矩形给。先出题问真 Windows 盖满屏的弹出窗口收到的
     WM_WINDOWPOSCHANGED、WM_SIZE、GetMonitorInfo。第一条命令：`grep -n "style_mask\|setLevel\|presentationOptions" base/crates/host/src/cocoa.rs | head -20`。

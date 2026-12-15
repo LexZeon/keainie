@@ -168,6 +168,8 @@ fn rect_from(b: &[u8]) -> Option<base_nt::metrics::Rect> {
 struct EndSession {
     /// 这一步在等哪些线程答
     round: base_nt::session::Round,
+    /// 强制：照样问，不管答什么都结束；线程里一个窗口不答应也接着问下一个
+    force: bool,
     /// 每条线程问过 WM_QUERYENDSESSION 的窗口（WM_ENDSESSION 发给它们）
     asked: std::collections::HashMap<u64, Vec<u32>>,
 }
@@ -178,6 +180,10 @@ const END_SESSION_EXIT: u32 = 0;
 /// 只关这个程序时，发过 WM_CLOSE 以后等程序自己退多久（ADR 0279）：重启管理器等 30 秒（`EndSession/stay`、`stay_force`）。
 /// 注销、关机不等：文档「WM_ENDSESSION」，程序处理完这条消息以后随时可以结束
 const END_SESSION_GRACE: std::time::Duration = std::time::Duration::from_secs(30);
+/// 程序拒绝退出以后，多久以内再按 Cmd-Q（Dock 的「退出」）就强制（ADR 0279 后来，顾问的意见）：有的程序一律答 FALSE，
+/// 用户不用去开「强制退出」。强制时的次序照重启管理器强制关的（`EndSession/refuse_force`）：照样问，接着 WM_ENDSESSION(TRUE)、WM_CLOSE。
+/// 5 秒是我们定的（Windows 关机时那屏「仍要关闭」没有对应的时间）
+const FORCE_AFTER_REFUSAL: u64 = 5 * 10_000_000;
 
 /// 一个 Windows 进程的系统调用要用到的全部状态。
 pub struct Calls<H: Host, P> {
@@ -250,6 +256,8 @@ pub struct Calls<H: Host, P> {
     session: std::sync::Mutex<Option<EndSession>>,
     /// 有线程答了结束会话
     session_changed: std::sync::Condvar,
+    /// 只关这个程序的结束会话上次被程序拒绝的时刻（[`counter`]）：这之后 [`FORCE_AFTER_REFUSAL`] 以内再要退出就强制（ADR 0279 后来）
+    quit_refused: std::sync::Mutex<Option<u64>>,
     /// 这个进程登记要的原始输入（ADR 0261）
     raw_input: std::sync::Mutex<base_nt::raw_input::Registry>,
     /// 此刻的键盘（ADR 0271）：SendInput、以后 Mac 窗口里的按键都先经过它；GetAsyncKeyState 看它
@@ -428,6 +436,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             queue_changed: std::sync::Condvar::new(),
             session: std::sync::Mutex::new(None),
             session_changed: std::sync::Condvar::new(),
+            quit_refused: std::sync::Mutex::new(None),
         }
     }
 
@@ -2698,16 +2707,24 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 结束会话（ADR 0279，[`base_nt::session`]）：Mac 上点了「退出」、注销、关机时在一条自己的线程上叫（要等 Windows 的线程答，
     /// 不能是它们中的一条）。照文档「WM_QUERYENDSESSION」「WM_ENDSESSION」：有顶层窗口的线程照 Z 序一条条问
     /// （问在那条线程上做，[`Calls::end_session_here`]），有一条不答应就不往下问；接着问过的、还有响应的线程发 WM_ENDSESSION(结束不结束)，
-    /// 等它们处理完。没响应的不等，当它答应。答结束不结束；已经在结束的答 None
+    /// 等它们处理完。没响应的不等，当它答应。只关这个程序的、程序刚拒绝过（[`FORCE_AFTER_REFUSAL`] 以内）就强制：
+    /// 照样问完，不管答什么都结束。答结束不结束；已经在结束的答 None
     pub fn end_session(&self, reason: base_nt::session::Reason) -> Option<bool> {
         use base_nt::session::Outcome;
         let flags = reason.flags();
+        let quit = reason == base_nt::session::Reason::Quit;
+        let force = quit
+            && self
+                .quit_refused
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .is_some_and(|at| counter().saturating_sub(at) < FORCE_AFTER_REFUSAL);
         {
             let mut session = self.session.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             if session.is_some() {
                 return None;
             }
-            *session = Some(EndSession::default());
+            *session = Some(EndSession { force, ..EndSession::default() });
         }
         let mut asked = Vec::new();
         let mut agreed = true;
@@ -2720,13 +2737,18 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 }
                 Outcome::Refused => {
                     asked.push(thread);
-                    agreed = false;
-                    break;
+                    if !force {
+                        agreed = false;
+                        break;
+                    }
                 }
             }
         }
         let _ = self.session_round(&asked, Some(agreed), flags);
         *self.session.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+        if quit {
+            *self.quit_refused.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = (!agreed).then(counter);
+        }
         Some(agreed)
     }
 
@@ -2772,8 +2794,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     fn end_session_here(&self, ending: Option<bool>, flags: u32) {
         use base_nt::session::{WM_ENDSESSION, WM_QUERYENDSESSION};
         let me = Self::thread_id();
-        let before = match self.session.lock().unwrap_or_else(std::sync::PoisonError::into_inner).as_ref() {
-            Some(session) if session.round.waits_for(me) => session.asked.get(&me).cloned().unwrap_or_default(),
+        let (before, force) = match self.session.lock().unwrap_or_else(std::sync::PoisonError::into_inner).as_ref() {
+            Some(session) if session.round.waits_for(me) => {
+                (session.asked.get(&me).cloned().unwrap_or_default(), session.force)
+            }
             _ => return,
         };
         let (answer, asked) = match ending {
@@ -2784,7 +2808,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                     asked.push(hwnd);
                     if self.send(hwnd, WM_QUERYENDSESSION, 0, u64::from(flags)) == Some(0) {
                         agreed = false;
-                        break;
+                        if !force {
+                            break;
+                        }
                     }
                 }
                 (agreed, Some(asked))

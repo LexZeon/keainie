@@ -81,6 +81,20 @@ Windows 这边有现成的规矩（文档「WM_QUERYENDSESSION」「WM_ENDSESSIO
    - 关闭按钮那一步改成程序不关窗口（还是收到 SC_CLOSE、WM_CLOSE），窗口留着给 Cmd-Q。
    - `macinput.sh` 也比退出码。
 
+## 后来：拒绝以后马上再按一次就强制（顾问的意见）
+
+照上面做完，程序答 FALSE 以后 Cmd-Q 就什么也不发生了。有的游戏对 WM_QUERYENDSESSION 一律答 FALSE，用户只能去开「强制退出」。
+Windows 关机时对应的是那屏「仍要关闭」。
+
+- **只关这个程序的被拒绝以后 5 秒以内，再按 Cmd-Q 或者 Dock 的「退出」，就强制。**
+- **强制的次序照重启管理器强制关的实测**（`EndSession/refuse_force`）：照样问，线程里一个窗口不答应也接着问下一个；不管答什么，
+  都接着发 WM_ENDSESSION(TRUE)、WM_CLOSE；30 秒没退就结束进程，退出码 0。
+  照样问，是给弹「存不存」的程序一个存的机会。
+- 5 秒是我们定的，Windows 那屏没有对应的时间。注销、关机不算「再按一次」，不强制（Mac 自己会处理拦着注销的程序）。
+- **没选弹 NSAlert**（顾问的另一个办法）：要给人看的字，底座还没有语言文件。
+- 宿主测试加一步：刚拒绝过、p 还是不答应时强制，两扇窗口收到 WM_ENDSESSION(TRUE)、WM_CLOSE，都销毁了。
+  Mac 输入题的程序改成一律答 FALSE：第二次 Cmd-Q 紧跟着按，被强制，收到 WM_ENDSESSION(TRUE)、WM_CLOSE，自己退，还是 53 / 53。
+
 ## 排除的
 
 - **在委托里等程序答完再回 AppKit。** 委托在主线程上；程序可能要用户在它的窗口里点，主线程得接着取事件。

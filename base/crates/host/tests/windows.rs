@@ -1055,7 +1055,8 @@ fn raw_input_registration_follows_windows() {
 /// 文档「WM_QUERYENDSESSION」「WM_ENDSESSION」（ADR 0279）：DefWindowProc 对 WM_QUERYENDSESSION 答 TRUE，WM_ENDSESSION 答 0。
 /// 结束会话照真 Windows 2022、2025 的 `EndSession/*`：看得见的 p 先建、看不见的 q 后建（q 在上面），照 Z 序先问 q 再问 p（lParam 是原因）；
 /// 都答应了照同样的次序发 WM_ENDSESSION(TRUE)，只关这个程序的再一个个发 WM_CLOSE（DefWindowProc 销毁窗口）；
-/// p 不答应时两个都发 WM_ENDSESSION(FALSE)，窗口都还在；注销的不发 WM_CLOSE
+/// p 不答应时两个都发 WM_ENDSESSION(FALSE)，窗口都还在；注销的不发 WM_CLOSE。
+/// 只关这个程序的被拒绝以后马上再要退出：强制，照重启管理器强制关的（`refuse_force`）照样问、接着 WM_ENDSESSION(TRUE)、WM_CLOSE
 #[test]
 fn ending_the_session_asks_the_windows_first() {
     use base_nt::session::{Reason, ENDSESSION_CLOSEAPP, ENDSESSION_LOGOFF, WM_ENDSESSION, WM_QUERYENDSESSION};
@@ -1074,18 +1075,35 @@ fn ending_the_session_asks_the_windows_first() {
         assert!(p != 0 && q != 0);
         (p, q)
     };
-    let (p, q) = windows();
-    assert_eq!(def(p, WM_QUERYENDSESSION, 0, u64::from(ENDSESSION_CLOSEAPP)), 1);
-    assert_eq!(def(p, WM_QUERYENDSESSION, 0, u64::from(ENDSESSION_LOGOFF)), 1);
-    assert_eq!(def(p, WM_ENDSESSION, 1, u64::from(ENDSESSION_CLOSEAPP)), 0);
     let session = |m: &(u32, u32, u64, u64)| [WM_QUERYENDSESSION, WM_ENDSESSION, WM_CLOSE].contains(&m.1);
     let alive = |hwnd: u32| probe.hwnd(hwnd, wine::CALL_HWND_IS_WINDOW) != 0;
+    let close = u64::from(ENDSESSION_CLOSEAPP);
+    let logoff = u64::from(ENDSESSION_LOGOFF);
+    let closed = |q: u32, p: u32| {
+        [
+            (q, WM_QUERYENDSESSION, 0, close),
+            (p, WM_QUERYENDSESSION, 0, close),
+            (q, WM_ENDSESSION, 1, close),
+            (p, WM_ENDSESSION, 1, close),
+            (q, WM_CLOSE, 0, 0),
+            (p, WM_CLOSE, 0, 0),
+        ]
+    };
+
+    // 都答应、只关这个程序：WM_ENDSESSION(TRUE) 以后一个个发 WM_CLOSE，DefWindowProc 把两个都销毁了
+    let (p, q) = windows();
+    assert_eq!(def(p, WM_QUERYENDSESSION, 0, close), 1);
+    assert_eq!(def(p, WM_QUERYENDSESSION, 0, logoff), 1);
+    assert_eq!(def(p, WM_ENDSESSION, 1, close), 0);
+    assert_eq!(probe.end_session(Reason::Quit), Some(true));
+    assert_eq!(probe.messages_to().into_iter().filter(session).collect::<Vec<_>>(), closed(q, p));
+    assert!(!alive(p) && !alive(q));
 
     // p 不答应：问到 p 为止，两个都收到 WM_ENDSESSION(FALSE)，都还在
+    let (p, q) = windows();
     QUERY_ANSWER.store(ANSWER_ZERO, Ordering::Relaxed);
     QUERY_WINDOW.store(p, Ordering::Relaxed);
     assert_eq!(probe.end_session(Reason::Quit), Some(false));
-    let close = u64::from(ENDSESSION_CLOSEAPP);
     let asked: Vec<_> = probe.messages_to().into_iter().filter(session).collect();
     assert_eq!(
         asked,
@@ -1098,9 +1116,8 @@ fn ending_the_session_asks_the_windows_first() {
     );
     assert!(alive(p) && alive(q));
 
-    // 注销、p 不答应：lParam 是 ENDSESSION_LOGOFF
+    // 注销、p 不答应：lParam 是 ENDSESSION_LOGOFF；注销不算「再按一次」，不强制
     assert_eq!(probe.end_session(Reason::LogOut), Some(false));
-    let logoff = u64::from(ENDSESSION_LOGOFF);
     let asked: Vec<_> = probe.messages_to().into_iter().filter(session).map(|m| (m.1, m.2, m.3)).collect();
     assert_eq!(
         asked,
@@ -1111,25 +1128,15 @@ fn ending_the_session_asks_the_windows_first() {
             (WM_ENDSESSION, 0, logoff)
         ]
     );
+    assert!(alive(p) && alive(q));
 
-    // 都答应、只关这个程序：WM_ENDSESSION(TRUE) 以后一个个发 WM_CLOSE，DefWindowProc 把两个都销毁了
-    reset_answers();
+    // 刚拒绝过又要退出、p 还是不答应：强制，照样问，接着 WM_ENDSESSION(TRUE)、WM_CLOSE
     assert_eq!(probe.end_session(Reason::Quit), Some(true));
-    let asked: Vec<_> = probe.messages_to().into_iter().filter(session).collect();
-    assert_eq!(
-        asked,
-        [
-            (q, WM_QUERYENDSESSION, 0, close),
-            (p, WM_QUERYENDSESSION, 0, close),
-            (q, WM_ENDSESSION, 1, close),
-            (p, WM_ENDSESSION, 1, close),
-            (q, WM_CLOSE, 0, 0),
-            (p, WM_CLOSE, 0, 0)
-        ]
-    );
+    assert_eq!(probe.messages_to().into_iter().filter(session).collect::<Vec<_>>(), closed(q, p));
     assert!(!alive(p) && !alive(q));
 
     // 都答应、注销：不发 WM_CLOSE，窗口还在（底座接着结束进程）
+    reset_answers();
     let (p, q) = windows();
     assert_eq!(probe.end_session(Reason::LogOut), Some(true));
     let asked: Vec<_> = probe.messages_to().into_iter().filter(session).map(|m| (m.0, m.1, m.2)).collect();
