@@ -435,6 +435,11 @@ pub fn generation() -> u64 {
     changes().generation
 }
 
+/// 这条线程自己的 [`Sleeper`]（底座启动时给了 [`use_sleeper`] 的话）。按线程号等提醒用（ADR 0293）
+pub fn this_sleeper() -> Option<Arc<dyn Sleeper>> {
+    SLEEPER.get().and_then(|this_thread| this_thread())
+}
+
 /// 等到 [`generation`] 不再是 `seen`，或者到了 `until`。
 pub fn wait_for_change(seen: u64, until: Option<Instant>) {
     if let Some(me) = SLEEPER.get().and_then(|this_thread| this_thread()) {

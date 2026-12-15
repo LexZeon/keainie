@@ -434,3 +434,4 @@
 | 2026-12-15 | 底座：第一个真游戏（SDL3 小游戏合集）截图模式在底座上跑通；列显示器、显示器 DPI、显示模式、DPI 上下文、双击时间、按掩码存的 DIB；窗口 753 / 874 | [ADR 0291](docs/adr/0291-first-real-game-displays-and-masked-dibs.md) |
 | 2026-12-15 | 底座：可等待计时器（建、设、取消、查，到点等的线程自己醒）；甲的 SDL3 精确等待不再每帧失败；整卷 2141 / 2203、按调用 66 / 78 | [ADR 0292](docs/adr/0292-waitable-timers.md) |
 | 2026-12-15 | 底座：计时器的宿主测试在 CI 上放宽周期的次数（修 CI） | [ADR 0292](docs/adr/0292-waitable-timers.md) |
+| 2026-12-15 | 底座：键盘布局（美式，MapVirtualKeyEx、ToUnicodeEx、键名、VkKeyScan）和按线程号等提醒；甲的键盘调用不再答还没做；整卷 2163 / 2225、按调用 69 / 81、窗口 878 / 999 | [ADR 0293](docs/adr/0293-keyboard-layout-and-thread-alerts.md) |

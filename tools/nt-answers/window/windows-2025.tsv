@@ -854,6 +854,131 @@ Window/dm_awareness_before	awareness=0
 Window/dm_awareness_bad	ret=0 error=87 awareness=0
 Window/dm_awareness_first	ret=1 error=57005 awareness=2
 Window/dm_awareness_again	ret=0 error=5 awareness=2
+Window/kb_layout_this	04090409
+Window/kb_layout_by_id	1
+Window/kb_layout_other_thread	0
+Window/kb_layout_queue_thread	04090409
+Window/kb_layout_bad_thread	00000000
+Window/kb_layout_name	1 00000409
+Window/kb_layout_count	1
+Window/kb_layout_list	1 04090409
+Window/kb_map0_00	03=46,08=E,09=F,0C=4C,0D=1C,10=2A,11=1D,12=38,14=3A,1B=1,20=39,21=49,22=51,23=4F,24=47,25=4B,26=48,27=4D,28=50,2C=54,2D=52,2E=53,2F=63,30=B,31=2,32=3,33=4,34=5,35=6,36=7,37=8,38=9,39=A,
+Window/kb_map0_40	41=1E,42=30,43=2E,44=20,45=12,46=21,47=22,48=23,49=17,4A=24,4B=25,4C=26,4D=32,4E=31,4F=18,50=19,51=10,52=13,53=1F,54=14,55=16,56=2F,57=11,58=2D,59=15,5A=2C,5B=5B,5C=5C,5D=5D,5F=5F,60=52,61=4F,62=50,63=51,64=4B,65=4C,66=4D,67=47,68=48,69=49,6A=37,6B=4E,6D=4A,6E=53,6F=35,70=3B,71=3C,72=3D,73=3E,74=3F,75=40,76=41,77=42,78=43,79=44,7A=57,7B=58,7C=64,7D=65,7E=66,7F=67,
+Window/kb_map0_80	80=68,81=69,82=6A,83=6B,84=6C,85=6D,86=6E,87=76,90=45,91=46,A0=2A,A1=36,A2=1D,A3=1D,A4=38,A5=38,A6=6A,A7=69,A8=67,A9=68,AA=65,AB=66,AC=32,AD=20,AE=2E,AF=30,B0=19,B1=10,B2=24,B3=22,B4=6C,B5=6D,B6=6B,B7=21,BA=27,BB=D,BC=33,BD=C,BE=34,BF=35,
+Window/kb_map0_C0	C0=29,C1=73,C2=7E,DB=1A,DC=2B,DD=1B,DE=28,E2=56,E9=71,EA=5C,EB=7B,ED=6F,EE=5A,F1=5B,F3=5F,F5=5E,F9=5D,FB=62,
+Window/kb_map1_00	01=1B,02=31,03=32,04=33,05=34,06=35,07=36,08=37,09=38,0A=39,0B=30,0C=BD,0D=BB,0E=8,0F=9,10=51,11=57,12=45,13=52,14=54,15=59,16=55,17=49,18=4F,19=50,1A=DB,1B=DD,1C=D,1D=11,1E=41,1F=53,20=44,21=46,22=47,23=48,24=4A,25=4B,26=4C,27=BA,28=DE,29=C0,2A=10,2B=DC,2C=5A,2D=58,2E=43,2F=56,30=42,31=4E,32=4D,33=BC,34=BE,35=BF,36=10,37=6A,38=12,39=20,3A=14,3B=70,3C=71,3D=72,3E=73,3F=74,
+Window/kb_map1_40	40=75,41=76,42=77,43=78,44=79,45=90,46=91,47=24,48=26,49=21,4A=6D,4B=25,4C=C,4D=27,4E=6B,4F=23,50=28,51=22,52=2D,53=2E,54=2C,56=E2,57=7A,58=7B,59=C,5A=EE,5B=F1,5C=EA,5D=F9,5E=F5,5F=F3,62=FB,63=2F,64=7C,65=7D,66=7E,67=7F,68=80,69=81,6A=82,6B=83,6C=84,6D=85,6E=86,6F=ED,71=E9,73=C1,76=87,7B=EB,7C=9,7E=C2,
+Window/kb_map1_80	
+Window/kb_map1_C0	
+Window/kb_map2_00	03=3,08=8,09=9,0D=D,1B=1B,20=20,30=30,31=31,32=32,33=33,34=34,35=35,36=36,37=37,38=38,39=39,
+Window/kb_map2_40	41=41,42=42,43=43,44=44,45=45,46=46,47=47,48=48,49=49,4A=4A,4B=4B,4C=4C,4D=4D,4E=4E,4F=4F,50=50,51=51,52=52,53=53,54=54,55=55,56=56,57=57,58=58,59=59,5A=5A,60=30,61=31,62=32,63=33,64=34,65=35,66=36,67=37,68=38,69=39,6A=2A,6B=2B,6D=2D,6E=2E,6F=2F,
+Window/kb_map2_80	BA=3B,BB=3D,BC=2C,BD=2D,BE=2E,BF=2F,
+Window/kb_map2_C0	C0=60,DB=5B,DC=5C,DD=5D,DE=27,E2=5C,
+Window/kb_map3_00	01=1B,02=31,03=32,04=33,05=34,06=35,07=36,08=37,09=38,0A=39,0B=30,0C=BD,0D=BB,0E=8,0F=9,10=51,11=57,12=45,13=52,14=54,15=59,16=55,17=49,18=4F,19=50,1A=DB,1B=DD,1C=D,1D=A2,1E=41,1F=53,20=44,21=46,22=47,23=48,24=4A,25=4B,26=4C,27=BA,28=DE,29=C0,2A=A0,2B=DC,2C=5A,2D=58,2E=43,2F=56,30=42,31=4E,32=4D,33=BC,34=BE,35=BF,36=A1,37=6A,38=A4,39=20,3A=14,3B=70,3C=71,3D=72,3E=73,3F=74,
+Window/kb_map3_40	40=75,41=76,42=77,43=78,44=79,45=90,46=91,47=24,48=26,49=21,4A=6D,4B=25,4C=C,4D=27,4E=6B,4F=23,50=28,51=22,52=2D,53=2E,54=2C,56=E2,57=7A,58=7B,59=C,5A=EE,5B=F1,5C=EA,5D=F9,5E=F5,5F=F3,62=FB,63=2F,64=7C,65=7D,66=7E,67=7F,68=80,69=81,6A=82,6B=83,6C=84,6D=85,6E=86,6F=ED,71=E9,73=C1,76=87,7B=EB,7C=9,7E=C2,
+Window/kb_map3_80	
+Window/kb_map3_C0	
+Window/kb_map4_00	03=E046,08=E,09=F,0C=4C,0D=1C,10=2A,11=1D,12=38,13=E11D,14=3A,1B=1,20=39,21=49,22=51,23=4F,24=47,25=4B,26=48,27=4D,28=50,2C=54,2D=52,2E=53,2F=63,30=B,31=2,32=3,33=4,34=5,35=6,36=7,37=8,38=9,39=A,
+Window/kb_map4_40	41=1E,42=30,43=2E,44=20,45=12,46=21,47=22,48=23,49=17,4A=24,4B=25,4C=26,4D=32,4E=31,4F=18,50=19,51=10,52=13,53=1F,54=14,55=16,56=2F,57=11,58=2D,59=15,5A=2C,5B=E05B,5C=E05C,5D=E05D,5F=E05F,60=52,61=4F,62=50,63=51,64=4B,65=4C,66=4D,67=47,68=48,69=49,6A=37,6B=4E,6D=4A,6E=53,6F=E035,70=3B,71=3C,72=3D,73=3E,74=3F,75=40,76=41,77=42,78=43,79=44,7A=57,7B=58,7C=64,7D=65,7E=66,7F=67,
+Window/kb_map4_80	80=68,81=69,82=6A,83=6B,84=6C,85=6D,86=6E,87=76,90=45,91=46,A0=2A,A1=36,A2=1D,A3=E01D,A4=38,A5=E038,A6=E06A,A7=E069,A8=E067,A9=E068,AA=E065,AB=E066,AC=E032,AD=E020,AE=E02E,AF=E030,B0=E019,B1=E010,B2=E024,B3=E022,B4=E06C,B5=E06D,B6=E06B,B7=E021,BA=27,BB=D,BC=33,BD=C,BE=34,BF=35,
+Window/kb_map4_C0	C0=29,C1=73,C2=7E,DB=1A,DC=2B,DD=1B,DE=28,E2=56,E9=71,EA=5C,EB=7B,ED=6F,EE=5A,F1=5B,F3=5F,F5=5E,F9=5D,FB=62,
+Window/kb_map1_E000	10=B1,19=B0,1C=D,1D=11,20=AD,21=B7,22=B3,24=B2,2E=AE,30=AF,32=AC,35=6F,37=2C,38=12,
+Window/kb_map1_E040	46=3,47=24,48=26,49=21,4B=25,4D=27,4F=23,50=28,51=22,52=2D,53=2E,5B=5B,5C=5C,5D=5D,5F=5F,65=AA,66=AB,67=A8,68=A9,69=A7,6A=A6,6B=B6,6C=B4,6D=B5,
+Window/kb_map3_E000	10=B1,19=B0,1C=D,1D=A3,20=AD,21=B7,22=B3,24=B2,2E=AE,30=AF,32=AC,35=6F,37=2C,38=A5,
+Window/kb_map3_E040	46=3,47=24,48=26,49=21,4B=25,4D=27,4F=23,50=28,51=22,52=2D,53=2E,5B=5B,5C=5C,5D=5D,5F=5F,65=AA,66=AB,67=A8,68=A9,69=A7,6A=A6,6B=B6,6C=B4,6D=B5,
+Window/kb_map_bad_type	0 0
+Window/kb_map_bad_layout	0 0
+Window/kb_map_null_layout	1E 41
+Window/kb_map_plain	1E 41 41
+Window/kb_unicode_a	1 0061 0000
+Window/kb_unicode_1	1 0031 0000
+Window/kb_unicode_oem1	1 003B 0000
+Window/kb_unicode_oem7	1 0027 0000
+Window/kb_unicode_space	1 0020 0000
+Window/kb_unicode_return	1 000D 0000
+Window/kb_unicode_back	1 0008 0000
+Window/kb_unicode_tab	1 0009 0000
+Window/kb_unicode_escape	1 001B 0000
+Window/kb_unicode_f1	0 0000
+Window/kb_unicode_shift_key	0 0000
+Window/kb_unicode_left	0 0000
+Window/kb_unicode_numpad5	1 0035 0000
+Window/kb_unicode_decimal	1 002E 0000
+Window/kb_unicode_divide	1 002F 0000
+Window/kb_unicode_multiply	1 002A 0000
+Window/kb_unicode_add	1 002B 0000
+Window/kb_unicode_bad_vk	0 0000
+Window/kb_unicode_zero_vk	0 0000
+Window/kb_unicode_a_up	0 0000
+Window/kb_unicode_a_flag4	1 0061 0000
+Window/kb_unicode_a_null_layout	1 0061 0000
+Window/kb_unicode_shift_a	1 0041 0000
+Window/kb_unicode_shift_1	1 0021 0000
+Window/kb_unicode_shift_oem1	1 003A 0000
+Window/kb_unicode_shift_oem_plus	1 002B 0000
+Window/kb_unicode_shift_space	1 0020 0000
+Window/kb_unicode_shift_tab	1 0009 0000
+Window/kb_unicode_shift_both_a	1 0041 0000
+Window/kb_unicode_lshift_only_a	1 0061 0000
+Window/kb_unicode_caps_a	1 0041 0000
+Window/kb_unicode_caps_1	1 0031 0000
+Window/kb_unicode_caps_shift_a	1 0061 0000
+Window/kb_unicode_ctrl_a	1 0001 0000
+Window/kb_unicode_ctrl_z	1 001A 0000
+Window/kb_unicode_ctrl_2	0 0000
+Window/kb_unicode_ctrl_6	0 0000
+Window/kb_unicode_ctrl_oem4	1 001B 0000
+Window/kb_unicode_ctrl_oem5	1 001C 0000
+Window/kb_unicode_ctrl_oem_minus	0 0000
+Window/kb_unicode_ctrl_space	1 0020 0000
+Window/kb_unicode_ctrl_return	1 000A 0000
+Window/kb_unicode_ctrl_back	1 007F 0000
+Window/kb_unicode_ctrl_shift_2	1 0000 0000
+Window/kb_unicode_ctrl_shift_a	1 0001 0000
+Window/kb_unicode_ctrl_shift_6	1 001E 0000
+Window/kb_unicode_ctrl_shift_minus	1 001F 0000
+Window/kb_unicode_ctrl_shift_oem4	0 0000
+Window/kb_unicode_ctrl_shift_back	0 0000
+Window/kb_unicode_ctrl_shift_return	0 0000
+Window/kb_unicode_ctrl_shift_1	0 0000
+Window/kb_unicode_ctrl_alt_a	0 0000
+Window/kb_unicode_alt_a	1 0061 0000
+Window/kb_unicode_numlock_numpad5	1 0035 0000
+Window/kb_unicode_numlock_decimal	1 002E 0000
+Window/kb_unicode_size0	0 0000
+Window/kb_unicode_size1	1 0061 A5A5
+Window/kb_name_00	01=Esc;02=1;03=2;04=3;05=4;06=5;07=6;08=7;09=8;0A=9;0B=0;0C=-;0D==;0E=Backspace;0F=Tab;
+Window/kb_name_10	10=Q;11=W;12=E;13=R;14=T;15=Y;16=U;17=I;18=O;19=P;1A=[;1B=];1C=Enter;1D=Ctrl;1E=A;1F=S;
+Window/kb_name_20	20=D;21=F;22=G;23=H;24=J;25=K;26=L;27=;;28=';29=`;2A=Shift;2B=\;2C=Z;2D=X;2E=C;2F=V;
+Window/kb_name_30	30=B;31=N;32=M;33=,;34=.;35=/;36=Right Shift;37=Num *;38=Alt;39=Space;3A=Caps Lock;3B=F1;3C=F2;3D=F3;3E=F4;3F=F5;
+Window/kb_name_40	40=F6;41=F7;42=F8;43=F9;44=F10;45=Pause;46=Scroll Lock;47=Num 7;48=Num 8;49=Num 9;4A=Num -;4B=Num 4;4C=Num 5;4D=Num 6;4E=Num +;4F=Num 1;
+Window/kb_name_50	50=Num 2;51=Num 3;52=Num 0;53=Num Del;54=Sys Req;56=\;57=F11;58=F12;
+Window/kb_name_60	
+Window/kb_name_70	7C=F13;7D=F14;7E=F15;7F=F16;
+Window/kb_name_e00	01=\u001B;02=1;03=2;04=3;05=4;06=5;07=6;08=7;09=8;0A=9;0B=0;0C=-;0D==;0E=\u0008;0F=\u0009;
+Window/kb_name_e10	10=Q;11=W;12=E;13=R;14=T;15=Y;16=U;17=I;18=O;19=P;1A=[;1B=];1C=Num Enter;1D=Right Ctrl;1E=A;1F=S;
+Window/kb_name_e20	20=D;21=F;22=G;23=H;24=J;25=K;26=L;27=;;28=';29=`;2B=\;2C=Z;2D=X;2E=C;2F=V;
+Window/kb_name_e30	30=B;31=N;32=M;33=,;34=.;35=Num /;37=Prnt Scrn;38=Right Alt;39= ;
+Window/kb_name_e40	45=Num Lock;46=Break;47=Home;48=Up;49=Page Up;4A=-;4B=Left;4D=Right;4E=+;4F=End;
+Window/kb_name_e50	50=Down;51=Page Down;52=Insert;53=Delete;54=<00>;56=Help;5B=Left Windows;5C=Right Windows;5D=Application;
+Window/kb_name_e60	
+Window/kb_name_e70	7C=\u0009;
+Window/kb_name_dont_care_rshift	5 Shift
+Window/kb_name_dont_care_rctrl	4 Ctrl
+Window/kb_name_dont_care_lshift	5 Shift
+Window/kb_name_dont_care_lctrl	4 Ctrl
+Window/kb_name_dont_care_ralt	3 Alt
+Window/kb_name_dont_care_home	4 Home
+Window/kb_name_dont_care_num_enter	9 Num Enter
+Window/kb_name_dont_care_num_slash	5 Num /
+Window/kb_name_dont_care_a	1 A
+Window/kb_name_low_bits	1 A
+Window/kb_name_high_bits	1 A
+Window/kb_name_small	2 0045 006E 0000
+Window/kb_name_size0	0 A5A5
+Window/kb_name_size1	1 0041 A5A5
+Window/kb_vkscan	0061=0041,0041=0141,007A=005A,005A=015A,0030=0030,0039=0039,0021=0131,0040=0132,0020=0020,000D=000D,000A=020D,0009=0009,0008=0008,001B=001B,0060=00C0,007E=01C0,002D=00BD,005F=01BD,003D=00BB,002B=01BB,005B=00DB,007B=01DB,005D=00DD,007D=01DD,003B=00BA,003A=01BA,0027=00DE,0022=01DE,002C=00BC,003C=01BC,002E=00BE,003E=01BE,002F=00BF,003F=01BF,005C=00DC,007C=01DC,00E9=FFFF,4E2D=FFFF,0000=0332
+Window/kb_vkscan_plain	0041 0141
 END	ok
 Window/create_detail	0024 0081 0083 0001
 Window/show_detail	0018[1 0] 0046[after=w 0,0 0x0 flags=0043] 0046[after=w 0,0 0x0 flags=0003] 001c[1 thread=1] 0086[1 0] 007f[2 dpi=0] 007f[0 dpi=0] 007f[1 dpi=0] 0006[1 other=0] 0281[1 C000000F] 0282[2 0] 0007[0] 0085[1] 0014[dc=3] 0047[after=w 100,100 320x240 flags=10001843] 0005 0003[108,131]

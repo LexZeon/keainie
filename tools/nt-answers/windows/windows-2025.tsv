@@ -2204,4 +2204,26 @@ NtOpenTimer/null_attributes	C000000D
 NtCreateTimer/win32_named_again	ok=1 error=183
 NtOpenTimer/win32	ok=1 error=57005
 NtOpenTimer/win32_after_close	ok=0 error=2
+AlertByThreadId/self_then_wait	00000000 00000101
+AlertByThreadId/wait_zero_no_alert	00000102
+AlertByThreadId/wait_10ms_no_alert	00000102 elapsed_ok=1
+AlertByThreadId/twice_then_two_waits	00000000 00000101 00000102
+AlertByThreadId/null_address	00000101
+AlertByThreadId/other_address	00000101
+AlertByThreadId/bad_tid	C000000B
+AlertByThreadId/zero_tid	C000000B
+AlertByThreadId/bad_timeout_pointer	C0000005
+AlertByThreadId/other_thread	00000000 woke=1 00000101 waited_ok=1
+AlertByThreadId/exited_thread	C000000B
+AlertByThreadId/before_wait	00000000 00000101
+AlertByThreadId/sleepex_not_woken	result=0 slept_ok=1
+AlertByThreadId/kept_after_sleepex	sleep=0 00000101
+WaitOnAddress/differs	ok=1 error=57005
+WaitOnAddress/timeout	ok=0 error=1460 elapsed_ok=1
+WaitOnAddress/bad_size	ok=0 error=87
+WaitOnAddress/woken	joined=1 ok=1 error=57005
+WaitOnAddress/wake_all	joined=1 woken=2
+SrwCondition/srw_contended	joined=1 count=400000
+SrwCondition/condition_woken	joined=1 value=7 error=0
+SrwCondition/condition_timeout	ok=0 error=1460 elapsed_ok=1
 END	ok

@@ -25,6 +25,7 @@
  * 禁用窗口（w_enable.h，ADR 0290）：EnableWindow 的答案和消息、焦点、点禁用的窗口谁收到、出错框开着时主人禁用。
  * 显示器和屏幕的格式（w_monitor.h，ADR 0291）：EnumDisplayMonitors、GetDpiForMonitor、EnumDisplaySettingsW、双击时间、
  *   GetDIBits 的掩码、BI_BITFIELDS 的 DIB section、SetProcessDpiAwarenessContext（真游戏 SDL3 一开头要的）。
+ * 键盘布局（w_keyboard.h，ADR 0293）：GetKeyboardLayout、MapVirtualKeyExW 五种换法、ToUnicodeEx、GetKeyNameTextW、VkKeyScanExW。
  * 20 秒还没完就自己退出（卡在等别的进程答消息时，不拖住整个工作流）。
  * 编译：answers.sh build-window <输出.exe> */
 #include <windows.h>
@@ -375,6 +376,7 @@ static void where(const char *name)
 #include "w_region.h"
 #include "w_enable.h"
 #include "w_monitor.h"
+#include "w_keyboard.h"
 
 static DWORD WINAPI watchdog(void *p)
 {
@@ -516,6 +518,7 @@ int main(void)
     probe_region();
     probe_enable();
     probe_monitor();
+    probe_keyboard();
     printf("END\tok\n");
     return 0;
 }

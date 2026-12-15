@@ -12,6 +12,10 @@ use crate::{Host, Object, Status};
 
 thread_local!(static CURRENT: RefCell<Option<Arc<Thread>>> = const { RefCell::new(None) });
 
+/// 按线程号找线程（[`Thread::register`]）
+static BY_ID: Mutex<std::collections::BTreeMap<u64, std::sync::Weak<Thread>>> =
+    Mutex::new(std::collections::BTreeMap::new());
+
 /// 文档「Thread Security and Access Rights」。
 pub const THREAD_TERMINATE: u32 = 0x1;
 pub const THREAD_SUSPEND_RESUME: u32 = 0x2;
@@ -49,6 +53,8 @@ pub struct Thread {
     resumed: Condvar,
     /// 别的进程里的线程（子进程的主线程，ADR 0211）：恢复到 0 时叫一次，让它那边开始跑
     elsewhere: Mutex<Option<Gate>>,
+    /// 按线程号的提醒（NtAlertThreadByThreadId，ADR 0293）
+    alert: crate::alert::Alert,
 }
 
 /// 别的进程里的线程恢复到 0 时要做的事。
@@ -99,6 +105,7 @@ impl Thread {
             state: Mutex::new(State { suspended: times, ..State::default() }),
             resumed: Condvar::new(),
             elsewhere: Mutex::new(None),
+            alert: crate::alert::Alert::default(),
         }
     }
     /// 别的进程里的线程（子进程的主线程，ADR 0211）：进程号、线程号是那边给的，挂起一次；恢复到 0 时叫 `run`（只叫一次）。
@@ -111,6 +118,7 @@ impl Thread {
             state: Mutex::new(State { suspended: 1, ..State::default() }),
             resumed: Condvar::new(),
             elsewhere: Mutex::new(Some(Gate(run))),
+            alert: crate::alert::Alert::default(),
         }
     }
     /// 别的进程里的线程结束了：记下退出码（只记第一次），等它的醒过来。不动这个进程「还有几条在跑」。
@@ -131,6 +139,23 @@ impl Thread {
     }
     pub fn id(&self) -> u64 {
         self.id
+    }
+    /// 这条线程的提醒（ADR 0293）
+    pub fn alert(&self) -> &crate::alert::Alert {
+        &self.alert
+    }
+    /// 登记进按线程号找的表（[`Thread::by_id`]）：这个进程里底座开的线程建好就登记。表里记弱引用，最后一个引用没了就找不到；
+    /// 顺手扫掉已经没了的
+    pub fn register(self: &Arc<Self>) {
+        let mut by_id = BY_ID.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        by_id.retain(|_, thread| thread.strong_count() > 0);
+        by_id.insert(self.id, Arc::downgrade(self));
+    }
+    /// 按线程号找这个进程里登记过的、还没结束的线程（NtAlertThreadByThreadId，ADR 0293）。
+    /// 结束了的找不到（真 Windows 的 AlertByThreadId/exited_thread）：对象可能还有人拿着，看退出码，不看还在不在
+    pub fn by_id(id: u64) -> Option<Arc<Thread>> {
+        let thread = BY_ID.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(&id)?.upgrade()?;
+        thread.exit_code().is_none().then_some(thread)
     }
     fn state(&self) -> std::sync::MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner)

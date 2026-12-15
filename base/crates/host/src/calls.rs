@@ -116,9 +116,11 @@ const ATTRIBUTE_HANDLE_LIST: u64 = 0x2_000b;
 /// `NtCreateUserProcess` 的进程标志：把标了继承的句柄交给子进程（CreateProcess 的 bInheritHandles）。
 /// 号码照 Wine 的 include/winternl.h 的 PROCESS_CREATE_FLAGS_INHERIT_HANDLES
 const INHERIT_HANDLES: u32 = 0x4;
+mod alert;
 mod cursor;
 mod enable;
 mod find;
+mod layout;
 mod monitor;
 mod paint;
 mod params;
@@ -532,6 +534,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             "NtClose" => Self::close,
             "NtCreateEvent" => Self::create_event,
             "NtCreateTimer" => Self::create_timer,
+            "NtWaitForAlertByThreadId" => Self::wait_for_alert_by_thread_id,
+            "NtAlertThreadByThreadId" => Self::alert_thread_by_thread_id,
+            "NtAlertMultipleThreadByThreadId" => Self::alert_multiple_thread_by_thread_id,
             "NtOpenTimer" => Self::open_timer,
             "NtSetTimer" => Self::set_waitable_timer,
             "NtCancelTimer" => Self::cancel_timer,
@@ -694,6 +699,13 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             "NtUserGetKeyState" => Self::key_state,
             "NtUserGetAsyncKeyState" => Self::async_key_state,
             "NtUserGetKeyboardState" => Self::keyboard_state,
+            "NtUserGetKeyboardLayout" => Self::keyboard_layout,
+            "NtUserGetKeyboardLayoutList" => Self::keyboard_layout_list,
+            "NtUserGetKeyboardLayoutName" => Self::keyboard_layout_name,
+            "NtUserMapVirtualKeyEx" => Self::map_virtual_key,
+            "NtUserToUnicodeEx" => Self::to_unicode,
+            "NtUserGetKeyNameText" => Self::key_name_text,
+            "NtUserVkKeyScanEx" => Self::vk_key_scan,
             "NtUserSetCursorIconData" => Self::set_cursor_icon_data,
             "NtUserFindExistingCursorIcon" => Self::find_existing_cursor_icon,
             "NtUserGetIconSize" => Self::get_icon_size,
@@ -5545,6 +5557,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             eprintln!("底座：NtCreateThreadEx 不认识的标志 {flags:#x}，不管");
         }
         let object = Arc::new(base_nt::thread::Thread::suspended(a.get(4), 1));
+        object.register();
         let mut teb_flags = 0;
         if flags & CREATE_SKIP_THREAD_ATTACH != 0 {
             teb_flags |= SKIP_THREAD_ATTACH;

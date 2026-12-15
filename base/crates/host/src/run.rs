@@ -137,6 +137,7 @@ pub fn run(ntdll: &Path, exe: &Path, mut start: Start) -> Result<Infallible, Err
     let thread = Thread::new(&process)?;
     // 主线程从 exe 的入口开始跑：查它的起始地址时给这个（NtQueryInformationThread/start_address_current）
     let main = Arc::new(base_nt::thread::Thread::new(entry));
+    main.register();
     let _main = main.enter();
     // 安全：入口在刚放好的映像里，导入的函数都接上了，这条线程的数据块也备好了
     let entry: extern "win64" fn() -> u32 = unsafe { std::mem::transmute::<*const c_void, _>(entry as *const c_void) };
@@ -394,6 +395,7 @@ pub fn run_in_ntdll(
     crate::main_thread::hand_off(move || {
         let thread = Thread::new(process)?;
         let main = Arc::new(base_nt::thread::Thread::new(entry));
+        main.register();
         thread.set_ids(base_nt::process::this_id().into(), main.id());
         main.set_teb(thread.teb() as u64);
         main.started();

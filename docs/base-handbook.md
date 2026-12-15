@@ -642,13 +642,17 @@
     出题 `q_timer.h` 两版 66 道（整卷，`probe.exe only Timer` 单问），底座 63 / 66（剩完成例程 2 道、kernelbase 不查标志 1 道）。
     状态用到时才算，等的线程把下一次到点当醒来的时刻，自己醒；甲现在只建一次、每帧设一次（20 秒 1165 帧，和以前一样每秒 58 帧）。
     第一版等已触发的事件慢 2～3%，两处慢路径的代码标不内联以后回到噪声里（见流程日志）。
-    **甲第三轮**（这一组第三轮）：键盘布局。甲每帧问 `NtUserGetKeyboardLayout`、`NtUserMapVirtualKeyEx`（30 秒 506 次，都答还没做），
-    SDL 靠它们把虚拟键换成扫描码，不做按键可能对不上。题库里还没有这一类：出窗口题 `w_keyboard.h`（`GetKeyboardLayout`、`MapVirtualKeyEx` 四种换法、
-    `GetKeyboardLayoutList`、`GetKeyNameTextW`、`ToUnicodeEx`），照答案做，再用 Mac 输入题的假按键看甲认不认。第一条命令：
-    `grep -n "MapVirtualKey\|KeyboardLayout\|ToUnicode\|GetKeyNameText" $S/wine-ref/ntuser-10.0.h`（跑过：列出 7 个 `NtUser*` 的参数，
-    `NtUserGetKeyboardLayout(线程号)`、`NtUserMapVirtualKeyEx(码, 换法, 布局)`、`NtUserToUnicodeEx` 这些；题库里还没有这一类）。
-    同一块里顺带：`NtWaitForAlertByThreadId`、`NtAlertThreadByThreadId`（Wine 的 ntdll 锁争用时用，没做时空转；甲 20 秒 3 次），各几道整卷题。
-    主线下一轮：先看 T-304 交了没有，交了审完合进来；没交就照 BACKLOG.md 往下挑一项。
+    **甲第三轮（[ADR 0293](adr/0293-keyboard-layout-and-thread-alerts.md)）：键盘布局和按线程号等提醒**。出窗口题 `w_keyboard.h` 两版 125 道
+    （`MapVirtualKeyEx` 五种换法、`ToUnicodeEx`、`GetKeyNameTextW`、`VkKeyScanExW`、布局；第二版把键名里的控制字符打成 `\uXXXX`），
+    整卷题 `q_alert.h` 22 道（`probe.exe only Alert`），真 Windows 四份、八份一字不差，底座全对：整卷 2141 / 2203 → 2163 / 2225、按调用 66 / 78 → 69 / 81
+    （`compare.awk` 加了这三个前缀，不然整卷不算它们的分）、窗口 753 / 874 → 878 / 999。美式布局的表在 `base_nt::layout`，
+    TranslateMessage 换字也改用它；提醒只叫醒被提醒的那一条（它自己的 kqueue）。甲的键盘调用不再答还没做，放 3 个假按键 6 条消息都到了，每秒 58 帧不变。
+    前后量：默认编法等已触发的事件慢 5%（排布对照 1.017），可这条路上的代码一行没动；新旧两份都按 64 字节对齐函数编再比，
+    它变成 0.988，反倒读性能计数器 1.077（默认编法下 0.961）——差别跟着函数位置翻，是排布（见流程日志）。
+    **这一组底座 3 轮做完了**（甲：截图模式、窗口模式的计时器、键盘）。甲剩的「还没做」在 ADR 0293「没做的」：显示设备、原始输入设备、图案画刷这些，
+    下一组底座接着按它补，或者换乙（D3D11、注册表、文件对话框）。
+    主线下一轮：先看 T-304 交了没有，交了审完合进来；没交就照 BACKLOG.md 往下挑一项。第一条命令：
+    `grep -n "T-304" docs/codex-tasks.md; ls -la ~/Desktop/codex-沟通桥/Codex说.md`（跑过：2026-12-15 还是「待做」，桥上的还是 12-14 13:18 那一版）。
     字的后续：中文找别的字体时的宽（拟合）、`GetCharWidth`、`GetCharABCWidths`、`GetGlyphIndices`、`EnumFontFamiliesEx`、`NtGdiOpenDCW`。
     画的后续（之后的底座轮挑）：HALFTONE 的滤波（Codex T-300 探路）、粗线的确切几点、多边形和椭圆、8 位 DIB 的调色板（DIB_PAL_COLORS、CreatePalette）、图案画刷、
     屏幕 DC 的画面、DIB 不拷直接上屏、程序声明 DPI 感知、按显示器刷新合并上屏（顾问③后半，等量出主线程跟不上再做）。
@@ -1041,6 +1045,11 @@
   确认超出噪声再找；只在要睡、等计时器时才走的新代码（泛型、带查句柄表、读钟加锁）标 `#[inline(never)]`，别内联进热路径所在的函数
   （这一轮两处，等已触发的事件 1.022 → 1.002）。题里和时间有关的值一开始就打细分的类别（零、小的正负、负的开机时长、负的系统时间、别的正负）：
   第一版只分了零和小的正负，没在走的计时器全落进「别的」，分不清是什么，多推了一版。
+- 键盘布局那一轮（ADR 0293）：慢了、排布对照又说不清（加一项名字的对照 1.017，新的 1.047～1.059，可那条路上的代码一行没动）时，
+  再编一对「所有函数按 64 字节对齐」的（新旧两份都带 `RUSTFLAGS="-C llvm-args=-align-all-functions=6"`，各用自己的编译目录），排掉函数位置再比：
+  这一轮它把等已触发的事件翻成 0.988、读性能计数器翻成 1.077，说明是排布。题里打字符串时，0x20 以下的字一开始就转成 `\uXXXX`
+  （第一版键名原样打，Tab 把一行拆开、Esc 被转成 `^[`，多推了一版）。前缀不是 `Nt` 开头的新题（这一轮的 `AlertByThreadId/`）要在 `compare.awk` 里登记，
+  手写题不走 `new-batch.py` 时最容易漏：整轮检查说「新对 22 道」、整卷总数却不变，就是漏了。
 
 ## 每轮规矩
 - 每轮开头先看上一次推送的 CI：`gh run list -b main -L 3`，ci、smoke 红的先修再干新活（顾问 2026-12-14：ci 红了 30 来个提交没人发现，ADR 0235「后来」）；没分到机器的由 `requeue.yml` 自动再排（ADR 0031「后来」），answers-probe 分支探题时的红不用管。

@@ -4,6 +4,7 @@
 //!
 //! 行为的依据写在每个函数旁边：微软公开文档，或者真 Windows 的答案（tools/nt-answers，题目名写成「调用/题」）。
 
+pub mod alert;
 pub mod atom;
 pub mod class;
 pub mod context;
@@ -21,6 +22,7 @@ pub mod image;
 pub mod info;
 pub mod input;
 pub mod keyboard;
+pub mod layout;
 pub mod line;
 pub mod link;
 pub mod listing;
@@ -83,6 +85,10 @@ impl Status {
     pub const OBJECT_NAME_EXISTS: Status = Status(0x4000_0000);
     /// 等到时候了，等的东西还没触发（文档「ZwWaitForSingleObject」）。不是错误码
     pub const TIMEOUT: Status = Status(0x0000_0102);
+    /// 被提醒了（[MS-ERREF] 2.3.1 STATUS_ALERTED）：NtWaitForAlertByThreadId 等到了提醒（ADR 0293）
+    pub const ALERTED: Status = Status(0x0000_0101);
+    /// 线程号、进程号不对（[MS-ERREF] 2.3.1 STATUS_INVALID_CID）
+    pub const INVALID_CID: Status = Status(0xC000_000B);
     /// 撤时钟精度时这个进程没设过（[MS-ERREF] 2.3.1 STATUS_TIMER_RESOLUTION_NOT_SET）：TimerResolution/unset_never_set（ADR 0269）
     pub const TIMER_RESOLUTION_NOT_SET: Status = Status(0xC000_0245);
     pub const NOT_IMPLEMENTED: Status = Status(0xC000_0002);

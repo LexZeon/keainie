@@ -9,10 +9,11 @@
 # fail-fast（fastfail/，经 __fastfail 的 int 0x29 和 RaiseFailFastException 问）也单算一项（ADR 0265）。
 # 系统时钟的精度（TimerResolution/，经 NtQueryTimerResolution、NtSetTimerResolution 和 winmm 的 timeBeginPeriod 问）也单算一项（ADR 0269）。
 # 有名字的对象：打开、两次建、类型不对、Local 和 Global、跨进程开、等、放、死了放开（ADR 0288）（Named/，q_named.h）也单算一项。
+# 按线程号等提醒和靠它的 WaitOnAddress、SRW 锁、条件变量（ADR 0293）（AlertByThreadId/、WaitOnAddress/、SrwCondition/，q_alert.h）各单算一项。
 BEGIN { FS = "\t" }
 { sub(/\r$/, "") }
 $1 == "END" { ended[FILENAME] = 1; next }
-$1 !~ /^(Nt[A-Za-z]+|exception|CreateProcess|GlobalAtom|SharedTime|Processor|fastfail|TimerResolution|Named)\/[a-z0-9_]+$/ { next }
+$1 !~ /^(Nt[A-Za-z]+|exception|CreateProcess|GlobalAtom|SharedTime|Processor|fastfail|TimerResolution|Named|AlertByThreadId|WaitOnAddress|SrwCondition)\/[a-z0-9_]+$/ { next }
 FILENAME == ARGV[1] { got[$1] = $2; next }
 {
     if (!($1 in seen)) { seen[$1] = ++total; order[total] = $1 }
