@@ -68,8 +68,97 @@ fn functions() -> Option<(ActiveList, Bounds, Main)> {
     }
 }
 
+type CopyMode = unsafe extern "C" fn(u32) -> *mut c_void;
+type RefreshRate = unsafe extern "C" fn(*mut c_void) -> f64;
+type ReleaseMode = unsafe extern "C" fn(*mut c_void);
+
+/// 每个显示器的刷新率（赫兹），和 [`monitors`] 一个次序（EnumDisplaySettings 的 dmDisplayFrequency，ADR 0291）：
+/// 苹果公开的 `CGDisplayCopyDisplayMode`、`CGDisplayModeGetRefreshRate`。问不到、答 0 的（有的内建屏这样答）当 60
+pub fn refresh_rates() -> Vec<u32> {
+    const FALLBACK: u32 = 60;
+    static FOUND: OnceLock<Option<(usize, usize, usize)>> = OnceLock::new();
+    let count = monitors().len();
+    let found = FOUND.get_or_init(|| {
+        // 安全：路径是 0 结尾的字符串；打开的框架一直不关
+        let library = unsafe { libc::dlopen(FRAMEWORK.as_ptr(), libc::RTLD_LAZY | libc::RTLD_LOCAL) };
+        if library.is_null() {
+            return None;
+        }
+        let symbol = |name: &CStr| {
+            // 安全：library 是上面打开的
+            let address = unsafe { libc::dlsym(library, name.as_ptr()) };
+            (!address.is_null()).then_some(address as usize)
+        };
+        Some((
+            symbol(c"CGDisplayCopyDisplayMode")?,
+            symbol(c"CGDisplayModeGetRefreshRate")?,
+            symbol(c"CGDisplayModeRelease")?,
+        ))
+    });
+    let (Some((copy, rate, release)), Some(ids)) = (*found, ordered_ids()) else { return vec![FALLBACK; count] };
+    // 安全：这三个地址是 CoreGraphics 导出的同名函数，签名照苹果的文档
+    let (copy, rate, release) = unsafe {
+        (
+            std::mem::transmute::<*mut c_void, CopyMode>(copy as *mut c_void),
+            std::mem::transmute::<*mut c_void, RefreshRate>(rate as *mut c_void),
+            std::mem::transmute::<*mut c_void, ReleaseMode>(release as *mut c_void),
+        )
+    };
+    let mut rates: Vec<u32> = ids
+        .iter()
+        .map(|&id| {
+            // 安全：id 是列出来的显示器；拷来的模式用完放掉
+            let mode = unsafe { copy(id) };
+            if mode.is_null() {
+                return FALLBACK;
+            }
+            let hertz = unsafe { rate(mode) };
+            unsafe { release(mode) };
+            if (1.0..1000.0).contains(&hertz) {
+                hertz.round() as u32
+            } else {
+                FALLBACK
+            }
+        })
+        .collect();
+    rates.resize(count, FALLBACK);
+    rates
+}
+
+/// 显示器的编号，主显示器在最前面（和 [`ask`] 的次序一样）
+fn ordered_ids() -> Option<Vec<u32>> {
+    let (list, _, main) = functions()?;
+    let mut ids = [0u32; MOST];
+    let mut count = 0u32;
+    // 安全：ids 放得下 MOST 个
+    if unsafe { list(MOST as u32, ids.as_mut_ptr(), &raw mut count) } != 0 || count == 0 {
+        return None;
+    }
+    // 安全：没有参数
+    let main_id = unsafe { main() };
+    let ids = &ids[..count.min(MOST as u32) as usize];
+    let others = ids.iter().copied().filter(|&id| id != main_id && !one_display());
+    Some(std::iter::once(main_id).chain(others).collect())
+}
+
+/// 只当有主显示器一台（`KEAINIE_BASE_ONE_DISPLAY`，ADR 0291）：跑窗口题时用，和出答案的真 Windows 一样一台显示器，
+/// 分数不跟着这台 Mac 接没接副屏变
+fn one_display() -> bool {
+    static ONE: OnceLock<bool> = OnceLock::new();
+    *ONE.get_or_init(|| std::env::var_os("KEAINIE_BASE_ONE_DISPLAY").is_some())
+}
+
 /// 屏幕和一个个显示器（主显示器在最前面）
 fn ask() -> Option<(Screen, Vec<Rect>)> {
+    let (screen, rects) = ask_all()?;
+    if one_display() {
+        let primary = rects[0];
+        return Some((Screen { primary, work: primary, all: primary, monitors: 1 }, vec![primary]));
+    }
+    Some((screen, rects))
+}
+
+fn ask_all() -> Option<(Screen, Vec<Rect>)> {
     let (list, bounds, main) = functions()?;
     let mut ids = [0u32; MOST];
     let mut count = 0u32;
@@ -105,6 +194,14 @@ mod tests {
         let (screen, list) = (screen(), monitors());
         assert_eq!(list[0].area, screen.primary);
         assert_eq!(list.len(), screen.monitors as usize);
+    }
+
+    /// 每个显示器一个刷新率，都是合理的数
+    #[test]
+    fn every_monitor_has_a_refresh_rate() {
+        let rates = refresh_rates();
+        assert_eq!(rates.len(), monitors().len());
+        assert!(rates.iter().all(|&r| (1..1000).contains(&r)), "{rates:?}");
     }
 
     /// 这台 Mac 上问得到：主显示器在 0,0，虚拟屏幕包着它，至少一个

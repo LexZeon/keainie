@@ -125,6 +125,12 @@ const SET_CAPTURE: u32 = 0xc7;
 const RELEASE_CAPTURE: u32 = 0xc8;
 const ENABLE: u32 = 0xc9;
 const FROM_POINT: u32 = 0xca;
+const ENUM_MONITORS: u32 = 0xcb;
+const MONITOR_DPI: u32 = 0xcc;
+const DISPLAY_SETTINGS: u32 = 0xcd;
+const SET_DPI_CONTEXT: u32 = 0xce;
+const PROCESS_DPI_CONTEXT: u32 = 0xcf;
+const DOUBLE_CLICK_TIME: u32 = 0xd0;
 const NOT_IMPLEMENTED: u32 = 0xC000_0002;
 
 const WS_OVERLAPPEDWINDOW: u64 = 0x00CF_0000;
@@ -161,13 +167,19 @@ static QUERY_ANSWER: AtomicI64 = AtomicI64::new(0);
 static QUERY_WINDOW: AtomicU32 = AtomicU32::new(0);
 /// 不带数据的消息，结果放这里带回去
 static RESULT: AtomicI64 = AtomicI64::new(0);
+/// EnumDisplayMonitors 的回调来了几次、每次的回调、显示器、DC、矩形四个数、参数（ADR 0291）
+static MONITOR_CALLS: AtomicUsize = AtomicUsize::new(0);
+static MONITOR_SEEN: [[AtomicU64; 8]; 4] = [const { [const { AtomicU64::new(0) }; 8] }; 4];
+/// 第几次回调答 FALSE（1 是第一次就停）
+static MONITOR_STOP_AFTER: AtomicU32 = AtomicU32::new(u32::MAX);
 
-// 分派：rsp 指着回调的头（0x20 参数在哪、0x28 多长）。交给下面的 Rust 函数，它答带回去的数据在哪、多长，再调 NtCallbackReturn
+// 分派：rsp 指着回调的头（0x20 参数在哪、0x28 多长、0x2c 第几号）。交给下面的 Rust 函数，它答带回去的数据在哪、多长，再调 NtCallbackReturn
 std::arch::global_asm!(
     ".globl _keainie_window_dispatcher",
     "_keainie_window_dispatcher:",
     "mov rcx, qword ptr [rsp + 0x20]",
     "mov edx, dword ptr [rsp + 0x28]",
+    "mov r9d, dword ptr [rsp + 0x2c]",
     "sub rsp, 0x30",
     "lea r8, [rsp + 0x20]",
     "call _keainie_window_procedure",
@@ -196,10 +208,31 @@ unsafe fn keep_text(from: u64, into: &[AtomicU32]) {
 
 /// 在 Windows 那一侧执行：只读写自己的格子、调入口，不碰 Mac 的系统函数
 #[no_mangle]
-extern "win64" fn keainie_window_procedure(params: *mut u8, length: u32, out: *mut [u64; 2]) {
+extern "win64" fn keainie_window_procedure(params: *mut u8, length: u32, out: *mut [u64; 2], id: u32) {
     use base_nt::window::*;
     // 安全：params 是回调带来的那一块，length 是它多长
     unsafe {
+        // EnumDisplayMonitors 的回调（ADR 0291）：照 user32 的 User32CallEnumDisplayMonitor 带回 4 字节的 BOOL
+        if id == wine::CALLBACK_ENUM_DISPLAY_MONITOR {
+            let n = MONITOR_CALLS.fetch_add(1, Ordering::Relaxed);
+            if n < MONITOR_SEEN.len() {
+                for (i, slot) in MONITOR_SEEN[n].iter().enumerate() {
+                    let value = if i < 3 {
+                        params.add(i * 8).cast::<u64>().read()
+                    } else if i < 7 {
+                        params.add(24 + (i - 3) * 4).cast::<i32>().read() as i64 as u64
+                    } else {
+                        params.add(40).cast::<u64>().read()
+                    };
+                    slot.store(value, Ordering::Relaxed);
+                }
+            }
+            let go_on = (n as u32) + 1 < MONITOR_STOP_AFTER.load(Ordering::Relaxed);
+            RESULT.store(i64::from(go_on), Ordering::Relaxed);
+            out.write([RESULT.as_ptr() as u64, 4]);
+            let _ = length;
+            return;
+        }
         let func = params.cast::<u64>().read();
         let hwnd = params.add(8).cast::<u64>().read();
         let message = params.add(0x10).cast::<u32>().read();
@@ -437,6 +470,12 @@ fn names() -> std::collections::BTreeMap<u32, String> {
         (RELEASE_CAPTURE, "NtUserReleaseCapture"),
         (ENABLE, "NtUserEnableWindow"),
         (FROM_POINT, "NtUserWindowFromPoint"),
+        (ENUM_MONITORS, "NtUserEnumDisplayMonitors"),
+        (MONITOR_DPI, "NtUserGetDpiForMonitor"),
+        (DISPLAY_SETTINGS, "NtUserEnumDisplaySettings"),
+        (SET_DPI_CONTEXT, "NtUserSetProcessDpiAwarenessContext"),
+        (PROCESS_DPI_CONTEXT, "NtUserGetProcessDpiAwarenessContext"),
+        (DOUBLE_CLICK_TIME, "NtUserGetDoubleClickTime"),
     ]
     .into_iter()
     .map(|(n, s)| (n, s.to_string()))
@@ -454,6 +493,8 @@ struct Probe {
     destroy_stub: u64,
     /// EnableWindow（ADR 0290）：发 WM_CANCELMODE、WM_ENABLE，要能开回调
     enable_stub: u64,
+    /// EnumDisplayMonitors（ADR 0291）：每个显示器调一次回调
+    monitors_stub: u64,
     teb: Box<[u64; 0x200]>,
     nt: Arc<NtThread>,
     class: Text,
@@ -463,7 +504,7 @@ impl Probe {
     fn new() -> Probe {
         let calls = calls();
         calls.set_wine_checked(true);
-        let stubs = stubs(&[CREATE, RETURN, MESSAGE, SHOW, REDRAW, SET_POS, DESTROY, ENABLE]);
+        let stubs = stubs(&[CREATE, RETURN, MESSAGE, SHOW, REDRAW, SET_POS, DESTROY, ENABLE, ENUM_MONITORS]);
         KEAINIE_WINDOW_RETURN.store(stubs[1], Ordering::Relaxed);
         MESSAGE_STUB.store(stubs[2], Ordering::Relaxed);
         let mut process = Process::new(calls.clone().by_number(names())).unwrap();
@@ -473,7 +514,7 @@ impl Probe {
         nt.set_teb(teb.as_ptr() as u64);
         let (create_stub, show_stub, redraw_stub, set_pos_stub) = (stubs[0], stubs[3], stubs[4], stubs[5]);
         let class = text("KeainieWindowProbe");
-        let (destroy_stub, enable_stub) = (stubs[6], stubs[7]);
+        let (destroy_stub, enable_stub, monitors_stub) = (stubs[6], stubs[7], stubs[8]);
         let probe = Probe {
             calls,
             process,
@@ -483,6 +524,7 @@ impl Probe {
             set_pos_stub,
             destroy_stub,
             enable_stub,
+            monitors_stub,
             teb,
             nt,
             class,
@@ -2382,4 +2424,134 @@ fn disabled_windows_follow_windows() {
     probe.teb_last_error_clear();
     assert_eq!(enabled(0x12345), 0);
     assert_eq!(probe.last_error(), 1400);
+}
+
+/// 显示器和 DPI、显示模式、双击时间、按掩码存的 DIB 照真 Windows（ADR 0291，`Window/dm_*`）：第一个真游戏（SDL3 的软件渲染）
+/// 开窗口以前问的这几样
+#[test]
+fn monitors_and_masks_follow_windows() {
+    let _serial = one_at_a_time();
+    reset_answers();
+    let probe = Probe::new();
+    probe.calls.place_gdi().unwrap();
+    let ask = |n: u32, a: &[u64]| probe.ask(n, a);
+    let primary = u64::from(base_nt::monitor::handle(0));
+    let seen = |n: usize| -> [u64; 8] { std::array::from_fn(|i| MONITOR_SEEN[n][i].load(Ordering::Relaxed)) };
+    let enumerate = |hdc: u64, clip: Option<[i32; 4]>, stop_after: u32| {
+        MONITOR_CALLS.store(0, Ordering::Relaxed);
+        MONITOR_STOP_AFTER.store(stop_after, Ordering::Relaxed);
+        let at = clip.as_ref().map_or(0, |c| c.as_ptr() as u64);
+        let answer = probe.call(probe.monitors_stub, [hdc, at, 0x5000, 0x1234_5678]);
+        (answer, MONITOR_CALLS.load(Ordering::Relaxed))
+    };
+
+    // 不给 DC、给一块：主显示器那一次的矩形就是那一块，回调、参数原样带
+    let (answer, calls) = enumerate(0, Some([10, 20, 30, 40]), u32::MAX);
+    assert_eq!((answer, calls), (1, 1));
+    assert_eq!(seen(0), [0x5000, primary, 0, 10, 20, 30, 40, 0x1234_5678]);
+    // 回调答 FALSE 就停、答 0；给的一块在所有显示器外面一次也不调、答 1
+    assert_eq!(enumerate(0, None, 1), (0, 1));
+    assert_eq!(enumerate(0, Some([-30000, -30000, -29990, -29990]), u32::MAX), (1, 0));
+    // 窗口的 DC：回调拿到的是另一个 DC，矩形是 DC 坐标里的客户区
+    let top = probe.create(WS_OVERLAPPEDWINDOW, [100, 100, 320, 240], 0);
+    probe.call(probe.show_stub, [u64::from(top), 1, 0, 0]);
+    let client = probe.rect(top, wine::CALL_HWND_PARAM_GET_CLIENT_RECT).unwrap();
+    let wdc = u64::from(ask(GET_DC, &[u64::from(top), 0, 0]));
+    assert_ne!(wdc, 0);
+    assert_eq!(enumerate(wdc, None, u32::MAX), (1, 1));
+    let s = seen(0);
+    assert_ne!(s[2], wdc, "回调拿到的不是程序给的 DC");
+    assert_ne!(s[2], 0);
+    assert_eq!(&s[3..7], &[0, 0, client[2] as u64, client[3] as u64]);
+    assert_eq!(enumerate(wdc, Some([10, 10, 50, 60]), u32::MAX), (1, 1));
+    assert_eq!(&seen(0)[3..7], &[10, 10, 50, 60]);
+    // 内存 DC、认不得的 DC：答 0，一次也不调
+    let m = u64::from(ask(COMPATIBLE_DC, &[wdc]));
+    assert_eq!(enumerate(m, None, u32::MAX), (0, 0));
+    assert_eq!(enumerate(0x7777, None, u32::MAX), (0, 0));
+
+    // GetDpiForMonitor：原始 DPI 写了也答「不支持」；种类、空指针、显示器不对的不写
+    let dpi = |monitor: u64, kind: u64, give_y: bool| {
+        let (mut x, mut y) = (12345u32, 12345u32);
+        probe.teb_last_error_clear();
+        let y_at = if give_y { &mut y as *mut u32 as u64 } else { 0 };
+        let answer = ask(MONITOR_DPI, &[monitor, kind, &mut x as *mut u32 as u64, y_at]);
+        (answer, x, probe.last_error())
+    };
+    assert_eq!(dpi(primary, 0, true), (1, 96, 0));
+    assert_eq!(dpi(primary, 2, true), (0, 96, 50));
+    assert_eq!(dpi(primary, 3, true), (0, 12345, 160));
+    assert_eq!(dpi(primary, 0, false), (0, 12345, 487));
+    assert_eq!(dpi(0x7777, 0, true), (0, 12345, 6));
+
+    // EnumDisplaySettings：NULL 名字（user32 交长度 0 的）是主显示器，填 188 个字节
+    let empty = [0u64; 2];
+    let settings = |name: u64, mode: u32| {
+        let mut d = [0u8; 220];
+        let answer = ask(DISPLAY_SETTINGS, &[name, u64::from(mode), d.as_mut_ptr() as u64, 0]);
+        (
+            answer,
+            u16::from_le_bytes([d[68], d[69]]),
+            u32::from_le_bytes(d[72..76].try_into().unwrap()),
+            d[188..].iter().any(|&b| b != 0),
+        )
+    };
+    assert_eq!(settings(empty.as_ptr() as u64, 0xffff_ffff), (1, 188, 0x207c_00a0, false));
+    assert_eq!(settings(empty.as_ptr() as u64, 0).2, 0x007c_0080, "模式列表没有位置");
+    assert_eq!(settings(empty.as_ptr() as u64, 7).0, 0, "没有这一种");
+    assert_eq!(settings(text("\\\\.\\DISPLAY1").at(), 0xffff_ffff).0, 1, "主显示器的名字");
+    assert_eq!(settings(text("\\\\.\\DISPLAY9").at(), 0xffff_ffff).0, 0);
+
+    // DPI 上下文：没设过是不感知，不合法的答 87，只能设一次（第二次 5）
+    assert_eq!(ask(PROCESS_DPI_CONTEXT, &[0]), wine::DPI_UNAWARE);
+    probe.teb_last_error_clear();
+    assert_eq!((ask(SET_DPI_CONTEXT, &[0xffff_ff9c, 0]), probe.last_error()), (0, 87));
+    assert_eq!(ask(SET_DPI_CONTEXT, &[0x22, 0]), 1);
+    assert_eq!(ask(PROCESS_DPI_CONTEXT, &[0]), 0x22);
+    probe.teb_last_error_clear();
+    assert_eq!((ask(SET_DPI_CONTEXT, &[0x22, 0]), probe.last_error()), (0, 5));
+
+    // 双击时间：经 SPI_SETDOUBLECLICKTIME，0 回到 500，多过 5000 的当 5000
+    assert_eq!(ask(DOUBLE_CLICK_TIME, &[]), 500);
+    assert_eq!(ask(PARAMETERS, &[0x20, 300, 0, 0]), 1);
+    assert_eq!(ask(DOUBLE_CLICK_TIME, &[]), 300);
+    ask(PARAMETERS, &[0x20, 6000, 0, 0]);
+    assert_eq!(ask(DOUBLE_CLICK_TIME, &[]), 5000);
+    ask(PARAMETERS, &[0x20, 0, 0, 0]);
+    assert_eq!(ask(DOUBLE_CLICK_TIME, &[]), 500);
+
+    // BI_BITFIELDS 的 DIB section：16 位 5-6-5 照掩码读写，GetObject 答 BI_BITFIELDS 和掩码
+    let section = |bpp: u16, masks: [u32; 3]| {
+        let mut info = [0u8; 52];
+        info[0..4].copy_from_slice(&40u32.to_le_bytes());
+        info[4..8].copy_from_slice(&2i32.to_le_bytes());
+        info[8..12].copy_from_slice(&(-1i32).to_le_bytes());
+        info[12..14].copy_from_slice(&1u16.to_le_bytes());
+        info[14..16].copy_from_slice(&bpp.to_le_bytes());
+        info[16..20].copy_from_slice(&3u32.to_le_bytes());
+        for (i, m) in masks.iter().enumerate() {
+            info[40 + i * 4..44 + i * 4].copy_from_slice(&m.to_le_bytes());
+        }
+        let mut bits = 0u64;
+        probe.teb_last_error_clear();
+        let made = ask(DIB_SECTION, &[wdc, 0, 0, info.as_ptr() as u64, 0, 0, 0, 0, &mut bits as *mut u64 as u64]);
+        (made, bits, probe.last_error())
+    };
+    let (dib, bits, _) = section(16, [0xf800, 0x07e0, 0x001f]);
+    assert_ne!(dib, 0);
+    let mut ds = [0u8; 104];
+    assert_eq!(ask(GET_OBJECT, &[u64::from(dib), 104, ds.as_mut_ptr() as u64]), 104);
+    assert_eq!(u32::from_le_bytes(ds[48..52].try_into().unwrap()), 3);
+    assert_eq!(&ds[72..84], &[0, 0xf8, 0, 0, 0xe0, 7, 0, 0, 0x1f, 0, 0, 0]);
+    // 安全：bits 是 DIB section 的像素，2×1 个 16 位
+    unsafe { (bits as *mut u16).write(0x1234) };
+    ask(SELECT_BITMAP, &[m, u64::from(dib)]);
+    assert_eq!(ask(GET_PIXEL, &[m, 0, 0]), 0x00a5_4510, "5 位、6 位的高位补到低位");
+    assert_eq!(ask(SET_PIXEL, &[m, 1, 0, 0x00a5_4510]), 0x00a5_4510);
+    // 安全：同上
+    assert_eq!(unsafe { (bits as *const u16).add(1).read() }, 0x1234);
+    let (made, _, error) = section(24, [0xff_0000, 0xff00, 0xff]);
+    assert_eq!((made, error), (0, 0), "24 位的不设错误码");
+    let (made, _, error) = section(32, [0, 0, 0]);
+    assert_eq!((made, error), (0, 87));
 }

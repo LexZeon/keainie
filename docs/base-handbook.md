@@ -633,6 +633,13 @@
     `mkdir -p $S/cglp && cp ~/.keainie/targets/cglp/unpacked/CglpSDL3/CglpSDL3.exe $S/cglp/ && cd $S/cglp &&
     KEAINIE_BASE_HEADLESS=1 timeout 60 $S/base-target/x86_64-apple-darwin/release/keainie-base --ntdll-start $S/rt-0013/lib/wine/x86_64-windows/ntdll.dll CglpSDL3.exe -ns 2> e.txt; grep -c 还没做 e.txt`。
     照出错框那一轮的做法（ADR 0286）：照清单一批批补，每样先出题问真 Windows；画面出来以后用 `-ms` 的截图和真 Windows 的比。甲过了再换乙（D3D11、注册表、文件对话框）。
+    **甲第一轮（[ADR 0291](adr/0291-first-real-game-displays-and-masked-dibs.md)）：截图模式跑通了**。卡在两处：没有 `EnumDisplayMonitors`（SDL 弹断言框等人点）、
+    `GetDIBits` 答了 `BI_BITFIELDS` 没写掩码而 `CreateDIBSection` 不认它（建不了渲染器）。出题 `w_monitor.h` 38 道（列显示器、显示器 DPI、显示模式、
+    双击时间、掩码、DPI 上下文），补完以后 `-ns -ms` 写了 263 张 BMP、程序自己退出，和游戏自带的截图布局颜色对得上。窗口 715 / 836 → 753 / 874。
+    跑分只当一台显示器（`KEAINIE_BASE_ONE_DISPLAY=1`，`round.sh` 带着）；查问题时用 `cargo build --release --features trace` 编，每个系统调用进出各打一行（运行时开关慢 8%，退回了）。
+    甲还说「还没做」的单子在 ADR 0291「没做的」。**甲第二轮**（这一组第二轮）：让窗口模式动起来——先看不带 `-ms`、带假输入跑一会儿卡在哪：
+    先带 `--features trace` 编一份，`cd $S/cglp && KEAINIE_BASE_HEADLESS=1 timeout 30 <keainie-base> --ntdll-start $S/rt-0013/lib/wine/x86_64-windows/ntdll.dll CglpSDL3.exe -ns -g <名字> 2> e.txt; grep 还没做 e.txt | sort | uniq -c | sort -rn`，
+    最可能先碰到计时器（`NtCreateTimer`、`NtSetTimer`）、键盘布局（`NtUserGetKeyboardLayout`、`NtUserMapVirtualKeyEx`）、图案画刷；挑卡住的那几样出一版题。
     主线下一轮：先看 T-304 交了没有，交了审完合进来；没交就照 BACKLOG.md 往下挑一项。
     字的后续：中文找别的字体时的宽（拟合）、`GetCharWidth`、`GetCharABCWidths`、`GetGlyphIndices`、`EnumFontFamiliesEx`、`NtGdiOpenDCW`。
     画的后续（之后的底座轮挑）：HALFTONE 的滤波（Codex T-300 探路）、粗线的确切几点、多边形和椭圆、8 位 DIB 的调色板（DIB_PAL_COLORS、CreatePalette）、图案画刷、
@@ -1018,6 +1025,10 @@
   写死的中文 39 → 37（只剩交给 Astra 的 `install.rs`）。② 慢在每轮推题多一版（0288 三版、0289 两版各 200 道）和一个看不见的问题（出错框空白）要先分清没画还是没交；
   用户说用量紧，可以放慢。③ 改了：共用表文件名带页数、题里 printf 不放有副作用的调用、拟合试三次就近似、看不见先在 `present` 打时间戳、机械活和探路原型交 Astra。
   下一组换成真游戏（甲），看自己写的题以外第一个真程序卡在哪。
+- 真游戏甲那一轮（ADR 0291）：真程序不动了，先 `sample <进程号> 3` 看主线程停在哪个调用，再带 `--features trace` 编一份看最后几个系统调用和答了什么，
+  两步就找到卡在哪（这一轮临时加的追踪留成了编译开关：运行时开关让几十纳秒的调用慢 8%，超出排布对照，退回）。题里跟着机器走的东西（显示器几个、多大）只打和真 Windows 一样的那部分；
+  跑分只当一台显示器（`KEAINIE_BASE_ONE_DISPLAY`），用户接不接副屏不改分数。量前后要拷整套：`keainie-base` 只是装 `libbase_host.dylib` 的小程序，
+  只拷它两边一模一样（这一轮差点拿两份一样的比）。
 
 ## 每轮规矩
 - 每轮开头先看上一次推送的 CI：`gh run list -b main -L 3`，ci、smoke 红的先修再干新活（顾问 2026-12-14：ci 红了 30 来个提交没人发现，ADR 0235「后来」）；没分到机器的由 `requeue.yml` 自动再排（ADR 0031「后来」），answers-probe 分支探题时的红不用管。

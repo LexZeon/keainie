@@ -28,6 +28,17 @@ pub const SPI_GETHIGHCONTRAST: u32 = 0x42;
 pub const SPI_GETANIMATION: u32 = 0x48;
 pub const SPI_GETDEFAULTINPUTLANG: u32 = 0x59;
 pub const SPI_GETWHEELSCROLLLINES: u32 = 0x68;
+/// 文档「SPI_SETDOUBLECLICKTIME」（SetDoubleClickTime 经它交过来）
+pub const SPI_SETDOUBLECLICKTIME: u32 = 0x20;
+
+/// SetDoubleClickTime 设了以后 GetDoubleClickTime 答几（真 Windows 的 `Window/dm_dblclk_set`，ADR 0291）：0 是默认的 500，
+/// 多过 5000 的当 5000，别的照给的
+pub fn double_click_time(requested: u32) -> u32 {
+    match requested {
+        0 => 500,
+        n => n.min(5000),
+    }
+}
 
 /// 文档「System Error Codes」
 pub const ERROR_INVALID_PARAMETER: u32 = 0x57;
@@ -229,6 +240,12 @@ pub const NCM_MESSAGE_FONT: usize = 4 + 20 + LOGFONT_SIZE + 8 + LOGFONT_SIZE + 8
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn double_click_time_follows_windows() {
+        // 真 Windows 的 Window/dm_dblclk_set：300 照给的、0 回到 500、6000 当 5000、1 照给的
+        assert_eq!([300, 0, 6000, 1].map(double_click_time), [300, 500, 5000, 1]);
+    }
 
     const CX: Context = Context {
         folded: true,

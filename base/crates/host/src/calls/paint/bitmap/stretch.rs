@@ -394,9 +394,15 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let size = stride * out_h.unsigned_abs() as usize;
         self.memory.write(at + 20, &(size as u32).to_le_bytes());
         if bits == 0 {
+            if compression == dib::BI_BITFIELDS && want == 32 {
+                self.memory.write(at + u64::from(dib::INFO_HEADER), &super::STANDARD_MASKS);
+            }
             return Status(1);
         }
-        if compression != dib::BI_RGB || !matches!(want, 16 | 24 | 32) {
+        // 32 位 BI_BITFIELDS 的写标准掩码、像素和 BI_RGB 的一样（真 Windows 的 `Window/dm_masks_read`，ADR 0291）
+        if compression == dib::BI_BITFIELDS && want == 32 {
+            self.memory.write(at + u64::from(dib::INFO_HEADER), &super::STANDARD_MASKS);
+        } else if compression != dib::BI_RGB || !matches!(want, 16 | 24 | 32) {
             self.not_done(CALL, u32::from(want) | compression << 16, Some("这种格式"));
             return Status(0);
         }
@@ -431,7 +437,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             self.not_done(call, u32::from(bpp), Some("这种位数"));
             return None;
         }
-        let row = GdiObject::Bitmap { width, height, bpp, bits: 0, top_down: false }.row_bytes() as usize;
+        let row =
+            GdiObject::Bitmap { width, height, bpp, bits: 0, top_down: false, masks: [0; 3] }.row_bytes() as usize;
         Some((self.bitmap_target(handle)?.0, width, height, bpp, row))
     }
 

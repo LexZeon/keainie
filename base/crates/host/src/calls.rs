@@ -119,6 +119,7 @@ const INHERIT_HANDLES: u32 = 0x4;
 mod cursor;
 mod enable;
 mod find;
+mod monitor;
 mod paint;
 mod params;
 
@@ -272,6 +273,11 @@ pub struct Calls<H: Host, P> {
     screen: std::sync::OnceLock<base_nt::metrics::Screen>,
     /// 高对比的方案名（SPI_GETHIGHCONTRAST 的 lpszDefaultScheme，ADR 0285）：真 Windows 指着一个空字符串。第一次要时在程序内存里放
     empty_scheme: std::sync::OnceLock<u64>,
+    /// GetDoubleClickTime 答的（SetDoubleClickTime 改，ADR 0291）：毫秒，默认 500
+    double_click: std::sync::atomic::AtomicU32,
+    /// SetProcessDpiAwarenessContext 设的（ADR 0291，Wine 的上下文数，[`base_nt::monitor::valid_dpi_context`]）：0 是还没设，
+    /// 当不感知；只能设一次
+    dpi_context: std::sync::atomic::AtomicU32,
     /// 按子号分派的调用（NtUserCallOneParam、CallTwoParam、CallHwnd、CallHwndParam）还没做的子号，每种在终端里说一次（[`Calls::not_done`]）
     subcodes_told: std::sync::Mutex<std::collections::BTreeSet<(&'static str, u32)>>,
     /// GDI 对象表（ADR 0224，[`Calls::place_gdi`]）：放了才有
@@ -467,6 +473,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             paint: paint::State::default(),
             screen: std::sync::OnceLock::new(),
             empty_scheme: std::sync::OnceLock::new(),
+            double_click: std::sync::atomic::AtomicU32::new(500),
+            dpi_context: std::sync::atomic::AtomicU32::new(0),
             subcodes_told: std::sync::Mutex::new(std::collections::BTreeSet::new()),
             raw_input: std::sync::Mutex::new(base_nt::raw_input::Registry::default()),
             keyboard: std::sync::Mutex::new(base_nt::input::Keyboard::default()),
@@ -646,6 +654,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             "NtUserCallHwnd" => Self::call_hwnd,
             "NtUserCallHwndParam" => Self::call_hwnd_param,
             "NtUserGetProcessDpiAwarenessContext" => Self::process_dpi_context,
+            "NtUserEnumDisplayMonitors" => Self::enum_display_monitors,
+            "NtUserGetDoubleClickTime" => Self::double_click_time,
+            "NtUserGetDpiForMonitor" => Self::dpi_for_monitor,
+            "NtUserSetProcessDpiAwarenessContext" => Self::set_process_dpi_context,
+            "NtUserEnumDisplaySettings" => Self::enum_display_settings,
             "NtUserShowWindow" => Self::show_window,
             "NtUserDestroyWindow" => Self::destroy_window,
             "NtUserSetWindowPos" => Self::set_window_pos,
@@ -803,7 +816,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 }
                 return Status::NOT_IMPLEMENTED.0;
             };
+            // 编了 `trace` 的（ADR 0291）每个调用进出各打一行：真程序卡住时看最后几个调用和答了什么
+            #[cfg(feature = "trace")]
+            eprintln!("进 {name}");
             let status = handler.map_or(Status::NOT_IMPLEMENTED, |handler| handler(&self, &arguments));
+            #[cfg(feature = "trace")]
+            eprintln!("出 {name} {:#x}", status.0);
             if status == Status::NOT_IMPLEMENTED && !told.swap(true, Ordering::Relaxed) {
                 let what = if handler.is_some() { "这个系统调用的这种用法" } else { "这个系统调用" };
                 eprintln!("底座还没做{what}：{name}（{number:#x}）");
@@ -5271,12 +5289,16 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         Status(1)
     }
 
-    /// 进程的 DPI 上下文：还没做设的那一半，都答不感知（[`crate::wine::DPI_UNAWARE`]）
+    /// 进程的 DPI 上下文：SetProcessDpiAwarenessContext 设过的（[`Calls::set_process_dpi_context`]），没设过答不感知
+    /// （[`crate::wine::DPI_UNAWARE`]，文档「Setting the default DPI awareness for a process」）
     fn process_dpi_context(&self, _: &Arguments) -> Status {
         if !self.wine_checked.load(Ordering::Relaxed) {
             return Status::NOT_IMPLEMENTED;
         }
-        Status(crate::wine::DPI_UNAWARE)
+        match self.dpi_context.load(Ordering::Relaxed) {
+            0 => Status(crate::wine::DPI_UNAWARE),
+            set => Status(set),
+        }
     }
 
     /// 文档「GetUserObjectInformationW」的 5 个参数：句柄、哪一类、放在哪、多大（字节）、要几个字节放在哪（可以不给）。

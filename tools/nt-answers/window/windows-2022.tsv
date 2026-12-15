@@ -816,6 +816,44 @@ Window/enable_ctlcolor_137	brush=-1 text=4 back=5 mode=1
 Window/enable_ctlcolor_138	brush=15 text=1 back=4 mode=1
 Window/enable_show_now	sp:18 top:06(0) sp:06(1) top:08(sp) sp:07(top) sp:85 sp:14 | before sp=0 sc1=0 after sp=1 sc1=1 sc1_rect=0,0,80,40
 Window/enable_show_pump	sp:0f sc1:0f sc1:85 sc1:14 sc2:0f sc2:85 sc2:14 | later sp=0 sc1=0 sc2=0
+Window/dm_enum_all	ret=1 error=57005 primary=1 hdc_same=1 lparam_same=1 rect=0,0,cx,cy
+Window/dm_enum_stop	ret=0 error=57005 primary=1 hdc_same=1 lparam_same=1 rect=0,0,cx,cy
+Window/dm_enum_clip	ret=1 error=57005 primary=1 hdc_same=1 lparam_same=1 rect=10,20,30,40
+Window/dm_enum_clip_outside	ret=1 error=57005 primary=0
+Window/dm_enum_clip_empty	ret=1 error=57005 primary=0
+Window/dm_enum_screen_dc	ret=1 error=57005 primary=1 hdc_same=0 lparam_same=1 rect=0,0,cx,cy
+Window/dm_enum_window_dc	ret=1 error=57005 primary=1 hdc_same=0 lparam_same=1 rect=0,0,300,200
+Window/dm_enum_window_dc_clip	ret=1 error=57005 primary=1 hdc_same=0 lparam_same=1 rect=10,10,50,60
+Window/dm_enum_offscreen_dc	ret=1 error=57005 primary=1 hdc_same=0 lparam_same=1 rect=50,40,300,200
+Window/dm_enum_memory_dc	ret=0 error=57005 primary=0
+Window/dm_enum_bad_dc	ret=0 error=57005 primary=0
+Window/dm_dpi_effective	hr=00000000 x=96 y=96
+Window/dm_dpi_type1	hr=00000000 same=1 set=1
+Window/dm_dpi_type2	hr=80070032 same=1 set=1
+Window/dm_dpi_bad_type	hr=800700a0 x=12345 y=12345
+Window/dm_dpi_bad_monitor	hr=80070006 x=12345 y=12345
+Window/dm_dpi_null	hr=800701e7 x=12345
+Window/dm_settings_current	ret=1 error=57005 size=188 extra=0 spec=0401 fields=207c00a0 bpp=32 w=+0 h=+0 freq_ok=1 pos=0,0 orient=0 fixed=0 flags=0 name_len=1 log_pixels=96
+Window/dm_settings_registry	ret=1 error=57005 size=188 extra=0 spec=0401 fields=207c00a0 bpp=32 w=+0 h=+0 freq_ok=1 pos=0,0 orient=0 fixed=0 flags=0 name_len=1 log_pixels=0
+Window/dm_settings_index0	ret=1 error=57005 fields=007c0080 bpp_ok=1 count_ok=1 past_end=0 error=57005
+Window/dm_settings_named	ret=1 error=57005 size=188 extra=0 spec=0401 fields=207c00a0 bpp=32 w=+0 h=+0 freq_ok=1 pos=0,0 orient=0 fixed=0 flags=0 name_len=1 log_pixels=96
+Window/dm_settings_bad_name	ret=0 error=57005
+Window/dm_settings_bad_mode	ret=0 error=57005
+Window/dm_settings_size0	ret=1 error=57005 size=188 extra=0 spec=0401 fields=207c00a0 bpp=32 w=+0 h=+0 freq_ok=1 pos=0,0 orient=0 fixed=0 flags=0 name_len=1 log_pixels=96
+Window/dm_dblclk_default	time=500 cx=4 cy=4
+Window/dm_dblclk_set	ret=1 time=300 zero=1 time=500 big=1 time=5000 one=1 time=1
+Window/dm_masks_second	first=1 comp=3 ret=1 bits=32 comp=3 size=16 masks=00FF0000,0000FF00,000000FF
+Window/dm_masks_read	ret=2 comp=3 masks=00FF0000,0000FF00,000000FF pixel=00000000
+Window/dm_masks_rgb	ret=1 comp=0 masks=55555555,55555555,55555555
+Window/dm_bitfields_standard	made=1 object=104 comp=3 fields=00FF0000,0000FF00,000000FF pixel=00112233 getpixel=00332211
+Window/dm_bitfields_swapped	made=1 object=104 comp=3 fields=000000FF,0000FF00,00FF0000 pixel=00332211 getpixel=00112233
+Window/dm_bitfields_565	made=1 object=104 comp=3 fields=0000F800,000007E0,0000001F pixel=001045A5 getpixel=00A54510
+Window/dm_bitfields_24	made=0 error=57005
+Window/dm_bitfields_zero_masks	made=0 error=87
+Window/dm_awareness_before	awareness=0
+Window/dm_awareness_bad	ret=0 error=87 awareness=0
+Window/dm_awareness_first	ret=1 error=57005 awareness=2
+Window/dm_awareness_again	ret=0 error=5 awareness=2
 END	ok
 Window/create_detail	0024 0081 0083 0001
 Window/show_detail	0018[1 0] 0046[after=w 0,0 0x0 flags=0043] 0046[after=w 0,0 0x0 flags=0003] 001c[1 thread=1] 0086[1 0] 007f[2 dpi=0] 007f[0 dpi=0] 007f[1 dpi=0] 0006[1 other=0] 0281[1 C000000F] 0282[2 0] 0007[0] 0085[1] 0014[dc=3] 0047[after=w 100,100 320x240 flags=10001843] 0005 0003[108,131]

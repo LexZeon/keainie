@@ -31,6 +31,8 @@ const MOST_PIXELS: i64 = 1 << 28;
 /// 文档「CreateDIBSection」的 BITMAPINFOHEADER 大小、BI_RGB
 const INFO_HEADER_SIZE: u32 = 40;
 const BI_RGB: u32 = 0;
+/// BI_BITFIELDS 的三个掩码（红、绿、蓝）正好是 BI_RGB 32 位的样子：0x00ff0000、0x0000ff00、0x000000ff
+pub(super) const STANDARD_MASKS: [u8; 12] = [0, 0, 0xff, 0, 0, 0xff, 0, 0, 0xff, 0, 0, 0];
 
 /// 底座自己记着的一张位图：设备相关的位图有像素，DIB section 的像素在程序内存里（`surface` 是 None）
 pub(super) struct Held {
@@ -58,6 +60,8 @@ pub(super) struct Dib {
     bpp: u16,
     stride: i32,
     top_down: bool,
+    /// 16、32 位的像素按什么掩码存（BI_RGB 的也填上：16 位 5-5-5、32 位标准的，ADR 0291）
+    masks: [u32; 3],
 }
 
 /// 单色位图里一个像素存成黑还是白：黑白里离得近的那个（文档「SetPixel」答「最接近的颜色」）。离白的距离平方减离黑的是
@@ -94,13 +98,19 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// 位图画在哪、多大
     fn bitmap_target(&self, handle: u32) -> Option<(Target, Rect)> {
-        let (GdiObject::Bitmap { width, height, bpp, bits, top_down }, full) = self.object_of(handle)? else {
+        let (object @ GdiObject::Bitmap { width, height, bpp, bits, top_down, masks }, full) =
+            self.object_of(handle)?
+        else {
             return None;
         };
         let bounds = Rect { left: 0, top: 0, right: width, bottom: height };
         let target = if bits != 0 {
-            let stride = GdiObject::Bitmap { width, height, bpp, bits, top_down }.row_bytes();
-            Target::Dib(Dib { bits, height, bpp, stride, top_down })
+            let masks = match (masks, bpp) {
+                ([0, 0, 0], 16) => base_nt::dib::RGB555,
+                ([0, 0, 0], _) => base_nt::dib::STANDARD,
+                (given, _) => given,
+            };
+            Target::Dib(Dib { bits, height, bpp, stride: object.row_bytes(), top_down, masks })
         } else {
             Target::Bitmap { slot: full & 0xffff, width, height, mono: bpp == 1 }
         };
@@ -215,7 +225,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     fn dib_read(&self, dib: &Dib, r: Rect, out: &mut Vec<u32>) {
         let (w, h) = (r.width().max(0) as usize, r.height().max(0) as usize);
         out.clear();
-        if dib.bpp == 32 {
+        if dib.bpp == 32 && dib.masks == base_nt::dib::STANDARD {
             out.resize(w * h, 0);
             for (n, row) in (r.top..r.bottom).enumerate() {
                 let line = &mut out[n * w..n * w + w];
@@ -234,7 +244,20 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             if !self.memory.read(Self::dib_at(dib, row, r.left), &mut line) {
                 line.fill(0);
             }
-            out.extend(line.chunks_exact(size).map(|c| u32::from(c[0]) | u32::from(c[1]) << 8 | u32::from(c[2]) << 16));
+            match size {
+                2 => out.extend(
+                    line.as_chunks::<2>()
+                        .0
+                        .iter()
+                        .map(|c| base_nt::dib::unpack(u32::from(u16::from_le_bytes(*c)), &dib.masks)),
+                ),
+                4 => out.extend(
+                    line.as_chunks::<4>().0.iter().map(|c| base_nt::dib::unpack(u32::from_le_bytes(*c), &dib.masks)),
+                ),
+                _ => out.extend(
+                    line.chunks_exact(size).map(|c| u32::from(c[0]) | u32::from(c[1]) << 8 | u32::from(c[2]) << 16),
+                ),
+            }
         }
     }
 
@@ -242,7 +265,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// Window/draw_alpha_image）
     fn dib_write(&self, dib: &Dib, r: Rect, pixels: &mut [u32]) {
         let (size, w) = (usize::from(dib.bpp / 8), r.width().max(0) as usize);
-        if dib.bpp == 32 {
+        if dib.bpp == 32 && dib.masks == base_nt::dib::STANDARD {
             for (n, row) in (r.top..r.bottom).enumerate() {
                 let line = &pixels[n * w..n * w + w];
                 // 安全：同 dib_read
@@ -254,7 +277,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let mut line = vec![0u8; w * size];
         for (n, row) in (r.top..r.bottom).enumerate() {
             for (i, &p) in pixels[n * w..n * w + w].iter().enumerate() {
-                line[i * size..i * size + 3].copy_from_slice(&p.to_le_bytes()[..3]);
+                let at = &mut line[i * size..i * size + size];
+                match size {
+                    3 => at.copy_from_slice(&p.to_le_bytes()[..3]),
+                    _ => at.copy_from_slice(&base_nt::dib::pack(p, &dib.masks).to_le_bytes()[..size]),
+                }
             }
             self.memory.write(Self::dib_at(dib, row, r.left), &line);
         }
@@ -311,7 +338,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if width <= 0 || height <= 0 || i64::from(width) * i64::from(height) > MOST_PIXELS {
             return None;
         }
-        let handle = self.add_object(GdiObject::Bitmap { width, height, bpp, bits: 0, top_down: false })?;
+        let handle =
+            self.add_object(GdiObject::Bitmap { width, height, bpp, bits: 0, top_down: false, masks: [0; 3] })?;
         let surface = Surface::blank(width, height, 0);
         self.bitmaps().insert(handle & 0xffff, Held { surface: Some(surface), selected: None });
         Some(handle)
@@ -335,8 +363,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let selected = if dc.memory { self.object_of(dc.bitmap).map(|(o, _)| o) } else { None };
         let handle = match selected {
             Some(GdiObject::Bitmap { bpp: 1, .. }) => self.new_bitmap(width, height, 1),
-            Some(GdiObject::Bitmap { bpp, bits, top_down, .. }) if bits != 0 => {
-                self.new_dib(width, if top_down { -height } else { height }, bpp)
+            Some(GdiObject::Bitmap { bpp, bits, top_down, masks, .. }) if bits != 0 => {
+                self.new_dib(width, if top_down { -height } else { height }, bpp, masks)
             }
             _ => self.new_bitmap(width, height, 32),
         };
@@ -368,7 +396,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// 把程序给的设备相关位图的像素读进底座存的那张
     fn load_bits(&self, handle: u32, width: i32, height: i32, bpp: u32, bits: u64) {
-        let row = GdiObject::Bitmap { width, height, bpp: bpp as u16, bits: 0, top_down: false }.row_bytes() as usize;
+        let row = GdiObject::Bitmap { width, height, bpp: bpp as u16, bits: 0, top_down: false, masks: [0; 3] }
+            .row_bytes() as usize;
         let mut data = vec![0u8; row * height as usize];
         if !self.memory.read(bits, &mut data) {
             return;
@@ -398,16 +427,18 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
     }
 
-    /// 新建一张 DIB section：像素放在程序内存里（新要的一块，全是 0），答句柄。`height` 是负的从上往下
-    fn new_dib(&self, width: i32, height: i32, bpp: u16) -> Option<u32> {
+    /// 新建一张 DIB section：像素放在程序内存里（新要的一块，全是 0），答句柄。`height` 是负的从上往下，
+    /// `masks` 是 BI_BITFIELDS 的掩码（BI_RGB 的给 0）
+    pub(super) fn new_dib(&self, width: i32, height: i32, bpp: u16, masks: [u32; 3]) -> Option<u32> {
         let (top_down, rows) = (height < 0, height.checked_abs()?);
         if width <= 0 || rows == 0 || i64::from(width) * i64::from(rows) > MOST_PIXELS {
             return None;
         }
-        let object = GdiObject::Bitmap { width, height: rows, bpp, bits: 1, top_down };
+        let object = GdiObject::Bitmap { width, height: rows, bpp, bits: 1, top_down, masks };
         let size = object.row_bytes() as u64 * rows as u64;
         let bits = self.space.allocate(0, 0, size, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE).ok()?.start;
-        let Some(handle) = self.add_object(GdiObject::Bitmap { width, height: rows, bpp, bits, top_down }) else {
+        let Some(handle) = self.add_object(GdiObject::Bitmap { width, height: rows, bpp, bits, top_down, masks })
+        else {
             let _ = self.space.free(bits, 0, base_nt::space::MEM_RELEASE);
             return None;
         };
@@ -430,7 +461,27 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if size < INFO_HEADER_SIZE || planes != 1 || width <= 0 || height == 0 {
             return Status(0);
         }
-        if a.get(1) != 0 || compression != BI_RGB || !matches!(bpp, 24 | 32) {
+        // BI_BITFIELDS 的 16、32 位照给的掩码存（SDL 的软件渲染照屏幕的格式要 32 位标准掩码的，ADR 0291）。真 Windows 的
+        // `Window/dm_bitfields_*`：24 位的答 0、不设错误码，掩码全是 0 的答 0、错误码 87
+        let mut masks = [0u32; 3];
+        if compression == base_nt::dib::BI_BITFIELDS {
+            if !matches!(bpp, 16 | 32) {
+                return Status(0);
+            }
+            let mut raw = [0u8; 12];
+            if !self.memory.read(a.get(3) + u64::from(base_nt::dib::INFO_HEADER), &mut raw) {
+                return Status(0);
+            }
+            masks = [0, 4, 8].map(|i| u32::from_le_bytes(raw[i..i + 4].try_into().unwrap()));
+            if masks == [0; 3] {
+                self.set_last_error(base_nt::class::ERROR_INVALID_PARAMETER);
+                return Status(0);
+            }
+        }
+        if a.get(1) != 0
+            || !(compression == BI_RGB || compression == base_nt::dib::BI_BITFIELDS)
+            || !matches!(bpp, 16 | 24 | 32)
+        {
             self.not_done(
                 "NtGdiCreateDIBSection",
                 u32::from(bpp) | compression << 16,
@@ -438,7 +489,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             );
             return Status(0);
         }
-        let Some(handle) = self.new_dib(width, height, bpp) else { return Status(0) };
+        let Some(handle) = self.new_dib(width, height, bpp, masks) else { return Status(0) };
         if a.get(8) != 0 {
             let bits = match self.object_of(handle) {
                 Some((GdiObject::Bitmap { bits, .. }, _)) => bits,

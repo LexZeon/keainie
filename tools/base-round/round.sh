@@ -106,7 +106,8 @@ if ! skip whole; then
 fi
 if ! skip window; then
     # 不开 Mac 窗口（KEAINIE_BASE_HEADLESS，ADR 0275）：几十扇题里的窗口不往屏幕上弹、不抢前台；Mac 那一半由 macinput 题管
-    (cd "$W/exe" && KEAINIE_BASE_HEADLESS=1 timeout 120 "$B" --ntdll-start "$N" "$W/exe/window.exe" 2> "$W/window.err" | tr -d '\r' > "$W/window.out") &
+    # 只当有主显示器一台（KEAINIE_BASE_ONE_DISPLAY，ADR 0291）：和出答案的真 Windows 一样，分数不跟着接没接副屏变
+    (cd "$W/exe" && KEAINIE_BASE_HEADLESS=1 KEAINIE_BASE_ONE_DISPLAY=1 timeout 120 "$B" --ntdll-start "$N" "$W/exe/window.exe" 2> "$W/window.err" | tr -d '\r' > "$W/window.out") &
 fi
 if ! skip triangle; then
     ("$repo/tools/nt-answers/triangle.sh" "$B" "$N" "$W/triangle" > "$W/triangle.txt" 2>&1) &

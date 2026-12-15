@@ -160,6 +160,17 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         self.make_dc(false, window, whole, clip, painting)
     }
 
+    /// EnumDisplayMonitors 给回调的 DC（ADR 0291，真 Windows 的 `Window/dm_enum_*_dc` 收到的不是程序给的那个）：和 `hdc` 画在同一个
+    /// 窗口上，只画在 `screen`（屏幕坐标，那个显示器和程序的 DC 交出来的那块）里。用完 [`Calls::drop_monitor_dc`]
+    pub(crate) fn monitor_dc(&self, hdc: u64, screen: Rect) -> Option<u32> {
+        let dc = self.find_dc(hdc)?;
+        self.new_dc(dc.window, dc.whole, Some(screen), false)
+    }
+
+    pub(crate) fn drop_monitor_dc(&self, handle: u32) {
+        self.free_dc(u64::from(handle));
+    }
+
     /// 整个屏幕的 DC（GetDC(NULL)、CreateDCW("DISPLAY")），答句柄
     pub(super) fn screen_dc(&self) -> Option<u32> {
         self.new_dc(0, false, None, false)

@@ -82,6 +82,122 @@ pub fn pick(monitors: &[Monitor], rect: Rect, flags: u32) -> Option<usize> {
     }
 }
 
+/// EnumDisplayMonitors 回调哪几个、各交什么矩形（文档「EnumDisplayMonitors」，ADR 0291）：主显示器先，再照次序别的；
+/// 每个显示器的整块挪到 `origin` 为原点的坐标（给了 DC 的是 DC 左上角在屏幕上的位置，不给是 0,0），和 `limit` 交，
+/// 交不上的不回调。答（第几个，矩形）
+pub fn enumerate(monitors: &[Monitor], origin: (i32, i32), limit: Rect) -> Vec<(usize, Rect)> {
+    monitors
+        .iter()
+        .enumerate()
+        .filter_map(|(i, m)| {
+            let r = Rect {
+                left: (m.area.left - origin.0).max(limit.left),
+                top: (m.area.top - origin.1).max(limit.top),
+                right: (m.area.right - origin.0).min(limit.right),
+                bottom: (m.area.bottom - origin.1).min(limit.bottom),
+            };
+            (r.right > r.left && r.bottom > r.top).then_some((i, r))
+        })
+        .collect()
+}
+
+/// 不限的范围（没有 DC、没有裁剪的矩形时用）
+pub const EVERYWHERE: Rect = Rect { left: i32::MIN, top: i32::MIN, right: i32::MAX, bottom: i32::MAX };
+
+/// GetDpiForMonitor 的种类（文档「MONITOR_DPI_TYPE」）：有效、角度、原始
+pub const MDT_EFFECTIVE_DPI: u32 = 0;
+pub const MDT_RAW_DPI: u32 = 2;
+pub const ERROR_INVALID_HANDLE: u32 = 6;
+pub const ERROR_NOT_SUPPORTED: u32 = 50;
+pub const ERROR_BAD_ARGUMENTS: u32 = 160;
+pub const ERROR_INVALID_ADDRESS: u32 = 487;
+
+/// GetDpiForMonitor 答什么（ADR 0291，真 Windows 的 `Window/dm_dpi_*`）：种类不对 ERROR_BAD_ARGUMENTS、x 或 y 是空指针
+/// ERROR_INVALID_ADDRESS、显示器不对 ERROR_INVALID_HANDLE，这几种 x、y 都不写；原始 DPI 写了 x、y 还答 ERROR_NOT_SUPPORTED
+/// （跑题的机器的显示器报不出实际尺寸；底座照它答，程序该回退到有效 DPI）。答（写不写、写的值、错误码）
+pub fn dpi_for(kind: u32, has_both: bool, known_monitor: bool, dpi: u32) -> (Option<u32>, Option<u32>) {
+    if kind > MDT_RAW_DPI {
+        return (None, Some(ERROR_BAD_ARGUMENTS));
+    }
+    if !has_both {
+        return (None, Some(ERROR_INVALID_ADDRESS));
+    }
+    if !known_monitor {
+        return (None, Some(ERROR_INVALID_HANDLE));
+    }
+    let error = (kind == MDT_RAW_DPI).then_some(ERROR_NOT_SUPPORTED);
+    (Some(dpi), error)
+}
+
+/// EnumDisplaySettingsW 第几种：现在的、注册表里存的（文档「EnumDisplaySettingsW」的 ENUM_CURRENT_SETTINGS、ENUM_REGISTRY_SETTINGS）
+pub const ENUM_CURRENT_SETTINGS: u32 = 0xFFFF_FFFF;
+pub const ENUM_REGISTRY_SETTINGS: u32 = 0xFFFF_FFFE;
+/// EnumDisplaySettingsW 写回去的 DEVMODEW 多长（真 Windows 的 `Window/dm_settings_*` 都把 dmSize 改成 188：到 dmDisplayFrequency、
+/// 再加 ICM 那 4 项为止，后面的平移两项不写）
+pub const DEVMODE_SIZE: usize = 188;
+const DM_POSITION: u32 = 0x20;
+const DM_DISPLAYORIENTATION: u32 = 0x80;
+const DM_BITSPERPEL: u32 = 0x0004_0000;
+const DM_PELSWIDTH: u32 = 0x0008_0000;
+const DM_PELSHEIGHT: u32 = 0x0010_0000;
+const DM_DISPLAYFLAGS: u32 = 0x0020_0000;
+const DM_DISPLAYFREQUENCY: u32 = 0x0040_0000;
+const DM_DISPLAYFIXEDOUTPUT: u32 = 0x2000_0000;
+
+/// EnumDisplaySettingsW 给第 `index` 个显示器的 `mode` 种填的 DEVMODEW（ADR 0291，真 Windows 的 `Window/dm_settings_*`）：
+/// dmSize 188、dmSpecVersion 0x401、32 位、整块的宽高、刷新率；现在的和注册表里的还有位置、方向、固定输出，现在的
+/// dmLogPixels 是 96；第 0 种（模式列表）没有位置、固定输出。底座的显示模式只有现在这一种，别的答 None
+pub fn devmode(monitor: &Monitor, index: usize, mode: u32, hertz: u32) -> Option<[u8; DEVMODE_SIZE]> {
+    let common =
+        DM_BITSPERPEL | DM_PELSWIDTH | DM_PELSHEIGHT | DM_DISPLAYFLAGS | DM_DISPLAYFREQUENCY | DM_DISPLAYORIENTATION;
+    let (fields, log_pixels) = match mode {
+        ENUM_CURRENT_SETTINGS => (common | DM_POSITION | DM_DISPLAYFIXEDOUTPUT, 96u16),
+        ENUM_REGISTRY_SETTINGS => (common | DM_POSITION | DM_DISPLAYFIXEDOUTPUT, 0),
+        0 => (common, 0),
+        _ => return None,
+    };
+    let mut d = [0u8; DEVMODE_SIZE];
+    for (slot, unit) in
+        d[..64].as_chunks_mut::<2>().0.iter_mut().zip(format!("\\\\.\\DISPLAY{}", index + 1).encode_utf16())
+    {
+        slot.copy_from_slice(&unit.to_le_bytes());
+    }
+    d[64..66].copy_from_slice(&0x0401u16.to_le_bytes());
+    d[68..70].copy_from_slice(&(DEVMODE_SIZE as u16).to_le_bytes());
+    d[72..76].copy_from_slice(&fields.to_le_bytes());
+    if fields & DM_POSITION != 0 {
+        d[76..80].copy_from_slice(&monitor.area.left.to_le_bytes());
+        d[80..84].copy_from_slice(&monitor.area.top.to_le_bytes());
+    }
+    d[166..168].copy_from_slice(&log_pixels.to_le_bytes());
+    d[168..172].copy_from_slice(&32u32.to_le_bytes());
+    d[172..176].copy_from_slice(&(monitor.area.width() as u32).to_le_bytes());
+    d[176..180].copy_from_slice(&(monitor.area.height() as u32).to_le_bytes());
+    d[184..188].copy_from_slice(&hertz.to_le_bytes());
+    Some(d)
+}
+
+/// DPI 感知的上下文（Wine 的 `include/ntuser.h`：低 4 位是感知，4～7 位是第几版，8～16 位是 DPI，高位是标志）。借来的 user32 把
+/// DPI_AWARENESS_CONTEXT 换成这种数交过来
+pub const DPI_CONTEXT_PROCESS: u32 = 0x8000_0000;
+const DPI_CONTEXT_GDISCALED: u32 = 0x4000_0000;
+
+/// 上下文合不合法（SetProcessDpiAwarenessContext 不合法的答 FALSE、错误码 87，真 Windows 的 `Window/dm_awareness_bad`）：
+/// 不感知的第 1 版、96 DPI，可以带 GDI 缩放的标志；系统感知的第 1 版、系统 DPI；每个显示器的第 1、2 版、DPI 写 0
+pub fn valid_dpi_context(context: u32, system_dpi: u32) -> bool {
+    let (awareness, version, dpi, flags) =
+        (context & 0xf, (context >> 4) & 0xf, (context >> 8) & 0x1ff, context & 0xfffe_0000);
+    if flags & !(DPI_CONTEXT_PROCESS | DPI_CONTEXT_GDISCALED) != 0 {
+        return false;
+    }
+    match awareness {
+        0 => version == 1 && dpi == 96,
+        1 => flags & DPI_CONTEXT_GDISCALED == 0 && version == 1 && dpi == system_dpi,
+        2 => flags & DPI_CONTEXT_GDISCALED == 0 && (version == 1 || version == 2) && dpi == 0,
+        _ => false,
+    }
+}
+
 /// GetMonitorInfo 写回去的：`size` 是程序给的 cbSize，只认 MONITORINFO、MONITORINFOEXW 两种大小，别的答 None
 pub fn info(monitor: &Monitor, index: usize, size: u32) -> Option<Vec<u8>> {
     if size != MONITOR_INFO_SIZE && size != MONITOR_INFO_EX_SIZE {
@@ -112,6 +228,75 @@ mod tests {
 
     fn rect(left: i32, top: i32, right: i32, bottom: i32) -> Rect {
         Rect { left, top, right, bottom }
+    }
+
+    #[test]
+    fn monitor_dpi_answers() {
+        // 真 Windows 的 Window/dm_dpi_*：有效、角度的写 96；原始的写了也答「不支持」；种类、空指针、显示器不对的不写
+        assert_eq!(dpi_for(0, true, true, 96), (Some(96), None));
+        assert_eq!(dpi_for(1, true, true, 96), (Some(96), None));
+        assert_eq!(dpi_for(2, true, true, 96), (Some(96), Some(ERROR_NOT_SUPPORTED)));
+        assert_eq!(dpi_for(3, true, true, 96), (None, Some(ERROR_BAD_ARGUMENTS)));
+        assert_eq!(dpi_for(0, false, true, 96), (None, Some(ERROR_INVALID_ADDRESS)));
+        assert_eq!(dpi_for(0, true, false, 96), (None, Some(ERROR_INVALID_HANDLE)));
+    }
+
+    #[test]
+    fn display_settings_follow_windows() {
+        let monitors = two();
+        let field = |d: &[u8; DEVMODE_SIZE], at: usize| u32::from_le_bytes(d[at..at + 4].try_into().unwrap());
+        let half = |d: &[u8; DEVMODE_SIZE], at: usize| u16::from_le_bytes([d[at], d[at + 1]]);
+        // 真 Windows 的 Window/dm_settings_current：dmSize 188、版本 0x401、字段 0x207c00a0、32 位、整块的宽高、96
+        let d = devmode(&monitors[1], 1, ENUM_CURRENT_SETTINGS, 60).unwrap();
+        assert_eq!((half(&d, 68), half(&d, 64), field(&d, 72)), (188, 0x401, 0x207c_00a0));
+        assert_eq!((field(&d, 168), field(&d, 172), field(&d, 176), field(&d, 184)), (32, 1280, 1024, 60));
+        assert_eq!((field(&d, 76), field(&d, 80), half(&d, 166)), (1920, 0, 96));
+        assert_eq!(
+            String::from_utf16_lossy(&d[..24].chunks(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect::<Vec<_>>()),
+            "\\\\.\\DISPLAY2"
+        );
+        // 注册表里的：一样的字段，dmLogPixels 是 0；模式列表第 0 种：没有位置、固定输出
+        let d = devmode(&monitors[0], 0, ENUM_REGISTRY_SETTINGS, 60).unwrap();
+        assert_eq!((field(&d, 72), half(&d, 166)), (0x207c_00a0, 0));
+        let d = devmode(&monitors[0], 0, 0, 60).unwrap();
+        assert_eq!((field(&d, 72), field(&d, 76)), (0x007c_0080, 0));
+        assert!(devmode(&monitors[0], 0, 1, 60).is_none());
+        assert!(devmode(&monitors[0], 0, 0x7fff_ffff, 60).is_none());
+    }
+
+    #[test]
+    fn dpi_contexts_follow_windows() {
+        // Wine 的 NTUSER_DPI_UNAWARE、SYSTEM_AWARE（96）、PER_MONITOR_AWARE、PER_MONITOR_AWARE_V2、UNAWARE_GDISCALED
+        for good in [0x6010, 0x6011, 0x0012, 0x0022, 0x4000_6010] {
+            assert!(valid_dpi_context(good, 96), "{good:#x}");
+        }
+        // SetProcessDpiAwarenessContext((DPI_AWARENESS_CONTEXT)-100) 交过来的、系统 DPI 不对的、每个显示器的带 DPI 的
+        for bad in [0xffff_ff9c, 0xc011, 0x6012, 0x0032, 0x4000_0012] {
+            assert!(!valid_dpi_context(bad, 96), "{bad:#x}");
+        }
+    }
+
+    #[test]
+    fn enumerating_monitors() {
+        let monitors = two();
+        // 不给 DC、不裁剪：两块都回调，交的是整块
+        assert_eq!(enumerate(&monitors, (0, 0), EVERYWHERE), [(0, monitors[0].area), (1, monitors[1].area)]);
+        // 裁剪的矩形只碰主显示器：交的是交出来的那块
+        assert_eq!(enumerate(&monitors, (0, 0), rect(10, 20, 30, 40)), [(0, rect(10, 20, 30, 40))]);
+        // 跨两块：各交各的那一半
+        assert_eq!(
+            enumerate(&monitors, (0, 0), rect(1900, 0, 1940, 10)),
+            [(0, rect(1900, 0, 1920, 10)), (1, rect(1920, 0, 1940, 10))]
+        );
+        // 碰不到、空的：一个也不回调
+        assert!(enumerate(&monitors, (0, 0), rect(-30000, -30000, -29990, -29990)).is_empty());
+        assert!(enumerate(&monitors, (0, 0), rect(5, 5, 5, 5)).is_empty());
+        // 给了 DC：原点挪到 DC 左上角（窗口客户区在屏幕 100,120），矩形换成 DC 的坐标
+        assert_eq!(enumerate(&monitors, (100, 120), rect(0, 0, 300, 200)), [(0, rect(0, 0, 300, 200))]);
+        assert_eq!(
+            enumerate(&monitors, (-50, -40), EVERYWHERE),
+            [(0, rect(50, 40, 1970, 1120)), (1, rect(1970, 40, 3250, 1064))]
+        );
     }
 
     /// 两块屏：主显示器 0,0 1920×1080，右边一块 1280×1024

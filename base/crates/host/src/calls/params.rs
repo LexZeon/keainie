@@ -11,6 +11,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// SystemParametersInfoW(action, uiParam, pvParam, fWinIni)：答 TRUE、FALSE
     pub(super) fn system_parameters(&self, a: &Arguments) -> Status {
         let (action, at) = (a.get(0) as u32, a.get(2));
+        if action == params::SPI_SETDOUBLECLICKTIME {
+            self.double_click.store(params::double_click_time(a.get(1) as u32), Ordering::Relaxed);
+            return Status(1);
+        }
         let size = self.parameter_size(action, at);
         let screen = self.screen.get_or_init(crate::display::screen);
         let empty = if action == params::SPI_GETHIGHCONTRAST { self.empty_string() } else { 0 };

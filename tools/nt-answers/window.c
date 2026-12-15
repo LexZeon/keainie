@@ -23,6 +23,8 @@
  * 光标和图标（w_cursor.h，ADR 0287）：系统光标、自己建的、画出来的点、显示计数、换光标、关在一块里。
  * 区域、裁剪、画笔、鼠标捕获（w_region.h，ADR 0289）：区域对象怎么合、DC 只画在哪块里、SaveDC、视口原点、ExtCreatePen、DrawEdge、SetCapture。
  * 禁用窗口（w_enable.h，ADR 0290）：EnableWindow 的答案和消息、焦点、点禁用的窗口谁收到、出错框开着时主人禁用。
+ * 显示器和屏幕的格式（w_monitor.h，ADR 0291）：EnumDisplayMonitors、GetDpiForMonitor、EnumDisplaySettingsW、双击时间、
+ *   GetDIBits 的掩码、BI_BITFIELDS 的 DIB section、SetProcessDpiAwarenessContext（真游戏 SDL3 一开头要的）。
  * 20 秒还没完就自己退出（卡在等别的进程答消息时，不拖住整个工作流）。
  * 编译：answers.sh build-window <输出.exe> */
 #include <windows.h>
@@ -372,6 +374,7 @@ static void where(const char *name)
 #include "w_cursor.h"
 #include "w_region.h"
 #include "w_enable.h"
+#include "w_monitor.h"
 
 static DWORD WINAPI watchdog(void *p)
 {
@@ -512,6 +515,7 @@ int main(void)
     probe_cursor();
     probe_region();
     probe_enable();
+    probe_monitor();
     printf("END\tok\n");
     return 0;
 }

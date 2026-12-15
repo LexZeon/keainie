@@ -81,6 +81,10 @@ pub const TWO_PARAM_MONITOR_FROM_RECT: u32 = 4;
 /// `NtUserCallOneParam(是不是图标, 0)`：CreateCursorIcon，要一个空的光标句柄（ADR 0287）
 pub const ONE_PARAM_CREATE_CURSOR_ICON: u32 = 0;
 
+/// user32 的回调表里 EnumDisplayMonitors 的回调是第几个（`include/ntuser.h` 的 `NtUserCallEnumDisplayMonitor`）：
+/// 参数是 `struct enum_display_monitor_params`（回调、显示器、DC、矩形、参数，48 字节），答回调答的 BOOL（ADR 0291）
+pub const CALLBACK_ENUM_DISPLAY_MONITOR: u32 = 1;
+
 /// user32 的回调表里 LoadImage 是第几个（`include/ntuser.h` 的 ALL_USER32_CALLBACKS，0 起；CallWinProc 是 4）：
 /// 参数是 `struct load_image_params`（实例、名字、类型、宽、高、标志），答一个句柄（ADR 0287）
 pub const CALLBACK_LOAD_IMAGE: u32 = 15;

@@ -617,6 +617,17 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         Status(self.clip_kind(&dc))
     }
 
+    /// EnumDisplayMonitors 给了 DC 时要的（ADR 0291）：DC 的原点在屏幕上哪里、真能画的那块的外框（逻辑坐标，空的答空矩形）。
+    /// DC 不认得、内存 DC（真 Windows 的 `Window/dm_enum_memory_dc` 答 FALSE、不回调）答 None
+    pub(crate) fn dc_monitor_area(&self, hdc: u64) -> Option<((i32, i32), Rect)> {
+        let dc = self.find_dc(hdc).filter(|dc| !dc.memory)?;
+        let region = self.effective_region(&dc);
+        let logical =
+            if region.is_empty() { Rect::default() } else { offset(&region.bounds(), -dc.shift.0, -dc.shift.1) };
+        let (ox, oy) = self.device_origin(&dc);
+        Some(((ox + dc.shift.0, oy + dc.shift.1), logical))
+    }
+
     /// `NtGdiGetAppClipBox(DC, RECT)`（文档「GetClipBox」）：真能画的那块的外框（逻辑坐标），答种类
     pub(crate) fn get_app_clip_box(&self, a: &Arguments) -> Status {
         let Some(dc) = self.find_dc(a.get(0)) else { return Status(ERROR as u32) };

@@ -97,6 +97,11 @@ pub fn stride(width: i32, bpp: u16) -> usize {
     (width.max(0) as usize * usize::from(bpp)).div_ceil(32) * 4
 }
 
+/// 32 位 BI_RGB 的掩码（BI_BITFIELDS 给这个的像素和 BI_RGB 的一样）
+pub const STANDARD: [u32; 3] = [0x00ff_0000, 0x0000_ff00, 0x0000_00ff];
+/// 16 位 BI_RGB 的掩码（5-5-5）
+pub const RGB555: [u32; 3] = [0x7c00, 0x03e0, 0x001f];
+
 /// 把一行行的字节换成底座的像素
 #[derive(Clone, Debug)]
 pub struct Decoder {
@@ -177,6 +182,25 @@ impl Decoder {
     }
 }
 
+/// 按掩码存的一个像素（16 位的放在低 16 位）换成底座的像素（0x00RRGGBB）：不到 8 位的高位补到低位（真 Windows 的
+/// `Window/dm_bitfields_565`：5-6-5 的 0x1234 是 0x1045A5）
+pub fn unpack(v: u32, masks: &[u32; 3]) -> u32 {
+    channel(v, masks[0]) << 16 | channel(v, masks[1]) << 8 | channel(v, masks[2])
+}
+
+/// 底座的像素按掩码存：每种颜色取高几位
+pub fn pack(p: u32, masks: &[u32; 3]) -> u32 {
+    let one = |c: u32, mask: u32| {
+        if mask == 0 {
+            return 0;
+        }
+        let bits = mask.count_ones();
+        let v = if bits >= 8 { c << (bits - 8) } else { c >> (8 - bits) };
+        (v << mask.trailing_zeros()) & mask
+    };
+    one(p >> 16 & 0xff, masks[0]) | one(p >> 8 & 0xff, masks[1]) | one(p & 0xff, masks[2])
+}
+
 /// 掩码选出来的那一段放大到 8 位（不到 8 位的高位补到低位，超过 8 位的取高 8 位）
 fn channel(v: u32, mask: u32) -> u32 {
     if mask == 0 {
@@ -236,6 +260,20 @@ mod tests {
         h[16..20].copy_from_slice(&compression.to_le_bytes());
         h[32..36].copy_from_slice(&used.to_le_bytes());
         h
+    }
+
+    #[test]
+    fn packs_by_masks() {
+        let rgb565 = [0xf800, 0x07e0, 0x001f];
+        // 真 Windows 的 Window/dm_bitfields_565、_swapped
+        assert_eq!(unpack(0x1234, &rgb565), 0x10_45a5);
+        assert_eq!(unpack(0x0011_2233, &[0xff, 0xff00, 0xff_0000]), 0x33_2211);
+        assert_eq!(pack(0x10_45a5, &rgb565), 0x1234);
+        assert_eq!(pack(0x33_2211, &[0xff, 0xff00, 0xff_0000]), 0x0011_2233);
+        assert_eq!(pack(0xff_ffff, &RGB555), 0x7fff);
+        for p in [0, 0xff_ffff, 0x12_3456, 0x80_7f01] {
+            assert_eq!(unpack(pack(p, &STANDARD), &STANDARD), p);
+        }
     }
 
     #[test]
