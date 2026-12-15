@@ -1102,6 +1102,39 @@ pub fn standard(fd: BorrowedFd) -> io::Result<Option<(File<MacFile>, u32)>> {
     Ok(Some((file, access)))
 }
 
+/// 64 位的卷序列号（第 59 类整个答，卷的第 1 类答低 32 位，ADR 0294）：由 Mac 的设备号打散出来，同一个卷一样、
+/// 换个卷不一样；最高位总是 1，高 32 位不会是 0（真 Windows 的 NTFS 也不是 0，/id_file 的 serial_high_set）
+pub fn volume_serial(device: u64) -> u64 {
+    // splitmix64 的打散（公开的算法）：相近的设备号也答得差得远
+    let mut x = device.wrapping_add(0x9E37_79B9_7F4A_7C15);
+    x = (x ^ (x >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    x = (x ^ (x >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    (x ^ (x >> 31)) | 1 << 63
+}
+
+/// 卷是什么时候建的（FILETIME）：卷挂的地方的建立时间，问一次记下来（每个设备号一次）。问不到答 1601 年以后的第一格，不答 0
+fn volume_created(fd: RawFd, device: u64) -> i64 {
+    use std::os::macos::fs::MetadataExt;
+    static SEEN: std::sync::Mutex<Vec<(u64, i64)>> = std::sync::Mutex::new(Vec::new());
+    let mut seen = SEEN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(&(_, created)) = seen.iter().find(|(d, _)| *d == device) {
+        return created;
+    }
+    // 安全：fd 是打开的，stat 是自己的内存
+    let mount = unsafe {
+        let mut stat: libc::statfs = std::mem::zeroed();
+        (libc::fstatfs(fd, &mut stat) == 0)
+            .then(|| std::ffi::CStr::from_ptr(stat.f_mntonname.as_ptr()).to_string_lossy().into_owned())
+    };
+    let created = mount
+        .and_then(|mount| std::fs::metadata(mount).ok())
+        .map(|m| base_nt::info::system_time_from_unix(m.st_birthtime(), m.st_birthtime_nsec()) as i64)
+        .filter(|&t| t > 0)
+        .unwrap_or(1);
+    seen.push((device, created));
+    created
+}
+
 /// 数值见 [MS-ERREF] 2.3.1。
 pub(crate) fn status_of(error: &io::Error) -> Status {
     match error.raw_os_error() {
@@ -1420,6 +1453,19 @@ impl Storage for MacFile {
         // 待删看的是经这个打开的名字（/dispose2_link_a 的 b=18:1:0）。文件夹没问过
         let links = if directory { links } else { links.saturating_sub(pending) };
         Ok(Standard { allocation, end_of_file, links, delete_pending, directory })
+    }
+
+    /// 文件号和卷（ADR 0294）：文件号是 Mac 的 inode（列文件夹答的文件号也是它），卷序列号由设备号算出来（[`volume_serial`]），
+    /// 建卷的时间是这个卷挂的地方（`man statfs` 的 f_mntonname）的建立时间。管道、控制台这些还没问过
+    fn identity(&self) -> Result<base_nt::file::Identity, Status> {
+        let Some((device, inode)) = self.id else {
+            return Err(Status::NOT_IMPLEMENTED);
+        };
+        Ok(base_nt::file::Identity {
+            file: inode,
+            volume: volume_serial(device),
+            volume_created: volume_created(self.raw(), device),
+        })
     }
 
     /// 这个文件所在的盘有多大、还剩多少（ADR 0250）：问 Mac（`man statfs` 的 f_bsize、f_blocks、f_bavail、f_bfree）。
@@ -1963,7 +2009,7 @@ mod tests {
             let found = find(&drives, &path).unwrap();
             let opened = open_existing(
                 &found,
-                Open { access: 1, keeps_position: true, want: Want::Folder, share: 7 },
+                Open { access: 1, keeps_position: true, want: Want::Folder, share: 7, mode: 0x20 },
                 false,
                 false,
             )
@@ -2105,8 +2151,11 @@ mod tests {
                     must_be_folder: false,
                 };
                 let found = find(&drives, &path).unwrap();
-                open_found(&found, base_nt::file::Open { access, keeps_position: true, want: Want::File, share: 7 })
-                    .unwrap()
+                open_found(
+                    &found,
+                    base_nt::file::Open { access, keeps_position: true, want: Want::File, share: 7, mode: 0x20 },
+                )
+                .unwrap()
             };
             let (a, b) = (open("x.dat"), open("y.dat"));
             // 先按名字查一次 y：Mac 的 F_GETPATH 从此答 y（量过），删的时候不能信它
@@ -2153,7 +2202,8 @@ mod tests {
             find(&drives, &path).unwrap()
         };
         let open = |name: &str, access, want| {
-            open_found(&found(name), base_nt::file::Open { access, keeps_position: true, want, share: 7 }).unwrap()
+            open_found(&found(name), base_nt::file::Open { access, keeps_position: true, want, share: 7, mode: 0x20 })
+                .unwrap()
         };
         let how = base_nt::file::LinkHow::from_flags;
         let a = open("x.dat", 0x1_0000 | 0x10_0000, Want::File);
@@ -2196,8 +2246,11 @@ mod tests {
             find(&drives, &path).unwrap()
         };
         let open = |name: &str, access| {
-            open_found(&found(name), base_nt::file::Open { access, keeps_position: true, want: Want::File, share: 7 })
-                .unwrap()
+            open_found(
+                &found(name),
+                base_nt::file::Open { access, keeps_position: true, want: Want::File, share: 7, mode: 0x20 },
+            )
+            .unwrap()
         };
         let how = LinkHow::from_flags;
         let a = open("x.dat", 0x10_0000);
@@ -2334,7 +2387,7 @@ mod tests {
         assert!(!ini.read_only);
 
         // 读可以；要写、改属性、删的权限都不给（文档「Windows Resource Protection」：系统文件只有 TrustedInstaller 能改）
-        let open = |access| Open { access, keeps_position: true, want: Want::File, share: 7 };
+        let open = |access| Open { access, keeps_position: true, want: Want::File, share: 7, mode: 0x20 };
         assert!(open_found(&dll, open(FILE_READ_DATA)).is_ok());
         for write in [FILE_WRITE_DATA, FILE_APPEND_DATA, 0x10, 0x100, 0x1_0000, 0x4_0000, 0x8_0000] {
             assert_eq!(
@@ -2368,7 +2421,7 @@ mod tests {
             let found = find(&drives, &path).unwrap();
             let folder = open_existing(
                 &found,
-                Open { access: 1, keeps_position: true, want: Want::Folder, share: 7 },
+                Open { access: 1, keeps_position: true, want: Want::Folder, share: 7, mode: 0x20 },
                 false,
                 false,
             );

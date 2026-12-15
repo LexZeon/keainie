@@ -844,6 +844,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 let what = if handler.is_some() { "这个系统调用的这种用法" } else { "这个系统调用" };
                 eprintln!("底座还没做{what}：{name}（{number:#x}）");
             }
+            // 带追踪编的，这种用法每次都把前 6 个参数也打出来：看是哪一类、哪一种（ADR 0294）
+            #[cfg(feature = "trace")]
+            if status == Status::NOT_IMPLEMENTED && handler.is_some() {
+                eprintln!("  这种用法的参数 {:x?}", (0..6).map(|i| arguments.get(i)).collect::<Vec<_>>());
+            }
             if status == Status::NOT_IMPLEMENTED && *fails_with_zero && self.wine_checked.load(Ordering::Relaxed) {
                 return 0;
             }
@@ -1845,20 +1850,21 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     fn query_volume(&self, a: &Arguments) -> Status {
         let (iosb, buffer) = (a.get(1), a.get(2));
         let query = || {
-            let answer = file::query_volume(&self.handles, a.handle(0), a.get(4) as u32, a.get(3) & 0xffff_ffff)?;
+            let (bytes, status) =
+                file::query_volume(&self.handles, a.handle(0), a.get(4) as u32, a.get(3) & 0xffff_ffff)?;
             // IO_STATUS_BLOCK 在 64 位程序里是两个 8 字节
-            if !self.memory.can_write(buffer, answer.size) || !self.memory.can_write(iosb, 16) {
+            if !self.memory.can_write(buffer, bytes.len()) || !self.memory.can_write(iosb, 16) {
                 return Err(Status::ACCESS_VIOLATION);
             }
-            for &(at, value, width) in &answer.fields {
-                self.memory.write(buffer + at as u64, &value.to_le_bytes()[..width]);
-            }
+            self.memory.write(buffer, &bytes);
+            // 放不下名字的（80000005）IOSB 也写上（/volume_24、/attribute_16 的 io）
             let mut result = [0; 16];
-            result[8..].copy_from_slice(&(answer.size as u64).to_le_bytes());
+            result[..4].copy_from_slice(&status.0.to_le_bytes());
+            result[8..].copy_from_slice(&(bytes.len() as u64).to_le_bytes());
             self.memory.write(iosb, &result);
-            Ok(())
+            Ok(status)
         };
-        query().err().unwrap_or(Status::SUCCESS)
+        query().unwrap_or_else(|status| status)
     }
 
     /// 文档「NtOpenFile」的 6 个参数：句柄放在哪、权限、OBJECT_ATTRIBUTES、IOSB、共享方式、选项（ADR 0158）。
@@ -1881,7 +1887,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 }
             };
             let flags = HandleFlags::from_attributes(name.flags);
-            let handle = self.handles.insert_with(Object::File(Arc::new(file)), how.access, flags, None);
+            let handle =
+                self.handles.insert_with(Object::File(Arc::new(file.with_mode(how.mode))), how.access, flags, None);
             let mut result = [0; 16];
             result[8..].copy_from_slice(&FILE_OPENED.to_ne_bytes());
             self.memory.write(a.get(3), &result);
@@ -1927,7 +1934,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 },
             };
             let flags = HandleFlags::from_attributes(name.flags);
-            let handle = self.handles.insert_with(Object::File(Arc::new(file)), how.open.access, flags, None);
+            let handle = self.handles.insert_with(
+                Object::File(Arc::new(file.with_mode(how.open.mode))),
+                how.open.access,
+                flags,
+                None,
+            );
             let mut result = [0; 16];
             result[8..].copy_from_slice(&information.to_ne_bytes());
             self.memory.write(a.get(3), &result);
@@ -6012,6 +6024,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if call.class == file::FILE_NAME_INFORMATION {
             return self.query_name(call);
         }
+        if call.class == file::FILE_ALL_INFORMATION {
+            return self.query_all(call);
+        }
         match file::query(&self.handles, &self.memory, call) {
             Ok(bytes) => {
                 self.memory.write(call.buffer, &bytes);
@@ -6081,6 +6096,33 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             Ok(file::name_bytes(&name, call.length))
         };
         match named() {
+            Ok((bytes, status)) => {
+                self.memory.write(call.buffer, &bytes);
+                let mut result = [0; 16];
+                result[..4].copy_from_slice(&status.0.to_le_bytes());
+                result[8..].copy_from_slice(&(bytes.len() as u64).to_le_bytes());
+                self.memory.write(call.io_status_block, &result);
+                status
+            }
+            Err(status) => Self::not_yet("NtQueryInformationFile", call, status),
+        }
+    }
+
+    /// 查全部（第 18 类，ADR 0294）：前 96 个字节照 [`file::query`]，再接上和第 9 类一样的名字（[`file::all_bytes`]）。
+    /// 放不下的 IOSB 也写上 80000005（/all_104）
+    fn query_all(&self, call: FileInformation) -> Status {
+        let whole = || -> Result<(Vec<u8>, Status), Status> {
+            let fixed = file::query(&self.handles, &self.memory, call)?;
+            let opened = file::name_query(
+                &self.handles,
+                &self.memory,
+                FileInformation { class: file::FILE_NAME_INFORMATION, ..call },
+            )?;
+            let mac = opened.storage().mac_path()?;
+            let name = self.drives.windows_name(&mac).ok_or(Status::NOT_IMPLEMENTED)?;
+            Ok(file::all_bytes(fixed, &name, call.length))
+        };
+        match whole() {
             Ok((bytes, status)) => {
                 self.memory.write(call.buffer, &bytes);
                 let mut result = [0; 16];

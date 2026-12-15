@@ -1296,6 +1296,20 @@ const SYNC_IN_THE_WHOLE_PROBE: &[&str] = &[
     // 第五十六批（ADR 0256）：两个名字各设删除、第 72 类 FileLinkInformationEx、第 9 类的边界（q_hardlink2.h），只在整卷问
     "NtSetInformationFile/link2_",
     "NtQueryInformationFile/name_",
+    // q_stat.h（ADR 0294）：按句柄查文件的其余几类、卷的第 1、5 类，建、删 stat*.dat，只在整卷问
+    "NtQueryInformationFile/internal_",
+    "NtQueryInformationFile/ea_",
+    "NtQueryInformationFile/access_",
+    "NtQueryInformationFile/mode_",
+    "NtQueryInformationFile/alignment_",
+    "NtQueryInformationFile/network_",
+    "NtQueryInformationFile/tag_",
+    "NtQueryInformationFile/id_",
+    "NtQueryInformationFile/stat",
+    "NtQueryInformationFile/all_",
+    "NtQueryInformationFile/case_",
+    "NtQueryVolumeInformationFile/volume_",
+    "NtQueryVolumeInformationFile/attribute_",
     // fail-fast：int 0x29 和 RaiseFailFastException 的退出码、哪些处理被叫到（q_fastfail.h），只在整卷问
     "fastfail/",
     // 系统时钟的精度（NtQueryTimerResolution、NtSetTimerResolution）（q_timer_resolution.h），只在整卷问

@@ -129,6 +129,7 @@ mod tests {
             keeps_position: true,
             want: base_nt::file::Want::File,
             share: 7,
+            mode: 0x20,
         };
         let client = pipes.open(&name, open).unwrap();
         let at = |end_of_file| Standard {

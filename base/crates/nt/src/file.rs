@@ -147,7 +147,13 @@ pub struct Open {
     pub want: Want,
     /// 共享方式（FILE_SHARE_READ、_WRITE、_DELETE，查过只有这三位）：和别的打开合不合得来见 [`crate::share`]（ADR 0245）
     pub share: u32,
+    /// 查打开方式（第 16 类）答的：选项里的 [`MODE_BITS`] 那几位（ADR 0294）
+    pub mode: u32,
 }
+
+/// 第 16 类（FileModeInformation，ADR 0294）答的是打开时给的这几位：写穿（2）、只顺着读（4）、不经缓存（8）、
+/// 两种同步（0x10、0x20）。随机访问（0x800）、关掉时删除（0x1000）、不是文件夹、按重解析点开都不报（/mode_values、/mode_delete_on_close）
+pub const MODE_BITS: u32 = 0x3e;
 
 /// 打开文件前先查参数（tools/nt-answers/q_open.h）：两种都要（/both_kinds）、同步却没要 SYNCHRONIZE（/sync_without_synchronize，
 /// 文档也这么说；看的是程序给的原样，GENERIC_READ 换出来的不算）、不认识的选项（/bad_option）、不认识的共享方式（/bad_share）都是 C000000D。
@@ -165,12 +171,18 @@ pub fn open_options(access: u32, share: u32, options: u32) -> Result<Open, Statu
     } else {
         Want::Either
     };
-    Ok(Open { access: file_access(access), keeps_position: sync, want, share })
+    Ok(Open { access: file_access(access), keeps_position: sync, want, share, mode: options & MODE_BITS })
 }
 
-/// 通用权限换成文件的权限（文档「File Security and Access Rights」）。MAXIMUM_ALLOWED 没问过，照原样留着
+/// 通用权限换成文件的权限（文档「File Security and Access Rights」）。MAXIMUM_ALLOWED（0x2000000）换成文件的全部权限：
+/// GitHub 上真 Windows 要它开的句柄，查权限（第 8 类）答 0x1F01FF（/access_values 的 maximum，ADR 0294）。
+/// 只读的文件真 Windows 给的会少一些，那种还没问过
 pub fn file_access(access: u32) -> u32 {
-    let mut specific = access & 0x0FFF_FFFF;
+    const MAXIMUM_ALLOWED: u32 = 0x0200_0000;
+    let mut specific = access & 0x0FFF_FFFF & !MAXIMUM_ALLOWED;
+    if access & MAXIMUM_ALLOWED != 0 {
+        specific |= FILE_ALL_ACCESS;
+    }
     for (generic, rights) in [
         (0x8000_0000, FILE_GENERIC_READ),
         (0x4000_0000, FILE_GENERIC_WRITE),
@@ -248,6 +260,10 @@ pub trait Storage {
     }
     /// 这个文件所在的卷有多大、还剩多少（NtQueryVolumeInformationFile 第 3、7 类，ADR 0250）。只有盘上的文件、文件夹做了
     fn capacity(&self) -> Result<Capacity, Status> {
+        Err(Status::NOT_IMPLEMENTED)
+    }
+    /// 文件号和它所在的卷（第 6、59、68、18 类，卷的第 1 类，ADR 0294）。只有盘上的文件、文件夹做了
+    fn identity(&self) -> Result<Identity, Status> {
         Err(Status::NOT_IMPLEMENTED)
     }
     /// 设成关掉时删除、或者取消（第 13、64 类，ADR 0249），规矩见 [`dispose`]。只有盘上的文件、文件夹做了
@@ -329,11 +345,22 @@ pub struct File<S> {
     turn: Mutex<()>,
     /// 文件夹列到哪了（NtQueryDirectoryFile）
     listing: Mutex<crate::listing::Cursor>,
+    /// 打开时给的 [`MODE_BITS`] 那几位（第 16 类，ADR 0294）。复制的句柄是同一个文件对象，答的一样
+    mode: u32,
 }
 
 impl<S> File<S> {
     pub fn new(storage: S, kind: Kind) -> File<S> {
-        File { storage, kind, turn: Mutex::default(), listing: Mutex::default() }
+        File { storage, kind, turn: Mutex::default(), listing: Mutex::default(), mode: 0 }
+    }
+    /// 记上打开方式（[`Open::mode`]）
+    #[must_use]
+    pub fn with_mode(mut self, mode: u32) -> File<S> {
+        self.mode = mode & MODE_BITS;
+        self
+    }
+    pub fn mode(&self) -> u32 {
+        self.mode
     }
     pub fn is_disk(&self) -> bool {
         matches!(self.kind, Kind::Disk { .. })
@@ -727,21 +754,39 @@ pub fn capacity_answer(class: u32, c: Capacity) -> Answer {
     Answer { size, fields, need_when_wrong: false }
 }
 
-/// `NtQueryVolumeInformationFile` 查到的（tools/nt-answers/q_volume.h、q_capacity.h）。答 FileFsDeviceInformation（8 个字节）
-/// 和卷的容量（第 3 类 24 个、第 7 类 32 个，ADR 0250）。
+/// 卷的第 1 类（FileFsVolumeInformation）：建卷的时间、序列号、卷名长度、支不支持对象号、卷名（ADR 0294）
+pub const FILE_FS_VOLUME_INFORMATION: u32 = 1;
+/// 卷的第 5 类（FileFsAttributeInformation）：文件系统的属性、一段名字最长多少、文件系统的名字（ADR 0294）
+pub const FILE_FS_ATTRIBUTE_INFORMATION: u32 = 5;
+
+/// 答的文件系统：名字照 GitHub 上真 Windows 的答 NTFS，一段名字最长 255（/attribute_20、/attribute_flags）。
+/// 属性见 [`FILE_SYSTEM_FLAGS`]
+const FILE_SYSTEM_NAME: &str = "NTFS";
+const LONGEST_NAME_PART: u32 = 255;
+/// 文件系统的属性位（文档「GetVolumeInformationW」的 lpFileSystemFlags）：照 GitHub 上 Server 2022 的 NTFS 答
+/// （q_stat.h 第二版的 nt_flags；2025 多两位，答 0x3E72EFF）。名字说是 NTFS，属性位就照 NTFS 的；底座没做的功能
+/// （压缩、配额、加密、备用数据流这些）程序真去用时照样答「还没做」
+pub const FILE_SYSTEM_FLAGS: u32 = 0x03E7_06FF;
+
+/// `NtQueryVolumeInformationFile` 查到的（tools/nt-answers/q_volume.h、q_capacity.h、q_stat.h）：要写的字节和答什么。
+/// 答 FileFsDeviceInformation（8 个字节）、卷的容量（第 3 类 24 个、第 7 类 32 个，ADR 0250）、
+/// 卷（第 1 类）和文件系统（第 5 类）的名字（ADR 0294）。
 /// 先看类别，再看长度，最后看句柄：句柄关了又给了不认识的类别是 C0000003（/closed_bad_class），
 /// 句柄关了长度又太短是 C0000004（/closed_short、/cap3_closed_short）。长度够了，多了也只写那么多（/device_disk 的 after、/cap3_long）。
-/// 不要权限：只准 SYNCHRONIZE 的句柄也能查（/synchronize_only、/cap3_sync）。
+/// 不要权限：只准 SYNCHRONIZE 的句柄也能查（/synchronize_only、/cap3_sync、/volume_sync_only）。
 pub fn query_volume<H: Host>(
     handles: &Handles<Object<H>>,
     handle: Handle,
     class: u32,
     length: u64,
-) -> Result<Answer, Status> {
+) -> Result<(Vec<u8>, Status), Status> {
     let size = match class {
         FILE_FS_DEVICE_INFORMATION => 8,
         FILE_FS_SIZE_INFORMATION => 24,
         FILE_FS_FULL_SIZE_INFORMATION => 32,
+        // 文档里两个结构连一个字符的名字、补齐的大小：第 1 类 24（/volume_23 答 C0000004），第 5 类 16（/attribute_12）
+        FILE_FS_VOLUME_INFORMATION => 24,
+        FILE_FS_ATTRIBUTE_INFORMATION => 16,
         _ => return Err(Status::INVALID_INFO_CLASS),
     };
     if length < size {
@@ -755,11 +800,56 @@ pub fn query_volume<H: Host>(
             _ => return Err(Status::OBJECT_TYPE_MISMATCH),
         },
     };
-    if class != FILE_FS_DEVICE_INFORMATION {
-        return Ok(capacity_answer(class, file.storage().capacity()?));
+    let fixed = |answer: Answer| {
+        let mut out = vec![0; answer.size];
+        answer.lay_out(&mut out);
+        (out, Status::SUCCESS)
+    };
+    let room = u32::try_from(length).unwrap_or(u32::MAX);
+    Ok(match class {
+        FILE_FS_DEVICE_INFORMATION => {
+            let (device, characteristics) = file.kind.device();
+            fixed(Answer {
+                size: 8,
+                fields: vec![(0, device.into(), 4), (4, characteristics.into(), 4)],
+                need_when_wrong: false,
+            })
+        }
+        FILE_FS_VOLUME_INFORMATION => volume_bytes(&file.storage().identity()?, "", room),
+        FILE_FS_ATTRIBUTE_INFORMATION => file_system_bytes(room),
+        _ => fixed(capacity_answer(class, file.storage().capacity()?)),
+    })
+}
+
+/// 卷的第 1 类：建卷的时间 8、序列号 4（64 位序列号的低 32 位）、卷名的字节数 4、支不支持对象号 1（NTFS 是 1）、补 1、卷名。
+/// 卷名放不下的写到放得下为止，卷名长度照全的写，答 80000005；Information 是写了多少（/volume_24、/volume_128）
+pub fn volume_bytes(id: &Identity, label: &str, room: u32) -> (Vec<u8>, Status) {
+    let wide: Vec<u8> = label.encode_utf16().flat_map(u16::to_le_bytes).collect();
+    let mut out = Vec::with_capacity(18 + wide.len());
+    out.extend_from_slice(&id.volume_created.to_le_bytes());
+    out.extend_from_slice(&(id.volume as u32).to_le_bytes());
+    out.extend_from_slice(&(wide.len() as u32).to_le_bytes());
+    out.extend_from_slice(&[1, 0]);
+    out.extend_from_slice(&wide);
+    if out.len() > room as usize {
+        out.truncate(room as usize & !1);
+        (out, Status::BUFFER_OVERFLOW)
+    } else {
+        (out, Status::SUCCESS)
     }
-    let (device, characteristics) = file.kind.device();
-    Ok(Answer { size: 8, fields: vec![(0, device.into(), 4), (4, characteristics.into(), 4)], need_when_wrong: false })
+}
+
+/// 卷的第 5 类：属性 4、一段名字最长多少 4、名字的字节数 4、名字。和第 1 类不同，名字放不下时名字长度写的是
+/// 写进去了多少（/attribute_16 答 80000005、name_len=4、只写了「NT」）
+pub fn file_system_bytes(room: u32) -> (Vec<u8>, Status) {
+    let wide: Vec<u8> = FILE_SYSTEM_NAME.encode_utf16().flat_map(u16::to_le_bytes).collect();
+    let fits = wide.len().min((room as usize).saturating_sub(12) & !1);
+    let mut out = Vec::with_capacity(12 + fits);
+    out.extend_from_slice(&FILE_SYSTEM_FLAGS.to_le_bytes());
+    out.extend_from_slice(&LONGEST_NAME_PART.to_le_bytes());
+    out.extend_from_slice(&(fits as u32).to_le_bytes());
+    out.extend_from_slice(&wide[..fits]);
+    (out, if fits < wide.len() { Status::BUFFER_OVERFLOW } else { Status::SUCCESS })
 }
 
 /// 查、设文件信息的「查什么、设什么」（文档「FILE_INFORMATION_CLASS enumeration (wdm.h)」）：14 是当前位置；
@@ -771,6 +861,38 @@ pub const FILE_STANDARD_INFORMATION: u32 = 5;
 pub const FILE_BASIC_INFORMATION: u32 = 4;
 /// 9 是名字（FileNameInformation，ADR 0254）：不带盘符、从 `\` 起的路径，只能查
 pub const FILE_NAME_INFORMATION: u32 = 9;
+/// 按句柄查的其余几类（ADR 0294，文档「FILE_INFORMATION_CLASS enumeration (wdm.h)」和各类的结构）：
+/// 内部号 6、扩展属性大小 7、权限 8、打开方式 16、对齐 17、全部 18、网络打开 34、属性标签 35、文件号 59、stat 68、分不分大小写 71
+pub const FILE_INTERNAL_INFORMATION: u32 = 6;
+pub const FILE_EA_INFORMATION: u32 = 7;
+pub const FILE_ACCESS_INFORMATION: u32 = 8;
+pub const FILE_MODE_INFORMATION: u32 = 16;
+pub const FILE_ALIGNMENT_INFORMATION: u32 = 17;
+pub const FILE_ALL_INFORMATION: u32 = 18;
+pub const FILE_NETWORK_OPEN_INFORMATION: u32 = 34;
+pub const FILE_ATTRIBUTE_TAG_INFORMATION: u32 = 35;
+pub const FILE_ID_INFORMATION: u32 = 59;
+pub const FILE_STAT_INFORMATION: u32 = 68;
+pub const FILE_CASE_SENSITIVE_INFORMATION: u32 = 71;
+
+/// 全部信息（第 18 类）里名字从哪起：前面是基本 40、标准 24、内部号 8、扩展属性 4、权限 4、位置 8、打开方式 4、对齐 4
+pub const ALL_NAME_AT: usize = 96;
+/// 第 18 类至少要这么长（文档里的结构连一个字符的名字、补齐一共 104，/all_100 答 C0000004、/all_104 答 80000005）
+const ALL_SIZE: u32 = 104;
+
+/// 文件号和卷（ADR 0294）。`volume` 是 64 位的卷序列号：第 59 类答整个，卷的第 1 类答低 32 位（/id_file 的 serial_volume）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Identity {
+    pub file: u64,
+    pub volume: u64,
+    /// 卷是什么时候建的（卷的第 1 类，FILETIME），不是 0（/volume_128 的 creation_set）
+    pub volume_created: i64,
+}
+
+/// stat（第 68 类）答的权限：GitHub 上真 Windows 的文件、文件夹、只读的文件、只准读属性的句柄都答 0x1F01FF（/stat_file 这些），
+/// 是调用者对这个文件能有的权限，不看句柄
+const EFFECTIVE_ACCESS: u32 = FILE_ALL_ACCESS;
+
 /// 10 是改名（FileRenameInformation），只能设
 pub const FILE_RENAME_INFORMATION: u32 = 10;
 /// 11 是建硬链接（FileLinkInformation，ADR 0254）：和改名一样的结构（文档「FILE_LINK_INFORMATION」），只能设
@@ -835,27 +957,133 @@ fn information_file<H: Host>(
 /// 当前位置：Information 是 8，只写 8 个字节，给的地方再大也是（/position_long）。不看权限，只有读属性的也行
 /// （/position_attributes_only）；异步打开的、管道也答，读写不动它（/position_async、/position_pipe）。
 /// 标准信息：24 个字节都写（/standard_file、/standard_dir）。
+/// 其余几类（ADR 0294，tools/nt-answers/q_stat.h）：长度少了 C0000004、什么都不写，多了也只写那么多（/*_short、/*_long）。
+/// 要读属性权限的是基本、网络打开、属性标签、stat、全部（没有答 C0000022，/*_sync_only、/*_read_data_only）；
+/// 内部号、扩展属性大小、权限、打开方式、对齐、文件号只准同步的句柄也能查。
+/// 第 18 类这里只给前 96 个字节，名字在外面接（[`all_query`]）
 pub fn query<H: Host>(
     handles: &Handles<Object<H>>,
     memory: &impl Memory,
     call: FileInformation,
 ) -> Result<Vec<u8>, Status> {
-    let size = |class| match class {
-        FILE_POSITION_INFORMATION => Some(8),
-        FILE_STANDARD_INFORMATION => Some(24),
-        FILE_BASIC_INFORMATION => Some(40),
-        _ => None,
-    };
-    let file = information_file(handles, memory, call, size, |at, len| memory.can_write(at, len as usize))?;
-    // 基本信息要读属性的权限，没有答 C0000022（/basic_without_read_attributes）；当前位置不要（/position_attributes_only）
-    if call.class == FILE_BASIC_INFORMATION && handles.get(call.file)?.access & FILE_READ_ATTRIBUTES == 0 {
+    let file = information_file(handles, memory, call, size_of_class, |at, len| memory.can_write(at, len as usize))?;
+    let access = handles.get(call.file)?.access;
+    if needs_read_attributes(call.class) && access & FILE_READ_ATTRIBUTES == 0 {
         return Err(Status::ACCESS_DENIED);
     }
-    Ok(match call.class {
-        FILE_POSITION_INFORMATION => file.storage().position().to_le_bytes().to_vec(),
-        FILE_BASIC_INFORMATION => file.storage().basic()?.to_vec(),
-        _ => file.storage().standard()?.bytes().to_vec(),
+    answer(&file, call.class, access)
+}
+
+/// 每一类至少要多长；不认识的答 None（「还没做」）
+fn size_of_class(class: u32) -> Option<u32> {
+    Some(match class {
+        FILE_POSITION_INFORMATION => 8,
+        FILE_STANDARD_INFORMATION => 24,
+        FILE_BASIC_INFORMATION => 40,
+        FILE_INTERNAL_INFORMATION => 8,
+        FILE_EA_INFORMATION | FILE_ACCESS_INFORMATION | FILE_MODE_INFORMATION | FILE_ALIGNMENT_INFORMATION => 4,
+        FILE_CASE_SENSITIVE_INFORMATION => 4,
+        FILE_NETWORK_OPEN_INFORMATION => 56,
+        FILE_ATTRIBUTE_TAG_INFORMATION => 8,
+        FILE_ID_INFORMATION => 24,
+        FILE_STAT_INFORMATION => 72,
+        FILE_ALL_INFORMATION => ALL_SIZE,
+        _ => return None,
     })
+}
+
+/// 基本信息要读属性的权限（/basic_without_read_attributes），当前位置不要（/position_attributes_only）；
+/// 网络打开、属性标签、stat、全部也要（/network_sync_only、/tag_read_data_only、/stat_sync_only、/all_sync_only）
+fn needs_read_attributes(class: u32) -> bool {
+    matches!(
+        class,
+        FILE_BASIC_INFORMATION
+            | FILE_NETWORK_OPEN_INFORMATION
+            | FILE_ATTRIBUTE_TAG_INFORMATION
+            | FILE_STAT_INFORMATION
+            | FILE_ALL_INFORMATION
+    )
+}
+
+/// 一类的答案。`access` 是这个句柄的权限（第 8 类答它，/access_values、/access_duplicated）
+fn answer<S: Storage>(file: &File<S>, class: u32, access: u32) -> Result<Vec<u8>, Status> {
+    let storage = file.storage();
+    let mut out = Vec::new();
+    let mut put = |bytes: &[u8]| out.extend_from_slice(bytes);
+    match class {
+        FILE_POSITION_INFORMATION => put(&storage.position().to_le_bytes()),
+        FILE_BASIC_INFORMATION => put(&storage.basic()?),
+        FILE_STANDARD_INFORMATION => put(&storage.standard()?.bytes()),
+        FILE_INTERNAL_INFORMATION => put(&storage.identity()?.file.to_le_bytes()),
+        // 没有扩展属性（/ea_file、/ea_folder）
+        FILE_EA_INFORMATION => put(&0u32.to_le_bytes()),
+        FILE_ACCESS_INFORMATION => put(&access.to_le_bytes()),
+        FILE_MODE_INFORMATION => put(&file.mode().to_le_bytes()),
+        // 文件、文件夹、不经缓存打开的都答 1（/alignment_values，FILE_WORD_ALIGNMENT）
+        FILE_ALIGNMENT_INFORMATION => put(&1u32.to_le_bytes()),
+        // 不分大小写（Mac 的盘默认就不分；/case_folder 答 0）
+        FILE_CASE_SENSITIVE_INFORMATION => put(&0u32.to_le_bytes()),
+        // 4 个时间、分配量、文件尾、属性，补 4 个字节的 0；和按名字查的全部属性一样（/network_file 的 same_as_full）
+        FILE_NETWORK_OPEN_INFORMATION => {
+            let (basic, standard) = (storage.basic()?, storage.standard()?);
+            put(&basic[..32]);
+            put(&standard.allocation.to_le_bytes());
+            put(&standard.end_of_file.to_le_bytes());
+            put(&basic[32..36]);
+            put(&[0; 4]);
+        }
+        // 属性，再是重解析标签（盘上的普通文件、文件夹是 0，/tag_file、/tag_folder）
+        FILE_ATTRIBUTE_TAG_INFORMATION => {
+            put(&storage.basic()?[32..36]);
+            put(&0u32.to_le_bytes());
+        }
+        // 64 位的卷序列号，再是 16 个字节的文件号：低 8 个字节是内部号、高 8 个是 0（/id_file）
+        FILE_ID_INFORMATION => {
+            let id = storage.identity()?;
+            put(&id.volume.to_le_bytes());
+            put(&id.file.to_le_bytes());
+            put(&0u64.to_le_bytes());
+        }
+        // 文件号、4 个时间、分配量、文件尾、属性、重解析标签、链接数、权限；分配量、文件尾和第 5 类一样，
+        // 文件夹也是（/stat_folder 的 alloc_standard、eof_standard）
+        FILE_STAT_INFORMATION => {
+            let (id, basic, standard) = (storage.identity()?, storage.basic()?, storage.standard()?);
+            put(&id.file.to_le_bytes());
+            put(&basic[..32]);
+            put(&standard.allocation.to_le_bytes());
+            put(&standard.end_of_file.to_le_bytes());
+            put(&basic[32..36]);
+            put(&0u32.to_le_bytes());
+            put(&standard.links.to_le_bytes());
+            put(&EFFECTIVE_ACCESS.to_le_bytes());
+        }
+        // 前 96 个字节：基本、标准、内部号、扩展属性、权限、位置、打开方式、对齐，各和单查的一样（/all_fields）
+        FILE_ALL_INFORMATION => {
+            for part in [
+                FILE_BASIC_INFORMATION,
+                FILE_STANDARD_INFORMATION,
+                FILE_INTERNAL_INFORMATION,
+                FILE_EA_INFORMATION,
+                FILE_ACCESS_INFORMATION,
+                FILE_POSITION_INFORMATION,
+                FILE_MODE_INFORMATION,
+                FILE_ALIGNMENT_INFORMATION,
+            ] {
+                put(&answer(file, part, access)?);
+            }
+        }
+        _ => return Err(Status::NOT_IMPLEMENTED),
+    }
+    Ok(out)
+}
+
+/// 第 18 类：前 96 个字节（[`query`]）接上名字（第 9 类的样子，[`name_bytes`]），给的地方有 `room` 个字节。
+/// 放不下的写到放得下为止，名字长度照全的写，Information 是写了多少，答 80000005（/all_104、/all_one_short）
+pub fn all_bytes(fixed: Vec<u8>, name: &str, room: u32) -> (Vec<u8>, Status) {
+    let (named, status) = name_bytes(name, room.saturating_sub(ALL_NAME_AT as u32));
+    let mut out = fixed;
+    out.extend_from_slice(&named);
+    (out, status)
 }
 
 /// `NtQueryInformationFile` 第 9 类的前一半（ADR 0254）：照 [`information_file`] 查，至少 8 个字节（名字长度和一个字符，
@@ -1355,6 +1583,8 @@ mod tests {
         assert_eq!(file_access(0x4000_0000 | SYNCHRONIZE), FILE_GENERIC_WRITE);
         assert_eq!(file_access(0x2000_0000), FILE_GENERIC_EXECUTE);
         assert_eq!(file_access(0x1000_0000), FILE_ALL_ACCESS);
+        // MAXIMUM_ALLOWED 换成全部权限（/access_values 的 maximum，ADR 0294）
+        assert_eq!(file_access(0x0200_0000 | SYNCHRONIZE), FILE_ALL_ACCESS);
         assert_eq!(file_access(FILE_WRITE_DATA), FILE_WRITE_DATA);
     }
 
@@ -1363,12 +1593,62 @@ mod tests {
         let open = |options| open_options(0x8000_0000 | SYNCHRONIZE, 7, options).unwrap();
         assert_eq!(
             open(FILE_SYNCHRONOUS_IO_NONALERT),
-            Open { access: FILE_GENERIC_READ, keeps_position: true, want: Want::Either, share: 7 }
+            Open { access: FILE_GENERIC_READ, keeps_position: true, want: Want::Either, share: 7, mode: 0x20 }
         );
         assert!(open(FILE_SYNCHRONOUS_IO_ALERT).keeps_position);
         assert!(!open(0).keeps_position);
         assert_eq!(open(FILE_DIRECTORY_FILE).want, Want::Folder);
         assert_eq!(open(FILE_NON_DIRECTORY_FILE).want, Want::File);
         assert_eq!(open_options(0x8000_0000, 7, FILE_SYNCHRONOUS_IO_ALERT), Err(Status::INVALID_PARAMETER));
+    }
+
+    /// 打开方式只记写穿、只顺着读、不经缓存、两种同步；随机访问、关掉时删除不记（/mode_values、/mode_delete_on_close，ADR 0294）
+    #[test]
+    fn mode_keeps_only_what_windows_reports() {
+        let mode = |options| open_options(0x8010_0000, 7, options).unwrap().mode;
+        assert_eq!(mode(0), 0);
+        assert_eq!(mode(0x20), 0x20);
+        assert_eq!(mode(0x10), 0x10);
+        assert_eq!(mode(0x2e), 0x2e);
+        assert_eq!(mode(0x820), 0x20);
+        assert_eq!(mode(0x1020), 0x20);
+        assert_eq!(mode(0x20_0060), 0x20);
+    }
+
+    /// 全部信息：前 96 个字节接名字；放不下写到放得下为止，名字长度照全的写，答 80000005（/all_104、/all_one_short）
+    #[test]
+    fn all_information_cuts_the_name() {
+        let fixed = vec![7u8; ALL_NAME_AT];
+        let (whole, status) = all_bytes(fixed.clone(), "\\ab", 200);
+        assert_eq!((whole.len(), status), (96 + 4 + 6, Status::SUCCESS));
+        assert_eq!(whole[96..100], 6u32.to_le_bytes());
+        let (cut, status) = all_bytes(fixed.clone(), "\\ab", 104);
+        assert_eq!((cut.len(), status), (104, Status::BUFFER_OVERFLOW));
+        assert_eq!(cut[96..100], 6u32.to_le_bytes(), "名字长度照全的写");
+        let (cut, status) = all_bytes(fixed, "\\ab", 104 + 2);
+        assert_eq!((cut.len(), status, &cut[100..106]), (106, Status::SUCCESS, &b"\\\0a\0b\0"[..]));
+    }
+
+    /// 卷的第 1 类：卷名放不下答 80000005、长度照全的写；第 5 类：名字长度是写进去了多少（/volume_24、/attribute_16）
+    #[test]
+    fn volume_and_file_system_names() {
+        let id = Identity { file: 9, volume: 0x8000_0001_1234_5678, volume_created: 5 };
+        let (bytes, status) = volume_bytes(&id, "Windows", 24);
+        assert_eq!((bytes.len(), status), (24, Status::BUFFER_OVERFLOW));
+        assert_eq!(
+            (&bytes[8..12], &bytes[12..16], bytes[16]),
+            (&0x1234_5678u32.to_le_bytes()[..], &14u32.to_le_bytes()[..], 1)
+        );
+        let (bytes, status) = volume_bytes(&id, "Windows", 128);
+        assert_eq!((bytes.len(), status), (32, Status::SUCCESS));
+        let (bytes, status) = volume_bytes(&id, "", 24);
+        assert_eq!((bytes.len(), status), (18, Status::SUCCESS), "卷名是空的");
+        let (bytes, status) = file_system_bytes(16);
+        assert_eq!(
+            (bytes.len(), status, bytes[8..12].to_vec()),
+            (16, Status::BUFFER_OVERFLOW, 4u32.to_le_bytes().to_vec())
+        );
+        let (bytes, status) = file_system_bytes(64);
+        assert_eq!((bytes.len(), status, &bytes[12..]), (20, Status::SUCCESS, &b"N\0T\0F\0S\0"[..]));
     }
 }

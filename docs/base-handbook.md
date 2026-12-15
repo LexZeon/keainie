@@ -654,11 +654,18 @@
     **主线轮（2026-12-15）：出题程序偶尔崩**。T-304 还是「待做」；上一轮提交以后 main 上的 answers 在 Server 2025 的 64 位第二遍崩了一次（C0000005），
     重跑过了。工作流只打第一遍的答案、看不到第二遍停在哪，改成崩了（或超时）的那一遍也打最后 8 行；困难地图记了一条，再碰上先看停在哪道题。
     B95（候选窗口）的补丁 0011 是另一个会话没提交的文件，不碰；下一个主线轮先看 T-304，再挑 B96。
-    **下一组底座（3 轮）第一轮：甲剩的「还没做」**。第一条命令：`grep 还没做 $S/cglp/run3/e.txt | sort | uniq -c | sort -rn`
-    （跑过：12 样各一次——显示设备 `NtUserEnumDisplayDevices`、`NtUserQueryDisplayConfig`、`NtUserGetDisplayConfigBufferSizes`，原始输入设备
-    `NtUserGetRawInputDeviceInfo`，图案画刷 `NtGdiCreatePatternBrushInternal`，剪贴板序号、`NtSetThreadExecutionState`、默认区域设置、
-    `NtGetNextThread`、`NtSetInformationThread` 的一类、`NtFsControlFile` 的一种用法）。先挑显示设备这一组（SDL 列显示器名字用），出窗口题问真 Windows；
-    甲之后换乙（D3D11、注册表、文件对话框）。
+    **新一组底座第一轮：真游戏乙（DOOM Retro + Freedoom 第二部）找不到数据文件**（[ADR 0294](adr/0294-file-information-by-handle.md)）。
+    乙在底座上报找不到 `freedoom2.wad`，带追踪编的底座看到 `NtQueryInformationFile` 第 68 类（stat）还没做——借来的 kernelbase 的
+    `GetFileInformationByHandle` 先查它、再查卷序列号。出整卷题 `q_stat.h` 三版（`probe.exe only Stat`，前两版把跟机器走的值打进了比的那一行，
+    第三版改成 `info_` 行），八份 91 道一字不差。底座补了按句柄查文件的 11 类和卷的第 1、5 类：整卷 2163 / 2225 → 2253 / 2316（新对 90 道，没有新错），
+    按调用 69 / 81 → 69 / 82（新的 `FileByHandle/` 全对，`NtQueryInformationFile` 因为第 70 类一道变成 112 / 113）；别的分数不变。
+    乙现在找到数据、写配置、进主循环，每帧经 BitBlt 上屏，画的是标题画面，**可整张挤在窗口下面六成、上面黑的**（`tools/base-round/grid-picture.py` 取的小图）。
+    **下一轮（这一组第二轮）：乙的画面位置，再补乙的「还没做」**。第一条命令：
+    `grep 还没做 $S/doom/e.txt | sed 's/  这种用法的参数.*//' | sort | uniq -c | sort -rn`（跑过：18 样各一次——钩子、分层窗口、`SetClassLongPtr`、热键、
+    显示设备三个、原始输入设备、剪贴板序号、输入法关联、`NtSetThreadExecutionState`、`NtSetInformationThread`、`NtSetInformationProcess`、默认区域设置两个、
+    注册表变化通知、图案画刷、`NtUserCallHwnd` 第 7 号）。画面先看 SDL 建的窗口多大、BitBlt 往哪画（`grep -E "^进 NtUser(CreateWindowEx|SetWindowPos|ShowWindow)" $S/doom/e.txt`），
+    再用 `grid-picture.py` 前后各取一张对。跑乙：`cd $S/doom && KEAINIE_BASE_ONE_DISPLAY=1 <keainie-base> --ntdll-start $S/rt-0013/lib/wine/x86_64-windows/ntdll.dll doomretro.exe -iwad freedoom2.wad -nosound`。
+    甲剩的（显示设备那一组和乙重的）一起补。
     字的后续：中文找别的字体时的宽（拟合）、`GetCharWidth`、`GetCharABCWidths`、`GetGlyphIndices`、`EnumFontFamiliesEx`、`NtGdiOpenDCW`。
     画的后续（之后的底座轮挑）：HALFTONE 的滤波（Codex T-300 探路）、粗线的确切几点、多边形和椭圆、8 位 DIB 的调色板（DIB_PAL_COLORS、CreatePalette）、图案画刷、
     屏幕 DC 的画面、DIB 不拷直接上屏、程序声明 DPI 感知、按显示器刷新合并上屏（顾问③后半，等量出主线程跟不上再做）。
@@ -1059,6 +1066,16 @@
   手写题不走 `new-batch.py` 时最容易漏：整轮检查说「新对 22 道」、整卷总数却不变，就是漏了。
 - 出题程序偶尔崩那一轮（ADR 0293「后来」）：工作流只打第一遍的答案，第二遍崩了看不到停在哪；改成崩了、超时的那一遍也打最后几行。
   提交以后 main 上的 answers 要看完再开下一项：答题分支上跑十几遍都没崩的题，在 main 上第一次就崩了。
+- 按句柄查文件那一轮（ADR 0294）：推题改用 `tools/base-round/push-probe.sh "说明" 文件...`（临时 index 建提交、推到 answers-probe、核对远端、开两次、打出运行号）；
+  以前手敲，zsh 把 `$C:refs/...` 里的 `:r` 当成修饰符，推送失败、两次运行跑了旧分支。跟机器、版本走的值（对齐、文件系统属性位、分配量、卷名）
+  一开始就打成 `info_` 行，比的那一行只打关系（这一轮推了三版才稳）。只在整卷问的新前缀要登记三处：`compare.awk`、answers.yml 的 `later`、
+  `crates/host/tests/questions/main.rs` 的 `SYNC_IN_THE_WHOLE_PROBE`（这一轮漏了第三处，整轮检查的测试才露出来）；
+  结构体加字段先 `grep -rn "名字 {" crates/` 找宿主测试里的字面量。看真程序画成什么样用 `tools/base-round/grid-picture.py`（假输入的 `picture` 拼成小 PNG）。
+- **五轮复盘**（真游戏甲的截图模式、计时器、键盘，出题程序偶尔崩，乙找数据文件）：① 窗口 715 / 836 → 878 / 999（新对 163 道），整卷 2078 / 2137 → 2253 / 2316、
+  按调用 63 / 73 → 69 / 82，别的不变；甲在底座上截图模式写完 263 张、窗口模式每秒 58 帧、假按键收得到，乙跑到标题画面——第一次拿别人写的真游戏当靶子。
+  ② 慢在三处：每批题常要推两三版（跟机器走的值打进了比的那一行）、每轮量性能都要编对照（排布噪声 ±5%，三份编、量约 20 分钟）、整轮检查的输出太长，
+  失败的测试埋在里面（这一轮差点漏看）。③ 改了：`info_` 行、`push-probe.sh`、64 字节对齐的对照、`trace` 编译开关、`grid-picture.py`；
+  下次看：整轮检查把「测试、clippy 退出不是 0」放到分数摘要最前面，乙画面位置修好以后让它每轮自动跑一次截图。
 
 ## 每轮规矩
 - 每轮开头先看上一次推送的 CI：`gh run list -b main -L 3`，ci、smoke 红的先修再干新活（顾问 2026-12-14：ci 红了 30 来个提交没人发现，ADR 0235「后来」）；没分到机器的由 `requeue.yml` 自动再排（ADR 0031「后来」），answers-probe 分支探题时的红不用管。

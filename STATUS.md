@@ -436,3 +436,4 @@
 | 2026-12-15 | 底座：计时器的宿主测试在 CI 上放宽周期的次数（修 CI） | [ADR 0292](docs/adr/0292-waitable-timers.md) |
 | 2026-12-15 | 底座：键盘布局（美式，MapVirtualKeyEx、ToUnicodeEx、键名、VkKeyScan）和按线程号等提醒；甲的键盘调用不再答还没做；整卷 2163 / 2225、按调用 69 / 81、窗口 878 / 999 | [ADR 0293](docs/adr/0293-keyboard-layout-and-thread-alerts.md) |
 | 2026-12-15 | 出题程序崩了时也打出崩的那一遍答到哪（answers 在 Server 2025 偶尔崩一次 C0000005，记进困难地图）；分数不变 | [ADR 0293](docs/adr/0293-keyboard-layout-and-thread-alerts.md) |
+| 2026-12-15 | 底座：按句柄查文件的其余几类和卷的序列号、文件系统名字（真游戏乙 DOOM Retro 不再找不到数据文件，跑到标题画面，画面位置还不对）；整卷 2253 / 2316、按调用 69 / 82，别的不变 | [ADR 0294](docs/adr/0294-file-information-by-handle.md) |

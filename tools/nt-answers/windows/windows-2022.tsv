@@ -2226,4 +2226,95 @@ WaitOnAddress/wake_all	joined=1 woken=2
 SrwCondition/srw_contended	joined=1 count=400000
 SrwCondition/condition_woken	joined=1 value=7 error=0
 SrwCondition/condition_timeout	ok=0 error=1460 elapsed_ok=1
+NtQueryInformationFile/internal_exact	00000000 io=00000000 info=8 after=1
+NtQueryInformationFile/internal_short	C0000004 io_untouched=1 untouched=1
+NtQueryInformationFile/internal_long	00000000 info=8 after=1
+NtQueryInformationFile/internal_sync_only	00000000 untouched=0
+NtQueryInformationFile/internal_read_data_only	00000000 untouched=0
+NtQueryInformationFile/ea_exact	00000000 io=00000000 info=4 after=1
+NtQueryInformationFile/ea_short	C0000004 io_untouched=1 untouched=1
+NtQueryInformationFile/ea_long	00000000 info=4 after=1
+NtQueryInformationFile/ea_sync_only	00000000 untouched=0
+NtQueryInformationFile/ea_read_data_only	00000000 untouched=0
+NtQueryInformationFile/access_exact	00000000 io=00000000 info=4 after=1
+NtQueryInformationFile/access_short	C0000004 io_untouched=1 untouched=1
+NtQueryInformationFile/access_long	00000000 info=4 after=1
+NtQueryInformationFile/access_sync_only	00000000 untouched=0
+NtQueryInformationFile/access_read_data_only	00000000 untouched=0
+NtQueryInformationFile/mode_exact	00000000 io=00000000 info=4 after=1
+NtQueryInformationFile/mode_short	C0000004 io_untouched=1 untouched=1
+NtQueryInformationFile/mode_long	00000000 info=4 after=1
+NtQueryInformationFile/mode_sync_only	00000000 untouched=0
+NtQueryInformationFile/mode_read_data_only	00000000 untouched=0
+NtQueryInformationFile/alignment_exact	00000000 io=00000000 info=4 after=1
+NtQueryInformationFile/alignment_short	C0000004 io_untouched=1 untouched=1
+NtQueryInformationFile/alignment_long	00000000 info=4 after=1
+NtQueryInformationFile/alignment_sync_only	00000000 untouched=0
+NtQueryInformationFile/alignment_read_data_only	00000000 untouched=0
+NtQueryInformationFile/network_exact	00000000 io=00000000 info=38 after=1
+NtQueryInformationFile/network_short	C0000004 io_untouched=1 untouched=1
+NtQueryInformationFile/network_long	00000000 info=38 after=1
+NtQueryInformationFile/network_sync_only	C0000022 untouched=1
+NtQueryInformationFile/network_read_data_only	C0000022 untouched=1
+NtQueryInformationFile/tag_exact	00000000 io=00000000 info=8 after=1
+NtQueryInformationFile/tag_short	C0000004 io_untouched=1 untouched=1
+NtQueryInformationFile/tag_long	00000000 info=8 after=1
+NtQueryInformationFile/tag_sync_only	C0000022 untouched=1
+NtQueryInformationFile/tag_read_data_only	C0000022 untouched=1
+NtQueryInformationFile/id_exact	00000000 io=00000000 info=18 after=1
+NtQueryInformationFile/id_short	C0000004 io_untouched=1 untouched=1
+NtQueryInformationFile/id_long	00000000 info=18 after=1
+NtQueryInformationFile/id_sync_only	00000000 untouched=0
+NtQueryInformationFile/id_read_data_only	00000000 untouched=0
+NtQueryInformationFile/stat_exact	00000000 io=00000000 info=48 after=1
+NtQueryInformationFile/stat_short	C0000004 io_untouched=1 untouched=1
+NtQueryInformationFile/stat_long	00000000 info=48 after=1
+NtQueryInformationFile/stat_sync_only	C0000022 untouched=1
+NtQueryInformationFile/stat_read_data_only	C0000022 untouched=1
+NtQueryInformationFile/stat_file	00000000 id_internal=1 times_basic=1 alloc_standard=1 eof=8 attributes=20 tag=0 links=1 access=1f01ff
+NtQueryInformationFile/stat_read_attributes_only	00000000 access=1f01ff
+NtQueryInformationFile/stat_folder	00000000 id_internal=1 times_basic=1 alloc_standard=1 eof_standard=1 attributes=10 tag=0 links=1 access=1f01ff
+NtQueryInformationFile/stat_readonly_file	00000000 attributes=1 access=1f01ff
+NtQueryInformationFile/internal_file	nonzero=1 same_other_handle=1 differs_other_file=1
+NtQueryInformationFile/internal_folder	nonzero=1 differs_file=1
+NtQueryInformationFile/ea_file	00000000 size=0
+NtQueryInformationFile/ea_folder	00000000 size=0
+NtQueryInformationFile/access_values	read_data_attributes=100081 generic_read=120089 generic_all=1f01ff maximum=1f01ff read_attributes=100080 generic_write=120116
+NtQueryInformationFile/access_duplicated	80
+NtQueryInformationFile/mode_values	none=0 nonalert=20 alert=10 sequential=24 write_through=22 no_buffering=28 random=20 non_directory=20 open_reparse=20
+NtQueryInformationFile/mode_delete_on_close	00000000 mode=20
+NtQueryInformationFile/alignment_values	same=1 mask=1
+NtQueryInformationFile/network_file	00000000 same_as_full=1 alloc_covers=1 eof=8 attributes=20 tail=0
+NtQueryInformationFile/network_folder	00000000 same_as_full=1 attributes=10
+NtQueryInformationFile/tag_file	00000000 attributes=20 tag=0
+NtQueryInformationFile/tag_folder	00000000 attributes=10 tag=0
+NtQueryInformationFile/id_file	00000000 serial_volume=1 serial_high_set=1 low_internal=1 high=0
+NtQueryInformationFile/id_folder	00000000 serial_volume=1 low_internal=1 high=0
+NtQueryInformationFile/all_95	C0000004 io=A5A5A5A5 info=a5a5 name_len_ok=0 first=0 after=1
+NtQueryInformationFile/all_96	C0000004 io=A5A5A5A5 info=a5a5 name_len_ok=0 first=0 after=1
+NtQueryInformationFile/all_100	C0000004 io=A5A5A5A5 info=a5a5 name_len_ok=0 first=0 after=1
+NtQueryInformationFile/all_104	80000005 io=80000005 info=68 name_len_ok=1 first=1 after=1
+NtQueryInformationFile/all_exact	00000000 info_fits=1 after=1
+NtQueryInformationFile/all_one_short	80000005 io=80000005 info_fits=1 name_part=1
+NtQueryInformationFile/all_fields	00000000 basic=1 standard=1 internal=1 ea=0 access=1 position=3 mode=1 alignment=1 name=1
+NtQueryInformationFile/all_read_attributes_only	00000000 io=00000000
+NtQueryInformationFile/all_sync_only	C0000022 untouched=1
+NtQueryInformationFile/all_folder	00000000 position=0 name_len_ok=1
+NtQueryInformationFile/statlx_file	C0000022
+NtQueryInformationFile/case_folder	00000000 flags=0
+NtQueryVolumeInformationFile/volume_17	C0000004 io_untouched=1 untouched=1
+NtQueryVolumeInformationFile/volume_23	C0000004 io_untouched=1 untouched=1
+NtQueryVolumeInformationFile/volume_24	status_ok=1 io_ok=1 info_ok=1 serial_ok=1 label_len_ok=1 objects=1 creation_set=1 label_ok=1
+NtQueryVolumeInformationFile/volume_128	status_ok=1 io_ok=1 info_ok=1 serial_ok=1 label_len_ok=1 objects=1 creation_set=1 label_ok=1
+NtQueryVolumeInformationFile/volume_sync_only	00000000
+NtQueryVolumeInformationFile/volume_folder	00000000 same_as_file=1
+NtQueryVolumeInformationFile/attribute_11	C0000004 io=A5A5A5A5 info=a5a5 flags_ok=0 max=a5a5a5a5 name_len=a5a5a5a5 name=
+NtQueryVolumeInformationFile/attribute_12	C0000004 io=A5A5A5A5 info=a5a5 flags_ok=0 max=a5a5a5a5 name_len=a5a5a5a5 name=
+NtQueryVolumeInformationFile/attribute_16	80000005 io=80000005 info=10 flags_ok=1 max=ff name_len=4 name=NT
+NtQueryVolumeInformationFile/attribute_20	00000000 io=00000000 info=14 flags_ok=1 max=ff name_len=8 name=NTFS
+NtQueryVolumeInformationFile/attribute_64	00000000 io=00000000 info=14 flags_ok=1 max=ff name_len=8 name=NTFS
+NtQueryVolumeInformationFile/attribute_flags	ok=1 max=255 fs=NTFS same_as_kernel32=1
+FileByHandle/info	ok=1 attributes=20 links=1 index_internal=1 serial_volume=1 size=000000008 times_basic=1
+FileByHandle/ex_id	ok=1 same_as_nt=1
+FileByHandle/info_sync_only	ok=0 error=5
 END	ok
