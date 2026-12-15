@@ -256,3 +256,7 @@
   - 实际跑：`Error: Enter a whole number for DPI. You entered abc: invalid digit found in string`（后半句是 Rust 解析数字的原话，以前中文也带）。
   - 新工具 `tools/locale-move/move.py`：读 T-270 表，列出还剩几句、打出两份语言文件的块和 `Words` 字段，`--write` 接进去再 `plutil -lint`。
     现在还剩 35 个键：pe.rs 8、winpath.rs 8、paths.rs 8、regfile.rs 6、lnk.rs 4、runlog.rs 1。下一个主线轮搬 paths.rs。
+- 2026-12-15 第二十一轮（主线轮）：**目录布局出错的 8 句搬了**（`core.paths.*`，加上共用的 `core.io.create_dir`）。这几个函数在别处被调用
+  一百多处，没再加 `_with`：出错带类型（`paths::PathError`），命令行打印出错的 9 处用 `texts::error_text` 照用户的语言说
+  （新办法写在 [ADR 0260](0260-typed-errors-translated-where-printed.md)）。实际跑：`Error: KEAINIE_HOME is empty. Set it to the Keainie folder or unset it.`
+  `move.py` 列键时也数源文件的 `pub fn` 在别处被调用几处。还剩 27 个键，下一个主线轮搬 winpath.rs（调用 18 处，照 ADR 0260 的办法）。

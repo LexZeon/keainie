@@ -112,6 +112,37 @@ fn sharing_words(texts: &Texts) -> keainie_core::share::Words {
     }
 }
 
+/// 出错照用户的语言说（ADR 0213 第二十一轮）：和 anyhow 的 `{:#}` 一样把出错链用「: 」接起来；
+/// 链里认得的带类型的出错（目录布局的 [`keainie_core::paths::PathError`]）照语言文件的字说，别的原样。
+/// 到处都在用的 keainie_core 函数出错带类型、在这里换字，不用每个调用的地方都传字
+pub fn error_text(error: &anyhow::Error) -> String {
+    let paths = path_words(shared());
+    let parts: Vec<String> = error
+        .chain()
+        .map(|e| match e.downcast_ref::<keainie_core::paths::PathError>() {
+            Some(known) => known.say(&paths),
+            None => e.to_string(),
+        })
+        .collect();
+    parts.join(": ")
+}
+
+/// 从 `texts` 里取目录布局的字，键是 `core.paths.*` 和共用的 `core.io.create_dir`
+fn path_words(texts: &Texts) -> keainie_core::paths::Words {
+    let say = |key: &str| texts.template(key).unwrap_or(key).to_string();
+    keainie_core::paths::Words {
+        no_home: say("core.paths.no_home"),
+        empty_home: say("core.paths.empty_home"),
+        root_folder: say("core.paths.root_folder"),
+        outside: say("core.paths.outside"),
+        inside: say("core.paths.inside"),
+        symlink: say("core.paths.symlink"),
+        check: say("core.paths.check"),
+        invalid_name: say("core.paths.invalid_name"),
+        create_dir: say("core.io.create_dir"),
+    }
+}
+
 /// 环境配置出错时的话，照用户的语言（ADR 0213 第二十轮）
 pub fn env_words() -> keainie_core::env::Words {
     environment_words(shared())

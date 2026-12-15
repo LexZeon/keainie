@@ -1087,6 +1087,22 @@
 "core.env.read_entry" = "Can’t read an entry in %1$@ (%2$@)";
 /* %1$@ 为路径，%2$@ 为 Mac 说的错误 */
 "core.env.read_metadata" = "Can’t read %1$@ (%2$@)";
+/* 无参数 */
+"core.paths.no_home" = "HOME is not set. Keainie can’t locate ~/.keainie.";
+/* 无参数 */
+"core.paths.empty_home" = "KEAINIE_HOME is empty. Set it to the Keainie folder or unset it.";
+/* %@ 是 root.display() */
+"core.paths.root_folder" = "The Keainie root must point to a specific folder. Check %@.";
+/* 无参数 */
+"core.paths.outside" = "The destination is outside the managed folder.";
+/* %@ 是 path.display() */
+"core.paths.inside" = "The destination must be inside the managed folder. Check %@.";
+/* %@ 是 current.display()，子路径逐段检查 */
+"core.paths.symlink" = "%@ is a symbolic link. Check the location of the managed folder.";
+/* %@ 是 current.display() */
+"core.paths.check" = "Can’t check %@";
+/* %@ 是 name */
+"core.paths.invalid_name" = "Invalid name “%@”. Use up to 64 ASCII letters, digits, hyphens (-), underscores (_) or periods (.). A name can’t start with a period or hyphen.";
 /* %@ 为 log.display() */
 "cli.action.run.wait_failed" = "Couldn’t wait for the program to exit. Log file — %@";
 /* %@ 为按 {e:#} 预格式化的完整错误链 */

@@ -450,6 +450,9 @@
     第一条命令：`python3 -I tools/locale-move/move.py ~/Desktop/codex-沟通桥/研究成果/Codex/成品/T-270/core-paths.tsv paths.rs`。
     之后的底座组从小游戏剩下的往下：原始输入（`NtUserRegisterRawInputDevices`）、WASAPI（MMDevAPI 的类）、XAudio2 以后退出码 5；
     WM_NCPAINT 的区域、WM_ERASEBKGND 的 DC 要等区域和 DC。
+    主线轮（ADR 0213 第二十一轮、[ADR 0260](adr/0260-typed-errors-translated-where-printed.md)）搬了 paths.rs 的 8 句：出错带类型、命令行打印时换字。
+    T-270 表还剩 27 个键，下一个主线轮搬 winpath.rs。**下一轮起是新一组底座**，第一轮做原始输入：
+    `KEAINIE_BASE_RT=$S/rt-0013 CARGO_TARGET_DIR=$S/base-target TMPDIR=$S tools/base-round/try.sh <只 RegisterRawInputDevices、GetRegisteredRawInputDevices 的小程序>`。
     主线轮把 regfile 读文件出错的 6 句搬进了语言文件（ADR 0213 第十八轮，`core.regfile.error.*`，`read_file_with`、`parse_with`）：英文系统下坏的 .reg 报英文，中文和以前一字不差。新一组底座第一轮修了 Codex T-290 挑出的三处（ADR 0249「后来」：先删再清「正在删」、按名字找的前后看 `GONE`；带 FILE_DELETE_ON_CLOSE 的关了等别的打开；照 POSIX 删记在文件上）：整卷 1876 / 1937、按调用 60 / 69，share_all_delete_on_close 对了。第二轮见下一条。
     主线轮搬了运行日志的最后一行和开头的启动记录（ADR 0213 第十五、十六轮）：英文系统下标签和设置那一行都是英文，中文和以前一字不差；两头的框「==== Keainie 启动记录 ====」「==== 下面是程序的输出 ====」不翻，诊断按它们找，新旧日志都认得。主线轮做了注册表预览（ADR 0213 第十七轮）：提醒先按类别去重（`regfile::Risk`，十四类），再搬 30 个键，英文里没有中文了；下一个主线轮搬 regfile 读文件出错的那几句。这一组的主线轮做完了，下一轮回到底座（上面「下一组底座」第一轮）。
     三角形怎么跑：`mkdir -p tri && cp triangle.exe tri/ && ln -s ~/.keainie/components/keainie-dxmt-v0.81-k1/x86_64-windows/{d3d11,dxgi,winemetal}.dll tri/`，
@@ -698,6 +701,9 @@
 - **五轮复盘**（硬链接第二批、env.rs 搬字、小游戏题、派发、改窗口大小）：① 换了更像游戏的靶子以后，底座每轮都有看得见的进展
   （小游戏 20 → 36 → 39 → 43），一轮约 1 小时；② 慢在两处：跑完一整轮才发现没排版、clippy 的文档格式（各浪费一次整轮，round.sh 已先排版），
   和行为没实测就写；③ 下次看：每轮整轮检查跑几次（目标 1 次），出题和实现是不是并行。
+- 2026-12-15 paths.rs 搬字那轮（主线，ADR 0260）：照前两轮的 `_with` 办法开工前才发现这几个函数被调用一百多处。
+  改流程：`move.py` 列键时顺便数源文件每个 `pub fn` 在别处被调用几处，少的加 `_with`，多的出错带类型、在 `texts::error_text` 换字；
+  开工前先看这一行再定办法。
 
 ## 每轮规矩
 - 每轮开头先看上一次推送的 CI：`gh run list -b main -L 3`，ci、smoke 红的先修再干新活（顾问 2026-12-14：ci 红了 30 来个提交没人发现，ADR 0235「后来」）；没分到机器的由 `requeue.yml` 自动再排（ADR 0031「后来」），answers-probe 分支探题时的红不用管。

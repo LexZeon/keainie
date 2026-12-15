@@ -71,7 +71,7 @@ fn main() -> ExitCode {
     match real_main() {
         Ok(code) => code,
         Err(e) => {
-            eprintln!("{}", tr!("cli.cmd.error", format!("{e:#}")));
+            eprintln!("{}", tr!("cli.cmd.error", crate::texts::error_text(&e)));
             ExitCode::FAILURE
         }
     }
@@ -616,7 +616,7 @@ fn real_main() -> Result<ExitCode> {
                     match disc::eject(m) {
                         Ok(()) if !json => println!("{}", tr!("cli.cmd.open_preview_ejected")),
                         Ok(()) => {}
-                        Err(e) => eprintln!("{}", tr!("cli.warning", format!("{e:#}"))),
+                        Err(e) => eprintln!("{}", tr!("cli.warning", crate::texts::error_text(&e))),
                     }
                 }
             };
@@ -1005,7 +1005,7 @@ fn env_delete(home: &Home, name: &str, force: bool) -> Result<&'static str> {
     let stopped = config.and_then(|cfg| pick_runtime(home, Some(&cfg.runtime))?.stop_env(home, &cfg));
     if let Err(e) = stopped {
         if !force {
-            bail!(tr!("cli.action.delete.stop_failed", name, format!("{e:#}")));
+            bail!(tr!("cli.action.delete.stop_failed", name, crate::texts::error_text(&e)));
         }
     }
     let status = Command::new("/usr/bin/trash")
@@ -1150,7 +1150,7 @@ fn watch_steam(home: &Home, env: &str, prefix: &std::path::Path) -> Option<impl 
         let (home, env, folder, keainie) = (home.clone(), env.to_string(), folder.clone(), keainie.clone());
         move || match steam::sync(&home, &env, &folder, &keainie, false, true) {
             Ok(r) => steam::print(&r, true),
-            Err(e) => println!("{}", tr!("cli.action.steam.launcher_failed", format!("{e:#}"))),
+            Err(e) => println!("{}", tr!("cli.action.steam.launcher_failed", crate::texts::error_text(&e))),
         }
     };
     let (prefix, watcher) = (prefix.to_path_buf(), run.clone());

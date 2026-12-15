@@ -457,7 +457,7 @@ pub fn sync(home: &Home, env: &str, folder: &Path, keainie: &Path, dry_run: bool
                 record.insert(g.appid);
                 report.created.push(item(Some(l.app), None));
             }
-            Err(e) => report.skipped.push(item(None, Some(tr!("steam.create_failed", format!("{e:#}"))))),
+            Err(e) => report.skipped.push(item(None, Some(tr!("steam.create_failed", crate::texts::error_text(&e))))),
         }
     }
     // EasyAntiCheat、BattlEye 这类认得出来的不建；Steam 自己的 VAC 没有单独的文件，认不出来，照常建。
@@ -481,7 +481,9 @@ pub fn sync(home: &Home, env: &str, folder: &Path, keainie: &Path, dry_run: bool
         }
         if !dry_run {
             if let Err(e) = launcher::delete(folder, &l.name) {
-                report.skipped.push(Item { reason: Some(tr!("steam.remove_failed", format!("{e:#}"))), ..gone });
+                report
+                    .skipped
+                    .push(Item { reason: Some(tr!("steam.remove_failed", crate::texts::error_text(&e))), ..gone });
                 continue;
             }
             record.remove(&id);

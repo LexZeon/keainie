@@ -60,7 +60,7 @@ pub fn with_program<T>(
     make_plan(disc).inspect_err(|_| {
         if newly_mounted {
             if let Err(err) = eject(mount) {
-                eprintln!("{}", tr!("cli.warning", format!("{err:#}")));
+                eprintln!("{}", tr!("cli.warning", crate::texts::error_text(&err)));
             }
         }
     })

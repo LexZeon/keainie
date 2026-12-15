@@ -9,7 +9,10 @@
 - 只挑「行号」是 `<源文件>:` 开头、「处理」是「搬」、两份语言文件里都还没有的键（几处共用的键搬过一次就不再搬）。
 - 不带 --write 只打出来：两份语言文件要加的、`Words` 的字段、`texts.rs` 里取字的那几行。
 - --write 接在 `--after` 那个键的下一行（两份文件都要有它），注释是「占位符与说明」的第一句，最后 `plutil -lint`。
+- 还打出源文件里每个 `pub fn` 在别的 .rs 里被调用了几处，好定怎么接字：调用处少的加 `_with` 版本、命令行传字（env.rs 那样）；
+  多的让出错带类型，命令行打印时在 `texts::error_text` 里换字（paths.rs 那样，ADR 0260）。
 """
+import re
 import csv
 import pathlib
 import subprocess
@@ -34,6 +37,19 @@ def known():
 def note(text):
     first = text.split("。")[0].split("【")[0].strip()
     return first[:80].replace("*/", "* /")
+
+
+def callers(source):
+    """源文件里每个 pub fn 在别的 .rs 里被调用了几处（按名字数，粗的）"""
+    found = [p for p in ROOT.glob("crates/*/src/**/*.rs") if p.name == source]
+    if len(found) != 1:
+        return
+    names = re.findall(r"^\s*pub fn (\w+)", found[0].read_text(encoding="utf-8"), re.M)
+    others = [p.read_text(encoding="utf-8") for p in ROOT.glob("crates/**/*.rs") if p != found[0]]
+    counts = {n: sum(len(re.findall(rf"\b{n}\(", text)) for text in others) for n in names}
+    total = sum(counts.values())
+    print(f"== {source} 的 pub fn 在别处被调用 {total} 处：" + "、".join(f"{n} {c}" for n, c in counts.items() if c))
+    print("   （少的加 _with、命令行传字；多的出错带类型、在 texts::error_text 换字，ADR 0260）")
 
 
 def main(argv):
@@ -65,6 +81,7 @@ def main(argv):
         print(f"== {lang}")
         for r in picked:
             print(f'/* {note(r["占位符与说明"])} */\n"{r["键名"]}" = "{r[column]}";')
+    callers(source)
     print("== Words 的字段（texts.rs 里 say 的那一行）")
     for r in picked:
         field = r["键名"].rsplit(".", 1)[1]

@@ -251,7 +251,7 @@ fn call(id: Value, params: &Value, runner: &dyn Runner) -> Value {
     });
     let (text, is_error) = match outcome {
         Ok(text) => (text, false),
-        Err(e) => (format!("{e:#}"), true),
+        Err(e) => (crate::texts::error_text(&e), true),
     };
     result(id, json!({ "content": [{ "type": "text", "text": text }], "isError": is_error }))
 }

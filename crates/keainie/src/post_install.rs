@@ -101,7 +101,7 @@ fn run(
                 println!("{line}");
             }
         }
-        Err(e) => eprintln!("{}", tr!("install.launcher_skipped", format!("{e:#}"))),
+        Err(e) => eprintln!("{}", tr!("install.launcher_skipped", crate::texts::error_text(&e))),
     }
     Ok(())
 }
