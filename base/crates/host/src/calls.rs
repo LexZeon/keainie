@@ -663,6 +663,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             "NtGdiGetBitmapBits" => Self::get_bitmap_bits,
             "NtGdiSetBitmapBits" => Self::set_bitmap_bits,
             "NtGdiCreateDIBitmapInternal" => Self::create_dibitmap,
+            "NtGdiCreatePen" => Self::create_pen,
+            "NtGdiMoveTo" => Self::move_to,
+            "NtGdiLineTo" => Self::line_to,
+            "NtGdiPolyPolyDraw" => Self::poly_poly_draw,
+            "NtGdiRectangle" => Self::rectangle,
             _ => return None,
         })
     }

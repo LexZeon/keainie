@@ -19,6 +19,7 @@ pub mod image;
 pub mod info;
 pub mod input;
 pub mod keyboard;
+pub mod line;
 pub mod link;
 pub mod listing;
 pub mod lock;

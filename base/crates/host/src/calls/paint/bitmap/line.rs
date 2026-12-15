@@ -1,0 +1,266 @@
+// SPDX-License-Identifier: LGPL-2.1-or-later
+//! 画线（ADR 0283）：CreatePen、MoveToEx、LineTo、Polyline、PolylineTo、Rectangle。
+//!
+//! 哪一点画、怎么合都在 [`base_nt::line`]（照真 Windows 实测）；这里读 DC 的状态（当前位置、二元光栅操作、背景模式、
+//! 选着的笔和画刷），在 DC 画的那块像素上画（ADR 0281 同一条路：窗口画面、底座的位图、程序内存的 DIB）。
+//! 当前位置在 DC 属性里（gdi32 的 GetCurrentPositionEx 直接读），虚线走到第几点记在底座的 DC 里。
+
+use base_nt::line::{self as pen_line, Pen, Plot};
+
+use super::*;
+
+/// Wine 的 NtGdiPolyPolyDraw 第五个参数（ntgdi.h 的枚举，从 1 起）
+const POLY_POLYLINE: u32 = 2;
+const POLYLINE_TO: u32 = 5;
+/// 一次最多画多少点、多少条（再多答失败，免得一次要几个 GB）
+const MOST_POINTS: u64 = 1 << 24;
+
+/// 一个 POINT（x、y 各 4 个字节）
+fn point(b: &[u8; 8]) -> (i32, i32) {
+    let [x0, x1, x2, x3, y0, y1, y2, y3] = *b;
+    (i32::from_le_bytes([x0, x1, x2, x3]), i32::from_le_bytes([y0, y1, y2, y3]))
+}
+
+impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
+    /// DC 选着的笔；DC 笔（库存 19 号）的颜色在 DC 属性里（SetDCPenColor）。认不得的答 None
+    fn pen_of(&self, dc: &Dc) -> Option<Pen> {
+        const DC_PEN: u32 = 19;
+        let gdi = self.gdi.lock().unwrap_or_else(PoisonError::into_inner);
+        let table = gdi.as_ref()?;
+        let is_dc_pen = dc.pen & 0xffff == Self::stock_handle(table, DC_PEN) & 0xffff;
+        let found = table.find(dc.pen);
+        drop(gdi);
+        match found? {
+            GdiObject::Pen { style, width, color } => {
+                let color = if is_dc_pen { self.attr_color(dc, crate::wine::dc_attr::PEN_COLOR) } else { color };
+                Some(Pen { style, width, pixel: pixel(color) })
+            }
+            _ => None,
+        }
+    }
+
+    /// DC 属性里的一个 u16（二元光栅操作、背景模式，gdi32 自己写）
+    fn attr_word(&self, dc: &Dc, at: usize) -> u32 {
+        let mut b = [0u8; 2];
+        if self.memory.read(dc.attr + at as u64, &mut b) {
+            u32::from(u16::from_le_bytes(b))
+        } else {
+            0
+        }
+    }
+
+    /// 当前位置（DC 属性里，文档「GetCurrentPositionEx」）
+    fn position(&self, dc: &Dc) -> (i32, i32) {
+        let mut b = [0u8; 8];
+        if !self.memory.read(dc.attr + crate::wine::dc_attr::CUR_POS as u64, &mut b) {
+            return (0, 0);
+        }
+        point(&b)
+    }
+
+    fn set_position(&self, dc: &Dc, (x, y): (i32, i32)) {
+        let mut b = [0u8; 8];
+        b[..4].copy_from_slice(&x.to_le_bytes());
+        b[4..].copy_from_slice(&y.to_le_bytes());
+        self.memory.write(dc.attr + crate::wine::dc_attr::CUR_POS as u64, &b);
+    }
+
+    /// 虚线走到第几点记回底座的 DC
+    fn set_dash(&self, dc: &Dc, dash: u64) {
+        if let Some(kept) = self.dcs().get_mut(&(dc.handle & 0xffff)) {
+            kept.dash = dash;
+        }
+    }
+
+    /// OPAQUE 时虚线空的那几点画的颜色
+    fn back_of(&self, dc: &Dc) -> Option<u32> {
+        use crate::wine::dc_attr;
+        (self.attr_word(dc, dc_attr::BACKGROUND_MODE) == pen_line::OPAQUE)
+            .then(|| pixel(self.attr_color(dc, dc_attr::BACKGROUND_COLOR)))
+    }
+
+    /// 在 DC 上画线：`bounds` 是会画到的那块（DC 坐标），裁到能画的那块里，`f` 在 [`Plot`] 上记下要画的横条
+    /// （二元光栅操作照 DC 的），再画上去：程序内存的 DIB 只读写那几段。一点也看不见、画不了的 DC 也调 `f`（虚线的节拍照样要走）
+    fn stroke(&self, dc: &Dc, bounds: Rect, f: impl FnOnce(&mut Plot)) {
+        let rop = pen_line::ternary_of(self.attr_word(dc, crate::wine::dc_attr::ROP_MODE)).unwrap_or(0xf0);
+        let Some((target, (x, y), on)) = self.pixels_of(dc) else {
+            f(&mut Plot::new(Rect::default(), (0, 0), rop));
+            return;
+        };
+        let r = intersect(&offset(&bounds, x, y), &on);
+        let mut plot = Plot::new(if is_empty(&r) { Rect::default() } else { r }, (x, y), rop);
+        f(&mut plot);
+        if plot.spans().is_empty() {
+            return;
+        }
+        match target {
+            Target::Dib(dib) => {
+                let mut line = Vec::new();
+                for span in plot.spans() {
+                    let one = Rect { left: span.left, top: span.y, right: span.right, bottom: span.y + 1 };
+                    self.dib_read(&dib, one, &mut line);
+                    for p in &mut line {
+                        *p = plot.mix(*p, span.pixel);
+                    }
+                    self.dib_write(&dib, one, &mut line);
+                }
+            }
+            _ => self.edit(target, r, |s, _| plot.apply(s)),
+        }
+        if let Target::Canvas(top) = target {
+            if !dc.painting {
+                self.present(top);
+            }
+        }
+    }
+
+    /// 一条路（折线）会画到的那块（DC 坐标）：包住每一点，再往外放笔宽
+    fn reach_of(points: &[(i32, i32)], width: i32) -> Rect {
+        let mut r = Rect { left: i32::MAX, top: i32::MAX, right: i32::MIN, bottom: i32::MIN };
+        for &(x, y) in points {
+            r.left = r.left.min(x);
+            r.top = r.top.min(y);
+            r.right = r.right.max(x);
+            r.bottom = r.bottom.max(y);
+        }
+        let grow = width.max(1);
+        Rect {
+            left: r.left.saturating_sub(grow),
+            top: r.top.saturating_sub(grow),
+            right: r.right.saturating_add(grow + 1),
+            bottom: r.bottom.saturating_add(grow + 1),
+        }
+    }
+
+    /// 照 DC 的笔画一条路 `points`（细笔一段段画、虚线接着走；粗笔整条一起画，拐角只画一次），虚线节拍记回 DC
+    fn draw_path(&self, dc: &Dc, points: &[(i32, i32)]) {
+        let Some(pen) = self.pen_of(dc) else { return };
+        if pen.is_null() || points.len() < 2 {
+            return;
+        }
+        if pen.thickness() > 1 {
+            self.stroke(dc, Self::reach_of(points, pen.thickness()), |plot| pen_line::wide(plot, points, &pen));
+            return;
+        }
+        let back = self.back_of(dc);
+        let mut dash = dc.dash;
+        self.stroke(dc, Self::reach_of(points, 1), |plot| {
+            for pair in points.windows(2) {
+                pen_line::thin(plot, pair[0], pair[1], &pen, back, &mut dash);
+            }
+        });
+        if pen.dashes().is_some() {
+            self.set_dash(dc, dash);
+        }
+    }
+
+    /// `NtGdiCreatePen(样式, 宽, 颜色, 画刷)`（文档「CreatePen」；gdi32 已经把认不得的样式换成 PS_SOLID）：答新笔
+    pub(crate) fn create_pen(&self, a: &Arguments) -> Status {
+        let pen = GdiObject::Pen { style: a.get(0) as u32, width: a.get(1) as u32 as i32, color: a.get(2) as u32 };
+        Status(self.add_object(pen).unwrap_or(0))
+    }
+
+    /// `NtGdiMoveTo(DC, x, y, 以前的位置)`（文档「MoveToEx」）：换当前位置，以前的写进第四个参数（给了的话）；
+    /// 虚线从头来。认不得的 DC 答 0
+    pub(crate) fn move_to(&self, a: &Arguments) -> Status {
+        let Some(dc) = self.find_dc(a.get(0)) else { return Status(0) };
+        let (x, y) = self.position(&dc);
+        if a.get(3) != 0 {
+            let mut b = [0u8; 8];
+            b[..4].copy_from_slice(&x.to_le_bytes());
+            b[4..].copy_from_slice(&y.to_le_bytes());
+            if !self.memory.write(a.get(3), &b) {
+                return Status(0);
+            }
+        }
+        self.set_position(&dc, (a.get(1) as u32 as i32, a.get(2) as u32 as i32));
+        self.set_dash(&dc, 0);
+        Status(1)
+    }
+
+    /// `NtGdiLineTo(DC, x, y)`（文档「LineTo」）：从当前位置画到 (x, y)（不含终点），当前位置挪到 (x, y)。认不得的 DC 答 0
+    pub(crate) fn line_to(&self, a: &Arguments) -> Status {
+        let Some(dc) = self.find_dc(a.get(0)) else { return Status(0) };
+        let to = (a.get(1) as u32 as i32, a.get(2) as u32 as i32);
+        let from = self.position(&dc);
+        self.draw_path(&dc, &[from, to]);
+        self.set_position(&dc, to);
+        Status(1)
+    }
+
+    /// 程序内存里 `count` 个 POINT
+    fn read_points(&self, at: u64, count: u64) -> Option<Vec<(i32, i32)>> {
+        let mut b = vec![0u8; usize::try_from(count).ok()?.checked_mul(8)?];
+        if !self.memory.read(at, &mut b) {
+            return None;
+        }
+        Some(b.as_chunks::<8>().0.iter().map(point).collect())
+    }
+
+    /// `NtGdiPolyPolyDraw(DC, 点, 每条几点, 几条, 画什么)`（文档「PolyPolyline」「Polyline」「PolylineTo」）：
+    /// 折线每条至少 2 点、不动当前位置；PolylineTo 从当前位置起、当前位置挪到最后一点，0 点答 1。
+    /// 多边形、贝塞尔还没做；认不得的 DC、读不到的答 0
+    pub(crate) fn poly_poly_draw(&self, a: &Arguments) -> Status {
+        let Some(dc) = self.find_dc(a.get(0)) else { return Status(0) };
+        let (function, polys) = (a.get(4) as u32, a.get(3));
+        if function != POLY_POLYLINE && function != POLYLINE_TO {
+            self.not_done("NtGdiPolyPolyDraw", function, Some("多边形、贝塞尔"));
+            return Status(0);
+        }
+        if polys == 0 || polys > MOST_POINTS {
+            return Status(0);
+        }
+        let mut counts = vec![0u8; polys as usize * 4];
+        if !self.memory.read(a.get(2), &mut counts) {
+            return Status(0);
+        }
+        let counts: Vec<u64> = counts.as_chunks::<4>().0.iter().map(|c| u64::from(u32::from_le_bytes(*c))).collect();
+        let total: u64 = counts.iter().sum();
+        if total > MOST_POINTS {
+            return Status(0);
+        }
+        let Some(points) = self.read_points(a.get(1), total) else { return Status(0) };
+        if function == POLYLINE_TO {
+            let Some(&last) = points.last() else { return Status(1) };
+            let mut path = vec![self.position(&dc)];
+            path.extend_from_slice(&points);
+            self.draw_path(&dc, &path);
+            self.set_position(&dc, last);
+            return Status(1);
+        }
+        if counts.iter().any(|&c| c < 2) {
+            return Status(0);
+        }
+        let mut at = 0usize;
+        for &c in &counts {
+            let dc = self.find_dc(a.get(0)).unwrap_or(dc);
+            self.draw_path(&dc, &points[at..at + c as usize]);
+            at += c as usize;
+        }
+        Status(1)
+    }
+
+    /// `NtGdiRectangle(DC, 左, 上, 右, 下)`（文档「Rectangle」）：反着给的摆正；宽或高是 0 的什么也不画。
+    /// 边框用选着的笔（虚线从头来，不动 DC 的节拍），里面用选着的画刷（空画刷不填），都照 DC 的二元光栅操作。认不得的 DC 答 0
+    pub(crate) fn rectangle(&self, a: &Arguments) -> Status {
+        let Some(dc) = self.find_dc(a.get(0)) else { return Status(0) };
+        let at = |i: usize| a.get(i) as u32 as i32;
+        let r =
+            Rect { left: at(1).min(at(3)), top: at(2).min(at(4)), right: at(1).max(at(3)), bottom: at(2).max(at(4)) };
+        if r.left == r.right || r.top == r.bottom {
+            return Status(1);
+        }
+        let pen = self.pen_of(&dc);
+        let brush = self.brush_color(dc.brush, Some(&dc)).map(pixel);
+        let back = self.back_of(&dc);
+        let width = pen.map_or(1, |p| p.thickness());
+        let bounds = Rect {
+            left: r.left.saturating_sub(width),
+            top: r.top.saturating_sub(width),
+            right: r.right.saturating_add(width),
+            bottom: r.bottom.saturating_add(width),
+        };
+        self.stroke(&dc, bounds, |plot| pen_line::rectangle(plot, r, pen.as_ref(), brush, back));
+        Status(1)
+    }
+}

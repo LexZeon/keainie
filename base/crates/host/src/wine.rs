@@ -428,6 +428,7 @@ pub mod dc_attr {
     pub const BRUSH_COLOR: usize = 16;
     pub const PEN_COLOR: usize = 20;
     pub const TEXT_COLOR: usize = 24;
+    pub const CUR_POS: usize = 28;
     pub const GRAPHICS_MODE: usize = 36;
     pub const ARC_DIRECTION: usize = 40;
     pub const BACKGROUND_MODE: usize = 50;

@@ -70,6 +70,12 @@ const GET_DIBITS: u32 = 0x90;
 const GET_BITMAP_BITS: u32 = 0x91;
 const SET_BITMAP_BITS: u32 = 0x92;
 const CREATE_DIBITMAP: u32 = 0x93;
+const CREATE_PEN: u32 = 0x94;
+const MOVE_TO: u32 = 0x95;
+const LINE_TO: u32 = 0x96;
+const POLY_DRAW: u32 = 0x97;
+const RECTANGLE: u32 = 0x98;
+const SELECT_PEN: u32 = 0x99;
 const NOT_IMPLEMENTED: u32 = 0xC000_0002;
 
 const WS_OVERLAPPEDWINDOW: u64 = 0x00CF_0000;
@@ -327,6 +333,12 @@ fn names() -> std::collections::BTreeMap<u32, String> {
         (GET_BITMAP_BITS, "NtGdiGetBitmapBits"),
         (SET_BITMAP_BITS, "NtGdiSetBitmapBits"),
         (CREATE_DIBITMAP, "NtGdiCreateDIBitmapInternal"),
+        (CREATE_PEN, "NtGdiCreatePen"),
+        (MOVE_TO, "NtGdiMoveTo"),
+        (LINE_TO, "NtGdiLineTo"),
+        (POLY_DRAW, "NtGdiPolyPolyDraw"),
+        (RECTANGLE, "NtGdiRectangle"),
+        (SELECT_PEN, "NtGdiSelectPen"),
     ]
     .into_iter()
     .map(|(n, s)| (n, s.to_string()))
@@ -1225,6 +1237,140 @@ fn stretching_and_dib_bits_follow_windows() {
     let empty = u64::from(ask(CREATE_DIBITMAP, &[wdc, 8, 4, 0, 0, 0, 0, 0, 0, 0, 0]));
     ask(SELECT_BITMAP, &[m, empty]);
     assert_eq!(ask(GET_PIXEL, &[m, 0, 0]), 0, "不给像素的是黑的");
+}
+
+/// 画线（ADR 0283，照真 Windows 的 w_line.h）：LineTo 正好一半取小的、不画终点、当前位置挪到终点；MoveToEx 答以前的位置；
+/// 虚线 18 画 6 空、接着画的节拍接着走、OPAQUE 空的画背景色；二元光栅操作；Polyline 不动当前位置、少于 2 点答 0；
+/// PolylineTo 挪当前位置；Rectangle 右下不含、里面用画刷、空笔时少一圈；粗笔两头圆的
+#[test]
+fn lines_follow_windows() {
+    use base_nt::window::*;
+    const WHITENESS: u64 = 0x00FF_0062;
+    let _serial = one_at_a_time();
+    reset_answers();
+    let probe = Probe::new();
+    let table = probe.calls.place_gdi().unwrap();
+    let hwnd = probe.create(WS_OVERLAPPEDWINDOW, [100, 100, 320, 240], 0);
+    assert_eq!(probe.call(probe.show_stub, [u64::from(hwnd), u64::from(SW_SHOWNORMAL), 0, 0]), 0);
+    let ask = |n: u32, a: &[u64]| probe.ask(n, a);
+    let wdc = u64::from(ask(GET_DC, &[u64::from(hwnd), 0, 0]));
+    let d = u64::from(ask(COMPATIBLE_DC, &[wdc]));
+    ask(SELECT_BITMAP, &[d, u64::from(ask(COMPATIBLE_BITMAP, &[wdc, 64, 16]))]);
+    let clear = || ask(PAT_BLT, &[d, 0, 0, 64, 16, WHITENESS]);
+    // 安全：GDI 表在测试进程的内存里，第 slot 项第 16 个字节起是 DC 属性的地址
+    let attr = unsafe {
+        ((table + (d & 0xffff) * wine::GDI_ENTRY_SIZE + wine::GDI_ENTRY_USER_POINTER as u64) as *const u64).read()
+    };
+    let word = |at: usize, v: u16| unsafe { ((attr + at as u64) as *mut u16).write(v) };
+    let position = || unsafe { ((attr + wine::dc_attr::CUR_POS as u64) as *const [i32; 2]).read() };
+    // 左上 16×16 里不是白的点：两位十六进制，一行行从上往下
+    let points = || {
+        let mut out = String::new();
+        for y in 0..16u64 {
+            for x in 0..16u64 {
+                if ask(GET_PIXEL, &[d, x, y]) != 0xff_ffff {
+                    out.push_str(&format!("{x:x}{y:x}"));
+                }
+            }
+        }
+        out
+    };
+    let row = |y: u64, n: u64| {
+        (0..n)
+            .map(|x| match ask(GET_PIXEL, &[d, x, y]) {
+                0 => '#',
+                0xff_ffff => '.',
+                0x00_00ff => 'r',
+                _ => '?',
+            })
+            .collect::<String>()
+    };
+
+    // 细线：7.5 取 7（往上）、终点不画、当前位置在终点；MoveToEx 答以前的
+    clear();
+    let mut old = [0i32; 2];
+    assert_eq!(ask(MOVE_TO, &[d, 8, 8, 0]), 1);
+    assert_eq!(ask(LINE_TO, &[d, 14, 7]), 1);
+    assert_eq!(points(), "b7c7d78898a8");
+    assert_eq!(position(), [14, 7]);
+    assert_eq!(ask(MOVE_TO, &[d, 5, 5, old.as_mut_ptr() as u64]), 1);
+    assert_eq!(old, [14, 7]);
+    clear();
+    ask(LINE_TO, &[d, 5, 5]);
+    assert_eq!(points(), "", "一点长的什么也不画");
+
+    // 二元光栅操作：取反画两次变回白的
+    word(wine::dc_attr::ROP_MODE, 6);
+    ask(MOVE_TO, &[d, 2, 2, 0]);
+    ask(LINE_TO, &[d, 10, 2]);
+    ask(MOVE_TO, &[d, 4, 2, 0]);
+    ask(LINE_TO, &[d, 6, 2]);
+    assert_eq!(points(), "223262728292");
+    word(wine::dc_attr::ROP_MODE, 13);
+
+    // 虚线：18 画 6 空，OPAQUE 空的画背景色（红）；接着画的节拍接着走
+    clear();
+    let dash = u64::from(ask(CREATE_PEN, &[1, 1, 0, 0]));
+    assert_ne!(dash, 0);
+    let pen = ask(SELECT_PEN, &[d, dash]);
+    assert_ne!(pen, 0);
+    unsafe { ((attr + wine::dc_attr::BACKGROUND_COLOR as u64) as *mut u32).write(0xff) };
+    word(wine::dc_attr::BACKGROUND_MODE, 2);
+    ask(MOVE_TO, &[d, 0, 2, 0]);
+    ask(LINE_TO, &[d, 64, 2]);
+    word(wine::dc_attr::BACKGROUND_MODE, 1);
+    ask(MOVE_TO, &[d, 0, 6, 0]);
+    ask(LINE_TO, &[d, 20, 6]);
+    ask(LINE_TO, &[d, 50, 6]);
+    assert_eq!(row(2, 64), "##################rrrrrr##################rrrrrr################");
+    assert_eq!(row(6, 64), "##################......##################......##..............");
+    ask(SELECT_PEN, &[d, u64::from(pen)]);
+
+    // Polyline 不动当前位置、少于 2 点答 0；PolylineTo 从当前位置起、挪到最后一点、0 点答 1
+    clear();
+    let square: [i32; 10] = [2, 2, 10, 2, 10, 10, 2, 10, 2, 2];
+    let five = [5u32];
+    ask(MOVE_TO, &[d, 0, 0, 0]);
+    assert_eq!(ask(POLY_DRAW, &[d, square.as_ptr() as u64, five.as_ptr() as u64, 1, 2]), 1);
+    assert_eq!(position(), [0, 0]);
+    assert_eq!(ask(GET_PIXEL, &[d, 10, 10]), 0);
+    assert_eq!(ask(GET_PIXEL, &[d, 2, 6]), 0);
+    let one = [1u32];
+    assert_eq!(ask(POLY_DRAW, &[d, square.as_ptr() as u64, one.as_ptr() as u64, 1, 2]), 0);
+    let two: [i32; 4] = [3, 12, 12, 12];
+    let (count, zero) = ([2u32], [0u32]);
+    ask(MOVE_TO, &[d, 1, 14, 0]);
+    assert_eq!(ask(POLY_DRAW, &[d, two.as_ptr() as u64, count.as_ptr() as u64, 1, 5]), 1);
+    assert_eq!(position(), [12, 12]);
+    assert_eq!(ask(POLY_DRAW, &[d, two.as_ptr() as u64, zero.as_ptr() as u64, 1, 5]), 1);
+    assert_eq!(ask(POLY_DRAW, &[d, two.as_ptr() as u64, count.as_ptr() as u64, 1, 1]), 0, "多边形还没做");
+
+    // Rectangle：右下不含，里面用画刷；反着给一样；空笔时少一圈
+    clear();
+    let red = u64::from(ask(SOLID_BRUSH, &[0xff, 0]));
+    let brush = ask(SELECT_BRUSH, &[d, red]);
+    assert_eq!(ask(RECTANGLE, &[d, 2, 2, 9, 7]), 1);
+    assert_eq!(ask(RECTANGLE, &[d, 21, 7, 14, 2]), 1);
+    let null_pen = wine::gdi_handle(wine::FIRST_GDI_HANDLE + 8, wine::gdi_unique(base_nt::gdi::OBJ_PEN, true).unwrap());
+    ask(SELECT_PEN, &[d, u64::from(null_pen)]);
+    assert_eq!(ask(RECTANGLE, &[d, 42, 2, 49, 7]), 1);
+    ask(SELECT_PEN, &[d, u64::from(pen)]);
+    assert_eq!(row(2, 52), "..#######.....#######.....................rrrrrr....");
+    assert_eq!(row(3, 52), "..#rrrrr#.....#rrrrr#.....................rrrrrr....");
+    assert_eq!(row(6, 52), "..#######.....#######...............................");
+
+    // 粗笔：宽 3 横线两头圆的、终点也画
+    clear();
+    let wide = u64::from(ask(CREATE_PEN, &[0, 3, 0, 0]));
+    ask(SELECT_PEN, &[d, wide]);
+    ask(MOVE_TO, &[d, 4, 8, 0]);
+    ask(LINE_TO, &[d, 11, 8]);
+    assert_eq!(
+        (row(7, 14), row(8, 14), row(9, 14)),
+        ("....########..".into(), "...##########.".into(), "....########..".into())
+    );
+    ask(SELECT_PEN, &[d, u64::from(pen)]);
+    ask(SELECT_BRUSH, &[d, u64::from(brush)]);
 }
 
 /// SW_SHOWNA 只显示、不激活：没有激活和焦点那一串（文档「ShowWindow」）；看不见的窗口 UpdateWindow 什么也不发

@@ -18,6 +18,8 @@
  * 都在内存 DC 里，不开窗口（上屏那一段 ADR 0277 量过）。gdi32 也是到量的时候才装；一次几毫秒，一批 20 次。
  * 「StretchDIBits_540to1080」：游戏把 960×540 的一帧画在自己的内存里、放大两倍上屏（ADR 0282）：32 位从上往下的 DIB，
  * StretchDIBits 到 1920×1080 的兼容位图（内存 DC，不开窗口），默认的缩放方式；一批 20 次。
+ * 「LineTo_dib_1080p」：软件渲染画框线、网格（ADR 0283）：1920×1080 的 32 位 DIB section 上 64 条从左边斜着画到右边的
+ * 细线（最难的情形：每条盖住整张图），一次 64 条，一批 20 次。
  * 另有一种「编号不存在的调用」：照 ntdll 入口的样子直接调 0x7ffe1000 里写着的函数，编号 0xfff 两边都没有，
  * 量的是进出一次、什么都不做的固定开销（ADR 0208）。
  */
@@ -167,6 +169,19 @@ static void *stretch_bits;
 static void stretch_dib(void)
 {
     last = pStretchDIBits(blt_to, 0, 0, 1920, 1080, 0, 0, 960, 540, stretch_bits, &stretch_info, DIB_RGB_COLORS, SRCCOPY) ? 0 : -1;
+}
+
+static BOOL (WINAPI *pMoveToEx)(HDC, int, int, POINT *);
+static BOOL (WINAPI *pLineTo)(HDC, int, int);
+static HDC line_dc;
+static void line_dib(void)
+{
+    int k;
+    last = 0;
+    for (k = 0; k < 64; k++) {
+        pMoveToEx(line_dc, 0, k * 16, NULL);
+        if (!pLineTo(line_dc, 1919, 1079 - k * 16)) last = -1;
+    }
 }
 
 int main(int argc, char **argv)
@@ -321,6 +336,34 @@ int main(int argc, char **argv)
                 measure_batch("StretchDIBits_540to1080", stretch_dib, 20);
             } else printf("StretchDIBits_540to1080\t-\t建不了位图\n");
         } else printf("StretchDIBits_540to1080\t-\t找不到入口\n");
+    }
+    if (wanted("LineTo_dib_1080p")) {
+        HMODULE gdi32 = LoadLibraryW(L"gdi32.dll");
+        HDC (WINAPI *pCreateCompatibleDC)(HDC) = gdi32 ? (void *)GetProcAddress(gdi32, "CreateCompatibleDC") : NULL;
+        HBITMAP (WINAPI *pCreateDIBSection)(HDC, const BITMAPINFO *, UINT, void **, HANDLE, DWORD) =
+            gdi32 ? (void *)GetProcAddress(gdi32, "CreateDIBSection") : NULL;
+        HGDIOBJ (WINAPI *pSelectObject)(HDC, HGDIOBJ) = gdi32 ? (void *)GetProcAddress(gdi32, "SelectObject") : NULL;
+        pMoveToEx = gdi32 ? (void *)GetProcAddress(gdi32, "MoveToEx") : NULL;
+        pLineTo = gdi32 ? (void *)GetProcAddress(gdi32, "LineTo") : NULL;
+        if (pCreateCompatibleDC && pCreateDIBSection && pSelectObject && pMoveToEx && pLineTo) {
+            BITMAPINFO bi;
+            void *bits = NULL;
+            HBITMAP dib;
+            memset(&bi, 0, sizeof bi);
+            bi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+            bi.bmiHeader.biWidth = 1920;
+            bi.bmiHeader.biHeight = -1080;
+            bi.bmiHeader.biPlanes = 1;
+            bi.bmiHeader.biBitCount = 32;
+            bi.bmiHeader.biCompression = BI_RGB;
+            line_dc = pCreateCompatibleDC(NULL);
+            dib = pCreateDIBSection(line_dc, &bi, DIB_RGB_COLORS, &bits, NULL, 0);
+            if (dib && bits) {
+                memset(bits, 0xff, 1920 * 1080 * 4);
+                pSelectObject(line_dc, dib);
+                measure_batch("LineTo_dib_1080p", line_dib, 20);
+            } else printf("LineTo_dib_1080p\t-\t建不了位图\n");
+        } else printf("LineTo_dib_1080p\t-\t找不到入口\n");
     }
 
     if (key) { RegDeleteKeyW(HKEY_CURRENT_USER, L"Software\\KeainieBench"); RegCloseKey((HKEY)key); }

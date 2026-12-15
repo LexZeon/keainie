@@ -53,6 +53,8 @@ struct Dc {
     painting: bool,
     /// 内存 DC（文档「CreateCompatibleDC」）：画在选着的位图上，`window` 是 0
     memory: bool,
+    /// 虚线走到第几点（接着画的下一段节拍接着走，重新选笔也接着走；MoveToEx 从头来，ADR 0283）
+    dash: u64,
 }
 
 /// 一个顶层窗口的画面和上屏用的缓冲
@@ -181,6 +183,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             palette: stock(15),
             painting,
             memory,
+            dash: 0,
         };
         drop(gdi);
         let visible = if memory {

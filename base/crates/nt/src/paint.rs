@@ -281,6 +281,11 @@ impl Surface {
         self.dirty = bound(&self.dirty, &r);
     }
 
+    /// 记下 `r`（裁到画面里）画过了：一点点画的（画线）画完一起记
+    pub fn touch(&mut self, r: Rect) {
+        self.dirty = bound(&self.dirty, &intersect(&r, &self.bounds()));
+    }
+
     /// 拿走画过的地方（上屏时），之后又是没画过
     pub fn take_dirty(&mut self) -> Option<Rect> {
         let dirty = std::mem::replace(&mut self.dirty, EMPTY);
