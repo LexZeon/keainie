@@ -135,6 +135,62 @@ impl Ticker {
     }
 }
 
+/// 睡一会儿（NtDelayExecution 用，ADR 0267）：kqueue 的一次性定时器带 NOTE_CRITICAL，macOS 不拿它和别的定时器合并。
+/// 量过（经 Rosetta 的 x86_64 小程序，每种 400 次 1 毫秒）：`thread::sleep`（nanosleep）空闲时平均 1.47 毫秒、12 个核占满时 1.65；
+/// 这样睡空闲 1.03、占满 1.17，最慢的 1% 从 2.4 到 1.9，每次用的 CPU 一样（7～8 微秒）。不自旋。
+/// 每条线程一个 kqueue，第一次睡时开，线程结束时关；开不了就照旧 `thread::sleep`。被信号打断了接着睡剩下的
+pub fn sleep(time: Duration) {
+    if time.is_zero() {
+        return;
+    }
+    thread_local! {
+        static QUEUE: Option<Queue> = {
+            // 安全：要一个新的 kqueue，失败答 -1
+            let queue = unsafe { libc::kqueue() };
+            (queue >= 0).then_some(Queue(queue))
+        };
+    }
+    let until = std::time::Instant::now() + time;
+    let slept = QUEUE.with(|queue| {
+        let Some(Queue(queue)) = queue else { return false };
+        loop {
+            let left = until.saturating_duration_since(std::time::Instant::now());
+            if left.is_zero() {
+                return true;
+            }
+            let timer = libc::kevent {
+                ident: 1,
+                filter: libc::EVFILT_TIMER,
+                flags: libc::EV_ADD | libc::EV_ONESHOT,
+                fflags: libc::NOTE_NSECONDS | libc::NOTE_CRITICAL,
+                data: left.as_nanos().min(isize::MAX as u128) as isize,
+                udata: std::ptr::null_mut(),
+            };
+            // 安全：交一个事件、往自己栈上的一个事件里收，一直等到定时器到
+            let mut event: libc::kevent = unsafe { std::mem::zeroed() };
+            match unsafe { libc::kevent(*queue, &timer, 1, &mut event, 1, std::ptr::null()) } {
+                -1 if io::Error::last_os_error().kind() == io::ErrorKind::Interrupted => continue,
+                -1 => return false,
+                // 定时器到了；到得早一点点（kqueue 按它的钟算）就接着睡剩下的
+                _ => continue,
+            }
+        }
+    });
+    if !slept {
+        std::thread::sleep(until.saturating_duration_since(std::time::Instant::now()));
+    }
+}
+
+/// 一条线程自己的 kqueue，线程结束时关
+struct Queue(libc::c_int);
+
+impl Drop for Queue {
+    fn drop(&mut self) {
+        // 安全：自己开的 kqueue
+        unsafe { libc::close(self.0) };
+    }
+}
+
 impl Drop for Ticker {
     fn drop(&mut self) {
         // 安全：自己开的 kqueue
@@ -209,6 +265,20 @@ mod tests {
         }
         writer.join().unwrap();
         assert!(reads > 0);
+    }
+
+    /// 睡（ADR 0267）：不会早醒；0 马上回来；几次连着睡也一样
+    #[test]
+    fn a_sleep_never_wakes_early() {
+        for wanted in [Duration::ZERO, Duration::from_micros(100), Duration::from_millis(1), Duration::from_millis(5)] {
+            for _ in 0..5 {
+                let started = std::time::Instant::now();
+                sleep(wanted);
+                let slept = started.elapsed();
+                assert!(slept >= wanted, "要睡 {wanted:?}，只睡了 {slept:?}");
+                assert!(slept < wanted + Duration::from_secs(1), "要睡 {wanted:?}，睡了 {slept:?}");
+            }
+        }
     }
 
     /// TickCount 一格一格走（ADR 0231 后来）：第 n 格是 n × 15.625 毫秒取整；写的线程醒晚了，这一步多走、下一步不少走

@@ -480,10 +480,12 @@
     （不过桥，`base/crates/host/unix/strings.rs` 替身和测试共用；Mac 的分解字用 CoreFoundation 合成 NFC），查域名、加密连接、打印、手柄的
     unix 库装得上了：加密握手第一步以前答 80090305，现在照微软文档答 00090312 并给出令牌。替身先在底座旁边找（以前只认编译目录，
     旧底座比前后用的也是新替身，比不出差别）。顺带：TickCount 按格取整（ADR 0231 后来），机器忙时不再一步只走几毫秒。
-    **下一轮（这一组第三轮）：`Sleep(1)` 在机器忙时也准**（游戏控帧靠它，见困难地图），第一条命令：写个小程序量 `timeBeginPeriod(1)`
-    以后 200 次 `Sleep(1)` 的分布，在 `for i in $(seq 12); do yes > /dev/null & done` 的负载下用 `tools/base-round/try.sh` 跑，
-    改前的底座用 `tools/base-round/keep-base.sh` 留一份。
-    之后：主线轮搬 lnk.rs；替身第三批 `ntdll_get_unix_file_name` 过桥（挂载管理、打印池）；Mac 的键盘鼠标接进来。
+    **这一组第三轮：`Sleep` 用不合并的定时器**（[ADR 0267](adr/0267-precise-sleep.md)）：先在 Mac 上比了三种睡法（空闲、12 核占满，连 CPU 一起量），
+    选 kqueue 带 NOTE_CRITICAL 的一次性定时器：`Sleep(1)` 空闲时平均 1.46 → 1.03 毫秒，占满时 1.6 → 1.1，最慢的 1% 2.2 → 1.7～1.9，CPU 一样。
+    顾问提醒不自旋，时间约束调度只给要了 1 毫秒精度的程序；借来的 kernel32 的 `timeBeginPeriod` 是空壳，底座看不到，留到做 `NtSetTimerResolution`。
+    **下一轮：主线轮，搬 lnk.rs 的 4 个键**（T-270，照 ADR 0260 出错带类型），第一条命令：
+    `python3 -I tools/locale-move/move.py ~/Desktop/codex-沟通桥/研究成果/Codex/成品/T-270/core-files.tsv crates/keainie-core/src/lnk.rs`。
+    之后底座：等待带超时也换成这种定时器（现在是条件变量的超时）；替身第三批 `ntdll_get_unix_file_name` 过桥；`NtSetTimerResolution` 先出题；Mac 的键盘鼠标。
     主线轮把 regfile 读文件出错的 6 句搬进了语言文件（ADR 0213 第十八轮，`core.regfile.error.*`，`read_file_with`、`parse_with`）：英文系统下坏的 .reg 报英文，中文和以前一字不差。新一组底座第一轮修了 Codex T-290 挑出的三处（ADR 0249「后来」：先删再清「正在删」、按名字找的前后看 `GONE`；带 FILE_DELETE_ON_CLOSE 的关了等别的打开；照 POSIX 删记在文件上）：整卷 1876 / 1937、按调用 60 / 69，share_all_delete_on_close 对了。第二轮见下一条。
     主线轮搬了运行日志的最后一行和开头的启动记录（ADR 0213 第十五、十六轮）：英文系统下标签和设置那一行都是英文，中文和以前一字不差；两头的框「==== Keainie 启动记录 ====」「==== 下面是程序的输出 ====」不翻，诊断按它们找，新旧日志都认得。主线轮做了注册表预览（ADR 0213 第十七轮）：提醒先按类别去重（`regfile::Risk`，十四类），再搬 30 个键，英文里没有中文了；下一个主线轮搬 regfile 读文件出错的那几句。这一组的主线轮做完了，下一轮回到底座（上面「下一组底座」第一轮）。
     三角形怎么跑：`mkdir -p tri && cp triangle.exe tri/ && ln -s ~/.keainie/components/keainie-dxmt-v0.81-k1/x86_64-windows/{d3d11,dxgi,winemetal}.dll tri/`，
@@ -639,7 +641,7 @@
 
 | 难点 | 卡在哪 | 排除了什么 | 下一步 |
 |---|---|---|---|
-| 机器忙时睡眠和时钟不准（2026-12-14，ADR 0266 那一轮） | 整轮检查（整卷、窗口、小游戏、测试一起跑）时：`SharedTime/tick_step` 错过一次（最小的一步不在 10～16 毫秒），小游戏 `sleep_1ms` 错过一次（`timeBeginPeriod(1)` 以后 20 次 `Sleep(1)` 平均超过 3 毫秒）；单独跑各 5 遍都对 | TickCount 那道是底座的毛病：按醒来那一刻写，醒晚了下一步就短，改成按格取整（ADR 0231 后来）。睡眠那道排除了「这一轮改坏了」：这一轮没碰睡眠，单独跑 47 / 47 | `NtDelayExecution` 现在用 `std::thread::sleep`，忙时 macOS 推迟唤醒。游戏控帧靠 `Sleep(1)`，值得一轮：程序调过 `timeBeginPeriod(1)` 时改用 kqueue 带 NOTE_CRITICAL 的定时器（ADR 0231 量过它忙时也准），先在整轮的负载下量 `Sleep(1)` 前后的分布 |
+| 机器忙时睡眠和时钟不准（2026-12-14，ADR 0266 那一轮） | 整轮检查（整卷、窗口、小游戏、测试一起跑）时：`SharedTime/tick_step` 错过一次（最小的一步不在 10～16 毫秒），小游戏 `sleep_1ms` 错过一次（`timeBeginPeriod(1)` 以后 20 次 `Sleep(1)` 平均超过 3 毫秒）；单独跑各 5 遍都对 | TickCount 那道是底座的毛病：按醒来那一刻写，醒晚了下一步就短，改成按格取整（ADR 0231 后来）。睡眠那道排除了「这一轮改坏了」：这一轮没碰睡眠，单独跑 47 / 47 | ~~`NtDelayExecution` 用 `std::thread::sleep`~~ 换成 kqueue 不合并的定时器（ADR 0267，占满时 `Sleep(1)` 平均 1.6 → 1.1 毫秒）。还剩：等待带超时（条件变量的超时）也换；程序要了 1 毫秒精度时在等的那一下开时间约束调度，先做 `NtSetTimerResolution` |
 | Mac 的键盘鼠标手柄接进来（WM_INPUT、WM_KEYDOWN 这些，2026-12-14，ADR 0261 后的下一步；顾问提醒） | 底座还没有真的输入，原始输入只能登记 | 排除 IOHIDManager、CGEventTap：要「输入监控」「辅助功能」权限，会弹系统授权框，违背用户方便 | 自己窗口的 NSEvent（deltaX、deltaY）；锁鼠标用 `CGAssociateMouseAndMouseCursorPosition` 加隐藏光标；手柄用 GameController（GCController）；只在前台收；和键盘布局（UCKeyTranslate）、中文输入法一起做 |
 | ~~fail-fast：`int 0x29` 照真 Windows 结束进程（2026-12-14，ADR 0264）~~ 做了（ADR 0265） | 共享数据页的 PF_FASTFAIL_AVAILABLE 真 Windows 是 1，底座先答 0：底座的信号处理还不认 `int 0x29`，答了 1 运行库出错时就会变成交给程序的访问违规 | 不能先答 1 再说（出错时比现在糟） | 先出题：子进程 `__fastfail(7)` 以后的退出码（C0000409）、异常处理有没有被叫到；底座在信号里认出 `CD 29` 直接结束进程，再把第 23 格改成 1 |
 | TranslateMessage 只有美式布局（2026-12-14，ADR 0258 的已知限制；顾问提醒） | `base_nt::keyboard::us_character` 写死美式、没有按住的键：法式、德式这些键盘的人打字会出错字（比如法式 AZERTY 按 A 的位置得到 q） | 排除了照 Windows 的布局表自己抄一份（要的是用户 Mac 上正在用的那个） | 接 Mac 键盘输入时一起做：照 Mac 当前的输入源换字（Carbon 公开的 `TISCopyCurrentKeyboardLayoutInputSource` 加 `UCKeyTranslate`），和中文输入法那条主线一起；按键状态（Shift、Caps Lock）同时做 |
@@ -753,6 +755,7 @@
 - 2026-12-14（winpath 搬字轮）：`move.py` 对调用 10 处以上的源文件顺带打出核心库 `Words::default()` 的中文原文，带类型的出错照抄就和以前一字不差；Codex 在暂停时也先派好下一组底座的题稿（T-296），题线提前一轮。进队列以前的格式检查写成 `cargo fmt --all --check || echo 格式没过`，没过要打出字来（这一轮 `&& echo` 没打出来被漏看，整轮检查白跑一次）。
 - 2026-12-14（fail-fast 轮）：`check.sh` 加一步 ADR 目录每行三列（27 行漏了状态，补上了）；量底座时几个参数别放进一个变量（zsh 不按空格拆，子进程收到一整个「int 7」，看着像 Rosetta 跳过了 `int 0x29`，白查了半天），出题程序的子进程碰到不认得的方式打 `unknown`。
 - 2026-12-14（替身第二批轮）：新脚本 `tools/base-round/keep-base.sh` 留底座时把替身也拷到旁边（替身在哪照编进 `libbase_host.dylib` 的 `OUT_DIR` 找）：这一轮拿旧底座比前后，两边查域名都成功，查下去是旧底座也用新编的替身；整轮里时间题抖了两次，单独跑 5 遍确认，照实写进困难地图，不靠重跑把它藏起来。经运行时 ntdll 启动的 `through_a_patched_ntdll_*` 测试以前没人给 `KEAINIE_BASE_PATCHED_NTDLL`、从来没自动跑过（新写的一道进提交队列时才在 k6 上失败），`round.sh` 现在每轮拿当时的运行时跑它们。
+- 2026-12-14（Sleep 轮）：改性能以前先写个 Mac 小程序比几种做法（空闲、占满各一组，连 CPU 一起量），选了再改底座，改前改后用 `keep-base.sh` 留的两份底座交替跑（before、after、before、after），机器上别的事同时影响两边，看得出来。
 
 ## 每轮规矩
 - 每轮开头先看上一次推送的 CI：`gh run list -b main -L 3`，ci、smoke 红的先修再干新活（顾问 2026-12-14：ci 红了 30 来个提交没人发现，ADR 0235「后来」）；没分到机器的由 `requeue.yml` 自动再排（ADR 0031「后来」），answers-probe 分支探题时的红不用管。

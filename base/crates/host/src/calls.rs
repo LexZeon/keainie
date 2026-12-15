@@ -3189,7 +3189,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     fn delay_execution(&self, a: &Arguments) -> Status {
         match wait::delay(&self.memory, a.get(1), now) {
             Ok(Delay::Sleep(time)) => {
-                std::thread::sleep(time);
+                crate::clock::sleep(time);
                 Status::SUCCESS
             }
             // 底座只有一条 Windows 线程，没有别的要跑；Mac 上照样让一下
