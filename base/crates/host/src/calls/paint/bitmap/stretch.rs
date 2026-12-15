@@ -178,7 +178,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 fit::stretch(source, x, y, self.stretch_mode(dst), part, out);
                 out
             };
-            self.edit(target, visible, |s, at| {
+            self.edit_clipped(dst, target, visible, |s, at| {
                 s.blt(at, pixels, pattern, rop);
             });
         });
@@ -221,7 +221,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             });
             return Status(1);
         }
-        let Some((from, (fx, fy), from_bounds)) = self.pixels_of(&src) else { return Status(1) };
+        let Some((from, (fx, fy), from_bounds)) = self.source_pixels_of(&src) else { return Status(1) };
         let shift = |s: Span, by: i32| Span { start: s.start + by, len: s.len };
         let (Some((dx, sx)), Some((dy, sy))) = (
             fit::clip_source(dx, shift(sx, fx), from_bounds.left, from_bounds.right),
@@ -321,7 +321,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
         SCRATCH.with_borrow_mut(|pixels| {
             self.read_source(&source, offset(&visible, shift_x, shift_y), pixels);
-            self.edit(target, visible, |s, at| {
+            self.edit_clipped(&dst, target, visible, |s, at| {
                 s.blt(at, pixels, 0, SRC_COPY);
             });
         });

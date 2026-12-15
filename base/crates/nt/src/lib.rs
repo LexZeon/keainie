@@ -39,6 +39,7 @@ pub mod process;
 pub mod processor;
 pub mod queue;
 pub mod raw_input;
+pub mod region;
 pub mod registrar;
 pub mod registry;
 pub mod resolution;

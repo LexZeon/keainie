@@ -2,8 +2,8 @@
 //! 要画的地方和窗口的画面（ADR 0277）。
 //!
 //! - [`Update`]：一扇窗口还要画的地方（文档「InvalidateRect」「ValidateRect」「GetUpdateRect」），客户区坐标。
-//!   真 Windows 记的是区域（一堆矩形），这里先记包住它们的最小矩形，GetUpdateRect 答的就是这个；
-//!   去掉一块时只有整条边被盖住才缩（真 Windows 的 `Window/paint_validate_*`）。
+//!   记的是区域（[`crate::region::Region`]，ADR 0289，真 Windows 的 `Window/update_rgn_*`）：GetUpdateRgn 答它，
+//!   GetUpdateRect、BeginPaint 的 rcPaint 答包住它的最小矩形，BeginPaint 给的 DC 只画在它里面。
 //! - [`Surface`]：顶层窗口客户区的画面（一个像素 4 个字节，B、G、R、不用的一个，和 CoreGraphics 的
 //!   32 位小端、alpha 不用的摆法一样），画过的地方记在 [`Surface::dirty`]，上屏时只传它。底座自己存像素的位图也用它（ADR 0281）。
 //! - [`ternary`]：文档「Ternary Raster Operations」的 256 种光栅操作（BitBlt、PatBlt 的第几种是 rop 的第 16～23 位，
@@ -51,10 +51,10 @@ fn bound(a: &Rect, b: &Rect) -> Rect {
 const EMPTY: Rect = Rect { left: 0, top: 0, right: 0, bottom: 0 };
 
 /// 一扇窗口还要画的地方
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Update {
-    /// 包住要画的地方的最小矩形，客户区坐标；空的是不用画
-    pub rect: Rect,
+    /// 要画的地方，客户区坐标；空的是不用画
+    pub region: crate::region::Region,
     /// 画以前要不要擦背景（InvalidateRect 的 bErase，有一次要就要；BeginPaint 发了 WM_ERASEBKGND 以后清掉）
     pub erase: bool,
     /// 上次擦背景程序答了 0（没擦）：下一次 BeginPaint 不再发 WM_ERASEBKGND 也报 fErase，报过就清；
@@ -62,60 +62,51 @@ pub struct Update {
     pub unerased: bool,
 }
 
-impl Default for Update {
-    fn default() -> Update {
-        Update { rect: EMPTY, erase: false, unerased: false }
-    }
-}
-
 impl Update {
     /// 要不要画
     pub fn pending(&self) -> bool {
-        !is_empty(&self.rect)
+        !self.region.is_empty()
+    }
+
+    /// 包住要画的地方的最小矩形（GetUpdateRect、rcPaint）；不用画是全 0
+    pub fn rect(&self) -> Rect {
+        self.region.bounds()
     }
 
     /// 加上要画的 `r`（已经裁到客户区里）；空的什么也不加，连擦不擦也不记
     pub fn invalidate(&mut self, r: Rect, erase: bool) {
-        if is_empty(&r) {
+        self.invalidate_region(&crate::region::Region::rect(r), erase);
+    }
+
+    /// 加上要画的一块区域（已经裁到客户区里，InvalidateRgn）；空的什么也不加
+    pub fn invalidate_region(&mut self, region: &crate::region::Region, erase: bool) {
+        if region.is_empty() {
             return;
         }
-        self.rect = bound(&self.rect, &r);
+        if let Some(sum) = self.region.combine(region, crate::region::RGN_OR) {
+            self.region = sum;
+        }
         self.erase |= erase;
     }
 
-    /// 去掉 `r`：盖住整个的清空；盖住整条边的那一段缩掉；只盖中间一块的，包住的矩形不变
+    /// 去掉 `r`（ValidateRect）；都去掉了也不用擦了
     pub fn validate(&mut self, r: Rect) {
-        let u = self.rect;
-        if is_empty(&u) || is_empty(&intersect(&u, &r)) {
-            return;
+        self.validate_region(&crate::region::Region::rect(r));
+    }
+
+    /// 去掉一块区域（ValidateRgn）
+    pub fn validate_region(&mut self, region: &crate::region::Region) {
+        if let Some(left) = self.region.combine(region, crate::region::RGN_DIFF) {
+            self.region = left;
         }
-        let rows = r.top <= u.top && r.bottom >= u.bottom;
-        let columns = r.left <= u.left && r.right >= u.right;
-        if rows && columns {
+        if self.region.is_empty() {
             self.clear();
-            return;
         }
-        let mut left = u;
-        if rows {
-            // 盖住了上下整条：左边那段或者右边那段去掉
-            if r.left <= u.left {
-                left.left = r.right;
-            } else if r.right >= u.right {
-                left.right = r.left;
-            }
-        } else if columns {
-            if r.top <= u.top {
-                left.top = r.bottom;
-            } else if r.bottom >= u.bottom {
-                left.bottom = r.top;
-            }
-        }
-        self.rect = left;
     }
 
     /// 都画了：不用画、不用擦（没擦的记号留着，[`Update::unerased`]）
     pub fn clear(&mut self) {
-        self.rect = EMPTY;
+        self.region = crate::region::Region::empty();
         self.erase = false;
     }
 }
@@ -440,10 +431,10 @@ mod tests {
         assert!(!u.pending());
         u.invalidate(rect(10, 10, 30, 20), false);
         u.invalidate(rect(100, 50, 120, 80), true);
-        assert_eq!(u.rect, rect(10, 10, 120, 80));
+        assert_eq!(u.rect(), rect(10, 10, 120, 80));
         assert!(u.erase);
         u.invalidate(rect(5, 5, 5, 50), false);
-        assert_eq!(u.rect, rect(10, 10, 120, 80), "空的不算");
+        assert_eq!(u.rect(), rect(10, 10, 120, 80), "空的不算");
     }
 
     #[test]
@@ -455,10 +446,11 @@ mod tests {
             u.validate(r);
             u
         };
-        assert_eq!(after(rect(0, 0, 100, 100)).rect, rect(100, 0, 200, 100), "左半");
-        assert_eq!(after(rect(100, 0, 200, 100)).rect, rect(0, 0, 100, 100), "右半");
-        assert_eq!(after(rect(0, 0, 200, 50)).rect, rect(0, 50, 200, 100), "上半");
-        assert_eq!(after(rect(50, 25, 150, 75)).rect, whole, "中间一块：包住的不变");
+        assert_eq!(after(rect(0, 0, 100, 100)).rect(), rect(100, 0, 200, 100), "左半");
+        assert_eq!(after(rect(100, 0, 200, 100)).rect(), rect(0, 0, 100, 100), "右半");
+        assert_eq!(after(rect(0, 0, 200, 50)).rect(), rect(0, 50, 200, 100), "上半");
+        assert_eq!(after(rect(50, 25, 150, 75)).rect(), whole, "中间一块：包住的不变");
+        assert_eq!(after(rect(50, 25, 150, 75)).region.rects().len(), 4, "挖了一个洞");
         let all = after(rect(-10, -10, 300, 300));
         assert!(!all.pending());
         assert!(!all.erase, "都去掉了也不用擦");
@@ -466,7 +458,7 @@ mod tests {
         kept.invalidate(whole, true);
         kept.validate(whole);
         assert!(kept.unerased, "没擦的记号 ValidateRect 不清");
-        assert_eq!(after(rect(300, 300, 400, 400)).rect, whole, "不挨着的不动");
+        assert_eq!(after(rect(300, 300, 400, 400)).rect(), whole, "不挨着的不动");
     }
 
     #[test]

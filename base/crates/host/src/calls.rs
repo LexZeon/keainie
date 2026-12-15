@@ -619,6 +619,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             "NtUserGetClassName" => Self::get_class_name,
             "NtUserGetAncestor" => Self::get_ancestor,
             "NtUserGetGUIThreadInfo" => Self::gui_thread_info,
+            "NtUserSetCapture" => Self::set_capture,
+            "NtUserReleaseCapture" => Self::release_capture,
             "NtUserInternalGetWindowText" => Self::internal_window_text,
             // 消息过滤的钩子（WH_MSGFILTER）底座还没有，谁也不拦
             "NtUserCallMsgFilter" => |_, _| Status(0),
@@ -695,6 +697,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             "NtUserBeginPaint" => Self::begin_paint,
             "NtUserEndPaint" => Self::end_paint,
             "NtUserInvalidateRect" => Self::invalidate_rect,
+            "NtUserInvalidateRgn" => Self::invalidate_rgn,
+            "NtUserValidateRgn" => Self::validate_rgn,
+            "NtUserGetUpdateRgn" => Self::get_update_rgn,
             "NtUserValidateRect" => Self::validate_rect,
             "NtUserGetUpdateRect" => Self::get_update_rect,
             "NtGdiGetDeviceCaps" => Self::device_caps,
@@ -702,6 +707,36 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             "NtGdiSelectBrush" => Self::select_brush,
             "NtGdiSelectPen" => Self::select_pen,
             "NtGdiPatBlt" => Self::pat_blt,
+            "NtGdiExtCreatePen" => Self::create_ext_pen,
+            // 区域和裁剪、存起来再恢复、原点（ADR 0289，[`paint`] 的 clip）
+            "NtGdiCreateRectRgn" => Self::create_rect_rgn,
+            "NtGdiCreateEllipticRgn" => Self::create_elliptic_rgn,
+            "NtGdiCreateRoundRectRgn" => Self::create_round_rect_rgn,
+            "NtGdiExtCreateRegion" => Self::ext_create_region,
+            "NtGdiCombineRgn" => Self::combine_rgn,
+            "NtGdiGetRgnBox" => Self::get_rgn_box,
+            "NtGdiOffsetRgn" => Self::offset_rgn,
+            "NtGdiSetRectRgn" => Self::set_rect_rgn,
+            "NtGdiEqualRgn" => Self::equal_rgn,
+            "NtGdiPtInRegion" => Self::pt_in_region,
+            "NtGdiRectInRegion" => Self::rect_in_region,
+            "NtGdiGetRegionData" => Self::get_region_data,
+            "NtGdiFillRgn" => Self::fill_rgn,
+            "NtGdiFrameRgn" => Self::frame_rgn,
+            "NtGdiInvertRgn" => Self::invert_rgn,
+            "NtGdiExtSelectClipRgn" => Self::ext_select_clip_rgn,
+            "NtGdiIntersectClipRect" => Self::intersect_clip_rect,
+            "NtGdiExcludeClipRect" => Self::exclude_clip_rect,
+            "NtGdiOffsetClipRgn" => Self::offset_clip_rgn,
+            "NtGdiGetAppClipBox" => Self::get_app_clip_box,
+            "NtGdiGetRandomRgn" => Self::get_random_rgn,
+            "NtGdiSetMetaRgn" => Self::set_meta_rgn,
+            "NtGdiPtVisible" => Self::pt_visible,
+            "NtGdiRectVisible" => Self::rect_visible,
+            "NtGdiSaveDC" => Self::save_dc,
+            "NtGdiRestoreDC" => Self::restore_dc,
+            "NtGdiComputeXformCoefficients" => Self::compute_xform,
+            "NtGdiTransformPoints" => Self::transform_points,
             // 内存 DC、位图、BitBlt（ADR 0281）
             "NtGdiCreateSolidBrush" => Self::create_solid_brush,
             "NtGdiCreateCompatibleDC" => Self::create_compatible_dc,
@@ -2015,6 +2050,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             crate::wine::ONE_PARAM_CREATE_CURSOR_ICON => self.create_cursor_icon(a.get(0) as u32 != 0),
             crate::wine::ONE_PARAM_GET_SYS_COLOR => Status(base_nt::metrics::system_color(a.get(0) as i32)),
             crate::wine::ONE_PARAM_GET_SYS_COLOR_BRUSH => self.sys_color_brush(a.get(0) as i32),
+            crate::wine::ONE_PARAM_GET_SYS_COLOR_PEN => self.sys_color_pen(a.get(0) as i32),
             crate::wine::ONE_PARAM_GET_SYSTEM_METRICS => {
                 let screen = self.screen.get_or_init(crate::display::screen);
                 Status(base_nt::metrics::system_metric(a.get(0) as i32, screen) as u32)
@@ -2148,6 +2184,17 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
     }
 
+    /// user32 的 GetSysColorPen：第几号系统颜色的画笔（同 [`Self::sys_color_brush`]）
+    fn sys_color_pen(&self, index: i32) -> Status {
+        let mut gdi = self.gdi.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let Some(table) = gdi.as_mut() else { return Status::NOT_IMPLEMENTED };
+        let Some((handle, write)) = table.sys_color_pen(index) else { return Status(0) };
+        match write {
+            Some((at, entry)) if !self.memory.write(at, &entry) => Status(0),
+            _ => Status(handle),
+        }
+    }
+
     /// 文档「GetObject」的 3 个参数：句柄、给的地方有几个字节、放在哪（不给就是问要几个字节）。答放了几个字节
     /// （给的地方比对象小，只放给的那么多）；认不得的句柄、还没问过里面写什么的（字体、位图给了地方时）答 0（ADR 0224）
     fn gdi_get_object(&self, a: &Arguments) -> Status {
@@ -2163,6 +2210,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             return Status(object.size());
         }
         // DIB section 给的地方放得下 DIBSECTION 就放 DIBSECTION，不然放 BITMAP（真 Windows 的 Window/memdc_dib）
+        // EXTLOGPEN 放不下整个的答 0（真 Windows 的 `Window/extpen_*`：给 LOGPEN 那么大答 0）
+        if matches!(object, base_nt::gdi::Object::ExtPen(_)) && count < object.size() as i32 {
+            return Status(0);
+        }
         let section = object.dib_section().filter(|s| usize::try_from(count).unwrap_or(0) >= s.len());
         let Some(bytes) = section.or_else(|| object.bytes()) else { return Status(0) };
         let n = bytes.len().min(usize::try_from(count).unwrap_or(0));
@@ -2185,7 +2236,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 Status(u32::from(self.free_dc(a.get(0))))
             }
             Some(base_nt::gdi::Object::Bitmap { .. }) => Status(u32::from(self.delete_bitmap(handle))),
-            Some(_) => {
+            Some(found) => {
+                if matches!(found, base_nt::gdi::Object::Region { .. }) {
+                    self.forget_region(handle);
+                }
                 let removed = self
                     .gdi
                     .lock()
@@ -3194,11 +3248,58 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         self.notify_queues();
     }
 
-    /// 光标下面的客户区：窗口和那一点在客户区里的坐标
-    fn under_cursor(&self) -> Option<(u32, i32, i32)> {
+    /// 鼠标消息给谁：窗口和那一点在它客户区里的坐标。有窗口抓着鼠标的（文档「SetCapture」，ADR 0289）：
+    /// 光标在抓着的那条线程的窗口上，或者按着鼠标键（`held`），给抓着的窗口；不然给光标下面的
+    fn under_cursor(&self, held: bool) -> Option<(u32, i32, i32)> {
         let (x, y) = *self.cursor.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let (hwnd, client) = self.windows.client_at(x, y)?;
+        let under = self.windows.client_at(x, y);
+        let under_thread = under.and_then(|(hwnd, _)| self.windows.with(u64::from(hwnd), |w| w.thread));
+        let foreground = self.input.foreground();
+        let front_thread = self.windows.with(u64::from(foreground), |w| w.thread);
+        let capture = under_thread
+            .map(|t| self.input.of(t).capture)
+            .filter(|&c| c != 0)
+            .or_else(|| front_thread.filter(|_| held).map(|t| self.input.of(t).capture).filter(|&c| c != 0));
+        if let Some(capture) = capture {
+            if let Some(client) = self.windows.with(u64::from(capture), |w| w.client) {
+                return Some((capture, x - client.left, y - client.top));
+            }
+        }
+        let (hwnd, client) = under?;
         Some((hwnd, x - client.left, y - client.top))
+    }
+
+    /// 鼠标键有没有按着（MK_LBUTTON、MK_RBUTTON、MK_MBUTTON）
+    fn buttons_held(&self) -> bool {
+        self.keyboard.lock().unwrap_or_else(std::sync::PoisonError::into_inner).keys.mouse_flags() & 0x13 != 0
+    }
+
+    /// `NtUserSetCapture(窗口)`（文档「SetCapture」）：这条线程抓着鼠标的换成它，答原来的；原来有的收到 WM_CAPTURECHANGED
+    /// （lParam 是新的，原来就是它也发，真 Windows 的 `Window/capture_same`）。窗口不在答 0、错误码 1400
+    fn set_capture(&self, a: &Arguments) -> Status {
+        /// 文档「WM_CAPTURECHANGED」
+        const WM_CAPTURECHANGED: u32 = 0x0215;
+        let hwnd = a.get(0) as u32;
+        let full = if hwnd == 0 { Some(0) } else { self.windows.full(u64::from(hwnd)) };
+        let Some(full) = full else {
+            self.set_last_error(1400);
+            return Status(0);
+        };
+        let old = self.input.set_capture(Self::thread_id(), full);
+        if old != 0 {
+            let _ = self.send(old, WM_CAPTURECHANGED, 0, u64::from(full));
+        }
+        Status(old)
+    }
+
+    /// `NtUserReleaseCapture()`（文档「ReleaseCapture」）：这条线程不再抓着鼠标；原来抓着的收到 WM_CAPTURECHANGED（lParam 0）。答 1
+    fn release_capture(&self, _a: &Arguments) -> Status {
+        const WM_CAPTURECHANGED: u32 = 0x0215;
+        let old = self.input.set_capture(Self::thread_id(), 0);
+        if old != 0 {
+            let _ = self.send(old, WM_CAPTURECHANGED, 0, 0);
+        }
+        Status(1)
     }
 
     /// 光标挪到 (`x`, `y`)，关住了的夹到那块里（[`base_nt::cursor::clamp`]）；真挪了的话，光标下面的窗口收到 WM_MOUSEMOVE
@@ -3215,7 +3316,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// 光标此刻在哪，就给那里的窗口放一条 WM_MOUSEMOVE
     fn mouse_move_here(&self) {
-        if let Some((hwnd, cx, cy)) = self.under_cursor() {
+        if let Some((hwnd, cx, cy)) = self.under_cursor(self.buttons_held()) {
             let flags = self.keyboard.lock().unwrap_or_else(std::sync::PoisonError::into_inner).keys.mouse_flags();
             self.post_input(hwnd, base_nt::input::WM_MOUSEMOVE, flags, base_nt::input::point_lparam(cx, cy), 0);
         }
@@ -3259,12 +3360,14 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 鼠标键按下、松开：此刻的键先变，wParam 是变了以后按着的（真 Windows：左键按下 1、松开 0，`Window/input_left`）；
     /// 给光标下面的窗口，坐标是客户区里的
     fn mouse_button(&self, button: base_nt::input::Button, up: bool) {
+        // 松开那一下也给抓着的窗口：按着键的状态照变以前的算
+        let held = self.buttons_held() || !up;
         let flags = {
             let mut keyboard = self.keyboard.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             keyboard.keys.set(button.vk(), !up);
             keyboard.keys.mouse_flags()
         };
-        if let Some((hwnd, cx, cy)) = self.under_cursor() {
+        if let Some((hwnd, cx, cy)) = self.under_cursor(held) {
             self.post_input(hwnd, button.message(up), flags, base_nt::input::point_lparam(cx, cy), 0);
         }
     }
@@ -5083,6 +5186,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let answer = match a.get(0) as u32 {
             THREAD_STATE_FOCUS_WINDOW => self.input.of(me).focus,
             THREAD_STATE_ACTIVE_WINDOW => self.input.of(me).active,
+            THREAD_STATE_CAPTURE_WINDOW => self.input.of(me).capture,
             THREAD_STATE_IS_FOREGROUND => {
                 let foreground = u64::from(self.input.foreground());
                 u32::from(self.windows.with(foreground, |w| w.thread) == Some(me))
@@ -5093,7 +5197,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     /// `NtUserRedrawWindow(窗口, 矩形, 区域, 标志)`（文档「RedrawWindow」）：RDW_INVALIDATE 加上要画的（RDW_ERASE 的也要擦），
-    /// RDW_VALIDATE 去掉，矩形没给是整个客户区（区域还没做，当没给）；RDW_UPDATENOW 时有要画的发 WM_PAINT（UpdateWindow 就是这个，
+    /// RDW_VALIDATE 去掉，矩形没给的照区域，都没给是整个客户区；RDW_UPDATENOW 时有要画的发 WM_PAINT（UpdateWindow 就是这个，
     /// 真 Windows 的 `Window/update`）。看不见的窗口不画。窗口不在答 0、错误码 1400
     fn redraw_window(&self, a: &Arguments) -> Status {
         use base_nt::metrics::Rect;
@@ -5120,11 +5224,18 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             whole
         };
         let Some(rect) = rect else { return Status(0) };
-        if flags & RDW_INVALIDATE != 0 {
-            self.invalidate(hwnd, rect, flags & RDW_ERASE != 0);
+        // 没给矩形、给了区域的照区域（客户区坐标，ADR 0289）
+        let region = if a.get(1) == 0 && a.get(2) != 0 { self.region_of(a.get(2) as u32) } else { None };
+        let region = region.unwrap_or_else(|| base_nt::region::Region::rect(rect));
+        if flags & RDW_INVALIDATE != 0 && self.visible(hwnd) {
+            let inside =
+                region.combine(&base_nt::region::Region::rect(whole.unwrap_or_default()), base_nt::region::RGN_AND);
+            let erase = flags & RDW_ERASE != 0;
+            self.windows.with(hwnd, |w| w.update.invalidate_region(&inside.unwrap_or_default(), erase));
+            self.sync_paint(full);
         }
         if flags & RDW_VALIDATE != 0 {
-            self.windows.with(hwnd, |w| w.update.validate(rect));
+            self.windows.with(hwnd, |w| w.update.validate_region(&region));
             self.sync_paint(full);
         }
         let paint = self.windows.with(hwnd, |w| w.update.pending()) == Some(true);

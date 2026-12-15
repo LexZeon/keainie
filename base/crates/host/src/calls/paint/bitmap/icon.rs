@@ -92,7 +92,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if is_empty(&r) {
             return Status(1);
         }
-        self.edit(target, r, |s, local| {
+        self.edit_clipped(&dc, target, r, |s, local| {
             let mut dst = s.read(local);
             if let Some(b) = brush {
                 dst.fill(b);

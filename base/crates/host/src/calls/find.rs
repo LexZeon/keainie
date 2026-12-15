@@ -381,6 +381,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         info[..4].copy_from_slice(&(SIZE as u32).to_le_bytes());
         info[8..16].copy_from_slice(&u64::from(focus.active).to_le_bytes());
         info[16..24].copy_from_slice(&u64::from(focus.focus).to_le_bytes());
+        info[24..32].copy_from_slice(&u64::from(focus.capture).to_le_bytes());
         Status(u32::from(self.memory.write(at, &info)))
     }
 }

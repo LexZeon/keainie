@@ -15,6 +15,8 @@ pub const OBJ_FONT: u32 = 6;
 pub const OBJ_BITMAP: u32 = 7;
 pub const OBJ_REGION: u32 = 8;
 pub const OBJ_MEMDC: u32 = 10;
+/// 文档「GetObjectType」：ExtCreatePen 建的笔
+pub const OBJ_EXTPEN: u32 = 11;
 
 /// 文档「LOGBRUSH」：实心、空的画刷
 pub const BS_SOLID: u32 = 0;
@@ -41,8 +43,63 @@ pub enum Object {
     Dc,
     /// 内存 DC（文档「CreateCompatibleDC」，ADR 0281）：画在选进去的位图上，GetObjectType 答 OBJ_MEMDC
     MemoryDc,
-    /// 区域（文档「Regions」）：现在只有矩形的，屏幕坐标
+    /// 区域（文档「Regions」）：表里记外框，形状在宿主的区域表里（ADR 0289）
     Region { rect: crate::metrics::Rect },
+    /// ExtCreatePen 建的笔（文档「EXTLOGPEN」，ADR 0289）：样式、宽、画刷的样式、颜色、阴影线，PS_USERSTYLE 的几段长度
+    ExtPen(ExtPen),
+}
+
+/// 文档「EXTLOGPEN」里程序看得见的
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ExtPen {
+    pub style: u32,
+    pub width: u32,
+    pub brush_style: u32,
+    pub color: u32,
+    pub hatch: u64,
+    pub count: u32,
+    pub entries: [u32; 16],
+}
+
+/// 文档「ExtCreatePen」：样式的几部分
+pub const PS_STYLE_MASK: u32 = 0xf;
+pub const PS_USERSTYLE: u32 = 7;
+pub const PS_ALTERNATE: u32 = 8;
+pub const PS_ENDCAP_MASK: u32 = 0xf00;
+pub const PS_JOIN_MASK: u32 = 0xf000;
+pub const PS_TYPE_MASK: u32 = 0xf_0000;
+pub const PS_GEOMETRIC: u32 = 0x1_0000;
+/// 文档「LOGBRUSH」
+pub const BS_HATCHED: u32 = 2;
+
+/// ExtCreatePen 收不收（真 Windows 2022、2025 的 `Window/extpen_*`）：化妆笔（PS_COSMETIC）宽只能是 1、画刷只能是实心的、
+/// 不能有 PS_ALTERNATE 以外的……都照答案；PS_ALTERNATE 只给化妆笔；PS_USERSTYLE 要 1～16 段，别的样式不能给段；
+/// 类型只认化妆、几何两种。不收的答 None（错误码 87）
+pub fn ext_pen(style: u32, width: u32, brush_style: u32, color: u32, hatch: u64, entries: &[u32]) -> Option<ExtPen> {
+    let kind = style & PS_TYPE_MASK;
+    let line = style & PS_STYLE_MASK;
+    if kind != 0 && kind != PS_GEOMETRIC {
+        return None;
+    }
+    if style & !(PS_TYPE_MASK | PS_STYLE_MASK | PS_ENDCAP_MASK | PS_JOIN_MASK) != 0 {
+        return None;
+    }
+    if line > PS_ALTERNATE {
+        return None;
+    }
+    if kind == 0 && (width != 1 || brush_style != BS_SOLID) {
+        return None;
+    }
+    if line == PS_ALTERNATE && kind != 0 {
+        return None;
+    }
+    let user = line == PS_USERSTYLE;
+    if user != !entries.is_empty() || entries.len() > 16 {
+        return None;
+    }
+    let mut list = [0u32; 16];
+    list[..entries.len()].copy_from_slice(entries);
+    Some(ExtPen { style, width, brush_style, color, hatch, count: entries.len() as u32, entries: list })
 }
 
 impl Object {
@@ -57,6 +114,7 @@ impl Object {
             Object::Dc => OBJ_DC,
             Object::MemoryDc => OBJ_MEMDC,
             Object::Region { .. } => OBJ_REGION,
+            Object::ExtPen(_) => OBJ_EXTPEN,
         }
     }
 
@@ -69,6 +127,8 @@ impl Object {
             Object::Bitmap { .. } => BITMAP_SIZE,
             // GetObject 不认 DC、区域，答 0
             Object::Dc | Object::MemoryDc | Object::Region { .. } => 0,
+            // EXTLOGPEN 在 64 位程序里：到 elpStyleEntry 是 28 个字节，再每段 4 个（`Window/extpen_*` 的 need）
+            Object::ExtPen(p) => 28 + 4 * p.count,
         }
     }
 
@@ -103,6 +163,16 @@ impl Object {
             }
             Object::Font(lf) => out.extend(lf.to_bytes()),
             Object::Dc | Object::MemoryDc | Object::Region { .. } => return None,
+            Object::ExtPen(p) => {
+                for v in [p.style, p.width, p.brush_style, p.color] {
+                    out.extend(v.to_le_bytes());
+                }
+                out.extend(p.hatch.to_le_bytes());
+                out.extend(p.count.to_le_bytes());
+                for v in &p.entries[..p.count as usize] {
+                    out.extend(v.to_le_bytes());
+                }
+            }
         }
         Some(out)
     }
@@ -187,6 +257,11 @@ pub const DEFAULT_BITMAP: Object = Object::Bitmap { width: 1, height: 1, bpp: 1,
 /// 系统颜色画刷（文档「GetSysColorBrush」）：0～30 号是纯色、颜色和系统颜色一样；超范围的没有（Window/color_N，ADR 0220）
 pub fn sys_color_brush(index: i32) -> Option<Object> {
     (0..=30).contains(&index).then(|| Object::Brush { style: BS_SOLID, color: system_color(index) })
+}
+
+/// 系统颜色画笔（user32 画按钮、边框用的 GetSysColorPen，ADR 0289）：0～30 号是实线、宽 0、颜色和系统颜色一样
+pub fn sys_color_pen(index: i32) -> Option<Object> {
+    (0..=30).contains(&index).then(|| Object::Pen { style: PS_SOLID, width: 0, color: system_color(index) })
 }
 
 #[cfg(test)]

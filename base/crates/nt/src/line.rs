@@ -58,15 +58,57 @@ pub fn ternary_of(mode: u32) -> Option<u8> {
     Some(code)
 }
 
-/// 一支钢笔：样式（低 4 位）、宽、颜色（[`crate::paint::pixel`] 换好的像素）
+/// 一支钢笔：样式（低 4 位是线型，ExtCreatePen 的还有两头、拐角、化妆还是几何）、宽、颜色（[`crate::paint::pixel`] 换好的像素），
+/// PS_USERSTYLE 的几段长度
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Pen {
     pub style: u32,
     pub width: i32,
     pub pixel: u32,
+    pub user: [u32; 16],
+    pub user_count: usize,
 }
 
+/// 虚线的节拍（画、空、画、空……，单位是点）
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Dashes {
+    list: [u32; 16],
+    len: usize,
+}
+
+impl Dashes {
+    fn of(list: &[u32], unit: u32) -> Option<Dashes> {
+        let mut out = Dashes { list: [0; 16], len: list.len().min(16) };
+        for (to, &from) in out.list.iter_mut().zip(list) {
+            *to = from.saturating_mul(unit);
+        }
+        (out.list[..out.len].iter().any(|&d| d > 0)).then_some(out)
+    }
+}
+
+impl std::ops::Deref for Dashes {
+    type Target = [u32];
+    fn deref(&self) -> &[u32] {
+        &self.list[..self.len]
+    }
+}
+
+/// 文档「ExtCreatePen」：两头的样子、几何笔
+pub const PS_ENDCAP_ROUND: u32 = 0;
+pub const PS_ENDCAP_SQUARE: u32 = 0x100;
+pub const PS_ENDCAP_FLAT: u32 = 0x200;
+
 impl Pen {
+    /// CreatePen 的笔（没有自定义的节拍）
+    pub fn new(style: u32, width: i32, pixel: u32) -> Pen {
+        Pen { style, width, pixel, user: [0; 16], user_count: 0 }
+    }
+
+    /// ExtCreatePen 建的几何笔（PS_GEOMETRIC）
+    pub fn geometric(&self) -> bool {
+        self.style & crate::gdi::PS_TYPE_MASK == crate::gdi::PS_GEOMETRIC
+    }
+
     /// 什么也不画的笔
     pub fn is_null(&self) -> bool {
         self.style & 0xf == PS_NULL
@@ -77,16 +119,24 @@ impl Pen {
         self.width.max(1)
     }
 
-    /// 虚线的节拍（画、空、画、空……）；实线、宽大于 1 的答 None
-    pub fn dashes(&self) -> Option<&'static [u32]> {
-        if self.thickness() > 1 {
+    /// 虚线的节拍（画、空、画、空……）；实线答 None。
+    /// - 细的化妆笔（CreatePen 宽 0、1，ExtCreatePen 的 PS_COSMETIC）：一个单位 3 点，PS_DASH 是 6、2（18 空 6），PS_DOT 1、1……；
+    ///   PS_ALTERNATE 隔一点画一点；PS_USERSTYLE 照给的几段乘 3（真 Windows 的 `Window/extpen_draw_user`：3、1 画 9 空 3）。
+    /// - 几何笔：一个单位是笔宽，PS_DASH 是 3、1（`Window/extpen_draw_geometric_dash`：宽 2 画 6 空 2），PS_USERSTYLE 照给的。
+    /// - CreatePen 宽大于 1 的都是实线
+    pub fn dashes(&self) -> Option<Dashes> {
+        let geometric = self.geometric();
+        if self.thickness() > 1 && !geometric {
             return None;
         }
+        let unit = if geometric { self.thickness() as u32 } else { 3 };
         match self.style & 0xf {
-            PS_DASH => Some(&[18, 6]),
-            PS_DOT => Some(&[3, 3]),
-            PS_DASHDOT => Some(&[9, 6, 3, 6]),
-            PS_DASHDOTDOT => Some(&[9, 3, 3, 3, 3, 3]),
+            PS_DASH => Dashes::of(if geometric { &[3, 1] } else { &[6, 2] }, unit),
+            PS_DOT => Dashes::of(&[1, 1], unit),
+            PS_DASHDOT => Dashes::of(&[3, 2, 1, 2], unit),
+            PS_DASHDOTDOT => Dashes::of(&[3, 1, 1, 1, 1, 1], unit),
+            crate::gdi::PS_ALTERNATE => Dashes::of(&[1, 1], 1),
+            crate::gdi::PS_USERSTYLE => Dashes::of(&self.user[..self.user_count], if geometric { 1 } else { 3 }),
             _ => None,
         }
     }
@@ -319,7 +369,7 @@ fn bound(a: &Rect, b: &Rect) -> Rect {
 pub fn thin(plot: &mut Plot, from: (i32, i32), to: (i32, i32), pen: &Pen, back: Option<u32>, dash: &mut u64) {
     let dashes = pen.dashes();
     let at = *dash;
-    walk(from, to, plot.clip_dc(), |k, x, y| match dashes {
+    walk(from, to, plot.clip_dc(), |k, x, y| match &dashes {
         Some(d) if !dash_on(d, at + k) => {
             if let Some(b) = back {
                 plot.point(x, y, b);
@@ -386,6 +436,99 @@ fn capsule_row(p: (f64, f64), q: (f64, f64), radius: f64, y: i32) -> Option<(i32
         (l <= r).then_some((l as i32, r as i32))
     }
     finish(lo, hi)
+}
+
+/// 几何笔（ExtCreatePen 的 PS_GEOMETRIC）一条折线：两头平的（PS_ENDCAP_FLAT）、方的（PS_ENDCAP_SQUARE，两头各伸出半个笔宽）
+/// 每一段画成一个四边形，照多边形的规矩在整数点上取样（[`crate::region::Region::polygons`]，真 Windows 的 `Window/extpen_draw_flat`、
+/// `square`）；有虚线的每一截各画一个（两头的样子每截都有，`geometric_dash`）。两头圆的（默认）照 [`wide`]。
+/// 拐角先不接（每段各画各的），记在困难地图里
+pub fn geometric(plot: &mut Plot, points: &[(i32, i32)], pen: &Pen) {
+    let cap = pen.style & 0xf00;
+    if cap != PS_ENDCAP_FLAT && cap != PS_ENDCAP_SQUARE {
+        wide(plot, points, pen);
+        return;
+    }
+    let half = f64::from(pen.thickness()) / 2.0;
+    let dashes = pen.dashes();
+    let mut walked = 0.0f64;
+    for pair in points.windows(2) {
+        let (a, b) = ((f64::from(pair[0].0), f64::from(pair[0].1)), (f64::from(pair[1].0), f64::from(pair[1].1)));
+        let length = ((b.0 - a.0).powi(2) + (b.1 - a.1).powi(2)).sqrt();
+        if length == 0.0 {
+            continue;
+        }
+        let along = |t: f64| (a.0 + (b.0 - a.0) * t / length, a.1 + (b.1 - a.1) * t / length);
+        let mut pieces: Vec<(f64, f64)> = Vec::new();
+        match &dashes {
+            None => pieces.push((0.0, length)),
+            Some(d) => {
+                let period: f64 = d.iter().map(|&v| f64::from(v)).sum();
+                let mut t = 0.0;
+                while t < length {
+                    // 节拍里走到哪了：从 walked + t 起这一截还剩多长、画不画
+                    let mut at = (walked + t) % period;
+                    let mut on = true;
+                    let mut left = 0.0;
+                    for (i, &v) in d.iter().enumerate() {
+                        if at < f64::from(v) {
+                            on = i % 2 == 0;
+                            left = f64::from(v) - at;
+                            break;
+                        }
+                        at -= f64::from(v);
+                    }
+                    let end = (t + left.max(1e-9)).min(length);
+                    if on {
+                        pieces.push((t, end));
+                    }
+                    t = end;
+                }
+            }
+        }
+        walked += length;
+        let (ux, uy) = ((b.0 - a.0) / length, (b.1 - a.1) / length);
+        let (nx, ny) = (-uy * half, ux * half);
+        for (t0, t1) in pieces {
+            let (mut p, mut q) = (along(t0), along(t1));
+            if cap == PS_ENDCAP_SQUARE {
+                p = (p.0 - ux * half, p.1 - uy * half);
+                q = (q.0 + ux * half, q.1 + uy * half);
+            }
+            let quad = [(p.0 + nx, p.1 + ny), (q.0 + nx, q.1 + ny), (q.0 - nx, q.1 - ny), (p.0 - nx, p.1 - ny)];
+            fill_convex(plot, &quad, pen.pixel);
+        }
+    }
+}
+
+/// 填一个凸多边形（小数坐标）：在整数点上取样，每行 [左, 右) 里的点，上边那行算、下边那行不算
+fn fill_convex(plot: &mut Plot, corners: &[(f64, f64)], pixel: u32) {
+    const E: f64 = 1e-9;
+    let top = corners.iter().map(|c| c.1).fold(f64::INFINITY, f64::min);
+    let bottom = corners.iter().map(|c| c.1).fold(f64::NEG_INFINITY, f64::max);
+    let clip = plot.clip_dc();
+    let first = ((top - E).ceil() as i64).max(i64::from(clip.top));
+    let last = ((bottom - E).ceil() as i64).min(i64::from(clip.bottom));
+    for y in first..last {
+        let yf = y as f64;
+        let mut xs: Vec<f64> = Vec::new();
+        for (i, &(x0, y0)) in corners.iter().enumerate() {
+            let (x1, y1) = corners[(i + 1) % corners.len()];
+            let (lo, hi) = if y0 < y1 { ((x0, y0), (x1, y1)) } else { ((x1, y1), (x0, y0)) };
+            if lo.1 == hi.1 || yf < lo.1 - E || yf >= hi.1 - E {
+                continue;
+            }
+            xs.push(lo.0 + (yf - lo.1) * (hi.0 - lo.0) / (hi.1 - lo.1));
+        }
+        if xs.len() < 2 {
+            continue;
+        }
+        let l = xs.iter().copied().fold(f64::INFINITY, f64::min);
+        let r = xs.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+        let (l, r) = ((l - E).ceil() as i32, (r - E).ceil() as i32);
+        if r > l {
+            plot.fill(Rect { left: l, top: y as i32, right: r, bottom: y as i32 + 1 }, pixel);
+        }
+    }
 }
 
 /// 粗线：一条折线 `points` 连着画（两头和拐角是圆的，盖住的点只画一次）。长度是零的一段不画；整条都是一点的画一个圆点
@@ -588,7 +731,7 @@ mod tests {
     }
 
     fn black(style: u32, width: i32) -> Pen {
-        Pen { style, width, pixel: pixel(0) }
+        Pen::new(style, width, pixel(0))
     }
 
     #[test]

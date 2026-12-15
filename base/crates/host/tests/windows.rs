@@ -106,6 +106,23 @@ const SET_CURSOR_POS: u32 = 0xb4;
 const GET_CURSOR_POS: u32 = 0xb5;
 const DESTROY_CURSOR: u32 = 0xb6;
 const DRAW_ICON: u32 = 0xb7;
+const RECT_RGN: u32 = 0xb8;
+const COMBINE_RGN: u32 = 0xb9;
+const RGN_BOX: u32 = 0xba;
+const OFFSET_RGN: u32 = 0xbb;
+const REGION_DATA: u32 = 0xbc;
+const FILL_RGN: u32 = 0xbd;
+const SELECT_CLIP: u32 = 0xbe;
+const INTERSECT_CLIP: u32 = 0xbf;
+const EXCLUDE_CLIP: u32 = 0xc0;
+const CLIP_BOX: u32 = 0xc1;
+const RANDOM_RGN: u32 = 0xc2;
+const SAVE_DC: u32 = 0xc3;
+const RESTORE_DC: u32 = 0xc4;
+const XFORM: u32 = 0xc5;
+const PT_VISIBLE: u32 = 0xc6;
+const SET_CAPTURE: u32 = 0xc7;
+const RELEASE_CAPTURE: u32 = 0xc8;
 const NOT_IMPLEMENTED: u32 = 0xC000_0002;
 
 const WS_OVERLAPPEDWINDOW: u64 = 0x00CF_0000;
@@ -399,6 +416,23 @@ fn names() -> std::collections::BTreeMap<u32, String> {
         (GET_CURSOR_POS, "NtUserGetCursorPos"),
         (DESTROY_CURSOR, "NtUserDestroyCursor"),
         (DRAW_ICON, "NtUserDrawIconEx"),
+        (RECT_RGN, "NtGdiCreateRectRgn"),
+        (COMBINE_RGN, "NtGdiCombineRgn"),
+        (RGN_BOX, "NtGdiGetRgnBox"),
+        (OFFSET_RGN, "NtGdiOffsetRgn"),
+        (REGION_DATA, "NtGdiGetRegionData"),
+        (FILL_RGN, "NtGdiFillRgn"),
+        (SELECT_CLIP, "NtGdiExtSelectClipRgn"),
+        (INTERSECT_CLIP, "NtGdiIntersectClipRect"),
+        (EXCLUDE_CLIP, "NtGdiExcludeClipRect"),
+        (CLIP_BOX, "NtGdiGetAppClipBox"),
+        (RANDOM_RGN, "NtGdiGetRandomRgn"),
+        (SAVE_DC, "NtGdiSaveDC"),
+        (RESTORE_DC, "NtGdiRestoreDC"),
+        (XFORM, "NtGdiComputeXformCoefficients"),
+        (PT_VISIBLE, "NtGdiPtVisible"),
+        (SET_CAPTURE, "NtUserSetCapture"),
+        (RELEASE_CAPTURE, "NtUserReleaseCapture"),
     ]
     .into_iter()
     .map(|(n, s)| (n, s.to_string()))
@@ -2161,4 +2195,114 @@ fn cursors_follow_windows() {
     assert_eq!(ask(DESTROY_CURSOR, &[cursor, 0]), 1);
     assert_eq!(error_after(DESTROY_CURSOR, &[cursor, 0]), (0, ERROR_INVALID_CURSOR_HANDLE));
     assert_eq!(error_after(SET_CURSOR, &[cursor]), (0, ERROR_INVALID_CURSOR_HANDLE));
+}
+
+/// 区域和裁剪（ADR 0289）：区域对象合起来、DC 只画在裁剪区域里（几个矩形的也是）、存起来再恢复、视口原点、鼠标捕获
+#[test]
+fn regions_and_clipping_follow_windows() {
+    const PATCOPY: u64 = 0x00F0_0021;
+    const RGN_AND: u64 = 1;
+    const RGN_OR: u64 = 2;
+    const RGN_DIFF: u64 = 4;
+    const RGN_COPY: u64 = 5;
+    let _serial = one_at_a_time();
+    reset_answers();
+    let probe = Probe::new();
+    probe.calls.place_gdi().unwrap();
+    let ask = |n: u32, a: &[u64]| probe.ask(n, a);
+    let rgn = |l: i32, t: i32, r: i32, b: i32| {
+        u64::from(ask(RECT_RGN, &[l as u32 as u64, t as u32 as u64, r as u32 as u64, b as u32 as u64]))
+    };
+    let rects = |h: u64| -> Vec<[i32; 4]> {
+        let need = ask(REGION_DATA, &[h, 0, 0]) as usize;
+        let mut data = vec![0u8; need];
+        assert_eq!(ask(REGION_DATA, &[h, need as u64, data.as_mut_ptr() as u64]) as usize, need);
+        let word = |at: usize| i32::from_le_bytes(data[at..at + 4].try_into().unwrap());
+        assert_eq!((word(0), word(4)), (32, 1), "头 32 个字节、RDH_RECTANGLES");
+        (0..word(8) as usize)
+            .map(|i| [word(32 + i * 16), word(36 + i * 16), word(40 + i * 16), word(44 + i * 16)])
+            .collect()
+    };
+
+    // 区域对象：反的矩形换过来；两块并起来按带排
+    let a = rgn(6, 3, 0, 0);
+    let mut b = [0u8; 16];
+    assert_eq!(ask(RGN_BOX, &[a, b.as_mut_ptr() as u64]), 2, "SIMPLEREGION");
+    assert_eq!(rects(a), [[0, 0, 6, 3]]);
+    let c = rgn(3, 3, 9, 9);
+    let out = rgn(0, 0, 0, 0);
+    assert_eq!(ask(COMBINE_RGN, &[out, a, c, RGN_OR]), 3, "COMPLEXREGION");
+    assert_eq!(rects(out), [[0, 0, 6, 3], [3, 3, 9, 9]]);
+    assert_eq!(ask(COMBINE_RGN, &[out, a, c, RGN_AND]), 1, "NULLREGION：只是挨着");
+    assert_eq!(ask(COMBINE_RGN, &[out, a, c, 9]), 0, "认不得的合法");
+    assert_eq!(ask(OFFSET_RGN, &[a, 10, 20]), 2);
+    assert_eq!(rects(a), [[10, 20, 16, 23]]);
+
+    // 内存 DC：裁到挖了洞的区域，填整块，洞里不动
+    let wdc = u64::from(ask(GET_DC, &[0, 0, 0]));
+    let m = u64::from(ask(COMPATIBLE_DC, &[wdc]));
+    let bitmap = u64::from(ask(COMPATIBLE_BITMAP, &[wdc, 16, 8]));
+    ask(SELECT_BITMAP, &[m, bitmap]);
+    let brush = u64::from(ask(SOLID_BRUSH, &[0x00_00ff, 0]));
+    ask(SELECT_BRUSH, &[m, brush]);
+    let frame = rgn(0, 0, 9, 6);
+    let hole = rgn(3, 2, 6, 4);
+    assert_eq!(ask(COMBINE_RGN, &[frame, frame, hole, RGN_DIFF]), 3);
+    assert_eq!(ask(SELECT_CLIP, &[m, frame, RGN_COPY]), 3);
+    let mut box_ = [0u8; 16];
+    assert_eq!(ask(CLIP_BOX, &[m, box_.as_mut_ptr() as u64]), 3);
+    assert_eq!(&box_[..], &[0, 0, 0, 0, 0, 0, 0, 0, 9, 0, 0, 0, 6, 0, 0, 0][..]);
+    assert_eq!(ask(PAT_BLT, &[m, 0, 0, 16, 8, PATCOPY]), 1);
+    let row =
+        |y: u64| -> String { (0..10).map(|x| if ask(GET_PIXEL, &[m, x, y]) == 0xff { '#' } else { '.' }).collect() };
+    assert_eq!(
+        [row(0), row(2), row(3), row(5), row(6)],
+        ["#########.", "###...###.", "###...###.", "#########.", ".........."]
+    );
+
+    // GetClipRgn 拷一份出来；存起来、换成别的、恢复
+    let copy = rgn(0, 0, 0, 0);
+    assert_eq!(ask(RANDOM_RGN, &[m, copy, 1]), 1);
+    assert_eq!(rects(copy).len(), 4);
+    assert_eq!(ask(SAVE_DC, &[m]), 1);
+    // 真 Windows 的 IntersectClipRect 交出来是一个矩形也答 COMPLEXREGION（Window/clip_intersect_simple_after_hole）
+    assert_eq!(ask(INTERSECT_CLIP, &[m, 0, 0, 2, 2]), 3, "洞外那块和 (0,0,2,2) 交起来是一个矩形，答的还是 3");
+    assert_eq!(ask(CLIP_BOX, &[m, box_.as_mut_ptr() as u64]), 2, "真能画的那块是一个矩形");
+    assert_eq!(ask(RESTORE_DC, &[m, (-1i64) as u64]), 1);
+    assert_eq!(ask(CLIP_BOX, &[m, box_.as_mut_ptr() as u64]), 3, "恢复回挖洞的");
+    assert_eq!(ask(RESTORE_DC, &[m, (-1i64) as u64]), 0, "没有存着的了");
+    assert_eq!(ask(SELECT_CLIP, &[m, 0, RGN_COPY]), 2, "去掉裁剪：整张位图");
+    assert_eq!(ask(RANDOM_RGN, &[m, copy, 1]), 0, "没有裁剪区域");
+    assert_eq!(ask(SELECT_CLIP, &[m, 0, RGN_AND]), 0, "区域是 0 的只能 RGN_COPY");
+    // 真 Windows 的 ExcludeClipRect 剩一个矩形也答 COMPLEXREGION（Window/clip_exclude_band），去光了答 NULLREGION
+    assert_eq!(ask(EXCLUDE_CLIP, &[m, 0, 0, 16, 4]), 3);
+    assert_eq!(ask(CLIP_BOX, &[m, box_.as_mut_ptr() as u64]), 2, "剩下的是一个矩形");
+    assert_eq!(ask(PT_VISIBLE, &[m, 0, 3]), 0);
+    assert_eq!(ask(PT_VISIBLE, &[m, 0, 4]), 1);
+    ask(SELECT_CLIP, &[m, 0, RGN_COPY]);
+
+    // 视口原点：gdi32 写 DC 属性再叫底座重算；画的地方跟着挪
+    let attr = probe.calls.dc_attr_of(m).unwrap();
+    // 安全：底座给 DC 属性的地方在程序内存里，VPORT_ORG 是两个 i32
+    unsafe { ((attr + wine::dc_attr::VPORT_ORG as u64) as *mut [i32; 2]).write([4, 2]) };
+    assert_eq!(ask(XFORM, &[m]), 1);
+    let white = u64::from(ask(SOLID_BRUSH, &[0xff_ffff, 0]));
+    ask(SELECT_BRUSH, &[m, white]);
+    assert_eq!(ask(PAT_BLT, &[m, 0, 0, 1, 1, PATCOPY]), 1);
+    // 安全：同上
+    unsafe { ((attr + wine::dc_attr::VPORT_ORG as u64) as *mut [i32; 2]).write([0, 0]) };
+    ask(XFORM, &[m]);
+    assert_eq!(ask(GET_PIXEL, &[m, 4, 2]), 0xff_ffff, "(0,0) 画到了 (4,2)");
+
+    // 鼠标捕获：答原来的，GetCapture 照着答
+    let hwnd = probe.create(WS_OVERLAPPEDWINDOW, [100, 100, 320, 240], 0);
+    assert_eq!(ask(SET_CAPTURE, &[u64::from(hwnd)]), 0);
+    assert_eq!(ask(THREAD_STATE, &[u64::from(wine::THREAD_STATE_CAPTURE_WINDOW)]), hwnd);
+    assert_eq!(ask(SET_CAPTURE, &[u64::from(hwnd)]), hwnd);
+    assert_eq!(ask(RELEASE_CAPTURE, &[]), 1);
+    assert_eq!(ask(THREAD_STATE, &[u64::from(wine::THREAD_STATE_CAPTURE_WINDOW)]), 0);
+    for h in [a, c, out, frame, hole, copy] {
+        assert_eq!(ask(DELETE_OBJECT, &[h]), 1);
+    }
+    assert_eq!(ask(RGN_BOX, &[a, b.as_mut_ptr() as u64]), 0, "删了");
 }

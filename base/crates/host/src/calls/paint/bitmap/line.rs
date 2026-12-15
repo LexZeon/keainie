@@ -12,6 +12,8 @@ use super::*;
 /// Wine 的 NtGdiPolyPolyDraw 第五个参数（ntgdi.h 的枚举，从 1 起）
 const POLY_POLYLINE: u32 = 2;
 const POLYLINE_TO: u32 = 5;
+/// 建区域（CreatePolygonRgn、CreatePolyPolygonRgn）：第一个参数不是 DC，是 ALTERNATE（1）、WINDING（2）
+const POLY_POLYGON_RGN: u32 = 6;
 /// 一次最多画多少点、多少条（再多答失败，免得一次要几个 GB）
 const MOST_POINTS: u64 = 1 << 24;
 
@@ -33,8 +35,16 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         match found? {
             GdiObject::Pen { style, width, color } => {
                 let color = if is_dc_pen { self.attr_color(dc, crate::wine::dc_attr::PEN_COLOR) } else { color };
-                Some(Pen { style, width, pixel: pixel(color) })
+                Some(Pen::new(style, width, pixel(color)))
             }
+            // ExtCreatePen 的（ADR 0289）：画刷只用颜色（阴影线、图案的画刷先当实心的）
+            GdiObject::ExtPen(e) => Some(Pen {
+                style: e.style,
+                width: e.width as i32,
+                pixel: pixel(e.color),
+                user: e.entries,
+                user_count: e.count as usize,
+            }),
             _ => None,
         }
     }
@@ -98,14 +108,19 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if plot.spans().is_empty() && plot.soft().is_empty() {
             return;
         }
+        // 区域裁剪（ADR 0289）：区域外的点不动
+        let mask = self.mask_of_dc(dc);
+        let keep = |x: i32, y: i32| mask.as_ref().is_none_or(|m| m.contains(x, y));
         match target {
             Target::Dib(dib) => {
                 let mut line = Vec::new();
                 for span in plot.spans() {
                     let one = Rect { left: span.left, top: span.y, right: span.right, bottom: span.y + 1 };
                     self.dib_read(&dib, one, &mut line);
-                    for p in &mut line {
-                        *p = plot.mix(*p, span.pixel);
+                    for (i, p) in line.iter_mut().enumerate() {
+                        if keep(span.left + i as i32, span.y) {
+                            *p = plot.mix(*p, span.pixel);
+                        }
                     }
                     self.dib_write(&dib, one, &mut line);
                 }
@@ -122,15 +137,17 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                     self.dib_read(&dib, row, &mut line);
                     for (span, cover) in group {
                         let from = (span.left - left) as usize;
-                        for p in &mut line[from..from + (span.right - span.left) as usize] {
-                            *p = plot.paint(*p, span.pixel, *cover);
+                        for (i, p) in line[from..from + (span.right - span.left) as usize].iter_mut().enumerate() {
+                            if keep(span.left + i as i32, y) {
+                                *p = plot.paint(*p, span.pixel, *cover);
+                            }
                         }
                     }
                     self.dib_write(&dib, row, &mut line);
                     i += same;
                 }
             }
-            _ => self.edit(target, r, |s, _| plot.apply(s)),
+            _ => self.edit_clipped(dc, target, r, |s, _| plot.apply(s)),
         }
         if let Target::Canvas(top) = target {
             if !dc.painting {
@@ -163,6 +180,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if pen.is_null() || points.len() < 2 {
             return;
         }
+        if pen.geometric() && (pen.thickness() > 1 || pen.style & 0xf00 != pen_line::PS_ENDCAP_ROUND) {
+            self.stroke(dc, Self::reach_of(points, pen.thickness()), |plot| pen_line::geometric(plot, points, &pen));
+            return;
+        }
         if pen.thickness() > 1 {
             self.stroke(dc, Self::reach_of(points, pen.thickness()), |plot| pen_line::wide(plot, points, &pen));
             return;
@@ -183,6 +204,32 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     pub(crate) fn create_pen(&self, a: &Arguments) -> Status {
         let pen = GdiObject::Pen { style: a.get(0) as u32, width: a.get(1) as u32 as i32, color: a.get(2) as u32 };
         Status(self.add_object(pen).unwrap_or(0))
+    }
+
+    /// `NtGdiExtCreatePen(样式, 宽, 画刷样式, 颜色, 阴影线, DIB, 几段, 段长, DIB 大小, 老样子, 画刷)`（文档「ExtCreatePen」）：
+    /// 收不收照 [`base_nt::gdi::ext_pen`]，不收答 0、错误码 87；PS_NULL 的答库存的空笔（GetObjectType 是 OBJ_PEN，
+    /// 真 Windows 的 `Window/extpen_null`）
+    pub(crate) fn create_ext_pen(&self, a: &Arguments) -> Status {
+        const NULL_PEN: u32 = 8;
+        let (style, width, brush_style, color, hatch) =
+            (a.get(0) as u32, a.get(1) as u32, a.get(2) as u32, a.get(3) as u32, a.get(4));
+        let count = (a.get(6) as u32).min(17) as usize;
+        let mut entries = vec![0u8; count * 4];
+        if count > 0 && !self.memory.read(a.get(7), &mut entries) {
+            self.set_last_error(87);
+            return Status(0);
+        }
+        let entries: Vec<u32> = entries.as_chunks::<4>().0.iter().map(|c| u32::from_le_bytes(*c)).collect();
+        let entries = if a.get(6) as u32 > 16 { vec![0; 17] } else { entries };
+        let Some(pen) = base_nt::gdi::ext_pen(style, width, brush_style, color, hatch, &entries) else {
+            self.set_last_error(87);
+            return Status(0);
+        };
+        if style & base_nt::gdi::PS_STYLE_MASK == pen_line::PS_NULL {
+            let gdi = self.gdi.lock().unwrap_or_else(PoisonError::into_inner);
+            return Status(gdi.as_ref().map_or(0, |t| Self::stock_handle(t, NULL_PEN)));
+        }
+        Status(self.add_object(GdiObject::ExtPen(pen)).unwrap_or(0))
     }
 
     /// `NtGdiMoveTo(DC, x, y, 以前的位置)`（文档「MoveToEx」）：换当前位置，以前的写进第四个参数（给了的话）；
@@ -226,8 +273,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 折线每条至少 2 点、不动当前位置；PolylineTo 从当前位置起、当前位置挪到最后一点，0 点答 1。
     /// 多边形、贝塞尔还没做；认不得的 DC、读不到的答 0
     pub(crate) fn poly_poly_draw(&self, a: &Arguments) -> Status {
-        let Some(dc) = self.find_dc(a.get(0)) else { return Status(0) };
         let (function, polys) = (a.get(4) as u32, a.get(3));
+        if function == POLY_POLYGON_RGN {
+            return self.polygon_region(a);
+        }
+        let Some(dc) = self.find_dc(a.get(0)) else { return Status(0) };
         if function != POLY_POLYLINE && function != POLYLINE_TO {
             self.not_done("NtGdiPolyPolyDraw", function, Some("多边形、贝塞尔"));
             return Status(0);
@@ -263,6 +313,37 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             at += c as usize;
         }
         Status(1)
+    }
+
+    /// 多边形区域（文档「CreatePolygonRgn」「CreatePolyPolygonRgn」，[`base_nt::region::Region::polygons`]）：答新区域；
+    /// 模式不是 ALTERNATE、WINDING 的，一个多边形不到两个点的答 0
+    fn polygon_region(&self, a: &Arguments) -> Status {
+        const ALTERNATE: u64 = 1;
+        const WINDING: u64 = 2;
+        let (mode, polys) = (a.get(0), a.get(3));
+        if (mode != ALTERNATE && mode != WINDING) || polys == 0 || polys > MOST_POINTS {
+            return Status(0);
+        }
+        let mut counts = vec![0u8; polys as usize * 4];
+        if !self.memory.read(a.get(2), &mut counts) {
+            return Status(0);
+        }
+        let counts: Vec<usize> = counts.as_chunks::<4>().0.iter().map(|c| u32::from_le_bytes(*c) as usize).collect();
+        let total: usize = counts.iter().sum();
+        if total as u64 > MOST_POINTS || counts.iter().any(|&c| c < 2) {
+            return Status(0);
+        }
+        let Some(points) = self.read_points(a.get(1), total as u64) else { return Status(0) };
+        let mut at = 0;
+        let shapes: Vec<&[(i32, i32)]> = counts
+            .iter()
+            .map(|&c| {
+                let shape = &points[at..at + c];
+                at += c;
+                shape
+            })
+            .collect();
+        Status(self.make_region(base_nt::region::Region::polygons(&shapes, mode == WINDING)).unwrap_or(0))
     }
 
     /// `NtGdiRectangle(DC, 左, 上, 右, 下)`（文档「Rectangle」）：反着给的摆正；宽或高是 0 的什么也不画。

@@ -78,14 +78,14 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     /// 放进 GDI 对象表，答句柄；表还没放、满了答 None
-    fn add_object(&self, object: GdiObject) -> Option<u32> {
+    pub(super) fn add_object(&self, object: GdiObject) -> Option<u32> {
         let (handle, (at, entry)) = self.gdi.lock().unwrap_or_else(PoisonError::into_inner).as_mut()?.add(object, 0)?;
         self.memory.write(at, &entry);
         Some(handle)
     }
 
     /// 表里这个句柄的对象和完整句柄
-    fn object_of(&self, handle: u32) -> Option<(GdiObject, u32)> {
+    pub(super) fn object_of(&self, handle: u32) -> Option<(GdiObject, u32)> {
         let gdi = self.gdi.lock().unwrap_or_else(PoisonError::into_inner);
         let table = gdi.as_ref()?;
         let object = table.find(handle)?;
@@ -110,6 +110,19 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// DC 画在哪：哪块像素、DC 坐标的 (0, 0) 在那块像素的哪里、能画的那块（像素坐标）。屏幕 DC（还没有桌面的画面）、
     /// 窗口没了答 None
     pub(super) fn pixels_of(&self, dc: &Dc) -> Option<(Target, (i32, i32), Rect)> {
+        let (target, device, bounds) = self.base_pixels(dc)?;
+        let (bounds, _) = self.clip_target(dc, device, bounds);
+        Some((target, (device.0.wrapping_add(dc.shift.0), device.1.wrapping_add(dc.shift.1)), bounds))
+    }
+
+    /// 拷贝的来源：裁剪不管（文档「BitBlt」只裁目标），原点照挪
+    pub(super) fn source_pixels_of(&self, dc: &Dc) -> Option<(Target, (i32, i32), Rect)> {
+        let (target, device, bounds) = self.base_pixels(dc)?;
+        Some((target, (device.0.wrapping_add(dc.shift.0), device.1.wrapping_add(dc.shift.1)), bounds))
+    }
+
+    /// 画在哪：设备坐标到那块像素的偏移、能画的那块（裁剪、原点都还没算）
+    pub(super) fn base_pixels(&self, dc: &Dc) -> Option<(Target, (i32, i32), Rect)> {
         if dc.memory {
             let (target, bounds) = self.bitmap_target(dc.bitmap)?;
             return Some((target, (0, 0), bounds));
@@ -157,7 +170,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     /// 在那块像素的 `r` 上画（`f` 拿到画面和 `r` 在画面里的位置）
-    fn edit(&self, target: Target, r: Rect, f: impl FnOnce(&mut Surface, Rect)) {
+    pub(super) fn edit(&self, target: Target, r: Rect, f: impl FnOnce(&mut Surface, Rect)) {
         match target {
             Target::Canvas(top) => {
                 let Some(client) = self.windows.with(u64::from(top), |w| w.client) else { return };
@@ -255,7 +268,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if is_empty(&r) {
             return true;
         }
-        self.edit(target, r, f);
+        self.edit_clipped(dc, target, r, f);
         if let Target::Canvas(top) = target {
             if !dc.painting {
                 self.present(top);
@@ -440,14 +453,19 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 答原来选着的
     pub(crate) fn select_bitmap(&self, a: &Arguments) -> Status {
         let Some(dc) = self.find_dc(a.get(0)) else { return Status(0) };
+        Status(self.select_bitmap_into(&dc, a.get(1) as u32))
+    }
+
+    /// 位图选进内存 DC，答以前选着的；不是内存 DC、不是位图、选在别的 DC 里答 0
+    pub(super) fn select_bitmap_into(&self, dc: &Dc, bitmap: u32) -> u32 {
         if !dc.memory {
-            return Status(0);
+            return 0;
         }
-        let Some((GdiObject::Bitmap { width, height, .. }, full)) = self.object_of(a.get(1) as u32) else {
-            return Status(0);
+        let Some((GdiObject::Bitmap { width, height, .. }, full)) = self.object_of(bitmap) else {
+            return 0;
         };
         if full == dc.bitmap {
-            return Status(full);
+            return full;
         }
         let here = dc.handle & 0xffff;
         let stock = full & crate::wine::GDI_STOCK_FLAG != 0;
@@ -456,7 +474,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             if !stock {
                 let held = bitmaps.entry(full & 0xffff).or_insert_with(|| Held { surface: None, selected: None });
                 if held.selected.is_some_and(|s| s != here) {
-                    return Status(0);
+                    return 0;
                 }
                 held.selected = Some(here);
             }
@@ -471,7 +489,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
         let visible = Rect { left: 0, top: 0, right: width, bottom: height };
         self.memory.write(dc.attr + crate::wine::dc_attr::VIS_RECT as u64, &rect_bytes(&visible));
-        Status(dc.bitmap)
+        dc.bitmap
     }
 
     /// 内存 DC 放掉时，它选着的位图不再算选着
@@ -570,7 +588,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     ) {
         source.clear();
         if let Some((src, x_src, y_src)) = src {
-            let Some((from, (sx, sy), from_bounds)) = self.pixels_of(&src) else { return };
+            let Some((from, (sx, sy), from_bounds)) = self.source_pixels_of(&src) else { return };
             // 来源那块在目标坐标里差多少
             let (shift_x, shift_y) = (x_src + sx - r.left, y_src + sy - r.top);
             r = intersect(&intersect(&r, &bounds), &offset(&from_bounds, -shift_x, -shift_y));
@@ -586,7 +604,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             }
         }
         let pattern = if uses_pattern(rop) { self.brush_color(dst.brush, Some(dst)).map_or(0, pixel) } else { 0 };
-        self.edit(target, r, |s, at| {
+        self.edit_clipped(dst, target, r, |s, at| {
             s.blt(at, source, pattern, rop);
         });
         if let Target::Canvas(top) = target {

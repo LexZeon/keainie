@@ -91,6 +91,9 @@ pub const ONE_PARAM_GET_SYS_COLOR: u32 = 6;
 /// `NtUserCallOneParam` 的 GetSysColorBrush（参数是 COLOR_ 的号，答的是画刷的句柄，超范围的答 0）
 pub const ONE_PARAM_GET_SYS_COLOR_BRUSH: u32 = 7;
 
+/// `NtUserCallOneParam` 的 GetSysColorPen（参数是 COLOR_ 的号，答的是画笔的句柄，超范围的答 0）
+pub const ONE_PARAM_GET_SYS_COLOR_PEN: u32 = 8;
+
 /// `NtUserCallOneParam` 的 GetSystemMetrics（参数是 SM_ 的号，答的是值本身）
 pub const ONE_PARAM_GET_SYSTEM_METRICS: u32 = 9;
 
@@ -363,6 +366,7 @@ pub const CALL_HWND_PARAM_MONITOR_FROM_WINDOW: u32 = 22;
 /// `NtUserGetThreadState` 的种类（`include/ntuser.h` 的 `USERTHREADSTATECLASS`，user32 的 GetFocus、GetActiveWindow 用前两个）
 pub const THREAD_STATE_FOCUS_WINDOW: u32 = 0;
 pub const THREAD_STATE_ACTIVE_WINDOW: u32 = 1;
+pub const THREAD_STATE_CAPTURE_WINDOW: u32 = 2;
 pub const THREAD_STATE_IS_FOREGROUND: u32 = 10;
 
 /// `NtUserCreateWindowEx` 的 17 个参数（`include/ntuser.h`、`dlls/user32/win.c` 怎么调，ADR 0230）：
@@ -425,7 +429,7 @@ pub const DEFAULT_BITMAP_STOCK: u32 = 20;
 pub const GDI_STOCK_FLAG: u32 = 0x0080_0000;
 
 /// GetObjectType 的类型 ↔ 表里的 ExtType（`include/ntgdi.h` 的 NTGDI_OBJ_* 右移 16 位；gdi32 的 GetObjectType 照这个换）
-pub const GDI_TYPES: [(u32, u8); 8] = [
+pub const GDI_TYPES: [(u32, u8); 9] = [
     (base_nt::gdi::OBJ_PEN, 0x30),
     (base_nt::gdi::OBJ_BRUSH, 0x10),
     (base_nt::gdi::OBJ_PAL, 0x08),
@@ -435,6 +439,8 @@ pub const GDI_TYPES: [(u32, u8); 8] = [
     (base_nt::gdi::OBJ_REGION, 0x04),
     // 内存 DC：Wine 自己加的 NTGDI_OBJ_MEMDC（gdi32 的 GetObjectType 照它答 OBJ_MEMDC，ADR 0281）
     (base_nt::gdi::OBJ_MEMDC, 0x41),
+    // ExtCreatePen 的笔：Wine 的 NTGDI_OBJ_EXTPEN（0x500000 的 ExtType 0x50），gdi32 的 GetObjectType 照它答 OBJ_EXTPEN
+    (base_nt::gdi::OBJ_EXTPEN, 0x50),
 ];
 
 /// 表里一项的 UserPointer 在第几个字节（`GDI_HANDLE_ENTRY`；gdi32 的 get_dc_attr 照它找 DC_ATTR）
@@ -457,6 +463,7 @@ pub mod dc_dword {
 pub mod dc_attr {
     pub const SIZE: usize = 192;
     pub const HDC: usize = 0;
+    pub const SAVE_LEVEL: usize = 8;
     pub const BACKGROUND_COLOR: usize = 12;
     pub const BRUSH_COLOR: usize = 16;
     pub const PEN_COLOR: usize = 20;
@@ -472,7 +479,9 @@ pub mod dc_attr {
     pub const MAP_MODE: usize = 60;
     pub const VIS_RECT: usize = 72;
     pub const MITER_LIMIT: usize = 88;
+    pub const WND_ORG: usize = 100;
     pub const WND_EXT: usize = 108;
+    pub const VPORT_ORG: usize = 116;
     pub const VPORT_EXT: usize = 124;
     pub const VIRTUAL_RES: usize = 132;
     pub const VIRTUAL_SIZE: usize = 140;
@@ -662,6 +671,7 @@ mod tests {
     #[test]
     fn one_param_names_follow_the_header() {
         assert_eq!(one_param(ONE_PARAM_GET_SYSTEM_METRICS), Some("GetSystemMetrics"));
+        assert_eq!(one_param(ONE_PARAM_GET_SYS_COLOR_PEN), Some("GetSysColorPen"));
         assert_eq!(one_param(ONE_PARAM_GET_SYS_COLOR), Some("GetSysColor"));
         assert_eq!(one_param(0), Some("CreateCursorIcon"));
         assert_eq!(one_param(16), None);

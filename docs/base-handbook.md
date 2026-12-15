@@ -610,10 +610,17 @@
     文件名 `shared-table-2-326`），`NtOpenEvent`、`NtOpenMutant`、`NtOpenSemaphore`，叫醒别的进程用公开的 `os_sync_wake_by_address_all`（SHARED），
     每个进程一条看守线程；有名字的 section 的内存放 `named-sections/<号>`。拥有者被杀：槽锁没了就当放弃，下一个拿到答 0x80。`Named/` 30 道全对（以前 0），老题 `CreateProcess/after_exit`、`inherit_off` 也对了；
     整卷 2046 / 2107 → 2078 / 2137、按调用 62 / 72 → 63 / 73，别的分数不变。
-    **下一轮是这一组第二轮**：区域和裁剪（`CreateRectRgn`、`ExtSelectClipRgn`、`IntersectClipRect`、`GetRandomRgn`）、`ExtCreatePen`、`GetSysColorPen`、`SetCapture`，
-    把出错框画出来读回对一遍；第一条命令先看窗口题还没做的清单（整轮检查输出文件夹里的 `window.todo`）：
-    `grep -n "Rgn\|ClipRect\|ExtCreatePen\|SetCapture" $S/r340/window.todo | head -30`。
-    这一组第三轮：Mac 输入题加一条「出错框有字、点确定关掉」当过关线的另一半；之后一轮主线（搬 `install.rs`）。
+    **区域和裁剪**（[ADR 0289](adr/0289-regions-and-clipping.md)，新一组底座第二轮）：先出题 `w_region.h`（窗口题，键 `rgn_*`、`clip_*`、`update_rgn_*`、
+    `capture_*`、`extpen_*`、`edge_*`）推两版：第一版 158 道，有几道一行 printf 里两个会改错误码的调用（mingw 从右往左算参数）；第二版分开取、加坐标上限、
+    `ExtCreateRegion` 头不对的六种、椭圆 26 种、圆角矩形 17 种、`IntersectClipRect` 答几的五种，202 道。看出来的怪规矩：`IntersectClipRect` 一律答 3，
+    `ExcludeClipRect` 去光答 1 别的答 3；`CreateRectRgn` 坐标 28 位；`ExtCreateRegion` 坏的答 0 不设错误码；`RectInRegion` 把矩形摆正写回去；
+    `RestoreDC` 坏的设 87；椭圆不是真椭圆。纯算法 `base_nt::region`（分带、合起来、方块缩的框、多边形两种填法、圆角矩形），要画的地方改成区域，
+    `ExtPen` 和几何笔；宿主 `calls/paint/clip.rs`（区域对象、DC 的裁剪、`SaveDC`、`RestoreDC`、原点），画图都经「被裁的目标」，`SetCapture`、`ReleaseCapture`。
+    新的 202 道对 187：椭圆 12 道差一格（试了三条路，先用调过的椭圆，43 种对 31）、`MM_ANISOTROPIC` 1 道、user32 画的勾和叉 2 道，都记进困难地图。
+    窗口 508 / 614 → 695 / 816，别的分数不变。
+    **下一轮是这一组第三轮**：Mac 输入题加一条「出错框有字、点确定关掉」当过关线的另一半；第一条命令先看 Mac 输入题现在的脚本和窗口：
+    `grep -n "msgbox\|MessageBox\|picture\|click" tools/nt-answers/macinput.c tools/nt-answers/macinput.sh | head -30`。
+    之后一轮主线（搬 `install.rs` 的 37 句）。
     字的后续：中文找别的字体时的宽（拟合）、`GetCharWidth`、`GetCharABCWidths`、`GetGlyphIndices`、`EnumFontFamiliesEx`、`NtGdiOpenDCW`。
     画的后续（之后的底座轮挑）：HALFTONE 的滤波（Codex T-300 探路）、粗线的确切几点、多边形和椭圆、8 位 DIB 的调色板（DIB_PAL_COLORS、CreatePalette）、图案画刷、
     屏幕 DC 的画面、DIB 不拷直接上屏、程序声明 DPI 感知、按显示器刷新合并上屏（顾问③后半，等量出主线程跟不上再做）。
@@ -781,6 +788,9 @@
 
 | 难点 | 卡在哪 | 排除了什么 | 下一步 |
 |---|---|---|---|
+| 椭圆、圆角矩形区域不是真椭圆（2026-12-15，ADR 0289） | `Window/rgn_ellipse_*`、`rgn_roundrect_*` 43 种：比同样大的椭圆削得多（`(0,0,24,18)` 第一行只有 3 点），有的行左右差一格（`(0,0,10,10)` 第 1 行是 1..6），圆角 `(12,8)` 每行缩 5、2、1、1 | 排除真椭圆在像素中心或整数点取样（`(0,0,10,10)` 的第 1、0 行要求的半径互相矛盾）、Bezier 折线再按多边形填（最好 9 / 27）、Zingl 的整数椭圆（6 / 12）；现在用半轴少 0.8、圆心往里挪 0.4 的椭圆，31 / 43 | 把 43 种每行的左右边界列成表，试「整数中点算法、左右两边各自取整」和「八边形加取样」两族，Python 搜参数；对上了换掉 `Region::round_rect` |
+| `MM_ANISOTROPIC` 的缩放（2026-12-15，ADR 0289） | `Window/clip_scaled`：SetMapMode 后裁剪、LPtoDP 要缩放，底座只认原点（`NtGdiGetAndSetDCDword` 子号 524296 还没接） | — | 先出题问 SetMapMode、SetWindowExtEx、SetViewportExtEx 以后 LPtoDP、GetClipBox、画出来的样子，再把 `compute_xform` 从原点换成整个变换 |
+| user32 画的勾和叉（2026-12-15，ADR 0289） | `Window/edge_frame_check`、`edge_frame_close`：真 Windows 用 Marlett 字形画勾和叉，借来的 user32 用线画、还带抗锯齿的灰 | 排除改系统调用的答案（是 user32 在程序那一侧画的）；不能打包 Marlett（LEGAL） | 先数真程序用不用 `DrawFrameControl` 的勾和叉；要改就照答案的点自己画那几个形状，给 Wine 的 user32 打补丁 |
 | 系统光标是 Wine 的资源（2026-12-15，ADR 0287） | `Window/cursor_shape_*`、`cursor_sys_*`：形状、热点和 Windows 的不一样（箭头、帮助、禁止三个正好一样）；pin、person 借来的 user32 没有，IDC_SIZE、IDC_ICON Windows 答 NULL 我们有；LR_SHARED 要 48 的 Windows 给同一个、我们给新的（user32 在程序那一侧先挑大小再问）；不带 LR_SHARED 装系统光标 Windows 失败、我们成；`LoadImage(user32.dll, 32512, LR_SHARED)` Windows 和系统箭头不是同一个，借来的 user32 把 NULL 模块当 user32.dll 分不出来 | 排除「宿主改答案去凑」：大小、模块是 user32 在程序那一侧定的；排除打包 Windows 的光标文件（LEGAL） | 题里已打每个点的样子：照答案自己画一套光标资源（自己的文件、MIT）放进运行时；装法的几处给 Wine 的 user32 打补丁（`patches/wine`），先数游戏里用不用得到 |
 | 跨进程的光标状态（2026-12-15，ADR 0287） | `Window/cursor_clip_child_exit`、`cursor_clip_child_take`：子进程关住光标、前台换过去、子进程退出，底座的状态各进程一份 | ~~子进程要的 `NtOpenEvent` 没有~~（ADR 0288 做了，有名字的事件几个进程共用） | 关住的那块、前台在哪个进程放进 ADR 0244 那张共用的表（和以后的跨进程消息一起想） |
 | 拥有互斥体的进程被 kill -9，等着的最晚 100 毫秒才发现（2026-12-15，ADR 0288） | 进程没了靠槽的 OFD 锁没了看出来，没人去叫醒等着的；看守线程开着共用的互斥体时每 100 毫秒醒一次再看 | 排除「一直每几毫秒醒一次」（闲着也费电）；`Named/xp_abandoned_*` 是先等子进程结束再看，答案对 | 表里记每个槽的 Mac 进程号，看守线程再用 kqueue 的 EVFILT_PROC NOTE_EXIT 等拥有者的进程，没了马上叫醒 |
@@ -977,6 +987,11 @@
   ③ 改了：题拷自己改 exe 头开子进程并排比、上层功能先写同一条线程的小程序照「还没做」清单补、跟机器走的状态不进题、碰真光标的经一个开关。下次看：一轮推几版题（目标两版以内）。
 - 有名字的对象跨进程那一轮（ADR 0288）：改了共用表的样子却没换文件名，本机上一次跑留下的长短不对的表让底座悄悄只管自己（跨进程全错、什么也不说）。
   改成文件名里带页数（`shared-table-2-326`）；推题前先看新题的前缀会不会撞上「单题和整卷要一样」那一步（`NtCreateEvent/` 撞了，多推了一版），新题一律用这一批自己的前缀。
+- 区域和裁剪那一轮（ADR 0289）：第一版题有几道一行 printf 里放了两个会改错误码的调用，mingw 从右往左算参数，`GetLastError()` 拿到的是另一个的，多推了一版。
+  改成：**题里 printf 的参数不放有副作用的调用**，先存进变量再打；提交说明照上一轮拆成一行一百多字（Python 3.9 读太长的一行中文会报错）。
+  拟合不出来的算法（椭圆）一条路试过三次就停：先用调过参数的近似、把对上几种写进测试，答案全进表，剩下的进困难地图。
+  量前后时几纳秒的系统调用项动了 8～10%、这一轮又没碰那几条路：**先做排布对照**（改以前的代码只多塞一项什么都不做的名字，三个底座交替跑那几项），
+  落在对照的范围里就是排布噪声，写进 ADR，不退回；超出了再找原因。
 
 ## 每轮规矩
 - 每轮开头先看上一次推送的 CI：`gh run list -b main -L 3`，ci、smoke 红的先修再干新活（顾问 2026-12-14：ci 红了 30 来个提交没人发现，ADR 0235「后来」）；没分到机器的由 `requeue.yml` 自动再排（ADR 0031「后来」），answers-probe 分支探题时的红不用管。

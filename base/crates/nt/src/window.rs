@@ -34,6 +34,8 @@ pub const WS_DISABLED: u32 = 0x0800_0000;
 /// 文档「Extended Window Styles」：点它也不激活，系统也不拿它当下一个活动窗口
 pub const WS_EX_NOACTIVATE: u32 = 0x0800_0000;
 pub const WS_CLIPSIBLINGS: u32 = 0x0400_0000;
+/// 文档「Window Styles」：画父窗口时不画到子窗口上
+pub const WS_CLIPCHILDREN: u32 = 0x0200_0000;
 pub const WS_MINIMIZE: u32 = 0x2000_0000;
 pub const WS_MAXIMIZE: u32 = 0x0100_0000;
 pub const WS_EX_WINDOWEDGE: u32 = 0x0000_0100;
@@ -682,11 +684,12 @@ impl Windows {
     }
 }
 
-/// 一条线程的活动窗口和键盘焦点；0 是没有
+/// 一条线程的活动窗口、键盘焦点、抓着鼠标的窗口（文档「SetCapture」，ADR 0289）；0 是没有
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct Focus {
     pub active: u32,
     pub focus: u32,
+    pub capture: u32,
 }
 
 #[derive(Default)]
@@ -735,6 +738,11 @@ impl Input {
         std::mem::replace(&mut self.lock().threads.entry(thread).or_default().focus, hwnd)
     }
 
+    /// 换 `thread` 抓着鼠标的窗口，答原来的
+    pub fn set_capture(&self, thread: u64, hwnd: u32) -> u32 {
+        std::mem::replace(&mut self.lock().threads.entry(thread).or_default().capture, hwnd)
+    }
+
     /// 窗口没了：前台、活动、焦点里是它的都清掉
     pub fn forget(&self, hwnd: u32) {
         let mut state = self.lock();
@@ -742,7 +750,7 @@ impl Input {
             state.foreground = 0;
         }
         for focus in state.threads.values_mut() {
-            for slot in [&mut focus.active, &mut focus.focus] {
+            for slot in [&mut focus.active, &mut focus.focus, &mut focus.capture] {
                 if *slot == hwnd {
                     *slot = 0;
                 }
@@ -950,11 +958,11 @@ mod tests {
         assert_eq!(input.set_active(1, 0x20), 0);
         assert_eq!(input.set_focus(1, 0x22), 0);
         assert_eq!(input.set_active(2, 0x24), 0);
-        assert_eq!(input.of(1), Focus { active: 0x20, focus: 0x22 });
-        assert_eq!(input.of(2), Focus { active: 0x24, focus: 0 });
+        assert_eq!(input.of(1), Focus { active: 0x20, focus: 0x22, capture: 0 });
+        assert_eq!(input.of(2), Focus { active: 0x24, focus: 0, capture: 0 });
         assert_eq!(input.of(3), Focus::default());
         input.forget(0x20);
-        assert_eq!((input.foreground(), input.of(1)), (0, Focus { active: 0, focus: 0x22 }));
+        assert_eq!((input.foreground(), input.of(1)), (0, Focus { active: 0, focus: 0x22, capture: 0 }));
     }
 
     #[test]

@@ -19,8 +19,8 @@ pub struct Table {
     objects: BTreeMap<u32, (u16, Object)>,
     /// 下一个空着的项（库存对象后面接着放）
     next: u32,
-    /// 系统颜色画刷：第几号 → 句柄（第一次要时放进表，之后一直是这个）
-    sys_brushes: BTreeMap<i32, u32>,
+    /// 系统颜色画刷、画笔：(是不是画笔, 第几号) → 句柄（第一次要时放进表，之后一直是这个）
+    sys_brushes: BTreeMap<(bool, i32), u32>,
     /// 放回来的项：第几项、上次用到第几代
     free: Vec<(u32, u8)>,
 }
@@ -104,10 +104,19 @@ impl Table {
 
     /// 第 `index` 号系统颜色的画刷：答句柄和要写的那一项（第一次要时才有）；超范围的、表满了的答 None
     pub fn sys_color_brush(&mut self, index: i32) -> Option<(u32, Option<Write>)> {
-        if let Some(&handle) = self.sys_brushes.get(&index) {
+        self.sys_color_object(false, index)
+    }
+
+    /// 第 `index` 号系统颜色的画笔（GetSysColorPen，ADR 0289），同 [`Table::sys_color_brush`]
+    pub fn sys_color_pen(&mut self, index: i32) -> Option<(u32, Option<Write>)> {
+        self.sys_color_object(true, index)
+    }
+
+    fn sys_color_object(&mut self, pen: bool, index: i32) -> Option<(u32, Option<Write>)> {
+        if let Some(&handle) = self.sys_brushes.get(&(pen, index)) {
             return Some((handle, None));
         }
-        let object = gdi::sys_color_brush(index)?;
+        let object = if pen { gdi::sys_color_pen(index)? } else { gdi::sys_color_brush(index)? };
         let slot = self.next;
         if u64::from(slot) >= wine::GDI_HANDLE_COUNT {
             return None;
@@ -115,7 +124,7 @@ impl Table {
         let write = self.put(slot, object, false)?;
         self.next += 1;
         let handle = wine::gdi_handle(slot, self.objects[&slot].0);
-        self.sys_brushes.insert(index, handle);
+        self.sys_brushes.insert((pen, index), handle);
         Some((handle, Some(write)))
     }
 }
