@@ -27,6 +27,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{bail, Context, Result};
 use keainie_core::macho;
+use keainie_core::runlog::fill;
 use keainie_core::{
     EnvConfig, Features, GraphicsBackend, Home, LaunchRequest, Runtime, RuntimeInfo, RuntimeKind, RuntimeManifest,
     SyncMode,
@@ -259,15 +260,66 @@ pub struct WineRuntime {
     info: RuntimeInfo,
     /// DXMT 默认放着色器缓存的地方（[`shader_cache::old_root`]）：环境第一次用自己的文件夹时从这里复制。测试里是假的
     shader_cache_old: Option<PathBuf>,
+    /// 给用户看的版本说明、启动时的提示用的字
+    words: Words,
+}
+
+/// 运行时给用户看的版本说明和启动时的提示（ADR 0213 第二十五轮）：keainie_wine 拿不到语言文件，
+/// 命令行按用户的语言取好了交给 [`discover_with`]、[`find_with`]。默认是中文原文，键是 `wine.version.*`、`wine.notice.*`
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Words {
+    /// %@ 是说明文件里的版本
+    pub version_unverified: String,
+    pub version_unknown_rosetta: String,
+    /// %@ 是说明文件里的版本
+    pub version_not_run: String,
+    pub version_unknown_not_run: String,
+    /// %@ 是跑 `wine --version` 出的错
+    pub version_unknown: String,
+    /// %@ 是环境名
+    pub gamepad_pending: String,
+    /// %1$@ 是环境名，%2$@ 是 Mac 上的文件夹，%3$@ 是盘符（一个字母）
+    pub drive_mapped: String,
+    /// %1$@ 是盘符（一个字母），%2$@ 是它原来指向的 Mac 文件夹
+    pub drive_reclaimed: String,
+    pub chromium_listed: String,
+    /// %@ 是程序旁边认出来的文件
+    pub chromium_files: String,
+    /// %1$@ 是程序名，%2$@ 是认出来的原因（上面两句之一），%3$@ 是加的参数
+    pub chromium_switch: String,
+}
+
+impl Default for Words {
+    fn default() -> Self {
+        let owned = |s: &str| s.to_string();
+        Self {
+            version_unverified: owned("%@（未运行验证：缺 Rosetta 2）"),
+            version_unknown_rosetta: owned("未知（缺 Rosetta 2）"),
+            version_not_run: owned("%@（没有运行它查）"),
+            version_unknown_not_run: owned("未知（没有运行它查）"),
+            version_unknown: owned("未知（%@）"),
+            gamepad_pending: owned("（环境 %@ 的手柄设置改好了，环境里还有程序在运行，等它们都退出、下次启动时生效）"),
+            drive_mapped: owned("（环境 %1$@ 里把 %2$@ 映射成 %3$@: 盘）"),
+            drive_reclaimed: owned("（盘符都用完了，收回了 %1$@: 盘：它原来指向的 %2$@ 已经不在了）"),
+            chromium_listed: owned(r"登记在 HKCU\Software\Keainie\InProcessGpu 里"),
+            chromium_files: owned("旁边有 %@"),
+            chromium_switch: owned("（%1$@ 是 Chromium 做的程序（%2$@），启动时加上 %3$@，不然窗口是黑的）"),
+        }
+    }
 }
 
 /// 找出所有 Wine 运行时，每个都跑一次 `wine --version`、查一遍能力。第二个返回值是没能加载的运行时和原因
 /// （不让一个坏掉的运行时挡住其他的）。只要一个运行时（启动程序、改环境）用 [`find`]。
 pub fn discover(home: &Home, rosetta: bool) -> (Vec<WineRuntime>, Vec<String>) {
+    discover_with(home, rosetta, &Words::default())
+}
+
+/// 同 [`discover`]，版本说明和启动时的提示照 `words` 说
+pub fn discover_with(home: &Home, rosetta: bool, words: &Words) -> (Vec<WineRuntime>, Vec<String>) {
     let (candidates, mut problems) = candidates(home);
     let mut found = Vec::new();
     for c in candidates {
-        match c.load(rosetta, true) {
+        match c.load(rosetta, true, words) {
             Ok(rt) => found.push(rt),
             Err(e) => problems.push(format!("{}：{e:#}", c.label)),
         }
@@ -279,6 +331,17 @@ pub fn discover(home: &Home, rosetta: bool) -> (Vec<WineRuntime>, Vec<String>) {
 /// 别的运行时只读说明文件、看入口程序是哪种 CPU 的；只有挑中的才查能力（ADR 0155）。
 /// `run_version` 为 false 时不跑 `wine --version`，版本照说明文件写：启动程序用不着版本号，跑一次要经过 Rosetta。
 pub fn find(home: &Home, rosetta: bool, wanted: Option<&str>, run_version: bool) -> (Option<WineRuntime>, Vec<String>) {
+    find_with(home, rosetta, wanted, run_version, &Words::default())
+}
+
+/// 同 [`find`]，版本说明和启动时的提示照 `words` 说
+pub fn find_with(
+    home: &Home,
+    rosetta: bool,
+    wanted: Option<&str>,
+    run_version: bool,
+    words: &Words,
+) -> (Option<WineRuntime>, Vec<String>) {
     let (candidates, mut problems) = candidates(home);
     let mut usable = Vec::new();
     for c in candidates {
@@ -295,8 +358,9 @@ pub fn find(home: &Home, rosetta: bool, wanted: Option<&str>, run_version: bool)
             usable.into_iter().nth(i)
         }
     };
-    let rt = chosen
-        .and_then(|c| c.load(rosetta, run_version).map_err(|e| problems.push(format!("{}：{e:#}", c.label))).ok());
+    let rt = chosen.and_then(|c| {
+        c.load(rosetta, run_version, words).map_err(|e| problems.push(format!("{}：{e:#}", c.label))).ok()
+    });
     (rt, problems)
 }
 
@@ -318,14 +382,14 @@ impl Candidate {
         Ok(macho::inspect(&self.entry).with_context(|| format!("读取 {} 失败", self.entry.display()))?.needs_rosetta())
     }
 
-    fn load(&self, rosetta: bool, run_version: bool) -> Result<WineRuntime> {
+    fn load(&self, rosetta: bool, run_version: bool, words: &Words) -> Result<WineRuntime> {
         WineRuntime::from_parts(
             &self.id,
             self.manifest_version.as_deref(),
             &self.entry,
             self.source.clone(),
-            rosetta,
-            run_version,
+            (rosetta, run_version),
+            words,
         )
     }
 }
@@ -401,8 +465,8 @@ impl WineRuntime {
         manifest_version: Option<&str>,
         entry: &Path,
         source: String,
-        rosetta: bool,
-        run_version: bool,
+        (rosetta, run_version): (bool, bool),
+        words: &Words,
     ) -> Result<Self> {
         if !entry.is_file() {
             bail!("找不到 Wine 程序 {}", entry.display());
@@ -412,12 +476,14 @@ impl WineRuntime {
         let version = if needs_rosetta && !rosetta {
             // 没有 Rosetta 跑不了它，只能信说明文件里的版本。
             manifest_version
-                .map(|v| format!("{v}（未运行验证：缺 Rosetta 2）"))
-                .unwrap_or_else(|| "未知（缺 Rosetta 2）".into())
+                .map(|v| fill(&words.version_unverified, &[v]))
+                .unwrap_or_else(|| fill(&words.version_unknown_rosetta, &[]))
         } else if !run_version {
-            manifest_version.map(|v| format!("{v}（没有运行它查）")).unwrap_or_else(|| "未知（没有运行它查）".into())
+            manifest_version
+                .map(|v| fill(&words.version_not_run, &[v]))
+                .unwrap_or_else(|| fill(&words.version_unknown_not_run, &[]))
         } else {
-            probe_version(entry).unwrap_or_else(|e| format!("未知（{e:#}）"))
+            probe_version(entry).unwrap_or_else(|e| fill(&words.version_unknown, &[&format!("{e:#}")]))
         };
         Ok(Self {
             info: RuntimeInfo {
@@ -431,6 +497,7 @@ impl WineRuntime {
                 features: features::probe(entry),
             },
             shader_cache_old: shader_cache::old_root(),
+            words: words.clone(),
         })
     }
 
@@ -581,7 +648,7 @@ impl WineRuntime {
 
     /// 运行日志的开头：时间、程序、参数（抹掉凭证）、设置、WINEDEBUG（B88，ADR 0088）。字按 `req.log_words`（ADR 0213 第十六轮）。
     fn log_header(&self, home: &Home, cfg: &EnvConfig, req: &LaunchRequest) -> String {
-        use keainie_core::runlog::{self, fill};
+        use keainie_core::runlog;
         let words = &req.log_words;
         let graphics = match self.resolve_graphics(home, cfg) {
             Ok(g) if g == cfg.graphics => g.id().to_string(),
@@ -800,7 +867,7 @@ impl Runtime for WineRuntime {
         let config = self.apply_config(home, cfg, &log_path)?;
         // 手柄的新设置写好了，但这次没重启会话（还有程序在用、等不到它空着）：说一声，不然以为已经生效了（Codex T-221）
         if pending {
-            eprintln!("（环境 {} 的手柄设置改好了，环境里还有程序在运行，等它们都退出、下次启动时生效）", cfg.name);
+            eprintln!("{}", fill(&self.words.gamepad_pending, &[&cfg.name]));
         }
         if restart {
             self.wait_idle(home, cfg, Duration::from_secs(15))
@@ -890,9 +957,10 @@ impl Runtime for WineRuntime {
         for f in folders {
             if let Some(mapped) = keainie_core::winpath::map_folder(&prefix, f)? {
                 let letter = mapped.letter;
-                eprintln!("（环境 {} 里把 {} 映射成 {letter}: 盘）", cfg.name, f.display());
+                let letter = letter.to_string();
+                eprintln!("{}", fill(&self.words.drive_mapped, &[&cfg.name, &f.display().to_string(), &letter]));
                 if let Some(gone) = mapped.reclaimed {
-                    eprintln!("（盘符都用完了，收回了 {letter}: 盘：它原来指向的 {} 已经不在了）", gone.display());
+                    eprintln!("{}", fill(&self.words.drive_reclaimed, &[&letter, &gone.display().to_string()]));
                 }
             }
         }
@@ -902,10 +970,10 @@ impl Runtime for WineRuntime {
             Some(why) => {
                 let name = req.program.rsplit(['\\', '/']).next().unwrap_or(&req.program);
                 let why = match why {
-                    chromium::Why::Listed => r"登记在 HKCU\Software\Keainie\InProcessGpu 里".to_string(),
-                    chromium::Why::Files(files) => format!("旁边有 {files}"),
+                    chromium::Why::Listed => fill(&self.words.chromium_listed, &[]),
+                    chromium::Why::Files(files) => fill(&self.words.chromium_files, &[files]),
                 };
-                eprintln!("（{name} 是 Chromium 做的程序（{why}），启动时加上 {}，不然窗口是黑的）", chromium::SWITCH);
+                eprintln!("{}", fill(&self.words.chromium_switch, &[name, &why, chromium::SWITCH]));
                 let mut args = vec![chromium::SWITCH.to_string()];
                 args.extend(req.args.iter().cloned());
                 with_switch = LaunchRequest { args, ..req.clone() };
@@ -1136,6 +1204,7 @@ mod tests {
                 features: Features::default(),
             },
             shader_cache_old: None,
+            words: Words::default(),
         }
     }
 
@@ -1544,8 +1613,8 @@ pwd
     #[test]
     fn missing_user_wine_is_reported() {
         let home = Home::at(std::env::temp_dir().join("keainie-wine-none"));
-        let rt =
-            WineRuntime::from_parts(USER_RUNTIME_ID, None, Path::new("/nonexistent/wine"), "user:x".into(), true, true);
+        let wine = Path::new("/nonexistent/wine");
+        let rt = WineRuntime::from_parts(USER_RUNTIME_ID, None, wine, "user:x".into(), (true, true), &Words::default());
         assert!(rt.is_err());
         let (found, _) = discover(&home, true);
         assert!(found.iter().all(|r| r.info().id == USER_RUNTIME_ID));
@@ -1593,6 +1662,20 @@ pwd
         // 没跑它：版本照说明文件写（跑了的话，假 wine 起不来，是「未知」）
         assert_eq!(intel.info().version, "v-intel（没有运行它查）");
         assert!(find(&home, true, Some("intel"), true).0.unwrap().info().version.starts_with("未知"));
+        // 版本说明照给的字说（ADR 0213 第二十五轮）：命令行按用户的语言取好了给
+        let english = Words {
+            version_not_run: "%@ (not run to check)".into(),
+            version_unknown: "unknown (%@)".into(),
+            ..Words::default()
+        };
+        let intel = find_with(&home, true, Some("intel"), false, &english).0.unwrap();
+        assert_eq!(intel.info().version, "v-intel (not run to check)");
+        assert_eq!(intel.words, english);
+        let (all, _) = discover_with(&home, true, &english);
+        assert!(all
+            .iter()
+            .filter(|r| r.info().id != USER_RUNTIME_ID)
+            .all(|r| r.info().version.starts_with("unknown (")));
         let (all, _) = discover(&home, true);
         // 列出运行时要真跑（假 wine 起不来，所以是「未知」）
         assert!(all.iter().filter(|r| r.info().id != USER_RUNTIME_ID).all(|r| r.info().version.starts_with("未知")));

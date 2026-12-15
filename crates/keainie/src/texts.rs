@@ -83,6 +83,42 @@ fn run_log_words(texts: &Texts) -> keainie_core::runlog::Words {
     }
 }
 
+/// 运行时的版本说明、启动时的提示，照这个进程的语言（ADR 0213 第二十五轮）：keainie_wine 拿不到语言文件，
+/// 取好了交给 `keainie_wine::discover_with`、`find_with`
+pub fn wine_words() -> keainie_wine::Words {
+    runtime_words(shared())
+}
+
+/// 从 `texts` 里取运行时的字，键是 `wine.version.*`、`wine.notice.*`
+fn runtime_words(texts: &Texts) -> keainie_wine::Words {
+    let say = |key: &str| texts.template(key).unwrap_or(key).to_string();
+    keainie_wine::Words {
+        version_unverified: say("wine.version.unverified"),
+        version_unknown_rosetta: say("wine.version.unknown_rosetta"),
+        version_not_run: say("wine.version.not_run"),
+        version_unknown_not_run: say("wine.version.unknown_not_run"),
+        version_unknown: say("wine.version.unknown"),
+        gamepad_pending: say("wine.notice.gamepad_pending"),
+        drive_mapped: say("wine.notice.drive_mapped"),
+        drive_reclaimed: say("wine.notice.drive_reclaimed"),
+        chromium_listed: say("wine.notice.chromium_listed"),
+        chromium_files: say("wine.notice.chromium_files"),
+        chromium_switch: say("wine.notice.chromium_switch"),
+    }
+}
+
+/// 运行时、组件的说明照用户的语言（键是 `wine.note.<id>`）；语言文件里没有这一项（新加的还没翻）就用代码里的中文
+pub fn pin_note(pin: &keainie_wine::pins::Pin) -> String {
+    pin_note_in(shared(), pin)
+}
+
+fn pin_note_in(texts: &Texts, pin: &keainie_wine::pins::Pin) -> String {
+    match texts.template(&format!("wine.note.{}", pin.id)) {
+        Some(t) => keainie_core::runlog::fill(t, &[]),
+        None => pin.note.to_string(),
+    }
+}
+
 /// 注册表预览用的字（ADR 0213 第十七轮）：keainie_core 拿不到语言文件，取好了交给 `regfile::preview_with`
 pub fn reg_words() -> keainie_core::regfile::Words {
     registry_words(shared())
@@ -1002,6 +1038,71 @@ mod tests {
             assert!(!en.starts_with("core."), "英文里没有这个键：{en}");
             assert_eq!(holes(zh), holes(en), "{zh} / {en}");
         }
+    }
+
+    /// 英文里不该有的字：汉字和中文标点
+    fn has_chinese(text: &str) -> bool {
+        text.chars().any(|c| ('\u{4e00}'..='\u{9fff}').contains(&c) || "，。：；（）、".contains(c))
+    }
+
+    #[test]
+    fn runtime_words_in_both_languages() {
+        // 运行时的版本说明、启动时的提示（ADR 0213 第二十五轮）：中文和 keainie_wine 里的原文一字不差；英文里没有中文，占位符一样
+        use keainie_wine::Words;
+        let words = |language: &str| runtime_words(&Texts::make(bundled(), BTreeMap::new(), &[language.to_string()]));
+        assert_eq!(words("zh-Hans"), Words::default());
+        let (zh, en) = (Words::default(), words("en"));
+        let pairs = [
+            (&zh.version_unverified, &en.version_unverified),
+            (&zh.version_unknown_rosetta, &en.version_unknown_rosetta),
+            (&zh.version_not_run, &en.version_not_run),
+            (&zh.version_unknown_not_run, &en.version_unknown_not_run),
+            (&zh.version_unknown, &en.version_unknown),
+            (&zh.gamepad_pending, &en.gamepad_pending),
+            (&zh.drive_mapped, &en.drive_mapped),
+            (&zh.drive_reclaimed, &en.drive_reclaimed),
+            (&zh.chromium_listed, &en.chromium_listed),
+            (&zh.chromium_files, &en.chromium_files),
+            (&zh.chromium_switch, &en.chromium_switch),
+        ];
+        for (zh, en) in pairs {
+            assert!(!has_chinese(en), "英文里还有中文：{en}");
+            assert!(!en.starts_with("wine."), "英文里没有这个键：{en}");
+            for mark in ["%@", "%1$@", "%2$@", "%3$@"] {
+                assert_eq!(zh.matches(mark).count(), en.matches(mark).count(), "{zh} / {en}");
+            }
+        }
+        let fill = keainie_core::runlog::fill;
+        assert_eq!(
+            fill(&en.drive_mapped, &["k7", "/Volumes/CD", "D"]),
+            "(In environment k7, /Volumes/CD is mapped to drive D:)"
+        );
+        assert_eq!(fill(&en.chromium_listed, &[]), r"listed in HKCU\Software\Keainie\InProcessGpu");
+        assert_eq!(fill(&zh.chromium_listed, &[]), r"登记在 HKCU\Software\Keainie\InProcessGpu 里");
+        assert_eq!(fill(&en.version_not_run, &["wine-11.0"]), "wine-11.0 (not run to check)");
+    }
+
+    #[test]
+    fn runtime_and_component_notes_in_both_languages() {
+        // runtime available、component available 的说明（ADR 0213 第二十五轮）：每一项两份语言文件里都有，
+        // 中文和代码里的一字不差（新加一个运行时忘了写进语言文件，这里抓得住）；英文里没有中文
+        let texts = |language: &str| Texts::make(bundled(), BTreeMap::new(), &[language.to_string()]);
+        let (zh, en) = (texts("zh-Hans"), texts("en"));
+        let pins = keainie_wine::pins::PINS.iter().chain(keainie_wine::components::COMPONENTS);
+        let mut n = 0;
+        for pin in pins {
+            let key = format!("wine.note.{}", pin.id);
+            assert_eq!(zh.template(&key), Some(pin.note), "{key}");
+            let english = en.template(&key).unwrap_or_else(|| panic!("英文里没有 {key}"));
+            assert!(!has_chinese(english) && !english.trim().is_empty(), "{key}：{english}");
+            assert_eq!(pin_note_in(&en, pin), english);
+            assert_eq!(pin_note_in(&zh, pin), pin.note);
+            n += 1;
+        }
+        assert!(n >= 12, "{n}");
+        // 语言文件里还没有的（新加的还没翻）照代码里的中文
+        let fresh = keainie_wine::pins::Pin { id: "new-pin", note: "新的", ..keainie_wine::pins::PINS[0] };
+        assert_eq!(pin_note_in(&en, &fresh), "新的");
     }
 
     #[test]

@@ -11,7 +11,7 @@ pub fn run(home: &Home) -> Report {
     let mut host = HostInfo::probe(home.root());
     // 显卡只在这里查（约 0.45 秒），--json 的 host.gpu 给测试报告比较不同芯片用（B67）
     host.gpu = keainie_core::host::probe_gpu();
-    let (runtimes, problems) = keainie_wine::discover(home, host.rosetta);
+    let (runtimes, problems) = keainie_wine::discover_with(home, host.rosetta, &crate::texts::wine_words());
     report(home, host, runtimes.iter().map(|r| r.info()), &problems, keainie_core::display::main_display_scale)
 }
 

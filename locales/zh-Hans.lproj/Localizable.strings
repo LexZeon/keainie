@@ -1016,6 +1016,39 @@
 "core.runlog.shader_cache_copied" = "（这个环境的着色器缓存以后放在环境自己的文件夹里，系统清缓存时不会被清掉：从原来的位置复制了 %1$@ 个程序攒下的 %2$@ 条，原来的没动）";
 /* 着色器缓存没复制成：%@ 是技术细节（英文） */
 "core.runlog.shader_cache_failed" = "（原来的着色器缓存这次没复制成（%@），照旧放在原来的位置，下次启动再试）";
+/* 运行时的版本说明（keainie_wine，ADR 0213 第二十五轮）：%@ 是说明文件里的版本 */
+"wine.version.unverified" = "%@（未运行验证：缺 Rosetta 2）";
+"wine.version.unknown_rosetta" = "未知（缺 Rosetta 2）";
+/* %@ 是说明文件里的版本 */
+"wine.version.not_run" = "%@（没有运行它查）";
+"wine.version.unknown_not_run" = "未知（没有运行它查）";
+/* %@ 是跑 wine --version 出的错（英文） */
+"wine.version.unknown" = "未知（%@）";
+/* 启动时的提示（keainie_wine）：%@ 是环境名 */
+"wine.notice.gamepad_pending" = "（环境 %@ 的手柄设置改好了，环境里还有程序在运行，等它们都退出、下次启动时生效）";
+/* 1 是环境名，2 是 Mac 上的文件夹，3 是盘符（一个字母） */
+"wine.notice.drive_mapped" = "（环境 %1$@ 里把 %2$@ 映射成 %3$@: 盘）";
+/* 1 是盘符（一个字母），2 是它原来指向的 Mac 文件夹 */
+"wine.notice.drive_reclaimed" = "（盘符都用完了，收回了 %1$@: 盘：它原来指向的 %2$@ 已经不在了）";
+/* 认出是 Chromium 程序的两种原因，填进下面那句的 %2$@ */
+"wine.notice.chromium_listed" = "登记在 HKCU\\Software\\Keainie\\InProcessGpu 里";
+/* %@ 是程序旁边认出来的文件 */
+"wine.notice.chromium_files" = "旁边有 %@";
+/* 1 是程序名，2 是认出来的原因，3 是加的参数 */
+"wine.notice.chromium_switch" = "（%1$@ 是 Chromium 做的程序（%2$@），启动时加上 %3$@，不然窗口是黑的）";
+/* runtime available、component available 里每一项的说明，键是它的 id */
+"wine.note.wine-stable-11.0_1" = "Wine 稳定版";
+"wine.note.wine-devel-11.23" = "Wine 开发版：更新，对新游戏可能更好，未经长期验证";
+"wine.note.keainie-wine-cx26.3.0-k1" = "Keainie Wine：从 CrossOver 26.3.0 的 LGPL 源码自建（基于 Wine 11.0），支持 DXMT（D3D10/11 → Metal）和 msync";
+"wine.note.keainie-wine-cx26.3.0-k2" = "Keainie Wine：从 CrossOver 26.3.0 的 LGPL 源码自建（基于 Wine 11.0），支持 DXMT（D3D10/11 → Metal）和 msync；32 位部分用 SSE 做浮点（老游戏常用的 d3dx9、msvcrt 数学函数快几十到几百倍）";
+"wine.note.keainie-wine-cx26.3.0-k3" = "Keainie Wine：从 CrossOver 26.3.0 的 LGPL 源码自建（基于 Wine 11.0），支持 DXMT（D3D10/11 → Metal）和 msync；32 位部分用 SSE 做浮点；带 winegstreamer（装上 GStreamer 组件后能放游戏里的视频）";
+"wine.note.keainie-wine-cx26.3.0-k4" = "Keainie Wine：从 CrossOver 26.3.0 的 LGPL 源码自建（基于 Wine 11.0），支持 DXMT（D3D10/11 → Metal）和 msync；32 位部分用 SSE 做浮点；带 winegstreamer；Steam 等 Chromium 做界面的程序窗口不再是黑的";
+"wine.note.keainie-wine-cx26.3.0-k5" = "Keainie Wine：从 CrossOver 26.3.0 的 LGPL 源码自建（基于 Wine 11.0），支持 DXMT（D3D10/11 → Metal）和 msync；32 位部分用 SSE 做浮点；带 winegstreamer；Chromium 程序窗口不黑；有 Windows 任务栏、可以按环境设 Windows 用户名、简单的 D3D12 程序能跑（图形后端用 wined3d）";
+"wine.note.keainie-wine-cx26.3.0-k6" = "Keainie Wine：从 CrossOver 26.3.0 的 LGPL 源码自建（基于 Wine 11.0），在 k5 的基础上：Chromium 程序按 exe 旁边的特征文件认，命令行里有 \" -- \" 时也不黑屏；带上游 Wine 移植来的 23 个内核接口（驱动用；还残留 CrossOver 字样，k7 去掉）";
+"wine.note.keainie-wine-cx26.3.0-k7" = "Keainie Wine：从 CrossOver 26.3.0 的 LGPL 源码自建（基于 Wine 11.0），在 k6 的基础上：看得见的地方不再有 CrossOver 字样；驱动查内核模块列表时拿到真实的列表，能取到进程和线程的令牌对象";
+"wine.note.keainie-dxmt-v0.81-k1" = "DXMT：D3D10/11 直接翻译到 Metal（LGPL-2.1），Keainie 版（官方源码加补丁）";
+"wine.note.dxmt-v0.81" = "DXMT：D3D10/11 直接翻译到 Metal（LGPL-2.1），官方版（窗口里有帧延迟的 bug，见 patches/dxmt/）";
+"wine.note.gstreamer-1.28.9" = "GStreamer：音视频解码（LGPL），游戏的过场动画、视频要它；官方 macOS 安装包，解开后只留要用的部分（约 180 MB），不装进系统";
 /* 注册表预览（keainie_core::regfile，ADR 0213 第十七轮）：要特别提醒的改动，一类一句 */
 "core.regfile.warning.autorun" = "开机自动运行：环境每次启动时会自动运行某个程序";
 "core.regfile.warning.debugger" = "改程序启动时挂的调试器：常被恶意软件用来劫持别的程序";

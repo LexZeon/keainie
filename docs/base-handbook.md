@@ -553,8 +553,11 @@
     光栅操作照文档的三元表一次做全 256 种（`base_nt::paint::ternary`），单色存黑白里近的，单色彩色互拷照 DC 的文字、背景颜色（`NtGdiGetAndSetDCDword` 也做了）。
     新功能先量了一次真负载：1080p DIB 整块 BitBlt 第一版 17.7 毫秒，慢在程序内存的安全拷贝一个字节一个字节；改成一次 32 个字节以后 1.4 毫秒，普通系统调用前后 7 轮 0.90～1.02。
     窗口 380 / 405 → 395 / 421（新对 15 道，没有新错，还没做的调用 9 → 8 种；对不上的 `memdc_delete_dc` 是 DeleteObject 给 DC，借来的 gdi32 当 DeleteDC，分不出），Mac 输入 61 → 62 / 62（DIB 写像素、BitBlt 上屏、从 Mac 窗口读回），别的分数不变。
-    **下一轮：主线**。屏幕解锁的话先做 B119 激活那条路的实测（`~/.keainie/build/b119/ab.sh before|after <次数>`），再 B95、B107、B96；没解锁按 BACKLOG.md 往下挑。
-    第一条命令：`sed -n 1,40p BACKLOG.md`。
+    **主线轮：运行时的说明和启动提示照用户的语言**（[ADR 0213](adr/0213-ui-text-in-replaceable-language-files.md) 第二十五轮，B116）：屏幕还锁着，B119 实测做不了。
+    `runtime available`、`component available` 的说明（12 项）、运行时的版本说明（5 句）、启动时的提示（6 句）搬进语言文件，`keainie_wine::Words` 由命令行交进去；
+    新工具 `tools/locale-move/left.py` 数还剩几句写死的中文：95 句，都是装运行时、组件和准备环境出错的话。底座分数不变（这一轮没动底座）。
+    **下一轮：新一组底座第二轮**，画的后续里挑最常用的一样：Codex 交了 T-298（缩放拷贝题稿）就做 StretchBlt、StretchDIBits；没交就自己出题（`w_stretch.h`）。
+    第一条命令：`ls ~/Desktop/codex-沟通桥/研究成果/Codex/成品/ | tail -3`。之后两轮底座，再一轮主线（屏幕解锁先做 B119 实测，没解锁接着搬装运行时和组件出错的话，先跑 `left.py`）。
     画的后续（之后的底座轮挑）：StretchBlt、StretchDIBits、SetDIBitsToDevice、GetDIBits（Codex T-298 题稿，`w_stretch.h`）、16、8 位 DIB 和调色板、图案画刷、画线、文字、
     屏幕 DC 的画面、DIB 不拷直接上屏、程序声明 DPI 感知、按显示器刷新合并上屏（顾问③后半，等量出主线程跟不上再做）。
     同一组以后：SendMessage 给别的线程的窗口（要先出题）、非客户区的命中测试和 WM_NCLBUTTONDOWN、光标的样子、WM_SYSCOMMAND 别的命令；
@@ -870,6 +873,8 @@
   ③ 改了：第二、三版的题和底座实现同时跑、探路行查认不出的值、每个探路步骤有自己的时限、Mac 那一侧每多一样能力 Mac 输入题多一条能读回结果的命令。
 - 2026-12-15（内存 DC 轮，ADR 0281，新一组第一轮）：题里有先后的调用先存进变量再打（C 不管 printf 参数谁先算，第一版 mingw 先算了后面的 GetPixel，读出来的意思是反的）；
   新做的功能先拿真负载量一次（这一轮 1080p BitBlt 量出 17.7 毫秒，找到的是所有系统调用都走的安全拷贝一个字节一个字节，改完别的调用也快了 0～10%）。
+- 2026-12-15（多语言轮，主线，ADR 0213 第二十五轮）：BACKLOG 那一行的「下一步」好几轮没改，照它找了半天才发现早做完了；
+  改成数出来的：`tools/locale-move/left.py` 一条命令看还剩哪些文件几句，BACKLOG 只写「用它数」和下一块是什么。
 
 ## 每轮规矩
 - 每轮开头先看上一次推送的 CI：`gh run list -b main -L 3`，ci、smoke 红的先修再干新活（顾问 2026-12-14：ci 红了 30 来个提交没人发现，ADR 0235「后来」）；没分到机器的由 `requeue.yml` 自动再排（ADR 0031「后来」），answers-probe 分支探题时的红不用管。

@@ -470,7 +470,7 @@ pub fn run(home: &Home, out: Option<PathBuf>, explain: bool) -> Result<(PathBuf,
 
 fn runtimes(home: &Home) -> String {
     let host = keainie_core::HostInfo::probe(home.root());
-    let (rts, problems) = keainie_wine::discover(home, host.rosetta);
+    let (rts, problems) = keainie_wine::discover_with(home, host.rosetta, &crate::texts::wine_words());
     let mut s = String::new();
     if rts.is_empty() {
         s.push_str(&tr!("diagnose.no_runtimes"));

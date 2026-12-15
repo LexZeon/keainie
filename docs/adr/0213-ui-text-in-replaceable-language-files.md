@@ -290,3 +290,17 @@
   - `move.py` 只给源文件时自己去桥上找列了它的表（以前把 .rs 当表读、什么都不说就退出 0）；表里一行「搬」都没有时说出来；
     数还剩几句时，中文已经在语言文件里、只是换了键名的单独列出来（`regfile.rs` 的 6 句是 `core.regfile.error.*`，运行日志的结尾是 `cli.action.log.footer`），
     这样才看得出 T-270 真的搬完了——第二十三轮记的「只剩 pe.rs」碰巧是对的，但以前的数法会说 regfile.rs 还剩 6 个、runlog.rs 还剩 1 个。
+- 2026-12-15 第二十五轮（主线轮）：**运行时给用户看的说明和启动时的提示搬了**（`wine.version.*`、`wine.notice.*`、`wine.note.<id>`，23 句）。
+  T-270 的表管的是 `keainie_core`，`keainie_wine` 一直没人数；这一轮先搬平常用的时候就看得到的，不是出错的那些：
+  - `runtime available`、`component available` 每一项的说明（9 个运行时、3 个组件）：键是 `wine.note.<id>`，命令行打印时照用户的语言取
+    （`texts::pin_note`），语言文件里还没有的（新加了一个运行时、还没翻）用代码里的中文。`--json` 里的 `note` 照旧是代码里的中文（给机器读的不走语言文件，第 4 条）。
+  - 运行时的版本说明（「未运行验证：缺 Rosetta 2」「没有运行它查」「未知（…）」5 句），`runtime list` 和 App 读的 `--json` 里都是这一栏，人看的，跟着语言走；
+    App 只读 `features`，不解析版本。启动时的提示（手柄设置下次生效、把文件夹映射成盘、收回盘符、认出 Chromium 程序加参数 6 句）。
+  - 怎么交进去：`keainie_wine::Words`（默认中文原文），命令行用 `discover_with`、`find_with` 交进去，运行时带着它（调用处只有 4 个，照 env.rs 那样传字，
+    不用 ADR 0260 的带类型出错）。
+  - 先写测试：两份语言文件里每个运行时、组件都有说明，中文和代码里的一字不差（新加一个忘了写进语言文件抓得住），英文里没有中文；
+    运行时的字中文和 `Words::default()` 一样、英文占位符个数一样；`find_with` 给英文的字，版本说明就是英文。
+  - 从命令行实际跑：`KEAINIE_LANGUAGE=en keainie component available` 说 `DXMT: translates D3D10/11 straight to Metal …`，中文和以前一字不差（临时的 `KEAINIE_HOME`）。
+  - 新工具 `tools/locale-move/left.py`：数 `crates/` 里还写死的中文（不数测试、注释、`Words` 的中文原文、运行时表的 `note`，定好了各种语言一样的记号单独列），
+    以后每个主线轮先跑它。现在还剩 95 句：装运行时和组件出错（`install.rs` 37、`components.rs` 14、`gstreamer.rs` 10）、准备环境和启动出错（`lib.rs` 32）、
+    `keainie_core::runtime` 2。下一个主线轮搬装运行时和组件那一块，调用的地方多的照 ADR 0260 让出错带类型。

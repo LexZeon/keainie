@@ -161,7 +161,7 @@ fn real_main() -> Result<ExitCode> {
         }
         ["runtime", "list"] => {
             let host = keainie_core::HostInfo::probe(home.root());
-            let (rts, problems) = keainie_wine::discover(&home, host.rosetta);
+            let (rts, problems) = keainie_wine::discover_with(&home, host.rosetta, &texts::wine_words());
             if json {
                 let infos: Vec<_> = rts.iter().map(|r| r.info()).collect();
                 println!(
@@ -228,7 +228,7 @@ fn real_main() -> Result<ExitCode> {
                     } else {
                         String::new()
                     };
-                    println!("{}{default}  {} MB  {}", p.id, p.size_bytes >> 20, p.note);
+                    println!("{}{default}  {} MB  {}", p.id, p.size_bytes >> 20, texts::pin_note(p));
                 }
             }
             Ok(ExitCode::SUCCESS)
@@ -275,7 +275,7 @@ fn real_main() -> Result<ExitCode> {
                     } else {
                         String::new()
                     };
-                    println!("{}{mark}  {} MB  {}", p.id, p.size_bytes >> 20, p.note);
+                    println!("{}{mark}  {} MB  {}", p.id, p.size_bytes >> 20, texts::pin_note(p));
                 }
             }
             Ok(ExitCode::SUCCESS)
@@ -915,7 +915,7 @@ fn pick_runtime(home: &Home, wanted: Option<&str>) -> Result<keainie_wine::WineR
 /// 同上，`run_version` 为 true 时跑一次 `wine --version`：换运行时要比新旧版本。
 fn pick_runtime_with(home: &Home, wanted: Option<&str>, run_version: bool) -> Result<keainie_wine::WineRuntime> {
     let rosetta = keainie_core::host::rosetta_installed();
-    let (found, problems) = keainie_wine::find(home, rosetta, wanted, run_version);
+    let (found, problems) = keainie_wine::find_with(home, rosetta, wanted, run_version, &texts::wine_words());
     found.with_context(|| {
         let why = if problems.is_empty() {
             String::new()
