@@ -68,7 +68,7 @@ mod tests {
     use super::*;
 
     fn key(message: u32, vk: u64) -> Message {
-        Message { hwnd: 0x10020, message, wparam: vk, lparam: 0x0039_0001, time: 77 }
+        Message { hwnd: 0x10020, message, wparam: vk, lparam: 0x0039_0001, time: 77, pt: (0, 0) }
     }
 
     /// 小游戏题：空格键换成 WM_CHAR 32，窗口、lParam、时间原样
@@ -78,7 +78,7 @@ mod tests {
         assert!(answer);
         assert_eq!(
             posted,
-            Some(Message { hwnd: 0x10020, message: WM_CHAR, wparam: 32, lparam: 0x0039_0001, time: 77 })
+            Some(Message { hwnd: 0x10020, message: WM_CHAR, wparam: 32, lparam: 0x0039_0001, time: 77, pt: (0, 0) })
         );
     }
 

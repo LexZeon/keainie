@@ -164,6 +164,11 @@ ran=$(date +%s)
     if [ -n "$P" ] && [ -f "$P/whole.tsv" ] && [ -f "$W/whole.tsv" ]; then
         echo "-- 和上一轮比（${P}）--"
         python3 -I "$here/diff.py" "$P/whole.tsv" "$W/whole.tsv" "$repo/tools/nt-answers/windows"
+        # 窗口题也逐题比（ADR 0271）：显示器个数、屏幕大小这些跟着这台 Mac 此刻接的显示器变，多对、多错先看是不是它
+        if [ -f "$P/window.out" ] && [ -f "$W/window.out" ]; then
+            echo "窗口题："
+            python3 -I "$here/diff.py" "$P/window.out" "$W/window.out" "$repo/tools/nt-answers/window"
+        fi
     fi
 } | tee "$W/score.txt"
 

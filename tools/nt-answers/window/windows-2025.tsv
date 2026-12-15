@@ -264,6 +264,39 @@ Window/raw_devices_bad_size	ret=-1 error=87 count=none
 Window/raw_after_destroy	ret=2 n=8 error=0 1:6:0:w c:0:20:w
 Window/raw_cleanup	ok=0
 Window/raw_end	ret=2 n=8 error=0 1:6:0:w c:0:20:w
+Window/input_window	foreground=1 focus=1
+Window/input_key_vk	sent=11 0100:41:00000001 0101:41:c0000001
+Window/input_key_vk_scan	sent=11 0100:41:001e0001 0101:41:c01e0001
+Window/input_key_scancode	sent=11 0100:41:001e0001 0101:41:c01e0001
+Window/input_key_right	sent=11 0100:27:00000001 0101:27:c0000001
+Window/input_key_right_extended	sent=11 0100:27:01000001 0101:27:c1000001
+Window/input_key_f10	sent=11 0104:79:00000001 0105:79:c0000001
+Window/input_key_space	sent=11 0100:20:00000001 0101:20:c0000001
+Window/input_key_return	sent=11 0100:d:00000001 0101:d:c0000001
+Window/input_lshift_down	0100:10:00000001
+Window/input_lshift_state	shift=111 lshift=111 rshift=000
+Window/input_lshift_up	0101:10:c0000001
+Window/input_rshift	sent=11 0100:10:00000001 0101:10:c0000001
+Window/input_rshift_state	shift=111 lshift=000 rshift=111
+Window/input_control	sent=11 0100:11:00000001 0101:11:c0000001
+Window/input_alt_a	0104:12:20000001 0104:41:20000001 0105:41:e0000001 0101:12:c0000001
+Window/input_alt_alone	0104:12:20000001 0105:12:c0000001
+Window/input_ctrl_alt_a	0100:11:00000001 0100:12:20000001 0100:41:20000001 0101:41:e0000001 0105:12:c0000001 0101:11:c0000001
+Window/input_repeat	0100:41:00000001 0100:41:40000001 0101:41:c0000001
+Window/input_state	down_before_take=010 down_after_take=111 up_before_take=101 up_after_take=000 toggled=1
+Window/input_order	status=90008 app 0100:41:00000001
+Window/input_order_filtered	keys_only=0101 then=app
+Window/input_cursor	set=1 moved_message=1
+Window/input_cursor_moves	0200:0:40,30
+Window/input_left	0201:1:40,30 0202:0:40,30
+Window/input_left_fields	buttons=2 pt_is_cursor=2 time_recent=2 message_pos=1
+Window/input_right	0204:2:40,30 0205:0:40,30
+Window/input_shift_left	0100:10:00000001 0201:5:40,30 0202:4:40,30 0101:10:c0000001
+Window/input_wheel	020a:0:screen=1
+Window/input_wheel_twice	020a:f00000:screen=1
+Window/input_two_moves	0200:0:20,25
+Window/input_cursor_moves_again	0200:0:60,50
+Window/input_after	A=0 shift=0 menu=0
 END	ok
 Window/create_detail	0024 0081 0083 0001
 Window/show_detail	0018[1 0] 0046[after=w 0,0 0x0 flags=0043] 0046[after=w 0,0 0x0 flags=0003] 001c[1 thread=1] 0086[1 0] 007f[2 dpi=0] 007f[0 dpi=0] 007f[1 dpi=0] 0006[1 other=0] 0281[1 C000000F] 0282[2 0] 0007[0] 0085[1] 0014[dc=3] 0047[after=w 100,100 320x240 flags=10001843] 0005 0003[108,131]

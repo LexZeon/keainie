@@ -312,6 +312,21 @@ impl Windows {
         slots[index].window.as_mut().map(f)
     }
 
+    /// 屏幕上 (`x`, `y`) 落在哪个看得见的顶层窗口的客户区里（鼠标消息给谁，ADR 0271）：答句柄和客户区。
+    /// 几个都盖住这一点时先给 `first`（前台窗口），别的按建的先后；Z 序、子窗口、非客户区还没做
+    pub fn client_at(&self, x: i32, y: i32, first: u32) -> Option<(u32, Rect)> {
+        let slots = self.slots.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let hit = |(index, slot): (usize, &Slot)| {
+            let w = slot.window.as_ref()?;
+            let c = w.client;
+            let inside =
+                w.parent == 0 && w.style & WS_VISIBLE != 0 && x >= c.left && x < c.right && y >= c.top && y < c.bottom;
+            inside.then(|| (handle_of(index, slot.uses), c))
+        };
+        let all: Vec<(u32, Rect)> = slots.iter().enumerate().filter_map(hit).collect();
+        all.iter().find(|(hwnd, _)| *hwnd == first).or_else(|| all.first()).copied()
+    }
+
     /// 拿走这个窗口
     pub fn remove(&self, handle: u64) -> Option<Window> {
         let mut slots = self.slots.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -463,6 +478,24 @@ mod tests {
             paint: false,
             need_size: true,
         }
+    }
+
+    /// 鼠标消息给谁（ADR 0271）：看得见的顶层窗口的客户区里，盖住时先给前台的；看不见的、子窗口、客户区外的不算
+    #[test]
+    fn the_client_under_a_point() {
+        let windows = Windows::new();
+        let at = |left, top| Rect { left, top, right: left + 100, bottom: top + 80 };
+        let shown = |client| Window { style: WS_VISIBLE, client, ..plain() };
+        let back = windows.add(shown(at(100, 100))).unwrap();
+        let front = windows.add(shown(at(150, 120))).unwrap();
+        let hidden = windows.add(Window { client: at(0, 0), ..plain() }).unwrap();
+        let _child = windows.add(Window { parent: back, ..shown(at(0, 300)) }).unwrap();
+        assert_eq!(windows.client_at(110, 110, 0).map(|(h, _)| h), Some(back));
+        assert_eq!(windows.client_at(160, 130, front).map(|(h, c)| (h, c.left)), Some((front, 150)));
+        assert_eq!(windows.client_at(160, 130, 0).map(|(h, _)| h), Some(back));
+        assert_eq!(windows.client_at(120, 100 + 80, 0), None, "下边那一行不算");
+        assert_eq!(windows.client_at(5, 5, hidden), None);
+        assert_eq!(windows.client_at(5, 305, 0), None);
     }
 
     #[test]

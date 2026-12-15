@@ -85,7 +85,8 @@ jobs:
               # 失败分两类（顾问建议）：这一步的都是出题这一侧坏了，每次都要看；只缺新题的答案在最后一步，是警告
               case "$code$again" in *TIMEOUT*) echo "::error::【卡住了】answers$bits.exe 跑了 4 分钟没完（${code}、${again}），停在上面最后一道题的下一道"; exit 1;; esac
               [ "$code$again" = 0000000000000000 ] || { echo "::error::【崩了】answers$bits.exe 退出码 0x${code}、0x${again}"; exit 1; }
-              diff "first$bits.tsv" "second$bits.tsv" || { echo "::error::【两遍不一样】answers$bits.exe"; exit 1; }
+              # info_ 开头的是只打给人看的此刻的值（比如系统时钟现在的精度，2022 上两遍之间会变，ADR 0271），比标准答案时也不比
+              diff <(grep -v '^info_' "first$bits.tsv") <(grep -v '^info_' "second$bits.tsv") || { echo "::error::【两遍不一样】answers$bits.exe"; exit 1; }
               grep -q '^END' "first$bits.tsv" || { echo "::error::【没答完】answers$bits.exe"; exit 1; }
           done
       - name: 「单题」和「整卷」的答案要一样（ADR 0130）

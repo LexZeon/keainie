@@ -217,6 +217,10 @@ pub struct Calls<H: Host, P> {
     queue_changed: std::sync::Condvar,
     /// 这个进程登记要的原始输入（ADR 0261）
     raw_input: std::sync::Mutex<base_nt::raw_input::Registry>,
+    /// 此刻的键盘（ADR 0271）：SendInput、以后 Mac 窗口里的按键都先经过它；GetAsyncKeyState 看它
+    keyboard: std::sync::Mutex<base_nt::input::Keyboard>,
+    /// 光标在屏幕上的位置（ADR 0271）：GetCursorPos 答它，SetCursorPos、SendInput 挪它；Mac 的光标还没接
+    cursor: std::sync::Mutex<(i32, i32)>,
 }
 
 type Handler<H, P> = fn(&Calls<H, P>, &Arguments) -> Status;
@@ -381,6 +385,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             screen: std::sync::OnceLock::new(),
             one_param_told: std::sync::Mutex::new(std::collections::BTreeSet::new()),
             raw_input: std::sync::Mutex::new(base_nt::raw_input::Registry::default()),
+            keyboard: std::sync::Mutex::new(base_nt::input::Keyboard::default()),
+            cursor: std::sync::Mutex::new((0, 0)),
             queues: std::sync::Mutex::new(std::collections::HashMap::new()),
             queue_changed: std::sync::Condvar::new(),
         }
@@ -536,6 +542,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             "NtUserTranslateMessage" => Self::translate_message,
             "NtUserGetMessage" => Self::get_message,
             "NtUserGetQueueStatus" => Self::queue_status,
+            "NtUserSendInput" => Self::send_input,
+            "NtUserGetKeyState" => Self::key_state,
+            "NtUserGetAsyncKeyState" => Self::async_key_state,
+            "NtUserGetKeyboardState" => Self::keyboard_state,
+            "NtUserGetCursorPos" => Self::cursor_pos,
+            "NtUserSetCursorPos" => Self::set_cursor_pos,
             "NtGdiDeleteObjectApp" => Self::gdi_delete_object,
             _ => return None,
         })
@@ -2261,6 +2273,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             wparam: a.get(2),
             lparam: a.get(3),
             time: Self::tick_count(),
+            // 文档「MSG」：投递那一刻光标的位置
+            pt: *self.cursor.lock().unwrap_or_else(std::sync::PoisonError::into_inner),
         };
         self.queues.lock().unwrap_or_else(std::sync::PoisonError::into_inner).entry(thread).or_default().post(message);
         self.queue_changed.notify_all();
@@ -2301,11 +2315,211 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         Status(1)
     }
 
-    /// 文档「GetQueueStatus」：现在只认得投递的消息（QS_POSTMESSAGE）
+    /// 文档「GetQueueStatus」：投递的、按键、鼠标移动、鼠标按键（[`base_nt::queue::Queue::status`]）
     fn queue_status(&self, a: &Arguments) -> Status {
         let thread = Self::thread_id();
         let mut queues = self.queues.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         Status(queues.entry(thread).or_default().status(a.get(0) as u32))
+    }
+
+    /// 文档「SendInput」（ADR 0271，[`base_nt::input`]）：一个个照着按键、动鼠标，答做了几个。`size` 不是 INPUT 的大小答 0、
+    /// 错误码 87；读不到的那个起停下。硬件输入（INPUT_HARDWARE）不做，照样算上
+    fn send_input(&self, a: &Arguments) -> Status {
+        const ERROR_INVALID_PARAMETER: u32 = 87;
+        // 64 位的 INPUT：类型（4 字节，后面空 4 字节），再是 32 字节的 MOUSEINPUT 或 KEYBDINPUT
+        const INPUT_SIZE: usize = 40;
+        let (count, at) = (a.get(0) as u32, a.get(1));
+        if a.get(2) as u32 as usize != INPUT_SIZE {
+            self.set_last_error(ERROR_INVALID_PARAMETER);
+            return Status(0);
+        }
+        let mut done = 0;
+        for index in 0..u64::from(count) {
+            let mut input = [0u8; INPUT_SIZE];
+            if !self.memory.read(at + index * INPUT_SIZE as u64, &mut input) {
+                break;
+            }
+            match u32::from_le_bytes(input[0..4].try_into().unwrap()) {
+                0 => self.mouse_input(&input[8..]),
+                1 => self.keyboard_input(&input[8..]),
+                _ => {}
+            }
+            done += 1;
+        }
+        Status(done)
+    }
+
+    /// 一个 KEYBDINPUT（文档：wVk、wScan、dwFlags）。真 Windows 照给的扫描码、扩展位放进消息，不自己补（`Window/input_key_vk`）；
+    /// 只给扫描码（KEYEVENTF_SCANCODE）时虚拟键照美式键盘反查。KEYEVENTF_UNICODE 给 VK_PACKET，换成字符还没做
+    fn keyboard_input(&self, ki: &[u8]) {
+        use base_nt::input::{key_of_scan, side_of, Key};
+        const EXTENDED: u32 = 0x1;
+        const KEY_UP: u32 = 0x2;
+        const UNICODE: u32 = 0x4;
+        const SCANCODE: u32 = 0x8;
+        const VK_PACKET: u8 = 0xE7;
+        let given = u16::from_le_bytes([ki[0], ki[1]]);
+        let scan = u16::from_le_bytes([ki[2], ki[3]]);
+        let flags = u32::from_le_bytes(ki[4..8].try_into().unwrap());
+        let extended = flags & EXTENDED != 0;
+        let vk = if flags & UNICODE != 0 {
+            VK_PACKET
+        } else if flags & SCANCODE != 0 {
+            key_of_scan(scan & 0xFF, extended)
+        } else {
+            given as u8
+        };
+        if vk == 0 {
+            return;
+        }
+        // 只给了不分左右的 Shift、Ctrl、Alt：照扫描码、扩展位定是哪一边（线程看到的键要分左右）
+        let key = Key { vk: side_of(vk, scan, extended), scan, extended, up: flags & KEY_UP != 0 };
+        let (message, wparam, lparam) =
+            self.keyboard.lock().unwrap_or_else(std::sync::PoisonError::into_inner).key(key);
+        let target = self.key_target();
+        if target != 0 {
+            self.post_input(target, message, wparam, lparam, key.vk);
+        }
+    }
+
+    /// 一个 MOUSEINPUT（文档：dx、dy、mouseData、dwFlags）：先挪，再按键（左、右、中，按下、松开），再滚轮。
+    /// 相对移动不加速；绝对坐标照主屏 0 到 65535
+    fn mouse_input(&self, mi: &[u8]) {
+        use base_nt::input::Button;
+        const MOVE: u32 = 0x0001;
+        const WHEEL: u32 = 0x0800;
+        const ABSOLUTE: u32 = 0x8000;
+        let word = |at: usize| u32::from_le_bytes(mi[at..at + 4].try_into().unwrap());
+        let (dx, dy, data, flags) = (word(0) as i32, word(4) as i32, word(8), word(12));
+        if flags & MOVE != 0 {
+            let (x, y) = if flags & ABSOLUTE != 0 {
+                let screen = self.screen.get_or_init(crate::display::screen);
+                let (width, height) = (screen.primary.width().max(1), screen.primary.height().max(1));
+                ((i64::from(dx) * i64::from(width) / 65536) as i32, (i64::from(dy) * i64::from(height) / 65536) as i32)
+            } else {
+                let (x, y) = *self.cursor.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                (x.saturating_add(dx), y.saturating_add(dy))
+            };
+            self.move_cursor(x, y);
+        }
+        for (bit, button, up) in [
+            (0x0002, Button::Left, false),
+            (0x0004, Button::Left, true),
+            (0x0008, Button::Right, false),
+            (0x0010, Button::Right, true),
+            (0x0020, Button::Middle, false),
+            (0x0040, Button::Middle, true),
+        ] {
+            if flags & bit != 0 {
+                self.mouse_button(button, up);
+            }
+        }
+        if flags & WHEEL != 0 {
+            self.wheel(data as i32);
+        }
+    }
+
+    /// 按键给谁：前台窗口那条线程的焦点，没有焦点给前台窗口；没有前台窗口答 0
+    fn key_target(&self) -> u32 {
+        let foreground = self.input.foreground();
+        let thread = self.windows.with(u64::from(foreground), |w| w.thread);
+        thread.map(|thread| self.input.of(thread).focus).filter(|&focus| focus != 0).unwrap_or(foreground)
+    }
+
+    /// 放一条输入消息进 `hwnd` 那条线程的队列；`key` 是按键分左右的那个键
+    fn post_input(&self, hwnd: u32, message: u32, wparam: u64, lparam: u64, key: u8) {
+        let Some(thread) = self.windows.with(u64::from(hwnd), |w| w.thread) else { return };
+        let pt = *self.cursor.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let message = base_nt::queue::Message { hwnd, message, wparam, lparam, time: Self::tick_count(), pt };
+        self.queues
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .entry(thread)
+            .or_default()
+            .post_input(message, key);
+        self.queue_changed.notify_all();
+    }
+
+    /// 光标下面的客户区：窗口和那一点在客户区里的坐标
+    fn under_cursor(&self) -> Option<(u32, i32, i32)> {
+        let (x, y) = *self.cursor.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let (hwnd, client) = self.windows.client_at(x, y, self.input.foreground())?;
+        Some((hwnd, x - client.left, y - client.top))
+    }
+
+    /// 光标挪到 (`x`, `y`)；真挪了的话，光标下面的窗口收到 WM_MOUSEMOVE（真 Windows：SetCursorPos 以后有，`Window/input_cursor_moves`）
+    fn move_cursor(&self, x: i32, y: i32) {
+        let before =
+            std::mem::replace(&mut *self.cursor.lock().unwrap_or_else(std::sync::PoisonError::into_inner), (x, y));
+        if before == (x, y) {
+            return;
+        }
+        if let Some((hwnd, cx, cy)) = self.under_cursor() {
+            let flags = self.keyboard.lock().unwrap_or_else(std::sync::PoisonError::into_inner).keys.mouse_flags();
+            self.post_input(hwnd, base_nt::input::WM_MOUSEMOVE, flags, base_nt::input::point_lparam(cx, cy), 0);
+        }
+    }
+
+    /// 鼠标键按下、松开：此刻的键先变，wParam 是变了以后按着的（真 Windows：左键按下 1、松开 0，`Window/input_left`）；
+    /// 给光标下面的窗口，坐标是客户区里的
+    fn mouse_button(&self, button: base_nt::input::Button, up: bool) {
+        let flags = {
+            let mut keyboard = self.keyboard.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            keyboard.keys.set(button.vk(), !up);
+            keyboard.keys.mouse_flags()
+        };
+        if let Some((hwnd, cx, cy)) = self.under_cursor() {
+            self.post_input(hwnd, button.message(up), flags, base_nt::input::point_lparam(cx, cy), 0);
+        }
+    }
+
+    /// 滚轮（文档「WM_MOUSEWHEEL」）：给键盘焦点；wParam 高 16 位是转了多少（往前正），低 16 位 MK_ 位；lParam 是屏幕坐标
+    fn wheel(&self, delta: i32) {
+        let target = self.key_target();
+        if target == 0 {
+            return;
+        }
+        let flags = self.keyboard.lock().unwrap_or_else(std::sync::PoisonError::into_inner).keys.mouse_flags();
+        let (x, y) = *self.cursor.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let wparam = u64::from(delta as i16 as u16) << 16 | flags;
+        self.post_input(target, base_nt::input::WM_MOUSEWHEEL, wparam, base_nt::input::point_lparam(x, y), 0);
+    }
+
+    /// 文档「GetKeyState」：这条线程看到的（取到按键消息才变）
+    fn key_state(&self, a: &Arguments) -> Status {
+        let vk = a.get(0) as u8;
+        let queues = self.queues.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        Status(u32::from(queues.get(&Self::thread_id()).map_or(0, |q| q.keys().state(vk))))
+    }
+
+    /// 文档「GetAsyncKeyState」：此刻按没按着
+    fn async_key_state(&self, a: &Arguments) -> Status {
+        let vk = a.get(0) as u8;
+        Status(u32::from(self.keyboard.lock().unwrap_or_else(std::sync::PoisonError::into_inner).keys.async_state(vk)))
+    }
+
+    /// 文档「GetKeyboardState」：这条线程看到的 256 个键写进给的地方；写不进去答 0
+    fn keyboard_state(&self, a: &Arguments) -> Status {
+        let keys = {
+            let queues = self.queues.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            queues.get(&Self::thread_id()).map(|q| q.keys().0).unwrap_or([0; 256])
+        };
+        Status(u32::from(self.memory.write(a.get(0), &keys)))
+    }
+
+    /// 文档「GetCursorPos」：写不进去答 0
+    fn cursor_pos(&self, a: &Arguments) -> Status {
+        let (x, y) = *self.cursor.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut point = [0u8; 8];
+        point[..4].copy_from_slice(&x.to_le_bytes());
+        point[4..].copy_from_slice(&y.to_le_bytes());
+        Status(u32::from(self.memory.write(a.get(0), &point)))
+    }
+
+    /// 文档「SetCursorPos」：挪光标（[`Calls::move_cursor`]），答 1。Mac 上的光标还没跟着挪
+    fn set_cursor_pos(&self, a: &Arguments) -> Status {
+        self.move_cursor(a.get(0) as u32 as i32, a.get(1) as u32 as i32);
+        Status(1)
     }
 
     /// PeekMessage、GetMessage 的窗口参数（文档「PeekMessageW」的 hWnd）：0 是全要，-1 是只要线程消息；
@@ -2317,7 +2531,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             _ if hwnd as u32 == u32::MAX => Window::ThreadOnly,
             _ => Window::Only(self.windows.full(hwnd)?),
         };
-        Some(Filter { window, first: first as u32, last: last as u32 })
+        Some(Filter { window, first: first as u32, last: last as u32, kinds: 0 })
     }
 
     /// 照过滤条件从自己的队列里取一条，写进程序给的 MSG（写不进去的不取走）。答取到的消息号，没有可取的答 None
@@ -2336,6 +2550,13 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if remove {
             queue.take(filter, true);
         }
+        // GetMessageTime、GetMessagePos 读 TEB 里的（[`crate::wine::TEB_WIN32_CLIENT_INFO`]）：最后取到的那条的时间、光标位置
+        if let Some(teb) = base_nt::thread::Thread::current().map(|t| t.teb()).filter(|&teb| teb != 0) {
+            use crate::wine::{CLIENT_INFO_MESSAGE_POS, CLIENT_INFO_MESSAGE_TIME, TEB_WIN32_CLIENT_INFO};
+            let pos = u32::from(found.pt.0 as i16 as u16) | u32::from(found.pt.1 as i16 as u16) << 16;
+            memory.write(teb + TEB_WIN32_CLIENT_INFO + CLIENT_INFO_MESSAGE_TIME, &found.time.to_le_bytes());
+            memory.write(teb + TEB_WIN32_CLIENT_INFO + CLIENT_INFO_MESSAGE_POS, &pos.to_le_bytes());
+        }
         Some(Ok(found.message))
     }
 
@@ -2349,10 +2570,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             return Status(0);
         };
         let flags = a.get(4) as u32;
-        let kinds = flags >> 16;
-        if kinds != 0 && kinds & base_nt::queue::QS_POSTMESSAGE == 0 {
-            return Status(0);
-        }
+        let filter = base_nt::queue::Filter { kinds: flags >> 16, ..filter };
         let mut queues = self.queues.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         match Self::take_message(&mut queues, &self.memory, filter, flags & base_nt::queue::PM_REMOVE != 0, a.get(0)) {
             Some(Ok(_)) => Status(1),
@@ -2386,9 +2604,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
     }
 
-    /// GetTickCount 现在答的（共享数据页里那一格，[`crate::clock::tick_count`]）
+    /// GetTickCount 现在答的（共享数据页里那一格，[`crate::clock::shared_tick_count`]）
     fn tick_count() -> u32 {
-        crate::clock::tick_count(counter()) as u32
+        crate::clock::shared_tick_count(counter()) as u32
     }
 
     fn message_call(&self, a: &Arguments) -> Status {
@@ -2585,6 +2803,25 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             }
             return Status(thread as u32);
         }
+        if code == CALL_HWND_PARAM_CLIENT_TO_SCREEN || code == CALL_HWND_PARAM_SCREEN_TO_CLIENT {
+            let Some((left, top)) = self.client_origin(a.get(0)) else {
+                self.set_last_error(ERROR_INVALID_WINDOW_HANDLE);
+                return Status(0);
+            };
+            let mut point = [0u8; 8];
+            if !self.memory.read(a.get(1), &mut point) {
+                return Status(0);
+            }
+            let (x, y) = (
+                i32::from_le_bytes(point[..4].try_into().unwrap()),
+                i32::from_le_bytes(point[4..].try_into().unwrap()),
+            );
+            let (x, y) =
+                if code == CALL_HWND_PARAM_CLIENT_TO_SCREEN { (x + left, y + top) } else { (x - left, y - top) };
+            point[..4].copy_from_slice(&x.to_le_bytes());
+            point[4..].copy_from_slice(&y.to_le_bytes());
+            return Status(u32::from(self.memory.write(a.get(1), &point)));
+        }
         if code != CALL_HWND_PARAM_GET_WINDOW_RECT && code != CALL_HWND_PARAM_GET_CLIENT_RECT {
             return Status(0);
         }
@@ -2602,6 +2839,20 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
         let at = u64::from_le_bytes(params);
         Status(u32::from(at != 0 && self.memory.write(at, &rect_bytes(rect))))
+    }
+
+    /// 客户区左上角在屏幕上的哪儿（文档「ClientToScreen」）：子窗口的客户区相对父窗口的客户区，一层层加上去；窗口不在答 None
+    fn client_origin(&self, hwnd: u64) -> Option<(i32, i32)> {
+        let (mut x, mut y, mut parent) = self.windows.with(hwnd, |w| (w.client.left, w.client.top, w.parent))?;
+        // 父窗口最多跟 64 层（防着表里有环）
+        for _ in 0..64 {
+            if parent == 0 {
+                break;
+            }
+            let (left, top, up) = self.windows.with(u64::from(parent), |w| (w.client.left, w.client.top, w.parent))?;
+            (x, y, parent) = (x + left, y + top, up);
+        }
+        Some((x, y))
     }
 
     /// 发一个不带数据的消息给窗口过程，答它的结果；窗口不在、回调开不了答 None

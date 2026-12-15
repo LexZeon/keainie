@@ -406,3 +406,4 @@
 | 2026-12-14 | 底座：系统时钟的精度照真 Windows 答（17 道对 16），程序要了 1 毫秒时等得短的线程开时间约束调度，12 核占满时 Sleep(1) 1.06～1.11 → 1.019 毫秒；timeBeginPeriod 还进不了 ntdll | [ADR 0269](docs/adr/0269-timer-resolution.md) |
 | 2026-12-14 | 底座：替身第三批，换路径的 ntdll_get_unix_file_name 过桥，挂载管理、打印池的 unix 库不缺了，winspool.so 装得上 | [ADR 0270](docs/adr/0270-unix-file-name-bridge.md) |
 | 2026-12-14 | 主线：读程序头出错的 8 句搬进语言文件，出错带类型，英文系统报英文，T-270 搬完了 | [ADR 0213](docs/adr/0213-ui-text-in-replaceable-language-files.md) |
+| 2026-12-14 | 底座：键盘、鼠标输入走一条路，SendInput 进输入队列，键的状态、光标、消息里的时间和位置照真 Windows，33 道新输入题全对，窗口 285 / 315 | [ADR 0271](docs/adr/0271-input-pipeline.md) |

@@ -352,6 +352,7 @@ static void where(const char *name)
 
 #include "w_queue.h"
 #include "w_raw.h"
+#include "w_input.h"
 
 static DWORD WINAPI watchdog(void *p)
 {
@@ -461,6 +462,8 @@ int main(void)
     probe_queue();
     /* 原始输入二十来题（w_raw.h，ADR 0261） */
     probe_raw();
+    /* 键盘、鼠标输入（w_input.h，ADR 0271） */
+    probe_input();
     printf("END\tok\n");
     return 0;
 }

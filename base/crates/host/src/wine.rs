@@ -263,6 +263,9 @@ pub const CALL_HWND_IS_CURRENT_PROCESS_WINDOW: u32 = 16;
 pub const CALL_HWND_IS_CURRENT_THREAD_WINDOW: u32 = 17;
 
 /// `NtUserCallHwndParam(窗口, 参数, 子号)` 的子号：参数指着 `struct get_window_rects_params`（0 放矩形的地方、8 DPI）
+/// 参数指着一个 POINT，换成屏幕坐标、换回客户区坐标（ClientToScreen、ScreenToClient）
+pub const CALL_HWND_PARAM_CLIENT_TO_SCREEN: u32 = 0;
+pub const CALL_HWND_PARAM_SCREEN_TO_CLIENT: u32 = 23;
 pub const CALL_HWND_PARAM_GET_WINDOW_RECT: u32 = 13;
 pub const CALL_HWND_PARAM_GET_CLIENT_RECT: u32 = 14;
 /// 参数是放进程号的地方（`DWORD *`，可以是 0），答线程号（`NtUserGetWindowThread`，GetWindowThreadProcessId 用）
@@ -282,6 +285,12 @@ pub const CREATE_WINDOW_ARGUMENTS: usize = 17;
 /// TEB 里放错误码（GetLastError 读的）的地方（64 位，`include/winternl.h` 的 TEB.LastErrorValue）。
 /// Wine 的 win32u 失败时自己写它（RtlSetLastWin32Error），借来的 user32 大多不再设，底座的窗口调用要写（ADR 0228）
 pub const TEB_LAST_ERROR: u64 = 0x68;
+
+/// TEB 里 user32 自己的线程信息（64 位，`include/winternl.h` 的 TEB.Win32ClientInfo），里面是 `struct ntuser_thread_info`
+/// （`include/ntuser.h`）：GetMessageTime、GetMessagePos 直接读第 8、12 字节，取消息时底座要写（ADR 0271）
+pub const TEB_WIN32_CLIENT_INFO: u64 = 0x800;
+pub const CLIENT_INFO_MESSAGE_TIME: u64 = 8;
+pub const CLIENT_INFO_MESSAGE_POS: u64 = 12;
 
 /// 共享数据页（0x7ffe0000）里时间的几格（ADR 0231）。程序不进系统调用、直接读：借来的 kernelbase 的 GetTickCount、GetTickCount64、
 /// QueryInterruptTime（Wine 11.0 `dlls/kernelbase/sync.c` 185–219 行）、ntdll 的 NtGetTickCount、RtlQueryUnbiasedInterruptTime

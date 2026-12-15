@@ -14,6 +14,18 @@ use std::time::Duration;
 /// 多久写一次，100 纳秒为单位
 static PERIOD: AtomicU64 = AtomicU64::new(base_nt::info::TICK);
 
+/// 最近一次写进共享页的 TickCount（[`update`]）：消息里的时间（MSG.time）用它，程序拿 GetTickCount 减它不会是负的
+/// （ADR 0271：按这一刻现算的比页里的快一格，真 Windows 的 `Window/input_left_fields` 抓到了）
+static LAST_TICK: AtomicU64 = AtomicU64::new(0);
+
+/// 程序此刻读 GetTickCount 会读到的；共享页还没开始写时按这一刻现算（[`tick_count`]）
+pub fn shared_tick_count(interrupt: u64) -> u64 {
+    match LAST_TICK.load(Ordering::Acquire) {
+        0 => tick_count(interrupt),
+        tick => tick,
+    }
+}
+
 /// 三格的 64 位时间：Low、High1、High2
 pub type Time = [AtomicU32; 3];
 
@@ -50,7 +62,7 @@ unsafe fn at(page: *mut u8, offset: usize) -> &'static Time {
 
 /// 中断时间这一刻的 TickCount（毫秒）。真 Windows 的 TickCount 只在时钟中断时走，一步一格（15 或 16 毫秒）；这里按格取整：
 /// 写的线程醒晚了，这一步多走、下一步不会只走几毫秒（ADR 0231 后来，SharedTime/tick_step 在机器忙时答错过）。
-/// 消息里的时间也用它，和 GetTickCount 对得上
+/// 消息里的时间用写进页里的那个（[`shared_tick_count`]）
 pub fn tick_count(interrupt: u64) -> u64 {
     interrupt / base_nt::info::TICK * base_nt::info::TICK / 10_000
 }
@@ -66,6 +78,7 @@ pub unsafe fn update(page: *mut u8, interrupt: u64, system: u64) {
         store(at(page, SHARED_SYSTEM_TIME), system);
         store(at(page, SHARED_INTERRUPT_TIME), interrupt);
         let tick = tick_count(interrupt);
+        LAST_TICK.store(tick, Ordering::Release);
         store(at(page, SHARED_TICK_COUNT), tick);
         AtomicU32::from_ptr(page.add(SHARED_TICK_COUNT_LOW_DEPRECATED).cast()).store(tick as u32, Ordering::Release);
     }
