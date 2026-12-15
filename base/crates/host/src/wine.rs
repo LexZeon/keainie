@@ -227,6 +227,22 @@ pub fn dispatch_params(
     block
 }
 
+/// SendMessage 要的那一块（[`MESSAGE_CALL_SEND_MESSAGE`]）：和 [`win_proc_params`] 一样（WM_CHAR 照「发送」换），只是消息照程序给的
+/// 是 A 版还是 W 版（SendMessageA 给的是 A 版的）
+pub fn send_params(
+    procedure: u64,
+    window: u32,
+    message: u32,
+    wparam: u64,
+    lparam: u64,
+    ansi_message: bool,
+    ansi_procedure: bool,
+) -> [u8; WIN_PROC_PARAMS] {
+    let mut block = win_proc_params(procedure, window, message, wparam, lparam, ansi_procedure);
+    block[0x28..0x2c].copy_from_slice(&u32::from(ansi_message).to_le_bytes());
+    block
+}
+
 /// CallWindowProc 要的那一块（[`MESSAGE_CALL_CALL_WINDOW_PROC`]）：和 [`win_proc_params`] 一样，过程是程序给的，
 /// A 版的 CallWindowProcA 给的消息、过程都按 A 版算，WM_CHAR 照 CallWindowProc 的换法
 pub fn call_window_proc_params(
@@ -271,6 +287,9 @@ pub const MESSAGE_CALL_GET_DISPATCH_PARAMS: u32 = 0x3001;
 /// `NtUserMessageCall` 的第 6 个参数：CallWindowProc（`include/ntuser.h` 的 `NtUserCallWindowProc`）。第 5 个参数指着
 /// 一块 win_proc_params，开头程序给了要调的过程；摆好其余的（[`call_window_proc_params`]）答 TRUE，user32 照它调
 pub const MESSAGE_CALL_CALL_WINDOW_PROC: u32 = 0x02ab;
+/// `NtUserMessageCall` 的第 6 个参数：SendMessage（`include/ntuser.h` 的 `NtUserSendMessage`）。SendMessageW、A 先把第 5 个参数
+/// 指着的 win_proc_params 的窗口清零再调；win32u 摆好了（[`send_params`]）user32 就在程序里自己调窗口过程，没摆答的就是结果
+pub const MESSAGE_CALL_SEND_MESSAGE: u32 = 0x02b1;
 
 /// `NtUserCallHwnd(窗口, 子号)` 的子号（`include/ntuser.h` 的 `NtUserCallHwnd_*`，0 起）
 pub const CALL_HWND_GET_PARENT: u32 = 5;

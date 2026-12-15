@@ -26,6 +26,10 @@ pub const WS_CAPTION: u32 = 0x00C0_0000;
 pub const WS_BORDER: u32 = 0x0080_0000;
 pub const WS_DLGFRAME: u32 = 0x0040_0000;
 pub const WS_THICKFRAME: u32 = 0x0004_0000;
+/// 文档「Window Styles」：标题栏上有窗口菜单（关闭按钮）；最小化、最大化按钮要和它一起才有
+pub const WS_SYSMENU: u32 = 0x0008_0000;
+pub const WS_MINIMIZEBOX: u32 = 0x0002_0000;
+pub const WS_MAXIMIZEBOX: u32 = 0x0001_0000;
 pub const WS_DISABLED: u32 = 0x0800_0000;
 /// 文档「Extended Window Styles」：点它也不激活，系统也不拿它当下一个活动窗口
 pub const WS_EX_NOACTIVATE: u32 = 0x0800_0000;
@@ -45,6 +49,7 @@ pub const WM_NCCALCSIZE: u32 = 0x0083;
 /// 「Input Method Manager Messages」里各条消息的页面）
 pub const WM_DESTROY: u32 = 0x0002;
 pub const WM_MOVE: u32 = 0x0003;
+pub const WM_CLOSE: u32 = 0x0010;
 pub const WM_SIZE: u32 = 0x0005;
 pub const WM_ACTIVATE: u32 = 0x0006;
 pub const WM_SETFOCUS: u32 = 0x0007;
@@ -59,12 +64,29 @@ pub const WM_GETICON: u32 = 0x007F;
 pub const WM_NCDESTROY: u32 = 0x0082;
 pub const WM_NCPAINT: u32 = 0x0085;
 pub const WM_NCACTIVATE: u32 = 0x0086;
+pub const WM_SYSCOMMAND: u32 = 0x0112;
+/// 文档「WM_SYSCOMMAND」：关窗口
+pub const SC_CLOSE: u32 = 0xF060;
 pub const WM_IME_SETCONTEXT: u32 = 0x0281;
 pub const WM_IME_NOTIFY: u32 = 0x0282;
 
 /// WM_ACTIVATE 的 wParam 低 16 位（文档「WM_ACTIVATE」）
 pub const WA_INACTIVE: u32 = 0;
 pub const WA_ACTIVE: u32 = 1;
+/// 点鼠标激活的（文档「WM_ACTIVATE」；真 Windows 的 `Window/activate_default`，ADR 0276）
+pub const WA_CLICKACTIVE: u32 = 2;
+/// 文档「WM_NCHITTEST」「WM_SETCURSOR」「WM_MOUSEACTIVATE」
+pub const WM_SETCURSOR: u32 = 0x0020;
+pub const WM_MOUSEACTIVATE: u32 = 0x0021;
+pub const WM_NCHITTEST: u32 = 0x0084;
+/// 命中测试的答案：不在窗口上、在客户区
+pub const HTNOWHERE: i64 = 0;
+pub const HTCLIENT: i64 = 1;
+/// WM_MOUSEACTIVATE 的答案（文档「WM_MOUSEACTIVATE」）
+pub const MA_ACTIVATE: i64 = 1;
+pub const MA_ACTIVATEANDEAT: i64 = 2;
+pub const MA_NOACTIVATE: i64 = 3;
+pub const MA_NOACTIVATEANDEAT: i64 = 4;
 /// WM_SIZE 的 wParam（文档「WM_SIZE」）
 pub const SIZE_RESTORED: u64 = 0;
 
@@ -432,19 +454,29 @@ impl Windows {
         slots[index].window.as_mut().map(f)
     }
 
-    /// 屏幕上 (`x`, `y`) 落在哪个看得见的顶层窗口的客户区里（鼠标消息给谁，ADR 0271）：答句柄和客户区。
-    /// 几个都盖住这一点时先给 `first`（前台窗口），别的按建的先后；Z 序、子窗口、非客户区还没做
-    pub fn client_at(&self, x: i32, y: i32, first: u32) -> Option<(u32, Rect)> {
+    /// 鼠标消息给谁（ADR 0271、0276）：光标下面看得见的顶层窗口里 Z 序最上面的，再往下找盖住那一点、看得见的子窗口，
+    /// 一层层找到最里面的（真 Windows 的 `Window/activate_child`：点在子窗口上，消息给子窗口）。答窗口和它的客户区；
+    /// 只看客户区，边框、标题栏还没算（Mac 那一半自己有边框）
+    pub fn client_at(&self, x: i32, y: i32) -> Option<(u32, Rect)> {
         let slots = self.slots.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let hit = |(index, slot): (usize, &Slot)| {
-            let w = slot.window.as_ref()?;
-            let c = w.client;
-            let inside =
-                w.parent == 0 && w.style & WS_VISIBLE != 0 && x >= c.left && x < c.right && y >= c.top && y < c.bottom;
-            inside.then(|| (handle_of(index, slot.uses), c))
+        let inside = |c: &Rect| x >= c.left && x < c.right && y >= c.top && y < c.bottom;
+        let top_most = |parent: u32| {
+            slots
+                .iter()
+                .enumerate()
+                .filter_map(|(index, slot)| {
+                    let w = slot.window.as_ref()?;
+                    let hit = w.parent == parent && w.style & WS_VISIBLE != 0 && inside(&w.client);
+                    hit.then(|| (slot.z, handle_of(index, slot.uses), w.client))
+                })
+                .max_by_key(|&(z, _, _)| z)
+                .map(|(_, hwnd, client)| (hwnd, client))
         };
-        let all: Vec<(u32, Rect)> = slots.iter().enumerate().filter_map(hit).collect();
-        all.iter().find(|(hwnd, _)| *hwnd == first).or_else(|| all.first()).copied()
+        let mut found = top_most(0)?;
+        while let Some(child) = top_most(found.0) {
+            found = child;
+        }
+        Some(found)
     }
 
     /// 拿走这个窗口
@@ -600,7 +632,8 @@ mod tests {
         }
     }
 
-    /// 鼠标消息给谁（ADR 0271）：看得见的顶层窗口的客户区里，盖住时先给前台的；看不见的、子窗口、客户区外的不算
+    /// 鼠标消息给谁（ADR 0271、0276）：看得见的顶层窗口的客户区里 Z 序最上面的，再往里找子窗口；看不见的、客户区外的不算，
+    /// 父窗口外面的子窗口也不算
     #[test]
     fn the_client_under_a_point() {
         let windows = Windows::new();
@@ -608,14 +641,23 @@ mod tests {
         let shown = |client| Window { style: WS_VISIBLE, client, ..plain() };
         let back = windows.add(shown(at(100, 100))).unwrap();
         let front = windows.add(shown(at(150, 120))).unwrap();
-        let hidden = windows.add(Window { client: at(0, 0), ..plain() }).unwrap();
-        let _child = windows.add(Window { parent: back, ..shown(at(0, 300)) }).unwrap();
-        assert_eq!(windows.client_at(110, 110, 0).map(|(h, _)| h), Some(back));
-        assert_eq!(windows.client_at(160, 130, front).map(|(h, c)| (h, c.left)), Some((front, 150)));
-        assert_eq!(windows.client_at(160, 130, 0).map(|(h, _)| h), Some(back));
-        assert_eq!(windows.client_at(120, 100 + 80, 0), None, "下边那一行不算");
-        assert_eq!(windows.client_at(5, 5, hidden), None);
-        assert_eq!(windows.client_at(5, 305, 0), None);
+        let _hidden = windows.add(Window { client: at(0, 0), ..plain() }).unwrap();
+        let _outside = windows.add(Window { parent: back, ..shown(at(0, 300)) }).unwrap();
+        let small = |left, top| Rect { left, top, right: left + 20, bottom: top + 20 };
+        let child =
+            windows.add(Window { parent: back, style: WS_CHILD | WS_VISIBLE, ..shown(small(100, 100)) }).unwrap();
+        let inner =
+            windows.add(Window { parent: child, style: WS_CHILD | WS_VISIBLE, ..shown(small(110, 110)) }).unwrap();
+        let _hidden_child = windows.add(Window { parent: back, style: WS_CHILD, ..shown(small(130, 100)) }).unwrap();
+        assert_eq!(windows.client_at(105, 105).map(|(h, _)| h), Some(child));
+        assert_eq!(windows.client_at(115, 115).map(|(h, c)| (h, c.left)), Some((inner, 110)));
+        assert_eq!(windows.client_at(135, 105).map(|(h, _)| h), Some(back), "看不见的子窗口不算");
+        assert_eq!(windows.client_at(160, 130).map(|(h, c)| (h, c.left)), Some((front, 150)), "后建的在上面");
+        windows.bring_to_top(u64::from(back));
+        assert_eq!(windows.client_at(160, 130).map(|(h, _)| h), Some(back), "摆到最上面的先");
+        assert_eq!(windows.client_at(120, 100 + 80), None, "下边那一行不算");
+        assert_eq!(windows.client_at(5, 5), None);
+        assert_eq!(windows.client_at(5, 305), None);
     }
 
     #[test]

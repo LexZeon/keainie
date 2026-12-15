@@ -4,7 +4,8 @@
 // 打出的和 macinput/expected.tsv 比（macinput.sh）。期望的消息照 ADR 0271 里真 Windows 答过的规矩写：
 // Mac 的键按美式键盘的同一个位置换成虚拟键、扫描码，Option 当 Alt。
 // 普通窗口：底座在顶层窗口显示时建 Mac 那一半（ADR 0275；以前只给 D3D 的建，这里要建 D3D11 交换链）。
-// 3 秒用计时器等（SetTimer、GetMessage，ADR 0273）。
+// 3 秒用计时器等（SetTimer、GetMessage，ADR 0273）。脚本最后点关闭按钮（ADR 0276）：收到 WM_SYSCOMMAND(SC_CLOSE)、WM_CLOSE，
+// 交给 DefWindowProc 关掉窗口，WM_DESTROY 时 PostQuitMessage 结束等待。
 //
 // 编译（mingw-w64）：x86_64-w64-mingw32-gcc -O2 -Wall -Wextra -o macinput.exe macinput.c -luser32
 #define WIN32_LEAN_AND_MEAN
@@ -45,6 +46,16 @@ static LRESULT CALLBACK proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lpar
     case WM_MBUTTONDOWN:
     case WM_MBUTTONUP:
         say("mouse", "%04x:%x:%d,%d", message, (unsigned)wparam, x, y);
+        return 0;
+    case WM_SYSCOMMAND:
+        say("command", "%04x", (unsigned)(wparam & 0xfff0));
+        break;
+    case WM_CLOSE:
+        say("close", "%s", "ok");
+        break;
+    case WM_DESTROY:
+        say("destroy", "%s", "ok");
+        PostQuitMessage(0);
         return 0;
     case WM_MOUSEWHEEL:
         // 滚轮的坐标是屏幕上的：减去客户区左上角，和窗口摆在哪无关

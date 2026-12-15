@@ -3,7 +3,8 @@
 //! - Cocoa 的东西只在 Mac 的主线程上碰：经 [`crate::main_thread::on_main`] 交过去，每件事包在自己的 autorelease pool 里。
 //! - 头一回要窗口时才装 AppKit（不开窗口的程序不付那 17～56 毫秒，ADR 0234 量的）。
 //! - 只用苹果公开的接口：Objective-C 运行时的 `objc_getClass`、`sel_registerName`、`objc_msgSend`（x86_64 上返回大结构的用
-//!   `objc_msgSend_stret`），AppKit、QuartzCore 文档里的类和方法，CoreGraphics 的 `CGMainDisplayID`、`CGDisplayBounds`。
+//!   `objc_msgSend_stret`），建子类的 `objc_allocateClassPair`、`class_addMethod`、`objc_registerClassPair`（`objc/runtime.h`），
+//!   AppKit、QuartzCore 文档里的类和方法，CoreGraphics 的 `CGMainDisplayID`、`CGDisplayBounds`。
 //! - 一个 Windows 像素当一个 Mac 点（Retina、DPI 换算以后做）；Windows 的屏幕坐标从主屏左上角往下算，Mac 的从左下角往上算。
 
 use std::ffi::{c_char, c_void, CStr};
@@ -31,6 +32,10 @@ struct Runtime {
     send_struct: *const c_void,
     main_display: unsafe extern "C" fn() -> u32,
     display_bounds: unsafe extern "C" fn(u32) -> Rect,
+    /// 建子类（[`window_class`]）
+    allocate_class: unsafe extern "C" fn(Id, *const c_char, usize) -> Id,
+    add_method: unsafe extern "C" fn(Id, Id, *const c_void, *const c_char) -> bool,
+    register_class: unsafe extern "C" fn(Id),
 }
 
 // 安全：只放函数的地址
@@ -58,7 +63,11 @@ fn runtime() -> Option<&'static Runtime> {
                 find(c"CGMainDisplayID"),
                 find(c"CGDisplayBounds"),
             );
-            if [get_class, selector, send, send_struct, main_display, display_bounds].iter().any(|f| f.is_null()) {
+            let (allocate_class, add_method, register_class) =
+                (find(c"objc_allocateClassPair"), find(c"class_addMethod"), find(c"objc_registerClassPair"));
+            let all =
+                [get_class, selector, send, send_struct, main_display, display_bounds, allocate_class, add_method];
+            if all.iter().chain([&register_class]).any(|f| f.is_null()) {
                 return None;
             }
             // 安全：都是这几个公开函数，类型照苹果的头文件
@@ -72,6 +81,15 @@ fn runtime() -> Option<&'static Runtime> {
                     display_bounds: std::mem::transmute::<*mut c_void, unsafe extern "C" fn(u32) -> Rect>(
                         display_bounds,
                     ),
+                    allocate_class: std::mem::transmute::<
+                        *mut c_void,
+                        unsafe extern "C" fn(Id, *const c_char, usize) -> Id,
+                    >(allocate_class),
+                    add_method: std::mem::transmute::<
+                        *mut c_void,
+                        unsafe extern "C" fn(Id, Id, *const c_void, *const c_char) -> bool,
+                    >(add_method),
+                    register_class: std::mem::transmute::<*mut c_void, unsafe extern "C" fn(Id)>(register_class),
                 })
             }
         })
@@ -179,6 +197,79 @@ unsafe fn main_screen_height(runtime: &Runtime) -> f64 {
     (runtime.display_bounds)((runtime.main_display)()).height
 }
 
+/// Windows 的窗口样式换成 `NSWindowStyleMask`（ADR 0276；文档「Window Styles」，AppKit 文档「NSWindow.StyleMask」）：
+/// 有标题栏（WS_CAPTION 两位都有）的 Titled；有窗口菜单（WS_SYSMENU）的有关闭按钮，再有 WS_MINIMIZEBOX 的有最小化按钮
+/// （文档：最小化按钮要和 WS_SYSMENU 一起才有）；WS_THICKFRAME 的能拖大小。没标题栏的（弹出窗口、只有细边框、对话框边框的）
+/// 不带 Mac 的边框（Borderless 是 0），客户区就是整个 Mac 窗口
+pub fn style_mask(style: u32) -> u64 {
+    use base_nt::window::*;
+    const TITLED: u64 = 1;
+    const CLOSABLE: u64 = 2;
+    const MINIATURIZABLE: u64 = 4;
+    const RESIZABLE: u64 = 8;
+    let mut mask = 0;
+    if style & WS_CAPTION == WS_CAPTION {
+        mask |= TITLED;
+        if style & WS_SYSMENU != 0 {
+            mask |= CLOSABLE;
+            if style & WS_MINIMIZEBOX != 0 {
+                mask |= MINIATURIZABLE;
+            }
+        }
+    }
+    if style & WS_THICKFRAME != 0 {
+        mask |= RESIZABLE;
+    }
+    mask
+}
+
+/// 我们自己的 `NSWindow` 子类 `KeainieWindow`（ADR 0276），头一回要时建（在主线程上）：
+/// - `canBecomeKeyWindow`、`canBecomeMainWindow` 答 YES：AppKit 默认没边框的窗口成不了 key 窗口，没边框的游戏窗口就收不到键盘；
+/// - `windowShouldClose:`：点了关闭按钮。交给输入线程（[`crate::mac_input::MacInput::Close`]），由它给窗口的线程放一件
+///   WM_SYSCOMMAND(SC_CLOSE)，关不关由程序定；这里一律答 NO，不等程序（程序卡住时 Mac 这边照样能点、能退）。
+///   AppKit 文档「NSWindow performClose:」：窗口自己实现了 `windowShouldClose:` 也问它。
+///
+/// 建不了（运行时不给）答 NSWindow 本身
+///
+/// 安全：在主线程上
+unsafe fn window_class(runtime: &Runtime) -> Id {
+    static CLASS: OnceLock<usize> = OnceLock::new();
+    *CLASS.get_or_init(|| {
+        let base = class(runtime, c"NSWindow");
+        let ours = (runtime.allocate_class)(base, c"KeainieWindow".as_ptr(), 0);
+        if ours.is_null() {
+            // 已经有同名的（不会：只建一次）或者建不了
+            let existing = class(runtime, c"KeainieWindow");
+            return if existing.is_null() { base as usize } else { existing as usize };
+        }
+        // 类型编码（`objc/runtime.h`、「Type Encodings」）：BOOL 在 x86_64 上是 signed char（c），arm64 上是 bool（B）
+        let (yes, should_close) = if cfg!(target_arch = "x86_64") { (c"c@:", c"c@:@") } else { (c"B@:", c"B@:@") };
+        let yes_fn: extern "C" fn(Id, Id) -> bool = answer_yes;
+        let close_fn: extern "C" fn(Id, Id, Id) -> bool = should_close_window;
+        (runtime.add_method)(ours, sel(runtime, c"canBecomeKeyWindow"), yes_fn as *const c_void, yes.as_ptr());
+        (runtime.add_method)(ours, sel(runtime, c"canBecomeMainWindow"), yes_fn as *const c_void, yes.as_ptr());
+        (runtime.add_method)(
+            ours,
+            sel(runtime, c"windowShouldClose:"),
+            close_fn as *const c_void,
+            should_close.as_ptr(),
+        );
+        (runtime.register_class)(ours);
+        ours as usize
+    }) as Id
+}
+
+/// `canBecomeKeyWindow`、`canBecomeMainWindow`：YES
+extern "C" fn answer_yes(_window: Id, _selector: Id) -> bool {
+    true
+}
+
+/// `windowShouldClose:`：交给 Windows 那边，答 NO（[`window_class`]）
+extern "C" fn should_close_window(window: Id, _selector: Id, _sender: Id) -> bool {
+    crate::mac_input::deliver(crate::mac_input::MacInput::Close { window: window as usize });
+    false
+}
+
 /// 不开 Mac 窗口（环境变量 `KEAINIE_BASE_HEADLESS` 有值时，ADR 0275）：窗口照样建、照样收发消息，只是没有 Mac 那一半，
 /// 和 Wine 的 null 显示驱动一个意思。跑答题程序时用：几十扇窗口不往屏幕上弹、不抢前台，答案也不跟着有没有人在用这台 Mac 变
 pub fn headless() -> bool {
@@ -195,14 +286,11 @@ pub struct Window {
 
 impl Window {
     /// 建一个还看不见的窗口：客户区在 Windows 的屏幕坐标 (`left`, `top`)，宽 `width` 高 `height`（像素当点）。
-    /// `resizable` 照 WS_THICKFRAME。装不上 AppKit、主线程不在等活时答 None
-    pub fn create(left: i32, top: i32, width: i32, height: i32, title: &[u16], resizable: bool) -> Option<Arc<Window>> {
+    /// `style` 是 `NSWindowStyleMask`（[`style_mask`] 照 Windows 的样式换）。装不上 AppKit、主线程不在等活时答 None
+    pub fn create(left: i32, top: i32, width: i32, height: i32, title: &[u16], style: u64) -> Option<Arc<Window>> {
         if headless() {
             return None;
         }
-        // NSWindowStyleMaskTitled、Closable、Miniaturizable、Resizable（AppKit 文档「NSWindow.StyleMask」）
-        const TITLED_CLOSABLE_MINIATURIZABLE: u64 = 1 | 2 | 4;
-        const RESIZABLE: u64 = 8;
         const BACKING_BUFFERED: u64 = 2;
         // NSViewWidthSizable | NSViewHeightSizable：跟着窗口改大小
         const FOLLOW_SIZE: u64 = 2 | 16;
@@ -218,8 +306,7 @@ impl Window {
                     width,
                     height,
                 };
-                let style = TITLED_CLOSABLE_MINIATURIZABLE | if resizable { RESIZABLE } else { 0 };
-                let window = object(runtime, class(runtime, c"NSWindow"), c"alloc");
+                let window = object(runtime, window_class(runtime), c"alloc");
                 let init = send::<extern "C" fn(Id, Id, Rect, u64, u64, bool) -> Id>(runtime);
                 let window = init(
                     window,
@@ -251,6 +338,11 @@ impl Window {
             }
         })?;
         (window != 0).then(|| Arc::new(Window { window, client }))
+    }
+
+    /// 是不是这个 NSWindow（地址，[`crate::mac_input::MacInput::Close`] 带来的）
+    pub fn is(&self, window: usize) -> bool {
+        self.window == window
     }
 
     /// 摆到屏幕上（ShowWindow、SetWindowPos 带 SWP_SHOWWINDOW）：`activate` 的成为 key 窗口、请 Mac 让这个程序到前台
@@ -710,6 +802,36 @@ fn play_fake_input(script: std::path::PathBuf) {
     });
 }
 
+/// 脚本的 `close`（ADR 0276）：有关闭按钮、看得见的我们的窗口，照点了关闭按钮那样问 `windowShouldClose:`（AppKit 点关闭按钮时问的就是它）。
+/// 不用 `performClose:`：答 NO 时它要响一声（AppKit 文档）。没有关闭按钮的（样式换错了）不问，题里就收不到关窗口
+///
+/// 安全：在主线程上
+unsafe fn press_close_buttons(runtime: &Runtime) {
+    // NSWindowCloseButton（`NSWindow.h` 的 NSWindowButton）
+    const CLOSE_BUTTON: u64 = 0;
+    let application = object(runtime, class(runtime, c"NSApplication"), c"sharedApplication");
+    let windows = object(runtime, application, c"windows");
+    let count = send::<extern "C" fn(Id, Id) -> u64>(runtime)(windows, sel(runtime, c"count"));
+    let should_close = sel(runtime, c"windowShouldClose:");
+    for index in 0..count {
+        let window = send::<extern "C" fn(Id, Id, u64) -> Id>(runtime)(windows, sel(runtime, c"objectAtIndex:"), index);
+        let ours = send::<extern "C" fn(Id, Id, Id) -> bool>(runtime)(
+            window,
+            sel(runtime, c"respondsToSelector:"),
+            should_close,
+        );
+        let visible = send::<extern "C" fn(Id, Id) -> bool>(runtime)(window, sel(runtime, c"isVisible"));
+        let button = send::<extern "C" fn(Id, Id, u64) -> Id>(runtime)(
+            window,
+            sel(runtime, c"standardWindowButton:"),
+            CLOSE_BUTTON,
+        );
+        if ours && visible && !button.is_null() {
+            send::<extern "C" fn(Id, Id, Id) -> bool>(runtime)(window, should_close, window);
+        }
+    }
+}
+
 /// 照一行造一个事件放进队列（[`play_fake_input`]）；看不懂的行不管
 ///
 /// 安全：在主线程上
@@ -735,6 +857,10 @@ unsafe fn post_fake_event(runtime: &Runtime, words: &[String]) {
         return;
     }
     let [keyboard, mouse, scroll, set_type, set_flags, release] = functions;
+    if words.len() == 1 && words[0] == "close" {
+        press_close_buttons(runtime);
+        return;
+    }
     let hex = |w: &str| u64::from_str_radix(w.trim_start_matches("0x"), 16).ok();
     let number = |w: &str| w.parse::<f64>().ok();
     let words: Vec<&str> = words.iter().map(String::as_str).collect();
@@ -791,4 +917,26 @@ unsafe fn post_fake_event(runtime: &Runtime, words: &[String]) {
         );
     }
     std::mem::transmute::<*mut c_void, Release>(release)(event);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::style_mask;
+
+    /// 文档「Window Styles」的几种常见组合换成 NSWindowStyleMask（Titled 1、Closable 2、Miniaturizable 4、Resizable 8）
+    #[test]
+    fn styles_to_mac() {
+        // WS_OVERLAPPEDWINDOW：标题栏、窗口菜单、能拖大小、最小化最大化按钮
+        assert_eq!(style_mask(0x00CF_0000), 1 | 2 | 4 | 8);
+        // 对话框：WS_POPUP | WS_CAPTION | WS_SYSMENU | DS_MODALFRAME，不能拖大小、没有最小化
+        assert_eq!(style_mask(0x80C8_0080), 1 | 2);
+        // 有标题栏没窗口菜单：没有关闭按钮，WS_MINIMIZEBOX 也不算
+        assert_eq!(style_mask(0x00C2_0000), 1);
+        // 无边框的弹出窗口（全屏游戏常用）
+        assert_eq!(style_mask(0x8000_0000), 0);
+        // 只有 WS_BORDER（WS_CAPTION 两位里的一位）不算标题栏
+        assert_eq!(style_mask(0x8080_0000), 0);
+        // 没标题栏、能拖大小
+        assert_eq!(style_mask(0x8004_0000), 8);
+    }
 }

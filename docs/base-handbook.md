@@ -514,15 +514,21 @@
     WM_NCDESTROY 先子后父）、SW_HIDE、IsWindow；顶层窗口显示时建 Mac 那一半、隐藏 `orderOut:`、销毁关掉。答题时 `KEAINIE_BASE_HEADLESS=1` 不开 Mac 窗口；
     Mac 输入题去掉 D3D 改用普通窗口和计时器，41 / 41。窗口 314 / 344 → 325 / 352（新对 11 道，没有新错），整卷、按调用、三角形、小游戏、管道、真程序不变。
     round.sh 现在列出窗口题里底座说「还没做」的调用（15 种，大多是画：BeginPaint、EndPaint、GetDC、InvalidateRect、CreateCompatibleDC）。
-    **下一轮：这一组第二轮，Mac 窗口照 Windows 样式、关闭按钮能用**：现在点 Mac 窗口的红按钮，Mac 那一半自己关了、程序不知道。先出题 `w_close.h`
-    （DefWindowProc 收到 WM_SYSCOMMAND(SC_CLOSE)、WM_CLOSE 时发什么：文档说 SC_CLOSE 变 WM_CLOSE、WM_CLOSE 默认 DestroyWindow；窗口过程不让关时怎样），
-    再在 `cocoa.rs` 用 Objective-C 运行时公开的 `objc_allocateClassPair`、`class_addMethod` 建一个 NSWindow 子类：`windowShouldClose:` 给 Windows 那边放一件
-    系统给的事（`base_nt::queue::Event`，发 WM_SYSCOMMAND(SC_CLOSE)）、答 NO；`canBecomeKeyWindow` 答 YES（没边框的弹出窗口也能收键盘）；
-    样式照 Windows 的（WS_CAPTION 有标题栏、WS_SYSMENU 有关闭、WS_MINIMIZEBOX 有最小化、WS_THICKFRAME 能拖大小，没标题栏的不带 Mac 边框）。
-    第一条命令：`grep -n "fn def_window_proc\|WM_NCACTIVATE if\|fn create(left" base/crates/host/src/calls.rs base/crates/host/src/cocoa.rs`。
-    这一组第三轮：画到 Mac 窗口上（BeginPaint、EndPaint、GetDC、InvalidateRect、ValidateRect，先只画背景色，`window.todo` 里那几种）。再一轮主线。
-    同一组以后：Mac 那边换了前台告诉 Windows（WM_ACTIVATEAPP(0)，之后 SetForegroundWindow 才能照前台锁答 FALSE）、点窗口激活（WM_MOUSEACTIVATE）、
-    直接销毁子窗口时的 WM_PARENTNOTIFY、被拥有的窗口在 Mac 上浮在主人上面。
+    **这一组第二轮：Mac 窗口照 Windows 样式、关闭按钮交给程序、点后台窗口的第一下**（[ADR 0276](adr/0276-window-style-close-button-first-click.md)）：
+    先出题 `w_close.h` 10 道（SC_CLOSE、WM_CLOSE、窗口过程不让关、投递的 SC_CLOSE；点后台窗口时对 WM_MOUSEACTIVATE 答五种、点在子窗口上），
+    第一遍光标挪过去那一下的移动时有时无，改成等它到了再记，第二遍两版一字不差。查出来底座连 SendMessageW、DefWindowProc 的 WM_SYSCOMMAND、WM_CLOSE
+    都没做，鼠标消息不经过 WM_NCHITTEST、WM_SETCURSOR，落点不看 Z 序、不进子窗口，子窗口的 ClientToScreen 算重了。都照真 Windows 做了；
+    Mac 窗口照样式建（`cocoa::style_mask`），子类 `KeainieWindow` 的 `windowShouldClose:` 答 NO、投 SC_CLOSE，没边框的也能成 key 窗口。
+    窗口 325 / 352 → 335 / 362（新对 10 道，没有新错），Mac 输入 41 → 44 / 44（脚本最后点关闭按钮），整卷 2046 / 2107、按调用 62 / 72、三角形 12 / 12、小游戏 47 / 47、管道 20 / 20、真程序 46 / 47 不变。
+    **下一轮：这一组第三轮，画到 Mac 窗口上**：BeginPaint、EndPaint、GetDC、InvalidateRect、ValidateRect（`window.todo` 里那几种），先只画背景色。
+    先出题问 WM_PAINT 什么时候来、BeginPaint 答的矩形和 fErase、InvalidateRect 合并、ValidateRect 以后还来不来；Mac 那边客户区的 NSView 先用
+    `layer` 的背景色，再接位图。第一条命令：`grep -n "WM_PAINT\|fn redraw\|paint: bool\|WM_ERASEBKGND" base/crates/host/src/calls.rs base/crates/nt/src/window.rs`。
+    再一轮主线。顾问的另两条各放一轮（排在画之后，照用户最先碰到的定）：② Cmd-Q、Dock 的「退出」照真 Windows 注销时的 WM_QUERYENDSESSION、
+    WM_ENDSESSION 出题问次序和超时，程序拖着不退也保证进程最后结束；④ 无边框全屏：WS_EX_TOPMOST 用 NSFloatingWindowLevel（不用 CGShieldingWindowLevel），
+    在前台时用公开的 `presentationOptions` 让菜单栏、Dock 自动隐藏、失去前台恢复，有刘海的屏照程序要的整块矩形给。
+    同一组以后：SendMessage 给别的线程的窗口（要先出题）、非客户区的命中测试和 WM_NCLBUTTONDOWN、光标的样子、WM_SYSCOMMAND 别的命令；
+    Mac 那边换了前台告诉 Windows（WM_ACTIVATEAPP(0)，之后 SetForegroundWindow 才能照前台锁答 FALSE）、直接销毁子窗口时的 WM_PARENTNOTIFY、
+    被拥有的窗口在 Mac 上浮在主人上面。
     之后：键盘布局（`UCKeyTranslate`）、锁鼠标和原始输入、win32u.so 替身、`timeBeginPeriod` 经过 ntdll。
     主线轮把 regfile 读文件出错的 6 句搬进了语言文件（ADR 0213 第十八轮，`core.regfile.error.*`，`read_file_with`、`parse_with`）：英文系统下坏的 .reg 报英文，中文和以前一字不差。新一组底座第一轮修了 Codex T-290 挑出的三处（ADR 0249「后来」：先删再清「正在删」、按名字找的前后看 `GONE`；带 FILE_DELETE_ON_CLOSE 的关了等别的打开；照 POSIX 删记在文件上）：整卷 1876 / 1937、按调用 60 / 69，share_all_delete_on_close 对了。第二轮见下一条。
     主线轮搬了运行日志的最后一行和开头的启动记录（ADR 0213 第十五、十六轮）：英文系统下标签和设置那一行都是英文，中文和以前一字不差；两头的框「==== Keainie 启动记录 ====」「==== 下面是程序的输出 ====」不翻，诊断按它们找，新旧日志都认得。主线轮做了注册表预览（ADR 0213 第十七轮）：提醒先按类别去重（`regfile::Risk`，十四类），再搬 30 个键，英文里没有中文了；下一个主线轮搬 regfile 读文件出错的那几句。这一组的主线轮做完了，下一轮回到底座（上面「下一组底座」第一轮）。
@@ -815,6 +821,7 @@
 - 2026-12-14（前台焦点轮，ADR 0273）：新题的答案以前每轮手写一段 Python 插进两份窗口答案，现在 `take-section.py <运行号> window --add` 把两版答得一样的新题插到 END 前面，答得不一样的列出来不插。出题时两条线程的记录分开记、等的时候转消息；同一道题跑两次答得不一样的字段（跟时机有关）从题里去掉，不进答案。
 - 2026-12-14（激活重查轮，主线，ADR 0274）：手册里「下一轮做什么」写的是旧的（T-252 早搬完了），开工前先 `git log --oneline -3 -- <要改的文件>` 看最近动过没有。性能补丁加了东西却没变快时，编几份只差一处的对照（只存不算、只算不存、只查一部分）交替跑，两轮就找到是 EDID 拖慢了后面那一段；要人在场才能实测的补丁先放新建的 `patches/wine-pending/`，构建不打，不会没测完就进运行时。
 - 2026-12-14（Mac 那一半轮，ADR 0275）：窗口题以前把底座的错误输出扔进 /dev/null，「还没做」的调用看不见，IsWindow 悄悄答 0、旧题碰巧对了很久；现在 round.sh 存下 `window.err`，记分时列出窗口题里还没做的调用（`window.todo`），按子号分派的四种调用（CallOneParam、CallTwoParam、CallHwnd、CallHwndParam）不认识的子号也说一次（`Calls::not_done`）。出题时一道题解释不了的差别（多给的那一位跟着什么）马上出一道分辨几种猜法的小题（五种窗口），不猜规则。答题程序默认不开 Mac 窗口（`KEAINIE_BASE_HEADLESS`），屏幕上的事交给专门的 Mac 输入题。
+- 2026-12-14（关闭按钮轮，ADR 0276，新一组五轮的第一轮）：两版答得不一样时先看是不是时机，不删题：这一轮光标挪过去那一下的 WM_MOUSEMOVE 有时算进点击里，题改成等那条消息到了、派发完再开始记（`close_wait_move`），第二遍两版一字不差，点击的整串消息全留下了（以前 ADR 0273 是把跟时机有关的两处去掉）。新做的功能顺手加进每轮自动跑的 Mac 输入题（脚本的 `close` 一步），Mac 那一侧每多一样能力就多一行期望。
 - **五轮复盘**（输入管道、Mac 事件、前台焦点、激活重查、Mac 那一半）：① 窗口 250 / 282 → 325 / 352，Mac 输入 0 → 41 / 41（键盘鼠标进得了普通窗口），整卷 2046 / 2107、按调用 62 / 72、三角形、小游戏、管道、真程序不变；一个主线性能补丁（0013，等解锁实测）。
   ② 慢在两处：每轮都要等真 Windows 答两次（这轮第一遍答案里冒出解释不了的一位，又等了一次）；底座里「没做就悄悄答 0」的地方让旧题碰巧对，掩盖了缺的东西（IsWindow、DestroyWindow）。③ 改了：take-section.py --add 自动插答案、窗口题逐题和上一轮比、round.sh 列出还没做的调用、答题不开 Mac 窗口；下一步出题时一次把能分辨几种猜法的变体都放进去，少等一轮。
 

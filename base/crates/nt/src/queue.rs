@@ -296,35 +296,36 @@ impl Queue {
     /// 照过滤条件取一条；`remove` 是 PM_REMOVE。先投递的、再输入的，都没有才是 WM_QUIT。没有可取的答 None。
     /// 取过以后「新来的」清零（文档「GetQueueStatus」）
     pub fn take(&mut self, filter: Filter, remove: bool) -> Option<Message> {
+        self.take_marked(filter, remove).map(|(message, _)| message)
+    }
+
+    /// 和 [`Queue::take`] 一样，再答是不是从输入队列里取的（键盘鼠标；程序自己投递的鼠标消息不算，取的时候不做命中测试，ADR 0276）
+    pub fn take_marked(&mut self, filter: Filter, remove: bool) -> Option<(Message, bool)> {
         self.changed = 0;
         if filter.wants(QS_POSTMESSAGE) {
             if let Some(at) = self.posted.iter().position(|m| filter.takes(m)) {
-                return if remove { self.posted.remove(at) } else { self.posted.get(at).copied() };
+                let found = if remove { self.posted.remove(at) } else { self.posted.get(at).copied() };
+                return found.map(|m| (m, false));
             }
         }
         if let Some(at) =
             self.input.iter().position(|(m, _)| filter.takes(m) && filter.wants(crate::input::kind(m.message)))
         {
             if !remove {
-                return self.input.get(at).map(|(m, _)| *m);
+                return self.input.get(at).map(|(m, _)| (*m, true));
             }
             let (taken, key) = self.input.remove(at)?;
             crate::input::take(&mut self.keys, taken.message, key);
-            return Some(taken);
+            return Some((taken, true));
         }
         if filter.wants(QS_POSTMESSAGE) {
             if let Some(code) = self.quit {
                 if remove {
                     self.quit = None;
                 }
-                return Some(Message {
-                    hwnd: 0,
-                    message: WM_QUIT,
-                    wparam: code as u32 as u64,
-                    lparam: 0,
-                    time: 0,
-                    pt: (0, 0),
-                });
+                let quit =
+                    Message { hwnd: 0, message: WM_QUIT, wparam: code as u32 as u64, lparam: 0, time: 0, pt: (0, 0) };
+                return Some((quit, false));
             }
         }
         if filter.wants(QS_TIMER) {
@@ -335,7 +336,7 @@ impl Queue {
             if !remove {
                 self.posted.push_back(message);
             }
-            return Some(message);
+            return Some((message, false));
         }
         None
     }

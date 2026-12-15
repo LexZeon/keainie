@@ -66,7 +66,9 @@ fn check() -> Result<(), String> {
     // 建一个窗口：客户区 320×240，左上角在 Windows 的屏幕坐标 (100, 120)
     let title: Vec<u16> = "三角形".encode_utf16().collect();
     let started = Instant::now();
-    let window = cocoa::Window::create(100, 120, 320, 240, &title, false).ok_or("建不了 Cocoa 窗口")?;
+    // 普通的重叠窗口（WS_OVERLAPPED、WS_CAPTION、WS_SYSMENU、WS_MINIMIZEBOX：有标题栏、关闭和最小化按钮，ADR 0276）
+    let style = cocoa::style_mask(0x00CA_0000);
+    let window = cocoa::Window::create(100, 120, 320, 240, &title, style).ok_or("建不了 Cocoa 窗口")?;
     let first = started.elapsed();
     if !appkit_loaded() {
         return Err("建了窗口却没装 AppKit".into());

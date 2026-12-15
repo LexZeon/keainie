@@ -25,6 +25,8 @@ pub enum MacInput {
     Button { button: Button, up: bool, x: i32, y: i32 },
     /// 滚轮：往前正，一格 120（文档「WM_MOUSEWHEEL」的 WHEEL_DELTA）
     Wheel { delta: i32 },
+    /// 点了 Mac 窗口的关闭按钮（ADR 0276）：哪个 NSWindow（地址）
+    Close { window: usize },
 }
 
 /// Mac 的键码（`kVK_*`）换成分左右的虚拟键、扫描码、是不是扩展键；不交给程序的键（Command、Fn、音量、JIS 的几个）答 None

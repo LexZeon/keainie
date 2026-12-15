@@ -334,6 +334,16 @@ Window/destroy_other_thread	ret=0 error=5 alive=1
 Window/destroy_queue	posted=0 timer=0
 Window/hide_active	p:18(0,0) p:46(83) p:47(20001887) p:86(0) p:06(0,q) q:46(3) q:47(1803) q:86(1) q:06(1,p) p:08(q) q:07(p) | ret=24 visible=0 foreground=q active=q focus=q
 Window/hide_flags	overlapped=10001857/20001897/24/24 popup=10001857/20001897/24/24 owned=10001857/1897/24/24 tool=1857/1897/24/24 appwindow=10001857/20001897/24/24 | foreground=p
+Window/close_syscommand	p:112(f060) p:10 p:90 p:46(97) p:47(20001897) p:86(0) p:06(0,q) q:46(3) q:47(1803) q:86(1) q:06(1,p) p:08(q) q:07(p) p:02 p:82 | ret=0 alive=0 foreground=q
+Window/close_refused	p:112(f060) p:10 | ret=0 alive=1 foreground=p
+Window/close_message	p:10 p:90 p:46(97) p:47(20001897) p:86(0) p:06(0,q) q:46(3) q:47(1803) q:86(1) q:06(1,p) p:08(q) q:07(p) p:02 p:82 | ret=0 alive=0 foreground=q
+Window/close_posted	p:112(f060) p:10 p:90 p:46(97) p:47(20001897) p:86(0) p:06(0,q) q:46(3) q:47(1803) q:86(1) q:06(1,p) p:08(q) q:07(p) p:02 p:82 | ret=0 alive=0 foreground=q
+Window/activate_default	b:84 b:21(b,1,201) a:86(0) a:06(0,b) b:46(3) b:47(1803) b:86(1) b:06(2,a) a:08(b) b:07(a) b:20(b,1,201) b:201 b:84 b:20(b,1,202) b:202 b:84 b:20(b,1,200) b:200 | foreground=b active=b focus=b
+Window/activate_activate	b:84 b:21(b,1,201) a:86(0) a:06(0,b) b:46(3) b:47(1803) b:86(1) b:06(2,a) a:08(b) b:07(a) b:20(b,1,201) b:201 b:84 b:20(b,1,202) b:202 b:84 b:20(b,1,200) b:200 | foreground=b active=b focus=b
+Window/activate_eat	b:84 b:21(b,1,201) a:86(0) a:06(0,b) b:46(3) b:47(1803) b:86(1) b:06(2,a) a:08(b) b:07(a) b:20(b,1,201) b:84 b:20(b,1,202) b:202 b:84 b:20(b,1,200) b:200 | foreground=b active=b focus=b
+Window/activate_no	b:84 b:21(b,1,201) b:20(b,1,201) b:201 b:84 b:20(b,1,202) b:202 | foreground=a active=a focus=a
+Window/activate_no_eat	b:84 b:21(b,1,201) b:20(b,1,201) b:84 b:20(b,1,202) b:202 | foreground=a active=a focus=a
+Window/activate_child	cb:84 cb:21(b,1,201) b:21(b,1,201) a:86(0) a:06(0,b) b:46(3) b:47(1803) b:86(1) b:06(2,a) a:08(b) b:07(a) cb:20(cb,1,201) b:20(cb,1,201) cb:201 cb:84 cb:20(cb,1,202) b:20(cb,1,202) cb:202 cb:84 cb:20(cb,1,200) b:20(cb,1,200) cb:200 | foreground=b active=b focus=b
 END	ok
 Window/create_detail	0024 0081 0083 0001
 Window/show_detail	0018[1 0] 0046[after=w 0,0 0x0 flags=0043] 0046[after=w 0,0 0x0 flags=0003] 001c[1 thread=1] 0086[1 0] 007f[2 dpi=0] 007f[0 dpi=0] 007f[1 dpi=0] 0006[1 other=0] 0281[1 C000000F] 0282[2 0] 0007[0] 0085[1] 0014[dc=3] 0047[after=w 100,100 320x240 flags=10001843] 0005 0003[108,131]

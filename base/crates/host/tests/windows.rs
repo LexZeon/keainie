@@ -516,6 +516,11 @@ fn a_child_window_sits_in_its_parent() {
     assert_eq!(probe.rect(child, wine::CALL_HWND_PARAM_GET_WINDOW_RECT), Some([118, 141, 168, 181]));
     assert_eq!(probe.rect(child, wine::CALL_HWND_PARAM_GET_CLIENT_RECT), Some([0, 0, 50, 40]));
     assert_eq!(probe.hwnd(child, wine::CALL_HWND_GET_PARENT), parent);
+    // ClientToScreen：子窗口的客户区原点就是它在屏幕上的左上角（ADR 0276：以前又加了一遍父窗口的，算成 (226, 272)）
+    let mut point = [5i32, 6];
+    let code = u64::from(wine::CALL_HWND_PARAM_CLIENT_TO_SCREEN);
+    assert_eq!(probe.ask(HWND_PARAM, &[u64::from(child), point.as_mut_ptr() as u64, code]), 1);
+    assert_eq!(point, [123, 147]);
 }
 
 /// 没有这个类：答 0、错误码 1407，什么消息也不发

@@ -411,3 +411,4 @@
 | 2026-12-14 | 底座：前台、焦点、计时器照真 Windows，SetForegroundWindow、SetFocus、SetTimer，换前台时别的线程在自己取消息时收到，Mac 那边不硬抢；新题 29 道全对，窗口 314 / 344 | [ADR 0273](docs/adr/0273-foreground-focus-timers.md) |
 | 2026-12-14 | 主线：程序每次被激活时显示器没变就不重查显示设备（每次省 24 到 46 毫秒），Wine 补丁 0013 先放 patches/wine-pending，激活那条路等屏幕解锁实测 | [ADR 0274](docs/adr/0274-skip-unchanged-display-resync.md) |
 | 2026-12-14 | 底座：普通窗口也有 Mac 那一半（显示建、隐藏收、销毁关），DestroyWindow、SW_HIDE、IsWindow 照真 Windows，窗口 314 / 344 → 325 / 352，Mac 输入不用借 D3D 41 / 41 | [ADR 0275](docs/adr/0275-gdi-windows-mac-half-destroy-hide.md) |
+| 2026-12-14 | 底座：Mac 窗口照 Windows 样式建，关闭按钮投 SC_CLOSE 交给程序，SendMessageW，取鼠标消息时先命中测试，点后台窗口照程序对 WM_MOUSEACTIVATE 的回答激活或吃掉，落点照 Z 序进子窗口；窗口 325 / 352 → 335 / 362，Mac 输入 44 / 44（点关闭按钮） | [ADR 0276](docs/adr/0276-window-style-close-button-first-click.md) |

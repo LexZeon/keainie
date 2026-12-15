@@ -34,3 +34,5 @@ wait 100
 wheel -1
 wait 100
 wheel 3
+wait 100
+close

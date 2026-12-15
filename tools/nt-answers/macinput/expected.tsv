@@ -37,5 +37,8 @@ MacInput/35	mouse 0208:0:60,45
 MacInput/36	wheel 120:0:60,45
 MacInput/37	wheel -120:0:60,45
 MacInput/38	wheel 360:0:60,45
+MacInput/39	command f060
+MacInput/40	close ok
+MacInput/41	destroy ok
 MacInput/state	shift=0000 menu=0001 a=0001 cursor=60,45
 END	ok
