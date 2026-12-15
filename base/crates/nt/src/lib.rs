@@ -32,6 +32,7 @@ pub mod names;
 pub mod numbers;
 pub mod object;
 pub mod paint;
+pub mod params;
 pub mod pipe;
 pub mod process;
 pub mod processor;

@@ -15,7 +15,7 @@
 //! 输入的状态（ADR 0233，文档「Keyboard Input」的 Keyboard Focus and Activation、「Foreground and Background Windows」）：
 //! 整个桌面一个前台窗口；每条线程各有自己的活动窗口和键盘焦点（[`Input`]）。
 
-use crate::metrics::{system_metric, Rect, Screen};
+use crate::metrics::{metric_for, new_program, system_metric, Rect, Screen};
 use std::collections::HashMap;
 use std::sync::Mutex;
 
@@ -649,9 +649,17 @@ impl Input {
 
 /// 非客户区有多宽（见模块说明）：左右各几、上下各几、标题栏多高
 fn frame(style: u32, ex_style: u32) -> (i32, i32, i32) {
-    let metric = |index| system_metric(index, &Screen::FALLBACK);
-    let (mut x, mut y) = if style & WS_THICKFRAME != 0 {
-        (metric(32), metric(33))
+    frame_for(style, ex_style, new_program())
+}
+
+/// 同 [`frame`]，新老程序由 `new` 给（ADR 0285，真 Windows 的 Window/spi_subsystem、spi_subsystem6）：
+/// - 能拖大小的边框是 SM_CXFRAME 加 SM_CXPADDEDBORDER（新老都是 8），没有 WS_BORDER 的少一个 SM_CXBORDER（7）；
+/// - 新程序里带标题栏的窗口不能拖大小也是这么宽（老程序是对话框的 3）；不带标题栏的新老一样
+fn frame_for(style: u32, ex_style: u32, new: bool) -> (i32, i32, i32) {
+    let metric = |index| metric_for(index, &Screen::FALLBACK, new);
+    let sizing = |frame, border| metric(frame) + metric(92) - if style & WS_BORDER == 0 { metric(border) } else { 0 };
+    let (mut x, mut y) = if style & WS_THICKFRAME != 0 || (new && style & WS_CAPTION == WS_CAPTION) {
+        (sizing(32, 5), sizing(33, 6))
     } else if style & WS_DLGFRAME != 0 || ex_style & WS_EX_DLGMODALFRAME != 0 {
         (metric(7), metric(8))
     } else if style & WS_BORDER != 0 {
@@ -876,6 +884,40 @@ mod tests {
         let without = window_rect(WS_OVERLAPPEDWINDOW, 0, false, client);
         assert_eq!(without.top - with_menu.top, system_metric(15, &Screen::FALLBACK));
         assert_eq!((with_menu.left, with_menu.right, with_menu.bottom), (without.left, without.right, without.bottom));
+    }
+
+    /// 新老程序的窗口框（ADR 0285）：真 Windows 的 Window/spi_subsystem（子系统 5.2）、spi_subsystem6（改成 6.0 的拷贝），
+    /// 客户区 0,0,100,100 的 AdjustWindowRectEx 答的左、上
+    #[test]
+    fn frames_follow_the_subsystem_version() {
+        /// 样式、扩展样式、有没有菜单、老程序答的左上、新程序答的左上
+        type Case = (u32, u32, bool, (i32, i32), (i32, i32));
+        #[rustfmt::skip]
+        let cases: [Case; 14] = [
+            (WS_OVERLAPPEDWINDOW, 0, false, (-8, -31), (-8, -31)),
+            (WS_POPUP | WS_CAPTION, 0, false, (-3, -26), (-8, -31)),
+            (WS_POPUP | WS_DLGFRAME, 0, false, (-3, -3), (-3, -3)),
+            (WS_POPUP | WS_BORDER, 0, false, (-1, -1), (-1, -1)),
+            (WS_POPUP | WS_THICKFRAME, 0, false, (-7, -7), (-7, -7)),
+            (WS_POPUP | WS_CAPTION | WS_THICKFRAME, 0, false, (-8, -31), (-8, -31)),
+            (WS_POPUP, WS_EX_DLGMODALFRAME, false, (-3, -3), (-3, -3)),
+            (WS_POPUP | WS_CAPTION, WS_EX_TOOLWINDOW, false, (-3, -26), (-8, -31)),
+            (WS_CHILD | WS_BORDER, 0, false, (-1, -1), (-1, -1)),
+            (WS_CHILD | WS_DLGFRAME, 0, false, (-3, -3), (-3, -3)),
+            (WS_POPUP | WS_BORDER, WS_EX_CLIENTEDGE, false, (-3, -3), (-3, -3)),
+            (WS_POPUP | WS_CAPTION | WS_SYSMENU, WS_EX_DLGMODALFRAME, false, (-3, -26), (-8, -31)),
+            (WS_POPUP, 0, false, (0, 0), (0, 0)),
+            (WS_OVERLAPPEDWINDOW, 0, true, (-8, -51), (-8, -51)),
+        ];
+        for (style, ex_style, menu, old, new) in cases {
+            for (is_new, want) in [(false, old), (true, new)] {
+                let (x, y, caption) = frame_for(style, ex_style, is_new);
+                let bar = if menu { system_metric(15, &Screen::FALLBACK) } else { 0 };
+                assert_eq!((-x, -y - caption - bar), want, "{style:#x} {ex_style:#x} 新程序 {is_new}");
+            }
+        }
+        assert_eq!([metric_for(32, &Screen::FALLBACK, false), metric_for(92, &Screen::FALLBACK, false)], [8, 0]);
+        assert_eq!([metric_for(32, &Screen::FALLBACK, true), metric_for(92, &Screen::FALLBACK, true)], [4, 4]);
     }
 
     /// Z 序（ADR 0273）：新建的在上面；挪到最上面答挪了没有，本来就在上面的不算；按线程、从上往下列顶层窗口；子窗口往上找到顶层的

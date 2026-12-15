@@ -125,6 +125,8 @@ pub fn run(ntdll: &Path, exe: &Path, mut start: Start) -> Result<Infallible, Err
     calls.set_wine_checked(checked);
     let mut process = Process::in_table(Arc::clone(&calls).by_number(numbers), Arc::clone(&calls) as _)?;
     calls.set_peb(process.peb() as u64);
+    // 新老程序（ADR 0285）：系统度量、窗口框、SystemParametersInfo 跟着变
+    base_nt::metrics::set_subsystem_version(image.subsystem_version.0);
     place_gdi(&calls, process.peb() as u64)?;
     process.set_start(&start, module.base() as *const u8, (image.stack_reserve, image.stack_commit))?;
 
@@ -348,6 +350,8 @@ pub fn run_in_ntdll(
     // 回答窗口调用时开的用户态回调从这里进（ADR 0229）
     process.set_callback_dispatcher(export("KiUserCallbackDispatcher")?);
     calls.set_peb(process.peb() as u64);
+    // 新老程序（ADR 0285）：系统度量、窗口框、SystemParametersInfo 跟着变
+    base_nt::metrics::set_subsystem_version(image.subsystem_version.0);
     place_gdi(&calls, process.peb() as u64)?;
     process.set_start(&start, module.base() as *const u8, (image.stack_reserve, image.stack_commit))?;
 

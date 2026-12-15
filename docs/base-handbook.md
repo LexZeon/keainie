@@ -574,10 +574,18 @@
     **主线轮：装组件、找 DXMT 出错的话照用户的语言**（[ADR 0213](adr/0213-ui-text-in-replaceable-language-files.md) 第二十六轮，B116）：屏幕还锁着，B119 实测做不了。
     `components.rs`、`gstreamer.rs` 的 24 句和「还没装 DXMT」搬进语言文件（`wine.install.*`，21 个键），`keainie_wine::Words` 交进 `components::install_with`；
     `left.py` 95 → 70 句。底座分数不变（这一轮没动底座）。
-    **下一轮：底座，文字第二轮，这一组的过关线「MessageBoxW 一个中英文混排的出错框，从 Mac 窗口读回来有字、按钮能点」**：
-    先做 `NtUserSystemParametersInfo` 的 SPI_GETNONCLIENTMETRICS（消息字体 Segoe UI -12，0284 的 `text_message_font` 有答案；别的几项要先出题），
-    再出 MessageBoxW 的题（窗口多大、字和按钮摆在哪、按钮的字），Mac 输入题加一条「出错框有字、点确定关掉」。
-    第一条命令：`grep -n "SystemParametersInfo\|NONCLIENTMETRICS" /private/tmp/claude-501/s/707370732437/scratchpad/ntgdi.h tools/nt-answers/*.h | head`。
+    **新一组底座第一轮：系统参数**（[ADR 0285](adr/0285-system-parameters.md)，这一组的过关线「MessageBoxW 出错框有字、按钮能点」的第一步）：
+    `w_spi.h` 五版、13 道（2022、2025 只有前台锁超时一行不一样，没进表）。看出来的规矩：NONCLIENTMETRICS 五个字体都是 Segoe UI -12、ClearType，
+    cbSize 认 504 和 500，不对答失败、不设错误码；**exe 头里子系统版本 6 以上的新程序**边框 1、加宽 4、SM_CXFRAME 4、SM_CXPADDEDBORDER 4，
+    带标题栏的窗口框不能拖大小也是 8（老程序 5、0、8、0，对话框框 3）——第二版把自己拷一份改 exe 头开子进程比出来的；能拖大小没有 WS_BORDER 的框是 7（以前答 8）；
+    ForDpi 照 DPI 乘除、按钮宽跟着标题栏按 36 : 22；高对比的方案名指着空字符串。纯算法 `base_nt::params`，新老程序是进程的开关（`metrics::set_subsystem_version`，
+    启动时照主程序定），系统度量、窗口框、SPI 都看它；宿主 `calls/params.rs` 接 `NtUserSystemParametersInfo`、`ForDpi`。
+    窗口 438 / 498 → 450 / 510（新对 12 道，没有新错），整卷 2046 / 2107、按调用 62 / 72 和别的分数不变。
+    **下一轮：底座，这一组第二轮，过关线「MessageBoxW 一个中英文混排的出错框，从 Mac 窗口读回来有字、按钮能点」**：
+    出 MessageBoxW 的题（`w_msgbox.h`：在另一条线程里开 MessageBoxW，主线程 FindWindow 找到它，读窗口多大、在哪、标题、子窗口的类名、文字、
+    位置、按钮的字和 ID，再 PostMessage 点确定、看返回值；中英文混排、很长的一行、几行、MB_OKCANCEL、MB_YESNO、图标几种），
+    看对话框模板、STATIC 和 BUTTON 控件底座缺什么（`NtUserCallNoParam`、`NtUserFindExistingCursorIcon` 先看是不是它要的），Mac 输入题加一条「出错框有字、点确定关掉」。
+    第一条命令：`grep -n "MessageBox\|DialogBox\|CreateDialog" tools/nt-answers/*.h tools/nt-answers/window.c | head`。
     字的后续：中文找别的字体时的宽（拟合）、`GetCharWidth`、`GetCharABCWidths`、`GetGlyphIndices`、`EnumFontFamiliesEx`、`NtGdiOpenDCW`。
     画的后续（之后的底座轮挑）：HALFTONE 的滤波（Codex T-300 探路）、粗线的确切几点、多边形和椭圆、8 位 DIB 的调色板（DIB_PAL_COLORS、CreatePalette）、图案画刷、
     屏幕 DC 的画面、DIB 不拷直接上屏、程序声明 DPI 感知、按显示器刷新合并上屏（顾问③后半，等量出主线程跟不上再做）。
@@ -745,6 +753,7 @@
 
 | 难点 | 卡在哪 | 排除了什么 | 下一步 |
 |---|---|---|---|
+| 子系统版本 10.0 的程序开不了（2026-12-15，ADR 0285） | 把探路题拷一份、exe 头的子系统版本和系统版本都改成 10.0，真 Windows 开子进程答 c000007b（映像格式不对），6.0 的能开 | 排除「只改子系统版本」（第二版只改它，10.0 的也是什么都没打） | 用 MSVC 链接器默认的组合（子系统 6.0、系统 6.0）和 10.0 / 10.0 加 MajorImageVersion 几种出题，看是哪一项让装载器不认；底座现在照开 |
 | 缺字找别的字体时的宽（2026-12-15，ADR 0284） | 「中」在 Tahoma、Segoe UI、宋体、微软雅黑下宽就是每 em 像素；Arial、Times 下 -14 是 15、-16 是 15、-20 是 18、-24 是 22，正的字高也不一样（`Window/text_cjk`） | 排除「照基础字体的每 em」（Arial 对不上）；还没试链到哪种字体、按谁的行高缩放 | 拿 `text_cjk` 的 72 个数对几种猜法（链到宋体、雅黑、MS UI Gothic，按基础字体的 win 行高或 em 缩放），先写 Python 拟合 |
 | Mac 自带的字体和 Windows 的版本不一样（2026-12-15，ADR 0284） | Tahoma、Verdana、Microsoft Sans Serif、Trebuchet、Comic Sans、Georgia、Impact：字形数、最宽（head 的 xMax - xMin）、Impact 的平均宽（OS/2 第 1 版）、win 行高、VDMX 都不一样，度量差几点 | 不能打包、下载微软的字体（LEGAL）；同名同版本的 Arial、Courier New、Arial Black 一点不差，说明规矩是对的 | 只记差多少；用户自己装了的字体（`~/Library/Fonts`）以后照用；Segoe UI、微软雅黑的替身挑度量最近的 |
 | 点阵字体和 hinting（2026-12-15，ADR 0284） | MS Sans Serif、System、Terminal、Fixedsys、Courier 在 Windows 上是 .fon；hdmx 里没有的字号（Times 14、Arial 每 em 9）Windows 的字宽跑过 hinting，照比例差 1 | 照比例四舍五入；用 CoreText 的宽（不跑 TrueType 指令） | 点阵字体的几个常用字号单独出题记下宽；hinting 先不做，看真程序里差 1 点有没有影响 |
@@ -915,6 +924,9 @@
 - 2026-12-15（装组件出错轮，主线，ADR 0213 第二十六轮）：主线轮开头查屏幕锁没锁以前要开窗口看，现在一条命令：
   `ioreg -n Root -d1 | grep -o '"CGSSessionScreenIsLocked"=[A-Za-z]*'`（Yes 是锁着，B119 实测做不了；Python 没装 Quartz 模块，不用它）；
   改出错的话以后从命令行用自己的探路环境实际跑一遍英文、中文（这一轮 `KEAINIE_DXMT` 指向不存在的文件夹，在启动程序以前就报错，不碰别的环境）。
+- 2026-12-15（系统参数轮，ADR 0285，新一组第一轮）：答案里有一项「怪」（直接问和 ForDpi 96 答的不一样），猜它跟着 exe 头里的什么走，
+  就让题把自己拷一份、改 exe 头、带参数开子进程，同一台机器上并排比，一轮内问清（不用另编一个程序、不用改 CI）；
+  和屏幕、工作区有关的数一律打差（减虚拟屏幕、减工作区），不然两版 Windows、本机三处都不一样，进不了答案表也对不上（第四版白跑了一次）。
 
 ## 每轮规矩
 - 每轮开头先看上一次推送的 CI：`gh run list -b main -L 3`，ci、smoke 红的先修再干新活（顾问 2026-12-14：ci 红了 30 来个提交没人发现，ADR 0235「后来」）；没分到机器的由 `requeue.yml` 自动再排（ADR 0031「后来」），answers-probe 分支探题时的红不用管。

@@ -116,9 +116,10 @@ const ATTRIBUTE_HANDLE_LIST: u64 = 0x2_000b;
 /// `NtCreateUserProcess` 的进程标志：把标了继承的句柄交给子进程（CreateProcess 的 bInheritHandles）。
 /// 号码照 Wine 的 include/winternl.h 的 PROCESS_CREATE_FLAGS_INHERIT_HANDLES
 const INHERIT_HANDLES: u32 = 0x4;
-/// 启动参数（RTL_USER_PROCESS_PARAMETERS）里几样东西的位置，和 [`base_nt::start`] 摆的一样
 mod paint;
+mod params;
 
+/// 启动参数（RTL_USER_PROCESS_PARAMETERS）里几样东西的位置，和 [`base_nt::start`] 摆的一样
 mod parameters {
     pub const FLAGS: u64 = 0x08;
     pub const STANDARD_INPUT: u64 = 0x20;
@@ -261,6 +262,8 @@ pub struct Calls<H: Host, P> {
     /// 屏幕（系统指标里和屏幕有关的那些，ADR 0218）：第一次要时问 Mac（[`crate::display`]），之后一直用这个。
     /// 显示器插拔、换分辨率后跟着变还没做（要和 WM_DISPLAYCHANGE 一起做）
     screen: std::sync::OnceLock<base_nt::metrics::Screen>,
+    /// 高对比的方案名（SPI_GETHIGHCONTRAST 的 lpszDefaultScheme，ADR 0285）：真 Windows 指着一个空字符串。第一次要时在程序内存里放
+    empty_scheme: std::sync::OnceLock<u64>,
     /// 按子号分派的调用（NtUserCallOneParam、CallTwoParam、CallHwnd、CallHwndParam）还没做的子号，每种在终端里说一次（[`Calls::not_done`]）
     subcodes_told: std::sync::Mutex<std::collections::BTreeSet<(&'static str, u32)>>,
     /// GDI 对象表（ADR 0224，[`Calls::place_gdi`]）：放了才有
@@ -447,6 +450,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             gdi: std::sync::Mutex::new(None),
             paint: paint::State::default(),
             screen: std::sync::OnceLock::new(),
+            empty_scheme: std::sync::OnceLock::new(),
             subcodes_told: std::sync::Mutex::new(std::collections::BTreeSet::new()),
             raw_input: std::sync::Mutex::new(base_nt::raw_input::Registry::default()),
             keyboard: std::sync::Mutex::new(base_nt::input::Keyboard::default()),
@@ -578,6 +582,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             // 窗口层（ADR 0214「后来」）：编号在 win32u.dll 里
             "NtUserInitializeClientPfnArrays" => Self::initialize_client_procedures,
             "NtUserGetSystemDpiForProcess" => Self::system_dpi_for_process,
+            "NtUserSystemParametersInfo" => Self::system_parameters,
+            "NtUserSystemParametersInfoForDpi" => Self::system_parameters_for_dpi,
             "NtUserGetProcessWindowStation" => Self::process_window_station,
             "NtUserGetThreadDesktop" => Self::thread_desktop,
             "NtUserGetObjectInformation" => Self::object_information,

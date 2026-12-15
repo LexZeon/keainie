@@ -7,6 +7,24 @@
 //! - 和屏幕有关的：照 [`Screen`] 算，Mac 那边给（`base_host::display`）。
 //!
 //! 系统颜色（文档「GetSysColor」，ADR 0220）也在这里：[`system_color`]。
+//!
+//! 新老程序（ADR 0285）：主程序 exe 头里的子系统版本小于 6 的是老程序，加宽边框并进能拖大小的边框里（SM_CXFRAME 8、
+//! SM_CXPADDEDBORDER 0）；6 以上的分开答（4、4）。一个进程一个主程序，启动时定一次（[`set_subsystem_version`]）。
+
+use std::sync::atomic::{AtomicBool, Ordering};
+
+/// 主程序是不是新程序（见模块说明）；没定过的当老程序（探路的题都是老程序）
+static NEW_PROGRAM: AtomicBool = AtomicBool::new(false);
+
+/// 启动时照主程序 exe 头里的子系统主版本定新老程序
+pub fn set_subsystem_version(major: u16) {
+    NEW_PROGRAM.store(major >= 6, Ordering::Relaxed);
+}
+
+/// 主程序是不是新程序（子系统版本 6 以上）
+pub fn new_program() -> bool {
+    NEW_PROGRAM.load(Ordering::Relaxed)
+}
 
 /// 一个矩形，右、下不含（和 Windows 的 RECT 一样）
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -56,8 +74,10 @@ impl Screen {
 
 /// 标题栏多高（SM_CYCAPTION，4 号）
 pub const CAPTION: i32 = 23;
-/// 能拖大小的边框多宽（SM_CXFRAME、SM_CYFRAME，32、33 号）
+/// 能拖大小的边框多宽（SM_CXFRAME、SM_CYFRAME，32、33 号），老程序的（加宽边框并在里面）
 pub const FRAME: i32 = 8;
+/// 加宽边框（SM_CXPADDEDBORDER，92 号），新程序单独答
+pub const PADDED: i32 = 4;
 
 /// 0～99 号里和屏幕无关的：真 Windows 2022、2025 在 100% 缩放、默认主题下答的数（一样的才放）。
 /// 和屏幕有关的（0、1、16、17、59～62、76～80 号）这里写 0，由 [`system_metric`] 照屏幕算。
@@ -85,7 +105,15 @@ const FIXED: [i32; 100] = [
 /// - 59、60 号（拖大小能拖到多大，文档：「指整个桌面」）：虚拟屏幕加 20
 /// - 76～79 号：虚拟屏幕的左、上、宽、高；80 号：几台显示器
 pub fn system_metric(index: i32, screen: &Screen) -> i32 {
+    metric_for(index, screen, new_program())
+}
+
+/// 同 [`system_metric`]，新老程序（见模块说明）由 `new` 给：32、33 号（SM_CXFRAME、SM_CYFRAME）新程序 4、老程序 8，
+/// 92 号（SM_CXPADDEDBORDER）新程序 4、老程序 0（真 Windows 的 Window/spi_subsystem、spi_subsystem6）
+pub fn metric_for(index: i32, screen: &Screen, new: bool) -> i32 {
     match index {
+        32 | 33 if new => FRAME - PADDED,
+        92 if new => PADDED,
         0 => screen.primary.width(),
         1 => screen.primary.height(),
         16 => screen.work.width(),

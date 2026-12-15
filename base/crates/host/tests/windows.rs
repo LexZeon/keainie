@@ -82,6 +82,8 @@ const TEXT_METRICS: u32 = 0x9c;
 const TEXT_EXTENT: u32 = 0x9d;
 const TEXT_FACE: u32 = 0x9e;
 const TEXT_OUT: u32 = 0x9f;
+const PARAMETERS: u32 = 0xa0;
+const PARAMETERS_FOR_DPI: u32 = 0xa1;
 const NOT_IMPLEMENTED: u32 = 0xC000_0002;
 
 const WS_OVERLAPPEDWINDOW: u64 = 0x00CF_0000;
@@ -351,6 +353,8 @@ fn names() -> std::collections::BTreeMap<u32, String> {
         (TEXT_EXTENT, "NtGdiGetTextExtentExW"),
         (TEXT_FACE, "NtGdiGetTextFaceW"),
         (TEXT_OUT, "NtGdiExtTextOutW"),
+        (PARAMETERS, "NtUserSystemParametersInfo"),
+        (PARAMETERS_FOR_DPI, "NtUserSystemParametersInfoForDpi"),
     ]
     .into_iter()
     .map(|(n, s)| (n, s.to_string()))
@@ -1254,6 +1258,45 @@ fn stretching_and_dib_bits_follow_windows() {
 /// 文字（ADR 0284，照真 Windows 的 w_text.h）：建的字体 GetObject 原样给回去；Arial 字高负 16 的度量、字宽、放得下几个；
 /// 背景模式 OPAQUE 时两个空格只涂背景色的字格，照 SetTextAlign 摆；TA_UPDATECP 挪当前位置；ETO_OPAQUE、ETO_CLIPPED、
 /// 给每个字多宽；不抗锯齿的字只有文字颜色、落在字格里
+/// 系统参数（ADR 0285，照真 Windows 的 `Window/spi_*`）：出错框的字、cbSize 不对、NULL、ForDpi、不认识的编号
+#[test]
+fn parameters_follow_windows() {
+    let _serial = one_at_a_time();
+    reset_answers();
+    let probe = Probe::new();
+    let ask = |n: u32, a: &[u64]| probe.ask(n, a);
+    let int = |b: &[u8], i: usize| i32::from_le_bytes(b[i * 4..i * 4 + 4].try_into().unwrap());
+    // NONCLIENTMETRICSW：504 个字节，消息字体 Segoe UI -12、ClearType
+    let mut ncm = [0xccu8; 512];
+    ncm[..4].copy_from_slice(&504u32.to_le_bytes());
+    assert_eq!(ask(PARAMETERS, &[0x29, 504, ncm.as_mut_ptr() as u64, 0]), 1);
+    assert_eq!([int(&ncm, 2), int(&ncm, 3), int(&ncm, 4), int(&ncm, 5)], [17, 17, 36, 22]);
+    let message = base_nt::font::LogFont::from_bytes(&ncm[base_nt::params::NCM_MESSAGE_FONT..][..92]).unwrap();
+    assert_eq!((message.height, message.quality, message.face_name().as_str()), (-12, 5, "Segoe UI"));
+    assert_eq!(ncm[504], 0xcc, "只写 504 个字节");
+    // cbSize 不对：答 0、不设错误码；结构指针是 NULL 也一样
+    probe.teb_last_error_clear();
+    ncm[..4].copy_from_slice(&0u32.to_le_bytes());
+    assert_eq!(ask(PARAMETERS, &[0x29, 0, ncm.as_mut_ptr() as u64, 0]), 0);
+    assert_eq!(ask(PARAMETERS, &[0x29, 504, 0, 0]), 0);
+    assert_eq!(probe.last_error(), 0);
+    // 滚轮一次 3 行；放的地方是 NULL 答 ERROR_NOACCESS
+    let mut v = [0xccu8; 4];
+    assert_eq!(ask(PARAMETERS, &[0x68, 0, v.as_mut_ptr() as u64, 0]), 1);
+    assert_eq!(u32::from_le_bytes(v), 3);
+    assert_eq!(ask(PARAMETERS, &[0x68, 0, 0, 0]), 0);
+    assert_eq!(probe.last_error(), 0x3e6);
+    // 不认识的编号：ERROR_INVALID_PARAMETER
+    assert_eq!(ask(PARAMETERS, &[0x9999, 0, v.as_mut_ptr() as u64, 0]), 0);
+    assert_eq!(probe.last_error(), 0x57);
+    // 144 DPI：标题栏 33 高、按钮 54 宽，消息字体 -18，加宽边框 6
+    ncm[..4].copy_from_slice(&504u32.to_le_bytes());
+    assert_eq!(ask(PARAMETERS_FOR_DPI, &[0x29, 504, ncm.as_mut_ptr() as u64, 0, 144]), 1);
+    assert_eq!([int(&ncm, 1), int(&ncm, 4), int(&ncm, 5), int(&ncm, 125)], [2, 54, 33, 6]);
+    let message = base_nt::font::LogFont::from_bytes(&ncm[base_nt::params::NCM_MESSAGE_FONT..][..92]).unwrap();
+    assert_eq!(message.height, -18);
+}
+
 #[test]
 fn text_follows_windows() {
     use base_nt::window::*;
