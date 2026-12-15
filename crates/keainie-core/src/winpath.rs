@@ -4,7 +4,109 @@
 use std::ffi::OsStr;
 use std::path::{Component, Path, PathBuf};
 
-use anyhow::{bail, Context, Result};
+use anyhow::Result;
+
+/// 盘符和数据文件夹出错时说的话（ADR 0213 第二十二轮）。keainie_core 拿不到语言文件：默认是中文原文，
+/// 命令行打印出错时取好用户语言的字，照 [`WinpathError::say`] 说（`texts::error_text`）。`%@` 是路径，用 [`crate::runlog::fill`] 填
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Words {
+    pub remove_failed: String,
+    pub data_missing: String,
+    pub create_failed: String,
+    pub folder_missing: String,
+    pub not_folder: String,
+    pub create_drive_failed: String,
+    pub reclaim_drive_failed: String,
+    pub no_drive_letters: String,
+}
+
+impl Default for Words {
+    fn default() -> Self {
+        let owned = |s: &str| s.to_string();
+        Self {
+            remove_failed: owned("删不掉 %@"),
+            data_missing: owned("找不到运行时的数据文件夹 %@"),
+            create_failed: owned("建不了 %@"),
+            folder_missing: owned("找不到文件夹 %@"),
+            not_folder: owned("%@ 不是文件夹"),
+            create_drive_failed: owned("建不了盘符 %@"),
+            reclaim_drive_failed: owned("收不回盘符 %@"),
+            no_drive_letters: owned(
+                "环境里 G:～Y: 的盘符都用完了，都还指着在用的文件夹，没法再映射 %@：在环境的 dosdevices 文件夹里删掉用不上的盘符链接，或者把程序放进环境里",
+            ),
+        }
+    }
+}
+
+/// 盘符和数据文件夹的出错。这几个函数一路传到启动程序、打开文件，不一个个加带字的版本：出错带类型，
+/// 打印的地方在出错链里找到它，再照用户的语言说（和 [`crate::paths::PathError`] 一样，ADR 0260）
+#[derive(Debug)]
+pub enum WinpathError {
+    /// 以下 `source` 是 Mac 说的原因，出错链里跟在后面
+    Remove {
+        path: PathBuf,
+        source: std::io::Error,
+    },
+    DataMissing {
+        path: PathBuf,
+        source: std::io::Error,
+    },
+    Create {
+        path: PathBuf,
+        source: std::io::Error,
+    },
+    FolderMissing {
+        path: PathBuf,
+        source: std::io::Error,
+    },
+    NotFolder(PathBuf),
+    CreateDrive {
+        path: PathBuf,
+        source: std::io::Error,
+    },
+    ReclaimDrive {
+        path: PathBuf,
+        source: std::io::Error,
+    },
+    NoDriveLetters(PathBuf),
+}
+
+impl WinpathError {
+    /// 照 `words` 说这个出错（不带 Mac 说的原因）
+    pub fn say(&self, words: &Words) -> String {
+        let (template, path) = match self {
+            Self::Remove { path, .. } => (&words.remove_failed, path),
+            Self::DataMissing { path, .. } => (&words.data_missing, path),
+            Self::Create { path, .. } => (&words.create_failed, path),
+            Self::FolderMissing { path, .. } => (&words.folder_missing, path),
+            Self::NotFolder(path) => (&words.not_folder, path),
+            Self::CreateDrive { path, .. } => (&words.create_drive_failed, path),
+            Self::ReclaimDrive { path, .. } => (&words.reclaim_drive_failed, path),
+            Self::NoDriveLetters(path) => (&words.no_drive_letters, path),
+        };
+        crate::runlog::fill(template, &[&path.display().to_string()])
+    }
+}
+
+impl std::fmt::Display for WinpathError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.say(&Words::default()))
+    }
+}
+
+impl std::error::Error for WinpathError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Remove { source, .. }
+            | Self::DataMissing { source, .. }
+            | Self::Create { source, .. }
+            | Self::FolderMissing { source, .. }
+            | Self::CreateDrive { source, .. }
+            | Self::ReclaimDrive { source, .. } => Some(source),
+            Self::NotFolder(_) | Self::NoDriveLetters(_) => None,
+        }
+    }
+}
 
 /// `C:\Program Files\x.exe` 这样的 Windows 路径换成 Mac 路径（不检查文件在不在）。不是盘符开头的返回 None。
 pub fn to_mac(prefix: &Path, win: &str) -> Option<PathBuf> {
@@ -92,7 +194,7 @@ pub fn remove_root_drive(prefix: &Path) -> Result<bool> {
     let z = prefix.join("dosdevices").join("z:");
     match std::fs::read_link(&z) {
         Ok(target) if target == Path::new("/") => {
-            std::fs::remove_file(&z).with_context(|| format!("删不掉 {}", z.display()))?;
+            std::fs::remove_file(&z).map_err(|source| WinpathError::Remove { path: z.clone(), source })?;
             Ok(true)
         }
         _ => Ok(false),
@@ -108,18 +210,18 @@ pub fn set_data_drive(prefix: &Path, data: &Path, runtimes: &Path) -> Result<boo
     if !dosdevices.is_dir() {
         return Ok(false);
     }
-    let data = data.canonicalize().with_context(|| format!("找不到运行时的数据文件夹 {}", data.display()))?;
+    let data = data.canonicalize().map_err(|source| WinpathError::DataMissing { path: data.to_path_buf(), source })?;
     let z = dosdevices.join("z:");
     match std::fs::read_link(&z) {
         Ok(t) if t == data => return Ok(false),
         Ok(t) if t != Path::new("/") && runtimes.canonicalize().is_ok_and(|r| t.starts_with(r)) => {
-            std::fs::remove_file(&z).with_context(|| format!("删不掉 {}", z.display()))?;
+            std::fs::remove_file(&z).map_err(|source| WinpathError::Remove { path: z.clone(), source })?;
         }
         Ok(_) => return Ok(false),
         Err(_) if std::fs::symlink_metadata(&z).is_ok() => return Ok(false),
         Err(_) => {}
     }
-    std::os::unix::fs::symlink(&data, &z).with_context(|| format!("建不了 {}", z.display()))?;
+    std::os::unix::fs::symlink(&data, &z).map_err(|source| WinpathError::Create { path: z, source })?;
     Ok(true)
 }
 
@@ -141,9 +243,10 @@ pub fn map_folder(prefix: &Path, folder: &Path) -> Result<Option<Mapped>> {
     if !dosdevices.is_dir() {
         return Ok(None);
     }
-    let folder = folder.canonicalize().with_context(|| format!("找不到文件夹 {}", folder.display()))?;
+    let folder =
+        folder.canonicalize().map_err(|source| WinpathError::FolderMissing { path: folder.to_path_buf(), source })?;
     if !folder.is_dir() {
-        bail!("{} 不是文件夹", folder.display());
+        return Err(WinpathError::NotFolder(folder).into());
     }
     if to_windows(prefix, &folder).is_some() {
         return Ok(None);
@@ -162,7 +265,7 @@ pub fn map_folder(prefix: &Path, folder: &Path) -> Result<Option<Mapped>> {
                     return Ok(None);
                 }
             }
-            Err(e) => return Err(e).with_context(|| format!("建不了盘符 {}", link(c).display())),
+            Err(source) => return Err(WinpathError::CreateDrive { path: link(c), source }.into()),
         }
     }
     for c in (b'g'..=b'y').rev() {
@@ -175,13 +278,10 @@ pub fn map_folder(prefix: &Path, folder: &Path) -> Result<Option<Mapped>> {
                     return Ok(None);
                 }
             }
-            Err(e) => return Err(e).with_context(|| format!("收不回盘符 {}", link(c).display())),
+            Err(source) => return Err(WinpathError::ReclaimDrive { path: link(c), source }.into()),
         }
     }
-    bail!(
-        "环境里 G:～Y: 的盘符都用完了，都还指着在用的文件夹，没法再映射 {}：在环境的 dosdevices 文件夹里删掉用不上的盘符链接，或者把程序放进环境里",
-        folder.display()
-    )
+    Err(WinpathError::NoDriveLetters(folder).into())
 }
 
 /// 盘符用完时能收回的（B111）：直接指向 Mac 上一个绝对路径、那个文件夹已经不在了的链接，返回它原来指向哪。不收的：
@@ -413,6 +513,95 @@ mod tests {
         assert!(err.contains("盘符都用完了"), "{err}");
         for (letter, to) in [("y:", "/Volumes/keainie-test-unplugged-disk/Games"), ("x:", "../../.keainie-shares/X")] {
             assert_eq!(std::fs::read_link(dd.join(letter)).unwrap(), Path::new(to), "{letter} 不该收");
+        }
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// ADR 0213 第二十二轮：8 种出错都带类型（[`WinpathError`]），默认照中文原文说、和以前一字不差，
+    /// Mac 说的原因跟在出错链后面；给了字就照字说
+    #[test]
+    fn winpath_errors_have_a_type_and_follow_words() {
+        use std::os::unix::fs::{symlink, PermissionsExt};
+        let root = std::env::temp_dir().join(format!("keainie-winpath-words-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let root = root.canonicalize().unwrap();
+        let env = |name: &str| {
+            let prefix = root.join(name);
+            std::fs::create_dir_all(prefix.join("drive_c")).unwrap();
+            std::fs::create_dir_all(prefix.join("dosdevices")).unwrap();
+            symlink("../drive_c", prefix.join("dosdevices/c:")).unwrap();
+            prefix
+        };
+        let lock = |prefix: &Path, mode| {
+            std::fs::set_permissions(prefix.join("dosdevices"), std::fs::Permissions::from_mode(mode)).unwrap()
+        };
+        let data = root.join("data");
+        let alive = root.join("alive");
+        let file = root.join("file.txt");
+        let gone = root.join("gone");
+        for dir in [&data, &alive, &gone] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        std::fs::write(&file, "x").unwrap();
+        let fill = |prefix: &Path, to: &Path| {
+            for c in b'g'..=b'y' {
+                symlink(to, prefix.join(format!("dosdevices/{}:", c as char))).unwrap();
+            }
+        };
+        let (plain, locked, reclaim, full) = (env("plain"), env("locked"), env("reclaim"), env("full"));
+        symlink("/", locked.join("dosdevices/z:")).unwrap();
+        fill(&reclaim, &gone);
+        fill(&full, &alive);
+        std::fs::remove_dir(&gone).unwrap();
+        let unlocked = env("unlocked");
+        for prefix in [&locked, &reclaim, &unlocked] {
+            lock(prefix, 0o555);
+        }
+        let errors = [
+            remove_root_drive(&locked).unwrap_err(),
+            set_data_drive(&plain, &root.join("no-data"), &root).unwrap_err(),
+            set_data_drive(&unlocked, &data, &root).unwrap_err(),
+            map_folder(&plain, &root.join("no-folder")).unwrap_err(),
+            map_folder(&plain, &file).unwrap_err(),
+            map_folder(&unlocked, &alive).unwrap_err(),
+            map_folder(&reclaim, &alive).unwrap_err(),
+            map_folder(&full, &data).unwrap_err(),
+        ];
+        for prefix in [&locked, &reclaim, &unlocked] {
+            lock(prefix, 0o755);
+        }
+        let expected = [
+            format!("删不掉 {}", locked.join("dosdevices/z:").display()),
+            format!("找不到运行时的数据文件夹 {}", root.join("no-data").display()),
+            format!("建不了 {}", unlocked.join("dosdevices/z:").display()),
+            format!("找不到文件夹 {}", root.join("no-folder").display()),
+            format!("{} 不是文件夹", file.display()),
+            format!("建不了盘符 {}", unlocked.join("dosdevices/y:").display()),
+            format!("收不回盘符 {}", reclaim.join("dosdevices/y:").display()),
+            format!(
+                "环境里 G:～Y: 的盘符都用完了，都还指着在用的文件夹，没法再映射 {}：在环境的 dosdevices 文件夹里删掉用不上的盘符链接，或者把程序放进环境里",
+                data.display()
+            ),
+        ];
+        let words = Words {
+            remove_failed: "W1 %@".into(),
+            data_missing: "W2 %@".into(),
+            create_failed: "W3 %@".into(),
+            folder_missing: "W4 %@".into(),
+            not_folder: "W5 %@".into(),
+            create_drive_failed: "W6 %@".into(),
+            reclaim_drive_failed: "W7 %@".into(),
+            no_drive_letters: "W8 %@".into(),
+        };
+        for (n, (error, chinese)) in errors.iter().zip(&expected).enumerate() {
+            let known = error.downcast_ref::<WinpathError>().unwrap_or_else(|| panic!("第 {n} 个没有类型：{error:#}"));
+            assert_eq!(error.to_string(), *chinese);
+            assert_eq!(known.say(&Words::default()), *chinese);
+            assert!(known.say(&words).starts_with(&format!("W{} ", n + 1)), "{}", known.say(&words));
+            // 和 Mac 有关的那几种，原因跟在后面；不是文件夹、盘符用完了没有
+            let reason = !matches!(known, WinpathError::NotFolder(_) | WinpathError::NoDriveLetters(_));
+            assert_eq!(error.chain().count(), 1 + usize::from(reason), "{error:#}");
         }
         std::fs::remove_dir_all(&root).unwrap();
     }

@@ -113,18 +113,42 @@ fn sharing_words(texts: &Texts) -> keainie_core::share::Words {
 }
 
 /// 出错照用户的语言说（ADR 0213 第二十一轮）：和 anyhow 的 `{:#}` 一样把出错链用「: 」接起来；
-/// 链里认得的带类型的出错（目录布局的 [`keainie_core::paths::PathError`]）照语言文件的字说，别的原样。
+/// 链里认得的带类型的出错（目录布局的 [`keainie_core::paths::PathError`]、盘符的 [`keainie_core::winpath::WinpathError`]）照语言文件的字说，别的原样。
 /// 到处都在用的 keainie_core 函数出错带类型、在这里换字，不用每个调用的地方都传字
 pub fn error_text(error: &anyhow::Error) -> String {
-    let paths = path_words(shared());
+    error_text_in(error, shared())
+}
+
+fn error_text_in(error: &anyhow::Error, texts: &Texts) -> String {
+    let (paths, drives) = (path_words(texts), drive_words(texts));
     let parts: Vec<String> = error
         .chain()
-        .map(|e| match e.downcast_ref::<keainie_core::paths::PathError>() {
-            Some(known) => known.say(&paths),
-            None => e.to_string(),
+        .map(|e| {
+            if let Some(known) = e.downcast_ref::<keainie_core::paths::PathError>() {
+                known.say(&paths)
+            } else if let Some(known) = e.downcast_ref::<keainie_core::winpath::WinpathError>() {
+                known.say(&drives)
+            } else {
+                e.to_string()
+            }
         })
         .collect();
     parts.join(": ")
+}
+
+/// 从 `texts` 里取盘符和数据文件夹的字，键是 `core.winpath.*`（ADR 0213 第二十二轮）
+fn drive_words(texts: &Texts) -> keainie_core::winpath::Words {
+    let say = |key: &str| texts.template(key).unwrap_or(key).to_string();
+    keainie_core::winpath::Words {
+        remove_failed: say("core.winpath.remove_failed"),
+        data_missing: say("core.winpath.data_missing"),
+        create_failed: say("core.winpath.create_failed"),
+        folder_missing: say("core.winpath.folder_missing"),
+        not_folder: say("core.winpath.not_folder"),
+        create_drive_failed: say("core.winpath.create_drive_failed"),
+        reclaim_drive_failed: say("core.winpath.reclaim_drive_failed"),
+        no_drive_letters: say("core.winpath.no_drive_letters"),
+    }
 }
 
 /// 从 `texts` 里取目录布局的字，键是 `core.paths.*` 和共用的 `core.io.create_dir`
@@ -981,6 +1005,45 @@ mod tests {
             keainie_core::runlog::fill(&en.foreign, &["T"]),
             "T: is managed by Wine, another tool or you, so env unshare can’t remove it"
         );
+    }
+
+    #[test]
+    fn drive_errors_in_both_languages() {
+        // 盘符出错的话（ADR 0213 第二十二轮）：中文和 keainie_core 里的原文一字不差；英文里没有中文，占位符个数一样
+        use keainie_core::winpath::Words;
+        let texts = |language: &str| Texts::make(bundled(), BTreeMap::new(), &[language.to_string()]);
+        assert_eq!(drive_words(&texts("zh-Hans")), Words::default());
+        let (zh, en) = (Words::default(), drive_words(&texts("en")));
+        let pairs = [
+            (&zh.remove_failed, &en.remove_failed),
+            (&zh.data_missing, &en.data_missing),
+            (&zh.create_failed, &en.create_failed),
+            (&zh.folder_missing, &en.folder_missing),
+            (&zh.not_folder, &en.not_folder),
+            (&zh.create_drive_failed, &en.create_drive_failed),
+            (&zh.reclaim_drive_failed, &en.reclaim_drive_failed),
+            (&zh.no_drive_letters, &en.no_drive_letters),
+        ];
+        for (zh, en) in pairs {
+            assert!(
+                !en.chars().any(|c| ('\u{4e00}'..='\u{9fff}').contains(&c) || "，。：；（）、～".contains(c)),
+                "英文里还有中文：{en}"
+            );
+            assert!(!en.starts_with("core.winpath."), "英文里没有这个键：{en}");
+            assert_eq!(zh.matches("%@").count(), en.matches("%@").count(), "{zh} / {en}");
+        }
+        // 真走一遍：映射一个不在的文件夹，外面再套一层别的出错；打印时英文换成英文、Mac 的原因照留，中文和 {:#} 一字不差
+        let root = std::env::temp_dir().join(format!("keainie-drive-words-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("prefix/dosdevices")).unwrap();
+        let missing = root.join("no-folder");
+        let error = keainie_core::winpath::map_folder(&root.join("prefix"), &missing).unwrap_err().context("outer");
+        let reason = std::io::Error::from(std::io::ErrorKind::NotFound).to_string();
+        let english = error_text_in(&error, &texts("en"));
+        assert!(english.starts_with(&format!("outer: Can’t find the folder {}: ", missing.display())), "{english}");
+        assert!(english.contains("No such file or directory"), "{english} / {reason}");
+        assert_eq!(error_text_in(&error, &texts("zh-Hans")), format!("{error:#}"));
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     /// 代码里 `tr!` 用到的键中文原文里都要有，搬过的文件里不能再写死中文

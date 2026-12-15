@@ -260,3 +260,11 @@
   一百多处，没再加 `_with`：出错带类型（`paths::PathError`），命令行打印出错的 9 处用 `texts::error_text` 照用户的语言说
   （新办法写在 [ADR 0260](0260-typed-errors-translated-where-printed.md)）。实际跑：`Error: KEAINIE_HOME is empty. Set it to the Keainie folder or unset it.`
   `move.py` 列键时也数源文件的 `pub fn` 在别处被调用几处。还剩 27 个键，下一个主线轮搬 winpath.rs（调用 18 处，照 ADR 0260 的办法）。
+- 2026-12-14 第二十二轮（主线轮）：**盘符和数据文件夹出错的 8 句搬了**（`core.winpath.*`）。`winpath.rs` 的函数在别处被调用 18 处、
+  一路传到启动程序和打开文件，照 [ADR 0260](0260-typed-errors-translated-where-printed.md) 让出错带类型（`winpath::WinpathError`，8 种，
+  Mac 说的原因放在 `source`），`texts::error_text` 认得它，照用户的语言说。英文那句盘符用完的补了句号。
+  - 先写测试：核心库里 8 种出错都真的造出来（文件夹设成只读拿到删不掉、建不了），拿得到类型，中文和以前一字不差，给了字就照字说，
+    和 Mac 有关的 6 种出错链里跟着原因；命令行这一头 `error_text_in` 拿一份英文的语言表，外面再套一层别的出错也换成英文、原因照留，
+    中文和 `{:#}` 一字不差。把 `error_text` 认盘符出错那一支去掉，测试抓得住。命令行要真启动运行时才走得到这几个函数，所以没从命令行进去测。
+  - `move.py` 对调用 10 处以上的源文件，顺带打出核心库里 `Words::default()` 那一块的中文原文。
+    还剩 12 个键：pe.rs 8（调用 92 处）、lnk.rs 4（140 处），都照 ADR 0260 的办法，下一个主线轮搬 lnk.rs。

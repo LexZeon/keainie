@@ -1103,6 +1103,22 @@
 "core.paths.check" = "Can’t check %@";
 /* %@ 是 name */
 "core.paths.invalid_name" = "Invalid name “%@”. Use up to 64 ASCII letters, digits, hyphens (-), underscores (_) or periods (.). A name can’t start with a period or hyphen.";
+/* %@ 为 z.display()，仅指向根目录的默认链接 */
+"core.winpath.remove_failed" = "Can’t remove %@";
+/* %@ 为规范化前的 data.display()，保留运行时目录的实际路径 */
+"core.winpath.data_missing" = "Can’t find the runtime data folder %@";
+/* %@ 为 z.display()，保留链接名和目标路径 */
+"core.winpath.create_failed" = "Can’t create %@";
+/* %@ 为规范化前的 folder.display()，保留路径 */
+"core.winpath.folder_missing" = "Can’t find the folder %@";
+/* %@ 为规范化后的 folder.display()，保留路径 */
+"core.winpath.not_folder" = "%@ is not a folder";
+/* %@ 为 link(c).display() 的完整路径，保留盘符、冒号及底层 I/O 原因 */
+"core.winpath.create_drive_failed" = "Can’t create the drive mapping %@";
+/* %@ 为 link(c).display() 的完整路径，保留原盘符和底层 I/O 原因 */
+"core.winpath.reclaim_drive_failed" = "Can’t reclaim the drive mapping %@";
+/* %@ 为 folder.display()，保留 G:、Y: 和 dosdevices */
+"core.winpath.no_drive_letters" = "Every drive letter from G: through Y: in this environment points to a folder still in use, so Keainie can’t map %@. Remove unused drive links from the environment’s dosdevices folder or move the program into the environment.";
 /* %@ 为 log.display() */
 "cli.action.run.wait_failed" = "Couldn’t wait for the program to exit. Log file — %@";
 /* %@ 为按 {e:#} 预格式化的完整错误链 */

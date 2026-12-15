@@ -1118,6 +1118,22 @@
 "core.paths.check" = "检查 %@ 失败";
 /* %@ 是 name */
 "core.paths.invalid_name" = "名字「%@」不合法：只能用字母、数字、- _ .，不能以 . 或 - 开头，最长 64 个字符";
+/* %@ 为 z.display()，仅指向根目录的默认链接 */
+"core.winpath.remove_failed" = "删不掉 %@";
+/* %@ 为规范化前的 data.display()，保留运行时目录的实际路径 */
+"core.winpath.data_missing" = "找不到运行时的数据文件夹 %@";
+/* %@ 为 z.display()，保留链接名和目标路径 */
+"core.winpath.create_failed" = "建不了 %@";
+/* %@ 为规范化前的 folder.display()，保留路径 */
+"core.winpath.folder_missing" = "找不到文件夹 %@";
+/* %@ 为规范化后的 folder.display()，保留路径 */
+"core.winpath.not_folder" = "%@ 不是文件夹";
+/* %@ 为 link(c).display() 的完整路径，保留盘符、冒号及底层 I/O 原因 */
+"core.winpath.create_drive_failed" = "建不了盘符 %@";
+/* %@ 为 link(c).display() 的完整路径，保留原盘符和底层 I/O 原因 */
+"core.winpath.reclaim_drive_failed" = "收不回盘符 %@";
+/* %@ 为 folder.display()，保留 G:、Y: 和 dosdevices */
+"core.winpath.no_drive_letters" = "环境里 G:～Y: 的盘符都用完了，都还指着在用的文件夹，没法再映射 %@：在环境的 dosdevices 文件夹里删掉用不上的盘符链接，或者把程序放进环境里";
 /* %@ 为 log.display() */
 "cli.action.run.wait_failed" = "等待程序退出失败，日志：%@";
 /* %@ 为按 {e:#} 预格式化的完整错误链 */

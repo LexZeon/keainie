@@ -469,9 +469,11 @@
     声音驱动的 unix 那一半按 ADR 0235 第 3 条没装。现在运行时的 unix 库也装（底座顶替的 ntdll、win32u、winemac 除外），装以前读符号表、
     替身缺函数就不装并一次说全；替身 ntdll.so 成批过桥，一份名单 `base/crates/host/unix/ntdll_calls.rs` 两边 `include!`。
     驱动报出扬声器以后，放声音时 FAudio 调到空指针：共享数据页里处理器特性全是 0，照 cpuid 填上（出了 36 道真 Windows 题，底座对 35 道，
-    fail-fast 先错着）。小游戏 47 / 47，整卷 2022 / 2083。**下一轮是主线轮**：winpath.rs 搬字（T-270 还剩 27 个键），第一条命令：
-    `python3 -I tools/locale-move/move.py ~/Desktop/codex-沟通桥/研究成果/Codex/成品/T-270/core-files.tsv winpath.rs`。
-    之后的底座组：fail-fast（`int 0x29`，先出题）、替身第二批（`ntdll_umbstowcs` 这些，7 个库等着）、Mac 的键盘鼠标接进来。
+    fail-fast 先错着）。小游戏 47 / 47，整卷 2022 / 2083。
+    主线轮把 winpath.rs 的 8 句搬了（ADR 0213 第二十二轮）：出错带类型 `winpath::WinpathError`，命令行打印时照语言说；T-270 还剩 12 个键
+    （lnk.rs 4、pe.rs 8，都照 ADR 0260）。**下一组底座第一轮：fail-fast**（`int 0x29`），先出题（Codex T-296 是题稿，不等它，自己先出），第一条命令：
+    `python3 -I tools/base-round/new-batch.py q_fastfail.h <前缀> "fail-fast" --write`。
+    之后：替身第二批（`ntdll_umbstowcs` 这些，7 个库等着）、Mac 的键盘鼠标接进来；下一个主线轮搬 lnk.rs。
     主线轮把 regfile 读文件出错的 6 句搬进了语言文件（ADR 0213 第十八轮，`core.regfile.error.*`，`read_file_with`、`parse_with`）：英文系统下坏的 .reg 报英文，中文和以前一字不差。新一组底座第一轮修了 Codex T-290 挑出的三处（ADR 0249「后来」：先删再清「正在删」、按名字找的前后看 `GONE`；带 FILE_DELETE_ON_CLOSE 的关了等别的打开；照 POSIX 删记在文件上）：整卷 1876 / 1937、按调用 60 / 69，share_all_delete_on_close 对了。第二轮见下一条。
     主线轮搬了运行日志的最后一行和开头的启动记录（ADR 0213 第十五、十六轮）：英文系统下标签和设置那一行都是英文，中文和以前一字不差；两头的框「==== Keainie 启动记录 ====」「==== 下面是程序的输出 ====」不翻，诊断按它们找，新旧日志都认得。主线轮做了注册表预览（ADR 0213 第十七轮）：提醒先按类别去重（`regfile::Risk`，十四类），再搬 30 个键，英文里没有中文了；下一个主线轮搬 regfile 读文件出错的那几句。这一组的主线轮做完了，下一轮回到底座（上面「下一组底座」第一轮）。
     三角形怎么跑：`mkdir -p tri && cp triangle.exe tri/ && ln -s ~/.keainie/components/keainie-dxmt-v0.81-k1/x86_64-windows/{d3d11,dxgi,winemetal}.dll tri/`，
@@ -737,6 +739,7 @@
   整卷加了处理器一类（2022 / 2083）；先出题再写的办法用了三轮，答案第一次就对。② 慢在症状底下的层数：一层一轮太慢，这轮当轮连做两层，
   快了；整轮检查还是跑了两次（clippy 新规则 `as_chunks`），进整轮以前先在本机跑两种架构的 clippy。③ 下次看：fail-fast 出题和实现能不能
   一轮做完；替身第二批（字符串小函数）不过桥，看几个库能装上。
+- 2026-12-14（winpath 搬字轮）：`move.py` 对调用 10 处以上的源文件顺带打出核心库 `Words::default()` 的中文原文，带类型的出错照抄就和以前一字不差；Codex 在暂停时也先派好下一组底座的题稿（T-296），题线提前一轮。进队列以前的格式检查写成 `cargo fmt --all --check || echo 格式没过`，没过要打出字来（这一轮 `&& echo` 没打出来被漏看，整轮检查白跑一次）。
 
 ## 每轮规矩
 - 每轮开头先看上一次推送的 CI：`gh run list -b main -L 3`，ci、smoke 红的先修再干新活（顾问 2026-12-14：ci 红了 30 来个提交没人发现，ADR 0235「后来」）；没分到机器的由 `requeue.yml` 自动再排（ADR 0031「后来」），answers-probe 分支探题时的红不用管。
