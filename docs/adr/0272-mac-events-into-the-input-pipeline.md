@@ -54,3 +54,4 @@ ADR 0271 把底座里的输入管道做好了，程序的 SendInput 走它，和
 ## 后来
 
 - 2026-12-14 [ADR 0273](0273-foreground-focus-timers.md)：SetForegroundWindow、SetFocus、SetTimer 做了；Mac 那边显示、激活不再用 `activateIgnoringOtherApps:YES` 硬抢，改用协作式的 `activate`，让不过来就让 Dock 图标跳一下（顾问审 0272 的意见）。
+- 2026-12-14 [ADR 0275](0275-gdi-windows-mac-half-destroy-hide.md)：普通窗口也有 Mac 那一半了，Mac 输入题去掉 D3D11 交换链，改用 SetTimer、GetMessage 等（41 行期望，少了 `MacInput/device` 那一行）。

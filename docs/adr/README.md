@@ -238,6 +238,7 @@
 | [0272](0272-mac-events-into-the-input-pipeline.md) | Mac 窗口里的键盘、鼠标进来：主线程转 AppKit 的事件循环，键码按美式键盘的位置换成虚拟键和扫描码，一条输入线程交给 ADR 0271 那条路；TranslateMessage 认 Shift、Caps Lock、Ctrl；造事件的自动题「Mac 输入」42 / 42 | 已采纳 |
 | [0273](0273-foreground-focus-timers.md) | 前台、焦点、计时器照真 Windows：SetForegroundWindow、SetFocus 的消息次序、Z 序，换前台时别的线程在自己取消息时激活、失去激活；SetTimer 到点取的时候才生成 WM_TIMER；Mac 那边不硬抢前台 | 已采纳 |
 | [0274](0274-skip-unchanged-display-resync.md) | 程序每次被激活时 Mac 驱动都强制重查显示设备（程序自己的线程上 24～46 毫秒）：改成先比显示器指纹，没变就不重查（约 2 毫秒）；Wine 补丁 0013 先放 patches/wine-pending，激活那条路屏幕解锁时实测 | 已采用 |
+| [0275](0275-gdi-windows-mac-half-destroy-hide.md) | 普通窗口也有 Mac 那一半：顶层窗口显示时建、隐藏时收、销毁时关，键盘鼠标不用借 D3D；DestroyWindow、ShowWindow(SW_HIDE) 照真 Windows（先隐藏、销毁拥有的、激活下一个、WM_DESTROY 先父后子）；答题时不开 Mac 窗口 | 已采纳 |
 | [0269](0269-timer-resolution.md) | 系统时钟的精度：照真 Windows 答 NtQueryTimerResolution、NtSetTimerResolution（17 道对 16）；程序要了 1 毫秒时，等得短的线程开 Mach 的时间约束调度（最多 4 条），12 核占满时 `Sleep(1)` 1.06～1.11 → 1.019 毫秒、最慢 1% 1.56～1.93 → 1.03，CPU 一样；`timeBeginPeriod` 还进不了 ntdll | 已采纳 |
 | [0268](0268-precise-timed-waits.md) | 带超时的等待也用不合并的定时器：`base_nt::wait` 定 `Sleeper` 接口，底座给每条线程一个 kqueue（定时器 NOTE_CRITICAL、叫醒 EVFILT_USER）；`WaitForSingleObject(…, 1)` 空闲 1.25 → 1.03 毫秒、占满 1.35 → 1.12，CPU 一样；后来：启动时把能打开的文件数抬高（访达开的进程只有 256），睡和等共用一个 kqueue | 已采纳 |
 | [0267](0267-precise-sleep.md) | `Sleep` 用 kqueue 不合并的定时器（NOTE_CRITICAL）：1 毫秒的睡空闲时平均 1.46 → 1.03 毫秒，12 核占满时 1.6 → 1.1，CPU 一样；时间约束调度等底座认得程序要 1 毫秒精度再开 | 已采纳 |

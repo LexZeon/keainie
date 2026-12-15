@@ -13,18 +13,10 @@ base=$1
 ntdll=$2
 work=$3
 here=$(cd "$(dirname "$0")" && pwd)
-dxmt=$HOME/.keainie/components/keainie-dxmt-v0.81-k1/x86_64-windows
-if [ ! -d "$dxmt" ]; then
-    echo "没装 keainie-dxmt-v0.81-k1，跑不了 Mac 真输入题（窗口的 Mac 那一半现在只给 D3D 建）" >&2
-    exit 1
-fi
 mkdir -p "$work"
-x86_64-w64-mingw32-gcc -O2 -Wall -Wextra -o "$work/macinput.exe" "$here/macinput.c" -ld3d11 -luser32
-for dll in d3d11 dxgi winemetal; do
-    ln -sf "$dxmt/$dll.dll" "$work/$dll.dll"
-done
+x86_64-w64-mingw32-gcc -O2 -Wall -Wextra -o "$work/macinput.exe" "$here/macinput.c" -luser32
 cd "$work"
-MVK_CONFIG_LOG_LEVEL=0 KEAINIE_BASE_FAKE_INPUT="$here/macinput/script.txt" timeout 60 "$base" --ntdll-start "$ntdll" macinput.exe \
+KEAINIE_BASE_FAKE_INPUT="$here/macinput/script.txt" timeout 60 "$base" --ntdll-start "$ntdll" macinput.exe \
     > out.txt 2> err.txt || echo "退出 $?" >> err.txt
 tr -d '\r' < out.txt > answers.tsv
 want=$here/macinput/expected.tsv

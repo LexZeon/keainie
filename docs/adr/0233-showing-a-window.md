@@ -58,3 +58,4 @@ window.exe 建完窗口以后，后面的题（显示、画、改大小、销毁
 ## 后来
 
 - 2026-12-14 [ADR 0273](0273-foreground-focus-timers.md)：激活改成照真 Windows 换前台的那一套（原来的活动窗口失去激活、Z 序、每个顶层窗口 WM_ACTIVATEAPP、焦点的 WM_IME_NOTIFY 在两边 WM_IME_SETCONTEXT 以后）；建窗口时给了 WS_VISIBLE 的建好就显示。
+- 2026-12-14 [ADR 0275](0275-gdi-windows-mac-half-destroy-hide.md)：DestroyWindow、ShowWindow(SW_HIDE) 照真 Windows 做了（`Window/destroy`、`destroy_detail` 那两道以前一条消息也没有）；刚显示时多给的 0x10000000 工具窗口不给（`Window/hide_flags`）；原来看得见的 ShowWindow 答 24，不是 1。

@@ -179,6 +179,13 @@ unsafe fn main_screen_height(runtime: &Runtime) -> f64 {
     (runtime.display_bounds)((runtime.main_display)()).height
 }
 
+/// 不开 Mac 窗口（环境变量 `KEAINIE_BASE_HEADLESS` 有值时，ADR 0275）：窗口照样建、照样收发消息，只是没有 Mac 那一半，
+/// 和 Wine 的 null 显示驱动一个意思。跑答题程序时用：几十扇窗口不往屏幕上弹、不抢前台，答案也不跟着有没有人在用这台 Mac 变
+pub fn headless() -> bool {
+    static HEADLESS: OnceLock<bool> = OnceLock::new();
+    *HEADLESS.get_or_init(|| std::env::var_os("KEAINIE_BASE_HEADLESS").is_some())
+}
+
 /// 一个顶层窗口在 Mac 上的那一半：`NSWindow`，和铺满它内容的客户区视图（Wine 的 winemac.drv 也是这两层，T-265）。
 /// 两个都是我们持有的（+1），丢掉时在主线程上关窗口、放掉
 pub struct Window {
@@ -190,6 +197,9 @@ impl Window {
     /// 建一个还看不见的窗口：客户区在 Windows 的屏幕坐标 (`left`, `top`)，宽 `width` 高 `height`（像素当点）。
     /// `resizable` 照 WS_THICKFRAME。装不上 AppKit、主线程不在等活时答 None
     pub fn create(left: i32, top: i32, width: i32, height: i32, title: &[u16], resizable: bool) -> Option<Arc<Window>> {
+        if headless() {
+            return None;
+        }
         // NSWindowStyleMaskTitled、Closable、Miniaturizable、Resizable（AppKit 文档「NSWindow.StyleMask」）
         const TITLED_CLOSABLE_MINIATURIZABLE: u64 = 1 | 2 | 4;
         const RESIZABLE: u64 = 8;
@@ -243,8 +253,10 @@ impl Window {
         (window != 0).then(|| Arc::new(Window { window, client }))
     }
 
-    /// 摆到屏幕上、成为前台（ShowWindow）。头一回时这个程序才算一个有 Dock 图标的普通程序
-    pub fn show(&self) {
+    /// 摆到屏幕上（ShowWindow、SetWindowPos 带 SWP_SHOWWINDOW）：`activate` 的成为 key 窗口、请 Mac 让这个程序到前台
+    /// （[`activate_app`]，协作式），不激活的（SW_SHOWNOACTIVATE、SWP_NOACTIVATE）只摆到这个程序的窗口最前（`orderFront:`）。
+    /// 头一回时这个程序才算一个有 Dock 图标的普通程序
+    pub fn show(&self, activate: bool) {
         static LAUNCHED: OnceLock<()> = OnceLock::new();
         let window = self.window;
         on_main(move |runtime| {
@@ -260,10 +272,36 @@ impl Window {
                         play_fake_input(script.into());
                     }
                 });
-                with_object(runtime, window as Id, c"makeKeyAndOrderFront:", std::ptr::null_mut());
-                activate_app(runtime, application);
+                if activate {
+                    with_object(runtime, window as Id, c"makeKeyAndOrderFront:", std::ptr::null_mut());
+                    activate_app(runtime, application);
+                } else {
+                    with_object(runtime, window as Id, c"orderFront:", std::ptr::null_mut());
+                }
             }
         });
+    }
+
+    /// 从屏幕上拿下来（ShowWindow 的 SW_HIDE、SetWindowPos 带 SWP_HIDEWINDOW，AppKit 文档「NSWindow」的 `orderOut:`）：
+    /// 窗口还在，再显示时照原样回来
+    pub fn hide(&self) {
+        let window = self.window;
+        on_main(move |runtime| {
+            // 安全：在主线程上；窗口我们持有
+            unsafe {
+                with_object(runtime, window as Id, c"orderOut:", std::ptr::null_mut());
+            }
+        });
+    }
+
+    /// 在不在屏幕上（AppKit 文档「NSWindow」的 `isVisible`）
+    pub fn is_on_screen(&self) -> bool {
+        let window = self.window;
+        on_main(move |runtime| {
+            // 安全：在主线程上；窗口我们持有
+            unsafe { answer_bool(runtime, window as Id, c"isVisible") }
+        })
+        .unwrap_or(false)
     }
 
     /// 摆到这个程序的窗口最前、成为 key 窗口（激活、SetForegroundWindow，ADR 0273）。程序不在前台时不硬抢：

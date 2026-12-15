@@ -410,3 +410,4 @@
 | 2026-12-14 | 底座：Mac 窗口里的键盘、鼠标进来了，主线程转 AppKit 的事件循环，一条输入线程交给输入管道，TranslateMessage 认 Shift、Caps Lock、Ctrl；新自动题 Mac 输入 42 / 42 | [ADR 0272](docs/adr/0272-mac-events-into-the-input-pipeline.md) |
 | 2026-12-14 | 底座：前台、焦点、计时器照真 Windows，SetForegroundWindow、SetFocus、SetTimer，换前台时别的线程在自己取消息时收到，Mac 那边不硬抢；新题 29 道全对，窗口 314 / 344 | [ADR 0273](docs/adr/0273-foreground-focus-timers.md) |
 | 2026-12-14 | 主线：程序每次被激活时显示器没变就不重查显示设备（每次省 24 到 46 毫秒），Wine 补丁 0013 先放 patches/wine-pending，激活那条路等屏幕解锁实测 | [ADR 0274](docs/adr/0274-skip-unchanged-display-resync.md) |
+| 2026-12-14 | 底座：普通窗口也有 Mac 那一半（显示建、隐藏收、销毁关），DestroyWindow、SW_HIDE、IsWindow 照真 Windows，窗口 314 / 344 → 325 / 352，Mac 输入不用借 D3D 41 / 41 | [ADR 0275](docs/adr/0275-gdi-windows-mac-half-destroy-hide.md) |

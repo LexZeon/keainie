@@ -26,9 +26,14 @@ pub const WS_CAPTION: u32 = 0x00C0_0000;
 pub const WS_BORDER: u32 = 0x0080_0000;
 pub const WS_DLGFRAME: u32 = 0x0040_0000;
 pub const WS_THICKFRAME: u32 = 0x0004_0000;
+pub const WS_DISABLED: u32 = 0x0800_0000;
+/// 文档「Extended Window Styles」：点它也不激活，系统也不拿它当下一个活动窗口
+pub const WS_EX_NOACTIVATE: u32 = 0x0800_0000;
 pub const WS_EX_DLGMODALFRAME: u32 = 0x0000_0001;
 pub const WS_EX_TOOLWINDOW: u32 = 0x0000_0080;
 pub const WS_EX_CLIENTEDGE: u32 = 0x0000_0200;
+/// 文档「Extended Window Styles」：可见时一定在任务栏上有按钮
+pub const WS_EX_APPWINDOW: u32 = 0x0004_0000;
 
 /// 建窗口时依次发的消息（文档「Window Messages」「WM_GETMINMAXINFO」「WM_NCCREATE」「WM_NCCALCSIZE」「WM_CREATE」）
 pub const WM_CREATE: u32 = 0x0001;
@@ -38,6 +43,7 @@ pub const WM_NCCALCSIZE: u32 = 0x0083;
 
 /// 显示、激活、画的时候发的消息（文档「Window Messages」「Keyboard Input Notifications」「Painting and Drawing Messages」
 /// 「Input Method Manager Messages」里各条消息的页面）
+pub const WM_DESTROY: u32 = 0x0002;
 pub const WM_MOVE: u32 = 0x0003;
 pub const WM_SIZE: u32 = 0x0005;
 pub const WM_ACTIVATE: u32 = 0x0006;
@@ -50,6 +56,7 @@ pub const WM_ACTIVATEAPP: u32 = 0x001C;
 pub const WM_WINDOWPOSCHANGING: u32 = 0x0046;
 pub const WM_WINDOWPOSCHANGED: u32 = 0x0047;
 pub const WM_GETICON: u32 = 0x007F;
+pub const WM_NCDESTROY: u32 = 0x0082;
 pub const WM_NCPAINT: u32 = 0x0085;
 pub const WM_NCACTIVATE: u32 = 0x0086;
 pub const WM_IME_SETCONTEXT: u32 = 0x0281;
@@ -219,6 +226,27 @@ pub fn min_max_info(screen: &Screen) -> [i32; 10] {
     ]
 }
 
+/// 刚显示时 WM_WINDOWPOSCHANGED 的标志里真 Windows 多给的一位、刚隐藏时多给的一位（文档没写；
+/// 真 Windows 2022、2025 的 `Window/show_detail` 10001843、`destroy_detail` 20001897、`hide_flags`）
+pub const SWP_SHOWN_EXTRA: u32 = 0x1000_0000;
+pub const SWP_HIDDEN_EXTRA: u32 = 0x2000_0000;
+
+/// 刚显示（`shown`）、刚隐藏（`hidden`）的窗口在 WM_WINDOWPOSCHANGED 的标志里多给哪一位（ADR 0275）。
+/// 照真 Windows 2022、2025 的 `Window/hide_flags` 五种窗口（普通的、没主人的弹出窗口、有主人的、工具窗口、有主人但 WS_EX_APPWINDOW 的）：
+/// 显示的那位工具窗口（WS_EX_TOOLWINDOW，没有 WS_EX_APPWINDOW）不给，别的都给；隐藏的那位工具窗口、有主人的（都没有 WS_EX_APPWINDOW）不给
+pub fn show_hide_extra(shown: bool, hidden: bool, owner: u32, ex_style: u32) -> u32 {
+    let app = ex_style & WS_EX_APPWINDOW != 0;
+    let tool = ex_style & WS_EX_TOOLWINDOW != 0 && !app;
+    let owned = owner != 0 && !app;
+    if shown && !tool {
+        SWP_SHOWN_EXTRA
+    } else if hidden && !tool && !owned {
+        SWP_HIDDEN_EXTRA
+    } else {
+        0
+    }
+}
+
 /// 窗口表最多几格：低 16 位从 0x20 起、隔 2，到 0xFFFE 为止
 const MOST: usize = (0x1_0000 - 0x20) / 2;
 
@@ -279,10 +307,11 @@ impl Windows {
         Windows::default()
     }
 
-    /// 放进一个窗口，答它的句柄。满了答 None。新窗口在 Z 序的最上面（文档「Window Features」的 Z-Order）
+    /// 放进一个窗口，答它的句柄。满了答 None。新窗口在 Z 序的最上面（文档「Window Features」的 Z-Order）：
+    /// 比表里谁都大，子窗口在兄弟里也是后建的在上面
     pub fn add(&self, window: Window) -> Option<u32> {
         let mut slots = self.slots.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let z = Windows::highest(&slots) + 1;
+        let z = slots.iter().map(|slot| slot.z).max().unwrap_or(0).max(Windows::highest(&slots)) + 1;
         if let Some(index) = slots.iter().position(|slot| slot.window.is_none()) {
             let slot = &mut slots[index];
             slot.uses = slot.uses.wrapping_add(1).max(1);
@@ -326,17 +355,50 @@ impl Windows {
 
     /// `thread` 这条线程的顶层窗口，按 Z 序从上往下（WM_ACTIVATEAPP 发给它们，ADR 0273）
     pub fn top_levels(&self, thread: u64) -> Vec<u32> {
+        self.listed(|w| w.parent == 0 && w.thread == thread)
+    }
+
+    /// 照 `keep` 挑出来的窗口，按 Z 序从上往下（子窗口也有 Z 值：建的时候给的，后建的在上面）
+    fn listed(&self, keep: impl Fn(&Window) -> bool) -> Vec<u32> {
         let slots = self.slots.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut found: Vec<(u64, u32)> = slots
             .iter()
             .enumerate()
             .filter_map(|(index, slot)| {
                 let w = slot.window.as_ref()?;
-                (w.parent == 0 && w.thread == thread).then(|| (slot.z, handle_of(index, slot.uses)))
+                keep(w).then(|| (slot.z, handle_of(index, slot.uses)))
             })
             .collect();
         found.sort_by_key(|&(z, _)| std::cmp::Reverse(z));
         found.into_iter().map(|(_, hwnd)| hwnd).collect()
+    }
+
+    /// `parent` 的子窗口（只是下一层），按 Z 序从上往下（DestroyWindow 一个个销毁，ADR 0275）
+    pub fn children(&self, parent: u32) -> Vec<u32> {
+        self.listed(|w| w.parent == parent && parent != 0)
+    }
+
+    /// 主人是 `owner` 的顶层窗口，按 Z 序从上往下（DestroyWindow 先销毁它们，真 Windows 的 `Window/destroy_tree`，ADR 0275）
+    pub fn owned(&self, owner: u32) -> Vec<u32> {
+        self.listed(|w| w.parent == 0 && w.owner == owner && owner != 0)
+    }
+
+    /// 活动窗口 `gone` 隐藏、销毁以后该激活谁（ADR 0275）：看得见、没禁用、不是 WS_EX_NOACTIVATE 的顶层窗口，
+    /// 不是它自己、也不是它拥有的；它的主人合适就先给主人（对话框关了回到主窗口），不然给 Z 序最上面的。一个也没有答 None
+    pub fn next_active(&self, gone: u32) -> Option<u32> {
+        let owner = self.with(u64::from(gone), |w| w.owner).unwrap_or(0);
+        let fits = |w: &Window| {
+            w.parent == 0
+                && w.style & (WS_VISIBLE | WS_DISABLED) == WS_VISIBLE
+                && w.ex_style & WS_EX_NOACTIVATE == 0
+                && w.owner != gone
+        };
+        let found = self.listed(fits);
+        found
+            .iter()
+            .copied()
+            .find(|&hwnd| hwnd == owner && owner != 0)
+            .or_else(|| found.into_iter().find(|&hwnd| hwnd != gone))
     }
 
     /// 往上找到顶层窗口（父窗口是 0 的那个）；不在答 None
@@ -664,5 +726,49 @@ mod tests {
         assert_eq!(windows.top_level(u64::from(child)), Some(b));
         assert_eq!(windows.top_level(u64::from(a)), Some(a));
         assert_eq!(windows.top_level(0x1234), None);
+    }
+
+    /// 真 Windows 的 `Window/hide_flags`：五种窗口各显示、隐藏一次，WM_WINDOWPOSCHANGED 里多给的那一位
+    #[test]
+    fn extra_bit_when_shown_or_hidden() {
+        let owner = 0x10020;
+        let both = |owner, ex| (show_hide_extra(true, false, owner, ex), show_hide_extra(false, true, owner, ex));
+        assert_eq!(both(0, 0), (SWP_SHOWN_EXTRA, SWP_HIDDEN_EXTRA), "普通的");
+        assert_eq!(both(owner, 0), (SWP_SHOWN_EXTRA, 0), "有主人的");
+        assert_eq!(both(0, WS_EX_TOOLWINDOW), (0, 0), "工具窗口");
+        assert_eq!(both(owner, WS_EX_APPWINDOW), (SWP_SHOWN_EXTRA, SWP_HIDDEN_EXTRA), "有主人但 WS_EX_APPWINDOW");
+        assert_eq!(both(0, WS_EX_TOOLWINDOW | WS_EX_APPWINDOW), (SWP_SHOWN_EXTRA, SWP_HIDDEN_EXTRA));
+        assert_eq!(show_hide_extra(false, false, 0, 0), 0);
+    }
+
+    /// 销毁、隐藏时要的（ADR 0275）：子窗口、拥有的窗口按 Z 序从上往下；下一个活动窗口先给主人，
+    /// 主人不合适（看不见、禁用）给 Z 序最上面的；自己、自己拥有的、WS_EX_NOACTIVATE 的、子窗口不算
+    #[test]
+    fn children_owned_and_next_active() {
+        let windows = Windows::new();
+        let shown = |style: u32| Window { style: style | WS_VISIBLE, ..plain() };
+        let q = windows.add(shown(0)).unwrap();
+        let p = windows.add(shown(0)).unwrap();
+        let c1 = windows.add(Window { parent: p, ..shown(WS_CHILD) }).unwrap();
+        let c2 = windows.add(Window { parent: p, ..shown(WS_CHILD) }).unwrap();
+        let o = windows.add(Window { owner: p, ..shown(WS_POPUP) }).unwrap();
+        let quiet = windows.add(Window { ex_style: WS_EX_NOACTIVATE, ..shown(0) }).unwrap();
+        assert_eq!(windows.children(p), vec![c2, c1]);
+        assert_eq!(windows.children(q), Vec::<u32>::new());
+        assert_eq!(windows.children(0), Vec::<u32>::new());
+        assert_eq!(windows.owned(p), vec![o]);
+        assert_eq!(windows.owned(0), Vec::<u32>::new());
+        // p 没了：o 是它拥有的不算，quiet 不激活，给 q
+        assert_eq!(windows.next_active(p), Some(q));
+        // o 没了：先给主人 p，哪怕 q 在上面
+        assert!(windows.bring_to_top(u64::from(q)));
+        assert_eq!(windows.next_active(o), Some(p));
+        // 主人看不见了就给 Z 序最上面的
+        windows.with(u64::from(p), |w| w.style &= !WS_VISIBLE);
+        assert_eq!(windows.next_active(o), Some(q));
+        // 禁用的也不算；一个也没有答 None
+        windows.with(u64::from(q), |w| w.style |= WS_DISABLED);
+        assert_eq!(windows.next_active(o), None);
+        assert_eq!(windows.next_active(quiet), Some(o));
     }
 }

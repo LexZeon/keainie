@@ -105,7 +105,8 @@ if ! skip whole; then
     ) &
 fi
 if ! skip window; then
-    (cd "$W/exe" && timeout 120 "$B" --ntdll-start "$N" "$W/exe/window.exe" 2> /dev/null | tr -d '\r' > "$W/window.out") &
+    # 不开 Mac 窗口（KEAINIE_BASE_HEADLESS，ADR 0275）：几十扇题里的窗口不往屏幕上弹、不抢前台；Mac 那一半由 macinput 题管
+    (cd "$W/exe" && KEAINIE_BASE_HEADLESS=1 timeout 120 "$B" --ntdll-start "$N" "$W/exe/window.exe" 2> "$W/window.err" | tr -d '\r' > "$W/window.out") &
 fi
 if ! skip triangle; then
     ("$repo/tools/nt-answers/triangle.sh" "$B" "$N" "$W/triangle" > "$W/triangle.txt" 2>&1) &
@@ -154,6 +155,11 @@ ran=$(date +%s)
     fi
     [ -f "$W/ratchet.txt" ] && echo "棘轮  $(tail -1 "$W/ratchet.txt")；不是新题的：$(grep -vc '新题，还没对\|^退出' "$W/ratchet.txt")"
     [ -f "$W/window.out" ] && echo "窗口  $(awk -f "$here/wscore.awk" "$W/window.out" "$repo"/tools/nt-answers/window/windows-{2022,2025}.tsv)"
+    # 窗口题里底座说「还没做」的（ADR 0275：没做的悄悄答 0，旧题可能碰巧对，IsWindow 就是这样藏了很久）
+    if [ -f "$W/window.err" ]; then
+        grep -h '^底座还没做\|^底座不认识' "$W/window.err" | sort -u > "$W/window.todo"
+        echo "窗口题里还没做的  $(wc -l < "$W/window.todo" | tr -d ' ') 种（全文在 window.todo）：$(sed 's/^底座还没做这个系统调用：//; s/^底座还没做//; s/^底座//; s/（0x[0-9a-f]*）$//' "$W/window.todo" | tr '\n' ' ' | cut -c1-400)"
+    fi
     [ -f "$W/triangle.txt" ] && echo "三角形  $(tail -1 "$W/triangle.txt")"
     [ -f "$W/game.txt" ] && echo "小游戏  $(grep -m1 '^小游戏' "$W/game.txt")"
     [ -f "$W/macinput.txt" ] && echo "Mac 输入  $(grep -m1 '^Mac 输入' "$W/macinput.txt")"

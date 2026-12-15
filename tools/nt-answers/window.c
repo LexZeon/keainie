@@ -354,6 +354,7 @@ static void where(const char *name)
 #include "w_raw.h"
 #include "w_input.h"
 #include "w_focus.h"
+#include "w_destroy.h"
 
 static DWORD WINAPI watchdog(void *p)
 {
@@ -467,6 +468,8 @@ int main(void)
     probe_input();
     /* 前台、焦点、计时器（w_focus.h，ADR 0273） */
     probe_focus();
+    /* 销毁、隐藏窗口（w_destroy.h，ADR 0275） */
+    probe_destroy();
     printf("END\tok\n");
     return 0;
 }

@@ -78,3 +78,4 @@ ADR 0234 量的 17–56 毫秒是 Objective-C 小程序启动时就链上了 App
 - 换 DXMT 要先对表、加 UUID，不然它建不了视图（会明说）。
 - 还没做：别的窗口上屏幕（GDI）、子窗口、Retina 和 DPI 换算、挪窗口改大小跟 Mac 窗口同步、销毁窗口时拆 Mac 那一半（DestroyWindow 那一轮）。
 - 2026-12-14 [ADR 0272](0272-mac-events-into-the-input-pipeline.md)：Mac 窗口的事件做了，主线程改转 AppKit 的事件循环，键盘、鼠标、滚轮经一条输入线程进 ADR 0271 的输入管道；窗口加了 `setAcceptsMouseMovedEvents:`。
+- 2026-12-14 [ADR 0275](0275-gdi-windows-mac-half-destroy-hide.md)：普通窗口也建 Mac 那一半了（顶层窗口显示时建，不再只给 DXMT 建），隐藏时 `orderOut:`，DestroyWindow 做了、销毁时关掉。

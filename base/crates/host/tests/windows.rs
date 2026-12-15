@@ -33,6 +33,7 @@ const SET_POS: u32 = 0x6a;
 const RAW_REGISTER: u32 = 0x6b;
 const RAW_REGISTERED: u32 = 0x6c;
 const RAW_DEVICES: u32 = 0x6d;
+const DESTROY: u32 = 0x6e;
 const NOT_IMPLEMENTED: u32 = 0xC000_0002;
 
 const WS_OVERLAPPEDWINDOW: u64 = 0x00CF_0000;
@@ -241,6 +242,7 @@ fn names() -> std::collections::BTreeMap<u32, String> {
         (RAW_REGISTER, "NtUserRegisterRawInputDevices"),
         (RAW_REGISTERED, "NtUserGetRegisteredRawInputDevices"),
         (RAW_DEVICES, "NtUserGetRawInputDeviceList"),
+        (DESTROY, "NtUserDestroyWindow"),
     ]
     .into_iter()
     .map(|(n, s)| (n, s.to_string()))
@@ -255,6 +257,7 @@ struct Probe {
     show_stub: u64,
     redraw_stub: u64,
     set_pos_stub: u64,
+    destroy_stub: u64,
     teb: Box<[u64; 0x200]>,
     nt: Arc<NtThread>,
     class: Text,
@@ -264,7 +267,7 @@ impl Probe {
     fn new() -> Probe {
         let calls = calls();
         calls.set_wine_checked(true);
-        let stubs = stubs(&[CREATE, RETURN, MESSAGE, SHOW, REDRAW, SET_POS]);
+        let stubs = stubs(&[CREATE, RETURN, MESSAGE, SHOW, REDRAW, SET_POS, DESTROY]);
         KEAINIE_WINDOW_RETURN.store(stubs[1], Ordering::Relaxed);
         MESSAGE_STUB.store(stubs[2], Ordering::Relaxed);
         let mut process = Process::new(calls.clone().by_number(names())).unwrap();
@@ -274,7 +277,9 @@ impl Probe {
         nt.set_teb(teb.as_ptr() as u64);
         let (create_stub, show_stub, redraw_stub, set_pos_stub) = (stubs[0], stubs[3], stubs[4], stubs[5]);
         let class = text("KeainieWindowProbe");
-        let probe = Probe { calls, process, create_stub, show_stub, redraw_stub, set_pos_stub, teb, nt, class };
+        let destroy_stub = stubs[6];
+        let probe =
+            Probe { calls, process, create_stub, show_stub, redraw_stub, set_pos_stub, destroy_stub, teb, nt, class };
         // 文档「WNDCLASSEXW」：cbSize 80、窗口过程、实例
         let mut wc = [0u8; 80];
         wc[0..4].copy_from_slice(&80u32.to_le_bytes());
@@ -590,9 +595,103 @@ fn showing_a_window_activates_and_focuses_it() {
     assert_eq!(probe.call(probe.redraw_stub, [u64::from(hwnd), 0, 0, 0x0180]), 1);
     assert_eq!(probe.messages(), vec![(WM_PAINT, 0, 0)]);
 
-    // 已经看得见：答 1，什么也不发
-    assert_eq!(probe.call(probe.show_stub, [u64::from(hwnd), u64::from(SW_SHOWNORMAL), 0, 0]), 1);
+    // 已经看得见：答 24（真 Windows 的 `Window/hide_flags`，ADR 0275；文档只说不是 0），什么也不发
+    assert_eq!(probe.call(probe.show_stub, [u64::from(hwnd), u64::from(SW_SHOWNORMAL), 0, 0]), 24);
     assert!(probe.messages().is_empty());
+}
+
+/// 文档「DestroyWindow」（ADR 0275）。真 Windows 2022、2025 的 `Window/destroy_detail`：前台的窗口、没有别的可激活时，
+/// 0090、先隐藏（0097 / 20001897）、失去激活（看不见了，WM_NCACTIVATE 后面不问图标；WM_ACTIVATEAPP 的 lParam 是程序外面的线程）、
+/// 焦点拿走，WM_DESTROY、WM_NCDESTROY。之后不在了：IsWindow 答 0，前台、焦点是 0，再销毁答 FALSE、错误码 1400
+#[test]
+fn destroying_the_only_window() {
+    use base_nt::window::*;
+    let _serial = one_at_a_time();
+    reset_answers();
+    let probe = Probe::new();
+    let hwnd = probe.create(WS_OVERLAPPEDWINDOW, [100, 100, 320, 240], 0);
+    probe.call(probe.show_stub, [u64::from(hwnd), u64::from(SW_SHOWNORMAL), 0, 0]);
+    assert_eq!(probe.hwnd(hwnd, wine::CALL_HWND_IS_WINDOW), 1);
+    assert_eq!(probe.call(probe.destroy_stub, [u64::from(hwnd), 0, 0, 0]), 1);
+    assert_eq!(
+        probe.messages(),
+        vec![
+            (0x0090, 0, 0),
+            (WM_WINDOWPOSCHANGING, 0, 0x0097),
+            (WM_WINDOWPOSCHANGED, 0, 0x2000_1897),
+            (WM_NCACTIVATE, 0, 0),
+            (WM_ACTIVATE, 0, 0),
+            (WM_ACTIVATEAPP, 0, 4),
+            (WM_KILLFOCUS, 0, 0),
+            (WM_IME_SETCONTEXT, 0, 0xC000_000F),
+            (WM_IME_NOTIFY, 1, 0),
+            (WM_DESTROY, 0, 0),
+            (WM_NCDESTROY, 0, 0),
+        ]
+    );
+    assert_eq!(probe.hwnd(hwnd, wine::CALL_HWND_IS_WINDOW), 0);
+    assert_eq!(probe.ask(FOREGROUND, &[]), 0);
+    assert_eq!(probe.ask(THREAD_STATE, &[u64::from(wine::THREAD_STATE_FOCUS_WINDOW)]), 0);
+    assert_eq!(probe.ask(THREAD_STATE, &[u64::from(wine::THREAD_STATE_ACTIVE_WINDOW)]), 0);
+    probe.teb_last_error_clear();
+    assert_eq!(probe.call(probe.destroy_stub, [u64::from(hwnd), 0, 0, 0]), 0);
+    assert_eq!(probe.last_error(), 1400);
+    assert!(probe.messages().is_empty());
+}
+
+/// 文档「ShowWindow」（ADR 0275）。真 Windows 2022、2025 的 `Window/hide_active`：两个顶层窗口 a、b，b 是活动窗口，SW_HIDE 隐藏 b：
+/// WM_SHOWWINDOW(0, 0)、0083 / 20001887（隐藏不动 Z 序，CHANGED 带上 SWP_NOZORDER），接着 a 照 SetForegroundWindow 的次序激活、
+/// 拿到焦点；答 24。a 不是活动窗口，SW_HIDE 带 SWP_NOACTIVATE（`hide_flags` 的 20001897），不换活动窗口
+#[test]
+fn hiding_the_active_window_activates_the_next() {
+    use base_nt::window::*;
+    let _serial = one_at_a_time();
+    reset_answers();
+    let probe = Probe::new();
+    let a = probe.create(WS_OVERLAPPEDWINDOW, [100, 100, 320, 240], 0);
+    probe.call(probe.show_stub, [u64::from(a), u64::from(SW_SHOWNORMAL), 0, 0]);
+    let b = probe.create(WS_OVERLAPPEDWINDOW, [200, 100, 320, 240], 0);
+    probe.call(probe.show_stub, [u64::from(b), u64::from(SW_SHOWNORMAL), 0, 0]);
+    assert_eq!(probe.ask(FOREGROUND, &[]), b);
+    assert_eq!(probe.call(probe.show_stub, [u64::from(b), u64::from(SW_HIDE), 0, 0]), 24);
+    let ime = 0xC000_000F;
+    assert_eq!(
+        probe.messages(),
+        vec![
+            (WM_SHOWWINDOW, 0, 0),
+            (WM_WINDOWPOSCHANGING, 0, 0x0083),
+            (WM_WINDOWPOSCHANGED, 0, 0x2000_1887),
+            (WM_NCACTIVATE, 0, 0),
+            (WM_ACTIVATE, 0, u64::from(a)),
+            (WM_WINDOWPOSCHANGING, 0, 0x0003),
+            (WM_WINDOWPOSCHANGED, 0, 0x1803),
+            (WM_NCACTIVATE, 1, 0),
+            (WM_GETICON, 2, 0),
+            (WM_GETICON, 0, 0),
+            (WM_GETICON, 1, 0),
+            (WM_ACTIVATE, 1, u64::from(b)),
+            (WM_KILLFOCUS, u64::from(a), 0),
+            (WM_IME_SETCONTEXT, 0, ime),
+            (WM_IME_SETCONTEXT, 1, ime),
+            (WM_IME_NOTIFY, 1, 0),
+            (WM_IME_NOTIFY, 2, 0),
+            (WM_SETFOCUS, u64::from(b), 0),
+        ]
+    );
+    assert_eq!(probe.hwnd(b, wine::CALL_HWND_IS_WINDOW_VISIBLE), 0);
+    assert_eq!(probe.ask(FOREGROUND, &[]), a);
+    assert_eq!(probe.ask(THREAD_STATE, &[u64::from(wine::THREAD_STATE_FOCUS_WINDOW)]), a);
+    // 已经看不见：答 0，什么也不发
+    assert_eq!(probe.call(probe.show_stub, [u64::from(b), u64::from(SW_HIDE), 0, 0]), 0);
+    assert!(probe.messages().is_empty());
+    // 隐藏不是活动窗口的：带 SWP_NOACTIVATE，活动窗口不换
+    probe.call(probe.show_stub, [u64::from(b), u64::from(SW_SHOWNA), 0, 0]);
+    assert_eq!(probe.call(probe.show_stub, [u64::from(b), u64::from(SW_HIDE), 0, 0]), 24);
+    assert_eq!(
+        probe.messages(),
+        vec![(WM_SHOWWINDOW, 0, 0), (WM_WINDOWPOSCHANGING, 0, 0x0093), (WM_WINDOWPOSCHANGED, 0, 0x2000_1897)]
+    );
+    assert_eq!(probe.ask(FOREGROUND, &[]), a);
 }
 
 /// 文档「SetWindowPos」「WM_GETMINMAXINFO」「WM_NCCALCSIZE」「NCCALCSIZE_PARAMS」「WM_WINDOWPOSCHANGED」（ADR 0259）。

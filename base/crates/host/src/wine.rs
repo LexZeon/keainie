@@ -274,6 +274,8 @@ pub const MESSAGE_CALL_CALL_WINDOW_PROC: u32 = 0x02ab;
 
 /// `NtUserCallHwnd(窗口, 子号)` 的子号（`include/ntuser.h` 的 `NtUserCallHwnd_*`，0 起）
 pub const CALL_HWND_GET_PARENT: u32 = 5;
+/// 文档「IsWindow」：窗口在不在（ADR 0275 以前没做，一直答 0）
+pub const CALL_HWND_IS_WINDOW: u32 = 10;
 pub const CALL_HWND_IS_WINDOW_UNICODE: u32 = 12;
 pub const CALL_HWND_IS_WINDOW_VISIBLE: u32 = 13;
 /// 给 16 位的句柄答完整的；不认识的原样答

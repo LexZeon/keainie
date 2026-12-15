@@ -3,14 +3,12 @@
 // 底座照 macinput/script.txt 往 AppKit 的事件队列放造好的事件（环境变量 KEAINIE_BASE_FAKE_INPUT），和真的键盘鼠标走同一条路；
 // 打出的和 macinput/expected.tsv 比（macinput.sh）。期望的消息照 ADR 0271 里真 Windows 答过的规矩写：
 // Mac 的键按美式键盘的同一个位置换成虚拟键、扫描码，Option 当 Alt。
-// 底座现在只给 D3D 用的窗口建 Mac 那一半（ADR 0238），所以这里在窗口上建一个 D3D11 交换链（DXMT）；不画东西。
-// 底座还没做计时器，3 秒用 PeekMessage 加 Sleep 转。
+// 普通窗口：底座在顶层窗口显示时建 Mac 那一半（ADR 0275；以前只给 D3D 的建，这里要建 D3D11 交换链）。
+// 3 秒用计时器等（SetTimer、GetMessage，ADR 0273）。
 //
-// 编译（mingw-w64）：x86_64-w64-mingw32-gcc -O2 -Wall -Wextra -o macinput.exe macinput.c -ld3d11 -luser32
-#define COBJMACROS
+// 编译（mingw-w64）：x86_64-w64-mingw32-gcc -O2 -Wall -Wextra -o macinput.exe macinput.c -luser32
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
-#include <d3d11.h>
 #include <stdio.h>
 
 static int seen;
@@ -76,41 +74,24 @@ int main(void) {
     UpdateWindow(hwnd);
     ClientToScreen(hwnd, &origin);
     printf("MacInput/origin\t%ld,%ld\n", origin.x, origin.y);
-    DXGI_SWAP_CHAIN_DESC desc = {0};
-    desc.BufferDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
-    desc.SampleDesc.Count = 1;
-    desc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
-    desc.BufferCount = 2;
-    desc.OutputWindow = hwnd;
-    desc.Windowed = TRUE;
-    desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
-    IDXGISwapChain *chain = NULL;
-    ID3D11Device *device = NULL;
-    HRESULT hr = D3D11CreateDeviceAndSwapChain(NULL, D3D_DRIVER_TYPE_HARDWARE, NULL, 0, NULL, 0, D3D11_SDK_VERSION, &desc,
-                                               &chain, &device, NULL, NULL);
-    printf("MacInput/device\t%s\n", SUCCEEDED(hr) ? "ok" : "failed");
     fflush(stdout);
-    if (FAILED(hr)) {
-        return 1;
-    }
-    IDXGISwapChain_Present(chain, 0, 0);
     // 造的事件 3 秒内放完（macinput/script.txt）
-    DWORD start = GetTickCount();
+    SetTimer(hwnd, 1, 3000, NULL);
     MSG msg;
-    while (GetTickCount() - start < 3000) {
-        while (PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE)) {
-            TranslateMessage(&msg);
-            DispatchMessageW(&msg);
+    while (GetMessageW(&msg, NULL, 0, 0) > 0) {
+        if (msg.message == WM_TIMER && msg.hwnd == hwnd && msg.wParam == 1) {
+            break;
         }
-        Sleep(10);
+        TranslateMessage(&msg);
+        DispatchMessageW(&msg);
     }
+    KillTimer(hwnd, 1);
     POINT at;
     GetCursorPos(&at);
     printf("MacInput/state\tshift=%04x menu=%04x a=%04x cursor=%ld,%ld\n", (unsigned short)GetKeyState(VK_SHIFT),
            (unsigned short)GetKeyState(VK_MENU), (unsigned short)GetKeyState('A'), at.x - origin.x, at.y - origin.y);
     printf("END\tok\n");
     fflush(stdout);
-    IDXGISwapChain_Release(chain);
-    ID3D11Device_Release(device);
+    DestroyWindow(hwnd);
     return 0;
 }
