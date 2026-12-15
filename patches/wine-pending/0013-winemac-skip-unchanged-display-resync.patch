@@ -1,0 +1,341 @@
+From: Keainie contributors
+Subject: [PATCH] winemac.drv: Resynchronize the displays on activation only when they changed.
+
+Every time a Wine process becomes the active application, the Mac driver synthesizes a
+displays-changed event, and the activated process forces a full display update:
+it lists the Vulkan and Metal GPUs, enumerates every display mode (432 on a
+2560x1440 display), rewrites the display devices in the registry, bumps the monitor
+serial so that every other process reads them back, and sends WM_DISPLAYCHANGE to
+the desktop window. Measured on a k7 runtime this takes 24-46 ms on the program's
+own thread, at its first window and again at every Cmd-Tab or click back into it.
+
+The synthesized event exists for displays that changed behind Wine's back (a process
+that had switched the resolution crashed and macOS switched it back). Now the last
+complete macdrv_UpdateDisplayDevices() stores a fingerprint of what it reports in the
+volatile key HKLM\Software\Wine\Mac Driver\Display Sync: the GPUs, adapters, monitors
+with their rectangles, work areas and HDR state, the display IDs with their vendor,
+model and serial numbers, the raw current mode, the system DPI and the Retina setting.
+On activation the driver computes the fingerprint again and only resynchronizes when it
+differs or could not be read. A real display change still reaches the desktop thread as
+before, and the desktop-window-owning thread always resynchronizes.
+
+The mode lists and the EDID are left out: they only change together with the display,
+which the IDs and numbers already tell, and reading them is the slow part (the EDID
+lookup through IOKit even slows down the display update that follows by ~8 ms), so
+macdrv_get_monitors() gets a variant without it. The current mode is hashed raw:
+display_get_current_mode() looks the original mode up among all modes (~10 ms), and
+what it makes of the raw mode only depends on the Retina setting and that original
+mode, which stays the same for the session. Computing and storing the fingerprint adds
+about 2 ms to a full update; an activation with unchanged displays costs about that much
+instead of the full update.
+
+The fingerprint is taken before reading what gets reported, so a change in between
+makes the next comparison differ; an incomplete update stores 0, which never matches.
+
+License: LGPL-2.1-or-later, the same as the files it changes.
+---
+--- a/dlls/winemac.drv/display.c
++++ b/dlls/winemac.drv/display.c
+@@ -1061,7 +1061,153 @@
+     free(red);
+     return (err == kCGErrorSuccess);
+ }
++
++/* Keainie: a fingerprint of what macdrv_UpdateDisplayDevices reports, except the mode lists and the EDID (they
++   only change together with the displays themselves, which the display IDs, vendor, model and serial numbers tell).  The last complete update stores it in a volatile key; the event
++   synthesized on every activation only resynchronizes the display cache when the displays differ from it. */
++static const WCHAR display_fingerprintW[] = {'F','i','n','g','e','r','p','r','i','n','t',0};
++
++static UINT64 fingerprint_add(UINT64 hash, const void *data, size_t size)
++{
++    const unsigned char *p = data;
++    while (size--) hash = (hash ^ *p++) * 0x100000001b3ull;
++    return hash;
++}
++
++static UINT64 fingerprint_add_u32(UINT64 hash, UINT32 value)
++{
++    return fingerprint_add(hash, &value, sizeof(value));
++}
++
++static UINT64 fingerprint_add_rect(UINT64 hash, CGRect cgrect)
++{
++    RECT rect = rect_from_cgrect(cgrect);
++    hash = fingerprint_add_u32(hash, rect.left);
++    hash = fingerprint_add_u32(hash, rect.top);
++    hash = fingerprint_add_u32(hash, rect.right);
++    return fingerprint_add_u32(hash, rect.bottom);
++}
++
++/* 0 when something could not be read: then the displays always count as changed */
++static UINT64 display_fingerprint(void)
++{
++    struct macdrv_gpu *gpus, *gpu;
++    INT gpu_count;
++    UINT64 hash = 0xcbf29ce484222325ull;
++    BOOL complete = TRUE;
++
++    if (macdrv_get_gpus(&gpus, &gpu_count)) return 0;
++    hash = fingerprint_add_u32(hash, NtUserGetSystemDpiForProcess(NULL));
++    hash = fingerprint_add_u32(hash, retina_enabled);
++
++    for (gpu = gpus; complete && gpu < gpus + gpu_count; gpu++)
++    {
++        struct macdrv_adapter *adapters, *adapter;
++        INT adapter_count;
++
++        hash = fingerprint_add(hash, &gpu->id, sizeof(gpu->id));
++        hash = fingerprint_add(hash, gpu->name, strnlen(gpu->name, sizeof(gpu->name)));
++        hash = fingerprint_add_u32(hash, gpu->vendor_id);
++        hash = fingerprint_add_u32(hash, gpu->device_id);
++        hash = fingerprint_add_u32(hash, gpu->subsys_id);
++        hash = fingerprint_add_u32(hash, gpu->revision_id);
++        if (macdrv_get_adapters(gpu->id, &adapters, &adapter_count))
++        {
++            complete = FALSE;
++            break;
++        }
+ 
++        for (adapter = adapters; complete && adapter < adapters + adapter_count; adapter++)
++        {
++            struct macdrv_monitor *monitors, *monitor;
++            INT monitor_count;
++
++            hash = fingerprint_add_u32(hash, adapter->id);
++            hash = fingerprint_add_u32(hash, adapter->state_flags);
++            if (macdrv_get_monitors_without_edid(adapter->id, &monitors, &monitor_count))
++            {
++                complete = FALSE;
++                break;
++            }
++
++            for (monitor = monitors; monitor < monitors + monitor_count; monitor++)
++            {
++                hash = fingerprint_add_u32(hash, monitor->id);
++                hash = fingerprint_add_u32(hash, CGDisplayVendorNumber(monitor->id));
++                hash = fingerprint_add_u32(hash, CGDisplayModelNumber(monitor->id));
++                hash = fingerprint_add_u32(hash, CGDisplaySerialNumber(monitor->id));
++                hash = fingerprint_add_rect(hash, monitor->rc_monitor);
++                hash = fingerprint_add_rect(hash, monitor->rc_work);
++                hash = fingerprint_add_u32(hash, monitor->hdr_enabled);
++                /* The raw current mode: what display_get_current_mode() makes of it only depends on it,
++                   the Retina setting and the original mode, which stays the same for the whole session.
++                   (display_get_current_mode() itself looks the original mode up among all modes, ~10 ms.) */
++                if (monitor->id == adapter->id)
++                {
++                    CGDisplayModeRef mode = CGDisplayCopyDisplayMode(monitor->id);
++
++                    if (!mode)
++                    {
++                        complete = FALSE;
++                        continue;
++                    }
++                    hash = fingerprint_add_u32(hash, CGDisplayModeGetIODisplayModeID(mode));
++                    hash = fingerprint_add_u32(hash, CGDisplayModeGetWidth(mode));
++                    hash = fingerprint_add_u32(hash, CGDisplayModeGetHeight(mode));
++                    hash = fingerprint_add_u32(hash, CGDisplayModeGetPixelWidth(mode));
++                    hash = fingerprint_add_u32(hash, CGDisplayModeGetPixelHeight(mode));
++                    hash = fingerprint_add_u32(hash, CGDisplayModeGetRefreshRate(mode) * 100);
++                    hash = fingerprint_add_u32(hash, CGDisplayModeGetIOFlags(mode));
++                    CGDisplayModeRelease(mode);
++                }
++            }
++            macdrv_free_monitors(monitors, monitor_count);
++        }
++        macdrv_free_adapters(adapters);
++    }
++
++    macdrv_free_gpus(gpus);
++    if (!complete) return 0;
++    return hash ? hash : 1;
++}
++
++/* @@ Wine registry key: HKLM\Software\Wine\Mac Driver\Display Sync (volatile) */
++static HKEY open_display_sync_key(void)
++{
++    HKEY mac_driver_hkey, hkey;
++
++    if (!(mac_driver_hkey = reg_create_ascii_key(NULL, "\\Registry\\Machine\\Software\\Wine\\Mac Driver", 0, NULL)))
++        return NULL;
++    hkey = reg_create_ascii_key(mac_driver_hkey, "Display Sync", REG_OPTION_VOLATILE, NULL);
++    NtClose(mac_driver_hkey);
++    return hkey;
++}
++
++static void store_display_fingerprint(UINT64 fingerprint)
++{
++    UNICODE_STRING name = RTL_CONSTANT_STRING(display_fingerprintW);
++    HKEY hkey;
++
++    if (!(hkey = open_display_sync_key())) return;
++    NtSetValueKey(hkey, &name, 0, REG_QWORD, &fingerprint, sizeof(fingerprint));
++    NtClose(hkey);
++}
++
++static UINT64 stored_display_fingerprint(void)
++{
++    char buffer[FIELD_OFFSET(KEY_VALUE_PARTIAL_INFORMATION, Data[sizeof(UINT64)])];
++    KEY_VALUE_PARTIAL_INFORMATION *info = (void *)buffer;
++    UINT64 fingerprint = 0;
++    HKEY hkey;
++
++    if (!(hkey = open_display_sync_key())) return 0;
++    if (query_reg_value(hkey, display_fingerprintW, info, sizeof(buffer)) == sizeof(fingerprint) &&
++        info->Type == REG_QWORD)
++        memcpy(&fingerprint, info->Data, sizeof(fingerprint));
++    NtClose(hkey);
++    return fingerprint;
++}
++
+ /***********************************************************************
+  *              macdrv_displays_changed
+  *
+@@ -1076,9 +1222,23 @@
+        ignore it.  A synthesized display change event due to activation
+        will only get delivered to the activated process.  So, it needs to
+        process it (by sending it to the desktop window). */
+-    if (event->displays_changed.activating ||
+-        NtUserGetWindowThread(hwnd, NULL) == GetCurrentThreadId())
++    if (NtUserGetWindowThread(hwnd, NULL) == GetCurrentThreadId())
+         NtUserCallNoParam(NtUserCallNoParam_DisplayModeChanged);
++    else if (event->displays_changed.activating)
++    {
++        /* Keainie: the resynchronization on activation is there for displays that changed behind Wine's back
++           (a crashed process had switched the resolution).  When they are exactly what the last update
++           reported, skip it: it costs every activation tens of milliseconds on the program's own thread. */
++        UINT64 fingerprint = display_fingerprint();
++
++        if (fingerprint && fingerprint == stored_display_fingerprint())
++        {
++            TRACE("displays unchanged since the last update, not resynchronizing\n");
++            return;
++        }
++        TRACE("displays changed (fingerprint %s), resynchronizing\n", wine_dbgstr_longlong(fingerprint));
++        NtUserCallNoParam(NtUserCallNoParam_DisplayModeChanged);
++    }
+ }
+ 
+ UINT macdrv_UpdateDisplayDevices(const struct gdi_device_manager *device_manager, void *param)
+@@ -1088,11 +1248,15 @@
+     struct macdrv_gpu *gpus, *gpu;
+     INT gpu_count, adapter_count, monitor_count, mode_count;
+     DEVMODEW *modes;
++    /* Keainie: taken before reading what gets reported, so that a change in between makes the next check differ */
++    UINT64 fingerprint = display_fingerprint();
++    BOOL complete = TRUE;
+ 
+     /* Initialize GPUs */
+     if (macdrv_get_gpus(&gpus, &gpu_count))
+     {
+         ERR("could not get GPUs\n");
++        store_display_fingerprint(0);
+         return STATUS_UNSUCCESSFUL;
+     }
+     TRACE("GPU count: %d\n", gpu_count);
+@@ -1109,7 +1273,11 @@
+         device_manager->add_gpu(gpu->name, &pci_id, NULL, param);
+ 
+         /* Initialize adapters */
+-        if (macdrv_get_adapters(gpu->id, &adapters, &adapter_count)) break;
++        if (macdrv_get_adapters(gpu->id, &adapters, &adapter_count))
++        {
++            complete = FALSE;
++            break;
++        }
+         TRACE("GPU: %llx %s, adapter count: %d\n", gpu->id, debugstr_a(gpu->name), adapter_count);
+ 
+         for (adapter = adapters; adapter < adapters + adapter_count; adapter++)
+@@ -1121,7 +1289,11 @@
+             snprintf( buffer, sizeof(buffer), "%04x", adapter->id );
+             device_manager->add_source( buffer, adapter->state_flags, dpi, param );
+ 
+-            if (macdrv_get_monitors(adapter->id, &monitors, &monitor_count)) break;
++            if (macdrv_get_monitors(adapter->id, &monitors, &monitor_count))
++            {
++                complete = FALSE;
++                break;
++            }
+             TRACE("adapter: %#x, monitor count: %d\n", adapter->id, monitor_count);
+ 
+             /* Initialize monitors */
+@@ -1142,7 +1314,11 @@
+                     display_get_current_mode(monitor, &current_mode);
+             }
+ 
+-            if (!(modes = display_get_modes(adapter->id, &mode_count))) break;
++            if (!(modes = display_get_modes(adapter->id, &mode_count)))
++            {
++                complete = FALSE;
++                break;
++            }
+             device_manager->add_modes( &current_mode, mode_count, modes, param );
+             free(modes);
+             macdrv_free_monitors(monitors, monitor_count);
+@@ -1152,5 +1328,6 @@
+     }
+ 
+     macdrv_free_gpus(gpus);
++    store_display_fingerprint(complete ? fingerprint : 0);
+     return STATUS_SUCCESS;
+ }
+--- a/dlls/winemac.drv/cocoa_display.m
++++ b/dlls/winemac.drv/cocoa_display.m
+@@ -917,7 +917,7 @@
+  *
+  * Returns non-zero value on failure with parameters unchanged and zero on success.
+  */
+-int macdrv_get_monitors(CGDirectDisplayID adapter_id, struct macdrv_monitor** new_monitors, int* count)
++static int get_monitors(CGDirectDisplayID adapter_id, struct macdrv_monitor** new_monitors, int* count, bool with_edid)
+ {
+ @autoreleasepool
+ {
+@@ -988,11 +988,15 @@
+                 model_number = CGDisplayModelNumber(monitors[monitor_count].id);
+                 serial_number = CGDisplaySerialNumber(monitors[monitor_count].id);
+ 
+-                edid_data = get_edid_from_dcpav_service_proxy(vendor_number, model_number, serial_number);
+-                if (!edid_data)
+-                    edid_data = get_edid_from_io_display_edid(vendor_number, model_number, serial_number);
+-                if (!edid_data)
+-                    edid_data = generate_edid(monitors[monitor_count].id, vendor_number, model_number, serial_number);
++                edid_data = NULL;
++                if (with_edid)
++                {
++                    edid_data = get_edid_from_dcpav_service_proxy(vendor_number, model_number, serial_number);
++                    if (!edid_data)
++                        edid_data = get_edid_from_io_display_edid(vendor_number, model_number, serial_number);
++                    if (!edid_data)
++                        edid_data = generate_edid(monitors[monitor_count].id, vendor_number, model_number, serial_number);
++                }
+                 if (edid_data && (length = CFDataGetLength(edid_data)))
+                 {
+                     const unsigned char *edid_ptr = CFDataGetBytePtr(edid_data);
+@@ -1035,6 +1039,18 @@
+ }
+ }
+ 
++int macdrv_get_monitors(CGDirectDisplayID adapter_id, struct macdrv_monitor** new_monitors, int* count)
++{
++    return get_monitors(adapter_id, new_monitors, count, true);
++}
++
++/* Keainie: the same without the EDID, for the display fingerprint (looking it up through IOKit slows
++   down the display update that follows by several milliseconds) */
++int macdrv_get_monitors_without_edid(CGDirectDisplayID adapter_id, struct macdrv_monitor** new_monitors, int* count)
++{
++    return get_monitors(adapter_id, new_monitors, count, false);
++}
++
+ /***********************************************************************
+  *              macdrv_free_monitors
+  *
+--- a/dlls/winemac.drv/macdrv_cocoa.h
++++ b/dlls/winemac.drv/macdrv_cocoa.h
+@@ -285,6 +285,7 @@
+ extern int macdrv_get_adapters(uint64_t gpu_id, struct macdrv_adapter** adapters, int* count);
+ extern void macdrv_free_adapters(struct macdrv_adapter* adapters);
+ extern int macdrv_get_monitors(CGDirectDisplayID adapter_id, struct macdrv_monitor** monitors, int* count);
++extern int macdrv_get_monitors_without_edid(CGDirectDisplayID adapter_id, struct macdrv_monitor** monitors, int* count);
+ extern void macdrv_free_monitors(struct macdrv_monitor* monitors, int monitor_count);
+ 
+ 

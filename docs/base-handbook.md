@@ -505,10 +505,11 @@
     记每个窗口收到的激活、焦点消息的次序；计时器的各种答法），真 Windows 2022、2025 答得一样；底座照着做了 Z 序、换前台、换焦点
     （别的线程的在它自己取消息时做，队列里的「系统给的事」）、计时器（到点取的时候才生成 WM_TIMER，PM_NOREMOVE 看到的变成投递的）、
     MsgWaitForMultipleObjectsEx、PostThreadMessage、建窗口时的 WS_VISIBLE。Mac 那边不再硬抢前台（顾问的意见）。新题 29 道全对，窗口 285 / 315 → 314 / 344，别的分数不变。
-    **下一轮：主线轮**（3 轮底座配 1 轮主线），搬 archive.rs、steam.rs 的界面文字（Codex T-252 的表）。第一条命令：
-    `ls ~/Desktop/codex-沟通桥/研究成果/Codex/成品/ | grep T-252`，照「主线轮搬字清单」做。
-    **再下一组底座第一轮：普通（GDI）窗口也建 Mac 那一半**（顾问：出错的 MessageBox、启动器、设置窗口都是 GDI，用户看到的是「卡住了、什么都没有」；
-    排在 win32u.so 替身前面）：先建 NSWindow、接上键盘鼠标，再把 BitBlt 上屏。同一组：Mac 那边换了前台告诉 Windows（ADR 0273 的系统给的事，
+    **主线轮（[ADR 0274](adr/0274-skip-unchanged-display-resync.md)，B119）**：屏幕锁着，B95、B96 测不了（T-252 的两个文件 ADR 0213 第八轮早搬完了，上面那句是旧的）。
+    查到程序每次被激活（第一次开窗、Cmd-Tab 切回来）Mac 驱动都强制重查显示设备，在程序自己的线程上 24～46 毫秒；Wine 补丁 0013 改成显示器指纹没变就不重查（约 2 毫秒），
+    先放新建的 `patches/wine-pending/`（构建不打），激活那条路等屏幕解锁实测（下面「下一个主线轮」）。
+    **下一轮：新一组底座第一轮，普通（GDI）窗口也建 Mac 那一半**（顾问：出错的 MessageBox、启动器、设置窗口都是 GDI，用户看到的是「卡住了、什么都没有」；
+    排在 win32u.so 替身前面）：先建 NSWindow、接上键盘鼠标，再把 BitBlt 上屏。现在 Mac 那一半只在 D3D 那条路要的时候建（`unix.rs` 里 `macdrv::serve` 调 `cocoa_window`）。第一条命令：`grep -n "cocoa_window\|fn show(" base/crates/host/src/calls.rs base/crates/host/src/unix.rs`，先出题问 GDI 窗口显示、画、收键盘鼠标在真 Windows 上的答法（`w_input.h` 旁边），再在 `show` 里给顶层窗口建 Mac 那一半。同一组：Mac 那边换了前台告诉 Windows（ADR 0273 的系统给的事，
     WM_ACTIVATEAPP(0)，之后 SetForegroundWindow 才能照前台锁答 FALSE）、点窗口激活（WM_MOUSEACTIVATE）、`macinput.c` 改用 SetTimer 加 GetMessage。
     之后：键盘布局（`UCKeyTranslate`）、锁鼠标和原始输入、win32u.so 替身、`timeBeginPeriod` 经过 ntdll。
     主线轮把 regfile 读文件出错的 6 句搬进了语言文件（ADR 0213 第十八轮，`core.regfile.error.*`，`read_file_with`、`parse_with`）：英文系统下坏的 .reg 报英文，中文和以前一字不差。新一组底座第一轮修了 Codex T-290 挑出的三处（ADR 0249「后来」：先删再清「正在删」、按名字找的前后看 `GONE`；带 FILE_DELETE_ON_CLOSE 的关了等别的打开；照 POSIX 删记在文件上）：整卷 1876 / 1937、按调用 60 / 69，share_all_delete_on_close 对了。第二轮见下一条。
@@ -550,6 +551,11 @@
   去掉 `\r` 后用 `compare.awk` 和 `tools/nt-answers/windows/*.tsv` 比，数对上几道。探针留下的临时文件夹叫 `keainie-answers-<Mac 进程号乘 4>`，跑完删掉。
 - 下一个主线轮：先 `ioreg -n Root -d1 | grep CGSSessionScreenIsLocked` 看屏幕锁没锁（没有这一行就是没锁），再看多久没人动电脑
   （`ioreg -c IOHIDSystem -d4 | grep HIDIdleTime`，纳秒）。
+  **屏幕不锁时先做 B119 的实测（ADR 0274，十分钟）**：`~/.keainie/build/b119/ab.sh before 5`、`ab.sh after 5`（环境 `fpprobe`、运行时克隆 `k7fp` 是测它用的），
+  比 `pump_longest`：改前应该有一次 25～45 毫秒的卡顿，改后没有；再 `WINEDEBUG=+display` 跑一次看到「displays unchanged since the last update」。
+  过了把 `patches/wine-pending/0013-…` 挪进 `patches/wine/`（README 各加、删一行），删掉 `k7fp`、`fpprobe`、`~/.keainie/build/b119`。
+  顺便 `tools/firstwin-probe/run.sh fpprobe 5` 和 `run.sh fpprobe 5 noime` 量解锁时输入法窗多等多少（锁屏约 10 毫秒，ADR 0214 解锁时 159 毫秒）。
+  然后照下面做 B95、B107、B96。屏幕锁着时，挑 BACKLOG 里不用用户也不用看屏幕的一项。
   B95 的 macOS 那一边 2026-12-13 测了前 3 种（ADR 0134「实测」）：候选窗口的横向位置定在一次组字的第一次问。
   送按键的权限已经有了（`CGPreflightPostEventAccess`、`AXIsProcessTrusted` 都是 1），不用找用户。
   还要做的，都要电脑空着：
@@ -795,6 +801,7 @@
 - 2026-12-14（输入管道，ADR 0271）：round.sh 的「和上一轮比」以前只逐题比整卷，窗口题只给个总数；这一轮窗口多对了 2 道，一查是这台 Mac 少接了一个显示器（显示器个数、虚拟屏幕顶边），不是改出来的。现在窗口题也逐题比，跟着显示器变的一眼看得出。答题机「各运行两遍」以前把只打给人看的 info_ 行也比，2022 上系统时钟精度两遍之间会变，连着三次失败没人管；现在不比 info_。
 - 2026-12-14（Mac 事件轮，ADR 0272）：Mac 这一侧的功能以前只能靠人坐在屏幕前按，现在有每轮自动跑的题：底座照脚本造 CGEvent、`postEvent:` 放进自己的事件队列，走真键盘鼠标的同一条路，不碰真光标、不要辅助功能权限。查问题时先加临时打印找断在哪一段（这次一眼看出事件循环根本没起来：GDI 窗口没有 Mac 那一半），查完删掉再提交。
 - 2026-12-14（前台焦点轮，ADR 0273）：新题的答案以前每轮手写一段 Python 插进两份窗口答案，现在 `take-section.py <运行号> window --add` 把两版答得一样的新题插到 END 前面，答得不一样的列出来不插。出题时两条线程的记录分开记、等的时候转消息；同一道题跑两次答得不一样的字段（跟时机有关）从题里去掉，不进答案。
+- 2026-12-14（激活重查轮，主线，ADR 0274）：手册里「下一轮做什么」写的是旧的（T-252 早搬完了），开工前先 `git log --oneline -3 -- <要改的文件>` 看最近动过没有。性能补丁加了东西却没变快时，编几份只差一处的对照（只存不算、只算不存、只查一部分）交替跑，两轮就找到是 EDID 拖慢了后面那一段；要人在场才能实测的补丁先放新建的 `patches/wine-pending/`，构建不打，不会没测完就进运行时。
 
 ## 每轮规矩
 - 每轮开头先看上一次推送的 CI：`gh run list -b main -L 3`，ci、smoke 红的先修再干新活（顾问 2026-12-14：ci 红了 30 来个提交没人发现，ADR 0235「后来」）；没分到机器的由 `requeue.yml` 自动再排（ADR 0031「后来」），answers-probe 分支探题时的红不用管。

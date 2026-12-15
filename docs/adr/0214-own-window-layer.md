@@ -122,3 +122,4 @@
   2. 启动时核一下借来的 user32、win32u 是不是那一版（比如 win32u.dll 调用表的指纹），对不上就明说，不悄悄答错；
   3. 窗口题照旧问 user32 这一层（GetSystemMetrics、GetUserObjectInformationW 这些），不问 syscall 这一层。
   已经接的 `NtUserInitializeClientPfnArrays` 下一个窗口轮一起挪进那张表。
+- 2026-12-14 [ADR 0274](0274-skip-unchanged-display-resync.md)：「每个进程一次的显示设备刷新」查到根源：Mac 驱动在程序每次被激活时都强制重查（第一次开窗、每次切回来），一次 24～46 毫秒。补丁 0013 改成显示器指纹没变就不重查，激活那条路等屏幕解锁实测。
