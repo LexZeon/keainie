@@ -1021,6 +1021,28 @@
 "wine.notice.chromium_files" = "%@ is next to it";
 /* 1 is the program name, 2 the reason it was recognized, 3 the switch added */
 "wine.notice.chromium_switch" = "(%1$@ is a Chromium program (%2$@), so it starts with %3$@; otherwise its window would be black)";
+/* Errors while installing components or finding DXMT (keainie_wine, ADR 0213 round 26). Placeholders are described in Words in crates/keainie-wine/src/lib.rs */
+"wine.install.exists_unknown" = "%@ already exists and its version cannot be confirmed; move that folder somewhere else first, then install again";
+"wine.install.rename_failed" = "Could not rename %1$@ to %2$@";
+"wine.install.building_index" = "Building the GStreamer plugin index (one time only, about 1 minute)…";
+"wine.install.run_failed" = "Could not run %@";
+"wine.install.untar_failed" = "Could not unpack %1$@ (tar exit code %2$@)";
+"wine.install.no_arch_dir" = "The unpacked files have no x86_64-windows folder";
+"wine.install.no_d3d11" = "The unpacked DXMT folder is missing d3d11.dll";
+"wine.install.clean_index_failed" = "Could not remove the previous plugin index";
+"wine.install.index_incomplete" = "The GStreamer plugin index was not fully built";
+"wine.install.commit_manifest_failed" = "Could not finish the GStreamer install record";
+"wine.install.dxmt_override_bad" = "KEAINIE_DXMT=%@ has no x86_64-windows/d3d11.dll";
+"wine.install.dxmt_missing" = "DXMT is not installed yet";
+"wine.install.read_failed" = "Could not read %@";
+"wine.install.write_failed" = "Could not write %@";
+"wine.install.expand_failed" = "Could not expand %1$@ (pkgutil exit code %2$@)";
+"wine.install.no_subpackage" = "The installer has no subpackage %1$@ (%2$@)";
+"wine.install.merge_failed" = "Could not merge subpackage %1$@ (ditto exit code %2$@)";
+"wine.install.no_marker" = "%@ is missing after expanding";
+"wine.install.index_failed" = "Could not build the GStreamer plugin index (gst-inspect exit code %@)";
+"wine.install.index_timeout" = "Building the GStreamer plugin index took more than 10 minutes and was stopped";
+"wine.install.index_missing" = "gst-inspect finished but did not create %@";
 /* What each item of runtime available and component available is, keyed by its id */
 "wine.note.wine-stable-11.0_1" = "Wine stable";
 "wine.note.wine-devel-11.23" = "Wine development release: newer and possibly better for new games, but not proven over time";

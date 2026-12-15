@@ -9,6 +9,9 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use anyhow::{bail, Context, Result};
+use keainie_core::runlog::fill;
+
+use crate::Words;
 
 /// 要的子包（安装包里的名字去掉 `-<版本>-universal.pkg`）。不要 GPL 的 codecs-gpl 系列。
 pub const SUBPACKAGES: &[&str] = &[
@@ -28,7 +31,8 @@ pub const MARKER: &str = "lib/libgstreamer-1.0.0.dylib";
 pub const REGISTRY: &str = "registry-x86_64.bin";
 
 /// 把官方安装包解开，合并要用的子包到 `root`（只留 x86_64）。`work` 是临时目录，调用方负责清理。
-pub fn unpack(pkg: &Path, version: &str, work: &Path, root: &Path) -> Result<()> {
+/// 出错的话照 `words` 说
+pub fn unpack(pkg: &Path, version: &str, work: &Path, root: &Path, words: &Words) -> Result<()> {
     let expanded = work.join("expanded");
     let status = Command::new("/usr/sbin/pkgutil")
         .arg("--expand-full")
@@ -36,28 +40,28 @@ pub fn unpack(pkg: &Path, version: &str, work: &Path, root: &Path) -> Result<()>
         .arg(&expanded)
         .stdout(Stdio::null())
         .status()
-        .context("运行 pkgutil 失败")?;
+        .with_context(|| fill(&words.run_failed, &["pkgutil"]))?;
     if !status.success() {
-        bail!("解开 {} 失败（pkgutil 退出码 {status}）", pkg.display());
+        bail!(fill(&words.expand_failed, &[&pkg.display().to_string(), &status.to_string()]));
     }
     std::fs::create_dir_all(root)?;
     for name in SUBPACKAGES {
         let payload = expanded.join(format!("{name}-{version}-universal.pkg")).join("Payload");
         if !payload.is_dir() {
-            bail!("安装包里没有子包 {name}（{}）", payload.display());
+            bail!(fill(&words.no_subpackage, &[name, &payload.display().to_string()]));
         }
         let status = Command::new("/usr/bin/ditto")
             .args(["--arch", "x86_64"])
             .arg(&payload)
             .arg(root)
             .status()
-            .context("运行 ditto 失败")?;
+            .with_context(|| fill(&words.run_failed, &["ditto"]))?;
         if !status.success() {
-            bail!("合并子包 {name} 失败（ditto 退出码 {status}）");
+            bail!(fill(&words.merge_failed, &[name, &status.to_string()]));
         }
     }
     if !root.join(MARKER).is_file() {
-        bail!("解开后没有 {MARKER}");
+        bail!(fill(&words.no_marker, &[MARKER]));
     }
     Ok(())
 }
@@ -79,7 +83,8 @@ pub fn launch_vars(dir: &Path) -> Vec<(String, String)> {
 }
 
 /// 预先建好插件索引：用组件里的 gst-inspect（x86_64，和 Wine 一样在 Rosetta 下跑）扫一遍插件。
-pub fn build_registry(dir: &Path) -> Result<()> {
+/// 出错的话照 `words` 说
+pub fn build_registry(dir: &Path, words: &Words) -> Result<()> {
     let inspect = dir.join("bin/gst-inspect-1.0");
     let mut cmd = Command::new(&inspect);
     cmd.env_clear().env("HOME", std::env::var_os("HOME").unwrap_or_default());
@@ -88,24 +93,24 @@ pub fn build_registry(dir: &Path) -> Result<()> {
     }
     // 在进程里扫（不另开 gst-plugin-scanner），实测快得多。
     cmd.env("GST_REGISTRY_FORK", "no").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
-    let mut child = cmd.spawn().with_context(|| format!("运行 {} 失败", inspect.display()))?;
+    let mut child = cmd.spawn().with_context(|| fill(&words.run_failed, &[&inspect.display().to_string()]))?;
     let start = Instant::now();
     loop {
         if let Some(status) = child.try_wait()? {
             if !status.success() {
-                bail!("建 GStreamer 插件索引失败（gst-inspect 退出码 {status}）");
+                bail!(fill(&words.index_failed, &[&status.to_string()]));
             }
             break;
         }
         if start.elapsed() > Duration::from_secs(600) {
             let _ = child.kill();
             let _ = child.wait();
-            bail!("建 GStreamer 插件索引超过 10 分钟没结束，已停止");
+            bail!(fill(&words.index_timeout, &[]));
         }
         std::thread::sleep(Duration::from_millis(200));
     }
     if !dir.join(REGISTRY).is_file() {
-        bail!("gst-inspect 运行完了，但没有生成 {REGISTRY}");
+        bail!(fill(&words.index_missing, &[REGISTRY]));
     }
     Ok(())
 }

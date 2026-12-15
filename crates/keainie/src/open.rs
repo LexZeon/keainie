@@ -516,7 +516,7 @@ pub fn prepare(home: &Home, plan: &mut Plan, quiet: bool) -> Result<()> {
         if !quiet {
             println!("{}", tr!("open.install.dxmt", pin.size_bytes >> 20));
         }
-        keainie_wine::components::install(home, pin, quiet)?;
+        keainie_wine::components::install_with(home, pin, quiet, &crate::texts::wine_words())?;
         plan.install_dxmt = false;
     }
     if plan.env_state == "create" {

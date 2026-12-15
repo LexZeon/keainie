@@ -7,11 +7,13 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use anyhow::{bail, Context, Result};
+use keainie_core::runlog::fill;
 use keainie_core::Home;
 use serde::{Deserialize, Serialize};
 
 use crate::install::{cache_path, fetch, install_lock, Outcome, Staging};
 use crate::pins::Pin;
+use crate::Words;
 
 pub const MANIFEST_FILE: &str = "keainie-component.json";
 const PENDING: &str = ".keainie-installing.json";
@@ -106,6 +108,11 @@ pub fn installed_gstreamer(home: &Home) -> Option<PathBuf> {
 }
 
 pub fn install(home: &Home, pin: &Pin, quiet: bool) -> Result<Outcome> {
+    install_with(home, pin, quiet, &Words::default())
+}
+
+/// 同 [`install`]，出错的话、进度照 `words` 说（命令行照用户的语言取好交进来，ADR 0213 第二十六轮）
+pub fn install_with(home: &Home, pin: &Pin, quiet: bool, words: &Words) -> Result<Outcome> {
     home.ensure()?;
     let _lock = install_lock(home)?;
     let dest = home.components().join(pin.id);
@@ -125,12 +132,12 @@ pub fn install(home: &Home, pin: &Pin, quiet: bool) -> Result<Outcome> {
                 std::fs::rename(dest.join(MANIFEST_FILE), dest.join(PENDING))?;
             }
             if matching_manifest(&dest.join(PENDING), pin) {
-                finish_media(&dest, crate::gstreamer::build_registry)?;
+                finish_media(&dest, words, |dir| crate::gstreamer::build_registry(dir, words))?;
                 let _ = std::fs::remove_file(cache_path(home, pin)?);
                 return Ok(Outcome::Installed(dest));
             }
         }
-        bail!("{} 已存在，无法确认是哪个版本；请先把该目录移到别处再装", dest.display());
+        bail!(fill(&words.exists_unknown, &[&dest.display().to_string()]));
     }
     let archive = fetch(home, pin, quiet)?;
 
@@ -147,16 +154,15 @@ pub fn install(home: &Home, pin: &Pin, quiet: bool) -> Result<Outcome> {
     manifest.push('\n');
     if is_gstreamer(pin) {
         let root = staging.join("root");
-        crate::gstreamer::unpack(&archive, pin.version, &staging, &root)?;
+        crate::gstreamer::unpack(&archive, pin.version, &staging, &root, words)?;
         // 索引要在最终路径上生成。目录改名时一并带上进度标记，重启后能认出这一轮安装。
         std::fs::write(root.join(PENDING), &manifest)?;
-        std::fs::rename(&root, &dest)
-            .with_context(|| format!("把 {} 改名为 {} 失败", root.display(), dest.display()))?;
+        std::fs::rename(&root, &dest).with_context(|| renamed(words, &root, &dest))?;
         // 索引里记着插件的绝对路径，所以在最终位置建；清单最后写，有清单才算装好。
         if !quiet {
-            eprintln!("正在建 GStreamer 插件索引（一次性，约 1 分钟）…");
+            eprintln!("{}", fill(&words.building_index, &[]));
         }
-        finish_media(&dest, crate::gstreamer::build_registry)?;
+        finish_media(&dest, words, |dir| crate::gstreamer::build_registry(dir, words))?;
         let _ = std::fs::remove_file(&archive);
         return Ok(Outcome::Installed(dest));
     }
@@ -166,34 +172,40 @@ pub fn install(home: &Home, pin: &Pin, quiet: bool) -> Result<Outcome> {
         .arg("-C")
         .arg(&staging)
         .status()
-        .context("运行 tar 失败")?;
+        .with_context(|| fill(&words.run_failed, &["tar"]))?;
     if !status.success() {
-        bail!("解压 {} 失败（tar 退出码 {status}）", archive.display());
+        bail!(fill(&words.untar_failed, &[&archive.display().to_string(), &status.to_string()]));
     }
     // 发布包里有一层版本目录（v0.81/），取包含 x86_64-windows 的那一层。
-    let inner = find_arch_root(&staging).context("解压出的文件里没有 x86_64-windows 目录")?;
+    let inner = find_arch_root(&staging).with_context(|| fill(&words.no_arch_dir, &[]))?;
     if !inner.join("x86_64-windows/d3d11.dll").is_file() {
-        bail!("解压出的 DXMT 目录缺少 d3d11.dll");
+        bail!(fill(&words.no_d3d11, &[]));
     }
     std::fs::write(inner.join(MANIFEST_FILE), manifest)?;
-    std::fs::rename(&inner, &dest).with_context(|| format!("把 {} 改名为 {} 失败", inner.display(), dest.display()))?;
+    std::fs::rename(&inner, &dest).with_context(|| renamed(words, &inner, &dest))?;
     // 装好以后不再需要下载包，删掉省空间。
     let _ = std::fs::remove_file(&archive);
     Ok(Outcome::Installed(dest))
 }
 
 /// 插件索引会记录绝对路径。它建好以后，才把准备标记原子改名为公开清单。
-fn finish_media(dir: &Path, build: impl FnOnce(&Path) -> Result<()>) -> Result<()> {
+fn finish_media(dir: &Path, words: &Words, build: impl FnOnce(&Path) -> Result<()>) -> Result<()> {
     match std::fs::remove_file(dir.join(crate::gstreamer::REGISTRY)) {
         Ok(()) => {}
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-        Err(e) => return Err(e).context("清理上次的插件索引失败"),
+        Err(e) => return Err(e).context(fill(&words.clean_index_failed, &[])),
     }
     build(dir)?;
     if !registry_ready(dir) {
-        bail!("没有生成完整的 GStreamer 插件索引");
+        bail!(fill(&words.index_incomplete, &[]));
     }
-    std::fs::rename(dir.join(PENDING), dir.join(MANIFEST_FILE)).context("提交 GStreamer 安装清单失败")
+    std::fs::rename(dir.join(PENDING), dir.join(MANIFEST_FILE))
+        .with_context(|| fill(&words.commit_manifest_failed, &[]))
+}
+
+/// 改名失败的话
+fn renamed(words: &Words, from: &Path, to: &Path) -> String {
+    fill(&words.rename_failed, &[&from.display().to_string(), &to.display().to_string()])
 }
 
 /// 已装好的 DXMT：优先默认版本，没有就用装着的其他钉死版本（比如以前装的官方版）。
@@ -205,15 +217,16 @@ pub fn installed_dxmt(home: &Home) -> Option<(&'static Pin, PathBuf)> {
 }
 
 /// 环境要用的 DXMT 目录：设了 `KEAINIE_DXMT` 就用它（开发时测自建的 DXMT），否则用已装好的钉死版本。
-pub fn active_dxmt(home: &Home) -> Result<Option<PathBuf>> {
-    dxmt_dir_from(home, std::env::var_os("KEAINIE_DXMT").as_deref())
+/// 出错的话照 `words` 说
+pub fn active_dxmt(home: &Home, words: &Words) -> Result<Option<PathBuf>> {
+    dxmt_dir_from(home, std::env::var_os("KEAINIE_DXMT").as_deref(), words)
 }
 
-fn dxmt_dir_from(home: &Home, override_dir: Option<&std::ffi::OsStr>) -> Result<Option<PathBuf>> {
+fn dxmt_dir_from(home: &Home, override_dir: Option<&std::ffi::OsStr>, words: &Words) -> Result<Option<PathBuf>> {
     if let Some(dir) = override_dir.filter(|v| !v.is_empty()) {
         let dir = PathBuf::from(dir);
         if !dir.join("x86_64-windows").join("d3d11.dll").is_file() {
-            bail!("KEAINIE_DXMT={} 里没有 x86_64-windows/d3d11.dll", dir.display());
+            bail!(fill(&words.dxmt_override_bad, &[&dir.display().to_string()]));
         }
         return Ok(Some(dir));
     }
@@ -231,8 +244,8 @@ fn find_arch_root(root: &Path) -> Option<PathBuf> {
 }
 
 /// 把 DXMT 的 `winemetal.dll` 放进环境的 C 盘（64 位放 system32，32 位放 syswow64）。
-/// DXMT 的 d3d11.dll 要导入它，Wine 加载导入的 DLL 时先在 C 盘找这个占位文件。重复调用是安全的。
-pub fn place_dxmt_stubs(dxmt: &Path, prefix: &Path) -> Result<()> {
+/// DXMT 的 d3d11.dll 要导入它，Wine 加载导入的 DLL 时先在 C 盘找这个占位文件。重复调用是安全的。出错的话照 `words` 说
+pub fn place_dxmt_stubs(dxmt: &Path, prefix: &Path, words: &Words) -> Result<()> {
     let windows = prefix.join("drive_c/windows");
     for (arch, sys) in [("x86_64-windows", "system32"), ("i386-windows", "syswow64")] {
         let from = dxmt.join(arch).join("winemetal.dll");
@@ -242,9 +255,9 @@ pub fn place_dxmt_stubs(dxmt: &Path, prefix: &Path) -> Result<()> {
         }
         let to = dir.join("winemetal.dll");
         // 按内容比较（文件只有约 70 KB）：不同的 DXMT 构建可能大小一样、内容不同。
-        let want = std::fs::read(&from).with_context(|| format!("读取 {} 失败", from.display()))?;
+        let want = std::fs::read(&from).with_context(|| fill(&words.read_failed, &[&from.display().to_string()]))?;
         if std::fs::read(&to).ok().as_deref() != Some(&want[..]) {
-            std::fs::write(&to, &want).with_context(|| format!("写入 {} 失败", to.display()))?;
+            std::fs::write(&to, &want).with_context(|| fill(&words.write_failed, &[&to.display().to_string()]))?;
         }
     }
     Ok(())
@@ -260,14 +273,45 @@ mod tests {
         let _ = std::fs::remove_dir_all(&tmp);
         let home = Home::at(tmp.join("home"));
         // 没设覆盖、也没装：没有 DXMT。
-        assert_eq!(dxmt_dir_from(&home, None).unwrap(), None);
-        assert_eq!(dxmt_dir_from(&home, Some(std::ffi::OsStr::new(""))).unwrap(), None);
+        let words = crate::Words::default();
+        assert_eq!(dxmt_dir_from(&home, None, &words).unwrap(), None);
+        assert_eq!(dxmt_dir_from(&home, Some(std::ffi::OsStr::new("")), &words).unwrap(), None);
         // 覆盖的目录不像 DXMT：报错，不悄悄退回已装的版本。
         let built = tmp.join("dxmt-build");
         std::fs::create_dir_all(built.join("x86_64-windows")).unwrap();
-        assert!(dxmt_dir_from(&home, Some(built.as_os_str())).is_err());
+        assert!(dxmt_dir_from(&home, Some(built.as_os_str()), &words).is_err());
         std::fs::write(built.join("x86_64-windows/d3d11.dll"), b"MZ").unwrap();
-        assert_eq!(dxmt_dir_from(&home, Some(built.as_os_str())).unwrap(), Some(built));
+        assert_eq!(dxmt_dir_from(&home, Some(built.as_os_str()), &words).unwrap(), Some(built));
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn errors_follow_the_words() {
+        // 装组件、找 DXMT 出错的话照交进来的字说（ADR 0213 第二十六轮）：命令行照用户的语言取好交进来，默认是中文原文
+        let tmp = std::env::temp_dir().join(format!("keainie-dxmt-words-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        let home = Home::at(tmp.join("home"));
+        let built = tmp.join("dxmt-build");
+        std::fs::create_dir_all(&built).unwrap();
+        let en = crate::Words {
+            dxmt_override_bad: "KEAINIE_DXMT=%@ has no x86_64-windows/d3d11.dll".into(),
+            index_incomplete: "the GStreamer plugin index is incomplete".into(),
+            ..crate::Words::default()
+        };
+        let said = |e: anyhow::Error| format!("{e:#}");
+        assert_eq!(
+            said(dxmt_dir_from(&home, Some(built.as_os_str()), &en).unwrap_err()),
+            format!("KEAINIE_DXMT={} has no x86_64-windows/d3d11.dll", built.display())
+        );
+        assert_eq!(
+            said(dxmt_dir_from(&home, Some(built.as_os_str()), &crate::Words::default()).unwrap_err()),
+            format!("KEAINIE_DXMT={} 里没有 x86_64-windows/d3d11.dll", built.display())
+        );
+        // 建索引的那一步什么也没建：索引不全
+        assert_eq!(
+            said(finish_media(&built, &en, |_| Ok(())).unwrap_err()),
+            "the GStreamer plugin index is incomplete"
+        );
         let _ = std::fs::remove_dir_all(&tmp);
     }
 
@@ -296,7 +340,7 @@ mod tests {
         fake_install(&home, find(DXMT).unwrap());
         let (pin, dir) = installed_dxmt(&home).unwrap();
         assert_eq!(pin.id, DXMT);
-        assert_eq!(dxmt_dir_from(&home, None).unwrap(), Some(dir));
+        assert_eq!(dxmt_dir_from(&home, None, &crate::Words::default()).unwrap(), Some(dir));
         let _ = std::fs::remove_dir_all(&tmp);
     }
 
@@ -380,14 +424,14 @@ mod tests {
         for sys in ["system32", "syswow64"] {
             std::fs::create_dir_all(prefix.join("drive_c/windows").join(sys)).unwrap();
         }
-        place_dxmt_stubs(&dxmt, &prefix).unwrap();
-        place_dxmt_stubs(&dxmt, &prefix).unwrap();
+        place_dxmt_stubs(&dxmt, &prefix, &crate::Words::default()).unwrap();
+        place_dxmt_stubs(&dxmt, &prefix, &crate::Words::default()).unwrap();
         let read = |sys: &str| std::fs::read(prefix.join("drive_c/windows").join(sys).join("winemetal.dll")).unwrap();
         assert_eq!(read("system32"), b"64");
         assert_eq!(read("syswow64"), b"32bit");
         // 换了一份 DXMT（比如官方版换成 Keainie 版），大小一样内容不同：也要换掉。
         std::fs::write(dxmt.join("x86_64-windows").join("winemetal.dll"), b"46").unwrap();
-        place_dxmt_stubs(&dxmt, &prefix).unwrap();
+        place_dxmt_stubs(&dxmt, &prefix, &crate::Words::default()).unwrap();
         assert_eq!(read("system32"), b"46");
         assert_eq!(find_arch_root(&root), Some(dxmt.clone()));
         std::fs::remove_dir_all(&root).unwrap();

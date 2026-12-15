@@ -304,3 +304,14 @@
   - 新工具 `tools/locale-move/left.py`：数 `crates/` 里还写死的中文（不数测试、注释、`Words` 的中文原文、运行时表的 `note`，定好了各种语言一样的记号单独列），
     以后每个主线轮先跑它。现在还剩 95 句：装运行时和组件出错（`install.rs` 37、`components.rs` 14、`gstreamer.rs` 10）、准备环境和启动出错（`lib.rs` 32）、
     `keainie_core::runtime` 2。下一个主线轮搬装运行时和组件那一块，调用的地方多的照 ADR 0260 让出错带类型。
+- 2026-12-15 第二十六轮（主线轮）：**装组件、找 DXMT 出错的话搬了**（`wine.install.*`，21 个键、25 句）。屏幕还锁着，B119 实测还是做不了。
+  - 搬的：`components.rs` 14 句（组件文件夹已存在认不出版本、改名失败、建插件索引的进度、tar 解压失败、没有 x86_64-windows、缺 d3d11.dll、
+    插件索引清不掉、没建全、清单提交不了、KEAINIE_DXMT 不对、读写 winemetal.dll 失败）、`gstreamer.rs` 10 句（pkgutil、ditto、gst-inspect 运行失败和退出码、
+    缺子包、解开后缺文件、建索引超时）、`lib.rs` 的「还没装 DXMT」。同一句话几处用的只占一个键（「运行 %@ 失败」「把 %1$@ 改名为 %2$@ 失败」）。
+  - 怎么交进去：加进第二十五轮的 `keainie_wine::Words`。装组件的调用只有命令行两处（`component install`、启动时自动装），加 `components::install_with`，
+    `install` 照旧用中文原文；找 DXMT、放 winemetal.dll 在运行时里，用运行时带着的字。调用的地方少，照旧传字，不用 ADR 0260 的带类型出错。
+  - 先写测试：组件这边给一份英文的字，KEAINIE_DXMT 不对、插件索引没建全说英文，默认是中文原文；语言文件这边新的 21 个键中文和 `Words::default()` 一字不差、
+    英文里没有中文、占位符个数一样。从命令行实际跑：`KEAINIE_LANGUAGE=en KEAINIE_DXMT=/nonexistent/dxmt keainie run k7probe notepad.exe`
+    说 `KEAINIE_DXMT=/nonexistent/dxmt has no x86_64-windows/d3d11.dll`，中文和以前一字不差。
+  - `left.py`：95 → 70 句，还剩装运行时出错（`install.rs` 37）、准备环境和启动出错（`lib.rs` 31）、`keainie_core::runtime` 2。`install.rs` 里一样的话
+    （运行 tar、解压、改名、读取）这一轮的键能直接用。

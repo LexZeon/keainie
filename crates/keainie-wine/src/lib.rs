@@ -265,7 +265,8 @@ pub struct WineRuntime {
 }
 
 /// 运行时给用户看的版本说明和启动时的提示（ADR 0213 第二十五轮）：keainie_wine 拿不到语言文件，
-/// 命令行按用户的语言取好了交给 [`discover_with`]、[`find_with`]。默认是中文原文，键是 `wine.version.*`、`wine.notice.*`
+/// 命令行按用户的语言取好了交给 [`discover_with`]、[`find_with`]、[`components::install_with`]。默认是中文原文，
+/// 键是 `wine.version.*`、`wine.notice.*`、装组件出错的 `wine.install.*`（ADR 0213 第二十六轮）
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Words {
     /// %@ 是说明文件里的版本
@@ -287,6 +288,48 @@ pub struct Words {
     pub chromium_files: String,
     /// %1$@ 是程序名，%2$@ 是认出来的原因（上面两句之一），%3$@ 是加的参数
     pub chromium_switch: String,
+    /// 装组件、找 DXMT 出错（ADR 0213 第二十六轮）：%@ 是组件的文件夹
+    pub exists_unknown: String,
+    /// 装组件、找 DXMT 出错（ADR 0213 第二十六轮）：%1$@ 改名前，%2$@ 改名后
+    pub rename_failed: String,
+    /// 装组件、找 DXMT 出错（ADR 0213 第二十六轮）
+    pub building_index: String,
+    /// 装组件、找 DXMT 出错（ADR 0213 第二十六轮）：%@ 是程序（tar、pkgutil、ditto 或者 gst-inspect 的路径）
+    pub run_failed: String,
+    /// 装组件、找 DXMT 出错（ADR 0213 第二十六轮）：%1$@ 是下载的包，%2$@ 是 tar 退出的样子
+    pub untar_failed: String,
+    /// 装组件、找 DXMT 出错（ADR 0213 第二十六轮）
+    pub no_arch_dir: String,
+    /// 装组件、找 DXMT 出错（ADR 0213 第二十六轮）
+    pub no_d3d11: String,
+    /// 装组件、找 DXMT 出错（ADR 0213 第二十六轮）
+    pub clean_index_failed: String,
+    /// 装组件、找 DXMT 出错（ADR 0213 第二十六轮）
+    pub index_incomplete: String,
+    /// 装组件、找 DXMT 出错（ADR 0213 第二十六轮）
+    pub commit_manifest_failed: String,
+    /// 装组件、找 DXMT 出错（ADR 0213 第二十六轮）：%@ 是 KEAINIE_DXMT 给的文件夹
+    pub dxmt_override_bad: String,
+    /// 装组件、找 DXMT 出错（ADR 0213 第二十六轮）
+    pub dxmt_missing: String,
+    /// 装组件、找 DXMT 出错（ADR 0213 第二十六轮）：%@ 是文件
+    pub read_failed: String,
+    /// 装组件、找 DXMT 出错（ADR 0213 第二十六轮）：%@ 是文件
+    pub write_failed: String,
+    /// 装组件、找 DXMT 出错（ADR 0213 第二十六轮）：%1$@ 是安装包，%2$@ 是 pkgutil 退出的样子
+    pub expand_failed: String,
+    /// 装组件、找 DXMT 出错（ADR 0213 第二十六轮）：%1$@ 是子包的名字，%2$@ 是要找的文件夹
+    pub no_subpackage: String,
+    /// 装组件、找 DXMT 出错（ADR 0213 第二十六轮）：%1$@ 是子包的名字，%2$@ 是 ditto 退出的样子
+    pub merge_failed: String,
+    /// 装组件、找 DXMT 出错（ADR 0213 第二十六轮）：%@ 是该有的文件
+    pub no_marker: String,
+    /// 装组件、找 DXMT 出错（ADR 0213 第二十六轮）：%@ 是 gst-inspect 退出的样子
+    pub index_failed: String,
+    /// 装组件、找 DXMT 出错（ADR 0213 第二十六轮）
+    pub index_timeout: String,
+    /// 装组件、找 DXMT 出错（ADR 0213 第二十六轮）：%@ 是索引文件名
+    pub index_missing: String,
 }
 
 impl Default for Words {
@@ -304,6 +347,27 @@ impl Default for Words {
             chromium_listed: owned(r"登记在 HKCU\Software\Keainie\InProcessGpu 里"),
             chromium_files: owned("旁边有 %@"),
             chromium_switch: owned("（%1$@ 是 Chromium 做的程序（%2$@），启动时加上 %3$@，不然窗口是黑的）"),
+            exists_unknown: owned("%@ 已存在，无法确认是哪个版本；请先把该目录移到别处再装"),
+            rename_failed: owned("把 %1$@ 改名为 %2$@ 失败"),
+            building_index: owned("正在建 GStreamer 插件索引（一次性，约 1 分钟）…"),
+            run_failed: owned("运行 %@ 失败"),
+            untar_failed: owned("解压 %1$@ 失败（tar 退出码 %2$@）"),
+            no_arch_dir: owned("解压出的文件里没有 x86_64-windows 目录"),
+            no_d3d11: owned("解压出的 DXMT 目录缺少 d3d11.dll"),
+            clean_index_failed: owned("清理上次的插件索引失败"),
+            index_incomplete: owned("没有生成完整的 GStreamer 插件索引"),
+            commit_manifest_failed: owned("提交 GStreamer 安装清单失败"),
+            dxmt_override_bad: owned("KEAINIE_DXMT=%@ 里没有 x86_64-windows/d3d11.dll"),
+            dxmt_missing: owned("还没装 DXMT"),
+            read_failed: owned("读取 %@ 失败"),
+            write_failed: owned("写入 %@ 失败"),
+            expand_failed: owned("解开 %1$@ 失败（pkgutil 退出码 %2$@）"),
+            no_subpackage: owned("安装包里没有子包 %1$@（%2$@）"),
+            merge_failed: owned("合并子包 %1$@ 失败（ditto 退出码 %2$@）"),
+            no_marker: owned("解开后没有 %@"),
+            index_failed: owned("建 GStreamer 插件索引失败（gst-inspect 退出码 %@）"),
+            index_timeout: owned("建 GStreamer 插件索引超过 10 分钟没结束，已停止"),
+            index_missing: owned("gst-inspect 运行完了，但没有生成 %@"),
         }
     }
 }
@@ -503,7 +567,7 @@ impl WineRuntime {
 
     /// 环境实际要用的图形后端。`auto`：运行时支持而且装了 DXMT 就用 DXMT，否则用 wined3d。
     pub fn resolve_graphics(&self, home: &Home, cfg: &EnvConfig) -> Result<GraphicsBackend> {
-        let dxmt_ready = components::active_dxmt(home)?.is_some();
+        let dxmt_ready = components::active_dxmt(home, &self.words)?.is_some();
         match cfg.graphics {
             GraphicsBackend::Auto if self.info.features.dxmt() && dxmt_ready => Ok(GraphicsBackend::Dxmt),
             GraphicsBackend::Auto | GraphicsBackend::Wined3d => Ok(GraphicsBackend::Wined3d),
@@ -530,10 +594,10 @@ impl WineRuntime {
     fn graphics_env(&self, home: &Home, cfg: &EnvConfig, req: Option<&LaunchRequest>) -> Result<Vec<(String, String)>> {
         match self.resolve_graphics(home, cfg)? {
             GraphicsBackend::Dxmt => {
-                let dir = components::active_dxmt(home)?.context("还没装 DXMT")?;
+                let dir = components::active_dxmt(home, &self.words)?.context(self.words.dxmt_missing.clone())?;
                 let env_dir = home.env_dir(&cfg.name)?;
                 let prefix = EnvConfig::prefix_dir(&env_dir);
-                components::place_dxmt_stubs(&dir, &prefix)?;
+                components::place_dxmt_stubs(&dir, &prefix, &self.words)?;
                 let mut vars = vec![("WINEDLLPATH_PREPEND".into(), dir.display().to_string())];
                 if let Some(req) = req {
                     let user = |name: &str| cfg.env.get(name).cloned().or_else(|| std::env::var(name).ok());

@@ -571,8 +571,10 @@
     `glyphs.rs`（公开的 CoreText 画字），六个新调用在 `paint/bitmap/text.rs`。画字的点带「盖住多少」、和画线的横条分开放（放进横条里画线慢 5～10%），
     DIB 上同一行一起读写：一屏 7200 个字 14.2 → 8.3 毫秒。窗口 426 / 459 → 438 / 498（新对 12 道，没有新错；对不上的 27 道是 Mac 字体版本不同、
     中文找别的字体时的宽、hinting、点阵字体、Segoe UI 和微软雅黑的替身，见困难地图），别的分数不变。
-    **下一轮：主线**（0282、0283、0284 三轮底座以后）：屏幕解锁先做 B119 实测；没解锁就接着搬装运行时、组件出错的话，第一条命令：`python3 -I tools/locale-move/left.py`。
-    **再下一轮：底座，文字第二轮，这一组的过关线「MessageBoxW 一个中英文混排的出错框，从 Mac 窗口读回来有字、按钮能点」**：
+    **主线轮：装组件、找 DXMT 出错的话照用户的语言**（[ADR 0213](adr/0213-ui-text-in-replaceable-language-files.md) 第二十六轮，B116）：屏幕还锁着，B119 实测做不了。
+    `components.rs`、`gstreamer.rs` 的 24 句和「还没装 DXMT」搬进语言文件（`wine.install.*`，21 个键），`keainie_wine::Words` 交进 `components::install_with`；
+    `left.py` 95 → 70 句。底座分数不变（这一轮没动底座）。
+    **下一轮：底座，文字第二轮，这一组的过关线「MessageBoxW 一个中英文混排的出错框，从 Mac 窗口读回来有字、按钮能点」**：
     先做 `NtUserSystemParametersInfo` 的 SPI_GETNONCLIENTMETRICS（消息字体 Segoe UI -12，0284 的 `text_message_font` 有答案；别的几项要先出题），
     再出 MessageBoxW 的题（窗口多大、字和按钮摆在哪、按钮的字），Mac 输入题加一条「出错框有字、点确定关掉」。
     第一条命令：`grep -n "SystemParametersInfo\|NONCLIENTMETRICS" /private/tmp/claude-501/s/707370732437/scratchpad/ntgdi.h tools/nt-answers/*.h | head`。
@@ -910,6 +912,9 @@
   底座第一次画得出位图、缩放、线和字；整卷 2046 / 2107、按调用 62 / 72 不变（这一组只动 GDI）；主线一轮（23 句说明搬进语言文件）。
   ② 慢在两处：每样新画法第一版都慢（BitBlt 17.7、画线 27.1、画字 14.2 毫秒），都是先整块读写或一段一段读写；字的答案一半对不上是 Mac 字体版本不同，第一版没先比版本。
   ③ 改了：新功能先量一次真负载、改公共路径用另一个 worktree 交替量；题推上去就照第一版写；先读 Mac 那边的数据（字体表）分清「规矩错」还是「材料不同」。
+- 2026-12-15（装组件出错轮，主线，ADR 0213 第二十六轮）：主线轮开头查屏幕锁没锁以前要开窗口看，现在一条命令：
+  `ioreg -n Root -d1 | grep -o '"CGSSessionScreenIsLocked"=[A-Za-z]*'`（Yes 是锁着，B119 实测做不了；Python 没装 Quartz 模块，不用它）；
+  改出错的话以后从命令行用自己的探路环境实际跑一遍英文、中文（这一轮 `KEAINIE_DXMT` 指向不存在的文件夹，在启动程序以前就报错，不碰别的环境）。
 
 ## 每轮规矩
 - 每轮开头先看上一次推送的 CI：`gh run list -b main -L 3`，ci、smoke 红的先修再干新活（顾问 2026-12-14：ci 红了 30 来个提交没人发现，ADR 0235「后来」）；没分到机器的由 `requeue.yml` 自动再排（ADR 0031「后来」），answers-probe 分支探题时的红不用管。

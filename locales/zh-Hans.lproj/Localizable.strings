@@ -1036,6 +1036,28 @@
 "wine.notice.chromium_files" = "旁边有 %@";
 /* 1 是程序名，2 是认出来的原因，3 是加的参数 */
 "wine.notice.chromium_switch" = "（%1$@ 是 Chromium 做的程序（%2$@），启动时加上 %3$@，不然窗口是黑的）";
+/* 装组件、找 DXMT 出错（keainie_wine，ADR 0213 第二十六轮）。占位符说明见 crates/keainie-wine/src/lib.rs 的 Words */
+"wine.install.exists_unknown" = "%@ 已存在，无法确认是哪个版本；请先把该目录移到别处再装";
+"wine.install.rename_failed" = "把 %1$@ 改名为 %2$@ 失败";
+"wine.install.building_index" = "正在建 GStreamer 插件索引（一次性，约 1 分钟）…";
+"wine.install.run_failed" = "运行 %@ 失败";
+"wine.install.untar_failed" = "解压 %1$@ 失败（tar 退出码 %2$@）";
+"wine.install.no_arch_dir" = "解压出的文件里没有 x86_64-windows 目录";
+"wine.install.no_d3d11" = "解压出的 DXMT 目录缺少 d3d11.dll";
+"wine.install.clean_index_failed" = "清理上次的插件索引失败";
+"wine.install.index_incomplete" = "没有生成完整的 GStreamer 插件索引";
+"wine.install.commit_manifest_failed" = "提交 GStreamer 安装清单失败";
+"wine.install.dxmt_override_bad" = "KEAINIE_DXMT=%@ 里没有 x86_64-windows/d3d11.dll";
+"wine.install.dxmt_missing" = "还没装 DXMT";
+"wine.install.read_failed" = "读取 %@ 失败";
+"wine.install.write_failed" = "写入 %@ 失败";
+"wine.install.expand_failed" = "解开 %1$@ 失败（pkgutil 退出码 %2$@）";
+"wine.install.no_subpackage" = "安装包里没有子包 %1$@（%2$@）";
+"wine.install.merge_failed" = "合并子包 %1$@ 失败（ditto 退出码 %2$@）";
+"wine.install.no_marker" = "解开后没有 %@";
+"wine.install.index_failed" = "建 GStreamer 插件索引失败（gst-inspect 退出码 %@）";
+"wine.install.index_timeout" = "建 GStreamer 插件索引超过 10 分钟没结束，已停止";
+"wine.install.index_missing" = "gst-inspect 运行完了，但没有生成 %@";
 /* runtime available、component available 里每一项的说明，键是它的 id */
 "wine.note.wine-stable-11.0_1" = "Wine 稳定版";
 "wine.note.wine-devel-11.23" = "Wine 开发版：更新，对新游戏可能更好，未经长期验证";

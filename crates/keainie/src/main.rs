@@ -285,7 +285,7 @@ fn real_main() -> Result<ExitCode> {
             if !json && keainie_wine::components::installed(&home, pin).is_none() {
                 println!("{}", tr!("cli.cmd.install_download", pin.id, pin.url, pin.size_bytes >> 20));
             }
-            let outcome = keainie_wine::components::install(&home, pin, json)?;
+            let outcome = keainie_wine::components::install_with(&home, pin, json, &texts::wine_words())?;
             report_install(pin.id, &outcome, json);
             Ok(ExitCode::SUCCESS)
         }
