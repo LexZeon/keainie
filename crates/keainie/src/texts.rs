@@ -78,6 +78,8 @@ fn run_log_words(texts: &Texts) -> keainie_core::runlog::Words {
         avx_off: say("diagnose.avx_not_advertised"),
         gamepad_raw: say("diagnose.controller_raw"),
         unix_time: say("core.runlog.unix_time"),
+        shader_cache_copied: say("core.runlog.shader_cache_copied"),
+        shader_cache_failed: say("core.runlog.shader_cache_failed"),
     }
 }
 

@@ -527,9 +527,15 @@
     GetDeviceCaps 这些 15 个调用；每个顶层窗口一块画面，做成 CGImage 设成 Mac 窗口画面图层的 contents（顾问①），只拷变过的（顾问③：
     1080p 整块 0.219 毫秒、200×100 只要 0.0023 毫秒），没声明 DPI 感知的看到 96、由 Mac 放大（顾问②）。窗口 335 / 362 → 358 / 377（新对 23 道，
     没有新错；还没做的调用 14 → 9 种），Mac 输入 44 → 47 / 47（脚本新命令 `picture` 从 Mac 窗口的画面上读回程序画的颜色），别的分数不变。
-    **下一轮：主线轮**（这一组底座 3 轮做完了）：先看屏幕解没解锁，解锁了做 B119 激活那条路的实测（`~/.keainie/build/b119/ab.sh before|after <次数>`
-    换 winemac.so 跑 firstwin 探针），再 B95（中文候选窗口）、B107、B96；还锁着就照 BACKLOG.md 往下挑不用人在场的。
-    第一条命令：`ls ~/.keainie/build/b119/ && sed -n 1,30p tools/firstwin-probe/run.sh`。
+    **主线轮：着色器缓存放进每个环境自己的文件夹**（[ADR 0278](adr/0278-shader-cache-per-environment.md)，B117，用户说的 CS2 越玩越顺）：
+    屏幕还锁着，B119 实测做不了。DXMT 的缓存原来在系统会清的用户缓存文件夹里、按 exe 名分；现在图形用 DXMT 时给
+    `DXMT_SHADER_CACHE_PATH=<环境>/shader-cache/`，头一次把环境里有的程序在旧位置攒下的库用 macOS 自带的 SQLite 只读读出来并进新库
+    （`-wal` 里没归并的也算上，只拷主文件会丢），核对过才换位置，旧的不动；Metal 自己的缓存（`com.apple.metal`，DXMT 用没公开的函数放的）不动。
+    在自己的探针环境 k7probe 里用真 DXMT 跑三角形：复制了 1 个程序 2 条，DXMT 在新文件夹里开了库、全中。底座分数不变（这一轮没动底座）。
+    **下一轮：新一组底座第一轮，Cmd-Q 和 Dock 的「退出」照真 Windows**（顾问第 2 条）：先出题问注销时 WM_QUERYENDSESSION、WM_ENDSESSION
+    的次序、参数、程序答 FALSE 时怎样、超时；Mac 那边 `applicationShouldTerminate:` 先问程序，程序拖着不退也保证进程最后结束。
+    第一条命令：`grep -n "windowShouldClose\|applicationShouldTerminate\|SC_CLOSE" base/crates/host/src/cocoa.rs base/crates/host/src/calls.rs | head -20`。
+    屏幕解锁以后的主线轮先做 B119 激活那条路的实测（`~/.keainie/build/b119/ab.sh before|after <次数>`），再 B95、B107、B96。
     画的后续（之后的底座轮挑）：CreateSolidBrush 这些建对象的调用、画线、文字、BitBlt 和内存 DC（`window.todo` 里的 NtGdiCreateCompatibleDC）、
     程序声明 DPI 感知、按显示器刷新合并上屏（顾问③后半，等量出主线程跟不上再做）。
     顾问的另两条各放一轮（排在画之后，照用户最先碰到的定）：② Cmd-Q、Dock 的「退出」照真 Windows 注销时的 WM_QUERYENDSESSION、
@@ -835,6 +841,7 @@
 - **五轮复盘**（输入管道、Mac 事件、前台焦点、激活重查、Mac 那一半）：① 窗口 250 / 282 → 325 / 352，Mac 输入 0 → 41 / 41（键盘鼠标进得了普通窗口），整卷 2046 / 2107、按调用 62 / 72、三角形、小游戏、管道、真程序不变；一个主线性能补丁（0013，等解锁实测）。
   ② 慢在两处：每轮都要等真 Windows 答两次（这轮第一遍答案里冒出解释不了的一位，又等了一次）；底座里「没做就悄悄答 0」的地方让旧题碰巧对，掩盖了缺的东西（IsWindow、DestroyWindow）。③ 改了：take-section.py --add 自动插答案、窗口题逐题和上一轮比、round.sh 列出还没做的调用、答题不开 Mac 窗口；下一步出题时一次把能分辨几种猜法的变体都放进去，少等一轮。
 - 2026-12-14（画轮，ADR 0277，新一组五轮的第二轮）：出题第一遍有出乎意料的答案时，不照着猜一个规矩写进底座，第二遍加一道把几种猜法分开的题（这一轮 fErase「报一次就清」还是「擦成才清」，原先猜的是错的），第二遍和底座的实现同时跑；Mac 那边新做的一段（画面上屏）给造事件的脚本加一条能读回结果的命令（`picture`），整条线进每轮自动跑的 Mac 输入题。
+- 2026-12-14（着色器缓存轮，主线，ADR 0278）：动用户的数据（复制旧缓存）以前，先只读列一遍现场的文件名，拿现场的形状写测试：这一轮列出来才知道有的库条目全在 `-wal` 里、苹果的 SQLite 关库时留着 `-wal`、`-shm`、Metal 的缓存也在同一个文件夹，测试照着建（写的那头开着、没有 `-shm` 的拷来的库），再在自己的探针环境里用真 DXMT 跑一遍确认它真读了新位置。
 
 ## 每轮规矩
 - 每轮开头先看上一次推送的 CI：`gh run list -b main -L 3`，ci、smoke 红的先修再干新活（顾问 2026-12-14：ci 红了 30 来个提交没人发现，ADR 0235「后来」）；没分到机器的由 `requeue.yml` 自动再排（ADR 0031「后来」），answers-probe 分支探题时的红不用管。

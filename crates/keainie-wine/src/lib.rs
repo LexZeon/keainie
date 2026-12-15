@@ -19,6 +19,7 @@ pub mod install;
 pub mod pins;
 pub mod procs;
 pub mod profile;
+pub mod shader_cache;
 
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -256,6 +257,8 @@ pub const USER_RUNTIME_ID: &str = "user";
 
 pub struct WineRuntime {
     info: RuntimeInfo,
+    /// DXMT 默认放着色器缓存的地方（[`shader_cache::old_root`]）：环境第一次用自己的文件夹时从这里复制。测试里是假的
+    shader_cache_old: Option<PathBuf>,
 }
 
 /// 找出所有 Wine 运行时，每个都跑一次 `wine --version`、查一遍能力。第二个返回值是没能加载的运行时和原因
@@ -427,6 +430,7 @@ impl WineRuntime {
                 source,
                 features: features::probe(entry),
             },
+            shader_cache_old: shader_cache::old_root(),
         })
     }
 
@@ -454,13 +458,37 @@ impl WineRuntime {
     }
 
     /// 按图形后端准备环境，返回要额外设的环境变量。
-    fn graphics_env(&self, home: &Home, cfg: &EnvConfig) -> Result<Vec<(String, String)>> {
+    /// 图形层要的环境变量。`req` 是要启动的程序时，DXMT 的着色器缓存放进环境自己的文件夹（B117，ADR 0278），
+    /// 第一次时把旧位置的复制过来，说一句
+    fn graphics_env(&self, home: &Home, cfg: &EnvConfig, req: Option<&LaunchRequest>) -> Result<Vec<(String, String)>> {
         match self.resolve_graphics(home, cfg)? {
             GraphicsBackend::Dxmt => {
                 let dir = components::active_dxmt(home)?.context("还没装 DXMT")?;
-                let prefix = EnvConfig::prefix_dir(&home.env_dir(&cfg.name)?);
+                let env_dir = home.env_dir(&cfg.name)?;
+                let prefix = EnvConfig::prefix_dir(&env_dir);
                 components::place_dxmt_stubs(&dir, &prefix)?;
-                Ok(vec![("WINEDLLPATH_PREPEND".into(), dir.display().to_string())])
+                let mut vars = vec![("WINEDLLPATH_PREPEND".into(), dir.display().to_string())];
+                if let Some(req) = req {
+                    let user = |name: &str| cfg.env.get(name).cloned().or_else(|| std::env::var(name).ok());
+                    let old = self.shader_cache_old.as_deref();
+                    let prepared = shader_cache::prepare(&env_dir, &prefix, &req.program, user, old);
+                    let words = &req.log_words;
+                    match &prepared.outcome {
+                        shader_cache::Outcome::Copied { programs, entries } => eprintln!(
+                            "{}",
+                            keainie_core::runlog::fill(
+                                &words.shader_cache_copied,
+                                &[&programs.to_string(), &entries.to_string()]
+                            )
+                        ),
+                        shader_cache::Outcome::Failed(why) => {
+                            eprintln!("{}", keainie_core::runlog::fill(&words.shader_cache_failed, &[why]))
+                        }
+                        _ => {}
+                    }
+                    vars.extend(prepared.value.map(|v| (shader_cache::VAR.to_string(), v)));
+                }
+                Ok(vars)
             }
             _ => Ok(Vec::new()),
         }
@@ -885,7 +913,7 @@ impl Runtime for WineRuntime {
             }
             None => req,
         };
-        let graphics = self.graphics_env(home, cfg)?;
+        let graphics = self.graphics_env(home, cfg, Some(req))?;
         let mut cmd = self.command(home, cfg)?;
         // 用户在环境里自己设的同名变量优先。
         for (k, v) in graphics {
@@ -1107,6 +1135,7 @@ mod tests {
                 source: "test".into(),
                 features: Features::default(),
             },
+            shader_cache_old: None,
         }
     }
 
@@ -1207,6 +1236,7 @@ mod tests {
             r#"#!/bin/sh
 printf '实际变量=<%s>|<%s>|<%s>\n' "$WINEDEBUG" "$WINEPREFIX" "$WINEDLLOVERRIDES"
 printf '图形路径=<%s>\n' "$WINEDLLPATH_PREPEND"
+printf '着色器缓存=<%s>\n' "$DXMT_SHADER_CACHE_PATH"
 printf '实际参数=<%s>\n' "$@"
 pwd
 "#,
@@ -1259,7 +1289,10 @@ pwd
         assert_eq!(rt.resolve_graphics(&home, &cfg).unwrap(), GraphicsBackend::Dxmt);
         cfg.graphics = GraphicsBackend::Auto;
         assert_eq!(rt.resolve_graphics(&home, &cfg).unwrap(), GraphicsBackend::Dxmt);
-        assert_eq!(rt.graphics_env(&home, &cfg).unwrap(), [("WINEDLLPATH_PREPEND".into(), dxmt.display().to_string())]);
+        assert_eq!(
+            rt.graphics_env(&home, &cfg, None).unwrap(),
+            [("WINEDLLPATH_PREPEND".into(), dxmt.display().to_string())]
+        );
         for leader in [dxmt.to_str().unwrap(), "custom-graphics"] {
             if leader == "custom-graphics" {
                 cfg.env.insert("WINEDLLPATH_PREPEND".into(), leader.into());
@@ -1268,7 +1301,17 @@ pwd
             assert!(rt.launch(&home, &cfg, &req).unwrap().wait().unwrap().success());
             let text = std::fs::read_to_string(&log).unwrap();
             assert!(text.contains(&format!("图形路径=<{leader}>")));
+            // DXMT 的着色器缓存放在环境自己的文件夹里（B117）
+            let cache = shader_cache::folder(&home.env_dir(&cfg.name).unwrap());
+            assert!(text.contains(&format!("着色器缓存=<{}/>", cache.display())), "{text}");
+            assert!(cache.join(shader_cache::MARK).exists());
         }
+        // 用户自己给了位置的照用户的
+        cfg.env.insert(shader_cache::VAR.into(), "/somewhere/else/".into());
+        std::fs::write(&log, "").unwrap();
+        assert!(rt.launch(&home, &cfg, &req).unwrap().wait().unwrap().success());
+        assert!(std::fs::read_to_string(&log).unwrap().contains("着色器缓存=</somewhere/else/>"));
+        cfg.env.remove(shader_cache::VAR);
         cfg.graphics = GraphicsBackend::DxvkMoltenvk;
         assert!(rt.resolve_graphics(&home, &cfg).is_err());
         cfg.graphics = GraphicsBackend::Wined3d;

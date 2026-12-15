@@ -320,6 +320,10 @@ pub struct Words {
     pub gamepad_raw: String,
     /// 拿不到本地时间时：「Unix 时间 %@」
     pub unix_time: String,
+    /// 启动时头一次把旧的着色器缓存复制进环境自己的文件夹（B117）：%1$@ 几个程序、%2$@ 几条
+    pub shader_cache_copied: String,
+    /// 着色器缓存没复制成：%@ 是技术细节
+    pub shader_cache_failed: String,
 }
 
 impl Default for Words {
@@ -343,6 +347,10 @@ impl Default for Words {
             avx_off: owned("不声明"),
             gamepad_raw: owned("原样"),
             unix_time: owned("Unix 时间 %@"),
+            shader_cache_copied: owned(
+                "（这个环境的着色器缓存以后放在环境自己的文件夹里，系统清缓存时不会被清掉：从原来的位置复制了 %1$@ 个程序攒下的 %2$@ 条，原来的没动）",
+            ),
+            shader_cache_failed: owned("（原来的着色器缓存这次没复制成（%@），照旧放在原来的位置，下次启动再试）"),
         }
     }
 }

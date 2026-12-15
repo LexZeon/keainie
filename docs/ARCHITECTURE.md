@@ -32,6 +32,7 @@ pub trait Runtime {
 
 **环境**（`envs/<名字>/`）：一个隔离的「虚拟 Windows」，一般一个游戏或启动器一份，互不影响。
 `keainie.json` 是配置（带 `schema` 版本号），`prefix/` 是运行时自己的数据（Wine 的 C 盘和注册表）。
+图形用 DXMT 时，`shader-cache/` 是这个环境的着色器缓存（DXMT 的 `shaders_<版本>.db`，系统清缓存时不会被清；[ADR 0278](adr/0278-shader-cache-per-environment.md)）。
 配置里决定性能相关的选项：图形后端、同步方式（msync/esync/server）、Retina、AVX 声明、按游戏的环境变量。
 
 ## 目录

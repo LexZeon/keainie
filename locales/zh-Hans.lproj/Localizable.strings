@@ -1012,6 +1012,10 @@
 "core.runlog.graphics_chosen" = "%1$@（设置是 %2$@）";
 /* 拿不到本地时间时：%@ 是 Unix 纪元起的秒数 */
 "core.runlog.unix_time" = "Unix 时间 %@";
+/* 启动时头一次把旧的着色器缓存复制进环境自己的文件夹（B117，ADR 0278）：%1$@ 几个程序，%2$@ 几条 */
+"core.runlog.shader_cache_copied" = "（这个环境的着色器缓存以后放在环境自己的文件夹里，系统清缓存时不会被清掉：从原来的位置复制了 %1$@ 个程序攒下的 %2$@ 条，原来的没动）";
+/* 着色器缓存没复制成：%@ 是技术细节（英文） */
+"core.runlog.shader_cache_failed" = "（原来的着色器缓存这次没复制成（%@），照旧放在原来的位置，下次启动再试）";
 /* 注册表预览（keainie_core::regfile，ADR 0213 第十七轮）：要特别提醒的改动，一类一句 */
 "core.regfile.warning.autorun" = "开机自动运行：环境每次启动时会自动运行某个程序";
 "core.regfile.warning.debugger" = "改程序启动时挂的调试器：常被恶意软件用来劫持别的程序";

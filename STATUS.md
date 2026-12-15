@@ -413,3 +413,4 @@
 | 2026-12-14 | 底座：普通窗口也有 Mac 那一半（显示建、隐藏收、销毁关），DestroyWindow、SW_HIDE、IsWindow 照真 Windows，窗口 314 / 344 → 325 / 352，Mac 输入不用借 D3D 41 / 41 | [ADR 0275](docs/adr/0275-gdi-windows-mac-half-destroy-hide.md) |
 | 2026-12-14 | 底座：Mac 窗口照 Windows 样式建，关闭按钮投 SC_CLOSE 交给程序，SendMessageW，取鼠标消息时先命中测试，点后台窗口照程序对 WM_MOUSEACTIVATE 的回答激活或吃掉，落点照 Z 序进子窗口；窗口 325 / 352 → 335 / 362，Mac 输入 44 / 44（点关闭按钮） | [ADR 0276](docs/adr/0276-window-style-close-button-first-click.md) |
 | 2026-12-14 | 底座：要画的地方、DC、BeginPaint、FillRect 照真 Windows，WM_PAINT 不排队；每个顶层窗口一块画面，做成 CGImage 设成 Mac 窗口画面图层的 contents，只拷变过的；窗口 335 / 362 → 358 / 377，Mac 输入 47 / 47（读回画的颜色） | [ADR 0277](docs/adr/0277-paint-into-the-mac-window.md) |
+| 2026-12-14 | 主线：DXMT 的着色器缓存放进环境自己的文件夹 shader-cache，头一次把环境里有的程序的旧缓存用 SQLite 只读读出来并进新库，核对过才换，旧的不动；k7probe 真 DXMT 实测读了新位置、全中 | [ADR 0278](docs/adr/0278-shader-cache-per-environment.md) |

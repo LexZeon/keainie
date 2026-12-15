@@ -997,6 +997,10 @@
 "core.runlog.graphics_chosen" = "%1$@ (setting: %2$@)";
 /* When local time is unavailable: %@ is seconds since the Unix epoch */
 "core.runlog.unix_time" = "Unix time %@";
+/* First launch after the shader cache moves into the environment's own folder (B117, ADR 0278): %1$@ programs, %2$@ entries */
+"core.runlog.shader_cache_copied" = "(This environment now keeps its shader cache in its own folder, where the system's cache cleanup won't remove it: copied %2$@ entries saved by %1$@ programs from the old location, which was left as it was)";
+/* The shader cache could not be copied: %@ is the technical detail */
+"core.runlog.shader_cache_failed" = "(Could not copy the old shader cache this time (%@); it stays in the old location for now and will be tried again at the next launch)";
 /* Registry preview (keainie_core::regfile, ADR 0213 round 17): changes that need extra attention, one sentence per kind */
 "core.regfile.warning.autorun" = "Runs a program automatically every time the environment starts";
 "core.regfile.warning.debugger" = "Changes the debugger attached when a program starts, a trick malware uses to hijack other programs";
