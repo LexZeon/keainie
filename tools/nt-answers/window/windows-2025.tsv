@@ -358,6 +358,33 @@ Window/paint_default	0f 14 update=0 0,0,0,0
 Window/paint_dpi	window=96 system=96 aware=0 logpixels=96,96
 Window/paint_erase_later	14 0f(dc=3 erase=1 0,0,200,100) 0f(dc=3 erase=1 0,0,200,100) 0f(dc=3 erase=1 0,0,200,100) 14 0f(dc=3 erase=0 0,0,200,100) 0f(dc=3 erase=0 0,0,200,100)
 Window/endsession_default	query=1,1,1,1 send=1 end=0 window=1 seen=11 16
+Window/long_style	overlapped=04CF0000,00000100 popup=84000000,00000008 child=40000000,00000000
+Window/long_fields	id=7 owner=1 parent=1 top_parent=1 instance=1 user=0 procedure=1
+Window/long_user	old=0 error=DEAD got=12345678 id_old=7 id=7
+Window/long_extra	first=0 old=0 at8=21930 low=21930 high=0
+Window/long_bad	past=0,1413 ptr_past=0,1413 negative=0,1413 window=0,1400
+Window/long_exstyle	old=00000100 now=00000100 seen=007c[-20 00000100>00000108] 007d[-20 00000100>00000100]
+Window/topmost	ok=1,1 set=00000108 cleared=00000100 seen=0046[0 0,0 0x0 0013] 0046[w 0,0 0x0 0013] 0047[w 100,100 320x240 181B] 0046[w 0,0 0x0 0013] 0046[w 0,0 0x0 0013] 0047[w 10,10 50x50 181B] 0047[w 100,100 320x240 181B]
+Window/topmost_alone	ok=1 ex=00000108 seen=0046[0 0,0 0x0 0013] 0047[0 100,100 320x240 181B]
+Window/topmost_again	ok=1 seen=0046[0 0,0 0x0 0013]
+Window/notopmost_alone	ok=1 ex=00000100 seen=0046[w 0,0 0x0 0013] 0047[w 100,100 320x240 181B]
+Window/notopmost_again	ok=1 seen=0046[w 0,0 0x0 0013]
+Window/monitor_info	there=1 same=1 ok=1 size=104 monitor=0,0,WxH work_inside=1 flags=1 device=\\.\DISPLAY1
+Window/monitor_sizes	small=1 zero=0,87 bigger=0,87 null=0,1461
+Window/monitor_from	off_null=0 off_primary=1 off_nearest=1 rect_null=0 rect_nearest=1 point_null=0
+Window/placement	ok=1 length=44 flags=0 show=1 min=-1,-1 max=-1,-1 normal_is_window=1
+Window/placement_length	get_zero=1,0,0 set_zero=0,87
+Window/full_style	style=14CF0000 old_same=1 now=14000000 window=100,100,320x240 client=304x201 seen=007c[-16 14CF0000>14000000] 007d[-16 14CF0000>14000000]
+Window/full_cover	ok=1 window=0,0,WxH client=WxH seen=0046[w 0,0 WxH 0220] 0024 0083[1] 0085 0014 0047[w 0,0 WxH 0220] 0003[0,0] 0005[0 WxH]
+Window/full_placement	show=1 normal_is_window=1
+Window/full_back_style	now=14CF0000 window=0,0,WxH client=WxH seen=007c[-16 14000000>14CF0000] 007d[-16 14000000>14CF0000]
+Window/full_back_placement	ok=1 window=100,100,320x240 client=304x201 seen=0046[0 100,100 320x240 0014] 0024 0083[1] 0085 0014 0047[0 100,100 320x240 0014] 0003[108,131] 0005[0 304x201]
+Window/full_back_frame	ok=1 window=100,100,320x240 client=304x201 seen=0046[0 0,0 0x0 0227] 0083[1] 0085 0014 0047[0 100,100 320x240 1A27]
+Window/create_size_overlapped_visible	there=1 seen=0024 0083[0] 0018[1] 0046[w 0,0 0x0 0043] 0046[w 0,0 0x0 0003] 0086 0006 0085 0014 0047[w 20,30 136x90 10001847] 0005[0 120x51] 0003[28,61]
+Window/create_size_popup_hidden	there=1 seen=0083[0] 0005[0 120x90] 0003[20,30]
+Window/create_size_child_hidden	there=1 seen=0083[0] 0005[0 120x90] 0003[20,30]
+Window/create_size_child_visible	there=1 seen=0083[0] 0005[0 120x90] 0003[20,30] 0018[1]
+Window/full_popup	there=1 style=94000000 ex=00000000 window=0,0,WxH client=WxH seen=0083[0] 0005[0 WxH] 0003[0,0] 0018[1] 0046[w 0,0 0x0 0043] 0046[w 0,0 0x0 0003] 0086 0006 0085 0014 0047[w 0,0 WxH 10001847]
 END	ok
 Window/create_detail	0024 0081 0083 0001
 Window/show_detail	0018[1 0] 0046[after=w 0,0 0x0 flags=0043] 0046[after=w 0,0 0x0 flags=0003] 001c[1 thread=1] 0086[1 0] 007f[2 dpi=0] 007f[0 dpi=0] 007f[1 dpi=0] 0006[1 other=0] 0281[1 C000000F] 0282[2 0] 0007[0] 0085[1] 0014[dc=3] 0047[after=w 100,100 320x240 flags=10001843] 0005 0003[108,131]

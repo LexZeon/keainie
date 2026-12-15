@@ -38,6 +38,14 @@ wait 100
 picture 5 5
 picture 20 20
 picture 70 20
+key 0x67 down
+key 0x67 up
+wait 300
+frame
+key 0x67 down
+key 0x67 up
+wait 300
+frame
 close
 wait 200
 flags 37 100000

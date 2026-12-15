@@ -36,7 +36,7 @@ extern "C" {
     pub fn keainie_base_entry();
 }
 
-extern "win64" fn system_call(number: u32, arguments: *const u64) -> u32 {
+extern "win64" fn system_call(number: u32, arguments: *const u64) -> u64 {
     // 安全：Windows 代码只能在 Thread::windows 里执行，这时 gs 指着那条线程的数据块；arguments 指着上面摆好的一排
     unsafe { Thread::current().system_call(number, Arguments::new(arguments)) }
 }

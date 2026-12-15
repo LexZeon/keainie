@@ -8,6 +8,9 @@
 // 程序不关；再按两次 Cmd-Q（ADR 0279）：程序对 WM_QUERYENDSESSION 一律答 FALSE（有的游戏就这样）。第一次收到 WM_ENDSESSION(FALSE)，
 // 接着跑；第二次紧跟着按，底座强制：照样问，再发 WM_ENDSESSION(TRUE)、WM_CLOSE（真 Windows 的重启管理器强制关一个程序时这样），
 // 这次交给 DefWindowProc 关掉，WM_DESTROY 时 PostQuitMessage，程序自己退、退出码 0。线程看到的几个键和光标在第一次问的时候打。
+// 关以前按两次 F11（ADR 0280）：照程序切无边框全屏的常见写法（GetWindowPlacement 记下位置、GetMonitorInfo 拿显示器的矩形、
+// SetWindowLong 去掉 WS_OVERLAPPEDWINDOW、SetWindowPos 盖满屏带 SWP_FRAMECHANGED）切过去，再切回来；
+// 脚本的 frame 读 Mac 窗口的样式、盖没盖满屏、程序的 presentationOptions（盖满屏时藏起菜单栏和 Dock）。
 //
 // 编译（mingw-w64）：x86_64-w64-mingw32-gcc -O2 -Wall -Wextra -o macinput.exe macinput.c -luser32
 #define WIN32_LEAN_AND_MEAN
@@ -16,6 +19,7 @@
 
 static int seen, queries, closes;
 static POINT origin;
+static WINDOWPLACEMENT before;
 
 static void state(void) {
     POINT at;
@@ -35,6 +39,34 @@ static void say(const char *what, const char *format, ...) {
     fflush(stdout);
 }
 
+// 切无边框全屏、切回来（常见写法，ADR 0280）
+static void toggle_full(HWND hwnd) {
+    DWORD style = (DWORD)GetWindowLongW(hwnd, GWL_STYLE);
+    if (style & WS_OVERLAPPEDWINDOW) {
+        MONITORINFO mi;
+        ZeroMemory(&mi, sizeof(mi));
+        mi.cbSize = sizeof(mi);
+        before.length = sizeof(before);
+        if (GetWindowPlacement(hwnd, &before) && GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTOPRIMARY), &mi)) {
+            SetWindowLongW(hwnd, GWL_STYLE, (LONG)(style & ~WS_OVERLAPPEDWINDOW));
+            SetWindowPos(hwnd, HWND_TOP, mi.rcMonitor.left, mi.rcMonitor.top, mi.rcMonitor.right - mi.rcMonitor.left,
+                         mi.rcMonitor.bottom - mi.rcMonitor.top, SWP_NOOWNERZORDER | SWP_FRAMECHANGED);
+            RECT r;
+            GetClientRect(hwnd, &r);
+            say("full", "on %d", r.right == GetSystemMetrics(SM_CXSCREEN) && r.bottom == GetSystemMetrics(SM_CYSCREEN));
+        } else {
+            say("full", "failed");
+        }
+    } else {
+        SetWindowLongW(hwnd, GWL_STYLE, (LONG)(style | WS_OVERLAPPEDWINDOW));
+        SetWindowPlacement(hwnd, &before);
+        SetWindowPos(hwnd, NULL, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_FRAMECHANGED);
+        RECT r;
+        GetWindowRect(hwnd, &r);
+        say("full", "off %ld,%ld %ldx%ld", r.left, r.top, r.right - r.left, r.bottom - r.top);
+    }
+}
+
 static LRESULT CALLBACK proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam) {
     short x = (short)LOWORD(lparam), y = (short)HIWORD(lparam);
     switch (message) {
@@ -43,6 +75,8 @@ static LRESULT CALLBACK proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lpar
     case WM_SYSKEYDOWN:
     case WM_SYSKEYUP:
         say("key", "%04x:%x:%08lx", message, (unsigned)wparam, (unsigned long)lparam);
+        if (message == WM_KEYDOWN && wparam == VK_F11)
+            toggle_full(hwnd);
         return 0;
     case WM_CHAR:
     case WM_SYSCHAR:

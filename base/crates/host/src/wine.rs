@@ -65,6 +65,10 @@ pub const TWO_PARAM: [&str; 9] = [
 /// `NtUserCallTwoParam` 的 AdjustWindowRect：第一个参数是 RECT 的地址（客户区进、窗口矩形出），第二个指着
 /// `struct adjust_window_rect_params`（0 样式、4 扩展样式、8 有没有菜单、0xc DPI，各 4 字节），答 BOOL
 pub const TWO_PARAM_ADJUST_WINDOW_RECT: u32 = 7;
+/// `NtUserCallTwoParam(显示器, MONITORINFO 在哪, 2)`：GetMonitorInfo（ADR 0280）
+pub const TWO_PARAM_GET_MONITOR_INFO: u32 = 2;
+/// `NtUserCallTwoParam(RECT 在哪, MONITOR_DEFAULTTO*, 4)`：MonitorFromRect，user32 的 MonitorFromPoint 也走它（1×1 的矩形，ADR 0280）
+pub const TWO_PARAM_MONITOR_FROM_RECT: u32 = 4;
 
 /// `NtUserCallOneParam` 的 GetSysColor（参数是 COLOR_ 的号，答的是 COLORREF 本身）
 pub const ONE_PARAM_GET_SYS_COLOR: u32 = 6;
@@ -292,6 +296,8 @@ pub const MESSAGE_CALL_CALL_WINDOW_PROC: u32 = 0x02ab;
 pub const MESSAGE_CALL_SEND_MESSAGE: u32 = 0x02b1;
 
 /// `NtUserCallHwnd(窗口, 子号)` 的子号（`include/ntuser.h` 的 `NtUserCallHwnd_*`，0 起）
+/// GetDialogInfo：user32 的 GetWindowLongPtrW、SetWindowLongPtrW 碰第 8 字节（DWLP_DLGPROC）时先问是不是对话框（ADR 0280）
+pub const CALL_HWND_GET_DIALOG_INFO: u32 = 1;
 /// 文档「GetDpiForWindow」（ADR 0277）
 pub const CALL_HWND_GET_DPI_FOR_WINDOW: u32 = 2;
 pub const CALL_HWND_GET_PARENT: u32 = 5;
@@ -313,6 +319,13 @@ pub const CALL_HWND_PARAM_GET_WINDOW_RECT: u32 = 13;
 pub const CALL_HWND_PARAM_GET_CLIENT_RECT: u32 = 14;
 /// 参数是放进程号的地方（`DWORD *`，可以是 0），答线程号（`NtUserGetWindowThread`，GetWindowThreadProcessId 用）
 pub const CALL_HWND_PARAM_GET_WINDOW_THREAD: u32 = 17;
+/// 参数是位置，答那一格（GetWindowLongA、W 读 4 个字节，GetWindowLongPtrA、W 读 8 个，ADR 0280）
+pub const CALL_HWND_PARAM_GET_WINDOW_LONG_A: u32 = 9;
+pub const CALL_HWND_PARAM_GET_WINDOW_LONG_W: u32 = 10;
+pub const CALL_HWND_PARAM_GET_WINDOW_LONG_PTR_A: u32 = 11;
+pub const CALL_HWND_PARAM_GET_WINDOW_LONG_PTR_W: u32 = 12;
+/// 参数是 MONITOR_DEFAULTTO*，答显示器句柄（MonitorFromWindow，ADR 0280）
+pub const CALL_HWND_PARAM_MONITOR_FROM_WINDOW: u32 = 22;
 
 /// `NtUserGetThreadState` 的种类（`include/ntuser.h` 的 `USERTHREADSTATECLASS`，user32 的 GetFocus、GetActiveWindow 用前两个）
 pub const THREAD_STATE_FOCUS_WINDOW: u32 = 0;

@@ -416,3 +416,4 @@
 | 2026-12-14 | 主线：DXMT 的着色器缓存放进环境自己的文件夹 shader-cache，头一次把环境里有的程序的旧缓存用 SQLite 只读读出来并进新库，核对过才换，旧的不动；k7probe 真 DXMT 实测读了新位置、全中 | [ADR 0278](docs/adr/0278-shader-cache-per-environment.md) |
 | 2026-12-14 | 底座：Cmd-Q、Dock 的退出、注销照 Windows 结束会话的规矩先问程序（照 Z 序问、有一个不答应都发 WM_ENDSESSION(FALSE)、答应了再发 WM_CLOSE 让程序自己退、30 秒没退结束），应用委托 KeainieApplicationDelegate；窗口 359 / 378，Mac 输入 53 / 53 | [ADR 0279](docs/adr/0279-quit-asks-the-program.md) |
 | 2026-12-14 | 底座：程序拒绝退出以后 5 秒内再按 Cmd-Q 就强制（照重启管理器强制关的次序：照样问、再 WM_ENDSESSION(TRUE)、WM_CLOSE），顾问的意见；Mac 输入 53 / 53 | [ADR 0279](docs/adr/0279-quit-asks-the-program.md) |
+| 2026-12-15 | 底座：无边框全屏，GetWindowLong、SetWindowLong、显示器、摆位、置顶照真 Windows，系统调用能答 64 位；Mac 窗口跟着换样式、盖满屏时藏起菜单栏和 Dock；窗口 380 / 405，Mac 输入 61 / 61 | [ADR 0280](docs/adr/0280-borderless-fullscreen.md) |

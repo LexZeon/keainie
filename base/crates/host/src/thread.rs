@@ -656,12 +656,15 @@ impl<'p> Thread<'p> {
 
     /// 处理完回到 Windows 那一侧。`NtContinue` 这类不回到调用的地方的，在 Mac 那一侧把 CONTEXT 抄到这条线程上
     /// （那里能放心地释放内存），回到 Windows 这一侧以后再跳：这时 Mac 那一侧的几层都已经结束，什么也没拿着（ADR 0167）。
-    pub(crate) fn system_call(&self, number: u32, arguments: Arguments) -> u32 {
+    pub(crate) fn system_call(&self, number: u32, arguments: Arguments) -> u64 {
         let (status, resume) = self.mac(|| {
             let outer = CALL.replace(Some(((self as *const Thread).cast(), arguments.address())));
             let status = (self.process.on_call)(number, arguments);
             CALL.set(outer);
-            if let Some(code) = crate::calls::take_thread_exit() {
+            // 答的值：win32u 有的调用答 64 位的，高 32 位另外放（[`crate::calls::take_after_call`]，ADR 0280），别的高位是 0
+            let after = crate::calls::take_after_call();
+            let status = u64::from(after.high) << 32 | u64::from(status);
+            if let Some(code) = after.exit {
                 self.exiting.set(Some(code));
             }
             if let Some(code) = self.exiting.get() {

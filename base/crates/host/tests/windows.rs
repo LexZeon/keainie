@@ -46,6 +46,11 @@ const BEGIN_PAINT: u32 = 0x78;
 const END_PAINT: u32 = 0x79;
 const DEVICE_CAPS: u32 = 0x7a;
 const PEEK: u32 = 0x7b;
+const SET_LONG: u32 = 0x7c;
+const SET_LONG_PTR: u32 = 0x7d;
+const GET_PLACEMENT: u32 = 0x7e;
+const SET_PLACEMENT: u32 = 0x7f;
+const TWO_PARAM: u32 = 0x80;
 const NOT_IMPLEMENTED: u32 = 0xC000_0002;
 
 const WS_OVERLAPPEDWINDOW: u64 = 0x00CF_0000;
@@ -279,6 +284,11 @@ fn names() -> std::collections::BTreeMap<u32, String> {
         (END_PAINT, "NtUserEndPaint"),
         (DEVICE_CAPS, "NtGdiGetDeviceCaps"),
         (PEEK, "NtUserPeekMessage"),
+        (SET_LONG, "NtUserSetWindowLong"),
+        (SET_LONG_PTR, "NtUserSetWindowLongPtr"),
+        (GET_PLACEMENT, "NtUserGetWindowPlacement"),
+        (SET_PLACEMENT, "NtUserSetWindowPlacement"),
+        (TWO_PARAM, "NtUserCallTwoParam"),
     ]
     .into_iter()
     .map(|(n, s)| (n, s.to_string()))
@@ -384,6 +394,11 @@ impl Probe {
 
     /// 从 Windows 那一侧调一个 4 个参数的入口（能开回调）
     fn call(&self, stub: u64, arguments: [u64; 4]) -> u32 {
+        self.call_wide(stub, arguments) as u32
+    }
+
+    /// 和 [`Probe::call`] 一样，答整个 rax（win32u 有的调用答 64 位的，ADR 0280）
+    fn call_wide(&self, stub: u64, arguments: [u64; 4]) -> u64 {
         COUNT.store(0, Ordering::Relaxed);
         let _in = self.nt.enter();
         let thread = Thread::new(&self.process).unwrap();
@@ -391,7 +406,7 @@ impl Probe {
         // 安全：入口是和 ntdll.dll 一样的那段
         let call: Call = unsafe { std::mem::transmute(stub) };
         let [a, b, c, d] = arguments;
-        thread.windows(|| call(a, b, c, d)) as u32
+        thread.windows(|| call(a, b, c, d))
     }
 
     /// 从 Windows 那一侧 SetWindowPos：窗口、放在谁后面、x、y、宽、高、标志（Wine 的 `NtUserSetWindowPos`）
@@ -1145,4 +1160,117 @@ fn ending_the_session_asks_the_windows_first() {
         [(q, WM_QUERYENDSESSION, 0), (p, WM_QUERYENDSESSION, 0), (q, WM_ENDSESSION, 1), (p, WM_ENDSESSION, 1)]
     );
     assert!(alive(p) && alive(q));
+}
+
+/// 无边框全屏要用的几样（ADR 0280），照真 Windows 2022、2025 的 `Window/long_*`、`monitor_*`、`placement*`、`full_*`：
+/// GetWindowLong 的样式（建窗口时补的 WS_CLIPSIBLINGS、WS_EX_WINDOWEDGE）、64 位的 GWLP_USERDATA（高 32 位另外带回去）、
+/// 多出来的字节、不对的位置；SetWindowLong 改样式先 WM_STYLECHANGING 再 WM_STYLECHANGED（wParam 是 GWL_STYLE），边框不跟着变；
+/// 扩展样式里的置顶改不了，SetWindowPos 的 HWND_TOPMOST 才行；显示器和它的信息；GetWindowPlacement 不写 length
+#[test]
+fn window_longs_monitors_and_placement() {
+    use base_nt::long::{GWLP_USERDATA, GWL_EXSTYLE, GWL_STYLE, WM_STYLECHANGED, WM_STYLECHANGING};
+    let _serial = one_at_a_time();
+    reset_answers();
+    let probe = Probe::new();
+    let o = probe.create(WS_OVERLAPPEDWINDOW, [100, 100, 320, 240], 0);
+    assert_ne!(o, 0);
+    // 经 Windows 那一侧进来（答的 64 位整个放在 rax 里，窗口过程收得到消息）
+    let [hwnd_param, set_long, set_long_ptr, set_placement] =
+        stubs(&[HWND_PARAM, SET_LONG, SET_LONG_PTR, SET_PLACEMENT])[..]
+    else {
+        unreachable!()
+    };
+    let long =
+        |offset: i32, code: u32| probe.call_wide(hwnd_param, [u64::from(o), offset as u32 as u64, u64::from(code), 0]);
+    let get = |offset| long(offset, wine::CALL_HWND_PARAM_GET_WINDOW_LONG_W);
+    let get_ptr = |offset| long(offset, wine::CALL_HWND_PARAM_GET_WINDOW_LONG_PTR_W);
+    assert_eq!(get(GWL_STYLE), 0x04CF_0000);
+    assert_eq!(get(GWL_EXSTYLE), 0x100);
+
+    // GWLP_USERDATA 是 64 位的：设了答旧的（0），读回来高 32 位也在
+    let set_ptr =
+        |offset: i32, value: u64| probe.call_wide(set_long_ptr, [u64::from(o), offset as u32 as u64, value, 0]);
+    assert_eq!(set_ptr(GWLP_USERDATA, 0x1_2345_6789), 0);
+    assert_eq!(get_ptr(GWLP_USERDATA), 0x1_2345_6789);
+    assert_eq!(set_ptr(GWLP_USERDATA, 7), 0x1_2345_6789);
+
+    // 不对的位置：答 0、错误码 1413（这个类没有多出来的字节）
+    probe.teb_last_error_clear();
+    assert_eq!(get(0), 0);
+    assert_eq!(probe.last_error(), base_nt::long::ERROR_INVALID_INDEX);
+
+    // 改样式：WM_STYLECHANGING、WM_STYLECHANGED，wParam 是 GWL_STYLE；客户区不变，等 SWP_FRAMECHANGED
+    let before = probe.rect(o, wine::CALL_HWND_PARAM_GET_CLIENT_RECT);
+    let old = probe.call(set_long, [u64::from(o), GWL_STYLE as u32 as u64, 0x0400_0000, 0]);
+    assert_eq!(old, 0x04CF_0000);
+    let styles: Vec<_> = probe
+        .messages()
+        .into_iter()
+        .filter(|m| m.0 == WM_STYLECHANGING || m.0 == WM_STYLECHANGED)
+        .map(|m| (m.0, m.1))
+        .collect();
+    let wparam = GWL_STYLE as i64 as u64;
+    assert_eq!(styles, [(WM_STYLECHANGING, wparam), (WM_STYLECHANGED, wparam)]);
+    assert_eq!(get(GWL_STYLE), 0x0400_0000);
+    assert_eq!(probe.rect(o, wine::CALL_HWND_PARAM_GET_CLIENT_RECT), before);
+
+    // 置顶：SetWindowLong 改不了，SetWindowPos(HWND_TOPMOST) 才行，HWND_NOTOPMOST 取消
+    probe.call(set_long, [u64::from(o), GWL_EXSTYLE as u32 as u64, 0x108, 0]);
+    assert_eq!(get(GWL_EXSTYLE), 0x100);
+    const NO_MOVE_SIZE_ACTIVATE: u32 = 0x0001 | 0x0002 | 0x0010;
+    assert_eq!(probe.set_pos(o, u64::MAX, 0, 0, 0, 0, NO_MOVE_SIZE_ACTIVATE), 1);
+    assert_eq!(get(GWL_EXSTYLE), 0x108);
+    assert_eq!(probe.set_pos(o, u64::MAX - 1, 0, 0, 0, 0, NO_MOVE_SIZE_ACTIVATE), 1);
+    assert_eq!(get(GWL_EXSTYLE), 0x100);
+
+    // 显示器：窗口所在的是主显示器，MONITORINFO 两种大小，cbSize 不对答 FALSE、错误码 87
+    use base_nt::monitor::{FIRST, MONITOR_DEFAULTTONULL, MONITOR_DEFAULTTOPRIMARY};
+    let monitor = probe.ask(
+        HWND_PARAM,
+        &[u64::from(o), u64::from(MONITOR_DEFAULTTOPRIMARY), u64::from(wine::CALL_HWND_PARAM_MONITOR_FROM_WINDOW)],
+    );
+    assert_eq!(monitor, FIRST);
+    let mut info = [0u32; 26];
+    info[0] = 104;
+    assert_eq!(
+        probe.ask(
+            TWO_PARAM,
+            &[u64::from(monitor), info.as_mut_ptr() as u64, u64::from(wine::TWO_PARAM_GET_MONITOR_INFO)]
+        ),
+        1
+    );
+    let screen = base_host::display::screen();
+    assert_eq!(info[1..5], [0, 0, screen.primary.right as u32, screen.primary.bottom as u32]);
+    assert_eq!(info[9], 1);
+    let mut wrong = [0u32; 26];
+    probe.teb_last_error_clear();
+    assert_eq!(
+        probe.ask(
+            TWO_PARAM,
+            &[u64::from(monitor), wrong.as_mut_ptr() as u64, u64::from(wine::TWO_PARAM_GET_MONITOR_INFO)]
+        ),
+        0
+    );
+    assert_eq!(probe.last_error(), 87);
+    let far = [-30000i32, -30000, -29990, -29990];
+    let far_at = far.as_ptr() as u64;
+    let from_rect =
+        |flags: u32| probe.ask(TWO_PARAM, &[far_at, u64::from(flags), u64::from(wine::TWO_PARAM_MONITOR_FROM_RECT)]);
+    assert_eq!(from_rect(MONITOR_DEFAULTTONULL), 0);
+    assert_eq!(from_rect(MONITOR_DEFAULTTOPRIMARY), FIRST);
+
+    // GetWindowPlacement：不写 length，SW_SHOWNORMAL，最小化最大化的位置是 -1，平常的位置就是窗口矩形（工作区从 0,0 起）
+    let mut placement = [0i32; 11];
+    assert_eq!(probe.ask(GET_PLACEMENT, &[u64::from(o), placement.as_mut_ptr() as u64]), 1);
+    let window = probe.rect(o, wine::CALL_HWND_PARAM_GET_WINDOW_RECT).unwrap();
+    assert_eq!(placement[..7], [0, 0, 1, -1, -1, -1, -1]);
+    assert_eq!(placement[7..], window);
+    // SetWindowPlacement：length 不对答 FALSE、错误码 87；对的挪到平常的位置
+    probe.teb_last_error_clear();
+    assert_eq!(probe.call(set_placement, [u64::from(o), placement.as_ptr() as u64, 0, 0]), 0);
+    assert_eq!(probe.last_error(), 87);
+    placement[0] = 44;
+    placement[7..].copy_from_slice(&[200, 150, 520, 390]);
+    assert_eq!(probe.call(set_placement, [u64::from(o), placement.as_ptr() as u64, 0, 0]), 1);
+    assert_eq!(probe.rect(o, wine::CALL_HWND_PARAM_GET_WINDOW_RECT), Some([200, 150, 520, 390]));
 }

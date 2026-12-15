@@ -358,6 +358,7 @@ static void where(const char *name)
 #include "w_close.h"
 #include "w_paint.h"
 #include "w_endsession.h"
+#include "w_fullscreen.h"
 
 static DWORD WINAPI watchdog(void *p)
 {
@@ -479,6 +480,8 @@ int main(void)
     probe_paint();
     /* 结束会话那两条消息交给 DefWindowProc（w_endsession.h，ADR 0279） */
     probe_endsession();
+    /* 无边框全屏要用的几样（w_fullscreen.h，ADR 0280） */
+    probe_fullscreen();
     printf("END\tok\n");
     return 0;
 }

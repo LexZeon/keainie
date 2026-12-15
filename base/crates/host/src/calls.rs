@@ -133,19 +133,38 @@ mod parameters {
     pub const NORMALIZED: u32 = 1;
 }
 
-thread_local! {
+/// 底座自己给 [`Calls::place`] 的一位（不是 Windows 的 SWP_*，发给程序以前去掉）：这次显示是建窗口时带 WS_VISIBLE 的（ADR 0280）
+const SWP_AT_CREATION: u32 = 1 << 31;
+
+/// 一次系统调用回答完以后 `thread` 要拿的（一个线程局部变量放两样，每次系统调用只碰一次：分开放每次多 2～3 纳秒，ADR 0280 量的）
+#[derive(Clone, Copy)]
+pub struct AfterCall {
     /// 这条线程在系统调用里说要结束自己（`NtTerminateThread`），回到 Mac 这一侧以后由 `thread` 照这个退出码收尾
-    static THREAD_EXIT: std::cell::Cell<Option<u32>> = const { std::cell::Cell::new(None) };
+    pub exit: Option<u32>,
+    /// 答的值的高 32 位（[`wide`]，ADR 0280）：win32u 有的调用答的是 64 位的（窗口过程、GWLP_USERDATA 这些）
+    pub high: u32,
 }
 
-/// 刚才的系统调用是不是要结束这条线程，退出码多少。拿过就清掉。
-pub fn take_thread_exit() -> Option<u32> {
-    THREAD_EXIT.take()
+const NOTHING_AFTER: AfterCall = AfterCall { exit: None, high: 0 };
+
+thread_local! {
+    static AFTER_CALL: std::cell::Cell<AfterCall> = const { std::cell::Cell::new(NOTHING_AFTER) };
+}
+
+/// 答一个 64 位的值（ADR 0280）：低 32 位照常放进 [`Status`]，高 32 位留给 `thread` 回 Windows 那一侧时拼进 rax
+fn wide(value: u64) -> Status {
+    AFTER_CALL.set(AfterCall { high: (value >> 32) as u32, ..AFTER_CALL.get() });
+    Status(value as u32)
+}
+
+/// 刚才的系统调用要不要结束这条线程（退出码）、答的值的高 32 位。拿过就清掉
+pub fn take_after_call() -> AfterCall {
+    AFTER_CALL.replace(NOTHING_AFTER)
 }
 
 /// 这次系统调用回答完以后结束这条线程（`NtTerminateThread` 结束自己），退出码是 `code`。在回答系统调用时用。
 pub fn end_this_thread(code: u32) {
-    THREAD_EXIT.set(Some(code));
+    AFTER_CALL.set(AfterCall { exit: Some(code), ..AFTER_CALL.get() });
 }
 
 /// 文档「RECT」：左、上、右、下各 4 字节
@@ -579,6 +598,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             "NtUserShowWindow" => Self::show_window,
             "NtUserDestroyWindow" => Self::destroy_window,
             "NtUserSetWindowPos" => Self::set_window_pos,
+            "NtUserSetWindowLong" => Self::set_window_long,
+            "NtUserSetWindowLongPtr" => Self::set_window_long_ptr,
+            "NtUserGetWindowPlacement" => Self::get_window_placement,
+            "NtUserSetWindowPlacement" => Self::set_window_placement,
             "NtUserRegisterRawInputDevices" => Self::register_raw_input,
             "NtUserGetRegisteredRawInputDevices" => Self::registered_raw_input,
             "NtUserGetRawInputDeviceList" => Self::raw_input_devices,
@@ -1887,9 +1910,78 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                     base_nt::window::window_rect(word(&params, 0), word(&params, 1), word(&params, 2) != 0, client);
                 Status(u32::from(self.memory.write(a.get(0), &rect_bytes(window))))
             }
+            crate::wine::TWO_PARAM_MONITOR_FROM_RECT => {
+                let mut rect = [0u8; 16];
+                if !self.memory.read(a.get(0), &mut rect) {
+                    return Status(0);
+                }
+                let Some(rect) = rect_from(&rect) else { return Status(0) };
+                Status(self.monitor_from(rect, a.get(1) as u32))
+            }
+            crate::wine::TWO_PARAM_GET_MONITOR_INFO => self.monitor_info(a.get(0), a.get(1)),
             _ => {
                 self.not_done("NtUserCallTwoParam", code, crate::wine::two_param(code));
                 Status::NOT_IMPLEMENTED
+            }
+        }
+    }
+
+    /// 照矩形挑显示器（文档「MonitorFromRect」「MonitorFromWindow」，[`base_nt::monitor::pick`]，ADR 0280），答句柄；
+    /// 照标志没有的答 0
+    fn monitor_from(&self, rect: base_nt::metrics::Rect, flags: u32) -> u32 {
+        let monitors = crate::display::monitors();
+        base_nt::monitor::pick(&monitors, rect, flags).map_or(0, base_nt::monitor::handle)
+    }
+
+    /// GetMonitorInfo（文档「GetMonitorInfoW」，[`base_nt::monitor::info`]，ADR 0280）：照程序给的 cbSize 填 MONITORINFO 或者
+    /// MONITORINFOEXW，答 TRUE。显示器不对答 FALSE、错误码 ERROR_INVALID_MONITOR_HANDLE；cbSize 不是这两种答 FALSE、错误码 87
+    fn monitor_info(&self, handle: u64, at: u64) -> Status {
+        const ERROR_INVALID_MONITOR_HANDLE: u32 = 1461;
+        let monitors = crate::display::monitors();
+        let Some(index) = base_nt::monitor::index(handle, monitors.len()) else {
+            self.set_last_error(ERROR_INVALID_MONITOR_HANDLE);
+            return Status(0);
+        };
+        let mut size = [0u8; 4];
+        if !self.memory.read(at, &mut size) {
+            return Status(0);
+        }
+        match base_nt::monitor::info(&monitors[index], index, u32::from_le_bytes(size)) {
+            Some(info) => Status(u32::from(self.memory.write(at, &info))),
+            None => {
+                // `Window/monitor_sizes`：cbSize 是 0、比 MONITORINFO 大一点的都答 FALSE、错误码 87
+                self.set_last_error(base_nt::class::ERROR_INVALID_PARAMETER);
+                Status(0)
+            }
+        }
+    }
+
+    /// GetWindowLong、GetWindowLongPtr（文档「GetWindowLongPtrW」，[`base_nt::long`]，ADR 0280）：位置 `offset` 那一格，
+    /// 读 `size` 个字节（4 或 8）。窗口不在答 0、错误码 1400；位置不对答 0、错误码 1413
+    fn window_long(&self, hwnd: u64, offset: i32, size: usize) -> Status {
+        use base_nt::long::*;
+        const ERROR_INVALID_WINDOW_HANDLE: u32 = 1400;
+        let Some(answer) = self.windows.with(hwnd, |w| {
+            Ok(match field(offset, size, w.extra.len())? {
+                Field::Procedure => w.procedure,
+                Field::Instance => w.instance,
+                Field::Parent => u64::from(if w.parent != 0 { w.parent } else { w.owner }),
+                Field::Id => w.menu,
+                Field::Style => u64::from(w.style),
+                Field::ExStyle => u64::from(w.ex_style),
+                Field::User => w.user_data,
+                Field::Extra(at) => read_extra(&w.extra, at, size),
+            })
+        }) else {
+            self.set_last_error(ERROR_INVALID_WINDOW_HANDLE);
+            return Status(0);
+        };
+        match answer {
+            Ok(value) if size == 4 => Status(value as u32),
+            Ok(value) => wide(value),
+            Err(code) => {
+                self.set_last_error(code);
+                Status(0)
             }
         }
     }
@@ -2204,6 +2296,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
         let word = |i: usize| a.get(i) as u32;
         let (ex_style, style) = (word(0), word(4));
+        // 窗口记下的样式照真 Windows 补几位（[`base_nt::window::created_styles`]，`Window/long_style`）；CREATESTRUCT 里照程序给的
+        let (kept_style, kept_ex_style) = base_nt::window::created_styles(style, ex_style);
         let Ok(class_name) = self.unicode_string(a.get(1)) else { return Status(0) };
         let Some(class) = self.classes.find(&self.user_atoms, &class_name, a.get(11)) else {
             self.set_last_error(ERROR_CANNOT_FIND_WND_CLASS);
@@ -2281,8 +2375,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             class: class.atom,
             procedure: class.fields.procedure,
             ansi: class.ansi,
-            style: style & !WS_VISIBLE,
-            ex_style,
+            style: kept_style & !WS_VISIBLE,
+            ex_style: kept_ex_style,
             window: place(&cs),
             client: place(&cs),
             parent,
@@ -2294,6 +2388,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             update: base_nt::paint::Update::default(),
             background: class.fields.background,
             need_size: true,
+            user_data: 0,
+            extra: vec![0; class.fields.window_extra.clamp(0, base_nt::long::MOST_EXTRA as i32) as usize],
+            min_position: (-1, -1),
+            max_position: (-1, -1),
         };
         let Some(hwnd) = self.windows.add(window) else {
             self.set_last_error(ERROR_NOT_ENOUGH_MEMORY);
@@ -2342,10 +2440,18 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             Some(-1) => return fail(),
             Some(_) => {}
         }
+        // 弹出窗口、子窗口建好马上 WM_SIZE、WM_MOVE，看不看得见都发；重叠窗口等第一次显示（真 Windows 2022、2025 的
+        // `Window/create_size_*`、`full_popup`、`create`，ADR 0280）
+        if style & (WS_POPUP | WS_CHILD) != 0
+            && self.windows.with(u64::from(hwnd), |w| std::mem::replace(&mut w.need_size, false)) == Some(true)
+            && self.send_size(hwnd)
+        {
+            self.send_move(hwnd);
+        }
         // 给了 WS_VISIBLE 的建好就显示、激活（ADR 0273）
         if style & WS_VISIBLE != 0 {
             let Some(now) = self.windows.with(u64::from(hwnd), |w| w.style) else { return Status(0) };
-            self.show(hwnd, now, SW_SHOW);
+            self.show_with(hwnd, now, SW_SHOW, SWP_AT_CREATION);
         }
         if gone() {
             return Status(0);
@@ -3291,9 +3397,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                     return 0;
                 }
                 let Some(pos) = WindowPos::from_bytes(&bytes) else { return 0 };
-                let alive = pos.flags & SWP_NOCLIENTSIZE != 0 || self.send_size(full);
-                if alive && pos.flags & SWP_NOCLIENTMOVE == 0 {
-                    self.send_move(full);
+                // 先 WM_MOVE 再 WM_SIZE（真 Windows 2022、2025 的 `Window/full_back_placement`：挪了又改了大小的两条都有）
+                let alive = pos.flags & SWP_NOCLIENTMOVE != 0 || self.send_move(full);
+                if alive && pos.flags & SWP_NOCLIENTSIZE == 0 {
+                    self.send_size(full);
                 }
                 0
             }
@@ -3392,6 +3499,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             // 文档「GetDpiForWindow」：程序没声明感知 DPI，窗口都按 96 算（真 Windows 的 `Window/paint_dpi`；Retina 上由 Mac 放大，ADR 0277）；
             // 窗口不在答 0
             CALL_HWND_GET_DPI_FOR_WINDOW => Some(if self.windows.full(hwnd).is_some() { 96 } else { 0 }),
+            // 对话框的信息：底座还没有对话框，都答 0（不是对话框），user32 就照窗口多出来的字节读写第 8 字节（`Window/long_extra`）
+            CALL_HWND_GET_DIALOG_INFO => Some(0),
             // 文档「IsWindow」：在答 TRUE；销毁到 WM_NCDESTROY 发完才不在
             CALL_HWND_IS_WINDOW => Some(u32::from(self.windows.full(hwnd).is_some())),
             // 文档「IsWindowUnicode」
@@ -3467,9 +3576,25 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             point[4..].copy_from_slice(&y.to_le_bytes());
             return Status(u32::from(self.memory.write(a.get(1), &point)));
         }
-        if code != CALL_HWND_PARAM_GET_WINDOW_RECT && code != CALL_HWND_PARAM_GET_CLIENT_RECT {
-            self.not_done("NtUserCallHwndParam", code, None);
-            return Status(0);
+        match code {
+            CALL_HWND_PARAM_GET_WINDOW_LONG_A | CALL_HWND_PARAM_GET_WINDOW_LONG_W => {
+                return self.window_long(a.get(0), a.get(1) as u32 as i32, 4);
+            }
+            CALL_HWND_PARAM_GET_WINDOW_LONG_PTR_A | CALL_HWND_PARAM_GET_WINDOW_LONG_PTR_W => {
+                return self.window_long(a.get(0), a.get(1) as u32 as i32, 8);
+            }
+            CALL_HWND_PARAM_MONITOR_FROM_WINDOW => {
+                let Some(window) = self.windows.with(a.get(0), |w| w.window) else {
+                    self.set_last_error(ERROR_INVALID_WINDOW_HANDLE);
+                    return Status(0);
+                };
+                return Status(self.monitor_from(window, a.get(1) as u32));
+            }
+            CALL_HWND_PARAM_GET_WINDOW_RECT | CALL_HWND_PARAM_GET_CLIENT_RECT => {}
+            _ => {
+                self.not_done("NtUserCallHwndParam", code, None);
+                return Status(0);
+            }
         }
         let Some((window, client)) = self.windows.with(a.get(0), |w| (w.window, w.client)) else {
             self.set_last_error(ERROR_INVALID_WINDOW_HANDLE);
@@ -3535,6 +3660,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// ShowWindow 做的事（[`Calls::show_window`]）；建窗口时带 WS_VISIBLE 的也走这里（文档「CreateWindowExW」：
     /// 给了 WS_VISIBLE 的，建好以后发显示、激活要的那些消息）。答原来看不看得见
     fn show(&self, full: u32, style: u32, command: u32) -> u32 {
+        self.show_with(full, style, command, 0)
+    }
+
+    /// [`Calls::show`]，`more` 是给 [`Calls::place`] 多加的标志（建窗口时显示的给 [`SWP_AT_CREATION`]）
+    fn show_with(&self, full: u32, style: u32, command: u32, more: u32) -> u32 {
         use base_nt::window::*;
         let hwnd = u64::from(full);
         let was = style & WS_VISIBLE != 0;
@@ -3551,7 +3681,14 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             return 0;
         }
         let child = style & WS_CHILD != 0;
-        let mut flags = SWP_SHOWWINDOW | SWP_NOSIZE | SWP_NOMOVE;
+        let parent = self.windows.with(hwnd, |w| w.parent).unwrap_or(0);
+        if child && !self.visible(u64::from(parent)) {
+            // 父窗口看不见的子窗口只设上 WS_VISIBLE，不摆不画（真 Windows 2022、2025 的 `Window/create_size_child_visible`：
+            // WM_SHOWWINDOW 以后什么也没有，ADR 0280）；父窗口显示时跟着要画（[`Calls::sync_paint_tree`]）
+            self.windows.with(hwnd, |w| w.style |= WS_VISIBLE);
+            return 0;
+        }
+        let mut flags = SWP_SHOWWINDOW | SWP_NOSIZE | SWP_NOMOVE | more;
         if !activate || child {
             flags |= SWP_NOACTIVATE | SWP_NOZORDER;
         }
@@ -3671,7 +3808,39 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         self.input.forget(hwnd);
         self.forget_canvas(hwnd);
         let mac = self.cocoa.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(&hwnd);
-        drop(mac);
+        if mac.is_some() {
+            drop(mac);
+            self.check_covering();
+        }
+    }
+
+    /// 有没有看得见、Mac 上没有标题栏的顶层窗口盖满一块显示器（ADR 0280，无边框全屏）：有就藏起 Mac 的菜单栏和 Dock
+    /// （[`crate::cocoa::hide_menu_bar_and_dock`]），没有了放回来。窗口矩形包住整块显示器就算（有的程序摆得比屏幕大一点）
+    fn check_covering(&self) {
+        use base_nt::window::*;
+        let mac: Vec<u32> =
+            self.cocoa.lock().unwrap_or_else(std::sync::PoisonError::into_inner).keys().copied().collect();
+        if mac.is_empty() {
+            crate::cocoa::hide_menu_bar_and_dock(false);
+            return;
+        }
+        let monitors = crate::display::monitors();
+        let covers = mac.iter().any(|&hwnd| {
+            self.windows
+                .with(u64::from(hwnd), |w| {
+                    let r = w.window;
+                    w.style & WS_VISIBLE != 0
+                        && crate::cocoa::style_mask(w.style) & crate::cocoa::TITLED == 0
+                        && monitors.iter().any(|m| {
+                            r.left <= m.area.left
+                                && r.top <= m.area.top
+                                && r.right >= m.area.right
+                                && r.bottom >= m.area.bottom
+                        })
+                })
+                .unwrap_or(false)
+        });
+        crate::cocoa::hide_menu_bar_and_dock(covers);
     }
 
     /// 活动窗口 `gone` 隐藏了、要销毁了，换一个激活（ADR 0275，真 Windows 的 `Window/destroy_tree`、`hide_active`、`destroy_detail`）。
@@ -3724,7 +3893,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if style & WS_VISIBLE != 0 {
             window.show(self.input.foreground() == hwnd);
         }
+        if self.windows.with(u64::from(hwnd), |w| w.ex_style & WS_EX_TOPMOST != 0) == Some(true) {
+            window.set_topmost(true);
+        }
         cocoa.insert(hwnd, window.clone());
+        drop(cocoa);
+        self.check_covering();
         Some(window)
     }
 
@@ -3765,7 +3939,27 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     fn place(&self, hwnd: u32, after: u64, x: i32, y: i32, cx: i32, cy: i32, flags: u32) {
         use base_nt::metrics::Rect;
         use base_nt::window::*;
+        let at_creation = flags & SWP_AT_CREATION != 0;
+        let flags = flags & !SWP_AT_CREATION;
         let mut pos = WindowPos { hwnd: u64::from(hwnd), after, x, y, cx, cy, flags };
+        // 要置顶、取消置顶的（HWND_TOPMOST、HWND_NOTOPMOST）。WINDOWPOS 里带的是摆到谁下面（真 Windows 2022、2025 的
+        // `Window/topmost_alone`、`notopmost_alone`、`full_cover`）：置顶的摆到最上面（0），不置顶的摆到最下面那个置顶窗口下面，
+        // 没有置顶窗口时也是 0（ADR 0280）
+        let topmost_wanted = match (flags & SWP_NOZORDER == 0, after as u32 as i32) {
+            (true, -1) => Some(true),
+            (true, -2) => Some(false),
+            _ => None,
+        };
+        let top_level = self.windows.with(u64::from(hwnd), |w| w.parent == 0).unwrap_or(false);
+        if top_level && flags & SWP_NOZORDER == 0 {
+            let topmost = self.windows.with(u64::from(hwnd), |w| w.ex_style & WS_EX_TOPMOST != 0).unwrap_or(false);
+            pos.after = match after as u32 as i32 {
+                -1 => 0,
+                -2 => u64::from(self.windows.lowest_topmost(u64::from(hwnd))),
+                0 if !topmost => u64::from(self.windows.lowest_topmost(u64::from(hwnd))),
+                _ => after,
+            };
+        }
         if flags & SWP_NOSENDCHANGING == 0 {
             self.send_window_pos(WM_WINDOWPOSCHANGING, &mut pos);
         }
@@ -3792,9 +3986,20 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let window = Rect { left, top, right: left + width, bottom: top + height };
         let resized = (width, height) != (old_window.width(), old_window.height());
         let moved = (left, top) != (old_window.left, old_window.top);
+        // 置顶、取消置顶（文档「SetWindowPos」的 HWND_TOPMOST、HWND_NOTOPMOST，ADR 0280）：顶层窗口才有，挪到新的那一层最上面，
+        // Mac 那一半跟着；Z 序没变的（已经置顶的再置顶，`Window/topmost_again`）当没动
+        let mut z_still = false;
+        let topmost_changed = match topmost_wanted.filter(|_| parent == 0) {
+            Some(on) => {
+                let was = self.windows.with(u64::from(hwnd), |w| w.ex_style & WS_EX_TOPMOST != 0);
+                z_still = !self.windows.set_topmost(u64::from(hwnd), on);
+                (was != Some(on)).then_some(on)
+            }
+            None => None,
+        };
         // 什么也没变（`Window/same_size`：问过最大最小就没了，没有 WM_WINDOWPOSCHANGED）
         let changes = SWP_SHOWWINDOW | SWP_HIDEWINDOW | SWP_FRAMECHANGED;
-        if !resized && !moved && pos.flags & SWP_NOZORDER != 0 && pos.flags & changes == 0 {
+        if !resized && !moved && (pos.flags & SWP_NOZORDER != 0 || z_still) && pos.flags & changes == 0 {
             if pos.flags & SWP_NOACTIVATE == 0 && style & WS_CHILD == 0 {
                 self.activate(hwnd);
             }
@@ -3843,7 +4048,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if pos.flags & SWP_NOACTIVATE == 0 && !child && !hide {
             self.activate(hwnd);
         }
-        if shown || (visible && (resized || moved)) {
+        // SWP_FRAMECHANGED 的也当场画边框和背景（`Window/full_back_frame`：没挪没改大小，照样有 WM_NCPAINT、WM_ERASEBKGND）
+        let reframed = pos.flags & SWP_FRAMECHANGED != 0;
+        if shown || (visible && (resized || moved || reframed)) {
             // 整个客户区都要画（ADR 0277）：看得见了才记得上（[`Calls::invalidate`]）
             let whole = Rect { left: 0, top: 0, right: client.width(), bottom: client.height() };
             self.invalidate(u64::from(hwnd), whole, pos.flags & SWP_NOREDRAW != 0);
@@ -3863,7 +4070,16 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             // Mac 那一半跟着挪、改大小（ADR 0238）；刚显示的摆出来，没有就建（普通窗口也建，ADR 0275），刚隐藏的拿下来
             let mac = self.cocoa.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(&hwnd).cloned();
             if let Some(mac) = &mac {
-                if window != old_window || client != old_client {
+                if reframed {
+                    // 样式改了的换 Mac 窗口的样式（SetWindowLong 以后 SWP_FRAMECHANGED，ADR 0280），客户区照新的重摆
+                    if let Some(style) = self.windows.with(u64::from(hwnd), |w| w.style) {
+                        mac.restyle(crate::cocoa::style_mask(style));
+                    }
+                }
+                if let Some(on) = topmost_changed {
+                    mac.set_topmost(on);
+                }
+                if window != old_window || client != old_client || reframed {
                     mac.place(client.left, client.top, client.width(), client.height());
                 }
                 if shown {
@@ -3873,6 +4089,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 }
             } else if shown {
                 self.cocoa_window(hwnd);
+            }
+            if shown || hidden || moved || resized || reframed {
+                self.check_covering();
             }
         }
         let Some(window) = self.windows.with(u64::from(hwnd), |w| w.window) else { return };
@@ -3886,9 +4105,13 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if (client.left, client.top) == (old_client.left, old_client.top) {
             pos.flags |= SWP_NOCLIENTMOVE;
         }
-        if hidden {
-            // 隐藏不动 Z 序：WM_WINDOWPOSCHANGING 没带 SWP_NOZORDER 的，WM_WINDOWPOSCHANGED 也带上（`Window/hide_active` 的 83、20001887）
+        if hidden || at_creation {
+            // 隐藏不动 Z 序：WM_WINDOWPOSCHANGING 没带 SWP_NOZORDER 的，WM_WINDOWPOSCHANGED 也带上（`Window/hide_active` 的 83、20001887）；
+            // 建窗口时显示的也是（新窗口本来就在最上面，`Window/create_size_overlapped_visible`、`full_popup` 的 0043、10001847，ADR 0280）
             pos.flags |= SWP_NOZORDER;
+        } else if !visible {
+            // 一直看不见的不用画：WM_WINDOWPOSCHANGED 带 SWP_NOREDRAW（`Window/topmost_alone` 的 0013、181B，ADR 0280）
+            pos.flags |= SWP_NOREDRAW;
         }
         // 刚显示、刚隐藏多给的那一位跟着窗口的种类（[`base_nt::window::show_hide_extra`]）
         let (owner, ex_style) = self.windows.with(u64::from(hwnd), |w| (w.owner, w.ex_style)).unwrap_or((0, 0));
@@ -3905,6 +4128,187 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let info = back.filter(|b| b.len() >= 40).unwrap_or(info);
         let point = |i: usize| i32::from_le_bytes(info[i * 4..i * 4 + 4].try_into().unwrap());
         Some((cx.min(point(8)).max(point(6)).max(0), cy.min(point(9)).max(point(7)).max(0)))
+    }
+
+    /// `NtUserSetWindowLong(窗口, 位置, 新值, 是不是 A 版)`（文档「SetWindowLongW」，ADR 0280）：写 4 个字节，答原来的
+    fn set_window_long(&self, a: &Arguments) -> Status {
+        self.change_long(a.get(0), a.get(1) as u32 as i32, a.get(2) as u32 as i32 as i64 as u64, 4)
+    }
+
+    /// `NtUserSetWindowLongPtr(窗口, 位置, 新值, 是不是 A 版)`（文档「SetWindowLongPtrW」，ADR 0280）：写 8 个字节，答原来的
+    fn set_window_long_ptr(&self, a: &Arguments) -> Status {
+        self.change_long(a.get(0), a.get(1) as u32 as i32, a.get(2), 8)
+    }
+
+    /// SetWindowLong、SetWindowLongPtr 做的事（[`base_nt::long`]）：答原来的值，成功了也不清错误码（文档：原来是 0 时答 0，
+    /// 错误码不动）。样式、扩展样式照 [`Calls::change_style`] 先问再改；子窗口的 GWLP_HWNDPARENT 不改（文档说换父窗口要用 SetParent），
+    /// 别的窗口的是主人。窗口不在答 0、错误码 1400；位置不对答 0、错误码 1413。别的线程的窗口改样式要把消息送过去，还没做
+    fn change_long(&self, hwnd: u64, offset: i32, value: u64, size: usize) -> Status {
+        use base_nt::long::*;
+        const ERROR_INVALID_WINDOW_HANDLE: u32 = 1400;
+        if !self.wine_checked.load(Ordering::Relaxed) {
+            return Status::NOT_IMPLEMENTED;
+        }
+        let Some((full, thread, extra)) =
+            self.windows.full(hwnd).and_then(|full| self.windows.with(hwnd, |w| (full, w.thread, w.extra.len())))
+        else {
+            self.set_last_error(ERROR_INVALID_WINDOW_HANDLE);
+            return Status(0);
+        };
+        let field = match field(offset, size, extra) {
+            Ok(field) => field,
+            Err(code) => {
+                self.set_last_error(code);
+                return Status(0);
+            }
+        };
+        let old = match field {
+            Field::Style | Field::ExStyle => {
+                if thread != Self::thread_id() {
+                    return Status::NOT_IMPLEMENTED;
+                }
+                match self.change_style(full, field == Field::ExStyle, value as u32) {
+                    Some(old) => u64::from(old),
+                    None => return Status(0),
+                }
+            }
+            _ => self
+                .windows
+                .with(hwnd, |w| match field {
+                    Field::Procedure => std::mem::replace(&mut w.procedure, value),
+                    Field::Instance => std::mem::replace(&mut w.instance, value),
+                    Field::Parent if w.parent != 0 => u64::from(w.parent),
+                    Field::Parent => u64::from(std::mem::replace(&mut w.owner, value as u32)),
+                    Field::Id => std::mem::replace(&mut w.menu, value),
+                    Field::User => std::mem::replace(&mut w.user_data, value),
+                    Field::Extra(at) => write_extra(&mut w.extra, at, size, value),
+                    Field::Style | Field::ExStyle => 0,
+                })
+                .unwrap_or(0),
+        };
+        if size == 4 {
+            Status(old as u32)
+        } else {
+            wide(old)
+        }
+    }
+
+    /// 改样式、扩展样式（文档「SetWindowLongW」「WM_STYLECHANGING」「WM_STYLECHANGED」，ADR 0280）：先发 WM_STYLECHANGING
+    /// （wParam GWL_STYLE 或者 GWL_EXSTYLE，lParam 指着 STYLESTRUCT 旧的、新的），窗口过程可以改新的；照它带回来的存下，
+    /// 再发 WM_STYLECHANGED。边框、客户区不跟着变，等 SetWindowPos 带 SWP_FRAMECHANGED（`Window/full_style`）。
+    /// 答原来的；窗口没了答 None
+    fn change_style(&self, hwnd: u32, ex: bool, new: u32) -> Option<u32> {
+        use base_nt::long::*;
+        let offset = if ex { GWL_EXSTYLE } else { GWL_STYLE };
+        let wparam = offset as i64 as u64;
+        let old = self.windows.with(u64::from(hwnd), |w| if ex { w.ex_style } else { w.style })?;
+        let pack = |old: u32, new: u32| [old.to_le_bytes(), new.to_le_bytes()].concat();
+        let back = self.send_to_procedure(hwnd, WM_STYLECHANGING, wparam, 0, &pack(old, new)).map(|(_, back)| back);
+        let new =
+            back.as_deref().filter(|b| b.len() >= 8).map_or(new, |b| u32::from_le_bytes(b[4..8].try_into().unwrap()));
+        let new = self.windows.with(u64::from(hwnd), |w| {
+            let new = base_nt::window::stored_style(ex, w.parent != 0, if ex { w.ex_style } else { w.style }, new);
+            if ex {
+                w.ex_style = new;
+            } else {
+                w.style = new;
+            }
+            new
+        })?;
+        self.send_to_procedure(hwnd, WM_STYLECHANGED, wparam, 0, &pack(old, new));
+        Some(old)
+    }
+
+    /// 窗口的「工作区坐标」从哪里起（文档「WINDOWPLACEMENT」：不是 WS_EX_TOOLWINDOW 的顶层窗口用工作区坐标，
+    /// 别的用屏幕坐标；子窗口照父窗口的客户区）。答要从屏幕坐标减掉的
+    fn placement_origin(&self, hwnd: u64) -> Option<(i32, i32)> {
+        use base_nt::window::*;
+        let (parent, ex_style, window) = self.windows.with(hwnd, |w| (w.parent, w.ex_style, w.window))?;
+        if parent != 0 {
+            return self.windows.with(u64::from(parent), |p| (p.client.left, p.client.top));
+        }
+        if ex_style & WS_EX_TOOLWINDOW != 0 {
+            return Some((0, 0));
+        }
+        let monitors = crate::display::monitors();
+        let index = base_nt::monitor::pick(&monitors, window, base_nt::monitor::MONITOR_DEFAULTTOPRIMARY)?;
+        Some((monitors[index].work.left, monitors[index].work.top))
+    }
+
+    /// `NtUserGetWindowPlacement(窗口, WINDOWPLACEMENT 在哪)`（文档「GetWindowPlacement」「WINDOWPLACEMENT」，ADR 0280）：
+    /// 显示的样子（最小化、最大化还没做，都是 SW_SHOWNORMAL）、最小化最大化摆在哪、平常的位置（工作区坐标）。
+    /// 不看也不写 length（`Window/placement_length`）。窗口不在答 FALSE、错误码 1400
+    fn get_window_placement(&self, a: &Arguments) -> Status {
+        use base_nt::long::*;
+        use base_nt::window::*;
+        const ERROR_INVALID_WINDOW_HANDLE: u32 = 1400;
+        if !self.wine_checked.load(Ordering::Relaxed) {
+            return Status::NOT_IMPLEMENTED;
+        }
+        let hwnd = a.get(0);
+        let Some(((style, window, min, max), (dx, dy))) = self
+            .windows
+            .with(hwnd, |w| (w.style, w.window, w.min_position, w.max_position))
+            .zip(self.placement_origin(hwnd))
+        else {
+            self.set_last_error(ERROR_INVALID_WINDOW_HANDLE);
+            return Status(0);
+        };
+        let show = if style & WS_MINIMIZE != 0 {
+            SW_SHOWMINIMIZED
+        } else if style & WS_MAXIMIZE != 0 {
+            SW_SHOWMAXIMIZED
+        } else {
+            SW_SHOWNORMAL
+        };
+        let normal = base_nt::metrics::Rect {
+            left: window.left - dx,
+            top: window.top - dy,
+            right: window.right - dx,
+            bottom: window.bottom - dy,
+        };
+        // length 不写（`Window/placement_length`：程序给 0 也答 TRUE，length 还是 0）
+        let placement = Placement { length: 0, flags: 0, show, min, max, normal };
+        Status(u32::from(self.memory.write(a.get(1) + 4, &placement.to_bytes()[4..])))
+    }
+
+    /// `NtUserSetWindowPlacement(窗口, WINDOWPLACEMENT 在哪)`（文档「SetWindowPlacement」，ADR 0280）：length 要是
+    /// sizeof(WINDOWPLACEMENT)，不是答 FALSE、错误码 87。记下最小化最大化摆在哪，挪到平常的位置（工作区坐标换成屏幕坐标，
+    /// 不动 Z 序、不激活），再照 showCmd 显示（[`Calls::show`]）。窗口不在答 FALSE、错误码 1400
+    fn set_window_placement(&self, a: &Arguments) -> Status {
+        use base_nt::long::*;
+        use base_nt::window::*;
+        const ERROR_INVALID_WINDOW_HANDLE: u32 = 1400;
+        if !self.wine_checked.load(Ordering::Relaxed) {
+            return Status::NOT_IMPLEMENTED;
+        }
+        let hwnd = a.get(0);
+        let Some(((full, thread), (dx, dy))) =
+            self.windows.full(hwnd).zip(self.windows.with(hwnd, |w| w.thread)).zip(self.placement_origin(hwnd))
+        else {
+            self.set_last_error(ERROR_INVALID_WINDOW_HANDLE);
+            return Status(0);
+        };
+        let mut b = [0u8; PLACEMENT_SIZE];
+        if !self.memory.read(a.get(1), &mut b) {
+            self.set_last_error(base_nt::class::ERROR_INVALID_PARAMETER);
+            return Status(0);
+        }
+        let placement = Placement::from_bytes(&b);
+        if placement.length != PLACEMENT_SIZE as u32 {
+            self.set_last_error(base_nt::class::ERROR_INVALID_PARAMETER);
+            return Status(0);
+        }
+        if thread != Self::thread_id() {
+            return Status::NOT_IMPLEMENTED;
+        }
+        self.windows.with(hwnd, |w| (w.min_position, w.max_position) = (placement.min, placement.max));
+        let n = placement.normal;
+        self.place(full, 0, n.left + dx, n.top + dy, n.width(), n.height(), SWP_NOZORDER | SWP_NOACTIVATE);
+        if let Some(style) = self.windows.with(hwnd, |w| w.style) {
+            self.show(full, style, placement.show);
+        }
+        Status(1)
     }
 
     /// `NtUserSetWindowPos(窗口, 放在谁后面, x, y, 宽, 高, 标志)`（文档「SetWindowPos」，ADR 0259）：这条线程的窗口照
@@ -5264,8 +5668,8 @@ mod tests {
         per("写 8 字节到程序内存", || {
             black_box(memory.write(black_box(at), &[1; 8]));
         });
-        per("两个线程局部变量（线程退出、NtContinue）", || {
-            black_box(take_thread_exit());
+        per("两个线程局部变量（线程退出和高 32 位、NtContinue）", || {
+            black_box(take_after_call());
             black_box(crate::resume::take());
         });
     }

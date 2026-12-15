@@ -199,13 +199,15 @@ unsafe fn main_screen_height(runtime: &Runtime) -> f64 {
     (runtime.display_bounds)((runtime.main_display)()).height
 }
 
+/// `NSWindowStyleMask` 的 Titled：有标题栏
+pub const TITLED: u64 = 1;
+
 /// Windows 的窗口样式换成 `NSWindowStyleMask`（ADR 0276；文档「Window Styles」，AppKit 文档「NSWindow.StyleMask」）：
 /// 有标题栏（WS_CAPTION 两位都有）的 Titled；有窗口菜单（WS_SYSMENU）的有关闭按钮，再有 WS_MINIMIZEBOX 的有最小化按钮
 /// （文档：最小化按钮要和 WS_SYSMENU 一起才有）；WS_THICKFRAME 的能拖大小。没标题栏的（弹出窗口、只有细边框、对话框边框的）
 /// 不带 Mac 的边框（Borderless 是 0），客户区就是整个 Mac 窗口
 pub fn style_mask(style: u32) -> u64 {
     use base_nt::window::*;
-    const TITLED: u64 = 1;
     const CLOSABLE: u64 = 2;
     const MINIATURIZABLE: u64 = 4;
     const RESIZABLE: u64 = 8;
@@ -297,10 +299,88 @@ unsafe fn application_delegate(runtime: &Runtime) -> Option<Id> {
             should_terminate as *const c_void,
             c"Q@:@".as_ptr(),
         );
+        // 到前台、离开前台：置顶的窗口跟着浮起来、落回去（[`apply_levels`]，ADR 0280）
+        let became_active: extern "C" fn(Id, Id, Id) = became_active;
+        let resigned_active: extern "C" fn(Id, Id, Id) = resigned_active;
+        (runtime.add_method)(
+            ours,
+            sel(runtime, c"applicationDidBecomeActive:"),
+            became_active as *const c_void,
+            c"v@:@".as_ptr(),
+        );
+        (runtime.add_method)(
+            ours,
+            sel(runtime, c"applicationDidResignActive:"),
+            resigned_active as *const c_void,
+            c"v@:@".as_ptr(),
+        );
         (runtime.register_class)(ours);
         object(runtime, object(runtime, ours, c"alloc"), c"init") as usize
     });
     (delegate != 0).then_some(delegate as Id)
+}
+
+/// `applicationDidBecomeActive:`（[`application_delegate`]）
+extern "C" fn became_active(_delegate: Id, _selector: Id, _notification: Id) {
+    if let Some(runtime) = runtime() {
+        // 安全：AppKit 在主线程上叫
+        unsafe { apply_levels(runtime, true) }
+    }
+}
+
+/// `applicationDidResignActive:`（[`application_delegate`]）
+extern "C" fn resigned_active(_delegate: Id, _selector: Id, _notification: Id) {
+    if let Some(runtime) = runtime() {
+        // 安全：同上
+        unsafe { apply_levels(runtime, false) }
+    }
+}
+
+/// 置顶的窗口（WS_EX_TOPMOST，NSWindow 的地址，ADR 0280）
+static TOPMOST: std::sync::Mutex<Vec<usize>> = std::sync::Mutex::new(Vec::new());
+
+/// AppKit 的窗口层级（`NSWindow.h` 的 NSNormalWindowLevel、NSFloatingWindowLevel）
+const NORMAL_LEVEL: i64 = 0;
+const FLOATING_LEVEL: i64 = 3;
+
+/// 置顶的窗口在这个程序在前台时浮在别的窗口上面（NSFloatingWindowLevel，顾问的意见：不用盖住一切的 CGShieldingWindowLevel），
+/// 离开前台落回普通层级：真 Windows 的置顶窗口切走以后还压在别的程序上面，Mac 上切到别的程序就该看得见那个程序（ADR 0280）
+///
+/// 安全：在主线程上
+unsafe fn apply_levels(runtime: &Runtime, active: bool) {
+    let level = if active { FLOATING_LEVEL } else { NORMAL_LEVEL };
+    for &window in TOPMOST.lock().unwrap_or_else(std::sync::PoisonError::into_inner).iter() {
+        send::<extern "C" fn(Id, Id, i64)>(runtime)(window as Id, sel(runtime, c"setLevel:"), level);
+    }
+}
+
+/// 有窗口盖满一块屏（没有标题栏、窗口矩形就是那块显示器，ADR 0280）时藏起菜单栏和 Dock，没有了再放回来。
+/// 用 NSApplication 公开的 `presentationOptions`：NSApplicationPresentationHideDock | NSApplicationPresentationHideMenuBar
+/// （藏菜单栏一定要连 Dock 一起藏，AppKit 文档）；只在这个程序在前台时起作用，切走了 Mac 自己放回来。
+/// 用「藏」不用「自动藏」：真 Windows 上任务栏不会盖到全屏的窗口上，光标到了屏幕边上也不出来
+pub fn hide_menu_bar_and_dock(hide: bool) {
+    const HIDE_DOCK: u64 = 1 << 1;
+    const HIDE_MENU_BAR: u64 = 1 << 3;
+    static NOW: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if NOW.swap(hide, std::sync::atomic::Ordering::AcqRel) == hide {
+        return;
+    }
+    on_main(move |runtime| {
+        // 安全：在主线程上
+        unsafe {
+            let application = object(runtime, class(runtime, c"NSApplication"), c"sharedApplication");
+            let options = if hide { HIDE_DOCK | HIDE_MENU_BAR } else { 0 };
+            with_integer(runtime, application, c"setPresentationOptions:", options);
+        }
+    });
+}
+
+/// 测试用：现在的 `presentationOptions`（脚本的 `frame`）
+///
+/// 安全：在主线程上
+unsafe fn presentation_options(runtime: &Runtime) -> u64 {
+    let application = object(runtime, class(runtime, c"NSApplication"), c"sharedApplication");
+    send::<extern "C" fn(Id, Id) -> u64>(runtime)(application, sel(runtime, c"presentationOptions"))
 }
 
 /// `applicationShouldTerminate:`（[`application_delegate`]）
@@ -583,6 +663,42 @@ impl Window {
         });
     }
 
+    /// 换样式（SetWindowLong 改了样式以后 SetWindowPos 带 SWP_FRAMECHANGED，ADR 0280）：`mask` 是 `NSWindowStyleMask`
+    /// （[`style_mask`]）。AppKit 文档「styleMask」：换了以后窗口矩形不变、内容区跟着变，接着 [`Window::place`] 照客户区重摆
+    pub fn restyle(&self, mask: u64) {
+        let window = self.window;
+        on_main(move |runtime| {
+            // 安全：在主线程上；窗口我们持有
+            unsafe {
+                let now = send::<extern "C" fn(Id, Id) -> u64>(runtime)(window as Id, sel(runtime, c"styleMask"));
+                if now != mask {
+                    with_integer(runtime, window as Id, c"setStyleMask:", mask);
+                }
+            }
+        });
+    }
+
+    /// 置顶、取消置顶（WS_EX_TOPMOST，ADR 0280）：记下来，这个程序在前台时马上浮起来（[`apply_levels`]）
+    pub fn set_topmost(&self, on: bool) {
+        let window = self.window;
+        {
+            let mut list = TOPMOST.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            list.retain(|&w| w != window);
+            if on {
+                list.push(window);
+            }
+        }
+        on_main(move |runtime| {
+            // 安全：在主线程上；窗口我们持有
+            unsafe {
+                let application = object(runtime, class(runtime, c"NSApplication"), c"sharedApplication");
+                let active = answer_bool(runtime, application, c"isActive");
+                let level = if on && active { FLOATING_LEVEL } else { NORMAL_LEVEL };
+                send::<extern "C" fn(Id, Id, i64)>(runtime)(window as Id, sel(runtime, c"setLevel:"), level);
+            }
+        });
+    }
+
     /// 在不在屏幕上（AppKit 文档「NSWindow」的 `isVisible`）
     pub fn is_on_screen(&self) -> bool {
         let window = self.window;
@@ -735,6 +851,7 @@ impl Drop for Window {
         if let Some(waiting) = self.next.get_mut().unwrap_or_else(std::sync::PoisonError::into_inner).take() {
             waiting.give_back();
         }
+        TOPMOST.lock().unwrap_or_else(std::sync::PoisonError::into_inner).retain(|&w| w != window);
         // 主线程已经收工（程序在退出）时不碰 AppKit，留给进程退出收拾
         on_main(move |runtime| {
             PICTURES.lock().unwrap_or_else(std::sync::PoisonError::into_inner).retain(|&p| p != picture);
@@ -1117,6 +1234,7 @@ unsafe fn read_picture(runtime: &Runtime, picture: usize, x: usize, y: usize) ->
 /// - `move <x> <y>`；`left|right|middle down|up <x> <y>`（Windows 屏幕坐标）
 /// - `wheel <行数>`
 /// - `picture <x> <y>`：头一个窗口的画面上（客户区坐标）那个像素是什么颜色，打一行 `MacInput/picture\t<x>,<y>=<RRGGBB>`（ADR 0277）
+/// - `frame`：头一个窗口的 NSWindowStyleMask、盖没盖满它所在的屏、窗口层级，程序的 presentationOptions，打一行 `MacInput/frame`（ADR 0280）
 ///
 /// 事件用 CoreGraphics 公开的 `CGEventCreateKeyboardEvent`、`CGEventCreateMouseEvent`、`CGEventCreateScrollWheelEvent` 造，
 /// `+[NSEvent eventWithCGEvent:]` 换成 NSEvent，`-[NSApplication postEvent:atStart:]` 放进队列
@@ -1128,6 +1246,40 @@ fn play_fake_input(script: std::path::PathBuf) {
             let words: Vec<&str> = line.split_whitespace().collect();
             match words.as_slice() {
                 ["wait", ms] => std::thread::sleep(std::time::Duration::from_millis(ms.parse().unwrap_or(0))),
+                ["frame"] => {
+                    // 头一个窗口在 Mac 上的样式、盖没盖满主显示器，程序的 presentationOptions（ADR 0280）
+                    let read = on_main(move |runtime| {
+                        let first =
+                            PICTURES.lock().unwrap_or_else(std::sync::PoisonError::into_inner).first().copied()?;
+                        // 安全：在主线程上；画面视图还在
+                        unsafe {
+                            let window = object(runtime, first as Id, c"window");
+                            if window.is_null() {
+                                return None;
+                            }
+                            let mask =
+                                send::<extern "C" fn(Id, Id) -> u64>(runtime)(window, sel(runtime, c"styleMask"));
+                            let frame = answer_rect(runtime, window, c"frame");
+                            let screen = object(runtime, window, c"screen");
+                            let covers = !screen.is_null() && {
+                                let area = answer_rect(runtime, screen, c"frame");
+                                (frame.x, frame.y, frame.width, frame.height)
+                                    == (area.x, area.y, area.width, area.height)
+                            };
+                            let level = send::<extern "C" fn(Id, Id) -> i64>(runtime)(window, sel(runtime, c"level"));
+                            Some((mask, covers, level, presentation_options(runtime)))
+                        }
+                    });
+                    match read.flatten() {
+                        Some((mask, covers, level, options)) => {
+                            println!(
+                                "MacInput/frame\tmask={mask:x} covers={} level={level} options={options:x}",
+                                u8::from(covers)
+                            );
+                        }
+                        None => println!("MacInput/frame\tnone"),
+                    }
+                }
                 ["picture", x, y] => {
                     let (x, y) = (x.parse().unwrap_or(0), y.parse().unwrap_or(0));
                     let read = on_main(move |runtime| {

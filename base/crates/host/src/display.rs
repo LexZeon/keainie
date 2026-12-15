@@ -31,7 +31,15 @@ const MOST: usize = 16;
 
 /// 显示器现在的样子。每次都重新问（显示器会插拔、换分辨率）；CoreGraphics 只打开一次
 pub fn screen() -> Screen {
-    ask().unwrap_or(Screen::FALLBACK)
+    ask().map_or(Screen::FALLBACK, |(screen, _)| screen)
+}
+
+/// 一个个显示器，主显示器在最前面（MonitorFromWindow、GetMonitorInfo 用，ADR 0280）。工作区先当整块：
+/// Mac 的菜单栏、Dock 要 AppKit 的 `visibleFrame` 才问得到，还没接（底座答的系统指标里工作区也是整块）。
+/// 问不到的当一台 [`Screen::FALLBACK`] 那么大的
+pub fn monitors() -> Vec<base_nt::monitor::Monitor> {
+    let rects = ask().map_or_else(|| vec![Screen::FALLBACK.primary], |(_, rects)| rects);
+    rects.into_iter().map(|area| base_nt::monitor::Monitor { area, work: area }).collect()
 }
 
 fn functions() -> Option<(ActiveList, Bounds, Main)> {
@@ -60,7 +68,8 @@ fn functions() -> Option<(ActiveList, Bounds, Main)> {
     }
 }
 
-fn ask() -> Option<Screen> {
+/// 屏幕和一个个显示器（主显示器在最前面）
+fn ask() -> Option<(Screen, Vec<Rect>)> {
     let (list, bounds, main) = functions()?;
     let mut ids = [0u32; MOST];
     let mut count = 0u32;
@@ -80,12 +89,23 @@ fn ask() -> Option<Screen> {
         return None;
     }
     let all = ids.iter().map(|&id| rect(id)).fold(primary, Rect::union);
-    Some(Screen { primary, work: primary, all, monitors: ids.len() as i32 })
+    // 安全：没有参数
+    let main_id = unsafe { main() };
+    let rects = std::iter::once(primary).chain(ids.iter().filter(|&&id| id != main_id).map(|&id| rect(id))).collect();
+    Some((Screen { primary, work: primary, all, monitors: ids.len() as i32 }, rects))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 一个个显示器：主显示器在最前面、和 [`screen`] 的一样，个数一样
+    #[test]
+    fn the_primary_monitor_comes_first() {
+        let (screen, list) = (screen(), monitors());
+        assert_eq!(list[0].area, screen.primary);
+        assert_eq!(list.len(), screen.monitors as usize);
+    }
 
     /// 这台 Mac 上问得到：主显示器在 0,0，虚拟屏幕包着它，至少一个
     #[test]

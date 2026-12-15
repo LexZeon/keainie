@@ -33,6 +33,33 @@ pub const WS_MAXIMIZEBOX: u32 = 0x0001_0000;
 pub const WS_DISABLED: u32 = 0x0800_0000;
 /// 文档「Extended Window Styles」：点它也不激活，系统也不拿它当下一个活动窗口
 pub const WS_EX_NOACTIVATE: u32 = 0x0800_0000;
+pub const WS_CLIPSIBLINGS: u32 = 0x0400_0000;
+pub const WS_MINIMIZE: u32 = 0x2000_0000;
+pub const WS_MAXIMIZE: u32 = 0x0100_0000;
+pub const WS_EX_WINDOWEDGE: u32 = 0x0000_0100;
+
+/// 建窗口时窗口记下的样式、扩展样式（ADR 0280，真 Windows 2022、2025 的 `Window/long_style`、`full_popup`）：
+/// 不是子窗口的加 WS_CLIPSIBLINGS（重叠窗口 04CF0000，弹出窗口 84000000，子窗口 40000000 照给的）；
+/// 有对话框边框、能拖大小的边框（WS_DLGFRAME、WS_THICKFRAME、WS_EX_DLGMODALFRAME）的加 WS_EX_WINDOWEDGE（重叠窗口 100，
+/// 没边框的弹出窗口、子窗口照给的）
+pub fn created_styles(style: u32, ex_style: u32) -> (u32, u32) {
+    let style = if style & WS_CHILD == 0 { style | WS_CLIPSIBLINGS } else { style };
+    let framed = style & (WS_DLGFRAME | WS_THICKFRAME) != 0 || ex_style & WS_EX_DLGMODALFRAME != 0;
+    (style, if framed { ex_style | WS_EX_WINDOWEDGE } else { ex_style })
+}
+
+/// SetWindowLong 改样式、扩展样式时真的存下的（ADR 0280）：`current` 是现在的，`new` 是窗口过程在 WM_STYLECHANGING 里认可的。
+/// 置顶只能用 SetWindowPos 改（文档「Extended Window Styles」的 WS_EX_TOPMOST），扩展样式里这一位照旧
+pub fn stored_style(ex: bool, _child: bool, current: u32, new: u32) -> u32 {
+    if ex {
+        new & !WS_EX_TOPMOST | current & WS_EX_TOPMOST
+    } else {
+        new
+    }
+}
+
+/// 置顶（文档「Extended Window Styles」）：顶层窗口里置顶的一层总在不置顶的上面，SetWindowPos 的 HWND_TOPMOST、HWND_NOTOPMOST 改它（ADR 0280）
+pub const WS_EX_TOPMOST: u32 = 0x0000_0008;
 pub const WS_EX_DLGMODALFRAME: u32 = 0x0000_0001;
 pub const WS_EX_TOOLWINDOW: u32 = 0x0000_0080;
 pub const WS_EX_CLIENTEDGE: u32 = 0x0000_0200;
@@ -302,6 +329,13 @@ pub struct Window {
     pub background: u64,
     /// 还没收到过 WM_SIZE、WM_MOVE（建窗口时不发，第一次显示时发）
     pub need_size: bool,
+    /// 程序自己放的一格（GWLP_USERDATA，ADR 0280）
+    pub user_data: u64,
+    /// 多出来的字节（类的 cbWndExtra，建窗口时全是 0，ADR 0280）
+    pub extra: Vec<u8>,
+    /// 最小化、最大化时摆在哪（WINDOWPLACEMENT 的 ptMinPosition、ptMaxPosition，SetWindowPlacement 给的；还没给过是 -1,-1）
+    pub min_position: (i32, i32),
+    pub max_position: (i32, i32),
 }
 
 struct Slot {
@@ -310,6 +344,13 @@ struct Slot {
     window: Option<Window>,
     /// 顶层窗口的 Z 序：越大越在上面（ADR 0273）。新建的在最上面
     z: u64,
+}
+
+impl Slot {
+    /// 排 Z 序用：置顶的顶层窗口一层，在不置顶的上面（ADR 0280），同一层里看 z
+    fn rank(&self) -> (bool, u64) {
+        (self.window.as_ref().is_some_and(|w| w.parent == 0 && w.ex_style & WS_EX_TOPMOST != 0), self.z)
+    }
 }
 
 /// 窗口表
@@ -361,21 +402,55 @@ impl Windows {
             .unwrap_or(0)
     }
 
-    /// 顶层窗口挪到 Z 序最上面（激活时，ADR 0273）：答挪了没有，本来就在最上面的答 false（真 Windows 这时不发 WM_WINDOWPOSCHANGED）
+    /// 顶层窗口挪到它那一层（置顶的、不置顶的，ADR 0280）的最上面（激活时，ADR 0273）：答挪了没有，
+    /// 本来就在那一层最上面的答 false（真 Windows 这时不发 WM_WINDOWPOSCHANGED）
     pub fn bring_to_top(&self, handle: u64) -> bool {
         let mut slots = self.slots.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let Some(index) = Windows::find(&slots, handle) else { return false };
-        let highest = Windows::highest(&slots);
-        let alone = slots
-            .iter()
-            .filter(|slot| slot.window.as_ref().is_some_and(|w| w.parent == 0) && slot.z == highest)
-            .count()
-            == 1;
+        let band = slots[index].rank().0;
+        let same_band = |slot: &Slot| slot.window.as_ref().is_some_and(|w| w.parent == 0) && slot.rank().0 == band;
+        let highest = slots.iter().filter(|slot| same_band(slot)).map(|slot| slot.z).max().unwrap_or(0);
+        let alone = slots.iter().filter(|slot| same_band(slot) && slot.z == highest).count() == 1;
         if slots[index].z == highest && alone {
             return false;
         }
-        slots[index].z = highest + 1;
+        slots[index].z = Windows::highest(&slots) + 1;
         true
+    }
+
+    /// 置顶、取消置顶（SetWindowPos 的 HWND_TOPMOST、HWND_NOTOPMOST，ADR 0280）：改 WS_EX_TOPMOST，挪到新的那一层最上面。
+    /// 答 Z 序变了没有；不是顶层窗口的不管（答 false）
+    pub fn set_topmost(&self, handle: u64, on: bool) -> bool {
+        let changed = {
+            let mut slots = self.slots.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let Some(index) = Windows::find(&slots, handle) else { return false };
+            let Some(w) = slots[index].window.as_mut().filter(|w| w.parent == 0) else { return false };
+            let was = w.ex_style & WS_EX_TOPMOST != 0;
+            if on {
+                w.ex_style |= WS_EX_TOPMOST;
+            } else {
+                w.ex_style &= !WS_EX_TOPMOST;
+            }
+            was != on
+        };
+        // 取消置顶的、本来就不置顶的：文档「SetWindowPos」说 HWND_NOTOPMOST 对不置顶的窗口没有作用
+        if !on && !changed {
+            return false;
+        }
+        self.bring_to_top(handle) || changed
+    }
+
+    /// 置顶的顶层窗口里最下面那个（`handle` 自己不算），没有答 0。SetWindowPos 的 HWND_TOP、HWND_NOTOPMOST 把不置顶的窗口
+    /// 摆到它下面，WINDOWPOS 的 hwndInsertAfter 就是它（真 Windows 2022、2025 的 `Window/notopmost_alone`、`full_cover`：
+    /// 那里是任务栏的窗口，底座里只有这个程序自己的置顶窗口，ADR 0280）
+    pub fn lowest_topmost(&self, handle: u64) -> u32 {
+        let slots = self.slots.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        slots
+            .iter()
+            .enumerate()
+            .filter(|(index, slot)| slot.rank().0 && u64::from(handle_of(*index, slot.uses)) != handle)
+            .min_by_key(|(_, slot)| slot.z)
+            .map_or(0, |(index, slot)| handle_of(index, slot.uses))
     }
 
     /// `thread` 这条线程的顶层窗口，按 Z 序从上往下（WM_ACTIVATEAPP 发给它们，ADR 0273）
@@ -399,15 +474,15 @@ impl Windows {
     /// 照 `keep` 挑出来的窗口，按 Z 序从上往下（子窗口也有 Z 值：建的时候给的，后建的在上面）
     fn listed(&self, keep: impl Fn(&Window) -> bool) -> Vec<u32> {
         let slots = self.slots.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let mut found: Vec<(u64, u32)> = slots
+        let mut found: Vec<((bool, u64), u32)> = slots
             .iter()
             .enumerate()
             .filter_map(|(index, slot)| {
                 let w = slot.window.as_ref()?;
-                keep(w).then(|| (slot.z, handle_of(index, slot.uses)))
+                keep(w).then(|| (slot.rank(), handle_of(index, slot.uses)))
             })
             .collect();
-        found.sort_by_key(|&(z, _)| std::cmp::Reverse(z));
+        found.sort_by_key(|&(rank, _)| std::cmp::Reverse(rank));
         found.into_iter().map(|(_, hwnd)| hwnd).collect()
     }
 
@@ -483,9 +558,9 @@ impl Windows {
                 .filter_map(|(index, slot)| {
                     let w = slot.window.as_ref()?;
                     let hit = w.parent == parent && w.style & WS_VISIBLE != 0 && inside(&w.client);
-                    hit.then(|| (slot.z, handle_of(index, slot.uses), w.client))
+                    hit.then(|| (slot.rank(), handle_of(index, slot.uses), w.client))
                 })
-                .max_by_key(|&(z, _, _)| z)
+                .max_by_key(|&(rank, _, _)| rank)
                 .map(|(_, hwnd, client)| (hwnd, client))
         };
         let mut found = top_most(0)?;
@@ -646,7 +721,42 @@ mod tests {
             update: crate::paint::Update::default(),
             background: 0,
             need_size: true,
+            user_data: 0,
+            extra: Vec::new(),
+            min_position: (-1, -1),
+            max_position: (-1, -1),
         }
+    }
+
+    /// 置顶的一层（ADR 0280，文档「SetWindowPos」的 HWND_TOPMOST、HWND_NOTOPMOST）：置顶的总在不置顶的上面，
+    /// 不置顶的挪到最上面也只到它那一层的最上面；取消置顶的到不置顶那一层最上面；对不置顶的取消没有作用
+    #[test]
+    fn topmost_windows_stay_above() {
+        let windows = Windows::new();
+        let a = windows.add(plain()).unwrap();
+        let b = windows.add(plain()).unwrap();
+        assert!(windows.set_topmost(u64::from(a), true));
+        assert_eq!(windows.listed(|w| w.parent == 0), [a, b]);
+        let c = windows.add(plain()).unwrap();
+        assert_eq!(windows.listed(|w| w.parent == 0), [a, c, b]);
+        // b 挪到最上面：只到不置顶那一层最上面
+        assert!(windows.bring_to_top(u64::from(b)));
+        assert_eq!(windows.listed(|w| w.parent == 0), [a, b, c]);
+        assert!(!windows.bring_to_top(u64::from(b)));
+        assert!(!windows.bring_to_top(u64::from(a)));
+        assert!(!windows.set_topmost(u64::from(c), false));
+        assert!(windows.set_topmost(u64::from(a), false));
+        assert_eq!(windows.listed(|w| w.parent == 0), [a, b, c]);
+        assert_eq!(windows.with(u64::from(a), |w| w.ex_style & WS_EX_TOPMOST), Some(0));
+        assert!(windows.set_topmost(u64::from(c), true));
+        assert_eq!(windows.listed(|w| w.parent == 0), [c, a, b]);
+        // 不置顶的摆到最下面那个置顶窗口下面：没有别的置顶窗口时是 0
+        assert_eq!(windows.lowest_topmost(u64::from(a)), c);
+        assert_eq!(windows.lowest_topmost(u64::from(c)), 0);
+        assert!(windows.set_topmost(u64::from(b), true));
+        assert_eq!(windows.listed(|w| w.parent == 0), [b, c, a]);
+        assert_eq!(windows.lowest_topmost(u64::from(a)), c);
+        assert_eq!(windows.lowest_topmost(u64::from(c)), b);
     }
 
     /// 鼠标消息给谁（ADR 0271、0276）：看得见的顶层窗口的客户区里 Z 序最上面的，再往里找子窗口；看不见的、客户区外的不算，

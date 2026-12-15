@@ -541,10 +541,15 @@
     窗口 358 / 377 → 359 / 378（新对 `endsession_default`，没有新错），Mac 输入 47 → 53 / 53（两次 Cmd-Q：先不答应、再答应、收到 WM_CLOSE 自己退，比退出码），别的分数不变。
     顾问审过补一条（ADR 0279「后来」）：程序拒绝以后 5 秒以内再按 Cmd-Q（Dock 的「退出」）就强制，照重启管理器强制关的次序（照样问、再 WM_ENDSESSION(TRUE)、WM_CLOSE），
     一律答 FALSE 的游戏不用去开「强制退出」；Mac 输入题的程序改成一律不答应，第二次被强制，还是 53 / 53。
-    **下一轮：这一组第五轮，无边框全屏**（顾问第 4 条）：WS_POPUP 盖满屏的窗口在 Mac 上怎么摆；WS_EX_TOPMOST 用 NSFloatingWindowLevel（不用 CGShieldingWindowLevel），
-    在前台时用公开的 `presentationOptions` 让菜单栏、Dock 自动隐藏，失去前台恢复，有刘海的屏照程序要的整块矩形给。先出题问真 Windows 盖满屏的弹出窗口收到的
-    WM_WINDOWPOSCHANGED、WM_SIZE、GetMonitorInfo。第一条命令：`grep -n "style_mask\|setLevel\|presentationOptions" base/crates/host/src/cocoa.rs | head -20`。
-    这一轮以后写五轮复盘（关闭按钮、画、着色器缓存、退出、全屏）。
+    **这一组第五轮：无边框全屏**（[ADR 0280](adr/0280-borderless-fullscreen.md)，顾问第 4 条）：先出题 `w_fullscreen.h`（程序切无边框全屏的常见写法每一步：
+    GetWindowLong、SetWindowLong 改样式、MonitorFromWindow、GetMonitorInfo、GetWindowPlacement、SetWindowPos 盖满屏、切回来；置顶；建窗口时的 WM_SIZE），
+    三版：第二版加了孤立窗口置顶的四道和一行探路，查出 WINDOWPOS 里那个「别的窗口」是任务栏（不置顶的窗口摆到最下面那个置顶窗口下面）；第三版问建窗口时发不发 WM_SIZE。
+    底座：系统调用能答 64 位（和线程退出放在同一个线程局部变量里，最短的调用前后持平；分开放慢 3～6%）、`base_nt::long`、`base_nt::monitor`、摆位、置顶两层；
+    Mac 那边 SWP_FRAMECHANGED 换 styleMask、置顶的在前台时 NSFloatingWindowLevel、盖满屏时用 `presentationOptions` 藏起菜单栏和 Dock（不用自动藏，ADR 里写了为什么）。
+    窗口 359 / 378 → 380 / 405（新对 21 道，没有新错；还没做的调用还是 9 种，user32 读第 8 字节时问的 GetDialogInfo 答 0），Mac 输入 53 → 61 / 61（两次 F11：切过去无边框、盖满、藏菜单栏和 Dock，切回来照原样），别的分数不变。
+    对不上的几道是真 Windows 指着任务栏（别的进程的窗口），底座里没有任务栏；Mac 的菜单栏、Dock 算不算任务栏以后单独一轮定。
+    **下一轮：新一组底座第一轮，内存 DC 和 BitBlt**（Codex T-297 的题稿）：CreateCompatibleDC、CreateCompatibleBitmap、SelectObject、BitBlt，
+    游戏和播放器先画进内存再一次拷上屏最常见。第一条命令：`ls ~/Desktop/codex-沟通桥/研究成果/Codex/成品/ | tail -5`。
     屏幕解锁以后的主线轮先做 B119 激活那条路的实测（`~/.keainie/build/b119/ab.sh before|after <次数>`），再 B95、B107、B96。
     画的后续（之后的底座轮挑）：CreateSolidBrush 这些建对象的调用、画线、文字、BitBlt 和内存 DC（`window.todo` 里的 NtGdiCreateCompatibleDC）、
     程序声明 DPI 感知、按显示器刷新合并上屏（顾问③后半，等量出主线程跟不上再做）。
@@ -852,6 +857,13 @@
 - 2026-12-14（退出轮，ADR 0279，新一组五轮的第四轮）：探路程序里会等的系统函数（这一轮的 RmShutdown）第一版没设上限，卡住 15 分钟整个任务被杀，前面答好的也没打出来。
   现在 answers.yml 里每个探路的步骤都有自己的 `timeout-minutes`（卡住只丢这一步），探路程序里会等的调用自己带看门狗、每种情形答完马上打出来；
   第一遍答案里出现了没想到的一步（答应以后重启管理器还发 WM_CLOSE），马上加一种情形（答应了可是不关）问清它等多久、强制时的退出码，和底座的实现同时跑。
+- 2026-12-15（全屏轮，ADR 0280，新一组五轮的第五轮）：答案里有认不出的值（这一轮 WINDOWPOS 指着「别的窗口」），下一版题加一行 `Explore/` 探路行打出它是谁
+  （类名、是不是这个进程的、看不看得见、置不置顶），两版答得不一样的探路行 `take-section.py --add` 自然不插，不进算分的答案；
+  每次系统调用都走的那段代码改了就用 `compare.py` 前后各量 7 轮（这一轮第一版慢了 3～6%，合并线程局部变量以后持平）；Mac 输入题编译加 `-Werror`（这一轮漏过两个警告）。
+- **五轮复盘**（关闭按钮、画、着色器缓存、退出、全屏）：① 窗口 325 / 352 → 380 / 405，Mac 输入 41 → 61 / 61（关闭按钮、画面、Cmd-Q 两次、F11 全屏都进了每轮自动跑的题），
+  整卷 2046 / 2107、按调用 62 / 72、三角形、小游戏、管道、真程序不变；主线一轮着色器缓存（B117）。
+  ② 慢在等真 Windows 答题：每轮两到三版，一版约 10 分钟；第一版常常少一道能分辨几种猜法的题，或者答出认不出的值。
+  ③ 改了：第二、三版的题和底座实现同时跑、探路行查认不出的值、每个探路步骤有自己的时限、Mac 那一侧每多一样能力 Mac 输入题多一条能读回结果的命令。
 
 ## 每轮规矩
 - 每轮开头先看上一次推送的 CI：`gh run list -b main -L 3`，ci、smoke 红的先修再干新活（顾问 2026-12-14：ci 红了 30 来个提交没人发现，ADR 0235「后来」）；没分到机器的由 `requeue.yml` 自动再排（ADR 0031「后来」），answers-probe 分支探题时的红不用管。
