@@ -394,3 +394,4 @@
 | 2026-12-14 | 主线：目录布局出错的 8 句搬进语言文件，出错带类型、命令行打印时照语言说（texts::error_text） | [ADR 0260](docs/adr/0260-typed-errors-translated-where-printed.md) |
 | 2026-12-14 | 底座：原始输入的登记、读表、设备表照真 Windows 的三十几题，小游戏 43 → 45 / 47 | [ADR 0261](docs/adr/0261-raw-input-registration.md) |
 | 2026-12-14 | 底座：注册表的种子，运行时 dll 的注册脚本每个环境跑一次、用到哪把键才展开，hello 不变慢，小游戏 45 → 46 / 47 | [ADR 0262](docs/adr/0262-registry-seed-from-runtime-scripts.md) |
+| 2026-12-14 | 底座：注册表种子认运行时每个文件的指纹，原地换了 dll 也重跑（getattrlistbulk，每个进程多 0.8 毫秒） | [ADR 0262](docs/adr/0262-registry-seed-from-runtime-scripts.md) |

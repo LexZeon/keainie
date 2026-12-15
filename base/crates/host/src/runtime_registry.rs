@@ -8,7 +8,7 @@
 //!   `C:\windows\system32\<文件名>`；`%SystemRoot%` 是 `C:\windows`。和 Wine 建前缀时给的两个变量一样。
 //! - 文件按名字排好一个个来（ForceRemove 会删掉前面登记的，次序要固定）；只映射、不整个读（文件夹两百多 MB）。
 //! - 跑一遍要一百多毫秒（Rosetta 下量的：找文件 20、解析 23、建树 74），所以每个环境只跑一次，种子存成文件（[`seed`]），
-//!   之后的进程只读这个文件。运行时的文件夹换了（路径、修改时间）、用户换了就重跑。
+//!   之后的进程只读这个文件。运行时的文件夹换了路径、里面哪个文件换了（名字、大小、修改时间）、用户换了就重跑。
 //! - 32 位的（`Wow6432Node`）还没做。
 
 use std::path::Path;
@@ -98,14 +98,130 @@ pub fn build(system: &Path, user: &str, verbose: bool) -> (Vec<u8>, Count) {
 }
 
 /// 种子文件开头：认得的格式，后面跟「是哪个运行时、哪个用户的」那段字的长度和字
-const MAGIC: &[u8; 8] = b"KNSEED01";
+const MAGIC: &[u8; 8] = b"KNSEED02";
 
-/// 这一份种子是谁的：运行时 dll 文件夹的完整路径、它的修改时间、用户
+/// 这一份种子是谁的：运行时 dll 文件夹的完整路径、里面每个文件的指纹、用户。
+/// 指纹是每个文件的名字、大小、修改时间（按名字排好）算出的 FNV-1a 64 位数：原地覆盖一个 dll（文件夹的修改时间不变）、
+/// 加、删文件都对不上，种子重跑（顾问 2026-12-15：运行时换版本、补丁加了 dll 以后旧种子里的类和路径就不对了）
 fn identity(system: &Path, user: &str) -> Option<String> {
     let folder = std::fs::canonicalize(system).ok()?;
-    let modified = std::fs::metadata(&folder).ok()?.modified().ok()?;
-    let nanos = modified.duration_since(std::time::UNIX_EPOCH).ok()?.as_nanos();
-    Some(format!("{}\n{nanos}\n{user}", folder.display()))
+    let files = files_of(&folder)?;
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut eat = |bytes: &[u8]| {
+        for &b in bytes {
+            hash = (hash ^ u64::from(b)).wrapping_mul(0x0000_0100_0000_01b3);
+        }
+    };
+    for (name, size, modified) in &files {
+        eat(name);
+        eat(&[0]);
+        eat(&size.to_le_bytes());
+        eat(&modified.to_le_bytes());
+    }
+    Some(format!("{}\n{} 个文件 {hash:016x}\n{user}", folder.display(), files.len()))
+}
+
+/// 一个文件的（名字、大小、修改时间，从 1970 年起的纳秒）
+type FileStamp = (Vec<u8>, u64, u128);
+
+/// 文件夹里每个普通文件（不跟符号链接，和 [`build`] 挑的一样）的戳，按名字排好
+fn files_of(folder: &Path) -> Option<Vec<FileStamp>> {
+    let mut files = bulk(folder).or_else(|| one_by_one(folder))?;
+    files.sort();
+    Some(files)
+}
+
+/// 一个个查：每个文件问一次系统（Rosetta 下七百多个文件 2 毫秒）
+fn one_by_one(folder: &Path) -> Option<Vec<FileStamp>> {
+    std::fs::read_dir(folder)
+        .ok()?
+        .filter_map(Result::ok)
+        .filter_map(|entry| {
+            let metadata = entry.metadata().ok()?;
+            let modified = metadata.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_nanos();
+            metadata.is_file().then(|| (entry.file_name().as_encoded_bytes().to_vec(), metadata.len(), modified))
+        })
+        .collect::<Vec<_>>()
+        .into()
+}
+
+/// 一批批查（文档 getattrlistbulk(2)）：一次拿回一批目录项的名字、类型、修改时间、大小。
+/// 每项照要的次序摆、每样按 4 字节对齐：总长 u32 | 实际给了哪些（attribute_set_t，5 个 u32）| 名字（attrreference_t：
+/// 相对它自己的偏移 i32、带结尾 0 的长度 u32）| 类型 u32（1 是普通文件）| 修改时间 timespec | 大小 off_t。
+/// 量过：带 FSOPT_PACK_INVAL_ATTRS 时公共那几样位置固定，但文件夹没有大小那一样（整项短 8 个字节），
+/// 所以先看「实际给了哪些」里有没有大小。出错答 None，改成一个个查
+#[cfg(target_os = "macos")]
+fn bulk(folder: &Path) -> Option<Vec<FileStamp>> {
+    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+    use std::os::unix::ffi::OsStrExt;
+    const REGULAR_FILE: u32 = 1;
+    let path = std::ffi::CString::new(folder.as_os_str().as_bytes()).ok()?;
+    // 安全：路径是带结尾 0 的字
+    let fd = unsafe { libc::open(path.as_ptr(), libc::O_RDONLY | libc::O_DIRECTORY | libc::O_CLOEXEC) };
+    if fd < 0 {
+        return None;
+    }
+    // 安全：刚打开的、只有这里有
+    let fd = unsafe { OwnedFd::from_raw_fd(fd) };
+    let mut list = libc::attrlist {
+        bitmapcount: libc::ATTR_BIT_MAP_COUNT,
+        reserved: 0,
+        commonattr: libc::ATTR_CMN_RETURNED_ATTRS
+            | libc::ATTR_CMN_NAME
+            | libc::ATTR_CMN_OBJTYPE
+            | libc::ATTR_CMN_MODTIME,
+        volattr: 0,
+        dirattr: 0,
+        fileattr: libc::ATTR_FILE_DATALENGTH,
+        forkattr: 0,
+    };
+    let mut buffer = vec![0u8; 128 * 1024];
+    let mut files = Vec::new();
+    let u32_at = |b: &[u8], at: usize| Some(u32::from_le_bytes(b.get(at..at + 4)?.try_into().ok()?));
+    let i64_at = |b: &[u8], at: usize| Some(i64::from_le_bytes(b.get(at..at + 8)?.try_into().ok()?));
+    loop {
+        // 安全：list、buffer 在调用期间都在，长度给的是 buffer 的长度
+        let count = unsafe {
+            libc::getattrlistbulk(
+                fd.as_raw_fd(),
+                (&raw mut list).cast(),
+                buffer.as_mut_ptr().cast(),
+                buffer.len(),
+                u64::from(libc::FSOPT_PACK_INVAL_ATTRS),
+            )
+        };
+        if count < 0 {
+            return None;
+        }
+        if count == 0 {
+            return Some(files);
+        }
+        let mut at = 0usize;
+        for _ in 0..count {
+            let length = u32_at(&buffer, at)? as usize;
+            let entry = buffer.get(at..at.checked_add(length)?)?;
+            let name_at =
+                24usize.checked_add_signed(i32::from_le_bytes(entry.get(24..28)?.try_into().ok()?) as isize)?;
+            let name_length = u32_at(entry, 28)? as usize;
+            let name = entry.get(name_at..name_at.checked_add(name_length)?)?;
+            let name = name.strip_suffix(&[0]).unwrap_or(name);
+            let kind = u32_at(entry, 32)?;
+            let (seconds, nanos) = (i64_at(entry, 36)?, i64_at(entry, 44)?);
+            // 文件夹这些没有大小那一样（实际给了的文件那一组里没有 DATALENGTH，整项也短 8 个字节）
+            let has_size = u32_at(entry, 16)? & libc::ATTR_FILE_DATALENGTH != 0;
+            if kind == REGULAR_FILE && has_size {
+                let size = i64_at(entry, 52)?;
+                let modified = u128::try_from(seconds).ok()? * 1_000_000_000 + u128::try_from(nanos).ok()?;
+                files.push((name.to_vec(), u64::try_from(size).ok()?, modified));
+            }
+            at += length;
+        }
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn bulk(_folder: &Path) -> Option<Vec<FileStamp>> {
+    None
 }
 
 /// 拿种子：`cache` 存的是这个运行时、这个用户的就直接用；不是（或者没有、坏了）就跑一遍（[`build`]）再存。
@@ -179,9 +295,86 @@ mod tests {
         assert!(built.is_none(), "第二次直接读");
         assert_eq!(first, again);
         assert!(seed(&system, "S-1-5-21-2", &cache, false).1.is_some(), "用户换了重跑");
-        std::fs::write(&cache, b"KNSEED01broken").unwrap();
+        std::fs::write(&cache, b"KNSEED02broken").unwrap();
         assert!(seed(&system, "S-1-5-21-2", &cache, false).1.is_some(), "坏了重跑");
         assert!(seed(&system, "S-1-5-21-2", &cache, false).1.is_none());
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    /// 运行时换了文件（顾问 2026-12-15）：原地覆盖一个文件（文件夹的修改时间不变）、加一个文件、删一个文件，都要重跑
+    #[test]
+    fn the_seed_follows_every_file_of_the_runtime() {
+        let folder = folder("files");
+        let system = folder.join("system32");
+        std::fs::create_dir_all(&system).unwrap();
+        std::fs::write(system.join("a.dll"), b"one").unwrap();
+        let cache = folder.join("seed");
+        let user = "S-1-5-21-1";
+        assert!(seed(&system, user, &cache, false).1.is_some());
+        assert!(seed(&system, user, &cache, false).1.is_none());
+        let before = std::fs::metadata(&system).unwrap().modified().unwrap();
+        // 原地覆盖：同一个文件写别的内容
+        std::fs::write(system.join("a.dll"), b"two, longer").unwrap();
+        assert_eq!(std::fs::metadata(&system).unwrap().modified().unwrap(), before, "文件夹的修改时间没变");
+        assert!(seed(&system, user, &cache, false).1.is_some(), "原地覆盖要重跑");
+        assert!(seed(&system, user, &cache, false).1.is_none());
+        std::fs::write(system.join("b.dll"), b"new").unwrap();
+        assert!(seed(&system, user, &cache, false).1.is_some(), "加了文件要重跑");
+        std::fs::remove_file(system.join("b.dll")).unwrap();
+        assert!(seed(&system, user, &cache, false).1.is_some(), "删了文件要重跑");
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    /// 一批批查和一个个查拿到的一样（普通文件；子文件夹、符号链接不算）
+    #[test]
+    fn both_ways_of_listing_agree() {
+        let folder = folder("list");
+        std::fs::write(folder.join("b.dll"), b"bb").unwrap();
+        std::fs::write(folder.join("a.dll"), b"a").unwrap();
+        std::fs::write(folder.join("中文.dll"), b"").unwrap();
+        std::fs::create_dir(folder.join("sub")).unwrap();
+        std::os::unix::fs::symlink(folder.join("a.dll"), folder.join("link.dll")).unwrap();
+        let mut plain = one_by_one(&folder).unwrap();
+        plain.sort();
+        assert_eq!(
+            plain.iter().map(|f| f.0.clone()).collect::<Vec<_>>(),
+            [b"a.dll".to_vec(), b"b.dll".to_vec(), "中文.dll".as_bytes().to_vec()]
+        );
+        assert_eq!(files_of(&folder).unwrap(), plain);
+        if cfg!(target_os = "macos") {
+            let mut fast = bulk(&folder).unwrap();
+            fast.sort();
+            assert_eq!(fast, plain);
+        }
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    /// 真的 dll：一个 dll 的注册脚本换了（原地覆盖成别的 dll 的内容），新的类查得到，旧的没了
+    #[test]
+    #[ignore = "要本机装了钉死的运行时，scripts/check-base.sh 会带上"]
+    fn a_replaced_dll_brings_its_new_classes() {
+        let ntdll = std::path::PathBuf::from(std::env::var_os("KEAINIE_BASE_NTDLL").expect("KEAINIE_BASE_NTDLL"));
+        let runtime = ntdll.parent().unwrap();
+        let folder = folder("replace");
+        let system = folder.join("system32");
+        std::fs::create_dir_all(&system).unwrap();
+        let cache = folder.join("seed");
+        let user = "S-1-5-21-1";
+        let class = |seed: Arc<[u8]>, id: &str| {
+            let registry = Registry::new(user);
+            assert!(registry.attach_seed(seed));
+            let name: Vec<u16> = format!(r"\Registry\Machine\Software\Classes\CLSID\{id}").encode_utf16().collect();
+            registry.open(None, &name, 0).is_ok()
+        };
+        const ENUMERATOR: &str = "{BCDE0395-E52F-467C-8E3D-C4579291692E}";
+        const DIRECT_SOUND: &str = "{47D4D946-62E8-11CF-93BC-444553540000}";
+        std::fs::copy(runtime.join("mmdevapi.dll"), system.join("mmdevapi.dll")).unwrap();
+        let (first, _) = seed(&system, user, &cache, false);
+        assert!(class(first.clone(), ENUMERATOR) && !class(first, DIRECT_SOUND));
+        std::fs::write(system.join("mmdevapi.dll"), std::fs::read(runtime.join("dsound.dll")).unwrap()).unwrap();
+        let (second, built) = seed(&system, user, &cache, false);
+        assert!(built.is_some(), "换了内容要重跑");
+        assert!(class(second.clone(), DIRECT_SOUND) && !class(second, ENUMERATOR));
         std::fs::remove_dir_all(&folder).unwrap();
     }
 
@@ -204,5 +397,15 @@ mod tests {
                 .collect();
         assert!(registry.open(None, &name, 0).is_ok());
         eprintln!("接上、打开一把类的键 {:?}", started.elapsed());
+        // 七百多个文件：两条路一样，一批批查快
+        let runtime = ntdll.parent().unwrap();
+        let started = std::time::Instant::now();
+        let mut plain = one_by_one(runtime).unwrap();
+        plain.sort();
+        let slow = started.elapsed();
+        let started = std::time::Instant::now();
+        let fast = files_of(runtime).unwrap();
+        eprintln!("{} 个文件：一个个查 {slow:?}，一批批查 {:?}", plain.len(), started.elapsed());
+        assert_eq!(fast, plain);
     }
 }
