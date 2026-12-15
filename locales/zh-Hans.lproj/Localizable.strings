@@ -1134,6 +1134,14 @@
 "core.winpath.reclaim_drive_failed" = "收不回盘符 %@";
 /* %@ 为 folder.display()，保留 G:、Y: 和 dosdevices */
 "core.winpath.no_drive_letters" = "环境里 G:～Y: 的盘符都用完了，都还指着在用的文件夹，没法再映射 %@：在环境的 dosdevices 文件夹里删掉用不上的盘符链接，或者把程序放进环境里";
+/* %@ 为 path.display() */
+"core.lnk.read_failed" = "读不了 %@";
+/* 1 为 path.display()，2 为元数据中的实际字节数 len，保留大小判断 */
+"core.lnk.unexpected_size" = "%1$@ 有 %2$@ 字节，不像快捷方式";
+/* %@ 为 MAX_SIZE 的十进制字节数，读入后在 parse 复查 */
+"core.lnk.too_large" = "快捷方式超过 %@ 字节";
+/* 无参数 */
+"core.lnk.invalid" = "不是 Windows 快捷方式，或者文件损坏了";
 /* %@ 为 log.display() */
 "cli.action.run.wait_failed" = "等待程序退出失败，日志：%@";
 /* %@ 为按 {e:#} 预格式化的完整错误链 */

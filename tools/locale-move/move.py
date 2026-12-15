@@ -70,7 +70,15 @@ def main(argv):
         for source, keys in sorted(left.items(), key=lambda kv: -len(kv[1])):
             print(f"{source}\t还剩 {len(keys)} 个键")
         return 0
-    source = args[1]
+    # 表里写的是 lnk.rs、diagnose/explain.rs 这样的短名字；给完整路径（crates/keainie-core/src/lnk.rs）也认。
+    # 表里压根没有的说没有，不说「搬完了」（ADR 0213 第二十三轮那一次手册里的命令写成完整路径，看着像搬完了）
+    given = args[1]
+    names = sorted({r["行号"].split(":")[0] for r in rows(table)})
+    matching = [n for n in names if given == n or given.endswith("/" + n)]
+    if not matching:
+        print(f"表里没有 {given}：表里的文件是 " + "、".join(names))
+        return 1
+    source = max(matching, key=len)
     picked, seen = [], set()
     for r in todo:
         if r["行号"].split(":")[0] == source and r["键名"] not in seen:

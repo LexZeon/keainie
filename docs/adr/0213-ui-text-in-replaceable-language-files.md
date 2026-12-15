@@ -268,3 +268,13 @@
     中文和 `{:#}` 一字不差。把 `error_text` 认盘符出错那一支去掉，测试抓得住。命令行要真启动运行时才走得到这几个函数，所以没从命令行进去测。
   - `move.py` 对调用 10 处以上的源文件，顺带打出核心库里 `Words::default()` 那一块的中文原文。
     还剩 12 个键：pe.rs 8（调用 92 处）、lnk.rs 4（140 处），都照 ADR 0260 的办法，下一个主线轮搬 lnk.rs。
+- 2026-12-14 第二十三轮（主线轮）：**读快捷方式出错的 4 句搬了**（`core.lnk.*`）。`lnk.rs` 的 `read`、`parse` 在别处被调用 140 处，
+  照 [ADR 0260](0260-typed-errors-translated-where-printed.md) 让出错带类型（`lnk::LnkError`：读不了、文件太大、内存里的太大、不是快捷方式），
+  `texts::error_text` 认得它。读不了的两处（打开、读）共用一个键；查文件大小出错以前只有 Mac 的原因，现在也说是哪个文件。
+  - 先写测试：核心库里 4 种出错都真的造出来（不在的文件、超过 1 MB 的文件、内存里的、坏的），拿得到类型，中文和以前一字不差，
+    给了字就照字说、两个占位符换了次序也填对；命令行这一头英文里没有中文、`%@`、`%1$@`、`%2$@` 个数和中文一样，套一层别的出错也换成英文、
+    原因照留，中文和 `{:#}` 一字不差。把 `error_text` 认快捷方式那一支去掉，测试抓得住。
+  - 从命令行实际跑：`KEAINIE_LANGUAGE=en keainie open bad.lnk --dry-run` 报 `Error: This file is either damaged or not a Windows shortcut`，
+    中文报「错误：不是 Windows 快捷方式，或者文件损坏了」（临时的 `KEAINIE_HOME`，不碰用户的环境）。
+  - `move.py` 也认完整路径（`crates/keainie-core/src/lnk.rs`）；表里压根没有的说「表里没有」，不再说「没有要搬的了」。
+    T-270 还剩 8 个键：pe.rs（调用 92 处），下一个主线轮搬。

@@ -483,9 +483,11 @@
     **这一组第三轮：`Sleep` 用不合并的定时器**（[ADR 0267](adr/0267-precise-sleep.md)）：先在 Mac 上比了三种睡法（空闲、12 核占满，连 CPU 一起量），
     选 kqueue 带 NOTE_CRITICAL 的一次性定时器：`Sleep(1)` 空闲时平均 1.46 → 1.03 毫秒，占满时 1.6 → 1.1，最慢的 1% 2.2 → 1.7～1.9，CPU 一样。
     顾问提醒不自旋，时间约束调度只给要了 1 毫秒精度的程序；借来的 kernel32 的 `timeBeginPeriod` 是空壳，底座看不到，留到做 `NtSetTimerResolution`。
-    **下一轮：主线轮，搬 lnk.rs 的 4 个键**（T-270，照 ADR 0260 出错带类型），第一条命令：
-    `python3 -I tools/locale-move/move.py ~/Desktop/codex-沟通桥/研究成果/Codex/成品/T-270/core-files.tsv crates/keainie-core/src/lnk.rs`。
-    之后底座：等待带超时也换成这种定时器（现在是条件变量的超时）；替身第三批 `ntdll_get_unix_file_name` 过桥；`NtSetTimerResolution` 先出题；Mac 的键盘鼠标。
+    主线轮把 lnk.rs 的 4 句搬了（ADR 0213 第二十三轮，`lnk::LnkError`），命令行打开坏的快捷方式时英文系统报英文；T-270 只剩 pe.rs 8 个键。
+    **下一轮（新一组底座第一轮）：等待带超时也换成不合并的定时器**（`base_nt::wait::wait_for_change` 现在用条件变量的 `wait_timeout`，
+    游戏也拿 `WaitForSingleObject` 带超时控帧），第一条命令：`grep -n "wait_timeout\|fn wait_for_change\|fn wait_for_single" base/crates/nt/src/wait.rs`，
+    先照 ADR 0267 那样写个 Mac 小程序比「条件变量的超时」和「kqueue 带 NOTE_CRITICAL」，空闲、占满各一组。
+    之后底座：替身第三批 `ntdll_get_unix_file_name` 过桥；`NtSetTimerResolution` 先出题；Mac 的键盘鼠标。
     主线轮把 regfile 读文件出错的 6 句搬进了语言文件（ADR 0213 第十八轮，`core.regfile.error.*`，`read_file_with`、`parse_with`）：英文系统下坏的 .reg 报英文，中文和以前一字不差。新一组底座第一轮修了 Codex T-290 挑出的三处（ADR 0249「后来」：先删再清「正在删」、按名字找的前后看 `GONE`；带 FILE_DELETE_ON_CLOSE 的关了等别的打开；照 POSIX 删记在文件上）：整卷 1876 / 1937、按调用 60 / 69，share_all_delete_on_close 对了。第二轮见下一条。
     主线轮搬了运行日志的最后一行和开头的启动记录（ADR 0213 第十五、十六轮）：英文系统下标签和设置那一行都是英文，中文和以前一字不差；两头的框「==== Keainie 启动记录 ====」「==== 下面是程序的输出 ====」不翻，诊断按它们找，新旧日志都认得。主线轮做了注册表预览（ADR 0213 第十七轮）：提醒先按类别去重（`regfile::Risk`，十四类），再搬 30 个键，英文里没有中文了；下一个主线轮搬 regfile 读文件出错的那几句。这一组的主线轮做完了，下一轮回到底座（上面「下一组底座」第一轮）。
     三角形怎么跑：`mkdir -p tri && cp triangle.exe tri/ && ln -s ~/.keainie/components/keainie-dxmt-v0.81-k1/x86_64-windows/{d3d11,dxgi,winemetal}.dll tri/`，
@@ -756,6 +758,9 @@
 - 2026-12-14（fail-fast 轮）：`check.sh` 加一步 ADR 目录每行三列（27 行漏了状态，补上了）；量底座时几个参数别放进一个变量（zsh 不按空格拆，子进程收到一整个「int 7」，看着像 Rosetta 跳过了 `int 0x29`，白查了半天），出题程序的子进程碰到不认得的方式打 `unknown`。
 - 2026-12-14（替身第二批轮）：新脚本 `tools/base-round/keep-base.sh` 留底座时把替身也拷到旁边（替身在哪照编进 `libbase_host.dylib` 的 `OUT_DIR` 找）：这一轮拿旧底座比前后，两边查域名都成功，查下去是旧底座也用新编的替身；整轮里时间题抖了两次，单独跑 5 遍确认，照实写进困难地图，不靠重跑把它藏起来。经运行时 ntdll 启动的 `through_a_patched_ntdll_*` 测试以前没人给 `KEAINIE_BASE_PATCHED_NTDLL`、从来没自动跑过（新写的一道进提交队列时才在 k6 上失败），`round.sh` 现在每轮拿当时的运行时跑它们。
 - 2026-12-14（Sleep 轮）：改性能以前先写个 Mac 小程序比几种做法（空闲、占满各一组，连 CPU 一起量），选了再改底座，改前改后用 `keep-base.sh` 留的两份底座交替跑（before、after、before、after），机器上别的事同时影响两边，看得出来。
+- 2026-12-14（lnk 搬字轮）：`move.py` 也认完整路径，表里没有的说「表里没有」（手册里的命令写成完整路径，它说「没有要搬的了」，差点当成搬完了）。
+- **五轮复盘**（winpath 搬字、fail-fast、替身第二批、Sleep、lnk 搬字）：① 整卷 2022 → 2030 / 2090，按调用 60 → 62 / 71，运行时自己的 unix 库多装上 4 个（查域名、加密连接、打印、手柄），`Sleep(1)` 占满时 1.6 → 1.1 毫秒；小游戏、开窗口、三角形、管道、真程序不变。
+  ② 慢在三处：整轮检查抖（时间题、clippy 新写法、脚本里 `$变量` 接中文）一轮要跑两三遍；提交队列跑的 `check.sh` 和整轮检查给的运行时不一样，握手那道测试进队列才失败；拿旧底座比前后时用的是新替身，白查一阵。③ 改了：`keep-base.sh` 连替身一起留；`round.sh` 每轮跑经运行时 ntdll 的 7 道测试；时钟按格取整、`Sleep` 换不合并的定时器，整轮检查少抖；下一组先把等待的超时也换了，再做 `NtSetTimerResolution` 和键盘鼠标。
 
 ## 每轮规矩
 - 每轮开头先看上一次推送的 CI：`gh run list -b main -L 3`，ci、smoke 红的先修再干新活（顾问 2026-12-14：ci 红了 30 来个提交没人发现，ADR 0235「后来」）；没分到机器的由 `requeue.yml` 自动再排（ADR 0031「后来」），answers-probe 分支探题时的红不用管。

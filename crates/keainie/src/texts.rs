@@ -120,7 +120,7 @@ pub fn error_text(error: &anyhow::Error) -> String {
 }
 
 fn error_text_in(error: &anyhow::Error, texts: &Texts) -> String {
-    let (paths, drives) = (path_words(texts), drive_words(texts));
+    let (paths, drives, shortcuts) = (path_words(texts), drive_words(texts), shortcut_words(texts));
     let parts: Vec<String> = error
         .chain()
         .map(|e| {
@@ -128,6 +128,8 @@ fn error_text_in(error: &anyhow::Error, texts: &Texts) -> String {
                 known.say(&paths)
             } else if let Some(known) = e.downcast_ref::<keainie_core::winpath::WinpathError>() {
                 known.say(&drives)
+            } else if let Some(known) = e.downcast_ref::<keainie_core::lnk::LnkError>() {
+                known.say(&shortcuts)
             } else {
                 e.to_string()
             }
@@ -148,6 +150,17 @@ fn drive_words(texts: &Texts) -> keainie_core::winpath::Words {
         create_drive_failed: say("core.winpath.create_drive_failed"),
         reclaim_drive_failed: say("core.winpath.reclaim_drive_failed"),
         no_drive_letters: say("core.winpath.no_drive_letters"),
+    }
+}
+
+/// 从 `texts` 里取读快捷方式出错的字，键是 `core.lnk.*`（ADR 0213 第二十三轮）
+fn shortcut_words(texts: &Texts) -> keainie_core::lnk::Words {
+    let say = |key: &str| texts.template(key).unwrap_or(key).to_string();
+    keainie_core::lnk::Words {
+        read_failed: say("core.lnk.read_failed"),
+        unexpected_size: say("core.lnk.unexpected_size"),
+        too_large: say("core.lnk.too_large"),
+        invalid: say("core.lnk.invalid"),
     }
 }
 
@@ -1044,6 +1057,39 @@ mod tests {
         assert!(english.contains("No such file or directory"), "{english} / {reason}");
         assert_eq!(error_text_in(&error, &texts("zh-Hans")), format!("{error:#}"));
         std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn shortcut_errors_in_both_languages() {
+        // 读快捷方式出错的话（ADR 0213 第二十三轮）：中文和 keainie_core 里的原文一字不差；英文里没有中文，占位符一样
+        use keainie_core::lnk::Words;
+        let texts = |language: &str| Texts::make(bundled(), BTreeMap::new(), &[language.to_string()]);
+        assert_eq!(shortcut_words(&texts("zh-Hans")), Words::default());
+        let (zh, en) = (Words::default(), shortcut_words(&texts("en")));
+        for (zh, en) in [
+            (&zh.read_failed, &en.read_failed),
+            (&zh.unexpected_size, &en.unexpected_size),
+            (&zh.too_large, &en.too_large),
+            (&zh.invalid, &en.invalid),
+        ] {
+            assert!(
+                !en.chars().any(|c| ('\u{4e00}'..='\u{9fff}').contains(&c) || "，。：；（）、～".contains(c)),
+                "英文里还有中文：{en}"
+            );
+            assert!(!en.starts_with("core.lnk."), "英文里没有这个键：{en}");
+            for slot in ["%@", "%1$@", "%2$@"] {
+                assert_eq!(zh.matches(slot).count(), en.matches(slot).count(), "{zh} / {en}");
+            }
+        }
+        // 真走一遍：读一个不在的快捷方式，外面再套一层；英文换成英文、Mac 的原因照留，中文和 {:#} 一字不差
+        let missing = std::env::temp_dir().join(format!("keainie-no-such-{}.lnk", std::process::id()));
+        let error = keainie_core::lnk::read(&missing).unwrap_err().context("outer");
+        let english = error_text_in(&error, &texts("en"));
+        assert!(english.starts_with(&format!("outer: Can’t read {}: ", missing.display())), "{english}");
+        assert!(english.contains("No such file or directory"), "{english}");
+        assert_eq!(error_text_in(&error, &texts("zh-Hans")), format!("{error:#}"));
+        let bad = keainie_core::lnk::parse(b"not a link").unwrap_err();
+        assert_eq!(error_text_in(&bad, &texts("en")), "This file is either damaged or not a Windows shortcut");
     }
 
     /// 代码里 `tr!` 用到的键中文原文里都要有，搬过的文件里不能再写死中文

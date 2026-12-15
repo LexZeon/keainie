@@ -6,10 +6,76 @@
 //! 文件来自用户下载的东西，属于不可信的数据：每次读都检查边界，读不懂就报错，不会越界或者 panic。
 
 use std::io::Read;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-use anyhow::{bail, Context, Result};
+use anyhow::Result;
 use serde::Serialize;
+
+/// 读快捷方式出错时说的话（ADR 0213 第二十三轮）。keainie_core 拿不到语言文件：默认是中文原文，
+/// 命令行打印出错时取好用户语言的字，照 [`LnkError::say`] 说（`texts::error_text`）。`%@` 用 [`crate::runlog::fill`] 填
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Words {
+    pub read_failed: String,
+    pub unexpected_size: String,
+    pub too_large: String,
+    pub invalid: String,
+}
+
+impl Default for Words {
+    fn default() -> Self {
+        let owned = |s: &str| s.to_string();
+        Self {
+            read_failed: owned("读不了 %@"),
+            unexpected_size: owned("%1$@ 有 %2$@ 字节，不像快捷方式"),
+            too_large: owned("快捷方式超过 %@ 字节"),
+            invalid: owned("不是 Windows 快捷方式，或者文件损坏了"),
+        }
+    }
+}
+
+/// 读快捷方式的出错。[`read`]、[`parse`] 在别处被调用 140 处，一路传到打开文件、诊断：出错带类型，
+/// 打印的地方在出错链里找到它，再照用户的语言说（和 [`crate::winpath::WinpathError`] 一样，ADR 0260）
+#[derive(Debug)]
+pub enum LnkError {
+    /// 打不开、读不了；`source` 是 Mac 说的原因，出错链里跟在后面
+    Read { path: PathBuf, source: std::io::Error },
+    /// 文件比 [`MAX_SIZE`] 大
+    UnexpectedSize { path: PathBuf, len: u64 },
+    /// 内存里给的比 [`MAX_SIZE`] 大
+    TooLarge,
+    /// 不是快捷方式，或者坏了
+    Invalid,
+}
+
+impl LnkError {
+    /// 照 `words` 说这个出错（不带 Mac 说的原因）
+    pub fn say(&self, words: &Words) -> String {
+        use crate::runlog::fill;
+        match self {
+            Self::Read { path, .. } => fill(&words.read_failed, &[&path.display().to_string()]),
+            Self::UnexpectedSize { path, len } => {
+                fill(&words.unexpected_size, &[&path.display().to_string(), &len.to_string()])
+            }
+            Self::TooLarge => fill(&words.too_large, &[&MAX_SIZE.to_string()]),
+            Self::Invalid => words.invalid.clone(),
+        }
+    }
+}
+
+impl std::fmt::Display for LnkError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.say(&Words::default()))
+    }
+}
+
+impl std::error::Error for LnkError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Read { source, .. } => Some(source),
+            _ => None,
+        }
+    }
+}
 
 /// 快捷方式文件最大 1 MB（正常的只有几百字节）。
 const MAX_SIZE: u64 = 1 << 20;
@@ -42,22 +108,24 @@ pub struct Shortcut {
 }
 
 pub fn read(path: &Path) -> Result<Shortcut> {
-    let file = std::fs::File::open(path).with_context(|| format!("读不了 {}", path.display()))?;
-    let len = file.metadata()?.len();
+    let unreadable = |source| LnkError::Read { path: path.to_path_buf(), source };
+    let file = std::fs::File::open(path).map_err(unreadable)?;
+    // 查大小出错以前只有 Mac 的原因，现在和打不开一样说是哪个文件
+    let len = file.metadata().map_err(unreadable)?.len();
     if len > MAX_SIZE {
-        bail!("{} 有 {len} 字节，不像快捷方式", path.display());
+        return Err(LnkError::UnexpectedSize { path: path.to_path_buf(), len }.into());
     }
     // 即使读取时文件还在增长，也只多读一个字节来判断是否超限。
     let mut bytes = Vec::with_capacity(len as usize);
-    file.take(MAX_SIZE + 1).read_to_end(&mut bytes).with_context(|| format!("读不了 {}", path.display()))?;
+    file.take(MAX_SIZE + 1).read_to_end(&mut bytes).map_err(unreadable)?;
     parse(&bytes)
 }
 
 pub fn parse(data: &[u8]) -> Result<Shortcut> {
     if data.len() > MAX_SIZE as usize {
-        bail!("快捷方式超过 {MAX_SIZE} 字节");
+        return Err(LnkError::TooLarge.into());
     }
-    let bad = || anyhow::anyhow!("不是 Windows 快捷方式，或者文件损坏了");
+    let bad = || anyhow::Error::from(LnkError::Invalid);
     if data.len() < HEADER_SIZE || u32_at(data, 0) != Some(HEADER_SIZE as u32) || data[4..20] != LINK_CLSID {
         return Err(bad());
     }
@@ -325,6 +393,42 @@ mod tests {
                 let _ = parse(&m);
             }
         }
+    }
+
+    /// 快捷方式的 4 种出错都带类型、照给的字说（ADR 0213 第二十三轮、ADR 0260）：中文和以前一字不差，Mac 说的原因跟在出错链里
+    #[test]
+    fn shortcut_errors_have_a_type_and_follow_words() {
+        let root = std::env::temp_dir().join(format!("keainie-lnk-words-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let kind = |error: anyhow::Error| error.downcast::<LnkError>().unwrap();
+        // 读不了：不在的文件，原因跟在后面
+        let missing = root.join("missing.lnk");
+        let error = kind(read(&missing).unwrap_err());
+        assert_eq!(error.to_string(), format!("读不了 {}", missing.display()));
+        assert!(std::error::Error::source(&error).is_some());
+        // 太大：文件超过 1 MB
+        let big = root.join("big.lnk");
+        std::fs::write(&big, vec![0u8; MAX_SIZE as usize + 1]).unwrap();
+        let error = kind(read(&big).unwrap_err());
+        assert_eq!(error.to_string(), format!("{} 有 {} 字节，不像快捷方式", big.display(), MAX_SIZE + 1));
+        // 内存里的太大、坏的
+        let error = kind(parse(&vec![0u8; MAX_SIZE as usize + 1]).unwrap_err());
+        assert_eq!(error.to_string(), format!("快捷方式超过 {MAX_SIZE} 字节"));
+        let error = kind(parse(b"not a link").unwrap_err());
+        assert_eq!(error.to_string(), "不是 Windows 快捷方式，或者文件损坏了");
+        // 照给的字说：换了字就照新的说，路径、大小填在对的地方
+        let words = Words {
+            read_failed: "R %@".into(),
+            unexpected_size: "S %2$@ %1$@".into(),
+            too_large: "T %@".into(),
+            invalid: "I".into(),
+        };
+        assert_eq!(kind(read(&missing).unwrap_err()).say(&words), format!("R {}", missing.display()));
+        assert_eq!(kind(read(&big).unwrap_err()).say(&words), format!("S {} {}", MAX_SIZE + 1, big.display()));
+        assert_eq!(kind(parse(&vec![0u8; MAX_SIZE as usize + 1]).unwrap_err()).say(&words), format!("T {MAX_SIZE}"));
+        assert_eq!(kind(parse(b"x").unwrap_err()).say(&words), "I");
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

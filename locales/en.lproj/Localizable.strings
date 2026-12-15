@@ -1119,6 +1119,14 @@
 "core.winpath.reclaim_drive_failed" = "Can’t reclaim the drive mapping %@";
 /* %@ 为 folder.display()，保留 G:、Y: 和 dosdevices */
 "core.winpath.no_drive_letters" = "Every drive letter from G: through Y: in this environment points to a folder still in use, so Keainie can’t map %@. Remove unused drive links from the environment’s dosdevices folder or move the program into the environment.";
+/* %@ 为 path.display() */
+"core.lnk.read_failed" = "Can’t read %@";
+/* 1 为 path.display()，2 为元数据中的实际字节数 len，保留大小判断 */
+"core.lnk.unexpected_size" = "%1$@ is %2$@ bytes, unusually large for a shortcut";
+/* %@ 为 MAX_SIZE 的十进制字节数，读入后在 parse 复查 */
+"core.lnk.too_large" = "The shortcut exceeds %@ bytes";
+/* 无参数 */
+"core.lnk.invalid" = "This file is either damaged or not a Windows shortcut";
 /* %@ 为 log.display() */
 "cli.action.run.wait_failed" = "Couldn’t wait for the program to exit. Log file — %@";
 /* %@ 为按 {e:#} 预格式化的完整错误链 */
