@@ -45,6 +45,7 @@ const UPDATE_RECT: u32 = 0x77;
 const BEGIN_PAINT: u32 = 0x78;
 const END_PAINT: u32 = 0x79;
 const DEVICE_CAPS: u32 = 0x7a;
+const PEEK: u32 = 0x7b;
 const NOT_IMPLEMENTED: u32 = 0xC000_0002;
 
 const WS_OVERLAPPEDWINDOW: u64 = 0x00CF_0000;
@@ -58,12 +59,14 @@ const PARAMS: u64 = 0x77;
 static KEAINIE_WINDOW_RETURN: AtomicU64 = AtomicU64::new(0);
 static MESSAGE_STUB: AtomicU64 = AtomicU64::new(0);
 /// 窗口过程看到的：消息、回调带来的长度、窗口过程的地址
-static SEEN: [AtomicU32; 32] = [const { AtomicU32::new(0) }; 32];
-static LENGTHS: [AtomicU32; 32] = [const { AtomicU32::new(0) }; 32];
+static SEEN: [AtomicU32; 64] = [const { AtomicU32::new(0) }; 64];
+static LENGTHS: [AtomicU32; 64] = [const { AtomicU32::new(0) }; 64];
+/// 窗口过程收到的消息是给哪个窗口的
+static HWNDS: [AtomicU32; 64] = [const { AtomicU32::new(0) }; 64];
 /// 窗口过程看到的 wParam、lParam；WM_WINDOWPOSCHANGING、WM_WINDOWPOSCHANGED 的 lParam 记 WINDOWPOS 的标志，
 /// CHANGED 另记位置和大小
-static WPARAMS: [AtomicU64; 32] = [const { AtomicU64::new(0) }; 32];
-static LPARAMS: [AtomicU64; 32] = [const { AtomicU64::new(0) }; 32];
+static WPARAMS: [AtomicU64; 64] = [const { AtomicU64::new(0) }; 64];
+static LPARAMS: [AtomicU64; 64] = [const { AtomicU64::new(0) }; 64];
 static PLACED: [AtomicI64; 4] = [const { AtomicI64::new(0) }; 4];
 static COUNT: AtomicUsize = AtomicUsize::new(0);
 static FUNC: AtomicU64 = AtomicU64::new(0);
@@ -74,6 +77,9 @@ static CLASS: [AtomicU32; 20] = [const { AtomicU32::new(0) }; 20];
 /// 窗口过程改答什么：WM_NCCREATE、WM_CREATE（0 是照 DefWindowProc 答的）
 static NCCREATE_ANSWER: AtomicI64 = AtomicI64::new(0);
 static CREATE_ANSWER: AtomicI64 = AtomicI64::new(0);
+/// WM_QUERYENDSESSION 改答什么（ADR 0279）；`QUERY_WINDOW` 不是 0 时只有那个窗口改答
+static QUERY_ANSWER: AtomicI64 = AtomicI64::new(0);
+static QUERY_WINDOW: AtomicU32 = AtomicU32::new(0);
 /// 不带数据的消息，结果放这里带回去
 static RESULT: AtomicI64 = AtomicI64::new(0);
 
@@ -122,6 +128,7 @@ extern "win64" fn keainie_window_procedure(params: *mut u8, length: u32, out: *m
         if n < SEEN.len() {
             SEEN[n].store(message, Ordering::Relaxed);
             LENGTHS[n].store(length, Ordering::Relaxed);
+            HWNDS[n].store(hwnd as u32, Ordering::Relaxed);
         }
         FUNC.store(func, Ordering::Relaxed);
         let packed = length as usize > wine::WIN_PROC_PARAMS;
@@ -172,6 +179,12 @@ extern "win64" fn keainie_window_procedure(params: *mut u8, length: u32, out: *m
         let instead = match message {
             WM_NCCREATE => NCCREATE_ANSWER.load(Ordering::Relaxed),
             WM_CREATE => CREATE_ANSWER.load(Ordering::Relaxed),
+            base_nt::session::WM_QUERYENDSESSION
+                if matches!(QUERY_WINDOW.load(Ordering::Relaxed), 0)
+                    || QUERY_WINDOW.load(Ordering::Relaxed) == hwnd as u32 =>
+            {
+                QUERY_ANSWER.load(Ordering::Relaxed)
+            }
             _ => 0,
         };
         if instead == ANSWER_ZERO {
@@ -265,6 +278,7 @@ fn names() -> std::collections::BTreeMap<u32, String> {
         (BEGIN_PAINT, "NtUserBeginPaint"),
         (END_PAINT, "NtUserEndPaint"),
         (DEVICE_CAPS, "NtGdiGetDeviceCaps"),
+        (PEEK, "NtUserPeekMessage"),
     ]
     .into_iter()
     .map(|(n, s)| (n, s.to_string()))
@@ -407,6 +421,21 @@ impl Probe {
             .collect()
     }
 
+    /// 窗口过程看到的：哪个窗口、消息、wParam、lParam
+    fn messages_to(&self) -> Vec<(u32, u32, u64, u64)> {
+        let n = COUNT.load(Ordering::Relaxed).min(SEEN.len());
+        (0..n)
+            .map(|i| {
+                (
+                    HWNDS[i].load(Ordering::Relaxed),
+                    SEEN[i].load(Ordering::Relaxed),
+                    WPARAMS[i].load(Ordering::Relaxed),
+                    LPARAMS[i].load(Ordering::Relaxed),
+                )
+            })
+            .collect()
+    }
+
     fn seen(&self) -> Vec<(u32, u32)> {
         let n = COUNT.load(Ordering::Relaxed).min(SEEN.len());
         (0..n).map(|i| (SEEN[i].load(Ordering::Relaxed), LENGTHS[i].load(Ordering::Relaxed))).collect()
@@ -432,11 +461,32 @@ impl Probe {
     fn hwnd(&self, hwnd: u32, code: u32) -> u32 {
         self.ask(HWND, &[u64::from(hwnd), u64::from(code)])
     }
+
+    /// 结束会话（ADR 0279）：在另一条线程上叫 `end_session`，这条线程一直 PeekMessage（系统给的事在取消息时做），到它答了为止
+    fn end_session(&self, reason: base_nt::session::Reason) -> Option<bool> {
+        COUNT.store(0, Ordering::Relaxed);
+        let calls = self.calls.clone();
+        let session = std::thread::spawn(move || calls.end_session(reason));
+        let _in = self.nt.enter();
+        let thread = Thread::new(&self.process).unwrap();
+        type Call = extern "win64" fn(u64, u64, u64, u64, u64) -> u64;
+        // 安全：入口是和 ntdll.dll 一样的那段
+        let peek: Call = unsafe { std::mem::transmute(stubs(&[PEEK])[0]) };
+        let mut msg = [0u64; 6];
+        while !session.is_finished() {
+            // PM_REMOVE
+            thread.windows(|| peek(msg.as_mut_ptr() as u64, 0, 0, 0, 1));
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        session.join().unwrap()
+    }
 }
 
 fn reset_answers() {
     NCCREATE_ANSWER.store(0, Ordering::Relaxed);
     CREATE_ANSWER.store(0, Ordering::Relaxed);
+    QUERY_ANSWER.store(0, Ordering::Relaxed);
+    QUERY_WINDOW.store(0, Ordering::Relaxed);
 }
 
 fn read_text(slots: &[AtomicU32]) -> String {
@@ -1000,4 +1050,92 @@ fn raw_input_registration_follows_windows() {
     let mut n = 0u32;
     assert_eq!(probe.ask(RAW_DEVICES, &[0, &raw mut n as u64, 15]), u32::MAX, "raw_devices_bad_size");
     assert_eq!((n, probe.last_error()), (0, 87));
+}
+
+/// 文档「WM_QUERYENDSESSION」「WM_ENDSESSION」（ADR 0279）：DefWindowProc 对 WM_QUERYENDSESSION 答 TRUE，WM_ENDSESSION 答 0。
+/// 结束会话照真 Windows 2022、2025 的 `EndSession/*`：看得见的 p 先建、看不见的 q 后建（q 在上面），照 Z 序先问 q 再问 p（lParam 是原因）；
+/// 都答应了照同样的次序发 WM_ENDSESSION(TRUE)，只关这个程序的再一个个发 WM_CLOSE（DefWindowProc 销毁窗口）；
+/// p 不答应时两个都发 WM_ENDSESSION(FALSE)，窗口都还在；注销的不发 WM_CLOSE
+#[test]
+fn ending_the_session_asks_the_windows_first() {
+    use base_nt::session::{Reason, ENDSESSION_CLOSEAPP, ENDSESSION_LOGOFF, WM_ENDSESSION, WM_QUERYENDSESSION};
+    use base_nt::window::WM_CLOSE;
+    let _serial = one_at_a_time();
+    reset_answers();
+    let probe = Probe::new();
+    let def = |hwnd: u32, message: u32, wparam: u64, lparam: u64| {
+        let kind = u64::from(wine::MESSAGE_CALL_DEF_WINDOW_PROC);
+        probe.ask(MESSAGE, &[u64::from(hwnd), u64::from(message), wparam, lparam, 0, kind, 0])
+    };
+    let windows = || {
+        const WS_VISIBLE: u64 = 0x1000_0000;
+        let p = probe.create(WS_OVERLAPPEDWINDOW | WS_VISIBLE, [60, 60, 240, 160], 0);
+        let q = probe.create(WS_OVERLAPPEDWINDOW, [80, 80, 240, 160], 0);
+        assert!(p != 0 && q != 0);
+        (p, q)
+    };
+    let (p, q) = windows();
+    assert_eq!(def(p, WM_QUERYENDSESSION, 0, u64::from(ENDSESSION_CLOSEAPP)), 1);
+    assert_eq!(def(p, WM_QUERYENDSESSION, 0, u64::from(ENDSESSION_LOGOFF)), 1);
+    assert_eq!(def(p, WM_ENDSESSION, 1, u64::from(ENDSESSION_CLOSEAPP)), 0);
+    let session = |m: &(u32, u32, u64, u64)| [WM_QUERYENDSESSION, WM_ENDSESSION, WM_CLOSE].contains(&m.1);
+    let alive = |hwnd: u32| probe.hwnd(hwnd, wine::CALL_HWND_IS_WINDOW) != 0;
+
+    // p 不答应：问到 p 为止，两个都收到 WM_ENDSESSION(FALSE)，都还在
+    QUERY_ANSWER.store(ANSWER_ZERO, Ordering::Relaxed);
+    QUERY_WINDOW.store(p, Ordering::Relaxed);
+    assert_eq!(probe.end_session(Reason::Quit), Some(false));
+    let close = u64::from(ENDSESSION_CLOSEAPP);
+    let asked: Vec<_> = probe.messages_to().into_iter().filter(session).collect();
+    assert_eq!(
+        asked,
+        [
+            (q, WM_QUERYENDSESSION, 0, close),
+            (p, WM_QUERYENDSESSION, 0, close),
+            (q, WM_ENDSESSION, 0, close),
+            (p, WM_ENDSESSION, 0, close)
+        ]
+    );
+    assert!(alive(p) && alive(q));
+
+    // 注销、p 不答应：lParam 是 ENDSESSION_LOGOFF
+    assert_eq!(probe.end_session(Reason::LogOut), Some(false));
+    let logoff = u64::from(ENDSESSION_LOGOFF);
+    let asked: Vec<_> = probe.messages_to().into_iter().filter(session).map(|m| (m.1, m.2, m.3)).collect();
+    assert_eq!(
+        asked,
+        [
+            (WM_QUERYENDSESSION, 0, logoff),
+            (WM_QUERYENDSESSION, 0, logoff),
+            (WM_ENDSESSION, 0, logoff),
+            (WM_ENDSESSION, 0, logoff)
+        ]
+    );
+
+    // 都答应、只关这个程序：WM_ENDSESSION(TRUE) 以后一个个发 WM_CLOSE，DefWindowProc 把两个都销毁了
+    reset_answers();
+    assert_eq!(probe.end_session(Reason::Quit), Some(true));
+    let asked: Vec<_> = probe.messages_to().into_iter().filter(session).collect();
+    assert_eq!(
+        asked,
+        [
+            (q, WM_QUERYENDSESSION, 0, close),
+            (p, WM_QUERYENDSESSION, 0, close),
+            (q, WM_ENDSESSION, 1, close),
+            (p, WM_ENDSESSION, 1, close),
+            (q, WM_CLOSE, 0, 0),
+            (p, WM_CLOSE, 0, 0)
+        ]
+    );
+    assert!(!alive(p) && !alive(q));
+
+    // 都答应、注销：不发 WM_CLOSE，窗口还在（底座接着结束进程）
+    let (p, q) = windows();
+    assert_eq!(probe.end_session(Reason::LogOut), Some(true));
+    let asked: Vec<_> = probe.messages_to().into_iter().filter(session).map(|m| (m.0, m.1, m.2)).collect();
+    assert_eq!(
+        asked,
+        [(q, WM_QUERYENDSESSION, 0), (p, WM_QUERYENDSESSION, 0), (q, WM_ENDSESSION, 1), (p, WM_ENDSESSION, 1)]
+    );
+    assert!(alive(p) && alive(q));
 }

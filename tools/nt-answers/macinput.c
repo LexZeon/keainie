@@ -4,16 +4,26 @@
 // 打出的和 macinput/expected.tsv 比（macinput.sh）。期望的消息照 ADR 0271 里真 Windows 答过的规矩写：
 // Mac 的键按美式键盘的同一个位置换成虚拟键、扫描码，Option 当 Alt。
 // 普通窗口：底座在顶层窗口显示时建 Mac 那一半（ADR 0275；以前只给 D3D 的建，这里要建 D3D11 交换链）。
-// 3 秒用计时器等（SetTimer、GetMessage，ADR 0273）。脚本最后点关闭按钮（ADR 0276）：收到 WM_SYSCOMMAND(SC_CLOSE)、WM_CLOSE，
-// 交给 DefWindowProc 关掉窗口，WM_DESTROY 时 PostQuitMessage 结束等待。
+// 最多等 10 秒（SetTimer、GetMessage，ADR 0273）。脚本最后点关闭按钮（ADR 0276）：收到 WM_SYSCOMMAND(SC_CLOSE)、WM_CLOSE，
+// 程序不关；再按两次 Cmd-Q（ADR 0279）：第一次 WM_QUERYENDSESSION 答 FALSE，收到 WM_ENDSESSION(FALSE)，接着跑；
+// 第二次答 TRUE，收到 WM_ENDSESSION(TRUE)、再收到 WM_CLOSE（真 Windows 关一个程序时这样），这次交给 DefWindowProc 关掉，
+// WM_DESTROY 时 PostQuitMessage，程序自己退、退出码 0。线程看到的几个键和光标在第一次问的时候打。
 //
 // 编译（mingw-w64）：x86_64-w64-mingw32-gcc -O2 -Wall -Wextra -o macinput.exe macinput.c -luser32
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <stdio.h>
 
-static int seen;
+static int seen, queries, closes;
 static POINT origin;
+
+static void state(void) {
+    POINT at;
+    GetCursorPos(&at);
+    printf("MacInput/state\tshift=%04x menu=%04x a=%04x cursor=%ld,%ld\n", (unsigned short)GetKeyState(VK_SHIFT),
+           (unsigned short)GetKeyState(VK_MENU), (unsigned short)GetKeyState('A'), at.x - origin.x, at.y - origin.y);
+    fflush(stdout);
+}
 
 static void say(const char *what, const char *format, ...) {
     char text[128];
@@ -51,8 +61,19 @@ static LRESULT CALLBACK proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lpar
         say("command", "%04x", (unsigned)(wparam & 0xfff0));
         break;
     case WM_CLOSE:
+        // 点关闭按钮那一次不交给 DefWindowProc：窗口留着，后面按 Cmd-Q；结束会话发来的那一次照默认的关
         say("close", "%s", "ok");
+        if (++closes == 1)
+            return 0;
         break;
+    case WM_QUERYENDSESSION:
+        if (queries == 0)
+            state();
+        say("query", "%08lx", (unsigned long)lparam);
+        return ++queries > 1;
+    case WM_ENDSESSION:
+        say("endsession", "%u:%08lx", (unsigned)wparam, (unsigned long)lparam);
+        return 0;
     case WM_DESTROY:
         say("destroy", "%s", "ok");
         PostQuitMessage(0);
@@ -97,21 +118,18 @@ int main(void) {
     ClientToScreen(hwnd, &origin);
     printf("MacInput/origin\t%ld,%ld\n", origin.x, origin.y);
     fflush(stdout);
-    // 造的事件 3 秒内放完（macinput/script.txt）
-    SetTimer(hwnd, 1, 3000, NULL);
+    // 第二次 Cmd-Q 以后关窗口、结束等待（macinput/script.txt）；10 秒还没结束算没做成，期望里没有 timeout 那一行
+    SetTimer(hwnd, 1, 10000, NULL);
     MSG msg;
     while (GetMessageW(&msg, NULL, 0, 0) > 0) {
         if (msg.message == WM_TIMER && msg.hwnd == hwnd && msg.wParam == 1) {
+            printf("MacInput/timeout\tok\n");
             break;
         }
         TranslateMessage(&msg);
         DispatchMessageW(&msg);
     }
     KillTimer(hwnd, 1);
-    POINT at;
-    GetCursorPos(&at);
-    printf("MacInput/state\tshift=%04x menu=%04x a=%04x cursor=%ld,%ld\n", (unsigned short)GetKeyState(VK_SHIFT),
-           (unsigned short)GetKeyState(VK_MENU), (unsigned short)GetKeyState('A'), at.x - origin.x, at.y - origin.y);
     printf("END\tok\n");
     fflush(stdout);
     DestroyWindow(hwnd);

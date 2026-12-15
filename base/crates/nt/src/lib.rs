@@ -37,6 +37,7 @@ pub mod registry;
 pub mod resolution;
 pub mod section;
 pub mod seed;
+pub mod session;
 pub mod share;
 pub mod space;
 pub mod start;

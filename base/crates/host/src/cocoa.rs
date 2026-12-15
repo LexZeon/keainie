@@ -272,6 +272,86 @@ extern "C" fn should_close_window(window: Id, _selector: Id, _sender: Id) -> boo
     false
 }
 
+/// 我们的应用委托 `KeainieApplicationDelegate`（ADR 0279），头一回要时建一个，一直留着（`setDelegate:` 不持有它）：
+/// `applicationShouldTerminate:`：Cmd-Q（[`take_event`]）、Dock 的「退出」、注销、重启、关机都问它（AppKit 文档「NSApplicationDelegate」）。
+/// 交给输入线程（[`crate::mac_input::MacInput::Quit`]），照 Windows 结束会话的规矩先问程序，程序答应了底座自己结束进程。
+/// 只是退出这个程序的答 NSTerminateCancel，不让 AppKit 自己退；注销、重启、关机答 NSTerminateLater，Mac 等回话，
+/// 程序不答应时 [`reply_terminate`] 说不（答应了进程就结束了，不用回话）。
+/// 原因照 Wine 的 Mac 驱动看的那个：当前 Apple 事件的 `kAEQuitReason` 属性（`AERegistry.h`），没有就是只退出这个程序
+///
+/// 建不了答 None
+///
+/// 安全：在主线程上
+unsafe fn application_delegate(runtime: &Runtime) -> Option<Id> {
+    static DELEGATE: OnceLock<usize> = OnceLock::new();
+    let delegate = *DELEGATE.get_or_init(|| {
+        let ours = (runtime.allocate_class)(class(runtime, c"NSObject"), c"KeainieApplicationDelegate".as_ptr(), 0);
+        if ours.is_null() {
+            return 0;
+        }
+        // NSApplicationTerminateReply 是 NSUInteger（Q）
+        let should_terminate: extern "C" fn(Id, Id, Id) -> u64 = should_terminate;
+        (runtime.add_method)(
+            ours,
+            sel(runtime, c"applicationShouldTerminate:"),
+            should_terminate as *const c_void,
+            c"Q@:@".as_ptr(),
+        );
+        (runtime.register_class)(ours);
+        object(runtime, object(runtime, ours, c"alloc"), c"init") as usize
+    });
+    (delegate != 0).then_some(delegate as Id)
+}
+
+/// `applicationShouldTerminate:`（[`application_delegate`]）
+extern "C" fn should_terminate(_delegate: Id, _selector: Id, _application: Id) -> u64 {
+    use base_nt::session::Reason;
+    // `NSApplication.h` 的 NSApplicationTerminateReply
+    const CANCEL: u64 = 0;
+    const LATER: u64 = 2;
+    // 安全：AppKit 在主线程上叫
+    let code = runtime().map_or(0, |runtime| unsafe { quit_reason(runtime) });
+    let reason = Reason::from_code(code);
+    crate::mac_input::deliver(crate::mac_input::MacInput::Quit { reason });
+    if reason == Reason::Quit {
+        CANCEL
+    } else {
+        LATER
+    }
+}
+
+/// 为什么要退出：当前 Apple 事件（`NSAppleEventManager`）的 `kAEQuitReason`（'why?'）属性的值，没有答 0
+///
+/// 安全：在主线程上
+unsafe fn quit_reason(runtime: &Runtime) -> u32 {
+    const QUIT_REASON: u32 = u32::from_be_bytes(*b"why?");
+    let manager = object(runtime, class(runtime, c"NSAppleEventManager"), c"sharedAppleEventManager");
+    let event = if manager.is_null() { std::ptr::null_mut() } else { object(runtime, manager, c"currentAppleEvent") };
+    if event.is_null() {
+        return 0;
+    }
+    let reason = send::<extern "C" fn(Id, Id, u32) -> Id>(runtime)(
+        event,
+        sel(runtime, c"attributeDescriptorForKeyword:"),
+        QUIT_REASON,
+    );
+    if reason.is_null() {
+        return 0;
+    }
+    send::<extern "C" fn(Id, Id) -> u32>(runtime)(reason, sel(runtime, c"enumCodeValue"))
+}
+
+/// 注销、重启、关机时程序不答应结束（ADR 0279，[`application_delegate`]）：告诉 AppKit 不退了
+pub fn reply_terminate(agree: bool) {
+    on_main(move |runtime| {
+        // 安全：在主线程上；方法照 `NSApplication.h`
+        unsafe {
+            let application = object(runtime, class(runtime, c"NSApplication"), c"sharedApplication");
+            with_bool(runtime, application, c"replyToApplicationShouldTerminate:", agree);
+        }
+    });
+}
+
 /// 不开 Mac 窗口（环境变量 `KEAINIE_BASE_HEADLESS` 有值时，ADR 0275）：窗口照样建、照样收发消息，只是没有 Mac 那一半，
 /// 和 Wine 的 null 显示驱动一个意思。跑答题程序时用：几十扇窗口不往屏幕上弹、不抢前台，答案也不跟着有没有人在用这台 Mac 变
 pub fn headless() -> bool {
@@ -804,6 +884,9 @@ struct Point {
     y: f64,
 }
 
+/// `kVK_ANSI_Q`（`Events.h`）：和 Command 一起是退出
+const QUIT_KEY: u16 = 0x0C;
+
 /// `NSEvent.h` 的 NSEventType
 mod event_type {
     pub const LEFT_DOWN: u64 = 1;
@@ -828,6 +911,9 @@ fn pump() {
     unsafe {
         let outer = object(runtime, class(runtime, c"NSAutoreleasePool"), c"new");
         let application = object(runtime, class(runtime, c"NSApplication"), c"sharedApplication");
+        if let Some(delegate) = application_delegate(runtime) {
+            with_object(runtime, application, c"setDelegate:", delegate);
+        }
         let until = object(runtime, class(runtime, c"NSDate"), c"distantFuture");
         // NSDefaultRunLoopMode（Foundation 导出的 NSString 常量）
         let mode = libc::dlsym(libc::RTLD_DEFAULT, c"NSDefaultRunLoopMode".as_ptr()).cast::<Id>();
@@ -902,7 +988,14 @@ unsafe fn take_event(runtime: &Runtime, event: Id) -> bool {
     let kind = unsigned(c"type");
     match kind {
         KEY_DOWN | KEY_UP => {
-            if Modifiers::command(unsigned(c"modifierFlags")) {
+            let flags = unsigned(c"modifierFlags");
+            // Cmd-Q 退出（ADR 0279）：没有菜单，自己叫 `terminate:`，和 Dock 的「退出」一样问应用委托
+            if kind == KEY_DOWN && Modifiers::only_command(flags) && key_code() == QUIT_KEY {
+                let application = object(runtime, class(runtime, c"NSApplication"), c"sharedApplication");
+                with_object(runtime, application, c"terminate:", std::ptr::null_mut());
+                return false;
+            }
+            if Modifiers::command(flags) {
                 return true;
             }
             deliver(MacInput::Key { code: key_code(), up: kind == KEY_UP });
@@ -1020,7 +1113,7 @@ unsafe fn read_picture(runtime: &Runtime, picture: usize, x: usize, y: usize) ->
 /// 测试用（ADR 0272）：环境变量 `KEAINIE_BASE_FAKE_INPUT` 给一个文件，头一个窗口摆出来以后照它一行行造事件，放进 AppKit 的事件队列，
 /// 和真的键盘鼠标走同一条路（[`pump`]、[`take_event`]、输入线程），不碰真的光标和别的程序。每行一件：
 /// - `wait <毫秒>`
-/// - `key <Mac 键码，十六进制> down|up`；`flags <Mac 键码> <修饰键位，十六进制>`（修饰键变了，flagsChanged）
+/// - `key <Mac 键码，十六进制> down|up [修饰键位，十六进制]`；`flags <Mac 键码> <修饰键位，十六进制>`（修饰键变了，flagsChanged）
 /// - `move <x> <y>`；`left|right|middle down|up <x> <y>`（Windows 屏幕坐标）
 /// - `wheel <行数>`
 /// - `picture <x> <y>`：头一个窗口的画面上（客户区坐标）那个像素是什么颜色，打一行 `MacInput/picture\t<x>,<y>=<RRGGBB>`（ADR 0277）
@@ -1127,6 +1220,19 @@ unsafe fn post_fake_event(runtime: &Runtime, words: &[String]) {
         ["key", code, state] => {
             let Some(code) = hex(code) else { return };
             std::mem::transmute::<*mut c_void, KeyboardEvent>(keyboard)(std::ptr::null(), code as u16, *state == "down")
+        }
+        ["key", code, state, flags] => {
+            // 带着修饰键按（Cmd-Q 这样的快捷键，ADR 0279）
+            let (Some(code), Some(flags)) = (hex(code), hex(flags)) else { return };
+            let event = std::mem::transmute::<*mut c_void, KeyboardEvent>(keyboard)(
+                std::ptr::null(),
+                code as u16,
+                *state == "down",
+            );
+            if !event.is_null() {
+                std::mem::transmute::<*mut c_void, SetFlags>(set_flags)(event, flags);
+            }
+            event
         }
         ["flags", code, flags] => {
             let (Some(code), Some(flags)) = (hex(code), hex(flags)) else { return };

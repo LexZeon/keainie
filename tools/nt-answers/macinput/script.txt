@@ -39,3 +39,14 @@ picture 5 5
 picture 20 20
 picture 70 20
 close
+wait 200
+flags 37 100000
+key 0c down 100000
+key 0c up 100000
+flags 37 0
+wait 500
+flags 37 100000
+key 0c down 100000
+key 0c up 100000
+flags 37 0
+wait 3000

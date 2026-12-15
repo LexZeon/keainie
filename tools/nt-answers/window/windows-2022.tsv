@@ -357,6 +357,7 @@ Window/paint_hidden	85 14 0f(dc=3 erase=0 0,0,200,100) update=0 0,0,0,0 hidden_p
 Window/paint_default	0f 14 update=0 0,0,0,0
 Window/paint_dpi	window=96 system=96 aware=0 logpixels=96,96
 Window/paint_erase_later	14 0f(dc=3 erase=1 0,0,200,100) 0f(dc=3 erase=1 0,0,200,100) 0f(dc=3 erase=1 0,0,200,100) 14 0f(dc=3 erase=0 0,0,200,100) 0f(dc=3 erase=0 0,0,200,100)
+Window/endsession_default	query=1,1,1,1 send=1 end=0 window=1 seen=11 16
 END	ok
 Window/create_detail	0024 0081 0083 0001
 Window/show_detail	0018[1 0] 0046[after=w 0,0 0x0 flags=0043] 0046[after=w 0,0 0x0 flags=0003] 001c[1 thread=1] 0086[1 0] 007f[2 dpi=0] 007f[0 dpi=0] 007f[1 dpi=0] 0006[1 other=0] 0281[1 C000000F] 0282[2 0] 0007[0] 0085[1] 0014[dc=3] 0047[after=w 100,100 320x240 flags=10001843] 0005 0003[108,131]

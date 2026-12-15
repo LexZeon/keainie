@@ -357,6 +357,7 @@ static void where(const char *name)
 #include "w_destroy.h"
 #include "w_close.h"
 #include "w_paint.h"
+#include "w_endsession.h"
 
 static DWORD WINAPI watchdog(void *p)
 {
@@ -476,6 +477,8 @@ int main(void)
     probe_close();
     /* 要画的地方和 WM_PAINT（w_paint.h，ADR 0277） */
     probe_paint();
+    /* 结束会话那两条消息交给 DefWindowProc（w_endsession.h，ADR 0279） */
+    probe_endsession();
     printf("END\tok\n");
     return 0;
 }

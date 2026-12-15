@@ -383,6 +383,19 @@ impl Windows {
         self.listed(|w| w.parent == 0 && w.thread == thread)
     }
 
+    /// 有顶层窗口的线程，照它们最上面那个顶层窗口的 Z 序从上往下（结束会话一条条问，ADR 0279）
+    pub fn top_level_threads(&self) -> Vec<u64> {
+        let mut threads: Vec<u64> = Vec::new();
+        for hwnd in self.listed(|w| w.parent == 0) {
+            if let Some(thread) = self.with(u64::from(hwnd), |w| w.thread) {
+                if !threads.contains(&thread) {
+                    threads.push(thread);
+                }
+            }
+        }
+        threads
+    }
+
     /// 照 `keep` 挑出来的窗口，按 Z 序从上往下（子窗口也有 Z 值：建的时候给的，后建的在上面）
     fn listed(&self, keep: impl Fn(&Window) -> bool) -> Vec<u32> {
         let slots = self.slots.lock().unwrap_or_else(std::sync::PoisonError::into_inner);

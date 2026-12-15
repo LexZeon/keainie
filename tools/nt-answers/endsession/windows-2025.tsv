@@ -1,0 +1,5 @@
+EndSession/agree	start=0 register=0 app=5 shutdown=0 cancelled=0 seconds=0 exit=5 killed=0 ready q:query(1) p:query(1) q:end(1,1) p:end(1,1) q:10 q:02 q:82 p:10 p:02 p:82 loop(0,3)
+EndSession/refuse	start=0 register=0 app=5 shutdown=351 cancelled=0 seconds=0 exit=99 killed=1 ready q:query(1) p:query(1) q:end(0,1) p:end(0,1)
+EndSession/refuse_force	start=0 register=0 app=5 shutdown=0 cancelled=0 seconds=0 exit=5 killed=0 ready q:query(1) p:query(1) q:end(1,1) p:end(1,1) q:10 q:02 q:82 p:10 p:02 p:82 loop(0,3)
+EndSession/stay	start=0 register=0 app=5 shutdown=351 cancelled=0 seconds=30 exit=99 killed=1 ready q:query(1) p:query(1) q:end(1,1) p:end(1,1) q:10 p:10
+EndSession/stay_force	start=0 register=0 app=5 shutdown=0 cancelled=0 seconds=30 exit=0 killed=0 ready q:query(1) p:query(1) q:end(1,1) p:end(1,1) q:10 p:10

@@ -153,3 +153,5 @@ T-249 到 T-288 是 2026-12-14 照桥上的 `Claude说.md` 补登记的（有一
 | T-293 | 2026-12-14 13:35 | C-078 | 第三类 | 审 ADR 0251 的提交：`winmeta.rs`（指纹、冻住的时间、存记录时临时加写权限、列名字）和 `files.rs`、`nt/src/file.rs` 设基本信息那几段 | 待做 | |
 | T-294 | 2026-12-14 13:35 | C-078 | 第四类 | 第五十四批题稿：属性的后续（`q_basic2.h`）：写过以后的存档位、清空和换新带属性、文件夹只读、经 kernel32 的对照、第 34、68 类读回 | 待做 | |
 | T-295 | 2026-12-14 14:40 | C-080 | 第三类 | 第五十六批题稿（硬链接第二批）：经 y 设删除能不能取消 x 的、两个名字都设删除、第 9 类放不下和权限、文件夹和盘根的名字、第 72 类 FileLinkInformationEx 的 Flags；前缀 `NtSetInformationFile/link2_`、`NtQueryInformationFile/name_` | 收回 | Codex 暂停，Claude 自己出了第五十六批（ADR 0256，`q_hardlink2.h`） |
+| T-296 | 2026-12-14 17:51 | C-082 | 第二类 | 第五十七批题稿：fail-fast（`q_fastfail.h`，子进程 `__fastfail`、RaiseFailFastException 的退出码，异常处理叫不叫） | 收回 | Codex 暂停，Claude 自己出了（ADR 0265） |
+| T-297 | 2026-12-14 23:20 | C-083 | 第二类 | 题稿：内存 DC 和 BitBlt（`w_memdc.h`，接在窗口题 w_endsession.h 后面）：CreateCompatibleDC、CreateCompatibleBitmap、SelectObject 换下来的、往内存 DC 里画、BitBlt 到窗口、GetPixel 读回、CreateSolidBrush、GetObject 位图、删的时候答什么 | 待做 | |

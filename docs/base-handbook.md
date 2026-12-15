@@ -532,15 +532,20 @@
     `DXMT_SHADER_CACHE_PATH=<环境>/shader-cache/`，头一次把环境里有的程序在旧位置攒下的库用 macOS 自带的 SQLite 只读读出来并进新库
     （`-wal` 里没归并的也算上，只拷主文件会丢），核对过才换位置，旧的不动；Metal 自己的缓存（`com.apple.metal`，DXMT 用没公开的函数放的）不动。
     在自己的探针环境 k7probe 里用真 DXMT 跑三角形：复制了 1 个程序 2 条，DXMT 在新文件夹里开了库、全中。底座分数不变（这一轮没动底座）。
-    **下一轮：新一组底座第一轮，Cmd-Q 和 Dock 的「退出」照真 Windows**（顾问第 2 条）：先出题问注销时 WM_QUERYENDSESSION、WM_ENDSESSION
-    的次序、参数、程序答 FALSE 时怎样、超时；Mac 那边 `applicationShouldTerminate:` 先问程序，程序拖着不退也保证进程最后结束。
-    第一条命令：`grep -n "windowShouldClose\|applicationShouldTerminate\|SC_CLOSE" base/crates/host/src/cocoa.rs base/crates/host/src/calls.rs | head -20`。
+    **这一组第四轮：Cmd-Q、Dock 的「退出」、注销照 Windows 结束会话的规矩**（[ADR 0279](adr/0279-quit-asks-the-program.md)，顾问第 2 条）：
+    先出题：算分的 `w_endsession.h`（DefWindowProc 的 WM_QUERYENDSESSION、WM_ENDSESSION），探路的 `endsession.c`（用公开的重启管理器关一个有两扇窗口的子进程，
+    答案存在 `tools/nt-answers/endsession/`）。第一版 RmShutdown 卡住、整个任务 15 分钟被杀，什么也没留下；第二版带看门狗、边跑边打，第三版加「答应了可是不关窗口」。
+    真 Windows 2022、2025 答的：照 Z 序问（看不见的也问），有一个不答应就都发 WM_ENDSESSION(FALSE)，都答应了发 WM_ENDSESSION(TRUE)、再一个个发 WM_CLOSE 让程序自己退，不退的等 30 秒、强制时退出码 0。
+    底座照着做了：`base_nt::session`（判定、没响应的不等）、队列里的系统给的事 `EndSession`、`Calls::end_session` 在自己的线程上一条条问；
+    Mac 那边应用委托 `KeainieApplicationDelegate` 的 `applicationShouldTerminate:`（原因看 `kAEQuitReason`），Cmd-Q 在 `take_event` 里自己叫 `terminate:`。
+    窗口 358 / 377 → 359 / 378（新对 `endsession_default`，没有新错），Mac 输入 47 → 53 / 53（两次 Cmd-Q：先不答应、再答应、收到 WM_CLOSE 自己退，比退出码），别的分数不变。
+    **下一轮：这一组第五轮，无边框全屏**（顾问第 4 条）：WS_POPUP 盖满屏的窗口在 Mac 上怎么摆；WS_EX_TOPMOST 用 NSFloatingWindowLevel（不用 CGShieldingWindowLevel），
+    在前台时用公开的 `presentationOptions` 让菜单栏、Dock 自动隐藏，失去前台恢复，有刘海的屏照程序要的整块矩形给。先出题问真 Windows 盖满屏的弹出窗口收到的
+    WM_WINDOWPOSCHANGED、WM_SIZE、GetMonitorInfo。第一条命令：`grep -n "style_mask\|setLevel\|presentationOptions" base/crates/host/src/cocoa.rs | head -20`。
+    这一轮以后写五轮复盘（关闭按钮、画、着色器缓存、退出、全屏）。
     屏幕解锁以后的主线轮先做 B119 激活那条路的实测（`~/.keainie/build/b119/ab.sh before|after <次数>`），再 B95、B107、B96。
     画的后续（之后的底座轮挑）：CreateSolidBrush 这些建对象的调用、画线、文字、BitBlt 和内存 DC（`window.todo` 里的 NtGdiCreateCompatibleDC）、
     程序声明 DPI 感知、按显示器刷新合并上屏（顾问③后半，等量出主线程跟不上再做）。
-    顾问的另两条各放一轮（排在画之后，照用户最先碰到的定）：② Cmd-Q、Dock 的「退出」照真 Windows 注销时的 WM_QUERYENDSESSION、
-    WM_ENDSESSION 出题问次序和超时，程序拖着不退也保证进程最后结束；④ 无边框全屏：WS_EX_TOPMOST 用 NSFloatingWindowLevel（不用 CGShieldingWindowLevel），
-    在前台时用公开的 `presentationOptions` 让菜单栏、Dock 自动隐藏、失去前台恢复，有刘海的屏照程序要的整块矩形给。
     同一组以后：SendMessage 给别的线程的窗口（要先出题）、非客户区的命中测试和 WM_NCLBUTTONDOWN、光标的样子、WM_SYSCOMMAND 别的命令；
     Mac 那边换了前台告诉 Windows（WM_ACTIVATEAPP(0)，之后 SetForegroundWindow 才能照前台锁答 FALSE）、直接销毁子窗口时的 WM_PARENTNOTIFY、
     被拥有的窗口在 Mac 上浮在主人上面。
@@ -842,6 +847,9 @@
   ② 慢在两处：每轮都要等真 Windows 答两次（这轮第一遍答案里冒出解释不了的一位，又等了一次）；底座里「没做就悄悄答 0」的地方让旧题碰巧对，掩盖了缺的东西（IsWindow、DestroyWindow）。③ 改了：take-section.py --add 自动插答案、窗口题逐题和上一轮比、round.sh 列出还没做的调用、答题不开 Mac 窗口；下一步出题时一次把能分辨几种猜法的变体都放进去，少等一轮。
 - 2026-12-14（画轮，ADR 0277，新一组五轮的第二轮）：出题第一遍有出乎意料的答案时，不照着猜一个规矩写进底座，第二遍加一道把几种猜法分开的题（这一轮 fErase「报一次就清」还是「擦成才清」，原先猜的是错的），第二遍和底座的实现同时跑；Mac 那边新做的一段（画面上屏）给造事件的脚本加一条能读回结果的命令（`picture`），整条线进每轮自动跑的 Mac 输入题。
 - 2026-12-14（着色器缓存轮，主线，ADR 0278）：动用户的数据（复制旧缓存）以前，先只读列一遍现场的文件名，拿现场的形状写测试：这一轮列出来才知道有的库条目全在 `-wal` 里、苹果的 SQLite 关库时留着 `-wal`、`-shm`、Metal 的缓存也在同一个文件夹，测试照着建（写的那头开着、没有 `-shm` 的拷来的库），再在自己的探针环境里用真 DXMT 跑一遍确认它真读了新位置。
+- 2026-12-14（退出轮，ADR 0279，新一组五轮的第四轮）：探路程序里会等的系统函数（这一轮的 RmShutdown）第一版没设上限，卡住 15 分钟整个任务被杀，前面答好的也没打出来。
+  现在 answers.yml 里每个探路的步骤都有自己的 `timeout-minutes`（卡住只丢这一步），探路程序里会等的调用自己带看门狗、每种情形答完马上打出来；
+  第一遍答案里出现了没想到的一步（答应以后重启管理器还发 WM_CLOSE），马上加一种情形（答应了可是不关）问清它等多久、强制时的退出码，和底座的实现同时跑。
 
 ## 每轮规矩
 - 每轮开头先看上一次推送的 CI：`gh run list -b main -L 3`，ci、smoke 红的先修再干新活（顾问 2026-12-14：ci 红了 30 来个提交没人发现，ADR 0235「后来」）；没分到机器的由 `requeue.yml` 自动再排（ADR 0031「后来」），answers-probe 分支探题时的红不用管。

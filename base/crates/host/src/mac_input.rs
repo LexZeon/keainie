@@ -27,6 +27,8 @@ pub enum MacInput {
     Wheel { delta: i32 },
     /// 点了 Mac 窗口的关闭按钮（ADR 0276）：哪个 NSWindow（地址）
     Close { window: usize },
+    /// 要退出（ADR 0279）：Cmd-Q、Dock 的「退出」、注销、重启、关机，照 Windows 结束会话的规矩先问程序
+    Quit { reason: base_nt::session::Reason },
 }
 
 /// Mac 的键码（`kVK_*`）换成分左右的虚拟键、扫描码、是不是扩展键；不交给程序的键（Command、Fn、音量、JIS 的几个）答 None
@@ -113,6 +115,11 @@ impl Modifiers {
     /// Command 按着：这时的按键留给 Mac
     pub fn command(flags: u64) -> bool {
         flags & COMMAND != 0
+    }
+
+    /// 只按着 Command（没有 Shift、Control、Option）：Cmd-Q 这样的 Mac 快捷键
+    pub fn only_command(flags: u64) -> bool {
+        flags & (SHIFT | CONTROL | OPTION | COMMAND) == COMMAND
     }
 }
 

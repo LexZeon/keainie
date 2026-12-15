@@ -42,6 +42,12 @@ MacInput/picture	20,20=000000
 MacInput/picture	70,20=808080
 MacInput/39	command f060
 MacInput/40	close ok
-MacInput/41	destroy ok
 MacInput/state	shift=0000 menu=0001 a=0001 cursor=60,45
+MacInput/41	query 00000001
+MacInput/42	endsession 0:00000001
+MacInput/43	query 00000001
+MacInput/44	endsession 1:00000001
+MacInput/45	close ok
+MacInput/46	destroy ok
 END	ok
+EXIT	0

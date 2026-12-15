@@ -163,6 +163,22 @@ fn rect_from(b: &[u8]) -> Option<base_nt::metrics::Rect> {
     Some(base_nt::metrics::Rect { left: v(0), top: v(1), right: v(2), bottom: v(3) })
 }
 
+/// 一次结束会话（ADR 0279，[`Calls::end_session`]）
+#[derive(Default)]
+struct EndSession {
+    /// 这一步在等哪些线程答
+    round: base_nt::session::Round,
+    /// 每条线程问过 WM_QUERYENDSESSION 的窗口（WM_ENDSESSION 发给它们）
+    asked: std::collections::HashMap<u64, Vec<u32>>,
+}
+
+/// 结束会话都答应了、程序自己没退，底座结束它时的退出码（ADR 0279）：真 Windows 2022、2025 的重启管理器强制关的
+/// （`EndSession/stay_force`）是 0
+const END_SESSION_EXIT: u32 = 0;
+/// 只关这个程序时，发过 WM_CLOSE 以后等程序自己退多久（ADR 0279）：重启管理器等 30 秒（`EndSession/stay`、`stay_force`）。
+/// 注销、关机不等：文档「WM_ENDSESSION」，程序处理完这条消息以后随时可以结束
+const END_SESSION_GRACE: std::time::Duration = std::time::Duration::from_secs(30);
+
 /// 一个 Windows 进程的系统调用要用到的全部状态。
 pub struct Calls<H: Host, P> {
     pub handles: Handles<Object<H>>,
@@ -230,6 +246,10 @@ pub struct Calls<H: Host, P> {
     queues: std::sync::Mutex<std::collections::HashMap<u64, base_nt::queue::Queue>>,
     /// 有人投递了：在 GetMessage 里等的线程醒来再看一眼自己的队列
     queue_changed: std::sync::Condvar,
+    /// 正在结束会话（ADR 0279，[`Calls::end_session`]）：这一轮在等谁、每条线程问过哪些窗口
+    session: std::sync::Mutex<Option<EndSession>>,
+    /// 有线程答了结束会话
+    session_changed: std::sync::Condvar,
     /// 这个进程登记要的原始输入（ADR 0261）
     raw_input: std::sync::Mutex<base_nt::raw_input::Registry>,
     /// 此刻的键盘（ADR 0271）：SendInput、以后 Mac 窗口里的按键都先经过它；GetAsyncKeyState 看它
@@ -406,6 +426,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             cursor: std::sync::Mutex::new((0, 0)),
             queues: std::sync::Mutex::new(std::collections::HashMap::new()),
             queue_changed: std::sync::Condvar::new(),
+            session: std::sync::Mutex::new(None),
+            session_changed: std::sync::Condvar::new(),
         }
     }
 
@@ -2536,6 +2558,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 let mut queues = self.queues.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                 let queue = queues.entry(me).or_default();
                 queue.tick(now);
+                queue.looked(now.at);
                 if queue.wakes(mask, flags & MWMO_INPUTAVAILABLE != 0) {
                     return Status(count);
                 }
@@ -2621,7 +2644,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// Mac 窗口里的一次输入（ADR 0272，在输入线程上，[`crate::mac_input`]）：和程序的 SendInput 走同一条路。
     /// 鼠标键先把光标挪到按下的那一点（AppKit 的按键事件自己带着位置，前面不一定有挪的事件）
-    pub fn mac_input(&self, input: crate::mac_input::MacInput) {
+    pub fn mac_input(self: &Arc<Self>, input: crate::mac_input::MacInput)
+    where
+        Self: Send + Sync + 'static,
+    {
         use crate::mac_input::MacInput;
         match input {
             MacInput::Key { code, up } => {
@@ -2647,7 +2673,143 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                     self.post(u64::from(hwnd), WM_SYSCOMMAND, u64::from(SC_CLOSE), 0);
                 }
             }
+            MacInput::Quit { reason } => {
+                // 点了「退出」、注销、关机（ADR 0279）：在自己的线程上问程序，输入线程接着送键盘鼠标（程序可能要用户答「存不存」）
+                let calls = Arc::clone(self);
+                let _ = std::thread::Builder::new().name("keainie-endsession".into()).spawn(move || {
+                    use base_nt::session::Reason;
+                    match calls.end_session(reason) {
+                        Some(true) => {
+                            // 只关这个程序的：程序收到了 WM_CLOSE，等它自己退（退了这条线程也就没了），到点还在就结束它
+                            if reason == Reason::Quit {
+                                std::thread::sleep(END_SESSION_GRACE);
+                            }
+                            calls.this.exit(END_SESSION_EXIT)
+                        }
+                        // 注销、关机时 Mac 在等回话（NSTerminateLater）：不结束就说不（[`crate::cocoa::reply_terminate`]）
+                        Some(false) | None if reason != Reason::Quit => crate::cocoa::reply_terminate(false),
+                        _ => {}
+                    }
+                });
+            }
         }
+    }
+
+    /// 结束会话（ADR 0279，[`base_nt::session`]）：Mac 上点了「退出」、注销、关机时在一条自己的线程上叫（要等 Windows 的线程答，
+    /// 不能是它们中的一条）。照文档「WM_QUERYENDSESSION」「WM_ENDSESSION」：有顶层窗口的线程照 Z 序一条条问
+    /// （问在那条线程上做，[`Calls::end_session_here`]），有一条不答应就不往下问；接着问过的、还有响应的线程发 WM_ENDSESSION(结束不结束)，
+    /// 等它们处理完。没响应的不等，当它答应。答结束不结束；已经在结束的答 None
+    pub fn end_session(&self, reason: base_nt::session::Reason) -> Option<bool> {
+        use base_nt::session::Outcome;
+        let flags = reason.flags();
+        {
+            let mut session = self.session.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            if session.is_some() {
+                return None;
+            }
+            *session = Some(EndSession::default());
+        }
+        let mut asked = Vec::new();
+        let mut agreed = true;
+        for thread in self.windows.top_level_threads() {
+            match self.session_round(&[thread], None, flags) {
+                Outcome::Agreed { hung } => {
+                    if hung.is_empty() {
+                        asked.push(thread);
+                    }
+                }
+                Outcome::Refused => {
+                    asked.push(thread);
+                    agreed = false;
+                    break;
+                }
+            }
+        }
+        let _ = self.session_round(&asked, Some(agreed), flags);
+        *self.session.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+        Some(agreed)
+    }
+
+    /// 给 `threads` 每条放一件结束会话的事，等到都答了、或者没答的都没响应了（[`base_nt::session::Round::outcome`]）。
+    /// 多久没响应从放事的那一刻算起：在 GetMessage 里等的线程马上醒来答，不会被当成没响应
+    fn session_round(&self, threads: &[u64], ending: Option<bool>, flags: u32) -> base_nt::session::Outcome {
+        let start = counter();
+        if let Some(session) = self.session.lock().unwrap_or_else(std::sync::PoisonError::into_inner).as_mut() {
+            session.round = base_nt::session::Round::new(threads.iter().copied());
+        }
+        for &thread in threads {
+            self.push_event(thread, base_nt::queue::Event::EndSession { ending, flags });
+        }
+        loop {
+            let waiting: Vec<u64> =
+                match self.session.lock().unwrap_or_else(std::sync::PoisonError::into_inner).as_ref() {
+                    Some(session) => session.round.waiting().collect(),
+                    None => return base_nt::session::Outcome::Refused,
+                };
+            // 先看各线程多久没来取消息（拿队列的锁），再拿结束会话的锁来定：两把锁不同时拿
+            let seen: std::collections::HashMap<u64, u64> = {
+                let queues = self.queues.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                waiting.iter().map(|&t| (t, queues.get(&t).map_or(0, base_nt::queue::Queue::seen))).collect()
+            };
+            let now = counter();
+            let session = self.session.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let Some(round) = session.as_ref().map(|s| &s.round) else { return base_nt::session::Outcome::Refused };
+            let quiet = |t: u64| now.saturating_sub(seen.get(&t).copied().unwrap_or(0).max(start));
+            if let Some(outcome) = round.outcome(quiet) {
+                return outcome;
+            }
+            let _ = self
+                .session_changed
+                .wait_timeout(session, std::time::Duration::from_millis(100))
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+        }
+    }
+
+    /// 在这条线程上做结束会话的一步（[`Calls::end_session`]）：`ending` 是 None 时照 Z 序问这条线程的顶层窗口（看不见的也问）
+    /// WM_QUERYENDSESSION，一个答 0 就不往下问；是 Some 时照同样的次序给问过的窗口发 WM_ENDSESSION（不答应的那个也发），
+    /// 只关这个程序的再发 WM_CLOSE。次序照真 Windows 2022、2025 的 `EndSession/*`（`tools/nt-answers/endsession/`）。
+    /// 这一轮不等这条线程了（过时的事）就不做
+    fn end_session_here(&self, ending: Option<bool>, flags: u32) {
+        use base_nt::session::{WM_ENDSESSION, WM_QUERYENDSESSION};
+        let me = Self::thread_id();
+        let before = match self.session.lock().unwrap_or_else(std::sync::PoisonError::into_inner).as_ref() {
+            Some(session) if session.round.waits_for(me) => session.asked.get(&me).cloned().unwrap_or_default(),
+            _ => return,
+        };
+        let (answer, asked) = match ending {
+            None => {
+                let mut asked = Vec::new();
+                let mut agreed = true;
+                for hwnd in self.windows.top_levels(me) {
+                    asked.push(hwnd);
+                    if self.send(hwnd, WM_QUERYENDSESSION, 0, u64::from(flags)) == Some(0) {
+                        agreed = false;
+                        break;
+                    }
+                }
+                (agreed, Some(asked))
+            }
+            Some(ending) => {
+                for &hwnd in &before {
+                    let _ = self.send(hwnd, WM_ENDSESSION, u64::from(ending), u64::from(flags));
+                }
+                // 只关这个程序（ENDSESSION_CLOSEAPP）、答应了的，再照同样的次序一个个发 WM_CLOSE，让程序自己退
+                // （真 Windows 2022、2025 用重启管理器关一个程序时的 `EndSession/agree`）。窗口已经没了的发不到
+                if ending && flags & base_nt::session::ENDSESSION_CLOSEAPP != 0 {
+                    for hwnd in before {
+                        let _ = self.send(hwnd, base_nt::window::WM_CLOSE, 0, 0);
+                    }
+                }
+                (true, None)
+            }
+        };
+        if let Some(session) = self.session.lock().unwrap_or_else(std::sync::PoisonError::into_inner).as_mut() {
+            if let Some(asked) = asked {
+                session.asked.insert(me, asked);
+            }
+            session.round.answer(me, answer);
+        }
+        self.session_changed.notify_all();
     }
 
     /// 一个 MOUSEINPUT（文档：dx、dy、mouseData、dwFlags）：先挪，再按键（左、右、中，按下、松开），再滚轮。
@@ -2853,6 +3015,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     ) -> Option<Result<(base_nt::queue::Message, bool), ()>> {
         let queue = queues.entry(Self::thread_id()).or_default();
         queue.tick(now);
+        queue.looked(now.at);
         let (found, input) = queue.take_marked(filter, false)?;
         if !memory.write(at, &found.to_bytes()) {
             return Some(Err(()));
@@ -3179,6 +3342,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 self.destroy(full);
                 0
             }
+            // 文档「WM_QUERYENDSESSION」：DefWindowProc 答 TRUE（结束会话可以，ADR 0279）；WM_ENDSESSION 答 0
+            base_nt::session::WM_QUERYENDSESSION => 1,
             _ => 0,
         }
     }
@@ -3889,6 +4054,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             match event {
                 Some(Event::Activate { hwnd, from }) => self.activate_here(hwnd, from, base_nt::window::WA_ACTIVE),
                 Some(Event::Deactivate { to }) => self.deactivate_here(to),
+                Some(Event::EndSession { ending, flags }) => self.end_session_here(ending, flags),
                 None => return,
             }
         }

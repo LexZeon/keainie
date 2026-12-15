@@ -65,6 +65,9 @@ pub enum Event {
     Activate { hwnd: u32, from: u64 },
     /// 前台换到 `to` 那条线程去了：这条线程失去激活
     Deactivate { to: u64 },
+    /// 结束会话（ADR 0279，[`crate::session`]）：`ending` 是 None 时问这条线程的顶层窗口 WM_QUERYENDSESSION，
+    /// 是 Some 时给问过的窗口发 WM_ENDSESSION(结束不结束)；`flags` 是 lParam
+    EndSession { ending: Option<bool>, flags: u32 },
 }
 
 /// 一个计时器（文档「SetTimer」）
@@ -198,6 +201,9 @@ pub struct Queue {
     events: VecDeque<Event>,
     /// 要画的窗口（看得见、更新区域不是空的），先要画的在前
     paint: Vec<u32>,
+    /// 这条线程最近一次取消息（PeekMessage、GetMessage、MsgWaitForMultipleObjectsEx）的时刻，100 纳秒为单位：
+    /// 文档「IsHungAppWindow」5 秒没取过消息的算没响应（[`crate::session`]）
+    seen: u64,
 }
 
 impl Queue {
@@ -270,6 +276,16 @@ impl Queue {
     }
 
     /// 时间走到 `now`（取消息、问队列状态之前调）：有计时器刚到点，记成新来的 QS_TIMER
+    /// 这条线程自己来取消息了（[`Queue::seen`]）
+    pub fn looked(&mut self, at: u64) {
+        self.seen = self.seen.max(at);
+    }
+
+    /// 最近一次取消息的时刻（没取过是 0）
+    pub fn seen(&self) -> u64 {
+        self.seen
+    }
+
     pub fn tick(&mut self, now: Now) {
         let before = self.timer_due();
         self.now = now;

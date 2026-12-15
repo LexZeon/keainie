@@ -111,6 +111,7 @@ jobs:
       - name: 开窗口（window.c，探路，不算分，ADR 0214）
         # 运行器能不能开窗口、窗口过程收到哪些消息；跑两遍看次序稳不稳。程序自己 20 秒没完就退出，这一步不拦后面的
         continue-on-error: true
+        timeout-minutes: 3  # 探路的一步卡住只丢这一步（ADR 0279：结束会话第一版卡了 15 分钟，整个任务被杀）
         run: |
           CC=gcc tools/nt-answers/answers.sh build-window window.exe
           ./window.exe | tr -d '\r' > window.tsv || true
@@ -119,11 +120,24 @@ jobs:
           cat window.tsv
           echo "==== 答案结束 ===="
           diff window.tsv window2.tsv && echo "开窗口两遍一样" || echo "::warning::【开窗口两遍不一样】"
+      - name: 结束会话（endsession.c，重启管理器，探路，不算分，ADR 0279）
+        # 用公开的重启管理器关一个子进程：它两个顶层窗口按次序收到的 WM_QUERYENDSESSION、WM_ENDSESSION，RmShutdown 答的、退出码；跑两遍看稳不稳
+        # RmShutdown 40 秒不回来就取消（第一版没设，整个任务到 15 分钟被杀，什么也没留下）；边跑边打
+        continue-on-error: true
+        timeout-minutes: 8
+        run: |
+          gcc -O2 -Wall -Wextra -o endsession.exe tools/nt-answers/endsession.c -lrstrtmgr -luser32
+          echo "==== 答案 endsession ${{ matrix.os }} ===="
+          ./endsession.exe | tr -d '\r' | tee endsession.tsv || true
+          echo "==== 答案结束 ===="
+          ./endsession.exe | tr -d '\r' > endsession2.tsv || true
+          diff endsession.tsv endsession2.tsv && echo "结束会话两遍一样" || echo "::warning::【结束会话两遍不一样】"
       - name: 三角形（triangle.c，D3D11，探路，不算分，ADR 0239、ADR 0240）
         # 运行器没有显卡：用 WARP（D3D 自带的软件光栅化）画，读的两个像素不在三角形的边上。
         # triangle：用仓库里编好的着色器，和底座、Wine 比的就是这一份；triangle_compile：运行时用系统的 d3dcompiler_47 编；
         # triangle_hardware：不用 WARP，看没有显卡的机器上 HARDWARE 答什么
         continue-on-error: true
+        timeout-minutes: 2  # 探路的一步卡住只丢这一步（ADR 0279：结束会话第一版卡了 15 分钟，整个任务被杀）
         run: |
           gcc -O2 -Wall -Wextra -o triangle.exe tools/nt-answers/triangle.c -ld3d11 -ldxguid
           mkdir -p tri-file tri-compile
@@ -140,6 +154,7 @@ jobs:
       - name: 小游戏（game.c，探路，不算分，ADR 0257）
         # 一个游戏开头那几秒要用的：计时、存档、手柄、窗口和输入、D3D11 改大小、固定帧率、声音；跑两遍看稳不稳
         continue-on-error: true
+        timeout-minutes: 2  # 探路的一步卡住只丢这一步（ADR 0279：结束会话第一版卡了 15 分钟，整个任务被杀）
         run: |
           gcc -O2 -Wall -Wextra -o game.exe tools/nt-answers/game.c -ld3d11 -ldxguid -lwinmm -lole32 -lshell32 -luuid
           ./game.exe --warp | tr -d '\r' > game.tsv || true
@@ -151,6 +166,7 @@ jobs:
       - name: 真程序（Lua、SQLite，探路，不算分，ADR 0241）
         # 从官网下载源码、核对校验值、用运行器的 gcc 编，跑 tools/real-programs 的题；只打和机器无关的
         continue-on-error: true
+        timeout-minutes: 4  # 探路的一步卡住只丢这一步（ADR 0279：结束会话第一版卡了 15 分钟，整个任务被杀）
         run: |
           CC=gcc tools/real-programs/build.sh real
           tools/real-programs/run.sh real > real.tsv || true
