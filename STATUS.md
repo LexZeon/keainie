@@ -445,3 +445,4 @@
 | 2026-12-18 | 性能的主分数换成每帧指令（proc_pid_rusage，三遍差 0.3%；故意让 PeekMessage 空转 +51% 抓到，CPU 毫秒只 +8% 漏了）；乙每帧 18.2 百万条、3.0 毫焦；别的分数不变 | [ADR 0298](docs/adr/0298-instructions-per-frame.md) |
 | 2026-12-18 | 主线：装运行时、下载出错的 37 句照用户的语言说（wine.install.* 新加 28 个键），代码里写死的中文清零，check.sh 拦新的 | [ADR 0213](docs/adr/0213-ui-text-in-replaceable-language-files.md) |
 | 2026-12-18 | 底座：按模块分账（count 版底座每毫秒取正在跑的线程的指令地址，对回 Windows 映像或 Mac 的库）；乙：游戏本身 35%、sdl2.dll 14%、DXMT 3%、底座 1.5%；分数不变 | [ADR 0299](docs/adr/0299-module-share.md) |
+| 2026-12-18 | 修 ci：映像列表的测试只核对起点和文件（CI 上列出来的长度和答的不一样），失败时打出两个范围 | [ADR 0299](docs/adr/0299-module-share.md) |
