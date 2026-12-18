@@ -26,6 +26,8 @@
  * 显示器和屏幕的格式（w_monitor.h，ADR 0291）：EnumDisplayMonitors、GetDpiForMonitor、EnumDisplaySettingsW、双击时间、
  *   GetDIBits 的掩码、BI_BITFIELDS 的 DIB section、SetProcessDpiAwarenessContext（真游戏 SDL3 一开头要的）。
  * 键盘布局（w_keyboard.h，ADR 0293）：GetKeyboardLayout、MapVirtualKeyExW 五种换法、ToUnicodeEx、GetKeyNameTextW、VkKeyScanExW。
+ * 显示设备和显示配置（w_display.h，ADR 0296）：EnumDisplayDevicesW、GetDisplayConfigBufferSizes、QueryDisplayConfig、
+ *   DisplayConfigGetDeviceInfo、D3DKMTOpenAdapterFromLuid、D3DKMTOpenAdapterFromGdiDisplayName。
  * 20 秒还没完就自己退出（卡在等别的进程答消息时，不拖住整个工作流）。
  * 编译：answers.sh build-window <输出.exe> */
 #include <windows.h>
@@ -377,6 +379,7 @@ static void where(const char *name)
 #include "w_enable.h"
 #include "w_monitor.h"
 #include "w_keyboard.h"
+#include "w_display.h"
 
 static DWORD WINAPI watchdog(void *p)
 {
@@ -519,6 +522,7 @@ int main(void)
     probe_enable();
     probe_monitor();
     probe_keyboard();
+    probe_display();
     printf("END\tok\n");
     return 0;
 }

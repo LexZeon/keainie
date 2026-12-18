@@ -979,6 +979,63 @@ Window/kb_name_size0	0 A5A5
 Window/kb_name_size1	1 0041 A5A5
 Window/kb_vkscan	0061=0041,0041=0141,007A=005A,005A=015A,0030=0030,0039=0039,0021=0131,0040=0132,0020=0020,000D=000D,000A=020D,0009=0009,0008=0008,001B=001B,0060=00C0,007E=01C0,002D=00BD,005F=01BD,003D=00BB,002B=01BB,005B=00DB,007B=01DB,005D=00DD,007D=01DD,003B=00BA,003A=01BA,0027=00DE,0022=01DE,002C=00BC,003C=01BC,002E=00BE,003E=01BE,002F=00BF,003F=01BF,005C=00DC,007C=01DC,00E9=FFFF,4E2D=FFFF,0000=0332
 Window/kb_vkscan_plain	0041 0141
+Window/dd_adapter_0	ret=1 error=dead cb=840 name=\\.\DISPLAY1 name_len=12 string=1 flags=00000005 id=1 id_pci_or_root=1 key_video=1 key_len_ok=1
+Window/dd_adapter_count	some=1 attached_is_monitors=1 primary_at=0 names_in_order=1 end_ret=0 end_error=dead
+Window/dd_adapter_far	ret=0 error=dead cb=840 name_untouched=0 name_empty=1 string_untouched=0 flags=00000000 id_untouched=0 key_untouched=0
+Window/dd_adapter_cb0	ret=1 error=dead cb=0 name_untouched=1 string_untouched=1 flags_untouched=1 id_untouched=1 key_untouched=1
+Window/dd_adapter_cb_small	ret=1 error=dead cb=4 name_untouched=1 string_untouched=1 flags_untouched=1 id_untouched=1 key_untouched=1
+Window/dd_adapter_cb_before_id	ret=1 error=dead cb=328 name_untouched=0 string_untouched=0 flags_untouched=0 id_untouched=1 key_untouched=1
+Window/dd_adapter_cb_before_key	ret=1 error=dead cb=584 name_untouched=0 string_untouched=0 flags_untouched=0 id_untouched=0 key_untouched=1
+Window/dd_adapter_cb_less1	ret=1 error=dead cb=839 name_untouched=0 string_untouched=0 flags_untouched=0 id_untouched=0 key_untouched=0
+Window/dd_adapter_cb_more8	ret=1 error=dead cb=848 name_untouched=0 string_untouched=0 flags_untouched=0 id_untouched=0 key_untouched=0
+Window/dd_adapter_cb_1024	ret=1 error=dead cb=1024 after_untouched=0
+Window/dd_adapter_iface	ret=1 error=dead id_same=0 id_iface=0 other_same=1
+Window/dd_adapter_badflags	ret=1 error=dead
+Window/dd_monitor_0	ret=1 error=dead cb=840 name_ok=1 string=1 flags=00000003 id_monitor=1 key_class=1
+Window/dd_monitor_iface	ret=1 error=dead id_display=1 id_class=1
+Window/dd_monitor_1	ret=0 error=dead name_untouched=0 name_empty=1 string_untouched=0 flags=00000000 id_untouched=0 key_untouched=0
+Window/dd_monitor_lower	ret=1 error=dead name_ok=1
+Window/dd_monitor_display9	ret=0 error=dead is_adapter=0
+Window/dd_monitor_noprefix	ret=0 error=dead is_adapter=0
+Window/dd_monitor_empty	ret=0 error=dead is_adapter=0
+Window/dd_monitor_of_monitor	ret=0 error=dead is_adapter=0
+Window/dd_monitor_cb0	ret=1 error=dead cb=0 name_untouched=1 string_untouched=1 flags_untouched=1 id_untouched=1 key_untouched=1
+Window/dd_sizes_active	ret=0 paths_is_monitors=1 modes_per_path=2
+Window/dd_sizes_all	ret=0 paths_at_least_active=1 modes_some=1
+Window/dd_sizes_database	ret=0 paths_at_least_active=1 modes_some=1
+Window/dd_sizes_active_virtual	ret=0 paths_is_monitors=1 modes_per_path=3
+Window/dd_sizes_zero	ret=87 paths=0 modes=a5a5a5a5
+Window/dd_sizes_two_kinds	ret=87 paths=0 modes=a5a5a5a5
+Window/dd_sizes_unknown_bit	ret=0 paths_at_least_active=1 modes_some=1
+Window/dd_sizes_virtual_alone	ret=87 paths=0 modes=a5a5a5a5
+Window/dd_sizes_null_paths	ret=87
+Window/dd_sizes_null_modes	ret=87
+Window/dd_query_active	ret=0 paths_same=1 modes_same=1 after_untouched=1
+Window/dd_query_path0	flags=1 source_id=0 source_status=1 luid_some=1 same_luid=1 target_status=1 available=1 rotation=1 scaling=1 refresh_some=1 scan=1
+Window/dd_query_modes	source_idx_ok=1 target_idx_ok=1 source_type=1 source_id_same=1 source_luid_same=1 w_is_screen=1 h_is_screen=1 format=4 pos=0,0 target_type=2 target_id_same=1 target_luid_same=1 active_ge_total=1
+Window/dd_query_few_paths	ret=87 np=0 nm_same=1 untouched=1
+Window/dd_query_few_modes	ret=122 np_same=1 nm_less=1
+Window/dd_query_more	ret=0 np_is_paths=1 nm_is_modes=1 after_untouched=1
+Window/dd_query_null_paths	ret=87
+Window/dd_query_null_modes	ret=122
+Window/dd_query_active_topology	ret=87 topo_untouched=1
+Window/dd_query_zero_flags	ret=87
+Window/dd_query_virtual	ret=0 flags=1 types=21
+Window/dd_info_source	ret=0 name_is_adapter=1
+Window/dd_info_source_small	ret=87
+Window/dd_info_source_big	ret=87
+Window/dd_info_source_bad_luid	ret=31
+Window/dd_info_source_bad_id	ret=31
+Window/dd_info_target	ret=0 tech_same=1 friendly_len_ok=1 path_is_monitor_iface=1
+Window/dd_info_adapter	ret=0 path_iface=1 path_display_class=1
+Window/dd_info_type0	ret=87
+Window/dd_info_type_unknown	ret=87
+Window/dd_kmt_exports	luid=1 gdi=1 close=1
+Window/dd_kmt_open_luid	status=00000000 handle_some=1 second=00000000 handle_differs=1 close=00000000 close_again=c000000d
+Window/dd_kmt_open_bad_luid	status=c000000d untouched=1
+Window/dd_kmt_close_zero	status=c000000d
+Window/dd_kmt_open_gdi	status=00000000 handle_some=1 luid_same=1 source_same=1
+Window/dd_kmt_open_gdi_bad	status=c0000001
 END	ok
 Window/create_detail	0024 0081 0083 0001
 Window/show_detail	0018[1 0] 0046[after=w 0,0 0x0 flags=0043] 0046[after=w 0,0 0x0 flags=0003] 001c[1 thread=1] 0086[1 0] 007f[2 dpi=0] 007f[0 dpi=0] 007f[1 dpi=0] 0006[1 other=0] 0281[1 C000000F] 0282[2 0] 0007[0] 0085[1] 0014[dc=3] 0047[after=w 100,100 320x240 flags=10001843] 0005 0003[108,131]

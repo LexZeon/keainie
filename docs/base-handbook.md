@@ -677,11 +677,20 @@
     真程序 46 / 47、经运行时 ntdll 的测试 7 / 7；和基线逐题比新对 0、新错 0。
     整轮检查用 k3：`KEAINIE_BASE_RT=$S/rt-0013 KEAINIE_BASE_KEEP=$S/head.keep.tsv CARGO_TARGET_DIR=$S/base-target KEAINIE_BASE_DXMT=$S/dxmt-k3 tools/base-round/round.sh $S/r-new $S/r-head`
     （`$S/dxmt-k3` 是增量编的 d3d11 加 k1 的 dxgi、winemetal、x86_64-unix；不给 `KEAINIE_BASE_DXMT` 用装好的 k1，转向只对 87）。
-    **下一轮（这一组第三轮）：显示设备那一组**（甲剩的、乙走 D3D11 时也问）：`NtUserEnumDisplayDevices`、`NtUserGetDisplayConfigBufferSizes`、
-    `NtUserQueryDisplayConfig`、`NtGdiDdDDIOpenAdapterFromLuid`。先出窗口题问真 Windows（WARP 的答题机上只有一块基本显示适配器，跟机器走的名字打 `info_` 行），
-    再补底座。第一条命令：`grep -a 还没做 $S/doom-d3d/e4.txt | sed 's/  这种用法的参数.*//' | sort | uniq -c | sort -rn`
-    （跑过：乙走 D3D11 时还没做 21 样，比走 GDI 多了 `NtGdiDdDDIOpenAdapterFromLuid`、`NtGetNextThread`、`NtDeleteValueKey`；
-    `$S/doom-d3d/e4.txt` 是带追踪的底座跑的，跑法见上一轮，加 `KEAINIE_BASE_SHOW_ON=1` 摆到副屏上）。
+    **这一组第三轮：显示设备、显示配置、D3DKMT 开显卡**（[ADR 0296](adr/0296-display-devices-and-config.md)）。新窗口题 `tools/nt-answers/w_display.h`（`Window/dd_`）
+    推了五版：cb 给 0x10000 的 `EnumDisplayDevicesW` 真 Windows 自己崩（照 cb 往外拷），答案经管道整块缓冲，崩了丢几十行，改成每行冲一次才看出崩在哪；
+    第五版去掉真 Windows 自己崩的和跟机器走的，2022、2025 各两遍 57 道一字不差。底座 `base_nt::display` 加宿主 `calls/display_config.rs`
+    （`NtUserEnumDisplayDevices`、`GetDisplayConfigBufferSizes`、`QueryDisplayConfig`、`DisplayConfigGetDeviceInfo`、`NtGdiDdDDIOpenAdapterFromLuid`、
+    `CloseAdapter`、`NtUserCallOneParam` 第 13 号），显卡名字和号问 Metal（`crate::gpu`，号照 DXMT 的算法），第一遍 57 道全对。
+    记分牌：窗口 878 / 999 → **935 / 1056**，别的不变（整卷 2259 / 2316、按调用 70 / 82、三角形 12 / 12、转向 195 / 195、小游戏 47 / 47、Mac 输入 81 / 81、
+    管道 20 / 20、真程序 46 / 47、经运行时 ntdll 的测试 7 / 7），逐题比新错 0。乙的 DXMT 不再报打不开显卡，还没做的 21 → 18 样，下一个是 `NtGdiDdDDICreateDevice`（不挡画面）。
+    **方向（2026-12-18 和用户对齐）：最终要极致发挥硬件性能，全部开源。** 显示设备这一轮收好以后，把「性能」加进记分牌：每轮固定量真游戏一帧的时间
+    花在哪（帧率、CPU / GPU、渲染线程热点），只许升不许降；之后的底座轮按量出来最贵的那一处挑活，「还没做」的清单只在挡路时补。
+    性能的候选大头：大小核调度（Windows 的优先级对到 macOS 的 QoS）、Rosetta 的代价、D3D 到 Metal（DXMT 的编码和交帧）、统一内存少拷贝。
+    **下一轮（这一组第四轮）：性能进记分牌，先量乙**。乙用 DOOM Retro 的 `-timedemo demo1`（不限速回放 Freedoom 第二部自带的演示）当固定负载，
+    配合 `sample` 看哪条线程、哪一层最贵；量法和数字公开进 `docs/research/`。第一条命令（跑过：90 秒没结束、stdout 和 stderr 都没打出结果，
+    用户 20 秒、系统 7 秒；先截图看演示放完停在哪，再查 DOOM Retro 把 timedemo 的结果写到哪）：
+    `cd $S/doom-d3d && KEAINIE_BASE_SHOW_ON=1 timeout 90 $S/base-target/x86_64-apple-darwin/release/keainie-base --ntdll-start $S/rt-0013/lib/wine/x86_64-windows/ntdll.dll doomretro.exe -iwad freedoom2.wad -nosound -timedemo demo1`
     之后：GDI 那条路画面挤在下面六成——这一轮在副屏（竖的 846×1504）上两条路都居中，要在主屏 1280×720 上再看一次 GDI 那条路；
     乙剩的：钩子、分层窗口、`SetClassLongPtr`、热键、原始输入设备、剪贴板序号、输入法关联、`NtSetThreadExecutionState`、`NtSetInformationThread`、
     `NtSetInformationProcess`、默认区域设置两个、注册表变化通知、删值、图案画刷、`NtUserCallHwnd` 第 7 号；第 70 类（先查 [MS-FSCC]，再给 `q_stat.h` 加几种权限问）。
@@ -1098,6 +1107,9 @@
   不挡用户、不怕有人动鼠标（基线那一轮主屏上 Mac 输入 62 / 81 就是这个）；三样用 DXMT 的题认 `KEAINIE_BASE_DXMT`，带补丁的 DXMT 不用装就能整轮验。
   看 Metal 画的画面用 `screencapture -x -o -l <窗口号>`（窗口号从 `CGWindowListCopyWindowInfo` 拿；先用 `CGPreflightScreenCaptureAccess` 只查不问，
   有权限才截，不会弹框）；假输入的 `picture` 读不到 Metal 视图。题里量「过了多久」从动手以前开始计时（计时器题设完才开始计时，量短过一次）。
+- 显示设备那一轮（ADR 0296）：窗口题里可能让真 Windows 自己崩的段，每行打完立刻冲（`w_display.h` 开头把 `printf` 包一层 `fflush`），
+  危险的题放最后、先打一行「开始」；不然答案经管道整块缓冲，崩了丢掉几十行，看不出崩在哪（这一轮前三版就是这样）。
+  存标准答案用 `take-section.py --add --only=<这一轮的前缀>`：不加 `--only` 会把以前就有、时稳时不稳一直没存的老题顺手插进去。
 - **五轮复盘**（真游戏甲的截图模式、计时器、键盘，出题程序偶尔崩，乙找数据文件）：① 窗口 715 / 836 → 878 / 999（新对 163 道），整卷 2078 / 2137 → 2253 / 2316、
   按调用 63 / 73 → 69 / 82，别的不变；甲在底座上截图模式写完 263 张、窗口模式每秒 58 帧、假按键收得到，乙跑到标题画面——第一次拿别人写的真游戏当靶子。
   ② 慢在三处：每批题常要推两三版（跟机器走的值打进了比的那一行）、每轮量性能都要编对照（排布噪声 ±5%，三份编、量约 20 分钟）、整轮检查的输出太长，

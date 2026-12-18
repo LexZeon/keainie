@@ -17,6 +17,7 @@ pub mod files;
 pub mod fonts;
 pub mod gdi;
 pub mod glyphs;
+pub mod gpu;
 pub mod limits;
 pub mod load;
 pub mod mac_input;

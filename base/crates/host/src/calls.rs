@@ -118,6 +118,7 @@ const ATTRIBUTE_HANDLE_LIST: u64 = 0x2_000b;
 const INHERIT_HANDLES: u32 = 0x4;
 mod alert;
 mod cursor;
+mod display_config;
 mod enable;
 mod find;
 mod layout;
@@ -278,6 +279,8 @@ pub struct Calls<H: Host, P> {
     empty_scheme: std::sync::OnceLock<u64>,
     /// GetDoubleClickTime 答的（SetDoubleClickTime 改，ADR 0291）：毫秒，默认 500
     double_click: std::sync::atomic::AtomicU32,
+    /// D3DKMT 开着的显卡（ADR 0296）：D3DKMTOpenAdapterFromLuid、FromGdiDisplayName 发句柄，D3DKMTCloseAdapter 收
+    kmt_adapters: std::sync::Mutex<base_nt::display::Adapters>,
     /// SetProcessDpiAwarenessContext 设的（ADR 0291，Wine 的上下文数，[`base_nt::monitor::valid_dpi_context`]）：0 是还没设，
     /// 当不感知；只能设一次
     dpi_context: std::sync::atomic::AtomicU32,
@@ -477,6 +480,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             screen: std::sync::OnceLock::new(),
             empty_scheme: std::sync::OnceLock::new(),
             double_click: std::sync::atomic::AtomicU32::new(500),
+            kmt_adapters: std::sync::Mutex::new(base_nt::display::Adapters::default()),
             dpi_context: std::sync::atomic::AtomicU32::new(0),
             subcodes_told: std::sync::Mutex::new(std::collections::BTreeSet::new()),
             raw_input: std::sync::Mutex::new(base_nt::raw_input::Registry::default()),
@@ -670,6 +674,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             "NtUserGetDpiForMonitor" => Self::dpi_for_monitor,
             "NtUserSetProcessDpiAwarenessContext" => Self::set_process_dpi_context,
             "NtUserEnumDisplaySettings" => Self::enum_display_settings,
+            "NtUserEnumDisplayDevices" => Self::enum_display_devices,
+            "NtUserGetDisplayConfigBufferSizes" => Self::display_config_sizes,
+            "NtUserQueryDisplayConfig" => Self::query_display_config,
+            "NtUserDisplayConfigGetDeviceInfo" => Self::display_config_device_info,
+            "NtGdiDdDDIOpenAdapterFromLuid" => Self::open_adapter_from_luid,
+            "NtGdiDdDDICloseAdapter" => Self::close_adapter,
             "NtUserShowWindow" => Self::show_window,
             "NtUserDestroyWindow" => Self::destroy_window,
             "NtUserSetWindowPos" => Self::set_window_pos,
@@ -2092,6 +2102,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// Wine 私有的「一个调用按子号分好多用法」（对接 Wine，[`crate::wine`]）：参数是那种用法要的一个数、子号，答的是值本身。
     /// 借来的 win32u.dll 不是对接表认得的那一版（[`Calls::set_wine_checked`]）就一律「还没做」。做了的子号：
     /// - GetSystemMetrics：第几号系统指标（[`base_nt::metrics::system_metric`]，ADR 0218）
+    /// - D3DKMTOpenAdapterFromGdiDisplayName：结构的地址（ADR 0296）
     fn call_one_param(&self, a: &Arguments) -> Status {
         if !self.wine_checked.load(Ordering::Relaxed) {
             return Status::NOT_IMPLEMENTED;
@@ -2099,6 +2110,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let code = a.get(1) as u32;
         match code {
             crate::wine::ONE_PARAM_CREATE_CURSOR_ICON => self.create_cursor_icon(a.get(0) as u32 != 0),
+            crate::wine::ONE_PARAM_D3DKMT_OPEN_ADAPTER_FROM_GDI_DISPLAY_NAME => {
+                self.open_adapter_from_gdi_name(a.get(0))
+            }
             crate::wine::ONE_PARAM_GET_SYS_COLOR => Status(base_nt::metrics::system_color(a.get(0) as i32)),
             crate::wine::ONE_PARAM_GET_SYS_COLOR_BRUSH => self.sys_color_brush(a.get(0) as i32),
             crate::wine::ONE_PARAM_GET_SYS_COLOR_PEN => self.sys_color_pen(a.get(0) as i32),

@@ -100,6 +100,7 @@ pub const ONE_PARAM_GET_SYS_COLOR_PEN: u32 = 8;
 
 /// `NtUserCallOneParam` 的 GetSystemMetrics（参数是 SM_ 的号，答的是值本身）
 pub const ONE_PARAM_GET_SYSTEM_METRICS: u32 = 9;
+pub const ONE_PARAM_D3DKMT_OPEN_ADAPTER_FROM_GDI_DISPLAY_NAME: u32 = 13;
 
 /// 答 NTSTATUS 的窗口调用（Wine 11.0 的 `include/ntuser.h`、`include/ntgdi.h` 里原型答 NTSTATUS 的，按名字排好）。
 /// 别的 NtUser、NtGdi 调用答的是原子、句柄、BOOL、个数：底座还没做的，这些答 0（公开文档里对应的函数失败都答 0 / NULL / FALSE），
@@ -675,6 +676,10 @@ mod tests {
     #[test]
     fn one_param_names_follow_the_header() {
         assert_eq!(one_param(ONE_PARAM_GET_SYSTEM_METRICS), Some("GetSystemMetrics"));
+        assert_eq!(
+            one_param(ONE_PARAM_D3DKMT_OPEN_ADAPTER_FROM_GDI_DISPLAY_NAME),
+            Some("D3DKMTOpenAdapterFromGdiDisplayName")
+        );
         assert_eq!(one_param(ONE_PARAM_GET_SYS_COLOR_PEN), Some("GetSysColorPen"));
         assert_eq!(one_param(ONE_PARAM_GET_SYS_COLOR), Some("GetSysColor"));
         assert_eq!(one_param(0), Some("CreateCursorIcon"));

@@ -11,6 +11,7 @@ pub mod context;
 pub mod control;
 pub mod cursor;
 pub mod dib;
+pub mod display;
 pub mod dos;
 pub mod duplicate;
 pub mod exception;
