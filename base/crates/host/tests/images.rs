@@ -143,11 +143,13 @@ fn a_movable_image_is_not_placed_at_its_own_address() {
             let (range, status) = space.map_view(&section, call).unwrap();
             // 随机放到的地方就算它自己的，真 Windows 也说成功（map=00000000）
             assert_eq!(status, Status::SUCCESS);
-            // 按模块分账（ADR 0299）：映射着的映像列得出来，带着从哪个文件来的。列出来的是底座记的那一块，长度和答的
-            // 不一定一样（CI 的机器上不一样），从同一个地方开始、文件对就行
+            // 按模块分账（ADR 0299）：映射着的映像列得出来，带着从哪个文件来的。分账只用文件名：CI 上底座记下的路径和
+            // 这里拼的写法不一样（范围一样），所以只比起点和文件名
             let views = space.image_views();
             let found = |(r, from): &(std::ops::Range<u64>, Option<std::path::PathBuf>)| {
-                r.start == range.start && r.end > r.start && from.as_deref() == Some(path.as_path())
+                r.start == range.start
+                    && r.end > r.start
+                    && from.as_ref().and_then(|f| f.file_name()) == path.file_name()
             };
             assert!(views.iter().any(found), "映射的是 {range:x?}，列出来的 {views:x?}");
             range.start
