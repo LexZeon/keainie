@@ -157,11 +157,12 @@ static void q_timer(void)
     tm_win32_create("NtCreateTimer/win32_bad_flags", 4);
 
     /* 相对的到点时间：没到点没触发，等得到，等了大约那么久；手动的一直触发着，自动的等到一次就复原 */
+    /* 从设以前开始量（ADR 0295 那一轮：设好、查一次以后才开始量，中间线程被挤开十几毫秒时量出来不到 10 毫秒，2022 的 32 位两遍不一样过一次） */
     h = tm_new(0);
+    QueryPerformanceCounter(&start);
     due = tm_after(20);
     s = tm_set(h, &due, NULL, NULL, FALSE, 0, &prev);
     w1 = WaitForSingleObject(h, 0);
-    QueryPerformanceCounter(&start);
     w2 = WaitForSingleObject(h, 2000);
     elapsed = tm_ms(start);
     SAY("NtSetTimer/relative", "%08lX prev=%u before=%lX wait=%lX elapsed_ok=%d", CODE(s), prev, w1, w2, elapsed >= 10.0 && elapsed < 1500.0);
@@ -312,9 +313,9 @@ static void q_timer(void)
     /* 高精度的：2 毫秒以后，等了不少于 1.5 毫秒、不多于 50 毫秒 */
     h = CreateWaitableTimerExW(NULL, NULL, 2, TM_ALL);
     if (h) {
+        QueryPerformanceCounter(&start); /* 同上，从设以前开始量 */
         due = tm_after(2);
         ok = SetWaitableTimer(h, &due, 0, NULL, NULL, FALSE);
-        QueryPerformanceCounter(&start);
         w1 = WaitForSingleObject(h, 1000);
         elapsed = tm_ms(start);
         SAY("NtSetTimer/high_resolution", "ok=%d wait=%lX elapsed_ok=%d", ok, w1, elapsed >= 1.5 && elapsed < 50.0);

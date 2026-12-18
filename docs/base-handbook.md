@@ -664,16 +664,27 @@
     把 DXMT 的 d3d11、dxgi、winemetal 链接到 exe 旁边（和三角形题一样）、开真窗口跑：设备（特性级 11_1）、交换链都建好了，
     接着 DXMT 报 `DXGISwapChain1::SetRotation: not implemented`（答 E_NOTIMPL），SDL2 的 D3D11 渲染器在翻转式交换链上调它、失败就放弃，退回软件渲染。
     这不是底座独有的：Wine + DXMT 上所有用 SDL2 D3D11 渲染器的程序都会这样。
-    **下一轮（这一组第二轮）：DXMT 补丁 0003，SetRotation 照真 Windows 答**（`patches/dxmt/`，源码 `~/.keainie/build/dxmt-src/src/d3d11/d3d11_swapchain.cpp:939`）。
-    先查文档、出题问真 Windows（翻转式、位块传送式各种转法答什么，GetRotation 之后答什么；三角形题那样用 WARP），再写补丁、编 DXMT 新的一版，
-    乙在底座上走 D3D11 画出标题画面就过。第一条命令：`grep -a -n -E "SetRotation|feature level|swap effect" $S/doom-d3d/e3.txt`
-    （跑过：两遍都是建好设备、交换链以后 SetRotation 没做；`$S/doom-d3d` 是乙的一份副本，三个 DXMT 的 dll 是链接，跑法
-    `KEAINIE_BASE_ONE_DISPLAY=1 MVK_CONFIG_LOG_LEVEL=0 timeout 30 $S/trace-target/x86_64-apple-darwin/release/keainie-base --ntdll-start $S/rt-0013/lib/wine/x86_64-windows/ntdll.dll doomretro.exe -iwad freedoom2.wad -nosound`，
-    跑之前把 `doomretro.cfg` 里的 `vid_scaleapi` 改回 `"direct3d11"`，不开窗口时没有 Metal 视图）。
-    GDI 那条路画面挤在下面六成也要修（`grid-picture.py` 前后各取一张），乙的「还没做」18 样：
-    `grep 还没做 $S/doom/e.txt | sed 's/  这种用法的参数.*//' | sort | uniq -c | sort -rn`（钩子、分层窗口、`SetClassLongPtr`、热键、显示设备三个、原始输入设备、
-    剪贴板序号、输入法关联、`NtSetThreadExecutionState`、`NtSetInformationThread`、`NtSetInformationProcess`、默认区域设置两个、注册表变化通知、图案画刷、
-    `NtUserCallHwnd` 第 7 号）；甲剩的显示设备那一组和乙重的一起补。
+    **这一组第二轮：DXMT 补丁 0003，交换链的转向照真 Windows 答**（[ADR 0295](adr/0295-swapchain-rotation-and-side-screen.md)）。
+    MS Learn 写了位块传送式答 INVALID_CALL；新题 `tools/nt-answers/rotation.c`（`Rotation/`，WARP，四种交换效果加旧建法两条）在 2022、2025 各两遍，
+    195 道一字不差：位块传送式 Set、Get 都答 887A0001，翻转式初始 1、记住 1～4、0 和 5 答 887A0001 保留原值、`GetRotation(NULL)` 答 887A0001。
+    补丁照这个答、只记住不转（`build-dxmt.sh` 的版本 k3）；转向题接进整轮检查（`rotation.sh`，「转向 N / 195」）：k1 87、k3 195；
+    故意收下 UNSPECIFIED 186、位块传送式也能转 174，都抓到。**乙走 D3D11 画出了标题画面**：DXMT 建了翻转式交换链，配置存成 `vid_scaleapi "direct3d"`，
+    0 次 BitBlt，按窗口号截的图（`screencapture -l`，录屏权限已有，不弹框）是 Freedoom 第二部的标题画面。
+    Metal 工具链在 Xcode 27.3 上没装（`build-dxmt.sh` 报找不到 Metal 编译器），这一轮在旧的编译目录里只增量编 d3d11.dll 绕开；整份编、发布 k3 等用户装工具链。
+    顺带：用户要求测试窗口放副屏，加了 `KEAINIE_BASE_SHOW_ON`（整轮检查默认开，`ROUND_MAIN_SCREEN=1` 回主屏），副屏上 Mac 输入两遍 81 / 81；
+    `q_timer.h` 两道改成设计时器以前就开始计时（答题机 2022 的 32 位偶尔两遍不一样）。基线这一轮在 HEAD 上重取：整卷 2259 / 2316、按调用 70 / 82。
+    记分牌：整卷 2259 / 2316、按调用 70 / 82、窗口 878 / 999、三角形 12 / 12、转向 195 / 195（新）、小游戏 47 / 47、Mac 输入 81 / 81、管道 20 / 20、
+    真程序 46 / 47、经运行时 ntdll 的测试 7 / 7；和基线逐题比新对 0、新错 0。
+    整轮检查用 k3：`KEAINIE_BASE_RT=$S/rt-0013 KEAINIE_BASE_KEEP=$S/head.keep.tsv CARGO_TARGET_DIR=$S/base-target KEAINIE_BASE_DXMT=$S/dxmt-k3 tools/base-round/round.sh $S/r-new $S/r-head`
+    （`$S/dxmt-k3` 是增量编的 d3d11 加 k1 的 dxgi、winemetal、x86_64-unix；不给 `KEAINIE_BASE_DXMT` 用装好的 k1，转向只对 87）。
+    **下一轮（这一组第三轮）：显示设备那一组**（甲剩的、乙走 D3D11 时也问）：`NtUserEnumDisplayDevices`、`NtUserGetDisplayConfigBufferSizes`、
+    `NtUserQueryDisplayConfig`、`NtGdiDdDDIOpenAdapterFromLuid`。先出窗口题问真 Windows（WARP 的答题机上只有一块基本显示适配器，跟机器走的名字打 `info_` 行），
+    再补底座。第一条命令：`grep -a 还没做 $S/doom-d3d/e4.txt | sed 's/  这种用法的参数.*//' | sort | uniq -c | sort -rn`
+    （跑过：乙走 D3D11 时还没做 21 样，比走 GDI 多了 `NtGdiDdDDIOpenAdapterFromLuid`、`NtGetNextThread`、`NtDeleteValueKey`；
+    `$S/doom-d3d/e4.txt` 是带追踪的底座跑的，跑法见上一轮，加 `KEAINIE_BASE_SHOW_ON=1` 摆到副屏上）。
+    之后：GDI 那条路画面挤在下面六成——这一轮在副屏（竖的 846×1504）上两条路都居中，要在主屏 1280×720 上再看一次 GDI 那条路；
+    乙剩的：钩子、分层窗口、`SetClassLongPtr`、热键、原始输入设备、剪贴板序号、输入法关联、`NtSetThreadExecutionState`、`NtSetInformationThread`、
+    `NtSetInformationProcess`、默认区域设置两个、注册表变化通知、删值、图案画刷、`NtUserCallHwnd` 第 7 号；第 70 类（先查 [MS-FSCC]，再给 `q_stat.h` 加几种权限问）。
     字的后续：中文找别的字体时的宽（拟合）、`GetCharWidth`、`GetCharABCWidths`、`GetGlyphIndices`、`EnumFontFamiliesEx`、`NtGdiOpenDCW`。
     画的后续（之后的底座轮挑）：HALFTONE 的滤波（Codex T-300 探路）、粗线的确切几点、多边形和椭圆、8 位 DIB 的调色板（DIB_PAL_COLORS、CreatePalette）、图案画刷、
     屏幕 DC 的画面、DIB 不拷直接上屏、程序声明 DPI 感知、按显示器刷新合并上屏（顾问③后半，等量出主线程跟不上再做）。
@@ -890,6 +901,8 @@
 | 借来的 kernelbase 锁文件时 IO_STATUS_BLOCK 给 0（2026-12-14，ADR 0242） | Wine 的 LockFile、LockFileEx 调 NtLockFile 给 0，真 Windows 对 0 答 C0000005（`NtLockFile/null_iosb`）；照真 Windows，SQLite 就说库锁着 | — | 底座有意照样锁（1 道不对）；有自己的 kernelbase 时改回来 |
 | 属性、时间从扩展属性来的开销（ADR 0251） | 这台 Mac 上取一个扩展属性约 7 微秒（有没有都一样），列名字约 1 微秒；按名字查属性多 1.5 微秒（1.10 倍），列文件夹每次多约 4.6 微秒（8 个文件 1.17 倍，和文件多少无关） | 每个文件都取（列 8 个文件慢 4.5 倍）；sticky 位当记号（`man 2 chmod` 说文件上只有超级用户能设，记号丢了属性悄悄没了）；XATTR_NOSECURITY 这些选项（getxattr 答 EINVAL）；openat 再 flistxattr（9 微秒） | **已解决（ADR 0255）**：按状态改动时间记住读过的（改扩展属性一定改它，`mac-facts.c` 每轮核对），查属性 0.90、列文件夹 0.93；共享表计数没用（管不到别的环境和 Finder）。列文件夹还剩约 1.09 倍，是每条算属性，不再追 |
 | arm64 原生时按节设权限 | 现在能按 4 KB 设，靠的是 Rosetta 进程用 4 KB 的页；arm64 进程的页是 16 KB，相邻两节会落在同一页（顾问提醒） | 程序自己申请的内存已经能处理：按最宽的放行（ADR 0135） | exe 的代码节和数据节落在同一页时，macOS 不许又写又执行，做 arm64 时再定 |
+| Metal 工具链没装（2026-12-18，ADR 0295） | `scripts/build-dxmt.sh` 报找不到 Metal 编译器；`xcodebuild -showComponent MetalToolchain` 是 uninstalled（Xcode 27.3） | 只改 d3d11 时可以在旧的 `~/.keainie/build/dxmt/build64` 里增量编 `src/d3d11/d3d11.dll`（用不到 metal）；整份编、发布不行 | 用户装工具链（NEEDS_YOU）以后整份编 k3、发布 |
+| `NtSetTimer/relative` 偶尔两遍不一样（2026-12-18，ADR 0295） | 答题机 2022 的 32 位一遍 elapsed_ok 0、一遍 1 | 不是底座的事；设完计时器才开始计时，中间被抢走一会儿就量短了 | 已改：设以前开始计时，看后面几次 answers 还出不出 |
 
 ## 开发流程 v4（2026-12-14 起，用户要提速：创造力、冒险、不怕失败优先；ADR 0252）
 
@@ -1081,6 +1094,10 @@
   结构体加字段先 `grep -rn "名字 {" crates/` 找宿主测试里的字面量。题里判「没写」要看整段都还是填的值，不能只看第一个字节
   （写进去的文件号、时间低字节碰巧等于填的值，main 上两遍答得不一样过一次）。等异步送来的东西（完成例程、别的线程的消息）不要等 0 毫秒，
   给一个上限让它到了马上返回（计时器的例程那道也两遍不一样过一次）。看真程序画成什么样用 `tools/base-round/grid-picture.py`（假输入的 `picture` 拼成小 PNG）。
+- 交换链转向那一轮（ADR 0295）：开窗口的测试（三角形、转向、小游戏、Mac 输入）接着副屏时摆到副屏上（`KEAINIE_BASE_SHOW_ON`，程序看到的显示器就是副屏本身），
+  不挡用户、不怕有人动鼠标（基线那一轮主屏上 Mac 输入 62 / 81 就是这个）；三样用 DXMT 的题认 `KEAINIE_BASE_DXMT`，带补丁的 DXMT 不用装就能整轮验。
+  看 Metal 画的画面用 `screencapture -x -o -l <窗口号>`（窗口号从 `CGWindowListCopyWindowInfo` 拿；先用 `CGPreflightScreenCaptureAccess` 只查不问，
+  有权限才截，不会弹框）；假输入的 `picture` 读不到 Metal 视图。题里量「过了多久」从动手以前开始计时（计时器题设完才开始计时，量短过一次）。
 - **五轮复盘**（真游戏甲的截图模式、计时器、键盘，出题程序偶尔崩，乙找数据文件）：① 窗口 715 / 836 → 878 / 999（新对 163 道），整卷 2078 / 2137 → 2253 / 2316、
   按调用 63 / 73 → 69 / 82，别的不变；甲在底座上截图模式写完 263 张、窗口模式每秒 58 帧、假按键收得到，乙跑到标题画面——第一次拿别人写的真游戏当靶子。
   ② 慢在三处：每批题常要推两三版（跟机器走的值打进了比的那一行）、每轮量性能都要编对照（排布噪声 ±5%，三份编、量约 20 分钟）、整轮检查的输出太长，
@@ -1089,11 +1106,12 @@
 
 ## 每轮规矩
 - 每轮开头先看上一次推送的 CI：`gh run list -b main -L 3`，ci、smoke 红的先修再干新活（顾问 2026-12-14：ci 红了 30 来个提交没人发现，ADR 0235「后来」）；没分到机器的由 `requeue.yml` 自动再排（ADR 0031「后来」），answers-probe 分支探题时的红不用管。
-- 留下一个能跑的提交。一条路 3 次不通就换，记进困难地图。连续 5 轮分数没动，叫顾问一起复盘。
+- 留下一个能跑的提交。一条路 3 次不通就换，记进困难地图。连续 5 轮分数没动，自己复盘（用户 2026-12-18：以后没有顾问），写进流程改进日志。
 - 分数只许升不许降，和真 Windows 对上了才算分。单题由 `check-base.sh` 里的 `single_questions_through_the_real_entry` 守着（只在本机跑：要钉死的 ntdll.dll 和 Rosetta）；
   `answers.sh ratchet` 管整卷的答案，等底座跑得起整卷再接进 CI（现在只跑它的自测）。
 - 先深还是先广这类选择，写三行：依据的数字、推出的做法、什么数据出现就改主意（ADR 0120）。
-- 过关、没过关、换路时，告诉顾问（3 行以内）和用户（白话：过没过、数字、下一步）。
+- 过关、没过关、换路时，用白话告诉用户：过没过、数字、下一步（2026-12-18 起没有顾问，不再给顾问发消息、不看顾问的 issue）。
+- Codex（2026-12-18 用户说暂时没有，直到用户说有）：桥上已有的成品可以当线索，不派新题、不回桥、不等它。
 - 别的 AI（Codex、DeepSeek）给的东西，碰到底座就只当线索（2026-12-13 顾问的提醒，桥上 C-016）：
   - 它说「Windows 是怎么做的」只当猜测，先写成题让真 Windows 答，答对了才写进底座和 ADR；
   - 它写的代码不直接进 `base/`，挑出的错先核实、修复自己写；

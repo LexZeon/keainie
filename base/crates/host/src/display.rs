@@ -142,17 +142,60 @@ fn ordered_ids() -> Option<Vec<u32>> {
 }
 
 /// 只当有主显示器一台（`KEAINIE_BASE_ONE_DISPLAY`，ADR 0291）：跑窗口题时用，和出答案的真 Windows 一样一台显示器，
-/// 分数不跟着这台 Mac 接没接副屏变
+/// 分数不跟着这台 Mac 接没接副屏变。设了 `KEAINIE_BASE_SHOW_ON`（[`shown_at`]）的也是：挪到副屏上跑测试时，程序看到的还是一台
 fn one_display() -> bool {
     static ONE: OnceLock<bool> = OnceLock::new();
-    *ONE.get_or_init(|| std::env::var_os("KEAINIE_BASE_ONE_DISPLAY").is_some())
+    *ONE.get_or_init(|| std::env::var_os("KEAINIE_BASE_ONE_DISPLAY").is_some() || show_on())
+}
+
+/// Windows 的屏幕坐标 (0, 0) 在 Mac 全局坐标（CoreGraphics 的，主屏左上角是原点、往下是正）里的哪一点（ADR 0295）。
+/// 平常是 (0, 0)：Windows 的主显示器就是 Mac 的主屏。设了 `KEAINIE_BASE_SHOW_ON` 时是 [`shown_display`] 那块屏的左上角
+pub fn shown_at() -> (f64, f64) {
+    shown_display().map_or((0.0, 0.0), |r| (r.x, r.y))
+}
+
+/// 跑测试时挪到哪块屏上（`KEAINIE_BASE_SHOW_ON`，ADR 0295）：第一块不是主屏的显示器在 Mac 全局坐标里的位置和大小。
+/// 程序看到的只有一台显示器（[`one_display`]），就是这块屏那么大；Mac 上的窗口、造的鼠标事件、摆光标整体挪到它上面，
+/// 跑测试时不占主屏。没设、没有别的显示器时答 None，照旧用主屏。只在头一回要时问一次（跑测试的那一会儿不插拔）
+fn shown_display() -> Option<CgRect> {
+    static SHOWN: OnceLock<Option<(f64, f64, f64, f64)>> = OnceLock::new();
+    let found = SHOWN.get_or_init(|| {
+        if !show_on() {
+            return None;
+        }
+        let (list, bounds, main) = functions()?;
+        let mut ids = [0u32; MOST];
+        let mut count = 0u32;
+        // 安全：ids 放得下 MOST 个
+        if unsafe { list(MOST as u32, ids.as_mut_ptr(), &raw mut count) } != 0 {
+            return None;
+        }
+        // 安全：没有参数
+        let main_id = unsafe { main() };
+        let id = *ids[..count.min(MOST as u32) as usize].iter().find(|&&id| id != main_id)?;
+        // 安全：id 是上面列出来的
+        let r = unsafe { bounds(id) };
+        (r.width >= 1.0 && r.height >= 1.0).then_some((r.x, r.y, r.width, r.height))
+    });
+    found.map(|(x, y, width, height)| CgRect { x, y, width, height })
+}
+
+/// 设了 `KEAINIE_BASE_SHOW_ON`（空的不算：`round.sh` 的 ROUND_MAIN_SCREEN 留空它）
+fn show_on() -> bool {
+    std::env::var_os("KEAINIE_BASE_SHOW_ON").is_some_and(|v| !v.is_empty())
 }
 
 /// 屏幕和一个个显示器（主显示器在最前面）
 fn ask() -> Option<(Screen, Vec<Rect>)> {
     let (screen, rects) = ask_all()?;
     if one_display() {
-        let primary = rects[0];
+        // 挪到别的屏上时，程序看到的那台就是那块屏那么大，左上角在 (0, 0)
+        let primary = shown_display().map_or(rects[0], |r| Rect {
+            left: 0,
+            top: 0,
+            right: r.width as i32,
+            bottom: r.height as i32,
+        });
         return Some((Screen { primary, work: primary, all: primary, monitors: 1 }, vec![primary]));
     }
     Some((screen, rects))
@@ -202,6 +245,13 @@ mod tests {
         let rates = refresh_rates();
         assert_eq!(rates.len(), monitors().len());
         assert!(rates.iter().all(|&r| (1..1000).contains(&r)), "{rates:?}");
+    }
+
+    /// 不设 `KEAINIE_BASE_SHOW_ON`（测试都不设）时什么都不挪：Windows 的 (0, 0) 就是主屏左上角（ADR 0295）
+    #[test]
+    fn nothing_moves_without_show_on() {
+        assert!(!show_on());
+        assert_eq!(shown_at(), (0.0, 0.0));
     }
 
     /// 这台 Mac 上问得到：主显示器在 0,0，虚拟屏幕包着它，至少一个

@@ -199,6 +199,29 @@ unsafe fn main_screen_height(runtime: &Runtime) -> f64 {
     (runtime.display_bounds)((runtime.main_display)()).height
 }
 
+/// Windows 屏幕坐标里左上角 (`left`, `top`)、宽高 `width`×`height` 的一块，在 Mac 的屏幕坐标（AppKit 的，往上是正）里是哪一块。
+/// Windows 的 (0, 0) 平常是主屏左上角，`KEAINIE_BASE_SHOW_ON` 时是另一块屏的（[`crate::display::shown_at`]，ADR 0295）
+///
+/// 安全：同 [`main_screen_height`]
+unsafe fn mac_rect(runtime: &Runtime, left: f64, top: f64, width: f64, height: f64) -> Rect {
+    let (x, y) = crate::display::shown_at();
+    Rect { x: x + left, y: main_screen_height(runtime) - (y + top) - height, width, height }
+}
+
+/// Mac 的屏幕坐标（AppKit 的）里的一点在 Windows 屏幕坐标里是哪一点，[`mac_rect`] 反过来
+///
+/// 安全：同 [`main_screen_height`]
+unsafe fn windows_point(runtime: &Runtime, at: Point) -> (f64, f64) {
+    let (x, y) = crate::display::shown_at();
+    (at.x - x, main_screen_height(runtime) - at.y - y)
+}
+
+/// Windows 屏幕坐标的一点在 CoreGraphics 的全局坐标（主屏左上角是原点、往下是正）里是哪一点：造鼠标事件、摆光标用
+fn global_point(x: f64, y: f64) -> Point {
+    let (left, top) = crate::display::shown_at();
+    Point { x: left + x, y: top + y }
+}
+
 /// `NSWindowStyleMask` 的 Titled：有标题栏
 pub const TITLED: u64 = 1;
 
@@ -559,12 +582,7 @@ impl Window {
             unsafe {
                 let _application = object(runtime, class(runtime, c"NSApplication"), c"sharedApplication");
                 let (width, height) = (f64::from(width.max(1)), f64::from(height.max(1)));
-                let frame = Rect {
-                    x: f64::from(left),
-                    y: main_screen_height(runtime) - f64::from(top) - height,
-                    width,
-                    height,
-                };
+                let frame = mac_rect(runtime, f64::from(left), f64::from(top), width, height);
                 let window = object(runtime, window_class(runtime), c"alloc");
                 let init = send::<extern "C" fn(Id, Id, Rect, u64, u64, bool) -> Id>(runtime);
                 let window = init(
@@ -577,6 +595,18 @@ impl Window {
                 );
                 if window.is_null() {
                     return (0, 0, 0);
+                }
+                if crate::display::shown_at() != (0.0, 0.0) {
+                    // 挪到别的屏上时（ADR 0295）：不带屏幕的 init 把窗口按到主屏上，再照全局坐标摆一次
+                    let whole = std::mem::transmute_copy::<*const c_void, extern "C" fn(Id, Id, Rect) -> Rect>(
+                        &runtime.send_struct,
+                    )(window, sel(runtime, c"frameRectForContentRect:"), frame);
+                    send::<extern "C" fn(Id, Id, Rect, bool)>(runtime)(
+                        window,
+                        sel(runtime, c"setFrame:display:"),
+                        whole,
+                        false,
+                    );
                 }
                 // 关窗口时不要自己放掉：我们持有它，丢掉时再放
                 with_bool(runtime, window, c"setReleasedWhenClosed:", false);
@@ -760,12 +790,7 @@ impl Window {
             // 安全：在主线程上；窗口我们持有。两个方法照 AppKit 文档「NSWindow」，NSRect 按值传、按值答
             unsafe {
                 let (width, height) = (f64::from(width.max(1)), f64::from(height.max(1)));
-                let content = Rect {
-                    x: f64::from(left),
-                    y: main_screen_height(runtime) - f64::from(top) - height,
-                    width,
-                    height,
-                };
+                let content = mac_rect(runtime, f64::from(left), f64::from(top), width, height);
                 let frame = std::mem::transmute_copy::<*const c_void, extern "C" fn(Id, Id, Rect) -> Rect>(
                     &runtime.send_struct,
                 )(window as Id, sel(runtime, c"frameRectForContentRect:"), content);
@@ -1205,7 +1230,8 @@ unsafe fn screen_point(runtime: &Runtime, event: Id) -> (i32, i32) {
     } else {
         send::<extern "C" fn(Id, Id, Point) -> Point>(runtime)(window, sel(runtime, c"convertPointToScreen:"), at)
     };
-    (at.x.floor() as i32, (main_screen_height(runtime) - at.y).floor() as i32)
+    let (x, y) = windows_point(runtime, at);
+    (x.floor() as i32, y.floor() as i32)
 }
 
 /// 画面视图 `picture` 的图层上摆着的：宽、高、(`x`, `y`) 那个像素（0xRRGGBB），出了画面的答 0；还没摆的答 None
@@ -1296,7 +1322,7 @@ unsafe fn newest_window(runtime: &Runtime) -> Option<(String, usize, (f64, f64))
     );
     let corner =
         send::<extern "C" fn(Id, Id, Point) -> Point>(runtime)(window, sel(runtime, c"convertPointToScreen:"), corner);
-    Some((title, dark, (corner.x, main_screen_height(runtime) - corner.y)))
+    Some((title, dark, windows_point(runtime, corner)))
 }
 
 /// 测试用（ADR 0272）：环境变量 `KEAINIE_BASE_FAKE_INPUT` 给一个文件，头一个窗口摆出来以后照它一行行造事件，放进 AppKit 的事件队列，
@@ -1510,8 +1536,8 @@ unsafe fn post_fake_event(runtime: &Runtime, words: &[String]) {
                 _ => return,
             };
             let [Some(x), Some(y)] = [place.first(), place.get(1)].map(|w| w.and_then(|w| number(w))) else { return };
-            // CoreGraphics 的屏幕坐标也从主屏左上角往下算，和 Windows 一样
-            std::mem::transmute::<*mut c_void, MouseEvent>(mouse)(std::ptr::null(), kind, Point { x, y }, which)
+            // CoreGraphics 的屏幕坐标也从主屏左上角往下算，和 Windows 一样（`KEAINIE_BASE_SHOW_ON` 时挪到那块屏上）
+            std::mem::transmute::<*mut c_void, MouseEvent>(mouse)(std::ptr::null(), kind, global_point(x, y), which)
         }
         ["delta", dx, dy] => {
             // 光标关住时的挪（ADR 0287）：挪 5，位置随便给，kCGMouseEventDeltaX 4、kCGMouseEventDeltaY 5（`CGEventTypes.h`）

@@ -155,6 +155,18 @@ jobs:
               cat "$t.tsv"
               echo "==== 答案结束 ===="
           done
+      - name: 交换链转向（rotation.c，D3D11 的 SetRotation、GetRotation，ADR 0295）
+        # 和三角形一样用 WARP；四种交换效果各一条、旧建法两条，只打 HRESULT 和转向的值；跑两遍看稳不稳
+        continue-on-error: true
+        timeout-minutes: 2
+        run: |
+          gcc -O2 -Wall -Wextra -o rotation.exe tools/nt-answers/rotation.c -ld3d11 -ldxgi -ldxguid
+          ./rotation.exe --warp | tr -d '\r' > rotation.tsv || true
+          ./rotation.exe --warp | tr -d '\r' > rotation2.tsv || true
+          echo "==== 答案 rotation ${{ matrix.os }} ===="
+          cat rotation.tsv
+          echo "==== 答案结束 ===="
+          diff rotation.tsv rotation2.tsv && echo "转向两遍一样" || echo "::warning::【转向两遍不一样】"
       - name: 小游戏（game.c，探路，不算分，ADR 0257）
         # 一个游戏开头那几秒要用的：计时、存档、手柄、窗口和输入、D3D11 改大小、固定帧率、声音；跑两遍看稳不稳
         continue-on-error: true

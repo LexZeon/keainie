@@ -8,7 +8,9 @@
 #   KEAINIE_BASE_KEEP   棘轮的底（answers.sh ratchet 用的 .keep.tsv，没有就不比棘轮）
 #   KEAINIE_BASE_REAL   真程序文件夹（默认 ~/.keainie/base/drive_c/real-programs）
 #   CARGO_TARGET_DIR    x86_64 的编译目录（默认 <工作文件夹>/target）；arm64 用仓库默认的
-#   ROUND_SKIP          不跑的几样，空格分开：whole window triangle game macinput pipes real tests clippy
+#   ROUND_SKIP          不跑的几样，空格分开：whole window triangle rotation game macinput pipes real tests clippy
+#   KEAINIE_BASE_DXMT   三角形、小游戏、转向题用的 DXMT 根目录（默认装好的 k1；带补丁 0003 的 k3 全对，ADR 0295）
+#   ROUND_MAIN_SCREEN   开窗口的几样也在主屏上跑（默认接着副屏时摆到副屏上，ADR 0295）
 #   ROUND_TIME          跑完以后和上一轮的程序交替成对量快慢：名字,名字[:轮数]（量的时候别的都停了，不互相挤）
 #
 # 每样的输出在工作文件夹里（whole.tsv、window.out、real.tsv、tests-arm.txt……），记分牌也存一份 score.txt。
@@ -34,6 +36,11 @@ W=$(cd "$W" && pwd)
 export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-$W/target}
 B="$W/bin/keainie-base"
 skip() { [[ "$SKIP" == *" $1 "* ]]; }
+# 开真窗口的三样（三角形、小游戏、Mac 输入）接着副屏时摆到副屏上跑，不占主屏（KEAINIE_BASE_SHOW_ON，ADR 0295）：
+# 程序看到的只有那一块屏，答案不变；没接副屏时什么都不挪。ROUND_MAIN_SCREEN=1 照旧在主屏上跑
+SHOW_ON=1
+[ -n "${ROUND_MAIN_SCREEN:-}" ] && SHOW_ON=
+
 started=$(date +%s)
 
 # ---- 第一段：编 ----
@@ -110,13 +117,17 @@ if ! skip window; then
     (cd "$W/exe" && KEAINIE_BASE_HEADLESS=1 KEAINIE_BASE_ONE_DISPLAY=1 timeout 120 "$B" --ntdll-start "$N" "$W/exe/window.exe" 2> "$W/window.err" | tr -d '\r' > "$W/window.out") &
 fi
 if ! skip triangle; then
-    ("$repo/tools/nt-answers/triangle.sh" "$B" "$N" "$W/triangle" > "$W/triangle.txt" 2>&1) &
+    (export KEAINIE_BASE_SHOW_ON="$SHOW_ON"; "$repo/tools/nt-answers/triangle.sh" "$B" "$N" "$W/triangle" > "$W/triangle.txt" 2>&1) &
+fi
+# 交换链转向（ADR 0295）；三角形、小游戏、转向都用 KEAINIE_BASE_DXMT 给的 DXMT，不给用装好的 k1（k1 没有补丁 0003，转向只对 87 道）
+if ! skip rotation; then
+    (export KEAINIE_BASE_SHOW_ON="$SHOW_ON"; "$repo/tools/nt-answers/rotation.sh" "$B" "$N" "$W/rotation" > "$W/rotation.txt" 2>&1) &
 fi
 if ! skip game; then
-    ("$repo/tools/nt-answers/game.sh" "$B" "$N" "$W/game" > "$W/game.txt" 2>&1) &
+    (export KEAINIE_BASE_SHOW_ON="$SHOW_ON"; "$repo/tools/nt-answers/game.sh" "$B" "$N" "$W/game" > "$W/game.txt" 2>&1) &
 fi
 if ! skip macinput; then
-    ("$repo/tools/nt-answers/macinput.sh" "$B" "$N" "$W/macinput" > "$W/macinput.txt" 2>&1) &
+    (export KEAINIE_BASE_SHOW_ON="$SHOW_ON"; "$repo/tools/nt-answers/macinput.sh" "$B" "$N" "$W/macinput" > "$W/macinput.txt" 2>&1) &
 fi
 if ! skip pipes; then
     (
@@ -162,6 +173,7 @@ ran=$(date +%s)
         echo "窗口题里还没做的  $(wc -l < "$W/window.todo" | tr -d ' ') 种（全文在 window.todo）：$(sed 's/^底座还没做这个系统调用：//; s/^底座还没做//; s/^底座//; s/（0x[0-9a-f]*）$//' "$W/window.todo" | tr '\n' ' ' | cut -c1-400)"
     fi
     [ -f "$W/triangle.txt" ] && echo "三角形  $(tail -1 "$W/triangle.txt")"
+    [ -f "$W/rotation.txt" ] && grep -m1 "^转向" "$W/rotation.txt"
     [ -f "$W/game.txt" ] && echo "小游戏  $(grep -m1 '^小游戏' "$W/game.txt")"
     [ -f "$W/macinput.txt" ] && echo "Mac 输入  $(grep -m1 '^Mac 输入' "$W/macinput.txt")"
     [ -f "$W/pipes.txt" ] && echo "管道  $(cat "$W/pipes.txt")"

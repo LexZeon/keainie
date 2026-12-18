@@ -19,7 +19,7 @@ set -euo pipefail
 
 DXMT_VERSION=v0.81
 DXMT_SHA=ca4f7fb1865e8b5bf4e09026ed1763898b2e6709  # v0.81 标签指向的提交
-KEAINIE_REV=k2  # k2：32 位不用异常的源文件关掉异常登记（ADR 0163）
+KEAINIE_REV=k3  # k2：32 位不用异常的源文件关掉异常登记（ADR 0163）；k3：交换链的转向照真 Windows 答（ADR 0295）
 LLVM_TAG=llvmorg-15.0.7
 LLVM_SHA=8dfdcc7b7bf66834a761bd8de445840ef68e4d1a
 # llvm-install 的内容格式；改了就会重新构建 LLVM（CI 的缓存键也含它）。2：安装目录里也放 LLVM 的许可证，复用时不需要源码。

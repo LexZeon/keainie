@@ -1,0 +1,76 @@
+From: Keainie contributors
+Subject: [PATCH] d3d11: IDXGISwapChain1::SetRotation and GetRotation answer like Windows.
+
+SetRotation returned E_NOTIMPL on every swap chain. SDL2's D3D11 renderer calls
+SetRotation(DXGI_MODE_ROTATION_IDENTITY) right after creating its flip-model
+swap chain and gives up on the D3D11 renderer when the call fails, so every
+SDL2 program on DXMT falls back to software rendering (seen with DOOM Retro).
+
+MS Learn documents DXGI_ERROR_INVALID_CALL for bitblt-model swap chains. The
+rest was asked of Windows Server 2022 and 2025 (WARP device, windowed, 4 runs
+with identical answers): flip-model chains start at IDENTITY, accept IDENTITY
+to ROTATE270 and remember the value through ResizeBuffers; UNSPECIFIED and
+larger values return DXGI_ERROR_INVALID_CALL and keep the old value;
+GetRotation(NULL) also returns DXGI_ERROR_INVALID_CALL; on bitblt-model chains
+GetRotation returns DXGI_ERROR_INVALID_CALL without writing.
+
+The value is only remembered; presenting does not rotate the image yet.
+
+License: LGPL-2.1-or-later, the same as the file it changes.
+---
+diff --git a/src/d3d11/d3d11_swapchain.cpp b/src/d3d11/d3d11_swapchain.cpp
+index e32145f..b660f92 100644
+--- a/src/d3d11/d3d11_swapchain.cpp
++++ b/src/d3d11/d3d11_swapchain.cpp
+@@ -934,19 +934,38 @@ public:
+     return S_OK;
+   };
+ 
++  // Rotation as Windows 10/11 answers it (Server 2022 and 2025, WARP device, windowed):
++  // - bitblt-model swap chains (DISCARD, SEQUENTIAL): SetRotation and GetRotation both return
++  //   DXGI_ERROR_INVALID_CALL, and GetRotation leaves *pRotation untouched;
++  // - flip-model swap chains start at IDENTITY; SetRotation accepts IDENTITY..ROTATE270 and
++  //   GetRotation returns the value; UNSPECIFIED or anything above ROTATE270 returns
++  //   DXGI_ERROR_INVALID_CALL and keeps the old value; ResizeBuffers keeps it and does not swap
++  //   the buffer size; GetRotation(NULL) returns DXGI_ERROR_INVALID_CALL.
++  // The value is only remembered: presenting still shows the back buffer unrotated.
++  bool IsFlipModel() const {
++    return desc_.SwapEffect == DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL ||
++           desc_.SwapEffect == DXGI_SWAP_EFFECT_FLIP_DISCARD;
++  }
++
+   HRESULT
+   STDMETHODCALLTYPE
+   SetRotation(DXGI_MODE_ROTATION Rotation) final {
+-    ERR("DXGISwapChain1::SetRotation: not implemented");
+-    return E_NOTIMPL;
++    if (!IsFlipModel())
++      return DXGI_ERROR_INVALID_CALL;
++    if (Rotation < DXGI_MODE_ROTATION_IDENTITY || Rotation > DXGI_MODE_ROTATION_ROTATE270)
++      return DXGI_ERROR_INVALID_CALL;
++    if (Rotation != DXGI_MODE_ROTATION_IDENTITY)
++      WARN("DXGISwapChain1::SetRotation: rotation ", Rotation, " is remembered but not applied when presenting");
++    rotation_ = Rotation;
++    return S_OK;
+   };
+ 
+   HRESULT
+   STDMETHODCALLTYPE
+   GetRotation(DXGI_MODE_ROTATION *pRotation) final {
+-    if (!pRotation)
+-      return E_INVALIDARG;
+-    *pRotation = DXGI_MODE_ROTATION_IDENTITY;
++    if (!IsFlipModel() || !pRotation)
++      return DXGI_ERROR_INVALID_CALL;
++    *pRotation = rotation_;
+     return S_OK;
+   };
+ 
+@@ -1088,6 +1107,7 @@ private:
+   wsi::DXMTWindowState window_state_;
+   uint32_t frame_latency;
+   DXGI_COLOR_SPACE_TYPE colorspace_ = DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709;
++  DXGI_MODE_ROTATION rotation_ = DXGI_MODE_ROTATION_IDENTITY;
+   double init_refresh_rate_ = DBL_MAX;
+   int preferred_max_frame_rate = 0;
+   HUDState hud;

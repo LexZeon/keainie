@@ -251,7 +251,8 @@ pub fn lock(on: bool) {
     });
 }
 
-/// 把 Mac 的光标摆到 Windows 屏幕坐标 (`x`, `y`)（CoreGraphics 的屏幕坐标也从主屏左上角往下算）：这个程序在前台时才摆
+/// 把 Mac 的光标摆到 Windows 屏幕坐标 (`x`, `y`)（CoreGraphics 的屏幕坐标也从主屏左上角往下算；`KEAINIE_BASE_SHOW_ON` 时挪到那块屏上，
+/// [`global_point`]）：这个程序在前台时才摆
 pub fn warp(x: i32, y: i32) {
     if !touches_real_cursor() {
         return;
@@ -267,10 +268,10 @@ pub fn warp(x: i32, y: i32) {
             if warp.is_null() {
                 return;
             }
-            std::mem::transmute::<*mut c_void, unsafe extern "C" fn(Point) -> i32>(warp)(Point {
-                x: f64::from(x),
-                y: f64::from(y),
-            });
+            std::mem::transmute::<*mut c_void, unsafe extern "C" fn(Point) -> i32>(warp)(global_point(
+                f64::from(x),
+                f64::from(y),
+            ));
             // 摆过以后马上接回去（没关住时），不然鼠标要停一会儿才跟手（CGRemoteOperation.h 说摆过以后压着一小段时间的事件）
             associate(!locked());
         }
