@@ -3,6 +3,7 @@
 
     python3 -I tools/locale-move/left.py            每个文件还剩几句、一共几句
     python3 -I tools/locale-move/left.py --show     每句的行号和开头
+    python3 -I tools/locale-move/left.py --check    还有就退出 1（check.sh 用：2026-12-18 第二十九轮搬完了，以后新写的界面文字直接进语言文件）
 
 不算的：
 - `#[cfg(test)]` 以后（测试里的中文是拿来比的）；
@@ -74,6 +75,9 @@ def main():
                 print(f"  {no}\t{text[:80]}")
     print(f"一共\t{total}")
     print(f"定好了各种语言一样、留着的\t{kept}")
+    if "--check" in sys.argv[1:] and total:
+        print("这些中文写死在代码里了：放进 locales/ 的两份语言文件，用 Words、texts 取（ADR 0213）；--show 看是哪几句", file=sys.stderr)
+        sys.exit(1)
 
 
 if __name__ == "__main__":

@@ -89,7 +89,7 @@ pub fn wine_words() -> keainie_wine::Words {
     runtime_words(shared())
 }
 
-/// 从 `texts` 里取运行时的字，键是 `wine.version.*`、`wine.notice.*`、`wine.install.*`、`wine.start.*`、`wine.setting.<版本>`
+/// 从 `texts` 里取运行时的字（装运行时出错的话也在 `wine.install.*`），键是 `wine.version.*`、`wine.notice.*`、`wine.install.*`、`wine.start.*`、`wine.setting.<版本>`
 fn runtime_words(texts: &Texts) -> keainie_wine::Words {
     let say = |key: &str| texts.template(key).unwrap_or(key).to_string();
     keainie_wine::Words {
@@ -148,6 +148,34 @@ fn runtime_words(texts: &Texts) -> keainie_wine::Words {
         exit_code: say("wine.start.exit_code"),
         stopped_after: say("wine.start.stopped_after"),
         problem_at: say("wine.start.problem_at"),
+        lock_failed: say("wine.install.lock_failed"),
+        not_staging: say("wine.install.not_staging"),
+        exists_mismatch: say("wine.install.exists_mismatch"),
+        dep_unpinned: say("wine.install.dep_unpinned"),
+        no_entry: say("wine.install.no_entry"),
+        no_libs: say("wine.install.no_libs"),
+        rename_taken: say("wine.install.rename_taken"),
+        runtime_busy: say("wine.install.runtime_busy"),
+        manifest_rewrite_failed: say("wine.install.manifest_rewrite_failed"),
+        delete_failed: say("wine.install.delete_failed"),
+        copy_failed: say("wine.install.copy_failed"),
+        bad_runtime_name: say("wine.install.bad_runtime_name"),
+        runtime_not_installed: say("wine.install.runtime_not_installed"),
+        envs_unreadable: say("wine.install.envs_unreadable"),
+        default_runtime: say("wine.install.default_runtime"),
+        runtime_in_use: say("wine.install.runtime_in_use"),
+        trash_failed: say("wine.install.trash_failed"),
+        download_failed: say("wine.install.download_failed"),
+        no_file_name: say("wine.install.no_file_name"),
+        cleanup_failed: say("wine.install.cleanup_failed"),
+        verify_failed: say("wine.install.verify_failed"),
+        publish_failed: say("wine.install.publish_failed"),
+        size_wrong: say("wine.install.size_wrong"),
+        sha_wrong: say("wine.install.sha_wrong"),
+        shasum_failed: say("wine.install.shasum_failed"),
+        shasum_unreadable: say("wine.install.shasum_unreadable"),
+        install_separator: say("wine.install.install_separator"),
+        install_list_separator: say("wine.install.install_list_separator"),
         manifest_read: say("core.io.read"),
         manifest_format: say("core.io.invalid_format"),
         settings: keainie_wine::PREFIX_SETTINGS
@@ -1163,6 +1191,34 @@ mod tests {
             (&zh.exit_code, &en.exit_code),
             (&zh.stopped_after, &en.stopped_after),
             (&zh.problem_at, &en.problem_at),
+            (&zh.lock_failed, &en.lock_failed),
+            (&zh.not_staging, &en.not_staging),
+            (&zh.exists_mismatch, &en.exists_mismatch),
+            (&zh.dep_unpinned, &en.dep_unpinned),
+            (&zh.no_entry, &en.no_entry),
+            (&zh.no_libs, &en.no_libs),
+            (&zh.rename_taken, &en.rename_taken),
+            (&zh.runtime_busy, &en.runtime_busy),
+            (&zh.manifest_rewrite_failed, &en.manifest_rewrite_failed),
+            (&zh.delete_failed, &en.delete_failed),
+            (&zh.copy_failed, &en.copy_failed),
+            (&zh.bad_runtime_name, &en.bad_runtime_name),
+            (&zh.runtime_not_installed, &en.runtime_not_installed),
+            (&zh.envs_unreadable, &en.envs_unreadable),
+            (&zh.default_runtime, &en.default_runtime),
+            (&zh.runtime_in_use, &en.runtime_in_use),
+            (&zh.trash_failed, &en.trash_failed),
+            (&zh.download_failed, &en.download_failed),
+            (&zh.no_file_name, &en.no_file_name),
+            (&zh.cleanup_failed, &en.cleanup_failed),
+            (&zh.verify_failed, &en.verify_failed),
+            (&zh.publish_failed, &en.publish_failed),
+            (&zh.size_wrong, &en.size_wrong),
+            (&zh.sha_wrong, &en.sha_wrong),
+            (&zh.shasum_failed, &en.shasum_failed),
+            (&zh.shasum_unreadable, &en.shasum_unreadable),
+            (&zh.install_separator, &en.install_separator),
+            (&zh.install_list_separator, &en.install_list_separator),
         ];
         for (zh, en) in pairs {
             assert!(!has_chinese(en), "英文里还有中文：{en}");

@@ -114,7 +114,7 @@ pub fn install(home: &Home, pin: &Pin, quiet: bool) -> Result<Outcome> {
 /// 同 [`install`]，出错的话、进度照 `words` 说（命令行照用户的语言取好交进来，ADR 0213 第二十六轮）
 pub fn install_with(home: &Home, pin: &Pin, quiet: bool, words: &Words) -> Result<Outcome> {
     home.ensure()?;
-    let _lock = install_lock(home)?;
+    let _lock = install_lock(home, words)?;
     let dest = home.components().join(pin.id);
     keainie_core::paths::check_managed_path(home.root(), &dest.join(MANIFEST_FILE))?;
     if is_gstreamer(pin) {
@@ -133,17 +133,17 @@ pub fn install_with(home: &Home, pin: &Pin, quiet: bool, words: &Words) -> Resul
             }
             if matching_manifest(&dest.join(PENDING), pin) {
                 finish_media(&dest, words, |dir| crate::gstreamer::build_registry(dir, words))?;
-                let _ = std::fs::remove_file(cache_path(home, pin)?);
+                let _ = std::fs::remove_file(cache_path(home, pin, words)?);
                 return Ok(Outcome::Installed(dest));
             }
         }
         bail!(fill(&words.exists_unknown, &[&dest.display().to_string()]));
     }
-    let archive = fetch(home, pin, quiet)?;
+    let archive = fetch(home, pin, quiet, words)?;
 
     let staging = home.components().join(format!(".{}.staging", pin.id));
     keainie_core::paths::check_managed_path(home.root(), &staging)?;
-    let _cleanup = Staging::create(&staging)?;
+    let _cleanup = Staging::create(&staging, words)?;
     let m = ComponentManifest {
         id: pin.id.into(),
         version: pin.version.into(),

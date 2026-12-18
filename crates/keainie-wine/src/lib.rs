@@ -373,6 +373,58 @@ pub struct Words {
     /// 读运行时的说明文件出错（ADR 0213 第二十八轮）：%@ 是说明文件，和环境配置共用键 `core.io.read`、`core.io.invalid_format`
     pub manifest_read: String,
     pub manifest_format: String,
+    /// 装运行时、下载出错（ADR 0213 第二十九轮，下同）
+    pub lock_failed: String,
+    /// %@ 是那个路径
+    pub not_staging: String,
+    /// %@ 是运行时的目录
+    pub exists_mismatch: String,
+    /// %1$@ 是要装的运行时，%2$@ 是它依赖的
+    pub dep_unpinned: String,
+    /// %@ 是解压到的目录
+    pub no_entry: String,
+    /// %@ 是依赖库的目录
+    pub no_libs: String,
+    /// %1$@ 原来的名字，%2$@ 要改成的
+    pub rename_taken: String,
+    /// %@ 是运行时
+    pub runtime_busy: String,
+    /// %@ 是运行时的目录
+    pub manifest_rewrite_failed: String,
+    /// %@ 是文件
+    pub delete_failed: String,
+    /// %@ 是文件或文件夹
+    pub copy_failed: String,
+    pub bad_runtime_name: String,
+    /// %@ 是运行时
+    pub runtime_not_installed: String,
+    /// %1$@ 是运行时，%2$@ 是读不了的那些（用 install_separator 连起来）
+    pub envs_unreadable: String,
+    /// %@ 是运行时
+    pub default_runtime: String,
+    /// %1$@ 是环境（用 install_list_separator 连起来），%2$@ 是运行时
+    pub runtime_in_use: String,
+    /// %1$@ 是目录，%2$@ 是退出码
+    pub trash_failed: String,
+    /// %1$@ 是下载地址，%2$@ 是退出码
+    pub download_failed: String,
+    pub no_file_name: String,
+    /// %@ 是没下完的文件
+    pub cleanup_failed: String,
+    pub verify_failed: String,
+    pub publish_failed: String,
+    /// %1$@ 应为几个字节，%2$@ 实际几个
+    pub size_wrong: String,
+    /// %1$@ 应为的，%2$@ 实际的
+    pub sha_wrong: String,
+    /// %@ 是文件
+    pub shasum_failed: String,
+    /// %@ 是 shasum 的输出
+    pub shasum_unreadable: String,
+    /// 连起几条出的错
+    pub install_separator: String,
+    /// 连起几个名字
+    pub install_list_separator: String,
     /// 每一版环境设置做什么（[`PREFIX_SETTINGS`] 的 `what`），按版本号：键是 `wine.setting.<版本>`，语言文件里没有的用代码里的中文
     pub settings: std::collections::BTreeMap<u32, String>,
 }
@@ -438,6 +490,34 @@ impl Default for Words {
             problem_at: owned("%1$@：%2$@"),
             manifest_read: owned("读取 %@ 失败"),
             manifest_format: owned("%@ 格式不对"),
+            lock_failed: owned("等不到安装目录的锁"),
+            not_staging: owned("%@ 不是安装预备目录"),
+            exists_mismatch: owned("%@ 已存在，但和钉死的版本对不上；确认不需要后删掉这个目录再装（里面的 share/wine 是只读的，先 chmod -R u+w）"),
+            dep_unpinned: owned("%1$@ 依赖的运行时 %2$@ 没有钉死版本"),
+            no_entry: owned("在解压出的文件里没找到 wine 程序（%@）"),
+            no_libs: owned("在 %@ 里没找到依赖库"),
+            rename_taken: owned("没法把 %1$@ 改名：%2$@ 已经存在"),
+            runtime_busy: owned("运行时 %@ 里有程序在运行：等它们结束后再运行一次，就会把它改成普通目录"),
+            manifest_rewrite_failed: owned("改写 %@ 的 manifest 失败"),
+            delete_failed: owned("删除 %@ 失败"),
+            copy_failed: owned("复制 %@ 失败"),
+            bad_runtime_name: owned("运行时名字必须是单个文件名"),
+            runtime_not_installed: owned("没有装叫 %@ 的运行时（keainie runtime list 查看）"),
+            envs_unreadable: owned("有环境的配置读不了，没法确认它们用不用 %1$@：%2$@。修好配置再删，或者确认不用以后加 --force"),
+            default_runtime: owned("%@ 是默认运行时，新建环境都用它；确定要删就加 --force（以后可以用 keainie runtime install 重新装）"),
+            runtime_in_use: owned("环境 %1$@ 还在用运行时 %2$@：先换运行时（keainie env set <名字> --runtime <id>）或者删掉这些环境"),
+            trash_failed: owned("把 %1$@ 移到废纸篓失败（trash 退出码 %2$@）"),
+            download_failed: owned("下载 %1$@ 失败（curl 退出码 %2$@）"),
+            no_file_name: owned("下载地址里没有文件名"),
+            cleanup_failed: owned("清理 %@ 失败"),
+            verify_failed: owned("下载的文件没通过校验"),
+            publish_failed: owned("发布已校验的下载缓存失败"),
+            size_wrong: owned("大小不对：应为 %1$@ 字节，实际 %2$@ 字节"),
+            sha_wrong: owned("sha256 不对：应为 %1$@，实际 %2$@"),
+            shasum_failed: owned("shasum 计算 %@ 失败"),
+            shasum_unreadable: owned("shasum 输出看不懂：%@"),
+            install_separator: owned("；"),
+            install_list_separator: owned("、"),
             settings: PREFIX_SETTINGS.iter().map(|s| (s.rev, s.what.to_string())).collect(),
         }
     }

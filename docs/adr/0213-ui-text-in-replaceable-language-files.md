@@ -339,3 +339,19 @@
     故意把找运行时那一处改回不带字的 `load`，测试抓到了。从命令行实际跑（临时的 `KEAINIE_HOME`，`runtimes/broken` 里的说明文件只有一个 `{`）：
     `KEAINIE_LANGUAGE=en keainie runtime list` 说 `! …/runtimes/broken: …/keainie-runtime.json has an invalid format: EOF while parsing …`，中文和以前一字不差。
   - `left.py`：39 → 37 句，只剩装运行时出错（`install.rs` 37），已经交给 Astra（T-304，交补丁，我审了合）。
+- 2026-12-18 第二十九轮（主线轮）：**装运行时、下载出错的话搬了**（`install.rs` 37 句，`wine.install.*` 新加 28 个键），**写死的中文清零**，
+  `check.sh` 从这一轮起拦新的。T-304 原来派给 Codex（Astra），现在没有 Codex，自己做。
+  - 搬的：等不到安装目录的锁、不是安装预备目录、已存在但和钉死的版本对不上、依赖的运行时没有钉死版本、解压出的文件里没有 wine 程序、没找到依赖库、
+    改名时目标已经存在、运行时里有程序在运行、改写 manifest 失败、删除、复制、清理失败、运行时名字不对、没有装这个运行时、环境配置读不了、
+    默认运行时要加 --force、还有环境在用、移到废纸篓失败、下载失败、下载地址里没有文件名、没通过校验、发布下载缓存失败、大小和 sha256 不对、
+    shasum 算不出、看不懂。和第二十六轮一样的话（运行 tar、curl、shasum、trash，解压，改名，读取）用那几个键；连几条出的错、几个环境名的
+    「；」「、」英文里是 `; `、`, `（`install_separator`、`install_list_separator`）。退出码和第二十七轮一样只打数字。
+  - 怎么交进去：`install_with`、`remove_with`、`clean_cache_with` 带 `keainie_wine::Words`，不带的照旧用中文原文；`components.rs` 用的
+    `install_lock`、`Staging::create`、`fetch`、`cache_path` 多传一个字（它本来就有）。第二十八轮留下的两处 `RuntimeManifest::load` 换成 `load_with`
+    （`bundled_runtimes` 那处出错就跳过，不出话，照旧）。
+  - 先写测试：给一份英文的字，名字不对、没装、大小不对、下载没通过校验都照它说（校验那句带着下一层的原因），默认的中文和以前一字不差；
+    语言文件这边新的 28 个键中文和 `Words::default()` 一字不差、英文里没有中文、占位符个数一样。故意弄坏两处：英文的大小那句少一个占位符、
+    把「运行时名字必须是单个文件名」写回代码里，都抓到了。从命令行实际跑（临时的 `KEAINIE_HOME`）：`KEAINIE_LANGUAGE=en keainie runtime remove nope`
+    说 `No runtime named nope is installed (see keainie runtime list)`，`a/b` 说 `The runtime name must be a single file name`，中文和以前一字不差。
+  - `left.py`：37 → **0** 句（各种语言都一样、留着的 7 个记号不变）。加了 `--check`（还有就退出 1），接进 `scripts/check.sh`：以后新写的界面文字
+    直接进语言文件。故意写回一句，`--check` 退出 1。

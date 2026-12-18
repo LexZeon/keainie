@@ -1058,6 +1058,35 @@
 "wine.install.index_failed" = "建 GStreamer 插件索引失败（gst-inspect 退出码 %@）";
 "wine.install.index_timeout" = "建 GStreamer 插件索引超过 10 分钟没结束，已停止";
 "wine.install.index_missing" = "gst-inspect 运行完了，但没有生成 %@";
+/* 装运行时、下载出错（keainie_wine 的 install.rs，ADR 0213 第二十九轮）。占位符的意思写在 crates/keainie-wine/src/lib.rs 的 Words 里 */
+"wine.install.lock_failed" = "等不到安装目录的锁";
+"wine.install.not_staging" = "%@ 不是安装预备目录";
+"wine.install.exists_mismatch" = "%@ 已存在，但和钉死的版本对不上；确认不需要后删掉这个目录再装（里面的 share/wine 是只读的，先 chmod -R u+w）";
+"wine.install.dep_unpinned" = "%1$@ 依赖的运行时 %2$@ 没有钉死版本";
+"wine.install.no_entry" = "在解压出的文件里没找到 wine 程序（%@）";
+"wine.install.no_libs" = "在 %@ 里没找到依赖库";
+"wine.install.rename_taken" = "没法把 %1$@ 改名：%2$@ 已经存在";
+"wine.install.runtime_busy" = "运行时 %@ 里有程序在运行：等它们结束后再运行一次，就会把它改成普通目录";
+"wine.install.manifest_rewrite_failed" = "改写 %@ 的 manifest 失败";
+"wine.install.delete_failed" = "删除 %@ 失败";
+"wine.install.copy_failed" = "复制 %@ 失败";
+"wine.install.bad_runtime_name" = "运行时名字必须是单个文件名";
+"wine.install.runtime_not_installed" = "没有装叫 %@ 的运行时（keainie runtime list 查看）";
+"wine.install.envs_unreadable" = "有环境的配置读不了，没法确认它们用不用 %1$@：%2$@。修好配置再删，或者确认不用以后加 --force";
+"wine.install.default_runtime" = "%@ 是默认运行时，新建环境都用它；确定要删就加 --force（以后可以用 keainie runtime install 重新装）";
+"wine.install.runtime_in_use" = "环境 %1$@ 还在用运行时 %2$@：先换运行时（keainie env set <名字> --runtime <id>）或者删掉这些环境";
+"wine.install.trash_failed" = "把 %1$@ 移到废纸篓失败（trash 退出码 %2$@）";
+"wine.install.download_failed" = "下载 %1$@ 失败（curl 退出码 %2$@）";
+"wine.install.no_file_name" = "下载地址里没有文件名";
+"wine.install.cleanup_failed" = "清理 %@ 失败";
+"wine.install.verify_failed" = "下载的文件没通过校验";
+"wine.install.publish_failed" = "发布已校验的下载缓存失败";
+"wine.install.size_wrong" = "大小不对：应为 %1$@ 字节，实际 %2$@ 字节";
+"wine.install.sha_wrong" = "sha256 不对：应为 %1$@，实际 %2$@";
+"wine.install.shasum_failed" = "shasum 计算 %@ 失败";
+"wine.install.shasum_unreadable" = "shasum 输出看不懂：%@";
+"wine.install.install_separator" = "；";
+"wine.install.install_list_separator" = "、";
 /* 准备环境、启动出错（keainie_wine，ADR 0213 第二十七轮）。占位符的意思见 crates/keainie-wine/src/lib.rs 的 Words */
 "wine.start.entry_missing" = "找不到 Wine 程序 %@";
 "wine.start.read_failed_why" = "读取 %1$@ 失败：%2$@";

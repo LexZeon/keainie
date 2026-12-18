@@ -1043,6 +1043,35 @@
 "wine.install.index_failed" = "Could not build the GStreamer plugin index (gst-inspect exit code %@)";
 "wine.install.index_timeout" = "Building the GStreamer plugin index took more than 10 minutes and was stopped";
 "wine.install.index_missing" = "gst-inspect finished but did not create %@";
+/* Errors while installing a runtime or downloading (install.rs in keainie_wine, ADR 0213 round 29). Placeholders are described in Words in crates/keainie-wine/src/lib.rs */
+"wine.install.lock_failed" = "Could not get the lock on the install folder";
+"wine.install.not_staging" = "%@ is not an install staging folder";
+"wine.install.exists_mismatch" = "%@ already exists but does not match the pinned version; if you do not need it, delete this folder and install again (share/wine inside is read-only, so run chmod -R u+w first)";
+"wine.install.dep_unpinned" = "Runtime %2$@, which %1$@ depends on, has no pinned version";
+"wine.install.no_entry" = "No wine program in the extracted files (%@)";
+"wine.install.no_libs" = "No libraries found in %@";
+"wine.install.rename_taken" = "Cannot rename %1$@: %2$@ already exists";
+"wine.install.runtime_busy" = "Programs are running from runtime %@; run this again after they exit and it will be turned into a plain folder";
+"wine.install.manifest_rewrite_failed" = "Could not rewrite the manifest of %@";
+"wine.install.delete_failed" = "Could not delete %@";
+"wine.install.copy_failed" = "Could not copy %@";
+"wine.install.bad_runtime_name" = "The runtime name must be a single file name";
+"wine.install.runtime_not_installed" = "No runtime named %@ is installed (see keainie runtime list)";
+"wine.install.envs_unreadable" = "Some environment settings cannot be read, so it is not known whether they use %1$@: %2$@. Fix them before removing it, or add --force once you are sure they do not use it";
+"wine.install.default_runtime" = "%@ is the default runtime that new environments use; add --force if you really want to remove it (you can reinstall it later with keainie runtime install)";
+"wine.install.runtime_in_use" = "Environments %1$@ still use runtime %2$@: switch their runtime first (keainie env set <name> --runtime <id>) or delete these environments";
+"wine.install.trash_failed" = "Could not move %1$@ to the Trash (trash exit code %2$@)";
+"wine.install.download_failed" = "Could not download %1$@ (curl exit code %2$@)";
+"wine.install.no_file_name" = "The download address has no file name";
+"wine.install.cleanup_failed" = "Could not clean up %@";
+"wine.install.verify_failed" = "The downloaded file failed verification";
+"wine.install.publish_failed" = "Could not move the verified download into the cache";
+"wine.install.size_wrong" = "Wrong size: expected %1$@ bytes, got %2$@ bytes";
+"wine.install.sha_wrong" = "Wrong sha256: expected %1$@, got %2$@";
+"wine.install.shasum_failed" = "shasum could not hash %@";
+"wine.install.shasum_unreadable" = "Cannot understand the shasum output: %@";
+"wine.install.install_separator" = "; ";
+"wine.install.install_list_separator" = ", ";
 /* Errors while preparing an environment or launching (keainie_wine, ADR 0213 round 27). Placeholders are described in Words in crates/keainie-wine/src/lib.rs */
 "wine.start.entry_missing" = "Cannot find the Wine program %@";
 "wine.start.read_failed_why" = "Could not read %1$@: %2$@";

@@ -240,13 +240,13 @@ fn real_main() -> Result<ExitCode> {
             if !json && !present {
                 println!("{}", tr!("cli.cmd.install_download", pin.id, pin.url, pin.size_bytes >> 20));
             }
-            let outcome = keainie_wine::install::install(&home, pin, json)?;
+            let outcome = keainie_wine::install::install_with(&home, pin, json, &texts::wine_words())?;
             report_install(pin.id, &outcome, json);
             Ok(ExitCode::SUCCESS)
         }
         ["runtime", "remove", id, rest @ ..] => {
             let opts = Options::parse(rest, &[], &["--force"])?;
-            let dir = keainie_wine::install::remove(&home, id, opts.has("--force"))?;
+            let dir = keainie_wine::install::remove_with(&home, id, opts.has("--force"), &texts::wine_words())?;
             if json {
                 println!("{}", serde_json::json!({ "id": id, "state": "trashed", "dir": dir }));
             } else {
@@ -423,7 +423,7 @@ fn real_main() -> Result<ExitCode> {
             Ok(ExitCode::SUCCESS)
         }
         ["cache", "clean"] => {
-            let (removed, freed) = keainie_wine::install::clean_cache(&home)?;
+            let (removed, freed) = keainie_wine::install::clean_cache_with(&home, &texts::wine_words())?;
             if json {
                 println!("{}", serde_json::json!({ "removed": removed, "freed_bytes": freed }));
             } else if removed.is_empty() {

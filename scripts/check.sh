@@ -64,6 +64,7 @@ run "对标准答案脚本的自测" tools/nt-answers/answers.sh --self-test
 run "一句话安装脚本的自测" scripts/test-install.sh
 run "装 Keainie.app 的自测" scripts/test-install-app.sh
 run "打包 Keainie.app 的自测" scripts/test-package-app.sh
+run "代码里没有写死的中文句子（ADR 0213）" python3 -I tools/locale-move/left.py --check
 run "cargo fmt" cargo fmt --all --check
 run "cargo clippy" cargo clippy --all-targets -- -D warnings
 run "cargo test" cargo test --all

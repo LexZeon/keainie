@@ -507,7 +507,7 @@ pub fn prepare(home: &Home, plan: &mut Plan, quiet: bool) -> Result<()> {
         if !quiet {
             println!("{}", tr!("open.install.runtime", id, keainie_wine::pins::download_bytes(pin) >> 20));
         }
-        keainie_wine::install::install(home, pin, quiet)?;
+        keainie_wine::install::install_with(home, pin, quiet, &crate::texts::wine_words())?;
         plan.install_runtime = None;
     }
     if plan.install_dxmt {
