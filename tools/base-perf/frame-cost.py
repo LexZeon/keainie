@@ -6,7 +6,8 @@
 
 导出的文件夹里是 frame-cost.sh 用 `xctrace export` 导出的 ca-client-present-request.xml、ProcessCPUUsage.xml、
 metal-gpu-intervals.xml、time-profile.xml。只看出帧最多的那个进程（不认程序名），只看 [从, 到) 这段（跳过启动）。
-打一行 TSV：出帧次数、帧/秒、帧间隔中位和 p99（毫秒）、进程 CPU（100% 是一个核）、每帧 CPU 毫秒、每帧 GPU 毫秒；
+打一行 TSV：出帧次数、帧/秒、帧间隔中位和 p99（毫秒）、进程 CPU（100% 是一个核）、每帧 CPU 毫秒、每帧 GPU 毫秒，
+有 rusage.txt（frame-cost.sh 同时数的）再加每帧百万条指令、百万个周期、毫焦、性能核上的指令占多少；
 再打几行 `#` 开头的给人看：GPU 按通道、落在能效核上的采样占多少、采样按线程。
 
 xctrace 的 XML 第一次出现一个值时带 id，以后用 ref 指回去，这里先解开。
@@ -78,10 +79,20 @@ def main():
             gpu[text(r.get("channel-name"))] += num(r.get("duration")) or 0
     gpu_ms = sum(gpu.values()) / 1e6 / frames
 
-    print("\t".join([
+    fields = [
         f"frames={frames}", f"fps={frames / span:.1f}", f"gap_median_ms={statistics.median(gaps):.2f}", f"gap_p99_ms={p99:.2f}",
         f"cpu_pct={cpu_pct:.1f}", f"cpu_ms_per_frame={cpu_pct / 100 * span * 1000 / frames:.3f}", f"gpu_ms_per_frame={gpu_ms:.3f}",
-    ]))
+    ]
+    # frame-cost.sh 同时用 rusage.py 数的（ADR 0298）：指令数不管落在哪种核上都一样，当主分数；按这一段的帧率折成每帧
+    usage = folder / "rusage.txt"
+    if usage.exists() and "=" in usage.read_text(encoding="utf-8"):
+        u = dict(kv.split("=") for kv in usage.read_text(encoding="utf-8").split()[0:6] if "=" in kv)
+        per_frame = float(u["seconds"]) * frames / span
+        fields += [
+            f"minstr_per_frame={int(u['instructions']) / per_frame / 1e6:.2f}", f"mcycles_per_frame={int(u['cycles']) / per_frame / 1e6:.2f}",
+            f"mj_per_frame={float(u['energy_mj']) / per_frame:.3f}", f"p_instr_pct={u['p_instructions_pct']}",
+        ]
+    print("\t".join(fields))
     print(f"# 进程 {proc}，{span:.0f} 秒")
     print("# GPU 每帧按通道：" + "、".join(f"{k} {v / 1e6 / frames:.3f} ms" for k, v in gpu.most_common()))
     threads = collections.Counter()

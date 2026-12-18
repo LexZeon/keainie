@@ -13,7 +13,7 @@
 #   ROUND_MAIN_SCREEN   开窗口的几样也在主屏上跑（默认接着副屏时摆到副屏上，ADR 0295）
 #   ROUND_TIME          跑完以后和上一轮的程序交替成对量快慢：名字,名字[:轮数]（量的时候别的都停了，不互相挤）
 #   KEAINIE_BASE_PERF   真游戏的文件夹（有 perf.args，tools/base-perf/game-cost.sh）：别的都跑完以后量三遍一帧花多少，
-#                       记分牌加「性能」一行，和上一轮的 perf.txt 比（ADR 0297）。不给就不量
+#                       记分牌加「性能」一行，按每帧指令和上一轮的 perf.txt 比（ADR 0297、0298）。不给就不量
 #
 # 每样的输出在工作文件夹里（whole.tsv、window.out、real.tsv、tests-arm.txt……），记分牌也存一份 score.txt。
 set -u
@@ -203,17 +203,17 @@ if [ -n "${KEAINIE_BASE_PERF:-}" ]; then
     (export KEAINIE_BASE_SHOW_ON="$SHOW_ON"; "$repo/tools/base-perf/game-cost.sh" "$B" "$N" "$KEAINIE_BASE_PERF" "$W/perf" 3) > "$W/perf.txt" 2>&1
     {
         grep -m1 '^性能' "$W/perf.txt" || echo "性能  没量成（$W/perf.txt）"
-        # 每帧 CPU 同一份底座几遍差 ±16%（跟落在能效核上的多少走），比上一轮多 20% 以上才算变慢
+        # 按每帧指令比（ADR 0298）：同一份底座几遍差 0.3%，多 3% 以上算变慢；每帧 CPU 跟着落在能效核上的多少走（±16%），只看不比
         if [ -n "$P" ] && [ -f "$P/perf.txt" ]; then
             python3 -I - "$P/perf.txt" "$W/perf.txt" <<'PY'
 import re, sys
-def cpu(path):
-    m = re.search(r"每帧 CPU ([0-9.]+) ms", open(path, encoding="utf-8").read())
+def instr(path):
+    m = re.search(r"每帧指令 ([0-9.]+) 百万条", open(path, encoding="utf-8").read())
     return float(m.group(1)) if m else None
-a, b = cpu(sys.argv[1]), cpu(sys.argv[2])
+a, b = instr(sys.argv[1]), instr(sys.argv[2])
 if a and b:
     change = (b - a) / a * 100
-    print(f"性能和上一轮比  每帧 CPU {a:.2f} → {b:.2f} ms（{change:+.0f}%）" + ("  变慢了，查一下" if change > 20 else ""))
+    print(f"性能和上一轮比  每帧指令 {a:.2f} → {b:.2f} 百万条（{change:+.1f}%）" + ("  变慢了，查一下" if change > 3 else ""))
 PY
         fi
     } | tee -a "$W/score.txt"

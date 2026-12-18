@@ -442,3 +442,4 @@
 | 2026-12-18 | DXMT 补丁 0003：交换链的转向照真 Windows 答，真游戏乙走 D3D11 画出标题画面；转向题 195 / 195 接进整轮检查；测试窗口摆到副屏上；别的分数不变（基线重取：整卷 2259 / 2316、按调用 70 / 82） | [ADR 0295](docs/adr/0295-swapchain-rotation-and-side-screen.md) |
 | 2026-12-18 | 显示设备、显示配置、D3DKMT 开显卡照真 Windows 答，新窗口题 57 道；窗口 878 / 999 → 935 / 1056，乙的 DXMT 开得了显卡；别的分数不变 | [ADR 0296](docs/adr/0296-display-devices-and-config.md) |
 | 2026-12-18 | 记分牌加性能：真游戏一帧花多少（tools/base-perf，xctrace），底座编译开关 count 给系统调用记账；乙每帧 CPU 约 3.5 ms、GPU 0.06 ms，底座这一层占 2～3%，每帧 CPU 跟着能效核走；别的分数不变 | [ADR 0297](docs/adr/0297-frame-cost-in-the-scoreboard.md) |
+| 2026-12-18 | 性能的主分数换成每帧指令（proc_pid_rusage，三遍差 0.3%；故意让 PeekMessage 空转 +51% 抓到，CPU 毫秒只 +8% 漏了）；乙每帧 18.2 百万条、3.0 毫焦；别的分数不变 | [ADR 0298](docs/adr/0298-instructions-per-frame.md) |

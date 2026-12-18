@@ -5,7 +5,7 @@
 # 用法：frame-cost.sh <结果文件夹> <录几秒> <从第几秒算> <工作文件夹> <命令> [参数...]
 #   在 <工作文件夹> 里跑 <命令>，录 <录几秒> 秒（到点 xctrace 停掉它），只算 [<从第几秒算>, 录几秒 - 1) 这一段。
 #   环境变量照常传给程序（xctrace 的 --env 逐个带上 KEAINIE_ 开头的）。
-#   结果：<结果文件夹>/cost.txt（frame-cost.py 的输出），trace 本身和导出的表也留着。
+#   结果：<结果文件夹>/cost.txt（frame-cost.py 的输出，有 rusage.txt 的话加上每帧指令、周期、能量），trace 本身和导出的表也留着。
 # 要 Xcode（xctrace 在 Xcode 里，命令行工具没有）；不弹框，不要权限（自己启动的进程）。
 set -euo pipefail
 out=${1:?用法见文件开头}; secs=${2:?}; from=${3:?}; work=${4:?}; shift 4
@@ -18,7 +18,16 @@ rm -rf "$out/run.trace"
 envs=()
 while IFS='=' read -r k v; do envs+=(--env "$k=$v"); done < <(env | grep '^KEAINIE_' || true)
 (cd "$work" && xcrun xctrace record --template 'Metal System Trace' --time-limit "${secs}s" --output "$out/run.trace" \
-    ${envs[@]+"${envs[@]}"} --launch -- "$@") > "$out/record.txt" 2>&1 || true
+    ${envs[@]+"${envs[@]}"} --launch -- "$@") > "$out/record.txt" 2>&1 &
+recording=$!
+# 同时用 proc_pid_rusage 数这一段的指令、周期、能量（rusage.py，ADR 0298）：等程序起来（按程序的名字找最新的那个），从它起来算秒数
+name=$(basename "$1")
+pid=
+for _ in $(seq 1 100); do pid=$(pgrep -n -x "$name" || true); [ -n "$pid" ] && break; sleep 0.1; done
+if [ -n "$pid" ]; then
+    python3 -I "$here/rusage.py" "$pid" "$from" "$((secs - 1))" > "$out/rusage.txt" 2>&1 || true
+fi
+wait "$recording" || true
 # 到点停掉程序时 xctrace 的退出码不是 0，看 trace 存下来没有
 [ -d "$out/run.trace" ] || { tail -5 "$out/record.txt" >&2; exit 1; }
 for t in ca-client-present-request ProcessCPUUsage metal-gpu-intervals time-profile; do
