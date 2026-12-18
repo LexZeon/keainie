@@ -42,7 +42,7 @@
 | 程序过桥（系统调用、wineserver 请求）过在哪、多贵 | 启动要 34 种系统调用、上千次 wineserver 请求；跑起来以后前几种占 95%；bgfx 一帧里不到 1%，省这两种桥对帧率帮助很小（D3D 到 Metal 的桥没数） | [nt-traffic.md](nt-traffic.md) |
 | 系统调用的行为，k6 和真 Windows 差在哪 | 第一批 117 道题，k6 对 101 道；有 4 道该拒绝的没拒绝 | [nt-answers.md](nt-answers.md) |
 | Rosetta 停止支持以后怎么办 | 原生 ARM64 的 Wine 已经有人发布；签名授权要付费开发者账号，由用户决定 | [post-rosetta.md](post-rosetta.md)、[ADR 0014](../adr/0014-post-rosetta-strategy.md) |
-| 真游戏一帧花在哪（记分牌的「性能」一栏） | 量法定了（xctrace 录 Metal System Trace，跟显示器同步）：乙每帧 CPU 约 3.5 ms、GPU 0.06 ms，底座的系统调用这一层占 2～3%；每帧 CPU 跟着落在能效核上的多少走，主分数换成每帧指令（三遍差 0.3%，ADR 0298） | [frame-cost.md](frame-cost.md)、[ADR 0297](../adr/0297-frame-cost-in-the-scoreboard.md) |
+| 真游戏一帧花在哪（记分牌的「性能」一栏） | 量法定了（xctrace 录 Metal System Trace，跟显示器同步）：乙每帧 CPU 约 3.5 ms、GPU 0.06 ms，底座的系统调用这一层占 2～3%；每帧 CPU 跟着落在能效核上的多少走，主分数换成每帧指令（三遍差 0.3%，ADR 0298）；按模块分账：游戏本身 35%、sdl2.dll 14%、DXMT 3%、底座 1.5%（ADR 0299） | [frame-cost.md](frame-cost.md)、[ADR 0297](../adr/0297-frame-cost-in-the-scoreboard.md) |
 | macOS 上有哪些现成的 Wine 构建 | 调研记录 | [wine-macos-builds.md](wine-macos-builds.md) |
 
 ## 每一页怎么写

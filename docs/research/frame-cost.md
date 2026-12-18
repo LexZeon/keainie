@@ -69,9 +69,16 @@ ADR 0237 那一组），Mac 主线程 34%～43%，DXMT 的渲染线程 36%～44%
 每帧能量 2.4～2.7 毫焦。CPU Counters 模板默认没有指令数，不用。
 故意让 `NtUserPeekMessage` 每次空转 100 万圈：每帧指令 +51%、能量 +53%，每帧 CPU 只 +8%（落在它自己的抖动里）。
 
+## 按模块分账（ADR 0299）
+
+带 `count` 的底座设了 `KEAINIE_BASE_PROFILE=<文件>`，每毫秒用公开的 `thread_get_state` 取正在跑的线程的指令地址（Rosetta 下是 x86 的 rip，
+先用小程序验过：1000 次全对），Windows 的映像按底座映射的视图对，别的用 `dladdr`；`tools/base-perf/module-share.py` 取一段相减。
+乙三遍：游戏本身 34～37%、`sdl2.dll` 14～15%、在内核调用里 12～16%、`IOKit` 6～8%、`libobjc` 4～6%、Metal 的显卡驱动 4～6%、
+DXMT 的 `d3d11.dll` 3%、底座 1.5%；Windows 的映像一共 52～54%。故意让 `NtUserPeekMessage` 空转，底座那一栏涨到 43%。
+取样本身让整个进程的指令多 20%，量分数时不开。
+
 ## 下一步
 
-1. 在底座里按 Windows 模块分账：底座知道每个 PE 模块放在哪，用公开的 Mach 接口（`thread_get_state` 取 x86 的寄存器）隔一段取一次
-   Windows 线程的指令地址，按模块（游戏本身、DXMT 的 d3d11、Wine 借来的 dll、底座）记，看翻译过的代码里谁最贵。
+1. 按线程分（哪条线程在 `IOKit`、在 `sdl2.dll` 里），`sdl2.dll` 里按导出的函数分（PE 的导出表是公开格式，SDL2 开源）。
 2. 服务质量：DXMT 的渲染线程现在是默认的，改了以后看每帧指令（该不变）和能量、帧间隔 p99（可能变）。
 3. 同一个负载在 Keainie 的 Wine（k7）上也量一份当参照。

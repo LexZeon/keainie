@@ -850,6 +850,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
         #[cfg(feature = "count")]
         crate::count::start(Arc::new(table.iter().flatten().map(|e| e.counter.clone()).collect()));
+        #[cfg(feature = "count")]
+        {
+            let calls = Arc::downgrade(&self);
+            crate::profile::start(move || calls.upgrade().map(|c| c.space.image_views()).unwrap_or_default());
+        }
         let unknown = std::sync::Mutex::new(std::collections::BTreeSet::new());
         move |number, arguments| {
             let Some(Some(entry)) = table.get(number as usize) else {

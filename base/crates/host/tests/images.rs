@@ -143,6 +143,9 @@ fn a_movable_image_is_not_placed_at_its_own_address() {
             let (range, status) = space.map_view(&section, call).unwrap();
             // 随机放到的地方就算它自己的，真 Windows 也说成功（map=00000000）
             assert_eq!(status, Status::SUCCESS);
+            // 按模块分账（ADR 0299）：映射着的映像列得出来，带着从哪个文件来的
+            let views = space.image_views();
+            assert!(views.iter().any(|(r, from)| *r == range && from.as_deref() == Some(path.as_path())), "{views:?}");
             range.start
         };
         assert_ne!(home, free, "ask_first={ask_first}");

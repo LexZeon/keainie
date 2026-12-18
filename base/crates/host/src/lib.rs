@@ -29,6 +29,8 @@ pub mod memory;
 pub mod nls;
 pub mod pages;
 pub mod pipes;
+#[cfg(feature = "count")]
+pub mod profile;
 pub mod resume;
 pub mod runtime_registry;
 mod shared;

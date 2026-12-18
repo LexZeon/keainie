@@ -714,6 +714,22 @@ impl<P: Pages> Space<P> {
         region.view.as_ref()?.section.image().cloned()
     }
 
+    /// 映射着的映像视图：放在哪、从 Mac 上的哪个文件来的（不是文件来的是 None），按地址从小到大。
+    /// 量性能时按模块分账用（ADR 0299）：拿一个指令地址找它落在哪个模块里
+    pub fn image_views(&self) -> Vec<(Range<u64>, Option<std::path::PathBuf>)>
+    where
+        P::Source: Source,
+    {
+        let regions = self.lock();
+        regions
+            .iter()
+            .filter_map(|(start, region)| {
+                let image = region.view.as_ref()?.section.image()?;
+                Some((*start..region.end, image.origin().map(std::path::Path::to_path_buf)))
+            })
+            .collect()
+    }
+
     /// `NtUnmapViewOfSection`。地址在视图里的哪里都行（/from_middle）。
     /// `NtFlushVirtualMemory`（文档「ZwFlushVirtualMemory」，答案 flush_*）：`at` 所在的视图，从 `at` 所在的页写回到
     /// `at + size` 所在的页的末尾，`size` 是 0 就到视图末尾（/flush_zero_inside）。返回取整到页的地址；大小不改，
