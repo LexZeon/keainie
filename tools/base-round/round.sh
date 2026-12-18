@@ -12,6 +12,8 @@
 #   KEAINIE_BASE_DXMT   三角形、小游戏、转向题用的 DXMT 根目录（默认装好的 k1；带补丁 0003 的 k3 全对，ADR 0295）
 #   ROUND_MAIN_SCREEN   开窗口的几样也在主屏上跑（默认接着副屏时摆到副屏上，ADR 0295）
 #   ROUND_TIME          跑完以后和上一轮的程序交替成对量快慢：名字,名字[:轮数]（量的时候别的都停了，不互相挤）
+#   KEAINIE_BASE_PERF   真游戏的文件夹（有 perf.args，tools/base-perf/game-cost.sh）：别的都跑完以后量三遍一帧花多少，
+#                       记分牌加「性能」一行，和上一轮的 perf.txt 比（ADR 0297）。不给就不量
 #
 # 每样的输出在工作文件夹里（whole.tsv、window.out、real.tsv、tests-arm.txt……），记分牌也存一份 score.txt。
 set -u
@@ -65,11 +67,12 @@ build_exe() { # 源码比 exe 新才编
     build_exe bench.exe "$repo/tools/base-bench/bench.c" build_bench
 ) &
 if ! skip tests; then
-    (cd "$repo/base" && cargo test -q -p base-host -p base-nt --no-run > /dev/null 2>&1) &
+    # arm 那份带上记账开关编（ADR 0297），x86 那份不带：两种都编到
+    (cd "$repo/base" && cargo test -q -p base-host -p base-nt --features base-host/count --no-run > /dev/null 2>&1) &
     (cd "$repo/base" && cargo test -q -p base-host -p base-nt --no-run --target x86_64-apple-darwin > /dev/null 2>&1) &
 fi
 if ! skip clippy; then
-    (cd "$repo/base" && cargo clippy -q -p base-host -p base-nt --all-targets -- -D warnings > "$W/clippy-arm.txt" 2>&1; echo "退出 $?" >> "$W/clippy-arm.txt") &
+    (cd "$repo/base" && cargo clippy -q -p base-host -p base-nt --all-targets --features base-host/count -- -D warnings > "$W/clippy-arm.txt" 2>&1; echo "退出 $?" >> "$W/clippy-arm.txt") &
     (cd "$repo/base" && cargo clippy -q -p base-host -p base-nt --all-targets --target x86_64-apple-darwin -- -D warnings > "$W/clippy-x86.txt" 2>&1; echo "退出 $?" >> "$W/clippy-x86.txt") &
 fi
 # check.sh 里几秒就能做完的静态检查也在这里先过一遍，免得提交时才被退回（ADR 0252 流程改进日志）
@@ -148,7 +151,7 @@ if ! skip real && [ -d "$REAL" ]; then
     ) &
 fi
 if ! skip tests; then
-    (cd "$repo/base" && cargo test -q -p base-host -p base-nt --no-fail-fast > "$W/tests-arm.txt" 2>&1; echo "退出 $?" >> "$W/tests-arm.txt") &
+    (cd "$repo/base" && cargo test -q -p base-host -p base-nt --features base-host/count --no-fail-fast > "$W/tests-arm.txt" 2>&1; echo "退出 $?" >> "$W/tests-arm.txt") &
     (cd "$repo/base" && cargo test -q -p base-host -p base-nt --no-fail-fast --target x86_64-apple-darwin > "$W/tests-x86.txt" 2>&1; echo "退出 $?" >> "$W/tests-x86.txt"
         # 经运行时 ntdll.dll 自己的启动流程跑的那几道（through_a_patched_ntdll_*，ADR 0167、0266）：check.sh 给的是 k6 的 ntdll，
         # 它们没给 KEAINIE_BASE_PATCHED_NTDLL 就跳过、从来没自动跑过；这里拿这一轮的运行时跑
@@ -194,6 +197,27 @@ ran=$(date +%s)
         fi
     fi
 } | tee "$W/score.txt"
+
+# ---- 性能：真游戏一帧花多少（别的都跑完了才量，ADR 0297） ----
+if [ -n "${KEAINIE_BASE_PERF:-}" ]; then
+    (export KEAINIE_BASE_SHOW_ON="$SHOW_ON"; "$repo/tools/base-perf/game-cost.sh" "$B" "$N" "$KEAINIE_BASE_PERF" "$W/perf" 3) > "$W/perf.txt" 2>&1
+    {
+        grep -m1 '^性能' "$W/perf.txt" || echo "性能  没量成（$W/perf.txt）"
+        # 每帧 CPU 同一份底座几遍差 ±16%（跟落在能效核上的多少走），比上一轮多 20% 以上才算变慢
+        if [ -n "$P" ] && [ -f "$P/perf.txt" ]; then
+            python3 -I - "$P/perf.txt" "$W/perf.txt" <<'PY'
+import re, sys
+def cpu(path):
+    m = re.search(r"每帧 CPU ([0-9.]+) ms", open(path, encoding="utf-8").read())
+    return float(m.group(1)) if m else None
+a, b = cpu(sys.argv[1]), cpu(sys.argv[2])
+if a and b:
+    change = (b - a) / a * 100
+    print(f"性能和上一轮比  每帧 CPU {a:.2f} → {b:.2f} ms（{change:+.0f}%）" + ("  变慢了，查一下" if change > 20 else ""))
+PY
+        fi
+    } | tee -a "$W/score.txt"
+fi
 
 # ---- 要的话再量快慢（别的都跑完了才量） ----
 if [ -n "${ROUND_TIME:-}" ] && [ -n "$P" ] && [ -x "$P/bin/keainie-base" ]; then

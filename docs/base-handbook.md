@@ -687,10 +687,18 @@
     **方向（2026-12-18 和用户对齐）：最终要极致发挥硬件性能，全部开源。** 显示设备这一轮收好以后，把「性能」加进记分牌：每轮固定量真游戏一帧的时间
     花在哪（帧率、CPU / GPU、渲染线程热点），只许升不许降；之后的底座轮按量出来最贵的那一处挑活，「还没做」的清单只在挡路时补。
     性能的候选大头：大小核调度（Windows 的优先级对到 macOS 的 QoS）、Rosetta 的代价、D3D 到 Metal（DXMT 的编码和交帧）、统一内存少拷贝。
-    **下一轮（这一组第四轮）：性能进记分牌，先量乙**。乙用 DOOM Retro 的 `-timedemo demo1`（不限速回放 Freedoom 第二部自带的演示）当固定负载，
-    配合 `sample` 看哪条线程、哪一层最贵；量法和数字公开进 `docs/research/`。第一条命令（跑过：90 秒没结束、stdout 和 stderr 都没打出结果，
-    用户 20 秒、系统 7 秒；先截图看演示放完停在哪，再查 DOOM Retro 把 timedemo 的结果写到哪）：
-    `cd $S/doom-d3d && KEAINIE_BASE_SHOW_ON=1 timeout 90 $S/base-target/x86_64-apple-darwin/release/keainie-base --ntdll-start $S/rt-0013/lib/wine/x86_64-windows/ntdll.dll doomretro.exe -iwad freedoom2.wad -nosound -timedemo demo1`
+    **这一组第四轮：记分牌加「性能」**（[ADR 0297](adr/0297-frame-cost-in-the-scoreboard.md)，量法和数字在 [docs/research/frame-cost.md](research/frame-cost.md)）。
+    DOOM Retro 没有 timedemo（上一轮写的第一条命令跑 90 秒不结束），改用 `-warp 1 -nomonsters` 进第一关站着不动、跟显示器同步、不另外限帧。
+    `tools/base-perf/frame-cost.sh` 用 xctrace 录 Metal System Trace、算每帧 CPU 和 GPU，`game-cost.sh` 量三遍取中位，整轮检查给了
+    `KEAINIE_BASE_PERF=<游戏文件夹>` 就在最后量，记分牌加「性能」一行（比上一轮多 20% 以上算变慢）。底座加编译开关 `count`（每种系统调用记账，
+    平常不编进去，`base-share.py` 取一段相减）。乙：每帧 CPU 约 3.5 ms、GPU 0.06 ms、60 帧/秒；底座这一层只占每帧 CPU 的 2～3%；
+    游戏自己限帧时每秒 30 万次问时间、3.5 万次 `Sleep(0)`（游戏的空转，不是底座答错）；每帧 CPU 跟着落在能效核上的多少走（±16%），
+    服务质量已经是最高的 Windows 主线程照样三成在能效核上。整轮检查最后量的是 4.69 ms（能效核 68%～78%），和单独量的差全跟着能效核走，
+    这一行先记着，「变慢 20%」等换了量法再当真。别的分数不变（整卷 2259 / 2316、按调用 70 / 82、窗口 935 / 1056……逐题比新错 0）。
+    **下一轮（这一组第五轮）：换跟核的类型无关的量法**：`xctrace` 的 CPU Counters 模板录每帧多少条指令、多少个周期，和每帧 CPU 毫秒并排量几遍，
+    哪个稳用哪个当分数；再看服务质量（DXMT 的渲染线程是默认的）。第一条命令（跑过，按线程看落在能效核上的，最后一行）：
+    `python3 -I tools/base-perf/frame-cost.py $S/gc-1/1 8 15`（`$S/gc-1` 是 `game-cost.sh` 三遍的结果；乙的文件夹 `$S/doom-d3d` 里有 `perf.args`、
+    `perf.cfg.keep`，整轮检查加 `KEAINIE_BASE_PERF=$S/doom-d3d`）。
     之后：GDI 那条路画面挤在下面六成——这一轮在副屏（竖的 846×1504）上两条路都居中，要在主屏 1280×720 上再看一次 GDI 那条路；
     乙剩的：钩子、分层窗口、`SetClassLongPtr`、热键、原始输入设备、剪贴板序号、输入法关联、`NtSetThreadExecutionState`、`NtSetInformationThread`、
     `NtSetInformationProcess`、默认区域设置两个、注册表变化通知、删值、图案画刷、`NtUserCallHwnd` 第 7 号；第 70 类（先查 [MS-FSCC]，再给 `q_stat.h` 加几种权限问）。
@@ -1110,6 +1118,8 @@
 - 显示设备那一轮（ADR 0296）：窗口题里可能让真 Windows 自己崩的段，每行打完立刻冲（`w_display.h` 开头把 `printf` 包一层 `fflush`），
   危险的题放最后、先打一行「开始」；不然答案经管道整块缓冲，崩了丢掉几十行，看不出崩在哪（这一轮前三版就是这样）。
   存标准答案用 `take-section.py --add --only=<这一轮的前缀>`：不加 `--only` 会把以前就有、时稳时不稳一直没存的老题顺手插进去。
+- 性能进记分牌那一轮（ADR 0297）：量性能先想清楚负载会不会空转、会不会被排程带着跳（限帧、不同步各试了三遍才定下跟显示器同步）；
+  同一份底座量三遍再下结论，差得多先找跟着什么走（这一轮是能效核）。Rosetta 翻译过的代码采样只有地址，别在上面花时间对符号。
 - **五轮复盘**（真游戏甲的截图模式、计时器、键盘，出题程序偶尔崩，乙找数据文件）：① 窗口 715 / 836 → 878 / 999（新对 163 道），整卷 2078 / 2137 → 2253 / 2316、
   按调用 63 / 73 → 69 / 82，别的不变；甲在底座上截图模式写完 263 张、窗口模式每秒 58 帧、假按键收得到，乙跑到标题画面——第一次拿别人写的真游戏当靶子。
   ② 慢在三处：每批题常要推两三版（跟机器走的值打进了比的那一行）、每轮量性能都要编对照（排布噪声 ±5%，三份编、量约 20 分钟）、整轮检查的输出太长，

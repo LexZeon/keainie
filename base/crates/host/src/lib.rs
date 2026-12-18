@@ -12,6 +12,8 @@ pub mod calls;
 pub mod child;
 pub mod clock;
 pub mod cocoa;
+#[cfg(feature = "count")]
+pub mod count;
 pub mod display;
 pub mod files;
 pub mod fonts;

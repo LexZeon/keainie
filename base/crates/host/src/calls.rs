@@ -434,6 +434,9 @@ struct Entry<H: Host, P> {
     told: AtomicBool,
     /// 还没做时答 0 的窗口调用（[`crate::wine::fails_with_zero`]，借来的 win32u.dll 核过才算）
     fails_with_zero: bool,
+    /// 编了 `count` 的：这种调用的账（[`crate::count`]，ADR 0297）
+    #[cfg(feature = "count")]
+    counter: Arc<crate::count::Counter>,
 }
 
 impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
@@ -834,20 +837,36 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         for (number, name) in numbers {
             let handler = Self::named(&name);
             let fails_with_zero = crate::wine::fails_with_zero(&name);
-            table[number as usize] = Some(Entry { name, handler, told: AtomicBool::new(false), fails_with_zero });
+            #[cfg(feature = "count")]
+            let counter = Arc::new(crate::count::Counter::new(&name));
+            table[number as usize] = Some(Entry {
+                #[cfg(feature = "count")]
+                counter,
+                name,
+                handler,
+                told: AtomicBool::new(false),
+                fails_with_zero,
+            });
         }
+        #[cfg(feature = "count")]
+        crate::count::start(Arc::new(table.iter().flatten().map(|e| e.counter.clone()).collect()));
         let unknown = std::sync::Mutex::new(std::collections::BTreeSet::new());
         move |number, arguments| {
-            let Some(Some(Entry { name, handler, told, fails_with_zero })) = table.get(number as usize) else {
+            let Some(Some(entry)) = table.get(number as usize) else {
                 if unknown.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(number) {
                     eprintln!("底座不认识这个系统调用编号：{number:#x}");
                 }
                 return Status::NOT_IMPLEMENTED.0;
             };
+            let Entry { name, handler, told, fails_with_zero, .. } = entry;
             // 编了 `trace` 的（ADR 0291）每个调用进出各打一行：真程序卡住时看最后几个调用和答了什么
             #[cfg(feature = "trace")]
             eprintln!("进 {name}");
+            #[cfg(feature = "count")]
+            let started = crate::count::enter();
             let status = handler.map_or(Status::NOT_IMPLEMENTED, |handler| handler(&self, &arguments));
+            #[cfg(feature = "count")]
+            crate::count::leave(&entry.counter, started);
             #[cfg(feature = "trace")]
             eprintln!("出 {name} {:#x}", status.0);
             if status == Status::NOT_IMPLEMENTED && !told.swap(true, Ordering::Relaxed) {

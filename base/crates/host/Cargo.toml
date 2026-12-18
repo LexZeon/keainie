@@ -30,6 +30,8 @@ libc = "0.2"
 # 每个系统调用进出各打一行到终端（ADR 0291）：真程序卡住时看最后几个调用。只在查问题时编进去
 # （`cargo build --release --features trace`），运行时判断的开关会让几种几十纳秒的调用慢 8%
 trace = []
+# 每种系统调用记次数和在底座里花的时间，设了 KEAINIE_BASE_COUNT=<文件> 每秒追加一块（ADR 0297）。只在量性能时编进去
+count = []
 
 # 要在 Mac 的主线程上查（ADR 0237）：自己当 main，libtest 不在主线程上跑测试
 [[test]]
