@@ -89,6 +89,11 @@ pub const CALLBACK_ENUM_DISPLAY_MONITOR: u32 = 1;
 /// 参数是 `struct load_image_params`（实例、名字、类型、宽、高、标志），答一个句柄（ADR 0287）
 pub const CALLBACK_LOAD_IMAGE: u32 = 15;
 
+/// `NtUserCallOneParam(菜单, 4)`：GetMenuItemCount（ADR 0310）
+pub const ONE_PARAM_GET_MENU_ITEM_COUNT: u32 = 4;
+/// `NtUserCallTwoParam(菜单, MENUINFO 在哪, 1)`：GetMenuInfo，user32 的 IsMenu 也走它（ADR 0310）
+pub const TWO_PARAM_GET_MENU_INFO: u32 = 1;
+
 /// `NtUserCallOneParam` 的 GetSysColor（参数是 COLOR_ 的号，答的是 COLORREF 本身）
 pub const ONE_PARAM_GET_SYS_COLOR: u32 = 6;
 
@@ -682,6 +687,8 @@ mod tests {
         );
         assert_eq!(one_param(ONE_PARAM_GET_SYS_COLOR_PEN), Some("GetSysColorPen"));
         assert_eq!(one_param(ONE_PARAM_GET_SYS_COLOR), Some("GetSysColor"));
+        assert_eq!(one_param(ONE_PARAM_GET_MENU_ITEM_COUNT), Some("GetMenuItemCount"));
+        assert_eq!(two_param(TWO_PARAM_GET_MENU_INFO), Some("GetMenuInfo"));
         assert_eq!(one_param(0), Some("CreateCursorIcon"));
         assert_eq!(one_param(16), None);
     }

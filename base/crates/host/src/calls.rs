@@ -122,6 +122,7 @@ mod display_config;
 mod enable;
 mod find;
 mod layout;
+mod menu;
 mod monitor;
 mod paint;
 mod params;
@@ -659,6 +660,18 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             "NtUserGetThreadDesktop" => Self::thread_desktop,
             "NtUserGetObjectInformation" => Self::object_information,
             "NtUserCallOneParam" => Self::call_one_param,
+            "NtUserCreateMenu" => Self::create_menu,
+            "NtUserCreatePopupMenu" => Self::create_popup_menu,
+            "NtUserDestroyMenu" => Self::destroy_menu,
+            "NtUserThunkedMenuItemInfo" => Self::thunked_menu_item_info,
+            "NtUserCheckMenuItem" => Self::check_menu_item,
+            "NtUserEnableMenuItem" => Self::enable_menu_item,
+            "NtUserRemoveMenu" => Self::remove_menu,
+            "NtUserDeleteMenu" => Self::delete_menu,
+            "NtUserSetMenu" => Self::set_menu,
+            "NtUserCreateAcceleratorTable" => Self::create_accelerator_table,
+            "NtUserCopyAcceleratorTable" => Self::copy_accelerator_table,
+            "NtUserDestroyAcceleratorTable" => Self::destroy_accelerator_table,
             "NtUserCallTwoParam" => Self::call_two_param,
             "NtGdiExtGetObjectW" => Self::gdi_get_object,
             "NtUserRegisterClassExWOW" => Self::register_class,
@@ -2142,6 +2155,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             crate::wine::ONE_PARAM_D3DKMT_OPEN_ADAPTER_FROM_GDI_DISPLAY_NAME => {
                 self.open_adapter_from_gdi_name(a.get(0))
             }
+            crate::wine::ONE_PARAM_GET_MENU_ITEM_COUNT => self.menu_item_count(a.get(0)),
             crate::wine::ONE_PARAM_GET_SYS_COLOR => Status(base_nt::metrics::system_color(a.get(0) as i32)),
             crate::wine::ONE_PARAM_GET_SYS_COLOR_BRUSH => self.sys_color_brush(a.get(0) as i32),
             crate::wine::ONE_PARAM_GET_SYS_COLOR_PEN => self.sys_color_pen(a.get(0) as i32),
@@ -2196,6 +2210,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 Status(self.monitor_from(rect, a.get(1) as u32))
             }
             crate::wine::TWO_PARAM_GET_MONITOR_INFO => self.monitor_info(a.get(0), a.get(1)),
+            crate::wine::TWO_PARAM_GET_MENU_INFO => self.menu_info(a.get(0), a.get(1)),
             _ => {
                 self.not_done("NtUserCallTwoParam", code, crate::wine::two_param(code));
                 Status::NOT_IMPLEMENTED
@@ -3922,7 +3937,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                     return 0;
                 }
                 let Some(window) = rect_from(&bytes) else { return 0 };
-                if let Some(client) = self.windows.with(hwnd, |w| client_rect(w.style, w.ex_style, window)) {
+                // 顶层窗口挂着菜单的上边让出一行（`Window/menu_window`，ADR 0310）
+                let menu = self.window_menu(hwnd).is_some();
+                if let Some(client) = self.windows.with(hwnd, |w| client_rect(w.style, w.ex_style, menu, window)) {
                     self.memory.write(lparam, &rect_bytes(client));
                 }
                 0
@@ -4381,6 +4398,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 5. WM_DESTROY 先发给它、再往下发给每个子窗口，WM_NCDESTROY 先子后父（文档「WM_DESTROY」「WM_NCDESTROY」），
     ///    发完 WM_NCDESTROY 拿掉一个（[`Calls::forget_window`]）。
     ///
+    /// 6. 顶层窗口挂着的菜单最后一起毁（文档「DestroyWindow」）。
+    ///
     /// 窗口过程在这中间又销毁它的，什么也不做（答 TRUE）
     fn destroy(&self, hwnd: u32) {
         use base_nt::window::*;
@@ -4403,8 +4422,13 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             self.destroy(owned);
         }
         self.activate_next(hwnd);
+        // 文档「DestroyWindow」：连窗口的菜单一起毁（`Window/menu_window_destroyed`，ADR 0310）
+        let menu = self.window_menu(u64::from(hwnd));
         self.send_destroy(hwnd);
         self.send_nc_destroy(hwnd);
+        if let Some(menu) = menu {
+            self.icons.destroy_menu(menu);
+        }
         self.destroying.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(&hwnd);
     }
 

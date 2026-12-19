@@ -846,10 +846,11 @@ pub fn asks_min_max(style: u32) -> bool {
 }
 
 /// 默认的非客户区处理：窗口矩形 `window` 换成客户区（见模块说明）。边框比窗口还大时客户区是空的
-pub fn client_rect(style: u32, ex_style: u32, window: Rect) -> Rect {
+pub fn client_rect(style: u32, ex_style: u32, menu: bool, window: Rect) -> Rect {
     let (x, y, caption) = frame(style, ex_style);
+    let bar = if menu { system_metric(15, &Screen::FALLBACK) } else { 0 };
     let left = window.left + x;
-    let top = window.top + y + caption;
+    let top = window.top + y + caption + bar;
     Rect { left, top, right: (window.right - x).max(left), bottom: (window.bottom - y).max(top) }
 }
 
@@ -1048,7 +1049,7 @@ mod tests {
     fn the_overlapped_window_gets_the_client_area_windows_gave() {
         // 真 Windows 2022、2025：320×240 的 WS_OVERLAPPEDWINDOW 客户区 304×201
         let window = Rect { left: 100, top: 100, right: 420, bottom: 340 };
-        let client = client_rect(WS_OVERLAPPEDWINDOW, 0, window);
+        let client = client_rect(WS_OVERLAPPEDWINDOW, 0, false, window);
         assert_eq!((client.width(), client.height()), (304, 201));
         assert_eq!((client.left, client.top), (108, 131));
     }
@@ -1071,11 +1072,11 @@ mod tests {
     #[test]
     fn borderless_windows_are_all_client() {
         let window = Rect { left: 5, top: 6, right: 50, bottom: 60 };
-        assert_eq!(client_rect(WS_POPUP, 0, window), window);
-        assert_eq!(client_rect(WS_CHILD, 0, window), window);
+        assert_eq!(client_rect(WS_POPUP, 0, false, window), window);
+        assert_eq!(client_rect(WS_CHILD, 0, false, window), window);
         // 太小的：空的客户区，不倒过来
         let tiny = Rect { left: 0, top: 0, right: 4, bottom: 4 };
-        let client = client_rect(WS_OVERLAPPEDWINDOW, 0, tiny);
+        let client = client_rect(WS_OVERLAPPEDWINDOW, 0, false, tiny);
         assert_eq!((client.width(), client.height()), (0, 0));
     }
 
@@ -1097,13 +1098,14 @@ mod tests {
             (WS_CAPTION, WS_EX_TOOLWINDOW | WS_EX_DLGMODALFRAME),
         ] {
             let window = window_rect(style, ex_style, false, client);
-            assert_eq!(client_rect(style, ex_style, window), client, "{style:#x} {ex_style:#x}");
+            assert_eq!(client_rect(style, ex_style, false, window), client, "{style:#x} {ex_style:#x}");
         }
-        // 有菜单的上边再加一行菜单（SM_CYMENU）；客户区换算还不算菜单，所以只比高
+        // 有菜单的上边再加一行菜单（SM_CYMENU）；客户区照样让出这一行（`Window/menu_window`，ADR 0310）
         let with_menu = window_rect(WS_OVERLAPPEDWINDOW, 0, true, client);
         let without = window_rect(WS_OVERLAPPEDWINDOW, 0, false, client);
         assert_eq!(without.top - with_menu.top, system_metric(15, &Screen::FALLBACK));
         assert_eq!((with_menu.left, with_menu.right, with_menu.bottom), (without.left, without.right, without.bottom));
+        assert_eq!(client_rect(WS_OVERLAPPEDWINDOW, 0, true, with_menu), client);
     }
 
     /// 新老程序的窗口框（ADR 0285）：真 Windows 的 Window/spi_subsystem（子系统 5.2）、spi_subsystem6（改成 6.0 的拷贝），

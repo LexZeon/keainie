@@ -29,6 +29,7 @@ pub mod link;
 pub mod listing;
 pub mod lock;
 pub mod long;
+pub mod menu;
 pub mod metrics;
 pub mod monitor;
 pub mod mutant;

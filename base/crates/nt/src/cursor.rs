@@ -7,6 +7,7 @@
 //! 行为照真 Windows 的 `tools/nt-answers/w_cursor.h`。
 //!
 //! 句柄和窗口在同一个空间里，但低 16 位是奇数（窗口是偶数，[`crate::window`]），不会撞。
+//! 菜单、快捷键表（[`crate::menu`]，ADR 0310）也在这张表里拿句柄（格子的 `other`），和光标不会撞。
 
 use std::sync::{Mutex, PoisonError};
 
@@ -94,24 +95,32 @@ pub enum Destroyed {
     Freed(Vec<u64>),
 }
 
-struct Slot {
-    uses: u16,
-    icon: Option<Icon>,
+pub(crate) struct Slot {
+    pub(crate) uses: u16,
+    pub(crate) icon: Option<Icon>,
+    /// 不是光标的：菜单、快捷键表（[`crate::menu::Other`]）
+    pub(crate) other: Option<crate::menu::Other>,
+}
+
+impl Slot {
+    fn empty(&self) -> bool {
+        self.icon.is_none() && self.other.is_none()
+    }
 }
 
 /// 最多几格：低 16 位从 0x21 起、隔 2
 const MOST: usize = (0x1_0000 - 0x21) / 2;
 
-fn handle_of(index: usize, uses: u16) -> u32 {
+pub(crate) fn handle_of(index: usize, uses: u16) -> u32 {
     u32::from(uses) << 16 | (0x21 + 2 * index) as u32
 }
 
-fn index_of(handle: u64) -> Option<usize> {
+pub(crate) fn index_of(handle: u64) -> Option<usize> {
     let low = (handle & 0xffff) as usize;
     (low >= 0x21 && low % 2 == 1).then(|| (low - 0x21) / 2)
 }
 
-/// 光标表
+/// 光标表（菜单、快捷键表也在这儿拿句柄）
 #[derive(Default)]
 pub struct Icons {
     slots: Mutex<Vec<Slot>>,
@@ -122,21 +131,31 @@ impl Icons {
         Icons::default()
     }
 
-    fn slots(&self) -> std::sync::MutexGuard<'_, Vec<Slot>> {
+    pub(crate) fn slots(&self) -> std::sync::MutexGuard<'_, Vec<Slot>> {
         self.slots.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn put(slots: &mut Vec<Slot>, icon: Icon) -> Option<u32> {
-        if let Some(index) = slots.iter().position(|s| s.icon.is_none()) {
+        Self::put_slot(slots, Some(icon), None)
+    }
+
+    /// 占一个空格子，放光标或者别的（菜单、快捷键表）。满了答 None
+    pub(crate) fn put_slot(
+        slots: &mut Vec<Slot>,
+        icon: Option<Icon>,
+        other: Option<crate::menu::Other>,
+    ) -> Option<u32> {
+        if let Some(index) = slots.iter().position(Slot::empty) {
             let slot = &mut slots[index];
             slot.uses = slot.uses.wrapping_add(1).max(1);
-            slot.icon = Some(icon);
+            slot.icon = icon;
+            slot.other = other;
             return Some(handle_of(index, slot.uses));
         }
         if slots.len() >= MOST {
             return None;
         }
-        slots.push(Slot { uses: 1, icon: Some(icon) });
+        slots.push(Slot { uses: 1, icon, other });
         Some(handle_of(slots.len() - 1, 1))
     }
 

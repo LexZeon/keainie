@@ -1,0 +1,322 @@
+// SPDX-License-Identifier: LGPL-2.1-or-later
+//! 菜单和快捷键表（ADR 0310）：表在 nt 里（[`base_nt::menu`]，和光标共用一张句柄表），这里是借来的 user32（Wine）交过来的调用，
+//! 参数的摆法照 Wine 的 `include/ntuser.h`（线索），答什么照真 Windows 的 `Window/menu_*`、`Window/accel_*`。
+
+use super::*;
+use base_nt::menu::{self, Accel, Change, Item};
+
+/// 文档「MENUITEMINFOW」64 位的大小和各项的位置
+const ITEM_INFO_SIZE: usize = 80;
+/// 文档「MENUINFO」64 位的大小
+const MENU_INFO_SIZE: usize = 40;
+/// 文档「ACCEL」：fVirt（1 字节，再空 1 字节）、键、命令，6 字节
+const ACCEL_SIZE: usize = 6;
+/// 文档「System Error Codes」：参数不对
+const ERROR_INVALID_PARAMETER: u32 = 87;
+
+/// `NtUserThunkedMenuItemInfo` 的第四个参数（Wine 的 `include/ntuser.h`，0 起）
+const SET_MENU_ITEM_INFO: u32 = 0;
+const INSERT_MENU_ITEM: u32 = 1;
+const GET_MENU_ITEM_ID: u32 = 4;
+const GET_MENU_ITEM_INFO_W: u32 = 6;
+const GET_MENU_STATE: u32 = 7;
+const GET_SUB_MENU: u32 = 8;
+
+/// 文档「MENUINFO」的 fMask
+const MIM_MAXHEIGHT: u32 = 0x1;
+const MIM_BACKGROUND: u32 = 0x2;
+const MIM_HELPID: u32 = 0x4;
+const MIM_MENUDATA: u32 = 0x8;
+const MIM_STYLE: u32 = 0x10;
+
+fn u32_at(b: &[u8], at: usize) -> u32 {
+    u32::from_le_bytes(b[at..at + 4].try_into().expect("4 个字节"))
+}
+fn u64_at(b: &[u8], at: usize) -> u64 {
+    u64::from_le_bytes(b[at..at + 8].try_into().expect("8 个字节"))
+}
+
+impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
+    /// `NtUserCreateMenu()`、`NtUserCreatePopupMenu()`：答新菜单的句柄，满了答 0
+    pub(super) fn create_menu(&self, _: &Arguments) -> Status {
+        Status(self.icons.create_menu(false).unwrap_or(0))
+    }
+    pub(super) fn create_popup_menu(&self, _: &Arguments) -> Status {
+        Status(self.icons.create_menu(true).unwrap_or(0))
+    }
+
+    /// 不是菜单：错误码 ERROR_INVALID_MENU_HANDLE（`menu_create_bad`、`menu_destroy`）
+    fn not_a_menu(&self) -> Status {
+        self.set_last_error(menu::ERROR_INVALID_MENU_HANDLE);
+        Status(0)
+    }
+
+    /// `NtUserDestroyMenu(菜单)`：连子菜单一起毁
+    pub(super) fn destroy_menu(&self, a: &Arguments) -> Status {
+        if self.icons.destroy_menu(a.get(0)) {
+            Status(1)
+        } else {
+            self.not_a_menu()
+        }
+    }
+
+    /// GetMenuItemCount（`NtUserCallOneParam` 的子号）：不是菜单答 -1、错误码 1401
+    pub(super) fn menu_item_count(&self, handle: u64) -> Status {
+        match self.icons.count(handle) {
+            Some(n) => Status(n as u32),
+            None => {
+                self.set_last_error(menu::ERROR_INVALID_MENU_HANDLE);
+                Status(u32::MAX)
+            }
+        }
+    }
+
+    /// GetMenuInfo（`NtUserCallTwoParam(菜单, MENUINFO 在哪, 1)`，IsMenu 也走它）：照 fMask 填；不是菜单答 0、错误码 1401
+    pub(super) fn menu_info(&self, handle: u64, at: u64) -> Status {
+        let mut info = [0u8; MENU_INFO_SIZE];
+        if !self.memory.read(at, &mut info) || u32_at(&info, 0) as usize != MENU_INFO_SIZE {
+            self.set_last_error(ERROR_INVALID_PARAMETER);
+            return Status(0);
+        }
+        let mask = u32_at(&info, 4);
+        let Some(()) = self.icons.with_menu(handle, |m| {
+            let mut put = |at: usize, bytes: &[u8]| info[at..at + bytes.len()].copy_from_slice(bytes);
+            if mask & MIM_STYLE != 0 {
+                put(8, &m.style.to_le_bytes());
+            }
+            if mask & MIM_MAXHEIGHT != 0 {
+                put(12, &m.max_height.to_le_bytes());
+            }
+            if mask & MIM_BACKGROUND != 0 {
+                put(16, &m.background.to_le_bytes());
+            }
+            if mask & MIM_HELPID != 0 {
+                put(24, &m.help.to_le_bytes());
+            }
+            if mask & MIM_MENUDATA != 0 {
+                put(32, &m.menu_data.to_le_bytes());
+            }
+        }) else {
+            return self.not_a_menu();
+        };
+        Status(u32::from(self.memory.write(at, &info)))
+    }
+
+    /// 找不到那一项：菜单不对是 1401，菜单对、项没有是 ERROR_MENU_ITEM_NOT_FOUND（`menu_info_missing`）
+    fn missing_item(&self, handle: u64) -> Status {
+        if self.icons.is_menu(handle) {
+            self.set_last_error(menu::ERROR_MENU_ITEM_NOT_FOUND);
+            Status(0)
+        } else {
+            self.not_a_menu()
+        }
+    }
+
+    /// MENUITEMINFOW 照 fMask 读出来（字从 dwTypeData 读，最多 0x7fff 个字）。大小不对答 None
+    fn read_item_info(&self, at: u64) -> Option<Change> {
+        let mut b = [0u8; ITEM_INFO_SIZE];
+        if at == 0 || !self.memory.read(at, &mut b) || u32_at(&b, 0) as usize != ITEM_INFO_SIZE {
+            return None;
+        }
+        let mask = u32_at(&b, 4);
+        let kind = u32_at(&b, 8);
+        let text_at = u64_at(&b, 56);
+        // 文档：dwTypeData 在 MIIM_STRING，或者旧的 MIIM_TYPE 且类型是字的时候才是字
+        let is_text = mask & menu::MIIM_STRING != 0
+            || (mask & menu::MIIM_TYPE != 0
+                && kind & (menu::MFT_BITMAP | menu::MFT_OWNERDRAW | menu::MFT_SEPARATOR) == 0);
+        let text = if is_text && text_at != 0 { self.wide_z(text_at, 0x7fff) } else { None };
+        Some(Change {
+            mask,
+            kind,
+            state: u32_at(&b, 12),
+            id: u32_at(&b, 16),
+            sub: u64_at(&b, 24),
+            checked: u64_at(&b, 32),
+            unchecked: u64_at(&b, 40),
+            data: u64_at(&b, 48),
+            text,
+            bitmap: u64_at(&b, 72),
+        })
+    }
+
+    /// GetMenuItemInfoW 填回去（文档「GetMenuItemInfoW」「MENUITEMINFOW」）：照 fMask 填；要字的，dwTypeData 没给只答 cch（字数），
+    /// 给了抄 cch−1 个字加 0、cch 改成字数；没有字的 cch 是 0（`menu_info_separator`）
+    fn write_item_info(&self, at: u64, item: &Item) -> bool {
+        let mut b = [0u8; ITEM_INFO_SIZE];
+        if !self.memory.read(at, &mut b) {
+            return false;
+        }
+        let mask = u32_at(&b, 4);
+        let put =
+            |b: &mut [u8; ITEM_INFO_SIZE], at: usize, bytes: &[u8]| b[at..at + bytes.len()].copy_from_slice(bytes);
+        if mask & (menu::MIIM_FTYPE | menu::MIIM_TYPE) != 0 {
+            put(&mut b, 8, &item.kind.to_le_bytes());
+        }
+        if mask & menu::MIIM_STATE != 0 {
+            put(&mut b, 12, &item.state.to_le_bytes());
+        }
+        if mask & menu::MIIM_ID != 0 {
+            put(&mut b, 16, &item.id.to_le_bytes());
+        }
+        if mask & menu::MIIM_SUBMENU != 0 {
+            put(&mut b, 24, &item.sub.to_le_bytes());
+        }
+        if mask & menu::MIIM_CHECKMARKS != 0 {
+            put(&mut b, 32, &item.checked.to_le_bytes());
+            put(&mut b, 40, &item.unchecked.to_le_bytes());
+        }
+        if mask & menu::MIIM_DATA != 0 {
+            put(&mut b, 48, &item.data.to_le_bytes());
+        }
+        if mask & menu::MIIM_BITMAP != 0 {
+            put(&mut b, 72, &item.bitmap.to_le_bytes());
+        }
+        if mask & (menu::MIIM_STRING | menu::MIIM_TYPE) != 0 {
+            let room = u32_at(&b, 64) as usize;
+            let to = u64_at(&b, 56);
+            let text = item.text.as_deref().unwrap_or(&[]);
+            if to != 0 && room > 0 {
+                let n = text.len().min(room - 1);
+                let mut bytes: Vec<u8> = text[..n].iter().flat_map(|c| c.to_le_bytes()).collect();
+                bytes.extend([0, 0]);
+                if !self.memory.write(to, &bytes) {
+                    return false;
+                }
+            }
+            put(&mut b, 64, &(text.len() as u32).to_le_bytes());
+        }
+        self.memory.write(at, &b)
+    }
+
+    /// `NtUserThunkedMenuItemInfo(菜单, 位置或命令, 旗标, 方法, MENUITEMINFOW, 字)`：user32 的插项、改项、取信息、取 ID、取状态、取子菜单
+    /// 都走它（方法号照 Wine 的 `include/ntuser.h`）。做了的方法见下；别的说一次、答 0
+    pub(super) fn thunked_menu_item_info(&self, a: &Arguments) -> Status {
+        let (handle, which, flags, method, info) =
+            (a.get(0), a.get(1) as u32, a.get(2) as u32, a.get(3) as u32, a.get(4));
+        match method {
+            SET_MENU_ITEM_INFO | INSERT_MENU_ITEM => {
+                let Some(change) = self.read_item_info(info) else {
+                    self.set_last_error(ERROR_INVALID_PARAMETER);
+                    return Status(0);
+                };
+                let done = if method == INSERT_MENU_ITEM {
+                    self.icons.insert(handle, which, flags, &change)
+                } else {
+                    self.icons.set_item(handle, which, flags, &change)
+                };
+                if done {
+                    Status(1)
+                } else {
+                    self.missing_item(handle)
+                }
+            }
+            // 带子菜单的、没有的都答 -1（`menu_build`、`menu_build_far`）
+            GET_MENU_ITEM_ID => Status(self.icons.item_id(handle, which, flags).unwrap_or(u32::MAX)),
+            GET_MENU_ITEM_INFO_W => match self.icons.item(handle, which, flags) {
+                Some(item) => Status(u32::from(self.write_item_info(info, &item))),
+                None => self.missing_item(handle),
+            },
+            GET_MENU_STATE => Status(self.icons.state(handle, which, flags).unwrap_or(u32::MAX)),
+            GET_SUB_MENU => Status(self.icons.sub_menu(handle, which) as u32),
+            _ => {
+                self.not_done("NtUserThunkedMenuItemInfo", method, None);
+                Status(0)
+            }
+        }
+    }
+
+    /// `NtUserCheckMenuItem(菜单, 位置或命令, 旗标)`、`NtUserEnableMenuItem`：答原来的，没有这一项答 -1（`menu_state`）
+    pub(super) fn check_menu_item(&self, a: &Arguments) -> Status {
+        Status(self.icons.check(a.get(0), a.get(1) as u32, a.get(2) as u32).unwrap_or(u32::MAX))
+    }
+    pub(super) fn enable_menu_item(&self, a: &Arguments) -> Status {
+        Status(self.icons.enable(a.get(0), a.get(1) as u32, a.get(2) as u32).unwrap_or(u32::MAX))
+    }
+
+    /// `NtUserRemoveMenu(菜单, 位置或命令, 旗标)`、`NtUserDeleteMenu`：没有这一项答 0，错误码不动（`menu_remove_missing`）
+    pub(super) fn remove_menu(&self, a: &Arguments) -> Status {
+        Status(u32::from(self.icons.remove(a.get(0), a.get(1) as u32, a.get(2) as u32).is_some()))
+    }
+    pub(super) fn delete_menu(&self, a: &Arguments) -> Status {
+        Status(u32::from(self.icons.delete(a.get(0), a.get(1) as u32, a.get(2) as u32)))
+    }
+
+    /// `NtUserSetMenu(窗口, 菜单)`：顶层窗口才有菜单；记进窗口（GetMenu 读 GWLP_ID 那一格，Wine 的 user32），
+    /// 再照 SWP_FRAMECHANGED 重算客户区：有菜单的上边让出一行（`menu_window`：少 SM_CYMENU），拿掉菜单的还回来（`menu_window_off`）。
+    /// 换下来的菜单不毁（`bar_kept`）
+    pub(super) fn set_menu(&self, a: &Arguments) -> Status {
+        use base_nt::window::*;
+        let (menu, Some(full)) = (a.get(1), self.windows.full(a.get(0))) else {
+            self.set_last_error(1400);
+            return Status(0);
+        };
+        if menu != 0 && !self.icons.is_menu(menu) {
+            return self.not_a_menu();
+        }
+        let Some(child) = self.windows.with(u64::from(full), |w| w.style & WS_CHILD != 0) else { return Status(0) };
+        if child {
+            return Status(0);
+        }
+        self.windows.with(u64::from(full), |w| w.menu = menu);
+        self.place(full, 0, 0, 0, 0, 0, SWP_NOSIZE | SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+        Status(1)
+    }
+
+    /// 顶层窗口挂着的菜单（毁窗口时一起毁，`menu_window_destroyed`；算客户区时让出一行）：子窗口那一格是 ID，不算
+    pub(super) fn window_menu(&self, hwnd: u64) -> Option<u64> {
+        let menu = self.windows.with(hwnd, |w| (w.style & base_nt::window::WS_CHILD == 0).then_some(w.menu))??;
+        self.icons.is_menu(menu).then_some(menu)
+    }
+
+    /// `NtUserCreateAcceleratorTable(ACCEL 在哪, 几项)`：照原样存（`accel_create`）；一项都没有答 0、错误码 87（`accel_empty`）
+    pub(super) fn create_accelerator_table(&self, a: &Arguments) -> Status {
+        let count = a.get(1) as u32 as usize;
+        let mut bytes = vec![0u8; count.min(0x1_0000) * ACCEL_SIZE];
+        if count == 0 || count > 0x1_0000 || !self.memory.read(a.get(0), &mut bytes) {
+            self.set_last_error(ERROR_INVALID_PARAMETER);
+            return Status(0);
+        }
+        let keys = bytes
+            .chunks(ACCEL_SIZE)
+            .map(|k| Accel {
+                flags: k[0],
+                key: u16::from_le_bytes([k[2], k[3]]),
+                cmd: u16::from_le_bytes([k[4], k[5]]),
+            })
+            .collect();
+        Status(self.icons.create_accel(keys).unwrap_or(0))
+    }
+
+    /// `NtUserCopyAcceleratorTable(表, 抄到哪, 最多几项)`（文档「CopyAcceleratorTableW」）：没给地方答一共几项，
+    /// 给了抄前面的、答抄了几项（`accel_create`、`accel_copy_all`）；表不对答 0、错误码 ERROR_INVALID_ACCEL_HANDLE
+    pub(super) fn copy_accelerator_table(&self, a: &Arguments) -> Status {
+        let Some(keys) = self.icons.accel(a.get(0)) else {
+            self.set_last_error(menu::ERROR_INVALID_ACCEL_HANDLE);
+            return Status(0);
+        };
+        let (to, most) = (a.get(1), a.get(2) as u32 as usize);
+        if to == 0 {
+            return Status(keys.len() as u32);
+        }
+        let n = keys.len().min(most);
+        let bytes: Vec<u8> = keys[..n]
+            .iter()
+            .flat_map(|k| {
+                let (key, cmd) = (k.key.to_le_bytes(), k.cmd.to_le_bytes());
+                [k.flags, 0, key[0], key[1], cmd[0], cmd[1]]
+            })
+            .collect();
+        Status(if self.memory.write(to, &bytes) { n as u32 } else { 0 })
+    }
+
+    /// `NtUserDestroyAcceleratorTable(表)`：第二次答 0、错误码 ERROR_INVALID_ACCEL_HANDLE（`accel_destroy`）
+    pub(super) fn destroy_accelerator_table(&self, a: &Arguments) -> Status {
+        if self.icons.destroy_accel(a.get(0)) {
+            Status(1)
+        } else {
+            self.set_last_error(menu::ERROR_INVALID_ACCEL_HANDLE);
+            Status(0)
+        }
+    }
+}

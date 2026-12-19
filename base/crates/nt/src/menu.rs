@@ -1,0 +1,483 @@
+// SPDX-License-Identifier: LGPL-2.1-or-later
+//! 菜单和快捷键表（ADR 0310）：存在光标那张句柄表里（[`crate::cursor::Icons`] 格子的 `other`），句柄和光标、窗口不会撞。
+//!
+//! 和借来的 user32 的分工（接口照 Wine 的 `include/ntuser.h`，只当线索）：AppendMenu、InsertMenu、ModifyMenu 在 user32 里先换成
+//! MENUITEMINFOW（带子菜单的那一项 ID 填子菜单的句柄、分隔线顺手变灰都是它填的），再经 `NtUserThunkedMenuItemInfo` 交过来；
+//! 底座照 fMask 存（[`Change`]），取的时候照真 Windows 答。行为照真 Windows 的 `tools/nt-answers/w_menu.h`（文档见那里）。
+
+/// 文档「InsertMenuW」等的 uFlags：按位置（不然按命令 ID）
+pub const MF_BYPOSITION: u32 = 0x400;
+/// 文档「GetMenuState」：带子菜单的项低字节里有它
+pub const MF_POPUP: u32 = 0x10;
+pub const MF_GRAYED: u32 = 0x1;
+pub const MF_DISABLED: u32 = 0x2;
+pub const MF_CHECKED: u32 = 0x8;
+pub const MFT_BITMAP: u32 = 0x4;
+pub const MFT_OWNERDRAW: u32 = 0x100;
+pub const MFT_SEPARATOR: u32 = 0x800;
+
+/// 文档「MENUITEMINFOW」的 fMask
+pub const MIIM_STATE: u32 = 0x1;
+pub const MIIM_ID: u32 = 0x2;
+pub const MIIM_SUBMENU: u32 = 0x4;
+pub const MIIM_CHECKMARKS: u32 = 0x8;
+pub const MIIM_TYPE: u32 = 0x10;
+pub const MIIM_DATA: u32 = 0x20;
+pub const MIIM_STRING: u32 = 0x40;
+pub const MIIM_BITMAP: u32 = 0x80;
+pub const MIIM_FTYPE: u32 = 0x100;
+
+/// fType 能存的（文档「MENUITEMINFOW」的 MFT_*）、fState 能存的（MFS_*）
+pub const TYPE_MASK: u32 = 0x6b64;
+pub const STATE_MASK: u32 = 0x108b;
+
+/// 错误码（文档「System Error Codes」）：菜单句柄不对、找不到菜单项（`menu_create_bad`、`menu_info_missing`）、快捷键表句柄不对（`accel_destroy`）
+pub const ERROR_INVALID_MENU_HANDLE: u32 = 1401;
+pub const ERROR_MENU_ITEM_NOT_FOUND: u32 = 1456;
+pub const ERROR_INVALID_ACCEL_HANDLE: u32 = 1403;
+
+/// 菜单项
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Item {
+    pub kind: u32,
+    pub state: u32,
+    pub id: u32,
+    /// 子菜单（0 是没有）
+    pub sub: u64,
+    pub checked: u64,
+    pub unchecked: u64,
+    pub data: u64,
+    /// 没给字是 None
+    pub text: Option<Vec<u16>>,
+    pub bitmap: u64,
+}
+
+/// 一次设菜单项：MENUITEMINFOW 照 fMask 读出来的（字由宿主从 dwTypeData 读好）
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Change {
+    pub mask: u32,
+    pub kind: u32,
+    pub state: u32,
+    pub id: u32,
+    pub sub: u64,
+    pub checked: u64,
+    pub unchecked: u64,
+    pub data: u64,
+    pub text: Option<Vec<u16>>,
+    pub bitmap: u64,
+}
+
+/// 一个菜单
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Menu {
+    pub popup: bool,
+    pub items: Vec<Item>,
+    /// 文档「MENUINFO」：样式、最高多高、底的画刷、帮助 ID、程序的数据
+    pub style: u32,
+    pub max_height: u32,
+    pub background: u64,
+    pub help: u32,
+    pub menu_data: u64,
+}
+
+/// 文档「ACCEL」：fVirt、键、命令
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Accel {
+    pub flags: u8,
+    pub key: u16,
+    pub cmd: u16,
+}
+
+/// 句柄表里不是光标的东西
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Other {
+    Menu(Menu),
+    Accel(Vec<Accel>),
+}
+
+impl Item {
+    /// 照 fMask 设（文档「MENUITEMINFOW」）。MIIM_TYPE 是旧的写法：类型连字一起设，类型是位图、自画、分隔线的不带字
+    fn apply(&mut self, c: &Change) {
+        if c.mask & MIIM_TYPE != 0 {
+            self.kind = c.kind & TYPE_MASK;
+            if c.kind & (MFT_BITMAP | MFT_OWNERDRAW | MFT_SEPARATOR) == 0 {
+                self.text = c.text.clone();
+            }
+        }
+        if c.mask & MIIM_FTYPE != 0 {
+            self.kind = c.kind & TYPE_MASK;
+        }
+        if c.mask & MIIM_STRING != 0 {
+            self.text = c.text.clone();
+        }
+        if c.mask & MIIM_STATE != 0 {
+            self.state = c.state & STATE_MASK;
+        }
+        if c.mask & MIIM_ID != 0 {
+            self.id = c.id;
+        }
+        if c.mask & MIIM_SUBMENU != 0 {
+            self.sub = c.sub;
+        }
+        if c.mask & MIIM_CHECKMARKS != 0 {
+            (self.checked, self.unchecked) = (c.checked, c.unchecked);
+        }
+        if c.mask & MIIM_DATA != 0 {
+            self.data = c.data;
+        }
+        if c.mask & MIIM_BITMAP != 0 {
+            self.bitmap = c.bitmap;
+        }
+    }
+}
+
+/// 按命令找时往子菜单里找几层（菜单可以被挂成自己的子菜单，不设限会转圈）
+const DEPTH: usize = 16;
+
+use crate::cursor::{handle_of, index_of, Icons, Slot};
+
+fn menu_at(slots: &[Slot], handle: u64) -> Option<usize> {
+    let index = index_of(handle)?;
+    let slot = slots.get(index)?;
+    (matches!(slot.other, Some(Other::Menu(_))) && handle as u32 == handle_of(index, slot.uses)).then_some(index)
+}
+
+fn menu(slots: &[Slot], index: usize) -> &Menu {
+    match &slots[index].other {
+        Some(Other::Menu(m)) => m,
+        _ => unreachable!("menu_at 找到的是菜单"),
+    }
+}
+
+fn menu_mut(slots: &mut [Slot], index: usize) -> &mut Menu {
+    match &mut slots[index].other {
+        Some(Other::Menu(m)) => m,
+        _ => unreachable!("menu_at 找到的是菜单"),
+    }
+}
+
+/// 找一项：按位置（`flags` 有 MF_BYPOSITION）是这个菜单的第几项；按命令找 ID 对的，往子菜单里找（文档「GetMenuItemInfoW」等：
+/// 按命令时子菜单里的也算，`menu_info_inner`）。带子菜单的项本身 ID 对上只在子菜单里都没有时算。答（哪个菜单的格子，第几项）
+fn locate(slots: &[Slot], handle: u64, which: u32, flags: u32) -> Option<(usize, usize)> {
+    let at = menu_at(slots, handle)?;
+    if flags & MF_BYPOSITION != 0 {
+        return ((which as usize) < menu(slots, at).items.len()).then_some((at, which as usize));
+    }
+    by_command(slots, at, which, DEPTH)
+}
+
+fn by_command(slots: &[Slot], at: usize, id: u32, depth: usize) -> Option<(usize, usize)> {
+    let mut fallback = None;
+    for (i, item) in menu(slots, at).items.iter().enumerate() {
+        if item.sub != 0 {
+            if let Some(found) = (depth > 0)
+                .then(|| menu_at(slots, item.sub))
+                .flatten()
+                .and_then(|s| by_command(slots, s, id, depth - 1))
+            {
+                return Some(found);
+            }
+            if item.id == id && fallback.is_none() {
+                fallback = Some((at, i));
+            }
+        } else if item.id == id {
+            return Some((at, i));
+        }
+    }
+    fallback
+}
+
+/// 毁一个菜单和它的子菜单（`menu_window_destroyed`：毁菜单栏，挂在上面的也没了）
+fn destroy(slots: &mut [Slot], handle: u64, depth: usize) -> bool {
+    let Some(at) = menu_at(slots, handle) else { return false };
+    let Some(Other::Menu(m)) = slots[at].other.take() else { return false };
+    if depth > 0 {
+        for item in m.items.iter().filter(|i| i.sub != 0) {
+            destroy(slots, item.sub, depth - 1);
+        }
+    }
+    true
+}
+
+impl Icons {
+    /// `NtUserCreateMenu`、`NtUserCreatePopupMenu`：一个空菜单。满了答 None
+    pub fn create_menu(&self, popup: bool) -> Option<u32> {
+        Self::put_slot(&mut self.slots(), None, Some(Other::Menu(Menu { popup, ..Menu::default() })))
+    }
+
+    pub fn is_menu(&self, handle: u64) -> bool {
+        menu_at(&self.slots(), handle).is_some()
+    }
+
+    /// 对这个菜单做 `f`（GetMenuInfo、SetMenuInfo）；不是菜单答 None
+    pub fn with_menu<R>(&self, handle: u64, f: impl FnOnce(&mut Menu) -> R) -> Option<R> {
+        let mut slots = self.slots();
+        let at = menu_at(&slots, handle)?;
+        Some(f(menu_mut(&mut slots, at)))
+    }
+
+    /// GetMenuItemCount：不是菜单答 None（-1）
+    pub fn count(&self, handle: u64) -> Option<usize> {
+        let slots = self.slots();
+        menu_at(&slots, handle).map(|at| menu(&slots, at).items.len())
+    }
+
+    /// 那一项（GetMenuItemInfoW）
+    pub fn item(&self, handle: u64, which: u32, flags: u32) -> Option<Item> {
+        let slots = self.slots();
+        let (at, i) = locate(&slots, handle, which, flags)?;
+        Some(menu(&slots, at).items[i].clone())
+    }
+
+    /// GetMenuItemID：带子菜单的答 u32::MAX（-1）；没有答 None（user32 也当 -1）
+    pub fn item_id(&self, handle: u64, which: u32, flags: u32) -> Option<u32> {
+        self.item(handle, which, flags).map(|item| if item.sub != 0 { u32::MAX } else { item.id })
+    }
+
+    /// GetSubMenu：没有答 0
+    pub fn sub_menu(&self, handle: u64, pos: u32) -> u64 {
+        self.item(handle, pos, MF_BYPOSITION).map_or(0, |item| item.sub)
+    }
+
+    /// GetMenuState（文档「GetMenuState」）：类型和状态的旗标；带子菜单的低字节是旗标加 MF_POPUP、高字节是子菜单几项（0x210）
+    pub fn state(&self, handle: u64, which: u32, flags: u32) -> Option<u32> {
+        let item = self.item(handle, which, flags)?;
+        let bits = item.kind | item.state;
+        if item.sub == 0 {
+            return Some(bits);
+        }
+        let count = self.count(item.sub).unwrap_or(0) as u32;
+        Some(count << 8 | (bits | MF_POPUP) & 0xff)
+    }
+
+    /// 插一项：按位置的插在那一项前面，超了加在最后；按命令的插在那一项前面（它所在的菜单里），没有就不插
+    pub fn insert(&self, handle: u64, which: u32, flags: u32, change: &Change) -> bool {
+        let mut slots = self.slots();
+        let (at, i) = if flags & MF_BYPOSITION != 0 {
+            let Some(at) = menu_at(&slots, handle) else { return false };
+            (at, (which as usize).min(menu(&slots, at).items.len()))
+        } else {
+            match locate(&slots, handle, which, flags) {
+                Some(found) => found,
+                None => return false,
+            }
+        };
+        let mut item = Item::default();
+        item.apply(change);
+        menu_mut(&mut slots, at).items.insert(i, item);
+        true
+    }
+
+    /// 改一项（SetMenuItemInfoW）：没有这一项答 false
+    pub fn set_item(&self, handle: u64, which: u32, flags: u32, change: &Change) -> bool {
+        let mut slots = self.slots();
+        let Some((at, i)) = locate(&slots, handle, which, flags) else { return false };
+        menu_mut(&mut slots, at).items[i].apply(change);
+        true
+    }
+
+    fn change_state(&self, handle: u64, which: u32, flags: u32, bits: u32) -> Option<u32> {
+        let mut slots = self.slots();
+        let (at, i) = locate(&slots, handle, which, flags)?;
+        let item = &mut menu_mut(&mut slots, at).items[i];
+        let old = item.state & bits;
+        item.state = item.state & !bits | flags & bits;
+        Some(old)
+    }
+
+    /// CheckMenuItem：答原来勾没勾（MF_CHECKED 或 0）；没有答 None（-1）
+    pub fn check(&self, handle: u64, which: u32, flags: u32) -> Option<u32> {
+        self.change_state(handle, which, flags, MF_CHECKED)
+    }
+
+    /// EnableMenuItem：答原来的 MF_GRAYED、MF_DISABLED；没有答 None（-1）
+    pub fn enable(&self, handle: u64, which: u32, flags: u32) -> Option<u32> {
+        self.change_state(handle, which, flags, MF_GRAYED | MF_DISABLED)
+    }
+
+    /// RemoveMenu：拿掉那一项，子菜单留着；答子菜单（没有是 0），没有这一项答 None
+    pub fn remove(&self, handle: u64, which: u32, flags: u32) -> Option<u64> {
+        let mut slots = self.slots();
+        let (at, i) = locate(&slots, handle, which, flags)?;
+        Some(menu_mut(&mut slots, at).items.remove(i).sub)
+    }
+
+    /// DeleteMenu：拿掉那一项，子菜单一起毁（`menu_remove_popup`）
+    pub fn delete(&self, handle: u64, which: u32, flags: u32) -> bool {
+        match self.remove(handle, which, flags) {
+            Some(sub) => {
+                destroy(&mut self.slots(), sub, DEPTH);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// DestroyMenu：连子菜单一起毁；不是菜单答 false（错误码 ERROR_INVALID_MENU_HANDLE）
+    pub fn destroy_menu(&self, handle: u64) -> bool {
+        destroy(&mut self.slots(), handle, DEPTH)
+    }
+
+    /// CreateAcceleratorTableW：一项都没有答 None（真 Windows 的错误码 ERROR_INVALID_PARAMETER，`accel_empty`）
+    pub fn create_accel(&self, keys: Vec<Accel>) -> Option<u32> {
+        if keys.is_empty() {
+            return None;
+        }
+        Self::put_slot(&mut self.slots(), None, Some(Other::Accel(keys)))
+    }
+
+    /// 快捷键表里的（CopyAcceleratorTableW、TranslateAccelerator 用）；不是快捷键表答 None
+    pub fn accel(&self, handle: u64) -> Option<Vec<Accel>> {
+        let slots = self.slots();
+        let index = index_of(handle)?;
+        let slot = slots.get(index)?;
+        match &slot.other {
+            Some(Other::Accel(keys)) if handle as u32 == handle_of(index, slot.uses) => Some(keys.clone()),
+            _ => None,
+        }
+    }
+
+    /// DestroyAcceleratorTable：不是快捷键表答 false（错误码 ERROR_INVALID_ACCEL_HANDLE）
+    pub fn destroy_accel(&self, handle: u64) -> bool {
+        if self.accel(handle).is_none() {
+            return false;
+        }
+        let mut slots = self.slots();
+        let Some(index) = index_of(handle) else { return false };
+        slots[index].other = None;
+        true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::cursor::Icons;
+
+    fn text(s: &str) -> Change {
+        Change {
+            mask: MIIM_STRING | MIIM_ID | MIIM_FTYPE | MIIM_STATE,
+            text: Some(s.encode_utf16().collect()),
+            ..Change::default()
+        }
+    }
+    fn with_id(mut c: Change, id: u32) -> Change {
+        c.id = id;
+        c
+    }
+    const END: u32 = u32::MAX;
+    const BY_POS: u32 = MF_BYPOSITION;
+
+    /// `Window/menu_*`（ADR 0310，两台、各两遍一样）
+    #[test]
+    fn menus_behave_like_real_windows() {
+        let t = Icons::new();
+        let bar = u64::from(t.create_menu(false).unwrap());
+        let popup = u64::from(t.create_menu(true).unwrap());
+        assert_ne!(bar, popup);
+        assert!(t.is_menu(bar) && t.is_menu(popup));
+        assert_eq!((t.count(bar), t.count(popup)), (Some(0), Some(0)));
+        // menu_create_bad：不是菜单
+        assert!(!t.is_menu(0) && !t.is_menu(0x1234));
+        assert_eq!(t.count(0x1234), None);
+        // 光标和菜单不混
+        let cursor = u64::from(t.create(false).unwrap());
+        assert!(!t.is_menu(cursor) && !t.exists(bar));
+
+        let sub = u64::from(t.create_menu(true).unwrap());
+        assert!(t.insert(sub, END, BY_POS, &with_id(text("Inner"), 201)));
+        assert!(t.insert(sub, END, BY_POS, &with_id(text("Second"), 202)));
+        // menu_build：插一项、加三项（字、分隔线、子菜单，ID 是子菜单的句柄，user32 填的）
+        assert!(t.insert(popup, 0, BY_POS, &with_id(text("&File"), 100)));
+        assert!(t.insert(popup, END, BY_POS, &with_id(text("Open"), 101)));
+        let separator = Change {
+            mask: MIIM_STATE | MIIM_ID | MIIM_FTYPE | MIIM_STRING | MIIM_BITMAP,
+            kind: MFT_SEPARATOR,
+            state: MF_GRAYED | MF_DISABLED,
+            ..Change::default()
+        };
+        assert!(t.insert(popup, END, BY_POS, &separator));
+        let opens = Change { mask: text("").mask | MIIM_SUBMENU, sub, id: sub as u32, ..text("Sub") };
+        assert!(t.insert(popup, END, BY_POS, &opens));
+        assert_eq!(t.count(popup), Some(4));
+        let ids: Vec<u32> = (0..4).map(|i| t.item_id(popup, i, BY_POS).unwrap()).collect();
+        assert_eq!(ids, [100, 101, 0, u32::MAX]);
+        assert_eq!((t.sub_menu(popup, 0), t.sub_menu(popup, 3)), (0, sub));
+        assert_eq!(t.count(t.sub_menu(popup, 3)), Some(2));
+        // menu_build_far：位置超了
+        assert_eq!((t.item_id(popup, 9, BY_POS), t.sub_menu(popup, 9)), (None, 0));
+        // menu_build_middle：插在中间
+        assert!(t.insert(bar, END, BY_POS, &Change { mask: MIIM_SUBMENU | MIIM_STRING, sub: popup, ..text("&File") }));
+        assert!(t.insert(popup, 1, BY_POS, &with_id(text("Middle"), 150)));
+        let ids: Vec<u32> = (0..3).map(|i| t.item_id(popup, i, BY_POS).unwrap()).collect();
+        assert_eq!(ids, [100, 150, 101]);
+
+        // menu_info_*：按位置、按命令（找到子菜单里去）、分隔线、没有
+        let first = t.item(popup, 0, BY_POS).unwrap();
+        assert_eq!((first.id, first.kind, first.state), (100, 0, 0));
+        assert_eq!(first.text.as_deref(), Some(&"&File".encode_utf16().collect::<Vec<_>>()[..]));
+        assert_eq!(t.item(popup, 101, 0).unwrap().id, 101);
+        let line = t.item(popup, 3, BY_POS).unwrap();
+        assert_eq!((line.kind, line.state, line.text), (MFT_SEPARATOR, 3, None));
+        let item = t.item(popup, 4, BY_POS).unwrap();
+        assert_eq!((item.sub, item.id), (sub, sub as u32));
+        assert_eq!(t.item(popup, 202, 0).unwrap().id, 202);
+        assert_eq!(t.item(popup, 999, 0), None);
+
+        // menu_state：勾上、变灰答旧的；带子菜单的高字节是子菜单几项；没有答 None（-1）
+        assert_eq!(t.state(popup, 101, 0), Some(0));
+        assert_eq!(t.check(popup, 101, MF_CHECKED), Some(0));
+        assert_eq!(t.check(popup, 101, MF_CHECKED), Some(MF_CHECKED));
+        assert_eq!(t.enable(popup, 101, MF_GRAYED), Some(0));
+        assert_eq!(t.enable(popup, 101, MF_GRAYED), Some(MF_GRAYED));
+        assert_eq!(t.state(popup, 101, 0), Some(9));
+        assert_eq!(t.state(popup, 4, BY_POS), Some(0x210));
+        assert_eq!(t.state(popup, 999, 0), None);
+        // menu_state_uncheck
+        assert_eq!(t.check(popup, 101, 0), Some(MF_CHECKED));
+        assert_eq!(t.enable(popup, 101, 0), Some(MF_GRAYED));
+        assert_eq!(t.state(popup, 101, 0), Some(0));
+
+        // menu_remove*：删第 2 项；没有的删不了；删带子菜单的：RemoveMenu 留着子菜单，DeleteMenu 连子菜单一起毁
+        assert!(t.remove(popup, 1, BY_POS).is_some());
+        assert_eq!(t.count(popup), Some(4));
+        assert_eq!((t.item_id(popup, 0, BY_POS), t.item_id(popup, 1, BY_POS)), (Some(100), Some(101)));
+        assert!(!t.delete(popup, 999, 0));
+        let other = u64::from(t.create_menu(true).unwrap());
+        assert!(t.insert(other, END, BY_POS, &with_id(text("Kept"), 301)));
+        assert!(t.insert(
+            popup,
+            END,
+            BY_POS,
+            &Change { mask: MIIM_SUBMENU | MIIM_STRING, sub: other, ..text("Other") }
+        ));
+        assert_eq!(t.remove(popup, 4, BY_POS), Some(other));
+        assert!(t.is_menu(other));
+        assert!(t.delete(popup, 3, BY_POS));
+        assert!(!t.is_menu(sub));
+        assert_eq!(t.count(popup), Some(3));
+        // menu_destroy：毁两次
+        assert!(t.destroy_menu(other));
+        assert!(!t.destroy_menu(other) && !t.is_menu(other));
+        // menu_window_destroyed：毁菜单栏连它的子菜单一起
+        assert!(t.destroy_menu(bar));
+        assert!(!t.is_menu(popup));
+    }
+
+    /// `Window/accel_*`：照给的存，复制回来照原样；毁两次；一项都没有建不出来
+    #[test]
+    fn accelerator_tables_copy_back_what_was_given() {
+        let t = Icons::new();
+        let keys = [
+            Accel { flags: 0x9, key: 0x4f, cmd: 101 },
+            Accel { flags: 0x1, key: 0x74, cmd: 102 },
+            Accel { flags: 0x10, key: 0x78, cmd: 103 },
+        ];
+        let accel = u64::from(t.create_accel(keys.to_vec()).unwrap());
+        assert!(!t.is_menu(accel));
+        assert_eq!(t.accel(accel).as_deref(), Some(&keys[..]));
+        assert!(t.destroy_accel(accel));
+        assert!(!t.destroy_accel(accel));
+        assert_eq!(t.create_accel(Vec::new()), None);
+    }
+}

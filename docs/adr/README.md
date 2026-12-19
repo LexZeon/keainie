@@ -268,6 +268,7 @@
 | [0307](0307-use-default-and-appkit-frames.md) | 7zFM 在底座上崩：CW_USEDEFAULT 照真 Windows 换（13 道新题），交给 AppKit 的窗口框收进范围；7zFM 不崩了 | 已采纳 |
 | [0308](0308-sumatrapdf-and-python-measured.md) | 目标清单第二次量：SumatraPDF、Python；默认运行时还剩 90.8%，底座 96.9% | 已采纳 |
 | [0309](0309-processors-in-peb-and-random-bytes.md) | Python 在底座上拿不到随机数：PEB 填处理器个数，第 23 类照 Wine 的约定给随机数（6 道新题）；底座上 Python 跑通 | 已采纳 |
+| [0310](0310-menus-and-accelerator-tables.md) | 菜单和快捷键表：和光标同一张句柄表，挂菜单的窗口客户区让出一行，毁窗口连菜单毁（25 道新题，底座一字不差）；菜单栏还不画 | 已采纳 |
 | [0288](0288-named-objects-across-processes.md) | 有名字的对象跨进程：两个 BaseNamedObjects 里的事件、互斥体、信号量、没有文件的 file mapping 几个进程共用（ADR 0244 的表加一段，`NtOpenEvent`、`NtOpenMutant`、`NtOpenSemaphore`），拥有互斥体的进程没了答 WAIT_ABANDONED，最后一个句柄关了名字没了，名字长度 0 是没名字；叫醒别的进程用公开的 `os_sync_wake_by_address_all`；`Named/` 30 / 30 | 已采纳 |
 | [0287](0287-cursor-and-icon.md) | 光标和图标：系统光标、LoadCursor、SetCursor、ShowCursor 的计数、GetCursorInfo、ClipCursor（右下不含、换到别的进程放开）、DrawIconEx、WM_SETCURSOR 照真 Windows，像素最高字节照真 Windows；Mac 上跟着换 NSCursor、藏起来，关住时只收移动量、切走马上放开；窗口 508 / 614、Mac 输入 74 / 74 | 已采纳 |
 | [0286](0286-message-box.md) | 出错框：MessageBoxW 在底座上能弹、有字、按钮能点、答对的值；系统自带的 14 个类照真 Windows 登记，子窗口先建的在上面，列窗口（BuildHwndList）、找窗口（不分大小写、找不到不设错误码）、GetWindow、GetAncestor、桌面窗口、属性、WM_SETTEXT 和 WM_GETTEXT；窗口 458 / 540 | 已采纳 |

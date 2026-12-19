@@ -458,3 +458,4 @@
 | 2026-12-18 | 主线：目标清单第二次量 SumatraPDF、Python；默认运行时还剩 90.8%，底座 96.9% | [ADR 0308](docs/adr/0308-sumatrapdf-and-python-measured.md) |
 | 2026-12-18 | 底座：PEB 填处理器个数、第 23 类照 Wine 的约定给随机数，Python 在底座上跑通；整卷 2259 → 2265 / 2322，按调用 70 → 71 / 83 | [ADR 0309](docs/adr/0309-processors-in-peb-and-random-bytes.md) |
 | 2026-12-18 | 标准答案里 Peb/processors 放回真 Windows 答它的位置，main 上答题对上 | [ADR 0309](docs/adr/0309-processors-in-peb-and-random-bytes.md) |
+| 2026-12-18 | 底座：菜单和快捷键表（25 道新题，底座一字不差），挂菜单的窗口客户区让出一行，毁窗口连菜单毁；窗口 948 → 973 / 1094 | [ADR 0310](docs/adr/0310-menus-and-accelerator-tables.md) |

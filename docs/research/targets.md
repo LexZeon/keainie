@@ -127,3 +127,5 @@ CrossOver 或者公开的 Windows 实测数字（写明出处）。
 - 删干净：两个环境 `keainie env delete` 再清出废纸篓，下载的、日志都删了。底座那两份留在草稿目录给下一轮，修完删。
 - 后来（ADR 0309）：底座造 PEB 时没填处理器个数，Wine 的 cryptbase 按它算要多少随机数，要到 0 个。填上、第 23 类照 Wine 的约定给随机数以后，
   底座上 Python 脚本跑通、结果对，0.51 秒（默认运行时 0.55、0.69），底座 Python 1 → **3 档**。
+- 后来（ADR 0310）：底座做了菜单和快捷键表。SumatraPDF 菜单、快捷键表的调用不缺了，还是一开自己退出（退出码 5），剩下最可疑的是
+  `NtGdiCreateDIBSection` 32 位色带文件映射或压缩的那种；7zFM 菜单都建出来了、进了消息循环（到 `TranslateAccelerator`）。档位都不变。
