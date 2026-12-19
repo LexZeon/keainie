@@ -69,9 +69,11 @@ static void probe_glyph_numbers(void)
             GetCharABCWidthsW(dc, chars[i], chars[i], &by_char);
             GetCharABCWidthsI(dc, 0, 1, &g, &by_index);
             GetCharWidthFloatW(dc, chars[i], chars[i], &fw);
-            printf("Window/glyph_n%d_%d\theight=%d ppem=%d char=%d index=%d abc=%d,%u,%d abc_i=%d,%u,%d float=%.3f\n", -(int)heights[h], i,
-                   (int)tm.tmHeight, (int)(tm.tmHeight - tm.tmInternalLeading), cw, iw, by_char.abcA, by_char.abcB, by_char.abcC,
-                   by_index.abcA, by_index.abcB, by_index.abcC, fw);
+            /* 小数乘一万打整数：C 运行库不同，%.3f 的末位舍入不一样（2022 答 0.563、2025 答 0.562） */
+            printf("Window/glyph_n%d_%d\theight=%d ppem=%d char=%d index=%d float_x10000=%d\n", -(int)heights[h], i,
+                   (int)tm.tmHeight, (int)(tm.tmHeight - tm.tmInternalLeading), cw, iw, (int)(fw * 10000.0f + 0.5f));
+            printf("Window/glyph_abc%d_%d\tabc=%d,%u,%d abc_i=%d,%u,%d\n", -(int)heights[h], i, by_char.abcA, by_char.abcB, by_char.abcC,
+                   by_index.abcA, by_index.abcB, by_index.abcC);
         }
         DeleteDC(dc);
         DeleteObject(font);
