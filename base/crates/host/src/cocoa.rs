@@ -1386,7 +1386,8 @@ unsafe fn newest_window(runtime: &Runtime) -> Option<(String, usize, (f64, f64))
 /// - `frame`：头一个窗口的 NSWindowStyleMask、盖没盖满它所在的屏、窗口层级，程序的 presentationOptions，打一行 `MacInput/frame`（ADR 0280）
 /// - `dialog`：最新建的那个窗口的标题、画面上有没有字（暗的像素多于 30 个），打一行 `MacInput/dialog`（ADR 0290）
 /// - `click <x> <y>`：在最新建的那个窗口的客户区 (x, y) 按下、松开左键（出错框的按钮摆在哪是借来的 user32 排的，屏幕多大都一样）
-/// - `shot <文件>`：头一个窗口的整幅画面存成 24 位 BMP（里程碑 M2：看界面对不对、给人看截图），打一行 `MacInput/shot\t<宽>x<高>`
+/// - `shot <文件> [第几个]`：一个窗口的整幅画面存成 24 位 BMP（里程碑 M2：看界面对不对、给人看截图），打一行 `MacInput/shot\t<宽>x<高>`；
+///   第几个按建的先后从 0 数，不给是 0，`last` 是最后建的（弹出来的对话框）
 ///
 /// 事件用 CoreGraphics 公开的 `CGEventCreateKeyboardEvent`、`CGEventCreateMouseEvent`、`CGEventCreateScrollWheelEvent` 造，
 /// `+[NSEvent eventWithCGEvent:]` 换成 NSEvent，`-[NSApplication postEvent:atStart:]` 放进队列
@@ -1469,10 +1470,16 @@ fn play_fake_input(script: std::path::PathBuf) {
                         None => println!("MacInput/picture\t{x},{y}=none"),
                     }
                 }
-                ["shot", path] => {
+                ["shot", path, which @ ..] => {
+                    let which = which.first().copied().unwrap_or("0").to_owned();
                     let read = on_main(move |runtime| {
-                        let first =
-                            PICTURES.lock().unwrap_or_else(std::sync::PoisonError::into_inner).first().copied()?;
+                        let pictures = PICTURES.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                        let first = if which == "last" {
+                            pictures.last().copied()?
+                        } else {
+                            pictures.get(which.parse::<usize>().ok()?).copied()?
+                        };
+                        drop(pictures);
                         // 安全：在主线程上；表里的画面视图都还在
                         unsafe { picture_pixels(runtime, first) }
                     });

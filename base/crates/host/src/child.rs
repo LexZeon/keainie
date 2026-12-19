@@ -275,6 +275,13 @@ pub struct Created {
     pub thread: Arc<base_nt::thread::Thread>,
 }
 
+/// 合成输入的脚本（测试用，ADR 0272）给子进程哪一份：自己的那份（`KEAINIE_BASE_FAKE_INPUT`）不给，
+/// `KEAINIE_BASE_FAKE_INPUT_CHILD` 给了的当子进程自己的脚本，再往下的孙进程就没有了（里程碑 M2：7zFM 压缩时另开 7zG.exe，
+/// 两个进程各点各的窗口）。答子进程的这两个变量：`Some` 设成它，`None` 去掉
+fn fake_input_for_child(child_script: Option<std::ffi::OsString>) -> [(&'static str, Option<std::ffi::OsString>); 2] {
+    [("KEAINIE_BASE_FAKE_INPUT", child_script), ("KEAINIE_BASE_FAKE_INPUT_CHILD", None)]
+}
+
 /// 开一个子进程跑 `exe`（Mac 路径）。等它装好才返回。它在 Mac 上的当前文件夹和这个进程一样：
 /// 程序看到的当前文件夹是 `launch` 里的，底座找文件不看 Mac 的。
 /// `inherited` 是 `launch.handles` 一项一项的 fd，在子进程里放到 [`FIRST_INHERITED_FD`] 起（ADR 0211「后来」）。
@@ -286,6 +293,12 @@ pub fn create(ntdll: &Path, exe: &Path, launch: &Launch, inherited: &[BorrowedFd
     let (mut parent, child_end) = UnixStream::pair().map_err(|_| Status::INSUFFICIENT_RESOURCES)?;
     let mut command = std::process::Command::new(me);
     command.arg("--child").arg(ntdll).arg(exe);
+    for (name, value) in fake_input_for_child(std::env::var_os("KEAINIE_BASE_FAKE_INPUT_CHILD")) {
+        match value {
+            Some(value) => command.env(name, value),
+            None => command.env_remove(name),
+        };
+    }
     // 通道放到 3 号，继承的从 4 号起。要放的号码上可能正是另一个要挪的 fd，所以先都复制到最大的号码上面，再放到位
     let mut moves = vec![(child_end.as_raw_fd(), CHANNEL_FD)];
     moves.extend(inherited.iter().zip(FIRST_INHERITED_FD..).map(|(fd, to)| (fd.as_raw_fd(), to)));
@@ -516,6 +529,14 @@ mod tests {
     use super::*;
 
     /// 在栈上拼的退出消息和 send 拼的一字不差，receive 读得回来
+    #[test]
+    fn a_child_gets_only_the_script_meant_for_it() {
+        let given = fake_input_for_child(Some("b.txt".into()));
+        assert_eq!(given[0], ("KEAINIE_BASE_FAKE_INPUT", Some("b.txt".into())));
+        assert_eq!(given[1], ("KEAINIE_BASE_FAKE_INPUT_CHILD", None), "孙进程没有");
+        assert_eq!(fake_input_for_child(None)[0], ("KEAINIE_BASE_FAKE_INPUT", None), "自己的那份不给");
+    }
+
     #[test]
     fn the_exit_message_is_what_send_would_write() {
         let mut sent = Vec::new();

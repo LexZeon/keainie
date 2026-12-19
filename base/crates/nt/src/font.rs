@@ -790,9 +790,208 @@ pub fn extents(widths: &[i32], max: i32) -> (Vec<i32>, usize) {
     (out, fit)
 }
 
+/// OUTLINETEXTMETRICW 在 64 位程序里多大（不算后面的字）：TEXTMETRICW 60 个字节以后接着排，最后四个是指针（这里放的是
+/// 从结构开头数的字节数），按 8 个字节对齐
+pub const OUTLINE_METRICS_SIZE: usize = 232;
+
+/// name 表里第 `id` 项（先要英语的 Windows 平台的）
+pub fn name_string(name: &[u8], id: u16) -> Option<String> {
+    let all = names(name);
+    all.iter()
+        .find(|n| n.0 == 3 && n.1 == 0x409 && n.2 == id)
+        .or_else(|| all.iter().find(|n| n.0 == 3 && n.2 == id))
+        .or_else(|| all.iter().find(|n| n.2 == id))
+        .map(|n| n.3.clone())
+}
+
+/// 算轮廓字体度量要的几张表（没有的给 None）和四个名字：家族、字体、样式、全名
+pub struct OutlineSource<'a> {
+    pub os2: Option<&'a [u8]>,
+    pub head: Option<&'a [u8]>,
+    pub hhea: Option<&'a [u8]>,
+    pub post: Option<&'a [u8]>,
+    pub names: [String; 4],
+}
+
+/// 文档「OUTLINETEXTMETRICW」的字节（64 位程序的排法）：TEXTMETRICW 和 GetTextMetricsW 的一样；PANOSE、fsSelection、fsType、
+/// 上下、行距、x 高、大写高、下标上标、删除线下划线照 OS/2、hhea、post 表按字号缩放；EM 方格、最小字号、外框照 head 表；
+/// 斜体角度是十分之一度；四个名字放在结构后面（UTF-16，带结尾的 0），指针那几格放从开头数的字节数，otmSize 是一共多大
+pub fn outline_text_metrics(sized: &Sized, units: i32, src: &OutlineSource) -> Vec<u8> {
+    let s = |v: i32| scale(v, sized.ppem, units);
+    let i16_of = |t: Option<&[u8]>, at: usize| t.and_then(|t| i16_at(t, at)).map(i32::from).unwrap_or(0);
+    let u16_of = |t: Option<&[u8]>, at: usize| t.and_then(|t| u16_at(t, at)).map(u32::from).unwrap_or(0);
+    let os2_version = u16_of(src.os2, 0);
+    let mut b = vec![0u8; OUTLINE_METRICS_SIZE];
+    b[4..4 + TEXTMETRIC_SIZE].copy_from_slice(&text_metrics(sized));
+    if let Some(panose) = src.os2.and_then(|t| t.get(32..42)) {
+        b[65..75].copy_from_slice(panose);
+    }
+    let mut put = |at: usize, v: i32| b[at..at + 4].copy_from_slice(&v.to_le_bytes());
+    put(76, u16_of(src.os2, 62) as i32);
+    put(80, u16_of(src.os2, 8) as i32);
+    put(84, i16_of(src.hhea, 18));
+    put(88, i16_of(src.hhea, 20));
+    let angle = src.post.and_then(|t| u32_at(t, 4)).map_or(0, |v| v as i32);
+    put(92, ((i64::from(angle) * 10) >> 16) as i32);
+    put(96, units);
+    put(100, s(i16_of(src.os2, 68)));
+    put(104, s(i16_of(src.os2, 70)));
+    put(108, s(i16_of(src.os2, 72)));
+    put(112, if os2_version >= 2 { s(i16_of(src.os2, 88)) } else { 0 });
+    put(116, if os2_version >= 2 { s(i16_of(src.os2, 86)) } else { 0 });
+    put(120, s(i16_of(src.head, 36)));
+    put(124, s(i16_of(src.head, 42)));
+    put(128, s(i16_of(src.head, 40)));
+    put(132, s(i16_of(src.head, 38)));
+    put(136, s(i16_of(src.hhea, 4)));
+    put(140, s(i16_of(src.hhea, 6)));
+    put(144, s(i16_of(src.hhea, 8)));
+    put(148, u16_of(src.head, 46) as i32);
+    for (i, at) in [10, 12, 14, 16, 18, 20, 22, 24].iter().enumerate() {
+        put(152 + i * 4, s(i16_of(src.os2, *at)));
+    }
+    put(184, s(i16_of(src.os2, 26)).max(1));
+    put(188, s(i16_of(src.os2, 28)));
+    put(192, s(i16_of(src.post, 10)).max(1));
+    put(196, s(i16_of(src.post, 8)));
+    for (i, name) in src.names.iter().enumerate() {
+        let at = b.len() as u64;
+        b[200 + i * 8..208 + i * 8].copy_from_slice(&at.to_le_bytes());
+        b.extend(name.encode_utf16().chain([0]).flat_map(u16::to_le_bytes));
+    }
+    let size = b.len() as u32;
+    b[0..4].copy_from_slice(&size.to_le_bytes());
+    b
+}
+
+/// 宽的调用没给一串时要问的那几个：问字形号的（GetCharABCWidthsI、GetCharWidthI，借来的 gdi32 带 INDICES 标志）
+/// 第二个数是几个，从 `first` 起连着的号；问字的是从 `first` 到 `last`，倒过来的答 None（真 Windows 的 `Window/glyph_abc_reversed`）
+pub fn asked_codes(first: u32, last: u32, indices: bool) -> Option<Vec<u16>> {
+    if indices {
+        return (last <= 0x1_0000).then(|| (0..last).map(|i| first.wrapping_add(i) as u16).collect());
+    }
+    if last < first || last - first >= 0x1_0000 {
+        return None;
+    }
+    Some((first..=last).map(|c| c as u16).collect())
+}
+
+/// 文档「GetGlyphIndicesW」：没有的字标成 0xFFFF
+pub const GGI_MARK_NONEXISTING_GLYPHS: u32 = 1;
+/// 文档「GetFontData」等失败时答的
+pub const GDI_ERROR: u32 = u32::MAX;
+/// NtGdiGetCharABCWidthsW、NtGdiGetCharWidthW 的标志（Wine 的 ntgdi.h，线索）：答整数（不给是浮点）、给的是字形号
+pub const ABC_INT: u32 = 0x01;
+pub const ABC_INDICES: u32 = 0x02;
+pub const WIDTH_INT: u32 = 0x02;
+pub const WIDTH_INDICES: u32 = 0x08;
+
+/// 文档「FONTSIGNATURE」：OS/2 表的 ulUnicodeRange1～4（第 42 个字节起）、ulCodePageRange1～2（第 78 个字节起，版本 1 起才有）。
+/// 没有 OS/2 表的全 0
+pub fn font_signature(os2: Option<&[u8]>) -> [u8; 24] {
+    let mut out = [0u8; 24];
+    let Some(t) = os2 else { return out };
+    for i in 0..4 {
+        out[i * 4..i * 4 + 4].copy_from_slice(&u32_at(t, 42 + i * 4).unwrap_or(0).to_le_bytes());
+    }
+    if u16_at(t, 0).unwrap_or(0) >= 1 {
+        for i in 0..2 {
+            out[16 + i * 4..20 + i * 4].copy_from_slice(&u32_at(t, 78 + i * 4).unwrap_or(0).to_le_bytes());
+        }
+    }
+    out
+}
+
+/// GetFontData 从一张表（或整个文件）`data` 第 `offset` 个字节起取 `wanted` 个：`wanted` 是 0（或不给地方）答还剩多少、不拷；
+/// 给了答拷了几个（剩的不够就拷剩的）。起点在末尾以后答 GDI_ERROR（真 Windows 的 `Window/glyph_font_data`）
+pub fn font_data(data: &[u8], offset: u32, wanted: u32) -> Result<&[u8], u32> {
+    let start = usize::try_from(offset).map_err(|_| GDI_ERROR)?;
+    let rest = data.get(start..).ok_or(GDI_ERROR)?;
+    if wanted == 0 {
+        return Err(rest.len() as u32);
+    }
+    Ok(&rest[..rest.len().min(wanted as usize)])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// FONTSIGNATURE 照 OS/2 表的位置取；版本 0 的没有代码页那两格
+    #[test]
+    fn a_font_signature_comes_from_os2() {
+        let mut os2 = vec![0u8; 96];
+        os2[0..2].copy_from_slice(&1u16.to_be_bytes());
+        os2[42..46].copy_from_slice(&0x8000_0003u32.to_be_bytes());
+        os2[54..58].copy_from_slice(&0x0000_0009u32.to_be_bytes());
+        os2[78..82].copy_from_slice(&0x0000_0001u32.to_be_bytes());
+        os2[82..86].copy_from_slice(&0xffff_0000u32.to_be_bytes());
+        let fs = font_signature(Some(&os2));
+        assert_eq!(&fs[0..4], &0x8000_0003u32.to_le_bytes());
+        assert_eq!(&fs[12..16], &9u32.to_le_bytes());
+        assert_eq!(&fs[16..20], &1u32.to_le_bytes());
+        assert_eq!(&fs[20..24], &0xffff_0000u32.to_le_bytes());
+        os2[0..2].copy_from_slice(&0u16.to_be_bytes());
+        assert_eq!(&font_signature(Some(&os2))[16..24], &[0u8; 8]);
+        assert_eq!(font_signature(None), [0u8; 24]);
+    }
+
+    /// 按字形号问的第二个数是几个（7zFM 的地址栏：Uniscribe 一段段问 first=0x41、last=1），按字问的是范围
+    #[test]
+    fn index_calls_give_a_count_and_char_calls_give_a_range() {
+        assert_eq!(asked_codes(0x41, 1, true), Some(vec![0x41]));
+        assert_eq!(asked_codes(3, 3, true), Some(vec![3, 4, 5]));
+        assert_eq!(asked_codes(0x41, 0x43, false), Some(vec![0x41, 0x42, 0x43]));
+        assert_eq!(asked_codes(0x43, 0x41, false), None, "倒过来的");
+        assert_eq!(asked_codes(7, 0, true), Some(vec![]));
+    }
+
+    /// OUTLINETEXTMETRICW：大小写在开头、TEXTMETRICW 原样、EM 方格、按字号缩放、名字放在结构后面、指针那格是偏移
+    #[test]
+    fn outline_metrics_are_laid_out_like_the_documented_structure() {
+        let sized = Sized { ppem: 16, ascent: 15, descent: 3, weight: 400, ..Sized::default() };
+        let mut os2 = vec![0u8; 96];
+        os2[0..2].copy_from_slice(&2u16.to_be_bytes());
+        os2[32] = 2;
+        os2[68..70].copy_from_slice(&1854i16.to_be_bytes());
+        os2[70..72].copy_from_slice(&(-434i16).to_be_bytes());
+        os2[86..88].copy_from_slice(&1062i16.to_be_bytes());
+        let mut head = vec![0u8; 54];
+        head[42..44].copy_from_slice(&1854i16.to_be_bytes());
+        let src = OutlineSource {
+            os2: Some(&os2),
+            head: Some(&head),
+            hhea: None,
+            post: None,
+            names: ["Arial".into(), "Arial".into(), "Regular".into(), "Arial".into()],
+        };
+        let b = outline_text_metrics(&sized, 2048, &src);
+        let at = |i: usize| i32::from_le_bytes(b[i..i + 4].try_into().unwrap());
+        assert_eq!(at(0) as usize, b.len());
+        assert_eq!(b.len(), OUTLINE_METRICS_SIZE + 2 * (6 + 6 + 8 + 6));
+        assert_eq!(&b[4..64], &text_metrics(&sized));
+        assert_eq!(b[65], 2, "PANOSE");
+        assert_eq!(at(96), 2048);
+        assert_eq!((at(100), at(104)), (14, -3), "上下按字号缩放");
+        assert_eq!(at(116), 8, "x 高");
+        assert_eq!(at(124), 14, "外框的上");
+        let family = u64::from_le_bytes(b[200..208].try_into().unwrap()) as usize;
+        assert_eq!(family, OUTLINE_METRICS_SIZE);
+        assert_eq!(&b[family..family + 4], &[b'A', 0, b'r', 0]);
+        let style = u64::from_le_bytes(b[216..224].try_into().unwrap()) as usize;
+        assert_eq!(&b[style..style + 2], &[b'R', 0]);
+    }
+
+    /// GetFontData：要多少、拷一部分、拷剩下的、起点在末尾以后
+    #[test]
+    fn font_data_takes_what_is_left() {
+        let data = [1u8, 2, 3, 4, 5];
+        assert_eq!(font_data(&data, 0, 0), Err(5));
+        assert_eq!(font_data(&data, 2, 0), Err(3));
+        assert_eq!(font_data(&data, 1, 2), Ok(&data[1..3]));
+        assert_eq!(font_data(&data, 3, 10), Ok(&data[3..]));
+        assert_eq!(font_data(&data, 6, 1), Err(GDI_ERROR));
+    }
 
     const SUPPLEMENTAL: &str = "/System/Library/Fonts/Supplemental/";
 

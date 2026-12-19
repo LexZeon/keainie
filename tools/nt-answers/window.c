@@ -385,6 +385,7 @@ static void where(const char *name)
 #include "w_layout.h"
 #include "w_scroll.h"
 #include "w_dblclk.h"
+#include "w_glyph.h"
 
 static DWORD WINAPI watchdog(void *p)
 {
@@ -533,6 +534,7 @@ int main(void)
     probe_layout();
     probe_scroll();
     probe_dblclk();
+    probe_glyph();
     printf("END\tok\n");
     return 0;
 }

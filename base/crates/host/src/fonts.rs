@@ -144,12 +144,29 @@ pub struct Picked {
     pub face: Arc<Face>,
     pub postscript: String,
     pub sized: Sized,
+    /// [`known`] 里第几个
+    index: usize,
+}
+
+impl Picked {
+    /// 字体文件里的一张表（GetFontData）；`None` 是没有这张表
+    pub fn table(&self, tag: &[u8; 4]) -> Option<Vec<u8>> {
+        let k = known().get(self.index)?;
+        table(&File::open(&k.path).ok()?, &k.directory, tag)
+    }
+
+    /// 整个字体文件（GetFontData 的表给 0）
+    pub fn file(&self) -> Option<Vec<u8>> {
+        let k = known().get(self.index)?;
+        let bytes = std::fs::read(&k.path).ok()?;
+        (bytes.len() as u64 <= u64::from(LARGEST_TABLE)).then_some(bytes)
+    }
 }
 
 fn pick(i: usize, lf: &LogFont) -> Option<Picked> {
     let face = face_of(i)?;
     let sized = face.size(lf);
-    Some(Picked { postscript: known().get(i)?.naming.postscript.clone(), face, sized })
+    Some(Picked { postscript: known().get(i)?.naming.postscript.clone(), face, sized, index: i })
 }
 
 /// 程序要的字体在 Mac 上是哪个

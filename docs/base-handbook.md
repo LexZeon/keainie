@@ -81,11 +81,25 @@
     当场擦背景，父窗口先画、子窗口后画（以前子窗口先画好又被父窗口盖掉）。双击照文档：同一个窗口、同一个键、双击时间内、
     挪开不到 SM_CXDOUBLECLK 的一半（4 时 1 个像素算、2 个不算），类带 `CS_DBLCLKS` 的换成双击，第三下又是普通的。
     7zFM 双击「数据」进得去，17 个子文件夹列出来。
-  - **还差**：① 菜单栏不画（ADR 0310 留下的；客户区截图里没有它。两条路：在窗口里画、或者放进 Mac 的菜单栏，看数据定）；
-    ② 地址栏的路径显示成一个黑块（图标、字体：`NtGdiGetDIBitsInternal` 的格式、`NtGdiCreatePatternBrushInternal`、`GetTextCharsetInfo`、
-    `GetCharABCWidthsW`、`GetCharWidthW` 这几个没做）；③ 快捷键 `NtUserTranslateAccelerator`；④ 插入符 `CreateCaret`、`SetCaretPos`、
-    `ShowCaret`、`GetCaretPos`（地址栏、改名框打字要用，双击进文件夹后冒出来的）；⑤ 列表选中的那行字是白的、底没画蓝（看不见名字）；
-    ⑥ 验收脚本 `tools/milestones/M2.sh` 还没写（合成输入走四步：打开、浏览、解到文件夹、新建压缩包）。
+  - **v5-7 做了文字度量一批和验收脚本**。地址栏的路径是一个黑块、解压对话框的输入框没字：借来的 Uniscribe（usp10）把一串拆成一段段，
+    经 `NtGdiGetCharABCWidthsW` 问每个字形多宽，底座以前不认，每段宽 0、全画在同一个位置。借来的 gdi32 按字形号问时第二个数是
+    「几个」（`first=0x41 last=1`，从 first 起连着的号），按字问时才是「最后一个」。做了 `NtGdiGetGlyphIndicesW`、
+    `NtGdiGetCharABCWidthsW`、`NtGdiGetCharWidthW`（INT、FLOAT、按字形号）、`NtGdiGetTextCharsetInfo`、`NtGdiGetFontData`、
+    `NtGdiGetOutlineTextMetricsInternalW`（`base_nt::font::outline_text_metrics` 照文档排 64 位的 232 字节，名字放在后面）。
+    问真 Windows `tools/nt-answers/w_glyph.h` 56 道（两台一样），底座对 40：宽一字不差；浮点宽是整数宽除以 16（11 像素答 0.6875）；
+    0 个字答 GDI_ERROR、倒过来的范围错误码 87、坏 DC 错误码 6；没对的是 ABC 的左右空白（A、C，真 Windows 经 TrueType 微调，
+    底座全给 B，15 道，7zFM 看不出差别，等有程序要再做）和 Uniscribe 跟 GDI 比像素那道（真 Windows 自己的 Uniscribe 就和 GDI 不一样，
+    底座用的是借来的，改不到）。
+  - **验收脚本 `tools/milestones/M2.sh`**：合成输入走四步，答 0 才算过。压缩时 7zFM 另开 7zG.exe：环境变量
+    `KEAINIE_BASE_FAKE_INPUT_CHILD` 给子进程一份自己的脚本（再往下的孙进程没有）；`shot <文件> last` 截最后建的窗口（对话框）。
+    现在前三步过（解 5344 个文件 9.4 秒、压缩 15.4 秒，都含起动和等对话框），第四步菜单栏没过。第一条命令（跑过）：
+    `S=/private/tmp/claude-501/s/818295191470/scratchpad; tools/milestones/M2.sh $S/base-target/x86_64-apple-darwin/release/keainie-base $S/rt-0013/lib/wine/x86_64-windows/ntdll.dll $S/b7z $S/m2/shots`
+  - **还差（M2 验收只差 ①）**：① 菜单栏不画、点了没反应（ADR 0310 留下的）。题已经出好：`tools/nt-answers/w_menubar.h`
+    （在 answers-layout 分支上，主仓库的 window.c 还没接；问菜单栏的位置、每项的矩形、点中测试、画没画字，再用 SendInput 点 File
+    按 Esc、点 Open、点直接是命令的 Help、点变灰的、Alt+F 回车、单按 Alt、点两下、挪到 Edit，记 WM_INITMENU、WM_INITMENUPOPUP、
+    WM_MENUSELECT、WM_ENTERMENULOOP、WM_COMMAND 这些的次序）。两条路：在窗口里画（和真 Windows 一样，客户区已经让出了 SM_CYMENU）、
+    或者放进 Mac 的菜单栏，看答案定。② 快捷键 `NtUserTranslateAccelerator`；③ 插入符 `CreateCaret`、`SetCaretPos`、`ShowCaret`、
+    `GetCaretPos`；④ 列表选中的那行字是白的、底没画蓝。②③④ 不挡验收，挡日常用。
   - 量性能要带 `KEAINIE_BASE_SHOW_ON=1`（开在副屏上、有垂直同步，三遍差不到 0.3%）；不带时帧率不封顶，同一版三遍能差 30%。
     比两版要背靠背交替量，两次量不能同时跑（`game-cost.sh` 的临时文件夹会互相删）。
   - 盘：cargo 新的构建目录（`<目标目录>/…/build/base-host/<散列>`）每编一次多一份几十 MB，10 小时攒了 105 份、十几 G，盘满时整卷
@@ -187,6 +201,7 @@ Codex 交过的成品在桌面的沟通桥里（不进仓库），只当线索�
 ### 轮次账（每轮一行；类型：探路、定型、主线、插队）
 | 轮 | 日期 | 里程碑 | 类型 | 做了什么 | 结果、离验收还差什么 |
 |---|---|---|---|---|---|
+| v5-7 | 2026-12-19 | M2 | 定型 | 文字度量一批：`GetGlyphIndicesW`、`GetCharABCWidthsW`/`I`、`GetCharWidthW`/`I`/`Float`、`GetTextCharsetInfo`、`GetFontData`、`GetOutlineTextMetricsW`；查出地址栏黑块是按字形号问宽时第二个数是「几个」；问真 Windows 56 道；验收脚本 `tools/milestones/M2.sh`，合成输入给子进程（`KEAINIE_BASE_FAKE_INPUT_CHILD`）、截最后建的窗口；出菜单栏题 | 7zFM 地址栏、输入框有字；M2 验收前三步过（解 5344 个文件和原生一样、新建的包原生 7zz 校验过），只差菜单栏；窗口题 1050 / 1175 → 1090 / 1231，新错 0，别的不变；每帧指令 18.27 → 18.33 百万条（+0.3%，在误差里，改动不在游戏的路上） |
 | v5-6 | 2026-12-19 | M2 | 定型 | 滚动条和双击：`SetScrollInfo`、`ShowScrollBar`、`GetScrollInfo`（用得着自己显示、用不着自己藏，DefWindowProc 画滚动条、认点在滚动条上）；看得见的子窗口变了父窗口重画、当场擦背景，父窗口先画；双击照文档（同窗口、同键、双击时间内、挪开不到 SM_CXDOUBLECLK 的一半、类带 `CS_DBLCLKS`，第三下是普通的）；问真 Windows 滚动条 32 道、双击 21 道；窗口题看门狗 20 秒放到 45 秒 | 7zFM 双击进得去文件夹、列表有滚动条；窗口题 999 / 1122 → 1050 / 1175，别的不变、新错 0（整卷两道 `eof_section_*` 盘快满时错、腾出空间重跑照旧对）；同样条件背靠背量每帧指令 18.29 → 18.32 百万条，在误差里。M2 还差菜单栏、地址栏的路径、快捷键、插入符、列表选中行、验收脚本 |
 | v5-5 | 2026-12-19 | M2 | 定型 | 摆窗口一批：`MoveWindow`、`BeginDeferWindowPos`/`DeferWindowPos`/`EndDeferWindowPos`（一批分两段：先挨个 CHANGING、NCCALCSIZE，一次 WM_CHILDACTIVATE，再挨个 CHANGED；父窗口不一样的整批不摆）、`SetParent`；父窗口挪了子孙跟着走；看得见连父窗口算；`hInstance` 给 NULL 也找得到类；问真 Windows 28 道；合成输入加 `shot` 截整幅画面 | 7zFM 的子窗口摆对了；窗口题 973 / 1094 → 999 / 1122，别的不变、新错 0；M2 还差滚动条、菜单栏、地址栏图标、快捷键、验收脚本 |
 | v5-4 | 2026-12-19 | — | 主线 | 查 v5-2 记的「`keainie run` 中文参数变 `_`」：是误判（盘符写错、7-Zip 管道输出的代码页）；查出真问题：Mac 路径参数 7-Zip 找不到。`winpath::mac_path_argument` 启动前换成 Windows 路径、按需配盘符，过 `share::shareable` 那道关；先写测试，弄坏三处抓到两处，抓不到的那道检查是多余的，删了 | 默认运行时里 7-Zip、Python 拿 Mac 路径（含中文文件夹）都对；下一轮开始 M2 |

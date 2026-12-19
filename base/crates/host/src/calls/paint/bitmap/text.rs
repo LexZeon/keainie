@@ -26,7 +26,7 @@ const MOST_CHARACTERS: usize = 1 << 20;
 
 impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// DC 选着的字体在 Mac 上是哪个
-    fn font_of(&self, dc: &Dc) -> Option<Arc<Chosen>> {
+    pub(super) fn font_of(&self, dc: &Dc) -> Option<Arc<Chosen>> {
         match self.object_of(dc.font)?.0 {
             GdiObject::Font(lf) => crate::fonts::choose(&lf),
             _ => None,
@@ -44,7 +44,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     /// 程序内存里的 `count` 个 WCHAR；读不了、太长答 None
-    fn units(&self, at: u64, count: usize) -> Option<Vec<u16>> {
+    pub(super) fn units(&self, at: u64, count: usize) -> Option<Vec<u16>> {
         if count > MOST_CHARACTERS {
             return None;
         }
@@ -56,7 +56,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     /// 每个字多宽：字体给的加上 SetTextCharacterExtra 的
-    fn widths(&self, dc: &Dc, laid: &[(usize, u16, i32)]) -> Vec<i32> {
+    pub(super) fn widths(&self, dc: &Dc, laid: &[(usize, u16, i32)]) -> Vec<i32> {
         let extra = self.attr_long(dc, CHAR_EXTRA);
         laid.iter().map(|l| l.2 + if l.2 != 0 { extra } else { 0 }).collect()
     }
