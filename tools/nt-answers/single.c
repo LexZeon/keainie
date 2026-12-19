@@ -30,6 +30,8 @@ static NTS (NTAPI *pNtQuerySection)(HANDLE, int, void *, SIZE_T, SIZE_T *);
 static NTS (NTAPI *pNtOpenDirectoryObject)(HANDLE *, ULONG, OATTR *);
 static NTS (NTAPI *pNtOpenSection)(HANDLE *, ULONG, OATTR *);
 static NTS (NTAPI *pNtQueryInformationProcess)(HANDLE, int, void *, ULONG, ULONG *);
+static NTS (NTAPI *pNtOpenProcess)(HANDLE *, ULONG, OATTR *, void *);
+static NTS (NTAPI *pNtReadVirtualMemory)(HANDLE, const void *, void *, SIZE_T, SIZE_T *);
 static NTS (NTAPI *pNtQuerySystemInformation)(int, void *, ULONG, ULONG *);
 static NTS (NTAPI *pNtQuerySystemTime)(LARGE_INTEGER *);
 static NTS (NTAPI *pNtQueryPerformanceCounter)(LARGE_INTEGER *, LARGE_INTEGER *);
@@ -121,6 +123,7 @@ static void system_facts(ULONG_PTR *facts) { host->system_facts(facts); }
 static LONGLONG file_time(void) { return host->file_time(); }
 static void wait_ms(ULONG ms) { host->wait_ms(ms); }
 #include "q_info.h"
+#include "q_process.h" /* 列进程跟着 info_system 答 */
 /* 同上，用到时才取 */
 static void info_process(void)
 {
@@ -129,6 +132,8 @@ static void info_process(void)
 static void info_system(void)
 {
     if ((pNtQuerySystemInformation = host->ntdll("NtQuerySystemInformation"))) q_system_info();
+    pNtReadVirtualMemory = host->ntdll("NtReadVirtualMemory");
+    if (pNtQuerySystemInformation && pNtReadVirtualMemory && (pNtQueryInformationProcess = host->ntdll("NtQueryInformationProcess"))) q_process_list();
 }
 static void info_time(void)
 {
@@ -248,6 +253,12 @@ static void open_info(void)
     pNtQueryVolumeInformationFile = host->ntdll("NtQueryVolumeInformationFile");
     if ((pNtOpenFile = host->ntdll("NtOpenFile")) && pNtQueryAttributesFile && pNtQueryVolumeInformationFile) q_open();
 }
+static void process_info(void)
+{
+    pNtQueryInformationProcess = host->ntdll("NtQueryInformationProcess");
+    pNtReadVirtualMemory = host->ntdll("NtReadVirtualMemory");
+    if ((pNtOpenProcess = host->ntdll("NtOpenProcess")) && pNtQueryInformationProcess && pNtReadVirtualMemory) q_process();
+}
 #include "start.h"
 
 static int prepare(const struct host *h)
@@ -304,7 +315,8 @@ __declspec(dllexport) int WINAPI run(const struct host *h, const char *call)
                                                                       { "NtDelayExecution", delay_info },
                                                                       { "NtQueryObject", object_query_info },
                                                                       { "NtSetInformationObject", object_set_info },
-                                                                      { "NtOpenSymbolicLinkObject", link_info } };
+                                                                      { "NtOpenSymbolicLinkObject", link_info },
+                                                                      { "NtOpenProcess", process_info } }; /* 读进程的内存一起答 */
     unsigned i; const char *a, *b;
 
     if (!prepare(h)) return 1;

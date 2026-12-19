@@ -55,6 +55,8 @@ static NTS (NTAPI *pNtEnumerateKey)(HANDLE, ULONG, int, void *, ULONG, ULONG *);
 static NTS (NTAPI *pNtEnumerateValueKey)(HANDLE, ULONG, int, void *, ULONG, ULONG *);
 static NTS (NTAPI *pNtQueryKey)(HANDLE, int, void *, ULONG, ULONG *);
 static NTS (NTAPI *pNtQueryInformationProcess)(HANDLE, int, void *, ULONG, ULONG *);
+static NTS (NTAPI *pNtOpenProcess)(HANDLE *, ULONG, OATTR *, void *);
+static NTS (NTAPI *pNtReadVirtualMemory)(HANDLE, const void *, void *, SIZE_T, SIZE_T *);
 static NTS (NTAPI *pNtQueryInformationToken)(HANDLE, int, void *, ULONG, ULONG *);
 static NTS (NTAPI *pNtOpenProcessToken)(HANDLE, ACCESS_MASK, HANDLE *);
 static NTS (NTAPI *pNtOpenProcessTokenEx)(HANDLE, ACCESS_MASK, ULONG, HANDLE *);
@@ -720,6 +722,8 @@ static ULONG thread_exit_code(HANDLE thread) { DWORD code = 0; WaitForSingleObje
 #include "q_link.h"
 static void q_thread(void) { q_thread_info(); }
 #include "q_exception.h"
+#include "q_process.h"
+#include "q_iocp.h"
 
 /* answers.exe machine：这台机器是什么样的（不算答案，ADR 0153）。栈用完那道题在 Server 2025 的某些机器上把整个程序弄崩，
  * 对比崩的和不崩的差在哪：处理器（CPUID 指令的品牌字符串，Intel、AMD 的公开手册）；系统开着哪些扩展寄存器
@@ -823,7 +827,7 @@ int main(void)
     GET(NtClose); GET(NtAllocateVirtualMemory); GET(NtFreeVirtualMemory); GET(NtProtectVirtualMemory); GET(NtQueryVirtualMemory);
     GET(NtCreateSection); GET(NtMapViewOfSection); GET(NtUnmapViewOfSection); GET(NtCreateFile); GET(NtOpenFile); GET(NtWriteFile);
     GET(NtQueryAttributesFile); GET(NtQueryVolumeInformationFile); GET(NtCreateKey); GET(NtOpenKey); GET(NtSetValueKey); GET(NtQueryValueKey);
-    GET(NtDeleteKey); GET(NtEnumerateKey); GET(NtEnumerateValueKey); GET(NtQueryKey); GET(NtQueryInformationProcess); GET(NtQueryInformationToken); GET(NtOpenProcessToken); GET(NtOpenProcessTokenEx); GET(NtQuerySystemInformation); GET(NtQuerySystemTime); GET(NtQueryPerformanceCounter);
+    GET(NtDeleteKey); GET(NtEnumerateKey); GET(NtEnumerateValueKey); GET(NtQueryKey); GET(NtQueryInformationProcess); GET(NtQueryInformationToken); GET(NtOpenProcessToken); GET(NtOpenProcessTokenEx); GET(NtQuerySystemInformation); GET(NtOpenProcess); GET(NtReadVirtualMemory); GET(NtQuerySystemTime); GET(NtQueryPerformanceCounter);
     GET(NtQuerySection); GET(NtOpenDirectoryObject); GET(NtOpenSection); GET(NtCreateEvent); GET(NtDuplicateObject); GET(NtReadFile); GET(NtCreateNamedPipeFile); GET(NtQueryInformationFile); GET(NtWaitForSingleObject); GET(NtWaitForMultipleObjects); GET(NtDelayExecution); GET(NtQueryObject); GET(NtSetInformationObject); GET(NtOpenSymbolicLinkObject); GET(NtQuerySymbolicLinkObject); GET(NtSetInformationFile); GET(NtOpenKeyEx); GET(NtQueryInformationThread);
     GET(NtTerminateProcess); GET(NtFsControlFile); GET(NtQueryDirectoryFile);
     GET(NtCreateMutant); GET(NtReleaseMutant); GET(NtQueryMutant); GET(NtCreateSemaphore); GET(NtReleaseSemaphore); GET(NtQuerySemaphore); GET(NtSetEvent); GET(NtResetEvent); GET(NtClearEvent);
@@ -852,7 +856,7 @@ int main(void)
     if (dll) { missing = single(dll); delete_images(); DeleteFileW(test_file()); RemoveDirectoryW(dir); return missing; }
     /* 只问一组（本机先试、对底座单问）：开子进程、列文件夹、同时等几个、信号量和互斥体、全局原子、真程序要的文件信息、锁文件、改文件尾、映射文件共享、别的进程结束以后、共享方式 */
     if (only) {
-        int known = !wcscmp(only, L"CreateProcess") || !wcscmp(only, L"NtQueryDirectoryFile") || !wcscmp(only, L"NtWaitForMultipleObjects") || !wcscmp(only, L"Sync") || !wcscmp(only, L"Atom") || !wcscmp(only, L"FileInfo") || !wcscmp(only, L"Lock") || !wcscmp(only, L"Eof") || !wcscmp(only, L"Shm") || !wcscmp(only, L"Xproc") || !wcscmp(only, L"Share") || !wcscmp(only, L"Flush") || !wcscmp(only, L"Capacity") || !wcscmp(only, L"Dispose") || !wcscmp(only, L"Named") || !wcscmp(only, L"Timer") || !wcscmp(only, L"Alert") || !wcscmp(only, L"Stat");
+        int known = !wcscmp(only, L"CreateProcess") || !wcscmp(only, L"NtQueryDirectoryFile") || !wcscmp(only, L"NtWaitForMultipleObjects") || !wcscmp(only, L"Sync") || !wcscmp(only, L"Atom") || !wcscmp(only, L"FileInfo") || !wcscmp(only, L"Lock") || !wcscmp(only, L"Eof") || !wcscmp(only, L"Shm") || !wcscmp(only, L"Xproc") || !wcscmp(only, L"Share") || !wcscmp(only, L"Flush") || !wcscmp(only, L"Capacity") || !wcscmp(only, L"Dispose") || !wcscmp(only, L"Named") || !wcscmp(only, L"Timer") || !wcscmp(only, L"Alert") || !wcscmp(only, L"Stat") || !wcscmp(only, L"Process") || !wcscmp(only, L"IoCompletion");
         if (!wcscmp(only, L"CreateProcess")) { q_spawn(); q_env(); }
         if (!wcscmp(only, L"NtQueryDirectoryFile")) { q_listdir(); DeleteFileW(test_file()); }
         if (!wcscmp(only, L"NtWaitForMultipleObjects")) q_waitmany();
@@ -866,6 +870,8 @@ int main(void)
         if (!wcscmp(only, L"Named")) q_named();
         if (!wcscmp(only, L"Timer")) q_timer();
         if (!wcscmp(only, L"Alert")) q_alert();
+        if (!wcscmp(only, L"Process")) { q_process(); q_process_list(); }
+        if (!wcscmp(only, L"IoCompletion")) q_iocp();
         if (!wcscmp(only, L"Stat")) q_stat();
         if (!wcscmp(only, L"Share")) q_share();
         if (!wcscmp(only, L"Flush")) q_flush();
@@ -888,6 +894,9 @@ int main(void)
     q_flush();
     q_capacity();
     q_dispose();
+    q_process();
+    q_process_list();
+    q_iocp();
     q_basic();
     q_dispose2();
     q_hardlink();

@@ -2107,6 +2107,57 @@ NtSetInformationFile/dispose_ex_zero	00000000 io=00000000 info=0 held=00000000 a
 NtSetInformationFile/dispose_ex_posix	00000000 io=00000000 info=0 held=C0000056 again=C0000056 mid=C0000034 gone=C0000034
 NtSetInformationFile/dispose_ex_ignore_readonly	00000000 io=00000000 info=0 held=C0000056 again=C0000056 mid=- gone=C0000034
 NtSetInformationFile/dispose_ex_short	C0000004 io=A5A5A5A5 info=a5a5 held=00000000 again=00000000 mid=- gone=00000000
+NtOpenProcess/self_limited	00000000 same_pid=1
+NtOpenProcess/self_query_vm_read	00000000 same_pid=1
+NtOpenProcess/self_maximum_allowed	00000000 same_pid=1
+NtOpenProcess/self_no_access	C0000022
+NtOpenProcess/self_synchronize_then_query	00000000 query=C0000022
+NtOpenProcess/no_such_pid	C000000B
+NtOpenProcess/pid_zero	C000000B
+NtOpenProcess/self_wrong_thread	C000000B
+NtOpenProcess/no_cid_no_name	C0000030
+NtOpenProcess/cid_and_name	C0000030
+NtReadVirtualMemory/self_pseudo	00000000 done=10 same=1
+NtReadVirtualMemory/self_opened	00000000 done=10 same=1
+NtReadVirtualMemory/no_vm_read	C0000022 done=0
+NtReadVirtualMemory/null_done	00000000
+NtReadVirtualMemory/zero_bytes	00000000 done=0
+NtReadVirtualMemory/unmapped	8000000D done=0
+NtReadVirtualMemory/partial	8000000D done=0 first_copied=0
+NtReadVirtualMemory/reserved_only	8000000D done=0
+NtQuerySystemInformation/process_short	C0000004 need_bigger=1
+NtQuerySystemInformation/process_null	C0000004 need_bigger=1
+NtQuerySystemInformation/process_list	00000000 ret_in_buffer=1
+NtQuerySystemInformation/process_walk	aligned8=1 names_inside=1 own_entries=1 last_end_within_ret=1
+NtQuerySystemInformation/process_first	pid_zero=1 name_empty=1 threads_ge1=1
+NtQuerySystemInformation/process_own	threads_ge1=1 name_is_image_file=1 name_terminated=1 threads_follow=1 name_after_threads=1
+IoCompletion/create	made=1 error=0
+IoCompletion/create_with_existing	made=0 error=87
+IoCompletion/empty_now	ok=0 error=258 bytes=dead key=beef ov=n
+IoCompletion/empty_wait	ok=0 error=258 bytes=dead key=beef ov=n
+IoCompletion/wait_on_port_empty	102
+IoCompletion/post	ok=1
+IoCompletion/wait_on_port_full	0
+IoCompletion/take_first	ok=1 error=0 bytes=a key=1 ov=0
+IoCompletion/take_second	ok=1 error=0 bytes=14 key=2 ov=1
+IoCompletion/take_null_ov	ok=1 error=0 bytes=0 key=3 ov=n
+IoCompletion/take_after_all	ok=0 error=258 bytes=dead key=beef ov=n
+IoCompletion/ex_two	ok=1 removed=2 first=8,7,2 second=a,9,3
+IoCompletion/ex_empty	ok=0 error=258 removed=0
+IoCompletion/ex_one_of_two	ok=1 removed=1 key=1
+IoCompletion/ex_left_one	ok=1 error=0 bytes=2 key=2 ov=n
+IoCompletion/associate_file	same_port=1 error=0
+IoCompletion/associate_twice	made=0 error=87
+IoCompletion/file_write	ok=1 error=0
+IoCompletion/file_write_packet	ok=1 error=0 bytes=7 key=77 ov=0
+IoCompletion/file_read_eof	ok=0 error=997
+IoCompletion/file_read_eof_packet	ok=0 error=38 bytes=0 key=77 ov=1
+IoCompletion/skip_write	ok=1 error=0
+IoCompletion/skip_write_packet	ok=0 error=258 bytes=dead key=beef ov=n
+IoCompletion/pipe_read	ok=0 error=997
+IoCompletion/pipe_read_nothing_yet	ok=0 error=258 bytes=dead key=beef ov=n
+IoCompletion/pipe_read_packet	ok=1 error=0 bytes=3 key=99 ov=3
+IoCompletion/pipe_read_result	ok=1 done=3 text=abc
 NtSetInformationFile/basic_zero	before=20 seed=f set=00000000 io=00000000 info=0 now=20 same=f mark=0 minus=0 closed=20 same=f mark=0 minus=0
 NtSetInformationFile/basic_creation	before=20 seed=f set=00000000 io=00000000 info=0 now=20 same=6 mark=1 minus=0 closed=20 same=6 mark=1 minus=0
 NtSetInformationFile/basic_access	before=20 seed=f set=00000000 io=00000000 info=0 now=20 same=5 mark=2 minus=0 closed=20 same=5 mark=2 minus=0

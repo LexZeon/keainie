@@ -340,6 +340,28 @@
     出进程那一组题（新文件 `q_process.h`）：NtOpenProcess 打开自己（各种权限）、打开不存在的进程号、第 5 类列进程（给少了答什么、要多少，
     自己在不在里面、进程号和名字、每条怎么接下一条、线程跟在后面多大一格），EnumProcessModules 第一个是不是 exe；只问关系，不打会变的数
     （进程个数、别的进程的名字）。出题前先 `answers.sh build-single` 本机编一遍。
+  - **v5-21（M6）做完了**：出题 `q_process.h`（打开进程、读进程的内存；列进程那几道在单题里跟 NtQuerySystemInformation 一起答）问真 Windows 24 道，
+    两台、32 位 64 位一样：NtOpenProcess 打开自己（各种权限、MAXIMUM_ALLOWED）成功，什么权限都不要答 C0000022，进程号不存在和 0 答 C000000B，
+    线程号不是这个进程的也答 C000000B，CLIENT_ID 和名字两样都不给、两样都给答 C0000030；只要 SYNCHRONIZE 的句柄查进程答 C0000022。
+    NtReadVirtualMemory 有一点读不了就答 8000000D、**一个字节也不给**（Wine 会给读得到的那部分）、读了多少写 0，权限不够的也写 0；读 0 个成功。
+    第 5 类给少了答 C0000004、写要多大；头一条是空闲进程（进程号 0、没有名字）；每条 8 的倍数对齐，线程一格一格跟在 0x100 字节后面（每格 0x50，
+    ClientId 在第 0x28 字节，这个大小来自 Wine 的头文件、由真 Windows 验过），名字（带结尾的 0）在线程后面。第一版问「每个线程多大」
+    （名字的位置减去固定部分除以线程数），真 Windows 每次答得不一样（0x76、0xac、0x108），说明名字不是紧挨着线程，改成照每格的 ClientId 核对。
+    底座：`base_nt::process` 的 open_target、open_access、process_list（先写测试 2 个），calls.rs 接上 NtOpenProcess（现在只打得开自己）、
+    NtReadVirtualMemory（只读自己；按底座记的 Windows 页判断能不能读，`Space::windows_readable`，arm64 上一个 Mac 页有 4 个 Windows 页，
+    Mac 那边整页能读，先写测试）、第 5 类（空闲进程、System、自己）。故意弄坏五处都抓到。底座的题目测试（questions）没有真的 PEB，
+    列进程的题改成经 NtReadVirtualMemory 读 PEB，不会读到坏地址；`process_own` 在那里跳过。
+    同时出了 IO 完成端口那一组（`q_iocp.h`，27 道，只在整卷问，kernel32 的公开函数）收进标准答案：先进先出、空的等 0 毫秒答 258、端口本身
+    有包时有信号、关联两次答 87、关联了的文件**同步写完也来包**、读到文件尾异步答 997 再来一个错误码 38 的包、设了成功不要包就不来、
+    管道先挂读（997）另一头写了才来包。底座这组现在都错（端口建不出来）。
+    整轮（`r-v21b`，比 `r-v19`）：整卷 2392 / 2449 到 2416 / 2473（新对 24、新错 0；分母多的是 IO 完成端口 27 道和进程 24 道，进程那 24 道全对），
+    按调用 78 / 90 到 80 / 92，窗口 1168 / 1314 和别的都不变，每帧指令 18.35 百万条（3 遍 18.31～18.38，上一轮 18.28～18.37，来回的范围里）。
+    osu! 在底座上过了 Velopack，下一个挡的是 NtCreateIoCompletion（.NET 线程池建 IO 完成端口，建不了就「Failed to create an IO completion port」退出）。
+  - **下一轮（v5-22，M6）第一条命令**（跑过）：
+    `S=/private/tmp/claude-501/s/818295191470/scratchpad; cd $S/v20/osu/lib/app && KEAINIE_BASE_HEADLESS=1 KEAINIE_BASE_ONE_DISPLAY=1 timeout 120 $S/base-target/x86_64-apple-darwin/release/keainie-base --ntdll-start $S/rt-m6/lib/wine/x86_64-windows/ntdll.dll "$S/v20/osu/lib/app/osu!.exe" 2>&1 | grep -v "^   at " | head -30`
+    做 IO 完成端口：端口对象（NtCreateIoCompletion、NtSetIoCompletion、NtRemoveIoCompletion、NtRemoveIoCompletionEx，参数照 Wine 的 winternl.h
+    当线索）、能等、文件关联（NtSetInformationFile 的 FileCompletionInformation、FileIoCompletionNotificationInformation）。
+    底座的读写现在都当场做完；管道先挂读要真的挂着（另起线程读完再写 IO_STATUS_BLOCK、触发事件、放包），这是这一组最大的一块。
 - 和真 Windows 写法不一样、明知的一处（v5-2）：文件句柄的对象名（`NtQueryObject` 第 1 类）底座答 `\??\Z:\…`，真 Windows 答
   `\Device\HarddiskVolumeN\…`。借来的 kernelbase（Wine）的 `GetFinalPathNameByHandleW` 只认前一种，程序最常用的是它，它答的 `\\?\Z:\…`
   和真 Windows 一样（控制台题 `final_path_*`）；直接问 `NtQueryObject` 的程序会看到不一样的写法，等有软件撞上再说。
@@ -442,6 +464,7 @@ Codex 交过的成品在桌面的沟通桥里（不进仓库），只当线索�
 ### 轮次账（每轮一行；类型：探路、定型、主线、插队）
 | 轮 | 日期 | 里程碑 | 类型 | 做了什么 | 结果、离验收还差什么 |
 |---|---|---|---|---|---|
+| v5-21 | 2026-12-19 | M6 | 底座 | 进程那一组（q_process.h，24 道）问真 Windows、做：打开自己的进程、读自己的内存（读不全一个字节也不给，按 Windows 的页判断）、列进程（第 5 类）；IO 完成端口那一组（q_iocp.h，27 道）先收进标准答案 | 整卷 2416 / 2473（新对 24、新错 0），按调用 80 / 92，别的不变。osu! 过了 Velopack，挡在 IO 完成端口；离验收还远（窗口还没开出来） |
 | v5-20 | 2026-12-19 | M6 | 探路 | 定 M6：osu!lazer（.NET 8、SDL3、D3D11，开源、不要登录、没有反作弊、有 Mac 原生版作参照），官方包摘要对上。默认运行时开出设置向导（2 档）；底座上 .NET 运行时起来、跑进 Main，卡在 Velopack 找自己的路径（打开自己的进程没做、列进程答参数错），记下同一次撞上的 10 种没做的调用 | 离验收：进程那一组（打开进程、列进程、列模块）出题问真 Windows、做；之后看下一个挡的。目标清单加 osu! 一行 |
 | v5-19 | 2026-12-19 | — | 底座 | Wine 补丁 0005：kernelbase 格式化数字时一个字都没写出来就写 `0`（真 Windows 的答案 `w_numfmt.h`，两台一样），运行时副本 `rt-m6`；查清新编的 kernelbase 和原来的只差编进去的源码路径 | 窗口 1166 到 1168 / 1314（新对 2、新错 0），别的都不变，每帧指令 18.30 百万条。Everything 空文件显示「0 KB」。M6 还没定，下一轮定 |
 | v5-18 | 2026-12-19 | — | 主线 | 默认运行时第一次量 VLC 3.0.24、Firefox 162.0.1、GIMP 3.2.8、LibreOffice 26.8.3（官方版，摘要对上）：VLC、GIMP、LibreOffice 3 档，Firefox 2 档（要接受使用条款，等用户）。GIMP 界面全是方块：它的 fontconfig 扫 `C:\windows\Fonts`，Wine 只把 Mac 字体登记在注册表里。`fonts.rs` 建环境、注册表变了以后的启动时把 CoreText 给的 260 个字体链进去（一遍约 20 毫秒，先写测试 4 个，弄坏五处都抓到），GIMP 界面字、中文、表情都对。GIMP 每次 107 秒是没正常退出过（不写 gimprc 就重查 131 个插件），正常退出后 12.4 秒 | 目标清单默认运行时 16 到 27 / 130（还剩 79.2%）。不挡里程碑（M5 已做完）。还差：kernelbase 数字格式补丁挪到 v5-19；定 M6 |

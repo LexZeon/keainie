@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
-//! 结束程序：`NtTerminateProcess`。
+//! 结束程序：`NtTerminateProcess`；打开进程 `NtOpenProcess`、列进程（`NtQuerySystemInformation` 第 5 类），v5-21。
 
 use crate::handles::{Handle, Handles, Opened, CURRENT_PROCESS, CURRENT_THREAD};
 use crate::{Host, Object, Status};
@@ -9,6 +9,7 @@ use std::sync::{Mutex, PoisonError};
 pub const PROCESS_TERMINATE: u32 = 0x1;
 
 pub const PROCESS_VM_OPERATION: u32 = 0x8;
+pub const PROCESS_VM_READ: u32 = 0x10;
 pub const PROCESS_DUP_HANDLE: u32 = 0x40;
 pub const PROCESS_QUERY_INFORMATION: u32 = 0x400;
 pub const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
@@ -135,6 +136,90 @@ pub fn which<H: Host>(
     }
 }
 
+/// `NtOpenProcess` 打开哪个进程（文档「NtOpenProcess」：CLIENT_ID 和 OBJECT_ATTRIBUTES 里的名字二选一）。真 Windows（`q_process.h`）：
+/// - 两样都不给、两样都给都答 C0000030（`no_cid_no_name`、`cid_and_name`）；只给名字的还没做；
+/// - 进程号不存在、是 0（空闲进程，打不开）答 C000000B（`no_such_pid`、`pid_zero`）；
+/// - 进程号对、线程号不是这个进程的线程也答 C000000B（`self_wrong_thread`），线程号是 0 不看；
+/// - 现在只打得开这个进程自己；`thread_here` 问这个线程号是不是这个进程的。
+pub fn open_target(
+    client: Option<(u64, u64)>,
+    named: bool,
+    this: u32,
+    thread_here: impl Fn(u64) -> bool,
+) -> Result<(), Status> {
+    match (client, named) {
+        (None, false) | (Some(_), true) => Err(Status::INVALID_PARAMETER_MIX),
+        (None, true) => Err(Status::NOT_IMPLEMENTED),
+        (Some((process, _)), false) if process != u64::from(this) => Err(Status::INVALID_CID),
+        (Some((_, thread)), false) if thread != 0 && !thread_here(thread) => Err(Status::INVALID_CID),
+        _ => Ok(()),
+    }
+}
+
+/// 打开进程给的权限：什么都不要答 C0000022（`self_no_access`），MAXIMUM_ALLOWED 给全部权限（`self_maximum_allowed`）。
+pub fn open_access(access: u32) -> Result<u32, Status> {
+    const MAXIMUM_ALLOWED: u32 = 0x0200_0000;
+    match access {
+        0 => Err(Status::ACCESS_DENIED),
+        a if a & MAXIMUM_ALLOWED != 0 => Ok(crate::duplicate::PROCESS_ALL_ACCESS),
+        a => Ok(a),
+    }
+}
+
+/// 列进程时的一个进程。
+pub struct Listed {
+    pub id: u32,
+    /// 文件名（不带文件夹），UTF-16；空闲进程是空的
+    pub name: Vec<u16>,
+    /// 它的线程号
+    pub threads: Vec<u64>,
+}
+
+/// 文档「NtQuerySystemInformation」：SystemProcessInformation 是 5。
+pub const SYSTEM_PROCESS_INFORMATION: u32 = 5;
+/// 文档里 SYSTEM_PROCESS_INFORMATION 的大小（64 位）
+const ENTRY: usize = 0x100;
+/// 跟在后面的每个线程（文档没写，Wine 的头文件当线索：0x50 字节，ClientId 在第 0x28 字节；真 Windows 的 `process_own threads_follow=1`）
+const THREAD: usize = 0x50;
+
+/// 第 5 类的答案，放在程序的 `at` 那里（名字的指针要指进去）。一条进程：固定的 0x100 字节，后面是线程一格一格，再后面是名字（带结尾的 0），
+/// 每条从 8 的倍数开始（`process_walk aligned8=1`），最后一条的 NextEntryOffset 是 0。头一条是空闲进程（`process_first`：进程号 0、没有名字）。
+pub fn process_list(at: u64, processes: &[Listed]) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut last = 0;
+    for p in processes {
+        let start = out.len();
+        last = start;
+        let name_at = start + ENTRY + THREAD * p.threads.len();
+        let name_bytes = if p.name.is_empty() { 0 } else { 2 * p.name.len() + 2 };
+        let size = (name_at + name_bytes).next_multiple_of(8) - start;
+        out.resize(start + size, 0);
+        let entry = &mut out[start..];
+        entry[0..4].copy_from_slice(&(size as u32).to_le_bytes());
+        entry[4..8].copy_from_slice(&(p.threads.len() as u32).to_le_bytes());
+        if !p.name.is_empty() {
+            let length = (2 * p.name.len()) as u16;
+            entry[0x38..0x3a].copy_from_slice(&length.to_le_bytes());
+            entry[0x3a..0x3c].copy_from_slice(&(length + 2).to_le_bytes());
+            entry[0x40..0x48].copy_from_slice(&(at + name_at as u64).to_le_bytes());
+            for (i, c) in p.name.iter().enumerate() {
+                let o = name_at - start + 2 * i;
+                entry[o..o + 2].copy_from_slice(&c.to_le_bytes());
+            }
+        }
+        entry[0x50..0x58].copy_from_slice(&u64::from(p.id).to_le_bytes());
+        for (i, &thread) in p.threads.iter().enumerate() {
+            let o = ENTRY + THREAD * i + 0x28;
+            entry[o..o + 8].copy_from_slice(&u64::from(p.id).to_le_bytes());
+            entry[o + 8..o + 16].copy_from_slice(&thread.to_le_bytes());
+        }
+    }
+    if !out.is_empty() {
+        out[last..last + 4].copy_from_slice(&0u32.to_le_bytes());
+    }
+    out
+}
+
 /// Windows 的退出码有 32 位，Mac 的只有 8 位。截短以后不能把失败变成成功：低 8 位正好是 0 的（比如 0xC0001200）算 1。
 pub fn mac_exit_code(code: u32) -> u8 {
     match code as u8 {
@@ -153,6 +238,55 @@ mod tests {
         }
         assert_eq!(super::id_from_mac(500), 2000);
         assert_eq!(super::this_id(), std::process::id() * 4);
+    }
+
+    use crate::Status;
+
+    // 真 Windows 的 NtOpenProcess/*（q_process.h）
+    #[test]
+    fn opening_a_process_like_windows() {
+        let here = |t: u64| t == 12;
+        assert_eq!(super::open_target(Some((400, 0)), false, 400, here), Ok(()));
+        assert_eq!(super::open_target(Some((400, 12)), false, 400, here), Ok(()));
+        assert_eq!(super::open_target(Some((400, 0x7fff_fff0)), false, 400, here), Err(Status::INVALID_CID));
+        assert_eq!(super::open_target(Some((0x7fff_fff0, 0)), false, 400, here), Err(Status::INVALID_CID));
+        assert_eq!(super::open_target(Some((0, 0)), false, 400, here), Err(Status::INVALID_CID));
+        assert_eq!(super::open_target(None, false, 400, here), Err(Status::INVALID_PARAMETER_MIX));
+        assert_eq!(super::open_target(Some((400, 0)), true, 400, here), Err(Status::INVALID_PARAMETER_MIX));
+        assert_eq!(super::open_access(0), Err(Status::ACCESS_DENIED));
+        assert_eq!(super::open_access(0x0200_0000), Ok(crate::duplicate::PROCESS_ALL_ACCESS));
+        assert_eq!(super::open_access(0x1000), Ok(0x1000));
+    }
+
+    // 真 Windows 的 NtQuerySystemInformation/process_*：一条接一条、8 的倍数、名字在线程后面带结尾的 0、指针指进放答案的地方
+    #[test]
+    fn process_list_entries_follow_each_other() {
+        let at = 0x10_0000;
+        let all = [
+            super::Listed { id: 0, name: vec![], threads: vec![0, 0] },
+            super::Listed { id: 400, name: "a.exe".encode_utf16().collect(), threads: vec![404, 408, 412] },
+        ];
+        let out = super::process_list(at, &all);
+        let u32_at = |o: usize| u32::from_le_bytes(out[o..o + 4].try_into().unwrap());
+        let u64_at = |o: usize| u64::from_le_bytes(out[o..o + 8].try_into().unwrap());
+        let first = u32_at(0) as usize;
+        assert_eq!(first, 0x100 + 2 * 0x50);
+        assert_eq!((u32_at(4), u64_at(0x40), u64_at(0x50)), (2, 0, 0));
+        assert_eq!(first % 8, 0);
+        // 第二条是最后一条
+        assert_eq!((u32_at(first), u32_at(first + 4), u64_at(first + 0x50)), (0, 3, 400));
+        assert_eq!(&out[first + 0x38..first + 0x3c], &[10, 0, 12, 0]);
+        let name = (u64_at(first + 0x40) - at) as usize;
+        assert_eq!(name, first + 0x100 + 3 * 0x50);
+        assert_eq!(&out[name..name + 12], &[b'a', 0, b'.', 0, b'e', 0, b'x', 0, b'e', 0, 0, 0]);
+        for (i, thread) in [404u64, 408, 412].into_iter().enumerate() {
+            assert_eq!(
+                (u64_at(first + 0x100 + 0x50 * i + 0x28), u64_at(first + 0x100 + 0x50 * i + 0x30)),
+                (400, thread)
+            );
+        }
+        assert_eq!(out.len() % 8, 0);
+        assert!(out.len() >= name + 12);
     }
 
     #[test]

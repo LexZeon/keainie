@@ -412,6 +412,14 @@ extern "efiapi" fn nt_wait_for_single_object(handle: Handle, alertable: u8, time
 extern "efiapi" fn nt_query_system(class: u32, buffer: u64, size: u32, need: u64) -> i32 {
     call("NtQuerySystemInformation", &[JUNK | u64::from(class), buffer, JUNK | u64::from(size), need])
 }
+/// 文档「NtOpenProcess」：放句柄的地方、要的权限（32 位）、OBJECT_ATTRIBUTES、CLIENT_ID
+extern "efiapi" fn nt_open_process(handle: u64, access: u32, attributes: u64, client: u64) -> i32 {
+    call("NtOpenProcess", &[handle, JUNK | u64::from(access), attributes, client])
+}
+/// 文档「ReadProcessMemory」：进程、从哪读、放在哪、多少、读了多少放在哪
+extern "efiapi" fn nt_read_virtual_memory(process: Handle, from: u64, to: u64, size: u64, done: u64) -> i32 {
+    call("NtReadVirtualMemory", &[process as u64, from, to, size, done])
+}
 extern "efiapi" fn nt_query_thread(thread: Handle, class: u32, buffer: u64, size: u32, need: u64) -> i32 {
     call("NtQueryInformationThread", &[thread as u64, JUNK | u64::from(class), buffer, JUNK | u64::from(size), need])
 }
@@ -515,6 +523,8 @@ extern "efiapi" fn ntdll(name: *const c_char) -> *const c_void {
         "NtQuerySymbolicLinkObject" => nt_query_symbolic_link as *const c_void,
         "NtQueryInformationProcess" => nt_query_process as *const c_void,
         "NtQuerySystemInformation" => nt_query_system as *const c_void,
+        "NtOpenProcess" => nt_open_process as *const c_void,
+        "NtReadVirtualMemory" => nt_read_virtual_memory as *const c_void,
         "NtQuerySystemTime" => nt_query_system_time as *const c_void,
         "NtQueryPerformanceCounter" => nt_query_performance_counter as *const c_void,
         "NtQueryInformationThread" => nt_query_thread as *const c_void,
@@ -1166,6 +1176,8 @@ fn ask_with(call: &str, run: impl Fn(&CStr) -> c_int) {
         // 列文件夹那组也问文件的标准信息（q_listdir.h）
         let calls: &[&str] = match call {
             "NtQuerySystemTime" => &[call, "NtQueryPerformanceCounter"],
+            // 读进程的内存跟着打开进程问（q_process.h）
+            "NtOpenProcess" => &[call, "NtReadVirtualMemory"],
             LISTING => &[call, "NtQueryInformationFile"],
             _ => &[call],
         };
@@ -1176,6 +1188,8 @@ fn ask_with(call: &str, run: impl Fn(&CStr) -> c_int) {
                 asked_with_listing(question)
             };
             not_here.contains(&question)
+                // 拿自己的 exe 名字比，这里没有真的 PEB（set_peb 放的是程序拿不到的地址）
+                || question == "NtQuerySystemInformation/process_own"
                 || asked_with_links(question)
                 || elsewhere
                 || NOT_YET.contains(&question)
@@ -1222,7 +1236,8 @@ const NOT_YET: &[&str] = &[];
 fn asked_with_links(question: &str) -> bool {
     ASKED_WITH_LINKS.iter().any(|start| question.starts_with(start))
 }
-const INFO_CALLS: [&str; 23] = [
+const INFO_CALLS: [&str; 24] = [
+    "NtOpenProcess",
     "NtQueryInformationProcess",
     "NtQuerySystemInformation",
     "NtQuerySystemTime",

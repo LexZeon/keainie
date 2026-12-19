@@ -11,6 +11,7 @@ use base_nt::names::{Kind, Name, Names};
 use base_nt::numbers::{DISPATCHER_POINTER, SYSTEM_CALL_FLAG};
 use base_nt::process::{
     self, Ending, ThisProcess, PROCESS_QUERY_INFORMATION, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_VM_OPERATION,
+    PROCESS_VM_READ,
 };
 use base_nt::registry::{self, Key, Registry};
 use base_nt::section::{self, Rights, SECTION_QUERY};
@@ -675,6 +676,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             "NtQueryPerformanceCounter" => Self::query_performance_counter,
             "NtQueryVirtualMemory" => Self::query_memory,
             "NtTerminateProcess" => Self::terminate_process,
+            "NtOpenProcess" => Self::open_process,
+            "NtReadVirtualMemory" => Self::read_virtual_memory,
             "NtRaiseException" => Self::raise_exception,
             "NtUnmapViewOfSection" => Self::unmap_view,
             "NtFlushVirtualMemory" => Self::flush_memory,
@@ -1934,9 +1937,114 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 };
                 self.give(a.get(1), length.min(size as u64), a.get(3), &info::Answer::bytes(&all[..size]))
             }
+            // 列进程（v5-21）：长短不定，给少了答 C0000004、写要多大（process_short、process_null），够了写这么多
+            process::SYSTEM_PROCESS_INFORMATION => {
+                let list = process::process_list(a.get(1), &self.listed_processes());
+                let need = (list.len() as u32).to_le_bytes();
+                if a.get(3) != 0 && !self.memory.write(a.get(3), &need) {
+                    return Err(Status::ACCESS_VIOLATION);
+                }
+                if length < list.len() as u64 {
+                    return Err(Status::INFO_LENGTH_MISMATCH);
+                }
+                if !self.memory.write(a.get(1), &list) {
+                    return Err(Status::ACCESS_VIOLATION);
+                }
+                Ok(())
+            }
             _ => Err(Status::INVALID_INFO_CLASS),
         };
         query().err().unwrap_or(Status::SUCCESS)
+    }
+
+    /// 列进程时有的：空闲进程（进程号 0、每个处理器一个线程、没有名字，真 Windows 的 process_first）、System（4），和这个进程自己
+    /// （名字是启动参数里 ImagePathName 的最后一段，process_own name_is_image_file）。子进程、Mac 上别的底座程序还不列
+    fn listed_processes(&self) -> Vec<process::Listed> {
+        let this = process::this_id();
+        let image = self.image_path().unwrap_or_default();
+        let name = match image.iter().rposition(|&c| c == u16::from(b'\\')) {
+            Some(slash) => image[slash + 1..].to_vec(),
+            None => image,
+        };
+        let threads = base_nt::thread::Thread::all().iter().filter(|t| t.process() == this).map(|t| t.id()).collect();
+        vec![
+            process::Listed { id: 0, name: Vec::new(), threads: vec![0; self.machine.processors.max(1) as usize] },
+            process::Listed { id: 4, name: "System".encode_utf16().collect(), threads: Vec::new() },
+            process::Listed { id: this, name, threads },
+        ]
+    }
+
+    /// 启动参数里的 ImagePathName（文档「PEB」的 ProcessParameters 在第 0x20 字节，「RTL_USER_PROCESS_PARAMETERS」的 ImagePathName 在第 0x60 字节）
+    fn image_path(&self) -> Result<Vec<u16>, Status> {
+        let peb = self.peb.load(Ordering::Relaxed);
+        let parameters = self.memory.read_i64(peb + 0x20).ok_or(Status::ACCESS_VIOLATION)? as u64;
+        self.unicode_string(parameters + 0x60)
+    }
+
+    /// 文档「NtOpenProcess」的 4 个参数：放句柄的地方、要的权限、OBJECT_ATTRIBUTES、CLIENT_ID（v5-21，[`process::open_target`]）。
+    /// 现在只打得开这个进程自己
+    fn open_process(&self, a: &Arguments) -> Status {
+        let open = || {
+            let given = match a.get(2) {
+                0 => None,
+                at => Some(Name::read(&self.memory, at)?),
+            };
+            let client = match a.get(3) {
+                0 => None,
+                at => {
+                    let process = self.memory.read_i64(at).ok_or(Status::ACCESS_VIOLATION)?;
+                    let thread = self.memory.read_i64(at + 8).ok_or(Status::ACCESS_VIOLATION)?;
+                    Some((process as u64, thread as u64))
+                }
+            };
+            let this = process::this_id();
+            let named = given.as_ref().is_some_and(|name| name.text.is_some());
+            process::open_target(client, named, this, |id| {
+                base_nt::thread::Thread::all().iter().any(|t| t.id() == id && t.process() == this)
+            })?;
+            let granted = process::open_access(a.get(1) as u32)?;
+            if !self.memory.can_write(a.get(0), 8) {
+                return Err(Status::ACCESS_VIOLATION);
+            }
+            let flags =
+                given.as_ref().map_or_else(HandleFlags::default, |name| HandleFlags::from_attributes(name.flags));
+            let this = <H::Process as process::Process>::this().ok_or(Status::NOT_IMPLEMENTED)?;
+            let handle = self.handles.insert_with(Object::Process(Arc::new(this)), granted, flags, None);
+            self.memory.write(a.get(0), &(handle as u64).to_le_bytes());
+            Ok(())
+        };
+        open().err().unwrap_or(Status::SUCCESS)
+    }
+
+    /// 文档「ReadProcessMemory」（`NtReadVirtualMemory` 的 5 个参数：进程、从哪读、放在哪、多少、读了多少放在哪）。真 Windows（q_process.h）：
+    /// 读了多少失败时也写（0，`no_vm_read`）；有一点读不了答 8000000D、一个字节也不给（`partial first_copied=0`、`unmapped`）；
+    /// 读 0 个成功。别的进程的内存还没做
+    fn read_virtual_memory(&self, a: &Arguments) -> Status {
+        let read = || {
+            if process::which(&self.handles, a.handle(0), PROCESS_VM_READ)?.is_some() {
+                return Err(Status::NOT_IMPLEMENTED);
+            }
+            let (from, size) = (a.get(1), a.get(3) as usize);
+            if size == 0 {
+                return Ok(0);
+            }
+            if !self.space.windows_readable(from, size as u64) || !self.memory.can_read(from, size) {
+                return Err(Status::PARTIAL_COPY);
+            }
+            let mut data = vec![0; size];
+            if !self.memory.read(from, &mut data) || !self.memory.write(a.get(2), &data) {
+                return Err(Status::PARTIAL_COPY);
+            }
+            Ok(size)
+        };
+        let (status, done) = match read() {
+            Ok(done) => (Status::SUCCESS, done),
+            Err(status) => (status, 0),
+        };
+        if a.get(4) != 0 && !self.memory.write(a.get(4), &(done as u64).to_le_bytes()) {
+            return Status::ACCESS_VIOLATION;
+        }
+        status
     }
 
     /// 这台 Mac 现在的时区（`now` 是 1601 年起的 100 纳秒）

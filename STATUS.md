@@ -480,3 +480,4 @@
 | 2026-12-19 | 默认运行时把 Mac 字体放进 C 盘 windows/Fonts，GIMP 不再满屏方块；VLC、GIMP、LibreOffice 到 3 档，Firefox 2 档 |
 | 2026-12-19 | Wine 补丁 0005：格式化数字一个字都没写出来时写 0，底座窗口题新对 2 道 |
 | 2026-12-19 | 定 M6：osu!lazer（.NET 8、SDL3、D3D11）在底座上能玩；.NET 运行时已跑进 Main |
+| 2026-12-19 | 底座打开进程、读进程内存、列进程，osu! 过了 Velopack；IO 完成端口的标准答案先收进来 |

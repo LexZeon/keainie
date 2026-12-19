@@ -963,6 +963,27 @@ impl<P: Pages> Space<P> {
         self.lock().iter().map(|(start, region)| region.end - start).sum()
     }
 
+    /// 这一段在 Windows 看来能不能读（`NtReadVirtualMemory`，v5-21）：记着的页里有只占了没提交的、不许碰的、保护页的就不能。
+    /// 没记着的（不是程序要来的内存）这里不管，由调用方再问 Mac。一个 Mac 页里有几个 Windows 页时，Mac 那边可能整页都能读，
+    /// 所以要照这里记的看（真 Windows 的 NtReadVirtualMemory/reserved_only、partial）
+    pub fn windows_readable(&self, at: u64, size: u64) -> bool {
+        let end = at.saturating_add(size);
+        let mut page = at;
+        while page < end {
+            let Ok(info) = self.query(page) else { return false };
+            let readable = match info.state {
+                MEM_FREE => true,
+                MEM_COMMIT => info.protect & 0xff != PAGE_NOACCESS && info.protect & PAGE_GUARD == 0,
+                _ => false,
+            };
+            if !readable {
+                return false;
+            }
+            page = info.base + info.size;
+        }
+        true
+    }
+
     /// `NtQueryVirtualMemory` 的 MemoryBasicInformation：从 `at` 那一页起，状态一样的有多长。
     pub fn query(&self, at: u64) -> Result<Information, Status> {
         if at > HIGHEST {
@@ -1463,6 +1484,24 @@ mod tests {
     }
 
     /// 一整个 Mac 页都取消提交了，内存要还给系统，不能只写成 0。
+    #[test]
+    fn readable_follows_windows_pages_not_mac_pages() {
+        for mac in [0x1000, 0x4000] {
+            let s = space(mac);
+            let p = s.allocate(0, 0, 0x4000, MEM_RESERVE, PAGE_READWRITE).unwrap().start;
+            s.allocate(p, 0, 0x1000, MEM_COMMIT, PAGE_READWRITE).unwrap();
+            s.allocate(p + 0x3000, 0, 0x1000, MEM_COMMIT, PAGE_READWRITE).unwrap();
+            s.protect(p + 0x3000, 0x1000, PAGE_NOACCESS).unwrap();
+            assert!(s.windows_readable(p, 0x1000), "{mac:#x}");
+            assert!(s.windows_readable(p + 0x10, 0x20), "{mac:#x}");
+            assert!(!s.windows_readable(p + 0xff0, 0x20), "{mac:#x}");
+            assert!(!s.windows_readable(p + 0x1000, 0x10), "{mac:#x}");
+            assert!(!s.windows_readable(p + 0x3000, 0x10), "{mac:#x}");
+            // 没记着的不管
+            assert!(s.windows_readable(p + 0x10_0000, 0x10), "{mac:#x}");
+        }
+    }
+
     #[test]
     fn a_fully_decommitted_mac_page_is_given_back() {
         let s = space(0x4000);

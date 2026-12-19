@@ -152,6 +152,10 @@ impl Thread {
     pub fn id(&self) -> u64 {
         self.id
     }
+    /// 在哪个进程里（列进程时按进程分线程，NtQuerySystemInformation 第 5 类）
+    pub fn process(&self) -> u32 {
+        self.process
+    }
     /// 这条线程的提醒（ADR 0293）
     pub fn alert(&self) -> &crate::alert::Alert {
         &self.alert

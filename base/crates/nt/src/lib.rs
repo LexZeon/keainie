@@ -97,6 +97,8 @@ impl Status {
     pub const ALERTED: Status = Status(0x0000_0101);
     /// 线程号、进程号不对（[MS-ERREF] 2.3.1 STATUS_INVALID_CID）
     pub const INVALID_CID: Status = Status(0xC000_000B);
+    /// 只做了一部分（[MS-ERREF] 2.3.1 STATUS_PARTIAL_COPY）：读进程的内存时有读不了的（NtReadVirtualMemory/unmapped、partial）
+    pub const PARTIAL_COPY: Status = Status(0x8000_000D);
     /// 撤时钟精度时这个进程没设过（[MS-ERREF] 2.3.1 STATUS_TIMER_RESOLUTION_NOT_SET）：TimerResolution/unset_never_set（ADR 0269）
     pub const TIMER_RESOLUTION_NOT_SET: Status = Status(0xC000_0245);
     pub const NOT_IMPLEMENTED: Status = Status(0xC000_0002);
