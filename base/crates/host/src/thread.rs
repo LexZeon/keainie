@@ -398,6 +398,74 @@ pub(crate) fn deliver_exception(machine: &mut libc::__darwin_mcontext64, code: S
     on_mac_side(|thread| thread.is_some_and(|thread| thread.deliver(machine, code, information, here)))
 }
 
+/// 信号现场的寄存器，按 CONTEXT 的样子（交异常、挂起时交出寄存器）。`mxcsr_here` 是信号处理里读到的 MXCSR
+fn machine_from(machine: &libc::__darwin_mcontext64, translated: bool, mxcsr_here: u32) -> context::Machine {
+    let ss = &machine.__ss;
+    // 信号现场的浮点部分从第 8 个字节起就是 fxsave 的 512 字节（x87 控制字、MXCSR、st0～7、xmm0～15，Wine 也照抄）
+    let mut flt_save = [0u8; 512];
+    // 安全：__fs 至少有 8 + 512 字节（__darwin_x86_float_state64）
+    unsafe { std::ptr::copy_nonoverlapping((&raw const machine.__fs).cast::<u8>().add(8), flt_save.as_mut_ptr(), 512) };
+    let mxcsr = if translated { mxcsr_here } else { u32::from_le_bytes(flt_save[0x18..0x1c].try_into().unwrap()) };
+    let integer = [
+        ss.__rax, ss.__rcx, ss.__rdx, ss.__rbx, ss.__rsp, ss.__rbp, ss.__rsi, ss.__rdi, ss.__r8, ss.__r9, ss.__r10,
+        ss.__r11, ss.__r12, ss.__r13, ss.__r14, ss.__r15,
+    ];
+    context::Machine {
+        integer,
+        rip: ss.__rip,
+        eflags: ss.__rflags as u32,
+        mxcsr,
+        flt_save,
+        segments: Segments { cs: ss.__cs as u16, ..segments() },
+    }
+}
+
+/// 照 `now` 改信号现场，信号返回后照它接着跑（挂起的线程被改了寄存器）。段寄存器不动
+fn put_back(machine: &mut libc::__darwin_mcontext64, now: &context::Machine) {
+    let ss = &mut machine.__ss;
+    let [rax, rcx, rdx, rbx, rsp, rbp, rsi, rdi, r8, r9, r10, r11, r12, r13, r14, r15] = now.integer;
+    (ss.__rax, ss.__rcx, ss.__rdx, ss.__rbx, ss.__rsp, ss.__rbp, ss.__rsi, ss.__rdi) =
+        (rax, rcx, rdx, rbx, rsp, rbp, rsi, rdi);
+    (ss.__r8, ss.__r9, ss.__r10, ss.__r11, ss.__r12, ss.__r13, ss.__r14, ss.__r15) =
+        (r8, r9, r10, r11, r12, r13, r14, r15);
+    ss.__rip = now.rip;
+    ss.__rflags = u64::from(now.eflags);
+    let mut flt_save = now.flt_save;
+    flt_save[0x18..0x1c].copy_from_slice(&now.mxcsr.to_le_bytes());
+    // 安全：同 machine_from
+    unsafe { std::ptr::copy_nonoverlapping(flt_save.as_ptr(), (&raw mut machine.__fs).cast::<u8>().add(8), 512) };
+}
+
+/// 挂起的线程停在程序代码里（v5-23，[`crate::suspend`]）：在它自己的信号处理里交出寄存器、等到恢复；
+/// 别人改了寄存器的，照改过的接着跑。不在 Windows 那一侧的不归这里
+pub(crate) fn stop_here(machine: &mut libc::__darwin_mcontext64, me: &base_nt::thread::Thread) {
+    let mut here = 0u32;
+    // 安全：只把 MXCSR 存进自己的一格（为什么在这里读，见 deliver_exception）
+    unsafe { asm!("stmxcsr [{}]", in(reg) &raw mut here, options(nostack, preserves_flags)) };
+    on_mac_side(|thread| {
+        let Some(thread) = thread else { return };
+        let now = context::at_exception(&machine_from(machine, thread.process.translated, here));
+        if let Some(wanted) = me.stop_in_program(Box::new(now)) {
+            put_back(machine, &context::machine_of(&wanted));
+        }
+    });
+}
+
+/// 现在是不是在执行 Windows 代码（信号处理里用：那三格不是空的，就是在 Windows 那一侧）
+pub(crate) fn in_windows_code() -> bool {
+    read_slots()[0] != 0
+}
+
+/// 正在回答的系统调用的参数从哪里起；不在回答时是 0
+pub(crate) fn call_at() -> u64 {
+    CALL.get().map_or(0, |call| call.1)
+}
+
+/// 这台机器上真在用的段寄存器
+pub(crate) fn segments_here() -> Segments {
+    segments()
+}
+
 /// Mac 自己的内存，按 64 KB 对齐，不在内存表里
 struct MacBlocks;
 
@@ -587,29 +655,7 @@ impl<'p> Thread<'p> {
         if dispatcher == 0 || !self.room_on_stack(at, ss.__rsp) {
             return false;
         }
-        // 信号现场的浮点部分从第 8 个字节起就是 fxsave 的 512 字节（x87 控制字、MXCSR、st0～7、xmm0～15，Wine 也照抄）
-        let mut flt_save = [0u8; 512];
-        // 安全：__fs 至少有 8 + 512 字节（__darwin_x86_float_state64）
-        unsafe {
-            std::ptr::copy_nonoverlapping((&raw const machine.__fs).cast::<u8>().add(8), flt_save.as_mut_ptr(), 512)
-        };
-        let mxcsr = if self.process.translated {
-            mxcsr_here
-        } else {
-            u32::from_le_bytes(flt_save[0x18..0x1c].try_into().unwrap())
-        };
-        let integer = [
-            ss.__rax, ss.__rcx, ss.__rdx, ss.__rbx, ss.__rsp, ss.__rbp, ss.__rsi, ss.__rdi, ss.__r8, ss.__r9, ss.__r10,
-            ss.__r11, ss.__r12, ss.__r13, ss.__r14, ss.__r15,
-        ];
-        let now = context::Machine {
-            integer,
-            rip: ss.__rip,
-            eflags: ss.__rflags as u32,
-            mxcsr,
-            flt_save,
-            segments: Segments { cs: ss.__cs as u16, ..segments() },
-        };
+        let now = machine_from(machine, self.process.translated, mxcsr_here);
         let frame = frame(&context::at_exception(&now), code, information);
         // 安全：room_on_stack 查过，这一段在这条线程自己的栈里、已经提交了
         unsafe { std::ptr::copy_nonoverlapping(frame.as_ptr(), at as *mut u8, FRAME_SIZE) };
@@ -678,6 +724,8 @@ impl<'p> Thread<'p> {
             if let Some(back) = crate::callback::take_return() {
                 self.close_callback(Some(back));
             }
+            // 挂起着：在这里停下，恢复了再回去；别人改了寄存器的，照改过的接着跑（v5-23）
+            crate::suspend::before_return(arguments.address());
             let Some(context) = resume::take() else { return (status, false) };
             // 安全：自己线程上的格子，只有这里写、下面读
             unsafe { *self.resume.get() = *context };
@@ -850,6 +898,7 @@ pub fn spawn(process: &'static Process, init: u64, start: u64, new: crate::calls
             let _ = told.send(Ok(thread.teb() as u64));
             let _entered = new.object.enter();
             new.object.set_host(crate::times::this_mac_thread());
+            crate::suspend::here(&new.object);
             new.object.wait_until_resumed();
             thread.run_until_exit(init, start, new.entry, new.argument);
         })

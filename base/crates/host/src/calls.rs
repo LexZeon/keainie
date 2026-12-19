@@ -136,6 +136,7 @@ mod track;
 
 /// NtQueryObject 的第 1 类（文档「NtQueryObject」的 ObjectNameInformation）
 const OBJECT_NAME_INFORMATION: u32 = 1;
+mod keyed;
 mod monitor;
 mod paint;
 mod params;
@@ -625,6 +626,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             "NtReleaseSemaphore" => Self::release_semaphore,
             "NtQuerySemaphore" => Self::query_semaphore,
             "NtResumeThread" => Self::resume_thread,
+            "NtSuspendThread" => Self::suspend_thread,
+            "NtGetContextThread" => Self::get_context_thread,
+            "NtSetContextThread" => Self::set_context_thread,
             "NtTerminateThread" => Self::terminate_thread,
             "NtDuplicateObject" => Self::duplicate_object,
             "NtContinue" => Self::continue_from,
@@ -682,6 +686,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             "NtSetIoCompletion" => Self::set_io_completion,
             "NtRemoveIoCompletion" => Self::remove_io_completion,
             "NtRemoveIoCompletionEx" => Self::remove_io_completion_ex,
+            "NtCreateKeyedEvent" => Self::create_keyed_event,
+            "NtWaitForKeyedEvent" => Self::wait_for_keyed_event,
+            "NtReleaseKeyedEvent" => Self::release_keyed_event,
             "NtReadVirtualMemory" => Self::read_virtual_memory,
             "NtRaiseException" => Self::raise_exception,
             "NtUnmapViewOfSection" => Self::unmap_view,
@@ -6357,6 +6364,16 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 文档「NtFsControlFile」的 10 个参数：文件、事件、APC、APC 的参数、IO_STATUS_BLOCK、控制码、给的东西和长度、放回答的地方和长度
     /// （ADR 0180）。只做了看一眼管道里的数据；事件、APC 还没做。
     fn fs_control(&self, a: &Arguments) -> Status {
+        if a.get(5) as u32 == control::FSCTL_PIPE_LISTEN {
+            if let Some(status) = self.listen(a) {
+                return status;
+            }
+        }
+        if a.get(5) as u32 == control::FSCTL_PIPE_DISCONNECT {
+            if let Some(status) = self.disconnect_pipe(a) {
+                return status;
+            }
+        }
         if a.get(1) != 0 || a.get(2) != 0 {
             return Status::NOT_IMPLEMENTED;
         }
@@ -6383,6 +6400,77 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 status
             }
         }
+    }
+
+    /// 有名字的管道建实例的那一端等人来连（ConnectNamedPipe，v5-23）。参数同 [`Calls::fs_control`]。
+    /// 对面已经连上答 C00000B2（535），连上又走了答 C00000B1（232），IO_STATUS_BLOCK 不动（PipeListen/sync_already、
+    /// sync_closed_before）。还没人连：同步打开的就等着，连上了答成功；异步打开的马上答 PENDING，另起一条 Mac 线程等，
+    /// 连上了写 IO_STATUS_BLOCK（成功、0 字节）、触发事件、放完成端口的包（PipeListen/async_*、port_*）。
+    /// 断开过的这时才又让人连（PipeListen/async_already）；等的时候被断开了，以 C00000B0 收场（233，disconnect_while_waiting）。
+    /// 不是建实例的那一端，交给 [`control::control`] 照旧答
+    fn listen(&self, a: &Arguments) -> Option<Status> {
+        use base_nt::file::{FILE_SYNCHRONOUS_IO_ALERT, FILE_SYNCHRONOUS_IO_NONALERT};
+        let Ok(Opened { object: Object::File(file), .. }) = self.handles.get(a.handle(0)) else { return None };
+        let instance = file.storage().instance()?.clone();
+        let (event, value, io_status_block) = (a.handle(1), a.get(3), a.get(4));
+        if !self.memory.can_write(io_status_block, 16) {
+            return Some(Status::ACCESS_VIOLATION);
+        }
+        let event = match event {
+            0 => None,
+            handle => match self.handles.get(handle) {
+                Ok(Opened { object: Object::Event(event), .. }) => Some(event),
+                Ok(_) => return Some(Status::OBJECT_TYPE_MISMATCH),
+                Err(status) => return Some(status),
+            },
+        };
+        let connection = match instance.listen(|| file.storage().peek(0, 0).is_ok_and(|p| p.other_end_closed)) {
+            crate::pipes::Listen::Connected => return Some(Status::PIPE_CONNECTED),
+            crate::pipes::Listen::Closing => return Some(Status::PIPE_CLOSING),
+            crate::pipes::Listen::Wait(connection) => connection,
+        };
+        if let Some(event) = &event {
+            if file.mode() & (FILE_SYNCHRONOUS_IO_ALERT | FILE_SYNCHRONOUS_IO_NONALERT) == 0 {
+                event.reset();
+            }
+        }
+        let done = move |memory: &crate::memory::ProgramMemory, status: Status| {
+            let mut result = [0u8; 16];
+            result[..4].copy_from_slice(&status.0.to_ne_bytes());
+            memory.write(io_status_block, &result);
+            if let Some(event) = &event {
+                event.set();
+            }
+        };
+        if file.mode() & (FILE_SYNCHRONOUS_IO_ALERT | FILE_SYNCHRONOUS_IO_NONALERT) != 0 {
+            let status = instance.wait_connected(connection).err().unwrap_or(Status::SUCCESS);
+            done(&self.memory, status);
+            return Some(status);
+        }
+        std::thread::spawn(move || {
+            let status = instance.wait_connected(connection).err().unwrap_or(Status::SUCCESS);
+            done(&crate::memory::ProgramMemory::new(), status);
+            file.completion().done(value, status, 0, false);
+            wait::changed();
+        });
+        Some(Status::PENDING)
+    }
+
+    /// 建实例的那一端断开（DisconnectNamedPipe，v5-23）：连着的对面、等着的连接都收场，实例回到「断开、等再等连接」
+    /// （PipeListen/disconnect、disconnect_while_waiting）。写 IO_STATUS_BLOCK（成功、0 字节）。不是建实例的那一端交给
+    /// [`control::control`] 照旧答
+    fn disconnect_pipe(&self, a: &Arguments) -> Option<Status> {
+        let Ok(Opened { object: Object::File(file), .. }) = self.handles.get(a.handle(0)) else { return None };
+        let io_status_block = a.get(4);
+        if !self.memory.can_write(io_status_block, 16) {
+            return Some(Status::ACCESS_VIOLATION);
+        }
+        let status = file.storage().disconnect_pipe()?.err().unwrap_or(Status::SUCCESS);
+        let mut result = [0u8; 16];
+        result[..4].copy_from_slice(&status.0.to_ne_bytes());
+        self.memory.write(io_status_block, &result);
+        wait::changed();
+        Some(status)
     }
 
     fn terminate_process(&self, a: &Arguments) -> Status {
@@ -6699,6 +6787,124 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             self.memory.write(at, &before.to_le_bytes());
         }
         Status::SUCCESS
+    }
+
+    /// 文档「SuspendThread」；NtSuspendThread 没有公开，参数照 Wine 的 include/winternl.h：线程、放原来挂起了几次的地方（可以是空的）。
+    /// 要 THREAD_SUSPEND_RESUME。从 0 变 1 时叫那条线程停下来（[`crate::suspend`]）；挂起自己的，这次系统调用回去以前停下
+    fn suspend_thread(&self, a: &Arguments) -> Status {
+        use base_nt::thread::{target, THREAD_SUSPEND_RESUME};
+        let thread = match target(&self.handles, a.handle(0), THREAD_SUSPEND_RESUME) {
+            Ok(thread) => thread,
+            Err(status) => return status,
+        };
+        let at = a.get(1);
+        if at != 0 && !self.memory.can_write(at, 4) {
+            return Status::ACCESS_VIOLATION;
+        }
+        let before = match thread.suspend() {
+            Ok(before) => before,
+            Err(status) => return status,
+        };
+        if before == 0 && !is_this_thread(&thread) {
+            crate::suspend::stop(&thread);
+        }
+        if at != 0 {
+            self.memory.write(at, &before.to_le_bytes());
+        }
+        Status::SUCCESS
+    }
+
+    /// 让 `thread` 停下来（没挂起的临时挂起一下），照它停在哪、它的寄存器做 `f`，做完恢复临时那一次。
+    /// 自己的：停在这次系统调用里。停不下来（2 秒没停）答 STATUS_UNSUCCESSFUL
+    fn with_stopped<R>(
+        &self,
+        thread: &Arc<base_nt::thread::Thread>,
+        f: impl FnOnce(base_nt::context::Where, &[u8; base_nt::context::SIZE]) -> R,
+    ) -> Result<R, Status> {
+        use base_nt::context::Where;
+        if is_this_thread(thread) {
+            return Ok(f(Where::Call, &self.call_registers(crate::suspend::call_at())));
+        }
+        thread.suspend()?;
+        if thread.wait_stopped(std::time::Duration::ZERO).is_none() {
+            crate::suspend::stop(thread);
+        }
+        let result = thread.wait_stopped(std::time::Duration::from_secs(2)).map(|(at, registers)| match at {
+            Where::Program => f(at, &registers),
+            Where::Call => f(at, &self.call_registers(thread.call_at())),
+        });
+        thread.resume();
+        result.ok_or(Status::UNSUCCESSFUL)
+    }
+
+    /// 停在系统调用里的线程的寄存器：`at` 是那次系统调用的参数从哪里起，前面两格是入口压的返回地址、入口压的 rbp
+    /// 下面一格（entry.rs）。不在系统调用里（还没进 Windows）的是 1，寄存器都是 0
+    fn call_registers(&self, at: u64) -> [u8; base_nt::context::SIZE] {
+        let read = |at: u64| self.memory.read_i64(at).unwrap_or(0) as u64;
+        let segments = crate::suspend::segments_here();
+        if at <= 1 {
+            return base_nt::context::at_call(0, 0, 0, segments);
+        }
+        base_nt::context::at_call(read(at - 0x10), at - 8, read(at - 0x18), segments)
+    }
+
+    /// 读程序给的一份 CONTEXT（要能写，读写别的线程的寄存器都往里写或从里读）
+    fn program_context(&self, at: u64) -> Option<[u8; base_nt::context::SIZE]> {
+        let mut context = [0u8; base_nt::context::SIZE];
+        (self.memory.can_write(at, context.len()) && self.memory.read(at, &mut context)).then_some(context)
+    }
+
+    /// 文档「GetThreadContext」；NtGetContextThread 没有公开，参数照 Wine 的 include/winternl.h：线程、CONTEXT。
+    /// 要 THREAD_GET_CONTEXT。只写 ContextFlags 要的那几组；要了报告标志的，答停在哪（NtSuspendThread/report_*）
+    fn get_context_thread(&self, a: &Arguments) -> Status {
+        use base_nt::context::{answered_flags, copy_groups, flags_of};
+        let thread = match base_nt::thread::target(&self.handles, a.handle(0), base_nt::thread::THREAD_GET_CONTEXT) {
+            Ok(thread) => thread,
+            Err(status) => return status,
+        };
+        let at = a.get(1);
+        let Some(mut context) = self.program_context(at) else { return Status::ACCESS_VIOLATION };
+        let flags = flags_of(&context);
+        let done = self.with_stopped(&thread, |place, registers| {
+            copy_groups(registers, &mut context, flags);
+            context[0x30..0x34].copy_from_slice(&answered_flags(flags, place).to_le_bytes());
+        });
+        if let Err(status) = done {
+            return status;
+        }
+        self.memory.write(at, &context);
+        Status::SUCCESS
+    }
+
+    /// 文档「SetThreadContext」；NtSetContextThread 没有公开，参数照 Wine 的 include/winternl.h：线程、CONTEXT。
+    /// 要 THREAD_SET_CONTEXT。只换 ContextFlags 给了的那几组，恢复时照换过的接着跑（NtSuspendThread/redirect）。
+    /// 停在系统调用里的：底座没留进来时的整数寄存器，只给了控制那组的，别的整数寄存器会是 0（还没问真 Windows 这时怎样）
+    fn set_context_thread(&self, a: &Arguments) -> Status {
+        use base_nt::context::{copy_groups, flags_of};
+        let thread = match base_nt::thread::target(&self.handles, a.handle(0), base_nt::thread::THREAD_SET_CONTEXT) {
+            Ok(thread) => thread,
+            Err(status) => return status,
+        };
+        let Some(given) = self.program_context(a.get(1)) else { return Status::ACCESS_VIOLATION };
+        let flags = flags_of(&given);
+        let me = is_this_thread(&thread);
+        let done = self.with_stopped(&thread, |_, registers| {
+            let mut now = *registers;
+            copy_groups(&given, &mut now, flags);
+            if !me {
+                thread.want(now);
+                return Status::SUCCESS;
+            }
+            // 自己的：这次系统调用不回到调用的地方，照换过的接着跑（和 NtContinue 一样）
+            match base_nt::context::prepare_to_continue(&mut now) {
+                Ok(()) => {
+                    crate::resume::request(Box::new(crate::resume::Context(now)));
+                    Status::SUCCESS
+                }
+                Err(status) => status,
+            }
+        });
+        done.unwrap_or_else(|status| status)
     }
 
     /// 文档「ZwTerminateThread」的 2 个参数：线程、退出码。要 THREAD_TERMINATE。结束自己：记下来，回到 Mac 这一侧以后收尾，
@@ -7141,6 +7347,11 @@ struct Placing {
     moved: bool,
     topmost_changed: Option<bool>,
     child: bool,
+}
+
+/// `thread` 是不是正在回答系统调用的这条线程自己
+fn is_this_thread(thread: &Arc<base_nt::thread::Thread>) -> bool {
+    base_nt::thread::Thread::current().is_some_and(|me| Arc::ptr_eq(&me, thread))
 }
 
 #[cfg(test)]

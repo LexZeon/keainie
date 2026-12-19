@@ -47,7 +47,7 @@
 | **M3**（v5-12 做完） | **SumatraPDF**：打开中文 PDF、翻页、搜字 | 1、2 | `tools/milestones/M3.sh` 三步都过：标题是文件名、页面画出来；PageDown 翻页；Ctrl+F 搜英文词，页面跳到那一页（打中文要输入法，归目标清单 4 档） | 快捷键（`TranslateAccelerator`）、键盘焦点；工具栏的图标（8 位 DIB、AlphaBlend） |
 | **M4**（v5-13 做完） | **DOOM Retro 完整可玩**，比默认运行时省 | 1、3 | `tools/milestones/M4.sh` 六项都过：声音（游戏进程在出声）、键盘走路、鼠标转身和开枪（原始输入）、F6 快存 F9 快读、Alt+Enter 全屏；和默认运行时并排每帧省 5 倍以上（v5-13 量；**v5-14 更正**：省的大半是默认运行时装的 DXMT k1 让游戏掉回了 wined3d，换上 k3 两边差不多，见 M4 段）。原写的「每帧 CPU 降 15%」挪成探路，理由见 M4 段 | 原始输入（WM_INPUT）、改大小时换 Mac 窗口的样式；探路：交帧不过 Mac 主线程 |
 | **M5**（v5-17 做完） | **Notepad++、Everything** | 1 | `tools/milestones/M5.sh` 四项都过：Notepad++ 打开中文文件、打字、存盘逐字节对；Everything 按文件夹建索引，搜到该有的文件（中文名、子文件夹），导出的路径、大小、修改时间和 Mac 上一样 | WinSxS、钩子、最接近的颜色、时间和时区 |
-| M6（v5-20 定） | **osu!lazer 在底座上能玩**（开源节奏游戏，.NET 8 自带运行时、SDL3、D3D11，GitHub 官方发布带摘要，不要登录、没有反作弊） | 1（.NET 是一大类软件：tModLoader、各种工具）、3 | 导入一张自己做的谱面（.osz，自己生成的音频），放完一首、按键得分、出声；帧率和默认运行时、Mac 原生版（官方有）并排 | v5-20：.NET 8 在底座上已经跑进 Main，卡在 Velopack 找自己的路径（`Process.MainModule`：打开自己的进程 NtOpenProcess 没做，再列进程 NtQuerySystemInformation 第 5 类答了参数错）。之后的 3A：**用户 2026-12-19 说会弄来《影之刃零》**，等用户装好、登录（「等用户准备」），先查反作弊（带的不测、不绕）、D3D11 还是 D3D12 |
+| M6（v5-20 定） | **osu!lazer 在底座上能玩**（开源节奏游戏，自带 .NET 运行时（v5-23 实测是 .NET 10.0.12，以前写的 .NET 8 不对）、SDL3、D3D11，GitHub 官方发布带摘要，不要登录、没有反作弊） | 1（.NET 是一大类软件：tModLoader、各种工具）、3 | 导入一张自己做的谱面（.osz，自己生成的音频），放完一首、按键得分、出声；帧率和默认运行时、Mac 原生版（官方有）并排 | v5-20：.NET 8 在底座上已经跑进 Main，卡在 Velopack 找自己的路径（`Process.MainModule`：打开自己的进程 NtOpenProcess 没做，再列进程 NtQuerySystemInformation 第 5 类答了参数错）。之后的 3A：**用户 2026-12-19 说会弄来《影之刃零》**，等用户装好、登录（「等用户准备」），先查反作弊（带的不测、不绕）、D3D11 还是 D3D12 |
 | M7 | **有界面的 Windows 系统 v0**：桌面、任务栏、开始菜单、文件管理，底座自己的窗口层直接做 | 1（用户的长期目标） | 开出桌面，从开始菜单启动 M1～M5 的软件 | 探路 |
 | M8 | **不经 Rosetta**：arm64 版的 7-Zip（官方有）在底座上原生跑 | 3（Rosetta 那 2 倍凭什么）；macOS 28 起 Rosetta 没保障 | `7z t` 从 0.20 秒回到原生的 0.10 秒上下 | 探路：16 KB 的页、TEB 用的寄存器两堵墙 |
 
@@ -379,6 +379,39 @@
     挂起别的线程（NtSuspendThread、NtResumeThread 对别的线程，NtGetContextThread、NtSetContextThread 对挂起的线程）：
     按「先探最多 3 轮」，大胆的路是用 Mac 的信号让那条线程停在信号处理里、把寄存器存成 CONTEXT，改了再照着回去；
     先出一组题问真 Windows（挂起计数、挂起后读到的 CONTEXT 是不是停在用户代码、改 Rip 以后恢复走到哪）。
+  - **v5-23（M6）做完了**：osu! 在底座上画出了界面、进了主菜单、在放音乐，自己做的谱面导入成功。一路过的挡板：
+    - **挂起别的线程**（探路第一轮就通了）：挂起次数从 0 变 1 时 `pthread_kill` 发 SIGUSR2。信号处理看 gs:0x30 判断那条线程在哪一侧：
+      在 Windows 代码里就在信号处理里交出 CONTEXT、等到恢复，改过的写回信号现场；在 Mac 这一侧（答系统调用）只记下参数在哪，
+      系统调用回去以前停下（`suspend::before_return`），改过寄存器的走 `resume::request`。NtGetContextThread、NtSetContextThread 照
+      ContextFlags 只拷要的几组，带了 CONTEXT_EXCEPTION_REQUEST 的答停在哪（停在系统调用里多带 0x10000000）。
+      出题 `q_suspend.h` 13 道（两台、32 位 64 位一样），底座全对。
+    - **等管道连接、断开再连**（ConnectNamedPipe、DisconnectNamedPipe）：以前答「不支持」，osu! 的单实例通信一直重试，20 秒堆了 2 万多条通知。
+      实例记三样：等着的另一头、让不让人连、第几次连接。断开时新建一对套接字，`dup2` 原地换掉服务端的 fd（句柄不用变），
+      号加 1，等着的以 C00000B0 收场；断开以后要再等连接才让人连；老客户端写的时候号对不上答 C00000B0（233），对面关了才是 232。
+      出题 `q_listen.h` 13 道，底座全对。先写测试，故意弄坏五处都抓到（有一处让等的线程永远等，测试改成最多等 2 秒）。
+    - **Realm（osu! 的数据库）fail-fast**：查清是 Wine 的 kernelbase `FlushViewOfFile` 调 NtFlushVirtualMemory 第 4 个参数给 0。
+      出题问真 Windows：给 NULL 答 C0000005（`flush_null_io`），FlushViewOfFile 本身成功（`flush_kernel32`）。底座原来就对，错在 Wine：
+      **Wine 补丁 0007**，照公开文档把第 4 个参数声明成 `IO_STATUS_BLOCK *`、FlushViewOfFile 传一个（连带 wow64、ntdll 的声明）。
+    - **着色器编译**：d3dcompiler_47 导入 wined3d（vkd3d 在那里面），wined3d 导入 opengl32，opengl32 的 unix 那一半底座还装不上，
+      DllMain 答 FALSE，一串都「DLL initialization failed」。**Wine 补丁 0006**：装不上也照样载入（真 Windows 的 opengl32 有没有驱动都载入），
+      之后的 GL 调用才失败。
+    - **键控事件**：Wine 的 RtlRunOnce（一次初始化）有人在等时用句柄 0 的键控事件睡、叫醒；底座没有，等的人马上回来又把自己挂进链里，
+      读到乱地址崩了（MIDI 线程）。`base_nt::keyed`：等和放要碰头，同一个键、另一边、最早来的那个；到时间答 102。出题 `q_keyed.h` 16 道，
+      真 Windows、Wine、底座三家一样。先写测试 5 个，故意弄坏四处都抓到。
+    运行时副本 `rt-m7` = `rt-m6` + 补丁 0006 的 opengl32 + 0007 的 kernelbase（32、64 位，去掉调试信息后和原来一样大）。
+    DXMT 现在是在 osu! 的文件夹里放 d3d11、dxgi、winemetal 三个指向 `$S/dxmt-k3` 的符号链接，只是测试；正式的办法（底座按运行时配置找 DXMT）还没做。
+    联网都答 10050（底座还没有网络这一层），osu! 离线能用，不挡验收。
+    挂起那部分故意弄坏四处，挂起上限 127 次没测试抓，补了一个。
+    **插队修了 v5-22 带进来的一个丢数据的毛病**：整轮的「管道」连着两轮 19 / 20。6 个一起跑 `cmd /c "echo zz| sort"` 120 遍，
+    v5-21 的底座错 0 遍、v5-22 的错 15 遍（v5-23 的 25 遍）：sort 什么都没输出、退出码 0。原因是交给子进程的句柄只带「系统记位置」，
+    以前只算磁盘文件，同步打开的管道到了子进程打开方式成了 0，被当成异步的；sort 读得比 echo 写得早时，v5-22 的挂着读答 PENDING，
+    kernelbase 等句柄马上等到，结果还没写好，当成读到末尾。改成按打开方式算，子进程照它设同步；底座自己的标准句柄也按同步打开。
+    先写测试，故意弄坏两处都抓到；修好以后 120 遍错 0 遍。
+  - **下一轮（v5-24，M6）第一条命令**（跑过）：
+    `S=/private/tmp/claude-501/s/818295191470/scratchpad; cd $S/v20/osu/lib/app && KEAINIE_BASE_SHOW_ON=1 timeout 90 $S/base-target/x86_64-apple-darwin/release/keainie-base --ntdll-start $S/rt-m7/lib/wine/x86_64-windows/ntdll.dll "$S/v20/osu/lib/app/osu!.exe" 'C:\keainie-test\keainie-test-beat.osz'`
+    （谱面用 `$S/tools-osu/make_map.py` 生成：120 BPM、40 秒、72 个圈，音频是脚本合成的；osu! 的 game.ini 已设 `ShowFirstRunSetup = False`。）
+    离验收还差：放完一首、按键得分、出声（要在 Mac 上真听到 / 量到 CoreAudio 在出声）、帧率并排。下一步用 `KEAINIE_BASE_FAKE_INPUT`
+    的脚本从主菜单进选歌、开始、照谱面的时间点移鼠标按键，看结算画面的分数；同时量出声。
 - 和真 Windows 写法不一样、明知的一处（v5-2）：文件句柄的对象名（`NtQueryObject` 第 1 类）底座答 `\??\Z:\…`，真 Windows 答
   `\Device\HarddiskVolumeN\…`。借来的 kernelbase（Wine）的 `GetFinalPathNameByHandleW` 只认前一种，程序最常用的是它，它答的 `\\?\Z:\…`
   和真 Windows 一样（控制台题 `final_path_*`）；直接问 `NtQueryObject` 的程序会看到不一样的写法，等有软件撞上再说。
@@ -481,6 +514,7 @@ Codex 交过的成品在桌面的沟通桥里（不进仓库），只当线索�
 ### 轮次账（每轮一行；类型：探路、定型、主线、插队）
 | 轮 | 日期 | 里程碑 | 类型 | 做了什么 | 结果、离验收还差什么 |
 |---|---|---|---|---|---|
+| v5-23 | 2026-12-19 | M6 | 底座 | 挂起别的线程（信号让它停下，探路一轮就通）、等管道连接和断开再连、键控事件；Wine 补丁 0006（opengl32 装不上 unix 那一半也载入）、0007（FlushViewOfFile 传 IO_STATUS_BLOCK）；出题 q_suspend、q_listen、q_keyed、刷回两道，共 44 道 | osu! 在底座上画出界面、进主菜单、放着音乐，自制谱面导入成功。插队修了 v5-22 带进来的管道丢数据（子进程把同步管道当异步，120 遍错 15 到 0）。离验收还差：打一首、得分、出声确认、帧率并排 |
 | v5-22 | 2026-12-19 | M6 | 底座 | IO 完成端口（端口、放包拿包、等、文件关联、通知方式、读写做完放包、管道先挂读另起线程完成）；compare.awk 认 IoCompletion/ | 整卷 2443 / 2500（新对 27、新错 0），按调用 81 / 93，管道 19 / 20 一次（单跑 100 遍全对）。osu! 的 .NET 线程池起来了，挡在 NtSuspendThread（垃圾回收挂起线程）；离验收还远 |
 | v5-21 | 2026-12-19 | M6 | 底座 | 进程那一组（q_process.h，24 道）问真 Windows、做：打开自己的进程、读自己的内存（读不全一个字节也不给，按 Windows 的页判断）、列进程（第 5 类）；IO 完成端口那一组（q_iocp.h，27 道）先收进标准答案 | 整卷 2416 / 2473（新对 24、新错 0），按调用 80 / 92，别的不变。osu! 过了 Velopack，挡在 IO 完成端口；离验收还远（窗口还没开出来） |
 | v5-20 | 2026-12-19 | M6 | 探路 | 定 M6：osu!lazer（.NET 8、SDL3、D3D11，开源、不要登录、没有反作弊、有 Mac 原生版作参照），官方包摘要对上。默认运行时开出设置向导（2 档）；底座上 .NET 运行时起来、跑进 Main，卡在 Velopack 找自己的路径（打开自己的进程没做、列进程答参数错），记下同一次撞上的 10 种没做的调用 | 离验收：进程那一组（打开进程、列进程、列模块）出题问真 Windows、做；之后看下一个挡的。目标清单加 osu! 一行 |

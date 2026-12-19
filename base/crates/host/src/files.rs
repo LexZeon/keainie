@@ -25,7 +25,7 @@ pub struct MacFile {
     /// 普通文件：一次读不满只会是到了末尾
     regular: bool,
     /// 命名管道建实例的那一端：实例跟着它走（ADR 0173）
-    pipe: Option<Arc<crate::pipes::Instance>>,
+    pipe: Option<crate::pipes::End>,
     /// 命名管道的两头：建管道时两个配额之和（第 5 类的分配量）。别的管道、套接字是 None
     quota: Option<u64>,
     /// 盘的根：列的时候没有 `.`、`..`（根上的 `..` 在 Mac 上是环境外面的文件夹）
@@ -386,23 +386,32 @@ pub(crate) fn wrap_pipe_end(
     fd: OwnedFd,
     keeps_position: bool,
     quota: u64,
-    instance: Option<Arc<crate::pipes::Instance>>,
+    end: crate::pipes::End,
 ) -> io::Result<File<MacFile>> {
-    wrap_with(fd, keeps_position, None, Some(quota), instance, false, None)
+    wrap_with(fd, keeps_position, None, Some(quota), Some(end), false, None)
 }
 
 /// 开子进程时交过去要的（ADR 0211「后来」）：fd，和子进程重新包成文件时要的三项（系统记不记位置、是不是盘的根、管道的配额）。
 /// fd 交过去是同一个打开的文件（同一个当前位置、同样的追加），和 Windows 继承的句柄指着同一个文件对象一样。
+///
+/// 「系统记位置」也就是同步打开的（带了 FILE_SYNCHRONOUS_IO_*）：管道、控制台的 kind 里不记这个，看打开方式。
+/// 以前只看磁盘文件，同步打开的管道到了子进程成了异步的，读的时候没数据就答 PENDING，kernelbase 当读到末尾
+/// （`cmd /c "echo zz| sort"` 几个一起跑时 120 遍错 15 遍，v5-22 管道先挂读以后才有）
 pub fn to_inherit(file: &File<MacFile>) -> (BorrowedFd<'_>, bool, bool, Option<u64>) {
-    let keeps_position = matches!(file.kind(), Kind::Disk { keeps_position: true });
+    use base_nt::file::{FILE_SYNCHRONOUS_IO_ALERT, FILE_SYNCHRONOUS_IO_NONALERT};
+    let keeps_position = matches!(file.kind(), Kind::Disk { keeps_position: true })
+        || file.mode() & (FILE_SYNCHRONOUS_IO_ALERT | FILE_SYNCHRONOUS_IO_NONALERT) != 0;
     let mac = file.storage();
     (mac.fd.as_fd(), keeps_position, mac.root, mac.quota)
 }
 
 /// 子进程这边：把父进程交过来的 fd 重新包成文件（ADR 0211「后来」）。关上时删掉、命名管道的实例留在父进程那边：
 /// 子进程关了不删，父进程最后关了才删（没问过）。
+/// 同步打开的照样同步（只交过来「同步」这一位，提醒的和不提醒的不分，底座还不管提醒）
 pub fn wrap_inherited(fd: OwnedFd, inherited: &crate::child::Inherited) -> io::Result<File<MacFile>> {
-    wrap_with(fd, inherited.keeps_position, None, inherited.quota, None, inherited.root, None)
+    let file = wrap_with(fd, inherited.keeps_position, None, inherited.quota, None, inherited.root, None)?;
+    let mode = if inherited.keeps_position { base_nt::file::FILE_SYNCHRONOUS_IO_NONALERT } else { 0 };
+    Ok(file.with_mode(mode))
 }
 
 /// 打开时已经知道的：问过的 stat（不用再问一次）、这次打开占着的共享方式、经哪个 Mac 路径开的（文件有几个名字时才给，
@@ -465,7 +474,7 @@ fn wrap_with(
     keeps_position: bool,
     remove: Option<std::path::PathBuf>,
     quota: Option<u64>,
-    pipe: Option<Arc<crate::pipes::Instance>>,
+    pipe: Option<crate::pipes::End>,
     root: bool,
     known: Option<Known>,
 ) -> io::Result<File<MacFile>> {
@@ -1154,7 +1163,8 @@ pub fn standard(fd: BorrowedFd) -> io::Result<Option<(File<MacFile>, u32)>> {
     };
     // 安全：刚复制出来的，是打开的
     let mode = unsafe { libc::fcntl(fd.as_raw_fd(), libc::F_GETFL) } & libc::O_ACCMODE;
-    let file = wrap(fd, true)?;
+    // 标准句柄是同步的：Mac 的标准输入是管道时，没数据的读要等着，不能当异步的答 PENDING
+    let file = wrap(fd, true)?.with_mode(base_nt::file::FILE_SYNCHRONOUS_IO_NONALERT);
     // 终端是控制台：标准输入是它的输入端，输出、错误是输出端
     let file = if input { file.as_console_input() } else { file };
     // 追加这一位对管道是别的意思（NtWriteFile/pipe_append_only），只给普通文件
@@ -1341,7 +1351,7 @@ impl MacFile {
                     Some(libc::EINTR) => {}
                     // 终端和管道可能被别的程序设成「满了不等」。Windows 这边没有这回事，替它等
                     Some(libc::EAGAIN) => self.wait_for_room(),
-                    _ => return Err(status_of(&error)),
+                    _ => return Err(self.pipe_error(status_of(&error))),
                 }
                 continue;
             }
@@ -1404,6 +1414,35 @@ impl MacFile {
 }
 
 // 下面几处 unsafe 都一样：地址是程序给的，可能是坏的，macOS 自己会查，坏了报 EFAULT，不会崩
+impl MacFile {
+    /// 命名管道建实例的那一端带着的实例；别的是 None
+    pub(crate) fn instance(&self) -> Option<&Arc<crate::pipes::Instance>> {
+        match &self.pipe {
+            Some(crate::pipes::End::Server(instance)) => Some(instance),
+            _ => None,
+        }
+    }
+
+    /// 断开命名管道（建实例的那一端，[`crate::pipes::Instance::disconnect`]）；别的答 None
+    pub(crate) fn disconnect_pipe(&self) -> Option<Result<(), Status>> {
+        self.instance().map(|instance| instance.disconnect(self.raw()))
+    }
+
+    /// 写的时候对面没了（`status` 是 C00000B1）：打开的那一端连的那次已经被断开了（实例还在、号变了），答 C00000B0
+    /// （PipeListen/client_after_disconnect 233），不然照原样
+    fn pipe_error(&self, status: Status) -> Status {
+        match &self.pipe {
+            Some(crate::pipes::End::Client(instance, connection))
+                if status == Status::PIPE_CLOSING
+                    && instance.upgrade().is_some_and(|instance| instance.connection() != *connection) =>
+            {
+                Status::PIPE_DISCONNECTED
+            }
+            _ => status,
+        }
+    }
+}
+
 impl Storage for MacFile {
     fn write_here(&self, data: u64, len: u32) -> Result<(), Status> {
         self.check_locks(|| self.position(), len, true)?;
@@ -1445,7 +1484,7 @@ impl Storage for MacFile {
     }
 
     fn listening(&self) -> bool {
-        self.pipe.as_ref().is_some_and(|instance| instance.listening())
+        self.instance().is_some_and(|instance| instance.listening())
     }
 
     fn read_here(&self, into: u64, len: u32) -> Result<u32, Status> {
@@ -1847,6 +1886,27 @@ impl AsRawFd for MacFile {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 同步打开的管道交给子进程以后还是同步的：没数据时读要等着，不走挂着读（`cmd /c "echo zz| sort"` 偶尔空的那次）
+    #[test]
+    fn an_inherited_synchronous_pipe_stays_synchronous() {
+        let (reader, _writer) = socket_pair().unwrap();
+        let parent = wrap(reader, false).unwrap().with_mode(base_nt::file::FILE_SYNCHRONOUS_IO_NONALERT);
+        let (fd, keeps_position, root, quota) = to_inherit(&parent);
+        assert!(keeps_position);
+        let inherited = crate::child::Inherited { handle: 8, access: 1, protect: false, keeps_position, root, quota };
+        let child = wrap_inherited(fd.try_clone_to_owned().unwrap(), &inherited).unwrap();
+        assert_ne!(child.mode() & base_nt::file::FILE_SYNCHRONOUS_IO_NONALERT, 0);
+        assert!(!base_nt::file::would_wait(&child));
+        // 异步打开的照旧异步，没数据时挂着读
+        let (reader, _writer) = socket_pair().unwrap();
+        let parent = wrap(reader, false).unwrap();
+        let (fd, keeps_position, root, quota) = to_inherit(&parent);
+        assert!(!keeps_position);
+        let inherited = crate::child::Inherited { handle: 8, access: 1, protect: false, keeps_position, root, quota };
+        let child = wrap_inherited(fd.try_clone_to_owned().unwrap(), &inherited).unwrap();
+        assert!(base_nt::file::would_wait(&child));
+    }
 
     /// 第四十一批 NtQueryInformationFile/standard_file、standard_dir（四份真 Windows 一样）：
     /// 8 字节的文件分配量 0x1000、文件尾 8、1 个链接；文件夹 0、0、1 个链接、是文件夹。管道等第四十二批

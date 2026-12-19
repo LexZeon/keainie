@@ -109,7 +109,8 @@ impl Kind {
             | Object::Token(_)
             | Object::Key(_)
             | Object::User(_)
-            | Object::Completion(_) => Kind::Other,
+            | Object::Completion(_)
+            | Object::Keyed(_) => Kind::Other,
         }
     }
 }

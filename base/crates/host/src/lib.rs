@@ -34,6 +34,7 @@ pub mod profile;
 pub mod resume;
 pub mod runtime_registry;
 mod shared;
+pub mod suspend;
 // 只有在 ntdll.dll 里跑（run.rs，x86_64）时摆 winsxs
 #[cfg(target_arch = "x86_64")]
 mod side_by_side;

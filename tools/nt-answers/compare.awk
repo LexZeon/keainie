@@ -13,10 +13,11 @@
 # Win32 这一层按句柄查文件信息（ADR 0294）（FileByHandle/，q_stat.h）单算一项。
 # PEB 里系统填的字段（ADR 0309）（Peb/，probe.c）单算一项。
 # IO 完成端口（v5-22）（IoCompletion/，q_iocp.h，经 kernel32 的公开函数问）单算一项。
+# 有名字的管道等人来连（v5-23）（PipeListen/，q_listen.h，经 kernel32 的公开函数问）单算一项。
 BEGIN { FS = "\t" }
 { sub(/\r$/, "") }
 $1 == "END" { ended[FILENAME] = 1; next }
-$1 !~ /^(Nt[A-Za-z]+|exception|CreateProcess|GlobalAtom|SharedTime|Processor|fastfail|TimerResolution|Named|AlertByThreadId|WaitOnAddress|SrwCondition|FileByHandle|Peb|IoCompletion)\/[a-z0-9_]+$/ { next }
+$1 !~ /^(Nt[A-Za-z]+|exception|CreateProcess|GlobalAtom|SharedTime|Processor|fastfail|TimerResolution|Named|AlertByThreadId|WaitOnAddress|SrwCondition|FileByHandle|Peb|IoCompletion|PipeListen)\/[a-z0-9_]+$/ { next }
 FILENAME == ARGV[1] { got[$1] = $2; next }
 {
     if (!($1 in seen)) { seen[$1] = ++total; order[total] = $1 }

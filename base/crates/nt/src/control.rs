@@ -9,6 +9,10 @@ use crate::file::{Kind, Storage, Stream, FILE_READ_DATA, FILE_WRITE_DATA};
 use crate::handles::{Handle, Handles, CURRENT_PROCESS, CURRENT_THREAD};
 use crate::{Host, Memory, Object, Status};
 
+/// [MS-FSCC]「FSCTL_PIPE_LISTEN」：等人来连（ConnectNamedPipe）
+pub const FSCTL_PIPE_LISTEN: u32 = 0x0011_0008;
+/// [MS-FSCC]「FSCTL_PIPE_DISCONNECT」：断开（DisconnectNamedPipe）
+pub const FSCTL_PIPE_DISCONNECT: u32 = 0x0011_0004;
 /// [MS-FSCC]「FSCTL_PIPE_PEEK Request」
 pub const FSCTL_PIPE_PEEK: u32 = 0x0011_400C;
 /// 文档「FSCTL_GET_REPARSE_POINT」

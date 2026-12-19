@@ -3,26 +3,113 @@
 //! 建实例的拿一头；另一头在这里等着，第一个打开另一端的拿走。规矩（行不行、答什么）在 `base_nt::pipe`。
 //!
 //! 实例跟着建它的那一端走：那一端的句柄都关了，等着的另一头也跟着关，名字表里只留一个指不到东西的弱引用，下次用到时扫掉。
+//!
+//! 断开再连（DisconnectNamedPipe、ConnectNamedPipe，v5-23，`tools/nt-answers/q_listen.h`）：断开时新建一对套接字，
+//! 用 `dup2` 把建实例那一端的 fd 原地换成新的一头（句柄、MacFile 都不用变），老的客户端那头的对面就关了；
+//! 新的另一头留着，但要等建实例的那一端再等连接（ConnectNamedPipe）才让人连（`async_already`：断开以后没等就连不上）。
+//! 每断开一次，「第几次连接」加 1：等连接的看到号变了，就以 C00000B0 收场（`disconnect_while_waiting`）；
+//! 客户端那头记着自己连的是第几次，写的时候对面没了、号又对不上，就是被断开了，答 C00000B0（`client_after_disconnect` 233），
+//! 不是对面关了（C00000B1，232）。
 
 use crate::files::{self, MacFile};
 use base_nt::file::{File, Open};
 use base_nt::pipe::{self, Shape};
 use base_nt::Status;
 use std::collections::HashMap;
-use std::os::fd::OwnedFd;
-use std::sync::{Arc, Mutex, PoisonError, Weak};
+use std::os::fd::{AsRawFd, OwnedFd, RawFd};
+use std::sync::{Arc, Condvar, Mutex, PoisonError, Weak};
 
-/// 一个实例。还没人连上时，另一头在 `other_end` 里等着。`quota` 是建它时两个配额之和，两头的第 5 类都答它。
+/// 一个实例。`quota` 是建它时两个配额之和，两头的第 5 类都答它。
 #[derive(Debug)]
 pub struct Instance {
-    other_end: Mutex<Option<OwnedFd>>,
+    state: Mutex<State>,
+    /// 有人连上了、断开了：等连接的醒过来看
+    changed: Condvar,
     quota: u64,
 }
 
+#[derive(Debug)]
+struct State {
+    /// 还没人连上时，另一头在这里等着
+    other_end: Option<OwnedFd>,
+    /// 让不让人连：刚建出来的让；断开以后不让，等建实例的那一端再等连接
+    open: bool,
+    /// 第几次连接，每断开一次加 1
+    connection: u64,
+}
+
+/// 管道的一端带着什么：建实例的那一端带着实例；打开的那一端记着实例和连的是第几次
+#[derive(Debug)]
+pub enum End {
+    Server(Arc<Instance>),
+    Client(Weak<Instance>, u64),
+}
+
+/// 等连接的结果
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Listen {
+    /// 等的时候不用等：对面已经连着（535）
+    Connected,
+    /// 对面连上又关了（232）
+    Closing,
+    /// 要等
+    Wait(u64),
+}
+
 impl Instance {
+    fn state(&self) -> std::sync::MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     /// 还没人连上（读、写答 C00000B3，NtCreateNamedPipeFile/read_listening、write_listening）
     pub fn listening(&self) -> bool {
-        self.other_end.lock().unwrap_or_else(PoisonError::into_inner).is_some()
+        let state = self.state();
+        state.other_end.is_some() && state.open
+    }
+
+    /// 现在是第几次连接
+    pub fn connection(&self) -> u64 {
+        self.state().connection
+    }
+
+    /// 开始等连接（ConnectNamedPipe）。断开了的这时才让人连。`closed` 是对面连上以后又关了没有
+    pub fn listen(&self, closed: impl FnOnce() -> bool) -> Listen {
+        let mut state = self.state();
+        if state.other_end.is_none() {
+            return if closed() { Listen::Closing } else { Listen::Connected };
+        }
+        state.open = true;
+        Listen::Wait(state.connection)
+    }
+
+    /// 等到有人连上（PipeListen/sync_wait、async_connected）；等的时候被断开了答 C00000B0（disconnect_while_waiting）
+    pub fn wait_connected(&self, connection: u64) -> Result<(), Status> {
+        let mut state = self.state();
+        loop {
+            if state.connection != connection {
+                return Err(Status::PIPE_DISCONNECTED);
+            }
+            if state.other_end.is_none() {
+                return Ok(());
+            }
+            state = self.changed.wait(state).unwrap_or_else(PoisonError::into_inner);
+        }
+    }
+
+    /// 断开（DisconnectNamedPipe）：`server` 是建实例那一端的 fd，原地换成新的一对套接字的一头。
+    /// 新的另一头留着，不让人连；第几次连接加 1，叫醒等着的
+    pub fn disconnect(&self, server: RawFd) -> Result<(), Status> {
+        let (mine, other) = files::socket_pair().map_err(|_| Status::NO_MEMORY)?;
+        let mut state = self.state();
+        // 安全：两个都是打开的 fd；dup2 原地换掉 server，不另起号，用着它的句柄不用变
+        if unsafe { libc::dup2(mine.as_raw_fd(), server) } < 0 {
+            return Err(Status::UNSUCCESSFUL);
+        }
+        state.other_end = Some(other);
+        state.open = false;
+        state.connection += 1;
+        self.changed.notify_all();
+        Ok(())
     }
 }
 
@@ -62,8 +149,12 @@ impl Pipes {
         };
         let information = pipe::decide(existing, call)?;
         let (mine, other) = files::socket_pair().map_err(|_| Status::NO_MEMORY)?;
-        let instance = Arc::new(Instance { other_end: Mutex::new(Some(other)), quota: call.quota() });
-        let file = files::wrap_pipe_end(mine, open.keeps_position, call.quota(), Some(instance.clone()))
+        let instance = Arc::new(Instance {
+            state: Mutex::new(State { other_end: Some(other), open: true, connection: 0 }),
+            changed: Condvar::new(),
+            quota: call.quota(),
+        });
+        let file = files::wrap_pipe_end(mine, open.keeps_position, call.quota(), End::Server(instance.clone()))
             .map_err(|_| Status::NO_MEMORY)?;
         let pipe = all
             .entry(key)
@@ -89,13 +180,19 @@ impl Pipes {
         }
         pipe::other_end_allowed(pipe.shape, open.access)?;
         let waiting = pipe.instances.iter().filter_map(Weak::upgrade).find_map(|instance| {
-            let fd = instance.other_end.lock().unwrap_or_else(PoisonError::into_inner).take();
-            fd.map(|fd| (fd, instance.quota))
+            let mut state = instance.state();
+            if !state.open {
+                return None;
+            }
+            let fd = state.other_end.take();
+            instance.changed.notify_all();
+            fd.map(|fd| (fd, instance.quota, Arc::downgrade(&instance), state.connection))
         });
-        // 实例都有人连着了，连过又走了的也算（/open_other_end_again、/open_after_writer_left）
-        let (fd, quota) = waiting.ok_or(Status::PIPE_NOT_AVAILABLE)?;
-        // 另一端不拿着实例：实例只跟着建它的那一端走
-        files::wrap_pipe_end(fd, open.keeps_position, quota, None).map_err(|_| Status::NO_MEMORY)
+        // 实例都有人连着了，连过又走了的也算（/open_other_end_again、/open_after_writer_left）；断开了还没再等的也连不上
+        let (fd, quota, instance, connection) = waiting.ok_or(Status::PIPE_NOT_AVAILABLE)?;
+        // 另一端只记着实例（弱引用）：实例只跟着建它的那一端走
+        files::wrap_pipe_end(fd, open.keeps_position, quota, End::Client(instance, connection))
+            .map_err(|_| Status::NO_MEMORY)
     }
 }
 
@@ -145,5 +242,71 @@ mod tests {
         client.storage().write_here(data.as_ptr() as u64, 2).unwrap();
         assert_eq!(server.storage().standard(), Ok(at(2)));
         assert_eq!(client.storage().standard(), Ok(at(0)));
+    }
+
+    fn listening_pipe(name: &str) -> (Pipes, Vec<u16>, File<MacFile>, Open) {
+        let call = pipe::Create {
+            access: 0xC000_0000 | 0x100 | 0x10_0000,
+            share: 3,
+            disposition: 3,
+            options: 0x20,
+            pipe_type: 0,
+            read_mode: 0,
+            most: 1,
+            inbound: 512,
+            outbound: 512,
+            timeout: true,
+        };
+        let how = pipe::check(&call).unwrap();
+        let pipes = Pipes::default();
+        let name: Vec<u16> = name.encode_utf16().collect();
+        let (server, _) = pipes.create(&name, &call, how).unwrap();
+        let open = Open {
+            access: 0xC000_0000 | 0x100 | 0x10_0000,
+            keeps_position: true,
+            want: base_nt::file::Want::File,
+            share: 3,
+            mode: 0x20,
+        };
+        (pipes, name, server, open)
+    }
+
+    /// q_listen.h 在这一层的样子：刚建出来就让人连；断开以后连不上，再等连接才连得上；断开时等着的以 C00000B0 收场；
+    /// 老的客户端那头写，答 C00000B0（233），对面关了才是 C00000B1
+    #[test]
+    fn disconnecting_closes_the_client_and_waits_for_the_next_listen() {
+        let (pipes, name, server, open) = listening_pipe("keainie-disconnect");
+        let instance = server.storage().instance().unwrap().clone();
+        let client = pipes.open(&name, open).unwrap();
+        assert_eq!(instance.listen(|| false), Listen::Connected);
+        assert_eq!(server.storage().disconnect_pipe(), Some(Ok(())));
+        // 断开以后、再等以前：连不上，读写答「还没人连」也不对，只是不让连
+        assert!(!instance.listening());
+        assert_eq!(pipes.open(&name, open).err(), Some(Status::PIPE_NOT_AVAILABLE));
+        let data = b"x";
+        assert_eq!(client.storage().write_here(data.as_ptr() as u64, 1), Err(Status::PIPE_DISCONNECTED));
+        // 再等：让人连了；等着的时候又断开，等的那次以 C00000B0 收场
+        let Listen::Wait(connection) = instance.listen(|| false) else { panic!("该等") };
+        assert!(instance.listening());
+        let (tell, waited) = std::sync::mpsc::channel();
+        {
+            let instance = instance.clone();
+            std::thread::spawn(move || tell.send(instance.wait_connected(connection)));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        assert_eq!(server.storage().disconnect_pipe(), Some(Ok(())));
+        assert_eq!(waited.recv_timeout(std::time::Duration::from_secs(2)), Ok(Err(Status::PIPE_DISCONNECTED)));
+        // 再等、有人来连：等到了，数据照走
+        let Listen::Wait(connection) = instance.listen(|| false) else { panic!("该等") };
+        let again = pipes.open(&name, open).unwrap();
+        assert_eq!(instance.wait_connected(connection), Ok(()));
+        again.storage().write_here(b"hi".as_ptr() as u64, 2).unwrap();
+        let mut got = [0u8; 2];
+        assert_eq!(server.storage().read_here(got.as_mut_ptr() as u64, 2), Ok(2));
+        assert_eq!(&got, b"hi");
+        // 建实例的那一端关了（不是断开）：写答 C00000B1（232）
+        drop(server);
+        drop(instance);
+        assert_eq!(again.storage().write_here(b"x".as_ptr() as u64, 1), Err(Status::PIPE_CLOSING));
     }
 }

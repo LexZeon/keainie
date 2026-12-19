@@ -1,0 +1,58 @@
+From: Keainie contributors
+Subject: [PATCH] opengl32: Load even when the unix side cannot be loaded.
+
+opengl32's DllMain returns FALSE when its unix library fails to load, so
+the DLL and every DLL that imports it fail to initialize. wined3d imports
+opengl32, and d3dcompiler_47 imports wined3d for the vkd3d shader
+compiler, so a program that only wants to compile HLSL (a D3D11 program
+on a non-wined3d D3D11 such as DXMT) gets "DLL initialization failed"
+(0x8007045A) for d3dcompiler_47.dll.
+
+On Windows opengl32.dll loads whether or not the display driver has an
+OpenGL implementation; only the GL calls fail. Do the same: remember
+whether the unix side loaded, return TRUE either way, and skip the
+per-thread and detach calls into it when it did not load.
+
+Keainie's base does not load opengl32.so yet (it needs win32u.so), and
+osu!lazer (D3D11 through DXMT) stopped at the first shader compile.
+
+---
+ dlls/opengl32/wgl.c | 9 +++++++--
+ 1 file changed, 7 insertions(+), 2 deletions(-)
+
+--- a/dlls/opengl32/wgl.c
++++ b/dlls/opengl32/wgl.c
+@@ -1708,6 +1708,9 @@
+     return STATUS_SUCCESS;
+ }
+ 
++/* whether the unix side loaded: without it the DLL still loads, as opengl32 does on Windows, and GL calls fail */
++static BOOL unix_loaded;
++
+ /***********************************************************************
+  *           OpenGL initialisation routine
+  */
+@@ -1726,11 +1729,13 @@
+             (status = UNIX_CALL( process_attach, &params )))
+         {
+             ERR( "Failed to load unixlib, status %#lx\n", status );
+-            return FALSE;
++            return TRUE;
+         }
++        unix_loaded = TRUE;
+ 
+         /* fallthrough */
+     case DLL_THREAD_ATTACH:
++        if (!unix_loaded) break;
+         if ((status = UNIX_CALL( thread_attach, NtCurrentTeb() )))
+         {
+             WARN( "Failed to initialize thread, status %#lx\n", status );
+@@ -1740,7 +1745,7 @@
+ 
+     case DLL_PROCESS_DETACH:
+         if (reserved) break;
+-        UNIX_CALL( process_detach, NULL );
++        if (unix_loaded) UNIX_CALL( process_detach, NULL );
+ #ifndef _WIN64
+         cleanup_wow64_strings();
+ #endif

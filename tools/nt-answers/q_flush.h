@@ -3,7 +3,8 @@
  * 公开文档 ZwFlushVirtualMemory、IO_STATUS_BLOCK、ZwMapViewOfSection、ZwUnmapViewOfSection。
  * 每题一个 32 KiB 文件和一个同样大的 section。view 是映射的长度，start 和 bytes 是给刷新的范围。
  * 信息用十六进制（和 shm_file 一样），回写的视图内偏移和长度用十进制。绝不打印地址。 */
-enum flush_kind { flush_gone, flush_ro, flush_clean, flush_dirty };
+/* flush_null_io：写过、不给 IO_STATUS_BLOCK；flush_kernel32：写过、经 kernel32 的 FlushViewOfFile（v5-23，Wine 的 kernelbase 第 4 个参数给 0） */
+enum flush_kind { flush_gone, flush_ro, flush_clean, flush_dirty, flush_null_io, flush_kernel32 };
 struct flush_case {
     const char *id;
     const WCHAR *leaf;
@@ -22,6 +23,8 @@ static const struct flush_case flush_cases[] = {
     { "NtFlushVirtualMemory/flush_zero",        L"fm08.dat", flush_dirty, 0x8000, 0,      0      },
     { "NtFlushVirtualMemory/flush_zero_inside", L"fm09.dat", flush_dirty, 0x8000, 0x2000, 0      },
     { "NtFlushVirtualMemory/flush_zero_short",  L"fm10.dat", flush_dirty, 0x4000, 0x1000, 0      },
+    { "NtFlushVirtualMemory/flush_null_io",     L"fm11.dat", flush_null_io, 0x8000, 0x2000, 0x1000 },
+    { "NtFlushVirtualMemory/flush_kernel32",    L"fm12.dat", flush_kernel32, 0x8000, 0x2000, 0x1000 },
 };
 
 typedef NTS (NTAPI *flush_proc_t)(HANDLE, void **, SIZE_T *, IOSB *);
@@ -52,7 +55,7 @@ static void flush_one(const struct flush_case *c, flush_proc_t proc)
         goto done;
     }
     origin = (ULONG_PTR)base;
-    if (c->kind == flush_dirty) {
+    if (c->kind == flush_dirty || c->kind == flush_null_io || c->kind == flush_kernel32) {
         volatile BYTE *v = (volatile BYTE *)base;
         v[c->start] = 0x39;
         if (size == 2) v[c->start + 1] = 0x6c;
@@ -63,9 +66,16 @@ static void flush_one(const struct flush_case *c, flush_proc_t proc)
         base = NULL; /* 不再访问原视图。在再次分配之前立即提问。 */
     }
     addr = (void *)(origin + c->start);
+    if (c->kind == flush_kernel32) {
+        BOOL ok;
+        SetLastError(0);
+        ok = FlushViewOfFile(addr, size);
+        SAY(c->id, "ok=%d error=%lu", ok ? 1 : 0, (unsigned long)GetLastError());
+        goto done;
+    }
     io.u.Status = (NTS)0xa5a5a5a5;
     io.Information = 0xa5a5;
-    s = proc(CUR, &addr, &size, &io);
+    s = proc(CUR, &addr, &size, c->kind == flush_null_io ? NULL : &io);
     off = (ULONG_PTR)addr - origin;
     SAY(c->id, "%08lX io=%08lX info=%llx offset=%lld size=%llu",
         CODE(s), CODE(io.u.Status), HEX(io.Information), off < view_size ? (long long)off : -1LL, HEX(size));

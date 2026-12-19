@@ -2063,6 +2063,8 @@ NtOpenFile/share_dir_all_delete	first=00000000 second=00000000 after_close=00000
 NtOpenFile/share_dir_none_sync	first=00000000 second=00000000 after_close=00000000
 NtOpenFile/share_dir_sync_list	first=00000000 second=00000000 after_close=00000000
 NtFlushVirtualMemory/flush_unmapped	C0000019 io=C0000019 info=0 offset=0 size=32768
+NtFlushVirtualMemory/flush_null_io	C0000005 io=A5A5A5A5 info=a5a5 offset=8192 size=4096
+NtFlushVirtualMemory/flush_kernel32	ok=1 error=0
 NtFlushVirtualMemory/flush_readonly	00000000 io=00000000 info=0 offset=0 size=32768
 NtFlushVirtualMemory/flush_unwritten	00000000 io=00000000 info=0 offset=0 size=32768
 NtFlushVirtualMemory/flush_whole	00000000 io=00000000 info=0 offset=0 size=32768
@@ -2149,6 +2151,35 @@ IoCompletion/ex_left_one	ok=1 error=0 bytes=2 key=2 ov=n
 IoCompletion/associate_file	same_port=1 error=0
 IoCompletion/associate_twice	made=0 error=87
 IoCompletion/file_write	ok=1 error=0
+PipeListen/sync_already	ok=0 error=535
+PipeListen/sync_closed_before	ok=0 error=232
+PipeListen/disconnect	1
+PipeListen/sync_wait	wait=0 ok=1 client=1
+PipeListen/sync_data	ok=1 got=2 text=hi
+PipeListen/client_after_disconnect	ok=0 error=233
+PipeListen/async_pending	ok=0 error=997 internal=103 event=258
+PipeListen/async_twice	ok=0 error=997
+PipeListen/async_connected	wait=0 ok=1 got=0 internal=0
+PipeListen/async_already	client=0 ok=0 error=997 event=258
+PipeListen/disconnect_while_waiting	ok=1 error=0 wait=0 result=0 result_error=233
+PipeListen/port_pending	ok=0 error=997
+PipeListen/port_packet	ok=1 got=0 key=55 same_ov=1
+NtWaitForKeyedEvent/create	00000000 handle=1
+NtWaitForKeyedEvent/release_nobody	00000102
+NtWaitForKeyedEvent/release_nobody_wait	00000102
+NtWaitForKeyedEvent/wait_nobody	00000102
+NtWaitForKeyedEvent/wait_nobody_wait	00000102
+NtWaitForKeyedEvent/wait_then_release	release=00000000 wait=00000000
+NtWaitForKeyedEvent/release_then_wait	wait=00000000 release=00000000
+NtWaitForKeyedEvent/other_key	release=00000102 woken=0
+NtWaitForKeyedEvent/other_key_then_same	release=00000000 wait=00000000
+NtWaitForKeyedEvent/one_of_two	release=00000000 woken=1
+NtWaitForKeyedEvent/odd_key_release	C00000EF
+NtWaitForKeyedEvent/odd_key_wait	C00000EF
+NtWaitForKeyedEvent/handle_zero	release=00000000 wait=00000000
+NtWaitForKeyedEvent/handle_zero_nobody	00000102
+NtWaitForKeyedEvent/wrong_type	release=C0000024 wait=C0000024
+NtWaitForKeyedEvent/closed	C0000008
 IoCompletion/file_write_packet	ok=1 error=0 bytes=7 key=77 ov=0
 IoCompletion/file_read_eof	ok=0 error=997
 IoCompletion/file_read_eof_packet	ok=0 error=38 bytes=0 key=77 ov=1
@@ -2158,6 +2189,19 @@ IoCompletion/pipe_read	ok=0 error=997
 IoCompletion/pipe_read_nothing_yet	ok=0 error=258 bytes=dead key=beef ov=n
 IoCompletion/pipe_read_packet	ok=1 error=0 bytes=3 key=99 ov=3
 IoCompletion/pipe_read_result	ok=1 done=3 text=abc
+NtSuspendThread/counts	suspend=0,1 resume=2
+NtSuspendThread/stopped	1
+NtSuspendThread/context_spin	ok=1 in_ntdll=0 near_spin=1 flags_kept=1
+NtSuspendThread/report_spin	ok=1 high=c0000000
+NtSuspendThread/redirect	set=1 resume=1 landed=1
+NtSuspendThread/resume_running	0
+NtSuspendThread/context_sleeping	ok=1 in_ntdll=1
+NtSuspendThread/report_sleeping	ok=1 high=d0000000
+NtSuspendThread/context_running	ok=1
+NtSuspendThread/no_access	ret=ffffffff error=5
+NtSuspendThread/exited	ret=ffffffff error=5
+NtSuspendThread/exited_resume	ret=0 error=0
+NtSuspendThread/redirect_exit	7
 NtSetInformationFile/basic_zero	before=20 seed=f set=00000000 io=00000000 info=0 now=20 same=f mark=0 minus=0 closed=20 same=f mark=0 minus=0
 NtSetInformationFile/basic_creation	before=20 seed=f set=00000000 io=00000000 info=0 now=20 same=6 mark=1 minus=0 closed=20 same=6 mark=1 minus=0
 NtSetInformationFile/basic_access	before=20 seed=f set=00000000 io=00000000 info=0 now=20 same=5 mark=2 minus=0 closed=20 same=5 mark=2 minus=0

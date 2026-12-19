@@ -26,6 +26,7 @@ pub mod image;
 pub mod info;
 pub mod input;
 pub mod keyboard;
+pub mod keyed;
 pub mod layout;
 pub mod line;
 pub mod link;
@@ -114,6 +115,8 @@ impl Status {
     pub const NO_CALLBACK_ACTIVE: Status = Status(0xC000_0258);
     /// 线程已经开始结束（[MS-ERREF] 的 NTSTATUS 表 STATUS_THREAD_IS_TERMINATING）
     pub const THREAD_IS_TERMINATING: Status = Status(0xC000_004B);
+    /// 挂起次数到顶了（[MS-ERREF] 的 NTSTATUS 表 STATUS_SUSPEND_COUNT_EXCEEDED）
+    pub const SUSPEND_COUNT_EXCEEDED: Status = Status(0xC000_004A);
     /// 程序执行 int3（[MS-ERREF] 的 NTSTATUS 表 STATUS_BREAKPOINT）。不是错误码，是警告
     pub const BREAKPOINT: Status = Status(0x8000_0003);
     /// 不认识的指令（STATUS_ILLEGAL_INSTRUCTION）
@@ -190,6 +193,10 @@ impl Status {
     pub const INVALID_DEVICE_REQUEST: Status = Status(0xC000_0010);
     pub const FILE_IS_A_DIRECTORY: Status = Status(0xC000_00BA);
     pub const PIPE_CLOSING: Status = Status(0xC000_00B1);
+    /// 管道被建它的那一端断开了（[MS-ERREF] 的 NTSTATUS 表 STATUS_PIPE_DISCONNECTED，kernel32 答 233）
+    pub const PIPE_DISCONNECTED: Status = Status(0xC000_00B0);
+    /// 等连接时对面已经连上了（[MS-ERREF] 的 NTSTATUS 表 STATUS_PIPE_CONNECTED，ConnectNamedPipe 答 535）
+    pub const PIPE_CONNECTED: Status = Status(0xC000_00B2);
     /// 管道的实例满了，不能再建（[MS-ERREF] 2.3.1）
     pub const INSTANCE_NOT_AVAILABLE: Status = Status(0xC000_00AB);
     /// 管道的实例都有人连着了，不能再打开另一端
@@ -567,6 +574,8 @@ pub enum Object<H: Host> {
     Timer(Arc<timer::Timer>),
     /// IO 完成端口（v5-22，[`completion`]）
     Completion(Arc<completion::Port>),
+    /// 键控事件（v5-23，[`keyed`]）
+    Keyed(Arc<keyed::Keyed>),
 }
 
 impl<H: Host> Clone for Object<H> {
@@ -586,6 +595,7 @@ impl<H: Host> Clone for Object<H> {
             Object::Key(k) => Object::Key(k.clone()),
             Object::Timer(t) => Object::Timer(t.clone()),
             Object::Completion(c) => Object::Completion(c.clone()),
+            Object::Keyed(k) => Object::Keyed(k.clone()),
         }
     }
 }
@@ -610,6 +620,7 @@ impl<H: Host> Object<H> {
             (Object::Key(a), Object::Key(b)) => Arc::ptr_eq(a, b),
             (Object::Timer(a), Object::Timer(b)) => Arc::ptr_eq(a, b),
             (Object::Completion(a), Object::Completion(b)) => Arc::ptr_eq(a, b),
+            (Object::Keyed(a), Object::Keyed(b)) => Arc::ptr_eq(a, b),
             _ => false,
         }
     }

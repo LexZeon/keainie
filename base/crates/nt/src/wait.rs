@@ -152,7 +152,9 @@ fn ready<H: Host>(object: &Object<H>, take: bool) -> Result<Got, Status> {
         | Object::Link(_)
         | Object::Token(_)
         | Object::Key(_)
-        | Object::User(_) => Err(Status::ACCESS_DENIED),
+        | Object::User(_)
+        // 键控事件能不能等没问过，先和这些一样
+        | Object::Keyed(_) => Err(Status::ACCESS_DENIED),
     }
 }
 

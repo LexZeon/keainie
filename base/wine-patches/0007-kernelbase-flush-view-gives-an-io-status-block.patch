@@ -1,0 +1,114 @@
+From: Keainie contributors
+Subject: [PATCH] kernelbase: Give NtFlushVirtualMemory an IO_STATUS_BLOCK in FlushViewOfFile.
+
+FlushViewOfFile calls NtFlushVirtualMemory with 0 as the fourth
+argument, which Wine declares as an unknown ULONG. The public
+documentation (ZwFlushVirtualMemory) gives it as PIO_STATUS_BLOCK
+IoStatus, and real Windows answers STATUS_ACCESS_VIOLATION (C0000005)
+when it is NULL: on Windows Server 2022 and 2025, 32-bit and 64-bit,
+flushing a written view with a NULL IO_STATUS_BLOCK fails with
+C0000005, while FlushViewOfFile on the same view succeeds
+(tools/nt-answers/q_flush.h, NtFlushVirtualMemory/flush_null_io and
+flush_kernel32).
+
+Declare the argument as IO_STATUS_BLOCK *, pass one from FlushViewOfFile,
+and carry it through wow64 and the flush APC. Wine's own implementation
+does not fill it in; that is left alone.
+
+On Keainie's base, which answers like Windows, FlushViewOfFile failed
+with ERROR_NOACCESS and Realm (osu!lazer's database) stopped the program
+with a fail-fast.
+
+---
+--- a/include/winternl.h
++++ b/include/winternl.h
+@@ -4637,7 +4637,7 @@
+ NTSYSAPI NTSTATUS  WINAPI NtFlushInstructionCache(HANDLE,LPCVOID,SIZE_T);
+ NTSYSAPI NTSTATUS  WINAPI NtFlushKey(HANDLE);
+ NTSYSAPI NTSTATUS  WINAPI NtFlushProcessWriteBuffers(void);
+-NTSYSAPI NTSTATUS  WINAPI NtFlushVirtualMemory(HANDLE,LPCVOID*,SIZE_T*,ULONG);
++NTSYSAPI NTSTATUS  WINAPI NtFlushVirtualMemory(HANDLE,LPCVOID*,SIZE_T*,IO_STATUS_BLOCK*);
+ NTSYSAPI NTSTATUS  WINAPI NtFlushWriteBuffer(VOID);
+ NTSYSAPI NTSTATUS  WINAPI NtFreeVirtualMemory(HANDLE,PVOID*,SIZE_T*,ULONG);
+ NTSYSAPI NTSTATUS  WINAPI NtFsControlFile(HANDLE,HANDLE,PIO_APC_ROUTINE,PVOID,PIO_STATUS_BLOCK,ULONG,PVOID,ULONG,PVOID,ULONG);
+--- a/dlls/kernelbase/memory.c
++++ b/dlls/kernelbase/memory.c
+@@ -123,7 +123,8 @@
+  */
+ BOOL WINAPI DECLSPEC_HOTPATCH FlushViewOfFile( const void *base, SIZE_T size )
+ {
+-    NTSTATUS status = NtFlushVirtualMemory( GetCurrentProcess(), &base, &size, 0 );
++    IO_STATUS_BLOCK io;
++    NTSTATUS status = NtFlushVirtualMemory( GetCurrentProcess(), &base, &size, &io );
+ 
+     if (status == STATUS_NOT_MAPPED_DATA) status = STATUS_SUCCESS;
+     return set_ntstatus( status );
+--- a/dlls/ntdll/signal_arm64ec.c
++++ b/dlls/ntdll/signal_arm64ec.c
+@@ -421,7 +421,7 @@
+ DEFINE_WRAPPED_SYSCALL(NtFlushInstructionCache, (HANDLE handle, const void *addr, SIZE_T size))
+ DEFINE_SYSCALL(NtFlushKey, (HANDLE key))
+ DEFINE_SYSCALL(NtFlushProcessWriteBuffers, (void))
+-DEFINE_SYSCALL(NtFlushVirtualMemory, (HANDLE process, LPCVOID *addr_ptr, SIZE_T *size_ptr, ULONG unknown))
++DEFINE_SYSCALL(NtFlushVirtualMemory, (HANDLE process, LPCVOID *addr_ptr, SIZE_T *size_ptr, IO_STATUS_BLOCK *io))
+ DEFINE_WRAPPED_SYSCALL(NtFreeVirtualMemory, (HANDLE process, PVOID *addr_ptr, SIZE_T *size_ptr, ULONG type))
+ DEFINE_SYSCALL(NtFsControlFile, (HANDLE handle, HANDLE event, PIO_APC_ROUTINE apc, void *apc_context, IO_STATUS_BLOCK *io, ULONG code, void *in_buffer, ULONG in_size, void *out_buffer, ULONG out_size))
+ DEFINE_WRAPPED_SYSCALL(NtGetContextThread, (HANDLE handle, ARM64_NT_CONTEXT *context))
+--- a/dlls/ntdll/unix/server.c
++++ b/dlls/ntdll/unix/server.c
+@@ -540,18 +540,22 @@
+         else result->virtual_protect.status = STATUS_INVALID_PARAMETER;
+         break;
+     case APC_VIRTUAL_FLUSH:
++    {
++        IO_STATUS_BLOCK io;
++
+         result->type = call->type;
+         addr = wine_server_get_ptr( call->virtual_flush.addr );
+         size = call->virtual_flush.size;
+         if ((ULONG_PTR)addr == call->virtual_flush.addr && size == call->virtual_flush.size)
+         {
+             result->virtual_flush.status = NtFlushVirtualMemory( NtCurrentProcess(),
+-                                                                 (const void **)&addr, &size, 0 );
++                                                                 (const void **)&addr, &size, &io );
+             result->virtual_flush.addr = wine_server_client_ptr( addr );
+             result->virtual_flush.size = size;
+         }
+         else result->virtual_flush.status = STATUS_INVALID_PARAMETER;
+         break;
++    }
+     case APC_VIRTUAL_LOCK:
+         result->type = call->type;
+         addr = wine_server_get_ptr( call->virtual_lock.addr );
+--- a/dlls/ntdll/unix/virtual.c
++++ b/dlls/ntdll/unix/virtual.c
+@@ -6638,7 +6638,7 @@
+  *             ZwFlushVirtualMemory   (NTDLL.@)
+  */
+ NTSTATUS WINAPI NtFlushVirtualMemory( HANDLE process, LPCVOID *addr_ptr,
+-                                      SIZE_T *size_ptr, ULONG unknown )
++                                      SIZE_T *size_ptr, IO_STATUS_BLOCK *io )
+ {
+     struct file_view *view;
+     unsigned int status = STATUS_SUCCESS;
+--- a/dlls/wow64/virtual.c
++++ b/dlls/wow64/virtual.c
+@@ -286,14 +286,16 @@
+     HANDLE process = get_handle( &args );
+     ULONG *addr32 = get_ptr( &args );
+     ULONG *size32 = get_ptr( &args );
+-    ULONG unknown = get_ulong( &args );
++    IO_STATUS_BLOCK32 *io32 = get_ptr( &args );
+ 
+     void *addr;
+     SIZE_T size;
++    IO_STATUS_BLOCK io;
+     NTSTATUS status;
+ 
+     status = NtFlushVirtualMemory( process, (const void **)addr_32to64( &addr, addr32 ),
+-                                   size_32to64( &size, size32 ), unknown );
++                                   size_32to64( &size, size32 ), iosb_32to64( &io, io32 ));
++    put_iosb( io32, &io );
+     if (!status)
+     {
+         put_addr( addr32, addr );
