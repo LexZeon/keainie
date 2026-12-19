@@ -740,9 +740,12 @@
     第一遍看出位置的起点两遍不一样，改成只记不变的量），`default_place` 照着换；交给 AppKit 的窗口框收进 ±2^24（`cocoa::bounded`）。
     窗口 935 / 1056 → 948 / 1069，别的不变。7zFM 主窗口出来、画出地址栏和列表，子窗口挤在左上角；清单上底座 7-Zip 1 → 2 档，还剩 98.5%。
     这一组底座三轮做完（0303、0306、0307）。
-    **下一轮（主线）：接着量目标清单**，SumatraPDF 和 Python（官方安装包），默认运行时、底座两列都量，测完删干净。
-    第一条命令（跑过，答 `SumatraPDF-3.6.1-64-install.exe`、`SumatraPDF-3.6.1-64.zip`、`python-3.14.11-amd64.exe`，下之前对摘要）：
-    `curl -s https://www.sumatrapdfreader.org/download-free-pdf-viewer | grep -oE 'SumatraPDF-[0-9.]+-64(-install)?\.(exe|zip)' | sort -u; curl -s https://www.python.org/downloads/windows/ | grep -oE 'python-3\.[0-9]+\.[0-9]+-amd64\.exe' | head -1`
+    **主线轮：目标清单第二次量**（[ADR 0308](adr/0308-sumatrapdf-and-python-measured.md)）：SumatraPDF 默认运行时 2 档、底座 1 档（一开自己退，菜单、快捷键表没做）；
+    Python 默认运行时 3 档、底座 1 档（拿不到随机数）。还剩：默认运行时 94.6% → 90.8%，底座 98.5% → 96.9%。记分牌不变。
+    **下一轮（底座，新一组第一轮）：Python 在底座上取随机数**。`python314.dll` 用 `BCryptGenRandom`，Wine 的 bcrypt 经 `SystemFunction036` 到
+    `cryptbase.dll`，它只引入 `NtQuerySystemInformation`；先查它问的是哪一类、Wine 的 ntdll 怎么答（接口线索），再想依据、出题。
+    第一条命令（跑过，答 `Fatal Python error: _Py_HashRandomization_Init: failed to get random numbers to initialize Python`）：
+    `S=/private/tmp/claude-501/s/818295191470/scratchpad; cd $S/bpy && timeout 60 $S/base-target/x86_64-apple-darwin/release/keainie-base --ntdll-start $S/rt-0013/lib/wine/x86_64-windows/ntdll.dll Python314/python.exe -I -c "print('hi')" 2>&1 | grep -v 底座还没做 | head -3`
     **再下一组底座**：7zFM 剩下的挪窗口（`NtUserMoveWindow`）、一批排窗口（`NtUserBeginDeferWindowPos` 这三个）、菜单、滚动条，先出题，
     做到能在底座上用 7zFM 解一个压缩包；
     之后：共享方式表（开放寻址，删掉的项留着）、`locate` 每层两次取信息，都拿 7-Zip 解压量。
@@ -1202,6 +1205,8 @@
   改性能先取样看函数，每改一步重量一次，ADR 里每一步的数都留着。
 - 7zFM 崩那一轮（底座，ADR 0307）：外来的异常穿过底座时，先打出异常本身（Objective-C 的预处理钩子），调试器走不通就换这条；
   问真 Windows 的题先跑一遍看哪些值跟机器、跟次数变，再改成只记不变的量（这一轮题改了两次才稳）。
+- 第二次量目标清单（主线，ADR 0308）：官方没公布摘要的（SumatraPDF），把自己算的 sha256 写进清单，下次再下能对；
+  有签名包的（Python 的 sigstore）从签名包里取摘要对。
 ## 每轮规矩
 - 每轮开头先看上一次推送的 CI：`gh run list -b main -L 3`，ci、smoke 红的先修再干新活（顾问 2026-12-14：ci 红了 30 来个提交没人发现，ADR 0235「后来」）；没分到机器的由 `requeue.yml` 自动再排（ADR 0031「后来」），answers-probe 分支探题时的红不用管。
 - 留下一个能跑的提交。一条路 3 次不通就换，记进困难地图。连续 5 轮分数没动，自己复盘（用户 2026-12-18：以后没有顾问），写进流程改进日志。
