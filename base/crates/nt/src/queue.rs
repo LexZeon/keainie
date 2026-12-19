@@ -244,6 +244,17 @@ impl Queue {
         self.changed |= QS_POSTMESSAGE;
     }
 
+    /// 还没取的按键消息（WM_KEYFIRST 到 WM_KEYLAST）改给 `focus`：按键归取的时候焦点在哪个窗口，不是按下的时候
+    /// （真 Windows 的 `Window/accel_typeahead`，文档「Keyboard Input」的 type-ahead）。焦点是 0 的不改；鼠标、投递的不动
+    pub fn retarget_keys(&mut self, focus: u32) {
+        if focus == 0 {
+            return;
+        }
+        for (m, _) in self.input.iter_mut().filter(|(m, _)| (0x0100..=0x0109).contains(&m.message)) {
+            m.hwnd = focus;
+        }
+    }
+
     /// 放一条按键、鼠标消息（[`crate::input`] 换好的）；`key` 是按键消息分左右的那个键，别的给 0。
     /// 和队尾那条还没取的合并（真 Windows 2022、2025）：同一个窗口、同样按着的鼠标移动只留最后一次的坐标（`Window/input_two_moves`），
     /// 同一个窗口的滚轮把转的量加起来（往前、往后各一格合成一条 0：`input_wheel`，同方向两格合成 240：`input_wheel_twice`）
@@ -715,5 +726,29 @@ mod tests {
         q.set_timer(W, 1, 10, 0);
         q.tick(Now { at: 100_000, tick: 10, pt: (0, 0) });
         assert!(q.wakes(QS_TIMER, false));
+    }
+
+    /// 真 Windows 的 `Window/accel_typeahead`：按键进了队列、还没取的时候焦点换了，取的时候给新的焦点；鼠标消息不跟着焦点走
+    #[test]
+    fn keys_go_to_whoever_has_the_focus_when_they_are_taken() {
+        use crate::input::WM_LBUTTONDOWN;
+        use crate::keyboard::{WM_CHAR, WM_KEYDOWN};
+        const OTHER: u32 = 0x0001_0020;
+        let any = Filter { window: Window::Any, first: 0, last: 0, kinds: 0 };
+        let mut q = Queue::default();
+        q.post_input(message(W, WM_KEYDOWN), 0x41);
+        q.post_input(message(W, WM_LBUTTONDOWN), 0);
+        q.retarget_keys(OTHER);
+        // 按窗口过滤看的也是新的焦点
+        assert_eq!(q.take(only(WM_KEYDOWN, WM_KEYDOWN), false), None);
+        assert_eq!(q.take(any, true).map(|m| (m.hwnd, m.message)), Some((OTHER, WM_KEYDOWN)));
+        assert_eq!(q.take(any, true).map(|m| (m.hwnd, m.message)), Some((W, WM_LBUTTONDOWN)));
+        // 程序自己投的字符消息不改；焦点是 0 时不改
+        q.post(message(W, WM_CHAR));
+        q.post_input(message(W, WM_KEYDOWN), 0x41);
+        q.retarget_keys(OTHER);
+        q.retarget_keys(0);
+        assert_eq!(q.take(any, true).map(|m| (m.hwnd, m.message)), Some((W, WM_CHAR)));
+        assert_eq!(q.take(any, true).map(|m| (m.hwnd, m.message)), Some((OTHER, WM_KEYDOWN)));
     }
 }

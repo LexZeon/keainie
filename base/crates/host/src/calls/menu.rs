@@ -12,6 +12,9 @@ const ITEM_INFO_SIZE: usize = 80;
 const MENU_INFO_SIZE: usize = 40;
 /// 文档「ACCEL」：fVirt（1 字节，再空 1 字节）、键、命令，6 字节
 const ACCEL_SIZE: usize = 6;
+const WM_COMMAND: u32 = 0x0111;
+const WM_INITMENU: u32 = 0x0116;
+const WM_INITMENUPOPUP: u32 = 0x0117;
 /// 文档「System Error Codes」：参数不对
 const ERROR_INVALID_PARAMETER: u32 = 87;
 
@@ -458,5 +461,59 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             self.set_last_error(menu::ERROR_INVALID_ACCEL_HANDLE);
             Status(0)
         }
+    }
+
+    /// `NtUserTranslateAccelerator(窗口, 表, MSG)`（文档「TranslateAccelerator」，真 Windows 的 `Window/accel_*`）：
+    /// 按下的键、出的字对上表里一项（[`menu::accel_command`]，修饰键看这条线程看到的）答 1，当场给传进来的窗口送
+    /// WM_COMMAND(命令, 1)、lParam 0（焦点在子窗口也送给它，`accel_child_focus`）。命令在窗口的菜单里的，先像要打开菜单那样送
+    /// WM_INITMENU(菜单栏)、一路的 WM_INITMENUPOPUP(子菜单, 第几项)（窗口禁用、有人抓着鼠标的不送）；那项变灰、禁用的不送命令，
+    /// 照样答 1（`accel_grayed`）。不是按下、对不上答 0；表不对答 0、错误码 ERROR_INVALID_ACCEL_HANDLE，窗口不对答 0、错误码不动
+    /// （`accel_bad`）
+    pub(super) fn translate_accelerator(&self, a: &Arguments) -> Status {
+        let mut bytes = [0u8; base_nt::queue::MSG_SIZE];
+        if !self.memory.read(a.get(2), &mut bytes) {
+            return Status(0);
+        }
+        let m = base_nt::queue::Message::from_bytes(&bytes);
+        if !matches!(m.message, menu::WM_KEYDOWN | menu::WM_SYSKEYDOWN | menu::WM_CHAR | menu::WM_SYSCHAR) {
+            return Status(0);
+        }
+        let Some(keys) = self.icons.accel(a.get(1)) else {
+            self.set_last_error(menu::ERROR_INVALID_ACCEL_HANDLE);
+            return Status(0);
+        };
+        let Some(hwnd) = self.windows.full(a.get(0)) else { return Status(0) };
+        let thread = Self::thread_id();
+        let held = {
+            use base_nt::input::{VK_CONTROL, VK_MENU, VK_SHIFT};
+            let queues = self.queues.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            queues.get(&thread).map_or_else(menu::Modifiers::default, |q| {
+                let k = q.keys();
+                menu::Modifiers { shift: k.down(VK_SHIFT), control: k.down(VK_CONTROL), alt: k.down(VK_MENU) }
+            })
+        };
+        let Some(cmd) = menu::accel_command(&keys, m.message, m.wparam, m.lparam, held) else { return Status(0) };
+        let cmd = u32::from(cmd);
+        let items_of = |h: u64| self.icons.with_menu(h, |m| m.items.clone());
+        if let Some(bar) = self.window_menu(u64::from(hwnd)) {
+            if menu::command_path(bar, cmd, &items_of).is_some() {
+                let disabled =
+                    self.windows.with(u64::from(hwnd), |w| w.style & base_nt::window::WS_DISABLED != 0).unwrap_or(true);
+                if !disabled && self.input.of(thread).capture == 0 {
+                    let _ = self.send(hwnd, WM_INITMENU, bar, 0);
+                    // WM_INITMENU 里程序可能改了菜单：再找一次
+                    for (popup, i) in menu::command_path(bar, cmd, &items_of).map(|(p, _)| p).unwrap_or_default() {
+                        let _ = self.send(hwnd, WM_INITMENUPOPUP, popup, i as u64);
+                    }
+                }
+                // 程序在 WM_INITMENUPOPUP 里可能刚把它变灰或者打开（文档「WM_INITMENUPOPUP」）：送命令前看现在的状态
+                let state = menu::command_path(bar, cmd, &items_of).map_or(0, |(_, state)| state);
+                if state & (menu::MF_GRAYED | menu::MF_DISABLED) != 0 {
+                    return Status(1);
+                }
+            }
+        }
+        let _ = self.send(hwnd, WM_COMMAND, u64::from(cmd) | 1 << 16, 0);
+        Status(1)
     }
 }

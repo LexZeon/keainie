@@ -730,6 +730,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             "NtUserCreateAcceleratorTable" => Self::create_accelerator_table,
             "NtUserCopyAcceleratorTable" => Self::copy_accelerator_table,
             "NtUserDestroyAcceleratorTable" => Self::destroy_accelerator_table,
+            "NtUserTranslateAccelerator" => Self::translate_accelerator,
             "NtUserCallTwoParam" => Self::call_two_param,
             "NtGdiExtGetObjectW" => Self::gdi_get_object,
             "NtUserRegisterClassExWOW" => Self::register_class,
@@ -3726,8 +3727,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         remove: bool,
         at: u64,
         now: base_nt::queue::Now,
+        focus: u32,
     ) -> Option<Result<(base_nt::queue::Message, bool), ()>> {
         let queue = queues.entry(Self::thread_id()).or_default();
+        // 按键归取的时候的焦点（`Window/accel_typeahead`）
+        queue.retarget_keys(focus);
         queue.tick(now);
         queue.looked(now.at);
         let (found, input) = queue.take_marked(filter, false)?;
@@ -3762,6 +3766,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         loop {
             self.run_events();
             let now = self.queue_now();
+            let focus = self.input.of(Self::thread_id()).focus;
             let mut queues = self.queues.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             let taken = Self::take_message(
                 &mut queues,
@@ -3770,6 +3775,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 flags & base_nt::queue::PM_REMOVE != 0,
                 a.get(0),
                 now,
+                focus,
             );
             drop(queues);
             return match taken {
@@ -3798,12 +3804,13 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         loop {
             // 系统给的事先做（别的线程换了前台，ADR 0273），做的时候不拿队列的锁
             self.run_events();
+            let focus = self.input.of(me).focus;
             let mut queues = self.queues.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             if queues.get(&me).is_some_and(|queue| queue.has_events()) {
                 continue;
             }
             let now = self.queue_now();
-            match Self::take_message(&mut queues, &self.memory, filter, true, a.get(0), now) {
+            match Self::take_message(&mut queues, &self.memory, filter, true, a.get(0), now, focus) {
                 Some(Ok((message, input))) => {
                     drop(queues);
                     if input && !self.hardware_mouse(&message, a.get(0)) {

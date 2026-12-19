@@ -1250,3 +1250,21 @@ Window/dibsec_close	ok=1 pixel=112233 written=EFCDAB section=1 before=1 after=0
 Window/dibsec_delete	plain_before=1 plain_after=0 own_view=1 first=1
 Window/dibsec_readonly	mapping=1 ok=0 error=87 bits=0
 Window/dibsec_24	ok=1 error=57005 pixel=555C63 expect=555C63 stride=12 image=24 offset=8192
+Window/accel_table	ok=1 count=8 copied=8 same=1
+Window/accel_window	foreground=1 focus=1
+Window/accel_direct	ret=1 error=57005 log=top:cmd:301:1:0
+Window/accel_bad	null_table=0 error=1403 null_window=0 error=57005 not_key=0 error=57005 keyup=0 error=57005 destroyed=0 error=1403
+Window/accel_ctrl_f	top:kd:11 top:init:bar top:popup:file:0:0 top:cmd:102:1:0 ta:100
+Window/accel_grayed	top:kd:11 top:init:bar top:popup:file:0:0 ta:100
+Window/accel_pagedown	top:cmd:301:1:0 ta:100
+Window/accel_shift_f3	top:kd:10 top:cmd:302:1:0 ta:100
+Window/accel_alt_x	top:skd:12 top:cmd:303:1:0 ta:104
+Window/accel_char_a	top:kd:41 top:cmd:304:1:0 ta:102
+Window/accel_char_shift_a	top:kd:10 top:kd:41 top:ch:41
+Window/accel_noinvert	top:kd:11 top:init:bar top:popup:file:0:0 top:cmd:101:1:0 ta:100
+Window/accel_plain_f	top:kd:46 top:ch:66
+Window/accel_ctrl_shift_f	top:kd:11 top:kd:10 top:cmd:305:1:0 ta:100
+Window/accel_extra_shift	top:kd:11 top:kd:10 top:kd:4f top:ch:f
+Window/accel_repeat	top:cmd:301:1:0 ta:100 top:cmd:301:1:0 ta:100
+Window/accel_child_focus	child:kd:11 top:init:bar top:popup:file:0:0 top:cmd:102:1:0 ta:100
+Window/accel_typeahead	child2:kd:41 top:cmd:304:1:0 ta:102

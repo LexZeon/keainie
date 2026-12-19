@@ -27,6 +27,21 @@ px = lambda x, y: b[at + y * row + x * 3: at + y * row + x * 3 + 3]
 back = px(w - 1, 0)
 print(sum(px(x, y) != back for y in range(0, abs(h), 2) for x in range(0, w, 2)))' "$1"
 }
+# 两张 BMP 的页面那块（去掉上面 15% 的工具栏）有几个像素不一样
+page_diff() {
+    python3 -I -c 'import struct, sys
+a, b = (open(p, "rb").read() for p in sys.argv[1:3])
+def info(d):
+    at, w, h = struct.unpack_from("<I", d, 10)[0], *struct.unpack_from("<ii", d, 18)
+    return at, w, h
+(ata, w, h), (atb, wb, hb) = info(a), info(b)
+if (w, h) != (wb, hb):
+    print(w * abs(h)); sys.exit()
+row = (w * 3 + 3) & ~3
+# BMP 自下而上存，h>0 时第 0 行在最下面：页面那块是 0 .. 85%
+rows = range(0, abs(h) * 85 // 100) if h > 0 else range(abs(h) * 15 // 100, abs(h))
+print(sum(a[ata + y * row: ata + y * row + w * 3] != b[atb + y * row: atb + y * row + w * 3] for y in rows))' "$1" "$2"
+}
 key() { printf 'key %s down %s\nkey %s up %s\n' "$1" "${2:-0}" "$1" "${2:-0}"; }
 
 work=$(mktemp -d)
@@ -53,13 +68,23 @@ cupsfilter -i text/plain -m application/pdf zh.txt >中文.pdf 2>/dev/null
     key 79
     say "wait 1500"
     say "shot $shots/next.bmp last"
+    # Ctrl+F 照真键盘的次序：Mac 先发 Control 按下（flagsChanged，左 Control 键码 3B），再发 F，再发 Control 松开
+    say "flags 3b 40000"
     key 03 40000
+    say "flags 3b 0"
     say "wait 800"
-    for k in 1F 0F 00 2D 05 0E 14 24; do key $k; done
+    # 照人打字的快慢：一个键隔 0.1 秒，打完停一下再回车（边打边搜每个键都会开一次搜索，连着几毫秒打完时回车会赶在搜索结束以前，
+    # 那时「下一个」还没亮，回车不算）
+    for k in 1F 0F 00 2D 05 0E 14; do key $k; say "wait 100"; done
+    say "wait 500"
+    key 24
     say "wait 2000"
     say "shot $shots/find.bmp last"
+    say "dialog"
 } >input.txt
-KEAINIE_BASE_FAKE_INPUT=input.txt "$base" --ntdll-start "$ntdll" "$app/SumatraPDF-3.6.1-64.exe" 中文.pdf >run.txt 2>/dev/null &
+# 程序复制到这次的临时文件夹里跑：便携版把设置、开过的标签页存在 exe 旁边，不复制的话上一次验收开的文件会带过来
+cp "$app/SumatraPDF-3.6.1-64.exe" .
+KEAINIE_BASE_FAKE_INPUT=input.txt "$base" --ntdll-start "$ntdll" ./SumatraPDF-3.6.1-64.exe 中文.pdf >run.txt 2>"$shots/stderr.txt" &
 pid=$!
 for _ in $(seq 120); do
     [ -s "$shots/find.bmp" ] && break
@@ -75,8 +100,14 @@ if grep -q 'MacInput/dialog.title=中文.pdf - SumatraPDF' run.txt; then ok "标
 if [ -s "$shots/open.bmp" ] && [ "$(ink "$shots/open.bmp")" -gt 5000 ]; then ok "页面画出来了"; else bad "页面没画出来"; fi
 say "② 翻页：按 PageDown，画面变了"
 if [ -s "$shots/next.bmp" ] && ! cmp -s "$shots/open.bmp" "$shots/next.bmp"; then ok "翻到下一页了"; else bad "按 PageDown 画面没变"; fi
-say "③ 搜字：Ctrl+F、打 orange3、回车，画面和前两张都不一样"
-if [ -s "$shots/find.bmp" ] && ! cmp -s "$shots/next.bmp" "$shots/find.bmp" && ! cmp -s "$shots/open.bmp" "$shots/find.bmp"; then ok "搜到了、跳过去了"; else bad "搜字以后画面没变"; fi
+say "③ 搜字：Ctrl+F、打 orange3、回车，页面那块和前两张都不一样（只看搜索框里有没有字不算）"
+# 打的字要进搜索框：落到页面上会被当成快捷键（比如 g 打开「跳到第几页」），冒出别的窗口也算没过
+after=$(grep -a MacInput/dialog run.txt | tail -1)
+if [ "$(grep -ac MacInput/dialog run.txt)" -lt 2 ] || [ "${after#*title=中文.pdf - SumatraPDF}" = "$after" ]; then
+    bad "搜字时冒出了别的窗口：${after#*title=}"
+elif [ -s "$shots/find.bmp" ] && [ "$(page_diff "$shots/next.bmp" "$shots/find.bmp")" -gt 20 ] && [ "$(page_diff "$shots/open.bmp" "$shots/find.bmp")" -gt 20 ]; then
+    ok "搜到了、跳过去了"
+else bad "搜字以后画面没变"; fi
 
 for f in "$shots"/*.bmp; do sips -s format png "$f" --out "${f%.bmp}.png" >/dev/null 2>&1 && rm -f "$f"; done
 say "截图在 $shots"

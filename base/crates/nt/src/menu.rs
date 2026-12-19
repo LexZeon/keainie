@@ -469,6 +469,84 @@ impl Icons {
     }
 }
 
+/// 文档「ACCEL」的 fVirt
+pub const FVIRTKEY: u8 = 0x01;
+pub const FSHIFT: u8 = 0x04;
+pub const FCONTROL: u8 = 0x08;
+pub const FALT: u8 = 0x10;
+pub const WM_KEYDOWN: u32 = 0x0100;
+pub const WM_CHAR: u32 = 0x0102;
+pub const WM_SYSKEYDOWN: u32 = 0x0104;
+pub const WM_SYSCHAR: u32 = 0x0106;
+
+/// 按键那一刻按着的修饰键（这条线程看到的，文档「GetKeyState」）
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Modifiers {
+    pub shift: bool,
+    pub control: bool,
+    pub alt: bool,
+}
+
+/// 快捷键表里对上这条消息的头一项的命令（文档「ACCEL」「TranslateAccelerator」，真 Windows 的 `Window/accel_*`）：
+/// 带 FVIRTKEY 的看 WM_KEYDOWN、WM_SYSKEYDOWN 的虚拟键，Shift、Ctrl、Alt 都要和表里的一样（Ctrl+Shift+O 不算 Ctrl+O）；
+/// 不带的看 WM_CHAR、WM_SYSCHAR 的字（分大小写），要不要 Alt 看 lParam 第 29 位（文档「WM_SYSCHAR」的 context code）。
+/// 放开、别的消息都答 None
+pub fn accel_command(keys: &[Accel], message: u32, wparam: u64, lparam: u64, held: Modifiers) -> Option<u16> {
+    let virtual_key = match message {
+        WM_KEYDOWN | WM_SYSKEYDOWN => true,
+        WM_CHAR | WM_SYSCHAR => false,
+        _ => return None,
+    };
+    let alt_context = lparam & (1 << 29) != 0;
+    keys.iter()
+        .find(|k| {
+            if (k.flags & FVIRTKEY != 0) != virtual_key || u64::from(k.key) != wparam & 0xffff {
+                return false;
+            }
+            if virtual_key {
+                (k.flags & FSHIFT != 0) == held.shift
+                    && (k.flags & FCONTROL != 0) == held.control
+                    && (k.flags & FALT != 0) == held.alt
+            } else {
+                (k.flags & FALT != 0) == alt_context
+            }
+        })
+        .map(|k| k.cmd)
+}
+
+/// 命令 `cmd` 在菜单 `menu` 里哪：从上往下经过的子菜单和它在上一层是第几项，加上那项的状态；不在答 None。
+/// 带子菜单的项不算命令（它的 ID 是子菜单的句柄）；最多找 16 层，子菜单绕回去也停得下
+pub fn command_path(
+    menu: u64,
+    cmd: u32,
+    items_of: &dyn Fn(u64) -> Option<Vec<Item>>,
+) -> Option<(Vec<(u64, usize)>, u32)> {
+    fn walk(
+        menu: u64,
+        cmd: u32,
+        items_of: &dyn Fn(u64) -> Option<Vec<Item>>,
+        path: &mut Vec<(u64, usize)>,
+    ) -> Option<u32> {
+        if path.len() >= 16 {
+            return None;
+        }
+        let items = items_of(menu)?;
+        if let Some(item) = items.iter().find(|i| i.sub == 0 && i.id == cmd) {
+            return Some(item.state);
+        }
+        for (i, item) in items.iter().enumerate().filter(|(_, i)| i.sub != 0) {
+            path.push((item.sub, i));
+            if let Some(state) = walk(item.sub, cmd, items_of, path) {
+                return Some(state);
+            }
+            path.pop();
+        }
+        None
+    }
+    let mut path = Vec::new();
+    walk(menu, cmd, items_of, &mut path).map(|state| (path, state))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -674,5 +752,75 @@ mod tests {
         assert!(t.destroy_accel(accel));
         assert!(!t.destroy_accel(accel));
         assert_eq!(t.create_accel(Vec::new()), None);
+    }
+
+    /// `Window/accel_*` 的表：Ctrl+O、Ctrl+F、Ctrl+Q、PageDown、Shift+F3、Alt+X、字符 'a'、Ctrl+Shift+F
+    fn probe_keys() -> Vec<Accel> {
+        [
+            (0x0b, 0x4f, 101),
+            (0x09, 0x46, 102),
+            (0x09, 0x51, 103),
+            (0x01, 0x22, 301),
+            (0x05, 0x72, 302),
+            (0x11, 0x58, 303),
+            (0x00, 0x61, 304),
+            (0x0d, 0x46, 305),
+        ]
+        .iter()
+        .map(|&(flags, key, cmd)| Accel { flags, key, cmd })
+        .collect()
+    }
+
+    /// 虚拟键的项看 WM_KEYDOWN、WM_SYSKEYDOWN，Shift、Ctrl、Alt 要和表里的一样（多按了也不算，`accel_extra_shift`）
+    #[test]
+    fn virtual_keys_need_exactly_the_listed_modifiers() {
+        let k = probe_keys();
+        let none = Modifiers::default();
+        let ctrl = Modifiers { control: true, ..none };
+        let shift = Modifiers { shift: true, ..none };
+        assert_eq!(accel_command(&k, WM_KEYDOWN, 0x46, 0, ctrl), Some(102));
+        assert_eq!(accel_command(&k, WM_KEYDOWN, 0x46, 0, Modifiers { shift: true, ..ctrl }), Some(305));
+        assert_eq!(accel_command(&k, WM_KEYDOWN, 0x4f, 0, Modifiers { shift: true, ..ctrl }), None);
+        assert_eq!(accel_command(&k, WM_KEYDOWN, 0x46, 0, none), None);
+        assert_eq!(accel_command(&k, WM_KEYDOWN, 0x22, 0, none), Some(301));
+        assert_eq!(accel_command(&k, WM_KEYDOWN, 0x72, 0, shift), Some(302));
+        assert_eq!(accel_command(&k, WM_SYSKEYDOWN, 0x58, 1 << 29, Modifiers { alt: true, ..none }), Some(303));
+        // 放开、不是按键的都不翻
+        assert_eq!(accel_command(&k, 0x101, 0x22, 0, none), None);
+        assert_eq!(accel_command(&k, 0x200, 0x22, 0, none), None);
+    }
+
+    /// 不带 FVIRTKEY 的项看 WM_CHAR，分大小写（`accel_char_a`、`accel_char_shift_a`）；WM_KEYDOWN 不算
+    #[test]
+    fn character_entries_match_the_character() {
+        let k = probe_keys();
+        let none = Modifiers::default();
+        assert_eq!(accel_command(&k, WM_CHAR, 0x61, 0, none), Some(304));
+        assert_eq!(accel_command(&k, WM_CHAR, 0x41, 0, Modifiers { shift: true, ..none }), None);
+        assert_eq!(accel_command(&k, WM_KEYDOWN, 0x61, 0, none), None);
+        // 要 Alt 的字符项只认 Alt 按着出的那个（lParam 第 29 位）
+        let alt_a = [Accel { flags: FALT, key: 0x61, cmd: 9 }];
+        assert_eq!(accel_command(&alt_a, WM_SYSCHAR, 0x61, 1 << 29, none), Some(9));
+        assert_eq!(accel_command(&alt_a, WM_CHAR, 0x61, 0, none), None);
+    }
+
+    /// 命令在菜单里哪：一路经过的子菜单和它在上一层第几项、那项的状态（`accel_ctrl_f`：WM_INITMENUPOPUP(file, 0)）
+    #[test]
+    fn commands_are_found_through_the_submenus() {
+        let item = |id: u32, sub: u64, state: u32| Item { id, sub, state, ..Item::default() };
+        let items_of = |m: u64| match m {
+            1 => Some(vec![item(0, 2, 0), item(301, 0, 0)]),
+            2 => Some(vec![item(101, 0, 0), item(0, 3, 0), item(103, 0, MF_GRAYED)]),
+            3 => Some(vec![item(401, 0, 0)]),
+            _ => None,
+        };
+        assert_eq!(command_path(1, 101, &items_of), Some((vec![(2, 0)], 0)));
+        assert_eq!(command_path(1, 103, &items_of), Some((vec![(2, 0)], MF_GRAYED)));
+        assert_eq!(command_path(1, 401, &items_of), Some((vec![(2, 0), (3, 1)], 0)));
+        assert_eq!(command_path(1, 301, &items_of), Some((vec![], 0)));
+        assert_eq!(command_path(1, 999, &items_of), None);
+        // 子菜单绕回自己也不会一直找下去
+        let looped = |m: u64| (m == 5).then(|| vec![item(0, 5, 0)]);
+        assert_eq!(command_path(5, 1, &looped), None);
     }
 }
