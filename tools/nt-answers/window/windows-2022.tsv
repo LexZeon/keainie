@@ -1242,3 +1242,11 @@ Window/menubar_alt_f_enter	sys:f100:102 enter:0 init:bar sel:0:0090:bar popup:fi
 Window/menubar_alt_tap	sys:f100:0 enter:0 init:bar sel:0:0090:bar idle sel:0:ffff:none exit:0
 Window/menubar_click_twice	ncdown:5 sys:f090:0 enter:0 init:bar sel:0:8090:bar popup:file:0:0 idle unpopup:file sel:0:ffff:none exit:0
 Window/menubar_move_across	ncdown:5 sys:f090:0 enter:0 init:bar sel:0:8090:bar popup:file:0:0 idle unpopup:file sel:0:8090:bar sel:1:8090:bar popup:edit:1:0 idle unpopup:edit sel:1:0090:bar idle sel:0:ffff:none exit:0
+Window/dibsec_basic	ok=1 error=57005 bits=1 same=1 shared=1 pixel=5A242B got=104 section=1 offset=0 bm_bits=1 image=1024 aligned=1
+Window/dibsec_offset	ok=1 error=57005 bits=1 same=1 got=104 offset=4100 low=1004
+Window/dibsec_offset_odd	ok=0 error=57005 bits=0
+Window/dibsec_offset_end	fits=1 error=57005 over=0 error=87 bits=0 past=0 error=87
+Window/dibsec_close	ok=1 pixel=112233 written=EFCDAB section=1 before=1 after=0
+Window/dibsec_delete	plain_before=1 plain_after=0 own_view=1 first=1
+Window/dibsec_readonly	mapping=1 ok=0 error=87 bits=0
+Window/dibsec_24	ok=1 error=57005 pixel=555C63 expect=555C63 stride=12 image=24 offset=8192

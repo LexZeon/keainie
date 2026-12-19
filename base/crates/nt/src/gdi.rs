@@ -196,9 +196,9 @@ impl Object {
     }
 
     /// DIB section 的 DIBSECTION（文档「DIBSECTION」，64 位程序里 104 个字节）：BITMAP、BITMAPINFOHEADER（高是正的，biSizeImage 是
-    /// 每行字节乘高）、3 个 DWORD 的 dsBitfields（BI_RGB 是 0，BI_BITFIELDS 的是建的时候给的掩码，真 Windows 的 `Window/dm_bitfields_*`）、对齐 4 个、dshSection 8 个（底座不用文件映射，0）、
-    /// dsOffset 4 个、对齐 4 个。不是 DIB section 答 None
-    pub fn dib_section(&self) -> Option<Vec<u8>> {
+    /// 每行字节乘高）、3 个 DWORD 的 dsBitfields（BI_RGB 是 0，BI_BITFIELDS 的是建的时候给的掩码，真 Windows 的 `Window/dm_bitfields_*`）、对齐 4 个、
+    /// dshSection 8 个、dsOffset 4 个（像素放在文件映射里的是建的时候给的 `section`、`offset`，别的给 0）、对齐 4 个。不是 DIB section 答 None
+    pub fn dib_section(&self, section: u64, offset: u32) -> Option<Vec<u8>> {
         let Object::Bitmap { width, height, bpp, bits, masks, .. } = *self else { return None };
         if bits == 0 {
             return None;
@@ -215,6 +215,9 @@ impl Object {
         out.extend((self.row_bytes().saturating_mul(height) as u32).to_le_bytes());
         out.resize(72, 0);
         out.extend(masks.iter().flat_map(|m| m.to_le_bytes()));
+        out.resize(88, 0);
+        out.extend(section.to_le_bytes());
+        out.extend(offset.to_le_bytes());
         out.resize(DIBSECTION_SIZE as usize, 0);
         Some(out)
     }
@@ -301,20 +304,33 @@ mod tests {
         assert_eq!(&bytes[16..20], &[1, 0, 32, 0]);
         assert_eq!(&bytes[24..32], &0x1234_5678_9000u64.to_le_bytes());
         let dib = Object::Bitmap { width: 8, height: 4, bpp: 32, bits: 0x5000, top_down: true, masks: [0; 3] };
-        let section = dib.dib_section().unwrap();
+        let section = dib.dib_section(0, 0).unwrap();
         assert_eq!(section.len(), 104);
         assert_eq!(&section[32..44], &[40, 0, 0, 0, 8, 0, 0, 0, 4, 0, 0, 0], "从上往下的高也是正的");
         assert_eq!(&section[52..56], &128u32.to_le_bytes(), "biSizeImage");
         assert_eq!(
-            Object::Bitmap { width: 8, height: 4, bpp: 32, bits: 0, top_down: false, masks: [0; 3] }.dib_section(),
+            Object::Bitmap { width: 8, height: 4, bpp: 32, bits: 0, top_down: false, masks: [0; 3] }.dib_section(0, 0),
             None
         );
         // BI_BITFIELDS 的：biCompression 3、dsBitfields 是建的时候给的（真 Windows 的 Window/dm_bitfields_565）
         let masked =
             Object::Bitmap { width: 2, height: 1, bpp: 16, bits: 0x5000, top_down: true, masks: [0xf800, 0x7e0, 0x1f] };
-        let section = masked.dib_section().unwrap();
+        let section = masked.dib_section(0, 0).unwrap();
         assert_eq!(section.len(), 104);
         assert_eq!(&section[48..52], &3u32.to_le_bytes());
         assert_eq!(&section[72..84], &[0, 0xf8, 0, 0, 0xe0, 7, 0, 0, 0x1f, 0, 0, 0]);
+        assert_eq!(&section[88..104], &[0; 16], "自己要内存的：dshSection、dsOffset 都是 0");
+    }
+
+    /// 像素放在文件映射里的（文档「DIBSECTION」）：dshSection 是程序给的句柄，dsOffset 是给的偏移（M3）
+    #[test]
+    fn a_mapped_dib_section_remembers_its_section_and_offset() {
+        let dib = Object::Bitmap { width: 8, height: 4, bpp: 32, bits: 0x5000, top_down: true, masks: [0; 3] };
+        let section = dib.dib_section(0x1a4, 4100).unwrap();
+        assert_eq!(section.len(), 104);
+        assert_eq!(&section[84..88], &[0; 4], "dsBitfields 后面对齐");
+        assert_eq!(&section[88..96], &0x1a4u64.to_le_bytes(), "dshSection");
+        assert_eq!(&section[96..100], &4100u32.to_le_bytes(), "dsOffset");
+        assert_eq!(&section[100..104], &[0; 4]);
     }
 }

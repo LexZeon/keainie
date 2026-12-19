@@ -44,7 +44,7 @@
 |---|---|---|---|---|
 | **M1**（v5-3 做完） | **命令行工具在底座上能用、够快**：7-Zip 命令行、Python | 1（任意软件，先拿最近的）、3（文件这一层 10 倍的开销凭什么） | ① `7z x` 解 5344 个文件 **1.5 秒以内**（v5-1 做到 1.1，原生 0.52，默认运行时 4.81），压缩不慢于默认运行时（v5-2 量：底座 0.62、默认运行时 2.06），解出来逐字节一样、中文名对；② Python 脚本不慢于默认运行时；在 Mac 终端里（控制台）中文读写都对，启动没有报错的提示（管道里的中文跟着代码页走，和同语言的真 Windows 一样，v5-2 改）；③ 这两个程序在 `missing.py` 里没做的调用清零 | 探路：读写文件这一层重写（见下）；定型：系统小件一批（区域设置、进程线程信息、令牌权限、DeviceIoControlFile） |
 | **M2**（v5-9 做完） | **7-Zip 图形界面**：打开压缩包、浏览、解到文件夹、新建压缩包 | 1、2 | 在副屏上用合成输入走一遍这四步，结果对；菜单栏画出来能点；界面中文对 | 摆窗口和滚动条一批、画菜单和菜单消息、快捷键、对话框和列表控件缺的 |
-| M3 | **SumatraPDF**：打开中文 PDF、翻页、搜字 | 1、2 | 三步走通，页面截图和默认运行时的比对得上 | GDI 一批（先查退出码 5） |
+| **M3**（v5-11 开始） | **SumatraPDF**：打开中文 PDF、翻页、搜字 | 1、2 | `tools/milestones/M3.sh` 三步都过：标题是文件名、页面画出来；PageDown 翻页；Ctrl+F 搜英文词跳页（打中文要输入法，归目标清单 4 档） | 快捷键（`TranslateAccelerator`）、键盘焦点；工具栏的图标（8 位 DIB、AlphaBlend） |
 | M4 | **DOOM Retro 完整可玩**，比默认运行时省 | 1、3 | 声音、键盘鼠标、存读档、全屏都行；每帧 CPU 比现在降 15% 以上，和默认运行时并排不输 | 探路：交帧不过 Mac 主线程（现在占每帧 CPU 约 20%）；声音 |
 | M5 | Notepad++、Everything | 1 | 打开、编辑、保存中文文件；搜文件 | 到时跑 `missing.py` 排 |
 | M6 | Steam 库里一款 D3D11 游戏 | 1、3 | 进游戏、能玩，帧率和默认运行时并排 | 登录要用户本人 |
@@ -142,6 +142,23 @@
     `layout_parent_popup` 弹出窗口换成子窗口后真 Windows 激活它自己，底座激活了它的父窗口。滚动条那批题里加了两道把前一条分开。
     还没对的：`Window/scroll_info_vert`（`GetScrollBarInfo` 没做）；`dblclk_caption_twice`（真 Windows 在标题栏上双击给 WM_NCLBUTTONDBLCLK，
     不要 `CS_DBLCLKS`；底座顶层窗口的标题栏是 Mac 画的，点不到窗口里，ADR 0310）。
+- **M3：SumatraPDF**（v5-11 开始）。凭什么是它：目标清单里离能用最近的下一个（底座 1 档，Notepad++、Everything 0 档），
+  阅读器是日常软件里最常见的一类；M2 做的窗口层它都用得上。验收门槛改了一处（看数据定的）：原来写「页面截图和默认运行时的比对得上」，
+  两边字体、窗口大小都不一样，逐像素比不了；换成标题、页面有字、翻页和搜字后画面变了，中文对不对看截图（发给用户的那几张）。
+  搜字只搜英文词：合成输入只能按键，打中文要输入法，那是目标清单的 4 档。
+  - **v5-11**：一开就崩（退出码 5）查清了：`CreateDIBSection` 给了文件映射（hSection），底座只做了自己要一块内存的那种，答 0，
+    程序往空指针里写。出题 `w_dibsec.h` 问真 Windows 8 道，两台一样：像素就是映射里偏移处那一块（两边写的互相看得到），
+    GDI 自己映射的视图从偏移往下取整到 64 KB 的地方起（偏移 4100 的像素地址低 16 位是 0x1004）；`DIBSECTION` 的 dshSection 是程序给的句柄、
+    dsOffset 是给的偏移；偏移不是 4 的倍数的答 0、错误码不动；映射放不下、只读的答 0、错误码 87；映射的句柄关了位图照样能用；
+    DeleteObject 以后 GDI 那个视图没了，程序自己的视图不受影响。底座照着做（`new_dib_in`），8 道全对，弄坏三处都抓到。
+    **SumatraPDF 在底座上打开了中文 PDF**：标题、页码「1 / 3」、正文的中文都画对了（底座 1 → 2 档）。
+  - **还差（挡验收的是 ①）**：① 键盘：PageDown、Ctrl+F 都没反应，撞上 `NtUserTranslateAccelerator` 没做（M2 记着的快捷键），
+    先出题问真 Windows 快捷键表怎么翻成 WM_COMMAND（和菜单的关系、WM_INITMENU、按住不放、Alt 组合），再看键盘焦点在不在页面上；
+    ② 工具栏的图标是黑的：8 位 DIB（`CreateDIBSection` 子号 8）、`NtGdiAlphaBlend`、`NtGdiCreatePatternBrushInternal`；
+    ③ 路径一批（`BeginPath`、`EndPath`、`FillPath`、`PolyDraw`）、变换（`GetTransform`、`ModifyWorldTransform`）、`EnumFonts`、插入符。
+    验收命令（跑过，①过、②③没过）：
+    `S=/private/tmp/claude-501/s/818295191470/scratchpad; tools/milestones/M3.sh $S/base-target/x86_64-apple-darwin/release/keainie-base $S/rt-0013/lib/wine/x86_64-windows/ntdll.dll $S/m3/app $S/m3/shots`
+    （`$S/m3/app` 里是官网的 SumatraPDF 3.6.1 64 位便携版，sha256 `98b33a51…877a544`，见目标清单）。
 - 和真 Windows 写法不一样、明知的一处（v5-2）：文件句柄的对象名（`NtQueryObject` 第 1 类）底座答 `\??\Z:\…`，真 Windows 答
   `\Device\HarddiskVolumeN\…`。借来的 kernelbase（Wine）的 `GetFinalPathNameByHandleW` 只认前一种，程序最常用的是它，它答的 `\\?\Z:\…`
   和真 Windows 一样（控制台题 `final_path_*`）；直接问 `NtQueryObject` 的程序会看到不一样的写法，等有软件撞上再说。
@@ -234,6 +251,7 @@ Codex 交过的成品在桌面的沟通桥里（不进仓库），只当线索�
 ### 轮次账（每轮一行；类型：探路、定型、主线、插队）
 | 轮 | 日期 | 里程碑 | 类型 | 做了什么 | 结果、离验收还差什么 |
 |---|---|---|---|---|---|
+| v5-11 | 2026-12-19 | M3 | 定型 | 定 M3 是 SumatraPDF（目标清单里离能用最近），写验收脚本 `tools/milestones/M3.sh`。一开就崩查清：`CreateDIBSection` 给了文件映射底座没做；出题 `w_dibsec.h` 问真 Windows 8 道（两台一样），照着做：GDI 自己映射一个视图（偏移往下取整到 64 KB），DIBSECTION 记句柄和偏移，删的时候还回去；先写测试，弄坏三处都抓到 | **SumatraPDF 打开中文 PDF 画对了**（底座 1 → 2 档）；M3 验收 ① 过、②③（翻页、搜字）卡在键盘：快捷键 `TranslateAccelerator` 没做。窗口题 1103 / 1244 → 1111 / 1252 新对 8，新错 0，别的不变；每帧指令 18.30 → 18.31 百万条（60 帧的几遍；整轮那次两遍落在 47 帧，改动以前的代码交替量也一样，是环境）。下一轮出快捷键的题 |
 | v5-10 | 2026-12-19 | — | 主线 | B96 真 Electron 程序第一次看窗口：官方 VS Code 1.151.1 在 k7 上主窗口整块白，文件都在带提交号的子文件夹里、没认出要加 `--in-process-gpu`。识别多一条「exe 自己导出 `GetHandleVerifier`」（`keainie_core::pe::exports` 照规范二分找，真 Code.exe 每次 0.11～0.13 毫秒）；先写测试，弄坏两处都抓到 | VS Code 默认运行时 0 → 2 档（欢迎页画对了）；补丁 0003 同样改等 k8。M2 已做完，下一轮拿 `missing.py` 定 M3 |
 | v5-9 | 2026-12-19 | M2 | 定型 | 菜单循环：DefWindowProc 的 WM_NCLBUTTONDOWN(HTMENU) 发 SC_MOUSEMENU、WM_SYSKEYUP(Alt、F10) 和 WM_SYSCHAR 发 SC_KEYMENU，WM_SYSCOMMAND 进 `calls/track.rs` 的循环；弹出菜单是底座自己登记、画的 `#32768` 窗口（`NtUserMessageCall` 0x29c）；`GetMenuItemRect` 认弹出的菜单；`NtUserEndMenu`；WM_CANCELMODE 关菜单；菜单栏选中项亮起来 | **M2 验收过了**（三遍都退出 0）：7zFM 点 Help 弹出菜单、点 About 7-Zip 弹出关于对话框；菜单栏题 8 个点击场景和真 Windows 一字不差；窗口题 1095 / 1244 → 1103 / 1244，新错 0，别的不变；每帧指令 18.28 → 18.30 百万条（+0.1%）。下一轮主线，然后定 M3 |
 | v5-8 | 2026-12-19 | M2 | 定型 | 菜单栏画出来、点得中：Mac 上露出的从客户区换成窗口去掉边框、标题栏那块（菜单栏、客户区），客户区视图只占客户区；DefWindowProc 的 WM_NCPAINT 画菜单栏、`NtUserDrawMenuBar`；WM_NCHITTEST 认 HTMENU、HTCAPTION；非客户区的鼠标换成 WM_NC* 的；非客户区都有双击；`GetMenuBarInfo`、`GetMenuItemRect`；问真 Windows 13 道。定了在窗口里画、不放进 Mac 的菜单栏（真 Windows 答菜单栏在窗口里，程序会问位置、会自己画） | 7zFM 的菜单栏画出来了；M2 验收前三步过、第四步画出来过、点开没过（菜单循环没做）；窗口题 1090 / 1231 → 1095 / 1244，新错 0，别的不变；每帧指令 18.30 → 18.28 百万条（-0.1%） |
@@ -1238,6 +1256,7 @@ Keainie 持续开发 v4：朝着目标一个里程碑一个里程碑做，每个
 | arm64 原生时按节设权限 | 现在能按 4 KB 设，靠的是 Rosetta 进程用 4 KB 的页；arm64 进程的页是 16 KB，相邻两节会落在同一页（顾问提醒） | 程序自己申请的内存已经能处理：按最宽的放行（ADR 0135） | exe 的代码节和数据节落在同一页时，macOS 不许又写又执行，做 arm64 时再定 |
 | Metal 工具链没装（2026-12-18，ADR 0295） | `scripts/build-dxmt.sh` 报找不到 Metal 编译器；`xcodebuild -showComponent MetalToolchain` 是 uninstalled（Xcode 27.3） | 只改 d3d11 时可以在旧的 `~/.keainie/build/dxmt/build64` 里增量编 `src/d3d11/d3d11.dll`（用不到 metal）；整份编、发布不行 | 用户装工具链（NEEDS_YOU）以后整份编 k3、发布 |
 | `NtSetTimer/relative` 偶尔两遍不一样（2026-12-18，ADR 0295） | 答题机 2022 的 32 位一遍 elapsed_ok 0、一遍 1 | 不是底座的事；设完计时器才开始计时，中间被抢走一会儿就量短了 | 已改：设以前开始计时，看后面几次 answers 还出不出 |
+| 量性能时帧率掉到 47～48 帧（2026-12-19，v5-11） | DOOM 时好时坏：60 帧时每帧指令 18.3 百万条，47 帧时 23.9；改动以前的代码交替量也一样（一组 47、60、60，一组三遍都 47） | 不是代码的事：帧率被什么卡在约 48（像是屏幕刷新）。比性能只比 60 帧的那几遍；掉帧的整组重量。还没查是哪块屏、什么时候变 |
 | `WaitOnAddress/timeout` 两遍不一样（2026-12-19，ed666b1 的 answers） | 答题机 2022 的 32 位一遍 elapsed_ok 1、一遍 0；下一次提交（6117ad9）又过了 | 和 `NtSetTimer/relative` 同一类：答题机被抢走一会儿，20 毫秒的等量出 1.5 秒以上或不到 10 毫秒。题已经是先开始计时再等；再出现就把这几道计时题的下限、上限放宽，只问「超时了、没提早回来」 |
 | 7-Zip 的 7zFM 在底座上崩（2026-12-18，ADR 0305；解决了，ADR 0307） | 建弹出窗口给了 `CW_USEDEFAULT`，底座原样交给 AppKit，窗口框不在 int 范围里，AppKit 抛 NSInternalInconsistencyException 穿过底座 | lldb 在 Rosetta 下放不过平常的内存访问异常，停不到抛异常的地方 | 已改：`objc_setExceptionPreprocessor` 打出异常（`KEAINIE_BASE_OBJC_EXCEPTIONS`）；`CW_USEDEFAULT` 照真 Windows 换；交给 AppKit 的窗口框收进范围 |
 

@@ -36,10 +36,20 @@ const BI_RGB: u32 = 0;
 pub(super) const STANDARD_MASKS: [u8; 12] = [0, 0, 0xff, 0, 0, 0xff, 0, 0, 0xff, 0, 0, 0];
 
 /// 底座自己记着的一张位图：设备相关的位图有像素，DIB section 的像素在程序内存里（`surface` 是 None）
+#[derive(Default)]
 pub(super) struct Held {
     surface: Option<Surface>,
     /// 选进了哪个 DC（表里第几项）
     selected: Option<u32>,
+    /// 像素放在程序给的文件映射里的 DIB section：程序给的句柄、偏移，底座映射的视图从哪儿起
+    mapped: Option<Mapped>,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct Mapped {
+    handle: u64,
+    offset: u32,
+    view: u64,
 }
 
 /// 画在哪块像素上
@@ -193,7 +203,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             }
             Target::Bitmap { slot, width, height, mono } => {
                 let mut bitmaps = self.bitmaps();
-                let held = bitmaps.entry(slot).or_insert_with(|| Held { surface: None, selected: None });
+                let held = bitmaps.entry(slot).or_default();
                 let surface = held.surface.get_or_insert_with(|| Surface::blank(width, height, 0));
                 f(surface, r);
                 if mono {
@@ -342,7 +352,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let handle =
             self.add_object(GdiObject::Bitmap { width, height, bpp, bits: 0, top_down: false, masks: [0; 3] })?;
         let surface = Surface::blank(width, height, 0);
-        self.bitmaps().insert(handle & 0xffff, Held { surface: Some(surface), selected: None });
+        self.bitmaps().insert(handle & 0xffff, Held { surface: Some(surface), ..Held::default() });
         Some(handle)
     }
 
@@ -431,25 +441,69 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 新建一张 DIB section：像素放在程序内存里（新要的一块，全是 0），答句柄。`height` 是负的从上往下，
     /// `masks` 是 BI_BITFIELDS 的掩码（BI_RGB 的给 0）
     pub(super) fn new_dib(&self, width: i32, height: i32, bpp: u16, masks: [u32; 3]) -> Option<u32> {
+        self.new_dib_in(width, height, bpp, masks, None)
+    }
+
+    /// 同上；`mapped` 给了（程序的句柄、偏移）的，像素放在那个文件映射的偏移处：底座自己映射一个视图（偏移往下取整到 64 KB 起，
+    /// 文档「MapViewOfFile」），删位图时还回去。映射认不得、放不下答 None
+    fn new_dib_in(
+        &self,
+        width: i32,
+        height: i32,
+        bpp: u16,
+        masks: [u32; 3],
+        mapped: Option<(u64, u32)>,
+    ) -> Option<u32> {
         let (top_down, rows) = (height < 0, height.checked_abs()?);
         if width <= 0 || rows == 0 || i64::from(width) * i64::from(rows) > MOST_PIXELS {
             return None;
         }
         let object = GdiObject::Bitmap { width, height: rows, bpp, bits: 1, top_down, masks };
         let size = object.row_bytes() as u64 * rows as u64;
-        let bits = self.space.allocate(0, 0, size, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE).ok()?.start;
+        let (bits, mapped) = match mapped {
+            None => (self.space.allocate(0, 0, size, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE).ok()?.start, None),
+            Some((handle, offset)) => {
+                let section = base_nt::section::find(
+                    &self.handles,
+                    handle as base_nt::handles::Handle,
+                    base_nt::section::Rights::handle_access(PAGE_READWRITE),
+                )
+                .ok()?;
+                let skip = u64::from(offset) & 0xffff;
+                let call = base_nt::space::MapView {
+                    base: 0,
+                    zero_bits: 0,
+                    commit_size: 0,
+                    offset: u64::from(offset) - skip,
+                    size: skip + size,
+                    top_down: false,
+                    protect: PAGE_READWRITE,
+                };
+                let (view, _) = self.space.map_view(&section, call).ok()?;
+                (view.start + skip, Some(Mapped { handle, offset, view: view.start }))
+            }
+        };
+        let give_back = || match mapped {
+            Some(m) => drop(self.space.unmap_view(m.view)),
+            None => drop(self.space.free(bits, 0, base_nt::space::MEM_RELEASE)),
+        };
         let Some(handle) = self.add_object(GdiObject::Bitmap { width, height: rows, bpp, bits, top_down, masks })
         else {
-            let _ = self.space.free(bits, 0, base_nt::space::MEM_RELEASE);
+            give_back();
             return None;
         };
-        self.bitmaps().insert(handle & 0xffff, Held { surface: None, selected: None });
+        self.bitmaps().insert(handle & 0xffff, Held { mapped, ..Held::default() });
         Some(handle)
     }
 
+    /// 像素放在文件映射里的 DIB section 建的时候给的（句柄、偏移），别的（0, 0）
+    pub(crate) fn mapped_section(&self, handle: u32) -> (u64, u32) {
+        self.bitmaps().get(&(handle & 0xffff)).and_then(|h| h.mapped).map_or((0, 0), |m| (m.handle, m.offset))
+    }
+
     /// `NtGdiCreateDIBSection(DC, 文件映射, 偏移, BITMAPINFO *, 颜色用法, 头大小, 标志, 颜色空间, void **像素)`
-    /// （文档「CreateDIBSection」）：答新位图，像素的地址写进最后一个参数。现在做 BI_RGB 的 24、32 位，像素放在新要的内存里；
-    /// 给文件映射的、别的位数和压缩说一次、答 0
+    /// （文档「CreateDIBSection」）：答新位图，像素的地址写进最后一个参数。做 BI_RGB 的 16、24、32 位和 BI_BITFIELDS 的 16、32 位，
+    /// 像素放在新要的内存里，给了文件映射的放在映射的那个偏移处；别的位数和压缩说一次、答 0
     pub(crate) fn create_dib_section(&self, a: &Arguments) -> Status {
         let mut header = [0u8; 20];
         if !self.memory.read(a.get(3), &mut header) {
@@ -479,18 +533,22 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 return Status(0);
             }
         }
-        if a.get(1) != 0
-            || !(compression == BI_RGB || compression == base_nt::dib::BI_BITFIELDS)
-            || !matches!(bpp, 16 | 24 | 32)
-        {
-            self.not_done(
-                "NtGdiCreateDIBSection",
-                u32::from(bpp) | compression << 16,
-                Some("文件映射、这种位数或压缩"),
-            );
+        if !(compression == BI_RGB || compression == base_nt::dib::BI_BITFIELDS) || !matches!(bpp, 16 | 24 | 32) {
+            self.not_done("NtGdiCreateDIBSection", u32::from(bpp) | compression << 16, Some("这种位数或压缩"));
             return Status(0);
         }
-        let Some(handle) = self.new_dib(width, height, bpp, masks) else { return Status(0) };
+        // 给了文件映射的，像素在映射的这个偏移处（文档「CreateDIBSection」的 hSection、dwOffset）。真 Windows 的 `Window/dibsec_*`：
+        // 偏移不是 4 的倍数的答 0、错误码不动；映射放不下、只读的答 0、错误码 87
+        let mapped = (a.get(1) != 0).then(|| (a.get(1), a.get(2) as u32));
+        if mapped.is_some_and(|(_, offset)| offset % 4 != 0) {
+            return Status(0);
+        }
+        let Some(handle) = self.new_dib_in(width, height, bpp, masks, mapped) else {
+            if mapped.is_some() {
+                self.set_last_error(base_nt::class::ERROR_INVALID_PARAMETER);
+            }
+            return Status(0);
+        };
         if a.get(8) != 0 {
             let bits = match self.object_of(handle) {
                 Some((GdiObject::Bitmap { bits, .. }, _)) => bits,
@@ -524,7 +582,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         {
             let mut bitmaps = self.bitmaps();
             if !stock {
-                let held = bitmaps.entry(full & 0xffff).or_insert_with(|| Held { surface: None, selected: None });
+                let held = bitmaps.entry(full & 0xffff).or_default();
                 if held.selected.is_some_and(|s| s != here) {
                     return 0;
                 }
@@ -562,8 +620,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let removed = self.gdi.lock().unwrap_or_else(PoisonError::into_inner).as_mut().and_then(|t| t.remove(handle));
         let Some((object, (at, blank))) = removed else { return true };
         self.memory.write(at, &blank);
-        self.bitmaps().remove(&(handle & 0xffff));
-        if let GdiObject::Bitmap { bits, .. } = object {
+        let held = self.bitmaps().remove(&(handle & 0xffff));
+        if let Some(m) = held.and_then(|h| h.mapped) {
+            let _ = self.space.unmap_view(m.view);
+        } else if let GdiObject::Bitmap { bits, .. } = object {
             if bits != 0 {
                 let _ = self.space.free(bits, 0, base_nt::space::MEM_RELEASE);
             }

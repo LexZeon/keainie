@@ -2433,7 +2433,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if matches!(object, base_nt::gdi::Object::ExtPen(_)) && count < object.size() as i32 {
             return Status(0);
         }
-        let section = object.dib_section().filter(|s| usize::try_from(count).unwrap_or(0) >= s.len());
+        let (mapping, offset) = self.mapped_section(a.get(0) as u32);
+        let section = object.dib_section(mapping, offset).filter(|s| usize::try_from(count).unwrap_or(0) >= s.len());
         let Some(bytes) = section.or_else(|| object.bytes()) else { return Status(0) };
         let n = bytes.len().min(usize::try_from(count).unwrap_or(0));
         if self.memory.write(at, &bytes[..n]) {
