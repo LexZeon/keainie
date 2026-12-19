@@ -459,3 +459,4 @@
 | 2026-12-18 | 底座：PEB 填处理器个数、第 23 类照 Wine 的约定给随机数，Python 在底座上跑通；整卷 2259 → 2265 / 2322，按调用 70 → 71 / 83 | [ADR 0309](docs/adr/0309-processors-in-peb-and-random-bytes.md) |
 | 2026-12-18 | 标准答案里 Peb/processors 放回真 Windows 答它的位置，main 上答题对上 | [ADR 0309](docs/adr/0309-processors-in-peb-and-random-bytes.md) |
 | 2026-12-18 | 底座：菜单和快捷键表（25 道新题，底座一字不差），挂菜单的窗口客户区让出一行，毁窗口连菜单毁；窗口 948 → 973 / 1094 | [ADR 0310](docs/adr/0310-menus-and-accelerator-tables.md) |
+| 2026-12-18 | 总纲 v5：按里程碑交成品（从 M1 命令行工具起步），流程照第一性删减，比快记分牌，循环 v4；按类成批、不转给 Wine，新工具 missing.py | [ADR 0312](docs/adr/0312-plan-v5-explore-first.md) |
