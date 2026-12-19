@@ -88,8 +88,14 @@ static void probe_default(void)
     }
     DestroyWindow(second);
     DestroyWindow(first);
+    /* 大小是自己给的：照原样记宽高，位置记在不在对角线上、离工作区左边余几 */
     w = CreateWindowExW(0, L"KeainieDefault", L"o", OV, D, 77, 300, 200, NULL, NULL, inst, NULL);
-    default_line("default_overlapped_x", w, NULL, &work);
+    if (w) {
+        GetWindowRect(w, &a);
+        printf("Window/default_overlapped_x\twidth=%ld height=%ld diag=%d grid=%ld\n", a.right - a.left, a.bottom - a.top,
+               a.left - work.left == a.top - work.top ? 1 : 0, (a.left - work.left) % 26);
+    } else
+        default_line("default_overlapped_x", w, NULL, &work);
     DestroyWindow(w);
     /* 位置给了、宽给 CW_USEDEFAULT：第一遍看出右下角是下一个系统挑的位置加上系统挑的大小，左上角照给的 */
     w = CreateWindowExW(0, L"KeainieDefault", L"o", OV, 60, 70, D, 123, NULL, NULL, inst, NULL);
