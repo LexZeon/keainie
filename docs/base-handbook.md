@@ -5,7 +5,8 @@
 ## 第一性（用户定的，2026-12-13，ADR 0202）
 以后每个决定都要能从这三条推出来，ADR 里注明靠的是哪一条（写「第一性 1」「第一性 2」「第一性 3」）。
 
-1. **目的**：一个人只有一台 Mac，也能和朋友玩同一个 Windows 游戏。
+1. **目的**：一个人只有一台 Mac，也能用 Windows 软件——任意的，游戏只是其中一类（2026-12-18 用户扩的，[ADR 0304](adr/0304-target-list-any-windows-software.md)；原来是「和朋友玩同一个 Windows 游戏」，现在是其中一件）。
+   离终点还剩多少按[目标清单](research/targets.md)数。
    做什么、先做什么，都拿这个问一遍：它能不能让这一天早点到？不能的往后放。
 2. **事实**：Windows 程序看不见 Windows，只看得见「我问，系统答」。指令能执行，每个请求的回答和真 Windows 一样，
    画面、声音、输入送到 Mac 的硬件，程序就分不出自己不在 Windows 上。
@@ -725,7 +726,12 @@
     DXMT 交帧 1 个；改 `nearest` 少两次交给显卡，每帧 IOKit 只少几十微秒，在抖动里，不改 DXMT 的交帧。顺带修了放副屏时刷新率问的是主屏
     （`display::asked_ids`）。120 帧还没查清：窗口整个在 60 Hz 副屏上也 120，ADR 0301 说的原因不对（已在「后来」改正）；
     `DXMT_` 环境变量到不了 DXMT（底座不继承 Mac 的环境，ADR 0215）。分数不变。
-    **下一轮（底座，新一组第二轮）：120 帧是谁定的**：DXMT 读程序当前文件夹里的 `dxmt.conf`，用它开日志、限帧，看它拿到的刷新率和 `SyncInterval`。
+    **终点扩了**（[ADR 0304](adr/0304-target-list-any-windows-software.md)）：任意 Windows 软件都能跑，「还剩多少」按[目标清单](research/targets.md)数
+    （游戏加日常软件，每个 0～5 档，默认运行时、底座各一列；现在全是 0）。
+    **下一轮（主线，插队）：量目标清单的默认运行时这一列**，先从官网下 7-Zip、Notepad++、Everything，每个放自己的文件夹、建测试环境、
+    测完删干净，打档写进清单。第一条命令（跑过，答 `a/7z2301-x64.exe`，下之前再看一遍是不是最新的）：
+    `curl -s https://www.7-zip.org/download.html | grep -o 'a/7z[0-9]*-x64.exe' | head -1`
+    **再下一轮（底座，新一组第二轮）：120 帧是谁定的**：DXMT 读程序当前文件夹里的 `dxmt.conf`，用它开日志、限帧，看它拿到的刷新率和 `SyncInterval`。
     第一条命令（跑过：DXMT 读到了，60 帧，每帧指令 28.66 百万条、比平常多 57%，限帧时游戏在空转；那一阵不放它也是 60 帧，要在跑成 120 的时段对照）：
     `printf 'd3d11.preferredMaxFrameRate = 60\n' > $S/doom-d3d/dxmt.conf; KEAINIE_BASE_SHOW_ON=1 tools/base-perf/game-cost.sh <底座> <ntdll.dll> $S/doom-d3d $S/cfg 1; rm $S/doom-d3d/dxmt.conf`
     之后服务质量（DXMT 的渲染线程是默认的，改了看每帧指令该不变、能量和帧间隔 p99 变没变）。

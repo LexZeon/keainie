@@ -451,3 +451,4 @@
 | 2026-12-18 | 底座：顺着帧指针找调用者，IOKit 那块是 Metal 自己的派发队列交命令缓冲区；乙每帧 4 个编码器、7 次交给显卡；量性能的窗口整个放副屏，三遍 60 帧；分数不变 | [ADR 0301](docs/adr/0301-who-calls-iokit.md) |
 | 2026-12-18 | 主线：B118 打开方式的确认框开头固定三行程序、环境、文件，值从计划里取，语言文件改不掉、伪造不出；下载提醒带固定标记 | [ADR 0302](docs/adr/0302-confirmation-facts-outside-language-files.md) |
 | 2026-12-18 | 底座：乙每帧 3 个渲染通道里 2 个是游戏的，少两次交给显卡省不到 1%，不改（没成）；放副屏时刷新率改问副屏；120 帧还没查清；分数不变 | [ADR 0303](docs/adr/0303-render-passes-and-shown-refresh-rate.md) |
+| 2026-12-18 | 终点扩成任意 Windows 软件都能跑；目标清单（游戏加日常软件，0～5 档，两条路各一列）数还剩多少，现在全是 0 | [ADR 0304](docs/adr/0304-target-list-any-windows-software.md) |
