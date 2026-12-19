@@ -1278,3 +1278,25 @@ Window/rawin_move_down	seen=input0,move,ldown,input0,lup first=wparam=0 ask=0,48
 Window/rawin_nolegacy	registered=1 seen=input0,input0,input0
 Window/rawin_no_target	registered=1 inputs=1 first=wparam=0 ask=0,48 head=24 type=0 size=48 dev=0 hwparam=0 got=48 flags=0 buttons=0000 data=0 raw=0 x=-2 y=0 extra=1234
 Window/rawin_removed	removed=1 inputs=0
+Window/hook_window	foreground=1 focus=1
+Window/hook_errors	bad_id=0 error=1426 null_proc=0 error=1427 global_no_module=0 error=1428 no_thread=0 error=87 ll_thread=0 error=1429 ll_no_module=1 error=57005 thread_with_module=1 error=0 unhook=1 error=57005 again=0 error=1404 null=0 error=1404
+Window/hook_installed	cwp=1 ret=1
+Window/hook_send	cwp:0:top:401:5:6:s0 top:401:5:6 ret:0:top:401:77:s0 result
+Window/hook_post	top:402:1:2
+Window/hook_focus	cwp:0:top:8:child:0:s0 top:8 ret:0:top:8:0:s0 cwp:0:child:7:top:0:s0 child:7 ret:0:child:7:0:s0
+Window/hook_other_thread	cwp:0:top:401:7:8:s1 top:401:7:8 ret:0:top:401:77:s1
+Window/hook_after_unhook	top:401:5:6
+Window/hook_chain	b a top:401:5:6
+Window/hook_chain_stop	b top:401:5:6
+Window/hook_chain_first_left	a top:401:5:6
+Window/hook_getmessage	gm:0:top:403:r0 gm:0:top:403:r1 top:403:0:0
+Window/hook_getmessage_change	gm:0:top:404:r1 top:405:0:0
+Window/hook_getmessage_send	top:401:5:6
+Window/hook_keyboard	kb:0:41:1 top:100 top:102 kb:0:41:c0000001 top:101
+Window/hook_keyboard_noremove	kb:3:41:1 kb:0:41:1 top:100 top:102 kb:0:41:c0000001 top:101
+Window/hook_keyboard_block	kb:0:41:1 kb:0:41:c0000001
+Window/hook_mouse	ms:0:200:top:ht1 ms:0:201:top:ht1 top:201 ms:0:202:top:ht1 top:202
+Window/hook_mouse_ll	mll:0:200:f1:x102 mll:0:201:f1:x102 top:201 mll:0:202:f1:x102 top:202
+Window/hook_mouse_ll_block	mll:0:200:f1:x102 mll:0:201:f1:x102 mll:0:202:f1:x102 top:202
+Window/hook_keyboard_ll	top:100 top:102 top:101
+Window/hook_keyboard_ll_block	top:100 top:102 top:101

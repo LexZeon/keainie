@@ -941,6 +941,14 @@ NtQueryDirectoryFile/end	00000000 name=A1.txt then=80000006 again=80000006 info=
 NtQueryInformationFile/standard_file	00000000 info=18 touched=18 alloc=1000 eof=8 links=1 delete=0 dir=0 tail=zero
 NtQueryInformationFile/standard_dir	00000000 info=18 touched=18 alloc=0 eof=0 links=1 delete=0 dir=1 tail=zero
 NtQueryInformationFile/standard_pipe	00000000 info=18 touched=18 alloc=2000 eof=0 links=1 delete=1 dir=0 tail=zero
+NtQueryDirectoryFile/class_1	00000000 info=4c touched=4c name=A1.txt len=c eof=8 attr=20 next=0 short=ee id=-
+NtQueryDirectoryFile/class_2	00000000 info=50 touched=50 name=A1.txt len=c eof=8 attr=20 next=0 short=ee id=-
+NtQueryDirectoryFile/class_3	00000000 info=6a touched=6a name=A1.txt len=c eof=8 attr=20 next=0 short=0 id=-
+NtQueryDirectoryFile/class_37	00000000 info=74 touched=74 name=A1.txt len=c eof=8 attr=20 next=0 short=0 id=set
+NtQueryDirectoryFile/class_38	00000000 info=5c touched=5c name=A1.txt len=c eof=8 attr=20 next=0 short=ee id=set
+NtQueryDirectoryFile/class_60	00000000 info=64 touched=64 name=A1.txt len=c eof=8 attr=20 next=0 short=ee id=set
+NtQueryDirectoryFile/not_listing	c4=C0000002 c20=C0000002 c29=C0000003 info=0
+NtQueryInformationFile/end_of_file	C0000002 info=55555555 touched=0 eof=a5a5a5a5a5a5a5a5
 NtQueryInformationFile/standard_quota_13	write=00000000 r=00000000/18/4000/0/1/1/0/zero w=00000000/18/4000/0/1/1/0/zero r_ab=00000000/18/4000/2/1/1/0/zero w_ab=00000000/18/4000/0/1/1/0/zero
 NtQueryInformationFile/standard_quota_31	write=00000000 r=00000000/18/4000/0/1/1/0/zero w=00000000/18/4000/0/1/1/0/zero r_ab=00000000/18/4000/2/1/1/0/zero w_ab=00000000/18/4000/0/1/1/0/zero
 NtQueryInformationFile/standard_quota_12	write=00000000 r=00000000/18/3000/0/1/1/0/zero w=00000000/18/3000/0/1/1/0/zero r_ab=00000000/18/3000/2/1/1/0/zero w_ab=00000000/18/3000/0/1/1/0/zero
@@ -2423,12 +2431,4 @@ NtQueryVolumeInformationFile/attribute_flags	ok=1 max=255 fs=NTFS same_as_kernel
 FileByHandle/info	ok=1 attributes=20 links=1 index_internal=1 serial_volume=1 size=000000008 times_basic=1
 FileByHandle/ex_id	ok=1 same_as_nt=1
 FileByHandle/info_sync_only	ok=0 error=5
-NtQueryDirectoryFile/class_1	00000000 info=4c touched=4c name=A1.txt len=c eof=8 attr=20 next=0 short=ee id=-
-NtQueryDirectoryFile/class_2	00000000 info=50 touched=50 name=A1.txt len=c eof=8 attr=20 next=0 short=ee id=-
-NtQueryDirectoryFile/class_3	00000000 info=6a touched=6a name=A1.txt len=c eof=8 attr=20 next=0 short=0 id=-
-NtQueryDirectoryFile/class_37	00000000 info=74 touched=74 name=A1.txt len=c eof=8 attr=20 next=0 short=0 id=set
-NtQueryDirectoryFile/class_38	00000000 info=5c touched=5c name=A1.txt len=c eof=8 attr=20 next=0 short=ee id=set
-NtQueryDirectoryFile/class_60	00000000 info=64 touched=64 name=A1.txt len=c eof=8 attr=20 next=0 short=ee id=set
-NtQueryDirectoryFile/not_listing	c4=C0000002 c20=C0000002 c29=C0000003 info=0
-NtQueryInformationFile/end_of_file	C0000002 info=55555555 touched=0 eof=a5a5a5a5a5a5a5a5
 END	ok

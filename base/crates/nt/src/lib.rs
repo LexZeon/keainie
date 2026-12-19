@@ -20,6 +20,7 @@ pub mod file;
 pub mod font;
 pub mod gdi;
 pub mod handles;
+pub mod hook;
 pub mod image;
 pub mod info;
 pub mod input;

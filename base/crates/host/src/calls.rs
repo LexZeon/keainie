@@ -123,6 +123,7 @@ mod cursor;
 mod display_config;
 mod enable;
 mod find;
+mod hook;
 mod layout;
 mod menu;
 mod procinfo;
@@ -318,6 +319,8 @@ pub struct Calls<H: Host, P> {
     raw_input: std::sync::Mutex<base_nt::raw_input::Registry>,
     /// 送出去的原始输入（WM_INPUT 的句柄 → 整条，[`calls::raw`]）
     raw_records: std::sync::Mutex<base_nt::raw_input::Records>,
+    /// 钩子（[`hook`]，文档「SetWindowsHookExW」）
+    hooks: std::sync::Mutex<base_nt::hook::Hooks>,
     /// 攒起来一起摆的窗口位置（DeferWindowPos）
     deferred: std::sync::Mutex<base_nt::window::Deferred>,
     /// 此刻的键盘（ADR 0271）：SendInput、以后 Mac 窗口里的按键都先经过它；GetAsyncKeyState 看它
@@ -536,6 +539,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             subcodes_told: std::sync::Mutex::new(std::collections::BTreeSet::new()),
             raw_input: std::sync::Mutex::new(base_nt::raw_input::Registry::default()),
             raw_records: std::sync::Mutex::new(base_nt::raw_input::Records::default()),
+            hooks: std::sync::Mutex::new(base_nt::hook::Hooks::default()),
             deferred: std::sync::Mutex::new(base_nt::window::Deferred::default()),
             keyboard: std::sync::Mutex::new(base_nt::input::Keyboard::default()),
             cursor: std::sync::Mutex::new((0, 0)),
@@ -777,6 +781,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             "NtUserGetRegisteredRawInputDevices" => Self::registered_raw_input,
             "NtUserGetRawInputDeviceList" => Self::raw_input_devices,
             "NtUserGetRawInputData" => Self::raw_input_data,
+            // 钩子（[`hook`]）
+            "NtUserSetWindowsHookEx" => Self::set_windows_hook,
+            "NtUserUnhookWindowsHookEx" => Self::unhook_windows_hook,
+            "NtUserCallNextHookEx" => Self::call_next_hook,
             "NtUserGetForegroundWindow" => Self::foreground_window,
             "NtUserSetForegroundWindow" => Self::set_foreground_call,
             "NtUserSetFocus" => Self::set_focus_call,
@@ -2719,6 +2727,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     ) -> Option<(i64, Vec<u8>)> {
         use crate::wine::{win_proc_params, CALL_WIN_PROC, WIN_PROC_PACKED};
         let (procedure, ansi) = self.windows.with(u64::from(hwnd), |w| (w.procedure, w.ansi))?;
+        // 钩子（[`hook`]）：发给窗口过程的前后
+        self.before_procedure(hwnd, message, wparam, lparam, packed);
         let mut block = win_proc_params(procedure, hwnd, message, wparam, lparam, ansi).to_vec();
         if !packed.is_empty() {
             block.resize(WIN_PROC_PACKED, 0);
@@ -2728,7 +2738,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if status != 0 || data.len() < 8 {
             return None;
         }
-        Some((i64::from_le_bytes(data[..8].try_into().unwrap()), data[8..].to_vec()))
+        let result = i64::from_le_bytes(data[..8].try_into().unwrap());
+        self.after_procedure(hwnd, message, wparam, lparam, result, &data[8..]);
+        Some((result, data[8..].to_vec()))
     }
 
     /// 建窗口（ADR 0230，17 个参数见 [`crate::wine::CREATE_WINDOW_ARGUMENTS`]）：答窗口句柄，失败答 0。
@@ -3606,11 +3618,17 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let hwnd = m.hwnd;
         let Some(hit) = self.send(hwnd, WM_NCHITTEST, 0, low_high(m.pt.0, m.pt.1)) else { return true };
         let code = low_high(hit as i32, m.message as i32);
+        let mut given = m.message;
         if self.input.of(Self::thread_id()).capture == 0 {
             if let Some((message, wparam, lparam)) = base_nt::input::non_client(m.message, hit, m.pt) {
                 let changed = base_nt::queue::Message { message, wparam, lparam, ..*m };
                 self.memory.write(at, &changed.to_bytes());
+                given = message;
             }
+        }
+        // 钩子（[`hook`]，`Window/hook_mouse`）：问过点在哪、激活以前
+        if !self.mouse_hook(given, m.pt, hwnd, hit as u32) {
+            return false;
         }
         let mut keep = true;
         if matches!(m.message, WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN | WM_XBUTTONDOWN) {
@@ -3767,8 +3785,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             memory.write(teb + TEB_WIN32_CLIENT_INFO + CLIENT_INFO_MESSAGE_TIME, &found.time.to_le_bytes());
             memory.write(teb + TEB_WIN32_CLIENT_INFO + CLIENT_INFO_MESSAGE_POS, &pos.to_le_bytes());
         }
-        // 取走的输入消息要做鼠标那一套（[`Calls::hardware_mouse`]），不拿着锁做
-        Some(Ok((found, input && remove)))
+        // 是不是输入队列来的：取走的要做鼠标那一套（[`Calls::hardware_mouse`]）、问钩子（[`hook`]），不拿着锁做
+        Some(Ok((found, input)))
     }
 
     /// 文档「PeekMessageW」：有就答 TRUE、写进 MSG，PM_REMOVE 时取走；没有答 FALSE，不等。
@@ -3797,9 +3815,18 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 focus,
             );
             drop(queues);
+            let remove = flags & base_nt::queue::PM_REMOVE != 0;
             return match taken {
                 // 程序答了吃掉这一下的，接着找下一条（ADR 0276）
-                Some(Ok((message, true))) if !self.hardware_mouse(&message, a.get(0)) => continue,
+                Some(Ok((message, true))) if remove && !self.hardware_mouse(&message, a.get(0)) => continue,
+                // 钩子要扔掉的：只看没取的也取走（[`hook`]）
+                Some(Ok((_, input))) if !self.hooks_on_taken(a.get(0), remove, input) => {
+                    if !remove {
+                        let mut queues = self.queues.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                        let _ = Self::take_message(&mut queues, &self.memory, filter, true, a.get(0), now, focus);
+                    }
+                    continue;
+                }
                 Some(Ok(_)) => Status(1),
                 Some(Err(())) => {
                     self.set_last_error(ERROR_NOACCESS);
@@ -3833,6 +3860,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 Some(Ok((message, input))) => {
                     drop(queues);
                     if input && !self.hardware_mouse(&message, a.get(0)) {
+                        continue;
+                    }
+                    // 钩子（[`hook`]）要扔掉的
+                    if !self.hooks_on_taken(a.get(0), true, input) {
                         continue;
                     }
                     return Status(u32::from(message.message != base_nt::queue::WM_QUIT));
@@ -3977,6 +4008,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
         let ansi_message = a.get(6) as u32 != 0;
         let block = crate::wine::send_params(procedure, full, a.get(1) as u32, a.get(2), a.get(3), ansi_message, ansi);
+        // 装了发消息的钩子：底座自己调窗口过程，前后叫钩子，不摆参数块、答结果（[`hook`]，`Window/hook_send`）
+        if let Some(result) = self.send_hooked(&block, full, a.get(1) as u32, a.get(2), a.get(3)) {
+            return wide(result as u64);
+        }
         if a.get(4) != 0 {
             self.memory.write(a.get(4), &block);
         }
