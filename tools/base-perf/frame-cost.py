@@ -74,7 +74,13 @@ def main():
     cpu_pct = sum(cpu) / len(cpu) if cpu else 0.0
 
     gpu = collections.Counter()
+    # 每帧几个命令缓冲区、几次交给显卡（ADR 0301：Mac 那半边最大的一块是 Metal 自己的派发队列把命令缓冲区交给驱动、进内核）
+    buffers, submits, encoders = set(), set(), set()
     for r in rows(folder / "metal-gpu-intervals.xml"):
+        if text(r.get("process")) == proc and t0 <= (num(r.get("start")) or -1) < t1:
+            buffers.add(text(r.get("cmdbuffer-id")))
+            submits.add(text(r.get("gpu-submission-id")))
+            encoders.add(text(r.get("encoder-id")))
         if text(r.get("process")) == proc and text(r.get("event-depth")) == "0" and t0 <= (num(r.get("start")) or -1) < t1:
             gpu[text(r.get("channel-name"))] += num(r.get("duration")) or 0
     gpu_ms = sum(gpu.values()) / 1e6 / frames
@@ -82,6 +88,8 @@ def main():
     fields = [
         f"frames={frames}", f"fps={frames / span:.1f}", f"gap_median_ms={statistics.median(gaps):.2f}", f"gap_p99_ms={p99:.2f}",
         f"cpu_pct={cpu_pct:.1f}", f"cpu_ms_per_frame={cpu_pct / 100 * span * 1000 / frames:.3f}", f"gpu_ms_per_frame={gpu_ms:.3f}",
+        f"cmdbuf_per_frame={len(buffers - {None}) / frames:.2f}", f"submits_per_frame={len(submits - {None}) / frames:.2f}",
+        f"encoders_per_frame={len(encoders - {None}) / frames:.2f}",
     ]
     # frame-cost.sh 同时用 rusage.py 数的（ADR 0298）：指令数不管落在哪种核上都一样，当主分数；按这一段的帧率折成每帧
     usage = folder / "rusage.txt"

@@ -16,7 +16,8 @@ mkdir -p "$out"
 out=$(cd "$out" && pwd)
 rm -rf "$out/run.trace"
 envs=()
-while IFS='=' read -r k v; do envs+=(--env "$k=$v"); done < <(env | grep '^KEAINIE_' || true)
+# 空的不带：xctrace 不收 `--env K=`（整轮检查设了 ROUND_MAIN_SCREEN 时 KEAINIE_BASE_SHOW_ON 是空的），底座也把空的当没设
+while IFS='=' read -r k v; do [ -n "$v" ] && envs+=(--env "$k=$v"); done < <(env | grep '^KEAINIE_' || true)
 (cd "$work" && xcrun xctrace record --template 'Metal System Trace' --time-limit "${secs}s" --output "$out/run.trace" \
     ${envs[@]+"${envs[@]}"} --launch -- "$@") > "$out/record.txt" 2>&1 &
 recording=$!

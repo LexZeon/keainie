@@ -7,8 +7,9 @@
 //! 别的用 `dladdr` 问是哪个 Mac 的库（底座自己、系统库、Metal……），都对不上的记成「别处」（Windows 代码申请来、
 //! 自己写进去的那种）。都是公开的 Mach、dyld 接口。
 //!
-//! 每秒往文件追加一块累计表：块头 `@ <开始以后多少纳秒>\t<取了几轮>`，每行 `<win 或 mac> <名字>\t<函数>\t<线程>\t<几次>`
-//! （ADR 0300：Mac 的库里按 `dladdr` 给的最近的符号分，Windows 的映像、别处函数写 `-`；线程是它的名字）。
+//! 每秒往文件追加一块累计表：块头 `@ <开始以后多少纳秒>\t<取了几轮>`，每行 `<win 或 mac> <名字>\t<函数>\t<线程>\t<经由>\t<几次>`
+//! （ADR 0300：Mac 的库里按 `dladdr` 给的最近的符号分，Windows 的映像、别处函数写 `-`；线程是它的名字。
+//! ADR 0301：经由是顺着帧指针往上的库，从里往外最多 6 个，见 [`chain`]；读栈时不停住那条线程）。
 //! 量一段时间：两头的块相减（`tools/base-perf/module-share.py`）。取样本身也花 CPU（每轮把每条线程问一遍），
 //! 所以量分数的底座不带它，只在找谁最贵时开。
 
@@ -29,21 +30,33 @@ unsafe extern "C" {
         count: *mut libc::mach_msg_type_number_t,
     ) -> libc::kern_return_t;
     fn mach_port_deallocate(task: libc::mach_port_t, name: libc::mach_port_t) -> libc::kern_return_t;
+    /// `<mach/vm_map.h>`：读本进程的内存，读不到（没映射）就答错，不会像直接解引用那样崩
+    fn vm_read_overwrite(
+        task: libc::mach_port_t,
+        address: libc::vm_address_t,
+        size: libc::vm_size_t,
+        data: libc::vm_address_t,
+        out_size: *mut libc::vm_size_t,
+    ) -> libc::kern_return_t;
     /// `<mach/mach_init.h>` 的 `mach_task_self()` 就是读它
     static mach_task_self_: libc::mach_port_t;
 }
 
-/// `<mach/i386/thread_status.h>`：x86_THREAD_STATE64，21 个 64 位寄存器，rip 是第 17 个
+/// `<mach/i386/thread_status.h>`：x86_THREAD_STATE64，21 个 64 位寄存器，rip 是第 17 个，rbp 第 7 个；没有放返回地址的寄存器
 #[cfg(target_arch = "x86_64")]
-const STATE: (libc::c_int, usize, usize) = (4, 21, 16);
-/// `<mach/arm/thread_status.h>`：ARM_THREAD_STATE64，x0～x28、fp、lr、sp、pc、cpsr 和 flags，pc 是第 33 个
+const STATE: (libc::c_int, usize, usize, usize, Option<usize>) = (4, 21, 16, 6, None);
+/// `<mach/arm/thread_status.h>`：ARM_THREAD_STATE64，x0～x28、fp、lr、sp、pc、cpsr 和 flags，pc 是第 33 个，fp 第 30 个，lr 第 31 个
 #[cfg(target_arch = "aarch64")]
-const STATE: (libc::c_int, usize, usize) = (6, 34, 32);
+const STATE: (libc::c_int, usize, usize, usize, Option<usize>) = (6, 34, 32, 29, Some(30));
+/// 往上最多找几层
+const DEPTH: usize = 32;
 
 /// 取到的一次：指令地址，哪条线程（线程的名字，底座的 Windows 线程叫 `windows-main`、`windows-<号>`，没名字的是「(无名)」）
 pub struct Sample {
     pub at: u64,
     pub thread: String,
+    /// 顺着帧指针往上找到的返回地址，从里往外（ADR 0301）。没有帧指针的那一层（叶子函数、系统调用的桩）会跳过
+    pub callers: Vec<u64>,
 }
 
 /// 这个进程里正在跑的线程（除了 `skip`）此刻的指令地址
@@ -88,18 +101,65 @@ fn address_if_running(thread: libc::mach_port_t) -> Option<Sample> {
     if asked != 0 || info.pth_run_state != libc::TH_STATE_RUNNING {
         return None;
     }
-    let (flavor, words, pc) = STATE;
+    // 不先停住它：停住再放开会打乱它的节奏（试过：乙的主线程在 sdl2.dll 里等时间的多了近两倍、画的帧少了一半，ADR 0301）。
+    // 它一边跑一边读，读到的链偶尔是撕开的，只是那一次不准；读不到的地方 vm_read_overwrite 答错，不会崩
+    let (flavor, words, pc, fp, lr) = STATE;
     let mut state = [0u64; 34];
     let mut size = (words * 2) as libc::mach_msg_type_number_t;
     // 安全：往栈上的数组里写，最多 `size` 个 32 位字
     let got = unsafe { thread_get_state(thread, flavor, state.as_mut_ptr().cast(), &mut size) };
+    let mut callers = [0u64; DEPTH];
+    let mut n = 0;
+    if got == 0 {
+        if let Some(lr) = lr {
+            callers[0] = state[lr];
+            n = 1;
+        }
+        // 帧指针指着 [上一层的帧指针, 返回地址]；往上要越来越大，不然就是乱的
+        let mut frame = state[fp];
+        while n < DEPTH && frame != 0 && frame % 8 == 0 {
+            let mut pair = [0u64; 2];
+            let mut read: libc::vm_size_t = 0;
+            // 安全：读到栈上的数组里，读不到答错
+            let ok = unsafe { vm_read_overwrite(mach_task_self_, frame as _, 16, pair.as_mut_ptr() as _, &mut read) };
+            if ok != 0 || read != 16 || pair[1] == 0 {
+                break;
+            }
+            callers[n] = pair[1];
+            n += 1;
+            if pair[0] <= frame {
+                break;
+            }
+            frame = pair[0];
+        }
+    }
     if got != 0 {
         return None;
     }
     // 安全：名字是以 0 结尾的（不够长的补 0）
     let name = unsafe { std::ffi::CStr::from_ptr(info.pth_name.as_ptr()) }.to_string_lossy();
     let thread = if name.is_empty() { "(无名)".to_string() } else { name.into_owned() };
-    Some(Sample { at: state[pc], thread })
+    Some(Sample { at: state[pc], thread, callers: callers[..n].to_vec() })
+}
+
+/// 返回地址换成「经由哪些库」：每个换成模块名（`name`，去掉前面的 win、mac），连着一样的并成一个，最多 6 个，从里往外用 ` < ` 连
+pub fn chain(callers: &[u64], name: impl Fn(u64) -> String) -> String {
+    let mut libs: Vec<String> = Vec::new();
+    for &at in callers {
+        let full = name(at);
+        let short = full.split_once(' ').map_or(full.as_str(), |(_, rest)| rest).to_string();
+        if libs.last() != Some(&short) {
+            libs.push(short);
+            if libs.len() == 6 {
+                break;
+            }
+        }
+    }
+    if libs.is_empty() {
+        "-".to_string()
+    } else {
+        libs.join(" < ")
+    }
 }
 
 /// Mac 这边的哪个库、库里离它最近的符号（`dladdr`）：库的文件名，符号名（没有的是 None）
@@ -147,7 +207,7 @@ pub fn start(views: impl Fn() -> Views + Send + 'static) {
         loop {
             std::thread::sleep(Duration::from_millis(1));
             rounds += 1;
-            for Sample { at, thread } in running_addresses(me) {
+            for Sample { at, thread, callers } in running_addresses(me) {
                 // Mac 的库里再分到函数（ADR 0300）；Windows 的映像、别处只到模块
                 let mut symbol = None;
                 let module = module_of(at, &table, |at| {
@@ -157,7 +217,9 @@ pub fn start(views: impl Fn() -> Views + Send + 'static) {
                     })
                 });
                 let symbol = symbol.unwrap_or_else(|| "-".into());
-                *counts.entry(format!("{module}\t{symbol}\t{thread}")).or_default() += 1;
+                // 经由哪些库（ADR 0301）
+                let via = chain(&callers, |at| module_of(at, &table, |at| mac_place(at).map(|(lib, _)| lib)));
+                *counts.entry(format!("{module}\t{symbol}\t{thread}\t{via}")).or_default() += 1;
             }
             if written.elapsed() >= Duration::from_secs(1) {
                 written = Instant::now();
@@ -208,9 +270,13 @@ mod tests {
             // 按线程、按 Mac 库里的函数分（ADR 0300）：取到的带着线程的名字，dladdr 说得出落在哪个函数里
             let found = running_addresses(me);
             // （debug 编法里原子操作不内联，符号多半是 atomic 的 load、fetch_add，不一定是 spin 自己）
+            // 顺着帧指针往上（ADR 0301）：一直找得到线程起点所在的 libsystem_pthread
             let in_spin = |s: &Sample| {
                 s.thread == "busy-test"
                     && mac_place(s.at).is_some_and(|(lib, symbol)| lib == program && symbol.is_some())
+                    && s.callers
+                        .iter()
+                        .any(|&at| mac_place(at).is_some_and(|(lib, _)| lib == "libsystem_pthread.dylib"))
             };
             if found.iter().any(in_spin) {
                 here += 1;
@@ -219,7 +285,22 @@ mod tests {
         }
         stop.store(true, Ordering::Relaxed);
         busy.join().unwrap();
-        assert!(here >= 40, "50 轮里只有 {here} 轮取到它在 {program} 里、带着函数名");
+        assert!(here >= 40, "50 轮里只有 {here} 轮取到它在 {program} 里、带着函数名、找得到线程起点");
+    }
+
+    #[test]
+    fn callers_become_a_chain_of_libraries() {
+        // 返回地址换成库名，连着一样的并成一个，最多 6 个，从里往外
+        let name = |at: u64| match at >> 8 {
+            1 => "mac IOKit".to_string(),
+            2 => "mac IOGPU".to_string(),
+            3 => "mac Metal".to_string(),
+            _ => "win d3d11.dll".to_string(),
+        };
+        assert_eq!(chain(&[0x100, 0x180, 0x200, 0x300, 0x310, 0x400], name), "IOKit < IOGPU < Metal < d3d11.dll");
+        assert_eq!(chain(&[], name), "-");
+        let many: Vec<u64> = (0..20).map(|i| (i % 4 + 1) << 8).collect();
+        assert_eq!(chain(&many, name).split(" < ").count(), 6);
     }
 
     #[test]
