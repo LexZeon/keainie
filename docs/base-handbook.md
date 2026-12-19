@@ -319,6 +319,15 @@
     `numfmt_small_d0_l0`，`base/wine-patches/0005`，在 `$S/wine-m5` 编，照 0004 的做法换进运行时副本），Everything 的「 KB」就对了；
     然后定 M6：里程碑表写的是 Steam 库里一款 D3D11 游戏（用户的 Steam 环境不碰，要在测试环境里装就得用户本人登录），用户 12-19 说会弄来
     《影之刃零》（3A，等用户准备，NEEDS_YOU 第 9 项）；先看目标清单和 `missing.py` 再定，按「每件事先探最多 3 轮」开头先摸清那个软件自己有哪条现成的路。
+  - **v5-19（底座）做完了**：Wine 补丁 `base/wine-patches/0005`（kernelbase）：自己给的 NUMBERFMT 小数 0 位、整数部分是 0、LeadingZero 是 0 时，
+    一个字都没写出来就照真 Windows 写 `0`（有小数的照旧省掉 0：`.00`、`.5`，和真 Windows 一样）。运行时副本换成 `$S/rt-m6`（`rt-m5` 用 `cp -cR` 克隆，
+    换上打了 0005 的 kernelbase.dll，32、64 位都换，`--strip-all`）。不改时编出来的和原来那份大小一样、差 54704 个字节：全是 locale.c 编进去的
+    源码路径长短不同（开发目录在草稿目录里，原来的在 `~/.keainie/build/wine-cx`），`.rdata` 多 0x20 字节、后面的地址跟着挪，`.text` 一样大。
+    整轮（`r-v19`，比 `r-m5d`）：窗口 1166 到 1168 / 1314，新对的正是 `numfmt_zero_d0_l0`、`numfmt_small_d0_l0`，新错 0；整卷 2392 / 2449 和别的都不变，
+    每帧指令 18.30 百万条。Everything 空文件的大小就是「0 KB」了（没再开 Everything 看，按题算）。以后整轮用 `KEAINIE_BASE_RT=$S/rt-m6`。
+  - **下一轮（v5-20）第一条命令**（跑过）：`ls ~/.keainie/targets/`（手头有的开源目标：cglp、doomretro、freedoom）
+    这一轮定 M6：Steam 的游戏在测试环境里要用户本人登录（用户的 steam 环境不碰），底座上跑还得先跑 Steam 客户端，都不是一两轮的事；
+    先看不要登录、能直接下的同类软件（不带反作弊的 Unity、.NET、Unreal 游戏或演示，开源的优先），按「先探最多 3 轮」摸清能走多远，再写进里程碑表。
 - 和真 Windows 写法不一样、明知的一处（v5-2）：文件句柄的对象名（`NtQueryObject` 第 1 类）底座答 `\??\Z:\…`，真 Windows 答
   `\Device\HarddiskVolumeN\…`。借来的 kernelbase（Wine）的 `GetFinalPathNameByHandleW` 只认前一种，程序最常用的是它，它答的 `\\?\Z:\…`
   和真 Windows 一样（控制台题 `final_path_*`）；直接问 `NtQueryObject` 的程序会看到不一样的写法，等有软件撞上再说。
@@ -421,6 +430,7 @@ Codex 交过的成品在桌面的沟通桥里（不进仓库），只当线索�
 ### 轮次账（每轮一行；类型：探路、定型、主线、插队）
 | 轮 | 日期 | 里程碑 | 类型 | 做了什么 | 结果、离验收还差什么 |
 |---|---|---|---|---|---|
+| v5-19 | 2026-12-19 | — | 底座 | Wine 补丁 0005：kernelbase 格式化数字时一个字都没写出来就写 `0`（真 Windows 的答案 `w_numfmt.h`，两台一样），运行时副本 `rt-m6`；查清新编的 kernelbase 和原来的只差编进去的源码路径 | 窗口 1166 到 1168 / 1314（新对 2、新错 0），别的都不变，每帧指令 18.30 百万条。Everything 空文件显示「0 KB」。M6 还没定，下一轮定 |
 | v5-18 | 2026-12-19 | — | 主线 | 默认运行时第一次量 VLC 3.0.24、Firefox 162.0.1、GIMP 3.2.8、LibreOffice 26.8.3（官方版，摘要对上）：VLC、GIMP、LibreOffice 3 档，Firefox 2 档（要接受使用条款，等用户）。GIMP 界面全是方块：它的 fontconfig 扫 `C:\windows\Fonts`，Wine 只把 Mac 字体登记在注册表里。`fonts.rs` 建环境、注册表变了以后的启动时把 CoreText 给的 260 个字体链进去（一遍约 20 毫秒，先写测试 4 个，弄坏五处都抓到），GIMP 界面字、中文、表情都对。GIMP 每次 107 秒是没正常退出过（不写 gimprc 就重查 131 个插件），正常退出后 12.4 秒 | 目标清单默认运行时 16 到 27 / 130（还剩 79.2%）。不挡里程碑（M5 已做完）。还差：kernelbase 数字格式补丁挪到 v5-19；定 M6 |
 | v5-14 | 2026-12-19 | — | 主线 | 查 v5-13 的并排为什么差 5 倍：默认运行时装的 DXMT k1 不认 `SetRotation`，SDL2 的 D3D11 渲染器建不成，DOOM 退回 wined3d（OpenGL）。默认运行时指到 k3 再量：每帧 16～20 百万条、220～280 帧/秒，和底座（18.2 百万条、273 帧）打平。让 CI 的 Mac 整份编 k3（只编不发，不用本机装 Metal 工具链），核对摘要、转向 195 / 195、默认运行时 DOOM 走 D3D11。更正记分牌和 M4 门槛；frame-cost.sh 改删 xctrace 新留的临时文件（它不认 TMPDIR） | 默认运行时的 SDL2 D3D11 程序等 k3 发布（要用户点头）；底座游戏方面还没有比默认运行时快的证据。下一轮 M5（Notepad++） |
 | v5-15 | 2026-12-19 | M5 | 底座 | Notepad++ 的「Exception On WM_CREATE」查清是拿到了旧版公共控件（第 381 号 `LoadIconWithScaleDown` 没有）。底座摆出 `C:\windows\winsxs`（运行时 dll 自带的清单，10 个程序集），补齐列文件夹的六类；出题第五十四批问真 Windows 8 道，两台一样：六类排法和底座照文档排的一样，不是列文件夹的类答 C0000003（第 29 类还把 Information 写成 0），查文件尾答 C0000003。底座照答，Wine 读清单的大小改用第 5 类（`base/wine-patches/0004`，运行时副本 `rt-m5`）。故意弄坏两处（29 不写 Information、查文件尾答成功）题都抓到。 | Notepad++ 过了公共控件，卡在 `SetWindowsHookEx`（钩子没做）；还差钩子、保存中文文件、Everything。整卷 2367 / 2424 到 2375 / 2432（新题 8 道全对、新错 0），其余各项不变；每帧指令 18.27 到 18.24 百万条。 |
