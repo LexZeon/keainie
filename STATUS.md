@@ -457,3 +457,4 @@
 | 2026-12-18 | 底座：7zFM 不崩了，CW_USEDEFAULT 照真 Windows 换（13 道新题），交给 AppKit 的窗口框收进范围；窗口 935 → 948 / 1069 | [ADR 0307](docs/adr/0307-use-default-and-appkit-frames.md) |
 | 2026-12-18 | 主线：目标清单第二次量 SumatraPDF、Python；默认运行时还剩 90.8%，底座 96.9% | [ADR 0308](docs/adr/0308-sumatrapdf-and-python-measured.md) |
 | 2026-12-18 | 底座：PEB 填处理器个数、第 23 类照 Wine 的约定给随机数，Python 在底座上跑通；整卷 2259 → 2265 / 2322，按调用 70 → 71 / 83 | [ADR 0309](docs/adr/0309-processors-in-peb-and-random-bytes.md) |
+| 2026-12-18 | 标准答案里 Peb/processors 放回真 Windows 答它的位置，main 上答题对上 | [ADR 0309](docs/adr/0309-processors-in-peb-and-random-bytes.md) |

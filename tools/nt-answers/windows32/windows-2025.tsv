@@ -590,6 +590,7 @@ NtQueryVirtualMemory/start_parameters_where	same_alloc_as_peb=0 page_aligned=0
 NtQueryVirtualMemory/start_stack_here	aprot=4 state=1000 prot=4 type=20000 top_is_stack_base=1 limit_to_base_one_region=1
 NtQueryVirtualMemory/start_stack_guard	aprot=4 state=1000 prot=104 type=20000 same_alloc=1 size=1000
 NtQueryVirtualMemory/start_stack_bottom	state=2000 prot=0 type=20000 reserve_is_header=1
+Peb/processors	match=1
 NtProtectVirtualMemory/guard_touch_read	hits=1 params=2 kind=0 at_ok=1 now=4 again=0 value=0
 NtProtectVirtualMemory/guard_touch_write	hits=1 params=2 kind=1 at_ok=1 now=4 again=0 value=15
 NtProtectVirtualMemory/guard_touch_readonly	hits=1 kind=0 now=2 value=0
@@ -1402,7 +1403,6 @@ NtQuerySystemInformation/time_adjustment_0	C0000004 need=c written=0
 NtQuerySystemInformation/time_adjustment_11	C0000004 need=c written=0
 NtQuerySystemInformation/time_adjustment_13	C0000004 need=c written=0
 NtQuerySystemInformation/time_adjustment_16	C0000004 need=c written=0
-Peb/processors	match=1
 NtQuerySystemInformation/interrupt	00000000 need_is_size=1 written=1 after_untouched=1
 NtQuerySystemInformation/interrupt_short	C0000004 need_is_size=1 written=0
 NtQuerySystemInformation/interrupt_zero	C0000004 need_is_size=1
