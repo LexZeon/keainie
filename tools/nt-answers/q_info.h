@@ -217,16 +217,13 @@ static void q_system_cpu(const ULONG_PTR *facts)
  * 第 2 类 AvailablePages 在 0x2c、TotalCommittedPages 在 0x30、TotalCommitLimit 在 0x34；第 28 类是调整量、间隔两个 ULONG 加一个 BOOLEAN（关没关）。
  * 数和机器有关，只问长度、写没写、几个数的关系。第 0 类（再查一次）第 4 字节是时钟间隔、第 0xc 字节是物理内存页数（basic_layout 的答案） */
 /* 第 23 类（SystemInterruptInformation）：每个处理器一份 6 个 ULONG（24 字节）。Wine 的 cryptbase 借它取随机数，
-   给的长度是 PEB 里记的处理器个数乘 24（ADR 0309）。只问长度、状态、写没写，不问内容（计数器每次不一样）。
-   PEB 里处理器个数的位置文档没写，照 Wine 的 winternl.h 当线索（64 位 0xb8、32 位 0x64），这里问真 Windows 那里是不是处理器个数 */
+   给的长度是 PEB 里记的处理器个数乘 24（ADR 0309，PEB 那道在 probe.c 的 q_peb_processors）。只问长度、状态、写没写，不问内容（计数器每次不一样） */
 static void q_system_interrupt(void)
 {
     static BYTE buf[64 * 24 + 64];
-    ULONG_PTR process[16], system[16]; ULONG n, need; NTS s; BYTE *peb;
+    ULONG_PTR system[16]; ULONG n, need; NTS s;
 
-    process_facts(process); system_facts(system);
-    peb = (BYTE *)process[0];
-    SAY("Peb/processors", "match=%d", *(ULONG *)(peb + (sizeof(void *) == 8 ? 0xb8 : 0x64)) == (ULONG)system[4]);
+    system_facts(system);
     n = (ULONG)system[4] * 24;
     if (n + 16 > sizeof(buf)) n = sizeof(buf) - 16;
     info_fill(buf, sizeof(buf));

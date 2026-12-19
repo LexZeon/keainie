@@ -289,6 +289,16 @@ static void start_region(const char *id, const void *at, MEMORY_BASIC_INFORMATIO
     SAY(id, "aprot=%lx state=%lx prot=%lx type=%lx", (unsigned long)m->AllocationProtect, (unsigned long)m->State, (unsigned long)m->Protect, (unsigned long)m->Type);
 }
 
+/* PEB 里的处理器个数（ADR 0309）：Wine 的 cryptbase 照它算要多少随机数。文档「PEB structure」没写这一项，位置照 Wine 的 include/winternl.h
+ * 当线索（64 位 0xb8、32 位 0x64），问真 Windows 那里是不是 GetSystemInfo 的处理器个数。只在整卷里问：单题的宿主给的 PEB 不是真的 */
+static void q_peb_processors(void)
+{
+    SYSTEM_INFO si;
+    const BYTE *peb = (const BYTE *)((void **)NtCurrentTeb())[12];
+    GetSystemInfo(&si);
+    SAY("Peb/processors", "match=%d", *(const ULONG *)(peb + (sizeof(void *) == 8 ? 0xb8 : 0x64)) == si.dwNumberOfProcessors);
+}
+
 static void q_start_memory(void)
 {
     void **teb = (void **)NtCurrentTeb();
@@ -864,7 +874,7 @@ int main(void)
         printf("END\tok\n");
         return 0;
     }
-    q_close(); q_memory(); q_sections(); q_images(); q_image(); q_image_copy(); q_start_memory(); q_guard(); q_file(); q_write(); q_read(); q_pipe(); q_position_query(); q_position_set(); q_listdir(); q_wait(); q_waitmany(); q_sync(); q_atom(); q_delay(); q_object_query(); q_object_set(); q_link(); q_registry(); q_info();
+    q_close(); q_memory(); q_sections(); q_images(); q_image(); q_image_copy(); q_start_memory(); q_peb_processors(); q_guard(); q_file(); q_write(); q_read(); q_pipe(); q_position_query(); q_position_set(); q_listdir(); q_wait(); q_waitmany(); q_sync(); q_atom(); q_delay(); q_object_query(); q_object_set(); q_link(); q_registry(); q_info();
     q_directory(); q_open_section(); q_event(); q_open_key_ex(); q_thread(); q_dup(); q_terminate(); q_spawn(); q_env(); q_fsctl(); q_exception();
     /* 真程序要的文件题（ADR 0241）放在最后：它改名、删掉测试文件，放前面会改了后面文件题看到的（NTFS 给新建的小文件的分配量不一样） */
     q_fileinfo();
