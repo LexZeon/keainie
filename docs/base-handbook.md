@@ -742,10 +742,13 @@
     这一组底座三轮做完（0303、0306、0307）。
     **主线轮：目标清单第二次量**（[ADR 0308](adr/0308-sumatrapdf-and-python-measured.md)）：SumatraPDF 默认运行时 2 档、底座 1 档（一开自己退，菜单、快捷键表没做）；
     Python 默认运行时 3 档、底座 1 档（拿不到随机数）。还剩：默认运行时 94.6% → 90.8%，底座 98.5% → 96.9%。记分牌不变。
-    **下一轮（底座，新一组第一轮）：Python 在底座上取随机数**。`python314.dll` 用 `BCryptGenRandom`，Wine 的 bcrypt 经 `SystemFunction036` 到
-    `cryptbase.dll`，它只引入 `NtQuerySystemInformation`；先查它问的是哪一类、Wine 的 ntdll 怎么答（接口线索），再想依据、出题。
-    第一条命令（跑过，答 `Fatal Python error: _Py_HashRandomization_Init: failed to get random numbers to initialize Python`）：
-    `S=/private/tmp/claude-501/s/818295191470/scratchpad; cd $S/bpy && timeout 60 $S/base-target/x86_64-apple-darwin/release/keainie-base --ntdll-start $S/rt-0013/lib/wine/x86_64-windows/ntdll.dll Python314/python.exe -I -c "print('hi')" 2>&1 | grep -v 底座还没做 | head -3`
+    **底座轮（新一组第一轮）：Python 在底座上拿到随机数**（[ADR 0309](adr/0309-processors-in-peb-and-random-bytes.md)）：底座的 PEB 没填处理器个数，
+    Wine 的 cryptbase 按它算要多少随机数，要到 0 个。PEB 的 0xb8 填处理器个数，第 23 类照 Wine 的约定给随机数、长度照真 Windows（新题 6 道）。
+    整卷新对 6 道；底座上 Python 脚本跑通，0.51 秒（默认运行时 0.55、0.69），清单上底座 Python 1 → 3 档，还剩 95.4%。
+    **下一轮（底座，这一组第二轮）：菜单和快捷键表**（7zFM、SumatraPDF 都卡在这儿）。先出题问真 Windows：`CreateMenu`、`CreatePopupMenu`、
+    `InsertMenuItemW`（到 `NtUserThunkedMenuItemInfo`）、`SetMenu`、`GetMenu`、`CreateAcceleratorTableW`、`CopyAcceleratorTableW`、`DestroyAcceleratorTable`。
+    第一条命令（跑过，SumatraPDF 在底座上自己退出，退出码 5，打出没做的调用）：
+    `S=/private/tmp/claude-501/s/818295191470/scratchpad; cd $S/bsum && timeout 40 $S/base-target/x86_64-apple-darwin/release/keainie-base --ntdll-start $S/rt-0013/lib/wine/x86_64-windows/ntdll.dll SumatraPDF-3.6.1-64.exe 测试.pdf 2>&1 | grep -o "底座还没做这个系统调用：[A-Za-z]*" | sort -u`
     **再下一组底座**：7zFM 剩下的挪窗口（`NtUserMoveWindow`）、一批排窗口（`NtUserBeginDeferWindowPos` 这三个）、菜单、滚动条，先出题，
     做到能在底座上用 7zFM 解一个压缩包；
     之后：共享方式表（开放寻址，删掉的项留着）、`locate` 每层两次取信息，都拿 7-Zip 解压量。
@@ -1207,6 +1210,9 @@
   问真 Windows 的题先跑一遍看哪些值跟机器、跟次数变，再改成只记不变的量（这一轮题改了两次才稳）。
 - 第二次量目标清单（主线，ADR 0308）：官方没公布摘要的（SumatraPDF），把自己算的 sha256 写进清单，下次再下能对；
   有签名包的（Python 的 sigstore）从签名包里取摘要对。
+- Python 随机数那一轮（底座，ADR 0309）：查「某个调用答不对」时，临时让底座把不认得的类打出来，一跑就知道问的是哪一类、给了多长，
+  比猜快；那行打印不提交。题里要用的系统事实走 `system_facts`、`process_facts`，不直接调 kernel32，单题才编得过；
+  要读 PEB、TEB 这类真内存的题只放整卷（单题在底座测试宿主里，PEB 是假地址）；新的题号开头记得加进 `compare.awk`，不然不算分。
 ## 每轮规矩
 - 每轮开头先看上一次推送的 CI：`gh run list -b main -L 3`，ci、smoke 红的先修再干新活（顾问 2026-12-14：ci 红了 30 来个提交没人发现，ADR 0235「后来」）；没分到机器的由 `requeue.yml` 自动再排（ADR 0031「后来」），answers-probe 分支探题时的红不用管。
 - 留下一个能跑的提交。一条路 3 次不通就换，记进困难地图。连续 5 轮分数没动，自己复盘（用户 2026-12-18：以后没有顾问），写进流程改进日志。

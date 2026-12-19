@@ -216,6 +216,31 @@ static void q_system_cpu(const ULONG_PTR *facts)
  * 文档「NtQuerySystemInformation」说第 2 类是不公开的结构，第 28 类没写；字段的位置照 Wine 的 include/winternl.h：
  * 第 2 类 AvailablePages 在 0x2c、TotalCommittedPages 在 0x30、TotalCommitLimit 在 0x34；第 28 类是调整量、间隔两个 ULONG 加一个 BOOLEAN（关没关）。
  * 数和机器有关，只问长度、写没写、几个数的关系。第 0 类（再查一次）第 4 字节是时钟间隔、第 0xc 字节是物理内存页数（basic_layout 的答案） */
+/* 第 23 类（SystemInterruptInformation）：每个处理器一份 6 个 ULONG（24 字节）。Wine 的 cryptbase 借它取随机数，
+   给的长度是 PEB 里记的处理器个数乘 24（ADR 0309，PEB 那道在 probe.c 的 q_peb_processors）。只问长度、状态、写没写，不问内容（计数器每次不一样） */
+static void q_system_interrupt(void)
+{
+    static BYTE buf[64 * 24 + 64];
+    ULONG_PTR system[16]; ULONG n, need; NTS s;
+
+    system_facts(system);
+    n = (ULONG)system[4] * 24;
+    if (n + 16 > sizeof(buf)) n = sizeof(buf) - 16;
+    info_fill(buf, sizeof(buf));
+    need = 0x99; s = pNtQuerySystemInformation(23, buf, n, &need);
+    SAY("NtQuerySystemInformation/interrupt", "%08lX need_is_size=%d written=%d after_untouched=%d", CODE(s), need == n,
+        !info_untouched(buf, n), info_untouched(buf + n, 16));
+    info_fill(buf, sizeof(buf));
+    need = 0x99; s = pNtQuerySystemInformation(23, buf, n - 1, &need);
+    SAY("NtQuerySystemInformation/interrupt_short", "%08lX need_is_size=%d written=%d", CODE(s), need == n, !info_untouched(buf, sizeof(buf)));
+    need = 0x99; s = pNtQuerySystemInformation(23, NULL, 0, &need);
+    SAY("NtQuerySystemInformation/interrupt_zero", "%08lX need_is_size=%d", CODE(s), need == n);
+    info_fill(buf, sizeof(buf));
+    need = 0x99; s = pNtQuerySystemInformation(23, buf, n + 8, &need);
+    SAY("NtQuerySystemInformation/interrupt_long", "%08lX need_is_size=%d after_untouched=%d", CODE(s), need == n, info_untouched(buf + n, 16));
+    st("NtQuerySystemInformation/interrupt_null_need", pNtQuerySystemInformation(23, buf, n, NULL));
+}
+
 static void q_system_more(void)
 {
     static BYTE perf[2048];
@@ -308,6 +333,7 @@ static void q_system_info(void)
     st("NtQuerySystemInformation/bad_class", pNtQuerySystemInformation(0x7fff, buf, 64, &need));
     q_system_cpu(facts);
     q_system_more();
+    q_system_interrupt();
 }
 
 /* 文档「QueryPerformanceCounter」「QueryPerformanceFrequency」「Acquiring high-resolution time stamps」：计数器只增不减，频率开机后不变；

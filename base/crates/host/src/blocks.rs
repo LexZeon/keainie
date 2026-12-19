@@ -161,7 +161,12 @@ impl ProcessBlocks {
         // 安全：刚要来的，一样大；PEB 是自己的，还没有线程在用（`&mut self`）
         unsafe {
             at.copy_from_nonoverlapping(block.as_ptr(), size);
-            fill_peb(std::slice::from_raw_parts_mut(self.peb, PEB_SIZE), image_base, at as u64);
+            fill_peb(
+                std::slice::from_raw_parts_mut(self.peb, PEB_SIZE),
+                image_base,
+                at as u64,
+                crate::calls::machine().processors,
+            );
         }
         self.parameters = Some((at, size));
         self.stack = stack;

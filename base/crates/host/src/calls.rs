@@ -1774,6 +1774,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             info::SYSTEM_TIME_ADJUSTMENT_INFORMATION => {
                 self.give(a.get(1), length, a.get(3), &info::system_time_adjustment())
             }
+            // 给大了也行，只写要的那么多（interrupt_long）；给少了答 C0000004、写实际多大（interrupt_short、interrupt_zero）
+            info::SYSTEM_INTERRUPT_INFORMATION => {
+                let answer = info::system_interrupt_information(self.machine.processors, random);
+                self.give(a.get(1), length.min(answer.size as u64), a.get(3), &answer)
+            }
             _ => Err(Status::INVALID_INFO_CLASS),
         };
         query().err().unwrap_or(Status::SUCCESS)
@@ -6245,6 +6250,14 @@ pub(crate) fn machine() -> Machine {
     #[cfg(not(target_arch = "x86_64"))]
     let signature = 0;
     Machine { processors, physical_pages: if ok == 0 { bytes / info::PAGE } else { 0 }, signature }
+}
+
+/// 8 个字节的随机数：Mac 公开的 arc4random_buf（`man arc4random`，系统的随机数源，不会失败、不会阻塞）
+fn random() -> u64 {
+    let mut value = 0u64;
+    // 安全：写 8 个字节进一个 u64
+    unsafe { libc::arc4random_buf((&raw mut value).cast(), 8) };
+    value
 }
 
 /// 看时间的计数器（ADR 0204）：Mac 的 `CLOCK_MONOTONIC_RAW`（`man clock_gettime`：只增不减、不受校时影响、睡眠时也走），

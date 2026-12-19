@@ -338,6 +338,17 @@ pub fn system_time_adjustment() -> Answer {
     Answer { size: 12, fields: vec![(0, TICK, 4), (4, TICK, 4), (8, 1, 1)], need_when_wrong: true }
 }
 
+/// 中断信息（第 23 类，SystemInterruptInformation）：每个处理器一份 6 个 ULONG，24 字节（ADR 0309）。
+/// 借来的 Wine 的 cryptbase.dll 用它取随机数（RtlGenRandom、BCryptGenRandom 都到这里）：给的长度是 PEB 里的处理器个数乘 24，
+/// Wine 的 ntdll 填的是随机数，不是计数器。这里照 Wine 的约定填 `random` 给的数，长度、状态照真 Windows（`interrupt*`）：
+/// 给少了答 C0000004、写实际多大，给多了也成功、只写这么多。
+/// 真 Windows 填的是各处理器的计数器，程序拿它当计数器用的少见；当随机数用的借来的 dll 少不了它。
+pub const SYSTEM_INTERRUPT_INFORMATION: u32 = 23;
+pub fn system_interrupt_information(processors: u32, mut random: impl FnMut() -> u64) -> Answer {
+    let size = processors as usize * 24;
+    Answer { size, fields: (0..size).step_by(8).map(|at| (at, random(), 8)).collect(), need_when_wrong: true }
+}
+
 #[cfg(test)]
 mod tests {
     use std::cell::RefCell;
@@ -513,5 +524,21 @@ mod tests {
     fn time_adjustment_leaves_the_padding() {
         let b = laid_out(&system_time_adjustment(), 16);
         assert_eq!(&b[..12], &[0x5a, 0x62, 0x02, 0, 0x5a, 0x62, 0x02, 0, 1, 0xa5, 0xa5, 0xa5]);
+    }
+
+    #[test]
+    fn interrupt_information_is_one_block_per_processor_and_all_random() {
+        let mut next = 0u64;
+        let answer = system_interrupt_information(4, || {
+            next += 1;
+            next * 0x0101_0101_0101_0101
+        });
+        assert_eq!(answer.size, 4 * 24);
+        let b = laid_out(&answer, 4 * 24 + 8);
+        // 每个字节都是取来的随机数，后面不动
+        for (i, chunk) in b[..96].chunks(8).enumerate() {
+            assert_eq!(chunk, &[i as u8 + 1; 8]);
+        }
+        assert_eq!(&b[96..], &[0xa5; 8]);
     }
 }

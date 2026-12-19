@@ -30,6 +30,9 @@ const PEB_PARAMETERS: usize = 0x20;
 /// 会话号（文档「PEB structure」有 SessionId；位置照 Wine 的 include/winternl.h，64 位，ADR 0185）。
 /// kernelbase 照它找会话的 BaseNamedObjects，ProcessIdToSessionId 问自己时也读它
 const PEB_SESSION: usize = 0x2c0;
+/// 处理器个数（ADR 0309）。文档「PEB structure」里没写；位置照 Wine 的 include/winternl.h（64 位），真 Windows 实测那里是处理器个数
+/// （`Peb/processors`）。Wine 的 cryptbase 照它算要多少随机数，是 0 就一个也取不到
+const PEB_PROCESSORS: usize = 0xb8;
 /// API 集合表放在哪（ADR 0165）。PEB 里这一项的位置照 Wine 的 ntdll.dll（Wine 的 include/winternl.h，64 位）
 pub const PEB_API_SET_MAP: usize = 0x68;
 
@@ -102,8 +105,9 @@ impl Start<'_> {
 }
 
 /// 在进程数据块里写上主程序放在哪、启动参数放在哪、会话号。
-pub fn fill_peb(peb: &mut [u8], image_base: u64, parameters: u64) {
+pub fn fill_peb(peb: &mut [u8], image_base: u64, parameters: u64, processors: u32) {
     put(peb, PEB_IMAGE_BASE, &image_base.to_le_bytes());
+    put(peb, PEB_PROCESSORS, &processors.to_le_bytes());
     put(peb, PEB_PARAMETERS, &parameters.to_le_bytes());
     put(peb, PEB_SESSION, &crate::names::SESSION.to_le_bytes());
 }
@@ -372,6 +376,14 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn peb_says_how_many_processors() {
+        let mut peb = [0u8; 0x1000];
+        fill_peb(&mut peb, 0x1_4000_0000, 0x2_0000, 6);
+        assert_eq!(peb[0xb8..0xbc], 6u32.to_le_bytes());
+        assert_eq!(peb[0x10..0x18], 0x1_4000_0000u64.to_le_bytes());
     }
 
     #[test]

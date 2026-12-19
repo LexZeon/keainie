@@ -1402,6 +1402,12 @@ NtQuerySystemInformation/time_adjustment_0	C0000004 need=c written=0
 NtQuerySystemInformation/time_adjustment_11	C0000004 need=c written=0
 NtQuerySystemInformation/time_adjustment_13	C0000004 need=c written=0
 NtQuerySystemInformation/time_adjustment_16	C0000004 need=c written=0
+Peb/processors	match=1
+NtQuerySystemInformation/interrupt	00000000 need_is_size=1 written=1 after_untouched=1
+NtQuerySystemInformation/interrupt_short	C0000004 need_is_size=1 written=0
+NtQuerySystemInformation/interrupt_zero	C0000004 need_is_size=1
+NtQuerySystemInformation/interrupt_long	00000000 need_is_size=1 after_untouched=1
+NtQuerySystemInformation/interrupt_null_need	00000000
 NtQueryInformationToken/user_no_buffer	C0000023 needs_more=1
 NtQueryInformationToken/user	00000000
 NtQueryInformationToken/bad_class	C0000003

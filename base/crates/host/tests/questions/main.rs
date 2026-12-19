@@ -1403,7 +1403,7 @@ fn start_data_looks_like_real_windows() {
         *to = u64::from_le_bytes(*from);
     }
     let mut peb = [0u8; 0x1000];
-    fill_peb(&mut peb, 0x1_4000_0000, block.as_ptr() as u64);
+    fill_peb(&mut peb, 0x1_4000_0000, block.as_ptr() as u64, 8);
 
     let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
     let (directory, image, command) =
