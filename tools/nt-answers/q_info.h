@@ -222,12 +222,12 @@ static void q_system_cpu(const ULONG_PTR *facts)
 static void q_system_interrupt(void)
 {
     static BYTE buf[64 * 24 + 64];
-    SYSTEM_INFO si; ULONG n, need; NTS s;
-    BYTE *peb = (BYTE *)((void **)NtCurrentTeb())[12];
+    ULONG_PTR process[16], system[16]; ULONG n, need; NTS s; BYTE *peb;
 
-    GetSystemInfo(&si);
-    SAY("Peb/processors", "match=%d", *(ULONG *)(peb + (sizeof(void *) == 8 ? 0xb8 : 0x64)) == si.dwNumberOfProcessors);
-    n = si.dwNumberOfProcessors * 24;
+    process_facts(process); system_facts(system);
+    peb = (BYTE *)process[0];
+    SAY("Peb/processors", "match=%d", *(ULONG *)(peb + (sizeof(void *) == 8 ? 0xb8 : 0x64)) == (ULONG)system[4]);
+    n = (ULONG)system[4] * 24;
     if (n + 16 > sizeof(buf)) n = sizeof(buf) - 16;
     info_fill(buf, sizeof(buf));
     need = 0x99; s = pNtQuerySystemInformation(23, buf, n, &need);
