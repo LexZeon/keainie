@@ -1,0 +1,462 @@
+// SPDX-License-Identifier: LGPL-2.1-or-later
+//! 里程碑 M1（7-Zip、Python 命令行）撞上的进程、线程、令牌、系统信息一批（手册轮次账 v5-3）。
+//! 答什么照真 Windows 的答案（tools/nt-answers/q_procinfo.h，64 位）；接口参照的文档写在各个函数上。
+
+use super::*;
+use crate::times;
+use base_nt::thread::Thread;
+use base_nt::topology::{self, Level, Topology};
+use std::sync::atomic::AtomicU32;
+
+/// 查进程的几类（文档「NtQueryInformationProcess」；4、12、37 的编号参照 Wine 的 include/winternl.h）
+const PROCESS_TIMES: u32 = 4;
+const PROCESS_DEBUG_PORT: u32 = 7;
+const PROCESS_DEFAULT_HARD_ERROR_MODE: u32 = 12;
+const PROCESS_WOW64_INFORMATION: u32 = 26;
+const PROCESS_IMAGE_INFORMATION: u32 = 37;
+/// 查、设线程的两类（文档「GetThreadTimes」「SetThreadDescription」；编号参照 Wine 的 ThreadTimes、ThreadNameInformation）
+const THREAD_TIMES: u32 = 1;
+/// 把每条线程里一个 TLS 槽清零（参照 Wine 的 ThreadZeroTlsCell，TlsFree 用它）
+const THREAD_ZERO_TLS_CELL: u32 = 10;
+/// 文档「TEB structure」（winternl.h）里 64 位的 TlsSlots（64 个指针）和 TlsExpansionSlots（指着另外 1024 个）在哪
+const TEB_TLS_SLOTS: u64 = 0x1480;
+const TEB_TLS_EXPANSION_SLOTS: u64 = 0x1780;
+/// 文档「Thread Local Storage」：TLS_MINIMUM_AVAILABLE 是 64，加上扩展的 1024 个
+const TLS_SLOTS: u32 = 64;
+const TLS_EXPANSION_SLOTS: u32 = 1024;
+const THREAD_NAME_INFORMATION: u32 = 38;
+/// 文档「Process Security and Access Rights」
+const PROCESS_SET_INFORMATION: u32 = 0x200;
+/// 文档「Thread Security and Access Rights」
+const THREAD_SET_LIMITED_INFORMATION: u32 = 0x400;
+/// 查系统信息 Ex 的第 107 类（文档「GetLogicalProcessorInformationEx」用它，编号参照 Wine 的
+/// SystemLogicalProcessorInformationEx）
+const SYSTEM_LOGICAL_PROCESSOR_AND_GROUP_INFORMATION: u32 = 107;
+/// UNICODE_STRING 在 64 位里多大（长度、最大长度、4 字节空、指针）
+const UNICODE_STRING_SIZE: u64 = 16;
+/// 真 Windows 的类号到一百多为止；比这大的当真没有这一类答 C0000003（/unknown_class 问的 0x7777），
+/// 小的还没做答 C0000002，底座会说出来（`missing.py` 收）
+const NO_SUCH_CLASS_FROM: u32 = 0x200;
+
+/// 这个进程「出错时弹不弹框」（第 12 类，`SetErrorMode` 用它）：真 Windows 起来时跟着父进程，0 或 8000（/hard_error_mode 两遍不一样）；
+/// 底座的父进程是 Mac，从 0 起。存什么读回什么（/hard_error_mode_all 存 ffffffff 读回 ffffffff）
+static HARD_ERROR_MODE: AtomicU32 = AtomicU32::new(0);
+
+fn unknown_class(class: u32) -> Status {
+    if class >= NO_SUCH_CLASS_FROM {
+        Status::INVALID_INFO_CLASS
+    } else {
+        Status::NOT_IMPLEMENTED
+    }
+}
+
+impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
+    /// 查进程的这几类（`query_process` 先问这里，不是这几类答 None）。都要正好那么长，不对答 C0000004、不写实际多大
+    /// （/times_short、/times_long、/debug_port_short、/wow64_long、/image_short）；实际多大可以不要（/times_null_return）。
+    pub(super) fn query_process_more(&self, a: &Arguments) -> Option<Status> {
+        let class = a.get(1) as u32;
+        let bytes: Vec<u8> = match class {
+            PROCESS_TIMES => times::bytes(times::process_started(), 0, times::process_cpu()).to_vec(),
+            // 没有 Windows 的调试器（/debug_port 答 0）；底座只跑 64 位程序，不在 WOW64 里（/wow64 答 0）
+            PROCESS_DEBUG_PORT | PROCESS_WOW64_INFORMATION => 0u64.to_le_bytes().to_vec(),
+            PROCESS_DEFAULT_HARD_ERROR_MODE => HARD_ERROR_MODE.load(Ordering::Relaxed).to_le_bytes().to_vec(),
+            PROCESS_IMAGE_INFORMATION => match self.main_image_information() {
+                Ok(bytes) => bytes,
+                Err(status) => return Some(status),
+            },
+            _ => return None,
+        };
+        let answer = info::Answer {
+            size: bytes.len(),
+            fields: bytes.chunks(8).enumerate().map(|(i, c)| (i * 8, chunk(c), c.len())).collect(),
+            need_when_wrong: false,
+        };
+        let give = || {
+            info::check_process(&self.handles, a.handle(0))?;
+            self.give(a.get(2), a.get(3) & 0xffff_ffff, a.get(4), &answer)
+        };
+        Some(give().err().unwrap_or(Status::SUCCESS))
+    }
+
+    /// 主 exe 的映像信息（和 NtQuerySection 的映像信息一样排，入口是装进来以后的地址，真 Windows 的 /image_entry 是 loaded）。
+    /// 主 exe 在哪看 PEB 的 ImageBaseAddress
+    fn main_image_information(&self) -> Result<Vec<u8>, Status> {
+        let peb = self.this_process().peb;
+        let home = self.memory.read_i64(peb + 0x10).ok_or(Status::UNSUCCESSFUL)? as u64;
+        let image = self.space.image_at(home).ok_or(Status::UNSUCCESSFUL)?;
+        Ok(image.information(home).to_vec())
+    }
+
+    /// 文档「NtSetInformationProcess」（ZwSetInformationProcess）的 4 个参数：进程、设什么、从哪、多大。先只做第 12 类：
+    /// 正好 4 个字节（/hard_error_mode_long、/hard_error_mode_short 答 C0000004），读不了 C0000005（/hard_error_mode_null）
+    pub(super) fn set_process(&self, a: &Arguments) -> Status {
+        let class = a.get(1) as u32;
+        let set = || {
+            if class != PROCESS_DEFAULT_HARD_ERROR_MODE {
+                return Err(unknown_class(class));
+            }
+            if a.get(3) & 0xffff_ffff != 4 {
+                return Err(Status::INFO_LENGTH_MISMATCH);
+            }
+            let mut value = [0; 4];
+            if !self.memory.read(a.get(2), &mut value) {
+                return Err(Status::ACCESS_VIOLATION);
+            }
+            base_nt::process::check_is_this(&self.handles, a.handle(0), PROCESS_SET_INFORMATION)?;
+            HARD_ERROR_MODE.store(u32::from_le_bytes(value), Ordering::Relaxed);
+            Ok(())
+        };
+        set().err().unwrap_or(Status::SUCCESS)
+    }
+
+    /// 查线程的这两类（`query_thread` 先问这里，不是这两类答 None）
+    pub(super) fn query_thread_more(&self, a: &Arguments) -> Option<Status> {
+        let class = a.get(1) as u32;
+        let (buffer, length, need_at) = (a.get(2), a.get(3) & 0xffff_ffff, a.get(4));
+        let query = || -> Result<(), Status> {
+            let thread = base_nt::thread::target(
+                &self.handles,
+                a.handle(0),
+                base_nt::thread::THREAD_QUERY_LIMITED_INFORMATION | base_nt::thread::THREAD_QUERY_INFORMATION,
+            )?;
+            match class {
+                // 正好 32 字节（/times_short 答 C0000004）
+                THREAD_TIMES => {
+                    let cpu = if a.handle(0) == base_nt::handles::CURRENT_THREAD {
+                        times::thread_cpu(times::this_mac_thread())
+                    } else {
+                        times::thread_cpu(thread.host())
+                    };
+                    let bytes = times::bytes(thread.created(), 0, cpu);
+                    let answer = info::Answer {
+                        size: 32,
+                        fields: bytes.chunks(8).enumerate().map(|(i, c)| (i * 8, chunk(c), 8)).collect(),
+                        need_when_wrong: false,
+                    };
+                    self.give(buffer, length, need_at, &answer)
+                }
+                // UNICODE_STRING 后面紧跟着名字，最大长度就是长度（/name 的 max=14）；放不下答 C0000023 并写要多大
+                // （/name_room_for_head_only、/name_short 都写 1e）
+                _ => {
+                    let name: Vec<u8> = thread.name().iter().flat_map(|u| u.to_le_bytes()).collect();
+                    let need = UNICODE_STRING_SIZE + name.len() as u64;
+                    if need_at != 0 && !self.memory.write(need_at, &(need as u32).to_le_bytes()) {
+                        return Err(Status::ACCESS_VIOLATION);
+                    }
+                    if length < need {
+                        return Err(Status::BUFFER_TOO_SMALL);
+                    }
+                    let mut out = Vec::with_capacity(need as usize);
+                    out.extend_from_slice(&(name.len() as u16).to_le_bytes());
+                    out.extend_from_slice(&(name.len() as u16).to_le_bytes());
+                    out.extend_from_slice(&[0; 4]);
+                    out.extend_from_slice(&(buffer + UNICODE_STRING_SIZE).to_le_bytes());
+                    out.extend_from_slice(&name);
+                    if !self.memory.write(buffer, &out) {
+                        return Err(Status::ACCESS_VIOLATION);
+                    }
+                    Ok(())
+                }
+            }
+        };
+        match class {
+            THREAD_TIMES | THREAD_NAME_INFORMATION => Some(query().err().unwrap_or(Status::SUCCESS)),
+            _ => None,
+        }
+    }
+
+    /// 文档「NtSetInformationThread」的 4 个参数：线程、设什么、从哪、多大。先只做线程名（第 38 类）：
+    /// 正好一个 UNICODE_STRING（/name_short、/name_long 答 C0000004），长度是单数答 C000000D（/name_odd_length），
+    /// 空的也行（/name_empty），进程的伪句柄答 C0000024（/name_on_process）
+    pub(super) fn set_thread(&self, a: &Arguments) -> Status {
+        let class = a.get(1) as u32;
+        if class == THREAD_ZERO_TLS_CELL {
+            return self.zero_tls_cell(a);
+        }
+        let set = || {
+            if class != THREAD_NAME_INFORMATION {
+                return Err(unknown_class(class));
+            }
+            if a.get(3) & 0xffff_ffff != UNICODE_STRING_SIZE {
+                return Err(Status::INFO_LENGTH_MISMATCH);
+            }
+            let mut head = [0; UNICODE_STRING_SIZE as usize];
+            if !self.memory.read(a.get(2), &mut head) {
+                return Err(Status::ACCESS_VIOLATION);
+            }
+            let length = u16::from_le_bytes([head[0], head[1]]) as usize;
+            if !length.is_multiple_of(2) {
+                return Err(Status::INVALID_PARAMETER);
+            }
+            let mut name = vec![0; length];
+            if length != 0 && !self.memory.read(u64::from_le_bytes(head[8..16].try_into().unwrap()), &mut name) {
+                return Err(Status::ACCESS_VIOLATION);
+            }
+            let thread = base_nt::thread::target(&self.handles, a.handle(0), THREAD_SET_LIMITED_INFORMATION)?;
+            thread.set_name(name.chunks(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect());
+            Ok(())
+        };
+        set().err().unwrap_or(Status::SUCCESS)
+    }
+
+    /// 第 10 类：正好 4 个字节的槽号（/zero_tls_long、/zero_tls_short 答 C0000004）；只能对当前线程用（别的线程 C000000D，
+    /// 进程的伪句柄 C0000024）；每条线程 TEB 里那一格清零（/zero_tls 自己和别的线程都清了；扩展的那 1024 个，线程还没有就不用清）。
+    /// 槽号超出范围也答成功、什么都不动（/zero_tls_out_of_range、/zero_tls_past_expansion）
+    fn zero_tls_cell(&self, a: &Arguments) -> Status {
+        let zero = || {
+            if a.get(3) & 0xffff_ffff != 4 {
+                return Err(Status::INFO_LENGTH_MISMATCH);
+            }
+            let target = base_nt::thread::target(&self.handles, a.handle(0), THREAD_SET_LIMITED_INFORMATION)?;
+            if Thread::current().is_none_or(|me| me.id() != target.id()) {
+                return Err(Status::INVALID_PARAMETER);
+            }
+            let mut index = [0; 4];
+            if !self.memory.read(a.get(2), &mut index) {
+                return Err(Status::ACCESS_VIOLATION);
+            }
+            let index = u32::from_le_bytes(index);
+            if index >= TLS_SLOTS + TLS_EXPANSION_SLOTS {
+                return Ok(());
+            }
+            for thread in Thread::all() {
+                let teb = thread.teb();
+                if teb == 0 {
+                    continue;
+                }
+                let cell = if index < TLS_SLOTS {
+                    teb + TEB_TLS_SLOTS + 8 * u64::from(index)
+                } else {
+                    match self.memory.read_i64(teb + TEB_TLS_EXPANSION_SLOTS) {
+                        Some(0) | None => continue,
+                        Some(slots) => slots as u64 + 8 * u64::from(index - TLS_SLOTS),
+                    }
+                };
+                self.memory.write(cell, &0u64.to_le_bytes());
+            }
+            Ok(())
+        };
+        zero().err().unwrap_or(Status::SUCCESS)
+    }
+
+    /// `NtGetNextThread` 没有公开文档，6 个参数参照 Wine 的 ntdll：进程、上一条线程（0 是从头）、要的权限、属性
+    /// （2 是 OBJ_INHERIT，/inheritable）、标志、新句柄放在哪。先把放句柄的地方写成 0（失败时也是，/flags_1 的 untouched=0），
+    /// 写不了 C0000005；标志不是 0 答 C000000D；进程不对 C0000008、是线程 C0000024；上一条不对 C0000008；
+    /// 头一条是主线程（/first），没有了答 8000001A（/walk）。只列这个进程的
+    pub(super) fn get_next_thread(&self, a: &Arguments) -> Status {
+        let at = a.get(5);
+        let next = || {
+            if !self.memory.write(at, &0u64.to_le_bytes()) {
+                return Err(Status::ACCESS_VIOLATION);
+            }
+            if a.get(4) as u32 != 0 {
+                return Err(Status::INVALID_PARAMETER);
+            }
+            base_nt::process::check_is_this(&self.handles, a.handle(0), base_nt::process::PROCESS_QUERY_INFORMATION)?;
+            let after = match a.handle(1) {
+                0 => None,
+                handle => Some(base_nt::thread::target(&self.handles, handle, u32::MAX)?.id()),
+            };
+            let thread = Thread::next_after(after).ok_or(Status::NO_MORE_ENTRIES)?;
+            let flags = base_nt::handles::HandleFlags { inherit: a.get(3) as u32 & 2 != 0, protect: false };
+            // 权限照给的存（和打开、新建线程一样）；MAXIMUM_ALLOWED 给全部
+            let access = match a.get(2) as u32 {
+                0x0200_0000 => base_nt::thread::THREAD_ALL_ACCESS,
+                given => given,
+            };
+            let handle = self.handles.insert_with(Object::Thread(thread), access, flags, None);
+            self.memory.write(at, &(handle as u64).to_le_bytes());
+            Ok(())
+        };
+        next().err().unwrap_or(Status::SUCCESS)
+    }
+
+    /// 文档「NtAdjustPrivilegesToken」（ntifs.h 的 ZwAdjustPrivilegesToken）的 6 个参数：令牌、关掉全部、新状态
+    /// （TOKEN_PRIVILEGES）、放旧状态的地方多大、放旧状态的地方、实际要多大放在哪。
+    /// 新状态是空的又不是关掉全部答 C000000D（/null_new_state）；令牌要 TOKEN_ADJUST_PRIVILEGES（/no_adjust_access 答 C0000022）。
+    /// 要放旧状态时：要多大按新状态的条数算（/disable_again 旧状态 0 条也写 10），实际多大放不了 C0000005（/old_state_null_return），
+    /// 地方不够答 C0000023、什么都不改（/old_state_too_small）。令牌里没有的特权答 106（STATUS_NOT_ALL_ASSIGNED，/not_held）
+    pub(super) fn adjust_privileges(&self, a: &Arguments) -> Status {
+        const TOKEN_ADJUST_PRIVILEGES: u32 = 0x20;
+        const STATUS_NOT_ALL_ASSIGNED: Status = Status(0x106);
+        let (disable_all, new_at, room, old_at, need_at) =
+            (a.get(1) as u8 != 0, a.get(2), a.get(3) & 0xffff_ffff, a.get(4), a.get(5));
+        let adjust = || {
+            let token = base_nt::token::find(&self.handles, &self.token, a.handle(0), TOKEN_ADJUST_PRIVILEGES)?;
+            let mut change = Vec::new();
+            if !disable_all {
+                if new_at == 0 {
+                    return Err(Status::INVALID_PARAMETER);
+                }
+                let mut count = [0; 4];
+                if !self.memory.read(new_at, &mut count) {
+                    return Err(Status::ACCESS_VIOLATION);
+                }
+                for i in 0..u64::from(u32::from_le_bytes(count)) {
+                    let mut entry = [0; 12];
+                    if !self.memory.read(new_at + 4 + i * 12, &mut entry) {
+                        return Err(Status::ACCESS_VIOLATION);
+                    }
+                    let luid = u64::from_le_bytes(entry[..8].try_into().unwrap());
+                    change.push((luid, u32::from_le_bytes(entry[8..].try_into().unwrap())));
+                }
+            }
+            let need = 4 + 12 * change.len() as u64;
+            if old_at != 0 {
+                if need_at == 0 || !self.memory.write(need_at, &(need as u32).to_le_bytes()) {
+                    return Err(Status::ACCESS_VIOLATION);
+                }
+                if room < need {
+                    return Err(Status::BUFFER_TOO_SMALL);
+                }
+            }
+            let adjusted = token.adjust(disable_all, &change, true);
+            if old_at != 0 {
+                let mut out = (adjusted.previous.len() as u32).to_le_bytes().to_vec();
+                for (luid, attributes) in &adjusted.previous {
+                    out.extend_from_slice(&luid.to_le_bytes());
+                    out.extend_from_slice(&attributes.to_le_bytes());
+                }
+                self.memory.write(old_at, &out);
+            }
+            Ok(if adjusted.all_assigned { Status::SUCCESS } else { STATUS_NOT_ALL_ASSIGNED })
+        };
+        adjust().unwrap_or_else(|status| status)
+    }
+
+    /// `NtAreMappedFilesTheSame` 没有公开文档，两个地址（参照 Wine 的 ntdll）。真 Windows：两个地址都在同一个映像文件的视图里
+    /// 才答成功（/same_image）；不同的映像、数据文件的视图（同一个文件、同一个 section 也算，/data_same_section）答 C00000D4；
+    /// 先看第一个再看第二个：没映射的答 C0000141（/unmapped_*），自己申请的内存答 C0000018（/heap_*）
+    pub(super) fn mapped_files_same(&self, a: &Arguments) -> Status {
+        const STATUS_NOT_SAME_DEVICE: Status = Status(0xC000_00D4);
+        const STATUS_CONFLICTING_ADDRESSES: Status = Status(0xC000_0018);
+        const STATUS_INVALID_ADDRESS: Status = Status(0xC000_0141);
+        let image = |at: u64| -> Result<Option<u64>, Status> {
+            let place = self.space.query(at).map_err(|_| STATUS_INVALID_ADDRESS)?;
+            if place.state == base_nt::space::MEM_FREE {
+                return Err(STATUS_INVALID_ADDRESS);
+            }
+            if place.kind == base_nt::space::Kind::Private as u32 {
+                return Err(STATUS_CONFLICTING_ADDRESSES);
+            }
+            Ok(self.space.image_at(place.allocation_base).map(|i| Arc::as_ptr(&i) as *const () as u64))
+        };
+        let same = || {
+            let (first, second) = (image(a.get(0))?, image(a.get(1))?);
+            match (first, second) {
+                (Some(x), Some(y)) if x == y => Ok(()),
+                _ => Err(STATUS_NOT_SAME_DEVICE),
+            }
+        };
+        same().err().unwrap_or(Status::SUCCESS)
+    }
+
+    /// 文档没有 NtQuerySystemInformationEx 本身，6 个参数参照 Wine 的 ntdll：查什么、输入、输入多大、放在哪、多大、实际多大。
+    /// 第 107 类的输入是关系（文档「LOGICAL_PROCESSOR_RELATIONSHIP」，4 字节，多给也行，/input_long；少给、不给 C000000D），
+    /// 不认的关系答 C0000001（/unknown_relationship）；放不下答 C0000004 并写要多大（/*_need、/group_short）；实际多大可以不要
+    pub(super) fn query_system_ex(&self, a: &Arguments) -> Status {
+        let class = a.get(0) as u32;
+        let (input, input_length, buffer, length, need_at) =
+            (a.get(1), a.get(2) & 0xffff_ffff, a.get(3), a.get(4) & 0xffff_ffff, a.get(5));
+        let query = || {
+            if class != SYSTEM_LOGICAL_PROCESSOR_AND_GROUP_INFORMATION {
+                return Err(unknown_class(class));
+            }
+            let mut relationship = [0; 4];
+            if input == 0 || input_length < 4 {
+                return Err(Status::INVALID_PARAMETER);
+            }
+            if !self.memory.read(input, &mut relationship) {
+                return Err(Status::ACCESS_VIOLATION);
+            }
+            let bytes = topology::records(mac_topology(), u32::from_le_bytes(relationship), true)
+                .ok_or(Status::UNSUCCESSFUL)?;
+            if need_at != 0 && !self.memory.write(need_at, &(bytes.len() as u32).to_le_bytes()) {
+                return Err(Status::ACCESS_VIOLATION);
+            }
+            if length < bytes.len() as u64 {
+                return Err(Status::INFO_LENGTH_MISMATCH);
+            }
+            if !self.memory.write(buffer, &bytes) {
+                return Err(Status::ACCESS_VIOLATION);
+            }
+            Ok(())
+        };
+        query().err().unwrap_or(Status::SUCCESS)
+    }
+}
+
+/// 8 个字节以内的一段当一个小端的数
+fn chunk(bytes: &[u8]) -> u64 {
+    let mut full = [0; 8];
+    full[..bytes.len()].copy_from_slice(bytes);
+    u64::from_le_bytes(full)
+}
+
+/// 一个 sysctl 整数（man sysctl）；没有答 None
+fn sysctl(name: &std::ffi::CStr) -> Option<u64> {
+    let mut value = 0u64;
+    let mut size = std::mem::size_of::<u64>();
+    // 安全：给的是一个 8 字节的数和它多大；内核按实际宽度写（4 或 8 字节），小端，高位还是 0
+    let ok = unsafe { libc::sysctlbyname(name.as_ptr(), (&raw mut value).cast(), &mut size, std::ptr::null_mut(), 0) };
+    (ok == 0).then_some(value)
+}
+
+/// 这台 Mac 的处理器拓扑（man sysctl 的 hw.nperflevels、hw.perflevelN.*：perflevel0 是最快的那档）。
+/// 处理器个数要和别处答的一样（std 的 available_parallelism，查系统基本信息用它）；对不上、读不到就当一档、每核一个
+fn mac_topology() -> &'static Topology {
+    static TOPOLOGY: std::sync::OnceLock<Topology> = std::sync::OnceLock::new();
+    TOPOLOGY.get_or_init(|| {
+        let processors = std::thread::available_parallelism().map_or(1, |n| n.get() as u32);
+        let line = sysctl(c"hw.cachelinesize").unwrap_or(64) as u16;
+        let l3 = sysctl(c"hw.l3cachesize").unwrap_or(0) as u32;
+        let read_level = |n: u64| -> Option<Level> {
+            let get = |what: &str| sysctl(&std::ffi::CString::new(format!("hw.perflevel{n}.{what}")).ok()?);
+            let cores = get("physicalcpu")? as u32;
+            let logical = get("logicalcpu")? as u32;
+            Some(Level {
+                cores,
+                threads_per_core: (logical / cores.max(1)).max(1),
+                l1_data: get("l1dcachesize").unwrap_or(0) as u32,
+                l1_instruction: get("l1icachesize").unwrap_or(0) as u32,
+                l2: get("l2cachesize").unwrap_or(0) as u32,
+                cores_per_l2: get("cpusperl2").unwrap_or(1) as u32,
+            })
+        };
+        let levels: Option<Vec<Level>> = (0..sysctl(c"hw.nperflevels").unwrap_or(0)).rev().map(read_level).collect();
+        let topology = levels.filter(|l| !l.is_empty()).map(|levels| Topology { levels, line, l3 });
+        topology.filter(|t| t.processors() == processors.min(64)).unwrap_or_else(|| Topology {
+            levels: vec![Level {
+                cores: processors,
+                threads_per_core: 1,
+                l1_data: sysctl(c"hw.l1dcachesize").unwrap_or(0) as u32,
+                l1_instruction: sysctl(c"hw.l1icachesize").unwrap_or(0) as u32,
+                l2: sysctl(c"hw.l2cachesize").unwrap_or(0) as u32,
+                cores_per_l2: processors,
+            }],
+            line,
+            l3,
+        })
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 这台 Mac 读出来的拓扑：处理器个数和 available_parallelism 一样，记录走得通
+    #[test]
+    fn the_mac_topology_agrees_with_the_processor_count() {
+        let t = mac_topology();
+        let processors = std::thread::available_parallelism().map_or(1, |n| n.get() as u32);
+        assert_eq!(t.processors(), processors.min(64));
+        let group = topology::records(t, topology::RELATION_GROUP, true).unwrap();
+        assert_eq!(group[32], processors.min(64) as u8, "PROCESSOR_GROUP_INFO 的有几个");
+    }
+
+    #[test]
+    fn only_absurd_classes_are_said_to_not_exist() {
+        assert_eq!(unknown_class(0x7777), Status::INVALID_INFO_CLASS);
+        assert_eq!(unknown_class(33), Status::NOT_IMPLEMENTED);
+    }
+}

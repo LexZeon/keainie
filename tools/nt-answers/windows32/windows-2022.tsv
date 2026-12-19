@@ -1506,6 +1506,105 @@ info_processor_expected	100007f310426d4c xcr0=e7
 NtQueryDefaultLocale/user	00000000 lcid=409
 NtQueryDefaultLocale/system	00000000 lcid=409
 NtQueryDefaultLocale/bad_pointer	C0000005
+NtQueryInformationProcess/times	00000000 ret=20 created_since_boot=1 exit=0 busy=1
+NtQueryInformationProcess/times_short	C0000004 ret=0
+NtQueryInformationProcess/times_long	C0000004 ret=0
+NtQueryInformationProcess/times_null_return	00000000
+NtQueryInformationThread/times	00000000 ret=20 created_since_boot=1 exit=0 busy=1
+NtQueryInformationThread/times_short	C0000004 ret=0
+NtQueryInformationProcess/debug_port	00000000 ret=4 port=0
+NtQueryInformationProcess/debug_port_short	C0000004 ret=fffffffc
+NtQueryInformationProcess/wow64	00000000 ret=4 nonzero=1
+NtQueryInformationProcess/wow64_long	C0000004 ret=a5a5a5a5
+NtQueryInformationProcess/hard_error_mode	00000000 ret=4
+NtQueryInformationProcess/hard_error_mode_long	C0000004 ret=a5a5a5a5
+NtSetInformationProcess/hard_error_mode_0	00000000 read_back=0
+NtSetInformationProcess/hard_error_mode_1	00000000 read_back=1
+NtSetInformationProcess/hard_error_mode_8003	00000000 read_back=8003
+NtSetInformationProcess/hard_error_mode_8007	00000000 read_back=8007
+NtSetInformationProcess/hard_error_mode_all	00000000 read_back=ffffffff
+NtSetInformationProcess/hard_error_mode_long	C0000004
+NtSetInformationProcess/hard_error_mode_short	C0000004
+NtSetInformationProcess/hard_error_mode_null	C0000005
+NtSetInformationProcess/unknown_class	C0000003
+NtQueryInformationProcess/image	00000000 ret=30 size_is_struct=1
+NtQueryInformationProcess/image_entry	loaded
+NtQueryInformationProcess/image_fields	zero_bits=0 stack=1,1 subsystem=1,1,1 os=1,1 chars=1,1 machine=1 code=1 flags=4 loader=1 file_size=1 checksum=1
+NtQueryInformationProcess/image_short	C0000004 ret=fffffff0
+NtQueryInformationProcess/image_long	C0000004 ret=fffffff0
+NtQueryInformationThread/name_fresh	00000000 ret=8 length=0 max=0 right_after=1 text=0
+NtSetInformationThread/name	00000000
+NtQueryInformationThread/name	00000000 ret=16 length=14 max=14 right_after=1 text=1
+NtQueryInformationThread/name_room_for_head_only	C0000023 ret=16
+NtQueryInformationThread/name_short	C0000023 ret=16
+NtSetInformationThread/name_short	C0000004
+NtSetInformationThread/name_long	00000000
+NtSetInformationThread/name_empty	00000000
+NtQueryInformationThread/name_after_empty	00000000 ret=8 length=0 max=0 right_after=1 text=0
+NtSetInformationThread/name_odd_length	C000000D
+NtSetInformationThread/name_current	00000000
+NtQueryInformationThread/name_current	00000000 ret=16 length=14 max=14 right_after=1 text=1
+NtSetInformationThread/name_on_process	C0000024
+NtSetInformationThread/zero_tls	00000000 mine_zeroed=1 other_zeroed=1
+NtSetInformationThread/zero_tls_long	C0000004
+NtSetInformationThread/zero_tls_short	C0000004
+NtSetInformationThread/zero_tls_out_of_range	00000000
+NtSetInformationThread/zero_tls_past_expansion	00000000
+NtSetInformationThread/zero_tls_other_thread	C000000D
+NtSetInformationThread/zero_tls_on_process	C0000024
+NtSetInformationThread/zero_tls_then_free	1
+NtSetInformationThread/zero_tls_expansion	00000000 mine_zeroed=1 other_zeroed=1
+NtGetNextThread/first	00000000 first_is_main=1
+NtGetNextThread/walk	8000001A found_new=1 at_least_two=1
+NtGetNextThread/flags_1	C000000D untouched=0
+NtGetNextThread/bad_process	C0000008 untouched=0
+NtGetNextThread/bad_thread	C0000008
+NtGetNextThread/null_handle	C0000005
+NtGetNextThread/thread_as_process	C0000024
+NtGetNextThread/inheritable	00000000 inherit=1
+NtAdjustPrivilegesToken/disable_change_notify	00000000 ret=10 count=1 luid=23 attributes=3
+NtAdjustPrivilegesToken/disable_again	00000000 ret=10 count=0
+NtAdjustPrivilegesToken/enable_change_notify	00000000 ret=10 count=1 attributes=1
+NtAdjustPrivilegesToken/enable_no_old_state	00000000
+NtAdjustPrivilegesToken/not_held	00000106 ret=10 count=0
+NtAdjustPrivilegesToken/no_such_privilege	00000000
+NtAdjustPrivilegesToken/no_adjust_access	C0000022
+NtAdjustPrivilegesToken/old_state_too_small	C0000023 ret=10 count=a5a5a5a5 still_enabled=1
+NtAdjustPrivilegesToken/old_state_null_return	C0000005
+NtAdjustPrivilegesToken/null_new_state	C000000D
+NtAdjustPrivilegesToken/zero_count	00000000
+NtAdjustPrivilegesToken/bad_handle	C0000008
+NtAdjustPrivilegesToken/process_handle	C0000024
+NtAreMappedFilesTheSame/same_image	00000000
+NtAreMappedFilesTheSame/same_address	00000000
+NtAreMappedFilesTheSame/two_images	C00000D4
+NtAreMappedFilesTheSame/heap_second	C0000018
+NtAreMappedFilesTheSame/heap_first	C0000018
+NtAreMappedFilesTheSame/unmapped_first	C0000141
+NtAreMappedFilesTheSame/unmapped_second	C0000141
+NtAreMappedFilesTheSame/data_same_section	C00000D4
+NtAreMappedFilesTheSame/data_two_sections	C00000D4
+NtAreMappedFilesTheSame/data_and_image	C00000D4
+NtAreMappedFilesTheSame/image_and_data	C00000D4
+NtQuerySystemInformationEx/core_need	C0000004 need_nonzero=1
+NtQuerySystemInformationEx/core	00000000 ret_is_need=1 walk=1 processors_match=1
+NtQuerySystemInformationEx/numa_need	C0000004 need_nonzero=1
+NtQuerySystemInformationEx/numa	00000000 ret_is_need=1 walk=1 records=1
+NtQuerySystemInformationEx/cache_need	C0000004 need_nonzero=1
+NtQuerySystemInformationEx/cache	00000000 ret_is_need=1 walk=1 some=1 levels_ok=1 line_ok=1
+NtQuerySystemInformationEx/package_need	C0000004 need_nonzero=1
+NtQuerySystemInformationEx/package	00000000 ret_is_need=1 walk=1 records=1
+NtQuerySystemInformationEx/group_need	C0000004 need_nonzero=1
+NtQuerySystemInformationEx/group	00000000 ret_is_need=1 walk=1 records=1 groups=1 active_match=1 mask_match=1 max_at_least_active=1
+NtQuerySystemInformationEx/all_need	C0000004 need_nonzero=1
+NtQuerySystemInformationEx/all	00000000 ret_is_need=1 walk=1 processors_match=1
+NtQuerySystemInformationEx/record_sizes	core=44 numa=44 cache=52 package=44 group=76
+NtQuerySystemInformationEx/group_short	C0000004 need_nonzero=1
+NtQuerySystemInformationEx/unknown_relationship	C0000001
+NtQuerySystemInformationEx/input_short	C000000D
+NtQuerySystemInformationEx/no_input	C000000D
+NtQuerySystemInformationEx/input_long	00000000
+NtQuerySystemInformationEx/null_return	00000000
 NtOpenDirectoryObject/root	00000000
 NtOpenDirectoryObject/base_named_objects	00000000
 NtOpenDirectoryObject/other_case	00000000

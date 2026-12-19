@@ -9,6 +9,10 @@
 没做的系统调用、没做的子号、没做的用法、没做的 unix 调用。最后按类汇总：哪一类有几个没做的、几个软件撞上，
 撞上的软件多的类排前面——成批做就从排前面的类做起。
 
+底座答了「不认的类」（C0000003）的也收（开着 KEAINIE_BASE_VERBOSE，底座每种说一次「底座答了不认的类：调用 第 N 类」）：
+真 Windows 对真没有的类也这样答，所以单列在最后，只当线索——v5-2 就是这样漏了 GetProcessTimes（查进程第 4 类），Python 的
+time.process_time() 在底座上报错。
+
 分类只看名字（系统调用的名字是公开的，Wine 的 ntuser.h、文档里都有）：代码里不认软件。
 """
 
@@ -34,6 +38,7 @@ CLASSES = [
 ]
 
 LINE = re.compile(r"底座还没做(?:这个系统调用的这种用法：|这个系统调用：|这个 unix 调用：|这种 |\s*)(.+)")
+CLASS_LINE = re.compile(r"底座答了不认的类：(\S+ 第 \d+ 类)")
 
 
 def name_of(line):
@@ -64,13 +69,14 @@ def main():
     if logs:
         os.makedirs(logs, exist_ok=True)
     hits = collections.defaultdict(set)  # 没做的 → 撞上的软件
+    classes = collections.defaultdict(set)  # 不认的类 → 撞上的软件
     ends = {}
     for raw in open(listing, encoding="utf-8"):
         raw = raw.rstrip("\n")
         if not raw.strip() or raw.startswith("#"):
             continue
         who, folder, seconds, command = raw.split("\t")
-        env = dict(os.environ, KEAINIE_BASE_HEADLESS="1", KEAINIE_BASE_ONE_DISPLAY="1")
+        env = dict(os.environ, KEAINIE_BASE_HEADLESS="1", KEAINIE_BASE_ONE_DISPLAY="1", KEAINIE_BASE_VERBOSE="1")
         try:
             run = subprocess.run(
                 [base, "--ntdll-start", ntdll, *command.split(" ")],
@@ -92,10 +98,14 @@ def main():
             name = name_of(line)
             if name:
                 hits[name].add(who)
+            m = CLASS_LINE.search(line)
+            if m:
+                classes[m.group(1)].add(who)
     print("== 每个软件 ==")
     for who, end in ends.items():
         n = sum(1 for names in hits.values() if who in names)
-        print(f"{who}\t{end}\t没做的 {n} 个")
+        c = sum(1 for names in classes.values() if who in names)
+        print(f"{who}\t{end}\t没做的 {n} 个，答了不认的类 {c} 种")
     by_class = collections.defaultdict(dict)
     for name, whos in hits.items():
         by_class[class_of(name)][name] = whos
@@ -105,6 +115,10 @@ def main():
         whos = set().union(*names.values())
         print(f"{title}\t{len(names)} 个\t{len(whos)} 个软件：{'、'.join(sorted(whos))}")
         for name, w in sorted(names.items(), key=lambda kv: (-len(kv[1]), kv[0])):
+            print(f"    {name}\t{'、'.join(sorted(w))}")
+    if classes:
+        print("\n== 答了不认的类（真 Windows 对真没有的类也这样答，只当线索；查文档或问真 Windows 再定） ==")
+        for name, w in sorted(classes.items(), key=lambda kv: (-len(kv[1]), kv[0])):
             print(f"    {name}\t{'、'.join(sorted(w))}")
     return 0
 

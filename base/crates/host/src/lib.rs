@@ -34,6 +34,7 @@ pub mod profile;
 pub mod resume;
 pub mod runtime_registry;
 mod shared;
+pub mod times;
 pub mod unix;
 pub mod unix_libraries;
 pub mod usage;

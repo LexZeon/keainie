@@ -42,7 +42,7 @@
 
 | 编号 | 成品 | 靠第一性 | 怎么算做成（验收；门槛是现在的估计） | 线索（现在看到的，不是规定） |
 |---|---|---|---|---|
-| **M1** | **命令行工具在底座上能用、够快**：7-Zip 命令行、Python | 1（任意软件，先拿最近的）、3（文件这一层 10 倍的开销凭什么） | ① `7z x` 解 5344 个文件 **1.5 秒以内**（v5-1 做到 1.1，原生 0.52，默认运行时 4.81），压缩不慢于默认运行时（v5-2 量：底座 0.62、默认运行时 2.06），解出来逐字节一样、中文名对；② Python 脚本不慢于默认运行时；在 Mac 终端里（控制台）中文读写都对，启动没有报错的提示（管道里的中文跟着代码页走，和同语言的真 Windows 一样，v5-2 改）；③ 这两个程序在 `missing.py` 里没做的调用清零 | 探路：读写文件这一层重写（见下）；定型：系统小件一批（区域设置、进程线程信息、令牌权限、DeviceIoControlFile） |
+| **M1**（v5-3 做完） | **命令行工具在底座上能用、够快**：7-Zip 命令行、Python | 1（任意软件，先拿最近的）、3（文件这一层 10 倍的开销凭什么） | ① `7z x` 解 5344 个文件 **1.5 秒以内**（v5-1 做到 1.1，原生 0.52，默认运行时 4.81），压缩不慢于默认运行时（v5-2 量：底座 0.62、默认运行时 2.06），解出来逐字节一样、中文名对；② Python 脚本不慢于默认运行时；在 Mac 终端里（控制台）中文读写都对，启动没有报错的提示（管道里的中文跟着代码页走，和同语言的真 Windows 一样，v5-2 改）；③ 这两个程序在 `missing.py` 里没做的调用清零 | 探路：读写文件这一层重写（见下）；定型：系统小件一批（区域设置、进程线程信息、令牌权限、DeviceIoControlFile） |
 | M2 | **7-Zip 图形界面**：打开压缩包、浏览、解到文件夹、新建压缩包 | 1、2 | 在副屏上用合成输入走一遍这四步，结果对；菜单栏画出来能点；界面中文对 | 摆窗口和滚动条一批、画菜单和菜单消息、快捷键、对话框和列表控件缺的 |
 | M3 | **SumatraPDF**：打开中文 PDF、翻页、搜字 | 1、2 | 三步走通，页面截图和默认运行时的比对得上 | GDI 一批（先查退出码 5） |
 | M4 | **DOOM Retro 完整可玩**，比默认运行时省 | 1、3 | 声音、键盘鼠标、存读档、全屏都行；每帧 CPU 比现在降 15% 以上，和默认运行时并排不输 | 探路：交帧不过 Mac 主线程（现在占每帧 CPU 约 20%）；声音 |
@@ -52,23 +52,31 @@
 | M8 | **不经 Rosetta**：arm64 版的 7-Zip（官方有）在底座上原生跑 | 3（Rosetta 那 2 倍凭什么）；macOS 28 起 Rosetta 没保障 | `7z t` 从 0.20 秒回到原生的 0.10 秒上下 | 探路：16 KB 的页、TEB 用的寄存器两堵墙 |
 
 - M2 以后的都是候选：到时候看目标清单、`missing.py`、记分牌再定做哪个、怎么做。M8 这种纯探路的，可以在等答案、等 CI 时穿插。
-- **现在做 M1。** ① 过了：解压 1.1 秒（v5-1），压缩底座 0.62 秒、默认运行时 2.06 秒（v5-2）。② 过了（v5-2）：Mac 终端里程序看到的标准句柄是
-  Windows 控制台，Python `print('中文')`、`input()` 读中文都对，启动没有提示了；速度 0.51 秒对默认运行时 0.55～0.69。
-  还差 ③：`missing.py` 里 6 个没做的调用——令牌权限 `NtAdjustPrivilegesToken`（7-Zip 三种用法都撞）、`NtAreMappedFilesTheSame`（7-Zip）、
-  进程线程 `NtGetNextThread`、`NtSetInformationProcess`、`NtSetInformationThread`（Python）、`NtQuerySystemInformationEx`（7-Zip 压、解）。
-  下一轮第一条命令（跑过，打出上面 6 个）：
-  `S=/private/tmp/claude-501/s/818295191470/scratchpad; python3 -I tools/base-round/missing.py $S/base-target/x86_64-apple-darwin/release/keainie-base $S/rt-0013/lib/wine/x86_64-windows/ntdll.dll $S/missing-m1.tsv $S/missing-m1-logs2`
-  （清单每行 TAB 分开：名字、工作夹、秒数、程序和参数；`$S/missing-m1.tsv` 没了照这个格式写 7z x、a、i 和 Python 两行）。
-  量解压的命令（跑过，1.11 秒，退出码 0）：
-  `S=/private/tmp/claude-501/s/818295191470/scratchpad; cd $S/b7z/w && rm -rf o2 && time $S/base-target/x86_64-apple-darwin/release/keainie-base --ntdll-start $S/rt-0013/lib/wine/x86_64-windows/ntdll.dll $S/b7z/app/7z.exe x out.7z -oo2 >/dev/null; rm -rf o2`
-  草稿目录没了的话：7-Zip 26.06 从官网重下（摘要在 targets.md），数据用任意一个几千个小文件的文件夹先压一遍。
+- **M1 做完了（v5-3，2026-12-19）**：验收脚本 `tools/milestones/M1.sh` 退出 0。解压 5344 个文件 1.13 秒（原生 0.52、默认运行时 4.81），
+  和原生解出来的逐字节一样；压缩 0.64 秒（默认运行时 2.06），压出来的包原生 7zz 校验过；Python 脚本从敲命令到退出 0.72～0.80 秒
+  （默认运行时 0.91～0.95）；Mac 终端里中文读写对、`^D` 结束输入和 Windows 上按 Ctrl+Z 一样；`time.process_time()` 有数；
+  `missing.py` 里两个程序没做的调用 0 个。验收命令（跑过，退出 0）：
+  `S=/private/tmp/claude-501/s/818295191470/scratchpad; tools/milestones/M1.sh $S/base-target/x86_64-apple-darwin/release/keainie-base $S/rt-0013/lib/wine/x86_64-windows/ntdll.dll $S/b7z $S/bpy`
+  （7-Zip 文件夹要有 `app/7z.exe`、`mac/7zz`、`w/out.7z`，Python 文件夹要有 `Python314/`、`t/bench.py`；草稿目录没了照 targets.md 重下，
+  数据用任意一个几千个小文件、带中文名的文件夹先压一遍）。
+- **M1 复盘**（三行）：① 对照目标没歪：4 轮交出了能用的命令行成品，三项都比默认运行时快（解压 4.3 倍、压缩 3.2 倍、Python 1.2 倍），
+  每个行为都有真 Windows 的答案；但还只是命令行，离「任意软件」「有界面的系统」最近的一步是图形程序。② 慢在哪：比 Mac 原生还慢 2 倍上下，
+  `7z t` 只算不写就差 2 倍，是 Rosetta；Python 纯算两边都经 Rosetta，底座只快在起动。③ 下一步：主线一轮，然后 M2 7-Zip 图形界面；
+  M8（不经 Rosetta）是追原生的唯一路，等答案、等 CI 时穿插探路。
+- **下一轮是主线**（v5-0 起连着 4 轮底座，到点了）：`keainie run` 把**像路径的参数**里的中文换成了 `_`。v5-3 查清一半：
+  Python 收到的普通参数 `中文` 是对的，7-Zip 收到的 `P:\中文.txt` 成了 `P:\__.txt`，多半是 Keainie 转换路径参数时弄坏的。第一条命令（跑过，打出 `P:\__.txt`）：
+  `S=/private/tmp/claude-501/s/818295191470/scratchpad; echo hi > "$S/b7z/app/中文.txt"; target/release/keainie run k7probe $S/b7z/app/7z.exe -- a 'P:\t-cn.7z' 'P:\中文.txt'; f=$(ls -t ~/.keainie/logs/k7probe-* | head -1); sed -n '/下面是程序的输出/,$p' $f`
+  （k7probe 环境把程序所在的文件夹挂成 P: 盘）。
+- **再下一个里程碑定 M2：7-Zip 图形界面**。凭什么先它：接着 M1 的同一个软件，用户拿到第一个完整的图形程序；7zFM 在底座上已经能开着不退，
+  缺口最清楚（v5-3 量：只开 18 个没做的调用，带包打开 21 个：挪窗口、换父窗口、滚动条、`NtUserTranslateAccelerator`、`NtOpenThreadToken`、
+  `NtFsControlFile`、输入法查询这些）；SumatraPDF 卡在 GDI 的退出码 5，排后。第一条命令（跑过）：
+  `S=/private/tmp/claude-501/s/818295191470/scratchpad; KEAINIE_BASE_SHOW_ON=1 python3 -I tools/base-round/missing.py $S/base-target/x86_64-apple-darwin/release/keainie-base $S/rt-0013/lib/wine/x86_64-windows/ntdll.dll $S/missing-m2.tsv $S/missing-m2-logs`
+  （`$S/missing-m2.tsv` 两行：`7zFM`，工作夹 `$S/b7z/app`，12 秒，`7zFM.exe`；`7zFM-open`，工作夹 `$S/b7z/w`，12 秒，`../app/7zFM.exe out.7z`）。
   取样：带 `--features count` 编，`KEAINIE_BASE_PROFILE=<文件>` 跑，`tools/base-perf/module-share.py <文件> 1.1 3.1 30 --by=symbol`
   （每秒一块，跑不满两秒时只有一块，直接看那块）。
 - 和真 Windows 写法不一样、明知的一处（v5-2）：文件句柄的对象名（`NtQueryObject` 第 1 类）底座答 `\??\Z:\…`，真 Windows 答
   `\Device\HarddiskVolumeN\…`。借来的 kernelbase（Wine）的 `GetFinalPathNameByHandleW` 只认前一种，程序最常用的是它，它答的 `\\?\Z:\…`
   和真 Windows 一样（控制台题 `final_path_*`）；直接问 `NtQueryObject` 的程序会看到不一样的写法，等有软件撞上再说。
-- **主线下一件**（v5-2 量压缩时撞到）：`keainie run` 给程序的中文参数变成了 `__`（`7z a d.7z 数据` 报找不到 `…\__`），
-  英文的没事。默认运行时是今天给人用的那一份，下一轮主线先查是 Keainie 还是运行时把参数换坏的。
 
 ### 流程（每道手续都拿第一性 3 问过：凭什么不能少）
 **留下的**（少了会交出错的东西，或者以后要返工）：
@@ -98,6 +106,10 @@
 - 探路分支（worktree）和 main 别共用 `CARGO_TARGET_DIR`：base-host 的构建脚本会记住 worktree 的路径，删了 worktree 以后测试编不过
   （`cargo clean -p base-host` 治好）。v5-2 整轮检查因为这个测试一组没跑，第二遍才对。
 - 开窗口的测试（手动跑的也一样）一律带 `KEAINIE_BASE_SHOW_ON=1`：接着副屏就放副屏，没接就放主屏，不因为没有副屏就不显示（用户 2026-12-18）。
+  例外是整轮检查：`round.sh` 自己给三角形、小游戏这几样开副屏，**别给整个 round.sh 带这个变量**，窗口题的答案里有屏幕尺寸，
+  要在主屏上答（v5-3 带了，窗口题因为副屏是竖着的 1692×3008 新错 5 道，单元测试 `nothing_moves_without_show_on` 也错）。
+- 真 Windows 的答案没回来以前，测试里别写自己猜的行为（v5-2 的「终端读到头交空的」就是猜的，v5-3 验收撞上 Python 报错才发现）；
+  出题的 C 文件先在本机两种架构编过再推（v5-3 一个变量叫 `far`，是 Windows 头文件里的宏，推上去才编不过，白跑一次）。
   `round.sh` 默认就这样；程序看到的只有那一块屏，答案不变（ADR 0295）。
 
 **出题前五条**（菜单那一轮答了三遍才稳）：① 会改状态的调用、`GetLastError` 先存变量再打印；② 句柄、地址、时间、跟机器走的值不进比的那一行；
@@ -110,7 +122,7 @@
 | 同一个包只算不写（`7z t`） | 0.05～0.10 秒 | | 0.14～0.20 秒 | Rosetta 翻译，约 2 倍 |
 | 每个文件的读写开销（上两行相减 ÷ 5344） | 0.08 毫秒 | | 0.17 毫秒（v5-1 以前 0.8） | 剩下多是 `open`、`stat` 本身 |
 | 7-Zip 压缩同一批文件（`a -mx1`） | 0.40～0.45 秒 | 2.06 秒（`keainie run`，含它自己约 0.4 秒） | **0.62 秒**（v5-2 三遍都是） | 比默认运行时快 3.3 倍 |
-| Python 脚本（循环、JSON、sha256、读写文件） | | 0.55～0.69 秒 | 0.51 秒 | |
+| Python 脚本（循环、JSON、sha256、读写文件），从敲命令到退出 | | 0.91～0.95 秒（程序自己量 0.52～0.56） | **0.72～0.80 秒**（程序自己量 0.53～0.61） | 快 1.2 倍，快在起动；纯算两边都经 Rosetta，差不多（v5-3 量，以前记的是程序自己量的） |
 | 最小程序启动到退出 | | 热 65 毫秒、冷 1021 毫秒（k6，mach9-compare.md） | 72 毫秒（`7z i`，不分冷热） | 底座没有 wineserver |
 | DOOM Retro 每帧指令（60 帧时） | | | 18.35 百万条 | |
 | 进程数、内存（轻不轻） | | | | |
@@ -153,6 +165,7 @@ Codex 交过的成品在桌面的沟通桥里（不进仓库），只当线索�
 ### 轮次账（每轮一行；类型：探路、定型、主线、插队）
 | 轮 | 日期 | 里程碑 | 类型 | 做了什么 | 结果、离验收还差什么 |
 |---|---|---|---|---|---|
+| v5-3 | 2026-12-19 | M1 | 定型 | 进程、线程、令牌、系统信息一批：`missing.py` 也数「答了不认的类」（v5-2 就这样漏了 GetProcessTimes）；问真 Windows 108 道（查进程第 4、7、12、26、37 类，设进程第 12 类，查设线程的时间和名字，列线程，调特权，两个地址是不是同一个文件，处理器拓扑，清 TLS 槽）；终端 `^D` 当 Ctrl+Z；验收脚本 `tools/milestones/M1.sh` | **M1 做完**，验收三条都过；整卷 2268 / 2325 → 2367 / 2424、按调用 72 / 84 → 78 / 90，别的不变；下一轮主线，然后 M2 |
 | v5-2 | 2026-12-19 | M1 | 定型 | 最小控制台：Mac 终端上的标准句柄当控制台（模式、读一行、写宽字、屏幕大小），问真 Windows 29 道；文件句柄的对象名（GetFinalPathNameByHandleW、Python 启动时问自己在哪）；默认区域两个调用，问真 Windows 3 道；控制台题接进整轮检查 | ① ② 过了；控制台 28 / 29（差的那道是借来的 kernelbase 拒了不认得的标志位，底座改不到）；整卷 2268 / 2325、按调用 72 / 84；还差 ③ 6 个调用 |
 | v5-1 | 2026-12-18 | M1 | 探路 → 定型 | 读写文件这一层：取样找出三处，共用表空项占满（每次找走完整张表）、按确切名字查目录也读整个文件夹、路径一层层取信息；三处都改，补 4 个测试 | 解压 4.5 → 1.1 秒，① 的解压过了；还差压缩和默认运行时比、② 中文和提示、③ 8 个没做的调用 |
 | v5-0 | 2026-12-18 | — | 定方向 | 总纲 v5、ADR 0311、0312，工具 `missing.py`；通读研究文档、交接说明、Codex 的题；量出文件这一层每个文件 0.8 毫秒 | M1 三条验收都没过：① 4.5 秒；② 管道里中文报错、启动有提示；③ 还有 8 个没做的调用 |

@@ -849,6 +849,7 @@ pub fn spawn(process: &'static Process, init: u64, start: u64, new: crate::calls
             new.object.set_teb(thread.teb() as u64);
             let _ = told.send(Ok(thread.teb() as u64));
             let _entered = new.object.enter();
+            new.object.set_host(crate::times::this_mac_thread());
             new.object.wait_until_resumed();
             thread.run_until_exit(init, start, new.entry, new.argument);
         })

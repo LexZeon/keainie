@@ -58,13 +58,77 @@ impl std::fmt::Display for Sid {
 #[derive(Debug)]
 pub struct Token {
     user: Sid,
+    /// 有的特权和它们的状态（特权号、SE_PRIVILEGE_* 的位）
+    privileges: std::sync::Mutex<Vec<(u64, u32)>>,
+}
+
+/// 文档「TOKEN_PRIVILEGES」「LUID_AND_ATTRIBUTES」的状态位
+pub const SE_PRIVILEGE_ENABLED_BY_DEFAULT: u32 = 0x1;
+pub const SE_PRIVILEGE_ENABLED: u32 = 0x2;
+/// 文档「Privilege Constants」里的特权号从 2（SeCreateTokenPrivilege）到 36（SeDelegateSessionUserImpersonatePrivilege）
+const KNOWN_PRIVILEGES: std::ops::RangeInclusive<u64> = 2..=36;
+
+/// 普通用户（底座的令牌是普通用户、没提权，ADR 0195）有的特权：文档「User Rights Assignment」里工作站上默认给 Users 的
+/// 关机（19）、跳过遍历检查（23）、从扩展坞取下（25）、加大工作集（33）、改时区（34）。只有跳过遍历检查默认开着
+/// （真 Windows 的 NtAdjustPrivilegesToken/disable_change_notify 答旧状态 3）
+fn standard_user_privileges() -> Vec<(u64, u32)> {
+    let on = SE_PRIVILEGE_ENABLED | SE_PRIVILEGE_ENABLED_BY_DEFAULT;
+    vec![(19, 0), (23, on), (25, 0), (33, 0), (34, 0)]
+}
+
+/// [`Token::adjust`] 的结果：改之前的（只记真变了的），是不是要的都给了
+#[derive(Debug, PartialEq, Eq)]
+pub struct Adjusted {
+    pub previous: Vec<(u64, u32)>,
+    pub all_assigned: bool,
 }
 
 impl Token {
     /// 这个进程的令牌。用户照本机账号的样子：颁发机构 5、5 段、第一段 21（/user_layout）。
     /// 后面几段每台机器、每个用户都不一样，题不问，程序也不该依赖；这里取 0、0、0、1000。
     pub fn this_process() -> Token {
-        Token { user: Sid { authority: 5, parts: vec![21, 0, 0, 0, 1000] } }
+        Token {
+            user: Sid { authority: 5, parts: vec![21, 0, 0, 0, 1000] },
+            privileges: std::sync::Mutex::new(standard_user_privileges()),
+        }
+    }
+    /// 开、关特权（`NtAdjustPrivilegesToken`，文档「AdjustTokenPrivileges」）。`change` 是 (特权号, 要的状态位)；
+    /// `apply` 是 false 时只算不改（放旧状态的地方不够时什么都不改，/old_state_too_small）。
+    /// 只看 SE_PRIVILEGE_ENABLED 那一位；状态没变的不记进旧状态（/disable_again）；令牌里没有的、文档里有的特权
+    /// 算没给（STATUS_NOT_ALL_ASSIGNED，/not_held），文档里没有的号不管（真 Windows 答成功，/no_such_privilege）。
+    /// `disable_all` 关掉开着的全部，不看 `change`
+    pub fn adjust(&self, disable_all: bool, change: &[(u64, u32)], apply: bool) -> Adjusted {
+        let mut privileges = self.privileges.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut after = privileges.clone();
+        let mut previous = Vec::new();
+        let mut all_assigned = true;
+        let mut set = |luid: u64, enable: bool, previous: &mut Vec<(u64, u32)>| -> bool {
+            let Some(entry) = after.iter_mut().find(|(l, _)| *l == luid) else { return false };
+            let now = entry.1 & SE_PRIVILEGE_ENABLED != 0;
+            if now != enable {
+                previous.push(*entry);
+                entry.1 = if enable { entry.1 | SE_PRIVILEGE_ENABLED } else { entry.1 & !SE_PRIVILEGE_ENABLED };
+            }
+            true
+        };
+        if disable_all {
+            let enabled: Vec<u64> =
+                privileges.iter().filter(|(_, a)| a & SE_PRIVILEGE_ENABLED != 0).map(|(l, _)| *l).collect();
+            for luid in enabled {
+                set(luid, false, &mut previous);
+            }
+        } else {
+            for &(luid, attributes) in change {
+                if !set(luid, attributes & SE_PRIVILEGE_ENABLED != 0, &mut previous) && KNOWN_PRIVILEGES.contains(&luid)
+                {
+                    all_assigned = false;
+                }
+            }
+        }
+        if apply {
+            *privileges = after;
+        }
+        Adjusted { previous, all_assigned }
     }
     pub fn user(&self) -> &Sid {
         &self.user
@@ -139,23 +203,32 @@ pub fn query<H: Host>(
     if class != TOKEN_USER {
         return Err(Status::INVALID_INFO_CLASS);
     }
-    let token = match token {
-        // 这个进程的令牌、这条线程实际用的（没冒充别人时就是进程的）（/current_process_token、/current_effective_token）
+    let token = find(handles, this, token, TOKEN_QUERY)?;
+    Ok(token_user(token.user(), buffer))
+}
+
+/// 句柄指着的令牌，要有 `needs` 的权限（查要 TOKEN_QUERY，/no_query_access；改特权要 TOKEN_ADJUST_PRIVILEGES，
+/// NtAdjustPrivilegesToken/no_adjust_access）。伪句柄：这个进程的令牌、这条线程实际用的（没冒充别人时就是进程的）
+/// （/current_process_token、/current_effective_token）；这条线程自己的没冒充别人时没有（/current_thread_token）；
+/// 进程的伪句柄当令牌 C0000024（/current_process，NtAdjustPrivilegesToken/process_handle），线程的照同一个道理
+pub fn find<H: Host>(
+    handles: &Handles<Object<H>>,
+    this: &Arc<Token>,
+    token: Handle,
+    needs: u32,
+) -> Result<Arc<Token>, Status> {
+    Ok(match token {
         CURRENT_PROCESS_TOKEN | CURRENT_THREAD_EFFECTIVE_TOKEN => Arc::clone(this),
-        // 这条线程自己的：没冒充别人时没有（/current_thread_token）
         CURRENT_THREAD_TOKEN => return Err(Status::NO_TOKEN),
-        // 进程的伪句柄当令牌：C0000024（/current_process）；线程的没问过，照同一个道理
         CURRENT_PROCESS | CURRENT_THREAD => return Err(Status::OBJECT_TYPE_MISMATCH),
         handle => match handles.get(handle)? {
-            // 要 TOKEN_QUERY（/no_query_access）
-            Opened { object: Object::Token(_), access } if access & TOKEN_QUERY == 0 => {
+            Opened { object: Object::Token(_), access } if access & needs != needs => {
                 return Err(Status::ACCESS_DENIED)
             }
             Opened { object: Object::Token(token), .. } => token,
             _ => return Err(Status::OBJECT_TYPE_MISMATCH),
         },
-    };
-    Ok(token_user(token.user(), buffer))
+    })
 }
 
 /// TokenUser 的摆法（/user_layout，64 位）：开头是 TOKEN_USER，指向 SID 的指针、属性 0；SID 跟在 0x10，正好装下。
@@ -170,6 +243,23 @@ fn token_user(sid: &Sid, buffer: u64) -> Answer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 真 Windows 的 NtAdjustPrivilegesToken/*：关跳过遍历检查，旧状态是 3；再关一次旧状态空；开回来旧状态是 1；
+    /// 令牌里没有的、文档里有的特权算没给；文档里没有的号不管；只算不改时状态不动
+    #[test]
+    fn privileges_change_like_real_windows() {
+        let token = Token::this_process();
+        let off = token.adjust(false, &[(23, 0)], true);
+        assert_eq!(off, Adjusted { previous: vec![(23, 3)], all_assigned: true });
+        assert_eq!(token.adjust(false, &[(23, 0)], true).previous, vec![]);
+        assert_eq!(token.adjust(false, &[(23, SE_PRIVILEGE_ENABLED)], true).previous, vec![(23, 1)]);
+        assert!(!token.adjust(false, &[(2, SE_PRIVILEGE_ENABLED)], true).all_assigned);
+        assert!(token.adjust(false, &[(0x9999, SE_PRIVILEGE_ENABLED)], true).all_assigned);
+        assert_eq!(token.adjust(false, &[(23, 0)], false).previous, vec![(23, 3)], "只算");
+        assert_eq!(token.adjust(false, &[(23, 0)], false).previous, vec![(23, 3)], "上一次没改");
+        let all = token.adjust(true, &[], true);
+        assert_eq!(all.previous, vec![(23, 3)], "关全部只关开着的");
+    }
 
     #[test]
     fn generic_rights_become_token_rights() {

@@ -59,6 +59,7 @@ pub mod stretch;
 pub mod thread;
 pub mod timer;
 pub mod token;
+pub mod topology;
 pub mod wait;
 pub mod window;
 pub mod winstation;

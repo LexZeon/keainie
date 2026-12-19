@@ -84,7 +84,7 @@ impl Console {
         Ok(())
     }
 
-    /// 读一次最多 `room` 个 UTF-16：上次没交完的先交；没有的话 `read_line` 从终端读一行（读到头答空的）
+    /// 读一次最多 `room` 个 UTF-16：上次没交完的先交；没有的话 `read_line` 从终端读一行（读到头答空的，见 [`line_to_wide`]）
     pub fn read(&self, room: usize, read_line: impl FnOnce() -> Vec<u8>) -> Vec<u16> {
         let mut pending = self.pending.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if pending.is_empty() {
@@ -103,8 +103,14 @@ pub fn wide_to_utf8(units: &[u16]) -> Vec<u8> {
         .into_bytes()
 }
 
-/// 终端读到的一行（UTF-8，Mac 的行尾是 `\n`）换成控制台交出去的样子：UTF-16，行尾 `\r\n`（文档「ReadConsole」行输入模式）
+/// 终端读到的一行（UTF-8，Mac 的行尾是 `\n`）换成控制台交出去的样子：UTF-16，行尾 `\r\n`（文档「ReadConsole」行输入模式）。
+/// 读到头（Mac 终端里在行首按 ^D，或者终端那头关了）当成 Windows 控制台的结束键：行首按 Ctrl+Z 再回车，交 `^Z\r\n`
+/// （Windows 文档「copy」：Ctrl+Z 是控制台输入的结束；CPython、C 运行库见到行首的 ^Z 当读完）。
+/// 真 Windows 控制台从来不交 0 个字（只有 Ctrl+C 打断时），交空的程序会当出错（v5-3：Python 的 input() 报 WinError 6）
 pub fn line_to_wide(bytes: &[u8]) -> Vec<u16> {
+    if bytes.is_empty() {
+        return vec![0x1a, u16::from(b'\r'), u16::from(b'\n')];
+    }
     let text = String::from_utf8_lossy(bytes);
     let (body, newline) = match text.strip_suffix('\n') {
         Some(body) => (body.strip_suffix('\r').unwrap_or(body), true),
@@ -173,8 +179,8 @@ mod tests {
         assert_eq!(wide_to_utf8(&wide("中文\r\n")), "中文\r\n".as_bytes());
         assert_eq!(wide_to_utf8(&[0xd800, u16::from(b'a')]), "\u{fffd}a".as_bytes());
         assert_eq!(line_to_wide("中文\n".as_bytes()), wide("中文\r\n"));
+        assert_eq!(line_to_wide(b""), wide("\u{1a}\r\n"), "读到头当行首按了 Ctrl+Z 回车");
         assert_eq!(line_to_wide(b"abc"), wide("abc"), "读到头、没有行尾的照原样");
-        assert_eq!(line_to_wide(b""), Vec::<u16>::new());
     }
 
     #[test]
@@ -184,7 +190,7 @@ mod tests {
         assert_eq!(console.read(3, || lines.next().unwrap()), wide("一二三"));
         assert_eq!(console.read(3, || panic!("还有没交完的，不该再读")), wide("四五\r"));
         assert_eq!(console.read(3, || panic!("还有没交完的，不该再读")), wide("\n"));
-        assert_eq!(console.read(3, Vec::new), Vec::<u16>::new(), "读到头");
+        assert_eq!(console.read(3, Vec::new), wide("\u{1a}\r\n"), "读到头当行首按了 Ctrl+Z 回车");
     }
 
     #[test]

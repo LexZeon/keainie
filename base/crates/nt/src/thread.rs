@@ -55,6 +55,12 @@ pub struct Thread {
     elsewhere: Mutex<Option<Gate>>,
     /// 按线程号的提醒（NtAlertThreadByThreadId，ADR 0293）
     alert: crate::alert::Alert,
+    /// 什么时候建的（Windows 的系统时间，查线程第 1 类，文档「GetThreadTimes」）
+    created: u64,
+    /// 线程名（第 38 类，文档「SetThreadDescription」）
+    name: Mutex<Vec<u16>>,
+    /// 宿主记下的、跑它的那条 Mac 线程（取 CPU 时间用；0 是不知道）
+    host: AtomicU64,
 }
 
 /// 别的进程里的线程恢复到 0 时要做的事。
@@ -106,6 +112,9 @@ impl Thread {
             resumed: Condvar::new(),
             elsewhere: Mutex::new(None),
             alert: crate::alert::Alert::default(),
+            created: crate::info::system_time(std::time::SystemTime::now()),
+            name: Mutex::default(),
+            host: AtomicU64::new(0),
         }
     }
     /// 别的进程里的线程（子进程的主线程，ADR 0211）：进程号、线程号是那边给的，挂起一次；恢复到 0 时叫 `run`（只叫一次）。
@@ -119,6 +128,9 @@ impl Thread {
             resumed: Condvar::new(),
             elsewhere: Mutex::new(Some(Gate(run))),
             alert: crate::alert::Alert::default(),
+            created: crate::info::system_time(std::time::SystemTime::now()),
+            name: Mutex::default(),
+            host: AtomicU64::new(0),
         }
     }
     /// 别的进程里的线程结束了：记下退出码（只记第一次），等它的醒过来。不动这个进程「还有几条在跑」。
@@ -143,6 +155,34 @@ impl Thread {
     /// 这条线程的提醒（ADR 0293）
     pub fn alert(&self) -> &crate::alert::Alert {
         &self.alert
+    }
+    pub fn created(&self) -> u64 {
+        self.created
+    }
+    pub fn name(&self) -> Vec<u16> {
+        self.name.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone()
+    }
+    pub fn set_name(&self, name: Vec<u16>) {
+        *self.name.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = name;
+    }
+    /// 宿主记下跑它的 Mac 线程（开始跑时记一次）
+    pub fn set_host(&self, host: u64) {
+        self.host.store(host, Ordering::Relaxed);
+    }
+    pub fn host(&self) -> u64 {
+        self.host.load(Ordering::Relaxed)
+    }
+    /// 登记过的、还没结束的线程，按线程号
+    pub fn all() -> Vec<Arc<Thread>> {
+        let by_id = BY_ID.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        by_id.values().filter_map(std::sync::Weak::upgrade).filter(|t| t.exit_code().is_none()).collect()
+    }
+    /// 登记过的、还没结束的线程里，线程号比 `after` 大的头一条（`after` 是 None 从头找）。线程号是开的先后，
+    /// 所以头一条是主线程（真 Windows 的 NtGetNextThread/first）
+    pub fn next_after(after: Option<u64>) -> Option<Arc<Thread>> {
+        let by_id = BY_ID.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let from = after.map_or(0, |id| id + 1);
+        by_id.range(from..).filter_map(|(_, t)| t.upgrade()).find(|t| t.exit_code().is_none())
     }
     /// 登记进按线程号找的表（[`Thread::by_id`]）：这个进程里底座开的线程建好就登记。表里记弱引用，最后一个引用没了就找不到；
     /// 顺手扫掉已经没了的
@@ -341,6 +381,30 @@ fn basic(thread: &Thread) -> Vec<(usize, u64, usize)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// q_procinfo.h 的 NtGetNextThread/walk、NtSetInformationThread/name 在这一层的样子：按线程号往后列、跳过结束了的；
+    /// 新线程没有名字，设什么读回什么（空的也行）；建的时刻在开线程那一刻附近
+    #[test]
+    fn threads_are_listed_in_order_and_keep_their_names() {
+        let before = crate::info::system_time(std::time::SystemTime::now());
+        let (a, b, c) = (Arc::new(Thread::new(0)), Arc::new(Thread::new(0)), Arc::new(Thread::new(0)));
+        for t in [&a, &b, &c] {
+            t.register();
+        }
+        assert!(a.created() >= before && a.created() <= crate::info::system_time(std::time::SystemTime::now()));
+        b.exit(0);
+        let after_a = Thread::next_after(Some(a.id())).unwrap();
+        assert!(after_a.id() > a.id() && after_a.id() != b.id(), "结束了的跳过");
+        assert!(Thread::all().iter().any(|t| t.id() == c.id()) && !Thread::all().iter().any(|t| t.id() == b.id()));
+        assert!(a.name().is_empty());
+        a.set_name("keainie".encode_utf16().collect());
+        assert_eq!(String::from_utf16_lossy(&a.name()), "keainie");
+        a.set_name(Vec::new());
+        assert!(a.name().is_empty());
+        assert_eq!(a.host(), 0);
+        a.set_host(7);
+        assert_eq!(a.host(), 7);
+    }
 
     /// Codex T-224：挂着就结束了的子进程，之后恢复不再放它跑，放行用的东西（通道）结束时就放掉
     #[test]

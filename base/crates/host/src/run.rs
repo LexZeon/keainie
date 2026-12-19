@@ -139,6 +139,7 @@ pub fn run(ntdll: &Path, exe: &Path, mut start: Start) -> Result<Infallible, Err
     let main = Arc::new(base_nt::thread::Thread::new(entry));
     main.register();
     let _main = main.enter();
+    main.set_host(crate::times::this_mac_thread());
     // 安全：入口在刚放好的映像里，导入的函数都接上了，这条线程的数据块也备好了
     let entry: extern "win64" fn() -> u32 = unsafe { std::mem::transmute::<*const c_void, _>(entry as *const c_void) };
     let code = thread.windows(|| entry());
@@ -400,6 +401,7 @@ pub fn run_in_ntdll(
         main.set_teb(thread.teb() as u64);
         main.started();
         let _main = main.enter();
+        main.set_host(crate::times::this_mac_thread());
         // 是别的底座开的子进程：说装好了，等那边放行再跑（ADR 0211）
         crate::child::ready_and_wait(base_nt::process::this_id(), main.id(), process.peb() as u64);
         thread.start_in_ntdll(init, thread_start, entry, process.peb() as u64)

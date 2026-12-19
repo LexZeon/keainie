@@ -1260,6 +1260,14 @@ const MEMORY_CALLS: [&str; 8] = [
 /// 第四十六批（q_sync.h）里名字算在 NtWaitForSingleObject 下的几道：要开线程、建互斥体信号量，single.c 那个什么都不导入的小 dll 问不了，
 /// 只在「整卷」里问（answers.yml 的 later 也跳过这几道），底座的答案由整卷和 tests/semaphores.rs 对照（ADR 0216）
 const SYNC_IN_THE_WHOLE_PROBE: &[&str] = &[
+    // q_procinfo.h（手册轮次账 v5-3）：看自己进程的状态、开线程，只在整卷里问；底座的答案由整卷对照（answers.yml 的 later 也跳过）
+    "NtQueryInformationProcess/times",
+    "NtQueryInformationProcess/debug_port",
+    "NtQueryInformationProcess/wow64",
+    "NtQueryInformationProcess/hard_error_mode",
+    "NtQueryInformationProcess/image",
+    "NtQueryInformationThread/times",
+    "NtQueryInformationThread/name",
     "NtWaitForSingleObject/mutant_",
     "NtWaitForSingleObject/kernel32_abandoned",
     "NtWaitForSingleObject/semaphore_",

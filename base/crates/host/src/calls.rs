@@ -124,6 +124,7 @@ mod enable;
 mod find;
 mod layout;
 mod menu;
+mod procinfo;
 
 /// NtQueryObject 的第 1 类（文档「NtQueryObject」的 ObjectNameInformation）
 const OBJECT_NAME_INFORMATION: u32 = 1;
@@ -433,6 +434,34 @@ impl<H: Host, P: ThisProcess> Calls<H, P> {
 }
 
 /// 一个编号对应的调用
+/// 带「查什么、设什么」那一类的调用，类在第几个参数（从 0 数；文档「NtQueryInformationProcess」「NtQuerySystemInformation」
+/// 「NtQueryInformationFile」「NtQueryDirectoryFile」「NtQueryVirtualMemory」「NtQueryKey」「NtQueryValueKey」这些的参数次序）
+fn class_argument(name: &str) -> Option<usize> {
+    Some(match name {
+        "NtQuerySystemInformation" | "NtQuerySystemInformationEx" | "NtSetSystemInformation" => 0,
+        "NtQueryInformationProcess"
+        | "NtSetInformationProcess"
+        | "NtQueryInformationThread"
+        | "NtSetInformationThread"
+        | "NtQueryInformationToken"
+        | "NtSetInformationToken"
+        | "NtQueryObject"
+        | "NtSetInformationObject"
+        | "NtQueryKey"
+        | "NtQuerySection"
+        | "NtQueryInformationJobObject"
+        | "NtSetInformationJobObject"
+        | "NtQueryEvent" => 1,
+        "NtQueryVirtualMemory" | "NtQueryValueKey" | "NtEnumerateKey" | "NtEnumerateValueKey" => 2,
+        "NtQueryInformationFile"
+        | "NtSetInformationFile"
+        | "NtQueryVolumeInformationFile"
+        | "NtSetVolumeInformationFile" => 4,
+        "NtQueryDirectoryFile" | "NtQueryDirectoryFileEx" => 7,
+        _ => return None,
+    })
+}
+
 struct Entry<H: Host, P> {
     name: String,
     handler: Option<Handler<H, P>>,
@@ -592,6 +621,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             "NtProtectVirtualMemory" => Self::protect_memory,
             "NtQueryInformationProcess" => Self::query_process,
             "NtQueryInformationThread" => Self::query_thread,
+            "NtSetInformationThread" => Self::set_thread,
+            "NtSetInformationProcess" => Self::set_process,
+            "NtGetNextThread" => Self::get_next_thread,
+            "NtAdjustPrivilegesToken" => Self::adjust_privileges,
+            "NtAreMappedFilesTheSame" => Self::mapped_files_same,
+            "NtQuerySystemInformationEx" => Self::query_system_ex,
             "NtQueryInformationToken" => Self::query_token,
             "NtQueryVolumeInformationFile" => Self::query_volume,
             "NtQueryAttributesFile" => Self::query_attributes,
@@ -876,6 +911,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             crate::profile::start(move || calls.upgrade().map(|c| c.space.image_views()).unwrap_or_default());
         }
         let unknown = std::sync::Mutex::new(std::collections::BTreeSet::new());
+        let unknown_classes = std::sync::Mutex::new(std::collections::BTreeSet::new());
         move |number, arguments| {
             let Some(Some(entry)) = table.get(number as usize) else {
                 if unknown.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(number) {
@@ -897,6 +933,20 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             if status == Status::NOT_IMPLEMENTED && !told.swap(true, Ordering::Relaxed) {
                 let what = if handler.is_some() { "这个系统调用的这种用法" } else { "这个系统调用" };
                 eprintln!("底座还没做{what}：{name}（{number:#x}）");
+                // verbose 时头一次连前 6 个参数也说：是哪一类、哪一种，不用另编带追踪的
+                if crate::verbose() {
+                    eprintln!("  参数 {:x?}", (0..6).map(|i| arguments.get(i)).collect::<Vec<_>>());
+                }
+            }
+            // 答了不认的类：verbose 时每种说一次（tools/base-round/missing.py 收）。真 Windows 对真没有的类也这样答，只当线索
+            if status == Status::INVALID_INFO_CLASS && crate::verbose() {
+                if let Some(at) = class_argument(name) {
+                    let class = arguments.get(at) as u32;
+                    if unknown_classes.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert((number, class))
+                    {
+                        eprintln!("底座答了不认的类：{name} 第 {class} 类");
+                    }
+                }
             }
             // 带追踪编的，这种用法每次都把前 6 个参数也打出来：看是哪一类、哪一种（ADR 0294）
             #[cfg(feature = "trace")]
@@ -1772,6 +1822,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// 文档「NtQueryInformationProcess」的 5 个参数：进程、查什么、放在哪、多大、实际要多大放在哪。
     fn query_process(&self, a: &Arguments) -> Status {
+        if let Some(status) = self.query_process_more(a) {
+            return status;
+        }
         let length = a.get(3) & 0xffff_ffff;
         let query = || {
             let check = || info::check_process(&self.handles, a.handle(0));
@@ -1832,6 +1885,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// 文档「NtQueryInformationThread」的 5 个参数：线程、查什么、放在哪、多大、实际要多大放在哪（ADR 0150）。
     fn query_thread(&self, a: &Arguments) -> Status {
+        if let Some(status) = self.query_thread_more(a) {
+            return status;
+        }
         let length = a.get(3) & 0xffff_ffff;
         let query = || {
             let answer = base_nt::thread::query(&self.handles, a.handle(0), a.get(1) as u32, length)?;
@@ -6392,6 +6448,18 @@ fn nobody_can_signal(seen: u64) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 「答了不认的类」要说对是第几个参数：照文档里各调用的参数次序（NtQueryInformationFile 的类在 IoStatusBlock、
+    /// 缓冲、长度后面，是第 5 个；NtQueryDirectoryFile 在第 8 个）
+    #[test]
+    fn the_class_is_read_from_the_documented_argument() {
+        assert_eq!(class_argument("NtQuerySystemInformation"), Some(0));
+        assert_eq!(class_argument("NtQueryInformationProcess"), Some(1));
+        assert_eq!(class_argument("NtQueryVirtualMemory"), Some(2));
+        assert_eq!(class_argument("NtQueryInformationFile"), Some(4));
+        assert_eq!(class_argument("NtQueryDirectoryFile"), Some(7));
+        assert_eq!(class_argument("NtClose"), None);
+    }
 
     /// Codex T-224：查完等的东西到判断「没人能触发」之间，最后一个子进程刚好结束了：要再看一次，不能直接答 C0000002
     #[test]
