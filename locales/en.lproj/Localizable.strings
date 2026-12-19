@@ -1093,6 +1093,7 @@
 "wine.start.log_create_failed" = "Could not create log %@";
 "wine.start.wineboot_failed" = "wineboot could not set up the environment; log: %@";
 "wine.start.unlink_folders_failed" = "Could not replace the user folders with folders inside the environment";
+"wine.start.fonts_failed" = "Could not put the Mac fonts into C:\\windows\\Fonts (%@); programs that look for fonts themselves may show boxes";
 "wine.start.gamepad_wait_failed" = "Could not wait for the controller settings to take effect; close the programs in the environment and try again";
 "wine.start.stop_wait_failed" = "Could not wait for the programs in the environment to exit";
 "wine.start.wait_timeout" = "Still not finished after %@ seconds";

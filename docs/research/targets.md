@@ -58,12 +58,12 @@ CrossOver 或者公开的 Windows 实测数字（写明出处）。
 | Notepad++ | 编辑器（Win32） | 新建、打一段中文、存盘、再打开 | Windows 公开数字 | 2 | 3 |
 | Everything（voidtools） | 工具 | 建好索引，搜到一个文件 | 同上 | 2 | 3 |
 | Visual Studio Code | Electron | 打开一个文件夹、编辑、存盘 | Mac 原生版 | 2 | 0 |
-| Firefox | 浏览器（自己的引擎） | 打开一个本地网页、填一个表单 | Mac 原生版 | 0 | 0 |
+| Firefox | 浏览器（自己的引擎） | 打开一个本地网页、填一个表单 | Mac 原生版 | 2 | 0 |
 | Chromium（官方快照） | 浏览器（Chromium） | 同上 | Mac 原生版 | 0 | 0 |
-| LibreOffice | 办公 | 新建表格、算一个公式、存成 xlsx | Mac 原生版 | 0 | 0 |
+| LibreOffice | 办公 | 新建表格、算一个公式、存成 xlsx | Mac 原生版 | 3 | 0 |
 | SumatraPDF | 阅读器 | 打开一个 PDF、翻页、搜字 | Windows 公开数字 | 2 | 3 |
-| GIMP | 图像 | 打开一张图、裁剪、导出 | Mac 原生版 | 0 | 0 |
-| VLC | 媒体 | 放一段本地视频，有声音 | Mac 原生版 | 0 | 0 |
+| GIMP | 图像 | 打开一张图、裁剪、导出 | Mac 原生版 | 3 | 0 |
+| VLC | 媒体 | 放一段本地视频，有声音 | Mac 原生版 | 3 | 0 |
 | Python（官方安装包） | 开发 | 装好，跑一个脚本 | Mac 原生版 | 3 | 4 |
 | Blender（Steam） | 3D | 打开默认场景、渲染一帧 | Mac 原生版 | 0 | 0 |
 | Wallpaper Engine（Steam） | 应用 | 能开、能预览一个壁纸（B99） | 无 | 0 | 0 |
@@ -84,6 +84,7 @@ CrossOver 或者公开的 Windows 实测数字（写明出处）。
 | 2026-12-19（手册轮次账 v5-13） | 16 / 130，**还剩 87.7%** | 13 / 130，**还剩 90.0%** | DOOM Retro：默认运行时进得去（2 档），底座键盘走、鼠标转身开枪、存读档、全屏、出声，玩 1 分钟不崩（3 档，里程碑 M4） |
 | 2026-12-19（手册轮次账 v5-16） | 16 / 130，还剩 87.7% | 16 / 130，**还剩 87.7%** | 底座 Notepad++ 打开中文文件、打字、存盘（3 档，里程碑 M5 的一半） |
 | 2026-12-19（手册轮次账 v5-17） | 16 / 130，还剩 87.7% | 19 / 130，**还剩 85.4%** | 底座 Everything 按文件夹建索引、搜到文件、导出结果（3 档，里程碑 M5 做完） |
+| 2026-12-19（手册轮次账 v5-18） | 27 / 130，**还剩 79.2%** | 19 / 130，还剩 85.4% | 默认运行时第一次量 VLC、GIMP、LibreOffice（3 档）、Firefox（2 档）；GIMP 要补上 `C:\windows\Fonts` 里的字体才看得清 |
 
 格子数每条路 26 个（游戏 13、软件 13）。没量的格子按 0 算，所以这个数会随着量得多掉得快，不全是软件变好了。
 默认运行时上 Steam、CS2 这些用户一直在用的还没按尺子量，量了会掉一大截。
@@ -193,3 +194,22 @@ CrossOver 或者公开的 Windows 实测数字（写明出处）。
 - 一路补上的：最接近的颜色（`GetNearestColor`，结果列表原来整块黑）、时间和时区（第 3、44、102 类，修改时间原来差了三百年）。
   还差：0 字节的文件大小显示成「 KB」（借来的 kernelbase 在 LeadingZero 是 0 时把 0 格式化成空串，问真 Windows 的题在路上）；
   1 位、8 位的 DIB section 还建不出来（`nearest_dib8`、`nearest_dib1` 两道错着）。
+
+### 2026-12-19：VLC 3.0.24、Firefox 162.0.1、GIMP 3.2.8、LibreOffice 26.8.3（手册轮次账 v5-18，主线）
+
+- 来源和摘要：VLC 官方下载站的 `vlc-3.0.24-win64.7z`（站上的 `.sha256` 对上）；Firefox 官方发布目录的 `Firefox Setup 162.0.1.exe`
+  （`SHA256SUMS` 对上）；GIMP 官方下载站的 `gimp-3.2.8-setup.exe`（`SHA256SUMS` 对上）；LibreOffice 官方下载站的
+  `LibreOffice_26.8.3_Win_x86-64.msi`（站上的 `.sha256` 对上）。都在一个新环境 `v18probe`（`keainie-wine-cx26.3.0-k7`，DXMT k3）里量，量完删掉。
+- **VLC**：解开就能用。`--loop` 放一段 10 秒的 H.264 + AAC 测试视频（中文文件名），画面在动（D3D9 视频输出），按进程问 CoreAudio
+  这个进程在出声，标题是中文文件名。**3 档**。
+- **Firefox**：`/S` 静默装好，打开本地网页，主窗口和网页都画出来了（自动加了 `--in-process-gpu`：它带着 Chromium 的沙箱，导出
+  `GetHandleVerifier`），第一次启动盖着一层「继续就是同意使用条款」的对话框。接受条款要用户本人点头（NEEDS_YOU），所以停在 **2 档**。
+- **GIMP**：`/VERYSILENT /CURRENTUSER` 装好。主窗口出来了，但界面上所有的字（英文也是）都是方块：GIMP 带的 fontconfig 扫
+  `C:\windows\Fonts`，Wine 把 Mac 字体登记在注册表里，文件夹却是空的。默认运行时补上（`crates/keainie-wine/src/fonts.rs`：建环境、
+  注册表变了以后的启动时，把 CoreText 给的 260 个字体文件链进去）以后，界面字、中文文件名、表情符号都对。打开图、裁剪、导出用 GIMP
+  自己的批处理（Script-Fu：`gimp-file-load`、`gimp-image-crop`、`gimp-file-save`，导出时照常起插件进程），导出的图和原图那一块逐像素一样。**3 档**。
+  启动：正常退出过一次以后主窗口 12.4 秒（三次 12.4～12.8）；第一次 107 秒，在挨个查 131 个插件（每个插件起一个进程）。只要没正常退出过
+  （进程被杀），下次还会全部重查：GIMP 正常退出时才把界面语言写进 gimprc，没有就当语言变了（GIMP 源码 `app/app.c` 的 `query_all`）。
+- **LibreOffice**：`msiexec /qn` 装好（1.4 GB）。Calc 主窗口、工具栏、欢迎对话框都画对了（它走 Windows 的字体接口，不碰上面那个问题）。
+  无界面模式把一个带公式的 CSV 存成 xlsx：B4 是 `SUM(B1:B3)`，算出来的值 42.5，中文格子都对。**3 档**。
+- 都没到 4：输入法打中文没量。都没到 5：Mac 原生版没并排量。

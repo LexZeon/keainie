@@ -47,7 +47,7 @@
 | **M3**（v5-12 做完） | **SumatraPDF**：打开中文 PDF、翻页、搜字 | 1、2 | `tools/milestones/M3.sh` 三步都过：标题是文件名、页面画出来；PageDown 翻页；Ctrl+F 搜英文词，页面跳到那一页（打中文要输入法，归目标清单 4 档） | 快捷键（`TranslateAccelerator`）、键盘焦点；工具栏的图标（8 位 DIB、AlphaBlend） |
 | **M4**（v5-13 做完） | **DOOM Retro 完整可玩**，比默认运行时省 | 1、3 | `tools/milestones/M4.sh` 六项都过：声音（游戏进程在出声）、键盘走路、鼠标转身和开枪（原始输入）、F6 快存 F9 快读、Alt+Enter 全屏；和默认运行时并排每帧省 5 倍以上（v5-13 量；**v5-14 更正**：省的大半是默认运行时装的 DXMT k1 让游戏掉回了 wined3d，换上 k3 两边差不多，见 M4 段）。原写的「每帧 CPU 降 15%」挪成探路，理由见 M4 段 | 原始输入（WM_INPUT）、改大小时换 Mac 窗口的样式；探路：交帧不过 Mac 主线程 |
 | **M5**（v5-17 做完） | **Notepad++、Everything** | 1 | `tools/milestones/M5.sh` 四项都过：Notepad++ 打开中文文件、打字、存盘逐字节对；Everything 按文件夹建索引，搜到该有的文件（中文名、子文件夹），导出的路径、大小、修改时间和 Mac 上一样 | WinSxS、钩子、最接近的颜色、时间和时区 |
-| M6 | Steam 库里一款 D3D11 游戏 | 1、3 | 进游戏、能玩，帧率和默认运行时并排 | 登录要用户本人 |
+| M6 | Steam 库里一款 D3D11 游戏；之后找 3A 游戏测 | 1、3 | 进游戏、能玩，帧率和默认运行时并排 | 登录要用户本人。**候选（用户 2026-12-19）：《影之刃零》**，等用户装好、登录（记作「等用户准备」）；到时先查有没有反作弊（带的不测、不绕）、用 D3D11 还是 D3D12，再定怎么测 |
 | M7 | **有界面的 Windows 系统 v0**：桌面、任务栏、开始菜单、文件管理，底座自己的窗口层直接做 | 1（用户的长期目标） | 开出桌面，从开始菜单启动 M1～M5 的软件 | 探路 |
 | M8 | **不经 Rosetta**：arm64 版的 7-Zip（官方有）在底座上原生跑 | 3（Rosetta 那 2 倍凭什么）；macOS 28 起 Rosetta 没保障 | `7z t` 从 0.20 秒回到原生的 0.10 秒上下 | 探路：16 KB 的页、TEB 用的寄存器两堵墙 |
 
@@ -303,6 +303,22 @@
     `S=/private/tmp/claude-501/s/818295191470/scratchpad; CARGO_TARGET_DIR=$S/main-target cargo build -q --release -p keainie && $S/main-target/release/keainie env list`
     然后在 k7probe 里量目标清单上默认运行时还是 0 档的日常软件（VLC、GIMP、LibreOffice、Firefox 的官方 Windows 版，下载核对摘要，测完删）；
     顺带补 Wine 的 kernelbase：自己给 NUMBERFMT、小数 0 位时整数部分是 0 照写 0（`numfmt_zero_d0_l0`、`numfmt_small_d0_l0`，下一个 Wine 补丁）。
+  - **v5-18（主线）做完了**：默认运行时第一次量 VLC、GIMP、LibreOffice、Firefox（官方 Windows 版，摘要都对上，新环境 `v18probe` 里量，量完删）：
+    VLC 放视频出声、LibreOffice 存出带公式的 xlsx、GIMP 打开裁剪导出（逐像素对）都到 3 档，Firefox 停在 2 档（第一次启动要接受使用条款，
+    要用户本人点头，NEEDS_YOU 第 8 项、B121）。目标清单默认运行时 16 到 27 / 130（还剩 79.2%）。**最大的收获是字体**：GIMP 界面上所有的字
+    （英文也是）都是方块，查清是它带的 fontconfig 扫 `C:\windows\Fonts`，Wine 把 Mac 字体只登记在注册表里、文件夹是空的，凡是自己扫字体
+    文件夹的程序（GTK、fontconfig 这一类）都这样。默认运行时补上：`crates/keainie-wine/src/fonts.rs` 在建环境时、注册表变了以后的启动时，
+    把 CoreText 给的字体文件（Wine 找 Mac 字体用的也是它，这台 260 个）在那个文件夹里放同名的符号链接，已有的真文件不动，失效的链接删掉；
+    一遍约 20 毫秒，注册表没变就只多一次 stat。先写测试（4 个），故意弄坏五处（不认前缀、不删失效链接、覆盖真文件、记号不比时间、
+    CoreText 列表不取）都抓到。没读 Wine 的注册表是因为它等第一个程序用到字体才登记，新环境里第一次跑的程序就看不到（实测新环境 0 个）。
+    顺带量清 GIMP 每次启动 107 秒的原因不在我们：被杀掉的 GIMP 没写 gimprc，下次当界面语言变了，131 个插件全部重查；正常退出过一次以后 12.4 秒。
+    smoke 的 crash-probe-i686 偶发答 0（B120，重跑就过）。kernelbase 的数字格式补丁没做，挪到下一轮。
+  - **下一轮（v5-19，底座）第一条命令**（跑过）：
+    `S=/private/tmp/claude-501/s/818295191470/scratchpad; grep -n "LeadingZero" $S/wine-m5/src/wine/dlls/kernelbase/locale.c`
+    先补 Wine 的 kernelbase：自己给的 NUMBERFMT 小数 0 位、整数部分是 0 时照真 Windows 写 0（`w_numfmt.h` 的 `numfmt_zero_d0_l0`、
+    `numfmt_small_d0_l0`，`base/wine-patches/0005`，在 `$S/wine-m5` 编，照 0004 的做法换进运行时副本），Everything 的「 KB」就对了；
+    然后定 M6：里程碑表写的是 Steam 库里一款 D3D11 游戏（用户的 Steam 环境不碰，要在测试环境里装就得用户本人登录），用户 12-19 说会弄来
+    《影之刃零》（3A，等用户准备，NEEDS_YOU 第 9 项）；先看目标清单和 `missing.py` 再定，按「每件事先探最多 3 轮」开头先摸清那个软件自己有哪条现成的路。
 - 和真 Windows 写法不一样、明知的一处（v5-2）：文件句柄的对象名（`NtQueryObject` 第 1 类）底座答 `\??\Z:\…`，真 Windows 答
   `\Device\HarddiskVolumeN\…`。借来的 kernelbase（Wine）的 `GetFinalPathNameByHandleW` 只认前一种，程序最常用的是它，它答的 `\\?\Z:\…`
   和真 Windows 一样（控制台题 `final_path_*`）；直接问 `NtQueryObject` 的程序会看到不一样的写法，等有软件撞上再说。
@@ -405,6 +421,7 @@ Codex 交过的成品在桌面的沟通桥里（不进仓库），只当线索�
 ### 轮次账（每轮一行；类型：探路、定型、主线、插队）
 | 轮 | 日期 | 里程碑 | 类型 | 做了什么 | 结果、离验收还差什么 |
 |---|---|---|---|---|---|
+| v5-18 | 2026-12-19 | — | 主线 | 默认运行时第一次量 VLC 3.0.24、Firefox 162.0.1、GIMP 3.2.8、LibreOffice 26.8.3（官方版，摘要对上）：VLC、GIMP、LibreOffice 3 档，Firefox 2 档（要接受使用条款，等用户）。GIMP 界面全是方块：它的 fontconfig 扫 `C:\windows\Fonts`，Wine 只把 Mac 字体登记在注册表里。`fonts.rs` 建环境、注册表变了以后的启动时把 CoreText 给的 260 个字体链进去（一遍约 20 毫秒，先写测试 4 个，弄坏五处都抓到），GIMP 界面字、中文、表情都对。GIMP 每次 107 秒是没正常退出过（不写 gimprc 就重查 131 个插件），正常退出后 12.4 秒 | 目标清单默认运行时 16 到 27 / 130（还剩 79.2%）。不挡里程碑（M5 已做完）。还差：kernelbase 数字格式补丁挪到 v5-19；定 M6 |
 | v5-14 | 2026-12-19 | — | 主线 | 查 v5-13 的并排为什么差 5 倍：默认运行时装的 DXMT k1 不认 `SetRotation`，SDL2 的 D3D11 渲染器建不成，DOOM 退回 wined3d（OpenGL）。默认运行时指到 k3 再量：每帧 16～20 百万条、220～280 帧/秒，和底座（18.2 百万条、273 帧）打平。让 CI 的 Mac 整份编 k3（只编不发，不用本机装 Metal 工具链），核对摘要、转向 195 / 195、默认运行时 DOOM 走 D3D11。更正记分牌和 M4 门槛；frame-cost.sh 改删 xctrace 新留的临时文件（它不认 TMPDIR） | 默认运行时的 SDL2 D3D11 程序等 k3 发布（要用户点头）；底座游戏方面还没有比默认运行时快的证据。下一轮 M5（Notepad++） |
 | v5-15 | 2026-12-19 | M5 | 底座 | Notepad++ 的「Exception On WM_CREATE」查清是拿到了旧版公共控件（第 381 号 `LoadIconWithScaleDown` 没有）。底座摆出 `C:\windows\winsxs`（运行时 dll 自带的清单，10 个程序集），补齐列文件夹的六类；出题第五十四批问真 Windows 8 道，两台一样：六类排法和底座照文档排的一样，不是列文件夹的类答 C0000003（第 29 类还把 Information 写成 0），查文件尾答 C0000003。底座照答，Wine 读清单的大小改用第 5 类（`base/wine-patches/0004`，运行时副本 `rt-m5`）。故意弄坏两处（29 不写 Information、查文件尾答成功）题都抓到。 | Notepad++ 过了公共控件，卡在 `SetWindowsHookEx`（钩子没做）；还差钩子、保存中文文件、Everything。整卷 2367 / 2424 到 2375 / 2432（新题 8 道全对、新错 0），其余各项不变；每帧指令 18.27 到 18.24 百万条。 |
 | v5-16 | 2026-12-19 | M5 | 底座 | 钩子：出题 `w_hook.h` 问真 Windows 22 道（两台一样），底座做装、卸、往下传（`base_nt::hook`），发给窗口过程前后、取消息时、鼠标问过点在哪以后叫，对 19 道；本线程 `SendMessage` 装了钩子时由底座经回调调窗口过程。故意弄坏三处都抓到。顺带：收答案的工具照 diff 的位置插新题（v5-15 那 8 道接在了末尾，main 上 answers 报旧答案变了），8 道挪回原位。 | Notepad++ 主窗口开出来了（菜单、工具栏、编辑区），标签栏、状态栏黑；M5 还差 Everything。窗口 1139 / 1280 到 1158 / 1302（新对 19、新错 0），别的不变；每帧指令 18.24 到 18.29 百万条（上一轮 18.27，在来回的范围里）。验收脚本 M5.sh 的 Notepad++ 三项都过（打开中文文件、打字、存），目标清单 Notepad++ 底座 0 到 3 档。 |

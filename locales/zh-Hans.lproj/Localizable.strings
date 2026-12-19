@@ -1108,6 +1108,7 @@
 "wine.start.log_create_failed" = "创建日志 %@ 失败";
 "wine.start.wineboot_failed" = "wineboot 初始化环境失败，日志：%@";
 "wine.start.unlink_folders_failed" = "把用户文件夹换成环境里的文件夹失败";
+"wine.start.fonts_failed" = "没能把 Mac 的字体放进 C:\\windows\\Fonts（%@），自己找字体的程序可能显示成方块";
 "wine.start.gamepad_wait_failed" = "等待手柄设置生效失败，请关闭环境里的程序后重试";
 "wine.start.stop_wait_failed" = "等待环境里的程序退出失败";
 "wine.start.wait_timeout" = "等了 %@ 秒还没结束";

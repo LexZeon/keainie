@@ -14,6 +14,7 @@ pub mod chromium;
 pub mod components;
 pub mod features;
 pub mod folders;
+pub mod fonts;
 pub mod gstreamer;
 pub mod install;
 pub mod pins;
@@ -355,6 +356,8 @@ pub struct Words {
     /// %@ 是日志文件
     pub wineboot_failed: String,
     pub unlink_folders_failed: String,
+    /// %@ 是原因。不拦着启动
+    pub fonts_failed: String,
     pub gamepad_wait_failed: String,
     pub stop_wait_failed: String,
     /// %@ 是秒数
@@ -481,6 +484,7 @@ impl Default for Words {
             log_create_failed: owned("创建日志 %@ 失败"),
             wineboot_failed: owned("wineboot 初始化环境失败，日志：%@"),
             unlink_folders_failed: owned("把用户文件夹换成环境里的文件夹失败"),
+            fonts_failed: owned("没能把 Mac 的字体放进 C:\\windows\\Fonts（%@），自己找字体的程序可能显示成方块"),
             gamepad_wait_failed: owned("等待手柄设置生效失败，请关闭环境里的程序后重试"),
             stop_wait_failed: owned("等待环境里的程序退出失败"),
             wait_timeout: owned("等了 %@ 秒还没结束"),
@@ -1063,6 +1067,10 @@ impl Runtime for WineRuntime {
         let prefix = EnvConfig::prefix_dir(&home.env_dir(&cfg.name)?);
         keainie_core::paths::check_managed_path(home.root(), &prefix.join("drive_c/users"))?;
         folders::unlink_host_folders(&prefix).with_context(|| self.words.unlink_folders_failed.clone())?;
+        // 登记的 Mac 字体链进 C:\windows\Fonts（fonts.rs）
+        if let Err(e) = fonts::sync_prefix(&prefix, &prefix.with_file_name(fonts::STAMP)) {
+            eprintln!("{}", fill(&self.words.fonts_failed, &[&e.to_string()]));
+        }
         // 不把整个 Mac 文件系统映射成 Z:，环境外的程序要用时只映射它所在的文件夹；
         // Z: 改成指向运行时的 share/wine，Gecko、Mono 靠它找到（ADR 0075）
         keainie_core::paths::check_managed_path(home.root(), &prefix.join("dosdevices"))?;
@@ -1177,6 +1185,10 @@ impl Runtime for WineRuntime {
         // 新环境没有整盘的 Z:：Mac 上的程序（比如下载的安装包）和工作目录要先有盘符（ADR 0075）。
         // 先映射工作目录（光盘根目录），程序多半就在它下面，不用再占一个盘符。
         let prefix = EnvConfig::prefix_dir(&home.env_dir(&cfg.name)?);
+        // 登记的 Mac 字体链进 C:\windows\Fonts，Mac 升级挪了的换掉（fonts.rs）。不拦着启动
+        if let Err(e) = fonts::sync_prefix(&prefix, &prefix.with_file_name(fonts::STAMP)) {
+            eprintln!("{}", fill(&self.words.fonts_failed, &[&e.to_string()]));
+        }
         let program = Path::new(&req.program);
         let folders =
             req.cwd.iter().map(PathBuf::as_path).chain(program.is_absolute().then(|| program.parent()).flatten());

@@ -477,3 +477,4 @@
 | 2026-12-19 | 底座摆出 winsxs、补齐列文件夹的六类，Wine 补丁 0004 读清单的大小改用第 5 类：Notepad++ 拿到第 6 版公共控件，卡在钩子 |
 | 2026-12-19 | 底座钩子：Notepad++ 开出主窗口，打开中文文件、打字、存盘都对，M5 验收的 Notepad++ 三项过了，还差 Everything |
 | 2026-12-19 | Everything 按文件夹建索引搜到文件，M5 验收四项都过；DXMT k3 发布、默认装 k3 |
+| 2026-12-19 | 默认运行时把 Mac 字体放进 C 盘 windows/Fonts，GIMP 不再满屏方块；VLC、GIMP、LibreOffice 到 3 档，Firefox 2 档 |
