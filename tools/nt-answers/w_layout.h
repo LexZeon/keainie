@@ -6,7 +6,7 @@
  * layout_defer*：BeginDeferWindowPos 0 个、负数；攒两个一起摆，答回来的句柄是不是同一个、谁先收到消息；攒的比说的多；
  * 窗口不在时答什么、之后还能不能 End；坏句柄；End 两次；带 SWP_NOMOVE、SWP_NOSIZE、SWP_HIDEWINDOW、SWP_SHOWWINDOW；
  * layout_parent*：SetParent 答旧的父窗口、换了以后在新父窗口里的位置、GetParent、IsChild、收到的消息；换成桌面（NULL）；换给自己、
- * 换给自己的子窗口、窗口不在。错误码先设成 0xdead 再看。消息只记子窗口自己当场收到的（不取消息，WM_PAINT 不会来）。
+ * 换给自己的子窗口、窗口不在；layout_parent_moved：父窗口挪了子窗口在哪、收到什么。错误码先设成 0xdead 再看。消息只记子窗口自己当场收到的（不取消息，WM_PAINT 不会来）。
  * window.c 在 main 前包含这个文件，probe_menu() 以后调 probe_layout()。 */
 #define LW_LOG 40
 
@@ -269,6 +269,18 @@ static void probe_layout(void)
     snprintf(head, sizeof(head), "old=%s parent=%s owner=%s", lw_name(old), lw_name(GetParent(lw_top)),
              lw_name(GetWindow(lw_top, GW_OWNER)));
     lw_line("layout_parent_popup", head, lw_top);
+
+    /* 父窗口挪了、改了大小：子窗口在父窗口客户区里的位置不变，屏幕上跟着走；子窗口自己收到什么 */
+    {
+        RECT before = {0}, after = {0};
+        GetWindowRect(lw_b, &before);
+        lw_start();
+        ok = MoveWindow(lw_p1, 140, 150, 420, 310, TRUE);
+        GetWindowRect(lw_b, &after);
+        snprintf(head, sizeof(head), "ok=%d screen_dx=%ld screen_dy=%ld", ok, after.left - before.left,
+                 after.top - before.top);
+        lw_line("layout_parent_moved", head, lw_b);
+    }
 
     DestroyWindow(lw_top);
     DestroyWindow(lw_p1);
