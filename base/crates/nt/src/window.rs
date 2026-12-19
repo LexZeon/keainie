@@ -40,6 +40,43 @@ pub const WS_MINIMIZE: u32 = 0x2000_0000;
 pub const WS_MAXIMIZE: u32 = 0x0100_0000;
 pub const WS_EX_WINDOWEDGE: u32 = 0x0000_0100;
 
+/// 建窗口时位置、大小给的 `CW_USEDEFAULT`（文档「CreateWindowExW」）
+pub const USE_DEFAULT: i32 = i32::MIN;
+/// 系统挑的位置一格比一格往右下错多远（`Window/default_overlapped_step`，两台真 Windows 都是 26）
+pub const CASCADE_STEP: i32 = 26;
+/// 一共几格，再往后回到第 1 格：两台真 Windows 上最远看到第 6 格（156），再往后回到 26；什么时候回去没问清（ADR 0307）
+pub const CASCADE_SLOTS: i32 = 6;
+
+/// 位置、大小（x、y、宽、高）里的 `CW_USEDEFAULT` 换成真 Windows 挑的（ADR 0307，`Window/default_*`，两台各两遍）：
+/// - 弹出窗口、子窗口：x 给了就 x、y 都是 0，宽给了就宽、高都是 0（文档：只对重叠窗口有效）；
+/// - 重叠窗口：x 给了就放在第 `slot` 格（离工作区左上角 `slot` 个 26），不管 y；宽给了就是工作区宽的 3/4、高的 3/4 少 21，不管高；
+///   x 自己给了、宽给 `CW_USEDEFAULT` 的，右下角是第 `slot` 格加上那个大小、左上角照给的。高给 `CW_USEDEFAULT`、宽没给的照原样
+///   （之后按最小拖动大小收，真 Windows 答 39）。
+///
+/// 答的第二样是这一格用掉没有（x 是 `CW_USEDEFAULT` 的重叠窗口才用掉，下一个往后挪一格）
+pub fn default_place(
+    style: u32,
+    (x, y, cx, cy): (i32, i32, i32, i32),
+    work: crate::metrics::Rect,
+    slot: i32,
+) -> ((i32, i32, i32, i32), bool) {
+    if style & (WS_POPUP | WS_CHILD) != 0 {
+        let (x, y) = if x == USE_DEFAULT { (0, 0) } else { (x, y) };
+        let (cx, cy) = if cx == USE_DEFAULT { (0, 0) } else { (cx, cy) };
+        return ((x, y, cx, cy), false);
+    }
+    let corner = (work.left + CASCADE_STEP * slot, work.top + CASCADE_STEP * slot);
+    let size = (work.width() * 3 / 4, work.height() * 3 / 4 - 21);
+    let used = x == USE_DEFAULT;
+    let (x, y) = if used { corner } else { (x, y) };
+    let (cx, cy) = match cx {
+        USE_DEFAULT if used => size,
+        USE_DEFAULT => (corner.0 + size.0 - x, corner.1 + size.1 - y),
+        _ => (cx, cy),
+    };
+    ((x, y, cx, cy), used)
+}
+
 /// 建窗口时窗口记下的样式、扩展样式（ADR 0280，真 Windows 2022、2025 的 `Window/long_style`、`full_popup`）：
 /// 不是子窗口的加 WS_CLIPSIBLINGS（重叠窗口 04CF0000，弹出窗口 84000000，子窗口 40000000 照给的）；
 /// 有对话框边框、能拖大小的边框（WS_DLGFRAME、WS_THICKFRAME、WS_EX_DLGMODALFRAME）的加 WS_EX_WINDOWEDGE（重叠窗口 100，
@@ -832,6 +869,30 @@ pub fn window_rect(style: u32, ex_style: u32, menu: bool, client: Rect) -> Rect 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `Window/default_*`（ADR 0307，2022 那台第一遍，工作区 1024×728）：弹出窗口、子窗口给 CW_USEDEFAULT 当 0；
+    /// 重叠窗口大小是工作区宽的 3/4、高的 3/4 少 21（768×525），位置在第几格就离工作区左上角几个 26；
+    /// 位置给了、宽给 CW_USEDEFAULT 的，右下角是下一格加上系统挑的大小（第 4 格：812×559），这一格不占
+    #[test]
+    fn use_default_places_like_real_windows() {
+        use crate::metrics::Rect;
+        let d = USE_DEFAULT;
+        let work = Rect { left: 0, top: 0, right: 1024, bottom: 728 };
+        let popup = |x, y, cx, cy| default_place(WS_POPUP, (x, y, cx, cy), work, 1);
+        assert_eq!(popup(d, d, d, d), ((0, 0, 0, 0), false));
+        assert_eq!(popup(d, 50, 120, 33), ((0, 0, 120, 33), false));
+        assert_eq!(popup(10, 20, d, 40), ((10, 20, 0, 0), false));
+        assert_eq!(default_place(WS_CHILD, (d, 30, 50, 60), work, 1), ((0, 0, 50, 60), false));
+        let overlapped = 0x00CF_0000;
+        assert_eq!(default_place(overlapped, (d, d, d, d), work, 1), ((26, 26, 768, 525), true));
+        assert_eq!(default_place(overlapped, (d, 77, 300, 200), work, 3), ((78, 78, 300, 200), true));
+        assert_eq!(default_place(overlapped, (60, 70, d, 123), work, 4), ((60, 70, 812, 559), false));
+        assert_eq!(default_place(overlapped, (60, 70, 300, d), work, 4), ((60, 70, 300, d), false), "只有宽才管高");
+        assert_eq!(default_place(0, (d, d, d, d), work, 6), ((156, 156, 768, 525), true));
+        let shifted = Rect { left: -100, top: 40, right: 924, bottom: 768 };
+        assert_eq!(default_place(overlapped, (d, d, d, d), shifted, 1), ((-74, 66, 768, 525), true));
+        assert_eq!(default_place(overlapped, (60, 70, 300, 200), work, 1), ((60, 70, 300, 200), false));
+    }
 
     const WS_OVERLAPPEDWINDOW: u32 = 0x00CF_0000;
 

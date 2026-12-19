@@ -2686,6 +2686,17 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             class: if class_text.is_some() { 0 } else { class_given },
             ex_style,
         };
+        // 位置、大小给的 CW_USEDEFAULT 换成系统挑的（ADR 0307）。第几格记在这个进程里（真 Windows 跨进程也接着排，没做）
+        {
+            static USED: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+            let slot = USED.load(Ordering::Relaxed) % CASCADE_SLOTS + 1;
+            let work = crate::display::screen().work;
+            let ((x, y, cx, cy), used) = default_place(style, (cs.x, cs.y, cs.cx, cs.cy), work, slot);
+            if used {
+                USED.store(slot, Ordering::Relaxed);
+            }
+            (cs.x, cs.y, cs.cx, cs.cy) = (x, y, cx, cy);
+        }
         let place = |cs: &CreateStruct| {
             let (left, top) = (origin.0.saturating_add(cs.x), origin.1.saturating_add(cs.y));
             Rect { left, top, right: left.saturating_add(cs.cx.max(0)), bottom: top.saturating_add(cs.cy.max(0)) }

@@ -454,3 +454,4 @@
 | 2026-12-18 | 终点扩成任意 Windows 软件都能跑；目标清单（游戏加日常软件，0～5 档，两条路各一列）数还剩多少，现在全是 0 | [ADR 0304](docs/adr/0304-target-list-any-windows-software.md) |
 | 2026-12-18 | 主线：目标清单第一次量（7-Zip、Notepad++、Everything），默认运行时还剩 94.6%、底座 99.2%；底座解压慢 20 倍在列目录 | [ADR 0305](docs/adr/0305-first-target-measurements.md) |
 | 2026-12-18 | 底座：按名字查一个文件不再把整个文件夹比一遍，7-Zip 解压 10.7 → 4.25 秒（默认运行时 4.81）；分数不变 | [ADR 0306](docs/adr/0306-listing-and-lookup-by-name.md) |
+| 2026-12-18 | 底座：7zFM 不崩了，CW_USEDEFAULT 照真 Windows 换（13 道新题），交给 AppKit 的窗口框收进范围；窗口 935 → 948 / 1069 | [ADR 0307](docs/adr/0307-use-default-and-appkit-frames.md) |

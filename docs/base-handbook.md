@@ -735,9 +735,16 @@
     对不上的不取信息；没有通配符的条件比长度再比大写（取样看出原来每项填一张通配符的表，占 31.8%）；不分大小写的盘（`pathconf`）上新建文件不再读文件夹。
     7-Zip 解压 43 MB、5344 个文件 10.7 → **4.25 秒**（默认运行时 4.81，Mac 原生 0.51），压缩 5.69 → 5.3 秒，结果一样。
     剩下的：读目录约 20%、共享方式表约 21%、`locate` 每层 `lstat` 加 `stat` 约 15%。
-    **下一轮（底座，崩溃插队）：7zFM 在底座上崩**（困难地图）：`Rust cannot catch foreign exceptions`，先在入口接住外来的异常、打出是哪个 Mac 接口抛的，
-    再补菜单那几个调用（`NtUserCreateMenu`、`NtUserCreatePopupMenu`、`NtUserThunkedMenuItemInfo`……20 个）。第一条命令（跑过：打出那一行，退出 134）：
-    `cd $S/b7z/w && KEAINIE_BASE_SHOW_ON=1 timeout 30 $S/base-target/x86_64-apple-darwin/release/keainie-base --ntdll-start $S/rt-0013/lib/wine/x86_64-windows/ntdll.dll ../app/7zFM.exe 2>&1 | grep -v 底座还没做 | head -3`
+    **底座轮（崩溃插队）：7zFM 不崩了**（[ADR 0307](adr/0307-use-default-and-appkit-frames.md)）：`KEAINIE_BASE_OBJC_EXCEPTIONS` 打出 Objective-C 异常
+    （`objc_setExceptionPreprocessor`），是建弹出窗口给了 `CW_USEDEFAULT`、底座原样交给 AppKit。出题 `w_default.h` 问了三遍真 Windows（13 道，
+    第一遍看出位置的起点两遍不一样，改成只记不变的量），`default_place` 照着换；交给 AppKit 的窗口框收进 ±2^24（`cocoa::bounded`）。
+    窗口 935 / 1056 → 948 / 1069，别的不变。7zFM 主窗口出来、画出地址栏和列表，子窗口挤在左上角；清单上底座 7-Zip 1 → 2 档，还剩 98.5%。
+    这一组底座三轮做完（0303、0306、0307）。
+    **下一轮（主线）：接着量目标清单**，SumatraPDF 和 Python（官方安装包），默认运行时、底座两列都量，测完删干净。
+    第一条命令（跑过，答 `SumatraPDF-3.6.1-64-install.exe`、`SumatraPDF-3.6.1-64.zip`、`python-3.14.11-amd64.exe`，下之前对摘要）：
+    `curl -s https://www.sumatrapdfreader.org/download-free-pdf-viewer | grep -oE 'SumatraPDF-[0-9.]+-64(-install)?\.(exe|zip)' | sort -u; curl -s https://www.python.org/downloads/windows/ | grep -oE 'python-3\.[0-9]+\.[0-9]+-amd64\.exe' | head -1`
+    **再下一组底座**：7zFM 剩下的挪窗口（`NtUserMoveWindow`）、一批排窗口（`NtUserBeginDeferWindowPos` 这三个）、菜单、滚动条，先出题，
+    做到能在底座上用 7zFM 解一个压缩包；
     之后：共享方式表（开放寻址，删掉的项留着）、`locate` 每层两次取信息，都拿 7-Zip 解压量。
     **再之后（底座）：120 帧是谁定的**：DXMT 读程序当前文件夹里的 `dxmt.conf`，用它开日志、限帧，看它拿到的刷新率和 `SyncInterval`。
     第一条命令（跑过：DXMT 读到了，60 帧，每帧指令 28.66 百万条、比平常多 57%，限帧时游戏在空转；那一阵不放它也是 60 帧，要在跑成 120 的时段对照）：
@@ -964,7 +971,7 @@
 | arm64 原生时按节设权限 | 现在能按 4 KB 设，靠的是 Rosetta 进程用 4 KB 的页；arm64 进程的页是 16 KB，相邻两节会落在同一页（顾问提醒） | 程序自己申请的内存已经能处理：按最宽的放行（ADR 0135） | exe 的代码节和数据节落在同一页时，macOS 不许又写又执行，做 arm64 时再定 |
 | Metal 工具链没装（2026-12-18，ADR 0295） | `scripts/build-dxmt.sh` 报找不到 Metal 编译器；`xcodebuild -showComponent MetalToolchain` 是 uninstalled（Xcode 27.3） | 只改 d3d11 时可以在旧的 `~/.keainie/build/dxmt/build64` 里增量编 `src/d3d11/d3d11.dll`（用不到 metal）；整份编、发布不行 | 用户装工具链（NEEDS_YOU）以后整份编 k3、发布 |
 | `NtSetTimer/relative` 偶尔两遍不一样（2026-12-18，ADR 0295） | 答题机 2022 的 32 位一遍 elapsed_ok 0、一遍 1 | 不是底座的事；设完计时器才开始计时，中间被抢走一会儿就量短了 | 已改：设以前开始计时，看后面几次 answers 还出不出 |
-| 7-Zip 的 7zFM 在底座上崩（2026-12-18，ADR 0305） | `keainie-base --ntdll-start <k6 ntdll> 7zFM.exe` 开窗口前后整个进程退出：`fatal runtime error: Rust cannot catch foreign exceptions`；之前打出 20 个没做的系统调用（`NtUserCreateMenu`、`NtUserCreatePopupMenu`、`NtUserThunkedMenuItemInfo`、`NtUserSetScrollInfo`、`NtUserBeginDeferWindowPos` 这些） | 命令行的 7z.exe 不崩，所以不是装载或文件那边的事 | 先在 `extern "C"` 的入口接住（`catch_unwind` 接不住外来的异常），看是哪个 Mac 接口抛的（多半是 AppKit 的 Objective-C 异常），再补菜单那几个调用 |
+| 7-Zip 的 7zFM 在底座上崩（2026-12-18，ADR 0305；解决了，ADR 0307） | 建弹出窗口给了 `CW_USEDEFAULT`，底座原样交给 AppKit，窗口框不在 int 范围里，AppKit 抛 NSInternalInconsistencyException 穿过底座 | lldb 在 Rosetta 下放不过平常的内存访问异常，停不到抛异常的地方 | 已改：`objc_setExceptionPreprocessor` 打出异常（`KEAINIE_BASE_OBJC_EXCEPTIONS`）；`CW_USEDEFAULT` 照真 Windows 换；交给 AppKit 的窗口框收进范围 |
 
 ## 开发流程 v4（2026-12-14 起，用户要提速：创造力、冒险、不怕失败优先；ADR 0252）
 
@@ -1193,6 +1200,8 @@
   同一份数据三条路一起量（Mac 原生、默认运行时、底座），差得最多的那条用带计数的底座跑一遍，原因当场就能看到。
 - 列目录那一轮（底座，ADR 0306）：第一步按读代码猜的改完只快了 17%，带取样一看大头是另一处（比名字时每项填表）。
   改性能先取样看函数，每改一步重量一次，ADR 里每一步的数都留着。
+- 7zFM 崩那一轮（底座，ADR 0307）：外来的异常穿过底座时，先打出异常本身（Objective-C 的预处理钩子），调试器走不通就换这条；
+  问真 Windows 的题先跑一遍看哪些值跟机器、跟次数变，再改成只记不变的量（这一轮题改了两次才稳）。
 ## 每轮规矩
 - 每轮开头先看上一次推送的 CI：`gh run list -b main -L 3`，ci、smoke 红的先修再干新活（顾问 2026-12-14：ci 红了 30 来个提交没人发现，ADR 0235「后来」）；没分到机器的由 `requeue.yml` 自动再排（ADR 0031「后来」），answers-probe 分支探题时的红不用管。
 - 留下一个能跑的提交。一条路 3 次不通就换，记进困难地图。连续 5 轮分数没动，自己复盘（用户 2026-12-18：以后没有顾问），写进流程改进日志。

@@ -72,6 +72,7 @@ fn runtime() -> Option<&'static Runtime> {
             if all.iter().chain([&register_class]).any(|f| f.is_null()) {
                 return None;
             }
+            trace_exceptions(find(c"objc_setExceptionPreprocessor"));
             // 安全：都是这几个公开函数，类型照苹果的头文件
             unsafe {
                 Some(Runtime {
@@ -96,6 +97,44 @@ fn runtime() -> Option<&'static Runtime> {
             }
         })
         .as_ref()
+}
+
+/// 设了 `KEAINIE_BASE_OBJC_EXCEPTIONS` 时，Objective-C 抛异常以前打出名字、原因和调用栈（`objc/objc-exception.h` 的
+/// `objc_setExceptionPreprocessor`）。查崩溃用（ADR 0307：外来的异常穿过底座时 Rust 只说 foreign exception，不说是什么）
+fn trace_exceptions(set: *mut c_void) {
+    if set.is_null() || std::env::var_os("KEAINIE_BASE_OBJC_EXCEPTIONS").is_none() {
+        return;
+    }
+    extern "C" fn before(exception: Id) -> Id {
+        let text = |name: &CStr| -> String {
+            let Some(runtime) = runtime() else { return String::new() };
+            // 安全：exception 是正在抛的 NSException，name、reason 答 NSString，UTF8String 答以 0 结尾的字
+            unsafe {
+                let string = object(runtime, exception, name);
+                if string.is_null() {
+                    return String::new();
+                }
+                let utf8 = send::<extern "C" fn(Id, Id) -> *const c_char>(runtime)(string, sel(runtime, c"UTF8String"));
+                if utf8.is_null() {
+                    String::new()
+                } else {
+                    CStr::from_ptr(utf8).to_string_lossy().into_owned()
+                }
+            }
+        };
+        eprintln!(
+            "Objective-C 异常：{}：{}\n{}",
+            text(c"name"),
+            text(c"reason"),
+            std::backtrace::Backtrace::force_capture()
+        );
+        exception
+    }
+    // 安全：照头文件，参数是 `id (*)(id)`
+    unsafe {
+        let set = std::mem::transmute::<*mut c_void, unsafe extern "C" fn(extern "C" fn(Id) -> Id) -> *mut c_void>(set);
+        set(before);
+    }
 }
 
 /// 发一条消息。`F` 是照方法的参数、返回值写的 `extern "C" fn(Id, Id, …) -> …`
@@ -205,7 +244,19 @@ unsafe fn main_screen_height(runtime: &Runtime) -> f64 {
 /// 安全：同 [`main_screen_height`]
 unsafe fn mac_rect(runtime: &Runtime, left: f64, top: f64, width: f64, height: f64) -> Rect {
     let (x, y) = crate::display::shown_at();
-    Rect { x: x + left, y: main_screen_height(runtime) - (y + top) - height, width, height }
+    bounded(Rect { x: x + left, y: main_screen_height(runtime) - (y + top) - height, width, height })
+}
+
+/// 交给 AppKit 的窗口框最远到哪（点）：比任何屏幕都大得多，加上标题栏也远在 AppKit 要的 int 范围里
+const MOST: f64 = (1u32 << 24) as f64;
+
+/// 窗口框收进 ±[`MOST`]（ADR 0307）：AppKit 要求窗口框整个在 int 的范围里，不然抛 NSInternalInconsistencyException、
+/// 穿过底座整个程序崩（7zFM 给了 CW_USEDEFAULT）。Windows 那边记的位置不动，只是 Mac 的窗口不会摆到那么远
+fn bounded(rect: Rect) -> Rect {
+    let size = |v: f64| if v.is_nan() { 1.0 } else { v.clamp(1.0, MOST) };
+    let (width, height) = (size(rect.width), size(rect.height));
+    let place = |v: f64, size: f64| if v.is_nan() { 0.0 } else { v.clamp(-MOST, MOST - size) };
+    Rect { x: place(rect.x, width), y: place(rect.y, height), width, height }
 }
 
 /// Mac 的屏幕坐标（AppKit 的）里的一点在 Windows 屏幕坐标里是哪一点，[`mac_rect`] 反过来
@@ -1574,7 +1625,23 @@ unsafe fn post_fake_event(runtime: &Runtime, words: &[String]) {
 
 #[cfg(test)]
 mod tests {
-    use super::style_mask;
+    use super::{bounded, style_mask, Rect, MOST};
+
+    /// 7zFM 建窗口时给了 CW_USEDEFAULT，底座原样交过来，Mac 那边算出 x = -2147482360（ADR 0307）：AppKit 要求窗口框整个在
+    /// `(INT_MIN, INT_MIN, INT_MAX - INT_MIN, INT_MAX - INT_MIN)` 里，不然抛 NSInternalInconsistencyException、整个程序崩。
+    /// 交给 AppKit 以前收进 ±MOST，再加上标题栏也远在那个范围里；平常的坐标不动
+    #[test]
+    fn frames_stay_where_appkit_accepts_them() {
+        let wild = bounded(Rect { x: -2147482360.0, y: 2147484689.0, width: 120.0, height: 33.0 });
+        assert!(wild.x >= -MOST && wild.y <= MOST && wild.x + wild.width <= MOST && wild.y + wild.height <= MOST);
+        assert_eq!((wild.width, wild.height), (120.0, 33.0));
+        let huge = bounded(Rect { x: 0.0, y: 0.0, width: 1e12, height: f64::NAN });
+        assert!(huge.width <= MOST && huge.height >= 1.0 && huge.height <= MOST);
+        assert!(MOST * 4.0 < f64::from(i32::MAX));
+        let usual = Rect { x: -1280.0, y: 33.5, width: 800.0, height: 450.0 };
+        let kept = bounded(usual);
+        assert_eq!((kept.x, kept.y, kept.width, kept.height), (usual.x, usual.y, usual.width, usual.height));
+    }
 
     /// 文档「Window Styles」的几种常见组合换成 NSWindowStyleMask（Titled 1、Closable 2、Miniaturizable 4、Resizable 8）
     #[test]

@@ -1054,3 +1054,16 @@ Window/priority_peek	due=1 invalid=1 posted=1 ready=1 first_post=1 second_paint=
 Window/priority_get	due=1 invalid=1 posted=1 ready=1 first_post=1 second_paint=1 last_timer=1 paint_done=1 killed=1 clean=1 error=0
 Window/queue_quit	peek=1 kept=1 get_zero=1 code37=1 empty=1 error=0
 Window/queue_setup	joined=1 complete=1
+Window/default_popup_all	left=0 top=0 width=0 height=0
+Window/default_popup_x	left=0 top=0 width=120 height=33
+Window/default_popup_width	left=10 top=20 width=0 height=0
+Window/default_popup_caption	left=0 top=0 width=200 height=100
+Window/default_child_all	left=0 top=0 width=0 height=0
+Window/default_child_x	left=0 top=0 width=50 height=60
+Window/default_overlapped_all	size4=0,-84 diag=1 grid=0
+Window/default_overlapped_second	size4=0,-84 diag=1 grid=0
+Window/default_overlapped_step	dx=26 dy=26
+Window/default_overlapped_x	width=300 height=200 diag=1 grid=0
+Window/default_overlapped_width	left=60 top=70 diag=1 grid=0
+Window/default_overlapped_height	left=60 top=70 width=300 height=39
+Window/default_overlapped_plain	size4=0,-84 diag=1 grid=0
