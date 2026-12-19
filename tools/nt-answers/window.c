@@ -383,6 +383,7 @@ static void where(const char *name)
 #include "w_default.h"
 #include "w_menu.h"
 #include "w_layout.h"
+#include "w_scroll.h"
 
 static DWORD WINAPI watchdog(void *p)
 {
@@ -529,6 +530,7 @@ int main(void)
     probe_default();
     probe_menu();
     probe_layout();
+    probe_scroll();
     printf("END\tok\n");
     return 0;
 }
