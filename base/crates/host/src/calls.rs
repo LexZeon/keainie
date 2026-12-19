@@ -127,6 +127,7 @@ mod layout;
 mod menu;
 mod procinfo;
 mod scroll;
+mod track;
 
 /// NtQueryObject 的第 1 类（文档「NtQueryObject」的 ObjectNameInformation）
 const OBJECT_NAME_INFORMATION: u32 = 1;
@@ -289,6 +290,8 @@ pub struct Calls<H: Host, P> {
     double_click: std::sync::atomic::AtomicU32,
     /// 上一下按下，算双击用（[`base_nt::input::Clicks`]）
     clicks: std::sync::Mutex<base_nt::input::Clicks>,
+    /// 开着的菜单、弹出来的菜单窗口、菜单栏上亮着的项（[`track::Shown`]）
+    menus: std::sync::Mutex<track::Shown>,
     /// D3DKMT 开着的显卡（ADR 0296）：D3DKMTOpenAdapterFromLuid、FromGdiDisplayName 发句柄，D3DKMTCloseAdapter 收
     kmt_adapters: std::sync::Mutex<base_nt::display::Adapters>,
     /// SetProcessDpiAwarenessContext 设的（ADR 0291，Wine 的上下文数，[`base_nt::monitor::valid_dpi_context`]）：0 是还没设，
@@ -524,6 +527,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             empty_scheme: std::sync::OnceLock::new(),
             double_click: std::sync::atomic::AtomicU32::new(500),
             clicks: std::sync::Mutex::default(),
+            menus: std::sync::Mutex::default(),
             kmt_adapters: std::sync::Mutex::new(base_nt::display::Adapters::default()),
             dpi_context: std::sync::atomic::AtomicU32::new(0),
             subcodes_told: std::sync::Mutex::new(std::collections::BTreeSet::new()),
@@ -720,6 +724,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             "NtUserDeleteMenu" => Self::delete_menu,
             "NtUserSetMenu" => Self::set_menu,
             "NtUserGetMenuBarInfo" => Self::get_menu_bar_info,
+            "NtUserEndMenu" => Self::end_menu,
             "NtUserDrawMenuBar" => Self::draw_menu_bar_call,
             "NtUserGetMenuItemRect" => Self::get_menu_item_rect,
             "NtUserCreateAcceleratorTable" => Self::create_accelerator_table,
@@ -3839,6 +3844,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 Status(self.def_window_proc(a.get(0), a.get(1) as u32, a.get(2), a.get(3), a.get(6) as u32 != 0) as u32)
             }
             crate::wine::MESSAGE_CALL_GET_DISPATCH_PARAMS => self.dispatch_params(a),
+            crate::wine::MESSAGE_CALL_POPUP_MENU => {
+                Status(self.popup_menu_proc(a.get(0), a.get(1) as u32, a.get(2), a.get(3), a.get(6) as u32 != 0) as u32)
+            }
             crate::wine::MESSAGE_CALL_CALL_WINDOW_PROC => self.call_window_proc(a),
             crate::wine::MESSAGE_CALL_SEND_MESSAGE => self.send_message(a),
             // 文档「SendMessageTimeoutW」（ADR 0286）：这条线程的窗口照 SendMessage 直接调窗口过程，等不等都一样；
@@ -4022,8 +4030,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 0
             }
             enable::WM_CTLCOLORMSGBOX..=enable::WM_CTLCOLORSTATIC => self.default_control_color(message, wparam),
+            // 文档「WM_CANCELMODE」：还关开着的菜单（`menubar_*` 每题最后投一条）
             enable::WM_CANCELMODE => {
                 self.default_cancel_mode(full);
+                self.end_menu_here();
                 0
             }
             WM_PAINT => {
@@ -4156,9 +4166,37 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 }
                 self.default_cursor(hwnd, lparam as u16 as i16)
             }
-            // 文档「WM_SYSCOMMAND」：SC_CLOSE 发 WM_CLOSE（真 Windows 的 `Window/close_syscommand`，答 0）；别的命令还没做
+            // 文档「WM_SYSCOMMAND」：SC_CLOSE 发 WM_CLOSE（真 Windows 的 `Window/close_syscommand`，答 0）；
+            // SC_MOUSEMENU、SC_KEYMENU 进菜单循环（[`Calls::track_menu_bar`]）；别的命令还没做
             WM_SYSCOMMAND if wparam as u32 & 0xFFF0 == SC_CLOSE => {
                 let _ = self.send(full, WM_CLOSE, 0, 0);
+                0
+            }
+            WM_SYSCOMMAND if wparam as u32 & 0xFFF0 == SC_MOUSEMENU => {
+                let (x, y) = (i32::from(lparam as u16 as i16), i32::from((lparam >> 16) as u16 as i16));
+                self.track_menu_bar(full, track::Start::Mouse(x, y));
+                0
+            }
+            WM_SYSCOMMAND if wparam as u32 & 0xFFF0 == SC_KEYMENU => {
+                let c = lparam as u16;
+                let c = if (u16::from(b'A')..=u16::from(b'Z')).contains(&c) { c + 32 } else { c };
+                self.track_menu_bar(full, track::Start::Key(c));
+                0
+            }
+            // 文档「WM_NCLBUTTONDOWN」：点在菜单栏上发 WM_SYSCOMMAND(SC_MOUSEMENU + HTMENU, 屏幕坐标)
+            // （真 Windows 的 `Window/menubar_click_*`：`ncdown:5 sys:f090:0`）
+            0x00A1 if wparam == 5 => {
+                let _ = self.send(full, WM_SYSCOMMAND, u64::from(SC_MOUSEMENU) | 5, lparam);
+                0
+            }
+            // 文档「WM_SYSKEYUP」「WM_SYSCHAR」：单按一下 Alt（松开 Alt 时还是系统键，[`base_nt::input`] 的 alt_alone）、F10 进菜单栏，
+            // Alt+字带那个字（`menubar_alt_tap`：`sys:f100:0`；`menubar_alt_f_enter`：`sys:f100:102`）
+            base_nt::keyboard::WM_SYSKEYUP if wparam == 0x12 || wparam == 0x79 => {
+                let _ = self.send(full, WM_SYSCOMMAND, u64::from(SC_KEYMENU), 0);
+                0
+            }
+            base_nt::keyboard::WM_SYSCHAR if wparam != 0x0D => {
+                let _ = self.send(full, WM_SYSCOMMAND, u64::from(SC_KEYMENU), wparam & 0xFFFF);
                 0
             }
             // 文档「WM_CLOSE」：DefWindowProc 销毁窗口（真 Windows 的 `Window/close_message`：接着的次序和 DestroyWindow 一样）。

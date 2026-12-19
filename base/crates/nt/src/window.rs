@@ -142,6 +142,9 @@ pub const WM_NCACTIVATE: u32 = 0x0086;
 pub const WM_SYSCOMMAND: u32 = 0x0112;
 /// 文档「WM_SYSCOMMAND」：关窗口
 pub const SC_CLOSE: u32 = 0xF060;
+/// 文档「WM_SYSCOMMAND」：点菜单栏、按 Alt 进菜单
+pub const SC_MOUSEMENU: u32 = 0xF090;
+pub const SC_KEYMENU: u32 = 0xF100;
 pub const WM_IME_SETCONTEXT: u32 = 0x0281;
 pub const WM_IME_NOTIFY: u32 = 0x0282;
 

@@ -312,6 +312,8 @@ pub fn pack_create_struct(cs: &base_nt::window::CreateStruct, title: Option<&[u1
 /// `NtUserMessageCall` 的第 6 个参数：DefWindowProc（`include/ntuser.h` 的 `NtUserDefWindowProc`）。
 /// 7 个参数：窗口、消息号、wParam、lParam、结果放哪、种类、是不是 A 版的；答 LRESULT
 pub const MESSAGE_CALL_DEF_WINDOW_PROC: u32 = 0x029e;
+/// 弹出菜单窗口的窗口过程（`#32768` 类，借来的 user32 的 `PopupMenuWndProcW` 转过来；Wine 的 ntuser.h 叫 NtUserPopupMenuWndProc）
+pub const MESSAGE_CALL_POPUP_MENU: u32 = 0x029c;
 /// `NtUserMessageCall` 的第 6 个参数：取派发参数（`include/ntuser.h` 的 `NtUserGetDispatchParams`，Wine 自己加的种类）。
 /// DispatchMessageW、A 先用它拿窗口过程和参数（[`dispatch_params`]，放进第 5 个参数指着的地方），拿到了在程序里自己调；
 /// 第 7 个参数是消息是不是 A 版的。答 TRUE、FALSE（底座上看到的：键盘、鼠标消息派发前各问一次）

@@ -43,7 +43,7 @@
 | 编号 | 成品 | 靠第一性 | 怎么算做成（验收；门槛是现在的估计） | 线索（现在看到的，不是规定） |
 |---|---|---|---|---|
 | **M1**（v5-3 做完） | **命令行工具在底座上能用、够快**：7-Zip 命令行、Python | 1（任意软件，先拿最近的）、3（文件这一层 10 倍的开销凭什么） | ① `7z x` 解 5344 个文件 **1.5 秒以内**（v5-1 做到 1.1，原生 0.52，默认运行时 4.81），压缩不慢于默认运行时（v5-2 量：底座 0.62、默认运行时 2.06），解出来逐字节一样、中文名对；② Python 脚本不慢于默认运行时；在 Mac 终端里（控制台）中文读写都对，启动没有报错的提示（管道里的中文跟着代码页走，和同语言的真 Windows 一样，v5-2 改）；③ 这两个程序在 `missing.py` 里没做的调用清零 | 探路：读写文件这一层重写（见下）；定型：系统小件一批（区域设置、进程线程信息、令牌权限、DeviceIoControlFile） |
-| M2 | **7-Zip 图形界面**：打开压缩包、浏览、解到文件夹、新建压缩包 | 1、2 | 在副屏上用合成输入走一遍这四步，结果对；菜单栏画出来能点；界面中文对 | 摆窗口和滚动条一批、画菜单和菜单消息、快捷键、对话框和列表控件缺的 |
+| **M2**（v5-9 做完） | **7-Zip 图形界面**：打开压缩包、浏览、解到文件夹、新建压缩包 | 1、2 | 在副屏上用合成输入走一遍这四步，结果对；菜单栏画出来能点；界面中文对 | 摆窗口和滚动条一批、画菜单和菜单消息、快捷键、对话框和列表控件缺的 |
 | M3 | **SumatraPDF**：打开中文 PDF、翻页、搜字 | 1、2 | 三步走通，页面截图和默认运行时的比对得上 | GDI 一批（先查退出码 5） |
 | M4 | **DOOM Retro 完整可玩**，比默认运行时省 | 1、3 | 声音、键盘鼠标、存读档、全屏都行；每帧 CPU 比现在降 15% 以上，和默认运行时并排不输 | 探路：交帧不过 Mac 主线程（现在占每帧 CPU 约 20%）；声音 |
 | M5 | Notepad++、Everything | 1 | 打开、编辑、保存中文文件；搜文件 | 到时跑 `missing.py` 排 |
@@ -68,6 +68,19 @@
   顺着查出一个真的：传 **Mac 路径**时 7-Zip 把 `/` 换成 `\`，当成当前盘上的路径找不到（Python 经 Wine 认得 `/` 开头的路径，没事）。
   改了：`keainie run` 启动前把参数里的 Mac 路径换成环境里的 Windows 路径，所在文件夹没有盘符就配一个，主目录本身、Keainie 的数据目录不配
   （和 `open --with` 一样，ADR 0107）。下一次主线大约 4 轮以后。
+- **M2 做完了（v5-9，2026-12-19）**：验收脚本 `tools/milestones/M2.sh` 退出 0，四步在副屏上用合成输入走通：带包打开 7zFM、双击进中文名的文件夹；
+  工具栏 Extract、对话框 OK，解出来的 5344 个文件和原生 7zz 解的一样（9.2 秒，含起动和脚本里固定等的 6.5 秒）；选中文件夹、Add、
+  7zG 的对话框 OK，压出来的包原生 7zz 校验过、再解出来一样（15.5 秒，同样含固定等待）；菜单栏画出来，点 Help 弹出菜单、点 About 7-Zip
+  弹出关于对话框。菜单栏题 13 道里消息次序 8 道和真 Windows 一字不差，只有每项宽差一两个像素（Mac 上没有 Segoe UI）。
+  验收命令（跑过，退出 0）：
+  `S=/private/tmp/claude-501/s/818295191470/scratchpad; tools/milestones/M2.sh $S/base-target/x86_64-apple-darwin/release/keainie-base $S/rt-0013/lib/wine/x86_64-windows/ntdll.dll $S/b7z $S/m2/shots`
+  （7-Zip 文件夹要有 `app/7zFM.exe`、`app/7zG.exe`、`mac/7zz`、`w/out.7z`；点的位置写在脚本开头，换版本要重量）。
+- **M2 复盘**（三行）：① 对照目标没歪：5 轮（v5-5～v5-9）交出第一个能用的图形程序，靠的是摆窗口、滚动条、双击、文字度量、菜单栏、
+  菜单循环这些通用的窗口层，每一样都先问真 Windows（这 5 轮新出 150 道，两台一样），不认软件名；目标清单 7-Zip 那一格还是 3 档：
+  到 4 档要输入法打中文（地址栏），到 5 档要不经 Rosetta（M8）。② 慢在哪、缺在哪：图形界面的速度还没和默认运行时并排量（要给默认运行时也接上合成输入）；
+  快捷键（`TranslateAccelerator`）、插入符、列表选中行、右键菜单（`TrackPopupMenuEx`）、子菜单里再开子菜单还没做，日常用会碰到；
+  界面字宽靠 Mac 的替代字体，差一两个像素。③ 下一步：主线一轮（上一次是 v5-4，已经 5 轮）；然后定 M3：拿 `missing.py`
+  比 SumatraPDF（目标清单 1 档）和 Notepad++（目标清单 0 档、默认运行时 2 档）谁离能用近，先做近的。
 - **M2：7-Zip 图形界面**（v5-5 开始）。凭什么先它：接着 M1 的同一个软件，用户拿到第一个完整的图形程序；7zFM 在底座上已经能开着不退，
   缺口最清楚；SumatraPDF 卡在 GDI 的退出码 5，排后。
   - **v5-5 做了摆窗口一批**（MoveWindow、DeferWindowPos 三件、SetParent，问真 Windows 28 道，26 道对）：7zFM 带包打开时工具栏、地址栏、
@@ -105,11 +118,19 @@
     取消息时换成 WM_NC* 的（`base_nt::input::non_client`，wParam 是命中、lParam 是屏幕坐标）；非客户区不管类带不带 `CS_DBLCLKS`
     都有双击（以前没对的 `dblclk_caption_twice` 对了）。底座答菜单栏题：位置、点中、画字对；每项宽差一两个像素（Mac 上没有 Segoe UI，
     换成 Helvetica Neue，19、21、25 对 32、34、39 的留白一样）；8 个点击场景都只走到 `ncdown:5`，菜单循环还没做。
-  - **还差（M2 验收只差 ①）**：① 点菜单栏弹出菜单（菜单循环）。真 Windows 的次序在标准答案 `Window/menubar_click_*`：
-    WM_NCLBUTTONDOWN(HTMENU) → WM_SYSCOMMAND SC_MOUSEMENU(0xF090) → WM_ENTERMENULOOP → WM_INITMENU → WM_MENUSELECT →
-    WM_INITMENUPOPUP → 弹出菜单窗口 → WM_ENTERIDLE … → WM_UNINITMENUPOPUP → WM_MENUSELECT(0xFFFF) → WM_EXITMENULOOP → WM_COMMAND；
-    Alt 是 SC_KEYMENU(0xF100)。还要 `NtUserTrackPopupMenuEx`、`NtUserEndMenu`。② 快捷键 `NtUserTranslateAccelerator`；
-    ③ 插入符 `CreateCaret`、`SetCaretPos`、`ShowCaret`、`GetCaretPos`；④ 列表选中的那行字是白的、底没画蓝。②③④ 不挡验收，挡日常用。
+  - **v5-9 做了菜单循环，M2 验收过了**。真 Windows 的次序（`Window/menubar_click_*`、`menubar_alt_*`、`menubar_move_across`）：
+    WM_NCLBUTTONDOWN(HTMENU) → DefWindowProc 发 WM_SYSCOMMAND SC_MOUSEMENU → WM_ENTERMENULOOP(0) → WM_INITMENU(菜单栏) →
+    WM_MENUSELECT（鼠标选的带 0x8000）→ WM_INITMENUPOPUP(子菜单, 第几项) → 队列空了 WM_ENTERIDLE → … → WM_UNINITMENUPOPUP →
+    WM_MENUSELECT(0xFFFF0000, 0) → WM_EXITMENULOOP(0) → 投 WM_COMMAND。Esc 关了弹出的再选回菜单栏那项（不带 0x8000）；鼠标挪到
+    别的项上先关、选回原来那项、再选新的、再弹；点开着的那项再点是关；点变灰的不算；单按 Alt（松开时还是 WM_SYSKEYUP）是
+    SC_KEYMENU 0，只亮头一项不弹；Alt+F 是 SC_KEYMENU 'f'，弹出来、选中头一项。底座：`calls/track.rs` 在 DefWindowProc 里转自己的循环
+    （从这条线程的队列什么都取，鼠标、键盘归菜单，别的照常交给窗口过程，WM_CANCELMODE、`NtUserEndMenu` 叫它关）；弹出菜单是
+    `#32768` 类的窗口，底座自己登记、摆在那项下面、画（借来的 user32 的窗口过程转回 `NtUserMessageCall` 的 0x29c）；
+    `GetMenuItemRect` 认弹出来的菜单（给 NULL 窗口也行）；菜单栏上选中的那项亮起来。纯算的放在 `base_nt::menu`
+    （`select_wparam`、`mnemonic`、`next_item`、`popup_items`）。弹出菜单每项多高、多宽真 Windows 没答过，照经典样式排。
+  - **还差（不挡验收，挡日常用）**：① 快捷键 `NtUserTranslateAccelerator`；② 插入符 `CreateCaret`、`SetCaretPos`、`ShowCaret`、
+    `GetCaretPos`；③ 列表选中的那行字是白的、底没画蓝；④ 右键菜单 `NtUserTrackPopupMenuEx`、子菜单里再开子菜单（7zFM 的 CRC）；
+    ⑤ 界面字宽（Selawik，见下）。
   - 候选：Microsoft 开源的 Selawik 字体（SIL OFL）和 Segoe UI 度量兼容，打包它能让界面字宽和真 Windows 一样；要写 ADR，以后定。
   - 量性能要带 `KEAINIE_BASE_SHOW_ON=1`（开在副屏上、有垂直同步，三遍差不到 0.3%）；不带时帧率不封顶，同一版三遍能差 30%。
     比两版要背靠背交替量，两次量不能同时跑（`game-cost.sh` 的临时文件夹会互相删）。
@@ -172,6 +193,7 @@
 | Python 脚本（循环、JSON、sha256、读写文件），从敲命令到退出 | | 0.91～0.95 秒（程序自己量 0.52～0.56） | **0.72～0.80 秒**（程序自己量 0.53～0.61） | 快 1.2 倍，快在起动；纯算两边都经 Rosetta，差不多（v5-3 量，以前记的是程序自己量的） |
 | 最小程序启动到退出 | | 热 65 毫秒、冷 1021 毫秒（k6，mach9-compare.md） | 72 毫秒（`7z i`，不分冷热） | 底座没有 wineserver |
 | DOOM Retro 每帧指令（60 帧时） | | | 18.35 百万条 | |
+| 7-Zip 图形界面（7zFM）走 M2 的四步 | | 还没并排量 | 能用（v5-9），解到文件夹 9.3 秒、新建压缩包 14.6 秒，都含起动和脚本里固定等的六七秒 | 要给默认运行时也接上合成输入才比得了 |
 | 进程数、内存（轻不轻） | | | | |
 
 - 默认运行时就是 CrossOver 26 的源码加我们的补丁，同机同数据比它，就是和 CrossOver 那条路比。
@@ -212,6 +234,7 @@ Codex 交过的成品在桌面的沟通桥里（不进仓库），只当线索�
 ### 轮次账（每轮一行；类型：探路、定型、主线、插队）
 | 轮 | 日期 | 里程碑 | 类型 | 做了什么 | 结果、离验收还差什么 |
 |---|---|---|---|---|---|
+| v5-9 | 2026-12-19 | M2 | 定型 | 菜单循环：DefWindowProc 的 WM_NCLBUTTONDOWN(HTMENU) 发 SC_MOUSEMENU、WM_SYSKEYUP(Alt、F10) 和 WM_SYSCHAR 发 SC_KEYMENU，WM_SYSCOMMAND 进 `calls/track.rs` 的循环；弹出菜单是底座自己登记、画的 `#32768` 窗口（`NtUserMessageCall` 0x29c）；`GetMenuItemRect` 认弹出的菜单；`NtUserEndMenu`；WM_CANCELMODE 关菜单；菜单栏选中项亮起来 | **M2 验收过了**（三遍都退出 0）：7zFM 点 Help 弹出菜单、点 About 7-Zip 弹出关于对话框；菜单栏题 8 个点击场景和真 Windows 一字不差；窗口题 1095 / 1244 → 1103 / 1244，新错 0，别的不变；每帧指令 18.28 → 18.30 百万条（+0.1%）。下一轮主线，然后定 M3 |
 | v5-8 | 2026-12-19 | M2 | 定型 | 菜单栏画出来、点得中：Mac 上露出的从客户区换成窗口去掉边框、标题栏那块（菜单栏、客户区），客户区视图只占客户区；DefWindowProc 的 WM_NCPAINT 画菜单栏、`NtUserDrawMenuBar`；WM_NCHITTEST 认 HTMENU、HTCAPTION；非客户区的鼠标换成 WM_NC* 的；非客户区都有双击；`GetMenuBarInfo`、`GetMenuItemRect`；问真 Windows 13 道。定了在窗口里画、不放进 Mac 的菜单栏（真 Windows 答菜单栏在窗口里，程序会问位置、会自己画） | 7zFM 的菜单栏画出来了；M2 验收前三步过、第四步画出来过、点开没过（菜单循环没做）；窗口题 1090 / 1231 → 1095 / 1244，新错 0，别的不变；每帧指令 18.30 → 18.28 百万条（-0.1%） |
 | v5-7 | 2026-12-19 | M2 | 定型 | 文字度量一批：`GetGlyphIndicesW`、`GetCharABCWidthsW`/`I`、`GetCharWidthW`/`I`/`Float`、`GetTextCharsetInfo`、`GetFontData`、`GetOutlineTextMetricsW`；查出地址栏黑块是按字形号问宽时第二个数是「几个」；问真 Windows 56 道；验收脚本 `tools/milestones/M2.sh`，合成输入给子进程（`KEAINIE_BASE_FAKE_INPUT_CHILD`）、截最后建的窗口；出菜单栏题 | 7zFM 地址栏、输入框有字；M2 验收前三步过（解 5344 个文件和原生一样、新建的包原生 7zz 校验过），只差菜单栏；窗口题 1050 / 1175 → 1090 / 1231，新错 0，别的不变；每帧指令 18.27 → 18.33 百万条（+0.3%，在误差里，改动不在游戏的路上） |
 | v5-6 | 2026-12-19 | M2 | 定型 | 滚动条和双击：`SetScrollInfo`、`ShowScrollBar`、`GetScrollInfo`（用得着自己显示、用不着自己藏，DefWindowProc 画滚动条、认点在滚动条上）；看得见的子窗口变了父窗口重画、当场擦背景，父窗口先画；双击照文档（同窗口、同键、双击时间内、挪开不到 SM_CXDOUBLECLK 的一半、类带 `CS_DBLCLKS`，第三下是普通的）；问真 Windows 滚动条 32 道、双击 21 道；窗口题看门狗 20 秒放到 45 秒 | 7zFM 双击进得去文件夹、列表有滚动条；窗口题 999 / 1122 → 1050 / 1175，别的不变、新错 0（整卷两道 `eof_section_*` 盘快满时错、腾出空间重跑照旧对）；同样条件背靠背量每帧指令 18.29 → 18.32 百万条，在误差里。M2 还差菜单栏、地址栏的路径、快捷键、插入符、列表选中行、验收脚本 |

@@ -74,6 +74,83 @@ pub fn bar_items(bar: (i32, i32, i32), widths: &[i32], pad: i32) -> Vec<(i32, i3
         .collect()
 }
 
+/// 文档「WM_MENUSELECT」的标志
+pub const MF_HILITE: u32 = 0x80;
+pub const MF_MOUSESELECT: u32 = 0x8000;
+
+/// 菜单选中一项时 WM_MENUSELECT 的 wParam（文档「WM_MENUSELECT」）：低 16 位是命令的 ID，开子菜单的那项是它在第几个；
+/// 高 16 位是标志：MF_HILITE，开子菜单的加 MF_POPUP，项本身变灰、禁用、勾上的那几位照抄，鼠标选的加 MF_MOUSESELECT
+/// （真 Windows 的 `Window/menubar_click_*`：点 File 是 `0:8090`，鼠标挪到变灰的 Exit 是 `66:8081`，Alt+F 回车的 Open 是 `65:0080`）
+pub fn select_wparam(item: &Item, index: usize, mouse: bool) -> u64 {
+    let mut flags = MF_HILITE | item.state & (MF_GRAYED | MF_DISABLED | MF_CHECKED);
+    let low = if item.sub != 0 {
+        flags |= MF_POPUP;
+        index as u32
+    } else {
+        item.id
+    };
+    if mouse {
+        flags |= MF_MOUSESELECT;
+    }
+    u64::from(low & 0xFFFF) | u64::from(flags) << 16
+}
+
+/// 菜单项的助记键（文档「Menus」的 Menu Access Keys）：`&` 后面那个字，按小写比（Alt+F、Alt+f 一样）；没有答 None
+pub fn mnemonic(item: &Item) -> Option<u16> {
+    let text = item.text.as_deref()?;
+    let (shown, underline, _) = shown_text(text);
+    let c = *shown.get(underline?)?;
+    Some(if (u16::from(b'A')..=u16::from(b'Z')).contains(&c) { c + 32 } else { c })
+}
+
+/// 第几项的助记键是 `key`（已经是小写）
+pub fn item_with_key(items: &[Item], key: u16) -> Option<usize> {
+    items.iter().position(|item| mnemonic(item) == Some(key))
+}
+
+/// 用键盘挪选中（文档「Menus」的 Keyboard Access to Menus：上下键在弹出菜单里挪、左右键在菜单栏上挪，到头绕回来）：
+/// 从 `from` 起往 `step`（1 或 -1）走到下一个不是分隔线的；没选中的往下走是第一个、往上走是最后一个。一项都选不了答 None
+pub fn next_item(items: &[Item], from: Option<usize>, step: i32) -> Option<usize> {
+    let n = items.len() as i32;
+    if n == 0 {
+        return None;
+    }
+    let mut at = match from {
+        Some(i) => i as i32,
+        None if step > 0 => -1,
+        None => n,
+    };
+    for _ in 0..n {
+        at = (at + step).rem_euclid(n);
+        if items[at as usize].kind & MFT_SEPARATOR == 0 {
+            return Some(at as usize);
+        }
+    }
+    None
+}
+
+/// 弹出菜单里一项一项往下排（窗口坐标，`(左, 上, 右, 下)`）：上下左右各留 `edge`，分隔线高 `separator`、别的项高 `height`，
+/// 都和窗口一样宽（`width` 是整个窗口）。答每项的矩形和整个窗口多高
+pub fn popup_items(
+    items: &[Item],
+    width: i32,
+    height: i32,
+    separator: i32,
+    edge: i32,
+) -> (Vec<(i32, i32, i32, i32)>, i32) {
+    let mut y = edge;
+    let rects = items
+        .iter()
+        .map(|item| {
+            let h = if item.kind & MFT_SEPARATOR != 0 { separator } else { height };
+            let rect = (edge, y, width - edge, y + h);
+            y += h;
+            rect
+        })
+        .collect();
+    (rects, y + edge)
+}
+
 /// 那一点（`x`）落在第几项上
 pub fn item_at(items: &[(i32, i32, i32, i32)], x: i32, y: i32) -> Option<usize> {
     items.iter().position(|&(l, t, r, b)| x >= l && x < r && y >= t && y < b)
@@ -432,6 +509,58 @@ mod tests {
         assert_eq!(item_at(&items, 40, 31), Some(1));
         assert_eq!(item_at(&items, 113, 40), None, "最后一项右边空着");
         assert_eq!(item_at(&items, 10, 50), None, "菜单栏下面那一行");
+    }
+
+    fn item(text: &str, id: u32, state: u32, sub: u64) -> Item {
+        Item { id, state, sub, text: Some(text.encode_utf16().collect()), ..Item::default() }
+    }
+
+    fn line() -> Item {
+        Item { kind: MFT_SEPARATOR, ..Item::default() }
+    }
+
+    /// 真 Windows 的 `Window/menubar_click_*`：鼠标点 File `0:8090`、挪到 Open `65:8080`、挪到变灰的 Exit `66:8081`、
+    /// Help 直接是命令 `12d:8080`；键盘选的不带 0x8000（`0:0090`、`65:0080`）
+    #[test]
+    fn menu_select_names_the_item_and_how_it_was_chosen() {
+        let file = item("&File", u32::MAX, 0, 0x1234);
+        assert_eq!(select_wparam(&file, 0, true), 0x8090 << 16);
+        assert_eq!(select_wparam(&file, 0, false), 0x0090 << 16);
+        assert_eq!(select_wparam(&item("&Edit", u32::MAX, 0, 0x99), 1, true), 0x8090 << 16 | 1);
+        assert_eq!(select_wparam(&item("&Open", 101, 0, 0), 0, true), 0x8080 << 16 | 0x65);
+        assert_eq!(select_wparam(&item("E&xit", 102, MF_GRAYED, 0), 2, true), 0x8081 << 16 | 0x66);
+        assert_eq!(select_wparam(&item("&Open", 101, 0, 0), 0, false), 0x0080 << 16 | 0x65);
+        assert_eq!(select_wparam(&item("&Paste", 202, MF_CHECKED, 0), 1, false), 0x0088 << 16 | 0xca);
+    }
+
+    #[test]
+    fn keys_pick_items_by_their_underlined_letter() {
+        let items =
+            [item("&File", 1, 0, 9), item("&Edit", 2, 0, 9), item("Fa&vorites", 3, 0, 9), item("Help", 4, 0, 0)];
+        assert_eq!(mnemonic(&items[0]), Some(u16::from(b'f')));
+        assert_eq!(item_with_key(&items, u16::from(b'v')), Some(2));
+        assert_eq!(item_with_key(&items, u16::from(b'h')), None, "Help 没有 &");
+        assert_eq!(mnemonic(&item("A&&B", 1, 0, 0)), None, "&& 是一个 &");
+    }
+
+    #[test]
+    fn arrows_skip_separators_and_wrap_around() {
+        let items = [item("Open", 101, 0, 0), line(), item("Exit", 102, MF_GRAYED, 0)];
+        assert_eq!(next_item(&items, None, 1), Some(0));
+        assert_eq!(next_item(&items, Some(0), 1), Some(2), "跳过分隔线，变灰的也能选");
+        assert_eq!(next_item(&items, Some(2), 1), Some(0), "绕回来");
+        assert_eq!(next_item(&items, None, -1), Some(2));
+        assert_eq!(next_item(&items, Some(0), -1), Some(2));
+        assert_eq!(next_item(&[line()], None, 1), None);
+        assert_eq!(next_item(&[], None, 1), None);
+    }
+
+    #[test]
+    fn popup_items_stack_from_the_top() {
+        let items = [item("Open", 101, 0, 0), line(), item("Exit", 102, 0, 0)];
+        let (rects, height) = popup_items(&items, 100, 20, 9, 3);
+        assert_eq!(rects, vec![(3, 3, 97, 23), (3, 23, 97, 32), (3, 32, 97, 52)]);
+        assert_eq!(height, 55);
     }
 
     /// `Window/menu_*`（ADR 0310，两台、各两遍一样）

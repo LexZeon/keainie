@@ -306,7 +306,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// 画窗口的菜单栏（DefWindowProc 的 WM_NCPAINT、SetMenu、DrawMenuBar）：菜单栏和下面空着的那一行涂 COLOR_MENUBAR，
     /// 每项的字从左边留白处起、上下居中，用 COLOR_MENUTEXT（变灰的用 COLOR_GRAYTEXT），`&` 的那个字下面不画线
-    /// （文档「Keyboard Accelerators」：按 Alt 以前不显示，SPI_GETKEYBOARDCUES 默认关）
+    /// （文档「Keyboard Accelerators」：按 Alt 以前不显示，SPI_GETKEYBOARDCUES 默认关）。菜单开着时选中的那项底是 COLOR_MENUHILIGHT、
+    /// 字是 COLOR_HIGHLIGHTTEXT（平的菜单，文档「GetSysColor」的 COLOR_MENUHILIGHT）
     pub(super) fn draw_menu_bar(&self, hwnd: u32) {
         /// 文档「GetSysColor」
         const COLOR_MENUTEXT: i32 = 7;
@@ -324,17 +325,26 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             right: r.right - window.left,
             bottom: r.bottom - window.top,
         };
+        const COLOR_HIGHLIGHTTEXT: i32 = 14;
+        const COLOR_MENUHILIGHT: i32 = 29;
         let back = Rect { bottom: bar.bar.bottom + 1, ..bar.bar };
-        let pieces = [(to_window(&back), base_nt::metrics::system_color(COLOR_MENUBAR))];
+        let lit = self.bar_hilite(hwnd);
+        let mut pieces = vec![(to_window(&back), base_nt::metrics::system_color(COLOR_MENUBAR))];
+        if let Some(r) = lit.and_then(|i| bar.items.get(i)) {
+            pieces.push((to_window(r), base_nt::metrics::system_color(COLOR_MENUHILIGHT)));
+        }
         let texts: Vec<_> = items
             .iter()
             .zip(&bar.items)
-            .map(|(item, r)| {
+            .enumerate()
+            .map(|(i, (item, r))| {
                 let (text, _, _) = menu::shown_text(item.text.as_deref().unwrap_or_default());
                 let r = to_window(r);
                 let width: i32 = chosen.layout(&text, false).iter().map(|l| l.2).sum();
                 let color = if item.state & (menu::MF_GRAYED | menu::MF_DISABLED) != 0 {
                     COLOR_GRAYTEXT
+                } else if lit == Some(i) {
+                    COLOR_HIGHLIGHTTEXT
                 } else {
                     COLOR_MENUTEXT
                 };
@@ -384,10 +394,14 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     /// `NtUserGetMenuItemRect(窗口, 菜单, 第几项, 矩形)`（文档「GetMenuItemRect」）：窗口菜单栏上的那一项（屏幕坐标）；
-    /// 弹出菜单的还没做，答 0
+    /// 弹出来的菜单（窗口给什么都行，`menubar_click_item` 给 NULL）是它现在摆着的那一项；没弹出来的答 0
     pub(super) fn get_menu_item_rect(&self, a: &Arguments) -> Status {
-        let Some(bar) = self.menu_bar(a.get(0)).filter(|bar| bar.menu == a.get(1)) else { return Status(0) };
-        let Some(r) = bar.items.get(a.get(2) as u32 as usize) else { return Status(0) };
+        let item = a.get(2) as u32 as usize;
+        let found = match self.menu_bar(a.get(0)).filter(|bar| bar.menu == a.get(1)) {
+            Some(bar) => bar.items.get(item).copied(),
+            None => self.popup_item_rect(a.get(1), item),
+        };
+        let Some(r) = found else { return Status(0) };
         let mut b = [0u8; 16];
         for (i, v) in [r.left, r.top, r.right, r.bottom].iter().enumerate() {
             b[i * 4..i * 4 + 4].copy_from_slice(&v.to_le_bytes());
