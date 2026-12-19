@@ -358,6 +358,8 @@ pub const CALL_HWND_PARAM_GET_WINDOW_RELATIVE: u32 = 16;
 /// MapWindowPoints（参数指着 `{ HWND 到哪; POINT *点; UINT 几个; UINT DPI }`，ADR 0286）
 /// IsChild（窗口是父窗口，参数是子窗口，ADR 0286）
 pub const CALL_HWND_PARAM_IS_CHILD: u32 = 19;
+/// GetScrollInfo（参数指着 `{ int 哪条; SCROLLINFO * }`，里程碑 M2）
+pub const CALL_HWND_PARAM_GET_SCROLL_INFO: u32 = 7;
 pub const CALL_HWND_PARAM_MAP_WINDOW_POINTS: u32 = 20;
 /// 对话框的信息（NtUserCallHwndParam_SetDialogInfo，ADR 0286）
 pub const CALL_HWND_PARAM_SET_DIALOG_INFO: u32 = 24;

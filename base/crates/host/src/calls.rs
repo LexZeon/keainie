@@ -126,6 +126,7 @@ mod find;
 mod layout;
 mod menu;
 mod procinfo;
+mod scroll;
 
 /// NtQueryObject 的第 1 类（文档「NtQueryObject」的 ObjectNameInformation）
 const OBJECT_NAME_INFORMATION: u32 = 1;
@@ -286,6 +287,8 @@ pub struct Calls<H: Host, P> {
     empty_scheme: std::sync::OnceLock<u64>,
     /// GetDoubleClickTime 答的（SetDoubleClickTime 改，ADR 0291）：毫秒，默认 500
     double_click: std::sync::atomic::AtomicU32,
+    /// 上一下按下，算双击用（[`base_nt::input::Clicks`]）
+    clicks: std::sync::Mutex<base_nt::input::Clicks>,
     /// D3DKMT 开着的显卡（ADR 0296）：D3DKMTOpenAdapterFromLuid、FromGdiDisplayName 发句柄，D3DKMTCloseAdapter 收
     kmt_adapters: std::sync::Mutex<base_nt::display::Adapters>,
     /// SetProcessDpiAwarenessContext 设的（ADR 0291，Wine 的上下文数，[`base_nt::monitor::valid_dpi_context`]）：0 是还没设，
@@ -520,6 +523,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             screen: std::sync::OnceLock::new(),
             empty_scheme: std::sync::OnceLock::new(),
             double_click: std::sync::atomic::AtomicU32::new(500),
+            clicks: std::sync::Mutex::default(),
             kmt_adapters: std::sync::Mutex::new(base_nt::display::Adapters::default()),
             dpi_context: std::sync::atomic::AtomicU32::new(0),
             subcodes_told: std::sync::Mutex::new(std::collections::BTreeSet::new()),
@@ -750,6 +754,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             "NtUserDeferWindowPosAndBand" => Self::defer_window_pos,
             "NtUserEndDeferWindowPosEx" => Self::end_defer_window_pos,
             "NtUserSetParent" => Self::set_parent,
+            "NtUserSetScrollInfo" => Self::set_scroll_info,
+            "NtUserShowScrollBar" => Self::show_scroll_bar,
             "NtUserSetWindowLong" => Self::set_window_long,
             "NtUserSetWindowLongPtr" => Self::set_window_long_ptr,
             "NtUserGetWindowPlacement" => Self::get_window_placement,
@@ -2838,6 +2844,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             fnid: 0,
             props: Vec::new(),
             help_id: 0,
+            // 带滚动条样式建的两条都有（真 Windows 的 `Window/scroll_fresh`、`scroll_fresh_horz`）
+            scroll: (kept_style & (WS_VSCROLL | WS_HSCROLL) != 0).then(Default::default),
         };
         let Some(hwnd) = self.windows.add(window) else {
             self.set_last_error(ERROR_NOT_ENOUGH_MEMORY);
@@ -3585,8 +3593,32 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             keyboard.keys.mouse_flags()
         };
         if let Some((hwnd, cx, cy)) = self.under_cursor(held).filter(|&(hwnd, _, _)| self.takes_mouse(hwnd)) {
-            self.post_input(hwnd, button.message(up), flags, base_nt::input::point_lparam(cx, cy), 0);
+            let message = if up { button.message(up) } else { self.double_click_or_not(hwnd, button.message(up)) };
+            self.post_input(hwnd, message, flags, base_nt::input::point_lparam(cx, cy), 0);
         }
+    }
+
+    /// 按下给 `hwnd`：够得上双击的换成双击（[`base_nt::input::Clicks`]）；类带不带 CS_DBLCLKS 看窗口的类
+    fn double_click_or_not(&self, hwnd: u32, message: u32) -> u32 {
+        let screen = base_nt::metrics::Screen::FALLBACK;
+        let limit = base_nt::input::DoubleClick {
+            time: self.double_click.load(Ordering::Relaxed),
+            width: base_nt::metrics::system_metric(36, &screen),
+            height: base_nt::metrics::system_metric(37, &screen),
+        };
+        let class = self.windows.with(u64::from(hwnd), |w| (w.class, w.instance));
+        let double_clicks = class
+            .and_then(|(atom, instance)| self.classes.by_atom(atom, instance))
+            .is_some_and(|c| c.fields.style & base_nt::input::CS_DBLCLKS != 0);
+        let pt = *self.cursor.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        self.clicks.lock().unwrap_or_else(std::sync::PoisonError::into_inner).press(
+            hwnd,
+            message,
+            Self::tick_count(),
+            pt,
+            double_clicks,
+            limit,
+        )
     }
 
     /// 滚轮（文档「WM_MOUSEWHEEL」）：给键盘焦点；wParam 高 16 位是转了多少（往前正），低 16 位 MK_ 位；lParam 是屏幕坐标
@@ -3956,6 +3988,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 0
             }
             WM_ERASEBKGND => self.erase_background(hwnd, wparam),
+            // 边框还是 Mac 那一半画；窗口自己的滚动条在这里画（[`Calls::draw_scroll_bars`]）
+            WM_NCPAINT => {
+                self.draw_scroll_bars(full);
+                0
+            }
             enable::WM_CTLCOLORMSGBOX..=enable::WM_CTLCOLORSTATIC => self.default_control_color(message, wparam),
             enable::WM_CANCELMODE => {
                 self.default_cancel_mode(full);
@@ -4040,7 +4077,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 let client = self.windows.with(hwnd, |w| w.client);
                 match client {
                     Some(c) if x >= c.left && x < c.right && y >= c.top && y < c.bottom => HTCLIENT,
-                    _ => HTNOWHERE,
+                    // 显示着的滚动条上答 HTVSCROLL、HTHSCROLL
+                    _ => self.scroll_hit(hwnd, x, y).unwrap_or(HTNOWHERE),
                 }
             }
             // 文档「WM_MOUSEACTIVATE」：子窗口先交给父窗口，父窗口答了（不是 0）就照它的；不然激活
@@ -4226,6 +4264,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 return Status(self.windows.relative(a.get(0), relation).unwrap_or(0));
             }
             CALL_HWND_PARAM_IS_CHILD => return Status(u32::from(self.is_child(a.get(0), a.get(1)))),
+            CALL_HWND_PARAM_GET_SCROLL_INFO => return self.get_scroll_info(a.get(0), a.get(1)),
             // 文档「MapWindowPoints」（ADR 0286）：从一个窗口的客户区挪到另一个的，0 和桌面窗口是屏幕；
             // 答低 16 位横着挪了多少、高 16 位竖着；窗口不在答 0、错误码 1400。从右往左排的窗口（WS_EX_LAYOUTRTL）还没做
             CALL_HWND_PARAM_MAP_WINDOW_POINTS => {
@@ -4867,7 +4906,33 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
         // SWP_FRAMECHANGED 的也当场画边框和背景（`Window/full_back_frame`：没挪没改大小，照样有 WM_NCPAINT、WM_ERASEBKGND）
         let reframed = pos.flags & SWP_FRAMECHANGED != 0;
-        if visible && (shown || resized || moved || reframed) {
+        let parent = self.windows.with(u64::from(hwnd), |w| w.parent).unwrap_or(0);
+        let redraw = pos.flags & SWP_NOREDRAW == 0;
+        if child && parent != 0 && redraw && self.visible(u64::from(parent)) && (visible || hidden) {
+            // 看得见的子窗口变了（真 Windows 的 `Window/scroll_set_grows`、`scroll_extra_show`、`scroll_extra_hide`）：
+            // 子窗口自己的边框、背景都留到它的 WM_PAINT 里（[`base_nt::paint::Update::frame`]），父窗口挪开、藏起来露出的那块要重画，
+            // 父窗口要擦的当场擦（WM_ERASEBKGND 给父窗口）
+            // 父窗口要重画子窗口以前、现在占的两块（真 Windows 显示、换边框时父窗口也擦：`scroll_set_grows` 的 top:0014）
+            let parent_client = self.windows.with(u64::from(parent), |w| w.client).unwrap_or_default();
+            for rect in [old_window, window] {
+                let r = base_nt::paint::offset(&rect, -parent_client.left, -parent_client.top);
+                self.invalidate(u64::from(parent), r, true);
+            }
+            if visible && (shown || resized || moved || reframed) {
+                let whole = Rect { left: 0, top: 0, right: client.width(), bottom: client.height() };
+                self.windows.with(u64::from(hwnd), |w| {
+                    w.update.invalidate(whole, true);
+                    w.update.frame = true;
+                });
+                self.sync_paint(hwnd);
+                if shown {
+                    self.invalidate_children(hwnd);
+                }
+            }
+            if self.erase_now(parent).is_none() {
+                return;
+            }
+        } else if visible && (shown || resized || moved || reframed) {
             // 整个客户区都要画（ADR 0277）：看得见了才记得上（[`Calls::invalidate`]）
             let whole = Rect { left: 0, top: 0, right: client.width(), bottom: client.height() };
             self.invalidate(u64::from(hwnd), whole, pos.flags & SWP_NOREDRAW != 0);

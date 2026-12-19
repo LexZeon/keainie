@@ -373,6 +373,51 @@ pub fn point_lparam(x: i32, y: i32) -> u64 {
     u64::from(x as i16 as u16) | u64::from(y as i16 as u16) << 16
 }
 
+/// 双击（文档「Mouse Input Overview」的 Double-Click Messages）：同一个窗口、同一个键，第二下按下离第一下不超过双击时间
+/// （GetDoubleClickTime）、在以第一下为中心 SM_CXDOUBLECLK × SM_CYDOUBLECLK 的矩形里（宽 4 时挪 1 个像素还算、2 个不算：
+/// `Window/dblclk_moved_x1`、`moved_x2`、`moved_y2`），窗口的类带 CS_DBLCLKS 的，
+/// 第二下按下换成 WM_xBUTTONDBLCLK；换过以后重新算（第三下是普通的按下）。真 Windows 的答案见 `Window/dblclk_*`
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct Clicks {
+    /// 上一下按下：窗口、消息、时间（毫秒）、屏幕坐标
+    last: Option<(u32, u32, u32, (i32, i32))>,
+}
+
+/// 文档「WNDCLASSEXW」的类样式
+pub const CS_DBLCLKS: u32 = 0x0008;
+
+/// 双击时的限度：时间（毫秒）、矩形的宽、高（SM_CXDOUBLECLK、SM_CYDOUBLECLK）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DoubleClick {
+    pub time: u32,
+    pub width: i32,
+    pub height: i32,
+}
+
+impl Clicks {
+    /// 一下按下（`message` 是 WM_LBUTTONDOWN、WM_RBUTTONDOWN、WM_MBUTTONDOWN）给 `hwnd`：答真放进队列的消息
+    pub fn press(
+        &mut self,
+        hwnd: u32,
+        message: u32,
+        time: u32,
+        pt: (i32, i32),
+        double_clicks: bool,
+        limit: DoubleClick,
+    ) -> u32 {
+        let near = |(x, y): (i32, i32)| (pt.0 - x).abs() < limit.width / 2 && (pt.1 - y).abs() < limit.height / 2;
+        let second = self
+            .last
+            .is_some_and(|(h, m, t, at)| h == hwnd && m == message && time.wrapping_sub(t) <= limit.time && near(at));
+        if second && double_clicks {
+            self.last = None;
+            return message + 2;
+        }
+        self.last = Some((hwnd, message, time, pt));
+        message
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -386,6 +431,42 @@ mod tests {
     /// 只给虚拟键的按法（SendInput 的 wScan 是 0）：消息里扫描码是 0，扩展位只看给的
     fn bare(vk: u8, up: bool) -> Key {
         Key { vk, scan: 0, extended: false, up }
+    }
+
+    /// 同一点两下换成双击、第三下又是普通的；类不带 CS_DBLCLKS、换了窗口、换了键、隔得太久的都不换
+    #[test]
+    fn a_second_press_soon_and_near_is_a_double_click() {
+        const WM_LBUTTONDBLCLK: u32 = 0x0203;
+        const WM_RBUTTONDBLCLK: u32 = 0x0206;
+        let limit = DoubleClick { time: 500, width: 4, height: 4 };
+        let mut c = Clicks::default();
+        let at = (100, 100);
+        assert_eq!(c.press(1, WM_LBUTTONDOWN, 1000, at, true, limit), WM_LBUTTONDOWN);
+        assert_eq!(c.press(1, WM_LBUTTONDOWN, 1100, at, true, limit), WM_LBUTTONDBLCLK);
+        assert_eq!(c.press(1, WM_LBUTTONDOWN, 1200, at, true, limit), WM_LBUTTONDOWN, "第三下");
+        assert_eq!(c.press(1, WM_LBUTTONDOWN, 1300, at, true, limit), WM_LBUTTONDBLCLK, "第四下");
+        let mut c = Clicks::default();
+        c.press(1, WM_LBUTTONDOWN, 1000, at, false, limit);
+        assert_eq!(c.press(1, WM_LBUTTONDOWN, 1100, at, false, limit), WM_LBUTTONDOWN, "类不带 CS_DBLCLKS");
+        let mut c = Clicks::default();
+        c.press(1, WM_LBUTTONDOWN, 1000, at, true, limit);
+        assert_eq!(c.press(2, WM_LBUTTONDOWN, 1100, at, true, limit), WM_LBUTTONDOWN, "换了窗口");
+        let mut c = Clicks::default();
+        c.press(1, WM_LBUTTONDOWN, 1000, at, true, limit);
+        assert_eq!(c.press(1, WM_RBUTTONDOWN, 1100, at, true, limit), WM_RBUTTONDOWN, "换了键");
+        assert_eq!(c.press(1, WM_RBUTTONDOWN, 1200, at, true, limit), WM_RBUTTONDBLCLK);
+        let mut c = Clicks::default();
+        c.press(1, WM_LBUTTONDOWN, 1000, at, true, limit);
+        assert_eq!(c.press(1, WM_LBUTTONDOWN, 1600, at, true, limit), WM_LBUTTONDOWN, "太久");
+        // 挪开 1 个像素还算，2 个不算（`Window/dblclk_moved_*`）
+        for (moved, double) in
+            [((101, 100), true), ((100, 99), true), ((102, 100), false), ((100, 102), false), ((98, 100), false)]
+        {
+            let mut c = Clicks::default();
+            c.press(1, WM_LBUTTONDOWN, 1000, at, true, limit);
+            let want = if double { WM_LBUTTONDBLCLK } else { WM_LBUTTONDOWN };
+            assert_eq!(c.press(1, WM_LBUTTONDOWN, 1100, moved, true, limit), want, "{moved:?}");
+        }
     }
 
     #[test]

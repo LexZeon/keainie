@@ -75,13 +75,27 @@
     `CreateWindowExW` 的 `hInstance` 给 NULL 找不到类（真 Windows 建得出来）。
   - 看画面：合成输入脚本加了 `shot <文件>`，把头一个窗口的整幅画面存成 BMP，`sips -s format png` 换 PNG。第一条命令（跑过）：
     `S=/private/tmp/claude-501/s/818295191470/scratchpad; printf 'wait 4000\nshot %s/m2/fm.bmp\n' $S > $S/m2/shot.txt; cd $S/b7z/w && KEAINIE_BASE_SHOW_ON=1 KEAINIE_BASE_FAKE_INPUT=$S/m2/shot.txt timeout 10 $S/base-target/x86_64-apple-darwin/release/keainie-base --ntdll-start $S/rt-0013/lib/wine/x86_64-windows/ntdll.dll $S/b7z/app/7zFM.exe out.7z`
-  - **还差**：① 滚动条（SetScrollInfo、ShowScrollBar、GetScrollInfo，几千个文件的文件夹要靠它翻；题 `tools/nt-answers/w_scroll.h` 已经出了，
-    在答题分支 `answers-layout` 上问真 Windows，下一轮先取答案）；② 菜单栏不画（ADR 0310 留下的；客户区截图里没有它。两条路：在窗口里画、
-    或者放进 Mac 的菜单栏，下一轮看数据定）；③ 地址栏的路径显示成一个黑块（图标、字体：`NtGdiGetDIBitsInternal` 的格式、
-    `NtGdiCreatePatternBrushInternal`、`GetTextCharsetInfo`、`GetCharABCWidthsW` 这几个没做）；④ 快捷键 `NtUserTranslateAccelerator`；
-    ⑤ 验收脚本 `tools/milestones/M2.sh` 还没写（合成输入走四步：打开、浏览、解到文件夹、新建压缩包）。
+  - **v5-6 做了滚动条和双击**（问真 Windows 滚动条 32 道、双击 21 道，两台一样；底座对 31、20）：`SetScrollInfo`（`SetScrollPos`、
+    `SetScrollRange` 也走它）、`ShowScrollBar`、`GetScrollInfo`；用得着时自己显示、用不着时自己藏（带 `SIF_DISABLENOSCROLL` 的不藏），
+    显示、藏起像换边框那样摆一次；DefWindowProc 的 WM_NCPAINT 画滚动条、WM_NCHITTEST 认滚动条。看得见的子窗口变了：父窗口重画它前后占的两块、
+    当场擦背景，父窗口先画、子窗口后画（以前子窗口先画好又被父窗口盖掉）。双击照文档：同一个窗口、同一个键、双击时间内、
+    挪开不到 SM_CXDOUBLECLK 的一半（4 时 1 个像素算、2 个不算），类带 `CS_DBLCLKS` 的换成双击，第三下又是普通的。
+    7zFM 双击「数据」进得去，17 个子文件夹列出来。
+  - **还差**：① 菜单栏不画（ADR 0310 留下的；客户区截图里没有它。两条路：在窗口里画、或者放进 Mac 的菜单栏，看数据定）；
+    ② 地址栏的路径显示成一个黑块（图标、字体：`NtGdiGetDIBitsInternal` 的格式、`NtGdiCreatePatternBrushInternal`、`GetTextCharsetInfo`、
+    `GetCharABCWidthsW`、`GetCharWidthW` 这几个没做）；③ 快捷键 `NtUserTranslateAccelerator`；④ 插入符 `CreateCaret`、`SetCaretPos`、
+    `ShowCaret`、`GetCaretPos`（地址栏、改名框打字要用，双击进文件夹后冒出来的）；⑤ 列表选中的那行字是白的、底没画蓝（看不见名字）；
+    ⑥ 验收脚本 `tools/milestones/M2.sh` 还没写（合成输入走四步：打开、浏览、解到文件夹、新建压缩包）。
+  - 量性能要带 `KEAINIE_BASE_SHOW_ON=1`（开在副屏上、有垂直同步，三遍差不到 0.3%）；不带时帧率不封顶，同一版三遍能差 30%。
+    比两版要背靠背交替量，两次量不能同时跑（`game-cost.sh` 的临时文件夹会互相删）。
+  - 盘：cargo 新的构建目录（`<目标目录>/…/build/base-host/<散列>`）每编一次多一份几十 MB，10 小时攒了 105 份、十几 G，盘满时整卷
+    `NtSetInformationFile/eof_section_*` 两道会错。每轮开头清：`find <目标目录> -path '*/build/base-host' -maxdepth 5 -type d -exec rm -rf {} +`
+    （草稿目录的 base-target、test-target 和 `~/.keainie/build/vq-main-target` 都要清，下次编时构建脚本重跑一次）。
+  - 双击进文件夹的截图（跑过）：`S=/private/tmp/claude-501/s/818295191470/scratchpad; printf 'wait 4000\nclick 30 106\nclick 30 106\nwait 3000\nshot %s/m2/fm-in.bmp\n' $S > $S/m2/into.txt; cd $S/b7z/w && KEAINIE_BASE_SHOW_ON=1 KEAINIE_BASE_FAKE_INPUT=$S/m2/into.txt timeout 12 $S/base-target/x86_64-apple-darwin/release/keainie-base --ntdll-start $S/rt-0013/lib/wine/x86_64-windows/ntdll.dll $S/b7z/app/7zFM.exe out.7z`
   - 两道没对、规矩还分不清的：`Window/layout_parent_moved` 真 Windows 给看不见的顶层窗口改大小后问了三次图标（`Window/resize` 看得见的没问）；
     `layout_parent_popup` 弹出窗口换成子窗口后真 Windows 激活它自己，底座激活了它的父窗口。滚动条那批题里加了两道把前一条分开。
+    还没对的：`Window/scroll_info_vert`（`GetScrollBarInfo` 没做）；`dblclk_caption_twice`（真 Windows 在标题栏上双击给 WM_NCLBUTTONDBLCLK，
+    不要 `CS_DBLCLKS`；底座顶层窗口的标题栏是 Mac 画的，点不到窗口里，ADR 0310）。
 - 和真 Windows 写法不一样、明知的一处（v5-2）：文件句柄的对象名（`NtQueryObject` 第 1 类）底座答 `\??\Z:\…`，真 Windows 答
   `\Device\HarddiskVolumeN\…`。借来的 kernelbase（Wine）的 `GetFinalPathNameByHandleW` 只认前一种，程序最常用的是它，它答的 `\\?\Z:\…`
   和真 Windows 一样（控制台题 `final_path_*`）；直接问 `NtQueryObject` 的程序会看到不一样的写法，等有软件撞上再说。
@@ -173,6 +187,7 @@ Codex 交过的成品在桌面的沟通桥里（不进仓库），只当线索�
 ### 轮次账（每轮一行；类型：探路、定型、主线、插队）
 | 轮 | 日期 | 里程碑 | 类型 | 做了什么 | 结果、离验收还差什么 |
 |---|---|---|---|---|---|
+| v5-6 | 2026-12-19 | M2 | 定型 | 滚动条和双击：`SetScrollInfo`、`ShowScrollBar`、`GetScrollInfo`（用得着自己显示、用不着自己藏，DefWindowProc 画滚动条、认点在滚动条上）；看得见的子窗口变了父窗口重画、当场擦背景，父窗口先画；双击照文档（同窗口、同键、双击时间内、挪开不到 SM_CXDOUBLECLK 的一半、类带 `CS_DBLCLKS`，第三下是普通的）；问真 Windows 滚动条 32 道、双击 21 道；窗口题看门狗 20 秒放到 45 秒 | 7zFM 双击进得去文件夹、列表有滚动条；窗口题 999 / 1122 → 1050 / 1175，别的不变、新错 0（整卷两道 `eof_section_*` 盘快满时错、腾出空间重跑照旧对）；同样条件背靠背量每帧指令 18.29 → 18.32 百万条，在误差里。M2 还差菜单栏、地址栏的路径、快捷键、插入符、列表选中行、验收脚本 |
 | v5-5 | 2026-12-19 | M2 | 定型 | 摆窗口一批：`MoveWindow`、`BeginDeferWindowPos`/`DeferWindowPos`/`EndDeferWindowPos`（一批分两段：先挨个 CHANGING、NCCALCSIZE，一次 WM_CHILDACTIVATE，再挨个 CHANGED；父窗口不一样的整批不摆）、`SetParent`；父窗口挪了子孙跟着走；看得见连父窗口算；`hInstance` 给 NULL 也找得到类；问真 Windows 28 道；合成输入加 `shot` 截整幅画面 | 7zFM 的子窗口摆对了；窗口题 973 / 1094 → 999 / 1122，别的不变、新错 0；M2 还差滚动条、菜单栏、地址栏图标、快捷键、验收脚本 |
 | v5-4 | 2026-12-19 | — | 主线 | 查 v5-2 记的「`keainie run` 中文参数变 `_`」：是误判（盘符写错、7-Zip 管道输出的代码页）；查出真问题：Mac 路径参数 7-Zip 找不到。`winpath::mac_path_argument` 启动前换成 Windows 路径、按需配盘符，过 `share::shareable` 那道关；先写测试，弄坏三处抓到两处，抓不到的那道检查是多余的，删了 | 默认运行时里 7-Zip、Python 拿 Mac 路径（含中文文件夹）都对；下一轮开始 M2 |
 | v5-3 | 2026-12-19 | M1 | 定型 | 进程、线程、令牌、系统信息一批：`missing.py` 也数「答了不认的类」（v5-2 就这样漏了 GetProcessTimes）；问真 Windows 108 道（查进程第 4、7、12、26、37 类，设进程第 12 类，查设线程的时间和名字，列线程，调特权，两个地址是不是同一个文件，处理器拓扑，清 TLS 槽）；终端 `^D` 当 Ctrl+Z；验收脚本 `tools/milestones/M1.sh` | **M1 做完**，验收三条都过；整卷 2268 / 2325 → 2367 / 2424、按调用 72 / 84 → 78 / 90，别的不变；下一轮主线，然后 M2 |

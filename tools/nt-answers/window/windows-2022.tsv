@@ -1120,3 +1120,56 @@ Window/layout_parent_bad	old=0 error=578
 Window/layout_parent_bad_parent	old=0 error=578 parent=p1
 Window/layout_parent_popup	old=desk parent=0 owner=0 at=168,201,60x70 visible=0 msgs=t:0046(120,130,0x0,0025) t:0083(1) t:0046(0,0,0x0,0003) t:0086 t:0006 t:0281 t:0282 t:0007 t:0047(120,130,60x70,082d) t:0003(120,130)
 Window/layout_parent_moved	ok=1 screen_dx=100 screen_dy=110 at=50,3,60x50 visible=0 msgs=p1:0046(140,150,420x310,0014) p1:0024 p1:0083(1) p1:0047(140,150,420x310,001c) p1:0003(148,181) p1:0005(0,404x271) p1:007f p1:007f p1:007f
+Window/scroll_metrics	cx_vscroll=17 cy_hscroll=17 cy_vscroll=17 cx_hscroll=17
+Window/scroll_fresh	- get=1 error=0 min=0 max=100 page=0 pos=0 track=0 vs=1 hs=0 client=183x150 msgs=-
+Window/scroll_fresh_horz	- get=1 error=0 min=0 max=100 page=0 pos=0 track=0 vs=1 hs=0 client=183x150 msgs=-
+Window/scroll_fresh_plain	- get=0 error=5a7 min=0 max=0 page=0 pos=0 track=0 vs=0 hs=0 client=200x80 msgs=-
+Window/scroll_set	ret=50 get=1 error=0 min=0 max=99 page=10 pos=50 track=50 vs=1 hs=0 client=183x150 msgs=-
+Window/scroll_set_pos_high	ret=90 get=1 error=0 min=0 max=99 page=10 pos=90 track=90 vs=1 hs=0 client=183x150 msgs=-
+Window/scroll_set_pos_low	ret=0 get=1 error=0 min=0 max=99 page=10 pos=0 track=0 vs=1 hs=0 client=183x150 msgs=-
+Window/scroll_set_page_big	ret=0 get=1 error=0 min=0 max=99 page=100 pos=0 track=0 vs=0 hs=0 client=200x150 msgs=win:0046(0x0,37) win:0083(1) top:0014 win:0047(200x150,1037) win:0005(200x150)
+Window/scroll_set_range_backwards	ret=50 get=1 error=0 min=50 max=50 page=1 pos=50 track=50 vs=0 hs=0 client=200x150 msgs=-
+Window/scroll_set_fits	ret=0 get=1 error=0 min=0 max=9 page=10 pos=0 track=0 vs=0 hs=0 client=200x150 msgs=-
+Window/scroll_set_grows	ret=30 get=1 error=0 min=0 max=199 page=20 pos=30 track=30 vs=1 hs=0 client=183x150 msgs=win:0046(0x0,37) win:0083(1) top:0014 win:0047(200x150,1037) win:0005(183x150)
+Window/scroll_set_disable	ret=0 get=1 error=0 min=0 max=9 page=10 pos=0 track=0 vs=1 hs=0 client=183x150 msgs=-
+Window/scroll_set_no_redraw	ret=20 get=1 error=0 min=0 max=99 page=10 pos=20 track=20 vs=1 hs=0 client=183x150 msgs=-
+Window/scroll_get_pos_only	ok=1 min=1515870810 max=1515870810 page=1515870810 pos=20 track=1515870810
+Window/scroll_set_plain	ret=5 get=1 error=0 min=0 max=99 page=10 pos=5 track=5 vs=1 hs=0 client=183x80 msgs=plain:0046(0x0,37) plain:0083(1) top:0014 plain:0047(200x80,1037) plain:0005(183x80)
+Window/scroll_set_plain_horz_fits	ret=0 get=1 error=0 min=0 max=99 page=100 pos=0 track=0 vs=1 hs=0 client=183x80 msgs=-
+Window/scroll_show_horz	ok=1 error=dead get=1 error=0 min=0 max=99 page=100 pos=0 track=0 vs=1 hs=1 client=183x63 msgs=plain:0046(0x0,37) plain:0083(1) top:0014 plain:0047(200x80,1037) plain:0005(183x63)
+Window/scroll_show_horz_again	ok=1 get=1 error=0 min=0 max=99 page=100 pos=0 track=0 vs=1 hs=1 client=183x63 msgs=-
+Window/scroll_show_both_off	ok=1 get=1 error=0 min=0 max=99 page=10 pos=5 track=5 vs=0 hs=0 client=200x80 msgs=plain:0046(0x0,37) plain:0083(1) top:0014 plain:0047(200x80,1037) plain:0005(200x80)
+Window/scroll_show_vert	ok=1 get=1 error=0 min=0 max=99 page=10 pos=5 track=5 vs=1 hs=0 client=183x80 msgs=plain:0046(0x0,37) plain:0083(1) top:0014 plain:0047(200x80,1037) plain:0005(183x80)
+Window/scroll_show_bad_bar	ok=0 error=57
+Window/scroll_show_bad	ok=0 error=578
+Window/scroll_pos	range=1 old=20 now=40 get=1 error=0 min=0 max=49 page=10 pos=40 track=40 vs=1 hs=0 client=183x150 msgs=-
+Window/scroll_range	ok=1 lo=0 hi=49
+Window/scroll_bad_window	ret=0 error=578
+Window/scroll_bad_bar	ret=0 error=57
+Window/scroll_bad_size	ret=0 error=0
+Window/scroll_get_no_mask	ok=0 error=dead
+Window/scroll_info_vert	ok=1 error=0 bar=-38,-61,0x0 line=0 thumb=0,0 state=8000,0,0,0
+Window/scroll_extra_hide	- get=1 error=0 min=0 max=99 page=10 pos=5 track=5 vs=1 hs=0 client=183x80 msgs=plain:0046(0x0,97) top:0014 plain:0047(200x80,1897)
+Window/scroll_extra_show	- get=1 error=0 min=0 max=99 page=10 pos=5 track=5 vs=1 hs=0 client=183x80 msgs=plain:0046(0x0,57) top:0014 plain:0047(200x80,1857)
+Window/scroll_extra_top_resize	- get=0 error=5a7 min=0 max=0 page=0 pos=0 track=0 vs=0 hs=0 client=364x261 msgs=top:0046(380x300,14) top:0024 top:0083(1) top:0085 top:0014 top:0047(380x300,14) top:0003 top:0005(364x261)
+Window/dblclk_metrics	time=500 cx=4 cy=4
+Window/dblclk_windows	foreground=1
+Window/dblclk_top_twice	top:0201:1:250,150 top:0202:0:250,150 top:0203:1:250,150 top:0202:0:250,150
+Window/dblclk_top_thrice	top:0201:1:250,150 top:0202:0:250,150 top:0203:1:250,150 top:0202:0:250,150 top:0201:1:250,150 top:0202:0:250,150
+Window/dblclk_top_four	top:0201:1:250,150 top:0202:0:250,150 top:0203:1:250,150 top:0202:0:250,150 top:0201:1:250,150 top:0202:0:250,150 top:0203:1:250,150 top:0202:0:250,150
+Window/dblclk_plain_twice	plain:0201:1:50,50 plain:0202:0:50,50 plain:0201:1:50,50 plain:0202:0:50,50
+Window/dblclk_child_twice	child:0201:1:50,50 child:0202:0:50,50 child:0203:1:50,50 child:0202:0:50,50
+Window/dblclk_moved_x1	top:0201:1:250,150 top:0202:0:250,150 top:0203:1:251,150 top:0202:0:251,150
+Window/dblclk_moved_x2	top:0201:1:250,150 top:0202:0:250,150 top:0201:1:252,150 top:0202:0:252,150
+Window/dblclk_moved_x3	top:0201:1:250,150 top:0202:0:250,150 top:0201:1:253,150 top:0202:0:253,150
+Window/dblclk_moved_y2	top:0201:1:250,150 top:0202:0:250,150 top:0201:1:250,152 top:0202:0:250,152
+Window/dblclk_moved_y3	top:0201:1:250,150 top:0202:0:250,150 top:0201:1:250,153 top:0202:0:250,153
+Window/dblclk_across_plain_to_child	plain:0201:1:99,50 plain:0202:0:99,50 child:0201:1:0,50 child:0202:0:0,50
+Window/dblclk_across_child_to_plain	child:0201:1:0,50 child:0202:0:0,50 plain:0201:1:99,50 plain:0202:0:99,50
+Window/dblclk_slow	top:0201:1:250,150 top:0202:0:250,150 top:0201:1:250,150 top:0202:0:250,150
+Window/dblclk_right_twice	top:0204:2:250,150 top:0205:0:250,150 top:0206:2:250,150 top:0205:0:250,150
+Window/dblclk_middle_twice	top:0207:10:250,150 top:0208:0:250,150 top:0209:10:250,150 top:0208:0:250,150
+Window/dblclk_left_right_left	top:0201:1:250,150 top:0202:0:250,150 top:0204:2:250,150 top:0205:0:250,150 top:0201:1:250,150 top:0202:0:250,150
+Window/dblclk_held_second	top:0201:1:250,150 top:0202:0:250,150 top:0203:1:250,150 top:0202:0:250,150
+Window/dblclk_plain_top_twice	ptop:0201:1:100,80 ptop:0202:0:100,80 ptop:0201:1:100,80 ptop:0202:0:100,80
+Window/dblclk_caption_twice	ptop:00a1:2 ptop:00a2:2 ptop:00a3:2 ptop:00a2:2

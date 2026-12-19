@@ -48,6 +48,7 @@ pub mod region;
 pub mod registrar;
 pub mod registry;
 pub mod resolution;
+pub mod scroll;
 pub mod section;
 pub mod seed;
 pub mod session;

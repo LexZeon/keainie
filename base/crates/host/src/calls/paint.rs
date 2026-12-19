@@ -253,6 +253,17 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         self.paint_on(dc, rect, |surface, r| surface.fill(r, fill));
     }
 
+    /// 在窗口 `hwnd` 整个窗口的 DC 上（窗口坐标）一块块填颜色（0x00BBGGRR），画完上屏（DefWindowProc 画滚动条用）
+    pub(super) fn fill_window(&self, hwnd: u32, pieces: &[(Rect, u32)]) {
+        let Some(hdc) = self.new_dc(hwnd, true, None, false) else { return };
+        if let Some(dc) = self.find_dc(u64::from(hdc)) {
+            for &(rect, color) in pieces {
+                self.fill_on(&dc, rect, Fill::Color(color));
+            }
+        }
+        self.free_dc(u64::from(hdc));
+    }
+
     /// 顶层窗口 `top` 画过的地方交给它的 Mac 窗口（没有 Mac 窗口的留着）
     fn present(&self, top: u32) {
         let Some(mac) = self.cocoa.lock().unwrap_or_else(PoisonError::into_inner).get(&top).cloned() else { return };
@@ -306,7 +317,18 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             return;
         };
         let need = pending && self.visible(u64::from(hwnd));
-        self.queues.lock().unwrap_or_else(PoisonError::into_inner).entry(thread).or_default().set_paint(full, need);
+        // 父窗口先画（[`base_nt::queue::Queue::paint_before`]）；没有子窗口的不用排
+        let below = if need && !self.windows.children(full).is_empty() {
+            self.windows.descendants(full, None)
+        } else {
+            Vec::new()
+        };
+        {
+            let mut queues = self.queues.lock().unwrap_or_else(PoisonError::into_inner);
+            let queue = queues.entry(thread).or_default();
+            queue.set_paint(full, need);
+            queue.paint_before(full, &below);
+        }
         if need {
             self.notify_queues();
         }
@@ -366,6 +388,18 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 答 0（没擦）的记下来，以后的 BeginPaint 报 fErase 直到擦成了（`Window/paint_erase_later`）
     pub(super) fn send_erase(&self, hwnd: u32, clip: Option<Rect>) -> Option<i64> {
         self.send_erase_in(hwnd, clip, None)
+    }
+
+    /// 要擦的当场擦（RedrawWindow 的 RDW_ERASENOW）：有要画的、也要擦，发 WM_ERASEBKGND，DC 只画在要画的那块，擦过的清掉。
+    /// 窗口没了答 None
+    pub(super) fn erase_now(&self, hwnd: u32) -> Option<()> {
+        let (update, client) = self.windows.with(u64::from(hwnd), |w| (w.update.clone(), w.client))?;
+        if update.erase && update.pending() {
+            self.windows.with(u64::from(hwnd), |w| w.update.erase = false);
+            let region = update.region.offset(client.left, client.top);
+            self.send_erase_in(hwnd, Some(offset(&update.rect(), client.left, client.top)), Some(&region))?;
+        }
+        Some(())
     }
 
     /// 同 [`Self::send_erase`]，DC 只画在 `region`（屏幕坐标）里

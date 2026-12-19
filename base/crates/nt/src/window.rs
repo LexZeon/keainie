@@ -21,6 +21,9 @@ use std::sync::Mutex;
 
 pub const WS_VISIBLE: u32 = 0x1000_0000;
 pub const WS_CHILD: u32 = 0x4000_0000;
+/// 文档「Window Styles」：竖的、横的滚动条
+pub const WS_VSCROLL: u32 = 0x0020_0000;
+pub const WS_HSCROLL: u32 = 0x0010_0000;
 pub const WS_POPUP: u32 = 0x8000_0000;
 pub const WS_CAPTION: u32 = 0x00C0_0000;
 pub const WS_BORDER: u32 = 0x0080_0000;
@@ -392,6 +395,8 @@ pub struct Window {
     pub props: Vec<(u16, u64, bool)>,
     /// SetWindowContextHelpId 记的号
     pub help_id: u32,
+    /// 窗口自己的两条滚动条（横的、竖的，[`crate::scroll`]）：带滚动条样式建的、设过的才有
+    pub scroll: Option<[crate::scroll::Bar; 2]>,
 }
 
 struct Slot {
@@ -918,13 +923,21 @@ pub fn asks_min_max(style: u32) -> bool {
     style & WS_THICKFRAME != 0 || style & (WS_POPUP | WS_CHILD) == 0
 }
 
-/// 默认的非客户区处理：窗口矩形 `window` 换成客户区（见模块说明）。边框比窗口还大时客户区是空的
+/// 默认的非客户区处理：窗口矩形 `window` 换成客户区（见模块说明）。边框比窗口还大时客户区是空的。
+/// 显示着的滚动条右边、下边各让出 SM_CXVSCROLL、SM_CYHSCROLL（真 Windows 的 `Window/scroll_fresh`：200 宽的让成 183）
 pub fn client_rect(style: u32, ex_style: u32, menu: bool, window: Rect) -> Rect {
     let (x, y, caption) = frame(style, ex_style);
     let bar = if menu { system_metric(15, &Screen::FALLBACK) } else { 0 };
+    let vertical = if style & WS_VSCROLL != 0 { system_metric(2, &Screen::FALLBACK) } else { 0 };
+    let horizontal = if style & WS_HSCROLL != 0 { system_metric(3, &Screen::FALLBACK) } else { 0 };
     let left = window.left + x;
     let top = window.top + y + caption + bar;
-    Rect { left, top, right: (window.right - x).max(left), bottom: (window.bottom - y).max(top) }
+    Rect {
+        left,
+        top,
+        right: (window.right - x - vertical).max(left),
+        bottom: (window.bottom - y - horizontal).max(top),
+    }
 }
 
 /// 文档「AdjustWindowRectEx」（ADR 0259）：想要客户区 `client`，窗口矩形要多大，和 [`client_rect`] 正好反过来；
@@ -997,6 +1010,7 @@ mod tests {
             fnid: 0,
             props: Vec::new(),
             help_id: 0,
+            scroll: None,
         }
     }
 
@@ -1282,6 +1296,17 @@ mod tests {
         assert_eq!(relative(m, GW_HWNDNEXT), Some(0));
         assert_eq!(relative(a, 99), None);
         assert_eq!(windows.relative(0xdead, GW_CHILD), None);
+    }
+
+    /// 滚动条让出客户区（`Window/scroll_show_horz`：200×80 的两条都显示是 183×63）；AdjustWindowRectEx 不算滚动条（文档）
+    #[test]
+    fn scroll_bars_take_from_the_client_area() {
+        let window = Rect { left: 0, top: 0, right: 200, bottom: 80 };
+        let both = client_rect(WS_CHILD | WS_VSCROLL | WS_HSCROLL, 0, false, window);
+        assert_eq!((both.width(), both.height()), (183, 63));
+        let vertical = client_rect(WS_CHILD | WS_VSCROLL, 0, false, window);
+        assert_eq!((vertical.width(), vertical.height()), (183, 80));
+        assert_eq!(window_rect(WS_CHILD | WS_VSCROLL, 0, false, window), window);
     }
 
     /// 父窗口挪了：子孙的矩形（屏幕坐标）跟着挪，别的窗口不动（文档「Window Features」：子窗口的位置从父窗口客户区的左上角算）

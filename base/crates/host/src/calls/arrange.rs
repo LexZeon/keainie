@@ -13,7 +13,7 @@ const ERROR_INVALID_PARAMETER: u32 = 87;
 
 impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 窗口在、是这条线程的：答完整的句柄。不在的设 1400 答 Err(Status(0))；别的线程的还没做
-    fn own_window(&self, handle: u64) -> Result<u32, Status> {
+    pub(super) fn own_window(&self, handle: u64) -> Result<u32, Status> {
         let Some((full, thread)) = self.windows.full(handle).zip(self.windows.with(handle, |w| w.thread)) else {
             self.set_last_error(ERROR_INVALID_WINDOW_HANDLE);
             return Err(Status(0));

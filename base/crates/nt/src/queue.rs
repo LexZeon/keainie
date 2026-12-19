@@ -227,6 +227,17 @@ impl Queue {
         }
     }
 
+    /// 要画的窗口里，`hwnd` 排到 `later`（它的子孙）里最前面那个的前面：父窗口先画，子窗口后画在上面，不被父窗口盖掉
+    /// （子窗口先记上要画、父窗口后记上时，比如列表先自己要重画、再显示滚动条让父窗口跟着擦）
+    pub fn paint_before(&mut self, hwnd: u32, later: &[u32]) {
+        let Some(at) = self.paint.iter().position(|&h| h == hwnd) else { return };
+        let Some(first) = self.paint.iter().position(|h| later.contains(h)) else { return };
+        if first < at {
+            self.paint.remove(at);
+            self.paint.insert(first, hwnd);
+        }
+    }
+
     /// 文档「PostQuitMessage」：记下退出码；再记一次用新的
     pub fn post_quit(&mut self, code: i32) {
         self.quit = Some(code);
@@ -614,6 +625,21 @@ mod tests {
         q.set_paint(W, true);
         q.forget_window(W);
         assert_eq!(q.take(only(WM_PAINT, WM_PAINT), true), None, "窗口没了不画");
+    }
+
+    /// 父窗口排到它的子孙前面；本来就在前面的不动，不要画的不管
+    #[test]
+    fn parents_paint_before_their_children() {
+        let mut q = Queue::default();
+        for h in [0x20, 0x22, 0x24] {
+            q.set_paint(h, true);
+        }
+        q.paint_before(0x24, &[0x22]);
+        assert_eq!(q.paint, vec![0x20, 0x24, 0x22]);
+        q.paint_before(0x20, &[0x22, 0x24]);
+        assert_eq!(q.paint, vec![0x20, 0x24, 0x22]);
+        q.paint_before(0x26, &[0x20]);
+        assert_eq!(q.paint, vec![0x20, 0x24, 0x22]);
     }
 
     #[test]
