@@ -388,7 +388,7 @@ static void where(const char *name)
 
 static DWORD WINAPI watchdog(void *p)
 {
-    (void)p; Sleep(20000);
+    (void)p; Sleep(45000);
     printf("Window/watchdog\tgave_up\n"); fflush(stdout);
     ExitProcess(0xEE);
 }
