@@ -89,7 +89,7 @@ impl Timer {
             *state = State { signaled: false, due: Some(due), period: period.filter(|p| !p.is_zero()) };
             was
         };
-        crate::wait::changed();
+        crate::wait::changed_at(crate::wait::key_of(self));
         was
     }
     /// 取消（文档「ZwCancelTimer」）：不再到点，已经触发的照样触发着；答现在触发了没有

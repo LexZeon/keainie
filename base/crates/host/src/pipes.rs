@@ -105,6 +105,9 @@ impl Instance {
         if unsafe { libc::dup2(mine.as_raw_fd(), server) } < 0 {
             return Err(Status::UNSUCCESSFUL);
         }
+        // dup2 出来的 fd 不带 FD_CLOEXEC：补上，不然之后起的子进程都拿着它，老客户端那头的对面一直开着
+        // 安全：server 刚换好，是打开的 fd
+        unsafe { libc::fcntl(server, libc::F_SETFD, libc::FD_CLOEXEC) };
         state.other_end = Some(other);
         state.open = false;
         state.connection += 1;
@@ -280,6 +283,10 @@ mod tests {
         let client = pipes.open(&name, open).unwrap();
         assert_eq!(instance.listen(|| false), Listen::Connected);
         assert_eq!(server.storage().disconnect_pipe(), Some(Ok(())));
+        // 换上的新 fd 照样不传给子进程（dup2 出来的 fd 不带 FD_CLOEXEC，漏给子进程的话老客户端那头的对面一直开着）
+        let fd = server.storage().raw();
+        // 安全：只读 fd 的标志
+        assert_ne!(unsafe { libc::fcntl(fd, libc::F_GETFD) } & libc::FD_CLOEXEC, 0);
         // 断开以后、再等以前：连不上，读写答「还没人连」也不对，只是不让连
         assert!(!instance.listening());
         assert_eq!(pipes.open(&name, open).err(), Some(Status::PIPE_NOT_AVAILABLE));

@@ -326,7 +326,7 @@ impl Event {
         } else {
             self.set.swap(1, Ordering::AcqRel)
         };
-        changed(self.link.as_ref());
+        changed(crate::wait::key_of(self), self.link.as_ref());
         was != 0
     }
     /// 复原，返回原来触发了没有（`NtResetEvent`、`NtClearEvent`，ADR 0247）。自动重置的也在锁里改，和 [`Event::set`] 一样
@@ -361,9 +361,9 @@ impl Event {
     }
 }
 
-/// 状态变了：叫醒这个进程里等着的；几个进程共用的，再叫醒别的进程（ADR 0288）
-fn changed(link: Option<&Link>) {
-    crate::wait::changed();
+/// `key` 这一样的状态变了：叫醒这个进程里等它的（[`crate::wait::changed_at`]）；几个进程共用的，再叫醒别的进程（ADR 0288）
+fn changed(key: usize, link: Option<&Link>) {
+    crate::wait::changed_at(key);
     if let Some(link) = link {
         link.shelf.changed();
     }
@@ -531,7 +531,7 @@ impl Semaphore {
             self.put(now as i32);
             was
         };
-        changed(self.link.as_ref());
+        changed(crate::wait::key_of(self), self.link.as_ref());
         Ok(was)
     }
     /// 等它：计数大于 0 就等到，减 1

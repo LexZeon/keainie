@@ -2205,8 +2205,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             match until {
                 Some(None) => return Err(Status::TIMEOUT),
                 Some(Some(until)) if std::time::Instant::now() >= until => return Err(Status::TIMEOUT),
-                Some(until) => wait::wait_for_change(seen, until),
-                None => wait::wait_for_change(seen, None),
+                Some(until) => wait::wait_for_change_on(seen, until, &[wait::key_of(port)]),
+                None => wait::wait_for_change_on(seen, None, &[wait::key_of(port)]),
             }
         }
     }
@@ -6197,6 +6197,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 只剩这一条线程在跑时，一直等就是谁也不会来触发：说一句，答 NOT_IMPLEMENTED，不让整个进程卡死（底座还没有定时器、APC）。
     fn wait_for_single_object(&self, a: &Arguments) -> Status {
         let mut until = None;
+        // 睡着时只等这一样变（[`wait::changed_at`]，v5-25）；头一回要睡时才问
+        let mut keys = None;
         loop {
             let seen = wait::generation();
             match wait::wait_for_single(&self.handles, &self.memory, a.handle(0), a.get(2), now) {
@@ -6212,11 +6214,17 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                         return Status::TIMEOUT;
                     }
                     // 等的是计时器：到点时醒来看（ADR 0292）
-                    wait::wait_for_change(seen, wait::earlier(Some(until), wait::due(&self.handles, a.handle(0))));
+                    let keys = keys.get_or_insert_with(|| wait::key(&self.handles, a.handle(0)));
+                    wait::wait_for_change_on(
+                        seen,
+                        wait::earlier(Some(until), wait::due(&self.handles, a.handle(0))),
+                        keys,
+                    );
                 }
                 // 计时器设了：到点会触发（ADR 0292）
                 Wait::Forever if let Some(due) = wait::due(&self.handles, a.handle(0)) => {
-                    wait::wait_for_change(seen, Some(due));
+                    let keys = keys.get_or_insert_with(|| wait::key(&self.handles, a.handle(0)));
+                    wait::wait_for_change_on(seen, Some(due), keys);
                 }
                 // 子进程还在的话，它结束时会触发（ADR 0211）
                 Wait::Forever if nobody_can_signal(seen) => {
@@ -6227,7 +6235,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                     }
                     return Status::NOT_IMPLEMENTED;
                 }
-                Wait::Forever => wait::wait_for_change(seen, None),
+                Wait::Forever => {
+                    let keys = keys.get_or_insert_with(|| wait::key(&self.handles, a.handle(0)));
+                    wait::wait_for_change_on(seen, None, keys);
+                }
             }
         }
     }
@@ -6242,6 +6253,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         };
         // 超时是 0、早就过了：看一眼就答；`now` 只在超时是哪个时刻时才读（ADR 0205）
         let until = many.timeout.map(|value| wait::left(value, now).map(|left| std::time::Instant::now() + left));
+        // 睡着时只等这几样变（[`wait::changed_at`]，v5-25）；头一回要睡时才问
+        let mut keys = None;
         loop {
             let seen = wait::generation();
             if let Some(index) = many.check() {
@@ -6253,8 +6266,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             match until {
                 Some(None) => return Status::TIMEOUT,
                 Some(Some(until)) if std::time::Instant::now() >= until => return Status::TIMEOUT,
-                Some(Some(until)) => wait::wait_for_change(seen, wait::earlier(Some(until), due)),
-                None if due.is_some() => wait::wait_for_change(seen, due),
+                Some(Some(until)) => wait::wait_for_change_on(
+                    seen,
+                    wait::earlier(Some(until), due),
+                    keys.get_or_insert_with(|| many.keys()),
+                ),
+                None if due.is_some() => wait::wait_for_change_on(seen, due, keys.get_or_insert_with(|| many.keys())),
                 // 子进程还在的话，它结束时会触发（ADR 0211）
                 None if nobody_can_signal(seen) => {
                     if crate::verbose() {
@@ -6262,7 +6279,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                     }
                     return Status::NOT_IMPLEMENTED;
                 }
-                None => wait::wait_for_change(seen, None),
+                None => wait::wait_for_change_on(seen, None, keys.get_or_insert_with(|| many.keys())),
             }
         }
     }

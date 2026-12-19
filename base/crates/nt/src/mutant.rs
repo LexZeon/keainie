@@ -143,7 +143,7 @@ impl Mutant {
         }
     }
     fn changed(&self) {
-        crate::wait::changed();
+        crate::wait::changed_at(crate::wait::key_of(self));
         if let Some(link) = &self.link {
             link.shelf.changed();
         }

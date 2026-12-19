@@ -69,7 +69,7 @@ impl Port {
     /// 放一个包，叫醒等着的
     pub fn post(&self, packet: Packet) {
         self.packets.lock().unwrap_or_else(PoisonError::into_inner).push_back(packet);
-        crate::wait::changed();
+        crate::wait::changed_at(crate::wait::key_of(self));
     }
     /// 从头拿最多 `most` 个
     pub fn take(&self, most: usize) -> Vec<Packet> {

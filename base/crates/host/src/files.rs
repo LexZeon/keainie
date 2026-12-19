@@ -1805,9 +1805,9 @@ impl Storage for MacFile {
             crate::winmeta::Where::Fd(self.raw()),
             crate::winmeta::Identity::of_stat(&self.stat()?),
         );
-        // 安全：dup 出来的 fd 交给 fdopendir，之后只经 closedir 关
+        // 安全：复制出来的 fd 交给 fdopendir，之后只经 closedir 关；带 CLOEXEC，这时起的子进程拿不到
         let dir = unsafe {
-            let fd = libc::dup(self.raw());
+            let fd = libc::fcntl(self.raw(), libc::F_DUPFD_CLOEXEC, 0);
             if fd < 0 {
                 return Err(status_of(&io::Error::last_os_error()));
             }
