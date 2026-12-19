@@ -7,7 +7,8 @@
 //! 别的用 `dladdr` 问是哪个 Mac 的库（底座自己、系统库、Metal……），都对不上的记成「别处」（Windows 代码申请来、
 //! 自己写进去的那种）。都是公开的 Mach、dyld 接口。
 //!
-//! 每秒往文件追加一块累计表：块头 `@ <开始以后多少纳秒>\t<取了几轮>`，每行 `<win 或 mac> <名字>\t<几次>`。
+//! 每秒往文件追加一块累计表：块头 `@ <开始以后多少纳秒>\t<取了几轮>`，每行 `<win 或 mac> <名字>\t<函数>\t<线程>\t<几次>`
+//! （ADR 0300：Mac 的库里按 `dladdr` 给的最近的符号分，Windows 的映像、别处函数写 `-`；线程是它的名字）。
 //! 量一段时间：两头的块相减（`tools/base-perf/module-share.py`）。取样本身也花 CPU（每轮把每条线程问一遍），
 //! 所以量分数的底座不带它，只在找谁最贵时开。
 
@@ -39,8 +40,14 @@ const STATE: (libc::c_int, usize, usize) = (4, 21, 16);
 #[cfg(target_arch = "aarch64")]
 const STATE: (libc::c_int, usize, usize) = (6, 34, 32);
 
+/// 取到的一次：指令地址，哪条线程（线程的名字，底座的 Windows 线程叫 `windows-main`、`windows-<号>`，没名字的是「(无名)」）
+pub struct Sample {
+    pub at: u64,
+    pub thread: String,
+}
+
 /// 这个进程里正在跑的线程（除了 `skip`）此刻的指令地址
-pub fn running_addresses(skip: libc::mach_port_t) -> Vec<u64> {
+pub fn running_addresses(skip: libc::mach_port_t) -> Vec<Sample> {
     let mut found = Vec::new();
     let mut list: libc::thread_act_array_t = std::ptr::null_mut();
     let mut count: libc::mach_msg_type_number_t = 0;
@@ -53,8 +60,8 @@ pub fn running_addresses(skip: libc::mach_port_t) -> Vec<u64> {
     let threads = unsafe { std::slice::from_raw_parts(list, count as usize) };
     for &thread in threads {
         if thread != skip {
-            if let Some(at) = address_if_running(thread) {
-                found.push(at);
+            if let Some(sample) = address_if_running(thread) {
+                found.push(sample);
             }
         }
         // 安全：task_threads 给每个端口加了一次引用
@@ -71,12 +78,14 @@ pub fn running_addresses(skip: libc::mach_port_t) -> Vec<u64> {
     found
 }
 
-fn address_if_running(thread: libc::mach_port_t) -> Option<u64> {
-    // 安全：往栈上的结构里写，大小照 THREAD_BASIC_INFO_COUNT
-    let mut info: libc::thread_basic_info = unsafe { std::mem::zeroed() };
-    let mut size = libc::THREAD_BASIC_INFO_COUNT;
-    let asked = unsafe { libc::thread_info(thread, libc::THREAD_BASIC_INFO as u32, (&raw mut info).cast(), &mut size) };
-    if asked != 0 || info.run_state != libc::TH_STATE_RUNNING {
+fn address_if_running(thread: libc::mach_port_t) -> Option<Sample> {
+    // THREAD_EXTENDED_INFO 一次给运行状态和名字（`<mach/thread_info.h>`）
+    // 安全：往栈上的结构里写，大小照 THREAD_EXTENDED_INFO_COUNT
+    let mut info: libc::thread_extended_info = unsafe { std::mem::zeroed() };
+    let mut size = libc::THREAD_EXTENDED_INFO_COUNT;
+    let asked =
+        unsafe { libc::thread_info(thread, libc::THREAD_EXTENDED_INFO as u32, (&raw mut info).cast(), &mut size) };
+    if asked != 0 || info.pth_run_state != libc::TH_STATE_RUNNING {
         return None;
     }
     let (flavor, words, pc) = STATE;
@@ -84,19 +93,27 @@ fn address_if_running(thread: libc::mach_port_t) -> Option<u64> {
     let mut size = (words * 2) as libc::mach_msg_type_number_t;
     // 安全：往栈上的数组里写，最多 `size` 个 32 位字
     let got = unsafe { thread_get_state(thread, flavor, state.as_mut_ptr().cast(), &mut size) };
-    (got == 0).then_some(state[pc])
+    if got != 0 {
+        return None;
+    }
+    // 安全：名字是以 0 结尾的（不够长的补 0）
+    let name = unsafe { std::ffi::CStr::from_ptr(info.pth_name.as_ptr()) }.to_string_lossy();
+    let thread = if name.is_empty() { "(无名)".to_string() } else { name.into_owned() };
+    Some(Sample { at: state[pc], thread })
 }
 
-/// Mac 这边的哪个库（`dladdr`）：文件名
-pub fn mac_library(at: u64) -> Option<String> {
+/// Mac 这边的哪个库、库里离它最近的符号（`dladdr`）：库的文件名，符号名（没有的是 None）
+pub fn mac_place(at: u64) -> Option<(String, Option<String>)> {
     // 安全：dladdr 只往 info 里写
     let mut info: libc::Dl_info = unsafe { std::mem::zeroed() };
     if unsafe { libc::dladdr(at as *const libc::c_void, &mut info) } == 0 || info.dli_fname.is_null() {
         return None;
     }
-    // 安全：dladdr 给的是以 0 结尾的路径
+    // 安全：dladdr 给的是以 0 结尾的路径、符号名
     let path = unsafe { std::ffi::CStr::from_ptr(info.dli_fname) }.to_string_lossy();
-    Some(path.rsplit('/').next().unwrap_or(&path).to_string())
+    let symbol = (!info.dli_sname.is_null())
+        .then(|| unsafe { std::ffi::CStr::from_ptr(info.dli_sname) }.to_string_lossy().into_owned());
+    Some((path.rsplit('/').next().unwrap_or(&path).to_string(), symbol))
 }
 
 /// 指令地址记到哪一栏：Windows 的映像、Mac 的库、别处
@@ -125,22 +142,26 @@ pub fn start(views: impl Fn() -> Views + Send + 'static) {
         let me = unsafe { libc::pthread_mach_thread_np(libc::pthread_self()) };
         let start = Instant::now();
         let (mut counts, mut rounds) = (HashMap::<String, u64>::new(), 0u64);
-        // 同一页里的地址多半是同一个库，问过的记住（Windows 的映像每秒换一次表，一起清）
-        let mut mac_pages = HashMap::<u64, Option<String>>::new();
         let mut table = views();
         let mut written = Instant::now();
         loop {
             std::thread::sleep(Duration::from_millis(1));
             rounds += 1;
-            for at in running_addresses(me) {
-                let name =
-                    module_of(at, &table, |at| mac_pages.entry(at >> 12).or_insert_with(|| mac_library(at)).clone());
-                *counts.entry(name).or_default() += 1;
+            for Sample { at, thread } in running_addresses(me) {
+                // Mac 的库里再分到函数（ADR 0300）；Windows 的映像、别处只到模块
+                let mut symbol = None;
+                let module = module_of(at, &table, |at| {
+                    mac_place(at).map(|(lib, f)| {
+                        symbol = f;
+                        lib
+                    })
+                });
+                let symbol = symbol.unwrap_or_else(|| "-".into());
+                *counts.entry(format!("{module}\t{symbol}\t{thread}")).or_default() += 1;
             }
             if written.elapsed() >= Duration::from_secs(1) {
                 written = Instant::now();
                 table = views();
-                mac_pages.clear();
                 let mut block = format!("@ {}\t{rounds}\n", start.elapsed().as_nanos());
                 let mut rows: Vec<_> = counts.iter().collect();
                 rows.sort();
@@ -177,22 +198,28 @@ mod tests {
         let (stop, sink) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicU64::new(0)));
         let busy = {
             let (stop, sink) = (stop.clone(), sink.clone());
-            std::thread::spawn(move || spin(&stop, &sink))
+            std::thread::Builder::new().name("busy-test".into()).spawn(move || spin(&stop, &sink)).unwrap()
         };
         std::thread::sleep(Duration::from_millis(20));
         let me = unsafe { libc::pthread_mach_thread_np(libc::pthread_self()) };
         let program = std::env::current_exe().unwrap().file_name().unwrap().to_string_lossy().into_owned();
         let mut here = 0;
         for _ in 0..50 {
+            // 按线程、按 Mac 库里的函数分（ADR 0300）：取到的带着线程的名字，dladdr 说得出落在哪个函数里
             let found = running_addresses(me);
-            if found.iter().any(|&at| mac_library(at).as_deref() == Some(&program)) {
+            // （debug 编法里原子操作不内联，符号多半是 atomic 的 load、fetch_add，不一定是 spin 自己）
+            let in_spin = |s: &Sample| {
+                s.thread == "busy-test"
+                    && mac_place(s.at).is_some_and(|(lib, symbol)| lib == program && symbol.is_some())
+            };
+            if found.iter().any(in_spin) {
                 here += 1;
             }
             std::thread::sleep(Duration::from_millis(1));
         }
         stop.store(true, Ordering::Relaxed);
         busy.join().unwrap();
-        assert!(here >= 40, "50 轮里只有 {here} 轮取到它在 {program} 里");
+        assert!(here >= 40, "50 轮里只有 {here} 轮取到它在 {program} 里、带着函数名");
     }
 
     #[test]

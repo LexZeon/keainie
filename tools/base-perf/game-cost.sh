@@ -45,5 +45,6 @@ print(f"性能  每帧指令 {instr:.2f} 百万条（{len(got)} 遍：{'、'.joi
       f"  每帧能量 {statistics.median(g[6] for g in got):.2f} 毫焦"
       f"  每帧 CPU {cpu:.2f} ms（{'、'.join(f'{g[0]:.2f}' for g in got)}；能效核 {'、'.join(g[4] + '%' for g in got)}）"
       f"  每帧 GPU {statistics.median(g[1] for g in got):.3f} ms  {statistics.median(g[2] for g in got):.1f} 帧/秒"
+      f"（{'、'.join(f'{g[2]:.0f}' for g in got)}）"
       f"  帧间隔 p99 {statistics.median(g[3] for g in got):.1f} ms")
 EOF

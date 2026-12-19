@@ -210,8 +210,15 @@ import re, sys
 def instr(path):
     m = re.search(r"每帧指令 ([0-9.]+) 百万条", open(path, encoding="utf-8").read())
     return float(m.group(1)) if m else None
+def fps(path):
+    m = re.search(r"([0-9.]+) 帧/秒", open(path, encoding="utf-8").read())
+    return float(m.group(1)) if m else None
 a, b = instr(sys.argv[1]), instr(sys.argv[2])
-if a and b:
+fa, fb = fps(sys.argv[1]), fps(sys.argv[2])
+if a and b and fa and fb and abs(fb - fa) > fa * 0.05:
+    # 帧率变了（窗口落到了别的刷新率的屏幕上、屏幕换了）：每帧的活跟着变（60 和 120 帧差 2.5%，ADR 0300 后来），不比
+    print(f"性能和上一轮比  帧率不一样（{fa:.0f} → {fb:.0f} 帧/秒），每帧指令 {a:.2f} → {b:.2f} 百万条，不比；看屏幕再量")
+elif a and b:
     change = (b - a) / a * 100
     print(f"性能和上一轮比  每帧指令 {a:.2f} → {b:.2f} 百万条（{change:+.1f}%）" + ("  变慢了，查一下" if change > 3 else ""))
 PY

@@ -77,8 +77,15 @@ ADR 0237 那一组），Mac 主线程 34%～43%，DXMT 的渲染线程 36%～44%
 DXMT 的 `d3d11.dll` 3%、底座 1.5%；Windows 的映像一共 52～54%。故意让 `NtUserPeekMessage` 空转，底座那一栏涨到 43%。
 取样本身让整个进程的指令多 20%，量分数时不开。
 
+## 按线程、按函数分（ADR 0300）
+
+`module-share.py --by=thread|symbol|thread-module`。乙三遍：游戏的主线程 56～58%（游戏本身 37%、`sdl2.dll` 13%），DXMT 交帧、
+提交 Metal 的线程 17～19%（Metal 驱动、`objc_msgSend`），没名字的线程（系统线程池、Metal 自己的）18～20%，其中
+`iokit_user_client_trap` 7%：进内核找驱动办事，每帧约 0.3 毫秒，谁派的还不知道。Windows 那一半是游戏自己的活，
+Keainie 能动的是 Mac 这一半、DXMT 和底座。
+
 ## 下一步
 
-1. 按线程分（哪条线程在 `IOKit`、在 `sdl2.dll` 里），`sdl2.dll` 里按导出的函数分（PE 的导出表是公开格式，SDL2 开源）。
+1. 取样时顺着帧指针往上找几层（`vm_read_overwrite` 读栈，读不到就停），记第一个不是系统库的调用者：那 7% 的 IOKit 是谁派的。
 2. 服务质量：DXMT 的渲染线程现在是默认的，改了以后看每帧指令（该不变）和能量、帧间隔 p99（可能变）。
 3. 同一个负载在 Keainie 的 Wine（k7）上也量一份当参照。
