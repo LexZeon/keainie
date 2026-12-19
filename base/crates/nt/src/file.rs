@@ -354,11 +354,20 @@ pub struct File<S> {
     listing: Mutex<crate::listing::Cursor>,
     /// 打开时给的 [`MODE_BITS`] 那几位（第 16 类，ADR 0294）。复制的句柄是同一个文件对象，答的一样
     mode: u32,
+    /// 关联的 IO 完成端口、通知方式（v5-22）
+    completion: crate::completion::Completion,
 }
 
 impl<S> File<S> {
     pub fn new(storage: S, kind: Kind) -> File<S> {
-        File { storage, kind, turn: Mutex::default(), listing: Mutex::default(), mode: 0 }
+        File {
+            storage,
+            kind,
+            turn: Mutex::default(),
+            listing: Mutex::default(),
+            mode: 0,
+            completion: Default::default(),
+        }
     }
     /// 控制台的话当输入端（标准输入，[`crate::console`]）；别的不变
     #[must_use]
@@ -373,6 +382,10 @@ impl<S> File<S> {
     pub fn with_mode(mut self, mode: u32) -> File<S> {
         self.mode = mode & MODE_BITS;
         self
+    }
+    /// 关联的 IO 完成端口（v5-22）
+    pub fn completion(&self) -> &crate::completion::Completion {
+        &self.completion
     }
     pub fn mode(&self) -> u32 {
         self.mode
@@ -544,9 +557,10 @@ pub fn read<H: Host>(handles: &Handles<Object<H>>, memory: &impl Memory, call: R
     if let Some(event) = event {
         event.set();
     }
-    // 异步打开的（没让系统记位置）读完了也答「还没做完」，结果已经写好（/no_position_at_offset）
+    // 异步打开的（没让系统记位置）读完了也答「还没做完」，结果已经写好（/no_position_at_offset）；读到末尾也是，
+    // 末尾的结果在 IO_STATUS_BLOCK 和完成端口的包里（IoCompletion/file_read_eof 答 997，包里是 C0000011）
     let answer = match (status, file.kind) {
-        (Status::SUCCESS, Kind::Disk { keeps_position: false }) => Status::PENDING,
+        (Status::SUCCESS | Status::END_OF_FILE, Kind::Disk { keeps_position: false }) => Status::PENDING,
         _ => status,
     };
     Ok(Done { status, got, answer })
@@ -675,7 +689,20 @@ pub fn unlock<H: Host>(handles: &Handles<Object<H>>, memory: &impl Memory, call:
     }
 }
 
+/// 异步打开的管道（没带 FILE_SYNCHRONOUS_IO_*）、有人连着、现在一个字节也没有：读的话要挂着（v5-22）
+pub fn would_wait<S: Storage>(file: &File<S>) -> bool {
+    file.kind == Kind::Stream(Stream::Pipe)
+        && file.mode & (FILE_SYNCHRONOUS_IO_ALERT | FILE_SYNCHRONOUS_IO_NONALERT) == 0
+        && !file.storage.listening()
+        && file.storage.peek(0, 0).is_ok_and(|p| p.available == 0 && !p.other_end_closed)
+}
+
 impl<S: Storage> File<S> {
+    /// 管道、控制台从当前读，可能要等（挂着的读用，[`would_wait`]）
+    pub fn read_now(&self, into: u64, len: u32) -> Result<u32, Status> {
+        self.read(into, len, Place::Current)
+    }
+
     fn read(&self, into: u64, len: u32, place: Place) -> Result<u32, Status> {
         let turn = || self.turn.lock().unwrap_or_else(PoisonError::into_inner);
         match (self.kind, place) {

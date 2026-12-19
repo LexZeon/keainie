@@ -7,6 +7,7 @@
 pub mod alert;
 pub mod atom;
 pub mod class;
+pub mod completion;
 pub mod console;
 pub mod context;
 pub mod control;
@@ -564,6 +565,8 @@ pub enum Object<H: Host> {
     Key(Arc<registry::Key>),
     /// 可等待计时器（ADR 0292）
     Timer(Arc<timer::Timer>),
+    /// IO 完成端口（v5-22，[`completion`]）
+    Completion(Arc<completion::Port>),
 }
 
 impl<H: Host> Clone for Object<H> {
@@ -582,6 +585,7 @@ impl<H: Host> Clone for Object<H> {
             Object::Token(t) => Object::Token(t.clone()),
             Object::Key(k) => Object::Key(k.clone()),
             Object::Timer(t) => Object::Timer(t.clone()),
+            Object::Completion(c) => Object::Completion(c.clone()),
         }
     }
 }
@@ -605,6 +609,7 @@ impl<H: Host> Object<H> {
             (Object::Token(a), Object::Token(b)) => Arc::ptr_eq(a, b),
             (Object::Key(a), Object::Key(b)) => Arc::ptr_eq(a, b),
             (Object::Timer(a), Object::Timer(b)) => Arc::ptr_eq(a, b),
+            (Object::Completion(a), Object::Completion(b)) => Arc::ptr_eq(a, b),
             _ => false,
         }
     }

@@ -2,6 +2,7 @@
 //! 按编号把系统调用分给 `base-nt` 里的规则：取参数、写回结果。和处理器无关。
 
 use crate::memory::{self, ProgramMemory};
+use base_nt::completion::{self, Packet, Port};
 use base_nt::control::{self, Answer, Control};
 use base_nt::file::{self, FileInformation, Read, Storage, Write};
 use base_nt::handles::{Handle, HandleFlags, Handles, Opened};
@@ -677,6 +678,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             "NtQueryVirtualMemory" => Self::query_memory,
             "NtTerminateProcess" => Self::terminate_process,
             "NtOpenProcess" => Self::open_process,
+            "NtCreateIoCompletion" => Self::create_io_completion,
+            "NtSetIoCompletion" => Self::set_io_completion,
+            "NtRemoveIoCompletion" => Self::remove_io_completion,
+            "NtRemoveIoCompletionEx" => Self::remove_io_completion_ex,
             "NtReadVirtualMemory" => Self::read_virtual_memory,
             "NtRaiseException" => Self::raise_exception,
             "NtUnmapViewOfSection" => Self::unmap_view,
@@ -2047,6 +2052,203 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         status
     }
 
+    /// 异步打开的管道现在没有东西可读：真 Windows 马上答 PENDING，有了才读完、写 IO_STATUS_BLOCK、触发事件、放完成端口的包
+    /// （IoCompletion/pipe_read、pipe_read_nothing_yet、pipe_read_packet、pipe_read_result，v5-22）。
+    /// 另起一条 Mac 线程去等着读：Mac 的 read 直接写进程序给的地方。别的情况答 `None`，照常当场读
+    fn read_later(&self, call: &Read, value: u64) -> Option<Status> {
+        let Ok(Opened { object: Object::File(file), access }) = self.handles.get(call.file) else { return None };
+        if access & file::FILE_READ_DATA == 0
+            || !file::would_wait(&file)
+            || !self.memory.can_write(call.io_status_block, 16)
+        {
+            return None;
+        }
+        let event = match call.event {
+            0 => None,
+            handle => match self.handles.get(handle) {
+                Ok(Opened { object: Object::Event(event), .. }) => Some(event),
+                _ => return None,
+            },
+        };
+        if let Some(event) = &event {
+            event.reset();
+        }
+        let (buffer, length, io_status_block) = (call.buffer, call.length, call.io_status_block);
+        std::thread::spawn(move || {
+            let (status, got) = match file.read_now(buffer, length) {
+                Ok(0) if length != 0 => (Status::PIPE_BROKEN, 0),
+                Ok(got) => (Status::SUCCESS, got),
+                Err(status) => (status, 0),
+            };
+            let mut result = [0; 16];
+            result[..4].copy_from_slice(&status.0.to_ne_bytes());
+            result[8..].copy_from_slice(&u64::from(got).to_ne_bytes());
+            ProgramMemory::new().write(io_status_block, &result);
+            if let Some(event) = event {
+                event.set();
+            }
+            file.completion().done(value, status, got.into(), false);
+            wait::changed();
+        });
+        Some(Status::PENDING)
+    }
+
+    /// 一次读写做完了，文件关联了 IO 完成端口的放一个包（[`completion::Completion::done`]）。`value` 是 APC 参数
+    fn completed(&self, handle: Handle, value: u64, status: Status, information: u64, synchronous: bool) {
+        if value == 0 {
+            return;
+        }
+        if let Ok(Opened { object: Object::File(file), .. }) = self.handles.get(handle) {
+            file.completion().done(value, status, information, synchronous);
+        }
+    }
+
+    /// 文件的第 30 类：FILE_COMPLETION_INFORMATION（端口句柄、键，64 位 16 字节）；第 41 类：通知方式（ULONG）（v5-22）
+    fn set_completion(&self, call: FileInformation) -> Result<(), Status> {
+        let size = if call.class == completion::FILE_COMPLETION_INFORMATION { 16 } else { 4 };
+        if call.length < size {
+            return Err(Status::INFO_LENGTH_MISMATCH);
+        }
+        let mut given = [0u8; 16];
+        if !self.memory.read(call.buffer, &mut given[..size as usize])
+            || !self.memory.can_write(call.io_status_block, 16)
+        {
+            return Err(Status::ACCESS_VIOLATION);
+        }
+        let Opened { object: Object::File(file), .. } = self.handles.get(call.file)? else {
+            return Err(Status::OBJECT_TYPE_MISMATCH);
+        };
+        if call.class == completion::FILE_IO_COMPLETION_NOTIFICATION_INFORMATION {
+            file.completion().set_flags(u32::from_le_bytes(given[..4].try_into().unwrap()));
+            return Ok(());
+        }
+        let port = self.port(
+            u64::from_le_bytes(given[..8].try_into().unwrap()) as Handle,
+            completion::IO_COMPLETION_MODIFY_STATE,
+        )?;
+        file.completion().associate(port, u64::from_le_bytes(given[8..].try_into().unwrap()))
+    }
+
+    /// 句柄指着的端口
+    fn port(&self, handle: Handle, access: u32) -> Result<Arc<Port>, Status> {
+        match self.handles.get(handle)? {
+            Opened { object: Object::Completion(_), access: has } if has & access == 0 => Err(Status::ACCESS_DENIED),
+            Opened { object: Object::Completion(port), .. } => Ok(port),
+            _ => Err(Status::OBJECT_TYPE_MISMATCH),
+        }
+    }
+
+    /// NtCreateIoCompletion 的 4 个参数（照 Wine 的 winternl.h）：放句柄的地方、要的权限、OBJECT_ATTRIBUTES、同时跑几个线程（v5-22）。
+    /// 有名字的还没做；同时跑几个线程不管
+    fn create_io_completion(&self, a: &Arguments) -> Status {
+        let create = || {
+            let given = match a.get(2) {
+                0 => None,
+                at => Some(Name::read(&self.memory, at)?),
+            };
+            if given.as_ref().is_some_and(|name| name.text.is_some()) {
+                return Err(Status::NOT_IMPLEMENTED);
+            }
+            if !self.memory.can_write(a.get(0), 8) {
+                return Err(Status::ACCESS_VIOLATION);
+            }
+            let access = match a.get(1) as u32 {
+                a if a & 0x0200_0000 != 0 => completion::IO_COMPLETION_ALL_ACCESS,
+                a => a,
+            };
+            let flags =
+                given.as_ref().map_or_else(HandleFlags::default, |name| HandleFlags::from_attributes(name.flags));
+            let handle = self.handles.insert_with(Object::Completion(Arc::default()), access, flags, None);
+            self.memory.write(a.get(0), &(handle as u64).to_le_bytes());
+            Ok(())
+        };
+        create().err().unwrap_or(Status::SUCCESS)
+    }
+
+    /// NtSetIoCompletion 的 5 个参数：端口、键、值、状态、Information（PostQueuedCompletionStatus）
+    fn set_io_completion(&self, a: &Arguments) -> Status {
+        match self.port(a.handle(0), completion::IO_COMPLETION_MODIFY_STATE) {
+            Ok(port) => {
+                port.post(Packet {
+                    key: a.get(1),
+                    value: a.get(2),
+                    status: Status(a.get(3) as u32),
+                    information: a.get(4),
+                });
+                Status::SUCCESS
+            }
+            Err(status) => status,
+        }
+    }
+
+    /// 从端口拿最多 `most` 个包，没有就等：`timeout_at` 是放 LARGE_INTEGER 的地方，0 是一直等。
+    /// 等到时间还没有答 102（IoCompletion/empty_now、empty_wait）
+    fn take_packets(&self, port: &Port, most: usize, timeout_at: u64) -> Result<Vec<Packet>, Status> {
+        let timeout = match timeout_at {
+            0 => None,
+            at => Some(self.memory.read_i64(at).ok_or(Status::ACCESS_VIOLATION)?),
+        };
+        let until = timeout.map(|value| wait::left(value, now).map(|left| std::time::Instant::now() + left));
+        loop {
+            let seen = wait::generation();
+            let got = port.take(most);
+            if !got.is_empty() {
+                return Ok(got);
+            }
+            match until {
+                Some(None) => return Err(Status::TIMEOUT),
+                Some(Some(until)) if std::time::Instant::now() >= until => return Err(Status::TIMEOUT),
+                Some(until) => wait::wait_for_change(seen, until),
+                None => wait::wait_for_change(seen, None),
+            }
+        }
+    }
+
+    /// NtRemoveIoCompletion 的 5 个参数：端口、放键的地方、放值的地方、IO_STATUS_BLOCK、放超时的地方（GetQueuedCompletionStatus）
+    fn remove_io_completion(&self, a: &Arguments) -> Status {
+        let remove = || {
+            let port = self.port(a.handle(0), wait::SYNCHRONIZE | completion::IO_COMPLETION_MODIFY_STATE)?;
+            let packet = self.take_packets(&port, 1, a.get(4))?[0];
+            if !self.memory.write(a.get(1), &packet.key.to_le_bytes())
+                || !self.memory.write(a.get(2), &packet.value.to_le_bytes())
+                || !self.memory.write(a.get(3), &packet.io_status())
+            {
+                return Err(Status::ACCESS_VIOLATION);
+            }
+            Ok(())
+        };
+        remove().err().unwrap_or(Status::SUCCESS)
+    }
+
+    /// NtRemoveIoCompletionEx 的 6 个参数：端口、FILE_IO_COMPLETION_INFORMATION 的表、表有几格、放拿了几个的地方、放超时的地方、
+    /// 能不能被叫醒（APC 还没做，不管）（GetQueuedCompletionStatusEx）。等到时间也写拿了 0 个（IoCompletion/ex_empty）
+    fn remove_io_completion_ex(&self, a: &Arguments) -> Status {
+        let remove = || {
+            let port = self.port(a.handle(0), wait::SYNCHRONIZE | completion::IO_COMPLETION_MODIFY_STATE)?;
+            let most = (a.get(2) & 0xffff_ffff) as usize;
+            if most == 0 {
+                return Err(Status::INVALID_PARAMETER);
+            }
+            let got = match self.take_packets(&port, most, a.get(4)) {
+                Ok(got) => got,
+                Err(status) => {
+                    self.memory.write(a.get(3), &0u32.to_le_bytes());
+                    return Err(status);
+                }
+            };
+            for (i, packet) in got.iter().enumerate() {
+                if !self.memory.write(a.get(1) + (i * completion::ENTRY_SIZE) as u64, &packet.entry()) {
+                    return Err(Status::ACCESS_VIOLATION);
+                }
+            }
+            if !self.memory.write(a.get(3), &(got.len() as u32).to_le_bytes()) {
+                return Err(Status::ACCESS_VIOLATION);
+            }
+            Ok(())
+        };
+        remove().err().unwrap_or(Status::SUCCESS)
+    }
+
     /// 这台 Mac 现在的时区（`now` 是 1601 年起的 100 纳秒）
     fn zone(&self, now: u64) -> zone::Zone {
         crate::zone::current((now / 10_000_000) as i64 - 11_644_473_600)
@@ -2288,6 +2490,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 base_nt::dos::Target::Nul | base_nt::dos::Target::File(_) => return Err(Status::NOT_IMPLEMENTED),
             };
             let flags = HandleFlags::from_attributes(name.flags);
+            // 记上打开方式：没带 FILE_SYNCHRONOUS_IO_* 的是异步的，读不到东西时挂着（v5-22）
+            let file = file.with_mode(a.get(6) as u32);
             let handle = self.handles.insert_with(Object::File(Arc::new(file)), how.access, flags, None);
             let mut result = [0; 16];
             result[8..].copy_from_slice(&information.to_ne_bytes());
@@ -6531,6 +6735,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 result[8..].copy_from_slice(&u64::from(written).to_ne_bytes());
                 // 写之前查过这里能写。万一别的线程刚把它收走，数据已经写出去了，还是算成功
                 self.memory.write(call.io_status_block, &result);
+                // 关联了 IO 完成端口的，同步写完也来一个包（IoCompletion/file_write_packet）
+                self.completed(call.file, a.get(3), Status::SUCCESS, written.into(), true);
                 Status::SUCCESS
             }
             Err(status) => status,
@@ -6601,6 +6807,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             length: a.get(6) as u32,
             byte_offset: a.get(7),
         };
+        if let Some(status) = self.read_later(&call, a.get(3)) {
+            return status;
+        }
         match file::read(&self.handles, &self.memory, call) {
             Ok(done) => {
                 let mut result = [0; 16];
@@ -6608,6 +6817,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 result[8..].copy_from_slice(&u64::from(done.got).to_ne_bytes());
                 // 读之前查过这里能写，同 NtWriteFile
                 self.memory.write(call.io_status_block, &result);
+                self.completed(call.file, a.get(3), done.status, done.got.into(), done.answer != Status::PENDING);
                 done.answer
             }
             Err(status) => status,
@@ -6729,6 +6939,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             }
             // 设属性、时间（ADR 0251）：SetFileAttributesW、SetFileTime 走第 4 类
             file::FILE_BASIC_INFORMATION => file::set_basic(&self.handles, &self.memory, call),
+            // 关联 IO 完成端口、通知方式（v5-22）
+            completion::FILE_COMPLETION_INFORMATION | completion::FILE_IO_COMPLETION_NOTIFICATION_INFORMATION => {
+                self.set_completion(call)
+            }
             _ => file::set_position(&self.handles, &self.memory, call),
         };
         match done {

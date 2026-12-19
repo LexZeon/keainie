@@ -362,6 +362,23 @@
     做 IO 完成端口：端口对象（NtCreateIoCompletion、NtSetIoCompletion、NtRemoveIoCompletion、NtRemoveIoCompletionEx，参数照 Wine 的 winternl.h
     当线索）、能等、文件关联（NtSetInformationFile 的 FileCompletionInformation、FileIoCompletionNotificationInformation）。
     底座的读写现在都当场做完；管道先挂读要真的挂着（另起线程读完再写 IO_STATUS_BLOCK、触发事件、放包），这是这一组最大的一块。
+  - **v5-22（M6）做完了**：IO 完成端口。`base_nt::completion`（端口是一队包，先进先出；文件上记关联的端口和键、通知方式；
+    读写做完放包：同步成功的也放，设了「成功了不要包」的不放，没给 APC 参数的不放；先写测试 3 个，故意弄坏四处都抓到），
+    对象种类加 `Object::Completion`（有包算触发，等到也不拿走）。calls.rs 接上 NtCreateIoCompletion、NtSetIoCompletion、
+    NtRemoveIoCompletion、NtRemoveIoCompletionEx（等的办法和 NtWaitForSingleObject 一样：没有就睡，有东西变了再看；到时间答 102、
+    Ex 写拿了 0 个），文件的第 30 类（关联）、第 41 类（通知方式），NtReadFile、NtWriteFile 做完放包。照真 Windows 的 `file_read_eof`：
+    异步打开的文件读到末尾也答 PENDING、结果在包里。管道先挂读：建管道时记上打开方式，异步打开、有人连着、现在一个字节也没有的读，
+    马上答 PENDING，另起一条 Mac 线程等着读（Mac 的 read 直接写进程序给的地方），读完写 IO_STATUS_BLOCK、触发事件、放包。
+    27 道全对。比分的 compare.awk 以前不认 `IoCompletion/` 前缀（这一组没算分），加上，单算一项。
+    整轮（`r-v22`，比 `r-v21b`）：整卷 2416 / 2473 到 2443 / 2500（新对 27、新错 0），按调用 80 / 92 到 81 / 93，别的不变，
+    管道 19 / 20（一次没出 zz）；单独跑 40 遍、四个一起跑 60 遍都全对，先记着，下一轮整轮再掉就查。每帧指令 18.28 百万条。
+    osu! 在底座上过了建 IO 完成端口，.NET 线程池起来了，下一个挡的是 **NtSuspendThread**（垃圾回收挂起别的线程、读它们的寄存器、改道），
+    同一次新撞上 NtSetInformationThread 的新用法、NtYieldExecution、NtIsProcessInJob、NtOpenThread、NtFlushProcessWriteBuffers。
+  - **下一轮（v5-23，M6）第一条命令**（跑过）：
+    `S=/private/tmp/claude-501/s/818295191470/scratchpad; cd $S/v20/osu/lib/app && KEAINIE_BASE_HEADLESS=1 KEAINIE_BASE_ONE_DISPLAY=1 timeout 120 $S/base-target/x86_64-apple-darwin/release/keainie-base --ntdll-start $S/rt-m6/lib/wine/x86_64-windows/ntdll.dll "$S/v20/osu/lib/app/osu!.exe" 2>&1 | grep -v "^   at " | head -30`
+    挂起别的线程（NtSuspendThread、NtResumeThread 对别的线程，NtGetContextThread、NtSetContextThread 对挂起的线程）：
+    按「先探最多 3 轮」，大胆的路是用 Mac 的信号让那条线程停在信号处理里、把寄存器存成 CONTEXT，改了再照着回去；
+    先出一组题问真 Windows（挂起计数、挂起后读到的 CONTEXT 是不是停在用户代码、改 Rip 以后恢复走到哪）。
 - 和真 Windows 写法不一样、明知的一处（v5-2）：文件句柄的对象名（`NtQueryObject` 第 1 类）底座答 `\??\Z:\…`，真 Windows 答
   `\Device\HarddiskVolumeN\…`。借来的 kernelbase（Wine）的 `GetFinalPathNameByHandleW` 只认前一种，程序最常用的是它，它答的 `\\?\Z:\…`
   和真 Windows 一样（控制台题 `final_path_*`）；直接问 `NtQueryObject` 的程序会看到不一样的写法，等有软件撞上再说。
@@ -464,6 +481,7 @@ Codex 交过的成品在桌面的沟通桥里（不进仓库），只当线索�
 ### 轮次账（每轮一行；类型：探路、定型、主线、插队）
 | 轮 | 日期 | 里程碑 | 类型 | 做了什么 | 结果、离验收还差什么 |
 |---|---|---|---|---|---|
+| v5-22 | 2026-12-19 | M6 | 底座 | IO 完成端口（端口、放包拿包、等、文件关联、通知方式、读写做完放包、管道先挂读另起线程完成）；compare.awk 认 IoCompletion/ | 整卷 2443 / 2500（新对 27、新错 0），按调用 81 / 93，管道 19 / 20 一次（单跑 100 遍全对）。osu! 的 .NET 线程池起来了，挡在 NtSuspendThread（垃圾回收挂起线程）；离验收还远 |
 | v5-21 | 2026-12-19 | M6 | 底座 | 进程那一组（q_process.h，24 道）问真 Windows、做：打开自己的进程、读自己的内存（读不全一个字节也不给，按 Windows 的页判断）、列进程（第 5 类）；IO 完成端口那一组（q_iocp.h，27 道）先收进标准答案 | 整卷 2416 / 2473（新对 24、新错 0），按调用 80 / 92，别的不变。osu! 过了 Velopack，挡在 IO 完成端口；离验收还远（窗口还没开出来） |
 | v5-20 | 2026-12-19 | M6 | 探路 | 定 M6：osu!lazer（.NET 8、SDL3、D3D11，开源、不要登录、没有反作弊、有 Mac 原生版作参照），官方包摘要对上。默认运行时开出设置向导（2 档）；底座上 .NET 运行时起来、跑进 Main，卡在 Velopack 找自己的路径（打开自己的进程没做、列进程答参数错），记下同一次撞上的 10 种没做的调用 | 离验收：进程那一组（打开进程、列进程、列模块）出题问真 Windows、做；之后看下一个挡的。目标清单加 osu! 一行 |
 | v5-19 | 2026-12-19 | — | 底座 | Wine 补丁 0005：kernelbase 格式化数字时一个字都没写出来就写 `0`（真 Windows 的答案 `w_numfmt.h`，两台一样），运行时副本 `rt-m6`；查清新编的 kernelbase 和原来的只差编进去的源码路径 | 窗口 1166 到 1168 / 1314（新对 2、新错 0），别的都不变，每帧指令 18.30 百万条。Everything 空文件显示「0 KB」。M6 还没定，下一轮定 |
