@@ -1268,3 +1268,13 @@ Window/accel_extra_shift	top:kd:11 top:kd:10 top:kd:4f top:ch:f
 Window/accel_repeat	top:cmd:301:1:0 ta:100 top:cmd:301:1:0 ta:100
 Window/accel_child_focus	child:kd:11 top:init:bar top:popup:file:0:0 top:cmd:102:1:0 ta:100
 Window/accel_typeahead	child2:kd:41 top:cmd:304:1:0 ta:102
+Window/restyle_resize	start=16,39 style=16,39 moved=16,39 resized=0,0
+Window/rawin_move	registered=1 seen=input0,move first=wparam=0 ask=0,48 head=24 type=0 size=48 dev=0 hwparam=0 got=48 flags=0 buttons=0000 data=0 raw=0 x=7 y=-3 extra=1234
+Window/rawin_errors	bad_handle=-1,6 bad_header=-1,87 small=-1,122,48 bad_command=-1,87 null_size=-1,998 small_header=-1,122
+Window/rawin_down	seen=input0,ldown first=wparam=0 ask=0,48 head=24 type=0 size=48 dev=0 hwparam=0 got=48 flags=0 buttons=0001 data=0 raw=0 x=0 y=0 extra=1234
+Window/rawin_up	seen=input0,lup first=wparam=0 ask=0,48 head=24 type=0 size=48 dev=0 hwparam=0 got=48 flags=0 buttons=0002 data=0 raw=0 x=0 y=0 extra=1234
+Window/rawin_wheel	seen=input0,wheel first=wparam=0 ask=0,48 head=24 type=0 size=48 dev=0 hwparam=0 got=48 flags=0 buttons=0400 data=-120 raw=0 x=0 y=0 extra=1234
+Window/rawin_move_down	seen=input0,move,ldown,input0,lup first=wparam=0 ask=0,48 head=24 type=0 size=48 dev=0 hwparam=0 got=48 flags=0 buttons=0001 data=0 raw=0 x=-4 y=5 extra=1234
+Window/rawin_nolegacy	registered=1 seen=input0,input0,input0
+Window/rawin_no_target	registered=1 inputs=1 first=wparam=0 ask=0,48 head=24 type=0 size=48 dev=0 hwparam=0 got=48 flags=0 buttons=0000 data=0 raw=0 x=-2 y=0 extra=1234
+Window/rawin_removed	removed=1 inputs=0

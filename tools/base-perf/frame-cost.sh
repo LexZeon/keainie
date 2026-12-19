@@ -18,6 +18,10 @@ rm -rf "$out/run.trace"
 envs=()
 # 空的不带：xctrace 不收 `--env K=`（整轮检查设了 ROUND_MAIN_SCREEN 时 KEAINIE_BASE_SHOW_ON 是空的），底座也把空的当没设
 while IFS='=' read -r k v; do [ -n "$v" ] && envs+=(--env "$k=$v"); done < <(env | grep '^KEAINIE_' || true)
+# xctrace 录的时候在系统的临时文件夹里写几百 MB 到几 GB 的 instruments*.ktrace，录完不删（2026-12-19 攒了 188 个、171 GB；
+# 它不认 TMPDIR）。录之前记下已有的，导出完删这次新多出来、又没有进程开着的（别的 xctrace 正在录的不碰）
+tmp=$(getconf DARWIN_USER_TEMP_DIR); tmp=${tmp%/}
+before=$(find "$tmp" -maxdepth 1 -name 'instruments*.ktrace' 2>/dev/null || true)
 (cd "$work" && xcrun xctrace record --template 'Metal System Trace' --time-limit "${secs}s" --output "$out/run.trace" \
     ${envs[@]+"${envs[@]}"} --launch -- "$@") > "$out/record.txt" 2>&1 &
 recording=$!
@@ -34,5 +38,10 @@ wait "$recording" || true
 for t in ca-client-present-request ProcessCPUUsage metal-gpu-intervals time-profile; do
     xcrun xctrace export --input "$out/run.trace" \
         --xpath "/trace-toc/run[@number=\"1\"]/data/table[@schema=\"$t\"]" > "$out/$t.xml"
+done
+for f in "$tmp"/instruments*.ktrace; do
+    [ -e "$f" ] || continue
+    case $'\n'"$before"$'\n' in *$'\n'"$f"$'\n'*) continue ;; esac
+    lsof "$f" > /dev/null 2>&1 || rm -f "$f"
 done
 python3 -I "$here/frame-cost.py" "$out" "$from" "$((secs - 1))" | tee "$out/cost.txt"

@@ -50,6 +50,149 @@ pub const RIM_TYPEKEYBOARD: u32 = 1;
 /// 设备表：一个鼠标、一个键盘（句柄是底座自己定的，程序只拿来再问）
 pub const DEVICES: [(u64, u32); 2] = [(0x0001_0041, RIM_TYPEMOUSE), (0x0001_0043, RIM_TYPEKEYBOARD)];
 
+/// 文档「RAWINPUTHEADER」在 x64 上：种类 4、整条多大 4、设备句柄 8、wParam 8
+pub const HEADER_SIZE: usize = 24;
+/// 文档「RAWMOUSE」：usFlags 2（后面空 2）、usButtonFlags 2、usButtonData 2、ulRawButtons 4、lLastX 4、lLastY 4、ulExtraInformation 4
+pub const MOUSE_SIZE: usize = 24;
+/// 文档「GetRawInputData」的 uiCommand
+pub const RID_INPUT: u32 = 0x1000_0003;
+pub const RID_HEADER: u32 = 0x1000_0005;
+/// 文档「WM_INPUT」的 wParam：程序在前台时来的
+pub const RIM_INPUT: u64 = 0;
+pub const ERROR_INVALID_HANDLE: u32 = 6;
+pub const WM_INPUT: u32 = 0x00FF;
+
+/// 一下鼠标的原始输入（文档「RAWMOUSE」）
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Mouse {
+    /// usFlags：0 是相对移动（MOUSE_MOVE_RELATIVE）
+    pub flags: u16,
+    /// usButtonFlags：RI_MOUSE_*（左键按下 0x1、松开 0x2，右键 0x4、0x8，中键 0x10、0x20，滚轮 0x400，横滚 0x800）
+    pub buttons: u16,
+    /// usButtonData：滚轮转了多少
+    pub data: u16,
+    pub x: i32,
+    pub y: i32,
+    /// ulExtraInformation：SendInput 给的 dwExtraInfo
+    pub extra: u32,
+}
+
+impl Mouse {
+    /// SendInput 的一个 MOUSEINPUT（文档「MOUSEINPUT」）换成原始输入：MOUSEEVENTF_ 的按键位一一换成 RI_MOUSE_ 的，
+    /// 滚轮的转动放 usButtonData；只挪了的 dx、dy 照给的
+    pub fn from_send_input(flags: u32, dx: i32, dy: i32, data: u32, extra: u64) -> Mouse {
+        const MOVE: u32 = 0x0001;
+        const WHEEL: u32 = 0x0800;
+        const HWHEEL: u32 = 0x1000;
+        let mut buttons = 0u16;
+        for (bit, raw) in [(0x2, 0x1), (0x4, 0x2), (0x8, 0x4), (0x10, 0x8), (0x20, 0x10), (0x40, 0x20)] {
+            if flags & bit != 0 {
+                buttons |= raw;
+            }
+        }
+        let mut wheel = 0;
+        if flags & WHEEL != 0 {
+            buttons |= 0x400;
+            wheel = data as u16;
+        } else if flags & HWHEEL != 0 {
+            buttons |= 0x800;
+            wheel = data as u16;
+        }
+        let (x, y) = if flags & MOVE != 0 { (dx, dy) } else { (0, 0) };
+        Mouse { flags: 0, buttons, data: wheel, x, y, extra: extra as u32 }
+    }
+
+    /// 按下、松开一个键（RI_MOUSE_*）
+    pub fn button(button: crate::input::Button, up: bool) -> Mouse {
+        let down = match button {
+            crate::input::Button::Left => 0x1,
+            crate::input::Button::Right => 0x4,
+            crate::input::Button::Middle => 0x10,
+        };
+        Mouse { buttons: if up { down << 1 } else { down }, ..Mouse::default() }
+    }
+
+    /// 整条 RAWINPUT：头（种类、大小、设备、wParam）接 RAWMOUSE
+    pub fn record(&self, device: u64, wparam: u64) -> [u8; HEADER_SIZE + MOUSE_SIZE] {
+        let mut b = [0u8; HEADER_SIZE + MOUSE_SIZE];
+        b[0..4].copy_from_slice(&RIM_TYPEMOUSE.to_le_bytes());
+        b[4..8].copy_from_slice(&((HEADER_SIZE + MOUSE_SIZE) as u32).to_le_bytes());
+        b[8..16].copy_from_slice(&device.to_le_bytes());
+        b[16..24].copy_from_slice(&wparam.to_le_bytes());
+        let m = &mut b[HEADER_SIZE..];
+        m[0..2].copy_from_slice(&self.flags.to_le_bytes());
+        m[4..6].copy_from_slice(&self.buttons.to_le_bytes());
+        m[6..8].copy_from_slice(&self.data.to_le_bytes());
+        m[12..16].copy_from_slice(&self.x.to_le_bytes());
+        m[16..20].copy_from_slice(&self.y.to_le_bytes());
+        m[20..24].copy_from_slice(&self.extra.to_le_bytes());
+        b
+    }
+}
+
+pub const ERROR_NOACCESS: u32 = 998;
+
+/// GetRawInputData 怎么答（真 Windows 2022、2025 的 `Window/rawin_move`、`rawin_errors`）
+#[derive(Debug, PartialEq, Eq)]
+pub enum Read<'a> {
+    /// 答 -1、这个错误码，什么也不写（句柄不对 6；头的大小不是 24、命令不是 RID_INPUT 或 RID_HEADER 87；没给大小在哪 998）
+    Fail(u32),
+    /// 没给地方：答 0，要的大小写回去（RID_INPUT 48，RID_HEADER 24）
+    Size(u32),
+    /// 地方不够：答 -1、错误码 122，要的大小写回去
+    TooSmall(u32),
+    /// 写这一段，答它多长
+    Copy(&'a [u8]),
+}
+
+/// `record` 是句柄找到的整条（找不到是 None），`room` 是给的地方多大（没给地方是 None），`size_given` 是给没给「大小在哪」
+pub fn read(record: Option<&[u8]>, command: u32, room: Option<u32>, size_given: bool, header_size: u32) -> Read<'_> {
+    if !size_given {
+        return Read::Fail(ERROR_NOACCESS);
+    }
+    if header_size as usize != HEADER_SIZE {
+        return Read::Fail(ERROR_INVALID_PARAMETER);
+    }
+    let Some(record) = record else { return Read::Fail(ERROR_INVALID_HANDLE) };
+    let part = match command {
+        RID_INPUT => record,
+        RID_HEADER => &record[..HEADER_SIZE.min(record.len())],
+        _ => return Read::Fail(ERROR_INVALID_PARAMETER),
+    };
+    match room {
+        None => Read::Size(part.len() as u32),
+        Some(room) if (room as usize) < part.len() => Read::TooSmall(part.len() as u32),
+        Some(_) => Read::Copy(part),
+    }
+}
+
+/// 送出去的原始输入：句柄 → 整条（WM_INPUT 的 lParam 就是句柄，程序拿它问 GetRawInputData）。留最近 [`Records::KEEP`] 条，
+/// 更早的问不到（文档只保证处理那条 WM_INPUT 时问得到）
+#[derive(Debug, Default)]
+pub struct Records {
+    next: u32,
+    kept: std::collections::VecDeque<(u64, Vec<u8>)>,
+}
+
+impl Records {
+    pub const KEEP: usize = 256;
+
+    /// 存一条，答它的句柄（不是 0、和最近的不重）
+    pub fn keep(&mut self, record: Vec<u8>) -> u64 {
+        self.next = self.next.wrapping_add(1);
+        let handle = 0x0010_0000 | u64::from(self.next & 0x000f_ffff) << 2;
+        if self.kept.len() == Self::KEEP {
+            self.kept.pop_front();
+        }
+        self.kept.push_back((handle, record));
+        handle
+    }
+
+    pub fn get(&self, handle: u64) -> Option<&[u8]> {
+        self.kept.iter().rev().find(|(h, _)| *h == handle).map(|(_, r)| r.as_slice())
+    }
+}
+
 /// 一条登记（文档「RAWINPUTDEVICE」）
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Device {
@@ -124,6 +267,11 @@ impl Registry {
         Ok(())
     }
 
+    /// 鼠标（用途页 1、用途 2）登记了没有：登记的那条
+    pub fn mouse(&self) -> Option<Device> {
+        self.devices.get(&(1, 2)).copied()
+    }
+
     /// 登记了的，按用途页、用途排好
     pub fn registered(&self) -> Vec<Device> {
         self.devices.values().copied().collect()
@@ -154,6 +302,61 @@ pub fn fit(have: usize, room: Option<u32>) -> Fit {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// RAWINPUT 的排法（文档「RAWINPUTHEADER」「RAWMOUSE」，x64）和 SendInput 标志的换法
+    #[test]
+    fn mouse_records_are_laid_out_like_the_documents() {
+        // 挪 (7, -3) 带着左键按下、额外信息 0x1234
+        let m = Mouse::from_send_input(0x0001 | 0x0002, 7, -3, 0, 0x1234);
+        assert_eq!(m, Mouse { flags: 0, buttons: 0x1, data: 0, x: 7, y: -3, extra: 0x1234 });
+        let b = m.record(0, RIM_INPUT);
+        assert_eq!(b.len(), 48);
+        assert_eq!(u32::from_le_bytes(b[0..4].try_into().unwrap()), RIM_TYPEMOUSE);
+        assert_eq!(u32::from_le_bytes(b[4..8].try_into().unwrap()), 48);
+        assert_eq!(u16::from_le_bytes(b[28..30].try_into().unwrap()), 0x1);
+        assert_eq!(i32::from_le_bytes(b[36..40].try_into().unwrap()), 7);
+        assert_eq!(i32::from_le_bytes(b[40..44].try_into().unwrap()), -3);
+        assert_eq!(u32::from_le_bytes(b[44..48].try_into().unwrap()), 0x1234);
+        // 没带 MOUSEEVENTF_MOVE 的 dx、dy 不算；滚轮往后转 120
+        let wheel = Mouse::from_send_input(0x0800, 5, 5, (-120i32) as u32, 0);
+        assert_eq!((wheel.buttons, wheel.data as i16, wheel.x, wheel.y), (0x400, -120, 0, 0));
+        // 右键、中键松开
+        assert_eq!(Mouse::from_send_input(0x0010 | 0x0040, 0, 0, 0, 0).buttons, 0x8 | 0x20);
+        assert_eq!(Mouse::button(crate::input::Button::Right, false).buttons, 0x4);
+        assert_eq!(Mouse::button(crate::input::Button::Middle, true).buttons, 0x20);
+    }
+
+    /// 真 Windows 2022、2025 的 `Window/rawin_move`（问大小、头、整条）、`rawin_errors`
+    #[test]
+    fn reads_answer_like_the_real_one() {
+        let whole = Mouse { x: 7, y: -3, extra: 0x1234, ..Mouse::default() }.record(0, RIM_INPUT);
+        let r = Some(&whole[..]);
+        assert_eq!(read(r, RID_INPUT, None, true, 24), Read::Size(48));
+        assert_eq!(read(r, RID_HEADER, None, true, 24), Read::Size(24));
+        assert_eq!(read(r, RID_HEADER, Some(24), true, 24), Read::Copy(&whole[..24]));
+        assert_eq!(read(r, RID_INPUT, Some(64), true, 24), Read::Copy(&whole[..]));
+        assert_eq!(read(None, RID_INPUT, Some(64), true, 24), Read::Fail(ERROR_INVALID_HANDLE));
+        assert_eq!(read(r, RID_INPUT, Some(64), true, 23), Read::Fail(ERROR_INVALID_PARAMETER));
+        assert_eq!(read(r, RID_INPUT, Some(10), true, 24), Read::TooSmall(48));
+        assert_eq!(read(r, 0x12345, Some(64), true, 24), Read::Fail(ERROR_INVALID_PARAMETER));
+        assert_eq!(read(r, RID_INPUT, Some(64), false, 24), Read::Fail(ERROR_NOACCESS));
+        assert_eq!(read(r, RID_HEADER, Some(10), true, 24), Read::TooSmall(24));
+    }
+
+    /// 句柄不是 0、各不相同，只留最近的那些
+    #[test]
+    fn records_keep_the_latest() {
+        let mut r = Records::default();
+        let first = r.keep(vec![1]);
+        let second = r.keep(vec![2]);
+        assert!(first != 0 && second != 0 && first != second);
+        assert_eq!(r.get(second), Some(&[2u8][..]));
+        for i in 0..Records::KEEP {
+            r.keep(vec![i as u8]);
+        }
+        assert_eq!(r.get(first), None);
+        assert_eq!(r.get(0x1234), None);
+    }
 
     const W: u64 = 0x1_0020;
 

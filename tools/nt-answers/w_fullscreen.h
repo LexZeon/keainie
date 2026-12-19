@@ -335,3 +335,37 @@ static void probe_fullscreen(void)
            (unsigned long)GetWindowLongW(p, GWL_EXSTYLE), p ? full_where(p) : "-", full_seen);
     if (p) DestroyWindow(p);
 }
+
+/* SetWindowLong 去掉标题栏和边框、不带 SWP_FRAMECHANGED，接着只挪、再改大小（SDL 切无边框全屏就是这样，M4）：
+ * 客户区什么时候照新样式重算。打窗口比客户区宽多少、高多少（边框和标题栏的厚度），三个时刻各一次 */
+static void probe_restyle_resize(void)
+{
+    WNDCLASSW wc;
+    HWND w;
+    RECT wr, cr;
+    char text[256];
+    int i;
+    memset(&wc, 0, sizeof wc);
+    wc.lpfnWndProc = DefWindowProcW;
+    wc.hInstance = GetModuleHandleW(NULL);
+    wc.lpszClassName = L"KeainieRestyle";
+    RegisterClassW(&wc);
+    w = CreateWindowExW(0, L"KeainieRestyle", L"restyle", WS_OVERLAPPEDWINDOW | WS_VISIBLE, 100, 100, 400, 300, NULL, NULL,
+                        GetModuleHandleW(NULL), NULL);
+    if (!w) {
+        printf("Window/restyle_resize\tfailed\n");
+        return;
+    }
+    text[0] = 0;
+    for (i = 0; i < 4; i++) {
+        if (i == 1) SetWindowLongW(w, GWL_STYLE, (GetWindowLongW(w, GWL_STYLE) & ~WS_OVERLAPPEDWINDOW) | WS_POPUP);
+        if (i == 2) SetWindowPos(w, NULL, 120, 110, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+        if (i == 3) SetWindowPos(w, NULL, 120, 110, 500, 350, SWP_NOZORDER | SWP_NOACTIVATE);
+        GetWindowRect(w, &wr);
+        GetClientRect(w, &cr);
+        sprintf(text + strlen(text), " %s=%ld,%ld", i == 0 ? "start" : i == 1 ? "style" : i == 2 ? "moved" : "resized",
+                (wr.right - wr.left) - cr.right, (wr.bottom - wr.top) - cr.bottom);
+    }
+    printf("Window/restyle_resize\t%s\n", text + 1);
+    DestroyWindow(w);
+}

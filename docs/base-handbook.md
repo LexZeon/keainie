@@ -45,7 +45,7 @@
 | **M1**（v5-3 做完） | **命令行工具在底座上能用、够快**：7-Zip 命令行、Python | 1（任意软件，先拿最近的）、3（文件这一层 10 倍的开销凭什么） | ① `7z x` 解 5344 个文件 **1.5 秒以内**（v5-1 做到 1.1，原生 0.52，默认运行时 4.81），压缩不慢于默认运行时（v5-2 量：底座 0.62、默认运行时 2.06），解出来逐字节一样、中文名对；② Python 脚本不慢于默认运行时；在 Mac 终端里（控制台）中文读写都对，启动没有报错的提示（管道里的中文跟着代码页走，和同语言的真 Windows 一样，v5-2 改）；③ 这两个程序在 `missing.py` 里没做的调用清零 | 探路：读写文件这一层重写（见下）；定型：系统小件一批（区域设置、进程线程信息、令牌权限、DeviceIoControlFile） |
 | **M2**（v5-9 做完） | **7-Zip 图形界面**：打开压缩包、浏览、解到文件夹、新建压缩包 | 1、2 | 在副屏上用合成输入走一遍这四步，结果对；菜单栏画出来能点；界面中文对 | 摆窗口和滚动条一批、画菜单和菜单消息、快捷键、对话框和列表控件缺的 |
 | **M3**（v5-12 做完） | **SumatraPDF**：打开中文 PDF、翻页、搜字 | 1、2 | `tools/milestones/M3.sh` 三步都过：标题是文件名、页面画出来；PageDown 翻页；Ctrl+F 搜英文词，页面跳到那一页（打中文要输入法，归目标清单 4 档） | 快捷键（`TranslateAccelerator`）、键盘焦点；工具栏的图标（8 位 DIB、AlphaBlend） |
-| M4 | **DOOM Retro 完整可玩**，比默认运行时省 | 1、3 | 声音、键盘鼠标、存读档、全屏都行；每帧 CPU 比现在降 15% 以上，和默认运行时并排不输 | 探路：交帧不过 Mac 主线程（现在占每帧 CPU 约 20%）；声音 |
+| **M4**（v5-13 做完） | **DOOM Retro 完整可玩**，比默认运行时省 | 1、3 | `tools/milestones/M4.sh` 六项都过：声音（游戏进程在出声）、键盘走路、鼠标转身和开枪（原始输入）、F6 快存 F9 快读、Alt+Enter 全屏；和默认运行时并排每帧省 5 倍以上（v5-13 量）。原写的「每帧 CPU 降 15%」挪成探路，理由见 M4 段 | 原始输入（WM_INPUT）、改大小时换 Mac 窗口的样式；探路：交帧不过 Mac 主线程 |
 | M5 | Notepad++、Everything | 1 | 打开、编辑、保存中文文件；搜文件 | 到时跑 `missing.py` 排 |
 | M6 | Steam 库里一款 D3D11 游戏 | 1、3 | 进游戏、能玩，帧率和默认运行时并排 | 登录要用户本人 |
 | M7 | **有界面的 Windows 系统 v0**：桌面、任务栏、开始菜单、文件管理，底座自己的窗口层直接做 | 1（用户的长期目标） | 开出桌面，从开始菜单启动 M1～M5 的软件 | 探路 |
@@ -185,6 +185,42 @@
   - 第一条命令（v5-12 跑过）：
     `S=/private/tmp/claude-501/s/818295191470/scratchpad; KEAINIE_BASE_SHOW_ON=1 tools/base-perf/game-cost.sh $S/base-target/x86_64-apple-darwin/release/keainie-base $S/rt-0013/lib/wine/x86_64-windows/ntdll.dll $S/doom-d3d $S/m4-base0 3`
     然后看声音（底座有没有声卡那一层）、存读档、全屏各缺什么，和默认运行时同一份 DOOM Retro 并排量。
+  - **v5-13 做了什么**：先摸清缺什么：声音底座早就通了（ADR 0263，CoreAudio 按进程问，游戏进程在出声）；键盘、F6 快存 F9 快读
+    都对；缺两样。① **全屏**：Alt+Enter 以后 Mac 窗口还带标题栏、没盖满屏。SDL 切无边框全屏是 SetWindowLong 去掉边框、再 SetWindowPos
+    只改大小，不带 SWP_FRAMECHANGED；底座只在带它时换 Mac 窗口的样式。问了真 Windows（`Window/restyle_resize`，两台一样：只改样式、
+    只挪时边框不变，改大小那一刻照新样式重算），改成改了大小也换样式。② **鼠标**：底座只做了原始输入的登记，从没发过 WM_INPUT；
+    SDL2 的相对鼠标模式（看 SDL 2.32 的开源代码当线索）转身、开枪都只认 WM_INPUT。出题 `w_rawin.h` 问真 Windows 10 道，两台一样：
+    WM_INPUT 在老的鼠标消息前面、一个 MOUSEINPUT 一条、wParam 0、注入的 hDevice 是 NULL、整条 48 字节（头 24）、额外信息照给的；
+    RIDEV_NOLEGACY 只有 WM_INPUT；GetRawInputData 句柄不对 -1/6、头大小不对 -1/87、放不下 -1/122 并写回要的大小、命令不对 -1/87、
+    没给大小 -1/998；派发完旧句柄问不到（探路）。底座：`base_nt::raw_input` 的 `Mouse`（RAWINPUT 的排法、SendInput 标志换成 RI_MOUSE_）、
+    `read`（GetRawInputData 怎么答）、`Records`（句柄表），先写测试；`calls/raw.rs` 在 SendInput 和 Mac 的鼠标挪、按、滚三处先放 WM_INPUT
+    （Mac 来的 hDevice 是设备表里那个鼠标），`NtUserGetRawInputData`。10 道全对，故意弄坏三处（WM_INPUT 放到后面、不管 NOLEGACY、
+    放不下不写回大小）题都抓到。有两道（`rawin_no_target`、`rawin_removed`）老的 WM_MOUSEMOVE 在真 Windows 上两遍落的位置不一样
+    （有一遍晚到、算进下一道），改成只数 WM_INPUT。
+  - **验收脚本** `tools/milestones/M4.sh`：DOOM 画在 Metal 上，合成输入的 shot 读不到，截图用 `screencapture -l <窗口号>`
+    （`window-of.c` 找窗口号；录屏权限只查不问）；合成输入加了 `mark`、`until` 两条和脚本对时（脚本截完图才往下按）。声音用
+    `audio-running.c`（CoreAudio 公开的 `kAudioProcessPropertyIsRunningOutput`，按进程问；带 `-nosound` 答 0）。开枪要按住 150 毫秒
+    （游戏每 1/35 秒看一次按键，合成的按下松开挨着会落在同一拍里漏掉），看左下角弹药数那一小块变没变（50 → 49）；只比整张图时
+    开枪没开也过不了门槛，是看截图才发现的。整轮编的底座连跑三遍都退出 0。
+  - **和默认运行时并排**（同一份 DOOM Retro，都在 280 Hz 的主屏，`-nosound`，见记分牌）：默认运行时 100 帧/秒，每帧 93 百万条指令、
+    CPU 10.6 毫秒、能量 30.7 毫焦；底座 274 帧/秒，每帧 18.2 百万条、CPU 1.86 毫秒、能量 4.5 毫焦，省 5～7 倍，帧率高 2.7 倍。
+    默认运行时的帧率 xctrace 录不到（Wine 起的进程，按进程号挂上去说程序退出了，录全部进程又没有它的交帧），从游戏自己画的帧率读
+    （`tools/base-perf/default-cost.sh`）。**门槛改了一处**：原写「每帧 CPU 比现在降 15%」是没有默认运行时的数时定的，现在量到
+    已经省 5 倍以上，「比现有的快」这条过了；副屏 60 Hz 时每帧 CPU 6.3 毫秒、主屏 274 帧时 1.86 毫秒，每帧 CPU 大半是跟着秒走的固定开销，
+    拿它当门槛不稳。挪成探路（交帧不过 Mac 主线程），不挡 M4，先去让下一个软件能用（第一性 1）。**M4 验收过了**。
+  - **M4 复盘**（三行）：① 对照目标没歪：一轮交出第一个完整可玩的游戏，补的两样（原始输入、改大小时换样式）是所有 SDL、
+    多数游戏都走的通用路，先问真 Windows（11 道，两台一样）；并排量第一次把「比现有的快」落到同一游戏上：每帧省 5 倍以上。
+    ② 慢在哪：验收脚本又差点误判（开枪只比整张图），门槛要落在结果本身（弹药数）；临时文件夹里攒了 171 GB 的 xctrace 中间文件
+    （每轮量性能都留，盘一度只剩 4.7 GB），frame-cost.sh 改成给 xctrace 单独的临时文件夹、录完删。③ 下一步：v5-14 轮到主线；
+    然后 M5（Notepad++、Everything：打开、编辑、保存中文文件；搜文件）。
+- **M5：Notepad++、Everything**（v5-15 开始）。凭什么：目标清单里离能用最近的两个日常软件（默认运行时都是 2 档，底座 0 档），
+  一个编辑器、一个搜文件，代表最常见的两类小工具。验收照里程碑表：打开、编辑、保存中文文件；建好索引搜到一个文件。
+  - 起点（v5-13 跑过）：官方 GitHub 发布页的 Notepad++ 8.9.9.1 便携版（`npp.8.9.9.1.portable.x64.zip`，sha256 `cbcefa34…51b47779`，
+    和发布页的 digest 对上）解在 `$S/m5/npp`，底座上一开弹出「Exception On WM_CREATE」；前面撞上的没做的调用：`NtGdiEnumFonts`、
+    `NtUserGetCaretBlinkTime`、`NtOpenThreadToken`、`NtDuplicateToken`、`NtGdiCreatePatternBrushInternal`、`NtFsControlFile` 的一种用法。
+  - 第一条命令（v5-13 跑过）：
+    `S=/private/tmp/claude-501/s/818295191470/scratchpad; cd $S/m5/npp && printf '%s\n' "wait 6000" "dialog" > $S/m5/in.txt && KEAINIE_BASE_SHOW_ON=1 KEAINIE_BASE_FAKE_INPUT=$S/m5/in.txt timeout 20 $S/base-target/x86_64-apple-darwin/release/keainie-base --ntdll-start $S/rt-0013/lib/wine/x86_64-windows/ntdll.dll notepad++.exe 2> $S/m5/err.txt | grep -a MacInput`
+    然后看 WM_CREATE 里哪一步抛的（先补上面几个调用，再看 Everything），写验收脚本 `tools/milestones/M5.sh`。
 - 和真 Windows 写法不一样、明知的一处（v5-2）：文件句柄的对象名（`NtQueryObject` 第 1 类）底座答 `\??\Z:\…`，真 Windows 答
   `\Device\HarddiskVolumeN\…`。借来的 kernelbase（Wine）的 `GetFinalPathNameByHandleW` 只认前一种，程序最常用的是它，它答的 `\\?\Z:\…`
   和真 Windows 一样（控制台题 `final_path_*`）；直接问 `NtQueryObject` 的程序会看到不一样的写法，等有软件撞上再说。
@@ -235,7 +271,8 @@
 | 7-Zip 压缩同一批文件（`a -mx1`） | 0.40～0.45 秒 | 2.06 秒（`keainie run`，含它自己约 0.4 秒） | **0.62 秒**（v5-2 三遍都是） | 比默认运行时快 3.3 倍 |
 | Python 脚本（循环、JSON、sha256、读写文件），从敲命令到退出 | | 0.91～0.95 秒（程序自己量 0.52～0.56） | **0.72～0.80 秒**（程序自己量 0.53～0.61） | 快 1.2 倍，快在起动；纯算两边都经 Rosetta，差不多（v5-3 量，以前记的是程序自己量的） |
 | 最小程序启动到退出 | | 热 65 毫秒、冷 1021 毫秒（k6，mach9-compare.md） | 72 毫秒（`7z i`，不分冷热） | 底座没有 wineserver |
-| DOOM Retro 每帧指令（60 帧时） | | | 18.35 百万条 | |
+| DOOM Retro 每帧指令（60 帧时） | | | 18.27 百万条（v5-13） | |
+| DOOM Retro 同一块主屏（280 Hz，`-nosound`）每帧：指令、CPU、能量、帧率 | | 93 百万条、10.6 毫秒、30.7 毫焦、100 帧/秒（`default-cost.sh`，k7，帧率读游戏自己画的） | **18.2 百万条、1.86 毫秒、4.5 毫焦、274 帧/秒**（v5-13） | 底座每帧省 5～7 倍，帧率高 2.7 倍；默认运行时的游戏进程一个核跑满（CPU 106%） |
 | 7-Zip 图形界面（7zFM）走 M2 的四步 | | 还没并排量 | 能用（v5-9），解到文件夹 9.3 秒、新建压缩包 14.6 秒，都含起动和脚本里固定等的六七秒 | 要给默认运行时也接上合成输入才比得了 |
 | SumatraPDF 启动到文档加载完（三页中文 PDF，程序自己打的 `LoadDocument` 那一行） | | 还没并排量 | 冷 1.16 秒、热 0.43 秒（v5-12） | 默认运行时要接合成输入、读得到程序的日志才比得了 |
 | 进程数、内存（轻不轻） | | | | |
@@ -278,6 +315,7 @@ Codex 交过的成品在桌面的沟通桥里（不进仓库），只当线索�
 ### 轮次账（每轮一行；类型：探路、定型、主线、插队）
 | 轮 | 日期 | 里程碑 | 类型 | 做了什么 | 结果、离验收还差什么 |
 |---|---|---|---|---|---|
+| v5-13 | 2026-12-19 | M4 | 定型 | 摸清 DOOM Retro 缺什么：声音、键盘、存读档本来就好，缺全屏和鼠标。出题问真 Windows 11 道（两台一样）：改了样式只改大小时边框照新样式重算（`restyle_resize`），改成改大小也换 Mac 窗口的样式；原始输入 WM_INPUT（`w_rawin.h` 10 道），做 `base_nt::raw_input` 的 `Mouse`、`read`、`Records`（先写测试）、`calls/raw.rs`（SendInput 和 Mac 鼠标先放 WM_INPUT、`NtUserGetRawInputData`），弄坏三处都抓到。写验收脚本 `M4.sh`（截 Metal 画面、合成输入加 `mark`、`until` 对时、按进程问声音、看弹药数）；写 `default-cost.sh` 和默认运行时并排量；门槛「每帧 CPU 降 15%」挪成探路（已经省 5 倍以上）；清掉 xctrace 留的 171 GB 临时文件、frame-cost.sh 录完删 | **M4 验收过了**（六项，连跑三遍）；底座每帧比默认运行时省 5～7 倍、帧率高 2.7 倍；玩 1 分钟不崩，目标清单 DOOM 底座 3 档、默认运行时 2 档；窗口题新对 10、整卷新对 2（盘腾出来以后 eof_section 回来了）、新错 0；每帧指令 18.29 → 18.27 百万条。下一轮主线，然后 M5 |
 | v5-12 | 2026-12-19 | M3 | 定型 | 出题 `w_accel.h` 问真 Windows 快捷键 22 道（两台一样），做 `NtUserTranslateAccelerator`，弄坏三处都抓到；按键改成归取消息时的焦点（`accel_typeahead`，`Queue::retarget_keys`）；验收脚本修了三处（Ctrl 先发 flagsChanged、照人的快慢打字、exe 复制到临时文件夹）、第三步门槛改严（只比页面那块、不许冒出别的窗口） | **M3 验收过了**（三遍都退出 0），SumatraPDF 底座 2 → 3 档；窗口题 1111 / 1252 → 1129 / 1270 新对 18，新错 0；整卷 2367 / 2424（整轮那次两道 `eof_section_*` 盘剩 6 GB 时错，腾到 11 GB 单跑整卷照旧对，偶发表有），别的不变；每帧指令 18.31 → 18.29 百万条。下一轮开 M4 |
 | v5-11 | 2026-12-19 | M3 | 定型 | 定 M3 是 SumatraPDF（目标清单里离能用最近），写验收脚本 `tools/milestones/M3.sh`。一开就崩查清：`CreateDIBSection` 给了文件映射底座没做；出题 `w_dibsec.h` 问真 Windows 8 道（两台一样），照着做：GDI 自己映射一个视图（偏移往下取整到 64 KB），DIBSECTION 记句柄和偏移，删的时候还回去；先写测试，弄坏三处都抓到 | **SumatraPDF 打开中文 PDF 画对了**（底座 1 → 2 档）；M3 验收 ① 过、②③（翻页、搜字）卡在键盘：快捷键 `TranslateAccelerator` 没做。窗口题 1103 / 1244 → 1111 / 1252 新对 8，新错 0，别的不变；每帧指令 18.30 → 18.31 百万条（60 帧的几遍；整轮那次两遍落在 47 帧，改动以前的代码交替量也一样，是环境）。下一轮出快捷键的题 |
 | v5-10 | 2026-12-19 | — | 主线 | B96 真 Electron 程序第一次看窗口：官方 VS Code 1.151.1 在 k7 上主窗口整块白，文件都在带提交号的子文件夹里、没认出要加 `--in-process-gpu`。识别多一条「exe 自己导出 `GetHandleVerifier`」（`keainie_core::pe::exports` 照规范二分找，真 Code.exe 每次 0.11～0.13 毫秒）；先写测试，弄坏两处都抓到 | VS Code 默认运行时 0 → 2 档（欢迎页画对了）；补丁 0003 同样改等 k8。M2 已做完，下一轮拿 `missing.py` 定 M3 |

@@ -1426,6 +1426,7 @@ unsafe fn newest_window(runtime: &Runtime) -> Option<(String, usize, (f64, f64))
 /// 测试用（ADR 0272）：环境变量 `KEAINIE_BASE_FAKE_INPUT` 给一个文件，头一个窗口摆出来以后照它一行行造事件，放进 AppKit 的事件队列，
 /// 和真的键盘鼠标走同一条路（[`pump`]、[`take_event`]、输入线程），不碰真的光标和别的程序。每行一件：
 /// - `wait <毫秒>`
+/// - `mark <文件>`：建这个空文件；`until <文件>`：等这个文件有了再往下（最多 30 秒）。外面的脚本拿它们对时（M4：截 Metal 画的画面）
 /// - `key <Mac 键码，十六进制> down|up [修饰键位，十六进制]`；`flags <Mac 键码> <修饰键位，十六进制>`（修饰键变了，flagsChanged）
 /// - `move <x> <y>`；`left|right|middle down|up <x> <y>`（Windows 屏幕坐标）
 /// - `wheel <行数>`
@@ -1446,6 +1447,20 @@ fn play_fake_input(script: std::path::PathBuf) {
             let words: Vec<&str> = line.split_whitespace().collect();
             match words.as_slice() {
                 ["wait", ms] => std::thread::sleep(std::time::Duration::from_millis(ms.parse().unwrap_or(0))),
+                ["mark", path] => {
+                    // 和外面的验收脚本对时：建一个空文件说「走到这儿了」
+                    let _ = std::fs::write(path, b"");
+                }
+                ["until", path] => {
+                    // 等外面的验收脚本建好这个文件再往下走（它截完图了），最多等 30 秒
+                    let path = std::path::Path::new(path);
+                    for _ in 0..300 {
+                        if path.exists() {
+                            break;
+                        }
+                        std::thread::sleep(std::time::Duration::from_millis(100));
+                    }
+                }
                 ["frame"] => {
                     // 头一个窗口在 Mac 上的样式、盖没盖满主显示器，程序的 presentationOptions（ADR 0280）
                     let read = on_main(move |runtime| {

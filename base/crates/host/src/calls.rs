@@ -126,6 +126,7 @@ mod find;
 mod layout;
 mod menu;
 mod procinfo;
+mod raw;
 mod scroll;
 mod track;
 
@@ -315,6 +316,8 @@ pub struct Calls<H: Host, P> {
     quit_refused: std::sync::Mutex<Option<u64>>,
     /// 这个进程登记要的原始输入（ADR 0261）
     raw_input: std::sync::Mutex<base_nt::raw_input::Registry>,
+    /// 送出去的原始输入（WM_INPUT 的句柄 → 整条，[`calls::raw`]）
+    raw_records: std::sync::Mutex<base_nt::raw_input::Records>,
     /// 攒起来一起摆的窗口位置（DeferWindowPos）
     deferred: std::sync::Mutex<base_nt::window::Deferred>,
     /// 此刻的键盘（ADR 0271）：SendInput、以后 Mac 窗口里的按键都先经过它；GetAsyncKeyState 看它
@@ -532,6 +535,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             dpi_context: std::sync::atomic::AtomicU32::new(0),
             subcodes_told: std::sync::Mutex::new(std::collections::BTreeSet::new()),
             raw_input: std::sync::Mutex::new(base_nt::raw_input::Registry::default()),
+            raw_records: std::sync::Mutex::new(base_nt::raw_input::Records::default()),
             deferred: std::sync::Mutex::new(base_nt::window::Deferred::default()),
             keyboard: std::sync::Mutex::new(base_nt::input::Keyboard::default()),
             cursor: std::sync::Mutex::new((0, 0)),
@@ -772,6 +776,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             "NtUserRegisterRawInputDevices" => Self::register_raw_input,
             "NtUserGetRegisteredRawInputDevices" => Self::registered_raw_input,
             "NtUserGetRawInputDeviceList" => Self::raw_input_devices,
+            "NtUserGetRawInputData" => Self::raw_input_data,
             "NtUserGetForegroundWindow" => Self::foreground_window,
             "NtUserSetForegroundWindow" => Self::set_foreground_call,
             "NtUserSetFocus" => Self::set_focus_call,
@@ -3238,10 +3243,14 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                     self.press(base_nt::input::Key { vk, scan, extended, up });
                 }
             }
-            MacInput::Move { x, y } => self.move_cursor(x, y),
+            MacInput::Move { x, y } => {
+                // 原始输入给鼠标本身挪了多少：Mac 这边给的是光标的新位置，差就是挪的
+                let (from_x, from_y) = *self.cursor.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                self.mouse_moved(x, y, (x.saturating_sub(from_x), y.saturating_sub(from_y)));
+            }
             MacInput::Delta { dx, dy } => {
                 let (x, y) = *self.cursor.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-                self.move_cursor(x.saturating_add(dx), y.saturating_add(dy));
+                self.mouse_moved(x.saturating_add(dx), y.saturating_add(dy), (dx, dy));
                 let (x, y) = *self.cursor.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                 crate::cocoa::cursor::warp(x, y);
             }
@@ -3251,9 +3260,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 if self.pointer.clip().is_none() {
                     self.move_cursor(x, y);
                 }
-                self.mouse_button(button, up);
+                self.mouse_pressed(button, up);
             }
-            MacInput::Wheel { delta } => self.wheel(delta),
+            MacInput::Wheel { delta } => self.mouse_wheeled(delta),
             MacInput::Close { window } => {
                 // 点了关闭按钮（ADR 0276）：投一条 WM_SYSCOMMAND(SC_CLOSE) 给窗口的线程，由程序的 DefWindowProc 变成 WM_CLOSE，
                 // 程序可以不让关。投递不等程序，程序卡住时 Mac 这边照样能点
@@ -3437,6 +3446,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         const ABSOLUTE: u32 = 0x8000;
         let word = |at: usize| u32::from_le_bytes(mi[at..at + 4].try_into().unwrap());
         let (dx, dy, data, flags) = (word(0) as i32, word(4) as i32, word(8), word(12));
+        // dwExtraInfo：64 位的 MOUSEINPUT 里 time（4 字节）后面空 4 字节对齐，它在第 24 字节
+        let extra = mi.get(24..32).map_or(0, |b| u64::from_le_bytes(b.try_into().unwrap()));
+        // 登记了鼠标的先给原始输入（一个 MOUSEINPUT 一条，`Window/rawin_move_down`）；说了不要老消息的只挪光标、记下按着没有
+        let quiet = self.raw_mouse(base_nt::raw_input::Mouse::from_send_input(flags, dx, dy, data, extra), 0);
         if flags & MOVE != 0 {
             let (x, y) = if flags & ABSOLUTE != 0 {
                 let screen = self.screen.get_or_init(crate::display::screen);
@@ -3446,7 +3459,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 let (x, y) = *self.cursor.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                 (x.saturating_add(dx), y.saturating_add(dy))
             };
-            self.move_cursor(x, y);
+            if quiet {
+                *self.cursor.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = self.pointer.clamp((x, y));
+            } else {
+                self.move_cursor(x, y);
+            }
         }
         for (bit, button, up) in [
             (0x0002, Button::Left, false),
@@ -3456,11 +3473,13 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             (0x0020, Button::Middle, false),
             (0x0040, Button::Middle, true),
         ] {
-            if flags & bit != 0 {
+            if flags & bit != 0 && quiet {
+                self.keyboard.lock().unwrap_or_else(std::sync::PoisonError::into_inner).keys.set(button.vk(), !up);
+            } else if flags & bit != 0 {
                 self.mouse_button(button, up);
             }
         }
-        if flags & WHEEL != 0 {
+        if flags & WHEEL != 0 && !quiet {
             self.wheel(data as i32);
         }
     }
@@ -5059,8 +5078,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             // Mac 那一半跟着挪、改大小（ADR 0238）；刚显示的摆出来，没有就建（普通窗口也建，ADR 0275），刚隐藏的拿下来
             let mac = self.cocoa.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(&hwnd).cloned();
             if let Some(mac) = &mac {
-                if reframed {
-                    // 样式改了的换 Mac 窗口的样式（SetWindowLong 以后 SWP_FRAMECHANGED，ADR 0280），客户区照新的重摆
+                if reframed || resized {
+                    // 边框照现在的样式重算了（SWP_FRAMECHANGED，或者改了大小：真 Windows 的 `Window/restyle_resize`，SDL 切无边框全屏
+                    // 只改大小不带它），Mac 窗口的样式跟着换（ADR 0280），客户区照新的重摆
                     if let Some(style) = self.windows.with(u64::from(hwnd), |w| w.style) {
                         mac.restyle(crate::cocoa::style_mask(style));
                     }
