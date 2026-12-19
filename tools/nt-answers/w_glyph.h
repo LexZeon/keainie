@@ -44,6 +44,40 @@ static HDC gl_canvas(HFONT font, DWORD **bits, HBITMAP *bitmap)
     return dc;
 }
 
+/* 按字问的宽和按字形号问的宽差在哪：Arial 几个字号下 A、i、W、1、空格的 GetCharWidth32W、GetCharWidthI、两种 ABC 的数，
+ * 和 head 表的 unitsPerEm、hmtx 表里的原始宽（设计单位），看按字形号的是不是没经 hdmx 那张按字号取整的表 */
+static void probe_glyph_numbers(void)
+{
+    static const LONG heights[] = {-16, -13, -11, -24};
+    static const WCHAR chars[] = L"AiW1 ";
+    int h, i;
+    for (h = 0; h < 4; h++) {
+        HFONT font = gl_font(heights[h]);
+        HDC dc = CreateCompatibleDC(NULL);
+        TEXTMETRICW tm;
+        SelectObject(dc, font);
+        GetTextMetricsW(dc, &tm);
+        for (i = 0; i < 5; i++) {
+            WORD g = 0;
+            INT cw = 0, iw = 0;
+            ABC by_char, by_index;
+            FLOAT fw = 0;
+            memset(&by_char, 0, sizeof by_char); memset(&by_index, 0, sizeof by_index);
+            GetGlyphIndicesW(dc, &chars[i], 1, &g, 0);
+            GetCharWidth32W(dc, chars[i], chars[i], &cw);
+            GetCharWidthI(dc, 0, 1, &g, &iw);
+            GetCharABCWidthsW(dc, chars[i], chars[i], &by_char);
+            GetCharABCWidthsI(dc, 0, 1, &g, &by_index);
+            GetCharWidthFloatW(dc, chars[i], chars[i], &fw);
+            printf("Window/glyph_n%d_%d\theight=%d ppem=%d char=%d index=%d abc=%d,%u,%d abc_i=%d,%u,%d float=%.3f\n", -(int)heights[h], i,
+                   (int)tm.tmHeight, (int)(tm.tmHeight - tm.tmInternalLeading), cw, iw, by_char.abcA, by_char.abcB, by_char.abcC,
+                   by_index.abcA, by_index.abcB, by_index.abcC, fw);
+        }
+        DeleteDC(dc);
+        DeleteObject(font);
+    }
+}
+
 static void probe_glyph(void)
 {
     static const WCHAR text[] = L"Z:\\data\\7z AB";
@@ -179,4 +213,5 @@ static void probe_glyph(void)
         DeleteDC(a); DeleteDC(b); DeleteObject(a_map); DeleteObject(b_map);
     }
     DeleteObject(font);
+    probe_glyph_numbers();
 }
