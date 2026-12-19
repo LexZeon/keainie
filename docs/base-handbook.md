@@ -221,7 +221,7 @@
 |---|---|
 | T-293 审 `winmeta.rs`（属性、时间存错会丢信息） | 做：M1 重写文件这一层时一起审 |
 | T-238 句柄继承三处 | 做：改开子进程那一类时一起修 |
-| T-245、T-235 界面语言层的毛病 | 做：主线轮 |
+| T-245、T-235 界面语言层的毛病 | 做完了（2026-12-13 的主线轮，ADR 0213「后来」第六轮；v5-10 核对过） |
 | T-212、T-217 底座每次调用固定的成本 | 当线索：结论是每次零点几纳秒到二十几纳秒，不是大头 |
 | T-230、T-231 DXMT 的显卡成本、不用 sudo 量显卡时间 | 当线索：M4、M6 |
 | T-246 窗口线程交接 | 当线索：M4、M7 |
@@ -234,6 +234,7 @@ Codex 交过的成品在桌面的沟通桥里（不进仓库），只当线索�
 ### 轮次账（每轮一行；类型：探路、定型、主线、插队）
 | 轮 | 日期 | 里程碑 | 类型 | 做了什么 | 结果、离验收还差什么 |
 |---|---|---|---|---|---|
+| v5-10 | 2026-12-19 | — | 主线 | B96 真 Electron 程序第一次看窗口：官方 VS Code 1.151.1 在 k7 上主窗口整块白，文件都在带提交号的子文件夹里、没认出要加 `--in-process-gpu`。识别多一条「exe 自己导出 `GetHandleVerifier`」（`keainie_core::pe::exports` 照规范二分找，真 Code.exe 每次 0.11～0.13 毫秒）；先写测试，弄坏两处都抓到 | VS Code 默认运行时 0 → 2 档（欢迎页画对了）；补丁 0003 同样改等 k8。M2 已做完，下一轮拿 `missing.py` 定 M3 |
 | v5-9 | 2026-12-19 | M2 | 定型 | 菜单循环：DefWindowProc 的 WM_NCLBUTTONDOWN(HTMENU) 发 SC_MOUSEMENU、WM_SYSKEYUP(Alt、F10) 和 WM_SYSCHAR 发 SC_KEYMENU，WM_SYSCOMMAND 进 `calls/track.rs` 的循环；弹出菜单是底座自己登记、画的 `#32768` 窗口（`NtUserMessageCall` 0x29c）；`GetMenuItemRect` 认弹出的菜单；`NtUserEndMenu`；WM_CANCELMODE 关菜单；菜单栏选中项亮起来 | **M2 验收过了**（三遍都退出 0）：7zFM 点 Help 弹出菜单、点 About 7-Zip 弹出关于对话框；菜单栏题 8 个点击场景和真 Windows 一字不差；窗口题 1095 / 1244 → 1103 / 1244，新错 0，别的不变；每帧指令 18.28 → 18.30 百万条（+0.1%）。下一轮主线，然后定 M3 |
 | v5-8 | 2026-12-19 | M2 | 定型 | 菜单栏画出来、点得中：Mac 上露出的从客户区换成窗口去掉边框、标题栏那块（菜单栏、客户区），客户区视图只占客户区；DefWindowProc 的 WM_NCPAINT 画菜单栏、`NtUserDrawMenuBar`；WM_NCHITTEST 认 HTMENU、HTCAPTION；非客户区的鼠标换成 WM_NC* 的；非客户区都有双击；`GetMenuBarInfo`、`GetMenuItemRect`；问真 Windows 13 道。定了在窗口里画、不放进 Mac 的菜单栏（真 Windows 答菜单栏在窗口里，程序会问位置、会自己画） | 7zFM 的菜单栏画出来了；M2 验收前三步过、第四步画出来过、点开没过（菜单循环没做）；窗口题 1090 / 1231 → 1095 / 1244，新错 0，别的不变；每帧指令 18.30 → 18.28 百万条（-0.1%） |
 | v5-7 | 2026-12-19 | M2 | 定型 | 文字度量一批：`GetGlyphIndicesW`、`GetCharABCWidthsW`/`I`、`GetCharWidthW`/`I`/`Float`、`GetTextCharsetInfo`、`GetFontData`、`GetOutlineTextMetricsW`；查出地址栏黑块是按字形号问宽时第二个数是「几个」；问真 Windows 56 道；验收脚本 `tools/milestones/M2.sh`，合成输入给子进程（`KEAINIE_BASE_FAKE_INPUT_CHILD`）、截最后建的窗口；出菜单栏题 | 7zFM 地址栏、输入框有字；M2 验收前三步过（解 5344 个文件和原生一样、新建的包原生 7zz 校验过），只差菜单栏；窗口题 1050 / 1175 → 1090 / 1231，新错 0，别的不变；每帧指令 18.27 → 18.33 百万条（+0.3%，在误差里，改动不在游戏的路上） |
@@ -1237,6 +1238,7 @@ Keainie 持续开发 v4：朝着目标一个里程碑一个里程碑做，每个
 | arm64 原生时按节设权限 | 现在能按 4 KB 设，靠的是 Rosetta 进程用 4 KB 的页；arm64 进程的页是 16 KB，相邻两节会落在同一页（顾问提醒） | 程序自己申请的内存已经能处理：按最宽的放行（ADR 0135） | exe 的代码节和数据节落在同一页时，macOS 不许又写又执行，做 arm64 时再定 |
 | Metal 工具链没装（2026-12-18，ADR 0295） | `scripts/build-dxmt.sh` 报找不到 Metal 编译器；`xcodebuild -showComponent MetalToolchain` 是 uninstalled（Xcode 27.3） | 只改 d3d11 时可以在旧的 `~/.keainie/build/dxmt/build64` 里增量编 `src/d3d11/d3d11.dll`（用不到 metal）；整份编、发布不行 | 用户装工具链（NEEDS_YOU）以后整份编 k3、发布 |
 | `NtSetTimer/relative` 偶尔两遍不一样（2026-12-18，ADR 0295） | 答题机 2022 的 32 位一遍 elapsed_ok 0、一遍 1 | 不是底座的事；设完计时器才开始计时，中间被抢走一会儿就量短了 | 已改：设以前开始计时，看后面几次 answers 还出不出 |
+| `WaitOnAddress/timeout` 两遍不一样（2026-12-19，ed666b1 的 answers） | 答题机 2022 的 32 位一遍 elapsed_ok 1、一遍 0；下一次提交（6117ad9）又过了 | 和 `NtSetTimer/relative` 同一类：答题机被抢走一会儿，20 毫秒的等量出 1.5 秒以上或不到 10 毫秒。题已经是先开始计时再等；再出现就把这几道计时题的下限、上限放宽，只问「超时了、没提早回来」 |
 | 7-Zip 的 7zFM 在底座上崩（2026-12-18，ADR 0305；解决了，ADR 0307） | 建弹出窗口给了 `CW_USEDEFAULT`，底座原样交给 AppKit，窗口框不在 int 范围里，AppKit 抛 NSInternalInconsistencyException 穿过底座 | lldb 在 Rosetta 下放不过平常的内存访问异常，停不到抛异常的地方 | 已改：`objc_setExceptionPreprocessor` 打出异常（`KEAINIE_BASE_OBJC_EXCEPTIONS`）；`CW_USEDEFAULT` 照真 Windows 换；交给 AppKit 的窗口框收进范围 |
 
 ## 开发流程 v4（2026-12-14 起，用户要提速：创造力、冒险、不怕失败优先；ADR 0252）

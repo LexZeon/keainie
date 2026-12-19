@@ -1020,10 +1020,12 @@
 "wine.notice.drive_mapped" = "(In environment %1$@, %2$@ is mapped to drive %3$@:)";
 /* 1 is the drive letter (one letter), 2 the Mac folder it pointed to */
 "wine.notice.drive_reclaimed" = "(All drive letters were in use, so drive %1$@: was taken back: %2$@, which it pointed to, is gone)";
-/* The two reasons a program is recognized as Chromium, filled into %2$@ below */
+/* The reasons a program is recognized as Chromium, filled into %2$@ below */
 "wine.notice.chromium_listed" = "listed in HKCU\\Software\\Keainie\\InProcessGpu";
 /* %@ is the file found next to the program */
 "wine.notice.chromium_files" = "%@ is next to it";
+/* %@ is a function the program itself exports */
+"wine.notice.chromium_exports" = "it exports %@";
 /* 1 is the program name, 2 the reason it was recognized, 3 the switch added */
 "wine.notice.chromium_switch" = "(%1$@ is a Chromium program (%2$@), so it starts with %3$@; otherwise its window would be black)";
 /* Errors while installing components or finding DXMT (keainie_wine, ADR 0213 round 26). Placeholders are described in Words in crates/keainie-wine/src/lib.rs */

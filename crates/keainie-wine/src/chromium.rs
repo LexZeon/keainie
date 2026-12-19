@@ -7,6 +7,8 @@
 //! - 命令行里已经有 `--type=`（Chromium 的子进程）或这个开关的，不加；
 //! - 注册表 `HKCU\Software\Keainie\InProcessGpu` 里按程序的文件名登记了：非 0 就加，0 就不加；
 //! - 没登记的，exe 旁边有 `libcef.dll`、`chrome_elf.dll`、`resources\app.asar` 之一，或者 `resources.pak`、`icudtl.dat` 都有，就加；
+//! - 旁边认不出的，exe 自己导出 `GetHandleVerifier` 也加：Chromium 的 base 库从主程序导出它，让各个模块共用一份句柄检查。
+//!   Chromium 的文件放在带版本号的子文件夹里时（新版 VS Code 是 `<提交号>\resources.pak`），旁边什么都没有，靠它认（v5-10 实测）；
 //! - 只对 exe 本身：.bat、.lnk、.msi 这类，还有 cmd、start 转一道的，不加；
 //! - 开关紧跟在程序名后面：Chromium 把 ` -- ` 后面的都当成参数（ADR 0068）。
 
@@ -25,7 +27,12 @@ pub enum Why {
     Listed,
     /// exe 旁边有这个文件（或者这一对文件）。
     Files(&'static str),
+    /// exe 自己导出了这个函数。
+    Exports(&'static str),
 }
+
+/// Chromium 的主程序导出的函数（见文件开头）。
+const EXPORT: &str = "GetHandleVerifier";
 
 /// `program` 是 Mac 路径、`C:\…` 这样的 Windows 路径，或者 `notepad` 这样的名字；`args` 是它后面的参数。
 /// 要加开关就返回原因。
@@ -50,7 +57,9 @@ pub fn needs_switch(prefix: &Path, program: &str, args: &[String]) -> Option<Why
     if !path.is_absolute() || !path.is_file() {
         return None;
     }
-    by_files(path.parent()?).map(Why::Files)
+    by_files(path.parent()?)
+        .map(Why::Files)
+        .or_else(|| keainie_core::pe::exports(&path, EXPORT).then_some(Why::Exports(EXPORT)))
 }
 
 /// 照 Windows 的规矩，文件名不分大小写（Mac 的盘也可能是分大小写的）。文件夹只读一遍。
@@ -176,6 +185,73 @@ mod tests {
         let exe = dir.join("Launcher.exe");
         std::fs::write(&exe, b"MZ").unwrap();
         exe
+    }
+
+    /// 最小的 64 位 PE：一个节，里面只有导出表，导出 `names`（要排好序）。
+    fn exporting(names: &[&str]) -> Vec<u8> {
+        let put = |b: &mut Vec<u8>, at: usize, v: &[u8]| b[at..at + v.len()].copy_from_slice(v);
+        let mut s = vec![0u8; 40 + 4 * names.len()];
+        put(&mut s, 24, &(names.len() as u32).to_le_bytes());
+        put(&mut s, 32, &0x1028u32.to_le_bytes());
+        for (i, name) in names.iter().enumerate() {
+            let at = 0x1000 + s.len() as u32;
+            put(&mut s, 40 + 4 * i, &at.to_le_bytes());
+            s.extend(name.as_bytes());
+            s.push(0);
+        }
+        s.resize(s.len().div_ceil(0x200) * 0x200, 0);
+        let mut b = vec![0u8; 0x200];
+        put(&mut b, 0, b"MZ");
+        put(&mut b, 0x3c, &0x80u32.to_le_bytes());
+        put(&mut b, 0x80, b"PE\0\0");
+        put(&mut b, 0x84, &0x8664u16.to_le_bytes());
+        put(&mut b, 0x86, &1u16.to_le_bytes());
+        put(&mut b, 0x94, &240u16.to_le_bytes());
+        put(&mut b, 0x96, &0x22u16.to_le_bytes());
+        put(&mut b, 0x98, &0x20bu16.to_le_bytes());
+        put(&mut b, 0x98 + 60, &0x200u32.to_le_bytes());
+        put(&mut b, 0x98 + 108, &16u32.to_le_bytes());
+        put(&mut b, 0x98 + 112, &0x1000u32.to_le_bytes());
+        put(&mut b, 0x98 + 116, &40u32.to_le_bytes());
+        let sh = 0x98 + 240;
+        put(&mut b, sh, b".edata");
+        for (at, v) in [(8, s.len() as u32), (12, 0x1000), (16, s.len() as u32), (20, 0x200)] {
+            put(&mut b, sh + at, &v.to_le_bytes());
+        }
+        b.extend(s);
+        b
+    }
+
+    /// 文件都放在带版本号的子文件夹里、exe 旁边认不出的（新版 VS Code 实测，B96）：看 exe 自己导出的函数
+    #[test]
+    fn the_exe_itself_can_say_it_is_chromium() {
+        let root = tmp("exports");
+        let exe =
+            app(&root, &["5333c1dd67/resources.pak", "5333c1dd67/icudtl.dat", "5333c1dd67/resources/app/package.json"]);
+        std::fs::write(&exe, exporting(&["GetHandleVerifier", "IsSandboxedProcess", "napi_open"])).unwrap();
+        assert_eq!(ask(&root, &exe, &[]), Some(Why::Exports("GetHandleVerifier")));
+        // 子进程、已经带了开关的、登记成 0 的照旧不加
+        assert_eq!(ask(&root, &exe, &["--type=renderer"]), None);
+        assert_eq!(ask(&root, &exe, &[SWITCH]), None);
+        // 旁边有文件的先认文件（不用读 exe）
+        std::fs::write(exe.parent().unwrap().join("libcef.dll"), b"").unwrap();
+        assert_eq!(ask(&root, &exe, &[]), Some(Why::Files("libcef.dll")));
+        // 导出别的函数、没有导出表、不是 PE 的都不加
+        let other = app(&root, &[]);
+        std::fs::write(&other, exporting(&["IsSandboxedProcess", "napi_open"])).unwrap();
+        assert_eq!(ask(&root, &other, &[]), None);
+        std::fs::write(&other, exporting(&[])).unwrap();
+        assert_eq!(ask(&root, &other, &[]), None);
+        std::fs::write(&other, b"MZ").unwrap();
+        assert_eq!(ask(&root, &other, &[]), None);
+        std::fs::write(
+            root.join("prefix/user.reg"),
+            "[Software\\\\Keainie\\\\InProcessGpu] 1\n\"launcher.exe\"=dword:00000000\n",
+        )
+        .unwrap();
+        std::fs::write(&other, exporting(&["GetHandleVerifier"])).unwrap();
+        assert_eq!(ask(&root, &other, &[]), None, "登记成 0 的不加");
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     fn ask(root: &Path, exe: &Path, args: &[&str]) -> Option<Why> {

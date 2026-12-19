@@ -1035,10 +1035,12 @@
 "wine.notice.drive_mapped" = "（环境 %1$@ 里把 %2$@ 映射成 %3$@: 盘）";
 /* 1 是盘符（一个字母），2 是它原来指向的 Mac 文件夹 */
 "wine.notice.drive_reclaimed" = "（盘符都用完了，收回了 %1$@: 盘：它原来指向的 %2$@ 已经不在了）";
-/* 认出是 Chromium 程序的两种原因，填进下面那句的 %2$@ */
+/* 认出是 Chromium 程序的几种原因，填进下面那句的 %2$@ */
 "wine.notice.chromium_listed" = "登记在 HKCU\\Software\\Keainie\\InProcessGpu 里";
 /* %@ 是程序旁边认出来的文件 */
 "wine.notice.chromium_files" = "旁边有 %@";
+/* %@ 是程序自己导出的函数名 */
+"wine.notice.chromium_exports" = "导出了 %@";
 /* 1 是程序名，2 是认出来的原因，3 是加的参数 */
 "wine.notice.chromium_switch" = "（%1$@ 是 Chromium 做的程序（%2$@），启动时加上 %3$@，不然窗口是黑的）";
 /* 装组件、找 DXMT 出错（keainie_wine，ADR 0213 第二十六轮）。占位符说明见 crates/keainie-wine/src/lib.rs 的 Words */

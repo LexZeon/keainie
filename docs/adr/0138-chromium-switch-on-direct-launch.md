@@ -54,9 +54,20 @@ Wine 启动一个程序要几百毫秒，这点不用再省。
 
 （程序所在的文件夹按 ADR 0151 分到了 X: 盘，所以路径是 `X:\…`。）
 
+## 后来
+- 2026-12-19（v5-10，主线轮）：真的 Electron 程序第一次看了窗口。官方 VS Code 1.151.1（Windows 压缩包，摘要核对过）在 k7 上
+  `keainie run` 打开，主窗口整块是白的，还单独起了 GPU 子进程：没认出来。新版 VS Code 把 Chromium 的文件放在以提交号命名的
+  子文件夹里（`<提交号>\resources.pak`、`icudtl.dat`、`resources\app`），exe 旁边什么特征都没有。手加 `--in-process-gpu` 就画对了。
+  改法：旁边认不出的，再看 exe 自己导出没导出 `GetHandleVerifier`（Chromium 的 base 库从主程序导出它，好让各个模块共用一份
+  句柄检查；Code.exe 导出 567 个不带修饰的名字，有它和 `IsSandboxedProcess`）。照 PE 规范导出名字表排好了序，二分找，
+  只读几十 KB（`keainie_core::pe::exports`）：真 Code.exe（238 MB）连读 110 KB 的 user.reg 每次 0.11～0.13 毫秒。
+  改完不手加开关：提示「导出了 GetHandleVerifier」，没有 GPU 子进程，欢迎页画对了。先写测试，弄坏两处（二分比反了、找错名字）都抓到。
+  补丁 0003（Windows 程序启动的 Chromium 程序）还是只看旁边的文件，下一版运行时（k8）一起改。
+
 ## 还没做
-- 真的程序：exe 旁边带 `libcef.dll` 的游戏（游戏里的网页）加了开关还能不能正常启动；真的 Electron 程序带着文件打开，
-  窗口画得对不对（和 B106 一起）。要能看屏幕，等用户在的时候。
+- 真的程序：exe 旁边带 `libcef.dll` 的游戏（游戏里的网页）加了开关还能不能正常启动；Electron 程序带着文件打开、编辑、存盘
+  （VS Code 的第 3 档，和 B106 一起）。
+- 补丁 0003 也认 `GetHandleVerifier`（随 k8）。
 - `open` 打开 `.lnk`、`.bat` 时程序是由 Wine 的 start、cmd 启动的，走补丁 0003，k4、k5 只认名单。
 
 ## 什么数据出现就改主意

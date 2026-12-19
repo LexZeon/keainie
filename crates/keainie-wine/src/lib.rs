@@ -286,6 +286,8 @@ pub struct Words {
     pub chromium_listed: String,
     /// %@ 是程序旁边认出来的文件
     pub chromium_files: String,
+    /// %@ 是程序自己导出的函数名
+    pub chromium_exports: String,
     /// %1$@ 是程序名，%2$@ 是认出来的原因（上面两句之一），%3$@ 是加的参数
     pub chromium_switch: String,
     /// 装组件、找 DXMT 出错（ADR 0213 第二十六轮）：%@ 是组件的文件夹
@@ -443,6 +445,7 @@ impl Default for Words {
             drive_reclaimed: owned("（盘符都用完了，收回了 %1$@: 盘：它原来指向的 %2$@ 已经不在了）"),
             chromium_listed: owned(r"登记在 HKCU\Software\Keainie\InProcessGpu 里"),
             chromium_files: owned("旁边有 %@"),
+            chromium_exports: owned("导出了 %@"),
             chromium_switch: owned("（%1$@ 是 Chromium 做的程序（%2$@），启动时加上 %3$@，不然窗口是黑的）"),
             exists_unknown: owned("%@ 已存在，无法确认是哪个版本；请先把该目录移到别处再装"),
             rename_failed: owned("把 %1$@ 改名为 %2$@ 失败"),
@@ -1236,6 +1239,7 @@ impl Runtime for WineRuntime {
                 let why = match why {
                     chromium::Why::Listed => fill(&self.words.chromium_listed, &[]),
                     chromium::Why::Files(files) => fill(&self.words.chromium_files, &[files]),
+                    chromium::Why::Exports(function) => fill(&self.words.chromium_exports, &[function]),
                 };
                 eprintln!("{}", fill(&self.words.chromium_switch, &[name, &why, chromium::SWITCH]));
                 let mut args = vec![chromium::SWITCH.to_string()];

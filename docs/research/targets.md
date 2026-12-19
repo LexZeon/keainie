@@ -57,7 +57,7 @@ CrossOver 或者公开的 Windows 实测数字（写明出处）。
 | 7-Zip | 安装包、工具 | 压缩一个文件夹、再解开，内容一样 | Mac 原生版（官方的 `7zz`，同版本） | 3 | 3 |
 | Notepad++ | 编辑器（Win32） | 新建、打一段中文、存盘、再打开 | Windows 公开数字 | 2 | 0 |
 | Everything（voidtools） | 工具 | 建好索引，搜到一个文件 | 同上 | 2 | 0 |
-| Visual Studio Code | Electron | 打开一个文件夹、编辑、存盘 | Mac 原生版 | 0 | 0 |
+| Visual Studio Code | Electron | 打开一个文件夹、编辑、存盘 | Mac 原生版 | 2 | 0 |
 | Firefox | 浏览器（自己的引擎） | 打开一个本地网页、填一个表单 | Mac 原生版 | 0 | 0 |
 | Chromium（官方快照） | 浏览器（Chromium） | 同上 | Mac 原生版 | 0 | 0 |
 | LibreOffice | 办公 | 新建表格、算一个公式、存成 xlsx | Mac 原生版 | 0 | 0 |
@@ -132,6 +132,9 @@ CrossOver 或者公开的 Windows 实测数字（写明出处）。
 - v5-8（M2 第四轮）：7zFM 的菜单栏画出来了，点在上面认得出是菜单栏。档位不变：点了还弹不出菜单（菜单循环没做），M2 验收只差这一条。
 - v5-9（M2 第五轮，**M2 做完**）：7zFM 的菜单点得开（Help → About 7-Zip 弹出关于对话框），验收脚本 `tools/milestones/M2.sh` 四步都过。
   7-Zip 那一格档位不变（3 档）：图形界面能打开、浏览、解、压了，到 4 档还要在地址栏用输入法打中文，到 5 档要不经 Rosetta（M8）。
+- v5-10（主线轮）：VS Code 1.151.1（官方 Windows 压缩包）默认运行时 0 → 2 档：以前主窗口整块白，是新版把 Chromium 的文件放进了
+  带提交号的子文件夹、没认出要加 `--in-process-gpu`；改成也看 exe 自己导出的 `GetHandleVerifier` 以后欢迎页画对了（ADR 0138「后来」）。
+  到 3 档要打开文件夹、编辑、存盘，没测。测完程序、环境都删了。
 
 ### 第二次量（2026-12-18，ADR 0308）
 

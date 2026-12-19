@@ -103,6 +103,7 @@ fn runtime_words(texts: &Texts) -> keainie_wine::Words {
         drive_reclaimed: say("wine.notice.drive_reclaimed"),
         chromium_listed: say("wine.notice.chromium_listed"),
         chromium_files: say("wine.notice.chromium_files"),
+        chromium_exports: say("wine.notice.chromium_exports"),
         chromium_switch: say("wine.notice.chromium_switch"),
         exists_unknown: say("wine.install.exists_unknown"),
         rename_failed: say("wine.install.rename_failed"),
@@ -1144,6 +1145,7 @@ mod tests {
             (&zh.drive_reclaimed, &en.drive_reclaimed),
             (&zh.chromium_listed, &en.chromium_listed),
             (&zh.chromium_files, &en.chromium_files),
+            (&zh.chromium_exports, &en.chromium_exports),
             (&zh.chromium_switch, &en.chromium_switch),
             (&zh.exists_unknown, &en.exists_unknown),
             (&zh.rename_failed, &en.rename_failed),
@@ -1234,6 +1236,8 @@ mod tests {
         );
         assert_eq!(fill(&en.chromium_listed, &[]), r"listed in HKCU\Software\Keainie\InProcessGpu");
         assert_eq!(fill(&zh.chromium_listed, &[]), r"登记在 HKCU\Software\Keainie\InProcessGpu 里");
+        assert_eq!(fill(&en.chromium_exports, &["GetHandleVerifier"]), "it exports GetHandleVerifier");
+        assert_eq!(fill(&zh.chromium_exports, &["GetHandleVerifier"]), "导出了 GetHandleVerifier");
         assert_eq!(fill(&en.version_not_run, &["wine-11.0"]), "wine-11.0 (not run to check)");
         // 每一版环境设置做什么（ADR 0213 第二十七轮）：每一版两份语言文件里都有，中文和代码里的一字不差，英文里没有中文
         assert_eq!(en.settings.len(), keainie_wine::PREFIX_SETTINGS.len());

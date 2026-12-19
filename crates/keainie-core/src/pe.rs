@@ -464,6 +464,36 @@ fn resource(img: &Image, root_rva: u32, kind: u32, name: Option<u32>, limit: usi
 
 /// 程序的图标：资源里第一个图标组中最大、颜色最多的那一张，包成只有这一张图的 .ico 文件（图可能是 PNG 或位图）。
 /// 没有图标、不是 PE 时返回 None。给 Mac 上的启动器做图标用（B50d，ADR 0055）。
+/// 程序导出了叫 `name` 的函数没有。照 PE 规范，导出名字表按字节排好序，二分找：
+/// 只读文件头、导出目录、名字指针表和十几个名字，几百 MB 的程序也只读几十 KB。读不了、不是 PE、没有导出表都答 false。
+pub fn exports(path: &Path, name: &str) -> bool {
+    let Ok((f, len)) = open(path) else { return false };
+    let src = FileSrc { f, len };
+    exports_in(&src, name).unwrap_or(false)
+}
+
+/// 名字指针表最多看这么多项（真程序几千项）。
+const MAX_EXPORT_NAMES: usize = 1 << 16;
+
+fn exports_in(src: &dyn Src, name: &str) -> Option<bool> {
+    let h = headers(src).ok()?.ok()?;
+    let (dir_rva, _) = h.dir(0)?;
+    let dir = h.img.read(dir_rva, 40)?;
+    let count = (le32(&dir, 24)? as usize).min(MAX_EXPORT_NAMES);
+    let table = h.img.read(le32(&dir, 32)?, 4 * count)?;
+    let (mut lo, mut hi) = (0, count);
+    while lo < hi {
+        let mid = (lo + hi) / 2;
+        let here = h.img.cstr(le32(&table, 4 * mid)?)?;
+        match here.as_bytes().cmp(name.as_bytes()) {
+            std::cmp::Ordering::Equal => return Some(true),
+            std::cmp::Ordering::Less => lo = mid + 1,
+            std::cmp::Ordering::Greater => hi = mid,
+        }
+    }
+    Some(false)
+}
+
 pub fn icon(path: &Path) -> Result<Option<Vec<u8>>> {
     let (f, len) = open(path)?;
     Ok(icon_from(&FileSrc { f, len })?)
@@ -812,6 +842,42 @@ pub fn anti_cheat(path: &Path) -> Vec<&'static str> {
 mod tests {
     use super::*;
 
+    /// 导出名照 PE 规范是排好序的，二分找；没有导出表、文件坏了、文件没有都答 false（B96）
+    #[test]
+    fn exported_names_are_found() {
+        let dir = std::env::temp_dir().join(format!("keainie-exports-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let write = |name: &str, bytes: &[u8]| {
+            let p = dir.join(name);
+            std::fs::write(&p, bytes).unwrap();
+            p
+        };
+        let names = vec!["Cr_z_adler32", "GetHandleVerifier", "IsSandboxedProcess", "napi_open", "uv_loop_init"];
+        let exe = write("app.exe", &Fake { exports: names.clone(), ..Fake::default() }.build());
+        for name in &names {
+            assert!(exports(&exe, name), "{name}");
+        }
+        for name in ["GetHandleVerifie", "GetHandleVerifierX", "gethandleverifier", "A", "zzz", ""] {
+            assert!(!exports(&exe, name), "{name} 不该找到");
+        }
+        // 32 位、只导出一个
+        let one = write(
+            "one.exe",
+            &Fake { pe64: false, machine: 0x14c, exports: vec!["GetHandleVerifier"], ..Fake::default() }.build(),
+        );
+        assert!(exports(&one, "GetHandleVerifier"));
+        // 没有导出表、文件被截断、不是 PE、文件没有
+        let none = write("none.exe", &Fake::default().build());
+        assert!(!exports(&none, "GetHandleVerifier"));
+        let full = Fake { exports: names.clone(), ..Fake::default() }.build();
+        let cut = write("cut.exe", &full[..0x408]);
+        assert!(!exports(&cut, "uv_loop_init"));
+        let text = write("text.exe", b"not a program");
+        assert!(!exports(&text, "GetHandleVerifier"));
+        assert!(!exports(&dir.join("missing.exe"), "GetHandleVerifier"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// 读程序头出错带类型，照 `Words` 说（ADR 0213 第二十四轮、ADR 0260）：8 种都真的造出来，中文和以前一字不差
     #[test]
     fn pe_errors_have_a_type_and_follow_words() {
@@ -893,6 +959,8 @@ mod tests {
         pub overlay: Vec<u8>,
         /// 其他资源：（类型，ID，数据）
         pub resources: Vec<(u32, u32, Vec<u8>)>,
+        /// 导出的函数名，照写的次序放进名字表（规范要排好序，测试可以故意不排）
+        pub exports: Vec<&'static str>,
     }
 
     impl Default for Fake {
@@ -909,6 +977,7 @@ mod tests {
                 extra_section: None,
                 overlay: vec![],
                 resources: vec![],
+                exports: vec![],
             }
         }
     }
@@ -1001,6 +1070,24 @@ mod tests {
             if self.clr {
                 s.extend([0u8; 72]);
             }
+            // 导出表：40 字节的目录，后面是名字指针表、序号表、名字
+            let exp_at = s.len();
+            if !self.exports.is_empty() {
+                let n = self.exports.len();
+                s.resize(exp_at + 40 + 6 * n, 0);
+                put32(&mut s, exp_at + 24, n as u32);
+                put32(&mut s, exp_at + 32, rva(exp_at + 40));
+                put32(&mut s, exp_at + 36, rva(exp_at + 40 + 4 * n));
+                for (i, name) in self.exports.iter().enumerate() {
+                    let at = s.len();
+                    s.extend(name.as_bytes());
+                    s.push(0);
+                    let r = rva(at);
+                    put32(&mut s, exp_at + 40 + 4 * i, r);
+                    put16(&mut s, exp_at + 40 + 4 * n + 2 * i, i as u16);
+                }
+                pad4(&mut s);
+            }
             let raw_size = s.len().div_ceil(0x200) * 0x200;
             s.resize(raw_size, 0);
 
@@ -1030,6 +1117,9 @@ mod tests {
                 put32(&mut b, o + dd + 8 * i + 4, size);
             };
             set_dir(1, rva(imp_at), 20);
+            if !self.exports.is_empty() {
+                set_dir(0, rva(exp_at), 40);
+            }
             if !self.delay.is_empty() {
                 set_dir(13, rva(delay_at), 32);
             }
