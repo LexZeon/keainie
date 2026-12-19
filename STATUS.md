@@ -452,3 +452,4 @@
 | 2026-12-18 | 主线：B118 打开方式的确认框开头固定三行程序、环境、文件，值从计划里取，语言文件改不掉、伪造不出；下载提醒带固定标记 | [ADR 0302](docs/adr/0302-confirmation-facts-outside-language-files.md) |
 | 2026-12-18 | 底座：乙每帧 3 个渲染通道里 2 个是游戏的，少两次交给显卡省不到 1%，不改（没成）；放副屏时刷新率改问副屏；120 帧还没查清；分数不变 | [ADR 0303](docs/adr/0303-render-passes-and-shown-refresh-rate.md) |
 | 2026-12-18 | 终点扩成任意 Windows 软件都能跑；目标清单（游戏加日常软件，0～5 档，两条路各一列）数还剩多少，现在全是 0 | [ADR 0304](docs/adr/0304-target-list-any-windows-software.md) |
+| 2026-12-18 | 主线：目标清单第一次量（7-Zip、Notepad++、Everything），默认运行时还剩 94.6%、底座 99.2%；底座解压慢 20 倍在列目录 | [ADR 0305](docs/adr/0305-first-target-measurements.md) |

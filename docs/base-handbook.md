@@ -728,10 +728,15 @@
     `DXMT_` 环境变量到不了 DXMT（底座不继承 Mac 的环境，ADR 0215）。分数不变。
     **终点扩了**（[ADR 0304](adr/0304-target-list-any-windows-software.md)）：任意 Windows 软件都能跑，「还剩多少」按[目标清单](research/targets.md)数
     （游戏加日常软件，每个 0～5 档，默认运行时、底座各一列；现在全是 0）。
-    **下一轮（主线，插队）：量目标清单的默认运行时这一列**，先从官网下 7-Zip、Notepad++、Everything，每个放自己的文件夹、建测试环境、
-    测完删干净，打档写进清单。第一条命令（跑过，答 `a/7z2301-x64.exe`，下之前再看一遍是不是最新的）：
-    `curl -s https://www.7-zip.org/download.html | grep -o 'a/7z[0-9]*-x64.exe' | head -1`
-    **再下一轮（底座，新一组第二轮）：120 帧是谁定的**：DXMT 读程序当前文件夹里的 `dxmt.conf`，用它开日志、限帧，看它拿到的刷新率和 `SyncInterval`。
+    **主线轮：目标清单第一次量**（[ADR 0305](adr/0305-first-target-measurements.md)）：7-Zip 26.06、Notepad++ 8.9.9.1、Everything 1.4.1.1032，
+    摘要都对上，测完删干净。默认运行时 7-Zip 3 档（解压比 Mac 原生慢 9.6 倍）、另两个 2 档，**还剩 94.6%**；底座上命令行 7z.exe 能压能解、
+    中文名对（启动 0.09 秒），但解压慢 20 倍，7zFM 崩，算 1 档，**还剩 99.2%**。解压慢在 `NtQueryDirectoryFile`：1 万次 5.7 秒。底座分数不变。
+    **下一轮（底座，插队）：列目录给了确切名字只查那一项**：`ZwQueryDirectoryFile` 的 FileName 没通配符时只答那个名字，底座现在每次读整个文件夹、
+    逐项取信息（`files.rs` 的 `entries`，`listing.rs` 的 `ask`）。先写测试（几百个文件的文件夹里按名字查，答案和原来一样，大小写不同也找得到），
+    再改；量 7-Zip 解压前后。第一条命令（跑过两遍：`NtQueryDirectoryFile` 1.0～1.1 万次 5.7～6.2 秒、`NtCreateFile` 约 2 万次 2.4～2.7 秒；计数每秒追加一块，最后一块不一定到结尾，比前后要看同一种块）：
+    `cd $S/b7z/w && rm -rf 解开 ../count.txt && KEAINIE_BASE_COUNT=$S/b7z/count.txt $S/count-target/x86_64-apple-darwin/release/keainie-base --ntdll-start $S/rt-0013/lib/wine/x86_64-windows/ntdll.dll ../app/7z.exe x -o解开 out.7z > /dev/null; tail -40 ../count.txt | sort -t$'\t' -k3 -rn | head -3`
+    之后 `NtCreateFile` 每次 0.12 毫秒（多半也是按名字一项项比），再之后 7zFM 的崩（困难地图）。
+    **再之后（底座）：120 帧是谁定的**：DXMT 读程序当前文件夹里的 `dxmt.conf`，用它开日志、限帧，看它拿到的刷新率和 `SyncInterval`。
     第一条命令（跑过：DXMT 读到了，60 帧，每帧指令 28.66 百万条、比平常多 57%，限帧时游戏在空转；那一阵不放它也是 60 帧，要在跑成 120 的时段对照）：
     `printf 'd3d11.preferredMaxFrameRate = 60\n' > $S/doom-d3d/dxmt.conf; KEAINIE_BASE_SHOW_ON=1 tools/base-perf/game-cost.sh <底座> <ntdll.dll> $S/doom-d3d $S/cfg 1; rm $S/doom-d3d/dxmt.conf`
     之后服务质量（DXMT 的渲染线程是默认的，改了看每帧指令该不变、能量和帧间隔 p99 变没变）。
@@ -956,6 +961,7 @@
 | arm64 原生时按节设权限 | 现在能按 4 KB 设，靠的是 Rosetta 进程用 4 KB 的页；arm64 进程的页是 16 KB，相邻两节会落在同一页（顾问提醒） | 程序自己申请的内存已经能处理：按最宽的放行（ADR 0135） | exe 的代码节和数据节落在同一页时，macOS 不许又写又执行，做 arm64 时再定 |
 | Metal 工具链没装（2026-12-18，ADR 0295） | `scripts/build-dxmt.sh` 报找不到 Metal 编译器；`xcodebuild -showComponent MetalToolchain` 是 uninstalled（Xcode 27.3） | 只改 d3d11 时可以在旧的 `~/.keainie/build/dxmt/build64` 里增量编 `src/d3d11/d3d11.dll`（用不到 metal）；整份编、发布不行 | 用户装工具链（NEEDS_YOU）以后整份编 k3、发布 |
 | `NtSetTimer/relative` 偶尔两遍不一样（2026-12-18，ADR 0295） | 答题机 2022 的 32 位一遍 elapsed_ok 0、一遍 1 | 不是底座的事；设完计时器才开始计时，中间被抢走一会儿就量短了 | 已改：设以前开始计时，看后面几次 answers 还出不出 |
+| 7-Zip 的 7zFM 在底座上崩（2026-12-18，ADR 0305） | `keainie-base --ntdll-start <k6 ntdll> 7zFM.exe` 开窗口前后整个进程退出：`fatal runtime error: Rust cannot catch foreign exceptions`；之前打出 20 个没做的系统调用（`NtUserCreateMenu`、`NtUserCreatePopupMenu`、`NtUserThunkedMenuItemInfo`、`NtUserSetScrollInfo`、`NtUserBeginDeferWindowPos` 这些） | 命令行的 7z.exe 不崩，所以不是装载或文件那边的事 | 先在 `extern "C"` 的入口接住（`catch_unwind` 接不住外来的异常），看是哪个 Mac 接口抛的（多半是 AppKit 的 Objective-C 异常），再补菜单那几个调用 |
 
 ## 开发流程 v4（2026-12-14 起，用户要提速：创造力、冒险、不怕失败优先；ADR 0252）
 
@@ -1180,6 +1186,8 @@
   失败的测试埋在里面（这一轮差点漏看）。③ 改了：`info_` 行、`push-probe.sh`、64 字节对齐的对照、`trace` 编译开关、`grid-picture.py`；
   下次看：整轮检查把「测试、clippy 退出不是 0」放到分数摘要最前面，乙画面位置修好以后让它每轮自动跑一次截图。
 
+- 目标清单第一次量那一轮（主线，ADR 0305）：下载的东西先和官方公布的 sha256 对上再跑（这一轮有一个先跑了才发现是旧版）；
+  同一份数据三条路一起量（Mac 原生、默认运行时、底座），差得最多的那条用带计数的底座跑一遍，原因当场就能看到。
 ## 每轮规矩
 - 每轮开头先看上一次推送的 CI：`gh run list -b main -L 3`，ci、smoke 红的先修再干新活（顾问 2026-12-14：ci 红了 30 来个提交没人发现，ADR 0235「后来」）；没分到机器的由 `requeue.yml` 自动再排（ADR 0031「后来」），answers-probe 分支探题时的红不用管。
 - 留下一个能跑的提交。一条路 3 次不通就换，记进困难地图。连续 5 轮分数没动，自己复盘（用户 2026-12-18：以后没有顾问），写进流程改进日志。
