@@ -479,3 +479,4 @@
 | 2026-12-19 | Everything 按文件夹建索引搜到文件，M5 验收四项都过；DXMT k3 发布、默认装 k3 |
 | 2026-12-19 | 默认运行时把 Mac 字体放进 C 盘 windows/Fonts，GIMP 不再满屏方块；VLC、GIMP、LibreOffice 到 3 档，Firefox 2 档 |
 | 2026-12-19 | Wine 补丁 0005：格式化数字一个字都没写出来时写 0，底座窗口题新对 2 道 |
+| 2026-12-19 | 定 M6：osu!lazer（.NET 8、SDL3、D3D11）在底座上能玩；.NET 运行时已跑进 Main |

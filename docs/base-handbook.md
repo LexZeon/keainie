@@ -47,7 +47,7 @@
 | **M3**（v5-12 做完） | **SumatraPDF**：打开中文 PDF、翻页、搜字 | 1、2 | `tools/milestones/M3.sh` 三步都过：标题是文件名、页面画出来；PageDown 翻页；Ctrl+F 搜英文词，页面跳到那一页（打中文要输入法，归目标清单 4 档） | 快捷键（`TranslateAccelerator`）、键盘焦点；工具栏的图标（8 位 DIB、AlphaBlend） |
 | **M4**（v5-13 做完） | **DOOM Retro 完整可玩**，比默认运行时省 | 1、3 | `tools/milestones/M4.sh` 六项都过：声音（游戏进程在出声）、键盘走路、鼠标转身和开枪（原始输入）、F6 快存 F9 快读、Alt+Enter 全屏；和默认运行时并排每帧省 5 倍以上（v5-13 量；**v5-14 更正**：省的大半是默认运行时装的 DXMT k1 让游戏掉回了 wined3d，换上 k3 两边差不多，见 M4 段）。原写的「每帧 CPU 降 15%」挪成探路，理由见 M4 段 | 原始输入（WM_INPUT）、改大小时换 Mac 窗口的样式；探路：交帧不过 Mac 主线程 |
 | **M5**（v5-17 做完） | **Notepad++、Everything** | 1 | `tools/milestones/M5.sh` 四项都过：Notepad++ 打开中文文件、打字、存盘逐字节对；Everything 按文件夹建索引，搜到该有的文件（中文名、子文件夹），导出的路径、大小、修改时间和 Mac 上一样 | WinSxS、钩子、最接近的颜色、时间和时区 |
-| M6 | Steam 库里一款 D3D11 游戏；之后找 3A 游戏测 | 1、3 | 进游戏、能玩，帧率和默认运行时并排 | 登录要用户本人。**候选（用户 2026-12-19）：《影之刃零》**，等用户装好、登录（记作「等用户准备」）；到时先查有没有反作弊（带的不测、不绕）、用 D3D11 还是 D3D12，再定怎么测 |
+| M6（v5-20 定） | **osu!lazer 在底座上能玩**（开源节奏游戏，.NET 8 自带运行时、SDL3、D3D11，GitHub 官方发布带摘要，不要登录、没有反作弊） | 1（.NET 是一大类软件：tModLoader、各种工具）、3 | 导入一张自己做的谱面（.osz，自己生成的音频），放完一首、按键得分、出声；帧率和默认运行时、Mac 原生版（官方有）并排 | v5-20：.NET 8 在底座上已经跑进 Main，卡在 Velopack 找自己的路径（`Process.MainModule`：打开自己的进程 NtOpenProcess 没做，再列进程 NtQuerySystemInformation 第 5 类答了参数错）。之后的 3A：**用户 2026-12-19 说会弄来《影之刃零》**，等用户装好、登录（「等用户准备」），先查反作弊（带的不测、不绕）、D3D11 还是 D3D12 |
 | M7 | **有界面的 Windows 系统 v0**：桌面、任务栏、开始菜单、文件管理，底座自己的窗口层直接做 | 1（用户的长期目标） | 开出桌面，从开始菜单启动 M1～M5 的软件 | 探路 |
 | M8 | **不经 Rosetta**：arm64 版的 7-Zip（官方有）在底座上原生跑 | 3（Rosetta 那 2 倍凭什么）；macOS 28 起 Rosetta 没保障 | `7z t` 从 0.20 秒回到原生的 0.10 秒上下 | 探路：16 KB 的页、TEB 用的寄存器两堵墙 |
 
@@ -328,6 +328,18 @@
   - **下一轮（v5-20）第一条命令**（跑过）：`ls ~/.keainie/targets/`（手头有的开源目标：cglp、doomretro、freedoom）
     这一轮定 M6：Steam 的游戏在测试环境里要用户本人登录（用户的 steam 环境不碰），底座上跑还得先跑 Steam 客户端，都不是一两轮的事；
     先看不要登录、能直接下的同类软件（不带反作弊的 Unity、.NET、Unreal 游戏或演示，开源的优先），按「先探最多 3 轮」摸清能走多远，再写进里程碑表。
+  - **v5-20 定了 M6：osu!lazer**（`2026.1215.0-lazer`，GitHub 官方发布的 `osulazer-…-full.nupkg`，就是个 zip，摘要对上，解在 `$S/v20/osu`）。
+    凭什么是它：不要登录、没有反作弊、开源；.NET 8 自带运行时（coreclr），是一大类软件；画面走 SDL3 + D3D11（和 M4 同一条显卡路）；
+    有官方 Mac 原生版，比快有参照。默认运行时上开出来了（第一次启动的设置向导画对，2 档）。底座上第一次跑：.NET 运行时起来了、跑进
+    `osu.Desktop.Program.Main`，Velopack 找自己的路径时 `Process.GetCurrentProcess().MainModule` 打开自己的进程（NtOpenProcess 没做）、
+    再列进程（第 5 类，底座答参数错）抛异常退出。同一次还撞上没做的：NtQueryInformationJobObject、NtQueueApcThreadEx2、NtOpenThreadToken、
+    NtGetCurrentProcessorNumber、NtFlushInstructionCache、NtQueryDefaultUILanguage、NtCreateDebugObject（出错以后 winedbg 的）、
+    NtGdiCreatePatternBrushInternal，NtQuerySystemInformationEx、NtFsControlFile 的新用法。
+  - **下一轮（v5-21，M6）第一条命令**（跑过）：
+    `S=/private/tmp/claude-501/s/818295191470/scratchpad; cd $S/v20/osu/lib/app && KEAINIE_BASE_HEADLESS=1 KEAINIE_BASE_ONE_DISPLAY=1 timeout 90 $S/base-target/x86_64-apple-darwin/release/keainie-base --ntdll-start $S/rt-m6/lib/wine/x86_64-windows/ntdll.dll "$S/v20/osu/lib/app/osu!.exe" 2>&1 | grep -v "^   at " | head -30`
+    出进程那一组题（新文件 `q_process.h`）：NtOpenProcess 打开自己（各种权限）、打开不存在的进程号、第 5 类列进程（给少了答什么、要多少，
+    自己在不在里面、进程号和名字、每条怎么接下一条、线程跟在后面多大一格），EnumProcessModules 第一个是不是 exe；只问关系，不打会变的数
+    （进程个数、别的进程的名字）。出题前先 `answers.sh build-single` 本机编一遍。
 - 和真 Windows 写法不一样、明知的一处（v5-2）：文件句柄的对象名（`NtQueryObject` 第 1 类）底座答 `\??\Z:\…`，真 Windows 答
   `\Device\HarddiskVolumeN\…`。借来的 kernelbase（Wine）的 `GetFinalPathNameByHandleW` 只认前一种，程序最常用的是它，它答的 `\\?\Z:\…`
   和真 Windows 一样（控制台题 `final_path_*`）；直接问 `NtQueryObject` 的程序会看到不一样的写法，等有软件撞上再说。
@@ -430,6 +442,7 @@ Codex 交过的成品在桌面的沟通桥里（不进仓库），只当线索�
 ### 轮次账（每轮一行；类型：探路、定型、主线、插队）
 | 轮 | 日期 | 里程碑 | 类型 | 做了什么 | 结果、离验收还差什么 |
 |---|---|---|---|---|---|
+| v5-20 | 2026-12-19 | M6 | 探路 | 定 M6：osu!lazer（.NET 8、SDL3、D3D11，开源、不要登录、没有反作弊、有 Mac 原生版作参照），官方包摘要对上。默认运行时开出设置向导（2 档）；底座上 .NET 运行时起来、跑进 Main，卡在 Velopack 找自己的路径（打开自己的进程没做、列进程答参数错），记下同一次撞上的 10 种没做的调用 | 离验收：进程那一组（打开进程、列进程、列模块）出题问真 Windows、做；之后看下一个挡的。目标清单加 osu! 一行 |
 | v5-19 | 2026-12-19 | — | 底座 | Wine 补丁 0005：kernelbase 格式化数字时一个字都没写出来就写 `0`（真 Windows 的答案 `w_numfmt.h`，两台一样），运行时副本 `rt-m6`；查清新编的 kernelbase 和原来的只差编进去的源码路径 | 窗口 1166 到 1168 / 1314（新对 2、新错 0），别的都不变，每帧指令 18.30 百万条。Everything 空文件显示「0 KB」。M6 还没定，下一轮定 |
 | v5-18 | 2026-12-19 | — | 主线 | 默认运行时第一次量 VLC 3.0.24、Firefox 162.0.1、GIMP 3.2.8、LibreOffice 26.8.3（官方版，摘要对上）：VLC、GIMP、LibreOffice 3 档，Firefox 2 档（要接受使用条款，等用户）。GIMP 界面全是方块：它的 fontconfig 扫 `C:\windows\Fonts`，Wine 只把 Mac 字体登记在注册表里。`fonts.rs` 建环境、注册表变了以后的启动时把 CoreText 给的 260 个字体链进去（一遍约 20 毫秒，先写测试 4 个，弄坏五处都抓到），GIMP 界面字、中文、表情都对。GIMP 每次 107 秒是没正常退出过（不写 gimprc 就重查 131 个插件），正常退出后 12.4 秒 | 目标清单默认运行时 16 到 27 / 130（还剩 79.2%）。不挡里程碑（M5 已做完）。还差：kernelbase 数字格式补丁挪到 v5-19；定 M6 |
 | v5-14 | 2026-12-19 | — | 主线 | 查 v5-13 的并排为什么差 5 倍：默认运行时装的 DXMT k1 不认 `SetRotation`，SDL2 的 D3D11 渲染器建不成，DOOM 退回 wined3d（OpenGL）。默认运行时指到 k3 再量：每帧 16～20 百万条、220～280 帧/秒，和底座（18.2 百万条、273 帧）打平。让 CI 的 Mac 整份编 k3（只编不发，不用本机装 Metal 工具链），核对摘要、转向 195 / 195、默认运行时 DOOM 走 D3D11。更正记分牌和 M4 门槛；frame-cost.sh 改删 xctrace 新留的临时文件（它不认 TMPDIR） | 默认运行时的 SDL2 D3D11 程序等 k3 发布（要用户点头）；底座游戏方面还没有比默认运行时快的证据。下一轮 M5（Notepad++） |
