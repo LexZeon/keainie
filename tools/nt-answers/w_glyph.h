@@ -112,13 +112,17 @@ static void probe_glyph(void)
     GetTextExtentPoint32W(dc, L"A", 1, &extent);
     GetGlyphIndicesW(dc, L"A", 1, g, 0);
     memset(abc_i, 0, sizeof abc_i);
+    /* 先问完再打：printf 的参数先算哪个 C 没有规定（mingw 从右往左，ADR 0310） */
+    sum = GetCharABCWidthsI(dc, 0, 1, g, abc_i) != 0;
     printf("Window/glyph_abc_a\tok=%d b_positive=%d sum_is_width=%d width_is_extent=%d by_index_ok=%d by_index_same=%d\n", i != 0,
-           abc[0].abcB > 0, abc[0].abcA + (int)abc[0].abcB + abc[0].abcC == width, width == extent.cx,
-           GetCharABCWidthsI(dc, 0, 1, g, abc_i) != 0, !memcmp(&abc[0], &abc_i[0], sizeof abc[0]));
+           abc[0].abcB > 0, abc[0].abcA + (int)abc[0].abcB + abc[0].abcC == width, width == extent.cx, sum,
+           !memcmp(&abc[0], &abc_i[0], sizeof abc[0]));
     /* 按字形号问宽：一个、连着几个号（g 给 NULL 是从第一个参数起连着的号） */
-    printf("Window/glyph_width_i\tok=%d same=%d\n", GetCharWidthI(dc, 0, 1, g, &width_i) != 0, width_i == width);
+    sum = GetCharWidthI(dc, 0, 1, g, &width_i) != 0;
+    printf("Window/glyph_width_i\tok=%d same=%d\n", sum, width_i == width);
     width_i = 0;
-    printf("Window/glyph_width_i_range\tok=%d same=%d\n", GetCharWidthI(dc, g[0], 1, NULL, &width_i) != 0, width_i == width);
+    sum = GetCharWidthI(dc, g[0], 1, NULL, &width_i) != 0;
+    printf("Window/glyph_width_i_range\tok=%d same=%d\n", sum, width_i == width);
 
     /* A 到 Z 一起问：每个的 ABC 加起来、字宽加起来都等于一串的宽（GDI 不自己调字距） */
     i = GetCharABCWidthsW(dc, 'A', 'Z', abc);
