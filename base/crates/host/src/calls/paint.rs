@@ -125,6 +125,20 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         (hdc >> 16 == 0 || hdc == dc.handle).then_some(dc)
     }
 
+    /// `NtGdiGetNearestColor(DC, 颜色)`（[`base_nt::gdi::nearest_color`]）：不是 DC 答 CLR_INVALID、错误码不动；
+    /// 内存 DC 没选位图（默认的 1x1 单色）、选的是单色位图的在黑白里挑，别的（屏幕、窗口、真彩位图）原样
+    pub(super) fn nearest_color(&self, a: &Arguments) -> Status {
+        const CLR_INVALID: u32 = 0xffff_ffff;
+        let Some(dc) = self.find_dc(a.get(0)) else { return Status(CLR_INVALID) };
+        let mono = dc.memory
+            && match self.bitmap_target(dc.bitmap) {
+                Some((bitmap::Target::Bitmap { mono, .. }, _)) => mono,
+                Some(_) => false,
+                None => true,
+            };
+        Status(base_nt::gdi::nearest_color(a.get(1) as u32, mono))
+    }
+
     /// 库存对象第 `n` 个的句柄
     fn stock_handle(table: &crate::gdi::Table, n: u32) -> u32 {
         table.full(crate::wine::FIRST_GDI_HANDLE + n).unwrap_or(0)

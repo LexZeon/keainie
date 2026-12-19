@@ -3,7 +3,7 @@
 # 交换链转向题（rotation.c，ADR 0295）在底座上经 DXMT 跑一次，和真 Windows 的答案逐行比：GitHub 的 Windows Server 2022、2025
 # 用 WARP 答的，两版、两遍一字不差（rotation/windows-2022.tsv、windows-2025.tsv）。
 # 用法：tools/nt-answers/rotation.sh <keainie-base> <运行时的 ntdll.dll> <工作文件夹>
-#   DXMT：KEAINIE_BASE_DXMT 给一份 DXMT 的根目录（里面有 x86_64-windows、x86_64-unix），不给用装好的 keainie-dxmt-v0.81-k1。
+#   DXMT：KEAINIE_BASE_DXMT 给一份 DXMT 的根目录（里面有 x86_64-windows、x86_64-unix），不给用装好的 keainie-dxmt-v0.81-k3。
 #   k1 还没有补丁 0003，只对 87 道；带补丁的（scripts/build-dxmt.sh 编的 k3）195 道全对。会在屏幕上开几扇窗口。
 set -euo pipefail
 if [ $# -ne 3 ]; then
@@ -14,7 +14,7 @@ base=$1
 ntdll=$2
 work=$3
 here=$(cd "$(dirname "$0")" && pwd)
-dxmt=${KEAINIE_BASE_DXMT:-$HOME/.keainie/components/keainie-dxmt-v0.81-k1}/x86_64-windows
+dxmt=${KEAINIE_BASE_DXMT:-$HOME/.keainie/components/keainie-dxmt-v0.81-k3}/x86_64-windows
 if [ ! -d "$dxmt" ]; then
     echo "没有 ${dxmt}，跑不了转向题" >&2
     exit 1

@@ -20,6 +20,7 @@ use base_nt::space::{
 };
 use base_nt::wait::{self, Delay, Wait};
 use base_nt::winstation::{self, UserObject};
+use base_nt::zone;
 use base_nt::{Host, Memory, Object, Status};
 use std::collections::BTreeMap;
 use std::ops::Range;
@@ -827,6 +828,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             "NtUserGetCursorPos" => Self::cursor_pos,
             "NtUserSetCursorPos" => Self::set_cursor_pos,
             "NtGdiDeleteObjectApp" => Self::gdi_delete_object,
+            "NtGdiGetNearestColor" => Self::nearest_color,
             // 画（ADR 0277，[`paint`]）
             "NtUserGetDCEx" => Self::get_dc,
             "NtUserGetDC" => Self::get_dc_simple,
@@ -1913,9 +1915,33 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 let answer = info::system_interrupt_information(self.machine.processors, random);
                 self.give(a.get(1), length.min(answer.size as u64), a.get(3), &answer)
             }
+            // 时间、时区（[`base_nt::zone`]）。真 Windows 的 `time_of_day_*`：第 3 类给的不超过 48 字节就照给的写这么多、答成功、
+            // 实际写多少（0 也成功）；超过答 C0000004、要 48。`time_zone_*`、`dynamic_zone_*`：第 44、102 类给少了答 C0000004、
+            // 要 0xac、0x1b0，给多了只写这么多
+            zone::SYSTEM_TIME_OF_DAY_INFORMATION => {
+                let now = now();
+                let day = zone::time_of_day(now.saturating_sub(counter()), now, &self.zone(now));
+                // 给大了照整个答（长度对不上，答 C0000004、要 48），不大于 48 的就答这么多
+                let size = if length > day.len() as u64 { day.len() } else { length as usize };
+                self.give(a.get(1), length, a.get(3), &info::Answer::bytes(&day[..size]))
+            }
+            zone::SYSTEM_CURRENT_TIME_ZONE_INFORMATION | zone::SYSTEM_DYNAMIC_TIME_ZONE_INFORMATION => {
+                let all = self.zone(now()).dynamic();
+                let size = if a.get(0) as u32 == zone::SYSTEM_CURRENT_TIME_ZONE_INFORMATION {
+                    zone::ZONE_SIZE
+                } else {
+                    all.len()
+                };
+                self.give(a.get(1), length.min(size as u64), a.get(3), &info::Answer::bytes(&all[..size]))
+            }
             _ => Err(Status::INVALID_INFO_CLASS),
         };
         query().err().unwrap_or(Status::SUCCESS)
+    }
+
+    /// 这台 Mac 现在的时区（`now` 是 1601 年起的 100 纳秒）
+    fn zone(&self, now: u64) -> zone::Zone {
+        crate::zone::current((now / 10_000_000) as i64 - 11_644_473_600)
     }
 
     /// 这个进程用了多少内存：占下的地址照底座记的，在内存里的照 Mac 的（ADR 0199）

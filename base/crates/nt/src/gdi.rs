@@ -271,8 +271,46 @@ pub fn sys_color_pen(index: i32) -> Option<Object> {
     (0..=30).contains(&index).then(|| Object::Pen { style: PS_SOLID, width: 0, color: system_color(index) })
 }
 
+/// 默认调色板（文档「Default Palette」那 20 个静态颜色，COLORREF 0x00BBGGRR）。PALETTEINDEX 在没选别的调色板的 DC 上查这一张
+/// （真 Windows 的 `Window/nearest_*`：PALETTEINDEX(5) 是 0x800080）
+pub const DEFAULT_PALETTE: [u32; 20] = [
+    0x000000, 0x000080, 0x008000, 0x008080, 0x800000, 0x800080, 0x808000, 0xc0c0c0, 0xc0dcc0, 0xf0caa6, 0xf0fbff,
+    0xa4a0a0, 0x808080, 0x0000ff, 0x00ff00, 0x00ffff, 0xff0000, 0xff00ff, 0xffff00, 0xffffff,
+];
+
+/// GetNearestColor（文档「GetNearestColor」「PALETTEINDEX」「PALETTERGB」），照真 Windows 2022、2025 的 `Window/nearest_*`：
+/// 先把给的换成 RGB：高字节 0 是 RGB、1 是默认调色板的第几个、2 是 PALETTERGB（去掉标志），别的（CLR_INVALID）当 0；
+/// 再看 DC 画在什么上：单色的（内存 DC 没选位图、选的是单色位图）在黑白里挑近的，真彩的原样。超出 20 个的调色板下标没问过，当 0
+pub fn nearest_color(color: u32, mono: bool) -> u32 {
+    let rgb = match color >> 24 {
+        0 => color,
+        1 => DEFAULT_PALETTE.get((color & 0xffff) as usize).copied().unwrap_or(0),
+        2 => color & 0x00ff_ffff,
+        _ => 0,
+    };
+    if !mono {
+        return rgb;
+    }
+    // 离白的距离平方减离黑的是 195075 - 510 × (R + G + B)：和画单色位图的像素同一个分界（R + G + B 到 383 就是白）
+    let sum = (rgb & 0xff) + (rgb >> 8 & 0xff) + (rgb >> 16 & 0xff);
+    if sum >= 383 {
+        0x00ff_ffff
+    } else {
+        0
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn nearest_colors_answer_like_the_real_one() {
+        // `Window/nearest_screen`、`nearest_dib32`：白、0x563412、PALETTEINDEX(5)、PALETTERGB(0x80, 0x81, 0x7f)、0xf0f0f0、CLR_INVALID
+        let asked = [0xffffff, 0x563412, 0x0100_0005, 0x027f_8180, 0xf0f0f0, 0xffff_ffff];
+        assert_eq!(asked.map(|c| nearest_color(c, false)), [0xffffff, 0x563412, 0x800080, 0x7f8180, 0xf0f0f0, 0]);
+        // `nearest_memory`、`nearest_dib1`
+        assert_eq!(asked.map(|c| nearest_color(c, true)), [0xffffff, 0, 0, 0xffffff, 0xffffff, 0]);
+    }
+
     use super::*;
 
     #[test]

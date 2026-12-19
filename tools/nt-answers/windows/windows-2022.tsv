@@ -1418,6 +1418,23 @@ NtQuerySystemInformation/interrupt_short	C0000004 need_is_size=1 written=0
 NtQuerySystemInformation/interrupt_zero	C0000004 need_is_size=1
 NtQuerySystemInformation/interrupt_long	00000000 need_is_size=1 after_untouched=1
 NtQuerySystemInformation/interrupt_null_need	00000000
+NtQuerySystemInformation/time_of_day_0	00000000 need=0 written_to=0
+NtQuerySystemInformation/time_of_day_8	00000000 need=8 written_to=8
+NtQuerySystemInformation/time_of_day_20	00000000 need=20 written_to=20
+NtQuerySystemInformation/time_of_day_2f	00000000 need=2f written_to=2f
+NtQuerySystemInformation/time_of_day_30	00000000 need=30 written_to=30
+NtQuerySystemInformation/time_of_day_40	C0000004 need=30 written_to=0
+NtQuerySystemInformation/time_zone_0	C0000004 need=ac written_to=0
+NtQuerySystemInformation/time_zone_ab	C0000004 need=ac written_to=0
+NtQuerySystemInformation/time_zone_ac	00000000 need=ac written_to=ac
+NtQuerySystemInformation/time_zone_b0	00000000 need=ac written_to=ac
+NtQuerySystemInformation/dynamic_zone_0	C0000004 need=1b0 written_to=0
+NtQuerySystemInformation/dynamic_zone_1af	C0000004 need=1b0 written_to=0
+NtQuerySystemInformation/dynamic_zone_1b0	00000000 need=1b0 written_to=1b0
+NtQuerySystemInformation/dynamic_zone_1c0	00000000 need=1b0 written_to=1b0
+NtQuerySystemInformation/time_of_day_layout	now_at=2 boot_before_now=1 bias_matches_zone=1 rule_matches_id=1
+NtQuerySystemInformation/time_of_day_rest	reserved=0 boot_bias_small=1 sleep_bias=0
+NtQuerySystemInformation/dynamic_zone_layout	starts_like_zone=1 minutes_multiple_of_15=1
 NtQueryInformationToken/user_no_buffer	C0000023 needs_more=1
 NtQueryInformationToken/user	00000000
 NtQueryInformationToken/bad_class	C0000003

@@ -83,7 +83,7 @@
 - B5 真实引擎测试：bgfx（BSD-2）走 DXMT，64/32 位、窗口和离屏都通过；每秒约 260 万次绘制（ADR 0017）：9f42704
 - B16（一部分）DXMT 窗口重负载吞吐量减半的原因查明：帧延迟 0 被当成 0 帧；补丁 patches/dxmt/0001，构建见 B22（ADR 0018）：4d1d7f5
 - B22（一部分）本机构建 DXMT（scripts/build-dxmt.sh，280 秒）并实测：窗口重负载 50 → 94 fps，32 位 23.5 → 39.3，其他不变；KEAINIE_DXMT 开发开关（ADR 0019）：13a8b63
-- B22 Keainie 版 DXMT 发布并设为默认：CI（dxmt.yml）用自己的 Wine 发布版加最小开发包构建（ADR 0020），dxmt-v0.81-k1；CI 包实测窗口 56 → 98 fps，32 位 25 → 41；已装官方版的继续能用（ADR 0021）：9b8532f
+- B22 Keainie 版 DXMT 发布并设为默认：CI（dxmt.yml）用自己的 Wine 发布版加最小开发包构建（ADR 0020），dxmt-v0.81-k1（2026-12-19 起默认 k3：再加 32 位提速、转向照真 Windows 答）；CI 包实测窗口 56 → 98 fps，32 位 25 → 41；已装官方版的继续能用（ADR 0021）：9b8532f
 - 最低系统定为 macOS 15（Keainie Wine 和 DXMT 实际都要求 15.0，doctor 原来写 13）（ADR 0022）：9b8532f
 - B10 `keainie env delete`：先停掉环境里的程序（wineserver -k），再移到废纸篓（/usr/bin/trash，能放回）；运行时不可用时要 --force；清理了 smoke、smoke2、dx、dxw、b13new（ADR 0024）：cbac4f3
 - B21 Keainie Wine 的 32 位部分改用 SSE 浮点（ADR 0023）：32 位 d3dx9 矩阵运算快 200～380 倍，msvcrt 数学函数快 9～25 倍；k2 发布并设为默认，doctor 加 runtime-current，env set 换运行时前等旧 wineserver 退出：40df37d、c7c1ba4

@@ -66,6 +66,7 @@ pub mod topology;
 pub mod wait;
 pub mod window;
 pub mod winstation;
+pub mod zone;
 
 pub use mutant::Mutant;
 

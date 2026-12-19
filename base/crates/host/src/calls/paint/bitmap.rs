@@ -108,7 +108,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     /// 位图画在哪、多大
-    fn bitmap_target(&self, handle: u32) -> Option<(Target, Rect)> {
+    pub(super) fn bitmap_target(&self, handle: u32) -> Option<(Target, Rect)> {
         let (object @ GdiObject::Bitmap { width, height, bpp, bits, top_down, masks }, full) =
             self.object_of(handle)?
         else {

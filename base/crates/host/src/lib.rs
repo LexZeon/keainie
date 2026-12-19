@@ -43,6 +43,7 @@ pub mod unix_libraries;
 pub mod usage;
 pub mod wine;
 mod winmeta;
+pub mod zone;
 
 pub use load::Error;
 

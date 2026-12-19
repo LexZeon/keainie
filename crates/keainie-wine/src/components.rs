@@ -23,7 +23,11 @@ const PENDING: &str = ".keainie-installing.json";
 ///
 /// 默认装 Keainie 版：DXMT 官方源码加 `patches/dxmt/`，由本仓库的 CI 构建发布（scripts/build-dxmt.sh、ADR 0018～0020）。
 /// 补丁修了 `SetMaximumFrameLatency(0)` 让 CPU 和 GPU 串行的问题，用 bgfx 的程序窗口里快一倍（50 → 94 fps）。
-pub const DXMT: &str = "keainie-dxmt-v0.81-k1";
+/// k3（2026-12-19，用户同意发布）再加 0002（32 位提速）、0003（交换链转向照真 Windows 答：SDL2 的 D3D11 渲染器要它，
+/// 没有就退回 wined3d，DOOM Retro 100 → 220～280 帧/秒）。
+pub const DXMT: &str = "keainie-dxmt-v0.81-k3";
+/// 上一版 Keainie 版：只装了它的环境在装上 k3 之前照旧用它
+pub const DXMT_K1: &str = "keainie-dxmt-v0.81-k1";
 /// DXMT 官方发布的同一版本，留着对比用；已经装了它的环境在装上 Keainie 版之前继续用它。
 pub const DXMT_UPSTREAM: &str = "dxmt-v0.81";
 /// GStreamer：音视频解码（LGPL）。官方 macOS 通用安装包，解开后只留 Wine 要用的部分（见 gstreamer.rs、ADR 0027）。
@@ -32,11 +36,20 @@ pub const GSTREAMER: &str = "gstreamer-1.28.9";
 pub const COMPONENTS: &[Pin] = &[
     Pin {
         id: DXMT,
+        version: "0.81-k3",
+        url: "https://github.com/LexZeon/keainie/releases/download/dxmt-v0.81-k3/keainie-dxmt-v0.81-k3.tar.xz",
+        sha256: "f08702c3d8642c8757ff02f71922939bd631ab5413e7f3c08b31254d8c7365be",
+        size_bytes: 11_313_436,
+        note: "DXMT：D3D10/11 直接翻译到 Metal（LGPL-2.1），Keainie 版（官方源码加补丁）",
+        deps_from: None,
+    },
+    Pin {
+        id: DXMT_K1,
         version: "0.81-k1",
         url: "https://github.com/LexZeon/keainie/releases/download/dxmt-v0.81-k1/keainie-dxmt-v0.81-k1.tar.xz",
         sha256: "b474eccad07e3512d389b05e11ccb718f3c004d6dd2b9b50b9d5b39adb7307bc",
         size_bytes: 11_407_724,
-        note: "DXMT：D3D10/11 直接翻译到 Metal（LGPL-2.1），Keainie 版（官方源码加补丁）",
+        note: "DXMT：D3D10/11 直接翻译到 Metal（LGPL-2.1），Keainie 版上一版（没有转向、32 位提速的补丁）",
         deps_from: None,
     },
     Pin {
@@ -341,6 +354,22 @@ mod tests {
         let (pin, dir) = installed_dxmt(&home).unwrap();
         assert_eq!(pin.id, DXMT);
         assert_eq!(dxmt_dir_from(&home, None, &crate::Words::default()).unwrap(), Some(dir));
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    /// 换了默认版本（k1 → k3，2026-12-19）：只装了 k1 的照旧用 k1，k1 排在官方版前面；装上 k3 就用 k3
+    #[test]
+    fn previous_keainie_dxmt_keeps_working_until_the_new_one_is_installed() {
+        let tmp = std::env::temp_dir().join(format!("keainie-dxmt-k1-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        let home = Home::at(tmp.join("home"));
+        assert_ne!(DXMT, DXMT_K1);
+        fake_install(&home, find(DXMT_UPSTREAM).unwrap());
+        fake_install(&home, find(DXMT_K1).unwrap());
+        assert_eq!(installed_dxmt(&home).map(|(p, _)| p.id), Some(DXMT_K1));
+        fake_install(&home, find(DXMT).unwrap());
+        assert_eq!(installed_dxmt(&home).map(|(p, _)| p.id), Some(DXMT));
+        assert_eq!(find("dxmt").map(|p| p.id), Some(DXMT));
         let _ = std::fs::remove_dir_all(&tmp);
     }
 

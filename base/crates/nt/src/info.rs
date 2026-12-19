@@ -130,6 +130,20 @@ pub struct Answer {
 }
 
 impl Answer {
+    /// 照这些字节答，8 个一格
+    pub fn bytes(all: &[u8]) -> Answer {
+        let fields = all
+            .chunks(8)
+            .enumerate()
+            .map(|(i, c)| {
+                let mut word = [0u8; 8];
+                word[..c.len()].copy_from_slice(c);
+                (i * 8, u64::from_le_bytes(word), c.len())
+            })
+            .collect();
+        Answer { size: all.len(), fields, need_when_wrong: true }
+    }
+
     /// 摆进 `buffer`，没写的字节不动。测试用
     pub fn lay_out(&self, buffer: &mut [u8]) {
         for &(at, value, width) in &self.fields {

@@ -305,6 +305,79 @@ static void q_system_more(void)
     }
 }
 
+/* 时间和时区（里程碑 M5：Everything 显示的修改时间差了三百年。kernel32 的 FileTimeToLocalFileTime 经 ntdll 的 RtlSystemTimeToLocalTime
+ * 拿第 3 类的时区偏差，底座没做、答不认，偏差就是没写的内存）。文档「NtQuerySystemInformation」说第 3 类（SystemTimeOfDayInformation）
+ * 是 48 字节不公开的；第 44 类（SystemCurrentTimeZoneInformation）、第 102 类（SystemDynamicTimeZoneInformation）文档没写，Wine 的
+ * GetTimeZoneInformation、GetDynamicTimeZoneInformation 拿它们填文档「TIME_ZONE_INFORMATION」「DYNAMIC_TIME_ZONE_INFORMATION」（172、432 字节）。
+ * 字段的位置照 Wine 的 include/winternl.h 当线索：第 3 类 开机时间、现在、偏差（100 纳秒，UTC 减本地）各 8 字节，再是时区状态 ULONG。
+ * 答案和机器在哪个时区无关：只问长度、写到哪、现在在哪、偏差和第 44 类说的对不对得上 */
+static ULONG zone_written_to(const BYTE *buf, ULONG size)
+{
+    while (size && buf[size - 1] == INFO_FILL) size--;
+    return size;
+}
+static void q_system_zone(void)
+{
+    static const ULONG day_sizes[6] = { 0, 8, 0x20, 0x2f, 0x30, 0x40 }, zone_sizes[4] = { 0, 0xab, 0xac, 0xb0 },
+                       dynamic_sizes[4] = { 0, 0x1af, 0x1b0, 0x1c0 };
+    static ALIGN8 BYTE day[0x60], zone[0xc0], dynamic[0x1d0];
+    static const char *day_names[6] = { "NtQuerySystemInformation/time_of_day_0", "NtQuerySystemInformation/time_of_day_8",
+                                        "NtQuerySystemInformation/time_of_day_20", "NtQuerySystemInformation/time_of_day_2f",
+                                        "NtQuerySystemInformation/time_of_day_30", "NtQuerySystemInformation/time_of_day_40" },
+                      *zone_names[4] = { "NtQuerySystemInformation/time_zone_0", "NtQuerySystemInformation/time_zone_ab",
+                                         "NtQuerySystemInformation/time_zone_ac", "NtQuerySystemInformation/time_zone_b0" },
+                      *dynamic_names[4] = { "NtQuerySystemInformation/dynamic_zone_0", "NtQuerySystemInformation/dynamic_zone_1af",
+                                            "NtQuerySystemInformation/dynamic_zone_1b0", "NtQuerySystemInformation/dynamic_zone_1c0" };
+    ULONG i, need, id, offset, found; NTS s; LONGLONG now, boot, bias, expected; LONG minutes;
+
+    for (i = 0; i < 6; i++) {
+        info_fill(day, sizeof(day));
+        need = 0x99; s = pNtQuerySystemInformation(3, day, day_sizes[i], &need);
+        SAY(day_names[i], "%08lX need=%lx written_to=%lx", CODE(s), (unsigned long)need, (unsigned long)zone_written_to(day, sizeof(day)));
+    }
+    for (i = 0; i < 4; i++) {
+        info_fill(zone, sizeof(zone));
+        need = 0x99; s = pNtQuerySystemInformation(44, zone, zone_sizes[i], &need);
+        SAY(zone_names[i], "%08lX need=%lx written_to=%lx", CODE(s), (unsigned long)need, (unsigned long)zone_written_to(zone, sizeof(zone)));
+    }
+    for (i = 0; i < 4; i++) {
+        info_fill(dynamic, sizeof(dynamic));
+        need = 0x99; s = pNtQuerySystemInformation(102, dynamic, dynamic_sizes[i], &need);
+        SAY(dynamic_names[i], "%08lX need=%lx written_to=%lx", CODE(s), (unsigned long)need, (unsigned long)zone_written_to(dynamic, sizeof(dynamic)));
+    }
+    /* 三样一起查：时区（第 44 类）、动态时区（第 102 类）、现在的时间（第 3 类） */
+    info_fill(zone, sizeof(zone)); info_fill(dynamic, sizeof(dynamic)); info_fill(day, sizeof(day));
+    pNtQuerySystemInformation(44, zone, 0xac, NULL);
+    pNtQuerySystemInformation(102, dynamic, 0x1b0, NULL);
+    pNtQuerySystemInformation(3, day, 0x30, NULL);
+    now = file_time();
+    found = 0;
+    for (offset = 0; offset + 8 <= 0x30; offset += 8) {
+        LONGLONG at; memcpy(&at, day + offset, 8);
+        if (at - now < 20000000 && now - at < 20000000) found |= 1u << (offset / 8);
+    }
+    memcpy(&boot, day, 8); memcpy(&bias, day + 0x10, 8); memcpy(&id, day + 0x18, 4);
+    /* TIME_ZONE_INFORMATION：Bias 在 0，StandardDate 在 0x44（wMonth 在 0x46），StandardBias 在 0x54，DaylightDate 在 0x98，DaylightBias 在 0xa8 */
+    memcpy(&minutes, zone, 4);
+    expected = minutes;
+    if (id == 1) { LONG more; memcpy(&more, zone + 0x54, 4); expected += more; }
+    if (id == 2) { LONG more; memcpy(&more, zone + 0xa8, 4); expected += more; }
+    /* 时区状态（没有夏令时、标准、夏令）跟着机器在哪变，不打；只问它和第 44 类有没有夏令时的规则对不对得上 */
+    SAY("NtQuerySystemInformation/time_of_day_layout", "now_at=%lx boot_before_now=%d bias_matches_zone=%d rule_matches_id=%d",
+        (unsigned long)found, boot > 0 && boot < now && now - boot < 3650LL * 864000000000LL, bias == expected * 600000000LL,
+        (zone[0x46] == 0 && zone[0x47] == 0) == (id == 0) && id <= 2);
+    {
+        ULONG reserved; LONGLONG boot_bias, sleep_bias;
+        memcpy(&reserved, day + 0x1c, 4); memcpy(&boot_bias, day + 0x20, 8); memcpy(&sleep_bias, day + 0x28, 8);
+        /* 开机时间的偏差每台、每次不一样（真 Windows 上 0.8～1.2 秒），只问是不是在一分钟以内 */
+        SAY("NtQuerySystemInformation/time_of_day_rest", "reserved=%lx boot_bias_small=%d sleep_bias=%llx", (unsigned long)reserved,
+            boot_bias >= 0 && boot_bias < 600000000LL, (unsigned long long)sleep_bias);
+    }
+    /* 单题的 dll 不带 C 运行库（没有 memcmp），自己比 */
+    for (i = 0; i < 0xac && zone[i] == dynamic[i]; i++) {}
+    SAY("NtQuerySystemInformation/dynamic_zone_layout", "starts_like_zone=%d minutes_multiple_of_15=%d", i == 0xac, minutes % 15 == 0);
+}
+
 /* 文档「NtQuerySystemInformation」：SystemBasicInformation 是 0，SYSTEM_BASIC_INFORMATION 是 24 字节保留、4 个指针保留，然后是处理器个数 */
 static void q_system_info(void)
 {
@@ -334,6 +407,7 @@ static void q_system_info(void)
     q_system_cpu(facts);
     q_system_more();
     q_system_interrupt();
+    q_system_zone();
 }
 
 /* 文档「QueryPerformanceCounter」「QueryPerformanceFrequency」「Acquiring high-resolution time stamps」：计数器只增不减，频率开机后不变；

@@ -9,7 +9,7 @@
 #   KEAINIE_BASE_REAL   真程序文件夹（默认 ~/.keainie/base/drive_c/real-programs）
 #   CARGO_TARGET_DIR    x86_64 的编译目录（默认 <工作文件夹>/target）；arm64 用仓库默认的
 #   ROUND_SKIP          不跑的几样，空格分开：whole window console triangle rotation game macinput pipes real tests clippy
-#   KEAINIE_BASE_DXMT   三角形、小游戏、转向题用的 DXMT 根目录（默认装好的 k1；带补丁 0003 的 k3 全对，ADR 0295）
+#   KEAINIE_BASE_DXMT   三角形、小游戏、转向题用的 DXMT 根目录（默认装好的 k3，带补丁 0003，转向全对，ADR 0295；k1 只对 87 道）
 #   ROUND_MAIN_SCREEN   开窗口的几样也在主屏上跑（默认接着副屏时摆到副屏上，ADR 0295）
 #   ROUND_TIME          跑完以后和上一轮的程序交替成对量快慢：名字,名字[:轮数]（量的时候别的都停了，不互相挤）
 #   KEAINIE_BASE_PERF   真游戏的文件夹（有 perf.args，tools/base-perf/game-cost.sh）：别的都跑完以后量三遍一帧花多少，
@@ -128,7 +128,7 @@ fi
 if ! skip triangle; then
     (export KEAINIE_BASE_SHOW_ON="$SHOW_ON"; "$repo/tools/nt-answers/triangle.sh" "$B" "$N" "$W/triangle" > "$W/triangle.txt" 2>&1) &
 fi
-# 交换链转向（ADR 0295）；三角形、小游戏、转向都用 KEAINIE_BASE_DXMT 给的 DXMT，不给用装好的 k1（k1 没有补丁 0003，转向只对 87 道）
+# 交换链转向（ADR 0295）；三角形、小游戏、转向都用 KEAINIE_BASE_DXMT 给的 DXMT，不给用装好的 k3（2026-12-19 发布，带补丁 0003）
 if ! skip rotation; then
     (export KEAINIE_BASE_SHOW_ON="$SHOW_ON"; "$repo/tools/nt-answers/rotation.sh" "$B" "$N" "$W/rotation" > "$W/rotation.txt" 2>&1) &
 fi

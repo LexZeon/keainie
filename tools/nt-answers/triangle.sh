@@ -4,7 +4,7 @@
 # 两版一样，也和 Wine k7 + DXMT 的（triangle/wine-k7.tsv，留着对照）一字不差。
 # 用法：tools/nt-answers/triangle.sh <keainie-base> <运行时的 ntdll.dll> <工作文件夹>
 #   工作文件夹放编好的 triangle.exe、编好的着色器、DXMT 三个 dll 的链接，跑完留着看。
-#   DXMT 用 ~/.keainie/components/keainie-dxmt-v0.81-k1（底座认得它的 winemetal.so，ADR 0238），没有就说一声退出。
+#   DXMT 用 ~/.keainie/components/keainie-dxmt-v0.81-k3（底座认得它的 winemetal.so，ADR 0238），没有就说一声退出。
 set -euo pipefail
 if [ $# -ne 3 ]; then
     echo "用法：$0 <keainie-base> <ntdll.dll> <工作文件夹>" >&2
@@ -14,9 +14,9 @@ base=$1
 ntdll=$2
 work=$3
 here=$(cd "$(dirname "$0")" && pwd)
-dxmt=${KEAINIE_BASE_DXMT:-$HOME/.keainie/components/keainie-dxmt-v0.81-k1}/x86_64-windows  # KEAINIE_BASE_DXMT 换一份（ADR 0295）
+dxmt=${KEAINIE_BASE_DXMT:-$HOME/.keainie/components/keainie-dxmt-v0.81-k3}/x86_64-windows  # KEAINIE_BASE_DXMT 换一份（ADR 0295）
 if [ ! -d "$dxmt" ]; then
-    echo "没装 keainie-dxmt-v0.81-k1，跑不了三角形题" >&2
+    echo "没装 keainie-dxmt-v0.81-k3，跑不了三角形题" >&2
     exit 1
 fi
 mkdir -p "$work"

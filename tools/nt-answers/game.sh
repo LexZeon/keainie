@@ -14,9 +14,9 @@ base=$1
 ntdll=$2
 work=$3
 here=$(cd "$(dirname "$0")" && pwd)
-dxmt=${KEAINIE_BASE_DXMT:-$HOME/.keainie/components/keainie-dxmt-v0.81-k1}/x86_64-windows  # KEAINIE_BASE_DXMT 换一份（ADR 0295）
+dxmt=${KEAINIE_BASE_DXMT:-$HOME/.keainie/components/keainie-dxmt-v0.81-k3}/x86_64-windows  # KEAINIE_BASE_DXMT 换一份（ADR 0295）
 if [ ! -d "$dxmt" ]; then
-    echo "没装 keainie-dxmt-v0.81-k1，跑不了小游戏题" >&2
+    echo "没装 keainie-dxmt-v0.81-k3，跑不了小游戏题" >&2
     exit 1
 fi
 mkdir -p "$work"

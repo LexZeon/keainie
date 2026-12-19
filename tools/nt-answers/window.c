@@ -391,6 +391,8 @@ static void where(const char *name)
 #include "w_accel.h"
 #include "w_rawin.h"
 #include "w_hook.h"
+#include "w_nearest.h"
+#include "w_numfmt.h"
 
 static DWORD WINAPI watchdog(void *p)
 {
@@ -546,6 +548,8 @@ int main(void)
     probe_restyle_resize();
     probe_rawin();
     probe_hook();
+    probe_nearest();
+    probe_numfmt();
     printf("END\tok\n");
     return 0;
 }

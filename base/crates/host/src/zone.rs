@@ -1,0 +1,126 @@
+// SPDX-License-Identifier: LGPL-2.1-or-later
+//! 这台 Mac 的时区换成 [`base_nt::zone::Zone`]：照 Mac 的 localtime_r（POSIX「localtime」：tm_gmtoff 是本地减 UTC 的秒数、
+//! tm_isdst 是不是夏令时）在今年里找换时间的两刻。每天看一次，变了再二分到秒
+
+use base_nt::zone::{Daylight, Rule, Zone};
+
+/// 这一刻（1970 年起的秒）的本地减 UTC 秒数、是不是夏令时
+fn local(at: i64) -> (i64, bool) {
+    let t = at as libc::time_t;
+    // 安全：tm 全 0 是合法的值；localtime_r 只写它
+    let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+    // 安全：两个指针都指着活着的值
+    if unsafe { libc::localtime_r(&t, &mut tm) }.is_null() {
+        return (0, false);
+    }
+    (tm.tm_gmtoff, tm.tm_isdst > 0)
+}
+
+/// 这一刻按 UTC 拆开：年、月（1～12）、日、星期几（0 是星期天）、时、分
+fn fields(at: i64) -> (i32, u16, u16, u16, u16, u16) {
+    let t = at as libc::time_t;
+    // 安全：同上
+    let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+    // 安全：同上
+    unsafe { libc::gmtime_r(&t, &mut tm) };
+    (tm.tm_year + 1900, tm.tm_mon as u16 + 1, tm.tm_mday as u16, tm.tm_wday as u16, tm.tm_hour as u16, tm.tm_min as u16)
+}
+
+fn days_in_month(year: i32, month: u16) -> u16 {
+    match month {
+        2 if (year % 4 == 0 && year % 100 != 0) || year % 400 == 0 => 29,
+        2 => 28,
+        4 | 6 | 9 | 11 => 30,
+        _ => 31,
+    }
+}
+
+/// 换时间那一刻按换以前的本地时间写成规则
+fn rule(at: i64, before: i64) -> Rule {
+    let (year, month, day, weekday, hour, minute) = fields(at + before);
+    Rule::on(month, day, weekday, days_in_month(year, month), hour, minute)
+}
+
+/// 现在（1970 年起的秒）的时区
+pub fn current(now: i64) -> Zone {
+    let (offset, in_daylight) = local(now);
+    // 今年 1 月 1 日 0 点（UTC）起，每天看一次，看到明年 1 月 1 日
+    let (year, ..) = fields(now);
+    let start = now - (now.rem_euclid(86_400)) - 86_400 * i64::from(day_of_year(now) - 1);
+    let days = if (year % 4 == 0 && year % 100 != 0) || year % 400 == 0 { 366 } else { 365 };
+    let mut changes = Vec::new();
+    let mut before = local(start);
+    for day in 1..=days {
+        let at = start + day * 86_400;
+        let after = local(at);
+        if after != before {
+            let (mut low, mut high) = (at - 86_400, at);
+            while high - low > 1 {
+                let mid = low + (high - low) / 2;
+                if local(mid) == before {
+                    low = mid;
+                } else {
+                    high = mid;
+                }
+            }
+            changes.push((high, before, after));
+        }
+        before = after;
+    }
+    let starts = changes.iter().find(|(_, from, to)| !from.1 && to.1);
+    let ends = changes.iter().find(|(_, from, to)| from.1 && !to.1);
+    match (starts, ends) {
+        (Some(&(on, standard, daylight)), Some(&(off, _, _))) => Zone {
+            bias: -(standard.0 / 60) as i32,
+            daylight: Some(Daylight {
+                bias: -((daylight.0 - standard.0) / 60) as i32,
+                starts: rule(on, standard.0),
+                ends: rule(off, daylight.0),
+            }),
+            in_daylight,
+        },
+        _ => Zone { bias: -(offset / 60) as i32, daylight: None, in_daylight: false },
+    }
+}
+
+/// 这一刻（UTC）是一年里的第几天，从 1 起
+fn day_of_year(at: i64) -> i32 {
+    let t = at as libc::time_t;
+    // 安全：同上
+    let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+    // 安全：同上
+    unsafe { libc::gmtime_r(&t, &mut tm) };
+    tm.tm_yday + 1
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn this_machine_has_a_sensible_zone() {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64;
+        let zone = super::current(now);
+        // 时区偏差在 ±14 小时以内、是 15 分钟的倍数；有夏令时的两条规则在不同的月
+        assert!(zone.bias.abs() <= 14 * 60 && zone.bias % 15 == 0, "{zone:?}");
+        if let Some(d) = zone.daylight {
+            assert_ne!(d.starts.month, d.ends.month);
+            assert!((1..=5).contains(&d.starts.week) && (1..=5).contains(&d.ends.week));
+        }
+    }
+
+    /// 带 TZ 跑时看几个已知的时区（文档「TIME_ZONE_INFORMATION」的写法：几月、第几个星期几、几点）；没带的什么都不查
+    #[test]
+    fn known_zones_have_their_rules() {
+        use base_nt::zone::{Daylight, Rule};
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64;
+        let zone = super::current(now);
+        let rule = |month, week, hour| Rule { month, week, weekday: 0, hour, minute: 0 };
+        let expected = match std::env::var("TZ").as_deref() {
+            Ok("America/New_York") => (300, Some(Daylight { bias: -60, starts: rule(3, 2, 2), ends: rule(11, 1, 2) })),
+            Ok("Europe/London") => (0, Some(Daylight { bias: -60, starts: rule(3, 5, 1), ends: rule(10, 5, 2) })),
+            Ok("Australia/Sydney") => (-600, Some(Daylight { bias: -60, starts: rule(10, 1, 2), ends: rule(4, 1, 3) })),
+            Ok("Asia/Kolkata") => (-330, None),
+            _ => return,
+        };
+        assert_eq!((zone.bias, zone.daylight), expected);
+    }
+}

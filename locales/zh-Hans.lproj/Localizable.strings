@@ -1133,7 +1133,8 @@
 "wine.note.keainie-wine-cx26.3.0-k5" = "Keainie Wine：从 CrossOver 26.3.0 的 LGPL 源码自建（基于 Wine 11.0），支持 DXMT（D3D10/11 → Metal）和 msync；32 位部分用 SSE 做浮点；带 winegstreamer；Chromium 程序窗口不黑；有 Windows 任务栏、可以按环境设 Windows 用户名、简单的 D3D12 程序能跑（图形后端用 wined3d）";
 "wine.note.keainie-wine-cx26.3.0-k6" = "Keainie Wine：从 CrossOver 26.3.0 的 LGPL 源码自建（基于 Wine 11.0），在 k5 的基础上：Chromium 程序按 exe 旁边的特征文件认，命令行里有 \" -- \" 时也不黑屏；带上游 Wine 移植来的 23 个内核接口（驱动用；还残留 CrossOver 字样，k7 去掉）";
 "wine.note.keainie-wine-cx26.3.0-k7" = "Keainie Wine：从 CrossOver 26.3.0 的 LGPL 源码自建（基于 Wine 11.0），在 k6 的基础上：看得见的地方不再有 CrossOver 字样；驱动查内核模块列表时拿到真实的列表，能取到进程和线程的令牌对象";
-"wine.note.keainie-dxmt-v0.81-k1" = "DXMT：D3D10/11 直接翻译到 Metal（LGPL-2.1），Keainie 版（官方源码加补丁）";
+"wine.note.keainie-dxmt-v0.81-k3" = "DXMT：D3D10/11 直接翻译到 Metal（LGPL-2.1），Keainie 版（官方源码加补丁）";
+"wine.note.keainie-dxmt-v0.81-k1" = "DXMT：D3D10/11 直接翻译到 Metal（LGPL-2.1），Keainie 版上一版（没有转向、32 位提速的补丁）";
 "wine.note.dxmt-v0.81" = "DXMT：D3D10/11 直接翻译到 Metal（LGPL-2.1），官方版（窗口里有帧延迟的 bug，见 patches/dxmt/）";
 "wine.note.gstreamer-1.28.9" = "GStreamer：音视频解码（LGPL），游戏的过场动画、视频要它；官方 macOS 安装包，解开后只留要用的部分（约 180 MB），不装进系统";
 /* 注册表预览（keainie_core::regfile，ADR 0213 第十七轮）：要特别提醒的改动，一类一句 */

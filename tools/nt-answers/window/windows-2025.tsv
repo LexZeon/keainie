@@ -1300,3 +1300,15 @@ Window/hook_mouse_ll	mll:0:200:f1:x102 mll:0:201:f1:x102 top:201 mll:0:202:f1:x1
 Window/hook_mouse_ll_block	mll:0:200:f1:x102 mll:0:201:f1:x102 mll:0:202:f1:x102 top:202
 Window/hook_keyboard_ll	top:100 top:102 top:101
 Window/hook_keyboard_ll_block	top:100 top:102 top:101
+Window/nearest_screen	ffffff 563412 800080 7f8180 f0f0f0 0
+Window/nearest_memory	ffffff 0 0 ffffff ffffff 0
+Window/nearest_dib32	ffffff 563412 800080 7f8180 f0f0f0 0
+Window/nearest_dib8	ffffff 0 80 c0c0c0 ffffff 0
+Window/nearest_dib1	ffffff 0 0 ffffff ffffff 0
+Window/nearest_not_dc	ffffffff ffffffff ffffffff ffffffff ffffffff ffffffff
+Window/numfmt_zero_d0_l0	2[0]
+Window/numfmt_zero_d0_l1	2[0]
+Window/numfmt_zero_d2_l0	4[.00]
+Window/numfmt_half_d1_l0	3[.5]
+Window/numfmt_small_d0_l0	2[0]
+Window/numfmt_big_d0_l0	6[1,234]

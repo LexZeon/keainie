@@ -2,18 +2,22 @@
 # SPDX-License-Identifier: MIT
 # 里程碑 M5「Notepad++、Everything」的验收（手册「总纲 v5」里程碑表：打开、编辑、保存中文文件；搜文件）。
 # 用合成输入在 Notepad++ 里打开一个 UTF-8 的中文文件、跳到末尾打一行英文、Ctrl+S 存，读回文件：原来的中文一字不差、多了打的那行，
-# 标题照文件名；Everything 那一步还没写（v5-16），先答没过。都过答 0。
+# 标题照文件名；再在 Everything 里按文件夹建索引、搜 keainie，把结果导出成 CSV 读回来：搜到的正好是该有的那几个文件（有中文名、
+# 有子文件夹里的），大小、修改时间和 Mac 上的一样。都过答 0。
 #
-#   tools/milestones/M5.sh <keainie-base> <ntdll.dll> <Notepad++ 的文件夹> [截图放哪]
+#   tools/milestones/M5.sh <keainie-base> <ntdll.dll> <Notepad++ 的文件夹> <Everything 的文件夹> [截图放哪]
 #
+# Everything 的文件夹是官网 64 位便携版（zip）解出来的，里面有 everything.exe。按文件夹建索引不要管理员、不要服务（官网
+# 「Folder Indexing」）：Everything.ini 里关掉自动收 NTFS 卷、关掉服务，folders 给临时文件夹里那个放测试文件的文件夹（Z 盘是 Mac 的根）。
+# 按卷建索引要读 NTFS 的主文件表，是另一条路（目标清单的下一档）。
 # Notepad++ 的文件夹是官网 64 位便携版（zip）解出来的，里面有 notepad++.exe。整个文件夹复制到临时文件夹里跑：便携版把设置、
 # 开过的文件存在 exe 旁边，不复制的话上一次验收的会带过来。
 # 键是 Mac 的键码：End 0x77（带 Control 0x40000 是跳到末尾）、回车 0x24、k e a i n i e、S 0x01。打中文要输入法，是目标清单的 4 档。
 # 窗口放副屏（KEAINIE_BASE_SHOW_ON=1，没有副屏放主屏）；合成输入不碰真的鼠标键盘。
 # 不碰用户的环境：文件、合成输入的脚本放在临时文件夹，跑完删掉；截图（BMP 换成 PNG）留下给人看。
 set -u
-base=$1 ntdll=$2 app=$3
-shots=${4:-$(pwd)/m5-shots}
+base=$1 ntdll=$2 app=$3 everything=$4
+shots=${5:-$(pwd)/m5-shots}
 export KEAINIE_BASE_SHOW_ON=${KEAINIE_BASE_SHOW_ON:-1}
 fail=0
 say() { printf '%s\n' "$*"; }
@@ -98,8 +102,59 @@ case "$saved" in
 *中文.txt*) ok "标题：${saved#*title=}" ;;
 *) bad "标题不对：${saved#*title=}" ;;
 esac
-say "④ Everything 建好索引、搜到一个文件"
-bad "还没写（v5-16）"
+# Everything：放测试文件的文件夹（一个中文名的在子文件夹里、一个不该搜到的），按它建索引，带 -search keainie 开，Ctrl+S 导出结果
+real=$(pwd -P)
+mkdir -p data/子文件夹 ev
+printf 'keainie' >data/keainie-一.txt
+head -c 123456 /dev/zero >data/子文件夹/keainie-找我.bin
+printf 'other' >data/别的.txt
+touch -t 202501020304.05 data/子文件夹/keainie-找我.bin
+cp "$everything/everything.exe" ev/
+printf '[Everything]\r\napp_data=0\r\nauto_include_fixed_volumes=0\r\nauto_include_removable_volumes=0\r\nallow_everything_service=0\r\nfolders=%s\r\nfolder_monitor_changes=1\r\n' \
+    "Z:$(printf '%s' "$real/data" | tr / '\\')" >ev/Everything.ini
+{
+    say "wait 9000"
+    say "dialog"
+    say "shot $shots/everything.bmp last"
+    ctrl 01
+    say "wait 2500"
+    say "dialog"
+    # found.csv：f o u n d . c s v
+    for k in 03 1F 20 2D 02 2F 08 01 09; do key $k; say "wait 100"; done
+    key 24
+    say "wait 2500"
+} >ev-input.txt
+(cd ev && KEAINIE_BASE_FAKE_INPUT=../ev-input.txt "$base" --ntdll-start "$ntdll" everything.exe -search keainie >../ev-run.txt 2>"$shots/ev-stderr.txt") &
+pid=$!
+for _ in $(seq 120); do
+    [ -s ev/found.csv ] && break
+    sleep 0.25
+done
+sleep 0.5
+pkill -P "$pid" 2>/dev/null
+kill "$pid" 2>/dev/null
+wait "$pid" 2>/dev/null
+say "④ Everything：按文件夹建好索引，搜 keainie 搜到该有的两个文件，大小、修改时间对"
+searched=$(grep -a MacInput/dialog ev-run.txt | head -1)
+case "$searched" in
+*'keainie - Everything'*) ok "标题：${searched#*title=}" ;;
+*) bad "标题不对：${searched#*title=}" ;;
+esac
+# 导出的是 UTF-8 的 CSV：完整路径（带引号）、大小、修改时间（1601 年起的 100 纳秒）、建立时间、属性
+if python3 -I -c 'import csv, os, sys
+real, path = sys.argv[1:3]
+rows = list(csv.reader(open(path, encoding="utf-8-sig")))[1:]
+want = {}
+for name in ("keainie-一.txt", "子文件夹/keainie-找我.bin"):
+    st = os.stat(os.path.join(real, "data", name))
+    want["Z:" + os.path.join(real, "data", name).replace("/", "\\")] = (st.st_size, st.st_mtime_ns // 100 + 116444736000000000)
+got = {r[0]: (int(r[1]), int(r[2])) for r in rows}
+print("    搜到 %d 个：%s" % (len(got), "、".join(sorted(os.path.basename(k.replace("\\", "/")) for k in got))))
+sys.exit(0 if got == want else 1)' "$real" ev/found.csv; then
+    ok "搜到的、大小、修改时间都对"
+else
+    bad "导出的结果不对：$(head -c 600 ev/found.csv 2>/dev/null)"
+fi
 
 for f in "$shots"/*.bmp; do sips -s format png "$f" --out "${f%.bmp}.png" >/dev/null 2>&1 && rm -f "$f"; done
 say "截图在 $shots"

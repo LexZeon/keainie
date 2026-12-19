@@ -46,7 +46,7 @@
 | **M2**（v5-9 做完） | **7-Zip 图形界面**：打开压缩包、浏览、解到文件夹、新建压缩包 | 1、2 | 在副屏上用合成输入走一遍这四步，结果对；菜单栏画出来能点；界面中文对 | 摆窗口和滚动条一批、画菜单和菜单消息、快捷键、对话框和列表控件缺的 |
 | **M3**（v5-12 做完） | **SumatraPDF**：打开中文 PDF、翻页、搜字 | 1、2 | `tools/milestones/M3.sh` 三步都过：标题是文件名、页面画出来；PageDown 翻页；Ctrl+F 搜英文词，页面跳到那一页（打中文要输入法，归目标清单 4 档） | 快捷键（`TranslateAccelerator`）、键盘焦点；工具栏的图标（8 位 DIB、AlphaBlend） |
 | **M4**（v5-13 做完） | **DOOM Retro 完整可玩**，比默认运行时省 | 1、3 | `tools/milestones/M4.sh` 六项都过：声音（游戏进程在出声）、键盘走路、鼠标转身和开枪（原始输入）、F6 快存 F9 快读、Alt+Enter 全屏；和默认运行时并排每帧省 5 倍以上（v5-13 量；**v5-14 更正**：省的大半是默认运行时装的 DXMT k1 让游戏掉回了 wined3d，换上 k3 两边差不多，见 M4 段）。原写的「每帧 CPU 降 15%」挪成探路，理由见 M4 段 | 原始输入（WM_INPUT）、改大小时换 Mac 窗口的样式；探路：交帧不过 Mac 主线程 |
-| M5 | Notepad++、Everything | 1 | 打开、编辑、保存中文文件；搜文件 | 到时跑 `missing.py` 排 |
+| **M5**（v5-17 做完） | **Notepad++、Everything** | 1 | `tools/milestones/M5.sh` 四项都过：Notepad++ 打开中文文件、打字、存盘逐字节对；Everything 按文件夹建索引，搜到该有的文件（中文名、子文件夹），导出的路径、大小、修改时间和 Mac 上一样 | WinSxS、钩子、最接近的颜色、时间和时区 |
 | M6 | Steam 库里一款 D3D11 游戏 | 1、3 | 进游戏、能玩，帧率和默认运行时并排 | 登录要用户本人 |
 | M7 | **有界面的 Windows 系统 v0**：桌面、任务栏、开始菜单、文件管理，底座自己的窗口层直接做 | 1（用户的长期目标） | 开出桌面，从开始菜单启动 M1～M5 的软件 | 探路 |
 | M8 | **不经 Rosetta**：arm64 版的 7-Zip（官方有）在底座上原生跑 | 3（Rosetta 那 2 倍凭什么）；macOS 28 起 Rosetta 没保障 | `7z t` 从 0.20 秒回到原生的 0.10 秒上下 | 探路：16 KB 的页、TEB 用的寄存器两堵墙 |
@@ -225,6 +225,10 @@
     **默认运行时这边的收获更大**：所有用 SDL2 D3D11 渲染器的程序在默认运行时上都掉回 wined3d，发了 k3 就回到 DXMT，DOOM 帧率 100 → 220～280、
     每帧指令少 8 成。k3 不必等本机装 Metal 工具链：CI 的 Mac 机器上能整份编（run 50499679700，只编不发），产物核对过摘要，
     转向题 195 / 195，默认运行时 DOOM 走 D3D11。发布要用户点头（NEEDS_YOU）。
+  - **k3 发布了（v5-17，2026-12-19 用户同意）**：推标签 `dxmt-v0.81-k3`，CI 编好发到 GitHub Releases（带源码包）。下载核对 sha256
+    `f08702c3…7365be`，用发布的这份跑转向 195 / 195、三角形 12 / 12（d3d11、dxgi 是重新编的、和测过那份不是逐字节一样，所以重跑；winemetal.so 和 k1 的
+    一字不差）。`components.rs` 默认钉到 k3，k1 留成 `DXMT_K1`：只装了 k1 的环境在装上 k3 之前照旧用它，排在官方版前面（先写测试）。
+    `keainie component install dxmt` 真装过一次，摘要对。转向、三角形、小游戏这几个脚本的默认 DXMT 换成装好的 k3。
 - **M5：Notepad++、Everything**（v5-15 开始）。凭什么：目标清单里离能用最近的两个日常软件（默认运行时都是 2 档，底座 0 档），
   一个编辑器、一个搜文件，代表最常见的两类小工具。验收照里程碑表：打开、编辑、保存中文文件；建好索引搜到一个文件。
   - 起点（v5-13 跑过）：官方 GitHub 发布页的 Notepad++ 8.9.9.1 便携版（`npp.8.9.9.1.portable.x64.zip`，sha256 `cbcefa34…51b47779`，
@@ -264,9 +268,41 @@
     读回文件逐字节比；标题照文件名、改过带 `*`、存了没 `*`）。目标清单 Notepad++ 底座 0 到 3 档（底座还剩 87.7%）。第四项 Everything 还没写。
     下一步：Everything（1.4.1.1032 便携版）在底座上开一遍，看建索引卡在哪（它在 NTFS 上读 MFT、USN，别的卷走「文件夹索引」，
     底座的 C 盘不是 NTFS，先看它怎么认卷），再写第四项。
-  - 第一条命令（v5-16 跑过）：
-    `S=/private/tmp/claude-501/s/818295191470/scratchpad; tools/milestones/M5.sh $S/base-target/x86_64-apple-darwin/release/keainie-base $S/rt-m5/lib/wine/x86_64-windows/ntdll.dll $S/m5/npp $S/m5/shots`
-    （Notepad++ 便携版解在 `$S/m5/npp`，zip 在 `$S/m5/dl/npp.zip`；Everything 还没下）。
+  - **v5-17：Everything**。voidtools 官网的 1.4.1.1032 64 位便携版（sha256 `698df475…940c`，和官网公布的对上）解在 `$S/m5/ev`。
+    一开主窗口就出来了（菜单、搜索框、列头），结果列表整块黑、什么都没索引。两件事：
+    ① **建索引走哪条路**：Everything 默认只收 NTFS 卷（读主文件表、USN 日志，要管理员或它自己的服务），底座的盘不是 NTFS，它就不收；
+    官网「Folder Indexing」说按文件夹建索引不要管理员、不要服务，Everything.ini 里 `folders=` 给文件夹（键名是在 exe 的字串里核对的）。
+    这条路是通用的（任何程序看到的都是普通文件夹），所以验收走它；按卷建索引要照真 Windows 答 NTFS 的那一组控制码，是目标清单往上的事。
+    给了 `folders` 以后它列了文件夹、开了 `NtNotifyChangeDirectoryFile`（底座还没做，所以文件夹里后来的变化要重开才看得到），搜得到。
+    ② **结果列表黑**：`NtGdiGetNearestColor` 没做、答 0，列表拿它挑背景和字的颜色，黑底黑字。出题 `w_nearest.h` 问真 Windows 6 道（两台一样）：
+    屏幕、真彩位图原样；内存 DC 没选位图（默认 1x1 单色）、单色位图在黑白里挑近的（和画单色位图的像素同一个分界）；PALETTEINDEX(5) 查默认调色板
+    是 0x800080；PALETTERGB 去掉标志；CLR_INVALID 当 0；不是 DC 答 CLR_INVALID。底座 `base_nt::gdi::nearest_color`（先写测试），对 4 道；
+    1 位、8 位的 DIB section 底座还建不出来（`nearest_dib1`、`nearest_dib8`）。
+    ③ **修改时间差三百年**（显示 1728 年）：kernel32 的 `FileTimeToLocalFileTime` 经 ntdll 的 `RtlSystemTimeToLocalTime` 拿第 3 类
+    （SystemTimeOfDayInformation）的时区偏差，底座答不认，偏差是没写的内存。文件夹列出来的时间本身是对的（导出的原始数和 Mac 的一样）。
+    出题（`q_info.h` 的 `q_system_zone`）问真 Windows 17 道，两台、32 位 64 位一样：第 3 类给的不超过 48 字节都成功、照给的写这么多
+    （0 也成功），超过答 C0000004、要 48；第 44、102 类（GetTimeZoneInformation、GetDynamicTimeZoneInformation 用的）给少了答 C0000004，
+    给够了只写 0xac、0x1b0；现在的时间在第 8 字节，偏差和第 44 类说的对得上。第一次问时打了开机时间偏差的原数，两遍不一样（0.8～1.2 秒），
+    改成只问「在一分钟以内」；第二次单题的 dll 用了 `memcmp` 链接不上（不带 C 运行库），改成自己比。底座：`base_nt::zone`（结构，先写测试 3 个），
+    `zone.rs` 照 Mac 的 `localtime_r` 在今年里找换夏令时的两刻（每天看一次、二分到秒），写成「几月第几个星期几几点」（带 TZ 跑测试，
+    纽约、伦敦、悉尼、加尔各答四个时区的规则对；故意把开始时间按夏令时算，测试抓到）。时区名（Windows 的叫法）要一张对照表，还空着。
+  - **M5 做完了（v5-17，2026-12-19）**：验收脚本 `tools/milestones/M5.sh` 四项都过（26 秒）：Notepad++ 打开中文文件、打字、存盘逐字节对；
+    Everything 按文件夹建索引，带 `-search keainie` 开，列表里正好是该有的两个文件（一个中文名、在子文件夹里），Ctrl+S 导出成 CSV 读回来，
+    完整路径、大小、修改时间和 Mac 上一样，界面上的时间照本地时区显示。目标清单 Everything 底座 0 到 3 档（底座还剩 85.4%）。
+    验收命令（跑过，退出 0）：
+    `S=/private/tmp/claude-501/s/818295191470/scratchpad; tools/milestones/M5.sh $S/base-target/x86_64-apple-darwin/release/keainie-base $S/rt-m5/lib/wine/x86_64-windows/ntdll.dll $S/m5/npp $S/m5/ev $S/m5/shots`
+    （Notepad++ 便携版解在 `$S/m5/npp`、zip 在 `$S/m5/dl/npp.zip`；Everything 便携版解在 `$S/m5/ev`、zip 在 `$S/m5/ev-dl`；草稿目录没了照目标清单重下）。
+    还差的（不挡验收）：0 字节的文件大小显示成「 KB」（借来的 kernelbase 在自己给的 NUMBERFMT 里 LeadingZero 是 0 时把 0 格式化成空串，
+    问真 Windows 的题 `w_numfmt.h` 在路上）；Notepad++ 的标签栏、状态栏黑；光标（caret）一组、跨线程 `SendMessage`、`NtNotifyChangeDirectoryFile` 没做。
+  - **M5 复盘**（三行）：① 对照目标没歪：3 轮交出两个日常软件，补的都是通用的（WinSxS、列文件夹、钩子、最接近的颜色、时间和时区），
+    共问真 Windows 54 道；Everything 没硬做 NTFS 那条路，走了软件自己就有的、不要管理员的文件夹索引，第一性 1（早点能用）。
+    ② 慢在哪：出题这一侧三次返工（打了每次不一样的数、单题 dll 用了 C 运行库的函数、v5-16 的句柄），每次多等 15 分钟；
+    下次出题前先在本机把单题 dll 编一遍（`answers.sh build-single`），打的数先想「两遍一样吗」。③ 下一步：v5-18 轮到主线（上一次是 v5-14）；
+    然后定 M6（里程碑表写的是 Steam 库里一款 D3D11 游戏，登录要用户本人，先看目标清单和 `missing.py` 再定）。
+  - **下一轮（v5-18，主线）第一条命令**（跑过）：
+    `S=/private/tmp/claude-501/s/818295191470/scratchpad; CARGO_TARGET_DIR=$S/main-target cargo build -q --release -p keainie && $S/main-target/release/keainie env list`
+    然后在 k7probe 里量目标清单上默认运行时还是 0 档的日常软件（VLC、GIMP、LibreOffice、Firefox 的官方 Windows 版，下载核对摘要，测完删）；
+    顺带补 Wine 的 kernelbase：自己给 NUMBERFMT、小数 0 位时整数部分是 0 照写 0（`numfmt_zero_d0_l0`、`numfmt_small_d0_l0`，下一个 Wine 补丁）。
 - 和真 Windows 写法不一样、明知的一处（v5-2）：文件句柄的对象名（`NtQueryObject` 第 1 类）底座答 `\??\Z:\…`，真 Windows 答
   `\Device\HarddiskVolumeN\…`。借来的 kernelbase（Wine）的 `GetFinalPathNameByHandleW` 只认前一种，程序最常用的是它，它答的 `\\?\Z:\…`
   和真 Windows 一样（控制台题 `final_path_*`）；直接问 `NtQueryObject` 的程序会看到不一样的写法，等有软件撞上再说。
@@ -292,6 +328,14 @@
   默认运行时是今天给人用的那一份，主线的活不能一直放着：大约每 4 轮做 1 轮，具体哪一轮、做哪件自己定。
 - 要拿「够快」的数或者换架构，用**探路**（ADR 0212）：本机分支，不先出题、不写 ADR、不跑整套检查，一两轮弄清行不行；
   成不成都在「探路记录」写一行、公开；成了按定型的标准重写进 main。一条路 3 次不通就换。
+- **每个里程碑先给大胆的路最多 3 个探路轮**（用户 2026-12-19 定）：开头先花几分钟摸清软件自己有哪条现成的路（开一遍看缺哪些调用、
+  读它的配置和官网文档，M5 的 Everything 就是这样找到不要管理员的文件夹索引）；有更大胆、更短的路就先试，最多 3 轮，成了照定型的标准
+  重写进 main，3 轮还不通就在这件事上走稳的那条，成不成都在轮次账、探路记录各记一行。**不按固定比例排**（不是「3 轮稳、1 轮探」）：
+  每件事先探，3 次不通才稳。**已经做完的里程碑**里当时走了稳的路、还有更大胆做法的，
+  同样可以拿出来探路（最多 3 轮）。现成的候选：M4 的「交帧不过 Mac 主线程」；M5 没走的 Everything「按卷建索引」（照真 Windows 答 NTFS
+  那一组控制码）；M8 的不经 Rosetta。
+- **等真 Windows 答题的那 15 分钟穿插探路**（不占整轮）：答案回来就回到正题。出题前先在本机把单题的 dll 编一遍
+  （`answers.sh build-single`，它不带 C 运行库），打出来的数先想「两遍一样吗、换台机器一样吗」（M5 三次返工都在这两条上）。
 - 加快出题：自动成批出题（固定种子）、拿 Wine 自带的测试当出题清单（只当线索）。等答案、等 CI 时并行做下一件，独立的活交给子代理。
 - 每做完一个里程碑、或者每 5 轮，复盘三行：对照目标歪没歪、哪里慢、下一步；跑 `missing.py`，更新比快记分牌。
 - 给用户：先说离当前里程碑的验收还差什么，再说数字、下一步；白话，全用中文；方向上的大选择给明确建议由用户拍板，小事自己定。
@@ -364,6 +408,7 @@ Codex 交过的成品在桌面的沟通桥里（不进仓库），只当线索�
 | v5-14 | 2026-12-19 | — | 主线 | 查 v5-13 的并排为什么差 5 倍：默认运行时装的 DXMT k1 不认 `SetRotation`，SDL2 的 D3D11 渲染器建不成，DOOM 退回 wined3d（OpenGL）。默认运行时指到 k3 再量：每帧 16～20 百万条、220～280 帧/秒，和底座（18.2 百万条、273 帧）打平。让 CI 的 Mac 整份编 k3（只编不发，不用本机装 Metal 工具链），核对摘要、转向 195 / 195、默认运行时 DOOM 走 D3D11。更正记分牌和 M4 门槛；frame-cost.sh 改删 xctrace 新留的临时文件（它不认 TMPDIR） | 默认运行时的 SDL2 D3D11 程序等 k3 发布（要用户点头）；底座游戏方面还没有比默认运行时快的证据。下一轮 M5（Notepad++） |
 | v5-15 | 2026-12-19 | M5 | 底座 | Notepad++ 的「Exception On WM_CREATE」查清是拿到了旧版公共控件（第 381 号 `LoadIconWithScaleDown` 没有）。底座摆出 `C:\windows\winsxs`（运行时 dll 自带的清单，10 个程序集），补齐列文件夹的六类；出题第五十四批问真 Windows 8 道，两台一样：六类排法和底座照文档排的一样，不是列文件夹的类答 C0000003（第 29 类还把 Information 写成 0），查文件尾答 C0000003。底座照答，Wine 读清单的大小改用第 5 类（`base/wine-patches/0004`，运行时副本 `rt-m5`）。故意弄坏两处（29 不写 Information、查文件尾答成功）题都抓到。 | Notepad++ 过了公共控件，卡在 `SetWindowsHookEx`（钩子没做）；还差钩子、保存中文文件、Everything。整卷 2367 / 2424 到 2375 / 2432（新题 8 道全对、新错 0），其余各项不变；每帧指令 18.27 到 18.24 百万条。 |
 | v5-16 | 2026-12-19 | M5 | 底座 | 钩子：出题 `w_hook.h` 问真 Windows 22 道（两台一样），底座做装、卸、往下传（`base_nt::hook`），发给窗口过程前后、取消息时、鼠标问过点在哪以后叫，对 19 道；本线程 `SendMessage` 装了钩子时由底座经回调调窗口过程。故意弄坏三处都抓到。顺带：收答案的工具照 diff 的位置插新题（v5-15 那 8 道接在了末尾，main 上 answers 报旧答案变了），8 道挪回原位。 | Notepad++ 主窗口开出来了（菜单、工具栏、编辑区），标签栏、状态栏黑；M5 还差 Everything。窗口 1139 / 1280 到 1158 / 1302（新对 19、新错 0），别的不变；每帧指令 18.24 到 18.29 百万条（上一轮 18.27，在来回的范围里）。验收脚本 M5.sh 的 Notepad++ 三项都过（打开中文文件、打字、存），目标清单 Notepad++ 底座 0 到 3 档。 |
+| v5-17 | 2026-12-19 | M5 | 底座 | Everything：结果列表黑是 `GetNearestColor` 没做（出题 `w_nearest.h` 6 道，两台一样，对 4 道，1 位、8 位 DIB 还建不出来）；修改时间差三百年是时间和时区那三类没答（`q_info.h` 17 道，两台、32/64 位一样，全对；`base_nt::zone` 结构、`zone.rs` 照 Mac 的时区找夏令时规则，四个时区测过）；建索引走官网说的文件夹索引（不要管理员、不要服务）。各弄坏一两处题都抓到。M5.sh 第④项写实：搜到的、导出的路径大小修改时间和 Mac 一样。数字格式题 `w_numfmt.h` 6 道（Everything 的 0 KB），真 Windows 小数 0 位时照写 0，Wine 的 kernelbase 答空串，要补 Wine。用户同意发布 DXMT k3：发了、核对、默认钉到 k3，k1 留着。流程加「每个里程碑先给大胆的路最多 3 个探路轮」 | **M5 验收过了**（四项，26 秒）；目标清单 Everything 底座 0 到 3 档（底座还剩 85.4%）。整卷 2375 / 2432 到 2392 / 2449（新对 17）、窗口 1158 / 1302 到 1162 / 1314（新对 4、新错 0），其余不变；每帧指令 18.29 到 18.31 百万条。下一轮主线（默认运行时量 0 档的日常软件），然后定 M6 |
 | v5-13 | 2026-12-19 | M4 | 定型 | 摸清 DOOM Retro 缺什么：声音、键盘、存读档本来就好，缺全屏和鼠标。出题问真 Windows 11 道（两台一样）：改了样式只改大小时边框照新样式重算（`restyle_resize`），改成改大小也换 Mac 窗口的样式；原始输入 WM_INPUT（`w_rawin.h` 10 道），做 `base_nt::raw_input` 的 `Mouse`、`read`、`Records`（先写测试）、`calls/raw.rs`（SendInput 和 Mac 鼠标先放 WM_INPUT、`NtUserGetRawInputData`），弄坏三处都抓到。写验收脚本 `M4.sh`（截 Metal 画面、合成输入加 `mark`、`until` 对时、按进程问声音、看弹药数）；写 `default-cost.sh` 和默认运行时并排量；门槛「每帧 CPU 降 15%」挪成探路（已经省 5 倍以上）；清掉 xctrace 留的 171 GB 临时文件、frame-cost.sh 录完删 | **M4 验收过了**（六项，连跑三遍）；底座每帧比默认运行时省 5～7 倍、帧率高 2.7 倍；玩 1 分钟不崩，目标清单 DOOM 底座 3 档、默认运行时 2 档；窗口题新对 10、整卷新对 2（盘腾出来以后 eof_section 回来了）、新错 0；每帧指令 18.29 → 18.27 百万条。下一轮主线，然后 M5 |
 | v5-12 | 2026-12-19 | M3 | 定型 | 出题 `w_accel.h` 问真 Windows 快捷键 22 道（两台一样），做 `NtUserTranslateAccelerator`，弄坏三处都抓到；按键改成归取消息时的焦点（`accel_typeahead`，`Queue::retarget_keys`）；验收脚本修了三处（Ctrl 先发 flagsChanged、照人的快慢打字、exe 复制到临时文件夹）、第三步门槛改严（只比页面那块、不许冒出别的窗口） | **M3 验收过了**（三遍都退出 0），SumatraPDF 底座 2 → 3 档；窗口题 1111 / 1252 → 1129 / 1270 新对 18，新错 0；整卷 2367 / 2424（整轮那次两道 `eof_section_*` 盘剩 6 GB 时错，腾到 11 GB 单跑整卷照旧对，偶发表有），别的不变；每帧指令 18.31 → 18.29 百万条。下一轮开 M4 |
 | v5-11 | 2026-12-19 | M3 | 定型 | 定 M3 是 SumatraPDF（目标清单里离能用最近），写验收脚本 `tools/milestones/M3.sh`。一开就崩查清：`CreateDIBSection` 给了文件映射底座没做；出题 `w_dibsec.h` 问真 Windows 8 道（两台一样），照着做：GDI 自己映射一个视图（偏移往下取整到 64 KB），DIBSECTION 记句柄和偏移，删的时候还回去；先写测试，弄坏三处都抓到 | **SumatraPDF 打开中文 PDF 画对了**（底座 1 → 2 档）；M3 验收 ① 过、②③（翻页、搜字）卡在键盘：快捷键 `TranslateAccelerator` 没做。窗口题 1103 / 1244 → 1111 / 1252 新对 8，新错 0，别的不变；每帧指令 18.30 → 18.31 百万条（60 帧的几遍；整轮那次两遍落在 47 帧，改动以前的代码交替量也一样，是环境）。下一轮出快捷键的题 |
@@ -608,7 +653,7 @@ Keainie 持续开发 v4：朝着目标一个里程碑一个里程碑做，每个
     `NtTerminateProcess` 0 → 14 / 15（题本身要先开子进程），整卷 **1424 / 1430**（共 1459），按调用照旧 41 / 47，没有一道原来对的变错。
   - 插队一轮：修 ADR 0210 可能误停程序的路径（Codex T-221，写在 ADR 0210「后来」）：连续 3 次都空着才停、读不全算「说不准」不停、
     `msiexec` 只认纯 `/V`、停也算在总时限里、手柄新设置没生效时说一声。空着时改设置 0.395 → 0.67 秒。
-  - **流程改了（ADR 0212，用户经顾问转来的建议）**：每 4 轮是 2 轮底座定型、1 轮探路、1 轮主线；探路在本机分支上做，不推不合并、不走门禁；
+  - **流程改了（ADR 0212，用户经顾问转来的建议；探路按比例排这一条 2026-12-19 作废，见「流程」：每件事先探，3 次不通才稳）**：每 4 轮是 2 轮底座定型、1 轮探路、1 轮主线；探路在本机分支上做，不推不合并、不走门禁；
     只有方向、架构、难改的决定才写新 ADR。
   - 第一轮探路做完了（见下面「探路记录」）：Wine 自带的 sort、findstr、cmd、reg 什么都不改就能在底座上跑；粗补三处后 hostname、whoami、dir /b、attrib、del、where 也能跑。
     **定型轮的顺序因此改了**：先修 T-224 的两处，再出第四十一批题问真 Windows「列文件夹」（`NtQueryDirectoryFile`：几种类、通配符、`.` 和 `..`、
