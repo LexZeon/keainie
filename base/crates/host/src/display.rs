@@ -136,9 +136,18 @@ fn ordered_ids() -> Option<Vec<u32>> {
     }
     // 安全：没有参数
     let main_id = unsafe { main() };
-    let ids = &ids[..count.min(MOST as u32) as usize];
-    let others = ids.iter().copied().filter(|&id| id != main_id && !one_display());
-    Some(std::iter::once(main_id).chain(others).collect())
+    Some(asked_ids(&ids[..count.min(MOST as u32) as usize], main_id, one_display(), shown_display().is_some()))
+}
+
+/// 程序看到的显示器对应 Mac 上哪几块（主显示器在最前面）：平常主屏在前、别的跟着；只给一台的时候是主屏，
+/// 放副屏跑（`shown`，[`shown_display`]）时是第一块不是主屏的——大小用的是它，刷新率也得问它（ADR 0303：原来问的是主屏，
+/// 放在 60 Hz 副屏上的程序看到 280 Hz，开着垂直同步的游戏跑成 120 帧）
+fn asked_ids(ids: &[u32], main_id: u32, one: bool, shown: bool) -> Vec<u32> {
+    if one {
+        let first_other = ids.iter().copied().find(|&id| id != main_id);
+        return vec![if shown { first_other.unwrap_or(main_id) } else { main_id }];
+    }
+    std::iter::once(main_id).chain(ids.iter().copied().filter(|&id| id != main_id)).collect()
 }
 
 /// 只当有主显示器一台（`KEAINIE_BASE_ONE_DISPLAY`，ADR 0291）：跑窗口题时用，和出答案的真 Windows 一样一台显示器，
@@ -230,6 +239,15 @@ fn ask_all() -> Option<(Screen, Vec<Rect>)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_shown_display_is_the_one_asked_about() {
+        // 放副屏跑时程序只看到一台显示器，大小是副屏的，刷新率（问的是这几个编号）也得是副屏的，不是主屏的（ADR 0303）
+        assert_eq!(asked_ids(&[7, 3, 9], 3, false, false), vec![3, 7, 9]);
+        assert_eq!(asked_ids(&[7, 3, 9], 3, true, false), vec![3]);
+        assert_eq!(asked_ids(&[7, 3, 9], 3, true, true), vec![7]);
+        assert_eq!(asked_ids(&[3], 3, true, true), vec![3], "只有主屏的照旧用主屏");
+    }
 
     /// 一个个显示器：主显示器在最前面、和 [`screen`] 的一样，个数一样
     #[test]
