@@ -1,0 +1,155 @@
+// SPDX-License-Identifier: LGPL-2.1-or-later
+//! 摆窗口（里程碑 M2）：`NtUserMoveWindow`（MoveWindow）、`NtUserBeginDeferWindowPos`、`NtUserDeferWindowPosAndBand`、
+//! `NtUserEndDeferWindowPosEx`（BeginDeferWindowPos、DeferWindowPos、EndDeferWindowPos）、`NtUserSetParent`（SetParent）。
+//! 7-Zip 的 7zFM 在 WM_SIZE 里用它们摆地址栏、列表、工具栏。答什么、发哪些消息照真 Windows 的 `Window/layout_*`
+//! （`tools/nt-answers/w_layout.h`）；参数的摆法照 Wine 的 ntuser.h（线索）。真摆都走 [`Calls::place`]。
+
+use super::*;
+
+/// 文档「System Error Codes」
+const ERROR_INVALID_WINDOW_HANDLE: u32 = 1400;
+const ERROR_INVALID_DWP_HANDLE: u32 = 1405;
+const ERROR_INVALID_PARAMETER: u32 = 87;
+
+impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
+    /// 窗口在、是这条线程的：答完整的句柄。不在的设 1400 答 Err(Status(0))；别的线程的还没做
+    fn own_window(&self, handle: u64) -> Result<u32, Status> {
+        let Some((full, thread)) = self.windows.full(handle).zip(self.windows.with(handle, |w| w.thread)) else {
+            self.set_last_error(ERROR_INVALID_WINDOW_HANDLE);
+            return Err(Status(0));
+        };
+        if thread != Self::thread_id() {
+            return Err(Status::NOT_IMPLEMENTED);
+        }
+        Ok(full)
+    }
+
+    /// `NtUserMoveWindow(窗口, x, y, 宽, 高, 重画)`（文档「MoveWindow」）：照 SetWindowPos 不改 Z 序、不激活那样摆，
+    /// 不重画的带 SWP_NOREDRAW。答 TRUE
+    pub(super) fn move_window(&self, a: &Arguments) -> Status {
+        use base_nt::window::*;
+        if !self.wine_checked.load(Ordering::Relaxed) {
+            return Status::NOT_IMPLEMENTED;
+        }
+        let full = match self.own_window(a.get(0)) {
+            Ok(full) => full,
+            Err(status) => return status,
+        };
+        let int = |i: usize| a.get(i) as u32 as i32;
+        let redraw = if a.get(5) as u32 == 0 { SWP_NOREDRAW } else { 0 };
+        self.place(full, 0, int(1), int(2), int(3), int(4), SWP_NOZORDER | SWP_NOACTIVATE | redraw);
+        Status(1)
+    }
+
+    /// `NtUserBeginDeferWindowPos(预计几个)`：负数设 87 答 0，别的开一份答句柄（[`base_nt::window::Deferred`]）
+    pub(super) fn begin_defer_window_pos(&self, a: &Arguments) -> Status {
+        let count = a.get(0) as u32 as i32;
+        if count < 0 {
+            self.set_last_error(ERROR_INVALID_PARAMETER);
+            return Status(0);
+        }
+        Status(self.deferred.lock().unwrap_or_else(std::sync::PoisonError::into_inner).begin(count as usize))
+    }
+
+    /// `NtUserDeferWindowPosAndBand(句柄, 窗口, 放在谁后面, x, y, 宽, 高, 标志, 0, 0)`：攒一条，答同一个句柄。
+    /// 句柄不对设 1405 答 0；窗口不在设 1400 答 0，攒下的那一份留着，照样能 End（真 Windows 的 `Window/layout_defer_bad_window`）
+    pub(super) fn defer_window_pos(&self, a: &Arguments) -> Status {
+        let handle = a.get(0) as u32;
+        let full = match self.own_window(a.get(1)) {
+            Ok(full) => full,
+            Err(status) => return status,
+        };
+        let int = |i: usize| a.get(i) as u32 as i32;
+        let pos = base_nt::window::WindowPos {
+            hwnd: u64::from(full),
+            after: a.get(2),
+            x: int(3),
+            y: int(4),
+            cx: int(5),
+            cy: int(6),
+            flags: a.get(7) as u32,
+        };
+        if !self.deferred.lock().unwrap_or_else(std::sync::PoisonError::into_inner).add(handle, pos) {
+            self.set_last_error(ERROR_INVALID_DWP_HANDLE);
+            return Status(0);
+        }
+        Status(handle)
+    }
+
+    /// `NtUserEndDeferWindowPosEx(句柄, 异步)`：一批一起摆（[`Calls::place_all`]，中间没了的窗口不算），答 TRUE；
+    /// 句柄不对设 1405 答 FALSE。父窗口不都一样的整批不摆，照样答 TRUE（文档：一批里的窗口要有同一个父窗口；
+    /// 真 Windows 的 `Window/layout_defer_more` 一个也没动）
+    pub(super) fn end_defer_window_pos(&self, a: &Arguments) -> Status {
+        let Some(list) = self.deferred.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take(a.get(0) as u32)
+        else {
+            self.set_last_error(ERROR_INVALID_DWP_HANDLE);
+            return Status(0);
+        };
+        let list: Vec<_> = list.into_iter().filter(|pos| self.windows.full(pos.hwnd).is_some()).collect();
+        let mut parents = list.iter().filter_map(|pos| self.windows.with(pos.hwnd, |w| w.parent));
+        let first = parents.next();
+        if parents.all(|parent| Some(parent) == first) {
+            self.place_all(&list);
+        }
+        Status(1)
+    }
+
+    /// `NtUserSetParent(窗口, 新的父窗口)`（文档「SetParent」），新的父窗口是 0 的换到桌面：答旧的父窗口（原来在桌面上的答桌面）。
+    /// 窗口、新父窗口不在设 1400 答 0；换给自己、自己的子孙设 87 答 0。
+    /// 看得见的先藏起来，换了父窗口，照原来相对父窗口的位置摆到新父窗口里、兄弟里最上面，再显示（Wine 的 win32u 当线索）
+    pub(super) fn set_parent(&self, a: &Arguments) -> Status {
+        use base_nt::window::*;
+        if !self.wine_checked.load(Ordering::Relaxed) {
+            return Status::NOT_IMPLEMENTED;
+        }
+        let full = match self.own_window(a.get(0)) {
+            Ok(full) => full,
+            Err(status) => return status,
+        };
+        let parent = match a.get(1) as u32 {
+            0 | DESKTOP => 0,
+            _ => match self.windows.full(a.get(1)) {
+                Some(parent) => parent,
+                None => {
+                    self.set_last_error(ERROR_INVALID_WINDOW_HANDLE);
+                    return Status(0);
+                }
+            },
+        };
+        let hwnd = u64::from(full);
+        if parent == full || (parent != 0 && self.windows.descendants(full, None).contains(&parent)) {
+            self.set_last_error(ERROR_INVALID_PARAMETER);
+            return Status(0);
+        }
+        let Some((style, old_parent, window)) = self.windows.with(hwnd, |w| (w.style, w.parent, w.window)) else {
+            return Status(0);
+        };
+        let visible = style & WS_VISIBLE != 0;
+        if visible {
+            self.show(full, style, SW_HIDE);
+        }
+        let origin = |p: u32| match p {
+            0 => Some((0, 0)),
+            p => self.windows.with(u64::from(p), |w| (w.client.left, w.client.top)),
+        };
+        let (x, y) =
+            origin(old_parent).map_or((window.left, window.top), |(ox, oy)| (window.left - ox, window.top - oy));
+        if self.windows.set_parent(hwnd, parent).is_none() {
+            return Status(0);
+        }
+        // 顶层的换成子窗口：Mac 那一半拿掉；换到桌面上的看得见时 [`Calls::place`] 再建
+        if parent != 0 {
+            let mac = self.cocoa.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(&full);
+            drop(mac);
+        }
+        // 照原来相对父窗口的位置摆进新父窗口（x、y 从新父窗口的客户区算），边框重算（真 Windows 的 `Window/layout_parent`：
+        // WM_WINDOWPOSCHANGING 的标志是 0025）
+        self.place(full, 0, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED);
+        if visible {
+            if let Some(style) = self.windows.with(hwnd, |w| w.style) {
+                self.show(full, style, SW_SHOW);
+            }
+        }
+        Status(if old_parent == 0 { DESKTOP } else { old_parent })
+    }
+}

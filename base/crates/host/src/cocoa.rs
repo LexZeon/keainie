@@ -1386,6 +1386,7 @@ unsafe fn newest_window(runtime: &Runtime) -> Option<(String, usize, (f64, f64))
 /// - `frame`：头一个窗口的 NSWindowStyleMask、盖没盖满它所在的屏、窗口层级，程序的 presentationOptions，打一行 `MacInput/frame`（ADR 0280）
 /// - `dialog`：最新建的那个窗口的标题、画面上有没有字（暗的像素多于 30 个），打一行 `MacInput/dialog`（ADR 0290）
 /// - `click <x> <y>`：在最新建的那个窗口的客户区 (x, y) 按下、松开左键（出错框的按钮摆在哪是借来的 user32 排的，屏幕多大都一样）
+/// - `shot <文件>`：头一个窗口的整幅画面存成 24 位 BMP（里程碑 M2：看界面对不对、给人看截图），打一行 `MacInput/shot\t<宽>x<高>`
 ///
 /// 事件用 CoreGraphics 公开的 `CGEventCreateKeyboardEvent`、`CGEventCreateMouseEvent`、`CGEventCreateScrollWheelEvent` 造，
 /// `+[NSEvent eventWithCGEvent:]` 换成 NSEvent，`-[NSApplication postEvent:atStart:]` 放进队列
@@ -1468,6 +1469,20 @@ fn play_fake_input(script: std::path::PathBuf) {
                         None => println!("MacInput/picture\t{x},{y}=none"),
                     }
                 }
+                ["shot", path] => {
+                    let read = on_main(move |runtime| {
+                        let first =
+                            PICTURES.lock().unwrap_or_else(std::sync::PoisonError::into_inner).first().copied()?;
+                        // 安全：在主线程上；表里的画面视图都还在
+                        unsafe { picture_pixels(runtime, first) }
+                    });
+                    match read.flatten() {
+                        Some((width, height, pixels)) if std::fs::write(path, bmp(width, height, &pixels)).is_ok() => {
+                            println!("MacInput/shot\t{width}x{height}");
+                        }
+                        _ => println!("MacInput/shot\tnone"),
+                    }
+                }
                 [] => {}
                 _ => {
                     let words: Vec<String> = words.iter().map(|w| (*w).to_owned()).collect();
@@ -1479,6 +1494,35 @@ fn play_fake_input(script: std::path::PathBuf) {
             }
         }
     });
+}
+
+/// 一张从上往下、0xRRGGBB 的画面换成 24 位 BMP 文件（BITMAPFILEHEADER、BITMAPINFOHEADER，文档「Bitmap Storage」：
+/// 一行行从下往上存，每行 BGR、补齐到 4 字节）
+fn bmp(width: usize, height: usize, pixels: &[u32]) -> Vec<u8> {
+    let row = (width * 3).div_ceil(4) * 4;
+    let image = row * height;
+    let mut out = Vec::with_capacity(54 + image);
+    out.extend_from_slice(b"BM");
+    out.extend_from_slice(&((54 + image) as u32).to_le_bytes());
+    out.extend_from_slice(&[0; 4]);
+    out.extend_from_slice(&54u32.to_le_bytes());
+    out.extend_from_slice(&40u32.to_le_bytes());
+    out.extend_from_slice(&(width as i32).to_le_bytes());
+    out.extend_from_slice(&(height as i32).to_le_bytes());
+    out.extend_from_slice(&1u16.to_le_bytes());
+    out.extend_from_slice(&24u16.to_le_bytes());
+    out.extend_from_slice(&[0; 4]);
+    out.extend_from_slice(&(image as u32).to_le_bytes());
+    out.extend_from_slice(&[0; 16]);
+    for y in (0..height).rev() {
+        let start = out.len();
+        for x in 0..width {
+            let p = pixels.get(y * width + x).copied().unwrap_or(0);
+            out.extend_from_slice(&[p as u8, (p >> 8) as u8, (p >> 16) as u8]);
+        }
+        out.resize(start + row, 0);
+    }
+    out
 }
 
 /// 脚本的 `close`（ADR 0276）：有关闭按钮、看得见的我们的窗口，照点了关闭按钮那样问 `windowShouldClose:`（AppKit 点关闭按钮时问的就是它）。
@@ -1625,7 +1669,19 @@ unsafe fn post_fake_event(runtime: &Runtime, words: &[String]) {
 
 #[cfg(test)]
 mod tests {
-    use super::{bounded, style_mask, Rect, MOST};
+    use super::{bmp, bounded, style_mask, Rect, MOST};
+
+    /// 3×2 的画面：文件头的大小、从下往上存、每行补齐到 4 字节、BGR 次序
+    #[test]
+    fn a_shot_is_a_bottom_up_bgr_bitmap() {
+        let b = bmp(3, 2, &[0x112233, 0x445566, 0x778899, 0xaabbcc, 0xddeeff, 0x010203]);
+        assert_eq!(&b[..2], b"BM");
+        assert_eq!(b.len(), 54 + 12 * 2, "每行 9 字节补到 12");
+        assert_eq!(u32::from_le_bytes(b[2..6].try_into().unwrap()) as usize, b.len());
+        assert_eq!(&b[54..57], &[0xcc, 0xbb, 0xaa], "头一行存的是最下面那行");
+        assert_eq!(&b[66..69], &[0x33, 0x22, 0x11]);
+        assert_eq!(&b[63..66], &[0, 0, 0], "补齐的字节");
+    }
 
     /// 7zFM 建窗口时给了 CW_USEDEFAULT，底座原样交过来，Mac 那边算出 x = -2147482360（ADR 0307）：AppKit 要求窗口框整个在
     /// `(INT_MIN, INT_MIN, INT_MAX - INT_MIN, INT_MAX - INT_MIN)` 里，不然抛 NSInternalInconsistencyException、整个程序崩。

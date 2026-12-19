@@ -127,6 +127,8 @@ pub const WM_GETTEXT: u32 = 0x000D;
 pub const WM_GETTEXTLENGTH: u32 = 0x000E;
 pub const WM_ERASEBKGND: u32 = 0x0014;
 pub const WM_SHOWWINDOW: u32 = 0x0018;
+/// 文档「WM_CHILDACTIVATE」：SetWindowPos 摆子窗口、没带 SWP_NOACTIVATE 时发给它
+pub const WM_CHILDACTIVATE: u32 = 0x0022;
 pub const WM_ACTIVATEAPP: u32 = 0x001C;
 pub const WM_WINDOWPOSCHANGING: u32 = 0x0046;
 pub const WM_WINDOWPOSCHANGED: u32 = 0x0047;
@@ -725,11 +727,82 @@ impl Windows {
         Some(found)
     }
 
+    /// `parent` 的子孙都挪 (dx, dy)（父窗口的客户区挪了：矩形存的是屏幕坐标，子窗口的位置从父窗口客户区算，跟着走）
+    pub fn shift_descendants(&self, parent: u32, dx: i32, dy: i32) {
+        if (dx, dy) == (0, 0) {
+            return;
+        }
+        let below = self.descendants(parent, None);
+        let mut slots = self.slots.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let shift =
+            |r: &mut Rect| *r = Rect { left: r.left + dx, top: r.top + dy, right: r.right + dx, bottom: r.bottom + dy };
+        for hwnd in below {
+            if let Some(w) = Windows::find(&slots, u64::from(hwnd)).and_then(|i| slots[i].window.as_mut()) {
+                shift(&mut w.window);
+                shift(&mut w.client);
+            }
+        }
+    }
+
+    /// 换父窗口（文档「SetParent」），0 是桌面：答旧的父窗口（不是子窗口的答 0）。窗口不在、换给自己或自己的子孙答 None。
+    /// 换过去在新的兄弟里最上面（Z 值照建窗口的两种算）；矩形不动，由调的人摆
+    pub fn set_parent(&self, handle: u64, parent: u32) -> Option<u32> {
+        let me = self.full(handle)?;
+        if parent != 0 && (parent == me || self.descendants(me, None).contains(&parent)) {
+            return None;
+        }
+        let mut slots = self.slots.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let index = Windows::find(&slots, handle)?;
+        let z = if parent == 0 {
+            Windows::highest(&slots) + 1
+        } else {
+            let sibling = |slot: &&Slot| slot.window.as_ref().is_some_and(|w| w.parent == parent);
+            slots.iter().filter(sibling).map(|slot| slot.z).max().map_or(CHILD_Z - 1, |z| z + 1)
+        };
+        let w = slots[index].window.as_mut()?;
+        let old = std::mem::replace(&mut w.parent, parent);
+        slots[index].z = z;
+        Some(old)
+    }
+
     /// 拿走这个窗口
     pub fn remove(&self, handle: u64) -> Option<Window> {
         let mut slots = self.slots.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let index = Windows::find(&slots, handle)?;
         slots[index].window.take()
+    }
+}
+
+/// 攒起来一起摆的（文档「BeginDeferWindowPos」「DeferWindowPos」「EndDeferWindowPos」）：句柄到攒下的一条条位置。
+/// 句柄是这张表自己发的，高 16 位 0x7fff、低 16 位递增（不是 0，和窗口句柄的低 16 位从 0x20 起、隔 2 也分得开，
+/// 用的地方只拿它回来问这张表）
+#[derive(Default)]
+pub struct Deferred {
+    next: u16,
+    open: HashMap<u32, Vec<WindowPos>>,
+}
+
+impl Deferred {
+    /// 开一份，答句柄；`count` 只是预计几个（文档：不够时自己长）
+    pub fn begin(&mut self, count: usize) -> u32 {
+        loop {
+            self.next = self.next.wrapping_add(1) | 1;
+            let handle = 0x7fff_0000 | u32::from(self.next);
+            if let std::collections::hash_map::Entry::Vacant(slot) = self.open.entry(handle) {
+                slot.insert(Vec::with_capacity(count.min(64)));
+                return handle;
+            }
+        }
+    }
+
+    /// 攒一条；句柄不对答 false
+    pub fn add(&mut self, handle: u32, pos: WindowPos) -> bool {
+        self.open.get_mut(&handle).map(|list| list.push(pos)).is_some()
+    }
+
+    /// 拿走攒下的（结束、放弃）；句柄不对答 None
+    pub fn take(&mut self, handle: u32) -> Option<Vec<WindowPos>> {
+        self.open.remove(&handle)
     }
 }
 
@@ -1209,6 +1282,66 @@ mod tests {
         assert_eq!(relative(m, GW_HWNDNEXT), Some(0));
         assert_eq!(relative(a, 99), None);
         assert_eq!(windows.relative(0xdead, GW_CHILD), None);
+    }
+
+    /// 父窗口挪了：子孙的矩形（屏幕坐标）跟着挪，别的窗口不动（文档「Window Features」：子窗口的位置从父窗口客户区的左上角算）
+    #[test]
+    fn descendants_follow_a_moved_parent() {
+        let windows = Windows::new();
+        let at = |left, top| Rect { left, top, right: left + 10, bottom: top + 10 };
+        let p = windows.add(Window { window: at(0, 0), client: at(1, 1), ..plain() }).unwrap();
+        let c =
+            windows.add(Window { parent: p, style: WS_CHILD, window: at(5, 5), client: at(5, 5), ..plain() }).unwrap();
+        let g =
+            windows.add(Window { parent: c, style: WS_CHILD, window: at(6, 6), client: at(7, 7), ..plain() }).unwrap();
+        let other = windows.add(Window { window: at(5, 5), client: at(5, 5), ..plain() }).unwrap();
+        windows.shift_descendants(p, 3, -2);
+        let rects = |h: u32| windows.with(u64::from(h), |w| (w.window, w.client)).unwrap();
+        assert_eq!(rects(c), (at(8, 3), at(8, 3)));
+        assert_eq!(rects(g), (at(9, 4), at(10, 5)));
+        assert_eq!(rects(p), (at(0, 0), at(1, 1)), "父窗口自己不在这里挪");
+        assert_eq!(rects(other), (at(5, 5), at(5, 5)));
+    }
+
+    /// 换父窗口（文档「SetParent」）：答旧的父窗口；换给自己、自己的子孙不行；换到桌面是 0；换过去在新的兄弟里最上面
+    #[test]
+    fn a_window_changes_parent() {
+        let windows = Windows::new();
+        let p1 = windows.add(plain()).unwrap();
+        let p2 = windows.add(plain()).unwrap();
+        let first = windows.add(Window { parent: p2, style: WS_CHILD, ..plain() }).unwrap();
+        let a = windows.add(Window { parent: p1, style: WS_CHILD, ..plain() }).unwrap();
+        let c = windows.add(Window { parent: a, style: WS_CHILD, ..plain() }).unwrap();
+        assert_eq!(windows.set_parent(u64::from(a), a), None, "自己");
+        assert_eq!(windows.set_parent(u64::from(a), c), None, "自己的子窗口");
+        assert_eq!(windows.set_parent(u64::from(a), p2), Some(p1));
+        assert_eq!(windows.children(p2), vec![a, first]);
+        assert_eq!(windows.children(p1), Vec::<u32>::new());
+        assert_eq!(windows.set_parent(u64::from(a), 0), Some(p2));
+        assert_eq!(windows.with(u64::from(a), |w| w.parent), Some(0));
+        assert!(windows.desktop_children(None).contains(&a));
+        assert_eq!(windows.set_parent(0xdead, p1), None);
+    }
+
+    /// 攒起来一起摆（文档「BeginDeferWindowPos」「DeferWindowPos」「EndDeferWindowPos」）：句柄不是 0、各不相同；
+    /// 攒的比说的多也行；拿走以后就没了
+    #[test]
+    fn deferred_positions_are_kept_until_taken() {
+        let mut deferred = Deferred::default();
+        let pos = |hwnd: u64| WindowPos { hwnd, after: 0, x: 1, y: 2, cx: 3, cy: 4, flags: SWP_NOZORDER };
+        let d = deferred.begin(1);
+        let e = deferred.begin(0);
+        assert!(d != 0 && e != 0 && d != e);
+        assert!(deferred.add(d, pos(0x20)));
+        assert!(deferred.add(d, pos(0x22)));
+        assert!(!deferred.add(0x1234, pos(0x20)));
+        assert_eq!(
+            deferred.take(d).map(|list| list.iter().map(|p| p.hwnd).collect::<Vec<_>>()),
+            Some(vec![0x20, 0x22])
+        );
+        assert_eq!(deferred.take(d), None);
+        assert!(!deferred.add(d, pos(0x20)));
+        assert_eq!(deferred.take(e).map(|list| list.len()), Some(0));
     }
 
     /// 销毁、隐藏时要的（ADR 0275）：子窗口、拥有的窗口按 Z 序从上往下；下一个活动窗口先给主人，

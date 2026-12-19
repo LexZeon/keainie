@@ -68,13 +68,20 @@
   顺着查出一个真的：传 **Mac 路径**时 7-Zip 把 `/` 换成 `\`，当成当前盘上的路径找不到（Python 经 Wine 认得 `/` 开头的路径，没事）。
   改了：`keainie run` 启动前把参数里的 Mac 路径换成环境里的 Windows 路径，所在文件夹没有盘符就配一个，主目录本身、Keainie 的数据目录不配
   （和 `open --with` 一样，ADR 0107）。下一次主线大约 4 轮以后。
-- **现在做 M2：7-Zip 图形界面**（下一轮从这里开始）。凭什么先它：接着 M1 的同一个软件，用户拿到第一个完整的图形程序；7zFM 在底座上已经能开着不退，
-  缺口最清楚（v5-3 量：只开 18 个没做的调用，带包打开 21 个：挪窗口、换父窗口、滚动条、`NtUserTranslateAccelerator`、`NtOpenThreadToken`、
-  `NtFsControlFile`、输入法查询这些）；SumatraPDF 卡在 GDI 的退出码 5，排后。第一条命令（跑过）：
-  `S=/private/tmp/claude-501/s/818295191470/scratchpad; KEAINIE_BASE_SHOW_ON=1 python3 -I tools/base-round/missing.py $S/base-target/x86_64-apple-darwin/release/keainie-base $S/rt-0013/lib/wine/x86_64-windows/ntdll.dll $S/missing-m2.tsv $S/missing-m2-logs`
-  （`$S/missing-m2.tsv` 两行：`7zFM`，工作夹 `$S/b7z/app`，12 秒，`7zFM.exe`；`7zFM-open`，工作夹 `$S/b7z/w`，12 秒，`../app/7zFM.exe out.7z`）。
-  取样：带 `--features count` 编，`KEAINIE_BASE_PROFILE=<文件>` 跑，`tools/base-perf/module-share.py <文件> 1.1 3.1 30 --by=symbol`
-  （每秒一块，跑不满两秒时只有一块，直接看那块）。
+- **M2：7-Zip 图形界面**（v5-5 开始）。凭什么先它：接着 M1 的同一个软件，用户拿到第一个完整的图形程序；7zFM 在底座上已经能开着不退，
+  缺口最清楚；SumatraPDF 卡在 GDI 的退出码 5，排后。
+  - **v5-5 做了摆窗口一批**（MoveWindow、DeferWindowPos 三件、SetParent，问真 Windows 28 道，26 道对）：7zFM 带包打开时工具栏、地址栏、
+    带列头的列表、中文文件夹名、状态栏都摆对了（以前全挤在左上角）。顺手查出两个通用的：父窗口挪了子窗口不跟着走（矩形存的是屏幕坐标）；
+    `CreateWindowExW` 的 `hInstance` 给 NULL 找不到类（真 Windows 建得出来）。
+  - 看画面：合成输入脚本加了 `shot <文件>`，把头一个窗口的整幅画面存成 BMP，`sips -s format png` 换 PNG。第一条命令（跑过）：
+    `S=/private/tmp/claude-501/s/818295191470/scratchpad; printf 'wait 4000\nshot %s/m2/fm.bmp\n' $S > $S/m2/shot.txt; cd $S/b7z/w && KEAINIE_BASE_SHOW_ON=1 KEAINIE_BASE_FAKE_INPUT=$S/m2/shot.txt timeout 10 $S/base-target/x86_64-apple-darwin/release/keainie-base --ntdll-start $S/rt-0013/lib/wine/x86_64-windows/ntdll.dll $S/b7z/app/7zFM.exe out.7z`
+  - **还差**：① 滚动条（SetScrollInfo、ShowScrollBar、GetScrollInfo，几千个文件的文件夹要靠它翻；题 `tools/nt-answers/w_scroll.h` 已经出了，
+    在答题分支 `answers-layout` 上问真 Windows，下一轮先取答案）；② 菜单栏不画（ADR 0310 留下的；客户区截图里没有它。两条路：在窗口里画、
+    或者放进 Mac 的菜单栏，下一轮看数据定）；③ 地址栏的路径显示成一个黑块（图标、字体：`NtGdiGetDIBitsInternal` 的格式、
+    `NtGdiCreatePatternBrushInternal`、`GetTextCharsetInfo`、`GetCharABCWidthsW` 这几个没做）；④ 快捷键 `NtUserTranslateAccelerator`；
+    ⑤ 验收脚本 `tools/milestones/M2.sh` 还没写（合成输入走四步：打开、浏览、解到文件夹、新建压缩包）。
+  - 两道没对、规矩还分不清的：`Window/layout_parent_moved` 真 Windows 给看不见的顶层窗口改大小后问了三次图标（`Window/resize` 看得见的没问）；
+    `layout_parent_popup` 弹出窗口换成子窗口后真 Windows 激活它自己，底座激活了它的父窗口。滚动条那批题里加了两道把前一条分开。
 - 和真 Windows 写法不一样、明知的一处（v5-2）：文件句柄的对象名（`NtQueryObject` 第 1 类）底座答 `\??\Z:\…`，真 Windows 答
   `\Device\HarddiskVolumeN\…`。借来的 kernelbase（Wine）的 `GetFinalPathNameByHandleW` 只认前一种，程序最常用的是它，它答的 `\\?\Z:\…`
   和真 Windows 一样（控制台题 `final_path_*`）；直接问 `NtQueryObject` 的程序会看到不一样的写法，等有软件撞上再说。
@@ -166,6 +173,7 @@ Codex 交过的成品在桌面的沟通桥里（不进仓库），只当线索�
 ### 轮次账（每轮一行；类型：探路、定型、主线、插队）
 | 轮 | 日期 | 里程碑 | 类型 | 做了什么 | 结果、离验收还差什么 |
 |---|---|---|---|---|---|
+| v5-5 | 2026-12-19 | M2 | 定型 | 摆窗口一批：`MoveWindow`、`BeginDeferWindowPos`/`DeferWindowPos`/`EndDeferWindowPos`（一批分两段：先挨个 CHANGING、NCCALCSIZE，一次 WM_CHILDACTIVATE，再挨个 CHANGED；父窗口不一样的整批不摆）、`SetParent`；父窗口挪了子孙跟着走；看得见连父窗口算；`hInstance` 给 NULL 也找得到类；问真 Windows 28 道；合成输入加 `shot` 截整幅画面 | 7zFM 的子窗口摆对了；窗口题 973 / 1094 → 999 / 1122，别的不变、新错 0；M2 还差滚动条、菜单栏、地址栏图标、快捷键、验收脚本 |
 | v5-4 | 2026-12-19 | — | 主线 | 查 v5-2 记的「`keainie run` 中文参数变 `_`」：是误判（盘符写错、7-Zip 管道输出的代码页）；查出真问题：Mac 路径参数 7-Zip 找不到。`winpath::mac_path_argument` 启动前换成 Windows 路径、按需配盘符，过 `share::shareable` 那道关；先写测试，弄坏三处抓到两处，抓不到的那道检查是多余的，删了 | 默认运行时里 7-Zip、Python 拿 Mac 路径（含中文文件夹）都对；下一轮开始 M2 |
 | v5-3 | 2026-12-19 | M1 | 定型 | 进程、线程、令牌、系统信息一批：`missing.py` 也数「答了不认的类」（v5-2 就这样漏了 GetProcessTimes）；问真 Windows 108 道（查进程第 4、7、12、26、37 类，设进程第 12 类，查设线程的时间和名字，列线程，调特权，两个地址是不是同一个文件，处理器拓扑，清 TLS 槽）；终端 `^D` 当 Ctrl+Z；验收脚本 `tools/milestones/M1.sh` | **M1 做完**，验收三条都过；整卷 2268 / 2325 → 2367 / 2424、按调用 72 / 84 → 78 / 90，别的不变；下一轮主线，然后 M2 |
 | v5-2 | 2026-12-19 | M1 | 定型 | 最小控制台：Mac 终端上的标准句柄当控制台（模式、读一行、写宽字、屏幕大小），问真 Windows 29 道；文件句柄的对象名（GetFinalPathNameByHandleW、Python 启动时问自己在哪）；默认区域两个调用，问真 Windows 3 道；控制台题接进整轮检查 | ① ② 过了；控制台 28 / 29（差的那道是借来的 kernelbase 拒了不认得的标志位，底座改不到）；整卷 2268 / 2325、按调用 72 / 84；还差 ③ 6 个调用 |

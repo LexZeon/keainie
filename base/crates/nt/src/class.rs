@@ -156,18 +156,21 @@ impl<T: Clone> Classes<T> {
     }
 
     /// 第几个：先找这个实例的，再找全局的
-    fn position(list: &[Class<T>], atoms: &Atoms, name: &[u16], instance: u64) -> Option<usize> {
+    fn position(list: &[Class<T>], atoms: &Atoms, name: &[u16], instance: u64, any_for_zero: bool) -> Option<usize> {
         let atom = atoms.find(name).ok()?;
         let named = |c: &Class<T>| c.atom == atom;
+        // 建窗口时实例给 0（`any_for_zero`）的哪个实例注册的都算，先找不是全局的（真 Windows 的 `Window/layout_*`：
+        // CreateWindowExW 的 hInstance 给 NULL 也建得出来；Wine 的 win32u 也是这样）
         list.iter()
             .position(|c| named(c) && c.fields.instance == instance)
+            .or_else(|| list.iter().position(|c| named(c) && any_for_zero && instance == 0 && !c.global))
             .or_else(|| list.iter().position(|c| named(c) && c.global))
     }
 
     /// 查：没有的答 None（错误码借来的 user32 自己设）
     pub fn find(&self, atoms: &Atoms, name: &[u16], instance: u64) -> Option<Class<T>> {
         let list = self.lock();
-        Self::position(&list, atoms, name, instance).map(|at| list[at].clone())
+        Self::position(&list, atoms, name, instance, true).map(|at| list[at].clone())
     }
 
     /// 窗口的类（窗口记的是原子）：先找实例是 `instance` 的，再找全局的，再找别的实例的
@@ -205,7 +208,7 @@ impl<T: Clone> Classes<T> {
     /// 注销：答注册时留着的东西，没有的答 1411。原子的引用放掉一个
     pub fn unregister(&self, atoms: &Atoms, name: &[u16], instance: u64) -> Result<T, u32> {
         let mut list = self.lock();
-        let at = Self::position(&list, atoms, name, instance).ok_or(ERROR_CLASS_DOES_NOT_EXIST)?;
+        let at = Self::position(&list, atoms, name, instance, false).ok_or(ERROR_CLASS_DOES_NOT_EXIST)?;
         let class = list.remove(at);
         let _ = atoms.delete(class.atom);
         Ok(class.kept)
@@ -280,6 +283,16 @@ mod tests {
         classes.unregister(&atoms, &wide("A"), 1).unwrap();
         assert!(atoms.find(&wide("A")).is_err());
         assert_eq!(classes.register(&atoms, &wide("B"), plain(1)), Ok(a));
+    }
+
+    /// 建窗口时实例给 0：哪个实例注册的都找得到（真 Windows 的 `Window/layout_*`）；注销时给 0 不算
+    #[test]
+    fn a_zero_instance_finds_any_class_when_creating() {
+        let (atoms, classes) = (Atoms::new(), Classes::<()>::new());
+        classes.register(&atoms, &wide("A"), plain(0x4000_0000)).unwrap();
+        assert!(classes.find(&atoms, &wide("A"), 0).is_some());
+        assert!(classes.find(&atoms, &wide("A"), 7).is_none());
+        assert_eq!(classes.unregister(&atoms, &wide("A"), 0), Err(ERROR_CLASS_DOES_NOT_EXIST));
     }
 
     /// 两个实例共用一个原子：都注销了原子才没了

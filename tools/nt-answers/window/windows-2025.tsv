@@ -1092,3 +1092,31 @@ Window/accel_create	made=1 count=3 copied=2 first=9,4f,101 second=1,74,102 error
 Window/accel_copy_all	copied=3 third=10,78,103
 Window/accel_destroy	first=1 second=0 error=57b
 Window/accel_empty	made=0 error=57
+Window/layout_move	ok=1 error=dead at=5,6,30x40 visible=0 msgs=a:0046(5,6,30x40,0014) a:0083(1) a:0047(5,6,30x40,001c) a:0003(5,6) a:0005(0,30x40)
+Window/layout_move_no_repaint	ok=1 at=7,8,30x40 visible=0 msgs=a:0046(7,8,30x40,001c) a:0047(7,8,30x40,081d) a:0003(7,8)
+Window/layout_move_same	ok=1 at=7,8,30x40 visible=0 msgs=a:0046(7,8,30x40,0014)
+Window/layout_move_empty	ok=1 at=7,8,0x0 visible=0 msgs=a:0046(7,8,0x0,0014) a:0083(1) a:0047(7,8,0x0,101e) a:0005(0,0x0)
+Window/layout_move_negative	ok=1 at=-5,-6,25x35 visible=0 msgs=a:0046(-5,-6,25x35,0014) a:0083(1) a:0047(-5,-6,25x35,001c) a:0003(-5,-6) a:0005(0,25x35)
+Window/layout_move_bad	ok=0 error=578
+Window/layout_move_top	ok=1 at=120,130,60x70 visible=0 msgs=t:0046(120,130,60x70,0014) t:0083(1) t:0047(120,130,60x70,001c) t:0003(120,130) t:0005(0,60x70)
+Window/layout_defer_zero	handle=1 error=dead end=1
+Window/layout_defer_negative	handle=0 error=57
+Window/layout_defer_two	same=1,1 before_end=0 ok=1 error=dead at=2,3,40x50 visible=0 msgs=a:0046(2,3,40x50,0004) a:0083(1) b:0046(50,3,60x50,0004) b:0083(1) a:0022 a:0047(2,3,40x50,000c) a:0003(2,3) a:0005(0,40x50) b:0047(50,3,60x50,000c) b:0003(50,3) b:0005(0,60x50)
+Window/layout_defer_two_b	- at=50,3,60x50 visible=0 msgs=-
+Window/layout_defer_more	handle=1 ok=1 at=50,3,60x50 visible=0 msgs=-
+Window/layout_defer_bad_window	handle=0 error=578 end=1 end_error=dead at=4,5,42x52 visible=0 msgs=a:0046(4,5,42x52,0004) a:0083(1) a:0022 a:0047(4,5,42x52,000c) a:0003(4,5) a:0005(0,42x52)
+Window/layout_defer_bad_handle	handle=0 error=57d end=0 end_error=57d
+Window/layout_defer_end_twice	first=1 second=0 error=57d
+Window/layout_defer_no_move	ok=1 at=6,7,44x54 visible=0 msgs=a:0046(99,99,44x54,0006) a:0083(1) a:0022 a:0047(6,7,44x54,100e) a:0005(0,44x54)
+Window/layout_defer_no_size	ok=1 at=8,9,44x54 visible=0 msgs=a:0046(8,9,99x99,0005) a:0022 a:0047(8,9,44x54,080d) a:0003(8,9)
+Window/layout_defer_hide	ok=1 at=50,3,60x50 visible=0 msgs=b:0046(0,0,0x0,0087) b:0022 b:0047(50,3,60x50,188f)
+Window/layout_defer_show	ok=1 at=50,3,60x50 visible=0 msgs=b:0046(0,0,0x0,0047) b:0022 b:0047(50,3,60x50,184f)
+Window/layout_parent	old=p1 error=dead parent=p2 p1_has=0 p2_has=1 c_parent=a at=8,9,44x54 visible=0 msgs=a:0018(0) a:0046(8,9,0x0,0025) a:0083(1) a:0022 a:0047(8,9,44x54,082d) a:0003(8,9) a:0018(1)
+Window/layout_parent_desktop	old=p2 parent=desk ancestor=desk p2_has=0 style_child=1 at=8,9,44x54 visible=1 msgs=a:0018(0) a:0046(8,9,0x0,0025) a:0083(1) a:0022 a:0047(8,9,44x54,082d) a:0003(8,9) a:0018(1) a:0046(0,0,0x0,0057) a:0085 a:0014 a:0047(8,9,44x54,10001857)
+Window/layout_parent_back	old=desk parent=p1
+Window/layout_parent_self	old=0 error=57 parent=p1
+Window/layout_parent_own_child	old=0 error=57 parent=p1
+Window/layout_parent_bad	old=0 error=578
+Window/layout_parent_bad_parent	old=0 error=578 parent=p1
+Window/layout_parent_popup	old=desk parent=0 owner=0 at=168,201,60x70 visible=0 msgs=t:0046(120,130,0x0,0025) t:0083(1) t:0046(0,0,0x0,0003) t:0086 t:0006 t:0281 t:0282 t:0007 t:0047(120,130,60x70,082d) t:0003(120,130)
+Window/layout_parent_moved	ok=1 screen_dx=100 screen_dy=110 at=50,3,60x50 visible=0 msgs=p1:0046(140,150,420x310,0014) p1:0024 p1:0083(1) p1:0047(140,150,420x310,001c) p1:0003(148,181) p1:0005(0,404x271) p1:007f p1:007f p1:007f
