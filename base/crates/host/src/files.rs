@@ -490,7 +490,7 @@ fn wrap_with(
     let kind = match mode & libc::S_IFMT {
         libc::S_IFREG => Kind::Disk { keeps_position },
         libc::S_IFDIR => Kind::Folder,
-        _ if terminal => Kind::Stream(Stream::Console),
+        _ if terminal => Kind::Stream(Stream::Console(base_nt::console::End::Output)),
         libc::S_IFCHR if is_null(&fd) => Kind::Stream(Stream::Null),
         _ => Kind::Stream(Stream::Pipe),
     };
@@ -599,30 +599,39 @@ impl Drives {
     /// 挑包含它的最深的那个盘或挂上的文件夹。盘的文件夹和 `F_GETPATH` 给的可能一个经过符号链接（/tmp、/var），两种写法都比。
     /// 不在任何盘上的 None
     pub fn windows_name(&self, mac: &std::path::Path) -> Option<String> {
+        self.drive_and_name(mac).map(|(_, name)| name)
+    }
+
+    /// 同 [`Drives::windows_name`]，带盘符：`Z:\a\b`（对象名第 1 类要，ADR 0270 那样借来的 kernelbase 要 `\??\` 开头的写法）
+    pub fn windows_path(&self, mac: &std::path::Path) -> Option<String> {
+        self.drive_and_name(mac).map(|(letter, name)| format!("{}:{name}", char::from(letter)))
+    }
+
+    fn drive_and_name(&self, mac: &std::path::Path) -> Option<(u8, String)> {
         let table = self.table();
-        let mut best: Option<(usize, String)> = None;
-        let mut consider = |folder: &std::path::Path, prefix: String| {
+        let mut best: Option<(usize, u8, String)> = None;
+        let mut consider = |folder: &std::path::Path, letter: u8, prefix: String| {
             for form in [Some(folder.to_path_buf()), folder.canonicalize().ok()].into_iter().flatten() {
                 let Ok(rest) = mac.strip_prefix(&form) else { continue };
                 let depth = form.components().count();
-                if best.as_ref().is_none_or(|(deepest, _)| depth > *deepest) {
+                if best.as_ref().is_none_or(|(deepest, _, _)| depth > *deepest) {
                     let mut name = prefix.clone();
                     for part in rest.components() {
                         name.push('\\');
                         name.push_str(&part.as_os_str().to_string_lossy());
                     }
-                    best = Some((depth, name));
+                    best = Some((depth, letter, name));
                 }
             }
         };
-        for folder in table.folders.values() {
-            consider(folder, String::new());
+        for (&letter, folder) in &table.folders {
+            consider(folder, letter, String::new());
         }
         for mount in &table.mounts {
             let prefix = mount.parts.iter().map(|part| format!("\\{}", String::from_utf16_lossy(part))).collect();
-            consider(&mount.folder, prefix);
+            consider(&mount.folder, mount.drive, prefix);
         }
-        best.map(|(_, name)| if name.is_empty() { "\\".to_string() } else { name })
+        best.map(|(_, letter, name)| (letter, if name.is_empty() { "\\".to_string() } else { name }))
     }
 
     pub fn set(&self, letter: u8, folder: std::path::PathBuf) {
@@ -1138,6 +1147,7 @@ pub fn link(file: &File<MacFile>, to: Place, how: base_nt::file::LinkHow) -> Res
 ///
 /// 另开一个 fd：程序关掉自己的句柄，不影响底座往终端里说话。两个 fd 的当前位置是同一个，`> 文件 2>&1` 不会互相盖掉。
 pub fn standard(fd: BorrowedFd) -> io::Result<Option<(File<MacFile>, u32)>> {
+    let input = fd.as_raw_fd() == 0;
     let fd = match fd.try_clone_to_owned() {
         Err(e) if e.raw_os_error() == Some(libc::EBADF) => return Ok(None),
         fd => fd?,
@@ -1145,6 +1155,8 @@ pub fn standard(fd: BorrowedFd) -> io::Result<Option<(File<MacFile>, u32)>> {
     // 安全：刚复制出来的，是打开的
     let mode = unsafe { libc::fcntl(fd.as_raw_fd(), libc::F_GETFL) } & libc::O_ACCMODE;
     let file = wrap(fd, true)?;
+    // 终端是控制台：标准输入是它的输入端，输出、错误是输出端
+    let file = if input { file.as_console_input() } else { file };
     // 追加这一位对管道是别的意思（NtWriteFile/pipe_append_only），只给普通文件
     let write = FILE_WRITE_DATA | if file.is_disk() { FILE_APPEND_DATA } else { 0 };
     let access = match mode {
@@ -1372,7 +1384,7 @@ impl MacFile {
         unsafe { libc::poll(&mut poll, 1, -1) };
     }
 
-    fn raw(&self) -> RawFd {
+    pub(crate) fn raw(&self) -> RawFd {
         self.fd.as_raw_fd()
     }
 

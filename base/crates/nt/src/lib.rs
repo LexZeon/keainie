@@ -7,6 +7,7 @@
 pub mod alert;
 pub mod atom;
 pub mod class;
+pub mod console;
 pub mod context;
 pub mod control;
 pub mod cursor;

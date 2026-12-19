@@ -323,7 +323,8 @@ pub enum Kind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Stream {
     Pipe,
-    Console,
+    /// 控制台（Mac 的终端）的一端：标准输入是输入端，别的是输出端（[`crate::console`]）
+    Console(crate::console::End),
     /// NUL 设备：写什么都收
     Null,
 }
@@ -337,7 +338,7 @@ impl Kind {
             // 文件夹也是磁盘（NtOpenFile/folder_device）
             Kind::Disk { .. } | Kind::Folder => (0x7, 0x2_0020),
             Kind::Stream(Stream::Pipe) => (0x11, 0x2_0000),
-            Kind::Stream(Stream::Console) => (0x50, 0x2_0000),
+            Kind::Stream(Stream::Console(_)) => (0x50, 0x2_0000),
             // NtQueryVolumeInformationFile/device_null：0x15 是 NUL，特性 0x100（ADR 0157）
             Kind::Stream(Stream::Null) => (0x15, 0x100),
         }
@@ -358,6 +359,14 @@ pub struct File<S> {
 impl<S> File<S> {
     pub fn new(storage: S, kind: Kind) -> File<S> {
         File { storage, kind, turn: Mutex::default(), listing: Mutex::default(), mode: 0 }
+    }
+    /// 控制台的话当输入端（标准输入，[`crate::console`]）；别的不变
+    #[must_use]
+    pub fn as_console_input(mut self) -> File<S> {
+        if let Kind::Stream(Stream::Console(_)) = self.kind {
+            self.kind = Kind::Stream(Stream::Console(crate::console::End::Input));
+        }
+        self
     }
     /// 记上打开方式（[`Open::mode`]）
     #[must_use]

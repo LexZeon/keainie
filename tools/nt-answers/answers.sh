@@ -7,6 +7,7 @@
 #       answers.sh build-start <输出.exe>        编译问「启动时拿到什么」的小程序，只有 64 位；答案在 start/，不算分
 #       answers.sh build-hello <输出.exe>        编译底座第 ① 关要跑的最小 exe，只有 64 位
 #       answers.sh build-window <输出.exe>       编译开窗口的探路小程序（ADR 0214），只有 64 位；答案在 window/，不算分
+#       answers.sh build-console <输出.exe>      编译控制台题（里程碑 M1），只有 64 位；答案在 console/，底座在伪终端里答
 #       answers.sh compare <被测的答案.tsv>      和 windows/ 里的标准答案比，列出没对上的题和分数
 #       answers.sh ratchet <新的答案.tsv> <以前的答案.tsv>   门禁：以前对的题不许变错；新加的题可以先错着，会列出来
 #       （32 位的答案前面加 ANSWERS=windows32，和 windows32/ 里的比；编译时 CC=i686-w64-mingw32-gcc）
@@ -49,6 +50,9 @@ build-start)
     ;;
 build-window)
     "${CC:-x86_64-w64-mingw32-gcc}" -O2 -Wall -Wextra -o "$2" "$here/window.c" -luser32 -lgdi32
+    ;;
+build-console)
+    "${CC:-x86_64-w64-mingw32-gcc}" -O2 -Wall -Wextra -o "$2" "$here/console.c"
     ;;
 build-hello)
     "${CC:-x86_64-w64-mingw32-gcc}" -O2 -Wall -Wextra -nostdlib -Wl,-e,start -Wl,--subsystem,console -o "$2" "$here/hello.c" -lntdll

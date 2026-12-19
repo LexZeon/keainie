@@ -124,6 +124,20 @@ jobs:
           cat window.tsv
           echo "==== 答案结束 ===="
           diff window.tsv window2.tsv && echo "开窗口两遍一样" || echo "::warning::【开窗口两遍不一样】"
+      - name: 控制台（console.c，里程碑 M1：命令行工具在终端里用）
+        # 先 FreeConsole 再 AllocConsole 拿一个全新的控制台，问模式、WriteConsoleW、谁是输入端；答案写进文件；跑两遍看稳不稳
+        continue-on-error: true
+        timeout-minutes: 2
+        run: |
+          gcc -O2 -Wall -Wextra -o console.exe tools/nt-answers/console.c
+          ./console.exe console.tsv --alloc || true
+          ./console.exe console2.tsv --alloc || true
+          echo "==== 答案 console ${{ matrix.os }} ===="
+          tr -d '\r' < console.tsv
+          echo "==== 答案结束 ===="
+          diff console.tsv console2.tsv && echo "控制台两遍一样" || echo "::warning::【控制台两遍不一样】"
+          tr -d '\r' < console.tsv > console-lf.tsv
+          diff tools/nt-answers/console/${{ matrix.os }}.tsv console-lf.tsv && echo "控制台和标准答案一样" || echo "::warning::【控制台和标准答案不一样】"
       - name: 结束会话（endsession.c，重启管理器，探路，不算分，ADR 0279）
         # 用公开的重启管理器关一个子进程：它两个顶层窗口按次序收到的 WM_QUERYENDSESSION、WM_ENDSESSION，RmShutdown 答的、退出码；跑两遍看稳不稳
         # RmShutdown 40 秒不回来就取消（第一版没设，整个任务到 15 分钟被杀，什么也没留下）；边跑边打

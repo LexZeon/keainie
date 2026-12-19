@@ -1,0 +1,29 @@
+Console/file_type_input	2
+Console/file_type_output	2
+Console/mode_input_default	ok mode=0x1f7
+Console/mode_output_default	ok mode=0x7
+Console/input_events_on_input	ok count=1
+Console/input_events_on_output	fail err=6
+Console/set_output_vt	ok
+Console/set_output_vt_read_back	mode=0x7
+Console/set_output_unknown_bit	fail err=87
+Console/set_output_unknown_bit_read_back	mode=0x7
+Console/set_input_line_no_echo	ok
+Console/set_input_line_no_echo_read_back	mode=0x3
+Console/set_input_echo_without_line	fail err=87
+Console/set_input_unknown_bit	fail err=87
+Console/write_w_output	ok n=4
+Console/write_w_zero	ok n=0
+Console/write_w_input	fail err=6
+Console/write_file_output	ok n=4
+Console/read_w_output	fail err=6
+Console/screen_info_output	ok size=1 cursor_inside=1 window_inside=1
+Console/screen_info_input	fail err=6
+Console/mode_disk_file	fail err=6
+Console/write_w_disk_file	fail err=6
+Console/input_events_disk_file	fail err=6
+Console/final_path_dos	ok shape=1
+Console/final_path_short	need_is_len_plus_1=1 err=8
+Console/final_path_bad_flag	65 err=0
+Console/mode_pipe	fail err=6
+END	ok

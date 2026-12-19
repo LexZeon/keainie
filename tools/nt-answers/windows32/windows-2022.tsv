@@ -1503,6 +1503,9 @@ Processor/pf_64_and_up	0
 info_processor_slat_virt	0 0
 info_processor_present	000007f310c2774c
 info_processor_expected	100007f310426d4c xcr0=e7
+NtQueryDefaultLocale/user	00000000 lcid=409
+NtQueryDefaultLocale/system	00000000 lcid=409
+NtQueryDefaultLocale/bad_pointer	C0000005
 NtOpenDirectoryObject/root	00000000
 NtOpenDirectoryObject/base_named_objects	00000000
 NtOpenDirectoryObject/other_case	00000000

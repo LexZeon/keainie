@@ -88,7 +88,7 @@ pub fn control<H: Host>(handles: &Handles<Object<H>>, memory: &impl Memory, call
             }
         }
         // 控制台、NUL 没问过
-        Kind::Stream(Stream::Console | Stream::Null) => Untouched(Status::NOT_IMPLEMENTED),
+        Kind::Stream(Stream::Console(_) | Stream::Null) => Untouched(Status::NOT_IMPLEMENTED),
     }
 }
 

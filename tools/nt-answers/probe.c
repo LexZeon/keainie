@@ -714,6 +714,7 @@ static ULONG thread_exit_code(HANDLE thread) { DWORD code = 0; WaitForSingleObje
 #include "q_atom.h"
 #include "q_fsctl.h"
 #include "q_delay.h"
+#include "q_locale.h"
 #include "q_object.h"
 #include "q_link.h"
 static void q_thread(void) { q_thread_info(); }
@@ -874,7 +875,7 @@ int main(void)
         printf("END\tok\n");
         return 0;
     }
-    q_close(); q_memory(); q_sections(); q_images(); q_image(); q_image_copy(); q_start_memory(); q_peb_processors(); q_guard(); q_file(); q_write(); q_read(); q_pipe(); q_position_query(); q_position_set(); q_listdir(); q_wait(); q_waitmany(); q_sync(); q_atom(); q_delay(); q_object_query(); q_object_set(); q_link(); q_registry(); q_info();
+    q_close(); q_memory(); q_sections(); q_images(); q_image(); q_image_copy(); q_start_memory(); q_peb_processors(); q_guard(); q_file(); q_write(); q_read(); q_pipe(); q_position_query(); q_position_set(); q_listdir(); q_wait(); q_waitmany(); q_sync(); q_atom(); q_delay(); q_object_query(); q_object_set(); q_link(); q_registry(); q_info(); q_locale();
     q_directory(); q_open_section(); q_event(); q_open_key_ex(); q_thread(); q_dup(); q_terminate(); q_spawn(); q_env(); q_fsctl(); q_exception();
     /* 真程序要的文件题（ADR 0241）放在最后：它改名、删掉测试文件，放前面会改了后面文件题看到的（NTFS 给新建的小文件的分配量不一样） */
     q_fileinfo();

@@ -117,12 +117,16 @@ const ATTRIBUTE_HANDLE_LIST: u64 = 0x2_000b;
 /// 号码照 Wine 的 include/winternl.h 的 PROCESS_CREATE_FLAGS_INHERIT_HANDLES
 const INHERIT_HANDLES: u32 = 0x4;
 mod alert;
+mod console;
 mod cursor;
 mod display_config;
 mod enable;
 mod find;
 mod layout;
 mod menu;
+
+/// NtQueryObject 的第 1 类（文档「NtQueryObject」的 ObjectNameInformation）
+const OBJECT_NAME_INFORMATION: u32 = 1;
 mod monitor;
 mod paint;
 mod params;
@@ -577,6 +581,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             "NtFreeVirtualMemory" => Self::free_memory,
             "NtGetNlsSectionPtr" => Self::get_nls_section,
             "NtInitializeNlsFiles" => Self::initialize_nls,
+            "NtQueryDefaultLocale" => Self::query_default_locale,
+            "NtSetDefaultLocale" => Self::set_default_locale,
             "NtMapViewOfSection" => Self::map_view,
             "NtOpenDirectoryObject" => Self::open_directory,
             "NtOpenSection" => Self::open_section,
@@ -599,6 +605,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             "NtWaitForSingleObject" => Self::wait_for_single_object,
             "NtWaitForMultipleObjects" => Self::wait_for_multiple_objects,
             "NtFsControlFile" => Self::fs_control,
+            "NtDeviceIoControlFile" => Self::device_control,
             "NtDelayExecution" => Self::delay_execution,
             "NtQueryTimerResolution" => Self::query_timer_resolution,
             "NtSetTimerResolution" => Self::set_timer_resolution,
@@ -1583,6 +1590,24 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             Ok(())
         };
         initialize().err().unwrap_or(Status::SUCCESS)
+    }
+
+    /// 文档「ZwQueryDefaultLocale」的 2 个参数：要用户的（TRUE）还是系统的、放 LCID 的地方。
+    /// 没设过答 [`crate::nls::DEFAULT_LCID`]（和 NtInitializeNlsFiles 给的一样；真 Windows 的 NtQueryDefaultLocale/*）
+    fn query_default_locale(&self, a: &Arguments) -> Status {
+        let lcid = crate::nls::default_locale(a.get(0) as u8 != 0);
+        if self.memory.write(a.get(1), &lcid.to_le_bytes()) {
+            Status::SUCCESS
+        } else {
+            Status::ACCESS_VIOLATION
+        }
+    }
+
+    /// 文档「ZwSetDefaultLocale」的 2 个参数：设用户的（TRUE）还是系统的、LCID。借来的 ntdll（Wine）启动时照它的注册表设一次；
+    /// 底座只记在这个进程里，不写进哪里（真 Windows 设的是这个用户、这台机器的，没问过，不在真机上试）
+    fn set_default_locale(&self, a: &Arguments) -> Status {
+        crate::nls::set_default_locale(a.get(0) as u8 != 0, a.get(1) as u32);
+        Status::SUCCESS
     }
 
     fn map_nls(&self, name: &str) -> Result<Range<u64>, Status> {
@@ -5524,7 +5549,55 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             length: a.get(3) as u32,
             returned_at: a.get(4),
         };
+        if call.class == OBJECT_NAME_INFORMATION {
+            if let Some(name) = self.file_object_name(call.handle) {
+                return self.object_name(call, &name);
+            }
+        }
         base_nt::object::query(&self.handles, &self.memory, call)
+    }
+
+    /// 盘上的文件、文件夹的对象名：`\??\Z:\…`。真 Windows 答的是 `\Device\HarddiskVolume…` 那样的设备路径，
+    /// 这里照借来的 kernelbase（Wine）的约定答：它的 GetFinalPathNameByHandleW 只认 `\??\` 开头的，
+    /// 程序看到的 GetFinalPathNameByHandleW 才和真 Windows 一样（`\\?\Z:\…`；Python 启动时就问自己在哪）。
+    /// 直接问 NtQueryObject 的程序看到的写法和真 Windows 不一样，这一点记在手册里
+    fn file_object_name(&self, handle: base_nt::handles::Handle) -> Option<String> {
+        let Ok(base_nt::handles::Opened { object: Object::File(file), .. }) = self.handles.get(handle) else {
+            return None;
+        };
+        let mac = file.storage().mac_path().ok()?;
+        self.drives.windows_path(&mac).map(|path| format!("\\??\\{path}"))
+    }
+
+    /// 写 OBJECT_NAME_INFORMATION（文档「OBJECT_NAME_INFORMATION」：一个 UNICODE_STRING，名字接在后面、以 0 结尾）。
+    /// 放不下：比结构本身还短答 C0000004，放得下结构放不下名字答 80000005（借来的 kernelbase 照这个再要一次），都写实际要多大
+    fn object_name(&self, call: base_nt::object::Query, name: &str) -> Status {
+        const HEAD: usize = 16;
+        let wide: Vec<u8> = name.encode_utf16().flat_map(u16::to_le_bytes).collect();
+        let size = HEAD + wide.len() + 2;
+        let say_size = |status: Status| {
+            if call.returned_at != 0 && !self.memory.write(call.returned_at, &(size as u32).to_le_bytes()) {
+                return Status::ACCESS_VIOLATION;
+            }
+            status
+        };
+        if (call.length as usize) < HEAD {
+            return say_size(Status::INFO_LENGTH_MISMATCH);
+        }
+        if (call.length as usize) < size {
+            return say_size(Status::BUFFER_OVERFLOW);
+        }
+        let mut bytes = Vec::with_capacity(size);
+        bytes.extend_from_slice(&(wide.len() as u16).to_le_bytes());
+        bytes.extend_from_slice(&((wide.len() + 2) as u16).to_le_bytes());
+        bytes.extend_from_slice(&[0; 4]);
+        bytes.extend_from_slice(&(call.at + HEAD as u64).to_le_bytes());
+        bytes.extend_from_slice(&wide);
+        bytes.extend_from_slice(&[0, 0]);
+        if !self.memory.write(call.at, &bytes) {
+            return Status::ACCESS_VIOLATION;
+        }
+        say_size(Status::SUCCESS)
     }
 
     /// 4 个参数：句柄、类、给的东西在哪、多大（和 NtQueryObject 的前 4 个一样，ADR 0183）。

@@ -8,7 +8,7 @@
 #   KEAINIE_BASE_KEEP   棘轮的底（answers.sh ratchet 用的 .keep.tsv，没有就不比棘轮）
 #   KEAINIE_BASE_REAL   真程序文件夹（默认 ~/.keainie/base/drive_c/real-programs）
 #   CARGO_TARGET_DIR    x86_64 的编译目录（默认 <工作文件夹>/target）；arm64 用仓库默认的
-#   ROUND_SKIP          不跑的几样，空格分开：whole window triangle rotation game macinput pipes real tests clippy
+#   ROUND_SKIP          不跑的几样，空格分开：whole window console triangle rotation game macinput pipes real tests clippy
 #   KEAINIE_BASE_DXMT   三角形、小游戏、转向题用的 DXMT 根目录（默认装好的 k1；带补丁 0003 的 k3 全对，ADR 0295）
 #   ROUND_MAIN_SCREEN   开窗口的几样也在主屏上跑（默认接着副屏时摆到副屏上，ADR 0295）
 #   ROUND_TIME          跑完以后和上一轮的程序交替成对量快慢：名字,名字[:轮数]（量的时候别的都停了，不互相挤）
@@ -64,6 +64,7 @@ build_exe() { # 源码比 exe 新才编
     newest=$(ls -t "$t"/probe.c "$t"/q_*.h | head -1)
     build_exe probe.exe "$newest" "$t/answers.sh" build
     build_exe window.exe "$t/window.c" "$t/answers.sh" build-window
+    build_exe console.exe "$t/console.c" "$t/answers.sh" build-console
     build_exe bench.exe "$repo/tools/base-bench/bench.c" build_bench
 ) &
 if ! skip tests; then
@@ -118,6 +119,11 @@ if ! skip window; then
     # 不开 Mac 窗口（KEAINIE_BASE_HEADLESS，ADR 0275）：几十扇题里的窗口不往屏幕上弹、不抢前台；Mac 那一半由 macinput 题管
     # 只当有主显示器一台（KEAINIE_BASE_ONE_DISPLAY，ADR 0291）：和出答案的真 Windows 一样，分数不跟着接没接副屏变
     (cd "$W/exe" && KEAINIE_BASE_HEADLESS=1 KEAINIE_BASE_ONE_DISPLAY=1 timeout 120 "$B" --ntdll-start "$N" "$W/exe/window.exe" 2> "$W/window.err" | tr -d '\r' > "$W/window.out") &
+fi
+# 控制台（里程碑 M1）：在伪终端里跑（`man script`），Mac 的终端就是控制台；标准输入接 /dev/null，script 才开得了伪终端
+if ! skip console; then
+    (cd "$W/exe" && script -q /dev/null timeout 60 "$B" --ntdll-start "$N" "$W/exe/console.exe" "$W/console.raw" < /dev/null > /dev/null 2>&1
+        tr -d '\r' < "$W/console.raw" > "$W/console.out" 2> /dev/null) &
 fi
 if ! skip triangle; then
     (export KEAINIE_BASE_SHOW_ON="$SHOW_ON"; "$repo/tools/nt-answers/triangle.sh" "$B" "$N" "$W/triangle" > "$W/triangle.txt" 2>&1) &
@@ -175,6 +181,7 @@ ran=$(date +%s)
         grep -h '^底座还没做\|^底座不认识' "$W/window.err" | sort -u > "$W/window.todo"
         echo "窗口题里还没做的  $(wc -l < "$W/window.todo" | tr -d ' ') 种（全文在 window.todo）：$(sed 's/^底座还没做这个系统调用：//; s/^底座还没做//; s/^底座//; s/（0x[0-9a-f]*）$//' "$W/window.todo" | tr '\n' ' ' | cut -c1-400)"
     fi
+    [ -f "$W/console.out" ] && echo "控制台  $(awk -f "$here/wscore.awk" "$W/console.out" "$repo"/tools/nt-answers/console/windows-{2022,2025}.tsv)"
     [ -f "$W/triangle.txt" ] && echo "三角形  $(tail -1 "$W/triangle.txt")"
     [ -f "$W/rotation.txt" ] && grep -m1 "^转向" "$W/rotation.txt"
     [ -f "$W/game.txt" ] && echo "小游戏  $(grep -m1 '^小游戏' "$W/game.txt")"
