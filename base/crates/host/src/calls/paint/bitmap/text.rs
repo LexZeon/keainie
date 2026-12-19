@@ -24,7 +24,95 @@ const OPAQUE: u32 = 2;
 /// 一次最多多少个字（再多答失败）
 const MOST_CHARACTERS: usize = 1 << 20;
 
+/// 排好的一串字（`laid`，每个字多宽 `widths`，一共 `width`）画成透明度：字格左上角是 (0, 0)，每个字从字格左边几个像素起，
+/// 照用哪个字体分段画。一个字形也没有、CoreText 装不上答 None
+pub(super) fn text_mask(
+    chosen: &Chosen,
+    laid: &[(usize, u16, i32)],
+    widths: &[i32],
+    width: i32,
+    smooth: bool,
+) -> Option<glyphs::Mask> {
+    let sized = chosen.sized();
+    let mut runs: Vec<(usize, Vec<(u16, i32)>)> = Vec::new();
+    let mut at = 0i32;
+    for (l, w) in laid.iter().zip(widths) {
+        if l.1 != 0 || l.2 != 0 {
+            match runs.last_mut() {
+                Some(run) if run.0 == l.0 => run.1.push((l.1, at)),
+                _ => runs.push((l.0, vec![(l.1, at)])),
+            }
+        }
+        at = at.saturating_add(*w);
+    }
+    let ranges: Vec<glyphs::Run> = runs
+        .iter()
+        .map(|(which, g)| {
+            let p = chosen.picked(*which);
+            glyphs::Run {
+                postscript: &p.postscript,
+                ppem: p.sized.ppem,
+                slant: p.sized.slant,
+                bold: p.sized.bold,
+                stretch: p.face.stretch(&p.sized),
+                glyphs: g,
+            }
+        })
+        .collect();
+    if ranges.is_empty() {
+        return None;
+    }
+    glyphs::draw(&ranges, sized.ascent, width, sized.height(), smooth)
+}
+
 impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
+    /// 在 DC 上写一串字（底座自己画非客户区用，比如菜单栏）：字格左上角在 DC 的 (`x`, `y`)，字体 `lf`，颜色 `color`（COLORREF），
+    /// 背景透明；`underline` 是第几个字下面画一条线（菜单的 `&`）。答写了多宽
+    pub(in crate::calls::paint) fn plain_text(
+        &self,
+        dc: &Dc,
+        (x, y): (i32, i32),
+        units: &[u16],
+        lf: &base_nt::font::LogFont,
+        color: u32,
+        underline: Option<usize>,
+    ) -> i32 {
+        let Some(chosen) = crate::fonts::choose(lf) else { return 0 };
+        let laid = chosen.layout(units, false);
+        let widths: Vec<i32> = laid.iter().map(|l| l.2).collect();
+        let width: i32 = widths.iter().sum();
+        let sized = *chosen.sized();
+        let Some(mask) = text_mask(&chosen, &laid, &widths, width, true) else { return width };
+        let fore = pixel(color);
+        let bounds = Rect {
+            left: x + mask.left,
+            top: y + mask.top,
+            right: x + mask.left + mask.width as i32,
+            bottom: (y + mask.top + mask.height as i32).max(y + sized.height()),
+        };
+        // 下划线在基线下一行，从那个字的左边到右边
+        let line = underline.and_then(|i| {
+            let start: i32 = widths.get(..i)?.iter().sum();
+            Some(Rect {
+                left: x + start,
+                top: y + sized.ascent + 1,
+                right: x + start + widths.get(i)?,
+                bottom: y + sized.ascent + 2,
+            })
+        });
+        self.plot_on(dc, bounds, 0xf0, |plot: &mut Plot| {
+            for (i, row) in mask.alpha.chunks_exact(mask.width).enumerate() {
+                for (j, &cover) in row.iter().enumerate() {
+                    plot.cover(x + mask.left + j as i32, y + mask.top + i as i32, fore, cover);
+                }
+            }
+            if let Some(r) = line {
+                plot.fill(r, fore);
+            }
+        });
+        width
+    }
+
     /// DC 选着的字体在 Mac 上是哪个
     pub(super) fn font_of(&self, dc: &Dc) -> Option<Arc<Chosen>> {
         match self.object_of(dc.font)?.0 {
@@ -181,35 +269,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let fore = pixel(self.attr_color(&dc, dc_attr::TEXT_COLOR));
         let opaque = self.attr_word(&dc, dc_attr::BACKGROUND_MODE) == OPAQUE;
 
-        // 每个字从字格左边几个像素起，照用哪个字体分段
-        let mut runs: Vec<(usize, Vec<(u16, i32)>)> = Vec::new();
-        let mut at = 0i32;
-        for (l, w) in laid.iter().zip(&widths) {
-            if l.1 != 0 || l.2 != 0 {
-                match runs.last_mut() {
-                    Some(run) if run.0 == l.0 => run.1.push((l.1, at)),
-                    _ => runs.push((l.0, vec![(l.1, at)])),
-                }
-            }
-            at = at.saturating_add(*w);
-        }
-        let ranges: Vec<glyphs::Run> = runs
-            .iter()
-            .map(|(which, g)| {
-                let p = chosen.picked(*which);
-                glyphs::Run {
-                    postscript: &p.postscript,
-                    ppem: p.sized.ppem,
-                    slant: p.sized.slant,
-                    bold: p.sized.bold,
-                    stretch: p.face.stretch(&p.sized),
-                    glyphs: g,
-                }
-            })
-            .collect();
         let smooth = chosen.main.sized.ppem > 0 && lf_quality(&self.object_of(dc.font)) != text::NONANTIALIASED_QUALITY;
-        let mask =
-            if ranges.is_empty() { None } else { glyphs::draw(&ranges, sized.ascent, width, sized.height(), smooth) };
+        let mask = text_mask(&chosen, &laid, &widths, width, smooth);
 
         let mut bounds = cell;
         if let Some(r) = rect {

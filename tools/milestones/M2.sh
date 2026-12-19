@@ -21,14 +21,17 @@ say() { printf '%s\n' "$*"; }
 ok() { say "  过  $*"; }
 bad() { say "  没过 $*"; fail=1; }
 windows_path() { printf 'Z:%s' "$1" | tr / '\\'; }
-ink() { # BMP 里不是底色（四角那个颜色）的像素有几个
+ink() { # BMP 里不是底色（四角那个颜色）的像素有几个；给了第二个数的只数最上面那么多行
     python3 -I -c 'import struct, sys
 b = open(sys.argv[1], "rb").read()
 at, w, h = struct.unpack_from("<I", b, 10)[0], *struct.unpack_from("<ii", b, 18)
 row = (w * 3 + 3) & ~3
 px = lambda x, y: b[at + y * row + x * 3: at + y * row + x * 3 + 3]
-back = px(0, 0)
-print(sum(px(x, y) != back for y in range(0, abs(h), 2) for x in range(0, w, 2)))' "$1"
+rows = range(0, abs(h), 2)
+if len(sys.argv) > 2:  # 自下而上存的：最上面的几行在最后
+    rows = range(abs(h) - int(sys.argv[2]), abs(h)) if h > 0 else range(0, int(sys.argv[2]))
+back = px(w - 1, rows[0])
+print(sum(px(x, y) != back for y in rows for x in range(0, w, 2)))' "$@"
 }
 # 后台跑 7zFM，`until` 成立或过了 `seconds` 秒就结束它（连它开的子进程）；答用了几秒
 run_until() {
@@ -84,8 +87,10 @@ if done_adding; then ok "压出 $name.7z，原生 7zz 校验过（$t 秒，含�
 if diff -r m2-y m2-mac >/dev/null 2>&1; then ok "压进去的再解出来和原生一样"; else bad "压进去的再解出来不一样"; fi
 
 say "④ 菜单栏画出来能点"
-# 还没做：底座给菜单栏让出了地方，还不画、点了没反应（手册 M2 段）
-bad "菜单栏还不画"
+# 截图最上面一行是菜单栏（高 SM_CYMENU 少一行）：有字就是画出来了
+if [ "$(ink "$shots/open.bmp" 19)" -gt 100 ]; then ok "菜单栏画出来了"; else bad "菜单栏没画出来"; fi
+# 点开菜单：菜单循环还没做（手册 M2 段）
+bad "点菜单栏还弹不出菜单"
 
 for f in "$shots"/*.bmp; do sips -s format png "$f" --out "${f%.bmp}.png" >/dev/null 2>&1 && rm -f "$f"; done
 rm -rf m2-x m2-mac m2-y m2-in

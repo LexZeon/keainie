@@ -4,6 +4,7 @@
 
 use super::*;
 use base_nt::menu::{self, Accel, Change, Item};
+use base_nt::metrics::Rect;
 
 /// 文档「MENUITEMINFOW」64 位的大小和各项的位置
 const ITEM_INFO_SIZE: usize = 80;
@@ -13,6 +14,13 @@ const MENU_INFO_SIZE: usize = 40;
 const ACCEL_SIZE: usize = 6;
 /// 文档「System Error Codes」：参数不对
 const ERROR_INVALID_PARAMETER: u32 = 87;
+
+/// 窗口的菜单栏（[`Calls::menu_bar`]，屏幕坐标）
+pub(super) struct MenuBar {
+    pub menu: u64,
+    pub bar: Rect,
+    pub items: Vec<Rect>,
+}
 
 /// `NtUserThunkedMenuItemInfo` 的第四个参数（Wine 的 `include/ntuser.h`，0 起）
 const SET_MENU_ITEM_INFO: u32 = 0;
@@ -267,6 +275,124 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     pub(super) fn window_menu(&self, hwnd: u64) -> Option<u64> {
         let menu = self.windows.with(hwnd, |w| (w.style & base_nt::window::WS_CHILD == 0).then_some(w.menu))??;
         self.icons.is_menu(menu).then_some(menu)
+    }
+
+    /// 窗口的菜单栏摆在哪（屏幕坐标）：菜单栏（[`base_nt::window::menu_bar_rect`]）和每一项（[`menu::bar_items`]：写出来的字用
+    /// 菜单的字量宽，两边各留字的平均宽）。窗口没挂菜单答 None。Mac 上没有 Segoe UI，字宽差一两个像素
+    /// （真 Windows 的 `Window/menubar_items` 是 32、34、39，底座 33、35、39）
+    pub(super) fn menu_bar(&self, hwnd: u64) -> Option<MenuBar> {
+        let menu = self.window_menu(hwnd)?;
+        let (style, ex_style, window) = self.windows.with(hwnd, |w| (w.style, w.ex_style, w.window))?;
+        let bar = base_nt::window::menu_bar_rect(style, ex_style, window);
+        let chosen = crate::fonts::choose(&base_nt::params::menu_font())?;
+        let items = self.icons.with_menu(menu, |m| m.items.clone())?;
+        let widths: Vec<i32> = items
+            .iter()
+            .map(|item| {
+                let (text, _, _) = menu::shown_text(item.text.as_deref().unwrap_or_default());
+                chosen.layout(&text, false).iter().map(|l| l.2).sum()
+            })
+            .collect();
+        // 两边各留字的平均宽：52 个大小写字母的总宽除以 26、加 1 再除以 2（微软知识库「How To Calculate Dialog Base Units with
+        // Non-System-Based Font」的算法），不是 tmAveCharWidth
+        let letters: Vec<u16> = (b'A'..=b'Z').chain(b'a'..=b'z').map(u16::from).collect();
+        let pad = (chosen.layout(&letters, false).iter().map(|l| l.2).sum::<i32>() / 26 + 1) / 2;
+        let rects = menu::bar_items((bar.left, bar.top, bar.bottom), &widths, pad)
+            .into_iter()
+            .map(|(left, top, right, bottom)| Rect { left, top, right, bottom })
+            .collect();
+        Some(MenuBar { menu, bar, items: rects })
+    }
+
+    /// 画窗口的菜单栏（DefWindowProc 的 WM_NCPAINT、SetMenu、DrawMenuBar）：菜单栏和下面空着的那一行涂 COLOR_MENUBAR，
+    /// 每项的字从左边留白处起、上下居中，用 COLOR_MENUTEXT（变灰的用 COLOR_GRAYTEXT），`&` 的那个字下面不画线
+    /// （文档「Keyboard Accelerators」：按 Alt 以前不显示，SPI_GETKEYBOARDCUES 默认关）
+    pub(super) fn draw_menu_bar(&self, hwnd: u32) {
+        /// 文档「GetSysColor」
+        const COLOR_MENUTEXT: i32 = 7;
+        const COLOR_GRAYTEXT: i32 = 17;
+        const COLOR_MENUBAR: i32 = 30;
+        let Some(bar) = self.menu_bar(u64::from(hwnd)) else { return };
+        let Some(window) = self.windows.with(u64::from(hwnd), |w| w.window) else { return };
+        let Some(items) = self.icons.with_menu(bar.menu, |m| m.items.clone()) else { return };
+        let lf = base_nt::params::menu_font();
+        let Some(chosen) = crate::fonts::choose(&lf) else { return };
+        let height = chosen.sized().height();
+        let to_window = |r: &Rect| Rect {
+            left: r.left - window.left,
+            top: r.top - window.top,
+            right: r.right - window.left,
+            bottom: r.bottom - window.top,
+        };
+        let back = Rect { bottom: bar.bar.bottom + 1, ..bar.bar };
+        let pieces = [(to_window(&back), base_nt::metrics::system_color(COLOR_MENUBAR))];
+        let texts: Vec<_> = items
+            .iter()
+            .zip(&bar.items)
+            .map(|(item, r)| {
+                let (text, _, _) = menu::shown_text(item.text.as_deref().unwrap_or_default());
+                let r = to_window(r);
+                let width: i32 = chosen.layout(&text, false).iter().map(|l| l.2).sum();
+                let color = if item.state & (menu::MF_GRAYED | menu::MF_DISABLED) != 0 {
+                    COLOR_GRAYTEXT
+                } else {
+                    COLOR_MENUTEXT
+                };
+                let at = (r.left + (r.width() - width) / 2, r.top + (r.height() - height) / 2);
+                (at, text, None, base_nt::metrics::system_color(color))
+            })
+            .collect();
+        self.draw_on_window(hwnd, &pieces, &texts, &lf);
+    }
+
+    /// `NtUserDrawMenuBar(窗口)`（文档「DrawMenuBar」）：菜单改了以后重画菜单栏。窗口没挂菜单答 0
+    pub(super) fn draw_menu_bar_call(&self, a: &Arguments) -> Status {
+        let Some(full) = self.windows.full(a.get(0)) else { return Status(0) };
+        if self.window_menu(u64::from(full)).is_none() {
+            return Status(0);
+        }
+        self.draw_menu_bar(full);
+        Status(1)
+    }
+
+    /// `NtUserGetMenuBarInfo(窗口, 哪个, 第几项, MENUBARINFO)`（文档「GetMenuBarInfo」）：OBJID_MENU 的菜单栏，第 0 项是整条、
+    /// 第 n 项是从 1 数的那一项（真 Windows 的 `Window/menubar_item_info`：和 GetMenuItemRect 一样）；cbSize 不对、没有菜单栏、
+    /// 别的哪个（系统菜单、弹出菜单还没做）答 0
+    pub(super) fn get_menu_bar_info(&self, a: &Arguments) -> Status {
+        /// 文档「GetMenuBarInfo」
+        const OBJID_MENU: i32 = -3;
+        const INFO_SIZE: usize = 48;
+        let mut b = [0u8; INFO_SIZE];
+        if a.get(1) as u32 as i32 != OBJID_MENU || !self.memory.read(a.get(3), &mut b[..4]) || b[..4] != [48, 0, 0, 0] {
+            return Status(0);
+        }
+        let Some(bar) = self.menu_bar(a.get(0)) else { return Status(0) };
+        let which = a.get(2) as u32 as usize;
+        let rect = if which == 0 {
+            bar.bar
+        } else if let Some(r) = bar.items.get(which - 1) {
+            *r
+        } else {
+            return Status(0);
+        };
+        for (i, v) in [rect.left, rect.top, rect.right, rect.bottom].iter().enumerate() {
+            b[4 + i * 4..8 + i * 4].copy_from_slice(&v.to_le_bytes());
+        }
+        b[24..32].copy_from_slice(&bar.menu.to_le_bytes());
+        // hwndMenu（弹出菜单的窗口）还没有；fBarFocused、fFocused 是 0
+        Status(u32::from(self.memory.write(a.get(3), &b)))
+    }
+
+    /// `NtUserGetMenuItemRect(窗口, 菜单, 第几项, 矩形)`（文档「GetMenuItemRect」）：窗口菜单栏上的那一项（屏幕坐标）；
+    /// 弹出菜单的还没做，答 0
+    pub(super) fn get_menu_item_rect(&self, a: &Arguments) -> Status {
+        let Some(bar) = self.menu_bar(a.get(0)).filter(|bar| bar.menu == a.get(1)) else { return Status(0) };
+        let Some(r) = bar.items.get(a.get(2) as u32 as usize) else { return Status(0) };
+        let mut b = [0u8; 16];
+        for (i, v) in [r.left, r.top, r.right, r.bottom].iter().enumerate() {
+            b[i * 4..i * 4 + 4].copy_from_slice(&v.to_le_bytes());
+        }
+        Status(u32::from(self.memory.write(a.get(3), &b)))
     }
 
     /// `NtUserCreateAcceleratorTable(ACCEL 在哪, 几项)`：照原样存（`accel_create`）；一项都没有答 0、错误码 87（`accel_empty`）

@@ -92,14 +92,25 @@
     底座用的是借来的，改不到）。
   - **验收脚本 `tools/milestones/M2.sh`**：合成输入走四步，答 0 才算过。压缩时 7zFM 另开 7zG.exe：环境变量
     `KEAINIE_BASE_FAKE_INPUT_CHILD` 给子进程一份自己的脚本（再往下的孙进程没有）；`shot <文件> last` 截最后建的窗口（对话框）。
-    现在前三步过（解 5344 个文件 9.4 秒、压缩 15.4 秒，都含起动和等对话框），第四步菜单栏没过。第一条命令（跑过）：
+    现在前三步过（解 5344 个文件 9.3 秒、压缩 15.5 秒，都含起动和等对话框），第四步菜单栏画出来了、点开还不行。第一条命令（跑过）：
     `S=/private/tmp/claude-501/s/818295191470/scratchpad; tools/milestones/M2.sh $S/base-target/x86_64-apple-darwin/release/keainie-base $S/rt-0013/lib/wine/x86_64-windows/ntdll.dll $S/b7z $S/m2/shots`
-  - **还差（M2 验收只差 ①）**：① 菜单栏不画、点了没反应（ADR 0310 留下的）。题已经出好：`tools/nt-answers/w_menubar.h`
-    （在 answers-layout 分支上，主仓库的 window.c 还没接；问菜单栏的位置、每项的矩形、点中测试、画没画字，再用 SendInput 点 File
-    按 Esc、点 Open、点直接是命令的 Help、点变灰的、Alt+F 回车、单按 Alt、点两下、挪到 Edit，记 WM_INITMENU、WM_INITMENUPOPUP、
-    WM_MENUSELECT、WM_ENTERMENULOOP、WM_COMMAND 这些的次序）。两条路：在窗口里画（和真 Windows 一样，客户区已经让出了 SM_CYMENU）、
-    或者放进 Mac 的菜单栏，看答案定。② 快捷键 `NtUserTranslateAccelerator`；③ 插入符 `CreateCaret`、`SetCaretPos`、`ShowCaret`、
-    `GetCaretPos`；④ 列表选中的那行字是白的、底没画蓝。②③④ 不挡验收，挡日常用。
+  - **v5-8 做了菜单栏「画出来、点得中」**。问真 Windows `tools/nt-answers/w_menubar.h` 13 道（两台一样）：菜单栏在标题栏下、
+    客户区上，高 SM_CYMENU 少一行；每项从左排起，宽是字宽加两边留白；最后一项右边空着的地方也答 HTMENU；画了字。
+    决定**在窗口里画**，不放进 Mac 的菜单栏：真 Windows 的答案是菜单栏在窗口里（程序拿 `GetMenuBarInfo`、`GetMenuItemRect` 问位置），
+    程序还可能自己画菜单（owner-draw）或自己处理 WM_NCPAINT，放到 Mac 的菜单栏这些都对不上。做法：
+    顶层窗口在 Mac 上露出来的从客户区换成「窗口去掉边框和标题栏」那块（`base_nt::window::inner_rect`：菜单栏、滚动条、客户区），
+    画面盖住整块，客户区视图只占客户区那块（Metal 视图仍挂在它上面，游戏不受影响；没菜单的窗口两块一样大）；
+    DefWindowProc 的 WM_NCPAINT 画菜单栏（底色 COLOR_MENUBAR，字用菜单字体，`&` 去掉、按 Alt 以前不画下划线），`NtUserDrawMenuBar` 重画；
+    WM_NCHITTEST 认菜单栏（HTMENU）和标题栏（HTCAPTION）；找鼠标下的窗口看整个窗口矩形，命中不是 HTCLIENT、没抓着鼠标的
+    取消息时换成 WM_NC* 的（`base_nt::input::non_client`，wParam 是命中、lParam 是屏幕坐标）；非客户区不管类带不带 `CS_DBLCLKS`
+    都有双击（以前没对的 `dblclk_caption_twice` 对了）。底座答菜单栏题：位置、点中、画字对；每项宽差一两个像素（Mac 上没有 Segoe UI，
+    换成 Helvetica Neue，19、21、25 对 32、34、39 的留白一样）；8 个点击场景都只走到 `ncdown:5`，菜单循环还没做。
+  - **还差（M2 验收只差 ①）**：① 点菜单栏弹出菜单（菜单循环）。真 Windows 的次序在标准答案 `Window/menubar_click_*`：
+    WM_NCLBUTTONDOWN(HTMENU) → WM_SYSCOMMAND SC_MOUSEMENU(0xF090) → WM_ENTERMENULOOP → WM_INITMENU → WM_MENUSELECT →
+    WM_INITMENUPOPUP → 弹出菜单窗口 → WM_ENTERIDLE … → WM_UNINITMENUPOPUP → WM_MENUSELECT(0xFFFF) → WM_EXITMENULOOP → WM_COMMAND；
+    Alt 是 SC_KEYMENU(0xF100)。还要 `NtUserTrackPopupMenuEx`、`NtUserEndMenu`。② 快捷键 `NtUserTranslateAccelerator`；
+    ③ 插入符 `CreateCaret`、`SetCaretPos`、`ShowCaret`、`GetCaretPos`；④ 列表选中的那行字是白的、底没画蓝。②③④ 不挡验收，挡日常用。
+  - 候选：Microsoft 开源的 Selawik 字体（SIL OFL）和 Segoe UI 度量兼容，打包它能让界面字宽和真 Windows 一样；要写 ADR，以后定。
   - 量性能要带 `KEAINIE_BASE_SHOW_ON=1`（开在副屏上、有垂直同步，三遍差不到 0.3%）；不带时帧率不封顶，同一版三遍能差 30%。
     比两版要背靠背交替量，两次量不能同时跑（`game-cost.sh` 的临时文件夹会互相删）。
   - 盘：cargo 新的构建目录（`<目标目录>/…/build/base-host/<散列>`）每编一次多一份几十 MB，10 小时攒了 105 份、十几 G，盘满时整卷
@@ -201,6 +212,7 @@ Codex 交过的成品在桌面的沟通桥里（不进仓库），只当线索�
 ### 轮次账（每轮一行；类型：探路、定型、主线、插队）
 | 轮 | 日期 | 里程碑 | 类型 | 做了什么 | 结果、离验收还差什么 |
 |---|---|---|---|---|---|
+| v5-8 | 2026-12-19 | M2 | 定型 | 菜单栏画出来、点得中：Mac 上露出的从客户区换成窗口去掉边框、标题栏那块（菜单栏、客户区），客户区视图只占客户区；DefWindowProc 的 WM_NCPAINT 画菜单栏、`NtUserDrawMenuBar`；WM_NCHITTEST 认 HTMENU、HTCAPTION；非客户区的鼠标换成 WM_NC* 的；非客户区都有双击；`GetMenuBarInfo`、`GetMenuItemRect`；问真 Windows 13 道。定了在窗口里画、不放进 Mac 的菜单栏（真 Windows 答菜单栏在窗口里，程序会问位置、会自己画） | 7zFM 的菜单栏画出来了；M2 验收前三步过、第四步画出来过、点开没过（菜单循环没做）；窗口题 1090 / 1231 → 1095 / 1244，新错 0，别的不变；每帧指令 18.30 → 18.28 百万条（-0.1%） |
 | v5-7 | 2026-12-19 | M2 | 定型 | 文字度量一批：`GetGlyphIndicesW`、`GetCharABCWidthsW`/`I`、`GetCharWidthW`/`I`/`Float`、`GetTextCharsetInfo`、`GetFontData`、`GetOutlineTextMetricsW`；查出地址栏黑块是按字形号问宽时第二个数是「几个」；问真 Windows 56 道；验收脚本 `tools/milestones/M2.sh`，合成输入给子进程（`KEAINIE_BASE_FAKE_INPUT_CHILD`）、截最后建的窗口；出菜单栏题 | 7zFM 地址栏、输入框有字；M2 验收前三步过（解 5344 个文件和原生一样、新建的包原生 7zz 校验过），只差菜单栏；窗口题 1050 / 1175 → 1090 / 1231，新错 0，别的不变；每帧指令 18.27 → 18.33 百万条（+0.3%，在误差里，改动不在游戏的路上） |
 | v5-6 | 2026-12-19 | M2 | 定型 | 滚动条和双击：`SetScrollInfo`、`ShowScrollBar`、`GetScrollInfo`（用得着自己显示、用不着自己藏，DefWindowProc 画滚动条、认点在滚动条上）；看得见的子窗口变了父窗口重画、当场擦背景，父窗口先画；双击照文档（同窗口、同键、双击时间内、挪开不到 SM_CXDOUBLECLK 的一半、类带 `CS_DBLCLKS`，第三下是普通的）；问真 Windows 滚动条 32 道、双击 21 道；窗口题看门狗 20 秒放到 45 秒 | 7zFM 双击进得去文件夹、列表有滚动条；窗口题 999 / 1122 → 1050 / 1175，别的不变、新错 0（整卷两道 `eof_section_*` 盘快满时错、腾出空间重跑照旧对）；同样条件背靠背量每帧指令 18.29 → 18.32 百万条，在误差里。M2 还差菜单栏、地址栏的路径、快捷键、插入符、列表选中行、验收脚本 |
 | v5-5 | 2026-12-19 | M2 | 定型 | 摆窗口一批：`MoveWindow`、`BeginDeferWindowPos`/`DeferWindowPos`/`EndDeferWindowPos`（一批分两段：先挨个 CHANGING、NCCALCSIZE，一次 WM_CHILDACTIVATE，再挨个 CHANGED；父窗口不一样的整批不摆）、`SetParent`；父窗口挪了子孙跟着走；看得见连父窗口算；`hInstance` 给 NULL 也找得到类；问真 Windows 28 道；合成输入加 `shot` 截整幅画面 | 7zFM 的子窗口摆对了；窗口题 973 / 1094 → 999 / 1122，别的不变、新错 0；M2 还差滚动条、菜单栏、地址栏图标、快捷键、验收脚本 |

@@ -108,6 +108,11 @@ fn ui_font(dpi: u32) -> LogFont {
         .with_face("Segoe UI")
 }
 
+/// 菜单的字（NONCLIENTMETRICSW 的 lfMenuFont，DPI 96）
+pub fn menu_font() -> LogFont {
+    ui_font(96)
+}
+
 /// 文档「MulDiv」：乘了再除，四舍五入（一半往离 0 远的那边）
 fn mul_div(v: i32, by: u32, over: u32) -> i32 {
     let (v, by, over) = (i64::from(v), i64::from(by), i64::from(over));

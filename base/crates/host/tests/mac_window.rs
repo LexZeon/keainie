@@ -68,7 +68,8 @@ fn check() -> Result<(), String> {
     let started = Instant::now();
     // 普通的重叠窗口（WS_OVERLAPPED、WS_CAPTION、WS_SYSMENU、WS_MINIMIZEBOX：有标题栏、关闭和最小化按钮，ADR 0276）
     let style = cocoa::style_mask(0x00CA_0000);
-    let window = cocoa::Window::create(100, 120, 320, 240, &title, style).ok_or("建不了 Cocoa 窗口")?;
+    let window =
+        cocoa::Window::create(100, 120, 320, 240, (0, 0, 320, 240), &title, style).ok_or("建不了 Cocoa 窗口")?;
     let first = started.elapsed();
     if !appkit_loaded() {
         return Err("建了窗口却没装 AppKit".into());
@@ -80,6 +81,7 @@ fn check() -> Result<(), String> {
         return Err(format!("客户区视图是 {:?}，不是 320×240", cocoa::size(window.client())));
     }
     check_picture(&window)?;
+    check_menu_row(&title, style)?;
     const HWND: u64 = 0x1_0020;
     let shared = window.clone();
     macdrv::serve(Box::new(move |hwnd| (u64::from(hwnd) == HWND).then(|| shared.clone())));
@@ -161,11 +163,11 @@ fn check() -> Result<(), String> {
             "Metal 视图不对：父视图 {parent:#x}（应该是 {client:#x}），是 CAMetalLayer {kind}，设备对 {same_device}，大小 {size:?}"
         ));
     }
-    // 第 9 项拆掉子视图（还记录不拆）；剩下画面的那个视图（ADR 0277）
+    // 第 9 项拆掉子视图（还记录不拆）；画面的视图不在客户区视图下面（和它并排、在它底下，盖住菜单栏和客户区）
     release_view(view);
     let left = on_main(move || cocoa::subview_count(client as _));
-    if left != 1 {
-        return Err(format!("拆了 Metal 视图，客户区视图下还有 {left} 个子视图（应该只剩画面的那个）"));
+    if left != 0 {
+        return Err(format!("拆了 Metal 视图，客户区视图下还有 {left} 个子视图（应该一个不剩）"));
     }
     println!("头一回建窗口（连装 AppKit）{first:?}；借记录、建 Metal 视图、取图层 {made:?}");
     Ok(())
@@ -174,6 +176,40 @@ fn check() -> Result<(), String> {
 /// 画面上屏（ADR 0277）：交一张 320×240 的，主线程做成 CGImage 摆到画面图层上，读回来颜色对；再交一张换下它，
 /// 第一张的缓冲交还回来。顺便量 1920×1080 的画面整块拷和只拷变过的一块各要多久（顾问的意见③）
 #[cfg(target_os = "macos")]
+/// 有菜单栏的窗口：Mac 内容区是菜单栏加客户区（320×260），客户区视图只占下面 320×240（Metal 视图挂在它上面），
+/// 画面盖住整块，按客户区坐标读的像素往下挪菜单栏那么高
+fn check_menu_row(title: &[u16], style: u64) -> Result<(), String> {
+    use base_host::cocoa::{self, Picture};
+    use std::time::{Duration, Instant};
+    let window =
+        cocoa::Window::create(100, 120, 320, 260, (0, 20, 320, 240), title, style).ok_or("建不了第二个窗口")?;
+    if cocoa::size(window.client()) != (320.0, 240.0) {
+        return Err(format!("有菜单栏的客户区视图是 {:?}，不是 320×240", cocoa::size(window.client())));
+    }
+    let mut pixels = vec![base_nt::paint::pixel(0x00ff_ffff); 320 * 260];
+    pixels[27 * 320 + 5] = base_nt::paint::pixel(0x0012_3456);
+    window.present(Picture { width: 320, height: 260, pixels, done: Box::new(|_| {}) });
+    let started = Instant::now();
+    loop {
+        match window.picture_pixel(5, 7) {
+            Some((320, 260, 0x56_3412)) => break,
+            _ if started.elapsed() > Duration::from_secs(5) => {
+                return Err(format!("客户区 (5, 7) 没读到画面的 (5, 27)：{:?}", window.picture_pixel(5, 7)))
+            }
+            _ => std::thread::sleep(Duration::from_millis(1)),
+        }
+    }
+    window.place(100, 120, 400, 300, (0, 20, 400, 280));
+    let started = Instant::now();
+    while cocoa::size(window.client()) != (400.0, 280.0) {
+        if started.elapsed() > Duration::from_secs(5) {
+            return Err(format!("挪过以后客户区视图是 {:?}，不是 400×280", cocoa::size(window.client())));
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    Ok(())
+}
+
 fn check_picture(window: &std::sync::Arc<base_host::cocoa::Window>) -> Result<(), String> {
     use base_host::cocoa::Picture;
     use base_nt::metrics::Rect;

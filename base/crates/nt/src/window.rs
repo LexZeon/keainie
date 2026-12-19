@@ -940,6 +940,23 @@ pub fn client_rect(style: u32, ex_style: u32, menu: bool, window: Rect) -> Rect 
     }
 }
 
+/// 窗口矩形去掉边框、标题栏剩下的那块（菜单栏、客户区边框、滚动条、客户区都在里面）。Mac 那一半自己画边框和标题栏，
+/// 顶层窗口在 Mac 上露出来的就是这一块（里程碑 M2：菜单栏要露出来）
+pub fn inner_rect(style: u32, ex_style: u32, window: Rect) -> Rect {
+    let (x, y, caption) = frame(style, ex_style & !WS_EX_CLIENTEDGE);
+    let left = window.left + x;
+    let top = window.top + y + caption;
+    Rect { left, top, right: (window.right - x).max(left), bottom: (window.bottom - y).max(top) }
+}
+
+/// 菜单栏（文档「GetMenuBarInfo」的 rcBar）：在 [`inner_rect`] 的最上面，高 SM_CYMENU 少一行，那一行空着、客户区从下面开始
+/// （真 Windows 的 `Window/menubar_bar`：400×240 的重叠窗口在窗口里 (8, 31)、384×19，SM_CYMENU 20，客户区在它下面 1 个像素）
+pub fn menu_bar_rect(style: u32, ex_style: u32, window: Rect) -> Rect {
+    let inner = inner_rect(style, ex_style, window);
+    let bottom = (inner.top + system_metric(15, &Screen::FALLBACK) - 1).min(inner.bottom);
+    Rect { bottom, ..inner }
+}
+
 /// 文档「AdjustWindowRectEx」（ADR 0259）：想要客户区 `client`，窗口矩形要多大，和 [`client_rect`] 正好反过来；
 /// 有菜单（`menu`）的上边再加一行菜单（SM_CYMENU，文档说不算菜单折行）
 pub fn window_rect(style: u32, ex_style: u32, menu: bool, client: Rect) -> Rect {
@@ -1169,6 +1186,18 @@ mod tests {
 
     /// 文档「AdjustWindowRectEx」（ADR 0259）：给想要的客户区，答窗口矩形，和 [`client_rect`] 正好反过来。
     /// 真 Windows 2022、2025：照它算出 320×240 客户区的 WS_OVERLAPPEDWINDOW 窗口，建出来客户区就是 320×240（小游戏题 `Game/window`）
+    #[test]
+    fn the_menu_bar_sits_under_the_caption_and_above_the_client() {
+        let window = Rect { left: 120, top: 120, right: 520, bottom: 360 };
+        let overlapped = 0x00CF_0000;
+        let bar = menu_bar_rect(overlapped, 0, window);
+        assert_eq!((bar.left - window.left, bar.top - window.top, bar.width(), bar.height()), (8, 31, 384, 19));
+        assert_eq!(client_rect(overlapped, 0, true, window).top - bar.bottom, 1);
+        let inner = inner_rect(overlapped, 0, window);
+        assert_eq!((inner.top, inner.bottom), (bar.top, window.bottom - 8));
+        assert_eq!(inner_rect(WS_POPUP, 0, window), window, "没边框没标题栏的就是整个窗口");
+    }
+
     #[test]
     fn window_rect_is_the_inverse_of_client_rect() {
         let client = Rect { left: 0, top: 0, right: 320, bottom: 240 };

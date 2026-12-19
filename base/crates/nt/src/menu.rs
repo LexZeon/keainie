@@ -36,6 +36,49 @@ pub const ERROR_INVALID_MENU_HANDLE: u32 = 1401;
 pub const ERROR_MENU_ITEM_NOT_FOUND: u32 = 1456;
 pub const ERROR_INVALID_ACCEL_HANDLE: u32 = 1403;
 
+/// 菜单项上写出来的字（文档「MENUITEMINFOW」的 dwTypeData）：`&` 去掉、下一个字是带下划线的那个（答它在写出来的字里第几个），
+/// `&&` 是一个 `&`；`\t` 后面是快捷键的字，菜单栏上不写（答 None 的那一半）
+pub fn shown_text(text: &[u16]) -> (Vec<u16>, Option<usize>, Option<Vec<u16>>) {
+    let (main, keys) = match text.iter().position(|&c| c == u16::from(b'\t')) {
+        Some(tab) => (&text[..tab], Some(text[tab + 1..].to_vec())),
+        None => (text, None),
+    };
+    let mut out = Vec::with_capacity(main.len());
+    let mut underline = None;
+    let mut i = 0;
+    while i < main.len() {
+        if main[i] == u16::from(b'&') && i + 1 < main.len() {
+            if main[i + 1] != u16::from(b'&') && underline.is_none() {
+                underline = Some(out.len());
+            }
+            i += 1;
+        }
+        out.push(main[i]);
+        i += 1;
+    }
+    (out, underline, keys)
+}
+
+/// 菜单栏里一项一项摆：从菜单栏左边起挨着排，每项是字宽加两边各 `pad`，和菜单栏一样高（真 Windows 的 `Window/menubar_items`：
+/// File、Edit、Help 是 0-32、32-66、66-105，高 19）。`widths` 是每项写出来的字多宽
+pub fn bar_items(bar: (i32, i32, i32), widths: &[i32], pad: i32) -> Vec<(i32, i32, i32, i32)> {
+    let (left, top, bottom) = bar;
+    let mut x = left;
+    widths
+        .iter()
+        .map(|&w| {
+            let item = (x, top, x + w + 2 * pad, bottom);
+            x = item.2;
+            item
+        })
+        .collect()
+}
+
+/// 那一点（`x`）落在第几项上
+pub fn item_at(items: &[(i32, i32, i32, i32)], x: i32, y: i32) -> Option<usize> {
+    items.iter().position(|&(l, t, r, b)| x >= l && x < r && y >= t && y < b)
+}
+
 /// 菜单项
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Item {
@@ -367,6 +410,29 @@ mod tests {
     }
     const END: u32 = u32::MAX;
     const BY_POS: u32 = MF_BYPOSITION;
+
+    fn w(s: &str) -> Vec<u16> {
+        s.encode_utf16().collect()
+    }
+
+    /// 写出来的字：& 去掉、记下划线的位置，&& 是 &，\t 后面单拿出来
+    #[test]
+    fn menu_text_drops_ampersands_and_keeps_the_keys_apart() {
+        assert_eq!(shown_text(&w("&File")), (w("File"), Some(0), None));
+        assert_eq!(shown_text(&w("E&xit\tAlt+F4")), (w("Exit"), Some(1), Some(w("Alt+F4"))));
+        assert_eq!(shown_text(&w("A&&B")), (w("A&B"), None, None));
+        assert_eq!(shown_text(&w("end&")), (w("end&"), None, None));
+    }
+
+    /// 字宽 18、20、25，两边各 7：和真 Windows 的 File、Edit、Help 一样排
+    #[test]
+    fn bar_items_line_up_from_the_left() {
+        let items = bar_items((8, 31, 50), &[18, 20, 25], 7);
+        assert_eq!(items, vec![(8, 31, 40, 50), (40, 31, 74, 50), (74, 31, 113, 50)]);
+        assert_eq!(item_at(&items, 40, 31), Some(1));
+        assert_eq!(item_at(&items, 113, 40), None, "最后一项右边空着");
+        assert_eq!(item_at(&items, 10, 50), None, "菜单栏下面那一行");
+    }
 
     /// `Window/menu_*`（ADR 0310，两台、各两遍一样）
     #[test]

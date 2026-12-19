@@ -110,6 +110,9 @@ fn rect_bytes(r: &Rect) -> [u8; 16] {
     b
 }
 
+/// 底座自己写在窗口上的一串字：字格左上角（窗口坐标）、字、下划线在第几个字下面、颜色（COLORREF）
+pub(super) type Label = ((i32, i32), Vec<u16>, Option<usize>, u32);
+
 impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     fn dcs(&self) -> std::sync::MutexGuard<'_, HashMap<u32, Dc>> {
         self.paint.dcs.lock().unwrap_or_else(PoisonError::into_inner)
@@ -259,6 +262,26 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if let Some(dc) = self.find_dc(u64::from(hdc)) {
             for &(rect, color) in pieces {
                 self.fill_on(&dc, rect, Fill::Color(color));
+            }
+        }
+        self.free_dc(u64::from(hdc));
+    }
+
+    /// 在窗口 `hwnd` 整个窗口的 DC 上（窗口坐标）先填几块颜色，再用字体 `lf` 写几串字（[`Label`]），画完上屏（DefWindowProc 画菜单栏用）
+    pub(super) fn draw_on_window(
+        &self,
+        hwnd: u32,
+        pieces: &[(Rect, u32)],
+        texts: &[Label],
+        lf: &base_nt::font::LogFont,
+    ) {
+        let Some(hdc) = self.new_dc(hwnd, true, None, false) else { return };
+        if let Some(dc) = self.find_dc(u64::from(hdc)) {
+            for &(rect, color) in pieces {
+                self.fill_on(&dc, rect, Fill::Color(color));
+            }
+            for (at, units, underline, color) in texts {
+                self.plain_text(&dc, *at, units, lf, *color, *underline);
             }
         }
         self.free_dc(u64::from(hdc));
@@ -924,8 +947,15 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// 窗口画面里 (`x`, `y`)（顶层窗口客户区坐标）的颜色（测试用）；还没画过的答 None
     pub fn canvas_color(&self, top: u32, x: i32, y: i32) -> Option<u32> {
+        let (area, client) = (self.canvas_area(top)?, self.windows.with(u64::from(top), |w| w.client)?);
         let canvases = self.paint.canvases.lock().unwrap_or_else(PoisonError::into_inner);
-        canvases.get(&top)?.surface.as_ref()?.color_at(x, y)
+        canvases.get(&top)?.surface.as_ref()?.color_at(x + client.left - area.left, y + client.top - area.top)
+    }
+
+    /// 顶层窗口的画面盖住哪一块（屏幕坐标）：窗口去掉边框、标题栏剩下的（[`base_nt::window::inner_rect`]：菜单栏、滚动条、
+    /// 客户区），Mac 窗口露出来的也是这一块；边框、标题栏 Mac 那一半自己画
+    pub(crate) fn canvas_area(&self, top: u32) -> Option<Rect> {
+        self.windows.with(u64::from(top), |w| base_nt::window::inner_rect(w.style, w.ex_style, w.window))
     }
 
     /// 发 WM_NCPAINT：`whole` 的 wParam 是 1（整个窗口），不然是一个窗口那么大的区域（屏幕坐标），发完删掉

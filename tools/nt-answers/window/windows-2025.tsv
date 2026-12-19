@@ -1229,3 +1229,16 @@ Window/glyph_n24_3	height=27 ppem=24 char=13 index=13 float_x10000=8125
 Window/glyph_abc24_3	abc=3,6,4 abc_i=3,6,4
 Window/glyph_n24_4	height=27 ppem=24 char=7 index=7 float_x10000=4375
 Window/glyph_abc24_4	abc=0,1,6 abc_i=0,1,6
+Window/menubar_bar	ok=1 cymenu=20 at=8,31,384x19 client_below=1 menu_is_bar=1 foreground=1
+Window/menubar_items	1:0-32,0-19 1:32-66,0-19 1:66-105,0-19
+Window/menubar_item_info	ok=1 same=1
+Window/menubar_hit	item=5 empty=5
+Window/menubar_ink	ink=1
+Window/menubar_click_escape	ncdown:5 sys:f090:0 enter:0 init:bar sel:0:8090:bar popup:file:0:0 idle unpopup:file sel:0:0090:bar idle sel:0:ffff:none exit:0
+Window/menubar_click_item	ncdown:5 sys:f090:0 enter:0 init:bar sel:0:8090:bar popup:file:0:0 idle sel:65:8080:file idle unpopup:file sel:0:ffff:none exit:0 cmd:101:0
+Window/menubar_click_command	ncdown:5 sys:f090:0 enter:0 init:bar sel:12d:8080:bar sel:0:ffff:none exit:0 cmd:301:0
+Window/menubar_click_grayed	ncdown:5 sys:f090:0 enter:0 init:bar sel:0:8090:bar popup:file:0:0 idle sel:66:8081:file idle unpopup:file sel:0:0090:bar idle sel:0:ffff:none exit:0
+Window/menubar_alt_f_enter	sys:f100:102 enter:0 init:bar sel:0:0090:bar popup:file:0:0 sel:65:0080:file idle unpopup:file sel:0:ffff:none exit:0 cmd:101:0
+Window/menubar_alt_tap	sys:f100:0 enter:0 init:bar sel:0:0090:bar idle sel:0:ffff:none exit:0
+Window/menubar_click_twice	ncdown:5 sys:f090:0 enter:0 init:bar sel:0:8090:bar popup:file:0:0 idle unpopup:file sel:0:ffff:none exit:0
+Window/menubar_move_across	ncdown:5 sys:f090:0 enter:0 init:bar sel:0:8090:bar popup:file:0:0 idle unpopup:file sel:0:8090:bar sel:1:8090:bar popup:edit:1:0 idle unpopup:edit sel:1:0090:bar idle sel:0:ffff:none exit:0

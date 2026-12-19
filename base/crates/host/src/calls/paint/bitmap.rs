@@ -143,9 +143,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
         let ((x, y), bounds) = self.dc_place(dc)?;
         let top = self.windows.top_level(u64::from(dc.window))?;
-        let client = self.windows.with(u64::from(top), |w| w.client)?;
-        let on = offset(&intersect(&bounds, &client), -client.left, -client.top);
-        Some((Target::Canvas(top), (x - client.left, y - client.top), on))
+        let area = self.canvas_area(top)?;
+        let on = offset(&intersect(&bounds, &area), -area.left, -area.top);
+        Some((Target::Canvas(top), (x - area.left, y - area.top), on))
     }
 
     /// `r`（在那块像素里）的像素，一行行从上往下
@@ -184,11 +184,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     pub(super) fn edit(&self, target: Target, r: Rect, f: impl FnOnce(&mut Surface, Rect)) {
         match target {
             Target::Canvas(top) => {
-                let Some(client) = self.windows.with(u64::from(top), |w| w.client) else { return };
+                let Some(area) = self.canvas_area(top) else { return };
                 let mut canvases = self.paint.canvases.lock().unwrap_or_else(PoisonError::into_inner);
                 let canvas = canvases.entry(top).or_default();
-                let surface = canvas.surface.get_or_insert_with(|| Surface::new(client.width(), client.height()));
-                surface.resize(client.width(), client.height());
+                let surface = canvas.surface.get_or_insert_with(|| Surface::new(area.width(), area.height()));
+                surface.resize(area.width(), area.height());
                 f(surface, r);
             }
             Target::Bitmap { slot, width, height, mono } => {

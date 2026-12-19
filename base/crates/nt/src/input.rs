@@ -373,6 +373,19 @@ pub fn point_lparam(x: i32, y: i32) -> u64 {
     u64::from(x as i16 as u16) | u64::from(y as i16 as u16) << 16
 }
 
+/// 文档「WM_NCHITTEST」：客户区
+pub const HTCLIENT: i64 = 1;
+
+/// 鼠标点在窗口的非客户区（文档「Mouse Input Overview」的 Nonclient Area Mouse Messages）：WM_NCHITTEST 答的不是 HTCLIENT，
+/// WM_MOUSEMOVE 到 WM_MBUTTONDBLCLK 换成 WM_NCMOUSEMOVE 到 WM_NCMBUTTONDBLCLK（号码少 0x160），wParam 是答的那个命中，
+/// lParam 是屏幕坐标（`pt`）。客户区的、负的（HTTRANSPARENT、HTERROR）、别的消息答 None，照原样交
+pub fn non_client(message: u32, hit: i64, pt: (i32, i32)) -> Option<(u32, u64, u64)> {
+    if hit == HTCLIENT || hit < 0 || !(WM_MOUSEMOVE..=0x0209).contains(&message) {
+        return None;
+    }
+    Some((message - 0x160, hit as u64, point_lparam(pt.0, pt.1)))
+}
+
 /// 双击（文档「Mouse Input Overview」的 Double-Click Messages）：同一个窗口、同一个键，第二下按下离第一下不超过双击时间
 /// （GetDoubleClickTime）、在以第一下为中心 SM_CXDOUBLECLK × SM_CYDOUBLECLK 的矩形里（宽 4 时挪 1 个像素还算、2 个不算：
 /// `Window/dblclk_moved_x1`、`moved_x2`、`moved_y2`），窗口的类带 CS_DBLCLKS 的，
@@ -420,6 +433,18 @@ impl Clicks {
 
 #[cfg(test)]
 mod tests {
+    /// 点在菜单栏（HTMENU 5）上：左键按下换成 WM_NCLBUTTONDOWN、带命中和屏幕坐标；客户区的、滚轮不换
+    #[test]
+    fn presses_outside_the_client_become_non_client_messages() {
+        use super::non_client;
+        assert_eq!(non_client(0x0201, 5, (130, 160)), Some((0x00A1, 5, 160 << 16 | 130)));
+        assert_eq!(non_client(0x0200, 2, (-3, 4)), Some((0x00A0, 2, 4 << 16 | 0xfffd)));
+        assert_eq!(non_client(0x0203, 2, (1, 1)), Some((0x00A3, 2, 1 << 16 | 1)), "双击");
+        assert_eq!(non_client(0x0201, 1, (1, 1)), None, "客户区");
+        assert_eq!(non_client(0x0201, -1, (1, 1)), None, "HTTRANSPARENT");
+        assert_eq!(non_client(0x020A, 5, (1, 1)), None, "滚轮");
+    }
+
     use super::*;
     use crate::keyboard::{WM_KEYDOWN, WM_KEYUP, WM_SYSKEYDOWN, WM_SYSKEYUP};
 

@@ -532,6 +532,34 @@ pub struct Window {
 /// 建着的窗口的画面视图（先建的在前）：脚本的 `picture` 读头一个（[`play_fake_input`]）。只在主线程上改、读
 static PICTURES: std::sync::Mutex<Vec<usize>> = std::sync::Mutex::new(Vec::new());
 
+/// 画面视图上客户区的左上角离画面左上角多远（Windows 像素；有菜单栏的往下挪一行）：脚本的 `click`、`picture` 用客户区坐标
+static CLIENT_AT: std::sync::Mutex<Vec<(usize, (i32, i32))>> = std::sync::Mutex::new(Vec::new());
+
+fn client_at(picture: usize) -> (i32, i32) {
+    let all = CLIENT_AT.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    all.iter().find(|(p, _)| *p == picture).map_or((0, 0), |(_, at)| *at)
+}
+
+/// 客户区在画面里的位置：`(左, 上, 宽, 高)`，从画面左上角量、往下是正
+pub type ClientIn = (i32, i32, i32, i32);
+
+/// 客户区视图摆到画面的 `client` 那一块（视图不翻转：y 从下往上量）；`height` 是整个内容区多高
+///
+/// 安全：在主线程上；`view` 是还在的视图
+unsafe fn put_client(runtime: &Runtime, view: Id, picture: usize, client: ClientIn, height: f64) {
+    let (x, y, w, h) = client;
+    let frame = Rect {
+        x: f64::from(x),
+        y: height - f64::from(y) - f64::from(h.max(1)),
+        width: f64::from(w.max(1)),
+        height: f64::from(h.max(1)),
+    };
+    send::<extern "C" fn(Id, Id, Rect)>(runtime)(view, sel(runtime, c"setFrame:"), frame);
+    let mut all = CLIENT_AT.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    all.retain(|(p, _)| *p != picture);
+    all.push((picture, (x, y)));
+}
+
 /// 一张画面：一行行从上往下，一个像素 4 个字节（B、G、R、不用），用完（被新的换下、窗口关了）交给 `done` 放回去
 pub struct Picture {
     pub width: i32,
@@ -618,9 +646,18 @@ unsafe extern "C" fn picture_released(info: *mut c_void, _: *const c_void, _: us
 }
 
 impl Window {
-    /// 建一个还看不见的窗口：客户区在 Windows 的屏幕坐标 (`left`, `top`)，宽 `width` 高 `height`（像素当点）。
+    /// 建一个还看不见的窗口：内容区（Windows 窗口去掉边框、标题栏的那块，菜单栏、客户区都在里面）在 Windows 的屏幕坐标
+    /// (`left`, `top`)，宽 `width` 高 `height`（像素当点），客户区在里面的 `client`。
     /// `style` 是 `NSWindowStyleMask`（[`style_mask`] 照 Windows 的样式换）。装不上 AppKit、主线程不在等活时答 None
-    pub fn create(left: i32, top: i32, width: i32, height: i32, title: &[u16], style: u64) -> Option<Arc<Window>> {
+    pub fn create(
+        left: i32,
+        top: i32,
+        width: i32,
+        height: i32,
+        client: ClientIn,
+        title: &[u16],
+        style: u64,
+    ) -> Option<Arc<Window>> {
         if headless() {
             return None;
         }
@@ -669,14 +706,14 @@ impl Window {
                 with_object(runtime, window, c"setTitle:", text);
                 object(runtime, text, c"release");
                 let content = object(runtime, window, c"contentView");
-                let client = object(runtime, class(runtime, c"NSView"), c"alloc");
+                let client_view = object(runtime, class(runtime, c"NSView"), c"alloc");
                 let init = send::<extern "C" fn(Id, Id, Rect) -> Id>(runtime);
                 let bounds = Rect { width, height, ..Rect::default() };
-                let client = init(client, sel(runtime, c"initWithFrame:"), bounds);
-                with_integer(runtime, client, c"setAutoresizingMask:", FOLLOW_SIZE);
-                with_object(runtime, content, c"addSubview:", client);
+                let client_view = init(client_view, sel(runtime, c"initWithFrame:"), bounds);
+                with_integer(runtime, client_view, c"setAutoresizingMask:", FOLLOW_SIZE);
                 // 画面的视图：先给图层再要图层，视图托管这个图层，AppKit 不往里画（AppKit 文档「wantsLayer」）；
-                // 托管图层的视图不该有子视图，所以单独一个，Metal 视图挂在客户区视图上、摆在它上面
+                // 托管图层的视图不该有子视图，所以单独一个，盖住整个内容区（菜单栏、客户区）；客户区视图只占客户区那块、
+                // 摆在它上面（自己不画，透明），Metal 视图挂在客户区视图上
                 let picture = object(runtime, class(runtime, c"NSView"), c"alloc");
                 let picture = init(picture, sel(runtime, c"initWithFrame:"), bounds);
                 with_integer(runtime, picture, c"setAutoresizingMask:", FOLLOW_SIZE);
@@ -685,7 +722,10 @@ impl Window {
                 with_object(runtime, picture, c"setLayer:", layer);
                 with_bool(runtime, picture, c"setWantsLayer:", true);
                 object(runtime, layer, c"release");
-                with_object(runtime, client, c"addSubview:", picture);
+                with_object(runtime, content, c"addSubview:", picture);
+                with_object(runtime, content, c"addSubview:", client_view);
+                put_client(runtime, client_view, picture as usize, client, height);
+                let client = client_view;
                 PICTURES.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(picture as usize);
                 (window as usize, client as usize, picture as usize)
             }
@@ -833,10 +873,10 @@ impl Window {
         });
     }
 
-    /// 客户区挪到 Windows 的屏幕坐标 (`left`, `top`)、改成 `width`×`height`（SetWindowPos，ADR 0259）：
-    /// 照内容区算出整个 Mac 窗口（`frameRectForContentRect:`）再摆（`setFrame:display:`），客户区视图跟着改大小
-    pub fn place(&self, left: i32, top: i32, width: i32, height: i32) {
-        let window = self.window;
+    /// 内容区挪到 Windows 的屏幕坐标 (`left`, `top`)、改成 `width`×`height`（SetWindowPos，ADR 0259），客户区在里面的 `client`：
+    /// 照内容区算出整个 Mac 窗口（`frameRectForContentRect:`）再摆（`setFrame:display:`），客户区视图再摆到它那块
+    pub fn place(&self, left: i32, top: i32, width: i32, height: i32, client: ClientIn) {
+        let (window, client_view, picture) = (self.window, self.client, self.picture);
         on_main(move |runtime| {
             // 安全：在主线程上；窗口我们持有。两个方法照 AppKit 文档「NSWindow」，NSRect 按值传、按值答
             unsafe {
@@ -851,6 +891,7 @@ impl Window {
                     frame,
                     true,
                 );
+                put_client(runtime, client_view as Id, picture, client, height);
             }
         });
     }
@@ -950,6 +991,7 @@ impl Drop for Window {
         // 主线程已经收工（程序在退出）时不碰 AppKit，留给进程退出收拾
         on_main(move |runtime| {
             PICTURES.lock().unwrap_or_else(std::sync::PoisonError::into_inner).retain(|&p| p != picture);
+            CLIENT_AT.lock().unwrap_or_else(std::sync::PoisonError::into_inner).retain(|(p, _)| *p != picture);
             // 安全：在主线程上；三个都是我们持有的
             unsafe {
                 object(runtime, picture as Id, c"removeFromSuperview");
@@ -1285,11 +1327,14 @@ unsafe fn screen_point(runtime: &Runtime, event: Id) -> (i32, i32) {
     (x.floor() as i32, y.floor() as i32)
 }
 
-/// 画面视图 `picture` 的图层上摆着的：宽、高、(`x`, `y`) 那个像素（0xRRGGBB），出了画面的答 0；还没摆的答 None
+/// 画面视图 `picture` 的图层上摆着的：宽、高、客户区 (`x`, `y`) 那个像素（0xRRGGBB），出了画面的答 0；还没摆的答 None
 ///
 /// 安全：同 [`picture_pixels`]
 unsafe fn read_picture(runtime: &Runtime, picture: usize, x: usize, y: usize) -> Option<(usize, usize, u32)> {
     let (width, height, pixels) = picture_pixels(runtime, picture)?;
+    // 给的是客户区坐标
+    let (dx, dy) = client_at(picture);
+    let (x, y) = (x + dx.max(0) as usize, y + dy.max(0) as usize);
     let pixel = if x < width && y < height { pixels.get(y * width + x).copied().unwrap_or(0) } else { 0 };
     Some((width, height, pixel))
 }
@@ -1373,7 +1418,9 @@ unsafe fn newest_window(runtime: &Runtime) -> Option<(String, usize, (f64, f64))
     );
     let corner =
         send::<extern "C" fn(Id, Id, Point) -> Point>(runtime)(window, sel(runtime, c"convertPointToScreen:"), corner);
-    Some((title, dark, windows_point(runtime, corner)))
+    let (left, top) = windows_point(runtime, corner);
+    let (dx, dy) = client_at(picture);
+    Some((title, dark, (left + f64::from(dx), top + f64::from(dy))))
 }
 
 /// 测试用（ADR 0272）：环境变量 `KEAINIE_BASE_FAKE_INPUT` 给一个文件，头一个窗口摆出来以后照它一行行造事件，放进 AppKit 的事件队列，

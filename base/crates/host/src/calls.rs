@@ -719,6 +719,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             "NtUserRemoveMenu" => Self::remove_menu,
             "NtUserDeleteMenu" => Self::delete_menu,
             "NtUserSetMenu" => Self::set_menu,
+            "NtUserGetMenuBarInfo" => Self::get_menu_bar_info,
+            "NtUserDrawMenuBar" => Self::draw_menu_bar_call,
+            "NtUserGetMenuItemRect" => Self::get_menu_item_rect,
             "NtUserCreateAcceleratorTable" => Self::create_accelerator_table,
             "NtUserCopyAcceleratorTable" => Self::copy_accelerator_table,
             "NtUserDestroyAcceleratorTable" => Self::destroy_accelerator_table,
@@ -3480,7 +3483,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 光标在抓着的那条线程的窗口上，或者按着鼠标键（`held`），给抓着的窗口；不然给光标下面的
     fn under_cursor(&self, held: bool) -> Option<(u32, i32, i32)> {
         let (x, y) = *self.cursor.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let under = self.windows.client_at(x, y);
+        // 整个窗口矩形里的都算（点在菜单栏、标题栏上的取的时候换成 WM_NC* 的，[`Calls::hardware_mouse`]）
+        let under = self
+            .windows
+            .window_at(x, y)
+            .and_then(|hwnd| self.windows.with(u64::from(hwnd), |w| w.client).map(|client| (hwnd, client)));
         let under_thread = under.and_then(|(hwnd, _)| self.windows.with(u64::from(hwnd), |w| w.thread));
         let foreground = self.input.foreground();
         let front_thread = self.windows.with(u64::from(foreground), |w| w.thread);
@@ -3558,8 +3565,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 是按下鼠标键、窗口的顶层窗口不是前台窗口的，问 WM_MOUSEACTIVATE（wParam 顶层窗口，lParam 低 16 位命中、高 16 位消息号），
     /// 除了 MA_NOACTIVATE、MA_NOACTIVATEANDEAT 都换前台（WM_ACTIVATE 带 WA_CLICKACTIVE），激活了再给光标原地补一条 WM_MOUSEMOVE
     /// （真 Windows 松开键以后还有一条）；再 WM_SETCURSOR（wParam 是光标下的窗口）。答「吃掉」的（MA_ACTIVATEANDEAT、
-    /// MA_NOACTIVATEANDEAT）这一下不交给程序，答 false；松开那一下照旧交给程序。滚轮给的是焦点，不做这一套（还没量）
-    fn hardware_mouse(&self, m: &base_nt::queue::Message) -> bool {
+    /// MA_NOACTIVATEANDEAT）这一下不交给程序，答 false；松开那一下照旧交给程序。滚轮给的是焦点，不做这一套（还没量）。
+    /// 答的命中不是 HTCLIENT、这条线程没抓着鼠标的，换成非客户区的消息（[`base_nt::input::non_client`]），改写放在 `at` 的 MSG
+    fn hardware_mouse(&self, m: &base_nt::queue::Message, at: u64) -> bool {
         use base_nt::window::*;
         const WM_LBUTTONDOWN: u32 = 0x0201;
         const WM_RBUTTONDOWN: u32 = 0x0204;
@@ -3572,6 +3580,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let hwnd = m.hwnd;
         let Some(hit) = self.send(hwnd, WM_NCHITTEST, 0, low_high(m.pt.0, m.pt.1)) else { return true };
         let code = low_high(hit as i32, m.message as i32);
+        if self.input.of(Self::thread_id()).capture == 0 {
+            if let Some((message, wparam, lparam)) = base_nt::input::non_client(m.message, hit, m.pt) {
+                let changed = base_nt::queue::Message { message, wparam, lparam, ..*m };
+                self.memory.write(at, &changed.to_bytes());
+            }
+        }
         let mut keep = true;
         if matches!(m.message, WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN | WM_XBUTTONDOWN) {
             let top = self.windows.top_level(u64::from(hwnd)).filter(|&top| top != self.input.foreground());
@@ -3613,10 +3627,17 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             height: base_nt::metrics::system_metric(37, &screen),
         };
         let class = self.windows.with(u64::from(hwnd), |w| (w.class, w.instance));
-        let double_clicks = class
-            .and_then(|(atom, instance)| self.classes.by_atom(atom, instance))
-            .is_some_and(|c| c.fields.style & base_nt::input::CS_DBLCLKS != 0);
         let pt = *self.cursor.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        // 非客户区（标题栏、菜单栏）不管类带不带 CS_DBLCLKS 都有双击（真 Windows 的 `Window/dblclk_caption_twice`：
+        // 不带的窗口标题栏点两下，第二下是 WM_NCLBUTTONDBLCLK）
+        let outside = self
+            .windows
+            .with(u64::from(hwnd), |w| w.client)
+            .is_some_and(|c| pt.0 < c.left || pt.0 >= c.right || pt.1 < c.top || pt.1 >= c.bottom);
+        let double_clicks = outside
+            || class
+                .and_then(|(atom, instance)| self.classes.by_atom(atom, instance))
+                .is_some_and(|c| c.fields.style & base_nt::input::CS_DBLCLKS != 0);
         self.clicks.lock().unwrap_or_else(std::sync::PoisonError::into_inner).press(
             hwnd,
             message,
@@ -3747,7 +3768,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             drop(queues);
             return match taken {
                 // 程序答了吃掉这一下的，接着找下一条（ADR 0276）
-                Some(Ok((message, true))) if !self.hardware_mouse(&message) => continue,
+                Some(Ok((message, true))) if !self.hardware_mouse(&message, a.get(0)) => continue,
                 Some(Ok(_)) => Status(1),
                 Some(Err(())) => {
                     self.set_last_error(ERROR_NOACCESS);
@@ -3779,7 +3800,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             match Self::take_message(&mut queues, &self.memory, filter, true, a.get(0), now) {
                 Some(Ok((message, input))) => {
                     drop(queues);
-                    if input && !self.hardware_mouse(&message) {
+                    if input && !self.hardware_mouse(&message, a.get(0)) {
                         continue;
                     }
                     return Status(u32::from(message.message != base_nt::queue::WM_QUIT));
@@ -3994,9 +4015,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 0
             }
             WM_ERASEBKGND => self.erase_background(hwnd, wparam),
-            // 边框还是 Mac 那一半画；窗口自己的滚动条在这里画（[`Calls::draw_scroll_bars`]）
+            // 边框还是 Mac 那一半画；窗口自己的滚动条、菜单栏在这里画（[`Calls::draw_scroll_bars`]、[`Calls::draw_menu_bar`]）
             WM_NCPAINT => {
                 self.draw_scroll_bars(full);
+                self.draw_menu_bar(full);
                 0
             }
             enable::WM_CTLCOLORMSGBOX..=enable::WM_CTLCOLORSTATIC => self.default_control_color(message, wparam),
@@ -4077,15 +4099,36 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 }
                 0
             }
-            // 点在哪（文档「WM_NCHITTEST」，lParam 是屏幕坐标）：客户区里答 HTCLIENT；边框、标题栏还没算（Mac 那一半自己有边框），答 HTNOWHERE
+            // 点在哪（文档「WM_NCHITTEST」，lParam 是屏幕坐标）：客户区里答 HTCLIENT；显示着的滚动条上答 HTVSCROLL、HTHSCROLL；
+            // 菜单栏上（连最后一项右边空着的，真 Windows 的 `Window/menubar_hit`）答 HTMENU；标题栏上答 HTCAPTION；
+            // 边框、标题栏上的按钮还没分（Mac 那一半自己有边框），答 HTNOWHERE
             WM_NCHITTEST => {
+                /// 文档「WM_NCHITTEST」
+                const HTCAPTION: i64 = 2;
+                const HTMENU: i64 = 5;
                 let (x, y) = (i32::from(lparam as u16 as i16), i32::from((lparam >> 16) as u16 as i16));
-                let client = self.windows.with(hwnd, |w| w.client);
-                match client {
-                    Some(c) if x >= c.left && x < c.right && y >= c.top && y < c.bottom => HTCLIENT,
-                    // 显示着的滚动条上答 HTVSCROLL、HTHSCROLL
-                    _ => self.scroll_hit(hwnd, x, y).unwrap_or(HTNOWHERE),
+                let inside = |r: &base_nt::metrics::Rect| x >= r.left && x < r.right && y >= r.top && y < r.bottom;
+                let Some((client, window, style, ex_style)) =
+                    self.windows.with(hwnd, |w| (w.client, w.window, w.style, w.ex_style))
+                else {
+                    return HTNOWHERE;
+                };
+                if inside(&client) {
+                    return HTCLIENT;
                 }
+                if let Some(hit) = self.scroll_hit(hwnd, x, y) {
+                    return hit;
+                }
+                if self.window_menu(hwnd).is_some() && inside(&menu_bar_rect(style, ex_style, window)) {
+                    return HTMENU;
+                }
+                // 标题栏连上边框那一条都算（上边框本该答 HTTOP，Mac 那一半管拖大小，还没分）
+                let inner = inner_rect(style, ex_style, window);
+                let caption = base_nt::metrics::Rect { top: window.top, bottom: inner.top, ..inner };
+                if style & WS_CAPTION == WS_CAPTION && inside(&caption) {
+                    return HTCAPTION;
+                }
+                HTNOWHERE
             }
             // 文档「WM_MOUSEACTIVATE」：子窗口先交给父窗口，父窗口答了（不是 0）就照它的；不然激活
             // （真 Windows 的 `Window/activate_child`：子窗口、父窗口各收到一次，wParam、lParam 一样）
@@ -4677,15 +4720,17 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if let Some(window) = cocoa.get(&hwnd) {
             return Some(window.clone());
         }
-        let (client, style, text) = self.windows.with(u64::from(hwnd), |w| (w.client, w.style, w.text.clone()))?;
+        let (style, text) = self.windows.with(u64::from(hwnd), |w| (w.style, w.text.clone()))?;
         if style & WS_CHILD != 0 {
             return None;
         }
+        let (area, client) = self.mac_area(hwnd)?;
         let window = crate::cocoa::Window::create(
-            client.left,
-            client.top,
-            client.width(),
-            client.height(),
+            area.left,
+            area.top,
+            area.width(),
+            area.height(),
+            client,
             &text,
             crate::cocoa::style_mask(style),
         )?;
@@ -4700,6 +4745,13 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         self.present_all(hwnd);
         self.check_covering();
         Some(window)
+    }
+
+    /// 顶层窗口在 Mac 上露出来的那块（[`Calls::canvas_area`]，屏幕坐标）、客户区在里面的位置
+    fn mac_area(&self, hwnd: u32) -> Option<(base_nt::metrics::Rect, crate::cocoa::ClientIn)> {
+        let area = self.canvas_area(hwnd)?;
+        let client = self.windows.with(u64::from(hwnd), |w| w.client)?;
+        Some((area, (client.left - area.left, client.top - area.top, client.width(), client.height())))
     }
 
     /// WM_SIZE：SIZE_RESTORED、客户区的宽高（文档「WM_SIZE」）。答窗口还在不在
@@ -4971,7 +5023,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                     mac.set_topmost(on);
                 }
                 if window != old_window || client != old_client || reframed {
-                    mac.place(client.left, client.top, client.width(), client.height());
+                    if let Some((area, client)) = self.mac_area(hwnd) {
+                        mac.place(area.left, area.top, area.width(), area.height(), client);
+                    }
                 }
                 if shown {
                     mac.show(self.input.foreground() == hwnd);

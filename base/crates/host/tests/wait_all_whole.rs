@@ -17,6 +17,8 @@ fn all_never_puts_back_what_it_took() {
     let calls = calls();
     let (list, made) = events(&calls, "AA");
     let stop = Arc::new(AtomicBool::new(false));
+    // 起点在另一条线程起来以前读：它一起来就可能偷，偷的算进 stolen，起点读晚了那几次的「变了」就漏数（以前偶尔错在这里）
+    let before = base_nt::wait::generation();
     // 另一条线程不停地拿第二个、马上还回去：每还一次「变了」一次
     let thief = {
         let (made, stop) = (made.clone(), stop.clone());
@@ -31,7 +33,6 @@ fn all_never_puts_back_what_it_took() {
             stolen
         })
     };
-    let before = base_nt::wait::generation();
     let mut sets = 0u64;
     for _ in 0..20_000 {
         if ask_list(&calls, &list, ALL, Some(NOW)) == Status::SUCCESS {
