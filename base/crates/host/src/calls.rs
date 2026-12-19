@@ -6479,7 +6479,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     fn query_directory(&self, a: &Arguments) -> Status {
         let query = || {
             let (status_block, buffer, length, class) = (a.get(4), a.get(5), a.get(6) as u32, a.get(7) as u32);
-            let fixed = base_nt::listing::fixed_size(class)?;
+            let refused = base_nt::listing::refused_by_the_folder(class);
+            let fixed = if refused { 0 } else { base_nt::listing::fixed_size(class)? };
             if (length as usize) < fixed {
                 return Err(Status::INFO_LENGTH_MISMATCH);
             }
@@ -6505,6 +6506,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             };
             if !file.is_folder() {
                 return Err(Status::NOT_IMPLEMENTED);
+            }
+            if refused {
+                let mut result = [0u8; 16];
+                result[..4].copy_from_slice(&Status::INVALID_INFO_CLASS.0.to_le_bytes());
+                self.memory.write(status_block, &result);
+                return Err(Status::INVALID_INFO_CLASS);
             }
             // 按确切的名字查、盘上肯定没有：不读文件夹（7-Zip 解出每个文件前查一次，几千项的文件夹每次读一遍）
             let missing =

@@ -233,6 +233,26 @@
   - 第一条命令（v5-13 跑过）：
     `S=/private/tmp/claude-501/s/818295191470/scratchpad; cd $S/m5/npp && printf '%s\n' "wait 6000" "dialog" > $S/m5/in.txt && KEAINIE_BASE_SHOW_ON=1 KEAINIE_BASE_FAKE_INPUT=$S/m5/in.txt timeout 20 $S/base-target/x86_64-apple-darwin/release/keainie-base --ntdll-start $S/rt-0013/lib/wine/x86_64-windows/ntdll.dll notepad++.exe 2> $S/m5/err.txt | grep -a MacInput`
     然后看 WM_CREATE 里哪一步抛的（先补上面几个调用，再看 Everything），写验收脚本 `tools/milestones/M5.sh`。
+  - **v5-15：第 6 版公共控件**。出错框的正文是「Unlisted exception」，stderr 里是 `unimplemented function COMCTL32.dll.381`：
+    第 381 号是 `LoadIconWithScaleDown`，只在第 6 版公共控件里有。Notepad++ 的清单要 `Microsoft.Windows.Common-Controls` 6.0，
+    真 Windows 给的是 WinSxS 里那一份；借来的 ntdll.dll（Wine 的）照清单到 `C:\windows\winsxs\manifests` 找，底座的 C 盘里没有，拿到了
+    system32 里的旧版。补了三样：① **winsxs**：运行时 dll 自己带的清单（`RT_MANIFEST` 类、`WINE_MANIFEST…` 名字的资源，13 个 dll 里
+    10 个程序集）照 Wine 建前缀时的名字摆成一个 Mac 文件夹（`~/.keainie/base/winsxs/<运行时指纹>`，dll 用硬链接），只读地挂成
+    `C:\windows\winsxs`（`base_nt::side_by_side`、`side_by_side.rs`，先写测试 3 + 1 个；指纹和注册表的种子共用，起动只查一次）。
+    ② **列文件夹的另外六类**（1、2、3、37、38、60）：Wine 找清单用第 3 类，底座只做了 12、63。出题（第五十四批，`q_listdir.h`）问真 Windows，
+    六类排法和底座照文档排的一字不差；不是列文件夹的类（4、20、29）都答 C0000003，底座原来 29 答 C0000002，改了；29 是文档列着的，真 Windows 还把 IO_STATUS_BLOCK 的
+    Information 写成 0（4、20 不写），像是过了参数检查、由文件夹那边拒的，底座在看过句柄以后照写。32、33、50 没问，仍答「还没做」。
+    ③ **读清单的大小**：Wine 的 ntdll 拿 `NtQueryInformationFile` 第 20 类（文件尾）查，真 Windows 不答（64 位 C0000003、32 位 C0000002，
+    `/end_of_file`）。照第 ② 关的先例底座照真 Windows 答，改 Wine：`base/wine-patches/0004` 改用第 5 类（标准信息，两边都答）。
+    运行时副本 `$S/rt-m5` = `rt-0013` 换上打了 0004 的 ntdll.dll（自己的开发目录 `$S/wine-m5`，`scripts/wine-dev.sh setup ~/.keainie/build/wine-dev`
+    克隆出来、不动原来那份，编出来去掉调试信息；不改时编出来的和 rt-0013 的只差 6 个字节，是时间戳和校验和）。从 v5-15 起整轮检查用 `rt-m5`。
+  - **现在卡在钩子**：Notepad++ 过了公共控件，出错框换成「DockingManager::init : SetWindowsHookEx() function return null」，
+    `NtUserSetWindowsHookEx` 没做；同一段还撞上 `GetSystemMetricsForDpi`（`NtUserCallTwoParam` 子号 3）、`NtGdiGetDIBitsInternal` 的一种格式。
+    下一步：出题问真 Windows 线程钩子（WH_MOUSE、WH_KEYBOARD、WH_GETMESSAGE、WH_CBT 装上以后什么时候叫、按什么次序、`CallNextHookEx`、卸了以后），
+    再做 `NtUserSetWindowsHookEx`、`NtUserUnhookWindowsHookEx`、`NtUserCallNextHookEx` 和取消息时叫钩子。
+  - 第一条命令（v5-15 跑过）：
+    `S=/private/tmp/claude-501/s/818295191470/scratchpad; cd $S/m5/npp && (KEAINIE_BASE_VERBOSE=1 KEAINIE_BASE_SHOW_ON=1 timeout 25 $S/base-target/x86_64-apple-darwin/release/keainie-base --ntdll-start $S/rt-m5/lib/wine/x86_64-windows/ntdll.dll notepad++.exe > /dev/null 2> $S/m5/err.txt &); sleep 14; pid=$(pgrep -n -f "keainie-base --ntdll-start"); r=$($S/window-of $pid); screencapture -x -o -l ${r%% *} $S/m5/now.png; kill $pid`
+    （出错框的正文只在画面上，看 `$S/m5/now.png`；`$S/window-of` 是 `tools/milestones/window-of.c` 编的）。
 - 和真 Windows 写法不一样、明知的一处（v5-2）：文件句柄的对象名（`NtQueryObject` 第 1 类）底座答 `\??\Z:\…`，真 Windows 答
   `\Device\HarddiskVolumeN\…`。借来的 kernelbase（Wine）的 `GetFinalPathNameByHandleW` 只认前一种，程序最常用的是它，它答的 `\\?\Z:\…`
   和真 Windows 一样（控制台题 `final_path_*`）；直接问 `NtQueryObject` 的程序会看到不一样的写法，等有软件撞上再说。
@@ -328,6 +348,7 @@ Codex 交过的成品在桌面的沟通桥里（不进仓库），只当线索�
 | 轮 | 日期 | 里程碑 | 类型 | 做了什么 | 结果、离验收还差什么 |
 |---|---|---|---|---|---|
 | v5-14 | 2026-12-19 | — | 主线 | 查 v5-13 的并排为什么差 5 倍：默认运行时装的 DXMT k1 不认 `SetRotation`，SDL2 的 D3D11 渲染器建不成，DOOM 退回 wined3d（OpenGL）。默认运行时指到 k3 再量：每帧 16～20 百万条、220～280 帧/秒，和底座（18.2 百万条、273 帧）打平。让 CI 的 Mac 整份编 k3（只编不发，不用本机装 Metal 工具链），核对摘要、转向 195 / 195、默认运行时 DOOM 走 D3D11。更正记分牌和 M4 门槛；frame-cost.sh 改删 xctrace 新留的临时文件（它不认 TMPDIR） | 默认运行时的 SDL2 D3D11 程序等 k3 发布（要用户点头）；底座游戏方面还没有比默认运行时快的证据。下一轮 M5（Notepad++） |
+| v5-15 | 2026-12-19 | M5 | 底座 | Notepad++ 的「Exception On WM_CREATE」查清是拿到了旧版公共控件（第 381 号 `LoadIconWithScaleDown` 没有）。底座摆出 `C:\windows\winsxs`（运行时 dll 自带的清单，10 个程序集），补齐列文件夹的六类；出题第五十四批问真 Windows 8 道，两台一样：六类排法和底座照文档排的一样，不是列文件夹的类答 C0000003（第 29 类还把 Information 写成 0），查文件尾答 C0000003。底座照答，Wine 读清单的大小改用第 5 类（`base/wine-patches/0004`，运行时副本 `rt-m5`）。故意弄坏两处（29 不写 Information、查文件尾答成功）题都抓到。 | Notepad++ 过了公共控件，卡在 `SetWindowsHookEx`（钩子没做）；还差钩子、保存中文文件、Everything。整卷 2367 / 2424 到 2375 / 2432（新题 8 道全对、新错 0），其余各项不变；每帧指令 18.27 到 18.24 百万条。 |
 | v5-13 | 2026-12-19 | M4 | 定型 | 摸清 DOOM Retro 缺什么：声音、键盘、存读档本来就好，缺全屏和鼠标。出题问真 Windows 11 道（两台一样）：改了样式只改大小时边框照新样式重算（`restyle_resize`），改成改大小也换 Mac 窗口的样式；原始输入 WM_INPUT（`w_rawin.h` 10 道），做 `base_nt::raw_input` 的 `Mouse`、`read`、`Records`（先写测试）、`calls/raw.rs`（SendInput 和 Mac 鼠标先放 WM_INPUT、`NtUserGetRawInputData`），弄坏三处都抓到。写验收脚本 `M4.sh`（截 Metal 画面、合成输入加 `mark`、`until` 对时、按进程问声音、看弹药数）；写 `default-cost.sh` 和默认运行时并排量；门槛「每帧 CPU 降 15%」挪成探路（已经省 5 倍以上）；清掉 xctrace 留的 171 GB 临时文件、frame-cost.sh 录完删 | **M4 验收过了**（六项，连跑三遍）；底座每帧比默认运行时省 5～7 倍、帧率高 2.7 倍；玩 1 分钟不崩，目标清单 DOOM 底座 3 档、默认运行时 2 档；窗口题新对 10、整卷新对 2（盘腾出来以后 eof_section 回来了）、新错 0；每帧指令 18.29 → 18.27 百万条。下一轮主线，然后 M5 |
 | v5-12 | 2026-12-19 | M3 | 定型 | 出题 `w_accel.h` 问真 Windows 快捷键 22 道（两台一样），做 `NtUserTranslateAccelerator`，弄坏三处都抓到；按键改成归取消息时的焦点（`accel_typeahead`，`Queue::retarget_keys`）；验收脚本修了三处（Ctrl 先发 flagsChanged、照人的快慢打字、exe 复制到临时文件夹）、第三步门槛改严（只比页面那块、不许冒出别的窗口） | **M3 验收过了**（三遍都退出 0），SumatraPDF 底座 2 → 3 档；窗口题 1111 / 1252 → 1129 / 1270 新对 18，新错 0；整卷 2367 / 2424（整轮那次两道 `eof_section_*` 盘剩 6 GB 时错，腾到 11 GB 单跑整卷照旧对，偶发表有），别的不变；每帧指令 18.31 → 18.29 百万条。下一轮开 M4 |
 | v5-11 | 2026-12-19 | M3 | 定型 | 定 M3 是 SumatraPDF（目标清单里离能用最近），写验收脚本 `tools/milestones/M3.sh`。一开就崩查清：`CreateDIBSection` 给了文件映射底座没做；出题 `w_dibsec.h` 问真 Windows 8 道（两台一样），照着做：GDI 自己映射一个视图（偏移往下取整到 64 KB），DIBSECTION 记句柄和偏移，删的时候还回去；先写测试，弄坏三处都抓到 | **SumatraPDF 打开中文 PDF 画对了**（底座 1 → 2 档）；M3 验收 ① 过、②③（翻页、搜字）卡在键盘：快捷键 `TranslateAccelerator` 没做。窗口题 1103 / 1244 → 1111 / 1252 新对 8，新错 0，别的不变；每帧指令 18.30 → 18.31 百万条（60 帧的几遍；整轮那次两遍落在 47 帧，改动以前的代码交替量也一样，是环境）。下一轮出快捷键的题 |
@@ -385,7 +406,8 @@ Keainie 持续开发 v4：朝着目标一个里程碑一个里程碑做，每个
   - 标准答案机是管理员，底座的令牌算普通用户、没提权（ADR 0195）：答案取决于权限的题，普通用户的答案记在 `windows-11-desktop.tsv`，两种都算对。
   - 「只换底座」只带 `base/wine-patches/0001`：打开 dll 多要 `FILE_EXECUTE`（ADR 0164）、新线程先由上往下碰栈页（ADR 0166）。
     这两处是 Wine 的 ntdll 在底座上跑起来必需的，在 Wine 本身上什么都不改，所以算底座的账。
-  - 「再加改答案的 Wine 补丁」：`0002` 起，改的是 Wine 在程序这一侧的行为（`0002`：程序自己抛的异常带标志 0x80、叫「继续」处理函数，ADR 0193）。
+  - 「再加改答案的 Wine 补丁」：`0002` 起，改的是 Wine 在程序这一侧的行为（`0002`：程序自己抛的异常带标志 0x80、叫「继续」处理函数，ADR 0193；
+    `0004`：读清单的大小用真 Windows 答的第 5 类，v5-15）。
     这些以后也进默认运行时；它比「只换底座」多出来的，就是补丁的账。
   - 两栏都照官方比法：`LC_ALL=C awk -f tools/nt-answers/compare.awk 整卷.tsv tools/nt-answers/windows/*.tsv`。
 

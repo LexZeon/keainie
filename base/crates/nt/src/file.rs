@@ -981,6 +981,10 @@ pub fn query<H: Host>(
     memory: &impl Memory,
     call: FileInformation,
 ) -> Result<Vec<u8>, Status> {
+    // 文件尾只能设：查它答 C0000003，什么都不写（第五十四批 /end_of_file，64 位两台一样）
+    if call.class == FILE_END_OF_FILE_INFORMATION {
+        return Err(Status::INVALID_INFO_CLASS);
+    }
     let file = information_file(handles, memory, call, size_of_class, |at, len| memory.can_write(at, len as usize))?;
     let access = handles.get(call.file)?.access;
     if needs_read_attributes(call.class) && access & FILE_READ_ATTRIBUTES == 0 {

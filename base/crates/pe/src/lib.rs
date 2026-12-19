@@ -542,6 +542,16 @@ impl<'a> Image<'a> {
         resource_data(section, kind)?.into_iter().map(|(rva, size)| self.file_bytes(rva, size)).collect()
     }
 
+    /// 按编号的类型 `kind`（文档「Resource Types」：清单是 24）里、名字以 `prefix` 开头的资源，每种语言一份；按编号的名字不算
+    pub fn named_resources(&self, kind: u16, prefix: &str) -> Result<Vec<&'a [u8]>> {
+        let dir = self.dirs[DIR_RESOURCE];
+        if dir.rva == 0 || dir.size == 0 {
+            return Ok(Vec::new());
+        }
+        let section = self.file_bytes(dir.rva, dir.size)?;
+        resource_data_named(section, kind, prefix)?.into_iter().map(|(rva, size)| self.file_bytes(rva, size)).collect()
+    }
+
     /// 映像里 `rva` 起的 `size` 个字节在文件里的样子（照 [`Image::pieces`] 的摆法换算）；不在文件里的答 Truncated
     fn file_bytes(&self, rva: u32, size: u32) -> Result<&'a [u8]> {
         let (rva, size) = (u64::from(rva), u64::from(size));
@@ -689,6 +699,43 @@ fn resource_data(section: &[u8], kind: &str) -> Result<Vec<(u32, u32)>> {
     Ok(found)
 }
 
+/// 按编号的类型 `kind` 下面、名字以 `prefix` 开头的每一项的每种语言：（rva，长度）
+fn resource_data_named(section: &[u8], kind: u16, prefix: &str) -> Result<Vec<(u32, u32)>> {
+    let mut found = Vec::new();
+    for (name, id, next) in directory_with_ids(section, 0)? {
+        if name.is_some() || id != u32::from(kind) {
+            continue;
+        }
+        for (name, _, language_dir) in directory_with_ids(section, sub_directory(next)?)? {
+            if name.as_deref().is_none_or(|n| !n.starts_with(prefix)) {
+                continue;
+            }
+            for (_, _, leaf) in directory_with_ids(section, sub_directory(language_dir)?)? {
+                if leaf & 0x8000_0000 != 0 {
+                    return Err(Error::Invalid(BAD_RESOURCES));
+                }
+                let at = leaf as usize;
+                found.push((u32_at(section, at, BAD_RESOURCES)?, u32_at(section, at + 4, BAD_RESOURCES)?));
+            }
+        }
+    }
+    Ok(found)
+}
+
+/// [`directory`] 再带上按编号那些的编号（按名字的是 0）
+fn directory_with_ids(section: &[u8], at: usize) -> Result<Vec<(Option<String>, u32, u32)>> {
+    let named = u16_at(section, at + 12, BAD_RESOURCES)? as usize;
+    let ids = u16_at(section, at + 14, BAD_RESOURCES)? as usize;
+    let names = directory(section, at)?;
+    (0..named + ids)
+        .zip(names)
+        .map(|(i, (name, next))| {
+            let id = u32_at(section, at + 16 + i * 8, BAD_RESOURCES)?;
+            Ok((name, if id & 0x8000_0000 != 0 { 0 } else { id }, next))
+        })
+        .collect()
+}
+
 fn sub_directory(next: u32) -> Result<usize> {
     if next & 0x8000_0000 == 0 {
         return Err(Error::Invalid(BAD_RESOURCES));
@@ -749,6 +796,32 @@ mod tests {
         s[0xc0..0xc2].copy_from_slice(&13u16.to_le_bytes());
         s[0xc2..0xc2 + name.len()].copy_from_slice(&name);
         s
+    }
+
+    /// 再让按编号的 16 那一类下面有一个按名字的（"WINE_MANIFEST_2"，两种语言）和一个按编号的 1
+    fn section_with_named_ids() -> Vec<u8> {
+        let mut s = section();
+        s[24 + 4..24 + 8].copy_from_slice(&0x8000_0070u32.to_le_bytes());
+        s[0x70 + 12..0x70 + 14].copy_from_slice(&1u16.to_le_bytes());
+        s[0x70 + 14..0x70 + 16].copy_from_slice(&1u16.to_le_bytes());
+        s[0x80..0x84].copy_from_slice(&0x8000_00e0u32.to_le_bytes());
+        s[0x84..0x88].copy_from_slice(&0x8000_0048u32.to_le_bytes());
+        s[0x88..0x8c].copy_from_slice(&1u32.to_le_bytes());
+        s[0x8c..0x90].copy_from_slice(&0x8000_0048u32.to_le_bytes());
+        let name: Vec<u8> = "WINE_MANIFEST_2".encode_utf16().flat_map(u16::to_le_bytes).collect();
+        s[0xe0..0xe2].copy_from_slice(&15u16.to_le_bytes());
+        s[0xe2..0xe2 + name.len()].copy_from_slice(&name);
+        s
+    }
+
+    /// 按编号的类型（清单是 24）里名字以给的开头的那些（Wine 的清单资源叫 `WINE_MANIFEST…`）；按编号的名字不算
+    #[test]
+    fn finds_named_resources_of_a_numbered_kind() {
+        let s = section_with_named_ids();
+        assert_eq!(resource_data_named(&s, 16, "WINE_MANIFEST").unwrap(), [(0x2000, 5), (0x2010, 7)]);
+        assert!(resource_data_named(&s, 16, "OTHER").unwrap().is_empty());
+        assert!(resource_data_named(&s, 24, "WINE_MANIFEST").unwrap().is_empty());
+        assert_eq!(resource_data(&s, "WINE_REGISTRY").unwrap().len(), 2);
     }
 
     #[test]

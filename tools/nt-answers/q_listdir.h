@@ -248,6 +248,44 @@ static void q_listdir(void)
     STANDARD("NtQueryInformationFile/standard_pipe", h);
     pNtClose(h); pNtClose(pipe_reader());
 #undef STANDARD
+
+    /* 第五十四批（M5，Notepad++ 要第 6 版公共控件，Wine 的 ntdll 找 winsxs 用第 3 类）：文档里另外几类一条怎么排。
+     * 「FILE_DIRECTORY_INFORMATION」（1）名字从 64 起，「FILE_FULL_DIR_INFORMATION」（2）68，「FILE_BOTH_DIR_INFORMATION」（3）94，
+     * 「FILE_ID_BOTH_DIR_INFORMATION」（37）104，「FILE_ID_FULL_DIR_INFORMATION」（38）80，「FILE_ID_EXTD_DIR_INFORMATION」（60）88；
+     * 名字长度都在 60、文件尾在 40、属性在 56。A1.txt 本来就是 8.3 的名字，问短名长度（第 3、37 类在 68）是不是 0；
+     * 编号只问写没写（第 37 类在 96、第 38 类在 72，8 字节）。 */
+    {
+        static const ULONG classes[6][3] = { { 1, 64, 0 }, { 2, 68, 0 }, { 3, 94, 0 }, { 37, 104, 96 }, { 38, 80, 72 }, { 60, 88, 72 } };
+        static const char *const ids[6] = { "NtQueryDirectoryFile/class_1", "NtQueryDirectoryFile/class_2", "NtQueryDirectoryFile/class_3",
+                                            "NtQueryDirectoryFile/class_37", "NtQueryDirectoryFile/class_38", "NtQueryDirectoryFile/class_60" };
+        int i;
+        for (i = 0; i < 6; i++) {
+            ULONG fixed = classes[i][1], idat = classes[i][2];
+            h = ld_folder();
+            s = ld_query(h, LD_SIZE, classes[i][0], TRUE, "A1.txt", FALSE);
+            ld_name(one, fixed, ld_u32(60), ld_touched());
+            SAY(ids[i], "%08lX info=%llx touched=%llx name=%s len=%llx eof=%llx attr=%llx next=%llx short=%x id=%s", CODE(s), ld_info(),
+                (unsigned long long)ld_touched(), one, (unsigned long long)ld_u32(60), ld_u64(40),
+                (unsigned long long)ld_u32(56), (unsigned long long)ld_u32(0),
+                classes[i][0] == 3 || classes[i][0] == 37 ? ld_buf[68] : 0xee,
+                !idat ? "-" : ld_u64(idat) ? "set" : "zero");
+            pNtClose(h);
+        }
+        /* 不是列文件夹的类：第 4 类（文件的基本信息）、第 20 类（文件尾） */
+        h = ld_folder();
+        s = ld_query(h, LD_SIZE, 4, TRUE, NULL, FALSE);
+        s2 = ld_query(h, LD_SIZE, 20, TRUE, NULL, FALSE);
+        s3 = ld_query(h, LD_SIZE, 29, TRUE, NULL, FALSE);
+        SAY("NtQueryDirectoryFile/not_listing", "c4=%08lX c20=%08lX c29=%08lX info=%llx", CODE(s), CODE(s2), CODE(s3), ld_info());
+        pNtClose(h);
+        /* 查文件的第 20 类（文件尾）：文档「FILE_END_OF_FILE_INFORMATION」只说设，Wine 的 ntdll 读清单时拿它查大小 */
+        set_file("abcdefgh");
+        h = open_file(GENERIC_READ, 1);
+        ld_fresh();
+        s = pNtQueryInformationFile(h, &ld_io, ld_buf, 8, 20);
+        SAY("NtQueryInformationFile/end_of_file", "%08lX info=%llx touched=%llx eof=%llx", CODE(s), ld_info(), (unsigned long long)ld_touched(), ld_u64(0));
+        pNtClose(h);
+    }
     ld_remove();
 
     /* 第四十二批：管道两头配额不一样（交换、改总量），分配量跟着谁变 */

@@ -1171,9 +1171,9 @@ fn ask_with(call: &str, run: impl Fn(&CStr) -> c_int) {
         };
         return answers::check_calls(calls, &got, |question| {
             let elsewhere = if call == LISTING {
-                question.starts_with("NtQueryInformationFile/") && !question.starts_with(ASKED_WITH_LISTING)
+                question.starts_with("NtQueryInformationFile/") && !asked_with_listing(question)
             } else {
-                question.starts_with(ASKED_WITH_LISTING)
+                asked_with_listing(question)
             };
             not_here.contains(&question)
                 || asked_with_links(question)
@@ -1212,7 +1212,11 @@ const ASKED_WITH_LINKS: [&str; 4] = [
 ];
 /// 列文件夹（q_listdir.h，第四十一批）；文件的标准信息（第 5 类）也在这组里问
 const LISTING: &str = "NtQueryDirectoryFile";
-const ASKED_WITH_LISTING: &str = "NtQueryInformationFile/standard_";
+/// 第五十四批起还有查文件的第 20 类（/end_of_file）
+const ASKED_WITH_LISTING: [&str; 2] = ["NtQueryInformationFile/standard_", "NtQueryInformationFile/end_of_file"];
+fn asked_with_listing(question: &str) -> bool {
+    ASKED_WITH_LISTING.iter().any(|start| question.starts_with(start))
+}
 /// 还没做的
 const NOT_YET: &[&str] = &[];
 fn asked_with_links(question: &str) -> bool {

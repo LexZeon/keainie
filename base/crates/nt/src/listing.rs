@@ -15,13 +15,17 @@
 
 use crate::Status;
 
-/// 文档「FILE_INFORMATION_CLASS」：12 是 FileNamesInformation，63 是 FileIdExtdBothDirectoryInformation
+/// 文档「FILE_INFORMATION_CLASS」里列文件夹的几类
+pub const FILE_DIRECTORY_INFORMATION: u32 = 1;
+pub const FILE_FULL_DIRECTORY_INFORMATION: u32 = 2;
+pub const FILE_BOTH_DIRECTORY_INFORMATION: u32 = 3;
 pub const FILE_NAMES_INFORMATION: u32 = 12;
+pub const FILE_ID_BOTH_DIRECTORY_INFORMATION: u32 = 37;
+pub const FILE_ID_FULL_DIRECTORY_INFORMATION: u32 = 38;
+pub const FILE_ID_EXTD_DIRECTORY_INFORMATION: u32 = 60;
 pub const FILE_ID_EXTD_BOTH_DIRECTORY_INFORMATION: u32 = 63;
-const FILE_MAXIMUM_INFORMATION: u32 = 84;
-/// 两类一条的固定部分有多长（名字从这里开始）
+/// 名字类一条的固定部分有多长（名字从这里开始）
 const NAMES_FIXED: usize = 12;
-const ID_EXTD_BOTH_FIXED: usize = 114;
 
 /// 文件夹里的一条：名字（UTF-16）、四个时间（FILETIME）、文件尾、分配量、属性、编号
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -65,13 +69,54 @@ pub struct Listed {
     pub information: u64,
 }
 
-/// 这一类做了没有、一条的固定部分多长。别的类没做；不是能查的类答 C0000003（没问过，照 NtQueryInformationFile）。
+const NOT_ASKED: [u32; 3] = [32, 33, 50];
+/// 对象编号（29）：文档列着，普通文件夹上真 Windows 答 C0000003，但和 4、20 不一样，IO_STATUS_BLOCK 的 Information
+/// 写成 0（/not_listing 的 info=0；Status 那一半没问）。像是过了参数检查、由文件夹那边拒的，所以在句柄之后答。
+pub fn refused_by_the_folder(class: u32) -> bool {
+    class == FILE_OBJECT_ID_INFORMATION
+}
+const FILE_OBJECT_ID_INFORMATION: u32 = 29;
+
+/// 这一类做了没有、一条的固定部分多长。
 pub fn fixed_size(class: u32) -> Result<usize, Status> {
-    match class {
-        FILE_NAMES_INFORMATION => Ok(NAMES_FIXED),
-        FILE_ID_EXTD_BOTH_DIRECTORY_INFORMATION => Ok(ID_EXTD_BOTH_FIXED),
-        0 | FILE_MAXIMUM_INFORMATION.. => Err(Status::INVALID_INFO_CLASS),
-        _ => Err(Status::NOT_IMPLEMENTED),
+    if class == FILE_NAMES_INFORMATION {
+        return Ok(NAMES_FIXED);
+    }
+    if let Some(shape) = Shape::of(class) {
+        return Ok(shape.fixed);
+    }
+    // 文档还列了配额、重解析点、事务（32、33、50），没问过、没做
+    if NOT_ASKED.contains(&class) {
+        return Err(Status::NOT_IMPLEMENTED);
+    }
+    // 别的都答 C0000003：文件的基本信息（4）、文件尾（20），连文档列着的对象编号（29，普通文件夹上）也是
+    // （第五十四批 /not_listing，64 位两台一样；32 位经 WOW64 的 4、20 答 C0000002，底座只跑 64 位）
+    Err(Status::INVALID_INFO_CLASS)
+}
+
+/// 带时间、大小、属性的几类一条怎么排。各类的文档（FILE_DIRECTORY_INFORMATION、FILE_FULL_DIR_INFORMATION、
+/// FILE_BOTH_DIR_INFORMATION、FILE_ID_BOTH_DIR_INFORMATION、FILE_ID_FULL_DIR_INFORMATION、FILE_ID_EXTD_DIR_INFORMATION、
+/// FILE_ID_EXTD_BOTH_DIR_INFORMATION）前面都一样：下一条、索引、4 个时间、文件尾、分配量、属性、名字长度（到 64）；
+/// 后面各有各的：EA 长度、短名（长度 1 字节、补 1 字节、12 个 WCHAR）、编号（64 位的照 8 字节对齐，128 位的）、重解析标记
+struct Shape {
+    fixed: usize,
+    /// 编号在哪、几字节
+    id: Option<(usize, usize)>,
+}
+
+impl Shape {
+    fn of(class: u32) -> Option<Shape> {
+        let (fixed, id) = match class {
+            FILE_DIRECTORY_INFORMATION => (64, None),
+            FILE_FULL_DIRECTORY_INFORMATION => (68, None),
+            FILE_BOTH_DIRECTORY_INFORMATION => (94, None),
+            FILE_ID_BOTH_DIRECTORY_INFORMATION => (104, Some((96, 8))),
+            FILE_ID_FULL_DIRECTORY_INFORMATION => (80, Some((72, 8))),
+            FILE_ID_EXTD_DIRECTORY_INFORMATION => (88, Some((72, 16))),
+            FILE_ID_EXTD_BOTH_DIRECTORY_INFORMATION => (114, Some((72, 16))),
+            _ => return None,
+        };
+        Some(Shape { fixed, id })
     }
 }
 
@@ -157,17 +202,19 @@ fn layout(class: u32, entry: &Entry) -> Vec<u8> {
     let mut out = match class {
         // 文档「FILE_NAMES_INFORMATION」：下一条、索引、名字长度、名字
         FILE_NAMES_INFORMATION => vec![0u8; NAMES_FIXED],
-        // 文档「FILE_ID_EXTD_BOTH_DIR_INFORMATION」：下一条、索引、4 个时间、文件尾、分配量、属性、名字长度、EA 长度、
-        // 重解析标记、128 位编号、短名长度（1 字节）、补 1 字节、短名 12 个 WCHAR、名字。索引是 0（/c63_wide 的 index=0），没有短名
+        // 别的见 [`Shape`]。索引是 0（/c63_wide 的 index=0），没有短名、EA、重解析标记
         _ => {
-            let mut fixed = vec![0u8; ID_EXTD_BOTH_FIXED];
+            let shape = Shape::of(class).expect("fixed_size 先查过");
+            let mut fixed = vec![0u8; shape.fixed];
             for (i, time) in entry.times.iter().enumerate() {
                 fixed[8 + i * 8..16 + i * 8].copy_from_slice(&time.to_le_bytes());
             }
             fixed[40..48].copy_from_slice(&entry.end_of_file.to_le_bytes());
             fixed[48..56].copy_from_slice(&entry.allocation.to_le_bytes());
             fixed[56..60].copy_from_slice(&entry.attributes.to_le_bytes());
-            fixed[72..88].copy_from_slice(&entry.id.to_le_bytes());
+            if let Some((at, size)) = shape.id {
+                fixed[at..at + size].copy_from_slice(&entry.id.to_le_bytes()[..size]);
+            }
             fixed
         }
     };
@@ -330,6 +377,50 @@ mod tests {
     }
 
     /// /c63_chain：B1 在 128 之前，B2 从 128 开始，Information 0xfe；/c63_next_short 接着要时差一点也不往下走
+    /// 文档里列文件夹的各类（FILE_DIRECTORY_INFORMATION、FILE_FULL_DIR_INFORMATION、FILE_BOTH_DIR_INFORMATION、
+    /// FILE_ID_BOTH_DIR_INFORMATION、FILE_ID_FULL_DIR_INFORMATION、FILE_ID_EXTD_DIR_INFORMATION）：时间、文件尾、分配量、属性、
+    /// 名字长度的位置各类都一样（8～64），名字从各自的固定部分后面开始；编号 64 位的放低 64 位
+    #[test]
+    fn every_documented_class_puts_the_name_after_its_fixed_part() {
+        // (类, 固定部分多长, 编号在哪、几字节)
+        for (class, fixed, id) in [
+            (1, 64, None),
+            (2, 68, None),
+            (3, 94, None),
+            (37, 104, Some((96, 8))),
+            (38, 80, Some((72, 8))),
+            (60, 88, Some((72, 16))),
+            (63, 114, Some((72, 16))),
+        ] {
+            assert_eq!(fixed_size(class), Ok(fixed), "第 {class} 类");
+            let mut cursor = Cursor::default();
+            let mut entry = file("A1.txt", 8);
+            entry.id = 0x1111_2222_3333_4444_5555_6666_7777_8888;
+            let got = cursor.ask(&ask(class, 4096, true, None, false), |_| Ok(vec![entry.clone()])).unwrap();
+            assert_eq!(got.status, Status::SUCCESS);
+            let b = &got.bytes;
+            assert_eq!(b.len(), fixed + 12, "第 {class} 类");
+            assert_eq!(name_at(b, 0, 60, fixed), "A1.txt", "第 {class} 类");
+            assert_eq!(i64::from_le_bytes(b[8..16].try_into().unwrap()), 1);
+            assert_eq!(i64::from_le_bytes(b[32..40].try_into().unwrap()), 4);
+            assert_eq!(u64::from_le_bytes(b[40..48].try_into().unwrap()), 8);
+            assert_eq!(u64::from_le_bytes(b[48..56].try_into().unwrap()), 0x1000);
+            assert_eq!(u32::from_le_bytes(b[56..60].try_into().unwrap()), 0x20);
+            match id {
+                Some((at, 8)) => {
+                    assert_eq!(u64::from_le_bytes(b[at..at + 8].try_into().unwrap()), 0x5555_6666_7777_8888)
+                }
+                Some((at, _)) => assert_eq!(u128::from_le_bytes(b[at..at + 16].try_into().unwrap()), entry.id),
+                None => {}
+            }
+        }
+        for other in [0, 4, 20, 29, 84, 1000] {
+            assert_eq!(fixed_size(other), Err(Status::INVALID_INFO_CLASS), "第 {other} 类");
+        }
+        assert!(refused_by_the_folder(29) && !refused_by_the_folder(4) && !refused_by_the_folder(20));
+        assert_eq!(fixed_size(32), Err(Status::NOT_IMPLEMENTED));
+    }
+
     #[test]
     fn several_entries_are_aligned_and_sorted() {
         let mut cursor = Cursor::default();

@@ -25,13 +25,13 @@ pub struct Count {
 }
 
 /// 只读地映射一个文件，用完解除
-struct Mapped {
+pub(crate) struct Mapped {
     at: *mut libc::c_void,
     len: usize,
 }
 
 impl Mapped {
-    fn new(file: &std::fs::File) -> Option<Mapped> {
+    pub(crate) fn new(file: &std::fs::File) -> Option<Mapped> {
         use std::os::fd::AsRawFd;
         let len = usize::try_from(file.metadata().ok()?.len()).ok()?;
         if len == 0 {
@@ -43,7 +43,7 @@ impl Mapped {
         (at != libc::MAP_FAILED).then_some(Mapped { at, len })
     }
 
-    fn bytes(&self) -> &[u8] {
+    pub(crate) fn bytes(&self) -> &[u8] {
         // 安全：映射在 self 活着时一直在，只读
         unsafe { std::slice::from_raw_parts(self.at.cast::<u8>(), self.len) }
     }
@@ -100,10 +100,11 @@ pub fn build(system: &Path, user: &str, verbose: bool) -> (Vec<u8>, Count) {
 /// 种子文件开头：认得的格式，后面跟「是哪个运行时、哪个用户的」那段字的长度和字
 const MAGIC: &[u8; 8] = b"KNSEED02";
 
-/// 这一份种子是谁的：运行时 dll 文件夹的完整路径、里面每个文件的指纹、用户。
+/// 一份种子是谁的：运行时 dll 文件夹的完整路径、里面每个文件的指纹（这个函数答的这两行），再加一行用户（[`seed_known`]）。
 /// 指纹是每个文件的名字、大小、修改时间（按名字排好）算出的 FNV-1a 64 位数：原地覆盖一个 dll（文件夹的修改时间不变）、
-/// 加、删文件都对不上，种子重跑（顾问 2026-12-15：运行时换版本、补丁加了 dll 以后旧种子里的类和路径就不对了）
-fn identity(system: &Path, user: &str) -> Option<String> {
+/// 加、删文件都对不上，种子重跑（顾问 2026-12-15：运行时换版本、补丁加了 dll 以后旧种子里的类和路径就不对了）。winsxs（[`crate::side_by_side`]）也按它认缓存，
+/// 起动时只查一次（Rosetta 下七百多个文件约 2 毫秒），交给两边（[`seed_known`]）
+pub(crate) fn fingerprint(system: &Path) -> Option<String> {
     let folder = std::fs::canonicalize(system).ok()?;
     let files = files_of(&folder)?;
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
@@ -118,7 +119,7 @@ fn identity(system: &Path, user: &str) -> Option<String> {
         eat(&size.to_le_bytes());
         eat(&modified.to_le_bytes());
     }
-    Some(format!("{}\n{} 个文件 {hash:016x}\n{user}", folder.display(), files.len()))
+    Some(format!("{}\n{} 个文件 {hash:016x}", folder.display(), files.len()))
 }
 
 /// 一个文件的（名字、大小、修改时间，从 1970 年起的纳秒）
@@ -227,7 +228,18 @@ fn bulk(_folder: &Path) -> Option<Vec<FileStamp>> {
 /// 拿种子：`cache` 存的是这个运行时、这个用户的就直接用；不是（或者没有、坏了）就跑一遍（[`build`]）再存。
 /// 第二个是跑了的话跑出来的数。存不下只是下次再跑，照样答种子
 pub fn seed(system: &Path, user: &str, cache: &Path, verbose: bool) -> (Arc<[u8]>, Option<Count>) {
-    let identity = identity(system, user);
+    seed_known(system, fingerprint(system).as_deref(), user, cache, verbose)
+}
+
+/// 和 [`seed`] 一样，指纹（[`fingerprint`]）已经查过了
+pub fn seed_known(
+    system: &Path,
+    print: Option<&str>,
+    user: &str,
+    cache: &Path,
+    verbose: bool,
+) -> (Arc<[u8]>, Option<Count>) {
+    let identity = print.map(|print| format!("{print}\n{user}"));
     if let (Some(identity), Ok(file)) = (&identity, std::fs::read(cache)) {
         let key = identity.as_bytes();
         let header = MAGIC.len() + 4 + key.len();

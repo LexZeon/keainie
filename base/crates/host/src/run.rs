@@ -274,7 +274,8 @@ fn system_folder(ntdll: &Path) -> Result<std::path::PathBuf, Error> {
 /// - C: 对底座自己的文件夹（[`base_folder`] 里的 `drive_c`，里面先建好 `windows`），
 ///   `C:\windows\system32` 只读地挂 ntdll.dll 所在的文件夹：Wine 的 ntdll 照「程序所在文件夹、当前文件夹、
 ///   `C:\windows\system32`、`C:\windows\system`、`C:\windows`」找 kernel32.dll 这些（文档「Dynamic-link library search order」）。
-fn set_drives(drives: &files::Drives, system: &Path) -> Result<(), Error> {
+/// - `C:\windows\winsxs` 只读地挂运行时 dll 带的程序集清单摆成的文件夹（[`crate::side_by_side`]，`print` 是运行时的指纹）。
+fn set_drives(drives: &files::Drives, system: &Path, print: Option<&str>) -> Result<(), Error> {
     let c = base_folder()?.join("drive_c");
     std::fs::create_dir_all(c.join("windows")).map_err(|e| Error::File(c.clone(), e))?;
     // 起始环境里提到的文件夹（TEMP、用户文件夹这些，ADR 0215）先建好
@@ -285,6 +286,10 @@ fn set_drives(drives: &files::Drives, system: &Path) -> Result<(), Error> {
     drives.set(b'Z', "/".into());
     drives.set(b'C', c);
     drives.mount_read_only(b'C', r"windows\system32", system.to_path_buf());
+    let base = base_folder()?;
+    if let Some(winsxs) = print.and_then(|print| crate::side_by_side::folder(system, print, &base, crate::verbose())) {
+        drives.mount_read_only(b'C', r"windows\winsxs", winsxs);
+    }
     Ok(())
 }
 
@@ -317,11 +322,13 @@ pub fn run_in_ntdll(
     let inherited = place_inherited(&calls, inherited)?;
     calls.watch_faults();
     let system = system_folder(ntdll)?;
-    set_drives(&calls.drives, &system)?;
+    // 运行时的指纹：注册表的种子、winsxs 都按它认缓存，只查一次
+    let print = crate::runtime_registry::fingerprint(&system);
+    set_drives(&calls.drives, &system, print.as_deref())?;
     // 运行时 dll 自己带的注册脚本（COM 类、时区这些，ADR 0262）：每个环境跑一次存成种子，接在注册表上
     let user = calls.token.user().to_string();
     let cache = base_folder()?.join("runtime-registry.seed");
-    let (seed, built) = crate::runtime_registry::seed(&system, &user, &cache, crate::verbose());
+    let (seed, built) = crate::runtime_registry::seed_known(&system, print.as_deref(), &user, &cache, crate::verbose());
     calls.registry.attach_seed(seed);
     if let Some(count) = built.filter(|c| c.failed != 0) {
         eprintln!("底座：运行时的注册脚本有 {} 段没跑成（KEAINIE_BASE_VERBOSE=1 看是哪几段）", count.failed);
