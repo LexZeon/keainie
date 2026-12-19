@@ -284,6 +284,40 @@ pub fn map_folder(prefix: &Path, folder: &Path) -> Result<Option<Mapped>> {
     Err(WinpathError::NoDriveLetters(folder).into())
 }
 
+/// 命令行参数里的 Mac 路径换成环境里看得到的 Windows 路径（v5-4）。程序拿到 `/Users/…` 时，有的（Python）经 Wine 认得，
+/// 有的（7-Zip）把斜杠换成反斜杠当成当前盘上的路径，找不到；在 Mac 上敲命令的人自然会传 Mac 路径，所以启动前换掉。
+/// 只换这样的：`/` 开头、至少两段（`/S`、`/D=C:\x` 这类 Windows 开关只有一段）、它本身或者上一层在 Mac 上存在
+/// （输出文件可以还没有）。它所在的文件夹（参数本身是文件夹就是它）还没有盘符时，`may_map` 说行才用 [`map_folder`] 配一个，
+/// 一起返回（调用方拿 [`crate::share::shareable`] 挡住主目录和它的上级、Keainie 的数据目录，和 `open --with` 一样，ADR 0107）。
+/// 别的（相对路径、Windows 路径、`-o/x` 这样连在开关后面的、Mac 上找不到的、不让配盘符的）返回 None，照原样给程序。
+pub fn mac_path_argument(
+    prefix: &Path,
+    arg: &str,
+    may_map: impl Fn(&Path) -> bool,
+) -> Result<Option<(String, Option<Mapped>)>> {
+    let path = Path::new(arg);
+    if !arg.starts_with('/') {
+        return Ok(None);
+    }
+    if path.components().filter(|c| matches!(c, Component::Normal(_))).count() < 2 {
+        return Ok(None);
+    }
+    let folder = if path.is_dir() {
+        path
+    } else {
+        match path.parent() {
+            Some(parent) if parent.is_dir() => parent,
+            _ => return Ok(None),
+        }
+    };
+    let mapped = match to_windows(prefix, folder) {
+        Some(_) => None,
+        None if may_map(folder) => map_folder(prefix, folder)?,
+        None => return Ok(None),
+    };
+    Ok(to_windows(prefix, path).map(|windows| (windows, mapped)))
+}
+
 /// 盘符用完时能收回的（B111）：直接指向 Mac 上一个绝对路径、那个文件夹已经不在了的链接，返回它原来指向哪。不收的：
 /// - 外接盘、网络盘没接上（`/Volumes/名字` 本身不在）：接上以后程序还要用同一个盘符；
 /// - 相对路径的链接：`c:` 和共享盘（指向环境里的登记，ADR 0075）；
@@ -393,6 +427,48 @@ mod tests {
         assert_eq!(to_windows(&prefix, Path::new("relative")), None);
         std::fs::remove_dir_all(&root).unwrap();
     }
+    /// 命令行程序收到的 Mac 路径换成环境里看得到的 Windows 路径（v5-4：7-Zip 把 `/Users/…` 的斜杠换成反斜杠，
+    /// 当成当前盘上的路径，找不到）。像 Windows 开关的（`/S`、`/D=C:\x`、一段的）和 Mac 上找不到的不动
+    #[test]
+    fn mac_path_arguments_become_windows_paths() {
+        let root = std::env::temp_dir().join(format!("keainie-winpath-args-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let prefix = root.join("prefix");
+        let dd = prefix.join("dosdevices");
+        std::fs::create_dir_all(prefix.join("drive_c")).unwrap();
+        std::fs::create_dir_all(&dd).unwrap();
+        std::os::unix::fs::symlink("../drive_c", dd.join("c:")).unwrap();
+        let data = root.join("数据 夹");
+        std::fs::create_dir_all(data.join("子")).unwrap();
+        std::fs::write(data.join("包.7z"), b"x").unwrap();
+        let data = data.canonicalize().unwrap();
+        let yes = |_: &Path| true;
+        let arg = |a: &Path| mac_path_argument(&prefix, a.to_str().unwrap(), yes).unwrap().map(|(w, _)| w);
+        // 不让配盘符的文件夹（主目录这类）：没有盘符就照原样，有盘符的照样换
+        assert_eq!(mac_path_argument(&prefix, data.join("包.7z").to_str().unwrap(), |_| false).unwrap(), None);
+        // 已有的文件：它所在的文件夹配一个盘符（从 Y: 往前），换成那个盘上的路径
+        let (win, mapped) = mac_path_argument(&prefix, data.join("包.7z").to_str().unwrap(), yes).unwrap().unwrap();
+        assert_eq!((win.as_str(), mapped.map(|m| m.letter)), (r"Y:\包.7z", Some('Y')));
+        // 同一个文件夹下面的不再加盘符；文件夹本身、还没有的输出文件（上一层在）都换
+        assert_eq!(arg(&data.join("子")).as_deref(), Some(r"Y:\子"));
+        assert_eq!(arg(&data.join("新.7z")).as_deref(), Some(r"Y:\新.7z"));
+        assert!(mac_path_argument(&prefix, data.join("子").to_str().unwrap(), yes).unwrap().unwrap().1.is_none());
+        assert_eq!(
+            mac_path_argument(&prefix, data.join("子").to_str().unwrap(), |_| false)
+                .unwrap()
+                .map(|(w, _)| w)
+                .as_deref(),
+            Some(r"Y:\子")
+        );
+        // 环境里本来看得到的（C: 里）直接换
+        assert_eq!(arg(&prefix.join("drive_c")).as_deref(), Some(r"C:\"));
+        // 不动的：Windows 开关、只有一段的、上一层也没有的、相对路径、Windows 路径
+        for a in ["/S", "/D=C:\\x", "/tmp", "/no-such-keainie-dir/x/y", "数据", r"C:\x", "-o/tmp", "//server/share"] {
+            assert_eq!(mac_path_argument(&prefix, a, yes).unwrap(), None, "{a}");
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     #[test]
     fn new_envs_map_only_the_folders_they_need() {
         let root = std::env::temp_dir().join(format!("keainie-winpath-map-{}", std::process::id()));

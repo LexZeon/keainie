@@ -90,6 +90,7 @@ D3D11 通过 DXMT 走 Metal 已经在本机跑通：默认安装的就是 Keaini
 | D3D9 | 走 Wine 自己的 wined3d（OpenGL）：本机探针 64/32 位都通过，约 3000 fps（[数据](docs/research/graphics-m2.md)） |
 | Retina 和 DPI | 新环境按主屏定：Retina 屏上按实际像素画、DPI 192，窗口和字和 Mac 上一样大；普通显示器上关 Retina，不白白多画像素；`env set --retina`、`--dpi` 可以改（[数据](docs/research/dpi.md)） |
 | 程序自己重启（比如 Steam 更新后） | `keainie run` 认出同名的新进程接手，等它结束，不误报失败 |
+| 命令行参数里的 Mac 路径 | `keainie run <环境> 7z.exe -- x ~/Downloads/a.7z` 这样传 Mac 路径就行：启动前换成环境里的 Windows 路径（所在的文件夹没有盘符就配一个，和程序所在的文件夹一样；主目录本身和 Keainie 的数据目录不配，照原样传）。以前 7-Zip 这类程序会把 `/` 换成 `\` 当成当前盘上的路径，找不到 |
 | Steam（Windows 版） | 能装能更新：官方安装包静默安装 2 秒，首次自动更新约 30 秒。登录窗口在 Keainie Wine k4 起（现在默认 k7）正常显示（k3 及以前整个是黑的：Chromium 跨进程往窗口上画）；**登录和买游戏要用户本人**；用户本人登录后主窗口（商店）正常显示，装游戏和玩游戏还没测（[数据](docs/research/steam.md)） |
 | Chromium 做界面的程序（CEF、Electron） | 同样的黑窗口问题；Keainie Wine k4 起（现在默认 k7），由 Steam 等程序启动的会自动加 `--in-process-gpu`（k6 起看 exe 旁边的特征文件认，不用登记；k4、k5 按名单）；直接用 Keainie 打开的也照同样的特征加（ADR 0138，测试过，还没在真程序上实测） |
 | Windows 任务栏和开始菜单（`env set --shell on`） | 本机实测：在 Mac 桌面上显示，不影响程序看到的屏幕和分辨率（[数据](docs/research/shell.md)）；要 Keainie Wine k5 起（现在的默认），k5 从零安装后实测任务栏正常 |

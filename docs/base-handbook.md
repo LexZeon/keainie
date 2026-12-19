@@ -63,11 +63,12 @@
   每个行为都有真 Windows 的答案；但还只是命令行，离「任意软件」「有界面的系统」最近的一步是图形程序。② 慢在哪：比 Mac 原生还慢 2 倍上下，
   `7z t` 只算不写就差 2 倍，是 Rosetta；Python 纯算两边都经 Rosetta，底座只快在起动。③ 下一步：主线一轮，然后 M2 7-Zip 图形界面；
   M8（不经 Rosetta）是追原生的唯一路，等答案、等 CI 时穿插探路。
-- **下一轮是主线**（v5-0 起连着 4 轮底座，到点了）：`keainie run` 把**像路径的参数**里的中文换成了 `_`。v5-3 查清一半：
-  Python 收到的普通参数 `中文` 是对的，7-Zip 收到的 `P:\中文.txt` 成了 `P:\__.txt`，多半是 Keainie 转换路径参数时弄坏的。第一条命令（跑过，打出 `P:\__.txt`）：
-  `S=/private/tmp/claude-501/s/818295191470/scratchpad; echo hi > "$S/b7z/app/中文.txt"; target/release/keainie run k7probe $S/b7z/app/7z.exe -- a 'P:\t-cn.7z' 'P:\中文.txt'; f=$(ls -t ~/.keainie/logs/k7probe-* | head -1); sed -n '/下面是程序的输出/,$p' $f`
-  （k7probe 环境把程序所在的文件夹挂成 P: 盘）。
-- **再下一个里程碑定 M2：7-Zip 图形界面**。凭什么先它：接着 M1 的同一个软件，用户拿到第一个完整的图形程序；7zFM 在底座上已经能开着不退，
+- **主线 v5-4 查过了**：v5-2 记的「`keainie run` 把中文参数换成 `_`」是误判。中文参数、中文路径（相对的，或者用对盘符的）都对；
+  当时是我给 7-Zip 写错了盘符（k7probe 里 7-Zip 的文件夹是 Q:，P: 是 Python 的），7-Zip 往管道里打印时代码页显示不了中文，才看到 `_`。
+  顺着查出一个真的：传 **Mac 路径**时 7-Zip 把 `/` 换成 `\`，当成当前盘上的路径找不到（Python 经 Wine 认得 `/` 开头的路径，没事）。
+  改了：`keainie run` 启动前把参数里的 Mac 路径换成环境里的 Windows 路径，所在文件夹没有盘符就配一个，主目录本身、Keainie 的数据目录不配
+  （和 `open --with` 一样，ADR 0107）。下一次主线大约 4 轮以后。
+- **现在做 M2：7-Zip 图形界面**（下一轮从这里开始）。凭什么先它：接着 M1 的同一个软件，用户拿到第一个完整的图形程序；7zFM 在底座上已经能开着不退，
   缺口最清楚（v5-3 量：只开 18 个没做的调用，带包打开 21 个：挪窗口、换父窗口、滚动条、`NtUserTranslateAccelerator`、`NtOpenThreadToken`、
   `NtFsControlFile`、输入法查询这些）；SumatraPDF 卡在 GDI 的退出码 5，排后。第一条命令（跑过）：
   `S=/private/tmp/claude-501/s/818295191470/scratchpad; KEAINIE_BASE_SHOW_ON=1 python3 -I tools/base-round/missing.py $S/base-target/x86_64-apple-darwin/release/keainie-base $S/rt-0013/lib/wine/x86_64-windows/ntdll.dll $S/missing-m2.tsv $S/missing-m2-logs`
@@ -165,6 +166,7 @@ Codex 交过的成品在桌面的沟通桥里（不进仓库），只当线索�
 ### 轮次账（每轮一行；类型：探路、定型、主线、插队）
 | 轮 | 日期 | 里程碑 | 类型 | 做了什么 | 结果、离验收还差什么 |
 |---|---|---|---|---|---|
+| v5-4 | 2026-12-19 | — | 主线 | 查 v5-2 记的「`keainie run` 中文参数变 `_`」：是误判（盘符写错、7-Zip 管道输出的代码页）；查出真问题：Mac 路径参数 7-Zip 找不到。`winpath::mac_path_argument` 启动前换成 Windows 路径、按需配盘符，过 `share::shareable` 那道关；先写测试，弄坏三处抓到两处，抓不到的那道检查是多余的，删了 | 默认运行时里 7-Zip、Python 拿 Mac 路径（含中文文件夹）都对；下一轮开始 M2 |
 | v5-3 | 2026-12-19 | M1 | 定型 | 进程、线程、令牌、系统信息一批：`missing.py` 也数「答了不认的类」（v5-2 就这样漏了 GetProcessTimes）；问真 Windows 108 道（查进程第 4、7、12、26、37 类，设进程第 12 类，查设线程的时间和名字，列线程，调特权，两个地址是不是同一个文件，处理器拓扑，清 TLS 槽）；终端 `^D` 当 Ctrl+Z；验收脚本 `tools/milestones/M1.sh` | **M1 做完**，验收三条都过；整卷 2268 / 2325 → 2367 / 2424、按调用 72 / 84 → 78 / 90，别的不变；下一轮主线，然后 M2 |
 | v5-2 | 2026-12-19 | M1 | 定型 | 最小控制台：Mac 终端上的标准句柄当控制台（模式、读一行、写宽字、屏幕大小），问真 Windows 29 道；文件句柄的对象名（GetFinalPathNameByHandleW、Python 启动时问自己在哪）；默认区域两个调用，问真 Windows 3 道；控制台题接进整轮检查 | ① ② 过了；控制台 28 / 29（差的那道是借来的 kernelbase 拒了不认得的标志位，底座改不到）；整卷 2268 / 2325、按调用 72 / 84；还差 ③ 6 个调用 |
 | v5-1 | 2026-12-18 | M1 | 探路 → 定型 | 读写文件这一层：取样找出三处，共用表空项占满（每次找走完整张表）、按确切名字查目录也读整个文件夹、路径一层层取信息；三处都改，补 4 个测试 | 解压 4.5 → 1.1 秒，① 的解压过了；还差压缩和默认运行时比、② 中文和提示、③ 8 个没做的调用 |

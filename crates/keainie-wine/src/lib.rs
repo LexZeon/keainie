@@ -1187,6 +1187,47 @@ impl Runtime for WineRuntime {
                 }
             }
         }
+        // 参数里的 Mac 路径换成环境里看得到的 Windows 路径，所在的文件夹没有盘符就配一个（v5-4）。配不上盘符（都占满了、
+        // 收不回来）不拦着启动，照原样给程序。日志的开头照换过的写
+        let with_windows_paths;
+        let mac_home = std::env::var_os("HOME").filter(|h| !h.is_empty()).map(PathBuf::from);
+        let may_map = |folder: &Path| {
+            mac_home.as_deref().is_some_and(|mac_home| keainie_core::share::shareable(home, mac_home, folder).is_ok())
+        };
+        let req = {
+            let mut changed = false;
+            let mut args = Vec::with_capacity(req.args.len());
+            for arg in &req.args {
+                match keainie_core::winpath::mac_path_argument(&prefix, arg, may_map).ok().flatten() {
+                    Some((windows, mapped)) => {
+                        if let Some(mapped) = mapped {
+                            let path = Path::new(arg);
+                            let folder = if path.is_dir() { path } else { path.parent().unwrap_or(path) };
+                            let letter = mapped.letter.to_string();
+                            eprintln!(
+                                "{}",
+                                fill(&self.words.drive_mapped, &[&cfg.name, &folder.display().to_string(), &letter])
+                            );
+                            if let Some(gone) = mapped.reclaimed {
+                                eprintln!(
+                                    "{}",
+                                    fill(&self.words.drive_reclaimed, &[&letter, &gone.display().to_string()])
+                                );
+                            }
+                        }
+                        changed = true;
+                        args.push(windows);
+                    }
+                    None => args.push(arg.clone()),
+                }
+            }
+            if changed {
+                with_windows_paths = LaunchRequest { args, ..req.clone() };
+                &with_windows_paths
+            } else {
+                req
+            }
+        };
         // 直接启动的 Chromium 程序补上 --in-process-gpu，不然窗口是黑的（B96，ADR 0138）。日志的开头照实际的参数写
         let with_switch;
         let req = match chromium::needs_switch(&prefix, &req.program, &req.args) {
