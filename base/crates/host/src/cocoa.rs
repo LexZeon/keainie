@@ -1426,7 +1426,8 @@ unsafe fn newest_window(runtime: &Runtime) -> Option<(String, usize, (f64, f64))
 /// 测试用（ADR 0272）：环境变量 `KEAINIE_BASE_FAKE_INPUT` 给一个文件，头一个窗口摆出来以后照它一行行造事件，放进 AppKit 的事件队列，
 /// 和真的键盘鼠标走同一条路（[`pump`]、[`take_event`]、输入线程），不碰真的光标和别的程序。每行一件：
 /// - `wait <毫秒>`
-/// - `mark <文件>`：建这个空文件；`until <文件>`：等这个文件有了再往下（最多 30 秒）。外面的脚本拿它们对时（M4：截 Metal 画的画面）
+/// - `mark <文件>`：建这个空文件；`until <文件>`：等这个文件有了再往下（最多 30 秒，每 5 毫秒看一次）。外面的脚本拿它们对时（M4：截 Metal 画的画面）
+/// - `zero`：从现在起算；`at <毫秒>`：等到 zero 以后这么多毫秒（M6：照谱面的时间点按键，一长串 `wait` 每次多睡一点会越积越多）
 /// - `key <Mac 键码，十六进制> down|up [修饰键位，十六进制]`；`flags <Mac 键码> <修饰键位，十六进制>`（修饰键变了，flagsChanged）
 /// - `move <x> <y>`；`left|right|middle down|up <x> <y>`（Windows 屏幕坐标）
 /// - `wheel <行数>`
@@ -1443,10 +1444,16 @@ fn play_fake_input(script: std::path::PathBuf) {
     let Ok(text) = std::fs::read_to_string(&script) else { return };
     let lines: Vec<String> = text.lines().map(str::to_owned).collect();
     let _ = std::thread::Builder::new().name("keainie-fake-input".into()).spawn(move || {
+        let mut zero = std::time::Instant::now();
         for line in lines {
             let words: Vec<&str> = line.split_whitespace().collect();
             match words.as_slice() {
                 ["wait", ms] => std::thread::sleep(std::time::Duration::from_millis(ms.parse().unwrap_or(0))),
+                ["zero"] => zero = std::time::Instant::now(),
+                ["at", ms] => {
+                    let when = zero + std::time::Duration::from_millis(ms.parse().unwrap_or(0));
+                    std::thread::sleep(when.saturating_duration_since(std::time::Instant::now()));
+                }
                 ["mark", path] => {
                     // 和外面的验收脚本对时：建一个空文件说「走到这儿了」
                     let _ = std::fs::write(path, b"");
@@ -1454,11 +1461,11 @@ fn play_fake_input(script: std::path::PathBuf) {
                 ["until", path] => {
                     // 等外面的验收脚本建好这个文件再往下走（它截完图了），最多等 30 秒
                     let path = std::path::Path::new(path);
-                    for _ in 0..300 {
+                    for _ in 0..6000 {
                         if path.exists() {
                             break;
                         }
-                        std::thread::sleep(std::time::Duration::from_millis(100));
+                        std::thread::sleep(std::time::Duration::from_millis(5));
                     }
                 }
                 ["frame"] => {

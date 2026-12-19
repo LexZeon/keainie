@@ -412,6 +412,25 @@
     （谱面用 `$S/tools-osu/make_map.py` 生成：120 BPM、40 秒、72 个圈，音频是脚本合成的；osu! 的 game.ini 已设 `ShowFirstRunSetup = False`。）
     离验收还差：放完一首、按键得分、出声（要在 Mac 上真听到 / 量到 CoreAudio 在出声）、帧率并排。下一步用 `KEAINIE_BASE_FAKE_INPUT`
     的脚本从主菜单进选歌、开始、照谱面的时间点移鼠标按键，看结算画面的分数；同时量出声。
+  - **v5-24（M6）做完了**：osu! 在底座上打完了一首，72 个圈全是 GREAT、1,000,000 分、SS；打的时候游戏进程在往 Mac 的输出设备送声音。
+    写了验收脚本 `tools/milestones/M6.sh`（四项：导入、声音、打完、得分）和它用的 `osu.py`（生成谱面、生成合成输入、和游戏时钟对时、
+    读回放 .osr），在空的 C: 盘（`KEAINIE_HOME` 指到临时文件夹）上连跑三遍都过。一路学到的：
+    - 主菜单：回车展开按钮，游客会弹出登录面板，它会吃掉按键（第一次试打进了用户名框）；点下面的空白收起来，再 P、P 进选歌。
+      Esc 在这一层是退出（试过一次，osu! 关了）。鼠标点的位置不写死：谱面 512×384 放在窗口里 4:3 那块正中、往下挪 8 个单位，照窗口大小算。
+    - 对时：合成输入以前只有 `wait`，从按回车算起，可游戏时钟晚两秒多才走，第一遍一个圈都没打中。改成看 osu! 的日志等
+      `StartGameplayClock`（`osu.py sync` 建一个文件，合成输入 `until` 它），合成输入加了 `zero`、`at <毫秒>` 照绝对时间按，
+      `until` 每 5 毫秒看一次（以前 100）：一长串 `wait` 每次多睡一点，40 秒下来会越积越多，打到一半对不上（准确率 22%、61% 处失败）。
+    - 偏移扫了三档：0 是 72 个 GREAT，+80 是 72 个 MEH（一个没漏），-80 又是 72 个 GREAT。推出这边对时晚 60～80 毫秒，而且 72 下落在
+      同一档判定里（抖动不到 20 毫秒）；验收默认提前 70 毫秒（`KEAINIE_M6_OFFSET`）。故意晚 400 毫秒，「得分」那项抓到了。
+    - 得分不读截图：结算按 F2 存回放，`osu.py replay` 照 osu! wiki 的 osr 格式读各档判定数、分数、连击。
+    - 声音照 M4 的办法：CoreAudio 按进程问（`audio-running.c`），打的时候隔 5、10、10 秒问三次。进程号要底座本身的（`$!`），
+      `pgrep -f` 先找到的是外面的 timeout，答 0。
+    - 截图只截 osu! 的窗口（`window-of` 加 `screencapture -l`），不截整个副屏：整屏截到过桌面，删了。
+    - 撞上的还没做的调用（不挡）：NtUserChangeDisplaySettings、NtUserGetClipboardSequenceNumber、NtUserTrackMouseEvent；联网照旧 10050。
+  - **下一轮（v5-25，M6）第一条命令**（跑过）：
+    `S=/private/tmp/claude-501/s/818295191470/scratchpad; tools/milestones/M6.sh $S/base-target/x86_64-apple-darwin/release/keainie-base $S/rt-m7/lib/wine/x86_64-windows/ntdll.dll $S/v20/osu/lib/app $S/m6-shots`
+    离验收还差：帧率和默认运行时、Mac 原生版并排。量法当场定：osu! 自己的帧率显示、每帧 CPU、交帧次数，三边要同一把尺；
+    Mac 原生版从官方 GitHub 发布下，核对摘要，测完删。
 - 和真 Windows 写法不一样、明知的一处（v5-2）：文件句柄的对象名（`NtQueryObject` 第 1 类）底座答 `\??\Z:\…`，真 Windows 答
   `\Device\HarddiskVolumeN\…`。借来的 kernelbase（Wine）的 `GetFinalPathNameByHandleW` 只认前一种，程序最常用的是它，它答的 `\\?\Z:\…`
   和真 Windows 一样（控制台题 `final_path_*`）；直接问 `NtQueryObject` 的程序会看到不一样的写法，等有软件撞上再说。
@@ -514,6 +533,7 @@ Codex 交过的成品在桌面的沟通桥里（不进仓库），只当线索�
 ### 轮次账（每轮一行；类型：探路、定型、主线、插队）
 | 轮 | 日期 | 里程碑 | 类型 | 做了什么 | 结果、离验收还差什么 |
 |---|---|---|---|---|---|
+| v5-24 | 2026-12-19 | M6 | 定型 | 写 M6 验收脚本 `M6.sh` 和 `osu.py`（生成谱面和合成输入、看日志和游戏时钟对时、读回放）；合成输入加 `zero`、`at` 按绝对时间按，`until` 每 5 毫秒看一次 | osu! 在底座上打完一首：72 个圈全是 GREAT、1,000,000 分、SS，出声，空 C: 盘连跑三遍都过；故意晚 400 毫秒得分那项抓到。离验收还差：帧率和默认运行时、Mac 原生版并排 |
 | v5-23 | 2026-12-19 | M6 | 底座 | 挂起别的线程（信号让它停下，探路一轮就通）、等管道连接和断开再连、键控事件；Wine 补丁 0006（opengl32 装不上 unix 那一半也载入）、0007（FlushViewOfFile 传 IO_STATUS_BLOCK）；出题 q_suspend、q_listen、q_keyed、刷回两道，共 44 道 | osu! 在底座上画出界面、进主菜单、放着音乐，自制谱面导入成功。插队修了 v5-22 带进来的管道丢数据（子进程把同步管道当异步，120 遍错 15 到 0）。离验收还差：打一首、得分、出声确认、帧率并排 |
 | v5-22 | 2026-12-19 | M6 | 底座 | IO 完成端口（端口、放包拿包、等、文件关联、通知方式、读写做完放包、管道先挂读另起线程完成）；compare.awk 认 IoCompletion/ | 整卷 2443 / 2500（新对 27、新错 0），按调用 81 / 93，管道 19 / 20 一次（单跑 100 遍全对）。osu! 的 .NET 线程池起来了，挡在 NtSuspendThread（垃圾回收挂起线程）；离验收还远 |
 | v5-21 | 2026-12-19 | M6 | 底座 | 进程那一组（q_process.h，24 道）问真 Windows、做：打开自己的进程、读自己的内存（读不全一个字节也不给，按 Windows 的页判断）、列进程（第 5 类）；IO 完成端口那一组（q_iocp.h，27 道）先收进标准答案 | 整卷 2416 / 2473（新对 24、新错 0），按调用 80 / 92，别的不变。osu! 过了 Velopack，挡在 IO 完成端口；离验收还远（窗口还没开出来） |
