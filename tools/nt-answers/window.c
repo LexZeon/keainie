@@ -380,6 +380,7 @@ static void where(const char *name)
 #include "w_monitor.h"
 #include "w_keyboard.h"
 #include "w_display.h"
+#include "w_default.h"
 
 static DWORD WINAPI watchdog(void *p)
 {
@@ -523,6 +524,7 @@ int main(void)
     probe_monitor();
     probe_keyboard();
     probe_display();
+    probe_default();
     printf("END\tok\n");
     return 0;
 }
