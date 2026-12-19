@@ -460,3 +460,4 @@
 | 2026-12-18 | 标准答案里 Peb/processors 放回真 Windows 答它的位置，main 上答题对上 | [ADR 0309](docs/adr/0309-processors-in-peb-and-random-bytes.md) |
 | 2026-12-18 | 底座：菜单和快捷键表（25 道新题，底座一字不差），挂菜单的窗口客户区让出一行，毁窗口连菜单毁；窗口 948 → 973 / 1094 | [ADR 0310](docs/adr/0310-menus-and-accelerator-tables.md) |
 | 2026-12-18 | 总纲 v5：按里程碑交成品（从 M1 命令行工具起步），流程照第一性删减，比快记分牌，循环 v4；按类成批、不转给 Wine，新工具 missing.py | [ADR 0312](docs/adr/0312-plan-v5-explore-first.md) |
+| 2026-12-18 | 底座读写文件这一层：7-Zip 解压 4.5 → 1.1 秒（默认运行时 4.81），共用表清扫空项、确切名字不读目录、整条路径一次找 | 手册总纲 v5 的轮次账 v5-1 |

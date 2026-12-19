@@ -279,6 +279,11 @@ pub trait Storage {
     fn entries(&self, _keep: &dyn Fn(&[u16]) -> bool) -> Result<Vec<crate::listing::Entry>, Status> {
         Err(Status::NOT_IMPLEMENTED)
     }
+    /// 文件夹里肯定没有叫 `name` 的（不分大小写）：true 的话列文件夹不用读（按确切名字查、名字还不存在的时候）。
+    /// 说不准就答 false，照旧读
+    fn surely_missing(&self, _name: &[u16]) -> bool {
+        false
+    }
 }
 
 /// 文档「FILE_STANDARD_INFORMATION」：分配量、文件尾、链接数、待删、是不是文件夹。

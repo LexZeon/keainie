@@ -271,6 +271,7 @@ impl Shared {
             let slot = self.locked(|| {
                 let slot = (0..SLOTS).find(|&s| ofd(self.raw(), SLOT_BYTE + s as i64, libc::F_WRLCK, false).is_ok())?;
                 self.forget(slot);
+                self.sweep();
                 Some(slot)
             });
             if slot.is_none() && crate::verbose() {
@@ -314,6 +315,31 @@ impl Shared {
             }
         }
         self.forget_named(slot);
+    }
+
+    /// 在表锁里：用过又空了的项能改回没用过的都改回去。表在盘上、几个进程一直用着，[`Self::tidy`] 只收拾后面挨着没用过的项，
+    /// 表一旦被空项占满（量到过：16384 项里 16376 项是空项、一项没用过的都没有），以后每次找都要把整张表走一遍。
+    /// 在用的项不动，从它散列到的位置到它中间的项也留着（找它的人要走过它们），所以不拿表锁看表的人照样找得到自己的项。
+    /// 每个进程占到槽时扫一遍：16384 项，几十微秒
+    fn sweep(&self) {
+        let mut keep = vec![false; ENTRIES];
+        for e in 0..ENTRIES {
+            if self.field(e, 2).load(Ordering::Acquire) == 0 || !self.used(e) {
+                continue;
+            }
+            let id = (self.field(e, 0).load(Ordering::Acquire), self.field(e, 1).load(Ordering::Acquire));
+            let mut at = entry_of(id);
+            while at != e {
+                keep[at] = true;
+                at = (at + 1) % ENTRIES;
+            }
+            keep[e] = true;
+        }
+        for (e, keep) in keep.into_iter().enumerate() {
+            if !keep && self.field(e, 2).load(Ordering::Acquire) != 0 {
+                self.field(e, 2).store(0, Ordering::Release);
+            }
+        }
     }
 
     /// 要在 `at` 那个字上点自己的位之前：先在页图里记下这一页（页图只会比实际多，死在中间也清得到）
@@ -520,10 +546,19 @@ impl Shared {
     /// 空了的项留着，找的人当空位用，拿着表锁碰到它的时候再收拾
     pub(crate) fn share_drop(&self, id: (u64, u64), removed: base_nt::share::Flags) {
         let Some(&Some(slot)) = self.slot.get() else { return };
-        for b in removed.bits() {
+        let mut emptied = [usize::MAX; 6];
+        for (i, b) in removed.bits().enumerate() {
             if let (Some(e), _) = self.find(id, Kind::share(b)) {
                 self.field(e, 3 + slot / 64).fetch_and(!(1 << (slot % 64)), Ordering::AcqRel);
+                if !self.used(e) && i < emptied.len() {
+                    emptied[i] = e;
+                }
             }
+        }
+        // 项空了：拿表锁收拾（[`Self::tidy`] 改回没用过，有人又用上了它不动），不然用过的项越积越多，
+        // 后面每次找都要走过一大片（解几千个文件时成了平方级）
+        if emptied.iter().any(|&e| e != usize::MAX) {
+            self.locked(|| emptied.iter().filter(|&&e| e != usize::MAX).for_each(|&e| self.tidy(e)));
         }
     }
 }
@@ -666,6 +701,57 @@ mod tests {
         assert!(files.iter().all(|&id| !b.others_have(id, Kind::Section)));
         assert!(files.iter().all(|&id| !b.others_may_lock(id)));
         assert!(b.others_have((4, 4), Kind::Section));
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    /// 盘上的表被用过又空了的项占满（量到过 16384 项里 16376 项，每次找都走完整张表，7-Zip 解压慢 1 秒多）：
+    /// 新进程占到槽时扫一遍，空项改回没用过；在用的项和找它要走过的那几项留着，还找得到
+    #[test]
+    fn a_table_full_of_empty_entries_is_swept_when_a_process_takes_a_slot() {
+        let _one = ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
+        let (path, a) = table("sweep");
+        // a 有一项，挨着它的前面两项先占上，它就排在起点后面第三个
+        let start = entry_of(FILE);
+        let before: Vec<(u64, u64)> = (0u64..).map(|i| (8, i)).filter(|&id| entry_of(id) == start).take(2).collect();
+        for &id in &before {
+            a.record_add(id, Kind::Section);
+        }
+        a.record_add(FILE, Kind::Section);
+        for &id in &before {
+            a.record_remove(id, Kind::Section);
+        }
+        // 别的每一项都弄成用过又空了的
+        for e in 0..ENTRIES {
+            if a.field(e, 2).load(Ordering::Acquire) == 0 {
+                a.field(e, 0).store(5, Ordering::Release);
+                a.field(e, 1).store(e as u64, Ordering::Release);
+                a.field(e, 2).store(Kind::Section as u64, Ordering::Release);
+            }
+        }
+        let b = Shared::open(&path).unwrap();
+        b.record_add((6, 6), Kind::Section);
+        assert!(b.others_have(FILE, Kind::Section), "a 的项还找得到");
+        let empty = (0..ENTRIES).filter(|&e| a.field(e, 2).load(Ordering::Acquire) == 0).count();
+        assert!(empty > ENTRIES - 8, "空项改回了没用过：{empty}");
+        for step in 0..2 {
+            assert_ne!(a.field((start + step) % ENTRIES, 2).load(Ordering::Acquire), 0, "找 a 的项要走过的留着");
+        }
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    /// 共享方式关了、项空了就收拾：开了又关几千个文件，表里不留空项
+    #[test]
+    fn share_entries_are_tidied_when_the_last_opening_closes() {
+        use base_nt::share::Opening;
+        let _one = ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
+        let (path, a) = table("share-tidy");
+        let reader = Opening::new(0x1, 0x7).unwrap();
+        for i in 0..3000 {
+            assert!(a.share_take((2, i), reader, reader.flags()));
+            a.share_drop((2, i), reader.flags());
+        }
+        let left = (0..ENTRIES).filter(|&e| a.field(e, 2).load(Ordering::Acquire) != 0).count();
+        assert_eq!(left, 0);
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 

@@ -652,6 +652,7 @@ impl Drives {
 }
 
 /// 找到的文件或文件夹。
+#[derive(Debug)]
 pub struct Found {
     pub path: std::path::PathBuf,
     pub metadata: std::fs::Metadata,
@@ -673,6 +674,7 @@ pub fn find(drives: &Drives, path: &base_nt::dos::FilePath) -> Result<Found, Sta
 }
 
 /// 找的结果：找到了，或者只有最后一段没有（能在那里建，ADR 0168）。
+#[derive(Debug)]
 pub enum Place {
     Found(Found),
     Missing {
@@ -687,6 +689,16 @@ pub enum Place {
 pub fn locate(drives: &Drives, path: &base_nt::dos::FilePath) -> Result<Place, Status> {
     let before = GONE.load(std::sync::atomic::Ordering::Acquire);
     let (mut at, skip, read_only) = drives.start(path).ok_or(Status::OBJECT_PATH_NOT_FOUND)?;
+    if let Some(place) = locate_at_once(&at, &path.parts[skip.min(path.parts.len())..], read_only) {
+        return match place {
+            Place::Found(found) if path.must_be_folder && !found.metadata.is_dir() => Err(Status::NOT_A_DIRECTORY),
+            Place::Found(found) => {
+                let metadata = still_there(&found.path, found.metadata, before)?;
+                Ok(Place::Found(Found { metadata, root: path.parts.is_empty(), ..found }))
+            }
+            missing => Ok(missing),
+        };
+    }
     let mut metadata = std::fs::metadata(&at).map_err(|_| Status::OBJECT_PATH_NOT_FOUND)?;
     for (i, part) in path.parts.iter().enumerate().skip(skip) {
         let last = i + 1 == path.parts.len();
@@ -750,6 +762,36 @@ pub fn unix_file_name(drives: &Drives, dos: &[u16], disposition: u32) -> (Status
         Ok(Place::Missing { folder, name, .. }) => (Status::NO_SUCH_FILE, Some(folder.join(name))),
         Err(status) => (status, None),
     }
+}
+
+/// [`locate`] 的近路：整条路径 `stat` 一次，不一层一层走（一层一次 `lstat` 加一次 `stat`，十几层深的路径每开一个文件二三十次，
+/// 内核每次又从根走一遍）。只在答案和一层层走一样的时候给：
+/// - 整条找得到：每一层都有（中间不是文件夹的 `stat` 不会成功），和一层层走拼出来的路径一样；
+/// - 整条没有（`lstat` 也没有，不是坏了的链接）、上一层是文件夹、在不分大小写的盘上：只缺最后一段（ADR 0306 的道理）。
+///
+/// 别的（分大小写的盘、坏了的链接、中间不是文件夹、名字有 `/` 或不成对的 UTF-16、没有段）返回 None，照旧一层层走
+fn locate_at_once(start: &std::path::Path, parts: &[Vec<u16>], read_only: bool) -> Option<Place> {
+    let (last, middle) = parts.split_last()?;
+    let mut folder = start.to_path_buf();
+    for part in middle {
+        folder.push(plain_part(part)?);
+    }
+    let name = plain_part(last)?;
+    let at = folder.join(&name);
+    match std::fs::metadata(&at) {
+        Ok(metadata) => Some(Place::Found(Found { path: at, metadata, root: false, read_only })),
+        Err(e) if e.kind() == io::ErrorKind::NotFound && at.symlink_metadata().is_err() => {
+            let parent = std::fs::metadata(&folder).ok()?;
+            (parent.is_dir() && ignores_case(&folder)).then_some(Place::Missing { folder, name, read_only })
+        }
+        Err(_) => None,
+    }
+}
+
+/// 能原样当 Mac 名字一段用的：成对的 UTF-16、不空、没有 `/` 和 0、不是 `.`、`..`
+fn plain_part(part: &[u16]) -> Option<String> {
+    let name = String::from_utf16(part).ok()?;
+    (!name.is_empty() && !name.contains(['/', '\0']) && name != "." && name != "..").then_some(name)
 }
 
 /// 文件夹 `folder` 里叫 `name` 的（不分大小写）。先按原样试，不成再一个一个比
@@ -1681,6 +1723,23 @@ impl Storage for MacFile {
         Ok(basic_bytes(times, attributes))
     }
 
+    /// 盘不分大小写（`fpathconf` 的 `_PC_CASE_SENSITIVE` 是 0）时按原样 `fstatat` 找不到，就是没有（和 [`locate`] 同一个道理，ADR 0306）。
+    /// 名字里有 `/`、`.`、`..`、不成对的 UTF-16 的不说
+    fn surely_missing(&self, name: &[u16]) -> bool {
+        let Ok(text) = String::from_utf16(name) else { return false };
+        if text.contains('/') || text.contains('\0') || text == "." || text == ".." {
+            return false;
+        }
+        let Ok(c) = std::ffi::CString::new(text) else { return false };
+        let mut stat: libc::stat = unsafe { std::mem::zeroed() };
+        // 安全：fd 是开着的文件夹，c 以 0 结尾，stat 是自己的内存
+        unsafe {
+            libc::fpathconf(self.raw(), libc::_PC_CASE_SENSITIVE) == 0
+                && libc::fstatat(self.raw(), c.as_ptr(), &mut stat, libc::AT_SYMLINK_NOFOLLOW) != 0
+                && io::Error::last_os_error().raw_os_error() == Some(libc::ENOENT)
+        }
+    }
+
     /// 读文件夹：另开一个 fd 给 `fdopendir`（`man fdopendir`：它接管这个 fd，从 fd 当前的位置读，所以先 `rewinddir`），
     /// 每一条再 `fstatat` 拿大小、时间（跟着链接走，链接坏了就看链接本身）。名字是 UTF-8 的换成 UTF-16。
     /// 属性、时间、分配量和 NtQueryAttributesFile、第 5 类一样算；编号是 inode。
@@ -1811,6 +1870,62 @@ mod tests {
         assert_eq!(ignores_case(&dir), really);
         assert_eq!(entry(&dir, "A.txt").map(|p| p.symlink_metadata().is_ok()), Some(true));
         assert_eq!(entry(&dir, "b.txt"), None);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// 整条路径一次找（[`locate_at_once`]）：有的给路径；只缺最后一段、盘不分大小写的说缺在哪；
+    /// 前面就缺、坏了的链接、中间是文件、名字不能原样用的不给，照旧一层层走
+    #[test]
+    fn a_whole_path_is_looked_up_at_once_only_when_the_answer_is_the_same() {
+        let dir = std::env::temp_dir().join(format!("keainie-base-once-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("a").join("中文")).unwrap();
+        std::fs::write(dir.join("a").join("中文").join("f.txt"), b"x").unwrap();
+        std::os::unix::fs::symlink(dir.join("nowhere"), dir.join("a").join("broken")).unwrap();
+        let parts = |names: &[&str]| names.iter().map(|n| n.encode_utf16().collect::<Vec<u16>>()).collect::<Vec<_>>();
+        let once = |names: &[&str]| locate_at_once(&dir, &parts(names), false);
+        match once(&["a", "中文", "f.txt"]) {
+            Some(Place::Found(found)) => {
+                assert_eq!(found.path, dir.join("a").join("中文").join("f.txt"));
+                assert!(found.metadata.is_file());
+            }
+            other => panic!("{other:?}"),
+        }
+        let missing = once(&["a", "中文", "new.txt"]);
+        if ignores_case(&dir) {
+            match missing {
+                Some(Place::Missing { folder, name, .. }) => {
+                    assert_eq!((folder, name.as_str()), (dir.join("a").join("中文"), "new.txt"));
+                }
+                other => panic!("{other:?}"),
+            }
+        } else {
+            assert!(missing.is_none(), "分大小写的盘上要一个个比");
+        }
+        assert!(once(&["a", "x", "new.txt"]).is_none(), "前面就缺：错误码要一层层走才知道");
+        assert!(once(&["a", "broken"]).is_none(), "坏了的链接");
+        assert!(once(&["a", "中文", "f.txt", "g"]).is_none(), "中间是文件");
+        assert!(once(&["a", "x/y"]).is_none());
+        assert!(once(&[]).is_none());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// 按确切的名字查文件夹：盘不分大小写、名字没有，才肯定没有；有的、大小写不同的、名字特别的都不说
+    #[test]
+    fn a_folder_knows_when_an_exact_name_is_surely_missing() {
+        let dir = std::env::temp_dir().join(format!("keainie-base-surely-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("a.txt"), b"x").unwrap();
+        let folder = wrap(std::fs::File::open(&dir).unwrap().into(), false).unwrap();
+        let wide = |s: &str| s.encode_utf16().collect::<Vec<u16>>();
+        assert!(!folder.storage().surely_missing(&wide("a.txt")));
+        assert!(!folder.storage().surely_missing(&wide("A.TXT")) || !ignores_case(&dir));
+        assert_eq!(folder.storage().surely_missing(&wide("b.txt")), ignores_case(&dir));
+        assert!(!folder.storage().surely_missing(&wide("..")));
+        assert!(!folder.storage().surely_missing(&wide("x/b.txt")));
+        assert!(!folder.storage().surely_missing(&[0xd800]));
+        drop(folder);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

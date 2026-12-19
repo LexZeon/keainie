@@ -6086,7 +6086,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             if !file.is_folder() {
                 return Err(Status::NOT_IMPLEMENTED);
             }
-            let listed = file.listing().ask(&ask, |keep| file.storage().entries(keep))?;
+            // 按确切的名字查、盘上肯定没有：不读文件夹（7-Zip 解出每个文件前查一次，几千项的文件夹每次读一遍）
+            let missing =
+                ask.mask.as_deref().is_some_and(|m| base_nt::listing::is_exact(m) && file.storage().surely_missing(m));
+            let listed =
+                file.listing().ask(&ask, |keep| if missing { Ok(Vec::new()) } else { file.storage().entries(keep) })?;
             self.memory.write(buffer, &listed.bytes);
             let mut result = [0u8; 16];
             result[..4].copy_from_slice(&listed.status.0.to_le_bytes());

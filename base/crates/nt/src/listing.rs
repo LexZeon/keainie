@@ -201,6 +201,11 @@ fn upper(name: &[u16]) -> Vec<u16> {
 /// 条件里算通配符的字：`*`、`?`、`<`、`>`、`"`（见 [`wildcard`]）
 const WILDCARDS: [u16; 5] = [b'*' as u16, b'?' as u16, b'<' as u16, b'>' as u16, b'"' as u16];
 
+/// 条件是不是一个确切的名字：不空、不是 `*`、没有通配符（这样的条件只对得上不分大小写一样的那一个名字）
+pub fn is_exact(mask: &[u16]) -> bool {
+    !is_everything(mask) && !mask.iter().any(|c| WILDCARDS.contains(c))
+}
+
 fn is_everything(mask: &[u16]) -> bool {
     mask == [u16::from(b'*')] || mask.is_empty()
 }
