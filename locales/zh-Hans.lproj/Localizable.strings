@@ -17,6 +17,11 @@
 "openwith.downloaded" = "！「%@」是从网上下载的。Wine 不是安全沙盒：Windows 程序能读写你 Mac 上的文件，只打开你信任、来源正规的程序。";
 /* %1$@：程序的文件名，%2$@：要打开的文件名 */
 "openwith.title" = "用「%1$@」打开「%2$@」？";
+/* 打开方式确认框开头的三行事实（B118，ADR 0302）：标签，后面紧接着值（程序名、环境名、文件名）；新建的环境在名字后面加 fact.new */
+"openwith.fact.program" = "程序：";
+"openwith.fact.env" = "环境：";
+"openwith.fact.document" = "文件：";
+"openwith.fact.new" = "（新建）";
 
 /* 常用按钮 */
 "common.ok" = "好";

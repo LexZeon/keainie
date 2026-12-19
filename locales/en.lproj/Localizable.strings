@@ -18,6 +18,11 @@
 "openwith.downloaded" = "! “%@” was downloaded from the internet. Wine is not a security sandbox: Windows programs can read and write files on your Mac. Only open programs you trust from reputable sources.";
 /* %1$@: program file name, %2$@: file to open */
 "openwith.title" = "Open “%2$@” with “%1$@”?";
+/* The three facts at the top of the open-with confirmation (B118, ADR 0302): labels, followed directly by the value (program, environment, file name); fact.new goes after a new environment's name */
+"openwith.fact.program" = "Program: ";
+"openwith.fact.env" = "Environment: ";
+"openwith.fact.document" = "File: ";
+"openwith.fact.new" = " (new)";
 
 /* Common buttons */
 "common.ok" = "OK";

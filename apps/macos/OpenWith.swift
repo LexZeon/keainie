@@ -25,22 +25,38 @@ enum OpenWith {
         Texts.keainieHome(environment: environment, home: home).appendingPathComponent("envs")
     }
 
-    /// 确认框的标题和说明。`plan` 是 keainie open --dry-run --json 的输出；`downloaded`：程序带着从网上下载的标记
-    static func confirmation(plan: [String: Any], document: URL, program: URL, downloaded: Bool) -> (
+    /// 确认框的标题和说明。`plan` 是 keainie open --dry-run --json 的输出；`downloaded`：程序带着从网上下载的标记。
+    ///
+    /// 关键事实不跟着语言文件走（B118，ADR 0302）：用户的语言文件可以合法地把句子改成别的意思（占位符对得上就收），
+    /// 所以说明开头固定三行——程序、环境（新建的标出来）、要打开的文件，值从计划里取、每行一样，语言文件只管前面的标签；
+    /// 语言文件里的字都去掉换行，伪造不出一行事实；下载的提醒前面有固定的 ⚠︎。
+    static func confirmation(plan: [String: Any], document: URL, program: URL, downloaded: Bool, texts: Texts = .shared) -> (
         title: String, info: String
     ) {
+        func say(_ key: String, _ args: String...) -> String {
+            texts.text(key, args).replacingOccurrences(of: "\r", with: " ").replacingOccurrences(of: "\n", with: " ")
+        }
         let env = plan["env"] as? String ?? ""
         let name = program.lastPathComponent
-        var info =
-            plan["env_state"] as? String == "create"
-            ? tr("openwith.new_env", env, name) : tr("openwith.in_env", env, name)
+        let creating = plan["env_state"] as? String == "create"
+        var facts = [
+            say("openwith.fact.program") + one(name),
+            say("openwith.fact.env") + one(env) + (creating ? say("openwith.fact.new") : ""),
+            say("openwith.fact.document") + one(document.lastPathComponent),
+        ]
+        facts.append(creating ? say("openwith.new_env", env, name) : say("openwith.in_env", env, name))
         for n in plan["notes"] as? [String] ?? [] {
-            info += "\n" + tr("openwith.note", n)
+            facts.append(say("openwith.note", n))
         }
         // 和双击下载的程序一样：只对第一次用的程序提醒（decide 里同样的规则）
         if downloaded && plan["reason"] as? String == "new" {
-            info += "\n" + tr("openwith.downloaded", name)
+            facts.append("⚠︎ " + say("openwith.downloaded", name))
         }
-        return (tr("openwith.title", name, document.lastPathComponent), info)
+        return (say("openwith.title", name, document.lastPathComponent), facts.joined(separator: "\n"))
+    }
+
+    /// 事实的值也不许带换行（文件名里可以有）：换成空格，一样占一行
+    static func one(_ value: String) -> String {
+        value.replacingOccurrences(of: "\r", with: " ").replacingOccurrences(of: "\n", with: " ")
     }
 }
