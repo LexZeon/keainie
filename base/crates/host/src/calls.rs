@@ -6046,7 +6046,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             if !file.is_folder() {
                 return Err(Status::NOT_IMPLEMENTED);
             }
-            let listed = file.listing().ask(&ask, || file.storage().entries())?;
+            let listed = file.listing().ask(&ask, |keep| file.storage().entries(keep))?;
             self.memory.write(buffer, &listed.bytes);
             let mut result = [0u8; 16];
             result[..4].copy_from_slice(&listed.status.0.to_le_bytes());

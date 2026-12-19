@@ -275,7 +275,8 @@ pub trait Storage {
         Err(Status::NOT_IMPLEMENTED)
     }
     /// 文件夹里现在有的，包括 `.`、`..`，不用排序（列文件夹，[`crate::listing`]）。只有文件夹会叫到。
-    fn entries(&self) -> Result<Vec<crate::listing::Entry>, Status> {
+    /// `keep` 说哪些名字要：别的可以不取信息、不交（ADR 0306）。
+    fn entries(&self, _keep: &dyn Fn(&[u16]) -> bool) -> Result<Vec<crate::listing::Entry>, Status> {
         Err(Status::NOT_IMPLEMENTED)
     }
 }

@@ -453,3 +453,4 @@
 | 2026-12-18 | 底座：乙每帧 3 个渲染通道里 2 个是游戏的，少两次交给显卡省不到 1%，不改（没成）；放副屏时刷新率改问副屏；120 帧还没查清；分数不变 | [ADR 0303](docs/adr/0303-render-passes-and-shown-refresh-rate.md) |
 | 2026-12-18 | 终点扩成任意 Windows 软件都能跑；目标清单（游戏加日常软件，0～5 档，两条路各一列）数还剩多少，现在全是 0 | [ADR 0304](docs/adr/0304-target-list-any-windows-software.md) |
 | 2026-12-18 | 主线：目标清单第一次量（7-Zip、Notepad++、Everything），默认运行时还剩 94.6%、底座 99.2%；底座解压慢 20 倍在列目录 | [ADR 0305](docs/adr/0305-first-target-measurements.md) |
+| 2026-12-18 | 底座：按名字查一个文件不再把整个文件夹比一遍，7-Zip 解压 10.7 → 4.25 秒（默认运行时 4.81）；分数不变 | [ADR 0306](docs/adr/0306-listing-and-lookup-by-name.md) |

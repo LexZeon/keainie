@@ -76,8 +76,13 @@ pub fn fixed_size(class: u32) -> Result<usize, Status> {
 }
 
 impl Cursor {
-    /// 查一次。`read` 读出文件夹里现在有的（第一次和重来时才读）。
-    pub fn ask(&mut self, ask: &Ask, read: impl FnOnce() -> Result<Vec<Entry>, Status>) -> Result<Listed, Status> {
+    /// 查一次。`read` 读出文件夹里现在有的（第一次和重来时才读），交给它的是「这个名字要不要」：
+    /// 对不上条件的可以不取信息、不交（ADR 0306），交了也会再筛一遍。
+    pub fn ask(
+        &mut self,
+        ask: &Ask,
+        read: impl FnOnce(&dyn Fn(&[u16]) -> bool) -> Result<Vec<Entry>, Status>,
+    ) -> Result<Listed, Status> {
         let fixed = fixed_size(ask.class)?;
         // 连固定部分都放不下：没问过，照别的查询答长度不对
         if (ask.length as usize) < fixed {
@@ -88,7 +93,8 @@ impl Cursor {
             if first || ask.mask.is_some() {
                 self.mask = ask.mask.as_ref().map(|m| upper(m)).filter(|m| !is_everything(m));
             }
-            let mut entries: Vec<Entry> = read()?.into_iter().filter(|e| self.matches(&e.name)).collect();
+            let read = read(&|name| self.matches(name))?;
+            let mut entries: Vec<Entry> = read.into_iter().filter(|e| self.matches(&e.name)).collect();
             entries.sort_by_cached_key(|e| order(&e.name));
             self.entries = entries;
             self.next = 0;
@@ -127,7 +133,15 @@ impl Cursor {
     }
 
     fn matches(&self, name: &[u16]) -> bool {
-        self.mask.as_ref().is_none_or(|mask| wildcard(mask, &upper(name)))
+        match &self.mask {
+            None => true,
+            // 没有通配符就是这一个名字（不分大小写）。[`upper`] 一个字换一个字、长度不变，长度不同的先不要，
+            // 免得每一项都大写、填表（ADR 0306：7-Zip 解出每个文件前按名字查一次，几百项的文件夹每次都比一遍）
+            Some(mask) if !mask.iter().any(|&c| WILDCARDS.contains(&c)) => {
+                mask.len() == name.len() && upper(name) == *mask
+            }
+            Some(mask) => wildcard(mask, &upper(name)),
+        }
     }
 }
 
@@ -183,6 +197,9 @@ fn upper(name: &[u16]) -> Vec<u16> {
         })
         .collect()
 }
+
+/// 条件里算通配符的字：`*`、`?`、`<`、`>`、`"`（见 [`wildcard`]）
+const WILDCARDS: [u16; 5] = [b'*' as u16, b'?' as u16, b'<' as u16, b'>' as u16, b'"' as u16];
 
 fn is_everything(mask: &[u16]) -> bool {
     mask == [u16::from(b'*')] || mask.is_empty()
@@ -255,18 +272,42 @@ mod tests {
         String::from_utf16(&units).unwrap()
     }
 
+    /// 读文件夹的那一边被告知要哪些名字（ADR 0306）：按确切的名字查（`FindFirstFile` 查一个文件在不在）时，
+    /// 别的名字不用取大小、时间、属性。条件不分大小写，`*.TXT` 这种通配符也一样告诉它；没给条件就全要。
+    #[test]
+    fn reading_is_told_which_names_to_keep() {
+        let kept = |mask: Option<&str>| {
+            let mut cursor = Cursor::default();
+            let mut kept = Vec::new();
+            let _ = cursor.ask(&ask(12, 4096, false, mask, false), |keep: &dyn Fn(&[u16]) -> bool| {
+                for name in ["A1.txt", "b1.TXT", "B2.txt", "c.dat", ".", ".."] {
+                    if keep(&wide(name)) {
+                        kept.push(name);
+                    }
+                }
+                Ok(folder())
+            });
+            kept
+        };
+        assert_eq!(kept(Some("B1.txt")), ["b1.TXT"]);
+        assert_eq!(kept(Some("*.TXT")), ["A1.txt", "b1.TXT", "B2.txt"]);
+        assert_eq!(kept(Some(".")), ["."]);
+        assert_eq!(kept(None), ["A1.txt", "b1.TXT", "B2.txt", "c.dat", ".", ".."]);
+        assert_eq!(kept(Some("*")), ["A1.txt", "b1.TXT", "B2.txt", "c.dat", ".", ".."]);
+    }
+
     /// /c63_wide、/c63_exact：一条 126 字节，名字从 114 起
     #[test]
     fn one_entry_of_class_63() {
         for length in [4096, 126] {
             let mut cursor = Cursor::default();
-            let got = cursor.ask(&ask(63, length, true, Some("A1.txt"), false), || Ok(folder())).unwrap();
+            let got = cursor.ask(&ask(63, length, true, Some("A1.txt"), false), |_| Ok(folder())).unwrap();
             assert_eq!((got.status, got.information, got.bytes.len()), (Status::SUCCESS, 0x7e, 0x7e));
             assert_eq!(name_at(&got.bytes, 0, 60, 114), "A1.txt");
             assert_eq!(u64::from_le_bytes(got.bytes[40..48].try_into().unwrap()), 8);
             assert_eq!(u32::from_le_bytes(got.bytes[56..60].try_into().unwrap()), 0x20);
             assert_eq!(&got.bytes[0..8], &[0; 8], "下一条、索引都是 0");
-            let then = cursor.ask(&ask(63, 4096, true, None, false), || unreachable!()).unwrap();
+            let then = cursor.ask(&ask(63, 4096, true, None, false), |_| unreachable!()).unwrap();
             assert_eq!((then.status, then.information), (Status::NO_MORE_FILES, 0));
         }
     }
@@ -275,10 +316,10 @@ mod tests {
     #[test]
     fn too_short_keeps_the_entry() {
         let mut cursor = Cursor::default();
-        let got = cursor.ask(&ask(63, 124, true, Some("A1.txt"), false), || Ok(folder())).unwrap();
+        let got = cursor.ask(&ask(63, 124, true, Some("A1.txt"), false), |_| Ok(folder())).unwrap();
         assert_eq!((got.status, got.information, got.bytes.len()), (Status::BUFFER_OVERFLOW, 124, 124));
         assert_eq!(u32::from_le_bytes(got.bytes[60..64].try_into().unwrap()), 12);
-        let again = cursor.ask(&ask(63, 4096, true, None, false), || unreachable!()).unwrap();
+        let again = cursor.ask(&ask(63, 4096, true, None, false), |_| unreachable!()).unwrap();
         assert_eq!(again.status, Status::SUCCESS);
         assert_eq!(name_at(&again.bytes, 0, 60, 114), "A1.txt");
     }
@@ -287,7 +328,7 @@ mod tests {
     #[test]
     fn several_entries_are_aligned_and_sorted() {
         let mut cursor = Cursor::default();
-        let got = cursor.ask(&ask(63, 4096, false, Some("B*"), false), || Ok(folder())).unwrap();
+        let got = cursor.ask(&ask(63, 4096, false, Some("B*"), false), |_| Ok(folder())).unwrap();
         assert_eq!((got.status, got.information), (Status::SUCCESS, 0xfe));
         assert_eq!(u32::from_le_bytes(got.bytes[0..4].try_into().unwrap()), 0x80);
         assert_eq!(
@@ -297,10 +338,10 @@ mod tests {
         assert_eq!(&got.bytes[0x80..0x84], &[0; 4], "最后一条的下一条是 0");
 
         let mut cursor = Cursor::default();
-        cursor.ask(&ask(63, 4096, true, Some("B*"), false), || Ok(folder())).unwrap();
-        let short = cursor.ask(&ask(63, 124, true, None, false), || unreachable!()).unwrap();
+        cursor.ask(&ask(63, 4096, true, Some("B*"), false), |_| Ok(folder())).unwrap();
+        let short = cursor.ask(&ask(63, 124, true, None, false), |_| unreachable!()).unwrap();
         assert_eq!((short.status, short.information), (Status::BUFFER_OVERFLOW, 124));
-        let again = cursor.ask(&ask(63, 4096, true, None, false), || unreachable!()).unwrap();
+        let again = cursor.ask(&ask(63, 4096, true, None, false), |_| unreachable!()).unwrap();
         assert_eq!(name_at(&again.bytes, 0, 60, 114), "B2.txt");
     }
 
@@ -308,9 +349,9 @@ mod tests {
     #[test]
     fn the_entry_that_does_not_fit_waits() {
         let mut cursor = Cursor::default();
-        let got = cursor.ask(&ask(63, 200, false, Some("B*"), false), || Ok(folder())).unwrap();
+        let got = cursor.ask(&ask(63, 200, false, Some("B*"), false), |_| Ok(folder())).unwrap();
         assert_eq!((got.status, got.information), (Status::SUCCESS, 0x7e));
-        let next = cursor.ask(&ask(63, 200, false, None, false), || unreachable!()).unwrap();
+        let next = cursor.ask(&ask(63, 200, false, None, false), |_| unreachable!()).unwrap();
         assert_eq!(name_at(&next.bytes, 0, 60, 114), "B2.txt");
     }
 
@@ -318,9 +359,9 @@ mod tests {
     #[test]
     fn restart_with_a_new_mask_replaces_it() {
         let mut cursor = Cursor::default();
-        let got = cursor.ask(&ask(12, 4096, true, Some("B*"), false), || Ok(folder())).unwrap();
+        let got = cursor.ask(&ask(12, 4096, true, Some("B*"), false), |_| Ok(folder())).unwrap();
         assert_eq!(name_at(&got.bytes, 0, 8, 12), "B1.txt");
-        let restart = cursor.ask(&ask(12, 4096, false, Some("A*"), true), || Ok(folder())).unwrap();
+        let restart = cursor.ask(&ask(12, 4096, false, Some("A*"), true), |_| Ok(folder())).unwrap();
         assert_eq!((restart.status, restart.information), (Status::SUCCESS, 12 + 12));
         assert_eq!(name_at(&restart.bytes, 0, 8, 12), "A1.txt");
         assert_eq!(&restart.bytes[0..4], &[0; 4]);
@@ -330,10 +371,10 @@ mod tests {
     #[test]
     fn nothing_found_first_then_no_more() {
         let mut cursor = Cursor::default();
-        assert_eq!(cursor.ask(&ask(12, 4096, false, Some("Z*"), false), || Ok(folder())), Err(Status::NO_SUCH_FILE));
+        assert_eq!(cursor.ask(&ask(12, 4096, false, Some("Z*"), false), |_| Ok(folder())), Err(Status::NO_SUCH_FILE));
         let no_more = Listed { status: Status::NO_MORE_FILES, bytes: Vec::new(), information: 0 };
-        assert_eq!(cursor.ask(&ask(12, 4096, false, None, false), || unreachable!()), Ok(no_more));
-        let restart = cursor.ask(&ask(12, 4096, false, None, true), || Ok(folder())).unwrap();
+        assert_eq!(cursor.ask(&ask(12, 4096, false, None, false), |_| unreachable!()), Ok(no_more));
+        let restart = cursor.ask(&ask(12, 4096, false, None, true), |_| Ok(folder())).unwrap();
         assert_eq!(restart.status, Status::NO_MORE_FILES, "重来没给条件，照旧 Z*");
     }
 
@@ -368,7 +409,7 @@ mod tests {
         entries.push(file("..", 0));
         entries.push(file(".", 0));
         entries.push(file("!a", 0));
-        let got = cursor.ask(&ask(12, 4096, false, None, false), || Ok(entries)).unwrap();
+        let got = cursor.ask(&ask(12, 4096, false, None, false), |_| Ok(entries)).unwrap();
         let mut names = Vec::new();
         let mut at = 0;
         loop {

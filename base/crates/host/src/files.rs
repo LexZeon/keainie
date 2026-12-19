@@ -758,12 +758,23 @@ fn entry(folder: &std::path::Path, name: &str) -> Option<std::path::PathBuf> {
     if exact.symlink_metadata().is_ok() {
         return Some(exact);
     }
-    // 这台 Mac 的盘不分大小写时，上面就找到了；分大小写的盘才走到这里
+    // 盘不分大小写时上面就找到了，没找到就是没有（ADR 0306：以前每次新建文件都把整个文件夹读一遍）；分大小写的盘才一个个比
+    if ignores_case(folder) {
+        return None;
+    }
     std::fs::read_dir(folder)
         .ok()?
         .flatten()
         .map(|e| e.path())
         .find(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| same_name(n, name)))
+}
+
+/// `folder` 所在的盘是不是不分大小写（`man pathconf` 的 `_PC_CASE_SENSITIVE`：1 是分、0 是不分）。问不出来的当分，照旧一个个比
+fn ignores_case(folder: &std::path::Path) -> bool {
+    use std::os::unix::ffi::OsStrExt;
+    let Ok(path) = std::ffi::CString::new(folder.as_os_str().as_bytes()) else { return false };
+    // 安全：path 以 0 结尾、在这次调用里一直有效
+    unsafe { libc::pathconf(path.as_ptr(), libc::_PC_CASE_SENSITIVE) == 0 }
 }
 
 /// 两个名字是不是同一个：不分大小写
@@ -1673,7 +1684,7 @@ impl Storage for MacFile {
     /// 读文件夹：另开一个 fd 给 `fdopendir`（`man fdopendir`：它接管这个 fd，从 fd 当前的位置读，所以先 `rewinddir`），
     /// 每一条再 `fstatat` 拿大小、时间（跟着链接走，链接坏了就看链接本身）。名字是 UTF-8 的换成 UTF-16。
     /// 属性、时间、分配量和 NtQueryAttributesFile、第 5 类一样算；编号是 inode。
-    fn entries(&self) -> Result<Vec<base_nt::listing::Entry>, Status> {
+    fn entries(&self, keep: &dyn Fn(&[u16]) -> bool) -> Result<Vec<base_nt::listing::Entry>, Status> {
         use std::ffi::CStr;
         use std::os::unix::ffi::OsStrExt;
         // 文件夹自己的路径：只有要按路径读记录时才问（记过的不用，ADR 0255）
@@ -1710,6 +1721,12 @@ impl Storage for MacFile {
             if self.root && matches!(name.to_bytes(), b"." | b"..") {
                 continue;
             }
+            // 先比名字，对不上的不取信息（ADR 0306）：按确切名字查一个文件时，几百项的文件夹只取一项
+            let text = String::from_utf8_lossy(std::ffi::OsStr::from_bytes(name.to_bytes()).as_bytes()).into_owned();
+            let wide: Vec<u16> = text.encode_utf16().collect();
+            if !keep(&wide) {
+                continue;
+            }
             let mut stat: libc::stat = unsafe { std::mem::zeroed() };
             // 安全：dirfd 属于开着的 dir，name 以 0 结尾，stat 是自己的内存
             let found = unsafe {
@@ -1720,7 +1737,6 @@ impl Storage for MacFile {
                 // 读的时候刚被删了
                 continue;
             }
-            let text = String::from_utf8_lossy(std::ffi::OsStr::from_bytes(name.to_bytes()).as_bytes()).into_owned();
             let folder = stat.st_mode & libc::S_IFMT == libc::S_IFDIR;
             // 属性、时间和按名字查的一样（ADR 0251）。别的按 Mac 的路径读，文件夹没有记号的就都没有记录；
             // 记过、状态改动时间没变的不再问（ADR 0255）
@@ -1737,7 +1753,7 @@ impl Storage for MacFile {
             let (times, attributes) =
                 crate::winmeta::answer(&crate::winmeta::Facts::of_stat(&stat), record.as_ref(), false);
             entries.push(base_nt::listing::Entry {
-                name: text.encode_utf16().collect(),
+                name: wide,
                 times,
                 end_of_file: if folder { 0 } else { stat.st_size as u64 },
                 allocation: if folder { 0 } else { stat.st_blocks as u64 * 512 },
@@ -1782,6 +1798,42 @@ mod tests {
         drop((file, folder));
         std::fs::remove_file(&path).unwrap();
         std::fs::remove_dir(&dir).unwrap();
+    }
+
+    /// 盘分不分大小写照 `pathconf` 问（ADR 0306）：问出来的要和真的试一下一样；不分大小写的盘上，
+    /// 按原样找不到就是没有，大小写不同的照样找得到
+    #[test]
+    fn case_insensitive_folders_are_known() {
+        let dir = std::env::temp_dir().join(format!("keainie-base-case-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("a.txt"), b"x").unwrap();
+        let really = dir.join("A.TXT").symlink_metadata().is_ok();
+        assert_eq!(ignores_case(&dir), really);
+        assert_eq!(entry(&dir, "A.txt").map(|p| p.symlink_metadata().is_ok()), Some(true));
+        assert_eq!(entry(&dir, "b.txt"), None);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// 列文件夹时只交要的名字（ADR 0306）：不要的不取信息，也不交
+    #[test]
+    fn listing_hands_back_only_the_names_kept() {
+        let dir = std::env::temp_dir().join(format!("keainie-base-keep-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for name in ["a.txt", "b.txt", "中文.txt"] {
+            std::fs::write(dir.join(name), b"x").unwrap();
+        }
+        let folder = wrap(std::fs::File::open(&dir).unwrap().into(), false).unwrap();
+        let names = |keep: &dyn Fn(&[u16]) -> bool| {
+            let mut names: Vec<String> =
+                folder.storage().entries(keep).unwrap().iter().map(|e| String::from_utf16(&e.name).unwrap()).collect();
+            names.sort();
+            names
+        };
+        let wanted: Vec<u16> = "中文.txt".encode_utf16().collect();
+        assert_eq!(names(&|n| n == wanted.as_slice()), ["中文.txt"]);
+        assert_eq!(names(&|_| true), [".", "..", "a.txt", "b.txt", "中文.txt"]);
+        drop(folder);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// Codex T-224：命名管道没人连的那一端在实例里等着，这时开的子进程不能继承它（不然对面关了也等不到断开）
@@ -2014,7 +2066,7 @@ mod tests {
                 false,
             )
             .unwrap();
-            let entries = opened.storage().entries().unwrap();
+            let entries = opened.storage().entries(&|_| true).unwrap();
             entries
                 .iter()
                 .map(|e| (String::from_utf16(&e.name).unwrap(), e.attributes))
@@ -2428,7 +2480,7 @@ mod tests {
             let mut names: Vec<String> = folder
                 .unwrap()
                 .storage()
-                .entries()
+                .entries(&|_| true)
                 .unwrap()
                 .iter()
                 .map(|e| String::from_utf16(&e.name).unwrap())

@@ -264,6 +264,7 @@
 | [0303](0303-render-passes-and-shown-refresh-rate.md) | 乙每帧 3 个渲染通道是游戏的 2 个加 DXMT 交帧 1 个；少两次交给显卡省不到 1%，不改（没成）；放副屏时刷新率改问副屏；120 帧还没查清 | 已采纳 |
 | [0304](0304-target-list-any-windows-software.md) | 终点扩成任意 Windows 软件都能跑；第一性 1 跟着改；「还剩多少」按目标清单（游戏加日常软件，0～5 档，两条路各一列）数 | 已采纳 |
 | [0305](0305-first-target-measurements.md) | 目标清单第一次量：7-Zip、Notepad++、Everything；默认运行时还剩 94.6%、底座 99.2%；底座解压慢 20 倍在列目录，下一轮插队修 | 已采纳 |
+| [0306](0306-listing-and-lookup-by-name.md) | 按名字查一个文件不再把整个文件夹比一遍：列目录先比名字、没通配符的快路、不分大小写的盘新建文件不读文件夹；7-Zip 解压 10.7 → 4.25 秒 | 已采纳 |
 | [0288](0288-named-objects-across-processes.md) | 有名字的对象跨进程：两个 BaseNamedObjects 里的事件、互斥体、信号量、没有文件的 file mapping 几个进程共用（ADR 0244 的表加一段，`NtOpenEvent`、`NtOpenMutant`、`NtOpenSemaphore`），拥有互斥体的进程没了答 WAIT_ABANDONED，最后一个句柄关了名字没了，名字长度 0 是没名字；叫醒别的进程用公开的 `os_sync_wake_by_address_all`；`Named/` 30 / 30 | 已采纳 |
 | [0287](0287-cursor-and-icon.md) | 光标和图标：系统光标、LoadCursor、SetCursor、ShowCursor 的计数、GetCursorInfo、ClipCursor（右下不含、换到别的进程放开）、DrawIconEx、WM_SETCURSOR 照真 Windows，像素最高字节照真 Windows；Mac 上跟着换 NSCursor、藏起来，关住时只收移动量、切走马上放开；窗口 508 / 614、Mac 输入 74 / 74 | 已采纳 |
 | [0286](0286-message-box.md) | 出错框：MessageBoxW 在底座上能弹、有字、按钮能点、答对的值；系统自带的 14 个类照真 Windows 登记，子窗口先建的在上面，列窗口（BuildHwndList）、找窗口（不分大小写、找不到不设错误码）、GetWindow、GetAncestor、桌面窗口、属性、WM_SETTEXT 和 WM_GETTEXT；窗口 458 / 540 | 已采纳 |

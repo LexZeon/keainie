@@ -731,11 +731,14 @@
     **主线轮：目标清单第一次量**（[ADR 0305](adr/0305-first-target-measurements.md)）：7-Zip 26.06、Notepad++ 8.9.9.1、Everything 1.4.1.1032，
     摘要都对上，测完删干净。默认运行时 7-Zip 3 档（解压比 Mac 原生慢 9.6 倍）、另两个 2 档，**还剩 94.6%**；底座上命令行 7z.exe 能压能解、
     中文名对（启动 0.09 秒），但解压慢 20 倍，7zFM 崩，算 1 档，**还剩 99.2%**。解压慢在 `NtQueryDirectoryFile`：1 万次 5.7 秒。底座分数不变。
-    **下一轮（底座，插队）：列目录给了确切名字只查那一项**：`ZwQueryDirectoryFile` 的 FileName 没通配符时只答那个名字，底座现在每次读整个文件夹、
-    逐项取信息（`files.rs` 的 `entries`，`listing.rs` 的 `ask`）。先写测试（几百个文件的文件夹里按名字查，答案和原来一样，大小写不同也找得到），
-    再改；量 7-Zip 解压前后。第一条命令（跑过两遍：`NtQueryDirectoryFile` 1.0～1.1 万次 5.7～6.2 秒、`NtCreateFile` 约 2 万次 2.4～2.7 秒；计数每秒追加一块，最后一块不一定到结尾，比前后要看同一种块）：
-    `cd $S/b7z/w && rm -rf 解开 ../count.txt && KEAINIE_BASE_COUNT=$S/b7z/count.txt $S/count-target/x86_64-apple-darwin/release/keainie-base --ntdll-start $S/rt-0013/lib/wine/x86_64-windows/ntdll.dll ../app/7z.exe x -o解开 out.7z > /dev/null; tail -40 ../count.txt | sort -t$'\t' -k3 -rn | head -3`
-    之后 `NtCreateFile` 每次 0.12 毫秒（多半也是按名字一项项比），再之后 7zFM 的崩（困难地图）。
+    **底座轮（插队）：按名字查一个文件时不再把整个文件夹比一遍**（[ADR 0306](adr/0306-listing-and-lookup-by-name.md)）：列目录时读文件夹的一边先比名字、
+    对不上的不取信息；没有通配符的条件比长度再比大写（取样看出原来每项填一张通配符的表，占 31.8%）；不分大小写的盘（`pathconf`）上新建文件不再读文件夹。
+    7-Zip 解压 43 MB、5344 个文件 10.7 → **4.25 秒**（默认运行时 4.81，Mac 原生 0.51），压缩 5.69 → 5.3 秒，结果一样。
+    剩下的：读目录约 20%、共享方式表约 21%、`locate` 每层 `lstat` 加 `stat` 约 15%。
+    **下一轮（底座，崩溃插队）：7zFM 在底座上崩**（困难地图）：`Rust cannot catch foreign exceptions`，先在入口接住外来的异常、打出是哪个 Mac 接口抛的，
+    再补菜单那几个调用（`NtUserCreateMenu`、`NtUserCreatePopupMenu`、`NtUserThunkedMenuItemInfo`……20 个）。第一条命令（跑过：打出那一行，退出 134）：
+    `cd $S/b7z/w && KEAINIE_BASE_SHOW_ON=1 timeout 30 $S/base-target/x86_64-apple-darwin/release/keainie-base --ntdll-start $S/rt-0013/lib/wine/x86_64-windows/ntdll.dll ../app/7zFM.exe 2>&1 | grep -v 底座还没做 | head -3`
+    之后：共享方式表（开放寻址，删掉的项留着）、`locate` 每层两次取信息，都拿 7-Zip 解压量。
     **再之后（底座）：120 帧是谁定的**：DXMT 读程序当前文件夹里的 `dxmt.conf`，用它开日志、限帧，看它拿到的刷新率和 `SyncInterval`。
     第一条命令（跑过：DXMT 读到了，60 帧，每帧指令 28.66 百万条、比平常多 57%，限帧时游戏在空转；那一阵不放它也是 60 帧，要在跑成 120 的时段对照）：
     `printf 'd3d11.preferredMaxFrameRate = 60\n' > $S/doom-d3d/dxmt.conf; KEAINIE_BASE_SHOW_ON=1 tools/base-perf/game-cost.sh <底座> <ntdll.dll> $S/doom-d3d $S/cfg 1; rm $S/doom-d3d/dxmt.conf`
@@ -1188,6 +1191,8 @@
 
 - 目标清单第一次量那一轮（主线，ADR 0305）：下载的东西先和官方公布的 sha256 对上再跑（这一轮有一个先跑了才发现是旧版）；
   同一份数据三条路一起量（Mac 原生、默认运行时、底座），差得最多的那条用带计数的底座跑一遍，原因当场就能看到。
+- 列目录那一轮（底座，ADR 0306）：第一步按读代码猜的改完只快了 17%，带取样一看大头是另一处（比名字时每项填表）。
+  改性能先取样看函数，每改一步重量一次，ADR 里每一步的数都留着。
 ## 每轮规矩
 - 每轮开头先看上一次推送的 CI：`gh run list -b main -L 3`，ci、smoke 红的先修再干新活（顾问 2026-12-14：ci 红了 30 来个提交没人发现，ADR 0235「后来」）；没分到机器的由 `requeue.yml` 自动再排（ADR 0031「后来」），answers-probe 分支探题时的红不用管。
 - 留下一个能跑的提交。一条路 3 次不通就换，记进困难地图。连续 5 轮分数没动，自己复盘（用户 2026-12-18：以后没有顾问），写进流程改进日志。
