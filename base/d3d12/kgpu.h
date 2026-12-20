@@ -17,6 +17,8 @@ enum kgpu_call {
     KGPU_PIPELINE_CREATE,   /* struct kgpu_pipeline_create */
     KGPU_ROOT_CREATE,       /* struct kgpu_root_create */
     KGPU_SAMPLER_CREATE,    /* struct kgpu_sampler_create */
+    KGPU_HEAP_CREATE,       /* struct kgpu_heap_create */
+    KGPU_ALLOCATION_INFO,   /* struct kgpu_allocation_info */
     KGPU_CALL_COUNT
 };
 
@@ -34,6 +36,7 @@ struct kgpu_device_info {
 #define KGPU_USE_RENDER_TARGET 1u
 #define KGPU_USE_SHADER_READ 2u
 #define KGPU_USE_SHADER_WRITE 4u
+#define KGPU_USE_DEPTH_STENCIL 8u
 
 struct kgpu_texture_create {
     uint32_t dxgi_format; /* DXGI_FORMAT 的数 */
@@ -41,6 +44,7 @@ struct kgpu_texture_create {
     uint32_t dimension;   /* 1、2、3 维 */
     uint32_t use;
     uint64_t texture;     /* 出：句柄，0 是没建成 */
+    uint64_t heap, offset; /* 放进堆：堆的句柄和从哪个字节起；heap 为 0 是单独建 */
 };
 
 struct kgpu_buffer_create {
@@ -50,6 +54,21 @@ struct kgpu_buffer_create {
     uint64_t buffer;      /* 出：句柄 */
     uint64_t contents;    /* 出：cpu_visible 时内容在这个进程里的地址 */
     uint64_t gpu_address; /* 出：显卡看到的地址（MTLBuffer 的 gpuAddress），当 D3D12 的 GPU 虚拟地址用；画图命令带它，Mac 那一半认回是哪个缓冲 */
+    uint64_t heap, offset; /* 放进堆：堆的句柄和从哪个字节起；heap 为 0 是单独建 */
+};
+
+/* 堆（ID3D12Heap）：一块显存，资源按偏移放进去，放在同一处的资源共用内存（D3D12 的「放置资源」） */
+struct kgpu_heap_create {
+    uint64_t bytes;
+    uint32_t cpu_visible; /* 上传堆、回读堆 */
+    uint32_t reserved;
+    uint64_t heap;        /* 出：句柄 */
+};
+
+/* 一个纹理放进堆要占多大、多齐（Metal 自己算的，Windows 那一半再凑到 D3D12 的 64K） */
+struct kgpu_allocation_info {
+    struct kgpu_texture_create texture; /* 只看描述，不建 */
+    uint64_t bytes, alignment;          /* 出：0 是这种纹理建不了 */
 };
 
 /* 管线状态。着色器是 DXIL 原样（Mac 那一半翻成 Metal 着色语言再编），输入布局一项一个 kgpu_input_element */
@@ -82,6 +101,15 @@ struct kgpu_pipeline_create {
     uint32_t front_counter_clockwise;
     uint32_t wireframe;
     uint32_t depth_clip;
+    /* 深度模板：照 D3D12_DEPTH_STENCIL_DESC 原样（比较函数、模板操作都是 D3D12 的数） */
+    uint32_t depth_format;               /* DXGI_FORMAT，0 是没有深度模板 */
+    uint32_t depth_enable, depth_write, depth_func;
+    uint32_t stencil_enable, stencil_read_mask, stencil_write_mask;
+    uint32_t front_fail, front_depth_fail, front_pass, front_func;
+    uint32_t back_fail, back_depth_fail, back_pass, back_func;
+    int32_t depth_bias;
+    float depth_bias_clamp, slope_scaled_depth_bias;
+    uint32_t reserved2;
     uint64_t pipeline;                   /* 出：句柄，0 是没建成 */
     char error[512];                     /* 出：没建成时说为什么（UTF-8） */
 };
@@ -108,6 +136,7 @@ enum {
     KGPU_DESCRIPTOR_RW_TEXTURE,    /* 着色器读写的纹理（UAV） */
     KGPU_DESCRIPTOR_CONSTANTS,     /* 常量缓冲（CBV），offset 是 GPU 虚拟地址 */
     KGPU_DESCRIPTOR_SAMPLER,       /* object 是采样器 */
+    KGPU_DESCRIPTOR_DEPTH_STENCIL, /* object 是纹理，mip、layer；size 的第 0 位只读深度、第 1 位只读模板 */
 };
 struct kgpu_descriptor {
     uint16_t kind;
@@ -158,6 +187,8 @@ enum {
     KGPU_OP_ROOT_TABLE,          /* struct kgpu_op_root_value：描述符表，value 是表头那一格的地址 */
     KGPU_OP_DISPATCH,            /* struct kgpu_op_dispatch */
     KGPU_OP_COPY_BUFFER,         /* struct kgpu_op_copy_buffer */
+    KGPU_OP_CLEAR_DEPTH,         /* struct kgpu_op_clear_depth */
+    KGPU_OP_STENCIL_REF,         /* struct kgpu_op_stencil_ref */
 };
 
 struct kgpu_op_clear_color {
@@ -183,6 +214,8 @@ struct kgpu_op_set_targets {
     uint32_t mips[KGPU_MAX_TARGETS];
     uint32_t layers[KGPU_MAX_TARGETS];
     uint32_t count, reserved;
+    uint64_t depth; /* 深度模板纹理，0 是没有 */
+    uint32_t depth_mip, depth_layer;
 };
 
 struct kgpu_op_set_pipeline {
@@ -241,6 +274,21 @@ struct kgpu_op_copy_buffer {
     struct kgpu_op head;
     uint64_t to, from;
     uint64_t to_offset, from_offset, bytes;
+};
+
+/* 清深度模板：flags 第 0 位清深度、第 1 位清模板（D3D12_CLEAR_FLAGS） */
+struct kgpu_op_clear_depth {
+    struct kgpu_op head;
+    uint64_t texture;
+    uint32_t mip, layer;
+    uint32_t flags;
+    float depth;
+    uint32_t stencil, reserved;
+};
+
+struct kgpu_op_stencil_ref {
+    struct kgpu_op head;
+    uint32_t value, reserved;
 };
 
 #endif

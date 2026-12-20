@@ -12,9 +12,9 @@ gen="$out/gen"
 mkdir -p "$out/x86_64-windows" "$out/x86_64-unix" "$gen"
 printf '#include <windows.h>\n#include <d3d12.h>\n#include <dxgi1_6.h>\n' > "$gen/all.cpp"
 x86_64-w64-mingw32-g++ -std=c++17 -E -P "$gen/all.cpp" -o "$gen/all.i"
-python3 -I "$here/stubs.py" "$gen/all.i" IDXGIFactory6 IDXGIAdapter4 > "$gen/stubs-dxgi.h"
-python3 -I "$here/stubs.py" "$gen/all.i" ID3D12Device ID3D12CommandQueue ID3D12CommandAllocator ID3D12GraphicsCommandList ID3D12Fence \
-    ID3D12Resource ID3D12DescriptorHeap ID3D12RootSignature ID3D12PipelineState ID3D10Blob > "$gen/stubs-d3d12.h"
+python3 -I "$here/stubs.py" "$gen/all.i" IDXGIFactory7 IDXGIAdapter4 > "$gen/stubs-dxgi.h"
+python3 -I "$here/stubs.py" "$gen/all.i" ID3D12Device10 ID3D12CommandQueue ID3D12CommandAllocator ID3D12GraphicsCommandList7 ID3D12Fence1 \
+    ID3D12Resource2 ID3D12Heap1 ID3D12DescriptorHeap ID3D12RootSignature ID3D12PipelineState ID3D10Blob > "$gen/stubs-d3d12.h"
 # shellcheck disable=SC2054 # -Wl, 后面的逗号是给链接器的参数，不是数组分隔
 flags=(-std=c++17 -O2 -Wall -Wextra -Werror -Wno-unused-parameter -Wno-missing-field-initializers -fno-exceptions -fno-rtti
     -shared -static -Wl,--no-insert-timestamp -Wl,--enable-stdcall-fixup -I"$gen")

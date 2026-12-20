@@ -16,11 +16,28 @@ mkdir -p "$work/run"
 cp "$work/probe/d3d12-probe.exe" "$work/run/"
 for dll in dxgi d3d12; do ln -sf "$work/ours/x86_64-windows/$dll.dll" "$work/run/$dll.dll"; done
 (cd "$work/run" && timeout 60 "$base" --ntdll-start "$ntdll" ./d3d12-probe.exe 2> "$work/stderr.txt" | tr -d '\r' > "$work/ours.tsv")
-same() { grep -v -E '^D3D12/(info_|adapter	|can_create_12|feature_level_max|shader_model|root_signature|options|architecture|virtual_address)'; }
+same() { grep -v -E '^D3D12/(info_|adapter	|can_create_12|feature_level_max|shader_model|root_signature|options|architecture|virtual_address|heap_need)'; }
 same < "$here/answers/windows-2025.tsv" > "$work/want.tsv"
 same < "$work/ours.tsv" > "$work/got.tsv"
 total=$(grep -c '' "$work/want.tsv")
 right=$(comm -12 <(sort "$work/want.tsv") <(sort "$work/got.tsv") | grep -c '')
+# 资源放进堆要占多大（heap_need）各家显卡本来就不一样（文档：GetResourceAllocationInfo 看显卡）；苹果芯片给纹理多留无损压缩的地方。
+# 不逐字比，查每一项都不比真 Windows 小、都按 64K 对齐（小了程序会把下一个资源叠上来）
+want_need=$(grep '^D3D12/heap_need	' "$here/answers/windows-2025.tsv")
+got_need=$(grep '^D3D12/heap_need	' "$work/ours.tsv")
+if [ -n "$want_need" ]; then
+    total=$((total + 1))
+    if python3 -I -c '
+import re, sys
+def read(line): return {name: (int(size), int(align)) for name, size, align in re.findall(r"(\w+)=(\d+)/(\d+)", line)}
+want, got = read(sys.argv[1]), read(sys.argv[2])
+fits = lambda name: got[name][0] >= want[name][0] and got[name][0] % 65536 == 0 and got[name][1] % 65536 == 0
+sys.exit(0 if want and want.keys() == got.keys() and all(fits(name) for name in want) else 1)' "$want_need" "$got_need"; then
+        right=$((right + 1))
+    else
+        echo "占用大小不对：真 Windows ${want_need}，我们 ${got_need}"
+    fi
+fi
 diff "$work/want.tsv" "$work/got.tsv"
 grep -a '没做' "$work/stderr.txt"
 echo "D3D12 $right / $total"

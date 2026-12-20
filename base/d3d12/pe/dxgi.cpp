@@ -66,12 +66,12 @@ struct Adapter final : Com<Stub_IDXGIAdapter4> {
     }
 };
 
-struct Factory final : Com<Stub_IDXGIFactory6> {
+struct Factory final : Com<Stub_IDXGIFactory7> {
     UINT flags;
     explicit Factory(UINT creation_flags) : flags(creation_flags) {}
     bool is(REFIID iid) override
     {
-        return one_of<IDXGIObject, IDXGIFactory, IDXGIFactory1, IDXGIFactory2, IDXGIFactory3, IDXGIFactory4, IDXGIFactory5, IDXGIFactory6>(iid);
+        return one_of<IDXGIObject, IDXGIFactory, IDXGIFactory1, IDXGIFactory2, IDXGIFactory3, IDXGIFactory4, IDXGIFactory5, IDXGIFactory6, IDXGIFactory7>(iid);
     }
     HRESULT adapter(UINT index, REFIID iid, void **out)
     {

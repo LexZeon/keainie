@@ -59,5 +59,16 @@ D3D12/quad_draw	close=00000000 wait=0 covered=2304 removed=00000000
 D3D12/quad_pixels	(9,9)=0,0,200,255 (20,9)=32,0,200,255 (33,20)=64,64,200,255 (54,9)=96,0,200,255 (9,54)=0,192,200,255 (54,54)=96,192,200,255 (31,32)=32,128,200,255 (4,4)=0,0,0,255
 D3D12/compute_pipeline	root=00000000 pipeline=00000000
 D3D12/compute_write	close=00000000 wait=0 [0]=7 [1]=11 [63]=251 [64]=65735 [127]=65979 sum=4219264 mixed=8651b800 removed=00000000
+D3D12/heap_create	upload=00000000 readback=00000000 textures=00000000 size=262144 align=65536 type=2 flags=c0 odd=00000000 odd_size=100000 odd_align=65536
+D3D12/heap_need	buffer5000=65536/65536 texture16=65536/65536 texture256=262144/65536
+D3D12/heap_wrong	misaligned=80070057 outside=80070057 texture_in_buffer_heap=80070057
+D3D12/heap_place	buffer=00000000 texture=00000000 readback=00000000 texture_heap=00000000 type=1 flags=44
+D3D12/heap_alias	create=00000000 first=22222222 third=33333333
+D3D12/heap_copy	close=00000000 wait=0 (3,5)=48,80,6,255 (15,15)=240,240,0,255 mixed=1ac0a000 removed=00000000
+D3D12/depth_pipeline	less=00000000 greater=00000000
+D3D12/depth_less	close=00000000 wait=0 covered=1682 white=1170 (32,32)=62,124,70,255 (20,46)=213,12,30,255 (32,10)=255,255,255,255 (32,55)=255,255,255,255 (10,58)=255,255,255,255 (2,2)=0,0,0,255 removed=00000000
+D3D12/depth_half	close=00000000 wait=0 covered=512 white=0 (32,32)=62,124,70,255 (20,46)=213,12,30,255 (32,10)=0,0,0,255 (32,55)=0,0,0,255 (10,58)=0,0,0,255 (2,2)=0,0,0,255 removed=00000000
+D3D12/depth_greater	close=00000000 wait=0 covered=1682 white=1682 (32,32)=255,255,255,255 (20,46)=255,255,255,255 (32,10)=255,255,255,255 (32,55)=255,255,255,255 (10,58)=255,255,255,255 (2,2)=0,0,0,255 removed=00000000
+D3D12/depth_equal	close=00000000 wait=0 covered=0 white=0 (32,32)=0,0,0,255 (20,46)=0,0,0,255 (32,10)=0,0,0,255 (32,55)=0,0,0,255 (10,58)=0,0,0,255 (2,2)=0,0,0,255 removed=00000000
 D3D12/release	0
 END	ok

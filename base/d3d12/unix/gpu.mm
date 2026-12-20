@@ -92,6 +92,27 @@ static MTLPixelFormat pixel_format(uint32_t dxgi)
     }
 }
 
+// 深度模板的格式：D3D12 的深度格式，以及建深度纹理时常用的无类型格式（程序要同一张纹理既当深度又给着色器读时这样建）。
+// Metal 在苹果芯片上没有 24 位深度加 8 位模板，D24S8 用 32 位浮点深度加 8 位模板（深度只会更准）
+static MTLPixelFormat depth_format(uint32_t dxgi)
+{
+    switch (dxgi) {
+    case 40: // D32_FLOAT
+    case 39: // R32_TYPELESS
+        return MTLPixelFormatDepth32Float;
+    case 20: // D32_FLOAT_S8X24_UINT
+    case 19: // R32G8X24_TYPELESS
+    case 45: // D24_UNORM_S8_UINT
+    case 44: // R24G8_TYPELESS
+        return MTLPixelFormatDepth32Float_Stencil8;
+    case 55: // D16_UNORM
+    case 53: // R16_TYPELESS
+        return MTLPixelFormatDepth16Unorm;
+    default: return MTLPixelFormatInvalid;
+    }
+}
+static bool has_stencil(MTLPixelFormat format) { return format == MTLPixelFormatDepth32Float_Stencil8; }
+
 // 顶点属性的格式和一个占几个字节（同一份公开文档）
 static MTLVertexFormat vertex_format(uint32_t dxgi, uint32_t &bytes)
 {
@@ -124,12 +145,11 @@ static MTLVertexFormat vertex_format(uint32_t dxgi, uint32_t &bytes)
     return MTLVertexFormatInvalid;
 }
 
-static unsigned texture_create(void *raw)
+// 纹理的描述：建纹理、问放进堆要占多大都用它；格式不认答 nil
+static MTLTextureDescriptor *texture_descriptor(const struct kgpu_texture_create *args, MTLStorageMode storage)
 {
-    struct kgpu_texture_create *args = (struct kgpu_texture_create *)raw;
-    args->texture = 0;
-    MTLPixelFormat format = pixel_format(args->dxgi_format);
-    if (format == MTLPixelFormatInvalid || args->dimension != 2) return STATUS_NOT_SUPPORTED;
+    MTLPixelFormat format = (args->use & KGPU_USE_DEPTH_STENCIL) ? depth_format(args->dxgi_format) : pixel_format(args->dxgi_format);
+    if (format == MTLPixelFormatInvalid || args->dimension != 2) return nil;
     MTLTextureDescriptor *desc = [MTLTextureDescriptor new];
     desc.textureType = args->depth_or_layers > 1 ? MTLTextureType2DArray : MTLTextureType2D;
     desc.pixelFormat = format;
@@ -137,14 +157,52 @@ static unsigned texture_create(void *raw)
     desc.height = args->height;
     desc.arrayLength = MAX(args->depth_or_layers, 1u);
     desc.mipmapLevelCount = MAX(args->mips, 1u);
-    desc.storageMode = MTLStorageModePrivate;
+    desc.storageMode = storage;
     MTLTextureUsage use = MTLTextureUsageShaderRead;
-    if (args->use & KGPU_USE_RENDER_TARGET) use |= MTLTextureUsageRenderTarget;
+    if (args->use & (KGPU_USE_RENDER_TARGET | KGPU_USE_DEPTH_STENCIL)) use |= MTLTextureUsageRenderTarget;
     if (args->use & KGPU_USE_SHADER_WRITE) use |= MTLTextureUsageShaderWrite;
     desc.usage = use;
-    id<MTLTexture> texture = [device() newTextureWithDescriptor:desc];
+    return desc;
+}
+
+static unsigned texture_create(void *raw)
+{
+    struct kgpu_texture_create *args = (struct kgpu_texture_create *)raw;
+    args->texture = 0;
+    id<MTLHeap> heap = args->heap ? (id<MTLHeap>)borrow(args->heap) : nil;
+    MTLTextureDescriptor *desc = texture_descriptor(args, heap ? heap.storageMode : MTLStorageModePrivate);
+    if (!desc) return STATUS_NOT_SUPPORTED;
+    id<MTLTexture> texture = heap ? [heap newTextureWithDescriptor:desc offset:args->offset] : [device() newTextureWithDescriptor:desc];
     if (!texture) return STATUS_NO_MEMORY;
     args->texture = give(texture);
+    return STATUS_SUCCESS;
+}
+
+static unsigned allocation_info(void *raw)
+{
+    struct kgpu_allocation_info *args = (struct kgpu_allocation_info *)raw;
+    args->bytes = args->alignment = 0;
+    MTLTextureDescriptor *desc = texture_descriptor(&args->texture, MTLStorageModePrivate);
+    if (!desc) return STATUS_NOT_SUPPORTED;
+    MTLSizeAndAlign need = [device() heapTextureSizeAndAlignWithDescriptor:desc];
+    args->bytes = need.size;
+    args->alignment = need.align;
+    return STATUS_SUCCESS;
+}
+
+// 堆：Metal 的放置堆（资源放在哪由我们给偏移，放在同一处的共用内存，和 D3D12 一样）
+static unsigned heap_create(void *raw)
+{
+    struct kgpu_heap_create *args = (struct kgpu_heap_create *)raw;
+    args->heap = 0;
+    MTLHeapDescriptor *desc = [MTLHeapDescriptor new];
+    desc.type = MTLHeapTypePlacement;
+    desc.size = MAX(args->bytes, (uint64_t)1);
+    desc.storageMode = args->cpu_visible ? MTLStorageModeShared : MTLStorageModePrivate;
+    desc.hazardTrackingMode = MTLHazardTrackingModeTracked; // 屏障还没翻译，先让 Metal 自己管先后
+    id<MTLHeap> heap = [device() newHeapWithDescriptor:desc];
+    if (!heap) return STATUS_NO_MEMORY;
+    args->heap = give(heap);
     return STATUS_SUCCESS;
 }
 
@@ -153,9 +211,16 @@ static unsigned buffer_create(void *raw)
     struct kgpu_buffer_create *args = (struct kgpu_buffer_create *)raw;
     args->buffer = args->contents = args->gpu_address = 0;
     MTLResourceOptions options = args->cpu_visible ? MTLResourceStorageModeShared : MTLResourceStorageModePrivate;
-    id<MTLBuffer> buffer = [device() newBufferWithLength:MAX(args->bytes, (uint64_t)1) options:options];
+    id<MTLBuffer> buffer;
+    if (args->heap) {
+        id<MTLHeap> heap = (id<MTLHeap>)borrow(args->heap);
+        options = heap.storageMode == MTLStorageModeShared ? MTLResourceStorageModeShared : MTLResourceStorageModePrivate;
+        buffer = [heap newBufferWithLength:MAX(args->bytes, (uint64_t)1) options:options offset:args->offset];
+    } else {
+        buffer = [device() newBufferWithLength:MAX(args->bytes, (uint64_t)1) options:options];
+    }
     if (!buffer) return STATUS_NO_MEMORY;
-    if (args->cpu_visible) args->contents = (uint64_t)(uintptr_t)buffer.contents;
+    if (buffer.storageMode == MTLStorageModeShared) args->contents = (uint64_t)(uintptr_t)buffer.contents;
     args->gpu_address = buffer.gpuAddress;
     args->buffer = give(buffer);
     {
@@ -194,6 +259,8 @@ static unsigned release_object(void *raw)
 @property MTLWinding front;
 @property MTLTriangleFillMode fill;
 @property MTLDepthClipMode clip;
+@property(strong) id<MTLDepthStencilState> depth;
+@property float bias, bias_slope, bias_clamp;
 @end
 @implementation KeainiePipeline
 @end
@@ -201,6 +268,47 @@ static unsigned release_object(void *raw)
 static void say(struct kgpu_pipeline_create *args, NSString *what)
 {
     snprintf(args->error, sizeof args->error, "%s", what.UTF8String);
+}
+
+// D3D12_COMPARISON_FUNC（1 从不 … 8 总是）、D3D12_STENCIL_OP（1 保留 … 8 减一回绕）→ Metal
+static MTLCompareFunction compare_function(uint32_t f)
+{
+    static const MTLCompareFunction table[] = { MTLCompareFunctionAlways, MTLCompareFunctionNever, MTLCompareFunctionLess, MTLCompareFunctionEqual,
+                                                MTLCompareFunctionLessEqual, MTLCompareFunctionGreater, MTLCompareFunctionNotEqual,
+                                                MTLCompareFunctionGreaterEqual, MTLCompareFunctionAlways };
+    return table[f < 9 ? f : 0];
+}
+static MTLStencilOperation stencil_operation(uint32_t op)
+{
+    static const MTLStencilOperation table[] = { MTLStencilOperationKeep, MTLStencilOperationKeep, MTLStencilOperationZero, MTLStencilOperationReplace,
+                                                 MTLStencilOperationIncrementClamp, MTLStencilOperationDecrementClamp, MTLStencilOperationInvert,
+                                                 MTLStencilOperationIncrementWrap, MTLStencilOperationDecrementWrap };
+    return table[op < 9 ? op : 0];
+}
+// 深度没开：D3D12 既不测也不写（不是「测了总过」那么简单：写也关掉）
+static id<MTLDepthStencilState> depth_state(const struct kgpu_pipeline_create *args, MTLPixelFormat format)
+{
+    MTLDepthStencilDescriptor *d = [MTLDepthStencilDescriptor new];
+    if (format != MTLPixelFormatInvalid && args->depth_enable) {
+        d.depthCompareFunction = compare_function(args->depth_func);
+        d.depthWriteEnabled = args->depth_write != 0;
+    }
+    if (has_stencil(format) && args->stencil_enable) {
+        MTLStencilDescriptor *front = [MTLStencilDescriptor new], *back = [MTLStencilDescriptor new];
+        front.stencilFailureOperation = stencil_operation(args->front_fail);
+        front.depthFailureOperation = stencil_operation(args->front_depth_fail);
+        front.depthStencilPassOperation = stencil_operation(args->front_pass);
+        front.stencilCompareFunction = compare_function(args->front_func);
+        back.stencilFailureOperation = stencil_operation(args->back_fail);
+        back.depthFailureOperation = stencil_operation(args->back_depth_fail);
+        back.depthStencilPassOperation = stencil_operation(args->back_pass);
+        back.stencilCompareFunction = compare_function(args->back_func);
+        front.readMask = back.readMask = args->stencil_read_mask & 0xff;
+        front.writeMask = back.writeMask = args->stencil_write_mask & 0xff;
+        d.frontFaceStencil = front;
+        d.backFaceStencil = back;
+    }
+    return [device() newDepthStencilStateWithDescriptor:d];
 }
 
 static id<MTLFunction> shader_function(struct kgpu_pipeline_create *args, const char *which, uint64_t bytes, uint64_t size, kdxil::Shader &shader)
@@ -329,6 +437,13 @@ static unsigned pipeline_create(void *raw)
             desc.colorAttachments[i].pixelFormat = format;
             desc.colorAttachments[i].writeMask = write_mask(args->write_masks[i]);
         }
+        MTLPixelFormat depth = args->depth_format ? depth_format(args->depth_format) : MTLPixelFormatInvalid;
+        if (args->depth_format && depth == MTLPixelFormatInvalid) {
+            say(args, [NSString stringWithFormat:@"深度模板格式 %u 还不认", args->depth_format]);
+            return STATUS_NOT_SUPPORTED;
+        }
+        desc.depthAttachmentPixelFormat = depth;
+        if (has_stencil(depth)) desc.stencilAttachmentPixelFormat = depth;
         switch (args->topology_type) {
         case 1: desc.inputPrimitiveTopology = MTLPrimitiveTopologyClassPoint; break;
         case 2: desc.inputPrimitiveTopology = MTLPrimitiveTopologyClassLine; break;
@@ -350,6 +465,10 @@ static unsigned pipeline_create(void *raw)
         pipeline.front = args->front_counter_clockwise ? MTLWindingCounterClockwise : MTLWindingClockwise;
         pipeline.fill = args->wireframe ? MTLTriangleFillModeLines : MTLTriangleFillModeFill;
         pipeline.clip = args->depth_clip ? MTLDepthClipModeClip : MTLDepthClipModeClamp;
+        pipeline.depth = depth_state(args, depth);
+        pipeline.bias = (float)args->depth_bias;
+        pipeline.bias_slope = args->slope_scaled_depth_bias;
+        pipeline.bias_clamp = args->depth_bias_clamp;
         args->pipeline = give(pipeline);
         (void)slot_used;
     }
@@ -500,6 +619,7 @@ struct Recorder {
         uint32_t stride;
     } vertices[KGPU_MAX_VERTEX_SLOTS] = {};
     uint32_t width = 0, height = 0; // 当前渲染目标的大小（裁剪要夹在里面）
+    uint32_t stencil_ref = 0;
     id<MTLComputeCommandEncoder> computer_encoder;
     KeainiePipeline *compute_pipeline = nil;
     // 图形、计算各一套根签名和根参数：根常量的值、根描述符的地址、描述符表头那一格的地址
@@ -688,6 +808,8 @@ struct Recorder {
         [render setFrontFacingWinding:pipeline.front];
         [render setTriangleFillMode:pipeline.fill];
         [render setDepthClipMode:pipeline.clip];
+        [render setDepthStencilState:pipeline.depth];
+        [render setDepthBias:pipeline.bias slopeScale:pipeline.bias_slope clamp:pipeline.bias_clamp];
     }
     void apply_vertex(uint32_t slot)
     {
@@ -701,7 +823,7 @@ struct Recorder {
         if (render) return true;
         end_blit();
         end_compute();
-        if (!targets.count) return false;
+        if (!targets.count && !targets.depth) return false;
         MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
         for (uint32_t i = 0; i < targets.count && i < KGPU_MAX_TARGETS; i++) {
             if (!targets.textures[i]) continue;
@@ -716,8 +838,28 @@ struct Recorder {
                 height = (uint32_t)MAX(texture.height >> targets.mips[i], (NSUInteger)1);
             }
         }
+        if (targets.depth) {
+            id<MTLTexture> texture = borrow(targets.depth);
+            pass.depthAttachment.texture = texture;
+            pass.depthAttachment.level = targets.depth_mip;
+            pass.depthAttachment.slice = targets.depth_layer;
+            pass.depthAttachment.loadAction = MTLLoadActionLoad;
+            pass.depthAttachment.storeAction = MTLStoreActionStore;
+            if (has_stencil(texture.pixelFormat)) {
+                pass.stencilAttachment.texture = texture;
+                pass.stencilAttachment.level = targets.depth_mip;
+                pass.stencilAttachment.slice = targets.depth_layer;
+                pass.stencilAttachment.loadAction = MTLLoadActionLoad;
+                pass.stencilAttachment.storeAction = MTLStoreActionStore;
+            }
+            if (!width) {
+                width = (uint32_t)MAX(texture.width >> targets.depth_mip, (NSUInteger)1);
+                height = (uint32_t)MAX(texture.height >> targets.depth_mip, (NSUInteger)1);
+            }
+        }
         render = [commands renderCommandEncoderWithDescriptor:pass];
         if (!render) return false;
+        [render setStencilReferenceValue:stencil_ref];
         if (has_viewport) [render setViewport:viewport];
         apply_scissor();
         apply_pipeline();
@@ -770,6 +912,34 @@ static unsigned execute(void *raw)
                 [[r.commands renderCommandEncoderWithDescriptor:pass] endEncoding];
                 break;
             }
+            case KGPU_OP_CLEAR_DEPTH: {
+                const struct kgpu_op_clear_depth *clear = (const struct kgpu_op_clear_depth *)op;
+                r.end_render();
+                r.end_blit();
+                r.end_compute();
+                id<MTLTexture> texture = borrow(clear->texture);
+                MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
+                pass.depthAttachment.texture = texture;
+                pass.depthAttachment.level = clear->mip;
+                pass.depthAttachment.slice = clear->layer;
+                pass.depthAttachment.loadAction = (clear->flags & 1) ? MTLLoadActionClear : MTLLoadActionLoad;
+                pass.depthAttachment.storeAction = MTLStoreActionStore;
+                pass.depthAttachment.clearDepth = clear->depth;
+                if (has_stencil(texture.pixelFormat)) {
+                    pass.stencilAttachment.texture = texture;
+                    pass.stencilAttachment.level = clear->mip;
+                    pass.stencilAttachment.slice = clear->layer;
+                    pass.stencilAttachment.loadAction = (clear->flags & 2) ? MTLLoadActionClear : MTLLoadActionLoad;
+                    pass.stencilAttachment.storeAction = MTLStoreActionStore;
+                    pass.stencilAttachment.clearStencil = clear->stencil;
+                }
+                [[r.commands renderCommandEncoderWithDescriptor:pass] endEncoding];
+                break;
+            }
+            case KGPU_OP_STENCIL_REF:
+                r.stencil_ref = ((const struct kgpu_op_stencil_ref *)op)->value;
+                if (r.render) [r.render setStencilReferenceValue:r.stencil_ref];
+                break;
             case KGPU_OP_COPY_TEXTURE_TO_BUFFER: {
                 const struct kgpu_op_copy_texture_to_buffer *copy = (const struct kgpu_op_copy_texture_to_buffer *)op;
                 [r.blitter() copyFromTexture:borrow(copy->texture) sourceSlice:copy->layer sourceLevel:copy->mip
@@ -921,8 +1091,10 @@ static unsigned wait_idle(void *raw)
 
 typedef unsigned (*entry)(void *);
 extern "C" __attribute__((visibility("default"))) const entry __wine_unix_call_funcs[KGPU_CALL_COUNT] = {
-    device_info, texture_create, buffer_create, release_object, execute, wait_idle, pipeline_create, root_create, sampler_create,
+    device_info, texture_create, buffer_create, release_object, execute, wait_idle, pipeline_create, root_create, sampler_create, heap_create,
+    allocation_info,
 };
 static_assert(KGPU_DEVICE_INFO == 0 && KGPU_TEXTURE_CREATE == 1 && KGPU_BUFFER_CREATE == 2 && KGPU_RELEASE == 3 && KGPU_EXECUTE == 4 &&
-                  KGPU_WAIT_IDLE == 5 && KGPU_PIPELINE_CREATE == 6 && KGPU_ROOT_CREATE == 7 && KGPU_SAMPLER_CREATE == 8,
+                  KGPU_WAIT_IDLE == 5 && KGPU_PIPELINE_CREATE == 6 && KGPU_ROOT_CREATE == 7 && KGPU_SAMPLER_CREATE == 8 &&
+                  KGPU_HEAP_CREATE == 9 && KGPU_ALLOCATION_INFO == 10,
               "表的次序要和 kgpu_call 一样");

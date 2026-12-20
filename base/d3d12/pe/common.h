@@ -9,6 +9,7 @@
 #include "../kgpu.h"
 
 inline void kgpu_trace_later(const char *what);
+inline void kgpu_trace_said(const char *what);
 // 没做到的方法头一次被调到时说一行，之后不再说（桩在 stubs.py 生成的 stubs.h 里）
 inline void kgpu_not_done(bool &said, const char *what)
 {
@@ -34,7 +35,8 @@ inline void kgpu_say(const char *format, ...)
     line[length++] = '\n';
     DWORD written;
     WriteFile(GetStdHandle(STD_ERROR_HANDLE), line, (DWORD)length, &written, NULL);
-    kgpu_trace_later(line + 15);
+    line[length - 2] = 0;
+    kgpu_trace_said(line + 15);
 }
 
 // 探路用的记录：环境变量 KEAINIE_D3D12_TRACE 设了才记，一行一件事（程序问了哪项功能、要了哪个我们没有的接口）。
@@ -78,10 +80,29 @@ inline void kgpu_trace_later(const char *what)
 {
     if (kgpu_tracing() && kgpu_trace_to() != GetStdHandle(STD_ERROR_HANDLE)) kgpu_trace("没做 %s", what);
 }
+inline void kgpu_trace_said(const char *what)
+{
+    if (kgpu_tracing() && kgpu_trace_to() != GetStdHandle(STD_ERROR_HANDLE)) kgpu_trace("%s", what);
+}
 inline void kgpu_trace_iid(const char *what, REFIID iid)
 {
     kgpu_trace("%s {%08lx-%04x-%04x-%02x%02x-%02x%02x%02x%02x%02x%02x}", what, iid.Data1, iid.Data2, iid.Data3, iid.Data4[0], iid.Data4[1], iid.Data4[2],
                iid.Data4[3], iid.Data4[4], iid.Data4[5], iid.Data4[6], iid.Data4[7]);
+}
+
+// 探路用的开关：环境变量 KEAINIE_D3D12_EXPLORE=1 时，功能往高了报（12_1、着色器模型 6.6、绑定 3 档、波前运算这些我们还没做全的）。
+// 只为让卡在设备检查的程序接着往下走，一次说出它后面还要什么（手册「攻影之刃零的短期计划」台阶 B）；画出来的不保证对。
+// 默认关：不设就照实报。不认程序名；开了头一次用到时往标准错误和探路记录各说一行
+inline bool kgpu_exploring()
+{
+    static LONG decided = 0; // 0 没看过、1 关、2 开
+    if (!decided) {
+        char value[8];
+        DWORD length = GetEnvironmentVariableA("KEAINIE_D3D12_EXPLORE", value, sizeof value);
+        bool on = length == 1 && value[0] == '1';
+        if (InterlockedCompareExchange(&decided, on ? 2 : 1, 0) == 0 && on) kgpu_say("探路开关 KEAINIE_D3D12_EXPLORE 开着：功能往高了报，没做的照样没做");
+    }
+    return decided == 2;
 }
 
 // 过桥照 Wine 的 unix 库那套办法（底座的 unix_libraries.rs 也认）：拿自己映像的开头问 NtQueryVirtualMemory 的 1000 类，
