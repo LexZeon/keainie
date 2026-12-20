@@ -626,6 +626,12 @@ struct CommandList final : Com<Stub_ID3D12GraphicsCommandList7> {
     {
         if (auto *op = push<kgpu_op_stencil_ref>(KGPU_OP_STENCIL_REF)) op->value = value;
     }
+    // 文档：给 NULL 用 {1, 1, 1, 1}
+    void __stdcall OMSetBlendFactor(const FLOAT factor[4]) override
+    {
+        static const FLOAT ones[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
+        if (auto *op = push<kgpu_op_blend_factor>(KGPU_OP_BLEND_FACTOR)) memcpy(op->rgba, factor ? factor : ones, sizeof op->rgba);
+    }
     // Metal 自己管资源在什么状态，用不着转换
     void __stdcall ResourceBarrier(UINT, const D3D12_RESOURCE_BARRIER *) override {}
     // 拷纹理（文档「CopyTextureRegion」）：缓冲到纹理、纹理到缓冲、纹理到纹理。盒子给的是源那边的一块，(x, y, z) 是目标那边的起点；
@@ -1034,11 +1040,10 @@ struct Device final : Com<Stub_ID3D12Device10> {
         const char *missing = NULL;
         if (desc->GS.pShaderBytecode || desc->HS.pShaderBytecode || desc->DS.pShaderBytecode) missing = "CreateGraphicsPipelineState 带几何、外壳、域着色器";
         else if (desc->StreamOutput.NumEntries) missing = "CreateGraphicsPipelineState 带流输出";
-        else if (desc->BlendState.AlphaToCoverageEnable) missing = "CreateGraphicsPipelineState 带透明度转覆盖";
         else if (desc->IBStripCutValue) missing = "CreateGraphicsPipelineState 带索引条带断开值";
         for (UINT i = 0; !missing && i < 8; i++) {
             const D3D12_RENDER_TARGET_BLEND_DESC &blend = desc->BlendState.RenderTarget[desc->BlendState.IndependentBlendEnable ? i : 0];
-            if (blend.BlendEnable || blend.LogicOpEnable) missing = "CreateGraphicsPipelineState 带混合";
+            if (blend.LogicOpEnable) missing = "CreateGraphicsPipelineState 带逻辑运算的混合"; // Metal 没有逻辑运算混合
         }
         if (missing) {
             static bool said[6];
@@ -1068,8 +1073,12 @@ struct Device final : Com<Stub_ID3D12Device10> {
         args.target_count = desc->NumRenderTargets;
         for (UINT i = 0; i < desc->NumRenderTargets; i++) {
             args.target_formats[i] = desc->RTVFormats[i];
-            args.write_masks[i] = desc->BlendState.RenderTarget[desc->BlendState.IndependentBlendEnable ? i : 0].RenderTargetWriteMask;
+            const D3D12_RENDER_TARGET_BLEND_DESC &blend = desc->BlendState.RenderTarget[desc->BlendState.IndependentBlendEnable ? i : 0];
+            args.write_masks[i] = blend.RenderTargetWriteMask;
+            args.blends[i] = { (uint32_t)blend.BlendEnable, (uint32_t)blend.SrcBlend, (uint32_t)blend.DestBlend, (uint32_t)blend.BlendOp,
+                               (uint32_t)blend.SrcBlendAlpha, (uint32_t)blend.DestBlendAlpha, (uint32_t)blend.BlendOpAlpha, 0 };
         }
+        args.alpha_to_coverage = desc->BlendState.AlphaToCoverageEnable;
         args.sample_count = desc->SampleDesc.Count;
         args.cull_mode = desc->RasterizerState.CullMode;
         args.front_counter_clockwise = desc->RasterizerState.FrontCounterClockwise;
@@ -1112,6 +1121,170 @@ struct Device final : Com<Stub_ID3D12Device10> {
             return S_FALSE;
         }
         return made(state, iid, out);
+    }
+    // ---- 管线状态流（文档「ID3D12Device2::CreatePipelineState」「D3D12_PIPELINE_STATE_STREAM_DESC」）----
+    // 流是一串子对象：开头 4 字节的类型，后面跟着那个类型的结构（按结构自己的对齐放），整个子对象凑到指针大小。
+    // 拆成老的图形或计算管线描述，交给上面现成的建法；没给的子对象用文档写的默认值
+    HRESULT __stdcall CreatePipelineState(const D3D12_PIPELINE_STATE_STREAM_DESC *desc, REFIID iid, void **out) override
+    {
+        if (out) *out = NULL;
+        if (!desc || (desc->SizeInBytes && !desc->pPipelineStateSubobjectStream)) return E_INVALIDARG;
+        D3D12_GRAPHICS_PIPELINE_STATE_DESC graphics = {};
+        D3D12_COMPUTE_PIPELINE_STATE_DESC compute = {};
+        // 默认值（文档里每种子对象的默认）：不混合、写全部颜色；实心、剔背面、深度裁剪开；深度开、写、小于；采样 1 个、掩码全开
+        for (D3D12_RENDER_TARGET_BLEND_DESC &rt : graphics.BlendState.RenderTarget) {
+            rt.SrcBlend = rt.SrcBlendAlpha = D3D12_BLEND_ONE;
+            rt.DestBlend = rt.DestBlendAlpha = D3D12_BLEND_ZERO;
+            rt.BlendOp = rt.BlendOpAlpha = D3D12_BLEND_OP_ADD;
+            rt.LogicOp = D3D12_LOGIC_OP_NOOP;
+            rt.RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
+        }
+        graphics.SampleMask = 0xffffffff;
+        graphics.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID;
+        graphics.RasterizerState.CullMode = D3D12_CULL_MODE_BACK;
+        graphics.RasterizerState.DepthClipEnable = TRUE;
+        D3D12_DEPTH_STENCIL_DESC &ds = graphics.DepthStencilState;
+        ds.DepthEnable = TRUE;
+        ds.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ALL;
+        ds.DepthFunc = D3D12_COMPARISON_FUNC_LESS;
+        ds.StencilReadMask = ds.StencilWriteMask = 0xff;
+        ds.FrontFace = ds.BackFace = { D3D12_STENCIL_OP_KEEP, D3D12_STENCIL_OP_KEEP, D3D12_STENCIL_OP_KEEP, D3D12_COMPARISON_FUNC_ALWAYS };
+        graphics.SampleDesc.Count = 1;
+
+        const BYTE *bytes = (const BYTE *)desc->pPipelineStateSubobjectStream;
+        SIZE_T at = 0, size = desc->SizeInBytes;
+        UINT seen = 0;
+        bool depth_bounds = false;
+        const char *missing = NULL;
+        // 真 Windows（探针 stream_rules、stream_rules2）：子对象只要在 SizeInBytes 以内开头就算，后面那个结构照它的大小整个读，
+        // 最后一个只给了一半（连类型都只给了一半）也照样建得成
+        while (at < size) {
+            UINT type;
+            memcpy(&type, bytes + at, sizeof type);
+            SIZE_T inner_size, inner_align;
+            switch (type) {
+            case 0: case 19: case 22: inner_size = type == 0 ? sizeof(void *) : type == 19 ? sizeof(D3D12_CACHED_PIPELINE_STATE) : sizeof(D3D12_VIEW_INSTANCING_DESC);
+                inner_align = sizeof(void *); break;
+            case 1: case 2: case 3: case 4: case 5: case 6: case 24: case 25:
+                inner_size = sizeof(D3D12_SHADER_BYTECODE), inner_align = sizeof(void *); break;
+            case 7: inner_size = sizeof(D3D12_STREAM_OUTPUT_DESC), inner_align = sizeof(void *); break;
+            case 8: inner_size = sizeof(D3D12_BLEND_DESC), inner_align = 4; break;
+            case 10: inner_size = sizeof(D3D12_RASTERIZER_DESC), inner_align = 4; break;
+            case 11: inner_size = sizeof(D3D12_DEPTH_STENCIL_DESC), inner_align = 4; break;
+            case 12: inner_size = sizeof(D3D12_INPUT_LAYOUT_DESC), inner_align = sizeof(void *); break;
+            case 15: inner_size = sizeof(D3D12_RT_FORMAT_ARRAY), inner_align = 4; break;
+            case 17: inner_size = sizeof(DXGI_SAMPLE_DESC), inner_align = 4; break;
+            case 21: inner_size = sizeof(D3D12_DEPTH_STENCIL_DESC1), inner_align = 4; break;
+            case 9: case 13: case 14: case 16: case 18: case 20: inner_size = 4, inner_align = 4; break;
+            case 26: inner_size = 68, inner_align = 4; break; // D3D12_DEPTH_STENCIL_DESC2：正反面各自的读写掩码
+            case 27: inner_size = 44, inner_align = 4; break; // D3D12_RASTERIZER_DESC1：深度偏移是浮点
+            case 28: inner_size = 40, inner_align = 4; break; // D3D12_RASTERIZER_DESC2：画线方式代替两个开关
+            default: return E_INVALIDARG;
+            }
+            SIZE_T inner = (at + sizeof(UINT) + inner_align - 1) & ~(inner_align - 1);
+            if (seen & (1u << type)) return E_INVALIDARG;
+            seen |= 1u << type;
+            const BYTE *p = bytes + inner;
+            auto take = [&](void *to, SIZE_T bytes_wanted) { memcpy(to, p, bytes_wanted); };
+            UINT word;
+            memcpy(&word, p, sizeof word);
+            switch (type) {
+            case 0: take(&graphics.pRootSignature, sizeof(void *)); compute.pRootSignature = graphics.pRootSignature; break;
+            case 1: take(&graphics.VS, sizeof graphics.VS); break;
+            case 2: take(&graphics.PS, sizeof graphics.PS); break;
+            case 3: take(&graphics.DS, sizeof graphics.DS); break;
+            case 4: take(&graphics.HS, sizeof graphics.HS); break;
+            case 5: take(&graphics.GS, sizeof graphics.GS); break;
+            case 6: take(&compute.CS, sizeof compute.CS); break;
+            case 7: take(&graphics.StreamOutput, sizeof graphics.StreamOutput); break;
+            case 8: take(&graphics.BlendState, sizeof graphics.BlendState); break;
+            case 9: graphics.SampleMask = word; break;
+            case 10: take(&graphics.RasterizerState, sizeof graphics.RasterizerState); break;
+            case 11: take(&ds, sizeof ds); break;
+            case 12: take(&graphics.InputLayout, sizeof graphics.InputLayout); break;
+            case 13: graphics.IBStripCutValue = (D3D12_INDEX_BUFFER_STRIP_CUT_VALUE)word; break;
+            case 14: graphics.PrimitiveTopologyType = (D3D12_PRIMITIVE_TOPOLOGY_TYPE)word; break;
+            case 15: {
+                D3D12_RT_FORMAT_ARRAY formats;
+                take(&formats, sizeof formats);
+                if (formats.NumRenderTargets > 8) return E_INVALIDARG;
+                graphics.NumRenderTargets = formats.NumRenderTargets;
+                memcpy(graphics.RTVFormats, formats.RTFormats, sizeof graphics.RTVFormats);
+                break;
+            }
+            case 16: graphics.DSVFormat = (DXGI_FORMAT)word; break;
+            case 17: take(&graphics.SampleDesc, sizeof graphics.SampleDesc); break;
+            case 18: graphics.NodeMask = compute.NodeMask = word; break;
+            case 19: take(&graphics.CachedPSO, sizeof graphics.CachedPSO); compute.CachedPSO = graphics.CachedPSO; break;
+            case 20: graphics.Flags = compute.Flags = (D3D12_PIPELINE_STATE_FLAGS)word; break;
+            case 21: {
+                D3D12_DEPTH_STENCIL_DESC1 one;
+                take(&one, sizeof one);
+                memcpy(&ds, &one, sizeof ds); // 前面和老的一样，最后多一个深度范围测试
+                depth_bounds = one.DepthBoundsTestEnable;
+                break;
+            }
+            case 22: {
+                D3D12_VIEW_INSTANCING_DESC views;
+                take(&views, sizeof views);
+                if (views.ViewInstanceCount > 1) missing = "CreatePipelineState 视图实例化";
+                break;
+            }
+            case 24: case 25: {
+                D3D12_SHADER_BYTECODE code;
+                take(&code, sizeof code);
+                if (code.pShaderBytecode) missing = "CreatePipelineState 网格着色器";
+                break;
+            }
+            case 26: {
+                UINT w[17];
+                take(w, sizeof w);
+                ds.DepthEnable = w[0], ds.DepthWriteMask = (D3D12_DEPTH_WRITE_MASK)w[1], ds.DepthFunc = (D3D12_COMPARISON_FUNC)w[2], ds.StencilEnable = w[3];
+                ds.FrontFace = { (D3D12_STENCIL_OP)w[4], (D3D12_STENCIL_OP)w[5], (D3D12_STENCIL_OP)w[6], (D3D12_COMPARISON_FUNC)w[7] };
+                ds.BackFace = { (D3D12_STENCIL_OP)w[10], (D3D12_STENCIL_OP)w[11], (D3D12_STENCIL_OP)w[12], (D3D12_COMPARISON_FUNC)w[13] };
+                ds.StencilReadMask = (UINT8)w[8], ds.StencilWriteMask = (UINT8)w[9]; // 老的只有一组掩码：拿正面的
+                if ((w[8] != w[14] || w[9] != w[15]) && w[3]) missing = "CreatePipelineState 正反面模板掩码不一样";
+                depth_bounds = w[16];
+                break;
+            }
+            case 27: case 28: {
+                UINT w[11];
+                take(w, inner_size);
+                D3D12_RASTERIZER_DESC &rs = graphics.RasterizerState;
+                FLOAT bias;
+                memcpy(&bias, &w[3], sizeof bias);
+                rs.FillMode = (D3D12_FILL_MODE)w[0], rs.CullMode = (D3D12_CULL_MODE)w[1], rs.FrontCounterClockwise = w[2];
+                rs.DepthBias = (INT)bias;
+                memcpy(&rs.DepthBiasClamp, &w[4], 4);
+                memcpy(&rs.SlopeScaledDepthBias, &w[5], 4);
+                rs.DepthClipEnable = w[6];
+                if (type == 27) rs.MultisampleEnable = w[7], rs.AntialiasedLineEnable = w[8], rs.ForcedSampleCount = w[9], rs.ConservativeRaster = (D3D12_CONSERVATIVE_RASTERIZATION_MODE)w[10];
+                else rs.ForcedSampleCount = w[8], rs.ConservativeRaster = (D3D12_CONSERVATIVE_RASTERIZATION_MODE)w[9];
+                if (bias != (FLOAT)rs.DepthBias) missing = "CreatePipelineState 带小数的深度偏移";
+                break;
+            }
+            default: break;
+            }
+            at = (inner + inner_size + sizeof(void *) - 1) & ~(sizeof(void *) - 1);
+        }
+        if (graphics.NodeMask > 1) return E_INVALIDARG; // 只有一块显卡
+        // 真 Windows（探针 stream_rules、stream_rules2）：不认识的标志位、调试标志（只给工具用）都答 E_INVALIDARG。
+        // 动态深度偏移、动态条带断开值要设备答支持才能用，我们没报支持
+        if (graphics.Flags) return E_INVALIDARG;
+        bool is_compute = compute.CS.pShaderBytecode != NULL;
+        bool any_graphics = graphics.VS.pShaderBytecode || graphics.PS.pShaderBytecode || graphics.DS.pShaderBytecode || graphics.HS.pShaderBytecode ||
+                            graphics.GS.pShaderBytecode;
+        if (is_compute && any_graphics) return E_INVALIDARG;
+        if (depth_bounds && !missing) missing = "CreatePipelineState 深度范围测试";
+        if (missing) {
+            static bool said[4];
+            kgpu_not_done(said[(missing[20] + missing[22]) & 3], missing);
+            return E_NOTIMPL;
+        }
+        if (is_compute) return CreateComputePipelineState(&compute, iid, out);
+        // 没有深度模板格式就不做深度模板测试（默认值是开着的，但没有可测的）
+        if (graphics.DSVFormat == DXGI_FORMAT_UNKNOWN) ds.DepthEnable = ds.StencilEnable = FALSE;
+        return CreateGraphicsPipelineState(&graphics, iid, out);
     }
     HRESULT __stdcall CreateFence(UINT64 initial, D3D12_FENCE_FLAGS, REFIID iid, void **out) override
     {

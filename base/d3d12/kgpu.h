@@ -113,6 +113,11 @@ struct kgpu_input_element {
 #define KGPU_VERTEX_BUFFER_BASE 16u
 #define KGPU_MAX_VERTEX_SLOTS 14u
 
+/* 每个渲染目标的混合：照 D3D12_RENDER_TARGET_BLEND_DESC，因子是 D3D12_BLEND 的数、做法是 D3D12_BLEND_OP 的数 */
+struct kgpu_blend {
+    uint32_t enable, src, dst, op, src_alpha, dst_alpha, op_alpha, reserved;
+};
+
 struct kgpu_pipeline_create {
     uint64_t vs, vs_bytes, ps, ps_bytes; /* DXIL 容器的地址和大小；ps 可以没有 */
     uint64_t cs, cs_bytes;               /* 给了就是计算管线，别的都不看 */
@@ -135,7 +140,8 @@ struct kgpu_pipeline_create {
     uint32_t back_fail, back_depth_fail, back_pass, back_func;
     int32_t depth_bias;
     float depth_bias_clamp, slope_scaled_depth_bias;
-    uint32_t reserved2;
+    uint32_t alpha_to_coverage;
+    struct kgpu_blend blends[KGPU_MAX_TARGETS];
     uint64_t pipeline;                   /* 出：句柄，0 是没建成 */
     char error[512];                     /* 出：没建成时说为什么（UTF-8） */
 };
@@ -235,6 +241,13 @@ enum {
     KGPU_OP_QUERY,               /* struct kgpu_op_query */
     KGPU_OP_RESOLVE_QUERY,       /* struct kgpu_op_resolve_query */
     KGPU_OP_PRESENT,             /* struct kgpu_op_present */
+    KGPU_OP_BLEND_FACTOR,        /* struct kgpu_op_blend_factor */
+};
+
+/* OMSetBlendFactor：混合因子 BLEND_FACTOR、ALPHA_FACTOR 用的那四个数，跨渲染过程一直有效 */
+struct kgpu_op_blend_factor {
+    struct kgpu_op head;
+    float rgba[4];
 };
 
 /* 把后备缓冲交到窗口上（交换链的 Present）：照队列的次序，前面交的画完了才交 */

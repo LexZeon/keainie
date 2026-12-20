@@ -512,6 +512,46 @@ static id<MTLFunction> shader_function(struct kgpu_pipeline_create *args, const 
     return [library newFunctionWithName:@"keainie_main"];
 }
 
+// 混合因子（D3D12_BLEND 的数 → Metal）。对透明度那一路，*_COLOR 用的是透明度，两边一样
+// 命令列表开头的混合因子（OMSetBlendFactor 之前）：真 Windows 是 {1, 1, 1, 1}（探针 stream_blend 的 nofactor）
+#define BLEND_FACTOR_START 1.0f, 1.0f, 1.0f, 1.0f
+static bool blend_factor(uint32_t d3d, MTLBlendFactor &out)
+{
+    switch (d3d) {
+    case 1: out = MTLBlendFactorZero; return true;
+    case 2: out = MTLBlendFactorOne; return true;
+    case 3: out = MTLBlendFactorSourceColor; return true;
+    case 4: out = MTLBlendFactorOneMinusSourceColor; return true;
+    case 5: out = MTLBlendFactorSourceAlpha; return true;
+    case 6: out = MTLBlendFactorOneMinusSourceAlpha; return true;
+    case 7: out = MTLBlendFactorDestinationAlpha; return true;
+    case 8: out = MTLBlendFactorOneMinusDestinationAlpha; return true;
+    case 9: out = MTLBlendFactorDestinationColor; return true;
+    case 10: out = MTLBlendFactorOneMinusDestinationColor; return true;
+    case 11: out = MTLBlendFactorSourceAlphaSaturated; return true;
+    case 14: out = MTLBlendFactorBlendColor; return true;
+    case 15: out = MTLBlendFactorOneMinusBlendColor; return true;
+    case 16: out = MTLBlendFactorSource1Color; return true;
+    case 17: out = MTLBlendFactorOneMinusSource1Color; return true;
+    case 18: out = MTLBlendFactorSource1Alpha; return true;
+    case 19: out = MTLBlendFactorOneMinusSource1Alpha; return true;
+    case 20: out = MTLBlendFactorBlendAlpha; return true;
+    case 21: out = MTLBlendFactorOneMinusBlendAlpha; return true;
+    default: return false;
+    }
+}
+static bool blend_operation(uint32_t d3d, MTLBlendOperation &out)
+{
+    switch (d3d) {
+    case 1: out = MTLBlendOperationAdd; return true;
+    case 2: out = MTLBlendOperationSubtract; return true; // 源减目标
+    case 3: out = MTLBlendOperationReverseSubtract; return true;
+    case 4: out = MTLBlendOperationMin; return true;
+    case 5: out = MTLBlendOperationMax; return true;
+    default: return false;
+    }
+}
+
 static MTLColorWriteMask write_mask(uint32_t d3d)
 {
     MTLColorWriteMask mask = MTLColorWriteMaskNone;
@@ -615,7 +655,27 @@ static unsigned pipeline_create(void *raw)
             }
             desc.colorAttachments[i].pixelFormat = format;
             desc.colorAttachments[i].writeMask = write_mask(args->write_masks[i]);
+            const struct kgpu_blend &blend = args->blends[i];
+            if (blend.enable) {
+                MTLRenderPipelineColorAttachmentDescriptor *color = desc.colorAttachments[i];
+                MTLBlendFactor src, dst, src_alpha, dst_alpha;
+                MTLBlendOperation op, op_alpha;
+                if (!blend_factor(blend.src, src) || !blend_factor(blend.dst, dst) || !blend_factor(blend.src_alpha, src_alpha) ||
+                    !blend_factor(blend.dst_alpha, dst_alpha) || !blend_operation(blend.op, op) || !blend_operation(blend.op_alpha, op_alpha)) {
+                    say(args, [NSString stringWithFormat:@"渲染目标 %u 的混合设置不认（因子 %u %u %u %u，做法 %u %u）", i, blend.src, blend.dst, blend.src_alpha,
+                                                         blend.dst_alpha, blend.op, blend.op_alpha]);
+                    return STATUS_INVALID_PARAMETER;
+                }
+                color.blendingEnabled = YES;
+                color.sourceRGBBlendFactor = src;
+                color.destinationRGBBlendFactor = dst;
+                color.rgbBlendOperation = op;
+                color.sourceAlphaBlendFactor = src_alpha;
+                color.destinationAlphaBlendFactor = dst_alpha;
+                color.alphaBlendOperation = op_alpha;
+            }
         }
+        desc.alphaToCoverageEnabled = args->alpha_to_coverage != 0;
         MTLPixelFormat depth = args->depth_format ? depth_format(args->depth_format) : MTLPixelFormatInvalid;
         if (args->depth_format && depth == MTLPixelFormatInvalid) {
             say(args, [NSString stringWithFormat:@"深度模板格式 %u 还不认", args->depth_format]);
@@ -799,6 +859,7 @@ struct Recorder {
     } vertices[KGPU_MAX_VERTEX_SLOTS] = {};
     uint32_t width = 0, height = 0; // 当前渲染目标的大小（裁剪要夹在里面）
     uint32_t stencil_ref = 0;
+    float blend_color[4] = { BLEND_FACTOR_START };
     id<MTLBuffer> visibility;    // 渲染过程的可见性结果缓冲（开着的遮挡查询那个堆的）
     bool counting = false;       // 有遮挡查询开着
     // 时间戳：命令缓冲跑完以后在 CPU 上解析，直接写进程序给的缓冲（见 KGPU_OP_RESOLVE_QUERY）
@@ -1068,6 +1129,7 @@ struct Recorder {
         if (!render) return false;
         if (counting) [render setVisibilityResultMode:MTLVisibilityResultModeCounting offset:counting_offset];
         [render setStencilReferenceValue:stencil_ref];
+        [render setBlendColorRed:blend_color[0] green:blend_color[1] blue:blend_color[2] alpha:blend_color[3]];
         if (has_viewport) [render setViewport:viewport];
         apply_scissor();
         apply_pipeline();
@@ -1285,6 +1347,10 @@ static unsigned execute(void *raw)
             case KGPU_OP_STENCIL_REF:
                 r.stencil_ref = ((const struct kgpu_op_stencil_ref *)op)->value;
                 if (r.render) [r.render setStencilReferenceValue:r.stencil_ref];
+                break;
+            case KGPU_OP_BLEND_FACTOR:
+                memcpy(r.blend_color, ((const struct kgpu_op_blend_factor *)op)->rgba, sizeof r.blend_color);
+                if (r.render) [r.render setBlendColorRed:r.blend_color[0] green:r.blend_color[1] blue:r.blend_color[2] alpha:r.blend_color[3]];
                 break;
             case KGPU_OP_COPY_TEXTURE_TO_BUFFER:
             case KGPU_OP_COPY_BUFFER_TO_TEXTURE: {

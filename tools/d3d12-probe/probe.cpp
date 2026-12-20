@@ -1833,6 +1833,251 @@ struct FenceLater {
     ID3D12Fence *fence;
     UINT64 value;
 };
+// ---- 管线状态流（ID3D12Device2::CreatePipelineState）和混合 ----
+// 流是一串子对象：每个开头 4 字节的类型，后面跟着那个类型的结构（按它自己的对齐放），整个子对象凑到指针大小（文档 D3D12_PIPELINE_STATE_STREAM_DESC）
+struct Stream {
+    alignas(8) BYTE bytes[2048];
+    size_t used = 0;
+    template <class T> void add(D3D12_PIPELINE_STATE_SUBOBJECT_TYPE type, const T &value)
+    {
+        size_t at = (used + 7) & ~(size_t)7;
+        memcpy(bytes + at, &type, 4);
+        size_t inner = (at + 4 + alignof(T) - 1) & ~(alignof(T) - 1);
+        memcpy(bytes + inner, &value, sizeof value);
+        used = (inner + sizeof value + 7) & ~(size_t)7;
+    }
+};
+static const D3D12_INPUT_ELEMENT_DESC colour_layout[] = {
+    { "POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, 0, D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0 },
+    { "COLOR", 0, DXGI_FORMAT_R32G32B32A32_FLOAT, 0, 12, D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0 },
+};
+// 只给根签名、两个着色器、输入布局、图元类型、渲染目标格式，别的都靠默认值
+static void minimal_graphics(Stream &stream, ID3D12RootSignature *root)
+{
+    stream.add(D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_ROOT_SIGNATURE, root);
+    stream.add(D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_VS, D3D12_SHADER_BYTECODE{ triangle_vs_dxil, sizeof triangle_vs_dxil });
+    stream.add(D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_PS, D3D12_SHADER_BYTECODE{ triangle_ps_dxil, sizeof triangle_ps_dxil });
+    stream.add(D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_INPUT_LAYOUT, D3D12_INPUT_LAYOUT_DESC{ colour_layout, 2 });
+    stream.add(D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_PRIMITIVE_TOPOLOGY, D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE);
+    D3D12_RT_FORMAT_ARRAY formats = {};
+    formats.NumRenderTargets = 1;
+    formats.RTFormats[0] = DXGI_FORMAT_R8G8B8A8_UNORM;
+    stream.add(D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_RENDER_TARGET_FORMATS, formats);
+}
+static HRESULT make_from_stream(ID3D12Device2 *device, const Stream &stream, size_t size, ID3D12PipelineState **out)
+{
+    D3D12_PIPELINE_STATE_STREAM_DESC desc = { size, (void *)stream.bytes };
+    return device->CreatePipelineState(&desc, IID_PPV_ARGS(out));
+}
+static void pipeline_stream(ID3D12Device *plain)
+{
+    ID3D12Device2 *device = NULL;
+    HRESULT hr_device2 = plain->QueryInterface(IID_PPV_ARGS(&device));
+    if (FAILED(hr_device2)) {
+        line("stream_rules", "device2=%08lx", hr_device2);
+        return;
+    }
+    ID3D12RootSignature *root = NULL, *compute_root = NULL;
+    ID3DBlob *blob = NULL;
+    D3D12_ROOT_SIGNATURE_DESC root_desc = {};
+    root_desc.Flags = D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT;
+    HRESULT hr = D3D12SerializeRootSignature(&root_desc, D3D_ROOT_SIGNATURE_VERSION_1, &blob, NULL);
+    if (SUCCEEDED(hr)) hr = plain->CreateRootSignature(0, blob->GetBufferPointer(), blob->GetBufferSize(), IID_PPV_ARGS(&root));
+    if (SUCCEEDED(hr)) hr = plain->CreateRootSignature(0, compute_cs_dxil, sizeof compute_cs_dxil, IID_PPV_ARGS(&compute_root));
+    if (FAILED(hr)) {
+        line("stream_rules", "root=%08lx", hr);
+        device->Release();
+        return;
+    }
+    ID3D12PipelineState *graphics = NULL, *scratch = NULL;
+    Stream minimal;
+    minimal_graphics(minimal, root);
+    HRESULT hr_graphics = make_from_stream(device, minimal, minimal.used, &graphics);
+    ID3D12PipelineState *as_state = NULL;
+    HRESULT hr_qi = graphics ? graphics->QueryInterface(IID_PPV_ARGS(&as_state)) : E_FAIL;
+    if (as_state) as_state->Release();
+    auto attempt = [&](const Stream &stream, size_t size) -> HRESULT {
+        scratch = NULL;
+        HRESULT got = make_from_stream(device, stream, size, &scratch);
+        if (scratch) scratch->Release();
+        return got;
+    };
+    Stream compute;
+    compute.add(D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_ROOT_SIGNATURE, compute_root);
+    compute.add(D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_CS, D3D12_SHADER_BYTECODE{ compute_cs_dxil, sizeof compute_cs_dxil });
+    HRESULT hr_compute = attempt(compute, compute.used);
+    Stream root_only;
+    root_only.add(D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_ROOT_SIGNATURE, root);
+    HRESULT hr_empty = attempt(root_only, 0);
+    HRESULT hr_root_only = attempt(root_only, root_only.used);
+    Stream both = minimal;
+    both.add(D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_CS, D3D12_SHADER_BYTECODE{ compute_cs_dxil, sizeof compute_cs_dxil });
+    HRESULT hr_both = attempt(both, both.used);
+    Stream twice = minimal;
+    twice.add(D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_VS, D3D12_SHADER_BYTECODE{ triangle_vs_dxil, sizeof triangle_vs_dxil });
+    HRESULT hr_twice = attempt(twice, twice.used);
+    Stream unknown = minimal;
+    unknown.add((D3D12_PIPELINE_STATE_SUBOBJECT_TYPE)0x7f, (UINT)0);
+    HRESULT hr_unknown = attempt(unknown, unknown.used);
+    Stream node = minimal;
+    node.add(D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_NODE_MASK, (UINT)2);
+    HRESULT hr_node = attempt(node, node.used);
+    Stream node1 = minimal;
+    node1.add(D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_NODE_MASK, (UINT)1);
+    HRESULT hr_node1 = attempt(node1, node1.used);
+    HRESULT hr_cut = attempt(minimal, minimal.used - 8); // 最后一个子对象（渲染目标格式）少了 8 字节
+    HRESULT hr_cut_header = attempt(minimal, minimal.used - 36); // 只剩最后那个的 4 字节类型
+    HRESULT hr_cut_type = attempt(minimal, minimal.used - 38);   // 最后那个的类型也只给了一半
+    Stream no_vs;
+    no_vs.add(D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_ROOT_SIGNATURE, root);
+    no_vs.add(D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_PS, D3D12_SHADER_BYTECODE{ triangle_ps_dxil, sizeof triangle_ps_dxil });
+    HRESULT hr_no_vs = attempt(no_vs, no_vs.used);
+    Stream flagged = minimal;
+    flagged.add(D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_FLAGS, D3D12_PIPELINE_STATE_FLAG_NONE);
+    flagged.add(D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_SAMPLE_MASK, (UINT)0xffffffff);
+    D3D12_DEPTH_STENCIL_DESC1 depth1 = {};
+    depth1.DepthEnable = FALSE;
+    flagged.add(D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_DEPTH_STENCIL1, depth1);
+    flagged.add(D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_DEPTH_STENCIL_FORMAT, DXGI_FORMAT_UNKNOWN);
+    DXGI_SAMPLE_DESC one = { 1, 0 };
+    flagged.add(D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_SAMPLE_DESC, one);
+    flagged.add(D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_IB_STRIP_CUT_VALUE, D3D12_INDEX_BUFFER_STRIP_CUT_VALUE_DISABLED);
+    HRESULT hr_full = attempt(flagged, flagged.used);
+    Stream bad_flags = minimal;
+    bad_flags.add(D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_FLAGS, (D3D12_PIPELINE_STATE_FLAGS)0x100);
+    HRESULT hr_bad_flags = attempt(bad_flags, bad_flags.used);
+    Stream debug_flags = minimal;
+    debug_flags.add(D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_FLAGS, D3D12_PIPELINE_STATE_FLAG_DEBUG);
+    HRESULT hr_debug_flags = attempt(debug_flags, debug_flags.used);
+    line("stream_rules", "graphics=%08lx qi=%08lx compute=%08lx empty=%08lx root_only=%08lx both=%08lx twice=%08lx unknown=%08lx node2=%08lx node1=%08lx cut=%08lx no_vs=%08lx "
+         "full=%08lx bad_flags=%08lx",
+         hr_graphics, hr_qi, hr_compute, hr_empty, hr_root_only, hr_both, hr_twice, hr_unknown, hr_node, hr_node1, hr_cut, hr_no_vs, hr_full, hr_bad_flags);
+    line("stream_rules2", "cut_header=%08lx cut_type=%08lx debug_flags=%08lx", hr_cut_header, hr_cut_type, hr_debug_flags);
+
+    // 拿只给了最少几样的流画：左边一个三角形顺时针、右边一个逆时针（屏幕上看），看默认剔不剔、默认写不写全部颜色
+    Submit gpu;
+    Canvas canvas;
+    ID3D12GraphicsCommandList *list = NULL;
+    if (!graphics || !gpu.open(plain, D3D12_COMMAND_LIST_TYPE_DIRECT) || !canvas.open(plain) ||
+        FAILED(plain->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, gpu.allocator, graphics, IID_PPV_ARGS(&list)))) {
+        line("stream_draw", "setup failed");
+    } else {
+        const float data[6][7] = {
+            { -0.9f, -0.5f, 0.5f, 1, 0, 0, 1 }, { -0.5f, 0.5f, 0.5f, 1, 0, 0, 1 }, { -0.1f, -0.5f, 0.5f, 1, 0, 0, 1 },
+            { 0.1f, -0.5f, 0.5f, 0, 1, 0, 1 }, { 0.9f, -0.5f, 0.5f, 0, 1, 0, 1 }, { 0.5f, 0.5f, 0.5f, 0, 1, 0, 1 },
+        };
+        ID3D12Resource *vertices = upload_bytes(plain, data, sizeof data);
+        D3D12_VERTEX_BUFFER_VIEW view = { vertices->GetGPUVirtualAddress(), (UINT)sizeof data, (UINT)sizeof data[0] };
+        list->SetGraphicsRootSignature(root);
+        canvas.begin(list);
+        list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        list->IASetVertexBuffers(0, 1, &view);
+        list->DrawInstanced(6, 1, 0, 0);
+        canvas.end(list);
+        HRESULT closed = list->Close();
+        DWORD waited = gpu.run(list);
+        canvas.report(plain, "stream_draw", closed, waited);
+        list->Release();
+        vertices->Release();
+    }
+
+    // 混合：底色清成 (0.2, 0.4, 0.6, 0.5)，画一个盖满中间的三角形，颜色 (0.8, 0.6, 0.4, 0.5)，每种混合法读中间一个点
+    struct Mode {
+        const char *name;
+        D3D12_BLEND src, dst;
+        D3D12_BLEND_OP op;
+        D3D12_BLEND src_alpha, dst_alpha;
+        D3D12_BLEND_OP op_alpha;
+        UINT8 mask;
+        bool enable;
+        bool skip_factor = false;
+        float base_alpha = 0.5f; // 底色的透明度
+    };
+    static const Mode modes[] = {
+        { "alpha", D3D12_BLEND_SRC_ALPHA, D3D12_BLEND_INV_SRC_ALPHA, D3D12_BLEND_OP_ADD, D3D12_BLEND_ONE, D3D12_BLEND_ZERO, D3D12_BLEND_OP_ADD, 15, true },
+        { "add", D3D12_BLEND_ONE, D3D12_BLEND_ONE, D3D12_BLEND_OP_ADD, D3D12_BLEND_ONE, D3D12_BLEND_ONE, D3D12_BLEND_OP_ADD, 15, true },
+        { "revsub", D3D12_BLEND_ONE, D3D12_BLEND_ONE, D3D12_BLEND_OP_REV_SUBTRACT, D3D12_BLEND_ONE, D3D12_BLEND_ONE, D3D12_BLEND_OP_SUBTRACT, 15, true },
+        { "min", D3D12_BLEND_ONE, D3D12_BLEND_ONE, D3D12_BLEND_OP_MIN, D3D12_BLEND_ONE, D3D12_BLEND_ONE, D3D12_BLEND_OP_MAX, 15, true },
+        { "factor", D3D12_BLEND_BLEND_FACTOR, D3D12_BLEND_INV_BLEND_FACTOR, D3D12_BLEND_OP_ADD, D3D12_BLEND_ONE, D3D12_BLEND_ZERO, D3D12_BLEND_OP_ADD, 15, true },
+        { "dest", D3D12_BLEND_DEST_ALPHA, D3D12_BLEND_DEST_COLOR, D3D12_BLEND_OP_ADD, D3D12_BLEND_INV_DEST_ALPHA, D3D12_BLEND_SRC_ALPHA, D3D12_BLEND_OP_ADD, 15, true },
+        { "saturate", D3D12_BLEND_SRC_ALPHA_SAT, D3D12_BLEND_ZERO, D3D12_BLEND_OP_ADD, D3D12_BLEND_ONE, D3D12_BLEND_ZERO, D3D12_BLEND_OP_ADD, 15, true },
+        { "mask", D3D12_BLEND_ONE, D3D12_BLEND_ZERO, D3D12_BLEND_OP_ADD, D3D12_BLEND_ONE, D3D12_BLEND_ZERO, D3D12_BLEND_OP_ADD, D3D12_COLOR_WRITE_ENABLE_RED | D3D12_COLOR_WRITE_ENABLE_ALPHA, false },
+        // 不调 OMSetBlendFactor：命令列表开头的混合因子是多少
+        { "nofactor", D3D12_BLEND_BLEND_FACTOR, D3D12_BLEND_ZERO, D3D12_BLEND_OP_ADD, D3D12_BLEND_BLEND_FACTOR, D3D12_BLEND_ZERO, D3D12_BLEND_OP_ADD, 15, true, true },
+        // 底色透明度 0.25、画的 0.5：分得出源透明度和目标透明度
+        { "alpha_base", D3D12_BLEND_SRC_ALPHA, D3D12_BLEND_INV_SRC_ALPHA, D3D12_BLEND_OP_ADD, D3D12_BLEND_DEST_ALPHA, D3D12_BLEND_ONE, D3D12_BLEND_OP_ADD, 15, true, false, 0.25f },
+    };
+    char said[900] = "";
+    HRESULT first_failure = S_OK;
+    for (const Mode &mode : modes) {
+        Stream stream;
+        minimal_graphics(stream, root);
+        D3D12_BLEND_DESC blend = {};
+        D3D12_RENDER_TARGET_BLEND_DESC &rt = blend.RenderTarget[0];
+        rt.BlendEnable = mode.enable;
+        rt.SrcBlend = mode.src, rt.DestBlend = mode.dst, rt.BlendOp = mode.op;
+        rt.SrcBlendAlpha = mode.src_alpha, rt.DestBlendAlpha = mode.dst_alpha, rt.BlendOpAlpha = mode.op_alpha;
+        rt.LogicOp = D3D12_LOGIC_OP_NOOP;
+        rt.RenderTargetWriteMask = mode.mask;
+        stream.add(D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_BLEND, blend);
+        D3D12_RASTERIZER_DESC raster = {};
+        raster.FillMode = D3D12_FILL_MODE_SOLID;
+        raster.CullMode = D3D12_CULL_MODE_NONE;
+        raster.DepthClipEnable = TRUE;
+        stream.add(D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_RASTERIZER, raster);
+        ID3D12PipelineState *state = NULL;
+        HRESULT made = make_from_stream(device, stream, stream.used, &state);
+        size_t used = strlen(said);
+        if (FAILED(made)) {
+            snprintf(said + used, sizeof said - used, " %s=%08lx", mode.name, made);
+            if (SUCCEEDED(first_failure)) first_failure = made;
+            continue;
+        }
+        Submit run;
+        Canvas paper;
+        ID3D12GraphicsCommandList *blend_list = NULL;
+        if (!run.open(plain, D3D12_COMMAND_LIST_TYPE_DIRECT) || !paper.open(plain) ||
+            FAILED(plain->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, run.allocator, state, IID_PPV_ARGS(&blend_list)))) {
+            snprintf(said + used, sizeof said - used, " %s=setup", mode.name);
+            state->Release();
+            continue;
+        }
+        const float data[3][7] = { { -1, -1, 0.5f, 0.8f, 0.6f, 0.4f, 0.5f }, { 0, 3, 0.5f, 0.8f, 0.6f, 0.4f, 0.5f }, { 3, -1, 0.5f, 0.8f, 0.6f, 0.4f, 0.5f } };
+        ID3D12Resource *vertices = upload_bytes(plain, data, sizeof data);
+        D3D12_VERTEX_BUFFER_VIEW view = { vertices->GetGPUVirtualAddress(), (UINT)sizeof data, (UINT)sizeof data[0] };
+        D3D12_VIEWPORT viewport = { 0.0f, 0.0f, 64.0f, 64.0f, 0.0f, 1.0f };
+        D3D12_RECT scissor = { 0, 0, 64, 64 };
+        const float base[4] = { 0.2f, 0.4f, 0.6f, mode.base_alpha }, factor[4] = { 0.25f, 0.5f, 0.75f, 1.0f };
+        blend_list->SetGraphicsRootSignature(root);
+        blend_list->RSSetViewports(1, &viewport);
+        blend_list->RSSetScissorRects(1, &scissor);
+        blend_list->OMSetRenderTargets(1, &paper.rtv, FALSE, NULL);
+        blend_list->ClearRenderTargetView(paper.rtv, base, 0, NULL);
+        if (!mode.skip_factor) blend_list->OMSetBlendFactor(factor);
+        blend_list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        blend_list->IASetVertexBuffers(0, 1, &view);
+        blend_list->DrawInstanced(3, 1, 0, 0);
+        paper.end(blend_list);
+        blend_list->Close();
+        run.run(blend_list);
+        BYTE *bytes = NULL;
+        if (SUCCEEDED(paper.readback->Map(0, NULL, (void **)&bytes)) && bytes) {
+            const BYTE *p = bytes + paper.footprint.Offset + 32 * paper.footprint.Footprint.RowPitch + 32 * 4;
+            snprintf(said + used, sizeof said - used, " %s=%u,%u,%u,%u", mode.name, p[0], p[1], p[2], p[3]);
+            paper.readback->Unmap(0, NULL);
+        }
+        blend_list->Release();
+        vertices->Release();
+        state->Release();
+    }
+    line("stream_blend", "%s removed=%08lx", said + 1, plain->GetDeviceRemovedReason());
+    if (graphics) graphics->Release();
+    compute_root->Release();
+    root->Release();
+    blob->Release();
+    device->Release();
+}
+
 static DWORD __stdcall fence_later(void *raw)
 {
     FenceLater *later = (FenceLater *)raw;
@@ -2871,6 +3116,7 @@ int main(int argc, char **argv)
     queue_wait(device);
     device_identity(device, adapter);
     swap_chain(device, factory);
+    pipeline_stream(device);
     line("release", "%lu", device->Release());
     printf("END\tok\n");
     return 0;
