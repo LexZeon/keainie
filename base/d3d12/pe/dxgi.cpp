@@ -100,6 +100,7 @@ struct Factory final : Com<Stub_IDXGIFactory6> {
 
 extern "C" HRESULT WINAPI CreateDXGIFactory2(UINT flags, REFIID iid, void **factory)
 {
+    kgpu_trace("CreateDXGIFactory2 标志 %08x", flags);
     if (!factory) return E_INVALIDARG;
     *factory = NULL;
     Factory *made = new (std::nothrow) Factory(flags);

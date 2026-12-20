@@ -40,5 +40,9 @@ D3D12/close	hr=00000000
 D3D12/fence_wait	signal=00000000 event=00000000 wait=0 completed=1
 D3D12/pixel	hr=00000000 rgba=64,128,191,255
 D3D12/device_removed	00000000
+D3D12/footprint_mips	0: offset=512 100x30 pitch=512 rows=30 rowsize=400 | 1: offset=15872 50x15 pitch=256 rows=15 rowsize=200 | total=19144
+D3D12/footprint_one	total=15248
+D3D12/upload_resources	texture=00000000 upload=00000000 readback=00000000
+D3D12/upload_pixels	close=00000000 wait=0 (5,7)=5,21,2,255 (99,29)=99,87,126,255 mip1(49,14)=49,42,63,200
 D3D12/release	0
 END	ok

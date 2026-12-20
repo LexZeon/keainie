@@ -4,9 +4,11 @@
 #include <windows.h>
 #include <stdint.h>
 #include <string.h>
+#include <stdarg.h>
 #include <new>
 #include "../kgpu.h"
 
+inline void kgpu_trace_later(const char *what);
 // 没做到的方法头一次被调到时说一行，之后不再说（桩在 stubs.py 生成的 stubs.h 里）
 inline void kgpu_not_done(bool &said, const char *what)
 {
@@ -16,6 +18,54 @@ inline void kgpu_not_done(bool &said, const char *what)
     int length = wsprintfA(line, "keainie-d3d12: 没做 %s\r\n", what);
     DWORD written;
     WriteFile(GetStdHandle(STD_ERROR_HANDLE), line, (DWORD)length, &written, NULL);
+    kgpu_trace_later(what);
+}
+
+// 探路用的记录：环境变量 KEAINIE_D3D12_TRACE 设了才记，一行一件事（程序问了哪项功能、要了哪个我们没有的接口）。
+// 用来让一个卡住的程序自己说出它按先后要什么（手册「攻影之刃零的短期计划」台阶 A）；平时不开，不花时间。
+// 值是 1 就写标准错误；别的值当成文件名，接着往后写（经 Steam 这类启动器起的程序，标准错误常常没人接）
+inline HANDLE kgpu_trace_to()
+{
+    static HANDLE to = NULL;
+    static LONG decided = 0;
+    if (InterlockedCompareExchange(&decided, 1, 0) == 0) {
+        char value[MAX_PATH];
+        DWORD length = GetEnvironmentVariableA("KEAINIE_D3D12_TRACE", value, sizeof value);
+        if (!length || length >= sizeof value) to = INVALID_HANDLE_VALUE;
+        else if (!strcmp(value, "1")) to = GetStdHandle(STD_ERROR_HANDLE);
+        else to = CreateFileA(value, FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+        InterlockedExchange(&decided, 2);
+    }
+    while (decided != 2) Sleep(0);
+    return to;
+}
+inline bool kgpu_tracing()
+{
+    HANDLE to = kgpu_trace_to();
+    return to && to != INVALID_HANDLE_VALUE;
+}
+inline void kgpu_trace(const char *format, ...)
+{
+    if (!kgpu_tracing()) return;
+    char line[320];
+    int length = wsprintfA(line, "keainie-d3d12: %lu ", GetCurrentProcessId());
+    va_list args;
+    va_start(args, format);
+    length += wvsprintfA(line + length, format, args);
+    va_end(args);
+    line[length++] = '\r';
+    line[length++] = '\n';
+    DWORD written;
+    WriteFile(kgpu_trace_to(), line, (DWORD)length, &written, NULL);
+}
+inline void kgpu_trace_later(const char *what)
+{
+    if (kgpu_tracing() && kgpu_trace_to() != GetStdHandle(STD_ERROR_HANDLE)) kgpu_trace("没做 %s", what);
+}
+inline void kgpu_trace_iid(const char *what, REFIID iid)
+{
+    kgpu_trace("%s {%08lx-%04x-%04x-%02x%02x-%02x%02x%02x%02x%02x%02x}", what, iid.Data1, iid.Data2, iid.Data3, iid.Data4[0], iid.Data4[1], iid.Data4[2],
+               iid.Data4[3], iid.Data4[4], iid.Data4[5], iid.Data4[6], iid.Data4[7]);
 }
 
 // 过桥照 Wine 的 unix 库那套办法（底座的 unix_libraries.rs 也认）：拿自己映像的开头问 NtQueryVirtualMemory 的 1000 类，
@@ -71,6 +121,7 @@ template <class Stub> struct Com : Stub {
             return S_OK;
         }
         *out = NULL;
+        kgpu_trace_iid("要了我们没有的接口", iid);
         return E_NOINTERFACE;
     }
 };

@@ -407,6 +407,16 @@ struct Device final : Com<Stub_ID3D12Device> {
 
     HRESULT __stdcall CheckFeatureSupport(D3D12_FEATURE feature, void *data, UINT size) override
     {
+        HRESULT hr = check_feature(feature, data, size);
+        if (kgpu_tracing()) {
+            // 头一个 4 字节多半是程序填的问法（哪一级着色器模型、哪种格式），一起记下
+            UINT first = data && size >= 4 ? *(const UINT *)data : 0;
+            kgpu_trace("CheckFeatureSupport 第 %u 项 大小 %u 答 %08lx 头四字节 %08x", (UINT)feature, size, hr, first);
+        }
+        return hr;
+    }
+    HRESULT check_feature(D3D12_FEATURE feature, void *data, UINT size)
+    {
         if (!data) return E_INVALIDARG;
         // 每一项先核对结构的大小（文档：大小不对答 E_INVALIDARG）
 #define FEATURE(Type, name) \
@@ -499,7 +509,16 @@ struct Device final : Com<Stub_ID3D12Device> {
     }
 };
 
+static HRESULT create_device(D3D_FEATURE_LEVEL minimum, REFIID iid, void **out);
+
 extern "C" HRESULT WINAPI D3D12CreateDevice(IUnknown *, D3D_FEATURE_LEVEL minimum, REFIID iid, void **out)
+{
+    HRESULT hr = create_device(minimum, iid, out);
+    kgpu_trace("D3D12CreateDevice 最低 %04x %s 答 %08lx", (UINT)minimum, out ? "要建" : "只问", hr);
+    return hr;
+}
+
+static HRESULT create_device(D3D_FEATURE_LEVEL minimum, REFIID iid, void **out)
 {
     if (out) *out = NULL;
     // 文档：最低级别不能低于 11_0；显卡到不了要的级别就建不成
@@ -517,9 +536,31 @@ extern "C" HRESULT WINAPI D3D12CreateDevice(IUnknown *, D3D_FEATURE_LEVEL minimu
 }
 
 // 调试层我们没有
-extern "C" HRESULT WINAPI D3D12GetDebugInterface(REFIID, void **out)
+extern "C" HRESULT WINAPI D3D12GetDebugInterface(REFIID iid, void **out)
 {
     if (out) *out = NULL;
+    kgpu_trace_iid("D3D12GetDebugInterface", iid);
+    return E_NOINTERFACE;
+}
+
+// d3d12.dll 别的有文档的导出函数：还没做，如实答 E_NOTIMPL、说一行。先占住名字，免得程序一导入就装不上
+#define NOT_DONE_EXPORT(name, arguments) \
+    extern "C" HRESULT WINAPI name arguments \
+    { \
+        static bool said; \
+        kgpu_not_done(said, #name); \
+        return E_NOTIMPL; \
+    }
+NOT_DONE_EXPORT(D3D12SerializeRootSignature, (const D3D12_ROOT_SIGNATURE_DESC *, D3D_ROOT_SIGNATURE_VERSION, ID3DBlob **, ID3DBlob **))
+NOT_DONE_EXPORT(D3D12CreateRootSignatureDeserializer, (LPCVOID, SIZE_T, REFIID, void **))
+NOT_DONE_EXPORT(D3D12SerializeVersionedRootSignature, (const D3D12_VERSIONED_ROOT_SIGNATURE_DESC *, ID3DBlob **, ID3DBlob **))
+NOT_DONE_EXPORT(D3D12CreateVersionedRootSignatureDeserializer, (LPCVOID, SIZE_T, REFIID, void **))
+NOT_DONE_EXPORT(D3D12EnableExperimentalFeatures, (UINT, const IID *, void *, UINT *))
+extern "C" HRESULT WINAPI D3D12GetInterface(REFCLSID which, REFIID iid, void **out)
+{
+    if (out) *out = NULL;
+    kgpu_trace_iid("D3D12GetInterface 类", which);
+    kgpu_trace_iid("D3D12GetInterface 接口", iid);
     return E_NOINTERFACE;
 }
 

@@ -227,6 +227,25 @@ static void clear_and_read_back(ID3D12Device *device)
     queue->Release();
 }
 
+// d3d12.dll 按序号导出的几个函数：有的程序按序号导入（延迟装载），序号对不上就在装载时找不到函数。
+// 打出序号 100～102 各自是不是某个有名字的导出（同一个地址）
+static void ordinals(void)
+{
+    HMODULE d3d12 = GetModuleHandleW(L"d3d12.dll");
+    static const char *const names[] = { "D3D12CreateDevice", "D3D12GetDebugInterface", "D3D12SerializeRootSignature", "D3D12GetInterface",
+                                         "D3D12EnableExperimentalFeatures", "D3D12CreateRootSignatureDeserializer" };
+    char said[256] = "";
+    for (int ordinal = 100; ordinal <= 102; ordinal++) {
+        FARPROC at = d3d12 ? GetProcAddress(d3d12, MAKEINTRESOURCEA(ordinal)) : NULL;
+        const char *which = at ? "没名字" : "没有";
+        for (const char *name : names)
+            if (at && GetProcAddress(d3d12, name) == at) which = name;
+        size_t used = strlen(said);
+        snprintf(said + used, sizeof said - used, "%s%d=%s", used ? " " : "", ordinal, which);
+    }
+    line("ordinals", "%s", said);
+}
+
 // 上传再回读一张每个像素都不一样的图（100x30，两级 mip）：行距、偏移、哪一层，错一点像素就对不上
 static void upload_and_read_back(ID3D12Device *device)
 {
@@ -386,6 +405,7 @@ int main(int argc, char **argv)
     features(device);
     clear_and_read_back(device);
     upload_and_read_back(device);
+    ordinals();
     line("release", "%lu", device->Release());
     printf("END\tok\n");
     return 0;

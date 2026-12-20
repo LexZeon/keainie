@@ -20,6 +20,18 @@ flags=(-std=c++17 -O2 -Wall -Wextra -Werror -Wno-unused-parameter -Wno-missing-f
     -shared -static -Wl,--no-insert-timestamp -Wl,--enable-stdcall-fixup -I"$gen")
 for dll in dxgi d3d12; do
     x86_64-w64-mingw32-g++ "${flags[@]}" -o "$out/x86_64-windows/$dll.dll" "$here/pe/$dll.cpp" "$here/pe/$dll.def" -lntdll -luuid
+    # Wine（默认运行时）只给带「内置」记号的 dll 装旁边的 unix 库：记号是 DOS 头后面那段小程序的位置上写一行字（DXMT 的 dll 也是这样）。
+    # 那段小程序只在 DOS 下才跑，真 Windows 和底座都不看它
+    python3 -I - "$out/x86_64-windows/$dll.dll" <<'MARK'
+import struct, sys
+path = sys.argv[1]
+data = bytearray(open(path, "rb").read())
+pe = struct.unpack_from("<I", data, 0x3C)[0]
+mark = b"Wine builtin DLL\0"
+assert data[:2] == b"MZ" and pe >= 0x40 + len(mark), "DOS 头后面放不下记号"
+data[0x40:pe] = mark + bytes(pe - 0x40 - len(mark))
+open(path, "wb").write(data)
+MARK
     clang -arch x86_64 -O2 -Wall -Wextra -Werror -fobjc-arc -dynamiclib -mmacosx-version-min=15.0 \
         -install_name "@rpath/keainie-$dll.so" -o "$out/x86_64-unix/$dll.so" "$here/unix/gpu.m" -framework Metal -framework Foundation
 done
