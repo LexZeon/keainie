@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: MIT
-// Keainie 自己写的 d3d12.dll（里程碑 M7b 第 ① 关）：建设备、如实报功能、命令队列、命令列表、围栏、清屏、回读。
+// Keainie 自己写的 d3d12.dll（里程碑 M7b）：建设备、如实报功能、命令队列、命令列表、围栏、清屏、回读；
+// 根签名（序列化、建）、图形管线状态（DXIL 交给 Mac 那一半翻成 Metal）、画三角形要的那几条命令。
 // 依据只有公开文档（Direct3D 12 的参考：D3D12CreateDevice、ID3D12Device 各方法、D3D12_FEATURE 各项的结构）和 mingw-w64 的公开头文件；
 // 行为拿 tools/d3d12-probe 在真 Windows 上的答案对。没做到的方法答 E_NOTIMPL 并说一行（stubs-d3d12.h），不装作成功。
 // 画图的命令先录成一串（../kgpu.h 的 KGPU_OP_*），ExecuteCommandLists 时整串交给 Mac 那一半，一次过桥。
 #include "common.h"
 #include <d3d12.h>
 #include "stubs-d3d12.h"
+#include "dxbc.h"
+#include <type_traits>
 
 // 我们现在如实做到的级别。每做完一批功能再往上提，不先报高的
 static const D3D_FEATURE_LEVEL HIGHEST_LEVEL = D3D_FEATURE_LEVEL_11_0;
@@ -36,6 +39,7 @@ struct Resource final : Com<Stub_ID3D12Resource> {
     D3D12_RESOURCE_DESC desc;
     uint64_t object = 0;   // Mac 那一半的纹理或缓冲
     uint64_t contents = 0; // 程序能直接读写的缓冲：内容的地址
+    uint64_t gpu_address = 0;
     ~Resource() { kgpu_drop(object); }
     bool is(REFIID iid) override { return one_of<ID3D12Object, ID3D12DeviceChild, ID3D12Pageable, ID3D12Resource>(iid); }
     KGPU_OBJECT
@@ -52,6 +56,44 @@ struct Resource final : Com<Stub_ID3D12Resource> {
         return S_OK;
     }
     void __stdcall Unmap(UINT, const D3D12_RANGE *) override {}
+    // 文档：缓冲答它的 GPU 虚拟地址，纹理答 0
+    D3D12_GPU_VIRTUAL_ADDRESS __stdcall GetGPUVirtualAddress() override { return buffer() ? gpu_address : 0; }
+};
+
+// 一块字节：序列化的根签名、出错的说明
+struct Blob final : Com<Stub_ID3D10Blob> {
+    void *data = NULL;
+    SIZE_T size = 0;
+    ~Blob() { HeapFree(GetProcessHeap(), 0, data); }
+    bool is(REFIID iid) override { return one_of<ID3D10Blob>(iid); }
+    LPVOID __stdcall GetBufferPointer() override { return data; }
+    SIZE_T __stdcall GetBufferSize() override { return size; }
+    static Blob *make(SIZE_T bytes)
+    {
+        Blob *blob = new (std::nothrow) Blob;
+        if (!blob) return NULL;
+        blob->data = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, bytes ? bytes : 1);
+        if (!blob->data) {
+            blob->Release();
+            return NULL;
+        }
+        blob->size = bytes;
+        return blob;
+    }
+};
+
+// 根签名：现在只把序列化的内容收着（画三角形用不到参数）；绑参数那一关再按它摆 Metal 的缓冲
+struct RootSignature final : Com<Stub_ID3D12RootSignature> {
+    uint32_t version = 0, parameters = 0, samplers = 0, flags = 0;
+    bool is(REFIID iid) override { return one_of<ID3D12Object, ID3D12DeviceChild, ID3D12RootSignature>(iid); }
+    KGPU_OBJECT
+};
+
+struct PipelineState final : Com<Stub_ID3D12PipelineState> {
+    uint64_t object = 0;
+    ~PipelineState() { kgpu_drop(object); }
+    bool is(REFIID iid) override { return one_of<ID3D12Object, ID3D12DeviceChild, ID3D12Pageable, ID3D12PipelineState>(iid); }
+    KGPU_OBJECT
 };
 
 // 描述符堆里的一格。渲染目标视图：哪张纹理的哪一层
@@ -140,6 +182,7 @@ struct CommandList final : Com<Stub_ID3D12GraphicsCommandList> {
     uint8_t *stream = NULL;
     size_t used = 0, room = 0;
     bool open = true, broken = false;
+    D3D12_PRIMITIVE_TOPOLOGY topology = D3D_PRIMITIVE_TOPOLOGY_UNDEFINED;
     explicit CommandList(D3D12_COMMAND_LIST_TYPE kind) : type(kind) {}
     ~CommandList() { HeapFree(GetProcessHeap(), 0, stream); }
     bool is(REFIID iid) override { return one_of<ID3D12Object, ID3D12DeviceChild, ID3D12CommandList, ID3D12GraphicsCommandList>(iid); }
@@ -172,13 +215,99 @@ struct CommandList final : Com<Stub_ID3D12GraphicsCommandList> {
         open = false;
         return broken ? E_OUTOFMEMORY : S_OK;
     }
-    HRESULT __stdcall Reset(ID3D12CommandAllocator *, ID3D12PipelineState *) override
+    HRESULT __stdcall Reset(ID3D12CommandAllocator *, ID3D12PipelineState *initial) override
     {
         if (open) return E_FAIL;
         open = true;
         broken = false;
         used = 0;
+        topology = D3D_PRIMITIVE_TOPOLOGY_UNDEFINED; // 文档：Reset 后状态都回到建列表时的样子
+        if (initial) SetPipelineState(initial);
         return S_OK;
+    }
+    // 画图的状态：照记下来，交的时候 Mac 那一半按次序设到 Metal 上
+    void __stdcall SetGraphicsRootSignature(ID3D12RootSignature *) override {}
+    void __stdcall SetPipelineState(ID3D12PipelineState *state) override
+    {
+        if (auto *op = push<kgpu_op_set_pipeline>(KGPU_OP_SET_PIPELINE)) op->pipeline = state ? static_cast<PipelineState *>(state)->object : 0;
+    }
+    void __stdcall IASetPrimitiveTopology(D3D12_PRIMITIVE_TOPOLOGY kind) override { topology = kind; }
+    void __stdcall IASetVertexBuffers(UINT start, UINT count, const D3D12_VERTEX_BUFFER_VIEW *views) override
+    {
+        for (UINT i = 0; i < count; i++) {
+            if (start + i >= KGPU_MAX_VERTEX_SLOTS) {
+                static bool said;
+                kgpu_not_done(said, "IASetVertexBuffers 第 14 槽以后");
+                return;
+            }
+            if (auto *op = push<kgpu_op_vertex_buffer>(KGPU_OP_VERTEX_BUFFER)) {
+                op->slot = start + i;
+                if (views) { // 文档：views 给 NULL 是把这几槽解开
+                    op->address = views[i].BufferLocation;
+                    op->stride = views[i].StrideInBytes;
+                    op->size = views[i].SizeInBytes;
+                }
+            }
+        }
+    }
+    void __stdcall RSSetViewports(UINT count, const D3D12_VIEWPORT *viewports) override
+    {
+        if (!count || !viewports) return;
+        if (count > 1) {
+            static bool said;
+            kgpu_not_done(said, "RSSetViewports 不止一个视口");
+        }
+        if (auto *op = push<kgpu_op_viewport>(KGPU_OP_VIEWPORT)) {
+            op->x = viewports[0].TopLeftX;
+            op->y = viewports[0].TopLeftY;
+            op->width = viewports[0].Width;
+            op->height = viewports[0].Height;
+            op->min_depth = viewports[0].MinDepth;
+            op->max_depth = viewports[0].MaxDepth;
+        }
+    }
+    void __stdcall RSSetScissorRects(UINT count, const D3D12_RECT *rects) override
+    {
+        if (!count || !rects) return;
+        if (count > 1) {
+            static bool said;
+            kgpu_not_done(said, "RSSetScissorRects 不止一个裁剪框");
+        }
+        if (auto *op = push<kgpu_op_scissor>(KGPU_OP_SCISSOR)) {
+            op->left = rects[0].left;
+            op->top = rects[0].top;
+            op->right = rects[0].right;
+            op->bottom = rects[0].bottom;
+        }
+    }
+    // 渲染目标视图在调用的这一刻读出来。single 为真时 handles[0] 是一串挨着的格子的头一个
+    void __stdcall OMSetRenderTargets(UINT count, const D3D12_CPU_DESCRIPTOR_HANDLE *handles, WINBOOL single,
+                                      const D3D12_CPU_DESCRIPTOR_HANDLE *depth) override
+    {
+        if (depth) {
+            static bool said;
+            kgpu_not_done(said, "OMSetRenderTargets 带深度模板");
+        }
+        if (count > KGPU_MAX_TARGETS) count = KGPU_MAX_TARGETS;
+        if (auto *op = push<kgpu_op_set_targets>(KGPU_OP_SET_TARGETS)) {
+            op->count = count;
+            for (UINT i = 0; i < count; i++) {
+                const Slot *slot = single ? (const Slot *)handles[0].ptr + i : (const Slot *)handles[i].ptr;
+                op->textures[i] = slot->texture;
+                op->mips[i] = slot->mip;
+                op->layers[i] = slot->layer;
+            }
+        }
+    }
+    void __stdcall DrawInstanced(UINT vertices, UINT instances, UINT first_vertex, UINT first_instance) override
+    {
+        if (auto *op = push<kgpu_op_draw>(KGPU_OP_DRAW)) {
+            op->vertex_count = vertices;
+            op->instance_count = instances;
+            op->start_vertex = first_vertex;
+            op->start_instance = first_instance;
+            op->topology = topology;
+        }
     }
     // 渲染目标视图的内容在调用的这一刻就读出来（文档：CPU 描述符在记录命令时取用）
     void __stdcall ClearRenderTargetView(D3D12_CPU_DESCRIPTOR_HANDLE view, const FLOAT colour[4], UINT rect_count, const D3D12_RECT *) override
@@ -281,11 +410,99 @@ struct Device final : Com<Stub_ID3D12Device> {
         if (!out) return E_INVALIDARG;
         return made(new (std::nothrow) CommandAllocator, iid, out);
     }
-    HRESULT __stdcall CreateCommandList(UINT, D3D12_COMMAND_LIST_TYPE type, ID3D12CommandAllocator *allocator, ID3D12PipelineState *, REFIID iid,
-                                        void **out) override
+    HRESULT __stdcall CreateCommandList(UINT, D3D12_COMMAND_LIST_TYPE type, ID3D12CommandAllocator *allocator, ID3D12PipelineState *initial,
+                                        REFIID iid, void **out) override
     {
         if (!allocator || !out) return E_INVALIDARG;
-        return made(new (std::nothrow) CommandList(type), iid, out);
+        CommandList *list = new (std::nothrow) CommandList(type);
+        if (list && initial) list->SetPipelineState(initial);
+        return made(list, iid, out);
+    }
+    // 文档：bytecode 是序列化的根签名，也可以是带根签名段（RTS0）的着色器。真 Windows 实测不查校验码、不查内容对不对，
+    // 只是给的长度比容器自己说的短答 E_INVALIDARG（answers 的 rootsig_check）
+    HRESULT __stdcall CreateRootSignature(UINT, const void *bytecode, SIZE_T size, REFIID iid, void **out) override
+    {
+        if (out) *out = NULL;
+        const uint8_t *part;
+        uint32_t part_size;
+        if (!dxbc::find(bytecode, size, "RTS0", part, part_size) || part_size < 24) return E_INVALIDARG;
+        if (!out) return S_FALSE;
+        RootSignature *root = new (std::nothrow) RootSignature;
+        if (root) {
+            root->version = dxbc::u32(part);
+            root->parameters = dxbc::u32(part + 4);
+            root->samplers = dxbc::u32(part + 12);
+            root->flags = dxbc::u32(part + 20);
+        }
+        return made(root, iid, out);
+    }
+    HRESULT __stdcall CreateGraphicsPipelineState(const D3D12_GRAPHICS_PIPELINE_STATE_DESC *desc, REFIID iid, void **out) override
+    {
+        if (out) *out = NULL;
+        if (!desc) return E_INVALIDARG;
+        // 还没做的就如实答 E_NOTIMPL，不画错的东西
+        const char *missing = NULL;
+        if (desc->GS.pShaderBytecode || desc->HS.pShaderBytecode || desc->DS.pShaderBytecode) missing = "CreateGraphicsPipelineState 带几何、外壳、域着色器";
+        else if (desc->StreamOutput.NumEntries) missing = "CreateGraphicsPipelineState 带流输出";
+        else if (desc->DepthStencilState.DepthEnable || desc->DepthStencilState.StencilEnable || desc->DSVFormat != DXGI_FORMAT_UNKNOWN)
+            missing = "CreateGraphicsPipelineState 带深度模板";
+        else if (desc->BlendState.AlphaToCoverageEnable) missing = "CreateGraphicsPipelineState 带透明度转覆盖";
+        else if (desc->IBStripCutValue) missing = "CreateGraphicsPipelineState 带索引条带断开值";
+        for (UINT i = 0; !missing && i < 8; i++) {
+            const D3D12_RENDER_TARGET_BLEND_DESC &blend = desc->BlendState.RenderTarget[desc->BlendState.IndependentBlendEnable ? i : 0];
+            if (blend.BlendEnable || blend.LogicOpEnable) missing = "CreateGraphicsPipelineState 带混合";
+        }
+        if (missing) {
+            static bool said[6];
+            kgpu_not_done(said[missing[28] % 6], missing);
+            return E_NOTIMPL;
+        }
+        if (!desc->VS.pShaderBytecode || desc->NumRenderTargets > 8) return E_INVALIDARG;
+        kgpu_input_element elements[32];
+        if (desc->InputLayout.NumElements > 32) {
+            static bool said;
+            kgpu_not_done(said, "CreateGraphicsPipelineState 输入布局超过 32 项");
+            return E_NOTIMPL;
+        }
+        for (UINT i = 0; i < desc->InputLayout.NumElements; i++) {
+            const D3D12_INPUT_ELEMENT_DESC &e = desc->InputLayout.pInputElementDescs[i];
+            elements[i] = { (uint64_t)(uintptr_t)e.SemanticName, e.SemanticIndex, (uint32_t)e.Format, e.InputSlot, e.AlignedByteOffset,
+                            e.InputSlotClass == D3D12_INPUT_CLASSIFICATION_PER_INSTANCE_DATA, e.InstanceDataStepRate };
+        }
+        kgpu_pipeline_create args = {};
+        args.vs = (uint64_t)(uintptr_t)desc->VS.pShaderBytecode;
+        args.vs_bytes = desc->VS.BytecodeLength;
+        args.ps = (uint64_t)(uintptr_t)desc->PS.pShaderBytecode;
+        args.ps_bytes = desc->PS.BytecodeLength;
+        args.elements = (uint64_t)(uintptr_t)elements;
+        args.element_count = desc->InputLayout.NumElements;
+        args.topology_type = desc->PrimitiveTopologyType;
+        args.target_count = desc->NumRenderTargets;
+        for (UINT i = 0; i < desc->NumRenderTargets; i++) {
+            args.target_formats[i] = desc->RTVFormats[i];
+            args.write_masks[i] = desc->BlendState.RenderTarget[desc->BlendState.IndependentBlendEnable ? i : 0].RenderTargetWriteMask;
+        }
+        args.sample_count = desc->SampleDesc.Count;
+        args.cull_mode = desc->RasterizerState.CullMode;
+        args.front_counter_clockwise = desc->RasterizerState.FrontCounterClockwise;
+        args.wireframe = desc->RasterizerState.FillMode == D3D12_FILL_MODE_WIREFRAME;
+        args.depth_clip = desc->RasterizerState.DepthClipEnable;
+        NTSTATUS status = kgpu_call(KGPU_PIPELINE_CREATE, &args);
+        if (status < 0 || !args.pipeline) {
+            kgpu_say("管线没建成：%s", args.error);
+            return status == (NTSTATUS)0xC00000BB ? E_NOTIMPL : E_INVALIDARG;
+        }
+        PipelineState *state = new (std::nothrow) PipelineState;
+        if (!state) {
+            kgpu_drop(args.pipeline);
+            return E_OUTOFMEMORY;
+        }
+        state->object = args.pipeline;
+        if (!out) {
+            state->Release();
+            return S_FALSE;
+        }
+        return made(state, iid, out);
     }
     HRESULT __stdcall CreateFence(UINT64 initial, D3D12_FENCE_FLAGS, REFIID iid, void **out) override
     {
@@ -333,10 +550,11 @@ struct Device final : Com<Stub_ID3D12Device> {
         if (desc->Dimension == D3D12_RESOURCE_DIMENSION_BUFFER) {
             bool visible = heap->Type == D3D12_HEAP_TYPE_UPLOAD || heap->Type == D3D12_HEAP_TYPE_READBACK ||
                            (heap->Type == D3D12_HEAP_TYPE_CUSTOM && heap->CPUPageProperty != D3D12_CPU_PAGE_PROPERTY_NOT_AVAILABLE);
-            kgpu_buffer_create args = { desc->Width, visible, 0, 0, 0 };
+            kgpu_buffer_create args = { desc->Width, visible, 0, 0, 0, 0 };
             status = kgpu_call(KGPU_BUFFER_CREATE, &args);
             resource->object = args.buffer;
             resource->contents = args.contents;
+            resource->gpu_address = args.gpu_address;
         } else {
             kgpu_texture_create args = {};
             args.dxgi_format = desc->Format;
@@ -551,11 +769,142 @@ extern "C" HRESULT WINAPI D3D12GetDebugInterface(REFIID iid, void **out)
         kgpu_not_done(said, #name); \
         return E_NOTIMPL; \
     }
-NOT_DONE_EXPORT(D3D12SerializeRootSignature, (const D3D12_ROOT_SIGNATURE_DESC *, D3D_ROOT_SIGNATURE_VERSION, ID3DBlob **, ID3DBlob **))
 NOT_DONE_EXPORT(D3D12CreateRootSignatureDeserializer, (LPCVOID, SIZE_T, REFIID, void **))
-NOT_DONE_EXPORT(D3D12SerializeVersionedRootSignature, (const D3D12_VERSIONED_ROOT_SIGNATURE_DESC *, ID3DBlob **, ID3DBlob **))
 NOT_DONE_EXPORT(D3D12CreateVersionedRootSignatureDeserializer, (LPCVOID, SIZE_T, REFIID, void **))
 NOT_DONE_EXPORT(D3D12EnableExperimentalFeatures, (UINT, const IID *, void *, UINT *))
+// ---- 根签名序列化 ----
+// 摆法照真 Windows 序列化出来的字节（tools/d3d12-probe/answers 的 rootsig_*，三种都逐字节对过）：
+// DXBC 容器只有一段 RTS0；RTS0 开头 24 字节 [版本（1 是 1.0，2 是 1.1）, 参数个数, 参数表的位置, 静态采样器个数, 采样器的位置, flags]，
+// 接着每个参数 12 字节 [种类, 给哪个着色器看, 内容的位置]，然后按参数次序放内容：描述符表 [范围个数, 范围的位置] 后面紧跟它的范围
+// （1.0 一个 20 字节：种类、个数、起始寄存器、空间、表内偏移；1.1 在空间后面多一个 flags，24 字节），
+// 根常量 [寄存器, 空间, 几个 32 位数]，根描述符 [寄存器, 空间]（1.1 多 flags），最后是静态采样器，每个就是 D3D12_STATIC_SAMPLER_DESC 原样 52 字节。
+// 位置都从 RTS0 内容的开头算。
+struct Writer {
+    uint8_t *data = NULL;
+    size_t used = 0, room = 0;
+    bool failed = false;
+    ~Writer() { HeapFree(GetProcessHeap(), 0, data); }
+    size_t put(uint32_t value)
+    {
+        if (used + 4 > room) {
+            size_t bigger = room ? room * 2 : 256;
+            void *moved = data ? HeapReAlloc(GetProcessHeap(), 0, data, bigger) : HeapAlloc(GetProcessHeap(), 0, bigger);
+            if (!moved) {
+                failed = true;
+                return used;
+            }
+            data = (uint8_t *)moved;
+            room = bigger;
+        }
+        memcpy(data + used, &value, 4);
+        used += 4;
+        return used - 4;
+    }
+    void set(size_t at, uint32_t value)
+    {
+        if (!failed) memcpy(data + at, &value, 4);
+    }
+};
+
+// 两个版本的描述共用一个写法：Desc 是 D3D12_ROOT_SIGNATURE_DESC 或 _DESC1
+template <class Desc> static HRESULT serialize_root(const Desc &desc, uint32_t version, ID3DBlob **out)
+{
+    if (!out) return E_INVALIDARG;
+    *out = NULL;
+    if ((desc.NumParameters && !desc.pParameters) || (desc.NumStaticSamplers && !desc.pStaticSamplers)) return E_INVALIDARG;
+    Writer w;
+    w.put(version);
+    w.put(desc.NumParameters);
+    w.put(24);
+    w.put(desc.NumStaticSamplers);
+    size_t samplers_at = w.put(0);
+    w.put(desc.Flags);
+    size_t headers = w.used;
+    for (UINT i = 0; i < desc.NumParameters; i++) {
+        w.put(desc.pParameters[i].ParameterType);
+        w.put(desc.pParameters[i].ShaderVisibility);
+        w.put(0);
+    }
+    for (UINT i = 0; i < desc.NumParameters; i++) {
+        const auto &p = desc.pParameters[i];
+        w.set(headers + 12 * i + 8, (uint32_t)w.used);
+        switch (p.ParameterType) {
+        case D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE: {
+            if (p.DescriptorTable.NumDescriptorRanges && !p.DescriptorTable.pDescriptorRanges) return E_INVALIDARG;
+            w.put(p.DescriptorTable.NumDescriptorRanges);
+            w.put((uint32_t)w.used + 4);
+            for (UINT k = 0; k < p.DescriptorTable.NumDescriptorRanges; k++) {
+                const auto &r = p.DescriptorTable.pDescriptorRanges[k];
+                w.put(r.RangeType);
+                w.put(r.NumDescriptors);
+                w.put(r.BaseShaderRegister);
+                w.put(r.RegisterSpace);
+                if constexpr (std::is_same_v<std::decay_t<decltype(r)>, D3D12_DESCRIPTOR_RANGE1>) w.put(r.Flags);
+                w.put(r.OffsetInDescriptorsFromTableStart);
+            }
+            break;
+        }
+        case D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS:
+            w.put(p.Constants.ShaderRegister);
+            w.put(p.Constants.RegisterSpace);
+            w.put(p.Constants.Num32BitValues);
+            break;
+        case D3D12_ROOT_PARAMETER_TYPE_CBV:
+        case D3D12_ROOT_PARAMETER_TYPE_SRV:
+        case D3D12_ROOT_PARAMETER_TYPE_UAV:
+            w.put(p.Descriptor.ShaderRegister);
+            w.put(p.Descriptor.RegisterSpace);
+            if constexpr (std::is_same_v<std::decay_t<decltype(p)>, D3D12_ROOT_PARAMETER1>) w.put(p.Descriptor.Flags);
+            break;
+        default: return E_INVALIDARG;
+        }
+    }
+    w.set(samplers_at, (uint32_t)w.used);
+    for (UINT i = 0; i < desc.NumStaticSamplers; i++) {
+        uint32_t words[13];
+        static_assert(sizeof(D3D12_STATIC_SAMPLER_DESC) == sizeof words, "静态采样器原样 52 字节");
+        memcpy(words, &desc.pStaticSamplers[i], sizeof words);
+        for (uint32_t word : words) w.put(word);
+    }
+    if (w.failed) return E_OUTOFMEMORY;
+    // 容器：头 32 字节、一个段偏移、段头 8 字节，再是 RTS0 的内容
+    SIZE_T total = 32 + 4 + 8 + w.used;
+    Blob *blob = Blob::make(total);
+    if (!blob) return E_OUTOFMEMORY;
+    uint8_t *file = (uint8_t *)blob->data;
+    uint32_t header[] = { 1, (uint32_t)total, 1, 36 };
+    memcpy(file, "DXBC", 4);
+    memcpy(file + 20, header, sizeof header);
+    memcpy(file + 36, "RTS0", 4);
+    uint32_t part_size = (uint32_t)w.used;
+    memcpy(file + 40, &part_size, 4);
+    memcpy(file + 44, w.data, w.used);
+    dxbc::seal(file, total);
+    *out = blob;
+    return S_OK;
+}
+
+extern "C" HRESULT WINAPI D3D12SerializeRootSignature(const D3D12_ROOT_SIGNATURE_DESC *desc, D3D_ROOT_SIGNATURE_VERSION version, ID3DBlob **blob,
+                                                      ID3DBlob **errors)
+{
+    if (errors) *errors = NULL;
+    if (!desc || version != D3D_ROOT_SIGNATURE_VERSION_1_0) {
+        if (blob) *blob = NULL;
+        return E_INVALIDARG;
+    }
+    return serialize_root(*desc, 1, blob);
+}
+
+extern "C" HRESULT WINAPI D3D12SerializeVersionedRootSignature(const D3D12_VERSIONED_ROOT_SIGNATURE_DESC *desc, ID3DBlob **blob, ID3DBlob **errors)
+{
+    if (errors) *errors = NULL;
+    if (!desc) return E_INVALIDARG;
+    if (desc->Version == D3D_ROOT_SIGNATURE_VERSION_1_0) return serialize_root(desc->Desc_1_0, 1, blob);
+    if (desc->Version == D3D_ROOT_SIGNATURE_VERSION_1_1) return serialize_root(desc->Desc_1_1, 2, blob);
+    if (blob) *blob = NULL;
+    return E_INVALIDARG;
+}
+
 extern "C" HRESULT WINAPI D3D12GetInterface(REFCLSID which, REFIID iid, void **out)
 {
     if (out) *out = NULL;

@@ -571,7 +571,7 @@
       着色器模型 2025 上 6.7、2022 上 6.2、资源绑定 3 档。两版除了功能那些行一字不差。顺带学到两条：
       问的着色器模型比运行库认得的新，**不报错、改小了答成功**（2022 只认到 6.2，问 6.7 答 6.2；文档写的是 E_INVALIDARG，以实测为准）；
       运行库不认的功能项答 E_INVALIDARG（2022 的 OPTIONS11、12）。
-    - **`base/d3d12/`**（ADR 0314）：Windows 那一半 `pe/dxgi.cpp`、`pe/d3d12.cpp`（C++）；Mac 那一半 `unix/gpu.m`（Objective-C，只用 Metal 的公开接口）；
+    - **`base/d3d12/`**（ADR 0314）：Windows 那一半 `pe/dxgi.cpp`、`pe/d3d12.cpp`（C++）；Mac 那一半 `unix/gpu.mm`（Objective-C++，只用 Metal 的公开接口；v5-33 起从 `gpu.m` 改名，好直接调 C++ 的着色器翻译）；
       中间的约定 `kgpu.h`：画图的命令先录成一串，`ExecuteCommandLists` 时整串过桥一次。没做到的 COM 方法由 `stubs.py` 现生成桩
       （答 E_NOTIMPL、头一次说一行）。功能如实报：现在 11_0、着色器模型 5.1、绑定 1 档，12_0 起答 DXGI_ERROR_UNSUPPORTED。
       做了的：工厂、显卡（名字和建议内存从 Metal 问）、建设备、`CheckFeatureSupport` 18 项、命令队列、分配器、命令列表、围栏（事件）、
@@ -607,11 +607,22 @@
     - **测试** `base/d3d12/dxil/test_triangle.mm`：拿仓库里的两段 DXIL 翻、用 Metal 编、画同一个三角形，打出和探针一样的两行，和真 Windows 的答案逐字比，
       进了 `check-base.sh`（没 Metal 设备退出 77 当跳过）。故意弄坏四处都抓到：写输出分量倒过来、插值变成不插值、浮点常量读错、相对编号差一。
     - **底座上我们的 d3d12：24 / 28**，差的 4 行就是画三角形（`D3D12SerializeRootSignature` 还答 E_NOTIMPL）。
-  - **下一轮（v5-33，M7b 第五轮）第一条命令**（跑过，答 0）：
-    `cd base && clang++ -std=c++17 -O1 -Wall -Wextra -Werror -fobjc-arc -I d3d12/dxil -o /private/tmp/claude-501/s/818295191470/scratchpad/v32/test_triangle d3d12/dxil/test_triangle.mm d3d12/dxil/dxil.cpp -framework Metal -framework Foundation && /private/tmp/claude-501/s/818295191470/scratchpad/v32/test_triangle ../tools/d3d12-probe/answers/windows-2025.tsv`
-    下一件：在我们的 d3d12 上把三角形画出来，`ours.sh` 到 28 / 28：根签名序列化和建（先只要空的）、`CreateGraphicsPipelineState`（DXIL 交给 Mac 那一半翻、
-    编成 Metal 管线，输入布局按语义名对到签名）、命令列表录 `SetPipelineState`、视口、裁剪、`OMSetRenderTargets`、`IASetVertexBuffers`、`DrawInstanced`，
-    缓冲要有 GPU 地址。之后回到影之刃零的单子（着色器模型 6.6 要的指令、波前、64 位原子，根签名 1.1、描述符堆）。
+  - **v5-33（M7b 第五轮）：我们自己的 d3d12 在底座上画出三角形，`ours.sh` 33 / 33**（上一轮 24 / 28，这一轮探针多了 5 行根签名题）。
+    - **根签名先问真 Windows**：探针加三种根签名（空的、带描述符表常量根描述符静态采样器的 1.0、同样内容的 1.1）序列化出来的确切字节，
+      再问改坏以后认不认。答：校验码改一个字节、内容改一个字节 CreateRootSignature 都照样认，只有长度比容器自己说的短答 E_INVALIDARG。
+      摆法照字节读出来写进 `pe/d3d12.cpp` 的注释（24 字节头、每参数 12 字节、内容按参数次序、表格后面紧跟范围、最后静态采样器原样 52 字节）。
+    - **DXBC 校验码**（`pe/dxbc.h`）：MD5 的压缩函数，补位写法不同；拿 dxc 编的两段 DXIL 和真 Windows 的三个根签名对过，逐字节一样。
+    - **管线状态**：`CreateGraphicsPipelineState` 把 DXIL 原样过桥，Mac 那一半翻成 Metal 着色语言、编、建管线；输入布局按语义名和编号对到顶点着色器的输入签名，
+      步长用 Metal 的动态步长（D3D12 画的时候才给步长）。深度模板、混合、几何着色器这些还没做的如实答 E_NOTIMPL 并说一行。
+    - **画图命令**：`SetPipelineState`、`IASetPrimitiveTopology`、`IASetVertexBuffers`（GPU 虚拟地址就用 MTLBuffer 的 gpuAddress，Mac 那一半认回缓冲）、
+      `RSSetViewports`、`RSSetScissorRects`、`OMSetRenderTargets`、`DrawInstanced`，照旧录成一串、交的时候过一次桥；Mac 那一半记着状态，换编码器时再设一遍。
+    - **故意弄坏五处都抓到**：校验码补位少个 1（30 / 33）、范围的表内偏移不写、顶点属性偏移当 0、视口高度减半、属性号对反（都是 31 / 33）。
+    - 撞上一个：dxgi.so、d3d12.so 同一份代码进同一个进程，Objective-C 类名重复，系统警告会认错类；build.sh 按 dll 给类改名。
+  - **下一轮（v5-34，M7b 第六轮）第一条命令**（跑过，答 0、打 `D3D12 33 / 33`）：
+    `tools/d3d12-probe/ours.sh /private/tmp/claude-501/s/818295191470/scratchpad/base-target/x86_64-apple-darwin/release/keainie-base /private/tmp/claude-501/s/818295191470/scratchpad/rt-m7/lib/wine/x86_64-windows/ntdll.dll /private/tmp/claude-501/s/818295191470/scratchpad/v33/ours-check`
+    下一件：回到影之刃零的单子。12_0 和资源绑定 2 档要的是真能绑：根参数（常量、常量缓冲、描述符表）、着色器读纹理和采样器、计算着色器和 UAV。
+    先给探针加「根常量加纹理采样画一个方块」和「计算着色器写缓冲」两题问真 Windows，再在翻译里加 dx.op 的 CBufferLoadLegacy、Sample、TextureLoad、BufferStore、
+    CreateHandle 这几个，Mac 那一半用参数缓冲（argument buffer）摆描述符堆。
   - **攻影之刃零的短期计划（2026-12-19 用户提的打法，v5-31 起用；上面六关的内容都还要做，先后改成听游戏的）**。
     打法一句话：**拿影之刃零当矛头，它卡在哪就先做哪；每一处都按一类修，修完就是全项目的**。这里只定方向和每级台阶怎么算过，
     怎么走、先做哪样、用什么结构，当轮的 agent 看当场的数据定，改了写一行为什么。用户许可：这款游戏随时随意用，装在本机的游戏文件也可以用
@@ -745,6 +756,7 @@ Codex 交过的成品在桌面的沟通桥里（不进仓库），只当线索�
 ### 轮次账（每轮一行；类型：探路、定型、主线、插队）
 | 轮 | 日期 | 里程碑 | 类型 | 做了什么 | 结果、离验收还差什么 |
 |---|---|---|---|---|---|
+| v5-33 | 2026-12-19 | M7b | 定型 | 我们的 d3d12 画出三角形：根签名序列化（照真 Windows 的字节）、DXBC 校验码、管线状态（翻译接进 Mac 那一半）、画图那几条命令 | `ours.sh` 33 / 33（根签名三种字节、改坏认不认、三角形像素都和真 Windows 一样）；故意弄坏五处都抓到。离影之刃零台阶 B 差：根参数和描述符绑定、纹理采样、计算着色器、12_0 要的功能 |
 | v5-32 | 2026-12-19 | M7b | 定型 | DXIL → Metal 着色语言翻译第一版（`base/d3d12/dxil`）；探针加画三角形，真 Windows 给了标准；`test_triangle` 进 check-base | 翻出来的着色器 Metal 直接画，盖到的像素数和 8 个点和真 Windows 一字不差；故意弄坏四处都抓到。我们的 d3d12 上 24 / 28，差画三角形那一路（根签名、管线状态、画） |
 | v5-31 | 2026-12-19 | M7b | 定型 | 台阶 A：我们的 dll 带 Wine 内置记号、按序号导出（真 Windows 核对过）、记录可写文件；影之刃零经 Steam 装上我们的 d3d12 | 游戏建了设备、读了我们如实报的功能，列出要 12_0、绑定 2 档、着色器模型 6.6、64 位原子、波前运算。离进主菜单还差：着色器翻译、根签名和描述符、交换链、管线 |
 | v5-30 | 2026-12-19 | M7b | 定型 | 第 ① 关：`base/d3d12`（自己的 dxgi.dll、d3d12.dll、Metal 那一半、命令串约定、桩生成器）；探针加上传回读；真 Windows 的答案存进仓库；`ours.sh` 进整轮；ADR 0314 | 我们自己的 D3D12 在底座上建设备、清屏、上传、回读，和真 Windows 逐行一样；故意弄坏抓得到。离影之刃零还差：三角形和 DXIL 翻译、根签名和描述符、管线、12_0 的功能、bgfx 回归 |

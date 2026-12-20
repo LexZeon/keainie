@@ -21,6 +21,22 @@ inline void kgpu_not_done(bool &said, const char *what)
     kgpu_trace_later(what);
 }
 
+// 有话要说（比如管线为什么没建成）：每次都往标准错误打一行，探路记录开着也记一份
+inline void kgpu_say(const char *format, ...)
+{
+    char line[1024];
+    int length = wsprintfA(line, "keainie-d3d12: ");
+    va_list args;
+    va_start(args, format);
+    length += wvsprintfA(line + length, format, args);
+    va_end(args);
+    line[length++] = '\r';
+    line[length++] = '\n';
+    DWORD written;
+    WriteFile(GetStdHandle(STD_ERROR_HANDLE), line, (DWORD)length, &written, NULL);
+    kgpu_trace_later(line + 15);
+}
+
 // 探路用的记录：环境变量 KEAINIE_D3D12_TRACE 设了才记，一行一件事（程序问了哪项功能、要了哪个我们没有的接口）。
 // 用来让一个卡住的程序自己说出它按先后要什么（手册「攻影之刃零的短期计划」台阶 A）；平时不开，不花时间。
 // 值是 1 就写标准错误；别的值当成文件名，接着往后写（经 Steam 这类启动器起的程序，标准错误常常没人接）

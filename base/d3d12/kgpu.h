@@ -14,6 +14,7 @@ enum kgpu_call {
     KGPU_RELEASE,           /* struct kgpu_release */
     KGPU_EXECUTE,           /* struct kgpu_execute */
     KGPU_WAIT_IDLE,         /* 没有参数：等交出去的都画完 */
+    KGPU_PIPELINE_CREATE,   /* struct kgpu_pipeline_create */
     KGPU_CALL_COUNT
 };
 
@@ -46,6 +47,40 @@ struct kgpu_buffer_create {
     uint32_t reserved;
     uint64_t buffer;      /* 出：句柄 */
     uint64_t contents;    /* 出：cpu_visible 时内容在这个进程里的地址 */
+    uint64_t gpu_address; /* 出：显卡看到的地址（MTLBuffer 的 gpuAddress），当 D3D12 的 GPU 虚拟地址用；画图命令带它，Mac 那一半认回是哪个缓冲 */
+};
+
+/* 管线状态。着色器是 DXIL 原样（Mac 那一半翻成 Metal 着色语言再编），输入布局一项一个 kgpu_input_element */
+struct kgpu_input_element {
+    uint64_t semantic;           /* 语义名（char *，0 结尾），和顶点着色器输入签名里的按名字、编号对 */
+    uint32_t semantic_index;
+    uint32_t dxgi_format;
+    uint32_t slot;               /* 输入槽 */
+    uint32_t offset;             /* 0xffffffff 是紧接着同一槽的上一项（D3D12_APPEND_ALIGNED_ELEMENT） */
+    uint32_t per_instance;
+    uint32_t step_rate;
+};
+
+#define KGPU_MAX_TARGETS 8
+/* 顶点缓冲在 Metal 里放的位置：从这一号起，输入槽几就加几（低的号留给以后的根参数） */
+#define KGPU_VERTEX_BUFFER_BASE 16u
+#define KGPU_MAX_VERTEX_SLOTS 14u
+
+struct kgpu_pipeline_create {
+    uint64_t vs, vs_bytes, ps, ps_bytes; /* DXIL 容器的地址和大小；ps 可以没有 */
+    uint64_t elements;                   /* struct kgpu_input_element 数组 */
+    uint32_t element_count;
+    uint32_t topology_type;              /* D3D12_PRIMITIVE_TOPOLOGY_TYPE */
+    uint32_t target_formats[KGPU_MAX_TARGETS]; /* DXGI_FORMAT */
+    uint32_t write_masks[KGPU_MAX_TARGETS];    /* D3D12_COLOR_WRITE_ENABLE：红 1 绿 2 蓝 4 透明 8 */
+    uint32_t target_count;
+    uint32_t sample_count;
+    uint32_t cull_mode;                  /* D3D12_CULL_MODE：1 不剔 2 剔正面 3 剔背面 */
+    uint32_t front_counter_clockwise;
+    uint32_t wireframe;
+    uint32_t depth_clip;
+    uint64_t pipeline;                   /* 出：句柄，0 是没建成 */
+    char error[512];                     /* 出：没建成时说为什么（UTF-8） */
 };
 
 struct kgpu_release {
@@ -69,6 +104,12 @@ enum {
     KGPU_OP_CLEAR_COLOR = 1,     /* struct kgpu_op_clear_color */
     KGPU_OP_COPY_TEXTURE_TO_BUFFER, /* struct kgpu_op_copy_texture_to_buffer */
     KGPU_OP_COPY_BUFFER_TO_TEXTURE, /* 同一个结构，方向反过来 */
+    KGPU_OP_SET_TARGETS,         /* struct kgpu_op_set_targets */
+    KGPU_OP_SET_PIPELINE,        /* struct kgpu_op_set_pipeline */
+    KGPU_OP_VIEWPORT,            /* struct kgpu_op_viewport */
+    KGPU_OP_SCISSOR,             /* struct kgpu_op_scissor */
+    KGPU_OP_VERTEX_BUFFER,       /* struct kgpu_op_vertex_buffer */
+    KGPU_OP_DRAW,                /* struct kgpu_op_draw */
 };
 
 struct kgpu_op_clear_color {
@@ -85,6 +126,44 @@ struct kgpu_op_copy_texture_to_buffer {
     uint32_t mip, layer;
     uint32_t x, y, width, height;
     uint32_t row_pitch, reserved;
+};
+
+/* 渲染目标：CPU 描述符在录命令的那一刻读出来，所以这里直接带纹理 */
+struct kgpu_op_set_targets {
+    struct kgpu_op head;
+    uint64_t textures[KGPU_MAX_TARGETS];
+    uint32_t mips[KGPU_MAX_TARGETS];
+    uint32_t layers[KGPU_MAX_TARGETS];
+    uint32_t count, reserved;
+};
+
+struct kgpu_op_set_pipeline {
+    struct kgpu_op head;
+    uint64_t pipeline;
+};
+
+struct kgpu_op_viewport {
+    struct kgpu_op head;
+    float x, y, width, height, min_depth, max_depth;
+};
+
+struct kgpu_op_scissor {
+    struct kgpu_op head;
+    int32_t left, top, right, bottom;
+};
+
+struct kgpu_op_vertex_buffer {
+    struct kgpu_op head;
+    uint64_t address; /* GPU 虚拟地址；0 是解开这一槽 */
+    uint32_t slot, stride;
+    uint32_t size, reserved;
+};
+
+struct kgpu_op_draw {
+    struct kgpu_op head;
+    uint32_t vertex_count, instance_count, start_vertex, start_instance;
+    uint32_t topology; /* D3D_PRIMITIVE_TOPOLOGY */
+    uint32_t reserved;
 };
 
 #endif

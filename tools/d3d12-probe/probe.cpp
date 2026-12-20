@@ -10,6 +10,7 @@
 #include <d3d12.h>
 #include <dxgi1_6.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include "shaders/triangle_dxil.h"
 
@@ -230,6 +231,128 @@ static void clear_and_read_back(ID3D12Device *device)
 
 // 用 DXIL 着色器画一个三角形（里程碑 M7b 第 ② 关）：空的根签名、输入布局两项（位置 3 个浮点、颜色 4 个浮点）、管线状态，
 // 64x64 清成黑色，三个顶点红绿蓝，读几个点的像素和盖到的像素数。着色器是 shaders/triangle.hlsl 在真 Windows 上用 dxc 编的
+// 根签名序列化出来的确切字节（十六进制），三种：空的、带表格常量描述符静态采样器的 1.0、同样内容的 1.1。
+// 再问两样：校验码改一个字节、内容改一个字节以后 CreateRootSignature 认不认
+static void hex_line(const char *name, HRESULT hr, ID3DBlob *blob)
+{
+    static char text[8192];
+    size_t used = 0;
+    const unsigned char *bytes = blob ? (const unsigned char *)blob->GetBufferPointer() : NULL;
+    size_t size = blob ? blob->GetBufferSize() : 0;
+    for (size_t i = 0; i < size && used + 3 < sizeof text; i++) used += snprintf(text + used, sizeof text - used, "%02x", bytes[i]);
+    text[used] = 0;
+    line(name, "hr=%08lx bytes=%u %s", hr, (unsigned)size, text);
+}
+
+static void root_signature_bytes(ID3D12Device *device)
+{
+    ID3DBlob *blob = NULL, *errors = NULL;
+    D3D12_ROOT_SIGNATURE_DESC empty = {};
+    empty.Flags = D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT;
+    HRESULT hr = D3D12SerializeRootSignature(&empty, D3D_ROOT_SIGNATURE_VERSION_1, &blob, &errors);
+    hex_line("rootsig_empty", hr, blob);
+    if (blob) {
+        // 校验码在第 4～19 字节；flags 是最后 4 个字节
+        size_t size = blob->GetBufferSize();
+        unsigned char *copy = (unsigned char *)malloc(size);
+        ID3D12RootSignature *root = NULL;
+        memcpy(copy, blob->GetBufferPointer(), size);
+        copy[4] ^= 1;
+        HRESULT bad_hash = device->CreateRootSignature(0, copy, size, IID_PPV_ARGS(&root));
+        if (root) root->Release(), root = NULL;
+        memcpy(copy, blob->GetBufferPointer(), size);
+        copy[size - 4] ^= 2;
+        HRESULT bad_body = device->CreateRootSignature(0, copy, size, IID_PPV_ARGS(&root));
+        if (root) root->Release(), root = NULL;
+        HRESULT short_one = device->CreateRootSignature(0, blob->GetBufferPointer(), size - 4, IID_PPV_ARGS(&root));
+        if (root) root->Release(), root = NULL;
+        line("rootsig_check", "bad_hash=%08lx bad_body=%08lx short=%08lx", bad_hash, bad_body, short_one);
+        free(copy);
+        blob->Release(), blob = NULL;
+    }
+    if (errors) errors->Release(), errors = NULL;
+
+    D3D12_DESCRIPTOR_RANGE ranges[2] = {};
+    ranges[0].RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_CBV;
+    ranges[0].NumDescriptors = 1;
+    ranges[0].BaseShaderRegister = 0;
+    ranges[0].OffsetInDescriptorsFromTableStart = 0;
+    ranges[1].RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
+    ranges[1].NumDescriptors = 4;
+    ranges[1].BaseShaderRegister = 0;
+    ranges[1].RegisterSpace = 1;
+    ranges[1].OffsetInDescriptorsFromTableStart = D3D12_DESCRIPTOR_RANGE_OFFSET_APPEND;
+    D3D12_ROOT_PARAMETER params[3] = {};
+    params[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+    params[0].DescriptorTable.NumDescriptorRanges = 2;
+    params[0].DescriptorTable.pDescriptorRanges = ranges;
+    params[0].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
+    params[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
+    params[1].Constants.ShaderRegister = 1;
+    params[1].Constants.Num32BitValues = 4;
+    params[1].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
+    params[2].ParameterType = D3D12_ROOT_PARAMETER_TYPE_CBV;
+    params[2].Descriptor.ShaderRegister = 2;
+    params[2].ShaderVisibility = D3D12_SHADER_VISIBILITY_VERTEX;
+    D3D12_STATIC_SAMPLER_DESC sampler = {};
+    sampler.Filter = D3D12_FILTER_MIN_MAG_MIP_LINEAR;
+    sampler.AddressU = sampler.AddressV = sampler.AddressW = D3D12_TEXTURE_ADDRESS_MODE_WRAP;
+    sampler.MaxAnisotropy = 1;
+    sampler.ComparisonFunc = D3D12_COMPARISON_FUNC_NEVER;
+    sampler.BorderColor = D3D12_STATIC_BORDER_COLOR_OPAQUE_BLACK;
+    sampler.MaxLOD = D3D12_FLOAT32_MAX;
+    sampler.ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
+    D3D12_ROOT_SIGNATURE_DESC full = {};
+    full.NumParameters = 3;
+    full.pParameters = params;
+    full.NumStaticSamplers = 1;
+    full.pStaticSamplers = &sampler;
+    full.Flags = D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT;
+    hr = D3D12SerializeRootSignature(&full, D3D_ROOT_SIGNATURE_VERSION_1, &blob, &errors);
+    hex_line("rootsig_full10", hr, blob);
+    if (blob) {
+        ID3D12RootSignature *root = NULL;
+        HRESULT made = device->CreateRootSignature(0, blob->GetBufferPointer(), blob->GetBufferSize(), IID_PPV_ARGS(&root));
+        line("rootsig_full10_create", "hr=%08lx", made);
+        if (root) root->Release();
+        blob->Release(), blob = NULL;
+    }
+    if (errors) errors->Release(), errors = NULL;
+
+    D3D12_DESCRIPTOR_RANGE1 ranges1[2] = {};
+    for (int i = 0; i < 2; i++) {
+        ranges1[i].RangeType = ranges[i].RangeType;
+        ranges1[i].NumDescriptors = ranges[i].NumDescriptors;
+        ranges1[i].BaseShaderRegister = ranges[i].BaseShaderRegister;
+        ranges1[i].RegisterSpace = ranges[i].RegisterSpace;
+        ranges1[i].OffsetInDescriptorsFromTableStart = ranges[i].OffsetInDescriptorsFromTableStart;
+    }
+    ranges1[1].Flags = D3D12_DESCRIPTOR_RANGE_FLAG_DATA_STATIC;
+    D3D12_ROOT_PARAMETER1 params1[3] = {};
+    params1[0].ParameterType = params[0].ParameterType;
+    params1[0].DescriptorTable.NumDescriptorRanges = 2;
+    params1[0].DescriptorTable.pDescriptorRanges = ranges1;
+    params1[0].ShaderVisibility = params[0].ShaderVisibility;
+    params1[1].ParameterType = params[1].ParameterType;
+    params1[1].Constants = params[1].Constants;
+    params1[1].ShaderVisibility = params[1].ShaderVisibility;
+    params1[2].ParameterType = params[2].ParameterType;
+    params1[2].Descriptor.ShaderRegister = 2;
+    params1[2].Descriptor.Flags = D3D12_ROOT_DESCRIPTOR_FLAG_DATA_STATIC_WHILE_SET_AT_EXECUTE;
+    params1[2].ShaderVisibility = params[2].ShaderVisibility;
+    D3D12_VERSIONED_ROOT_SIGNATURE_DESC versioned = {};
+    versioned.Version = D3D_ROOT_SIGNATURE_VERSION_1_1;
+    versioned.Desc_1_1.NumParameters = 3;
+    versioned.Desc_1_1.pParameters = params1;
+    versioned.Desc_1_1.NumStaticSamplers = 1;
+    versioned.Desc_1_1.pStaticSamplers = &sampler;
+    versioned.Desc_1_1.Flags = full.Flags;
+    hr = D3D12SerializeVersionedRootSignature(&versioned, &blob, &errors);
+    hex_line("rootsig_full11", hr, blob);
+    if (blob) blob->Release();
+    if (errors) errors->Release();
+}
+
 static void draw_triangle(ID3D12Device *device)
 {
     ID3D12CommandQueue *queue = NULL;
@@ -586,6 +709,7 @@ int main(int argc, char **argv)
     clear_and_read_back(device);
     upload_and_read_back(device);
     ordinals();
+    root_signature_bytes(device);
     draw_triangle(device);
     line("release", "%lu", device->Release());
     printf("END\tok\n");
