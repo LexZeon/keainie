@@ -48,7 +48,7 @@
 | **M4**（v5-13 做完） | **DOOM Retro 完整可玩**，比默认运行时省 | 1、3 | `tools/milestones/M4.sh` 六项都过：声音（游戏进程在出声）、键盘走路、鼠标转身和开枪（原始输入）、F6 快存 F9 快读、Alt+Enter 全屏；和默认运行时并排每帧省 5 倍以上（v5-13 量；**v5-14 更正**：省的大半是默认运行时装的 DXMT k1 让游戏掉回了 wined3d，换上 k3 两边差不多，见 M4 段）。原写的「每帧 CPU 降 15%」挪成探路，理由见 M4 段 | 原始输入（WM_INPUT）、改大小时换 Mac 窗口的样式；探路：交帧不过 Mac 主线程 |
 | **M5**（v5-17 做完） | **Notepad++、Everything** | 1 | `tools/milestones/M5.sh` 四项都过：Notepad++ 打开中文文件、打字、存盘逐字节对；Everything 按文件夹建索引，搜到该有的文件（中文名、子文件夹），导出的路径、大小、修改时间和 Mac 上一样 | WinSxS、钩子、最接近的颜色、时间和时区 |
 | **M6**（v5-25 做完） | **osu!lazer 在底座上能玩**（开源节奏游戏，自带 .NET 运行时（v5-23 实测是 .NET 10.0.12，以前写的 .NET 8 不对）、SDL3、D3D11，GitHub 官方发布带摘要，不要登录、没有反作弊） | 1（.NET 是一大类软件：tModLoader、各种工具）、3 | 导入一张自己做的谱面（.osz，自己生成的音频），放完一首、按键得分、出声；帧率和默认运行时、Mac 原生版（官方有）并排 | v5-20：.NET 8 在底座上已经跑进 Main，卡在 Velopack 找自己的路径（`Process.MainModule`：打开自己的进程 NtOpenProcess 没做，再列进程 NtQuerySystemInformation 第 5 类答了参数错）。之后的 3A：**用户 2026-12-19 说会弄来《影之刃零》**，等用户装好、登录（「等用户准备」），先查反作弊（带的不测、不绕）、D3D11 还是 D3D12 |
-| M7 | **有界面的 Windows 系统 v0**：桌面、任务栏、开始菜单、文件管理，底座自己的窗口层直接做 | 1（用户的长期目标） | 开出桌面，从开始菜单启动 M1～M5 的软件 | 探路 |
+| M7 | **有界面的 Windows 系统 v0**：桌面、任务栏、开始菜单、文件管理，底座自己的窗口层直接做 | 1（用户的长期目标） | 开出桌面，从开始菜单启动 M1～M5 的软件 | v5-27 定：自己写外壳 `base/shell`（只用文档的 Win32，真 Windows 上也能跑）；不借 Wine 的 explorer（靠 Wine 私有的桌面标志） |
 | M8 | **不经 Rosetta**：arm64 版的 7-Zip（官方有）在底座上原生跑 | 3（Rosetta 那 2 倍凭什么）；macOS 28 起 Rosetta 没保障 | `7z t` 从 0.20 秒回到原生的 0.10 秒上下 | 探路：16 KB 的页、TEB 用的寄存器两堵墙 |
 
 - M2 以后的都是候选：到时候看目标清单、`missing.py`、记分牌再定做哪个、怎么做。M8 这种纯探路的，可以在等答案、等 CI 时穿插。
@@ -474,10 +474,36 @@
     - 顺带：CPU 那一列读法要小心。`rusage.py` 的 `cpu_ms` 是 10 秒里用掉的 CPU 毫秒，4867 是 0.49 个核，不是 4.9 个。
     - **探路收尾**：一轮就弄清了，不再追交帧。量帧率以后要先确认窗口在最前面、没被挡，两边在同一块屏上（`fair-run.sh`）。
       M6 的复盘第 ② 条「交帧被卡在 60～90 帧（没修）」作废。
-  - **下一轮（v5-27，M7 第一轮）第一条命令**（跑过）：
-    `S=/private/tmp/claude-501/s/818295191470/scratchpad; KEAINIE_BASE_SHOW_ON=1 timeout 25 $S/base-target/x86_64-apple-darwin/release/keainie-base --ntdll-start $S/rt-m7/lib/wine/x86_64-windows/ntdll.dll $S/rt-m7/lib/wine/x86_64-windows/explorer.exe /desktop=shell,1024x768`
-    现在答「底座还没做这个系统调用：NtUserCreateDesktopEx」。M7 是借 Wine 的 explorer 出桌面、任务栏，还是在底座的窗口层上自己做，
-    那一轮看数据定（手册的里程碑表写的是后者）。用户在下《影之刃零》，下完就插队测它（默认运行时，D3D12 多半走 vkd3d）。
+  - **v5-27（M7 第一轮）：自己写的外壳在底座上开出桌面、任务栏、开始菜单，从开始菜单启动了 SumatraPDF**。
+    - **走哪条路**：不借 Wine 的 explorer。它起桌面靠 Wine 私有的 `CreateDesktopW(DF_WINE_VIRTUAL_DESKTOP)`、`DF_WINE_ROOT_DESKTOP`，真 Windows 没有，
+      照第一性 2 底座不该答；默认运行时已经有它（`keainie env set --shell on`）。改成自己写外壳 `base/shell/keainie-shell.c`：只用文档里的
+      Win32（桌面 `Progman` 铺满主屏放最底下、`SetShellWindow`；任务栏 `Shell_TrayWnd` 置顶，「开始」按钮和时钟；开始菜单列两个开始菜单文件夹里的
+      `.lnk`，子文件夹做子菜单；点了先 `ShellExecuteExW`，打不开照公开的 [MS-SHLLINK] 自己读目标、`CreateProcessW`）。界面文字在资源里，中英两份。
+      同一个 exe 真 Windows、默认运行时、底座都能跑，好对照。`tools/milestones/lnk.py` 照 [MS-SHLLINK] 写快捷方式（测试用）。
+    - **底座补的**：`NtUserTrackPopupMenuEx`（文档「TrackPopupMenuEx」）。菜单循环改成一层层的弹出菜单（以前只有菜单栏下面一层）：
+      光标停 400 毫秒弹子菜单、点有子菜单的项马上弹、右键开左键关、Esc 关最上面一层，关了子菜单再发一次上一层选中项的 WM_MENUSELECT；
+      TPM_RETURNCMD 答命令、不然投 WM_COMMAND 答 1；TPM_NONOTIFY 不发进出、弹出收起的消息，WM_MENUSELECT、WM_ENTERIDLE 照发；回来时错误码清 0。
+      开着菜单时鼠标全给菜单的主人（`Shown::grab`）：以前点到菜单外面没窗口的地方，消息没人收，菜单关不上。
+      先问真 Windows：新题 `tools/nt-answers/w_popup.h`（20 道：摆在哪、点项、点外面、点变灰的、子菜单点和键盘和悬停、助记键、NONOTIFY、
+      坏句柄、外壳窗口、工作区），2022、2025 的答案进了 `window/`。底座除了摆的宽度（真 Windows 两版就不一样：116、124，底座 70，字体量法不同）
+      和外壳窗口、工作区（没做）都对上。题多了以后真 Windows 一遍窗口题超过 90 秒，看门狗放到 150 秒、CI 那一步放到 7 分钟。
+    - **在底座上跑**：临时 C 盘（`KEAINIE_HOME`）的开始菜单放 7-Zip（子文件夹）、DOOM Retro、SumatraPDF 三个快捷方式，合成输入点「开始」、
+      下下下回车：菜单画出来（三项 + 分隔线 + 退出），`ShellExecuteExW` 没成，自己读快捷方式 `CreateProcessW` 起了 SumatraPDF。
+    - **还差**：验收脚本 `M7.sh`（从开始菜单把 M1～M5 都开一遍，子菜单里的也要）；`SetShellWindow`、`SPI_SETWORKAREA` 是整个系统一份，
+      底座每个进程各管各的，要放进几个进程共用的表才对（真 Windows：有外壳时再登记答 0；工作区改了别的程序最大化跟着让），这一轮没做；
+      `ShellExecuteExW` 打开 `.lnk` 在底座上为什么不成没查；外壳的菜单宽度照真 Windows 的量法。
+    - **插队：影之刃零（Phantom Blade Zero，Steam 4115450，140 GB）在默认运行时上**：虚幻 5.7、只有 D3D12（要 Shader Model 6），有 Denuvo 一类的
+      加壳（节名打乱），没有反作弊；只正常跑，不绕。一路卡了两处：
+      ① 启动器说缺「Microsoft Visual C++ 2015-2022 运行库」：Steam 装了 14.52.37025 的原版，注册表也写了，可 Wine 的内置 msvcp140 是 14.42.34433，
+      默认先用内置的，启动器按文件读版本（连读文件都被换成内置的）对不上注册表就报缺。真 Windows 上读到的就是装的那份。让这几个库先用原版
+      （`WINEDLLOVERRIDES=msvcp140,msvcp140_1,msvcp140_2,vcruntime140,vcruntime140_1=n,b`，只加在这次开的 Steam 上，没改环境）就过了。
+      这是一类问题（装了新版 VC 运行库的程序都会撞），归主线：装了比内置新的原版就用原版，或者按文件读版本时读真文件。
+      ② 游戏本体起来了，报「SM6-DEVICE：这张卡建不了 DirectX 12 设备」。默认运行时的 d3d12 是 Wine 的 vkd3d 经 MoltenVK，建不出要 SM6 的设备。
+      **3A 的大门是 D3D12 → Metal**：DXMT 只做 D3D10/11。路有三条：用户自己装的苹果 D3DMetal（CrossOver 走这条，要用户下 GPTK）、
+      vkd3d-proton 经 MoltenVK 或 KosmicKrisp（缺的 Vulkan 功能多）、自己写 D3D12 → Metal（像 DXMT 那样，最大）。下一步先探路比这三条。
+  - **下一轮（v5-28，M7 第二轮）第一条命令**（跑过；临时 C 盘的开始菜单里放三个快捷方式，见上）：
+    `S=/private/tmp/claude-501/s/818295191470/scratchpad; cd $S/v27 && KEAINIE_HOME=$S/v27/home KEAINIE_BASE_FAKE_INPUT=in2.txt KEAINIE_BASE_SHOW_ON=1 timeout 30 $S/base-target/x86_64-apple-darwin/release/keainie-base --ntdll-start $S/rt-m7/lib/wine/x86_64-windows/ntdll.dll ./keainie-shell.exe --exit-after 20`
+    现在打 `shell/launch createprocess …SumatraPDF-3.6.1-64.exe`。下一件：写 `M7.sh`，M1～M5 的软件都从开始菜单开一遍。
 - 和真 Windows 写法不一样、明知的一处（v5-2）：文件句柄的对象名（`NtQueryObject` 第 1 类）底座答 `\??\Z:\…`，真 Windows 答
   `\Device\HarddiskVolumeN\…`。借来的 kernelbase（Wine）的 `GetFinalPathNameByHandleW` 只认前一种，程序最常用的是它，它答的 `\\?\Z:\…`
   和真 Windows 一样（控制台题 `final_path_*`）；直接问 `NtQueryObject` 的程序会看到不一样的写法，等有软件撞上再说。
@@ -581,6 +607,7 @@ Codex 交过的成品在桌面的沟通桥里（不进仓库），只当线索�
 ### 轮次账（每轮一行；类型：探路、定型、主线、插队）
 | 轮 | 日期 | 里程碑 | 类型 | 做了什么 | 结果、离验收还差什么 |
 |---|---|---|---|---|---|
+| v5-27 | 2026-12-19 | M7 | 定型＋插队 | 自己写外壳（桌面、任务栏、开始菜单，只用文档的 Win32）；底座补 TrackPopupMenuEx 和多层弹出菜单、开着菜单时鼠标归菜单；真 Windows 新题 20 道；插队测影之刃零 | 外壳在底座上开出来，从开始菜单起了 SumatraPDF；弹出菜单 20 道里除了宽度、外壳窗口、工作区都和真 Windows 一样。影之刃零卡在 D3D12（SM6），VC 运行库版本那一处找到原因。还差 M7.sh、外壳窗口和工作区跨进程 |
 | v5-26 | 2026-12-19 | M6 收尾 | 探路 | 查不限帧时交帧为什么慢：最小 D3D11 交帧程序、量 Metal 图层实际属性（临时代码）、量等待精度、写 `fair-run.sh`（提到最前、确认没被挡、同一块屏） | 交帧没被卡住：上一轮默认运行时 300～600 帧是窗口被挡着量的。同一块 60 Hz 副屏重量：底座 42～61 帧、默认运行时 38～53 帧；最小交帧程序在主屏最前面底座 220～324、默认运行时 97～214。探路一轮收尾，下一轮开 M7（NtUserCreateDesktopEx 挡着 explorer） |
 | v5-25 | 2026-12-19 | M6 | 定型 | 三边并排量 osu!（Mac 原生版从官方下、核对摘要、量完删数据）；分账找到等待全叫醒、抢锁占 8 个核，改成只叫等那样东西的（`changed_at`、`wait_for_change_on`），先写测试、弄坏三处抓到 | **M6 验收过了**：底座 osu! 主菜单 CPU 7.6 → 0.75 个核、7.0 → 0.5 瓦（Mac 原生 0.55 个核、0.14 瓦；默认运行时 0.9 个核、1.1 瓦）。不限帧底座 47～96 帧、默认运行时 300～600 帧：下一轮探路查交帧 |
 | v5-24 | 2026-12-19 | M6 | 定型 | 写 M6 验收脚本 `M6.sh` 和 `osu.py`（生成谱面和合成输入、看日志和游戏时钟对时、读回放）；合成输入加 `zero`、`at` 按绝对时间按，`until` 每 5 毫秒看一次 | osu! 在底座上打完一首：72 个圈全是 GREAT、1,000,000 分、SS，出声，空 C: 盘连跑三遍都过；故意晚 400 毫秒得分那项抓到。离验收还差：帧率和默认运行时、Mac 原生版并排 |

@@ -116,7 +116,7 @@ jobs:
       - name: 开窗口（window.c，探路，不算分，ADR 0214）
         # 运行器能不能开窗口、窗口过程收到哪些消息；跑两遍看次序稳不稳。程序自己 20 秒没完就退出，这一步不拦后面的
         continue-on-error: true
-        timeout-minutes: 4  # 探路的一步卡住只丢这一步（ADR 0279：结束会话第一版卡了 15 分钟，整个任务被杀）
+        timeout-minutes: 7  # 探路的一步卡住只丢这一步（ADR 0279：结束会话第一版卡了 15 分钟，整个任务被杀）；两遍各最多 150 秒（看门狗），弹出菜单题加了以后一遍约 100 秒
         run: |
           CC=gcc tools/nt-answers/answers.sh build-window window.exe
           ./window.exe | tr -d '\r' > window.tsv || true

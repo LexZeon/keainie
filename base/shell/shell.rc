@@ -1,0 +1,23 @@
+// SPDX-License-Identifier: LGPL-2.1-or-later
+// 外壳的界面文字（ADR 0313）：一种语言一份，系统照界面语言挑；要加语言就再加一份 STRINGTABLE。
+#pragma code_page(65001)
+#include <windows.h>
+#include "resource.h"
+
+LANGUAGE LANG_CHINESE, SUBLANG_CHINESE_SIMPLIFIED
+STRINGTABLE
+BEGIN
+    IDS_START "开始"
+    IDS_EXIT "退出外壳"
+    IDS_EMPTY "（开始菜单里还没有程序）"
+    IDS_DESKTOP_MARK "可爱捏"
+END
+
+LANGUAGE LANG_ENGLISH, SUBLANG_ENGLISH_US
+STRINGTABLE
+BEGIN
+    IDS_START "Start"
+    IDS_EXIT "Exit shell"
+    IDS_EMPTY "(No programs in the Start menu yet)"
+    IDS_DESKTOP_MARK "Keainie"
+END

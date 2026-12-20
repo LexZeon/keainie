@@ -57,9 +57,12 @@ pub(super) struct Shown {
     pub popups: HashMap<u32, Popup>,
     /// 窗口 → 菜单栏上亮着第几项
     pub hilite: HashMap<u32, usize>,
+    /// 开着菜单时鼠标全归这个窗口那条线程（菜单的主人）：点到哪都先给菜单，点到外面是关菜单（`popup_click_outside`），
+    /// 不落到别的窗口上（[`Calls::under_cursor`]）
+    pub grab: Option<u32>,
 }
 
-/// 一次菜单循环
+/// 一次菜单循环：菜单栏的（`bar` 不是 0），或者 TrackPopupMenu 的（`bar` 是 0，没有菜单栏，一开头就弹出一层）
 struct Track {
     hwnd: u32,
     bar: u64,
@@ -68,17 +71,37 @@ struct Track {
     selected: Option<usize>,
     /// 最后一下是鼠标（WM_MENUSELECT 带 MF_MOUSESELECT）
     mouse: bool,
-    popup: Option<u32>,
+    /// 弹出来的一层层菜单的窗口：头一个是最外面那层，最后一个在最上面
+    popups: Vec<u32>,
     command: Option<u32>,
     done: bool,
+    /// 发不发菜单的消息给窗口（TPM_NONOTIFY 不发）
+    notify: bool,
+    /// 光标停在一项有子菜单的项上没点：哪一层、第几项、到什么时候弹出来（文档「SPI_GETMENUSHOWDELAY」）
+    hover: Option<(usize, usize, std::time::Instant)>,
 }
 
-/// 点在哪
+/// 点在哪：菜单栏第几项；第几层弹出菜单的第几项；第几层弹出菜单里不在项上（边上）；都不在
 enum Hit {
     Bar(usize),
-    Popup(usize),
+    Popup(usize, usize),
+    InPopup,
     Nowhere,
 }
+
+/// 文档「TrackPopupMenuEx」的 uFlags
+const TPM_CENTERALIGN: u32 = 0x4;
+const TPM_RIGHTALIGN: u32 = 0x8;
+const TPM_VCENTERALIGN: u32 = 0x10;
+const TPM_BOTTOMALIGN: u32 = 0x20;
+const TPM_NONOTIFY: u32 = 0x80;
+const TPM_RETURNCMD: u32 = 0x100;
+/// 文档「System Error Codes」：这条线程已经开着菜单
+const ERROR_POPUP_ALREADY_ACTIVE: u32 = 1446;
+/// 文档「System Error Codes」：不是窗口
+const ERROR_INVALID_WINDOW_HANDLE: u32 = 1400;
+/// 文档「SPI_GETMENUSHOWDELAY」：默认 400 毫秒
+const MENU_SHOW_DELAY: std::time::Duration = std::time::Duration::from_millis(400);
 
 impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     fn shown(&self) -> std::sync::MutexGuard<'_, Shown> {
@@ -113,6 +136,48 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         self.shown().hilite.get(&hwnd).copied()
     }
 
+    /// 给菜单的主人发进出菜单、弹出收起的消息（WM_ENTERMENULOOP、WM_INITMENU、WM_INITMENUPOPUP、WM_UNINITMENUPOPUP、
+    /// WM_EXITMENULOOP）：TPM_NONOTIFY 的不发（`popup_nonotify`）
+    fn say(&self, t: &Track, message: u32, wparam: u64, lparam: u64) {
+        if t.notify {
+            let _ = self.send(t.hwnd, message, wparam, lparam);
+        }
+    }
+
+    /// WM_MENUSELECT、WM_ENTERIDLE：TPM_NONOTIFY 的也发（真 Windows 的 `popup_nonotify` 是 `idle sel:65:8080:menu idle sel:0:ffff:none`）
+    fn tell(&self, t: &Track, message: u32, wparam: u64, lparam: u64) {
+        let _ = self.send(t.hwnd, message, wparam, lparam);
+    }
+
+    /// 子菜单关上回到上一层：上一层选中的那项再发一次 WM_MENUSELECT（`popup_cascade_left`：`unpopup:more sel:2:0090:menu`）
+    fn close_top(&self, t: &mut Track) {
+        self.close_above(t, t.popups.len() - 1);
+        let Some(&window) = t.popups.last() else { return };
+        let picked = self.shown().popups.get(&window).and_then(|p| {
+            let k = p.selected?;
+            Some((p.items.get(k)?.clone(), k, p.menu))
+        });
+        if let Some((item, k, menu)) = picked {
+            self.tell(t, WM_MENUSELECT, menu::select_wparam(&item, k, t.mouse), menu);
+        }
+    }
+
+    fn new_track(&self, hwnd: u32, notify: bool) -> Track {
+        Track {
+            hwnd,
+            bar: 0,
+            items: Vec::new(),
+            rects: Vec::new(),
+            selected: None,
+            mouse: false,
+            popups: Vec::new(),
+            command: None,
+            done: false,
+            notify,
+            hover: None,
+        }
+    }
+
     /// 菜单循环（DefWindowProc 的 WM_SYSCOMMAND SC_MOUSEMENU、SC_KEYMENU）。窗口没挂菜单、这条线程已经开着菜单的不进
     pub(super) fn track_menu_bar(&self, hwnd: u32, start: Start) {
         let me = Self::thread_id();
@@ -120,25 +185,21 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if self.shown().tracking.insert(me, false).is_some() {
             return;
         }
+        self.shown().grab.get_or_insert(hwnd);
         let _ = self.send(hwnd, WM_ENTERMENULOOP, 0, 0);
         let _ = self.send(hwnd, WM_INITMENU, bar.menu, 0);
         // WM_INITMENU 里程序可能改了菜单：再量一次
         let Some(bar) = self.menu_bar(u64::from(hwnd)) else {
-            self.finish_menu(&mut self.empty_track(hwnd));
+            let mut t = self.new_track(hwnd, true);
+            t.done = true;
+            self.finish_menu(&mut t);
             return;
         };
-        let items = self.icons.with_menu(bar.menu, |m| m.items.clone()).unwrap_or_default();
-        let mut t = Track {
-            hwnd,
-            bar: bar.menu,
-            items,
-            rects: bar.items,
-            selected: None,
-            mouse: matches!(start, Start::Mouse(..)),
-            popup: None,
-            command: None,
-            done: false,
-        };
+        let mut t = self.new_track(hwnd, true);
+        t.bar = bar.menu;
+        t.items = self.icons.with_menu(bar.menu, |m| m.items.clone()).unwrap_or_default();
+        t.rects = bar.items;
+        t.mouse = matches!(start, Start::Mouse(..));
         match start {
             Start::Mouse(x, y) => match self.hit(&t, x, y) {
                 Hit::Bar(i) => self.bar_pick(&mut t, i, true),
@@ -154,60 +215,125 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 Some(i) => {
                     self.bar_select(&mut t, i);
                     if t.items[i].sub != 0 {
-                        self.open_popup(&mut t, true);
+                        self.open_bar_popup(&mut t, true);
                     }
                 }
                 None => t.done = true,
             },
         }
+        self.run_menu(&mut t);
+        self.finish_menu(&mut t);
+    }
+
+    /// `NtUserTrackPopupMenuEx(菜单, uFlags, x, y, 主人窗口, TPMPARAMS)`（文档「TrackPopupMenuEx」）：在 (x, y) 弹出菜单，
+    /// 转菜单循环，选了或者不选了才回来。消息照菜单栏那套（WM_ENTERMENULOOP、WM_EXITMENULOOP 带 TRUE）；
+    /// TPM_RETURNCMD 答选的命令（没选答 0），不然选了的投 WM_COMMAND、答 TRUE。TPM_NONOTIFY 什么消息都不发
+    pub(super) fn track_popup_menu(&self, a: &Arguments) -> Status {
+        let (menu, flags) = (a.get(0), a.get(1) as u32);
+        let (x, y, hwnd) = (a.get(2) as u32 as i32, a.get(3) as u32 as i32, a.get(4) as u32);
+        if !self.icons.is_menu(menu) {
+            self.set_last_error(menu::ERROR_INVALID_MENU_HANDLE);
+            return Status(0);
+        }
+        let Some(hwnd) = self.windows.full(u64::from(hwnd)) else {
+            self.set_last_error(ERROR_INVALID_WINDOW_HANDLE);
+            return Status(0);
+        };
+        let me = Self::thread_id();
+        if self.shown().tracking.insert(me, false).is_some() {
+            self.set_last_error(ERROR_POPUP_ALREADY_ACTIVE);
+            return Status(0);
+        }
+        self.shown().grab.get_or_insert(hwnd);
+        let mut t = self.new_track(hwnd, flags & TPM_NONOTIFY == 0);
+        self.say(&t, WM_ENTERMENULOOP, 1, 0);
+        self.say(&t, WM_INITMENU, menu, 0);
+        self.say(&t, WM_INITMENUPOPUP, menu, 0);
+        let all = self.screen.get_or_init(crate::display::screen).all;
+        let placed = self.open_menu_window(&mut t, menu, |(w, h)| {
+            let left = if flags & TPM_RIGHTALIGN != 0 {
+                x - w
+            } else if flags & TPM_CENTERALIGN != 0 {
+                x - w / 2
+            } else {
+                x
+            };
+            let top = if flags & TPM_BOTTOMALIGN != 0 {
+                y - h
+            } else if flags & TPM_VCENTERALIGN != 0 {
+                y - h / 2
+            } else {
+                y
+            };
+            // 放不下的挪回屏幕里：右边出去的放到那一点左边，下边出去的放到那一点上面
+            let left = if left + w > all.right { (x - w).max(all.left) } else { left.max(all.left) };
+            let top = if top + h > all.bottom { (y - h).max(all.top) } else { top.max(all.top) };
+            Rect { left, top, right: left + w, bottom: top + h }
+        });
+        if !placed {
+            t.done = true;
+        }
+        self.run_menu(&mut t);
+        self.finish_menu(&mut t);
+        // 回来时错误码是 0（真 Windows 的 `popup_*`：调用前设成 0xDEAD，选没选都答 err=0）
+        self.set_last_error(0);
+        match (flags & TPM_RETURNCMD != 0, t.command) {
+            (true, command) => Status(command.map_or(0, |id| id & 0xFFFF)),
+            (false, Some(id)) => {
+                if t.notify {
+                    self.post(u64::from(hwnd), WM_COMMAND, u64::from(id & 0xFFFF), 0);
+                }
+                Status(1)
+            }
+            (false, None) => Status(1),
+        }
+    }
+
+    /// 转菜单循环，直到选了、不选了、有人叫关
+    fn run_menu(&self, t: &mut Track) {
+        let me = Self::thread_id();
         while !t.done {
-            let Some(message) = self.menu_message(&t) else { break };
-            self.menu_input(&mut t, &message);
+            let Some(message) = self.menu_message(t) else { break };
+            self.menu_input(t, &message);
             if self.shown().tracking.get(&me) == Some(&true) {
                 t.done = true;
             }
         }
-        self.finish_menu(&mut t);
-    }
-
-    fn empty_track(&self, hwnd: u32) -> Track {
-        Track {
-            hwnd,
-            bar: 0,
-            items: Vec::new(),
-            rects: Vec::new(),
-            selected: None,
-            mouse: false,
-            popup: None,
-            command: None,
-            done: true,
-        }
     }
 
     /// 关菜单：弹出的关上（WM_UNINITMENUPOPUP，不再选回菜单栏那项）、WM_MENUSELECT(0xFFFF0000, 0)、菜单栏不亮、
-    /// WM_EXITMENULOOP(0)，选了命令的投 WM_COMMAND
+    /// WM_EXITMENULOOP（菜单栏的 0，TrackPopupMenu 的 TRUE），菜单栏选了命令的投 WM_COMMAND
     fn finish_menu(&self, t: &mut Track) {
         self.close_popup(t, false);
-        let _ = self.send(t.hwnd, WM_MENUSELECT, 0xFFFF_0000, 0);
+        self.tell(t, WM_MENUSELECT, 0xFFFF_0000, 0);
         if self.shown().hilite.remove(&t.hwnd).is_some() {
             self.draw_menu_bar(t.hwnd);
         }
-        let _ = self.send(t.hwnd, WM_EXITMENULOOP, 0, 0);
-        self.shown().tracking.remove(&Self::thread_id());
-        if let Some(id) = t.command {
-            self.post(u64::from(t.hwnd), WM_COMMAND, u64::from(id & 0xFFFF), 0);
+        self.say(t, WM_EXITMENULOOP, u64::from(t.bar == 0), 0);
+        {
+            let mut shown = self.shown();
+            shown.tracking.remove(&Self::thread_id());
+            if shown.grab == Some(t.hwnd) {
+                shown.grab = None;
+            }
+        }
+        if t.bar != 0 {
+            if let Some(id) = t.command {
+                self.post(u64::from(t.hwnd), WM_COMMAND, u64::from(id & 0xFFFF), 0);
+            }
         }
     }
 
-    /// 点 (`x`, `y`)（屏幕坐标）落在哪
+    /// 点 (`x`, `y`)（屏幕坐标）落在哪：先看最上面那层弹出菜单
     fn hit(&self, t: &Track, x: i32, y: i32) -> Hit {
         let inside = |r: &Rect| x >= r.left && x < r.right && y >= r.top && y < r.bottom;
-        if let Some(popup) = t.popup.and_then(|w| self.shown().popups.get(&w).cloned()) {
-            if let Some(i) = popup.rects.iter().position(inside) {
-                return Hit::Popup(i);
+        for (level, &window) in t.popups.iter().enumerate().rev() {
+            let Some(popup) = self.shown().popups.get(&window).cloned() else { continue };
+            if let Some(k) = popup.rects.iter().position(inside) {
+                return Hit::Popup(level, k);
             }
             if self.windows.with(u64::from(popup.window), |w| inside(&w.window)) == Some(true) {
-                return Hit::Nowhere;
+                return Hit::InPopup;
             }
         }
         match t.rects.iter().position(inside) {
@@ -220,7 +346,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     fn bar_select(&self, t: &mut Track, i: usize) {
         t.selected = Some(i);
         let Some(item) = t.items.get(i) else { return };
-        let _ = self.send(t.hwnd, WM_MENUSELECT, menu::select_wparam(item, i, t.mouse), t.bar);
+        self.tell(t, WM_MENUSELECT, menu::select_wparam(item, i, t.mouse), t.bar);
         self.shown().hilite.insert(t.hwnd, i);
         self.draw_menu_bar(t.hwnd);
     }
@@ -228,68 +354,136 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 鼠标到了菜单栏第 `i` 项：换过去（开着的弹出菜单关上、选回原来那项再选新的，`menubar_move_across`），有子菜单的弹出来。
     /// `opening` 是这一下该弹（点下去的、之前就弹着的）
     fn bar_pick(&self, t: &mut Track, i: usize, opening: bool) {
-        if t.selected == Some(i) && (t.popup.is_some() || !opening) {
+        if t.selected == Some(i) && (!t.popups.is_empty() || !opening) {
             return;
         }
-        let was_open = t.popup.is_some();
+        let was_open = !t.popups.is_empty();
         self.close_popup(t, true);
         self.bar_select(t, i);
         if (opening || was_open) && t.items.get(i).is_some_and(|item| item.sub != 0) {
-            self.open_popup(t, false);
+            self.open_bar_popup(t, false);
         }
     }
 
-    /// 弹出菜单栏选中那项的子菜单：WM_INITMENUPOPUP(子菜单, 第几项)，在那项下面摆一个 `#32768` 窗口、显示（不激活）。
-    /// `first` 是顺手选中头一项（键盘打开的）
-    fn open_popup(&self, t: &mut Track, first: bool) {
+    /// 弹出菜单栏选中那项的子菜单：WM_INITMENUPOPUP(子菜单, 第几项)，摆在那项下面。`first` 是顺手选中头一项（键盘打开的）
+    fn open_bar_popup(&self, t: &mut Track, first: bool) {
         let Some(i) = t.selected else { return };
         let Some(sub) = t.items.get(i).map(|item| item.sub).filter(|&s| s != 0) else { return };
-        let _ = self.send(t.hwnd, WM_INITMENUPOPUP, sub, i as u64);
-        let Some(items) = self.icons.with_menu(sub, |m| m.items.clone()) else { return };
         let Some(anchor) = t.rects.get(i).copied() else { return };
-        let Some((size, rects)) = self.popup_layout(&items) else { return };
-        let at = Rect {
+        self.say(t, WM_INITMENUPOPUP, sub, i as u64);
+        let placed = self.open_menu_window(t, sub, |(w, h)| Rect {
             left: anchor.left,
             top: anchor.bottom + 1,
-            right: anchor.left + size.0,
-            bottom: anchor.bottom + 1 + size.1,
+            right: anchor.left + w,
+            bottom: anchor.bottom + 1 + h,
+        });
+        if placed && first {
+            self.select_first(t);
+        }
+    }
+
+    /// 弹出第 `level` 层第 `k` 项的子菜单：比它深的先关上，WM_INITMENUPOPUP(子菜单, 第几项)，摆在那项右边、上边对齐
+    /// （右边放不下放左边）。`first` 是顺手选中头一项（键盘打开的）
+    fn open_sub(&self, t: &mut Track, level: usize, k: usize, first: bool) {
+        let Some(&window) = t.popups.get(level) else { return };
+        let Some((sub, anchor, parent)) = self.shown().popups.get(&window).and_then(|p| {
+            let item = p.items.get(k)?;
+            Some((item.sub, *p.rects.get(k)?, self.windows.with(u64::from(window), |w| w.window)?))
+        }) else {
+            return;
         };
-        let Some(window) = self.make_popup_window(t.hwnd, at) else { return };
+        if sub == 0 {
+            return;
+        }
+        t.hover = None;
+        if t.popups.len() > level + 1 {
+            let open = self.shown().popups.get(&t.popups[level + 1]).map(|p| p.menu);
+            if open == Some(sub) {
+                if first {
+                    self.select_first(t);
+                }
+                return;
+            }
+            self.close_above(t, level + 1);
+        }
+        self.say(t, WM_INITMENUPOPUP, sub, k as u64);
+        let all = self.screen.get_or_init(crate::display::screen).all;
+        let placed = self.open_menu_window(t, sub, |(w, h)| {
+            let mut left = parent.right - POPUP_EDGE;
+            if left + w > all.right {
+                left = (parent.left - w + POPUP_EDGE).max(all.left);
+            }
+            let mut top = anchor.top - POPUP_EDGE;
+            if top + h > all.bottom {
+                top = (all.bottom - h).max(all.top);
+            }
+            Rect { left, top, right: left + w, bottom: top + h }
+        });
+        if placed && first {
+            self.select_first(t);
+        }
+    }
+
+    /// 最上面那层选中头一项能选的
+    fn select_first(&self, t: &mut Track) {
+        let level = t.popups.len().saturating_sub(1);
+        let items =
+            t.popups.last().and_then(|w| self.shown().popups.get(w).map(|p| p.items.clone())).unwrap_or_default();
+        if let Some(k) = menu::next_item(&items, None, 1) {
+            self.popup_select(t, level, Some(k));
+        }
+    }
+
+    /// 建一层弹出菜单的窗口：量好多大，`place` 照宽高给出摆在哪（屏幕坐标），登记、显示（不激活）、画。答成没成
+    fn open_menu_window(&self, t: &mut Track, menu: u64, place: impl FnOnce((i32, i32)) -> Rect) -> bool {
+        let Some(items) = self.icons.with_menu(menu, |m| m.items.clone()) else { return false };
+        let Some((size, rects)) = self.popup_layout(&items) else { return false };
+        let at = place(size);
+        let Some(window) = self.make_popup_window(t.hwnd, at) else { return false };
         let rects = rects
             .into_iter()
             .map(|(l, tp, r, b)| Rect { left: at.left + l, top: at.top + tp, right: at.left + r, bottom: at.top + b })
             .collect();
-        self.shown().popups.insert(window, Popup { menu: sub, window, items, rects, selected: None });
-        t.popup = Some(window);
+        self.shown().popups.insert(window, Popup { menu, window, items, rects, selected: None });
+        t.popups.push(window);
         self.show_with(window, base_nt::window::WS_POPUP, base_nt::window::SW_SHOWNA, 0);
         self.draw_popup(window);
-        if first {
-            let items = self.shown().popups.get(&window).map(|p| p.items.clone()).unwrap_or_default();
-            if let Some(k) = menu::next_item(&items, None, 1) {
-                self.popup_select(t, Some(k));
+        true
+    }
+
+    /// 只留下最外面 `keep` 层，上面的一层层关上（WM_UNINITMENUPOPUP、毁窗口），从最上面关起
+    fn close_above(&self, t: &mut Track, keep: usize) {
+        while t.popups.len() > keep {
+            let Some(window) = t.popups.pop() else { break };
+            let popup = self.shown().popups.remove(&window);
+            if let Some(popup) = popup {
+                self.say(t, WM_UNINITMENUPOPUP, popup.menu, 0);
             }
+            self.destroy(window);
+        }
+        if t.hover.is_some_and(|(level, _, _)| level >= keep) {
+            t.hover = None;
         }
     }
 
-    /// 关上弹出的菜单：WM_UNINITMENUPOPUP、毁窗口；`back` 是还开着菜单，再选回菜单栏那项（`menubar_click_escape`：
+    /// 关上所有弹出的菜单；`back` 是还开着菜单栏，再选回菜单栏那项（`menubar_click_escape`：
     /// Esc 关了弹出的是 `unpopup:file sel:0:0090:bar`）
     fn close_popup(&self, t: &mut Track, back: bool) {
-        let Some(window) = t.popup.take() else { return };
-        let popup = self.shown().popups.remove(&window);
-        if let Some(popup) = popup {
-            let _ = self.send(t.hwnd, WM_UNINITMENUPOPUP, popup.menu, 0);
+        if t.popups.is_empty() {
+            return;
         }
-        self.destroy(window);
-        if back {
+        self.close_above(t, 0);
+        if back && t.bar != 0 {
             if let Some(i) = t.selected {
                 self.bar_select(t, i);
             }
         }
     }
 
-    /// 弹出的菜单里选中第 `k` 项（None 是都不选）：WM_MENUSELECT，重画
-    fn popup_select(&self, t: &mut Track, k: Option<usize>) {
-        let Some(window) = t.popup else { return };
+    /// 第 `level` 层弹出的菜单里选中第 `k` 项（None 是都不选）：WM_MENUSELECT，重画。比它深的那层不是这一项的子菜单的关上；
+    /// 选的这项有子菜单、还没弹的，光标停一会儿再弹（[`Track::hover`]）
+    fn popup_select(&self, t: &mut Track, level: usize, k: Option<usize>) {
+        let Some(&window) = t.popups.get(level) else { return };
         let picked = {
             let mut shown = self.shown();
             let Some(popup) = shown.popups.get_mut(&window) else { return };
@@ -299,26 +493,44 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             popup.selected = k;
             k.and_then(|k| popup.items.get(k).cloned().map(|item| (item, k, popup.menu)))
         };
+        if t.popups.len() > level + 1 {
+            let deeper = self.shown().popups.get(&t.popups[level + 1]).map(|p| p.menu);
+            if picked.as_ref().map(|(item, _, _)| item.sub) != deeper {
+                self.close_above(t, level + 1);
+            }
+        }
+        t.hover = None;
         if let Some((item, k, menu)) = picked {
-            let _ = self.send(t.hwnd, WM_MENUSELECT, menu::select_wparam(&item, k, t.mouse), menu);
+            self.tell(t, WM_MENUSELECT, menu::select_wparam(&item, k, t.mouse), menu);
+            if t.mouse
+                && item.sub != 0
+                && t.popups.len() == level + 1
+                && item.state & (menu::MF_GRAYED | menu::MF_DISABLED) == 0
+            {
+                t.hover = Some((level, k, std::time::Instant::now() + MENU_SHOW_DELAY));
+            }
         }
         self.draw_popup(window);
     }
 
-    /// 弹出菜单里选中的那项
+    /// 最上面那层选中的那项
     fn popup_selected(&self, t: &Track) -> Option<(usize, Item)> {
         let shown = self.shown();
-        let popup = shown.popups.get(&t.popup?)?;
+        let popup = shown.popups.get(t.popups.last()?)?;
         let k = popup.selected?;
         Some((k, popup.items.get(k)?.clone()))
     }
 
-    /// 选了一项：变灰、禁用、分隔线、开子菜单的不算；算的记下命令、关菜单
-    fn choose(&self, t: &mut Track, item: &Item) {
-        if item.state & (menu::MF_GRAYED | menu::MF_DISABLED) != 0
-            || item.kind & menu::MFT_SEPARATOR != 0
-            || item.sub != 0
-        {
+    /// 选了一项：变灰、禁用、分隔线的不算；有子菜单的弹出来（`first`：键盘选的顺手选中头一项）；别的记下命令、关菜单
+    fn choose(&self, t: &mut Track, level: Option<usize>, k: usize, item: &Item, first: bool) {
+        if item.state & (menu::MF_GRAYED | menu::MF_DISABLED) != 0 || item.kind & menu::MFT_SEPARATOR != 0 {
+            return;
+        }
+        if item.sub != 0 {
+            match level {
+                Some(level) => self.open_sub(t, level, k, first),
+                None => self.open_bar_popup(t, first),
+            }
             return;
         }
         t.command = Some(item.id);
@@ -334,11 +546,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 t.mouse = true;
                 match self.hit(t, m.pt.0, m.pt.1) {
                     Hit::Bar(i) => self.bar_pick(t, i, false),
-                    Hit::Popup(k) => {
-                        let separator = self.popup_item(t, k).is_some_and(|item| item.kind & menu::MFT_SEPARATOR != 0);
-                        self.popup_select(t, (!separator).then_some(k));
+                    Hit::Popup(level, k) => {
+                        let separator =
+                            self.popup_item(t, level, k).is_some_and(|item| item.kind & menu::MFT_SEPARATOR != 0);
+                        self.popup_select(t, level, (!separator).then_some(k));
                     }
-                    Hit::Nowhere => {}
+                    Hit::InPopup | Hit::Nowhere => {}
                 }
             }
             // 按下：左中右键、双击，客户区和非客户区的
@@ -347,26 +560,32 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 t.mouse = true;
                 match self.hit(t, m.pt.0, m.pt.1) {
                     // 点开着的那项再点一下是关（`menubar_click_twice`）
-                    Hit::Bar(i) if t.selected == Some(i) && t.popup.is_some() => t.done = true,
+                    Hit::Bar(i) if t.selected == Some(i) && !t.popups.is_empty() => t.done = true,
                     Hit::Bar(i) => self.bar_pick(t, i, true),
-                    Hit::Popup(k) => {
-                        let separator = self.popup_item(t, k).is_some_and(|item| item.kind & menu::MFT_SEPARATOR != 0);
-                        self.popup_select(t, (!separator).then_some(k));
+                    Hit::Popup(level, k) => {
+                        let item = self.popup_item(t, level, k);
+                        let separator = item.as_ref().is_some_and(|item| item.kind & menu::MFT_SEPARATOR != 0);
+                        self.popup_select(t, level, (!separator).then_some(k));
+                        // 点有子菜单的那项马上弹出来
+                        if let Some(item) = item.filter(|item| item.sub != 0) {
+                            self.choose(t, Some(level), k, &item, false);
+                        }
                     }
+                    Hit::InPopup => {}
                     // 点到菜单外面：关
                     Hit::Nowhere => t.done = true,
                 }
             }
             // 松开：在弹出菜单的项上、在菜单栏直接是命令的那项上的，是选了它（`menubar_click_item`、`menubar_click_command`）
             0x0202 | 0x0205 | 0x0208 | 0x00A2 | 0x00A5 | 0x00A8 => match self.hit(t, m.pt.0, m.pt.1) {
-                Hit::Popup(k) => {
-                    if let Some(item) = self.popup_item(t, k) {
-                        self.choose(t, &item);
+                Hit::Popup(level, k) => {
+                    if let Some(item) = self.popup_item(t, level, k).filter(|item| item.sub == 0) {
+                        self.choose(t, Some(level), k, &item, false);
                     }
                 }
                 Hit::Bar(i) if t.selected == Some(i) => {
-                    if let Some(item) = t.items.get(i).cloned() {
-                        self.choose(t, &item);
+                    if let Some(item) = t.items.get(i).cloned().filter(|item| item.sub == 0) {
+                        self.choose(t, None, i, &item, false);
                     }
                 }
                 _ => {}
@@ -395,71 +614,75 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
     }
 
-    fn popup_item(&self, t: &Track, k: usize) -> Option<Item> {
-        self.shown().popups.get(&t.popup?)?.items.get(k).cloned()
+    fn popup_item(&self, t: &Track, level: usize, k: usize) -> Option<Item> {
+        self.shown().popups.get(t.popups.get(level)?)?.items.get(k).cloned()
     }
 
-    /// 菜单开着时按的键（文档「Menus」的 Keyboard Access to Menus）
+    /// 菜单栏换到左边、右边那项；弹着的换过去还弹着
+    fn bar_step(&self, t: &mut Track, step: i32) {
+        if let Some(i) = menu::next_item(&t.items, t.selected, step) {
+            let open = !t.popups.is_empty();
+            self.close_popup(t, false);
+            self.bar_select(t, i);
+            if open && t.items[i].sub != 0 {
+                self.open_bar_popup(t, true);
+            }
+        }
+    }
+
+    /// 菜单开着时按的键（文档「Menus」的 Keyboard Access to Menus）：都对最上面那层
     fn menu_key(&self, t: &mut Track, vk: u64) {
-        let popup_items = t.popup.and_then(|w| self.shown().popups.get(&w).map(|p| p.items.clone()));
+        let top = t.popups.len().checked_sub(1);
+        let popup_items = t.popups.last().and_then(|w| self.shown().popups.get(w).map(|p| p.items.clone()));
         match vk {
-            // Esc：弹着的关上、回到菜单栏；没弹的关菜单（`menubar_click_escape`）
-            VK_ESCAPE if t.popup.is_some() => self.close_popup(t, true),
+            // Esc：关上最上面那层；菜单栏上弹着的关了回到菜单栏（`menubar_click_escape`）；TrackPopupMenu 的最后一层关了就不选了
+            VK_ESCAPE if t.popups.len() > 1 => self.close_top(t),
+            VK_ESCAPE if t.popups.len() == 1 && t.bar != 0 => self.close_popup(t, true),
             VK_ESCAPE | VK_MENU | VK_F10 => t.done = true,
             VK_RETURN => match self.popup_selected(t) {
-                Some((_, item)) => self.choose(t, &item),
-                None if t.popup.is_none() => {
-                    if let Some(item) = t.selected.and_then(|i| t.items.get(i).cloned()) {
-                        if item.sub != 0 {
-                            self.open_popup(t, true);
-                        } else {
-                            self.choose(t, &item);
-                        }
+                Some((k, item)) => self.choose(t, top, k, &item, true),
+                None if t.popups.is_empty() => {
+                    if let Some((i, item)) = t.selected.and_then(|i| Some((i, t.items.get(i)?.clone()))) {
+                        self.choose(t, None, i, &item, true);
                     }
                 }
                 None => {}
             },
-            VK_LEFT | VK_RIGHT => {
-                let step = if vk == VK_LEFT { -1 } else { 1 };
-                if let Some(i) = menu::next_item(&t.items, t.selected, step) {
-                    let open = t.popup.is_some();
-                    self.close_popup(t, false);
-                    self.bar_select(t, i);
-                    if open && t.items[i].sub != 0 {
-                        self.open_popup(t, true);
-                    }
-                }
-            }
-            VK_DOWN | VK_UP => match popup_items {
-                Some(items) => {
+            // 左：子菜单关上回到上一层；只剩菜单栏弹的那层（或者没弹）时菜单栏换到左边那项
+            VK_LEFT if t.popups.len() > 1 => self.close_top(t),
+            VK_LEFT if t.bar != 0 => self.bar_step(t, -1),
+            // 右：选中的有子菜单的弹出来；不然菜单栏换到右边那项
+            VK_RIGHT => match (top, self.popup_selected(t)) {
+                (Some(level), Some((k, item))) if item.sub != 0 => self.choose(t, Some(level), k, &item, true),
+                _ if t.bar != 0 => self.bar_step(t, 1),
+                _ => {}
+            },
+            VK_DOWN | VK_UP => match (top, popup_items) {
+                (Some(level), Some(items)) => {
                     let from = self.popup_selected(t).map(|(k, _)| k);
                     if let Some(k) = menu::next_item(&items, from, if vk == VK_DOWN { 1 } else { -1 }) {
-                        self.popup_select(t, Some(k));
+                        self.popup_select(t, level, Some(k));
                     }
                 }
-                None if vk == VK_DOWN => self.open_popup(t, true),
-                None => {}
+                _ if vk == VK_DOWN && t.bar != 0 => self.open_bar_popup(t, true),
+                _ => {}
             },
             // 字母、数字：助记键
             0x30..=0x39 | 0x41..=0x5A => {
                 let key = (vk as u16) | if vk >= 0x41 { 0x20 } else { 0 };
-                match popup_items {
-                    Some(items) => {
+                match (top, popup_items) {
+                    (Some(level), Some(items)) => {
                         if let Some(k) = menu::item_with_key(&items, key) {
-                            self.popup_select(t, Some(k));
+                            self.popup_select(t, level, Some(k));
                             let item = items[k].clone();
-                            self.choose(t, &item);
+                            self.choose(t, Some(level), k, &item, true);
                         }
                     }
-                    None => {
+                    _ => {
                         if let Some(i) = menu::item_with_key(&t.items, key) {
                             self.bar_select(t, i);
-                            if t.items[i].sub != 0 {
-                                self.open_popup(t, true);
-                            } else {
-                                let item = t.items[i].clone();
-                                self.choose(t, &item);
-                            }
+                            let item = t.items[i].clone();
+                            self.choose(t, None, i, &item, true);
                         }
                     }
                 }
@@ -469,8 +692,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     /// 菜单开着时取下一条：这条线程队列里的，什么都取（输入不做命中测试，坐标用 `pt`）；队列空了先发一次
-    /// WM_ENTERIDLE(MSGF_MENU, 弹出菜单的窗口) 再等。关菜单的要求来了答 None
-    fn menu_message(&self, t: &Track) -> Option<base_nt::queue::Message> {
+    /// WM_ENTERIDLE(MSGF_MENU, 最上面那层弹出菜单的窗口) 再等。光标停够了的子菜单在这里弹出来。关菜单的要求来了答 None
+    fn menu_message(&self, t: &mut Track) -> Option<base_nt::queue::Message> {
         use base_nt::queue::{Filter, Window};
         let me = Self::thread_id();
         let filter = Filter { window: Window::Any, first: 0, last: 0, kinds: 0 };
@@ -479,6 +702,16 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             self.run_events();
             if self.shown().tracking.get(&me) != Some(&false) {
                 return None;
+            }
+            if let Some((level, k, due)) = t.hover {
+                if std::time::Instant::now() >= due {
+                    t.hover = None;
+                    let still = t.popups.get(level).and_then(|w| self.shown().popups.get(w).map(|p| p.selected));
+                    if still == Some(Some(k)) {
+                        self.open_sub(t, level, k, false);
+                    }
+                    continue;
+                }
             }
             let mut queues = self.queues.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             let now = self.queue_now();
@@ -491,18 +724,19 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             if !idle {
                 drop(queues);
                 idle = true;
-                let _ = self.send(t.hwnd, WM_ENTERIDLE, MSGF_MENU, u64::from(t.popup.unwrap_or(0)));
+                self.tell(t, WM_ENTERIDLE, MSGF_MENU, u64::from(t.popups.last().copied().unwrap_or(0)));
                 continue;
             }
-            match queues.get(&me).and_then(|queue| queue.next_due()) {
-                Some(due) => {
-                    let left = std::time::Duration::from_nanos(due.saturating_sub(now.at) * 100);
-                    drop(
-                        self.queue_changed
-                            .wait_timeout(queues, left)
-                            .unwrap_or_else(std::sync::PoisonError::into_inner),
-                    );
-                }
+            let due = queues.get(&me).and_then(|queue| queue.next_due());
+            let mut left = due.map(|due| std::time::Duration::from_nanos(due.saturating_sub(now.at) * 100));
+            if let Some((_, _, hover)) = t.hover {
+                let until = hover.saturating_duration_since(std::time::Instant::now());
+                left = Some(left.map_or(until, |l| l.min(until)));
+            }
+            match left {
+                Some(left) => drop(
+                    self.queue_changed.wait_timeout(queues, left).unwrap_or_else(std::sync::PoisonError::into_inner),
+                ),
                 None => drop(self.queue_changed.wait(queues).unwrap_or_else(std::sync::PoisonError::into_inner)),
             }
         }

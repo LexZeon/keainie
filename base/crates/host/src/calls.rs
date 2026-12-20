@@ -751,6 +751,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             "NtUserEndMenu" => Self::end_menu,
             "NtUserDrawMenuBar" => Self::draw_menu_bar_call,
             "NtUserGetMenuItemRect" => Self::get_menu_item_rect,
+            "NtUserTrackPopupMenuEx" => Self::track_popup_menu,
             "NtUserCreateAcceleratorTable" => Self::create_accelerator_table,
             "NtUserCopyAcceleratorTable" => Self::copy_accelerator_table,
             "NtUserDestroyAcceleratorTable" => Self::destroy_accelerator_table,
@@ -3862,10 +3863,15 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         self.notify_queues();
     }
 
-    /// 鼠标消息给谁：窗口和那一点在它客户区里的坐标。有窗口抓着鼠标的（文档「SetCapture」，ADR 0289）：
+    /// 鼠标消息给谁：窗口和那一点在它客户区里的坐标。开着菜单的给菜单的主人。有窗口抓着鼠标的（文档「SetCapture」，ADR 0289）：
     /// 光标在抓着的那条线程的窗口上，或者按着鼠标键（`held`），给抓着的窗口；不然给光标下面的
     fn under_cursor(&self, held: bool) -> Option<(u32, i32, i32)> {
         let (x, y) = *self.cursor.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        // 开着菜单：全给菜单的主人（[`track::Shown::grab`]），菜单循环按屏幕坐标自己看点在哪
+        let grab = self.menus.lock().unwrap_or_else(std::sync::PoisonError::into_inner).grab;
+        if let Some(client) = grab.and_then(|g| self.windows.with(u64::from(g), |w| w.client)) {
+            return grab.map(|g| (g, x - client.left, y - client.top));
+        }
         // 整个窗口矩形里的都算（点在菜单栏、标题栏上的取的时候换成 WM_NC* 的，[`Calls::hardware_mouse`]）
         let under = self
             .windows

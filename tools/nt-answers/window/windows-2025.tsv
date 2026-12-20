@@ -1242,6 +1242,26 @@ Window/menubar_alt_f_enter	sys:f100:102 enter:0 init:bar sel:0:0090:bar popup:fi
 Window/menubar_alt_tap	sys:f100:0 enter:0 init:bar sel:0:0090:bar idle sel:0:ffff:none exit:0
 Window/menubar_click_twice	ncdown:5 sys:f090:0 enter:0 init:bar sel:0:8090:bar popup:file:0:0 idle unpopup:file sel:0:ffff:none exit:0
 Window/menubar_move_across	ncdown:5 sys:f090:0 enter:0 init:bar sel:0:8090:bar popup:file:0:0 idle unpopup:file sel:0:8090:bar sel:1:8090:bar popup:edit:1:0 idle unpopup:edit sel:1:0090:bar idle sel:0:ffff:none exit:0
+Window/popup_place_top_left	ret=0 err=0 enter:1 init:menu popup:menu:0:0 idle unpopup:menu sel:0:ffff:none exit:1 | ok=1,1 first=3,3 last_end=124,78
+Window/popup_place_bottom_left	ret=0 err=0 enter:1 init:menu popup:menu:0:0 idle unpopup:menu sel:0:ffff:none exit:1 | ok=1,1 first=3,-78 last_end=124,-3
+Window/popup_place_right	ret=0 err=0 enter:1 init:menu popup:menu:0:0 idle unpopup:menu sel:0:ffff:none exit:1 | ok=1,1 first=-124,3 last_end=-3,78
+Window/popup_click_returncmd	ret=101 err=0 enter:1 init:menu popup:menu:0:0 idle sel:65:8080:menu idle unpopup:menu sel:0:ffff:none exit:1
+Window/popup_click_notify	ret=1 err=0 enter:1 init:menu popup:menu:0:0 idle sel:65:8080:menu idle unpopup:menu sel:0:ffff:none exit:1 cmd:101:0
+Window/popup_click_outside	ret=0 err=0 enter:1 init:menu popup:menu:0:0 idle unpopup:menu sel:0:ffff:none exit:1
+Window/popup_click_grayed	ret=0 err=0 enter:1 init:menu popup:menu:0:0 idle sel:66:8081:menu idle unpopup:menu sel:0:ffff:none exit:1
+Window/popup_cascade_click	ret=401 err=0 enter:1 init:menu popup:menu:0:0 idle sel:2:8090:menu idle popup:more:2:0 idle sel:191:8080:more idle unpopup:more unpopup:menu sel:0:ffff:none exit:1
+Window/popup_cascade_keys	ret=402 err=0 enter:1 init:menu popup:menu:0:0 idle sel:65:0080:menu idle sel:2:0090:menu idle popup:more:2:0 sel:191:0080:more idle sel:192:0080:more idle unpopup:more unpopup:menu sel:0:ffff:none exit:1
+Window/popup_cascade_hover	ret=0 err=0 enter:1 init:menu popup:menu:0:0 idle sel:2:8090:menu idle popup:more:2:0 idle unpopup:more sel:2:0090:menu idle unpopup:menu sel:0:ffff:none exit:1 | more_open=1
+Window/popup_cascade_left	ret=0 err=0 enter:1 init:menu popup:menu:0:0 idle sel:65:0080:menu idle sel:2:0090:menu idle popup:more:2:0 sel:191:0080:more idle unpopup:more sel:2:0090:menu idle unpopup:menu sel:0:ffff:none exit:1 | more_open=0
+Window/popup_mnemonic	ret=101 err=0 enter:1 init:menu popup:menu:0:0 idle sel:65:0080:menu unpopup:menu sel:0:ffff:none exit:1
+Window/popup_nonotify	ret=101 err=0 idle sel:65:8080:menu idle sel:0:ffff:none
+Window/popup_nonotify_escape	ret=0 err=0 idle sel:0:ffff:none | ok=1,1 first=3,3 last_end=124,78
+Window/popup_bad_menu	ret=0 err=1401
+Window/shell_window	have=1 class=Progman
+Window/shell_window_set	ret=0 err=5 now_mine=0
+Window/workarea_set	ret=1 err=0 same=1
+Window/workarea_set_big	ret=0 err=87 got_is_screen=0 same_as_set=0
+Window/workarea_set_null	ret=0 err=998 got_is_screen=0
 Window/dibsec_basic	ok=1 error=57005 bits=1 same=1 shared=1 pixel=5A242B got=104 section=1 offset=0 bm_bits=1 image=1024 aligned=1
 Window/dibsec_offset	ok=1 error=57005 bits=1 same=1 got=104 offset=4100 low=1004
 Window/dibsec_offset_odd	ok=0 error=57005 bits=0

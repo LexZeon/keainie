@@ -387,6 +387,7 @@ static void where(const char *name)
 #include "w_dblclk.h"
 #include "w_glyph.h"
 #include "w_menubar.h"
+#include "w_popup.h"
 #include "w_dibsec.h"
 #include "w_accel.h"
 #include "w_rawin.h"
@@ -396,7 +397,7 @@ static void where(const char *name)
 
 static DWORD WINAPI watchdog(void *p)
 {
-    (void)p; Sleep(90000);
+    (void)p; Sleep(150000);
     printf("Window/watchdog\tgave_up\n"); fflush(stdout);
     ExitProcess(0xEE);
 }
@@ -543,6 +544,7 @@ int main(void)
     probe_dblclk();
     probe_glyph();
     probe_menubar();
+    probe_popup();
     probe_dibsec();
     probe_accel();
     probe_restyle_resize();
