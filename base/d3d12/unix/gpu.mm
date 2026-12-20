@@ -3,6 +3,7 @@
 // 编成 dxgi.so、d3d12.so 两份（同一份代码），放在 dll 旁边的 <处理器>-unix 里；dll 照 Wine 的 unix 库那套办法过桥：
 // 表 __wine_unix_call_funcs 里第几项就是 kgpu_call 的第几个，每项 `NTSTATUS (*)(void *)`。
 // Objective-C++：着色器翻译（../dxil，C++）直接在这里调。
+#include <objc/message.h>
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
 #import <objc/runtime.h>
@@ -1053,7 +1054,13 @@ struct Recorder {
         if (visibility) {
             pass.visibilityResultBuffer = visibility;
             // 一个查询跨好几个渲染过程时接着数。这个开关 macOS 26 才有：更老的系统上跨过程的查询只数到最后一段（还没补）
+#if __MAC_OS_X_VERSION_MAX_ALLOWED >= 260000
             if (@available(macOS 26.0, *)) pass.visibilityResultType = MTLVisibilityResultTypeAccumulate;
+#else
+            // 用 macOS 26 以前的 SDK 编（CI 的 Xcode 16.4）：系统有这个公开属性就按它的名字调，MTLVisibilityResultTypeAccumulate 是 1（SDK 头文件 MTLRenderPass.h）
+            if ([pass respondsToSelector:@selector(setVisibilityResultType:)])
+                ((void (*)(id, SEL, NSInteger))objc_msgSend)(pass, @selector(setVisibilityResultType:), 1);
+#endif
         }
         render = [commands renderCommandEncoderWithDescriptor:pass];
         if (!render) return false;

@@ -15,6 +15,8 @@
 #include "shaders/triangle_dxil.h"
 #include "shaders/quad_dxil.h"
 #include "shaders/compute_dxil.h"
+#include "shaders/flow_dxil.h"
+#include "shaders/shared_dxil.h"
 
 static void line(const char *name, const char *format, ...)
 {
@@ -834,6 +836,171 @@ static void compute_write(ID3D12Device *device)
     output->Release();
     pipeline->Release();
     root->Release();
+}
+
+// ---- 着色器翻译第二批（shaders/flow.hlsl）：流程控制、6.6 的句柄、数学、打包、原始缓冲、写纹理 ----
+static UINT fnv(const void *bytes, size_t size, UINT hash = 2166136261u)
+{
+    for (size_t i = 0; i < size; i++) hash = (hash ^ ((const unsigned char *)bytes)[i]) * 16777619u;
+    return hash;
+}
+static void shader_flow(ID3D12Device *device)
+{
+    Submit gpu;
+    if (!gpu.open(device, D3D12_COMMAND_LIST_TYPE_DIRECT)) return;
+    ID3D12RootSignature *root = NULL;
+    HRESULT hr = device->CreateRootSignature(0, flow_cs_dxil, sizeof flow_cs_dxil, IID_PPV_ARGS(&root));
+    D3D12_COMPUTE_PIPELINE_STATE_DESC pso = {};
+    pso.pRootSignature = root;
+    pso.CS = { flow_cs_dxil, sizeof flow_cs_dxil };
+    ID3D12PipelineState *pipeline = NULL;
+    HRESULT hr2 = root ? device->CreateComputePipelineState(&pso, IID_PPV_ARGS(&pipeline)) : E_FAIL;
+    line("flow_pipeline", "root=%08lx pipeline=%08lx", hr, hr2);
+    if (!pipeline) {
+        if (root) root->Release();
+        return;
+    }
+    const UINT count = 64;
+    ID3D12Resource *input = make_buffer(device, D3D12_HEAP_TYPE_UPLOAD, count * 4, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_GENERIC_READ);
+    ID3D12Resource *output = make_buffer(device, D3D12_HEAP_TYPE_DEFAULT, count * 16, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+    ID3D12Resource *readback = make_buffer(device, D3D12_HEAP_TYPE_READBACK, count * 16 + 8 * 256, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_COPY_DEST);
+    ID3D12Resource *image = make_texture(device, 8, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+    ID3D12DescriptorHeap *heap = NULL;
+    D3D12_DESCRIPTOR_HEAP_DESC heap_desc = { D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 1, D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE, 0 };
+    device->CreateDescriptorHeap(&heap_desc, IID_PPV_ARGS(&heap));
+    ID3D12GraphicsCommandList *list = NULL;
+    if (!input || !output || !readback || !image || !heap ||
+        FAILED(device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, gpu.allocator, pipeline, IID_PPV_ARGS(&list)))) {
+        line("flow_resources", "failed");
+        return;
+    }
+    UINT *in = NULL;
+    input->Map(0, NULL, (void **)&in);
+    for (UINT i = 0; i < count; i++) in[i] = i * 3;
+    input->Unmap(0, NULL);
+    D3D12_UNORDERED_ACCESS_VIEW_DESC uav = {};
+    uav.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    uav.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D;
+    device->CreateUnorderedAccessView(image, NULL, &uav, heap->GetCPUDescriptorHandleForHeapStart());
+    const UINT params[2] = { 3, 12345 };
+    list->SetDescriptorHeaps(1, &heap);
+    list->SetComputeRootSignature(root);
+    list->SetComputeRoot32BitConstants(0, 2, params, 0);
+    list->SetComputeRootShaderResourceView(1, input->GetGPUVirtualAddress());
+    list->SetComputeRootUnorderedAccessView(2, output->GetGPUVirtualAddress());
+    list->SetComputeRootDescriptorTable(3, heap->GetGPUDescriptorHandleForHeapStart());
+    list->Dispatch(1, 1, 1);
+    barrier(list, output, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_SOURCE);
+    barrier(list, image, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_SOURCE);
+    list->CopyBufferRegion(readback, 0, output, 0, count * 16);
+    D3D12_TEXTURE_COPY_LOCATION to = {}, from = {};
+    to.pResource = readback;
+    to.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+    to.PlacedFootprint.Offset = count * 16;
+    to.PlacedFootprint.Footprint = { DXGI_FORMAT_R8G8B8A8_UNORM, 8, 8, 1, 256 };
+    from.pResource = image;
+    from.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+    list->CopyTextureRegion(&to, 0, 0, 0, &from, NULL);
+    hr = list->Close();
+    DWORD waited = gpu.run(list);
+    unsigned char *bytes = NULL;
+    if (SUCCEEDED(readback->Map(0, NULL, (void **)&bytes)) && bytes) {
+        const UINT *v = (const UINT *)bytes;
+        line("flow_values", "close=%08lx wait=%lu hash=%08x [0]=%08x,%08x,%08x,%08x [1]=%08x,%08x,%08x,%08x [6]=%08x,%08x,%08x,%08x [63]=%08x,%08x,%08x,%08x",
+             hr, waited, fnv(bytes, count * 16), v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7], v[24], v[25], v[26], v[27], v[252], v[253], v[254], v[255]);
+        UINT image_hash = 2166136261u;
+        for (UINT row = 0; row < 8; row++) image_hash = fnv(bytes + count * 16 + row * 256, 32, image_hash);
+        const unsigned char *p = bytes + count * 16 + 2 * 256 + 3 * 4;
+        line("flow_image", "hash=%08x (3,2)=%u,%u,%u,%u removed=%08lx", image_hash, p[0], p[1], p[2], p[3], device->GetDeviceRemovedReason());
+        readback->Unmap(0, NULL);
+    }
+    list->Release();
+    heap->Release();
+    image->Release();
+    readback->Release();
+    output->Release();
+    input->Release();
+    pipeline->Release();
+    root->Release();
+}
+
+// 组内共享内存、同步、每个线程的数组、常量表（shaders/shared.hlsl）：两组各 64 个线程，读回 128 个 uint4
+static void shader_shared(ID3D12Device *device)
+{
+    Submit gpu;
+    if (!gpu.open(device, D3D12_COMMAND_LIST_TYPE_DIRECT)) return;
+    ID3D12RootSignature *root = NULL;
+    HRESULT hr = device->CreateRootSignature(0, shared_cs_dxil, sizeof shared_cs_dxil, IID_PPV_ARGS(&root));
+    D3D12_COMPUTE_PIPELINE_STATE_DESC pso = {};
+    pso.pRootSignature = root;
+    pso.CS = { shared_cs_dxil, sizeof shared_cs_dxil };
+    ID3D12PipelineState *pipeline = NULL;
+    HRESULT hr2 = root ? device->CreateComputePipelineState(&pso, IID_PPV_ARGS(&pipeline)) : E_FAIL;
+    line("shared_pipeline", "root=%08lx pipeline=%08lx", hr, hr2);
+    if (!pipeline) {
+        if (root) root->Release();
+        return;
+    }
+    const UINT count = 128;
+    ID3D12Resource *output = make_buffer(device, D3D12_HEAP_TYPE_DEFAULT, count * 16, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+    ID3D12Resource *readback = make_buffer(device, D3D12_HEAP_TYPE_READBACK, count * 16, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_COPY_DEST);
+    ID3D12GraphicsCommandList *list = NULL;
+    if (!output || !readback || FAILED(device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, gpu.allocator, pipeline, IID_PPV_ARGS(&list)))) {
+        line("shared_resources", "failed");
+        return;
+    }
+    list->SetComputeRootSignature(root);
+    list->SetComputeRoot32BitConstant(0, 5, 0);
+    list->SetComputeRootUnorderedAccessView(1, output->GetGPUVirtualAddress());
+    list->Dispatch(2, 1, 1);
+    barrier(list, output, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_SOURCE);
+    list->CopyBufferRegion(readback, 0, output, 0, count * 16);
+    hr = list->Close();
+    DWORD waited = gpu.run(list);
+    unsigned char *bytes = NULL;
+    if (SUCCEEDED(readback->Map(0, NULL, (void **)&bytes)) && bytes) {
+        const UINT *v = (const UINT *)bytes;
+        line("shared_values", "close=%08lx wait=%lu hash=%08x [0]=%08x,%08x,%08x,%08x [9]=%08x,%08x,%08x,%08x [63]=%08x,%08x,%08x,%08x [64]=%08x,%08x,%08x,%08x [127]=%08x,%08x,%08x,%08x removed=%08lx",
+             hr, waited, fnv(bytes, count * 16), v[0], v[1], v[2], v[3], v[36], v[37], v[38], v[39], v[252], v[253], v[254], v[255], v[256], v[257], v[258], v[259],
+             v[508], v[509], v[510], v[511], device->GetDeviceRemovedReason());
+        readback->Unmap(0, NULL);
+    }
+    list->Release();
+    readback->Release();
+    output->Release();
+    pipeline->Release();
+    root->Release();
+}
+
+// 设备是谁（文档 D3D12CreateDevice：同一块显卡上已经有设备，再建答同一个；ID3D12DeviceChild::GetDevice 给回建它的设备）。
+// 再问：子对象拿不拿设备的引用（建一个围栏前后设备的引用数差几）、要错接口答什么
+static void device_identity(ID3D12Device *device, IDXGIAdapter *adapter)
+{
+    auto refs = [&]() -> long {
+        ULONG n = device->AddRef();
+        device->Release();
+        return (long)n - 1;
+    };
+    long before = refs();
+    ID3D12Device *again = NULL;
+    HRESULT hr_again = D3D12CreateDevice(adapter, D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&again));
+    long with_again = refs();
+    ID3D12Fence *fence = NULL;
+    device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&fence));
+    long with_fence = refs();
+    ID3D12Device *from = NULL;
+    ID3D12Device5 *from5 = NULL;
+    IUnknown *wrong = (IUnknown *)(uintptr_t)1;
+    HRESULT hr_get = fence ? fence->GetDevice(IID_PPV_ARGS(&from)) : E_FAIL;
+    HRESULT hr_get5 = fence ? fence->GetDevice(IID_PPV_ARGS(&from5)) : E_FAIL;
+    HRESULT hr_wrong = fence ? fence->GetDevice(__uuidof(IDXGIFactory), (void **)&wrong) : E_FAIL;
+    line("device_identity", "again=%08lx same=%d again_ref=%ld child_ref=%ld get=%08lx get_same=%d get5=%08lx get5_same=%d wrong=%08lx wrong_out=%d",
+         hr_again, again == device, with_again - before, with_fence - with_again, hr_get, (void *)from == (void *)device, hr_get5,
+         (void *)from5 == (void *)device, hr_wrong, wrong == NULL);
+    if (from) from->Release();
+    if (from5) from5->Release();
+    if (fence) fence->Release();
+    if (again) again->Release();
 }
 
 // ---- 堆和放在堆里的资源 ----
@@ -2477,6 +2644,8 @@ int main(int argc, char **argv)
     draw_triangle(device);
     draw_quad(device);
     compute_write(device);
+    shader_flow(device);
+    shader_shared(device);
     heap_placed(device);
     draw_depth(device);
     draw_indexed_and_indirect(device);
@@ -2488,6 +2657,7 @@ int main(int argc, char **argv)
     fence_waits(device);
     private_data(device, factory, adapter);
     queue_wait(device);
+    device_identity(device, adapter);
     line("release", "%lu", device->Release());
     printf("END\tok\n");
     return 0;

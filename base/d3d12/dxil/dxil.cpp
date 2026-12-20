@@ -6,9 +6,12 @@
 // 现在只会直线代码（一个基本块）、读输入写输出、四则运算和类型转换；别的都记进 missing，不出错误的代码。
 #include "dxil.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 #include <map>
+#include <regex>
+#include <set>
 
 namespace kdxil {
 namespace {
@@ -75,7 +78,7 @@ struct Type {
 };
 
 struct Constant {
-    enum Kind { Undef, Null, Int, Float, Aggregate, Data, Other } kind = Other;
+    enum Kind { Undef, Null, Int, Float, Aggregate, Data, Gep, Other } kind = Other;
     uint64_t bits = 0; // 整数的值（已去掉符号编码）、浮点的位
     std::vector<uint64_t> elems;
 };
@@ -111,8 +114,15 @@ struct Metadata {
     std::vector<unsigned> ops; // 节点的操作数（元数据编号，NONE 是空）
 };
 
+// 全局变量：值的类型（不是指针）、地址空间（0 普通、3 组内共享）、初值的值编号
+struct Global {
+    unsigned type = NONE, space = 0, init = NONE;
+    bool constant = false;
+};
+
 struct Module {
     std::vector<Type> types;
+    std::vector<Global> globals;
     std::vector<Constant> constants;
     std::vector<Value> values;
     std::vector<Function> functions;
@@ -239,7 +249,10 @@ struct Reader {
         case 5: t.kind = TypeKind::Label; break;
         case 6: t.kind = TypeKind::Struct; break; // OPAQUE
         case 7: t.kind = TypeKind::Int, t.bits = ops.empty() ? 0 : (unsigned)ops[0]; break;
-        case 8: t.kind = TypeKind::Pointer, t.elems = { ops.empty() ? NONE : (unsigned)ops[0] }; break;
+        case 8: // POINTER [指向的类型, 地址空间]：地址空间记在 bits（groupshared 是 3）
+            t.kind = TypeKind::Pointer, t.elems = { ops.empty() ? NONE : (unsigned)ops[0] };
+            t.bits = ops.size() > 1 ? (unsigned)ops[1] : 0;
+            break;
         case 10: t.kind = TypeKind::Half; break;
         case 11:
         case 12:
@@ -279,6 +292,12 @@ struct Reader {
         case 6: c.kind = Constant::Float, c.bits = ops.empty() ? 0 : ops[0]; break;
         case 7: c.kind = Constant::Aggregate, c.elems = ops; break;
         case 22: c.kind = Constant::Data, c.elems = ops; break;
+        case 12:   // CE_GEP
+        case 20: { // CE_INBOUNDS_GEP [源类型?, (类型, 值)…]：elems 留下指针和各个下标的值编号
+            c.kind = Constant::Gep;
+            for (size_t i = ops.size() % 2; i + 1 < ops.size(); i += 2) c.elems.push_back(ops[i + 1]);
+            break;
+        }
         default: c.kind = Constant::Other, c.elems = ops; break;
         }
         m.values.push_back({ Value::Constant, constants_type, (unsigned)m.constants.size() });
@@ -288,8 +307,26 @@ struct Reader {
     void module_record(unsigned code, const std::vector<uint64_t> &ops)
     {
         if (code == 1 && !ops.empty() && ops[0] != 1) m.fail("位码版本不是 1（DXIL 用相对编号）");
-        if (code == 7) { // GLOBALVAR [指针类型, 是否常量, 初值…]
-            m.values.push_back({ Value::Global, ops.empty() ? NONE : (unsigned)ops[0], 0 });
+        if (code == 7) { // GLOBALVAR [类型, 是否常量 | 类型是值的类型 << 1 | 地址空间 << 2, 初值编号 + 1, …]
+            Global g;
+            unsigned type = ops.empty() ? NONE : (unsigned)ops[0];
+            uint64_t flags = ops.size() > 1 ? ops[1] : 0;
+            g.constant = flags & 1;
+            if (flags & 2) {
+                g.type = type;
+                g.space = (unsigned)(flags >> 2);
+            } else {
+                const Type *pt = m.type(type);
+                g.type = pt && pt->kind == TypeKind::Pointer && !pt->elems.empty() ? pt->elems[0] : NONE;
+                g.space = pt ? pt->bits : 0;
+            }
+            if (ops.size() > 2 && ops[2]) g.init = (unsigned)ops[2] - 1;
+            Type pt;
+            pt.kind = TypeKind::Pointer;
+            pt.elems = { g.type };
+            pt.bits = g.space;
+            m.values.push_back({ Value::Global, m.find_type(pt), (unsigned)m.globals.size() });
+            m.globals.push_back(g);
         } else if (code == 8) { // FUNCTION [类型, 调用约定, 只是声明, …]
             Function f;
             unsigned type = ops.empty() ? NONE : (unsigned)ops[0];
@@ -387,6 +424,7 @@ struct Reader {
             if (ops.size() > 2) inst.args = { next_value() - (unsigned)ops[2] };
             break;
         case 15: break; // UNREACHABLE
+        case 9:         // CMP（老写法，同 CMP2）
         case 28: {      // CMP2 [a, b, 谓词]
             unsigned b;
             if (!value_and_type(ops, slot, v, t) || !value_only(ops, slot, b) || slot >= ops.size()) return m.fail("CMP2 读坏了");
@@ -448,6 +486,149 @@ struct Reader {
             if (ret && ret->kind != TypeKind::Void) inst.type = ft->elems[0];
             break;
         }
+        case 16: { // PHI [类型, (值, 块)…]：值是有符号的相对编号（最低位是符号），可以往后引用
+            if (ops.empty() || ops.size() % 2 == 0) return m.fail("PHI 读坏了");
+            inst.type = (unsigned)ops[0];
+            for (size_t i = 1; i + 1 < ops.size(); i += 2) {
+                uint64_t e = ops[i];
+                int64_t relative = (e & 1) ? -(int64_t)(e >> 1) : (int64_t)(e >> 1);
+                inst.args.push_back((unsigned)((int64_t)next_value() - relative));
+                inst.extra.push_back(ops[i + 1]);
+            }
+            break;
+        }
+        case 19: { // ALLOCA [类型, 个数的类型, 个数, 对齐和标志]：第 6 位是「类型就是分配的类型」，否则是指针类型
+            if (ops.size() < 4) return m.fail("ALLOCA 读坏了");
+            unsigned what = (unsigned)ops[0];
+            if (ops[3] & (1u << 6)) {
+                Type pt;
+                pt.kind = TypeKind::Pointer;
+                pt.elems = { what };
+                inst.type = m.find_type(pt);
+            } else {
+                inst.type = what;
+            }
+            inst.args = { (unsigned)ops[2] }; // 个数（绝对编号）
+            break;
+        }
+        case 20: { // LOAD [指针, 类型?, 对齐, 易变]
+            if (!value_and_type(ops, slot, v, t)) return m.fail("LOAD 读坏了");
+            inst.args = { v };
+            if (ops.size() - slot == 3) inst.type = (unsigned)ops[slot];
+            else {
+                const Type *pt = m.type(t);
+                if (!pt || pt->kind != TypeKind::Pointer) return m.fail("LOAD 的指针类型不对");
+                inst.type = pt->elems[0];
+            }
+            break;
+        }
+        case 44: { // STORE [指针, 值, 对齐, 易变]
+            unsigned value, vt;
+            if (!value_and_type(ops, slot, v, t) || !value_and_type(ops, slot, value, vt)) return m.fail("STORE 读坏了");
+            inst.args = { v, value };
+            break;
+        }
+        case 43: { // GEP [inbounds, 源类型, 指针, 下标…]（每个都带类型）
+            if (ops.size() < 3) return m.fail("GEP 读坏了");
+            slot = 2;
+            unsigned source = (unsigned)ops[1];
+            unsigned pointer_type;
+            if (!value_and_type(ops, slot, v, pointer_type)) return m.fail("GEP 读坏了");
+            inst.args = { v };
+            unsigned cur = source;
+            bool first = true;
+            while (slot < ops.size()) {
+                unsigned index, it;
+                if (!value_and_type(ops, slot, index, it)) return m.fail("GEP 读坏了");
+                inst.args.push_back(index);
+                if (first) { // 第一个下标跨过指针本身，类型不变
+                    first = false;
+                    continue;
+                }
+                const Type *ct = m.type(cur);
+                if (!ct || ct->elems.empty()) return m.fail("GEP 下标的类型不对");
+                if (ct->kind == TypeKind::Struct) {
+                    const Constant *c = m.constant(index);
+                    uint64_t k = c && c->kind == Constant::Null ? 0 : c && c->kind == Constant::Int ? c->bits : NONE;
+                    if (k >= ct->elems.size()) return m.fail("GEP 结构下标不是常量");
+                    cur = ct->elems[(size_t)k];
+                } else {
+                    cur = ct->elems[0];
+                }
+            }
+            const Type *pt = m.type(pointer_type);
+            Type result;
+            result.kind = TypeKind::Pointer;
+            result.elems = { cur };
+            result.bits = pt ? pt->bits : 0;
+            inst.type = m.find_type(result);
+            inst.opcode = (unsigned)ops[0]; // inbounds
+            break;
+        }
+        case 38: { // ATOMICRMW [指针, 值, 运算, 易变, 次序, 范围]
+            unsigned value;
+            if (!value_and_type(ops, slot, v, t) || !value_only(ops, slot, value) || slot >= ops.size()) return m.fail("ATOMICRMW 读坏了");
+            inst.args = { v, value };
+            inst.opcode = (unsigned)ops[slot];
+            const Type *pt = m.type(t);
+            if (!pt || pt->kind != TypeKind::Pointer) return m.fail("ATOMICRMW 的指针类型不对");
+            inst.type = pt->elems[0];
+            break;
+        }
+        case 46: { // CMPXCHG [指针, 比较值, 新值, 易变, 成功次序, 范围, 失败次序, 弱]：结果是 {值, i1}
+            unsigned cmp, ct, desired;
+            if (!value_and_type(ops, slot, v, t) || !value_and_type(ops, slot, cmp, ct) || !value_only(ops, slot, desired)) return m.fail("CMPXCHG 读坏了");
+            inst.args = { v, cmp, desired };
+            Type pair;
+            pair.kind = TypeKind::Struct;
+            pair.elems = { ct, bool_type() };
+            inst.type = m.find_type(pair);
+            break;
+        }
+        case 6: { // EXTRACTELT [向量, 下标]
+            unsigned index, it;
+            if (!value_and_type(ops, slot, v, t) || !value_and_type(ops, slot, index, it)) return m.fail("EXTRACTELT 读坏了");
+            inst.args = { v, index };
+            const Type *vt = m.type(t);
+            if (!vt || vt->elems.empty()) return m.fail("EXTRACTELT 的类型不对");
+            inst.type = vt->elems[0];
+            break;
+        }
+        case 7: { // INSERTELT [向量, 元素, 下标]
+            unsigned element, index, it;
+            if (!value_and_type(ops, slot, v, t) || !value_only(ops, slot, element) || !value_and_type(ops, slot, index, it)) return m.fail("INSERTELT 读坏了");
+            inst.args = { v, element, index };
+            inst.type = t;
+            break;
+        }
+        case 8: { // SHUFFLEVEC [向量, 向量, 掩码]
+            unsigned second, mask, mt;
+            if (!value_and_type(ops, slot, v, t) || !value_only(ops, slot, second) || !value_and_type(ops, slot, mask, mt)) return m.fail("SHUFFLEVEC 读坏了");
+            inst.args = { v, second, mask };
+            const Type *vt = m.type(t), *mtype = m.type(mt);
+            if (!vt || !mtype || vt->elems.empty()) return m.fail("SHUFFLEVEC 的类型不对");
+            Type result;
+            result.kind = TypeKind::Vector;
+            result.count = mtype->count;
+            result.elems = { vt->elems[0] };
+            inst.type = m.find_type(result);
+            break;
+        }
+        case 27: { // INSERTVAL [聚合, 值, 下标…]
+            unsigned value, vt;
+            if (!value_and_type(ops, slot, v, t) || !value_and_type(ops, slot, value, vt)) return m.fail("INSERTVAL 读坏了");
+            inst.args = { v, value };
+            inst.extra.assign(ops.begin() + (long)slot, ops.end());
+            inst.type = t;
+            break;
+        }
+        case 12: { // SWITCH [条件的类型, 条件, 默认块, (值, 块)…]：情况的值是绝对编号
+            if (ops.size() < 3) return m.fail("SWITCH 读坏了");
+            inst.args = { next_value() - (unsigned)ops[1] };
+            inst.extra.assign(ops.begin() + 2, ops.end());
+            break;
+        }
+        case 36: break; // FENCE：没有结果
         default: {
             char why[64];
             snprintf(why, sizeof why, "指令 %u", code);
@@ -626,6 +807,7 @@ void read_resources(const Module &m, unsigned list, std::vector<Resource> &out)
 struct Writer {
     Module &m;
     Shader &s;
+    Writer(Module &module, Shader &shader) : m(module), s(shader) {}
     std::string body;
     std::map<unsigned, unsigned> handles; // CreateHandle 的结果 → 第几个资源
     // 返回结构的 dx.op（读常量缓冲、采样、读缓冲）：结果放进一个向量变量，extractvalue 从里面取；读缓冲的不先读，取哪个读哪个
@@ -635,6 +817,10 @@ struct Writer {
     };
     std::map<unsigned, Aggregate> aggregates;
     bool vertex_id = false, instance_id = false, thread_id = false, group_id = false, local_id = false, local_index = false;
+    std::map<unsigned, std::string> pointers; // 指针值 → 能读能写的表达式（g3[i]、a5[2][j]）
+    std::set<unsigned> globals_done;
+    std::set<unsigned> recast; // 换过类型的指针
+    std::string program_scope, prologue; // 程序级的常量表；函数开头的共享内存、局部数组
 
     std::string type_name(unsigned id)
     {
@@ -647,6 +833,7 @@ struct Writer {
         case TypeKind::Int:
             return t->bits == 1 ? "bool" : t->bits == 16 ? "short" : t->bits == 64 ? "long" : "int";
         case TypeKind::Vector: return type_name(t->elems[0]) + std::to_string(t->count);
+        case TypeKind::Pointer: missing("指针当成值用（PHI、选择、调用参数里的指针）"); return "int";
         default: missing("这种类型（" + std::to_string((int)t->kind) + "）"); return "int";
         }
     }
@@ -940,6 +1127,174 @@ struct Writer {
             local_index = true;
             body += "    int " + v + " = as_type<int>(lidx);\n";
             return;
+        case 217: { // CreateHandleFromBinding(bind {起始, 结束, 空间, 类}, index, nonUniformIndex)（着色器模型 6.6）
+            const Constant *bind = m.constant(inst.args[1]);
+            uint64_t field[4] = { 0, 0, 0, 0 };
+            if (!bind || (bind->kind != Constant::Null && (bind->kind != Constant::Aggregate || bind->elems.size() < 4))) {
+                missing("CreateHandleFromBinding 的绑定不是常量");
+                return;
+            }
+            if (bind->kind == Constant::Aggregate)
+                for (unsigned k = 0; k < 4; k++) field[k] = int_constant((unsigned)bind->elems[k]);
+            uint64_t index = arg_int(2);
+            for (size_t i = 0; i < s.resources.size(); i++) {
+                const Resource &r = s.resources[i];
+                if (r.cls != field[3] || r.space != field[2] || r.lower != field[0]) continue;
+                if (index != r.lower) missing("资源数组（CreateHandleFromBinding 的下标不是起始寄存器）");
+                handles[inst.value] = (unsigned)i;
+                return;
+            }
+            missing("CreateHandleFromBinding 找不到资源");
+            return;
+        }
+        case 216: { // AnnotateHandle(res, props)：给句柄加上资源的样子，资源还是那一个
+            auto at = handles.find(inst.args[1]);
+            if (at == handles.end()) {
+                missing("AnnotateHandle 的句柄不是建出来的");
+                return;
+            }
+            handles[inst.value] = at->second;
+            return;
+        }
+        case 6: case 7: case 12: case 13: case 14: case 15: case 16: case 17: case 18: case 19: case 20:
+        case 21: case 22: case 23: case 24: case 25: case 26: case 27: case 28: case 29: { // 一元浮点
+            static const std::map<unsigned, const char *> fns = {
+                { 6, "fabs" }, { 7, "saturate" }, { 12, "cos" }, { 13, "sin" }, { 14, "tan" }, { 15, "acos" }, { 16, "asin" }, { 17, "atan" },
+                { 18, "cosh" }, { 19, "sinh" }, { 20, "tanh" }, { 21, "exp2" }, { 22, "fract" }, { 23, "log2" }, { 24, "sqrt" }, { 25, "rsqrt" },
+                { 26, "rint" }, { 27, "floor" }, { 28, "ceil" }, { 29, "trunc" },
+            };
+            body += "    " + type_name(inst.type) + " " + v + " = " + fns.at(op) + "(" + name(inst.args[1]) + ");\n";
+            return;
+        }
+        case 35: case 36: // FMax、FMin：有一个是 NaN 答另一个（Metal 的 fmax、fmin 一样）
+            body += "    " + type_name(inst.type) + " " + v + " = " + (op == 35 ? "fmax(" : "fmin(") + name(inst.args[1]) + ", " + name(inst.args[2]) + ");\n";
+            return;
+        case 37: case 38: // IMax、IMin
+            body += "    " + type_name(inst.type) + " " + v + " = " + (op == 37 ? "max(" : "min(") + name(inst.args[1]) + ", " + name(inst.args[2]) + ");\n";
+            return;
+        case 39: case 40: { // UMax、UMin：按无符号比
+            std::string t = type_name(inst.type), u = "as_type<u" + t + ">(";
+            body += "    " + t + " " + v + " = as_type<" + t + ">(" + (op == 39 ? "max(" : "min(") + u + name(inst.args[1]) + "), " + u + name(inst.args[2]) + ")));\n";
+            return;
+        }
+        case 46: // FMad(a, b, c) = a * b + c
+            body += "    " + type_name(inst.type) + " " + v + " = " + name(inst.args[1]) + " * " + name(inst.args[2]) + " + " + name(inst.args[3]) + ";\n";
+            return;
+        case 48: case 49: { // IMad、UMad：回绕
+            std::string t = type_name(inst.type), u = "as_type<u" + t + ">(";
+            body += "    " + t + " " + v + " = as_type<" + t + ">(" + u + name(inst.args[1]) + ") * " + u + name(inst.args[2]) + ") + " + u + name(inst.args[3]) + "));\n";
+            return;
+        }
+        case 54: case 55: case 56: { // Dot2、Dot3、Dot4(a 的各分量, b 的各分量)
+            unsigned n = op - 52;
+            std::string sum;
+            for (unsigned k = 0; k < n; k++) sum += (k ? " + " : "") + name(inst.args[1 + k]) + " * " + name(inst.args[1 + n + k]);
+            body += "    " + type_name(inst.type) + " " + v + " = " + sum + ";\n";
+            return;
+        }
+        case 80: { // Barrier(mode)：1 同步一组线程，2 全局 UAV 栅栏，4 组内 UAV 栅栏，8 组内共享内存栅栏
+            uint64_t mode = arg_int(1);
+            if (mode == NONE) {
+                missing("Barrier 的方式不是常量");
+                return;
+            }
+            std::string flags;
+            if (mode & 8) flags += "mem_flags::mem_threadgroup";
+            if (mode & 6) flags += std::string(flags.empty() ? "" : " | ") + "mem_flags::mem_device | mem_flags::mem_texture";
+            if (!(mode & 1)) missing("不带同步的内存栅栏");
+            body += "    threadgroup_barrier(" + (flags.empty() ? std::string("mem_flags::mem_none") : flags) + ");\n";
+            return;
+        }
+        case 130: // LegacyF32ToF16(value)：低 16 位是半精度
+            body += "    int " + v + " = int(as_type<ushort>(half(" + name(inst.args[1]) + ")));\n";
+            return;
+        case 131: { // LegacyF16ToF32(value)：取低 16 位当半精度。无穷和 NaN 照位拼（硬件转换会把发信号的 NaN 改成安静的，真 Windows 保留原样）
+            std::string h = "(as_type<uint>(" + name(inst.args[1]) + ") & 0xffffu)";
+            body += "    float " + v + " = (" + h + " & 0x7c00u) == 0x7c00u ? as_type<float>(((" + h + " & 0x8000u) << 16) | 0x7f800000u | ((" + h +
+                    " & 0x3ffu) << 13)) : float(as_type<half>(ushort(" + h + ")));\n";
+            return;
+        }
+        case 163: case 164: { // Dot4AddI8Packed、Dot4AddU8Packed(acc, a, b)：四个 8 位相乘加到 acc 上
+            std::string vec = op == 163 ? "char4" : "uchar4", a = "as_type<" + vec + ">(" + name(inst.args[2]) + ")", b = "as_type<" + vec + ">(" + name(inst.args[3]) + ")";
+            std::string sum;
+            for (const char *c : { "x", "y", "z", "w" }) sum += std::string(sum.empty() ? "" : " + ") + "int(" + a + "." + c + ") * int(" + b + "." + c + ")";
+            body += "    int " + v + " = as_type<int>(as_type<uint>(" + name(inst.args[1]) + ") + as_type<uint>(" + sum + "));\n";
+            return;
+        }
+        case 219: { // Unpack4x8(mode, packed)：0 按无符号、1 按有符号展开成 4 个
+            uint64_t mode = arg_int(1);
+            bool wide = fn.find(".i16") == std::string::npos;
+            std::string t = wide ? "int4" : "short4";
+            body += "    " + t + " " + v + " = " + t + "(" + (mode == 1 ? "as_type<char4>(" : "as_type<uchar4>(") + name(inst.args[2]) + "));\n";
+            aggregates[inst.value] = { v, wide ? "int" : "short", "", "" };
+            return;
+        }
+        case 220: { // Pack4x8(mode, x, y, z, w)：0 截断，1 夹到 0..255，2 夹到 -128..127
+            uint64_t mode = arg_int(1);
+            if (mode > 2) {
+                missing("Pack4x8 的方式不是常量");
+                return;
+            }
+            std::string parts;
+            for (unsigned k = 0; k < 4; k++) {
+                std::string x = "int(" + name(inst.args[2 + k]) + ")";
+                if (mode == 1) x = "clamp(" + x + ", 0, 255)";
+                if (mode == 2) x = "clamp(" + x + ", -128, 127)";
+                parts += std::string(k ? ", " : "") + "uchar(" + x + ")";
+            }
+            body += "    int " + v + " = as_type<int>(uchar4(" + parts + "));\n";
+            return;
+        }
+        case 139: case 140: { // RawBufferLoad(srv, index, elementOffset, mask, alignment)、RawBufferStore(uav, index, elementOffset, v0..3, mask, alignment)
+            const Resource *r = handle(inst.args[1]);
+            if (!r) return;
+            if (!r->buffer || r->cls == CLASS_CBV) {
+                missing("RawBuffer 读写的不是缓冲");
+                return;
+            }
+            if (fn.find(".f16") != std::string::npos || fn.find(".i16") != std::string::npos || fn.find(".i64") != std::string::npos || fn.find(".f64") != std::string::npos) {
+                missing(fn);
+                return;
+            }
+            std::string offset = is_undef(inst.args[3]) ? std::string("0u") : "as_type<uint>(" + name(inst.args[3]) + ")";
+            std::string base = r->shape == 12 ? "((as_type<uint>(" + name(inst.args[2]) + ") * " + std::to_string(r->stride) + "u + " + offset + ") >> 2)"
+                                              : "(as_type<uint>(" + name(inst.args[2]) + ") >> 2)";
+            if (op == 139) {
+                body += "    uint " + v + " = " + base + ";\n";
+                aggregates[inst.value] = { v, "uint", resource_name(*r), v };
+                return;
+            }
+            uint64_t mask = arg_int(8);
+            if (mask == NONE) {
+                missing("RawBufferStore 的写哪几个不是常量");
+                return;
+            }
+            std::string at = "a" + std::to_string(inst.args[1]) + "_" + std::to_string(body.size());
+            body += "    uint " + at + " = " + base + ";\n";
+            for (unsigned k = 0; k < 4; k++)
+                if (mask & (1u << k))
+                    body += "    " + resource_name(*r) + "[" + at + " + " + std::to_string(k) + "] = as_type<uint>(" + name(inst.args[4 + k]) + ");\n";
+            return;
+        }
+        case 67: { // TextureStore(uav, c0, c1, c2, v0..3, mask)
+            const Resource *r = handle(inst.args[1]);
+            if (!r) return;
+            if (r->buffer) {
+                missing("类型缓冲（RWBuffer<T>）的写");
+                return;
+            }
+            std::string coord, layer;
+            if (!coordinates(*r, inst, 2, true, coord, layer)) return;
+            std::string elem = component(r->element), value_type = type_name(m.type_of(inst.args[5])), parts;
+            for (unsigned k = 0; k < 4; k++) {
+                std::string x = name(inst.args[5 + k]);
+                if (is_undef(inst.args[5 + k])) x = elem + "(0)";
+                else if (value_type != elem) x = "as_type<" + elem + ">(" + x + ")";
+                parts += std::string(k ? ", " : "") + x;
+            }
+            body += "    " + resource_name(*r) + ".write(" + elem + "4(" + parts + "), " + coord + (layer.empty() ? "" : ", " + layer) + ");\n";
+            return;
+        }
         default: missing("dx.op 第 " + std::to_string(op) + " 号"); return;
         }
     }
@@ -1047,6 +1402,12 @@ struct Writer {
     void cast(const Inst &inst)
     {
         // 子号：0 trunc 1 zext 2 sext 3 fptoui 4 fptosi 5 uitofp 6 sitofp 7 fptrunc 8 fpext 9 ptrtoint 10 inttoptr 11 bitcast
+        const Type *target = m.type(inst.type);
+        if (target && target->kind == TypeKind::Pointer) { // 指针换类型（多半是给 llvm.lifetime 的 i8*）：不出代码，读写它时才算缺
+            if (inst.opcode == 11) recast.insert(inst.value);
+            else missing("整数转指针");
+            return;
+        }
         std::string to = type_name(inst.type), from = name(inst.args[0]);
         std::string expr;
         switch (inst.opcode) {
@@ -1066,27 +1427,452 @@ struct Writer {
         body += "    " + to + " " + name(inst.value) + " = " + expr + ";\n";
     }
 
-    void instructions()
+    // 一条指令写成 Metal（PHI 和跳转在 flow 里写）
+    // ---- 内存：全局变量、局部数组、GEP、读写 ----
+    // 声明：标量、向量直接写；数组在名字后面加 [N]，套着的一层层加
+    std::string declarator(unsigned type, const std::string &var)
     {
-        if (m.blocks > 1) missing("不止一个基本块（分支、循环）");
-        for (const Inst &inst : m.body) {
+        const Type *t = m.type(type);
+        std::string dims;
+        while (t && t->kind == TypeKind::Array) {
+            dims += "[" + std::to_string(t->count) + "]";
+            type = t->elems[0];
+            t = m.type(type);
+        }
+        if (t && t->kind == TypeKind::Struct) missing("结构类型的内存");
+        return type_name(type) + " " + var + dims;
+    }
+    std::string constant_text(unsigned value, unsigned type)
+    {
+        const Constant *c = m.constant(value);
+        const Type *t = m.type(type);
+        if (!c || !t) {
+            missing("初值不是常量");
+            return "{}";
+        }
+        if (t->kind != TypeKind::Array && t->kind != TypeKind::Vector) return name(value);
+        if (c->kind == Constant::Null || c->kind == Constant::Undef) return "{}";
+        std::string list;
+        const Type *e = m.type(t->elems[0]);
+        for (size_t i = 0; i < c->elems.size(); i++) {
+            std::string item;
+            if (c->kind == Constant::Aggregate) item = constant_text((unsigned)c->elems[i], t->elems[0]);
+            else if (c->kind == Constant::Data && e && e->kind == TypeKind::Float) {
+                char text[48];
+                snprintf(text, sizeof text, "as_type<float>(0x%08xu)", (unsigned)c->elems[i]);
+                item = text;
+            } else if (c->kind == Constant::Data && e && e->kind == TypeKind::Int) item = std::to_string((int64_t)(int32_t)c->elems[i]);
+            else {
+                missing("这种常量表");
+                return "{}";
+            }
+            list += (i ? ", " : "") + item;
+        }
+        return "{" + list + "}";
+    }
+    std::string pointer(unsigned value)
+    {
+        auto at = pointers.find(value);
+        if (at != pointers.end()) return at->second;
+        if (value < m.values.size() && m.values[value].kind == Value::Global) {
+            const Global &g = m.globals[m.values[value].index];
+            std::string var = "g" + std::to_string(value);
+            if (globals_done.insert(value).second) {
+                if (g.space == 3) {
+                    if (s.stage != STAGE_COMPUTE) missing("计算着色器以外的组内共享内存");
+                    prologue += "    threadgroup " + declarator(g.type, var) + ";\n";
+                } else if (g.space == 0 && g.constant && g.init != NONE) {
+                    program_scope += "constant " + declarator(g.type, var) + " = " + constant_text(g.init, g.type) + ";\n";
+                } else if (g.space == 0) {
+                    prologue += "    " + declarator(g.type, var) + (g.init != NONE ? " = " + constant_text(g.init, g.type) : std::string(" = {}")) + ";\n";
+                } else missing("地址空间 " + std::to_string(g.space) + " 的全局变量");
+            }
+            return pointers[value] = var;
+        }
+        if (const Constant *c = m.constant(value)) {
+            if (c->kind == Constant::Gep && !c->elems.empty()) {
+                std::vector<unsigned> args(c->elems.begin(), c->elems.end());
+                std::string expr;
+                if (gep(args, value, expr)) return pointers[value] = expr;
+                return "g_bad";
+            }
+        }
+        std::string from = "?";
+        for (const Inst &i : m.body)
+            if (i.value == value) from = "位码指令 " + std::to_string(i.code) + (i.code == 3 ? " 子号 " + std::to_string(i.opcode) : std::string());
+        missing("指针不是全局变量、局部数组或 GEP 来的（" + from + "）");
+        return "g_bad";
+    }
+    // GEP [指针, 下标…]：第一个下标跨过指针本身（只认 0），后面的是数组下标
+    bool gep(const std::vector<unsigned> &args, unsigned value, std::string &base)
+    {
+        base = pointer(args[0]);
+        if (args.size() < 2 || int_constant(args[1]) != 0) {
+            missing("GEP 带指针运算（第一个下标不是 0）");
+            return false;
+        }
+        const Type *source = m.type(m.type_of(args[0]));
+        unsigned cur = source && !source->elems.empty() ? source->elems[0] : NONE;
+        for (size_t k = 2; k < args.size(); k++) {
+            const Type *ct = m.type(cur);
+            if (!ct || ct->kind != TypeKind::Array) {
+                missing(ct && ct->kind == TypeKind::Struct ? "GEP 取结构成员" : ct && ct->kind == TypeKind::Vector ? "GEP 取向量分量" : "GEP 这种类型");
+                return false;
+            }
+            uint64_t c = int_constant(args[k]);
+            if (c != NONE) base += "[" + std::to_string(c) + "]";
+            else { // 下标先放进变量：指针在这里算好，后面 PHI 改了下标的变量也不影响
+                std::string index = "i" + std::to_string(value) + "_" + std::to_string(k);
+                body += "    uint " + index + " = as_type<uint>(" + name(args[k]) + ");\n";
+                base += "[" + index + "]";
+            }
+            cur = ct->elems[0];
+        }
+        return true;
+    }
+    void memory(const Inst &inst)
+    {
+        switch (inst.code) {
+        case 19: { // ALLOCA：每个线程自己的数组
+            const Type *pt = m.type(inst.type);
+            uint64_t count = int_constant(inst.args[0]);
+            if (!pt || pt->kind != TypeKind::Pointer || count != 1) {
+                missing("ALLOCA 个数不是 1");
+                return;
+            }
+            std::string var = "a" + std::to_string(inst.value);
+            prologue += "    " + declarator(pt->elems[0], var) + " = {};\n";
+            pointers[inst.value] = var;
+            return;
+        }
+        case 43: { // GEP
+            std::string expr;
+            if (gep(inst.args, inst.value, expr)) pointers[inst.value] = expr;
+            return;
+        }
+        case 20: // LOAD
+            if (recast.count(inst.args[0])) missing("通过换了类型的指针读写");
+            body += "    " + type_name(inst.type) + " " + name(inst.value) + " = " + pointer(inst.args[0]) + ";\n";
+            return;
+        case 44: // STORE
+            if (recast.count(inst.args[0])) missing("通过换了类型的指针读写");
+            body += "    " + pointer(inst.args[0]) + " = " + name(inst.args[1]) + ";\n";
+            return;
+        }
+    }
+
+    void statement(const Inst &inst)
+    {
+        {
             switch (inst.code) {
             case 34: {
                 const Value *callee = inst.callee < m.values.size() ? &m.values[inst.callee] : nullptr;
                 std::string fn = callee && callee->kind == Value::Function ? m.functions[callee->index].name : std::string();
                 if (fn.rfind("dx.op.", 0) == 0) dx_op(inst, fn);
+                else if (fn.rfind("llvm.lifetime.", 0) == 0) {} // 只告诉优化器数组什么时候用，不用做
                 else missing("调用 " + fn);
                 break;
             }
             case 2: binop(inst); break;
             case 3: cast(inst); break;
             case 26: extract(inst); break;
+            case 19: case 20: case 43: case 44: memory(inst); break;
             case 28: compare(inst); break;
             case 29: choose(inst); break;
-            case 10: break; // 返回在外面统一写
+            case 10: case 11: case 12: case 15: case 16: break; // 返回、跳转、PHI 在外面写
             default: missing("位码指令 " + std::to_string(inst.code)); break;
             }
         }
+    }
+
+    void instructions()
+    {
+        if (m.blocks > 1) {
+            flow();
+            return;
+        }
+        for (const Inst &inst : m.body) statement(inst);
+    }
+
+    // ---- 流程控制（不止一个基本块）----
+    // DXIL 的控制流是结构化的（dxc 出的都可归约）：回边找循环，写成 while (true)，跳回循环头是 continue、跳到出口是 break；
+    // 条件跳转和 switch 在直接后支配点汇合。PHI：边上先把来的值放进影子变量 pN，进块时 vN = pN（几个 PHI 互相换也对）。
+    // 值的声明都提到函数开头：循环里定义、循环外用的值也看得见（Metal 的编译器自己再收拾成 SSA）
+    struct Block {
+        std::vector<size_t> insts; // m.body 里的下标
+        std::vector<unsigned> succ, pred;
+        std::string code;          // 这一块的语句（不含 PHI、跳转）
+    };
+    std::vector<Block> blocks;
+    std::vector<std::vector<bool>> dom, pdom; // dom[b][a]：a 支配 b
+    std::vector<unsigned> loop_of_header;     // 循环头 → 循环出口（不是循环头是 NONE - 1）
+    std::vector<std::set<unsigned>> loop_body;
+    std::string declarations;
+    std::set<std::string> declared;
+    struct Loop {
+        unsigned header, exit;
+    };
+    std::vector<Loop> loops; // 写到哪一层循环里了
+    int switches = 0;        // 嵌在几层 switch 里（switch 里的 break 跳不出循环）
+
+    void declare(const std::string &type, const std::string &var)
+    {
+        if (declared.insert(var).second) declarations += "    " + type + " " + var + " = " + type + "(0);\n";
+    }
+    // 一块的语句里「类型 名字 = …;」的声明提到开头，这里只留赋值
+    std::string hoist(const std::string &code)
+    {
+        static const std::regex def(R"(^    ([a-z][a-z0-9_]*) ([a-z][a-z0-9_]*) = )");
+        std::string out, line;
+        size_t at = 0;
+        while (at < code.size()) {
+            size_t end = code.find('\n', at);
+            if (end == std::string::npos) end = code.size();
+            line = code.substr(at, end - at);
+            at = end + 1;
+            std::smatch hit;
+            if (std::regex_search(line, hit, def)) {
+                declare(hit[1], hit[2]);
+                line = "    " + std::string(hit[2]) + " = " + line.substr((size_t)hit.length(0));
+            }
+            out += line + "\n";
+        }
+        return out;
+    }
+    static std::string indent(const std::string &code, int depth)
+    {
+        std::string pad((size_t)depth * 4, ' '), out;
+        size_t at = 0;
+        while (at < code.size()) {
+            size_t end = code.find('\n', at);
+            if (end == std::string::npos) end = code.size();
+            out += pad + code.substr(at, end - at) + "\n";
+            at = end + 1;
+        }
+        return out;
+    }
+    const Inst &terminator(unsigned b) { return m.body[blocks[b].insts.back()]; }
+    bool in_loop(unsigned b) { return loops.empty() || loop_body[loops.back().header].count(b); }
+
+    // 支配：迭代到不变（块不多）。后支配加一个虚拟出口（返回、不可达的块都连到它）
+    void dominators()
+    {
+        size_t n = blocks.size();
+        dom.assign(n, std::vector<bool>(n, true));
+        dom[0].assign(n, false);
+        dom[0][0] = true;
+        for (bool changed = true; changed;) {
+            changed = false;
+            for (size_t b = 1; b < n; b++) {
+                std::vector<bool> next(n, blocks[b].pred.empty() ? false : true);
+                for (unsigned p : blocks[b].pred)
+                    for (size_t i = 0; i < n; i++) next[i] = next[i] && dom[p][i];
+                next[b] = true;
+                if (next != dom[b]) dom[b] = next, changed = true;
+            }
+        }
+        pdom.assign(n + 1, std::vector<bool>(n + 1, true));
+        pdom[n].assign(n + 1, false);
+        pdom[n][n] = true;
+        for (bool changed = true; changed;) {
+            changed = false;
+            for (size_t b = 0; b < n; b++) {
+                std::vector<unsigned> after = blocks[b].succ;
+                if (after.empty()) after.push_back((unsigned)n);
+                std::vector<bool> next(n + 1, true);
+                for (unsigned q : after)
+                    for (size_t i = 0; i <= n; i++) next[i] = next[i] && pdom[q][i];
+                next[b] = true;
+                if (next != pdom[b]) pdom[b] = next, changed = true;
+            }
+        }
+    }
+    // 直接后支配：后支配 b 的（除 b 自己）里离 b 最近的那个，也就是被其余的都后支配的那个；虚拟出口答 NONE
+    unsigned merge_of(unsigned b)
+    {
+        size_t n = blocks.size();
+        for (size_t c = 0; c <= n; c++) {
+            if (c == b || !pdom[b][c]) continue;
+            bool nearest = true;
+            for (size_t d = 0; d <= n && nearest; d++)
+                if (d != b && d != c && pdom[b][d] && !pdom[c][d]) nearest = false;
+            if (nearest) return c == n ? NONE : (unsigned)c;
+        }
+        return NONE;
+    }
+
+    // 边 from → to 上 PHI 的赋值
+    std::string edge(unsigned from, unsigned to)
+    {
+        std::string code;
+        for (size_t i : blocks[to].insts) {
+            const Inst &phi = m.body[i];
+            if (phi.code != 16) continue;
+            for (size_t k = 0; k < phi.extra.size(); k++)
+                if (phi.extra[k] == from) code += "    p" + std::to_string(phi.value) + " = " + name(phi.args[k]) + ";\n";
+        }
+        return code;
+    }
+    // 从 from 跳到 to：循环头是 continue，循环出口是 break，汇合点什么都不写，别的接着写那一块
+    std::string jump(unsigned from, unsigned to, unsigned merge)
+    {
+        std::string code = edge(from, to);
+        if (!loops.empty() && to == loops.back().header) return code + "    continue;\n";
+        if (!loops.empty() && to == loops.back().exit) {
+            if (switches) missing("switch 里跳出循环");
+            return code + "    break;\n";
+        }
+        for (const Loop &outer : loops)
+            if (to == outer.header || to == outer.exit) missing("跳出不止一层循环");
+        if (to == merge) return code;
+        return code + region(to, merge);
+    }
+    // 从 b 写到 stop 为止（不含 stop）
+    std::string region(unsigned b, unsigned stop, bool loop_entered = false)
+    {
+        std::string code;
+        while (b != NONE && b != stop) {
+            if (b >= blocks.size()) {
+                missing("跳到坏的块");
+                return code;
+            }
+            if (loop_of_header[b] != NONE - 1 && !loop_entered) {
+                Loop loop = { b, loop_of_header[b] };
+                loops.push_back(loop);
+                int saved = switches;
+                switches = 0;
+                code += "    while (true) {\n" + indent(region(b, NONE, true), 1) + "    }\n";
+                switches = saved;
+                loops.pop_back();
+                b = loop.exit;
+                continue;
+            }
+            loop_entered = false;
+            if (!in_loop(b)) {
+                missing("循环里走到了循环外面");
+                return code;
+            }
+            for (size_t i : blocks[b].insts) {
+                const Inst &phi = m.body[i];
+                if (phi.code == 16) code += "    v" + std::to_string(phi.value) + " = p" + std::to_string(phi.value) + ";\n";
+            }
+            code += blocks[b].code;
+            const Inst &t = terminator(b);
+            if (t.code == 10) { // RET
+                code += s.stage == STAGE_COMPUTE ? "    return;\n" : "    return out;\n";
+                return code;
+            }
+            if (t.code == 15) return code; // UNREACHABLE
+            if (t.code == 11 && t.extra.size() == 1) { // 无条件跳
+                unsigned to = (unsigned)t.extra[0];
+                bool back = !loops.empty() && (to == loops.back().header || to == loops.back().exit);
+                bool other = false;
+                for (const Loop &outer : loops) other = other || to == outer.header || to == outer.exit;
+                if (back || other || to == stop) return code + jump(b, to, stop);
+                code += edge(b, to);
+                b = to;
+                continue;
+            }
+            unsigned merge = merge_of(b);
+            if (merge != NONE && !in_loop(merge)) merge = NONE; // 汇合点在循环外：各支都以 break、continue、return 结束
+            if (t.code == 11) { // 条件跳 [真, 假]
+                unsigned yes = (unsigned)t.extra[0], no = (unsigned)t.extra[1];
+                std::string a = jump(b, yes, merge), c = jump(b, no, merge);
+                code += "    if (" + name(t.args[0]) + ") {\n" + indent(a, 1) + "    }";
+                code += c.empty() ? std::string("\n") : " else {\n" + indent(c, 1) + "    }\n";
+            } else if (t.code == 12) { // SWITCH [默认, (值, 块)…]
+                switches++;
+                std::string cases;
+                for (size_t k = 1; k + 1 < t.extra.size(); k += 2) {
+                    uint64_t value = int_constant((unsigned)t.extra[k]);
+                    if (value == NONE) missing("switch 的情况不是常量");
+                    cases += "    case " + std::to_string((int64_t)(int32_t)value) + ": {\n" + indent(jump(b, (unsigned)t.extra[k + 1], merge), 1) + "    } break;\n";
+                }
+                cases += "    default: {\n" + indent(jump(b, (unsigned)t.extra[0], merge), 1) + "    } break;\n";
+                switches--;
+                code += "    switch (as_type<int>(" + name(t.args[0]) + ")) {\n" + cases + "    }\n";
+            } else {
+                missing("这种跳转（位码指令 " + std::to_string(t.code) + "）");
+                return code;
+            }
+            if (merge == NONE || merge == stop) return code;
+            if (!loops.empty() && merge == loops.back().header) return code; // 回到循环头：while 的末尾自己接着转
+            b = merge;
+        }
+        return code;
+    }
+
+    void flow()
+    {
+        // 切块：返回、跳转、switch、不可达结束一块
+        blocks.assign(1, Block());
+        for (size_t i = 0; i < m.body.size(); i++) {
+            blocks.back().insts.push_back(i);
+            unsigned c = m.body[i].code;
+            if ((c == 10 || c == 11 || c == 12 || c == 15) && i + 1 < m.body.size()) blocks.push_back(Block());
+        }
+        size_t n = blocks.size();
+        if (n != m.blocks) missing("基本块数对不上");
+        for (unsigned b = 0; b < n; b++) {
+            const Inst &t = terminator(b);
+            if (t.code == 11) blocks[b].succ.assign(t.extra.begin(), t.extra.end());
+            if (t.code == 12) {
+                blocks[b].succ.push_back((unsigned)t.extra[0]);
+                for (size_t k = 2; k < t.extra.size(); k += 2) blocks[b].succ.push_back((unsigned)t.extra[k]);
+            }
+            for (unsigned q : blocks[b].succ) {
+                if (q >= n) {
+                    missing("跳到坏的块");
+                    return;
+                }
+                if (std::find(blocks[q].pred.begin(), blocks[q].pred.end(), b) == blocks[q].pred.end()) blocks[q].pred.push_back(b);
+            }
+        }
+        dominators();
+        // 循环：回边 u → h（h 支配 u）；循环体是 h 加上不经过 h 能走到 u 的块；出口是循环体外的后继，只认一个
+        loop_of_header.assign(n, NONE - 1);
+        loop_body.assign(n, std::set<unsigned>());
+        for (unsigned u = 0; u < n; u++)
+            for (unsigned h : blocks[u].succ) {
+                if (!dom[u][h]) continue;
+                std::set<unsigned> &body_set = loop_body[h];
+                body_set.insert(h);
+                std::vector<unsigned> work = { u };
+                while (!work.empty()) {
+                    unsigned x = work.back();
+                    work.pop_back();
+                    if (!body_set.insert(x).second) continue;
+                    for (unsigned p : blocks[x].pred) work.push_back(p);
+                }
+                loop_of_header[h] = NONE;
+            }
+        for (unsigned h = 0; h < n; h++) {
+            if (loop_of_header[h] == NONE - 1) continue;
+            std::set<unsigned> exits;
+            for (unsigned x : loop_body[h])
+                for (unsigned q : blocks[x].succ)
+                    if (!loop_body[h].count(q)) exits.insert(q);
+            if (exits.size() > 1) missing("循环有好几个出口");
+            loop_of_header[h] = exits.empty() ? NONE : *exits.begin();
+        }
+        // 每块的语句
+        for (unsigned b = 0; b < n; b++) {
+            std::string saved;
+            saved.swap(body);
+            for (size_t i : blocks[b].insts) {
+                const Inst &inst = m.body[i];
+                if (inst.code == 16) {
+                    declare(type_name(inst.type), "v" + std::to_string(inst.value));
+                    declare(type_name(inst.type), "p" + std::to_string(inst.value));
+                    continue;
+                }
+                statement(inst);
+            }
+            body.swap(saved);
+            blocks[b].code = hoist(saved);
+        }
+        std::string code = region(0, NONE);
+        body += declarations + code;
     }
 
     // 输入输出结构
@@ -1126,8 +1912,9 @@ struct Writer {
     void write()
     {
         instructions();
+        body = prologue + body;
         std::string &o = s.msl;
-        o = "#include <metal_stdlib>\nusing namespace metal;\n\n";
+        o = "#include <metal_stdlib>\nusing namespace metal;\n\n" + program_scope + (program_scope.empty() ? "" : "\n");
         std::vector<std::string> parameters;
         if (s.stage == STAGE_VERTEX || s.stage == STAGE_PIXEL) {
             std::string fields;
@@ -1250,7 +2037,7 @@ bool translate(const void *bytes, size_t size, Shader &shader, std::string &erro
                 if (md_int(module, (*properties)[k]) == 4)
                     if (const std::vector<unsigned> *threads = md_node(module, (*properties)[k + 1]))
                         for (size_t d = 0; d < 3 && d < threads->size(); d++) shader.threads[d] = (unsigned)md_int(module, (*threads)[d]);
-        Writer writer{ module, shader, {}, {}, {} };
+        Writer writer(module, shader);
         writer.write();
         return true;
     }

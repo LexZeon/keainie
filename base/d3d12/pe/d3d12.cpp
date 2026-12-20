@@ -87,6 +87,23 @@ static const GUID kgpu_debug_name = { 0x4cca5fd8, 0x921f, 0x42c8, { 0x85, 0x66, 
     { \
         return private_data.put(kgpu_debug_name, name ? (UINT)(lstrlenW(name) + 1) * sizeof(WCHAR) : 0, name, NULL); \
     }
+// 设备的子对象：GetDevice 给回建它的设备（一块显卡只有一个设备，见 create_device）；
+// 子对象活着就拿着设备的一个引用（真 Windows 实测：探针 device_identity 建一个围栏，设备的引用数多 1）
+static HRESULT kgpu_get_device(REFIID iid, void **out);
+static IUnknown *kgpu_hold_device();
+struct DeviceRef {
+    IUnknown *device = kgpu_hold_device();
+    DeviceRef() = default;
+    DeviceRef(const DeviceRef &) = delete;
+    ~DeviceRef()
+    {
+        if (device) device->Release();
+    }
+};
+#define KGPU_CHILD \
+    KGPU_OBJECT \
+    DeviceRef device_ref; \
+    HRESULT __stdcall GetDevice(REFIID iid, void **out) override { return kgpu_get_device(iid, out); }
 
 struct Heap;
 struct Resource final : Com<Stub_ID3D12Resource2> {
@@ -109,7 +126,7 @@ struct Resource final : Com<Stub_ID3D12Resource2> {
         if (flags) *flags = heap_flags;
         return S_OK;
     }
-    KGPU_OBJECT
+    KGPU_CHILD
     bool buffer() const { return desc.Dimension == D3D12_RESOURCE_DIMENSION_BUFFER; }
     D3D12_RESOURCE_DESC *__stdcall GetDesc(D3D12_RESOURCE_DESC *__ret) override
     {
@@ -133,7 +150,7 @@ struct Heap final : Com<Stub_ID3D12Heap1> {
     uint64_t object = 0;
     ~Heap() { kgpu_drop(object); }
     bool is(REFIID iid) override { return one_of<ID3D12Object, ID3D12DeviceChild, ID3D12Pageable, ID3D12Heap, ID3D12Heap1>(iid); }
-    KGPU_OBJECT
+    KGPU_CHILD
     D3D12_HEAP_DESC *__stdcall GetDesc(D3D12_HEAP_DESC *__ret) override
     {
         *__ret = desc;
@@ -147,14 +164,14 @@ struct QueryHeap final : Com<Stub_ID3D12QueryHeap> {
     uint64_t object = 0;
     ~QueryHeap() { kgpu_drop(object); }
     bool is(REFIID iid) override { return one_of<ID3D12Object, ID3D12DeviceChild, ID3D12Pageable, ID3D12QueryHeap>(iid); }
-    KGPU_OBJECT
+    KGPU_CHILD
 };
 
 // 命令签名（ExecuteIndirect 用）：现在做一条参数只有一个画、带索引画或算的（参数摆法 D3D12 和 Metal 一样）
 struct CommandSignature final : Com<Stub_ID3D12CommandSignature> {
     uint32_t kind = 0, stride = 0;
     bool is(REFIID iid) override { return one_of<ID3D12Object, ID3D12DeviceChild, ID3D12Pageable, ID3D12CommandSignature>(iid); }
-    KGPU_OBJECT
+    KGPU_CHILD
 };
 
 // 一块字节：序列化的根签名、出错的说明
@@ -185,14 +202,14 @@ struct RootSignature final : Com<Stub_ID3D12RootSignature> {
     uint64_t object = 0; // Mac 那一半读好的根签名（带静态采样器）
     ~RootSignature() { kgpu_drop(object); }
     bool is(REFIID iid) override { return one_of<ID3D12Object, ID3D12DeviceChild, ID3D12RootSignature>(iid); }
-    KGPU_OBJECT
+    KGPU_CHILD
 };
 
 struct PipelineState final : Com<Stub_ID3D12PipelineState> {
     uint64_t object = 0;
     ~PipelineState() { kgpu_drop(object); }
     bool is(REFIID iid) override { return one_of<ID3D12Object, ID3D12DeviceChild, ID3D12Pageable, ID3D12PipelineState>(iid); }
-    KGPU_OBJECT
+    KGPU_CHILD
 };
 
 // 描述符堆里的一格就是 ../kgpu.h 的 kgpu_descriptor（32 字节）：Mac 那一半交命令时照地址直接读
@@ -204,7 +221,7 @@ struct DescriptorHeap final : Com<Stub_ID3D12DescriptorHeap> {
     Slot *slots = NULL;
     ~DescriptorHeap() { HeapFree(GetProcessHeap(), 0, slots); }
     bool is(REFIID iid) override { return one_of<ID3D12Object, ID3D12DeviceChild, ID3D12Pageable, ID3D12DescriptorHeap>(iid); }
-    KGPU_OBJECT
+    KGPU_CHILD
     D3D12_DESCRIPTOR_HEAP_DESC *__stdcall GetDesc(D3D12_DESCRIPTOR_HEAP_DESC *__ret) override
     {
         *__ret = desc;
@@ -239,7 +256,7 @@ struct Fence final : Com<Stub_ID3D12Fence1> {
         DeleteCriticalSection(&lock);
     }
     bool is(REFIID iid) override { return one_of<ID3D12Object, ID3D12DeviceChild, ID3D12Pageable, ID3D12Fence, ID3D12Fence1>(iid); }
-    KGPU_OBJECT
+    KGPU_CHILD
     UINT64 __stdcall GetCompletedValue() override
     {
         EnterCriticalSection(&lock);
@@ -298,7 +315,7 @@ struct Fence final : Com<Stub_ID3D12Fence1> {
 
 struct CommandAllocator final : Com<Stub_ID3D12CommandAllocator> {
     bool is(REFIID iid) override { return one_of<ID3D12Object, ID3D12DeviceChild, ID3D12Pageable, ID3D12CommandAllocator>(iid); }
-    KGPU_OBJECT
+    KGPU_CHILD
     HRESULT __stdcall Reset() override { return S_OK; }
 };
 
@@ -312,7 +329,7 @@ struct CommandList final : Com<Stub_ID3D12GraphicsCommandList7> {
     ~CommandList() { HeapFree(GetProcessHeap(), 0, stream); }
     bool is(REFIID iid) override { return one_of<ID3D12Object, ID3D12DeviceChild, ID3D12CommandList, ID3D12GraphicsCommandList, ID3D12GraphicsCommandList1, ID3D12GraphicsCommandList2,
                       ID3D12GraphicsCommandList3, ID3D12GraphicsCommandList4, ID3D12GraphicsCommandList5, ID3D12GraphicsCommandList6, ID3D12GraphicsCommandList7>(iid); }
-    KGPU_OBJECT
+    KGPU_CHILD
     D3D12_COMMAND_LIST_TYPE __stdcall GetType() override { return type; }
 
     // 往命令串后面接一条；内存不够就把这张列表记成坏的，Close 时答出来
@@ -704,7 +721,7 @@ struct CommandList final : Com<Stub_ID3D12GraphicsCommandList7> {
 struct CommandQueue final : Com<Stub_ID3D12CommandQueue> {
     D3D12_COMMAND_QUEUE_DESC desc;
     bool is(REFIID iid) override { return one_of<ID3D12Object, ID3D12DeviceChild, ID3D12Pageable, ID3D12CommandQueue>(iid); }
-    KGPU_OBJECT
+    KGPU_CHILD
     D3D12_COMMAND_QUEUE_DESC *__stdcall GetDesc(D3D12_COMMAND_QUEUE_DESC *__ret) override
     {
         *__ret = desc;
@@ -935,6 +952,14 @@ struct CommandQueue final : Com<Stub_ID3D12CommandQueue> {
 // 公开头文件里有的版本都认，新版本里没做的方法照旧是桩（答 E_NOTIMPL、头一次被调到说一行）
 struct Device final : Com<Stub_ID3D12Device10> {
     kgpu_device_info info;
+    ~Device();
+    // 引用还没掉到 0 才加一个（掉到 0 的正在析构，不能再给出去）
+    bool add_ref_if_alive()
+    {
+        for (LONG now = refs; now > 0; now = refs)
+            if (InterlockedCompareExchange(&refs, now + 1, now) == now) return true;
+        return false;
+    }
     bool is(REFIID iid) override { return one_of<ID3D12Object, ID3D12Device, ID3D12Device1, ID3D12Device2, ID3D12Device3, ID3D12Device4, ID3D12Device5, ID3D12Device6, ID3D12Device7,
                       ID3D12Device8, ID3D12Device9, ID3D12Device10>(iid); }
     KGPU_OBJECT
@@ -1067,6 +1092,8 @@ struct Device final : Com<Stub_ID3D12Device10> {
         NTSTATUS status = kgpu_call(KGPU_PIPELINE_CREATE, &args);
         if (status < 0 || !args.pipeline) {
             kgpu_say("管线没建成：%s", args.error);
+            kgpu_dump_shader(desc->VS.pShaderBytecode, desc->VS.BytecodeLength);
+            kgpu_dump_shader(desc->PS.pShaderBytecode, desc->PS.BytecodeLength);
             return status == (NTSTATUS)0xC00000BB ? E_NOTIMPL : E_INVALIDARG;
         }
         PipelineState *state = new (std::nothrow) PipelineState;
@@ -1276,6 +1303,7 @@ struct Device final : Com<Stub_ID3D12Device10> {
         NTSTATUS status = kgpu_call(KGPU_PIPELINE_CREATE, &args);
         if (status < 0 || !args.pipeline) {
             kgpu_say("计算管线没建成：%s", args.error);
+            kgpu_dump_shader(desc->CS.pShaderBytecode, desc->CS.BytecodeLength);
             return status == (NTSTATUS)0xC00000BB ? E_NOTIMPL : E_INVALIDARG;
         }
         PipelineState *state = new (std::nothrow) PipelineState;
@@ -1763,6 +1791,38 @@ struct Device final : Com<Stub_ID3D12Device10> {
 
 static HRESULT create_device(D3D_FEATURE_LEVEL minimum, REFIID iid, void **out);
 
+// 文档（D3D12CreateDevice）：同一块显卡上已经有设备了，再建答的是同一个。这里记着它（不占引用），设备没了清掉
+static Device *the_device;
+static CRITICAL_SECTION device_lock = { (PRTL_CRITICAL_SECTION_DEBUG)-1, -1, 0, 0, 0, 0 };
+
+static HRESULT kgpu_get_device(REFIID iid, void **out)
+{
+    if (!out) return E_INVALIDARG;
+    *out = NULL;
+    EnterCriticalSection(&device_lock);
+    Device *device = the_device && the_device->add_ref_if_alive() ? the_device : NULL;
+    LeaveCriticalSection(&device_lock);
+    if (!device) return E_FAIL;
+    HRESULT hr = device->QueryInterface(iid, out);
+    device->Release();
+    return hr;
+}
+
+static IUnknown *kgpu_hold_device()
+{
+    EnterCriticalSection(&device_lock);
+    Device *device = the_device && the_device->add_ref_if_alive() ? the_device : NULL;
+    LeaveCriticalSection(&device_lock);
+    return device;
+}
+
+Device::~Device()
+{
+    EnterCriticalSection(&device_lock);
+    if (the_device == this) the_device = NULL;
+    LeaveCriticalSection(&device_lock);
+}
+
 extern "C" HRESULT WINAPI D3D12CreateDevice(IUnknown *, D3D_FEATURE_LEVEL minimum, REFIID iid, void **out)
 {
     HRESULT hr = create_device(minimum, iid, out);
@@ -1779,7 +1839,17 @@ static HRESULT create_device(D3D_FEATURE_LEVEL minimum, REFIID iid, void **out)
     if (kgpu_call(KGPU_DEVICE_INFO, &info) < 0 || !info.found) return DXGI_ERROR_UNSUPPORTED;
     if (minimum > HIGHEST_LEVEL) return DXGI_ERROR_UNSUPPORTED;
     if (!out) return S_FALSE; // 文档：ppDevice 给 NULL 只问建不建得成
+    EnterCriticalSection(&device_lock);
+    if (the_device && the_device->add_ref_if_alive()) {
+        Device *device = the_device;
+        LeaveCriticalSection(&device_lock);
+        HRESULT hr = device->QueryInterface(iid, out);
+        device->Release();
+        return hr;
+    }
     Device *device = new (std::nothrow) Device;
+    if (device) the_device = device;
+    LeaveCriticalSection(&device_lock);
     if (!device) return E_OUTOFMEMORY;
     device->info = info;
     static HANDLE created; // 一直开着，进程退出才关

@@ -717,12 +717,28 @@
       窗口开出来，每一处都按一类做、先问真 Windows，`ours.sh` 33 → 85；这一轮还拿到第一个性能数（交加推 53 → 9 毫秒）。② 慢在 GPU 上的时序毛病跑一遍看不见
       （所以加了连跑 8 遍那条），和 Steam 卡住白跑两次（`-applaunch` 没人接：用同样的变量重开 Steam）。③ 下一步：着色器翻译是现在最大的挡路的，
       按游戏的着色器一类类补（动态资源、流程控制、那一批 dx.op），然后看台阶 B 的下一处。
-  - **下一轮（v5-39，M7b 第十一轮）第一条命令**（跑过，答 0、打 `D3D12 85 / 85`）：
-    `tools/d3d12-probe/ours.sh /private/tmp/claude-501/s/818295191470/scratchpad/base-target/x86_64-apple-darwin/release/keainie-base /private/tmp/claude-501/s/818295191470/scratchpad/rt-m7/lib/wine/x86_64-windows/ntdll.dll /private/tmp/claude-501/s/818295191470/scratchpad/v38/ours-check`
-    下一件：着色器翻译补游戏要的。先从游戏的记录（这一轮存在 `/private/tmp/claude-501/s/818295191470/scratchpad/v38/trace-final.txt`）挑排最前的一类：着色器模型 6.6 的动态资源
-    （`CreateHandleFromBinding`、`AnnotateHandle`、`CreateHandleFromHeap`，按公开的 DXIL 文档）和「CALL 的参数不够」，再做流程控制（多个基本块），再补那批 dx.op。
-    探针或 `test_shaders` 先加用到这些的着色器，在真 Windows 上用 dxc 编、问答案。重跑游戏：`OURS=<新编的目录> /private/tmp/claude-501/s/818295191470/scratchpad/v35/pbz.sh 150 40`；
-    Steam 不接 `-applaunch` 时用同样的变量重开它（变量见 `ps eww` 读开着的那个）。
+  - **v5-39（M7b 第十一轮）：着色器翻译补齐影之刃零要的，它的 15 个计算着色器全部翻得出、Metal 编得过；游戏过了建管线，现在停在 `CreateSwapChainForHwnd`（交换链）；`ours.sh` 91 / 91**。
+    - **标准先有**：探针加三行问真 Windows。`flow`（着色器模型 6.6，`shaders/flow.hlsl`）：带 break 的循环、if/else、switch（会出 PHI），6.6 的句柄
+      （`CreateHandleFromBinding`、`AnnotateHandle`），最大最小、开方指数对数取整、`pack_u8`、`dot4add_i8packed`、`f16tof32`，原始缓冲读、结构缓冲写、可读写纹理写；
+      `shared`（`shaders/shared.hlsl`）：组内共享内存（一维、二维，常量和变量下标）、组内同步、每个线程自己的数组、常量表、无符号取大、三维点积、带小数的向下取整；
+      `device_identity`：再建一次设备答同一个、子对象 `GetDevice` 给回它、子对象拿着设备一个引用、要错接口答 E_NOINTERFACE 并写 NULL。
+    - **翻译（按公开的 `DXIL.rst`）**：模块记下全局变量（地址空间、初值）；PHI、ALLOCA、LOAD、STORE、GEP（指令和常量表达式）、原子、SWITCH、向量指令这些
+      产生值的指令都占编号了——以前没占，callee 的相对编号对不上，游戏 11 个着色器报「CALL 的参数不够」。多个基本块：切块、算支配和后支配，
+      回边找循环出 `while (true)`（跳回头 `continue`、去出口 `break`），条件跳转、switch 在直接后支配点汇合，PHI 在边上经影子变量赋值，值的声明提到函数开头。
+      指针当成能赋值的表达式（`g3[i]`），共享内存出 `threadgroup` 数组，ALLOCA 出局部数组，`llvm.lifetime` 和给它的指针换类型不出代码。补了二十几个 dx.op。
+      `f16tof32` 撞上一个：真 Windows 把发信号的 NaN 照位转，Metal 的硬件转换改成安静 NaN，无穷和 NaN 改成自己按位拼。
+    - **设备**：一块显卡只有一个设备（文档：已经有了再建答同一个），子对象有 `GetDevice`，活着就拿着设备一个引用（探针最后设备正好放到 0，没漏）。
+    - **故意弄坏十七处，抓到十五处**：PHI 总用第一个来处、回到循环头当 break、switch 情况值错、打包字节倒过来、点积按无符号、IMax 当 IMin、UMax 按有符号、
+      共享内存当成每线程的、按绑定找资源不看寄存器、结构缓冲不乘步长、纹理写坐标对调、半精度不按位、不认汇合点、向下取整当向上（第一版题里 floor 只碰整数，抓不到，
+      补了带小数的才抓到）、子对象不拿引用。没抓到：屏障不出（苹果 GPU 上两个 32 线程的组碰巧按顺序做完）、GEP 的变量下标不先存（HLSL 里造不出 PHI 在后面改下标的样子，留着防守）。
+    - **CI 修一处**：v5-38 用了 macOS 26 才有的 `visibilityResultType`，CI 的 Xcode 16.4 编不过（ci 红了一次）；老 SDK 编时，系统有这个公开属性就按选择子调。
+    - **游戏往下走**：过了建计算管线，接着崩在 `ID3D12DeviceChild::GetDevice` 的桩；做了以后停在 `IDXGIFactory2::CreateSwapChainForHwnd`。
+      之前还说了二维以外的着色器资源视图、`IDXGIFactory5::CheckFeatureSupport` 没做。草稿工具：`$S/v39/dxt`（翻、报缺）、`$S/v39/mslc`（拿 Metal 运行时编）。
+  - **下一轮（v5-40，M7b 第十二轮）第一条命令**（跑过，答 0、打 `D3D12 91 / 91`）：
+    `tools/d3d12-probe/ours.sh /private/tmp/claude-501/s/818295191470/scratchpad/base-target/x86_64-apple-darwin/release/keainie-base /private/tmp/claude-501/s/818295191470/scratchpad/rt-m7/lib/wine/x86_64-windows/ntdll.dll /private/tmp/claude-501/s/818295191470/scratchpad/v39/ours-check`
+    下一件：交换链（`CreateSwapChainForHwnd`、`GetBuffer`、`Present`、`ResizeBuffers`，DXGI 翻转模型），把画面交到 Wine 的窗口上（Metal 的 CAMetalLayer），
+    顺手做二维以外的着色器资源视图和 `IDXGIFactory5::CheckFeatureSupport`（问的是允许撕裂）。先在探针加交换链题问真 Windows（窗口、缓冲个数、`GetCurrentBackBufferIndex` 怎么轮、
+    `Present` 答什么），再实现；然后重跑游戏：`OURS=<新编的目录> /private/tmp/claude-501/s/818295191470/scratchpad/v35/pbz.sh 150 40`。这一步过了就是台阶 B 的画面。
   - **攻影之刃零的短期计划（2026-12-19 用户提的打法，v5-31 起用；上面六关的内容都还要做，先后改成听游戏的）**。
     打法一句话：**拿影之刃零当矛头，它卡在哪就先做哪；每一处都按一类修，修完就是全项目的**。这里只定方向和每级台阶怎么算过，
     怎么走、先做哪样、用什么结构，当轮的 agent 看当场的数据定，改了写一行为什么。用户许可：这款游戏随时随意用，装在本机的游戏文件也可以用
@@ -862,6 +878,7 @@ Codex 交过的成品在桌面的沟通桥里（不进仓库），只当线索�
 | v5-36 | 2026-12-19 | M7b | 定型 | 带索引的绘制、命令签名和 `ExecuteIndirect`（计数缓冲在 GPU 上处理）、显存预算、时钟校准 | `ours.sh` 60 / 60（索引、间接画、间接算、签名检查、显存、时钟和真 Windows 一样）；故意弄坏八处都抓到。影之刃零：过了命令签名、显存预算、时钟，停在建 `R8G8B8A8_TYPELESS` 的渲染目标。离台阶 B 差：格式和纹理维数整类、如实报 12_0 前还缺的功能 |
 | v5-37 | 2026-12-19 | M7b | 定型 | 两半共用的格式表（92 种）；拷贝摆法（块压缩、三维、数组）；一维、三维、数组纹理；无类型纹理和换格式的视图；三种方向的拷纹理和 `CopyResource`；探路开关不再多报「有就用」的功能 | `ours.sh` 75 / 75（摆法 12 行、无类型视图、来回拷都和真 Windows 一样）；故意弄坏九处抓到八处。影之刃零：建过了资源，停在 `CreateQueryHeap`。离台阶 B 差：查询堆、二维以外的着色器资源视图、如实报 12_0 前还缺的功能 |
 | v5-38 | 2026-12-19 | M7b | 定型 | 查询堆（遮挡、二值、时间戳分块、CPU 上解析）；围栏空事件真等、不设上限；私有数据、显卡 LUID；队列自己的线程和推围栏线程（Mac 那一半发号码） | `ours.sh` 85 / 85（查询五行、围栏、私有数据三行、队列等围栏都和真 Windows 一样）；程序线程上 200 次交加推 53 → 9 毫秒；故意弄坏十四处抓到十三处。影之刃零：过了查询堆和驻留管理器，窗口开出来，停在建计算管线（着色器翻译）。离台阶 B 差：动态资源、流程控制、一批 dx.op、二维以外的着色器资源视图 |
+| v5-39 | 2026-12-20 | M7b | 定型 | 着色器翻译：流程控制（循环、分支、switch、PHI）、6.6 的句柄、共享内存和局部数组、二十几个 dx.op；设备单例、子对象 GetDevice 和设备引用；CI 老 SDK 编得过 | `ours.sh` 91 / 91（flow、shared、device_identity 都和真 Windows 一样）；影之刃零 15 个计算着色器全部翻得出、Metal 编得过；故意弄坏十七处抓到十五处。游戏过了建管线，停在 `CreateSwapChainForHwnd`。离台阶 B 差：交换链和 Present、二维以外的着色器资源视图 |
 | v5-32 | 2026-12-19 | M7b | 定型 | DXIL → Metal 着色语言翻译第一版（`base/d3d12/dxil`）；探针加画三角形，真 Windows 给了标准；`test_triangle` 进 check-base | 翻出来的着色器 Metal 直接画，盖到的像素数和 8 个点和真 Windows 一字不差；故意弄坏四处都抓到。我们的 d3d12 上 24 / 28，差画三角形那一路（根签名、管线状态、画） |
 | v5-31 | 2026-12-19 | M7b | 定型 | 台阶 A：我们的 dll 带 Wine 内置记号、按序号导出（真 Windows 核对过）、记录可写文件；影之刃零经 Steam 装上我们的 d3d12 | 游戏建了设备、读了我们如实报的功能，列出要 12_0、绑定 2 档、着色器模型 6.6、64 位原子、波前运算。离进主菜单还差：着色器翻译、根签名和描述符、交换链、管线 |
 | v5-30 | 2026-12-19 | M7b | 定型 | 第 ① 关：`base/d3d12`（自己的 dxgi.dll、d3d12.dll、Metal 那一半、命令串约定、桩生成器）；探针加上传回读；真 Windows 的答案存进仓库；`ours.sh` 进整轮；ADR 0314 | 我们自己的 D3D12 在底座上建设备、清屏、上传、回读，和真 Windows 逐行一样；故意弄坏抓得到。离影之刃零还差：三角形和 DXIL 翻译、根签名和描述符、管线、12_0 的功能、bgfx 回归 |

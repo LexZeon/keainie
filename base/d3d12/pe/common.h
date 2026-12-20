@@ -285,3 +285,22 @@ struct PrivateData {
         return private_data.put(guid, 0, NULL, const_cast<IUnknown *>(object)); \
     } \
     HRESULT __stdcall GetPrivateData(const GUID &guid, UINT *size, void *out) override { return private_data.get(guid, size, out); }
+
+// 探路用：环境变量 KEAINIE_D3D12_DUMP 给一个文件夹（Windows 路径）时，翻译不了的着色器字节存进去（名字是内容的摘要），
+// 好拿翻译器在 Mac 上直接试。默认关；只存程序交给我们的字节，存在用户自己指的地方
+inline void kgpu_dump_shader(const void *bytes, SIZE_T size)
+{
+    if (!bytes || !size) return;
+    char dir[MAX_PATH];
+    DWORD length = GetEnvironmentVariableA("KEAINIE_D3D12_DUMP", dir, sizeof dir);
+    if (!length || length >= sizeof dir - 32) return;
+    uint64_t hash = 1469598103934665603ull; // FNV-1a
+    for (SIZE_T i = 0; i < size; i++) hash = (hash ^ ((const uint8_t *)bytes)[i]) * 1099511628211ull;
+    char path[MAX_PATH];
+    wsprintfA(path, "%s\\%08lx%08lx.dxbc", dir, (unsigned long)(hash >> 32), (unsigned long)hash);
+    HANDLE file = CreateFileA(path, GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (file == INVALID_HANDLE_VALUE) return; // 存过了
+    DWORD written;
+    WriteFile(file, bytes, (DWORD)size, &written, NULL);
+    CloseHandle(file);
+}
