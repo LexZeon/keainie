@@ -244,3 +244,8 @@ CrossOver 或者公开的 Windows 实测数字（写明出处）。
   Wine 内置的是 14.42.34433，默认用内置的，启动器按文件读的版本比注册表旧。原版先用（DLL 覆盖 n,b，只加在这次开的 Steam 上）就过了。
 - 本体起来，报 SM6-DEVICE：建不了 DirectX 12 设备（Wine 的 d3d12 经 vkd3d、MoltenVK 1.4.1）。卡在 D3D12 → Metal 这一层。
 
+
+### 2026-12-19：从我们自己的外壳开（手册轮次账 v5-28，里程碑 M7）
+
+- 底座上开 `base/shell` 的外壳，合成输入从开始菜单开 7-Zip 文件管理器（子菜单里）、DOOM Retro、Everything、Notepad++、SumatraPDF，五个都开出窗口（`tools/milestones/M7.sh`，连跑三遍）。
+- 外壳打开快捷方式时 `ShellExecuteExW` 在底座上不成，退回自己照 [MS-SHLLINK] 读目标、`CreateProcessW`；为什么不成还没查。

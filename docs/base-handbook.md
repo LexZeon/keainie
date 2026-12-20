@@ -31,6 +31,13 @@
 
 ### 什么定死、什么由当时干活的 agent 定（用户 2026-12-18：很多事情不能写死）
 - **定死的**：目标、三条第一性、底线、要用户本人点头的那几类事、「成品」的样子（一条命令能重现、验收过、能演示）。
+- **定死的（用户 2026-12-19 加）：单体安装、全开源、能重写的自己重写**。用户只装我们仓库出的东西（和我们从源码编、钉版本、随我们发布的开源件，
+  像现在的 Wine、DXMT）就能做到我们承诺的全部；不靠用户再去下仓库以外的东西（比如苹果 GPTK 的 D3DMetal、要登录才能下的组件）。
+  选路时先拿这条对一遍：要用户另装闭源或外部组件的路不走；借来的开源件能自己重写、重写了更快更通用的，就自己重写。
+  **不允许再分发的（苹果的 D3DMetal、微软的 VC 运行库、DirectX 运行库这类）一律自己重写**：既不让用户另装，也不打进我们的发布。
+  程序自己带来、自己装好的（比如 Steam 给游戏装的 VC 运行库）照常让它用。
+  **已经在用的借来的东西也要挑战**（Wine 的 dll、DXMT、MoltenVK 这类）：每一样回答凭什么不能自己重写，拿数比自己写的会不会更快、更通用。
+  每个里程碑收尾时挑一样拿出来探路（最多 3 轮），成了就换掉，不成记一行为什么留着。
 - **当时的 agent 看当场的数据自己定的**：先走哪条路、怎么做、探路还是直接做、一批做多大、里程碑的次序和要不要拆开或合并、
   验收的门槛定在多少才合理（改了写明为什么）、什么时候换路、主线轮什么时候做。
 - 下面的里程碑表、「线索」一列、记分牌上的数，都是 2026-12-18 这一天看到的情况，是起点，不是规定。发现它和第一性对不上、或者有更好的路，
@@ -48,7 +55,8 @@
 | **M4**（v5-13 做完） | **DOOM Retro 完整可玩**，比默认运行时省 | 1、3 | `tools/milestones/M4.sh` 六项都过：声音（游戏进程在出声）、键盘走路、鼠标转身和开枪（原始输入）、F6 快存 F9 快读、Alt+Enter 全屏；和默认运行时并排每帧省 5 倍以上（v5-13 量；**v5-14 更正**：省的大半是默认运行时装的 DXMT k1 让游戏掉回了 wined3d，换上 k3 两边差不多，见 M4 段）。原写的「每帧 CPU 降 15%」挪成探路，理由见 M4 段 | 原始输入（WM_INPUT）、改大小时换 Mac 窗口的样式；探路：交帧不过 Mac 主线程 |
 | **M5**（v5-17 做完） | **Notepad++、Everything** | 1 | `tools/milestones/M5.sh` 四项都过：Notepad++ 打开中文文件、打字、存盘逐字节对；Everything 按文件夹建索引，搜到该有的文件（中文名、子文件夹），导出的路径、大小、修改时间和 Mac 上一样 | WinSxS、钩子、最接近的颜色、时间和时区 |
 | **M6**（v5-25 做完） | **osu!lazer 在底座上能玩**（开源节奏游戏，自带 .NET 运行时（v5-23 实测是 .NET 10.0.12，以前写的 .NET 8 不对）、SDL3、D3D11，GitHub 官方发布带摘要，不要登录、没有反作弊） | 1（.NET 是一大类软件：tModLoader、各种工具）、3 | 导入一张自己做的谱面（.osz，自己生成的音频），放完一首、按键得分、出声；帧率和默认运行时、Mac 原生版（官方有）并排 | v5-20：.NET 8 在底座上已经跑进 Main，卡在 Velopack 找自己的路径（`Process.MainModule`：打开自己的进程 NtOpenProcess 没做，再列进程 NtQuerySystemInformation 第 5 类答了参数错）。之后的 3A：**用户 2026-12-19 说会弄来《影之刃零》**，等用户装好、登录（「等用户准备」），先查反作弊（带的不测、不绕）、D3D11 还是 D3D12 |
-| M7 | **有界面的 Windows 系统 v0**：桌面、任务栏、开始菜单、文件管理，底座自己的窗口层直接做 | 1（用户的长期目标） | 开出桌面，从开始菜单启动 M1～M5 的软件 | v5-27 定：自己写外壳 `base/shell`（只用文档的 Win32，真 Windows 上也能跑）；不借 Wine 的 explorer（靠 Wine 私有的桌面标志） |
+| **M7**（v5-28 做完） | **有界面的 Windows 系统 v0**：桌面、任务栏、开始菜单、文件管理，底座自己的窗口层直接做 | 1（用户的长期目标） | 开出桌面，从开始菜单启动 M1～M5 的软件 | v5-27 定：自己写外壳 `base/shell`（只用文档的 Win32，真 Windows 上也能跑）；不借 Wine 的 explorer（靠 Wine 私有的桌面标志） |
+| M7b（v5-27 用户定） | **自己写 D3D12 → Metal**，影之刃零能进游戏 | 1（3A 游戏只有 D3D12）、单体安装全开源（不用苹果的 D3DMetal） | 一关一关：最小 D3D12 程序在 Metal 上建出设备、交换链、画出三角形 → 资源绑定、命令列表、围栏 → DXIL（SM6）着色器翻译成 Metal → 影之刃零进主菜单 | 探路起步；标准是 D3D12 公开规范、DXIL 公开文档和真 Windows 实测，DXMT、vkd3d-proton 只当线索 |
 | M8 | **不经 Rosetta**：arm64 版的 7-Zip（官方有）在底座上原生跑 | 3（Rosetta 那 2 倍凭什么）；macOS 28 起 Rosetta 没保障 | `7z t` 从 0.20 秒回到原生的 0.10 秒上下 | 探路：16 KB 的页、TEB 用的寄存器两堵墙 |
 
 - M2 以后的都是候选：到时候看目标清单、`missing.py`、记分牌再定做哪个、怎么做。M8 这种纯探路的，可以在等答案、等 CI 时穿插。
@@ -501,9 +509,20 @@
       ② 游戏本体起来了，报「SM6-DEVICE：这张卡建不了 DirectX 12 设备」。默认运行时的 d3d12 是 Wine 的 vkd3d 经 MoltenVK，建不出要 SM6 的设备。
       **3A 的大门是 D3D12 → Metal**：DXMT 只做 D3D10/11。路有三条：用户自己装的苹果 D3DMetal（CrossOver 走这条，要用户下 GPTK）、
       vkd3d-proton 经 MoltenVK 或 KosmicKrisp（缺的 Vulkan 功能多）、自己写 D3D12 → Metal（像 DXMT 那样，最大）。下一步先探路比这三条。
-  - **下一轮（v5-28，M7 第二轮）第一条命令**（跑过；临时 C 盘的开始菜单里放三个快捷方式，见上）：
-    `S=/private/tmp/claude-501/s/818295191470/scratchpad; cd $S/v27 && KEAINIE_HOME=$S/v27/home KEAINIE_BASE_FAKE_INPUT=in2.txt KEAINIE_BASE_SHOW_ON=1 timeout 30 $S/base-target/x86_64-apple-darwin/release/keainie-base --ntdll-start $S/rt-m7/lib/wine/x86_64-windows/ntdll.dll ./keainie-shell.exe --exit-after 20`
-    现在打 `shell/launch createprocess …SumatraPDF-3.6.1-64.exe`。下一件：写 `M7.sh`，M1～M5 的软件都从开始菜单开一遍。
+  - **v5-28（M7 第二轮）：M7 验收过了**。验收脚本 `tools/milestones/M7.sh`：临时 C 盘的开始菜单里用 `lnk.py` 现写 5 个快捷方式（7-Zip 放子文件夹），
+    底座开外壳，合成输入点「开始」、按方向键选、回车，一个个开：**7-Zip 文件管理器（子菜单里）、DOOM Retro、Everything、Notepad++、SumatraPDF
+    五个都开出了自己的窗口**（标题 `7-Zip`、`MAP01: … · DOOM Retro`、`Everything`、`new 1 - Notepad++`、`SumatraPDF`），连跑三遍都过；
+    故意少开 SumatraPDF，抓到、退出 1。底座这一轮一行没改：上一轮补的弹出菜单、外壳退回自己读快捷方式就够了。
+    外壳、每个程序的窗口都截了图（`screencapture -l`，只截程序窗口）。Notepad++、Everything 从官网重新下（sha256 和官方公布的对上），只放在草稿目录（下一轮第一条命令要用），没装进任何环境。
+    - 门槛改了一处：里程碑表写「启动 M1～M5」，M1 是命令行（7-Zip 命令行、Python），从开始菜单开要先有控制台窗口（真 Windows 是 conhost 开的），
+      底座的控制台现在只接 Mac 的终端，这一轮不做；M7 按图形的 M2～M5 验收，控制台窗口记进后面的线索。
+    - 看到没修的：Notepad++ 的标签栏和状态栏那两条是黑的（M5 时就这样，不挡用）；外壳的工作区、外壳窗口登记还是每个进程各一份。
+    - **M7 复盘**：① 对照目标没歪：「有界面的 Windows 系统」第一版出来了，外壳是我们自己写的、只用文档接口，同一个 exe 真 Windows 上也能跑；
+      ② 快在没借 Wine 的 explorer：省掉了 Wine 私有的桌面那一套，底座只补了一个通用的 TrackPopupMenuEx；
+      ③ 下一步：用户定了自己写 D3D12 → Metal（M7b），影之刃零当主力测试对象，按探路起步。
+  - **下一轮（v5-29，M7b 第一轮，探路）第一条命令**（跑过，答 0）：
+    `S=/private/tmp/claude-501/s/818295191470/scratchpad; tools/milestones/M7.sh $S/base-target/x86_64-apple-darwin/release/keainie-base $S/rt-m7/lib/wine/x86_64-windows/ntdll.dll $S/v27/keainie-shell.exe $S/b7z/app $S/m3/app $S/doom-d3d $S/v28/npp $S/v28/ev $S/v28/m7-shots`
+    M7b 从最小的 D3D12 程序起：建设备、命令队列、交换链、清屏、画一个三角形，先在真 Windows（CI 的 WARP）上拿答案，再在 Metal 上做。
 - 和真 Windows 写法不一样、明知的一处（v5-2）：文件句柄的对象名（`NtQueryObject` 第 1 类）底座答 `\??\Z:\…`，真 Windows 答
   `\Device\HarddiskVolumeN\…`。借来的 kernelbase（Wine）的 `GetFinalPathNameByHandleW` 只认前一种，程序最常用的是它，它答的 `\\?\Z:\…`
   和真 Windows 一样（控制台题 `final_path_*`）；直接问 `NtQueryObject` 的程序会看到不一样的写法，等有软件撞上再说。
@@ -607,6 +626,7 @@ Codex 交过的成品在桌面的沟通桥里（不进仓库），只当线索�
 ### 轮次账（每轮一行；类型：探路、定型、主线、插队）
 | 轮 | 日期 | 里程碑 | 类型 | 做了什么 | 结果、离验收还差什么 |
 |---|---|---|---|---|---|
+| v5-28 | 2026-12-19 | M7 | 定型 | 写 `M7.sh`：临时 C 盘开始菜单 5 个快捷方式，从外壳的开始菜单逐个开；重新下 Notepad++、Everything（核对 sha256）；用户定新原则（单体安装、不许再分发的自己重写、挑战已有的）和 M7b | **M7 验收过**：7-Zip（子菜单）、DOOM Retro、Everything、Notepad++、SumatraPDF 都开出窗口，连跑三遍；M1 命令行要控制台窗口，没算进去 |
 | v5-27 | 2026-12-19 | M7 | 定型＋插队 | 自己写外壳（桌面、任务栏、开始菜单，只用文档的 Win32）；底座补 TrackPopupMenuEx 和多层弹出菜单、开着菜单时鼠标归菜单；真 Windows 新题 20 道；插队测影之刃零 | 外壳在底座上开出来，从开始菜单起了 SumatraPDF；弹出菜单 20 道里除了宽度、外壳窗口、工作区都和真 Windows 一样。影之刃零卡在 D3D12（SM6），VC 运行库版本那一处找到原因。还差 M7.sh、外壳窗口和工作区跨进程 |
 | v5-26 | 2026-12-19 | M6 收尾 | 探路 | 查不限帧时交帧为什么慢：最小 D3D11 交帧程序、量 Metal 图层实际属性（临时代码）、量等待精度、写 `fair-run.sh`（提到最前、确认没被挡、同一块屏） | 交帧没被卡住：上一轮默认运行时 300～600 帧是窗口被挡着量的。同一块 60 Hz 副屏重量：底座 42～61 帧、默认运行时 38～53 帧；最小交帧程序在主屏最前面底座 220～324、默认运行时 97～214。探路一轮收尾，下一轮开 M7（NtUserCreateDesktopEx 挡着 explorer） |
 | v5-25 | 2026-12-19 | M6 | 定型 | 三边并排量 osu!（Mac 原生版从官方下、核对摘要、量完删数据）；分账找到等待全叫醒、抢锁占 8 个核，改成只叫等那样东西的（`changed_at`、`wait_for_change_on`），先写测试、弄坏三处抓到 | **M6 验收过了**：底座 osu! 主菜单 CPU 7.6 → 0.75 个核、7.0 → 0.5 瓦（Mac 原生 0.55 个核、0.14 瓦；默认运行时 0.9 个核、1.1 瓦）。不限帧底座 47～96 帧、默认运行时 300～600 帧：下一轮探路查交帧 |
