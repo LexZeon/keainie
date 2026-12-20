@@ -596,11 +596,22 @@
       所以给 D3D11 游戏时 dxgi 还得用 DXMT 的；D3D12 游戏两种 dxgi 都行（我们的 `D3D12CreateDevice` 不看传进来的显卡）。游戏自己的日志是加密的（文件头 PBZLOGE1），不解。
     - **怎么开**（可重复）：`base/d3d12/build.sh` 编出来的两个 dll 现在带 Wine 的「内置」记号；和 DXMT k3 的三个文件拼一个文件夹，`KEAINIE_DXMT=` 指过去，
       带上 VC 运行库的覆盖重开 Steam 环境的 Steam，`-applaunch 4115450` 起游戏。
-  - **下一轮（v5-32，M7b 第四轮）第一条命令**（跑过，答 0）：
-    `S=/private/tmp/claude-501/s/818295191470/scratchpad; tools/d3d12-probe/ours.sh $S/base-target/x86_64-apple-darwin/release/keainie-base $S/rt-m7/lib/wine/x86_64-windows/ntdll.dll $S/v28/ours-check`
-    下一件：台阶 B 的单子里，着色器模型 6.6、波前运算、64 位原子全落在「DXIL → Metal 着色语言的翻译」上，功能级别 12_0 和绑定 2 档落在根签名、描述符堆上。
-    先开翻译：拿 `tools/d3d12-probe/shaders` 里那两个 DXIL，写读 DXBC 容器和 LLVM 位码的那一层（依据：LLVM 位码格式的公开文档、DXIL 的公开说明），
-    能把三角形的两个着色器读出来、打出每条指令；同时探针加交换链和画三角形，先在真 Windows 上拿答案。
+  - **v5-32（M7b 第四轮）：DXIL → Metal 着色语言的翻译第一版，三角形的两个着色器翻出来、Metal 直接画，像素和真 Windows 一字不差**。
+    - **标准先有了**：探针加「用 DXIL 着色器画三角形」（空根签名、输入布局两项、管线状态，64×64 清黑，三个顶点红绿蓝，数盖到的像素、读 8 个点）。
+      真 Windows（WARP）答 盖住 512 个像素、8 个点的颜色；vkd3d 答的一模一样。存进 `answers/windows-2025.tsv`（2022 的等 main 上的 answers 跑）。
+    - **翻译 `base/d3d12/dxil/`**（C++，只照 LLVM 位码格式的公开文档和 DXIL 的公开说明）：三层——位流（变长整数、块、缩写、BLOCKINFO）、
+      模块（类型表、全局值和函数、常量、元数据、函数体，值按 LLVM 的编号规则排：全局 → 模块常量 → 参数 → 函数常量 → 指令结果，相对编号、往前引用带类型）、
+      写 Metal（入口签名从 `dx.entryPoints` 的元数据读：语义名、编号、分量类型、系统值、插值；`dx.op` 的 LoadInput、StoreOutput；四则运算、类型转换）。
+      不会的东西记进 `missing`，不出错误的代码。坑一个：整数 0 在位码里存成「空」常量，不是整数记录。
+    - **放在 Mac 那一半**（ADR 0314 补一条）：Mac 上直接编、直接测，不经 Wine；以后 Mac 那一半搬进原生进程，翻译跟着原生。
+    - **测试** `base/d3d12/dxil/test_triangle.mm`：拿仓库里的两段 DXIL 翻、用 Metal 编、画同一个三角形，打出和探针一样的两行，和真 Windows 的答案逐字比，
+      进了 `check-base.sh`（没 Metal 设备退出 77 当跳过）。故意弄坏四处都抓到：写输出分量倒过来、插值变成不插值、浮点常量读错、相对编号差一。
+    - **底座上我们的 d3d12：24 / 28**，差的 4 行就是画三角形（`D3D12SerializeRootSignature` 还答 E_NOTIMPL）。
+  - **下一轮（v5-33，M7b 第五轮）第一条命令**（跑过，答 0）：
+    `cd base && clang++ -std=c++17 -O1 -Wall -Wextra -Werror -fobjc-arc -I d3d12/dxil -o /private/tmp/claude-501/s/818295191470/scratchpad/v32/test_triangle d3d12/dxil/test_triangle.mm d3d12/dxil/dxil.cpp -framework Metal -framework Foundation && /private/tmp/claude-501/s/818295191470/scratchpad/v32/test_triangle ../tools/d3d12-probe/answers/windows-2025.tsv`
+    下一件：在我们的 d3d12 上把三角形画出来，`ours.sh` 到 28 / 28：根签名序列化和建（先只要空的）、`CreateGraphicsPipelineState`（DXIL 交给 Mac 那一半翻、
+    编成 Metal 管线，输入布局按语义名对到签名）、命令列表录 `SetPipelineState`、视口、裁剪、`OMSetRenderTargets`、`IASetVertexBuffers`、`DrawInstanced`，
+    缓冲要有 GPU 地址。之后回到影之刃零的单子（着色器模型 6.6 要的指令、波前、64 位原子，根签名 1.1、描述符堆）。
   - **攻影之刃零的短期计划（2026-12-19 用户提的打法，v5-31 起用；上面六关的内容都还要做，先后改成听游戏的）**。
     打法一句话：**拿影之刃零当矛头，它卡在哪就先做哪；每一处都按一类修，修完就是全项目的**。这里只定方向和每级台阶怎么算过，
     怎么走、先做哪样、用什么结构，当轮的 agent 看当场的数据定，改了写一行为什么。用户许可：这款游戏随时随意用，装在本机的游戏文件也可以用
@@ -734,6 +745,7 @@ Codex 交过的成品在桌面的沟通桥里（不进仓库），只当线索�
 ### 轮次账（每轮一行；类型：探路、定型、主线、插队）
 | 轮 | 日期 | 里程碑 | 类型 | 做了什么 | 结果、离验收还差什么 |
 |---|---|---|---|---|---|
+| v5-32 | 2026-12-19 | M7b | 定型 | DXIL → Metal 着色语言翻译第一版（`base/d3d12/dxil`）；探针加画三角形，真 Windows 给了标准；`test_triangle` 进 check-base | 翻出来的着色器 Metal 直接画，盖到的像素数和 8 个点和真 Windows 一字不差；故意弄坏四处都抓到。我们的 d3d12 上 24 / 28，差画三角形那一路（根签名、管线状态、画） |
 | v5-31 | 2026-12-19 | M7b | 定型 | 台阶 A：我们的 dll 带 Wine 内置记号、按序号导出（真 Windows 核对过）、记录可写文件；影之刃零经 Steam 装上我们的 d3d12 | 游戏建了设备、读了我们如实报的功能，列出要 12_0、绑定 2 档、着色器模型 6.6、64 位原子、波前运算。离进主菜单还差：着色器翻译、根签名和描述符、交换链、管线 |
 | v5-30 | 2026-12-19 | M7b | 定型 | 第 ① 关：`base/d3d12`（自己的 dxgi.dll、d3d12.dll、Metal 那一半、命令串约定、桩生成器）；探针加上传回读；真 Windows 的答案存进仓库；`ours.sh` 进整轮；ADR 0314 | 我们自己的 D3D12 在底座上建设备、清屏、上传、回读，和真 Windows 逐行一样；故意弄坏抓得到。离影之刃零还差：三角形和 DXIL 翻译、根签名和描述符、管线、12_0 的功能、bgfx 回归 |
 | v5-29 | 2026-12-19 | M7b | 探路 | 写最小的 D3D12 探测程序，在默认运行时的两种图形设置上跑；翻出 DXMT 试验性 D3D12 的旧账（ADR 0170、0182）；量 Metal 编码原生 ARM 对 Rosetta；修 main 上红着的 answers（次序）；手册记开发方法四条 | 现在没有一条路建得出虚幻 5 要的设备：图形 auto 建不出，vkd3d 只到 11_0、SM 6.0，DXMT 试验版自报 11_1、SM 6.0。Metal 编码原生快 1.5 倍。离影之刃零进主菜单差整个 D3D12：起步计划六关，下一轮开写第 ① 关 |

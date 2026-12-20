@@ -45,5 +45,9 @@ D3D12/footprint_one	total=15248
 D3D12/upload_resources	texture=00000000 upload=00000000 readback=00000000
 D3D12/upload_pixels	close=00000000 wait=0 (5,7)=5,21,2,255 (99,29)=99,87,126,255 mip1(49,14)=49,42,63,200
 D3D12/ordinals	100=没名字 101=D3D12CreateDevice 102=D3D12GetDebugInterface
+D3D12/triangle_root	serialize=00000000 bytes=68 create=00000000
+D3D12/triangle_pipeline	hr=00000000
+D3D12/triangle_draw	close=00000000 wait=0 covered=512 removed=00000000
+D3D12/triangle_pixels	(32,32)=62,124,70,255 (32,40)=94,60,102,255 (20,46)=213,12,30,255 (32,20)=14,219,22,255 (44,46)=22,12,221,255 (5,5)=0,0,0,255 (16,47)=249,4,2,255 (47,47)=2,4,249,255
 D3D12/release	0
 END	ok

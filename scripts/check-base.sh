@@ -52,6 +52,16 @@ if command -v x86_64-w64-mingw32-g++ >/dev/null; then
             exit 1
         fi
     done
+    # DXIL → Metal 的翻译：在 Mac 上直接用 Metal 画探针里那个三角形，像素和真 Windows 的答案逐字比（没 Metal 设备退出 77，跳过）
+    clang++ -std=c++17 -O1 -Wall -Wextra -Werror -fobjc-arc -I d3d12/dxil -o "$d3d12_out/test_triangle" d3d12/dxil/test_triangle.mm d3d12/dxil/dxil.cpp \
+        -framework Metal -framework Foundation
+    status=0
+    "$d3d12_out/test_triangle" ../tools/d3d12-probe/answers/windows-2025.tsv || status=$?
+    case $status in
+        0) ;;
+        77) echo "跳过 DXIL 三角形：这台机器没有 Metal 设备" ;;
+        *) echo "DXIL 翻译画的三角形和真 Windows 不一样" >&2; exit 1 ;;
+    esac
     rm -rf "${d3d12_out:?}"
     echo "base/d3d12 两半都编过"
 elif [ -n "${KEAINIE_BASE_REQUIRE_MINGW:-}" ]; then

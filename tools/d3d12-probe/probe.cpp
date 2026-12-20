@@ -11,6 +11,7 @@
 #include <dxgi1_6.h>
 #include <stdio.h>
 #include <string.h>
+#include "shaders/triangle_dxil.h"
 
 static void line(const char *name, const char *format, ...)
 {
@@ -227,6 +228,185 @@ static void clear_and_read_back(ID3D12Device *device)
     queue->Release();
 }
 
+// 用 DXIL 着色器画一个三角形（里程碑 M7b 第 ② 关）：空的根签名、输入布局两项（位置 3 个浮点、颜色 4 个浮点）、管线状态，
+// 64x64 清成黑色，三个顶点红绿蓝，读几个点的像素和盖到的像素数。着色器是 shaders/triangle.hlsl 在真 Windows 上用 dxc 编的
+static void draw_triangle(ID3D12Device *device)
+{
+    ID3D12CommandQueue *queue = NULL;
+    ID3D12CommandAllocator *allocator = NULL;
+    ID3D12GraphicsCommandList *list = NULL;
+    ID3D12Fence *fence = NULL;
+    ID3D12Resource *target = NULL, *readback = NULL, *vertices = NULL;
+    ID3D12DescriptorHeap *heap = NULL;
+    ID3D12RootSignature *root = NULL;
+    ID3D12PipelineState *pipeline = NULL;
+    ID3DBlob *blob = NULL, *errors = NULL;
+    D3D12_COMMAND_QUEUE_DESC queue_desc = {};
+    queue_desc.Type = D3D12_COMMAND_LIST_TYPE_DIRECT;
+    if (FAILED(device->CreateCommandQueue(&queue_desc, IID_PPV_ARGS(&queue))) ||
+        FAILED(device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&allocator))) ||
+        FAILED(device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&fence)))) {
+        line("triangle_setup", "failed");
+        return;
+    }
+    D3D12_ROOT_SIGNATURE_DESC root_desc = {};
+    root_desc.Flags = D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT;
+    HRESULT hr = D3D12SerializeRootSignature(&root_desc, D3D_ROOT_SIGNATURE_VERSION_1, &blob, &errors);
+    HRESULT hr2 = blob ? device->CreateRootSignature(0, blob->GetBufferPointer(), blob->GetBufferSize(), IID_PPV_ARGS(&root)) : E_FAIL;
+    line("triangle_root", "serialize=%08lx bytes=%u create=%08lx", hr, blob ? (unsigned)blob->GetBufferSize() : 0u, hr2);
+    if (FAILED(hr2)) return;
+
+    D3D12_INPUT_ELEMENT_DESC layout[] = {
+        { "POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, 0, D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0 },
+        { "COLOR", 0, DXGI_FORMAT_R32G32B32A32_FLOAT, 0, 12, D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0 },
+    };
+    D3D12_GRAPHICS_PIPELINE_STATE_DESC pso = {};
+    pso.pRootSignature = root;
+    pso.VS = { triangle_vs_dxil, sizeof triangle_vs_dxil };
+    pso.PS = { triangle_ps_dxil, sizeof triangle_ps_dxil };
+    pso.BlendState.RenderTarget[0].RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
+    pso.SampleMask = 0xffffffff;
+    pso.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID;
+    pso.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;
+    pso.RasterizerState.DepthClipEnable = TRUE;
+    pso.InputLayout = { layout, 2 };
+    pso.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
+    pso.NumRenderTargets = 1;
+    pso.RTVFormats[0] = DXGI_FORMAT_R8G8B8A8_UNORM;
+    pso.SampleDesc.Count = 1;
+    hr = device->CreateGraphicsPipelineState(&pso, IID_PPV_ARGS(&pipeline));
+    line("triangle_pipeline", "hr=%08lx", hr);
+    if (FAILED(hr)) return;
+
+    D3D12_HEAP_PROPERTIES default_heap = {}, upload_heap = {}, readback_heap = {};
+    default_heap.Type = D3D12_HEAP_TYPE_DEFAULT;
+    upload_heap.Type = D3D12_HEAP_TYPE_UPLOAD;
+    readback_heap.Type = D3D12_HEAP_TYPE_READBACK;
+    const float data[3][7] = {
+        { -0.5f, -0.5f, 0.0f, 1.0f, 0.0f, 0.0f, 1.0f },
+        { 0.0f, 0.5f, 0.0f, 0.0f, 1.0f, 0.0f, 1.0f },
+        { 0.5f, -0.5f, 0.0f, 0.0f, 0.0f, 1.0f, 1.0f },
+    };
+    D3D12_RESOURCE_DESC buffer = {};
+    buffer.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+    buffer.Width = sizeof data;
+    buffer.Height = 1;
+    buffer.DepthOrArraySize = 1;
+    buffer.MipLevels = 1;
+    buffer.SampleDesc.Count = 1;
+    buffer.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+    hr = device->CreateCommittedResource(&upload_heap, D3D12_HEAP_FLAG_NONE, &buffer, D3D12_RESOURCE_STATE_GENERIC_READ, NULL, IID_PPV_ARGS(&vertices));
+    void *mapped = NULL;
+    if (SUCCEEDED(hr)) hr = vertices->Map(0, NULL, &mapped);
+    if (FAILED(hr) || !mapped) {
+        line("triangle_vertices", "hr=%08lx", hr);
+        return;
+    }
+    memcpy(mapped, data, sizeof data);
+    vertices->Unmap(0, NULL);
+
+    D3D12_RESOURCE_DESC texture = {};
+    texture.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+    texture.Width = 64;
+    texture.Height = 64;
+    texture.DepthOrArraySize = 1;
+    texture.MipLevels = 1;
+    texture.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    texture.SampleDesc.Count = 1;
+    texture.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
+    hr = device->CreateCommittedResource(&default_heap, D3D12_HEAP_FLAG_NONE, &texture, D3D12_RESOURCE_STATE_RENDER_TARGET, NULL, IID_PPV_ARGS(&target));
+    D3D12_PLACED_SUBRESOURCE_FOOTPRINT footprint = {};
+    UINT64 total = 0;
+    device->GetCopyableFootprints(&texture, 0, 1, 0, &footprint, NULL, NULL, &total);
+    buffer.Width = total;
+    hr2 = device->CreateCommittedResource(&readback_heap, D3D12_HEAP_FLAG_NONE, &buffer, D3D12_RESOURCE_STATE_COPY_DEST, NULL, IID_PPV_ARGS(&readback));
+    D3D12_DESCRIPTOR_HEAP_DESC heap_desc = {};
+    heap_desc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_RTV;
+    heap_desc.NumDescriptors = 1;
+    HRESULT hr3 = device->CreateDescriptorHeap(&heap_desc, IID_PPV_ARGS(&heap));
+    if (FAILED(hr) || FAILED(hr2) || FAILED(hr3)) {
+        line("triangle_resources", "target=%08lx readback=%08lx heap=%08lx", hr, hr2, hr3);
+        return;
+    }
+    D3D12_CPU_DESCRIPTOR_HANDLE rtv = heap->GetCPUDescriptorHandleForHeapStart();
+    device->CreateRenderTargetView(target, NULL, rtv);
+
+    hr = device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, allocator, pipeline, IID_PPV_ARGS(&list));
+    if (FAILED(hr)) {
+        line("triangle_list", "hr=%08lx", hr);
+        return;
+    }
+    const float black[4] = { 0.0f, 0.0f, 0.0f, 1.0f };
+    D3D12_VIEWPORT viewport = { 0.0f, 0.0f, 64.0f, 64.0f, 0.0f, 1.0f };
+    D3D12_RECT scissor = { 0, 0, 64, 64 };
+    D3D12_VERTEX_BUFFER_VIEW view = { vertices->GetGPUVirtualAddress(), (UINT)sizeof data, (UINT)sizeof data[0] };
+    list->SetGraphicsRootSignature(root);
+    list->RSSetViewports(1, &viewport);
+    list->RSSetScissorRects(1, &scissor);
+    list->OMSetRenderTargets(1, &rtv, FALSE, NULL);
+    list->ClearRenderTargetView(rtv, black, 0, NULL);
+    list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    list->IASetVertexBuffers(0, 1, &view);
+    list->DrawInstanced(3, 1, 0, 0);
+    D3D12_RESOURCE_BARRIER barrier = {};
+    barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+    barrier.Transition.pResource = target;
+    barrier.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+    barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_RENDER_TARGET;
+    barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_COPY_SOURCE;
+    list->ResourceBarrier(1, &barrier);
+    D3D12_TEXTURE_COPY_LOCATION from = {}, to = {};
+    from.pResource = target;
+    from.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+    to.pResource = readback;
+    to.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+    to.PlacedFootprint = footprint;
+    list->CopyTextureRegion(&to, 0, 0, 0, &from, NULL);
+    hr = list->Close();
+    ID3D12CommandList *lists[] = { list };
+    queue->ExecuteCommandLists(1, lists);
+    queue->Signal(fence, 1);
+    HANDLE done = CreateEventW(NULL, FALSE, FALSE, NULL);
+    fence->SetEventOnCompletion(1, done);
+    DWORD waited = WaitForSingleObject(done, 10000);
+    BYTE *bytes = NULL;
+    hr2 = readback->Map(0, NULL, (void **)&bytes);
+    if (SUCCEEDED(hr2) && bytes) {
+        // 盖到的像素数看光栅化的规则（左上规则）；几个点看插值
+        unsigned covered = 0;
+        for (UINT y = 0; y < 64; y++)
+            for (UINT x = 0; x < 64; x++) {
+                const BYTE *p = bytes + footprint.Offset + y * footprint.Footprint.RowPitch + x * 4;
+                if (p[0] || p[1] || p[2]) covered++;
+            }
+        line("triangle_draw", "close=%08lx wait=%lu covered=%u removed=%08lx", hr, waited, covered, device->GetDeviceRemovedReason());
+        static const int points[][2] = { { 32, 32 }, { 32, 40 }, { 20, 46 }, { 32, 20 }, { 44, 46 }, { 5, 5 }, { 16, 47 }, { 47, 47 } };
+        char said[400] = "";
+        for (const auto &point : points) {
+            const BYTE *p = bytes + footprint.Offset + point[1] * footprint.Footprint.RowPitch + point[0] * 4;
+            size_t used = strlen(said);
+            snprintf(said + used, sizeof said - used, "%s(%d,%d)=%u,%u,%u,%u", used ? " " : "", point[0], point[1], p[0], p[1], p[2], p[3]);
+        }
+        line("triangle_pixels", "%s", said);
+        readback->Unmap(0, NULL);
+    } else {
+        line("triangle_draw", "close=%08lx map=%08lx", hr, hr2);
+    }
+    CloseHandle(done);
+    list->Release();
+    heap->Release();
+    readback->Release();
+    target->Release();
+    vertices->Release();
+    pipeline->Release();
+    root->Release();
+    blob->Release();
+    if (errors) errors->Release();
+    fence->Release();
+    allocator->Release();
+    queue->Release();
+}
+
 // d3d12.dll 按序号导出的几个函数：有的程序按序号导入（延迟装载），序号对不上就在装载时找不到函数。
 // 打出序号 100～102 各自是不是某个有名字的导出（同一个地址）
 static void ordinals(void)
@@ -406,6 +586,7 @@ int main(int argc, char **argv)
     clear_and_read_back(device);
     upload_and_read_back(device);
     ordinals();
+    draw_triangle(device);
     line("release", "%lu", device->Release());
     printf("END\tok\n");
     return 0;
