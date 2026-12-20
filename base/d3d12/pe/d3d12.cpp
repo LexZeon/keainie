@@ -79,8 +79,14 @@ static bool depth_format(DXGI_FORMAT format)
 }
 
 // 每个对象都有的：SetName 只是调试用的名字，收下
+// 调试名存在哪个 GUID 下（公开 SDK 的 d3dcommon.h 里叫 WKPDID_D3DDebugObjectNameW）：探针 private_name 在真 Windows 上 SetName 以后读回来对过
+static const GUID kgpu_debug_name = { 0x4cca5fd8, 0x921f, 0x42c8, { 0x85, 0x66, 0x70, 0xca, 0xf2, 0xa9, 0xb7, 0x41 } };
 #define KGPU_OBJECT \
-    HRESULT __stdcall SetName(LPCWSTR) override { return S_OK; }
+    KGPU_PRIVATE_DATA \
+    HRESULT __stdcall SetName(LPCWSTR name) override \
+    { \
+        return private_data.put(kgpu_debug_name, name ? (UINT)(lstrlenW(name) + 1) * sizeof(WCHAR) : 0, name, NULL); \
+    }
 
 struct Heap;
 struct Resource final : Com<Stub_ID3D12Resource2> {
@@ -133,6 +139,15 @@ struct Heap final : Com<Stub_ID3D12Heap1> {
         *__ret = desc;
         return __ret;
     }
+};
+
+// 查询堆：遮挡、时间戳在 Mac 那一半（kgpu.h 的 kgpu_query_heap_create）；管线统计还没做，解析出来全 0
+struct QueryHeap final : Com<Stub_ID3D12QueryHeap> {
+    D3D12_QUERY_HEAP_TYPE type;
+    uint64_t object = 0;
+    ~QueryHeap() { kgpu_drop(object); }
+    bool is(REFIID iid) override { return one_of<ID3D12Object, ID3D12DeviceChild, ID3D12Pageable, ID3D12QueryHeap>(iid); }
+    KGPU_OBJECT
 };
 
 // 命令签名（ExecuteIndirect 用）：现在做一条参数只有一个画、带索引画或算的（参数摆法 D3D12 和 Metal 一样）
@@ -214,10 +229,15 @@ struct Fence final : Com<Stub_ID3D12Fence1> {
     struct Waiter {
         UINT64 value;
         HANDLE event;
-    } waiters[64];
-    UINT waiting = 0;
+    };
+    Waiter *waiters = NULL; // 挂了几个不设上限，满了就翻倍
+    UINT waiting = 0, room = 0;
     explicit Fence(UINT64 initial) : value(initial) { InitializeCriticalSection(&lock); }
-    ~Fence() { DeleteCriticalSection(&lock); }
+    ~Fence()
+    {
+        HeapFree(GetProcessHeap(), 0, waiters);
+        DeleteCriticalSection(&lock);
+    }
     bool is(REFIID iid) override { return one_of<ID3D12Object, ID3D12DeviceChild, ID3D12Pageable, ID3D12Fence, ID3D12Fence1>(iid); }
     KGPU_OBJECT
     UINT64 __stdcall GetCompletedValue() override
@@ -227,20 +247,39 @@ struct Fence final : Com<Stub_ID3D12Fence1> {
         LeaveCriticalSection(&lock);
         return now;
     }
+    bool hang(UINT64 wanted, HANDLE event) // 调用方拿着锁
+    {
+        if (waiting == room) {
+            UINT bigger = room ? room * 2 : 16;
+            void *moved = waiters ? HeapReAlloc(GetProcessHeap(), 0, waiters, bigger * sizeof *waiters) : HeapAlloc(GetProcessHeap(), 0, bigger * sizeof *waiters);
+            if (!moved) return false;
+            waiters = (Waiter *)moved;
+            room = bigger;
+        }
+        waiters[waiting++] = { wanted, event };
+        return true;
+    }
+    // 文档：值到了就把事件设上；事件给 NULL 是等到那个值才回来（别的线程推围栏，或者交出去的命令推）
     HRESULT __stdcall SetEventOnCompletion(UINT64 wanted, HANDLE event) override
     {
         EnterCriticalSection(&lock);
-        HRESULT hr = S_OK;
         if (value >= wanted) {
+            LeaveCriticalSection(&lock);
             if (event) SetEvent(event);
-        } else if (!event || waiting == sizeof waiters / sizeof waiters[0]) {
-            // 文档：event 给 NULL 是等到那个值再回来。交出去的现在都在 Signal 里等完了，到不了这里；到了说明还有没做的
-            hr = E_NOTIMPL;
-        } else {
-            waiters[waiting++] = { wanted, event };
+            return S_OK;
         }
+        HANDLE mine = event ? NULL : CreateEventW(NULL, TRUE, FALSE, NULL);
+        bool hung = (event || mine) && hang(wanted, event ? event : mine);
         LeaveCriticalSection(&lock);
-        return hr;
+        if (!hung) {
+            if (mine) CloseHandle(mine);
+            return E_OUTOFMEMORY;
+        }
+        if (mine) {
+            WaitForSingleObject(mine, INFINITE);
+            CloseHandle(mine);
+        }
+        return S_OK;
     }
     HRESULT __stdcall Signal(UINT64 reached) override
     {
@@ -456,6 +495,37 @@ struct CommandList final : Com<Stub_ID3D12GraphicsCommandList7> {
             }
         }
     }
+    // 查询（文档「BeginQuery」「EndQuery」「ResolveQueryData」）：遮挡、二值遮挡、管线统计要开始和结束，时间戳只有结束
+    void query(ID3D12QueryHeap *heap, D3D12_QUERY_TYPE type, UINT index, bool begin)
+    {
+        if (!heap) return;
+        if (type == D3D12_QUERY_TYPE_SO_STATISTICS_STREAM0 || type == D3D12_QUERY_TYPE_SO_STATISTICS_STREAM1 ||
+            type == D3D12_QUERY_TYPE_SO_STATISTICS_STREAM2 || type == D3D12_QUERY_TYPE_SO_STATISTICS_STREAM3 ||
+            type == D3D12_QUERY_TYPE_VIDEO_DECODE_STATISTICS) {
+            static bool said;
+            kgpu_not_done(said, "这种查询（流输出、视频解码统计）");
+            return;
+        }
+        if (auto *op = push<kgpu_op_query>(KGPU_OP_QUERY)) {
+            op->heap = static_cast<QueryHeap *>(heap)->object;
+            op->begin = begin;
+            op->index = index;
+        }
+    }
+    void __stdcall BeginQuery(ID3D12QueryHeap *heap, D3D12_QUERY_TYPE type, UINT index) override { query(heap, type, index, true); }
+    void __stdcall EndQuery(ID3D12QueryHeap *heap, D3D12_QUERY_TYPE type, UINT index) override { query(heap, type, index, false); }
+    void __stdcall ResolveQueryData(ID3D12QueryHeap *heap, D3D12_QUERY_TYPE type, UINT first, UINT count, ID3D12Resource *to, UINT64 offset) override
+    {
+        if (!heap || !to) return;
+        if (auto *op = push<kgpu_op_resolve_query>(KGPU_OP_RESOLVE_QUERY)) {
+            op->heap = static_cast<QueryHeap *>(heap)->object;
+            op->buffer = static_cast<Resource *>(to)->object;
+            op->offset = offset;
+            op->first = first;
+            op->count = count;
+            op->binary = type == D3D12_QUERY_TYPE_BINARY_OCCLUSION;
+        }
+    }
     void __stdcall IASetIndexBuffer(const D3D12_INDEX_BUFFER_VIEW *view) override
     {
         if (auto *op = push<kgpu_op_index_buffer>(KGPU_OP_INDEX_BUFFER)) {
@@ -640,40 +710,225 @@ struct CommandQueue final : Com<Stub_ID3D12CommandQueue> {
         *__ret = desc;
         return __ret;
     }
-    // 时钟（文档「ID3D12CommandQueue::GetTimestampFrequency」「GetClockCalibration」）：我们的 GPU 时间戳就用 QueryPerformanceCounter 的刻度，
-    // 频率一样、校准时两个数相同；以后做时间戳查询时，Metal 的 GPU 时间换算到这把尺上
+    // 时钟（文档「ID3D12CommandQueue::GetTimestampFrequency」「GetClockCalibration」）：GPU 时间戳就是 Metal 的，纳秒（苹果芯片上
+    // GPU 和 CPU 的时间戳同一把尺，v5-38 量过），频率 10 亿；校准时问 Mac 那一半 GPU 现在几点，紧接着读 QueryPerformanceCounter
     HRESULT __stdcall GetTimestampFrequency(UINT64 *frequency) override
     {
         if (!frequency) return E_INVALIDARG;
-        LARGE_INTEGER value;
-        QueryPerformanceFrequency(&value);
-        *frequency = (UINT64)value.QuadPart;
+        *frequency = 1000000000ull;
         return S_OK;
     }
     HRESULT __stdcall GetClockCalibration(UINT64 *gpu, UINT64 *cpu) override
     {
         if (!gpu || !cpu) return E_INVALIDARG;
+        kgpu_clock clock = {};
+        if (kgpu_call(KGPU_CLOCK, &clock) < 0) return E_FAIL;
         LARGE_INTEGER now;
         QueryPerformanceCounter(&now);
-        *gpu = *cpu = (UINT64)now.QuadPart;
+        *gpu = clock.gpu;
+        *cpu = (UINT64)now.QuadPart;
         return S_OK;
+    }
+    // 队列按顺序做三种活：交命令、等围栏（文档「ID3D12CommandQueue::Wait」：排在后面的活等围栏到值才做）、推围栏（GPU 做完前面交的再推）。
+    // 前面没有排着的活时，交命令就在调用的线程上直接交（不拷命令串、不换线程）；等不到的围栏连同后面的活排进队列，由队列的线程按顺序做。
+    // 推围栏只记下「这条队列最后交的是第几号」，交给推围栏的线程等那一号做完再推：谁都不在程序的线程上等 GPU
+    // （以前 Signal 在程序的线程上等 GPU 闲，200 次交加推 53 毫秒）
+    struct Work {
+        enum Kind { EXECUTE, WAIT, SIGNAL } kind;
+        Fence *fence;
+        UINT64 value;
+        uint64_t ticket; // SIGNAL 交给推围栏的线程时：等到哪一号
+        uint8_t *stream; // EXECUTE：拷出来的命令串（列表交了以后程序马上就能 Reset 重录）
+        size_t bytes;
+        Work *next;
+    };
+    struct Line { // 一串活和做它的线程
+        Work *head = NULL, *tail = NULL;
+        HANDLE thread = NULL, has_work = NULL;
+    };
+    CRITICAL_SECTION lock;
+    Line work_line, signal_line;
+    bool busy = false; // 队列的线程正在做一件活
+    bool stopping = false;
+    uint64_t last_ticket = 0;
+    HANDLE stop = NULL;
+    CommandQueue()
+    {
+        InitializeCriticalSection(&lock);
+        work_line.has_work = CreateEventW(NULL, FALSE, FALSE, NULL);
+        signal_line.has_work = CreateEventW(NULL, FALSE, FALSE, NULL);
+        stop = CreateEventW(NULL, TRUE, FALSE, NULL);
+    }
+    ~CommandQueue()
+    {
+        EnterCriticalSection(&lock);
+        stopping = true;
+        LeaveCriticalSection(&lock);
+        SetEvent(stop);
+        Line *lines[2] = { &work_line, &signal_line }; // 先停队列的线程（它可能还往推围栏那串里放），再停推围栏的
+        for (Line *line : lines) {
+            if (line->thread) {
+                SetEvent(line->has_work);
+                WaitForSingleObject(line->thread, INFINITE);
+                CloseHandle(line->thread);
+            }
+            while (line->head) { // 线程没起来过，或者停的时候还排着的（等不到的围栏后面的）
+                Work *work = line->head;
+                line->head = work->next;
+                forget(work);
+            }
+            CloseHandle(line->has_work);
+        }
+        CloseHandle(stop);
+        DeleteCriticalSection(&lock);
+    }
+    static void forget(Work *work)
+    {
+        if (work->fence) work->fence->Release();
+        HeapFree(GetProcessHeap(), 0, work->stream);
+        HeapFree(GetProcessHeap(), 0, work);
+    }
+    void execute(const uint8_t *stream, size_t bytes) // 拿着锁调，或者在队列的线程上调
+    {
+        kgpu_execute args = { (uint64_t)(uintptr_t)stream, bytes, 0, 0, 0 };
+        kgpu_call(KGPU_EXECUTE, &args);
+        if (args.ticket) last_ticket = args.ticket;
+    }
+    bool idle() const { return !work_line.head && !busy; } // 拿着锁调
+    bool enqueue(Line &line, Work *work)                   // 拿着锁调
+    {
+        if (!line.thread) {
+            line.thread = CreateThread(NULL, 0, &line == &work_line ? run_work : run_signals, this, 0, NULL);
+            if (!line.thread) return false;
+        }
+        work->next = NULL;
+        if (line.tail) line.tail->next = work;
+        else line.head = work;
+        line.tail = work;
+        SetEvent(line.has_work);
+        return true;
+    }
+    Work *take(Line &line, bool &stopped) // 拿着锁调
+    {
+        Work *work = line.head;
+        if (work) {
+            line.head = work->next;
+            if (!line.head) line.tail = NULL;
+        }
+        stopped = stopping;
+        return work;
+    }
+    static DWORD __stdcall run_work(void *raw)
+    {
+        CommandQueue *queue = (CommandQueue *)raw;
+        HANDLE reached = CreateEventW(NULL, FALSE, FALSE, NULL);
+        for (;;) {
+            bool stopped;
+            EnterCriticalSection(&queue->lock);
+            Work *work = queue->take(queue->work_line, stopped);
+            if (work) queue->busy = true;
+            LeaveCriticalSection(&queue->lock);
+            if (!work) {
+                if (stopped) break;
+                WaitForSingleObject(queue->work_line.has_work, INFINITE);
+                continue;
+            }
+            bool keep_going = true;
+            if (work->kind == Work::EXECUTE) {
+                EnterCriticalSection(&queue->lock);
+                queue->execute(work->stream, work->bytes);
+                LeaveCriticalSection(&queue->lock);
+            } else if (work->kind == Work::WAIT) {
+                if (work->fence->GetCompletedValue() < work->value && SUCCEEDED(work->fence->SetEventOnCompletion(work->value, reached))) {
+                    HANDLE both[2] = { reached, queue->stop };
+                    // 停的时候还没等到：后面的活不做了（文档：程序得先等 GPU 做完才放队列）
+                    keep_going = WaitForMultipleObjects(2, both, FALSE, INFINITE) == WAIT_OBJECT_0;
+                }
+            }
+            EnterCriticalSection(&queue->lock);
+            if (work->kind == Work::SIGNAL) { // 轮到它了：记下前面最后交的号码，交给推围栏的线程
+                work->ticket = queue->last_ticket;
+                if (queue->enqueue(queue->signal_line, work)) work = NULL;
+            }
+            queue->busy = false;
+            LeaveCriticalSection(&queue->lock);
+            if (work) forget(work);
+            if (!keep_going) break;
+        }
+        CloseHandle(reached);
+        return 0;
+    }
+    static DWORD __stdcall run_signals(void *raw)
+    {
+        CommandQueue *queue = (CommandQueue *)raw;
+        for (;;) {
+            bool stopped;
+            EnterCriticalSection(&queue->lock);
+            Work *work = queue->take(queue->signal_line, stopped);
+            LeaveCriticalSection(&queue->lock);
+            if (!work) {
+                if (stopped) break;
+                WaitForSingleObject(queue->signal_line.has_work, INFINITE);
+                continue;
+            }
+            kgpu_wait wait = { work->ticket };
+            if (work->ticket) kgpu_call(KGPU_WAIT_IDLE, &wait);
+            work->fence->Signal(work->value);
+            forget(work);
+        }
+        return 0;
     }
     void __stdcall ExecuteCommandLists(UINT count, ID3D12CommandList *const *lists) override
     {
+        EnterCriticalSection(&lock);
         for (UINT i = 0; i < count; i++) {
             CommandList *list = static_cast<CommandList *>(static_cast<ID3D12GraphicsCommandList *>(lists[i]));
             if (list->open || list->broken || !list->used) continue;
-            kgpu_execute args = { (uint64_t)(uintptr_t)list->stream, list->used, 0, 0 };
-            kgpu_call(KGPU_EXECUTE, &args);
+            if (idle()) { // 前面没有排着的：直接交
+                execute(list->stream, list->used);
+                continue;
+            }
+            Work *work = (Work *)HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof *work);
+            uint8_t *copy = work ? (uint8_t *)HeapAlloc(GetProcessHeap(), 0, list->used) : NULL;
+            if (!copy) {
+                HeapFree(GetProcessHeap(), 0, work);
+                kgpu_say("交命令时内存不够，这张列表没交");
+                continue;
+            }
+            memcpy(copy, list->stream, list->used);
+            work->kind = Work::EXECUTE;
+            work->stream = copy;
+            work->bytes = list->used;
+            if (!enqueue(work_line, work)) forget(work);
         }
+        LeaveCriticalSection(&lock);
     }
-    // 第一版：在这里等交出去的都画完，再把围栏推到那个值。慢但不错；以后改成 Mac 那一半画完了再回来推
-    HRESULT __stdcall Signal(ID3D12Fence *fence, UINT64 value) override
+    HRESULT queue_fence(Work::Kind kind, ID3D12Fence *fence, UINT64 value)
     {
         if (!fence) return E_INVALIDARG;
-        kgpu_call(KGPU_WAIT_IDLE, NULL);
-        return fence->Signal(value);
+        Fence *ours = static_cast<Fence *>(fence);
+        Work *work = (Work *)HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof *work);
+        if (!work) return E_OUTOFMEMORY;
+        work->kind = kind;
+        work->fence = ours;
+        work->value = value;
+        ours->AddRef();
+        EnterCriticalSection(&lock);
+        HRESULT hr = S_OK;
+        if (kind == Work::WAIT && idle() && ours->GetCompletedValue() >= value) {
+            forget(work); // 已经到了：不用等
+        } else if (kind == Work::SIGNAL && idle()) { // 前面没有排着的：直接交给推围栏的线程
+            work->ticket = last_ticket;
+            if (!enqueue(signal_line, work)) hr = E_OUTOFMEMORY;
+        } else if (!enqueue(work_line, work)) {
+            hr = E_OUTOFMEMORY;
+        }
+        LeaveCriticalSection(&lock);
+        if (hr != S_OK) forget(work);
+        return hr;
     }
+    HRESULT __stdcall Signal(ID3D12Fence *fence, UINT64 value) override { return queue_fence(Work::SIGNAL, fence, value); }
+    HRESULT __stdcall Wait(ID3D12Fence *fence, UINT64 value) override { return queue_fence(Work::WAIT, fence, value); }
 };
 
 // 接口有到第几版，在真 Windows 上跟着运行库走，和显卡会什么没关系（会什么由 CheckFeatureSupport 说）：
@@ -684,6 +939,11 @@ struct Device final : Com<Stub_ID3D12Device10> {
                       ID3D12Device8, ID3D12Device9, ID3D12Device10>(iid); }
     KGPU_OBJECT
     UINT __stdcall GetNodeCount() override { return 1; }
+    LUID *__stdcall GetAdapterLuid(LUID *__ret) override
+    {
+        *__ret = kgpu_adapter_luid();
+        return __ret;
+    }
     HRESULT __stdcall GetDeviceRemovedReason() override { return S_OK; }
 
     template <class T> static HRESULT made(T *object, REFIID iid, void **out)
@@ -1076,6 +1336,9 @@ struct Device final : Com<Stub_ID3D12Device10> {
                 }
                 return E_NOTIMPL;
             }
+            // 真没内存和我们建不成分不开：说一行，程序报「显存不够」时好查是哪一个
+            kgpu_say("建资源失败 %08lx：维数 %u 格式 %u 宽 %lu 高 %u 层 %u mip %u 标志 %x 放进堆 %u", (unsigned long)status, (UINT)desc->Dimension,
+                     (UINT)desc->Format, (unsigned long)desc->Width, desc->Height, desc->DepthOrArraySize, desc->MipLevels, (UINT)desc->Flags, heap ? 1u : 0u);
             return E_OUTOFMEMORY;
         }
         if (!out) { // 文档：ppvResource 给 NULL 只试建不建得成，答 S_FALSE
@@ -1204,6 +1467,47 @@ struct Device final : Com<Stub_ID3D12Device10> {
         }
         return made(sig, iid, out);
     }
+    // 查询堆。真 Windows 实测（answers 的 query_heaps）：个数给 0 答 E_INVALIDARG
+    HRESULT __stdcall CreateQueryHeap(const D3D12_QUERY_HEAP_DESC *desc, REFIID iid, void **out) override
+    {
+        if (out) *out = NULL;
+        if (!desc || !desc->Count) return E_INVALIDARG;
+        uint32_t type;
+        switch (desc->Type) {
+        case D3D12_QUERY_HEAP_TYPE_OCCLUSION: type = KGPU_QUERY_OCCLUSION; break;
+        case D3D12_QUERY_HEAP_TYPE_TIMESTAMP:
+        case D3D12_QUERY_HEAP_TYPE_COPY_QUEUE_TIMESTAMP: type = KGPU_QUERY_TIMESTAMP; break;
+        case D3D12_QUERY_HEAP_TYPE_PIPELINE_STATISTICS: {
+            static bool said;
+            kgpu_not_done(said, "管线统计查询（建得出来，解析出来全 0）");
+            type = KGPU_QUERY_STATISTICS;
+            break;
+        }
+        default: {
+            static bool said;
+            kgpu_not_done(said, "CreateQueryHeap 这种堆");
+            return E_NOTIMPL;
+        }
+        }
+        kgpu_query_heap_create args = { type, desc->Count, 0 };
+        NTSTATUS status = kgpu_call(KGPU_QUERY_HEAP_CREATE, &args);
+        if (status < 0 || !args.heap) {
+            kgpu_say("建查询堆失败 %08lx：种类 %u 个数 %u", (unsigned long)status, (UINT)desc->Type, desc->Count);
+            return E_OUTOFMEMORY;
+        }
+        QueryHeap *heap = new (std::nothrow) QueryHeap;
+        if (!heap) {
+            kgpu_drop(args.heap);
+            return E_OUTOFMEMORY;
+        }
+        heap->type = desc->Type;
+        heap->object = args.heap;
+        if (!out) {
+            heap->Release();
+            return S_FALSE;
+        }
+        return made(heap, iid, out);
+    }
     HRESULT __stdcall CreateHeap(const D3D12_HEAP_DESC *desc, REFIID iid, void **out) override
     {
         if (out) *out = NULL;
@@ -1218,7 +1522,9 @@ struct Device final : Com<Stub_ID3D12Device10> {
         bool visible = type == D3D12_HEAP_TYPE_UPLOAD || type == D3D12_HEAP_TYPE_READBACK ||
                        (type == D3D12_HEAP_TYPE_CUSTOM && desc->Properties.CPUPageProperty != D3D12_CPU_PAGE_PROPERTY_NOT_AVAILABLE);
         kgpu_heap_create args = { desc->SizeInBytes, visible, 0, 0 };
-        if (kgpu_call(KGPU_HEAP_CREATE, &args) < 0 || !args.heap) {
+        NTSTATUS status = kgpu_call(KGPU_HEAP_CREATE, &args);
+        if (status < 0 || !args.heap) {
+            kgpu_say("建堆失败 %08lx：大小 %lu 种类 %u 标志 %x", (unsigned long)status, (unsigned long)desc->SizeInBytes, (UINT)type, (UINT)desc->Flags);
             heap->Release();
             return E_OUTOFMEMORY;
         }

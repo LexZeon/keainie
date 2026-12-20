@@ -15,6 +15,7 @@ struct Adapter final : Com<Stub_IDXGIAdapter4> {
     ~Adapter() { factory->Release(); }
     bool is(REFIID iid) override { return one_of<IDXGIObject, IDXGIAdapter, IDXGIAdapter1, IDXGIAdapter2, IDXGIAdapter3, IDXGIAdapter4>(iid); }
     HRESULT __stdcall GetParent(REFIID iid, void **parent) override { return factory->QueryInterface(iid, parent); }
+    KGPU_PRIVATE_DATA
 
     // 四个版本的描述开头一样，后面各多几项；先填最长的，再照各自的长度拷
     void describe(DXGI_ADAPTER_DESC3 &desc)
@@ -25,7 +26,7 @@ struct Adapter final : Com<Stub_IDXGIAdapter4> {
         desc.VendorId = 0x106b; // 苹果的 PCI 厂商号
         // 苹果芯片上显存和内存是同一块：把系统建议这块显卡最多用的量报成专用显存，程序拿它当预算
         desc.DedicatedVideoMemory = (SIZE_T)info.recommended_bytes;
-        desc.AdapterLuid.LowPart = 1;
+        desc.AdapterLuid = kgpu_adapter_luid();
     }
     HRESULT __stdcall GetDesc(DXGI_ADAPTER_DESC *desc) override
     {
@@ -127,6 +128,15 @@ struct Factory final : Com<Stub_IDXGIFactory7> {
     HRESULT __stdcall EnumAdapters(UINT index, IDXGIAdapter **out) override { return adapter(index, __uuidof(IDXGIAdapter), (void **)out); }
     HRESULT __stdcall EnumAdapters1(UINT index, IDXGIAdapter1 **out) override { return adapter(index, __uuidof(IDXGIAdapter1), (void **)out); }
     HRESULT __stdcall EnumAdapterByGpuPreference(UINT index, DXGI_GPU_PREFERENCE, REFIID iid, void **out) override { return adapter(index, iid, out); }
+    // 文档「IDXGIFactory4::EnumAdapterByLuid」：按 LUID 找回显卡（程序常拿 ID3D12Device::GetAdapterLuid 的数来找），找不到答 DXGI_ERROR_NOT_FOUND
+    HRESULT __stdcall EnumAdapterByLuid(LUID luid, REFIID iid, void **out) override
+    {
+        LUID ours = kgpu_adapter_luid();
+        if (luid.LowPart == ours.LowPart && luid.HighPart == ours.HighPart) return adapter(0, iid, out);
+        if (out) *out = NULL;
+        return DXGI_ERROR_NOT_FOUND;
+    }
+    KGPU_PRIVATE_DATA
     // 软件适配器（WARP）我们没有：答没找到
     HRESULT __stdcall EnumWarpAdapter(REFIID, void **out) override
     {

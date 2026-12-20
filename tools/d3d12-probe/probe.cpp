@@ -1446,6 +1446,387 @@ static void draw_indexed_and_indirect(ID3D12Device *device)
 }
 
 // 间接计算：计算那题的着色器（根常量 2 个、根 UAV），命令签名只有 DISPATCH。四个输出缓冲各 128 个数：
+// ---- 查询堆：遮挡（数像素）、二值遮挡、时间戳，解析到缓冲 ----
+// 画法和带索引那题一样：左下方块两个三角形 484 个像素，一个三角形 231 个
+// 围栏在 CPU 上等（文档「ID3D12Fence::SetEventOnCompletion」：事件给 NULL 是等到那个值才回来）：
+// 另一个线程过一会儿推围栏，这边先拿空事件等；再挂 100 个事件（各等一个值），推到 60 时看前 60 个亮了、后面的没亮，推到 100 看全亮
+struct FenceLater {
+    ID3D12Fence *fence;
+    UINT64 value;
+};
+static DWORD __stdcall fence_later(void *raw)
+{
+    FenceLater *later = (FenceLater *)raw;
+    Sleep(200);
+    later->fence->Signal(later->value);
+    return 0;
+}
+static void fence_waits(ID3D12Device *device)
+{
+    ID3D12Fence *fence = NULL;
+    if (FAILED(device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&fence)))) return;
+    FenceLater later = { fence, 5 };
+    HANDLE thread = CreateThread(NULL, 0, fence_later, &later, 0, NULL);
+    DWORD start = GetTickCount();
+    HRESULT hr_null = fence->SetEventOnCompletion(5, NULL);
+    DWORD waited = GetTickCount() - start;
+    UINT64 after = fence->GetCompletedValue();
+    WaitForSingleObject(thread, INFINITE);
+    CloseHandle(thread);
+    HRESULT hr_reached = fence->SetEventOnCompletion(3, NULL); // 已经到了：马上回来
+    HANDLE events[100];
+    HRESULT hr_many = S_OK;
+    for (int i = 0; i < 100; i++) {
+        events[i] = CreateEventW(NULL, TRUE, FALSE, NULL);
+        HRESULT hr = fence->SetEventOnCompletion(6 + i, events[i]);
+        if (FAILED(hr)) hr_many = hr;
+    }
+    fence->Signal(65); // 等 6..65 的那 60 个该亮
+    int lit = 0, early = 0;
+    for (int i = 0; i < 100; i++) {
+        bool on = WaitForSingleObject(events[i], 0) == WAIT_OBJECT_0;
+        if (on && i < 60) lit++;
+        if (on && i >= 60) early++;
+    }
+    fence->Signal(105);
+    int all = 0;
+    for (int i = 0; i < 100; i++) {
+        all += WaitForSingleObject(events[i], 0) == WAIT_OBJECT_0;
+        CloseHandle(events[i]);
+    }
+    line("fence_waits", "null=%08lx waited=%d after=%llu reached=%08lx many=%08lx lit=%d early=%d all=%d", hr_null, waited >= 100,
+         (unsigned long long)after, hr_reached, hr_many, lit, early, all);
+    fence->Release();
+}
+
+// 私有数据（文档「ID3D12Object::SetPrivateData」「GetPrivateData」「SetPrivateDataInterface」「SetName」）和找回显卡
+// （「ID3D12Device::GetAdapterLuid」「IDXGIFactory4::EnumAdapterByLuid」）
+static const GUID probe_guid_a = { 0x6b1f0c11, 0x2d3e, 0x4f50, { 0x81, 0x92, 0xa3, 0xb4, 0xc5, 0xd6, 0xe7, 0xf8 } };
+static const GUID probe_guid_b = { 0x6b1f0c12, 0x2d3e, 0x4f50, { 0x81, 0x92, 0xa3, 0xb4, 0xc5, 0xd6, 0xe7, 0xf8 } };
+static const GUID probe_guid_c = { 0x6b1f0c13, 0x2d3e, 0x4f50, { 0x81, 0x92, 0xa3, 0xb4, 0xc5, 0xd6, 0xe7, 0xf8 } };
+// 调试名存在哪个 GUID 下（公开 SDK 的 d3dcommon.h 里叫 WKPDID_D3DDebugObjectNameW）：拿 SetName 以后读回来对过
+static const GUID probe_debug_name = { 0x4cca5fd8, 0x921f, 0x42c8, { 0x85, 0x66, 0x70, 0xca, 0xf2, 0xa9, 0xb7, 0x41 } };
+static void private_data(ID3D12Device *device, IDXGIFactory4 *factory, IDXGIAdapter1 *adapter)
+{
+    ID3D12Fence *fence = NULL, *other = NULL;
+    if (FAILED(device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&fence)))) return;
+    if (FAILED(device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&other)))) return;
+    const unsigned char bytes[8] = { 1, 2, 3, 4, 5, 6, 7, 8 };
+    HRESULT hr_set = fence->SetPrivateData(probe_guid_a, 8, bytes);
+    UINT size_ask = 0;
+    HRESULT hr_ask = fence->GetPrivateData(probe_guid_a, &size_ask, NULL);
+    unsigned char got[16] = {};
+    UINT size_small = 4;
+    HRESULT hr_small = fence->GetPrivateData(probe_guid_a, &size_small, got);
+    int small_untouched = got[0] == 0;
+    UINT size_big = 16;
+    HRESULT hr_big = fence->GetPrivateData(probe_guid_a, &size_big, got);
+    int same = !memcmp(got, bytes, 8);
+    UINT size_missing = 16;
+    HRESULT hr_missing = fence->GetPrivateData(probe_guid_b, &size_missing, got);
+    HRESULT hr_again = fence->SetPrivateData(probe_guid_a, 3, bytes + 4); // 同一个 GUID 再设：换成新的
+    UINT size_again = 16;
+    fence->GetPrivateData(probe_guid_a, &size_again, got);
+    int replaced = size_again == 3 && got[0] == 5;
+    HRESULT hr_remove = fence->SetPrivateData(probe_guid_a, 0, NULL);
+    UINT size_removed = 16;
+    HRESULT hr_removed = fence->GetPrivateData(probe_guid_a, &size_removed, got);
+    line("private_data", "set=%08lx ask=%08lx/%u small=%08lx/%u untouched=%d big=%08lx/%u same=%d missing=%08lx/%u again=%08lx replaced=%d remove=%08lx removed=%08lx/%u",
+         hr_set, hr_ask, size_ask, hr_small, size_small, small_untouched, hr_big, size_big, same, hr_missing, size_missing, hr_again, replaced, hr_remove,
+         hr_removed, size_removed);
+
+    HRESULT hr_name = fence->SetName(L"abc");
+    UINT size_name = 0;
+    HRESULT hr_name_ask = fence->GetPrivateData(probe_debug_name, &size_name, NULL);
+    wchar_t name[8] = {};
+    UINT size_name_read = sizeof name;
+    fence->GetPrivateData(probe_debug_name, &size_name_read, name);
+    // 接口：存的时候 AddRef，读出来再 AddRef，换掉或者对象没了才 Release
+    other->AddRef();
+    ULONG refs_before = other->Release();
+    HRESULT hr_iface = fence->SetPrivateDataInterface(probe_guid_c, other);
+    other->AddRef();
+    ULONG refs_stored = other->Release();
+    IUnknown *back = NULL;
+    UINT size_iface = sizeof back;
+    HRESULT hr_iface_get = fence->GetPrivateData(probe_guid_c, &size_iface, &back);
+    other->AddRef();
+    ULONG refs_read = other->Release();
+    int same_object = back == (IUnknown *)other;
+    if (back) back->Release();
+    fence->SetPrivateData(probe_guid_c, 0, NULL);
+    other->AddRef();
+    ULONG refs_cleared = other->Release();
+    line("private_name", "name=%08lx ask=%08lx/%u read=%ls iface=%08lx get=%08lx/%u same=%d refs=%lu,%lu,%lu,%lu", hr_name, hr_name_ask, size_name, name, hr_iface,
+         hr_iface_get, size_iface, same_object, refs_before, refs_stored, refs_read, refs_cleared);
+    // 对象没了，存着的接口跟着 Release
+    fence->SetPrivateDataInterface(probe_guid_c, other);
+    fence->Release();
+    other->AddRef();
+    ULONG refs_after_owner = other->Release();
+    other->Release();
+
+    DXGI_ADAPTER_DESC1 desc = {};
+    adapter->GetDesc1(&desc);
+    LUID luid = device->GetAdapterLuid();
+    IDXGIAdapter1 *found = NULL;
+    HRESULT hr_found = factory->EnumAdapterByLuid(luid, IID_PPV_ARGS(&found));
+    DXGI_ADAPTER_DESC1 found_desc = {};
+    if (found) found->GetDesc1(&found_desc);
+    LUID wrong = { desc.AdapterLuid.LowPart ^ 0x5a5a5a5a, desc.AdapterLuid.HighPart ^ 0x1234 };
+    IDXGIAdapter1 *none = (IDXGIAdapter1 *)1;
+    HRESULT hr_wrong = factory->EnumAdapterByLuid(wrong, IID_PPV_ARGS(&none));
+    line("adapter_luid", "same=%d found=%08lx found_same=%d wrong=%08lx wrong_out=%d owner_gone=%lu", luid.LowPart == desc.AdapterLuid.LowPart && luid.HighPart == desc.AdapterLuid.HighPart,
+         hr_found, found && found_desc.AdapterLuid.LowPart == luid.LowPart && found_desc.AdapterLuid.HighPart == luid.HighPart, hr_wrong, none == NULL,
+         refs_after_owner);
+    if (found) found->Release();
+}
+
+// 队列在 GPU 上等围栏（文档「ID3D12CommandQueue::Wait」）：调用马上回来，排在后面的活等围栏到了值才做
+static UINT64 wait_fence(ID3D12Fence *fence, UINT64 value, DWORD ms)
+{
+    HANDLE done = CreateEventW(NULL, FALSE, FALSE, NULL);
+    fence->SetEventOnCompletion(value, done);
+    WaitForSingleObject(done, ms);
+    CloseHandle(done);
+    return fence->GetCompletedValue();
+}
+static void queue_wait(ID3D12Device *device)
+{
+    Submit a, b;
+    if (!a.open(device, D3D12_COMMAND_LIST_TYPE_DIRECT) || !b.open(device, D3D12_COMMAND_LIST_TYPE_COPY)) return;
+    ID3D12Fence *gate = NULL, *second = NULL;
+    device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&gate));
+    device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&second));
+    ID3D12Resource *upload = make_buffer(device, D3D12_HEAP_TYPE_UPLOAD, 256, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_GENERIC_READ);
+    ID3D12Resource *readback = make_buffer(device, D3D12_HEAP_TYPE_READBACK, 256, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_COPY_DEST);
+    if (!gate || !second || !upload || !readback) return;
+    unsigned char *up = NULL, *back = NULL;
+    upload->Map(0, NULL, (void **)&up);
+    memset(up, 0x11, 256);
+    readback->Map(0, NULL, (void **)&back);
+    memset(back, 0, 256);
+    ID3D12GraphicsCommandList *list = NULL;
+    device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, a.allocator, NULL, IID_PPV_ARGS(&list));
+    list->CopyBufferRegion(readback, 0, upload, 0, 256);
+    list->Close();
+    ID3D12CommandList *lists[] = { list };
+
+    HRESULT hr_wait = a.queue->Wait(gate, 1);
+    a.queue->ExecuteCommandLists(1, lists);
+    a.queue->Signal(a.fence, 1);
+    Sleep(200);
+    UINT64 early = a.fence->GetCompletedValue();
+    int copied_early = back[0] != 0;
+    gate->Signal(1);
+    UINT64 after = wait_fence(a.fence, 1, 5000);
+    int copied = back[0] == 0x11 && back[255] == 0x11;
+
+    // 别的队列推：拷贝队列推 gate 到 2，这条队列等 2
+    a.queue->Wait(gate, 2);
+    a.queue->Signal(a.fence, 2);
+    b.queue->Signal(gate, 2);
+    UINT64 cross = wait_fence(a.fence, 2, 5000);
+    // 已经到了的值：不用等
+    a.queue->Wait(gate, 1);
+    a.queue->Signal(a.fence, 3);
+    UINT64 reached = wait_fence(a.fence, 3, 5000);
+    // 两个等叠着：gate 到了还得等 second
+    a.queue->Wait(gate, 3);
+    a.queue->Wait(second, 1);
+    a.queue->Signal(a.fence, 4);
+    gate->Signal(3);
+    Sleep(200);
+    UINT64 middle = a.fence->GetCompletedValue();
+    second->Signal(1);
+    UINT64 stacked = wait_fence(a.fence, 4, 5000);
+    line("queue_wait", "wait=%08lx early=%llu copied_early=%d after=%llu copied=%d cross=%llu reached=%llu middle=%llu stacked=%llu", hr_wait,
+         (unsigned long long)early, copied_early, (unsigned long long)after, copied, (unsigned long long)cross, (unsigned long long)reached,
+         (unsigned long long)middle, (unsigned long long)stacked);
+
+    // 程序的线程上交 200 次加推 200 次花多久（只看不比：每台机器不一样）
+    LARGE_INTEGER frequency, start, end;
+    QueryPerformanceFrequency(&frequency);
+    QueryPerformanceCounter(&start);
+    for (UINT64 i = 0; i < 200; i++) {
+        a.queue->ExecuteCommandLists(1, lists);
+        a.queue->Signal(a.fence, 5 + i);
+    }
+    QueryPerformanceCounter(&end);
+    UINT64 last = wait_fence(a.fence, 204, 10000);
+    line("info_queue_timing", "submit_and_signal_200=%lluus done=%d", (unsigned long long)((end.QuadPart - start.QuadPart) * 1000000 / frequency.QuadPart), last == 204);
+    list->Release();
+    upload->Release();
+    readback->Release();
+    gate->Release();
+    second->Release();
+}
+
+static void queries(ID3D12Device *device)
+{
+    D3D12_QUERY_HEAP_DESC desc = {};
+    ID3D12QueryHeap *timestamps = NULL, *occlusion = NULL, *statistics = NULL, *empty = NULL;
+    desc.Type = D3D12_QUERY_HEAP_TYPE_TIMESTAMP;
+    desc.Count = 4;
+    HRESULT hr_ts = device->CreateQueryHeap(&desc, IID_PPV_ARGS(&timestamps));
+    desc.Type = D3D12_QUERY_HEAP_TYPE_OCCLUSION;
+    HRESULT hr_occ = device->CreateQueryHeap(&desc, IID_PPV_ARGS(&occlusion));
+    desc.Type = D3D12_QUERY_HEAP_TYPE_PIPELINE_STATISTICS;
+    desc.Count = 1;
+    HRESULT hr_stat = device->CreateQueryHeap(&desc, IID_PPV_ARGS(&statistics));
+    desc.Type = D3D12_QUERY_HEAP_TYPE_OCCLUSION;
+    desc.Count = 0;
+    HRESULT hr_empty = device->CreateQueryHeap(&desc, IID_PPV_ARGS(&empty));
+    if (empty) empty->Release();
+    line("query_heaps", "timestamp=%08lx occlusion=%08lx statistics=%08lx empty=%08lx", hr_ts, hr_occ, hr_stat, hr_empty);
+    if (statistics) statistics->Release();
+    if (!timestamps || !occlusion) return;
+
+    Submit gpu;
+    Canvas canvas;
+    ID3D12RootSignature *root = NULL;
+    ID3DBlob *blob = NULL;
+    ID3D12PipelineState *pipeline = NULL;
+    D3D12_ROOT_SIGNATURE_DESC root_desc = {};
+    root_desc.Flags = D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT;
+    HRESULT hr = gpu.open(device, D3D12_COMMAND_LIST_TYPE_DIRECT) && canvas.open(device) ? S_OK : E_FAIL;
+    if (SUCCEEDED(hr)) hr = D3D12SerializeRootSignature(&root_desc, D3D_ROOT_SIGNATURE_VERSION_1, &blob, NULL);
+    if (SUCCEEDED(hr)) hr = device->CreateRootSignature(0, blob->GetBufferPointer(), blob->GetBufferSize(), IID_PPV_ARGS(&root));
+    D3D12_INPUT_ELEMENT_DESC layout[] = {
+        { "POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, 0, D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0 },
+        { "COLOR", 0, DXGI_FORMAT_R32G32B32A32_FLOAT, 0, 12, D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0 },
+    };
+    D3D12_GRAPHICS_PIPELINE_STATE_DESC pso = {};
+    pso.pRootSignature = root;
+    pso.VS = { triangle_vs_dxil, sizeof triangle_vs_dxil };
+    pso.PS = { triangle_ps_dxil, sizeof triangle_ps_dxil };
+    pso.BlendState.RenderTarget[0].RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
+    pso.SampleMask = 0xffffffff;
+    pso.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID;
+    pso.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;
+    pso.RasterizerState.DepthClipEnable = TRUE;
+    pso.InputLayout = { layout, 2 };
+    pso.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
+    pso.NumRenderTargets = 1;
+    pso.RTVFormats[0] = DXGI_FORMAT_R8G8B8A8_UNORM;
+    pso.SampleDesc.Count = 1;
+    if (SUCCEEDED(hr)) hr = device->CreateGraphicsPipelineState(&pso, IID_PPV_ARGS(&pipeline));
+    const float data[4][7] = {
+        { -0.75f, -0.75f, 0, 1, 0, 0, 1 }, { -0.0625f, -0.75f, 0, 0, 1, 0, 1 }, { -0.75f, -0.0625f, 0, 0, 0, 1, 1 }, { -0.0625f, -0.0625f, 0, 1, 1, 1, 1 },
+    };
+    const UINT16 indices[] = { 0, 1, 2, 2, 1, 3 };
+    ID3D12Resource *vertices = SUCCEEDED(hr) ? upload_bytes(device, data, sizeof data) : NULL;
+    ID3D12Resource *index = SUCCEEDED(hr) ? upload_bytes(device, indices, sizeof indices) : NULL;
+    ID3D12Resource *results = make_buffer(device, D3D12_HEAP_TYPE_READBACK, 128, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_COPY_DEST);
+    ID3D12GraphicsCommandList *list = NULL;
+    if (FAILED(hr) || !vertices || !index || !results ||
+        FAILED(device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, gpu.allocator, pipeline, IID_PPV_ARGS(&list)))) {
+        line("query_setup", "failed hr=%08lx", hr);
+        return;
+    }
+    D3D12_VERTEX_BUFFER_VIEW vb = { vertices->GetGPUVirtualAddress(), (UINT)sizeof data, (UINT)sizeof data[0] };
+    D3D12_INDEX_BUFFER_VIEW ib = { index->GetGPUVirtualAddress(), (UINT)sizeof indices, DXGI_FORMAT_R16_UINT };
+    auto prepare = [&]() {
+        list->SetGraphicsRootSignature(root);
+        canvas.begin(list);
+        list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        list->IASetVertexBuffers(0, 1, &vb);
+        list->IASetIndexBuffer(&ib);
+    };
+    // 第一遍：时间戳 0；遮挡 0 画方块；二值 1 画方块；遮挡 2、二值 3 什么都不画；时间戳 1
+    list->EndQuery(timestamps, D3D12_QUERY_TYPE_TIMESTAMP, 0);
+    prepare();
+    list->BeginQuery(occlusion, D3D12_QUERY_TYPE_OCCLUSION, 0);
+    list->DrawIndexedInstanced(6, 1, 0, 0, 0);
+    list->EndQuery(occlusion, D3D12_QUERY_TYPE_OCCLUSION, 0);
+    list->BeginQuery(occlusion, D3D12_QUERY_TYPE_BINARY_OCCLUSION, 1);
+    list->DrawIndexedInstanced(6, 1, 0, 0, 0);
+    list->EndQuery(occlusion, D3D12_QUERY_TYPE_BINARY_OCCLUSION, 1);
+    list->BeginQuery(occlusion, D3D12_QUERY_TYPE_OCCLUSION, 2);
+    list->EndQuery(occlusion, D3D12_QUERY_TYPE_OCCLUSION, 2);
+    list->BeginQuery(occlusion, D3D12_QUERY_TYPE_BINARY_OCCLUSION, 3);
+    list->EndQuery(occlusion, D3D12_QUERY_TYPE_BINARY_OCCLUSION, 3);
+    list->EndQuery(timestamps, D3D12_QUERY_TYPE_TIMESTAMP, 1);
+    canvas.end(list);
+    list->ResolveQueryData(occlusion, D3D12_QUERY_TYPE_OCCLUSION, 0, 1, results, 0);
+    list->ResolveQueryData(occlusion, D3D12_QUERY_TYPE_BINARY_OCCLUSION, 1, 1, results, 8);
+    list->ResolveQueryData(occlusion, D3D12_QUERY_TYPE_OCCLUSION, 2, 1, results, 16);
+    list->ResolveQueryData(occlusion, D3D12_QUERY_TYPE_BINARY_OCCLUSION, 3, 1, results, 24);
+    list->ResolveQueryData(timestamps, D3D12_QUERY_TYPE_TIMESTAMP, 0, 2, results, 32);
+    HRESULT closed = list->Close();
+    DWORD waited = gpu.run(list);
+    // 第二遍（重用同一个堆）：遮挡 0 画一个三角形；遮挡 1 画方块、换一次渲染目标、再画一个三角形（一个查询跨两次设渲染目标）
+    gpu.allocator->Reset();
+    list->Reset(gpu.allocator, pipeline);
+    prepare();
+    list->BeginQuery(occlusion, D3D12_QUERY_TYPE_OCCLUSION, 0);
+    list->DrawIndexedInstanced(3, 1, 0, 0, 0);
+    list->EndQuery(occlusion, D3D12_QUERY_TYPE_OCCLUSION, 0);
+    list->BeginQuery(occlusion, D3D12_QUERY_TYPE_OCCLUSION, 1);
+    list->DrawIndexedInstanced(6, 1, 0, 0, 0);
+    list->OMSetRenderTargets(1, &canvas.rtv, FALSE, NULL);
+    list->DrawIndexedInstanced(3, 1, 0, 0, 0);
+    list->EndQuery(occlusion, D3D12_QUERY_TYPE_OCCLUSION, 1);
+    list->EndQuery(timestamps, D3D12_QUERY_TYPE_TIMESTAMP, 2);
+    canvas.end(list);
+    list->ResolveQueryData(occlusion, D3D12_QUERY_TYPE_OCCLUSION, 0, 2, results, 48);
+    list->ResolveQueryData(timestamps, D3D12_QUERY_TYPE_TIMESTAMP, 2, 1, results, 64);
+    HRESULT closed2 = list->Close();
+    DWORD waited2 = gpu.run(list);
+    UINT64 *v = NULL;
+    HRESULT hr_map = results->Map(0, NULL, (void **)&v);
+    if (SUCCEEDED(hr_map) && v) {
+        line("query_occlusion", "close=%08lx wait=%lu square=%llu binary=%llu nothing=%llu binary_nothing=%llu", closed, waited, (unsigned long long)v[0],
+             (unsigned long long)v[1], (unsigned long long)v[2], (unsigned long long)v[3]);
+        line("query_again", "close=%08lx wait=%lu triangle=%llu across_targets=%llu removed=%08lx", closed2, waited2, (unsigned long long)v[6],
+             (unsigned long long)v[7], device->GetDeviceRemovedReason());
+        UINT64 frequency = 0;
+        gpu.queue->GetTimestampFrequency(&frequency);
+        // 时间戳：不是 0、往前走、两遍之间（隔着一次等待）也往前走，差多少换成微秒看是不是在 0～1 秒里
+        double micro = frequency ? (double)(v[8] - v[4]) * 1e6 / (double)frequency : -1;
+        line("query_timestamps", "nonzero=%d forward=%d later=%d within_second=%d", v[4] != 0, v[5] >= v[4], v[8] > v[5], micro >= 0 && micro < 1e6);
+        results->Unmap(0, NULL);
+    } else {
+        line("query_occlusion", "map=%08lx", hr_map);
+    }
+    // 大堆：8192 个时间戳（游戏建的就是这么大），在第 4100 个和最后一个上采，解析成两段
+    ID3D12QueryHeap *big = NULL;
+    D3D12_QUERY_HEAP_DESC big_desc = { D3D12_QUERY_HEAP_TYPE_TIMESTAMP, 8192, 0 };
+    HRESULT hr_big = device->CreateQueryHeap(&big_desc, IID_PPV_ARGS(&big));
+    if (big) {
+        gpu.allocator->Reset();
+        list->Reset(gpu.allocator, pipeline);
+        list->EndQuery(big, D3D12_QUERY_TYPE_TIMESTAMP, 4095);
+        list->EndQuery(big, D3D12_QUERY_TYPE_TIMESTAMP, 4100);
+        prepare();
+        list->DrawIndexedInstanced(6, 1, 0, 0, 0);
+        list->EndQuery(big, D3D12_QUERY_TYPE_TIMESTAMP, 4096);
+        list->EndQuery(big, D3D12_QUERY_TYPE_TIMESTAMP, 8191);
+        canvas.end(list);
+        list->ResolveQueryData(big, D3D12_QUERY_TYPE_TIMESTAMP, 4100, 1, results, 80);
+        list->ResolveQueryData(big, D3D12_QUERY_TYPE_TIMESTAMP, 8191, 1, results, 88);
+        list->ResolveQueryData(big, D3D12_QUERY_TYPE_TIMESTAMP, 4095, 2, results, 96); // 跨 4096 那条缝
+        list->Close();
+        gpu.run(list);
+        if (SUCCEEDED(results->Map(0, NULL, (void **)&v)) && v) {
+            line("query_big", "create=%08lx nonzero=%d forward=%d across=%d", hr_big, v[10] != 0, v[11] >= v[10], v[12] != 0 && v[13] >= v[12]);
+            results->Unmap(0, NULL);
+        }
+        big->Release();
+    } else {
+        line("query_big", "create=%08lx", hr_big);
+    }
+    list->Release();
+    results->Release();
+    index->Release();
+    vertices->Release();
+    pipeline->Release();
+    root->Release();
+    blob->Release();
+    occlusion->Release();
+    timestamps->Release();
+}
+
 // 不带计数画两条（1 组、2 组：都写满）；计数 1（只有 1 组：后 64 个还是 0）；计数 0（全 0）；计数 9 最多 1（只有第一条）
 static void dispatch_indirect(ID3D12Device *device)
 {
@@ -2103,6 +2484,10 @@ int main(int argc, char **argv)
     footprints(device);
     typeless_views(device);
     texture_shapes(device);
+    queries(device);
+    fence_waits(device);
+    private_data(device, factory, adapter);
+    queue_wait(device);
     line("release", "%lu", device->Release());
     printf("END\tok\n");
     return 0;

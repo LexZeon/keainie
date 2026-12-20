@@ -8,8 +8,10 @@
 #import <objc/runtime.h>
 #include "../kgpu.h"
 #include "../dxil/dxil.h"
+#include <condition_variable>
 #include <map>
 #include <mutex>
+#include <set>
 #include <strings.h>
 
 #define STATUS_SUCCESS 0u
@@ -34,8 +36,14 @@ static id<MTLCommandQueue> queue(void)
 }
 
 // 最后交出去的那个命令缓冲：等它画完，前面的也都画完了（同一个队列按次序）
-static id<MTLCommandBuffer> last_committed;
-static std::mutex last_lock;
+// 交出去的命令缓冲按交的先后编号（编号和提交在 commit_lock 里一起做，号码的先后就是提交的先后）。
+// 一个做完（连同 CPU 上解析时间戳）就记进 finished，done 只连续往前走：done 是 n 说明 1..n 都做完了
+static std::mutex commit_lock;
+static uint64_t committed;
+static std::mutex done_lock;
+static std::condition_variable done_changed;
+static uint64_t done;
+static std::set<uint64_t> finished;
 
 static uint64_t give(id object) { return (uint64_t)(uintptr_t)(__bridge_retained void *)object; }
 static id borrow(uint64_t handle) { return (__bridge id)(void *)(uintptr_t)handle; }
@@ -195,6 +203,115 @@ static unsigned texture_create(void *raw)
     if (!texture) return STATUS_NO_MEMORY;
     args->texture = give(texture);
     return STATUS_SUCCESS;
+}
+
+// 查询堆。遮挡：一个可见性结果缓冲，渲染过程用「累加」，开始查询时那一格必须是 0（建的时候清 0，解析完清 0；
+// 没解析又开始的，先停下渲染过程单独清那一格）。时间戳：Metal 的计数器采样缓冲，在一个只派一个线程的计算过程结束时采（苹果芯片只能在过程边界采）
+@interface KeainieQueryHeap : NSObject {
+@public
+    uint32_t type, count;
+    id<MTLBuffer> values;                // 遮挡的结果、时间戳解析出来的中转、管线统计的 0
+    NSMutableArray<id<MTLCounterSampleBuffer>> *samples; // 时间戳：一个采样缓冲装不下太多（8192 个就建不成），分块
+    uint32_t chunk;                      // 一块几个
+    std::vector<uint8_t> dirty;          // 遮挡：这一格开始过、还没清 0
+}
+@end
+@implementation KeainieQueryHeap
+@end
+
+static unsigned query_heap_create(void *raw)
+{
+    struct kgpu_query_heap_create *args = (struct kgpu_query_heap_create *)raw;
+    args->heap = 0;
+    if (!args->count || args->type > KGPU_QUERY_STATISTICS) return STATUS_INVALID_PARAMETER;
+    KeainieQueryHeap *heap = [KeainieQueryHeap new];
+    heap->type = args->type;
+    heap->count = args->count;
+    NSUInteger each = args->type == KGPU_QUERY_STATISTICS ? 88 : 8;
+    heap->values = [device() newBufferWithLength:each * args->count options:MTLResourceStorageModeShared];
+    if (!heap->values) return STATUS_NO_MEMORY;
+    memset(heap->values.contents, 0, each * args->count);
+    heap->dirty.assign(args->count, 0);
+    if (args->type == KGPU_QUERY_TIMESTAMP) {
+        id<MTLCounterSet> timestamps = nil;
+        for (id<MTLCounterSet> set in device().counterSets)
+            if ([set.name isEqualToString:MTLCommonCounterSetTimestamp]) timestamps = set;
+        if (!timestamps) return STATUS_NOT_SUPPORTED;
+        heap->samples = [NSMutableArray new];
+        // 一块先试 4096 个，建不成就减半，最小 64 个一块
+        bool all = false;
+        for (heap->chunk = MIN(args->count, 4096u); !all && heap->chunk; heap->chunk = heap->chunk > 64 ? heap->chunk / 2 : 0) {
+            [heap->samples removeAllObjects];
+            all = true;
+            for (uint32_t start = 0; start < args->count && all; start += heap->chunk) {
+                MTLCounterSampleBufferDescriptor *desc = [MTLCounterSampleBufferDescriptor new];
+                desc.counterSet = timestamps;
+                desc.sampleCount = MIN(heap->chunk, args->count - start);
+                desc.storageMode = MTLStorageModeShared;
+                NSError *failed = nil;
+                id<MTLCounterSampleBuffer> made = [device() newCounterSampleBufferWithDescriptor:desc error:&failed];
+                if (made) [heap->samples addObject:made];
+                else all = false;
+            }
+            if (all) break;
+        }
+        if (!all) return STATUS_NOT_SUPPORTED;
+    }
+    args->heap = give(heap);
+    return STATUS_SUCCESS;
+}
+
+static unsigned gpu_clock(void *raw)
+{
+    struct kgpu_clock *args = (struct kgpu_clock *)raw;
+    MTLTimestamp cpu = 0, gpu = 0;
+    [device() sampleTimestamps:&cpu gpuTimestamp:&gpu];
+    args->gpu = gpu;
+    return STATUS_SUCCESS;
+}
+
+// 解析查询：一格一个线程照抄（二值的折成 0、1），遮挡的抄完把那一格清 0；时间戳先从采样缓冲解析到中转再抄
+static id<MTLComputePipelineState> small_pipeline(const char *source, const char *name)
+{
+    NSError *failed = nil;
+    id<MTLLibrary> library = [device() newLibraryWithSource:[NSString stringWithUTF8String:source] options:nil error:&failed];
+    id<MTLFunction> function = [library newFunctionWithName:[NSString stringWithUTF8String:name]];
+    return function ? [device() newComputePipelineStateWithFunction:function error:&failed] : nil;
+}
+static id<MTLComputePipelineState> resolve_pipeline()
+{
+    static id<MTLComputePipelineState> made;
+    static std::once_flag once;
+    std::call_once(once, [] {
+        made = small_pipeline(R"(#include <metal_stdlib>
+using namespace metal;
+kernel void keainie_resolve(device ulong *from [[buffer(0)]], device ulong *to [[buffer(1)]], constant uint4 &p [[buffer(2)]], uint i [[thread_position_in_grid]])
+{
+    // p.x 从第几个 8 字节起、p.y 一共几个、p.z 二值、p.w 抄完清 0
+    if (i >= p.y) return;
+    ulong value = from[p.x + i];
+    to[i] = p.z ? (value != 0 ? 1ul : 0ul) : value;
+    if (p.w) from[p.x + i] = 0;
+}
+)", "keainie_resolve");
+    });
+    return made;
+}
+static id<MTLComputePipelineState> tick_pipeline()
+{
+    static id<MTLComputePipelineState> made;
+    static std::once_flag once;
+    std::call_once(once, [] { made = small_pipeline("kernel void keainie_tick(device uint *t [[buffer(0)]]) { t[0] += 1u; }", "keainie_tick"); });
+    return made;
+}
+// 采时间戳的小过程都写这一个缓冲：Metal 跟踪到写同一个缓冲，就让它们一个等一个，时间戳只往前走
+// （不这样的话互不相干的过程会交叠，后采的可能比先采的早，v5-38 撞上过）
+static id<MTLBuffer> tick_buffer()
+{
+    static id<MTLBuffer> made;
+    static std::once_flag once;
+    std::call_once(once, [] { made = [device() newBufferWithLength:16 options:MTLResourceStorageModePrivate]; });
+    return made;
 }
 
 // 换格式的视图挂在纹理身上（objc_setAssociatedObject，公开的运行时接口），纹理没了视图跟着没
@@ -374,19 +491,19 @@ static id<MTLFunction> shader_function(struct kgpu_pipeline_create *args, const 
 {
     std::string error;
     if (!kdxil::translate((const void *)(uintptr_t)bytes, (size_t)size, shader, error)) {
-        say(args, [NSString stringWithFormat:@"%s 翻不了：%s", which, error.c_str()]);
+        say(args, [NSString stringWithFormat:@"%@ 翻不了：%@", @(which), @(error.c_str())]); // %s 按系统默认编码读，不是 UTF-8
         return nil;
     }
     if (!shader.missing.empty()) {
-        NSMutableString *all = [NSMutableString stringWithFormat:@"%s 翻译还不会：", which];
-        for (const std::string &what : shader.missing) [all appendFormat:@"%s；", what.c_str()];
+        NSMutableString *all = [NSMutableString stringWithFormat:@"%@ 翻译还不会：", @(which)];
+        for (const std::string &what : shader.missing) [all appendFormat:@"%@；", @(what.c_str())];
         say(args, all);
         return nil;
     }
     NSError *failed = nil;
     id<MTLLibrary> library = [device() newLibraryWithSource:[NSString stringWithUTF8String:shader.msl.c_str()] options:nil error:&failed];
     if (!library) {
-        say(args, [NSString stringWithFormat:@"%s 翻出来的 Metal 编不过：%@", which, failed.localizedDescription]);
+        say(args, [NSString stringWithFormat:@"%@ 翻出来的 Metal 编不过：%@", @(which), failed.localizedDescription]);
         return nil;
     }
     return [library newFunctionWithName:@"keainie_main"];
@@ -448,7 +565,7 @@ static unsigned pipeline_create(void *raw)
             uint32_t bytes;
             MTLVertexFormat format = vertex_format(e.dxgi_format, bytes);
             if (e.slot >= KGPU_MAX_VERTEX_SLOTS || format == MTLVertexFormatInvalid) {
-                say(args, [NSString stringWithFormat:@"输入布局 %s：槽 %u 或格式 %u 还不认", name, e.slot, e.dxgi_format]);
+                say(args, [NSString stringWithFormat:@"输入布局 %@：槽 %u 或格式 %u 还不认", @(name), e.slot, e.dxgi_format]);
                 return STATUS_NOT_SUPPORTED;
             }
             uint32_t offset = e.offset == 0xffffffffu ? next_offset[e.slot] : e.offset;
@@ -475,7 +592,7 @@ static unsigned pipeline_create(void *raw)
         for (const kdxil::Element &input : vs.inputs) {
             if (input.system_value != 0) continue; // 系统值（顶点号、实例号）不从缓冲来
             if (layout.attributes[input.id].format == MTLVertexFormatInvalid) {
-                say(args, [NSString stringWithFormat:@"顶点着色器要的输入 %s%u 输入布局里没有", input.semantic.c_str(),
+                say(args, [NSString stringWithFormat:@"顶点着色器要的输入 %@%u 输入布局里没有", @(input.semantic.c_str()),
                                                      input.indices.empty() ? 0 : input.indices[0]]);
                 return STATUS_INVALID_PARAMETER;
             }
@@ -679,6 +796,17 @@ struct Recorder {
     } vertices[KGPU_MAX_VERTEX_SLOTS] = {};
     uint32_t width = 0, height = 0; // 当前渲染目标的大小（裁剪要夹在里面）
     uint32_t stencil_ref = 0;
+    id<MTLBuffer> visibility;    // 渲染过程的可见性结果缓冲（开着的遮挡查询那个堆的）
+    bool counting = false;       // 有遮挡查询开着
+    // 时间戳：命令缓冲跑完以后在 CPU 上解析，直接写进程序给的缓冲（见 KGPU_OP_RESOLVE_QUERY）
+    struct LateResolve {
+        KeainieQueryHeap *heap;
+        uint32_t first, count;
+        id<MTLBuffer> to;
+        uint64_t offset;
+    };
+    std::vector<LateResolve> late;
+    uint64_t counting_offset = 0;
     struct Index {
         id<MTLBuffer> buffer;
         uint64_t offset;
@@ -922,8 +1050,14 @@ struct Recorder {
                 height = (uint32_t)MAX(texture.height >> targets.depth_mip, (NSUInteger)1);
             }
         }
+        if (visibility) {
+            pass.visibilityResultBuffer = visibility;
+            // 一个查询跨好几个渲染过程时接着数。这个开关 macOS 26 才有：更老的系统上跨过程的查询只数到最后一段（还没补）
+            if (@available(macOS 26.0, *)) pass.visibilityResultType = MTLVisibilityResultTypeAccumulate;
+        }
         render = [commands renderCommandEncoderWithDescriptor:pass];
         if (!render) return false;
+        if (counting) [render setVisibilityResultMode:MTLVisibilityResultModeCounting offset:counting_offset];
         [render setStencilReferenceValue:stencil_ref];
         if (has_viewport) [render setViewport:viewport];
         apply_scissor();
@@ -1046,6 +1180,93 @@ static unsigned execute(void *raw)
                     [r.blitter() copyFromBuffer:borrow(copy->buffer) sourceOffset:copy->buffer_offset sourceBytesPerRow:copy->row_pitch
                             sourceBytesPerImage:image sourceSize:size toTexture:texture destinationSlice:copy->layer destinationLevel:copy->mip
                               destinationOrigin:MTLOriginMake(copy->x, copy->y, copy->z)];
+                break;
+            }
+            case KGPU_OP_QUERY: {
+                const struct kgpu_op_query *q = (const struct kgpu_op_query *)op;
+                KeainieQueryHeap *heap = borrow(q->heap);
+                if (!heap || q->index >= heap->count) {
+                    args->error = op->op;
+                    break;
+                }
+                if (heap->type == KGPU_QUERY_TIMESTAMP) {
+                    if (q->begin) break;
+                    r.end_render();
+                    r.end_blit();
+                    r.end_compute();
+                    MTLComputePassDescriptor *pass = [MTLComputePassDescriptor computePassDescriptor];
+                    pass.sampleBufferAttachments[0].sampleBuffer = heap->samples[q->index / heap->chunk];
+                    pass.sampleBufferAttachments[0].startOfEncoderSampleIndex = MTLCounterDontSample;
+                    pass.sampleBufferAttachments[0].endOfEncoderSampleIndex = q->index % heap->chunk;
+                    id<MTLComputeCommandEncoder> encoder = [r.commands computeCommandEncoderWithDescriptor:pass];
+                    [encoder setComputePipelineState:tick_pipeline()];
+                    [encoder setBuffer:tick_buffer() offset:0 atIndex:0];
+                    [encoder dispatchThreads:MTLSizeMake(1, 1, 1) threadsPerThreadgroup:MTLSizeMake(1, 1, 1)]; // 空的过程采不到
+                    [encoder endEncoding];
+                    break;
+                }
+                if (heap->type != KGPU_QUERY_OCCLUSION) break; // 管线统计还没做：解析出来是 0
+                if (!q->begin) {
+                    if (r.render && r.counting) [r.render setVisibilityResultMode:MTLVisibilityResultModeDisabled offset:0];
+                    r.counting = false;
+                    break;
+                }
+                if (heap->dirty[q->index]) { // 上次开始过、没解析：单独清 0
+                    r.end_render();
+                    [r.blitter() fillBuffer:heap->values range:NSMakeRange(q->index * 8, 8) value:0];
+                }
+                if (r.visibility != heap->values) {
+                    r.end_render();
+                    r.visibility = heap->values;
+                }
+                heap->dirty[q->index] = 1;
+                r.counting = true;
+                r.counting_offset = q->index * 8;
+                if (r.render) [r.render setVisibilityResultMode:MTLVisibilityResultModeCounting offset:r.counting_offset];
+                break;
+            }
+            case KGPU_OP_RESOLVE_QUERY: {
+                const struct kgpu_op_resolve_query *q = (const struct kgpu_op_resolve_query *)op;
+                KeainieQueryHeap *heap = borrow(q->heap);
+                if (!heap || q->first + q->count > heap->count || q->offset % 8) {
+                    args->error = op->op;
+                    break;
+                }
+                if (!q->count) break;
+                uint32_t each = heap->type == KGPU_QUERY_STATISTICS ? 11 : 1;
+                auto copy = [&](uint32_t from, uint32_t count, uint64_t to_offset) {
+                    const uint32_t p[4] = { from, count, q->binary, heap->type == KGPU_QUERY_OCCLUSION };
+                    id<MTLComputeCommandEncoder> encoder = r.computer();
+                    [encoder setComputePipelineState:resolve_pipeline()];
+                    [encoder setBuffer:heap->values offset:0 atIndex:0];
+                    [encoder setBuffer:borrow(q->buffer) offset:to_offset atIndex:1];
+                    [encoder setBytes:p length:sizeof p atIndex:2];
+                    [encoder dispatchThreads:MTLSizeMake(count, 1, 1) threadsPerThreadgroup:MTLSizeMake(MIN(count, 64u), 1, 1)];
+                };
+                if (heap->type == KGPU_QUERY_TIMESTAMP) {
+                    // 在 GPU 上解析（拷贝过程的 resolveCounters）有时读到上一回的数：同一个命令缓冲里怎么排次序都不行，放进下一个命令缓冲、
+                    // 用 MTLEvent 等也不行，只有命令缓冲跑完以后在 CPU 上解析一直对（v5-38 在 Mac 上直接试过，300 次错 10～20 次）。
+                    // 所以程序给的缓冲 CPU 能写（上传、回读堆，苹果芯片上是共用内存）的，跑完以后在 CPU 上解析、写进去；
+                    // 围栏在 wait_idle 之后才推，到那时已经写好。同一张列表里解析完马上拿 GPU 拷走的，拷到的是旧数（还没补）
+                    id<MTLBuffer> to = borrow(q->buffer);
+                    if (to.storageMode == MTLStorageModeShared) {
+                        r.late.push_back({ heap, q->first, q->count, to, q->offset });
+                        break;
+                    }
+                    [r.blitter() fillBuffer:tick_buffer() range:NSMakeRange(8, 4) value:0];
+                    // 程序给的缓冲 CPU 写不了：只好在 GPU 上解析，一块一块先解析到中转的开头，再抄到程序的缓冲
+                    for (uint32_t at = q->first; at < q->first + q->count;) {
+                        uint32_t block = at / heap->chunk, inside = at % heap->chunk;
+                        uint32_t n = MIN(heap->chunk - inside, q->first + q->count - at);
+                        [r.blitter() resolveCounters:heap->samples[block] inRange:NSMakeRange(inside, n) destinationBuffer:heap->values destinationOffset:0];
+                        copy(0, n, q->offset + (uint64_t)(at - q->first) * 8);
+                        at += n;
+                    }
+                    break;
+                }
+                copy(q->first * each, q->count * each, q->offset);
+                if (heap->type == KGPU_QUERY_OCCLUSION)
+                    for (uint32_t i = 0; i < q->count; i++) heap->dirty[q->first + i] = 0;
                 break;
             }
             case KGPU_OP_COPY_TEXTURE: {
@@ -1260,31 +1481,55 @@ static unsigned execute(void *raw)
         r.end_render();
         r.end_blit();
         r.end_compute();
+        std::vector<Recorder::LateResolve> late = std::move(r.late);
+        std::lock_guard<std::mutex> order(commit_lock);
+        uint64_t ticket = ++committed;
+        [r.commands addCompletedHandler:^(id<MTLCommandBuffer>) {
+            // 时间戳在 GPU 上解析有时读到上一回的数，跑完以后在 CPU 上解析、直接写进程序的缓冲（见 KGPU_OP_RESOLVE_QUERY）
+            for (const Recorder::LateResolve &one : late) {
+                uint8_t *to = (uint8_t *)one.to.contents + one.offset;
+                for (uint32_t at = one.first; at < one.first + one.count;) {
+                    uint32_t block = at / one.heap->chunk, inside = at % one.heap->chunk;
+                    uint32_t n = MIN(one.heap->chunk - inside, one.first + one.count - at);
+                    NSData *values = [one.heap->samples[block] resolveCounterRange:NSMakeRange(inside, n)];
+                    if (values.length >= n * 8) memcpy(to + (uint64_t)(at - one.first) * 8, values.bytes, n * 8);
+                    at += n;
+                }
+            }
+            std::lock_guard<std::mutex> hold(done_lock);
+            finished.insert(ticket);
+            while (!finished.empty() && *finished.begin() == done + 1) {
+                finished.erase(finished.begin());
+                done++;
+            }
+            done_changed.notify_all();
+        }];
         [r.commands commit];
-        std::lock_guard<std::mutex> hold(last_lock);
-        last_committed = r.commands;
+        args->ticket = ticket;
     }
     return args->error ? STATUS_INVALID_PARAMETER : STATUS_SUCCESS;
 }
 
 static unsigned wait_idle(void *raw)
 {
-    (void)raw;
-    id<MTLCommandBuffer> last;
-    {
-        std::lock_guard<std::mutex> hold(last_lock);
-        last = last_committed;
+    uint64_t target;
+    if (raw) {
+        target = ((struct kgpu_wait *)raw)->ticket;
+    } else {
+        std::lock_guard<std::mutex> order(commit_lock);
+        target = committed;
     }
-    [last waitUntilCompleted];
+    std::unique_lock<std::mutex> hold(done_lock);
+    done_changed.wait(hold, [&] { return done >= target; });
     return STATUS_SUCCESS;
 }
 
 typedef unsigned (*entry)(void *);
 extern "C" __attribute__((visibility("default"))) const entry __wine_unix_call_funcs[KGPU_CALL_COUNT] = {
     device_info, texture_create, buffer_create, release_object, execute, wait_idle, pipeline_create, root_create, sampler_create, heap_create,
-    allocation_info, texture_view,
+    allocation_info, texture_view, query_heap_create, gpu_clock,
 };
 static_assert(KGPU_DEVICE_INFO == 0 && KGPU_TEXTURE_CREATE == 1 && KGPU_BUFFER_CREATE == 2 && KGPU_RELEASE == 3 && KGPU_EXECUTE == 4 &&
                   KGPU_WAIT_IDLE == 5 && KGPU_PIPELINE_CREATE == 6 && KGPU_ROOT_CREATE == 7 && KGPU_SAMPLER_CREATE == 8 &&
-                  KGPU_HEAP_CREATE == 9 && KGPU_ALLOCATION_INFO == 10 && KGPU_TEXTURE_VIEW == 11,
+                  KGPU_HEAP_CREATE == 9 && KGPU_ALLOCATION_INFO == 10 && KGPU_TEXTURE_VIEW == 11 && KGPU_QUERY_HEAP_CREATE == 12 && KGPU_CLOCK == 13,
               "表的次序要和 kgpu_call 一样");

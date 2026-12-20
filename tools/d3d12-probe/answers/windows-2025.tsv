@@ -33,7 +33,7 @@ D3D12/virtual_address	hr=00000000 resource=32 process=47
 D3D12/format_rgba8	hr=00000000 rendertarget=1 texture2d=1
 D3D12/queue	hr=00000000
 D3D12/clock	frequency=00000000 positive=1 calibration=00000000 cpu_inside=1 forward=1
-D3D12/info_clock	frequency=10000000 qpc=10000000 gpu_step=207533 cpu_step=207533
+D3D12/info_clock	frequency=10000000 qpc=10000000 gpu_step=301498 cpu_step=301498
 D3D12/allocator	hr=00000000
 D3D12/list	hr=00000000
 D3D12/fence	hr=00000000 completed=0
@@ -98,5 +98,16 @@ D3D12/footprint_middle	offset=1000 8x8 pitch=256 total=1824
 D3D12/typeless_views	close=00000000 wait=0 28:128,64,255,0 29:188,137,255,0 91:255,137,188,0 10:3800,3400,3c00,0000 removed=00000000
 D3D12/shapes	close=00000000 wait=0 bc1:wrong=0 bc7:wrong=0 volume:wrong=0 array:wrong=0 line:wrong=0 rgba16f:wrong=0 removed=00000000
 D3D12/shapes_copy	block=0 array=0 slice=0
+D3D12/query_heaps	timestamp=00000000 occlusion=00000000 statistics=00000000 empty=80070057
+D3D12/query_occlusion	close=00000000 wait=0 square=484 binary=1 nothing=0 binary_nothing=0
+D3D12/query_again	close=00000000 wait=0 triangle=231 across_targets=715 removed=00000000
+D3D12/query_timestamps	nonzero=1 forward=1 later=1 within_second=1
+D3D12/query_big	create=00000000 nonzero=1 forward=1 across=1
+D3D12/fence_waits	null=00000000 waited=1 after=5 reached=00000000 many=00000000 lit=60 early=0 all=100
+D3D12/private_data	set=00000000 ask=00000000/8 small=887a0003/8 untouched=1 big=00000000/8 same=1 missing=887a0002/0 again=00000000 replaced=1 remove=00000000 removed=887a0002/0
+D3D12/private_name	name=00000000 ask=00000000/8 read=abc iface=00000000 get=00000000/8 same=1 refs=1,2,3,1
+D3D12/adapter_luid	same=1 found=00000000 found_same=1 wrong=887a0002 wrong_out=1 owner_gone=1
+D3D12/queue_wait	wait=00000000 early=0 copied_early=0 after=1 copied=1 cross=2 reached=3 middle=3 stacked=4
+D3D12/info_queue_timing	submit_and_signal_200=2573us done=1
 D3D12/release	0
 END	ok

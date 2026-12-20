@@ -13,13 +13,15 @@ enum kgpu_call {
     KGPU_BUFFER_CREATE,     /* struct kgpu_buffer_create */
     KGPU_RELEASE,           /* struct kgpu_release */
     KGPU_EXECUTE,           /* struct kgpu_execute */
-    KGPU_WAIT_IDLE,         /* 没有参数：等交出去的都画完 */
+    KGPU_WAIT_IDLE,         /* 没有参数：等交出去的都画完；给 struct kgpu_wait：等到那一号做完 */
     KGPU_PIPELINE_CREATE,   /* struct kgpu_pipeline_create */
     KGPU_ROOT_CREATE,       /* struct kgpu_root_create */
     KGPU_SAMPLER_CREATE,    /* struct kgpu_sampler_create */
     KGPU_HEAP_CREATE,       /* struct kgpu_heap_create */
     KGPU_ALLOCATION_INFO,   /* struct kgpu_allocation_info */
     KGPU_TEXTURE_VIEW,      /* struct kgpu_texture_view */
+    KGPU_QUERY_HEAP_CREATE, /* struct kgpu_query_heap_create */
+    KGPU_CLOCK,             /* struct kgpu_clock */
     KGPU_CALL_COUNT
 };
 
@@ -55,6 +57,19 @@ struct kgpu_texture_view {
     uint64_t texture;
     uint32_t dxgi_format, reserved;
     uint64_t view; /* 出 */
+};
+
+/* 查询堆：遮挡（数过了深度测试的像素，二值遮挡也用它，解析时折成 0、1）、时间戳（纳秒，GPU 和 CPU 同一把尺）、
+ * 管线统计（还没做，解析出来全 0） */
+enum { KGPU_QUERY_OCCLUSION = 0, KGPU_QUERY_TIMESTAMP, KGPU_QUERY_STATISTICS };
+struct kgpu_query_heap_create {
+    uint32_t type, count;
+    uint64_t heap; /* 出 */
+};
+
+/* GPU 现在的时间戳（纳秒）：校准时钟用 */
+struct kgpu_clock {
+    uint64_t gpu;
 };
 
 struct kgpu_buffer_create {
@@ -133,6 +148,12 @@ struct kgpu_execute {
     uint64_t bytes;
     uint32_t error;  /* 出：0 是都认得 */
     uint32_t reserved;
+    uint64_t ticket; /* 出：这一次交的号码，按交的先后从 1 起 */
+};
+
+/* 等到某一号交的做完（连同做完以后在 CPU 上解析的时间戳） */
+struct kgpu_wait {
+    uint64_t ticket;
 };
 
 /* 描述符堆里的一格（32 字节，和真 Windows 答的 GetDescriptorHandleIncrementSize 一样大）。Windows 那一半建视图时写，
@@ -203,6 +224,8 @@ enum {
     KGPU_OP_DRAW_INDEXED,        /* struct kgpu_op_draw_indexed */
     KGPU_OP_INDIRECT,            /* struct kgpu_op_indirect */
     KGPU_OP_COPY_TEXTURE,        /* struct kgpu_op_copy_texture */
+    KGPU_OP_QUERY,               /* struct kgpu_op_query */
+    KGPU_OP_RESOLVE_QUERY,       /* struct kgpu_op_resolve_query */
 };
 
 struct kgpu_op_clear_color {
@@ -222,6 +245,20 @@ struct kgpu_op_copy_texture_to_buffer {
     uint32_t mip, layer;
     uint32_t x, y, z, width, height, depth;
     uint32_t row_pitch, reserved;
+};
+
+/* 查询开始、结束（begin 为 1 是开始；时间戳只有结束） */
+struct kgpu_op_query {
+    struct kgpu_op head;
+    uint64_t heap;
+    uint32_t begin, index;
+};
+
+/* 把查询堆里 first 起 count 个结果写进缓冲 offset 处（一个 8 字节，管线统计一个 88 字节）；binary 为 1 是二值遮挡 */
+struct kgpu_op_resolve_query {
+    struct kgpu_op head;
+    uint64_t heap, buffer, offset;
+    uint32_t first, count, binary, reserved;
 };
 
 /* 纹理拷到纹理：宽高深为 0 是从起点拷到这一级 mip 的边 */

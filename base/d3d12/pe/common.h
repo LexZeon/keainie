@@ -174,3 +174,114 @@ inline void kgpu_device_event_name(wchar_t *name, size_t room)
     _snwprintf(name, room, L"keainie-d3d12-device-%lu", GetCurrentProcessId());
     name[room - 1] = 0;
 }
+
+// 显卡的 LUID：只有一块显卡，两个 dll 各答同一个数（DXGI_ADAPTER_DESC 的 AdapterLuid、ID3D12Device::GetAdapterLuid）
+inline LUID kgpu_adapter_luid()
+{
+    LUID luid = { 1, 0 };
+    return luid;
+}
+
+// 私有数据（文档「ID3D12Object::SetPrivateData」「GetPrivateData」「SetPrivateDataInterface」，IDXGIObject 的同名方法一样）：
+// 按 GUID 存一段字节或一个接口。接口存的时候 AddRef，读出来再 AddRef，换掉、删掉或者对象没了才 Release。答什么照真 Windows（探针 private_data）
+struct PrivateData {
+    struct Entry {
+        GUID guid;
+        UINT size;
+        IUnknown *object; // 存的是接口时
+        void *bytes;      // 存的是字节时
+    };
+    CRITICAL_SECTION lock;
+    Entry *entries = NULL;
+    UINT count = 0, room = 0;
+    PrivateData() { InitializeCriticalSection(&lock); }
+    ~PrivateData()
+    {
+        for (UINT i = 0; i < count; i++) drop(entries[i]);
+        HeapFree(GetProcessHeap(), 0, entries);
+        DeleteCriticalSection(&lock);
+    }
+    static void drop(Entry &entry)
+    {
+        if (entry.object) entry.object->Release();
+        HeapFree(GetProcessHeap(), 0, entry.bytes);
+    }
+    // 先把新的备好再拿锁：换掉的旧接口在锁外 Release（它的析构可能又回到这里）
+    HRESULT put(REFGUID guid, UINT size, const void *bytes, IUnknown *object)
+    {
+        Entry made = { guid, size, object, NULL };
+        if (object) {
+            made.size = sizeof object;
+            object->AddRef();
+        } else if (bytes && size) {
+            made.bytes = HeapAlloc(GetProcessHeap(), 0, size);
+            if (!made.bytes) return E_OUTOFMEMORY;
+            memcpy(made.bytes, bytes, size);
+        } else if (size) {
+            return E_INVALIDARG;
+        }
+        bool removing = !object && !made.bytes;
+        Entry old = {};
+        bool replaced = false;
+        EnterCriticalSection(&lock);
+        UINT at = 0;
+        while (at < count && !IsEqualGUID(entries[at].guid, guid)) at++;
+        if (at < count) {
+            old = entries[at];
+            replaced = true;
+            if (removing) entries[at] = entries[--count];
+            else entries[at] = made;
+        } else if (!removing) {
+            if (count == room) {
+                UINT bigger = room ? room * 2 : 4;
+                void *moved = entries ? HeapReAlloc(GetProcessHeap(), 0, entries, bigger * sizeof *entries) : HeapAlloc(GetProcessHeap(), 0, bigger * sizeof *entries);
+                if (!moved) {
+                    LeaveCriticalSection(&lock);
+                    drop(made);
+                    return E_OUTOFMEMORY;
+                }
+                entries = (Entry *)moved;
+                room = bigger;
+            }
+            entries[count++] = made;
+        }
+        LeaveCriticalSection(&lock);
+        if (replaced) drop(old);
+        return S_OK;
+    }
+    HRESULT get(REFGUID guid, UINT *size, void *out)
+    {
+        if (!size) return E_INVALIDARG;
+        EnterCriticalSection(&lock);
+        UINT at = 0;
+        while (at < count && !IsEqualGUID(entries[at].guid, guid)) at++;
+        HRESULT hr = S_OK;
+        if (at == count) {
+            *size = 0;
+            hr = DXGI_ERROR_NOT_FOUND;
+        } else if (!out) {
+            *size = entries[at].size;
+        } else if (*size < entries[at].size) {
+            *size = entries[at].size;
+            hr = DXGI_ERROR_MORE_DATA;
+        } else {
+            *size = entries[at].size;
+            if (entries[at].object) {
+                entries[at].object->AddRef();
+                memcpy(out, &entries[at].object, sizeof entries[at].object);
+            } else {
+                memcpy(out, entries[at].bytes, entries[at].size);
+            }
+        }
+        LeaveCriticalSection(&lock);
+        return hr;
+    }
+};
+#define KGPU_PRIVATE_DATA \
+    PrivateData private_data; \
+    HRESULT __stdcall SetPrivateData(const GUID &guid, UINT size, const void *bytes) override { return private_data.put(guid, size, bytes, NULL); } \
+    HRESULT __stdcall SetPrivateDataInterface(const GUID &guid, const IUnknown *object) override \
+    { \
+        return private_data.put(guid, 0, NULL, const_cast<IUnknown *>(object)); \
+    } \
+    HRESULT __stdcall GetPrivateData(const GUID &guid, UINT *size, void *out) override { return private_data.get(guid, size, out); }
