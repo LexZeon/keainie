@@ -793,7 +793,7 @@ void read_resources(const Module &m, unsigned list, std::vector<Resource> &out)
                     if (tag == 0) r.element = (unsigned)value;
                     if (tag == 1) r.stride = (unsigned)value;
                 }
-            r.buffer = r.cls == CLASS_CBV || r.shape == 11 || r.shape == 12;
+            r.buffer = r.cls == CLASS_CBV || r.shape == 11 || r.shape == 12; // 类型缓冲（形状 10）在 Metal 里是纹理缓冲，放纹理槽
             out.push_back(r);
         }
     }
@@ -814,9 +814,12 @@ struct Writer {
     struct Aggregate {
         std::string var, element; // 变量名、它的分量类型
         std::string buffer, base; // 读缓冲：缓冲名、以 4 字节计的起点
+        std::vector<std::string> parts; // 各个成员类型不一样的（比较交换答的 {原值, 成没成}）：一个成员一个变量
     };
     std::map<unsigned, Aggregate> aggregates;
     bool vertex_id = false, instance_id = false, thread_id = false, group_id = false, local_id = false, local_index = false;
+    std::set<std::pair<unsigned, unsigned>> wide; // 做 64 位原子的纹理（类、编号）：声明成 ulong 纹理
+    bool lane_index = false, lane_count = false, front_facing = false, sample_id = false, primitive_id = false, input_coverage = false;
     std::map<unsigned, std::string> pointers; // 指针值 → 能读能写的表达式（g3[i]、a5[2][j]）
     std::set<unsigned> globals_done;
     std::set<unsigned> recast; // 换过类型的指针
@@ -857,7 +860,10 @@ struct Writer {
             if (c.kind == Constant::Undef || c.kind == Constant::Null) return type_name(v.type) + "(0)";
             if (c.kind == Constant::Int && t && t->kind == TypeKind::Int) {
                 if (t->bits == 1) return c.bits ? "true" : "false";
-                snprintf(text, sizeof text, t->bits == 64 ? "%lldl" : "%lld", (long long)(t->bits == 64 ? (int64_t)c.bits : (int64_t)(int32_t)c.bits));
+                // 最小的负数照写是「负号加一个装不下的正数」，会变成 long，按位写；16 位的标上类型，as_type 才认
+                if (t->bits == 32 && (int32_t)c.bits == INT32_MIN) return "int(0x80000000u)";
+                if (t->bits == 16) snprintf(text, sizeof text, "short(%d)", (int)(int16_t)c.bits);
+                else snprintf(text, sizeof text, t->bits == 64 ? "%lldl" : "%lld", (long long)(t->bits == 64 ? (int64_t)c.bits : (int64_t)(int32_t)c.bits));
                 return text;
             }
             if (c.kind == Constant::Float && t) {
@@ -927,6 +933,7 @@ struct Writer {
         if (r.buffer) return std::string(r.cls == CLASS_UAV ? "device uint *" : "const device uint *") + n + " [[buffer(" + slot + ")]]";
         std::string kind;
         switch (r.shape) {
+        case 10: kind = "texture_buffer"; break; // 类型缓冲：格式在描述符里，读的时候照格式转（Metal 的纹理缓冲一样）
         case 1: kind = "texture1d"; break;
         case 2: kind = "texture2d"; break;
         case 4: kind = "texture3d"; break;
@@ -936,8 +943,9 @@ struct Writer {
         case 9: kind = "texturecube_array"; break;
         default: missing("这种资源（形状 " + std::to_string(r.shape) + "）"); kind = "texture2d"; break;
         }
-        std::string access = r.cls == CLASS_UAV ? ", access::read_write" : "";
-        return kind + "<" + component(r.element) + access + "> " + n + " [[texture(" + slot + ")]]";
+        std::string access = r.cls == CLASS_UAV ? ", access::read_write" : r.shape == 10 ? ", access::read" : "";
+        std::string elem = wide.count(std::make_pair((unsigned)r.cls, r.id)) ? "ulong" : component(r.element); // 64 位原子的纹理（RG32Uint）当 ulong 看
+        return kind + "<" + elem + access + "> " + n + " [[texture(" + slot + ")]]";
     }
     const Resource *handle(unsigned value)
     {
@@ -967,6 +975,40 @@ struct Writer {
         coord = dims == 1 ? c(0) : type + std::to_string(dims) + "(" + c(0) + ", " + c(1) + (dims == 3 ? ", " + c(2) : std::string()) + ")";
         layer.clear();
         if (array) layer = integer ? c(dims) : "uint(rint(" + c(dims) + "))"; // D3D：层号四舍五入到最近的整数
+        return true;
+    }
+    // 跨道读值的函数（simd_shuffle、simd_broadcast_first、quad_shuffle_xor）不收 bool：转成 uint 读完再转回来
+    std::string lanes_of(unsigned type, const std::string &call, const std::string &value, const std::string &rest)
+    {
+        if (type_name(type) == "bool") return "bool(" + call + "uint(" + value + ")" + rest + ")";
+        return call + value + rest;
+    }
+    // 可读写的 uint 纹理可能因为后面有 64 位原子要声明成 ulong（RG32Uint 当一个 ulong）：读写经宏，最后看它是不是再定
+    std::set<std::string> wide_candidates;
+    bool maybe_wide(const Resource &r)
+    {
+        if (r.cls != CLASS_UAV || r.buffer || component(r.element) != "uint") return false;
+        wide_candidates.insert(resource_name(r));
+        return true;
+    }
+    // 这个值有没有被别的指令用到
+    bool used(unsigned value)
+    {
+        for (const Inst &i : m.body)
+            for (unsigned a : i.args)
+                if (a == value) return true;
+        return false;
+    }
+    // 纹理、类型缓冲上的原子：坐标（和层号）从第 first 个参数起
+    bool texture_target(const Resource &r, const Inst &inst, size_t first, std::string &target)
+    {
+        if (r.shape == 10) {
+            target = "(as_type<uint>(" + name(inst.args[first]) + ") + kshift[" + std::to_string(r.slot) + "])";
+            return true;
+        }
+        std::string coord, layer;
+        if (!coordinates(r, inst, first, true, coord, layer)) return false;
+        target = coord + (layer.empty() ? "" : ", " + layer);
         return true;
     }
     // 采样的偏移：都是 0 或没给就不带
@@ -1014,6 +1056,22 @@ struct Writer {
                         (e->system_value == 1 ? std::string("vid") : std::string("iid - base_iid")) + ");\n";
                 return;
             }
+            if (e && s.stage == STAGE_PIXEL && (e->system_value == 6 || e->system_value == 7)) {
+                missing("像素着色器读剪裁、剔除距离");
+                return;
+            }
+            if (e && s.stage == STAGE_PIXEL && parameter_input(*e)) {
+                // 正反面、第几个采样、图元号、覆盖掩码：Metal 里是函数参数。正反面按 D3D 是全 1 或 0
+                std::string t = type_name(inst.type), from;
+                switch (e->system_value) {
+                case 13: front_facing = true; from = t == "bool" ? "front" : "as_type<" + t + ">(front ? 0xffffffffu : 0u)"; break;
+                case 12: sample_id = true; from = "as_type<" + t + ">(sample)"; break;
+                case 10: primitive_id = true; from = "as_type<" + t + ">(primitive)"; break;
+                default: input_coverage = true; from = "as_type<" + t + ">(coverage)"; break;
+                }
+                body += "    " + t + " " + v + " = " + from + ";\n";
+                return;
+            }
             if (!e || row != 0 || column > 3) {
                 missing("LoadInput 带行号或不是常量的");
                 return;
@@ -1028,7 +1086,10 @@ struct Writer {
                 missing("StoreOutput 带行号或不是常量的");
                 return;
             }
-            body += "    out." + field("o", e->id) + "[" + std::to_string(column) + "] = " + name(inst.args[4]) + ";\n";
+            std::string target = "out." + field("o", e->id) + (scalar_output(*e) ? std::string() : "[" + std::to_string(column) + "]");
+            std::string value = name(inst.args[4]);
+            if (e->system_value == 4 || e->system_value == 5 || e->system_value == 14) value = "as_type<uint>(" + value + ")";
+            body += "    " + target + " = " + value + ";\n";
             return;
         }
         case 57: { // CreateHandle(resourceClass, rangeId, index, nonUniformIndex)
@@ -1048,22 +1109,68 @@ struct Writer {
             if (!r) return;
             if (fn != "dx.op.cbufferLoadLegacy.f32" && fn != "dx.op.cbufferLoadLegacy.i32") missing(fn);
             body += "    uint4 " + v + " = " + resource_name(*r) + "[as_type<uint>(" + name(inst.args[2]) + ")];\n";
-            aggregates[inst.value] = { v, "uint", "", "" };
+            aggregates[inst.value] = { v, "uint", "", "", {} };
             return;
         }
         case 60:   // Sample(srv, sampler, coord0..3, offset0..2, clamp)
+        case 61:   // SampleBias(srv, sampler, coord0..3, offset0..2, bias, clamp)
         case 62: { // SampleLevel(srv, sampler, coord0..3, offset0..2, LOD)
             const Resource *r = handle(inst.args[1]), *smp = handle(inst.args[2]);
             if (!r || !smp) return;
             std::string coord, layer;
             if (!coordinates(*r, inst, 3, false, coord, layer)) return;
             if (op == 60 && !is_undef(inst.args[10])) missing("Sample 带最小细节层夹值");
+            if (op == 61 && !is_undef(inst.args[11])) missing("SampleBias 带最小细节层夹值");
             unsigned dims = r->shape == 1 || r->shape == 6 ? 1 : r->shape == 4 ? 3 : 2;
-            std::string extra = (layer.empty() ? "" : ", " + layer) + (op == 62 ? ", level(" + name(inst.args[10]) + ")" : "");
+            std::string extra = (layer.empty() ? "" : ", " + layer) + (op == 62 ? ", level(" + name(inst.args[10]) + ")" : op == 61 ? ", bias(" + name(inst.args[10]) + ")" : "");
             if (r->shape != 5 && r->shape != 9) extra += offsets(inst, 7, dims);
             std::string elem = component(r->element);
             body += "    " + elem + "4 " + v + " = " + resource_name(*r) + ".sample(" + resource_name(*smp) + ", " + coord + extra + ");\n";
-            aggregates[inst.value] = { v, elem, "", "" };
+            aggregates[inst.value] = { v, elem, "", "", {} };
+            return;
+        }
+        case 63: { // SampleGrad(srv, sampler, coord0..3, offset0..2, ddx0..2, ddy0..2, clamp)
+            const Resource *r = handle(inst.args[1]), *smp = handle(inst.args[2]);
+            if (!r || !smp) return;
+            std::string coord, layer;
+            if (!coordinates(*r, inst, 3, false, coord, layer)) return;
+            if (!is_undef(inst.args[16])) missing("SampleGrad 带最小细节层夹值");
+            unsigned dims = r->shape == 1 || r->shape == 6 ? 1 : r->shape == 4 || r->shape == 5 || r->shape == 9 ? 3 : 2;
+            if (dims == 1) {
+                missing("一维纹理带梯度的采样");
+                return;
+            }
+            auto vec = [&](size_t first) {
+                std::string list;
+                for (unsigned k = 0; k < dims; k++) list += (k ? ", " : "") + name(inst.args[first + k]);
+                return "float" + std::to_string(dims) + "(" + list + ")";
+            };
+            std::string kind = r->shape == 5 || r->shape == 9 ? "gradientcube" : dims == 3 ? "gradient3d" : "gradient2d";
+            std::string extra = (layer.empty() ? "" : ", " + layer) + ", " + kind + "(" + vec(10) + ", " + vec(13) + ")";
+            if (r->shape != 5 && r->shape != 9) extra += offsets(inst, 7, dims);
+            std::string elem = component(r->element);
+            body += "    " + elem + "4 " + v + " = " + resource_name(*r) + ".sample(" + resource_name(*smp) + ", " + coord + extra + ");\n";
+            aggregates[inst.value] = { v, elem, "", "", {} };
+            return;
+        }
+        case 72: { // GetDimensions(handle, mip)：{宽, 高, 深或层数, mip 级数}；类型缓冲答元素个数
+            const Resource *r = handle(inst.args[1]);
+            if (!r) return;
+            std::string n = resource_name(*r), mip = is_undef(inst.args[2]) || r->cls == CLASS_UAV ? "" : "as_type<uint>(" + name(inst.args[2]) + ")";
+            std::string x, y = "0u", z = "0u", w = "0u";
+            bool levels = r->cls != CLASS_UAV;
+            switch (r->shape) {
+            case 10: x = n + ".get_width() - kshift[" + std::to_string(r->slot) + "]"; break;
+            case 1: x = n + ".get_width(" + mip + ")"; break;
+            case 6: x = n + ".get_width(" + mip + ")", y = n + ".get_array_size()"; break;
+            case 2: case 5: x = n + ".get_width(" + mip + ")", y = n + ".get_height(" + mip + ")"; break;
+            case 7: case 9: x = n + ".get_width(" + mip + ")", y = n + ".get_height(" + mip + ")", z = n + ".get_array_size()"; break;
+            case 4: x = n + ".get_width(" + mip + ")", y = n + ".get_height(" + mip + ")", z = n + ".get_depth(" + mip + ")"; break;
+            default: missing("这种资源的 GetDimensions（形状 " + std::to_string(r->shape) + "）"); return;
+            }
+            if (levels && r->shape != 10) w = n + ".get_num_mip_levels()";
+            body += "    uint4 " + v + " = uint4(" + x + ", " + y + ", " + z + ", " + w + ");\n";
+            aggregates[inst.value] = { v, "uint", "", "", {} };
             return;
         }
         case 66: { // TextureLoad(srv, mipLevelOrSampleCount, coord0..2, offset0..2)
@@ -1074,17 +1181,36 @@ struct Writer {
             for (unsigned i = 6; i < 9; i++)
                 if (!is_undef(inst.args[i]) && int_constant(inst.args[i]) != 0) missing("TextureLoad 带偏移");
             std::string mip = r->shape == 1 || is_undef(inst.args[2]) ? "" : ", as_type<uint>(" + name(inst.args[2]) + ")";
-            std::string elem = component(r->element);
-            body += "    " + elem + "4 " + v + " = " + resource_name(*r) + ".read(" + coord + (layer.empty() ? "" : ", " + layer) + mip + ");\n";
-            aggregates[inst.value] = { v, elem, "", "" };
+            std::string elem = component(r->element), read = resource_name(*r) + ".read(" + coord + (layer.empty() ? "" : ", " + layer) + mip + ")";
+            if (maybe_wide(*r)) read = "KREAD_" + resource_name(*r) + "(" + read + ")";
+            body += "    " + elem + "4 " + v + " = " + read + ";\n";
+            aggregates[inst.value] = { v, elem, "", "", {} };
             return;
         }
         case 68:   // BufferLoad(srv, index, wot)
         case 69: { // BufferStore(uav, coord0, coord1, value0..3, mask)
             const Resource *r = handle(inst.args[1]);
             if (!r) return;
+            if (r->shape == 10) { // 类型缓冲：第几个元素（加上视图凑整多出来的），照描述符的格式转成四个分量
+                std::string elem = component(r->element),
+                            index = "(as_type<uint>(" + name(inst.args[2]) + ") + kshift[" + std::to_string(r->slot) + "])";
+                if (op == 68) {
+                    body += "    " + elem + "4 " + v + " = " + resource_name(*r) + ".read(" + index + ");\n";
+                    aggregates[inst.value] = { v, elem, "", "", {} };
+                    return;
+                }
+                std::string value_type = type_name(m.type_of(inst.args[4])), parts;
+                for (unsigned k = 0; k < 4; k++) {
+                    std::string x = name(inst.args[4 + k]);
+                    if (is_undef(inst.args[4 + k])) x = elem + "(0)";
+                    else if (value_type != elem) x = "as_type<" + elem + ">(" + x + ")";
+                    parts += std::string(k ? ", " : "") + x;
+                }
+                body += "    " + resource_name(*r) + ".write(" + elem + "4(" + parts + "), " + index + ");\n";
+                return;
+            }
             if (!r->buffer || r->cls == CLASS_CBV) {
-                missing("类型缓冲（Buffer<T>）的读写");
+                missing("这种资源的 BufferLoad、BufferStore");
                 return;
             }
             // 结构缓冲：第几项乘一项的字节数加项内偏移；原始缓冲：直接是字节偏移。缓冲在 Metal 里按 4 字节一格
@@ -1094,7 +1220,7 @@ struct Writer {
             if (op == 68) {
                 if (fn != "dx.op.bufferLoad.f32" && fn != "dx.op.bufferLoad.i32") missing(fn);
                 body += "    uint " + v + " = " + base + ";\n";
-                aggregates[inst.value] = { v, "uint", resource_name(*r), v };
+                aggregates[inst.value] = { v, "uint", resource_name(*r), v, {} };
                 return;
             }
             if (fn != "dx.op.bufferStore.f32" && fn != "dx.op.bufferStore.i32") missing(fn);
@@ -1201,7 +1327,11 @@ struct Writer {
             std::string flags;
             if (mode & 8) flags += "mem_flags::mem_threadgroup";
             if (mode & 6) flags += std::string(flags.empty() ? "" : " | ") + "mem_flags::mem_device | mem_flags::mem_texture";
-            if (!(mode & 1)) missing("不带同步的内存栅栏");
+            if (!(mode & 1)) { // 只要栅栏、不等别的线程：Metal 的 atomic_thread_fence，范围按最大的那种
+                if (!flags.empty())
+                    body += "    atomic_thread_fence(" + flags + ", memory_order_seq_cst, " + (mode & 2 ? "thread_scope_device" : "thread_scope_threadgroup") + ");\n";
+                return;
+            }
             body += "    threadgroup_barrier(" + (flags.empty() ? std::string("mem_flags::mem_none") : flags) + ");\n";
             return;
         }
@@ -1226,7 +1356,7 @@ struct Writer {
             bool wide = fn.find(".i16") == std::string::npos;
             std::string t = wide ? "int4" : "short4";
             body += "    " + t + " " + v + " = " + t + "(" + (mode == 1 ? "as_type<char4>(" : "as_type<uchar4>(") + name(inst.args[2]) + "));\n";
-            aggregates[inst.value] = { v, wide ? "int" : "short", "", "" };
+            aggregates[inst.value] = { v, wide ? "int" : "short", "", "", {} };
             return;
         }
         case 220: { // Pack4x8(mode, x, y, z, w)：0 截断，1 夹到 0..255，2 夹到 -128..127
@@ -1261,7 +1391,7 @@ struct Writer {
                                               : "(as_type<uint>(" + name(inst.args[2]) + ") >> 2)";
             if (op == 139) {
                 body += "    uint " + v + " = " + base + ";\n";
-                aggregates[inst.value] = { v, "uint", resource_name(*r), v };
+                aggregates[inst.value] = { v, "uint", resource_name(*r), v, {} };
                 return;
             }
             uint64_t mask = arg_int(8);
@@ -1292,9 +1422,189 @@ struct Writer {
                 else if (value_type != elem) x = "as_type<" + elem + ">(" + x + ")";
                 parts += std::string(k ? ", " : "") + x;
             }
-            body += "    " + resource_name(*r) + ".write(" + elem + "4(" + parts + "), " + coord + (layer.empty() ? "" : ", " + layer) + ");\n";
+            std::string value = elem + "4(" + parts + ")";
+            if (maybe_wide(*r)) value = "KWRITE_" + resource_name(*r) + "(" + value + ")";
+            body += "    " + resource_name(*r) + ".write(" + value + ", " + coord + (layer.empty() ? "" : ", " + layer) + ");\n";
             return;
         }
+        case 82: // Discard(condition)
+            body += "    if (" + name(inst.args[1]) + ") discard_fragment();\n";
+            return;
+        case 83: case 84: case 85: case 86: // DerivCoarseX/Y、DerivFineX/Y：Metal 的 dfdx、dfdy 不分粗细
+            body += "    " + type_name(inst.type) + " " + v + " = " + (op == 83 || op == 85 ? "dfdx(" : "dfdy(") + name(inst.args[1]) + ");\n";
+            return;
+        case 30: case 31: case 32: case 33: case 34: { // Bfrev、Countbits、FirstbitLo、FirstbitHi、FirstbitSHi
+            std::string t = type_name(inst.type), x = "as_type<uint>(" + name(inst.args[1]) + ")", e;
+            if (op == 30) e = "as_type<" + t + ">(reverse_bits(" + x + "))";
+            else if (op == 31) e = t + "(popcount(" + x + "))";
+            else if (op == 32) e = "(" + x + " == 0u ? " + t + "(-1) : " + t + "(ctz(" + x + ")))";
+            // FirstbitHi、FirstbitSHi 从最高位往下数（真 Windows 实测；HLSL 的 firstbithigh 由编译器再拿 31 去减）
+            else if (op == 33) e = "(" + x + " == 0u ? " + t + "(-1) : " + t + "(clz(" + x + ")))";
+            else // 有符号：负数找第一个 0，正数找第一个 1；0 和 -1 答 -1
+                e = "(" + x + " == 0u || " + x + " == 0xffffffffu ? " + t + "(-1) : " + t + "(clz(as_type<int>(" + x + ") < 0 ? ~" + x + " : " + x + ")))";
+            body += "    " + t + " " + v + " = " + e + ";\n";
+            return;
+        }
+        case 110: // WaveIsFirstLane
+            body += "    bool " + v + " = simd_is_first();\n";
+            return;
+        case 111: case 112: // WaveGetLaneIndex、WaveGetLaneCount
+            if (op == 111) lane_index = true;
+            else lane_count = true;
+            body += "    int " + v + " = as_type<int>(" + (op == 111 ? "lane" : "lanes") + ");\n";
+            return;
+        case 113: case 114: // WaveAnyTrue、WaveAllTrue
+            body += "    bool " + v + " = " + (op == 113 ? "simd_any(" : "simd_all(") + name(inst.args[1]) + ");\n";
+            return;
+        case 115: // WaveActiveAllEqual
+            body += "    bool " + v + " = simd_all(" + name(inst.args[1]) + " == " + lanes_of(m.type_of(inst.args[1]), "simd_broadcast_first(", name(inst.args[1]), ")") + ");\n";
+            return;
+        case 116: { // WaveActiveBallot(condition)：四个 32 位，SIMD 组是 32 个线程，后三个是 0
+            body += "    uint4 " + v + " = uint4(uint(ulong(simd_ballot(" + name(inst.args[1]) + "))), 0u, 0u, 0u);\n";
+            aggregates[inst.value] = { v, "uint", "", "", {} };
+            return;
+        }
+        case 117: // WaveReadLaneAt(value, lane)
+            body += "    " + type_name(inst.type) + " " + v + " = " + lanes_of(inst.type, "simd_shuffle(", name(inst.args[1]), ", ushort(as_type<uint>(" + name(inst.args[2]) + ")))") + ";\n";
+            return;
+        case 118: // WaveReadLaneFirst(value)
+            body += "    " + type_name(inst.type) + " " + v + " = " + lanes_of(inst.type, "simd_broadcast_first(", name(inst.args[1]), ")") + ";\n";
+            return;
+        case 119: case 121: { // WaveActiveOp、WavePrefixOp(value, op, sign)：0 加 1 乘 2 取小 3 取大
+            uint64_t kind = arg_int(2), sign = arg_int(3);
+            std::string t = type_name(inst.type), x = name(inst.args[1]);
+            if (kind == NONE || sign == NONE || (op == 121 && kind > 1)) {
+                missing("WaveActiveOp、WavePrefixOp 的做法不是常量");
+                return;
+            }
+            static const char *const active[] = { "simd_sum", "simd_product", "simd_min", "simd_max" };
+            std::string fn = op == 121 ? (kind == 0 ? "simd_prefix_exclusive_sum" : "simd_prefix_exclusive_product") : active[kind & 3];
+            bool unsigned_ = sign == 1 && t != "float" && t != "half" && (kind == 2 || kind == 3);
+            std::string e = unsigned_ ? "as_type<" + t + ">(" + fn + "(as_type<u" + t + ">(" + x + ")))" : fn + "(" + x + ")";
+            body += "    " + t + " " + v + " = " + e + ";\n";
+            return;
+        }
+        case 120: { // WaveActiveBit(value, op)：0 与 1 或 2 异或
+            uint64_t kind = arg_int(2);
+            static const char *const bits[] = { "simd_and", "simd_or", "simd_xor" };
+            if (kind > 2) {
+                missing("WaveActiveBit 的做法不是常量");
+                return;
+            }
+            body += "    " + type_name(inst.type) + " " + v + " = " + bits[kind] + "(" + name(inst.args[1]) + ");\n";
+            return;
+        }
+        case 78: { // AtomicBinOp(uav, op, offset0..2, value)：答原来的值。0 加 1 与 2 或 3 异或 4 有符号小 5 有符号大 6 无符号小 7 无符号大 8 换
+            const Resource *r = handle(inst.args[1]);
+            uint64_t kind = arg_int(2);
+            if (!r) return;
+            if (r->cls != CLASS_UAV || kind == NONE || kind > 8) {
+                missing("这种 AtomicBinOp（做法不是常量）");
+                return;
+            }
+            if (!r->buffer) { // 纹理、类型缓冲：Metal 3.1 起纹理有原子操作（四个分量进、四个分量出，用 x）
+                std::string target, elem = component(r->element);
+                if (!texture_target(*r, inst, 3, target)) return;
+                static const char *const tfns[] = { "atomic_fetch_add", "atomic_fetch_and", "atomic_fetch_or", "atomic_fetch_xor", "atomic_fetch_min",
+                                                    "atomic_fetch_max", "atomic_fetch_min", "atomic_fetch_max", "atomic_exchange" };
+                if ((kind == 4 || kind == 5) != (elem == "int") && kind >= 4 && kind <= 7) {
+                    missing("纹理原子的有无符号和格式不一样");
+                    return;
+                }
+                if (elem != "int" && elem != "uint") {
+                    missing("浮点纹理上的原子");
+                    return;
+                }
+                std::string t = type_name(inst.type);
+                if (t == "long") { // 64 位：Metal 只有 ulong 纹理上的取大、取小（苹果 8 代起），不答原值
+                    if (kind != 6 && kind != 7) {
+                        missing("64 位纹理原子的这种做法（" + std::to_string(kind) + "）");
+                        return;
+                    }
+                    if (used(inst.value)) {
+                        missing("用了 64 位纹理原子答回来的原值");
+                        return;
+                    }
+                    wide.insert(std::make_pair((unsigned)r->cls, r->id));
+                    body += "    " + resource_name(*r) + (kind == 7 ? ".atomic_max(" : ".atomic_min(") + target + ", as_type<ulong>(" + name(inst.args[6]) + "));\n";
+                    body += "    long " + v + " = 0;\n";
+                    return;
+                }
+                std::string call = resource_name(*r) + "." + tfns[kind] + "(" + target + ", " + elem + "4(as_type<" + elem + ">(" + name(inst.args[6]) + "))).x";
+                if (s.stage == STAGE_COMPUTE || s.stage == STAGE_PIXEL) {
+                    lane_index = true;
+                    call = "simd_shuffle(" + call + ", ushort(lane))";
+                }
+                body += "    " + t + " " + v + " = as_type<" + t + ">(" + call + ");\n";
+                return;
+            }
+            std::string base = r->shape == 12
+                                   ? "((as_type<uint>(" + name(inst.args[3]) + ") * " + std::to_string(r->stride) + "u + as_type<uint>(" + name(inst.args[4]) + ")) >> 2)"
+                                   : "(as_type<uint>(" + name(inst.args[3]) + ") >> 2)";
+            static const char *const fns[] = { "add", "and", "or", "xor", "min", "max", "min", "max", "exchange" };
+            bool is_signed = kind == 4 || kind == 5;
+            std::string t = type_name(inst.type), atomic = is_signed ? "atomic_int" : "atomic_uint", value_type = is_signed ? "int" : "uint";
+            std::string target = "(device " + atomic + " *)&" + resource_name(*r) + "[" + base + "]";
+            std::string call = std::string(kind == 8 ? "atomic_exchange_explicit(" : "atomic_fetch_") + (kind == 8 ? "" : std::string(fns[kind]) + "_explicit(") + target +
+                               ", as_type<" + value_type + ">(" + name(inst.args[6]) + "), memory_order_relaxed)";
+            // 苹果的编译器把「地址、值全组一样」的原子合成一次，答回来的原值却被当成全组一样，再拿去做原子就错（实测：
+            // 64 个线程各加 1，再把原值加进另一格，答 1024 不是 2016）。按自己的线程号洗一次，它就知道每个线程不一样了
+            if (s.stage == STAGE_COMPUTE || s.stage == STAGE_PIXEL) {
+                lane_index = true;
+                call = "simd_shuffle(" + call + ", ushort(lane))";
+            }
+            body += "    " + t + " " + v + " = as_type<" + t + ">(" + call + ");\n";
+            return;
+        }
+        case 79: { // AtomicCompareExchange(uav, offset0..2, compare, new)：答原来的值。弱的比较交换失败了但原值等于比较值时再来，就是强的
+            const Resource *r = handle(inst.args[1]);
+            if (!r) return;
+            std::string t = type_name(inst.type), ev = "e" + std::to_string(inst.value), cmp = "as_type<uint>(" + name(inst.args[5]) + ")",
+                        desired = "as_type<uint>(" + name(inst.args[6]) + ")";
+            if (r->cls != CLASS_UAV) {
+                missing("这种 AtomicCompareExchange");
+                return;
+            }
+            if (r->buffer) {
+                std::string base = r->shape == 12
+                                       ? "((as_type<uint>(" + name(inst.args[2]) + ") * " + std::to_string(r->stride) + "u + as_type<uint>(" + name(inst.args[3]) + ")) >> 2)"
+                                       : "(as_type<uint>(" + name(inst.args[2]) + ") >> 2)";
+                body += "    uint " + ev + " = " + cmp + ";\n    while (!atomic_compare_exchange_weak_explicit((device atomic_uint *)&" + resource_name(*r) + "[" + base + "], &" + ev +
+                        ", " + desired + ", memory_order_relaxed, memory_order_relaxed) && " + ev + " == " + cmp + ") {}\n";
+            } else {
+                std::string target, elem = component(r->element);
+                if (!texture_target(*r, inst, 2, target)) return;
+                if (elem != "int" && elem != "uint") {
+                    missing("浮点纹理上的比较交换");
+                    return;
+                }
+                body += "    " + elem + "4 " + ev + "4 = " + elem + "4(as_type<" + elem + ">(" + cmp + "));\n    while (!" + resource_name(*r) + ".atomic_compare_exchange_weak(" +
+                        target + ", &" + ev + "4, " + elem + "4(as_type<" + elem + ">(" + desired + "))) && as_type<uint>(" + ev + "4.x) == " + cmp + ") {}\n";
+                body += "    uint " + ev + " = as_type<uint>(" + ev + "4.x);\n";
+            }
+            std::string result = ev;
+            if (s.stage == STAGE_COMPUTE || s.stage == STAGE_PIXEL) {
+                lane_index = true;
+                result = "simd_shuffle(" + ev + ", ushort(lane))";
+            }
+            body += "    " + t + " " + v + " = as_type<" + t + ">(" + result + ");\n";
+            return;
+        }
+        case 123: { // QuadOp(value, op)：0 读左右的邻居，1 读上下的，2 读对角的
+            uint64_t kind = arg_int(2);
+            if (kind > 2) {
+                missing("QuadOp 的做法不是常量");
+                return;
+            }
+            body += "    " + type_name(inst.type) + " " + v + " = " + lanes_of(inst.type, "quad_shuffle_xor(", name(inst.args[1]), ", ushort(" + std::to_string(kind + 1) + "))") + ";\n";
+            return;
+        }
+        case 135: // WaveAllBitCount(condition)：这个波里几条道是真
+            body += "    int " + v + " = int(popcount(ulong(simd_ballot(" + name(inst.args[1]) + "))));\n";
+            return;
+        case 136: // WavePrefixBitCount(condition)：前面的道里几条是真
+            body += "    int " + v + " = int(simd_prefix_exclusive_sum(uint(" + name(inst.args[1]) + ")));\n";
+            return;
         default: missing("dx.op 第 " + std::to_string(op) + " 号"); return;
         }
     }
@@ -1313,6 +1623,14 @@ struct Writer {
             return;
         }
         std::string type = type_name(inst.type), from;
+        if (!a.parts.empty()) {
+            if (k >= a.parts.size()) {
+                missing("EXTRACTVAL 的下标超出");
+                return;
+            }
+            body += "    " + type + " " + name(inst.value) + " = " + a.parts[k] + ";\n";
+            return;
+        }
         if (!a.buffer.empty()) from = a.buffer + "[" + a.base + " + " + std::to_string(k) + "]";
         else from = a.var + "[" + std::to_string(k) + "]";
         if (a.element != type) from = "as_type<" + type + ">(" + from + ")";
@@ -1423,7 +1741,7 @@ struct Writer {
         case 11: expr = "as_type<" + to + ">(" + from + ")"; break;
         default: missing("CAST 子号 " + std::to_string(inst.opcode)); return;
         }
-        if (inst.opcode == 1 && type_name(m.type_of(inst.args[0])) == "bool") expr = to + "(" + from + ")";
+        if ((inst.opcode == 1 || inst.opcode == 5) && type_name(m.type_of(inst.args[0])) == "bool") expr = to + "(" + from + ")"; // 真是 1、假是 0
         body += "    " + to + " " + name(inst.value) + " = " + expr + ";\n";
     }
 
@@ -1558,6 +1876,44 @@ struct Writer {
             if (recast.count(inst.args[0])) missing("通过换了类型的指针读写");
             body += "    " + pointer(inst.args[0]) + " = " + name(inst.args[1]) + ";\n";
             return;
+        case 38: { // ATOMICRMW：组内共享内存的原子。子号 0 换 1 加 2 减 3 与 4 与非 5 或 6 异或 7 有符号大 8 有符号小 9 无符号大 10 无符号小
+            static const char *const fns[] = { "atomic_exchange_explicit", "atomic_fetch_add_explicit", "atomic_fetch_sub_explicit", "atomic_fetch_and_explicit",
+                                               nullptr, "atomic_fetch_or_explicit", "atomic_fetch_xor_explicit", "atomic_fetch_max_explicit",
+                                               "atomic_fetch_min_explicit", "atomic_fetch_max_explicit", "atomic_fetch_min_explicit" };
+            std::string t = type_name(inst.type);
+            if (inst.opcode > 10 || !fns[inst.opcode] || (t != "int" && t != "uint")) {
+                missing("这种 ATOMICRMW（子号 " + std::to_string(inst.opcode) + "）");
+                return;
+            }
+            bool is_unsigned = inst.opcode == 9 || inst.opcode == 10;
+            std::string vt = is_unsigned ? "uint" : "int";
+            std::string call = std::string(fns[inst.opcode]) + "((threadgroup atomic_" + vt + " *)&" + pointer(inst.args[0]) + ", as_type<" + vt + ">(" +
+                               name(inst.args[1]) + "), memory_order_relaxed)";
+            if (s.stage == STAGE_COMPUTE) { // 苹果编译器把合成的原子答回来的原值当成全组一样，洗一次（见 AtomicBinOp）
+                lane_index = true;
+                call = "simd_shuffle(" + call + ", ushort(lane))";
+            }
+            body += "    " + t + " " + name(inst.value) + " = as_type<" + t + ">(" + call + ");\n";
+            return;
+        }
+        case 46: { // CMPXCHG：组内共享内存的比较交换，答 {原值, 成没成}
+            std::string t = type_name(m.type_of(inst.args[1])), ev = "e" + std::to_string(inst.value), ok = "k" + std::to_string(inst.value);
+            if (t != "int" && t != "uint") {
+                missing("这种 CMPXCHG");
+                return;
+            }
+            std::string target = "(threadgroup atomic_" + t + " *)&" + pointer(inst.args[0]), cmp = name(inst.args[1]);
+            body += "    " + t + " " + ev + " = " + cmp + ";\n    bool " + ok + ";\n    while (!(" + ok + " = atomic_compare_exchange_weak_explicit(" + target + ", &" + ev +
+                    ", " + name(inst.args[2]) + ", memory_order_relaxed, memory_order_relaxed)) && " + ev + " == " + cmp + ") {}\n";
+            if (s.stage == STAGE_COMPUTE) {
+                lane_index = true;
+                body += "    " + ev + " = simd_shuffle(" + ev + ", ushort(lane));\n";
+            }
+            Aggregate a;
+            a.parts = { ev, ok };
+            aggregates[inst.value] = a;
+            return;
+        }
         }
     }
 
@@ -1576,7 +1932,7 @@ struct Writer {
             case 2: binop(inst); break;
             case 3: cast(inst); break;
             case 26: extract(inst); break;
-            case 19: case 20: case 43: case 44: memory(inst); break;
+            case 19: case 20: case 38: case 43: case 44: case 46: memory(inst); break;
             case 28: compare(inst); break;
             case 29: choose(inst); break;
             case 10: case 11: case 12: case 15: case 16: break; // 返回、跳转、PHI 在外面写
@@ -1905,14 +2261,57 @@ struct Writer {
         }
         case 3: return "[[position]]";
         case 16: return "[[color(" + std::to_string(index) + ")]]";
+        case 6: // 剪裁距离：数组，几个分量就几个
+            if (s.stage == STAGE_VERTEX && !input) return "[[clip_distance]]";
+            if (s.stage == STAGE_PIXEL && input) return "";
+            break;
+        case 4: if (!input && s.stage == STAGE_VERTEX) return "[[render_target_array_index]]"; break;
+        case 5: if (!input && s.stage == STAGE_VERTEX) return "[[viewport_array_index]]"; break;
+        case 17: if (!input && s.stage == STAGE_PIXEL) return "[[depth(any)]]"; break;
+        case 18: if (!input && s.stage == STAGE_PIXEL) return "[[depth(greater)]]"; break;
+        case 19: if (!input && s.stage == STAGE_PIXEL) return "[[depth(less)]]"; break;
+        case 14: if (!input && s.stage == STAGE_PIXEL) return "[[sample_mask]]"; break;
+        default: break;
+        }
+        switch (e.system_value) {
         default: missing("系统值 " + std::to_string(e.system_value) + "（" + e.semantic + "）"); return "";
         }
+    }
+    // 像素着色器里当函数参数的系统值输入
+    bool parameter_input(const Element &e) { return e.system_value == 10 || e.system_value == 12 || e.system_value == 13 || e.system_value == 14; }
+    // 输出里不是四个分量的：深度、覆盖掩码、渲染目标层号、视口号是一个数，剪裁距离是几个数的数组
+    bool scalar_output(const Element &e)
+    {
+        return e.system_value == 4 || e.system_value == 5 || e.system_value == 14 || e.system_value == 17 || e.system_value == 18 || e.system_value == 19;
+    }
+    std::string output_field(const Element &e)
+    {
+        std::string a = attribute(e, false), n = field("o", e.id);
+        if (e.system_value == 6) {
+            if (e.rows > 1) missing("剪裁距离占两行（超过 4 个）");
+            return "    float " + n + " " + a + " [" + std::to_string(e.columns ? e.columns : 1) + "];\n";
+        }
+        if (scalar_output(e)) return std::string("    ") + (e.system_value >= 17 ? "float " : "uint ") + n + " " + a + ";\n";
+        return "    " + element_type(e) + "4 " + n + " " + a + ";\n";
     }
 
     void write()
     {
         instructions();
         body = prologue + body;
+        // 64 位原子的纹理当 ulong 看：读出来拆成 (低 32 位, 高 32 位, 0, 1)（D3D 的 R32G32_UINT），写的时候拼回去
+        if (!wide.empty())
+            program_scope += "static inline uint4 keainie_wide_read(ulong4 v) { return uint4(uint(v.x), uint(v.x >> 32), 0u, 1u); }\n"
+                             "static inline ulong4 keainie_wide_write(uint4 v) { return ulong4(ulong(v.x) | (ulong(v.y) << 32)); }\n";
+        for (const std::string &n : wide_candidates) {
+            bool is_wide = false;
+            for (const Resource &r : s.resources)
+                if (resource_name(r) == n && wide.count(std::make_pair((unsigned)r.cls, r.id))) is_wide = true;
+            if (is_wide)
+                program_scope += "#define KREAD_" + n + "(x) keainie_wide_read(x)\n#define KWRITE_" + n + "(x) keainie_wide_write(x)\n";
+            else
+                program_scope += "#define KREAD_" + n + "(x) (x)\n#define KWRITE_" + n + "(x) (x)\n";
+        }
         std::string &o = s.msl;
         o = "#include <metal_stdlib>\nusing namespace metal;\n\n" + program_scope + (program_scope.empty() ? "" : "\n");
         std::vector<std::string> parameters;
@@ -1920,6 +2319,8 @@ struct Writer {
             std::string fields;
             for (const Element &e : s.inputs) {
                 if (s.stage == STAGE_VERTEX && (e.system_value == 1 || e.system_value == 2)) continue; // 顶点号、实例号是函数参数
+                if (s.stage == STAGE_PIXEL && parameter_input(e)) continue;
+                if (s.stage == STAGE_PIXEL && (e.system_value == 6 || e.system_value == 7)) continue; // 剪裁、剔除距离：像素着色器读不到，读了算缺
                 fields += "    " + element_type(e) + "4 " + field("i", e.id) + " " + attribute(e, true) + ";\n";
             }
             if (!fields.empty()) {
@@ -1927,14 +2328,23 @@ struct Writer {
                 parameters.push_back("KeainieIn in [[stage_in]]");
             }
             o += "struct KeainieOut {\n";
-            for (const Element &e : s.outputs)
-                o += "    " + element_type(e) + "4 " + field("o", e.id) + " " + attribute(e, false) + ";\n";
+            unsigned clips = 0;
+            for (const Element &e : s.outputs) {
+                o += output_field(e);
+                clips += e.system_value == 6;
+            }
+            if (clips > 1) missing("两组剪裁距离");
             o += "};\n\n";
         } else if (s.stage != STAGE_COMPUTE) {
             missing("这种着色器（" + std::to_string(s.stage) + "）");
             return;
         }
-        for (const Resource &r : s.resources) parameters.push_back(resource_parameter(r));
+        bool typed = false;
+        for (const Resource &r : s.resources) {
+            parameters.push_back(resource_parameter(r));
+            typed |= r.shape == 10;
+        }
+        if (typed) parameters.push_back("constant uint *kshift [[buffer(" + std::to_string(TYPED_SHIFT_SLOT) + ")]]");
         if (vertex_id) parameters.push_back("uint vid [[vertex_id]]");
         if (instance_id) {
             parameters.push_back("uint iid [[instance_id]]");
@@ -1944,6 +2354,12 @@ struct Writer {
         if (group_id) parameters.push_back("uint3 gid [[threadgroup_position_in_grid]]");
         if (local_id) parameters.push_back("uint3 ltid [[thread_position_in_threadgroup]]");
         if (local_index) parameters.push_back("uint lidx [[thread_index_in_threadgroup]]");
+        if (lane_index) parameters.push_back("uint lane [[thread_index_in_simdgroup]]");
+        if (lane_count) parameters.push_back("uint lanes [[threads_per_simdgroup]]");
+        if (front_facing) parameters.push_back("bool front [[front_facing]]");
+        if (sample_id) parameters.push_back("uint sample [[sample_id]]");
+        if (primitive_id) parameters.push_back("uint primitive [[primitive_id]]");
+        if (input_coverage) parameters.push_back("uint coverage [[sample_mask]]");
         std::string list;
         for (size_t i = 0; i < parameters.size(); i++) list += (i ? ",\n    " : "\n    ") + parameters[i];
         if (s.stage == STAGE_COMPUTE) {

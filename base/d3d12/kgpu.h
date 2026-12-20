@@ -33,7 +33,7 @@ struct kgpu_device_info {
     uint32_t unified_memory;    /* 出：显存和内存是不是同一块 */
     uint32_t argument_buffers;  /* 出：参数缓冲的档（MTLArgumentBuffersTier，0 起） */
     uint32_t found;             /* 出：有没有显卡 */
-    uint32_t reserved;
+    uint32_t simd_width;        /* 出：一个 SIMD 组几个线程（计算管线的 threadExecutionWidth），D3D12 叫一个波几条道 */
     uint64_t allocated_bytes;   /* 出：这个进程现在在这块显卡上用了多少（MTLDevice 的 currentAllocatedSize） */
 };
 

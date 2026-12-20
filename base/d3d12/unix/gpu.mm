@@ -85,6 +85,17 @@ static unsigned device_info(void *raw)
     info->unified_memory = dev.hasUnifiedMemory;
     info->argument_buffers = (uint32_t)dev.argumentBuffersSupport;
     info->allocated_bytes = dev.currentAllocatedSize;
+    // 一个 SIMD 组几个线程：Metal 没有设备级的属性，建一个最小的计算管线问它（只问一次）
+    static uint32_t width;
+    static std::once_flag once;
+    std::call_once(once, [dev] {
+        NSError *error = nil;
+        id<MTLLibrary> library = [dev newLibraryWithSource:@"kernel void keainie_width() {}" options:nil error:&error];
+        id<MTLFunction> function = [library newFunctionWithName:@"keainie_width"];
+        id<MTLComputePipelineState> state = function ? [dev newComputePipelineStateWithFunction:function error:&error] : nil;
+        width = state ? (uint32_t)state.threadExecutionWidth : 0;
+    });
+    info->simd_width = width;
     return STATUS_SUCCESS;
 }
 
@@ -97,6 +108,25 @@ static MTLPixelFormat pixel_format(uint32_t dxgi)
 #include "../formats.h"
 #undef F
     default: return MTLPixelFormatInvalid;
+    }
+}
+
+// 着色器能在上面做原子的纹理（D3D12 的 InterlockedXxx 只在 32 位整数格式上，64 位的是 RG32Uint 当 ulong）要带 ShaderAtomic 用途（macOS 14 起）
+static MTLTextureUsage atomic_usage(MTLPixelFormat format)
+{
+    if (format != MTLPixelFormatR32Uint && format != MTLPixelFormatR32Sint && format != MTLPixelFormatRG32Uint) return 0;
+    if (@available(macOS 14.0, *)) return MTLTextureUsageShaderAtomic;
+    return 0;
+}
+
+static uint32_t format_bytes(uint32_t dxgi)
+{
+    switch (dxgi) {
+#define F(number, name, bytes, block, metal, kind) \
+    case number: return block == 1 ? bytes : 0;
+#include "../formats.h"
+#undef F
+    default: return 0;
     }
 }
 
@@ -188,7 +218,7 @@ static MTLTextureDescriptor *texture_descriptor(const struct kgpu_texture_create
     desc.storageMode = storage;
     MTLTextureUsage use = MTLTextureUsageShaderRead;
     if (args->use & (KGPU_USE_RENDER_TARGET | KGPU_USE_DEPTH_STENCIL)) use |= MTLTextureUsageRenderTarget;
-    if (args->use & KGPU_USE_SHADER_WRITE) use |= MTLTextureUsageShaderWrite;
+    if (args->use & KGPU_USE_SHADER_WRITE) use |= MTLTextureUsageShaderWrite | atomic_usage(format);
     // 无类型的要能换格式看；别的不加（加了 Metal 可能不再无损压缩它）
     if (format_kind(args->dxgi_format) == KGPU_FORMAT_TYPELESS) use |= MTLTextureUsagePixelFormatView;
     desc.usage = use;
@@ -344,6 +374,42 @@ static unsigned texture_view(void *raw)
         args->view = (uint64_t)(uintptr_t)(__bridge void *)view;
     }
     return STATUS_SUCCESS;
+}
+
+// 类型缓冲的视图：缓冲上建的纹理缓冲，照格式转。Metal 要起点按 minimumTextureBufferAlignment（苹果芯片 16 字节）对齐，
+// D3D12 只按一个元素：从凑整的地方起建，多出来几个元素答在 shift 里，着色器读的时候加上。同样的视图挂在缓冲身上重用
+static char typed_views_key;
+static id<MTLTexture> typed_view(id<MTLBuffer> buffer, uint32_t dxgi, uint64_t offset, uint32_t size, bool write, uint32_t &shift)
+{
+    shift = 0;
+    MTLPixelFormat format = pixel_format(dxgi);
+    uint32_t bytes = format_bytes(dxgi);
+    if (!buffer || format == MTLPixelFormatInvalid || !bytes || offset >= buffer.length) return nil;
+    uint64_t align = MAX([device() minimumTextureBufferAlignmentForPixelFormat:format], (NSUInteger)1);
+    uint64_t start = offset / align * align;
+    if ((offset - start) % bytes) return nil;
+    shift = (uint32_t)((offset - start) / bytes);
+    uint64_t length = size ? MIN((uint64_t)size, buffer.length - offset) : buffer.length - offset;
+    uint64_t width = MIN(length / bytes + shift, (uint64_t)[device() maxBufferLength] / bytes);
+    if (!width) return nil;
+    NSString *key = [NSString stringWithFormat:@"%u:%llu:%llu:%d", dxgi, start, width, write];
+    @synchronized(buffer) {
+        NSMutableDictionary *views = objc_getAssociatedObject(buffer, &typed_views_key);
+        if (!views) {
+            views = [NSMutableDictionary new];
+            objc_setAssociatedObject(buffer, &typed_views_key, views, OBJC_ASSOCIATION_RETAIN);
+        }
+        id<MTLTexture> view = views[key];
+        if (!view) {
+            MTLTextureUsage usage = MTLTextureUsageShaderRead | (write ? MTLTextureUsageShaderWrite | atomic_usage(format) : 0);
+            MTLTextureDescriptor *desc = [MTLTextureDescriptor textureBufferDescriptorWithPixelFormat:format width:(NSUInteger)width
+                                                                                     resourceOptions:buffer.resourceOptions usage:usage];
+            view = [buffer newTextureWithDescriptor:desc offset:(NSUInteger)start bytesPerRow:(NSUInteger)(width * bytes)];
+            if (!view) return nil;
+            views[key] = view;
+        }
+        return view;
+    }
 }
 
 // 这一级 mip 从 (x, y, z) 起还剩多大：块压缩的宽高按块凑整给过来，拷的时候夹到边上
@@ -921,6 +987,7 @@ struct Recorder {
         uint64_t offset = 0;
         id<MTLTexture> texture;
         id<MTLSamplerState> sampler;
+        uint32_t shift = 0; // 类型缓冲的视图凑整多出来几个元素
     };
     Found find(const Root &root, const kdxil::Resource &r, uint32_t stage)
     {
@@ -957,7 +1024,14 @@ struct Recorder {
                 case KGPU_DESCRIPTOR_TEXTURE:
                 case KGPU_DESCRIPTOR_RW_TEXTURE: f.kind = Found::TEXTURE, f.texture = borrow(d->object); break;
                 case KGPU_DESCRIPTOR_BUFFER:
-                case KGPU_DESCRIPTOR_RW_BUFFER: f.kind = Found::BUFFER, f.buffer = borrow(d->object), f.offset = d->offset; break;
+                case KGPU_DESCRIPTOR_RW_BUFFER:
+                    if (r.shape == 10) { // 类型缓冲：格式在描述符里
+                        f.texture = typed_view(borrow(d->object), d->format, d->offset, d->size, d->kind == KGPU_DESCRIPTOR_RW_BUFFER, f.shift);
+                        f.kind = f.texture ? Found::TEXTURE : Found::NOTHING;
+                        break;
+                    }
+                    f.kind = Found::BUFFER, f.buffer = borrow(d->object), f.offset = d->offset;
+                    break;
                 case KGPU_DESCRIPTOR_CONSTANTS:
                     f.buffer = find_buffer(d->offset, f.offset);
                     f.kind = f.buffer ? Found::BUFFER : Found::NOTHING;
@@ -986,10 +1060,11 @@ struct Recorder {
     // 画、算之前把着色器要的资源都绑上（第一版每次都绑一遍；以后按改过的绑）。找不到来处答 false
     bool bind_render(uint32_t stage, const std::vector<kdxil::Resource> &resources)
     {
-        std::vector<uint32_t> scratch;
+        std::vector<uint32_t> scratch, shifts;
+        bool vertex = stage == 1;
         for (const kdxil::Resource &r : resources) {
             Found f = find(roots[0], r, stage);
-            bool vertex = stage == 1;
+            if (r.shape == 10) shifts.resize(MAX(shifts.size(), (size_t)r.slot + 1)), shifts[r.slot] = f.shift;
             switch (f.kind) {
             case Found::BYTES:
                 padded(f, scratch);
@@ -1011,13 +1086,18 @@ struct Recorder {
             default: return false;
             }
         }
+        if (!shifts.empty()) {
+            if (vertex) [render setVertexBytes:shifts.data() length:shifts.size() * 4 atIndex:kdxil::TYPED_SHIFT_SLOT];
+            else [render setFragmentBytes:shifts.data() length:shifts.size() * 4 atIndex:kdxil::TYPED_SHIFT_SLOT];
+        }
         return true;
     }
     bool bind_compute(const std::vector<kdxil::Resource> &resources)
     {
-        std::vector<uint32_t> scratch;
+        std::vector<uint32_t> scratch, shifts;
         for (const kdxil::Resource &r : resources) {
             Found f = find(roots[1], r, 0);
+            if (r.shape == 10) shifts.resize(MAX(shifts.size(), (size_t)r.slot + 1)), shifts[r.slot] = f.shift;
             switch (f.kind) {
             case Found::BYTES:
                 padded(f, scratch);
@@ -1029,6 +1109,7 @@ struct Recorder {
             default: return false;
             }
         }
+        if (!shifts.empty()) [computer_encoder setBytes:shifts.data() length:shifts.size() * 4 atIndex:kdxil::TYPED_SHIFT_SLOT];
         return true;
     }
     void end_blit()
@@ -1698,7 +1779,12 @@ static unsigned execute(void *raw)
         std::vector<Recorder::LateResolve> late = std::move(r.late);
         std::lock_guard<std::mutex> order(commit_lock);
         uint64_t ticket = ++committed;
-        [r.commands addCompletedHandler:^(id<MTLCommandBuffer>) {
+        [r.commands addCompletedHandler:^(id<MTLCommandBuffer> ran) {
+            // GPU 没做成（驱动出错、超时）：画的东西全没了，程序读回来是 0。说一行，不然只看得到「全是 0」
+            if (ran.error) {
+                static std::atomic<int> said{ 0 };
+                if (said++ < 3) fprintf(stderr, "keainie-d3d12: GPU 命令没做成：%s\n", ran.error.localizedDescription.UTF8String);
+            }
             // 时间戳在 GPU 上解析有时读到上一回的数，跑完以后在 CPU 上解析、直接写进程序的缓冲（见 KGPU_OP_RESOLVE_QUERY）
             for (const Recorder::LateResolve &one : late) {
                 uint8_t *to = (uint8_t *)one.to.contents + one.offset;

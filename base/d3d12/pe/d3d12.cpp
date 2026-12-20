@@ -1927,12 +1927,13 @@ struct Device final : Com<Stub_ID3D12Device10> {
         case D3D12_FEATURE_D3D12_OPTIONS1: {
             FEATURE(D3D12_FEATURE_DATA_D3D12_OPTIONS1, options)
             memset(options, 0, sizeof *options);
-            if (kgpu_exploring()) {
+            // 波运算翻成 Metal 的 SIMD 组运算（v5-42）：一个波几条道就是一个 SIMD 组几个线程。整块显卡一共几条道 Metal 不说，只报一个波的
+            if (info.simd_width) {
                 options->WaveOps = TRUE;
-                options->WaveLaneCountMin = options->WaveLaneCountMax = 4;
-                options->TotalLaneCount = 4;
-                options->Int64ShaderOps = TRUE;
+                options->WaveLaneCountMin = options->WaveLaneCountMax = info.simd_width;
+                options->TotalLaneCount = info.simd_width;
             }
+            if (kgpu_exploring()) options->Int64ShaderOps = TRUE;
             return S_OK;
         }
         case D3D12_FEATURE_D3D12_OPTIONS9: {

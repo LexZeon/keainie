@@ -33,7 +33,7 @@ D3D12/virtual_address	hr=00000000 resource=32 process=47
 D3D12/format_rgba8	hr=00000000 rendertarget=1 texture2d=1
 D3D12/queue	hr=00000000
 D3D12/clock	frequency=00000000 positive=1 calibration=00000000 cpu_inside=1 forward=1
-D3D12/info_clock	frequency=10000000 qpc=10000000 gpu_step=277618 cpu_step=277618
+D3D12/info_clock	frequency=10000000 qpc=10000000 gpu_step=210789 cpu_step=210789
 D3D12/allocator	hr=00000000
 D3D12/list	hr=00000000
 D3D12/fence	hr=00000000 completed=0
@@ -69,6 +69,22 @@ D3D12/flow_values	close=00000000 wait=0 hash=8927ac4f [0]=880c4216,00000000,0302
 D3D12/flow_image	hash=fc91e64c (3,2)=19,183,6,255 removed=00000000
 D3D12/shared_pipeline	root=00000000 pipeline=00000000
 D3D12/shared_values	close=00000000 wait=0 hash=9d27aa98 [0]=0001e5e0,08000036,c47e0000,40400003 [9]=0001e5e0,09000003,4481b000,41f00001 [63]=0001e5e0,0f000000,4670aa00,00000006 [64]=000d95e0,08000004,4670a000,40400003 [127]=000d95e0,0f000001,46f89500,00000006 removed=00000000
+D3D12/bits_pipeline	root=00000000 pipeline=00000000
+D3D12/bits_typed	close=00000000 wait=0 written=4ceb6545 [0]=0 [2]=1 [3]=4 [65]=190 [66]=0 r0=03fde62d,0404d255,040bbe7d,0412aaa5,042eaaa5 r1=3fc00000,c0000000,c1400000,c1200000
+D3D12/bits_atomic	count=64 max=63 or=ffffffff sum=2016 min=-63
+D3D12/bits_ops	hash=ad939344 [0]=00080c17,000f0f00,ffff171e [1]=000c0018,808f8f80,ffff181e [63]=0018001d,fcf3f3fc,ffff1d1e
+D3D12/bits_wave	all=fff tags=64 removed=00000000
+D3D12/info_wave_lanes	4
+D3D12/pixel_pipeline	root=00000000 pipeline=00000000
+D3D12/pixel_count	close=00000000 wait=0 empty=512 front=2816 back=768 other=0
+D3D12/pixel_points	(4,10)=0,0,0,0 (7,10)=0,0,0,0 (8,10)=128,50,64,64 (20,10)=128,50,64,64 (20,50)=255,50,64,64 (40,10)=255,50,64,64 (40,50)=255,50,64,64 (63,63)=255,50,64,64 removed=00000000
+D3D12/atoms_pipeline	root=00000000 pipeline=00000000
+D3D12/atoms_grid	close=00000000 wait=0 hash=7bafd445 or=00001fff,00003aff max=16000,23000 add=24008,31008 olds=224028,287028 swap=0,21 cas=777,49000,777,55000
+D3D12/atoms_returned	swap/cas=40000/48000,41000/49000,42000/50000,43000/51000,44000/52000,45000/53000,46000/54000,47000/55000
+D3D12/atoms_signed	0,-60,-61,-62,-63,32,32 shared=64,2016,63
+D3D12/atoms_misc	flags=f sampled=100 dims=88050808 hash=942e54c5 removed=00000000
+D3D12/quadop_pipeline	root=00000000 pipeline=00000000
+D3D12/quadop_pixels	close=00000000 wait=0 hash=c491cdc5 (8,0)=191,191,191,255 (9,0)=64,191,166,255 (8,1)=191,64,89,255 (9,1)=64,64,64,255 (21,10)=64,191,166,255 (40,33)=191,64,89,255 (4,4)=0,0,0,0 removed=00000000
 D3D12/heap_create	upload=00000000 readback=00000000 textures=00000000 size=262144 align=65536 type=2 flags=c0 odd=00000000 odd_size=100000 odd_align=65536
 D3D12/heap_need	buffer5000=65536/65536 texture16=65536/65536 texture256=262144/65536
 D3D12/heap_wrong	misaligned=80070057 outside=80070057 texture_in_buffer_heap=80070057
@@ -113,7 +129,7 @@ D3D12/private_data	set=00000000 ask=00000000/8 small=887a0003/8 untouched=1 big=
 D3D12/private_name	name=00000000 ask=00000000/8 read=abc iface=00000000 get=00000000/8 same=1 refs=1,2,3,1
 D3D12/adapter_luid	same=1 found=00000000 found_same=1 wrong=887a0002 wrong_out=1 owner_gone=1
 D3D12/queue_wait	wait=00000000 early=0 copied_early=0 after=1 copied=1 cross=2 reached=3 middle=3 stacked=4
-D3D12/info_queue_timing	submit_and_signal_200=3235us done=1
+D3D12/info_queue_timing	submit_and_signal_200=4754us done=1
 D3D12/device_identity	again=00000000 same=1 again_ref=1 child_ref=1 get=00000000 get_same=1 get5=00000000 get5_same=1 wrong=80004002 wrong_out=1
 D3D12/swap_tearing	hr=00000000 allow=1 small=887a0001
 D3D12/swap_rules	device=887a0001 one=887a0001 blt=887a0001 srgb=887a0001

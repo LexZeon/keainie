@@ -36,6 +36,10 @@ struct Resource {
     unsigned slot = 0;         // Metal 里的号：缓冲、纹理、采样器各自从 0 数
 };
 
+// 类型缓冲（Buffer<T>）在 Metal 里是纹理缓冲，起点要按 16 字节对齐，D3D12 只按一个元素对齐：
+// 视图从凑整的地方起，多出来的几个元素经这个缓冲槽告诉着色器（一个 uint 数组，按纹理槽排）
+constexpr unsigned TYPED_SHIFT_SLOT = 30;
+
 struct Shader {
     Stage stage = STAGE_PIXEL;
     unsigned major = 6, minor = 0;

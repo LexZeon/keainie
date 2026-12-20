@@ -10,13 +10,18 @@
 
 inline void kgpu_trace_later(const char *what);
 inline void kgpu_trace_said(const char *what);
+// wvsprintfA 最多写 1024 字节（连结尾的 0）：行缓冲按「前缀 + 1024 + 回车换行」开，多长的话都写不出界。
+// 以前记录那一行只开了 320 字节，管线没建成的原因一长（缺的东西一串）就写出界、盖掉返回地址（v5-42 影之刃零上撞到）
+#define KGPU_LINE_BYTES 1088
 // 没做到的方法头一次被调到时说一行，之后不再说（桩在 stubs.py 生成的 stubs.h 里）
 inline void kgpu_not_done(bool &said, const char *what)
 {
     if (said) return;
     said = true;
-    char line[160];
-    int length = wsprintfA(line, "keainie-d3d12: 没做 %s\r\n", what);
+    char line[KGPU_LINE_BYTES];
+    int length = wsprintfA(line, "keainie-d3d12: 没做 %s", what);
+    line[length++] = '\r';
+    line[length++] = '\n';
     DWORD written;
     WriteFile(GetStdHandle(STD_ERROR_HANDLE), line, (DWORD)length, &written, NULL);
     kgpu_trace_later(what);
@@ -25,7 +30,7 @@ inline void kgpu_not_done(bool &said, const char *what)
 // 有话要说（比如管线为什么没建成）：每次都往标准错误打一行，探路记录开着也记一份
 inline void kgpu_say(const char *format, ...)
 {
-    char line[1024];
+    char line[KGPU_LINE_BYTES];
     int length = wsprintfA(line, "keainie-d3d12: ");
     va_list args;
     va_start(args, format);
@@ -65,7 +70,7 @@ inline bool kgpu_tracing()
 inline void kgpu_trace(const char *format, ...)
 {
     if (!kgpu_tracing()) return;
-    char line[320];
+    char line[KGPU_LINE_BYTES];
     int length = wsprintfA(line, "keainie-d3d12: %lu ", GetCurrentProcessId());
     va_list args;
     va_start(args, format);
