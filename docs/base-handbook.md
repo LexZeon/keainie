@@ -544,7 +544,8 @@
     | 默认运行时，图形 auto（DXMT 的 dxgi + Wine 的 d3d12） | **建不出**（四级都答 E_NOINTERFACE） | — | — | — | — |
     | 默认运行时，图形 wined3d（vkd3d 经 MoltenVK） | 只到 11_0（12_0 起答 E_INVALIDARG） | 11_0 | 6.0 | 1 档 | 对（64,128,191,255） |
     | DXMT 上游试验性的 D3D12（我们 CI 编的测试版 `DXMT_FEATURES=d3d12`，`KEAINIE_DXMT=` 换上） | 四级都答能建 | 自报最高 11_1 | 6.0（问 6.5 以上答 E_INVALIDARG）；没有波前运算 | 2 档 | 对 |
-    | 真 Windows（CI 的 WARP 软件适配器） | 这一轮推上去了，答案回来补 | | | | |
+    | 真 Windows（CI 的 WARP 软件适配器；答案在 `tools/d3d12-probe/answers/`） | 11_0、12_0、12_1 能建，12_2 答 DXGI_ERROR_UNSUPPORTED | 12_1 | 2025 上 6.7，2022 上 6.2 | 3 档 | 对 |
+    | **我们自己写的（`base/d3d12`，v5-30 起，底座上）** | 11_0 能建，12_0 起答 DXGI_ERROR_UNSUPPORTED（如实报） | 11_0 | 5.1（着色器还没做） | 1 档 | 对 |
 
     影之刃零（虚幻 5.7）报 SM6-DEVICE 就是这张表：**现在没有一条开源的路建得出 12_0、着色器模型 6.6 的设备**，默认的图形设置下连设备都没有
     （这是主线的一类问题：图形 auto 时所有 D3D12 程序都起不来，要记进主线的活）。
@@ -565,10 +566,26 @@
       dxc 只在 CI 的 Windows 上用来编测试用的着色器，不进发布。D3D12 站住以后，同一套 Metal 那一半拿来挑战现在借的 DXMT（D3D11）。
     - 顺手修了 main 上红了两轮的 `answers`：v5-23 加的题（挂起线程那组）存进仓库时的位置和程序打的次序不一样，内容一字没差；
       照 CI 打的次序重排了 `windows/`、`windows32/` 四个文件（内容集合核对过一样）。
-  - **下一轮（v5-30，M7b 第二轮）第一条命令**（跑过，vkd3d 那条路打到 `END ok`）：
-    `S=/private/tmp/claude-501/s/818295191470/scratchpad; tools/d3d12-probe/build.sh $S/v28/d12 && /Applications/Keainie.app/Contents/Helpers/keainie run imeprobe $S/v28/d12/d3d12-probe.exe`
-    （输出在它说的那份日志里，`grep -a '^D3D12/'`。）下一件：看真 Windows 的答案（`answers` 里「D3D12」那一步）、DXMT 测试版的包，然后开写第 ① 关。
-    M7 的验收照旧：`tools/milestones/M7.sh`（参数见 v5-28）。
+  - **v5-30（M7b 第二轮）：第 ① 关过了，我们自己写的 dxgi.dll、d3d12.dll 在底座上经自己的 Metal 那一半清屏、上传、回读，像素和真 Windows 一样**。
+    - **真 Windows 的答案回来了**（CI 的软件适配器 WARP，`tools/d3d12-probe/answers/`）：WARP 能建到 12_1（12_2 答 887A0004，DXGI_ERROR_UNSUPPORTED）、
+      着色器模型 2025 上 6.7、2022 上 6.2、资源绑定 3 档。两版除了功能那些行一字不差。顺带学到两条：
+      问的着色器模型比运行库认得的新，**不报错、改小了答成功**（2022 只认到 6.2，问 6.7 答 6.2；文档写的是 E_INVALIDARG，以实测为准）；
+      运行库不认的功能项答 E_INVALIDARG（2022 的 OPTIONS11、12）。
+    - **`base/d3d12/`**（ADR 0314）：Windows 那一半 `pe/dxgi.cpp`、`pe/d3d12.cpp`（C++）；Mac 那一半 `unix/gpu.m`（Objective-C，只用 Metal 的公开接口）；
+      中间的约定 `kgpu.h`：画图的命令先录成一串，`ExecuteCommandLists` 时整串过桥一次。没做到的 COM 方法由 `stubs.py` 现生成桩
+      （答 E_NOTIMPL、头一次说一行）。功能如实报：现在 11_0、着色器模型 5.1、绑定 1 档，12_0 起答 DXGI_ERROR_UNSUPPORTED。
+      做了的：工厂、显卡（名字和建议内存从 Metal 问）、建设备、`CheckFeatureSupport` 18 项、命令队列、分配器、命令列表、围栏（事件）、
+      `CreateCommittedResource`（缓冲、二维纹理 9 种格式）、`GetCopyableFootprints`、描述符堆、渲染目标视图、`ClearRenderTargetView`、
+      `CopyTextureRegion`（缓冲和纹理之间整层拷，带 mip）、`Map`。
+    - **测试**：`tools/d3d12-probe/ours.sh` 现编两半和探针，在底座上跑，和真 Windows 的答案比每台机器都该一样的行，进了整轮检查（`自己的 D3D12`）。
+      故意弄坏：清屏不带颜色、围栏不推、行距不对齐都抓到；「拷的时候错一行」第一版抓不到（整张图一个颜色），
+      所以探针加了「上传一张每个像素都不一样的图（100×30、两级 mip）再回读」，vkd3d、DXMT 试验版、真 Windows、我们四边一样。
+    - **还差**（M7b 后面五关）：交换链和画三角形（要 DXIL 着色器翻译）、根签名和描述符堆、管线状态、12_0 要的功能、bgfx 回归、影之刃零。
+      围栏现在在 `Signal` 里等画完（慢但不错）；别的进程、默认运行时上还没试（Wine 要 dll 带「内置」记号才给装 unix 库）。
+  - **下一轮（v5-31，M7b 第三轮）第一条命令**（跑过，答 0）：
+    `S=/private/tmp/claude-501/s/818295191470/scratchpad; tools/d3d12-probe/ours.sh $S/base-target/x86_64-apple-darwin/release/keainie-base $S/rt-m7/lib/wine/x86_64-windows/ntdll.dll $S/v28/ours-check`
+    下一件：第 ② 关。先在 CI 的 Windows 上用系统自带的 dxc 把三角形的顶点、像素着色器编成 DXIL 存进仓库，探针加交换链和画三角形读两个像素；
+    然后开写 DXIL → Metal 着色语言的翻译（第 ③ 关，先只要这两个着色器用到的那几条指令）。
 - 和真 Windows 写法不一样、明知的一处（v5-2）：文件句柄的对象名（`NtQueryObject` 第 1 类）底座答 `\??\Z:\…`，真 Windows 答
   `\Device\HarddiskVolumeN\…`。借来的 kernelbase（Wine）的 `GetFinalPathNameByHandleW` 只认前一种，程序最常用的是它，它答的 `\\?\Z:\…`
   和真 Windows 一样（控制台题 `final_path_*`）；直接问 `NtQueryObject` 的程序会看到不一样的写法，等有软件撞上再说。
@@ -680,6 +697,7 @@ Codex 交过的成品在桌面的沟通桥里（不进仓库），只当线索�
 ### 轮次账（每轮一行；类型：探路、定型、主线、插队）
 | 轮 | 日期 | 里程碑 | 类型 | 做了什么 | 结果、离验收还差什么 |
 |---|---|---|---|---|---|
+| v5-30 | 2026-12-19 | M7b | 定型 | 第 ① 关：`base/d3d12`（自己的 dxgi.dll、d3d12.dll、Metal 那一半、命令串约定、桩生成器）；探针加上传回读；真 Windows 的答案存进仓库；`ours.sh` 进整轮；ADR 0314 | 我们自己的 D3D12 在底座上建设备、清屏、上传、回读，和真 Windows 逐行一样；故意弄坏抓得到。离影之刃零还差：三角形和 DXIL 翻译、根签名和描述符、管线、12_0 的功能、bgfx 回归 |
 | v5-29 | 2026-12-19 | M7b | 探路 | 写最小的 D3D12 探测程序，在默认运行时的两种图形设置上跑；翻出 DXMT 试验性 D3D12 的旧账（ADR 0170、0182）；量 Metal 编码原生 ARM 对 Rosetta；修 main 上红着的 answers（次序）；手册记开发方法四条 | 现在没有一条路建得出虚幻 5 要的设备：图形 auto 建不出，vkd3d 只到 11_0、SM 6.0，DXMT 试验版自报 11_1、SM 6.0。Metal 编码原生快 1.5 倍。离影之刃零进主菜单差整个 D3D12：起步计划六关，下一轮开写第 ① 关 |
 | v5-28 | 2026-12-19 | M7 | 定型 | 写 `M7.sh`：临时 C 盘开始菜单 5 个快捷方式，从外壳的开始菜单逐个开；重新下 Notepad++、Everything（核对 sha256）；用户定新原则（单体安装、不许再分发的自己重写、挑战已有的）和 M7b | **M7 验收过**：7-Zip（子菜单）、DOOM Retro、Everything、Notepad++、SumatraPDF 都开出窗口，连跑三遍；M1 命令行要控制台窗口，没算进去 |
 | v5-27 | 2026-12-19 | M7 | 定型＋插队 | 自己写外壳（桌面、任务栏、开始菜单，只用文档的 Win32）；底座补 TrackPopupMenuEx 和多层弹出菜单、开着菜单时鼠标归菜单；真 Windows 新题 20 道；插队测影之刃零 | 外壳在底座上开出来，从开始菜单起了 SumatraPDF；弹出菜单 20 道里除了宽度、外壳窗口、工作区都和真 Windows 一样。影之刃零卡在 D3D12（SM6），VC 运行库版本那一处找到原因。还差 M7.sh、外壳窗口和工作区跨进程 |

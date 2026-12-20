@@ -1,0 +1,27 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# 我们自己写的 D3D12 → Metal（base/d3d12）在底座上跑 D3D12 探针，和真 Windows 的答案比（里程碑 M7b 第 ① 关）：
+#   tools/d3d12-probe/ours.sh <keainie-base> <ntdll.dll> <工作文件夹>
+# 现编 base/d3d12 和探针，探针旁边放 dxgi.dll、d3d12.dll 的链接（底座顺着链接找到旁边的 x86_64-unix）。
+# 真 Windows 的答案是 CI 上软件适配器（WARP）答的（answers/windows-2025.tsv；2022 除了功能那些行都一样）。显卡各不一样的那些行不比：
+# 适配器是谁、12_x 能不能建、各项功能；比的是每台机器都该一样的：工厂、建设备、命令队列、围栏、怎么摆（footprint）、
+# 描述符一格多大、清屏后回读的像素、设备没被摘掉、最后引用数归零。都一样答 0，最后一行打「D3D12 对的 / 比的」。
+set -u
+base=$1 ntdll=$2 work=$3
+here=$(cd "$(dirname "$0")" && pwd)
+repo=$(cd "$here/../.." && pwd)
+mkdir -p "$work/run"
+"$repo/base/d3d12/build.sh" "$work/ours" > "$work/build.txt" 2>&1 || { cat "$work/build.txt"; exit 2; }
+"$here/build.sh" "$work/probe" >> "$work/build.txt" 2>&1 || { cat "$work/build.txt"; exit 2; }
+cp "$work/probe/d3d12-probe.exe" "$work/run/"
+for dll in dxgi d3d12; do ln -sf "$work/ours/x86_64-windows/$dll.dll" "$work/run/$dll.dll"; done
+(cd "$work/run" && timeout 60 "$base" --ntdll-start "$ntdll" ./d3d12-probe.exe 2> "$work/stderr.txt" | tr -d '\r' > "$work/ours.tsv")
+same() { grep -v -E '^D3D12/(info_|adapter	|can_create_12|feature_level_max|shader_model|root_signature|options|architecture|virtual_address)'; }
+same < "$here/answers/windows-2025.tsv" > "$work/want.tsv"
+same < "$work/ours.tsv" > "$work/got.tsv"
+total=$(grep -c '' "$work/want.tsv")
+right=$(comm -12 <(sort "$work/want.tsv") <(sort "$work/got.tsv") | grep -c '')
+diff "$work/want.tsv" "$work/got.tsv"
+grep -a '没做' "$work/stderr.txt"
+echo "D3D12 $right / $total"
+[ "$right" = "$total" ]

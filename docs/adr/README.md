@@ -272,6 +272,7 @@
 | [0311](0311-batch-by-class-stay-light.md) | 按类成批做，不把没做的调用转给 Wine（底座要轻）；新工具 missing.py 几个软件一起跑、按类汇总没做的，先做挡住软件的 | 已采纳 |
 | [0312](0312-plan-v5-explore-first.md) | 总纲 v5：朝着目标按里程碑交成品（从 M1 命令行工具起步）；定死的只有目标、第一性、底线，怎么走由当时的 agent 定；流程照第一性删减；比快记分牌；循环 v4 | 已采纳 |
 | [0313](0313-own-shell-documented-win32-only.md) | 外壳自己写（base/shell）：只用文档里的 Win32，同一个 exe 真 Windows 上也能跑；不借 Wine 的 explorer（靠 Wine 私有的桌面标志）；M7 验收过 | 已采纳 |
+| [0314](0314-own-d3d12-to-metal.md) | D3D12 自己写（base/d3d12）：Windows 那一半录命令串、Mac 那一半直接用 Metal，交的时候整串过桥一次；功能如实报；探针在真 Windows 上的答案当标准；第 ① 关（建设备、清屏、上传、回读）做完 | 已采纳 |
 | [0288](0288-named-objects-across-processes.md) | 有名字的对象跨进程：两个 BaseNamedObjects 里的事件、互斥体、信号量、没有文件的 file mapping 几个进程共用（ADR 0244 的表加一段，`NtOpenEvent`、`NtOpenMutant`、`NtOpenSemaphore`），拥有互斥体的进程没了答 WAIT_ABANDONED，最后一个句柄关了名字没了，名字长度 0 是没名字；叫醒别的进程用公开的 `os_sync_wake_by_address_all`；`Named/` 30 / 30 | 已采纳 |
 | [0287](0287-cursor-and-icon.md) | 光标和图标：系统光标、LoadCursor、SetCursor、ShowCursor 的计数、GetCursorInfo、ClipCursor（右下不含、换到别的进程放开）、DrawIconEx、WM_SETCURSOR 照真 Windows，像素最高字节照真 Windows；Mac 上跟着换 NSCursor、藏起来，关住时只收移动量、切走马上放开；窗口 508 / 614、Mac 输入 74 / 74 | 已采纳 |
 | [0286](0286-message-box.md) | 出错框：MessageBoxW 在底座上能弹、有字、按钮能点、答对的值；系统自带的 14 个类照真 Windows 登记，子窗口先建的在上面，列窗口（BuildHwndList）、找窗口（不分大小写、找不到不设错误码）、GetWindow、GetAncestor、桌面窗口、属性、WM_SETTEXT 和 WM_GETTEXT；窗口 458 / 540 | 已采纳 |

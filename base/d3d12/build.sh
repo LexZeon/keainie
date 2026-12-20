@@ -1,0 +1,26 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# 编 Keainie 自己写的 D3D12 → Metal（里程碑 M7b）：build.sh <放哪>
+#   <放哪>/x86_64-windows/dxgi.dll、d3d12.dll    Windows 那一半（mingw-w64，静态带运行库，不带时间戳）
+#   <放哪>/x86_64-unix/dxgi.so、d3d12.so         Mac 那一半（同一份 unix/gpu.m 编两份，只链系统的 Metal、Foundation）
+# 摆法和 Wine 放 dll 的一样：底座看到 dll 在 x86_64-windows 里，就到旁边的 x86_64-unix 找同名的 .so（unix_libraries.rs）。
+# 没做到的 COM 方法的桩在这里现生成（stubs.py 读 mingw-w64 头文件预处理后的样子），不进 git。
+set -euo pipefail
+out=${1:?放哪}
+here=$(cd "$(dirname "$0")" && pwd)
+gen="$out/gen"
+mkdir -p "$out/x86_64-windows" "$out/x86_64-unix" "$gen"
+printf '#include <windows.h>\n#include <d3d12.h>\n#include <dxgi1_6.h>\n' > "$gen/all.cpp"
+x86_64-w64-mingw32-g++ -std=c++17 -E -P "$gen/all.cpp" -o "$gen/all.i"
+python3 -I "$here/stubs.py" "$gen/all.i" IDXGIFactory6 IDXGIAdapter4 > "$gen/stubs-dxgi.h"
+python3 -I "$here/stubs.py" "$gen/all.i" ID3D12Device ID3D12CommandQueue ID3D12CommandAllocator ID3D12GraphicsCommandList ID3D12Fence \
+    ID3D12Resource ID3D12DescriptorHeap > "$gen/stubs-d3d12.h"
+# shellcheck disable=SC2054 # -Wl, 后面的逗号是给链接器的参数，不是数组分隔
+flags=(-std=c++17 -O2 -Wall -Wextra -Werror -Wno-unused-parameter -Wno-missing-field-initializers -fno-exceptions -fno-rtti
+    -shared -static -Wl,--no-insert-timestamp -Wl,--enable-stdcall-fixup -I"$gen")
+for dll in dxgi d3d12; do
+    x86_64-w64-mingw32-g++ "${flags[@]}" -o "$out/x86_64-windows/$dll.dll" "$here/pe/$dll.cpp" "$here/pe/$dll.def" -lntdll -luuid
+    clang -arch x86_64 -O2 -Wall -Wextra -Werror -fobjc-arc -dynamiclib -mmacosx-version-min=15.0 \
+        -install_name "@rpath/keainie-$dll.so" -o "$out/x86_64-unix/$dll.so" "$here/unix/gpu.m" -framework Metal -framework Foundation
+done
+ls -l "$out/x86_64-windows" "$out/x86_64-unix"

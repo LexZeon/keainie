@@ -1,0 +1,48 @@
+D3D12/factory	hr=00000000
+D3D12/adapter	hr=00000000 warp=1
+D3D12/info_adapter	Microsoft Basic Render Driver vendor=1414 device=008c flags=2 video=0MB shared=8189MB
+D3D12/can_create_11_0	hr=00000001
+D3D12/can_create_12_0	hr=00000001
+D3D12/can_create_12_1	hr=00000001
+D3D12/can_create_12_2	hr=887a0004
+D3D12/create_device	hr=00000000
+D3D12/node_count	1
+D3D12/feature_level_max	hr=00000000 max=c100
+D3D12/shader_model_ask_67	hr=00000000 got=67
+D3D12/shader_model_ask_66	hr=00000000 got=66
+D3D12/shader_model_ask_65	hr=00000000 got=65
+D3D12/shader_model_ask_60	hr=00000000 got=60
+D3D12/shader_model_ask_51	hr=00000000 got=51
+D3D12/root_signature	hr=00000000 got=2
+D3D12/options	hr=00000000 double=1 logicop=1 minprec=3 tiled=3 binding=3 psstencil=1 typeduav=1 rov=1 conservative=3 heap=2
+D3D12/options1	hr=00000000 waveops=1 lanes=4-4 int64=1
+D3D12/options2	hr=00000000 depthbounds=1 samplepos=2
+D3D12/options3	hr=00000000 copytimestamps=1 casting=1 writeimmediate=f viewinstancing=1 barycentrics=1
+D3D12/options4	hr=00000000 msaa64k=1 sharedcompat=2 native16=1
+D3D12/options5	hr=00000000 srvtiled3=1 renderpasses=0 raytracing=11
+D3D12/options6	hr=00000000 vrs=1 background=0
+D3D12/options7	hr=00000000 mesh=10 samplerfeedback=100
+D3D12/options9	hr=00000000 atomic64typed=1 atomic64shared=1 wavemm=0
+D3D12/options11	hr=00000000 atomic64heap=1
+D3D12/options12	hr=00000000 enhancedbarriers=1 relaxedcasting=1
+D3D12/architecture1	hr=00000000 tile=0 uma=1 coherent=1 isolatedmmu=0
+D3D12/virtual_address	hr=00000000 resource=32 process=47
+D3D12/format_rgba8	hr=00000000 rendertarget=1 texture2d=1
+D3D12/queue	hr=00000000
+D3D12/allocator	hr=00000000
+D3D12/list	hr=00000000
+D3D12/fence	hr=00000000 completed=0
+D3D12/target	hr=00000000
+D3D12/footprint	offset=0 pitch=256 rows=64 rowsize=256 total=16384
+D3D12/readback	hr=00000000
+D3D12/rtv_heap	hr=00000000 increment=32
+D3D12/close	hr=00000000
+D3D12/fence_wait	signal=00000000 event=00000000 wait=0 completed=1
+D3D12/pixel	hr=00000000 rgba=64,128,191,255
+D3D12/device_removed	00000000
+D3D12/footprint_mips	0: offset=512 100x30 pitch=512 rows=30 rowsize=400 | 1: offset=15872 50x15 pitch=256 rows=15 rowsize=200 | total=19144
+D3D12/footprint_one	total=15248
+D3D12/upload_resources	texture=00000000 upload=00000000 readback=00000000
+D3D12/upload_pixels	close=00000000 wait=0 (5,7)=5,21,2,255 (99,29)=99,87,126,255 mip1(49,14)=49,42,63,200
+D3D12/release	0
+END	ok

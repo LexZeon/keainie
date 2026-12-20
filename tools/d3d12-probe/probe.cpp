@@ -227,6 +227,130 @@ static void clear_and_read_back(ID3D12Device *device)
     queue->Release();
 }
 
+// 上传再回读一张每个像素都不一样的图（100x30，两级 mip）：行距、偏移、哪一层，错一点像素就对不上
+static void upload_and_read_back(ID3D12Device *device)
+{
+    ID3D12CommandQueue *queue = NULL;
+    ID3D12CommandAllocator *allocator = NULL;
+    ID3D12GraphicsCommandList *list = NULL;
+    ID3D12Fence *fence = NULL;
+    ID3D12Resource *texture = NULL, *upload = NULL, *readback = NULL;
+    D3D12_COMMAND_QUEUE_DESC queue_desc = {};
+    queue_desc.Type = D3D12_COMMAND_LIST_TYPE_DIRECT;
+    if (FAILED(device->CreateCommandQueue(&queue_desc, IID_PPV_ARGS(&queue))) ||
+        FAILED(device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&allocator))) ||
+        FAILED(device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, allocator, NULL, IID_PPV_ARGS(&list))) ||
+        FAILED(device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&fence)))) {
+        line("upload_setup", "failed");
+        return;
+    }
+    D3D12_RESOURCE_DESC desc = {};
+    desc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+    desc.Width = 100;
+    desc.Height = 30;
+    desc.DepthOrArraySize = 1;
+    desc.MipLevels = 2;
+    desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    desc.SampleDesc.Count = 1;
+    D3D12_PLACED_SUBRESOURCE_FOOTPRINT placed[2] = {};
+    UINT rows[2] = {};
+    UINT64 row_sizes[2] = {}, total = 0;
+    device->GetCopyableFootprints(&desc, 0, 2, 512, placed, rows, row_sizes, &total);
+    line("footprint_mips", "0: offset=%llu %ux%u pitch=%u rows=%u rowsize=%llu | 1: offset=%llu %ux%u pitch=%u rows=%u rowsize=%llu | total=%llu",
+         placed[0].Offset, placed[0].Footprint.Width, placed[0].Footprint.Height, placed[0].Footprint.RowPitch, rows[0], row_sizes[0],
+         placed[1].Offset, placed[1].Footprint.Width, placed[1].Footprint.Height, placed[1].Footprint.RowPitch, rows[1], row_sizes[1], total);
+    UINT64 one_total = 0;
+    device->GetCopyableFootprints(&desc, 0, 1, 0, NULL, NULL, NULL, &one_total);
+    line("footprint_one", "total=%llu", one_total);
+
+    D3D12_HEAP_PROPERTIES default_heap = {}, upload_heap = {}, readback_heap = {};
+    default_heap.Type = D3D12_HEAP_TYPE_DEFAULT;
+    upload_heap.Type = D3D12_HEAP_TYPE_UPLOAD;
+    readback_heap.Type = D3D12_HEAP_TYPE_READBACK;
+    HRESULT hr = device->CreateCommittedResource(&default_heap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_COPY_DEST, NULL, IID_PPV_ARGS(&texture));
+    D3D12_RESOURCE_DESC buffer = {};
+    buffer.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+    buffer.Width = 512 + total;
+    buffer.Height = 1;
+    buffer.DepthOrArraySize = 1;
+    buffer.MipLevels = 1;
+    buffer.SampleDesc.Count = 1;
+    buffer.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+    HRESULT hr2 = device->CreateCommittedResource(&upload_heap, D3D12_HEAP_FLAG_NONE, &buffer, D3D12_RESOURCE_STATE_GENERIC_READ, NULL, IID_PPV_ARGS(&upload));
+    HRESULT hr3 = device->CreateCommittedResource(&readback_heap, D3D12_HEAP_FLAG_NONE, &buffer, D3D12_RESOURCE_STATE_COPY_DEST, NULL, IID_PPV_ARGS(&readback));
+    line("upload_resources", "texture=%08lx upload=%08lx readback=%08lx", hr, hr2, hr3);
+    if (FAILED(hr) || FAILED(hr2) || FAILED(hr3)) return;
+
+    BYTE *bytes = NULL;
+    hr = upload->Map(0, NULL, (void **)&bytes);
+    if (FAILED(hr) || !bytes) {
+        line("upload_map", "hr=%08lx", hr);
+        return;
+    }
+    for (UINT mip = 0; mip < 2; mip++)
+        for (UINT y = 0; y < placed[mip].Footprint.Height; y++)
+            for (UINT x = 0; x < placed[mip].Footprint.Width; x++) {
+                BYTE *p = bytes + placed[mip].Offset + (UINT64)y * placed[mip].Footprint.RowPitch + x * 4;
+                p[0] = (BYTE)x, p[1] = (BYTE)(y * 3), p[2] = (BYTE)(x ^ y), p[3] = (BYTE)(mip ? 200 : 255);
+            }
+    upload->Unmap(0, NULL);
+
+    for (UINT mip = 0; mip < 2; mip++) {
+        D3D12_TEXTURE_COPY_LOCATION from = {}, to = {};
+        from.pResource = upload;
+        from.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+        from.PlacedFootprint = placed[mip];
+        to.pResource = texture;
+        to.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+        to.SubresourceIndex = mip;
+        list->CopyTextureRegion(&to, 0, 0, 0, &from, NULL);
+    }
+    D3D12_RESOURCE_BARRIER barrier = {};
+    barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+    barrier.Transition.pResource = texture;
+    barrier.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+    barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_DEST;
+    barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_COPY_SOURCE;
+    list->ResourceBarrier(1, &barrier);
+    for (UINT mip = 0; mip < 2; mip++) {
+        D3D12_TEXTURE_COPY_LOCATION from = {}, to = {};
+        from.pResource = texture;
+        from.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+        from.SubresourceIndex = mip;
+        to.pResource = readback;
+        to.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+        to.PlacedFootprint = placed[mip];
+        list->CopyTextureRegion(&to, 0, 0, 0, &from, NULL);
+    }
+    hr = list->Close();
+    ID3D12CommandList *lists[] = { list };
+    queue->ExecuteCommandLists(1, lists);
+    queue->Signal(fence, 1);
+    HANDLE done = CreateEventW(NULL, FALSE, FALSE, NULL);
+    fence->SetEventOnCompletion(1, done);
+    DWORD waited = WaitForSingleObject(done, 10000);
+    BYTE *back = NULL;
+    hr2 = readback->Map(0, NULL, (void **)&back);
+    if (SUCCEEDED(hr2) && back) {
+        const BYTE *a = back + placed[0].Offset + 7 * placed[0].Footprint.RowPitch + 5 * 4;
+        const BYTE *b = back + placed[0].Offset + 29 * placed[0].Footprint.RowPitch + 99 * 4;
+        const BYTE *c = back + placed[1].Offset + 14 * placed[1].Footprint.RowPitch + 49 * 4;
+        line("upload_pixels", "close=%08lx wait=%lu (5,7)=%u,%u,%u,%u (99,29)=%u,%u,%u,%u mip1(49,14)=%u,%u,%u,%u", hr, waited, a[0], a[1], a[2], a[3],
+             b[0], b[1], b[2], b[3], c[0], c[1], c[2], c[3]);
+        readback->Unmap(0, NULL);
+    } else {
+        line("upload_pixels", "map=%08lx", hr2);
+    }
+    CloseHandle(done);
+    readback->Release();
+    upload->Release();
+    texture->Release();
+    fence->Release();
+    list->Release();
+    allocator->Release();
+    queue->Release();
+}
+
 int main(int argc, char **argv)
 {
     bool warp = argc > 1 && !strcmp(argv[1], "--warp");
@@ -261,6 +385,7 @@ int main(int argc, char **argv)
     line("node_count", "%u", device->GetNodeCount());
     features(device);
     clear_and_read_back(device);
+    upload_and_read_back(device);
     line("release", "%lu", device->Release());
     printf("END\tok\n");
     return 0;
