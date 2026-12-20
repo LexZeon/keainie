@@ -54,5 +54,10 @@ D3D12/triangle_root	serialize=00000000 bytes=68 create=00000000
 D3D12/triangle_pipeline	hr=00000000
 D3D12/triangle_draw	close=00000000 wait=0 covered=512 removed=00000000
 D3D12/triangle_pixels	(32,32)=62,124,70,255 (32,40)=94,60,102,255 (20,46)=213,12,30,255 (32,20)=14,219,22,255 (44,46)=22,12,221,255 (5,5)=0,0,0,255 (16,47)=249,4,2,255 (47,47)=2,4,249,255
+D3D12/quad_pipeline	root=00000000 pipeline=00000000
+D3D12/quad_draw	close=00000000 wait=0 covered=2304 removed=00000000
+D3D12/quad_pixels	(9,9)=0,0,200,255 (20,9)=32,0,200,255 (33,20)=64,64,200,255 (54,9)=96,0,200,255 (9,54)=0,192,200,255 (54,54)=96,192,200,255 (31,32)=32,128,200,255 (4,4)=0,0,0,255
+D3D12/compute_pipeline	root=00000000 pipeline=00000000
+D3D12/compute_write	close=00000000 wait=0 [0]=7 [1]=11 [63]=251 [64]=65735 [127]=65979 sum=4219264 mixed=8651b800 removed=00000000
 D3D12/release	0
 END	ok

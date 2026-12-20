@@ -15,6 +15,8 @@ enum kgpu_call {
     KGPU_EXECUTE,           /* struct kgpu_execute */
     KGPU_WAIT_IDLE,         /* 没有参数：等交出去的都画完 */
     KGPU_PIPELINE_CREATE,   /* struct kgpu_pipeline_create */
+    KGPU_ROOT_CREATE,       /* struct kgpu_root_create */
+    KGPU_SAMPLER_CREATE,    /* struct kgpu_sampler_create */
     KGPU_CALL_COUNT
 };
 
@@ -68,6 +70,7 @@ struct kgpu_input_element {
 
 struct kgpu_pipeline_create {
     uint64_t vs, vs_bytes, ps, ps_bytes; /* DXIL 容器的地址和大小；ps 可以没有 */
+    uint64_t cs, cs_bytes;               /* 给了就是计算管线，别的都不看 */
     uint64_t elements;                   /* struct kgpu_input_element 数组 */
     uint32_t element_count;
     uint32_t topology_type;              /* D3D12_PRIMITIVE_TOPOLOGY_TYPE */
@@ -94,6 +97,45 @@ struct kgpu_execute {
     uint32_t reserved;
 };
 
+/* 描述符堆里的一格（32 字节，和真 Windows 答的 GetDescriptorHandleIncrementSize 一样大）。Windows 那一半建视图时写，
+ * Mac 那一半交命令时照描述符表给的地址直接读（同一个进程）。CPU 句柄、GPU 句柄都就是这一格的地址 */
+enum {
+    KGPU_DESCRIPTOR_NONE = 0,
+    KGPU_DESCRIPTOR_RENDER_TARGET, /* object 是纹理，mip、layer */
+    KGPU_DESCRIPTOR_TEXTURE,       /* 着色器读的纹理（SRV） */
+    KGPU_DESCRIPTOR_BUFFER,        /* 着色器读的缓冲（SRV），object 是缓冲，offset 是字节偏移 */
+    KGPU_DESCRIPTOR_RW_BUFFER,     /* 着色器读写的缓冲（UAV） */
+    KGPU_DESCRIPTOR_RW_TEXTURE,    /* 着色器读写的纹理（UAV） */
+    KGPU_DESCRIPTOR_CONSTANTS,     /* 常量缓冲（CBV），offset 是 GPU 虚拟地址 */
+    KGPU_DESCRIPTOR_SAMPLER,       /* object 是采样器 */
+};
+struct kgpu_descriptor {
+    uint16_t kind;
+    uint16_t mip;
+    uint32_t format; /* DXGI_FORMAT */
+    uint64_t object;
+    uint64_t offset;
+    uint32_t size;
+    uint32_t layer;
+};
+
+/* 根签名：把序列化的 RTS0 段原样给 Mac 那一半，它自己读（摆法见 pe/d3d12.cpp 的序列化），建好静态采样器 */
+struct kgpu_root_create {
+    uint64_t bytes, size; /* RTS0 段的内容 */
+    uint64_t root;        /* 出：句柄 */
+};
+
+/* 采样器：D3D12_SAMPLER_DESC 的各项原样 */
+struct kgpu_sampler_create {
+    uint32_t filter, address_u, address_v, address_w;
+    float mip_bias;
+    uint32_t max_anisotropy, comparison;
+    float border[4];
+    float min_lod, max_lod;
+    uint32_t reserved;
+    uint64_t sampler; /* 出：句柄 */
+};
+
 /* 命令串：一条条紧挨着，每条开头是这个头，bytes 是连头带内容的长度（8 的倍数） */
 struct kgpu_op {
     uint32_t op;
@@ -110,6 +152,12 @@ enum {
     KGPU_OP_SCISSOR,             /* struct kgpu_op_scissor */
     KGPU_OP_VERTEX_BUFFER,       /* struct kgpu_op_vertex_buffer */
     KGPU_OP_DRAW,                /* struct kgpu_op_draw */
+    KGPU_OP_SET_ROOT,            /* struct kgpu_op_set_root */
+    KGPU_OP_ROOT_CONSTANTS,      /* struct kgpu_op_root_constants，后面跟着 count 个 32 位数 */
+    KGPU_OP_ROOT_VIEW,           /* struct kgpu_op_root_value：根描述符，value 是 GPU 虚拟地址 */
+    KGPU_OP_ROOT_TABLE,          /* struct kgpu_op_root_value：描述符表，value 是表头那一格的地址 */
+    KGPU_OP_DISPATCH,            /* struct kgpu_op_dispatch */
+    KGPU_OP_COPY_BUFFER,         /* struct kgpu_op_copy_buffer */
 };
 
 struct kgpu_op_clear_color {
@@ -164,6 +212,35 @@ struct kgpu_op_draw {
     uint32_t vertex_count, instance_count, start_vertex, start_instance;
     uint32_t topology; /* D3D_PRIMITIVE_TOPOLOGY */
     uint32_t reserved;
+};
+
+/* 图形和计算各有一套根签名和根参数（compute 为 1 是计算的） */
+struct kgpu_op_set_root {
+    struct kgpu_op head;
+    uint64_t root;
+    uint32_t compute, reserved;
+};
+
+struct kgpu_op_root_constants {
+    struct kgpu_op head;
+    uint32_t compute, parameter, offset, count; /* 从第 offset 个 32 位数起写 count 个 */
+};
+
+struct kgpu_op_root_value {
+    struct kgpu_op head;
+    uint32_t compute, parameter;
+    uint64_t value;
+};
+
+struct kgpu_op_dispatch {
+    struct kgpu_op head;
+    uint32_t x, y, z, reserved;
+};
+
+struct kgpu_op_copy_buffer {
+    struct kgpu_op head;
+    uint64_t to, from;
+    uint64_t to_offset, from_offset, bytes;
 };
 
 #endif

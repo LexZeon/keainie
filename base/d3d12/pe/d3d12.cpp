@@ -82,9 +82,11 @@ struct Blob final : Com<Stub_ID3D10Blob> {
     }
 };
 
-// 根签名：现在只把序列化的内容收着（画三角形用不到参数）；绑参数那一关再按它摆 Metal 的缓冲
+// 根签名：序列化的 RTS0 段交给 Mac 那一半读，画图、计算之前它照着找着色器要的资源
 struct RootSignature final : Com<Stub_ID3D12RootSignature> {
     uint32_t version = 0, parameters = 0, samplers = 0, flags = 0;
+    uint64_t object = 0; // Mac 那一半读好的根签名（带静态采样器）
+    ~RootSignature() { kgpu_drop(object); }
     bool is(REFIID iid) override { return one_of<ID3D12Object, ID3D12DeviceChild, ID3D12RootSignature>(iid); }
     KGPU_OBJECT
 };
@@ -96,13 +98,9 @@ struct PipelineState final : Com<Stub_ID3D12PipelineState> {
     KGPU_OBJECT
 };
 
-// 描述符堆里的一格。渲染目标视图：哪张纹理的哪一层
-struct Slot {
-    uint64_t texture;
-    uint32_t mip, layer;
-    DXGI_FORMAT format;
-    uint32_t reserved[3];
-};
+// 描述符堆里的一格就是 ../kgpu.h 的 kgpu_descriptor（32 字节）：Mac 那一半交命令时照地址直接读
+typedef kgpu_descriptor Slot;
+static_assert(sizeof(Slot) == 32, "描述符一格 32 字节，和真 Windows 答的一样");
 
 struct DescriptorHeap final : Com<Stub_ID3D12DescriptorHeap> {
     D3D12_DESCRIPTOR_HEAP_DESC desc;
@@ -118,6 +116,12 @@ struct DescriptorHeap final : Com<Stub_ID3D12DescriptorHeap> {
     D3D12_CPU_DESCRIPTOR_HANDLE *__stdcall GetCPUDescriptorHandleForHeapStart(D3D12_CPU_DESCRIPTOR_HANDLE *__ret) override
     {
         __ret->ptr = (SIZE_T)slots;
+        return __ret;
+    }
+    // 着色器看得见的堆：GPU 句柄也是这一格的地址（同一个进程，Mac 那一半直接读）；看不见的堆答 0（文档：没有 GPU 句柄）
+    D3D12_GPU_DESCRIPTOR_HANDLE *__stdcall GetGPUDescriptorHandleForHeapStart(D3D12_GPU_DESCRIPTOR_HANDLE *__ret) override
+    {
+        __ret->ptr = (desc.Flags & D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE) ? (UINT64)(uintptr_t)slots : 0;
         return __ret;
     }
 };
@@ -190,9 +194,10 @@ struct CommandList final : Com<Stub_ID3D12GraphicsCommandList> {
     D3D12_COMMAND_LIST_TYPE __stdcall GetType() override { return type; }
 
     // 往命令串后面接一条；内存不够就把这张列表记成坏的，Close 时答出来
-    template <class Op> Op *push(uint32_t op)
+    template <class Op> Op *push(uint32_t op, size_t extra = 0)
     {
-        if (used + sizeof(Op) > room) {
+        size_t bytes = (sizeof(Op) + extra + 7) & ~(size_t)7;
+        while (used + bytes > room) {
             size_t bigger = room ? room * 2 : 4096;
             void *moved = stream ? HeapReAlloc(GetProcessHeap(), 0, stream, bigger) : HeapAlloc(GetProcessHeap(), 0, bigger);
             if (!moved) {
@@ -203,10 +208,10 @@ struct CommandList final : Com<Stub_ID3D12GraphicsCommandList> {
             room = bigger;
         }
         Op *made = (Op *)(stream + used);
-        memset(made, 0, sizeof *made);
+        memset(made, 0, bytes);
         made->head.op = op;
-        made->head.bytes = sizeof(Op);
-        used += sizeof(Op);
+        made->head.bytes = (uint32_t)bytes;
+        used += bytes;
         return made;
     }
     HRESULT __stdcall Close() override
@@ -226,7 +231,74 @@ struct CommandList final : Com<Stub_ID3D12GraphicsCommandList> {
         return S_OK;
     }
     // 画图的状态：照记下来，交的时候 Mac 那一半按次序设到 Metal 上
-    void __stdcall SetGraphicsRootSignature(ID3D12RootSignature *) override {}
+    // 根签名和根参数：图形、计算各一套（compute 为 1 是计算的）
+    void set_root(ID3D12RootSignature *root, uint32_t compute)
+    {
+        if (auto *op = push<kgpu_op_set_root>(KGPU_OP_SET_ROOT)) {
+            op->root = root ? static_cast<RootSignature *>(root)->object : 0;
+            op->compute = compute;
+        }
+    }
+    void root_constants(uint32_t compute, UINT parameter, UINT count, const void *values, UINT offset)
+    {
+        if (auto *op = push<kgpu_op_root_constants>(KGPU_OP_ROOT_CONSTANTS, 4 * (size_t)count)) {
+            op->compute = compute;
+            op->parameter = parameter;
+            op->offset = offset;
+            op->count = count;
+            memcpy(op + 1, values, 4 * (size_t)count);
+        }
+    }
+    void root_value(uint32_t kind, uint32_t compute, UINT parameter, uint64_t value)
+    {
+        if (auto *op = push<kgpu_op_root_value>(kind)) {
+            op->compute = compute;
+            op->parameter = parameter;
+            op->value = value;
+        }
+    }
+    void __stdcall SetGraphicsRootSignature(ID3D12RootSignature *root) override { set_root(root, 0); }
+    void __stdcall SetComputeRootSignature(ID3D12RootSignature *root) override { set_root(root, 1); }
+    // 描述符堆：表给的就是格子的地址，用不着记哪个堆
+    void __stdcall SetDescriptorHeaps(UINT, ID3D12DescriptorHeap *const *) override {}
+    void __stdcall SetGraphicsRoot32BitConstant(UINT parameter, UINT value, UINT offset) override { root_constants(0, parameter, 1, &value, offset); }
+    void __stdcall SetComputeRoot32BitConstant(UINT parameter, UINT value, UINT offset) override { root_constants(1, parameter, 1, &value, offset); }
+    void __stdcall SetGraphicsRoot32BitConstants(UINT parameter, UINT count, const void *values, UINT offset) override
+    {
+        root_constants(0, parameter, count, values, offset);
+    }
+    void __stdcall SetComputeRoot32BitConstants(UINT parameter, UINT count, const void *values, UINT offset) override
+    {
+        root_constants(1, parameter, count, values, offset);
+    }
+    void __stdcall SetGraphicsRootDescriptorTable(UINT parameter, D3D12_GPU_DESCRIPTOR_HANDLE table) override
+    {
+        root_value(KGPU_OP_ROOT_TABLE, 0, parameter, table.ptr);
+    }
+    void __stdcall SetComputeRootDescriptorTable(UINT parameter, D3D12_GPU_DESCRIPTOR_HANDLE table) override
+    {
+        root_value(KGPU_OP_ROOT_TABLE, 1, parameter, table.ptr);
+    }
+    void __stdcall SetGraphicsRootConstantBufferView(UINT parameter, D3D12_GPU_VIRTUAL_ADDRESS at) override { root_value(KGPU_OP_ROOT_VIEW, 0, parameter, at); }
+    void __stdcall SetComputeRootConstantBufferView(UINT parameter, D3D12_GPU_VIRTUAL_ADDRESS at) override { root_value(KGPU_OP_ROOT_VIEW, 1, parameter, at); }
+    void __stdcall SetGraphicsRootShaderResourceView(UINT parameter, D3D12_GPU_VIRTUAL_ADDRESS at) override { root_value(KGPU_OP_ROOT_VIEW, 0, parameter, at); }
+    void __stdcall SetComputeRootShaderResourceView(UINT parameter, D3D12_GPU_VIRTUAL_ADDRESS at) override { root_value(KGPU_OP_ROOT_VIEW, 1, parameter, at); }
+    void __stdcall SetGraphicsRootUnorderedAccessView(UINT parameter, D3D12_GPU_VIRTUAL_ADDRESS at) override { root_value(KGPU_OP_ROOT_VIEW, 0, parameter, at); }
+    void __stdcall SetComputeRootUnorderedAccessView(UINT parameter, D3D12_GPU_VIRTUAL_ADDRESS at) override { root_value(KGPU_OP_ROOT_VIEW, 1, parameter, at); }
+    void __stdcall Dispatch(UINT x, UINT y, UINT z) override
+    {
+        if (auto *op = push<kgpu_op_dispatch>(KGPU_OP_DISPATCH)) op->x = x, op->y = y, op->z = z;
+    }
+    void __stdcall CopyBufferRegion(ID3D12Resource *to, UINT64 to_offset, ID3D12Resource *from, UINT64 from_offset, UINT64 bytes) override
+    {
+        if (auto *op = push<kgpu_op_copy_buffer>(KGPU_OP_COPY_BUFFER)) {
+            op->to = static_cast<Resource *>(to)->object;
+            op->from = static_cast<Resource *>(from)->object;
+            op->to_offset = to_offset;
+            op->from_offset = from_offset;
+            op->bytes = bytes;
+        }
+    }
     void __stdcall SetPipelineState(ID3D12PipelineState *state) override
     {
         if (auto *op = push<kgpu_op_set_pipeline>(KGPU_OP_SET_PIPELINE)) op->pipeline = state ? static_cast<PipelineState *>(state)->object : 0;
@@ -293,7 +365,7 @@ struct CommandList final : Com<Stub_ID3D12GraphicsCommandList> {
             op->count = count;
             for (UINT i = 0; i < count; i++) {
                 const Slot *slot = single ? (const Slot *)handles[0].ptr + i : (const Slot *)handles[i].ptr;
-                op->textures[i] = slot->texture;
+                op->textures[i] = slot->object;
                 op->mips[i] = slot->mip;
                 op->layers[i] = slot->layer;
             }
@@ -318,7 +390,7 @@ struct CommandList final : Com<Stub_ID3D12GraphicsCommandList> {
             kgpu_not_done(said, "ClearRenderTargetView 只清几块矩形");
         }
         if (auto *op = push<kgpu_op_clear_color>(KGPU_OP_CLEAR_COLOR)) {
-            op->texture = slot->texture;
+            op->texture = slot->object;
             op->mip = slot->mip;
             op->layer = slot->layer;
             memcpy(op->rgba, colour, sizeof op->rgba);
@@ -428,12 +500,17 @@ struct Device final : Com<Stub_ID3D12Device> {
         if (!dxbc::find(bytecode, size, "RTS0", part, part_size) || part_size < 24) return E_INVALIDARG;
         if (!out) return S_FALSE;
         RootSignature *root = new (std::nothrow) RootSignature;
-        if (root) {
-            root->version = dxbc::u32(part);
-            root->parameters = dxbc::u32(part + 4);
-            root->samplers = dxbc::u32(part + 12);
-            root->flags = dxbc::u32(part + 20);
+        if (!root) return E_OUTOFMEMORY;
+        root->version = dxbc::u32(part);
+        root->parameters = dxbc::u32(part + 4);
+        root->samplers = dxbc::u32(part + 12);
+        root->flags = dxbc::u32(part + 20);
+        kgpu_root_create args = { (uint64_t)(uintptr_t)part, part_size, 0 };
+        if (kgpu_call(KGPU_ROOT_CREATE, &args) < 0 || !args.root) {
+            root->Release();
+            return E_INVALIDARG;
         }
+        root->object = args.root;
         return made(root, iid, out);
     }
     HRESULT __stdcall CreateGraphicsPipelineState(const D3D12_GRAPHICS_PIPELINE_STATE_DESC *desc, REFIID iid, void **out) override
@@ -530,13 +607,156 @@ struct Device final : Com<Stub_ID3D12Device> {
         memset(slot, 0, sizeof *slot);
         if (!resource) return;
         Resource *target = static_cast<Resource *>(resource);
-        slot->texture = target->object;
+        slot->kind = KGPU_DESCRIPTOR_RENDER_TARGET;
+        slot->object = target->object;
         slot->format = desc ? desc->Format : target->desc.Format;
         if (desc && desc->ViewDimension == D3D12_RTV_DIMENSION_TEXTURE2D) slot->mip = desc->Texture2D.MipSlice;
         if (desc && desc->ViewDimension == D3D12_RTV_DIMENSION_TEXTURE2DARRAY) {
             slot->mip = desc->Texture2DArray.MipSlice;
             slot->layer = desc->Texture2DArray.FirstArraySlice;
         }
+    }
+    // 着色器读的视图：纹理记纹理和从哪一级起；缓冲记从第几个字节起（结构缓冲第几项乘一项多大，原始缓冲按 4 字节一格）
+    void __stdcall CreateShaderResourceView(ID3D12Resource *resource, const D3D12_SHADER_RESOURCE_VIEW_DESC *desc, D3D12_CPU_DESCRIPTOR_HANDLE to) override
+    {
+        Slot *slot = (Slot *)to.ptr;
+        memset(slot, 0, sizeof *slot);
+        if (!resource) return; // 文档：给 NULL 是空的视图，着色器读到 0（现在还没做到：找不到资源的不画）
+        Resource *source = static_cast<Resource *>(resource);
+        slot->object = source->object;
+        slot->format = desc ? desc->Format : source->desc.Format;
+        if (source->buffer()) {
+            slot->kind = KGPU_DESCRIPTOR_BUFFER;
+            if (desc && desc->ViewDimension == D3D12_SRV_DIMENSION_BUFFER) {
+                UINT stride = desc->Buffer.StructureByteStride ? desc->Buffer.StructureByteStride : bytes_per_pixel(desc->Format) ? bytes_per_pixel(desc->Format) : 4;
+                slot->offset = desc->Buffer.FirstElement * stride;
+                slot->size = desc->Buffer.NumElements * stride;
+            }
+            return;
+        }
+        slot->kind = KGPU_DESCRIPTOR_TEXTURE;
+        if (desc && desc->ViewDimension == D3D12_SRV_DIMENSION_TEXTURE2D) slot->mip = (uint16_t)desc->Texture2D.MostDetailedMip;
+        if (desc && desc->ViewDimension != D3D12_SRV_DIMENSION_TEXTURE2D && desc->ViewDimension != D3D12_SRV_DIMENSION_BUFFER) {
+            static bool said;
+            kgpu_not_done(said, "CreateShaderResourceView 二维纹理以外的视图");
+        }
+    }
+    void __stdcall CreateUnorderedAccessView(ID3D12Resource *resource, ID3D12Resource *counter, const D3D12_UNORDERED_ACCESS_VIEW_DESC *desc,
+                                             D3D12_CPU_DESCRIPTOR_HANDLE to) override
+    {
+        Slot *slot = (Slot *)to.ptr;
+        memset(slot, 0, sizeof *slot);
+        if (!resource) return;
+        if (counter) {
+            static bool said;
+            kgpu_not_done(said, "CreateUnorderedAccessView 带计数器");
+        }
+        Resource *source = static_cast<Resource *>(resource);
+        slot->object = source->object;
+        slot->format = desc ? desc->Format : source->desc.Format;
+        if (source->buffer()) {
+            slot->kind = KGPU_DESCRIPTOR_RW_BUFFER;
+            if (desc && desc->ViewDimension == D3D12_UAV_DIMENSION_BUFFER) {
+                UINT stride = desc->Buffer.StructureByteStride ? desc->Buffer.StructureByteStride : bytes_per_pixel(desc->Format) ? bytes_per_pixel(desc->Format) : 4;
+                slot->offset = desc->Buffer.FirstElement * stride;
+                slot->size = desc->Buffer.NumElements * stride;
+            }
+            return;
+        }
+        slot->kind = KGPU_DESCRIPTOR_RW_TEXTURE;
+        if (desc && desc->ViewDimension == D3D12_UAV_DIMENSION_TEXTURE2D) slot->mip = (uint16_t)desc->Texture2D.MipSlice;
+    }
+    void __stdcall CreateConstantBufferView(const D3D12_CONSTANT_BUFFER_VIEW_DESC *desc, D3D12_CPU_DESCRIPTOR_HANDLE to) override
+    {
+        Slot *slot = (Slot *)to.ptr;
+        memset(slot, 0, sizeof *slot);
+        if (!desc) return;
+        slot->kind = KGPU_DESCRIPTOR_CONSTANTS;
+        slot->offset = desc->BufferLocation;
+        slot->size = desc->SizeInBytes;
+    }
+    // 采样器：同样设置的只建一个（程序常常每帧往堆里重写同样的采样器），留到进程结束
+    void __stdcall CreateSampler(const D3D12_SAMPLER_DESC *desc, D3D12_CPU_DESCRIPTOR_HANDLE to) override
+    {
+        Slot *slot = (Slot *)to.ptr;
+        memset(slot, 0, sizeof *slot);
+        if (!desc) return;
+        static CRITICAL_SECTION lock;
+        static LONG ready;
+        if (InterlockedCompareExchange(&ready, 1, 0) == 0) {
+            InitializeCriticalSection(&lock);
+            InterlockedExchange(&ready, 2);
+        }
+        while (ready != 2) Sleep(0);
+        static struct Known {
+            D3D12_SAMPLER_DESC desc;
+            uint64_t object;
+        } known[256];
+        static UINT count;
+        uint64_t object = 0;
+        EnterCriticalSection(&lock);
+        for (UINT i = 0; i < count && !object; i++)
+            if (!memcmp(&known[i].desc, desc, sizeof *desc)) object = known[i].object;
+        if (!object) {
+            kgpu_sampler_create args = { (uint32_t)desc->Filter, (uint32_t)desc->AddressU, (uint32_t)desc->AddressV, (uint32_t)desc->AddressW,
+                                         desc->MipLODBias, desc->MaxAnisotropy, (uint32_t)desc->ComparisonFunc,
+                                         { desc->BorderColor[0], desc->BorderColor[1], desc->BorderColor[2], desc->BorderColor[3] },
+                                         desc->MinLOD, desc->MaxLOD, 0, 0 };
+            if (kgpu_call(KGPU_SAMPLER_CREATE, &args) >= 0 && args.sampler) {
+                object = args.sampler;
+                if (count < 256) known[count++] = { *desc, object };
+            }
+        }
+        LeaveCriticalSection(&lock);
+        slot->kind = KGPU_DESCRIPTOR_SAMPLER;
+        slot->object = object;
+    }
+    // 拷描述符：格子就是内存，照抄
+    void __stdcall CopyDescriptorsSimple(UINT count, D3D12_CPU_DESCRIPTOR_HANDLE to, D3D12_CPU_DESCRIPTOR_HANDLE from, D3D12_DESCRIPTOR_HEAP_TYPE) override
+    {
+        memmove((void *)to.ptr, (const void *)from.ptr, sizeof(Slot) * (size_t)count);
+    }
+    void __stdcall CopyDescriptors(UINT to_ranges, const D3D12_CPU_DESCRIPTOR_HANDLE *to_starts, const UINT *to_sizes, UINT from_ranges,
+                                   const D3D12_CPU_DESCRIPTOR_HANDLE *from_starts, const UINT *from_sizes, D3D12_DESCRIPTOR_HEAP_TYPE) override
+    {
+        UINT ti = 0, tk = 0, fi = 0, fk = 0;
+        while (ti < to_ranges && fi < from_ranges) {
+            UINT to_size = to_sizes ? to_sizes[ti] : 1, from_size = from_sizes ? from_sizes[fi] : 1;
+            if (tk >= to_size) {
+                ti++, tk = 0;
+                continue;
+            }
+            if (fk >= from_size) {
+                fi++, fk = 0;
+                continue;
+            }
+            memcpy((Slot *)to_starts[ti].ptr + tk, (const Slot *)from_starts[fi].ptr + fk, sizeof(Slot));
+            tk++, fk++;
+        }
+    }
+    HRESULT __stdcall CreateComputePipelineState(const D3D12_COMPUTE_PIPELINE_STATE_DESC *desc, REFIID iid, void **out) override
+    {
+        if (out) *out = NULL;
+        if (!desc || !desc->CS.pShaderBytecode) return E_INVALIDARG;
+        kgpu_pipeline_create args = {};
+        args.cs = (uint64_t)(uintptr_t)desc->CS.pShaderBytecode;
+        args.cs_bytes = desc->CS.BytecodeLength;
+        NTSTATUS status = kgpu_call(KGPU_PIPELINE_CREATE, &args);
+        if (status < 0 || !args.pipeline) {
+            kgpu_say("计算管线没建成：%s", args.error);
+            return status == (NTSTATUS)0xC00000BB ? E_NOTIMPL : E_INVALIDARG;
+        }
+        PipelineState *state = new (std::nothrow) PipelineState;
+        if (!state) {
+            kgpu_drop(args.pipeline);
+            return E_OUTOFMEMORY;
+        }
+        state->object = args.pipeline;
+        if (!out) {
+            state->Release();
+            return S_FALSE;
+        }
+        return made(state, iid, out);
     }
     HRESULT __stdcall CreateCommittedResource(const D3D12_HEAP_PROPERTIES *heap, D3D12_HEAP_FLAGS, const D3D12_RESOURCE_DESC *desc, D3D12_RESOURCE_STATES,
                                               const D3D12_CLEAR_VALUE *, REFIID iid, void **out) override

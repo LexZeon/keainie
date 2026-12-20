@@ -183,8 +183,13 @@ static unsigned release_object(void *raw)
 // ---- 管线状态 ----
 
 // 类名在 build.sh 里按 dll 改成各自的（KeainiePipeline_d3d12 这样），两份 .so 同在一个进程也不撞
-@interface KeainiePipeline : NSObject
+@interface KeainiePipeline : NSObject {
+  @public
+    std::vector<kdxil::Resource> vertex_resources, fragment_resources, compute_resources; // 着色器要的资源，画之前照根签名找来绑上
+    MTLSize threads;                                                                     // 计算着色器一组几个线程
+}
 @property(strong) id<MTLRenderPipelineState> state;
+@property(strong) id<MTLComputePipelineState> compute;
 @property MTLCullMode cull;
 @property MTLWinding front;
 @property MTLTriangleFillMode fill;
@@ -236,6 +241,23 @@ static unsigned pipeline_create(void *raw)
     args->pipeline = 0;
     args->error[0] = 0;
     @autoreleasepool {
+        if (args->cs) {
+            kdxil::Shader cs;
+            id<MTLFunction> function = shader_function(args, "计算着色器", args->cs, args->cs_bytes, cs);
+            if (!function) return STATUS_NOT_SUPPORTED;
+            NSError *failed = nil;
+            id<MTLComputePipelineState> state = [device() newComputePipelineStateWithFunction:function error:&failed];
+            if (!state) {
+                say(args, [NSString stringWithFormat:@"Metal 建不出计算管线：%@", failed.localizedDescription]);
+                return STATUS_INVALID_PARAMETER;
+            }
+            KeainiePipeline *pipeline = [KeainiePipeline new];
+            pipeline.compute = state;
+            pipeline->compute_resources = cs.resources;
+            pipeline->threads = MTLSizeMake(cs.threads[0], cs.threads[1], cs.threads[2]);
+            args->pipeline = give(pipeline);
+            return STATUS_SUCCESS;
+        }
         kdxil::Shader vs, ps;
         if (!args->vs) {
             say(args, @"没有顶点着色器");
@@ -294,7 +316,9 @@ static unsigned pipeline_create(void *raw)
         MTLRenderPipelineDescriptor *desc = [MTLRenderPipelineDescriptor new];
         desc.vertexFunction = vertex;
         desc.fragmentFunction = fragment;
-        desc.vertexDescriptor = layout;
+        bool any_attribute = false;
+        for (const kdxil::Element &input : vs.inputs) any_attribute |= input.system_value == 0;
+        desc.vertexDescriptor = any_attribute ? layout : nil; // 不读顶点缓冲（只用顶点号）的着色器没有 stage_in
         desc.rasterSampleCount = MAX(args->sample_count, 1u);
         for (uint32_t i = 0; i < args->target_count && i < KGPU_MAX_TARGETS; i++) {
             MTLPixelFormat format = pixel_format(args->target_formats[i]);
@@ -319,6 +343,8 @@ static unsigned pipeline_create(void *raw)
         }
         KeainiePipeline *pipeline = [KeainiePipeline new];
         pipeline.state = state;
+        pipeline->vertex_resources = vs.resources;
+        pipeline->fragment_resources = ps.resources;
         pipeline.cull = args->cull_mode == 2 ? MTLCullModeFront : args->cull_mode == 3 ? MTLCullModeBack : MTLCullModeNone;
         // D3D12 默认顺时针是正面（FrontCounterClockwise = FALSE）
         pipeline.front = args->front_counter_clockwise ? MTLWindingCounterClockwise : MTLWindingClockwise;
@@ -327,6 +353,132 @@ static unsigned pipeline_create(void *raw)
         args->pipeline = give(pipeline);
         (void)slot_used;
     }
+    return STATUS_SUCCESS;
+}
+
+// ---- 根签名、采样器 ----
+
+// 根签名读出来的样子（RTS0 的摆法见 pe/d3d12.cpp 的序列化）
+struct RootRange {
+    uint32_t type, count, base, space, offset; // type：0 SRV、1 UAV、2 CBV、3 采样器（和 DXIL 的资源类一样排）
+};
+struct RootParameter {
+    uint32_t type = 0, visibility = 0;    // type：0 描述符表、1 根常量、2 CBV、3 SRV、4 UAV；visibility：0 都看、1 顶点、5 像素……
+    uint32_t reg = 0, space = 0, count = 0; // 根常量、根描述符的寄存器；根常量几个 32 位数
+    std::vector<RootRange> ranges;
+};
+struct StaticSampler {
+    uint32_t reg, space, visibility;
+    id<MTLSamplerState> state;
+};
+
+@interface KeainieRoot : NSObject {
+  @public
+    std::vector<RootParameter> parameters;
+    std::vector<StaticSampler> samplers;
+}
+@end
+@implementation KeainieRoot
+@end
+// 类名同 KeainiePipeline，build.sh 按 dll 改名
+
+// D3D12_FILTER：最低两位是细节层次线性、第 2 位放大线性、第 4 位缩小线性，0x40 是各向异性，0x80 是比较（公开文档「D3D12_FILTER」）
+static id<MTLSamplerState> make_sampler(uint32_t filter, uint32_t u, uint32_t v, uint32_t w, uint32_t anisotropy, uint32_t comparison, const float border[4],
+                                        float min_lod, float max_lod)
+{
+    MTLSamplerDescriptor *d = [MTLSamplerDescriptor new];
+    d.minFilter = (filter & 0x10) ? MTLSamplerMinMagFilterLinear : MTLSamplerMinMagFilterNearest;
+    d.magFilter = (filter & 0x04) ? MTLSamplerMinMagFilterLinear : MTLSamplerMinMagFilterNearest;
+    d.mipFilter = (filter & 0x01) ? MTLSamplerMipFilterLinear : MTLSamplerMipFilterNearest;
+    if (filter & 0x40) {
+        d.minFilter = d.magFilter = MTLSamplerMinMagFilterLinear;
+        d.mipFilter = MTLSamplerMipFilterLinear;
+        d.maxAnisotropy = MAX(MIN(anisotropy, 16u), 1u);
+    }
+    auto address = [](uint32_t mode) {
+        switch (mode) { // 1 重复、2 镜像、3 夹边、4 边框色、5 镜像一次
+        case 2: return MTLSamplerAddressModeMirrorRepeat;
+        case 3: return MTLSamplerAddressModeClampToEdge;
+        case 4: return MTLSamplerAddressModeClampToBorderColor;
+        case 5: return MTLSamplerAddressModeMirrorClampToEdge;
+        default: return MTLSamplerAddressModeRepeat;
+        }
+    };
+    d.sAddressMode = address(u);
+    d.tAddressMode = address(v);
+    d.rAddressMode = address(w);
+    if (filter & 0x80) {
+        static const MTLCompareFunction functions[] = { MTLCompareFunctionNever, MTLCompareFunctionNever, MTLCompareFunctionLess, MTLCompareFunctionEqual,
+                                                         MTLCompareFunctionLessEqual, MTLCompareFunctionGreater, MTLCompareFunctionNotEqual,
+                                                         MTLCompareFunctionGreaterEqual, MTLCompareFunctionAlways };
+        d.compareFunction = functions[comparison < 9 ? comparison : 0];
+    }
+    // Metal 只有三种边框色：按 D3D 给的颜色挑最近的
+    if (border) d.borderColor = border[3] < 0.5f ? MTLSamplerBorderColorTransparentBlack : border[0] > 0.5f ? MTLSamplerBorderColorOpaqueWhite : MTLSamplerBorderColorOpaqueBlack;
+    d.lodMinClamp = MAX(min_lod, 0.0f);
+    d.lodMaxClamp = max_lod;
+    return [device() newSamplerStateWithDescriptor:d];
+}
+
+static unsigned sampler_create(void *raw)
+{
+    struct kgpu_sampler_create *args = (struct kgpu_sampler_create *)raw;
+    id<MTLSamplerState> state = make_sampler(args->filter, args->address_u, args->address_v, args->address_w, args->max_anisotropy, args->comparison,
+                                             args->border, args->min_lod, args->max_lod);
+    args->sampler = state ? give(state) : 0;
+    return state ? STATUS_SUCCESS : STATUS_NO_MEMORY;
+}
+
+static unsigned root_create(void *raw)
+{
+    struct kgpu_root_create *args = (struct kgpu_root_create *)raw;
+    args->root = 0;
+    const uint8_t *part = (const uint8_t *)(uintptr_t)args->bytes;
+    size_t size = (size_t)args->size;
+    auto u32 = [&](size_t at, bool &ok) -> uint32_t {
+        uint32_t v = 0;
+        if (at + 4 > size) ok = false;
+        else memcpy(&v, part + at, 4);
+        return v;
+    };
+    bool ok = true;
+    uint32_t version = u32(0, ok), count = u32(4, ok), at = u32(8, ok), sampler_count = u32(12, ok), samplers_at = u32(16, ok);
+    KeainieRoot *root = [KeainieRoot new];
+    for (uint32_t i = 0; ok && i < count && i < 64; i++) {
+        RootParameter p;
+        p.type = u32(at + 12 * i, ok);
+        p.visibility = u32(at + 12 * i + 4, ok);
+        uint32_t payload = u32(at + 12 * i + 8, ok);
+        if (p.type == 0) {
+            uint32_t ranges = u32(payload, ok), ranges_at = u32(payload + 4, ok), step = version >= 2 ? 24 : 20;
+            for (uint32_t k = 0; ok && k < ranges && k < 64; k++) {
+                size_t r = ranges_at + (size_t)step * k;
+                RootRange range = { u32(r, ok), u32(r + 4, ok), u32(r + 8, ok), u32(r + 12, ok), u32(r + step - 4, ok) };
+                p.ranges.push_back(range);
+            }
+        } else if (p.type == 1) {
+            p.reg = u32(payload, ok), p.space = u32(payload + 4, ok), p.count = u32(payload + 8, ok);
+        } else {
+            p.reg = u32(payload, ok), p.space = u32(payload + 4, ok);
+        }
+        root->parameters.push_back(p);
+    }
+    for (uint32_t i = 0; ok && i < sampler_count && i < 64; i++) {
+        size_t base = samplers_at + 52 * (size_t)i;
+        uint32_t w[13];
+        for (int k = 0; k < 13; k++) w[k] = u32(base + 4 * k, ok);
+        if (!ok) break;
+        float bias, min_lod, max_lod;
+        memcpy(&bias, &w[4], 4);
+        memcpy(&min_lod, &w[8], 4);
+        memcpy(&max_lod, &w[9], 4);
+        (void)bias;
+        // 静态采样器的边框色是三选一（0 透明黑、1 不透明黑、2 不透明白）
+        float border[4] = { w[7] == 2 ? 1.0f : 0.0f, 0, 0, w[7] == 0 ? 0.0f : 1.0f };
+        root->samplers.push_back({ w[10], w[11], w[12], make_sampler(w[0], w[1], w[2], w[3], w[5], w[6], border, min_lod, max_lod) });
+    }
+    if (!ok) return STATUS_INVALID_PARAMETER;
+    args->root = give(root);
     return STATUS_SUCCESS;
 }
 
@@ -348,11 +500,159 @@ struct Recorder {
         uint32_t stride;
     } vertices[KGPU_MAX_VERTEX_SLOTS] = {};
     uint32_t width = 0, height = 0; // 当前渲染目标的大小（裁剪要夹在里面）
+    id<MTLComputeCommandEncoder> computer_encoder;
+    KeainiePipeline *compute_pipeline = nil;
+    // 图形、计算各一套根签名和根参数：根常量的值、根描述符的地址、描述符表头那一格的地址
+    struct Root {
+        KeainieRoot *signature = nil;
+        std::vector<std::vector<uint32_t>> constants;
+        std::vector<uint64_t> values;
+        void reset(KeainieRoot *r)
+        {
+            signature = r;
+            size_t n = r ? r->parameters.size() : 0;
+            constants.assign(n, {});
+            values.assign(n, 0);
+            for (size_t i = 0; i < n; i++) constants[i].assign(r->parameters[i].count, 0);
+        }
+    } roots[2];
 
     void end_render()
     {
         if (render) [render endEncoding];
         render = nil;
+    }
+    void end_compute()
+    {
+        if (computer_encoder) [computer_encoder endEncoding];
+        computer_encoder = nil;
+    }
+    id<MTLComputeCommandEncoder> computer()
+    {
+        end_render();
+        end_blit();
+        if (!computer_encoder) computer_encoder = [commands computeCommandEncoder];
+        return computer_encoder;
+    }
+
+    // 着色器要的一个资源，照根签名找它的来处：根常量、根描述符、描述符表里的一格、静态采样器。stage：1 顶点、5 像素、0 计算
+    struct Found {
+        enum { NOTHING, BYTES, BUFFER, TEXTURE, SAMPLER } kind = NOTHING;
+        const uint32_t *bytes = nullptr;
+        size_t length = 0;
+        id<MTLBuffer> buffer;
+        uint64_t offset = 0;
+        id<MTLTexture> texture;
+        id<MTLSamplerState> sampler;
+    };
+    Found find(const Root &root, const kdxil::Resource &r, uint32_t stage)
+    {
+        Found f;
+        KeainieRoot *sig = root.signature;
+        if (!sig) return f;
+        auto visible = [&](uint32_t v) { return stage == 0 || v == 0 || v == stage; };
+        for (size_t i = 0; i < sig->parameters.size(); i++) {
+            const RootParameter &p = sig->parameters[i];
+            if (!visible(p.visibility)) continue;
+            if (p.type == 1 && r.cls == kdxil::CLASS_CBV && p.reg == r.lower && p.space == r.space) {
+                f.kind = Found::BYTES;
+                f.bytes = root.constants[i].data();
+                f.length = root.constants[i].size() * 4;
+                return f;
+            }
+            if (p.type >= 2 && p.type <= 4 && (p.type == 2 ? kdxil::CLASS_CBV : p.type == 3 ? kdxil::CLASS_SRV : kdxil::CLASS_UAV) == r.cls &&
+                p.reg == r.lower && p.space == r.space) {
+                f.buffer = find_buffer(root.values[i], f.offset);
+                f.kind = f.buffer ? Found::BUFFER : Found::NOTHING;
+                return f;
+            }
+            if (p.type != 0) continue;
+            uint32_t running = 0;
+            for (const RootRange &range : p.ranges) {
+                uint32_t start = range.offset == 0xffffffffu ? running : range.offset;
+                running = start + range.count;
+                if (range.type != (uint32_t)r.cls || range.space != r.space || r.lower < range.base ||
+                    (range.count != 0xffffffffu && r.lower - range.base >= range.count))
+                    continue;
+                if (!root.values[i]) return f;
+                const struct kgpu_descriptor *d = (const struct kgpu_descriptor *)(uintptr_t)root.values[i] + start + (r.lower - range.base);
+                switch (d->kind) {
+                case KGPU_DESCRIPTOR_TEXTURE:
+                case KGPU_DESCRIPTOR_RW_TEXTURE: f.kind = Found::TEXTURE, f.texture = borrow(d->object); break;
+                case KGPU_DESCRIPTOR_BUFFER:
+                case KGPU_DESCRIPTOR_RW_BUFFER: f.kind = Found::BUFFER, f.buffer = borrow(d->object), f.offset = d->offset; break;
+                case KGPU_DESCRIPTOR_CONSTANTS:
+                    f.buffer = find_buffer(d->offset, f.offset);
+                    f.kind = f.buffer ? Found::BUFFER : Found::NOTHING;
+                    break;
+                case KGPU_DESCRIPTOR_SAMPLER: f.kind = Found::SAMPLER, f.sampler = borrow(d->object); break;
+                default: break;
+                }
+                return f;
+            }
+        }
+        if (r.cls == kdxil::CLASS_SAMPLER)
+            for (const StaticSampler &smp : sig->samplers)
+                if (smp.reg == r.lower && smp.space == r.space && visible(smp.visibility)) {
+                    f.kind = Found::SAMPLER;
+                    f.sampler = smp.state;
+                    return f;
+                }
+        return f;
+    }
+    // 常量缓冲按 16 字节一行读：根常量不满一行的补 0
+    static void padded(const Found &f, std::vector<uint32_t> &out)
+    {
+        out.assign(f.bytes, f.bytes + f.length / 4);
+        out.resize(MAX((out.size() + 3) / 4 * 4, (size_t)4), 0);
+    }
+    // 画、算之前把着色器要的资源都绑上（第一版每次都绑一遍；以后按改过的绑）。找不到来处答 false
+    bool bind_render(uint32_t stage, const std::vector<kdxil::Resource> &resources)
+    {
+        std::vector<uint32_t> scratch;
+        for (const kdxil::Resource &r : resources) {
+            Found f = find(roots[0], r, stage);
+            bool vertex = stage == 1;
+            switch (f.kind) {
+            case Found::BYTES:
+                padded(f, scratch);
+                if (vertex) [render setVertexBytes:scratch.data() length:scratch.size() * 4 atIndex:r.slot];
+                else [render setFragmentBytes:scratch.data() length:scratch.size() * 4 atIndex:r.slot];
+                break;
+            case Found::BUFFER:
+                if (vertex) [render setVertexBuffer:f.buffer offset:f.offset atIndex:r.slot];
+                else [render setFragmentBuffer:f.buffer offset:f.offset atIndex:r.slot];
+                break;
+            case Found::TEXTURE:
+                if (vertex) [render setVertexTexture:f.texture atIndex:r.slot];
+                else [render setFragmentTexture:f.texture atIndex:r.slot];
+                break;
+            case Found::SAMPLER:
+                if (vertex) [render setVertexSamplerState:f.sampler atIndex:r.slot];
+                else [render setFragmentSamplerState:f.sampler atIndex:r.slot];
+                break;
+            default: return false;
+            }
+        }
+        return true;
+    }
+    bool bind_compute(const std::vector<kdxil::Resource> &resources)
+    {
+        std::vector<uint32_t> scratch;
+        for (const kdxil::Resource &r : resources) {
+            Found f = find(roots[1], r, 0);
+            switch (f.kind) {
+            case Found::BYTES:
+                padded(f, scratch);
+                [computer_encoder setBytes:scratch.data() length:scratch.size() * 4 atIndex:r.slot];
+                break;
+            case Found::BUFFER: [computer_encoder setBuffer:f.buffer offset:f.offset atIndex:r.slot]; break;
+            case Found::TEXTURE: [computer_encoder setTexture:f.texture atIndex:r.slot]; break;
+            case Found::SAMPLER: [computer_encoder setSamplerState:f.sampler atIndex:r.slot]; break;
+            default: return false;
+            }
+        }
+        return true;
     }
     void end_blit()
     {
@@ -362,6 +662,7 @@ struct Recorder {
     id<MTLBlitCommandEncoder> blitter()
     {
         end_render();
+        end_compute();
         if (!blit) blit = [commands blitCommandEncoder];
         return blit;
     }
@@ -399,6 +700,7 @@ struct Recorder {
     {
         if (render) return true;
         end_blit();
+        end_compute();
         if (!targets.count) return false;
         MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
         for (uint32_t i = 0; i < targets.count && i < KGPU_MAX_TARGETS; i++) {
@@ -456,6 +758,7 @@ static unsigned execute(void *raw)
                 const struct kgpu_op_clear_color *clear = (const struct kgpu_op_clear_color *)op;
                 r.end_render();
                 r.end_blit();
+                r.end_compute();
                 // 清屏就是一个只有「载入时清掉」、什么都不画的渲染过程
                 MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
                 pass.colorAttachments[0].texture = borrow(clear->texture);
@@ -489,10 +792,63 @@ static unsigned execute(void *raw)
                 r.width = r.height = 0;
                 break;
             }
-            case KGPU_OP_SET_PIPELINE:
-                r.pipeline = borrow(((const struct kgpu_op_set_pipeline *)op)->pipeline);
-                r.apply_pipeline();
+            case KGPU_OP_SET_PIPELINE: {
+                // D3D12 一条列表里图形、计算的管线各记各的：SetPipelineState 给的是哪种就换哪种
+                KeainiePipeline *pipeline = borrow(((const struct kgpu_op_set_pipeline *)op)->pipeline);
+                if (pipeline.compute) r.compute_pipeline = pipeline;
+                else {
+                    r.pipeline = pipeline;
+                    r.apply_pipeline();
+                }
                 break;
+            }
+            case KGPU_OP_SET_ROOT: {
+                const struct kgpu_op_set_root *set = (const struct kgpu_op_set_root *)op;
+                r.roots[set->compute ? 1 : 0].reset(set->root ? (KeainieRoot *)borrow(set->root) : nil);
+                break;
+            }
+            case KGPU_OP_ROOT_CONSTANTS: {
+                const struct kgpu_op_root_constants *c = (const struct kgpu_op_root_constants *)op;
+                Recorder::Root &root = r.roots[c->compute ? 1 : 0];
+                if (c->parameter >= root.constants.size() || (uint64_t)c->offset + c->count > root.constants[c->parameter].size() ||
+                    sizeof *c + 4ull * c->count > op->bytes) {
+                    args->error = op->op;
+                    break;
+                }
+                memcpy(root.constants[c->parameter].data() + c->offset, c + 1, 4 * (size_t)c->count);
+                break;
+            }
+            case KGPU_OP_ROOT_VIEW:
+            case KGPU_OP_ROOT_TABLE: {
+                const struct kgpu_op_root_value *v = (const struct kgpu_op_root_value *)op;
+                Recorder::Root &root = r.roots[v->compute ? 1 : 0];
+                if (v->parameter >= root.values.size()) {
+                    args->error = op->op;
+                    break;
+                }
+                root.values[v->parameter] = v->value;
+                break;
+            }
+            case KGPU_OP_DISPATCH: {
+                const struct kgpu_op_dispatch *d = (const struct kgpu_op_dispatch *)op;
+                if (!r.compute_pipeline) {
+                    args->error = op->op;
+                    break;
+                }
+                id<MTLComputeCommandEncoder> encoder = r.computer();
+                [encoder setComputePipelineState:r.compute_pipeline.compute];
+                if (!r.bind_compute(r.compute_pipeline->compute_resources)) {
+                    args->error = op->op;
+                    break;
+                }
+                [encoder dispatchThreadgroups:MTLSizeMake(d->x, d->y, d->z) threadsPerThreadgroup:r.compute_pipeline->threads];
+                break;
+            }
+            case KGPU_OP_COPY_BUFFER: {
+                const struct kgpu_op_copy_buffer *c = (const struct kgpu_op_copy_buffer *)op;
+                [r.blitter() copyFromBuffer:borrow(c->from) sourceOffset:c->from_offset toBuffer:borrow(c->to) destinationOffset:c->to_offset size:c->bytes];
+                break;
+            }
             case KGPU_OP_VIEWPORT: {
                 const struct kgpu_op_viewport *v = (const struct kgpu_op_viewport *)op;
                 r.viewport = { v->x, v->y, v->width, v->height, v->min_depth, v->max_depth };
@@ -525,7 +881,8 @@ static unsigned execute(void *raw)
                 const struct kgpu_op_draw *d = (const struct kgpu_op_draw *)op;
                 bool known;
                 MTLPrimitiveType type = primitive(d->topology, known);
-                if (!known || !r.pipeline || !r.renderer()) {
+                if (!known || !r.pipeline || !r.renderer() || !r.bind_render(1, r.pipeline->vertex_resources) ||
+                    !r.bind_render(5, r.pipeline->fragment_resources)) {
                     args->error = op->op;
                     break;
                 }
@@ -542,6 +899,7 @@ static unsigned execute(void *raw)
         }
         r.end_render();
         r.end_blit();
+        r.end_compute();
         [r.commands commit];
         std::lock_guard<std::mutex> hold(last_lock);
         last_committed = r.commands;
@@ -563,8 +921,8 @@ static unsigned wait_idle(void *raw)
 
 typedef unsigned (*entry)(void *);
 extern "C" __attribute__((visibility("default"))) const entry __wine_unix_call_funcs[KGPU_CALL_COUNT] = {
-    device_info, texture_create, buffer_create, release_object, execute, wait_idle, pipeline_create,
+    device_info, texture_create, buffer_create, release_object, execute, wait_idle, pipeline_create, root_create, sampler_create,
 };
 static_assert(KGPU_DEVICE_INFO == 0 && KGPU_TEXTURE_CREATE == 1 && KGPU_BUFFER_CREATE == 2 && KGPU_RELEASE == 3 && KGPU_EXECUTE == 4 &&
-                  KGPU_WAIT_IDLE == 5 && KGPU_PIPELINE_CREATE == 6,
+                  KGPU_WAIT_IDLE == 5 && KGPU_PIPELINE_CREATE == 6 && KGPU_ROOT_CREATE == 7 && KGPU_SAMPLER_CREATE == 8,
               "表的次序要和 kgpu_call 一样");

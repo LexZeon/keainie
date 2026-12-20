@@ -13,6 +13,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include "shaders/triangle_dxil.h"
+#include "shaders/quad_dxil.h"
+#include "shaders/compute_dxil.h"
 
 static void line(const char *name, const char *format, ...)
 {
@@ -530,6 +532,293 @@ static void draw_triangle(ID3D12Device *device)
     queue->Release();
 }
 
+// ---- 绑资源：根常量、描述符表里的纹理、静态采样器（画方块），根 UAV 加计算着色器（写缓冲） ----
+// 两题共用的：一条队列、一个分配器、一个围栏，交了等完
+struct Submit {
+    ID3D12CommandQueue *queue = NULL;
+    ID3D12CommandAllocator *allocator = NULL;
+    ID3D12Fence *fence = NULL;
+    UINT64 value = 0;
+    bool open(ID3D12Device *device, D3D12_COMMAND_LIST_TYPE type)
+    {
+        D3D12_COMMAND_QUEUE_DESC desc = {};
+        desc.Type = type;
+        return SUCCEEDED(device->CreateCommandQueue(&desc, IID_PPV_ARGS(&queue))) &&
+               SUCCEEDED(device->CreateCommandAllocator(type, IID_PPV_ARGS(&allocator))) &&
+               SUCCEEDED(device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&fence)));
+    }
+    DWORD run(ID3D12GraphicsCommandList *list)
+    {
+        ID3D12CommandList *lists[] = { list };
+        queue->ExecuteCommandLists(1, lists);
+        queue->Signal(fence, ++value);
+        HANDLE done = CreateEventW(NULL, FALSE, FALSE, NULL);
+        fence->SetEventOnCompletion(value, done);
+        DWORD waited = WaitForSingleObject(done, 10000);
+        CloseHandle(done);
+        return waited;
+    }
+    ~Submit()
+    {
+        if (fence) fence->Release();
+        if (allocator) allocator->Release();
+        if (queue) queue->Release();
+    }
+};
+
+static ID3D12Resource *make_buffer(ID3D12Device *device, D3D12_HEAP_TYPE heap, UINT64 size, D3D12_RESOURCE_FLAGS flags, D3D12_RESOURCE_STATES state)
+{
+    D3D12_HEAP_PROPERTIES properties = {};
+    properties.Type = heap;
+    D3D12_RESOURCE_DESC desc = {};
+    desc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+    desc.Width = size;
+    desc.Height = 1;
+    desc.DepthOrArraySize = 1;
+    desc.MipLevels = 1;
+    desc.SampleDesc.Count = 1;
+    desc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+    desc.Flags = flags;
+    ID3D12Resource *made = NULL;
+    device->CreateCommittedResource(&properties, D3D12_HEAP_FLAG_NONE, &desc, state, NULL, IID_PPV_ARGS(&made));
+    return made;
+}
+
+static ID3D12Resource *make_texture(ID3D12Device *device, UINT size, D3D12_RESOURCE_FLAGS flags, D3D12_RESOURCE_STATES state)
+{
+    D3D12_HEAP_PROPERTIES properties = {};
+    properties.Type = D3D12_HEAP_TYPE_DEFAULT;
+    D3D12_RESOURCE_DESC desc = {};
+    desc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+    desc.Width = size;
+    desc.Height = size;
+    desc.DepthOrArraySize = 1;
+    desc.MipLevels = 1;
+    desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    desc.SampleDesc.Count = 1;
+    desc.Flags = flags;
+    ID3D12Resource *made = NULL;
+    device->CreateCommittedResource(&properties, D3D12_HEAP_FLAG_NONE, &desc, state, NULL, IID_PPV_ARGS(&made));
+    return made;
+}
+
+static void barrier(ID3D12GraphicsCommandList *list, ID3D12Resource *resource, D3D12_RESOURCE_STATES before, D3D12_RESOURCE_STATES after)
+{
+    D3D12_RESOURCE_BARRIER b = {};
+    b.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+    b.Transition.pResource = resource;
+    b.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+    b.Transition.StateBefore = before;
+    b.Transition.StateAfter = after;
+    list->ResourceBarrier(1, &b);
+}
+
+// 4x4 的纹理，像素 (x,y) = (64x, 64y, 200, 255)；根常量给颜色 (0.5, 1, 1, 1)，点采样、夹边。方块盖住 -0.75～0.75，
+// 64x64 黑底上数盖到的像素、读几个点。纹理和颜色都挑了乘出来正好是整数的，各家取整不会不一样
+static void draw_quad(ID3D12Device *device)
+{
+    Submit gpu;
+    if (!gpu.open(device, D3D12_COMMAND_LIST_TYPE_DIRECT)) {
+        line("quad_setup", "failed");
+        return;
+    }
+    // 根签名写在着色器里：直接拿着色器的字节建（文档：CreateRootSignature 认带根签名段的着色器）
+    ID3D12RootSignature *root = NULL;
+    HRESULT hr = device->CreateRootSignature(0, quad_ps_dxil, sizeof quad_ps_dxil, IID_PPV_ARGS(&root));
+    D3D12_GRAPHICS_PIPELINE_STATE_DESC pso = {};
+    pso.pRootSignature = root;
+    pso.VS = { quad_vs_dxil, sizeof quad_vs_dxil };
+    pso.PS = { quad_ps_dxil, sizeof quad_ps_dxil };
+    pso.BlendState.RenderTarget[0].RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
+    pso.SampleMask = 0xffffffff;
+    pso.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID;
+    pso.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;
+    pso.RasterizerState.DepthClipEnable = TRUE;
+    pso.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
+    pso.NumRenderTargets = 1;
+    pso.RTVFormats[0] = DXGI_FORMAT_R8G8B8A8_UNORM;
+    pso.SampleDesc.Count = 1;
+    ID3D12PipelineState *pipeline = NULL;
+    HRESULT hr2 = root ? device->CreateGraphicsPipelineState(&pso, IID_PPV_ARGS(&pipeline)) : E_FAIL;
+    line("quad_pipeline", "root=%08lx pipeline=%08lx", hr, hr2);
+    if (!pipeline) {
+        if (root) root->Release();
+        return;
+    }
+
+    ID3D12Resource *picture = make_texture(device, 4, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_COPY_DEST);
+    ID3D12Resource *target = make_texture(device, 64, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET, D3D12_RESOURCE_STATE_RENDER_TARGET);
+    D3D12_RESOURCE_DESC target_desc = target ? target->GetDesc() : D3D12_RESOURCE_DESC{};
+    D3D12_RESOURCE_DESC picture_desc = picture ? picture->GetDesc() : D3D12_RESOURCE_DESC{};
+    D3D12_PLACED_SUBRESOURCE_FOOTPRINT up = {}, down = {};
+    UINT64 up_total = 0, down_total = 0;
+    device->GetCopyableFootprints(&picture_desc, 0, 1, 0, &up, NULL, NULL, &up_total);
+    device->GetCopyableFootprints(&target_desc, 0, 1, 0, &down, NULL, NULL, &down_total);
+    ID3D12Resource *upload = make_buffer(device, D3D12_HEAP_TYPE_UPLOAD, up_total, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_GENERIC_READ);
+    ID3D12Resource *readback = make_buffer(device, D3D12_HEAP_TYPE_READBACK, down_total, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_COPY_DEST);
+    ID3D12DescriptorHeap *rtv_heap = NULL, *srv_heap = NULL;
+    D3D12_DESCRIPTOR_HEAP_DESC heap_desc = {};
+    heap_desc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_RTV;
+    heap_desc.NumDescriptors = 1;
+    device->CreateDescriptorHeap(&heap_desc, IID_PPV_ARGS(&rtv_heap));
+    heap_desc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
+    heap_desc.NumDescriptors = 4;
+    heap_desc.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
+    device->CreateDescriptorHeap(&heap_desc, IID_PPV_ARGS(&srv_heap));
+    BYTE *mapped = NULL;
+    if (!picture || !target || !upload || !readback || !rtv_heap || !srv_heap || FAILED(upload->Map(0, NULL, (void **)&mapped))) {
+        line("quad_resources", "failed");
+        return;
+    }
+    for (UINT y = 0; y < 4; y++)
+        for (UINT x = 0; x < 4; x++) {
+            BYTE *p = mapped + up.Offset + y * up.Footprint.RowPitch + x * 4;
+            p[0] = (BYTE)(64 * x), p[1] = (BYTE)(64 * y), p[2] = 200, p[3] = 255;
+        }
+    upload->Unmap(0, NULL);
+    D3D12_CPU_DESCRIPTOR_HANDLE rtv = rtv_heap->GetCPUDescriptorHandleForHeapStart();
+    device->CreateRenderTargetView(target, NULL, rtv);
+    // 表从描述符堆的第 2 格起（不是第 0 格），看表的起点是不是按格子算；表里第 0 格是着色器不用的 CBV 范围，纹理在第 1 格，也就是堆的第 3 格
+    UINT step = device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+    D3D12_CPU_DESCRIPTOR_HANDLE srv = srv_heap->GetCPUDescriptorHandleForHeapStart();
+    srv.ptr += 3 * step;
+    D3D12_SHADER_RESOURCE_VIEW_DESC view = {};
+    view.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    view.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+    view.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+    view.Texture2D.MipLevels = 1;
+    device->CreateShaderResourceView(picture, &view, srv);
+    D3D12_GPU_DESCRIPTOR_HANDLE table = srv_heap->GetGPUDescriptorHandleForHeapStart();
+    table.ptr += 2 * step;
+
+    ID3D12GraphicsCommandList *list = NULL;
+    hr = device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, gpu.allocator, pipeline, IID_PPV_ARGS(&list));
+    if (FAILED(hr)) {
+        line("quad_list", "hr=%08lx", hr);
+        return;
+    }
+    D3D12_TEXTURE_COPY_LOCATION from = {}, to = {};
+    from.pResource = upload;
+    from.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+    from.PlacedFootprint = up;
+    to.pResource = picture;
+    to.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+    list->CopyTextureRegion(&to, 0, 0, 0, &from, NULL);
+    barrier(list, picture, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+    const float black[4] = { 0.0f, 0.0f, 0.0f, 1.0f };
+    const float tint[4] = { 0.5f, 1.0f, 1.0f, 1.0f };
+    D3D12_VIEWPORT viewport = { 0.0f, 0.0f, 64.0f, 64.0f, 0.0f, 1.0f };
+    D3D12_RECT scissor = { 0, 0, 64, 64 };
+    list->SetGraphicsRootSignature(root);
+    list->SetDescriptorHeaps(1, &srv_heap);
+    list->SetGraphicsRoot32BitConstants(0, 4, tint, 0);
+    list->SetGraphicsRootDescriptorTable(1, table);
+    list->RSSetViewports(1, &viewport);
+    list->RSSetScissorRects(1, &scissor);
+    list->OMSetRenderTargets(1, &rtv, FALSE, NULL);
+    list->ClearRenderTargetView(rtv, black, 0, NULL);
+    list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
+    list->DrawInstanced(4, 1, 0, 0);
+    barrier(list, target, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_COPY_SOURCE);
+    from = {};
+    to = {};
+    from.pResource = target;
+    from.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+    to.pResource = readback;
+    to.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+    to.PlacedFootprint = down;
+    list->CopyTextureRegion(&to, 0, 0, 0, &from, NULL);
+    hr = list->Close();
+    DWORD waited = gpu.run(list);
+    BYTE *bytes = NULL;
+    hr2 = readback->Map(0, NULL, (void **)&bytes);
+    if (SUCCEEDED(hr2) && bytes) {
+        unsigned covered = 0;
+        for (UINT y = 0; y < 64; y++)
+            for (UINT x = 0; x < 64; x++) {
+                const BYTE *p = bytes + down.Offset + y * down.Footprint.RowPitch + x * 4;
+                if (p[0] || p[1] || p[2]) covered++;
+            }
+        line("quad_draw", "close=%08lx wait=%lu covered=%u removed=%08lx", hr, waited, covered, device->GetDeviceRemovedReason());
+        static const int points[][2] = { { 9, 9 }, { 20, 9 }, { 33, 20 }, { 54, 9 }, { 9, 54 }, { 54, 54 }, { 31, 32 }, { 4, 4 } };
+        char said[400] = "";
+        for (const auto &point : points) {
+            const BYTE *p = bytes + down.Offset + point[1] * down.Footprint.RowPitch + point[0] * 4;
+            size_t used = strlen(said);
+            snprintf(said + used, sizeof said - used, "%s(%d,%d)=%u,%u,%u,%u", used ? " " : "", point[0], point[1], p[0], p[1], p[2], p[3]);
+        }
+        line("quad_pixels", "%s", said);
+        readback->Unmap(0, NULL);
+    } else {
+        line("quad_draw", "close=%08lx map=%08lx", hr, hr2);
+    }
+    list->Release();
+    srv_heap->Release();
+    rtv_heap->Release();
+    readback->Release();
+    upload->Release();
+    target->Release();
+    picture->Release();
+    pipeline->Release();
+    root->Release();
+}
+
+// 计算着色器：2 组、每组 64 个线程，每个往 UAV 缓冲写 (线程号 * 3 + 7) ^ ((组号 << 16) | 组内号)，拷回来读
+static void compute_write(ID3D12Device *device)
+{
+    Submit gpu;
+    if (!gpu.open(device, D3D12_COMMAND_LIST_TYPE_DIRECT)) {
+        line("compute_setup", "failed");
+        return;
+    }
+    ID3D12RootSignature *root = NULL;
+    HRESULT hr = device->CreateRootSignature(0, compute_cs_dxil, sizeof compute_cs_dxil, IID_PPV_ARGS(&root));
+    D3D12_COMPUTE_PIPELINE_STATE_DESC pso = {};
+    pso.pRootSignature = root;
+    pso.CS = { compute_cs_dxil, sizeof compute_cs_dxil };
+    ID3D12PipelineState *pipeline = NULL;
+    HRESULT hr2 = root ? device->CreateComputePipelineState(&pso, IID_PPV_ARGS(&pipeline)) : E_FAIL;
+    line("compute_pipeline", "root=%08lx pipeline=%08lx", hr, hr2);
+    if (!pipeline) {
+        if (root) root->Release();
+        return;
+    }
+    const UINT count = 128;
+    ID3D12Resource *output = make_buffer(device, D3D12_HEAP_TYPE_DEFAULT, count * 4, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
+                                         D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+    ID3D12Resource *readback = make_buffer(device, D3D12_HEAP_TYPE_READBACK, count * 4, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_COPY_DEST);
+    ID3D12GraphicsCommandList *list = NULL;
+    if (!output || !readback || FAILED(device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, gpu.allocator, pipeline, IID_PPV_ARGS(&list)))) {
+        line("compute_resources", "failed");
+        return;
+    }
+    const UINT params[2] = { 3, 7 };
+    list->SetComputeRootSignature(root);
+    list->SetComputeRoot32BitConstants(0, 2, params, 0);
+    list->SetComputeRootUnorderedAccessView(1, output->GetGPUVirtualAddress());
+    list->Dispatch(2, 1, 1);
+    barrier(list, output, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_SOURCE);
+    list->CopyBufferRegion(readback, 0, output, 0, count * 4);
+    hr = list->Close();
+    DWORD waited = gpu.run(list);
+    UINT *values = NULL;
+    hr2 = readback->Map(0, NULL, (void **)&values);
+    if (SUCCEEDED(hr2) && values) {
+        UINT sum = 0, mixed = 0;
+        for (UINT i = 0; i < count; i++) sum += values[i], mixed = mixed * 31 + values[i];
+        line("compute_write", "close=%08lx wait=%lu [0]=%u [1]=%u [63]=%u [64]=%u [127]=%u sum=%u mixed=%08x removed=%08lx", hr, waited, values[0], values[1],
+             values[63], values[64], values[127], sum, mixed, device->GetDeviceRemovedReason());
+        readback->Unmap(0, NULL);
+    } else {
+        line("compute_write", "close=%08lx map=%08lx", hr, hr2);
+    }
+    list->Release();
+    readback->Release();
+    output->Release();
+    pipeline->Release();
+    root->Release();
+}
+
 // d3d12.dll 按序号导出的几个函数：有的程序按序号导入（延迟装载），序号对不上就在装载时找不到函数。
 // 打出序号 100～102 各自是不是某个有名字的导出（同一个地址）
 static void ordinals(void)
@@ -711,6 +1000,8 @@ int main(int argc, char **argv)
     ordinals();
     root_signature_bytes(device);
     draw_triangle(device);
+    draw_quad(device);
+    compute_write(device);
     line("release", "%lu", device->Release());
     printf("END\tok\n");
     return 0;

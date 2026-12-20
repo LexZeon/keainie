@@ -33,7 +33,7 @@ data[0x40:pe] = mark + bytes(pe - 0x40 - len(mark))
 open(path, "wb").write(data)
 MARK
     # 两份 .so 同一份代码，会装进同一个进程：Objective-C 的类名要各自不同，不然系统认成同一个类（-DKeainiePipeline=…）
-    clang++ -std=c++17 -arch x86_64 -O2 -Wall -Wextra -Werror -fobjc-arc -dynamiclib -mmacosx-version-min=15.0 "-DKeainiePipeline=KeainiePipeline_$dll" \
+    clang++ -std=c++17 -arch x86_64 -O2 -Wall -Wextra -Werror -fobjc-arc -dynamiclib -mmacosx-version-min=15.0 "-DKeainiePipeline=KeainiePipeline_$dll" "-DKeainieRoot=KeainieRoot_$dll" \
         -install_name "@rpath/keainie-$dll.so" -o "$out/x86_64-unix/$dll.so" "$here/unix/gpu.mm" "$here/dxil/dxil.cpp" -framework Metal -framework Foundation
 done
 ls -l "$out/x86_64-windows" "$out/x86_64-unix"

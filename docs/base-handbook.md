@@ -618,11 +618,32 @@
       `RSSetViewports`、`RSSetScissorRects`、`OMSetRenderTargets`、`DrawInstanced`，照旧录成一串、交的时候过一次桥；Mac 那一半记着状态，换编码器时再设一遍。
     - **故意弄坏五处都抓到**：校验码补位少个 1（30 / 33）、范围的表内偏移不写、顶点属性偏移当 0、视口高度减半、属性号对反（都是 31 / 33）。
     - 撞上一个：dxgi.so、d3d12.so 同一份代码进同一个进程，Objective-C 类名重复，系统警告会认错类；build.sh 按 dll 给类改名。
-  - **下一轮（v5-34，M7b 第六轮）第一条命令**（跑过，答 0、打 `D3D12 33 / 33`）：
-    `tools/d3d12-probe/ours.sh /private/tmp/claude-501/s/818295191470/scratchpad/base-target/x86_64-apple-darwin/release/keainie-base /private/tmp/claude-501/s/818295191470/scratchpad/rt-m7/lib/wine/x86_64-windows/ntdll.dll /private/tmp/claude-501/s/818295191470/scratchpad/v33/ours-check`
-    下一件：回到影之刃零的单子。12_0 和资源绑定 2 档要的是真能绑：根参数（常量、常量缓冲、描述符表）、着色器读纹理和采样器、计算着色器和 UAV。
-    先给探针加「根常量加纹理采样画一个方块」和「计算着色器写缓冲」两题问真 Windows，再在翻译里加 dx.op 的 CBufferLoadLegacy、Sample、TextureLoad、BufferStore、
-    CreateHandle 这几个，Mac 那一半用参数缓冲（argument buffer）摆描述符堆。
+  - **v5-34（M7b 第六轮）：着色器能读资源了——根常量、描述符表、纹理加采样器、计算着色器写缓冲，`ours.sh` 38 / 38**（探针多了方块、计算两题共 5 行）。
+    - **标准先有**：探针加两题，着色器在真 Windows 上用 dxc 编（`tools/d3d12-probe/shaders/quad.hlsl`、`compute.hlsl`，`dxil_header.py` 生成字节数组头文件）。
+      方块：根签名写在着色器里（根常量 4 个、描述符表、静态采样器），顶点着色器按顶点号摆位置，像素着色器 `纹理采样 × 根常量`；
+      表从堆的第 2 格起，表里纹理前面还有一个着色器不用的 CBV 范围（这样表的起点、范围在表里的偏移都要算对）。
+      计算：根常量 2 个、根 UAV，一组 64 个线程、两组，写 `(线程号 × 3 + 7) ^ ((组号 << 16) | 组内序号)`，再拷回来读。
+      真 Windows（WARP）、vkd3d 两边答的一样：方块盖 2304 个像素、8 个点的颜色；计算 [64] = 65735、总和 4219264。
+    - **翻译**（`base/d3d12/dxil`）：读 `dx.resources` 的四张表（SRV、UAV、CBV、采样器：空间、起始寄存器、形状、元素类型、结构缓冲一项多大）和入口属性里的线程组大小；
+      Metal 里缓冲、纹理、采样器各自从 0 编号（缓冲的 16 号起留给顶点缓冲）。加了 dx.op：CreateHandle、CBufferLoadLegacy、Sample、SampleLevel、TextureLoad、
+      BufferLoad、BufferStore、ThreadId、GroupId、ThreadIdInGroup、FlattenedThreadIdInGroup；顶点号、实例号（D3D 的实例号不含起始实例，Metal 的含，要减掉）；
+      普通指令加比较（浮点有序 / 无序、整数有符号 / 无符号）、选择、取结构成员。计算着色器出 `kernel`。还不会的（资源数组、类型缓冲、读资源的状态位）照旧记进 missing。
+    - **Mac 上直接测** `base/d3d12/dxil/test_shaders.mm`（原 test_triangle）：三题都翻、用 Metal 编、照翻译给的号摆资源，5 行和真 Windows 逐字比，进了 `check-base.sh`。
+    - **d3d12 两半**：描述符堆的一格就是 `kgpu.h` 的 `kgpu_descriptor`（32 字节，和真 Windows 答的增量一样），CPU、GPU 句柄都是这一格的地址，Mac 那一半照地址直接读；
+      `CreateShaderResourceView`、`CreateUnorderedAccessView`、`CreateConstantBufferView`、`CreateSampler`（同样设置只建一个）、`CopyDescriptors(Simple)`；
+      根签名把 RTS0 段交给 Mac 那一半读、建静态采样器；命令加设根签名、根常量、根描述符、描述符表（图形、计算各一套）、`Dispatch`、`CopyBufferRegion`；
+      `CreateComputePipelineState`。画、算之前 Mac 那一半按着色器要的（类、空间、寄存器）在根签名里找来处绑上（根常量用 setBytes，补满 16 字节一行）。
+    - **故意弄坏五处**：根常量错一个数（36 / 38）、线程组大小当 32（37）、结构缓冲一项字节数当 8（37）、常量缓冲读错一行（36）都抓到；
+      「描述符表不算范围的起点」第一版抓不到（表里只有一个范围，起点就是 0），所以给方块的表里在纹理前面加了一个范围，重问真 Windows（答案一字不变），之后抓到（36 / 38）。
+    - 撞上一个：生成头文件的 Python 在 Windows 上标准输出按系统代码页编，写不了中文注释；脚本里固定成 UTF-8。
+    - **五轮复盘**（v5-29～v5-33：先量差距、台阶 A、DXIL 翻译、三角形、根签名）：① 对照目标没歪：自己写的 D3D12 → Metal 从零到在底座上画出三角形、
+      影之刃零开口说了它要什么，每一步都先问真 Windows、和它逐行比；② 慢在每加一题都要等真 Windows 五分钟，和第一版测试抓不到的弄坏（拷错一行、表的起点）——
+      所以出题时就要想「哪种错这题看不出来」，一题里放两个不一样的东西；③ 下一步：影之刃零要 12_0 和资源绑定 2 档，现在根参数、描述符、计算都有了，
+      差的是如实报上去前还要补的那几样（见下一轮），然后重跑游戏看台阶 B。
+  - **下一轮（v5-35，M7b 第七轮）第一条命令**（跑过，答 0、打 `D3D12 38 / 38`）：
+    `tools/d3d12-probe/ours.sh /private/tmp/claude-501/s/818295191470/scratchpad/base-target/x86_64-apple-darwin/release/keainie-base /private/tmp/claude-501/s/818295191470/scratchpad/rt-m7/lib/wine/x86_64-windows/ntdll.dll /private/tmp/claude-501/s/818295191470/scratchpad/v34/ours-check`
+    下一件：回到影之刃零的单子。功能级别 12_0 要的（资源绑定 2 档、类型化 UAV 读、深度模板、混合）先挑游戏最先撞上的做；做到能如实报 12_0、着色器模型 6.0 以上，
+    就在默认运行时上重跑一次游戏（台阶 B）。描述符表现在是「每次画都照根签名找一遍」，游戏一帧几千次画的时候要量一下快慢，慢了再换成参数缓冲（argument buffer）。
   - **攻影之刃零的短期计划（2026-12-19 用户提的打法，v5-31 起用；上面六关的内容都还要做，先后改成听游戏的）**。
     打法一句话：**拿影之刃零当矛头，它卡在哪就先做哪；每一处都按一类修，修完就是全项目的**。这里只定方向和每级台阶怎么算过，
     怎么走、先做哪样、用什么结构，当轮的 agent 看当场的数据定，改了写一行为什么。用户许可：这款游戏随时随意用，装在本机的游戏文件也可以用
@@ -757,6 +778,7 @@ Codex 交过的成品在桌面的沟通桥里（不进仓库），只当线索�
 | 轮 | 日期 | 里程碑 | 类型 | 做了什么 | 结果、离验收还差什么 |
 |---|---|---|---|---|---|
 | v5-33 | 2026-12-19 | M7b | 定型 | 我们的 d3d12 画出三角形：根签名序列化（照真 Windows 的字节）、DXBC 校验码、管线状态（翻译接进 Mac 那一半）、画图那几条命令 | `ours.sh` 33 / 33（根签名三种字节、改坏认不认、三角形像素都和真 Windows 一样）；故意弄坏五处都抓到。离影之刃零台阶 B 差：根参数和描述符绑定、纹理采样、计算着色器、12_0 要的功能 |
+| v5-34 | 2026-12-19 | M7b | 定型 | 着色器读资源：翻译加资源表、句柄、常量缓冲、采样、读写缓冲、线程号、比较、选择；d3d12 加描述符、根参数、计算管线、Dispatch | `ours.sh` 38 / 38（方块、计算两题和真 Windows 一样），`test_shaders` 5 / 5；故意弄坏五处都抓到（表的起点那处补了题才抓到）。离影之刃零台阶 B 差：12_0 要的其余功能（深度模板、混合、类型化 UAV 读）、如实报上去、重跑游戏 |
 | v5-32 | 2026-12-19 | M7b | 定型 | DXIL → Metal 着色语言翻译第一版（`base/d3d12/dxil`）；探针加画三角形，真 Windows 给了标准；`test_triangle` 进 check-base | 翻出来的着色器 Metal 直接画，盖到的像素数和 8 个点和真 Windows 一字不差；故意弄坏四处都抓到。我们的 d3d12 上 24 / 28，差画三角形那一路（根签名、管线状态、画） |
 | v5-31 | 2026-12-19 | M7b | 定型 | 台阶 A：我们的 dll 带 Wine 内置记号、按序号导出（真 Windows 核对过）、记录可写文件；影之刃零经 Steam 装上我们的 d3d12 | 游戏建了设备、读了我们如实报的功能，列出要 12_0、绑定 2 档、着色器模型 6.6、64 位原子、波前运算。离进主菜单还差：着色器翻译、根签名和描述符、交换链、管线 |
 | v5-30 | 2026-12-19 | M7b | 定型 | 第 ① 关：`base/d3d12`（自己的 dxgi.dll、d3d12.dll、Metal 那一半、命令串约定、桩生成器）；探针加上传回读；真 Windows 的答案存进仓库；`ours.sh` 进整轮；ADR 0314 | 我们自己的 D3D12 在底座上建设备、清屏、上传、回读，和真 Windows 逐行一样；故意弄坏抓得到。离影之刃零还差：三角形和 DXIL 翻译、根签名和描述符、管线、12_0 的功能、bgfx 回归 |

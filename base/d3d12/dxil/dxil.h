@@ -23,11 +23,26 @@ struct Element {
     unsigned rows = 1, columns = 4, start_row = 0, start_column = 0;
 };
 
+// 着色器用到的一种资源（DXIL 说明「Resource Metadata」，`!dx.resources` 里的一项），和翻出来的 Metal 里放在第几号
+enum ResourceClass { CLASS_SRV = 0, CLASS_UAV = 1, CLASS_CBV = 2, CLASS_SAMPLER = 3 };
+struct Resource {
+    ResourceClass cls = CLASS_SRV;
+    unsigned id = 0;           // 同一类里的第几个（CreateHandle 的 rangeId）
+    unsigned space = 0, lower = 0, count = 1; // 寄存器空间、起始寄存器、几个（0xffffffff 是不限）
+    unsigned shape = 0;        // DXIL 的 ResourceKind：2 是二维纹理、11 是原始缓冲、12 是结构缓冲、13 是常量缓冲……
+    unsigned element = 0;      // 纹理、类型缓冲里一个元素的分量类型（同 Element::component_type）
+    unsigned stride = 0;       // 结构缓冲一项几个字节；常量缓冲是总字节数
+    bool buffer = false;       // 在 Metal 里是缓冲（[[buffer]]），否则是纹理（[[texture]]）或采样器（[[sampler]]）
+    unsigned slot = 0;         // Metal 里的号：缓冲、纹理、采样器各自从 0 数
+};
+
 struct Shader {
     Stage stage = STAGE_PIXEL;
     unsigned major = 6, minor = 0;
     std::string entry;            // 着色器里的函数名
     std::vector<Element> inputs, outputs;
+    std::vector<Resource> resources; // 翻出来的 Metal 函数按 slot 收这些资源
+    unsigned threads[3] = { 1, 1, 1 }; // 计算着色器一组几个线程
     std::string msl;              // Metal 着色语言源码，入口函数叫 keainie_main
     std::vector<std::string> missing; // 还不会翻的东西，一样一行；不空就别用 msl
 };
