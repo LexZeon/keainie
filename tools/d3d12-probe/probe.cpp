@@ -1,0 +1,267 @@
+// SPDX-License-Identifier: MIT
+// 最小的 D3D12 程序（里程碑 M7b：自己写 D3D12 → Metal）：问设备能建到哪一级、支持哪些功能，再走一遍最短的画图路：
+// 命令队列、命令列表、围栏，把一张 64x64 的渲染目标清成一个颜色，拷到回读缓冲里读出一个像素。
+// 每样打一行 `D3D12/<名字>\t<值>`，真 Windows（CI 上是 WARP 软件适配器）、默认运行时、DXMT 测试版、我们自己的实现都跑它，逐行比。
+// 依据只有公开文档：Direct3D 12 的参考（D3D12CreateDevice、ID3D12Device::CheckFeatureSupport、D3D12_FEATURE 各项的结构）。
+// 功能那些行是显卡的事，每台机器不一样，比的是「游戏要的那几样有没有」；清屏和回读那几行每台机器都该一样。
+//
+// 编：tools/d3d12-probe/build.sh <放哪>        跑：d3d12-probe.exe [--warp]（--warp 只用软件适配器）
+#include <windows.h>
+#include <d3d12.h>
+#include <dxgi1_6.h>
+#include <stdio.h>
+#include <string.h>
+
+static void line(const char *name, const char *format, ...)
+{
+    va_list args;
+    va_start(args, format);
+    printf("D3D12/%s\t", name);
+    vprintf(format, args);
+    printf("\n");
+    fflush(stdout);
+    va_end(args);
+}
+
+template <typename T> static HRESULT ask(ID3D12Device *device, D3D12_FEATURE which, T &data)
+{
+    return device->CheckFeatureSupport(which, &data, sizeof(data));
+}
+
+static void features(ID3D12Device *device)
+{
+    static const D3D_FEATURE_LEVEL levels[] = { D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_12_0,
+                                                D3D_FEATURE_LEVEL_12_1, D3D_FEATURE_LEVEL_12_2 };
+    D3D12_FEATURE_DATA_FEATURE_LEVELS fl = { 5, levels, (D3D_FEATURE_LEVEL)0 };
+    HRESULT hr = ask(device, D3D12_FEATURE_FEATURE_LEVELS, fl);
+    line("feature_level_max", "hr=%08lx max=%x", hr, fl.MaxSupportedFeatureLevel);
+
+    // 文档：给的 HighestShaderModel 比运行库认识的还新就答 E_INVALIDARG，程序要一级一级往下问
+    static const D3D_SHADER_MODEL models[] = { D3D_SHADER_MODEL_6_7, D3D_SHADER_MODEL_6_6, D3D_SHADER_MODEL_6_5,
+                                               D3D_SHADER_MODEL_6_0, D3D_SHADER_MODEL_5_1 };
+    for (D3D_SHADER_MODEL m : models) {
+        D3D12_FEATURE_DATA_SHADER_MODEL sm = { m };
+        hr = ask(device, D3D12_FEATURE_SHADER_MODEL, sm);
+        char name[32];
+        snprintf(name, sizeof name, "shader_model_ask_%x", m);
+        line(name, "hr=%08lx got=%x", hr, sm.HighestShaderModel);
+    }
+    D3D12_FEATURE_DATA_ROOT_SIGNATURE rs = { D3D_ROOT_SIGNATURE_VERSION_1_1 };
+    hr = ask(device, D3D12_FEATURE_ROOT_SIGNATURE, rs);
+    line("root_signature", "hr=%08lx got=%x", hr, rs.HighestVersion);
+
+    D3D12_FEATURE_DATA_D3D12_OPTIONS o = {};
+    hr = ask(device, D3D12_FEATURE_D3D12_OPTIONS, o);
+    line("options", "hr=%08lx double=%d logicop=%d minprec=%x tiled=%d binding=%d psstencil=%d typeduav=%d rov=%d conservative=%d heap=%d",
+         hr, o.DoublePrecisionFloatShaderOps, o.OutputMergerLogicOp, o.MinPrecisionSupport, o.TiledResourcesTier,
+         o.ResourceBindingTier, o.PSSpecifiedStencilRefSupported, o.TypedUAVLoadAdditionalFormats, o.ROVsSupported,
+         o.ConservativeRasterizationTier, o.ResourceHeapTier);
+    D3D12_FEATURE_DATA_D3D12_OPTIONS1 o1 = {};
+    hr = ask(device, D3D12_FEATURE_D3D12_OPTIONS1, o1);
+    line("options1", "hr=%08lx waveops=%d lanes=%u-%u int64=%d", hr, o1.WaveOps, o1.WaveLaneCountMin, o1.WaveLaneCountMax,
+         o1.Int64ShaderOps);
+    D3D12_FEATURE_DATA_D3D12_OPTIONS2 o2 = {};
+    hr = ask(device, D3D12_FEATURE_D3D12_OPTIONS2, o2);
+    line("options2", "hr=%08lx depthbounds=%d samplepos=%d", hr, o2.DepthBoundsTestSupported, o2.ProgrammableSamplePositionsTier);
+    D3D12_FEATURE_DATA_D3D12_OPTIONS3 o3 = {};
+    hr = ask(device, D3D12_FEATURE_D3D12_OPTIONS3, o3);
+    line("options3", "hr=%08lx copytimestamps=%d casting=%d writeimmediate=%x viewinstancing=%d barycentrics=%d", hr,
+         o3.CopyQueueTimestampQueriesSupported, o3.CastingFullyTypedFormatSupported, o3.WriteBufferImmediateSupportFlags,
+         o3.ViewInstancingTier, o3.BarycentricsSupported);
+    D3D12_FEATURE_DATA_D3D12_OPTIONS4 o4 = {};
+    hr = ask(device, D3D12_FEATURE_D3D12_OPTIONS4, o4);
+    line("options4", "hr=%08lx msaa64k=%d sharedcompat=%d native16=%d", hr, o4.MSAA64KBAlignedTextureSupported,
+         o4.SharedResourceCompatibilityTier, o4.Native16BitShaderOpsSupported);
+    D3D12_FEATURE_DATA_D3D12_OPTIONS5 o5 = {};
+    hr = ask(device, D3D12_FEATURE_D3D12_OPTIONS5, o5);
+    line("options5", "hr=%08lx srvtiled3=%d renderpasses=%d raytracing=%d", hr, o5.SRVOnlyTiledResourceTier3, o5.RenderPassesTier,
+         o5.RaytracingTier);
+    D3D12_FEATURE_DATA_D3D12_OPTIONS6 o6 = {};
+    hr = ask(device, D3D12_FEATURE_D3D12_OPTIONS6, o6);
+    line("options6", "hr=%08lx vrs=%d background=%d", hr, o6.VariableShadingRateTier, o6.BackgroundProcessingSupported);
+    D3D12_FEATURE_DATA_D3D12_OPTIONS7 o7 = {};
+    hr = ask(device, D3D12_FEATURE_D3D12_OPTIONS7, o7);
+    line("options7", "hr=%08lx mesh=%d samplerfeedback=%d", hr, o7.MeshShaderTier, o7.SamplerFeedbackTier);
+    D3D12_FEATURE_DATA_D3D12_OPTIONS9 o9 = {};
+    hr = ask(device, D3D12_FEATURE_D3D12_OPTIONS9, o9);
+    line("options9", "hr=%08lx atomic64typed=%d atomic64shared=%d wavemm=%d", hr, o9.AtomicInt64OnTypedResourceSupported,
+         o9.AtomicInt64OnGroupSharedSupported, o9.WaveMMATier);
+    D3D12_FEATURE_DATA_D3D12_OPTIONS11 o11 = {};
+    hr = ask(device, D3D12_FEATURE_D3D12_OPTIONS11, o11);
+    line("options11", "hr=%08lx atomic64heap=%d", hr, o11.AtomicInt64OnDescriptorHeapResourceSupported);
+    D3D12_FEATURE_DATA_D3D12_OPTIONS12 o12 = {};
+    hr = ask(device, D3D12_FEATURE_D3D12_OPTIONS12, o12);
+    line("options12", "hr=%08lx enhancedbarriers=%d relaxedcasting=%d", hr, o12.EnhancedBarriersSupported,
+         o12.RelaxedFormatCastingSupported);
+    D3D12_FEATURE_DATA_ARCHITECTURE1 arch = {};
+    hr = ask(device, D3D12_FEATURE_ARCHITECTURE1, arch);
+    line("architecture1", "hr=%08lx tile=%d uma=%d coherent=%d isolatedmmu=%d", hr, arch.TileBasedRenderer, arch.UMA,
+         arch.CacheCoherentUMA, arch.IsolatedMMU);
+    D3D12_FEATURE_DATA_GPU_VIRTUAL_ADDRESS_SUPPORT va = {};
+    hr = ask(device, D3D12_FEATURE_GPU_VIRTUAL_ADDRESS_SUPPORT, va);
+    line("virtual_address", "hr=%08lx resource=%u process=%u", hr, va.MaxGPUVirtualAddressBitsPerResource,
+         va.MaxGPUVirtualAddressBitsPerProcess);
+    D3D12_FEATURE_DATA_FORMAT_SUPPORT fmt = { DXGI_FORMAT_R8G8B8A8_UNORM, D3D12_FORMAT_SUPPORT1_NONE, D3D12_FORMAT_SUPPORT2_NONE };
+    hr = ask(device, D3D12_FEATURE_FORMAT_SUPPORT, fmt);
+    line("format_rgba8", "hr=%08lx rendertarget=%d texture2d=%d", hr, !!(fmt.Support1 & D3D12_FORMAT_SUPPORT1_RENDER_TARGET),
+         !!(fmt.Support1 & D3D12_FORMAT_SUPPORT1_TEXTURE2D));
+}
+
+// 最短的画图路：清一张渲染目标，拷到回读缓冲，读 (5,7) 那个像素
+static void clear_and_read_back(ID3D12Device *device)
+{
+    ID3D12CommandQueue *queue = NULL;
+    ID3D12CommandAllocator *allocator = NULL;
+    ID3D12GraphicsCommandList *list = NULL;
+    ID3D12Fence *fence = NULL;
+    ID3D12Resource *target = NULL, *readback = NULL;
+    ID3D12DescriptorHeap *heap = NULL;
+    D3D12_COMMAND_QUEUE_DESC queue_desc = {};
+    queue_desc.Type = D3D12_COMMAND_LIST_TYPE_DIRECT;
+    HRESULT hr = device->CreateCommandQueue(&queue_desc, IID_PPV_ARGS(&queue));
+    line("queue", "hr=%08lx", hr);
+    if (FAILED(hr)) return;
+    hr = device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&allocator));
+    line("allocator", "hr=%08lx", hr);
+    if (FAILED(hr)) return;
+    hr = device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, allocator, NULL, IID_PPV_ARGS(&list));
+    line("list", "hr=%08lx", hr);
+    if (FAILED(hr)) return;
+    hr = device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&fence));
+    line("fence", "hr=%08lx completed=%llu", hr, SUCCEEDED(hr) ? fence->GetCompletedValue() : 0ull);
+    if (FAILED(hr)) return;
+
+    D3D12_HEAP_PROPERTIES default_heap = {}, readback_heap = {};
+    default_heap.Type = D3D12_HEAP_TYPE_DEFAULT;
+    readback_heap.Type = D3D12_HEAP_TYPE_READBACK;
+    D3D12_RESOURCE_DESC texture = {};
+    texture.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+    texture.Width = 64;
+    texture.Height = 64;
+    texture.DepthOrArraySize = 1;
+    texture.MipLevels = 1;
+    texture.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    texture.SampleDesc.Count = 1;
+    texture.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
+    const float colour[4] = { 0.25f, 0.5f, 0.75f, 1.0f };
+    D3D12_CLEAR_VALUE clear = {};
+    clear.Format = texture.Format;
+    memcpy(clear.Color, colour, sizeof colour);
+    hr = device->CreateCommittedResource(&default_heap, D3D12_HEAP_FLAG_NONE, &texture, D3D12_RESOURCE_STATE_RENDER_TARGET, &clear,
+                                         IID_PPV_ARGS(&target));
+    line("target", "hr=%08lx", hr);
+    if (FAILED(hr)) return;
+
+    D3D12_PLACED_SUBRESOURCE_FOOTPRINT footprint = {};
+    UINT rows = 0;
+    UINT64 row_size = 0, total = 0;
+    device->GetCopyableFootprints(&texture, 0, 1, 0, &footprint, &rows, &row_size, &total);
+    line("footprint", "offset=%llu pitch=%u rows=%u rowsize=%llu total=%llu", footprint.Offset, footprint.Footprint.RowPitch, rows,
+         row_size, total);
+    D3D12_RESOURCE_DESC buffer = {};
+    buffer.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+    buffer.Width = total;
+    buffer.Height = 1;
+    buffer.DepthOrArraySize = 1;
+    buffer.MipLevels = 1;
+    buffer.SampleDesc.Count = 1;
+    buffer.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+    hr = device->CreateCommittedResource(&readback_heap, D3D12_HEAP_FLAG_NONE, &buffer, D3D12_RESOURCE_STATE_COPY_DEST, NULL,
+                                         IID_PPV_ARGS(&readback));
+    line("readback", "hr=%08lx", hr);
+    if (FAILED(hr)) return;
+
+    D3D12_DESCRIPTOR_HEAP_DESC heap_desc = {};
+    heap_desc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_RTV;
+    heap_desc.NumDescriptors = 1;
+    hr = device->CreateDescriptorHeap(&heap_desc, IID_PPV_ARGS(&heap));
+    line("rtv_heap", "hr=%08lx increment=%u", hr, device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_RTV));
+    if (FAILED(hr)) return;
+    D3D12_CPU_DESCRIPTOR_HANDLE rtv = heap->GetCPUDescriptorHandleForHeapStart();
+    device->CreateRenderTargetView(target, NULL, rtv);
+
+    list->ClearRenderTargetView(rtv, colour, 0, NULL);
+    D3D12_RESOURCE_BARRIER barrier = {};
+    barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+    barrier.Transition.pResource = target;
+    barrier.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+    barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_RENDER_TARGET;
+    barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_COPY_SOURCE;
+    list->ResourceBarrier(1, &barrier);
+    D3D12_TEXTURE_COPY_LOCATION from = {}, to = {};
+    from.pResource = target;
+    from.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+    to.pResource = readback;
+    to.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+    to.PlacedFootprint = footprint;
+    list->CopyTextureRegion(&to, 0, 0, 0, &from, NULL);
+    hr = list->Close();
+    line("close", "hr=%08lx", hr);
+    ID3D12CommandList *lists[] = { list };
+    queue->ExecuteCommandLists(1, lists);
+    hr = queue->Signal(fence, 1);
+    HANDLE done = CreateEventW(NULL, FALSE, FALSE, NULL);
+    HRESULT hr2 = fence->SetEventOnCompletion(1, done);
+    DWORD waited = WaitForSingleObject(done, 10000);
+    line("fence_wait", "signal=%08lx event=%08lx wait=%lu completed=%llu", hr, hr2, waited, fence->GetCompletedValue());
+
+    BYTE *bytes = NULL;
+    D3D12_RANGE range = { 0, (SIZE_T)total };
+    hr = readback->Map(0, &range, (void **)&bytes);
+    if (SUCCEEDED(hr) && bytes) {
+        const BYTE *p = bytes + footprint.Offset + 7 * footprint.Footprint.RowPitch + 5 * 4;
+        line("pixel", "hr=%08lx rgba=%u,%u,%u,%u", hr, p[0], p[1], p[2], p[3]);
+        D3D12_RANGE none = { 0, 0 };
+        readback->Unmap(0, &none);
+    } else {
+        line("pixel", "hr=%08lx", hr);
+    }
+    line("device_removed", "%08lx", device->GetDeviceRemovedReason());
+    CloseHandle(done);
+    heap->Release();
+    readback->Release();
+    target->Release();
+    fence->Release();
+    list->Release();
+    allocator->Release();
+    queue->Release();
+}
+
+int main(int argc, char **argv)
+{
+    bool warp = argc > 1 && !strcmp(argv[1], "--warp");
+    IDXGIFactory4 *factory = NULL;
+    HRESULT hr = CreateDXGIFactory2(0, IID_PPV_ARGS(&factory));
+    line("factory", "hr=%08lx", hr);
+    if (FAILED(hr)) return 1;
+    IDXGIAdapter1 *adapter = NULL;
+    hr = warp ? factory->EnumWarpAdapter(IID_PPV_ARGS(&adapter)) : factory->EnumAdapters1(0, &adapter);
+    line("adapter", "hr=%08lx warp=%d", hr, warp);
+    if (FAILED(hr)) return 1;
+    DXGI_ADAPTER_DESC1 desc = {};
+    adapter->GetDesc1(&desc);
+    // 适配器的名字、显存每台机器不一样：前缀写成 info，比的时候跳过
+    line("info_adapter", "%ls vendor=%04x device=%04x flags=%x video=%lluMB shared=%lluMB", desc.Description, desc.VendorId, desc.DeviceId,
+         desc.Flags, (unsigned long long)desc.DedicatedVideoMemory >> 20, (unsigned long long)desc.SharedSystemMemory >> 20);
+
+    static const struct { const char *name; D3D_FEATURE_LEVEL level; } levels[] = {
+        { "11_0", D3D_FEATURE_LEVEL_11_0 }, { "12_0", D3D_FEATURE_LEVEL_12_0 },
+        { "12_1", D3D_FEATURE_LEVEL_12_1 }, { "12_2", D3D_FEATURE_LEVEL_12_2 },
+    };
+    for (const auto &l : levels) {
+        char name[32];
+        snprintf(name, sizeof name, "can_create_%s", l.name);
+        // 文档：ppDevice 给 NULL 只问建不建得成，成的话答 S_FALSE
+        line(name, "hr=%08lx", D3D12CreateDevice(adapter, l.level, __uuidof(ID3D12Device), NULL));
+    }
+    ID3D12Device *device = NULL;
+    hr = D3D12CreateDevice(adapter, D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&device));
+    line("create_device", "hr=%08lx", hr);
+    if (FAILED(hr)) return 1;
+    line("node_count", "%u", device->GetNodeCount());
+    features(device);
+    clear_and_read_back(device);
+    line("release", "%lu", device->Release());
+    printf("END\tok\n");
+    return 0;
+}

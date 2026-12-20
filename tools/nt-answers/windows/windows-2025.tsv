@@ -2063,8 +2063,6 @@ NtOpenFile/share_dir_all_delete	first=00000000 second=00000000 after_close=00000
 NtOpenFile/share_dir_none_sync	first=00000000 second=00000000 after_close=00000000
 NtOpenFile/share_dir_sync_list	first=00000000 second=00000000 after_close=00000000
 NtFlushVirtualMemory/flush_unmapped	C0000019 io=C0000019 info=0 offset=0 size=32768
-NtFlushVirtualMemory/flush_null_io	C0000005 io=A5A5A5A5 info=a5a5 offset=8192 size=4096
-NtFlushVirtualMemory/flush_kernel32	ok=1 error=0
 NtFlushVirtualMemory/flush_readonly	00000000 io=00000000 info=0 offset=0 size=32768
 NtFlushVirtualMemory/flush_unwritten	00000000 io=00000000 info=0 offset=0 size=32768
 NtFlushVirtualMemory/flush_whole	00000000 io=00000000 info=0 offset=0 size=32768
@@ -2074,6 +2072,8 @@ NtFlushVirtualMemory/flush_short_view	00000000 io=00000000 info=0 offset=0 size=
 NtFlushVirtualMemory/flush_zero	00000000 io=00000000 info=0 offset=0 size=0
 NtFlushVirtualMemory/flush_zero_inside	00000000 io=00000000 info=0 offset=8192 size=0
 NtFlushVirtualMemory/flush_zero_short	00000000 io=00000000 info=0 offset=4096 size=0
+NtFlushVirtualMemory/flush_null_io	C0000005 io=A5A5A5A5 info=a5a5 offset=8192 size=4096
+NtFlushVirtualMemory/flush_kernel32	ok=1 error=0
 NtQueryVolumeInformationFile/cap3_exact	00000000 io=00000000 info=18 untouched=0 tail=1 bound=1 unit=1
 NtQueryVolumeInformationFile/cap7_exact	00000000 io=00000000 info=20 untouched=0 tail=1 bound=1 unit=1
 NtQueryVolumeInformationFile/cap_classes	total=1 sectors=1 bytes=1
@@ -2151,6 +2151,28 @@ IoCompletion/ex_left_one	ok=1 error=0 bytes=2 key=2 ov=n
 IoCompletion/associate_file	same_port=1 error=0
 IoCompletion/associate_twice	made=0 error=87
 IoCompletion/file_write	ok=1 error=0
+IoCompletion/file_write_packet	ok=1 error=0 bytes=7 key=77 ov=0
+IoCompletion/file_read_eof	ok=0 error=997
+IoCompletion/file_read_eof_packet	ok=0 error=38 bytes=0 key=77 ov=1
+IoCompletion/skip_write	ok=1 error=0
+IoCompletion/skip_write_packet	ok=0 error=258 bytes=dead key=beef ov=n
+IoCompletion/pipe_read	ok=0 error=997
+IoCompletion/pipe_read_nothing_yet	ok=0 error=258 bytes=dead key=beef ov=n
+IoCompletion/pipe_read_packet	ok=1 error=0 bytes=3 key=99 ov=3
+IoCompletion/pipe_read_result	ok=1 done=3 text=abc
+NtSuspendThread/counts	suspend=0,1 resume=2
+NtSuspendThread/stopped	1
+NtSuspendThread/context_spin	ok=1 in_ntdll=0 near_spin=1 flags_kept=1
+NtSuspendThread/report_spin	ok=1 high=c0000000
+NtSuspendThread/redirect	set=1 resume=1 landed=1
+NtSuspendThread/resume_running	0
+NtSuspendThread/context_sleeping	ok=1 in_ntdll=1
+NtSuspendThread/report_sleeping	ok=1 high=d0000000
+NtSuspendThread/context_running	ok=1
+NtSuspendThread/no_access	ret=ffffffff error=5
+NtSuspendThread/exited	ret=ffffffff error=5
+NtSuspendThread/exited_resume	ret=0 error=0
+NtSuspendThread/redirect_exit	7
 PipeListen/sync_already	ok=0 error=535
 PipeListen/sync_closed_before	ok=0 error=232
 PipeListen/disconnect	1
@@ -2180,28 +2202,6 @@ NtWaitForKeyedEvent/handle_zero	release=00000000 wait=00000000
 NtWaitForKeyedEvent/handle_zero_nobody	00000102
 NtWaitForKeyedEvent/wrong_type	release=C0000024 wait=C0000024
 NtWaitForKeyedEvent/closed	C0000008
-IoCompletion/file_write_packet	ok=1 error=0 bytes=7 key=77 ov=0
-IoCompletion/file_read_eof	ok=0 error=997
-IoCompletion/file_read_eof_packet	ok=0 error=38 bytes=0 key=77 ov=1
-IoCompletion/skip_write	ok=1 error=0
-IoCompletion/skip_write_packet	ok=0 error=258 bytes=dead key=beef ov=n
-IoCompletion/pipe_read	ok=0 error=997
-IoCompletion/pipe_read_nothing_yet	ok=0 error=258 bytes=dead key=beef ov=n
-IoCompletion/pipe_read_packet	ok=1 error=0 bytes=3 key=99 ov=3
-IoCompletion/pipe_read_result	ok=1 done=3 text=abc
-NtSuspendThread/counts	suspend=0,1 resume=2
-NtSuspendThread/stopped	1
-NtSuspendThread/context_spin	ok=1 in_ntdll=0 near_spin=1 flags_kept=1
-NtSuspendThread/report_spin	ok=1 high=c0000000
-NtSuspendThread/redirect	set=1 resume=1 landed=1
-NtSuspendThread/resume_running	0
-NtSuspendThread/context_sleeping	ok=1 in_ntdll=1
-NtSuspendThread/report_sleeping	ok=1 high=d0000000
-NtSuspendThread/context_running	ok=1
-NtSuspendThread/no_access	ret=ffffffff error=5
-NtSuspendThread/exited	ret=ffffffff error=5
-NtSuspendThread/exited_resume	ret=0 error=0
-NtSuspendThread/redirect_exit	7
 NtSetInformationFile/basic_zero	before=20 seed=f set=00000000 io=00000000 info=0 now=20 same=f mark=0 minus=0 closed=20 same=f mark=0 minus=0
 NtSetInformationFile/basic_creation	before=20 seed=f set=00000000 io=00000000 info=0 now=20 same=6 mark=1 minus=0 closed=20 same=6 mark=1 minus=0
 NtSetInformationFile/basic_access	before=20 seed=f set=00000000 io=00000000 info=0 now=20 same=5 mark=2 minus=0 closed=20 same=5 mark=2 minus=0

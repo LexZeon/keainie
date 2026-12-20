@@ -182,6 +182,20 @@ jobs:
           cat rotation.tsv
           echo "==== 答案结束 ===="
           diff rotation.tsv rotation2.tsv && echo "转向两遍一样" || echo "::warning::【转向两遍不一样】"
+      - name: D3D12（tools/d3d12-probe，里程碑 M7b：自己写 D3D12 → Metal，探路，不算分）
+        # 运行器没有显卡：--warp 用软件适配器。功能那些行是适配器的事；清屏、回读那几行每台机器都该一样。
+        continue-on-error: true
+        timeout-minutes: 2
+        run: |
+          g++ -std=c++17 -O2 -Wall -Wextra -static -o d3d12-probe.exe tools/d3d12-probe/probe.cpp -ld3d12 -ldxgi -ldxguid -luuid
+          ./d3d12-probe.exe --warp | tr -d '\r' > d3d12.tsv || true
+          ./d3d12-probe.exe | tr -d '\r' > d3d12_hardware.tsv || true
+          for t in d3d12 d3d12_hardware; do
+              echo "==== 答案 $t ${{ matrix.os }} ===="
+              cat "$t.tsv"
+              echo "==== 答案结束 ===="
+          done
+
       - name: 小游戏（game.c，探路，不算分，ADR 0257）
         # 一个游戏开头那几秒要用的：计时、存档、手柄、窗口和输入、D3D11 改大小、固定帧率、声音；跑两遍看稳不稳
         continue-on-error: true

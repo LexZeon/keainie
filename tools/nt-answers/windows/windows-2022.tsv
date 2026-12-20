@@ -2160,6 +2160,19 @@ IoCompletion/pipe_read	ok=0 error=997
 IoCompletion/pipe_read_nothing_yet	ok=0 error=258 bytes=dead key=beef ov=n
 IoCompletion/pipe_read_packet	ok=1 error=0 bytes=3 key=99 ov=3
 IoCompletion/pipe_read_result	ok=1 done=3 text=abc
+NtSuspendThread/counts	suspend=0,1 resume=2
+NtSuspendThread/stopped	1
+NtSuspendThread/context_spin	ok=1 in_ntdll=0 near_spin=1 flags_kept=1
+NtSuspendThread/report_spin	ok=1 high=c0000000
+NtSuspendThread/redirect	set=1 resume=1 landed=1
+NtSuspendThread/resume_running	0
+NtSuspendThread/context_sleeping	ok=1 in_ntdll=1
+NtSuspendThread/report_sleeping	ok=1 high=d0000000
+NtSuspendThread/context_running	ok=1
+NtSuspendThread/no_access	ret=ffffffff error=5
+NtSuspendThread/exited	ret=ffffffff error=5
+NtSuspendThread/exited_resume	ret=0 error=0
+NtSuspendThread/redirect_exit	7
 PipeListen/sync_already	ok=0 error=535
 PipeListen/sync_closed_before	ok=0 error=232
 PipeListen/disconnect	1
@@ -2189,19 +2202,6 @@ NtWaitForKeyedEvent/handle_zero	release=00000000 wait=00000000
 NtWaitForKeyedEvent/handle_zero_nobody	00000102
 NtWaitForKeyedEvent/wrong_type	release=C0000024 wait=C0000024
 NtWaitForKeyedEvent/closed	C0000008
-NtSuspendThread/counts	suspend=0,1 resume=2
-NtSuspendThread/stopped	1
-NtSuspendThread/context_spin	ok=1 in_ntdll=0 near_spin=1 flags_kept=1
-NtSuspendThread/report_spin	ok=1 high=c0000000
-NtSuspendThread/redirect	set=1 resume=1 landed=1
-NtSuspendThread/resume_running	0
-NtSuspendThread/context_sleeping	ok=1 in_ntdll=1
-NtSuspendThread/report_sleeping	ok=1 high=d0000000
-NtSuspendThread/context_running	ok=1
-NtSuspendThread/no_access	ret=ffffffff error=5
-NtSuspendThread/exited	ret=ffffffff error=5
-NtSuspendThread/exited_resume	ret=0 error=0
-NtSuspendThread/redirect_exit	7
 NtSetInformationFile/basic_zero	before=20 seed=f set=00000000 io=00000000 info=0 now=20 same=f mark=0 minus=0 closed=20 same=f mark=0 minus=0
 NtSetInformationFile/basic_creation	before=20 seed=f set=00000000 io=00000000 info=0 now=20 same=6 mark=1 minus=0 closed=20 same=6 mark=1 minus=0
 NtSetInformationFile/basic_access	before=20 seed=f set=00000000 io=00000000 info=0 now=20 same=5 mark=2 minus=0 closed=20 same=5 mark=2 minus=0
