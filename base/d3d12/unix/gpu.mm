@@ -72,6 +72,7 @@ static unsigned device_info(void *raw)
     info->registry_id = dev.registryID;
     info->unified_memory = dev.hasUnifiedMemory;
     info->argument_buffers = (uint32_t)dev.argumentBuffersSupport;
+    info->allocated_bytes = dev.currentAllocatedSize;
     return STATUS_SUCCESS;
 }
 
@@ -620,6 +621,12 @@ struct Recorder {
     } vertices[KGPU_MAX_VERTEX_SLOTS] = {};
     uint32_t width = 0, height = 0; // 当前渲染目标的大小（裁剪要夹在里面）
     uint32_t stencil_ref = 0;
+    struct Index {
+        id<MTLBuffer> buffer;
+        uint64_t offset;
+        MTLIndexType type;
+        uint32_t bytes;
+    } index = {};
     id<MTLComputeCommandEncoder> computer_encoder;
     KeainiePipeline *compute_pipeline = nil;
     // 图形、计算各一套根签名和根参数：根常量的值、根描述符的地址、描述符表头那一格的地址
@@ -868,6 +875,31 @@ struct Recorder {
     }
 };
 
+// 带计数缓冲的间接执行：一条一个线程，把前 min(计数, 最多) 条参数照抄进挨着摆的临时缓冲，后面的清零（画 0 个、算 0 组，Metal 什么都不做）
+static id<MTLComputePipelineState> clamp_pipeline()
+{
+    static id<MTLComputePipelineState> made;
+    static std::once_flag once;
+    std::call_once(once, [] {
+        static const char *source = R"(#include <metal_stdlib>
+using namespace metal;
+kernel void keainie_clamp(device const uint *arguments [[buffer(0)]], device const uint *count [[buffer(1)]], device uint *out [[buffer(2)]],
+                          constant uint4 &p [[buffer(3)]], uint i [[thread_position_in_grid]])
+{
+    // p.x 步长（4 字节一格）、p.y 一条参数几格、p.z 最多几条
+    if (i >= p.z) return;
+    bool keep = i < min(count[0], p.z);
+    for (uint k = 0; k < p.y; k++) out[i * p.y + k] = keep ? arguments[i * p.x + k] : 0u;
+}
+)";
+        NSError *failed = nil;
+        id<MTLLibrary> library = [device() newLibraryWithSource:[NSString stringWithUTF8String:source] options:nil error:&failed];
+        id<MTLFunction> function = [library newFunctionWithName:@"keainie_clamp"];
+        if (function) made = [device() newComputePipelineStateWithFunction:function error:&failed];
+    });
+    return made;
+}
+
 static MTLPrimitiveType primitive(uint32_t topology, bool &known)
 {
     known = true;
@@ -1045,6 +1077,94 @@ static unsigned execute(void *raw)
                 }
                 r.vertices[v->slot] = { buffer, offset, v->stride };
                 r.apply_vertex(v->slot);
+                break;
+            }
+            case KGPU_OP_INDEX_BUFFER: {
+                const struct kgpu_op_index_buffer *v = (const struct kgpu_op_index_buffer *)op;
+                uint64_t offset = 0;
+                id<MTLBuffer> buffer = v->address ? find_buffer(v->address, offset) : nil;
+                if ((v->address && !buffer) || (v->index_bytes != 2 && v->index_bytes != 4)) {
+                    args->error = op->op;
+                    break;
+                }
+                r.index = { buffer, offset, v->index_bytes == 2 ? MTLIndexTypeUInt16 : MTLIndexTypeUInt32, v->index_bytes };
+                break;
+            }
+            case KGPU_OP_DRAW_INDEXED: {
+                const struct kgpu_op_draw_indexed *d = (const struct kgpu_op_draw_indexed *)op;
+                bool known;
+                MTLPrimitiveType type = primitive(d->topology, known);
+                if (!known || !r.pipeline || !r.index.buffer || !r.renderer() || !r.bind_render(1, r.pipeline->vertex_resources) ||
+                    !r.bind_render(5, r.pipeline->fragment_resources)) {
+                    args->error = op->op;
+                    break;
+                }
+                [r.render drawIndexedPrimitives:type indexCount:d->index_count indexType:r.index.type indexBuffer:r.index.buffer
+                              indexBufferOffset:r.index.offset + (uint64_t)d->start_index * r.index.bytes instanceCount:d->instance_count
+                                     baseVertex:d->base_vertex baseInstance:d->start_instance];
+                break;
+            }
+            case KGPU_OP_INDIRECT: {
+                const struct kgpu_op_indirect *ind = (const struct kgpu_op_indirect *)op;
+                static const uint32_t sizes[] = { 0, 16, 20, 12 }; // 一条参数几个字节
+                if (ind->kind < 1 || ind->kind > 3 || ind->stride % 4 || ind->arguments_offset % 4) {
+                    args->error = op->op;
+                    break;
+                }
+                if (!ind->max_count) break;
+                id<MTLBuffer> source = borrow(ind->arguments);
+                uint64_t first = ind->arguments_offset, step = ind->stride;
+                if (ind->count) {
+                    id<MTLComputePipelineState> clamp = clamp_pipeline();
+                    id<MTLBuffer> packed = [device() newBufferWithLength:(NSUInteger)ind->max_count * sizes[ind->kind] options:MTLResourceStorageModePrivate];
+                    if (!clamp || !packed) {
+                        args->error = op->op;
+                        break;
+                    }
+                    const uint32_t p[4] = { ind->stride / 4, sizes[ind->kind] / 4, ind->max_count, 0 };
+                    id<MTLComputeCommandEncoder> encoder = r.computer();
+                    [encoder setComputePipelineState:clamp];
+                    [encoder setBuffer:source offset:ind->arguments_offset atIndex:0];
+                    [encoder setBuffer:borrow(ind->count) offset:ind->count_offset atIndex:1];
+                    [encoder setBuffer:packed offset:0 atIndex:2];
+                    [encoder setBytes:p length:sizeof p atIndex:3];
+                    [encoder dispatchThreadgroups:MTLSizeMake((ind->max_count + 63) / 64, 1, 1) threadsPerThreadgroup:MTLSizeMake(64, 1, 1)];
+                    // 换了计算管线：程序自己的 Dispatch 每次都会重设，用不着记
+                    source = packed;
+                    first = 0;
+                    step = sizes[ind->kind];
+                }
+                if (ind->kind == KGPU_INDIRECT_DISPATCH) {
+                    if (!r.compute_pipeline) {
+                        args->error = op->op;
+                        break;
+                    }
+                    id<MTLComputeCommandEncoder> encoder = r.computer();
+                    [encoder setComputePipelineState:r.compute_pipeline.compute];
+                    if (!r.bind_compute(r.compute_pipeline->compute_resources)) {
+                        args->error = op->op;
+                        break;
+                    }
+                    for (uint32_t i = 0; i < ind->max_count; i++)
+                        [encoder dispatchThreadgroupsWithIndirectBuffer:source indirectBufferOffset:first + i * step
+                                                  threadsPerThreadgroup:r.compute_pipeline->threads];
+                    break;
+                }
+                bool known;
+                MTLPrimitiveType type = primitive(ind->topology, known);
+                bool indexed = ind->kind == KGPU_INDIRECT_DRAW_INDEXED;
+                if (!known || !r.pipeline || (indexed && !r.index.buffer) || !r.renderer() || !r.bind_render(1, r.pipeline->vertex_resources) ||
+                    !r.bind_render(5, r.pipeline->fragment_resources)) {
+                    args->error = op->op;
+                    break;
+                }
+                for (uint32_t i = 0; i < ind->max_count; i++) {
+                    if (indexed)
+                        [r.render drawIndexedPrimitives:type indexType:r.index.type indexBuffer:r.index.buffer indexBufferOffset:r.index.offset
+                                         indirectBuffer:source indirectBufferOffset:first + i * step];
+                    else
+                        [r.render drawPrimitives:type indirectBuffer:source indirectBufferOffset:first + i * step];
+                }
                 break;
             }
             case KGPU_OP_DRAW: {

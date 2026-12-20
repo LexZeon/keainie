@@ -64,6 +64,45 @@ struct Adapter final : Com<Stub_IDXGIAdapter4> {
         describe(*desc);
         return S_OK;
     }
+
+    // 显存预算（文档「IDXGIAdapter3::QueryVideoMemoryInfo」）。苹果芯片上显存就是内存，只有「本地」一组：
+    // 预算是系统建议这块显卡最多用的量，用了多少问 Metal 这个进程现在占了多少；「非本地」答 0（没有另一块显存可以溢出去）
+    UINT64 reservation[2] = {};
+    HRESULT __stdcall QueryVideoMemoryInfo(UINT node, DXGI_MEMORY_SEGMENT_GROUP group, DXGI_QUERY_VIDEO_MEMORY_INFO *out) override
+    {
+        if (!out || node != 0 || (group != DXGI_MEMORY_SEGMENT_GROUP_LOCAL && group != DXGI_MEMORY_SEGMENT_GROUP_NON_LOCAL)) return E_INVALIDARG;
+        memset(out, 0, sizeof *out);
+        out->CurrentReservation = reservation[group];
+        if (group == DXGI_MEMORY_SEGMENT_GROUP_NON_LOCAL) return S_OK;
+        kgpu_device_info now;
+        if (kgpu_call(KGPU_DEVICE_INFO, &now) >= 0 && now.found) info = now;
+        out->Budget = info.recommended_bytes;
+        out->CurrentUsage = info.allocated_bytes;
+        out->AvailableForReservation = info.recommended_bytes / 2;
+        return S_OK;
+    }
+    HRESULT __stdcall SetVideoMemoryReservation(UINT node, DXGI_MEMORY_SEGMENT_GROUP group, UINT64 bytes) override
+    {
+        if (node != 0 || (group != DXGI_MEMORY_SEGMENT_GROUP_LOCAL && group != DXGI_MEMORY_SEGMENT_GROUP_NON_LOCAL)) return E_INVALIDARG;
+        DXGI_QUERY_VIDEO_MEMORY_INFO now;
+        QueryVideoMemoryInfo(node, group, &now);
+        if (bytes > now.AvailableForReservation) return E_INVALIDARG;
+        wchar_t name[64];
+        kgpu_device_event_name(name, 64);
+        HANDLE created = OpenEventW(SYNCHRONIZE, FALSE, name);
+        if (!created) return E_INVALIDARG; // 还没建过设备
+        CloseHandle(created);
+        reservation[group] = bytes;
+        return S_OK;
+    }
+    // 预算变了通知谁：我们的预算不会变（系统建议的量是定的），收下不用
+    HRESULT __stdcall RegisterVideoMemoryBudgetChangeNotificationEvent(HANDLE event, DWORD *cookie) override
+    {
+        if (!event || !cookie) return E_INVALIDARG;
+        *cookie = 1;
+        return S_OK;
+    }
+    void __stdcall UnregisterVideoMemoryBudgetChangeNotification(DWORD) override {}
 };
 
 struct Factory final : Com<Stub_IDXGIFactory7> {

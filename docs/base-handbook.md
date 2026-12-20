@@ -657,11 +657,25 @@
       `OMSetRenderTargets` 带深度、`OMSetStencilRef`，管线照 `D3D12_DEPTH_STENCIL_DESC` 建 Metal 的深度模板状态，加深度偏移。
     - **故意弄坏七处都抓到**：偏移不查对齐、清深度的值不用、纹理占用答小了、放进堆的缓冲都放在 0、「小于」当成「小于等于」。
       后两处第一版抓不到（一个堆只放一个缓冲；没有深度正好相等的情况），补了「共用内存」「深度相等」两小题重问真 Windows 才抓到。
-  - **下一轮（v5-36，M7b 第八轮）第一条命令**（跑过，答 0、打 `D3D12 49 / 49`）：
-    `tools/d3d12-probe/ours.sh /private/tmp/claude-501/s/818295191470/scratchpad/base-target/x86_64-apple-darwin/release/keainie-base /private/tmp/claude-501/s/818295191470/scratchpad/rt-m7/lib/wine/x86_64-windows/ntdll.dll /private/tmp/claude-501/s/818295191470/scratchpad/v35/ours-check`
-    下一件：游戏停在 `CreateCommandSignature`（虚幻引擎建「间接计算」的命令签名）。先给探针加间接绘制和间接计算的题（`ExecuteIndirect`：参数从缓冲里读，带不带计数缓冲），
-    问真 Windows，再做命令签名和 `ExecuteIndirect`（Metal 有按缓冲里参数画、算的接口）。重跑游戏用 `/private/tmp/claude-501/s/818295191470/scratchpad/v35/pbz.sh`（要 steam 环境的 Steam 带着 `KEAINIE_DXMT`、
-    `KEAINIE_D3D12_TRACE`、`KEAINIE_D3D12_EXPLORE` 开着；怎么重开见 v5-31「怎么开」）。游戏还要了两个公开头文件里没有的接口（`a7aa6116-…`、`ccffef16-…`），答没有就接着走了，先不管。
+  - **v5-36（M7b 第八轮）：影之刃零又往前走了三步（命令签名、显存预算、时钟校准都过了），现在停在建一张 `R8G8B8A8_TYPELESS` 的渲染目标；`ours.sh` 60 / 60**。
+    - **标准先有**：探针加四题问真 Windows。带索引的绘制（16 位、32 位索引，起始索引、基准顶点）；命令签名认什么（步长比参数短、不是 4 的倍数、改根常量却不给根签名、
+      一条里两个画或算，都答 E_INVALIDARG）；间接绘制、间接带索引绘制（不带计数、计数 1、计数 0、计数 9 但最多 2）；间接计算（同样四种）。
+      vkd3d 在 Mac 上带计数缓冲的几种一个都不画，以真 Windows 为准：计数小于最多几条时只画计数那么多条，大于时画到最多那么多条。
+    - **实现**：`IASetIndexBuffer`、`DrawIndexedInstanced`；命令签名先做一条参数只有一个画、带索引画或算的（参数的摆法 D3D12 和 Metal 一样，照步长一条条交给 Metal 的间接画、间接算）；
+      别的参数种类答 E_NOTIMPL 并说一行。带计数缓冲时先用一小段计算着色器把前 min(计数, 最多) 条照抄进挨着摆的临时缓冲、后面的清零（画 0 个、算 0 组 Metal 什么都不做），
+      全在 GPU 上，不用等回 CPU 读计数。
+    - **游戏往下走**：做了命令签名后停在 `IDXGIAdapter3::QueryVideoMemoryInfo`，做了以后停在 `ID3D12CommandQueue::GetClockCalibration`，做了以后停在建资源。
+      显存预算和时钟各加一题问真 Windows：建设备以前 `SetVideoMemoryReservation` 连 1MB 都答 E_INVALIDARG，建了才认；节点号不是 0、组号不认答 E_INVALIDARG；
+      真 Windows 的 GPU 时间戳就用 QPC 的刻度（频率一样、校准时两个数一样步长）——和我们的做法一样，以后做时间戳查询时 Metal 的 GPU 时间换算到这把尺上。
+      苹果芯片上显存就是内存：预算答系统建议的量，用了多少问 Metal 这个进程现在占了多少，「非本地」全 0。dxgi 和 d3d12 两个 dll 不共用内存，「建过设备」用一个带进程号的有名事件记。
+    - 撞上一个：问显存预算时给结果指针 NULL，真 Windows 不查这个参数、探针直接崩了；以后不问空指针那种题（真 Windows 不查的我们查了也没人知道）。
+    - **故意弄坏八处都抓到**：起始索引不算、基准顶点当 0、计数缓冲不看、每条都读第一条参数、命令签名步长不查、预留不看建没建过设备、节点号不查、校准的 CPU 时间不对。
+  - **下一轮（v5-37，M7b 第九轮）第一条命令**（跑过，答 0、打 `D3D12 60 / 60`）：
+    `tools/d3d12-probe/ours.sh /private/tmp/claude-501/s/818295191470/scratchpad/base-target/x86_64-apple-darwin/release/keainie-base /private/tmp/claude-501/s/818295191470/scratchpad/rt-m7/lib/wine/x86_64-windows/ntdll.dll /private/tmp/claude-501/s/818295191470/scratchpad/v36/ours-check`
+    下一件：游戏停在建资源（`CreateCommittedResource`，二维纹理、格式 27 即 `R8G8B8A8_TYPELESS`、带 ALLOW_RENDER_TARGET）。现在两半各有一张格式表（Mac 那一半 11 种、d3d12 的每像素字节数 10 种），
+    按一类做：一张两半共用的格式表（DXGI 的数、每块字节数、块宽、Metal 的格式），无类型格式和视图换格式（Metal 的纹理视图要 `MTLTextureUsagePixelFormatView`），
+    块压缩格式的拷贝摆法（`GetCopyableFootprints`），一维、三维、数组、立方体纹理。探针加题问真 Windows（各类格式的摆法、无类型纹理用两种视图读写）。
+    重跑游戏用 `/private/tmp/claude-501/s/818295191470/scratchpad/v35/pbz.sh`（脚本现在拷 `v36/ours`，换目录用 `OURS=` 指定）。建资源失败现在每种（维数、格式）说一行，一次跑完就知道要补哪些。
   - **攻影之刃零的短期计划（2026-12-19 用户提的打法，v5-31 起用；上面六关的内容都还要做，先后改成听游戏的）**。
     打法一句话：**拿影之刃零当矛头，它卡在哪就先做哪；每一处都按一类修，修完就是全项目的**。这里只定方向和每级台阶怎么算过，
     怎么走、先做哪样、用什么结构，当轮的 agent 看当场的数据定，改了写一行为什么。用户许可：这款游戏随时随意用，装在本机的游戏文件也可以用
@@ -798,6 +812,7 @@ Codex 交过的成品在桌面的沟通桥里（不进仓库），只当线索�
 | v5-33 | 2026-12-19 | M7b | 定型 | 我们的 d3d12 画出三角形：根签名序列化（照真 Windows 的字节）、DXBC 校验码、管线状态（翻译接进 Mac 那一半）、画图那几条命令 | `ours.sh` 33 / 33（根签名三种字节、改坏认不认、三角形像素都和真 Windows 一样）；故意弄坏五处都抓到。离影之刃零台阶 B 差：根参数和描述符绑定、纹理采样、计算着色器、12_0 要的功能 |
 | v5-34 | 2026-12-19 | M7b | 定型 | 着色器读资源：翻译加资源表、句柄、常量缓冲、采样、读写缓冲、线程号、比较、选择；d3d12 加描述符、根参数、计算管线、Dispatch | `ours.sh` 38 / 38（方块、计算两题和真 Windows 一样），`test_shaders` 5 / 5；故意弄坏五处都抓到（表的起点那处补了题才抓到）。离影之刃零台阶 B 差：12_0 要的其余功能（深度模板、混合、类型化 UAV 读）、如实报上去、重跑游戏 |
 | v5-35 | 2026-12-19 | M7b | 定型 | 探路开关让游戏过设备检查；接口认到最高版本；堆和放置资源（Metal 放置堆）、深度模板 | `ours.sh` 49 / 49（堆、共用内存、深度四遍和真 Windows 一样，占用大小查不比它小）；故意弄坏七处都抓到（两处补了题才抓到）。影之刃零：过了设备检查、建了堆，停在 `CreateCommandSignature`。离台阶 B 差：间接绘制和计算、如实报 12_0 前还缺的功能 |
+| v5-36 | 2026-12-19 | M7b | 定型 | 带索引的绘制、命令签名和 `ExecuteIndirect`（计数缓冲在 GPU 上处理）、显存预算、时钟校准 | `ours.sh` 60 / 60（索引、间接画、间接算、签名检查、显存、时钟和真 Windows 一样）；故意弄坏八处都抓到。影之刃零：过了命令签名、显存预算、时钟，停在建 `R8G8B8A8_TYPELESS` 的渲染目标。离台阶 B 差：格式和纹理维数整类、如实报 12_0 前还缺的功能 |
 | v5-32 | 2026-12-19 | M7b | 定型 | DXIL → Metal 着色语言翻译第一版（`base/d3d12/dxil`）；探针加画三角形，真 Windows 给了标准；`test_triangle` 进 check-base | 翻出来的着色器 Metal 直接画，盖到的像素数和 8 个点和真 Windows 一字不差；故意弄坏四处都抓到。我们的 d3d12 上 24 / 28，差画三角形那一路（根签名、管线状态、画） |
 | v5-31 | 2026-12-19 | M7b | 定型 | 台阶 A：我们的 dll 带 Wine 内置记号、按序号导出（真 Windows 核对过）、记录可写文件；影之刃零经 Steam 装上我们的 d3d12 | 游戏建了设备、读了我们如实报的功能，列出要 12_0、绑定 2 档、着色器模型 6.6、64 位原子、波前运算。离进主菜单还差：着色器翻译、根签名和描述符、交换链、管线 |
 | v5-30 | 2026-12-19 | M7b | 定型 | 第 ① 关：`base/d3d12`（自己的 dxgi.dll、d3d12.dll、Metal 那一半、命令串约定、桩生成器）；探针加上传回读；真 Windows 的答案存进仓库；`ours.sh` 进整轮；ADR 0314 | 我们自己的 D3D12 在底座上建设备、清屏、上传、回读，和真 Windows 逐行一样；故意弄坏抓得到。离影之刃零还差：三角形和 DXIL 翻译、根签名和描述符、管线、12_0 的功能、bgfx 回归 |

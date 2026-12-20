@@ -109,6 +109,13 @@ struct Heap final : Com<Stub_ID3D12Heap1> {
     }
 };
 
+// 命令签名（ExecuteIndirect 用）：现在做一条参数只有一个画、带索引画或算的（参数摆法 D3D12 和 Metal 一样）
+struct CommandSignature final : Com<Stub_ID3D12CommandSignature> {
+    uint32_t kind = 0, stride = 0;
+    bool is(REFIID iid) override { return one_of<ID3D12Object, ID3D12DeviceChild, ID3D12Pageable, ID3D12CommandSignature>(iid); }
+    KGPU_OBJECT
+};
+
 // 一块字节：序列化的根签名、出错的说明
 struct Blob final : Com<Stub_ID3D10Blob> {
     void *data = NULL;
@@ -423,6 +430,42 @@ struct CommandList final : Com<Stub_ID3D12GraphicsCommandList7> {
             }
         }
     }
+    void __stdcall IASetIndexBuffer(const D3D12_INDEX_BUFFER_VIEW *view) override
+    {
+        if (auto *op = push<kgpu_op_index_buffer>(KGPU_OP_INDEX_BUFFER)) {
+            if (!view) return;
+            op->address = view->BufferLocation;
+            op->size = view->SizeInBytes;
+            op->index_bytes = view->Format == DXGI_FORMAT_R16_UINT ? 2 : view->Format == DXGI_FORMAT_R32_UINT ? 4 : 0;
+        }
+    }
+    void __stdcall DrawIndexedInstanced(UINT indices, UINT instances, UINT first_index, INT base_vertex, UINT first_instance) override
+    {
+        if (auto *op = push<kgpu_op_draw_indexed>(KGPU_OP_DRAW_INDEXED)) {
+            op->index_count = indices;
+            op->instance_count = instances;
+            op->start_index = first_index;
+            op->base_vertex = base_vertex;
+            op->start_instance = first_instance;
+            op->topology = topology;
+        }
+    }
+    void __stdcall ExecuteIndirect(ID3D12CommandSignature *signature, UINT max_count, ID3D12Resource *arguments, UINT64 arguments_offset,
+                                   ID3D12Resource *count, UINT64 count_offset) override
+    {
+        if (!signature || !arguments) return;
+        CommandSignature *sig = static_cast<CommandSignature *>(signature);
+        if (auto *op = push<kgpu_op_indirect>(KGPU_OP_INDIRECT)) {
+            op->kind = sig->kind;
+            op->stride = sig->stride;
+            op->max_count = max_count;
+            op->topology = topology;
+            op->arguments = static_cast<Resource *>(arguments)->object;
+            op->arguments_offset = arguments_offset;
+            op->count = count ? static_cast<Resource *>(count)->object : 0;
+            op->count_offset = count_offset;
+        }
+    }
     void __stdcall DrawInstanced(UINT vertices, UINT instances, UINT first_vertex, UINT first_instance) override
     {
         if (auto *op = push<kgpu_op_draw>(KGPU_OP_DRAW)) {
@@ -510,6 +553,24 @@ struct CommandQueue final : Com<Stub_ID3D12CommandQueue> {
     {
         *__ret = desc;
         return __ret;
+    }
+    // 时钟（文档「ID3D12CommandQueue::GetTimestampFrequency」「GetClockCalibration」）：我们的 GPU 时间戳就用 QueryPerformanceCounter 的刻度，
+    // 频率一样、校准时两个数相同；以后做时间戳查询时，Metal 的 GPU 时间换算到这把尺上
+    HRESULT __stdcall GetTimestampFrequency(UINT64 *frequency) override
+    {
+        if (!frequency) return E_INVALIDARG;
+        LARGE_INTEGER value;
+        QueryPerformanceFrequency(&value);
+        *frequency = (UINT64)value.QuadPart;
+        return S_OK;
+    }
+    HRESULT __stdcall GetClockCalibration(UINT64 *gpu, UINT64 *cpu) override
+    {
+        if (!gpu || !cpu) return E_INVALIDARG;
+        LARGE_INTEGER now;
+        QueryPerformanceCounter(&now);
+        *gpu = *cpu = (UINT64)now.QuadPart;
+        return S_OK;
     }
     void __stdcall ExecuteCommandLists(UINT count, ID3D12CommandList *const *lists) override
     {
@@ -902,8 +963,17 @@ struct Device final : Com<Stub_ID3D12Device10> {
         if (status < 0 || !resource->object) {
             resource->Release();
             if (status == (NTSTATUS)0xC00000BB) {
-                static bool said;
-                kgpu_not_done(said, "建资源：这种格式或维数");
+                // 每种（维数、格式）说一次，好知道下一批该补哪些
+                static uint64_t said[64];
+                static unsigned said_count;
+                uint64_t key = (uint64_t)desc->Dimension << 32 | desc->Format;
+                bool seen = false;
+                for (unsigned i = 0; i < said_count; i++) seen |= said[i] == key;
+                if (!seen && said_count < 64) {
+                    said[said_count++] = key;
+                    kgpu_say("没做 建资源：维数 %u 格式 %u 宽 %lu 高 %u 层 %u mip %u 标志 %x", (UINT)desc->Dimension, (UINT)desc->Format,
+                             (unsigned long)desc->Width, /* wvsprintf 不认 %llu */ desc->Height, desc->DepthOrArraySize, desc->MipLevels, (UINT)desc->Flags);
+                }
                 return E_NOTIMPL;
             }
             return E_OUTOFMEMORY;
@@ -990,6 +1060,50 @@ struct Device final : Com<Stub_ID3D12Device10> {
         return __ret;
     }
 
+    // 命令签名。每种参数多大照公开文档（D3D12_DRAW_ARGUMENTS 这些结构）；画、带索引画、算只能有一个、放在最后
+    HRESULT __stdcall CreateCommandSignature(const D3D12_COMMAND_SIGNATURE_DESC *desc, ID3D12RootSignature *root, REFIID iid, void **out) override
+    {
+        if (out) *out = NULL;
+        if (!desc || !desc->NumArgumentDescs || !desc->pArgumentDescs) return E_INVALIDARG;
+        UINT bytes = 0, kind = 0;
+        bool needs_root = false;
+        for (UINT i = 0; i < desc->NumArgumentDescs; i++) {
+            const D3D12_INDIRECT_ARGUMENT_DESC &arg = desc->pArgumentDescs[i];
+            if (kind) return E_INVALIDARG; // 画、算后面不能再有别的
+            switch (arg.Type) {
+            case D3D12_INDIRECT_ARGUMENT_TYPE_DRAW: bytes += 16, kind = KGPU_INDIRECT_DRAW; break;
+            case D3D12_INDIRECT_ARGUMENT_TYPE_DRAW_INDEXED: bytes += 20, kind = KGPU_INDIRECT_DRAW_INDEXED; break;
+            case D3D12_INDIRECT_ARGUMENT_TYPE_DISPATCH: bytes += 12, kind = KGPU_INDIRECT_DISPATCH; break;
+            case D3D12_INDIRECT_ARGUMENT_TYPE_VERTEX_BUFFER_VIEW: bytes += 16; break;
+            case D3D12_INDIRECT_ARGUMENT_TYPE_INDEX_BUFFER_VIEW: bytes += 16; break;
+            case D3D12_INDIRECT_ARGUMENT_TYPE_CONSTANT: bytes += 4 * arg.Constant.Num32BitValuesToSet, needs_root = true; break;
+            case D3D12_INDIRECT_ARGUMENT_TYPE_CONSTANT_BUFFER_VIEW:
+            case D3D12_INDIRECT_ARGUMENT_TYPE_SHADER_RESOURCE_VIEW:
+            case D3D12_INDIRECT_ARGUMENT_TYPE_UNORDERED_ACCESS_VIEW: bytes += 8, needs_root = true; break;
+            default: {
+                static bool said;
+                kgpu_not_done(said, "CreateCommandSignature 这种参数");
+                return E_NOTIMPL;
+            }
+            }
+        }
+        // 真 Windows 实测（answers 的 indirect_signature）：步长比参数短、不是 4 的倍数都答 E_INVALIDARG
+        if (!kind || (needs_root && !root) || desc->ByteStride % 4 || desc->ByteStride < bytes) return E_INVALIDARG;
+        if (desc->NumArgumentDescs > 1) {
+            static bool said;
+            kgpu_not_done(said, "CreateCommandSignature 画、算前面还带别的参数");
+            return E_NOTIMPL;
+        }
+        CommandSignature *sig = new (std::nothrow) CommandSignature;
+        if (!sig) return E_OUTOFMEMORY;
+        sig->kind = kind;
+        sig->stride = desc->ByteStride;
+        if (!out) {
+            sig->Release();
+            return S_FALSE;
+        }
+        return made(sig, iid, out);
+    }
     HRESULT __stdcall CreateHeap(const D3D12_HEAP_DESC *desc, REFIID iid, void **out) override
     {
         if (out) *out = NULL;
@@ -1237,6 +1351,12 @@ static HRESULT create_device(D3D_FEATURE_LEVEL minimum, REFIID iid, void **out)
     Device *device = new (std::nothrow) Device;
     if (!device) return E_OUTOFMEMORY;
     device->info = info;
+    static HANDLE created; // 一直开着，进程退出才关
+    if (!created) {
+        wchar_t name[64];
+        kgpu_device_event_name(name, 64);
+        created = CreateEventW(NULL, TRUE, TRUE, name);
+    }
     HRESULT hr = device->QueryInterface(iid, out);
     device->Release();
     return hr;

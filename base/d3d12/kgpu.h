@@ -30,6 +30,7 @@ struct kgpu_device_info {
     uint32_t argument_buffers;  /* 出：参数缓冲的档（MTLArgumentBuffersTier，0 起） */
     uint32_t found;             /* 出：有没有显卡 */
     uint32_t reserved;
+    uint64_t allocated_bytes;   /* 出：这个进程现在在这块显卡上用了多少（MTLDevice 的 currentAllocatedSize） */
 };
 
 /* 纹理的用途，可以叠 */
@@ -189,6 +190,9 @@ enum {
     KGPU_OP_COPY_BUFFER,         /* struct kgpu_op_copy_buffer */
     KGPU_OP_CLEAR_DEPTH,         /* struct kgpu_op_clear_depth */
     KGPU_OP_STENCIL_REF,         /* struct kgpu_op_stencil_ref */
+    KGPU_OP_INDEX_BUFFER,        /* struct kgpu_op_index_buffer */
+    KGPU_OP_DRAW_INDEXED,        /* struct kgpu_op_draw_indexed */
+    KGPU_OP_INDIRECT,            /* struct kgpu_op_indirect */
 };
 
 struct kgpu_op_clear_color {
@@ -289,6 +293,29 @@ struct kgpu_op_clear_depth {
 struct kgpu_op_stencil_ref {
     struct kgpu_op head;
     uint32_t value, reserved;
+};
+
+struct kgpu_op_index_buffer {
+    struct kgpu_op head;
+    uint64_t address;        /* GPU 虚拟地址；0 是解开 */
+    uint32_t size, index_bytes; /* 一个索引 2 或 4 字节 */
+};
+
+struct kgpu_op_draw_indexed {
+    struct kgpu_op head;
+    uint32_t index_count, instance_count, start_index;
+    int32_t base_vertex;
+    uint32_t start_instance, topology;
+};
+
+/* ExecuteIndirect：参数从缓冲里读。参数的摆法 D3D12 和 Metal 一样（画 16 字节、带索引画 20 字节、算 12 字节），
+ * 所以照步长一条条交给 Metal 的间接画、间接算；带计数缓冲时先把超出计数的那几条清零再画 */
+enum { KGPU_INDIRECT_DRAW = 1, KGPU_INDIRECT_DRAW_INDEXED, KGPU_INDIRECT_DISPATCH };
+struct kgpu_op_indirect {
+    struct kgpu_op head;
+    uint32_t kind, stride, max_count, topology;
+    uint64_t arguments, arguments_offset; /* 缓冲的句柄、从哪个字节起 */
+    uint64_t count, count_offset;         /* 计数缓冲；句柄为 0 是没有，照 max_count 画 */
 };
 
 #endif

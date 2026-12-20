@@ -125,6 +125,23 @@ static void clear_and_read_back(ID3D12Device *device)
     HRESULT hr = device->CreateCommandQueue(&queue_desc, IID_PPV_ARGS(&queue));
     line("queue", "hr=%08lx", hr);
     if (FAILED(hr)) return;
+    {
+        // 时钟：频率、校准（GPU 时间戳和 CPU 的 QueryPerformanceCounter 同一刻各读一个）。数每台机器不一样，只比答什么、CPU 那个落没落在前后两次 QPC 之间、两次校准是不是往前走
+        UINT64 frequency = 0, gpu1 = 0, cpu1 = 0, gpu2 = 0, cpu2 = 0;
+        LARGE_INTEGER before, after, qpc_frequency;
+        QueryPerformanceFrequency(&qpc_frequency);
+        HRESULT hr_frequency = queue->GetTimestampFrequency(&frequency);
+        QueryPerformanceCounter(&before);
+        HRESULT hr_calibration = queue->GetClockCalibration(&gpu1, &cpu1);
+        QueryPerformanceCounter(&after);
+        Sleep(20);
+        queue->GetClockCalibration(&gpu2, &cpu2);
+        // 不问空指针：上次问显存预算给空指针，真 Windows 直接崩了
+        line("clock", "frequency=%08lx positive=%d calibration=%08lx cpu_inside=%d forward=%d", hr_frequency, frequency > 0, hr_calibration,
+             cpu1 >= (UINT64)before.QuadPart && cpu1 <= (UINT64)after.QuadPart, gpu2 > gpu1 && cpu2 > cpu1);
+        line("info_clock", "frequency=%llu qpc=%lld gpu_step=%llu cpu_step=%llu", (unsigned long long)frequency, (long long)qpc_frequency.QuadPart,
+             (unsigned long long)(gpu2 - gpu1), (unsigned long long)(cpu2 - cpu1));
+    }
     hr = device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&allocator));
     line("allocator", "hr=%08lx", hr);
     if (FAILED(hr)) return;
@@ -1164,6 +1181,366 @@ static void draw_depth(ID3D12Device *device)
     blob->Release();
 }
 
+// ---- 带索引的绘制、间接绘制、间接计算 ----
+// 画三角形那套着色器，64x64 黑底。顶点 4 个（方块的四个角，红绿蓝白），后面再放 4 个（往右上挪、全是黄）。
+// 读回后数盖到的像素和几个点；每遍清一次
+struct Canvas {
+    ID3D12Resource *target = NULL, *readback = NULL;
+    ID3D12DescriptorHeap *heap = NULL;
+    D3D12_CPU_DESCRIPTOR_HANDLE rtv = {};
+    D3D12_PLACED_SUBRESOURCE_FOOTPRINT footprint = {};
+    bool open(ID3D12Device *device)
+    {
+        target = make_texture(device, 64, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET, D3D12_RESOURCE_STATE_RENDER_TARGET);
+        if (!target) return false;
+        D3D12_RESOURCE_DESC desc = target->GetDesc();
+        UINT64 total = 0;
+        device->GetCopyableFootprints(&desc, 0, 1, 0, &footprint, NULL, NULL, &total);
+        readback = make_buffer(device, D3D12_HEAP_TYPE_READBACK, total, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_COPY_DEST);
+        D3D12_DESCRIPTOR_HEAP_DESC heap_desc = {};
+        heap_desc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_RTV;
+        heap_desc.NumDescriptors = 1;
+        if (!readback || FAILED(device->CreateDescriptorHeap(&heap_desc, IID_PPV_ARGS(&heap)))) return false;
+        rtv = heap->GetCPUDescriptorHandleForHeapStart();
+        device->CreateRenderTargetView(target, NULL, rtv);
+        return true;
+    }
+    void begin(ID3D12GraphicsCommandList *list)
+    {
+        const float black[4] = { 0.0f, 0.0f, 0.0f, 1.0f };
+        D3D12_VIEWPORT viewport = { 0.0f, 0.0f, 64.0f, 64.0f, 0.0f, 1.0f };
+        D3D12_RECT scissor = { 0, 0, 64, 64 };
+        list->RSSetViewports(1, &viewport);
+        list->RSSetScissorRects(1, &scissor);
+        list->OMSetRenderTargets(1, &rtv, FALSE, NULL);
+        list->ClearRenderTargetView(rtv, black, 0, NULL);
+    }
+    void end(ID3D12GraphicsCommandList *list)
+    {
+        barrier(list, target, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_COPY_SOURCE);
+        D3D12_TEXTURE_COPY_LOCATION from = {}, to = {};
+        from.pResource = target;
+        from.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+        to.pResource = readback;
+        to.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+        to.PlacedFootprint = footprint;
+        list->CopyTextureRegion(&to, 0, 0, 0, &from, NULL);
+        barrier(list, target, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET);
+    }
+    void report(ID3D12Device *device, const char *name, HRESULT closed, DWORD waited)
+    {
+        BYTE *bytes = NULL;
+        HRESULT hr = readback->Map(0, NULL, (void **)&bytes);
+        if (FAILED(hr) || !bytes) {
+            line(name, "close=%08lx map=%08lx", closed, hr);
+            return;
+        }
+        unsigned covered = 0, yellow = 0;
+        for (UINT y = 0; y < 64; y++)
+            for (UINT x = 0; x < 64; x++) {
+                const BYTE *p = bytes + footprint.Offset + y * footprint.Footprint.RowPitch + x * 4;
+                if (p[0] || p[1] || p[2]) covered++;
+                if (p[0] == 255 && p[1] == 255 && p[2] == 0) yellow++;
+            }
+        static const int points[][2] = { { 20, 44 }, { 44, 44 }, { 20, 20 }, { 44, 20 }, { 32, 32 }, { 60, 4 } };
+        char said[400] = "";
+        for (const auto &point : points) {
+            const BYTE *p = bytes + footprint.Offset + point[1] * footprint.Footprint.RowPitch + point[0] * 4;
+            size_t used = strlen(said);
+            snprintf(said + used, sizeof said - used, " (%d,%d)=%u,%u,%u", point[0], point[1], p[0], p[1], p[2]);
+        }
+        line(name, "close=%08lx wait=%lu covered=%u yellow=%u%s removed=%08lx", closed, waited, covered, yellow, said, device->GetDeviceRemovedReason());
+        readback->Unmap(0, NULL);
+    }
+    ~Canvas()
+    {
+        if (heap) heap->Release();
+        if (readback) readback->Release();
+        if (target) target->Release();
+    }
+};
+
+static ID3D12Resource *upload_bytes(ID3D12Device *device, const void *data, UINT64 size)
+{
+    ID3D12Resource *made = make_buffer(device, D3D12_HEAP_TYPE_UPLOAD, size, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_GENERIC_READ);
+    void *mapped = NULL;
+    if (made && SUCCEEDED(made->Map(0, NULL, &mapped)) && mapped) {
+        memcpy(mapped, data, (size_t)size);
+        made->Unmap(0, NULL);
+    }
+    return made;
+}
+
+static void draw_indexed_and_indirect(ID3D12Device *device)
+{
+    Submit gpu;
+    Canvas canvas;
+    if (!gpu.open(device, D3D12_COMMAND_LIST_TYPE_DIRECT) || !canvas.open(device)) {
+        line("indexed_setup", "failed");
+        return;
+    }
+    ID3D12RootSignature *root = NULL;
+    ID3DBlob *blob = NULL;
+    D3D12_ROOT_SIGNATURE_DESC root_desc = {};
+    root_desc.Flags = D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT;
+    HRESULT hr = D3D12SerializeRootSignature(&root_desc, D3D_ROOT_SIGNATURE_VERSION_1, &blob, NULL);
+    if (SUCCEEDED(hr)) hr = device->CreateRootSignature(0, blob->GetBufferPointer(), blob->GetBufferSize(), IID_PPV_ARGS(&root));
+    D3D12_INPUT_ELEMENT_DESC layout[] = {
+        { "POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, 0, D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0 },
+        { "COLOR", 0, DXGI_FORMAT_R32G32B32A32_FLOAT, 0, 12, D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0 },
+    };
+    D3D12_GRAPHICS_PIPELINE_STATE_DESC pso = {};
+    pso.pRootSignature = root;
+    pso.VS = { triangle_vs_dxil, sizeof triangle_vs_dxil };
+    pso.PS = { triangle_ps_dxil, sizeof triangle_ps_dxil };
+    pso.BlendState.RenderTarget[0].RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
+    pso.SampleMask = 0xffffffff;
+    pso.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID;
+    pso.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;
+    pso.RasterizerState.DepthClipEnable = TRUE;
+    pso.InputLayout = { layout, 2 };
+    pso.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
+    pso.NumRenderTargets = 1;
+    pso.RTVFormats[0] = DXGI_FORMAT_R8G8B8A8_UNORM;
+    pso.SampleDesc.Count = 1;
+    ID3D12PipelineState *pipeline = NULL;
+    if (SUCCEEDED(hr)) hr = device->CreateGraphicsPipelineState(&pso, IID_PPV_ARGS(&pipeline));
+    if (FAILED(hr)) {
+        line("indexed_setup", "pipeline=%08lx", hr);
+        return;
+    }
+    // 左下四分之一 (-0.75..-0.0625) 一个方块，四个角红绿蓝白；后四个顶点同样大小放在右上，全黄
+    const float data[8][7] = {
+        { -0.75f, -0.75f, 0, 1, 0, 0, 1 },     { -0.0625f, -0.75f, 0, 0, 1, 0, 1 }, { -0.75f, -0.0625f, 0, 0, 0, 1, 1 }, { -0.0625f, -0.0625f, 0, 1, 1, 1, 1 },
+        { 0.0625f, 0.0625f, 0, 1, 1, 0, 1 },   { 0.75f, 0.0625f, 0, 1, 1, 0, 1 },   { 0.0625f, 0.75f, 0, 1, 1, 0, 1 },   { 0.75f, 0.75f, 0, 1, 1, 0, 1 },
+    };
+    const UINT16 short_indices[] = { 9, 9, 0, 1, 2, 2, 1, 3 };   // 前两个不用：从第 2 个起画
+    const UINT32 long_indices[] = { 0, 1, 2, 2, 1, 3, 77, 77 };  // 后两个不用；基准顶点 4：画到右上那块
+    ID3D12Resource *vertices = upload_bytes(device, data, sizeof data);
+    ID3D12Resource *shorts = upload_bytes(device, short_indices, sizeof short_indices);
+    ID3D12Resource *longs = upload_bytes(device, long_indices, sizeof long_indices);
+    // 间接的参数：画（D3D12_DRAW_ARGUMENTS）一条 16 字节，带索引画（D3D12_DRAW_INDEXED_ARGUMENTS）一条 20 字节，步长 24 留 4 字节空
+    const UINT32 draw_args[] = { 3, 1, 0, 0,  3, 1, 4, 0 };                     // 第一条：顶点 0..2（左下块的一半），第二条：顶点 4..6（右上块的一半）
+    const UINT32 indexed_args[] = { 6, 1, 0, 4, 0, 0xdead,  6, 1, 0, 0, 0, 0xbeef }; // 第一条：基准顶点 4（右上），第二条：左下
+    const UINT32 counts[] = { 1, 0, 9 };
+    ID3D12Resource *draws = upload_bytes(device, draw_args, sizeof draw_args);
+    ID3D12Resource *indexeds = upload_bytes(device, indexed_args, sizeof indexed_args);
+    ID3D12Resource *count = upload_bytes(device, counts, sizeof counts);
+    if (!vertices || !shorts || !longs || !draws || !indexeds || !count) {
+        line("indexed_setup", "buffers failed");
+        return;
+    }
+
+    // 命令签名：真 Windows 认什么
+    D3D12_INDIRECT_ARGUMENT_DESC draw_arg = {}, indexed_arg = {}, dispatch_arg = {}, constant_arg = {};
+    draw_arg.Type = D3D12_INDIRECT_ARGUMENT_TYPE_DRAW;
+    indexed_arg.Type = D3D12_INDIRECT_ARGUMENT_TYPE_DRAW_INDEXED;
+    dispatch_arg.Type = D3D12_INDIRECT_ARGUMENT_TYPE_DISPATCH;
+    constant_arg.Type = D3D12_INDIRECT_ARGUMENT_TYPE_CONSTANT;
+    constant_arg.Constant.RootParameterIndex = 0;
+    constant_arg.Constant.Num32BitValuesToSet = 1;
+    D3D12_COMMAND_SIGNATURE_DESC sig = {};
+    ID3D12CommandSignature *draw_sig = NULL, *indexed_sig = NULL, *wrong = NULL;
+    sig.ByteStride = 16;
+    sig.NumArgumentDescs = 1;
+    sig.pArgumentDescs = &draw_arg;
+    HRESULT hr_draw = device->CreateCommandSignature(&sig, NULL, IID_PPV_ARGS(&draw_sig));
+    sig.ByteStride = 24;
+    sig.pArgumentDescs = &indexed_arg;
+    HRESULT hr_indexed = device->CreateCommandSignature(&sig, NULL, IID_PPV_ARGS(&indexed_sig));
+    sig.ByteStride = 12;  // 比参数（20 字节）短
+    HRESULT hr_short = device->CreateCommandSignature(&sig, NULL, IID_PPV_ARGS(&wrong));
+    if (wrong) wrong->Release(), wrong = NULL;
+    sig.ByteStride = 22;  // 不是 4 的倍数
+    HRESULT hr_odd = device->CreateCommandSignature(&sig, NULL, IID_PPV_ARGS(&wrong));
+    if (wrong) wrong->Release(), wrong = NULL;
+    D3D12_INDIRECT_ARGUMENT_DESC two[2] = { constant_arg, dispatch_arg };
+    sig.ByteStride = 16;
+    sig.NumArgumentDescs = 2;
+    sig.pArgumentDescs = two;
+    HRESULT hr_no_root = device->CreateCommandSignature(&sig, NULL, IID_PPV_ARGS(&wrong));  // 改根常量却不给根签名
+    if (wrong) wrong->Release(), wrong = NULL;
+    D3D12_INDIRECT_ARGUMENT_DESC reversed[2] = { dispatch_arg, draw_arg };
+    sig.pArgumentDescs = reversed;
+    sig.ByteStride = 28;
+    HRESULT hr_two_draws = device->CreateCommandSignature(&sig, NULL, IID_PPV_ARGS(&wrong));  // 两个画或算
+    if (wrong) wrong->Release(), wrong = NULL;
+    line("indirect_signature", "draw=%08lx indexed=%08lx short=%08lx odd=%08lx no_root=%08lx two=%08lx", hr_draw, hr_indexed, hr_short, hr_odd, hr_no_root,
+         hr_two_draws);
+    if (FAILED(hr_draw) || FAILED(hr_indexed)) return;
+
+    ID3D12GraphicsCommandList *list = NULL;
+    hr = device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, gpu.allocator, pipeline, IID_PPV_ARGS(&list));
+    if (FAILED(hr)) {
+        line("indexed_list", "hr=%08lx", hr);
+        return;
+    }
+    D3D12_VERTEX_BUFFER_VIEW all = { vertices->GetGPUVirtualAddress(), (UINT)sizeof data, (UINT)sizeof data[0] };
+    D3D12_INDEX_BUFFER_VIEW short_view = { shorts->GetGPUVirtualAddress(), (UINT)sizeof short_indices, DXGI_FORMAT_R16_UINT };
+    D3D12_INDEX_BUFFER_VIEW long_view = { longs->GetGPUVirtualAddress(), (UINT)sizeof long_indices, DXGI_FORMAT_R32_UINT };
+    // 每遍：清、画、拷回读，交了等完再读
+    for (int pass = 0; pass < 6; pass++) {
+        if (pass) {
+            gpu.allocator->Reset();
+            list->Reset(gpu.allocator, pipeline);
+        }
+        list->SetGraphicsRootSignature(root);
+        canvas.begin(list);
+        list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        const char *name = "";
+        switch (pass) {
+        case 0: // 16 位索引，从第 2 个索引起画 6 个：左下块
+            name = "indexed_short";
+            list->IASetVertexBuffers(0, 1, &all);
+            list->IASetIndexBuffer(&short_view);
+            list->DrawIndexedInstanced(6, 1, 2, 0, 0);
+            break;
+        case 1: // 32 位索引，基准顶点 4：右上块（黄）；再用基准顶点 0 画一遍左下
+            name = "indexed_long";
+            list->IASetVertexBuffers(0, 1, &all);
+            list->IASetIndexBuffer(&long_view);
+            list->DrawIndexedInstanced(6, 1, 0, 4, 0);
+            list->DrawIndexedInstanced(3, 1, 0, 0, 0);
+            break;
+        case 2: // 间接画两条，不带计数：左下、右上各一个三角形
+            name = "indirect_draw";
+            list->IASetVertexBuffers(0, 1, &all);
+            list->ExecuteIndirect(draw_sig, 2, draws, 0, NULL, 0);
+            break;
+        case 3: // 间接带索引画，计数缓冲说 1：只画第一条（右上）
+            name = "indirect_indexed_count";
+            list->IASetVertexBuffers(0, 1, &all);
+            list->IASetIndexBuffer(&long_view);
+            list->ExecuteIndirect(indexed_sig, 2, indexeds, 0, count, 0);
+            break;
+        case 4: // 计数说 0：什么都不画
+            name = "indirect_indexed_zero";
+            list->IASetVertexBuffers(0, 1, &all);
+            list->IASetIndexBuffer(&long_view);
+            list->ExecuteIndirect(indexed_sig, 2, indexeds, 0, count, 4);
+            break;
+        default: // 计数说 9、最多 2：两条都画（右上、左下）
+            name = "indirect_indexed_clamp";
+            list->IASetVertexBuffers(0, 1, &all);
+            list->IASetIndexBuffer(&long_view);
+            list->ExecuteIndirect(indexed_sig, 2, indexeds, 0, count, 8);
+            break;
+        }
+        canvas.end(list);
+        hr = list->Close();
+        DWORD waited = gpu.run(list);
+        canvas.report(device, name, hr, waited);
+    }
+    list->Release();
+    indexed_sig->Release();
+    draw_sig->Release();
+    count->Release();
+    indexeds->Release();
+    draws->Release();
+    longs->Release();
+    shorts->Release();
+    vertices->Release();
+    pipeline->Release();
+    root->Release();
+    blob->Release();
+}
+
+// 间接计算：计算那题的着色器（根常量 2 个、根 UAV），命令签名只有 DISPATCH。四个输出缓冲各 128 个数：
+// 不带计数画两条（1 组、2 组：都写满）；计数 1（只有 1 组：后 64 个还是 0）；计数 0（全 0）；计数 9 最多 1（只有第一条）
+static void dispatch_indirect(ID3D12Device *device)
+{
+    Submit gpu;
+    if (!gpu.open(device, D3D12_COMMAND_LIST_TYPE_DIRECT)) {
+        line("indirect_dispatch", "setup failed");
+        return;
+    }
+    ID3D12RootSignature *root = NULL;
+    ID3D12PipelineState *pipeline = NULL;
+    HRESULT hr = device->CreateRootSignature(0, compute_cs_dxil, sizeof compute_cs_dxil, IID_PPV_ARGS(&root));
+    D3D12_COMPUTE_PIPELINE_STATE_DESC pso = {};
+    pso.pRootSignature = root;
+    pso.CS = { compute_cs_dxil, sizeof compute_cs_dxil };
+    if (SUCCEEDED(hr)) hr = device->CreateComputePipelineState(&pso, IID_PPV_ARGS(&pipeline));
+    D3D12_INDIRECT_ARGUMENT_DESC arg = {};
+    arg.Type = D3D12_INDIRECT_ARGUMENT_TYPE_DISPATCH;
+    D3D12_COMMAND_SIGNATURE_DESC sig_desc = {};
+    sig_desc.ByteStride = 16;
+    sig_desc.NumArgumentDescs = 1;
+    sig_desc.pArgumentDescs = &arg;
+    ID3D12CommandSignature *sig = NULL;
+    HRESULT hr_sig = SUCCEEDED(hr) ? device->CreateCommandSignature(&sig_desc, NULL, IID_PPV_ARGS(&sig)) : E_FAIL;
+    if (FAILED(hr) || FAILED(hr_sig)) {
+        line("indirect_dispatch", "pipeline=%08lx signature=%08lx", hr, hr_sig);
+        return;
+    }
+    const UINT32 args[] = { 1, 1, 1, 0, 2, 1, 1, 0 };
+    const UINT32 counts[] = { 1, 0, 9 };
+    ID3D12Resource *arguments = upload_bytes(device, args, sizeof args);
+    ID3D12Resource *count = upload_bytes(device, counts, sizeof counts);
+    const UINT values = 128;
+    ID3D12Resource *outputs[4] = {}, *readback = NULL;
+    for (auto &output : outputs)
+        output = make_buffer(device, D3D12_HEAP_TYPE_DEFAULT, values * 4, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+    readback = make_buffer(device, D3D12_HEAP_TYPE_READBACK, 4 * values * 4, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_COPY_DEST);
+    ID3D12Resource *zeros = NULL;
+    {
+        static UINT32 nothing[128];
+        zeros = upload_bytes(device, nothing, sizeof nothing);
+    }
+    ID3D12GraphicsCommandList *list = NULL;
+    if (!arguments || !count || !outputs[0] || !outputs[1] || !outputs[2] || !outputs[3] || !readback || !zeros ||
+        FAILED(device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, gpu.allocator, pipeline, IID_PPV_ARGS(&list)))) {
+        line("indirect_dispatch", "resources failed");
+        return;
+    }
+    const UINT constants[2] = { 3, 7 };
+    for (int i = 0; i < 4; i++) {
+        // 先清成 0（默认堆的内容不保证是 0）
+        barrier(list, outputs[i], D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_DEST);
+        list->CopyBufferRegion(outputs[i], 0, zeros, 0, values * 4);
+        barrier(list, outputs[i], D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+        list->SetComputeRootSignature(root);
+        list->SetComputeRoot32BitConstants(0, 2, constants, 0);
+        list->SetComputeRootUnorderedAccessView(1, outputs[i]->GetGPUVirtualAddress());
+        switch (i) {
+        case 0: list->ExecuteIndirect(sig, 2, arguments, 0, NULL, 0); break;
+        case 1: list->ExecuteIndirect(sig, 2, arguments, 0, count, 0); break;
+        case 2: list->ExecuteIndirect(sig, 2, arguments, 0, count, 4); break;
+        default: list->ExecuteIndirect(sig, 1, arguments, 0, count, 8); break;
+        }
+        barrier(list, outputs[i], D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_SOURCE);
+        list->CopyBufferRegion(readback, i * values * 4, outputs[i], 0, values * 4);
+    }
+    hr = list->Close();
+    DWORD waited = gpu.run(list);
+    UINT32 *v = NULL;
+    HRESULT hr2 = readback->Map(0, NULL, (void **)&v);
+    if (SUCCEEDED(hr2) && v) {
+        char said[400] = "";
+        static const char *names[] = { "all", "count1", "count0", "max1" };
+        for (int i = 0; i < 4; i++) {
+            const UINT32 *o = v + i * values;
+            UINT32 sum = 0;
+            for (UINT k = 0; k < values; k++) sum += o[k];
+            size_t used = strlen(said);
+            snprintf(said + used, sizeof said - used, " %s:[0]=%u,[64]=%u,sum=%u", names[i], o[0], o[64], sum);
+        }
+        line("indirect_dispatch", "close=%08lx wait=%lu%s removed=%08lx", hr, waited, said, device->GetDeviceRemovedReason());
+        readback->Unmap(0, NULL);
+    } else {
+        line("indirect_dispatch", "close=%08lx map=%08lx", hr, hr2);
+    }
+    list->Release();
+    zeros->Release();
+    readback->Release();
+    for (auto &output : outputs) output->Release();
+    count->Release();
+    arguments->Release();
+    sig->Release();
+    pipeline->Release();
+    root->Release();
+}
+
 // d3d12.dll 按序号导出的几个函数：有的程序按序号导入（延迟装载），序号对不上就在装载时找不到函数。
 // 打出序号 100～102 各自是不是某个有名字的导出（同一个地址）
 static void ordinals(void)
@@ -1324,6 +1701,33 @@ int main(int argc, char **argv)
     line("info_adapter", "%ls vendor=%04x device=%04x flags=%x video=%lluMB shared=%lluMB", desc.Description, desc.VendorId, desc.DeviceId,
          desc.Flags, (unsigned long long)desc.DedicatedVideoMemory >> 20, (unsigned long long)desc.SharedSystemMemory >> 20);
 
+    // 显存预算（IDXGIAdapter3::QueryVideoMemoryInfo）：数每台机器不一样，只比答什么、预算是不是正的、用了的有没有超预算
+    IDXGIAdapter3 *adapter3 = NULL;
+    HRESULT hr_query = adapter->QueryInterface(IID_PPV_ARGS(&adapter3));
+    if (SUCCEEDED(hr_query)) {
+        DXGI_QUERY_VIDEO_MEMORY_INFO local = {}, non_local = {}, junk = {};
+        HRESULT hr_local = adapter3->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &local);
+        HRESULT hr_non_local = adapter3->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_NON_LOCAL, &non_local);
+        HRESULT hr_node = adapter3->QueryVideoMemoryInfo(1, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &junk);
+        HRESULT hr_group = adapter3->QueryVideoMemoryInfo(0, (DXGI_MEMORY_SEGMENT_GROUP)7, &junk);
+        // 不问结果指针给 NULL 的：真 Windows 不查这个参数，直接崩（第一次问就崩在这里）
+        HRESULT hr_reserve = adapter3->SetVideoMemoryReservation(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, 1 << 20);
+        DXGI_QUERY_VIDEO_MEMORY_INFO after = {};
+        adapter3->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &after);
+        HRESULT hr_too_much = adapter3->SetVideoMemoryReservation(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, after.AvailableForReservation + 1);
+        line("video_memory", "local=%08lx non_local=%08lx node1=%08lx group7=%08lx budget_positive=%d within=%d reserve=%08lx reserved=%llu too_much=%08lx",
+             hr_local, hr_non_local, hr_node, hr_group, local.Budget > 0, local.CurrentUsage <= local.Budget, hr_reserve,
+             (unsigned long long)after.CurrentReservation, hr_too_much);
+        line("info_video_memory", "local budget=%lluMB usage=%lluMB available=%lluMB non_local budget=%lluMB usage=%lluMB available=%lluMB",
+             (unsigned long long)local.Budget >> 20, (unsigned long long)local.CurrentUsage >> 20, (unsigned long long)local.AvailableForReservation >> 20,
+             (unsigned long long)non_local.Budget >> 20, (unsigned long long)non_local.CurrentUsage >> 20,
+             (unsigned long long)non_local.AvailableForReservation >> 20);
+        adapter3->SetVideoMemoryReservation(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, 0);
+        adapter3->Release();
+    } else {
+        line("video_memory", "adapter3=%08lx", hr_query);
+    }
+
     static const struct { const char *name; D3D_FEATURE_LEVEL level; } levels[] = {
         { "11_0", D3D_FEATURE_LEVEL_11_0 }, { "12_0", D3D_FEATURE_LEVEL_12_0 },
         { "12_1", D3D_FEATURE_LEVEL_12_1 }, { "12_2", D3D_FEATURE_LEVEL_12_2 },
@@ -1339,6 +1743,21 @@ int main(int argc, char **argv)
     line("create_device", "hr=%08lx", hr);
     if (FAILED(hr)) return 1;
     line("node_count", "%u", device->GetNodeCount());
+    {
+        IDXGIAdapter3 *adapter3 = NULL;
+        if (SUCCEEDED(adapter->QueryInterface(IID_PPV_ARGS(&adapter3)))) {
+            DXGI_QUERY_VIDEO_MEMORY_INFO before = {}, after = {};
+            adapter3->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &before);
+            HRESULT hr_reserve = adapter3->SetVideoMemoryReservation(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, 1 << 20);
+            adapter3->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &after);
+            HRESULT hr_too_much = adapter3->SetVideoMemoryReservation(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, after.AvailableForReservation + 1);
+            HRESULT hr_non_local = adapter3->SetVideoMemoryReservation(0, DXGI_MEMORY_SEGMENT_GROUP_NON_LOCAL, 1 << 20);
+            HRESULT hr_zero = adapter3->SetVideoMemoryReservation(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, 0);
+            line("video_memory_device", "available_positive=%d reserve=%08lx reserved=%llu too_much=%08lx non_local=%08lx zero=%08lx", before.AvailableForReservation > 0,
+                 hr_reserve, (unsigned long long)after.CurrentReservation, hr_too_much, hr_non_local, hr_zero);
+            adapter3->Release();
+        }
+    }
     features(device);
     clear_and_read_back(device);
     upload_and_read_back(device);
@@ -1349,6 +1768,8 @@ int main(int argc, char **argv)
     compute_write(device);
     heap_placed(device);
     draw_depth(device);
+    draw_indexed_and_indirect(device);
+    dispatch_indirect(device);
     line("release", "%lu", device->Release());
     printf("END\tok\n");
     return 0;

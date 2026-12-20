@@ -164,3 +164,13 @@ template <class Stub> struct Com : Stub {
 };
 
 template <class... Interfaces> inline bool one_of(REFIID iid) { return (IsEqualGUID(iid, __uuidof(Interfaces)) || ...); }
+
+// 这个进程里建过 D3D12 设备没有。真 Windows 实测（answers 的 video_memory、video_memory_device）：
+// 建设备以前 SetVideoMemoryReservation 连 1MB 都答 E_INVALIDARG，建了以后才认。dxgi.dll 和 d3d12.dll 不共用内存，
+// 用一个带进程号的有名事件记下来：d3d12 头一次建成设备时建它、一直开着，dxgi 打得开就是建过
+#include <stdio.h>
+inline void kgpu_device_event_name(wchar_t *name, size_t room)
+{
+    _snwprintf(name, room, L"keainie-d3d12-device-%lu", GetCurrentProcessId());
+    name[room - 1] = 0;
+}
