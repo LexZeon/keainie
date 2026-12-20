@@ -18,25 +18,51 @@ static const D3D_SHADER_MODEL HONEST_SHADER_MODEL = D3D_SHADER_MODEL_5_1;
 #define HIGHEST_SHADER_MODEL (kgpu_exploring() ? D3D_SHADER_MODEL_6_6 : HONEST_SHADER_MODEL)
 
 // 一个像素几个字节；0 是这种格式还不认（数照公开文档「DXGI_FORMAT enumeration」，和 Mac 那一半的 pixel_format 是同一批）
-static UINT bytes_per_pixel(DXGI_FORMAT format)
+// 每块几字节、块宽、哪一类（表在 ../formats.h，两半共用）；表里没有的答 false
+struct FormatInfo {
+    UINT bytes, block, kind;
+};
+static bool format_info(DXGI_FORMAT format, FormatInfo &info)
 {
-    switch (format) {
-    case DXGI_FORMAT_R32G32B32A32_FLOAT: return 16;
-    case DXGI_FORMAT_R16G16B16A16_FLOAT: return 8;
-    case DXGI_FORMAT_R10G10B10A2_UNORM:
-    case DXGI_FORMAT_R8G8B8A8_UNORM:
-    case DXGI_FORMAT_R8G8B8A8_UNORM_SRGB:
-    case DXGI_FORMAT_B8G8R8A8_UNORM:
-    case DXGI_FORMAT_B8G8R8A8_UNORM_SRGB:
-    case DXGI_FORMAT_R32_FLOAT:
-    case DXGI_FORMAT_D32_FLOAT: return 4;
-    case DXGI_FORMAT_D16_UNORM: return 2;
-    case DXGI_FORMAT_R8_UNORM: return 1;
-    default: return 0;
+    switch ((UINT)format) {
+#define F(number, name, bytes, block, metal, kind) \
+    case number: info = { bytes, block, kind }; return true;
+#include "../formats.h"
+#undef F
+    default: info = {}; return false;
     }
 }
 
+static const char *format_name(DXGI_FORMAT format)
+{
+    switch ((UINT)format) {
+#define F(number, name, bytes, block, metal, kind) \
+    case number: return #name;
+#include "../formats.h"
+#undef F
+    default: return "";
+    }
+}
+
+// 不压缩的格式一个像素几字节；块压缩和不认的答 0
+static UINT bytes_per_pixel(DXGI_FORMAT format)
+{
+    FormatInfo info;
+    return format_info(format, info) && info.block == 1 ? info.bytes : 0;
+}
+
 // 深度模板格式，以及建深度纹理常用的无类型格式（Mac 那一半的 depth_format 认的同一批）
+// mip 0 级给 0 时有几级：最长的一边一直减半到 1
+static UINT full_chain(const D3D12_RESOURCE_DESC &desc)
+{
+    UINT64 longest = desc.Width;
+    if (desc.Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE1D && desc.Height > longest) longest = desc.Height;
+    if (desc.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE3D && desc.DepthOrArraySize > longest) longest = desc.DepthOrArraySize;
+    UINT levels = 1;
+    while (longest > 1) longest >>= 1, levels++;
+    return levels;
+}
+
 static bool depth_format(DXGI_FORMAT format)
 {
     switch (format) {
@@ -514,34 +540,94 @@ struct CommandList final : Com<Stub_ID3D12GraphicsCommandList7> {
     }
     // Metal 自己管资源在什么状态，用不着转换
     void __stdcall ResourceBarrier(UINT, const D3D12_RESOURCE_BARRIER *) override {}
-    // 先做两种：整层纹理拷进缓冲、缓冲里的一层拷进纹理（上传、回读都是这样走的）
+    // 拷纹理（文档「CopyTextureRegion」）：缓冲到纹理、纹理到缓冲、纹理到纹理。盒子给的是源那边的一块，(x, y, z) 是目标那边的起点；
+    // 缓冲那边照摆法（PLACED_FOOTPRINT）算：块压缩的坐标按块折成字节
+    static void split(const Resource *texture, UINT subresource, UINT &mip, UINT &layer)
+    {
+        UINT mips = texture->desc.MipLevels ? texture->desc.MipLevels : 1;
+        mip = subresource % mips;
+        layer = texture->desc.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE3D ? 0 : subresource / mips;
+    }
     void __stdcall CopyTextureRegion(const D3D12_TEXTURE_COPY_LOCATION *to, UINT x, UINT y, UINT z, const D3D12_TEXTURE_COPY_LOCATION *from,
                                      const D3D12_BOX *box) override
     {
         Resource *source = static_cast<Resource *>(from->pResource), *target = static_cast<Resource *>(to->pResource);
-        bool to_buffer = from->Type == D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX && !source->buffer() &&
-                         to->Type == D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT && target->buffer();
-        bool to_texture = from->Type == D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT && source->buffer() &&
-                          to->Type == D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX && !target->buffer();
-        Resource *texture = to_buffer ? source : target;
-        UINT subresource = to_buffer ? from->SubresourceIndex : to->SubresourceIndex;
-        if ((!to_buffer && !to_texture) || z || box || (to_buffer && (x || y)) || texture->desc.DepthOrArraySize > 1) {
-            static bool said;
-            kgpu_not_done(said, "CopyTextureRegion 除了缓冲和纹理之间整层拷以外的");
+        bool from_buffer = from->Type == D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT, to_buffer = to->Type == D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+        if (from_buffer && to_buffer) return; // 文档：两边至少有一边是纹理
+        if (!from_buffer && !to_buffer) {
+            if (box && (box->right <= box->left || box->bottom <= box->top || box->back <= box->front)) return; // 空盒子什么都不拷
+            if (auto *op = push<kgpu_op_copy_texture>(KGPU_OP_COPY_TEXTURE)) {
+                op->to = target->object;
+                op->from = source->object;
+                split(target, to->SubresourceIndex, op->to_mip, op->to_layer);
+                split(source, from->SubresourceIndex, op->from_mip, op->from_layer);
+                op->to_x = x, op->to_y = y, op->to_z = z;
+                if (box) {
+                    op->from_x = box->left, op->from_y = box->top, op->from_z = box->front;
+                    op->width = box->right - box->left, op->height = box->bottom - box->top, op->depth = box->back - box->front;
+                }
+            }
             return;
         }
+        Resource *texture = to_buffer ? source : target, *buffer = to_buffer ? target : source;
         const D3D12_PLACED_SUBRESOURCE_FOOTPRINT &placed = to_buffer ? to->PlacedFootprint : from->PlacedFootprint;
+        FormatInfo info;
+        if (!format_info(placed.Footprint.Format, info)) {
+            static bool said;
+            kgpu_not_done(said, "CopyTextureRegion 这种格式");
+            return;
+        }
+        // 纹理那边的一块和缓冲那边从哪起
+        UINT tx, ty, tz, width, height, depth, bx = 0, by = 0, bz = 0;
+        if (to_buffer) {
+            tx = box ? box->left : 0, ty = box ? box->top : 0, tz = box ? box->front : 0;
+            width = box ? box->right - box->left : placed.Footprint.Width;
+            height = box ? box->bottom - box->top : placed.Footprint.Height;
+            depth = box ? box->back - box->front : placed.Footprint.Depth;
+            bx = x, by = y, bz = z;
+        } else {
+            tx = x, ty = y, tz = z;
+            bx = box ? box->left : 0, by = box ? box->top : 0, bz = box ? box->front : 0;
+            width = box ? box->right - box->left : placed.Footprint.Width;
+            height = box ? box->bottom - box->top : placed.Footprint.Height;
+            depth = box ? box->back - box->front : placed.Footprint.Depth;
+        }
+        if (!width || !height || !depth) return;
+        UINT rows = (placed.Footprint.Height + info.block - 1) / info.block;
         if (auto *op = push<kgpu_op_copy_texture_to_buffer>(to_buffer ? KGPU_OP_COPY_TEXTURE_TO_BUFFER : KGPU_OP_COPY_BUFFER_TO_TEXTURE)) {
             op->texture = texture->object;
-            op->buffer = (to_buffer ? target : source)->object;
-            op->buffer_offset = placed.Offset;
-            op->mip = subresource;
-            op->x = x;
-            op->y = y;
-            op->width = placed.Footprint.Width;
-            op->height = placed.Footprint.Height;
+            op->buffer = buffer->object;
             op->row_pitch = placed.Footprint.RowPitch;
+            op->image_bytes = (UINT64)placed.Footprint.RowPitch * rows;
+            op->buffer_offset = placed.Offset + bz * op->image_bytes + (UINT64)(by / info.block) * op->row_pitch + (UINT64)(bx / info.block) * info.bytes;
+            split(texture, to_buffer ? from->SubresourceIndex : to->SubresourceIndex, op->mip, op->layer);
+            op->x = tx, op->y = ty, op->z = tz;
+            op->width = width, op->height = height, op->depth = depth;
         }
+    }
+    // 整个资源拷过去（文档「CopyResource」：两边一样大、一样格式）：缓冲整块拷，纹理每个子资源拷一次
+    void __stdcall CopyResource(ID3D12Resource *to_interface, ID3D12Resource *from_interface) override
+    {
+        Resource *to = static_cast<Resource *>(to_interface), *from = static_cast<Resource *>(from_interface);
+        if (!to || !from) return;
+        if (from->buffer()) {
+            if (auto *op = push<kgpu_op_copy_buffer>(KGPU_OP_COPY_BUFFER)) {
+                op->to = to->object;
+                op->from = from->object;
+                op->bytes = from->desc.Width < to->desc.Width ? from->desc.Width : to->desc.Width;
+            }
+            return;
+        }
+        UINT mips = from->desc.MipLevels ? from->desc.MipLevels : 1;
+        UINT layers = from->desc.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE3D ? 1 : from->desc.DepthOrArraySize;
+        for (UINT layer = 0; layer < layers; layer++)
+            for (UINT mip = 0; mip < mips; mip++)
+                if (auto *op = push<kgpu_op_copy_texture>(KGPU_OP_COPY_TEXTURE)) {
+                    op->to = to->object;
+                    op->from = from->object;
+                    op->to_mip = op->from_mip = mip;
+                    op->to_layer = op->from_layer = layer;
+                }
     }
 };
 
@@ -755,6 +841,20 @@ struct Device final : Com<Stub_ID3D12Device10> {
         return made(heap, iid, out);
     }
     UINT __stdcall GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE) override { return sizeof(Slot); }
+    // 视图的格式和资源不一样（无类型的资源按视图的格式看，文档「Format casting」）：问 Mac 那一半要换格式的视图，格子里记视图
+    static uint64_t view_object(Resource *resource, DXGI_FORMAT format)
+    {
+        if (resource->buffer() || format == DXGI_FORMAT_UNKNOWN || format == resource->desc.Format) return resource->object;
+        kgpu_texture_view args = {};
+        args.texture = resource->object;
+        args.dxgi_format = format;
+        if (kgpu_call(KGPU_TEXTURE_VIEW, &args) < 0) {
+            static bool said;
+            kgpu_not_done(said, "视图换成这种格式");
+            return resource->object;
+        }
+        return args.view;
+    }
     void __stdcall CreateRenderTargetView(ID3D12Resource *resource, const D3D12_RENDER_TARGET_VIEW_DESC *desc, D3D12_CPU_DESCRIPTOR_HANDLE to) override
     {
         Slot *slot = (Slot *)to.ptr;
@@ -762,8 +862,8 @@ struct Device final : Com<Stub_ID3D12Device10> {
         if (!resource) return;
         Resource *target = static_cast<Resource *>(resource);
         slot->kind = KGPU_DESCRIPTOR_RENDER_TARGET;
-        slot->object = target->object;
-        slot->format = desc ? desc->Format : target->desc.Format;
+        slot->format = desc && desc->Format ? desc->Format : target->desc.Format;
+        slot->object = view_object(target, (DXGI_FORMAT)slot->format);
         if (desc && desc->ViewDimension == D3D12_RTV_DIMENSION_TEXTURE2D) slot->mip = desc->Texture2D.MipSlice;
         if (desc && desc->ViewDimension == D3D12_RTV_DIMENSION_TEXTURE2DARRAY) {
             slot->mip = desc->Texture2DArray.MipSlice;
@@ -795,8 +895,8 @@ struct Device final : Com<Stub_ID3D12Device10> {
         memset(slot, 0, sizeof *slot);
         if (!resource) return; // 文档：给 NULL 是空的视图，着色器读到 0（现在还没做到：找不到资源的不画）
         Resource *source = static_cast<Resource *>(resource);
-        slot->object = source->object;
-        slot->format = desc ? desc->Format : source->desc.Format;
+        slot->format = desc && desc->Format ? desc->Format : source->desc.Format;
+        slot->object = view_object(source, (DXGI_FORMAT)slot->format);
         if (source->buffer()) {
             slot->kind = KGPU_DESCRIPTOR_BUFFER;
             if (desc && desc->ViewDimension == D3D12_SRV_DIMENSION_BUFFER) {
@@ -824,8 +924,8 @@ struct Device final : Com<Stub_ID3D12Device10> {
             kgpu_not_done(said, "CreateUnorderedAccessView 带计数器");
         }
         Resource *source = static_cast<Resource *>(resource);
-        slot->object = source->object;
-        slot->format = desc ? desc->Format : source->desc.Format;
+        slot->format = desc && desc->Format ? desc->Format : source->desc.Format;
+        slot->object = view_object(source, (DXGI_FORMAT)slot->format);
         if (source->buffer()) {
             slot->kind = KGPU_DESCRIPTOR_RW_BUFFER;
             if (desc && desc->ViewDimension == D3D12_UAV_DIMENSION_BUFFER) {
@@ -958,7 +1058,7 @@ struct Device final : Com<Stub_ID3D12Device10> {
             args.offset = offset;
             status = kgpu_call(KGPU_TEXTURE_CREATE, &args);
             resource->object = args.texture;
-            if (resource->desc.MipLevels == 0) resource->desc.MipLevels = 1;
+            if (resource->desc.MipLevels == 0) resource->desc.MipLevels = (UINT16)full_chain(resource->desc); // 文档：0 是一直到 1x1
         }
         if (status < 0 || !resource->object) {
             resource->Release();
@@ -991,7 +1091,7 @@ struct Device final : Com<Stub_ID3D12Device10> {
         args.width = (uint32_t)desc->Width;
         args.height = desc->Height;
         args.depth_or_layers = desc->DepthOrArraySize;
-        args.mips = desc->MipLevels;
+        args.mips = desc->MipLevels ? desc->MipLevels : full_chain(*desc);
         args.samples = desc->SampleDesc.Count;
         args.dimension = desc->Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE1D ? 1 : desc->Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE3D ? 3 : 2;
         args.use = KGPU_USE_SHADER_READ;
@@ -1151,39 +1251,47 @@ struct Device final : Com<Stub_ID3D12Device10> {
             return E_INVALIDARG;
         return make_resource(&heap->desc.Properties, flags, desc, heap, offset, iid, out);
     }
-    // 纹理的每个子资源拷进缓冲时怎么摆：行距对齐到 256（D3D12_TEXTURE_DATA_PITCH_ALIGNMENT），每个子资源的起点对齐到 512
-    // （D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT）。先做不压缩的二维格式；别的格式各项答全 1（文档：描述不合法时这样答）
+    // 纹理的每个子资源拷进缓冲时怎么摆：行距对齐到 256（D3D12_TEXTURE_DATA_PITCH_ALIGNMENT），从第二个子资源起起点对齐到 512
+    // （D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT），第一个就在给的基准上。块压缩的宽高凑成块的倍数，行数按块行算；三维的一级 mip 有好几片。
+    // 子资源的编号是 mip + 层 x mip 级数（文档「Subresources」）。都和真 Windows 对过（answers 的 footprint_*）。
+    // 不认的格式各项答全 1（文档：描述不合法时这样答）
     void __stdcall GetCopyableFootprints(const D3D12_RESOURCE_DESC *desc, UINT first, UINT count, UINT64 base, D3D12_PLACED_SUBRESOURCE_FOOTPRINT *layouts,
                                          UINT *row_counts, UINT64 *row_sizes, UINT64 *total) override
     {
-        UINT pixel = desc->Dimension == D3D12_RESOURCE_DIMENSION_BUFFER ? 1 : bytes_per_pixel(desc->Format);
-        UINT mips = desc->MipLevels ? desc->MipLevels : 1;
+        bool buffer = desc->Dimension == D3D12_RESOURCE_DIMENSION_BUFFER;
+        FormatInfo info = { 1, 1, KGPU_FORMAT_PLAIN };
+        bool known = buffer || format_info(desc->Format, info);
+        UINT mips = desc->MipLevels ? desc->MipLevels : full_chain(*desc);
         UINT64 at = base, end = base;
         for (UINT i = 0; i < count; i++) {
             UINT mip = (first + i) % mips;
-            UINT64 width = desc->Width >> mip ? desc->Width >> mip : 1;
-            UINT height = desc->Dimension == D3D12_RESOURCE_DIMENSION_BUFFER ? 1 : (desc->Height >> mip ? desc->Height >> mip : 1);
-            if (!pixel || desc->Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE3D) {
+            if (!known) {
                 if (layouts) memset(&layouts[i], 0xff, sizeof layouts[i]);
                 if (row_counts) row_counts[i] = ~0u;
                 if (row_sizes) row_sizes[i] = ~0ull;
                 end = ~0ull;
                 continue;
             }
-            UINT64 row = width * pixel;
-            UINT pitch = desc->Dimension == D3D12_RESOURCE_DIMENSION_BUFFER ? (UINT)row : (UINT)((row + 255) & ~255ull);
+            UINT64 width = desc->Width >> mip ? desc->Width >> mip : 1;
+            UINT height = buffer || desc->Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE1D ? 1 : (desc->Height >> mip ? desc->Height >> mip : 1);
+            UINT depth = desc->Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE3D ? (desc->DepthOrArraySize >> mip ? desc->DepthOrArraySize >> mip : 1) : 1;
+            width = (width + info.block - 1) / info.block * info.block;
+            height = (height + info.block - 1) / info.block * info.block;
+            UINT rows = height / info.block;
+            UINT64 row = width / info.block * info.bytes;
+            UINT pitch = buffer ? (UINT)row : (UINT)((row + 255) & ~255ull);
             if (i) at = (end + 511) & ~511ull;
             if (layouts) {
                 layouts[i].Offset = at;
-                layouts[i].Footprint.Format = desc->Dimension == D3D12_RESOURCE_DIMENSION_BUFFER ? DXGI_FORMAT_UNKNOWN : desc->Format;
+                layouts[i].Footprint.Format = buffer ? DXGI_FORMAT_UNKNOWN : desc->Format;
                 layouts[i].Footprint.Width = (UINT)width;
                 layouts[i].Footprint.Height = height;
-                layouts[i].Footprint.Depth = 1;
+                layouts[i].Footprint.Depth = depth;
                 layouts[i].Footprint.RowPitch = pitch;
             }
-            if (row_counts) row_counts[i] = height;
+            if (row_counts) row_counts[i] = rows;
             if (row_sizes) row_sizes[i] = row;
-            end = at + (UINT64)pitch * (height - 1) + row; // 最后一行只算到有内容的地方
+            end = at + (UINT64)pitch * rows * (depth - 1) + (UINT64)pitch * (rows - 1) + row; // 最后一行只算到有内容的地方
         }
         if (total) *total = end == ~0ull ? end : end - base;
     }
@@ -1234,15 +1342,12 @@ struct Device final : Com<Stub_ID3D12Device10> {
             memset(options, 0, sizeof *options);
             options->ResourceBindingTier = D3D12_RESOURCE_BINDING_TIER_1;
             options->ResourceHeapTier = D3D12_RESOURCE_HEAP_TIER_1;
+            // 探路时只往高了报设备检查会拦的（绑定档、堆档、类型化 UAV 读）。按块分配资源、保守光栅化、ROV、逻辑运算这些
+            // 程序是「有就用」：报了它就挑我们没做的路走（v5-37 影之刃零因此走到 CreateReservedResource），照实答没有
             if (kgpu_exploring()) {
                 options->ResourceBindingTier = D3D12_RESOURCE_BINDING_TIER_3;
                 options->ResourceHeapTier = D3D12_RESOURCE_HEAP_TIER_2;
-                options->OutputMergerLogicOp = TRUE;
                 options->TypedUAVLoadAdditionalFormats = TRUE;
-                options->ConservativeRasterizationTier = D3D12_CONSERVATIVE_RASTERIZATION_TIER_1;
-                options->ROVsSupported = TRUE;
-                options->TiledResourcesTier = D3D12_TILED_RESOURCES_TIER_2;
-                options->StandardSwizzle64KBSupported = TRUE;
                 options->MaxGPUVirtualAddressBitsPerResource = 40;
             }
             return S_OK;
@@ -1276,8 +1381,28 @@ struct Device final : Com<Stub_ID3D12Device10> {
             FEATURE(D3D12_FEATURE_DATA_FORMAT_SUPPORT, format)
             format->Support1 = D3D12_FORMAT_SUPPORT1_NONE;
             format->Support2 = D3D12_FORMAT_SUPPORT2_NONE;
-            if (bytes_per_pixel(format->Format))
-                format->Support1 = D3D12_FORMAT_SUPPORT1_TEXTURE2D | D3D12_FORMAT_SUPPORT1_RENDER_TARGET;
+            // 按表里的类答（文档「D3D12_FORMAT_SUPPORT1」）：三种维数的纹理都能建；无类型的只答能建，具体怎么用看视图的格式；
+            // 普通格式能读能采样能做 mip，不是整数的能当渲染目标、能混合；块压缩只能读；深度的能当深度模板。
+            // Metal 没有 96 位纹理（R32G32B32 那几种），只答能当缓冲
+            FormatInfo info;
+            if (!format_info(format->Format, info)) return S_OK;
+            if (bytes_per_pixel(format->Format) == 12) {
+                format->Support1 = (D3D12_FORMAT_SUPPORT1)(D3D12_FORMAT_SUPPORT1_BUFFER | D3D12_FORMAT_SUPPORT1_IA_VERTEX_BUFFER);
+                return S_OK;
+            }
+            UINT textures = D3D12_FORMAT_SUPPORT1_TEXTURE1D | D3D12_FORMAT_SUPPORT1_TEXTURE2D | D3D12_FORMAT_SUPPORT1_TEXTURE3D | D3D12_FORMAT_SUPPORT1_TEXTURECUBE;
+            UINT reading = D3D12_FORMAT_SUPPORT1_SHADER_LOAD | D3D12_FORMAT_SUPPORT1_SHADER_SAMPLE | D3D12_FORMAT_SUPPORT1_MIP;
+            switch (info.kind) {
+            case KGPU_FORMAT_TYPELESS: format->Support1 = (D3D12_FORMAT_SUPPORT1)(textures | D3D12_FORMAT_SUPPORT1_MIP); break;
+            case KGPU_FORMAT_BLOCK: format->Support1 = (D3D12_FORMAT_SUPPORT1)(D3D12_FORMAT_SUPPORT1_TEXTURE2D | D3D12_FORMAT_SUPPORT1_TEXTURE3D | D3D12_FORMAT_SUPPORT1_TEXTURECUBE | reading); break;
+            case KGPU_FORMAT_DEPTH: format->Support1 = (D3D12_FORMAT_SUPPORT1)(D3D12_FORMAT_SUPPORT1_TEXTURE2D | D3D12_FORMAT_SUPPORT1_TEXTURECUBE | D3D12_FORMAT_SUPPORT1_DEPTH_STENCIL | D3D12_FORMAT_SUPPORT1_MIP); break;
+            default: {
+                bool integer = strstr(format_name(format->Format), "INT") != NULL && !strstr(format_name(format->Format), "NORM");
+                format->Support1 = (D3D12_FORMAT_SUPPORT1)(textures | reading | D3D12_FORMAT_SUPPORT1_BUFFER | D3D12_FORMAT_SUPPORT1_RENDER_TARGET |
+                                                           D3D12_FORMAT_SUPPORT1_TYPED_UNORDERED_ACCESS_VIEW | (integer ? 0 : D3D12_FORMAT_SUPPORT1_BLENDABLE));
+                break;
+            }
+            }
             return S_OK;
         }
         // 这几组里的功能现在一样都没做：如实答全 0

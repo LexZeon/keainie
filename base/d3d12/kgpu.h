@@ -19,6 +19,7 @@ enum kgpu_call {
     KGPU_SAMPLER_CREATE,    /* struct kgpu_sampler_create */
     KGPU_HEAP_CREATE,       /* struct kgpu_heap_create */
     KGPU_ALLOCATION_INFO,   /* struct kgpu_allocation_info */
+    KGPU_TEXTURE_VIEW,      /* struct kgpu_texture_view */
     KGPU_CALL_COUNT
 };
 
@@ -46,6 +47,14 @@ struct kgpu_texture_create {
     uint32_t use;
     uint64_t texture;     /* 出：句柄，0 是没建成 */
     uint64_t heap, offset; /* 放进堆：堆的句柄和从哪个字节起；heap 为 0 是单独建 */
+};
+
+/* 换格式的视图：无类型纹理按视图的格式读写（文档「Format casting」）。视图跟着纹理活，句柄不用另外放；
+ * 格式和纹理一样、或者深度格式时答纹理自己 */
+struct kgpu_texture_view {
+    uint64_t texture;
+    uint32_t dxgi_format, reserved;
+    uint64_t view; /* 出 */
 };
 
 struct kgpu_buffer_create {
@@ -193,6 +202,7 @@ enum {
     KGPU_OP_INDEX_BUFFER,        /* struct kgpu_op_index_buffer */
     KGPU_OP_DRAW_INDEXED,        /* struct kgpu_op_draw_indexed */
     KGPU_OP_INDIRECT,            /* struct kgpu_op_indirect */
+    KGPU_OP_COPY_TEXTURE,        /* struct kgpu_op_copy_texture */
 };
 
 struct kgpu_op_clear_color {
@@ -202,13 +212,25 @@ struct kgpu_op_clear_color {
     float rgba[4];
 };
 
+/* 纹理和缓冲之间拷一块：纹理那边从 (x, y, z) 起拷 width x height x depth 个像素（三维的 z 是片，数组的是 layer）；
+ * 缓冲那边从 buffer_offset 起，一行（块压缩是一行块）row_pitch 字节、一片 image_bytes 字节。
+ * 块压缩格式的宽高按块凑整给，Mac 那一半拷的时候夹到这一级 mip 的边上 */
 struct kgpu_op_copy_texture_to_buffer {
     struct kgpu_op head;
     uint64_t texture, buffer;
-    uint64_t buffer_offset;
+    uint64_t buffer_offset, image_bytes;
     uint32_t mip, layer;
-    uint32_t x, y, width, height;
+    uint32_t x, y, z, width, height, depth;
     uint32_t row_pitch, reserved;
+};
+
+/* 纹理拷到纹理：宽高深为 0 是从起点拷到这一级 mip 的边 */
+struct kgpu_op_copy_texture {
+    struct kgpu_op head;
+    uint64_t to, from;
+    uint32_t to_mip, to_layer, to_x, to_y, to_z;
+    uint32_t from_mip, from_layer, from_x, from_y, from_z;
+    uint32_t width, height, depth, reserved;
 };
 
 /* 渲染目标：CPU 描述符在录命令的那一刻读出来，所以这里直接带纹理 */

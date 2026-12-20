@@ -5,6 +5,7 @@
 // Objective-C++：着色器翻译（../dxil，C++）直接在这里调。
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
+#import <objc/runtime.h>
 #include "../kgpu.h"
 #include "../dxil/dxil.h"
 #include <map>
@@ -76,20 +77,26 @@ static unsigned device_info(void *raw)
     return STATUS_SUCCESS;
 }
 
-// DXGI_FORMAT 的数 → Metal 的像素格式。数照公开文档「DXGI_FORMAT enumeration」；先放探针和最常见的几种，用到再加。
+// DXGI_FORMAT 的数 → Metal 的像素格式、哪一类（表在 ../formats.h，两半共用）
 static MTLPixelFormat pixel_format(uint32_t dxgi)
 {
     switch (dxgi) {
-    case 2: return MTLPixelFormatRGBA32Float;    // R32G32B32A32_FLOAT
-    case 10: return MTLPixelFormatRGBA16Float;   // R16G16B16A16_FLOAT
-    case 24: return MTLPixelFormatRGB10A2Unorm;  // R10G10B10A2_UNORM
-    case 28: return MTLPixelFormatRGBA8Unorm;    // R8G8B8A8_UNORM
-    case 29: return MTLPixelFormatRGBA8Unorm_sRGB;
-    case 41: return MTLPixelFormatR32Float;      // R32_FLOAT
-    case 61: return MTLPixelFormatR8Unorm;       // R8_UNORM
-    case 87: return MTLPixelFormatBGRA8Unorm;    // B8G8R8A8_UNORM
-    case 91: return MTLPixelFormatBGRA8Unorm_sRGB;
+#define F(number, name, bytes, block, metal, kind) \
+    case number: return MTLPixelFormat##metal;
+#include "../formats.h"
+#undef F
     default: return MTLPixelFormatInvalid;
+    }
+}
+
+static int format_kind(uint32_t dxgi)
+{
+    switch (dxgi) {
+#define F(number, name, bytes, block, metal, kind) \
+    case number: return kind;
+#include "../formats.h"
+#undef F
+    default: return -1;
     }
 }
 
@@ -150,18 +157,29 @@ static MTLVertexFormat vertex_format(uint32_t dxgi, uint32_t &bytes)
 static MTLTextureDescriptor *texture_descriptor(const struct kgpu_texture_create *args, MTLStorageMode storage)
 {
     MTLPixelFormat format = (args->use & KGPU_USE_DEPTH_STENCIL) ? depth_format(args->dxgi_format) : pixel_format(args->dxgi_format);
-    if (format == MTLPixelFormatInvalid || args->dimension != 2) return nil;
+    if (format == MTLPixelFormatInvalid || args->dimension < 1 || args->dimension > 3) return nil;
     MTLTextureDescriptor *desc = [MTLTextureDescriptor new];
-    desc.textureType = args->depth_or_layers > 1 ? MTLTextureType2DArray : MTLTextureType2D;
+    uint32_t layers = MAX(args->depth_or_layers, 1u);
+    if (args->dimension == 3) {
+        desc.textureType = MTLTextureType3D;
+        desc.depth = layers;
+        layers = 1;
+    } else if (args->dimension == 1) {
+        desc.textureType = layers > 1 ? MTLTextureType1DArray : MTLTextureType1D;
+    } else {
+        desc.textureType = layers > 1 ? MTLTextureType2DArray : MTLTextureType2D;
+    }
     desc.pixelFormat = format;
     desc.width = args->width;
-    desc.height = args->height;
-    desc.arrayLength = MAX(args->depth_or_layers, 1u);
+    desc.height = args->dimension == 1 ? 1 : args->height;
+    desc.arrayLength = layers;
     desc.mipmapLevelCount = MAX(args->mips, 1u);
     desc.storageMode = storage;
     MTLTextureUsage use = MTLTextureUsageShaderRead;
     if (args->use & (KGPU_USE_RENDER_TARGET | KGPU_USE_DEPTH_STENCIL)) use |= MTLTextureUsageRenderTarget;
     if (args->use & KGPU_USE_SHADER_WRITE) use |= MTLTextureUsageShaderWrite;
+    // 无类型的要能换格式看；别的不加（加了 Metal 可能不再无损压缩它）
+    if (format_kind(args->dxgi_format) == KGPU_FORMAT_TYPELESS) use |= MTLTextureUsagePixelFormatView;
     desc.usage = use;
     return desc;
 }
@@ -177,6 +195,46 @@ static unsigned texture_create(void *raw)
     if (!texture) return STATUS_NO_MEMORY;
     args->texture = give(texture);
     return STATUS_SUCCESS;
+}
+
+// 换格式的视图挂在纹理身上（objc_setAssociatedObject，公开的运行时接口），纹理没了视图跟着没
+static char views_key;
+static unsigned texture_view(void *raw)
+{
+    struct kgpu_texture_view *args = (struct kgpu_texture_view *)raw;
+    id<MTLTexture> texture = borrow(args->texture);
+    args->view = args->texture;
+    if (!texture) return STATUS_INVALID_PARAMETER;
+    MTLPixelFormat format = pixel_format(args->dxgi_format);
+    if (format == MTLPixelFormatInvalid || format == texture.pixelFormat || format_kind(args->dxgi_format) == KGPU_FORMAT_DEPTH ||
+        (texture.pixelFormat >= MTLPixelFormatDepth16Unorm && texture.pixelFormat <= MTLPixelFormatX24_Stencil8))
+        return STATUS_SUCCESS;
+    @synchronized(texture) {
+        NSMutableDictionary *views = objc_getAssociatedObject(texture, &views_key);
+        if (!views) {
+            views = [NSMutableDictionary new];
+            objc_setAssociatedObject(texture, &views_key, views, OBJC_ASSOCIATION_RETAIN);
+        }
+        id<MTLTexture> view = views[@(format)];
+        if (!view) {
+            view = [texture newTextureViewWithPixelFormat:format];
+            if (!view) return STATUS_NOT_SUPPORTED;
+            views[@(format)] = view;
+        }
+        args->view = (uint64_t)(uintptr_t)(__bridge void *)view;
+    }
+    return STATUS_SUCCESS;
+}
+
+// 这一级 mip 从 (x, y, z) 起还剩多大：块压缩的宽高按块凑整给过来，拷的时候夹到边上
+static MTLSize clamp_size(id<MTLTexture> texture, uint32_t mip, uint32_t x, uint32_t y, uint32_t z, uint32_t width, uint32_t height, uint32_t depth)
+{
+    NSUInteger w = MAX(texture.width >> mip, (NSUInteger)1), h = MAX(texture.height >> mip, (NSUInteger)1),
+               d = texture.textureType == MTLTextureType3D ? MAX(texture.depth >> mip, (NSUInteger)1) : 1;
+    w = x < w ? w - x : 0;
+    h = y < h ? h - y : 0;
+    d = z < d ? d - z : 0;
+    return MTLSizeMake(width ? MIN((NSUInteger)width, w) : w, height ? MIN((NSUInteger)height, h) : h, depth ? MIN((NSUInteger)depth, d) : d);
 }
 
 static unsigned allocation_info(void *raw)
@@ -972,20 +1030,32 @@ static unsigned execute(void *raw)
                 r.stencil_ref = ((const struct kgpu_op_stencil_ref *)op)->value;
                 if (r.render) [r.render setStencilReferenceValue:r.stencil_ref];
                 break;
-            case KGPU_OP_COPY_TEXTURE_TO_BUFFER: {
-                const struct kgpu_op_copy_texture_to_buffer *copy = (const struct kgpu_op_copy_texture_to_buffer *)op;
-                [r.blitter() copyFromTexture:borrow(copy->texture) sourceSlice:copy->layer sourceLevel:copy->mip
-                                sourceOrigin:MTLOriginMake(copy->x, copy->y, 0) sourceSize:MTLSizeMake(copy->width, copy->height, 1)
-                                    toBuffer:borrow(copy->buffer) destinationOffset:copy->buffer_offset
-                      destinationBytesPerRow:copy->row_pitch destinationBytesPerImage:(NSUInteger)copy->row_pitch * copy->height];
-                break;
-            }
+            case KGPU_OP_COPY_TEXTURE_TO_BUFFER:
             case KGPU_OP_COPY_BUFFER_TO_TEXTURE: {
                 const struct kgpu_op_copy_texture_to_buffer *copy = (const struct kgpu_op_copy_texture_to_buffer *)op;
-                [r.blitter() copyFromBuffer:borrow(copy->buffer) sourceOffset:copy->buffer_offset sourceBytesPerRow:copy->row_pitch
-                        sourceBytesPerImage:(NSUInteger)copy->row_pitch * copy->height sourceSize:MTLSizeMake(copy->width, copy->height, 1)
-                                  toTexture:borrow(copy->texture) destinationSlice:copy->layer destinationLevel:copy->mip
-                          destinationOrigin:MTLOriginMake(copy->x, copy->y, 0)];
+                id<MTLTexture> texture = borrow(copy->texture);
+                MTLSize size = clamp_size(texture, copy->mip, copy->x, copy->y, copy->z, copy->width, copy->height, copy->depth);
+                if (!size.width || !size.height || !size.depth) break;
+                // 一维、二维的整片字节数 Metal 要给 0 或者按行算的；三维才是真的一片
+                NSUInteger image = texture.textureType == MTLTextureType3D ? (NSUInteger)copy->image_bytes : 0;
+                if (op->op == KGPU_OP_COPY_TEXTURE_TO_BUFFER)
+                    [r.blitter() copyFromTexture:texture sourceSlice:copy->layer sourceLevel:copy->mip sourceOrigin:MTLOriginMake(copy->x, copy->y, copy->z)
+                                      sourceSize:size toBuffer:borrow(copy->buffer) destinationOffset:copy->buffer_offset
+                          destinationBytesPerRow:copy->row_pitch destinationBytesPerImage:image];
+                else
+                    [r.blitter() copyFromBuffer:borrow(copy->buffer) sourceOffset:copy->buffer_offset sourceBytesPerRow:copy->row_pitch
+                            sourceBytesPerImage:image sourceSize:size toTexture:texture destinationSlice:copy->layer destinationLevel:copy->mip
+                              destinationOrigin:MTLOriginMake(copy->x, copy->y, copy->z)];
+                break;
+            }
+            case KGPU_OP_COPY_TEXTURE: {
+                const struct kgpu_op_copy_texture *copy = (const struct kgpu_op_copy_texture *)op;
+                id<MTLTexture> from = borrow(copy->from), to = borrow(copy->to);
+                MTLSize size = clamp_size(from, copy->from_mip, copy->from_x, copy->from_y, copy->from_z, copy->width, copy->height, copy->depth);
+                if (!size.width || !size.height || !size.depth) break;
+                [r.blitter() copyFromTexture:from sourceSlice:copy->from_layer sourceLevel:copy->from_mip
+                                sourceOrigin:MTLOriginMake(copy->from_x, copy->from_y, copy->from_z) sourceSize:size toTexture:to
+                            destinationSlice:copy->to_layer destinationLevel:copy->to_mip destinationOrigin:MTLOriginMake(copy->to_x, copy->to_y, copy->to_z)];
                 break;
             }
             case KGPU_OP_SET_TARGETS: {
@@ -1212,9 +1282,9 @@ static unsigned wait_idle(void *raw)
 typedef unsigned (*entry)(void *);
 extern "C" __attribute__((visibility("default"))) const entry __wine_unix_call_funcs[KGPU_CALL_COUNT] = {
     device_info, texture_create, buffer_create, release_object, execute, wait_idle, pipeline_create, root_create, sampler_create, heap_create,
-    allocation_info,
+    allocation_info, texture_view,
 };
 static_assert(KGPU_DEVICE_INFO == 0 && KGPU_TEXTURE_CREATE == 1 && KGPU_BUFFER_CREATE == 2 && KGPU_RELEASE == 3 && KGPU_EXECUTE == 4 &&
                   KGPU_WAIT_IDLE == 5 && KGPU_PIPELINE_CREATE == 6 && KGPU_ROOT_CREATE == 7 && KGPU_SAMPLER_CREATE == 8 &&
-                  KGPU_HEAP_CREATE == 9 && KGPU_ALLOCATION_INFO == 10,
+                  KGPU_HEAP_CREATE == 9 && KGPU_ALLOCATION_INFO == 10 && KGPU_TEXTURE_VIEW == 11,
               "表的次序要和 kgpu_call 一样");

@@ -33,7 +33,7 @@ D3D12/virtual_address	hr=00000000 resource=32 process=47
 D3D12/format_rgba8	hr=00000000 rendertarget=1 texture2d=1
 D3D12/queue	hr=00000000
 D3D12/clock	frequency=00000000 positive=1 calibration=00000000 cpu_inside=1 forward=1
-D3D12/info_clock	frequency=10000000 qpc=10000000 gpu_step=242851 cpu_step=242851
+D3D12/info_clock	frequency=10000000 qpc=10000000 gpu_step=207533 cpu_step=207533
 D3D12/allocator	hr=00000000
 D3D12/list	hr=00000000
 D3D12/fence	hr=00000000 completed=0
@@ -83,5 +83,20 @@ D3D12/indirect_indexed_count	close=00000000 wait=0 covered=484 yellow=484 (20,44
 D3D12/indirect_indexed_zero	close=00000000 wait=0 covered=0 yellow=0 (20,44)=0,0,0 (44,44)=0,0,0 (20,20)=0,0,0 (44,20)=0,0,0 (32,32)=0,0,0 (60,4)=0,0,0 removed=00000000
 D3D12/indirect_indexed_clamp	close=00000000 wait=0 covered=968 yellow=484 (20,44)=23,145,133 (44,44)=0,0,0 (20,20)=0,0,0 (44,20)=255,255,0 (32,32)=0,0,0 (60,4)=0,0,0 removed=00000000
 D3D12/indirect_dispatch	close=00000000 wait=0 all:[0]=7,[64]=65735,sum=4219264 count1:[0]=7,[64]=0,sum=6336 count0:[0]=0,[64]=0,sum=0 max1:[0]=7,[64]=0,sum=6336 removed=00000000
+D3D12/footprint_bc1	0:100x32x1/256/8/200 2048:52x16x1/256/4/104 total=2920
+D3D12/footprint_bc7	0:100x32x1/512/8/400 4096:52x16x1/256/4/208 total=5072
+D3D12/footprint_bc4_small	0:8x8x1/256/2/16 512:4x4x1/256/1/8 1024:4x4x1/256/1/8 1536:4x4x1/256/1/8 total=1544
+D3D12/footprint_rgba16f	0:100x30x1/1024/30/800 30720:50x15x1/512/15/400 total=38288
+D3D12/footprint_r11g11b10	0:100x30x1/512/30/400 total=15248
+D3D12/footprint_r8	0:100x30x1/256/30/100 7680:50x15x1/256/15/50 total=11314
+D3D12/footprint_rgba32f	0:7x3x1/256/3/112 total=624
+D3D12/footprint_typeless	0:100x30x1/512/30/400 total=15248
+D3D12/footprint_volume	0:20x10x5/256/10/80 12800:10x5x2/256/5/40 total=15144
+D3D12/footprint_array	0:16x16x1/256/16/64 4096:8x8x1/256/8/32 6144:16x16x1/256/16/64 10240:8x8x1/256/8/32 12288:16x16x1/256/16/64 16384:8x8x1/256/8/32 total=18208
+D3D12/footprint_line	0:50x1x1/256/1/200 512:50x1x1/256/1/200 total=712
+D3D12/footprint_middle	offset=1000 8x8 pitch=256 total=1824
+D3D12/typeless_views	close=00000000 wait=0 28:128,64,255,0 29:188,137,255,0 91:255,137,188,0 10:3800,3400,3c00,0000 removed=00000000
+D3D12/shapes	close=00000000 wait=0 bc1:wrong=0 bc7:wrong=0 volume:wrong=0 array:wrong=0 line:wrong=0 rgba16f:wrong=0 removed=00000000
+D3D12/shapes_copy	block=0 array=0 slice=0
 D3D12/release	0
 END	ok

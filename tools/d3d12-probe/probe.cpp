@@ -1541,6 +1541,336 @@ static void dispatch_indirect(ID3D12Device *device)
     root->Release();
 }
 
+// ---- 格式和纹理形状：拷贝摆法、无类型纹理换格式的视图、块压缩来回拷、三维、数组、一维 ----
+static D3D12_RESOURCE_DESC texture_desc(D3D12_RESOURCE_DIMENSION dimension, DXGI_FORMAT format, UINT64 width, UINT height, UINT16 depth, UINT16 mips,
+                                        D3D12_RESOURCE_FLAGS flags = D3D12_RESOURCE_FLAG_NONE)
+{
+    D3D12_RESOURCE_DESC desc = {};
+    desc.Dimension = dimension;
+    desc.Width = width;
+    desc.Height = height;
+    desc.DepthOrArraySize = depth;
+    desc.MipLevels = mips;
+    desc.Format = format;
+    desc.SampleDesc.Count = 1;
+    desc.Flags = flags;
+    return desc;
+}
+
+static ID3D12Resource *make_resource(ID3D12Device *device, const D3D12_RESOURCE_DESC &desc, D3D12_RESOURCE_STATES state, HRESULT *result = NULL)
+{
+    D3D12_HEAP_PROPERTIES properties = {};
+    properties.Type = D3D12_HEAP_TYPE_DEFAULT;
+    ID3D12Resource *made = NULL;
+    HRESULT hr = device->CreateCommittedResource(&properties, D3D12_HEAP_FLAG_NONE, &desc, state, NULL, IID_PPV_ARGS(&made));
+    if (result) *result = hr;
+    return made;
+}
+
+static void footprints(ID3D12Device *device)
+{
+    static const struct {
+        const char *name;
+        D3D12_RESOURCE_DIMENSION dimension;
+        DXGI_FORMAT format;
+        UINT64 width;
+        UINT height;
+        UINT16 depth, mips;
+    } cases[] = {
+        { "bc1", D3D12_RESOURCE_DIMENSION_TEXTURE2D, DXGI_FORMAT_BC1_UNORM, 100, 30, 1, 2 },
+        { "bc7", D3D12_RESOURCE_DIMENSION_TEXTURE2D, DXGI_FORMAT_BC7_UNORM, 100, 30, 1, 2 },
+        { "bc4_small", D3D12_RESOURCE_DIMENSION_TEXTURE2D, DXGI_FORMAT_BC4_UNORM, 8, 8, 1, 4 },
+        { "rgba16f", D3D12_RESOURCE_DIMENSION_TEXTURE2D, DXGI_FORMAT_R16G16B16A16_FLOAT, 100, 30, 1, 2 },
+        { "r11g11b10", D3D12_RESOURCE_DIMENSION_TEXTURE2D, DXGI_FORMAT_R11G11B10_FLOAT, 100, 30, 1, 1 },
+        { "r8", D3D12_RESOURCE_DIMENSION_TEXTURE2D, DXGI_FORMAT_R8_UNORM, 100, 30, 1, 2 },
+        { "rgba32f", D3D12_RESOURCE_DIMENSION_TEXTURE2D, DXGI_FORMAT_R32G32B32A32_FLOAT, 7, 3, 1, 1 },
+        { "typeless", D3D12_RESOURCE_DIMENSION_TEXTURE2D, DXGI_FORMAT_R8G8B8A8_TYPELESS, 100, 30, 1, 1 },
+        { "volume", D3D12_RESOURCE_DIMENSION_TEXTURE3D, DXGI_FORMAT_R8G8B8A8_UNORM, 20, 10, 5, 2 },
+        { "array", D3D12_RESOURCE_DIMENSION_TEXTURE2D, DXGI_FORMAT_R8G8B8A8_UNORM, 16, 16, 3, 2 },
+        { "line", D3D12_RESOURCE_DIMENSION_TEXTURE1D, DXGI_FORMAT_R8G8B8A8_UNORM, 50, 1, 2, 1 },
+    };
+    for (const auto &c : cases) {
+        D3D12_RESOURCE_DESC desc = texture_desc(c.dimension, c.format, c.width, c.height, c.depth, c.mips);
+        UINT count = c.mips * (c.dimension == D3D12_RESOURCE_DIMENSION_TEXTURE3D ? 1 : c.depth);
+        D3D12_PLACED_SUBRESOURCE_FOOTPRINT layouts[8] = {};
+        UINT rows[8] = {};
+        UINT64 sizes[8] = {}, total = 0;
+        device->GetCopyableFootprints(&desc, 0, count, 0, layouts, rows, sizes, &total);
+        char said[900] = "";
+        for (UINT i = 0; i < count; i++) {
+            size_t used = strlen(said);
+            const D3D12_SUBRESOURCE_FOOTPRINT &f = layouts[i].Footprint;
+            snprintf(said + used, sizeof said - used, "%s%llu:%ux%ux%u/%u/%u/%llu", i ? " " : "", (unsigned long long)layouts[i].Offset, f.Width, f.Height, f.Depth,
+                     f.RowPitch, rows[i], (unsigned long long)sizes[i]);
+        }
+        char name[48];
+        snprintf(name, sizeof name, "footprint_%s", c.name);
+        line(name, "%s total=%llu", said, (unsigned long long)total);
+    }
+    // 从中间一个子资源起问（数组第 2 层的 mip 1），基准偏移 1000
+    D3D12_RESOURCE_DESC desc = texture_desc(D3D12_RESOURCE_DIMENSION_TEXTURE2D, DXGI_FORMAT_R8G8B8A8_UNORM, 16, 16, 3, 2);
+    D3D12_PLACED_SUBRESOURCE_FOOTPRINT layout = {};
+    UINT64 total = 0;
+    device->GetCopyableFootprints(&desc, 3, 1, 1000, &layout, NULL, NULL, &total);
+    line("footprint_middle", "offset=%llu %ux%u pitch=%u total=%llu", (unsigned long long)layout.Offset, layout.Footprint.Width, layout.Footprint.Height,
+         layout.Footprint.RowPitch, (unsigned long long)total);
+}
+
+// 一个纹理的几个子资源：按 GetCopyableFootprints 摆进上传缓冲（每个字节照 value(子资源, 层或片, 行, 字节) 填），拷进纹理
+struct Staged {
+    ID3D12Resource *buffer = NULL;
+    D3D12_PLACED_SUBRESOURCE_FOOTPRINT layouts[8] = {};
+    UINT rows[8] = {};
+    UINT64 sizes[8] = {}, total = 0;
+    UINT first = 0, count = 0;
+    BYTE *mapped = NULL;
+    ~Staged()
+    {
+        if (buffer) buffer->Release();
+    }
+    BYTE *at(UINT i, UINT z, UINT row) { return mapped + layouts[i].Offset + ((UINT64)z * rows[i] + row) * layouts[i].Footprint.RowPitch; }
+};
+
+template <typename Value> static bool stage_upload(ID3D12Device *device, ID3D12GraphicsCommandList *list, ID3D12Resource *texture, UINT first, UINT count, Staged &staged, Value value)
+{
+    D3D12_RESOURCE_DESC desc = texture->GetDesc();
+    staged.first = first;
+    staged.count = count;
+    device->GetCopyableFootprints(&desc, first, count, 0, staged.layouts, staged.rows, staged.sizes, &staged.total);
+    staged.buffer = make_buffer(device, D3D12_HEAP_TYPE_UPLOAD, staged.total, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_GENERIC_READ);
+    if (!staged.buffer || FAILED(staged.buffer->Map(0, NULL, (void **)&staged.mapped)) || !staged.mapped) return false;
+    for (UINT i = 0; i < count; i++)
+        for (UINT z = 0; z < staged.layouts[i].Footprint.Depth; z++)
+            for (UINT r = 0; r < staged.rows[i]; r++)
+                for (UINT64 b = 0; b < staged.sizes[i]; b++) staged.at(i, z, r)[b] = value(first + i, z, r, (UINT)b);
+    staged.buffer->Unmap(0, NULL);
+    staged.mapped = NULL;
+    for (UINT i = 0; i < count; i++) {
+        D3D12_TEXTURE_COPY_LOCATION to = {}, from = {};
+        to.pResource = texture;
+        to.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+        to.SubresourceIndex = first + i;
+        from.pResource = staged.buffer;
+        from.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+        from.PlacedFootprint = staged.layouts[i];
+        list->CopyTextureRegion(&to, 0, 0, 0, &from, NULL);
+    }
+    return true;
+}
+
+static bool stage_readback(ID3D12Device *device, ID3D12GraphicsCommandList *list, ID3D12Resource *texture, UINT first, UINT count, Staged &staged)
+{
+    D3D12_RESOURCE_DESC desc = texture->GetDesc();
+    staged.first = first;
+    staged.count = count;
+    device->GetCopyableFootprints(&desc, first, count, 0, staged.layouts, staged.rows, staged.sizes, &staged.total);
+    staged.buffer = make_buffer(device, D3D12_HEAP_TYPE_READBACK, staged.total, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_COPY_DEST);
+    if (!staged.buffer) return false;
+    for (UINT i = 0; i < count; i++) {
+        D3D12_TEXTURE_COPY_LOCATION to = {}, from = {};
+        from.pResource = texture;
+        from.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+        from.SubresourceIndex = first + i;
+        to.pResource = staged.buffer;
+        to.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+        to.PlacedFootprint = staged.layouts[i];
+        list->CopyTextureRegion(&to, 0, 0, 0, &from, NULL);
+    }
+    return true;
+}
+
+// 读回来的和填进去的比：每个子资源一样的字节数（只比每行有内容的部分）
+template <typename Value> static unsigned count_same(Staged &staged, Value value)
+{
+    unsigned same = 0, all = 0;
+    if (FAILED(staged.buffer->Map(0, NULL, (void **)&staged.mapped)) || !staged.mapped) return ~0u;
+    for (UINT i = 0; i < staged.count; i++)
+        for (UINT z = 0; z < staged.layouts[i].Footprint.Depth; z++)
+            for (UINT r = 0; r < staged.rows[i]; r++)
+                for (UINT64 b = 0; b < staged.sizes[i]; b++, all++) same += staged.at(i, z, r)[b] == value(staged.first + i, z, r, (UINT)b);
+    staged.buffer->Unmap(0, NULL);
+    staged.mapped = NULL;
+    return all - same;
+}
+
+// 无类型纹理：建成 R8G8B8A8_TYPELESS、B8G8R8A8_TYPELESS，渲染目标视图分别用 UNORM 和 UNORM_SRGB 清成 (0.5, 0.25, 1, 0)，读回一个像素的字节
+static void typeless_views(ID3D12Device *device)
+{
+    Submit gpu;
+    if (!gpu.open(device, D3D12_COMMAND_LIST_TYPE_DIRECT)) {
+        line("typeless_views", "setup failed");
+        return;
+    }
+    static const struct { DXGI_FORMAT resource, view; } cases[] = {
+        { DXGI_FORMAT_R8G8B8A8_TYPELESS, DXGI_FORMAT_R8G8B8A8_UNORM },
+        { DXGI_FORMAT_R8G8B8A8_TYPELESS, DXGI_FORMAT_R8G8B8A8_UNORM_SRGB },
+        { DXGI_FORMAT_B8G8R8A8_TYPELESS, DXGI_FORMAT_B8G8R8A8_UNORM_SRGB },
+        { DXGI_FORMAT_R16G16B16A16_TYPELESS, DXGI_FORMAT_R16G16B16A16_FLOAT },
+    };
+    const UINT n = sizeof cases / sizeof cases[0];
+    ID3D12Resource *textures[n] = {};
+    Staged back[n];
+    D3D12_DESCRIPTOR_HEAP_DESC heap_desc = {};
+    heap_desc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_RTV;
+    heap_desc.NumDescriptors = n;
+    ID3D12DescriptorHeap *heap = NULL;
+    ID3D12GraphicsCommandList *list = NULL;
+    HRESULT created[n] = {};
+    if (FAILED(device->CreateDescriptorHeap(&heap_desc, IID_PPV_ARGS(&heap))) ||
+        FAILED(device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, gpu.allocator, NULL, IID_PPV_ARGS(&list)))) {
+        line("typeless_views", "heap or list failed");
+        return;
+    }
+    UINT step = device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_RTV);
+    const float color[4] = { 0.5f, 0.25f, 1.0f, 0.0f };
+    for (UINT i = 0; i < n; i++) {
+        D3D12_RESOURCE_DESC desc = texture_desc(D3D12_RESOURCE_DIMENSION_TEXTURE2D, cases[i].resource, 4, 4, 1, 1, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET);
+        textures[i] = make_resource(device, desc, D3D12_RESOURCE_STATE_RENDER_TARGET, &created[i]);
+        if (!textures[i]) continue;
+        D3D12_CPU_DESCRIPTOR_HANDLE rtv = heap->GetCPUDescriptorHandleForHeapStart();
+        rtv.ptr += i * step;
+        D3D12_RENDER_TARGET_VIEW_DESC view = {};
+        view.Format = cases[i].view;
+        view.ViewDimension = D3D12_RTV_DIMENSION_TEXTURE2D;
+        device->CreateRenderTargetView(textures[i], &view, rtv);
+        list->ClearRenderTargetView(rtv, color, 0, NULL);
+        barrier(list, textures[i], D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_COPY_SOURCE);
+        stage_readback(device, list, textures[i], 0, 1, back[i]);
+    }
+    HRESULT closed = list->Close();
+    DWORD waited = gpu.run(list);
+    char said[600] = "";
+    for (UINT i = 0; i < n; i++) {
+        size_t used = strlen(said);
+        BYTE *p = NULL;
+        if (!textures[i] || !back[i].buffer || FAILED(back[i].buffer->Map(0, NULL, (void **)&p)) || !p) {
+            snprintf(said + used, sizeof said - used, " %u:create=%08lx", (unsigned)cases[i].view, created[i]);
+            continue;
+        }
+        const BYTE *q = p + back[i].layouts[0].Offset + back[i].layouts[0].Footprint.RowPitch + (cases[i].resource == DXGI_FORMAT_R16G16B16A16_TYPELESS ? 8 : 4);
+        if (cases[i].resource == DXGI_FORMAT_R16G16B16A16_TYPELESS)
+            snprintf(said + used, sizeof said - used, " %u:%02x%02x,%02x%02x,%02x%02x,%02x%02x", (unsigned)cases[i].view, q[1], q[0], q[3], q[2], q[5], q[4], q[7], q[6]);
+        else
+            snprintf(said + used, sizeof said - used, " %u:%u,%u,%u,%u", (unsigned)cases[i].view, q[0], q[1], q[2], q[3]);
+        back[i].buffer->Unmap(0, NULL);
+    }
+    line("typeless_views", "close=%08lx wait=%lu%s removed=%08lx", closed, waited, said, device->GetDeviceRemovedReason());
+    for (auto *texture : textures)
+        if (texture) texture->Release();
+    list->Release();
+    heap->Release();
+}
+
+// 块压缩、三维、数组、一维：填进去再读回来，数不一样的字节；块压缩再从一张拷一块到另一张，三维读一片，数组整个拷到另一张
+static void texture_shapes(ID3D12Device *device)
+{
+    Submit gpu;
+    ID3D12GraphicsCommandList *list = NULL;
+    if (!gpu.open(device, D3D12_COMMAND_LIST_TYPE_DIRECT) ||
+        FAILED(device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, gpu.allocator, NULL, IID_PPV_ARGS(&list)))) {
+        line("shapes", "setup failed");
+        return;
+    }
+    auto pattern = [](UINT sub, UINT z, UINT row, UINT b) { return (BYTE)(sub * 71 + z * 29 + row * 13 + b * 7 + 3); };
+    struct Shape {
+        const char *name;
+        D3D12_RESOURCE_DESC desc;
+        UINT subresources;
+        ID3D12Resource *texture = NULL;
+        HRESULT created = S_OK;
+        Staged up, back;
+    } shapes[] = {
+        { "bc1", texture_desc(D3D12_RESOURCE_DIMENSION_TEXTURE2D, DXGI_FORMAT_BC1_UNORM, 8, 8, 1, 2), 2 },
+        { "bc7", texture_desc(D3D12_RESOURCE_DIMENSION_TEXTURE2D, DXGI_FORMAT_BC7_UNORM, 12, 8, 1, 1), 1 },
+        { "volume", texture_desc(D3D12_RESOURCE_DIMENSION_TEXTURE3D, DXGI_FORMAT_R8G8B8A8_UNORM, 4, 4, 3, 1), 1 },
+        { "array", texture_desc(D3D12_RESOURCE_DIMENSION_TEXTURE2D, DXGI_FORMAT_R8G8B8A8_UNORM, 4, 4, 3, 2), 6 },
+        { "line", texture_desc(D3D12_RESOURCE_DIMENSION_TEXTURE1D, DXGI_FORMAT_R8G8B8A8_UNORM, 8, 1, 1, 1), 1 },
+        { "rgba16f", texture_desc(D3D12_RESOURCE_DIMENSION_TEXTURE2D, DXGI_FORMAT_R16G16B16A16_FLOAT, 5, 3, 1, 1), 1 },
+    };
+    for (auto &shape : shapes) {
+        shape.texture = make_resource(device, shape.desc, D3D12_RESOURCE_STATE_COPY_DEST, &shape.created);
+        if (!shape.texture) continue;
+        stage_upload(device, list, shape.texture, 0, shape.subresources, shape.up, pattern);
+        barrier(list, shape.texture, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_COPY_SOURCE);
+        stage_readback(device, list, shape.texture, 0, shape.subresources, shape.back);
+    }
+    // 一张一层的 BC1 8x8：从 shapes[0] 的 mip 0 拷右下那一块 (4,4)-(8,8) 到它的 (0,0)；
+    // 一张 4x4x3 的数组（两级 mip）：整个拷（CopyResource）；三维的读第 1 片（盒子 z 1～2）
+    ID3D12Resource *block_target = make_resource(device, texture_desc(D3D12_RESOURCE_DIMENSION_TEXTURE2D, DXGI_FORMAT_BC1_UNORM, 8, 8, 1, 1), D3D12_RESOURCE_STATE_COPY_DEST);
+    ID3D12Resource *array_copy = make_resource(device, shapes[3].desc, D3D12_RESOURCE_STATE_COPY_DEST);
+    Staged block_back, array_back;
+    ID3D12Resource *slice_back = NULL;
+    D3D12_PLACED_SUBRESOURCE_FOOTPRINT slice_layout = {};
+    if (block_target && shapes[0].texture) {
+        D3D12_TEXTURE_COPY_LOCATION to = {}, from = {};
+        to.pResource = block_target;
+        to.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+        from.pResource = shapes[0].texture;
+        from.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+        D3D12_BOX box = { 4, 4, 0, 8, 8, 1 };
+        list->CopyTextureRegion(&to, 0, 0, 0, &from, &box);
+        barrier(list, block_target, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_COPY_SOURCE);
+        stage_readback(device, list, block_target, 0, 1, block_back);
+    }
+    if (array_copy && shapes[3].texture) {
+        list->CopyResource(array_copy, shapes[3].texture);
+        barrier(list, array_copy, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_COPY_SOURCE);
+        stage_readback(device, list, array_copy, 0, 6, array_back);
+    }
+    if (shapes[2].texture) {
+        D3D12_RESOURCE_DESC slice = texture_desc(D3D12_RESOURCE_DIMENSION_TEXTURE3D, DXGI_FORMAT_R8G8B8A8_UNORM, 4, 4, 1, 1);
+        UINT64 total = 0;
+        device->GetCopyableFootprints(&slice, 0, 1, 0, &slice_layout, NULL, NULL, &total);
+        slice_back = make_buffer(device, D3D12_HEAP_TYPE_READBACK, total, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_COPY_DEST);
+        D3D12_TEXTURE_COPY_LOCATION to = {}, from = {};
+        to.pResource = slice_back;
+        to.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+        to.PlacedFootprint = slice_layout;
+        from.pResource = shapes[2].texture;
+        from.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+        D3D12_BOX box = { 0, 0, 1, 4, 4, 2 };
+        list->CopyTextureRegion(&to, 0, 0, 0, &from, &box);
+    }
+    HRESULT closed = list->Close();
+    DWORD waited = gpu.run(list);
+    char said[700] = "";
+    for (auto &shape : shapes) {
+        size_t used = strlen(said);
+        if (!shape.texture || !shape.back.buffer)
+            snprintf(said + used, sizeof said - used, " %s:create=%08lx", shape.name, shape.created);
+        else
+            snprintf(said + used, sizeof said - used, " %s:wrong=%u", shape.name, count_same(shape.back, pattern));
+    }
+    line("shapes", "close=%08lx wait=%lu%s removed=%08lx", closed, waited, said, device->GetDeviceRemovedReason());
+    // 拷过去的那一块：BC1 一块 8 字节，(4,4) 那块在源的第 1 行第 1 块
+    unsigned block_wrong = ~0u, array_wrong = ~0u, slice_wrong = ~0u;
+    if (block_back.buffer) {
+        BYTE *p = NULL;
+        if (SUCCEEDED(block_back.buffer->Map(0, NULL, (void **)&p)) && p) {
+            block_wrong = 0;
+            for (UINT b = 0; b < 8; b++) block_wrong += p[block_back.layouts[0].Offset + b] != pattern(0, 0, 1, 8 + b);
+            block_back.buffer->Unmap(0, NULL);
+        }
+    }
+    if (array_back.buffer) array_wrong = count_same(array_back, pattern);
+    if (slice_back) {
+        BYTE *p = NULL;
+        if (SUCCEEDED(slice_back->Map(0, NULL, (void **)&p)) && p) {
+            slice_wrong = 0;
+            for (UINT r = 0; r < 4; r++)
+                for (UINT b = 0; b < 16; b++) slice_wrong += p[slice_layout.Offset + r * slice_layout.Footprint.RowPitch + b] != pattern(0, 1, r, b);
+            slice_back->Unmap(0, NULL);
+        }
+    }
+    line("shapes_copy", "block=%u array=%u slice=%u", block_wrong, array_wrong, slice_wrong);
+    if (slice_back) slice_back->Release();
+    if (array_copy) array_copy->Release();
+    if (block_target) block_target->Release();
+    for (auto &shape : shapes)
+        if (shape.texture) shape.texture->Release();
+    list->Release();
+}
+
 // d3d12.dll 按序号导出的几个函数：有的程序按序号导入（延迟装载），序号对不上就在装载时找不到函数。
 // 打出序号 100～102 各自是不是某个有名字的导出（同一个地址）
 static void ordinals(void)
@@ -1770,6 +2100,9 @@ int main(int argc, char **argv)
     draw_depth(device);
     draw_indexed_and_indirect(device);
     dispatch_indirect(device);
+    footprints(device);
+    typeless_views(device);
+    texture_shapes(device);
     line("release", "%lu", device->Release());
     printf("END\tok\n");
     return 0;
