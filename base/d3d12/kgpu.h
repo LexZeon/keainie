@@ -111,7 +111,8 @@ struct kgpu_input_element {
 #define KGPU_MAX_TARGETS 8
 /* 顶点缓冲在 Metal 里放的位置：从这一号起，输入槽几就加几（低的号留给以后的根参数） */
 #define KGPU_VERTEX_BUFFER_BASE 16u
-#define KGPU_MAX_VERTEX_SLOTS 14u
+#define KGPU_MAX_VERTEX_SLOTS 14u // Metal 这边放顶点缓冲的位置（16～29 号）；一个管线用到的槽依次占
+#define KGPU_INPUT_SLOTS 32u      // D3D12 的输入槽数（D3D12_IA_VERTEX_INPUT_RESOURCE_SLOT_COUNT）
 
 /* 每个渲染目标的混合：照 D3D12_RENDER_TARGET_BLEND_DESC，因子是 D3D12_BLEND 的数、做法是 D3D12_BLEND_OP 的数 */
 struct kgpu_blend {

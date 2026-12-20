@@ -497,6 +497,7 @@ static unsigned release_object(void *raw)
   @public
     std::vector<kdxil::Resource> vertex_resources, fragment_resources, compute_resources; // 着色器要的资源，画之前照根签名找来绑上
     MTLSize threads;                                                                     // 计算着色器一组几个线程
+    uint8_t vertex_index[KGPU_INPUT_SLOTS]; // D3D 的输入槽 → Metal 的第几个顶点缓冲位置（0xff 是没用到）
 }
 @property(strong) id<MTLRenderPipelineState> state;
 @property(strong) id<MTLComputePipelineState> compute;
@@ -567,6 +568,10 @@ static id<MTLFunction> shader_function(struct kgpu_pipeline_create *args, const 
         NSMutableString *all = [NSMutableString stringWithFormat:@"%@ 翻译还不会：", @(which)];
         for (const std::string &what : shader.missing) [all appendFormat:@"%@；", @(what.c_str())];
         say(args, all);
+        return nil;
+    }
+    if (!shader.heap_views.empty()) { // 翻译会了，描述符堆在 GPU 上读还没接上（描述符那一格的布局、资源常驻）：照实不建
+        say(args, [NSString stringWithFormat:@"%@ 从描述符堆里取资源（无绑定），Mac 这边还没接上", @(which)]);
         return nil;
     }
     NSError *failed = nil;
@@ -666,14 +671,16 @@ static unsigned pipeline_create(void *raw)
         // 输入布局：每一项按语义名（不分大小写）和编号对到顶点着色器的输入签名，签名第几项就是 Metal 的第几号属性
         MTLVertexDescriptor *layout = [MTLVertexDescriptor vertexDescriptor];
         const struct kgpu_input_element *elements = (const struct kgpu_input_element *)(uintptr_t)args->elements;
-        uint32_t next_offset[KGPU_MAX_VERTEX_SLOTS] = {};
-        bool slot_used[KGPU_MAX_VERTEX_SLOTS] = {};
+        uint32_t next_offset[KGPU_INPUT_SLOTS] = {};
+        uint8_t vertex_index[KGPU_INPUT_SLOTS];
+        memset(vertex_index, 0xff, sizeof vertex_index);
+        uint32_t vertex_slots = 0;
         for (uint32_t i = 0; i < args->element_count; i++) {
             const struct kgpu_input_element &e = elements[i];
             const char *name = (const char *)(uintptr_t)e.semantic;
             uint32_t bytes;
             MTLVertexFormat format = vertex_format(e.dxgi_format, bytes);
-            if (e.slot >= KGPU_MAX_VERTEX_SLOTS || format == MTLVertexFormatInvalid) {
+            if (e.slot >= KGPU_INPUT_SLOTS || format == MTLVertexFormatInvalid) {
                 say(args, [NSString stringWithFormat:@"输入布局 %@：槽 %u 或格式 %u 还不认", @(name), e.slot, e.dxgi_format]);
                 return STATUS_NOT_SUPPORTED;
             }
@@ -685,18 +692,26 @@ static unsigned pipeline_create(void *raw)
                 if (!strcasecmp(input.semantic.c_str(), name) && index == e.semantic_index) match = &input;
             }
             if (!match) continue; // 着色器不读的项：D3D12 允许布局里多给
+            // D3D12 有 32 个槽、Metal 这边只留了 14 个位置：用到的槽按先后占，画的时候照这张表绑
+            if (vertex_index[e.slot] == 0xff) {
+                if (vertex_slots == KGPU_MAX_VERTEX_SLOTS) {
+                    say(args, [NSString stringWithFormat:@"输入布局用了超过 %u 个顶点缓冲槽", KGPU_MAX_VERTEX_SLOTS]);
+                    return STATUS_NOT_SUPPORTED;
+                }
+                vertex_index[e.slot] = (uint8_t)vertex_slots++;
+            }
+            uint32_t at = KGPU_VERTEX_BUFFER_BASE + vertex_index[e.slot];
             MTLVertexAttributeDescriptor *attribute = layout.attributes[match->id];
             attribute.format = format;
             attribute.offset = offset;
-            attribute.bufferIndex = KGPU_VERTEX_BUFFER_BASE + e.slot;
-            MTLVertexBufferLayoutDescriptor *buffer = layout.layouts[KGPU_VERTEX_BUFFER_BASE + e.slot];
+            attribute.bufferIndex = at;
+            MTLVertexBufferLayoutDescriptor *buffer = layout.layouts[at];
             // 步长在 IASetVertexBuffers 时才给：用 Metal 的动态步长，画的时候和缓冲一起设
             buffer.stride = MTLBufferLayoutStrideDynamic;
             if (e.per_instance) {
                 buffer.stepFunction = e.step_rate ? MTLVertexStepFunctionPerInstance : MTLVertexStepFunctionConstant;
                 buffer.stepRate = e.step_rate;
             }
-            slot_used[e.slot] = true;
         }
         for (const kdxil::Element &input : vs.inputs) {
             if (input.system_value != 0) continue; // 系统值（顶点号、实例号）不从缓冲来
@@ -774,8 +789,8 @@ static unsigned pipeline_create(void *raw)
         pipeline.bias = (float)args->depth_bias;
         pipeline.bias_slope = args->slope_scaled_depth_bias;
         pipeline.bias_clamp = args->depth_bias_clamp;
+        memcpy(pipeline->vertex_index, vertex_index, sizeof vertex_index);
         args->pipeline = give(pipeline);
-        (void)slot_used;
     }
     return STATUS_SUCCESS;
 }
@@ -841,6 +856,7 @@ static id<MTLSamplerState> make_sampler(uint32_t filter, uint32_t u, uint32_t v,
     if (border) d.borderColor = border[3] < 0.5f ? MTLSamplerBorderColorTransparentBlack : border[0] > 0.5f ? MTLSamplerBorderColorOpaqueWhite : MTLSamplerBorderColorOpaqueBlack;
     d.lodMinClamp = MAX(min_lod, 0.0f);
     d.lodMaxClamp = max_lod;
+    d.supportArgumentBuffers = YES; // 第 16 个起的采样器经参数缓冲给（见 kdxil::DIRECT_SAMPLERS）
     return [device() newSamplerStateWithDescriptor:d];
 }
 
@@ -922,7 +938,7 @@ struct Recorder {
         id<MTLBuffer> buffer;
         uint64_t offset;
         uint32_t stride;
-    } vertices[KGPU_MAX_VERTEX_SLOTS] = {};
+    } vertices[KGPU_INPUT_SLOTS] = {};
     uint32_t width = 0, height = 0; // 当前渲染目标的大小（裁剪要夹在里面）
     uint32_t stencil_ref = 0;
     float blend_color[4] = { BLEND_FACTOR_START };
@@ -988,6 +1004,7 @@ struct Recorder {
         id<MTLTexture> texture;
         id<MTLSamplerState> sampler;
         uint32_t shift = 0; // 类型缓冲的视图凑整多出来几个元素
+        uint32_t size = 0;  // 缓冲视图几个字节（根描述符没有大小，答缓冲余下的）
     };
     Found find(const Root &root, const kdxil::Resource &r, uint32_t stage)
     {
@@ -1008,6 +1025,7 @@ struct Recorder {
                 p.reg == r.lower && p.space == r.space) {
                 f.buffer = find_buffer(root.values[i], f.offset);
                 f.kind = f.buffer ? Found::BUFFER : Found::NOTHING;
+                if (f.buffer) f.size = (uint32_t)MIN(f.buffer.length - MIN(f.offset, (uint64_t)f.buffer.length), (uint64_t)UINT32_MAX);
                 return f;
             }
             if (p.type != 0) continue;
@@ -1030,7 +1048,7 @@ struct Recorder {
                         f.kind = f.texture ? Found::TEXTURE : Found::NOTHING;
                         break;
                     }
-                    f.kind = Found::BUFFER, f.buffer = borrow(d->object), f.offset = d->offset;
+                    f.kind = Found::BUFFER, f.buffer = borrow(d->object), f.offset = d->offset, f.size = d->size;
                     break;
                 case KGPU_DESCRIPTOR_CONSTANTS:
                     f.buffer = find_buffer(d->offset, f.offset);
@@ -1057,14 +1075,31 @@ struct Recorder {
         out.assign(f.bytes, f.bytes + f.length / 4);
         out.resize(MAX((out.size() + 3) / 4 * 4, (size_t)4), 0);
     }
+    // 第 16 个起的采样器：参数缓冲里一个接一个放 gpuResourceID（Metal 3，macOS 13 起）
+    static bool more_sampler(std::vector<uint64_t> &more, uint32_t slot, id<MTLSamplerState> sampler)
+    {
+        if (@available(macOS 13.0, *)) {
+            size_t at = slot - kdxil::DIRECT_SAMPLERS;
+            more.resize(MAX(more.size(), at + 1));
+            more[at] = sampler.gpuResourceID._impl;
+            return true;
+        }
+        return false;
+    }
     // 画、算之前把着色器要的资源都绑上（第一版每次都绑一遍；以后按改过的绑）。找不到来处答 false
     bool bind_render(uint32_t stage, const std::vector<kdxil::Resource> &resources)
     {
         std::vector<uint32_t> scratch, shifts;
+        std::vector<uint64_t> more;
         bool vertex = stage == 1;
         for (const kdxil::Resource &r : resources) {
             Found f = find(roots[0], r, stage);
+            if (f.kind == Found::SAMPLER && r.slot >= kdxil::DIRECT_SAMPLERS) {
+                if (vertex || !more_sampler(more, r.slot, f.sampler)) return false;
+                continue;
+            }
             if (r.shape == 10) shifts.resize(MAX(shifts.size(), (size_t)r.slot + 1)), shifts[r.slot] = f.shift;
+            if (r.sized) shifts.resize(MAX(shifts.size(), (size_t)kdxil::BUFFER_SIZE_BASE + r.slot + 1)), shifts[kdxil::BUFFER_SIZE_BASE + r.slot] = f.size;
             switch (f.kind) {
             case Found::BYTES:
                 padded(f, scratch);
@@ -1090,14 +1125,21 @@ struct Recorder {
             if (vertex) [render setVertexBytes:shifts.data() length:shifts.size() * 4 atIndex:kdxil::TYPED_SHIFT_SLOT];
             else [render setFragmentBytes:shifts.data() length:shifts.size() * 4 atIndex:kdxil::TYPED_SHIFT_SLOT];
         }
+        if (!more.empty()) [render setFragmentBytes:more.data() length:more.size() * 8 atIndex:kdxil::MORE_SAMPLERS_SLOT];
         return true;
     }
     bool bind_compute(const std::vector<kdxil::Resource> &resources)
     {
         std::vector<uint32_t> scratch, shifts;
+        std::vector<uint64_t> more;
         for (const kdxil::Resource &r : resources) {
             Found f = find(roots[1], r, 0);
+            if (f.kind == Found::SAMPLER && r.slot >= kdxil::DIRECT_SAMPLERS) {
+                if (!more_sampler(more, r.slot, f.sampler)) return false;
+                continue;
+            }
             if (r.shape == 10) shifts.resize(MAX(shifts.size(), (size_t)r.slot + 1)), shifts[r.slot] = f.shift;
+            if (r.sized) shifts.resize(MAX(shifts.size(), (size_t)kdxil::BUFFER_SIZE_BASE + r.slot + 1)), shifts[kdxil::BUFFER_SIZE_BASE + r.slot] = f.size;
             switch (f.kind) {
             case Found::BYTES:
                 padded(f, scratch);
@@ -1110,6 +1152,7 @@ struct Recorder {
             }
         }
         if (!shifts.empty()) [computer_encoder setBytes:shifts.data() length:shifts.size() * 4 atIndex:kdxil::TYPED_SHIFT_SLOT];
+        if (!more.empty()) [computer_encoder setBytes:more.data() length:more.size() * 8 atIndex:kdxil::MORE_SAMPLERS_SLOT];
         return true;
     }
     void end_blit()
@@ -1148,12 +1191,14 @@ struct Recorder {
         [render setDepthClipMode:pipeline.clip];
         [render setDepthStencilState:pipeline.depth];
         [render setDepthBias:pipeline.bias slopeScale:pipeline.bias_slope clamp:pipeline.bias_clamp];
+        for (uint32_t slot = 0; slot < KGPU_INPUT_SLOTS; slot++) apply_vertex(slot);
     }
+    // 顶点缓冲绑到当前管线给这个槽排的位置上；换管线时全部重绑
     void apply_vertex(uint32_t slot)
     {
-        if (!render || !vertices[slot].buffer) return;
+        if (!render || !pipeline || !vertices[slot].buffer || pipeline->vertex_index[slot] == 0xff) return;
         [render setVertexBuffer:vertices[slot].buffer offset:vertices[slot].offset attributeStride:vertices[slot].stride
-                        atIndex:KGPU_VERTEX_BUFFER_BASE + slot];
+                        atIndex:KGPU_VERTEX_BUFFER_BASE + pipeline->vertex_index[slot]];
     }
     // 画之前要有渲染编码器：按记下的渲染目标开一个（内容保留着画上去）
     bool renderer()
@@ -1214,7 +1259,6 @@ struct Recorder {
         if (has_viewport) [render setViewport:viewport];
         apply_scissor();
         apply_pipeline();
-        for (uint32_t slot = 0; slot < KGPU_MAX_VERTEX_SLOTS; slot++) apply_vertex(slot);
         return true;
     }
 };
@@ -1651,7 +1695,7 @@ static unsigned execute(void *raw)
                 break;
             case KGPU_OP_VERTEX_BUFFER: {
                 const struct kgpu_op_vertex_buffer *v = (const struct kgpu_op_vertex_buffer *)op;
-                if (v->slot >= KGPU_MAX_VERTEX_SLOTS) {
+                if (v->slot >= KGPU_INPUT_SLOTS) {
                     args->error = op->op;
                     break;
                 }

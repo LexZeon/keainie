@@ -447,9 +447,9 @@ struct CommandList final : Com<Stub_ID3D12GraphicsCommandList7> {
     void __stdcall IASetVertexBuffers(UINT start, UINT count, const D3D12_VERTEX_BUFFER_VIEW *views) override
     {
         for (UINT i = 0; i < count; i++) {
-            if (start + i >= KGPU_MAX_VERTEX_SLOTS) {
+            if (start + i >= KGPU_INPUT_SLOTS) {
                 static bool said;
-                kgpu_not_done(said, "IASetVertexBuffers 第 14 槽以后");
+                kgpu_not_done(said, "IASetVertexBuffers 第 32 槽以后");
                 return;
             }
             if (auto *op = push<kgpu_op_vertex_buffer>(KGPU_OP_VERTEX_BUFFER)) {
