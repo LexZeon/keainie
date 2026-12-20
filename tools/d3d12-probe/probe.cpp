@@ -1003,6 +1003,218 @@ static void device_identity(ID3D12Device *device, IDXGIAdapter *adapter)
     if (again) again->Release();
 }
 
+// ---- 交换链（文档：IDXGIFactory2::CreateSwapChainForHwnd、DXGI_SWAP_CHAIN_DESC1、IDXGISwapChain3、翻转模型）----
+// 窗口只建不显示。问：允许撕裂答什么；宽高给 0 时取多大；哪些建法不认（给设备不给队列、只要 1 个缓冲、旧的 bitblt 模式、sRGB 格式）；
+// 后备缓冲是什么样的资源、序号怎么轮、Present 和 TEST 答什么；还拿着缓冲时改大小答什么，放掉以后呢；清屏以后读回后备缓冲
+static LRESULT CALLBACK probe_window_proc(HWND window, UINT message, WPARAM w, LPARAM l) { return DefWindowProcW(window, message, w, l); }
+
+static void swap_chain(ID3D12Device *device, IDXGIFactory4 *factory)
+{
+    IDXGIFactory5 *factory5 = NULL;
+    BOOL tearing = -1;
+    UINT16 small = 0;
+    HRESULT hr_tearing = E_NOINTERFACE, hr_small = E_NOINTERFACE;
+    if (SUCCEEDED(factory->QueryInterface(IID_PPV_ARGS(&factory5)))) {
+        hr_tearing = factory5->CheckFeatureSupport(DXGI_FEATURE_PRESENT_ALLOW_TEARING, &tearing, sizeof tearing);
+        hr_small = factory5->CheckFeatureSupport(DXGI_FEATURE_PRESENT_ALLOW_TEARING, &small, sizeof small);
+        factory5->Release();
+    }
+    line("swap_tearing", "hr=%08lx allow=%d small=%08lx", hr_tearing, tearing, hr_small);
+
+    WNDCLASSW window_class = {};
+    window_class.lpfnWndProc = probe_window_proc;
+    window_class.hInstance = GetModuleHandleW(NULL);
+    window_class.lpszClassName = L"keainie-probe-swap";
+    RegisterClassW(&window_class);
+    RECT frame = { 0, 0, 160, 90 };
+    AdjustWindowRect(&frame, WS_OVERLAPPEDWINDOW, FALSE);
+    HWND window = CreateWindowExW(0, window_class.lpszClassName, L"keainie probe", WS_OVERLAPPEDWINDOW, 0, 0, frame.right - frame.left, frame.bottom - frame.top,
+                                  NULL, NULL, window_class.hInstance, NULL);
+    RECT client = {};
+    GetClientRect(window, &client);
+    Submit gpu;
+    if (!window || !gpu.open(device, D3D12_COMMAND_LIST_TYPE_DIRECT)) {
+        line("swap_setup", "window=%d", window != NULL);
+        return;
+    }
+    DXGI_SWAP_CHAIN_DESC1 desc = {};
+    desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    desc.SampleDesc.Count = 1;
+    desc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
+    desc.BufferCount = 2;
+    desc.Scaling = DXGI_SCALING_STRETCH;
+    desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
+    auto attempt = [&](IUnknown *owner, DXGI_SWAP_CHAIN_DESC1 d) -> HRESULT {
+        IDXGISwapChain1 *made = NULL;
+        HRESULT hr = factory->CreateSwapChainForHwnd(owner, window, &d, NULL, NULL, &made);
+        if (made) made->Release();
+        return hr;
+    };
+    DXGI_SWAP_CHAIN_DESC1 one = desc, blt = desc, srgb = desc;
+    one.BufferCount = 1;
+    blt.SwapEffect = DXGI_SWAP_EFFECT_DISCARD;
+    srgb.Format = DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
+    HRESULT hr_device = attempt(device, desc), hr_one = attempt(gpu.queue, one), hr_blt = attempt(gpu.queue, blt), hr_srgb = attempt(gpu.queue, srgb);
+    line("swap_rules", "device=%08lx one=%08lx blt=%08lx srgb=%08lx", hr_device, hr_one, hr_blt, hr_srgb);
+
+    IDXGISwapChain1 *chain1 = NULL;
+    HRESULT hr = factory->CreateSwapChainForHwnd(gpu.queue, window, &desc, NULL, NULL, &chain1);
+    IDXGISwapChain3 *chain = NULL;
+    if (chain1) chain1->QueryInterface(IID_PPV_ARGS(&chain));
+    HRESULT hr_twice = attempt(gpu.queue, desc);
+    DXGI_SWAP_CHAIN_DESC1 got = {};
+    if (chain) chain->GetDesc1(&got);
+    line("swap_create", "hr=%08lx chain3=%d twice=%08lx client=%ldx%ld size=%ux%u count=%u format=%u swap=%u", hr, chain != NULL, hr_twice, client.right, client.bottom,
+         got.Width, got.Height, got.BufferCount, got.Format, got.SwapEffect);
+    if (!chain) {
+        if (chain1) chain1->Release();
+        DestroyWindow(window);
+        return;
+    }
+    ID3D12Resource *buffer[2] = {}, *again = NULL, *third = NULL;
+    HRESULT hr0 = chain->GetBuffer(0, IID_PPV_ARGS(&buffer[0])), hr1 = chain->GetBuffer(1, IID_PPV_ARGS(&buffer[1])), hr2 = chain->GetBuffer(2, IID_PPV_ARGS(&third));
+    chain->GetBuffer(0, IID_PPV_ARGS(&again));
+    D3D12_RESOURCE_DESC b = {};
+    D3D12_HEAP_PROPERTIES heap = {};
+    D3D12_HEAP_FLAGS heap_flags = D3D12_HEAP_FLAG_NONE;
+    HRESULT hr_heap = E_FAIL;
+    if (buffer[0]) {
+        b = buffer[0]->GetDesc();
+        hr_heap = buffer[0]->GetHeapProperties(&heap, &heap_flags);
+    }
+    line("swap_buffers", "hr0=%08lx hr1=%08lx hr2=%08lx same=%d differ=%d dim=%u %llux%u layers=%u mips=%u format=%u flags=%x heap=%08lx/%u index=%u", hr0, hr1, hr2,
+         again == buffer[0], buffer[0] != buffer[1], b.Dimension, (unsigned long long)b.Width, b.Height, b.DepthOrArraySize, b.MipLevels, b.Format, b.Flags, hr_heap,
+         heap.Type, chain->GetCurrentBackBufferIndex());
+    if (again) again->Release();
+    if (third) third->Release();
+
+    // 清后备缓冲 0、读回一个像素，再交出去
+    const UINT pitch = 768;
+    ID3D12Resource *readback = make_buffer(device, D3D12_HEAP_TYPE_READBACK, pitch * 90, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_COPY_DEST);
+    ID3D12DescriptorHeap *rtv = NULL;
+    D3D12_DESCRIPTOR_HEAP_DESC rtv_desc = { D3D12_DESCRIPTOR_HEAP_TYPE_RTV, 1, D3D12_DESCRIPTOR_HEAP_FLAG_NONE, 0 };
+    device->CreateDescriptorHeap(&rtv_desc, IID_PPV_ARGS(&rtv));
+    ID3D12GraphicsCommandList *list = NULL;
+    unsigned pixel[4] = {};
+    HRESULT hr_present = E_FAIL, hr_test = E_FAIL, hr_again = E_FAIL;
+    UINT index_present = 99, index_test = 99, index_again = 99;
+    if (buffer[0] && readback && rtv &&
+        SUCCEEDED(device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, gpu.allocator, NULL, IID_PPV_ARGS(&list)))) {
+        device->CreateRenderTargetView(buffer[0], NULL, rtv->GetCPUDescriptorHandleForHeapStart());
+        barrier(list, buffer[0], D3D12_RESOURCE_STATE_PRESENT, D3D12_RESOURCE_STATE_RENDER_TARGET);
+        const float color[4] = { 0.25f, 0.5f, 0.75f, 1.0f };
+        list->ClearRenderTargetView(rtv->GetCPUDescriptorHandleForHeapStart(), color, 0, NULL);
+        barrier(list, buffer[0], D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_COPY_SOURCE);
+        D3D12_TEXTURE_COPY_LOCATION to = {}, from = {};
+        to.pResource = readback;
+        to.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+        to.PlacedFootprint.Footprint = { DXGI_FORMAT_R8G8B8A8_UNORM, got.Width, got.Height, 1, pitch };
+        from.pResource = buffer[0];
+        from.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+        list->CopyTextureRegion(&to, 0, 0, 0, &from, NULL);
+        barrier(list, buffer[0], D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_PRESENT);
+        list->Close();
+        gpu.run(list);
+        unsigned char *bytes = NULL;
+        if (SUCCEEDED(readback->Map(0, NULL, (void **)&bytes)) && bytes) {
+            for (int k = 0; k < 4; k++) pixel[k] = bytes[5 * pitch + 5 * 4 + k];
+            readback->Unmap(0, NULL);
+        }
+        hr_present = chain->Present(1, 0);
+        index_present = chain->GetCurrentBackBufferIndex();
+        hr_test = chain->Present(0, DXGI_PRESENT_TEST);
+        index_test = chain->GetCurrentBackBufferIndex();
+        hr_again = chain->Present(0, 0);
+        index_again = chain->GetCurrentBackBufferIndex();
+    }
+    line("swap_present", "pixel=%u,%u,%u,%u present=%08lx index=%u test=%08lx index_test=%u again=%08lx index_again=%u", pixel[0], pixel[1], pixel[2], pixel[3],
+         hr_present, index_present, hr_test, index_test, hr_again, index_again);
+
+    // 改大小：还拿着缓冲时、放掉以后
+    HRESULT hr_busy = chain->ResizeBuffers(0, 100, 50, DXGI_FORMAT_UNKNOWN, 0);
+    for (ID3D12Resource *&each : buffer)
+        if (each) each->Release(), each = NULL;
+    gpu.queue->Signal(gpu.fence, ++gpu.value);
+    HANDLE idle = CreateEventW(NULL, FALSE, FALSE, NULL);
+    gpu.fence->SetEventOnCompletion(gpu.value, idle);
+    WaitForSingleObject(idle, 10000);
+    chain->Present(0, 0); // 序号走到 1，看改完回不回 0
+    UINT index_before = chain->GetCurrentBackBufferIndex();
+    gpu.queue->Signal(gpu.fence, ++gpu.value);
+    gpu.fence->SetEventOnCompletion(gpu.value, idle);
+    WaitForSingleObject(idle, 10000);
+    CloseHandle(idle);
+    HRESULT hr_resize = chain->ResizeBuffers(0, 100, 50, DXGI_FORMAT_UNKNOWN, 0);
+    DXGI_SWAP_CHAIN_DESC1 resized = {};
+    chain->GetDesc1(&resized);
+    UINT index_resized = chain->GetCurrentBackBufferIndex();
+    ID3D12Resource *fresh = NULL;
+    D3D12_RESOURCE_DESC fresh_desc = {};
+    if (SUCCEEDED(chain->GetBuffer(0, IID_PPV_ARGS(&fresh)))) {
+        fresh_desc = fresh->GetDesc();
+        fresh->Release();
+    }
+    line("swap_resize", "busy=%08lx resize=%08lx size=%ux%u count=%u before=%u index=%u buffer=%llux%u", hr_busy, hr_resize, resized.Width, resized.Height,
+         resized.BufferCount, index_before, index_resized, (unsigned long long)fresh_desc.Width, fresh_desc.Height);
+    // 改缓冲个数和格式：3 个 B8G8R8A8，第 3 个拿得到、格式跟着变；个数 1 不认；sRGB 不认
+    HRESULT hr_count = chain->ResizeBuffers(3, 0, 0, DXGI_FORMAT_B8G8R8A8_UNORM, 0);
+    DXGI_SWAP_CHAIN_DESC1 counted = {};
+    chain->GetDesc1(&counted);
+    ID3D12Resource *buf3 = NULL;
+    HRESULT hr_buf3 = chain->GetBuffer(2, IID_PPV_ARGS(&buf3));
+    D3D12_RESOURCE_DESC buf3_desc = {};
+    if (buf3) buf3_desc = buf3->GetDesc(), buf3->Release();
+    HRESULT hr_count1 = chain->ResizeBuffers(1, 0, 0, DXGI_FORMAT_UNKNOWN, 0);
+    HRESULT hr_count_srgb = chain->ResizeBuffers(0, 0, 0, DXGI_FORMAT_B8G8R8A8_UNORM_SRGB, 0);
+    chain->GetDesc1(&resized);
+    line("swap_resize_count", "hr=%08lx count=%u format=%u size=%ux%u third=%08lx %llux%u format=%u one=%08lx srgb=%08lx after=%u/%u", hr_count, counted.BufferCount,
+         counted.Format, counted.Width, counted.Height, hr_buf3, (unsigned long long)buf3_desc.Width, buf3_desc.Height, buf3_desc.Format, hr_count1, hr_count_srgb,
+         resized.BufferCount, resized.Format);
+    BOOL fullscreen = -1;
+    HRESULT hr_full = chain->GetFullscreenState(&fullscreen, NULL);
+    ID3D12CommandQueue *owner = NULL;
+    HRESULT hr_owner = chain->GetDevice(IID_PPV_ARGS(&owner));
+    line("swap_misc", "fullscreen=%08lx/%d get_device=%08lx same_queue=%d", hr_full, fullscreen, hr_owner, owner == gpu.queue);
+    if (owner) owner->Release();
+    // GetDevice 拿别的接口问（程序常拿 D3D10、D3D11、D3D12 的设备挨个问，看交换链是哪一种的）
+    IUnknown *asked = NULL;
+    auto ask_device = [&](REFIID iid, void **same_as) -> HRESULT {
+        asked = (IUnknown *)(uintptr_t)1;
+        HRESULT hr = chain->GetDevice(iid, (void **)&asked);
+        if (same_as) *same_as = asked;
+        return hr;
+    };
+    void *got12 = NULL, *got_unknown = NULL;
+    HRESULT hr12 = ask_device(__uuidof(ID3D12Device), &got12);
+    bool same12 = got12 == (void *)device, null12 = got12 == NULL;
+    if (SUCCEEDED(hr12) && got12) ((IUnknown *)got12)->Release();
+    HRESULT hr_unknown = ask_device(__uuidof(IUnknown), &got_unknown);
+    bool null_unknown = got_unknown == NULL;
+    IUnknown *unknown_queue = NULL;
+    gpu.queue->QueryInterface(IID_PPV_ARGS(&unknown_queue));
+    bool unknown_is_queue = got_unknown && got_unknown == (void *)unknown_queue;
+    if (unknown_queue) unknown_queue->Release();
+    if (SUCCEEDED(hr_unknown) && got_unknown) ((IUnknown *)got_unknown)->Release();
+    static const GUID d3d11_device = { 0xdb6f6ddb, 0xac77, 0x4e88, { 0x82, 0x53, 0x81, 0x9d, 0xf9, 0xbb, 0xf1, 0x40 } };
+    static const GUID d3d10_device = { 0x9b7e4c0f, 0x342c, 0x4106, { 0xa1, 0x9f, 0x4f, 0x27, 0x04, 0xf6, 0x89, 0xf0 } };
+    void *got11 = NULL, *got10 = NULL;
+    HRESULT hr11 = ask_device(d3d11_device, &got11), hr10 = ask_device(d3d10_device, &got10);
+    line("swap_get_device", "d3d12=%08lx same=%d null=%d unknown=%08lx null=%d is_queue=%d d3d11=%08lx null=%d d3d10=%08lx null=%d", hr12, same12, null12, hr_unknown,
+         null_unknown, unknown_is_queue, hr11, got11 == NULL, hr10, got10 == NULL);
+    DXGI_SWAP_CHAIN_DESC old = {};
+    HRESULT hr_old = chain->GetDesc(&old);
+    line("swap_desc", "hr=%08lx %ux%u refresh=%u/%u format=%u scanline=%u scaling=%u samples=%u/%u usage=%x count=%u window=%d windowed=%d swap=%u flags=%x", hr_old,
+         old.BufferDesc.Width, old.BufferDesc.Height, old.BufferDesc.RefreshRate.Numerator, old.BufferDesc.RefreshRate.Denominator, old.BufferDesc.Format,
+         old.BufferDesc.ScanlineOrdering, old.BufferDesc.Scaling, old.SampleDesc.Count, old.SampleDesc.Quality, old.BufferUsage, old.BufferCount, old.OutputWindow == window,
+         old.Windowed, old.SwapEffect, old.Flags);
+    if (list) list->Release();
+    if (rtv) rtv->Release();
+    if (readback) readback->Release();
+    chain->Release();
+    chain1->Release();
+    DestroyWindow(window);
+}
+
 // ---- 堆和放在堆里的资源 ----
 // 程序（虚幻引擎的资源池就是）先建一大块堆，再把缓冲、纹理一个个放进去。问：建堆答什么、堆自己说多大多齐；
 // 资源要占多大多齐（GetResourceAllocationInfo）；放进去的缓冲能不能 Map、纹理能不能拷进拷出；放歪了（偏移不齐、超出堆）答什么
@@ -2658,6 +2870,7 @@ int main(int argc, char **argv)
     private_data(device, factory, adapter);
     queue_wait(device);
     device_identity(device, adapter);
+    swap_chain(device, factory);
     line("release", "%lu", device->Release());
     printf("END\tok\n");
     return 0;

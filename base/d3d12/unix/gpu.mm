@@ -6,6 +6,8 @@
 #include <objc/message.h>
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
+#import <QuartzCore/CAMetalLayer.h>
+#include <dlfcn.h>
 #import <objc/runtime.h>
 #include "../kgpu.h"
 #include "../dxil/dxil.h"
@@ -1112,6 +1114,119 @@ static MTLPrimitiveType primitive(uint32_t topology, bool &known)
     }
 }
 
+// ---- 窗口：交换链把画面交到 Wine 的窗口上 ----
+// Wine 的 Mac 驱动（winemac.drv）里有这几个函数（看的是 Wine 源码里的接口：get_win_data 给出窗口的 Cocoa 视图，
+// macdrv_view_create_metal_view 在视图上挂一个 Metal 视图，macdrv_view_get_metal_layer 拿它的层）。
+// 有的版本把它们放进一张导出的表 macdrv_functions，有的单个导出，两种都找。都找不到就不在 Wine 的 Mac 驱动上，交换链只在屏幕外转
+struct macdrv_win_data_head { // Wine 的 struct macdrv_win_data 开头四项
+    void *hwnd, *cocoa_window, *cocoa_view, *client_cocoa_view;
+};
+struct macdrv_function_table { // CrossOver 的 macdrv_functions 开头几项
+    void (*init_display_devices)(int);
+    macdrv_win_data_head *(*get_win_data)(void *hwnd);
+    void (*release_win_data)(macdrv_win_data_head *data);
+    void *(*get_cocoa_window)(void *hwnd, int require_on_screen);
+    void *(*create_metal_device)(void);
+    void (*release_metal_device)(void *device);
+    void *(*view_create_metal_view)(void *view, void *device);
+    void *(*view_get_metal_layer)(void *metal_view);
+    void (*view_release_metal_view)(void *metal_view);
+};
+
+@interface KeainieWindow : NSObject {
+  @public
+    CAMetalLayer *layer;
+    void *metal_view;
+    void (*release_view)(void *);
+}
+@end
+@implementation KeainieWindow
+- (void)dealloc
+{
+    if (metal_view && release_view) release_view(metal_view);
+}
+@end
+
+static unsigned window_attach(void *raw)
+{
+    struct kgpu_window_attach *args = (struct kgpu_window_attach *)raw;
+    args->window = 0;
+    macdrv_win_data_head *(*get_win_data)(void *) = NULL;
+    void (*release_win_data)(macdrv_win_data_head *) = NULL;
+    void *(*create_view)(void *, void *) = NULL;
+    void *(*get_layer)(void *) = NULL;
+    void (*release_view)(void *) = NULL;
+    if (const macdrv_function_table *table = (const macdrv_function_table *)dlsym(RTLD_DEFAULT, "macdrv_functions")) {
+        get_win_data = table->get_win_data;
+        release_win_data = table->release_win_data;
+        create_view = table->view_create_metal_view;
+        get_layer = table->view_get_metal_layer;
+        release_view = table->view_release_metal_view;
+    } else {
+        get_win_data = (macdrv_win_data_head * (*)(void *)) dlsym(RTLD_DEFAULT, "get_win_data");
+        release_win_data = (void (*)(macdrv_win_data_head *))dlsym(RTLD_DEFAULT, "release_win_data");
+        create_view = (void *(*)(void *, void *))dlsym(RTLD_DEFAULT, "macdrv_view_create_metal_view");
+        get_layer = (void *(*)(void *))dlsym(RTLD_DEFAULT, "macdrv_view_get_metal_layer");
+        release_view = (void (*)(void *))dlsym(RTLD_DEFAULT, "macdrv_view_release_metal_view");
+    }
+    if (!get_win_data || !release_win_data || !create_view || !get_layer || !release_view) return STATUS_NOT_SUPPORTED;
+    macdrv_win_data_head *data = get_win_data((void *)(uintptr_t)args->hwnd);
+    if (!data) return STATUS_NOT_SUPPORTED;
+    void *metal_view = data->client_cocoa_view ? create_view(data->client_cocoa_view, (__bridge void *)device()) : NULL;
+    release_win_data(data);
+    if (!metal_view) return STATUS_NOT_SUPPORTED;
+    @autoreleasepool {
+        KeainieWindow *window = [KeainieWindow new];
+        window->metal_view = metal_view;
+        window->release_view = release_view;
+        window->layer = (__bridge CAMetalLayer *)get_layer(metal_view);
+        if (!window->layer) return STATUS_NOT_SUPPORTED; // 放掉 window 时连 Metal 视图一起放
+        window->layer.device = device();
+        window->layer.pixelFormat = MTLPixelFormatBGRA8Unorm;
+        window->layer.framebufferOnly = YES;
+        window->layer.opaque = YES; // 交换链的透明度不透到桌面上
+        args->window = give(window);
+    }
+    return STATUS_SUCCESS;
+}
+
+// 把后备缓冲画进窗口的 drawable：drawable 和后备缓冲一样大（层自己再缩放到窗口），一个像素对一个像素采样；
+// 层只认 BGRA8 这几种格式，后备缓冲是 RGBA8、10 位、半浮点都行，在着色器里换
+static id<MTLRenderPipelineState> present_pipeline(MTLPixelFormat format)
+{
+    static std::mutex lock;
+    static std::map<NSUInteger, id<MTLRenderPipelineState>> made;
+    std::lock_guard<std::mutex> hold(lock);
+    auto at = made.find(format);
+    if (at != made.end()) return at->second;
+    static const char *source = R"(
+#include <metal_stdlib>
+using namespace metal;
+struct Corner { float4 position [[position]]; };
+vertex Corner keainie_present_vertex(uint id [[vertex_id]])
+{
+    float2 uv = float2((id << 1) & 2, id & 2);
+    Corner c;
+    c.position = float4(uv * float2(2, -2) + float2(-1, 1), 0, 1);
+    return c;
+}
+fragment float4 keainie_present_fragment(Corner in [[stage_in]], texture2d<float> source [[texture(0)]])
+{
+    return source.read(uint2(in.position.xy));
+}
+)";
+    NSError *error = nil;
+    id<MTLLibrary> library = [device() newLibraryWithSource:@(source) options:nil error:&error];
+    MTLRenderPipelineDescriptor *desc = [MTLRenderPipelineDescriptor new];
+    desc.vertexFunction = [library newFunctionWithName:@"keainie_present_vertex"];
+    desc.fragmentFunction = [library newFunctionWithName:@"keainie_present_fragment"];
+    desc.colorAttachments[0].pixelFormat = format;
+    id<MTLRenderPipelineState> pipeline = desc.vertexFunction ? [device() newRenderPipelineStateWithDescriptor:desc error:&error] : nil;
+    if (!pipeline) fprintf(stderr, "keainie-d3d12: 交到窗口的管线建不成：%s\n", error.localizedDescription.UTF8String);
+    made[format] = pipeline;
+    return pipeline;
+}
+
 static unsigned execute(void *raw)
 {
     struct kgpu_execute *args = (struct kgpu_execute *)raw;
@@ -1274,6 +1389,32 @@ static unsigned execute(void *raw)
                 copy(q->first * each, q->count * each, q->offset);
                 if (heap->type == KGPU_QUERY_OCCLUSION)
                     for (uint32_t i = 0; i < q->count; i++) heap->dirty[q->first + i] = 0;
+                break;
+            }
+            case KGPU_OP_PRESENT: {
+                const struct kgpu_op_present *present = (const struct kgpu_op_present *)op;
+                KeainieWindow *window = borrow(present->window);
+                id<MTLTexture> from = borrow(present->texture);
+                if (!window || !from) break;
+                r.end_render();
+                r.end_blit();
+                r.end_compute();
+                CGSize size = CGSizeMake(from.width, from.height);
+                if (!CGSizeEqualToSize(window->layer.drawableSize, size)) window->layer.drawableSize = size;
+                window->layer.displaySyncEnabled = present->sync != 0;
+                id<CAMetalDrawable> drawable = [window->layer nextDrawable];
+                id<MTLRenderPipelineState> pipeline = present_pipeline(window->layer.pixelFormat);
+                if (!drawable || !pipeline) break;
+                MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
+                pass.colorAttachments[0].texture = drawable.texture;
+                pass.colorAttachments[0].loadAction = MTLLoadActionDontCare;
+                pass.colorAttachments[0].storeAction = MTLStoreActionStore;
+                id<MTLRenderCommandEncoder> encoder = [r.commands renderCommandEncoderWithDescriptor:pass];
+                [encoder setRenderPipelineState:pipeline];
+                [encoder setFragmentTexture:from atIndex:0];
+                [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+                [encoder endEncoding];
+                [r.commands presentDrawable:drawable];
                 break;
             }
             case KGPU_OP_COPY_TEXTURE: {
@@ -1534,9 +1675,10 @@ static unsigned wait_idle(void *raw)
 typedef unsigned (*entry)(void *);
 extern "C" __attribute__((visibility("default"))) const entry __wine_unix_call_funcs[KGPU_CALL_COUNT] = {
     device_info, texture_create, buffer_create, release_object, execute, wait_idle, pipeline_create, root_create, sampler_create, heap_create,
-    allocation_info, texture_view, query_heap_create, gpu_clock,
+    allocation_info, texture_view, query_heap_create, gpu_clock, window_attach,
 };
 static_assert(KGPU_DEVICE_INFO == 0 && KGPU_TEXTURE_CREATE == 1 && KGPU_BUFFER_CREATE == 2 && KGPU_RELEASE == 3 && KGPU_EXECUTE == 4 &&
                   KGPU_WAIT_IDLE == 5 && KGPU_PIPELINE_CREATE == 6 && KGPU_ROOT_CREATE == 7 && KGPU_SAMPLER_CREATE == 8 &&
-                  KGPU_HEAP_CREATE == 9 && KGPU_ALLOCATION_INFO == 10 && KGPU_TEXTURE_VIEW == 11 && KGPU_QUERY_HEAP_CREATE == 12 && KGPU_CLOCK == 13,
+                  KGPU_HEAP_CREATE == 9 && KGPU_ALLOCATION_INFO == 10 && KGPU_TEXTURE_VIEW == 11 && KGPU_QUERY_HEAP_CREATE == 12 && KGPU_CLOCK == 13 &&
+                  KGPU_WINDOW_ATTACH == 14,
               "表的次序要和 kgpu_call 一样");

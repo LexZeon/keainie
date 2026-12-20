@@ -22,6 +22,7 @@ enum kgpu_call {
     KGPU_TEXTURE_VIEW,      /* struct kgpu_texture_view */
     KGPU_QUERY_HEAP_CREATE, /* struct kgpu_query_heap_create */
     KGPU_CLOCK,             /* struct kgpu_clock */
+    KGPU_WINDOW_ATTACH,     /* struct kgpu_window_attach */
     KGPU_CALL_COUNT
 };
 
@@ -143,6 +144,13 @@ struct kgpu_release {
     uint64_t object;
 };
 
+/* 交换链挂到窗口上：Mac 那一半在 HWND 的客户区挂一个 Metal 层。拿不到（不在 Wine 的 Mac 驱动上跑）window 答 0，交换链就只在屏幕外转。
+ * 放的时候用 KGPU_RELEASE */
+struct kgpu_window_attach {
+    uint64_t hwnd;
+    uint64_t window; /* 出 */
+};
+
 struct kgpu_execute {
     uint64_t stream; /* 命令串的地址 */
     uint64_t bytes;
@@ -226,6 +234,16 @@ enum {
     KGPU_OP_COPY_TEXTURE,        /* struct kgpu_op_copy_texture */
     KGPU_OP_QUERY,               /* struct kgpu_op_query */
     KGPU_OP_RESOLVE_QUERY,       /* struct kgpu_op_resolve_query */
+    KGPU_OP_PRESENT,             /* struct kgpu_op_present */
+};
+
+/* 把后备缓冲交到窗口上（交换链的 Present）：照队列的次序，前面交的画完了才交 */
+struct kgpu_op_present {
+    struct kgpu_op head;
+    uint64_t window;  /* KGPU_WINDOW_ATTACH 给的；0 是没有窗口，什么都不做 */
+    uint64_t texture;
+    uint32_t sync;    /* 等几次垂直同步（0 是不等） */
+    uint32_t reserved;
 };
 
 struct kgpu_op_clear_color {

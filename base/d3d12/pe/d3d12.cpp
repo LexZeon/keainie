@@ -6,6 +6,7 @@
 // 画图的命令先录成一串（../kgpu.h 的 KGPU_OP_*），ExecuteCommandLists 时整串交给 Mac 那一半，一次过桥。
 #include "common.h"
 #include <d3d12.h>
+#include <dxgi1_6.h>
 #include "stubs-d3d12.h"
 #include "dxbc.h"
 #include <type_traits>
@@ -895,28 +896,32 @@ struct CommandQueue final : Com<Stub_ID3D12CommandQueue> {
         }
         return 0;
     }
+    void submit(const uint8_t *stream, size_t bytes) // 拿着锁调：交一段命令串（列表的，或者交换链 Present 的）
+    {
+        if (idle()) { // 前面没有排着的：直接交
+            execute(stream, bytes);
+            return;
+        }
+        Work *work = (Work *)HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof *work);
+        uint8_t *copy = work ? (uint8_t *)HeapAlloc(GetProcessHeap(), 0, bytes) : NULL;
+        if (!copy) {
+            HeapFree(GetProcessHeap(), 0, work);
+            kgpu_say("交命令时内存不够，这段命令没交");
+            return;
+        }
+        memcpy(copy, stream, bytes);
+        work->kind = Work::EXECUTE;
+        work->stream = copy;
+        work->bytes = bytes;
+        if (!enqueue(work_line, work)) forget(work);
+    }
     void __stdcall ExecuteCommandLists(UINT count, ID3D12CommandList *const *lists) override
     {
         EnterCriticalSection(&lock);
         for (UINT i = 0; i < count; i++) {
             CommandList *list = static_cast<CommandList *>(static_cast<ID3D12GraphicsCommandList *>(lists[i]));
             if (list->open || list->broken || !list->used) continue;
-            if (idle()) { // 前面没有排着的：直接交
-                execute(list->stream, list->used);
-                continue;
-            }
-            Work *work = (Work *)HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof *work);
-            uint8_t *copy = work ? (uint8_t *)HeapAlloc(GetProcessHeap(), 0, list->used) : NULL;
-            if (!copy) {
-                HeapFree(GetProcessHeap(), 0, work);
-                kgpu_say("交命令时内存不够，这张列表没交");
-                continue;
-            }
-            memcpy(copy, list->stream, list->used);
-            work->kind = Work::EXECUTE;
-            work->stream = copy;
-            work->bytes = list->used;
-            if (!enqueue(work_line, work)) forget(work);
+            submit(list->stream, list->used);
         }
         LeaveCriticalSection(&lock);
     }
@@ -1827,6 +1832,307 @@ extern "C" HRESULT WINAPI D3D12CreateDevice(IUnknown *, D3D_FEATURE_LEVEL minimu
 {
     HRESULT hr = create_device(minimum, iid, out);
     kgpu_trace("D3D12CreateDevice 最低 %04x %s 答 %08lx", (UINT)minimum, out ? "要建" : "只问", hr);
+    return hr;
+}
+
+// ---- 交换链（文档：IDXGIFactory2::CreateSwapChainForHwnd、DXGI_SWAP_CHAIN_DESC1、IDXGISwapChain3 和翻转模型；真 Windows 实测：探针 swap_*）----
+// 放在 d3d12.dll 里：后备缓冲是 D3D12 的资源，Present 要按队列的次序交。dxgi 的工厂把 CreateSwapChainForHwnd 转到这里（KeainieCreateSwapChain）
+static CRITICAL_SECTION window_lock = { (PRTL_CRITICAL_SECTION_DEBUG)-1, -1, 0, 0, 0, 0 };
+static HWND windows_with_chain[64]; // 一个窗口只能有一个交换链（真 Windows：第二个答 E_ACCESSDENIED）
+
+static bool window_take(HWND window)
+{
+    EnterCriticalSection(&window_lock);
+    bool ok = false, free_slot = false;
+    size_t slot = 0;
+    for (size_t i = 0; i < ARRAYSIZE(windows_with_chain); i++) {
+        if (windows_with_chain[i] == window) {
+            LeaveCriticalSection(&window_lock);
+            return false;
+        }
+        if (!windows_with_chain[i] && !free_slot) free_slot = true, slot = i;
+    }
+    if (free_slot) windows_with_chain[slot] = window, ok = true;
+    LeaveCriticalSection(&window_lock);
+    return ok;
+}
+static void window_give_back(HWND window)
+{
+    EnterCriticalSection(&window_lock);
+    for (HWND &each : windows_with_chain)
+        if (each == window) each = NULL;
+    LeaveCriticalSection(&window_lock);
+}
+
+struct SwapChain final : Com<Stub_IDXGISwapChain4> {
+    IUnknown *factory = NULL;
+    CommandQueue *queue = NULL;
+    HWND window = NULL;
+    DXGI_SWAP_CHAIN_DESC1 desc = {};
+    Resource *buffers[DXGI_MAX_SWAP_CHAIN_BUFFERS] = {};
+    UINT index = 0;
+    uint64_t surface = 0; // Mac 那一半挂在窗口上的层；0 是挂不上，只在屏幕外转
+    UINT latency = 3;
+    HANDLE latency_event = NULL;
+    UINT presents = 0;
+    ~SwapChain()
+    {
+        drop_buffers();
+        kgpu_drop(surface);
+        if (latency_event) CloseHandle(latency_event);
+        if (window) window_give_back(window);
+        if (queue) queue->Release();
+        if (factory) factory->Release();
+    }
+    bool is(REFIID iid) override { return one_of<IDXGIObject, IDXGIDeviceSubObject, IDXGISwapChain, IDXGISwapChain1, IDXGISwapChain2, IDXGISwapChain3, IDXGISwapChain4>(iid); }
+    KGPU_PRIVATE_DATA
+    void drop_buffers()
+    {
+        for (Resource *&each : buffers)
+            if (each) each->Release(), each = NULL;
+    }
+    HRESULT make_buffers()
+    {
+        ID3D12Device *device = NULL;
+        HRESULT hr = kgpu_get_device(__uuidof(ID3D12Device), (void **)&device);
+        if (FAILED(hr)) return hr;
+        // 真 Windows：二维、一级 mip、可当渲染目标、默认堆，状态是 PRESENT（就是 COMMON）
+        D3D12_HEAP_PROPERTIES heap = { D3D12_HEAP_TYPE_DEFAULT, D3D12_CPU_PAGE_PROPERTY_UNKNOWN, D3D12_MEMORY_POOL_UNKNOWN, 0, 0 };
+        D3D12_RESOURCE_DESC texture = {};
+        texture.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+        texture.Width = desc.Width;
+        texture.Height = desc.Height;
+        texture.DepthOrArraySize = 1;
+        texture.MipLevels = 1;
+        texture.Format = desc.Format;
+        texture.SampleDesc.Count = 1;
+        texture.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
+        for (UINT i = 0; i < desc.BufferCount && SUCCEEDED(hr); i++) {
+            ID3D12Resource *made = NULL;
+            hr = device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &texture, D3D12_RESOURCE_STATE_PRESENT, NULL, IID_PPV_ARGS(&made));
+            buffers[i] = made ? static_cast<Resource *>(static_cast<ID3D12Resource2 *>(made)) : NULL;
+        }
+        device->Release();
+        if (FAILED(hr)) drop_buffers();
+        index = 0;
+        return hr;
+    }
+    // 宽高给 0：按窗口客户区（真 Windows：160x90 的客户区答 160x90）
+    void fill_size(UINT &width, UINT &height)
+    {
+        RECT client = {};
+        if ((!width || !height) && GetClientRect(window, &client)) {
+            if (!width) width = (UINT)client.right;
+            if (!height) height = (UINT)client.bottom;
+        }
+        if (!width) width = 8;
+        if (!height) height = 8;
+    }
+
+    HRESULT __stdcall GetParent(REFIID iid, void **out) override
+    {
+        if (!out) return E_INVALIDARG;
+        return factory->QueryInterface(iid, out);
+    }
+    // 真 Windows（探针 swap_get_device）：转给设备问——ID3D12Device、IUnknown 给回设备，队列、D3D11、D3D10 的设备答 E_NOINTERFACE 并写 NULL
+    HRESULT __stdcall GetDevice(REFIID iid, void **out) override { return kgpu_get_device(iid, out); }
+    HRESULT __stdcall GetBuffer(UINT which, REFIID iid, void **out) override
+    {
+        if (!out) return E_INVALIDARG;
+        *out = NULL;
+        if (which >= desc.BufferCount || !buffers[which]) return DXGI_ERROR_INVALID_CALL;
+        HRESULT hr = buffers[which]->QueryInterface(iid, out);
+        kgpu_trace("交换链 GetBuffer %u 答 %08lx", which, hr);
+        return hr;
+    }
+    UINT __stdcall GetCurrentBackBufferIndex() override { return index; }
+    HRESULT __stdcall Present(UINT sync, UINT flags) override
+    {
+        if (sync > 4) return DXGI_ERROR_INVALID_CALL;
+        if (flags & DXGI_PRESENT_TEST) return S_OK; // 真 Windows：只试一下，序号不往前走
+        if (presents++ < 3) kgpu_trace("交换链 Present 第 %u 次 同步 %u 标志 %x", presents, sync, flags);
+        struct kgpu_op_present op = {};
+        op.head.op = KGPU_OP_PRESENT;
+        op.head.bytes = sizeof op;
+        op.window = surface;
+        op.texture = buffers[index] ? buffers[index]->object : 0;
+        op.sync = (flags & DXGI_PRESENT_ALLOW_TEARING) ? 0 : sync;
+        if (surface && op.texture) {
+            EnterCriticalSection(&queue->lock);
+            queue->submit((const uint8_t *)&op, sizeof op);
+            LeaveCriticalSection(&queue->lock);
+        }
+        index = (index + 1) % desc.BufferCount;
+        return S_OK;
+    }
+    HRESULT __stdcall Present1(UINT sync, UINT flags, const DXGI_PRESENT_PARAMETERS *) override { return Present(sync, flags); }
+    HRESULT __stdcall GetDesc1(DXGI_SWAP_CHAIN_DESC1 *out) override
+    {
+        if (!out) return E_INVALIDARG;
+        *out = desc;
+        return S_OK;
+    }
+    HRESULT __stdcall GetDesc(DXGI_SWAP_CHAIN_DESC *out) override
+    {
+        if (!out) return E_INVALIDARG;
+        memset(out, 0, sizeof *out);
+        out->BufferDesc.Width = desc.Width;
+        out->BufferDesc.Height = desc.Height;
+        out->BufferDesc.Format = desc.Format;
+        out->BufferDesc.Scaling = DXGI_MODE_SCALING_UNSPECIFIED;
+        out->BufferDesc.RefreshRate.Denominator = 1; // 真 Windows（探针 swap_desc）：0/1
+        out->SampleDesc = desc.SampleDesc;
+        out->BufferUsage = desc.BufferUsage;
+        out->BufferCount = desc.BufferCount;
+        out->OutputWindow = window;
+        out->Windowed = TRUE;
+        out->SwapEffect = desc.SwapEffect;
+        out->Flags = desc.Flags;
+        return S_OK;
+    }
+    HRESULT __stdcall GetHwnd(HWND *out) override
+    {
+        if (!out) return E_INVALIDARG;
+        *out = window;
+        return S_OK;
+    }
+    // 窗口所在的显示器（文档「IDXGISwapChain::GetContainingOutput」）：问工厂的第一块显卡，挑显示器和窗口所在的一样的那个
+    HRESULT __stdcall GetContainingOutput(IDXGIOutput **out) override
+    {
+        if (!out) return E_INVALIDARG;
+        *out = NULL;
+        IDXGIFactory1 *parent = NULL;
+        IDXGIAdapter1 *adapter = NULL;
+        HRESULT hr = factory->QueryInterface(IID_PPV_ARGS(&parent));
+        if (SUCCEEDED(hr)) hr = parent->EnumAdapters1(0, &adapter);
+        HMONITOR monitor = MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST);
+        IDXGIOutput *first = NULL;
+        for (UINT i = 0; SUCCEEDED(hr); i++) {
+            IDXGIOutput *output = NULL;
+            if (FAILED(adapter->EnumOutputs(i, &output))) break;
+            DXGI_OUTPUT_DESC desc = {};
+            output->GetDesc(&desc);
+            if (desc.Monitor == monitor) {
+                *out = output;
+                break;
+            }
+            if (!first) first = output;
+            else output->Release();
+        }
+        if (!*out && first) *out = first, first = NULL;
+        if (first) first->Release();
+        if (adapter) adapter->Release();
+        if (parent) parent->Release();
+        return *out ? S_OK : DXGI_ERROR_NOT_FOUND;
+    }
+    HRESULT __stdcall GetFullscreenState(BOOL *fullscreen, IDXGIOutput **target) override
+    {
+        if (fullscreen) *fullscreen = FALSE;
+        if (target) *target = NULL;
+        return S_OK;
+    }
+    // 还有谁拿着后备缓冲就不能改（真 Windows 答 DXGI_ERROR_INVALID_CALL）；放掉了按新的大小、格式重建，序号回到 0
+    HRESULT __stdcall ResizeBuffers(UINT count, UINT width, UINT height, DXGI_FORMAT format, UINT flags) override
+    {
+        for (Resource *each : buffers)
+            if (each && each->refs > 1) return DXGI_ERROR_INVALID_CALL;
+        // 真 Windows（探针 swap_resize_count）：改大小时个数 1、sRGB 答 E_INVALIDARG（建的时候答 INVALID_CALL）；宽高给 0 也按现在的客户区
+        if (count > DXGI_MAX_SWAP_CHAIN_BUFFERS || (count && count < 2)) return E_INVALIDARG;
+        DXGI_SWAP_CHAIN_DESC1 next = desc;
+        if (count) next.BufferCount = count;
+        if (format != DXGI_FORMAT_UNKNOWN) next.Format = format;
+        next.Width = width;
+        next.Height = height;
+        next.Flags = flags;
+        fill_size(next.Width, next.Height);
+        if (!format_allowed(next.Format)) return E_INVALIDARG;
+        // 后备缓冲可能还在 GPU 上用（文档：程序得先等 GPU 做完，这里也等一下，免得放掉还在画的）
+        kgpu_call(KGPU_WAIT_IDLE, NULL);
+        drop_buffers();
+        desc = next;
+        HRESULT hr = make_buffers();
+        kgpu_trace("交换链 ResizeBuffers %ux%u 格式 %u 缓冲 %u 答 %08lx", desc.Width, desc.Height, desc.Format, desc.BufferCount, hr);
+        return hr;
+    }
+    HRESULT __stdcall ResizeBuffers1(UINT count, UINT width, UINT height, DXGI_FORMAT format, UINT flags, const UINT *, IUnknown *const *) override
+    {
+        return ResizeBuffers(count, width, height, format, flags);
+    }
+    // 帧延迟：等的对象一直是亮的（Present 的 nextDrawable 本来就按显示的快慢压着程序），延迟数照收照答
+    HANDLE __stdcall GetFrameLatencyWaitableObject() override
+    {
+        if (!(desc.Flags & DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT)) return NULL;
+        if (!latency_event) latency_event = CreateEventW(NULL, TRUE, TRUE, NULL);
+        HANDLE copy = NULL;
+        DuplicateHandle(GetCurrentProcess(), latency_event, GetCurrentProcess(), &copy, 0, FALSE, DUPLICATE_SAME_ACCESS);
+        return copy;
+    }
+    HRESULT __stdcall SetMaximumFrameLatency(UINT n) override
+    {
+        if (!n || n > DXGI_MAX_SWAP_CHAIN_BUFFERS) return DXGI_ERROR_INVALID_CALL;
+        latency = n;
+        return S_OK;
+    }
+    HRESULT __stdcall GetMaximumFrameLatency(UINT *n) override
+    {
+        if (!n) return DXGI_ERROR_INVALID_CALL;
+        *n = latency;
+        return S_OK;
+    }
+    // 颜色空间：现在只交普通的 sRGB（G22、P709）
+    HRESULT __stdcall CheckColorSpaceSupport(DXGI_COLOR_SPACE_TYPE space, UINT *support) override
+    {
+        if (!support) return E_INVALIDARG;
+        *support = space == DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709 ? DXGI_SWAP_CHAIN_COLOR_SPACE_SUPPORT_FLAG_PRESENT : 0;
+        return S_OK;
+    }
+    HRESULT __stdcall SetColorSpace1(DXGI_COLOR_SPACE_TYPE space) override
+    {
+        return space == DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709 ? S_OK : E_INVALIDARG;
+    }
+    static bool format_allowed(DXGI_FORMAT format) // 文档（翻转模型）：只有这四种，sRGB 的也不行（真 Windows 答 DXGI_ERROR_INVALID_CALL）
+    {
+        return format == DXGI_FORMAT_R8G8B8A8_UNORM || format == DXGI_FORMAT_B8G8R8A8_UNORM || format == DXGI_FORMAT_R10G10B10A2_UNORM ||
+               format == DXGI_FORMAT_R16G16B16A16_FLOAT;
+    }
+};
+
+extern "C" HRESULT WINAPI KeainieCreateSwapChain(IUnknown *factory, IUnknown *owner, HWND window, const DXGI_SWAP_CHAIN_DESC1 *desc, IDXGISwapChain1 **out)
+{
+    if (!out) return DXGI_ERROR_INVALID_CALL;
+    *out = NULL;
+    if (!owner || !window || !desc || !factory) return DXGI_ERROR_INVALID_CALL;
+    // 真 Windows（探针 swap_rules）：给设备不给队列、缓冲少于 2 个、不是翻转模型、sRGB 格式都答 DXGI_ERROR_INVALID_CALL
+    ID3D12CommandQueue *queue = NULL;
+    if (FAILED(owner->QueryInterface(IID_PPV_ARGS(&queue)))) return DXGI_ERROR_INVALID_CALL;
+    HRESULT hr = DXGI_ERROR_INVALID_CALL;
+    if (desc->BufferCount >= 2 && desc->BufferCount <= DXGI_MAX_SWAP_CHAIN_BUFFERS && desc->SampleDesc.Count == 1 &&
+        (desc->SwapEffect == DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL || desc->SwapEffect == DXGI_SWAP_EFFECT_FLIP_DISCARD) && SwapChain::format_allowed(desc->Format)) {
+        hr = window_take(window) ? S_OK : E_ACCESSDENIED;
+    }
+    if (FAILED(hr)) {
+        queue->Release();
+        return hr;
+    }
+    SwapChain *chain = new (std::nothrow) SwapChain;
+    if (!chain) {
+        window_give_back(window);
+        queue->Release();
+        return E_OUTOFMEMORY;
+    }
+    chain->queue = static_cast<CommandQueue *>(queue); // 拿着这个引用
+    chain->factory = factory;
+    factory->AddRef();
+    chain->window = window;
+    chain->desc = *desc;
+    chain->fill_size(chain->desc.Width, chain->desc.Height);
+    struct kgpu_window_attach attach = { (uint64_t)(uintptr_t)window, 0 };
+    if (kgpu_call(KGPU_WINDOW_ATTACH, &attach) >= 0) chain->surface = attach.window;
+    kgpu_trace("建交换链 %ux%u 格式 %u 缓冲 %u 个，%s", chain->desc.Width, chain->desc.Height, chain->desc.Format, chain->desc.BufferCount,
+               chain->surface ? "挂上了窗口" : "窗口挂不上，只在屏幕外转");
+    hr = chain->make_buffers();
+    if (SUCCEEDED(hr)) hr = chain->QueryInterface(__uuidof(IDXGISwapChain1), (void **)out);
+    chain->Release();
     return hr;
 }
 

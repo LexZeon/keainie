@@ -33,7 +33,7 @@ D3D12/virtual_address	hr=00000000 resource=32 process=47
 D3D12/format_rgba8	hr=00000000 rendertarget=1 texture2d=1
 D3D12/queue	hr=00000000
 D3D12/clock	frequency=00000000 positive=1 calibration=00000000 cpu_inside=1 forward=1
-D3D12/info_clock	frequency=10000000 qpc=10000000 gpu_step=299178 cpu_step=299178
+D3D12/info_clock	frequency=10000000 qpc=10000000 gpu_step=203164 cpu_step=203164
 D3D12/allocator	hr=00000000
 D3D12/list	hr=00000000
 D3D12/fence	hr=00000000 completed=0
@@ -113,7 +113,17 @@ D3D12/private_data	set=00000000 ask=00000000/8 small=887a0003/8 untouched=1 big=
 D3D12/private_name	name=00000000 ask=00000000/8 read=abc iface=00000000 get=00000000/8 same=1 refs=1,2,3,1
 D3D12/adapter_luid	same=1 found=00000000 found_same=1 wrong=887a0002 wrong_out=1 owner_gone=1
 D3D12/queue_wait	wait=00000000 early=0 copied_early=0 after=1 copied=1 cross=2 reached=3 middle=3 stacked=4
-D3D12/info_queue_timing	submit_and_signal_200=4356us done=1
+D3D12/info_queue_timing	submit_and_signal_200=2563us done=1
 D3D12/device_identity	again=00000000 same=1 again_ref=1 child_ref=1 get=00000000 get_same=1 get5=00000000 get5_same=1 wrong=80004002 wrong_out=1
+D3D12/swap_tearing	hr=00000000 allow=1 small=887a0001
+D3D12/swap_rules	device=887a0001 one=887a0001 blt=887a0001 srgb=887a0001
+D3D12/swap_create	hr=00000000 chain3=1 twice=80070005 client=160x90 size=160x90 count=2 format=28 swap=4
+D3D12/swap_buffers	hr0=00000000 hr1=00000000 hr2=887a0001 same=1 differ=1 dim=3 160x90 layers=1 mips=1 format=28 flags=1 heap=00000000/1 index=0
+D3D12/swap_present	pixel=64,128,191,255 present=00000000 index=1 test=00000000 index_test=1 again=00000000 index_again=0
+D3D12/swap_resize	busy=887a0001 resize=00000000 size=100x50 count=2 before=1 index=0 buffer=100x50
+D3D12/swap_resize_count	hr=00000000 count=3 format=87 size=160x90 third=00000000 160x90 format=87 one=80070057 srgb=80070057 after=3/87
+D3D12/swap_misc	fullscreen=00000000/0 get_device=80004002 same_queue=0
+D3D12/swap_get_device	d3d12=00000000 same=1 null=0 unknown=00000000 null=0 is_queue=0 d3d11=80004002 null=1 d3d10=80004002 null=1
+D3D12/swap_desc	hr=00000000 160x90 refresh=0/1 format=87 scanline=0 scaling=0 samples=1/0 usage=20 count=3 window=1 windowed=1 swap=4 flags=0
 D3D12/release	0
 END	ok
