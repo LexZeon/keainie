@@ -23,6 +23,7 @@
 #include "shaders/loops_dxil.h"
 #include "shaders/heap_dxil.h"
 #include "shaders/cmp_dxil.h"
+#include "shaders/unset_dxil.h"
 
 static void line(const char *name, const char *format, ...)
 {
@@ -785,6 +786,149 @@ static void draw_quad(ID3D12Device *device)
     target->Release();
     picture->Release();
     pipeline->Release();
+    root->Release();
+}
+
+// 着色器声明了、程序没给的资源，这一回不碰就照样画、照样算；没有渲染目标也能画（unset.hlsl，v5-63）。
+// 根描述符 u0 space999 设成 0、描述符表指向从来没写过的一格，use 是 0 两样都不碰：
+//   ① 4x4 的目标上画一个盖满的三角形，像素该是 (64,128,191,255)；② 不设渲染目标，像素着色器往 result[0] 每个像素加 1，4x4 的视口该是 16；
+//   ③ 一组 4 个线程往 result[1..4] 写 0x600d0 起的数。
+static void shader_unset(ID3D12Device *device)
+{
+    Submit gpu;
+    if (!gpu.open(device, D3D12_COMMAND_LIST_TYPE_DIRECT)) {
+        line("unset_setup", "failed");
+        return;
+    }
+    ID3D12RootSignature *root = NULL;
+    HRESULT hr = device->CreateRootSignature(0, unset_cs_dxil, sizeof unset_cs_dxil, IID_PPV_ARGS(&root));
+    D3D12_GRAPHICS_PIPELINE_STATE_DESC pso = {};
+    pso.pRootSignature = root;
+    pso.VS = { unset_vs_dxil, sizeof unset_vs_dxil };
+    pso.PS = { unset_ps_dxil, sizeof unset_ps_dxil };
+    pso.BlendState.RenderTarget[0].RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
+    pso.SampleMask = 0xffffffff;
+    pso.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID;
+    pso.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;
+    pso.RasterizerState.DepthClipEnable = TRUE;
+    pso.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
+    pso.NumRenderTargets = 1;
+    pso.RTVFormats[0] = DXGI_FORMAT_R8G8B8A8_UNORM;
+    pso.SampleDesc.Count = 1;
+    ID3D12PipelineState *draw = NULL, *count = NULL, *compute = NULL;
+    HRESULT hr_draw = root ? device->CreateGraphicsPipelineState(&pso, IID_PPV_ARGS(&draw)) : E_FAIL;
+    pso.PS = { unset_count_dxil, sizeof unset_count_dxil };
+    pso.NumRenderTargets = 0;
+    pso.RTVFormats[0] = DXGI_FORMAT_UNKNOWN;
+    pso.BlendState.RenderTarget[0].RenderTargetWriteMask = 0;
+    HRESULT hr_count = root ? device->CreateGraphicsPipelineState(&pso, IID_PPV_ARGS(&count)) : E_FAIL;
+    D3D12_COMPUTE_PIPELINE_STATE_DESC cpso = {};
+    cpso.pRootSignature = root;
+    cpso.CS = { unset_cs_dxil, sizeof unset_cs_dxil };
+    HRESULT hr_compute = root ? device->CreateComputePipelineState(&cpso, IID_PPV_ARGS(&compute)) : E_FAIL;
+    line("unset_pipelines", "root=%08lx draw=%08lx count=%08lx compute=%08lx", hr, hr_draw, hr_count, hr_compute);
+    if (!draw || !count || !compute) return;
+
+    ID3D12Resource *target = make_texture(device, 4, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET, D3D12_RESOURCE_STATE_RENDER_TARGET);
+    ID3D12Resource *result = make_buffer(device, D3D12_HEAP_TYPE_DEFAULT, 256, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_DEST);
+    ID3D12Resource *zeros = make_buffer(device, D3D12_HEAP_TYPE_UPLOAD, 256, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_GENERIC_READ);
+    D3D12_RESOURCE_DESC target_desc = target ? target->GetDesc() : D3D12_RESOURCE_DESC{};
+    D3D12_PLACED_SUBRESOURCE_FOOTPRINT down = {};
+    UINT64 down_total = 0;
+    device->GetCopyableFootprints(&target_desc, 0, 1, 0, &down, NULL, NULL, &down_total);
+    ID3D12Resource *pixels = make_buffer(device, D3D12_HEAP_TYPE_READBACK, down_total, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_COPY_DEST);
+    ID3D12Resource *numbers = make_buffer(device, D3D12_HEAP_TYPE_READBACK, 256, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_COPY_DEST);
+    ID3D12DescriptorHeap *rtv_heap = NULL, *srv_heap = NULL;
+    D3D12_DESCRIPTOR_HEAP_DESC heap_desc = {};
+    heap_desc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_RTV;
+    heap_desc.NumDescriptors = 1;
+    device->CreateDescriptorHeap(&heap_desc, IID_PPV_ARGS(&rtv_heap));
+    heap_desc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
+    heap_desc.NumDescriptors = 4;
+    heap_desc.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
+    device->CreateDescriptorHeap(&heap_desc, IID_PPV_ARGS(&srv_heap));
+    BYTE *mapped = NULL;
+    if (!target || !result || !zeros || !pixels || !numbers || !rtv_heap || !srv_heap || FAILED(zeros->Map(0, NULL, (void **)&mapped))) {
+        line("unset_resources", "failed");
+        return;
+    }
+    memset(mapped, 0, 256);
+    zeros->Unmap(0, NULL);
+    D3D12_CPU_DESCRIPTOR_HANDLE rtv = rtv_heap->GetCPUDescriptorHandleForHeapStart();
+    device->CreateRenderTargetView(target, NULL, rtv);
+    D3D12_GPU_DESCRIPTOR_HANDLE table = srv_heap->GetGPUDescriptorHandleForHeapStart();
+    table.ptr += 2 * device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV); // 这一格从来没写过
+
+    ID3D12GraphicsCommandList *list = NULL;
+    hr = device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, gpu.allocator, draw, IID_PPV_ARGS(&list));
+    if (FAILED(hr)) {
+        line("unset_list", "hr=%08lx", hr);
+        return;
+    }
+    list->CopyBufferRegion(result, 0, zeros, 0, 256);
+    barrier(list, result, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+    const float black[4] = { 0.0f, 0.0f, 0.0f, 1.0f };
+    D3D12_VIEWPORT viewport = { 0.0f, 0.0f, 4.0f, 4.0f, 0.0f, 1.0f };
+    D3D12_RECT scissor = { 0, 0, 4, 4 };
+    list->SetGraphicsRootSignature(root);
+    list->SetDescriptorHeaps(1, &srv_heap);
+    list->SetGraphicsRoot32BitConstant(0, 0, 0);
+    list->SetGraphicsRootUnorderedAccessView(1, 0);
+    list->SetGraphicsRootDescriptorTable(2, table);
+    list->SetGraphicsRootUnorderedAccessView(3, result->GetGPUVirtualAddress());
+    list->RSSetViewports(1, &viewport);
+    list->RSSetScissorRects(1, &scissor);
+    list->OMSetRenderTargets(1, &rtv, FALSE, NULL);
+    list->ClearRenderTargetView(rtv, black, 0, NULL);
+    list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    list->DrawInstanced(3, 1, 0, 0);
+    list->OMSetRenderTargets(0, NULL, FALSE, NULL);
+    list->SetPipelineState(count);
+    list->DrawInstanced(3, 1, 0, 0);
+    list->SetComputeRootSignature(root);
+    list->SetPipelineState(compute);
+    list->SetComputeRoot32BitConstant(0, 0, 0);
+    list->SetComputeRootUnorderedAccessView(1, 0);
+    list->SetComputeRootDescriptorTable(2, table);
+    list->SetComputeRootUnorderedAccessView(3, result->GetGPUVirtualAddress());
+    list->Dispatch(1, 1, 1);
+    barrier(list, result, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_SOURCE);
+    barrier(list, target, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_COPY_SOURCE);
+    list->CopyBufferRegion(numbers, 0, result, 0, 256);
+    D3D12_TEXTURE_COPY_LOCATION from = {}, to = {};
+    from.pResource = target;
+    from.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+    to.pResource = pixels;
+    to.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+    to.PlacedFootprint = down;
+    list->CopyTextureRegion(&to, 0, 0, 0, &from, NULL);
+    hr = list->Close();
+    DWORD waited = gpu.run(list);
+    BYTE *bytes = NULL;
+    UINT *values = NULL;
+    HRESULT hr_pixels = pixels->Map(0, NULL, (void **)&bytes), hr_numbers = numbers->Map(0, NULL, (void **)&values);
+    if (SUCCEEDED(hr_pixels) && SUCCEEDED(hr_numbers) && bytes && values) {
+        const BYTE *a = bytes + down.Offset, *b = bytes + down.Offset + 3 * down.Footprint.RowPitch + 3 * 4;
+        line("unset_draw", "close=%08lx wait=%lu (0,0)=%u,%u,%u,%u (3,3)=%u,%u,%u,%u removed=%08lx", hr, waited, a[0], a[1], a[2], a[3], b[0], b[1], b[2],
+             b[3], device->GetDeviceRemovedReason());
+        line("unset_no_target", "pixels=%u", values[0]);
+        line("unset_dispatch", "%x %x %x %x", values[1], values[2], values[3], values[4]);
+    } else {
+        line("unset_draw", "close=%08lx map=%08lx %08lx", hr, hr_pixels, hr_numbers);
+    }
+    if (bytes) pixels->Unmap(0, NULL);
+    if (values) numbers->Unmap(0, NULL);
+    list->Release();
+    srv_heap->Release();
+    rtv_heap->Release();
+    numbers->Release();
+    pixels->Release();
+    zeros->Release();
+    result->Release();
+    target->Release();
+    compute->Release();
+    count->Release();
+    draw->Release();
     root->Release();
 }
 
@@ -4446,6 +4590,7 @@ int main(int argc, char **argv)
     shader_arrays(device);
     shader_heap(device);
     shader_compare(device);
+    shader_unset(device);
     heap_placed(device);
     draw_depth(device);
     draw_indexed_and_indirect(device);

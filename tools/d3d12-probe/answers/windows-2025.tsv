@@ -113,6 +113,10 @@ D3D12/cmp_point	close=00000000 wait=0 less=003a8458 offset=f1810c05 above=0b2ae4
 D3D12/cmp_linear	middle=59ba8705 uneven=956b2f55 offset=ede93d85 outside=8e92b8da t2=128,96,80,256(/256)
 D3D12/cmp_wrap	greater=5feda105 t=3f800000,00000000,00000000,3f800000
 D3D12/cmp_wide	c=59206cce out=41aefcae pairs=6215ad34 t3=fe16c02b,11b8c3d9 ran=c1f976a5
+D3D12/unset_pipelines	root=00000000 draw=00000000 count=00000000 compute=00000000
+D3D12/unset_draw	close=00000000 wait=0 (0,0)=64,128,191,255 (3,3)=64,128,191,255 removed=00000000
+D3D12/unset_no_target	pixels=16
+D3D12/unset_dispatch	600d0 600d1 600d2 600d3
 D3D12/heap_create	upload=00000000 readback=00000000 textures=00000000 size=262144 align=65536 type=2 flags=c0 odd=00000000 odd_size=100000 odd_align=65536
 D3D12/heap_need	buffer5000=65536/65536 texture16=65536/65536 texture256=262144/65536
 D3D12/heap_wrong	misaligned=80070057 outside=80070057 texture_in_buffer_heap=80070057

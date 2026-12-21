@@ -841,6 +841,27 @@ struct CommandQueue final : Com<Stub_ID3D12CommandQueue> {
         if ((LONG)args.failed > before && ((LONG)args.failed <= 5 || (LONG)args.failed / 100 > before / 100) &&
             InterlockedCompareExchange(&told, (LONG)args.failed, before) == before)
             kgpu_trace("GPU 命令没做成 一共 %u 个，最近一次：%s", args.failed, args.why);
+        if (args.errors) note_skipped(args.errors, args.error, args.error_why);
+    }
+    // 命令串里没做的命令（画、算缺管线、资源找不到这些）记进调用记录：每种原因头一回记，以后总数每满 1000 条记一次。
+    // 以前只把最后一条的命令号放在 error 里没人看，影之刃零主菜单的背景黑着也看不出是哪一步没画（v5-63）
+    static void note_skipped(uint32_t count, uint32_t op, const char *why)
+    {
+        static SRWLOCK lock = SRWLOCK_INIT;
+        static char seen[64][160];
+        static unsigned kinds;
+        static uint64_t total;
+        AcquireSRWLockExclusive(&lock);
+        uint64_t before = total;
+        total += count;
+        bool fresh = true;
+        for (unsigned i = 0; i < kinds && fresh; i++) fresh = strcmp(seen[i], why) != 0;
+        if (fresh && kinds < 64) lstrcpynA(seen[kinds++], why, sizeof seen[0]);
+        uint64_t now = total;
+        ReleaseSRWLockExclusive(&lock);
+        // wvsprintfA 不认 %llu（参数会错位、%s 读到数当地址就崩），条数按 32 位记
+        if (fresh) kgpu_trace("命令没做 第 %u 号命令：%s（到现在一共 %u 条）", op, why, (unsigned)now);
+        else if (now / 1000 > before / 1000) kgpu_trace("命令没做 到现在一共 %u 条，最近一条第 %u 号命令：%s", (unsigned)now, op, why);
     }
     bool idle() const { return !work_line.head && !busy; } // 拿着锁调
     bool enqueue(Line &line, Work *work)                   // 拿着锁调
