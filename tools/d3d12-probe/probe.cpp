@@ -4621,6 +4621,145 @@ struct ClearHeaps {
     }
 };
 
+// 顶点缓冲视图落在缓冲的边上（v5-66：影之刃零关卡里九万多次设顶点缓冲，起点在一个 32 字节缓冲末尾往后 0x20～0x2c，步长 0）。
+// 三角形的着色器（triangle.hlsl）：位置从第 0 槽、颜色从第 1 槽（步长 0，每个顶点读同一个颜色），盖满 4x4 的目标，读 (2,2) 那个像素。
+// 每种一个命令列表：先把第 1 槽设成白色的缓冲，再设成要考的那个，看画出来的是哪个颜色（我们以前设不上就留着上一个，会答白色）。
+//   base 起点 0 长 16；past_end 起点在缓冲末尾（32）长 16；tail 起点 16 长 32（视图跨出缓冲末尾，元素本身在里面）；
+//   short 起点 0 长 8（视图比一个元素短）；null 第 1 槽解开（views 给 NULL）；zero 地址 0 长 16。
+static void vertex_edges(ID3D12Device *device)
+{
+    Submit gpu;
+    ID3D12RootSignature *root = NULL;
+    ID3DBlob *blob = NULL, *errors = NULL;
+    D3D12_ROOT_SIGNATURE_DESC root_desc = {};
+    root_desc.Flags = D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT;
+    if (!gpu.open(device, D3D12_COMMAND_LIST_TYPE_DIRECT) || FAILED(D3D12SerializeRootSignature(&root_desc, D3D_ROOT_SIGNATURE_VERSION_1, &blob, &errors)) ||
+        FAILED(device->CreateRootSignature(0, blob->GetBufferPointer(), blob->GetBufferSize(), IID_PPV_ARGS(&root)))) {
+        line("vbedge_setup", "failed");
+        return;
+    }
+    blob->Release();
+    D3D12_INPUT_ELEMENT_DESC layout[] = {
+        { "POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, 0, D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0 },
+        { "COLOR", 0, DXGI_FORMAT_R32G32B32A32_FLOAT, 1, 0, D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0 },
+    };
+    D3D12_GRAPHICS_PIPELINE_STATE_DESC pso = {};
+    pso.pRootSignature = root;
+    pso.VS = { triangle_vs_dxil, sizeof triangle_vs_dxil };
+    pso.PS = { triangle_ps_dxil, sizeof triangle_ps_dxil };
+    pso.BlendState.RenderTarget[0].RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
+    pso.SampleMask = 0xffffffff;
+    pso.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID;
+    pso.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;
+    pso.RasterizerState.DepthClipEnable = TRUE;
+    pso.InputLayout = { layout, 2 };
+    pso.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
+    pso.NumRenderTargets = 1;
+    pso.RTVFormats[0] = DXGI_FORMAT_R8G8B8A8_UNORM;
+    pso.SampleDesc.Count = 1;
+    ID3D12PipelineState *pipeline = NULL;
+    HRESULT hr = device->CreateGraphicsPipelineState(&pso, IID_PPV_ARGS(&pipeline));
+    if (FAILED(hr)) {
+        line("vbedge_pipeline", "hr=%08lx", hr);
+        root->Release();
+        return;
+    }
+    // 位置：一个盖满整个视口的大三角形；颜色缓冲 A：两个颜色共 32 字节；白色缓冲 B
+    const float positions[3][3] = { { -1.0f, -1.0f, 0.0f }, { -1.0f, 3.0f, 0.0f }, { 3.0f, -1.0f, 0.0f } };
+    const float colours[2][4] = { { 0.2f, 0.4f, 0.6f, 0.8f }, { 0.6f, 0.2f, 1.0f, 0.4f } };
+    const float white[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
+    ID3D12Resource *at = make_buffer(device, D3D12_HEAP_TYPE_UPLOAD, sizeof positions, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_GENERIC_READ);
+    ID3D12Resource *a = make_buffer(device, D3D12_HEAP_TYPE_UPLOAD, sizeof colours, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_GENERIC_READ);
+    ID3D12Resource *b = make_buffer(device, D3D12_HEAP_TYPE_UPLOAD, sizeof white, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_GENERIC_READ);
+    ID3D12Resource *target = make_texture(device, 4, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET, D3D12_RESOURCE_STATE_RENDER_TARGET);
+    ID3D12Resource *readback = make_buffer(device, D3D12_HEAP_TYPE_READBACK, 4 * 256, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_COPY_DEST);
+    ID3D12DescriptorHeap *rtv_heap = NULL;
+    D3D12_DESCRIPTOR_HEAP_DESC heap_desc = {};
+    heap_desc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_RTV;
+    heap_desc.NumDescriptors = 1;
+    device->CreateDescriptorHeap(&heap_desc, IID_PPV_ARGS(&rtv_heap));
+    void *mapped = NULL;
+    bool ok = at && a && b && target && readback && rtv_heap;
+    if (ok && SUCCEEDED(at->Map(0, NULL, &mapped))) memcpy(mapped, positions, sizeof positions), at->Unmap(0, NULL);
+    else ok = false;
+    if (ok && SUCCEEDED(a->Map(0, NULL, &mapped))) memcpy(mapped, colours, sizeof colours), a->Unmap(0, NULL);
+    else ok = false;
+    if (ok && SUCCEEDED(b->Map(0, NULL, &mapped))) memcpy(mapped, white, sizeof white), b->Unmap(0, NULL);
+    else ok = false;
+    if (!ok) {
+        line("vbedge_resources", "failed");
+    } else {
+        D3D12_CPU_DESCRIPTOR_HANDLE rtv = rtv_heap->GetCPUDescriptorHandleForHeapStart();
+        device->CreateRenderTargetView(target, NULL, rtv);
+        D3D12_GPU_VIRTUAL_ADDRESS base = a->GetGPUVirtualAddress();
+        struct Case {
+            const char *name;
+            D3D12_GPU_VIRTUAL_ADDRESS address;
+            UINT size;
+            bool unbind;
+        } cases[] = {
+            { "base", base, 16, false }, { "past_end", base + 32, 16, false }, { "tail", base + 16, 32, false },
+            { "short", base, 8, false }, { "null", 0, 0, true }, { "zero", 0, 16, false },
+        };
+        for (const Case &c : cases) {
+            char name[32];
+            snprintf(name, sizeof name, "vbedge_%s", c.name);
+            ID3D12GraphicsCommandList *list = NULL;
+            if (FAILED(gpu.allocator->Reset()) || FAILED(device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, gpu.allocator, pipeline, IID_PPV_ARGS(&list)))) {
+                line(name, "list failed");
+                continue;
+            }
+            const float black[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+            D3D12_VIEWPORT viewport = { 0.0f, 0.0f, 4.0f, 4.0f, 0.0f, 1.0f };
+            D3D12_RECT scissor = { 0, 0, 4, 4 };
+            list->SetGraphicsRootSignature(root);
+            list->RSSetViewports(1, &viewport);
+            list->RSSetScissorRects(1, &scissor);
+            list->OMSetRenderTargets(1, &rtv, FALSE, NULL);
+            list->ClearRenderTargetView(rtv, black, 0, NULL);
+            list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+            D3D12_VERTEX_BUFFER_VIEW views[2] = { { at->GetGPUVirtualAddress(), sizeof positions, 12 }, { b->GetGPUVirtualAddress(), sizeof white, 0 } };
+            list->IASetVertexBuffers(0, 2, views);
+            if (c.unbind) list->IASetVertexBuffers(1, 1, NULL);
+            else {
+                D3D12_VERTEX_BUFFER_VIEW view = { c.address, c.size, 0 };
+                list->IASetVertexBuffers(1, 1, &view);
+            }
+            list->DrawInstanced(3, 1, 0, 0);
+            barrier(list, target, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_COPY_SOURCE);
+            D3D12_TEXTURE_COPY_LOCATION from = {}, to = {};
+            from.pResource = target;
+            from.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+            to.pResource = readback;
+            to.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+            to.PlacedFootprint.Footprint = { DXGI_FORMAT_R8G8B8A8_UNORM, 4, 4, 1, 256 };
+            list->CopyTextureRegion(&to, 0, 0, 0, &from, NULL);
+            barrier(list, target, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET);
+            HRESULT closed = list->Close();
+            DWORD waited = gpu.run(list);
+            const BYTE *pixels = NULL;
+            if (SUCCEEDED(readback->Map(0, NULL, (void **)&pixels)) && pixels) {
+                const BYTE *p = pixels + 2 * 256 + 2 * 4;
+                line(name, "close=%08lx wait=%lu pixel=%02x%02x%02x%02x removed=%08lx", closed, waited, p[0], p[1], p[2], p[3],
+                     device->GetDeviceRemovedReason());
+                readback->Unmap(0, NULL);
+            } else {
+                line(name, "close=%08lx wait=%lu map failed", closed, waited);
+            }
+            list->Release();
+        }
+    }
+    if (rtv_heap) rtv_heap->Release();
+    if (readback) readback->Release();
+    if (target) target->Release();
+    if (b) b->Release();
+    if (a) a->Release();
+    if (at) at->Release();
+    pipeline->Release();
+    root->Release();
+}
+
+
 static void uav_clear_buffers(ID3D12Device *device)
 {
     static const struct Case {
@@ -5300,6 +5439,7 @@ int main(int argc, char **argv)
     pipeline_stream(device);
     uav_clear_buffers(device);
     uav_clear_textures(device);
+    vertex_edges(device);
     line("release", "%lu", device->Release());
     printf("END\tok\n");
     return 0;

@@ -637,6 +637,18 @@ static NSUInteger view_layers(id<MTLTexture> texture, uint32_t mip, uint32_t fir
 }
 
 // 空描述符的替身：一块 64K 的 0（CPU 看得见，系统给的就是清过 0 的），和按形状、格式的 1x1 纹理（建的时候清 0）
+// 读不到的顶点（没设、过界）读这一块：256 字节的 0，谁都不往里写（blank_buffer 会当可读写资源的替身，不保证一直是 0）
+static id<MTLBuffer> zero_vertices(void)
+{
+    static id<MTLBuffer> one;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        one = [device() newBufferWithLength:256 options:MTLResourceStorageModePrivate];
+        resident(one);
+    });
+    return one;
+}
+
 static id<MTLBuffer> blank_buffer(void)
 {
     static id<MTLBuffer> one;
@@ -767,6 +779,7 @@ static unsigned heap_memory(void *raw)
     std::vector<kdxil::HeapView> fragment_heaps, compute_heaps;                          // 着色器从描述符堆里取资源：这几个槽绑当前的堆
     MTLSize threads;                                                                     // 计算着色器一组几个线程
     uint8_t vertex_index[KGPU_INPUT_SLOTS]; // D3D 的输入槽 → Metal 的第几个顶点缓冲位置（0xff 是没用到）
+    uint32_t vertex_need[KGPU_INPUT_SLOTS]; // 每个槽一个顶点要读到第几个字节（着色器用到的项里最远的那一项的末尾）：视图比这个短就一项都读不到
     bool is_compute;                        // 后台建的时候 compute 先是 nil，靠这个分图形、计算
     uint32_t samples;                       // 图形管线的多重采样数：没有渲染目标时开渲染过程要用
     // 带几何着色器的（拿网格着色器做，见 kdxil::mesh_entry）：几何着色器的资源、一个输入图元几个顶点、几何实例数
@@ -1317,6 +1330,7 @@ static unsigned pipeline_create(void *raw)
         uint32_t next_offset[KGPU_INPUT_SLOTS] = {};
         uint8_t vertex_index[KGPU_INPUT_SLOTS];
         memset(vertex_index, 0xff, sizeof vertex_index);
+        uint32_t vertex_need[KGPU_INPUT_SLOTS] = {};
         uint32_t vertex_slots = 0;
         for (uint32_t i = 0; i < args->element_count; i++) {
             const struct kgpu_input_element &e = elements[i];
@@ -1343,6 +1357,7 @@ static unsigned pipeline_create(void *raw)
                 }
                 vertex_index[e.slot] = (uint8_t)vertex_slots++;
             }
+            vertex_need[e.slot] = MAX(vertex_need[e.slot], offset + bytes);
             uint32_t at = KGPU_VERTEX_BUFFER_BASE + vertex_index[e.slot];
             if (geometry) {
                 kdxil::MeshInput in;
@@ -1511,6 +1526,7 @@ static unsigned pipeline_create(void *raw)
         pipeline.bias_slope = args->slope_scaled_depth_bias;
         pipeline.bias_clamp = args->depth_bias_clamp;
         memcpy(pipeline->vertex_index, vertex_index, sizeof vertex_index);
+        memcpy(pipeline->vertex_need, vertex_need, sizeof vertex_need);
         pipeline->samples = MAX(args->sample_count, 1u);
         if (pipeline->later) later_add(pipeline->later); // 别的都填好了再排队：后台线程只写 state
         args->pipeline = give(pipeline);
@@ -1650,6 +1666,7 @@ static unsigned root_create(void *raw)
 // 录下来的状态：D3D12 的状态跟着命令列表走，Metal 的跟着编码器走；换编码器时把记下的再设一遍
 struct Recorder {
     std::string why; // 最近一次画、算没做成的原因（交命令时答给 Windows 那一半记进调用记录）
+    uint64_t unbuilt_compute_key = 0, unbuilt_graphics_key[2] = {}; // 设了但没建成的管线是哪个着色器（交完记录开着时才有名字），报没做成时带上
     bool no(const char *what, const kdxil::Resource *r = nullptr, const char *detail = nullptr)
     {
         char text[160];
@@ -1669,7 +1686,12 @@ struct Recorder {
     bool ready_to_draw(bool known, bool need_index)
     {
         if (!known) return no("画：图元拓扑不认");
-        if (!pipeline) return no("画：没有图形管线（没建成或没设）");
+        if (!pipeline) {
+            if (!unbuilt_graphics_key[0] && !unbuilt_graphics_key[1]) return no("画：没有图形管线（没建成或没设）");
+            char what[96];
+            snprintf(what, sizeof what, "画：图形管线没建成 vs=%016llx ps=%016llx", (unsigned long long)unbuilt_graphics_key[0], (unsigned long long)unbuilt_graphics_key[1]);
+            return no(what);
+        }
         if (need_index && !index.buffer) return no("画：没有索引缓冲");
         why.clear();
         if (!renderer()) return why.empty() ? no("画：开不了渲染过程") : false;
@@ -2112,8 +2134,13 @@ struct Recorder {
     // 顶点缓冲绑到当前管线给这个槽排的位置上；换管线时全部重绑
     void apply_vertex(uint32_t slot)
     {
-        if (!render || !pipeline || pipeline->mesh || !vertices[slot].buffer || pipeline->vertex_index[slot] == 0xff) return;
-        [render setVertexBuffer:vertices[slot].buffer offset:vertices[slot].offset attributeStride:vertices[slot].stride
+        if (!render || !pipeline || pipeline->mesh || pipeline->vertex_index[slot] == 0xff) return;
+        // 真 Windows（探针 vbedge_*）：槽没设、地址不在哪个缓冲里、视图装不下一个顶点要读的那几项，读出来都是 0。
+        // Metal 按顶点描述读缓冲不管界：这几种绑一块全 0 的小缓冲、步长 0，每个顶点都读它开头那几个字节。
+        // 还没管的：步长不是 0、视图装得下前几个顶点、后面的顶点读过界（要按顶点号比界，得把读顶点挪进着色器里，像网格那条路）
+        const Vertex &v = vertices[slot];
+        bool zero = !v.buffer || v.size < pipeline->vertex_need[slot];
+        [render setVertexBuffer:zero ? zero_vertices() : v.buffer offset:zero ? 0 : v.offset attributeStride:zero ? 0 : v.stride
                         atIndex:KGPU_VERTEX_BUFFER_BASE + pipeline->vertex_index[slot]];
     }
     // 画之前要有渲染编码器：按记下的渲染目标开一个（内容保留着画上去）
@@ -2884,6 +2911,13 @@ static unsigned execute(void *raw)
                 // D3D12 一条列表里图形、计算的管线各记各的：SetPipelineState 给的是哪种就换哪种
                 KeainiePipeline *pipeline = borrow(((const struct kgpu_op_set_pipeline *)op)->pipeline);
                 bool built = pipeline && (pipeline.compute || pipeline.state); // 后台没建成的当没有管线：后面的画、算答错、不做
+                if (pipeline && !built) {
+                    if (pipeline->is_compute) r.unbuilt_compute_key = pipeline->shader_keys[0];
+                    else {
+                        r.unbuilt_graphics_key[0] = pipeline->shader_keys[0];
+                        r.unbuilt_graphics_key[1] = pipeline->shader_keys[1];
+                    }
+                }
                 if (pipeline && pipeline->is_compute) r.compute_pipeline = built ? pipeline : nil;
                 else {
                     r.pipeline = built ? pipeline : nil;
@@ -2921,7 +2955,11 @@ static unsigned execute(void *raw)
             case KGPU_OP_DISPATCH: {
                 const struct kgpu_op_dispatch *d = (const struct kgpu_op_dispatch *)op;
                 if (!r.compute_pipeline) {
-                    r.fail(args, op->op, "算：没有计算管线（没建成或没设）");
+                    if (r.unbuilt_compute_key) {
+                        char what[96];
+                        snprintf(what, sizeof what, "算：计算管线没建成 cs=%016llx", (unsigned long long)r.unbuilt_compute_key);
+                        r.fail(args, op->op, what);
+                    } else r.fail(args, op->op, "算：没有计算管线（没建成或没设）");
                     break;
                 }
                 id<MTLComputeCommandEncoder> encoder = r.computer();
@@ -3021,23 +3059,9 @@ static unsigned execute(void *raw)
                 uint64_t offset = 0;
                 id<MTLBuffer> buffer = v->address ? find_buffer(v->address, offset) : nil;
                 if (v->address && !buffer) {
-                    r.fail(args, op->op, "顶点缓冲：地址不在哪个缓冲里");
-                    // 头 20 回把数打到运行时日志里：是正好在某个缓冲的末尾、是放掉了的缓冲、还是别的，看数才知道
-                    static std::atomic<int> told{0};
-                    if (told.fetch_add(1) < 20) {
-                        uint64_t start = 0, bytes = 0;
-                        {
-                            std::lock_guard<std::mutex> hold(address_lock);
-                            auto at = by_address.upper_bound(v->address);
-                            if (at != by_address.begin()) {
-                                --at;
-                                start = at->first;
-                                bytes = at->second.bytes;
-                            }
-                        }
-                        fprintf(stderr, "keainie-d3d12: 顶点缓冲的地址找不到：槽 %u 地址 %llx 长 %u 步长 %u；它前面最近的缓冲从 %llx 起、长 %llu\n", v->slot,
-                                (unsigned long long)v->address, v->size, v->stride, (unsigned long long)start, (unsigned long long)bytes);
-                    }
+                    // 真 Windows：读出来是 0（探针 vbedge_past_end）。程序常这样做（起点落在一个小缓冲末尾后面、步长 0），不算没做成
+                    r.vertices[v->slot] = { nil, 0, v->stride, 0 };
+                    r.apply_vertex(v->slot);
                     break;
                 }
                 r.vertices[v->slot] = { buffer, offset, v->stride, v->size };
