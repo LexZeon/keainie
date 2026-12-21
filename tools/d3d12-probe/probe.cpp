@@ -24,6 +24,7 @@
 #include "shaders/heap_dxil.h"
 #include "shaders/cmp_dxil.h"
 #include "shaders/unset_dxil.h"
+#include "shaders/gs_dxil.h"
 
 static void line(const char *name, const char *format, ...)
 {
@@ -929,6 +930,407 @@ static void shader_unset(ID3D12Device *device)
     compute->Release();
     count->Release();
     draw->Release();
+    root->Release();
+}
+
+// 几何着色器（gs.hlsl）：直通加层号画到两层的纹理数组、点扩成四边形（带索引）、按常量循环出三角形加 [instance(2)]；读回几个像素。
+// 最后一个：顶点缓冲视图只有 4 个顶点，索引指到第 5 个（过了界，输入装配读到 0：位置在正中、颜色是 0）
+static void shader_geometry(ID3D12Device *device)
+{
+    Submit gpu;
+    if (!gpu.open(device, D3D12_COMMAND_LIST_TYPE_DIRECT)) {
+        line("gs_setup", "failed");
+        return;
+    }
+    ID3D12RootSignature *root = NULL;
+    HRESULT hr = device->CreateRootSignature(0, gs_vs_dxil, sizeof gs_vs_dxil, IID_PPV_ARGS(&root));
+    const D3D12_INPUT_ELEMENT_DESC elements[2] = {
+        { "POSITION", 0, DXGI_FORMAT_R32G32_FLOAT, 0, 0, D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0 },
+        { "COLOR", 0, DXGI_FORMAT_R8G8B8A8_UNORM, 0, 8, D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0 },
+    };
+    D3D12_GRAPHICS_PIPELINE_STATE_DESC pso = {};
+    pso.pRootSignature = root;
+    pso.VS = { gs_vs_dxil, sizeof gs_vs_dxil };
+    pso.PS = { gs_ps_dxil, sizeof gs_ps_dxil };
+    pso.InputLayout = { elements, 2 };
+    pso.BlendState.RenderTarget[0].RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
+    pso.SampleMask = 0xffffffff;
+    pso.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID;
+    pso.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;
+    pso.RasterizerState.DepthClipEnable = TRUE;
+    pso.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
+    pso.NumRenderTargets = 1;
+    pso.RTVFormats[0] = DXGI_FORMAT_R8G8B8A8_UNORM;
+    pso.SampleDesc.Count = 1;
+    ID3D12PipelineState *layer = NULL, *quad = NULL, *loop = NULL;
+    pso.GS = { gs_layer_dxil, sizeof gs_layer_dxil };
+    HRESULT hr_layer = root ? device->CreateGraphicsPipelineState(&pso, IID_PPV_ARGS(&layer)) : E_FAIL;
+    pso.GS = { gs_loop_dxil, sizeof gs_loop_dxil };
+    HRESULT hr_loop = root ? device->CreateGraphicsPipelineState(&pso, IID_PPV_ARGS(&loop)) : E_FAIL;
+    pso.GS = { gs_quad_dxil, sizeof gs_quad_dxil };
+    pso.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_POINT;
+    HRESULT hr_quad = root ? device->CreateGraphicsPipelineState(&pso, IID_PPV_ARGS(&quad)) : E_FAIL;
+    line("gs_pipelines", "root=%08lx layer=%08lx quad=%08lx loop=%08lx", hr, hr_layer, hr_quad, hr_loop);
+    if (!layer || !quad || !loop) {
+        if (layer) layer->Release();
+        if (quad) quad->Release();
+        if (loop) loop->Release();
+        if (root) root->Release();
+        return;
+    }
+
+    // 顶点：位置两个浮点、颜色四个字节，一个 12 字节；最后是两个 16 位的索引。都从第 12 个字节起（顶点缓冲视图不在缓冲开头）
+    struct Vertex { float x, y; UINT color; };
+    const Vertex vertices[8] = {
+        { -1, -1, 0xff0000ffu }, { -1, 3, 0xff0000ffu }, { 3, -1, 0xff0000ffu },     // 盖满的大三角形，红
+        { 0.5f, -0.5f, 0xff00ff00u }, { -0.5f, 0.5f, 0xff0000ffu },                  // 两个点：绿、红
+        { -1, 1, 0xff0000ffu }, { 0, 1, 0xff0000ffu }, { -1, 0, 0xff0000ffu },       // 左上角的小三角形
+    };
+    const UINT16 indices[2] = { 1, 0 };
+    ID3D12Resource *upload = make_buffer(device, D3D12_HEAP_TYPE_UPLOAD, 256, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_GENERIC_READ);
+    D3D12_HEAP_PROPERTIES heap = {};
+    heap.Type = D3D12_HEAP_TYPE_DEFAULT;
+    D3D12_RESOURCE_DESC desc = {};
+    desc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+    desc.Width = 4;
+    desc.Height = 4;
+    desc.DepthOrArraySize = 2;
+    desc.MipLevels = 1;
+    desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    desc.SampleDesc.Count = 1;
+    desc.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
+    ID3D12Resource *layers = NULL;
+    device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_RENDER_TARGET, NULL, IID_PPV_ARGS(&layers));
+    ID3D12Resource *quads = make_texture(device, 8, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET, D3D12_RESOURCE_STATE_RENDER_TARGET);
+    ID3D12Resource *loops = make_texture(device, 8, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET, D3D12_RESOURCE_STATE_RENDER_TARGET);
+    ID3D12Resource *bounds = make_texture(device, 8, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET, D3D12_RESOURCE_STATE_RENDER_TARGET);
+    ID3D12Resource *pixels = make_buffer(device, D3D12_HEAP_TYPE_READBACK, 2048 * 5, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_COPY_DEST);
+    ID3D12DescriptorHeap *rtv_heap = NULL;
+    D3D12_DESCRIPTOR_HEAP_DESC heap_desc = {};
+    heap_desc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_RTV;
+    heap_desc.NumDescriptors = 4;
+    device->CreateDescriptorHeap(&heap_desc, IID_PPV_ARGS(&rtv_heap));
+    BYTE *mapped = NULL;
+    if (!upload || !layers || !quads || !loops || !bounds || !pixels || !rtv_heap || FAILED(upload->Map(0, NULL, (void **)&mapped))) {
+        line("gs_resources", "failed");
+        return;
+    }
+    memset(mapped, 0, 256);
+    memcpy(mapped + 12, vertices, sizeof vertices);
+    memcpy(mapped + 12 + sizeof vertices, indices, sizeof indices);
+    upload->Unmap(0, NULL);
+    UINT step = device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_RTV);
+    D3D12_CPU_DESCRIPTOR_HANDLE rtv[4];
+    ID3D12Resource *targets[4] = { layers, quads, loops, bounds };
+    for (int i = 0; i < 4; i++) {
+        rtv[i] = rtv_heap->GetCPUDescriptorHandleForHeapStart();
+        rtv[i].ptr += i * step;
+        device->CreateRenderTargetView(targets[i], NULL, rtv[i]);
+    }
+    ID3D12GraphicsCommandList *list = NULL;
+    hr = device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, gpu.allocator, layer, IID_PPV_ARGS(&list));
+    if (FAILED(hr)) {
+        line("gs_list", "hr=%08lx", hr);
+        return;
+    }
+    const float clear[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+    D3D12_VERTEX_BUFFER_VIEW vb = { upload->GetGPUVirtualAddress() + 12, (UINT)sizeof vertices, (UINT)sizeof(Vertex) };
+    D3D12_INDEX_BUFFER_VIEW ib = { upload->GetGPUVirtualAddress() + 12 + sizeof vertices, (UINT)sizeof indices, DXGI_FORMAT_R16_UINT };
+    list->SetGraphicsRootSignature(root);
+    list->SetGraphicsRoot32BitConstant(0, 2, 0);
+    list->IASetVertexBuffers(0, 1, &vb);
+    list->IASetIndexBuffer(&ib);
+    for (int i = 0; i < 4; i++) list->ClearRenderTargetView(rtv[i], clear, 0, NULL);
+    D3D12_VIEWPORT small = { 0.0f, 0.0f, 4.0f, 4.0f, 0.0f, 1.0f }, big = { 0.0f, 0.0f, 8.0f, 8.0f, 0.0f, 1.0f };
+    D3D12_RECT small_rect = { 0, 0, 4, 4 }, big_rect = { 0, 0, 8, 8 };
+    list->RSSetViewports(1, &small);
+    list->RSSetScissorRects(1, &small_rect);
+    list->OMSetRenderTargets(1, &rtv[0], FALSE, NULL);
+    list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    list->DrawInstanced(3, 2, 0, 0);
+    list->RSSetViewports(1, &big);
+    list->RSSetScissorRects(1, &big_rect);
+    list->OMSetRenderTargets(1, &rtv[1], FALSE, NULL);
+    list->SetPipelineState(quad);
+    list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_POINTLIST);
+    list->DrawIndexedInstanced(2, 1, 0, 3, 0);
+    list->OMSetRenderTargets(1, &rtv[2], FALSE, NULL);
+    list->SetPipelineState(loop);
+    list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    list->DrawInstanced(3, 1, 5, 0);
+    D3D12_VERTEX_BUFFER_VIEW short_vb = vb;
+    short_vb.SizeInBytes = 4 * sizeof(Vertex);
+    list->IASetVertexBuffers(0, 1, &short_vb);
+    list->OMSetRenderTargets(1, &rtv[3], FALSE, NULL);
+    list->SetPipelineState(quad);
+    list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_POINTLIST);
+    list->DrawIndexedInstanced(2, 1, 0, 3, 0);
+    // 五块拷回：两层、四边形、循环、过界，各占 2048 字节
+    D3D12_PLACED_SUBRESOURCE_FOOTPRINT down[5] = {};
+    for (int i = 0; i < 5; i++) {
+        ID3D12Resource *from_resource = i < 2 ? layers : targets[i - 1];
+        D3D12_RESOURCE_DESC d = from_resource->GetDesc();
+        device->GetCopyableFootprints(&d, i < 2 ? i : 0, 1, 2048 * i, &down[i], NULL, NULL, NULL);
+        if (i != 1) barrier(list, from_resource, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_COPY_SOURCE);
+        D3D12_TEXTURE_COPY_LOCATION from = {}, to = {};
+        from.pResource = from_resource;
+        from.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+        from.SubresourceIndex = i < 2 ? i : 0;
+        to.pResource = pixels;
+        to.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+        to.PlacedFootprint = down[i];
+        list->CopyTextureRegion(&to, 0, 0, 0, &from, NULL);
+    }
+    hr = list->Close();
+    DWORD waited = gpu.run(list);
+    BYTE *bytes = NULL;
+    HRESULT hr_map = pixels->Map(0, NULL, (void **)&bytes);
+    auto at = [&](int i, int x, int y) { return bytes + down[i].Offset + y * down[i].Footprint.RowPitch + x * 4; };
+    char text[5][200];
+    // (3,1)：每个三角形后面不断开条带的话，多出来的三角形会盖到这里
+    const int spots[5][6][2] = { { { 1, 1 }, { 3, 3 } }, { { 1, 1 } }, { { 1, 1 }, { 6, 6 }, { 6, 1 } }, { { 0, 0 }, { 4, 0 }, { 0, 4 }, { 4, 4 }, { 3, 3 }, { 3, 1 } },
+                                 { { 2, 2 }, { 6, 6 }, { 0, 0 } } };
+    const int count[5] = { 2, 1, 3, 6, 3 };
+    if (SUCCEEDED(hr_map) && bytes) {
+        for (int i = 0; i < 5; i++) {
+            text[i][0] = 0;
+            for (int k = 0; k < count[i]; k++) {
+                const BYTE *p = at(i, spots[i][k][0], spots[i][k][1]);
+                size_t used = strlen(text[i]);
+                snprintf(text[i] + used, sizeof text[i] - used, "%s(%d,%d)=%u,%u,%u,%u", k ? " " : "", spots[i][k][0], spots[i][k][1], p[0], p[1], p[2], p[3]);
+            }
+        }
+        line("gs_layer", "close=%08lx wait=%lu layer0 %s layer1 %s", hr, waited, text[0], text[1]);
+        line("gs_quad", "%s", text[2]);
+        line("gs_loop", "%s", text[3]);
+        line("gs_bounds", "%s removed=%08lx", text[4], device->GetDeviceRemovedReason());
+        pixels->Unmap(0, NULL);
+    } else {
+        line("gs_layer", "close=%08lx map=%08lx", hr, hr_map);
+    }
+    list->Release();
+    rtv_heap->Release();
+    pixels->Release();
+    bounds->Release();
+    loops->Release();
+    quads->Release();
+    layers->Release();
+    upload->Release();
+    loop->Release();
+    quad->Release();
+    layer->Release();
+    root->Release();
+}
+
+// 几何着色器按层号画到哪里（gs.hlsl 的 vs_main、gs_layer、ps_main：实例号当层号，像素的 a 是 0.5 + 层号 * 0.25）。
+// 一个盖满的红三角形画 4 个实例（层号 0 到 3）：
+//   volume       4 层深的 3D 纹理，视图看整个：四层各一个实例
+//   volume_view  3D 纹理的视图只看第 1、2 层（FirstWSlice=1, WSize=2）：层号 2、3 过了界
+//   over         两层的纹理数组：层号 2、3 过了界
+//   array_view   两层的纹理数组，视图只看第 1 层（FirstArraySlice=1, ArraySize=1），画 2 个实例：层号 1 过了界
+//   depth        两层的颜色数组加两层的深度数组（第 0 层清成 1、第 1 层清成 0，比较是 LESS，z 是 0）：只有第 0 层画得上
+static void shader_layers(ID3D12Device *device)
+{
+    Submit gpu;
+    if (!gpu.open(device, D3D12_COMMAND_LIST_TYPE_DIRECT)) {
+        line("layers_setup", "failed");
+        return;
+    }
+    ID3D12RootSignature *root = NULL;
+    HRESULT hr = device->CreateRootSignature(0, gs_vs_dxil, sizeof gs_vs_dxil, IID_PPV_ARGS(&root));
+    const D3D12_INPUT_ELEMENT_DESC elements[2] = {
+        { "POSITION", 0, DXGI_FORMAT_R32G32_FLOAT, 0, 0, D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0 },
+        { "COLOR", 0, DXGI_FORMAT_R8G8B8A8_UNORM, 0, 8, D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0 },
+    };
+    D3D12_GRAPHICS_PIPELINE_STATE_DESC pso = {};
+    pso.pRootSignature = root;
+    pso.VS = { gs_vs_dxil, sizeof gs_vs_dxil };
+    pso.GS = { gs_layer_dxil, sizeof gs_layer_dxil };
+    pso.PS = { gs_ps_dxil, sizeof gs_ps_dxil };
+    pso.InputLayout = { elements, 2 };
+    pso.BlendState.RenderTarget[0].RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
+    pso.SampleMask = 0xffffffff;
+    pso.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID;
+    pso.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;
+    pso.RasterizerState.DepthClipEnable = TRUE;
+    pso.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
+    pso.NumRenderTargets = 1;
+    pso.RTVFormats[0] = DXGI_FORMAT_R8G8B8A8_UNORM;
+    pso.SampleDesc.Count = 1;
+    ID3D12PipelineState *plain = NULL, *tested = NULL;
+    HRESULT hr_plain = root ? device->CreateGraphicsPipelineState(&pso, IID_PPV_ARGS(&plain)) : E_FAIL;
+    pso.DepthStencilState.DepthEnable = TRUE;
+    pso.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ALL;
+    pso.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_LESS;
+    pso.DSVFormat = DXGI_FORMAT_D32_FLOAT;
+    HRESULT hr_tested = root ? device->CreateGraphicsPipelineState(&pso, IID_PPV_ARGS(&tested)) : E_FAIL;
+    line("layers_pipelines", "root=%08lx plain=%08lx depth=%08lx", hr, hr_plain, hr_tested);
+    if (!plain || !tested) {
+        if (plain) plain->Release();
+        if (tested) tested->Release();
+        if (root) root->Release();
+        return;
+    }
+    struct Vertex { float x, y; UINT color; };
+    const Vertex vertices[3] = { { -1, -1, 0xff0000ffu }, { -1, 3, 0xff0000ffu }, { 3, -1, 0xff0000ffu } };
+    ID3D12Resource *upload = make_buffer(device, D3D12_HEAP_TYPE_UPLOAD, 256, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_GENERIC_READ);
+    D3D12_HEAP_PROPERTIES heap = {};
+    heap.Type = D3D12_HEAP_TYPE_DEFAULT;
+    D3D12_RESOURCE_DESC desc = {};
+    desc.Width = 4;
+    desc.Height = 4;
+    desc.MipLevels = 1;
+    desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    desc.SampleDesc.Count = 1;
+    desc.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
+    // 0、1 是 3D 纹理（4 层深），2、3、5 是两层的数组；4 是两层的深度数组
+    ID3D12Resource *textures[6] = {};
+    for (int i = 0; i < 6; i++) {
+        if (i == 4) continue;
+        desc.Dimension = i < 2 ? D3D12_RESOURCE_DIMENSION_TEXTURE3D : D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+        desc.DepthOrArraySize = i < 2 ? 4 : 2;
+        device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_RENDER_TARGET, NULL, IID_PPV_ARGS(&textures[i]));
+    }
+    desc.Format = DXGI_FORMAT_D32_FLOAT;
+    desc.Flags = D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL;
+    D3D12_CLEAR_VALUE depth_clear = {};
+    depth_clear.Format = DXGI_FORMAT_D32_FLOAT;
+    depth_clear.DepthStencil.Depth = 1.0f;
+    device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_DEPTH_WRITE, &depth_clear, IID_PPV_ARGS(&textures[4]));
+    ID3D12Resource *pixels = make_buffer(device, D3D12_HEAP_TYPE_READBACK, 4096 * 5, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_COPY_DEST);
+    ID3D12DescriptorHeap *rtv_heap = NULL, *dsv_heap = NULL;
+    D3D12_DESCRIPTOR_HEAP_DESC heap_desc = {};
+    heap_desc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_RTV;
+    heap_desc.NumDescriptors = 7;
+    device->CreateDescriptorHeap(&heap_desc, IID_PPV_ARGS(&rtv_heap));
+    heap_desc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_DSV;
+    heap_desc.NumDescriptors = 3;
+    device->CreateDescriptorHeap(&heap_desc, IID_PPV_ARGS(&dsv_heap));
+    BYTE *mapped = NULL;
+    bool ok = upload && pixels && rtv_heap && dsv_heap;
+    for (int i = 0; i < 6; i++) ok = ok && textures[i];
+    if (!ok || FAILED(upload->Map(0, NULL, (void **)&mapped))) {
+        line("layers_resources", "failed");
+        return;
+    }
+    memset(mapped, 0, 256);
+    memcpy(mapped, vertices, sizeof vertices);
+    upload->Unmap(0, NULL);
+    // 渲染目标视图：0 到 3 是四张纹理的整个；4 是第 1 张（3D）只看第 1、2 层；5 是第 5 张（数组）的整个，6 是它只看第 1 层
+    UINT step = device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_RTV);
+    D3D12_CPU_DESCRIPTOR_HANDLE rtv[7], dsv[3];
+    for (int i = 0; i < 7; i++) {
+        rtv[i] = rtv_heap->GetCPUDescriptorHandleForHeapStart();
+        rtv[i].ptr += i * step;
+    }
+    for (int i = 0; i < 4; i++) device->CreateRenderTargetView(textures[i], NULL, rtv[i]);
+    D3D12_RENDER_TARGET_VIEW_DESC part = {};
+    part.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    part.ViewDimension = D3D12_RTV_DIMENSION_TEXTURE3D;
+    part.Texture3D.FirstWSlice = 1;
+    part.Texture3D.WSize = 2;
+    device->CreateRenderTargetView(textures[1], &part, rtv[4]);
+    device->CreateRenderTargetView(textures[5], NULL, rtv[5]);
+    D3D12_RENDER_TARGET_VIEW_DESC one = {};
+    one.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    one.ViewDimension = D3D12_RTV_DIMENSION_TEXTURE2DARRAY;
+    one.Texture2DArray.FirstArraySlice = 1;
+    one.Texture2DArray.ArraySize = 1;
+    device->CreateRenderTargetView(textures[5], &one, rtv[6]);
+    // 深度视图：0 是两层一起，1、2 是单独的第 0、1 层（清的时候用）
+    step = device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_DSV);
+    for (int i = 0; i < 3; i++) {
+        dsv[i] = dsv_heap->GetCPUDescriptorHandleForHeapStart();
+        dsv[i].ptr += i * step;
+        D3D12_DEPTH_STENCIL_VIEW_DESC d = {};
+        d.Format = DXGI_FORMAT_D32_FLOAT;
+        d.ViewDimension = D3D12_DSV_DIMENSION_TEXTURE2DARRAY;
+        d.Texture2DArray.FirstArraySlice = i ? i - 1 : 0;
+        d.Texture2DArray.ArraySize = i ? 1 : 2;
+        device->CreateDepthStencilView(textures[4], &d, dsv[i]);
+    }
+    ID3D12GraphicsCommandList *list = NULL;
+    hr = device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, gpu.allocator, plain, IID_PPV_ARGS(&list));
+    if (FAILED(hr)) {
+        line("layers_list", "hr=%08lx", hr);
+        return;
+    }
+    const float clear[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+    D3D12_VERTEX_BUFFER_VIEW vb = { upload->GetGPUVirtualAddress(), (UINT)sizeof vertices, (UINT)sizeof(Vertex) };
+    D3D12_VIEWPORT view = { 0.0f, 0.0f, 4.0f, 4.0f, 0.0f, 1.0f };
+    D3D12_RECT rect = { 0, 0, 4, 4 };
+    list->SetGraphicsRootSignature(root);
+    list->SetGraphicsRoot32BitConstant(0, 1, 0);
+    list->IASetVertexBuffers(0, 1, &vb);
+    list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    list->RSSetViewports(1, &view);
+    list->RSSetScissorRects(1, &rect);
+    for (int i = 0; i < 4; i++) list->ClearRenderTargetView(rtv[i], clear, 0, NULL);
+    list->ClearRenderTargetView(rtv[5], clear, 0, NULL);
+    list->ClearDepthStencilView(dsv[1], D3D12_CLEAR_FLAG_DEPTH, 1.0f, 0, 0, NULL);
+    list->ClearDepthStencilView(dsv[2], D3D12_CLEAR_FLAG_DEPTH, 0.0f, 0, 0, NULL);
+    const int order[3] = { 0, 4, 2 }; // 3D 整个、3D 的一部分、数组
+    for (int i = 0; i < 3; i++) {
+        list->OMSetRenderTargets(1, &rtv[order[i]], FALSE, NULL);
+        list->DrawInstanced(3, 4, 0, 0);
+    }
+    // 数组的视图只看第 1 层：层号 0 画到第 1 层，层号 1 过了界也画到第 1 层
+    list->OMSetRenderTargets(1, &rtv[6], FALSE, NULL);
+    list->DrawInstanced(3, 2, 0, 0);
+    list->SetPipelineState(tested);
+    list->OMSetRenderTargets(1, &rtv[3], FALSE, &dsv[0]);
+    list->DrawInstanced(3, 2, 0, 0);
+    // 拷回：3D 纹理一次拷整块（一层挨一层），数组一层一个子资源。每张纹理占 4096 字节
+    D3D12_PLACED_SUBRESOURCE_FOOTPRINT down[5][2] = {};
+    for (int i = 0; i < 5; i++) {
+        ID3D12Resource *source = textures[i == 4 ? 5 : i];
+        D3D12_RESOURCE_DESC d = source->GetDesc();
+        barrier(list, source, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_COPY_SOURCE);
+        for (int layer = 0; layer < (i < 2 ? 1 : 2); layer++) {
+            device->GetCopyableFootprints(&d, layer, 1, 4096 * i + 2048 * layer, &down[i][layer], NULL, NULL, NULL);
+            D3D12_TEXTURE_COPY_LOCATION from = {}, to = {};
+            from.pResource = source;
+            from.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+            from.SubresourceIndex = layer;
+            to.pResource = pixels;
+            to.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+            to.PlacedFootprint = down[i][layer];
+            list->CopyTextureRegion(&to, 0, 0, 0, &from, NULL);
+        }
+    }
+    hr = list->Close();
+    DWORD waited = gpu.run(list);
+    BYTE *bytes = NULL;
+    HRESULT hr_map = pixels->Map(0, NULL, (void **)&bytes);
+    if (SUCCEEDED(hr_map) && bytes) {
+        char text[5][200];
+        for (int i = 0; i < 5; i++) {
+            text[i][0] = 0;
+            for (int layer = 0; layer < (i < 2 ? 4 : 2); layer++) {
+                // 每层读 (1,1)。3D 纹理的第 z 层在整块里往后 z 个「行距乘高」
+                const D3D12_PLACED_SUBRESOURCE_FOOTPRINT &f = down[i][i < 2 ? 0 : layer];
+                const BYTE *p = bytes + f.Offset + (i < 2 ? layer * f.Footprint.RowPitch * f.Footprint.Height : 0) + f.Footprint.RowPitch + 4;
+                size_t used = strlen(text[i]);
+                snprintf(text[i] + used, sizeof text[i] - used, "%s%d=%u,%u,%u,%u", layer ? " " : "", layer, p[0], p[1], p[2], p[3]);
+            }
+        }
+        line("layers_volume", "close=%08lx wait=%lu pitch=%u depth=%u %s", hr, waited, down[0][0].Footprint.RowPitch, down[0][0].Footprint.Depth, text[0]);
+        line("layers_volume_view", "%s", text[1]);
+        line("layers_over", "%s", text[2]);
+        line("layers_depth", "%s", text[3]);
+        line("layers_array_view", "%s removed=%08lx", text[4], device->GetDeviceRemovedReason());
+        pixels->Unmap(0, NULL);
+    } else {
+        line("layers_volume", "close=%08lx map=%08lx", hr, hr_map);
+    }
+    list->Release();
+    dsv_heap->Release();
+    rtv_heap->Release();
+    pixels->Release();
+    for (int i = 0; i < 6; i++) textures[i]->Release();
+    upload->Release();
+    tested->Release();
+    plain->Release();
     root->Release();
 }
 
@@ -4591,6 +4993,8 @@ int main(int argc, char **argv)
     shader_heap(device);
     shader_compare(device);
     shader_unset(device);
+    shader_geometry(device);
+    shader_layers(device);
     heap_placed(device);
     draw_depth(device);
     draw_indexed_and_indirect(device);

@@ -150,6 +150,7 @@ struct kgpu_blend {
 
 struct kgpu_pipeline_create {
     uint64_t vs, vs_bytes, ps, ps_bytes; /* DXIL 容器的地址和大小；ps 可以没有 */
+    uint64_t gs, gs_bytes;               /* 几何着色器，可以没有 */
     uint64_t cs, cs_bytes;               /* 给了就是计算管线，别的都不看 */
     uint64_t elements;                   /* struct kgpu_input_element 数组 */
     uint32_t element_count;
@@ -311,6 +312,7 @@ struct kgpu_op_clear_color {
     uint64_t texture;
     uint32_t mip, layer;
     float rgba[4];
+    uint32_t layers, reserved; /* 视图看几层（三维纹理是几片）：这几层都清 */
 };
 
 /* 纹理和缓冲之间拷一块：纹理那边从 (x, y, z) 起拷 width x height x depth 个像素（三维的 z 是片，数组的是 layer）；
@@ -354,7 +356,8 @@ struct kgpu_op_set_targets {
     uint64_t textures[KGPU_MAX_TARGETS];
     uint32_t mips[KGPU_MAX_TARGETS];
     uint32_t layers[KGPU_MAX_TARGETS];
-    uint32_t count, reserved;
+    uint32_t layer_counts[KGPU_MAX_TARGETS]; /* 视图看几层（几何着色器按层号画到哪一层；1 是只有一层） */
+    uint32_t count, depth_layer_count; /* 深度视图看几层 */
     uint64_t depth; /* 深度模板纹理，0 是没有 */
     uint32_t depth_mip, depth_layer;
 };
@@ -424,7 +427,7 @@ struct kgpu_op_clear_depth {
     uint32_t mip, layer;
     uint32_t flags;
     float depth;
-    uint32_t stencil, reserved;
+    uint32_t stencil, layers; /* 视图看几层：这几层都清 */
 };
 
 struct kgpu_op_stencil_ref {

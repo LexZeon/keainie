@@ -293,6 +293,24 @@ struct PrivateData {
 
 // 探路用：环境变量 KEAINIE_D3D12_DUMP 给一个文件夹（Windows 路径）时，翻译不了的着色器字节存进去（名字是内容的摘要），
 // 好拿翻译器在 Mac 上直接试。默认关；只存程序交给我们的字节，存在用户自己指的地方
+inline void kgpu_dump_shader(const void *bytes, SIZE_T size);
+// 只存点了名的：KEAINIE_D3D12_DUMP_WANT 里写着这个着色器的名字（字节的 FNV-1a，16 位十六进制，和存下来的文件名一样）才存。
+// 名字从 KEAINIE_D3D12_SUBMIT_LOG 的记录里来：先看是哪个着色器出的事，下一遍只把它存下来
+inline void kgpu_dump_wanted(const void *bytes, SIZE_T size)
+{
+    static char want[2048];
+    static LONG read;
+    if (!read) {
+        GetEnvironmentVariableA("KEAINIE_D3D12_DUMP_WANT", want, sizeof want);
+        read = 1;
+    }
+    if (!want[0] || !bytes || !size) return;
+    uint64_t hash = 1469598103934665603ull; // FNV-1a
+    for (SIZE_T i = 0; i < size; i++) hash = (hash ^ ((const uint8_t *)bytes)[i]) * 1099511628211ull;
+    char name[20];
+    wsprintfA(name, "%08lx%08lx", (unsigned long)(hash >> 32), (unsigned long)hash);
+    if (strstr(want, name)) kgpu_dump_shader(bytes, size);
+}
 inline void kgpu_dump_shader(const void *bytes, SIZE_T size)
 {
     if (!bytes || !size) return;

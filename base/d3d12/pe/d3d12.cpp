@@ -522,12 +522,14 @@ struct CommandList final : Com<Stub_ID3D12GraphicsCommandList7> {
                 op->depth = slot->object;
                 op->depth_mip = slot->mip;
                 op->depth_layer = slot->layer;
+                op->depth_layer_count = slot->size;
             }
             for (UINT i = 0; i < count; i++) {
                 const Slot *slot = single ? (const Slot *)handles[0].ptr + i : (const Slot *)handles[i].ptr;
                 op->textures[i] = slot->object;
                 op->mips[i] = slot->mip;
                 op->layers[i] = slot->layer;
+                op->layer_counts[i] = slot->size;
             }
         }
     }
@@ -620,6 +622,7 @@ struct CommandList final : Com<Stub_ID3D12GraphicsCommandList7> {
             op->texture = slot->object;
             op->mip = slot->mip;
             op->layer = slot->layer;
+            op->layers = slot->size;
             memcpy(op->rgba, colour, sizeof op->rgba);
         }
     }
@@ -635,6 +638,7 @@ struct CommandList final : Com<Stub_ID3D12GraphicsCommandList7> {
             op->texture = slot->object;
             op->mip = slot->mip;
             op->layer = slot->layer;
+            op->layers = slot->size;
             op->flags = (uint32_t)flags;
             op->depth = depth;
             op->stencil = stencil;
@@ -1083,7 +1087,7 @@ struct Device final : Com<Stub_ID3D12Device10> {
         if (!desc) return E_INVALIDARG;
         // 还没做的就如实答 E_NOTIMPL，不画错的东西
         const char *missing = NULL;
-        if (desc->GS.pShaderBytecode || desc->HS.pShaderBytecode || desc->DS.pShaderBytecode) missing = "CreateGraphicsPipelineState 带几何、外壳、域着色器";
+        if (desc->HS.pShaderBytecode || desc->DS.pShaderBytecode) missing = "CreateGraphicsPipelineState 带外壳、域着色器";
         else if (desc->StreamOutput.NumEntries) missing = "CreateGraphicsPipelineState 带流输出";
         else if (desc->IBStripCutValue) missing = "CreateGraphicsPipelineState 带索引条带断开值";
         for (UINT i = 0; !missing && i < 8; i++) {
@@ -1093,6 +1097,10 @@ struct Device final : Com<Stub_ID3D12Device10> {
         if (missing) {
             static bool said[6];
             kgpu_not_done(said[missing[28] % 6], missing);
+            // 着色器存下来（KEAINIE_D3D12_DUMP 开着时），好离线看还不会的是哪一类
+            const D3D12_SHADER_BYTECODE *stages[] = { &desc->VS, &desc->PS, &desc->GS, &desc->HS, &desc->DS };
+            for (const D3D12_SHADER_BYTECODE *stage : stages)
+                if (stage->pShaderBytecode) kgpu_dump_shader(stage->pShaderBytecode, stage->BytecodeLength);
             return E_NOTIMPL;
         }
         if (!desc->VS.pShaderBytecode || desc->NumRenderTargets > 8) return E_INVALIDARG;
@@ -1107,9 +1115,14 @@ struct Device final : Com<Stub_ID3D12Device10> {
             elements[i] = { (uint64_t)(uintptr_t)e.SemanticName, e.SemanticIndex, (uint32_t)e.Format, e.InputSlot, e.AlignedByteOffset,
                             e.InputSlotClass == D3D12_INPUT_CLASSIFICATION_PER_INSTANCE_DATA, e.InstanceDataStepRate };
         }
+        kgpu_dump_wanted(desc->VS.pShaderBytecode, desc->VS.BytecodeLength);
+        kgpu_dump_wanted(desc->PS.pShaderBytecode, desc->PS.BytecodeLength);
+        kgpu_dump_wanted(desc->GS.pShaderBytecode, desc->GS.BytecodeLength);
         kgpu_pipeline_create args = {};
         args.vs = (uint64_t)(uintptr_t)desc->VS.pShaderBytecode;
         args.vs_bytes = desc->VS.BytecodeLength;
+        args.gs = (uint64_t)(uintptr_t)desc->GS.pShaderBytecode;
+        args.gs_bytes = desc->GS.BytecodeLength;
         args.ps = (uint64_t)(uintptr_t)desc->PS.pShaderBytecode;
         args.ps_bytes = desc->PS.BytecodeLength;
         args.elements = (uint64_t)(uintptr_t)elements;
@@ -1153,6 +1166,7 @@ struct Device final : Com<Stub_ID3D12Device10> {
             kgpu_say("管线没建成：%s", args.error);
             kgpu_dump_shader(desc->VS.pShaderBytecode, desc->VS.BytecodeLength);
             kgpu_dump_shader(desc->PS.pShaderBytecode, desc->PS.BytecodeLength);
+            if (desc->GS.pShaderBytecode) kgpu_dump_shader(desc->GS.pShaderBytecode, desc->GS.BytecodeLength);
             return status == (NTSTATUS)0xC00000BB ? E_NOTIMPL : E_INVALIDARG;
         }
         PipelineState *state = new (std::nothrow) PipelineState;
@@ -1484,11 +1498,30 @@ struct Device final : Com<Stub_ID3D12Device10> {
         slot->kind = KGPU_DESCRIPTOR_RENDER_TARGET;
         slot->format = desc && desc->Format ? desc->Format : target->desc.Format;
         slot->object = view_object(target, (DXGI_FORMAT)slot->format);
-        if (desc && desc->ViewDimension == D3D12_RTV_DIMENSION_TEXTURE2D) slot->mip = desc->Texture2D.MipSlice;
+        // size 记这个视图看几层（三维纹理是几片）：几何着色器出的层号从 layer 数起，过了 size 的画到 layer 那一层（探针 layers_ 四行）。
+        // 不给描述是整个资源；个数给 -1 是从头一层到最后
+        bool volume = target->desc.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE3D;
+        UINT all = target->desc.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE2D || volume ? target->desc.DepthOrArraySize : 1, first = 0, count = all;
+        if (desc && desc->ViewDimension == D3D12_RTV_DIMENSION_TEXTURE2D) slot->mip = desc->Texture2D.MipSlice, count = 1;
+        if (desc && desc->ViewDimension == D3D12_RTV_DIMENSION_TEXTURE2DMS) count = 1;
         if (desc && desc->ViewDimension == D3D12_RTV_DIMENSION_TEXTURE2DARRAY) {
             slot->mip = desc->Texture2DArray.MipSlice;
-            slot->layer = desc->Texture2DArray.FirstArraySlice;
+            first = desc->Texture2DArray.FirstArraySlice;
+            count = desc->Texture2DArray.ArraySize;
         }
+        if (desc && desc->ViewDimension == D3D12_RTV_DIMENSION_TEXTURE2DMSARRAY) {
+            first = desc->Texture2DMSArray.FirstArraySlice;
+            count = desc->Texture2DMSArray.ArraySize;
+        }
+        if (desc && desc->ViewDimension == D3D12_RTV_DIMENSION_TEXTURE3D) {
+            slot->mip = desc->Texture3D.MipSlice;
+            first = desc->Texture3D.FirstWSlice;
+            count = desc->Texture3D.WSize;
+        }
+        if (volume) all = all >> slot->mip ? all >> slot->mip : 1;
+        if (first >= all) first = all - 1;
+        slot->layer = first;
+        slot->size = count > all - first ? all - first : count ? count : 1;
     }
     void __stdcall CreateDepthStencilView(ID3D12Resource *resource, const D3D12_DEPTH_STENCIL_VIEW_DESC *desc, D3D12_CPU_DESCRIPTOR_HANDLE to) override
     {
@@ -1499,14 +1532,24 @@ struct Device final : Com<Stub_ID3D12Device10> {
         slot->kind = KGPU_DESCRIPTOR_DEPTH_STENCIL;
         slot->object = target->object;
         slot->format = desc ? desc->Format : target->desc.Format;
+        // size 记这个视图看几层，和渲染目标视图一样；offset 记只读深度、只读模板
+        UINT all = target->desc.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE2D ? target->desc.DepthOrArraySize : 1, first = 0, count = all;
         if (desc) {
-            slot->size = (uint32_t)desc->Flags; // 只读深度、只读模板
-            if (desc->ViewDimension == D3D12_DSV_DIMENSION_TEXTURE2D) slot->mip = (uint16_t)desc->Texture2D.MipSlice;
+            slot->offset = (uint32_t)desc->Flags;
+            if (desc->ViewDimension == D3D12_DSV_DIMENSION_TEXTURE2D) slot->mip = (uint16_t)desc->Texture2D.MipSlice, count = 1;
+            else if (desc->ViewDimension == D3D12_DSV_DIMENSION_TEXTURE2DMS) count = 1;
             else if (desc->ViewDimension == D3D12_DSV_DIMENSION_TEXTURE2DARRAY) {
                 slot->mip = (uint16_t)desc->Texture2DArray.MipSlice;
-                slot->layer = desc->Texture2DArray.FirstArraySlice;
+                first = desc->Texture2DArray.FirstArraySlice;
+                count = desc->Texture2DArray.ArraySize;
+            } else if (desc->ViewDimension == D3D12_DSV_DIMENSION_TEXTURE2DMSARRAY) {
+                first = desc->Texture2DMSArray.FirstArraySlice;
+                count = desc->Texture2DMSArray.ArraySize;
             }
         }
+        if (first >= all) first = all - 1;
+        slot->layer = first;
+        slot->size = count > all - first ? all - first : count ? count : 1;
     }
     // 着色器读的视图：纹理记纹理和从哪一级起；缓冲记从第几个字节起（结构缓冲第几项乘一项多大，原始缓冲按 4 字节一格）
     void __stdcall CreateShaderResourceView(ID3D12Resource *resource, const D3D12_SHADER_RESOURCE_VIEW_DESC *desc, D3D12_CPU_DESCRIPTOR_HANDLE to) override
@@ -1654,6 +1697,7 @@ struct Device final : Com<Stub_ID3D12Device10> {
         if (out) *out = NULL;
         if (!desc || !desc->CS.pShaderBytecode) return E_INVALIDARG;
         kgpu_pipeline_create args = {};
+        kgpu_dump_wanted(desc->CS.pShaderBytecode, desc->CS.BytecodeLength);
         args.cs = (uint64_t)(uintptr_t)desc->CS.pShaderBytecode;
         args.cs_bytes = desc->CS.BytecodeLength;
         NTSTATUS status = kgpu_call(KGPU_PIPELINE_CREATE, &args);

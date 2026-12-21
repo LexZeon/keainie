@@ -587,6 +587,55 @@ static unsigned release_object(void *raw)
     return STATUS_SUCCESS;
 }
 
+// 诊断：KEAINIE_D3D12_SUBMIT_LOG 给一个文件，每个命令缓冲交之前记一行（里面几条画、算，网格画多大）、GPU 做完再记一行。
+// GPU 卡住的时候看最后哪个「交」没有「完」（v5-64：影之刃零进一局把 GPU 卡死、整台机器跟着卡，重启后什么记录都没留下）
+static FILE *submit_log(void)
+{
+    static FILE *file;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        const char *path = getenv("KEAINIE_D3D12_SUBMIT_LOG");
+        if (path && *path) file = fopen(path, "a");
+    });
+    return file;
+}
+
+// 再细一层：记录文件旁边有同名加 .split 的文件时，每条画、算、间接各交一个命令缓冲，记下是哪个着色器、多大（「分交」「分完」）。
+// 卡住的就是最后那条没有「分完」的。平时不开：一条一交慢得多
+static bool submit_split(void)
+{
+    static std::string path;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        const char *log = getenv("KEAINIE_D3D12_SUBMIT_LOG");
+        if (log && *log) path = std::string(log) + ".split";
+    });
+    return submit_log() && !path.empty() && access(path.c_str(), F_OK) == 0;
+}
+static uint64_t submit_key(uint64_t bytes, uint64_t size)
+{
+    if (!submit_log() || !bytes) return 0;
+    uint64_t hash = 1469598103934665603ull;
+    const uint8_t *at = (const uint8_t *)(uintptr_t)bytes;
+    for (uint64_t i = 0; i < size; i++) hash = (hash ^ at[i]) * 1099511628211ull;
+    return hash;
+}
+
+// 一个视图在这张纹理上看几层（从 first 起、要 count 层，夹在纹理里）。纹理数组、立方体、三维纹理（按片）能分层；别的答 0
+static NSUInteger view_layers(id<MTLTexture> texture, uint32_t mip, uint32_t first, uint32_t count)
+{
+    NSUInteger all;
+    switch (texture.textureType) {
+    case MTLTextureType2DArray:
+    case MTLTextureType2DMultisampleArray: all = texture.arrayLength; break;
+    case MTLTextureTypeCube: all = 6; break;
+    case MTLTextureTypeCubeArray: all = texture.arrayLength * 6; break;
+    case MTLTextureType3D: all = MAX(texture.depth >> mip, (NSUInteger)1); break;
+    default: return 0;
+    }
+    return MIN((NSUInteger)MAX(count, 1u), all > first ? all - first : 1);
+}
+
 // 空描述符的替身：一块 64K 的 0（CPU 看得见，系统给的就是清过 0 的），和按形状、格式的 1x1 纹理（建的时候清 0）
 static id<MTLBuffer> blank_buffer(void)
 {
@@ -720,6 +769,11 @@ static unsigned heap_memory(void *raw)
     uint8_t vertex_index[KGPU_INPUT_SLOTS]; // D3D 的输入槽 → Metal 的第几个顶点缓冲位置（0xff 是没用到）
     bool is_compute;                        // 后台建的时候 compute 先是 nil，靠这个分图形、计算
     uint32_t samples;                       // 图形管线的多重采样数：没有渲染目标时开渲染过程要用
+    // 带几何着色器的（拿网格着色器做，见 kdxil::mesh_entry）：几何着色器的资源、一个输入图元几个顶点、几何实例数
+    bool mesh;
+    std::vector<kdxil::Resource> geometry_resources;
+    uint32_t gs_vertices, gs_instances;
+    uint64_t shader_keys[3]; // KEAINIE_D3D12_SUBMIT_LOG 开着时：顶点（或计算）、像素、几何着色器字节的 FNV-1a（和 KEAINIE_D3D12_DUMP 存的文件名一样）
     std::shared_ptr<struct LaterBuild> later; // 不是 nullptr：苹果那边的编译放到了后台（later_threads），交命令前要等它建完
 }
 @property(strong) id<MTLRenderPipelineState> state;
@@ -838,6 +892,7 @@ struct CompiledShader {
     std::mutex building; // 头一个来的拿着它翻、编，同时来要同一个的等它
     bool translated = false, compiled = false;
     kdxil::Shader shader;        // 翻译的结果；编完以后源码清掉，只留资源、输入输出这些
+    kdxil::Options options;      // 按什么选项翻的（重翻的时候要一样）
     std::vector<uint8_t> dxil;   // 后台编的：着色器字节的一份拷贝（程序建完管线可以把它放了），编的时候再翻一遍拿源码
     id<MTLFunction> function = nil;
     std::string problem; // 翻不成、编不成时说给程序的原因（不带「哪种着色器」的前缀）
@@ -847,7 +902,7 @@ struct ShaderKey {
     bool operator<(const ShaderKey &o) const { return a != o.a ? a < o.a : b != o.b ? b < o.b : size < o.size; }
 };
 static const size_t COMPILED_SHADERS_KEPT = 256;
-static std::shared_ptr<CompiledShader> compiled_shader(uint64_t bytes, uint64_t size)
+static std::shared_ptr<CompiledShader> compiled_shader(uint64_t bytes, uint64_t size, uint64_t variant = 0)
 {
     static std::mutex lock;
     static std::map<ShaderKey, std::pair<std::shared_ptr<CompiledShader>, uint64_t>> kept; // 值的第二项：最近一次用是第几次
@@ -858,6 +913,7 @@ static std::shared_ptr<CompiledShader> compiled_shader(uint64_t bytes, uint64_t 
         key.a = (key.a ^ at[i]) * 1099511628211ull;                           // FNV-1a
         key.b = (key.b + at[i] + 1) * 0xff51afd7ed558ccdull, key.b ^= key.b >> 29; // 另一路：乘完把高位折下来
     }
+    key.b ^= variant * 0x9e3779b97f4a7c15ull; // 同一个着色器按不同选项翻的各存各的
     std::lock_guard<std::mutex> hold(lock);
     auto found = kept.find(key);
     if (found != kept.end()) {
@@ -991,17 +1047,18 @@ static void later_add(const std::shared_ptr<LaterBuild> &build)
 // 翻译（当场做：要拿资源、输入输出）。later 是 false 时连苹果那边一起编完；是 true 时留一份字节，编放到 shader_compile。
 // 翻不成、编不成答 nullptr，原因写进 args
 static std::shared_ptr<CompiledShader> shader_translate(struct kgpu_pipeline_create *args, const char *which, uint64_t bytes, uint64_t size,
-                                                       kdxil::Shader &shader, bool later)
+                                                       kdxil::Shader &shader, bool later, bool layer_from_primitive = false)
 {
-    std::shared_ptr<CompiledShader> compiled = compiled_shader(bytes, size);
+    std::shared_ptr<CompiledShader> compiled = compiled_shader(bytes, size, layer_from_primitive);
     std::lock_guard<std::mutex> hold(compiled->building);
     if (!compiled->translated) {
         compiled->translated = true;
+        compiled->options.layer_from_primitive = layer_from_primitive;
         std::string error;
         bool translated;
         {
             CompileNote note("翻译", bytes, size);
-            translated = kdxil::translate((const void *)(uintptr_t)bytes, (size_t)size, compiled->shader, error);
+            translated = kdxil::translate((const void *)(uintptr_t)bytes, (size_t)size, compiled->shader, error, compiled->options);
         }
         if (!translated) {
             compiled->problem = "翻不了：" + error;
@@ -1017,7 +1074,7 @@ static std::shared_ptr<CompiledShader> shader_translate(struct kgpu_pipeline_cre
     if (compiled->problem.empty() && !later && !compiled->compiled) {
         if (compiled->shader.msl.empty()) { // 以前按后台编翻过、源码丢了
             std::string error;
-            kdxil::translate(compiled->dxil.data(), compiled->dxil.size(), compiled->shader, error);
+            kdxil::translate(compiled->dxil.data(), compiled->dxil.size(), compiled->shader, error, compiled->options);
         }
         compile_library(*compiled, bytes, size);
         compiled->dxil.clear();
@@ -1037,7 +1094,7 @@ static id<MTLFunction> shader_compile(CompiledShader &compiled)
     if (!compiled.compiled && compiled.problem.empty()) {
         std::string error;
         kdxil::Shader again;
-        if (!kdxil::translate(compiled.dxil.data(), compiled.dxil.size(), again, error)) compiled.problem = "第二遍翻不了：" + error;
+        if (!kdxil::translate(compiled.dxil.data(), compiled.dxil.size(), again, error, compiled.options)) compiled.problem = "第二遍翻不了：" + error;
         else {
             compiled.shader.msl = std::move(again.msl);
             compile_library(compiled, (uint64_t)(uintptr_t)compiled.dxil.data(), compiled.dxil.size());
@@ -1046,6 +1103,50 @@ static id<MTLFunction> shader_compile(CompiledShader &compiled)
         compiled.dxil.shrink_to_fit();
     }
     return compiled.function;
+}
+static std::mutex mesh_lock;
+static std::map<std::string, id<MTLFunction>> mesh_functions;
+static id<MTLFunction> mesh_function(const std::string &source, unsigned version, std::string &problem)
+{
+    {
+        std::lock_guard<std::mutex> hold(mesh_lock);
+        auto found = mesh_functions.find(source);
+        if (found != mesh_functions.end()) return found->second;
+    }
+    NSError *failed = nil;
+    id<MTLLibrary> library;
+    {
+        CompileNote note("网格着色器库");
+        library = [device() newLibraryWithSource:@(source.c_str()) options:compile_options(version) error:&failed];
+    }
+    id<MTLFunction> function = [library newFunctionWithName:@"keainie_main"];
+    if (!function) {
+        problem = std::string("网格着色器编不过：") + (failed.localizedDescription.UTF8String ?: "");
+        if (getenv("KEAINIE_D3D12_COMPILE_LOG")) fprintf(stderr, "%s\n%s\n", problem.c_str(), source.c_str());
+        return nil;
+    }
+    std::lock_guard<std::mutex> hold(mesh_lock);
+    if (mesh_functions.size() > 256) mesh_functions.clear();
+    mesh_functions[source] = function;
+    return function;
+}
+// 网格管线的描述照普通渲染管线的抄：渲染目标、混合、深度模板格式、采样数
+static MTLMeshRenderPipelineDescriptor *mesh_descriptor(MTLRenderPipelineDescriptor *desc, id<MTLFunction> mesh, id<MTLFunction> fragment)
+{
+    MTLMeshRenderPipelineDescriptor *m = [MTLMeshRenderPipelineDescriptor new];
+    m.meshFunction = mesh;
+    m.fragmentFunction = fragment;
+    for (NSUInteger i = 0; i < KGPU_MAX_TARGETS; i++) [m.colorAttachments setObject:desc.colorAttachments[i] atIndexedSubscript:i];
+    m.depthAttachmentPixelFormat = desc.depthAttachmentPixelFormat;
+    m.stencilAttachmentPixelFormat = desc.stencilAttachmentPixelFormat;
+    m.rasterSampleCount = desc.rasterSampleCount;
+    m.alphaToCoverageEnabled = desc.alphaToCoverageEnabled;
+    return m;
+}
+static id<MTLRenderPipelineState> mesh_state(MTLRenderPipelineDescriptor *desc, id<MTLFunction> mesh, id<MTLFunction> fragment, NSError **failed)
+{
+    CompileNote note("网格渲染管线");
+    return [device() newRenderPipelineStateWithMeshDescriptor:mesh_descriptor(desc, mesh, fragment) options:MTLPipelineOptionNone reflection:nil error:failed];
 }
 static void later_failure(const char *what, const std::string &why)
 {
@@ -1116,6 +1217,7 @@ static unsigned pipeline_create(void *raw)
             if (later) {
                 KeainiePipeline *pipeline = [KeainiePipeline new];
                 pipeline->is_compute = true;
+                pipeline->shader_keys[0] = submit_key(args->cs, args->cs_bytes);
                 pipeline->compute_resources = cs.resources;
                 pipeline->compute_heaps = cs.heap_views;
                 pipeline->threads = MTLSizeMake(cs.threads[0], cs.threads[1], cs.threads[2]);
@@ -1150,6 +1252,7 @@ static unsigned pipeline_create(void *raw)
             }
             KeainiePipeline *pipeline = [KeainiePipeline new];
             pipeline->is_compute = true;
+            pipeline->shader_keys[0] = submit_key(args->cs, args->cs_bytes);
             pipeline.compute = state;
             pipeline->compute_resources = cs.resources;
             pipeline->compute_heaps = cs.heap_views;
@@ -1163,12 +1266,48 @@ static unsigned pipeline_create(void *raw)
             return STATUS_NOT_SUPPORTED;
         }
         bool later = later_threads() >= 0;
-        std::shared_ptr<CompiledShader> vs_code = shader_translate(args, "顶点着色器", args->vs, args->vs_bytes, vs, later), ps_code;
-        if (!vs_code) return STATUS_NOT_SUPPORTED;
-        id<MTLFunction> vertex = later ? nil : vs_code->function;
+        // 带几何着色器：顶点、几何着色器翻成普通函数，拼成网格着色器（建法见下面 mesh_source）
+        bool geometry = args->gs != 0;
+        kdxil::Shader gs;
+        std::shared_ptr<CompiledShader> vs_code, ps_code;
+        if (geometry) {
+            std::string error;
+            kdxil::Options options;
+            options.function = true;
+            options.name_space = "kvs";
+            bool done;
+            {
+                CompileNote note("翻译", args->vs, args->vs_bytes);
+                done = kdxil::translate((const void *)(uintptr_t)args->vs, (size_t)args->vs_bytes, vs, error, options);
+            }
+            for (const kdxil::Resource &r : vs.resources) {
+                unsigned &first = r.cls == kdxil::CLASS_SAMPLER ? options.first_sampler : r.buffer ? options.first_buffer : options.first_texture;
+                first = MAX(first, r.slot + 1);
+            }
+            options.name_space = "kgs";
+            if (done) {
+                CompileNote note("翻译", args->gs, args->gs_bytes);
+                done = kdxil::translate((const void *)(uintptr_t)args->gs, (size_t)args->gs_bytes, gs, error, options);
+            }
+            std::string problem = done ? "" : "翻不了：" + error;
+            for (const std::string &what : vs.missing) problem += "顶点着色器还不会：" + what + "；";
+            for (const std::string &what : gs.missing) problem += "几何着色器还不会：" + what + "；";
+            if (!problem.empty()) {
+                say(args, [NSString stringWithFormat:@"带几何着色器的管线 %@", @(problem.c_str())]);
+                return STATUS_NOT_SUPPORTED;
+            }
+        } else {
+            vs_code = shader_translate(args, "顶点着色器", args->vs, args->vs_bytes, vs, later);
+            if (!vs_code) return STATUS_NOT_SUPPORTED;
+        }
+        std::vector<kdxil::MeshInput> mesh_inputs;
+        id<MTLFunction> vertex = later || geometry ? nil : vs_code->function;
         id<MTLFunction> fragment = nil;
         if (args->ps) {
-            ps_code = shader_translate(args, "像素着色器", args->ps, args->ps_bytes, ps, later);
+            // 前面的几何着色器出层号时，像素着色器读的层号拿它原样写的那份（见 kdxil::Options）
+            bool layer_from_primitive = false;
+            for (const kdxil::Element &e : gs.outputs) layer_from_primitive |= geometry && e.system_value == 4;
+            ps_code = shader_translate(args, "像素着色器", args->ps, args->ps_bytes, ps, later, layer_from_primitive);
             if (!ps_code) return STATUS_NOT_SUPPORTED;
             fragment = later ? nil : ps_code->function;
         }
@@ -1205,6 +1344,17 @@ static unsigned pipeline_create(void *raw)
                 vertex_index[e.slot] = (uint8_t)vertex_slots++;
             }
             uint32_t at = KGPU_VERTEX_BUFFER_BASE + vertex_index[e.slot];
+            if (geometry) {
+                kdxil::MeshInput in;
+                in.semantic = name;
+                in.index = e.semantic_index;
+                in.format = e.dxgi_format;
+                in.slot = vertex_index[e.slot];
+                in.offset = offset;
+                in.per_instance = e.per_instance != 0;
+                in.step = e.step_rate;
+                mesh_inputs.push_back(in);
+            }
             MTLVertexAttributeDescriptor *attribute = layout.attributes[match->id];
             attribute.format = format;
             attribute.offset = offset;
@@ -1223,6 +1373,18 @@ static unsigned pipeline_create(void *raw)
                 say(args, [NSString stringWithFormat:@"顶点着色器要的输入 %@%u 输入布局里没有", @(input.semantic.c_str()),
                                                      input.indices.empty() ? 0 : input.indices[0]]);
                 return STATUS_INVALID_PARAMETER;
+            }
+        }
+        std::string mesh_source;
+        unsigned mesh_version = MAX(vs.msl_version, gs.msl_version);
+        if (geometry) {
+            std::vector<std::string> missing;
+            mesh_source = kdxil::mesh_entry(vs, gs, mesh_inputs, missing);
+            if (!missing.empty()) {
+                std::string problem;
+                for (const std::string &what : missing) problem += what + "；";
+                say(args, [NSString stringWithFormat:@"带几何着色器的管线还不会：%@", @(problem.c_str())]);
+                return STATUS_NOT_SUPPORTED;
             }
         }
         MTLRenderPipelineDescriptor *desc = [MTLRenderPipelineDescriptor new];
@@ -1275,10 +1437,23 @@ static unsigned pipeline_create(void *raw)
         default: break;
         }
         KeainiePipeline *pipeline = [KeainiePipeline new];
+        pipeline->shader_keys[0] = submit_key(args->vs, args->vs_bytes);
+        pipeline->shader_keys[1] = submit_key(args->ps, args->ps_bytes);
+        pipeline->shader_keys[2] = submit_key(args->gs, args->gs_bytes);
         if (later) {
             __weak KeainiePipeline *weak = pipeline;
             pipeline->later = std::make_shared<LaterBuild>();
-            pipeline->later->work = [weak, desc, vs_code, ps_code] {
+            pipeline->later->work = [weak, desc, vs_code, ps_code, mesh_source, mesh_version] {
+                if (!mesh_source.empty()) {
+                    std::string problem;
+                    id<MTLFunction> m = mesh_function(mesh_source, mesh_version, problem), f = ps_code ? shader_compile(*ps_code) : nil;
+                    if (!m || (ps_code && !f)) return later_failure("网格渲染管线", !m ? problem : ps_code->problem);
+                    NSError *failed = nil;
+                    id<MTLRenderPipelineState> state = mesh_state(desc, m, f, &failed);
+                    if (!state) return later_failure("网格渲染管线", failed.localizedDescription.UTF8String ?: "");
+                    weak.state = state;
+                    return;
+                }
                 id<MTLFunction> v = shader_compile(*vs_code), f = ps_code ? shader_compile(*ps_code) : nil;
                 if (!v || (ps_code && !f)) return later_failure("渲染管线", !v ? vs_code->problem : ps_code->problem);
                 desc.vertexFunction = v;
@@ -1292,6 +1467,20 @@ static unsigned pipeline_create(void *raw)
                 if (!state) return later_failure("渲染管线", failed.localizedDescription.UTF8String ?: "");
                 weak.state = state;
             };
+        } else if (geometry) {
+            std::string problem;
+            id<MTLFunction> m = mesh_function(mesh_source, mesh_version, problem);
+            if (!m) {
+                say(args, @(problem.c_str()));
+                return STATUS_INVALID_PARAMETER;
+            }
+            NSError *failed = nil;
+            id<MTLRenderPipelineState> state = mesh_state(desc, m, fragment, &failed);
+            if (!state) {
+                say(args, [NSString stringWithFormat:@"Metal 建不出网格管线：%@", failed.localizedDescription]);
+                return STATUS_INVALID_PARAMETER;
+            }
+            pipeline.state = state;
         } else {
             NSError *failed = nil;
             id<MTLRenderPipelineState> state;
@@ -1307,6 +1496,10 @@ static unsigned pipeline_create(void *raw)
         }
         pipeline->vertex_resources = vs.resources;
         pipeline->fragment_resources = ps.resources;
+        pipeline->mesh = geometry;
+        pipeline->geometry_resources = gs.resources;
+        pipeline->gs_vertices = gs.gs_input == 1 ? 1 : gs.gs_input == 2 ? 2 : 3;
+        pipeline->gs_instances = gs.gs_instances;
         pipeline->fragment_heaps = ps.heap_views;
         pipeline.cull = args->cull_mode == 2 ? MTLCullModeFront : args->cull_mode == 3 ? MTLCullModeBack : MTLCullModeNone;
         // D3D12 默认顺时针是正面（FrontCounterClockwise = FALSE）
@@ -1480,7 +1673,79 @@ struct Recorder {
         if (need_index && !index.buffer) return no("画：没有索引缓冲");
         why.clear();
         if (!renderer()) return why.empty() ? no("画：开不了渲染过程") : false;
+        if (pipeline->mesh) return bind_mesh() && bind_render(5, pipeline->fragment_resources);
         return bind_render(1, pipeline->vertex_resources) && bind_render(5, pipeline->fragment_resources);
+    }
+    // 带几何着色器的管线：顶点、几何着色器的资源都绑在网格阶段（几何着色器的号接在顶点着色器后面，见 pipeline_create）
+    bool bind_mesh()
+    {
+        std::vector<uint32_t> scratch, shifts;
+        for (int which = 0; which < 2; which++)
+            for (const kdxil::Resource &r : which ? pipeline->geometry_resources : pipeline->vertex_resources) {
+                uint32_t stage = which ? 4 : 1; // D3D12_SHADER_VISIBILITY_GEOMETRY、_VERTEX
+                Found f = find(roots[0], r, stage);
+                if (f.kind == Found::NOTHING && !stand_in(r, f)) return no(which ? "几何着色器的资源找不到、替身也建不出" : "顶点着色器的资源找不到、替身也建不出", &r, f.missing);
+                if (r.shape == 10) shifts.resize(MAX(shifts.size(), (size_t)r.slot + 1)), shifts[r.slot] = f.shift;
+                if (r.sized) shifts.resize(MAX(shifts.size(), (size_t)kdxil::BUFFER_SIZE_BASE + r.slot + 1)), shifts[kdxil::BUFFER_SIZE_BASE + r.slot] = f.size;
+                switch (f.kind) {
+                case Found::BYTES:
+                    padded(f, scratch);
+                    [render setMeshBytes:scratch.data() length:scratch.size() * 4 atIndex:r.slot];
+                    break;
+                case Found::BUFFER: [render setMeshBuffer:f.buffer offset:f.offset atIndex:r.slot]; break;
+                case Found::TEXTURE: [render setMeshTexture:f.texture atIndex:r.slot]; break;
+                case Found::SAMPLER: [render setMeshSamplerState:f.sampler atIndex:r.slot]; break;
+                default: return no(which ? "几何着色器的资源找不到" : "顶点着色器的资源找不到", &r, f.missing);
+                }
+            }
+        if (!shifts.empty()) [render setMeshBytes:shifts.data() length:shifts.size() * 4 atIndex:kdxil::TYPED_SHIFT_SLOT];
+        return true;
+    }
+    // 带几何着色器的画：一个线程组管一个输入图元的一个几何实例，组里自己读顶点、索引（mesh_entry 写的）。
+    // 顶点缓冲、索引缓冲按 256 字节对齐绑上，零头和步长经 MESH_DRAW_SLOT 告诉着色器
+    bool draw_mesh(uint32_t topology, uint32_t count, uint32_t instances, uint32_t first, int32_t base_vertex, uint32_t first_instance, bool indexed)
+    {
+        uint32_t n = pipeline->gs_vertices;
+        bool strip = topology == 3 || topology == 5;
+        uint32_t wants = topology == 1 ? 1 : topology == 2 || topology == 3 ? 2 : topology == 4 || topology == 5 ? 3 : 0;
+        if (wants != n) return no("画：图元拓扑和几何着色器的输入图元对不上");
+        kdxil::MeshDraw d = {};
+        d.prims = strip ? (count >= n ? count - n + 1 : 0) : count / n;
+        if (!d.prims || !instances) return true;
+        d.instances = instances;
+        d.first_instance = first_instance;
+        d.first = first;
+        d.indexed = indexed;
+        d.strip = strip;
+        d.base_vertex = base_vertex;
+        d.layers = pass_layers;
+        d.viewports = 1; // 现在只设头一个视口
+        for (uint32_t slot = 0; slot < KGPU_INPUT_SLOTS; slot++) {
+            uint8_t at = pipeline->vertex_index[slot];
+            if (at == 0xff) continue;
+            if (at >= kdxil::MESH_VERTEX_SLOTS) return no("画：带几何着色器的管线用了超过 12 个顶点缓冲");
+            uint64_t offset = vertices[slot].buffer ? vertices[slot].offset : 0;
+            [render setMeshBuffer:vertices[slot].buffer ?: blank_buffer() offset:offset & ~255ull atIndex:kdxil::MESH_VERTEX_SLOT + at];
+            d.offsets[at] = (uint32_t)(offset & 255);
+            d.strides[at] = vertices[slot].buffer ? vertices[slot].stride : 0;
+            d.sizes[at] = vertices[slot].buffer ? vertices[slot].size : 0;
+        }
+        if (indexed) {
+            [render setMeshBuffer:index.buffer offset:index.offset & ~255ull atIndex:kdxil::MESH_INDEX_SLOT];
+            d.index_offset = (uint32_t)(index.offset & 255);
+            d.index32 = index.bytes == 4;
+            d.index_size = index.size;
+        } else {
+            [render setMeshBuffer:blank_buffer() offset:0 atIndex:kdxil::MESH_INDEX_SLOT];
+        }
+        [render setMeshBytes:&d length:sizeof d atIndex:kdxil::MESH_DRAW_SLOT];
+        uint64_t groups = (uint64_t)d.prims * pipeline->gs_instances * instances;
+        if (groups > 0xffffffffull) return no("画：带几何着色器的画一次太多图元");
+        if (submit_log() && mesh_note.size() < 600)
+            mesh_note += " [" + std::to_string(groups) + " 组 拓扑 " + std::to_string(topology) + " 实例 " + std::to_string(instances) + " 共 " + std::to_string(pass_layers) + " 层]";
+        [render drawMeshThreadgroups:MTLSizeMake((NSUInteger)groups, 1, 1) threadsPerObjectThreadgroup:MTLSizeMake(1, 1, 1)
+              threadsPerMeshThreadgroup:MTLSizeMake(1, 1, 1)];
+        return true;
     }
     id<MTLCommandBuffer> commands;
     id<MTLRenderCommandEncoder> render;
@@ -1493,9 +1758,12 @@ struct Recorder {
     struct Vertex {
         id<MTLBuffer> buffer;
         uint64_t offset;
-        uint32_t stride;
+        uint32_t stride, size;
     } vertices[KGPU_INPUT_SLOTS] = {};
     uint32_t width = 0, height = 0; // 当前渲染目标的大小（裁剪要夹在里面）
+    uint32_t pass_layers = 1;       // 当前渲染过程一共几层
+    uint32_t kinds[64] = {};        // KEAINIE_D3D12_SUBMIT_LOG 开着时：每种命令几条、网格画的大小
+    std::string mesh_note;
     uint32_t stencil_ref = 0;
     float blend_color[4] = { BLEND_FACTOR_START };
     id<MTLBuffer> visibility;    // 渲染过程的可见性结果缓冲（开着的遮挡查询那个堆的）
@@ -1513,7 +1781,7 @@ struct Recorder {
         id<MTLBuffer> buffer;
         uint64_t offset;
         MTLIndexType type;
-        uint32_t bytes;
+        uint32_t bytes, size;
     } index = {};
     id<MTLComputeCommandEncoder> computer_encoder;
     KeainiePipeline *compute_pipeline = nil;
@@ -1842,7 +2110,7 @@ struct Recorder {
     // 顶点缓冲绑到当前管线给这个槽排的位置上；换管线时全部重绑
     void apply_vertex(uint32_t slot)
     {
-        if (!render || !pipeline || !vertices[slot].buffer || pipeline->vertex_index[slot] == 0xff) return;
+        if (!render || !pipeline || pipeline->mesh || !vertices[slot].buffer || pipeline->vertex_index[slot] == 0xff) return;
         [render setVertexBuffer:vertices[slot].buffer offset:vertices[slot].offset attributeStride:vertices[slot].stride
                         atIndex:KGPU_VERTEX_BUFFER_BASE + pipeline->vertex_index[slot]];
     }
@@ -1853,6 +2121,8 @@ struct Recorder {
         end_blit();
         end_compute();
         MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
+        NSUInteger pass_length = 0;
+        bool flat = false;
         if (!targets.count && !targets.depth) {
             // 没有渲染目标（像素着色器只往可读写资源里写、只数遮挡）：D3D12 照样光栅化，大小看视口（探针 unset_no_target）。
             // Metal 开一个不带附件的渲染过程，宽高和多重采样数要自己给
@@ -1868,7 +2138,12 @@ struct Recorder {
             id<MTLTexture> texture = borrow(targets.textures[i]);
             pass.colorAttachments[i].texture = texture;
             pass.colorAttachments[i].level = targets.mips[i];
-            pass.colorAttachments[i].slice = targets.layers[i];
+            // 三维纹理的视图从第几片起，别的从第几层起
+            if (texture.textureType == MTLTextureType3D) pass.colorAttachments[i].depthPlane = targets.layers[i];
+            else pass.colorAttachments[i].slice = targets.layers[i];
+            NSUInteger layers = view_layers(texture, targets.mips[i], targets.layers[i], targets.layer_counts[i]);
+            if (!layers) flat = true;
+            else pass_length = pass_length ? MIN(pass_length, layers) : layers;
             pass.colorAttachments[i].loadAction = MTLLoadActionLoad;
             pass.colorAttachments[i].storeAction = MTLStoreActionStore;
             if (!width) {
@@ -1881,6 +2156,9 @@ struct Recorder {
             pass.depthAttachment.texture = texture;
             pass.depthAttachment.level = targets.depth_mip;
             pass.depthAttachment.slice = targets.depth_layer;
+            NSUInteger layers = view_layers(texture, targets.depth_mip, targets.depth_layer, targets.depth_layer_count);
+            if (!layers) flat = true;
+            else pass_length = pass_length ? MIN(pass_length, layers) : layers;
             pass.depthAttachment.loadAction = MTLLoadActionLoad;
             pass.depthAttachment.storeAction = MTLStoreActionStore;
             if (has_stencil(texture.pixelFormat)) {
@@ -1895,6 +2173,10 @@ struct Recorder {
                 height = (uint32_t)MAX(texture.height >> targets.depth_mip, (NSUInteger)1);
             }
         }
+        // 视图看几层：几何着色器按层号画。Metal 要在渲染过程上说一共几层（多个附件取最少的），而且每个附件都得是能分层的；
+        // 有一个不能分层就整个不分层，都画到头一层。pass_layers 交给网格着色器：层号过了它当 0
+        pass_layers = flat || !pass_length ? 1 : (uint32_t)pass_length;
+        if (!flat && pass_length) pass.renderTargetArrayLength = pass_length;
         if (visibility) {
             pass.visibilityResultBuffer = visibility;
             // 一个查询跨好几个渲染过程时接着数。这个开关 macOS 26 才有：更老的系统上跨过程的查询只数到最后一段（还没补）
@@ -2091,6 +2373,7 @@ static unsigned execute(void *raw)
         Recorder r;
         resident_commit();
         r.commands = [queue() commandBuffer];
+        bool splitting = submit_split();
         const uint8_t *at = (const uint8_t *)(uintptr_t)args->stream, *end = at + args->bytes;
         std::vector<std::shared_ptr<LaterBuild>> waiting;
         for (const uint8_t *scan = at; scan + sizeof(struct kgpu_op) <= end;) { // 先扫一遍：用没用到从堆里取资源的管线、要等哪些后台建的管线
@@ -2117,14 +2400,20 @@ static unsigned execute(void *raw)
                 r.end_blit();
                 r.end_compute();
                 // 清屏就是一个只有「载入时清掉」、什么都不画的渲染过程
-                MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
-                pass.colorAttachments[0].texture = borrow(clear->texture);
-                pass.colorAttachments[0].level = clear->mip;
-                pass.colorAttachments[0].slice = clear->layer;
-                pass.colorAttachments[0].loadAction = MTLLoadActionClear;
-                pass.colorAttachments[0].storeAction = MTLStoreActionStore;
-                pass.colorAttachments[0].clearColor = MTLClearColorMake(clear->rgba[0], clear->rgba[1], clear->rgba[2], clear->rgba[3]);
-                r.one_shot([r.commands renderCommandEncoderWithDescriptor:pass], nil);
+                // 视图看几层就清几层（三维纹理是几片），一层一个渲染过程
+                id<MTLTexture> texture = borrow(clear->texture);
+                NSUInteger layers = MAX(view_layers(texture, clear->mip, clear->layer, clear->layers), (NSUInteger)1);
+                for (NSUInteger l = 0; l < layers; l++) {
+                    MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
+                    pass.colorAttachments[0].texture = texture;
+                    pass.colorAttachments[0].level = clear->mip;
+                    if (texture.textureType == MTLTextureType3D) pass.colorAttachments[0].depthPlane = clear->layer + l;
+                    else pass.colorAttachments[0].slice = clear->layer + l;
+                    pass.colorAttachments[0].loadAction = MTLLoadActionClear;
+                    pass.colorAttachments[0].storeAction = MTLStoreActionStore;
+                    pass.colorAttachments[0].clearColor = MTLClearColorMake(clear->rgba[0], clear->rgba[1], clear->rgba[2], clear->rgba[3]);
+                    r.one_shot([r.commands renderCommandEncoderWithDescriptor:pass], nil);
+                }
                 break;
             }
             case KGPU_OP_CLEAR_DEPTH: {
@@ -2133,22 +2422,26 @@ static unsigned execute(void *raw)
                 r.end_blit();
                 r.end_compute();
                 id<MTLTexture> texture = borrow(clear->texture);
-                MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
-                pass.depthAttachment.texture = texture;
-                pass.depthAttachment.level = clear->mip;
-                pass.depthAttachment.slice = clear->layer;
-                pass.depthAttachment.loadAction = (clear->flags & 1) ? MTLLoadActionClear : MTLLoadActionLoad;
-                pass.depthAttachment.storeAction = MTLStoreActionStore;
-                pass.depthAttachment.clearDepth = clear->depth;
-                if (has_stencil(texture.pixelFormat)) {
-                    pass.stencilAttachment.texture = texture;
-                    pass.stencilAttachment.level = clear->mip;
-                    pass.stencilAttachment.slice = clear->layer;
-                    pass.stencilAttachment.loadAction = (clear->flags & 2) ? MTLLoadActionClear : MTLLoadActionLoad;
-                    pass.stencilAttachment.storeAction = MTLStoreActionStore;
-                    pass.stencilAttachment.clearStencil = clear->stencil;
+                // 视图看几层就清几层，一层一个渲染过程
+                NSUInteger layers = MAX(view_layers(texture, clear->mip, clear->layer, clear->layers), (NSUInteger)1);
+                for (NSUInteger l = 0; l < layers; l++) {
+                    MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
+                    pass.depthAttachment.texture = texture;
+                    pass.depthAttachment.level = clear->mip;
+                    pass.depthAttachment.slice = clear->layer + l;
+                    pass.depthAttachment.loadAction = (clear->flags & 1) ? MTLLoadActionClear : MTLLoadActionLoad;
+                    pass.depthAttachment.storeAction = MTLStoreActionStore;
+                    pass.depthAttachment.clearDepth = clear->depth;
+                    if (has_stencil(texture.pixelFormat)) {
+                        pass.stencilAttachment.texture = texture;
+                        pass.stencilAttachment.level = clear->mip;
+                        pass.stencilAttachment.slice = clear->layer + l;
+                        pass.stencilAttachment.loadAction = (clear->flags & 2) ? MTLLoadActionClear : MTLLoadActionLoad;
+                        pass.stencilAttachment.storeAction = MTLStoreActionStore;
+                        pass.stencilAttachment.clearStencil = clear->stencil;
+                    }
+                    r.one_shot([r.commands renderCommandEncoderWithDescriptor:pass], nil);
                 }
-                r.one_shot([r.commands renderCommandEncoderWithDescriptor:pass], nil);
                 break;
             }
             case KGPU_OP_STENCIL_REF:
@@ -2398,7 +2691,7 @@ static unsigned execute(void *raw)
                     r.fail(args, op->op, "顶点缓冲：地址不在哪个缓冲里");
                     break;
                 }
-                r.vertices[v->slot] = { buffer, offset, v->stride };
+                r.vertices[v->slot] = { buffer, offset, v->stride, v->size };
                 r.apply_vertex(v->slot);
                 break;
             }
@@ -2410,7 +2703,7 @@ static unsigned execute(void *raw)
                     r.fail(args, op->op, "索引缓冲：地址或格式不对");
                     break;
                 }
-                r.index = { buffer, offset, v->index_bytes == 2 ? MTLIndexTypeUInt16 : MTLIndexTypeUInt32, v->index_bytes };
+                r.index = { buffer, offset, v->index_bytes == 2 ? MTLIndexTypeUInt16 : MTLIndexTypeUInt32, v->index_bytes, v->size };
                 break;
             }
             case KGPU_OP_DRAW_INDEXED: {
@@ -2419,6 +2712,10 @@ static unsigned execute(void *raw)
                 MTLPrimitiveType type = primitive(d->topology, known);
                 if (!r.ready_to_draw(known, true)) {
                     r.fail(args, op->op);
+                    break;
+                }
+                if (r.pipeline->mesh) {
+                    if (!r.draw_mesh(d->topology, d->index_count, d->instance_count, d->start_index, d->base_vertex, d->start_instance, true)) r.fail(args, op->op);
                     break;
                 }
                 [r.render drawIndexedPrimitives:type indexCount:d->index_count indexType:r.index.type indexBuffer:r.index.buffer
@@ -2436,6 +2733,27 @@ static unsigned execute(void *raw)
                 if (!ind->max_count) break;
                 id<MTLBuffer> source = borrow(ind->arguments);
                 uint64_t first = ind->arguments_offset, step = ind->stride;
+                if (splitting) {
+                    // 细记录：先等前面的都做完，把头一条参数读出来记下（间接算的线程组个数是前面的着色器算的，算错了 GPU 要跑到天荒地老）。
+                    // 间接算的个数大得离谱（一维超过 65535，D3D 一次 Dispatch 的上限）就跳过这一条，好接着往下看
+                    r.end_render();
+                    r.end_blit();
+                    r.end_compute();
+                    id<MTLBuffer> copy = [device() newBufferWithLength:32 options:MTLResourceStorageModeShared];
+                    id<MTLBlitCommandEncoder> blit = [r.commands blitCommandEncoder];
+                    NSUInteger bytes = MIN((NSUInteger)20, source.length > first ? source.length - (NSUInteger)first : 0);
+                    if (bytes) [blit copyFromBuffer:source sourceOffset:first toBuffer:copy destinationOffset:0 size:bytes & ~(NSUInteger)3];
+                    [blit endEncoding];
+                    [r.commands commit];
+                    [r.commands waitUntilCompleted];
+                    r.commands = [queue() commandBuffer];
+                    const uint32_t *v = (const uint32_t *)copy.contents;
+                    bool absurd = ind->kind == KGPU_INDIRECT_DISPATCH && (v[0] > 65535 || v[1] > 65535 || v[2] > 65535);
+                    fprintf(submit_log(), "间接的参数 种类 %u 缓冲长 %lu 从 %llu：%u %u %u %u %u%s\n", ind->kind, (unsigned long)source.length, (unsigned long long)first, v[0], v[1], v[2],
+                            v[3], v[4], absurd ? " 太大，跳过" : "");
+                    fflush(submit_log());
+                    if (absurd) break;
+                }
                 if (ind->count) {
                     id<MTLComputePipelineState> clamp = clamp_pipeline();
                     id<MTLBuffer> packed = [device() newBufferWithLength:(NSUInteger)ind->max_count * sizes[ind->kind] options:MTLResourceStorageModePrivate];
@@ -2475,6 +2793,10 @@ static unsigned execute(void *raw)
                 bool known;
                 MTLPrimitiveType type = primitive(ind->topology, known);
                 bool indexed = ind->kind == KGPU_INDIRECT_DRAW_INDEXED;
+                if (r.pipeline && r.pipeline->mesh) {
+                    r.fail(args, op->op, "间接画：带几何着色器的管线还没做");
+                    break;
+                }
                 if (!r.ready_to_draw(known, indexed)) {
                     r.fail(args, op->op);
                     break;
@@ -2496,6 +2818,10 @@ static unsigned execute(void *raw)
                     r.fail(args, op->op);
                     break;
                 }
+                if (r.pipeline->mesh) {
+                    if (!r.draw_mesh(d->topology, d->vertex_count, d->instance_count, d->start_vertex, 0, d->start_instance, false)) r.fail(args, op->op);
+                    break;
+                }
                 [r.render drawPrimitives:type vertexStart:d->start_vertex vertexCount:d->vertex_count instanceCount:d->instance_count
                             baseInstance:d->start_instance];
                 break;
@@ -2503,6 +2829,42 @@ static unsigned execute(void *raw)
             default:
                 r.fail(args, op->op, "不认的命令");
                 break;
+            }
+            if (submit_log()) r.kinds[op->op < 64 ? op->op : 63]++;
+            if (splitting && (op->op == KGPU_OP_DRAW || op->op == KGPU_OP_DRAW_INDEXED || op->op == KGPU_OP_INDIRECT || op->op == KGPU_OP_DISPATCH)) {
+                char what[400];
+                KeainiePipeline *g = r.pipeline, *c = r.compute_pipeline;
+                unsigned long long gk[3] = { g ? g->shader_keys[0] : 0, g ? g->shader_keys[1] : 0, g ? g->shader_keys[2] : 0 }, ck = c ? c->shader_keys[0] : 0;
+                if (op->op == KGPU_OP_DISPATCH) {
+                    const struct kgpu_op_dispatch *d = (const struct kgpu_op_dispatch *)op;
+                    snprintf(what, sizeof what, "算 cs=%016llx 组 %u,%u,%u 一组 %lu,%lu,%lu", ck, d->x, d->y, d->z, c ? (unsigned long)c->threads.width : 0,
+                             c ? (unsigned long)c->threads.height : 0, c ? (unsigned long)c->threads.depth : 0);
+                } else if (op->op == KGPU_OP_INDIRECT) {
+                    const struct kgpu_op_indirect *d = (const struct kgpu_op_indirect *)op;
+                    snprintf(what, sizeof what, "间接 种类 %u 最多 %u 步长 %u 带计数 %d cs=%016llx vs=%016llx ps=%016llx", d->kind, d->max_count, d->stride, d->count != 0, ck,
+                             gk[0], gk[1]);
+                } else if (op->op == KGPU_OP_DRAW) {
+                    const struct kgpu_op_draw *d = (const struct kgpu_op_draw *)op;
+                    snprintf(what, sizeof what, "画 vs=%016llx ps=%016llx gs=%016llx 顶点 %u 实例 %u 共 %u 层", gk[0], gk[1], gk[2], d->vertex_count, d->instance_count, r.pass_layers);
+                } else {
+                    const struct kgpu_op_draw_indexed *d = (const struct kgpu_op_draw_indexed *)op;
+                    snprintf(what, sizeof what, "带索引画 vs=%016llx ps=%016llx gs=%016llx 索引 %u 实例 %u 共 %u 层", gk[0], gk[1], gk[2], d->index_count, d->instance_count,
+                             r.pass_layers);
+                }
+                r.end_render();
+                r.end_blit();
+                r.end_compute();
+                static std::atomic<uint64_t> serial;
+                uint64_t n = ++serial;
+                FILE *log = submit_log();
+                fprintf(log, "分交 %llu %s\n", (unsigned long long)n, what);
+                fflush(log);
+                [r.commands addCompletedHandler:^(id<MTLCommandBuffer> ran) {
+                    fprintf(log, "分完 %llu%s%s\n", (unsigned long long)n, ran.error ? " 错 " : "", ran.error ? ran.error.localizedDescription.UTF8String : "");
+                    fflush(log);
+                }];
+                [r.commands commit];
+                r.commands = [queue() commandBuffer];
             }
             // 一条没做成只跳过这一条，后面的照做：D3D12 上一个画、算出了问题不会把同一列表里别的带走。
             // 以前在这里整串停下，影之刃零主菜单每一帧前面有一条画不了，后面的背景就全没画（v5-63）
@@ -2514,7 +2876,17 @@ static unsigned execute(void *raw)
         std::vector<Recorder::LateResolve> late = std::move(r.late);
         std::lock_guard<std::mutex> order(commit_lock);
         uint64_t ticket = ++committed;
+        if (FILE *log = submit_log()) {
+            // 交之前就写下去并刷盘：GPU 卡住时最后一行「交」没有对应的「完」，就是它
+            fprintf(log, "交 %llu 画 %u 带索引画 %u 间接 %u 算 %u 网格画%s\n", (unsigned long long)ticket, r.kinds[KGPU_OP_DRAW], r.kinds[KGPU_OP_DRAW_INDEXED],
+                    r.kinds[KGPU_OP_INDIRECT], r.kinds[KGPU_OP_DISPATCH], r.mesh_note.empty() ? " 0" : r.mesh_note.c_str());
+            fflush(log);
+        }
         [r.commands addCompletedHandler:^(id<MTLCommandBuffer> ran) {
+            if (FILE *log = submit_log()) {
+                fprintf(log, "完 %llu%s%s\n", (unsigned long long)ticket, ran.error ? " 错 " : "", ran.error ? ran.error.localizedDescription.UTF8String : "");
+                fflush(log);
+            }
             // GPU 没做成（驱动出错、超时）：画的东西全没了，程序读回来是 0。说一行，不然只看得到「全是 0」
             // 个数和最近一次的原因下一次交命令时带回 Windows 那一半，记进调用记录（v5-60：只写在日志里的那一行没人看，游戏里每次都失败却查了三轮）
             if (ran.error) {

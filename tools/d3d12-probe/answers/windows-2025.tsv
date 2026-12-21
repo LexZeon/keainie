@@ -117,6 +117,17 @@ D3D12/unset_pipelines	root=00000000 draw=00000000 count=00000000 compute=0000000
 D3D12/unset_draw	close=00000000 wait=0 (0,0)=64,128,191,255 (3,3)=64,128,191,255 removed=00000000
 D3D12/unset_no_target	pixels=16
 D3D12/unset_dispatch	600d0 600d1 600d2 600d3
+D3D12/gs_pipelines	root=00000000 layer=00000000 quad=00000000 loop=00000000
+D3D12/gs_layer	close=00000000 wait=0 layer0 (1,1)=255,0,0,128 (3,3)=255,0,0,128 layer1 (1,1)=255,0,0,191
+D3D12/gs_quad	(1,1)=255,0,64,128 (6,6)=0,255,128,128 (6,1)=0,0,0,0
+D3D12/gs_loop	(0,0)=255,0,128,128 (4,0)=255,128,128,128 (0,4)=255,0,255,128 (4,4)=255,128,255,128 (3,3)=0,0,0,0 (3,1)=0,0,0,0
+D3D12/gs_bounds	(2,2)=0,0,64,128 (6,6)=0,255,128,128 (0,0)=0,0,0,0 removed=00000000
+D3D12/layers_pipelines	root=00000000 plain=00000000 depth=00000000
+D3D12/layers_volume	close=00000000 wait=0 pitch=256 depth=4 0=255,0,0,128 1=255,0,0,191 2=255,0,0,255 3=255,0,0,255
+D3D12/layers_volume_view	0=0,0,0,0 1=255,0,0,255 2=255,0,0,191 3=0,0,0,0
+D3D12/layers_over	0=255,0,0,255 1=255,0,0,191
+D3D12/layers_depth	0=255,0,0,128 1=0,0,0,0
+D3D12/layers_array_view	0=0,0,0,0 1=255,0,0,191 removed=00000000
 D3D12/heap_create	upload=00000000 readback=00000000 textures=00000000 size=262144 align=65536 type=2 flags=c0 odd=00000000 odd_size=100000 odd_align=65536
 D3D12/heap_need	buffer5000=65536/65536 texture16=65536/65536 texture256=262144/65536
 D3D12/heap_wrong	misaligned=80070057 outside=80070057 texture_in_buffer_heap=80070057

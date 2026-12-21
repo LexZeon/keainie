@@ -72,9 +72,51 @@ struct Shader {
     // 苹果的编译器每用到一种纹理类型都要付一笔固定开销，新版更贵（v5-45 量的：同一批游戏着色器平均 3.1 版 198 毫秒、3.2 版 269、默认的 4.1 版 535）。
     // 3.1 有纹理原子和 64 位纹理；带内存序和范围的 atomic_thread_fence 要 3.2
     unsigned msl_version = 31;
+    // 几何着色器（DXIL 说明「Geometry Shader」那一串属性）
+    unsigned gs_input = 0;        // 输入图元：1 点、2 线、3 三角形（DXIL 的 InputPrimitive；带邻接的还不会）
+    unsigned gs_max_vertices = 0; // 最多出几个顶点
+    unsigned gs_topology = 0;     // 出什么：1 点列表、3 线条带、5 三角形条带（D3D_PRIMITIVE_TOPOLOGY 的数）
+    unsigned gs_instances = 1;    // [instance(n)]：每个图元跑几遍
+    // 翻成普通函数（mesh_entry 用）：放进 name_space 里，入口要的资源参数（带 [[...]]）记在 params，函数本身的参数去掉 [[...]]
+    bool as_function = false;
+    bool layer_from_primitive = false; // 见 Options
+    std::string name_space;
+    std::vector<std::string> params;
+};
+
+struct Options {
+    bool function = false;  // 翻成普通函数，不是入口（顶点、几何着色器拼成网格着色器时用）
+    std::string name_space; // 放进哪个命名空间
+    unsigned first_buffer = 0, first_texture = 0, first_sampler = 0; // 资源的 Metal 号从这里数起（两个着色器拼在一起时不重号）
+    // 像素着色器读的层号（SV_RenderTargetArrayIndex）从前面网格着色器每个图元的 klayer 拿，不拿光栅化用的那个：
+    // D3D 里层号过了界画到第 0 层，像素着色器读到的还是几何着色器写的数（探针 layers_over、layers_volume_view）
+    bool layer_from_primitive = false;
 };
 
 // 翻成功答 true；读坏了（不是 DXIL、位码对不上）答 false，error 说为什么
-bool translate(const void *bytes, size_t size, Shader &shader, std::string &error);
+bool translate(const void *bytes, size_t size, Shader &shader, std::string &error, const Options &options = Options());
+
+// 带几何着色器的管线：Metal 没有几何着色器，拿网格着色器做（一个线程组管一个输入图元乘一个几何实例）：
+// 线程组里自己按索引从顶点缓冲读顶点（输入布局在建管线时才知道）、调顶点着色器、再调几何着色器，出的三角形条带拆成三角形交给光栅化。
+// vs、gs 是按 Options::function 翻的（命名空间 kvs、kgs，gs 的资源号接在 vs 后面）。不会的写进 missing
+struct MeshInput {
+    std::string semantic;
+    unsigned index = 0, format = 0, slot = 0, offset = 0; // 语义编号、DXGI_FORMAT、第几个顶点缓冲（Metal 那边排过的号）、字节
+    bool per_instance = false;
+    unsigned step = 0;
+};
+std::string mesh_entry(const Shader &vs, const Shader &gs, const std::vector<MeshInput> &inputs, std::vector<std::string> &missing);
+// 网格着色器读顶点缓冲、索引缓冲、画的参数用的缓冲槽（资源用 0 到 15）
+constexpr unsigned MESH_VERTEX_SLOT = 16, MESH_VERTEX_SLOTS = 12, MESH_INDEX_SLOT = 28, MESH_DRAW_SLOT = 29;
+// 画的时候经 MESH_DRAW_SLOT 交给网格着色器的参数（和 mesh_entry 写出来的 KeainieDraw 一样摆）
+struct MeshDraw {
+    uint32_t prims, instances, first_instance, indexed; // 一个实例几个输入图元、几个实例
+    uint32_t first, index32, strip, layers;             // layers：这个渲染过程一共几层（层号过界当 0，D3D 的规矩；Metal 不管，写出界会把 GPU 卡死）
+    int32_t base_vertex;
+    uint32_t index_offset;                              // 索引缓冲从第几个字节起
+    uint32_t index_size, viewports;                     // 索引缓冲视图几个字节；设了几个视口（视口号过界当 0）
+    uint32_t strides[MESH_VERTEX_SLOTS], offsets[MESH_VERTEX_SLOTS];
+    uint32_t sizes[MESH_VERTEX_SLOTS];                  // 顶点缓冲视图几个字节：读过了界答 0（D3D 的输入装配就是这样）
+};
 
 } // namespace kdxil
