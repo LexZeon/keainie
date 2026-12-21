@@ -13,6 +13,7 @@
 #include "../dxil/dxil.h"
 #include <condition_variable>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <pthread.h>
 #include <set>
@@ -815,40 +816,96 @@ struct CompileNote {
     {
         if (!number) return;
         std::lock_guard<std::mutex> hold(lock());
-        fprintf(file(), "结束 %u %.0f 毫秒\n", number, (CFAbsoluteTimeGetCurrent() - started) * 1000.0);
+        static CFAbsoluteTime first = started; // 头一条记录开始的时刻；「在几秒」是这一条结束时离它多久
+        CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
+        fprintf(file(), "结束 %u %.0f 毫秒 在 %.1f 秒\n", number, (now - started) * 1000.0, now - first);
         fflush(file());
     }
 };
 
+// 最近编过的着色器留着（手册 v5-61）。程序建管线时同一个着色器会一用再用（同一个顶点着色器配几十种状态）：影之刃零一次预编里
+// 编着色器库 110425 次，不同的只有 49695 个。系统按源码存的磁盘缓存有上限（库和管线各约 2 GB，满了就不再收），指望不上它接住重复的；
+// 接不住时每个重复的都要重翻、重编一遍（平均 40 毫秒线程时间）。只留最近 256 个：那一次里能接住 88% 的重复，全留也只多接 12%，
+// 而一个库在进程里占一百多 KB，四万多个全留要几个 GB。
+// 键是着色器字节的两个互不相干的 64 位摘要加长度；值是翻译的结果（源码编完就丢）和编好的函数，编不成的也留着（连同原因），免得每次重试。
+struct CompiledShader {
+    std::mutex building; // 头一个来的拿着它翻、编，同时来要同一个的等它
+    bool done = false;
+    kdxil::Shader shader;
+    id<MTLFunction> function = nil;
+    std::string problem; // function 是 nil 时说给程序的原因（不带「哪种着色器」的前缀）
+};
+struct ShaderKey {
+    uint64_t a, b, size;
+    bool operator<(const ShaderKey &o) const { return a != o.a ? a < o.a : b != o.b ? b < o.b : size < o.size; }
+};
+static const size_t COMPILED_SHADERS_KEPT = 256;
+static std::shared_ptr<CompiledShader> compiled_shader(uint64_t bytes, uint64_t size)
+{
+    static std::mutex lock;
+    static std::map<ShaderKey, std::pair<std::shared_ptr<CompiledShader>, uint64_t>> kept; // 值的第二项：最近一次用是第几次
+    static uint64_t uses;
+    ShaderKey key = { 1469598103934665603ull, 0x9e3779b97f4a7c15ull, size };
+    const uint8_t *at = (const uint8_t *)(uintptr_t)bytes;
+    for (uint64_t i = 0; i < size; i++) {
+        key.a = (key.a ^ at[i]) * 1099511628211ull;                           // FNV-1a
+        key.b = (key.b + at[i] + 1) * 0xff51afd7ed558ccdull, key.b ^= key.b >> 29; // 另一路：乘完把高位折下来
+    }
+    std::lock_guard<std::mutex> hold(lock);
+    auto found = kept.find(key);
+    if (found != kept.end()) {
+        found->second.second = ++uses;
+        return found->second.first;
+    }
+    if (kept.size() >= COMPILED_SHADERS_KEPT) {
+        auto oldest = kept.begin();
+        for (auto one = kept.begin(); one != kept.end(); ++one)
+            if (one->second.second < oldest->second.second) oldest = one;
+        kept.erase(oldest); // 正拿着它的线程手里还有一份，不会用到一半没了
+    }
+    auto made = std::make_shared<CompiledShader>();
+    kept[key] = { made, ++uses };
+    return made;
+}
+
 static id<MTLFunction> shader_function(struct kgpu_pipeline_create *args, const char *which, uint64_t bytes, uint64_t size, kdxil::Shader &shader)
 {
-    std::string error;
-    if (!kdxil::translate((const void *)(uintptr_t)bytes, (size_t)size, shader, error)) {
-        say(args, [NSString stringWithFormat:@"%@ 翻不了：%@", @(which), @(error.c_str())]); // %s 按系统默认编码读，不是 UTF-8
-        return nil;
+    std::shared_ptr<CompiledShader> compiled = compiled_shader(bytes, size);
+    std::lock_guard<std::mutex> hold(compiled->building);
+    if (!compiled->done) {
+        compiled->done = true;
+        std::string error;
+        bool translated;
+        {
+            CompileNote note("翻译", bytes, size);
+            translated = kdxil::translate((const void *)(uintptr_t)bytes, (size_t)size, compiled->shader, error);
+        }
+        if (!translated) {
+            compiled->problem = "翻不了：" + error;
+        } else if (!compiled->shader.missing.empty()) {
+            compiled->problem = "翻译还不会：";
+            for (const std::string &what : compiled->shader.missing) compiled->problem += what + "；";
+        } else {
+            NSError *failed = nil;
+            NSString *source = [NSString stringWithUTF8String:compiled->shader.msl.c_str()];
+            // 探路用（手册 v5-60）：KEAINIE_D3D12_FRESH_SHADERS 设了，就在源码末尾加一行随机注释。系统按源码把编好的着色器存在磁盘上（v5-48 量的），
+            // 第二次起根本不去编；量「第一次用」的时间、看系统的编译服务怎么涨怎么退时，要让缓存帮不上。平常不设
+            static const bool fresh = getenv("KEAINIE_D3D12_FRESH_SHADERS") != nullptr;
+            if (fresh) source = [source stringByAppendingFormat:@"\n// %u %u\n", arc4random(), arc4random()];
+            id<MTLLibrary> library;
+            {
+                CompileNote note("着色器库", bytes, size);
+                library = [device() newLibraryWithSource:source options:compile_options(compiled->shader.msl_version) error:&failed];
+            }
+            if (library) compiled->function = [library newFunctionWithName:@"keainie_main"];
+            else compiled->problem = std::string("翻出来的 Metal 编不过：") + (failed.localizedDescription.UTF8String ?: "");
+        }
+        compiled->shader.msl.clear(); // 源码一百多 KB，编完用不着了
+        compiled->shader.msl.shrink_to_fit();
     }
-    if (!shader.missing.empty()) {
-        NSMutableString *all = [NSMutableString stringWithFormat:@"%@ 翻译还不会：", @(which)];
-        for (const std::string &what : shader.missing) [all appendFormat:@"%@；", @(what.c_str())];
-        say(args, all);
-        return nil;
-    }
-    NSError *failed = nil;
-    NSString *source = [NSString stringWithUTF8String:shader.msl.c_str()];
-    // 探路用（手册 v5-60）：KEAINIE_D3D12_FRESH_SHADERS 设了，就在源码末尾加一行随机注释。系统按源码把编好的着色器存在磁盘上（v5-48 量的），
-    // 第二次起根本不去编；量「第一次用」的时间、看系统的编译服务怎么涨怎么退时，要让缓存帮不上。平常不设
-    static const bool fresh = getenv("KEAINIE_D3D12_FRESH_SHADERS") != nullptr;
-    if (fresh) source = [source stringByAppendingFormat:@"\n// %u %u\n", arc4random(), arc4random()];
-    id<MTLLibrary> library;
-    {
-        CompileNote note("着色器库", bytes, size);
-        library = [device() newLibraryWithSource:source options:compile_options(shader.msl_version) error:&failed];
-    }
-    if (!library) {
-        say(args, [NSString stringWithFormat:@"%@ 翻出来的 Metal 编不过：%@", @(which), failed.localizedDescription]);
-        return nil;
-    }
-    return [library newFunctionWithName:@"keainie_main"];
+    shader = compiled->shader;
+    if (!compiled->function) say(args, [NSString stringWithFormat:@"%@ %@", @(which), @(compiled->problem.c_str())]); // %s 按系统默认编码读，不是 UTF-8
+    return compiled->function;
 }
 
 // 混合因子（D3D12_BLEND 的数 → Metal）。对透明度那一路，*_COLOR 用的是透明度，两边一样

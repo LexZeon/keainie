@@ -919,10 +919,25 @@ struct Writer {
             if (inst.code == 16) phi_use[a] = true;
         }
     }
+    // 整个表达式就是一次调用或一次转换（名字后面一对括号一直到末尾，像 float(...)、as_type<int>(...)、fma(...)）：本身结合得最紧，不用再括。
+    // 不只是省字：括起来的 (float((int(v1)))) 后面跟 * 或 - 时，C++ 把括号里的当成类型（返回 float 的函数类型）、把后面的当成解引用，
+    // 编不过（v5-61：影之刃零的 3 个着色器，先转整数再转回浮点的截断）。
+    static bool is_one_call(const std::string &expr)
+    {
+        size_t at = 0;
+        while (at < expr.size() && (isalnum((unsigned char)expr[at]) || expr[at] == '_' || expr[at] == '<' || expr[at] == '>' || expr[at] == ':')) at++;
+        if (at == 0 || at >= expr.size() || expr[at] != '(' || !(isalpha((unsigned char)expr[0]) || expr[0] == '_')) return false;
+        int depth = 0;
+        for (size_t i = at; i < expr.size(); i++) {
+            if (expr[i] == '(') depth++;
+            else if (expr[i] == ')' && --depth == 0) return i + 1 == expr.size();
+        }
+        return false;
+    }
     void define(unsigned value, const std::string &type, const std::string &expr)
     {
         if (value < use_count.size() && use_count[value] == 1 && use_block[value] == current_block && !phi_use[value] && expr.size() <= 160) {
-            inlined[value] = "(" + expr + ")";
+            inlined[value] = is_one_call(expr) ? expr : "(" + expr + ")";
             return;
         }
         body += "    " + type + " " + name(value) + " = " + expr + ";\n";
