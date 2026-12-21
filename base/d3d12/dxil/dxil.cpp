@@ -1181,11 +1181,11 @@ struct Writer {
             const Element *e = element(s.inputs, arg_int(1));
             uint64_t row = arg_int(2), column = arg_int(3);
             if (e && s.stage == STAGE_VERTEX && (e->system_value == 1 || e->system_value == 2)) {
-                // SV_VertexID 和 Metal 的 vertex_id 一样从 StartVertexLocation 数起；SV_InstanceID 不算 StartInstanceLocation，Metal 的算，要减掉
+                // SV_VertexID 不算 StartVertexLocation、BaseVertexLocation，SV_InstanceID 不算 StartInstanceLocation（真 Windows 答的，探针 ids_*）；Metal 的都算，要减掉
                 if (e->system_value == 1) vertex_id = true;
                 else instance_id = true;
                 body += "    " + type_name(inst.type) + " " + v + " = as_type<" + type_name(inst.type) + ">(" +
-                        (e->system_value == 1 ? std::string("vid") : std::string("iid - base_iid")) + ");\n";
+                        (e->system_value == 1 ? std::string("vid - base_vid") : std::string("iid - base_iid")) + ");\n";
                 return;
             }
             if (e && s.stage == STAGE_PIXEL && (e->system_value == 6 || e->system_value == 7)) {
@@ -2876,7 +2876,7 @@ struct Writer {
         std::string list;
         for (const std::string &p : stripped) list += ", " + p;
         if (!geometry) {
-            o += "static inline KeainieOut keainie_main(KeainieIn in, uint vid, uint iid, uint base_iid" + list + ")\n{\n    KeainieOut out = {};\n" + body +
+            o += "static inline KeainieOut keainie_main(KeainieIn in, uint vid, uint base_vid, uint iid, uint base_iid" + list + ")\n{\n    KeainieOut out = {};\n" + body +
                  "    return out;\n}\n}\n";
             return;
         }
@@ -2982,29 +2982,49 @@ struct Writer {
             return;
         }
         bool typed = false;
-        unsigned more = 0;
+        // 直接绑不下的放进参数缓冲 kmore：第 16 个起的采样器占前面几项（按采样器号），第 9 张起的可读写纹理接在后面
+        unsigned more = 0, read_write = 0;
+        std::vector<std::string> more_fields;
         std::string more_locals;
+        for (Resource &r : s.resources)
+            if (r.cls == CLASS_SAMPLER && r.slot >= DIRECT_SAMPLERS) more = std::max(more, r.slot - DIRECT_SAMPLERS + 1);
+        more_fields.assign(more, "sampler");
         for (Resource &r : s.resources) {
+            r.more = -1;
             if (r.cls == CLASS_SAMPLER && r.slot >= DIRECT_SAMPLERS) {
-                more = std::max(more, r.slot - DIRECT_SAMPLERS + 1);
-                more_locals += "    sampler " + resource_name(r) + " = kmore.s[" + std::to_string(r.slot - DIRECT_SAMPLERS) + "];\n";
+                r.more = (int)(r.slot - DIRECT_SAMPLERS);
+                more_locals += "    sampler " + resource_name(r) + " = kmore.m" + std::to_string(r.more) + ";\n";
                 continue;
             }
-            parameters.push_back(resource_parameter(r));
+            std::string declared = resource_parameter(r);
+            if (!r.buffer && declared.find("access::read_write") != std::string::npos && ++read_write > DIRECT_READ_WRITE_TEXTURES) {
+                std::string type = declared.substr(0, declared.find('>') + 1); // 「纹理类型 名字 [[texture(槽)]]」：只要类型
+                r.more = (int)more_fields.size();
+                more_fields.push_back(type);
+                more_locals += "    " + type + " " + resource_name(r) + " = kmore.m" + std::to_string(r.more) + ";\n";
+                continue;
+            }
+            parameters.push_back(declared);
             r.sized = r.buffer && r.cls != CLASS_CBV && sized.count(r.slot);
             typed |= r.shape == 10 || r.sized;
         }
         if (typed) parameters.push_back("constant uint *kshift [[buffer(" + std::to_string(TYPED_SHIFT_SLOT) + ")]]");
         for (const std::string &p : heap_params) parameters.push_back(p);
         o += heap_structs;
-        if (more) {
-            if (s.stage == STAGE_VERTEX) missing("顶点着色器用超过 16 个采样器");
-            o += "struct KeainieSamplers {\n    sampler s[" + std::to_string(more) + "];\n};\n\n";
-            parameters.push_back("constant KeainieSamplers &kmore [[buffer(" + std::to_string(MORE_SAMPLERS_SLOT) + ")]]");
+        if (!more_fields.empty()) {
+            if (s.stage == STAGE_VERTEX) missing("顶点着色器用超过 16 个采样器或 8 张可读写纹理");
+            if (s.as_function) missing("拼进网格着色器的着色器用超过 16 个采样器或 8 张可读写纹理");
+            o += "struct KeainieMore {\n";
+            for (size_t k = 0; k < more_fields.size(); k++) o += "    " + more_fields[k] + " m" + std::to_string(k) + ";\n";
+            o += "};\n\n";
+            parameters.push_back("constant KeainieMore &kmore [[buffer(" + std::to_string(MORE_SAMPLERS_SLOT) + ")]]");
             body = more_locals + body;
         }
         std::vector<std::string> resource_params = parameters;
-        if (vertex_id) parameters.push_back("uint vid [[vertex_id]]");
+        if (vertex_id) {
+            parameters.push_back("uint vid [[vertex_id]]");
+            parameters.push_back("uint base_vid [[base_vertex]]");
+        }
         if (instance_id) {
             parameters.push_back("uint iid [[instance_id]]");
             parameters.push_back("uint base_iid [[base_instance]]");
@@ -3263,7 +3283,7 @@ std::string mesh_entry(const Shader &vs, const Shader &gs, const std::vector<Mes
          "            vid = uint(int(index) + kd.base_vertex);\n"
          "        }\n"
          "        kvs::KeainieIn in = {};\n" + fetch +
-         "        kvs::KeainieOut o = kvs::keainie_main(in, vid, kd.first_instance + inst, kd.first_instance" + va + ");\n" + link +
+         "        kvs::KeainieOut o = kvs::keainie_main(in, vid, kd.indexed ? uint(kd.base_vertex) : kd.first, kd.first_instance + inst, kd.first_instance" + va + ");\n" + link +
          "    }\n"
          "    kgs::KeainieEmit em;\n    em.n = 0;\n    em.p = 0;\n    em.strip = 0;\n"
          "    kgs::keainie_main(vin, prim, gsi, em" + ga + ");\n"

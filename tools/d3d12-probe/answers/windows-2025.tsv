@@ -214,5 +214,16 @@ D3D12/vbedge_tail	close=00000000 wait=0 pixel=9933ff66 removed=00000000
 D3D12/vbedge_short	close=00000000 wait=0 pixel=00000000 removed=00000000
 D3D12/vbedge_null	close=00000000 wait=0 pixel=00000000 removed=00000000
 D3D12/vbedge_zero	close=00000000 wait=0 pixel=00000000 removed=00000000
+D3D12/rw10_pipeline	root=00000000 pipeline=00000000
+D3D12/rw10	close=00000000 wait=0 t0=10001,20002,40003,80004 t1=3003,3007,300b,300f t2=22001,42002,82003,102004 t3=f005,f00b,f011,f017 t4=44001,84002,104003,204004 t5=23007,2300f,23017,2301f t6=86001,106002,206003,406004 t7=4d00b,4d017,4d023,4d02f t8=108001,208002,408003,808004 t9=7500d,7501b,75029,75037 removed=00000000
+D3D12/ids_setup	root=00000000 plain=00000000 geometry=00000000 draw=00000000 indexed=00000000
+D3D12/ids_zero	close=00000000 wait=0 vertex=0..0 instance=0..1 pixels=32
+D3D12/ids_draw	close=00000000 wait=0 vertex=0..0 instance=0..1 pixels=32
+D3D12/ids_indexed	close=00000000 wait=0 vertex=10..10 instance=0..1 pixels=32
+D3D12/ids_indexed_minus	close=00000000 wait=0 vertex=10..10 instance=0..1 pixels=32
+D3D12/ids_indirect_draw	close=00000000 wait=0 vertex=0..0 instance=0..1 pixels=32
+D3D12/ids_indirect_indexed	close=00000000 wait=0 vertex=10..10 instance=0..1 pixels=32
+D3D12/ids_gs_draw	close=00000000 wait=0 vertex=0..0 instance=0..1 pixels=32
+D3D12/ids_gs_indexed	close=00000000 wait=0 vertex=10..10 instance=0..1 pixels=32
 D3D12/release	0
 END	ok

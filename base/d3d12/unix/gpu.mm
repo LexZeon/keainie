@@ -1998,13 +1998,17 @@ struct Recorder {
         out.assign(f.bytes, f.bytes + f.length / 4);
         out.resize(MAX((out.size() + 3) / 4 * 4, (size_t)4), 0);
     }
-    // 第 16 个起的采样器：参数缓冲里一个接一个放 gpuResourceID（Metal 3，macOS 13 起）
-    static bool more_sampler(std::vector<uint64_t> &more, uint32_t slot, id<MTLSamplerState> sampler)
+    // 直接绑不下的（第 16 个起的采样器、第 9 张起的可读写纹理）：参数缓冲里按 Resource::more 一个接一个放 gpuResourceID（Metal 3，macOS 13 起）。
+    // 纹理靠常驻集合常驻（resident），和从描述符堆里取的一样
+    static bool more_resource(std::vector<uint64_t> &more, const kdxil::Resource &r, const Found &f)
     {
+        if (r.more < 0) return false;
         if (@available(macOS 13.0, *)) {
-            size_t at = slot - kdxil::DIRECT_SAMPLERS;
+            size_t at = (size_t)r.more;
             more.resize(MAX(more.size(), at + 1));
-            more[at] = sampler.gpuResourceID._impl;
+            if (f.kind == Found::SAMPLER) more[at] = f.sampler.gpuResourceID._impl;
+            else if (f.kind == Found::TEXTURE) more[at] = f.texture.gpuResourceID._impl;
+            else return false;
             return true;
         }
         return false;
@@ -2018,8 +2022,8 @@ struct Recorder {
         for (const kdxil::Resource &r : resources) {
             Found f = find(roots[0], r, stage);
             if (f.kind == Found::NOTHING && !stand_in(r, f)) return no(vertex ? "顶点着色器的资源找不到、替身也建不出" : "像素着色器的资源找不到、替身也建不出", &r, f.missing);
-            if (f.kind == Found::SAMPLER && r.slot >= kdxil::DIRECT_SAMPLERS) {
-                if (vertex || !more_sampler(more, r.slot, f.sampler)) return no("第 16 个以后的采样器放不进", &r);
+            if (r.more >= 0) {
+                if (vertex || !more_resource(more, r, f)) return no("第 16 个以后的采样器、第 9 张以后的可读写纹理放不进参数缓冲", &r);
                 continue;
             }
             if (r.shape == 10) shifts.resize(MAX(shifts.size(), (size_t)r.slot + 1)), shifts[r.slot] = f.shift;
@@ -2064,8 +2068,8 @@ struct Recorder {
         for (const kdxil::Resource &r : resources) {
             Found f = find(roots[1], r, 0);
             if (f.kind == Found::NOTHING && !stand_in(r, f)) return no("计算着色器的资源找不到、替身也建不出", &r, f.missing);
-            if (f.kind == Found::SAMPLER && r.slot >= kdxil::DIRECT_SAMPLERS) {
-                if (!more_sampler(more, r.slot, f.sampler)) return no("第 16 个以后的采样器放不进", &r);
+            if (r.more >= 0) {
+                if (!more_resource(more, r, f)) return no("第 16 个以后的采样器、第 9 张以后的可读写纹理放不进参数缓冲", &r);
                 continue;
             }
             if (r.shape == 10) shifts.resize(MAX(shifts.size(), (size_t)r.slot + 1)), shifts[r.slot] = f.shift;

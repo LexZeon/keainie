@@ -37,6 +37,7 @@ struct Resource {
     bool sized = false;        // 着色器问了这个缓冲有多大（GetDimensions）：绑的时候把视图的字节数填进 TYPED_SHIFT_SLOT 那个数组
     std::string heap;          // 着色器模型 6.6 从描述符堆里按下标取的（ResourceDescriptorHeap[i]）：描述符那一格的写法；不绑，经堆读
     bool depth = false;        // 被比较采样（SampleCmp）过：声明成 Metal 的深度纹理，只有深度纹理有 sample_compare；读出来只有一个分量
+    int more = -1;             // 不直接绑、放进参数缓冲（MORE_SLOT）的第几项：第 16 个起的采样器、第 9 张起的可读写纹理；-1 是直接绑
 };
 
 // 无绑定（着色器模型 6.6）：描述符堆在 GPU 上是一串 32 字节的格子（kgpu.h 的 kgpu_descriptor），开头 8 字节是纹理、采样器的
@@ -53,9 +54,10 @@ struct HeapView {
 constexpr unsigned TYPED_SHIFT_SLOT = 30;
 // 同一个数组从这一格起放原始、结构缓冲视图的字节数（按缓冲槽排）；顶点缓冲占了 16 到 29 号槽，没有别的空槽
 constexpr unsigned BUFFER_SIZE_BASE = 64;
-// Metal 一个阶段只能直接绑 16 个采样器（D3D12 能多得多）：第 16 个起放进参数缓冲（一个接一个的 gpuResourceID），
-// 像素、计算着色器用这个缓冲槽（顶点缓冲只绑在顶点阶段）
+// Metal 一个阶段只能直接绑 16 个采样器、一个函数只能直接绑 8 张可读写纹理（D3D12 都能多得多）：多出来的放进参数缓冲
+// （一个接一个的 gpuResourceID，每项 8 字节，按 Resource::more 排；参数缓冲里的没有这么小的上限），像素、计算着色器用这个缓冲槽（顶点缓冲只绑在顶点阶段）
 constexpr unsigned DIRECT_SAMPLERS = 16;
+constexpr unsigned DIRECT_READ_WRITE_TEXTURES = 8;
 constexpr unsigned MORE_SAMPLERS_SLOT = 29;
 
 struct Shader {
