@@ -21,6 +21,7 @@
 #include <pthread.h>
 #include <set>
 #include <strings.h>
+#include <sys/stat.h>
 
 #define STATUS_SUCCESS 0u
 #define STATUS_INVALID_PARAMETER 0xC000000Du
@@ -117,12 +118,26 @@ struct Range {
     uint64_t bytes;
     void *buffer; // 不持有：缓冲放掉时从表里拿掉
 };
-static std::map<uint64_t, Range> by_address;
+static std::map<uint64_t, Range> by_address; // 单独建的缓冲：各占各的地址，不会叠
+// 放在堆里的缓冲可以叠着放（几个大小不同的从同一处起，或者小的在大的中间），一个地址认不出是哪一个；反正指的是同一块内存，
+// 所以按堆认：每个堆建一个从头盖到尾的缓冲，堆里哪个地址都用它。以前按缓冲记，后建的小缓冲把大的顶掉，
+// 大的后半截就找不到了（v5-68，探针 overlap_*；影之刃零关卡里九万多条顶点缓冲这样读成 0）
+struct HeapRange {
+    uint64_t bytes;
+    id<MTLBuffer> whole;
+    void *heap; // 不持有：堆放掉时从表里拿掉
+};
+static std::map<uint64_t, HeapRange> heaps_by_address;
 static std::mutex address_lock;
 
 static id<MTLBuffer> find_buffer(uint64_t address, uint64_t &offset)
 {
     std::lock_guard<std::mutex> hold(address_lock);
+    auto in = heaps_by_address.upper_bound(address);
+    if (in != heaps_by_address.begin() && address - (--in)->first < in->second.bytes) {
+        offset = address - in->first;
+        return in->second.whole;
+    }
     auto at = by_address.upper_bound(address);
     if (at == by_address.begin()) return nil;
     --at;
@@ -542,6 +557,23 @@ static unsigned heap_create(void *raw)
     return STATUS_SUCCESS;
 }
 
+// 堆里建了一个缓冲：头一回时给整个堆建一个盖满的缓冲记下来（要拿着 address_lock）。地址对不上、建不出就答假，退回按缓冲记
+static bool whole_heap(id<MTLHeap> heap, uint64_t offset, uint64_t address)
+{
+    auto known = heaps_by_address.find(address - offset);
+    if (known != heaps_by_address.end() && known->second.heap == (__bridge void *)heap) return true;
+    MTLResourceOptions options = heap.storageMode == MTLStorageModeShared ? MTLResourceStorageModeShared : MTLResourceStorageModePrivate;
+    id<MTLBuffer> whole = [heap newBufferWithLength:heap.size options:options offset:0];
+    if (!whole || whole.gpuAddress + offset != address) {
+        static bool said;
+        if (!said) fprintf(stderr, "keainie-d3d12: 堆的整块缓冲建不出（%llu 字节），叠着放的缓冲可能认错\n", (unsigned long long)heap.size);
+        said = true;
+        return false;
+    }
+    heaps_by_address[whole.gpuAddress] = { heap.size, whole, (__bridge void *)heap };
+    return true;
+}
+
 static unsigned buffer_create(void *raw)
 {
     struct kgpu_buffer_create *args = (struct kgpu_buffer_create *)raw;
@@ -562,7 +594,8 @@ static unsigned buffer_create(void *raw)
     args->buffer = give(buffer);
     {
         std::lock_guard<std::mutex> hold(address_lock);
-        by_address[args->gpu_address] = { MAX(args->bytes, (uint64_t)1), (__bridge void *)buffer };
+        if (!args->heap || !whole_heap((id<MTLHeap>)borrow(args->heap), args->offset, args->gpu_address))
+            by_address[args->gpu_address] = { MAX(args->bytes, (uint64_t)1), (__bridge void *)buffer };
     }
     return STATUS_SUCCESS;
 }
@@ -576,6 +609,14 @@ static unsigned release_object(void *raw)
         std::lock_guard<std::mutex> hold(address_lock);
         auto at = by_address.find(((id<MTLBuffer>)object).gpuAddress);
         if (at != by_address.end() && at->second.buffer == (__bridge void *)object) by_address.erase(at);
+    }
+    if ([object conformsToProtocol:@protocol(MTLHeap)]) {
+        std::lock_guard<std::mutex> hold(address_lock);
+        for (auto at = heaps_by_address.begin(); at != heaps_by_address.end(); ++at)
+            if (at->second.heap == (__bridge void *)object) {
+                heaps_by_address.erase(at);
+                break;
+            }
     }
     if ([object conformsToProtocol:@protocol(MTLAllocation)]) { // 连同挂在它身上的视图一起出常驻集合
         not_resident((id<MTLAllocation>)object);
@@ -612,6 +653,52 @@ static bool submit_split(void)
     });
     return submit_log() && !path.empty() && access(path.c_str(), F_OK) == 0;
 }
+// 诊断：交完记录旁边同名加 .ctl 的文件，程序跑着的时候随时改，每次显示一帧看一眼变没变：
+//   hide <着色器名字>  用到这个着色器的画、算都跳过（二分找画错的是哪一条画）
+//   list               把下一帧里每条画、算记进同名加 .draws 的文件
+static std::mutex control_lock;
+static std::set<uint64_t> control_hide;
+static std::atomic<bool> control_hiding{ false };
+static FILE *control_draws; // 不空就是正在记这一帧
+static std::string control_name(const char *tail)
+{
+    const char *log = getenv("KEAINIE_D3D12_SUBMIT_LOG");
+    return log && *log ? std::string(log) + tail : std::string();
+}
+static void control_frame(void) // 每次显示一帧调一回
+{
+    static std::string path = control_name(".ctl");
+    static struct timespec seen;
+    struct stat now;
+    if (path.empty()) return;
+    std::lock_guard<std::mutex> hold(control_lock);
+    if (control_draws) fclose(control_draws), control_draws = nullptr;
+    if (stat(path.c_str(), &now) || (now.st_mtimespec.tv_sec == seen.tv_sec && now.st_mtimespec.tv_nsec == seen.tv_nsec)) return;
+    seen = now.st_mtimespec;
+    FILE *from = fopen(path.c_str(), "r");
+    if (!from) return;
+    control_hide.clear();
+    char word[64];
+    unsigned long long key;
+    while (fscanf(from, "%63s", word) == 1) {
+        if (!strcmp(word, "hide") && fscanf(from, "%llx", &key) == 1) control_hide.insert(key);
+        else if (!strcmp(word, "list")) control_draws = fopen(control_name(".draws").c_str(), "w");
+    }
+    fclose(from);
+    control_hiding = !control_hide.empty();
+}
+static bool control_hidden(uint64_t a, uint64_t b)
+{
+    if (!control_hiding.load(std::memory_order_relaxed)) return false;
+    std::lock_guard<std::mutex> hold(control_lock);
+    return control_hide.count(a) || control_hide.count(b);
+}
+static void control_note(const char *what, uint64_t a, uint64_t b, uint32_t x, uint32_t y, uint32_t z, uint32_t w)
+{
+    std::lock_guard<std::mutex> hold(control_lock);
+    if (control_draws) fprintf(control_draws, "%s %016llx %016llx %u %u %u %u\n", what, (unsigned long long)a, (unsigned long long)b, x, y, z, w);
+}
+
 static uint64_t submit_key(uint64_t bytes, uint64_t size)
 {
     if (!submit_log() || !bytes) return 0;
@@ -2873,6 +2960,10 @@ static unsigned execute(void *raw)
                 KeainieWindow *window = borrow(present->window);
                 id<MTLTexture> from = borrow(present->texture);
                 if (!window || !from) break;
+                if (submit_log()) {
+                    fprintf(submit_log(), "帧\n");
+                    control_frame();
+                }
                 r.end_render();
                 r.end_blit();
                 r.end_compute();
@@ -2931,7 +3022,9 @@ static unsigned execute(void *raw)
             }
             case KGPU_OP_SET_ROOT: {
                 const struct kgpu_op_set_root *set = (const struct kgpu_op_set_root *)op;
-                r.roots[set->compute ? 1 : 0].reset(set->root ? (KeainieRoot *)borrow(set->root) : nil);
+                KeainieRoot *signature = set->root ? (KeainieRoot *)borrow(set->root) : nil;
+                Recorder::Root &root = r.roots[set->compute ? 1 : 0];
+                if (!signature || root.signature != signature) root.reset(signature); // 重复设同一个：已经设好的根参数还在（探针 root_twice）
                 break;
             }
             case KGPU_OP_ROOT_CONSTANTS: {
@@ -2965,6 +3058,10 @@ static unsigned execute(void *raw)
                         r.fail(args, op->op, what);
                     } else r.fail(args, op->op, "算：没有计算管线（没建成或没设）");
                     break;
+                }
+                if (submit_log()) {
+                    control_note("算", r.compute_pipeline->shader_keys[0], 0, d->x, d->y, d->z, 0);
+                    if (control_hidden(r.compute_pipeline->shader_keys[0], 0)) break;
                 }
                 id<MTLComputeCommandEncoder> encoder = r.computer();
                 [encoder setComputePipelineState:r.compute_pipeline.compute];
@@ -3077,6 +3174,7 @@ static unsigned execute(void *raw)
                 uint64_t offset = 0;
                 id<MTLBuffer> buffer = v->address ? find_buffer(v->address, offset) : nil;
                 if ((v->address && !buffer) || (v->index_bytes != 2 && v->index_bytes != 4)) {
+                    r.index = {}; // 别留着上一回的
                     r.fail(args, op->op, "索引缓冲：地址或格式不对");
                     break;
                 }
@@ -3087,6 +3185,10 @@ static unsigned execute(void *raw)
                 const struct kgpu_op_draw_indexed *d = (const struct kgpu_op_draw_indexed *)op;
                 bool known;
                 MTLPrimitiveType type = primitive(d->topology, known);
+                if (submit_log() && r.pipeline) {
+                    control_note("画索引", r.pipeline->shader_keys[0], r.pipeline->shader_keys[1], d->index_count, d->instance_count, d->start_index, d->start_instance);
+                    if (control_hidden(r.pipeline->shader_keys[0], r.pipeline->shader_keys[1])) break;
+                }
                 if (!r.ready_to_draw(known, true)) {
                     r.fail(args, op->op);
                     break;
@@ -3174,6 +3276,10 @@ static unsigned execute(void *raw)
                     r.fail(args, op->op, "间接画：带几何着色器的管线还没做");
                     break;
                 }
+                if (submit_log() && r.pipeline) {
+                    control_note(indexed ? "间接画索引" : "间接画", r.pipeline->shader_keys[0], r.pipeline->shader_keys[1], ind->max_count, 0, 0, 0);
+                    if (control_hidden(r.pipeline->shader_keys[0], r.pipeline->shader_keys[1])) break;
+                }
                 if (!r.ready_to_draw(known, indexed)) {
                     r.fail(args, op->op);
                     break;
@@ -3191,6 +3297,10 @@ static unsigned execute(void *raw)
                 const struct kgpu_op_draw *d = (const struct kgpu_op_draw *)op;
                 bool known;
                 MTLPrimitiveType type = primitive(d->topology, known);
+                if (submit_log() && r.pipeline) {
+                    control_note("画", r.pipeline->shader_keys[0], r.pipeline->shader_keys[1], d->vertex_count, d->instance_count, d->start_vertex, d->start_instance);
+                    if (control_hidden(r.pipeline->shader_keys[0], r.pipeline->shader_keys[1])) break;
+                }
                 if (!r.ready_to_draw(known, false)) {
                     r.fail(args, op->op);
                     break;

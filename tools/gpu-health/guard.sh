@@ -56,6 +56,9 @@ job=$!
 start=$(date +%s)
 why=命令自己退了
 code=0
+# 自己被提前停掉时也要收走日志监听，不然每回留一个一直转（2026-12-21 攒了 8 个）
+trap 'kill "$watch" 2>/dev/null' EXIT
+trap 'exit 143' TERM INT HUP
 while kill -0 "$job" 2>/dev/null; do
     sleep 2
     mb=$(new_mb)

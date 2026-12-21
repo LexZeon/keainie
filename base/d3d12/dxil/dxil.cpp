@@ -830,6 +830,7 @@ struct Writer {
     std::set<unsigned> want_depth;           // 被比较采样、还没按深度纹理声明的资源（s.resources 的下标）：翻完按深度纹理重翻一遍
     // 深度纹理读出来只有一个分量：D3D 的 R32_FLOAT 视图答 (r, 0, 0, 1)
     static std::string texel4(const Resource &r, const std::string &x) { return r.depth ? "float4(" + x + ", 0.0f, 0.0f, 1.0f)" : x; }
+    bool half_bits = false; // 用到单精度转半精度的位
     bool vertex_id = false, instance_id = false, thread_id = false, group_id = false, local_id = false, local_index = false;
     std::set<std::pair<unsigned, unsigned>> wide; // 做 64 位原子的纹理（类、编号）：声明成 ulong 纹理
     bool lane_index = false, lane_count = false, front_facing = false, sample_id = false, primitive_id = false, input_coverage = false, target_layer = false, viewport_index = false;
@@ -1213,7 +1214,11 @@ struct Writer {
             std::string col = column != NONE ? std::to_string(column) : "as_type<uint>(" + name(inst.args[3]) + ")";
             // 几何着色器的输入是一个图元的几个顶点：第 4 个参数是第几个顶点
             std::string where = s.stage == STAGE_GEOMETRY ? "vin[as_type<uint>(" + name(inst.args[4]) + ")]." : "in.";
-            body += "    " + type_name(inst.type) + " " + name(inst.value) + " = " + row_pick("i", *e, row, name(inst.args[2]), where.c_str()) + "[" + col + "];\n";
+            std::string from = row_pick("i", *e, row, name(inst.args[2]), where.c_str()) + "[" + col + "]";
+            // 像素着色器读的位置：第 4 个分量 D3D 是裁剪空间的 w，Metal 是它的倒数（探针 posw_*）
+            if (s.stage == STAGE_PIXEL && e->system_value == 3 && column == 3) from = "1.0f / " + from;
+            else if (s.stage == STAGE_PIXEL && e->system_value == 3 && column == NONE) from = "(" + col + " == 3u ? 1.0f / " + from + " : " + from + ")";
+            body += "    " + type_name(inst.type) + " " + name(inst.value) + " = " + from + ";\n";
             return;
         }
         case 5: { // StoreOutput(outputSigId, rowIndex, colIndex, value)
@@ -1645,7 +1650,9 @@ struct Writer {
             return;
         }
         case 130: // LegacyF32ToF16(value)：低 16 位是半精度
-            body += "    int " + v + " = int(as_type<ushort>(half(" + name(inst.args[1]) + ")));\n";
+            // 向 0 舍，放不下的大数是 65504（探针 math_half_*）；Metal 的转换舍到最近、放不下是无穷，绝对值变大了就退一格
+            half_bits = true;
+            body += "    int " + v + " = keainie_half_bits(" + name(inst.args[1]) + ");\n";
             return;
         case 131: { // LegacyF16ToF32(value)：取低 16 位当半精度。无穷和 NaN 照位拼（硬件转换会把发信号的 NaN 改成安静的，真 Windows 保留原样）
             std::string h = "(as_type<uint>(" + name(inst.args[1]) + ") & 0xffffu)";
@@ -2078,6 +2085,10 @@ struct Writer {
             switch (inst.opcode) {
             case 0: case 1: case 2: case 3: case 5: case 10: case 11: case 12: // 按无符号算：回绕有定义
                 result = "as_type<" + type + ">(" + u + "(" + unsig(a) + " " + sym + " " + unsig(b) + "))";
+                if (inst.opcode == 3 || inst.opcode == 5) { // 除以 0：商、余数都是全 1（探针 math_*）；除数是不为 0 的常数就不用管
+                    uint64_t by = int_constant(inst.args[1]);
+                    if (by == NONE || by == 0) result = "(" + b + " == 0 ? " + type + "(-1) : " + result + ")";
+                }
                 break;
             case 7: result = "as_type<" + type + ">(" + u + "(" + unsig(a) + " << (" + unsig(b) + " & " + mask + ")))"; break;
             case 8: result = "as_type<" + type + ">(" + u + "(" + unsig(a) + " >> (" + unsig(b) + " & " + mask + ")))"; break;
@@ -2115,7 +2126,11 @@ struct Writer {
         case 11: expr = "as_type<" + to + ">(" + from + ")"; break;
         default: missing("CAST 子号 " + std::to_string(inst.opcode)); return;
         }
-        if ((inst.opcode == 1 || inst.opcode == 5) && type_name(m.type_of(inst.args[0])) == "bool") expr = to + "(" + from + ")"; // 真是 1、假是 0
+        if (type_name(m.type_of(inst.args[0])) == "bool") { // 一位的数（LLVM 语言手册的 zext、sext、uitofp、sitofp）
+            if (inst.opcode == 1 || inst.opcode == 5) expr = to + "(" + from + ")";                    // 不带符号：真是 1、假是 0
+            if (inst.opcode == 2 || inst.opcode == 6) expr = "(" + from + " ? " + to + "(-1) : " + to + "(0))"; // 带符号：唯一的一位就是符号位，真是 -1
+        }
+        if (inst.opcode == 0 && to == "bool") expr = "((" + from + " & 1) != 0)"; // 截成一位取最低位，不是「不为 0」
         define(inst.value, to, expr);
     }
 
@@ -2932,6 +2947,10 @@ struct Writer {
     {
         instructions();
         body = prologue + body;
+        if (half_bits)
+            program_scope += "static inline int keainie_half_bits(float v)\n{\n    half h = half(v);\n"
+                             "    bool grew = (as_type<uint>(float(h)) & 0x7fffffffu) > (as_type<uint>(v) & 0x7fffffffu) && (as_type<uint>(v) & 0x7fffffffu) < 0x7f800000u;\n"
+                             "    return int(as_type<ushort>(h)) - (grew ? 1 : 0);\n}\n";
         // 64 位原子的纹理当 ulong 看：读出来拆成 (低 32 位, 高 32 位, 0, 1)（D3D 的 R32G32_UINT），写的时候拼回去
         if (!wide.empty())
             program_scope += "static inline uint4 keainie_wide_read(ulong4 v) { return uint4(uint(v.x), uint(v.x >> 32), 0u, 1u); }\n"

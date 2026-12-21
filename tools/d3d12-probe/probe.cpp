@@ -27,6 +27,7 @@
 #include "shaders/unset_dxil.h"
 #include "shaders/rw_dxil.h"
 #include "shaders/ids_dxil.h"
+#include "shaders/spot_dxil.h"
 #include "shaders/gs_dxil.h"
 
 static void line(const char *name, const char *format, ...)
@@ -4839,6 +4840,258 @@ static void vertex_numbers(ID3D12Device *device)
     root->Release();
 }
 
+// 几处以前自己假设、没问过真 Windows 的（spot.hlsl，v5-68）：
+//   overlap_* 同一段堆里叠着放两个缓冲：大的 128K、小的 32 字节后建，用大的地址绑顶点、索引、根常量、根只读缓冲，读到的该是大的内容
+//             （影之刃零关卡里九万多条顶点缓冲就是这样找错的）。same 小的和大的同一个起点；middle 小的在大的中间、绑小的后面；freed 小的建完就放掉
+//   posw_*    像素着色器里 SV_Position 的 z、w
+//   poison_*  位置里有 NaN、无穷时画几个像素
+//   root_twice 设好根参数以后再设一遍同一个根签名
+//   math_*    计算着色器里 NaN、无穷、除以 0、转半精度
+static void spots(ID3D12Device *device)
+{
+    Submit gpu;
+    ID3D12RootSignature *root = NULL;
+    HRESULT hr = gpu.open(device, D3D12_COMMAND_LIST_TYPE_DIRECT) ? device->CreateRootSignature(0, spot_vs_dxil, sizeof spot_vs_dxil, IID_PPV_ARGS(&root)) : E_FAIL;
+    D3D12_INPUT_ELEMENT_DESC layout = { "TAG", 0, DXGI_FORMAT_R32_UINT, 0, 0, D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0 };
+    D3D12_GRAPHICS_PIPELINE_STATE_DESC pso = {};
+    pso.pRootSignature = root;
+    pso.VS = { spot_vs_dxil, sizeof spot_vs_dxil };
+    pso.PS = { spot_ps_dxil, sizeof spot_ps_dxil };
+    pso.SampleMask = 0xffffffff;
+    pso.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID;
+    pso.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;
+    pso.RasterizerState.DepthClipEnable = TRUE;
+    pso.InputLayout = { &layout, 1 };
+    pso.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
+    pso.SampleDesc.Count = 1;
+    ID3D12PipelineState *draw = NULL, *math = NULL, *cast = NULL, *raster[5] = {}; // raster：1 不管深度裁剪；2、3 再加剔除背面、正面；4 管深度裁剪
+    HRESULT hr_draw = root ? device->CreateGraphicsPipelineState(&pso, IID_PPV_ARGS(&draw)) : E_FAIL;
+    for (UINT i = 1; i < 5 && root; i++) {
+        pso.VS = { spot_behind_dxil, sizeof spot_behind_dxil };
+        pso.RasterizerState.DepthClipEnable = i == 4;
+        pso.RasterizerState.CullMode = (D3D12_CULL_MODE)(i == 1 || i == 4 ? D3D12_CULL_MODE_NONE : i == 2 ? D3D12_CULL_MODE_BACK : D3D12_CULL_MODE_FRONT);
+        device->CreateGraphicsPipelineState(&pso, IID_PPV_ARGS(&raster[i]));
+    }
+    raster[0] = draw;
+    D3D12_COMPUTE_PIPELINE_STATE_DESC cpso = {};
+    cpso.pRootSignature = root;
+    cpso.CS = { spot_math_dxil, sizeof spot_math_dxil };
+    HRESULT hr_math = root ? device->CreateComputePipelineState(&cpso, IID_PPV_ARGS(&math)) : E_FAIL;
+    cpso.CS = { spot_cast_dxil, sizeof spot_cast_dxil };
+    if (root) device->CreateComputePipelineState(&cpso, IID_PPV_ARGS(&cast));
+    line("spot_setup", "root=%08lx draw=%08lx math=%08lx", hr, hr_draw, hr_math);
+    if (!draw || !math || !cast || !raster[1] || !raster[2] || !raster[3] || !raster[4]) return;
+
+    const UINT64 block = 65536, big = 2 * block;
+    ID3D12Resource *plain = make_buffer(device, D3D12_HEAP_TYPE_UPLOAD, 4096, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_GENERIC_READ);
+    ID3D12Resource *zeros = make_buffer(device, D3D12_HEAP_TYPE_UPLOAD, 256, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_GENERIC_READ);
+    ID3D12Resource *result = make_buffer(device, D3D12_HEAP_TYPE_DEFAULT, 256, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_DEST);
+    ID3D12Resource *readback = make_buffer(device, D3D12_HEAP_TYPE_READBACK, 256, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_COPY_DEST);
+    BYTE *mapped = NULL;
+    if (!plain || !zeros || !result || !readback || FAILED(zeros->Map(0, NULL, (void **)&mapped))) {
+        line("spot_resources", "failed");
+        return;
+    }
+    memset(mapped, 0, 256);
+    zeros->Unmap(0, NULL);
+    // 一个缓冲里从 at 起：+0x40 属性、+0x80 根只读缓冲、+0x100 根常量缓冲、+0x200 三个索引
+    auto fill = [](BYTE *to) {
+        const UINT tag = 0x11, seen = 0x33, constant = 0x22, indices[3] = { 9, 10, 11 };
+        memcpy(to + 0x40, &tag, 4);
+        memcpy(to + 0x80, &seen, 4);
+        memcpy(to + 0x100, &constant, 4);
+        memcpy(to + 0x200, indices, sizeof indices);
+    };
+    if (SUCCEEDED(plain->Map(0, NULL, (void **)&mapped))) {
+        memset(mapped, 0, 4096);
+        fill(mapped);
+        plain->Unmap(0, NULL);
+    }
+    struct Case {
+        const char *name;
+        int overlap; // 0 不叠；1 同一个起点；2 小的在中间；3 小的建完放掉
+        float w[3];
+        UINT poison;
+        bool twice;
+        int raster; // 用哪条管线
+    };
+    static const Case cases[] = {
+        { "overlap_none", 0, { 1, 1, 1 }, 0, false },   { "overlap_same", 1, { 1, 1, 1 }, 0, false },  { "overlap_middle", 2, { 1, 1, 1 }, 0, false },
+        { "overlap_freed", 3, { 1, 1, 1 }, 0, false },  { "posw_flat", 0, { 4, 4, 4 }, 0, false },     { "posw_slope", 0, { 1, 2, 4 }, 0, false },
+        { "poison_const", 0, { 1, 1, 1 }, 1, false },   { "poison_zero", 0, { 1, 1, 1 }, 2, false },   { "poison_w", 0, { 1, 1, 1 }, 3, false },
+        { "poison_inf", 0, { 1, 1, 1 }, 4, false },     { "poison_all", 0, { 1, 1, 1 }, 5, false },    { "root_twice", 0, { 1, 1, 1 }, 0, true },
+        // 有的角在摄像机背后（w 是负的）
+        { "behind_none", 0, { 1, 1, 1 }, 0, false, 4 },   { "behind_one", 0, { 1, -1, 1 }, 0, false, 4 },   { "behind_other", 0, { 1, 1, -1 }, 0, false, 4 },
+        { "behind_two", 0, { 1, -1, -1 }, 0, false, 4 },  { "behind_all", 0, { -1, -1, -1 }, 0, false, 4 }, { "unclipped_none", 0, { 1, 1, 1 }, 0, false, 1 },
+        { "unclipped_one", 0, { 1, -1, 1 }, 0, false, 1 }, { "unclipped_two", 0, { 1, -1, -1 }, 0, false, 1 }, { "unclipped_all", 0, { -1, -1, -1 }, 0, false, 1 },
+        { "back_one", 0, { 1, -1, 1 }, 0, false, 2 },     { "back_two", 0, { 1, -1, -1 }, 0, false, 2 },    { "front_one", 0, { 1, -1, 1 }, 0, false, 3 },
+    };
+    for (const Case &c : cases) {
+        ID3D12Heap *heap = NULL;
+        ID3D12Resource *large = NULL, *small = NULL;
+        ID3D12Resource *from = plain;
+        UINT64 at = 0;
+        if (c.overlap) {
+            D3D12_HEAP_DESC heap_desc = {};
+            heap_desc.SizeInBytes = big;
+            heap_desc.Properties.Type = D3D12_HEAP_TYPE_UPLOAD;
+            heap_desc.Flags = D3D12_HEAP_FLAG_ALLOW_ONLY_BUFFERS;
+            D3D12_RESOURCE_DESC desc = plain->GetDesc();
+            desc.Width = big;
+            HRESULT made = device->CreateHeap(&heap_desc, IID_PPV_ARGS(&heap));
+            if (SUCCEEDED(made)) made = device->CreatePlacedResource(heap, 0, &desc, D3D12_RESOURCE_STATE_GENERIC_READ, NULL, IID_PPV_ARGS(&large));
+            desc.Width = 32;
+            at = c.overlap == 2 ? block : 0;
+            if (SUCCEEDED(made)) made = device->CreatePlacedResource(heap, at, &desc, D3D12_RESOURCE_STATE_GENERIC_READ, NULL, IID_PPV_ARGS(&small));
+            if (FAILED(made) || FAILED(large->Map(0, NULL, (void **)&mapped))) {
+                line(c.name, "place=%08lx", made);
+                if (small) small->Release();
+                if (large) large->Release();
+                if (heap) heap->Release();
+                continue;
+            }
+            if (c.overlap == 3) small->Release(), small = NULL;
+            memset(mapped, 0, (size_t)big);
+            fill(mapped + at);
+            large->Unmap(0, NULL);
+            from = large;
+        }
+        ID3D12GraphicsCommandList *list = NULL;
+        if (SUCCEEDED(gpu.allocator->Reset()) && SUCCEEDED(device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, gpu.allocator, draw, IID_PPV_ARGS(&list)))) {
+            if (small) {
+                D3D12_RESOURCE_BARRIER alias = {};
+                alias.Type = D3D12_RESOURCE_BARRIER_TYPE_ALIASING;
+                alias.Aliasing.pResourceBefore = small;
+                alias.Aliasing.pResourceAfter = large;
+                list->ResourceBarrier(1, &alias);
+            }
+            list->CopyBufferRegion(result, 0, zeros, 0, 256);
+            barrier(list, result, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+            D3D12_VIEWPORT viewport = { 0.0f, 0.0f, 4.0f, 4.0f, 0.0f, 1.0f };
+            D3D12_RECT scissor = { 0, 0, 4, 4 };
+            list->SetPipelineState(raster[c.raster]);
+            D3D12_GPU_VIRTUAL_ADDRESS address = from->GetGPUVirtualAddress() + at;
+            D3D12_VERTEX_BUFFER_VIEW vertices = { address + 0x40, 4, 0 };
+            D3D12_INDEX_BUFFER_VIEW indices = { address + 0x200, 12, DXGI_FORMAT_R32_UINT };
+            struct {
+                float w[4];
+                UINT poison;
+                float zero;
+                UINT unused[2];
+            } k = { { c.w[0], c.w[1], c.w[2], 0 }, c.poison, 0.0f, { 0, 0 } };
+            list->SetGraphicsRootSignature(root);
+            list->SetGraphicsRoot32BitConstants(0, 8, &k, 0);
+            list->SetGraphicsRootConstantBufferView(1, address + 0x100);
+            list->SetGraphicsRootShaderResourceView(2, address + 0x80);
+            list->SetGraphicsRootUnorderedAccessView(3, result->GetGPUVirtualAddress());
+            if (c.twice) list->SetGraphicsRootSignature(root);
+            list->RSSetViewports(1, &viewport);
+            list->RSSetScissorRects(1, &scissor);
+            list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+            list->IASetVertexBuffers(0, 1, &vertices);
+            list->IASetIndexBuffer(&indices);
+            list->DrawIndexedInstanced(3, 1, 0, 0, 0);
+            barrier(list, result, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_SOURCE);
+            list->CopyBufferRegion(readback, 0, result, 0, 256);
+            barrier(list, result, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_COPY_DEST);
+            HRESULT closed = list->Close();
+            DWORD waited = gpu.run(list);
+            const UINT *v = NULL;
+            if (SUCCEEDED(readback->Map(0, NULL, (void **)&v)) && v) {
+                const float *zw = (const float *)(v + 8);
+                UINT covered = 0; // 画到了的像素，一位一个，从左上角起
+                for (UINT i = 0; i < 16; i++) covered |= (zw[i * 2 + 1] != 0) << i;
+                if (c.raster)
+                    line(c.name, "close=%08lx wait=%lu pixels=%u covered=%04x", closed, waited, v[4], covered);
+                else if (!strncmp(c.name, "posw", 4)) // 像素 (0,0)、(3,0)、(1,2) 的 z、w，保留三位小数（末位各家可以不同）
+                    line(c.name, "close=%08lx wait=%lu pixels=%u z=%.3f,%.3f,%.3f w=%.3f,%.3f,%.3f", closed, waited, v[4], zw[0], zw[6], zw[18], zw[1], zw[7], zw[19]);
+                else
+                    line(c.name, "close=%08lx wait=%lu vertex=%x constant=%x buffer=%x index=%u pixels=%u", closed, waited, v[0], v[1], v[2], v[3], v[4]);
+                readback->Unmap(0, NULL);
+            } else {
+                line(c.name, "close=%08lx wait=%lu map failed", closed, waited);
+            }
+        } else {
+            line(c.name, "list failed");
+        }
+        if (list) list->Release();
+        if (small) small->Release();
+        if (large) large->Release();
+        if (heap) heap->Release();
+    }
+
+    // 计算着色器：八对数，a / b
+    static const UINT pairs[8][2] = { { 0, 0 },                   { 0x3f800000, 0 },          { 0xbf800000, 0 },          { 0x7f800000, 0x7f800000 },
+                                      { 0x40400000, 0x40000000 }, { 0x7fc00000, 0x3f800000 }, { 0x477ff000, 0x3f800000 }, { 0x3f801fff, 0x3f800000 } };
+    ID3D12GraphicsCommandList *list = NULL;
+    if (SUCCEEDED(plain->Map(0, NULL, (void **)&mapped))) memcpy(mapped, pairs, sizeof pairs), plain->Unmap(0, NULL);
+    if (SUCCEEDED(gpu.allocator->Reset()) && SUCCEEDED(device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, gpu.allocator, math, IID_PPV_ARGS(&list)))) {
+        barrier(list, result, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+        list->SetComputeRootSignature(root);
+        list->SetComputeRootConstantBufferView(1, plain->GetGPUVirtualAddress());
+        list->SetComputeRootShaderResourceView(2, plain->GetGPUVirtualAddress());
+        list->SetComputeRootUnorderedAccessView(3, result->GetGPUVirtualAddress());
+        list->Dispatch(1, 1, 1);
+        barrier(list, result, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_SOURCE);
+        list->CopyBufferRegion(readback, 0, result, 0, 256);
+        HRESULT closed = list->Close();
+        DWORD waited = gpu.run(list);
+        const UINT *v = NULL;
+        static const char *const names[8] = { "zero_zero", "one_zero", "minus_zero", "inf_inf", "three_two", "nan_one", "half_65520", "half_round" };
+        if (SUCCEEDED(readback->Map(0, NULL, (void **)&v)) && v) {
+            for (UINT i = 0; i < 8; i++) {
+                const UINT *r = v + i * 8;
+                char name[32], quotient[16], half[8];
+                snprintf(name, sizeof name, "math_%s", names[i]);
+                // NaN 的位各家不同，只答是 NaN
+                if ((r[7] & 0x7fffffff) > 0x7f800000) snprintf(quotient, sizeof quotient, "nan");
+                else snprintf(quotient, sizeof quotient, "%08x", r[7]);
+                if ((r[6] & 0x7fff) > 0x7c00) snprintf(half, sizeof half, "nan");
+                else snprintf(half, sizeof half, "%04x", r[6]);
+                line(name, "close=%08lx wait=%lu test=%02x saturate=%08x max=%08x min=%08x udiv=%08x umod=%08x half=%s quotient=%s", closed, waited, r[0], r[1], r[2],
+                     r[3], r[4], r[5], half, quotient);
+            }
+            readback->Unmap(0, NULL);
+        }
+        list->Release();
+    }
+    // 真、假当数用：八对数，比的是 x < y（有符号）
+    static const UINT compared[8][2] = { { 0, 1 }, { 1, 0 }, { 5, 9 }, { 9, 5 }, { 0x80000000, 0 }, { 0xffffffff, 0 }, { 0x7ffff, 0x80000 }, { 0x80000, 0x80000 } };
+    if (SUCCEEDED(plain->Map(0, NULL, (void **)&mapped))) memcpy(mapped, compared, sizeof compared), plain->Unmap(0, NULL);
+    list = NULL;
+    if (SUCCEEDED(gpu.allocator->Reset()) && SUCCEEDED(device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, gpu.allocator, cast, IID_PPV_ARGS(&list)))) {
+        barrier(list, result, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+        list->SetComputeRootSignature(root);
+        list->SetComputeRootConstantBufferView(1, plain->GetGPUVirtualAddress());
+        list->SetComputeRootShaderResourceView(2, plain->GetGPUVirtualAddress());
+        list->SetComputeRootUnorderedAccessView(3, result->GetGPUVirtualAddress());
+        list->Dispatch(1, 1, 1);
+        barrier(list, result, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_SOURCE);
+        list->CopyBufferRegion(readback, 0, result, 0, 256);
+        HRESULT closed = list->Close();
+        DWORD waited = gpu.run(list);
+        const UINT *v = NULL;
+        if (SUCCEEDED(readback->Map(0, NULL, (void **)&v)) && v) {
+            for (UINT i = 0; i < 8; i++) {
+                const UINT *r = v + i * 8;
+                char name[32];
+                snprintf(name, sizeof name, "cast_%u", i);
+                line(name, "close=%08lx wait=%lu flip=%08x mask=%08x float=%08x,%08x wide=%08x%08x odd=%u bit=%08x", closed, waited, r[0], r[1], r[2], r[3], r[5], r[4], r[6], r[7]);
+            }
+            readback->Unmap(0, NULL);
+        }
+        list->Release();
+    }
+    readback->Release();
+    result->Release();
+    zeros->Release();
+    plain->Release();
+    math->Release();
+    cast->Release();
+    for (ID3D12PipelineState *one : raster) one->Release();
+    root->Release();
+}
+
 // 顶点缓冲视图落在缓冲的边上（v5-66：影之刃零关卡里九万多次设顶点缓冲，起点在一个 32 字节缓冲末尾往后 0x20～0x2c，步长 0）。
 // 三角形的着色器（triangle.hlsl）：位置从第 0 槽、颜色从第 1 槽（步长 0，每个顶点读同一个颜色），盖满 4x4 的目标，读 (2,2) 那个像素。
 // 每种一个命令列表：先把第 1 槽设成白色的缓冲，再设成要考的那个，看画出来的是哪个颜色（我们以前设不上就留着上一个，会答白色）。
@@ -5660,6 +5913,7 @@ int main(int argc, char **argv)
     vertex_edges(device);
     compute_many_rw(device);
     vertex_numbers(device);
+    spots(device);
     line("release", "%lu", device->Release());
     printf("END\tok\n");
     return 0;

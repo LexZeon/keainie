@@ -225,5 +225,46 @@ D3D12/ids_indirect_draw	close=00000000 wait=0 vertex=0..0 instance=0..1 pixels=3
 D3D12/ids_indirect_indexed	close=00000000 wait=0 vertex=10..10 instance=0..1 pixels=32
 D3D12/ids_gs_draw	close=00000000 wait=0 vertex=0..0 instance=0..1 pixels=32
 D3D12/ids_gs_indexed	close=00000000 wait=0 vertex=10..10 instance=0..1 pixels=32
+D3D12/spot_setup	root=00000000 draw=00000000 math=00000000
+D3D12/overlap_none	close=00000000 wait=0 vertex=11 constant=22 buffer=33 index=9 pixels=16
+D3D12/overlap_same	close=00000000 wait=0 vertex=11 constant=22 buffer=33 index=9 pixels=16
+D3D12/overlap_middle	close=00000000 wait=0 vertex=11 constant=22 buffer=33 index=9 pixels=16
+D3D12/overlap_freed	close=00000000 wait=0 vertex=11 constant=22 buffer=33 index=9 pixels=16
+D3D12/posw_flat	close=00000000 wait=0 pixels=16 z=0.500,0.500,0.500 w=4.000,4.000,4.000
+D3D12/posw_slope	close=00000000 wait=0 pixels=16 z=0.500,0.500,0.500 w=1.085,1.362,1.488
+D3D12/poison_const	close=00000000 wait=0 vertex=0 constant=0 buffer=0 index=0 pixels=0
+D3D12/poison_zero	close=00000000 wait=0 vertex=11 constant=22 buffer=33 index=9 pixels=16
+D3D12/poison_w	close=00000000 wait=0 vertex=0 constant=0 buffer=0 index=0 pixels=0
+D3D12/poison_inf	close=00000000 wait=0 vertex=0 constant=0 buffer=0 index=0 pixels=0
+D3D12/poison_all	close=00000000 wait=0 vertex=11 constant=22 buffer=33 index=9 pixels=16
+D3D12/root_twice	close=00000000 wait=0 vertex=11 constant=22 buffer=33 index=9 pixels=16
+D3D12/math_zero_zero	close=00000000 wait=0 test=19 saturate=00000000 max=3e800000 min=3e800000 udiv=ffffffff umod=ffffffff half=0000 quotient=nan
+D3D12/math_one_zero	close=00000000 wait=0 test=1a saturate=3f800000 max=7f800000 min=3e800000 udiv=ffffffff umod=ffffffff half=3c00 quotient=7f800000
+D3D12/math_minus_zero	close=00000000 wait=0 test=16 saturate=00000000 max=3e800000 min=ff800000 udiv=ffffffff umod=ffffffff half=bc00 quotient=ff800000
+D3D12/math_inf_inf	close=00000000 wait=0 test=19 saturate=00000000 max=3e800000 min=3e800000 udiv=00000001 umod=00000000 half=7c00 quotient=nan
+D3D12/math_three_two	close=00000000 wait=0 test=38 saturate=3f800000 max=3fc00000 min=3e800000 udiv=00000001 umod=00400000 half=4200 quotient=3fc00000
+D3D12/math_nan_one	close=00000000 wait=0 test=19 saturate=00000000 max=3e800000 min=3e800000 udiv=00000002 umod=00c00000 half=nan quotient=nan
+D3D12/math_half_65520	close=00000000 wait=0 test=28 saturate=3f800000 max=477ff000 min=3e800000 udiv=00000001 umod=07fff000 half=7bff quotient=477ff000
+D3D12/math_half_round	close=00000000 wait=0 test=28 saturate=3f800000 max=3f801fff min=3e800000 udiv=00000001 umod=00001fff half=3c00 quotient=3f801fff
+D3D12/behind_none	close=00000000 wait=0 pixels=4 covered=cc00
+D3D12/behind_one	close=00000000 wait=0 pixels=4 covered=3300
+D3D12/behind_other	close=00000000 wait=0 pixels=4 covered=00cc
+D3D12/behind_two	close=00000000 wait=0 pixels=4 covered=0033
+D3D12/behind_all	close=00000000 wait=0 pixels=0 covered=0000
+D3D12/unclipped_none	close=00000000 wait=0 pixels=4 covered=cc00
+D3D12/unclipped_one	close=00000000 wait=0 pixels=4 covered=3300
+D3D12/unclipped_two	close=00000000 wait=0 pixels=4 covered=0033
+D3D12/unclipped_all	close=00000000 wait=0 pixels=0 covered=0000
+D3D12/back_one	close=00000000 wait=0 pixels=0 covered=0000
+D3D12/back_two	close=00000000 wait=0 pixels=4 covered=0033
+D3D12/front_one	close=00000000 wait=0 pixels=4 covered=3300
+D3D12/cast_0	close=00000000 wait=0 flip=ffffffff mask=0fffffff float=bf800000,bf800000 wide=ffffffffffffffff odd=7 bit=00000001
+D3D12/cast_1	close=00000000 wait=0 flip=00000001 mask=00000000 float=00000000,00000000 wide=0000000000000001 odd=7 bit=ffffffff
+D3D12/cast_2	close=00000000 wait=0 flip=fffffffa mask=0fffffff float=bf800000,bf800000 wide=0000000000000004 odd=0 bit=00000000
+D3D12/cast_3	close=00000000 wait=0 flip=00000009 mask=00000000 float=00000000,00000000 wide=0000000000000009 odd=7 bit=ffffffff
+D3D12/cast_4	close=00000000 wait=0 flip=7fffffff mask=0fffffff float=bf800000,bf800000 wide=000000007fffffff odd=7 bit=00000001
+D3D12/cast_5	close=00000000 wait=0 flip=00000000 mask=0fffffff float=bf800000,bf800000 wide=00000000fffffffe odd=0 bit=00000000
+D3D12/cast_6	close=00000000 wait=0 flip=fff80000 mask=0fffffff float=bf800000,bf800000 wide=000000000007fffe odd=0 bit=00000000
+D3D12/cast_7	close=00000000 wait=0 flip=00080000 mask=00000000 float=00000000,00000000 wide=0000000000080000 odd=0 bit=00000000
 D3D12/release	0
 END	ok
