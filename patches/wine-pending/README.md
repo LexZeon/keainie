@@ -6,6 +6,6 @@
 
 | 补丁 | 做什么 | 还差什么 |
 |---|---|---|
-| 0013-winemac-skip-unchanged-display-resync | 程序每次被激活（第一次开窗、Cmd-Tab 切回来、点进窗口），Mac 驱动都强制重查一遍显示设备，在程序自己的线程上花 24～46 毫秒；改成先比一个显示器指纹，没变就不重查，只花约 2 毫秒（B119，[ADR 0274](../../docs/adr/0274-skip-unchanged-display-resync.md)） | 激活那条路要屏幕解锁时实测：`~/.keainie/build/b119/ab.sh before 5`、`ab.sh after 5` 比 `pump_longest`，再带 `WINEDEBUG=+display` 看到「displays unchanged」 |
+| 0013-winemac-skip-unchanged-display-resync | 程序每次被激活（第一次开窗、Cmd-Tab 切回来、点进窗口），Mac 驱动都强制重查一遍显示设备，在程序自己的线程上花 24～46 毫秒；改成先比一个显示器指纹，没变就不重查，只花约 2 毫秒（B119，[ADR 0274](../../docs/adr/0274-skip-unchanged-display-resync.md)） | 2026-12-20 实测过了（改前卡 38.5～42.5 毫秒，改后 3.4～7.0；日志里有「displays unchanged」，见 ADR 0274「实测」）。还差：挪进 `patches/wine/` 要改那边的 README，那个文件有别的会话没提交的改动，等它提交了再挪 |
 
 LGPL-2.1-or-later，和它改的文件一样。

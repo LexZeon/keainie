@@ -56,6 +56,15 @@
 - 补丁在原文件上打得上，打出来和编过的三个文件一字不差；`patches/wine/` 里只有 0011 碰了同一个头文件，位置隔得远。
 - 开发目录照旧（0011 第二版打着，`display.c`、`cocoa_display.m` 是原样）；k7 运行时没动，测用的是克隆 `keainie-wine-cx26.3.0-k7fp` 和环境 `fpprobe`。
 
+## 实测：激活那条路（2026-12-20，屏幕解锁、电脑空闲两个多小时）
+- `ab.sh before 5`、`ab.sh after 5` 交替各跑两组（共各 10 次），`pump_longest`（程序线程上最长的一次卡顿，都落在第一次显示那一刻）：
+  改前 38.5～42.5 毫秒（中位约 40.5），改后 3.4～7.0 毫秒（中位约 4.9）。建窗口、显示、第二扇窗口的时间两边一样（在来回的范围里）。
+- 带 `WINEDEBUG=+display` 跑改后的，日志里有 `macdrv_displays_changed displays unchanged since the last update, not resynchronizing`。
+- 测完 `k7fp` 里的 `winemac.so` 和测之前一字不差（测之前装的就是改后那份）。
+- 输入法窗（B119 剩下的一块）顺便量了：`run.sh fpprobe 5` 显示 131～152 毫秒，`noime` 63～93 毫秒，输入法让第一次显示多约 73 毫秒（ADR 0214 那时 159）。
+- 还没测：换一次分辨率或插拔显示器后再切回来照旧重查（要人动显示器）。
+- 挪进 `patches/wine/` 要在那边的 README 加一行；那个文件现在有别的会话没提交的改动，按规矩不碰，等它提交了再挪，`k7fp`、`fpprobe` 也等挪完再删。
+
 ## 还没做
 - **激活那条路的实测（屏幕解锁时）**：`~/.keainie/build/b119/ab.sh before 5`、`ab.sh after 5` 比 `pump_longest`（改前应该有一次 25～45 毫秒的卡顿，改后没有）；
   再带 `WINEDEBUG=+display` 看到「displays unchanged since the last update」；换一次分辨率或插拔显示器后再切回来，应该照旧重查。

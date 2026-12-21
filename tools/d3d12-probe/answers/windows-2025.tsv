@@ -33,7 +33,7 @@ D3D12/virtual_address	hr=00000000 resource=32 process=47
 D3D12/format_rgba8	hr=00000000 rendertarget=1 texture2d=1
 D3D12/queue	hr=00000000
 D3D12/clock	frequency=00000000 positive=1 calibration=00000000 cpu_inside=1 forward=1
-D3D12/info_clock	frequency=10000000 qpc=10000000 gpu_step=213247 cpu_step=213247
+D3D12/info_clock	frequency=10000000 qpc=10000000 gpu_step=211553 cpu_step=211553
 D3D12/allocator	hr=00000000
 D3D12/list	hr=00000000
 D3D12/fence	hr=00000000 completed=0
@@ -98,6 +98,20 @@ D3D12/loops_specials	14,14,12,12,11,11,14,14,14,14,11,14,14,14,11,14
 D3D12/loops_offset	hash=35ab7fd9 t0=c910003c t3=ce243c78
 D3D12/arrays_pipeline	root=00000000 pipeline=00000000
 D3D12/arrays_pixels	close=00000000 wait=0 hash=b28ad545 (8,8)=102,51,108,51 (56,56)=26,51,45,223 (40,10)=102,51,108,51 (10,40)=102,51,108,51 removed=00000000
+D3D12/info_heap_features	model=66 tier=3
+D3D12/heap_pipeline	root=00000000 pipeline=00000000
+D3D12/heap_textures	close=00000000 wait=0 load=a5d9a257 uint=0c92777d sample=13dc58d5 array=36c418e5 volume=1e8d3a05 cube=3813f235 t1=40ed6d6e,000005b6,41046464,3eeeeeef,3e048485,3e149495
+D3D12/heap_buffers	typed=9f4cd54a raw=5362e1d5 pairs=7f6abf0d cbuffer=221c7105 t3=3f7dfdfe,06000888,40600061,40105a5a
+D3D12/heap_more	dims=e75e07a5 linear=b6921925 either=2e4eb385 t0=30080544,3e8e8e8f t1=3e8e8e8f,3df0f0f1
+D3D12/heap_exchange	raw=bde7cfed texture=118fd5ed t5=00000c00,00000800 same_address=000000ff
+D3D12/heap_null	texture=0b2ae445 pairs=0b2ae445 typed=0b2ae445 ran=326814c5 t2=00000000,00000000,00000000,600d0002
+D3D12/heap_writes	work=14690719 typed=16,20 raw=1,22,7 canvas=44ca50be marks=37c4bbdf m=00000055,000000aa,00000008,00000008
+D3D12/cmp_pipeline	root=00000000 pipeline=00000000
+D3D12/cmp_depth	create=00000000
+D3D12/cmp_point	close=00000000 wait=0 less=003a8458 offset=f1810c05 above=0b2ae445 below=0b2ae445 t5=3f800000,3f800000,00000000,00000000
+D3D12/cmp_linear	middle=59ba8705 uneven=956b2f55 offset=ede93d85 outside=8e92b8da t2=128,96,80,256(/256)
+D3D12/cmp_wrap	greater=5feda105 t=3f800000,00000000,00000000,3f800000
+D3D12/cmp_wide	c=59206cce out=41aefcae pairs=6215ad34 t3=fe16c02b,11b8c3d9 ran=c1f976a5
 D3D12/heap_create	upload=00000000 readback=00000000 textures=00000000 size=262144 align=65536 type=2 flags=c0 odd=00000000 odd_size=100000 odd_align=65536
 D3D12/heap_need	buffer5000=65536/65536 texture16=65536/65536 texture256=262144/65536
 D3D12/heap_wrong	misaligned=80070057 outside=80070057 texture_in_buffer_heap=80070057
@@ -142,7 +156,7 @@ D3D12/private_data	set=00000000 ask=00000000/8 small=887a0003/8 untouched=1 big=
 D3D12/private_name	name=00000000 ask=00000000/8 read=abc iface=00000000 get=00000000/8 same=1 refs=1,2,3,1
 D3D12/adapter_luid	same=1 found=00000000 found_same=1 wrong=887a0002 wrong_out=1 owner_gone=1
 D3D12/queue_wait	wait=00000000 early=0 copied_early=0 after=1 copied=1 cross=2 reached=3 middle=3 stacked=4
-D3D12/info_queue_timing	submit_and_signal_200=2924us done=1
+D3D12/info_queue_timing	submit_and_signal_200=3465us done=1
 D3D12/device_identity	again=00000000 same=1 again_ref=1 child_ref=1 get=00000000 get_same=1 get5=00000000 get5_same=1 wrong=80004002 wrong_out=1
 D3D12/swap_tearing	hr=00000000 allow=1 small=887a0001
 D3D12/swap_rules	device=887a0001 one=887a0001 blt=887a0001 srgb=887a0001

@@ -36,6 +36,7 @@ struct Resource {
     unsigned slot = 0;         // Metal 里的号：缓冲、纹理、采样器各自从 0 数
     bool sized = false;        // 着色器问了这个缓冲有多大（GetDimensions）：绑的时候把视图的字节数填进 TYPED_SHIFT_SLOT 那个数组
     std::string heap;          // 着色器模型 6.6 从描述符堆里按下标取的（ResourceDescriptorHeap[i]）：描述符那一格的写法；不绑，经堆读
+    bool depth = false;        // 被比较采样（SampleCmp）过：声明成 Metal 的深度纹理，只有深度纹理有 sample_compare；读出来只有一个分量
 };
 
 // 无绑定（着色器模型 6.6）：描述符堆在 GPU 上是一串 32 字节的格子（kgpu.h 的 kgpu_descriptor），开头 8 字节是纹理、采样器的
@@ -67,6 +68,10 @@ struct Shader {
     std::string msl;              // Metal 着色语言源码，入口函数叫 keainie_main
     std::vector<std::string> missing; // 还不会翻的东西，一样一行；不空就别用 msl
     std::vector<HeapView> heap_views; // 着色器从描述符堆里取资源：这几个缓冲槽绑上当前的堆
+    // 至少要哪一版 Metal 着色语言（大版本 * 10 + 小版本）。编译时照这个设，不用系统默认的最新版：
+    // 苹果的编译器每用到一种纹理类型都要付一笔固定开销，新版更贵（v5-45 量的：同一批游戏着色器平均 3.1 版 198 毫秒、3.2 版 269、默认的 4.1 版 535）。
+    // 3.1 有纹理原子和 64 位纹理；带内存序和范围的 atomic_thread_fence 要 3.2
+    unsigned msl_version = 31;
 };
 
 // 翻成功答 true；读坏了（不是 DXIL、位码对不上）答 false，error 说为什么

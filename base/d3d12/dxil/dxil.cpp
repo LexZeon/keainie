@@ -11,8 +11,8 @@
 #include <cstring>
 #include <deque>
 #include <map>
-#include <regex>
 #include <set>
+#include <unordered_set>
 
 namespace kdxil {
 namespace {
@@ -823,9 +823,13 @@ struct Writer {
         std::string var, element; // 变量名、它的分量类型
         std::string buffer, base; // 读缓冲：缓冲名、以 4 字节计的起点
         std::vector<std::string> parts; // 各个成员类型不一样的（比较交换答的 {原值, 成没成}）：一个成员一个变量
+        unsigned words = 1;             // 读缓冲：一个分量几个 32 位字（64 位的读是 2）
     };
     std::map<unsigned, Aggregate> aggregates;
     std::map<unsigned, unsigned> made_by_op; // 值 → 产生它的 dx.op 编号（报缺时说清楚）
+    std::set<unsigned> want_depth;           // 被比较采样、还没按深度纹理声明的资源（s.resources 的下标）：翻完按深度纹理重翻一遍
+    // 深度纹理读出来只有一个分量：D3D 的 R32_FLOAT 视图答 (r, 0, 0, 1)
+    static std::string texel4(const Resource &r, const std::string &x) { return r.depth ? "float4(" + x + ", 0.0f, 0.0f, 1.0f)" : x; }
     bool vertex_id = false, instance_id = false, thread_id = false, group_id = false, local_id = false, local_index = false;
     std::set<std::pair<unsigned, unsigned>> wide; // 做 64 位原子的纹理（类、编号）：声明成 ulong 纹理
     bool lane_index = false, lane_count = false, front_facing = false, sample_id = false, primitive_id = false, input_coverage = false;
@@ -889,7 +893,39 @@ struct Writer {
             missing("这种常量");
             return "0";
         }
+        auto in = inlined.find(value);
+        if (in != inlined.end()) return in->second;
         return "v" + std::to_string(value);
+    }
+    // 只用一次的纯运算不单写一句，名字直接换成它的表达式（括起来）。苹果编译器的时间跟语句数走：
+    // 合成的两万个值每 10 个并成一句，编一次 290 → 150 毫秒（v5-51 量的）。条件：只有一处用、用的指令在同一块、不是 PHI 的操作数
+    // （PHI 在边上赋值，不在这一块的语句里），表达式不太长（同一个参数有的地方会写好几遍，套几层会翻倍）。
+    // 凭什么能挪：纯运算没有副作用；操作数都是 SSA 的变量，这一块执行的这一趟里不会再被赋值；读内存、原子、导数、波运算不内联。
+    std::unordered_map<unsigned, std::string> inlined;
+    std::vector<unsigned> use_count, use_block;
+    std::vector<bool> phi_use;
+    unsigned current_block = 0;
+    void count_uses(unsigned block, const Inst &inst)
+    {
+        for (unsigned a : inst.args) {
+            if (a >= m.values.size()) continue;
+            if (use_count.size() < m.values.size()) {
+                use_count.assign(m.values.size(), 0);
+                use_block.assign(m.values.size(), NONE);
+                phi_use.assign(m.values.size(), false);
+            }
+            if (use_count[a]++ == 0) use_block[a] = block;
+            else if (use_block[a] != block) use_block[a] = NONE;
+            if (inst.code == 16) phi_use[a] = true;
+        }
+    }
+    void define(unsigned value, const std::string &type, const std::string &expr)
+    {
+        if (value < use_count.size() && use_count[value] == 1 && use_block[value] == current_block && !phi_use[value] && expr.size() <= 160) {
+            inlined[value] = "(" + expr + ")";
+            return;
+        }
+        body += "    " + type + " " + name(value) + " = " + expr + ";\n";
     }
     // 签名里那一项在 Metal 结构里叫什么
     static std::string field(const char *prefix, unsigned id) { return std::string(prefix) + std::to_string(id); }
@@ -1012,8 +1048,12 @@ struct Writer {
         case 8: kind = "texture2d_ms_array"; break;
         default: missing("这种资源（形状 " + std::to_string(r.shape) + "）"); kind = "texture2d"; break;
         }
+        if (r.depth) { // 被比较采样过：Metal 的深度纹理（绑上去的是深度格式的纹理，见 gpu.mm 的视图：深度纹理不换格式）
+            const char *d = r.shape == 7 ? "depth2d_array" : r.shape == 5 ? "depthcube" : r.shape == 9 ? "depthcube_array" : "depth2d";
+            return std::string(d) + "<float> " + n + " [[texture(" + slot + ")]]";
+        }
         // 可读写的纹理 Metal 一个函数最多 8 个；只写不读的声明成只写，不占这个数（生成 mip 那类着色器一次写十几级）
-        bool only_written = r.cls == CLASS_UAV && r.shape != 10 && !wide.count(std::make_pair((unsigned)r.cls, r.id)) && body.find(n + ".read(") == std::string::npos &&
+        bool only_written = r.cls == CLASS_UAV && r.shape != 10 && r.heap.empty() && !wide.count(std::make_pair((unsigned)r.cls, r.id)) && body.find(n + ".read(") == std::string::npos &&
                             body.find(n + ".atomic") == std::string::npos && body.find("KREAD_" + n) == std::string::npos && body.find(n + ".fence") == std::string::npos;
         std::string access = only_written ? ", access::write" : r.cls == CLASS_UAV ? ", access::read_write" : r.shape == 10 ? ", access::read" : "";
         std::string elem = wide.count(std::make_pair((unsigned)r.cls, r.id)) ? "ulong" : component(r.element); // 64 位原子的纹理（RG32Uint）当 ulong 看
@@ -1213,8 +1253,34 @@ struct Writer {
             std::string extra = (layer.empty() ? "" : ", " + layer) + (op == 62 ? ", level(" + name(inst.args[10]) + ")" : op == 61 ? ", bias(" + name(inst.args[10]) + ")" : "");
             if (r->shape != 5 && r->shape != 9) extra += offsets(inst, 7, dims);
             std::string elem = component(r->element);
-            body += "    " + elem + "4 " + v + " = " + resource_name(*r) + ".sample(" + resource_name(*smp) + ", " + coord + extra + ");\n";
+            body += "    " + elem + "4 " + v + " = " + texel4(*r, resource_name(*r) + ".sample(" + resource_name(*smp) + ", " + coord + extra + ")") + ";\n";
             aggregates[inst.value] = { v, elem, "", "", {} };
+            return;
+        }
+        case 65: { // SampleCmpLevelZero(srv, sampler, coord0..3, offset0..2, compareValue)：拿纹素和比较值比，答 0 或 1，线性过滤时按权重混
+            const Resource *r = handle(inst.args[1]), *smp = handle(inst.args[2]);
+            if (!r || !smp) return;
+            if (r->shape != 2 && r->shape != 7 && r->shape != 5 && r->shape != 9) {
+                missing("这种纹理的比较采样（形状 " + std::to_string(r->shape) + "）");
+                return;
+            }
+            if (!r->heap.empty()) {
+                missing("从描述符堆里取的纹理做比较采样");
+                return;
+            }
+            if (!r->depth) { // 先记下，整个着色器按深度纹理重翻一遍（见 translate）
+                want_depth.insert((unsigned)(r - s.resources.data()));
+                body += "    float4 " + v + " = float4(0);\n";
+                aggregates[inst.value] = { v, "float", "", "", {} };
+                return;
+            }
+            std::string coord, layer;
+            if (!coordinates(*r, inst, 3, false, coord, layer)) return;
+            // SampleCmp（64，自己算细节层）还没有真 Windows 的题，先不做
+            std::string extra = (layer.empty() ? "" : ", " + layer) + ", " + name(inst.args[10]) + ", level(0)";
+            if (r->shape != 5 && r->shape != 9) extra += offsets(inst, 7, 2);
+            body += "    float4 " + v + " = float4(" + resource_name(*r) + ".sample_compare(" + resource_name(*smp) + ", " + coord + extra + "));\n";
+            aggregates[inst.value] = { v, "float", "", "", {} };
             return;
         }
         case 63: { // SampleGrad(srv, sampler, coord0..3, offset0..2, ddx0..2, ddy0..2, clamp)
@@ -1237,7 +1303,7 @@ struct Writer {
             std::string extra = (layer.empty() ? "" : ", " + layer) + ", " + kind + "(" + vec(10) + ", " + vec(13) + ")";
             if (r->shape != 5 && r->shape != 9) extra += offsets(inst, 7, dims);
             std::string elem = component(r->element);
-            body += "    " + elem + "4 " + v + " = " + resource_name(*r) + ".sample(" + resource_name(*smp) + ", " + coord + extra + ");\n";
+            body += "    " + elem + "4 " + v + " = " + texel4(*r, resource_name(*r) + ".sample(" + resource_name(*smp) + ", " + coord + extra + ")") + ";\n";
             aggregates[inst.value] = { v, elem, "", "", {} };
             return;
         }
@@ -1260,7 +1326,11 @@ struct Writer {
                 std::string o = offsets(inst, 7, 2);
                 extra += o.empty() ? ", int2(0)" : o;
             }
-            extra += std::string(", component::") + "xyzw"[channel];
+            if (r->depth && channel != 0) {
+                missing("深度纹理 Gather 红以外的通道");
+                return;
+            }
+            if (!r->depth) extra += std::string(", component::") + "xyzw"[channel];
             std::string elem = component(r->element);
             body += "    " + elem + "4 " + v + " = " + resource_name(*r) + ".gather(" + resource_name(*smp) + ", " + coord + extra + ");\n";
             aggregates[inst.value] = { v, elem, "", "", {} };
@@ -1317,7 +1387,7 @@ struct Writer {
             if (shifted) coord = dims == 1 ? parts : "uint" + std::to_string(dims) + "(" + parts + ")";
             // 第二个参数：多重采样的是第几个采样，别的是 mip 级
             std::string mip = r->shape == 1 || is_undef(inst.args[2]) ? "" : ", as_type<uint>(" + name(inst.args[2]) + ")";
-            std::string elem = component(r->element), read = resource_name(*r) + ".read(" + coord + (layer.empty() ? "" : ", " + layer) + mip + ")";
+            std::string elem = component(r->element), read = texel4(*r, resource_name(*r) + ".read(" + coord + (layer.empty() ? "" : ", " + layer) + mip + ")");
             if (maybe_wide(*r)) read = "KREAD_" + resource_name(*r) + "(" + read + ")";
             body += "    " + elem + "4 " + v + " = " + read + ";\n";
             aggregates[inst.value] = { v, elem, "", "", {} };
@@ -1450,6 +1520,7 @@ struct Writer {
                 else if (r.cls == CLASS_CBV) member = "constant uint4 *p";
                 else if (r.buffer) member = r.cls == CLASS_UAV ? "device uint *p" : "const device uint *p";
                 else {
+                    r.heap = "?"; // 堆里的：同一种视角几处共用，可读写的一律按可读写声明（不判断只写）
                     std::string declared = resource_parameter(r); // 「纹理类型 名字 [[texture(槽)]]」：只要类型
                     member = declared.substr(0, declared.find('>') + 1) + " t";
                 }
@@ -1474,7 +1545,7 @@ struct Writer {
                 { 18, "cosh" }, { 19, "sinh" }, { 20, "tanh" }, { 21, "exp2" }, { 22, "fract" }, { 23, "log2" }, { 24, "sqrt" }, { 25, "rsqrt" },
                 { 26, "rint" }, { 27, "floor" }, { 28, "ceil" }, { 29, "trunc" },
             };
-            body += "    " + type_name(inst.type) + " " + v + " = " + fns.at(op) + "(" + name(inst.args[1]) + ");\n";
+            define(inst.value, type_name(inst.type), std::string(fns.at(op)) + "(" + name(inst.args[1]) + ")");
             return;
         }
         case 8: case 9: case 10: case 11: { // IsNaN、IsInf、IsFinite、IsNormal：按位判断（Metal 默认开快速数学，isnan 这类会被当成永远假）
@@ -1486,26 +1557,26 @@ struct Writer {
             else if (op == 9) result = bits + " == " + inf;
             else if (op == 10) result = bits + " < " + inf;
             else result = "(" + bits + " >= " + low + " && " + bits + " < " + inf + ")";
-            body += "    bool " + v + " = " + result + ";\n";
+            define(inst.value, "bool", result);
             return;
         }
         case 35: case 36: // FMax、FMin：有一个是 NaN 答另一个（Metal 的 fmax、fmin 一样）
-            body += "    " + type_name(inst.type) + " " + v + " = " + (op == 35 ? "fmax(" : "fmin(") + name(inst.args[1]) + ", " + name(inst.args[2]) + ");\n";
+            define(inst.value, type_name(inst.type), (op == 35 ? "fmax(" : "fmin(") + name(inst.args[1]) + ", " + name(inst.args[2]) + ")");
             return;
         case 37: case 38: // IMax、IMin
-            body += "    " + type_name(inst.type) + " " + v + " = " + (op == 37 ? "max(" : "min(") + name(inst.args[1]) + ", " + name(inst.args[2]) + ");\n";
+            define(inst.value, type_name(inst.type), (op == 37 ? "max(" : "min(") + name(inst.args[1]) + ", " + name(inst.args[2]) + ")");
             return;
         case 39: case 40: { // UMax、UMin：按无符号比
             std::string t = type_name(inst.type), u = "as_type<u" + t + ">(";
-            body += "    " + t + " " + v + " = as_type<" + t + ">(" + (op == 39 ? "max(" : "min(") + u + name(inst.args[1]) + "), " + u + name(inst.args[2]) + ")));\n";
+            define(inst.value, t, "as_type<" + t + ">(" + (op == 39 ? "max(" : "min(") + u + name(inst.args[1]) + "), " + u + name(inst.args[2]) + ")))");
             return;
         }
         case 46: // FMad(a, b, c) = a * b + c
-            body += "    " + type_name(inst.type) + " " + v + " = " + name(inst.args[1]) + " * " + name(inst.args[2]) + " + " + name(inst.args[3]) + ";\n";
+            define(inst.value, type_name(inst.type), name(inst.args[1]) + " * " + name(inst.args[2]) + " + " + name(inst.args[3]));
             return;
         case 48: case 49: { // IMad、UMad：回绕
             std::string t = type_name(inst.type), u = "as_type<u" + t + ">(";
-            body += "    " + t + " " + v + " = as_type<" + t + ">(" + u + name(inst.args[1]) + ") * " + u + name(inst.args[2]) + ") + " + u + name(inst.args[3]) + "));\n";
+            define(inst.value, t, "as_type<" + t + ">(" + u + name(inst.args[1]) + ") * " + u + name(inst.args[2]) + ") + " + u + name(inst.args[3]) + "))");
             return;
         }
         case 54: case 55: case 56: { // Dot2、Dot3、Dot4(a 的各分量, b 的各分量)
@@ -1525,8 +1596,10 @@ struct Writer {
             if (mode & 8) flags += "mem_flags::mem_threadgroup";
             if (mode & 6) flags += std::string(flags.empty() ? "" : " | ") + "mem_flags::mem_device | mem_flags::mem_texture";
             if (!(mode & 1)) { // 只要栅栏、不等别的线程：Metal 的 atomic_thread_fence，范围按最大的那种
-                if (!flags.empty())
+                if (!flags.empty()) {
                     body += "    atomic_thread_fence(" + flags + ", memory_order_seq_cst, " + (mode & 2 ? "thread_scope_device" : "thread_scope_threadgroup") + ");\n";
+                    s.msl_version = std::max(s.msl_version, 32u); // 这种写法 3.2 起才有
+                }
                 return;
             }
             body += "    threadgroup_barrier(" + (flags.empty() ? std::string("mem_flags::mem_none") : flags) + ");\n";
@@ -1579,16 +1652,17 @@ struct Writer {
                 missing("RawBuffer 读写的不是缓冲");
                 return;
             }
-            if (fn.find(".f16") != std::string::npos || fn.find(".i16") != std::string::npos || fn.find(".i64") != std::string::npos || fn.find(".f64") != std::string::npos) {
+            if (fn.find(".f16") != std::string::npos || fn.find(".i16") != std::string::npos) {
                 missing(fn);
                 return;
             }
+            unsigned words = fn.find(".i64") != std::string::npos || fn.find(".f64") != std::string::npos ? 2 : 1; // 64 位：一个分量两个字，低位在前
             std::string offset = is_undef(inst.args[3]) ? std::string("0u") : "as_type<uint>(" + name(inst.args[3]) + ")";
             std::string base = r->shape == 12 ? "((as_type<uint>(" + name(inst.args[2]) + ") * " + std::to_string(r->stride) + "u + " + offset + ") >> 2)"
                                               : "(as_type<uint>(" + name(inst.args[2]) + ") >> 2)";
             if (op == 139) {
                 body += "    uint " + v + " = " + base + ";\n";
-                aggregates[inst.value] = { v, "uint", resource_name(*r), v, {} };
+                aggregates[inst.value] = { v, "uint", resource_name(*r), v, {}, words };
                 return;
             }
             uint64_t mask = arg_int(8);
@@ -1599,8 +1673,14 @@ struct Writer {
             std::string at = "a" + std::to_string(inst.args[1]) + "_" + std::to_string(body.size());
             body += "    uint " + at + " = " + base + ";\n";
             for (unsigned k = 0; k < 4; k++)
-                if (mask & (1u << k))
-                    body += "    " + resource_name(*r) + "[" + at + " + " + std::to_string(k) + "] = as_type<uint>(" + name(inst.args[4 + k]) + ");\n";
+                if (mask & (1u << k)) {
+                    if (words == 2) {
+                        std::string pair = "as_type<uint2>(" + name(inst.args[4 + k]) + ")";
+                        body += "    " + resource_name(*r) + "[" + at + " + " + std::to_string(2 * k) + "] = " + pair + ".x;\n";
+                        body += "    " + resource_name(*r) + "[" + at + " + " + std::to_string(2 * k + 1) + "] = " + pair + ".y;\n";
+                    } else
+                        body += "    " + resource_name(*r) + "[" + at + " + " + std::to_string(k) + "] = as_type<uint>(" + name(inst.args[4 + k]) + ");\n";
+                }
             return;
         }
         case 67: { // TextureStore(uav, c0, c1, c2, v0..3, mask)
@@ -1827,6 +1907,14 @@ struct Writer {
             body += "    " + type_name(inst.type) + " " + v + " = " + lanes_of(inst.type, "quad_shuffle_xor(", name(inst.args[1]), ", ushort(" + std::to_string(kind + 1) + "))") + ";\n";
             return;
         }
+        case 91: // Coverage()：像素着色器的覆盖掩码输入
+            if (s.stage != STAGE_PIXEL) {
+                missing("像素着色器以外的 Coverage");
+                return;
+            }
+            input_coverage = true;
+            body += "    int " + v + " = as_type<int>(coverage);\n";
+            return;
         case 90: // SampleIndex()：按采样跑的像素着色器里，这是第几个采样
             if (s.stage != STAGE_PIXEL) {
                 missing("像素着色器以外的 SampleIndex");
@@ -1866,6 +1954,11 @@ struct Writer {
                 return;
             }
             body += "    " + type + " " + name(inst.value) + " = " + a.parts[k] + ";\n";
+            return;
+        }
+        if (!a.buffer.empty() && a.words == 2) {
+            from = "uint2(" + a.buffer + "[" + a.base + " + " + std::to_string(2 * k) + "], " + a.buffer + "[" + a.base + " + " + std::to_string(2 * k + 1) + "])";
+            body += "    " + type + " " + name(inst.value) + " = as_type<" + type + ">(" + from + ");\n";
             return;
         }
         if (!a.buffer.empty()) from = a.buffer + "[" + a.base + " + " + std::to_string(k) + "]";
@@ -1911,7 +2004,7 @@ struct Writer {
             missing("比较谓词 " + std::to_string(p));
             return;
         }
-        body += "    bool " + name(inst.value) + " = " + result + ";\n";
+        define(inst.value, "bool", result);
     }
 
     void choose(const Inst &inst)
@@ -1919,8 +2012,8 @@ struct Writer {
         const Type *t = m.type(inst.type);
         std::string type = type_name(inst.type);
         if (t && t->kind == TypeKind::Vector)
-            body += "    " + type + " " + name(inst.value) + " = select(" + name(inst.args[2]) + ", " + name(inst.args[1]) + ", " + name(inst.args[0]) + ");\n";
-        else body += "    " + type + " " + name(inst.value) + " = " + name(inst.args[0]) + " ? " + name(inst.args[1]) + " : " + name(inst.args[2]) + ";\n";
+            define(inst.value, type, "select(" + name(inst.args[2]) + ", " + name(inst.args[1]) + ", " + name(inst.args[0]) + ")");
+        else define(inst.value, type, name(inst.args[0]) + " ? " + name(inst.args[1]) + " : " + name(inst.args[2]));
     }
 
     void binop(const Inst &inst)
@@ -1953,7 +2046,7 @@ struct Writer {
             default: result = a + " " + sym + " " + b; break; // 有符号的除、余
             }
         }
-        body += "    " + type + " " + name(inst.value) + " = " + result + ";\n";
+        define(inst.value, type, result);
     }
 
     void cast(const Inst &inst)
@@ -1984,7 +2077,7 @@ struct Writer {
         default: missing("CAST 子号 " + std::to_string(inst.opcode)); return;
         }
         if ((inst.opcode == 1 || inst.opcode == 5) && type_name(m.type_of(inst.args[0])) == "bool") expr = to + "(" + from + ")"; // 真是 1、假是 0
-        body += "    " + to + " " + name(inst.value) + " = " + expr + ";\n";
+        define(inst.value, to, expr);
     }
 
     // 一条指令写成 Metal（PHI 和跳转在 flow 里写）
@@ -2240,6 +2333,7 @@ struct Writer {
             flow();
             return;
         }
+        for (const Inst &inst : m.body) count_uses(0, inst);
         for (const Inst &inst : m.body) statement(inst);
     }
 
@@ -2253,12 +2347,23 @@ struct Writer {
         std::string code;          // 这一块的语句（不含 PHI、跳转）
     };
     std::vector<Block> blocks;
-    std::vector<std::vector<bool>> dom, pdom; // dom[b][a]：a 支配 b
+    // 支配树和后支配树（后支配树多一个虚拟出口，编号是块数）：直接（后）支配者，加上树上先序进出的序号，问「谁支配谁」一次比较
+    struct Tree {
+        std::vector<unsigned> up;        // 直接支配者；根是自己，走不到的是 NONE
+        std::vector<unsigned> in, out;   // 树上先序进出的序号
+        bool above(unsigned a, unsigned b) const // a 支配 b（自己支配自己）；走不到的块只被自己支配
+        {
+            if (a == b) return true;
+            if (up[a] == NONE || up[b] == NONE) return false;
+            return in[a] <= in[b] && out[b] <= out[a];
+        }
+    };
+    Tree dom, pdom;
     std::vector<unsigned> loop_of_header;     // 循环头 → 循环出口（不是循环头是 NONE - 1）
     std::vector<std::set<unsigned>> loop_body;
     std::vector<std::vector<unsigned>> loop_exits; // 循环头 → 循环体外的后继（出口），可能好几个
     std::string declarations;
-    std::set<std::string> declared;
+    std::unordered_set<std::string> declared; // 只查重，不按次序走
     struct Loop {
         unsigned header;
         std::vector<unsigned> exits; // 好几个出口时，跳出去前记下第几个（kx<循环头>），循环后面按它分头接着写
@@ -2267,14 +2372,23 @@ struct Writer {
     std::vector<Loop> loops; // 写到哪一层循环里了
     int switches = 0;        // 嵌在几层 switch 里（switch 里的 break 跳不出循环）
 
+    // 只声明、不赋 0：SSA 里定义一定支配使用，读之前一定写过；PHI 的影子变量每条进来的边都赋值（undef 进来的赋 0）。
+    // 赋 0 本身不花 GPU 的钱，可苹果编译器要多处理一条语句：最大的着色器两万五千个值，编一次 1890 → 1190 毫秒（v5-50 量的）
     void declare(const std::string &type, const std::string &var)
     {
-        if (declared.insert(var).second) declarations += "    " + type + " " + var + " = " + type + "(0);\n";
+        if (declared.insert(var).second) declarations += "    " + type + " " + var + ";\n";
     }
     // 一块的语句里「类型 名字 = …;」的声明提到开头，这里只留赋值
     std::string hoist(const std::string &code)
     {
-        static const std::regex def(R"(^    ([a-z][a-z0-9_]*) ([a-z][a-z0-9_]*) = )");
+        // 行首是「四个空格、类型、空格、名字、空格、等号、空格」；类型和名字都是小写字母开头、后面小写字母数字下划线
+        // （以前用 std::regex，大着色器翻译的时间一大半花在这里）
+        auto word = [](const std::string &line, size_t at) -> size_t { // 从 at 起的一个词有多长，不是词答 0
+            if (at >= line.size() || line[at] < 'a' || line[at] > 'z') return 0;
+            size_t end = at + 1;
+            while (end < line.size() && ((line[end] >= 'a' && line[end] <= 'z') || (line[end] >= '0' && line[end] <= '9') || line[end] == '_')) end++;
+            return end - at;
+        };
         std::string out, line;
         size_t at = 0;
         while (at < code.size()) {
@@ -2282,10 +2396,15 @@ struct Writer {
             if (end == std::string::npos) end = code.size();
             line = code.substr(at, end - at);
             at = end + 1;
-            std::smatch hit;
-            if (std::regex_search(line, hit, def)) {
-                declare(hit[1], hit[2]);
-                line = "    " + std::string(hit[2]) + " = " + line.substr((size_t)hit.length(0));
+            if (line.compare(0, 4, "    ") == 0) {
+                size_t type = word(line, 4);
+                size_t name = type && line.size() > 4 + type && line[4 + type] == ' ' ? word(line, 5 + type) : 0;
+                size_t after = 5 + type + name;
+                if (name && line.compare(after, 3, " = ") == 0) {
+                    std::string var = line.substr(5 + type, name);
+                    declare(line.substr(4, type), var);
+                    line = "    " + var + " = " + line.substr(after + 3);
+                }
             }
             out += line + "\n";
         }
@@ -2307,50 +2426,89 @@ struct Writer {
     bool in_loop(unsigned b) { return loops.empty() || loop_body[loops.back().header].count(b); }
 
     // 支配：迭代到不变（块不多）。后支配加一个虚拟出口（返回、不可达的块都连到它）
+    // Cooper、Harvey、Kennedy 的迭代算法（A Simple, Fast Dominance Algorithm）：按逆后序走，直接支配者是各前驱在树上的最近公共祖先。
+    // 以前用每块一个位集合求交、迭代到不变，块数平方乘迭代次数，大着色器翻一个要一百多毫秒（v5-45 量的）
+    static void build_tree(Tree &t, unsigned root, size_t n, const std::vector<std::vector<unsigned>> &next,
+                           const std::vector<std::vector<unsigned>> &prev)
+    {
+        std::vector<unsigned> order, post(n, NONE); // order：后序；post：块 → 后序号
+        std::vector<std::pair<unsigned, size_t>> stack = { { root, 0 } };
+        std::vector<bool> seen(n, false);
+        seen[root] = true;
+        while (!stack.empty()) {
+            auto &top = stack.back();
+            if (top.second < next[top.first].size()) {
+                unsigned q = next[top.first][top.second++];
+                if (!seen[q]) seen[q] = true, stack.push_back({ q, 0 });
+                continue;
+            }
+            post[top.first] = (unsigned)order.size();
+            order.push_back(top.first);
+            stack.pop_back();
+        }
+        t.up.assign(n, NONE);
+        t.up[root] = root;
+        for (bool changed = true; changed;) {
+            changed = false;
+            for (size_t k = order.size() - 1; k-- > 0;) { // 逆后序，跳过根（后序最后一个）
+                unsigned b = order[k], best = NONE;
+                for (unsigned p : prev[b]) {
+                    if (t.up[p] == NONE) continue;
+                    if (best == NONE) {
+                        best = p;
+                        continue;
+                    }
+                    unsigned x = p, y = best;
+                    while (x != y) {
+                        while (post[x] < post[y]) x = t.up[x];
+                        while (post[y] < post[x]) y = t.up[y];
+                    }
+                    best = x;
+                }
+                if (best != t.up[b]) t.up[b] = best, changed = true;
+            }
+        }
+        // 先序进出的序号
+        std::vector<std::vector<unsigned>> kids(n);
+        for (unsigned b = 0; b < n; b++)
+            if (b != root && t.up[b] != NONE) kids[t.up[b]].push_back(b);
+        t.in.assign(n, 0);
+        t.out.assign(n, 0);
+        unsigned clock = 0;
+        stack = { { root, 0 } };
+        t.in[root] = clock++;
+        while (!stack.empty()) {
+            auto &top = stack.back();
+            if (top.second < kids[top.first].size()) {
+                unsigned q = kids[top.first][top.second++];
+                t.in[q] = clock++;
+                stack.push_back({ q, 0 });
+                continue;
+            }
+            t.out[top.first] = clock++;
+            stack.pop_back();
+        }
+    }
     void dominators()
     {
         size_t n = blocks.size();
-        dom.assign(n, std::vector<bool>(n, true));
-        dom[0].assign(n, false);
-        dom[0][0] = true;
-        for (bool changed = true; changed;) {
-            changed = false;
-            for (size_t b = 1; b < n; b++) {
-                std::vector<bool> next(n, blocks[b].pred.empty() ? false : true);
-                for (unsigned p : blocks[b].pred)
-                    for (size_t i = 0; i < n; i++) next[i] = next[i] && dom[p][i];
-                next[b] = true;
-                if (next != dom[b]) dom[b] = next, changed = true;
-            }
+        std::vector<std::vector<unsigned>> succ(n), pred(n);
+        for (size_t b = 0; b < n; b++) succ[b] = blocks[b].succ, pred[b] = blocks[b].pred;
+        build_tree(dom, 0, n, succ, pred);
+        // 后支配：反过来的图，从虚拟出口 n 出发；没有后继的块接到 n
+        std::vector<std::vector<unsigned>> back(n + 1), forth(n + 1);
+        for (size_t b = 0; b < n; b++) {
+            forth[b] = blocks[b].succ;
+            if (forth[b].empty()) forth[b].push_back((unsigned)n);
+            for (unsigned q : forth[b]) back[q].push_back((unsigned)b);
         }
-        pdom.assign(n + 1, std::vector<bool>(n + 1, true));
-        pdom[n].assign(n + 1, false);
-        pdom[n][n] = true;
-        for (bool changed = true; changed;) {
-            changed = false;
-            for (size_t b = 0; b < n; b++) {
-                std::vector<unsigned> after = blocks[b].succ;
-                if (after.empty()) after.push_back((unsigned)n);
-                std::vector<bool> next(n + 1, true);
-                for (unsigned q : after)
-                    for (size_t i = 0; i <= n; i++) next[i] = next[i] && pdom[q][i];
-                next[b] = true;
-                if (next != pdom[b]) pdom[b] = next, changed = true;
-            }
-        }
+        build_tree(pdom, (unsigned)n, n + 1, back, forth);
     }
-    // 直接后支配：后支配 b 的（除 b 自己）里离 b 最近的那个，也就是被其余的都后支配的那个；虚拟出口答 NONE
+    // 直接后支配；虚拟出口和走不到出口的答 NONE
     unsigned merge_of(unsigned b)
     {
-        size_t n = blocks.size();
-        for (size_t c = 0; c <= n; c++) {
-            if (c == b || !pdom[b][c]) continue;
-            bool nearest = true;
-            for (size_t d = 0; d <= n && nearest; d++)
-                if (d != b && d != c && pdom[b][d] && !pdom[c][d]) nearest = false;
-            if (nearest) return c == n ? NONE : (unsigned)c;
-        }
-        return NONE;
+        unsigned c = pdom.up[b];
+        return c == NONE || c == b || c == blocks.size() ? NONE : c;
     }
 
     // 边 from → to 上 PHI 的赋值
@@ -2401,19 +2559,17 @@ struct Writer {
     // 几个块共同的后支配里离它们最近的那个（被其余的都后支配）；虚拟出口答 NONE
     unsigned common_merge(const std::vector<unsigned> &from)
     {
-        size_t n = blocks.size();
-        std::vector<unsigned> all;
-        for (size_t c = 0; c <= n; c++) {
-            bool every = true;
-            for (unsigned b : from) every = every && pdom[b][c];
-            if (every) all.push_back((unsigned)c);
+        // 后支配树上的最近公共祖先
+        unsigned c = NONE;
+        for (unsigned b : from) {
+            if (pdom.up[b] == NONE) return NONE;
+            if (c == NONE) {
+                c = b;
+                continue;
+            }
+            while (!pdom.above(c, b)) c = pdom.up[c];
         }
-        for (unsigned c : all) {
-            bool nearest = true;
-            for (unsigned d : all) nearest = nearest && (d == c || pdom[c][d]);
-            if (nearest) return c == n ? NONE : c;
-        }
-        return NONE;
+        return c == NONE || c == blocks.size() ? NONE : c;
     }
     // 从 b 写到 stop 为止（不含 stop）
     std::string region(unsigned b, unsigned stop, bool loop_entered = false)
@@ -2534,7 +2690,7 @@ struct Writer {
         loop_exits.assign(n, std::vector<unsigned>());
         for (unsigned u = 0; u < n; u++)
             for (unsigned h : blocks[u].succ) {
-                if (!dom[u][h]) continue;
+                if (!dom.above(h, u)) continue;
                 std::set<unsigned> &body_set = loop_body[h];
                 body_set.insert(h);
                 std::vector<unsigned> work = { u };
@@ -2555,8 +2711,11 @@ struct Writer {
             loop_exits[h].assign(exits.begin(), exits.end());
             loop_of_header[h] = exits.empty() ? NONE : *exits.begin();
         }
-        // 每块的语句
+        // 每块的语句（先数每个值在哪块用了几次，好把只用一次的纯运算内联）
+        for (unsigned b = 0; b < n; b++)
+            for (size_t i : blocks[b].insts) count_uses(b, m.body[i]);
         for (unsigned b = 0; b < n; b++) {
+            current_block = b;
             std::string saved;
             saved.swap(body);
             for (size_t i : blocks[b].insts) {
@@ -2817,8 +2976,17 @@ bool translate(const void *bytes, size_t size, Shader &shader, std::string &erro
                 if (md_int(module, (*properties)[k]) == 4)
                     if (const std::vector<unsigned> *threads = md_node(module, (*properties)[k + 1]))
                         for (size_t d = 0; d < 3 && d < threads->size(); d++) shader.threads[d] = (unsigned)md_int(module, (*threads)[d]);
+        Shader before = shader;
         Writer writer(module, shader);
         writer.write();
+        if (!writer.want_depth.empty()) { // 有纹理被比较采样：标成深度纹理，从头重翻（这种着色器才翻两遍）
+            std::set<unsigned> depth = writer.want_depth;
+            shader = before;
+            for (unsigned i : depth)
+                if (i < shader.resources.size()) shader.resources[i].depth = true;
+            Writer again(module, shader);
+            again.write();
+        }
         return true;
     }
     error = "没有 DXIL 段";

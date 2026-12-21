@@ -217,10 +217,18 @@ struct PipelineState final : Com<Stub_ID3D12PipelineState> {
 typedef kgpu_descriptor Slot;
 static_assert(sizeof(Slot) == 32, "描述符一格 32 字节，和真 Windows 答的一样");
 
+// 着色器看得见的堆按 64K 对齐、整块地分配，Mac 那一半把这块内存直接包成 Metal 缓冲（memory），着色器按下标读（无绑定）
 struct DescriptorHeap final : Com<Stub_ID3D12DescriptorHeap> {
     D3D12_DESCRIPTOR_HEAP_DESC desc;
     Slot *slots = NULL;
-    ~DescriptorHeap() { HeapFree(GetProcessHeap(), 0, slots); }
+    uint64_t memory = 0;
+    bool whole = false; // slots 是 VirtualAlloc 的
+    ~DescriptorHeap()
+    {
+        kgpu_drop(memory);
+        if (whole) VirtualFree(slots, 0, MEM_RELEASE);
+        else HeapFree(GetProcessHeap(), 0, slots);
+    }
     bool is(REFIID iid) override { return one_of<ID3D12Object, ID3D12DeviceChild, ID3D12Pageable, ID3D12DescriptorHeap>(iid); }
     KGPU_CHILD
     D3D12_DESCRIPTOR_HEAP_DESC *__stdcall GetDesc(D3D12_DESCRIPTOR_HEAP_DESC *__ret) override
@@ -399,8 +407,18 @@ struct CommandList final : Com<Stub_ID3D12GraphicsCommandList7> {
     }
     void __stdcall SetGraphicsRootSignature(ID3D12RootSignature *root) override { set_root(root, 0); }
     void __stdcall SetComputeRootSignature(ID3D12RootSignature *root) override { set_root(root, 1); }
-    // 描述符堆：表给的就是格子的地址，用不着记哪个堆
-    void __stdcall SetDescriptorHeaps(UINT, ID3D12DescriptorHeap *const *) override {}
+    // 描述符堆：表给的就是格子的地址，用不着记哪个堆；着色器从堆里按下标取资源时才要（记下两块内存）
+    void __stdcall SetDescriptorHeaps(UINT count, ID3D12DescriptorHeap *const *heaps) override
+    {
+        kgpu_op_descriptor_heaps set = {};
+        for (UINT i = 0; heaps && i < count; i++) {
+            DescriptorHeap *heap = static_cast<DescriptorHeap *>(heaps[i]);
+            if (!heap) continue;
+            if (heap->desc.Type == D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV) set.resources = heap->memory;
+            else if (heap->desc.Type == D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER) set.samplers = heap->memory;
+        }
+        if (auto *op = push<kgpu_op_descriptor_heaps>(KGPU_OP_DESCRIPTOR_HEAPS)) op->resources = set.resources, op->samplers = set.samplers;
+    }
     void __stdcall SetGraphicsRoot32BitConstant(UINT parameter, UINT value, UINT offset) override { root_constants(0, parameter, 1, &value, offset); }
     void __stdcall SetComputeRoot32BitConstant(UINT parameter, UINT value, UINT offset) override { root_constants(1, parameter, 1, &value, offset); }
     void __stdcall SetGraphicsRoot32BitConstants(UINT parameter, UINT count, const void *values, UINT offset) override
@@ -1297,7 +1315,17 @@ struct Device final : Com<Stub_ID3D12Device10> {
         DescriptorHeap *heap = new (std::nothrow) DescriptorHeap;
         if (heap) {
             heap->desc = *desc;
-            heap->slots = (Slot *)HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(Slot) * (desc->NumDescriptors ? desc->NumDescriptors : 1));
+            SIZE_T bytes = sizeof(Slot) * (desc->NumDescriptors ? desc->NumDescriptors : 1);
+            if ((desc->Flags & D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE) &&
+                (desc->Type == D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV || desc->Type == D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER)) {
+                bytes = (bytes + 0xffff) & ~(SIZE_T)0xffff;
+                heap->slots = (Slot *)VirtualAlloc(NULL, bytes, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE); // 清过 0
+                heap->whole = heap->slots != NULL;
+                kgpu_heap_memory args = { (uint64_t)(uintptr_t)heap->slots, bytes, 0 };
+                if (heap->slots && kgpu_call(KGPU_HEAP_MEMORY, &args) >= 0) heap->memory = args.buffer;
+            } else {
+                heap->slots = (Slot *)HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, bytes);
+            }
             if (!heap->slots) {
                 heap->Release();
                 heap = NULL;
@@ -1306,6 +1334,18 @@ struct Device final : Com<Stub_ID3D12Device10> {
         return made(heap, iid, out);
     }
     UINT __stdcall GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE) override { return sizeof(Slot); }
+    // 描述符那一格开头给 GPU 读的部分（无绑定）：纹理、采样器、类型缓冲问 Mac 那一半要句柄
+    static void describe(Slot *slot)
+    {
+        kgpu_describe args = { (uint64_t)(uintptr_t)slot };
+        kgpu_call(KGPU_DESCRIBE, &args);
+    }
+    // 缓冲的视图：结构缓冲、原始缓冲那一格放 GPU 地址；类型缓冲（有格式、不是原始的）放视图的句柄
+    static void describe_buffer(Slot *slot, Resource *source, bool typed)
+    {
+        if (typed) describe(slot);
+        else slot->gpu = source->gpu_address + slot->offset;
+    }
     // 视图的格式和资源不一样（无类型的资源按视图的格式看，文档「Format casting」）：问 Mac 那一半要换格式的视图，格子里记视图
     static uint64_t view_object(Resource *resource, DXGI_FORMAT format)
     {
@@ -1319,6 +1359,94 @@ struct Device final : Com<Stub_ID3D12Device10> {
             return resource->object;
         }
         return args.view;
+    }
+    static uint32_t srv_shape(D3D12_SRV_DIMENSION d)
+    {
+        switch (d) {
+        case D3D12_SRV_DIMENSION_TEXTURE1D: return KGPU_SHAPE_1D;
+        case D3D12_SRV_DIMENSION_TEXTURE1DARRAY: return KGPU_SHAPE_1D_ARRAY;
+        case D3D12_SRV_DIMENSION_TEXTURE2DARRAY: return KGPU_SHAPE_2D_ARRAY;
+        case D3D12_SRV_DIMENSION_TEXTURE2DMS: return KGPU_SHAPE_2D_MS;
+        case D3D12_SRV_DIMENSION_TEXTURE2DMSARRAY: return KGPU_SHAPE_2D_MS_ARRAY;
+        case D3D12_SRV_DIMENSION_TEXTURE3D: return KGPU_SHAPE_3D;
+        case D3D12_SRV_DIMENSION_TEXTURECUBE: return KGPU_SHAPE_CUBE;
+        case D3D12_SRV_DIMENSION_TEXTURECUBEARRAY: return KGPU_SHAPE_CUBE_ARRAY;
+        default: return KGPU_SHAPE_2D;
+        }
+    }
+    static uint32_t uav_shape(D3D12_UAV_DIMENSION d)
+    {
+        switch (d) {
+        case D3D12_UAV_DIMENSION_TEXTURE1D: return KGPU_SHAPE_1D;
+        case D3D12_UAV_DIMENSION_TEXTURE1DARRAY: return KGPU_SHAPE_1D_ARRAY;
+        case D3D12_UAV_DIMENSION_TEXTURE2DARRAY: return KGPU_SHAPE_2D_ARRAY;
+        case D3D12_UAV_DIMENSION_TEXTURE3D: return KGPU_SHAPE_3D;
+        default: return KGPU_SHAPE_2D;
+        }
+    }
+    // 空的视图：kind、格式照给的填，object 0；Mac 那一半换成全 0 的替身（纹理按形状，类型缓冲按格式，别的缓冲给一块 0），
+    // 替身的句柄写回 object，普通绑定那条路也读到 0。纹理的形状借 size 带过去，类型缓冲借 shift 说一声
+    static void null_view(Slot *slot, bool buffer, DXGI_FORMAT format, uint32_t shape, bool typed, bool writable)
+    {
+        slot->kind = buffer ? (writable ? KGPU_DESCRIPTOR_RW_BUFFER : KGPU_DESCRIPTOR_BUFFER) : (writable ? KGPU_DESCRIPTOR_RW_TEXTURE : KGPU_DESCRIPTOR_TEXTURE);
+        slot->format = (uint8_t)format;
+        slot->size = buffer ? 0 : shape;
+        slot->shift = typed ? 1 : 0;
+        describe(slot);
+    }
+    // 着色器读写的纹理视图：形状照视图的 ViewDimension（文档「D3D12_SHADER_RESOURCE_VIEW_DESC」），只看从 first_mip 起几级、从 first_layer 起几层。
+    // 和纹理本身一样的不问 Mac 那一半
+    static uint64_t shaped_view(Resource *resource, DXGI_FORMAT format, uint32_t shape, uint32_t first_mip, uint32_t mips, uint32_t first_layer, uint32_t layers)
+    {
+        if (format == DXGI_FORMAT_UNKNOWN) format = resource->desc.Format;
+        if (resource->buffer() || (shape == KGPU_SHAPE_SAME && format == resource->desc.Format && !first_mip && (mips == KGPU_ALL || mips == resource->desc.MipLevels) &&
+                                   !first_layer && layers == KGPU_ALL))
+            return resource->object;
+        kgpu_texture_view args = { resource->object, (uint32_t)format, shape, first_mip, mips, first_layer, layers, 0 };
+        if (kgpu_call(KGPU_TEXTURE_VIEW, &args) < 0) {
+            static bool said;
+            kgpu_not_done(said, "这种纹理视图（形状、范围或格式）");
+            return resource->object;
+        }
+        return args.view;
+    }
+    static uint64_t read_view(Resource *source, const D3D12_SHADER_RESOURCE_VIEW_DESC *desc, DXGI_FORMAT format)
+    {
+        if (!desc) return view_object(source, format);
+        auto all = [](UINT n) { return n == (UINT)-1 ? KGPU_ALL : n; };
+        switch (desc->ViewDimension) {
+        case D3D12_SRV_DIMENSION_TEXTURE1D: return shaped_view(source, format, KGPU_SHAPE_1D, desc->Texture1D.MostDetailedMip, all(desc->Texture1D.MipLevels), 0, 1);
+        case D3D12_SRV_DIMENSION_TEXTURE1DARRAY:
+            return shaped_view(source, format, KGPU_SHAPE_1D_ARRAY, desc->Texture1DArray.MostDetailedMip, all(desc->Texture1DArray.MipLevels), desc->Texture1DArray.FirstArraySlice,
+                               desc->Texture1DArray.ArraySize);
+        case D3D12_SRV_DIMENSION_TEXTURE2D: return shaped_view(source, format, KGPU_SHAPE_2D, desc->Texture2D.MostDetailedMip, all(desc->Texture2D.MipLevels), 0, 1);
+        case D3D12_SRV_DIMENSION_TEXTURE2DARRAY:
+            return shaped_view(source, format, KGPU_SHAPE_2D_ARRAY, desc->Texture2DArray.MostDetailedMip, all(desc->Texture2DArray.MipLevels), desc->Texture2DArray.FirstArraySlice,
+                               desc->Texture2DArray.ArraySize);
+        case D3D12_SRV_DIMENSION_TEXTURE2DMS: return shaped_view(source, format, KGPU_SHAPE_2D_MS, 0, KGPU_ALL, 0, 1);
+        case D3D12_SRV_DIMENSION_TEXTURE2DMSARRAY:
+            return shaped_view(source, format, KGPU_SHAPE_2D_MS_ARRAY, 0, KGPU_ALL, desc->Texture2DMSArray.FirstArraySlice, desc->Texture2DMSArray.ArraySize);
+        case D3D12_SRV_DIMENSION_TEXTURE3D: return shaped_view(source, format, KGPU_SHAPE_3D, desc->Texture3D.MostDetailedMip, all(desc->Texture3D.MipLevels), 0, KGPU_ALL);
+        case D3D12_SRV_DIMENSION_TEXTURECUBE: return shaped_view(source, format, KGPU_SHAPE_CUBE, desc->TextureCube.MostDetailedMip, all(desc->TextureCube.MipLevels), 0, 6);
+        case D3D12_SRV_DIMENSION_TEXTURECUBEARRAY:
+            return shaped_view(source, format, KGPU_SHAPE_CUBE_ARRAY, desc->TextureCubeArray.MostDetailedMip, all(desc->TextureCubeArray.MipLevels),
+                               desc->TextureCubeArray.First2DArrayFace, desc->TextureCubeArray.NumCubes * 6);
+        default: return view_object(source, format);
+        }
+    }
+    static uint64_t write_view(Resource *source, const D3D12_UNORDERED_ACCESS_VIEW_DESC *desc, DXGI_FORMAT format)
+    {
+        if (!desc) return view_object(source, format);
+        switch (desc->ViewDimension) {
+        case D3D12_UAV_DIMENSION_TEXTURE1D: return shaped_view(source, format, KGPU_SHAPE_1D, desc->Texture1D.MipSlice, 1, 0, 1);
+        case D3D12_UAV_DIMENSION_TEXTURE1DARRAY:
+            return shaped_view(source, format, KGPU_SHAPE_1D_ARRAY, desc->Texture1DArray.MipSlice, 1, desc->Texture1DArray.FirstArraySlice, desc->Texture1DArray.ArraySize);
+        case D3D12_UAV_DIMENSION_TEXTURE2D: return shaped_view(source, format, KGPU_SHAPE_2D, desc->Texture2D.MipSlice, 1, 0, 1);
+        case D3D12_UAV_DIMENSION_TEXTURE2DARRAY:
+            return shaped_view(source, format, KGPU_SHAPE_2D_ARRAY, desc->Texture2DArray.MipSlice, 1, desc->Texture2DArray.FirstArraySlice, desc->Texture2DArray.ArraySize);
+        case D3D12_UAV_DIMENSION_TEXTURE3D: return shaped_view(source, format, KGPU_SHAPE_3D, desc->Texture3D.MipSlice, 1, 0, KGPU_ALL); // 只看几层深度的（FirstWSlice）还没做
+        default: return view_object(source, format);
+        }
     }
     void __stdcall CreateRenderTargetView(ID3D12Resource *resource, const D3D12_RENDER_TARGET_VIEW_DESC *desc, D3D12_CPU_DESCRIPTOR_HANDLE to) override
     {
@@ -1358,10 +1486,17 @@ struct Device final : Com<Stub_ID3D12Device10> {
     {
         Slot *slot = (Slot *)to.ptr;
         memset(slot, 0, sizeof *slot);
-        if (!resource) return; // 文档：给 NULL 是空的视图，着色器读到 0（现在还没做到：找不到资源的不画）
+        if (!resource) { // 文档：给 NULL 是空的视图，着色器读到 0。Mac 那一半照形状和格式给一个全 0 的替身
+            if (!desc) return;
+            null_view(slot, desc->ViewDimension == D3D12_SRV_DIMENSION_BUFFER, desc->Format, srv_shape(desc->ViewDimension),
+                      desc->ViewDimension == D3D12_SRV_DIMENSION_BUFFER && !desc->Buffer.StructureByteStride && !(desc->Buffer.Flags & D3D12_BUFFER_SRV_FLAG_RAW) &&
+                          desc->Format != DXGI_FORMAT_UNKNOWN,
+                      false);
+            return;
+        }
         Resource *source = static_cast<Resource *>(resource);
         slot->format = desc && desc->Format ? desc->Format : source->desc.Format;
-        slot->object = view_object(source, (DXGI_FORMAT)slot->format);
+        slot->object = source->buffer() ? source->object : read_view(source, desc, (DXGI_FORMAT)slot->format);
         if (source->buffer()) {
             slot->kind = KGPU_DESCRIPTOR_BUFFER;
             if (desc && desc->ViewDimension == D3D12_SRV_DIMENSION_BUFFER) {
@@ -1369,28 +1504,34 @@ struct Device final : Com<Stub_ID3D12Device10> {
                 slot->offset = desc->Buffer.FirstElement * stride;
                 slot->size = desc->Buffer.NumElements * stride;
             }
+            describe_buffer(slot, source, desc && desc->ViewDimension == D3D12_SRV_DIMENSION_BUFFER && !desc->Buffer.StructureByteStride &&
+                                              !(desc->Buffer.Flags & D3D12_BUFFER_SRV_FLAG_RAW) && desc->Format != DXGI_FORMAT_UNKNOWN);
             return;
         }
         slot->kind = KGPU_DESCRIPTOR_TEXTURE;
         if (desc && desc->ViewDimension == D3D12_SRV_DIMENSION_TEXTURE2D) slot->mip = (uint16_t)desc->Texture2D.MostDetailedMip;
-        if (desc && desc->ViewDimension != D3D12_SRV_DIMENSION_TEXTURE2D && desc->ViewDimension != D3D12_SRV_DIMENSION_BUFFER) {
-            static bool said;
-            kgpu_not_done(said, "CreateShaderResourceView 二维纹理以外的视图");
-        }
+        describe(slot);
     }
     void __stdcall CreateUnorderedAccessView(ID3D12Resource *resource, ID3D12Resource *counter, const D3D12_UNORDERED_ACCESS_VIEW_DESC *desc,
                                              D3D12_CPU_DESCRIPTOR_HANDLE to) override
     {
         Slot *slot = (Slot *)to.ptr;
         memset(slot, 0, sizeof *slot);
-        if (!resource) return;
+        if (!resource) {
+            if (!desc) return;
+            null_view(slot, desc->ViewDimension == D3D12_UAV_DIMENSION_BUFFER, desc->Format, uav_shape(desc->ViewDimension),
+                      desc->ViewDimension == D3D12_UAV_DIMENSION_BUFFER && !desc->Buffer.StructureByteStride && !(desc->Buffer.Flags & D3D12_BUFFER_UAV_FLAG_RAW) &&
+                          desc->Format != DXGI_FORMAT_UNKNOWN,
+                      true);
+            return;
+        }
         if (counter) {
             static bool said;
             kgpu_not_done(said, "CreateUnorderedAccessView 带计数器");
         }
         Resource *source = static_cast<Resource *>(resource);
         slot->format = desc && desc->Format ? desc->Format : source->desc.Format;
-        slot->object = view_object(source, (DXGI_FORMAT)slot->format);
+        slot->object = source->buffer() ? source->object : write_view(source, desc, (DXGI_FORMAT)slot->format);
         if (source->buffer()) {
             slot->kind = KGPU_DESCRIPTOR_RW_BUFFER;
             if (desc && desc->ViewDimension == D3D12_UAV_DIMENSION_BUFFER) {
@@ -1398,10 +1539,13 @@ struct Device final : Com<Stub_ID3D12Device10> {
                 slot->offset = desc->Buffer.FirstElement * stride;
                 slot->size = desc->Buffer.NumElements * stride;
             }
+            describe_buffer(slot, source, desc && desc->ViewDimension == D3D12_UAV_DIMENSION_BUFFER && !desc->Buffer.StructureByteStride &&
+                                              !(desc->Buffer.Flags & D3D12_BUFFER_UAV_FLAG_RAW) && desc->Format != DXGI_FORMAT_UNKNOWN);
             return;
         }
         slot->kind = KGPU_DESCRIPTOR_RW_TEXTURE;
         if (desc && desc->ViewDimension == D3D12_UAV_DIMENSION_TEXTURE2D) slot->mip = (uint16_t)desc->Texture2D.MipSlice;
+        describe(slot);
     }
     void __stdcall CreateConstantBufferView(const D3D12_CONSTANT_BUFFER_VIEW_DESC *desc, D3D12_CPU_DESCRIPTOR_HANDLE to) override
     {
@@ -1411,6 +1555,8 @@ struct Device final : Com<Stub_ID3D12Device10> {
         slot->kind = KGPU_DESCRIPTOR_CONSTANTS;
         slot->offset = desc->BufferLocation;
         slot->size = desc->SizeInBytes;
+        slot->gpu = desc->BufferLocation; // D3D12 的 GPU 地址就是 Metal 的 gpuAddress
+        if (!desc->BufferLocation) describe(slot); // 空的：换成全 0 的替身缓冲
     }
     // 采样器：同样设置的只建一个（程序常常每帧往堆里重写同样的采样器），留到进程结束
     void __stdcall CreateSampler(const D3D12_SAMPLER_DESC *desc, D3D12_CPU_DESCRIPTOR_HANDLE to) override
@@ -1427,13 +1573,13 @@ struct Device final : Com<Stub_ID3D12Device10> {
         while (ready != 2) Sleep(0);
         static struct Known {
             D3D12_SAMPLER_DESC desc;
-            uint64_t object;
+            uint64_t object, gpu;
         } known[256];
         static UINT count;
-        uint64_t object = 0;
+        uint64_t object = 0, gpu = 0;
         EnterCriticalSection(&lock);
         for (UINT i = 0; i < count && !object; i++)
-            if (!memcmp(&known[i].desc, desc, sizeof *desc)) object = known[i].object;
+            if (!memcmp(&known[i].desc, desc, sizeof *desc)) object = known[i].object, gpu = known[i].gpu;
         if (!object) {
             kgpu_sampler_create args = { (uint32_t)desc->Filter, (uint32_t)desc->AddressU, (uint32_t)desc->AddressV, (uint32_t)desc->AddressW,
                                          desc->MipLODBias, desc->MaxAnisotropy, (uint32_t)desc->ComparisonFunc,
@@ -1441,12 +1587,17 @@ struct Device final : Com<Stub_ID3D12Device10> {
                                          desc->MinLOD, desc->MaxLOD, 0, 0 };
             if (kgpu_call(KGPU_SAMPLER_CREATE, &args) >= 0 && args.sampler) {
                 object = args.sampler;
-                if (count < 256) known[count++] = { *desc, object };
+                slot->kind = KGPU_DESCRIPTOR_SAMPLER;
+                slot->object = object;
+                describe(slot);
+                gpu = slot->gpu;
+                if (count < 256) known[count++] = { *desc, object, gpu };
             }
         }
         LeaveCriticalSection(&lock);
         slot->kind = KGPU_DESCRIPTOR_SAMPLER;
         slot->object = object;
+        slot->gpu = gpu;
     }
     // 拷描述符：格子就是内存，照抄
     void __stdcall CopyDescriptorsSimple(UINT count, D3D12_CPU_DESCRIPTOR_HANDLE to, D3D12_CPU_DESCRIPTOR_HANDLE from, D3D12_DESCRIPTOR_HEAP_TYPE) override

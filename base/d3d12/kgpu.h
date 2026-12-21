@@ -23,6 +23,8 @@ enum kgpu_call {
     KGPU_QUERY_HEAP_CREATE, /* struct kgpu_query_heap_create */
     KGPU_CLOCK,             /* struct kgpu_clock */
     KGPU_WINDOW_ATTACH,     /* struct kgpu_window_attach */
+    KGPU_DESCRIBE,          /* struct kgpu_describe */
+    KGPU_HEAP_MEMORY,       /* struct kgpu_heap_memory */
     KGPU_CALL_COUNT
 };
 
@@ -54,9 +56,36 @@ struct kgpu_texture_create {
 
 /* 换格式的视图：无类型纹理按视图的格式读写（文档「Format casting」）。视图跟着纹理活，句柄不用另外放；
  * 格式和纹理一样、或者深度格式时答纹理自己 */
+/* 填描述符那一格给 GPU 读的部分（gpu、shift），照它的 kind、object、offset、size、format */
+struct kgpu_describe {
+    uint64_t slot; /* struct kgpu_descriptor 的地址 */
+};
+
+/* 着色器看得见的描述符堆：把那块内存（按页对齐、整页）包成 Metal 缓冲，不拷，着色器按下标直接读 */
+struct kgpu_heap_memory {
+    uint64_t memory, bytes;
+    uint64_t buffer; /* 出：句柄，用完 KGPU_RELEASE */
+};
+
+/* 纹理的视图：换格式、换形状（二维数组当立方体看之类）、只看几级 mip 或几层。和纹理本身一样的答原来的纹理 */
+enum kgpu_view_shape {
+    KGPU_SHAPE_SAME = 0, /* 跟纹理一样 */
+    KGPU_SHAPE_1D,
+    KGPU_SHAPE_1D_ARRAY,
+    KGPU_SHAPE_2D,
+    KGPU_SHAPE_2D_ARRAY,
+    KGPU_SHAPE_2D_MS,
+    KGPU_SHAPE_2D_MS_ARRAY,
+    KGPU_SHAPE_3D,
+    KGPU_SHAPE_CUBE,
+    KGPU_SHAPE_CUBE_ARRAY,
+};
+#define KGPU_ALL 0xffffffffu /* mips、layers：从起点到最后 */
 struct kgpu_texture_view {
     uint64_t texture;
-    uint32_t dxgi_format, reserved;
+    uint32_t dxgi_format, shape;
+    uint32_t first_mip, mips;
+    uint32_t first_layer, layers;
     uint64_t view; /* 出 */
 };
 
@@ -184,14 +213,21 @@ enum {
     KGPU_DESCRIPTOR_SAMPLER,       /* object 是采样器 */
     KGPU_DESCRIPTOR_DEPTH_STENCIL, /* object 是纹理，mip、layer；size 的第 0 位只读深度、第 1 位只读模板 */
 };
+/* 一格 32 字节。开头 8 字节给 GPU 读（着色器模型 6.6 的无绑定：着色器按下标直接读堆，见 dxil.h 的 HeapView）：
+ * 纹理、采样器是 Metal 的 gpuResourceID，类型缓冲是它的纹理缓冲视图的 gpuResourceID，别的缓冲是 GPU 地址（已加偏移）。
+ * 建视图时由 Mac 那一半填（KGPU_DESCRIBE）；渲染目标、深度模板着色器看不见，那 8 字节放层号 */
 struct kgpu_descriptor {
-    uint16_t kind;
-    uint16_t mip;
-    uint32_t format; /* DXGI_FORMAT */
-    uint64_t object;
+    union {
+        uint64_t gpu;
+        uint64_t layer;
+    };
     uint64_t offset;
+    uint64_t object;
     uint32_t size;
-    uint32_t layer;
+    uint8_t kind;
+    uint8_t format; /* DXGI_FORMAT（都小于 256） */
+    uint8_t mip;
+    uint8_t shift;  /* 类型缓冲：视图从凑整的地方起，多出来几个元素（KGPU_DESCRIBE 填） */
 };
 
 /* 根签名：把序列化的 RTS0 段原样给 Mac 那一半，它自己读（摆法见 pe/d3d12.cpp 的序列化），建好静态采样器 */
@@ -243,6 +279,13 @@ enum {
     KGPU_OP_RESOLVE_QUERY,       /* struct kgpu_op_resolve_query */
     KGPU_OP_PRESENT,             /* struct kgpu_op_present */
     KGPU_OP_BLEND_FACTOR,        /* struct kgpu_op_blend_factor */
+    KGPU_OP_DESCRIPTOR_HEAPS,    /* struct kgpu_op_descriptor_heaps */
+};
+
+/* SetDescriptorHeaps：着色器从堆里按下标取资源时读的那两块（KGPU_HEAP_MEMORY 给的句柄；0 是没有） */
+struct kgpu_op_descriptor_heaps {
+    struct kgpu_op head;
+    uint64_t resources, samplers;
 };
 
 /* OMSetBlendFactor：混合因子 BLEND_FACTOR、ALPHA_FACTOR 用的那四个数，跨渲染过程一直有效 */

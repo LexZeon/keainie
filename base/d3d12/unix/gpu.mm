@@ -30,6 +30,23 @@ static id<MTLDevice> device(void)
     return one;
 }
 
+// 编译选项：指定 Metal 着色语言的版本（大版本 * 10 + 小版本），不用系统默认的最新版。
+// 苹果的编译器每用到一种纹理类型都要付一笔固定开销，版本越新越贵：v5-45 量同一批游戏着色器，平均 3.1 版 198 毫秒、3.2 版 269、默认的 4.1 版 535
+static MTLCompileOptions *compile_options(unsigned version)
+{
+    static NSMutableDictionary<NSNumber *, MTLCompileOptions *> *made;
+    static std::mutex lock;
+    std::lock_guard<std::mutex> hold(lock);
+    if (!made) made = [NSMutableDictionary new];
+    MTLCompileOptions *options = made[@(version)];
+    if (!options) {
+        options = [MTLCompileOptions new];
+        options.languageVersion = (MTLLanguageVersion)(((version / 10) << 16) | (version % 10));
+        made[@(version)] = options;
+    }
+    return options;
+}
+
 static id<MTLCommandQueue> queue(void)
 {
     static id<MTLCommandQueue> one;
@@ -49,6 +66,45 @@ static uint64_t done;
 static std::set<uint64_t> finished;
 
 static uint64_t give(id object) { return (uint64_t)(uintptr_t)(__bridge_retained void *)object; }
+
+// 常驻：D3D12 的资源建了就常驻（除非程序 Evict），着色器也可以不经绑定、从描述符堆里按下标直接摸到任何一个（无绑定）。
+// Metal 只替绑上的资源管常驻，所以建的缓冲、纹理、堆、视图都进一个常驻集合，挂在队列上；改过的在下一次交命令前生效
+static std::mutex resident_lock;
+static bool resident_dirty;
+static id<MTLResidencySet> resident_set(void)
+{
+    static id<MTLResidencySet> set;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        MTLResidencySetDescriptor *desc = [MTLResidencySetDescriptor new];
+        desc.initialCapacity = 4096;
+        NSError *error = nil;
+        set = [device() newResidencySetWithDescriptor:desc error:&error];
+        if (set) [queue() addResidencySet:set];
+    });
+    return set;
+}
+static void resident(id<MTLAllocation> allocation)
+{
+    if (!allocation) return;
+    std::lock_guard<std::mutex> hold(resident_lock);
+    [resident_set() addAllocation:allocation];
+    resident_dirty = true;
+}
+static void not_resident(id<MTLAllocation> allocation)
+{
+    if (!allocation) return;
+    std::lock_guard<std::mutex> hold(resident_lock);
+    [resident_set() removeAllocation:allocation];
+    resident_dirty = true;
+}
+static void resident_commit(void)
+{
+    std::lock_guard<std::mutex> hold(resident_lock);
+    if (!resident_dirty) return;
+    [resident_set() commit];
+    resident_dirty = false;
+}
 static id borrow(uint64_t handle) { return (__bridge id)(void *)(uintptr_t)handle; }
 
 // GPU 虚拟地址 → 缓冲：D3D12 的顶点缓冲、常量缓冲都按地址给，这里认回是哪个缓冲、偏多少
@@ -85,12 +141,13 @@ static unsigned device_info(void *raw)
     info->unified_memory = dev.hasUnifiedMemory;
     info->argument_buffers = (uint32_t)dev.argumentBuffersSupport;
     info->allocated_bytes = dev.currentAllocatedSize;
+
     // 一个 SIMD 组几个线程：Metal 没有设备级的属性，建一个最小的计算管线问它（只问一次）
     static uint32_t width;
     static std::once_flag once;
     std::call_once(once, [dev] {
         NSError *error = nil;
-        id<MTLLibrary> library = [dev newLibraryWithSource:@"kernel void keainie_width() {}" options:nil error:&error];
+        id<MTLLibrary> library = [dev newLibraryWithSource:@"kernel void keainie_width() {}" options:compile_options(31) error:&error];
         id<MTLFunction> function = [library newFunctionWithName:@"keainie_width"];
         id<MTLComputePipelineState> state = function ? [dev newComputePipelineStateWithFunction:function error:&error] : nil;
         width = state ? (uint32_t)state.threadExecutionWidth : 0;
@@ -234,6 +291,7 @@ static unsigned texture_create(void *raw)
     if (!desc) return STATUS_NOT_SUPPORTED;
     id<MTLTexture> texture = heap ? [heap newTextureWithDescriptor:desc offset:args->offset] : [device() newTextureWithDescriptor:desc];
     if (!texture) return STATUS_NO_MEMORY;
+    if (!heap) resident(texture); // 堆里的跟着堆常驻
     args->texture = give(texture);
     return STATUS_SUCCESS;
 }
@@ -307,7 +365,7 @@ static unsigned gpu_clock(void *raw)
 static id<MTLComputePipelineState> small_pipeline(const char *source, const char *name)
 {
     NSError *failed = nil;
-    id<MTLLibrary> library = [device() newLibraryWithSource:[NSString stringWithUTF8String:source] options:nil error:&failed];
+    id<MTLLibrary> library = [device() newLibraryWithSource:[NSString stringWithUTF8String:source] options:compile_options(31) error:&failed];
     id<MTLFunction> function = [library newFunctionWithName:[NSString stringWithUTF8String:name]];
     return function ? [device() newComputePipelineStateWithFunction:function error:&failed] : nil;
 }
@@ -347,8 +405,24 @@ static id<MTLBuffer> tick_buffer()
     return made;
 }
 
-// 换格式的视图挂在纹理身上（objc_setAssociatedObject，公开的运行时接口），纹理没了视图跟着没
+// 视图挂在纹理身上（objc_setAssociatedObject，公开的运行时接口），纹理没了视图跟着没。
+// 形状能换的只有 Metal 文档列的那几种（二维和二维数组互换、二维数组当立方体看…），别的照原来的纹理答，不建
 static char views_key;
+static bool shape_fits(MTLTextureType from, MTLTextureType to, NSUInteger layers)
+{
+    if (from == to) return true;
+    switch (to) {
+    case MTLTextureType1D: return from == MTLTextureType1DArray && layers == 1;
+    case MTLTextureType1DArray: return from == MTLTextureType1D;
+    case MTLTextureType2D: return (from == MTLTextureType2DArray || from == MTLTextureTypeCube) && layers == 1;
+    case MTLTextureType2DArray: return from == MTLTextureType2D || from == MTLTextureTypeCube;
+    case MTLTextureTypeCube: return (from == MTLTextureType2DArray) && layers == 6;
+    case MTLTextureTypeCubeArray: return (from == MTLTextureType2DArray || from == MTLTextureTypeCube) && layers && layers % 6 == 0;
+    case MTLTextureType2DMultisample: return from == MTLTextureType2DMultisampleArray && layers == 1;
+    case MTLTextureType2DMultisampleArray: return from == MTLTextureType2DMultisample;
+    default: return false;
+    }
+}
 static unsigned texture_view(void *raw)
 {
     struct kgpu_texture_view *args = (struct kgpu_texture_view *)raw;
@@ -356,20 +430,37 @@ static unsigned texture_view(void *raw)
     args->view = args->texture;
     if (!texture) return STATUS_INVALID_PARAMETER;
     MTLPixelFormat format = pixel_format(args->dxgi_format);
-    if (format == MTLPixelFormatInvalid || format == texture.pixelFormat || format_kind(args->dxgi_format) == KGPU_FORMAT_DEPTH ||
+    // 深度纹理不换格式（Metal 不能把深度当颜色看），只换形状和范围
+    if (format == MTLPixelFormatInvalid || format_kind(args->dxgi_format) == KGPU_FORMAT_DEPTH ||
         (texture.pixelFormat >= MTLPixelFormatDepth16Unorm && texture.pixelFormat <= MTLPixelFormatX24_Stencil8))
+        format = texture.pixelFormat;
+    static const MTLTextureType shapes[] = { MTLTextureType2D, MTLTextureType1D, MTLTextureType1DArray, MTLTextureType2D, MTLTextureType2DArray,
+                                             MTLTextureType2DMultisample, MTLTextureType2DMultisampleArray, MTLTextureType3D, MTLTextureTypeCube,
+                                             MTLTextureTypeCubeArray };
+    MTLTextureType type = args->shape && args->shape < sizeof shapes / sizeof *shapes ? shapes[args->shape] : texture.textureType;
+    NSUInteger levels = texture.mipmapLevelCount;
+    NSUInteger all_layers = texture.textureType == MTLTextureType3D ? 1 : texture.arrayLength * (texture.textureType == MTLTextureTypeCube ? 6 : 1);
+    if (args->first_mip >= levels || args->first_layer >= all_layers) return STATUS_INVALID_PARAMETER;
+    NSUInteger mips = args->mips == KGPU_ALL || !args->mips ? levels - args->first_mip : MIN((NSUInteger)args->mips, levels - args->first_mip);
+    NSUInteger layers = args->layers == KGPU_ALL || !args->layers ? all_layers - args->first_layer : MIN((NSUInteger)args->layers, all_layers - args->first_layer);
+    if (type == texture.textureType && format == texture.pixelFormat && !args->first_mip && mips == levels && !args->first_layer && layers == all_layers)
         return STATUS_SUCCESS;
+    if (!shape_fits(texture.textureType, type, layers)) return STATUS_NOT_SUPPORTED;
+    NSString *key = [NSString stringWithFormat:@"%lu:%lu:%lu:%lu:%lu:%lu", (unsigned long)format, (unsigned long)type, (unsigned long)args->first_mip,
+                                               (unsigned long)mips, (unsigned long)args->first_layer, (unsigned long)layers];
     @synchronized(texture) {
         NSMutableDictionary *views = objc_getAssociatedObject(texture, &views_key);
         if (!views) {
             views = [NSMutableDictionary new];
             objc_setAssociatedObject(texture, &views_key, views, OBJC_ASSOCIATION_RETAIN);
         }
-        id<MTLTexture> view = views[@(format)];
+        id<MTLTexture> view = views[key];
         if (!view) {
-            view = [texture newTextureViewWithPixelFormat:format];
+            view = [texture newTextureViewWithPixelFormat:format textureType:type levels:NSMakeRange(args->first_mip, mips)
+                                                   slices:NSMakeRange(args->first_layer, type == MTLTextureType3D ? 1 : layers)];
             if (!view) return STATUS_NOT_SUPPORTED;
-            views[@(format)] = view;
+            views[key] = view;
+            resident(view);
         }
         args->view = (uint64_t)(uintptr_t)(__bridge void *)view;
     }
@@ -407,6 +498,7 @@ static id<MTLTexture> typed_view(id<MTLBuffer> buffer, uint32_t dxgi, uint64_t o
             view = [buffer newTextureWithDescriptor:desc offset:(NSUInteger)start bytesPerRow:(NSUInteger)(width * bytes)];
             if (!view) return nil;
             views[key] = view;
+            resident(view);
         }
         return view;
     }
@@ -447,6 +539,7 @@ static unsigned heap_create(void *raw)
     desc.hazardTrackingMode = MTLHazardTrackingModeTracked; // 屏障还没翻译，先让 Metal 自己管先后
     id<MTLHeap> heap = [device() newHeapWithDescriptor:desc];
     if (!heap) return STATUS_NO_MEMORY;
+    resident(heap);
     args->heap = give(heap);
     return STATUS_SUCCESS;
 }
@@ -465,6 +558,7 @@ static unsigned buffer_create(void *raw)
         buffer = [device() newBufferWithLength:MAX(args->bytes, (uint64_t)1) options:options];
     }
     if (!buffer) return STATUS_NO_MEMORY;
+    if (!args->heap) resident(buffer);
     if (buffer.storageMode == MTLStorageModeShared) args->contents = (uint64_t)(uintptr_t)buffer.contents;
     args->gpu_address = buffer.gpuAddress;
     args->buffer = give(buffer);
@@ -485,8 +579,135 @@ static unsigned release_object(void *raw)
         auto at = by_address.find(((id<MTLBuffer>)object).gpuAddress);
         if (at != by_address.end() && at->second.buffer == (__bridge void *)object) by_address.erase(at);
     }
+    if ([object conformsToProtocol:@protocol(MTLAllocation)]) { // 连同挂在它身上的视图一起出常驻集合
+        not_resident((id<MTLAllocation>)object);
+        for (NSDictionary *views in @[ objc_getAssociatedObject(object, &views_key) ?: @{}, objc_getAssociatedObject(object, &typed_views_key) ?: @{} ])
+            for (id view in views.allValues) not_resident((id<MTLAllocation>)view);
+    }
     object = nil;
     CFRelease((void *)(uintptr_t)args->object);
+    return STATUS_SUCCESS;
+}
+
+// 空描述符的替身：一块 64K 的 0（CPU 看得见，系统给的就是清过 0 的），和按形状、格式的 1x1 纹理（建的时候清 0）
+static id<MTLBuffer> blank_buffer(void)
+{
+    static id<MTLBuffer> one;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        one = [device() newBufferWithLength:65536 options:MTLResourceStorageModeShared];
+        resident(one);
+    });
+    return one;
+}
+static id<MTLTexture> blank_texture(uint32_t shape, uint32_t dxgi, bool writable)
+{
+    static std::mutex lock;
+    static NSMutableDictionary *made;
+    MTLPixelFormat format = pixel_format(dxgi);
+    if (format == MTLPixelFormatInvalid || format_kind(dxgi) == KGPU_FORMAT_DEPTH) format = MTLPixelFormatR32Float;
+    std::lock_guard<std::mutex> hold(lock);
+    if (!made) made = [NSMutableDictionary new];
+    NSString *key = [NSString stringWithFormat:@"%u:%lu:%d", shape, (unsigned long)format, writable];
+    id<MTLTexture> texture = made[key];
+    if (texture) return texture;
+    MTLTextureDescriptor *desc = [MTLTextureDescriptor new];
+    desc.pixelFormat = format;
+    desc.width = desc.height = 1;
+    desc.storageMode = MTLStorageModeShared;
+    desc.usage = MTLTextureUsageShaderRead | (writable ? MTLTextureUsageShaderWrite | atomic_usage(format) : 0);
+    switch (shape) {
+    case KGPU_SHAPE_1D: desc.textureType = MTLTextureType1D; break;
+    case KGPU_SHAPE_1D_ARRAY: desc.textureType = MTLTextureType1DArray; break;
+    case KGPU_SHAPE_2D_ARRAY: desc.textureType = MTLTextureType2DArray; break;
+    case KGPU_SHAPE_2D_MS: desc.textureType = MTLTextureType2DMultisample; break;
+    case KGPU_SHAPE_2D_MS_ARRAY: desc.textureType = MTLTextureType2DMultisampleArray; break;
+    case KGPU_SHAPE_3D: desc.textureType = MTLTextureType3D; break;
+    case KGPU_SHAPE_CUBE: desc.textureType = MTLTextureTypeCube; break;
+    case KGPU_SHAPE_CUBE_ARRAY: desc.textureType = MTLTextureTypeCubeArray; break;
+    default: desc.textureType = MTLTextureType2D; break;
+    }
+    if (desc.textureType == MTLTextureType2DMultisample || desc.textureType == MTLTextureType2DMultisampleArray) {
+        desc.sampleCount = 4;
+        desc.storageMode = MTLStorageModePrivate; // 多重采样的不能放 CPU 看得见的内存，也写不进 0：先这样，读到的是没定义的
+    }
+    texture = [device() newTextureWithDescriptor:desc];
+    if (!texture) return nil;
+    if (desc.storageMode == MTLStorageModeShared) {
+        static const uint8_t zeros[16 * 6] = {};
+        NSUInteger faces = desc.textureType == MTLTextureTypeCube || desc.textureType == MTLTextureTypeCubeArray ? 6 : 1;
+        for (NSUInteger f = 0; f < faces; f++)
+            [texture replaceRegion:MTLRegionMake2D(0, 0, 1, 1) mipmapLevel:0 slice:f withBytes:zeros bytesPerRow:16 bytesPerImage:16];
+    }
+    resident(texture);
+    made[key] = texture;
+    return texture;
+}
+
+// 填描述符那一格给 GPU 读的部分（kgpu.h 的 kgpu_descriptor）。Windows 那一半只为纹理、采样器、类型缓冲来问；
+// 别的缓冲、常量缓冲那边自己填 GPU 地址
+static unsigned describe(void *raw)
+{
+    struct kgpu_describe *args = (struct kgpu_describe *)raw;
+    struct kgpu_descriptor *d = (struct kgpu_descriptor *)(uintptr_t)args->slot;
+    bool typed = d->shift != 0; // 空的缓冲视图：Windows 那一半借 shift 说它是不是类型缓冲
+    d->gpu = 0;
+    d->shift = 0;
+    id object = borrow(d->object);
+    if (!object) { // 空的视图：换成全 0 的替身，替身的句柄写回 object（替身留到进程结束，不归这一格管）
+        switch (d->kind) {
+        case KGPU_DESCRIPTOR_TEXTURE:
+        case KGPU_DESCRIPTOR_RW_TEXTURE: {
+            id<MTLTexture> stand_in = blank_texture(d->size, d->format, d->kind == KGPU_DESCRIPTOR_RW_TEXTURE);
+            d->size = 0;
+            if (!stand_in) return STATUS_NOT_SUPPORTED;
+            d->object = (uint64_t)(uintptr_t)(__bridge void *)stand_in;
+            d->gpu = stand_in.gpuResourceID._impl;
+            return STATUS_SUCCESS;
+        }
+        case KGPU_DESCRIPTOR_BUFFER:
+        case KGPU_DESCRIPTOR_RW_BUFFER:
+            d->object = (uint64_t)(uintptr_t)(__bridge void *)blank_buffer();
+            d->offset = 0;
+            if (!typed) {
+                d->gpu = blank_buffer().gpuAddress;
+                return STATUS_SUCCESS;
+            }
+            object = blank_buffer();
+            break;
+        case KGPU_DESCRIPTOR_CONSTANTS:
+            d->offset = d->gpu = blank_buffer().gpuAddress; // 普通绑定那条路按 offset 找缓冲
+            return STATUS_SUCCESS;
+        default: return STATUS_SUCCESS;
+        }
+    }
+    switch (d->kind) {
+    case KGPU_DESCRIPTOR_TEXTURE:
+    case KGPU_DESCRIPTOR_RW_TEXTURE: d->gpu = ((id<MTLTexture>)object).gpuResourceID._impl; break;
+    case KGPU_DESCRIPTOR_SAMPLER: d->gpu = ((id<MTLSamplerState>)object).gpuResourceID._impl; break;
+    case KGPU_DESCRIPTOR_BUFFER:
+    case KGPU_DESCRIPTOR_RW_BUFFER: {
+        uint32_t shift = 0;
+        id<MTLTexture> view = typed_view((id<MTLBuffer>)object, d->format, d->offset, d->size, d->kind == KGPU_DESCRIPTOR_RW_BUFFER, shift);
+        if (!view) return STATUS_NOT_SUPPORTED;
+        d->gpu = view.gpuResourceID._impl;
+        d->shift = (uint8_t)shift;
+        break;
+    }
+    default: return STATUS_INVALID_PARAMETER;
+    }
+    return STATUS_SUCCESS;
+}
+
+static unsigned heap_memory(void *raw)
+{
+    struct kgpu_heap_memory *args = (struct kgpu_heap_memory *)raw;
+    args->buffer = 0;
+    id<MTLBuffer> buffer = [device() newBufferWithBytesNoCopy:(void *)(uintptr_t)args->memory length:(NSUInteger)args->bytes
+                                                      options:MTLResourceStorageModeShared deallocator:nil];
+    if (!buffer) return STATUS_NOT_SUPPORTED;
+    resident(buffer);
+    args->buffer = give(buffer);
     return STATUS_SUCCESS;
 }
 
@@ -496,6 +717,7 @@ static unsigned release_object(void *raw)
 @interface KeainiePipeline : NSObject {
   @public
     std::vector<kdxil::Resource> vertex_resources, fragment_resources, compute_resources; // 着色器要的资源，画之前照根签名找来绑上
+    std::vector<kdxil::HeapView> fragment_heaps, compute_heaps;                          // 着色器从描述符堆里取资源：这几个槽绑当前的堆
     MTLSize threads;                                                                     // 计算着色器一组几个线程
     uint8_t vertex_index[KGPU_INPUT_SLOTS]; // D3D 的输入槽 → Metal 的第几个顶点缓冲位置（0xff 是没用到）
 }
@@ -570,12 +792,8 @@ static id<MTLFunction> shader_function(struct kgpu_pipeline_create *args, const 
         say(args, all);
         return nil;
     }
-    if (!shader.heap_views.empty()) { // 翻译会了，描述符堆在 GPU 上读还没接上（描述符那一格的布局、资源常驻）：照实不建
-        say(args, [NSString stringWithFormat:@"%@ 从描述符堆里取资源（无绑定），Mac 这边还没接上", @(which)]);
-        return nil;
-    }
     NSError *failed = nil;
-    id<MTLLibrary> library = [device() newLibraryWithSource:[NSString stringWithUTF8String:shader.msl.c_str()] options:nil error:&failed];
+    id<MTLLibrary> library = [device() newLibraryWithSource:[NSString stringWithUTF8String:shader.msl.c_str()] options:compile_options(shader.msl_version) error:&failed];
     if (!library) {
         say(args, [NSString stringWithFormat:@"%@ 翻出来的 Metal 编不过：%@", @(which), failed.localizedDescription]);
         return nil;
@@ -652,6 +870,7 @@ static unsigned pipeline_create(void *raw)
             KeainiePipeline *pipeline = [KeainiePipeline new];
             pipeline.compute = state;
             pipeline->compute_resources = cs.resources;
+            pipeline->compute_heaps = cs.heap_views;
             pipeline->threads = MTLSizeMake(cs.threads[0], cs.threads[1], cs.threads[2]);
             args->pipeline = give(pipeline);
             return STATUS_SUCCESS;
@@ -780,6 +999,7 @@ static unsigned pipeline_create(void *raw)
         pipeline.state = state;
         pipeline->vertex_resources = vs.resources;
         pipeline->fragment_resources = ps.resources;
+        pipeline->fragment_heaps = ps.heap_views;
         pipeline.cull = args->cull_mode == 2 ? MTLCullModeFront : args->cull_mode == 3 ? MTLCullModeBack : MTLCullModeNone;
         // D3D12 默认顺时针是正面（FrontCounterClockwise = FALSE）
         pipeline.front = args->front_counter_clockwise ? MTLWindingCounterClockwise : MTLWindingClockwise;
@@ -961,6 +1181,34 @@ struct Recorder {
     } index = {};
     id<MTLComputeCommandEncoder> computer_encoder;
     KeainiePipeline *compute_pipeline = nil;
+    id<MTLBuffer> heaps[2]; // SetDescriptorHeaps：资源堆、采样器堆的内存（KGPU_HEAP_MEMORY）
+    // 着色器从堆里取的资源没绑在编码器上，Metal 排不出先后（它只看绑上的）。这一次交的命令里用到这种管线，
+    // 就让编码器一个接一个：每个开头等这道栅栏、结尾放行（D3D12 的 ResourceBarrier 我们不翻译，这里一律当有）
+    id<MTLFence> chain;
+    void wait_chain(id<MTLCommandEncoder> e)
+    {
+        if (!chain || !e) return;
+        if ([e conformsToProtocol:@protocol(MTLRenderCommandEncoder)])
+            [(id<MTLRenderCommandEncoder>)e waitForFence:chain beforeStages:MTLRenderStageVertex | MTLRenderStageFragment];
+        else if ([e conformsToProtocol:@protocol(MTLComputeCommandEncoder)]) [(id<MTLComputeCommandEncoder>)e waitForFence:chain];
+        else [(id<MTLBlitCommandEncoder>)e waitForFence:chain];
+    }
+    void pass_chain(id<MTLCommandEncoder> e)
+    {
+        if (!chain || !e) return;
+        if ([e conformsToProtocol:@protocol(MTLRenderCommandEncoder)])
+            [(id<MTLRenderCommandEncoder>)e updateFence:chain afterStages:MTLRenderStageVertex | MTLRenderStageFragment];
+        else if ([e conformsToProtocol:@protocol(MTLComputeCommandEncoder)]) [(id<MTLComputeCommandEncoder>)e updateFence:chain];
+        else [(id<MTLBlitCommandEncoder>)e updateFence:chain];
+    }
+    // 建一个就地用完的编码器（清屏、采时间戳、交到窗口）：前后也排进这一串
+    void one_shot(id<MTLCommandEncoder> e, void (^work)(void))
+    {
+        wait_chain(e);
+        if (work) work();
+        pass_chain(e);
+        [e endEncoding];
+    }
     // 图形、计算各一套根签名和根参数：根常量的值、根描述符的地址、描述符表头那一格的地址
     struct Root {
         KeainieRoot *signature = nil;
@@ -978,11 +1226,13 @@ struct Recorder {
 
     void end_render()
     {
+        pass_chain(render);
         if (render) [render endEncoding];
         render = nil;
     }
     void end_compute()
     {
+        pass_chain(computer_encoder);
         if (computer_encoder) [computer_encoder endEncoding];
         computer_encoder = nil;
     }
@@ -990,7 +1240,10 @@ struct Recorder {
     {
         end_render();
         end_blit();
-        if (!computer_encoder) computer_encoder = [commands computeCommandEncoder];
+        if (!computer_encoder) {
+            computer_encoder = [commands computeCommandEncoder];
+            wait_chain(computer_encoder);
+        }
         return computer_encoder;
     }
 
@@ -1126,6 +1379,11 @@ struct Recorder {
             else [render setFragmentBytes:shifts.data() length:shifts.size() * 4 atIndex:kdxil::TYPED_SHIFT_SLOT];
         }
         if (!more.empty()) [render setFragmentBytes:more.data() length:more.size() * 8 atIndex:kdxil::MORE_SAMPLERS_SLOT];
+        if (!vertex)
+            for (const kdxil::HeapView &h : pipeline->fragment_heaps) {
+                if (!heaps[h.samplers]) return false;
+                [render setFragmentBuffer:heaps[h.samplers] offset:0 atIndex:h.slot];
+            }
         return true;
     }
     bool bind_compute(const std::vector<kdxil::Resource> &resources)
@@ -1153,10 +1411,15 @@ struct Recorder {
         }
         if (!shifts.empty()) [computer_encoder setBytes:shifts.data() length:shifts.size() * 4 atIndex:kdxil::TYPED_SHIFT_SLOT];
         if (!more.empty()) [computer_encoder setBytes:more.data() length:more.size() * 8 atIndex:kdxil::MORE_SAMPLERS_SLOT];
+        for (const kdxil::HeapView &h : compute_pipeline->compute_heaps) {
+            if (!heaps[h.samplers]) return false;
+            [computer_encoder setBuffer:heaps[h.samplers] offset:0 atIndex:h.slot];
+        }
         return true;
     }
     void end_blit()
     {
+        pass_chain(blit);
         if (blit) [blit endEncoding];
         blit = nil;
     }
@@ -1164,7 +1427,10 @@ struct Recorder {
     {
         end_render();
         end_compute();
-        if (!blit) blit = [commands blitCommandEncoder];
+        if (!blit) {
+            blit = [commands blitCommandEncoder];
+            wait_chain(blit);
+        }
         return blit;
     }
     void apply_scissor()
@@ -1252,6 +1518,7 @@ struct Recorder {
 #endif
         }
         render = [commands renderCommandEncoderWithDescriptor:pass];
+        wait_chain(render);
         if (!render) return false;
         if (counting) [render setVisibilityResultMode:MTLVisibilityResultModeCounting offset:counting_offset];
         [render setStencilReferenceValue:stencil_ref];
@@ -1281,7 +1548,7 @@ kernel void keainie_clamp(device const uint *arguments [[buffer(0)]], device con
 }
 )";
         NSError *failed = nil;
-        id<MTLLibrary> library = [device() newLibraryWithSource:[NSString stringWithUTF8String:source] options:nil error:&failed];
+        id<MTLLibrary> library = [device() newLibraryWithSource:[NSString stringWithUTF8String:source] options:compile_options(31) error:&failed];
         id<MTLFunction> function = [library newFunctionWithName:@"keainie_clamp"];
         if (function) made = [device() newComputePipelineStateWithFunction:function error:&failed];
     });
@@ -1403,7 +1670,7 @@ fragment float4 keainie_present_fragment(Corner in [[stage_in]], texture2d<float
 }
 )";
     NSError *error = nil;
-    id<MTLLibrary> library = [device() newLibraryWithSource:@(source) options:nil error:&error];
+    id<MTLLibrary> library = [device() newLibraryWithSource:@(source) options:compile_options(31) error:&error];
     MTLRenderPipelineDescriptor *desc = [MTLRenderPipelineDescriptor new];
     desc.vertexFunction = [library newFunctionWithName:@"keainie_present_vertex"];
     desc.fragmentFunction = [library newFunctionWithName:@"keainie_present_fragment"];
@@ -1420,8 +1687,18 @@ static unsigned execute(void *raw)
     args->error = 0;
     @autoreleasepool {
         Recorder r;
+        resident_commit();
         r.commands = [queue() commandBuffer];
         const uint8_t *at = (const uint8_t *)(uintptr_t)args->stream, *end = at + args->bytes;
+        for (const uint8_t *scan = at; scan + sizeof(struct kgpu_op) <= end && !r.chain;) { // 先扫一遍：用没用到从堆里取资源的管线
+            const struct kgpu_op *op = (const struct kgpu_op *)scan;
+            if (op->bytes < sizeof *op || op->bytes > (size_t)(end - scan)) break;
+            if (op->op == KGPU_OP_SET_PIPELINE) {
+                KeainiePipeline *pipeline = borrow(((const struct kgpu_op_set_pipeline *)op)->pipeline);
+                if (pipeline && (!pipeline->fragment_heaps.empty() || !pipeline->compute_heaps.empty())) r.chain = [device() newFence];
+            }
+            scan += op->bytes;
+        }
         while (at + sizeof(struct kgpu_op) <= end) {
             const struct kgpu_op *op = (const struct kgpu_op *)at;
             if (op->bytes < sizeof *op || at + op->bytes > end) {
@@ -1442,7 +1719,7 @@ static unsigned execute(void *raw)
                 pass.colorAttachments[0].loadAction = MTLLoadActionClear;
                 pass.colorAttachments[0].storeAction = MTLStoreActionStore;
                 pass.colorAttachments[0].clearColor = MTLClearColorMake(clear->rgba[0], clear->rgba[1], clear->rgba[2], clear->rgba[3]);
-                [[r.commands renderCommandEncoderWithDescriptor:pass] endEncoding];
+                r.one_shot([r.commands renderCommandEncoderWithDescriptor:pass], nil);
                 break;
             }
             case KGPU_OP_CLEAR_DEPTH: {
@@ -1466,13 +1743,19 @@ static unsigned execute(void *raw)
                     pass.stencilAttachment.storeAction = MTLStoreActionStore;
                     pass.stencilAttachment.clearStencil = clear->stencil;
                 }
-                [[r.commands renderCommandEncoderWithDescriptor:pass] endEncoding];
+                r.one_shot([r.commands renderCommandEncoderWithDescriptor:pass], nil);
                 break;
             }
             case KGPU_OP_STENCIL_REF:
                 r.stencil_ref = ((const struct kgpu_op_stencil_ref *)op)->value;
                 if (r.render) [r.render setStencilReferenceValue:r.stencil_ref];
                 break;
+            case KGPU_OP_DESCRIPTOR_HEAPS: {
+                const struct kgpu_op_descriptor_heaps *set = (const struct kgpu_op_descriptor_heaps *)op;
+                r.heaps[0] = set->resources ? (id<MTLBuffer>)borrow(set->resources) : nil;
+                r.heaps[1] = set->samplers ? (id<MTLBuffer>)borrow(set->samplers) : nil;
+                break;
+            }
             case KGPU_OP_BLEND_FACTOR:
                 memcpy(r.blend_color, ((const struct kgpu_op_blend_factor *)op)->rgba, sizeof r.blend_color);
                 if (r.render) [r.render setBlendColorRed:r.blend_color[0] green:r.blend_color[1] blue:r.blend_color[2] alpha:r.blend_color[3]];
@@ -1512,10 +1795,11 @@ static unsigned execute(void *raw)
                     pass.sampleBufferAttachments[0].startOfEncoderSampleIndex = MTLCounterDontSample;
                     pass.sampleBufferAttachments[0].endOfEncoderSampleIndex = q->index % heap->chunk;
                     id<MTLComputeCommandEncoder> encoder = [r.commands computeCommandEncoderWithDescriptor:pass];
-                    [encoder setComputePipelineState:tick_pipeline()];
-                    [encoder setBuffer:tick_buffer() offset:0 atIndex:0];
-                    [encoder dispatchThreads:MTLSizeMake(1, 1, 1) threadsPerThreadgroup:MTLSizeMake(1, 1, 1)]; // 空的过程采不到
-                    [encoder endEncoding];
+                    r.one_shot(encoder, ^{
+                        [encoder setComputePipelineState:tick_pipeline()];
+                        [encoder setBuffer:tick_buffer() offset:0 atIndex:0];
+                        [encoder dispatchThreads:MTLSizeMake(1, 1, 1) threadsPerThreadgroup:MTLSizeMake(1, 1, 1)]; // 空的过程采不到
+                    });
                     break;
                 }
                 if (heap->type != KGPU_QUERY_OCCLUSION) break; // 管线统计还没做：解析出来是 0
@@ -1601,10 +1885,11 @@ static unsigned execute(void *raw)
                 pass.colorAttachments[0].loadAction = MTLLoadActionDontCare;
                 pass.colorAttachments[0].storeAction = MTLStoreActionStore;
                 id<MTLRenderCommandEncoder> encoder = [r.commands renderCommandEncoderWithDescriptor:pass];
-                [encoder setRenderPipelineState:pipeline];
-                [encoder setFragmentTexture:from atIndex:0];
-                [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
-                [encoder endEncoding];
+                r.one_shot(encoder, ^{
+                    [encoder setRenderPipelineState:pipeline];
+                    [encoder setFragmentTexture:from atIndex:0];
+                    [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+                });
                 [r.commands presentDrawable:drawable];
                 break;
             }
@@ -1871,10 +2156,10 @@ static unsigned wait_idle(void *raw)
 typedef unsigned (*entry)(void *);
 extern "C" __attribute__((visibility("default"))) const entry __wine_unix_call_funcs[KGPU_CALL_COUNT] = {
     device_info, texture_create, buffer_create, release_object, execute, wait_idle, pipeline_create, root_create, sampler_create, heap_create,
-    allocation_info, texture_view, query_heap_create, gpu_clock, window_attach,
+    allocation_info, texture_view, query_heap_create, gpu_clock, window_attach, describe, heap_memory,
 };
 static_assert(KGPU_DEVICE_INFO == 0 && KGPU_TEXTURE_CREATE == 1 && KGPU_BUFFER_CREATE == 2 && KGPU_RELEASE == 3 && KGPU_EXECUTE == 4 &&
                   KGPU_WAIT_IDLE == 5 && KGPU_PIPELINE_CREATE == 6 && KGPU_ROOT_CREATE == 7 && KGPU_SAMPLER_CREATE == 8 &&
                   KGPU_HEAP_CREATE == 9 && KGPU_ALLOCATION_INFO == 10 && KGPU_TEXTURE_VIEW == 11 && KGPU_QUERY_HEAP_CREATE == 12 && KGPU_CLOCK == 13 &&
-                  KGPU_WINDOW_ATTACH == 14,
+                  KGPU_WINDOW_ATTACH == 14 && KGPU_DESCRIBE == 15 && KGPU_HEAP_MEMORY == 16,
               "表的次序要和 kgpu_call 一样");
