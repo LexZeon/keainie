@@ -14,6 +14,7 @@
 #include <condition_variable>
 #include <map>
 #include <mutex>
+#include <pthread.h>
 #include <set>
 #include <strings.h>
 
@@ -386,13 +387,6 @@ kernel void keainie_resolve(device ulong *from [[buffer(0)]], device ulong *to [
 }
 )", "keainie_resolve");
     });
-    return made;
-}
-static id<MTLComputePipelineState> tick_pipeline()
-{
-    static id<MTLComputePipelineState> made;
-    static std::once_flag once;
-    std::call_once(once, [] { made = small_pipeline("kernel void keainie_tick(device uint *t [[buffer(0)]]) { t[0] += 1u; }", "keainie_tick"); });
     return made;
 }
 // 采时间戳的小过程都写这一个缓冲：Metal 跟踪到写同一个缓冲，就让它们一个等一个，时间戳只往前走
@@ -779,6 +773,53 @@ static id<MTLDepthStencilState> depth_state(const struct kgpu_pipeline_create *a
     return [device() newDepthStencilStateWithDescriptor:d];
 }
 
+// 编译日志（诊断用，手册 v5-60）：KEAINIE_D3D12_COMPILE_LOG=<Mac 上的文件> 时，每次让系统编着色器、建管线，去之前写一行「开始」、回来写一行「结束」带毫秒。
+// 有开始没结束的，就是系统那边没回来的（编译服务卡住了，或者进程正好在那时被停掉）；着色器的号和 KEAINIE_D3D12_DUMP 存的文件名是同一个摘要。平常不设，不写
+struct CompileNote {
+    static FILE *file()
+    {
+        static FILE *opened = [] {
+            const char *path = getenv("KEAINIE_D3D12_COMPILE_LOG");
+            return path && *path ? fopen(path, "a") : (FILE *)nullptr;
+        }();
+        return opened;
+    }
+    static std::mutex &lock()
+    {
+        static std::mutex one;
+        return one;
+    }
+    static uint64_t digest(uint64_t bytes, uint64_t size)
+    {
+        uint64_t hash = 1469598103934665603ull; // FNV-1a，和存着色器时的名字一样
+        for (uint64_t i = 0; i < size; i++) hash = (hash ^ ((const uint8_t *)(uintptr_t)bytes)[i]) * 1099511628211ull;
+        return hash;
+    }
+    unsigned number = 0;
+    CFAbsoluteTime started = 0;
+    CompileNote(const char *what, uint64_t bytes = 0, uint64_t size = 0)
+    {
+        if (!file()) return;
+        static unsigned count;
+        uint64_t thread = 0;
+        pthread_threadid_np(NULL, &thread);
+        uint64_t hash = bytes && size ? digest(bytes, size) : 0;
+        std::lock_guard<std::mutex> hold(lock());
+        number = ++count;
+        started = CFAbsoluteTimeGetCurrent();
+        if (hash) fprintf(file(), "开始 %u 线程 %llu %s %016llx\n", number, thread, what, hash);
+        else fprintf(file(), "开始 %u 线程 %llu %s\n", number, thread, what);
+        fflush(file());
+    }
+    ~CompileNote()
+    {
+        if (!number) return;
+        std::lock_guard<std::mutex> hold(lock());
+        fprintf(file(), "结束 %u %.0f 毫秒\n", number, (CFAbsoluteTimeGetCurrent() - started) * 1000.0);
+        fflush(file());
+    }
+};
+
 static id<MTLFunction> shader_function(struct kgpu_pipeline_create *args, const char *which, uint64_t bytes, uint64_t size, kdxil::Shader &shader)
 {
     std::string error;
@@ -793,7 +834,16 @@ static id<MTLFunction> shader_function(struct kgpu_pipeline_create *args, const 
         return nil;
     }
     NSError *failed = nil;
-    id<MTLLibrary> library = [device() newLibraryWithSource:[NSString stringWithUTF8String:shader.msl.c_str()] options:compile_options(shader.msl_version) error:&failed];
+    NSString *source = [NSString stringWithUTF8String:shader.msl.c_str()];
+    // 探路用（手册 v5-60）：KEAINIE_D3D12_FRESH_SHADERS 设了，就在源码末尾加一行随机注释。系统按源码把编好的着色器存在磁盘上（v5-48 量的），
+    // 第二次起根本不去编；量「第一次用」的时间、看系统的编译服务怎么涨怎么退时，要让缓存帮不上。平常不设
+    static const bool fresh = getenv("KEAINIE_D3D12_FRESH_SHADERS") != nullptr;
+    if (fresh) source = [source stringByAppendingFormat:@"\n// %u %u\n", arc4random(), arc4random()];
+    id<MTLLibrary> library;
+    {
+        CompileNote note("着色器库", bytes, size);
+        library = [device() newLibraryWithSource:source options:compile_options(shader.msl_version) error:&failed];
+    }
     if (!library) {
         say(args, [NSString stringWithFormat:@"%@ 翻出来的 Metal 编不过：%@", @(which), failed.localizedDescription]);
         return nil;
@@ -862,7 +912,11 @@ static unsigned pipeline_create(void *raw)
             id<MTLFunction> function = shader_function(args, "计算着色器", args->cs, args->cs_bytes, cs);
             if (!function) return STATUS_NOT_SUPPORTED;
             NSError *failed = nil;
-            id<MTLComputePipelineState> state = [device() newComputePipelineStateWithFunction:function error:&failed];
+            id<MTLComputePipelineState> state;
+            {
+                CompileNote note("计算管线", args->cs, args->cs_bytes);
+                state = [device() newComputePipelineStateWithFunction:function error:&failed];
+            }
             if (!state) {
                 say(args, [NSString stringWithFormat:@"Metal 建不出计算管线：%@", failed.localizedDescription]);
                 return STATUS_INVALID_PARAMETER;
@@ -990,7 +1044,11 @@ static unsigned pipeline_create(void *raw)
         default: break;
         }
         NSError *failed = nil;
-        id<MTLRenderPipelineState> state = [device() newRenderPipelineStateWithDescriptor:desc error:&failed];
+        id<MTLRenderPipelineState> state;
+        {
+            CompileNote note("渲染管线");
+            state = [device() newRenderPipelineStateWithDescriptor:desc error:&failed];
+        }
         if (!state) {
             say(args, [NSString stringWithFormat:@"Metal 建不出管线：%@", failed.localizedDescription]);
             return STATUS_INVALID_PARAMETER;
@@ -1681,10 +1739,21 @@ fragment float4 keainie_present_fragment(Corner in [[stage_in]], texture2d<float
     return pipeline;
 }
 
+// GPU 没做成的命令缓冲：个数、最近一次的原因
+static std::atomic<uint32_t> failed_count{ 0 };
+static std::mutex failed_lock;
+static char failed_why[96];
+
 static unsigned execute(void *raw)
 {
     struct kgpu_execute *args = (struct kgpu_execute *)raw;
     args->error = 0;
+    args->why[0] = 0;
+    args->failed = failed_count.load();
+    if (args->failed) {
+        std::lock_guard<std::mutex> hold(failed_lock);
+        memcpy(args->why, failed_why, sizeof args->why);
+    }
     @autoreleasepool {
         Recorder r;
         resident_commit();
@@ -1790,15 +1859,17 @@ static unsigned execute(void *raw)
                     r.end_render();
                     r.end_blit();
                     r.end_compute();
-                    MTLComputePassDescriptor *pass = [MTLComputePassDescriptor computePassDescriptor];
+                    // 采样挂在一个小的拷贝过程上，不挂在计算过程上（手册 v5-60）：这台机器的系统上，同一个命令缓冲里普通的计算过程后面
+                    // 跟一个带采样缓冲的计算过程，整个命令缓冲就失败（kIOGPUCommandBufferCallbackErrorOutOfMemory，里面的活全丢），
+                    // 进程死后系统还可能收不回它名下的服务；tools/gpu-health/repro-timestamp-pass 是只用公开接口的最小重现。
+                    // 拷贝过程前后跟计算、拷贝、渲染过程哪种都不出这个毛病。空的过程采不到，所以往 tick_buffer 里填 16 个字节
+                    MTLBlitPassDescriptor *pass = [MTLBlitPassDescriptor blitPassDescriptor];
                     pass.sampleBufferAttachments[0].sampleBuffer = heap->samples[q->index / heap->chunk];
                     pass.sampleBufferAttachments[0].startOfEncoderSampleIndex = MTLCounterDontSample;
                     pass.sampleBufferAttachments[0].endOfEncoderSampleIndex = q->index % heap->chunk;
-                    id<MTLComputeCommandEncoder> encoder = [r.commands computeCommandEncoderWithDescriptor:pass];
+                    id<MTLBlitCommandEncoder> encoder = [r.commands blitCommandEncoderWithDescriptor:pass];
                     r.one_shot(encoder, ^{
-                        [encoder setComputePipelineState:tick_pipeline()];
-                        [encoder setBuffer:tick_buffer() offset:0 atIndex:0];
-                        [encoder dispatchThreads:MTLSizeMake(1, 1, 1) threadsPerThreadgroup:MTLSizeMake(1, 1, 1)]; // 空的过程采不到
+                        [encoder fillBuffer:tick_buffer() range:NSMakeRange(0, 16) value:0];
                     });
                     break;
                 }
@@ -2110,9 +2181,14 @@ static unsigned execute(void *raw)
         uint64_t ticket = ++committed;
         [r.commands addCompletedHandler:^(id<MTLCommandBuffer> ran) {
             // GPU 没做成（驱动出错、超时）：画的东西全没了，程序读回来是 0。说一行，不然只看得到「全是 0」
+            // 个数和最近一次的原因下一次交命令时带回 Windows 那一半，记进调用记录（v5-60：只写在日志里的那一行没人看，游戏里每次都失败却查了三轮）
             if (ran.error) {
-                static std::atomic<int> said{ 0 };
-                if (said++ < 3) fprintf(stderr, "keainie-d3d12: GPU 命令没做成：%s\n", ran.error.localizedDescription.UTF8String);
+                const char *why = ran.error.localizedDescription.UTF8String;
+                {
+                    std::lock_guard<std::mutex> hold(failed_lock);
+                    snprintf(failed_why, sizeof failed_why, "%s", why ? why : "");
+                }
+                if (failed_count++ < 3) fprintf(stderr, "keainie-d3d12: GPU 命令没做成：%s\n", why ? why : "");
             }
             // 时间戳在 GPU 上解析有时读到上一回的数，跑完以后在 CPU 上解析、直接写进程序的缓冲（见 KGPU_OP_RESOLVE_QUERY）
             for (const Recorder::LateResolve &one : late) {

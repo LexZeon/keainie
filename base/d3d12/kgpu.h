@@ -191,8 +191,9 @@ struct kgpu_execute {
     uint64_t stream; /* 命令串的地址 */
     uint64_t bytes;
     uint32_t error;  /* 出：0 是都认得 */
-    uint32_t reserved;
+    uint32_t failed; /* 出：到这一次为止，GPU 没做成的命令缓冲一共几个（做完才知道，所以说的是以前交的） */
     uint64_t ticket; /* 出：这一次交的号码，按交的先后从 1 起 */
+    char why[96];    /* 出：最近一次没做成的原因，failed 不是 0 才有 */
 };
 
 /* 等到某一号交的做完（连同做完以后在 CPU 上解析的时间戳） */

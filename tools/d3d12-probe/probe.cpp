@@ -844,6 +844,73 @@ static void compute_write(ID3D12Device *device)
     root->Release();
 }
 
+// 计算调用夹在两个时间戳中间，同一个命令列表里（引擎的 GPU 计时就是这样包每一步的）：算出来的要和 compute_write 一样，时间戳不是 0、后一个不比前一个早。
+// v5-60：我们原来采时间戳的做法，在一个命令列表里跟在计算调用后面时整批命令都丢，以前没有这道题所以没发现
+static void compute_timed(ID3D12Device *device)
+{
+    Submit gpu;
+    if (!gpu.open(device, D3D12_COMMAND_LIST_TYPE_DIRECT)) {
+        line("compute_timed", "setup failed");
+        return;
+    }
+    ID3D12RootSignature *root = NULL;
+    HRESULT hr = device->CreateRootSignature(0, compute_cs_dxil, sizeof compute_cs_dxil, IID_PPV_ARGS(&root));
+    D3D12_COMPUTE_PIPELINE_STATE_DESC pso = {};
+    pso.pRootSignature = root;
+    pso.CS = { compute_cs_dxil, sizeof compute_cs_dxil };
+    ID3D12PipelineState *pipeline = NULL;
+    if (SUCCEEDED(hr)) hr = device->CreateComputePipelineState(&pso, IID_PPV_ARGS(&pipeline));
+    D3D12_QUERY_HEAP_DESC heap_desc = { D3D12_QUERY_HEAP_TYPE_TIMESTAMP, 4, 0 };
+    ID3D12QueryHeap *timestamps = NULL;
+    if (SUCCEEDED(hr)) hr = device->CreateQueryHeap(&heap_desc, IID_PPV_ARGS(&timestamps));
+    const UINT count = 128;
+    ID3D12Resource *output = make_buffer(device, D3D12_HEAP_TYPE_DEFAULT, count * 4, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
+                                         D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+    ID3D12Resource *readback = make_buffer(device, D3D12_HEAP_TYPE_READBACK, count * 4, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_COPY_DEST);
+    ID3D12Resource *times = make_buffer(device, D3D12_HEAP_TYPE_READBACK, 64, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_COPY_DEST);
+    ID3D12GraphicsCommandList *list = NULL;
+    if (FAILED(hr) || !output || !readback || !times ||
+        FAILED(device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, gpu.allocator, pipeline, IID_PPV_ARGS(&list)))) {
+        line("compute_timed", "setup failed hr=%08lx", hr);
+        return;
+    }
+    const UINT params[2] = { 3, 7 };
+    list->EndQuery(timestamps, D3D12_QUERY_TYPE_TIMESTAMP, 0);
+    list->SetComputeRootSignature(root);
+    list->SetComputeRoot32BitConstants(0, 2, params, 0);
+    list->SetComputeRootUnorderedAccessView(1, output->GetGPUVirtualAddress());
+    list->Dispatch(1, 1, 1);
+    list->EndQuery(timestamps, D3D12_QUERY_TYPE_TIMESTAMP, 1);
+    list->Dispatch(2, 1, 1);
+    list->EndQuery(timestamps, D3D12_QUERY_TYPE_TIMESTAMP, 2);
+    barrier(list, output, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_SOURCE);
+    list->CopyBufferRegion(readback, 0, output, 0, count * 4);
+    list->ResolveQueryData(timestamps, D3D12_QUERY_TYPE_TIMESTAMP, 0, 3, times, 0);
+    hr = list->Close();
+    DWORD waited = gpu.run(list);
+    UINT *values = NULL;
+    UINT64 *t = NULL;
+    HRESULT hr2 = readback->Map(0, NULL, (void **)&values);
+    HRESULT hr3 = times->Map(0, NULL, (void **)&t);
+    if (SUCCEEDED(hr2) && values && SUCCEEDED(hr3) && t) {
+        UINT sum = 0, mixed = 0;
+        for (UINT i = 0; i < count; i++) sum += values[i], mixed = mixed * 31 + values[i];
+        line("compute_timed", "close=%08lx wait=%lu [0]=%u [63]=%u [64]=%u [127]=%u sum=%u mixed=%08x nonzero=%d forward=%d removed=%08lx", hr, waited, values[0],
+             values[63], values[64], values[127], sum, mixed, t[0] != 0 && t[1] != 0 && t[2] != 0, t[1] >= t[0] && t[2] >= t[1], device->GetDeviceRemovedReason());
+    } else {
+        line("compute_timed", "close=%08lx map=%08lx times=%08lx", hr, hr2, hr3);
+    }
+    if (values) readback->Unmap(0, NULL);
+    if (t) times->Unmap(0, NULL);
+    list->Release();
+    times->Release();
+    readback->Release();
+    output->Release();
+    timestamps->Release();
+    pipeline->Release();
+    root->Release();
+}
+
 // ---- 着色器翻译第二批（shaders/flow.hlsl）：流程控制、6.6 的句柄、数学、打包、原始缓冲、写纹理 ----
 static UINT fnv(const void *bytes, size_t size, UINT hash = 2166136261u)
 {
@@ -4368,6 +4435,7 @@ int main(int argc, char **argv)
     draw_triangle(device);
     draw_quad(device);
     compute_write(device);
+    compute_timed(device);
     shader_flow(device);
     shader_shared(device);
     shader_bits(device);

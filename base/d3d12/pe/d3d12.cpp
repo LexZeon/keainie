@@ -832,9 +832,15 @@ struct CommandQueue final : Com<Stub_ID3D12CommandQueue> {
     }
     void execute(const uint8_t *stream, size_t bytes) // 拿着锁调，或者在队列的线程上调
     {
-        kgpu_execute args = { (uint64_t)(uintptr_t)stream, bytes, 0, 0, 0 };
+        kgpu_execute args = { (uint64_t)(uintptr_t)stream, bytes, 0, 0, 0, {} };
         kgpu_call(KGPU_EXECUTE, &args);
         if (args.ticket) last_ticket = args.ticket;
+        // GPU 没做成的命令缓冲记进调用记录：头 5 个每个记，以后每满 100 个记一次
+        static LONG told = 0;
+        LONG before = told;
+        if ((LONG)args.failed > before && ((LONG)args.failed <= 5 || (LONG)args.failed / 100 > before / 100) &&
+            InterlockedCompareExchange(&told, (LONG)args.failed, before) == before)
+            kgpu_trace("GPU 命令没做成 一共 %u 个，最近一次：%s", args.failed, args.why);
     }
     bool idle() const { return !work_line.head && !busy; } // 拿着锁调
     bool enqueue(Line &line, Work *work)                   // 拿着锁调
