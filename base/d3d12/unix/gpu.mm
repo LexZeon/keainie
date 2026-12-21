@@ -1763,6 +1763,8 @@ struct Recorder {
     uint32_t width = 0, height = 0; // 当前渲染目标的大小（裁剪要夹在里面）
     uint32_t pass_layers = 1;       // 当前渲染过程一共几层
     uint32_t kinds[64] = {};        // KEAINIE_D3D12_SUBMIT_LOG 开着时：每种命令几条、网格画的大小
+    uint64_t big_draw = 0, big_compute = 0; // 同上：这个命令缓冲里最大的一条画（顶点数乘实例数）、最大的一条算（几组），连同是哪个着色器
+    char big_draw_what[160] = "", big_compute_what[96] = "";
     std::string mesh_note;
     uint32_t stencil_ref = 0;
     float blend_color[4] = { BLEND_FACTOR_START };
@@ -2226,6 +2228,192 @@ kernel void keainie_clamp(device const uint *arguments [[buffer(0)]], device con
     return made;
 }
 
+// ---- 清可读写视图（KGPU_OP_CLEAR_VIEW）----
+// 格式里有哪几个分量、各几位、哪一种数：从 DXGI 的名字读出来（R16G16_UINT 这样；名字里先写的分量在低位）。读不出来的（无类型、块压缩、深度）答 false
+struct FormatChannels {
+    uint8_t count, which[4], bits[4]; // which：0 R、1 G、2 B、3 A、4 X（占位）
+    enum { FLOAT, UNORM, SNORM, UINT, SINT } type;
+    bool srgb;
+};
+static bool format_channels(uint32_t dxgi, FormatChannels &c)
+{
+    const char *name = nullptr;
+    switch (dxgi) {
+#define F(number, dxgi_name, bytes, block, metal, kind) \
+    case number: name = #dxgi_name; break;
+#include "../formats.h"
+#undef F
+    default: return false;
+    }
+    c = {};
+    const char *p = name;
+    while (*p && *p != '_') {
+        int which = *p == 'R' ? 0 : *p == 'G' ? 1 : *p == 'B' ? 2 : *p == 'A' ? 3 : *p == 'X' ? 4 : -1;
+        if (which < 0 || c.count == 4 || p[1] < '0' || p[1] > '9') return false;
+        unsigned bits = 0;
+        for (p++; *p >= '0' && *p <= '9'; p++) bits = bits * 10 + (unsigned)(*p - '0');
+        if (!bits || bits > 32) return false;
+        c.which[c.count] = (uint8_t)which, c.bits[c.count] = (uint8_t)bits, c.count++;
+    }
+    if (!c.count || *p != '_') return false;
+    p++;
+    if (!strcmp(p, "FLOAT")) c.type = FormatChannels::FLOAT;
+    else if (!strcmp(p, "UNORM")) c.type = FormatChannels::UNORM;
+    else if (!strcmp(p, "UNORM_SRGB")) c.type = FormatChannels::UNORM, c.srgb = true;
+    else if (!strcmp(p, "SNORM")) c.type = FormatChannels::SNORM;
+    else if (!strcmp(p, "UINT")) c.type = FormatChannels::UINT;
+    else if (!strcmp(p, "SINT")) c.type = FormatChannels::SINT;
+    else return false;
+    return true;
+}
+// 32 位浮点 ↔ 位数少的浮点：exponent 5 位，mantissa 几位，带不带符号位（16 位的带，11、10 位的不带）。凑到最近、一样近取偶
+static uint32_t small_float(float value, unsigned mantissa, bool has_sign)
+{
+    uint32_t raw;
+    memcpy(&raw, &value, 4);
+    uint32_t sign = has_sign ? (raw >> 31) << (5 + mantissa) : 0;
+    if (!has_sign && (raw >> 31)) return (raw & 0x7fffffff) > 0x7f800000 ? (31u << mantissa) | 1 : 0; // 没有符号位的：负数是 0，不是数的还是不是数
+    int exponent = (int)((raw >> 23) & 0xff) - 127;
+    uint32_t fraction = raw & 0x7fffff;
+    if (exponent == 128) return sign | (31u << mantissa) | (fraction ? 1u << (mantissa - 1) : 0); // 无穷、不是数
+    if (exponent > 15) return sign | (31u << mantissa);                                              // 放不下：无穷
+    if (exponent < -15 - (int)mantissa) return sign;                                                  // 太小：0
+    uint64_t full = (uint64_t)fraction | 0x800000; // 1.fraction，24 位
+    unsigned drop = 23 - mantissa;
+    uint32_t biased = (uint32_t)(exponent + 15);
+    if (exponent < -14) drop += (unsigned)(-14 - exponent), biased = 0; // 不规范的数
+    uint64_t kept = full >> drop, rest = full & ((1ull << drop) - 1), half = 1ull << (drop - 1);
+    if (rest > half || (rest == half && (kept & 1))) kept++;
+    if (biased) kept -= 1ull << mantissa; // 去掉开头的 1；进位进到 2.0 时正好落到下一个 exponent
+    return sign | (uint32_t)(((uint64_t)biased << mantissa) + kept);
+}
+static float from_small_float(uint32_t bits, unsigned mantissa, bool has_sign)
+{
+    uint32_t exponent = (bits >> mantissa) & 31, fraction = bits & ((1u << mantissa) - 1);
+    float sign = has_sign && ((bits >> (5 + mantissa)) & 1) ? -1.0f : 1.0f;
+    if (exponent == 31) return fraction ? NAN : sign * INFINITY;
+    if (!exponent) return sign * ldexpf((float)fraction, -14 - (int)mantissa);
+    return sign * ldexpf((float)(fraction | (1u << mantissa)), (int)exponent - 15 - (int)mantissa);
+}
+// 一个分量写进格式里是哪些位。整数的清法照位数取低位；浮点的清法照格式换（归一化的夹到范围里再凑整，文档「Data Conversion Rules」）
+static uint32_t channel_bits(const FormatChannels &c, unsigned k, bool is_float, uint32_t raw)
+{
+    unsigned n = c.bits[k];
+    uint32_t mask = n >= 32 ? ~0u : (1u << n) - 1;
+    if (!is_float) return raw & mask;
+    float f;
+    memcpy(&f, &raw, 4);
+    switch (c.type) {
+    case FormatChannels::FLOAT: return n == 32 ? raw : n == 16 ? small_float(f, 10, true) : small_float(f, n - 5, false);
+    case FormatChannels::UNORM:
+        f = !(f > 0) ? 0 : f > 1 ? 1 : f;
+        if (c.srgb && c.which[k] < 3) f = f <= 0.0031308f ? 12.92f * f : 1.055f * powf(f, 1 / 2.4f) - 0.055f;
+        return (uint32_t)(f * (float)mask + 0.5f);
+    case FormatChannels::SNORM: {
+        f = f != f ? 0 : f < -1 ? -1 : f > 1 ? 1 : f;
+        float scaled = f * (float)(mask >> 1);
+        return (uint32_t)(int32_t)(scaled >= 0 ? scaled + 0.5f : scaled - 0.5f) & mask;
+    }
+    case FormatChannels::UINT: return !(f > 0) ? 0 : f >= (float)mask ? mask : (uint32_t)f;
+    default: {
+        float top = (float)(mask >> 1);
+        return (uint32_t)(int32_t)(f != f ? 0 : f < -top - 1 ? -top - 1 : f > top ? top : f) & mask;
+    }
+    }
+}
+// 缓冲里一格填什么字节：答一格几字节（最多 16）。结构缓冲、无类型的只用头一个数
+static uint32_t clear_pattern(uint32_t dxgi, bool is_float, const uint32_t values[4], uint8_t out[16])
+{
+    FormatChannels c;
+    memset(out, 0, 16);
+    if (!format_channels(dxgi, c)) {
+        memcpy(out, &values[0], 4);
+        return 4;
+    }
+    unsigned at = 0;
+    for (unsigned k = 0; k < c.count; at += c.bits[k], k++) {
+        uint32_t v = c.which[k] < 4 ? channel_bits(c, k, is_float, values[c.which[k]]) : 0;
+        for (unsigned b = 0; b < c.bits[k]; b++)
+            if ((v >> b) & 1) out[(at + b) / 8] |= (uint8_t)(1u << ((at + b) % 8));
+    }
+    return (at + 7) / 8;
+}
+// 纹理：交给一个小计算着色器写，格式怎么存由 Metal 换。给着色器的四个数：浮点类的格式给 float，整数的给整数（位照搬）。
+// kind 答 0 浮点类、1 无符号整数、2 有符号整数；这种格式清不了答 false
+static bool clear_texture_values(uint32_t dxgi, bool is_float, const uint32_t values[4], uint32_t out[4], int &kind)
+{
+    FormatChannels c;
+    if (!format_channels(dxgi, c)) return false;
+    kind = c.type == FormatChannels::UINT ? 1 : c.type == FormatChannels::SINT ? 2 : 0;
+    for (unsigned i = 0; i < 4; i++) out[i] = 0;
+    for (unsigned k = 0; k < c.count; k++) {
+        if (c.which[k] > 3) continue;
+        unsigned n = c.bits[k];
+        uint32_t mask = n >= 32 ? ~0u : (1u << n) - 1, raw = values[c.which[k]], &to = out[c.which[k]];
+        if (kind) { // 整数格式：浮点的清法先换成整数；有符号的把符号位铺开
+            uint32_t v = channel_bits(c, k, is_float, raw);
+            to = kind == 2 && n < 32 && ((v >> (n - 1)) & 1) ? v | ~mask : v;
+            continue;
+        }
+        float f;
+        if (is_float) {
+            to = raw;
+            continue;
+        }
+        // 整数的清法用在浮点类的格式上：这些位照搬进去，所以先算出这些位是哪个数，着色器写的时候 Metal 再换回这些位
+        uint32_t v = raw & mask;
+        switch (c.type) {
+        case FormatChannels::FLOAT: f = n == 32 ? 0 : n == 16 ? from_small_float(v, 10, true) : from_small_float(v, n - 5, false); break;
+        case FormatChannels::UNORM:
+            f = (float)v / (float)mask;
+            if (c.srgb && c.which[k] < 3) f = f <= 0.04045f ? f / 12.92f : powf((f + 0.055f) / 1.055f, 2.4f);
+            break;
+        default: {
+            int32_t whole = (int32_t)(n < 32 && ((v >> (n - 1)) & 1) ? v | ~mask : v);
+            f = MAX((float)whole / (float)(mask >> 1), -1.0f);
+            break;
+        }
+        }
+        if (c.type == FormatChannels::FLOAT && n == 32) to = v;
+        else memcpy(&to, &f, 4);
+    }
+    return true;
+}
+static id<MTLComputePipelineState> clear_pipeline(MTLTextureType type, int kind)
+{
+    static std::mutex lock;
+    static id<MTLComputePipelineState> made[5][3];
+    static bool tried[5][3];
+    static const struct {
+        MTLTextureType type;
+        const char *texture, *where;
+    } shapes[5] = { { MTLTextureType1D, "texture1d", "at.x" },
+                    { MTLTextureType1DArray, "texture1d_array", "at.x, at.z" },
+                    { MTLTextureType2D, "texture2d", "at.xy" },
+                    { MTLTextureType2DArray, "texture2d_array", "at.xy, at.z" },
+                    { MTLTextureType3D, "texture3d", "at" } };
+    int shape = -1;
+    for (int i = 0; i < 5; i++)
+        if (shapes[i].type == type) shape = i;
+    if (shape < 0 || kind < 0 || kind > 2) return nil;
+    std::lock_guard<std::mutex> hold(lock);
+    if (tried[shape][kind]) return made[shape][kind];
+    tried[shape][kind] = true;
+    static const char *types[3] = { "float", "uint", "int" }, *casts[3] = { "as_type<float4>(p.value)", "p.value", "as_type<int4>(p.value)" };
+    // p.value 四个数的位、p.origin 从哪里起、p.size 清多大一块（数组的层、三维的片在 z）
+    NSString *source = [NSString stringWithFormat:@"#include <metal_stdlib>\nusing namespace metal;\n"
+                                                   "struct P { uint4 value; uint4 origin; uint4 size; };\n"
+                                                   "kernel void keainie_clear(%s<%s, access::write> t [[texture(0)]], constant P &p [[buffer(0)]], uint3 id [[thread_position_in_grid]])\n"
+                                                   "{\n    if (any(id >= p.size.xyz)) return;\n    uint3 at = id + p.origin.xyz;\n    t.write(%s, %s);\n}\n",
+                                                  shapes[shape].texture, types[kind], casts[kind], shapes[shape].where];
+    NSError *failed = nil;
+    id<MTLLibrary> library = [device() newLibraryWithSource:source options:compile_options(31) error:&failed];
+    id<MTLFunction> function = [library newFunctionWithName:@"keainie_clear"];
+    if (function) made[shape][kind] = [device() newComputePipelineStateWithFunction:function error:&failed];
+    if (!made[shape][kind]) fprintf(stderr, "keainie-d3d12: 清可读写纹理的着色器建不成：%s\n", failed.localizedDescription.UTF8String);
+    return made[shape][kind];
+}
+
 static MTLPrimitiveType primitive(uint32_t topology, bool &known)
 {
     known = true;
@@ -2357,9 +2545,87 @@ static std::atomic<uint32_t> failed_count{ 0 };
 static std::mutex failed_lock;
 static char failed_why[96];
 
+// ---- GPU 卡住的保险 ----
+// 交出去的命令缓冲有的永远做不完（程序的着色器转不出来、间接算的个数是个乱数）。Metal 没有办法撤回交出去的命令；
+// 程序接着一帧帧往后排，GPU 一直占着，系统的窗口服务跟着卡死，整台机器要重启（v5-64 碰上两回）。
+// Windows 上这种事由系统管：GPU 几秒没反应就重置它，程序拿到「设备挂起」（文档「Timeout Detection and Recovery」、DXGI_ERROR_DEVICE_HUNG）。
+// 我们照这个办：排在最前面的命令缓冲 KEAINIE_D3D12_HANG_SECONDS 秒（默认 20，0 是不管）没做完，就不再往 GPU 交，
+// 等着的都放行，Windows 那一半报设备挂起，让程序自己收场；再过 KEAINIE_D3D12_HANG_EXIT_SECONDS 秒（默认 10，0 是不管）
+// 进程还在，就把自己停掉：进程没了系统才把它占着的 GPU 收回来（实测停掉进程以后 GPU 是好的）
+static std::atomic<bool> gpu_hung{ false };
+static std::atomic<uint64_t> progress_at{ 0 }; // 最前面那个命令缓冲从什么时候起排在最前面（纳秒）
+static uint64_t now_ns()
+{
+    return (uint64_t)std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+static double seconds_from(const char *name, double usual)
+{
+    const char *text = getenv(name);
+    if (!text || !*text) return usual;
+    double value = atof(text);
+    return value >= 0 ? value : usual;
+}
+static void hang_watch(double limit, double exit_after)
+{
+    const uint64_t limit_ns = (uint64_t)(limit * 1e9), step_us = (uint64_t)MAX(MIN(limit * 1e6 / 8, 500000.0), 1000.0);
+    uint64_t last = now_ns();
+    for (;;) {
+        usleep((useconds_t)step_us);
+        uint64_t now = now_ns();
+        // 自己隔了很久才醒（进程被停住、机器忙不过来）：这段时间不能算在 GPU 头上，重新起算
+        if (now - last > step_us * 1000 * 4 + 1000000000ull) progress_at.store(now);
+        last = now;
+        uint64_t sent, finished_to;
+        {
+            std::lock_guard<std::mutex> order(commit_lock);
+            sent = committed;
+        }
+        {
+            std::lock_guard<std::mutex> hold(done_lock);
+            finished_to = done;
+        }
+        // 先读「从什么时候起排在最前面」再读钟：反过来读的话，中间正好有一个做完，记下的时刻比手里的钟还新，一减成了天文数字
+        // （v5-65 头一版就这样在游戏启动时误报了一次，第 11396 个命令缓冲「18446744073.7 秒没做完」）
+        uint64_t since = progress_at.load();
+        now = now_ns();
+        if (finished_to >= sent || now <= since || now - since < limit_ns) continue;
+        {
+            std::lock_guard<std::mutex> hold(done_lock);
+            if (done != finished_to) continue; // 读完以后又做完了一个：不算
+        }
+        gpu_hung.store(true);
+        {
+            std::lock_guard<std::mutex> hold(done_lock);
+            done_changed.notify_all();
+        }
+        fprintf(stderr, "keainie-d3d12: GPU 卡住了：第 %llu 个命令缓冲 %.1f 秒没做完（一共交了 %llu 个）。不再往 GPU 交，报设备挂起\n", (unsigned long long)finished_to + 1,
+                (double)(now - since) / 1e9, (unsigned long long)sent);
+        if (FILE *log = submit_log()) {
+            fprintf(log, "卡住 %llu\n", (unsigned long long)finished_to + 1);
+            fflush(log);
+        }
+        break;
+    }
+    if (exit_after <= 0) return;
+    usleep((useconds_t)(exit_after * 1e6));
+    fprintf(stderr, "keainie-d3d12: GPU 卡住以后程序 %.0f 秒还没退：停掉这个进程，好让系统把 GPU 收回来\n", exit_after);
+    fflush(stderr);
+    kill(getpid(), SIGKILL);
+}
+static void hang_watch_start()
+{
+    static std::once_flag once;
+    std::call_once(once, [] {
+        double limit = seconds_from("KEAINIE_D3D12_HANG_SECONDS", 20), exit_after = seconds_from("KEAINIE_D3D12_HANG_EXIT_SECONDS", 10);
+        if (limit > 0) std::thread(hang_watch, limit, exit_after).detach();
+    });
+}
+
 static unsigned execute(void *raw)
 {
     struct kgpu_execute *args = (struct kgpu_execute *)raw;
+    args->hung = 0;
+    args->ticket = 0;
     args->error = 0;
     args->errors = 0;
     args->error_why[0] = 0;
@@ -2369,6 +2635,11 @@ static unsigned execute(void *raw)
         std::lock_guard<std::mutex> hold(failed_lock);
         memcpy(args->why, failed_why, sizeof args->why);
     }
+    if (gpu_hung.load()) { // 卡住以后什么都不再交
+        args->hung = 1;
+        return STATUS_SUCCESS;
+    }
+    hang_watch_start();
     @autoreleasepool {
         Recorder r;
         resident_commit();
@@ -2662,6 +2933,68 @@ static unsigned execute(void *raw)
                 [encoder dispatchThreadgroups:MTLSizeMake(d->x, d->y, d->z) threadsPerThreadgroup:r.compute_pipeline->threads];
                 break;
             }
+            case KGPU_OP_CLEAR_VIEW: {
+                const struct kgpu_op_clear_view *c = (const struct kgpu_op_clear_view *)op;
+                const int32_t *rects = (const int32_t *)(c + 1);
+                if (c->is_buffer) {
+                    id<MTLBuffer> buffer = borrow(c->object);
+                    if (!buffer || buffer == blank_buffer() || c->offset >= buffer.length) break;
+                    NSUInteger bytes = (NSUInteger)MIN(c->bytes, (uint64_t)buffer.length - c->offset);
+                    uint8_t pattern[16];
+                    uint32_t one = clear_pattern(c->format, c->is_float, c->values, pattern);
+                    bool flat = true;
+                    for (uint32_t i = 1; i < one; i++) flat = flat && pattern[i] == pattern[0];
+                    if (c->rect_count) r.fail(args, op->op, "清可读写缓冲带矩形：没做，整段清了");
+                    if (!bytes) break;
+                    if (flat && !(c->offset & 3) && !(bytes & 3)) { // 每个字节都一样（清成 0 是最常见的）：直接填
+                        [r.blitter() fillBuffer:buffer range:NSMakeRange((NSUInteger)c->offset, bytes) value:pattern[0]];
+                        break;
+                    }
+                    id<MTLBuffer> filled = [device() newBufferWithLength:(bytes + 15) & ~(NSUInteger)15 options:MTLResourceStorageModeShared];
+                    if (!filled) {
+                        r.fail(args, op->op, "清可读写缓冲：要填的那一块开不出来");
+                        break;
+                    }
+                    uint8_t sixteen[16];
+                    for (uint32_t i = 0; i < 16; i++) sixteen[i] = pattern[i % one];
+                    memset_pattern16(filled.contents, sixteen, filled.length);
+                    [r.blitter() copyFromBuffer:filled sourceOffset:0 toBuffer:buffer destinationOffset:(NSUInteger)c->offset size:bytes];
+                    break;
+                }
+                id<MTLTexture> texture = borrow(c->object);
+                if (!texture) break;
+                struct {
+                    uint32_t value[4], origin[4], size[4];
+                } p = {};
+                int kind = 0;
+                id<MTLComputePipelineState> pipeline = clear_texture_values(c->format, c->is_float, c->values, p.value, kind) ? clear_pipeline(texture.textureType, kind) : nil;
+                if (!pipeline) {
+                    r.fail(args, op->op, "清可读写纹理：这种形状或格式没做");
+                    break;
+                }
+                uint32_t width = (uint32_t)texture.width, height = (uint32_t)texture.height, deep = (uint32_t)texture.arrayLength, first = 0;
+                if (texture.textureType == MTLTextureType3D) {
+                    uint32_t all = (uint32_t)texture.depth;
+                    first = MIN(c->first_slice, all);
+                    deep = c->slices && c->slices != ~0u && c->slices < all - first ? c->slices : all - first;
+                }
+                id<MTLComputeCommandEncoder> encoder = r.computer();
+                [encoder setComputePipelineState:pipeline];
+                [encoder setTexture:texture atIndex:0];
+                for (uint32_t i = 0; i < MAX(c->rect_count, 1u); i++) {
+                    int64_t left = 0, top = 0, right = width, bottom = height;
+                    if (c->rect_count) {
+                        left = MAX(rects[i * 4], 0), top = MAX(rects[i * 4 + 1], 0);
+                        right = MIN((int64_t)rects[i * 4 + 2], (int64_t)width), bottom = MIN((int64_t)rects[i * 4 + 3], (int64_t)height);
+                    }
+                    if (right <= left || bottom <= top || !deep) continue;
+                    p.origin[0] = (uint32_t)left, p.origin[1] = (uint32_t)top, p.origin[2] = first;
+                    p.size[0] = (uint32_t)(right - left), p.size[1] = (uint32_t)(bottom - top), p.size[2] = deep;
+                    [encoder setBytes:&p length:sizeof p atIndex:0];
+                    [encoder dispatchThreadgroups:MTLSizeMake((p.size[0] + 7) / 8, (p.size[1] + 7) / 8, deep) threadsPerThreadgroup:MTLSizeMake(8, 8, 1)];
+                }
+                break;
+            }
             case KGPU_OP_COPY_BUFFER: {
                 const struct kgpu_op_copy_buffer *c = (const struct kgpu_op_copy_buffer *)op;
                 [r.blitter() copyFromBuffer:borrow(c->from) sourceOffset:c->from_offset toBuffer:borrow(c->to) destinationOffset:c->to_offset size:c->bytes];
@@ -2689,6 +3022,22 @@ static unsigned execute(void *raw)
                 id<MTLBuffer> buffer = v->address ? find_buffer(v->address, offset) : nil;
                 if (v->address && !buffer) {
                     r.fail(args, op->op, "顶点缓冲：地址不在哪个缓冲里");
+                    // 头 20 回把数打到运行时日志里：是正好在某个缓冲的末尾、是放掉了的缓冲、还是别的，看数才知道
+                    static std::atomic<int> told{0};
+                    if (told.fetch_add(1) < 20) {
+                        uint64_t start = 0, bytes = 0;
+                        {
+                            std::lock_guard<std::mutex> hold(address_lock);
+                            auto at = by_address.upper_bound(v->address);
+                            if (at != by_address.begin()) {
+                                --at;
+                                start = at->first;
+                                bytes = at->second.bytes;
+                            }
+                        }
+                        fprintf(stderr, "keainie-d3d12: 顶点缓冲的地址找不到：槽 %u 地址 %llx 长 %u 步长 %u；它前面最近的缓冲从 %llx 起、长 %llu\n", v->slot,
+                                (unsigned long long)v->address, v->size, v->stride, (unsigned long long)start, (unsigned long long)bytes);
+                    }
                     break;
                 }
                 r.vertices[v->slot] = { buffer, offset, v->stride, v->size };
@@ -2831,6 +3180,23 @@ static unsigned execute(void *raw)
                 break;
             }
             if (submit_log()) r.kinds[op->op < 64 ? op->op : 63]++;
+            if (submit_log() && (op->op == KGPU_OP_DRAW || op->op == KGPU_OP_DRAW_INDEXED)) {
+                const struct kgpu_op_draw *d = (const struct kgpu_op_draw *)op; // 两种画开头两项都是「几个顶点（索引）、几个实例」
+                uint64_t size = (uint64_t)d->vertex_count * d->instance_count;
+                if (size > r.big_draw && r.pipeline) {
+                    r.big_draw = size;
+                    snprintf(r.big_draw_what, sizeof r.big_draw_what, "vs=%016llx ps=%016llx %s %u 实例 %u", (unsigned long long)r.pipeline->shader_keys[0],
+                             (unsigned long long)r.pipeline->shader_keys[1], op->op == KGPU_OP_DRAW ? "顶点" : "索引", d->vertex_count, d->instance_count);
+                }
+            }
+            if (submit_log() && op->op == KGPU_OP_DISPATCH) {
+                const struct kgpu_op_dispatch *d = (const struct kgpu_op_dispatch *)op;
+                uint64_t size = (uint64_t)d->x * d->y * d->z;
+                if (size > r.big_compute && r.compute_pipeline) {
+                    r.big_compute = size;
+                    snprintf(r.big_compute_what, sizeof r.big_compute_what, "cs=%016llx 组 %u,%u,%u", (unsigned long long)r.compute_pipeline->shader_keys[0], d->x, d->y, d->z);
+                }
+            }
             if (splitting && (op->op == KGPU_OP_DRAW || op->op == KGPU_OP_DRAW_INDEXED || op->op == KGPU_OP_INDIRECT || op->op == KGPU_OP_DISPATCH)) {
                 char what[400];
                 KeainiePipeline *g = r.pipeline, *c = r.compute_pipeline;
@@ -2876,10 +3242,16 @@ static unsigned execute(void *raw)
         std::vector<Recorder::LateResolve> late = std::move(r.late);
         std::lock_guard<std::mutex> order(commit_lock);
         uint64_t ticket = ++committed;
+        {
+            std::lock_guard<std::mutex> hold(done_lock);
+            if (done + 1 == ticket) progress_at.store(now_ns()); // 前面的都做完了：这一个一交出去就排在最前面
+        }
         if (FILE *log = submit_log()) {
             // 交之前就写下去并刷盘：GPU 卡住时最后一行「交」没有对应的「完」，就是它
-            fprintf(log, "交 %llu 画 %u 带索引画 %u 间接 %u 算 %u 网格画%s\n", (unsigned long long)ticket, r.kinds[KGPU_OP_DRAW], r.kinds[KGPU_OP_DRAW_INDEXED],
-                    r.kinds[KGPU_OP_INDIRECT], r.kinds[KGPU_OP_DISPATCH], r.mesh_note.empty() ? " 0" : r.mesh_note.c_str());
+            // 大的才记是哪一条（画过一百万个顶点、算过一百万组）：卡住时多半是它
+            fprintf(log, "交 %llu 画 %u 带索引画 %u 间接 %u 算 %u 网格画%s%s%s%s%s\n", (unsigned long long)ticket, r.kinds[KGPU_OP_DRAW], r.kinds[KGPU_OP_DRAW_INDEXED],
+                    r.kinds[KGPU_OP_INDIRECT], r.kinds[KGPU_OP_DISPATCH], r.mesh_note.empty() ? " 0" : r.mesh_note.c_str(), r.big_draw >= 1000000 ? " 大画 " : "",
+                    r.big_draw >= 1000000 ? r.big_draw_what : "", r.big_compute >= 1000000 ? " 大算 " : "", r.big_compute >= 1000000 ? r.big_compute_what : "");
             fflush(log);
         }
         [r.commands addCompletedHandler:^(id<MTLCommandBuffer> ran) {
@@ -2910,10 +3282,12 @@ static unsigned execute(void *raw)
             }
             std::lock_guard<std::mutex> hold(done_lock);
             finished.insert(ticket);
+            uint64_t before = done;
             while (!finished.empty() && *finished.begin() == done + 1) {
                 finished.erase(finished.begin());
                 done++;
             }
+            if (done != before) progress_at.store(now_ns());
             done_changed.notify_all();
         }];
         [r.commands commit];
@@ -2932,7 +3306,8 @@ static unsigned wait_idle(void *raw)
         target = committed;
     }
     std::unique_lock<std::mutex> hold(done_lock);
-    done_changed.wait(hold, [&] { return done >= target; });
+    done_changed.wait(hold, [&] { return done >= target || gpu_hung.load(); });
+    if (raw) ((struct kgpu_wait *)raw)->hung = done < target;
     return STATUS_SUCCESS;
 }
 

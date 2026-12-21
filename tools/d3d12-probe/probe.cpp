@@ -6,6 +6,7 @@
 // 功能那些行是显卡的事，每台机器不一样，比的是「游戏要的那几样有没有」；清屏和回读那几行每台机器都该一样。
 //
 // 编：tools/d3d12-probe/build.sh <放哪>        跑：d3d12-probe.exe [--warp]（--warp 只用软件适配器）
+//     d3d12-probe.exe --long <z> [再待几毫秒]：只在本机用，交一个要 GPU 做很久的算，测「GPU 卡住的保险」（tools/d3d12-probe/hang.sh）
 #include <windows.h>
 #include <d3d12.h>
 #include <dxgi1_6.h>
@@ -4578,6 +4579,247 @@ template <typename Value> static unsigned count_same(Staged &staged, Value value
     return all - same;
 }
 
+// ---- 清可读写视图（ClearUnorderedAccessViewUint、ClearUnorderedAccessViewFloat）：缓冲的一段、纹理的一级、几层、几片、几块矩形 ----
+// 资源先整个填成 0xEE，清完读回来，看清到了哪里、写进去的是什么字节。文档「ID3D12GraphicsCommandList::ClearUnorderedAccessViewUint」：
+// 整数照各分量的位数取低位，不换格式；无类型和结构缓冲只用头一个数
+struct ClearHeaps {
+    ID3D12DescriptorHeap *shown = NULL, *plain = NULL;
+    UINT step = 0;
+    bool open(ID3D12Device *device, UINT count)
+    {
+        D3D12_DESCRIPTOR_HEAP_DESC desc = {};
+        desc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
+        desc.NumDescriptors = count;
+        if (FAILED(device->CreateDescriptorHeap(&desc, IID_PPV_ARGS(&plain)))) return false;
+        desc.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
+        step = device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+        return SUCCEEDED(device->CreateDescriptorHeap(&desc, IID_PPV_ARGS(&shown)));
+    }
+    D3D12_CPU_DESCRIPTOR_HANDLE cpu(UINT i)
+    {
+        D3D12_CPU_DESCRIPTOR_HANDLE at = plain->GetCPUDescriptorHandleForHeapStart();
+        at.ptr += (SIZE_T)i * step;
+        return at;
+    }
+    D3D12_GPU_DESCRIPTOR_HANDLE gpu(UINT i)
+    {
+        D3D12_GPU_DESCRIPTOR_HANDLE at = shown->GetGPUDescriptorHandleForHeapStart();
+        at.ptr += (UINT64)i * step;
+        return at;
+    }
+    void view(ID3D12Device *device, UINT i, ID3D12Resource *resource, const D3D12_UNORDERED_ACCESS_VIEW_DESC &desc)
+    {
+        D3D12_CPU_DESCRIPTOR_HANDLE at = shown->GetCPUDescriptorHandleForHeapStart();
+        at.ptr += (SIZE_T)i * step;
+        device->CreateUnorderedAccessView(resource, NULL, &desc, at);
+        device->CreateUnorderedAccessView(resource, NULL, &desc, cpu(i));
+    }
+    ~ClearHeaps()
+    {
+        if (shown) shown->Release();
+        if (plain) plain->Release();
+    }
+};
+
+static void uav_clear_buffers(ID3D12Device *device)
+{
+    static const struct Case {
+        const char *name;
+        DXGI_FORMAT format;
+        UINT stride; // 结构缓冲的步长；0 是类型缓冲或无类型
+        bool raw, is_float;
+        UINT first, count;
+        UINT u[4];
+        FLOAT f[4];
+    } cases[] = {
+        { "uavclear_buf_r32u", DXGI_FORMAT_R32_UINT, 0, false, false, 4, 8, { 0x11223344, 0x55667788, 9, 10 }, {} },
+        { "uavclear_buf_struct", DXGI_FORMAT_UNKNOWN, 8, false, false, 1, 3, { 0xaabbccdd, 1, 2, 3 }, {} },
+        // 无类型的原始缓冲（R32_TYPELESS 带 RAW）不问：CI 的真 Windows（WARP）清它时自己崩掉（2026-12-21，run 50858641715）
+        { "uavclear_buf_rg16u", DXGI_FORMAT_R16G16_UINT, 0, false, false, 2, 6, { 0x12345, 0x6789a, 1, 1 }, {} },
+        { "uavclear_buf_rgba8u", DXGI_FORMAT_R8G8B8A8_UINT, 0, false, false, 1, 2, { 0x101, 0x202, 0x3ff, 4 }, {} },
+        { "uavclear_buf_r32s", DXGI_FORMAT_R32_SINT, 0, false, false, 0, 3, { 0xfffffffe, 0, 0, 0 }, {} },
+        { "uavclear_buf_r32f", DXGI_FORMAT_R32_FLOAT, 0, false, true, 0, 4, {}, { 1.5f, 2.0f, 3.0f, 4.0f } },
+        { "uavclear_buf_rgba8", DXGI_FORMAT_R8G8B8A8_UNORM, 0, false, true, 3, 2, {}, { 0.2f, 0.4f, 2.0f, -1.0f } },
+        { "uavclear_buf_rgba16f", DXGI_FORMAT_R16G16B16A16_FLOAT, 0, false, true, 1, 2, {}, { 0.5f, -2.0f, 1000.0f, 1.0f } },
+        { "uavclear_buf_r32f_bits", DXGI_FORMAT_R32_FLOAT, 0, false, false, 1, 2, { 0x3f800000, 0, 0, 0 }, {} },
+        { "uavclear_buf_zero", DXGI_FORMAT_R32_UINT, 0, false, false, 3, 7, { 0, 1, 2, 3 }, {} }, // 清成 0：最常见的用法
+        { "uavclear_buf_r8u", DXGI_FORMAT_R8_UINT, 0, false, false, 5, 6, { 0x1ab, 0, 0, 0 }, {} }, // 起点和长度都不是 4 的倍数
+    };
+    const UINT bytes = 64;
+    static BYTE filled[64];
+    memset(filled, 0xee, sizeof filled);
+    // 一种一个命令列表：哪一种在真 Windows 上出事，别的照样有答案
+    for (const Case &c : cases) {
+        Submit gpu;
+        ClearHeaps heaps;
+        ID3D12Resource *fill = NULL, *readback = NULL, *buffer = NULL;
+        ID3D12GraphicsCommandList *list = NULL;
+        if (!gpu.open(device, D3D12_COMMAND_LIST_TYPE_DIRECT) || !heaps.open(device, 1) || !(fill = upload_bytes(device, filled, sizeof filled)) ||
+            !(readback = make_buffer(device, D3D12_HEAP_TYPE_READBACK, bytes, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_COPY_DEST)) ||
+            !(buffer = make_buffer(device, D3D12_HEAP_TYPE_DEFAULT, bytes, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_DEST)) ||
+            FAILED(device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, gpu.allocator, NULL, IID_PPV_ARGS(&list)))) {
+            line(c.name, "setup failed");
+            continue;
+        }
+        D3D12_UNORDERED_ACCESS_VIEW_DESC desc = {};
+        desc.Format = c.format;
+        desc.ViewDimension = D3D12_UAV_DIMENSION_BUFFER;
+        desc.Buffer.FirstElement = c.first;
+        desc.Buffer.NumElements = c.count;
+        desc.Buffer.StructureByteStride = c.stride;
+        desc.Buffer.Flags = c.raw ? D3D12_BUFFER_UAV_FLAG_RAW : D3D12_BUFFER_UAV_FLAG_NONE;
+        heaps.view(device, 0, buffer, desc);
+        list->SetDescriptorHeaps(1, &heaps.shown);
+        list->CopyBufferRegion(buffer, 0, fill, 0, bytes);
+        barrier(list, buffer, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+        if (c.is_float) list->ClearUnorderedAccessViewFloat(heaps.gpu(0), heaps.cpu(0), buffer, c.f, 0, NULL);
+        else list->ClearUnorderedAccessViewUint(heaps.gpu(0), heaps.cpu(0), buffer, c.u, 0, NULL);
+        barrier(list, buffer, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_SOURCE);
+        list->CopyBufferRegion(readback, 0, buffer, 0, bytes);
+        HRESULT hr = list->Close();
+        DWORD waited = gpu.run(list);
+        UINT32 *v = NULL;
+        HRESULT hr2 = readback->Map(0, NULL, (void **)&v);
+        char said[200] = "";
+        if (SUCCEEDED(hr2) && v) {
+            for (UINT k = 0; k < bytes / 4; k++) snprintf(said + strlen(said), sizeof said - strlen(said), " %08x", v[k]);
+            readback->Unmap(0, NULL);
+        }
+        line(c.name, "close=%08lx wait=%lu%s removed=%08lx", hr, waited, said, device->GetDeviceRemovedReason());
+        list->Release();
+        buffer->Release();
+        readback->Release();
+        fill->Release();
+    }
+}
+
+// 一张纹理清一回（或者几回），读回来每个子资源、每一片：有几个像素不再是 0xEE，头一个变了的像素在哪、是什么字节
+struct TextureClear {
+    D3D12_UNORDERED_ACCESS_VIEW_DESC view;
+    bool is_float;
+    UINT u[4];
+    FLOAT f[4];
+    UINT rect_count;
+    D3D12_RECT rects[2];
+};
+static void uav_clear_texture(ID3D12Device *device, const char *name, const D3D12_RESOURCE_DESC &desc, const TextureClear *clears, UINT clear_count)
+{
+    Submit gpu;
+    ClearHeaps heaps;
+    HRESULT made = E_FAIL;
+    ID3D12Resource *texture = NULL;
+    ID3D12GraphicsCommandList *list = NULL;
+    if (!gpu.open(device, D3D12_COMMAND_LIST_TYPE_DIRECT) || !heaps.open(device, clear_count) ||
+        !(texture = make_resource(device, desc, D3D12_RESOURCE_STATE_COPY_DEST, &made)) ||
+        FAILED(device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, gpu.allocator, NULL, IID_PPV_ARGS(&list)))) {
+        line(name, "setup failed made=%08lx", made);
+        return;
+    }
+    const UINT subresources = desc.MipLevels * (desc.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE3D ? 1 : desc.DepthOrArraySize);
+    Staged up, down;
+    bool ok = stage_upload(device, list, texture, 0, subresources, up, [](UINT, UINT, UINT, UINT) { return (BYTE)0xee; });
+    barrier(list, texture, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+    list->SetDescriptorHeaps(1, &heaps.shown);
+    for (UINT i = 0; i < clear_count; i++) {
+        const TextureClear &c = clears[i];
+        heaps.view(device, i, texture, c.view);
+        if (c.is_float) list->ClearUnorderedAccessViewFloat(heaps.gpu(i), heaps.cpu(i), texture, c.f, c.rect_count, c.rect_count ? c.rects : NULL);
+        else list->ClearUnorderedAccessViewUint(heaps.gpu(i), heaps.cpu(i), texture, c.u, c.rect_count, c.rect_count ? c.rects : NULL);
+    }
+    barrier(list, texture, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_SOURCE);
+    ok = ok && stage_readback(device, list, texture, 0, subresources, down);
+    HRESULT hr = list->Close();
+    DWORD waited = gpu.run(list);
+    char said[900] = "";
+    if (ok && SUCCEEDED(down.buffer->Map(0, NULL, (void **)&down.mapped)) && down.mapped) {
+        for (UINT i = 0; i < subresources; i++) {
+            const UINT width = down.layouts[i].Footprint.Width, pixel = (UINT)(down.sizes[i] / width);
+            for (UINT z = 0; z < down.layouts[i].Footprint.Depth; z++) {
+                UINT changed = 0, fx = 0, fy = 0;
+                const BYTE *first = NULL;
+                for (UINT y = 0; y < down.rows[i]; y++)
+                    for (UINT x = 0; x < width; x++) {
+                        const BYTE *at = down.at(i, z, y) + x * pixel;
+                        bool same = true;
+                        for (UINT b = 0; b < pixel; b++) same = same && at[b] == 0xee;
+                        if (same) continue;
+                        if (!changed++) first = at, fx = x, fy = y;
+                    }
+                size_t used = strlen(said);
+                snprintf(said + used, sizeof said - used, " %u.%u=%u", i, z, changed);
+                if (first) {
+                    used = strlen(said);
+                    snprintf(said + used, sizeof said - used, "@%u,%u:", fx, fy);
+                    for (UINT b = 0; b < pixel; b++) snprintf(said + strlen(said), sizeof said - strlen(said), "%02x", first[b]);
+                }
+            }
+        }
+        down.buffer->Unmap(0, NULL);
+        down.mapped = NULL;
+    }
+    line(name, "close=%08lx wait=%lu%s removed=%08lx", hr, waited, said, device->GetDeviceRemovedReason());
+    list->Release();
+    texture->Release();
+}
+
+static void uav_clear_textures(ID3D12Device *device)
+{
+    const D3D12_RESOURCE_FLAGS rw = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
+    auto flat = [](DXGI_FORMAT format, UINT mip) {
+        D3D12_UNORDERED_ACCESS_VIEW_DESC view = {};
+        view.Format = format;
+        view.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D;
+        view.Texture2D.MipSlice = mip;
+        return view;
+    };
+    { // 整数纹理：清第 1 级；再在第 0 级清两块矩形
+        TextureClear clears[2] = { { flat(DXGI_FORMAT_R8G8B8A8_UINT, 1), false, { 0x101, 0x202, 0x3ff, 4 }, {}, 0, {} },
+                                   { flat(DXGI_FORMAT_R8G8B8A8_UINT, 0), false, { 9, 8, 7, 6 }, {}, 2, { { 1, 1, 3, 2 }, { 6, 5, 8, 8 } } } };
+        uav_clear_texture(device, "uavclear_tex_rgba8u", texture_desc(D3D12_RESOURCE_DIMENSION_TEXTURE2D, DXGI_FORMAT_R8G8B8A8_UINT, 8, 8, 1, 2, rw), clears, 2);
+    }
+    { // 浮点
+        TextureClear clears[1] = { { flat(DXGI_FORMAT_R16G16B16A16_FLOAT, 0), true, {}, { 0.5f, -2.0f, 1000.0f, 1.0f }, 0, {} } };
+        uav_clear_texture(device, "uavclear_tex_rgba16f", texture_desc(D3D12_RESOURCE_DIMENSION_TEXTURE2D, DXGI_FORMAT_R16G16B16A16_FLOAT, 4, 4, 1, 1, rw), clears, 1);
+    }
+    { // 归一化：过了头的夹住
+        TextureClear clears[1] = { { flat(DXGI_FORMAT_R8G8B8A8_UNORM, 0), true, {}, { 0.2f, 0.4f, 2.0f, -1.0f }, 0, {} } };
+        uav_clear_texture(device, "uavclear_tex_rgba8", texture_desc(D3D12_RESOURCE_DIMENSION_TEXTURE2D, DXGI_FORMAT_R8G8B8A8_UNORM, 4, 4, 1, 1, rw), clears, 1);
+    }
+    { // 三个分量挤在 32 位里的浮点
+        TextureClear clears[1] = { { flat(DXGI_FORMAT_R11G11B10_FLOAT, 0), true, {}, { 1.0f, 0.5f, 2.0f, 0.0f }, 0, {} } };
+        uav_clear_texture(device, "uavclear_tex_r11g11b10f", texture_desc(D3D12_RESOURCE_DIMENSION_TEXTURE2D, DXGI_FORMAT_R11G11B10_FLOAT, 4, 4, 1, 1, rw), clears, 1);
+    }
+    { // 三维纹理：视图只看第 1、2 片
+        TextureClear clears[1] = { { {}, false, { 7, 0, 0, 0 }, {}, 0, {} } };
+        clears[0].view.Format = DXGI_FORMAT_R32_UINT;
+        clears[0].view.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE3D;
+        clears[0].view.Texture3D.FirstWSlice = 1;
+        clears[0].view.Texture3D.WSize = 2;
+        uav_clear_texture(device, "uavclear_tex_volume", texture_desc(D3D12_RESOURCE_DIMENSION_TEXTURE3D, DXGI_FORMAT_R32_UINT, 4, 4, 4, 1, rw), clears, 1);
+    }
+    { // 三维纹理：整个，带一块矩形（每一片都清这一块）
+        TextureClear clears[1] = { { {}, false, { 5, 0, 0, 0 }, {}, 1, { { 1, 0, 3, 2 } } } };
+        clears[0].view.Format = DXGI_FORMAT_R32_UINT;
+        clears[0].view.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE3D;
+        clears[0].view.Texture3D.WSize = (UINT)-1;
+        uav_clear_texture(device, "uavclear_tex_volume_rect", texture_desc(D3D12_RESOURCE_DIMENSION_TEXTURE3D, DXGI_FORMAT_R32_UINT, 4, 4, 2, 1, rw), clears, 1);
+    }
+    { // 数组：视图只看第 1 层
+        TextureClear clears[1] = { { {}, true, {}, { 2.5f, 0, 0, 0 }, 0, {} } };
+        clears[0].view.Format = DXGI_FORMAT_R32_FLOAT;
+        clears[0].view.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2DARRAY;
+        clears[0].view.Texture2DArray.FirstArraySlice = 1;
+        clears[0].view.Texture2DArray.ArraySize = 1;
+        uav_clear_texture(device, "uavclear_tex_array", texture_desc(D3D12_RESOURCE_DIMENSION_TEXTURE2D, DXGI_FORMAT_R32_FLOAT, 4, 4, 3, 1, rw), clears, 1);
+    }
+    { // 整数的清法用在浮点、归一化格式上：不换格式，照位数取低位
+        TextureClear clears[1] = { { flat(DXGI_FORMAT_R32_FLOAT, 0), false, { 0x3f800000, 0, 0, 0 }, {}, 0, {} } };
+        uav_clear_texture(device, "uavclear_tex_r32f_bits", texture_desc(D3D12_RESOURCE_DIMENSION_TEXTURE2D, DXGI_FORMAT_R32_FLOAT, 4, 4, 1, 1, rw), clears, 1);
+        TextureClear more[1] = { { flat(DXGI_FORMAT_R8G8B8A8_UNORM, 0), false, { 0x80, 0x1ff, 0, 0x40 }, {}, 0, {} } };
+        uav_clear_texture(device, "uavclear_tex_rgba8_bits", texture_desc(D3D12_RESOURCE_DIMENSION_TEXTURE2D, DXGI_FORMAT_R8G8B8A8_UNORM, 4, 4, 1, 1, rw), more, 1);
+    }
+}
+
 // 无类型纹理：建成 R8G8B8A8_TYPELESS、B8G8R8A8_TYPELESS，渲染目标视图分别用 UNORM 和 UNORM_SRGB 清成 (0.5, 0.25, 1, 0)，读回一个像素的字节
 static void typeless_views(ID3D12Device *device)
 {
@@ -4899,8 +5141,55 @@ static void upload_and_read_back(ID3D12Device *device)
     queue->Release();
 }
 
+// 只在本机用（--long <z>，不进和真 Windows 比的那些行）：交一个要 GPU 做很久的算（1 x 65535 x z 组，每组 64 个线程），
+// 看「GPU 卡住的保险」放不放行：等了多久、围栏走到哪、设备说没说挂起；再交一个小的，看它还卡不卡
+static int long_dispatch(ID3D12Device *device, UINT z)
+{
+    Submit gpu;
+    ID3D12RootSignature *root = NULL;
+    ID3D12PipelineState *pipeline = NULL;
+    ID3D12GraphicsCommandList *list = NULL;
+    D3D12_COMPUTE_PIPELINE_STATE_DESC pso = {};
+    pso.CS = { compute_cs_dxil, sizeof compute_cs_dxil };
+    ID3D12Resource *output = make_buffer(device, D3D12_HEAP_TYPE_DEFAULT, 64 * 4, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+    if (!gpu.open(device, D3D12_COMMAND_LIST_TYPE_DIRECT) || !output ||
+        FAILED(device->CreateRootSignature(0, compute_cs_dxil, sizeof compute_cs_dxil, IID_PPV_ARGS(&root))) || !(pso.pRootSignature = root) ||
+        FAILED(device->CreateComputePipelineState(&pso, IID_PPV_ARGS(&pipeline))) ||
+        FAILED(device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, gpu.allocator, pipeline, IID_PPV_ARGS(&list)))) {
+        line("long_dispatch", "setup failed");
+        return 1;
+    }
+    const UINT params[2] = { 3, 7 };
+    for (int round = 0; round < 2; round++) {
+        if (round) list->Reset(gpu.allocator, pipeline);
+        list->SetComputeRootSignature(root);
+        list->SetComputeRoot32BitConstants(0, 2, params, 0);
+        list->SetComputeRootUnorderedAccessView(1, output->GetGPUVirtualAddress());
+        list->Dispatch(1, round ? 1 : 65535, round ? 1 : z);
+        HRESULT hr = list->Close();
+        ULONGLONG before = GetTickCount64();
+        DWORD waited = gpu.run(list);
+        ULONGLONG took = GetTickCount64() - before;
+        line(round ? "long_dispatch_after" : "long_dispatch", "z=%u close=%08lx wait=%lu ms=%llu fence_max=%d removed=%08lx", round ? 1 : z, hr, waited,
+             (unsigned long long)took, gpu.fence->GetCompletedValue() == ~0ull, device->GetDeviceRemovedReason());
+    }
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
+    if (argc > 2 && !strcmp(argv[1], "--long")) {
+        IDXGIFactory4 *factory = NULL;
+        IDXGIAdapter1 *adapter = NULL;
+        ID3D12Device *device = NULL;
+        if (FAILED(CreateDXGIFactory2(0, IID_PPV_ARGS(&factory))) || FAILED(factory->EnumAdapters1(0, &adapter)) ||
+            FAILED(D3D12CreateDevice(adapter, D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&device))))
+            return 1;
+        int result = long_dispatch(device, (UINT)atoi(argv[2]));
+        if (argc > 3) Sleep((DWORD)atoi(argv[3])); // 再赖着不走这么多毫秒：看保险会不会把不退的进程停掉
+        line("long_dispatch_left", "%d", result);
+        return result;
+    }
     bool warp = argc > 1 && !strcmp(argv[1], "--warp");
     IDXGIFactory4 *factory = NULL;
     HRESULT hr = CreateDXGIFactory2(0, IID_PPV_ARGS(&factory));
@@ -5009,6 +5298,8 @@ int main(int argc, char **argv)
     device_identity(device, adapter);
     swap_chain(device, factory);
     pipeline_stream(device);
+    uav_clear_buffers(device);
+    uav_clear_textures(device);
     line("release", "%lu", device->Release());
     printf("END\tok\n");
     return 0;

@@ -249,6 +249,15 @@ struct DescriptorHeap final : Com<Stub_ID3D12DescriptorHeap> {
     }
 };
 
+// GPU 卡住了（Mac 那一半发现交出去的命令太久没做完，见 unix/gpu.mm「GPU 卡住的保险」）：照 Windows 上 GPU 没反应被系统重置以后的样子答——
+// GetDeviceRemovedReason 答 DXGI_ERROR_DEVICE_HUNG，Present 答 DXGI_ERROR_DEVICE_REMOVED，围栏走到 UINT64_MAX
+// （文档「ID3D12Fence::GetCompletedValue」：设备没了答 UINT64_MAX），等着的都放行，程序自己收场
+static LONG device_hung;
+static void mark_hung()
+{
+    if (InterlockedExchange(&device_hung, 1) == 0) kgpu_trace("GPU 卡住了：交出去的命令太久没做完，不再往 GPU 交，报设备挂起（DXGI_ERROR_DEVICE_HUNG）");
+}
+
 struct Fence final : Com<Stub_ID3D12Fence1> {
     CRITICAL_SECTION lock;
     UINT64 value;
@@ -644,6 +653,44 @@ struct CommandList final : Com<Stub_ID3D12GraphicsCommandList7> {
             op->stencil = stencil;
         }
     }
+    // 清可读写视图：视图的内容在调用的这一刻读出来（给的两个句柄指的是同一个视图，读 CPU 那一个）
+    void clear_view(D3D12_CPU_DESCRIPTOR_HANDLE view, ID3D12Resource *resource, const void *values, bool is_float, UINT rect_count, const D3D12_RECT *rects)
+    {
+        const Slot *slot = (const Slot *)view.ptr;
+        if (!resource || !slot || !values || (slot->kind != KGPU_DESCRIPTOR_RW_BUFFER && slot->kind != KGPU_DESCRIPTOR_RW_TEXTURE)) return;
+        Resource *target = static_cast<Resource *>(resource);
+        if (!rects) rect_count = 0;
+        auto *op = push<kgpu_op_clear_view>(KGPU_OP_CLEAR_VIEW, rect_count * 16);
+        if (!op) return;
+        memcpy(op->values, values, sizeof op->values);
+        op->is_float = is_float;
+        op->format = slot->format;
+        op->rect_count = rect_count;
+        int32_t *out = (int32_t *)(op + 1);
+        for (UINT i = 0; i < rect_count; i++) out[i * 4] = rects[i].left, out[i * 4 + 1] = rects[i].top, out[i * 4 + 2] = rects[i].right, out[i * 4 + 3] = rects[i].bottom;
+        if (slot->kind == KGPU_DESCRIPTOR_RW_BUFFER) {
+            op->is_buffer = 1;
+            op->object = target->object;
+            op->offset = slot->offset;
+            op->bytes = slot->size ? slot->size : target->desc.Width > slot->offset ? target->desc.Width - slot->offset : 0;
+        } else {
+            op->object = slot->object;
+            op->first_slice = (uint32_t)slot->offset;
+            op->slices = slot->size;
+        }
+    }
+    void __stdcall ClearUnorderedAccessViewUint(D3D12_GPU_DESCRIPTOR_HANDLE, D3D12_CPU_DESCRIPTOR_HANDLE view, ID3D12Resource *resource, const UINT values[4], UINT rect_count,
+                                                const D3D12_RECT *rects) override
+    {
+        clear_view(view, resource, values, false, rect_count, rects);
+    }
+    void __stdcall ClearUnorderedAccessViewFloat(D3D12_GPU_DESCRIPTOR_HANDLE, D3D12_CPU_DESCRIPTOR_HANDLE view, ID3D12Resource *resource, const FLOAT values[4], UINT rect_count,
+                                                 const D3D12_RECT *rects) override
+    {
+        clear_view(view, resource, values, true, rect_count, rects);
+    }
+    // 文档「ID3D12GraphicsCommandList::DiscardResource」：告诉驱动这块内容不用留了，留不留都对。我们留着
+    void __stdcall DiscardResource(ID3D12Resource *, const D3D12_DISCARD_REGION *) override {}
     void __stdcall OMSetStencilRef(UINT value) override
     {
         if (auto *op = push<kgpu_op_stencil_ref>(KGPU_OP_STENCIL_REF)) op->value = value;
@@ -838,6 +885,7 @@ struct CommandQueue final : Com<Stub_ID3D12CommandQueue> {
     {
         kgpu_execute args = { (uint64_t)(uintptr_t)stream, bytes, 0, 0, 0, {} };
         kgpu_call(KGPU_EXECUTE, &args);
+        if (args.hung) mark_hung();
         if (args.ticket) last_ticket = args.ticket;
         // GPU 没做成的命令缓冲记进调用记录：头 5 个每个记，以后每满 100 个记一次
         static LONG told = 0;
@@ -944,9 +992,10 @@ struct CommandQueue final : Com<Stub_ID3D12CommandQueue> {
                 WaitForSingleObject(queue->signal_line.has_work, INFINITE);
                 continue;
             }
-            kgpu_wait wait = { work->ticket };
+            kgpu_wait wait = { work->ticket, 0, 0 };
             if (work->ticket) kgpu_call(KGPU_WAIT_IDLE, &wait);
-            work->fence->Signal(work->value);
+            if (wait.hung) mark_hung();
+            work->fence->Signal(device_hung ? UINT64_MAX : work->value);
             forget(work);
         }
         return 0;
@@ -1029,7 +1078,7 @@ struct Device final : Com<Stub_ID3D12Device10> {
         *__ret = kgpu_adapter_luid();
         return __ret;
     }
-    HRESULT __stdcall GetDeviceRemovedReason() override { return S_OK; }
+    HRESULT __stdcall GetDeviceRemovedReason() override { return device_hung ? DXGI_ERROR_DEVICE_HUNG : S_OK; }
 
     template <class T> static HRESULT made(T *object, REFIID iid, void **out)
     {
@@ -1616,6 +1665,8 @@ struct Device final : Com<Stub_ID3D12Device10> {
         slot->kind = KGPU_DESCRIPTOR_RW_TEXTURE;
         if (desc && desc->ViewDimension == D3D12_UAV_DIMENSION_TEXTURE2D) slot->mip = (uint16_t)desc->Texture2D.MipSlice;
         describe(slot);
+        // 三维纹理的视图看哪几片：着色器那边还是整张，清视图（ClearUnorderedAccessView*）只清这几片。纹理的格子用不着 offset、size，借来放
+        if (desc && desc->ViewDimension == D3D12_UAV_DIMENSION_TEXTURE3D) slot->offset = desc->Texture3D.FirstWSlice, slot->size = desc->Texture3D.WSize;
     }
     void __stdcall CreateConstantBufferView(const D3D12_CONSTANT_BUFFER_VIEW_DESC *desc, D3D12_CPU_DESCRIPTOR_HANDLE to) override
     {
@@ -2271,6 +2322,7 @@ struct SwapChain final : Com<Stub_IDXGISwapChain4> {
     UINT latency = 3;
     HANDLE latency_event = NULL;
     UINT presents = 0;
+    DWORD frames_since = 0;
     ~SwapChain()
     {
         drop_buffers();
@@ -2347,6 +2399,12 @@ struct SwapChain final : Com<Stub_IDXGISwapChain4> {
         if (sync > 4) return DXGI_ERROR_INVALID_CALL;
         if (flags & DXGI_PRESENT_TEST) return S_OK; // 真 Windows：只试一下，序号不往前走
         if (presents++ < 3) kgpu_trace("交换链 Present 第 %u 次 同步 %u 标志 %x", presents, sync, flags);
+        // 每 600 帧往调用记录里记一行用了多久：量帧率不用另外的工具（没开调用记录时 kgpu_trace 什么都不做）
+        if (presents % 600 == 0) {
+            DWORD now = GetTickCount();
+            if (frames_since) kgpu_trace("交换链 这 600 帧用了 %lu 毫秒（到第 %u 帧）", (unsigned long)(now - frames_since), presents);
+            frames_since = now;
+        }
         struct kgpu_op_present op = {};
         op.head.op = KGPU_OP_PRESENT;
         op.head.bytes = sizeof op;
@@ -2359,7 +2417,7 @@ struct SwapChain final : Com<Stub_IDXGISwapChain4> {
             LeaveCriticalSection(&queue->lock);
         }
         index = (index + 1) % desc.BufferCount;
-        return S_OK;
+        return device_hung ? DXGI_ERROR_DEVICE_REMOVED : S_OK;
     }
     HRESULT __stdcall Present1(UINT sync, UINT flags, const DXGI_PRESENT_PARAMETERS *) override { return Present(sync, flags); }
     HRESULT __stdcall GetDesc1(DXGI_SWAP_CHAIN_DESC1 *out) override

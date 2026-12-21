@@ -197,11 +197,14 @@ struct kgpu_execute {
     char why[96];    /* 出：最近一次没做成的原因，failed 不是 0 才有 */
     uint32_t errors; /* 出：这一串里没做的命令几条（画、算缺管线、资源找不到这些）；error 是最后一条的命令号 */
     char error_why[160]; /* 出：最后一条没做的原因 */
+    uint32_t hung;       /* 出：1 是 GPU 卡住了（交出去的命令太久没做完）：这一次没交，以后也不交，Windows 那一半报设备挂起 */
+    uint32_t reserved;
 };
 
 /* 等到某一号交的做完（连同做完以后在 CPU 上解析的时间戳） */
 struct kgpu_wait {
     uint64_t ticket;
+    uint32_t hung, reserved; /* 出：1 是没等到，GPU 卡住了 */
 };
 
 /* 描述符堆里的一格（32 字节，和真 Windows 答的 GetDescriptorHandleIncrementSize 一样大）。Windows 那一半建视图时写，
@@ -284,6 +287,21 @@ enum {
     KGPU_OP_PRESENT,             /* struct kgpu_op_present */
     KGPU_OP_BLEND_FACTOR,        /* struct kgpu_op_blend_factor */
     KGPU_OP_DESCRIPTOR_HEAPS,    /* struct kgpu_op_descriptor_heaps */
+    KGPU_OP_CLEAR_VIEW,          /* struct kgpu_op_clear_view，后面跟着 rect_count 个矩形（每个 4 个 int32：左、上、右、下） */
+};
+
+/* ClearUnorderedAccessViewUint、ClearUnorderedAccessViewFloat：把可读写视图看到的那一段缓冲、那一级纹理填成一个数。
+ * 整数的清法不换格式，照各分量的位数取低位；浮点的清法照格式换（真 Windows 的答案在探针 uavclear_*）。
+ * 缓冲：object 是缓冲，从 offset 起 bytes 字节，format 是视图的格式（0 和无类型的只用头一个数，4 字节一格）。
+ * 纹理：object 是视图（只有那一级 mip、那几层），三维纹理从第 first_slice 片起 slices 片（0 或全 1 是到最后） */
+struct kgpu_op_clear_view {
+    struct kgpu_op head;
+    uint64_t object;
+    uint64_t offset, bytes;
+    uint32_t values[4]; /* 整数的清法：原数；浮点的清法：四个 float 的位 */
+    uint32_t first_slice, slices;
+    uint8_t is_float, is_buffer, format, reserved;
+    uint32_t rect_count;
 };
 
 /* SetDescriptorHeaps：着色器从堆里按下标取资源时读的那两块（KGPU_HEAP_MEMORY 给的句柄；0 是没有） */
