@@ -12,8 +12,11 @@
 #include "../kgpu.h"
 #include "../dxil/dxil.h"
 #include <condition_variable>
+#include <deque>
+#include <functional>
 #include <map>
 #include <memory>
+#include <thread>
 #include <mutex>
 #include <pthread.h>
 #include <set>
@@ -715,6 +718,8 @@ static unsigned heap_memory(void *raw)
     std::vector<kdxil::HeapView> fragment_heaps, compute_heaps;                          // 着色器从描述符堆里取资源：这几个槽绑当前的堆
     MTLSize threads;                                                                     // 计算着色器一组几个线程
     uint8_t vertex_index[KGPU_INPUT_SLOTS]; // D3D 的输入槽 → Metal 的第几个顶点缓冲位置（0xff 是没用到）
+    bool is_compute;                        // 后台建的时候 compute 先是 nil，靠这个分图形、计算
+    std::shared_ptr<struct LaterBuild> later; // 不是 nullptr：苹果那边的编译放到了后台（later_threads），交命令前要等它建完
 }
 @property(strong) id<MTLRenderPipelineState> state;
 @property(strong) id<MTLComputePipelineState> compute;
@@ -830,10 +835,11 @@ struct CompileNote {
 // 键是着色器字节的两个互不相干的 64 位摘要加长度；值是翻译的结果（源码编完就丢）和编好的函数，编不成的也留着（连同原因），免得每次重试。
 struct CompiledShader {
     std::mutex building; // 头一个来的拿着它翻、编，同时来要同一个的等它
-    bool done = false;
-    kdxil::Shader shader;
+    bool translated = false, compiled = false;
+    kdxil::Shader shader;        // 翻译的结果；编完以后源码清掉，只留资源、输入输出这些
+    std::vector<uint8_t> dxil;   // 后台编的：着色器字节的一份拷贝（程序建完管线可以把它放了），编的时候再翻一遍拿源码
     id<MTLFunction> function = nil;
-    std::string problem; // function 是 nil 时说给程序的原因（不带「哪种着色器」的前缀）
+    std::string problem; // 翻不成、编不成时说给程序的原因（不带「哪种着色器」的前缀）
 };
 struct ShaderKey {
     uint64_t a, b, size;
@@ -861,19 +867,135 @@ static std::shared_ptr<CompiledShader> compiled_shader(uint64_t bytes, uint64_t 
         auto oldest = kept.begin();
         for (auto one = kept.begin(); one != kept.end(); ++one)
             if (one->second.second < oldest->second.second) oldest = one;
-        kept.erase(oldest); // 正拿着它的线程手里还有一份，不会用到一半没了
+        kept.erase(oldest); // 正拿着它的线程、等着后台编的管线手里还有一份，不会用到一半没了
     }
     auto made = std::make_shared<CompiledShader>();
     kept[key] = { made, ++uses };
     return made;
 }
 
-static id<MTLFunction> shader_function(struct kgpu_pipeline_create *args, const char *which, uint64_t bytes, uint64_t size, kdxil::Shader &shader)
+// 苹果那边编着色器库：翻出来的源码交给系统。调之前拿着 compiled->building，源码在 compiled->shader.msl
+static void compile_library(CompiledShader &compiled, uint64_t note_bytes, uint64_t note_size)
+{
+    NSError *failed = nil;
+    NSString *source = [NSString stringWithUTF8String:compiled.shader.msl.c_str()];
+    // 探路用（手册 v5-60）：KEAINIE_D3D12_FRESH_SHADERS 设了，就在源码末尾加一行随机注释。系统按源码把编好的着色器存在磁盘上（v5-48 量的），
+    // 第二次起根本不去编；量「第一次用」的时间、看系统的编译服务怎么涨怎么退时，要让缓存帮不上。平常不设
+    static const bool fresh = getenv("KEAINIE_D3D12_FRESH_SHADERS") != nullptr;
+    if (fresh) source = [source stringByAppendingFormat:@"\n// %u %u\n", arc4random(), arc4random()];
+    id<MTLLibrary> library;
+    {
+        CompileNote note("着色器库", note_bytes, note_size);
+        library = [device() newLibraryWithSource:source options:compile_options(compiled.shader.msl_version) error:&failed];
+    }
+    if (library) {
+        compiled.function = [library newFunctionWithName:@"keainie_main"];
+        if (!compiled.function) compiled.problem = "编出来的库里没有 keainie_main";
+    } else compiled.problem = std::string("翻出来的 Metal 编不过：") + (failed.localizedDescription.UTF8String ?: "");
+    compiled.compiled = true;
+    compiled.shader.msl.clear(); // 源码一百多 KB，编完用不着了
+    compiled.shader.msl.shrink_to_fit();
+}
+
+// 管线放到后台建（手册 v5-62）：建管线时只翻译（要拿资源、输入输出，翻不了当场答错），苹果那边的编译和建管线放到后台，
+// 建管线马上答成功；交命令之前，这批命令要用的管线没建好就当场建（插到最前），在后台建着就等它。
+// 凭什么：大游戏开头一口气建几万个管线，程序等着每一个答完。影之刃零全新编要二十多分钟、进不了主菜单；放到后台以后两分钟过了
+// 这一关、进了主菜单，交命令前等管线一共 0.9 秒、最长一次 0.18 秒。
+// 后台几个线程：默认 CPU 核数的一半（编译真正花在系统的编译服务里，它自己再分核）；KEAINIE_D3D12_LATER_PIPELINES 可以改，
+// 0 是只在用到时建，-1 是和以前一样建管线时当场编完（比对、查毛病用）
+static int later_threads()
+{
+    static const int threads = [] {
+        const char *v = getenv("KEAINIE_D3D12_LATER_PIPELINES");
+        if (v && *v) return atoi(v);
+        long cores = sysconf(_SC_NPROCESSORS_ONLN);
+        return (int)MAX(1L, cores / 2);
+    }();
+    return threads;
+}
+struct LaterBuild {
+    std::mutex lock;
+    std::condition_variable finished;
+    int phase = 0; // 0 排着队，1 有线程在建，2 建完（成不成都算）
+    std::function<void()> work;
+};
+static std::mutex later_lock;
+static std::condition_variable later_wake;
+static std::deque<std::weak_ptr<LaterBuild>> later_queue; // 管线放掉了就不用建了
+static std::atomic<uint32_t> later_failed{ 0 };
+static void later_run(const std::shared_ptr<LaterBuild> &build) // 拿到 phase 1 的线程调
+{
+    @autoreleasepool {
+        build->work();
+    }
+    std::lock_guard<std::mutex> hold(build->lock);
+    build->work = nullptr; // 里面拿着着色器和描述，建完放掉
+    build->phase = 2;
+    build->finished.notify_all();
+}
+static void later_ready(const std::shared_ptr<LaterBuild> &build) // 用之前：没开始就自己建，在建就等，建完直接回
+{
+    std::unique_lock<std::mutex> hold(build->lock);
+    if (build->phase == 2) return;
+    CompileNote note(build->phase == 0 ? "等管线（自己建）" : "等管线（后台在建）");
+    if (build->phase == 0) {
+        build->phase = 1;
+        hold.unlock();
+        later_run(build);
+        return;
+    }
+    build->finished.wait(hold, [&] { return build->phase == 2; });
+}
+static void later_urgent(const std::vector<std::shared_ptr<LaterBuild>> &builds)
+{
+    if (later_threads() > 0) {
+        std::lock_guard<std::mutex> hold(later_lock);
+        for (auto one = builds.rbegin(); one != builds.rend(); ++one) later_queue.push_front(*one);
+        later_wake.notify_all();
+    }
+    for (const auto &build : builds) later_ready(build);
+}
+static void later_add(const std::shared_ptr<LaterBuild> &build)
+{
+    static std::once_flag started;
+    std::call_once(started, [] {
+        for (int i = 0; i < later_threads(); i++) {
+            std::thread([] {
+                pthread_set_qos_class_self_np(QOS_CLASS_UTILITY, 0); // 比画画、程序自己的线程让一步
+                for (;;) {
+                    std::shared_ptr<LaterBuild> build;
+                    {
+                        std::unique_lock<std::mutex> hold(later_lock);
+                        later_wake.wait(hold, [] { return !later_queue.empty(); });
+                        build = later_queue.front().lock();
+                        later_queue.pop_front();
+                    }
+                    if (!build) continue;
+                    {
+                        std::lock_guard<std::mutex> hold(build->lock);
+                        if (build->phase != 0) continue; // 已经被要用的线程拿去建了
+                        build->phase = 1;
+                    }
+                    later_run(build);
+                }
+            }).detach();
+        }
+    });
+    if (later_threads() <= 0) return;
+    std::lock_guard<std::mutex> hold(later_lock);
+    later_queue.push_back(build);
+    later_wake.notify_one();
+}
+
+// 翻译（当场做：要拿资源、输入输出）。later 是 false 时连苹果那边一起编完；是 true 时留一份字节，编放到 shader_compile。
+// 翻不成、编不成答 nullptr，原因写进 args
+static std::shared_ptr<CompiledShader> shader_translate(struct kgpu_pipeline_create *args, const char *which, uint64_t bytes, uint64_t size,
+                                                       kdxil::Shader &shader, bool later)
 {
     std::shared_ptr<CompiledShader> compiled = compiled_shader(bytes, size);
     std::lock_guard<std::mutex> hold(compiled->building);
-    if (!compiled->done) {
-        compiled->done = true;
+    if (!compiled->translated) {
+        compiled->translated = true;
         std::string error;
         bool translated;
         {
@@ -885,27 +1007,48 @@ static id<MTLFunction> shader_function(struct kgpu_pipeline_create *args, const 
         } else if (!compiled->shader.missing.empty()) {
             compiled->problem = "翻译还不会：";
             for (const std::string &what : compiled->shader.missing) compiled->problem += what + "；";
-        } else {
-            NSError *failed = nil;
-            NSString *source = [NSString stringWithUTF8String:compiled->shader.msl.c_str()];
-            // 探路用（手册 v5-60）：KEAINIE_D3D12_FRESH_SHADERS 设了，就在源码末尾加一行随机注释。系统按源码把编好的着色器存在磁盘上（v5-48 量的），
-            // 第二次起根本不去编；量「第一次用」的时间、看系统的编译服务怎么涨怎么退时，要让缓存帮不上。平常不设
-            static const bool fresh = getenv("KEAINIE_D3D12_FRESH_SHADERS") != nullptr;
-            if (fresh) source = [source stringByAppendingFormat:@"\n// %u %u\n", arc4random(), arc4random()];
-            id<MTLLibrary> library;
-            {
-                CompileNote note("着色器库", bytes, size);
-                library = [device() newLibraryWithSource:source options:compile_options(compiled->shader.msl_version) error:&failed];
-            }
-            if (library) compiled->function = [library newFunctionWithName:@"keainie_main"];
-            else compiled->problem = std::string("翻出来的 Metal 编不过：") + (failed.localizedDescription.UTF8String ?: "");
+        } else if (later) {
+            compiled->dxil.assign((const uint8_t *)(uintptr_t)bytes, (const uint8_t *)(uintptr_t)bytes + size);
+            compiled->shader.msl.clear(); // 后台编的时候再翻一遍，排队时不留一百多 KB 的源码
+            compiled->shader.msl.shrink_to_fit();
         }
-        compiled->shader.msl.clear(); // 源码一百多 KB，编完用不着了
-        compiled->shader.msl.shrink_to_fit();
+    }
+    if (compiled->problem.empty() && !later && !compiled->compiled) {
+        if (compiled->shader.msl.empty()) { // 以前按后台编翻过、源码丢了
+            std::string error;
+            kdxil::translate(compiled->dxil.data(), compiled->dxil.size(), compiled->shader, error);
+        }
+        compile_library(*compiled, bytes, size);
+        compiled->dxil.clear();
+        compiled->dxil.shrink_to_fit();
+    }
+    if (!compiled->problem.empty()) {
+        say(args, [NSString stringWithFormat:@"%@ %@", @(which), @(compiled->problem.c_str())]); // %s 按系统默认编码读，不是 UTF-8
+        return nullptr;
     }
     shader = compiled->shader;
-    if (!compiled->function) say(args, [NSString stringWithFormat:@"%@ %@", @(which), @(compiled->problem.c_str())]); // %s 按系统默认编码读，不是 UTF-8
-    return compiled->function;
+    return compiled;
+}
+// 后台编：拿着翻译结果编苹果那边的库（别的管线可能已经编过同一个）。编不成答 nil，原因在 compiled->problem
+static id<MTLFunction> shader_compile(CompiledShader &compiled)
+{
+    std::lock_guard<std::mutex> hold(compiled.building);
+    if (!compiled.compiled && compiled.problem.empty()) {
+        std::string error;
+        kdxil::Shader again;
+        if (!kdxil::translate(compiled.dxil.data(), compiled.dxil.size(), again, error)) compiled.problem = "第二遍翻不了：" + error;
+        else {
+            compiled.shader.msl = std::move(again.msl);
+            compile_library(compiled, (uint64_t)(uintptr_t)compiled.dxil.data(), compiled.dxil.size());
+        }
+        compiled.dxil.clear();
+        compiled.dxil.shrink_to_fit();
+    }
+    return compiled.function;
+}
+static void later_failure(const char *what, const std::string &why)
+{
+    if (later_failed++ < 5) fprintf(stderr, "keainie-d3d12: 后台建的%s没建成：%s\n", what, why.c_str());
 }
 
 // 混合因子（D3D12_BLEND 的数 → Metal）。对透明度那一路，*_COLOR 用的是透明度，两边一样
@@ -966,8 +1109,34 @@ static unsigned pipeline_create(void *raw)
     @autoreleasepool {
         if (args->cs) {
             kdxil::Shader cs;
-            id<MTLFunction> function = shader_function(args, "计算着色器", args->cs, args->cs_bytes, cs);
-            if (!function) return STATUS_NOT_SUPPORTED;
+            bool later = later_threads() >= 0;
+            std::shared_ptr<CompiledShader> code = shader_translate(args, "计算着色器", args->cs, args->cs_bytes, cs, later);
+            if (!code) return STATUS_NOT_SUPPORTED;
+            if (later) {
+                KeainiePipeline *pipeline = [KeainiePipeline new];
+                pipeline->is_compute = true;
+                pipeline->compute_resources = cs.resources;
+                pipeline->compute_heaps = cs.heap_views;
+                pipeline->threads = MTLSizeMake(cs.threads[0], cs.threads[1], cs.threads[2]);
+                __weak KeainiePipeline *weak = pipeline; // 程序放掉了管线就不建；强引用会和 later 绕成圈
+                pipeline->later = std::make_shared<LaterBuild>();
+                pipeline->later->work = [weak, code] {
+                    id<MTLFunction> function = shader_compile(*code);
+                    if (!function) return later_failure("计算管线", code->problem);
+                    NSError *failed = nil;
+                    id<MTLComputePipelineState> state;
+                    {
+                        CompileNote note("计算管线");
+                        state = [device() newComputePipelineStateWithFunction:function error:&failed];
+                    }
+                    if (!state) return later_failure("计算管线", failed.localizedDescription.UTF8String ?: "");
+                    weak.compute = state;
+                };
+                later_add(pipeline->later);
+                args->pipeline = give(pipeline);
+                return STATUS_SUCCESS;
+            }
+            id<MTLFunction> function = code->function;
             NSError *failed = nil;
             id<MTLComputePipelineState> state;
             {
@@ -979,6 +1148,7 @@ static unsigned pipeline_create(void *raw)
                 return STATUS_INVALID_PARAMETER;
             }
             KeainiePipeline *pipeline = [KeainiePipeline new];
+            pipeline->is_compute = true;
             pipeline.compute = state;
             pipeline->compute_resources = cs.resources;
             pipeline->compute_heaps = cs.heap_views;
@@ -991,12 +1161,15 @@ static unsigned pipeline_create(void *raw)
             say(args, @"没有顶点着色器");
             return STATUS_NOT_SUPPORTED;
         }
-        id<MTLFunction> vertex = shader_function(args, "顶点着色器", args->vs, args->vs_bytes, vs);
-        if (!vertex) return STATUS_NOT_SUPPORTED;
+        bool later = later_threads() >= 0;
+        std::shared_ptr<CompiledShader> vs_code = shader_translate(args, "顶点着色器", args->vs, args->vs_bytes, vs, later), ps_code;
+        if (!vs_code) return STATUS_NOT_SUPPORTED;
+        id<MTLFunction> vertex = later ? nil : vs_code->function;
         id<MTLFunction> fragment = nil;
         if (args->ps) {
-            fragment = shader_function(args, "像素着色器", args->ps, args->ps_bytes, ps);
-            if (!fragment) return STATUS_NOT_SUPPORTED;
+            ps_code = shader_translate(args, "像素着色器", args->ps, args->ps_bytes, ps, later);
+            if (!ps_code) return STATUS_NOT_SUPPORTED;
+            fragment = later ? nil : ps_code->function;
         }
         // 输入布局：每一项按语义名（不分大小写）和编号对到顶点着色器的输入签名，签名第几项就是 Metal 的第几号属性
         MTLVertexDescriptor *layout = [MTLVertexDescriptor vertexDescriptor];
@@ -1100,18 +1273,37 @@ static unsigned pipeline_create(void *raw)
         case 3: desc.inputPrimitiveTopology = MTLPrimitiveTopologyClassTriangle; break;
         default: break;
         }
-        NSError *failed = nil;
-        id<MTLRenderPipelineState> state;
-        {
-            CompileNote note("渲染管线");
-            state = [device() newRenderPipelineStateWithDescriptor:desc error:&failed];
-        }
-        if (!state) {
-            say(args, [NSString stringWithFormat:@"Metal 建不出管线：%@", failed.localizedDescription]);
-            return STATUS_INVALID_PARAMETER;
-        }
         KeainiePipeline *pipeline = [KeainiePipeline new];
-        pipeline.state = state;
+        if (later) {
+            __weak KeainiePipeline *weak = pipeline;
+            pipeline->later = std::make_shared<LaterBuild>();
+            pipeline->later->work = [weak, desc, vs_code, ps_code] {
+                id<MTLFunction> v = shader_compile(*vs_code), f = ps_code ? shader_compile(*ps_code) : nil;
+                if (!v || (ps_code && !f)) return later_failure("渲染管线", !v ? vs_code->problem : ps_code->problem);
+                desc.vertexFunction = v;
+                desc.fragmentFunction = f;
+                NSError *failed = nil;
+                id<MTLRenderPipelineState> state;
+                {
+                    CompileNote note("渲染管线");
+                    state = [device() newRenderPipelineStateWithDescriptor:desc error:&failed];
+                }
+                if (!state) return later_failure("渲染管线", failed.localizedDescription.UTF8String ?: "");
+                weak.state = state;
+            };
+        } else {
+            NSError *failed = nil;
+            id<MTLRenderPipelineState> state;
+            {
+                CompileNote note("渲染管线");
+                state = [device() newRenderPipelineStateWithDescriptor:desc error:&failed];
+            }
+            if (!state) {
+                say(args, [NSString stringWithFormat:@"Metal 建不出管线：%@", failed.localizedDescription]);
+                return STATUS_INVALID_PARAMETER;
+            }
+            pipeline.state = state;
+        }
         pipeline->vertex_resources = vs.resources;
         pipeline->fragment_resources = ps.resources;
         pipeline->fragment_heaps = ps.heap_views;
@@ -1125,6 +1317,7 @@ static unsigned pipeline_create(void *raw)
         pipeline.bias_slope = args->slope_scaled_depth_bias;
         pipeline.bias_clamp = args->depth_bias_clamp;
         memcpy(pipeline->vertex_index, vertex_index, sizeof vertex_index);
+        if (pipeline->later) later_add(pipeline->later); // 别的都填好了再排队：后台线程只写 state
         args->pipeline = give(pipeline);
     }
     return STATUS_SUCCESS;
@@ -1816,15 +2009,18 @@ static unsigned execute(void *raw)
         resident_commit();
         r.commands = [queue() commandBuffer];
         const uint8_t *at = (const uint8_t *)(uintptr_t)args->stream, *end = at + args->bytes;
-        for (const uint8_t *scan = at; scan + sizeof(struct kgpu_op) <= end && !r.chain;) { // 先扫一遍：用没用到从堆里取资源的管线
+        std::vector<std::shared_ptr<LaterBuild>> waiting;
+        for (const uint8_t *scan = at; scan + sizeof(struct kgpu_op) <= end;) { // 先扫一遍：用没用到从堆里取资源的管线、要等哪些后台建的管线
             const struct kgpu_op *op = (const struct kgpu_op *)scan;
             if (op->bytes < sizeof *op || op->bytes > (size_t)(end - scan)) break;
             if (op->op == KGPU_OP_SET_PIPELINE) {
                 KeainiePipeline *pipeline = borrow(((const struct kgpu_op_set_pipeline *)op)->pipeline);
-                if (pipeline && (!pipeline->fragment_heaps.empty() || !pipeline->compute_heaps.empty())) r.chain = [device() newFence];
+                if (pipeline && (!pipeline->fragment_heaps.empty() || !pipeline->compute_heaps.empty()) && !r.chain) r.chain = [device() newFence];
+                if (pipeline && pipeline->later) waiting.push_back(pipeline->later);
             }
             scan += op->bytes;
         }
+        later_urgent(waiting); // 后台建的管线：这条命令串要用的先建好（没开始的插到最前，在建的等它）
         while (at + sizeof(struct kgpu_op) <= end) {
             const struct kgpu_op *op = (const struct kgpu_op *)at;
             if (op->bytes < sizeof *op || at + op->bytes > end) {
@@ -2040,9 +2236,10 @@ static unsigned execute(void *raw)
             case KGPU_OP_SET_PIPELINE: {
                 // D3D12 一条列表里图形、计算的管线各记各的：SetPipelineState 给的是哪种就换哪种
                 KeainiePipeline *pipeline = borrow(((const struct kgpu_op_set_pipeline *)op)->pipeline);
-                if (pipeline.compute) r.compute_pipeline = pipeline;
+                bool built = pipeline && (pipeline.compute || pipeline.state); // 后台没建成的当没有管线：后面的画、算答错、不做
+                if (pipeline && pipeline->is_compute) r.compute_pipeline = built ? pipeline : nil;
                 else {
-                    r.pipeline = pipeline;
+                    r.pipeline = built ? pipeline : nil;
                     r.apply_pipeline();
                 }
                 break;
