@@ -3,6 +3,7 @@
 // 编成 dxgi.so、d3d12.so 两份（同一份代码），放在 dll 旁边的 <处理器>-unix 里；dll 照 Wine 的 unix 库那套办法过桥：
 // 表 __wine_unix_call_funcs 里第几项就是 kgpu_call 的第几个，每项 `NTSTATUS (*)(void *)`。
 // Objective-C++：着色器翻译（../dxil，C++）直接在这里调。
+#include <crt_externs.h>
 #include <objc/message.h>
 #include <os/lock.h>
 #import <Foundation/Foundation.h>
@@ -38,7 +39,12 @@ static id<MTLDevice> device(void)
 {
     static id<MTLDevice> one;
     static dispatch_once_t once;
-    dispatch_once(&once, ^{ one = MTLCreateSystemDefaultDevice(); });
+    dispatch_once(&once, ^{
+        one = MTLCreateSystemDefaultDevice();
+        // 开着哪些诊断开关，日志里说一声。它们会换掉平常的做法：开游戏的脚本里忘了一个 LATER_PIPELINES，十来局量的都不是平常那条路（手册 v5-72）
+        for (char **one_set = *_NSGetEnviron(); one_set && *one_set; one_set++)
+            if (!strncmp(*one_set, "KEAINIE_D3D12_", 14)) fprintf(stderr, "keainie-d3d12: 开着的开关 %s\n", *one_set + 14);
+    });
     return one;
 }
 
