@@ -105,7 +105,7 @@ for how in CONCURRENT=0 CONCURRENT=2 ENCODERS=1 ENCODE_BYTES=0 TIDY=0 TICK_BLOCK
     fi
 done
 # 两次计算之间程序漏放了屏障，规范没说谁先谁后，所以不和真 Windows 比；可是我们自己挪次序不许把后一次挪到前面去（dxil.cpp 的 settle_commutes）
-if [ "$(grep -c '^D3D12/info_line_up_peek[a-z_]*	right=\([1-9][0-9]*\) seen=\1$' "$work/ours.tsv")" != 7 ]; then
+if [ "$(grep -c '^D3D12/info_line_up_peek[a-z_]*	right=\([1-9][0-9]*\) seen=\1$' "$work/ours.tsv")" != 16 ]; then
     apart=1
     echo "漏放屏障的两次计算，后一次没看见前一次写的："
     grep '^D3D12/info_line_up_peek' "$work/ours.tsv"

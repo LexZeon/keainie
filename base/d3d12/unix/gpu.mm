@@ -2429,6 +2429,13 @@ static std::shared_ptr<const Plan> plan_for(KeainiePipeline *pipeline, KeainieRo
     return made;
 }
 
+// 遮挡查询能不能隔着渲染过程接着数：macOS 26 起有这个公开属性
+static bool counts_across()
+{
+    static const bool can = [[MTLRenderPassDescriptor renderPassDescriptor] respondsToSelector:@selector(setVisibilityResultType:)];
+    return can;
+}
+
 // 这条命令只改状态、不往 GPU 上放活？一串全是这种就不交命令缓冲：影之刃零一帧一百来个里有六七十个是空的，每个三十来微秒（v5-70）
 static bool only_state(uint32_t op)
 {
@@ -2475,6 +2482,8 @@ struct Recorder {
         args->errors++;
         snprintf(args->error_why, sizeof args->error_why, "%s", why.c_str());
     }
+    // 正数着遮挡查询、系统又不会隔着渲染过程接着数（macOS 26 以前）：能不断开就不断开，断开了只数得到后一段
+    bool one_pass_count() const { return counting && !counts_across(); }
     // 画之前：拓扑认得、有管线、有索引缓冲（带索引的）、开得了渲染过程、着色器要的资源都找得到
     bool ready_to_draw(bool known, bool need_index)
     {
@@ -2488,7 +2497,7 @@ struct Recorder {
         if (need_index && !index.buffer) return no("画：没有索引缓冲");
         why.clear();
         // 隔着屏障，前面的画读、这一条写：显卡一个图块一个图块地画，不断开的话，后做的图块里前一条画读到的是这一条写的（探针 wash_read_write）
-        if (parted && pipeline->writes) end_render();
+        if (parted && pipeline->writes && !one_pass_count()) end_render();
         if (!renderer()) return why.empty() ? no("画：开不了渲染过程") : false;
         drew_writes |= pipeline->writes;
         return bind_graphics();
@@ -3391,14 +3400,9 @@ struct Recorder {
         if (!flat && pass_length) pass.renderTargetArrayLength = pass_length;
         if (visibility) {
             pass.visibilityResultBuffer = visibility;
-            // 一个查询跨好几个渲染过程时接着数。这个开关 macOS 26 才有：更老的系统上跨过程的查询只数到最后一段（还没补）
-#if __MAC_OS_X_VERSION_MAX_ALLOWED >= 260000
-            if (@available(macOS 26.0, *)) pass.visibilityResultType = MTLVisibilityResultTypeAccumulate;
-#else
-            // 用 macOS 26 以前的 SDK 编（CI 的 Xcode 16.4）：系统有这个公开属性就按它的名字调，MTLVisibilityResultTypeAccumulate 是 1（SDK 头文件 MTLRenderPass.h）
-            if ([pass respondsToSelector:@selector(setVisibilityResultType:)])
-                ((void (*)(id, SEL, NSInteger))objc_msgSend)(pass, @selector(setVisibilityResultType:), 1);
-#endif
+            // 一个查询跨好几个渲染过程时接着数。这个开关 macOS 26 才有：更老的系统上跨过程的查询只数到最后一段（还没补）。
+            // CI 用的 SDK（Xcode 16.4）还没有它，按名字调；MTLVisibilityResultTypeAccumulate 是 1（SDK 头文件 MTLRenderPass.h）
+            if (counts_across()) ((void (*)(id, SEL, NSInteger))objc_msgSend)(pass, @selector(setVisibilityResultType:), 1);
         }
         // 记着的清屏里正好是这一趟画的地方：载入时清掉。几个附件大小不一样时，画的范围是最小的那个，清不全，就还是单独清
         const uint32_t cover = pass_layers;
@@ -4000,7 +4004,7 @@ static void encode(Encoding &job)
                 // 一趟画的中间：前面的画往可读写资源里写的，屏障后面的画要读得到。Metal 一图块一图块地把整趟的画做完，后面的画会先读到别的图块
                 // 还没写的（探针 wash_write_read），苹果的显卡上编码器里的屏障也管不了像素着色器写的，只能分成两趟。
                 // 没写过的不用断。画过的目标要拿去读、换成叠着放的另一样的，程序接着多半就换目标，断了也不多花什么
-                if (r.render && ((r.drew_writes && (b->writes || b->transitions)) || b->drawn || b->aliases)) r.end_render();
+                if (r.render && !r.one_pass_count() && ((r.drew_writes && (b->writes || b->transitions)) || b->drawn || b->aliases)) r.end_render();
                 r.parted = r.render && (b->writes || b->transitions || r.parted);
                 if (r.computer_encoder) { // 没有开着的计算编码器就不用记：下一个编码器开头本来就等
                     r.want_order = true;
@@ -4138,9 +4142,10 @@ static void encode(Encoding &job)
                         const Tick &one = from[i];
                         if (one.slot == NOWHERE) ((uint64_t *)middle.contents)[next] = one.kept;
                         const uint64_t at = one.slot == NOWHERE ? next++ : spans[one.slot / tick_block][2] + one.slot % tick_block - spans[one.slot / tick_block][0];
-                        ((Place *)places.contents)[i] = { at, 0 };
+                        ((Place *)places.contents)[i] = { at, job.alone ? one.when(0) : 0 };
                     }
-                    r.floors.push_back({ from, places, offsetof(Place, floor) }); // 下限要到交出去的时候才知道，那时再填
+                    // 下限要到交出去的时候才知道，那时再填。单独做的（诊断）中途就把命令缓冲交了，等不到那时；好在它开头就等前面的都交了，这时已经知道
+                    if (!job.alone) r.floors.push_back({ from, places, offsetof(Place, floor) });
                     [r.blitter() fillBuffer:tick_buffer() range:NSMakeRange(8, 4) value:0]; // 排在前面采的后面
                     for (auto &[block, span] : spans)
                         [r.blitter() resolveCounters:tick_samples(block * tick_block) inRange:NSMakeRange(span[0], span[1] - span[0] + 1) destinationBuffer:middle destinationOffset:span[2] * 8ull];

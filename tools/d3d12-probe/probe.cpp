@@ -7866,7 +7866,7 @@ static void line_up_tests(ID3D12Device *device)
     Submit gpu;
     ClearHeaps heaps;
     ID3D12RootSignature *root = NULL;
-    ID3D12PipelineState *pipelines[10] = {};
+    ID3D12PipelineState *pipelines[19] = {};
     ID3D12GraphicsCommandList *list = NULL;
     ID3D12CommandSignature *signature = NULL;
     const D3D12_RESOURCE_STATES WRITE = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
@@ -7884,10 +7884,13 @@ static void line_up_tests(ID3D12Device *device)
     bool ok = data && readback && given && passed && gpu.open(device, D3D12_COMMAND_LIST_TYPE_DIRECT) && heaps.open(device, 33) &&
               SUCCEEDED(device->CreateRootSignature(0, line_up_light_dxil, sizeof line_up_light_dxil, IID_PPV_ARGS(&root))) &&
               SUCCEEDED(device->CreateCommandSignature(&indirect, NULL, IID_PPV_ARGS(&signature)));
-    const D3D12_SHADER_BYTECODE codes[10] = { USE_CODE(line_up_light_dxil), USE_CODE(line_up_heavy_dxil), USE_CODE(line_up_twice_dxil), USE_CODE(line_up_peek_dxil),
+    const D3D12_SHADER_BYTECODE codes[19] = { USE_CODE(line_up_light_dxil), USE_CODE(line_up_heavy_dxil), USE_CODE(line_up_twice_dxil), USE_CODE(line_up_peek_dxil),
                                              USE_CODE(line_up_peek_next_dxil), USE_CODE(line_up_peek_same_dxil),
-                                             USE_CODE(line_up_peek_gate_dxil), USE_CODE(line_up_peek_free_dxil), USE_CODE(line_up_peek_ids_dxil), USE_CODE(line_up_peek_turn_dxil) };
-    for (UINT i = 0; ok && i < 10; i++) {
+                                             USE_CODE(line_up_peek_gate_dxil), USE_CODE(line_up_peek_free_dxil), USE_CODE(line_up_peek_ids_dxil), USE_CODE(line_up_peek_turn_dxil),
+                                             USE_CODE(line_up_peek_more_dxil), USE_CODE(line_up_peek_two_dxil), USE_CODE(line_up_peek_path_dxil), USE_CODE(line_up_peek_array_dxil),
+                                             USE_CODE(line_up_peek_fine_dxil), USE_CODE(line_up_peek_once_dxil), USE_CODE(line_up_peek_loop_dxil),
+                                             USE_CODE(line_up_peek_other_dxil), USE_CODE(line_up_peek_both_dxil) };
+    for (UINT i = 0; ok && i < 19; i++) {
         D3D12_COMPUTE_PIPELINE_STATE_DESC pso = {};
         pso.pRootSignature = root;
         pso.CS = codes[i];
@@ -7945,12 +7948,18 @@ static void line_up_tests(ID3D12Device *device)
     // 短的往第 200 格写，长的读第 200 格、写到第 201 格，中间漏放了屏障。规范没说谁先谁后（所以只当 info_ 打），可是很多程序漏了也没事，
     // 我们自己挪次序时不许把长的挪到前面去：看见的得是短的写完的
     list->SetPipelineState(pipelines[0]), list->SetComputeRootDescriptorTable(2, heaps.gpu(0));
-    const UINT looks[7][4] = { { 200, 201, 200, 201 }, { 211, 0, 210, 210 }, { 220, 220, 221, 221 }, { 230, 230, 0, 230 }, { 232, 232, 0, 232 }, { 234, 234, 235, 235 }, { 236, 236, 0, 236 } }; // 短的写哪格；长的 slot、count；看哪格
-    for (UINT i = 0; i < 7; i++) {
-        const UINT first_one[4] = { looks[i][0], 7, 40, 0 }, second_one[2] = { looks[i][1], 7 };
+    const struct { const char *name; UINT first, slot, count, look, also, more; } looks[16] = { // 短的写哪格；长的 slot、count；看哪格（加上另一格）；照次序做比短的写的大多少
+        { "info_line_up_peek", 200, 201, 200, 201, 255, 0 }, { "info_line_up_peek_next", 211, 0, 210, 210, 200, 0 }, { "info_line_up_peek_same", 220, 220, 221, 221, 255, 0 },
+        { "info_line_up_peek_gate", 230, 230, 0, 230, 255, 0 }, { "info_line_up_peek_free", 232, 232, 0, 232, 255, 0 }, { "info_line_up_peek_ids", 234, 234, 235, 235, 200, 0 },
+        { "info_line_up_peek_turn", 236, 236, 0, 236, 255, 0 }, { "info_line_up_peek_more", 238, 238, 0, 238, 255, 0 }, { "info_line_up_peek_two", 240, 240, 241, 240, 241, 70 },
+        { "info_line_up_peek_path", 242, 242, 0, 242, 255, 0 }, { "info_line_up_peek_array", 244, 244, 2, 244, 255, 299 }, { "info_line_up_peek_fine", 246, 246, 0, 246, 255, 92 },
+        { "info_line_up_peek_once", 248, 248, 2, 248, 255, 299 }, { "info_line_up_peek_loop", 250, 250, 0, 250, 255, 0 },
+        { "info_line_up_peek_other", 252, 252, 253, 252, 253, 0 }, { "info_line_up_peek_both", 202, 202, 203, 202, 203, 107 } };
+    for (UINT i = 0; i < 16; i++) {
+        const UINT first_one[4] = { looks[i].first, 7, 40, 0 }, second_one[2] = { looks[i].slot, 7 };
         list->SetPipelineState(pipelines[0]), list->SetComputeRoot32BitConstants(0, 4, first_one, 0), list->Dispatch(1, 1, 1);
         list->SetPipelineState(pipelines[3 + i]), list->SetComputeRoot32BitConstants(0, 2, second_one, 0);
-        list->SetComputeRoot32BitConstant(0, looks[i][2], 3), list->Dispatch(1, 1, 1);
+        list->SetComputeRoot32BitConstant(0, looks[i].count, 3), list->Dispatch(1, 1, 1);
         list->ResourceBarrier(1, &between);
     }
     // 短的写进另一个缓冲，放好屏障，长的拿它当只读的读：隔着屏障，长的不许先做
@@ -7968,10 +7977,7 @@ static void line_up_tests(ID3D12Device *device)
     const UINT *v = NULL;
     if (!waited && SUCCEEDED(readback->Map(0, NULL, (void **)&v)) && v) {
         for (UINT i = 0; i < SLOTS; i++) snprintf(text + strlen(text), sizeof text - strlen(text), "%s%u", i ? "," : "", v[i]);
-        for (UINT i = 0; i < 7; i++) {
-            const char *names[7] = { "info_line_up_peek", "info_line_up_peek_next", "info_line_up_peek_same", "info_line_up_peek_gate", "info_line_up_peek_free", "info_line_up_peek_ids", "info_line_up_peek_turn" };
-            line(names[i], "right=%u seen=%u", v[looks[0][0]], v[looks[i][3]] + (i == 1 || i == 5 ? v[looks[0][0]] : 0)); // right：短的先做完该看见的
-        }
+        for (const auto &one : looks) line(one.name, "right=%u seen=%u", v[200] + one.more, v[one.look] + v[one.also]); // 第 200 格：短的写的；第 255 格一直是 0
         line("line_up_read", "%u", v[204]);
         readback->Unmap(0, NULL);
     }

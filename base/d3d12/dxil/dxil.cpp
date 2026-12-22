@@ -848,8 +848,8 @@ struct Writer {
     bool half_values = false; // 用到半精度转单精度、NaN 的位要留着的
     bool vertex_id = false, instance_id = false, thread_id = false, group_id = false, local_id = false, local_index = false;
     std::set<std::pair<unsigned, unsigned>> wide; // 做 64 位原子的纹理（类、编号）：声明成 ulong 纹理
-    std::set<std::string> peeked, met; // 读过可读写资源的哪几格、原子操作做在哪几格（算 commutes 用）：资源名和坐标的值号
-    std::vector<unsigned> peeks, puts; // 读出来的是哪几个值、原子操作写的是哪几个值
+    std::vector<std::pair<unsigned, std::string>> peeks;    // 从可读写资源里读出来的值、读的是哪一格（资源名和坐标的值号），算 commutes 用
+    std::vector<std::pair<const Inst *, std::string>> puts; // 往可读写资源里做的原子操作、做在哪一格
     bool lane_index = false, lane_count = false, front_facing = false, sample_id = false, primitive_id = false, input_coverage = false, target_layer = false, viewport_index = false;
     std::map<unsigned, std::string> pointers; // 指针值 → 能读能写的表达式（g3[i]、a5[2][j]）
     std::set<unsigned> globals_done;
@@ -1315,59 +1315,147 @@ struct Writer {
     }
     void settle_commutes()
     {
-        if (peeked.empty() || !s.commutes) return;
-        if (s.commutes < 5 || peeked != met || !only_a_look()) s.commutes = 0;
+        if (peeks.empty() || !s.commutes) return;
+        makers.assign(m.values.size(), nullptr);
+        for (const Inst &inst : m.body)
+            if (inst.value < makers.size()) makers[inst.value] = &inst;
+        if (s.commutes < 5 || !std::all_of(peeks.begin(), peeks.end(), [&](const auto &one) { return only_a_look(one.first, one.second); })) s.commutes = 0;
     }
-    // 从这几个值算出来的都有哪些（不算到内存里去）
-    std::set<unsigned> grows_into(std::vector<unsigned> look) const
+    std::vector<const Inst *> makers; // 每个值是哪条指令算出来的
+    const Inst *made(unsigned value) const { return value < makers.size() ? makers[value] : nullptr; }
+    static bool ends_block(const Inst &inst) { return inst.code == 10 || inst.code == 11 || inst.code == 12 || inst.code == 15; } // 返回、跳转、多路跳转、不可达
+    static std::vector<uint64_t> goes_to(const Inst &inst)
     {
-        std::set<unsigned> seen(look.begin(), look.end());
-        while (!look.empty()) {
-            const unsigned value = look.back();
-            look.pop_back();
-            for (const Inst &inst : m.body)
-                if (inst.value != NONE && std::find(inst.args.begin(), inst.args.end(), value) != inst.args.end() && seen.insert(inst.value).second)
-                    look.push_back(inst.value);
-        }
-        return seen;
+        if (inst.code == 11) return inst.extra;
+        std::vector<uint64_t> to;
+        for (size_t k = 0; inst.code == 12 && k < inst.extra.size(); k += 2) to.push_back(inst.extra[k]); // [默认块, 值, 块, 值, 块…]
+        return to;
     }
-    // 读出来的数只用来决定这一次写要不要做：拿它和要写进这一格的数比大小（不是问等不等于），比的结果只拿去跳转。这样拿到旧的顶多白写一次，
-    // 取大取小的答案不变（只比高半截的，高半截正好相等时留下哪一个看先后）。算进别的数、写到别处、和别的数比的都不是
-    bool only_a_look() const
+    // 用到这个值的只有一条指令、只用一回，就答它
+    const Inst *only_use(unsigned value) const
     {
-        const std::set<unsigned> written(puts.begin(), puts.end());
-        std::vector<unsigned> look = peeks, answers;
-        std::set<unsigned> seen(look.begin(), look.end());
-        while (!look.empty()) {
-            const unsigned value = look.back();
-            look.pop_back();
-            for (const Inst &inst : m.body) {
-                if (std::find(inst.args.begin(), inst.args.end(), value) == inst.args.end()) continue;
-                if (inst.code == 28 || inst.code == 9) {
-                    const unsigned how = inst.opcode; // 0 到 15 浮点、32 到 41 整数，见 compare()
-                    if (!((how >= 2 && how <= 5) || (how >= 10 && how <= 13) || how >= 34)) return false;
-                    unsigned other = inst.args[inst.args[0] == value ? 1 : 0];
-                    for (const Inst *from = &inst; from;) { // 换过类型的（拿深度的位去比，写的时候再从深度算起）：看换之前的
-                        from = nullptr;
-                        for (const Inst &one : m.body)
-                            if (one.value == other && one.code == 3) from = &one;
-                        if (from) other = from->args[0];
-                    }
-                    if (m.constant(other)) return false; // 和定死的数比
-                    const std::set<unsigned> into = grows_into({ other });
-                    if (std::none_of(written.begin(), written.end(), [&](unsigned one) { return into.count(one) != 0; })) return false;
-                    answers.push_back(inst.value);
+        const Inst *found = nullptr;
+        for (const Inst &inst : m.body)
+            for (unsigned one : inst.args)
+                if (one == value) {
+                    if (found) return nullptr;
+                    found = &inst;
+                }
+        return found;
+    }
+    // 取的是自己的数组（不是组内共享的）里的一格：答那个数组
+    const Inst *own_array(const Inst *at) const
+    {
+        const Inst *array = at && at->code == 43 && at->args.size() == 3 ? made(at->args[0]) : nullptr;
+        return array && array->code == 19 ? array : nullptr;
+    }
+    // 只为省事先看一眼：「这一格里的数已经不比我小了，就不写」。取大取小本来也会答原来那个，所以看到旧的顶多白写一次，几次换着次序做还是一样。
+    // 认的只有一种写法，每一样都要对上，差一点都不算（以前按「哪些写法有毒」一样样排除，审查挑一遍就多一种漏的）：
+    //   看到的数只拿去按大小比一次，比的结果只拿去跳转；
+    //   不过的那条路上，格子里的数一定不比要写的小（取小的反过来）：和它比的就是要写的数，64 位的是高 32 位。高半截正好相等时留下哪个低半截看先后；
+    //   过的那条路上只多一次写，写的就是看的那一格：别的不写、不返回、不绕回来，最后走到不过的那条路上，汇合的地方没有哪个值看是从哪条路来的；
+    //   自己的小数组（虚幻算透明度用的）可以存，只要那条路外面不碰它
+    // 看好几次的（虚幻的阴影光栅两种画法各看各的、各写各的）一次一次地证
+    bool only_a_look(unsigned peek, const std::string &where) const
+    {
+        const unsigned kind = s.commutes - 1; // AtomicBinOp：4 有符号取小、5 有符号取大、6 无符号取小、7 无符号取大
+        const Inst *part = only_use(peek), *look = part && part->code == 26 && part->extra.size() == 1 ? only_use(part->value) : nullptr;
+        if (!look || (look->code != 28 && look->code != 9)) return false;
+        // 34 到 41：无符号的大于、大于等于、小于、小于等于，再是有符号的四个。换成「看到的数在左边」
+        const unsigned how = look->opcode;
+        if (how < 34 || how > 41 || (how >= 38) != (kind < 6)) return false;
+        const bool left = look->args[0] == part->value, big = kind & 1;
+        const bool more = ((how - 34) % 4 < 2) == left; // 真的那条路上知道：看到的数大（或相等）
+        const Inst *jump = only_use(look->value);
+        if (!jump || jump->code != 11 || jump->extra.size() != 2) return false;
+        const uint64_t past = jump->extra[more == big ? 0 : 1], into = jump->extra[more == big ? 1 : 0];
+
+        // 过的那条路
+        std::vector<size_t> starts = { 0 }; // 每一块从第几条起
+        for (size_t i = 0; i < m.body.size(); i++)
+            if (ends_block(m.body[i])) starts.push_back(i + 1);
+        const size_t from = (size_t)(std::upper_bound(starts.begin(), starts.end(), (size_t)(jump - m.body.data())) - starts.begin()) - 1;
+        std::set<uint64_t> inside = { into };
+        std::set<const Inst *> arrays;
+        const Inst *write = nullptr;
+        for (std::vector<uint64_t> next = { into }; !next.empty();) {
+            const uint64_t block = next.back();
+            next.pop_back();
+            if (block == past || block == from || block + 1 >= starts.size()) return false;
+            for (size_t i = starts[(size_t)block]; i < starts[(size_t)block + 1]; i++) {
+                const Inst &inst = m.body[i];
+                if (inst.code == 10 || inst.code == 15 || inst.code == 45 || inst.code == 46 || inst.code == 59 || inst.code == 38) return false; // 返回、不可达、组内共享的原子
+                if (inst.code == 44) {
+                    const Inst *array = own_array(made(inst.args[0]));
+                    if (!array) return false;
+                    arrays.insert(array);
+                }
+                if (std::find(puts.begin(), puts.end(), std::make_pair(&inst, where)) != puts.end() && !write) {
+                    write = &inst;
                     continue;
                 }
-                if (inst.code != 26 && inst.code != 3 && inst.code != 16) return false; // 取分量、换类型、汇合：接着往下看
-                if (seen.insert(inst.value).second) look.push_back(inst.value);
+                if (inst.code == 34) { // 又一次写、写的是别处、组内屏障、看别的线程在不在的（谁进来了会变）
+                    const Value *callee = inst.callee < m.values.size() ? &m.values[inst.callee] : nullptr;
+                    const std::string fn = callee && callee->kind == Value::Function ? m.functions[callee->index].name : std::string();
+                    if (fn.rfind("dx.op.", 0) != 0 || fn.find("atomic") != std::string::npos || fn.find("barrier") != std::string::npos || fn.find("ave") != std::string::npos || fn.find("uad") != std::string::npos) return false;
+                }
+                if (!ends_block(inst)) continue;
+                for (uint64_t to : goes_to(inst))
+                    if (to != past && inside.insert(to).second) next.push_back(to);
             }
         }
-        for (unsigned value : grows_into(answers)) // 几个条件并在一起再跳转的也行，中间都得是真假
-            for (const Inst &inst : m.body)
-                if (std::find(inst.args.begin(), inst.args.end(), value) != inst.args.end() && inst.code != 11 &&
-                    (inst.value == NONE || inst.code == 34 || !m.type(inst.type) || m.type(inst.type)->kind != TypeKind::Int || m.type(inst.type)->bits != 1))
-                    return false;
+        for (size_t block = 0; !arrays.empty() && block + 1 < starts.size(); block++) // 数组别处不许碰
+            for (size_t i = starts[block]; i < starts[block + 1]; i++) {
+                const Inst &inst = m.body[i];
+                for (size_t k = 0; k < inst.args.size(); k++) {
+                    const Inst *of = made(inst.args[k]);
+                    if (inst.code != 43 && arrays.count(of)) return false; // 不是取一格的地址，是拿整个的地址去做别的
+                    if (arrays.count(own_array(of)) && (k || (inst.code != 20 && inst.code != 44) || !inside.count(block))) return false;
+                }
+            }
+        if (past + 1 >= starts.size()) return false;
+        for (size_t i = starts[(size_t)past]; i < starts[(size_t)past + 1]; i++) {
+            const Inst &inst = m.body[i];
+            if (inst.code != 16) continue;
+            for (size_t k = 0; k < inst.args.size() && k < inst.extra.size(); k++) // 有一个值是从里面带出来的
+                if (inside.count(inst.extra[k])) return false;
+        }
+        if (!write) return true; // 过了也不写：看不看都一样
+
+        // 要写的数，64 位的拿它的高 32 位：高半截左移 32，再或上低半截
+        unsigned top = write->args[6], mine = look->args[left ? 1 : 0];
+        const Type *whole = m.type(m.type_of(top)), *half = m.type(m.type_of(mine));
+        if (!whole || !half || whole->kind != TypeKind::Int || half->kind != TypeKind::Int) return false;
+        if (whole->bits == half->bits) {
+            if (part->extra[0]) return false;
+        } else {
+            if (whole->bits != 64 || half->bits != 32 || part->extra[0] != 1) return false;
+            const auto widened = [&](unsigned value) { // 从 32 位补 0 来的：答原来那个
+                const Inst *from = made(value);
+                const Type *was = from && from->code == 3 && from->opcode == 1 ? m.type(m.type_of(from->args[0])) : nullptr;
+                return was && was->kind == TypeKind::Int && was->bits <= 32 ? from->args[0] : NONE;
+            };
+            const Inst *both = made(top);
+            if (!both || both->code != 2 || both->opcode != 11) return false;
+            top = NONE;
+            for (int i = 0; i < 2 && top == NONE; i++) {
+                const Inst *up = made(both->args[i]);
+                if (up && up->code == 2 && up->opcode == 7 && m.constant(up->args[1]) && int_constant(up->args[1]) == 32 && widened(both->args[1 - i]) != NONE)
+                    top = widened(up->args[0]);
+            }
+            const Type *was = top == NONE ? nullptr : m.type(m.type_of(top));
+            if (!was || was->bits != 32) return false;
+        }
+        // 是不是同一个数：两边都只许换类型不换位。无符号取大的，写之前再夹到 0 到 1 也行：浮点的位当无符号数看，夹过的只会更小（负的、NaN 夹成 0）
+        std::set<unsigned> same = { mine };
+        for (const Inst *from = made(mine); from && from->code == 3 && from->opcode == 11; from = made(from->args[0])) same.insert(from->args[0]);
+        while (!same.count(top)) {
+            const Inst *from = made(top);
+            if (!from) return false;
+            if (from->code == 3 && from->opcode == 11) top = from->args[0];
+            else if (kind == 7 && from->code == 34 && from->args.size() == 2 && int_constant(from->args[0]) == 7) top = from->args[1]; // Saturate
+            else return false;
+        }
         return true;
     }
     std::string spot(const Resource &r, const Inst &inst, size_t first, size_t count)
@@ -1398,8 +1486,7 @@ struct Writer {
             const unsigned one = kind < 8 && !used(inst.value) ? (unsigned)kind + 1 : 0;
             s.commutes = s.writes && s.commutes != one ? 0 : one;
             s.writes = true;
-            if (const Resource *r = handle(inst.args[1])) met.insert(spot(*r, inst, 3, 3));
-            puts.push_back(inst.args[6]);
+            if (const Resource *r = handle(inst.args[1])) puts.emplace_back(&inst, spot(*r, inst, 3, 3));
         } else if (fn.find("Store") != std::string::npos || fn.find("Exchange") != std::string::npos || fn.find("Counter") != std::string::npos ||
                    fn.find("write") != std::string::npos) {
             s.commutes = 0;
@@ -1408,8 +1495,7 @@ struct Writer {
             const Resource *r = handle(inst.args[1]);
             if (r && r->cls == CLASS_UAV) {
                 const bool rest = r->buffer && pulled.count(inst.value) && (pulled[inst.value] & ~1u) != 0; // 原始、结构缓冲：后面几个分量是别的格子
-                peeked.insert(rest ? "别处" : op == 66 ? spot(*r, inst, 3, 3) : spot(*r, inst, 2, 2));
-                peeks.push_back(inst.value);
+                peeks.emplace_back(inst.value, rest ? "别处" : op == 66 ? spot(*r, inst, 3, 3) : spot(*r, inst, 2, 2));
             }
         }
         switch (op) {
