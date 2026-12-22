@@ -1065,11 +1065,11 @@ struct Writer {
         std::string kind;
         switch (r.shape) {
         case 10: kind = "texture_buffer"; break; // 类型缓冲：格式在描述符里，读的时候照格式转（Metal 的纹理缓冲一样）
-        case 1: kind = "texture1d"; break;
+        case 1: // 一维的一律当高 1 的二维：Metal 的一维纹理不能带 mip、不能当渲染目标（gpu.mm 的 texture_descriptor 也这么建）
         case 2: kind = "texture2d"; break;
         case 4: kind = "texture3d"; break;
         case 5: kind = "texturecube"; break;
-        case 6: kind = "texture1d_array"; break;
+        case 6:
         case 7: kind = "texture2d_array"; break;
         case 9: kind = "texturecube_array"; break;
         case 3: kind = "texture2d_ms"; break;
@@ -1119,6 +1119,7 @@ struct Writer {
         coord = dims == 1 ? c(0) : type + std::to_string(dims) + "(" + c(0) + ", " + c(1) + (dims == 3 ? ", " + c(2) : std::string()) + ")";
         layer.clear();
         if (array) layer = integer ? c(dims) : "uint(rint(" + c(dims) + "))"; // D3D：层号四舍五入到最近的整数
+        if (dims == 1) coord = type + "2(" + coord + (integer ? ", 0u)" : ", 0.5f)"); // 一维的是高 1 的二维（见 resource_parameter）
         return true;
     }
     // 跨道读值的函数（simd_shuffle、simd_broadcast_first、quad_shuffle_xor）不收 bool：转成 uint 读完再转回来
@@ -1170,7 +1171,7 @@ struct Writer {
             if (c->kind != Constant::Undef && v) any = true;
             list += (i ? ", " : "") + (c->kind == Constant::Undef ? std::string("0") : name(inst.args[first + i]));
         }
-        return any ? ", int" + (dims > 1 ? std::to_string(dims) : std::string()) + "(" + list + ")" : "";
+        return any ? ", int" + std::to_string(std::max(dims, 2u)) + "(" + list + (dims == 1 ? ", 0)" : ")") : "";
     }
     bool is_undef(unsigned value)
     {
@@ -1347,14 +1348,10 @@ struct Writer {
             if (!coordinates(*r, inst, 3, false, coord, layer)) return;
             if (!is_undef(inst.args[16])) missing("SampleGrad 带最小细节层夹值");
             unsigned dims = r->shape == 1 || r->shape == 6 ? 1 : r->shape == 4 || r->shape == 5 || r->shape == 9 ? 3 : 2;
-            if (dims == 1) {
-                missing("一维纹理带梯度的采样");
-                return;
-            }
             auto vec = [&](size_t first) {
                 std::string list;
                 for (unsigned k = 0; k < dims; k++) list += (k ? ", " : "") + name(inst.args[first + k]);
-                return "float" + std::to_string(dims) + "(" + list + ")";
+                return "float" + std::to_string(std::max(dims, 2u)) + "(" + list + (dims == 1 ? ", 0.0f)" : ")");
             };
             std::string kind = r->shape == 5 || r->shape == 9 ? "gradientcube" : dims == 3 ? "gradient3d" : "gradient2d";
             std::string extra = (layer.empty() ? "" : ", " + layer) + ", " + kind + "(" + vec(10) + ", " + vec(13) + ")";
@@ -1441,9 +1438,9 @@ struct Writer {
                 if (!is_undef(inst.args[6 + i]) && int_constant(inst.args[6 + i]) != 0) c += " + as_type<uint>(" + name(inst.args[6 + i]) + ")", shifted = true;
                 parts += (i ? ", " : "") + c;
             }
-            if (shifted) coord = dims == 1 ? parts : "uint" + std::to_string(dims) + "(" + parts + ")";
+            if (shifted) coord = "uint" + std::to_string(std::max(dims, 2u)) + "(" + parts + (dims == 1 ? ", 0u)" : ")");
             // 第二个参数：多重采样的是第几个采样，别的是 mip 级
-            std::string mip = r->shape == 1 || is_undef(inst.args[2]) ? "" : ", as_type<uint>(" + name(inst.args[2]) + ")";
+            std::string mip = is_undef(inst.args[2]) ? "" : ", as_type<uint>(" + name(inst.args[2]) + ")";
             std::string elem = component(r->element), read = texel4(*r, resource_name(*r) + ".read(" + coord + (layer.empty() ? "" : ", " + layer) + mip + ")");
             if (maybe_wide(*r)) read = "KREAD_" + resource_name(*r) + "(" + read + ")";
             body += "    " + elem + "4 " + v + " = " + read + ";\n";
@@ -1938,7 +1935,8 @@ struct Writer {
             body += "    " + t + " " + v + " = as_type<" + t + ">(" + call + ");\n";
             return;
         }
-        case 79: { // AtomicCompareExchange(uav, offset0..2, compare, new)：答原来的值。弱的比较交换失败了但原值等于比较值时再来，就是强的
+        case 79: { // AtomicCompareExchange(uav, offset0..2, compare, new)：答原来的值。弱的比较交换失败了但原值等于比较值时再来，就是强的。
+                   // 来回有数：纹理外面的格子 Metal 一直答「没换成、原值 0」，比较值正好是 0 就永远出不来，显卡卡死（v5-70 审查员撞上的，探针 cas_）
             const Resource *r = handle(inst.args[1]);
             if (!r) return;
             std::string t = type_name(inst.type), ev = "e" + std::to_string(inst.value), cmp = "as_type<uint>(" + name(inst.args[5]) + ")",
@@ -1951,8 +1949,8 @@ struct Writer {
                 std::string base = r->shape == 12
                                        ? "((as_type<uint>(" + name(inst.args[2]) + ") * " + std::to_string(r->stride) + "u + as_type<uint>(" + name(inst.args[3]) + ")) >> 2)"
                                        : "(as_type<uint>(" + name(inst.args[2]) + ") >> 2)";
-                body += "    uint " + ev + " = " + cmp + ";\n    while (!atomic_compare_exchange_weak_explicit((device atomic_uint *)&" + resource_name(*r) + "[" + base + "], &" + ev +
-                        ", " + desired + ", memory_order_relaxed, memory_order_relaxed) && " + ev + " == " + cmp + ") {}\n";
+                body += "    uint " + ev + " = " + cmp + ";\n    for (uint n = 0u; n < 4096u && !atomic_compare_exchange_weak_explicit((device atomic_uint *)&" + resource_name(*r) + "[" + base + "], &" + ev +
+                        ", " + desired + ", memory_order_relaxed, memory_order_relaxed) && " + ev + " == " + cmp + "; n++) {}\n";
             } else {
                 std::string target, elem = component(r->element);
                 if (!texture_target(*r, inst, 2, target)) return;
@@ -1960,8 +1958,8 @@ struct Writer {
                     missing("浮点纹理上的比较交换");
                     return;
                 }
-                body += "    " + elem + "4 " + ev + "4 = " + elem + "4(as_type<" + elem + ">(" + cmp + "));\n    while (!" + resource_name(*r) + ".atomic_compare_exchange_weak(" +
-                        target + ", &" + ev + "4, " + elem + "4(as_type<" + elem + ">(" + desired + "))) && as_type<uint>(" + ev + "4.x) == " + cmp + ") {}\n";
+                body += "    " + elem + "4 " + ev + "4 = " + elem + "4(as_type<" + elem + ">(" + cmp + "));\n    for (uint n = 0u; n < 4096u && !" + resource_name(*r) + ".atomic_compare_exchange_weak(" +
+                        target + ", &" + ev + "4, " + elem + "4(as_type<" + elem + ">(" + desired + "))) && as_type<uint>(" + ev + "4.x) == " + cmp + "; n++) {}\n";
                 body += "    uint " + ev + " = as_type<uint>(" + ev + "4.x);\n";
             }
             std::string result = ev;
@@ -2417,8 +2415,8 @@ struct Writer {
                 return;
             }
             std::string target = "(threadgroup atomic_" + t + " *)&" + pointer(inst.args[0]), cmp = name(inst.args[1]);
-            body += "    " + t + " " + ev + " = " + cmp + ";\n    bool " + ok + ";\n    while (!(" + ok + " = atomic_compare_exchange_weak_explicit(" + target + ", &" + ev +
-                    ", " + name(inst.args[2]) + ", memory_order_relaxed, memory_order_relaxed)) && " + ev + " == " + cmp + ") {}\n";
+            body += "    " + t + " " + ev + " = " + cmp + ";\n    bool " + ok + " = false;\n    for (uint n = 0u; n < 4096u && !(" + ok + " = atomic_compare_exchange_weak_explicit(" + target + ", &" + ev +
+                    ", " + name(inst.args[2]) + ", memory_order_relaxed, memory_order_relaxed)) && " + ev + " == " + cmp + "; n++) {}\n";
             if (s.stage == STAGE_COMPUTE) {
                 lane_index = true;
                 body += "    " + ev + " = simd_shuffle(" + ev + ", ushort(lane));\n";
@@ -3267,6 +3265,11 @@ bool vertex_fetch(unsigned format, std::string &expr, std::string &kind, unsigne
     case 18: kind = "int"; expr = "int4(" + i(w0) + ", " + i(w1) + ", 0, 1)"; return true;
     case 24: expr = "float4(float(" + w0 + " & 1023u) / 1023.0f, float((" + w0 + " >> 10) & 1023u) / 1023.0f, float((" + w0 + " >> 20) & 1023u) / 1023.0f, float(" + w0 + " >> 30) / 3.0f)"; return true;
     case 25: kind = "uint"; expr = "uint4(" + w0 + " & 1023u, (" + w0 + " >> 10) & 1023u, (" + w0 + " >> 20) & 1023u, " + w0 + " >> 30)"; return true;
+    case 26: { // 每个分量 5 位指数、尾数 6 位或 5 位，没有符号，偏置和 half 一样：左移到 half 的位置上就是同一个数
+        expr = "float4(float(as_type<half>(ushort((" + w0 + " & 2047u) << 4))), float(as_type<half>(ushort(((" + w0 + " >> 11) & 2047u) << 4))), "
+               "float(as_type<half>(ushort((" + w0 + " >> 22) << 5))), 1.0f)";
+        return true;
+    }
     case 28: expr = "unpack_unorm4x8_to_float(" + w0 + ")"; return true;
     case 30: kind = "uint"; expr = "uint4(" + w0 + " & 255u, (" + w0 + " >> 8) & 255u, (" + w0 + " >> 16) & 255u, " + w0 + " >> 24)"; return true;
     case 31: expr = "unpack_snorm4x8_to_float(" + w0 + ")"; return true;

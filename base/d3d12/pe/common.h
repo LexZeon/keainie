@@ -81,6 +81,21 @@ inline void kgpu_trace(const char *format, ...)
     DWORD written;
     WriteFile(kgpu_trace_to(), line, (DWORD)length, &written, NULL);
 }
+// 诊断：KEAINIE_D3D12_FENCES=1（要和 KEAINIE_D3D12_TRACE 一起给）把交命令、推围栏、等围栏、围栏到了各记一行，带线程号和微秒。
+// 看程序的一帧在等哪个围栏、是谁推的（v5-70：查游戏为什么总等显卡全做完才交下一帧）
+inline void kgpu_fence_note(const char *what, const void *who, const void *fence, UINT64 value)
+{
+    static const bool on = [] {
+        char text[8] = "";
+        return GetEnvironmentVariableA("KEAINIE_D3D12_FENCES", text, sizeof text) && text[0] == '1';
+    }();
+    if (!on) return;
+    LARGE_INTEGER now, each;
+    QueryPerformanceCounter(&now);
+    QueryPerformanceFrequency(&each);
+    UINT64 us = (UINT64)now.QuadPart * 1000000 / (UINT64)each.QuadPart;
+    kgpu_trace("栏 %u.%06u %s %p %p %u 线程 %lu", (unsigned)(us / 1000000), (unsigned)(us % 1000000), what, who, fence, (unsigned)value, GetCurrentThreadId());
+}
 inline void kgpu_trace_later(const char *what)
 {
     if (kgpu_tracing() && kgpu_trace_to() != GetStdHandle(STD_ERROR_HANDLE)) kgpu_trace("没做 %s", what);

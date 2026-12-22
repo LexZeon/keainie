@@ -1089,6 +1089,7 @@
 "wine.start.reg_not_mergeable" = "Not a registry write that can be merged: %@";
 "wine.start.reg_import_failed" = "Could not import the registry settings; log: %@";
 "wine.start.config_failed" = "Could not write the environment's display, shell or input settings; log: %@";
+"wine.start.vc_runtime_pending" = "Could not set this environment to prefer the original Visual C++ runtime (%@); continuing without it, and the next launch tries again";
 "wine.start.prefix_conflict" = "The environment variable WINEPREFIX does not match the chosen environment; remove WINEPREFIX from the environment's custom variables";
 "wine.start.log_create_failed" = "Could not create log %@";
 "wine.start.wineboot_failed" = "wineboot could not set up the environment; log: %@";

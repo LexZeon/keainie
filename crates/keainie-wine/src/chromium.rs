@@ -119,7 +119,7 @@ fn lookup(reg: &str, name: &str) -> Option<bool> {
 }
 
 /// `"HYP.exe"=dword:00000001` 拆成名字和 `=` 后面的部分。
-fn value(line: &str) -> Option<(String, &str)> {
+pub(crate) fn value(line: &str) -> Option<(String, &str)> {
     let rest = line.strip_prefix('"')?;
     let mut escaped = false;
     for (i, c) in rest.char_indices() {
@@ -134,7 +134,7 @@ fn value(line: &str) -> Option<(String, &str)> {
 }
 
 /// 注册表文件里的转义：`\\`、`\"`，还有 `\x` 加十六进制写的字符。
-fn unescape(s: &str) -> String {
+pub(crate) fn unescape(s: &str) -> String {
     let mut out = String::new();
     let mut chars = s.chars().peekable();
     while let Some(c) = chars.next() {

@@ -32,8 +32,9 @@ assert data[:2] == b"MZ" and pe >= 0x40 + len(mark), "DOS 头后面放不下记�
 data[0x40:pe] = mark + bytes(pe - 0x40 - len(mark))
 open(path, "wb").write(data)
 MARK
+    # -fno-c++-static-destructors：全局的表活到进程结束。程序没等显卡做完就退出时，编命令的线程还在查它们，析构了就崩（v5-70 审查员量的，6 次崩 6 次）
     # 两份 .so 同一份代码，会装进同一个进程：Objective-C 的类名要各自不同，不然系统认成同一个类（-DKeainiePipeline=…）
-    clang++ -std=c++17 -arch x86_64 -O2 -Wall -Wextra -Werror -fobjc-arc -dynamiclib -mmacosx-version-min=15.0 "-DKeainiePipeline=KeainiePipeline_$dll" "-DKeainieRoot=KeainieRoot_$dll" "-DKeainieQueryHeap=KeainieQueryHeap_$dll" "-DKeainieWindow=KeainieWindow_$dll" \
+    clang++ -std=c++17 -arch x86_64 -O2 -Wall -Wextra -Werror -fobjc-arc -fno-c++-static-destructors -dynamiclib -mmacosx-version-min=15.0 "-DKeainiePipeline=KeainiePipeline_$dll" "-DKeainieRoot=KeainieRoot_$dll" "-DKeainieQueryHeap=KeainieQueryHeap_$dll" "-DKeainieWindow=KeainieWindow_$dll" "-DKeainieTypedViews=KeainieTypedViews_$dll" \
         -install_name "@rpath/keainie-$dll.so" -o "$out/x86_64-unix/$dll.so" "$here/unix/gpu.mm" "$here/dxil/dxil.cpp" -framework Metal -framework QuartzCore -framework Foundation
 done
 ls -l "$out/x86_64-windows" "$out/x86_64-unix"

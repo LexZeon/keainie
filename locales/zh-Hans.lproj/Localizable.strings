@@ -1104,6 +1104,7 @@
 "wine.start.reg_not_mergeable" = "不是能合并的注册表写入：%@";
 "wine.start.reg_import_failed" = "导入注册表设置失败，日志：%@";
 "wine.start.config_failed" = "写入环境显示、外壳或输入设置失败，日志：%@";
+"wine.start.vc_runtime_pending" = "没能把「VC 运行库先用原版」写进环境（%@），这次照常运行，下次启动再试";
 "wine.start.prefix_conflict" = "环境变量 WINEPREFIX 和所选环境不一致，请从环境的自定义变量中移除 WINEPREFIX";
 "wine.start.log_create_failed" = "创建日志 %@ 失败";
 "wine.start.wineboot_failed" = "wineboot 初始化环境失败，日志：%@";

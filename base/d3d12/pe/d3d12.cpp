@@ -9,6 +9,7 @@
 #include <dxgi1_6.h>
 #include "stubs-d3d12.h"
 #include "dxbc.h"
+#include <initializer_list>
 #include <type_traits>
 
 // 我们现在如实做到的级别。每做完一批功能再往上提，不先报高的
@@ -34,16 +35,7 @@ static bool format_info(DXGI_FORMAT format, FormatInfo &info)
     }
 }
 
-static const char *format_name(DXGI_FORMAT format)
-{
-    switch ((UINT)format) {
-#define F(number, name, bytes, block, metal, kind) \
-    case number: return #name;
-#include "../formats.h"
-#undef F
-    default: return "";
-    }
-}
+#include "../format_uses.h"
 
 // 不压缩的格式一个像素几字节；块压缩和不认的答 0
 static UINT bytes_per_pixel(DXGI_FORMAT format)
@@ -52,7 +44,6 @@ static UINT bytes_per_pixel(DXGI_FORMAT format)
     return format_info(format, info) && info.block == 1 ? info.bytes : 0;
 }
 
-// 深度模板格式，以及建深度纹理常用的无类型格式（Mac 那一半的 depth_format 认的同一批）
 // mip 0 级给 0 时有几级：最长的一边一直减半到 1
 static UINT full_chain(const D3D12_RESOURCE_DESC &desc)
 {
@@ -64,6 +55,7 @@ static UINT full_chain(const D3D12_RESOURCE_DESC &desc)
     return levels;
 }
 
+// 深度模板格式，以及建深度纹理常用的无类型格式（Mac 那一半的 depth_format 认的同一批）
 static bool depth_format(DXGI_FORMAT format)
 {
     switch (format) {
@@ -73,6 +65,10 @@ static bool depth_format(DXGI_FORMAT format)
     case DXGI_FORMAT_R32G8X24_TYPELESS:
     case DXGI_FORMAT_D24_UNORM_S8_UINT:
     case DXGI_FORMAT_R24G8_TYPELESS:
+    case DXGI_FORMAT_R32_FLOAT_X8X24_TYPELESS: // 这四种平时只当视图的格式，拿来建深度缓冲真 Windows 也答行（探针 deep_create_）
+    case DXGI_FORMAT_X32_TYPELESS_G8X24_UINT:
+    case DXGI_FORMAT_R24_UNORM_X8_TYPELESS:
+    case DXGI_FORMAT_X24_TYPELESS_G8_UINT:
     case DXGI_FORMAT_D16_UNORM:
     case DXGI_FORMAT_R16_TYPELESS: return true;
     default: return false;
@@ -261,13 +257,17 @@ static void mark_hung()
 struct Fence final : Com<Stub_ID3D12Fence1> {
     CRITICAL_SECTION lock;
     UINT64 value;
+    // 队列上的 Signal 轮到了、前面的命令都交给 GPU 了，GPU 还没做完：值迟早会到这里，promised_by 是要等的那一号
+    UINT64 promised;
+    uint64_t promised_by = 0;
     struct Waiter {
         UINT64 value;
         HANDLE event;
+        bool early; // 不用等到值真的到，说好了会到就行（队列上的 Wait）
     };
     Waiter *waiters = NULL; // 挂了几个不设上限，满了就翻倍
     UINT waiting = 0, room = 0;
-    explicit Fence(UINT64 initial) : value(initial) { InitializeCriticalSection(&lock); }
+    explicit Fence(UINT64 initial) : value(initial), promised(initial) { InitializeCriticalSection(&lock); }
     ~Fence()
     {
         HeapFree(GetProcessHeap(), 0, waiters);
@@ -282,7 +282,7 @@ struct Fence final : Com<Stub_ID3D12Fence1> {
         LeaveCriticalSection(&lock);
         return now;
     }
-    bool hang(UINT64 wanted, HANDLE event) // 调用方拿着锁
+    bool hang(UINT64 wanted, HANDLE event, bool early = false) // 调用方拿着锁
     {
         if (waiting == room) {
             UINT bigger = room ? room * 2 : 16;
@@ -291,7 +291,7 @@ struct Fence final : Com<Stub_ID3D12Fence1> {
             waiters = (Waiter *)moved;
             room = bigger;
         }
-        waiters[waiting++] = { wanted, event };
+        waiters[waiting++] = { wanted, event, early };
         return true;
     }
     // 文档：值到了就把事件设上；事件给 NULL 是等到那个值才回来（别的线程推围栏，或者交出去的命令推）
@@ -303,6 +303,7 @@ struct Fence final : Com<Stub_ID3D12Fence1> {
             if (event) SetEvent(event);
             return S_OK;
         }
+        kgpu_fence_note(event ? "挂" : "等", NULL, this, wanted);
         HANDLE mine = event ? NULL : CreateEventW(NULL, TRUE, FALSE, NULL);
         bool hung = (event || mine) && hang(wanted, event ? event : mine);
         LeaveCriticalSection(&lock);
@@ -318,18 +319,94 @@ struct Fence final : Com<Stub_ID3D12Fence1> {
     }
     HRESULT __stdcall Signal(UINT64 reached) override
     {
+        kgpu_fence_note("到", NULL, this, reached);
         EnterCriticalSection(&lock);
         value = reached;
-        UINT kept = 0;
-        for (UINT i = 0; i < waiting; i++) {
-            if (waiters[i].value <= reached) SetEvent(waiters[i].event);
-            else waiters[kept++] = waiters[i];
-        }
-        waiting = kept;
+        if (promised < reached) promised = reached, promised_by = 0;
+        wake();
         LeaveCriticalSection(&lock);
         return S_OK;
     }
+    void wake() // 拿着锁调：该叫醒的叫醒
+    {
+        UINT kept = 0;
+        for (UINT i = 0; i < waiting; i++) {
+            if (waiters[i].value <= (waiters[i].early ? promised : value)) SetEvent(waiters[i].event);
+            else waiters[kept++] = waiters[i];
+        }
+        waiting = kept;
+    }
+    // 队列上的 Signal 轮到了：前面的都交给 GPU 了，最后一号是 ticket
+    void promise(UINT64 coming, uint64_t ticket)
+    {
+        EnterCriticalSection(&lock);
+        promised = coming;
+        promised_by = ticket;
+        wake();
+        LeaveCriticalSection(&lock);
+    }
+    // 队列上的 Wait 用：值到了，或者说好了会到，答真，ticket 是还要 GPU 做完的那一号（0 是已经到了）；都不是就挂上 event
+    bool coming(UINT64 wanted, uint64_t &ticket, HANDLE event)
+    {
+        EnterCriticalSection(&lock);
+        bool yes = value >= wanted || promised >= wanted;
+        ticket = value >= wanted ? 0 : yes ? promised_by : 0;
+        if (!yes && event) hang(wanted, event, true);
+        LeaveCriticalSection(&lock);
+        return yes;
+    }
 };
+
+// 说好了、还没推的围栏，所有队列一份账，按说好的先后排。每条队列各有等 GPU 的线程，哪条先等到就把那一号以前的全推掉、照账上的先后推：
+// 各推各的，后说好的可能先推，前一个再推就把值盖回去（v5-70：order_queues 连跑 8 遍有 3 遍停在 23、到不了 24），
+// 也可能第二个围栏到了、它等过的第一个还没到（真 Windows 上不会：GPU 是按先后推的）
+struct Due {
+    Fence *fence;
+    UINT64 value;
+    uint64_t ticket;
+    Due *next;
+};
+static struct DueList {
+    CRITICAL_SECTION lock;
+    Due *head = NULL, **tail = &head;
+    DueList() { InitializeCriticalSection(&lock); }
+    bool promise(Fence *fence, UINT64 value, uint64_t ticket)
+    {
+        Due *due = (Due *)HeapAlloc(GetProcessHeap(), 0, sizeof *due);
+        if (!due) return false;
+        fence->AddRef();
+        *due = { fence, value, ticket, NULL };
+        EnterCriticalSection(&lock);
+        *tail = due;
+        tail = &due->next;
+        fence->promise(value, ticket);
+        LeaveCriticalSection(&lock);
+        return true;
+    }
+    void done(uint64_t ticket) // GPU 做完了这一号和它以前的
+    {
+        Due *gone = NULL;
+        EnterCriticalSection(&lock);
+        for (Due **at = &head; *at;) {
+            Due *due = *at;
+            if (due->ticket > ticket && !device_hung) {
+                at = &due->next;
+                continue;
+            }
+            if (!(*at = due->next)) tail = at;
+            due->fence->Signal(device_hung ? UINT64_MAX : due->value);
+            due->next = gone;
+            gone = due;
+        }
+        LeaveCriticalSection(&lock);
+        while (gone) {
+            Due *next = gone->next;
+            gone->fence->Release();
+            HeapFree(GetProcessHeap(), 0, gone);
+            gone = next;
+        }
+    }
+} due_list;
 
 struct CommandAllocator final : Com<Stub_ID3D12CommandAllocator> {
     bool is(REFIID iid) override { return one_of<ID3D12Object, ID3D12DeviceChild, ID3D12Pageable, ID3D12CommandAllocator>(iid); }
@@ -842,7 +919,10 @@ struct CommandQueue final : Com<Stub_ID3D12CommandQueue> {
         return S_OK;
     }
     // 队列按顺序做三种活：交命令、等围栏（文档「ID3D12CommandQueue::Wait」：排在后面的活等围栏到值才做）、推围栏（GPU 做完前面交的再推）。
-    // 前面没有排着的活时，交命令就在调用的线程上直接交（不拷命令串、不换线程）；等不到的围栏连同后面的活排进队列，由队列的线程按顺序做。
+    // 交命令：长的命令串拷一份，交给队列的线程去翻成 Metal，程序的线程马上回来（v5-70）。真 Windows 上 ExecuteCommandLists 只是把列表
+    // 交给驱动；我们要一条一条翻，影之刃零每帧 13～22 毫秒，全压在游戏的渲染线程上。前面没有排着的、命令串又短（几条拷贝、一次
+    // Present）就在调用的线程上直接交：换一次线程比它自己还久。KEAINIE_D3D12_SUBMIT_THREAD=0 是一律直接交（比对、查毛病用）。
+    // 等不到的围栏连同后面的活排进队列，由队列的线程等。
     // 推围栏只记下「这条队列最后交的是第几号」，交给推围栏的线程等那一号做完再推：谁都不在程序的线程上等 GPU
     // （以前 Signal 在程序的线程上等 GPU 闲，200 次交加推 53 毫秒）
     struct Work {
@@ -852,6 +932,7 @@ struct CommandQueue final : Com<Stub_ID3D12CommandQueue> {
         uint64_t ticket; // SIGNAL 交给推围栏的线程时：等到哪一号
         uint8_t *stream; // EXECUTE：拷出来的命令串（列表交了以后程序马上就能 Reset 重录）
         size_t bytes;
+        bool present; // EXECUTE：是一次 Present
         Work *next;
     };
     struct Line { // 一串活和做它的线程
@@ -863,13 +944,19 @@ struct CommandQueue final : Com<Stub_ID3D12CommandQueue> {
     bool busy = false; // 队列的线程正在做一件活
     bool stopping = false;
     uint64_t last_ticket = 0;
+    uint64_t after = 0; // 这条队列等过的围栏里最靠后的那一号，后面交的都排在它后面
+    // 走到这里 GPU 要做完哪一号：自己最后交的，或者等过的别的队列的（只等不干活、接着就推的，不能推早了；探针 order_queues_relay）
+    uint64_t reach() const { return last_ticket > after ? last_ticket : after; }
     HANDLE stop = NULL;
+    LONG presents_waiting = 0; // 排着、还没交给 GPU 的 Present
+    HANDLE present_gone = NULL;
     CommandQueue()
     {
         InitializeCriticalSection(&lock);
         work_line.has_work = CreateEventW(NULL, FALSE, FALSE, NULL);
         signal_line.has_work = CreateEventW(NULL, FALSE, FALSE, NULL);
         stop = CreateEventW(NULL, TRUE, FALSE, NULL);
+        present_gone = CreateEventW(NULL, FALSE, FALSE, NULL);
     }
     ~CommandQueue()
     {
@@ -892,6 +979,7 @@ struct CommandQueue final : Com<Stub_ID3D12CommandQueue> {
             CloseHandle(line->has_work);
         }
         CloseHandle(stop);
+        CloseHandle(present_gone);
         DeleteCriticalSection(&lock);
     }
     static void forget(Work *work)
@@ -900,9 +988,10 @@ struct CommandQueue final : Com<Stub_ID3D12CommandQueue> {
         HeapFree(GetProcessHeap(), 0, work->stream);
         HeapFree(GetProcessHeap(), 0, work);
     }
-    void execute(const uint8_t *stream, size_t bytes) // 拿着锁调，或者在队列的线程上调
+    void execute(const uint8_t *stream, size_t bytes) // 队列闲着时拿着锁调，或者在队列的线程上调（busy 是真，别人不碰 last_ticket）
     {
         kgpu_execute args = { (uint64_t)(uintptr_t)stream, bytes, 0, 0, 0, {} };
+        args.after = reach(); // 自己队列的上一条，和等过的围栏
         kgpu_call(KGPU_EXECUTE, &args);
         if (args.hung) mark_hung();
         if (args.ticket) last_ticket = args.ticket;
@@ -975,19 +1064,27 @@ struct CommandQueue final : Com<Stub_ID3D12CommandQueue> {
             }
             bool keep_going = true;
             if (work->kind == Work::EXECUTE) {
-                EnterCriticalSection(&queue->lock);
-                queue->execute(work->stream, work->bytes);
-                LeaveCriticalSection(&queue->lock);
+                queue->execute(work->stream, work->bytes); // 不拿锁：翻的时候程序照样能往后面排
+                if (work->present) {
+                    InterlockedDecrement(&queue->presents_waiting);
+                    SetEvent(queue->present_gone);
+                }
             } else if (work->kind == Work::WAIT) {
-                if (work->fence->GetCompletedValue() < work->value && SUCCEEDED(work->fence->SetEventOnCompletion(work->value, reached))) {
+                // 真 Windows 上是 GPU 自己等，程序和驱动接着往下准备。推这个围栏的命令已经交给 GPU 就不等它做完，后面的接着交：所有队列
+                // 都交进同一条 Metal 队列，先后照交的次序和 Metal 对资源的跟踪（v5-70：影之刃零画画、补帧两条队列互相等，以前在这里
+                // 等 GPU 做完，两帧接不上，每帧空 2～7 毫秒）。还没交的才在这里等，等到它交
+                uint64_t ticket;
+                while (!work->fence->coming(work->value, ticket, reached)) {
                     HANDLE both[2] = { reached, queue->stop };
                     // 停的时候还没等到：后面的活不做了（文档：程序得先等 GPU 做完才放队列）
-                    keep_going = WaitForMultipleObjects(2, both, FALSE, INFINITE) == WAIT_OBJECT_0;
+                    if (!(keep_going = WaitForMultipleObjects(2, both, FALSE, INFINITE) == WAIT_OBJECT_0)) break;
                 }
+                if (keep_going && ticket > queue->after) queue->after = ticket;
             }
             EnterCriticalSection(&queue->lock);
             if (work->kind == Work::SIGNAL) { // 轮到它了：记下前面最后交的号码，交给推围栏的线程
-                work->ticket = queue->last_ticket;
+                work->ticket = queue->reach();
+                due_list.promise(work->fence, work->value, work->ticket);
                 if (queue->enqueue(queue->signal_line, work)) work = NULL;
             }
             queue->busy = false;
@@ -1014,14 +1111,25 @@ struct CommandQueue final : Com<Stub_ID3D12CommandQueue> {
             kgpu_wait wait = { work->ticket, 0, 0 };
             if (work->ticket) kgpu_call(KGPU_WAIT_IDLE, &wait);
             if (wait.hung) mark_hung();
-            work->fence->Signal(device_hung ? UINT64_MAX : work->value);
+            due_list.done(work->ticket);
             forget(work);
         }
         return 0;
     }
-    void submit(const uint8_t *stream, size_t bytes) // 拿着锁调：交一段命令串（列表的，或者交换链 Present 的）
+    // Present 之前：上一次 Present 还没交给 GPU 就等一等，免得程序跑到前面去，画面越积越晚。真 Windows 最多让程序领先几帧
+    // （文档「IDXGIDevice1::SetMaximumFrameLatency」，默认 3）；没到那么多时最多等 100 毫秒（前面可能有程序自己稍后才推的围栏）
+    void wait_present(UINT latency)
     {
-        if (idle()) { // 前面没有排着的：直接交
+        for (LONG n; (n = presents_waiting) > 0;)
+            if (WaitForSingleObject(present_gone, (UINT)n < latency ? 100 : INFINITE) == WAIT_TIMEOUT) break;
+    }
+    void submit(const uint8_t *stream, size_t bytes, bool present = false) // 拿着锁调：交一段命令串（列表的，或者交换链 Present 的）
+    {
+        static const bool threaded = [] {
+            char text[8] = "";
+            return !GetEnvironmentVariableA("KEAINIE_D3D12_SUBMIT_THREAD", text, sizeof text) || text[0] != '0';
+        }();
+        if (idle() && (!threaded || bytes < 4096)) { // 前面没有排着的，又短：直接交
             execute(stream, bytes);
             return;
         }
@@ -1036,10 +1144,16 @@ struct CommandQueue final : Com<Stub_ID3D12CommandQueue> {
         work->kind = Work::EXECUTE;
         work->stream = copy;
         work->bytes = bytes;
-        if (!enqueue(work_line, work)) forget(work);
+        work->present = present;
+        if (present) InterlockedIncrement(&presents_waiting);
+        if (!enqueue(work_line, work)) {
+            if (present) InterlockedDecrement(&presents_waiting);
+            forget(work);
+        }
     }
     void __stdcall ExecuteCommandLists(UINT count, ID3D12CommandList *const *lists) override
     {
+        kgpu_fence_note("交", this, NULL, count + desc.Type * 1000);
         EnterCriticalSection(&lock);
         for (UINT i = 0; i < count; i++) {
             CommandList *list = static_cast<CommandList *>(static_cast<ID3D12GraphicsCommandList *>(lists[i]));
@@ -1048,10 +1162,22 @@ struct CommandQueue final : Com<Stub_ID3D12CommandQueue> {
         }
         LeaveCriticalSection(&lock);
     }
+    // 等前面排着的都交出去（改交换链大小之前：后备缓冲要放掉，排着的命令还指着它）。前面有等不到的围栏就不死等
+    void drain()
+    {
+        for (int i = 0; i < 2000; i++) {
+            EnterCriticalSection(&lock);
+            bool done = idle();
+            LeaveCriticalSection(&lock);
+            if (done) return;
+            Sleep(1);
+        }
+    }
     HRESULT queue_fence(Work::Kind kind, ID3D12Fence *fence, UINT64 value)
     {
         if (!fence) return E_INVALIDARG;
         Fence *ours = static_cast<Fence *>(fence);
+        kgpu_fence_note(kind == Work::SIGNAL ? "队推" : "队等", this, fence, value);
         Work *work = (Work *)HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof *work);
         if (!work) return E_OUTOFMEMORY;
         work->kind = kind;
@@ -1060,10 +1186,13 @@ struct CommandQueue final : Com<Stub_ID3D12CommandQueue> {
         ours->AddRef();
         EnterCriticalSection(&lock);
         HRESULT hr = S_OK;
-        if (kind == Work::WAIT && idle() && ours->GetCompletedValue() >= value) {
-            forget(work); // 已经到了：不用等
+        uint64_t ticket;
+        if (kind == Work::WAIT && idle() && ours->coming(value, ticket, NULL)) {
+            if (ticket > after) after = ticket;
+            forget(work); // 已经到了，或者推它的已经交了：不用等
         } else if (kind == Work::SIGNAL && idle()) { // 前面没有排着的：直接交给推围栏的线程
-            work->ticket = last_ticket;
+            work->ticket = reach();
+            due_list.promise(ours, value, work->ticket);
             if (!enqueue(signal_line, work)) hr = E_OUTOFMEMORY;
         } else if (!enqueue(work_line, work)) {
             hr = E_OUTOFMEMORY;
@@ -1520,11 +1649,29 @@ struct Device final : Com<Stub_ID3D12Device10> {
         }
         return args.view;
     }
+    // Metal 没有一模一样的三种格式，读的时候换分量补上：B8G8R8X8 存成 BGRA8，第四个分量写死 1；B4G4R4A4 存成 ABGR4，四个分量差一位。
+    // mapping 是程序要的换法（0 是不换），答补上以后的（探针 use_load_88、use_load_115 和 _reversed）
+    static uint32_t view_channels(DXGI_FORMAT format, uint32_t mapping)
+    {
+        const bool opaque = format == DXGI_FORMAT_B8G8R8X8_UNORM || format == DXGI_FORMAT_B8G8R8X8_UNORM_SRGB, turned = format == DXGI_FORMAT_B4G4R4A4_UNORM;
+        if (!opaque && !turned) return mapping;
+        uint32_t made = D3D12_SHADER_COMPONENT_MAPPING_ALWAYS_SET_BIT_AVOIDING_ZEROMEM_MISTAKES;
+        for (uint32_t i = 0; i < 4; i++) {
+            uint32_t from = mapping ? (uint32_t)D3D12_DECODE_SHADER_4_COMPONENT_MAPPING(i, mapping) : i;
+            if (turned && from < 4) from = (from + 1) % 4;
+            else if (opaque && from == 3) from = D3D12_SHADER_COMPONENT_MAPPING_FORCE_VALUE_1;
+            made |= from << (D3D12_SHADER_COMPONENT_MAPPING_SHIFT * i);
+        }
+        return made;
+    }
     static uint64_t read_view(Resource *source, const D3D12_SHADER_RESOURCE_VIEW_DESC *desc, DXGI_FORMAT format)
     {
-        if (!desc) return view_object(source, format);
+        if (!desc) {
+            const uint32_t channels = view_channels(format, 0);
+            return channels ? shaped_view(source, format, KGPU_SHAPE_SAME, 0, KGPU_ALL, 0, KGPU_ALL, channels) : view_object(source, format);
+        }
         // 读的时候换分量（文档「D3D12_SHADER_COMPONENT_MAPPING」）：每个分量 3 位，说从哪个分量来、还是写死 0、1
-        const uint32_t swap = desc->Shader4ComponentMapping == D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING ? 0 : desc->Shader4ComponentMapping;
+        const uint32_t swap = view_channels(format, desc->Shader4ComponentMapping == D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING ? 0 : desc->Shader4ComponentMapping);
         auto all = [](UINT n) { return n == (UINT)-1 ? KGPU_ALL : n; };
         switch (desc->ViewDimension) {
         case D3D12_SRV_DIMENSION_TEXTURE1D: return shaped_view(source, format, KGPU_SHAPE_1D, desc->Texture1D.MostDetailedMip, all(desc->Texture1D.MipLevels), 0, 1, swap);
@@ -1568,11 +1715,21 @@ struct Device final : Com<Stub_ID3D12Device10> {
         Resource *target = static_cast<Resource *>(resource);
         slot->kind = KGPU_DESCRIPTOR_RENDER_TARGET;
         slot->format = desc && desc->Format ? desc->Format : target->desc.Format;
+        if (slot->format == DXGI_FORMAT_B4G4R4A4_UNORM) { // Metal 的摆法差一格，画上去颜色会错
+            static bool said;
+            kgpu_not_done(said, "拿 B4G4R4A4 当渲染目标");
+        }
         slot->object = view_object(target, (DXGI_FORMAT)slot->format);
         // size 记这个视图看几层（三维纹理是几片）：几何着色器出的层号从 layer 数起，过了 size 的画到 layer 那一层（探针 layers_ 四行）。
         // 不给描述是整个资源；个数给 -1 是从头一层到最后
         bool volume = target->desc.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE3D;
-        UINT all = target->desc.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE2D || volume ? target->desc.DepthOrArraySize : 1, first = 0, count = all;
+        UINT all = target->buffer() ? 1 : target->desc.DepthOrArraySize, first = 0, count = all;
+        if (desc && desc->ViewDimension == D3D12_RTV_DIMENSION_TEXTURE1D) slot->mip = desc->Texture1D.MipSlice, count = 1;
+        if (desc && desc->ViewDimension == D3D12_RTV_DIMENSION_TEXTURE1DARRAY) {
+            slot->mip = desc->Texture1DArray.MipSlice;
+            first = desc->Texture1DArray.FirstArraySlice;
+            count = desc->Texture1DArray.ArraySize;
+        }
         if (desc && desc->ViewDimension == D3D12_RTV_DIMENSION_TEXTURE2D) slot->mip = desc->Texture2D.MipSlice, count = 1;
         if (desc && desc->ViewDimension == D3D12_RTV_DIMENSION_TEXTURE2DMS) count = 1;
         if (desc && desc->ViewDimension == D3D12_RTV_DIMENSION_TEXTURE2DARRAY) {
@@ -1604,10 +1761,15 @@ struct Device final : Com<Stub_ID3D12Device10> {
         slot->object = target->object;
         slot->format = desc ? desc->Format : target->desc.Format;
         // size 记这个视图看几层，和渲染目标视图一样；offset 记只读深度、只读模板
-        UINT all = target->desc.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE2D ? target->desc.DepthOrArraySize : 1, first = 0, count = all;
+        UINT all = target->buffer() ? 1 : target->desc.DepthOrArraySize, first = 0, count = all; // 没有三维的深度纹理
         if (desc) {
             slot->offset = (uint32_t)desc->Flags;
-            if (desc->ViewDimension == D3D12_DSV_DIMENSION_TEXTURE2D) slot->mip = (uint16_t)desc->Texture2D.MipSlice, count = 1;
+            if (desc->ViewDimension == D3D12_DSV_DIMENSION_TEXTURE1D) slot->mip = (uint16_t)desc->Texture1D.MipSlice, count = 1;
+            else if (desc->ViewDimension == D3D12_DSV_DIMENSION_TEXTURE1DARRAY) {
+                slot->mip = (uint16_t)desc->Texture1DArray.MipSlice;
+                first = desc->Texture1DArray.FirstArraySlice;
+                count = desc->Texture1DArray.ArraySize;
+            } else if (desc->ViewDimension == D3D12_DSV_DIMENSION_TEXTURE2D) slot->mip = (uint16_t)desc->Texture2D.MipSlice, count = 1;
             else if (desc->ViewDimension == D3D12_DSV_DIMENSION_TEXTURE2DMS) count = 1;
             else if (desc->ViewDimension == D3D12_DSV_DIMENSION_TEXTURE2DARRAY) {
                 slot->mip = (uint16_t)desc->Texture2DArray.MipSlice;
@@ -1814,6 +1976,17 @@ struct Device final : Com<Stub_ID3D12Device10> {
             resource->contents = args.contents;
             resource->gpu_address = args.gpu_address;
         } else {
+            // 深度带模板的那两族里只给视图用的四种（文档「DXGI_FORMAT」：X 的那一半没有意义）。直接拿来建资源，Metal 分成深度、模板两份存，
+            // 和缓冲互拷的内容和真 Windows 不一样：说一声
+            const UINT f = desc->Format;
+            if (((f >= 19 && f <= 22) || (f >= 44 && f <= 47)) && (desc->Flags & D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET)) { // 深度带模板的当不了渲染目标（探针 deep_create_）
+                resource->Release();
+                return E_INVALIDARG;
+            }
+            if (f == 21 || f == 22 || f == 46 || f == 47) {
+                static bool said;
+                kgpu_not_done(said, "拿 R32_FLOAT_X8X24、X32_G8X24、R24_UNORM_X8、X24_G8 这几种直接建资源（和缓冲互拷的内容不对）");
+            }
             kgpu_texture_create args = texture_args(desc);
             args.heap = heap ? heap->object : 0;
             args.offset = offset;
@@ -2149,12 +2322,12 @@ struct Device final : Com<Stub_ID3D12Device10> {
             memset(options, 0, sizeof *options);
             options->ResourceBindingTier = D3D12_RESOURCE_BINDING_TIER_1;
             options->ResourceHeapTier = D3D12_RESOURCE_HEAP_TIER_1;
-            // 探路时只往高了报设备检查会拦的（绑定档、堆档、类型化 UAV 读）。按块分配资源、保守光栅化、ROV、逻辑运算这些
+            // 探路时只往高了报设备检查会拦的（绑定档、堆档）。按块分配资源、保守光栅化、ROV、逻辑运算这些
             // 程序是「有就用」：报了它就挑我们没做的路走（v5-37 影之刃零因此走到 CreateReservedResource），照实答没有
+            options->TypedUAVLoadAdditionalFormats = info.read_write_textures >= 2; // 文档要一起支持的那十五种，正好是 Metal 第二档的（探针 typed_*）
             if (kgpu_exploring()) {
                 options->ResourceBindingTier = D3D12_RESOURCE_BINDING_TIER_3;
                 options->ResourceHeapTier = D3D12_RESOURCE_HEAP_TIER_2;
-                options->TypedUAVLoadAdditionalFormats = TRUE;
                 options->MaxGPUVirtualAddressBitsPerResource = 40;
             }
             return S_OK;
@@ -2186,30 +2359,19 @@ struct Device final : Com<Stub_ID3D12Device10> {
         }
         case D3D12_FEATURE_FORMAT_SUPPORT: {
             FEATURE(D3D12_FEATURE_DATA_FORMAT_SUPPORT, format)
+            // 认不得的号答失败（E_FAIL），不是「认得、样样不行」：程序拿这个分清是号写错了还是显卡不会。哪些号照真 Windows（探针 format_failed）
             format->Support1 = D3D12_FORMAT_SUPPORT1_NONE;
             format->Support2 = D3D12_FORMAT_SUPPORT2_NONE;
-            // 按表里的类答（文档「D3D12_FORMAT_SUPPORT1」）：三种维数的纹理都能建；无类型的只答能建，具体怎么用看视图的格式；
-            // 普通格式能读能采样能做 mip，不是整数的能当渲染目标、能混合；块压缩只能读；深度的能当深度模板。
-            // Metal 没有 96 位纹理（R32G32B32 那几种），只答能当缓冲
-            FormatInfo info;
-            if (!format_info(format->Format, info)) return S_OK;
-            if (bytes_per_pixel(format->Format) == 12) {
-                format->Support1 = (D3D12_FORMAT_SUPPORT1)(D3D12_FORMAT_SUPPORT1_BUFFER | D3D12_FORMAT_SUPPORT1_IA_VERTEX_BUFFER);
-                return S_OK;
-            }
-            UINT textures = D3D12_FORMAT_SUPPORT1_TEXTURE1D | D3D12_FORMAT_SUPPORT1_TEXTURE2D | D3D12_FORMAT_SUPPORT1_TEXTURE3D | D3D12_FORMAT_SUPPORT1_TEXTURECUBE;
-            UINT reading = D3D12_FORMAT_SUPPORT1_SHADER_LOAD | D3D12_FORMAT_SUPPORT1_SHADER_SAMPLE | D3D12_FORMAT_SUPPORT1_MIP;
-            switch (info.kind) {
-            case KGPU_FORMAT_TYPELESS: format->Support1 = (D3D12_FORMAT_SUPPORT1)(textures | D3D12_FORMAT_SUPPORT1_MIP); break;
-            case KGPU_FORMAT_BLOCK: format->Support1 = (D3D12_FORMAT_SUPPORT1)(D3D12_FORMAT_SUPPORT1_TEXTURE2D | D3D12_FORMAT_SUPPORT1_TEXTURE3D | D3D12_FORMAT_SUPPORT1_TEXTURECUBE | reading); break;
-            case KGPU_FORMAT_DEPTH: format->Support1 = (D3D12_FORMAT_SUPPORT1)(D3D12_FORMAT_SUPPORT1_TEXTURE2D | D3D12_FORMAT_SUPPORT1_TEXTURECUBE | D3D12_FORMAT_SUPPORT1_DEPTH_STENCIL | D3D12_FORMAT_SUPPORT1_MIP); break;
-            default: {
-                bool integer = strstr(format_name(format->Format), "INT") != NULL && !strstr(format_name(format->Format), "NORM");
-                format->Support1 = (D3D12_FORMAT_SUPPORT1)(textures | reading | D3D12_FORMAT_SUPPORT1_BUFFER | D3D12_FORMAT_SUPPORT1_RENDER_TARGET |
-                                                           D3D12_FORMAT_SUPPORT1_TYPED_UNORDERED_ACCESS_VIEW | (integer ? 0 : D3D12_FORMAT_SUPPORT1_BLENDABLE));
-                break;
-            }
-            }
+            if (format_unknown((UINT)format->Format)) return E_FAIL;
+            UINT first = 0, second = 0;
+            for (const FormatUse &use : format_uses)
+                for (BYTE one : use.formats)
+                    if (one == (UINT)format->Format) (use.second ? second : first) |= use.bit;
+            // 带类型读：Metal 分两档（MTLReadWriteTextureTier），第一档只有三种 32 位单通道的
+            bool one_channel = format->Format == DXGI_FORMAT_R32_FLOAT || format->Format == DXGI_FORMAT_R32_UINT || format->Format == DXGI_FORMAT_R32_SINT;
+            if (info.read_write_textures < 2 && !(info.read_write_textures && one_channel)) second &= ~(UINT)D3D12_FORMAT_SUPPORT2_UAV_TYPED_LOAD;
+            format->Support1 = (D3D12_FORMAT_SUPPORT1)first;
+            format->Support2 = (D3D12_FORMAT_SUPPORT2)second;
             return S_OK;
         }
         // 这几组里的功能现在一样都没做：如实答全 0
@@ -2345,8 +2507,13 @@ struct SwapChain final : Com<Stub_IDXGISwapChain4> {
     HANDLE latency_event = NULL;
     UINT presents = 0;
     DWORD frames_since = 0;
+    bool fullscreen = false; // 独占全屏（SetFullscreenState）；下面三样是切进去以前的，切回来时还原
+    RECT home = {};
+    LONG home_style = 0;
+    IDXGIOutput *target = NULL; // 全屏在哪个显示器
     ~SwapChain()
     {
+        if (target) target->Release();
         drop_buffers();
         kgpu_drop(surface);
         if (latency_event) CloseHandle(latency_event);
@@ -2427,6 +2594,7 @@ struct SwapChain final : Com<Stub_IDXGISwapChain4> {
             if (frames_since) kgpu_trace("交换链 这 600 帧用了 %lu 毫秒（到第 %u 帧）", (unsigned long)(now - frames_since), presents);
             frames_since = now;
         }
+        kgpu_fence_note("帧", queue, NULL, presents);
         struct kgpu_op_present op = {};
         op.head.op = KGPU_OP_PRESENT;
         op.head.bytes = sizeof op;
@@ -2434,8 +2602,9 @@ struct SwapChain final : Com<Stub_IDXGISwapChain4> {
         op.texture = buffers[index] ? buffers[index]->object : 0;
         op.sync = (flags & DXGI_PRESENT_ALLOW_TEARING) ? 0 : sync;
         if (surface && op.texture) {
+            queue->wait_present(latency);
             EnterCriticalSection(&queue->lock);
-            queue->submit((const uint8_t *)&op, sizeof op);
+            queue->submit((const uint8_t *)&op, sizeof op, true);
             LeaveCriticalSection(&queue->lock);
         }
         index = (index + 1) % desc.BufferCount;
@@ -2461,7 +2630,7 @@ struct SwapChain final : Com<Stub_IDXGISwapChain4> {
         out->BufferUsage = desc.BufferUsage;
         out->BufferCount = desc.BufferCount;
         out->OutputWindow = window;
-        out->Windowed = TRUE;
+        out->Windowed = !fullscreen;
         out->SwapEffect = desc.SwapEffect;
         out->Flags = desc.Flags;
         return S_OK;
@@ -2501,10 +2670,72 @@ struct SwapChain final : Com<Stub_IDXGISwapChain4> {
         if (parent) parent->Release();
         return *out ? S_OK : DXGI_ERROR_NOT_FOUND;
     }
-    HRESULT __stdcall GetFullscreenState(BOOL *fullscreen, IDXGIOutput **target) override
+    HRESULT __stdcall GetFullscreenState(BOOL *full, IDXGIOutput **output) override
     {
-        if (fullscreen) *fullscreen = FALSE;
-        if (target) *target = NULL;
+        if (full) *full = fullscreen;
+        if (output) {
+            *output = target;
+            if (target) target->AddRef();
+        }
+        return S_OK;
+    }
+    // 窗口挪到哪、什么样子。窗口可能是别的线程的，那边说不定正等着这个线程：能不发消息就不发，挪位置的消息发了不等
+    void place(const RECT &at, LONG style)
+    {
+        RECT now = {};
+        GetWindowRect(window, &now);
+        if (GetWindowLongW(window, GWL_STYLE) != style) SetWindowLongW(window, GWL_STYLE, style);
+        else if (EqualRect(&now, &at)) return;
+        const bool ours = GetWindowThreadProcessId(window, NULL) == GetCurrentThreadId();
+        SetWindowPos(window, NULL, at.left, at.top, at.right - at.left, at.bottom - at.top, SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED | (ours ? 0 : SWP_ASYNCWINDOWPOS));
+    }
+    // 独占全屏（文档「IDXGISwapChain::SetFullscreenState」）：窗口去掉边框、盖满那个显示器，状态答全屏；切回来窗口回到原来的地方。
+    // 不改显示器的分辨率：后备缓冲比屏幕小的，上屏时照样拉满（Metal 那一层做）。以前答没做，虚幻引擎就一直重试、再也不上屏（用户在游戏里选
+    // 「Fullscreen」碰到的，v5-70）。FALSE 又给了显示器的，真 Windows 也答行（探针 swap_full_leave）
+    HRESULT __stdcall SetFullscreenState(BOOL full, IDXGIOutput *output) override
+    {
+        if (!full) {
+            if (fullscreen) {
+                fullscreen = false;
+                if (target) target->Release(), target = NULL;
+                place(home, home_style);
+            }
+            return S_OK;
+        }
+        if (output) output->AddRef();
+        else {
+            HRESULT hr = GetContainingOutput(&output);
+            if (FAILED(hr)) return hr;
+        }
+        DXGI_OUTPUT_DESC where = {};
+        HRESULT hr = output->GetDesc(&where);
+        if (FAILED(hr)) {
+            output->Release();
+            return hr;
+        }
+        if (!fullscreen) {
+            GetWindowRect(window, &home);
+            home_style = GetWindowLongW(window, GWL_STYLE);
+        }
+        if (target) target->Release();
+        target = output;
+        fullscreen = true;
+        place(where.DesktopCoordinates, (home_style & ~(LONG)WS_OVERLAPPEDWINDOW) | WS_POPUP);
+        kgpu_trace("交换链 全屏 %ldx%ld", where.DesktopCoordinates.right - where.DesktopCoordinates.left, where.DesktopCoordinates.bottom - where.DesktopCoordinates.top);
+        return S_OK;
+    }
+    // 窗口模式下把窗口改成客户区这么大，不挪地方（文档「IDXGISwapChain::ResizeTarget」；探针 swap_full_target）。全屏时是换显示器的分辨率：不换，理由同上
+    HRESULT __stdcall ResizeTarget(const DXGI_MODE_DESC *mode) override
+    {
+        if (!mode) return DXGI_ERROR_INVALID_CALL;
+        if (fullscreen) return S_OK;
+        RECT now = {}, size = { 0, 0, (LONG)mode->Width, (LONG)mode->Height };
+        const LONG style = GetWindowLongW(window, GWL_STYLE);
+        AdjustWindowRectEx(&size, style, GetMenu(window) != NULL, GetWindowLongW(window, GWL_EXSTYLE));
+        GetWindowRect(window, &now);
+        now.right = now.left + (size.right - size.left);
+        now.bottom = now.top + (size.bottom - size.top);
+        place(now, style);
         return S_OK;
     }
     // 还有谁拿着后备缓冲就不能改（真 Windows 答 DXGI_ERROR_INVALID_CALL）；放掉了按新的大小、格式重建，序号回到 0
@@ -2523,6 +2754,7 @@ struct SwapChain final : Com<Stub_IDXGISwapChain4> {
         fill_size(next.Width, next.Height);
         if (!format_allowed(next.Format)) return E_INVALIDARG;
         // 后备缓冲可能还在 GPU 上用（文档：程序得先等 GPU 做完，这里也等一下，免得放掉还在画的）
+        queue->drain();
         kgpu_call(KGPU_WAIT_IDLE, NULL);
         drop_buffers();
         desc = next;

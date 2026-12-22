@@ -37,6 +37,8 @@ struct kgpu_device_info {
     uint32_t found;             /* 出：有没有显卡 */
     uint32_t simd_width;        /* 出：一个 SIMD 组几个线程（计算管线的 threadExecutionWidth），D3D12 叫一个波几条道 */
     uint64_t allocated_bytes;   /* 出：这个进程现在在这块显卡上用了多少（MTLDevice 的 currentAllocatedSize） */
+    uint32_t read_write_textures; /* 出：着色器能对哪些格式的纹理又读又写（MTLReadWriteTextureTier 的档） */
+    uint32_t unused;
 };
 
 /* 纹理的用途，可以叠 */
@@ -195,12 +197,13 @@ struct kgpu_execute {
     uint64_t bytes;
     uint32_t error;  /* 出：0 是都认得 */
     uint32_t failed; /* 出：到这一次为止，GPU 没做成的命令缓冲一共几个（做完才知道，所以说的是以前交的） */
-    uint64_t ticket; /* 出：这一次交的号码，按交的先后从 1 起 */
+    uint64_t ticket; /* 出：这一次交的号码，按交的先后从 1 起；0 是这一串没有要 GPU 做的（空的列表），没交 */
     char why[96];    /* 出：最近一次没做成的原因，failed 不是 0 才有 */
-    uint32_t errors; /* 出：这一串里没做的命令几条（画、算缺管线、资源找不到这些）；error 是最后一条的命令号 */
+    uint32_t errors; /* 出：没做的命令几条（画、算缺管线、资源找不到这些；换了线程编的，下一次交的时候才答）；error 是最后一条的命令号 */
     char error_why[160]; /* 出：最后一条没做的原因 */
     uint32_t hung;       /* 出：1 是 GPU 卡住了（交出去的命令太久没做完）：这一次没交，以后也不交，Windows 那一半报设备挂起 */
     uint32_t reserved;
+    uint64_t after;      /* 这一条该排在哪一号后面：自己队列的上一条，和等过的围栏推它的那一号（没做完也先交，见 unix 那一半的 wait_after）；0 是没有 */
 };
 
 /* 等到某一号交的做完（连同做完以后在 CPU 上解析的时间戳） */

@@ -21,6 +21,7 @@ pub mod pins;
 pub mod procs;
 pub mod profile;
 pub mod shader_cache;
+pub mod vc_runtime;
 
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -245,6 +246,9 @@ pub fn reg_add_entry<S: AsRef<str>>(args: &[S]) -> Option<String> {
     Some(format!("[{root}]\r\n\"{}\"={value}\r\n", quote(name)))
 }
 
+/// Wine 从这个环境变量读「哪个 dll 先用原版、先用内置的、不许用」
+const OVERRIDES_VAR: &str = "WINEDLLOVERRIDES";
+
 /// 运行时缺 Mono 或 Gecko 时要禁用的 DLL。缺了还不禁用，Wine 会弹窗问要不要下载，弹窗没人点就一直卡着。
 pub fn addon_overrides(f: &Features) -> Option<&'static str> {
     match (f.mono, f.gecko) {
@@ -350,6 +354,8 @@ pub struct Words {
     pub reg_import_failed: String,
     /// %@ 是日志文件
     pub config_failed: String,
+    /// %@ 是原因。不拦着启动
+    pub vc_runtime_pending: String,
     pub prefix_conflict: String,
     /// %@ 是日志文件
     pub log_create_failed: String,
@@ -480,6 +486,7 @@ impl Default for Words {
             reg_not_mergeable: owned("不是能合并的注册表写入：%@"),
             reg_import_failed: owned("导入注册表设置失败，日志：%@"),
             config_failed: owned("写入环境显示、外壳或输入设置失败，日志：%@"),
+            vc_runtime_pending: owned("没能把「VC 运行库先用原版」写进环境（%@），这次照常运行，下次启动再试"),
             prefix_conflict: owned("环境变量 WINEPREFIX 和所选环境不一致，请从环境的自定义变量中移除 WINEPREFIX"),
             log_create_failed: owned("创建日志 %@ 失败"),
             wineboot_failed: owned("wineboot 初始化环境失败，日志：%@"),
@@ -859,20 +866,35 @@ impl WineRuntime {
     /// `cfg.dpi` 和已经写进环境的不一样时写进去。写了返回 true，调用方负责保存配置。
     /// Wine 的每个进程启动时读一次 DPI，所以只对之后启动的程序生效。
     /// 把改过的 Retina、DPI、外壳设置写进环境（一次 `reg import`），返回有没有写。
+    /// VC 运行库先用原版（`vc_runtime.rs`）没写过的也在这一次里写。它只是个偏好，少了程序照旧能开：
+    /// 只剩它要写而没写成时提醒一句，不记成写过，下次再试，不拦着启动。
     fn apply_config(&self, home: &Home, cfg: &mut EnvConfig, log_path: &Path) -> Result<bool> {
-        let adds = config_adds(cfg, self.sdl());
-        if adds.is_empty() {
-            return Ok(false);
+        let prefix = EnvConfig::prefix_dir(&home.env_dir(&cfg.name)?);
+        let mut adds = config_adds(cfg, self.sdl());
+        let only_vc_runtime = adds.is_empty();
+        adds.extend(vc_runtime::adds(&prefix));
+        if !adds.is_empty() {
+            let done = self.import_reg(home, cfg, &adds, log_path);
+            if let (true, Err(e)) = (only_vc_runtime, &done) {
+                eprintln!("{}", fill(&self.words.vc_runtime_pending, &[&e.to_string()]));
+                return Ok(false);
+            }
+            done.with_context(|| fill(&self.words.config_failed, &[&log_path.display().to_string()]))?;
         }
-        self.import_reg(home, cfg, &adds, log_path)
-            .with_context(|| fill(&self.words.config_failed, &[&log_path.display().to_string()]))?;
+        self.settle_vc_runtime(&prefix)?;
         cfg.retina_applied = cfg.retina;
         cfg.dpi_applied = cfg.dpi;
         cfg.shell_applied = cfg.shell;
         cfg.option_alt_applied = cfg.option_alt;
         cfg.command_ctrl_applied = cfg.command_ctrl;
         cfg.gamepad_raw_applied = cfg.gamepad_raw || !self.sdl();
-        Ok(true)
+        Ok(!adds.is_empty())
+    }
+
+    /// 记下 VC 运行库的装载次序写过了，以后用户改了、删了都听用户的
+    fn settle_vc_runtime(&self, prefix: &Path) -> Result<()> {
+        vc_runtime::settle(prefix)
+            .with_context(|| fill(&self.words.write_failed, &[&vc_runtime::stamp(prefix).display().to_string()]))
     }
 
     /// 运行日志的开头：时间、程序、参数（抹掉凭证）、设置、WINEDEBUG（B88，ADR 0088）。字按 `req.log_words`（ADR 0213 第十六轮）。
@@ -961,7 +983,12 @@ impl WineRuntime {
             cmd.env("WINEDEBUG", DEFAULT_WINEDEBUG);
         }
         let gst = if self.info.features.gstreamer { components::installed_gstreamer(home) } else { None };
-        for (k, v) in launch_env(cfg, &self.info.features, gst.as_deref()) {
+        let mut vars = launch_env(cfg, &self.info.features, gst.as_deref());
+        // 用户给这个环境设了 WINEDLLOVERRIDES 就只听那个；没设，终端里设的接在我们的后面
+        let said = vars.iter().position(|(k, _)| k == OVERRIDES_VAR).map(|at| vars.remove(at).1);
+        let shell = std::env::var(OVERRIDES_VAR).ok().filter(|_| !cfg.env.contains_key(OVERRIDES_VAR));
+        vars.extend(vc_runtime::overrides(said, shell).map(|v| (OVERRIDES_VAR.to_string(), v)));
+        for (k, v) in vars {
             cmd.env(k, v);
         }
         Ok(cmd)
@@ -982,7 +1009,7 @@ pub fn launch_env(cfg: &EnvConfig, features: &Features, gst: Option<&Path>) -> V
         out.push((features::USER_NAME_VAR.into(), user.clone()));
     }
     if let Some(dlls) = addon_overrides(features) {
-        out.push(("WINEDLLOVERRIDES".into(), dlls.into()));
+        out.push((OVERRIDES_VAR.into(), dlls.into()));
     }
     match cfg.sync {
         SyncMode::Auto | SyncMode::Msync => out.push(("WINEMSYNC".into(), "1".into())),
@@ -1052,7 +1079,10 @@ impl Runtime for WineRuntime {
         add_modifier_keys(&mut batch, cfg, false, false);
         let raw = cfg.gamepad_raw || !self.sdl();
         batch.push(gamepad_args(raw));
+        let prefix = EnvConfig::prefix_dir(&env_dir);
+        batch.extend(vc_runtime::adds(&prefix));
         self.import_reg(home, cfg, &batch, &log_path)?;
+        self.settle_vc_runtime(&prefix)?;
         cfg.retina_applied = cfg.retina;
         cfg.dpi_applied = cfg.dpi;
         cfg.shell_applied = cfg.shell;
@@ -1064,7 +1094,6 @@ impl Runtime for WineRuntime {
         // 自己等它退出要 3.5 秒。
         self.stop_env(home, cfg)?;
         // 文稿、下载等文件夹不链到 Mac 上的真实文件夹，存档留在环境里（ADR 0040）。会话结束后再改。
-        let prefix = EnvConfig::prefix_dir(&home.env_dir(&cfg.name)?);
         keainie_core::paths::check_managed_path(home.root(), &prefix.join("drive_c/users"))?;
         folders::unlink_host_folders(&prefix).with_context(|| self.words.unlink_folders_failed.clone())?;
         // 登记的 Mac 字体链进 C:\windows\Fonts（fonts.rs）
@@ -1082,7 +1111,8 @@ impl Runtime for WineRuntime {
 
     fn upgrade_env(&self, home: &Home, cfg: &mut EnvConfig) -> Result<bool> {
         let sdl = self.sdl();
-        if cfg.prefix_rev >= latest_prefix_rev() && config_adds(cfg, sdl).is_empty() {
+        let prefix = EnvConfig::prefix_dir(&home.env_dir(&cfg.name)?);
+        if cfg.prefix_rev >= latest_prefix_rev() && config_adds(cfg, sdl).is_empty() && vc_runtime::settled(&prefix) {
             return Ok(false);
         }
         std::fs::create_dir_all(home.logs())?;
@@ -1091,7 +1121,6 @@ impl Runtime for WineRuntime {
         // 手柄模式 winebus 只在环境启动时读：写注册表时启动的会话里它已经按旧设置起来了。环境本来空着时，
         // 写完等会话自然退出，避免误停检查之后启动的程序，接着启动的程序就是新设置；本来有程序在运行就不动它，下次环境重启时生效。
         // 只剩上次留着的服务端也算空着：先停掉它（ADR 0210），不然它让环境看着不空，新设置要等它自己退出才生效。
-        let prefix = EnvConfig::prefix_dir(&home.env_dir(&cfg.name)?);
         let restart = (cfg.gamepad_raw || !sdl) != cfg.gamepad_raw_applied
             && procs::session(&prefix) != procs::Session::Busy
             && self.wait_idle(home, cfg, Duration::from_secs(10)).is_ok()
@@ -1584,6 +1613,144 @@ mod tests {
         std::fs::remove_dir_all(&root).unwrap();
     }
 
+    /// 下面三个测试用的假 Wine：把要导入的 .reg 接在 `seen` 后面；有 `fail` 这个文件时导入的退出码是 1
+    struct FakeWine {
+        home: Home,
+        rt: WineRuntime,
+    }
+
+    impl FakeWine {
+        fn new(tag: &str) -> Self {
+            use std::os::unix::fs::PermissionsExt;
+            let root = std::env::temp_dir().join(format!("keainie-vc-{tag}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&root);
+            std::fs::create_dir(&root).unwrap();
+            let root = root.canonicalize().unwrap();
+            let import = r#"#!/bin/sh
+[ "$1" = reg ] || exit 0
+cd "$WINEPREFIX/../../.." && cat "$WINEPREFIX/drive_c/windows/temp/keainie-init.reg" >> seen && [ ! -e fail ]
+"#;
+            for (name, script) in [("wine", import), ("wineserver", "#!/bin/sh\n")] {
+                std::fs::write(root.join(name), script).unwrap();
+                std::fs::set_permissions(root.join(name), std::fs::Permissions::from_mode(0o700)).unwrap();
+            }
+            Self { rt: recording_runtime(root.join("wine")), home: Home::at(root) }
+        }
+
+        /// 别的设置都写过的已有环境，`reg` 是它的 user.reg
+        fn env(&self, name: &str, reg: &str) -> EnvConfig {
+            let mut cfg = EnvConfig::new(name, "fixture").unwrap();
+            cfg.prefix_rev = latest_prefix_rev();
+            (cfg.retina_applied, cfg.dpi_applied) = (cfg.retina, cfg.dpi);
+            std::fs::create_dir_all(self.prefix(name).join("dosdevices")).unwrap();
+            std::fs::write(self.prefix(name).join("user.reg"), reg).unwrap();
+            cfg
+        }
+
+        fn prefix(&self, name: &str) -> PathBuf {
+            EnvConfig::prefix_dir(&self.home.env_dir(name).unwrap())
+        }
+
+        fn settled(&self, name: &str) -> bool {
+            vc_runtime::settled(&self.prefix(name))
+        }
+
+        fn fail(&self, on: bool) {
+            let file = self.home.root().join("fail");
+            if on { std::fs::write(file, "") } else { std::fs::remove_file(file) }.unwrap();
+        }
+
+        /// 上次看过以后导入了什么
+        fn seen(&self) -> String {
+            let file = self.home.root().join("seen");
+            let text = std::fs::read_to_string(&file).unwrap_or_default();
+            let _ = std::fs::remove_file(file);
+            text
+        }
+    }
+
+    impl Drop for FakeWine {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(self.home.root());
+        }
+    }
+
+    /// 已有的环境第一次启动前把 VC 运行库的装载次序写进注册表，只写一次；用户都设过的不起 Wine，也算写过
+    #[test]
+    fn vc_runtime_preference_is_written_once() {
+        let wine = FakeWine::new("upgrade");
+        let head = "[Software\\\\Wine\\\\DllOverrides] 1\n";
+        let mut cfg = wine.env("game", &format!("{head}\"msvcp140\"=\"builtin\"\n"));
+        assert!(wine.rt.upgrade_env(&wine.home, &mut cfg).unwrap());
+        let text = wine.seen();
+        assert!(
+            text.contains("[HKEY_CURRENT_USER\\Software\\Wine\\DllOverrides]\r\n\"vcruntime140\"=\"native,builtin\""),
+            "{text}"
+        );
+        assert!(!text.contains("\"msvcp140\""), "用户设过的不写：{text}");
+        assert!(!wine.rt.upgrade_env(&wine.home, &mut cfg).unwrap());
+        assert_eq!(wine.seen(), "", "只写一次");
+
+        let set: String = vc_runtime::LIBRARIES.iter().map(|l| format!("\"{l}\"=\"builtin\"\n")).collect();
+        let mut cfg = wine.env("mine", &format!("{head}{set}"));
+        assert!(!wine.rt.upgrade_env(&wine.home, &mut cfg).unwrap());
+        assert_eq!(wine.seen(), "");
+        assert!(wine.settled("mine"));
+    }
+
+    /// 新环境初始化时就写好、记下写过，第一次启动不再写；导入失败时报错，不记成写过
+    #[test]
+    fn vc_runtime_preference_is_written_into_a_new_environment() {
+        let wine = FakeWine::new("init");
+        let mut cfg = EnvConfig::new("game", "fixture").unwrap();
+        wine.fail(true);
+        assert!(wine.rt.init_env(&wine.home, &mut cfg).is_err());
+        assert!(!wine.settled("game"));
+        wine.fail(false);
+        wine.seen();
+        wine.rt.init_env(&wine.home, &mut cfg).unwrap();
+        let text = wine.seen();
+        for library in vc_runtime::LIBRARIES {
+            assert!(text.contains(&format!("\"{library}\"=\"native,builtin\"\r\n")), "{library}：{text}");
+        }
+        assert!(wine.settled("game"));
+        wine.rt.upgrade_env(&wine.home, &mut cfg).unwrap();
+        assert_eq!(wine.seen(), "", "第一次启动不再写");
+    }
+
+    /// 已有的环境没写成：只剩它要写时提醒一句、照常往下走，和别的设置一起写时报错。都不记成写过，下次补上
+    #[test]
+    fn vc_runtime_preference_is_retried_after_a_failure() {
+        // 提醒打在 stderr 上，另开一个测试进程才看得到
+        let child = "KEAINIE_TEST_VC_RETRY";
+        if std::env::var_os(child).is_none() {
+            let name = "tests::vc_runtime_preference_is_retried_after_a_failure";
+            let mut test = Command::new(std::env::current_exe().unwrap());
+            let out = test.args(["--exact", name, "--nocapture"]).env(child, "1").output().unwrap();
+            let said = String::from_utf8_lossy(&out.stderr);
+            assert!(out.status.success(), "{said}");
+            assert_eq!(said.matches("没能把「VC 运行库先用原版」写进环境（导入注册表设置失败").count(), 1, "{said}");
+            return;
+        }
+        let wine = FakeWine::new("retry");
+        let mut game = wine.env("game", "");
+        let mut bigger = wine.env("bigger", "");
+        bigger.dpi += 96;
+        wine.fail(true);
+        assert!(!wine.rt.upgrade_env(&wine.home, &mut game).unwrap());
+        let error = wine.rt.upgrade_env(&wine.home, &mut bigger).unwrap_err().to_string();
+        assert!(error.starts_with("写入环境显示、外壳或输入设置失败"), "{error}");
+        assert_ne!(bigger.dpi_applied, bigger.dpi);
+        wine.fail(false);
+        wine.seen();
+        for cfg in [&mut game, &mut bigger] {
+            assert!(!wine.settled(&cfg.name), "{} 没写成，不能记成写过", cfg.name);
+            assert!(wine.rt.upgrade_env(&wine.home, cfg).unwrap());
+            assert!(wine.seen().contains("\"vcruntime140\"=\"native,builtin\""), "{} 没补上", cfg.name);
+            assert!(wine.settled(&cfg.name));
+        }
+    }
+
     #[test]
     fn launch_records_the_effective_environment() {
         use std::os::unix::fs::PermissionsExt;
@@ -1595,6 +1762,7 @@ mod tests {
                 child.env_clear().env("PATH", "/usr/bin:/bin").env("TMPDIR", std::env::temp_dir()).env(sample, mode);
                 if mode != "default" {
                     child.env("WINEDEBUG", "-all,+loaddll");
+                    child.env("WINEDLLOVERRIDES", "*msvcp140=b");
                 }
                 assert!(child
                     .args(["--exact", "tests::launch_records_the_effective_environment"])
@@ -1631,12 +1799,16 @@ pwd
             "process" => "-all,+loaddll",
             "config" => {
                 cfg.env.insert("WINEDEBUG".into(), "-all,+seh".into());
-                cfg.env.insert("WINEDLLOVERRIDES".into(), "fixture=n".into());
+                cfg.env.insert("WINEDLLOVERRIDES".into(), "fixture=n;*vcomp140=b".into());
                 "-all,+seh"
             }
             _ => unreachable!(),
         };
-        let dlls = if mode == "config" { "fixture=n" } else { "mscoree,mshtml=" };
+        let dlls = match mode.as_str() {
+            "default" => "mscoree,mshtml=",
+            "process" => "mscoree,mshtml=;*msvcp140=b;msvcp140=b",
+            _ => "fixture=n;*vcomp140=b;vcomp140=b",
+        };
         let log = home.logs().join("launch.log");
         let mut req = LaunchRequest {
             program: "Sample Game.exe".into(),

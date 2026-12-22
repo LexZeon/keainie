@@ -17,7 +17,19 @@ cp "$work/probe/d3d12-probe.exe" "$work/run/"
 for dll in dxgi d3d12; do ln -sf "$work/ours/x86_64-windows/$dll.dll" "$work/run/$dll.dll"; done
 (cd "$work/run" && timeout 60 "$base" --ntdll-start "$ntdll" ./d3d12-probe.exe 2> "$work/stderr.txt" | tr -d '\r' > "$work/ours.tsv")
 same() { grep -v -E '^D3D12/(info_|adapter	|can_create_12|feature_level_max|shader_model|root_signature|options|architecture|virtual_address|heap_need)'; }
-same < "$here/answers/windows-2025.tsv" > "$work/want.tsv"
+# 每种格式真的用一遍的那些行（use_<用法>_<格式的号>…）：我们照实答不行的（answers/format-gaps.tsv），该打的是「no」，别的都和真 Windows 一样
+same < "$here/answers/windows-2025.tsv" | python3 -I -c '
+import re, sys
+flags = {"vertex": ["vertex"], "buffer": ["buffer", "load"], "store": ["buffer", "uav", "typedstore"], "load": ["tex2d", "load", "mip"],
+         "sample": ["tex2d", "sample", "mip"], "target": ["tex2d", "target"], "blend": ["tex2d", "blend"]} # 和 probe.cpp 的 format_uses 一样
+gaps = set()
+for line in open(sys.argv[1], encoding="utf-8"):
+    if not line.startswith("#"): gaps.update((line.split("\t")[0], number) for number in line.split("\t")[1].split())
+for line in sys.stdin:
+    use = re.match(r"D3D12/use_([a-z]+)_(\d+)", line)
+    if use and any((flag, use[2]) in gaps for flag in flags.get(use[1], [])): line = line.split("\t")[0] + "\tno\n"
+    sys.stdout.write(line)' "$here/answers/format-gaps.tsv" > "$work/want.tsv" || exit 2
+[ -s "$work/want.tsv" ] || { echo "真 Windows 的答案读不出来"; exit 2; }
 same < "$work/ours.tsv" > "$work/got.tsv"
 total=$(grep -c '' "$work/want.tsv")
 right=$(comm -12 <(sort "$work/want.tsv") <(sort "$work/got.tsv") | grep -c '')
@@ -38,15 +50,56 @@ sys.exit(0 if want and want.keys() == got.keys() and all(fits(name) for name in 
         echo "占用大小不对：真 Windows ${want_need}，我们 ${got_need}"
     fi
 fi
-diff "$work/want.tsv" "$work/got.tsv"
-# 计算平时能并排就并排（1，见 gpu.mm 的 compute_order）：一个接一个的（0）、只听程序屏障的（2）也各跑一遍，答案该一模一样
+# 每种格式能怎么用（info_format_*，v5-70）：多答一个不行（程序会照着用），少答的要和 answers/format-gaps.tsv 那张单子一样
+total=$((total + 1))
+if python3 -I - "$here/answers/windows-2025.tsv" "$work/ours.tsv" "$here/answers/format-gaps.tsv" <<'PY'
+import sys
+hr = {} # 问了多少种答失败、答的是什么；哪些号在 format_failed 那一行
+def answers(path):
+    found = {}
+    for line in open(path, encoding="utf-8", errors="replace"):
+        if line.startswith("D3D12/info_format_hr"): hr[path] = line.rstrip("\r\n")
+        elif line.startswith("D3D12/info_format_"):
+            name, said = line.rstrip("\r\n").split("\t")[:2]
+            found[name[len("D3D12/info_format_"):]] = set() if said == "none" else {int(one) for one in said.split()}
+    return found
+def more_formats(path): # OPTIONS 里那句「附加的格式也能带类型读」
+    return [line.split("typeduav=")[1][0] for line in open(path, encoding="utf-8", errors="replace") if line.startswith("D3D12/options\t")]
+want, got, gaps = answers(sys.argv[1]), answers(sys.argv[2]), {}
+for line in open(sys.argv[3], encoding="utf-8"):
+    if not line.startswith("#"):
+        flag, formats, _ = line.rstrip("\n").split("\t")
+        gaps.setdefault(flag, set()).update(int(one) for one in formats.split())
+bad = not want or want.keys() != got.keys()
+if hr.get(sys.argv[1]) != hr.get(sys.argv[2]): bad = print("问格式支持答的错不一样：真 Windows", hr.get(sys.argv[1]), "我们", hr.get(sys.argv[2])) or True
+if more_formats(sys.argv[1]) != more_formats(sys.argv[2]): bad = print("附加的格式能不能带类型读，和真 Windows 不一样") or True
+for flag in want:
+    more, less = got.get(flag, set()) - want[flag], want[flag] - got.get(flag, set())
+    if more: bad = print("格式支持多答了：", flag, sorted(more)) or True
+    if less != gaps.get(flag, set()): bad = print("格式支持少答的和单子不一样：", flag, "少答", sorted(less - gaps.get(flag, set())), "单子上有、其实答了", sorted(gaps.get(flag, set()) - less)) or True
+sys.exit(1 if bad else 0)
+PY
+then right=$((right + 1)); fi
+# 切进独占全屏（v5-70）：CI 的真 Windows 没接显示器，答「不支持」，比不了。照公开文档（IDXGISwapChain::SetFullscreenState）核对我们的：
+# 答成功、状态是全屏并给出显示器、窗口盖满屏幕、后备缓冲改成屏幕大小、照常上屏、再切一次也行
+full='set=00000000 after=00000000/1/1 windowed=0 covers=1 stale=00000000 resize=00000000 screen_size=1 present=00000000'
+total=$((total + 1))
+if grep -q "^D3D12/info_swap_full_enter	.* $full\$" "$work/ours.tsv" && grep -q '^D3D12/info_swap_full_twice	output=00000000 set=00000000 after=00000000/1/1$' "$work/ours.tsv"; then
+    right=$((right + 1))
+else
+    echo "切进全屏答得不对："
+    grep '^D3D12/info_swap_full_' "$work/ours.tsv"
+fi
+diff <(sort "$work/want.tsv") <(sort "$work/got.tsv") # 答案文件里收新行的次序和探针打的不一定一样
+# 换几种跑法各跑一遍，答案该一模一样。计算平时能并排就并排（gpu.mm 的 compute_order）：一个接一个的（0）、只听程序屏障的（2）；
+# 长的命令列表平时换线程、几条同时编（gpu.mm 的 execute）：全在一条线程上编的（ENCODERS=1）、多短都换线程编的（ENCODE_BYTES=0）
 apart=0
-for how in 0 2; do
-    (cd "$work/run" && KEAINIE_D3D12_CONCURRENT=$how timeout 60 "$base" --ntdll-start "$ntdll" ./d3d12-probe.exe 2> "$work/stderr$how.txt" | tr -d '\r' | same > "$work/got$how.tsv")
-    if ! cmp -s "$work/got.tsv" "$work/got$how.tsv"; then
+for how in CONCURRENT=0 CONCURRENT=2 ENCODERS=1 ENCODE_BYTES=0; do
+    (cd "$work/run" && env "KEAINIE_D3D12_$how" timeout 60 "$base" --ntdll-start "$ntdll" ./d3d12-probe.exe 2> "$work/stderr-$how.txt" | tr -d '\r' | same > "$work/got-$how.tsv")
+    if ! cmp -s "$work/got.tsv" "$work/got-$how.tsv"; then
         apart=1
-        echo "计算的排法 $how 和平时的答得不一样："
-        diff "$work/got.tsv" "$work/got$how.tsv"
+        echo "$how 的跑法和平时的答得不一样："
+        diff "$work/got.tsv" "$work/got-$how.tsv"
     fi
 done
 grep -a '没做' "$work/stderr.txt"
