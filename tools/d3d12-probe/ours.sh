@@ -39,6 +39,16 @@ sys.exit(0 if want and want.keys() == got.keys() and all(fits(name) for name in 
     fi
 fi
 diff "$work/want.tsv" "$work/got.tsv"
+# 计算平时能并排就并排（1，见 gpu.mm 的 compute_order）：一个接一个的（0）、只听程序屏障的（2）也各跑一遍，答案该一模一样
+apart=0
+for how in 0 2; do
+    (cd "$work/run" && KEAINIE_D3D12_CONCURRENT=$how timeout 60 "$base" --ntdll-start "$ntdll" ./d3d12-probe.exe 2> "$work/stderr$how.txt" | tr -d '\r' | same > "$work/got$how.tsv")
+    if ! cmp -s "$work/got.tsv" "$work/got$how.tsv"; then
+        apart=1
+        echo "计算的排法 $how 和平时的答得不一样："
+        diff "$work/got.tsv" "$work/got$how.tsv"
+    fi
+done
 grep -a '没做' "$work/stderr.txt"
 echo "D3D12 $right / $total"
-[ "$right" = "$total" ]
+[ "$right" = "$total" ] && [ $apart = 0 ]

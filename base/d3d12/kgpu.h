@@ -86,6 +86,8 @@ struct kgpu_texture_view {
     uint32_t dxgi_format, shape;
     uint32_t first_mip, mips;
     uint32_t first_layer, layers;
+    uint32_t mapping; /* 读的时候换分量：D3D12 的 Shader4ComponentMapping，0 是不换 */
+    uint32_t unused;
     uint64_t view; /* 出 */
 };
 
@@ -288,6 +290,14 @@ enum {
     KGPU_OP_BLEND_FACTOR,        /* struct kgpu_op_blend_factor */
     KGPU_OP_DESCRIPTOR_HEAPS,    /* struct kgpu_op_descriptor_heaps */
     KGPU_OP_CLEAR_VIEW,          /* struct kgpu_op_clear_view，后面跟着 rect_count 个矩形（每个 4 个 int32：左、上、右、下） */
+    KGPU_OP_BARRIER,             /* struct kgpu_op_barrier */
+};
+
+/* 程序放的屏障（文档「ResourceBarrier」），一次调用一条，各种有几道。并排的计算照它排先后，别的由 Metal 管 */
+struct kgpu_op_barrier {
+    struct kgpu_op head;
+    uint32_t transitions, writes, aliases; /* 转换、可读写（UAV）、别名 */
+    uint32_t arguments; /* 转换里有几道，之后能当间接参数读 */
 };
 
 /* ClearUnorderedAccessViewUint、ClearUnorderedAccessViewFloat：把可读写视图看到的那一段缓冲、那一级纹理填成一个数。

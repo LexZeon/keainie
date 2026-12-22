@@ -7,6 +7,7 @@
 #include "dxil.h"
 
 #include <algorithm>
+#include <array>
 #include <cstdio>
 #include <cstring>
 #include <deque>
@@ -106,6 +107,7 @@ struct Inst {
     unsigned opcode = 0;   // 四则运算、类型转换、比较的子号
     std::vector<unsigned> args;
     std::vector<uint64_t> extra; // 别的整数（下标、对齐……）
+    bool exact = false; // 程序标了 precise：四则运算、比较没带 fast 标志，调用带 dx.precise（公开的 DXIL.rst「Precise」），不许换次序、不许合并、不许当 NaN 不存在
 };
 
 struct Metadata {
@@ -162,6 +164,7 @@ struct Reader {
     Bits bits;
     Module &m;
     std::map<unsigned, std::vector<Abbrev>> info; // BLOCKINFO 给各种块定的缩写
+    unsigned precise_kind = NONE;                 // 元数据种类表里 dx.precise 是第几种
     unsigned function_cursor = 0;                 // 下一个有函数体的函数
     std::vector<unsigned> with_body;
 
@@ -367,7 +370,9 @@ struct Reader {
             m.named[pending_name] = nodes;
             return;
         }
-        case 6: return; // KIND
+        case 6: // KIND [编号, 名字]
+            if (!ops.empty() && chars(ops, 1) == "dx.precise") precise_kind = (unsigned)ops[0];
+            return;
         default: md.kind = Metadata::Other; break;
         }
         m.metadata.push_back(md);
@@ -413,6 +418,7 @@ struct Reader {
             inst.args = { v, b };
             inst.opcode = (unsigned)ops[slot++];
             inst.type = t;
+            inst.exact = slot >= ops.size() || !(ops[slot] & 1); // 标志的最低位是 fast（LLVM 位码的 FastMathFlags）；整数的不看这一项
             break;
         }
         case 3: // CAST [值, 目标类型, 子号]
@@ -433,11 +439,12 @@ struct Reader {
             break;
         case 15: break; // UNREACHABLE
         case 9:         // CMP（老写法，同 CMP2）
-        case 28: {      // CMP2 [a, b, 谓词]
+        case 28: {      // CMP2 [a, b, 谓词, 标志?]
             unsigned b;
             if (!value_and_type(ops, slot, v, t) || !value_only(ops, slot, b) || slot >= ops.size()) return m.fail("CMP2 读坏了");
             inst.args = { v, b };
             inst.opcode = (unsigned)ops[slot];
+            inst.exact = slot + 1 >= ops.size() || !(ops[slot + 1] & 1); // 同 BINOP
             const Type *operand = m.type(t);
             if (operand && operand->kind == TypeKind::Vector) {
                 Type vt;
@@ -718,6 +725,11 @@ struct Reader {
                 }
                 break;
             case 15: metadata_record(code, ops, pending_name); break;
+            case 16: // 挂在指令上的元数据 [第几条指令, (种类, 节点)…]；个数是双数的挂在函数上
+                if (code == 11 && ops.size() % 2 && ops[0] < m.body.size())
+                    for (size_t k = 1; k + 1 < ops.size(); k += 2)
+                        if (ops[k] == precise_kind) m.body[(size_t)ops[0]].exact = true;
+                break;
             case 17: type_record(code, ops); break;
             default: break;
             }
@@ -1216,7 +1228,7 @@ struct Writer {
             std::string where = s.stage == STAGE_GEOMETRY ? "vin[as_type<uint>(" + name(inst.args[4]) + ")]." : "in.";
             std::string from = row_pick("i", *e, row, name(inst.args[2]), where.c_str()) + "[" + col + "]";
             // 像素着色器读的位置：第 4 个分量 D3D 是裁剪空间的 w，Metal 是它的倒数（探针 posw_*）
-            if (s.stage == STAGE_PIXEL && e->system_value == 3 && column == 3) from = "1.0f / " + from;
+            if (s.stage == STAGE_PIXEL && e->system_value == 3 && column == 3) from = inst.exact ? exact(3, "float") + "(1.0f, " + from + ")" : "1.0f / " + from;
             else if (s.stage == STAGE_PIXEL && e->system_value == 3 && column == NONE) from = "(" + col + " == 3u ? 1.0f / " + from + " : " + from + ")";
             body += "    " + type_name(inst.type) + " " + name(inst.value) + " = " + from + ";\n";
             return;
@@ -1228,6 +1240,7 @@ struct Writer {
                 missing("StoreOutput 的行号或列号超出这一项");
                 return;
             }
+            if (ignored_output(*e)) return;
             std::string value = name(inst.args[4]);
             if (e->system_value == 4 || e->system_value == 5 || e->system_value == 14) value = "as_type<uint>(" + value + ")";
             if (scalar_output(*e)) {
@@ -1589,7 +1602,8 @@ struct Writer {
                 { 18, "cosh" }, { 19, "sinh" }, { 20, "tanh" }, { 21, "exp2" }, { 22, "fract" }, { 23, "log2" }, { 24, "sqrt" }, { 25, "rsqrt" },
                 { 26, "rint" }, { 27, "floor" }, { 28, "ceil" }, { 29, "trunc" },
             };
-            define(inst.value, type_name(inst.type), std::string(fns.at(op)) + "(" + name(inst.args[1]) + ")");
+            std::string t = type_name(inst.type), a = name(inst.args[1]);
+            define(inst.value, t, inst.exact && op == 7 && scalar_real(t) ? helper("saturate", t) + "(" + a + ")" : std::string(fns.at(op)) + "(" + a + ")");
             return;
         }
         case 8: case 9: case 10: case 11: { // IsNaN、IsInf、IsFinite、IsNormal：按位判断（Metal 默认开快速数学，isnan 这类会被当成永远假）
@@ -1604,9 +1618,11 @@ struct Writer {
             define(inst.value, "bool", result);
             return;
         }
-        case 35: case 36: // FMax、FMin：有一个是 NaN 答另一个（Metal 的 fmax、fmin 一样）
-            define(inst.value, type_name(inst.type), (op == 35 ? "fmax(" : "fmin(") + name(inst.args[1]) + ", " + name(inst.args[2]) + ")");
+        case 35: case 36: { // FMax、FMin：有一个是 NaN 答另一个（Metal 的 fmax、fmin 一样，可快速数学下编译器当 NaN 不存在）
+            std::string t = type_name(inst.type);
+            define(inst.value, t, (inst.exact && scalar_real(t) ? helper(op == 35 ? "max" : "min", t) : op == 35 ? "fmax" : "fmin") + "(" + name(inst.args[1]) + ", " + name(inst.args[2]) + ")");
             return;
+        }
         case 37: case 38: // IMax、IMin
             define(inst.value, type_name(inst.type), (op == 37 ? "max(" : "min(") + name(inst.args[1]) + ", " + name(inst.args[2]) + ")");
             return;
@@ -1616,6 +1632,11 @@ struct Writer {
             return;
         }
         case 46: // FMad(a, b, c) = a * b + c
+            if (inst.exact) {
+                std::string t = type_name(inst.type);
+                define(inst.value, t, exact(5, t) + "(" + name(inst.args[1]) + ", " + name(inst.args[2]) + ", " + name(inst.args[3]) + ")");
+                return;
+            }
             define(inst.value, type_name(inst.type), name(inst.args[1]) + " * " + name(inst.args[2]) + " + " + name(inst.args[3]));
             return;
         case 48: case 49: { // IMad、UMad：回绕
@@ -1626,7 +1647,14 @@ struct Writer {
         case 54: case 55: case 56: { // Dot2、Dot3、Dot4(a 的各分量, b 的各分量)
             unsigned n = op - 52;
             std::string sum;
-            for (unsigned k = 0; k < n; k++) sum += (k ? " + " : "") + name(inst.args[1 + k]) + " * " + name(inst.args[1 + n + k]);
+            if (inst.exact) {
+                std::string t = type_name(inst.type);
+                for (unsigned k = 0; k < n; k++) {
+                    std::string one = exact(2, t) + "(" + name(inst.args[1 + k]) + ", " + name(inst.args[1 + n + k]) + ")";
+                    sum = k ? exact(0, t) + "(" + sum + ", " + one + ")" : one;
+                }
+            } else
+                for (unsigned k = 0; k < n; k++) sum += (k ? " + " : "") + name(inst.args[1 + k]) + " * " + name(inst.args[1 + n + k]);
             body += "    " + type_name(inst.type) + " " + v + " = " + sum + ";\n";
             return;
         }
@@ -2022,7 +2050,12 @@ struct Writer {
             missing("向量比较");
             return;
         }
-        if (p <= 15) { // 浮点：1 到 6 是「有序」（有 NaN 就假），9 到 14 是「无序」（有 NaN 就真）
+        // 快速数学下编译器当 NaN 不存在，把 !(a <= b) 改成 a > b：程序拿比较来挡 NaN 的就挡不住了（探针 strict 几行）
+        std::string real = type_name(m.type_of(inst.args[0]));
+        if (p >= 1 && p <= 14 && inst.exact && scalar_real(real)) {
+            static const char *const names[] = { "", "oeq", "ogt", "oge", "olt", "ole", "one", "ord", "uno", "ueq", "ugt", "uge", "ult", "ule", "une" };
+            result = helper(names[p], real) + "(" + a + ", " + b + ")";
+        } else if (p <= 15) { // 浮点：1 到 6 是「有序」（有 NaN 就假），9 到 14 是「无序」（有 NaN 就真）
             switch (p) {
             case 0: result = "false"; break;
             case 1: result = a + " == " + b; break;
@@ -2062,6 +2095,46 @@ struct Writer {
         else define(inst.value, type, name(inst.args[0]) + " ? " + name(inst.args[1]) + " : " + name(inst.args[2]));
     }
 
+    // 标了 precise 的运算：写成小函数，函数里关掉快速数学和乘加合并（Metal 着色语言说明「Math mode」那一节的两个 pragma）；
+    // 内联以后别的运算照样快。Metal 默认的快速数学会把 (大 - 大) + (小 - 小) 改成先减小的，离原点远的位置就只剩几位有效（探针 precise 几行）
+    std::set<std::pair<unsigned, std::string>> exact_used; // {子号，5 是乘了再加；类型}
+    std::string exact(unsigned op, const std::string &type)
+    {
+        static const char *const names[] = { "add", "sub", "mul", "div", "div", "mad" };
+        exact_used.insert({ op == 4 ? 3 : op, type });
+        return std::string("exact_") + names[op] + "_" + type;
+    }
+    // 同样是小函数，别的运算：比较（叫 LLVM 语言手册里的谓词名）、取大取小、夹到 0 到 1。都要照规矩管 NaN
+    std::set<std::pair<std::string, std::string>> helpers_used;
+    static bool scalar_real(const std::string &type) { return type == "float" || type == "half"; }
+    std::string helper(const std::string &what, const std::string &type)
+    {
+        helpers_used.insert({ what, type });
+        return "exact_" + what + "_" + type;
+    }
+    std::string exact_functions() const
+    {
+        std::string out;
+        static const std::map<std::string, const char *> bodies = {
+            { "oeq", "a == b" }, { "ogt", "a > b" }, { "oge", "a >= b" }, { "olt", "a < b" }, { "ole", "a <= b" }, { "one", "a < b || a > b" }, { "ord", "a == a && b == b" },
+            { "uno", "a != a || b != b" }, { "ueq", "!(a < b || a > b)" }, { "ugt", "!(a <= b)" }, { "uge", "!(a < b)" }, { "ult", "!(a >= b)" }, { "ule", "!(a > b)" }, { "une", "a != b" },
+            { "max", "precise::fmax(a, b)" }, { "min", "precise::fmin(a, b)" }, { "saturate", "precise::saturate(a)" }, // 精确版只有单精度的，半精度的自己写
+            { "max half", "a != a ? b : b != b ? a : a >= b ? a : b" }, { "min half", "a != a ? b : b != b ? a : a < b ? a : b" }, { "saturate half", "a > 0 ? (a < 1 ? a : 1) : 0" },
+        };
+        for (const auto &one : helpers_used) {
+            bool number = one.first == "max" || one.first == "min" || one.first == "saturate";
+            out += "static inline " + (number ? one.second : std::string("bool")) + " exact_" + one.first + "_" + one.second + "(" + one.second + " a" +
+                   (one.first == "saturate" ? "" : ", " + one.second + " b") + ")\n{\n#pragma METAL fp math_mode(safe)\n    return " + bodies.at(number && one.second == "half" ? one.first + " half" : one.first) + ";\n}\n";
+        }
+        for (const auto &one : exact_used) {
+            static const char *const names[] = { "add", "sub", "mul", "div", "", "mad" }, *const how[] = { "a + b", "a - b", "a * b", "a / b", "", "a * b + c" };
+            out += "static inline " + one.second + " exact_" + names[one.first] + "_" + one.second + "(" + one.second + " a, " + one.second + " b" +
+                   (one.first == 5 ? ", " + one.second + " c" : "") + ")\n{\n#pragma METAL fp math_mode(safe)\n#pragma METAL fp contract(off)\n    return " +
+                   how[one.first] + ";\n}\n";
+        }
+        return out;
+    }
+
     void binop(const Inst &inst)
     {
         // 子号：0 加 1 减 2 乘 3 无符号除 4 有符号除 5 无符号余 6 有符号余 7 左移 8 逻辑右移 9 算术右移 10 与 11 或 12 异或
@@ -2075,7 +2148,8 @@ struct Writer {
             return;
         }
         std::string a = name(inst.args[0]), b = name(inst.args[1]), type = type_name(inst.type), sym = symbols[inst.opcode], result;
-        if (real) result = inst.opcode == 5 || inst.opcode == 6 ? "fmod(" + a + ", " + b + ")" : a + " " + sym + " " + b;
+        if (real && inst.exact && inst.opcode <= 4) result = exact(inst.opcode, type) + "(" + a + ", " + b + ")";
+        else if (real) result = inst.opcode == 5 || inst.opcode == 6 ? "fmod(" + a + ", " + b + ")" : a + " " + sym + " " + b;
         else if (boolean) result = a + " " + sym + " " + b;
         else {
             std::string u = "u" + type;
@@ -2381,8 +2455,55 @@ struct Writer {
         }
     }
 
+    // 位置和深度要一遍一遍地对得上：先只写深度、再按「相等」画颜色的程序，两遍用的是两个着色器，算位置、算深度的那一串却一样，
+    // Windows 上算出来一个比特都不差（探针 precise_push_*）。快速数学会看旁边还有什么算式来换次序，两遍就可能差最后一位，像素成片地漏。
+    // 所以从写位置、写深度的那几条往回走，路上的运算都按 precise 写，不管程序标没标。像素算深度用的贴图坐标、世界坐标是顶点着色器给的，
+    // 两遍的顶点着色器常常不是同一个：像素着色器以外的小数输出全算进来（存下来的顶点着色器里八成多的运算本来就标了）
+    void lock_outputs()
+    {
+        std::vector<unsigned> todo;
+        std::vector<bool> seen(m.values.size(), false);
+        bool branches = false, memory = false;
+        auto want = [&](unsigned value) {
+            if (value >= seen.size() || seen[value]) return;
+            seen[value] = true;
+            if (m.values[value].kind == Value::Instruction) todo.push_back(m.values[value].index);
+        };
+        std::set<std::array<uint64_t, 3>> written;
+        bool twice = false; // 同一个数在好几处写：走哪条分支也算
+        for (const Inst &inst : m.body) {
+            if (inst.code != 34 || inst.args.size() < 5 || int_constant(inst.args[0]) != 5 || inst.value != NONE) continue; // StoreOutput(5, 编号, 行, 列, 值)
+            const Element *e = element(s.outputs, int_constant(inst.args[1]));
+            if (!e || ignored_output(*e)) continue;
+            if (s.stage == STAGE_PIXEL ? e->system_value < 17 || e->system_value > 19 : !scalar_real(type_name(m.type_of(inst.args[4])))) continue;
+            want(inst.args[4]);
+            twice |= !written.insert({ int_constant(inst.args[1]), int_constant(inst.args[2]), int_constant(inst.args[3]) }).second;
+        }
+        auto want_branches = [&] {
+            branches = true;
+            for (const Inst &other : m.body)
+                if (other.code == 11 || other.code == 12)
+                    for (unsigned a : other.args) want(a);
+        };
+        if (twice) want_branches();
+        while (!todo.empty()) {
+            Inst &inst = m.body[todo.back()];
+            todo.pop_back();
+            inst.exact = true;
+            for (unsigned a : inst.args) want(a);
+            if (inst.code == 16 && !branches) want_branches(); // PHI：走哪条边也算
+            if (inst.code == 20 && !memory) { // 从局部数组读：写进去的也算
+                memory = true;
+                for (const Inst &other : m.body)
+                    if (other.code == 44)
+                        for (unsigned a : other.args) want(a);
+            }
+        }
+    }
+
     void instructions()
     {
+        lock_outputs();
         if (m.blocks > 1) {
             flow();
             return;
@@ -2826,8 +2947,8 @@ struct Writer {
         case 4: if (!input && s.stage == STAGE_VERTEX) return "[[render_target_array_index]]"; break;
         case 5: if (!input && s.stage == STAGE_VERTEX) return "[[viewport_array_index]]"; break;
         case 17: if (!input && s.stage == STAGE_PIXEL) return "[[depth(any)]]"; break;
-        case 18: if (!input && s.stage == STAGE_PIXEL) return "[[depth(greater)]]"; break;
-        case 19: if (!input && s.stage == STAGE_PIXEL) return "[[depth(less)]]"; break;
+        case 18: if (!input && s.stage == STAGE_PIXEL) return "[[depth(less)]]"; break; // SV_DepthLessEqual（探针 early_less、early_greater）
+        case 19: if (!input && s.stage == STAGE_PIXEL) return "[[depth(greater)]]"; break; // SV_DepthGreaterEqual
         case 14: if (!input && s.stage == STAGE_PIXEL) return "[[sample_mask]]"; break;
         default: break;
         }
@@ -2845,8 +2966,11 @@ struct Writer {
     {
         return e.system_value == 4 || e.system_value == 5 || e.system_value == 14 || e.system_value == 17 || e.system_value == 18 || e.system_value == 19;
     }
+    // 先测深度的像素着色器自己写的深度不算数（探针 early_own_*），Metal 也不许两样一起写：这一项不要了
+    bool ignored_output(const Element &e) { return s.early && e.system_value >= 17 && e.system_value <= 19; }
     std::string output_field(const Element &e)
     {
+        if (ignored_output(e)) return "";
         std::string a = attribute(e, false), n = field("o", e.id);
         if (e.system_value == 6) {
             if (e.rows > 1) missing("剪裁距离占两行（超过 4 个）");
@@ -2947,6 +3071,7 @@ struct Writer {
     {
         instructions();
         body = prologue + body;
+        program_scope = exact_functions() + program_scope;
         if (half_bits)
             program_scope += "static inline int keainie_half_bits(float v)\n{\n    half h = half(v);\n"
                              "    bool grew = (as_type<uint>(float(h)) & 0x7fffffffu) > (as_type<uint>(v) & 0x7fffffffu) && (as_type<uint>(v) & 0x7fffffffu) < 0x7f800000u;\n"
@@ -3071,6 +3196,8 @@ struct Writer {
             return;
         }
         const char *kind = s.stage == STAGE_VERTEX ? "vertex" : "fragment";
+        // 没过深度测试的像素不许跑（不许写可读写资源）；测试在前，丢弃收不回写了的深度（探针 early 几行）
+        if (s.early) o += "[[early_fragment_tests]]\n";
         o += std::string(kind) + " KeainieOut keainie_main(" + list + ")\n{\n    KeainieOut out = {};\n";
         o += body;
         o += "    return out;\n}\n";
@@ -3406,6 +3533,8 @@ bool translate(const void *bytes, size_t size, Shader &shader, std::string &erro
             for (size_t k = 0; k + 1 < properties->size(); k += 2) {
                 uint64_t tag = md_int(module, (*properties)[k]);
                 const std::vector<unsigned> *list = md_node(module, (*properties)[k + 1]);
+                // 着色器标志（kDxilShaderFlagsTag，公开的 DXIL.rst「Shader Flags」）：第 3 位是 [earlydepthstencil]
+                if (tag == 0) shader.early = shader.stage == STAGE_PIXEL && (md_int(module, (*properties)[k + 1]) & 8);
                 if (tag == 4 && list)
                     for (size_t d = 0; d < 3 && d < list->size(); d++) shader.threads[d] = (unsigned)md_int(module, (*list)[d]);
                 // 几何着色器（kDxilGSStateTag）：输入图元、最多几个顶点、用到哪几路输出、出的拓扑、实例数

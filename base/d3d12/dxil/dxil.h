@@ -74,6 +74,7 @@ struct Shader {
     // 苹果的编译器每用到一种纹理类型都要付一笔固定开销，新版更贵（v5-45 量的：同一批游戏着色器平均 3.1 版 198 毫秒、3.2 版 269、默认的 4.1 版 535）。
     // 3.1 有纹理原子和 64 位纹理；带内存序和范围的 atomic_thread_fence 要 3.2
     unsigned msl_version = 31;
+    bool early = false; // 像素着色器带 [earlydepthstencil]：先测深度模板再跑
     // 几何着色器（DXIL 说明「Geometry Shader」那一串属性）
     unsigned gs_input = 0;        // 输入图元：1 点、2 线、3 三角形（DXIL 的 InputPrimitive；带邻接的还不会）
     unsigned gs_max_vertices = 0; // 最多出几个顶点

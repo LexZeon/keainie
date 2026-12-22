@@ -701,8 +701,27 @@ struct CommandList final : Com<Stub_ID3D12GraphicsCommandList7> {
         static const FLOAT ones[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
         if (auto *op = push<kgpu_op_blend_factor>(KGPU_OP_BLEND_FACTOR)) memcpy(op->rgba, factor ? factor : ones, sizeof op->rgba);
     }
-    // Metal 自己管资源在什么状态，用不着转换
-    void __stdcall ResourceBarrier(UINT, const D3D12_RESOURCE_BARRIER *) override {}
+    // Metal 自己管资源在什么状态，用不着转换；只记有几道，一个计算编码器里的先后照它排（gpu.mm 的 compute_order）
+    void __stdcall ResourceBarrier(UINT count, const D3D12_RESOURCE_BARRIER *barriers) override
+    {
+        if (!used) return; // 列表开头的不记：绑着的资源跨列表由 Metal 排先后（从描述符堆里取的还没排，BACKLOG B125）；也不让没活的列表变成有活的
+        kgpu_op_barrier all = {};
+        for (UINT i = 0; i < count; i++) {
+            if (barriers[i].Flags & D3D12_RESOURCE_BARRIER_FLAG_BEGIN_ONLY) continue; // 分两半的，后一半才算数
+            if (barriers[i].Type == D3D12_RESOURCE_BARRIER_TYPE_UAV) all.writes++;
+            else if (barriers[i].Type == D3D12_RESOURCE_BARRIER_TYPE_ALIASING) all.aliases++;
+            else {
+                all.transitions++;
+                // 缓冲回到 COMMON 以后能不放屏障就当间接参数读（文档「Common state promotion」），也算
+                UINT to = (UINT)barriers[i].Transition.StateAfter;
+                const Resource *what = (const Resource *)barriers[i].Transition.pResource;
+                if ((to & D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT) || (to == D3D12_RESOURCE_STATE_COMMON && (!what || what->desc.Dimension == D3D12_RESOURCE_DIMENSION_BUFFER)))
+                    all.arguments++;
+            }
+        }
+        if (!all.transitions && !all.writes && !all.aliases) return;
+        if (auto *op = push<kgpu_op_barrier>(KGPU_OP_BARRIER)) op->transitions = all.transitions, op->writes = all.writes, op->aliases = all.aliases, op->arguments = all.arguments;
+    }
     // 拷纹理（文档「CopyTextureRegion」）：缓冲到纹理、纹理到缓冲、纹理到纹理。盒子给的是源那边的一块，(x, y, z) 是目标那边的起点；
     // 缓冲那边照摆法（PLACED_FOOTPRINT）算：块压缩的坐标按块折成字节
     static void split(const Resource *texture, UINT subresource, UINT &mip, UINT &layer)
@@ -1486,13 +1505,14 @@ struct Device final : Com<Stub_ID3D12Device10> {
     }
     // 着色器读写的纹理视图：形状照视图的 ViewDimension（文档「D3D12_SHADER_RESOURCE_VIEW_DESC」），只看从 first_mip 起几级、从 first_layer 起几层。
     // 和纹理本身一样的不问 Mac 那一半
-    static uint64_t shaped_view(Resource *resource, DXGI_FORMAT format, uint32_t shape, uint32_t first_mip, uint32_t mips, uint32_t first_layer, uint32_t layers)
+    static uint64_t shaped_view(Resource *resource, DXGI_FORMAT format, uint32_t shape, uint32_t first_mip, uint32_t mips, uint32_t first_layer, uint32_t layers,
+                                uint32_t mapping = 0)
     {
         if (format == DXGI_FORMAT_UNKNOWN) format = resource->desc.Format;
-        if (resource->buffer() || (shape == KGPU_SHAPE_SAME && format == resource->desc.Format && !first_mip && (mips == KGPU_ALL || mips == resource->desc.MipLevels) &&
+        if (resource->buffer() || (!mapping && shape == KGPU_SHAPE_SAME && format == resource->desc.Format && !first_mip && (mips == KGPU_ALL || mips == resource->desc.MipLevels) &&
                                    !first_layer && layers == KGPU_ALL))
             return resource->object;
-        kgpu_texture_view args = { resource->object, (uint32_t)format, shape, first_mip, mips, first_layer, layers, 0 };
+        kgpu_texture_view args = { resource->object, (uint32_t)format, shape, first_mip, mips, first_layer, layers, mapping, 0, 0 };
         if (kgpu_call(KGPU_TEXTURE_VIEW, &args) < 0) {
             static bool said;
             kgpu_not_done(said, "这种纹理视图（形状、范围或格式）");
@@ -1503,24 +1523,26 @@ struct Device final : Com<Stub_ID3D12Device10> {
     static uint64_t read_view(Resource *source, const D3D12_SHADER_RESOURCE_VIEW_DESC *desc, DXGI_FORMAT format)
     {
         if (!desc) return view_object(source, format);
+        // 读的时候换分量（文档「D3D12_SHADER_COMPONENT_MAPPING」）：每个分量 3 位，说从哪个分量来、还是写死 0、1
+        const uint32_t swap = desc->Shader4ComponentMapping == D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING ? 0 : desc->Shader4ComponentMapping;
         auto all = [](UINT n) { return n == (UINT)-1 ? KGPU_ALL : n; };
         switch (desc->ViewDimension) {
-        case D3D12_SRV_DIMENSION_TEXTURE1D: return shaped_view(source, format, KGPU_SHAPE_1D, desc->Texture1D.MostDetailedMip, all(desc->Texture1D.MipLevels), 0, 1);
+        case D3D12_SRV_DIMENSION_TEXTURE1D: return shaped_view(source, format, KGPU_SHAPE_1D, desc->Texture1D.MostDetailedMip, all(desc->Texture1D.MipLevels), 0, 1, swap);
         case D3D12_SRV_DIMENSION_TEXTURE1DARRAY:
             return shaped_view(source, format, KGPU_SHAPE_1D_ARRAY, desc->Texture1DArray.MostDetailedMip, all(desc->Texture1DArray.MipLevels), desc->Texture1DArray.FirstArraySlice,
-                               desc->Texture1DArray.ArraySize);
-        case D3D12_SRV_DIMENSION_TEXTURE2D: return shaped_view(source, format, KGPU_SHAPE_2D, desc->Texture2D.MostDetailedMip, all(desc->Texture2D.MipLevels), 0, 1);
+                               desc->Texture1DArray.ArraySize, swap);
+        case D3D12_SRV_DIMENSION_TEXTURE2D: return shaped_view(source, format, KGPU_SHAPE_2D, desc->Texture2D.MostDetailedMip, all(desc->Texture2D.MipLevels), 0, 1, swap);
         case D3D12_SRV_DIMENSION_TEXTURE2DARRAY:
             return shaped_view(source, format, KGPU_SHAPE_2D_ARRAY, desc->Texture2DArray.MostDetailedMip, all(desc->Texture2DArray.MipLevels), desc->Texture2DArray.FirstArraySlice,
-                               desc->Texture2DArray.ArraySize);
-        case D3D12_SRV_DIMENSION_TEXTURE2DMS: return shaped_view(source, format, KGPU_SHAPE_2D_MS, 0, KGPU_ALL, 0, 1);
+                               desc->Texture2DArray.ArraySize, swap);
+        case D3D12_SRV_DIMENSION_TEXTURE2DMS: return shaped_view(source, format, KGPU_SHAPE_2D_MS, 0, KGPU_ALL, 0, 1, swap);
         case D3D12_SRV_DIMENSION_TEXTURE2DMSARRAY:
-            return shaped_view(source, format, KGPU_SHAPE_2D_MS_ARRAY, 0, KGPU_ALL, desc->Texture2DMSArray.FirstArraySlice, desc->Texture2DMSArray.ArraySize);
-        case D3D12_SRV_DIMENSION_TEXTURE3D: return shaped_view(source, format, KGPU_SHAPE_3D, desc->Texture3D.MostDetailedMip, all(desc->Texture3D.MipLevels), 0, KGPU_ALL);
-        case D3D12_SRV_DIMENSION_TEXTURECUBE: return shaped_view(source, format, KGPU_SHAPE_CUBE, desc->TextureCube.MostDetailedMip, all(desc->TextureCube.MipLevels), 0, 6);
+            return shaped_view(source, format, KGPU_SHAPE_2D_MS_ARRAY, 0, KGPU_ALL, desc->Texture2DMSArray.FirstArraySlice, desc->Texture2DMSArray.ArraySize, swap);
+        case D3D12_SRV_DIMENSION_TEXTURE3D: return shaped_view(source, format, KGPU_SHAPE_3D, desc->Texture3D.MostDetailedMip, all(desc->Texture3D.MipLevels), 0, KGPU_ALL, swap);
+        case D3D12_SRV_DIMENSION_TEXTURECUBE: return shaped_view(source, format, KGPU_SHAPE_CUBE, desc->TextureCube.MostDetailedMip, all(desc->TextureCube.MipLevels), 0, 6, swap);
         case D3D12_SRV_DIMENSION_TEXTURECUBEARRAY:
             return shaped_view(source, format, KGPU_SHAPE_CUBE_ARRAY, desc->TextureCubeArray.MostDetailedMip, all(desc->TextureCubeArray.MipLevels),
-                               desc->TextureCubeArray.First2DArrayFace, desc->TextureCubeArray.NumCubes * 6);
+                               desc->TextureCubeArray.First2DArrayFace, desc->TextureCubeArray.NumCubes * 6, swap);
         default: return view_object(source, format);
         }
     }

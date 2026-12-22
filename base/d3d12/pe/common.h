@@ -296,6 +296,7 @@ struct PrivateData {
 inline void kgpu_dump_shader(const void *bytes, SIZE_T size);
 // 只存点了名的：KEAINIE_D3D12_DUMP_WANT 里写着这个着色器的名字（字节的 FNV-1a，16 位十六进制，和存下来的文件名一样）才存。
 // 名字从 KEAINIE_D3D12_SUBMIT_LOG 的记录里来：先看是哪个着色器出的事，下一遍只把它存下来
+// 写 * 是都存（存过的不重写）：拿整个程序的着色器离线翻一遍用。进了游戏才建的那些也要，光存加载时的会漏一大半（v5-69：一帧 698 个漏了 419 个）
 inline void kgpu_dump_wanted(const void *bytes, SIZE_T size)
 {
     static char want[2048];
@@ -309,7 +310,7 @@ inline void kgpu_dump_wanted(const void *bytes, SIZE_T size)
     for (SIZE_T i = 0; i < size; i++) hash = (hash ^ ((const uint8_t *)bytes)[i]) * 1099511628211ull;
     char name[20];
     wsprintfA(name, "%08lx%08lx", (unsigned long)(hash >> 32), (unsigned long)hash);
-    if (strstr(want, name)) kgpu_dump_shader(bytes, size);
+    if (want[0] == '*' || strstr(want, name)) kgpu_dump_shader(bytes, size);
 }
 inline void kgpu_dump_shader(const void *bytes, SIZE_T size)
 {

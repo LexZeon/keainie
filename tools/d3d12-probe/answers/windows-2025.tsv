@@ -117,6 +117,11 @@ D3D12/unset_pipelines	root=00000000 draw=00000000 count=00000000 compute=0000000
 D3D12/unset_draw	close=00000000 wait=0 (0,0)=64,128,191,255 (3,3)=64,128,191,255 removed=00000000
 D3D12/unset_no_target	pixels=16
 D3D12/unset_dispatch	600d0 600d1 600d2 600d3
+D3D12/freed_whole	close=00000000 wait=0 600d0 600d1 600d2 600d3 removed=00000000
+D3D12/freed_mip	close=00000000 wait=0 600d0 600d1 600d2 600d3 removed=00000000
+D3D12/freed_depth	close=00000000 wait=0 600d0 600d1 600d2 600d3 removed=00000000
+D3D12/freed_buffer	close=00000000 wait=0 600d0 600d1 600d2 600d3 removed=00000000
+D3D12/freed_memory	made=1 back=1
 D3D12/gs_pipelines	root=00000000 layer=00000000 quad=00000000 loop=00000000
 D3D12/gs_layer	close=00000000 wait=0 layer0 (1,1)=255,0,0,128 (3,3)=255,0,0,128 layer1 (1,1)=255,0,0,191
 D3D12/gs_quad	(1,1)=255,0,64,128 (6,6)=0,255,128,128 (6,1)=0,0,0,0
@@ -162,6 +167,90 @@ D3D12/footprint_middle	offset=1000 8x8 pitch=256 total=1824
 D3D12/typeless_views	close=00000000 wait=0 28:128,64,255,0 29:188,137,255,0 91:255,137,188,0 10:3800,3400,3c00,0000 removed=00000000
 D3D12/shapes	close=00000000 wait=0 bc1:wrong=0 bc7:wrong=0 volume:wrong=0 array:wrong=0 line:wrong=0 rgba16f:wrong=0 removed=00000000
 D3D12/shapes_copy	block=0 array=0 slice=0
+D3D12/recast_bc3_uint4	close=00000000 wait=0 abcd/efgh/ijkl/mnop removed=00000000
+D3D12/recast_bc3_uint4_box	close=00000000 wait=0 ..../.fg./.jk./.no. removed=00000000
+D3D12/recast_bc3_uint4_all	close=00000000 wait=0 abcd/efgh/ijkl/mnop removed=00000000
+D3D12/recast_bc3_uint4_mip1	close=00000000 wait=0 ab/cd removed=00000000
+D3D12/recast_bc3_uint4_mip3	close=00000000 wait=0 a removed=00000000
+D3D12/recast_bc5_uint4_box	close=00000000 wait=0 ..cd/..gh/..kl/.... removed=00000000
+D3D12/recast_bc1_uint2	close=00000000 wait=0 abcd/efgh/ijkl/mnop removed=00000000
+D3D12/recast_bc1_uint2_box	close=00000000 wait=0 ..../..../.ijk/.mno removed=00000000
+D3D12/recast_bc4_ushort4_box	close=00000000 wait=0 ..../..../..fg/..jk removed=00000000
+D3D12/recast_uint4_bc3	close=00000000 wait=0 abcd/efgh/ijkl/mnop removed=00000000
+D3D12/recast_uint4_bc3_box	close=00000000 wait=0 ..../..../.jkl/.nop removed=00000000
+D3D12/recast_uint2_bc1_box	close=00000000 wait=0 ..../..cd/..gh/..kl removed=00000000
+D3D12/recast_bc1_srgb	close=00000000 wait=0 .ef./.ij./..../.... removed=00000000
+D3D12/recast_rgba8_srgb	close=00000000 wait=0 ..../.ab./.ef./.ij. removed=00000000
+D3D12/recast_rgba8_uint	close=00000000 wait=0 abcd/efgh/ijkl/mnop removed=00000000
+D3D12/recast_r32f_uint	close=00000000 wait=0 ..ef/..ij/..mn/.... removed=00000000
+D3D12/recast_rgb9e5_uint	close=00000000 wait=0 abcd/efgh/ijkl/mnop removed=00000000
+D3D12/recast_r32f_d32	close=00000000 wait=0 abcd/efgh/ijkl/mnop removed=00000000
+D3D12/recast_d32_r32f	close=00000000 wait=0 abcd/efgh/ijkl/mnop removed=00000000
+D3D12/recast_r16_d16	close=00000000 wait=0 abcd/efgh/ijkl/mnop removed=00000000
+D3D12/recast_d16_r16_all	close=00000000 wait=0 abcd/efgh/ijkl/mnop removed=00000000
+D3D12/early_setup	root=00000000 early=00000000 late=00000000 own=00000000 less=00000000 greater=00000000
+D3D12/early_hidden	close=00000000 wait=0 runs=16 1111/1111/1111/1111 removed=00000000
+D3D12/early_hidden_late	close=00000000 wait=0 runs=32 1111/1111/1111/1111 removed=00000000
+D3D12/early_seen	close=00000000 wait=0 runs=32 2222/2222/2222/2222 removed=00000000
+D3D12/early_half	close=00000000 wait=0 runs=16 ..11/..11/..11/..11 removed=00000000
+D3D12/early_half_late	close=00000000 wait=0 runs=24 2211/2211/2211/2211 removed=00000000
+D3D12/early_discard_first	close=00000000 wait=0 runs=16 ..11/..11/..11/..11 removed=00000000
+D3D12/early_own_near	close=00000000 wait=0 runs=16 1111/1111/1111/1111 removed=00000000
+D3D12/early_own_far	close=00000000 wait=0 runs=16 1111/1111/1111/1111 removed=00000000
+D3D12/early_less_nearer	close=00000000 wait=0 runs=16 2222/2222/2222/2222 removed=00000000
+D3D12/early_less_equal	close=00000000 wait=0 runs=16 2222/2222/2222/2222 removed=00000000
+D3D12/early_less_behind	close=00000000 wait=0 runs=16 1111/1111/1111/1111 removed=00000000
+D3D12/early_less_kept	close=00000000 wait=0 runs=0 1111/1111/1111/1111 removed=00000000
+D3D12/early_greater_farther	close=00000000 wait=0 runs=16 1111/1111/1111/1111 removed=00000000
+D3D12/early_greater_equal	close=00000000 wait=0 runs=16 2222/2222/2222/2222 removed=00000000
+D3D12/early_greater_kept	close=00000000 wait=0 runs=16 2222/2222/2222/2222 removed=00000000
+D3D12/precise_setup	root=00000000 cs=00000000 depth=00000000 equal=00000000 less_equal=00000000 push=00000000,00000000 free=00000000,00000000
+D3D12/precise_far	close=00000000 wait=0 42a81e7a c24466e9 c0385a1c
+D3D12/precise_lost	sum=49742400 lost=3c23d70a
+D3D12/precise_mad	product=3f801000 rest=00000000 mad=00000000
+D3D12/precise_carry	total=497424a0 carry=349f0000
+D3D12/precise_divide	third=3eaab000 back=00000000
+D3D12/precise_draw_equal	close=00000000 wait=0 enough=1 missing=0
+D3D12/precise_draw_less_equal	close=00000000 wait=0 enough=1 missing=0
+D3D12/precise_push_small	close=00000000 wait=0 enough=1 missing=0
+D3D12/precise_push_some	close=00000000 wait=0 enough=1 missing=0
+D3D12/precise_push_more	close=00000000 wait=0 enough=1 missing=0
+D3D12/precise_push_far	close=00000000 wait=0 enough=1 missing=0
+D3D12/precise_free_small	close=00000000 wait=0 enough=1 missing=0
+D3D12/precise_free_some	close=00000000 wait=0 enough=1 missing=0
+D3D12/precise_free_more	close=00000000 wait=0 enough=1 missing=0
+D3D12/precise_free_far	close=00000000 wait=0 enough=1 missing=0
+D3D12/order_setup	root=00000000 pipelines=00000000 signature=00000000
+D3D12/order_uav	close=00000000 wait=0 first=f18de51e all=14788cf7 removed=00000000
+D3D12/order_transition	close=00000000 wait=0 first=55f9a600 all=5492194a removed=00000000
+D3D12/order_split	close=00000000 wait=0 first=55f9a600 all=5492194a removed=00000000
+D3D12/order_typed	close=00000000 wait=0 first=9ffa065f all=377a83a4 removed=00000000
+D3D12/order_texel	close=00000000 wait=0 first=963de6c3 all=17f30485 removed=00000000
+D3D12/order_clear	close=00000000 wait=0 first=9c13f267 all=07c09985 removed=00000000
+D3D12/order_indirect	close=00000000 wait=0 first=85aa9d57 all=5b5bf124 removed=00000000
+D3D12/order_indirect_count	close=00000000 wait=0 first=85aa9d57 all=455bf4a5 removed=00000000
+D3D12/order_free	close=00000000 wait=0 first=0000080b all=4655adc7 removed=00000000
+D3D12/strict_setup	root=00000000 pipeline=00000000 close=00000000 wait=0 removed=00000000
+D3D12/strict_compare	nan,1=3e0 1,nan=3e0 nan,nan=3e0 inf,inf=15a 0,-0=15a all=7305caa1
+D3D12/strict_max	nan,1=3f800000 1,nan=3f800000 nan,nan=7fc00000 nan,-inf=ff800000 all=dd1e6ac5
+D3D12/strict_min	nan,1=3f800000 1,nan=3f800000 nan,nan=7fc00000 nan,inf=7f800000 all=8f1e6ac5
+D3D12/strict_saturate	nan=00000000 inf=3f800000 -inf=00000000 half=3f000000
+D3D12/strict_made	0/0=09 inf-inf=5b 0*inf=7c all=596f0746
+D3D12/strict_guarded	0/0=3e800000 1/0=7f800000 all=2bde6ac5
+D3D12/planes_setup	root=00000000 whole=00000000 layers=00000000 real=00000000 drawer=00000000
+D3D12/planes_stencil_d24	close=00000000 wait=0 left=00000000,000000a5,00000000,00000001 right=00000000,000000a5,00000000,00000001
+D3D12/planes_stencil_d32	close=00000000 wait=0 left=00000000,000000a5,00000000,00000001 right=00000000,000000a5,00000000,00000001
+D3D12/planes_stencil_spread	close=00000000 wait=0 left=000000a5,000000a5,00000000,00000001 right=000000a5,000000a5,00000000,00000001
+D3D12/planes_stencil_layer	close=00000000 wait=0 left=00000000,000000a5,00000000,00000001 right=00000000,000000a5,00000000,00000001
+D3D12/planes_stencil_mip	close=00000000 wait=0 left=00000000,000000a5,00000000,00000001 right=00000000,000000a5,00000000,00000001
+D3D12/planes_stencil_drawn	close=00000000 wait=0 left=00000000,0000005c,00000000,00000001 right=00000000,000000a5,00000000,00000001
+D3D12/planes_depth_d24	close=00000000 wait=0 left=3f800000,00000000,00000000,3f800000 right=3f800000,00000000,00000000,3f800000
+D3D12/planes_depth_d32	close=00000000 wait=0 left=3e800000,00000000,00000000,3f800000 right=3e800000,00000000,00000000,3f800000
+D3D12/planes_depth_plain	close=00000000 wait=0 left=3e800000,00000000,00000000,3f800000 right=3e800000,00000000,00000000,3f800000
+D3D12/planes_depth_spread	close=00000000 wait=0 left=3e800000,3e800000,3e800000,3e800000 right=3e800000,3e800000,3e800000,3e800000
+D3D12/planes_map_swap	close=00000000 wait=0 left=00000000,00000002,000000ff,00000033 right=00000000,00000002,000000ff,00000033
+D3D12/planes_map_forced	close=00000000 wait=0 left=00000000,00000001,00000033,000000ff right=00000000,00000001,00000033,000000ff
+D3D12/planes_map_real	close=00000000 wait=0 left=3e4ccccd,3f800000,00000000,00000000 right=3e4ccccd,3f800000,00000000,00000000
 D3D12/query_heaps	timestamp=00000000 occlusion=00000000 statistics=00000000 empty=80070057
 D3D12/query_occlusion	close=00000000 wait=0 square=484 binary=1 nothing=0 binary_nothing=0
 D3D12/query_again	close=00000000 wait=0 triangle=231 across_targets=715 removed=00000000
@@ -238,14 +327,6 @@ D3D12/poison_w	close=00000000 wait=0 vertex=0 constant=0 buffer=0 index=0 pixels
 D3D12/poison_inf	close=00000000 wait=0 vertex=0 constant=0 buffer=0 index=0 pixels=0
 D3D12/poison_all	close=00000000 wait=0 vertex=11 constant=22 buffer=33 index=9 pixels=16
 D3D12/root_twice	close=00000000 wait=0 vertex=11 constant=22 buffer=33 index=9 pixels=16
-D3D12/math_zero_zero	close=00000000 wait=0 test=19 saturate=00000000 max=3e800000 min=3e800000 udiv=ffffffff umod=ffffffff half=0000 quotient=nan
-D3D12/math_one_zero	close=00000000 wait=0 test=1a saturate=3f800000 max=7f800000 min=3e800000 udiv=ffffffff umod=ffffffff half=3c00 quotient=7f800000
-D3D12/math_minus_zero	close=00000000 wait=0 test=16 saturate=00000000 max=3e800000 min=ff800000 udiv=ffffffff umod=ffffffff half=bc00 quotient=ff800000
-D3D12/math_inf_inf	close=00000000 wait=0 test=19 saturate=00000000 max=3e800000 min=3e800000 udiv=00000001 umod=00000000 half=7c00 quotient=nan
-D3D12/math_three_two	close=00000000 wait=0 test=38 saturate=3f800000 max=3fc00000 min=3e800000 udiv=00000001 umod=00400000 half=4200 quotient=3fc00000
-D3D12/math_nan_one	close=00000000 wait=0 test=19 saturate=00000000 max=3e800000 min=3e800000 udiv=00000002 umod=00c00000 half=nan quotient=nan
-D3D12/math_half_65520	close=00000000 wait=0 test=28 saturate=3f800000 max=477ff000 min=3e800000 udiv=00000001 umod=07fff000 half=7bff quotient=477ff000
-D3D12/math_half_round	close=00000000 wait=0 test=28 saturate=3f800000 max=3f801fff min=3e800000 udiv=00000001 umod=00001fff half=3c00 quotient=3f801fff
 D3D12/behind_none	close=00000000 wait=0 pixels=4 covered=cc00
 D3D12/behind_one	close=00000000 wait=0 pixels=4 covered=3300
 D3D12/behind_other	close=00000000 wait=0 pixels=4 covered=00cc
@@ -258,6 +339,14 @@ D3D12/unclipped_all	close=00000000 wait=0 pixels=0 covered=0000
 D3D12/back_one	close=00000000 wait=0 pixels=0 covered=0000
 D3D12/back_two	close=00000000 wait=0 pixels=4 covered=0033
 D3D12/front_one	close=00000000 wait=0 pixels=4 covered=3300
+D3D12/math_zero_zero	close=00000000 wait=0 test=19 saturate=00000000 max=3e800000 min=3e800000 udiv=ffffffff umod=ffffffff half=0000 quotient=nan
+D3D12/math_one_zero	close=00000000 wait=0 test=1a saturate=3f800000 max=7f800000 min=3e800000 udiv=ffffffff umod=ffffffff half=3c00 quotient=7f800000
+D3D12/math_minus_zero	close=00000000 wait=0 test=16 saturate=00000000 max=3e800000 min=ff800000 udiv=ffffffff umod=ffffffff half=bc00 quotient=ff800000
+D3D12/math_inf_inf	close=00000000 wait=0 test=19 saturate=00000000 max=3e800000 min=3e800000 udiv=00000001 umod=00000000 half=7c00 quotient=nan
+D3D12/math_three_two	close=00000000 wait=0 test=38 saturate=3f800000 max=3fc00000 min=3e800000 udiv=00000001 umod=00400000 half=4200 quotient=3fc00000
+D3D12/math_nan_one	close=00000000 wait=0 test=19 saturate=00000000 max=3e800000 min=3e800000 udiv=00000002 umod=00c00000 half=nan quotient=nan
+D3D12/math_half_65520	close=00000000 wait=0 test=28 saturate=3f800000 max=477ff000 min=3e800000 udiv=00000001 umod=07fff000 half=7bff quotient=477ff000
+D3D12/math_half_round	close=00000000 wait=0 test=28 saturate=3f800000 max=3f801fff min=3e800000 udiv=00000001 umod=00001fff half=3c00 quotient=3f801fff
 D3D12/cast_0	close=00000000 wait=0 flip=ffffffff mask=0fffffff float=bf800000,bf800000 wide=ffffffffffffffff odd=7 bit=00000001
 D3D12/cast_1	close=00000000 wait=0 flip=00000001 mask=00000000 float=00000000,00000000 wide=0000000000000001 odd=7 bit=ffffffff
 D3D12/cast_2	close=00000000 wait=0 flip=fffffffa mask=0fffffff float=bf800000,bf800000 wide=0000000000000004 odd=0 bit=00000000

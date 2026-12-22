@@ -28,6 +28,11 @@
 #include "shaders/rw_dxil.h"
 #include "shaders/ids_dxil.h"
 #include "shaders/spot_dxil.h"
+#include "shaders/early_dxil.h"
+#include "shaders/precise_dxil.h"
+#include "shaders/order_dxil.h"
+#include "shaders/strict_dxil.h"
+#include "shaders/planes_dxil.h"
 #include "shaders/gs_dxil.h"
 
 static void line(const char *name, const char *format, ...)
@@ -934,6 +939,119 @@ static void shader_unset(ID3D12Device *device)
     compute->Release();
     count->Release();
     draw->Release();
+    root->Release();
+}
+
+static D3D12_RESOURCE_DESC texture_desc(D3D12_RESOURCE_DIMENSION dimension, DXGI_FORMAT format, UINT64 width, UINT height, UINT16 depth, UINT16 mips, D3D12_RESOURCE_FLAGS flags);
+static ID3D12Resource *make_resource(ID3D12Device *device, const D3D12_RESOURCE_DESC &desc, D3D12_RESOURCE_STATES state, HRESULT *result);
+
+// 表里留着已经放掉的资源的描述符：着色器声明了、这一回不去读（unset.hlsl 的 use 是 0），照样算（v5-69）。
+// 引擎换关卡时大批放资源，描述符堆里的旧格子没人清。放掉以后再建一批小缓冲，好让原来的内存被别人占上。
+// 最后一行：建一张 4 MB 的图、给着色器建视图、放掉，来 20 回，显存占用回没回去（多出不到 16 MB 算回去了）
+static void freed_views(ID3D12Device *device)
+{
+    static const struct Case {
+        const char *name;
+        DXGI_FORMAT resource, view;
+        bool deep, buffer;
+        UINT mip;
+    } cases[] = {
+        { "freed_whole", DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_FORMAT_R8G8B8A8_UNORM, false, false, 0 },
+        { "freed_mip", DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_FORMAT_R8G8B8A8_UNORM, false, false, 1 },
+        { "freed_depth", DXGI_FORMAT_R32_TYPELESS, DXGI_FORMAT_R32_FLOAT, true, false, 0 },
+        { "freed_buffer", DXGI_FORMAT_UNKNOWN, DXGI_FORMAT_R32_FLOAT, false, true, 0 }, // 描述符是类型缓冲，着色器要的是纹理：反正不读
+    };
+    ID3D12RootSignature *root = NULL;
+    ID3D12PipelineState *compute = NULL;
+    ID3D12DescriptorHeap *shown = NULL;
+    HRESULT hr = device->CreateRootSignature(0, unset_cs_dxil, sizeof unset_cs_dxil, IID_PPV_ARGS(&root));
+    D3D12_COMPUTE_PIPELINE_STATE_DESC pso = {};
+    pso.pRootSignature = root;
+    pso.CS = { unset_cs_dxil, sizeof unset_cs_dxil };
+    if (root) device->CreateComputePipelineState(&pso, IID_PPV_ARGS(&compute));
+    D3D12_DESCRIPTOR_HEAP_DESC heap = { D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 8, D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE, 0 };
+    device->CreateDescriptorHeap(&heap, IID_PPV_ARGS(&shown));
+    if (!compute || !shown) {
+        line("freed_setup", "root=%08lx failed", hr);
+        return;
+    }
+    const UINT step = device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+    auto view_of = [&](const Case &c, UINT size, UINT slot) { // 建资源、写描述符、放掉资源
+        D3D12_RESOURCE_DESC desc = texture_desc(D3D12_RESOURCE_DIMENSION_TEXTURE2D, c.resource, size, size, 1, c.mip + 1,
+                                                c.deep ? D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL : D3D12_RESOURCE_FLAG_NONE);
+        ID3D12Resource *one = c.buffer ? make_buffer(device, D3D12_HEAP_TYPE_DEFAULT, 4096, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_COMMON)
+                                       : make_resource(device, desc, D3D12_RESOURCE_STATE_COMMON, NULL);
+        if (!one) return false;
+        D3D12_SHADER_RESOURCE_VIEW_DESC view = {};
+        view.Format = c.view;
+        view.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+        if (c.buffer) {
+            view.ViewDimension = D3D12_SRV_DIMENSION_BUFFER;
+            view.Buffer.NumElements = 64;
+        } else {
+            view.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+            view.Texture2D.MostDetailedMip = c.mip;
+            view.Texture2D.MipLevels = 1;
+        }
+        D3D12_CPU_DESCRIPTOR_HANDLE to = shown->GetCPUDescriptorHandleForHeapStart();
+        to.ptr += slot * step;
+        device->CreateShaderResourceView(one, &view, to);
+        one->Release();
+        return true;
+    };
+    for (const Case &c : cases) {
+        Submit gpu;
+        const UINT slot = (UINT)(&c - cases);
+        ID3D12Resource *result = make_buffer(device, D3D12_HEAP_TYPE_DEFAULT, 256, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+        ID3D12Resource *numbers = make_buffer(device, D3D12_HEAP_TYPE_READBACK, 256, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_COPY_DEST);
+        ID3D12Resource *others[32] = {};
+        ID3D12GraphicsCommandList *list = NULL;
+        if (!gpu.open(device, D3D12_COMMAND_LIST_TYPE_DIRECT) || !result || !numbers || !view_of(c, 16, slot) ||
+            FAILED(device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, gpu.allocator, compute, IID_PPV_ARGS(&list)))) {
+            line(c.name, "setup failed");
+            continue;
+        }
+        for (UINT i = 0; i < 32; i++) others[i] = make_buffer(device, D3D12_HEAP_TYPE_UPLOAD, 256 << (i % 6), D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_GENERIC_READ);
+        D3D12_GPU_DESCRIPTOR_HANDLE table = shown->GetGPUDescriptorHandleForHeapStart();
+        table.ptr += slot * step;
+        list->SetDescriptorHeaps(1, &shown);
+        list->SetComputeRootSignature(root);
+        list->SetComputeRoot32BitConstant(0, 0, 0);
+        list->SetComputeRootUnorderedAccessView(1, 0);
+        list->SetComputeRootDescriptorTable(2, table);
+        list->SetComputeRootUnorderedAccessView(3, result->GetGPUVirtualAddress());
+        list->Dispatch(1, 1, 1);
+        barrier(list, result, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_SOURCE);
+        list->CopyBufferRegion(numbers, 0, result, 0, 256);
+        hr = list->Close();
+        const DWORD waited = gpu.run(list);
+        const UINT *v = NULL;
+        if (SUCCEEDED(numbers->Map(0, NULL, (void **)&v)) && v) {
+            line(c.name, "close=%08lx wait=%lu %x %x %x %x removed=%08lx", hr, waited, v[1], v[2], v[3], v[4], device->GetDeviceRemovedReason());
+            numbers->Unmap(0, NULL);
+        }
+        for (ID3D12Resource *one : others)
+            if (one) one->Release();
+        list->Release();
+        numbers->Release();
+        result->Release();
+    }
+    IDXGIFactory4 *factory = NULL;
+    IDXGIAdapter3 *adapter = NULL;
+    DXGI_QUERY_VIDEO_MEMORY_INFO before = {}, after = {};
+    if (SUCCEEDED(CreateDXGIFactory2(0, IID_PPV_ARGS(&factory))) && SUCCEEDED(factory->EnumAdapterByLuid(device->GetAdapterLuid(), IID_PPV_ARGS(&adapter))) &&
+        SUCCEEDED(adapter->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &before))) {
+        bool made = true;
+        for (UINT i = 0; i < 20; i++) made = view_of(cases[1 + i % 2], 1024, 6) && made; // 一回看一级、一回看深度
+        adapter->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &after);
+        line("freed_memory", "made=%d back=%d", made, after.CurrentUsage < before.CurrentUsage + (16u << 20));
+    } else {
+        line("freed_memory", "no adapter");
+    }
+    if (adapter) adapter->Release();
+    if (factory) factory->Release();
+    shown->Release();
+    compute->Release();
     root->Release();
 }
 
@@ -5231,6 +5349,447 @@ static void vertex_edges(ID3D12Device *device)
 }
 
 
+// 前后两次计算的先后（order.hlsl，v5-69）：每次都转很多圈才写，下一次读的正是它写的；该放的屏障都放了，答案只有一个。
+//   order_uav         同一块缓冲算 24 回，每回之间一道可读写屏障
+//   order_transition  两块缓冲来回倒，写完转成只读再读
+//   order_split       同上，屏障分两半放，中间夹一次不相干的计算
+//   order_typed       按类型缓冲写、按原始缓冲读，交替
+//   order_texel       同一张纹理算 24 回
+//   order_clear       慢慢写完纹理，清，再算一回：清以前的不许盖过来，清以后的不许先读
+//   order_indirect    间接参数是刚算出来的；order_indirect_count 条数也是。数每一轮跑了几组
+//   order_free        32 次各写各的，不放屏障（文档说先后无所谓的可以不放），最后都要写到
+static void order_tests(ID3D12Device *device)
+{
+    static const D3D12_SHADER_BYTECODE codes[] = { { order_step_dxil, sizeof order_step_dxil },   { order_copy_dxil, sizeof order_copy_dxil },
+                                                   { order_typed_dxil, sizeof order_typed_dxil }, { order_texel_dxil, sizeof order_texel_dxil },
+                                                   { order_args_dxil, sizeof order_args_dxil },   { order_mark_dxil, sizeof order_mark_dxil },
+                                                   { order_free_dxil, sizeof order_free_dxil } };
+    enum { STEP, COPY, TYPED, TEXEL, ARGS, MARK, FREE, KINDS };
+    ID3D12RootSignature *root = NULL;
+    ID3D12PipelineState *pipelines[KINDS] = {};
+    ID3D12CommandSignature *signature = NULL;
+    HRESULT hr = device->CreateRootSignature(0, order_step_dxil, sizeof order_step_dxil, IID_PPV_ARGS(&root)), made = S_OK;
+    for (UINT i = 0; SUCCEEDED(hr) && i < KINDS; i++) {
+        D3D12_COMPUTE_PIPELINE_STATE_DESC pso = {};
+        pso.pRootSignature = root;
+        pso.CS = codes[i];
+        HRESULT one = device->CreateComputePipelineState(&pso, IID_PPV_ARGS(&pipelines[i]));
+        if (FAILED(one)) made = one;
+    }
+    D3D12_INDIRECT_ARGUMENT_DESC argument = {};
+    argument.Type = D3D12_INDIRECT_ARGUMENT_TYPE_DISPATCH;
+    D3D12_COMMAND_SIGNATURE_DESC sig = { 12, 1, &argument, 0 };
+    HRESULT hr_sig = device->CreateCommandSignature(&sig, NULL, IID_PPV_ARGS(&signature));
+    line("order_setup", "root=%08lx pipelines=%08lx signature=%08lx", hr, made, hr_sig);
+    if (FAILED(hr) || FAILED(made) || FAILED(hr_sig)) return;
+    static const char *const names[] = { "order_uav", "order_transition", "order_split", "order_typed", "order_texel", "order_clear", "order_indirect", "order_indirect_count", "order_free" };
+    const UINT bytes = 16384;
+    const D3D12_RESOURCE_STATES WRITE = D3D12_RESOURCE_STATE_UNORDERED_ACCESS, READ = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, ARGUMENT = D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT;
+    static UINT start[4096];
+    for (UINT i = 0; i < 4096; i++) start[i] = i < 64 ? i * 0x01030507u + 11 : 0;
+    for (UINT kind = 0; kind < ARRAYSIZE(names); kind++) {
+        const char *name = names[kind];
+        Submit gpu;
+        ClearHeaps heaps;
+        ID3D12Resource *fill = NULL, *readback = NULL, *data = NULL, *other = NULL, *image = NULL;
+        ID3D12GraphicsCommandList *list = NULL;
+        D3D12_RESOURCE_DESC shape = texture_desc(D3D12_RESOURCE_DIMENSION_TEXTURE2D, DXGI_FORMAT_R32_UINT, 8, 8, 1, 1);
+        shape.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
+        if (!gpu.open(device, D3D12_COMMAND_LIST_TYPE_DIRECT) || !heaps.open(device, 2) || !(fill = upload_bytes(device, start, sizeof start)) ||
+            !(readback = make_buffer(device, D3D12_HEAP_TYPE_READBACK, bytes, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_COPY_DEST)) ||
+            !(data = make_buffer(device, D3D12_HEAP_TYPE_DEFAULT, bytes, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_DEST)) ||
+            !(other = make_buffer(device, D3D12_HEAP_TYPE_DEFAULT, bytes, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_DEST)) ||
+            !(image = make_resource(device, shape, WRITE)) ||
+            FAILED(device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, gpu.allocator, NULL, IID_PPV_ARGS(&list)))) {
+            line(name, "setup failed");
+            continue;
+        }
+        D3D12_UNORDERED_ACCESS_VIEW_DESC view = {};
+        view.Format = DXGI_FORMAT_R32_UINT;
+        view.ViewDimension = D3D12_UAV_DIMENSION_BUFFER;
+        view.Buffer.NumElements = bytes / 4;
+        heaps.view(device, 0, data, view);
+        D3D12_UNORDERED_ACCESS_VIEW_DESC flat = {};
+        flat.Format = DXGI_FORMAT_R32_UINT;
+        flat.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D;
+        heaps.view(device, 1, image, flat);
+        list->SetDescriptorHeaps(1, &heaps.shown);
+        list->CopyBufferRegion(data, 0, fill, 0, bytes);
+        list->CopyBufferRegion(other, 0, fill, 1024, bytes - 1024); // 全 0
+        barrier(list, data, D3D12_RESOURCE_STATE_COPY_DEST, WRITE);
+        barrier(list, other, D3D12_RESOURCE_STATE_COPY_DEST, WRITE);
+        list->SetComputeRootSignature(root);
+        list->SetComputeRootDescriptorTable(4, heaps.gpu(0));
+        ID3D12Resource *from = data, *to = other, *last = data;
+        auto run = [&](UINT what, UINT turns, UINT at) {
+            UINT k[4] = { turns, at, what * 7 + 1, 0 };
+            list->SetPipelineState(pipelines[what]);
+            list->SetComputeRoot32BitConstants(0, 4, k, 0);
+            list->SetComputeRootUnorderedAccessView(1, data->GetGPUVirtualAddress());
+            list->SetComputeRootUnorderedAccessView(2, to->GetGPUVirtualAddress());
+            list->SetComputeRootShaderResourceView(3, from->GetGPUVirtualAddress());
+        };
+        auto wait_writes = [&](ID3D12Resource *resource) {
+            D3D12_RESOURCE_BARRIER b = {};
+            b.Type = D3D12_RESOURCE_BARRIER_TYPE_UAV;
+            b.UAV.pResource = resource;
+            list->ResourceBarrier(1, &b);
+        };
+        const UINT LONG_TURNS = 30000, SHORT_TURNS = 3; // 慢的写、快的读挨着，没等到就一定读到旧的
+        switch (kind) {
+        case 0:
+            for (UINT i = 0; i < 24; i++) {
+                run(STEP, i % 2 ? SHORT_TURNS : LONG_TURNS, 0);
+                list->Dispatch(1, 1, 1);
+                wait_writes(data);
+            }
+            break;
+        case 1:
+        case 2:
+            for (UINT i = 0; i < 24; i++) {
+                D3D12_RESOURCE_BARRIER b = {};
+                b.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+                b.Transition = { from, D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES, WRITE, READ };
+                if (kind == 2) {
+                    b.Flags = D3D12_RESOURCE_BARRIER_FLAG_BEGIN_ONLY;
+                    list->ResourceBarrier(1, &b);
+                    run(TEXEL, SHORT_TURNS, 0);
+                    list->Dispatch(1, 1, 1);
+                    b.Flags = D3D12_RESOURCE_BARRIER_FLAG_END_ONLY;
+                }
+                list->ResourceBarrier(1, &b);
+                run(COPY, i % 2 ? SHORT_TURNS : LONG_TURNS, 0);
+                // 目标是 u1、来源是 t0；u0 总指着 data，这里不读不写它
+                list->Dispatch(1, 1, 1);
+                barrier(list, from, READ, WRITE);
+                last = to;
+                ID3D12Resource *swap = from;
+                from = to;
+                to = swap;
+            }
+            break;
+        case 3:
+            for (UINT i = 0; i < 24; i++) {
+                run(i % 2 ? STEP : TYPED, i % 2 ? SHORT_TURNS : LONG_TURNS, 0);
+                list->Dispatch(1, 1, 1);
+                wait_writes(i % 2 ? data : NULL);
+            }
+            break;
+        case 4:
+        case 5: {
+            const UINT zero[4] = { 5, 0, 0, 0 };
+            list->ClearUnorderedAccessViewUint(heaps.gpu(1), heaps.cpu(1), image, zero, 0, NULL);
+            wait_writes(image);
+            for (UINT i = 0; i < 24; i++) {
+                run(TEXEL, i % 2 ? SHORT_TURNS : LONG_TURNS, 0);
+                list->Dispatch(1, 1, 1);
+                wait_writes(image);
+                if (kind == 5 && i % 6 == 4) {
+                    const UINT again[4] = { 77 + i, 0, 0, 0 };
+                    list->ClearUnorderedAccessViewUint(heaps.gpu(1), heaps.cpu(1), image, again, 0, NULL);
+                    wait_writes(image);
+                }
+            }
+            break;
+        }
+        case 6:
+        case 7:
+            for (UINT i = 0; i < 24; i++) {
+                run(ARGS, LONG_TURNS, 0);
+                list->Dispatch(1, 1, 1);
+                wait_writes(data);
+                barrier(list, other, WRITE, ARGUMENT);
+                run(MARK, 0, 1024 + i * 32);
+                list->ExecuteIndirect(signature, kind == 7 ? 2 : 1, other, 0, kind == 7 ? other : NULL, kind == 7 ? 24 : 0);
+                wait_writes(data);
+                barrier(list, other, ARGUMENT, WRITE);
+            }
+            break;
+        default:
+            for (UINT i = 0; i < 32; i++) {
+                run(FREE, i % 3 ? SHORT_TURNS * 100 : LONG_TURNS, 1024 + i * 256);
+                list->Dispatch(1, 1, 1);
+            }
+            break;
+        }
+        Staged pixels;
+        if (kind == 4 || kind == 5) {
+            barrier(list, image, WRITE, D3D12_RESOURCE_STATE_COPY_SOURCE);
+            stage_readback(device, list, image, 0, 1, pixels);
+        }
+        barrier(list, last, WRITE, D3D12_RESOURCE_STATE_COPY_SOURCE);
+        list->CopyBufferRegion(readback, 0, last, 0, bytes);
+        HRESULT closed = list->Close();
+        DWORD waited = gpu.run(list);
+        UINT hash = 2166136261u, first = 0;
+        const BYTE *v = NULL;
+        ID3D12Resource *back = kind == 4 || kind == 5 ? pixels.buffer : readback;
+        if (back && SUCCEEDED(back->Map(0, NULL, (void **)&v)) && v) {
+            for (UINT i = 0; i < (kind == 4 || kind == 5 ? 64 : bytes / 4); i++) {
+                UINT one;
+                memcpy(&one, kind == 4 || kind == 5 ? v + pixels.layouts[0].Offset + i / 8 * pixels.layouts[0].Footprint.RowPitch + i % 8 * 4 : v + i * 4, 4);
+                if (!i) first = one;
+                hash = (hash ^ one) * 16777619u;
+            }
+            back->Unmap(0, NULL);
+        }
+        line(name, "close=%08lx wait=%lu first=%08x all=%08x removed=%08lx", closed, waited, first, hash, device->GetDeviceRemovedReason());
+        list->Release();
+        image->Release();
+        other->Release();
+        data->Release();
+        readback->Release();
+        fill->Release();
+    }
+    signature->Release();
+    for (ID3D12PipelineState *one : pipelines)
+        if (one) one->Release();
+    root->Release();
+}
+
+// 严格方式编的着色器里 NaN、无穷怎么比、怎么取大取小（strict.hlsl，v5-69）。八个数两两配对：1、-1、0、-0、无穷、负无穷、NaN、0.5
+static void strict_tests(ID3D12Device *device)
+{
+    Submit gpu;
+    ID3D12RootSignature *root = NULL;
+    ID3D12PipelineState *pipeline = NULL;
+    HRESULT hr = gpu.open(device, D3D12_COMMAND_LIST_TYPE_DIRECT) ? device->CreateRootSignature(0, strict_cs_dxil, sizeof strict_cs_dxil, IID_PPV_ARGS(&root)) : E_FAIL, made = E_FAIL;
+    D3D12_COMPUTE_PIPELINE_STATE_DESC pso = {};
+    pso.pRootSignature = root;
+    pso.CS = { strict_cs_dxil, sizeof strict_cs_dxil };
+    if (root) made = device->CreateComputePipelineState(&pso, IID_PPV_ARGS(&pipeline));
+    const UINT bytes = 4096, given[8] = { 0x3f800000, 0xbf800000, 0, 0x80000000, 0x7f800000, 0xff800000, 0x7fc00000, 0x3f000000 };
+    enum { ONE, MINUS, ZERO, MINUS_ZERO, BIG, MINUS_BIG, NOT, HALF };
+    static UINT start[1024];
+    memcpy(start, given, sizeof given);
+    ID3D12Resource *fill = upload_bytes(device, start, sizeof start);
+    ID3D12Resource *data = make_buffer(device, D3D12_HEAP_TYPE_DEFAULT, bytes, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_DEST);
+    ID3D12Resource *readback = make_buffer(device, D3D12_HEAP_TYPE_READBACK, bytes, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_COPY_DEST);
+    ID3D12GraphicsCommandList *list = NULL;
+    if (!pipeline || !fill || !data || !readback || FAILED(device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, gpu.allocator, pipeline, IID_PPV_ARGS(&list)))) {
+        line("strict_setup", "root=%08lx pipeline=%08lx", hr, made);
+        return;
+    }
+    list->CopyBufferRegion(data, 0, fill, 0, bytes);
+    barrier(list, data, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+    list->SetComputeRootSignature(root);
+    list->SetComputeRootUnorderedAccessView(0, data->GetGPUVirtualAddress());
+    list->Dispatch(1, 1, 1);
+    barrier(list, data, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_SOURCE);
+    list->CopyBufferRegion(readback, 0, data, 0, bytes);
+    HRESULT closed = list->Close();
+    DWORD waited = gpu.run(list);
+    line("strict_setup", "root=%08lx pipeline=%08lx close=%08lx wait=%lu removed=%08lx", hr, made, closed, waited, device->GetDeviceRemovedReason());
+    const UINT *v = NULL;
+    if (SUCCEEDED(readback->Map(0, NULL, (void **)&v)) && v) {
+        auto of = [&](UINT a, UINT b, UINT what) { return v[16 + (a * 8 + b) * 8 + what]; };
+        UINT hash[6];
+        for (UINT what = 0; what < 6; what++) {
+            hash[what] = 2166136261u;
+            for (UINT i = 0; i < 64; i++) hash[what] = (hash[what] ^ of(i / 8, i % 8, what)) * 16777619u;
+        }
+        line("strict_compare", "nan,1=%03x 1,nan=%03x nan,nan=%03x inf,inf=%03x 0,-0=%03x all=%08x", of(NOT, ONE, 0), of(ONE, NOT, 0), of(NOT, NOT, 0), of(BIG, BIG, 0),
+             of(ZERO, MINUS_ZERO, 0), hash[0]);
+        line("strict_max", "nan,1=%08x 1,nan=%08x nan,nan=%08x nan,-inf=%08x all=%08x", of(NOT, ONE, 1), of(ONE, NOT, 1), of(NOT, NOT, 1), of(NOT, MINUS_BIG, 1), hash[1]);
+        line("strict_min", "nan,1=%08x 1,nan=%08x nan,nan=%08x nan,inf=%08x all=%08x", of(NOT, ONE, 2), of(ONE, NOT, 2), of(NOT, NOT, 2), of(NOT, BIG, 2), hash[2]);
+        line("strict_saturate", "nan=%08x inf=%08x -inf=%08x half=%08x", of(NOT, 0, 3), of(BIG, 0, 3), of(MINUS_BIG, 0, 3), of(HALF, 0, 3));
+        line("strict_made", "0/0=%02x inf-inf=%02x 0*inf=%02x all=%08x", of(ZERO, ZERO, 4), of(BIG, BIG, 4), of(ZERO, BIG, 4), hash[4]);
+        line("strict_guarded", "0/0=%08x 1/0=%08x all=%08x", of(ZERO, ZERO, 5), of(ONE, ZERO, 5), hash[5]);
+        readback->Unmap(0, NULL);
+    }
+    list->Release();
+    readback->Release();
+    data->Release();
+    fill->Release();
+    pipeline->Release();
+    root->Release();
+}
+
+// 从着色器读深度模板图的一面（planes.hlsl，v5-69）：模板用 X24_TYPELESS_G8、X32_TYPELESS_G8X24 看，数在哪个分量、别的分量是几；
+// 看一层、看一级；画的时候写进去的模板；深度那一面；读的时候换分量（Shader4ComponentMapping）。每行一个或两个像素的四个分量
+static void planes_tests(ID3D12Device *device)
+{
+    Submit gpu;
+    ID3D12RootSignature *root = NULL;
+    HRESULT hr = gpu.open(device, D3D12_COMMAND_LIST_TYPE_DIRECT) ? device->CreateRootSignature(0, planes_vs_dxil, sizeof planes_vs_dxil, IID_PPV_ARGS(&root)) : E_FAIL;
+    const D3D12_SHADER_BYTECODE codes[3] = { { planes_whole_dxil, sizeof planes_whole_dxil }, { planes_layers_dxil, sizeof planes_layers_dxil }, { planes_real_dxil, sizeof planes_real_dxil } };
+    ID3D12PipelineState *readers[3] = {}, *drawer = NULL;
+    HRESULT made[4] = { E_FAIL, E_FAIL, E_FAIL, E_FAIL };
+    for (UINT i = 0; i < 3 && root; i++) {
+        D3D12_COMPUTE_PIPELINE_STATE_DESC pso = {};
+        pso.pRootSignature = root;
+        pso.CS = codes[i];
+        made[i] = device->CreateComputePipelineState(&pso, IID_PPV_ARGS(&readers[i]));
+    }
+    if (root) { // 只写模板：深度总是过、不写，模板换成参考值
+        D3D12_GRAPHICS_PIPELINE_STATE_DESC pso = {};
+        pso.pRootSignature = root;
+        pso.VS = { planes_vs_dxil, sizeof planes_vs_dxil };
+        pso.SampleMask = 0xffffffff;
+        pso.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID;
+        pso.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;
+        pso.RasterizerState.DepthClipEnable = TRUE;
+        pso.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_ALWAYS;
+        pso.DepthStencilState.StencilEnable = TRUE;
+        pso.DepthStencilState.StencilReadMask = pso.DepthStencilState.StencilWriteMask = 0xff;
+        pso.DepthStencilState.FrontFace = { D3D12_STENCIL_OP_KEEP, D3D12_STENCIL_OP_KEEP, D3D12_STENCIL_OP_REPLACE, D3D12_COMPARISON_FUNC_ALWAYS };
+        pso.DepthStencilState.BackFace = pso.DepthStencilState.FrontFace;
+        pso.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
+        pso.DSVFormat = DXGI_FORMAT_D32_FLOAT_S8X24_UINT;
+        pso.SampleDesc.Count = 1;
+        made[3] = device->CreateGraphicsPipelineState(&pso, IID_PPV_ARGS(&drawer));
+    }
+    line("planes_setup", "root=%08lx whole=%08lx layers=%08lx real=%08lx drawer=%08lx", hr, made[0], made[1], made[2], made[3]);
+    if (!root || !readers[0] || !readers[1] || !readers[2] || !drawer) return;
+    enum { WHOLE, LAYERS, REAL };
+    enum { USUAL = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING, R = 0, G = 1, B = 2, A = 3, ZERO = 4, ONE = 5 };
+#define MAP(r, g, b, a) D3D12_ENCODE_SHADER_4_COMPONENT_MAPPING(r, g, b, a)
+    static const struct Case {
+        const char *name;
+        DXGI_FORMAT resource, depth, view; // depth 是 UNKNOWN：颜色图，每个像素 01 02 03 04
+        UINT mapping, reader, layer, mip;
+        bool draw;
+    } cases[] = {
+        { "stencil_d24", DXGI_FORMAT_R24G8_TYPELESS, DXGI_FORMAT_D24_UNORM_S8_UINT, DXGI_FORMAT_X24_TYPELESS_G8_UINT, USUAL, WHOLE, 0, 0, false },
+        { "stencil_d32", DXGI_FORMAT_R32G8X24_TYPELESS, DXGI_FORMAT_D32_FLOAT_S8X24_UINT, DXGI_FORMAT_X32_TYPELESS_G8X24_UINT, USUAL, WHOLE, 0, 0, false },
+        { "stencil_spread", DXGI_FORMAT_R32G8X24_TYPELESS, DXGI_FORMAT_D32_FLOAT_S8X24_UINT, DXGI_FORMAT_X32_TYPELESS_G8X24_UINT, MAP(G, G, ZERO, ONE), WHOLE, 0, 0, false },
+        { "stencil_layer", DXGI_FORMAT_R32G8X24_TYPELESS, DXGI_FORMAT_D32_FLOAT_S8X24_UINT, DXGI_FORMAT_X32_TYPELESS_G8X24_UINT, USUAL, LAYERS, 1, 0, false },
+        { "stencil_mip", DXGI_FORMAT_R24G8_TYPELESS, DXGI_FORMAT_D24_UNORM_S8_UINT, DXGI_FORMAT_X24_TYPELESS_G8_UINT, USUAL, WHOLE, 0, 1, false },
+        { "stencil_drawn", DXGI_FORMAT_R32G8X24_TYPELESS, DXGI_FORMAT_D32_FLOAT_S8X24_UINT, DXGI_FORMAT_X32_TYPELESS_G8X24_UINT, USUAL, WHOLE, 0, 0, true },
+        { "depth_d24", DXGI_FORMAT_R24G8_TYPELESS, DXGI_FORMAT_D24_UNORM_S8_UINT, DXGI_FORMAT_R24_UNORM_X8_TYPELESS, USUAL, REAL, 0, 0, false },
+        { "depth_d32", DXGI_FORMAT_R32G8X24_TYPELESS, DXGI_FORMAT_D32_FLOAT_S8X24_UINT, DXGI_FORMAT_R32_FLOAT_X8X24_TYPELESS, USUAL, REAL, 0, 0, false },
+        { "depth_plain", DXGI_FORMAT_R32_TYPELESS, DXGI_FORMAT_D32_FLOAT, DXGI_FORMAT_R32_FLOAT, USUAL, REAL, 0, 0, false },
+        { "depth_spread", DXGI_FORMAT_R32_TYPELESS, DXGI_FORMAT_D32_FLOAT, DXGI_FORMAT_R32_FLOAT, MAP(R, R, R, R), REAL, 0, 0, false },
+        { "map_swap", DXGI_FORMAT_R8G8B8A8_UINT, DXGI_FORMAT_UNKNOWN, DXGI_FORMAT_R8G8B8A8_UINT, MAP(B, G, R, A), WHOLE, 0, 0, false },
+        { "map_forced", DXGI_FORMAT_R8G8B8A8_UINT, DXGI_FORMAT_UNKNOWN, DXGI_FORMAT_R8G8B8A8_UINT, MAP(ZERO, ONE, A, R), WHOLE, 0, 0, false },
+        { "map_real", DXGI_FORMAT_R8G8B8A8_TYPELESS, DXGI_FORMAT_UNKNOWN, DXGI_FORMAT_R8G8B8A8_UNORM, MAP(A, ONE, ZERO, B), REAL, 0, 0, false },
+    };
+#undef MAP
+    static BYTE pixels[1024];
+    for (UINT i = 0; i < sizeof pixels; i++) pixels[i] = (BYTE)(i % 4 == 0 ? 255 : i % 4 == 1 ? 2 : i % 4 == 2 ? 0 : 51);
+    for (const Case &c : cases) {
+        char name[40];
+        snprintf(name, sizeof name, "planes_%s", c.name);
+        const bool deep = c.depth != DXGI_FORMAT_UNKNOWN;
+        D3D12_RESOURCE_DESC desc = texture_desc(D3D12_RESOURCE_DIMENSION_TEXTURE2D, c.resource, 4, 4, c.reader == LAYERS ? 2 : 1, c.mip ? 2 : 1,
+                                                deep ? D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL : D3D12_RESOURCE_FLAG_NONE);
+        const D3D12_RESOURCE_STATES first = deep ? D3D12_RESOURCE_STATE_DEPTH_WRITE : D3D12_RESOURCE_STATE_COPY_DEST;
+        ID3D12Resource *texture = NULL, *fill = upload_bytes(device, pixels, sizeof pixels);
+        D3D12_HEAP_PROPERTIES properties = {};
+        properties.Type = D3D12_HEAP_TYPE_DEFAULT;
+        D3D12_CLEAR_VALUE usual = {};
+        usual.Format = c.depth;
+        device->CreateCommittedResource(&properties, D3D12_HEAP_FLAG_NONE, &desc, first, deep ? &usual : NULL, IID_PPV_ARGS(&texture));
+        ID3D12Resource *answer = make_buffer(device, D3D12_HEAP_TYPE_DEFAULT, 256, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+        ID3D12Resource *readback = make_buffer(device, D3D12_HEAP_TYPE_READBACK, 256, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_COPY_DEST);
+        ID3D12DescriptorHeap *depths = NULL, *shown = NULL;
+        D3D12_DESCRIPTOR_HEAP_DESC heap = { D3D12_DESCRIPTOR_HEAP_TYPE_DSV, 2, D3D12_DESCRIPTOR_HEAP_FLAG_NONE, 0 };
+        device->CreateDescriptorHeap(&heap, IID_PPV_ARGS(&depths));
+        heap = { D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 1, D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE, 0 };
+        device->CreateDescriptorHeap(&heap, IID_PPV_ARGS(&shown));
+        ID3D12GraphicsCommandList *list = NULL;
+        if (!texture || !fill || !answer || !readback || !depths || !shown || FAILED(gpu.allocator->Reset()) ||
+            FAILED(device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, gpu.allocator, NULL, IID_PPV_ARGS(&list)))) {
+            line(name, "failed texture=%d", texture != NULL);
+            return;
+        }
+        D3D12_SHADER_RESOURCE_VIEW_DESC view = {};
+        view.Format = c.view;
+        view.Shader4ComponentMapping = c.mapping;
+        // 文档「Planar format」：模板是第 1 面，看它的视图 PlaneSlice 要写 1；写 0 真 Windows（WARP）把设备摘掉（2026-12-21，run 50944916096）
+        const UINT plane = c.view == DXGI_FORMAT_X24_TYPELESS_G8_UINT || c.view == DXGI_FORMAT_X32_TYPELESS_G8X24_UINT;
+        if (c.reader == LAYERS) {
+            view.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2DARRAY;
+            view.Texture2DArray.MipLevels = 1;
+            view.Texture2DArray.FirstArraySlice = c.layer;
+            view.Texture2DArray.ArraySize = 1;
+            view.Texture2DArray.PlaneSlice = plane;
+        } else {
+            view.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+            view.Texture2D.MostDetailedMip = c.mip;
+            view.Texture2D.MipLevels = 1;
+            view.Texture2D.PlaneSlice = plane;
+        }
+        // 先在同一格里放一个分量全写死成 1 的，再换成要考的：记着视图的缓存要是不分换法，读出来就全是 1
+        D3D12_SHADER_RESOURCE_VIEW_DESC other_view = view;
+        other_view.Shader4ComponentMapping = D3D12_ENCODE_SHADER_4_COMPONENT_MAPPING(ONE, ONE, ONE, ONE);
+        device->CreateShaderResourceView(texture, &other_view, shown->GetCPUDescriptorHandleForHeapStart());
+        device->CreateShaderResourceView(texture, &view, shown->GetCPUDescriptorHandleForHeapStart());
+        if (deep) {
+            const UINT step = device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_DSV), other = c.layer || c.mip;
+            for (UINT i = 0; i <= other; i++) { // 头一个是别的那一层、那一级，清成不一样的数：看错了就露出来
+                D3D12_CPU_DESCRIPTOR_HANDLE to = depths->GetCPUDescriptorHandleForHeapStart();
+                to.ptr += i * step;
+                D3D12_DEPTH_STENCIL_VIEW_DESC target = {};
+                target.Format = c.depth;
+                if (c.reader == LAYERS) {
+                    target.ViewDimension = D3D12_DSV_DIMENSION_TEXTURE2DARRAY;
+                    target.Texture2DArray.FirstArraySlice = i;
+                    target.Texture2DArray.ArraySize = 1;
+                } else {
+                    target.ViewDimension = D3D12_DSV_DIMENSION_TEXTURE2D;
+                    target.Texture2D.MipSlice = i;
+                }
+                device->CreateDepthStencilView(texture, &target, to);
+                const bool asked = i == other, whole24 = c.depth == DXGI_FORMAT_D24_UNORM_S8_UINT; // 24 位深度只问 1：别的数各家换算差最后一位
+                const D3D12_CLEAR_FLAGS both = c.depth == DXGI_FORMAT_D32_FLOAT ? D3D12_CLEAR_FLAG_DEPTH : D3D12_CLEAR_FLAG_DEPTH | D3D12_CLEAR_FLAG_STENCIL;
+                list->ClearDepthStencilView(to, both, whole24 ? 1.0f : 0.25f, asked ? 0xa5 : 0x31, 0, NULL);
+                if (!c.draw) continue;
+                const D3D12_VIEWPORT viewport = { 0, 0, 2, 4, 0, 1 };
+                const D3D12_RECT scissor = { 0, 0, 2, 4 };
+                list->SetPipelineState(drawer);
+                list->SetGraphicsRootSignature(root);
+                list->SetGraphicsRoot32BitConstant(0, 0x3f000000, 3);
+                list->OMSetRenderTargets(0, NULL, FALSE, &to);
+                list->OMSetStencilRef(0x5c);
+                list->RSSetViewports(1, &viewport);
+                list->RSSetScissorRects(1, &scissor);
+                list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+                list->DrawInstanced(3, 1, 0, 0);
+            }
+        } else {
+            D3D12_TEXTURE_COPY_LOCATION from = {}, to = {};
+            from.pResource = fill;
+            from.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+            from.PlacedFootprint.Footprint = { DXGI_FORMAT_R8G8B8A8_UINT, 4, 4, 1, 256 };
+            if (c.resource == DXGI_FORMAT_R8G8B8A8_TYPELESS) from.PlacedFootprint.Footprint.Format = DXGI_FORMAT_R8G8B8A8_TYPELESS;
+            to.pResource = texture;
+            to.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+            list->CopyTextureRegion(&to, 0, 0, 0, &from, NULL);
+        }
+        barrier(list, texture, first, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+        list->SetDescriptorHeaps(1, &shown);
+        list->SetComputeRootSignature(root);
+        list->SetPipelineState(readers[c.reader]);
+        list->SetComputeRootDescriptorTable(1 + (c.reader == LAYERS ? 1 : c.reader == REAL ? 2 : 0), shown->GetGPUDescriptorHandleForHeapStart());
+        list->SetComputeRootUnorderedAccessView(4, answer->GetGPUVirtualAddress());
+        for (UINT i = 0; i < 2; i++) { // 左上角、右边那一半（第 1 级只有 2x2）
+            const UINT ask[3] = { i, i ? (c.mip ? 1u : 3u) : 0u, i };
+            list->SetComputeRoot32BitConstants(0, 3, ask, 0);
+            list->Dispatch(1, 1, 1);
+        }
+        barrier(list, answer, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_SOURCE);
+        list->CopyBufferRegion(readback, 0, answer, 0, 256);
+        HRESULT closed = list->Close();
+        DWORD waited = gpu.run(list);
+        const UINT *v = NULL;
+        if (SUCCEEDED(readback->Map(0, NULL, (void **)&v)) && v) {
+            line(name, "close=%08lx wait=%lu left=%08x,%08x,%08x,%08x right=%08x,%08x,%08x,%08x", closed, waited, v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7]);
+            readback->Unmap(0, NULL);
+        }
+        list->Release();
+        shown->Release();
+        depths->Release();
+        readback->Release();
+        answer->Release();
+        fill->Release();
+        texture->Release();
+    }
+    drawer->Release();
+    for (ID3D12PipelineState *one : readers) one->Release();
+    root->Release();
+}
+
 static void uav_clear_buffers(ID3D12Device *device)
 {
     static const struct Case {
@@ -5496,6 +6055,439 @@ static void typeless_views(ID3D12Device *device)
         if (texture) texture->Release();
     list->Release();
     heap->Release();
+}
+
+// 深度测试在像素着色器前面还是后面（early.hlsl，v5-69）。目标 4x4（R32_UINT），深度清成 1，比较「小于」，两次画：先近后远，数像素着色器跑了几回。
+//   early 带 [earlydepthstencil]、late 不带；half 是第一次画丢弃左边两列；own 带标志又自己写深度；less、greater 是保守深度。
+// 打出来：两次画完以后的计数、目标每个像素最后是第几次画的（. 是没画上）
+static void early_tests(ID3D12Device *device)
+{
+    Submit gpu;
+    ID3D12RootSignature *root = NULL;
+    HRESULT hr = gpu.open(device, D3D12_COMMAND_LIST_TYPE_DIRECT) ? device->CreateRootSignature(0, early_vs_dxil, sizeof early_vs_dxil, IID_PPV_ARGS(&root)) : E_FAIL;
+    const D3D12_SHADER_BYTECODE codes[6] = { { early_ps_dxil, sizeof early_ps_dxil },
+                                             { early_late_dxil, sizeof early_late_dxil },
+                                             { early_own_dxil, sizeof early_own_dxil },
+                                             { early_less_dxil, sizeof early_less_dxil },
+                                             { early_greater_dxil, sizeof early_greater_dxil },
+                                             { early_after_dxil, sizeof early_after_dxil } };
+    ID3D12PipelineState *pipelines[6] = {};
+    HRESULT made[6] = {};
+    for (UINT i = 0; i < 6 && root; i++) {
+        D3D12_GRAPHICS_PIPELINE_STATE_DESC pso = {};
+        pso.pRootSignature = root;
+        pso.VS = { early_vs_dxil, sizeof early_vs_dxil };
+        pso.PS = codes[i];
+        pso.BlendState.RenderTarget[0].RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
+        pso.SampleMask = 0xffffffff;
+        pso.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID;
+        pso.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;
+        pso.RasterizerState.DepthClipEnable = TRUE;
+        pso.DepthStencilState.DepthEnable = TRUE;
+        pso.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ALL;
+        pso.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_LESS;
+        pso.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
+        pso.NumRenderTargets = 1;
+        pso.RTVFormats[0] = DXGI_FORMAT_R32_UINT;
+        pso.DSVFormat = DXGI_FORMAT_D32_FLOAT;
+        pso.SampleDesc.Count = 1;
+        made[i] = device->CreateGraphicsPipelineState(&pso, IID_PPV_ARGS(&pipelines[i]));
+    }
+    line("early_setup", "root=%08lx early=%08lx late=%08lx own=%08lx less=%08lx greater=%08lx", hr, made[0], made[1], made[2], made[3], made[4]);
+    for (auto *pipeline : pipelines)
+        if (!pipeline) return;
+    struct Draw {
+        int pipeline;
+        float z, own;
+        UINT half;
+    };
+    static const struct {
+        const char *name;
+        Draw draws[2];
+    } cases[] = {
+        { "hidden", { { 0, 0.25f, 0, 0 }, { 0, 0.75f, 0, 0 } } },
+        { "hidden_late", { { 1, 0.25f, 0, 0 }, { 1, 0.75f, 0, 0 } } },
+        { "seen", { { 0, 0.75f, 0, 0 }, { 0, 0.25f, 0, 0 } } },
+        { "half", { { 0, 0.25f, 0, 1 }, { 0, 0.5f, 0, 0 } } },
+        { "half_late", { { 1, 0.25f, 0, 1 }, { 0, 0.5f, 0, 0 } } },
+        { "discard_first", { { 5, 0.25f, 0, 1 }, { 5, 0.5f, 0, 1 } } },
+        { "own_near", { { 0, 0.5f, 0, 0 }, { 2, 0.75f, 0.25f, 0 } } },
+        { "own_far", { { 2, 0.25f, 0.75f, 0 }, { 0, 0.5f, 0, 0 } } },
+        { "less_nearer", { { 0, 0.5f, 0, 0 }, { 3, 0.75f, 0.25f, 0 } } },
+        { "less_equal", { { 0, 0.5f, 0, 0 }, { 3, 0.375f, 0.375f, 0 } } },
+        { "less_behind", { { 0, 0.5f, 0, 0 }, { 3, 0.75f, 0.625f, 0 } } },
+        { "less_kept", { { 3, 0.75f, 0.25f, 0 }, { 0, 0.5f, 0, 0 } } },
+        { "greater_farther", { { 0, 0.5f, 0, 0 }, { 4, 0.25f, 0.75f, 0 } } },
+        { "greater_equal", { { 0, 0.5f, 0, 0 }, { 4, 0.25f, 0.25f, 0 } } },
+        { "greater_kept", { { 4, 0.25f, 0.75f, 0 }, { 0, 0.5f, 0, 0 } } },
+    };
+    for (const auto &c : cases) {
+        char name[40];
+        snprintf(name, sizeof name, "early_%s", c.name);
+        D3D12_RESOURCE_DESC colour_desc = texture_desc(D3D12_RESOURCE_DIMENSION_TEXTURE2D, DXGI_FORMAT_R32_UINT, 4, 4, 1, 1), depth_desc = colour_desc;
+        colour_desc.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
+        depth_desc.Format = DXGI_FORMAT_D32_FLOAT;
+        depth_desc.Flags = D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL;
+        ID3D12Resource *colour = make_resource(device, colour_desc, D3D12_RESOURCE_STATE_RENDER_TARGET), *depth = make_resource(device, depth_desc, D3D12_RESOURCE_STATE_DEPTH_WRITE);
+        ID3D12Resource *zeros = make_buffer(device, D3D12_HEAP_TYPE_UPLOAD, 256, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_GENERIC_READ);
+        ID3D12Resource *count = make_buffer(device, D3D12_HEAP_TYPE_DEFAULT, 256, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_DEST);
+        ID3D12Resource *readback = make_buffer(device, D3D12_HEAP_TYPE_READBACK, 256, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_COPY_DEST);
+        ID3D12DescriptorHeap *targets = NULL, *depths = NULL;
+        D3D12_DESCRIPTOR_HEAP_DESC heap = { D3D12_DESCRIPTOR_HEAP_TYPE_RTV, 1, D3D12_DESCRIPTOR_HEAP_FLAG_NONE, 0 };
+        device->CreateDescriptorHeap(&heap, IID_PPV_ARGS(&targets));
+        heap.Type = D3D12_DESCRIPTOR_HEAP_TYPE_DSV;
+        device->CreateDescriptorHeap(&heap, IID_PPV_ARGS(&depths));
+        ID3D12GraphicsCommandList *list = NULL;
+        BYTE *mapped = NULL;
+        if (!colour || !depth || !zeros || !count || !readback || !targets || !depths || FAILED(zeros->Map(0, NULL, (void **)&mapped)) || FAILED(gpu.allocator->Reset()) ||
+            FAILED(device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, gpu.allocator, NULL, IID_PPV_ARGS(&list)))) {
+            line(name, "failed");
+            return;
+        }
+        memset(mapped, 0, 256);
+        zeros->Unmap(0, NULL);
+        D3D12_CPU_DESCRIPTOR_HANDLE rtv = targets->GetCPUDescriptorHandleForHeapStart(), dsv = depths->GetCPUDescriptorHandleForHeapStart();
+        device->CreateRenderTargetView(colour, NULL, rtv);
+        device->CreateDepthStencilView(depth, NULL, dsv);
+        list->CopyBufferRegion(count, 0, zeros, 0, 256);
+        barrier(list, count, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+        const float black[4] = {};
+        list->ClearRenderTargetView(rtv, black, 0, NULL);
+        list->ClearDepthStencilView(dsv, D3D12_CLEAR_FLAG_DEPTH, 1, 0, 0, NULL);
+        list->OMSetRenderTargets(1, &rtv, FALSE, &dsv);
+        D3D12_VIEWPORT viewport = { 0, 0, 4, 4, 0, 1 };
+        D3D12_RECT scissor = { 0, 0, 4, 4 };
+        list->RSSetViewports(1, &viewport);
+        list->RSSetScissorRects(1, &scissor);
+        list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        list->SetGraphicsRootSignature(root);
+        list->SetGraphicsRootUnorderedAccessView(1, count->GetGPUVirtualAddress());
+        for (UINT i = 0; i < 2; i++) {
+            const Draw &d = c.draws[i];
+            struct {
+                float z, own;
+                UINT half, colour;
+            } constants = { d.z, d.own, d.half, i + 1 };
+            list->SetPipelineState(pipelines[d.pipeline]);
+            list->SetGraphicsRoot32BitConstants(0, 4, &constants, 0);
+            list->DrawInstanced(3, 1, 0, 0);
+        }
+        barrier(list, colour, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_COPY_SOURCE);
+        barrier(list, count, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_SOURCE);
+        Staged back;
+        stage_readback(device, list, colour, 0, 1, back);
+        list->CopyBufferRegion(readback, 0, count, 0, 256);
+        HRESULT closed = list->Close();
+        DWORD waited = gpu.run(list);
+        char said[32] = "";
+        UINT runs = ~0u, used = 0;
+        BYTE *p = NULL;
+        if (SUCCEEDED(readback->Map(0, NULL, (void **)&p)) && p) memcpy(&runs, p, 4), readback->Unmap(0, NULL);
+        if (back.buffer && SUCCEEDED(back.buffer->Map(0, NULL, (void **)&p)) && p) {
+            for (UINT y = 0; y < 4; y++) {
+                if (y) said[used++] = '/';
+                for (UINT x = 0; x < 4; x++) {
+                    UINT value;
+                    memcpy(&value, p + back.layouts[0].Offset + y * back.layouts[0].Footprint.RowPitch + x * 4, 4);
+                    said[used++] = value == 0 ? '.' : value < 3 ? (char)('0' + value) : '?';
+                }
+            }
+            back.buffer->Unmap(0, NULL);
+        }
+        line(name, "close=%08lx wait=%lu runs=%u %s removed=%08lx", closed, waited, runs, said, device->GetDeviceRemovedReason());
+        list->Release();
+        targets->Release();
+        depths->Release();
+        colour->Release();
+        depth->Release();
+        zeros->Release();
+        count->Release();
+        readback->Release();
+    }
+    for (auto *pipeline : pipelines) pipeline->Release();
+    root->Release();
+}
+
+// 标了 precise 的运算（precise.hlsl，v5-69）。cs_* 是几个式子的答案（按位）；draw_* 是同一批小三角形先只写深度、再用另一个顶点着色器画一遍颜色
+// （第二遍不写深度），数写了深度却没画上颜色的像素：两遍的位置都标了 precise，一个都不该漏
+static void precise_tests(ID3D12Device *device)
+{
+    Submit gpu;
+    ID3D12RootSignature *root = NULL;
+    HRESULT hr = gpu.open(device, D3D12_COMMAND_LIST_TYPE_DIRECT) ? device->CreateRootSignature(0, precise_cs_dxil, sizeof precise_cs_dxil, IID_PPV_ARGS(&root)) : E_FAIL;
+    ID3D12PipelineState *compute = NULL, *depth_only = NULL, *base[2] = {}, *push_depth = NULL, *push_base = NULL, *free_depth = NULL, *free_base = NULL;
+    D3D12_COMPUTE_PIPELINE_STATE_DESC cpso = {};
+    cpso.pRootSignature = root;
+    cpso.CS = { precise_cs_dxil, sizeof precise_cs_dxil };
+    HRESULT made[8] = { E_FAIL, E_FAIL, E_FAIL, E_FAIL, E_FAIL, E_FAIL, E_FAIL, E_FAIL };
+    if (root) {
+        made[0] = device->CreateComputePipelineState(&cpso, IID_PPV_ARGS(&compute));
+        D3D12_GRAPHICS_PIPELINE_STATE_DESC pso = {};
+        pso.pRootSignature = root;
+        pso.VS = { precise_depth_dxil, sizeof precise_depth_dxil };
+        pso.SampleMask = 0xffffffff;
+        pso.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID;
+        pso.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;
+        pso.RasterizerState.DepthClipEnable = TRUE;
+        pso.DepthStencilState.DepthEnable = TRUE;
+        pso.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ALL;
+        pso.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_LESS;
+        pso.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
+        pso.DSVFormat = DXGI_FORMAT_D32_FLOAT;
+        pso.SampleDesc.Count = 1;
+        made[1] = device->CreateGraphicsPipelineState(&pso, IID_PPV_ARGS(&depth_only));
+        pso.VS = { precise_base_dxil, sizeof precise_base_dxil };
+        pso.PS = { precise_ps_dxil, sizeof precise_ps_dxil };
+        pso.BlendState.RenderTarget[0].RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
+        pso.NumRenderTargets = 1;
+        pso.RTVFormats[0] = DXGI_FORMAT_R32_UINT;
+        pso.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ZERO;
+        for (UINT i = 0; i < 2; i++) {
+            pso.DepthStencilState.DepthFunc = i ? D3D12_COMPARISON_FUNC_LESS_EQUAL : D3D12_COMPARISON_FUNC_EQUAL;
+            made[2 + i] = device->CreateGraphicsPipelineState(&pso, IID_PPV_ARGS(&base[i]));
+        }
+        pso.PS = { precise_push_base_dxil, sizeof precise_push_base_dxil };
+        pso.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_EQUAL;
+        made[5] = device->CreateGraphicsPipelineState(&pso, IID_PPV_ARGS(&push_base));
+        pso.VS = { precise_free_base_dxil, sizeof precise_free_base_dxil };
+        made[7] = device->CreateGraphicsPipelineState(&pso, IID_PPV_ARGS(&free_base));
+        pso.VS = { precise_base_dxil, sizeof precise_base_dxil };
+        pso.PS = { precise_push_depth_dxil, sizeof precise_push_depth_dxil };
+        pso.NumRenderTargets = 0;
+        pso.RTVFormats[0] = DXGI_FORMAT_UNKNOWN;
+        pso.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ALL;
+        pso.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_LESS;
+        made[4] = device->CreateGraphicsPipelineState(&pso, IID_PPV_ARGS(&push_depth));
+        pso.VS = { precise_free_depth_dxil, sizeof precise_free_depth_dxil };
+        made[6] = device->CreateGraphicsPipelineState(&pso, IID_PPV_ARGS(&free_depth));
+    }
+    line("precise_setup", "root=%08lx cs=%08lx depth=%08lx equal=%08lx less_equal=%08lx push=%08lx,%08lx free=%08lx,%08lx", hr, made[0], made[1], made[2], made[3], made[4], made[5], made[6], made[7]);
+    if (!compute || !depth_only || !base[0] || !base[1] || !push_depth || !push_base || !free_depth || !free_base) return;
+    // 离原点一百多万的位置，和眼睛只差几十
+    float constants[28] = { 1234567.25f, -987654.5f, 345678.75f, 1e6f, 0.0123f, 0.0456f, -0.0789f, 0.01f, 1234500.5f, -987600.25f, 345678.25f, 1.0001220703125f,
+                            0.0031f, -0.0027f, 0.0009f, 1.0003662109375f, 17.3f, 5.1f, -3.3f, 0, 0.00033f, 0.0012f, -0.0007f, 0, 0, 3, 0, 0 };
+    constants[24] = (float)((double)constants[11] * constants[15]); // 乘积舍入以后的数：不合并时减出来正好是 0
+    const UINT size = 128;
+    D3D12_RESOURCE_DESC colour_desc = texture_desc(D3D12_RESOURCE_DIMENSION_TEXTURE2D, DXGI_FORMAT_R32_UINT, size, size, 1, 1), depth_desc = colour_desc;
+    colour_desc.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
+    depth_desc.Format = DXGI_FORMAT_D32_FLOAT;
+    depth_desc.Flags = D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL;
+    ID3D12Resource *result = make_buffer(device, D3D12_HEAP_TYPE_DEFAULT, 256, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+    ID3D12Resource *readback = make_buffer(device, D3D12_HEAP_TYPE_READBACK, 256, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_COPY_DEST);
+    ID3D12DescriptorHeap *targets = NULL, *depths = NULL;
+    D3D12_DESCRIPTOR_HEAP_DESC heap = { D3D12_DESCRIPTOR_HEAP_TYPE_RTV, 1, D3D12_DESCRIPTOR_HEAP_FLAG_NONE, 0 };
+    device->CreateDescriptorHeap(&heap, IID_PPV_ARGS(&targets));
+    heap.Type = D3D12_DESCRIPTOR_HEAP_TYPE_DSV;
+    device->CreateDescriptorHeap(&heap, IID_PPV_ARGS(&depths));
+    if (!result || !readback || !targets || !depths) {
+        line("precise_resources", "failed");
+        return;
+    }
+    ID3D12GraphicsCommandList *list = NULL;
+    if (SUCCEEDED(gpu.allocator->Reset()) && SUCCEEDED(device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, gpu.allocator, compute, IID_PPV_ARGS(&list)))) {
+        list->SetComputeRootSignature(root);
+        list->SetComputeRoot32BitConstants(0, 28, constants, 0);
+        list->SetComputeRootUnorderedAccessView(1, result->GetGPUVirtualAddress());
+        list->Dispatch(1, 1, 1);
+        barrier(list, result, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_SOURCE);
+        list->CopyBufferRegion(readback, 0, result, 0, 256);
+        HRESULT closed = list->Close();
+        DWORD waited = gpu.run(list);
+        const UINT *v = NULL;
+        if (SUCCEEDED(readback->Map(0, NULL, (void **)&v)) && v) {
+            line("precise_far", "close=%08lx wait=%lu %08x %08x %08x", closed, waited, v[0], v[1], v[2]);
+            line("precise_lost", "sum=%08x lost=%08x", v[3], v[4]);
+            line("precise_mad", "product=%08x rest=%08x mad=%08x", v[5], v[6], v[7]);
+            line("precise_carry", "total=%08x carry=%08x", v[8], v[9]);
+            line("precise_divide", "third=%08x back=%08x", v[10], v[11]);
+            readback->Unmap(0, NULL);
+        }
+        list->Release();
+    }
+    const float rows[12] = { 0.2f, 0.01f, 0.03f, -14.4f, 0.013f, 0.18f, 0.02f, 7.296f, 0.005f, 0.003f, 0.1f, 1.2f };
+    memcpy(constants + 16, rows, sizeof rows);
+    // 头两回是只有顶点着色器算深度；后面几回像素自己写深度，往里推得越来越多；free 的两个顶点着色器不是同一个，也都没标 precise
+    const float pushes[] = { 1, 1, 0.02f, 0.3f, 2, 40, 0.02f, 0.3f, 2, 40 };
+    static const char *const names[] = { "precise_draw_equal", "precise_draw_less_equal", "precise_push_small", "precise_push_some", "precise_push_more", "precise_push_far",
+                                         "precise_free_small", "precise_free_some", "precise_free_more", "precise_free_far" };
+    for (UINT i = 0; i < ARRAYSIZE(names); i++) {
+        const char *name = names[i];
+        constants[15] = pushes[i];
+        ID3D12Resource *colour = make_resource(device, colour_desc, D3D12_RESOURCE_STATE_RENDER_TARGET), *depth = make_resource(device, depth_desc, D3D12_RESOURCE_STATE_DEPTH_WRITE);
+        if (!colour || !depth || FAILED(gpu.allocator->Reset()) || FAILED(device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, gpu.allocator, i < 2 ? depth_only : i < 6 ? push_depth : free_depth, IID_PPV_ARGS(&list)))) {
+            line(name, "failed");
+            return;
+        }
+        D3D12_CPU_DESCRIPTOR_HANDLE rtv = targets->GetCPUDescriptorHandleForHeapStart(), dsv = depths->GetCPUDescriptorHandleForHeapStart();
+        device->CreateRenderTargetView(colour, NULL, rtv);
+        device->CreateDepthStencilView(depth, NULL, dsv);
+        const float black[4] = {};
+        list->ClearRenderTargetView(rtv, black, 0, NULL);
+        list->ClearDepthStencilView(dsv, D3D12_CLEAR_FLAG_DEPTH, 1, 0, 0, NULL);
+        D3D12_VIEWPORT viewport = { 0, 0, (float)size, (float)size, 0, 1 };
+        D3D12_RECT scissor = { 0, 0, (LONG)size, (LONG)size };
+        list->RSSetViewports(1, &viewport);
+        list->RSSetScissorRects(1, &scissor);
+        list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        list->SetGraphicsRootSignature(root);
+        list->SetGraphicsRoot32BitConstants(0, 28, constants, 0);
+        list->SetGraphicsRootUnorderedAccessView(1, readback ? result->GetGPUVirtualAddress() : 0);
+        list->OMSetRenderTargets(0, NULL, FALSE, &dsv);
+        list->DrawInstanced(40 * 40 * 6, 1, 0, 0);
+        list->OMSetRenderTargets(1, &rtv, FALSE, &dsv);
+        list->SetPipelineState(i < 2 ? base[i] : i < 6 ? push_base : free_base);
+        list->DrawInstanced(40 * 40 * 6, 1, 0, 0);
+        barrier(list, colour, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_COPY_SOURCE);
+        barrier(list, depth, D3D12_RESOURCE_STATE_DEPTH_WRITE, D3D12_RESOURCE_STATE_COPY_SOURCE);
+        Staged colours, depths_back;
+        stage_readback(device, list, colour, 0, 1, colours);
+        stage_readback(device, list, depth, 0, 1, depths_back);
+        HRESULT closed = list->Close();
+        DWORD waited = gpu.run(list);
+        BYTE *c = NULL, *d = NULL;
+        UINT covered = 0, missing = 0;
+        if (colours.buffer && depths_back.buffer && SUCCEEDED(colours.buffer->Map(0, NULL, (void **)&c)) && SUCCEEDED(depths_back.buffer->Map(0, NULL, (void **)&d)) && c && d) {
+            for (UINT y = 0; y < size; y++)
+                for (UINT x = 0; x < size; x++) {
+                    UINT value;
+                    float z;
+                    memcpy(&value, c + colours.layouts[0].Offset + y * colours.layouts[0].Footprint.RowPitch + x * 4, 4);
+                    memcpy(&z, d + depths_back.layouts[0].Offset + y * depths_back.layouts[0].Footprint.RowPitch + x * 4, 4);
+                    covered += z < 1;
+                    missing += z < 1 && value != 1;
+                }
+            colours.buffer->Unmap(0, NULL);
+            depths_back.buffer->Unmap(0, NULL);
+        }
+        line(name, "close=%08lx wait=%lu enough=%d missing=%u", closed, waited, covered > 8000, missing);
+        list->Release();
+        colour->Release();
+        depth->Release();
+    }
+    targets->Release();
+    depths->Release();
+    result->Release();
+    readback->Release();
+    base[0]->Release();
+    base[1]->Release();
+    push_depth->Release();
+    push_base->Release();
+    free_depth->Release();
+    free_base->Release();
+    depth_only->Release();
+    compute->Release();
+    root->Release();
+}
+
+// 两张纹理格式不一样的拷贝（文档「Block Compression」里「Format Conversion using Direct3D 10.1」那张表、「CopyTextureRegion」）：位照搬，
+// 不压缩那边的一个像素当压缩那边的一个 4x4 块；同一个无类型组里的格式也能互拷。源的每一格（像素或块）填一个字母，目标先填满 0xEE，
+// 拷完按格打出来：字母是源的第几格，. 是没动过，? 是别的
+static void texture_recast(ID3D12Device *device)
+{
+    struct Case {
+        const char *name;
+        DXGI_FORMAT from, to;
+        UINT from_width, from_height, to_width, to_height, to_mips, to_mip, x, y;
+        bool boxed;
+        D3D12_BOX box;
+        bool whole_resource;
+    } cases[] = {
+        { "bc3_uint4", DXGI_FORMAT_R32G32B32A32_UINT, DXGI_FORMAT_BC3_UNORM, 4, 4, 16, 16, 1, 0, 0, 0, false, {}, false },
+        { "bc3_uint4_box", DXGI_FORMAT_R32G32B32A32_UINT, DXGI_FORMAT_BC3_UNORM, 4, 4, 16, 16, 1, 0, 4, 4, true, { 1, 1, 0, 3, 4, 1 }, false },
+        { "bc3_uint4_all", DXGI_FORMAT_R32G32B32A32_UINT, DXGI_FORMAT_BC3_UNORM, 4, 4, 16, 16, 1, 0, 0, 0, false, {}, true },
+        { "bc3_uint4_mip1", DXGI_FORMAT_R32G32B32A32_UINT, DXGI_FORMAT_BC3_UNORM, 2, 2, 16, 16, 5, 1, 0, 0, false, {}, false },
+        { "bc3_uint4_mip3", DXGI_FORMAT_R32G32B32A32_UINT, DXGI_FORMAT_BC3_UNORM, 1, 1, 16, 16, 5, 3, 0, 0, false, {}, false },
+        { "bc5_uint4_box", DXGI_FORMAT_R32G32B32A32_UINT, DXGI_FORMAT_BC5_UNORM, 4, 4, 16, 16, 1, 0, 8, 0, true, { 2, 0, 0, 4, 3, 1 }, false },
+        { "bc1_uint2", DXGI_FORMAT_R32G32_UINT, DXGI_FORMAT_BC1_UNORM, 4, 4, 16, 16, 1, 0, 0, 0, false, {}, false },
+        { "bc1_uint2_box", DXGI_FORMAT_R32G32_UINT, DXGI_FORMAT_BC1_UNORM_SRGB, 4, 4, 16, 16, 1, 0, 4, 8, true, { 0, 2, 0, 3, 4, 1 }, false },
+        { "bc4_ushort4_box", DXGI_FORMAT_R16G16B16A16_UINT, DXGI_FORMAT_BC4_UNORM, 4, 4, 16, 16, 1, 0, 8, 8, true, { 1, 1, 0, 3, 3, 1 }, false },
+        { "uint4_bc3", DXGI_FORMAT_BC3_UNORM, DXGI_FORMAT_R32G32B32A32_UINT, 16, 16, 4, 4, 1, 0, 0, 0, false, {}, false },
+        { "uint4_bc3_box", DXGI_FORMAT_BC3_UNORM, DXGI_FORMAT_R32G32B32A32_UINT, 16, 16, 4, 4, 1, 0, 1, 2, true, { 4, 8, 0, 16, 16, 1 }, false },
+        { "uint2_bc1_box", DXGI_FORMAT_BC1_UNORM, DXGI_FORMAT_R32G32_UINT, 16, 16, 4, 4, 1, 0, 2, 1, true, { 8, 0, 0, 16, 12, 1 }, false },
+        { "bc1_srgb", DXGI_FORMAT_BC1_UNORM, DXGI_FORMAT_BC1_UNORM_SRGB, 16, 16, 16, 16, 1, 0, 4, 0, true, { 0, 4, 0, 8, 12, 1 }, false },
+        { "rgba8_srgb", DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_FORMAT_R8G8B8A8_UNORM_SRGB, 4, 4, 4, 4, 1, 0, 1, 1, true, { 0, 0, 0, 2, 3, 1 }, false },
+        { "rgba8_uint", DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_FORMAT_R8G8B8A8_UINT, 4, 4, 4, 4, 1, 0, 0, 0, false, {}, false },
+        { "r32f_uint", DXGI_FORMAT_R32_UINT, DXGI_FORMAT_R32_FLOAT, 4, 4, 4, 4, 1, 0, 2, 0, true, { 0, 1, 0, 2, 4, 1 }, false },
+        { "rgb9e5_uint", DXGI_FORMAT_R32_UINT, DXGI_FORMAT_R9G9B9E5_SHAREDEXP, 4, 4, 4, 4, 1, 0, 0, 0, false, {}, false },
+        // 深度图和普通图（同一个无类型组），深度图只能整张拷
+        { "r32f_d32", DXGI_FORMAT_D32_FLOAT, DXGI_FORMAT_R32_FLOAT, 4, 4, 4, 4, 1, 0, 0, 0, false, {}, false },
+        { "d32_r32f", DXGI_FORMAT_R32_FLOAT, DXGI_FORMAT_D32_FLOAT, 4, 4, 4, 4, 1, 0, 0, 0, false, {}, false },
+        { "r16_d16", DXGI_FORMAT_D16_UNORM, DXGI_FORMAT_R16_UNORM, 4, 4, 4, 4, 1, 0, 0, 0, false, {}, false },
+        { "d16_r16_all", DXGI_FORMAT_R16_UNORM, DXGI_FORMAT_D16_UNORM, 4, 4, 4, 4, 1, 0, 0, 0, false, {}, true },
+    };
+    for (auto &c : cases) {
+        char name[64];
+        snprintf(name, sizeof name, "recast_%s", c.name);
+        Submit gpu;
+        ID3D12GraphicsCommandList *list = NULL;
+        if (!gpu.open(device, D3D12_COMMAND_LIST_TYPE_DIRECT) ||
+            FAILED(device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, gpu.allocator, NULL, IID_PPV_ARGS(&list)))) {
+            line(name, "setup failed");
+            continue;
+        }
+        HRESULT hr = S_OK, hr2 = S_OK;
+        D3D12_RESOURCE_DESC from_desc = texture_desc(D3D12_RESOURCE_DIMENSION_TEXTURE2D, c.from, c.from_width, c.from_height, 1, 1);
+        D3D12_RESOURCE_DESC to_desc = texture_desc(D3D12_RESOURCE_DIMENSION_TEXTURE2D, c.to, c.to_width, c.to_height, 1, (UINT16)c.to_mips);
+        if (c.from == DXGI_FORMAT_D32_FLOAT || c.from == DXGI_FORMAT_D16_UNORM) from_desc.Flags = D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL;
+        if (c.to == DXGI_FORMAT_D32_FLOAT || c.to == DXGI_FORMAT_D16_UNORM) to_desc.Flags = D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL;
+        ID3D12Resource *from = make_resource(device, from_desc, D3D12_RESOURCE_STATE_COPY_DEST, &hr);
+        ID3D12Resource *to = make_resource(device, to_desc, D3D12_RESOURCE_STATE_COPY_DEST, &hr2);
+        if (!from || !to) {
+            line(name, "create=%08lx %08lx", hr, hr2);
+            continue;
+        }
+        UINT block = c.from >= DXGI_FORMAT_BC1_TYPELESS && c.from <= DXGI_FORMAT_BC5_SNORM ? 4 : 1, across = c.from_width / block;
+        D3D12_RESOURCE_DESC desc = from->GetDesc();
+        D3D12_PLACED_SUBRESOURCE_FOOTPRINT layout = {};
+        UINT rows = 0;
+        UINT64 row_bytes = 0, total = 0;
+        device->GetCopyableFootprints(&desc, 0, 1, 0, &layout, &rows, &row_bytes, &total);
+        UINT unit = (UINT)row_bytes / across;
+        auto letter = [unit](UINT index, UINT b) { return (BYTE)(index * 5 + b * 11 + 1); };
+        Staged up, fill, back;
+        stage_upload(device, list, from, 0, 1, up, [&](UINT, UINT, UINT row, UINT b) { return letter(row * across + b / unit, b % unit); });
+        stage_upload(device, list, to, 0, c.to_mips, fill, [](UINT, UINT, UINT, UINT) { return (BYTE)0xEE; });
+        barrier(list, from, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_COPY_SOURCE);
+        if (c.whole_resource) list->CopyResource(to, from);
+        else {
+            D3D12_TEXTURE_COPY_LOCATION target = {}, source = {};
+            target.pResource = to;
+            target.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+            target.SubresourceIndex = c.to_mip;
+            source.pResource = from;
+            source.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+            list->CopyTextureRegion(&target, c.x, c.y, 0, &source, c.boxed ? &c.box : NULL);
+        }
+        barrier(list, to, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_COPY_SOURCE);
+        stage_readback(device, list, to, c.to_mip, 1, back);
+        HRESULT closed = list->Close();
+        DWORD waited = gpu.run(list);
+        char said[128] = "";
+        BYTE *p = NULL;
+        if (back.buffer && SUCCEEDED(back.buffer->Map(0, NULL, (void **)&p)) && p) {
+            const D3D12_PLACED_SUBRESOURCE_FOOTPRINT &at = back.layouts[0];
+            UINT step = c.to >= DXGI_FORMAT_BC1_TYPELESS && c.to <= DXGI_FORMAT_BC5_SNORM ? 4 : 1;
+            size_t used = 0;
+            for (UINT y = 0; y < (at.Footprint.Height + step - 1) / step; y++) {
+                if (y) said[used++] = '/';
+                for (UINT x = 0; x < (at.Footprint.Width + step - 1) / step; x++) {
+                    const BYTE *one = p + at.Offset + y * at.Footprint.RowPitch + x * unit;
+                    char mark = '?';
+                    for (UINT k = 0; k < 17 && mark == '?'; k++) {
+                        UINT same = 0;
+                        for (UINT b = 0; b < unit; b++) same += one[b] == (k == 16 ? 0xEE : letter(k, b));
+                        if (same == unit) mark = k == 16 ? '.' : (char)('a' + k);
+                    }
+                    said[used++] = mark;
+                }
+            }
+            back.buffer->Unmap(0, NULL);
+        }
+        line(name, "close=%08lx wait=%lu %s removed=%08lx", closed, waited, said, device->GetDeviceRemovedReason());
+        list->Release();
+        from->Release();
+        to->Release();
+    }
 }
 
 // 块压缩、三维、数组、一维：填进去再读回来，数不一样的字节；块压缩再从一张拷一块到另一张，三维读一片，数组整个拷到另一张
@@ -5892,6 +6884,7 @@ int main(int argc, char **argv)
     shader_heap(device);
     shader_compare(device);
     shader_unset(device);
+    freed_views(device);
     shader_geometry(device);
     shader_layers(device);
     heap_placed(device);
@@ -5901,6 +6894,12 @@ int main(int argc, char **argv)
     footprints(device);
     typeless_views(device);
     texture_shapes(device);
+    texture_recast(device);
+    early_tests(device);
+    precise_tests(device);
+    order_tests(device);
+    strict_tests(device);
+    planes_tests(device);
     queries(device);
     fence_waits(device);
     private_data(device, factory, adapter);
