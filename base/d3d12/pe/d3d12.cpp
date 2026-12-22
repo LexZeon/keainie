@@ -789,6 +789,8 @@ struct CommandList final : Com<Stub_ID3D12GraphicsCommandList7> {
             else if (barriers[i].Type == D3D12_RESOURCE_BARRIER_TYPE_ALIASING) all.aliases++;
             else {
                 all.transitions++;
+                // 刚画过、清过的要拿去读了：记着没做的清屏得先做掉
+                if (barriers[i].Transition.StateBefore & (D3D12_RESOURCE_STATE_RENDER_TARGET | D3D12_RESOURCE_STATE_DEPTH_WRITE)) all.drawn++;
                 // 缓冲回到 COMMON 以后能不放屏障就当间接参数读（文档「Common state promotion」），也算
                 UINT to = (UINT)barriers[i].Transition.StateAfter;
                 const Resource *what = (const Resource *)barriers[i].Transition.pResource;
@@ -797,7 +799,7 @@ struct CommandList final : Com<Stub_ID3D12GraphicsCommandList7> {
             }
         }
         if (!all.transitions && !all.writes && !all.aliases) return;
-        if (auto *op = push<kgpu_op_barrier>(KGPU_OP_BARRIER)) op->transitions = all.transitions, op->writes = all.writes, op->aliases = all.aliases, op->arguments = all.arguments;
+        if (auto *op = push<kgpu_op_barrier>(KGPU_OP_BARRIER)) op->transitions = all.transitions, op->writes = all.writes, op->aliases = all.aliases, op->arguments = all.arguments, op->drawn = all.drawn;
     }
     // 拷纹理（文档「CopyTextureRegion」）：缓冲到纹理、纹理到缓冲、纹理到纹理。盒子给的是源那边的一块，(x, y, z) 是目标那边的起点；
     // 缓冲那边照摆法（PLACED_FOOTPRINT）算：块压缩的坐标按块折成字节
@@ -994,7 +996,7 @@ struct CommandQueue final : Com<Stub_ID3D12CommandQueue> {
         args.after = reach(); // 自己队列的上一条，和等过的围栏
         kgpu_call(KGPU_EXECUTE, &args);
         if (args.hung) mark_hung();
-        if (args.ticket) last_ticket = args.ticket;
+        if (args.ticket > last_ticket) last_ticket = args.ticket; // 只许往前：只采时间的列表答的是它合用的那一号，可能早过这条队列自己的
         // GPU 没做成的命令缓冲记进调用记录：头 5 个每个记，以后每满 100 个记一次
         static LONG told = 0;
         LONG before = told;
@@ -2321,13 +2323,14 @@ struct Device final : Com<Stub_ID3D12Device10> {
             FEATURE(D3D12_FEATURE_DATA_D3D12_OPTIONS, options)
             memset(options, 0, sizeof *options);
             options->ResourceBindingTier = D3D12_RESOURCE_BINDING_TIER_1;
+            // 堆档报第 1 级：程序得把缓冲、贴图、渲染目标分三种堆放（文档「D3D12_RESOURCE_HEAP_TIER」）。Metal 排先后时把一个堆当成一样东西，
+            // 混着放的话，往贴图里画和拿同一个堆里的缓冲算就一个等一个；分开放就能叠着做（影之刃零第一关每帧显卡忙 18.4 到 18.0 毫秒，v5-72）
             options->ResourceHeapTier = D3D12_RESOURCE_HEAP_TIER_1;
-            // 探路时只往高了报设备检查会拦的（绑定档、堆档）。按块分配资源、保守光栅化、ROV、逻辑运算这些
+            // 探路时只往高了报设备检查会拦的（绑定档）。按块分配资源、保守光栅化、ROV、逻辑运算这些
             // 程序是「有就用」：报了它就挑我们没做的路走（v5-37 影之刃零因此走到 CreateReservedResource），照实答没有
             options->TypedUAVLoadAdditionalFormats = info.read_write_textures >= 2; // 文档要一起支持的那十五种，正好是 Metal 第二档的（探针 typed_*）
             if (kgpu_exploring()) {
                 options->ResourceBindingTier = D3D12_RESOURCE_BINDING_TIER_3;
-                options->ResourceHeapTier = D3D12_RESOURCE_HEAP_TIER_2;
                 options->MaxGPUVirtualAddressBitsPerResource = 40;
             }
             return S_OK;

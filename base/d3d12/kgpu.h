@@ -301,6 +301,7 @@ struct kgpu_op_barrier {
     struct kgpu_op head;
     uint32_t transitions, writes, aliases; /* 转换、可读写（UAV）、别名 */
     uint32_t arguments; /* 转换里有几道，之后能当间接参数读 */
+    uint32_t drawn, pad; /* 转换里有几道，之前是渲染目标、可写的深度 */
 };
 
 /* ClearUnorderedAccessViewUint、ClearUnorderedAccessViewFloat：把可读写视图看到的那一段缓冲、那一级纹理填成一个数。

@@ -383,18 +383,173 @@ static unsigned texture_create(void *raw)
     return STATUS_SUCCESS;
 }
 
+static const uint32_t NOWHERE = 0xffffffff;
+// 时间戳采在第几格；NOWHERE 是不在格子里了（跑完抄出来的，或者从来没采过），数在 kept
+struct Tick {
+    uint32_t slot = NOWHERE;
+    uint64_t kept = 0;       // 跑完以后抄出来的
+    // 不会早于这个时刻：合用的是前一条列表采的那一格，那一格可能早就采完了。0 是还没交给显卡；交的时候填那一刻
+    // （不能填占位置的时候：长的列表编几毫秒，会算成显卡在忙，探针 stamp_encode）。也不能用显卡真开始做它的时刻：
+    // 后一条跟它没有牵连的话会先开工，这一条开始得反而更晚，后面采的就比它早了（stamp_between）
+    std::shared_ptr<std::atomic<uint64_t>> floor;
+    uint64_t when(uint64_t sampled) const { return floor ? MAX(sampled, floor->load()) : sampled; }
+};
 // 查询堆。遮挡：一个可见性结果缓冲，渲染过程用「累加」，开始查询时那一格必须是 0（建的时候清 0，解析完清 0；
-// 没解析又开始的，先停下渲染过程单独清那一格）。时间戳：Metal 的计数器采样缓冲，在一个只派一个线程的计算过程结束时采（苹果芯片只能在过程边界采）
+// 没解析又开始的，先停下渲染过程单独清那一格）。时间戳：Metal 的计数器采样缓冲，挂在一个小的拷贝过程上、结束时采（苹果芯片只能在过程的边上采）
 @interface KeainieQueryHeap : NSObject {
 @public
     uint32_t type, count;
-    id<MTLBuffer> values;                // 遮挡的结果、时间戳解析出来的中转、管线统计的 0
-    NSMutableArray<id<MTLCounterSampleBuffer>> *samples; // 时间戳：一个采样缓冲装不下太多（8192 个就建不成），分块
-    uint32_t chunk;                      // 一块几个
+    id<MTLBuffer> values;                // 遮挡的结果、管线统计的 0
     std::vector<uint8_t> dirty;          // 遮挡：这一格开始过、还没清 0
+    std::vector<Tick> ticks;             // 时间戳：每一号的数在哪。只在 commit_lock 里、照交的次序改（另有 tick_lock 管着和池子的账）
 }
 @end
+// 时间戳的格子整个进程共用：系统一共只给 32 个采样缓冲（v5-72 量的，和一个多大没关系），一个查询堆一个迟早不够，
+// 虚幻建到后面建不出查询堆，就当成显存没了自己退出。一块一块添；快用完时把跑完的数抄出来，格子还回去
+static const uint32_t TICK_BLOCKS_AT_EASE = 4; // 到这么多块以后先抄再添
+struct TickSlot {
+    uint32_t users = 0;           // 有几号的数在这一格：中间没有别的活、挨着采的几号合用一格
+    uint64_t taken = 0, read = 0; // 采它的、最后解析它的各是第几次交的命令。解析是那次跑完以后在 CPU 上读的，没跑完以前不能又往里采
+};
+static std::mutex tick_lock; // 下面这些和各堆的 ticks。拿着它的时候不放任何对象
+static uint32_t tick_block = 4096;
+static std::vector<id<MTLCounterSampleBuffer>> tick_blocks;
+static std::vector<TickSlot> tick_slots;
+static std::set<std::vector<Tick> *> tick_heaps; // 活着的时间戳堆的 ticks（不经过对象：正在放掉的对象不许再加引用）
+static uint32_t tick_next;
+static bool tick_grow()
+{
+    static id<MTLCounterSet> timestamps = [] {
+        for (id<MTLCounterSet> set in device().counterSets)
+            if ([set.name isEqualToString:MTLCommonCounterSetTimestamp]) return set;
+        return (id<MTLCounterSet>)nil;
+    }();
+    if (!timestamps) return false;
+    static const bool small = [] { // 测试用：一块只要几格，走得到「抄出来还格子」那条路
+        const char *text = getenv("KEAINIE_D3D12_TICK_BLOCK");
+        if (text && atoi(text) > 1) tick_block = atoi(text);
+        return true;
+    }();
+    (void)small;
+    for (;;) {
+        MTLCounterSampleBufferDescriptor *desc = [MTLCounterSampleBufferDescriptor new];
+        desc.counterSet = timestamps;
+        desc.sampleCount = tick_block;
+        desc.storageMode = MTLStorageModeShared;
+        NSError *failed = nil;
+        id<MTLCounterSampleBuffer> made = [device() newCounterSampleBufferWithDescriptor:desc error:&failed];
+        if (made) {
+            tick_blocks.push_back(made);
+            tick_slots.resize(tick_slots.size() + tick_block);
+            tick_slots.back().users = 1; // 每块最后一格是废格子，见 KGPU_OP_QUERY
+            return true;
+        }
+        if (!tick_blocks.empty() || tick_block <= 64) return false; // 一块多大只在头一块定
+        tick_block /= 2;
+    }
+}
+// 读出来：from 是每一号在哪，挨得近的一起解析。拿着 tick_lock
+static void ticks_read(const Tick *from, size_t count, uint8_t *to)
+{
+    for (size_t i = 0; i < count;) {
+        if (from[i].slot == NOWHERE) {
+            const uint64_t value = from[i].when(from[i].kept);
+            memcpy(to + i * 8, &value, 8);
+            i++;
+            continue;
+        }
+        const uint32_t block = from[i].slot / tick_block;
+        uint32_t low = from[i].slot, high = low;
+        size_t j = i + 1;
+        for (; j < count && from[j].slot != NOWHERE && from[j].slot / tick_block == block; j++) {
+            const uint32_t l = MIN(low, from[j].slot), h = MAX(high, from[j].slot);
+            if (h - l > 64 + 2 * (j - i)) break;
+            low = l, high = h;
+        }
+        NSData *values = [tick_blocks[block] resolveCounterRange:NSMakeRange(low % tick_block, high - low + 1)];
+        if (values.length >= (high - low + 1) * 8ull)
+            for (size_t k = i; k < j; k++) {
+                uint64_t value;
+                memcpy(&value, (const uint8_t *)values.bytes + (from[k].slot - low) * 8ull, 8);
+                value = from[k].when(value);
+                memcpy(to + k * 8, &value, 8);
+            }
+        i = j;
+    }
+}
+// 跑完了的都抄出来，格子还回去
+static void ticks_keep(uint64_t ran)
+{
+    std::vector<uint64_t> values(tick_slots.size());
+    for (size_t b = 0; b < tick_blocks.size(); b++) {
+        NSData *block = [tick_blocks[b] resolveCounterRange:NSMakeRange(0, tick_block)];
+        if (block.length >= tick_block * 8ull) memcpy(&values[b * tick_block], block.bytes, tick_block * 8ull);
+    }
+    for (std::vector<Tick> *ticks : tick_heaps)
+        for (Tick &tick : *ticks) {
+            if (tick.slot == NOWHERE || tick_slots[tick.slot].taken > ran) continue;
+            tick_slots[tick.slot].users--;
+            tick = { NOWHERE, values[tick.slot], tick.floor };
+        }
+}
+// 这一号要重新采：给它一格没有别的号在用、也没有等着读的。ran 是已经跑完的最后一次交的。实在没有就答 NOWHERE，这一号留着原来的数
+static uint32_t tick_take(KeainieQueryHeap *heap, uint32_t index, uint64_t ticket, uint64_t ran)
+{
+    std::lock_guard<std::mutex> hold(tick_lock);
+    auto find = [&] {
+        for (size_t i = 0; i < tick_slots.size(); i++) {
+            const uint32_t at = tick_next;
+            tick_next = at + 1 == tick_slots.size() ? 0 : at + 1;
+            if (!tick_slots[at].users && tick_slots[at].read <= ran) return at;
+        }
+        return NOWHERE;
+    };
+    uint32_t slot = find();
+    if (slot == NOWHERE && tick_blocks.size() < TICK_BLOCKS_AT_EASE && tick_grow()) slot = tick_next = (uint32_t)tick_slots.size() - tick_block;
+    if (slot == NOWHERE) ticks_keep(ran), slot = find();
+    if (slot == NOWHERE && tick_grow()) slot = tick_next = (uint32_t)tick_slots.size() - tick_block;
+    if (slot == NOWHERE) {
+        static bool said;
+        if (!said) fprintf(stderr, "keainie-d3d12: 时间戳的格子用光了（%zu 格都还没跑完），后面的采样丢掉\n", tick_slots.size());
+        said = true;
+        return NOWHERE;
+    }
+    Tick &tick = heap->ticks[index];
+    if (tick.slot != NOWHERE) tick_slots[tick.slot].users--;
+    tick_slots[slot].users++;
+    tick_slots[slot].taken = ticket;
+    tick = { slot, 0, nullptr };
+    return slot;
+}
+static struct { uint64_t ticket; uint32_t slot; } last_tick = { 0, NOWHERE }; // 上一次采的时间戳是哪一号交的、在哪一格，采完以后有过活就是 NOWHERE；commit_lock 管
+static uint64_t gpu_now()
+{
+    MTLTimestamp cpu = 0, gpu = 0;
+    [device() sampleTimestamps:&cpu gpuTimestamp:&gpu];
+    return gpu;
+}
+static void tick_share(KeainieQueryHeap *heap, uint32_t index, uint32_t slot, const std::shared_ptr<std::atomic<uint64_t>> &floor)
+{
+    std::lock_guard<std::mutex> hold(tick_lock);
+    Tick &tick = heap->ticks[index];
+    if (tick.slot != NOWHERE) tick_slots[tick.slot].users--;
+    tick_slots[slot].users++;
+    tick = { slot, 0, floor };
+}
+static id<MTLCounterSampleBuffer> tick_samples(uint32_t slot)
+{
+    std::lock_guard<std::mutex> hold(tick_lock);
+    return tick_blocks[slot / tick_block];
+}
 @implementation KeainieQueryHeap
+- (void)dealloc
+{
+    if (ticks.empty()) return;
+    std::lock_guard<std::mutex> hold(tick_lock);
+    tick_heaps.erase(&ticks);
+    for (const Tick &tick : ticks)
+        if (tick.slot != NOWHERE) tick_slots[tick.slot].users--;
+}
 @end
 
 static unsigned query_heap_create(void *raw)
@@ -406,34 +561,17 @@ static unsigned query_heap_create(void *raw)
     heap->type = args->type;
     heap->count = args->count;
     NSUInteger each = args->type == KGPU_QUERY_STATISTICS ? 88 : 8;
-    heap->values = [device() newBufferWithLength:each * args->count options:MTLResourceStorageModeShared];
-    if (!heap->values) return STATUS_NO_MEMORY;
-    memset(heap->values.contents, 0, each * args->count);
+    if (args->type != KGPU_QUERY_TIMESTAMP) {
+        heap->values = [device() newBufferWithLength:each * args->count options:MTLResourceStorageModeShared];
+        if (!heap->values) return STATUS_NO_MEMORY;
+        memset(heap->values.contents, 0, each * args->count);
+    }
     heap->dirty.assign(args->count, 0);
     if (args->type == KGPU_QUERY_TIMESTAMP) {
-        id<MTLCounterSet> timestamps = nil;
-        for (id<MTLCounterSet> set in device().counterSets)
-            if ([set.name isEqualToString:MTLCommonCounterSetTimestamp]) timestamps = set;
-        if (!timestamps) return STATUS_NOT_SUPPORTED;
-        heap->samples = [NSMutableArray new];
-        // 一块先试 4096 个，建不成就减半，最小 64 个一块
-        bool all = false;
-        for (heap->chunk = MIN(args->count, 4096u); !all && heap->chunk; heap->chunk = heap->chunk > 64 ? heap->chunk / 2 : 0) {
-            [heap->samples removeAllObjects];
-            all = true;
-            for (uint32_t start = 0; start < args->count && all; start += heap->chunk) {
-                MTLCounterSampleBufferDescriptor *desc = [MTLCounterSampleBufferDescriptor new];
-                desc.counterSet = timestamps;
-                desc.sampleCount = MIN(heap->chunk, args->count - start);
-                desc.storageMode = MTLStorageModeShared;
-                NSError *failed = nil;
-                id<MTLCounterSampleBuffer> made = [device() newCounterSampleBufferWithDescriptor:desc error:&failed];
-                if (made) [heap->samples addObject:made];
-                else all = false;
-            }
-            if (all) break;
-        }
-        if (!all) return STATUS_NOT_SUPPORTED;
+        std::lock_guard<std::mutex> hold(tick_lock);
+        if (tick_blocks.empty() && !tick_grow()) return STATUS_NOT_SUPPORTED;
+        heap->ticks.resize(args->count);
+        tick_heaps.insert(&heap->ticks);
     }
     args->heap = give(heap);
     return STATUS_SUCCESS;
@@ -442,13 +580,11 @@ static unsigned query_heap_create(void *raw)
 static unsigned gpu_clock(void *raw)
 {
     struct kgpu_clock *args = (struct kgpu_clock *)raw;
-    MTLTimestamp cpu = 0, gpu = 0;
-    [device() sampleTimestamps:&cpu gpuTimestamp:&gpu];
-    args->gpu = gpu;
+    args->gpu = gpu_now();
     return STATUS_SUCCESS;
 }
 
-// 解析查询：一格一个线程照抄（二值的折成 0、1），遮挡的抄完把那一格清 0；时间戳先从采样缓冲解析到中转再抄
+// 解析查询：一格一个线程照抄（二值的折成 0、1），遮挡的抄完把那一格清 0
 static id<MTLComputePipelineState> small_pipeline(const char *source, const char *name)
 {
     NSError *failed = nil;
@@ -472,6 +608,23 @@ kernel void keainie_resolve(device ulong *from [[buffer(0)]], device ulong *to [
     if (p.w) from[p.x + i] = 0;
 }
 )", "keainie_resolve");
+    });
+    return made;
+}
+// 时间戳解析到 CPU 写不了的缓冲：用到的几段先解析到中转，这里照表抄（第几个数在中转的第几格、不早于几时）
+static id<MTLComputePipelineState> tick_pipeline()
+{
+    static id<MTLComputePipelineState> made;
+    static std::once_flag once;
+    std::call_once(once, [] {
+        made = small_pipeline(R"(#include <metal_stdlib>
+using namespace metal;
+struct Place { ulong at, floor; };
+kernel void keainie_ticks(device const ulong *from [[buffer(0)]], device ulong *to [[buffer(1)]], device const Place *places [[buffer(2)]], uint i [[thread_position_in_grid]])
+{
+    to[i] = max(from[places[i].at], places[i].floor);
+}
+)", "keainie_ticks");
     });
     return made;
 }
@@ -803,12 +956,14 @@ static bool submit_split(void)
 //                      用命令缓冲自己的起止时间，不用计数器采样（计算过程挂采样会把 GPU 弄坏，v5-60）
 //   passes <几帧>      同 time，但计算不一次一次地拆开，照平时那样一个编码器装一串（量并排跑的好处只能用它）
 //   order <数>         计算怎么排先后，临时换掉 KEAINIE_D3D12_CONCURRENT（见 compute_order）
+//   tidy <数>          省不省小过程，临时换掉 KEAINIE_D3D12_TIDY（见 tidy）
 //   fresh <0|1>        从现在起编的着色器当成系统没存过（量「第一次用」的停顿，见 compile_library）
 //   always <着色器名字> 用到这个着色器的画，深度测试改成总是通过（分清是深度没对上，还是颜色算错）
 static std::mutex control_lock;
 static std::atomic<int> control_timing{ 0 };  // 还要记几帧
 static std::atomic<bool> control_split{ true }; // 每次计算各算一段
 static std::atomic<int> control_order{ -1 };
+static std::atomic<int> control_tidy{ -1 };
 static std::atomic<bool> control_fresh{ false };
 static FILE *control_times;
 static std::set<uint64_t> control_always;
@@ -842,6 +997,7 @@ static void control_frame(void) // 每次显示一帧调一回
     control_hide.clear();
     control_always.clear();
     control_order = -1;
+    control_tidy = -1;
     control_fresh = false;
     char word[64];
     unsigned long long key;
@@ -849,6 +1005,7 @@ static void control_frame(void) // 每次显示一帧调一回
         if (!strcmp(word, "hide") && fscanf(from, "%llx", &key) == 1) control_hide.insert(key);
         else if (!strcmp(word, "always") && fscanf(from, "%llx", &key) == 1) control_always.insert(key);
         else if (!strcmp(word, "order") && fscanf(from, "%llu", &key) == 1) control_order = (int)key;
+        else if (!strcmp(word, "tidy") && fscanf(from, "%llu", &key) == 1) control_tidy = (int)key;
         else if (!strcmp(word, "fresh") && fscanf(from, "%llu", &key) == 1) control_fresh = key != 0;
         else if ((!strcmp(word, "time") || !strcmp(word, "passes")) && fscanf(from, "%llu", &key) == 1) {
             control_split = word[0] == 't';
@@ -872,6 +1029,13 @@ static int compute_order(void)
 {
     static const int usual = [] { const char *text = getenv("KEAINIE_D3D12_CONCURRENT"); return text ? atoi(text) : 1; }();
     int now = control_order.load(std::memory_order_relaxed);
+    return now >= 0 ? now : usual;
+}
+// 省下的小过程，一位一样：1 挨着采的时间戳合成一次，2 清屏并进后面那一趟画，4 没隔屏障的计算重的先开工，8 时间戳隔着命令列表也合。KEAINIE_D3D12_TIDY 或控制文件里的 tidy 可以改（比对、量快慢用）
+static int tidy(void)
+{
+    static const int usual = [] { const char *text = getenv("KEAINIE_D3D12_TIDY"); return text && *text ? atoi(text) : 15; }();
+    const int now = control_tidy.load(std::memory_order_relaxed);
     return now >= 0 ? now : usual;
 }
 static bool control_passes(uint64_t key)
@@ -1084,6 +1248,9 @@ static unsigned heap_memory(void *raw)
     std::vector<kdxil::Resource> geometry_resources;
     uint32_t gs_vertices, gs_instances;
     int swapped; // 诊断用：换到第几份了（swap_shader）
+    uint32_t weight;    // 计算着色器的 DXIL 有多少字节：猜它一次要做多久用（line_up）
+    bool writes;        // 图形管线：有哪个着色器往可读写资源里写
+    uint32_t commutes;  // 计算着色器换着次序做也一样（kdxil::Shader::commutes）
     uint32_t depth_how; // 诊断用：深度比较（D3D12 的数），写深度再加 16
     uint64_t shader_keys[3]; // KEAINIE_D3D12_SUBMIT_LOG 开着时：顶点（或计算）、像素、几何着色器字节的 FNV-1a（和 KEAINIE_D3D12_DUMP 存的文件名一样）
     os_unfair_lock plan_lock;
@@ -1732,6 +1899,7 @@ static unsigned pipeline_create(void *raw)
             if (later) {
                 KeainiePipeline *pipeline = [KeainiePipeline new];
                 pipeline->is_compute = true;
+                pipeline->weight = (uint32_t)args->cs_bytes, pipeline->commutes = cs.commutes;
                 pipeline->shader_keys[0] = submit_key(args->cs, args->cs_bytes);
                 pipeline->compute_resources = cs.resources;
                 pipeline->compute_heaps = cs.heap_views;
@@ -1761,6 +1929,7 @@ static unsigned pipeline_create(void *raw)
             }
             KeainiePipeline *pipeline = [KeainiePipeline new];
             pipeline->is_compute = true;
+                pipeline->weight = (uint32_t)args->cs_bytes, pipeline->commutes = cs.commutes;
             pipeline->shader_keys[0] = submit_key(args->cs, args->cs_bytes);
             pipeline.compute = state;
             pipeline->compute_resources = cs.resources;
@@ -2018,6 +2187,7 @@ static unsigned pipeline_create(void *raw)
         pipeline->gs_vertices = gs.gs_input == 1 ? 1 : gs.gs_input == 2 ? 2 : 3;
         pipeline->gs_instances = gs.gs_instances;
         pipeline->fragment_heaps = ps.heap_views;
+        pipeline->writes = vs.writes || gs.writes || ps.writes;
         pipeline.cull = args->cull_mode == 2 ? MTLCullModeFront : args->cull_mode == 3 ? MTLCullModeBack : MTLCullModeNone;
         // D3D12 默认顺时针是正面（FrontCounterClockwise = FALSE）
         pipeline.front = args->front_counter_clockwise ? MTLWindingCounterClockwise : MTLWindingClockwise;
@@ -2259,6 +2429,34 @@ static std::shared_ptr<const Plan> plan_for(KeainiePipeline *pipeline, KeainieRo
     return made;
 }
 
+// 这条命令只改状态、不往 GPU 上放活？一串全是这种就不交命令缓冲：影之刃零一帧一百来个里有六七十个是空的，每个三十来微秒（v5-70）
+static bool only_state(uint32_t op)
+{
+    switch (op) {
+    case KGPU_OP_SET_TARGETS:
+    case KGPU_OP_SET_PIPELINE:
+    case KGPU_OP_SET_ROOT:
+    case KGPU_OP_ROOT_CONSTANTS:
+    case KGPU_OP_ROOT_VIEW:
+    case KGPU_OP_ROOT_TABLE:
+    case KGPU_OP_DESCRIPTOR_HEAPS:
+    case KGPU_OP_BARRIER:
+    case KGPU_OP_VIEWPORT:
+    case KGPU_OP_SCISSOR:
+    case KGPU_OP_STENCIL_REF:
+    case KGPU_OP_BLEND_FACTOR:
+    case KGPU_OP_VERTEX_BUFFER:
+    case KGPU_OP_INDEX_BUFFER: return true;
+    default: return false;
+    }
+}
+// 参数不用我们先整理的一次计算
+static bool plain_dispatch(const struct kgpu_op *op)
+{
+    if (op->op == KGPU_OP_DISPATCH) return true;
+    const struct kgpu_op_indirect *ind = (const struct kgpu_op_indirect *)op;
+    return op->op == KGPU_OP_INDIRECT && ind->kind == KGPU_INDIRECT_DISPATCH && !ind->count && ind->max_count;
+}
 struct Recorder {
     std::string why; // 最近一次画、算没做成的原因（交命令时答给 Windows 那一半记进调用记录）
     uint64_t unbuilt_compute_key = 0, unbuilt_graphics_key[2] = {}; // 设了但没建成的管线是哪个着色器（交完记录开着时才有名字），报没做成时带上
@@ -2289,7 +2487,10 @@ struct Recorder {
         }
         if (need_index && !index.buffer) return no("画：没有索引缓冲");
         why.clear();
+        // 隔着屏障，前面的画读、这一条写：显卡一个图块一个图块地画，不断开的话，后做的图块里前一条画读到的是这一条写的（探针 wash_read_write）
+        if (parted && pipeline->writes) end_render();
         if (!renderer()) return why.empty() ? no("画：开不了渲染过程") : false;
+        drew_writes |= pipeline->writes;
         return bind_graphics();
     }
     // 带几何着色器的管线：顶点、几何着色器的资源都绑在网格阶段（几何着色器的号接在顶点着色器后面，见 pipeline_create）
@@ -2415,12 +2616,12 @@ struct Recorder {
     }
     // 时间戳：命令缓冲跑完以后在 CPU 上解析，直接写进程序给的缓冲（见 KGPU_OP_RESOLVE_QUERY）
     struct LateResolve {
-        KeainieQueryHeap *heap;
-        uint32_t first, count;
+        std::vector<Tick> from; // 每一号的数在哪
         id<MTLBuffer> to;
         uint64_t offset;
     };
     std::vector<LateResolve> late;
+    std::vector<LateResolve> floors; // 在显卡上解析的：to 是对照表，每一项（16 字节）的下限等到交出去的时候填，offset 是下限在一项里的位置
     uint64_t counting_offset = 0;
     struct Index {
         id<MTLBuffer> buffer;
@@ -2428,6 +2629,9 @@ struct Recorder {
         MTLIndexType type;
         uint32_t bytes, size;
     } index = {};
+    bool parted = false;      // 开着的这一趟里放过屏障：后面的画要写可读写资源的话，得等前面的读完
+    bool drew_writes = false; // 开着的这一趟里，有画往可读写资源里写过
+    bool copied = false; // 开过拷贝过程，后面还没开过画或计算
     id<MTLComputeCommandEncoder> computer_encoder;
     KeainiePipeline *compute_pipeline = nil;
     id<MTLBuffer> heaps[2]; // SetDescriptorHeaps：资源堆、采样器堆的内存（KGPU_HEAP_MEMORY）
@@ -2476,6 +2680,140 @@ struct Recorder {
         }
     } roots[2];
 
+    unsigned moved = 0; // 换过次序的计算有几次（交完记录里写）
+    struct Later { // 挪过位置的一次计算：那时候的管线、根参数
+        const struct kgpu_op *op;
+        KeainiePipeline *pipeline;
+        Root root;
+    };
+    void adopt(Later &l)
+    {
+        if (l.pipeline != compute_pipeline || l.root.signature != roots[1].signature) plans[1] = nullptr;
+        compute_pipeline = l.pipeline;
+        roots[1] = std::move(l.root); // 收着的时候 changed 只增不清，所以同一条管线的几次（次序不会变）照着它改就够；换了管线的本来就全绑
+    }
+    // 从 at（一次计算）起，到隔开的地方为止有几次计算；stop 是最后一次后面。重的排在轻的后面才值得挪
+    bool line_up(const uint8_t *at, const uint8_t *end, const uint8_t *&stop) const
+    {
+        const uint32_t kind = compute_pipeline->commutes;
+        uint32_t weight = compute_pipeline->weight, least = ~0u, now = kind;
+        bool worth = false;
+        const uint8_t *const start = stop;
+        while (at + sizeof(struct kgpu_op) <= end) {
+            const struct kgpu_op *op = (const struct kgpu_op *)at;
+            if (op->bytes < sizeof *op || at + op->bytes > end) break;
+            at += op->bytes;
+            if (plain_dispatch(op)) {
+                if (stop != start && now != kind) break;
+                worth |= kind && weight > least;
+                least = MIN(least, weight);
+                stop = at;
+            } else if (op->op == KGPU_OP_SET_PIPELINE) {
+                KeainiePipeline *next = borrow(((const struct kgpu_op_set_pipeline *)op)->pipeline);
+                if (next && next->is_compute) weight = next->weight, now = next->commutes;
+            } else if (op->op == KGPU_OP_DESCRIPTOR_HEAPS || op->op == KGPU_OP_BARRIER || !only_state(op->op)) break;
+        }
+        return worth;
+    }
+
+    // 清屏先记着，不马上开过程（文档「ClearRenderTargetView」「ClearDepthStencilView」只说清完是什么样）：后面紧接着往这上面画的，
+    // 就把那一趟的「载入」换成「清掉」；别的活（算、拷、画到别处、采时间戳、上屏）或者列表完了，之前先单独清。记着的时候没有开着的编码器
+    struct Wash {
+        id<MTLTexture> texture;
+        uint32_t mip, layer, layers;
+        uint32_t flags = 0; // 0 清颜色；深度 1、模板 2
+        double value[4] = {};
+        double depth = 0;
+        uint32_t stencil = 0;
+    };
+    std::vector<Wash> washes;
+    // 视图换算到原来那张纹理的第几级、第几层
+    static id<MTLTexture> whole(id<MTLTexture> texture, NSUInteger &mip, NSUInteger &layer)
+    {
+        while (id<MTLTexture> parent = texture.parentTexture) {
+            mip += texture.parentRelativeLevel;
+            layer += texture.parentRelativeSlice;
+            texture = parent;
+        }
+        return texture;
+    }
+    static bool same_place(const Wash &w, id<MTLTexture> texture, uint32_t mip, uint32_t layer)
+    {
+        if (w.texture == texture) return w.mip == mip && w.layer == layer;
+        NSUInteger a_mip = w.mip, a_layer = w.layer, b_mip = mip, b_layer = layer;
+        return whole(w.texture, a_mip, a_layer) == whole(texture, b_mip, b_layer) && a_mip == b_mip && a_layer == b_layer &&
+               w.texture.pixelFormat == texture.pixelFormat; // 格式不同，清的颜色写成的位就不同
+    }
+    void wash(const Wash &w)
+    {
+        end_render();
+        end_blit();
+        end_compute();
+        for (Wash &old : washes) {
+            NSUInteger mip = 0, layer = 0;
+            if (whole(old.texture, mip, layer) != whole(w.texture, mip, layer)) continue;
+            if (same_place(old, w.texture, w.mip, w.layer) && old.layers == w.layers && !old.flags == !w.flags) { // 又清一遍：后一次的算数
+                if (!w.flags) memcpy(old.value, w.value, sizeof old.value);
+                if (w.flags & 1) old.depth = w.depth;
+                if (w.flags & 2) old.stencil = w.stencil;
+                old.flags |= w.flags;
+                return;
+            }
+            rinse(); // 同一张纹理的别处，可能盖着一块：先做掉，次序不乱
+            break;
+        }
+        washes.push_back(w);
+        if (!(tidy() & 2)) rinse();
+    }
+    static void wash_color(MTLRenderPassDescriptor *pass, NSUInteger i, const Wash &w)
+    {
+        pass.colorAttachments[i].loadAction = MTLLoadActionClear;
+        pass.colorAttachments[i].clearColor = MTLClearColorMake(w.value[0], w.value[1], w.value[2], w.value[3]);
+    }
+    static void wash_depth(MTLRenderPassDescriptor *pass, const Wash &w)
+    {
+        if (w.flags & 1) {
+            pass.depthAttachment.loadAction = MTLLoadActionClear;
+            pass.depthAttachment.clearDepth = w.depth;
+        }
+        if ((w.flags & 2) && has_stencil(w.texture.pixelFormat)) {
+            pass.stencilAttachment.loadAction = MTLLoadActionClear;
+            pass.stencilAttachment.clearStencil = w.stencil;
+        }
+    }
+    void rinse() // 记着的清屏单独做掉：只有「载入时清掉」、什么都不画的渲染过程，视图看几层就几个
+    {
+        std::vector<Wash> all;
+        all.swap(washes);
+        for (const Wash &w : all)
+            for (uint32_t l = 0; l < w.layers; l++) {
+                MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
+                if (w.flags) {
+                    pass.depthAttachment.texture = w.texture;
+                    pass.depthAttachment.level = w.mip;
+                    pass.depthAttachment.slice = w.layer + l;
+                    pass.depthAttachment.loadAction = MTLLoadActionLoad;
+                    pass.depthAttachment.storeAction = MTLStoreActionStore;
+                    if (has_stencil(w.texture.pixelFormat)) {
+                        pass.stencilAttachment.texture = w.texture;
+                        pass.stencilAttachment.level = w.mip;
+                        pass.stencilAttachment.slice = w.layer + l;
+                        pass.stencilAttachment.loadAction = MTLLoadActionLoad;
+                        pass.stencilAttachment.storeAction = MTLStoreActionStore;
+                    }
+                    wash_depth(pass, w);
+                } else {
+                    pass.colorAttachments[0].texture = w.texture;
+                    pass.colorAttachments[0].level = w.mip;
+                    if (w.texture.textureType == MTLTextureType3D) pass.colorAttachments[0].depthPlane = w.layer + l;
+                    else pass.colorAttachments[0].slice = w.layer + l;
+                    pass.colorAttachments[0].storeAction = MTLStoreActionStore;
+                    wash_color(pass, 0, w);
+                }
+                one_shot([commands renderCommandEncoderWithDescriptor:pass], nil);
+            }
+    }
+
     void end_render()
     {
         pass_chain(render);
@@ -2484,9 +2822,11 @@ struct Recorder {
             timed_cut("R");
         }
         render = nil;
+        drew_writes = parted = false;
     }
     // 两个并排的计算编码器挨着，后一个照前一个算出来的间接参数算：Metal 不等前一个（量到的，v5-70：着色器没用到组号、组内号、组数时
-    // 必错，用到了就等；排队的编码器、隔着渲染或拷贝的、分在两个命令缓冲里的都等）。所以自己带一道栅栏，前一个做完后一个才开始
+    // 必错，用到了就等；排队的编码器、隔着渲染或拷贝的、分在两个命令缓冲里的都等）。所以自己带一道栅栏，前一个做完后一个才开始。
+    // 单独一串一个等一个的小活里推一次栅栏要 15 微秒，游戏里只在非放不可的地方放却一点没省（v5-72 第 64 局来回切：18.42、18.45 毫秒），照旧每次都放
     id<MTLFence> steps;
     void end_compute()
     {
@@ -2506,8 +2846,10 @@ struct Recorder {
         end_render();
         end_blit();
         if (!computer_encoder) {
+            rinse();
             order = compute_order();
             forget_compute();
+            copied = false;
             computer_encoder = order ? [commands computeCommandEncoderWithDispatchType:MTLDispatchTypeConcurrent] : [commands computeCommandEncoder];
             loose = want_order = fresh_arguments = last_direct = false;
             last_pipeline = nil;
@@ -2905,7 +3247,9 @@ struct Recorder {
         end_render();
         end_compute();
         if (!blit) {
+            rinse();
             blit = [commands blitCommandEncoder];
+            copied = true;
             wait_chain(blit);
         }
         return blit;
@@ -2992,7 +3336,7 @@ struct Recorder {
         end_compute();
         MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
         NSUInteger pass_length = 0;
-        bool flat = false;
+        bool flat = false, even = true;
         if (!targets.count && !targets.depth) {
             // 没有渲染目标（像素着色器只往可读写资源里写、只数遮挡）：D3D12 照样光栅化，大小看视口（探针 unset_no_target）。
             // Metal 开一个不带附件的渲染过程，宽高和多重采样数要自己给
@@ -3016,10 +3360,9 @@ struct Recorder {
             else pass_length = pass_length ? MIN(pass_length, layers) : layers;
             pass.colorAttachments[i].loadAction = MTLLoadActionLoad;
             pass.colorAttachments[i].storeAction = MTLStoreActionStore;
-            if (!width) {
-                width = (uint32_t)MAX(texture.width >> targets.mips[i], (NSUInteger)1);
-                height = (uint32_t)MAX(texture.height >> targets.mips[i], (NSUInteger)1);
-            }
+            const uint32_t w = (uint32_t)MAX(texture.width >> targets.mips[i], (NSUInteger)1), h = (uint32_t)MAX(texture.height >> targets.mips[i], (NSUInteger)1);
+            if (!width) width = w, height = h;
+            even = even && width == w && height == h;
         }
         if (targets.depth) {
             id<MTLTexture> texture = borrow(targets.depth);
@@ -3038,10 +3381,9 @@ struct Recorder {
                 pass.stencilAttachment.loadAction = MTLLoadActionLoad;
                 pass.stencilAttachment.storeAction = MTLStoreActionStore;
             }
-            if (!width) {
-                width = (uint32_t)MAX(texture.width >> targets.depth_mip, (NSUInteger)1);
-                height = (uint32_t)MAX(texture.height >> targets.depth_mip, (NSUInteger)1);
-            }
+            const uint32_t w = (uint32_t)MAX(texture.width >> targets.depth_mip, (NSUInteger)1), h = (uint32_t)MAX(texture.height >> targets.depth_mip, (NSUInteger)1);
+            if (!width) width = w, height = h;
+            even = even && width == w && height == h;
         }
         // 视图看几层：几何着色器按层号画。Metal 要在渲染过程上说一共几层（多个附件取最少的），而且每个附件都得是能分层的；
         // 有一个不能分层就整个不分层，都画到头一层。pass_layers 交给网格着色器：层号过了它当 0
@@ -3058,8 +3400,29 @@ struct Recorder {
                 ((void (*)(id, SEL, NSInteger))objc_msgSend)(pass, @selector(setVisibilityResultType:), 1);
 #endif
         }
+        // 记着的清屏里正好是这一趟画的地方：载入时清掉。几个附件大小不一样时，画的范围是最小的那个，清不全，就还是单独清
+        const uint32_t cover = pass_layers;
+        for (size_t k = 0; k < washes.size();) {
+            const Wash &w = washes[k];
+            bool in = false;
+            const uint32_t wide = (uint32_t)MAX(w.texture.width >> w.mip, (NSUInteger)1), high = (uint32_t)MAX(w.texture.height >> w.mip, (NSUInteger)1);
+            if (w.layers == cover && even) {
+                for (uint32_t i = 0; !w.flags && !in && i < targets.count && i < KGPU_MAX_TARGETS; i++) {
+                    if (!targets.textures[i] || pass.colorAttachments[i].loadAction == MTLLoadActionClear) continue;
+                    if (!same_place(w, borrow(targets.textures[i]), targets.mips[i], targets.layers[i])) continue;
+                    wash_color(pass, i, w);
+                    in = true;
+                }
+                if (w.flags && targets.depth && same_place(w, borrow(targets.depth), targets.depth_mip, targets.depth_layer)) wash_depth(pass, w), in = true;
+            }
+            control_note(in ? "清并进" : "清单独", 0, 0, wide, high, w.layers, w.flags);
+            if (in) washes.erase(washes.begin() + (ptrdiff_t)k);
+            else k++;
+        }
+        rinse();
         forget_render();
         render = [commands renderCommandEncoderWithDescriptor:pass];
+        copied = false;
         wait_chain(render);
         if (!render) return false;
         if (counting) [render setVisibilityResultMode:MTLVisibilityResultModeCounting offset:counting_offset];
@@ -3488,28 +3851,6 @@ static void hang_watch_start()
     });
 }
 
-// 这条命令只改状态、不往 GPU 上放活？一串全是这种就不交命令缓冲：影之刃零一帧一百来个里有六七十个是空的，每个三十来微秒（v5-70）
-static bool only_state(uint32_t op)
-{
-    switch (op) {
-    case KGPU_OP_SET_TARGETS:
-    case KGPU_OP_SET_PIPELINE:
-    case KGPU_OP_SET_ROOT:
-    case KGPU_OP_ROOT_CONSTANTS:
-    case KGPU_OP_ROOT_VIEW:
-    case KGPU_OP_ROOT_TABLE:
-    case KGPU_OP_DESCRIPTOR_HEAPS:
-    case KGPU_OP_BARRIER:
-    case KGPU_OP_VIEWPORT:
-    case KGPU_OP_SCISSOR:
-    case KGPU_OP_STENCIL_REF:
-    case KGPU_OP_BLEND_FACTOR:
-    case KGPU_OP_VERTEX_BUFFER:
-    case KGPU_OP_INDEX_BUFFER: return true;
-    default: return false;
-    }
-}
-
 // 一段命令串（一条列表，或者一次 Present）编成一个 Metal 命令缓冲
 struct Encoding {
     struct kgpu_execute args = {}; // 编的时候往 error、errors、error_why 里记
@@ -3522,6 +3863,10 @@ struct Encoding {
     std::vector<std::shared_ptr<LaterBuild>> waiting; // 要等哪些后台建的管线
     std::vector<uint8_t> clear_first;                 // 每次开始遮挡查询：那一格要不要先清（照列表的先后定，所以在占位置的时候就定好）
     size_t next_clear = 0;
+    std::vector<uint32_t> stamps; // 每次采时间戳：采进第几格；NOWHERE 是不用采，和上一次合用一格。也在占位置的时候定好
+    std::vector<Tick> places;     // 每次解析时间戳：那几号的数各在哪，一个接一个摆着
+    size_t next_stamp = 0, next_place = 0;
+    std::shared_ptr<std::atomic<uint64_t>> sent; // 这一条开头采的时间戳合用了前一条的：不早于这一条交给显卡的时候，交的时候填
     CFTimeInterval came = 0;
 };
 static void wait_sent(uint64_t ticket) // 等到这一号和以前的都交出去了
@@ -3580,61 +3925,59 @@ static void encode(Encoding &job)
         control_note("列表", 0, 0, 0, 0, 0, 0);
         r.commands = job.commands;
         if (job.from_heap) r.chain = [device() newFence];
-        while (at + sizeof(struct kgpu_op) <= end) {
-            const struct kgpu_op *op = (const struct kgpu_op *)at;
-            if (op->bytes < sizeof *op || at + op->bytes > end) {
-                r.fail(args, 1, "命令串的长度不对");
-                break;
+        // 几次计算之间没隔屏障，先后 D3D12 不管（文档「Using Resource Barriers」：不放 UAV 屏障就可以按任何次序、也可以叠着做）。显卡照交的次序一个一个开工，
+        // 前一个的组全放出去了才放后一个的：最长的那次排在最后，前面的做完了它还要单独做很久。所以先看这一串到哪，重的先交
+        std::vector<Recorder::Later> run;
+        size_t replay = 0;
+        const uint8_t *run_end = at;
+        bool gathering = false;
+        Recorder::Later after = {};
+        const bool sorting = (tidy() & 4) && !splitting && !(r.timing && control_split);
+        for (;;) {
+            const struct kgpu_op *op;
+            const bool again = !gathering && replay < run.size();
+            if (again) {
+                op = run[replay].op;
+                r.adopt(run[replay++]);
+            } else {
+                if (!gathering && !run.empty()) {
+                    r.adopt(after);
+                    run.clear();
+                    replay = 0;
+                }
+                if (at + sizeof(struct kgpu_op) > end) break;
+                op = (const struct kgpu_op *)at;
+                if (op->bytes < sizeof *op || at + op->bytes > end) {
+                    r.fail(args, 1, "命令串的长度不对");
+                    break;
+                }
+                if (sorting && at >= run_end && r.compute_pipeline && plain_dispatch(op)) gathering = r.line_up(at, end, run_end);
+                if (gathering && plain_dispatch(op)) {
+                    run.push_back({ op, r.compute_pipeline, r.roots[1] });
+                    at += op->bytes;
+                    if (at < run_end) continue;
+                    gathering = false;
+                    after = { nullptr, r.compute_pipeline, r.roots[1] };
+                    r.moved += (unsigned)run.size();
+                    std::stable_sort(run.begin(), run.end(), [](const Recorder::Later &a, const Recorder::Later &b) { return (a.pipeline ? a.pipeline->weight : 0) > (b.pipeline ? b.pipeline->weight : 0); });
+                    continue;
+                }
             }
             switch (op->op) {
             case KGPU_OP_CLEAR_COLOR: {
                 const struct kgpu_op_clear_color *clear = (const struct kgpu_op_clear_color *)op;
-                r.end_render();
-                r.end_blit();
-                r.end_compute();
-                // 清屏就是一个只有「载入时清掉」、什么都不画的渲染过程
-                // 视图看几层就清几层（三维纹理是几片），一层一个渲染过程
                 id<MTLTexture> texture = borrow(clear->texture);
-                NSUInteger layers = MAX(view_layers(texture, clear->mip, clear->layer, clear->layers), (NSUInteger)1);
-                for (NSUInteger l = 0; l < layers; l++) {
-                    MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
-                    pass.colorAttachments[0].texture = texture;
-                    pass.colorAttachments[0].level = clear->mip;
-                    if (texture.textureType == MTLTextureType3D) pass.colorAttachments[0].depthPlane = clear->layer + l;
-                    else pass.colorAttachments[0].slice = clear->layer + l;
-                    pass.colorAttachments[0].loadAction = MTLLoadActionClear;
-                    pass.colorAttachments[0].storeAction = MTLStoreActionStore;
-                    pass.colorAttachments[0].clearColor = MTLClearColorMake(clear->rgba[0], clear->rgba[1], clear->rgba[2], clear->rgba[3]);
-                    r.one_shot([r.commands renderCommandEncoderWithDescriptor:pass], nil);
-                }
+                Recorder::Wash w = { texture, clear->mip, clear->layer, (uint32_t)MAX(view_layers(texture, clear->mip, clear->layer, clear->layers), (NSUInteger)1), 0, {}, 0, 0 };
+                for (int i = 0; i < 4; i++) w.value[i] = clear->rgba[i];
+                r.wash(w);
                 break;
             }
             case KGPU_OP_CLEAR_DEPTH: {
                 const struct kgpu_op_clear_depth *clear = (const struct kgpu_op_clear_depth *)op;
-                r.end_render();
-                r.end_blit();
-                r.end_compute();
                 id<MTLTexture> texture = borrow(clear->texture);
-                // 视图看几层就清几层，一层一个渲染过程
-                NSUInteger layers = MAX(view_layers(texture, clear->mip, clear->layer, clear->layers), (NSUInteger)1);
-                for (NSUInteger l = 0; l < layers; l++) {
-                    MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
-                    pass.depthAttachment.texture = texture;
-                    pass.depthAttachment.level = clear->mip;
-                    pass.depthAttachment.slice = clear->layer + l;
-                    pass.depthAttachment.loadAction = (clear->flags & 1) ? MTLLoadActionClear : MTLLoadActionLoad;
-                    pass.depthAttachment.storeAction = MTLStoreActionStore;
-                    pass.depthAttachment.clearDepth = clear->depth;
-                    if (has_stencil(texture.pixelFormat)) {
-                        pass.stencilAttachment.texture = texture;
-                        pass.stencilAttachment.level = clear->mip;
-                        pass.stencilAttachment.slice = clear->layer + l;
-                        pass.stencilAttachment.loadAction = (clear->flags & 2) ? MTLLoadActionClear : MTLLoadActionLoad;
-                        pass.stencilAttachment.storeAction = MTLStoreActionStore;
-                        pass.stencilAttachment.clearStencil = clear->stencil;
-                    }
-                    r.one_shot([r.commands renderCommandEncoderWithDescriptor:pass], nil);
-                }
+                if (!(clear->flags & 3)) break;
+                Recorder::Wash w = { texture, clear->mip, clear->layer, (uint32_t)MAX(view_layers(texture, clear->mip, clear->layer, clear->layers), (NSUInteger)1), clear->flags & 3, {}, clear->depth, clear->stencil };
+                r.wash(w);
                 break;
             }
             case KGPU_OP_STENCIL_REF:
@@ -3650,7 +3993,15 @@ static void encode(Encoding &job)
             }
             case KGPU_OP_BARRIER: {
                 const struct kgpu_op_barrier *b = (const struct kgpu_op_barrier *)op;
-                control_note("屏障", 0, 0, b->transitions, b->writes, b->aliases, b->arguments);
+                control_note(r.render ? "画里屏障" : "屏障", 0, 0, b->transitions, b->writes, b->aliases, b->arguments);
+                // 刚清过的要拿去读了、换成叠着放的另一样了：记着没做的清屏先做掉。不然清屏并进后面那趟画，那一趟里拿只读深度视图测深度、
+                // 又当贴图读同一张的，读到的是没清的（探针 wash_read_depth）；叠着放的几样轮着清，次序会乱（wash_alias）
+                if (b->drawn || b->aliases) r.rinse();
+                // 一趟画的中间：前面的画往可读写资源里写的，屏障后面的画要读得到。Metal 一图块一图块地把整趟的画做完，后面的画会先读到别的图块
+                // 还没写的（探针 wash_write_read），苹果的显卡上编码器里的屏障也管不了像素着色器写的，只能分成两趟。
+                // 没写过的不用断。画过的目标要拿去读、换成叠着放的另一样的，程序接着多半就换目标，断了也不多花什么
+                if (r.render && ((r.drew_writes && (b->writes || b->transitions)) || b->drawn || b->aliases)) r.end_render();
+                r.parted = r.render && (b->writes || b->transitions || r.parted);
                 if (r.computer_encoder) { // 没有开着的计算编码器就不用记：下一个编码器开头本来就等
                     r.want_order = true;
                     if (b->arguments) r.fresh_arguments = true;
@@ -3688,17 +4039,22 @@ static void encode(Encoding &job)
                 }
                 if (heap->type == KGPU_QUERY_TIMESTAMP) {
                     if (q->begin) break;
+                    const uint32_t slot = job.stamps[job.next_stamp++];
+                    if (slot == NOWHERE) break; // 上一次采完到现在没有活：同一个时刻，不用再开一个过程
                     r.end_render();
                     r.end_blit();
                     r.end_compute();
+                    r.rinse();
                     // 采样挂在一个小的拷贝过程上，不挂在计算过程上（手册 v5-60）：这台机器的系统上，同一个命令缓冲里普通的计算过程后面
                     // 跟一个带采样缓冲的计算过程，整个命令缓冲就失败（kIOGPUCommandBufferCallbackErrorOutOfMemory，里面的活全丢），
                     // 进程死后系统还可能收不回它名下的服务；tools/gpu-health/repro-timestamp-pass 是只用公开接口的最小重现。
                     // 拷贝过程前后跟计算、拷贝、渲染过程哪种都不出这个毛病。空的过程采不到，所以往 tick_buffer 里填 16 个字节
                     MTLBlitPassDescriptor *pass = [MTLBlitPassDescriptor blitPassDescriptor];
-                    pass.sampleBufferAttachments[0].sampleBuffer = heap->samples[q->index / heap->chunk];
-                    pass.sampleBufferAttachments[0].startOfEncoderSampleIndex = MTLCounterDontSample;
-                    pass.sampleBufferAttachments[0].endOfEncoderSampleIndex = q->index % heap->chunk;
+                    pass.sampleBufferAttachments[0].sampleBuffer = tick_samples(slot);
+                    // 紧跟在拷贝过程后面、只在尾巴上采的，一个都采不到，全是 0（v5-72 在 Mac 上直接量的，像是两个拷贝过程被并成了一个）；
+                    // 开头也采一次就采得到。开头那次没用，进废格子
+                    pass.sampleBufferAttachments[0].startOfEncoderSampleIndex = r.copied ? tick_block - 1 : MTLCounterDontSample;
+                    pass.sampleBufferAttachments[0].endOfEncoderSampleIndex = slot % tick_block;
                     id<MTLBlitCommandEncoder> encoder = [r.commands blitCommandEncoderWithDescriptor:pass];
                     r.one_shot(encoder, ^{
                         [encoder fillBuffer:tick_buffer() range:NSMakeRange(0, 16) value:0];
@@ -3750,19 +4106,52 @@ static void encode(Encoding &job)
                     // 所以程序给的缓冲 CPU 能写（上传、回读堆，苹果芯片上是共用内存）的，跑完以后在 CPU 上解析、写进去；
                     // 围栏在 wait_idle 之后才推，到那时已经写好。同一张列表里解析完马上拿 GPU 拷走的，拷到的是旧数（还没补）
                     id<MTLBuffer> to = borrow(q->buffer);
+                    const std::vector<Tick> from(job.places.begin() + job.next_place, job.places.begin() + job.next_place + q->count);
+                    job.next_place += q->count;
                     if (to.storageMode == MTLStorageModeShared) {
-                        r.late.push_back({ heap, q->first, q->count, to, q->offset });
+                        r.late.push_back({ from, to, q->offset });
                         break;
                     }
-                    [r.blitter() fillBuffer:tick_buffer() range:NSMakeRange(8, 4) value:0];
-                    // 程序给的缓冲 CPU 写不了：只好在 GPU 上解析，一块一块先解析到中转的开头，再抄到程序的缓冲
-                    for (uint32_t at = q->first; at < q->first + q->count;) {
-                        uint32_t block = at / heap->chunk, inside = at % heap->chunk;
-                        uint32_t n = MIN(heap->chunk - inside, q->first + q->count - at);
-                        [r.blitter() resolveCounters:heap->samples[block] inRange:NSMakeRange(inside, n) destinationBuffer:heap->values destinationOffset:0];
-                        copy(0, n, q->offset + (uint64_t)(at - q->first) * 8);
-                        at += n;
+                    // 程序给的缓冲 CPU 写不了：只好在 GPU 上解析。号和格子不是挨着的（几号合用一格、乱着重采），一段一段地解析、抄，一个数就要
+                    // 两个过程；所以每块里用到的头尾之间一次解析出来，已经在手里的数跟在后面，照表抄一遍
+                    struct Place { uint64_t at, floor; };
+                    std::map<uint32_t, std::array<uint32_t, 3>> spans; // 第几块 → 用到的最小、最大的格，放在中转的第几个
+                    uint32_t kept = 0;
+                    for (const Tick &one : from) {
+                        if (one.slot == NOWHERE) {
+                            kept++;
+                            continue;
+                        }
+                        const uint32_t at = one.slot % tick_block;
+                        auto &span = spans.try_emplace(one.slot / tick_block, std::array<uint32_t, 3>{ at, at, 0 }).first->second;
+                        span[0] = MIN(span[0], at), span[1] = MAX(span[1], at);
                     }
+                    uint32_t total = 0;
+                    for (auto &[block, span] : spans) span[2] = total, total += (span[1] - span[0] + 1 + 31) & ~31u; // 解析到的地方按 256 字节对齐
+                    id<MTLBuffer> middle = [device() newBufferWithLength:(total + kept + 1) * 8ull options:MTLResourceStorageModeShared];
+                    id<MTLBuffer> places = [device() newBufferWithLength:q->count * sizeof(Place) options:MTLResourceStorageModeShared];
+                    if (!middle || !places || !tick_pipeline()) {
+                        r.fail(args, op->op, "解析时间戳：建不出中转缓冲");
+                        break;
+                    }
+                    for (uint32_t i = 0, next = total; i < q->count; i++) {
+                        const Tick &one = from[i];
+                        if (one.slot == NOWHERE) ((uint64_t *)middle.contents)[next] = one.kept;
+                        const uint64_t at = one.slot == NOWHERE ? next++ : spans[one.slot / tick_block][2] + one.slot % tick_block - spans[one.slot / tick_block][0];
+                        ((Place *)places.contents)[i] = { at, 0 };
+                    }
+                    r.floors.push_back({ from, places, offsetof(Place, floor) }); // 下限要到交出去的时候才知道，那时再填
+                    [r.blitter() fillBuffer:tick_buffer() range:NSMakeRange(8, 4) value:0]; // 排在前面采的后面
+                    for (auto &[block, span] : spans)
+                        [r.blitter() resolveCounters:tick_samples(block * tick_block) inRange:NSMakeRange(span[0], span[1] - span[0] + 1) destinationBuffer:middle destinationOffset:span[2] * 8ull];
+                    id<MTLComputeCommandEncoder> encoder = r.computer();
+                    [encoder setComputePipelineState:tick_pipeline()];
+                    [encoder setBuffer:middle offset:0 atIndex:0];
+                    [encoder setBuffer:to offset:q->offset atIndex:1];
+                    [encoder setBuffer:places offset:0 atIndex:2];
+                    r.before_dispatch(true); // 程序不知道有这一步，不会为它放屏障
+                    [encoder dispatchThreads:MTLSizeMake(q->count, 1, 1) threadsPerThreadgroup:MTLSizeMake(MIN(q->count, 64u), 1, 1)];
+                    r.after_dispatch(true, true);
                     break;
                 }
                 copy(q->first * each, q->count * each, q->offset);
@@ -3781,6 +4170,7 @@ static void encode(Encoding &job)
                 r.end_render();
                 r.end_blit();
                 r.end_compute();
+                r.rinse();
                 CGSize size = CGSizeMake(from.width, from.height);
                 if (!CGSizeEqualToSize(window->layer.drawableSize, size)) window->layer.drawableSize = size;
                 window->layer.displaySyncEnabled = present->sync != 0;
@@ -3843,6 +4233,7 @@ static void encode(Encoding &job)
                 break;
             }
             case KGPU_OP_SET_TARGETS: {
+                if (control_listing && r.render) control_note("设目标", 0, 0, !memcmp(&r.targets, op, sizeof r.targets), r.width, r.height, r.targets.count);
                 r.end_render();
                 r.targets = *(const struct kgpu_op_set_targets *)op;
                 r.width = r.height = 0;
@@ -4077,6 +4468,7 @@ static void encode(Encoding &job)
                     r.end_render();
                     r.end_blit();
                     r.end_compute();
+                    r.rinse();
                     id<MTLBuffer> copy = [device() newBufferWithLength:32 options:MTLResourceStorageModeShared];
                     id<MTLBlitCommandEncoder> blit = [r.commands blitCommandEncoder];
                     NSUInteger bytes = MIN((NSUInteger)20, source.length > first ? source.length - (NSUInteger)first : 0);
@@ -4123,6 +4515,15 @@ static void encode(Encoding &job)
                     if (submit_log()) {
                         control_note("间接算", r.compute_pipeline->shader_keys[0], 0, ind->max_count, 0, 0, 0);
                         if (control_hidden_compute(r.compute_pipeline)) break;
+                    }
+                    if (control_listing) { // 列清单的那一帧：把头一条的组数抄出来，做完了写进交完记录
+                        id<MTLBuffer> seen = [device() newBufferWithLength:16 options:MTLResourceStorageModeShared];
+                        [r.blitter() copyFromBuffer:source sourceOffset:first toBuffer:seen destinationOffset:0 size:12];
+                        const uint64_t key = r.compute_pipeline->shader_keys[0];
+                        [r.commands addCompletedHandler:^(id<MTLCommandBuffer>) {
+                            const uint32_t *n = (const uint32_t *)seen.contents;
+                            fprintf(submit_log(), "组数 %016llx %u %u %u\n", (unsigned long long)key, n[0], n[1], n[2]);
+                        }];
                     }
                     if (r.computer_encoder && r.order && r.fresh_arguments) r.end_compute(); // 见 compute_order：读错了组数是乱的，GPU 会卡死
                     id<MTLComputeCommandEncoder> encoder = r.computer();
@@ -4258,15 +4659,17 @@ static void encode(Encoding &job)
             }
             // 一条没做成只跳过这一条，后面的照做：D3D12 上一个画、算出了问题不会把同一列表里别的带走。
             // 以前在这里整串停下，影之刃零主菜单每一帧前面有一条画不了，后面的背景就全没画（v5-63）
-            at += op->bytes;
+            if (!again) at += op->bytes;
         }
         r.end_render();
         r.end_blit();
         r.end_compute();
+        r.rinse();
         std::vector<Recorder::LateResolve> late = std::move(r.late);
         if (!job.ticket) { // Present：等画布可能等很久，编好了才占位置，不堵着别的队列后面的活
             std::lock_guard<std::mutex> order(commit_lock);
             job.ticket = ++committed;
+            last_tick.slot = NOWHERE; // 上屏也是活：前后两次采样不是同一个时刻
             [r.commands enqueue];
         }
         const uint64_t ticket = job.ticket;
@@ -4281,6 +4684,7 @@ static void encode(Encoding &job)
             }
             // 交之前就写下去并刷盘：GPU 卡住时最后一行「交」没有对应的「完」，就是它
             // 大的才记是哪一条（画过一百万个顶点、算过一百万组）：卡住时多半是它
+            if (r.moved) fprintf(log, "挪 %llu %u\n", (unsigned long long)ticket, r.moved);
             fprintf(log, "交 %llu 画 %u 带索引画 %u 间接 %u 算 %u 网格画%s%s%s%s%s%s\n", (unsigned long long)ticket, r.kinds[KGPU_OP_DRAW], r.kinds[KGPU_OP_DRAW_INDEXED],
                     r.kinds[KGPU_OP_INDIRECT], r.kinds[KGPU_OP_DISPATCH], r.mesh_note.empty() ? " 0" : r.mesh_note.c_str(), r.big_draw >= 1000000 ? " 大画 " : "",
                     r.big_draw >= 1000000 ? r.big_draw_what : "", r.big_compute >= 1000000 ? " 大算 " : "", r.big_compute >= 1000000 ? r.big_compute_what : "",
@@ -4306,15 +4710,9 @@ static void encode(Encoding &job)
                 if (failed_count++ < 3) fprintf(stderr, "keainie-d3d12: GPU 命令没做成：%s\n", why ? why : "");
             }
             // 时间戳在 GPU 上解析有时读到上一回的数，跑完以后在 CPU 上解析、直接写进程序的缓冲（见 KGPU_OP_RESOLVE_QUERY）
-            for (const Recorder::LateResolve &one : late) {
-                uint8_t *to = (uint8_t *)one.to.contents + one.offset;
-                for (uint32_t at = one.first; at < one.first + one.count;) {
-                    uint32_t block = at / one.heap->chunk, inside = at % one.heap->chunk;
-                    uint32_t n = MIN(one.heap->chunk - inside, one.first + one.count - at);
-                    NSData *values = [one.heap->samples[block] resolveCounterRange:NSMakeRange(inside, n)];
-                    if (values.length >= n * 8) memcpy(to + (uint64_t)(at - one.first) * 8, values.bytes, n * 8);
-                    at += n;
-                }
+            if (!late.empty()) {
+                std::lock_guard<std::mutex> hold(tick_lock);
+                for (const Recorder::LateResolve &one : late) ticks_read(one.from.data(), one.from.size(), (uint8_t *)one.to.contents + one.offset);
             }
             std::lock_guard<std::mutex> hold(done_lock);
             finished.insert(ticket);
@@ -4326,6 +4724,10 @@ static void encode(Encoding &job)
             if (done != before) progress_at.store(now_ns());
             done_changed.notify_all();
         }];
+        if (!r.floors.empty()) wait_sent(ticket - 1); // 前面的都交了，它们的下限才都填好
+        if (job.sent) *job.sent = gpu_now();
+        for (const Recorder::LateResolve &one : r.floors)
+            for (size_t i = 0; i < one.from.size(); i++) *(uint64_t *)((uint8_t *)one.to.contents + one.offset + i * 16) = one.from[i].when(0);
         {
             std::lock_guard<std::mutex> hold(done_lock);
             if (done + 1 == ticket) progress_at.store(now_ns()); // 前面的都做完了：这一个一交出去就排在最前面
@@ -4395,11 +4797,18 @@ static unsigned execute(void *raw)
                 scan += op->bytes;
             }
         };
-        bool work = false, queries = false, present = false;
+        bool work = false, queries = false, present = false, just_time = true;
         each([&](const struct kgpu_op *op) { // 先扫一遍：有没有活、用没用到从堆里取资源的管线、要等哪些后台建的管线
             work = work || !only_state(op->op);
             present = present || op->op == KGPU_OP_PRESENT;
             queries = queries || op->op == KGPU_OP_QUERY || op->op == KGPU_OP_RESOLVE_QUERY;
+            if (op->op == KGPU_OP_QUERY) {
+                const struct kgpu_op_query *q = (const struct kgpu_op_query *)op;
+                KeainieQueryHeap *heap = borrow(q->heap);
+                just_time = just_time && heap && heap->type == KGPU_QUERY_TIMESTAMP && !q->begin && q->index < heap->count;
+            } else {
+                just_time = just_time && only_state(op->op);
+            }
             if (op->op != KGPU_OP_SET_PIPELINE) return;
             KeainiePipeline *pipeline = borrow(((const struct kgpu_op_set_pipeline *)op)->pipeline);
             if (!pipeline) return;
@@ -4407,6 +4816,18 @@ static unsigned execute(void *raw)
             if (pipeline->later) job->waiting.push_back(pipeline->later);
         });
         if (!work) return STATUS_SUCCESS; // 号码答 0：这条队列最后交的还是上一个
+        if (just_time && (tidy() & 8)) { // 只采时间的列表，前面那次采完到现在又没有活：合用那一格（早就跑完了的，下限就是现在），这一条就没有东西要交了
+            std::lock_guard<std::mutex> order(commit_lock);
+            if (last_tick.slot != NOWHERE) {
+                const auto now = std::make_shared<std::atomic<uint64_t>>(gpu_now());
+                each([&](const struct kgpu_op *op) {
+                    const struct kgpu_op_query *q = (const struct kgpu_op_query *)op;
+                    if (op->op == KGPU_OP_QUERY) tick_share(borrow(q->heap), q->index, last_tick.slot, now);
+                });
+                args->ticket = last_tick.ticket; // 那一号做完，这一条才算做完
+                return STATUS_SUCCESS;
+            }
+        }
         later_urgent(job->waiting); // 后台建的管线：这条命令串要用的先建好（没开始的插到最前，在建的等它）。先等再占位置，理由同 Present
         if (!present) wait_after(args->after, job->from_heap); // Present 只读后备缓冲，那是直接绑着画的，Metal 自己会排
         if (present && submit_log()) { // 记录开着：前面几条都交了再编上屏，「帧」那一行才分得清前后两帧
@@ -4438,21 +4859,57 @@ static unsigned execute(void *raw)
                 heap_tickets.insert(job->ticket);
             }
             if (!job->alone) [job->commands enqueue];
-            if (queries)
+            // 时间戳：文档「Timing」说采的是「前面的活都做完」的时刻。上一次采完到现在一条活都没有，就是同一个时刻，合用一格（虚幻的分段计时
+            // 一帧采 190 次，三次里两次是这样）
+            // 一条列表的头尾各采一次、中间还夹着只采时间的列表也常见：前一条列表采的那次还没跑完，这一条开头又没有活，也是同一个时刻。
+            // 已经跑完的不合（程序等到了再交，隔了多久就该看见多久，探针 stamp_apart）
+            uint64_t ran;
+            {
+                std::lock_guard<std::mutex> hold(done_lock);
+                ran = done;
+            }
+            if (last_tick.ticket <= ran || job->alone || !(tidy() & 8)) last_tick.slot = NOWHERE;
+            if (!queries) last_tick.slot = NOWHERE; // 走到这里就是有活
+            else {
                 each([&](const struct kgpu_op *op) {
                     if (op->op == KGPU_OP_QUERY) {
                         const struct kgpu_op_query *q = (const struct kgpu_op_query *)op;
                         KeainieQueryHeap *heap = borrow(q->heap);
-                        if (!heap || q->index >= heap->count || heap->type != KGPU_QUERY_OCCLUSION || !q->begin) return;
+                        if (!heap || q->index >= heap->count) return;
+                        if (heap->type == KGPU_QUERY_TIMESTAMP) {
+                            if (q->begin) return;
+                            const bool same = last_tick.slot != NOWHERE && (tidy() & 1);
+                            const bool before = same && last_tick.ticket != job->ticket;
+                            if (before && !job->sent) job->sent = std::make_shared<std::atomic<uint64_t>>(0);
+                            if (same) tick_share(heap, q->index, last_tick.slot, before ? job->sent : nullptr);
+                            else last_tick = { job->ticket, tick_take(heap, q->index, job->ticket, ran) };
+                            job->stamps.push_back(same ? NOWHERE : last_tick.slot);
+                            return;
+                        }
+                        last_tick.slot = NOWHERE;
+                        if (heap->type != KGPU_QUERY_OCCLUSION || !q->begin) return;
                         job->clear_first.push_back(heap->dirty[q->index]);
                         heap->dirty[q->index] = 1;
-                    } else if (op->op == KGPU_OP_RESOLVE_QUERY) {
+                        return;
+                    }
+                    if (!only_state(op->op)) last_tick.slot = NOWHERE;
+                    if (op->op == KGPU_OP_RESOLVE_QUERY) {
                         const struct kgpu_op_resolve_query *q = (const struct kgpu_op_resolve_query *)op;
                         KeainieQueryHeap *heap = borrow(q->heap);
-                        if (!heap || q->first + q->count > heap->count || q->offset % 8 || heap->type != KGPU_QUERY_OCCLUSION) return;
+                        if (!heap || q->first + q->count > heap->count || q->offset % 8) return;
+                        if (heap->type == KGPU_QUERY_TIMESTAMP) {
+                            job->places.insert(job->places.end(), heap->ticks.begin() + q->first, heap->ticks.begin() + q->first + q->count);
+                            std::lock_guard<std::mutex> hold(tick_lock);
+                            for (uint32_t i = 0; i < q->count; i++)
+                                if (heap->ticks[q->first + i].slot != NOWHERE) tick_slots[heap->ticks[q->first + i].slot].read = job->ticket;
+                        }
+                        if (heap->type != KGPU_QUERY_OCCLUSION) return;
                         for (uint32_t i = 0; i < q->count; i++) heap->dirty[q->first + i] = 0;
                     }
                 });
+                // 这一条从头到尾没有活、下限又要等交的时候才填：后一条别再接着合用同一格，它的下限会填得更早，倒过来了
+                if (job->sent && last_tick.ticket != job->ticket) last_tick.slot = NOWHERE;
+            }
         }
         if (apart) {
             args->ticket = job->ticket;

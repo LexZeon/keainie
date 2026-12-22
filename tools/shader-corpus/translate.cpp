@@ -5,7 +5,7 @@
 // 存下来的是别人的程序的一部分，只放本机，不进仓库。
 // 用法：translate <输出目录> <着色器文件>…
 // 每个着色器写 <输出目录>/<文件名>.out：
-//   第 1 行  ok=1 err= v=32        翻没翻成、出错的原因、要哪一版 Metal 着色语言（32 是 3.2）
+//   第 1 行  ok=1 err= v=32 commutes=0   翻没翻成、出错的原因、要哪一版 Metal 着色语言（32 是 3.2）、换着次序做也一样的是哪种原子加 1
 //   第 2 行  missing=甲|乙|        翻译器还不会的东西；空的就是全会
 //   第 3 行起  翻出来的 Metal 着色语言
 // 最后在标准输出打一行：翻译一共花的秒数（只算翻译，不算读写文件）。
@@ -48,7 +48,7 @@ int main(int argc, char **argv)
             fprintf(stderr, "写不了 %s/%s.out\n", out.c_str(), name.c_str());
             return 1;
         }
-        fprintf(to, "ok=%d err=%s v=%u\nmissing=", ok, error.c_str(), shader.msl_version);
+        fprintf(to, "ok=%d err=%s v=%u commutes=%u\nmissing=", ok, error.c_str(), shader.msl_version, shader.commutes);
         for (const std::string &one : shader.missing) fprintf(to, "%s|", one.c_str());
         fprintf(to, "\n%s", shader.msl.c_str());
         fclose(to);

@@ -836,6 +836,7 @@ struct Writer {
         std::string buffer, base; // 读缓冲：缓冲名、以 4 字节计的起点
         std::vector<std::string> parts; // 各个成员类型不一样的（比较交换答的 {原值, 成没成}）：一个成员一个变量
         unsigned words = 1;             // 读缓冲：一个分量几个 32 位字（64 位的读是 2）
+        bool constant = false;          // 读缓冲：只读的（constant 地址空间）
         unsigned first = 0, count = 0;  // 读缓冲：已经一次读进 var 的是从第几个分量起的几个；count 是 0 就是没先读
     };
     std::map<unsigned, Aggregate> aggregates;
@@ -847,6 +848,8 @@ struct Writer {
     bool half_values = false; // 用到半精度转单精度、NaN 的位要留着的
     bool vertex_id = false, instance_id = false, thread_id = false, group_id = false, local_id = false, local_index = false;
     std::set<std::pair<unsigned, unsigned>> wide; // 做 64 位原子的纹理（类、编号）：声明成 ulong 纹理
+    std::set<std::string> peeked, met; // 读过可读写资源的哪几格、原子操作做在哪几格（算 commutes 用）：资源名和坐标的值号
+    std::vector<unsigned> peeks, puts; // 读出来的是哪几个值、原子操作写的是哪几个值
     bool lane_index = false, lane_count = false, front_facing = false, sample_id = false, primitive_id = false, input_coverage = false, target_layer = false, viewport_index = false;
     std::map<unsigned, std::string> pointers; // 指针值 → 能读能写的表达式（g3[i]、a5[2][j]）
     std::set<unsigned> globals_done;
@@ -1116,7 +1119,7 @@ struct Writer {
         std::string n = resource_name(r), slot = std::to_string(r.slot);
         if (r.cls == CLASS_CBV) return "constant uint4 *" + n + " [[buffer(" + slot + ")]]";
         if (r.cls == CLASS_SAMPLER) return "sampler " + n + " [[sampler(" + slot + ")]]";
-        if (r.buffer) return std::string(r.cls == CLASS_UAV ? "device uint *" : "const device uint *") + n + " [[buffer(" + slot + ")]]";
+        if (r.buffer) return std::string(r.cls == CLASS_UAV ? "device uint *" : "constant uint *") + n + " [[buffer(" + slot + ")]]";
         std::string kind;
         switch (r.shape) {
         case 10: kind = "texture_buffer"; break; // 类型缓冲：格式在描述符里，读的时候照格式转（Metal 的纹理缓冲一样）
@@ -1249,7 +1252,7 @@ struct Writer {
         if (!mask) return; // 一个都没用
         while (!(mask & (1u << first))) first++;
         while (!(mask & (1u << last))) last--;
-        Aggregate a = { v, "uint", resource_name(r), v, {}, words };
+        Aggregate a = { v, "uint", resource_name(r), v, {}, words, r.cls != CLASS_UAV };
         if (words != 1) {
             body += "    uint " + v + " = " + base + ";\n";
             aggregates[value] = a;
@@ -1260,7 +1263,7 @@ struct Writer {
         if (a.count == 1) body += "    uint " + v + " = " + a.buffer + "[" + at + "];\n";
         else {
             std::string n = std::to_string(a.count);
-            body += "    uint" + n + " " + v + " = uint" + n + "(*(" + (r.cls == CLASS_UAV ? "" : "const ") + "device packed_uint" + n + " *)&" + a.buffer + "[" + at + "]);\n";
+            body += "    uint" + n + " " + v + " = uint" + n + "(*(" + (r.cls == CLASS_UAV ? "device" : "constant") + " packed_uint" + n + " *)&" + a.buffer + "[" + at + "]);\n";
         }
         aggregates[value] = a;
     }
@@ -1310,6 +1313,69 @@ struct Writer {
         }
         return any ? ", int" + std::to_string(std::max(dims, 2u)) + "(" + list + (dims == 1 ? ", 0)" : ")") : "";
     }
+    void settle_commutes()
+    {
+        if (peeked.empty() || !s.commutes) return;
+        if (s.commutes < 5 || peeked != met || !only_a_look()) s.commutes = 0;
+    }
+    // 从这几个值算出来的都有哪些（不算到内存里去）
+    std::set<unsigned> grows_into(std::vector<unsigned> look) const
+    {
+        std::set<unsigned> seen(look.begin(), look.end());
+        while (!look.empty()) {
+            const unsigned value = look.back();
+            look.pop_back();
+            for (const Inst &inst : m.body)
+                if (inst.value != NONE && std::find(inst.args.begin(), inst.args.end(), value) != inst.args.end() && seen.insert(inst.value).second)
+                    look.push_back(inst.value);
+        }
+        return seen;
+    }
+    // 读出来的数只用来决定这一次写要不要做：拿它和要写进这一格的数比大小（不是问等不等于），比的结果只拿去跳转。这样拿到旧的顶多白写一次，
+    // 取大取小的答案不变（只比高半截的，高半截正好相等时留下哪一个看先后）。算进别的数、写到别处、和别的数比的都不是
+    bool only_a_look() const
+    {
+        const std::set<unsigned> written(puts.begin(), puts.end());
+        std::vector<unsigned> look = peeks, answers;
+        std::set<unsigned> seen(look.begin(), look.end());
+        while (!look.empty()) {
+            const unsigned value = look.back();
+            look.pop_back();
+            for (const Inst &inst : m.body) {
+                if (std::find(inst.args.begin(), inst.args.end(), value) == inst.args.end()) continue;
+                if (inst.code == 28 || inst.code == 9) {
+                    const unsigned how = inst.opcode; // 0 到 15 浮点、32 到 41 整数，见 compare()
+                    if (!((how >= 2 && how <= 5) || (how >= 10 && how <= 13) || how >= 34)) return false;
+                    unsigned other = inst.args[inst.args[0] == value ? 1 : 0];
+                    for (const Inst *from = &inst; from;) { // 换过类型的（拿深度的位去比，写的时候再从深度算起）：看换之前的
+                        from = nullptr;
+                        for (const Inst &one : m.body)
+                            if (one.value == other && one.code == 3) from = &one;
+                        if (from) other = from->args[0];
+                    }
+                    if (m.constant(other)) return false; // 和定死的数比
+                    const std::set<unsigned> into = grows_into({ other });
+                    if (std::none_of(written.begin(), written.end(), [&](unsigned one) { return into.count(one) != 0; })) return false;
+                    answers.push_back(inst.value);
+                    continue;
+                }
+                if (inst.code != 26 && inst.code != 3 && inst.code != 16) return false; // 取分量、换类型、汇合：接着往下看
+                if (seen.insert(inst.value).second) look.push_back(inst.value);
+            }
+        }
+        for (unsigned value : grows_into(answers)) // 几个条件并在一起再跳转的也行，中间都得是真假
+            for (const Inst &inst : m.body)
+                if (std::find(inst.args.begin(), inst.args.end(), value) != inst.args.end() && inst.code != 11 &&
+                    (inst.value == NONE || inst.code == 34 || !m.type(inst.type) || m.type(inst.type)->kind != TypeKind::Int || m.type(inst.type)->bits != 1))
+                    return false;
+        return true;
+    }
+    std::string spot(const Resource &r, const Inst &inst, size_t first, size_t count)
+    {
+        std::string at = resource_name(r);
+        for (size_t i = first; i < first + count && i < inst.args.size() && !is_undef(inst.args[i]); i++) at += " " + std::to_string(inst.args[i]);
+        return at;
+    }
     bool is_undef(unsigned value)
     {
         const Constant *c = m.constant(value);
@@ -1327,6 +1393,25 @@ struct Writer {
         if (inst.value != NONE) made_by_op[inst.value] = op;
         auto arg_int = [&](size_t i) -> uint64_t { return i < inst.args.size() ? int_constant(inst.args[i]) : NONE; };
         std::string v = inst.value != NONE ? name(inst.value) : std::string();
+        if (op == 78) { // AtomicBinOp，见 Shader::commutes
+            const uint64_t kind = arg_int(2);
+            const unsigned one = kind < 8 && !used(inst.value) ? (unsigned)kind + 1 : 0;
+            s.commutes = s.writes && s.commutes != one ? 0 : one;
+            s.writes = true;
+            if (const Resource *r = handle(inst.args[1])) met.insert(spot(*r, inst, 3, 3));
+            puts.push_back(inst.args[6]);
+        } else if (fn.find("Store") != std::string::npos || fn.find("Exchange") != std::string::npos || fn.find("Counter") != std::string::npos ||
+                   fn.find("write") != std::string::npos) {
+            s.commutes = 0;
+            s.writes = true;
+        } else if (op == 66 || op == 68 || op == 139) { // TextureLoad、BufferLoad、RawBufferLoad
+            const Resource *r = handle(inst.args[1]);
+            if (r && r->cls == CLASS_UAV) {
+                const bool rest = r->buffer && pulled.count(inst.value) && (pulled[inst.value] & ~1u) != 0; // 原始、结构缓冲：后面几个分量是别的格子
+                peeked.insert(rest ? "别处" : op == 66 ? spot(*r, inst, 3, 3) : spot(*r, inst, 2, 2));
+                peeks.push_back(inst.value);
+            }
+        }
         switch (op) {
         case 4: { // LoadInput(inputSigId, rowIndex, colIndex, gsVertexAxis)
             const Element *e = element(s.inputs, arg_int(1));
@@ -1707,7 +1792,7 @@ struct Writer {
                 std::string member;
                 if (r.cls == CLASS_SAMPLER) member = "sampler s";
                 else if (r.cls == CLASS_CBV) member = "constant uint4 *p";
-                else if (r.buffer) member = r.cls == CLASS_UAV ? "device uint *p" : "const device uint *p";
+                else if (r.buffer) member = r.cls == CLASS_UAV ? "device uint *p" : "constant uint *p";
                 else {
                     r.heap = "?"; // 堆里的：同一种视角几处共用，可读写的一律按可读写声明（不判断只写）
                     std::string declared = resource_parameter(r); // 「纹理类型 名字 [[texture(槽)]]」：只要类型
@@ -2174,7 +2259,7 @@ struct Writer {
             return;
         }
         if (!a.buffer.empty() && a.words == 2) {
-            from = "uint2(*(const device packed_uint2 *)&" + a.buffer + "[" + a.base + " + " + std::to_string(2 * k) + "])";
+            from = std::string("uint2(*(") + (a.constant ? "constant" : "const device") + " packed_uint2 *)&" + a.buffer + "[" + a.base + " + " + std::to_string(2 * k) + "])";
             body += "    " + type + " " + name(inst.value) + " = as_type<" + type + ">(" + from + ");\n";
             return;
         }
@@ -3190,6 +3275,7 @@ struct Writer {
             in += plain_fields("i", e);
         }
         for (const Element &e : s.outputs) out += plain_fields("o", e);
+        settle_commutes();
         std::string &o = s.msl;
         o = "namespace " + s.name_space + " {\n" + program_scope + "struct KeainieIn {\n" + in + "    uint keainie_unused;\n};\n" +
             "struct KeainieOut {\n" + out + "    uint keainie_unused;\n};\n";
@@ -3278,6 +3364,7 @@ struct Writer {
             else
                 program_scope += "#define KREAD_" + n + "(x) (x)\n#define KWRITE_" + n + "(x) (x)\n";
         }
+        settle_commutes();
         std::string &o = s.msl;
         o = "#include <metal_stdlib>\nusing namespace metal;\n\n" + program_scope + (program_scope.empty() ? "" : "\n");
         std::vector<std::string> parameters;

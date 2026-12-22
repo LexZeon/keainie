@@ -93,9 +93,10 @@ else
 fi
 diff <(sort "$work/want.tsv") <(sort "$work/got.tsv") # 答案文件里收新行的次序和探针打的不一定一样
 # 换几种跑法各跑一遍，答案该一模一样。计算平时能并排就并排（gpu.mm 的 compute_order）：一个接一个的（0）、只听程序屏障的（2）；
-# 长的命令列表平时换线程、几条同时编（gpu.mm 的 execute）：全在一条线程上编的（ENCODERS=1）、多短都换线程编的（ENCODE_BYTES=0）
+# 长的命令列表平时换线程、几条同时编（gpu.mm 的 execute）：全在一条线程上编的（ENCODERS=1）、多短都换线程编的（ENCODE_BYTES=0）；
+# 省小过程、挪次序的几样全关的（gpu.mm 的 tidy，TIDY=0）；一块只给 64 个计时的格子、走得到「抄出来还格子」那条路的（TICK_BLOCK=64）
 apart=0
-for how in CONCURRENT=0 CONCURRENT=2 ENCODERS=1 ENCODE_BYTES=0; do
+for how in CONCURRENT=0 CONCURRENT=2 ENCODERS=1 ENCODE_BYTES=0 TIDY=0 TICK_BLOCK=64; do
     (cd "$work/run" && env "KEAINIE_D3D12_$how" timeout 60 "$base" --ntdll-start "$ntdll" ./d3d12-probe.exe 2> "$work/stderr-$how.txt" | tr -d '\r' | same > "$work/got-$how.tsv")
     if ! cmp -s "$work/got.tsv" "$work/got-$how.tsv"; then
         apart=1
@@ -103,6 +104,12 @@ for how in CONCURRENT=0 CONCURRENT=2 ENCODERS=1 ENCODE_BYTES=0; do
         diff "$work/got.tsv" "$work/got-$how.tsv"
     fi
 done
+# 两次计算之间程序漏放了屏障，规范没说谁先谁后，所以不和真 Windows 比；可是我们自己挪次序不许把后一次挪到前面去（dxil.cpp 的 settle_commutes）
+if [ "$(grep -c '^D3D12/info_line_up_peek[a-z_]*	right=\([1-9][0-9]*\) seen=\1$' "$work/ours.tsv")" != 7 ]; then
+    apart=1
+    echo "漏放屏障的两次计算，后一次没看见前一次写的："
+    grep '^D3D12/info_line_up_peek' "$work/ours.tsv"
+fi
 grep -a '没做' "$work/stderr.txt"
 echo "D3D12 $right / $total"
 [ "$right" = "$total" ] && [ $apart = 0 ]
