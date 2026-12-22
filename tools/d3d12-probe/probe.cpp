@@ -37,6 +37,7 @@
 #include "shaders/share_dxil.h"
 #include "shaders/cas_dxil.h"
 #include "shaders/across_dxil.h"
+#include "shaders/pack_dxil.h"
 #include "shaders/strict_dxil.h"
 #include "shaders/typed_dxil.h"
 #include "shaders/use_dxil.h"
@@ -7831,6 +7832,136 @@ static void divide_tests(ID3D12Device *device)
     pipeline->Release();
     root->Release();
 }
+// 整数的可读写纹理从描述符堆里取，写一遍、读一遍（pack.hlsl 的 cs_canvas，v5-71）
+static void pack_canvas(ID3D12Device *device)
+{
+    const D3D12_RESOURCE_STATES WRITE = D3D12_RESOURCE_STATE_UNORDERED_ACCESS, TO = D3D12_RESOURCE_STATE_COPY_DEST, FROM = D3D12_RESOURCE_STATE_COPY_SOURCE;
+    Submit gpu;
+    ClearHeaps heaps;
+    ID3D12RootSignature *root = NULL;
+    ID3D12PipelineState *pipeline = NULL;
+    ID3D12GraphicsCommandList *list = NULL;
+    D3D12_RESOURCE_DESC shape = texture_desc(D3D12_RESOURCE_DIMENSION_TEXTURE2D, DXGI_FORMAT_R32_UINT, 8, 8, 1, 1);
+    shape.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
+    ID3D12Resource *canvas = make_resource(device, shape, WRITE), *to = make_buffer(device, D3D12_HEAP_TYPE_DEFAULT, 256, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, WRITE),
+                   *readback = make_buffer(device, D3D12_HEAP_TYPE_READBACK, 256, D3D12_RESOURCE_FLAG_NONE, TO);
+    D3D12_COMPUTE_PIPELINE_STATE_DESC pso = {};
+    pso.CS = { pack_canvas_dxil, sizeof pack_canvas_dxil };
+    HRESULT made = E_FAIL;
+    bool ok = canvas && to && readback && gpu.open(device, D3D12_COMMAND_LIST_TYPE_DIRECT) && heaps.open(device, 2) &&
+              SUCCEEDED(device->CreateRootSignature(0, pack_canvas_dxil, sizeof pack_canvas_dxil, IID_PPV_ARGS(&root)));
+    pso.pRootSignature = root;
+    ok = ok && SUCCEEDED(made = device->CreateComputePipelineState(&pso, IID_PPV_ARGS(&pipeline))) &&
+         SUCCEEDED(device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, gpu.allocator, pipeline, IID_PPV_ARGS(&list)));
+    if (!ok) {
+        line("pack_canvas", "setup failed pipeline=%08lx", made);
+        return;
+    }
+    D3D12_UNORDERED_ACCESS_VIEW_DESC picture = {}, raw = {};
+    picture.Format = DXGI_FORMAT_R32_UINT;
+    picture.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D;
+    raw.Format = DXGI_FORMAT_R32_TYPELESS;
+    raw.ViewDimension = D3D12_UAV_DIMENSION_BUFFER;
+    raw.Buffer.NumElements = 64;
+    raw.Buffer.Flags = D3D12_BUFFER_UAV_FLAG_RAW;
+    heaps.view(device, 0, canvas, picture);
+    heaps.view(device, 1, to, raw);
+    list->SetDescriptorHeaps(1, &heaps.shown);
+    list->SetComputeRootSignature(root);
+    for (UINT read = 0; read < 2; read++) {
+        const UINT pick[4] = { 0, 1, read, 0 };
+        list->SetComputeRoot32BitConstants(0, 4, pick, 0);
+        list->Dispatch(1, 1, 1);
+        D3D12_RESOURCE_BARRIER between = {};
+        between.Type = D3D12_RESOURCE_BARRIER_TYPE_UAV;
+        between.UAV.pResource = canvas;
+        list->ResourceBarrier(1, &between);
+    }
+    barrier(list, to, WRITE, FROM);
+    list->CopyBufferRegion(readback, 0, to, 0, 256);
+    HRESULT closed = list->Close();
+    DWORD waited = gpu.run(list);
+    const UINT *v = NULL;
+    UINT right = 0;
+    if (!waited && SUCCEEDED(readback->Map(0, NULL, (void **)&v)) && v)
+        for (UINT i = 0; i < 64; i++) right += v[i] == ((i * 77 + 5) ^ 0x5a5a);
+    line("pack_canvas", "close=%08lx wait=%lu right=%u/64 removed=%08lx", closed, waited, right, device->GetDeviceRemovedReason());
+    list->Release();
+    pipeline->Release();
+    root->Release();
+    canvas->Release();
+    to->Release();
+    readback->Release();
+}
+// 缓冲一次读写几个分量、半精度换单精度（pack.hlsl，v5-71）
+static void pack_tests(ID3D12Device *device, bool halves)
+{
+    const char *name = halves ? "pack_halves" : "pack_reads";
+    const D3D12_SHADER_BYTECODE code = halves ? D3D12_SHADER_BYTECODE{ pack_halves_dxil, sizeof pack_halves_dxil } : D3D12_SHADER_BYTECODE{ pack_reads_dxil, sizeof pack_reads_dxil };
+    const D3D12_RESOURCE_STATES WRITE = D3D12_RESOURCE_STATE_UNORDERED_ACCESS, TO = D3D12_RESOURCE_STATE_COPY_DEST, FROM = D3D12_RESOURCE_STATE_COPY_SOURCE;
+    enum { BYTES = 2048 }; // rows 一行 32 字节、64 行；said 32 个线程各 64 字节
+    Submit gpu;
+    ID3D12RootSignature *root = NULL;
+    ID3D12PipelineState *pipeline = NULL;
+    ID3D12GraphicsCommandList *list = NULL;
+    static UINT start[BYTES / 4], empty[BYTES / 4];
+    for (UINT i = 0; i < ARRAYSIZE(start); i++) start[i] = i % 256 * 2654435761u ^ 0x5bd1e995u;
+    ID3D12Resource *fill = upload_bytes(device, start, sizeof start), *zero = upload_bytes(device, empty, sizeof empty), *data[2] = {},
+                   *readback = make_buffer(device, D3D12_HEAP_TYPE_READBACK, BYTES * 2, D3D12_RESOURCE_FLAG_NONE, TO);
+    bool ok = fill && zero && readback && gpu.open(device, D3D12_COMMAND_LIST_TYPE_DIRECT) &&
+              SUCCEEDED(device->CreateRootSignature(0, code.pShaderBytecode, code.BytecodeLength, IID_PPV_ARGS(&root)));
+    for (UINT i = 0; ok && i < 2; i++) ok = (data[i] = make_buffer(device, D3D12_HEAP_TYPE_DEFAULT, BYTES, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, TO)) != NULL;
+    D3D12_COMPUTE_PIPELINE_STATE_DESC pso = {};
+    pso.CS = code;
+    pso.pRootSignature = root;
+    ok = ok && SUCCEEDED(device->CreateComputePipelineState(&pso, IID_PPV_ARGS(&pipeline))) &&
+         SUCCEEDED(device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, gpu.allocator, pipeline, IID_PPV_ARGS(&list)));
+    if (!ok) {
+        line(name, "setup failed");
+        return;
+    }
+    list->CopyBufferRegion(data[0], 0, zero, 0, BYTES);
+    list->CopyBufferRegion(data[1], 0, fill, 0, BYTES);
+    for (ID3D12Resource *one : data) barrier(list, one, TO, WRITE);
+    list->SetComputeRootSignature(root);
+    list->SetComputeRootShaderResourceView(0, fill->GetGPUVirtualAddress());
+    for (UINT i = 0; i < 2; i++) list->SetComputeRootUnorderedAccessView(1 + i, data[i]->GetGPUVirtualAddress());
+    list->Dispatch(halves ? 16 : 1, 1, 1);
+    for (UINT i = 0; i < 2; i++) {
+        barrier(list, data[i], WRITE, FROM);
+        list->CopyBufferRegion(readback, i * BYTES, data[i], 0, BYTES);
+    }
+    HRESULT closed = list->Close();
+    DWORD waited = gpu.run(list);
+    const UINT *v = NULL;
+    if (waited || FAILED(readback->Map(0, NULL, (void **)&v)) || !v) line(name, "close=%08lx wait=%lu", closed, waited);
+    else if (halves) line(name, "close=%08lx low=%08x high=%08x less=%u bits=%08x itself=%u minus=%08x", closed, v[0], v[1], v[2], v[3], v[4], v[5]);
+    else {
+        static const struct { const char *name; UINT at, count; } parts[] = { { "three", 0, 3 }, { "four", 3, 4 }, { "middle", 7, 2 }, { "ends", 9, 2 }, { "last", 11, 1 }, { "tail", 12, 3 }, { "before", 15, 1 } };
+        char text[400] = "";
+        for (const auto &part : parts) {
+            UINT hash = 2166136261u;
+            for (UINT i = 0; i < 32; i++)
+                for (UINT k = 0; k < part.count; k++) hash = (hash ^ v[i * 16 + part.at + k]) * 16777619u;
+            snprintf(text + strlen(text), sizeof text - strlen(text), " %s=%08x", part.name, hash);
+        }
+        line(name, "close=%08lx%s", closed, text);
+        text[0] = 0;
+        for (UINT k = 0; k < 8; k++) { // 一行里的八个数各自对不对
+            UINT hash = 2166136261u;
+            for (UINT i = 0; i < 64; i++) hash = (hash ^ v[BYTES / 4 + i * 8 + k]) * 16777619u;
+            snprintf(text + strlen(text), sizeof text - strlen(text), "%s%08x", k ? "," : "rows=", hash);
+        }
+        line("pack_rows", "%s removed=%08lx", text, device->GetDeviceRemovedReason());
+    }
+    list->Release();
+    pipeline->Release();
+    root->Release();
+    for (ID3D12Resource *one : data) one->Release();
+    fill->Release();
+    zero->Release();
+    readback->Release();
+}
 
 // 严格方式编的着色器里 NaN、无穷怎么比、怎么取大取小（strict.hlsl，v5-69）。八个数两两配对：1、-1、0、-0、无穷、负无穷、NaN、0.5
 static void strict_tests(ID3D12Device *device)
@@ -9063,15 +9194,40 @@ static int long_dispatch(ID3D12Device *device, UINT z)
     return 0;
 }
 
+// 只在本机用（--store <隔几毫秒>，store.sh）：同一条管线建两回，再建几条别的，中间都隔够存一次盘的时间；末了赖着不走，等人停掉
+static int store_rounds(ID3D12Device *device, DWORD gap)
+{
+    const struct { const void *code; SIZE_T size; } all[] = { { pack_reads_dxil, sizeof pack_reads_dxil }, { pack_reads_dxil, sizeof pack_reads_dxil }, { pack_halves_dxil, sizeof pack_halves_dxil },
+        { compute_cs_dxil, sizeof compute_cs_dxil }, { pack_canvas_dxil, sizeof pack_canvas_dxil } };
+    UINT made = 0;
+    for (UINT i = 0; i < ARRAYSIZE(all); i++) {
+        ID3D12RootSignature *root = NULL;
+        ID3D12PipelineState *pipeline = NULL;
+        D3D12_COMPUTE_PIPELINE_STATE_DESC pso = {};
+        pso.CS = { all[i].code, all[i].size };
+        if (SUCCEEDED(device->CreateRootSignature(0, all[i].code, all[i].size, IID_PPV_ARGS(&root)))) {
+            pso.pRootSignature = root;
+            if (SUCCEEDED(device->CreateComputePipelineState(&pso, IID_PPV_ARGS(&pipeline)))) made++, pipeline->Release();
+            root->Release();
+        }
+        if (i < 2 || i == ARRAYSIZE(all) - 1) Sleep(gap);
+    }
+    line("store_rounds", "made=%u", made);
+    fflush(stdout);
+    Sleep(60000);
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
-    if (argc > 2 && !strcmp(argv[1], "--long")) {
+    if (argc > 2 && (!strcmp(argv[1], "--long") || !strcmp(argv[1], "--store"))) {
         IDXGIFactory4 *factory = NULL;
         IDXGIAdapter1 *adapter = NULL;
         ID3D12Device *device = NULL;
         if (FAILED(CreateDXGIFactory2(0, IID_PPV_ARGS(&factory))) || FAILED(factory->EnumAdapters1(0, &adapter)) ||
             FAILED(D3D12CreateDevice(adapter, D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&device))))
             return 1;
+        if (!strcmp(argv[1], "--store")) return store_rounds(device, (DWORD)atoi(argv[2]));
         int result = long_dispatch(device, (UINT)atoi(argv[2]));
         if (argc > 3) Sleep((DWORD)atoi(argv[3])); // 再赖着不走这么多毫秒：看保险会不会把不退的进程停掉
         line("long_dispatch_left", "%d", result);
@@ -9193,6 +9349,9 @@ int main(int argc, char **argv)
     cas_outside(device, false);
     cas_outside(device, true);
     across_lists(device);
+    pack_tests(device, false);
+    pack_tests(device, true);
+    pack_canvas(device);
     strict_tests(device);
     divide_tests(device);
     planes_tests(device);

@@ -4,6 +4,7 @@
 #   tools/d3d12-probe/repeat.sh <keainie-base> <ntdll.dll> <ours.sh 用过的工作文件夹> [每种跑法几遍，默认 8]
 # 先跑过 ours.sh：这里只用它编好的那份反复跑，不重编。五种跑法（和 ours.sh 一样：平时的、计算的两种排法、一条线程编、全换线程编）各在自己的文件夹里同时跑，顺带多一点争抢。
 set -u
+export KEAINIE_D3D12_SHADER_STORE=${KEAINIE_D3D12_SHADER_STORE-} # 不写进用户的着色器文件夹（存盘的比对是 store.sh）
 base=$1 ntdll=$2 work=$3 times=${4:-8}
 sort "$work/want.tsv" > "$work/repeat-want.tsv"
 [ -s "$work/repeat-want.tsv" ] || { echo "先跑 ours.sh"; exit 2; }

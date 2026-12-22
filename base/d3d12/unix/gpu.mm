@@ -20,11 +20,14 @@
 #include <memory>
 #include <thread>
 #include <unordered_map>
+#include <unordered_set>
 #include <mutex>
 #include <pthread.h>
 #include <set>
 #include <strings.h>
 #include <sys/stat.h>
+#include <sys/sysctl.h>
+#include <sys/time.h>
 
 #define STATUS_SUCCESS 0u
 #define STATUS_INVALID_PARAMETER 0xC000000Du
@@ -39,22 +42,7 @@ static id<MTLDevice> device(void)
     return one;
 }
 
-// 编译选项：指定 Metal 着色语言的版本（大版本 * 10 + 小版本），不用系统默认的最新版。
-// 苹果的编译器每用到一种纹理类型都要付一笔固定开销，版本越新越贵：v5-45 量同一批游戏着色器，平均 3.1 版 198 毫秒、3.2 版 269、默认的 4.1 版 535
-static MTLCompileOptions *compile_options(unsigned version)
-{
-    static NSMutableDictionary<NSNumber *, MTLCompileOptions *> *made;
-    static std::mutex lock;
-    std::lock_guard<std::mutex> hold(lock);
-    if (!made) made = [NSMutableDictionary new];
-    MTLCompileOptions *options = made[@(version)];
-    if (!options) {
-        options = [MTLCompileOptions new];
-        options.languageVersion = (MTLLanguageVersion)(((version / 10) << 16) | (version % 10));
-        made[@(version)] = options;
-    }
-    return options;
-}
+static MTLCompileOptions *compile_options(unsigned version); // 在 store.h：存盘的名字要算上它
 
 static id<MTLCommandQueue> queue(void)
 {
@@ -1277,12 +1265,15 @@ struct CompileNote {
 // 而一个库在进程里占一百多 KB，四万多个全留要几个 GB。
 // 键是着色器字节的两个互不相干的 64 位摘要加长度；值是翻译的结果（源码编完就丢）和编好的函数，编不成的也留着（连同原因），免得每次重试。
 struct CompiledShader {
+    uint64_t key[3] = {}; // 着色器字节的摘要（compiled_shader 填）
     std::mutex building; // 头一个来的拿着它翻、编，同时来要同一个的等它
     bool translated = false, compiled = false;
     kdxil::Shader shader;        // 翻译的结果；编完以后源码清掉，只留资源、输入输出这些
     kdxil::Options options;      // 按什么选项翻的（重翻的时候要一样）
     std::vector<uint8_t> dxil;   // 后台编的：着色器字节的一份拷贝（程序建完管线可以把它放了），编的时候再翻一遍拿源码
     id<MTLFunction> function = nil;
+    std::string entry;   // 存盘用的名字：源码和编译选项的摘要，也是编出来的入口函数的名字
+    bool keep = false;   // 系统的缓存没接住它：用它的管线值得自己存一份
     std::string problem; // 翻不成、编不成时说给程序的原因（不带「哪种着色器」的前缀）
 };
 struct ShaderKey {
@@ -1315,28 +1306,33 @@ static std::shared_ptr<CompiledShader> compiled_shader(uint64_t bytes, uint64_t 
         kept.erase(oldest); // 正拿着它的线程、等着后台编的管线手里还有一份，不会用到一半没了
     }
     auto made = std::make_shared<CompiledShader>();
+    made->key[0] = key.a, made->key[1] = key.b, made->key[2] = key.size;
     kept[key] = { made, ++uses };
     return made;
 }
+
+#include "store.h"
 
 // 苹果那边编着色器库：翻出来的源码交给系统。调之前拿着 compiled->building，源码在 compiled->shader.msl
 static void compile_library(CompiledShader &compiled, uint64_t note_bytes, uint64_t note_size)
 {
     NSError *failed = nil;
-    NSString *source = [NSString stringWithUTF8String:compiled.shader.msl.c_str()];
+    NSString *source = with_entry(compiled.shader.msl, compiled.entry);
     // 探路用（手册 v5-60）：KEAINIE_D3D12_FRESH_SHADERS 设了，就在源码末尾加一行随机注释。系统按源码把编好的着色器存在磁盘上（v5-48 量的），
     // 第二次起根本不去编；量「第一次用」的时间、看系统的编译服务怎么涨怎么退时，要让缓存帮不上。
     // 平常不设；交完记录的控制文件写 fresh 1 是从那一刻起才这样
     static const bool fresh = getenv("KEAINIE_D3D12_FRESH_SHADERS") != nullptr;
     if (fresh || control_fresh.load(std::memory_order_relaxed)) source = [source stringByAppendingFormat:@"\n// %u %u\n", arc4random(), arc4random()];
     id<MTLLibrary> library;
+    const CFAbsoluteTime started = CFAbsoluteTimeGetCurrent();
     {
         CompileNote note("着色器库", note_bytes, note_size);
         library = [device() newLibraryWithSource:source options:compile_options(compiled.shader.msl_version) error:&failed];
     }
     if (library) {
-        compiled.function = [library newFunctionWithName:@"keainie_main"];
-        if (!compiled.function) compiled.problem = "编出来的库里没有 keainie_main";
+        compiled.keep = (CFAbsoluteTimeGetCurrent() - started) * 1000 >= store.slow;
+        compiled.function = [library newFunctionWithName:@(compiled.entry.c_str())];
+        if (!compiled.function) compiled.problem = "编出来的库里没有入口函数";
     } else compiled.problem = std::string("翻出来的 Metal 编不过：") + (failed.localizedDescription.UTF8String ?: "");
     compiled.compiled = true;
     compiled.shader.msl.clear(); // 源码一百多 KB，编完用不着了
@@ -1368,7 +1364,7 @@ struct LaterRush {
     CFAbsoluteTime since = 0, second = 0;
     double owed = 0;
     unsigned asked = 0;
-    bool rush = false;
+    std::atomic<bool> rush{ false }; // 存盘的那边不拿锁也看
     bool put_off(CFAbsoluteTime now)
     {
         if (later_asked()) return true;
@@ -1390,6 +1386,7 @@ struct LaterRush {
     }
 };
 static LaterRush later_rush;
+static bool store_rushing(void) { return later_rush.rush; }
 struct LaterBuild {
     std::mutex lock;
     std::condition_variable finished;
@@ -1481,8 +1478,10 @@ static std::shared_ptr<CompiledShader> shader_translate(struct kgpu_pipeline_cre
         compiled->translated = true;
         compiled->options.layer_from_primitive = layer_from_primitive;
         std::string error;
-        bool translated;
-        {
+        const StoreKey key = { compiled->key[0], compiled->key[1], compiled->key[2] };
+        const bool known = store_translated(key, compiled->shader, compiled->entry); // 以前翻过：译文等真要编时再翻
+        bool translated = known;
+        if (!known) {
             CompileNote note("翻译", bytes, size);
             translated = kdxil::translate((const void *)(uintptr_t)bytes, (size_t)size, compiled->shader, error, compiled->options);
         }
@@ -1491,16 +1490,20 @@ static std::shared_ptr<CompiledShader> shader_translate(struct kgpu_pipeline_cre
         } else if (!compiled->shader.missing.empty()) {
             compiled->problem = "翻译还不会：";
             for (const std::string &what : compiled->shader.missing) compiled->problem += what + "；";
-        } else if (later) {
+        } else if (!known) compiled->entry = entry_name(compiled->shader.msl, compiled->shader.msl_version);
+        if (translated && !known) store_translation(key, compiled->shader, compiled->entry);
+        if (compiled->problem.empty() && later) {
             compiled->dxil.assign((const uint8_t *)(uintptr_t)bytes, (const uint8_t *)(uintptr_t)bytes + size);
             compiled->shader.msl.clear(); // 后台编的时候再翻一遍，排队时不留一百多 KB 的源码
             compiled->shader.msl.shrink_to_fit();
         }
     }
     if (compiled->problem.empty() && !later && !compiled->compiled) {
-        if (compiled->shader.msl.empty()) { // 以前按后台编翻过、源码丢了
+        if (compiled->shader.msl.empty()) { // 以前按后台编翻过、源码丢了，或者翻译结果是从盘上拿的
             std::string error;
-            kdxil::translate(compiled->dxil.data(), compiled->dxil.size(), compiled->shader, error, compiled->options);
+            kdxil::Shader again;
+            kdxil::translate((const void *)(uintptr_t)bytes, (size_t)size, again, error, compiled->options);
+            compiled->shader.msl = std::move(again.msl);
         }
         compile_library(*compiled, bytes, size);
         compiled->dxil.clear();
@@ -1517,6 +1520,8 @@ static std::shared_ptr<CompiledShader> shader_translate(struct kgpu_pipeline_cre
 static id<MTLFunction> shader_compile(CompiledShader &compiled)
 {
     std::lock_guard<std::mutex> hold(compiled.building);
+    if (!compiled.compiled && compiled.problem.empty())
+        if (id<MTLFunction> kept = store_function(compiled.entry)) compiled.function = kept, compiled.compiled = compiled.keep = true;
     if (!compiled.compiled && compiled.problem.empty()) {
         std::string error;
         kdxil::Shader again;
@@ -1532,8 +1537,11 @@ static id<MTLFunction> shader_compile(CompiledShader &compiled)
 }
 static std::mutex mesh_lock;
 static std::map<std::string, id<MTLFunction>> mesh_functions;
-static id<MTLFunction> mesh_function(const std::string &source, unsigned version, std::string &problem)
+static id<MTLFunction> mesh_function(const std::string &source, unsigned version, std::string &problem, bool &keep)
 {
+    const std::string entry = entry_name(source, version);
+    keep = true; // 网格着色器很少，都存
+    if (id<MTLFunction> kept = store_function(entry)) return kept;
     {
         std::lock_guard<std::mutex> hold(mesh_lock);
         auto found = mesh_functions.find(source);
@@ -1543,9 +1551,9 @@ static id<MTLFunction> mesh_function(const std::string &source, unsigned version
     id<MTLLibrary> library;
     {
         CompileNote note("网格着色器库");
-        library = [device() newLibraryWithSource:@(source.c_str()) options:compile_options(version) error:&failed];
+        library = [device() newLibraryWithSource:with_entry(source, entry) options:compile_options(version) error:&failed];
     }
-    id<MTLFunction> function = [library newFunctionWithName:@"keainie_main"];
+    id<MTLFunction> function = [library newFunctionWithName:@(entry.c_str())];
     if (!function) {
         problem = std::string("网格着色器编不过：") + (failed.localizedDescription.UTF8String ?: "");
         if (getenv("KEAINIE_D3D12_COMPILE_LOG")) fprintf(stderr, "%s\n%s\n", problem.c_str(), source.c_str());
@@ -1569,10 +1577,91 @@ static MTLMeshRenderPipelineDescriptor *mesh_descriptor(MTLRenderPipelineDescrip
     m.alphaToCoverageEnabled = desc.alphaToCoverageEnabled;
     return m;
 }
-static id<MTLRenderPipelineState> mesh_state(MTLRenderPipelineDescriptor *desc, id<MTLFunction> mesh, id<MTLFunction> fragment, NSError **failed)
+static id<MTLRenderPipelineState> mesh_state(MTLRenderPipelineDescriptor *desc, id<MTLFunction> mesh, id<MTLFunction> fragment, bool keep, NSError **failed)
 {
+    std::vector<std::string> names = { mesh.name.UTF8String };
+    if (fragment) names.push_back(fragment.name.UTF8String);
+    const std::string key = store_render_key(desc, names[0], fragment ? names[1] : "", true);
+    if (id<MTLRenderPipelineState> kept = store_pipeline(key, "网格渲染管线", [&](StoreShelf &shelf) -> id<MTLRenderPipelineState> {
+            id<MTLFunction> first = [shelf.library newFunctionWithName:mesh.name], second = fragment ? [shelf.library newFunctionWithName:fragment.name] : nil;
+            if (!first || (fragment && !second)) return nil;
+            MTLMeshRenderPipelineDescriptor *m = mesh_descriptor(desc, first, second);
+            m.binaryArchives = @[ shelf.archive ];
+            return [device() newRenderPipelineStateWithMeshDescriptor:m options:MTLPipelineOptionFailOnBinaryArchiveMiss reflection:nil error:nil];
+        }))
+        return kept;
     CompileNote note("网格渲染管线");
-    return [device() newRenderPipelineStateWithMeshDescriptor:mesh_descriptor(desc, mesh, fragment) options:MTLPipelineOptionNone reflection:nil error:failed];
+    MTLMeshRenderPipelineDescriptor *m = mesh_descriptor(desc, mesh, fragment);
+    return store_build(key, names, keep,
+        [&](id<MTLBinaryArchive> from, NSError **why) {
+            m.binaryArchives = from ? @[ from ] : nil;
+            return [device() newRenderPipelineStateWithMeshDescriptor:m options:MTLPipelineOptionNone reflection:nil error:why];
+        },
+        [&](id<MTLBinaryArchive> into, NSError **why) { return [into addMeshRenderPipelineFunctionsWithDescriptor:m error:why]; }, failed);
+}
+// 普通的渲染管线、计算管线：先看存着的，没有再编函数、建管线
+static id<MTLRenderPipelineState> render_state(MTLRenderPipelineDescriptor *desc, CompiledShader &vs, CompiledShader *ps, std::string &problem)
+{
+    const std::string key = store_render_key(desc, vs.entry, ps ? ps->entry : "", false);
+    if (id<MTLRenderPipelineState> kept = store_pipeline(key, "渲染管线", [&](StoreShelf &shelf) -> id<MTLRenderPipelineState> {
+            MTLRenderPipelineDescriptor *d = [desc copy];
+            d.vertexFunction = [shelf.library newFunctionWithName:@(vs.entry.c_str())];
+            d.fragmentFunction = ps ? [shelf.library newFunctionWithName:@(ps->entry.c_str())] : nil;
+            if (!d.vertexFunction || (ps && !d.fragmentFunction)) return nil;
+            desc.vertexFunction = d.vertexFunction, desc.fragmentFunction = d.fragmentFunction; // 换着色器的诊断（swap_shader）拿它再建一条
+            d.binaryArchives = @[ shelf.archive ];
+            return [device() newRenderPipelineStateWithDescriptor:d options:MTLPipelineOptionFailOnBinaryArchiveMiss reflection:nil error:nil];
+        }))
+        return kept;
+    id<MTLFunction> v = shader_compile(vs), f = ps ? shader_compile(*ps) : nil;
+    if (!v || (ps && !f)) {
+        problem = !v ? vs.problem : ps->problem;
+        return nil;
+    }
+    desc.vertexFunction = v;
+    desc.fragmentFunction = f;
+    std::vector<std::string> names = { vs.entry };
+    if (ps) names.push_back(ps->entry);
+    NSError *failed = nil;
+    CompileNote note("渲染管线");
+    id<MTLRenderPipelineState> state = store_build(key, names, vs.keep || (ps && ps->keep),
+        [&](id<MTLBinaryArchive> from, NSError **why) {
+            desc.binaryArchives = from ? @[ from ] : nil;
+            return [device() newRenderPipelineStateWithDescriptor:desc error:why];
+        },
+        [&](id<MTLBinaryArchive> into, NSError **why) { return [into addRenderPipelineFunctionsWithDescriptor:desc error:why]; }, &failed);
+    desc.binaryArchives = nil; // 描述会留着（换着色器的诊断），别拉着那一格不放
+    if (!state) problem = failed.localizedDescription.UTF8String ?: "";
+    return state;
+}
+static id<MTLComputePipelineState> compute_state(CompiledShader &code, std::string &problem)
+{
+    if (id<MTLComputePipelineState> kept = store_pipeline(code.entry, "计算管线", [&](StoreShelf &shelf) -> id<MTLComputePipelineState> {
+            id<MTLFunction> function = [shelf.library newFunctionWithName:@(code.entry.c_str())];
+            if (!function) return nil; // 描述里填 nil，Metal 直接停掉程序
+            MTLComputePipelineDescriptor *d = [MTLComputePipelineDescriptor new];
+            d.computeFunction = function;
+            d.binaryArchives = @[ shelf.archive ];
+            return [device() newComputePipelineStateWithDescriptor:d options:MTLPipelineOptionFailOnBinaryArchiveMiss reflection:nil error:nil];
+        }))
+        return kept;
+    id<MTLFunction> function = shader_compile(code);
+    if (!function) {
+        problem = code.problem;
+        return nil;
+    }
+    MTLComputePipelineDescriptor *desc = [MTLComputePipelineDescriptor new];
+    desc.computeFunction = function;
+    NSError *failed = nil;
+    CompileNote note("计算管线");
+    id<MTLComputePipelineState> state = store_build(code.entry, { code.entry }, code.keep,
+        [&](id<MTLBinaryArchive> from, NSError **why) {
+            desc.binaryArchives = from ? @[ from ] : nil;
+            return [device() newComputePipelineStateWithDescriptor:desc options:MTLPipelineOptionNone reflection:nil error:why];
+        },
+        [&](id<MTLBinaryArchive> into, NSError **why) { return [into addComputePipelineFunctionsWithDescriptor:desc error:why]; }, &failed);
+    if (!state) problem = failed.localizedDescription.UTF8String ?: "";
+    return state;
 }
 static void later_failure(const char *what, const std::string &why)
 {
@@ -1650,15 +1739,9 @@ static unsigned pipeline_create(void *raw)
                 __weak KeainiePipeline *weak = pipeline; // 程序放掉了管线就不建；强引用会和 later 绕成圈
                 pipeline->later = std::make_shared<LaterBuild>();
                 pipeline->later->work = [weak, code] {
-                    id<MTLFunction> function = shader_compile(*code);
-                    if (!function) return later_failure("计算管线", code->problem);
-                    NSError *failed = nil;
-                    id<MTLComputePipelineState> state;
-                    {
-                        CompileNote note("计算管线");
-                        state = [device() newComputePipelineStateWithFunction:function error:&failed];
-                    }
-                    if (!state) return later_failure("计算管线", failed.localizedDescription.UTF8String ?: "");
+                    std::string problem;
+                    id<MTLComputePipelineState> state = compute_state(*code, problem);
+                    if (!state) return later_failure("计算管线", problem);
                     weak.compute = state;
                 };
                 later_add(pipeline->later);
@@ -1703,7 +1786,7 @@ static unsigned pipeline_create(void *raw)
             options.name_space = "kvs";
             bool done;
             {
-                CompileNote note("翻译", args->vs, args->vs_bytes);
+                CompileNote note("翻译（几何着色器的管线）", args->vs, args->vs_bytes);
                 done = kdxil::translate((const void *)(uintptr_t)args->vs, (size_t)args->vs_bytes, vs, error, options);
             }
             for (const kdxil::Resource &r : vs.resources) {
@@ -1712,7 +1795,7 @@ static unsigned pipeline_create(void *raw)
             }
             options.name_space = "kgs";
             if (done) {
-                CompileNote note("翻译", args->gs, args->gs_bytes);
+                CompileNote note("翻译（几何着色器的管线）", args->gs, args->gs_bytes);
                 done = kdxil::translate((const void *)(uintptr_t)args->gs, (size_t)args->gs_bytes, gs, error, options);
             }
             std::string problem = done ? "" : "翻不了：" + error;
@@ -1886,36 +1969,30 @@ static unsigned pipeline_create(void *raw)
             pipeline->later->work = [weak, desc, vs_code, ps_code, mesh_source, mesh_version] {
                 if (!mesh_source.empty()) {
                     std::string problem;
-                    id<MTLFunction> m = mesh_function(mesh_source, mesh_version, problem), f = ps_code ? shader_compile(*ps_code) : nil;
+                    bool keep;
+                    id<MTLFunction> m = mesh_function(mesh_source, mesh_version, problem, keep), f = ps_code ? shader_compile(*ps_code) : nil;
                     if (!m || (ps_code && !f)) return later_failure("网格渲染管线", !m ? problem : ps_code->problem);
                     NSError *failed = nil;
-                    id<MTLRenderPipelineState> state = mesh_state(desc, m, f, &failed);
+                    id<MTLRenderPipelineState> state = mesh_state(desc, m, f, keep, &failed);
                     if (!state) return later_failure("网格渲染管线", failed.localizedDescription.UTF8String ?: "");
                     weak.state = state;
                     return;
                 }
-                id<MTLFunction> v = shader_compile(*vs_code), f = ps_code ? shader_compile(*ps_code) : nil;
-                if (!v || (ps_code && !f)) return later_failure("渲染管线", !v ? vs_code->problem : ps_code->problem);
-                desc.vertexFunction = v;
-                desc.fragmentFunction = f;
-                NSError *failed = nil;
-                id<MTLRenderPipelineState> state;
-                {
-                    CompileNote note("渲染管线");
-                    state = [device() newRenderPipelineStateWithDescriptor:desc error:&failed];
-                }
-                if (!state) return later_failure("渲染管线", failed.localizedDescription.UTF8String ?: "");
+                std::string problem;
+                id<MTLRenderPipelineState> state = render_state(desc, *vs_code, ps_code.get(), problem);
+                if (!state) return later_failure("渲染管线", problem);
                 weak.state = state;
             };
         } else if (geometry) {
             std::string problem;
-            id<MTLFunction> m = mesh_function(mesh_source, mesh_version, problem);
+            bool keep;
+            id<MTLFunction> m = mesh_function(mesh_source, mesh_version, problem, keep);
             if (!m) {
                 say(args, @(problem.c_str()));
                 return STATUS_INVALID_PARAMETER;
             }
             NSError *failed = nil;
-            id<MTLRenderPipelineState> state = mesh_state(desc, m, fragment, &failed);
+            id<MTLRenderPipelineState> state = mesh_state(desc, m, fragment, keep, &failed);
             if (!state) {
                 say(args, [NSString stringWithFormat:@"Metal 建不出网格管线：%@", failed.localizedDescription]);
                 return STATUS_INVALID_PARAMETER;

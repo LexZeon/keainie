@@ -7,6 +7,7 @@
 # 适配器是谁、12_x 能不能建、各项功能；比的是每台机器都该一样的：工厂、建设备、命令队列、围栏、怎么摆（footprint）、
 # 描述符一格多大、清屏后回读的像素、设备没被摘掉、最后引用数归零。都一样答 0，最后一行打「D3D12 对的 / 比的」。
 set -u
+export KEAINIE_D3D12_SHADER_STORE=${KEAINIE_D3D12_SHADER_STORE-} # 不写进用户的着色器文件夹（存盘的比对是 store.sh）
 base=$1 ntdll=$2 work=$3
 here=$(cd "$(dirname "$0")" && pwd)
 repo=$(cd "$here/../.." && pwd)

@@ -261,6 +261,10 @@ D3D12/info_cas_null_texture	old=/0,0,0,0/0,0,0,0
 D3D12/across_read	close=00000000 wait=0 got=51000,51063/52000,52063/53000,53063/54000,54063/55000,55063/56000,56063 removed=00000000
 D3D12/across_write	close=00000000 wait=0 got=1007,1070/2007,2070/3007,3070/4007,4070/5007,5070/6007,6070 removed=00000000
 D3D12/across_both	close=00000000 wait=0 got=51007,51070/52007,52070/53007,53070/54007,54070/55007,55070/56007,56070 removed=00000000
+D3D12/pack_reads	close=00000000 three=9375d0a5 four=9f547305 middle=877f73e5 ends=e9cb1ae5 last=0d7ca2e5 tail=284e9565 before=979c1cc5
+D3D12/pack_rows	rows=66839945,fb3ecfe5,cd162325,bd63e365,c39933e5,8ed91ec5,f06d3b05,7b7575c5 removed=00000000
+D3D12/pack_halves	close=00000000 low=facd62fa high=ddde9634 less=46081 bits=1e23168c itself=2046 minus=087cc460
+D3D12/pack_canvas	close=00000000 wait=0 right=64/64 removed=00000000
 D3D12/strict_setup	root=00000000 pipeline=00000000 close=00000000 wait=0 removed=00000000
 D3D12/strict_compare	nan,1=3e0 1,nan=3e0 nan,nan=3e0 inf,inf=15a 0,-0=15a all=7305caa1
 D3D12/strict_max	nan,1=3f800000 1,nan=3f800000 nan,nan=7fc00000 nan,-inf=ff800000 all=dd1e6ac5

@@ -7,6 +7,7 @@
 # 四种情形：① 默认的门槛（20 秒）不误报；② 门槛 0.5 秒：半秒多就放行，围栏走到头，设备答挂起，后面再交的也不卡；
 # ③ 程序赖着不走：过了宽限被停掉（退出码 137）；④ 门槛设 0 是关掉。都对答 0，最后一行打「卡住的保险 对的 / 4」。
 set -u
+export KEAINIE_D3D12_SHADER_STORE=${KEAINIE_D3D12_SHADER_STORE-} # 不写进用户的着色器文件夹（存盘的比对是 store.sh）
 base=$1 ntdll=$2 work=$3
 here=$(cd "$(dirname "$0")" && pwd)
 repo=$(cd "$here/../.." && pwd)
