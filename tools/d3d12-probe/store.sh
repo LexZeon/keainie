@@ -55,14 +55,16 @@ rounds() { # 名字 [上限几兆]：--store 跑一遍，等它说建完了就�
     echo "$1：现编 $made 个库、$built 条管线，从盘上拿 $took 条，盘上 $files 格"
 }
 run 冷 "$shelf"
-cold_turned=$turned cold_built=$built
+cold_turned=$turned
 check 旧 清掉旧系统的文件夹 test ! -e "$shelf/keainie 0A0 旧的"
 check 旧 不碰别人的文件夹 test -e "$shelf/别人的/东西"
 check 旧 名字像的也只删自己写的 test -e "$shelf/keainie 备份/照片.txt" -a ! -e "$shelf/keainie 备份/$uuid.txt"
 run 热 "$shelf"
 check 热 从盘上拿 test "$took" -gt 50
 check 热 带几何着色器的也从盘上拿 test "$mesh" -gt 5
-check 热 不再现编 test "$made" -lt 20 -a "$built" -lt $((cold_built / 8)) # 退出前 0.2 秒里编的十几个存不下，每遍都重编；一条不差的看下面的「续」
+# 退出前 0.2 秒里编的存不下，每遍都重编；几条看机器快慢（量到过 1 条，也量到过 55 条），所以查的是重编的都在最后一成里。一条不差的看下面的「续」
+first=$(awk '/^取 / || (/^开始 / && /管线/ && !/翻译/) { n++; if (/^开始/ && !at) at = n } END { print n ? (at ? int(at * 100 / n) : 100) : 0 }' "$work/store-热.log")
+check 热 只重编退出前最后几样 test "$first" -ge 90
 check 热 不再翻译 test "$turned" = 0
 for one in "$shelf"/keainie*/*.metalarchive; do # 中间一个字节反过来
     size=$(stat -f %z "$one")

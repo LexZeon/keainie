@@ -8,6 +8,8 @@
 // 编：tools/d3d12-probe/build.sh <放哪>        跑：d3d12-probe.exe [--warp]（--warp 只用软件适配器）
 //     d3d12-probe.exe --long <z> [再待几毫秒]：只在本机用，交一个要 GPU 做很久的算，测「GPU 卡住的保险」（tools/d3d12-probe/hang.sh）
 #include <chrono>
+#include <map>
+#include <string>
 #include <vector>
 #include <initializer_list>
 #include <windows.h>
@@ -34,6 +36,7 @@
 #include "shaders/samples_dxil.h"
 #include "shaders/many_dxil.h"
 #include "shaders/cross_dxil.h"
+#include "shaders/strip_dxil.h"
 #include "shaders/wavesize_dxil.h"
 #include "shaders/rw_dxil.h"
 #include "shaders/ids_dxil.h"
@@ -13247,6 +13250,122 @@ static void cross_targets(ID3D12Device *device)
             line(name, "%s", said);
         }
 }
+// 索引条带断开值（IBStripCutValue，shaders/strip.hlsl）：五种图元、关着和两种断开值、两种索引宽，配着看断在哪。
+// 索引是 0 1 2 3 断 4 5 6 断 7 8 断 断 9 10 11：四个的、单数个的、凑不成一个的、连着断两回的都有，9 是单号，绕向从这里翻过来。
+// 每一行：画布上有哪些图元，写成 图元号:头一个顶点:几格
+static void strip_cuts(ID3D12Device *device)
+{
+    enum { PLAIN, BASE, CULL, INDIRECT, LATE, GEOMETRY, GEOMETRY_CULL, GEOMETRY_LATE };
+    static const struct { const char *name; D3D12_PRIMITIVE_TOPOLOGY topology; D3D12_PRIMITIVE_TOPOLOGY_TYPE type; } shapes[] = {
+        { "triangles", D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP, D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE }, { "lines", D3D_PRIMITIVE_TOPOLOGY_LINESTRIP, D3D12_PRIMITIVE_TOPOLOGY_TYPE_LINE },
+        { "list", D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST, D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE }, { "line_list", D3D_PRIMITIVE_TOPOLOGY_LINELIST, D3D12_PRIMITIVE_TOPOLOGY_TYPE_LINE },
+        { "points", D3D_PRIMITIVE_TOPOLOGY_POINTLIST, D3D12_PRIMITIVE_TOPOLOGY_TYPE_POINT },
+    };
+    static const char *const cuts[] = { "off", "ffff", "ffffffff" };
+    // word：索引里断开的地方写的数；wide：索引是不是 32 位的
+    static const struct { const char *name; UINT word; bool wide; } datas[] = { { "16", 0xffff, false }, { "32", 0xffffffff, true }, { "32_ffff", 0xffff, true } };
+    static const char *const ways[] = { "", "_base", "_cull", "_indirect", "_late", "_gs", "_gs_cull", "_gs_late" };
+    const UINT width = 64, height = 4, vertices = 65600;
+    UseKept keep;
+    ID3D12RootSignature *root = NULL;
+    ID3D12CommandSignature *signature = NULL;
+    D3D12_INDIRECT_ARGUMENT_DESC argument = {};
+    argument.Type = D3D12_INDIRECT_ARGUMENT_TYPE_DRAW_INDEXED;
+    const D3D12_COMMAND_SIGNATURE_DESC sig = { 20, 1, &argument, 0 };
+    ID3D12Resource *numbers = keep(make_buffer(device, D3D12_HEAP_TYPE_UPLOAD, vertices * 4, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_GENERIC_READ));
+    ID3D12Resource *order = keep(make_buffer(device, D3D12_HEAP_TYPE_UPLOAD, 1024, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_GENERIC_READ));
+    UINT *number = NULL;
+    BYTE *at = NULL;
+    if (!numbers || !order || FAILED(numbers->Map(0, NULL, (void **)&number)) || FAILED(order->Map(0, NULL, (void **)&at)) ||
+        FAILED(device->CreateRootSignature(0, vs_strip_dxil, sizeof vs_strip_dxil, IID_PPV_ARGS(&root))) || !keep(root) ||
+        FAILED(device->CreateCommandSignature(&sig, NULL, IID_PPV_ARGS(&signature))) || !keep(signature))
+        return line("cut", "setup failed");
+    for (UINT i = 0; i < vertices; i++) number[i] = i;
+    static const int pattern[] = { 0, 1, 2, 3, -1, 4, 5, 6, -1, 7, 8, -1, -1, 9, 10, 11 };
+    const UINT count = sizeof pattern / sizeof *pattern;
+    for (UINT d = 0; d < 3; d++)
+        for (UINT i = 0; i < count; i++) {
+            const UINT word = pattern[i] < 0 ? datas[d].word : (UINT)pattern[i];
+            const UINT16 half = (UINT16)word;
+            if (datas[d].wide) memcpy(at + d * 256 + i * 4, &word, 4);
+            else memcpy(at + d * 256 + i * 2, &half, 2);
+        }
+    static const UINT arguments[5] = { count, 1, 0, 0, 0 };
+    memcpy(at + 768, arguments, sizeof arguments);
+    const D3D12_INPUT_ELEMENT_DESC element = { "NUMBER", 0, DXGI_FORMAT_R32_UINT, 0, 0, D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0 };
+    for (const auto &shape : shapes)
+        for (UINT cut = 0; cut < 3; cut++)
+            for (UINT d = 0; d < 3; d++)
+                for (UINT way = PLAIN; way <= GEOMETRY_LATE; way++) {
+                    const bool strip = &shape < shapes + 2, line_like = shape.type != D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
+                    const bool fits = cut && (cut == 2) == datas[d].wide; // 断开值和索引一样宽：平常程序的写法，别的画法只在这里试
+                    if (way && way != GEOMETRY && (!strip || !fits)) continue;
+                    if ((way == CULL || way == GEOMETRY_CULL) && line_like) continue; // 线没有正反面
+                    if (way >= GEOMETRY && shape.type == D3D12_PRIMITIVE_TOPOLOGY_TYPE_POINT) continue;
+                    char name[64];
+                    snprintf(name, sizeof name, "cut_%s_%s_%s%s", shape.name, cuts[cut], datas[d].name, ways[way]);
+                    Submit gpu;
+                    UseKept own;
+                    UseViews colors;
+                    Staged back;
+                    ID3D12GraphicsCommandList *list = NULL;
+                    ID3D12PipelineState *paint = NULL;
+                    ID3D12Resource *canvas = own(make_resource(device, texture_desc(D3D12_RESOURCE_DIMENSION_TEXTURE2D, DXGI_FORMAT_R32G32_UINT, width, height, 1, 1, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET), D3D12_RESOURCE_STATE_RENDER_TARGET));
+                    if (!canvas || !gpu.open(device, D3D12_COMMAND_LIST_TYPE_DIRECT) || !colors.open(device, D3D12_DESCRIPTOR_HEAP_TYPE_RTV)) {
+                        line(name, "setup failed");
+                        continue;
+                    }
+                    D3D12_GRAPHICS_PIPELINE_STATE_DESC pso = use_drawing(root, { vs_strip_dxil, sizeof vs_strip_dxil }, { ps_strip_dxil, sizeof ps_strip_dxil }, DXGI_FORMAT_R32G32_UINT);
+                    pso.InputLayout = { &element, 1 };
+                    pso.PrimitiveTopologyType = shape.type;
+                    pso.IBStripCutValue = (D3D12_INDEX_BUFFER_STRIP_CUT_VALUE)cut;
+                    if (way == CULL || way == GEOMETRY_CULL) pso.RasterizerState.CullMode = D3D12_CULL_MODE_BACK;
+                    if (way >= GEOMETRY && line_like) pso.GS = { gs_strip_line_dxil, sizeof gs_strip_line_dxil };
+                    else if (way >= GEOMETRY) pso.GS = { gs_strip_dxil, sizeof gs_strip_dxil };
+                    const HRESULT made = device->CreateGraphicsPipelineState(&pso, IID_PPV_ARGS(&paint));
+                    if (FAILED(made) || !own(paint) || FAILED(device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, gpu.allocator, NULL, IID_PPV_ARGS(&list))) || !own(list)) {
+                        line(name, "hr=%08lx", made);
+                        continue;
+                    }
+                    device->CreateRenderTargetView(canvas, NULL, colors.at[0]);
+                    const float black[4] = {};
+                    const D3D12_VIEWPORT viewport = { 0, 0, (float)width, (float)height, 0, 1 };
+                    const D3D12_RECT scissor = { 0, 0, (LONG)width, (LONG)height };
+                    const D3D12_VERTEX_BUFFER_VIEW from = { numbers->GetGPUVirtualAddress(), vertices * 4, 4 };
+                    const UINT skip = way == LATE || way == GEOMETRY_LATE ? 2 : 0; // 从第三个索引画起
+                    const D3D12_INDEX_BUFFER_VIEW indices = { order->GetGPUVirtualAddress() + d * 256, count * (datas[d].wide ? 4u : 2u), datas[d].wide ? DXGI_FORMAT_R32_UINT : DXGI_FORMAT_R16_UINT };
+                    list->ClearRenderTargetView(colors.at[0], black, 0, NULL);
+                    list->SetGraphicsRootSignature(root), list->SetPipelineState(paint);
+                    list->SetGraphicsRoot32BitConstant(0, line_like, 0);
+                    list->RSSetViewports(1, &viewport), list->RSSetScissorRects(1, &scissor);
+                    list->OMSetRenderTargets(1, colors.at, FALSE, NULL);
+                    list->IASetPrimitiveTopology(shape.topology);
+                    list->IASetVertexBuffers(0, 1, &from), list->IASetIndexBuffer(&indices);
+                    if (way == INDIRECT) list->ExecuteIndirect(signature, 1, order, 768, NULL, 0);
+                    else list->DrawIndexedInstanced(count - skip, 1, skip, way == BASE ? 1 : 0, 0);
+                    barrier(list, canvas, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_COPY_SOURCE);
+                    const bool staged = stage_readback(device, list, canvas, 0, 1, back);
+                    const HRESULT closed = list->Close();
+                    const DWORD waited = SUCCEEDED(closed) ? gpu.run(list) : ~0u;
+                    if (!staged || waited || FAILED(back.buffer->Map(0, NULL, (void **)&back.mapped)) || !back.mapped) {
+                        line(name, "close=%08lx wait=%lu", closed, waited);
+                        continue;
+                    }
+                    std::map<std::pair<UINT, UINT>, UINT> seen;
+                    for (UINT y = 0; y < height; y++)
+                        for (UINT x = 0; x < width; x++) {
+                            const UINT *cell = (const UINT *)back.at(0, 0, y) + 2 * x;
+                            if (cell[0]) seen[{ cell[0] - 1, cell[1] - 1 }]++;
+                        }
+                    std::string said;
+                    for (const auto &one : seen) {
+                        char part[48];
+                        snprintf(part, sizeof part, "%s%u:%u:%u", said.empty() ? "" : " ", one.first.first, one.first.second, one.second);
+                        said += part;
+                    }
+                    line(name, "%s", said.empty() ? "nothing" : said.c_str());
+                }
+}
 // 256 条线程抢着给同一个数加一：读出来、换、没换成再读（平常的读，不是原子读）
 static void usual_again(ID3D12Device *device)
 {
@@ -13695,6 +13814,7 @@ int main(int argc, char **argv)
     sample_masks(device);
     bare_targets(device);
     cross_targets(device);
+    strip_cuts(device);
     many_conditions(device);
     many_passes(device);
     many_bundles(device);

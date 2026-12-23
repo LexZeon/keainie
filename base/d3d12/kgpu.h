@@ -169,6 +169,7 @@ struct kgpu_pipeline_create {
     uint64_t elements;                   /* struct kgpu_input_element 数组 */
     uint32_t element_count;
     uint32_t topology_type;              /* D3D12_PRIMITIVE_TOPOLOGY_TYPE */
+    uint32_t strip_cut;                  /* D3D12_INDEX_BUFFER_STRIP_CUT_VALUE：0 不断开，1 是 0xffff，2 是 0xffffffff */
     uint32_t target_formats[KGPU_MAX_TARGETS]; /* DXGI_FORMAT */
     uint32_t write_masks[KGPU_MAX_TARGETS];    /* D3D12_COLOR_WRITE_ENABLE：红 1 绿 2 蓝 4 透明 8 */
     uint32_t target_count;

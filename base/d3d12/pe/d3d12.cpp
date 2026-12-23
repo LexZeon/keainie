@@ -1477,7 +1477,6 @@ struct Device final : Com<Stub_ID3D12Device10> {
         const char *missing = NULL;
         if (desc->HS.pShaderBytecode || desc->DS.pShaderBytecode) missing = "CreateGraphicsPipelineState 带外壳、域着色器";
         else if (desc->StreamOutput.NumEntries) missing = "CreateGraphicsPipelineState 带流输出";
-        else if (desc->IBStripCutValue) missing = "CreateGraphicsPipelineState 带索引条带断开值";
         for (UINT i = 0; !missing && i < 8; i++) {
             const D3D12_RENDER_TARGET_BLEND_DESC &blend = desc->BlendState.RenderTarget[desc->BlendState.IndependentBlendEnable ? i : 0];
             if (blend.LogicOpEnable) missing = "CreateGraphicsPipelineState 带逻辑运算的混合"; // Metal 没有逻辑运算混合
@@ -1516,6 +1515,7 @@ struct Device final : Com<Stub_ID3D12Device10> {
         args.elements = (uint64_t)(uintptr_t)elements;
         args.element_count = desc->InputLayout.NumElements;
         args.topology_type = desc->PrimitiveTopologyType;
+        args.strip_cut = desc->IBStripCutValue;
         args.target_count = desc->NumRenderTargets;
         for (UINT i = 0; i < desc->NumRenderTargets; i++) {
             args.target_formats[i] = desc->RTVFormats[i];

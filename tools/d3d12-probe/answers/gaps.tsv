@@ -5,3 +5,22 @@ mask_half_cover_early	提前测深度、有原子操作的着色器里读 SV_Cov
 mask_forced_eight	ForcedSampleCount 8：苹果的显卡没有 8 倍采样
 mask_forced_shown	ForcedSampleCount 带着一个采样点的渲染目标：Metal 要两边一样
 mask_forced_some	同上，再加 SampleMask
+cut_line_list_ffff_16	成列表的图元也在断开值那里断（D3D11.3 规格 8.12，规格自己说没有程序会用）：Metal 的列表从不断开。带几何着色器的（自己读索引）是对的
+cut_line_list_ffff_32_ffff	同 cut_line_list_ffff_16
+cut_line_list_ffffffff_32	同 cut_line_list_ffff_16
+cut_lines_ffff_32	条带没设断开值、索引里又真有格式的最大值，或者断开值和索引不一样宽：Metal 的条带总在索引格式的最大值断开，关不掉。带几何着色器的是对的
+cut_lines_ffff_32_ffff	同 cut_lines_ffff_32
+cut_lines_ffffffff_16	同 cut_lines_ffff_32
+cut_lines_off_16	同 cut_lines_ffff_32
+cut_lines_off_32	同 cut_lines_ffff_32
+cut_list_ffff_16	同 cut_line_list_ffff_16
+cut_list_ffff_32_ffff	同 cut_line_list_ffff_16
+cut_list_ffffffff_32	同 cut_line_list_ffff_16
+cut_points_ffff_16	同 cut_line_list_ffff_16
+cut_points_ffff_32_ffff	同 cut_line_list_ffff_16
+cut_points_ffffffff_32	同 cut_line_list_ffff_16
+cut_triangles_ffff_32	同 cut_lines_ffff_32
+cut_triangles_ffff_32_ffff	同 cut_lines_ffff_32
+cut_triangles_ffffffff_16	同 cut_lines_ffff_32
+cut_triangles_off_16	同 cut_lines_ffff_32
+cut_triangles_off_32	同 cut_lines_ffff_32

@@ -1307,6 +1307,7 @@ static unsigned heap_memory(void *raw)
     bool mesh;
     std::vector<kdxil::Resource> geometry_resources;
     uint32_t gs_vertices, gs_instances;
+    uint32_t strip_cut; // 索引条带断开值：1 是 0xffff，2 是 0xffffffff
     int swapped; // 诊断用：换到第几份了（swap_shader）
     uint32_t weight;    // 计算着色器的 DXIL 有多少字节：猜它一次要做多久用（line_up）
     bool writes;        // 图形管线：有哪个着色器往可读写资源里写
@@ -2317,6 +2318,7 @@ static unsigned pipeline_create(void *raw)
         pipeline->vertex_resources = vs.resources;
         pipeline->fragment_resources = ps.resources;
         pipeline->mesh = geometry;
+        pipeline->strip_cut = args->strip_cut;
         pipeline->geometry_resources = gs.resources;
         pipeline->gs_vertices = gs.gs_input == 1 ? 1 : gs.gs_input == 2 ? 2 : 3;
         pipeline->gs_instances = gs.gs_instances;
@@ -2822,6 +2824,15 @@ struct Recorder {
         if (!facts.empty()) [render setMeshBytes:facts.data() length:facts.size() * 4 atIndex:kdxil::FACTS_SLOT];
         return true;
     }
+    // Metal 的条带总在索引格式的最大值断开，成列表的图元从不断开；D3D12 照管线的断开值（探针 cut_*）。平常的程序两样正好一样，
+    // 断开值和索引宽对不上的说一声（列在 answers/gaps.tsv）
+    void note_cut(uint32_t topology)
+    {
+        static bool said;
+        if (said || !pipeline->strip_cut || (topology != 3 && topology != 5) || (pipeline->strip_cut == 2) == (index.bytes == 4)) return;
+        said = true;
+        fprintf(stderr, "keainie-d3d12: 没做 索引条带断开值（%s）和索引宽（%u 位）对不上的条带，照索引宽断开\n", pipeline->strip_cut == 2 ? "0xffffffff" : "0xffff", index.bytes * 8);
+    }
     // 带几何着色器的画：一个线程组管一个输入图元的一个几何实例，组里自己读顶点、索引（mesh_entry 写的）。
     // 顶点缓冲、索引缓冲按 256 字节对齐绑上，零头和步长经 MESH_DRAW_SLOT 告诉着色器
     bool draw_mesh(uint32_t topology, uint32_t count, uint32_t instances, uint32_t first, int32_t base_vertex, uint32_t first_instance, bool indexed)
@@ -2856,6 +2867,8 @@ struct Recorder {
             d.index_offset = (uint32_t)(index.offset & 255);
             d.index32 = index.bytes == 4;
             d.index_size = index.size;
+            d.count = count;
+            d.cut = pipeline->strip_cut == 1 ? 0xffff : pipeline->strip_cut == 2 ? 0xffffffff : 0;
         } else {
             [render setMeshBuffer:blank_buffer() offset:0 atIndex:kdxil::MESH_INDEX_SLOT];
         }
@@ -5094,6 +5107,7 @@ static void encode(Encoding &job)
                     if (!r.draw_mesh(d->topology, d->index_count, d->instance_count, d->start_index, d->base_vertex, d->start_instance, true)) r.fail(args, op->op);
                     break;
                 }
+                r.note_cut(d->topology);
                 [r.render drawIndexedPrimitives:type indexCount:d->index_count indexType:r.index.type indexBuffer:r.index.buffer
                               indexBufferOffset:r.index.offset + (uint64_t)d->start_index * r.index.bytes instanceCount:d->instance_count
                                      baseVertex:d->base_vertex baseInstance:d->start_instance];
@@ -5201,6 +5215,7 @@ static void encode(Encoding &job)
                     r.fail(args, op->op);
                     break;
                 }
+                if (indexed) r.note_cut(ind->topology);
                 for (uint32_t i = 0; i < ind->max_count; i++) {
                     if (indexed)
                         [r.render drawIndexedPrimitives:type indexType:r.index.type indexBuffer:r.index.buffer indexBufferOffset:r.index.offset

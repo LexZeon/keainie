@@ -5009,8 +5009,10 @@ std::string mesh_entry(const Shader &vs, const Shader &gs, const std::vector<Mes
                     "static inline uint kw(const device uchar *b, uint at) { return uint(b[at]) | (uint(b[at + 1]) << 8) | (uint(b[at + 2]) << 16) | (uint(b[at + 3]) << 24); }\n"
                     "static inline uint kh(const device uchar *b) { return uint(b[0]) | (uint(b[1]) << 8); }\n"
                     "struct KeainieDraw {\n    uint prims, instances, first_instance, indexed;\n    uint first, index32, strip, layers;\n    int base_vertex;\n"
-                    "    uint index_offset;\n    uint index_size, viewports;\n    uint strides[" + std::to_string(MESH_VERTEX_SLOTS) + "], offsets[" + std::to_string(MESH_VERTEX_SLOTS) +
-                    "];\n    uint sizes[" + std::to_string(MESH_VERTEX_SLOTS) + "];\n};\n\n";
+                    "    uint index_offset;\n    uint index_size, viewports;\n    uint count, cut;\n    uint strides[" + std::to_string(MESH_VERTEX_SLOTS) + "], offsets[" + std::to_string(MESH_VERTEX_SLOTS) +
+                    "];\n    uint sizes[" + std::to_string(MESH_VERTEX_SLOTS) + "];\n};\n"
+                    "static inline uint kindex(constant KeainieDraw &kd, const device uchar *kib, uint i) // 过了索引缓冲视图的界：索引当 0\n{\n"
+                    "    return (i + 1u) * (kd.index32 ? 4u : 2u) > kd.index_size ? 0u : kd.index32 ? kw(kib, kd.index_offset + i * 4u) : kh(kib + kd.index_offset + i * 2u);\n}\n\n";
     o += vs.msl + "\n" + gs.msl + "\n";
     // 入口的参数：两边一样的（kfacts）共用，同名不同槽的几何着色器那边改名
     std::vector<std::string> params, vs_args, gs_args;
@@ -5118,16 +5120,24 @@ std::string mesh_entry(const Shader &vs, const Shader &gs, const std::vector<Mes
     for (const std::string &a : gs_args) ga += ", " + a;
     std::string ns = std::to_string(n), gi = std::to_string(gs.gs_instances);
     o += ")\n{\n    uint gsi = tg % " + gi + "u, rest = tg / " + gi + "u;\n    uint prim = rest % kd.prims, inst = rest / kd.prims;\n"
+         "    uint start = kd.strip ? prim : prim * " + ns + "u; // 这个图元从第几个索引起\n"
+         "    bool odd = kd.strip && (prim & 1u);\n"
+         "    if (kd.cut) { // 有断开值：图元号只数凑成了的，绕向从每一段的头上重新算，所以从头数到这一个（探针 cut_*_gs）\n"
+         "        uint run = 0u, whole = 0u, at = 0u;\n"
+         "        for (; at < kd.count; at++) {\n"
+         "            if (kindex(kd, kib, kd.first + at) == kd.cut) {\n                run = 0u;\n                continue;\n            }\n"
+         "            run++;\n"
+         "            if ((kd.strip ? run >= " + ns + "u : run % " + ns + "u == 0u) && whole++ == prim) break;\n"
+         "        }\n"
+         "        if (at >= kd.count) {\n            m.set_primitive_count(0u);\n            return;\n        }\n"
+         "        start = at + 1u - " + ns + "u;\n        odd = kd.strip && ((run - " + ns + "u) & 1u);\n"
+         "    }\n"
          "    kgs::KeainieIn vin[" + ns + "] = {};\n"
          "    for (uint k = 0; k < " + ns + "u; k++) {\n"
-         "        uint seq = kd.strip ? prim + k : prim * " + ns + "u + k;\n";
-    if (n == 3) o += "        if (kd.strip && (prim & 1u) && k > 0u) seq = prim + 3u - k; // 条带里单数个三角形：后两个顶点换过来，绕向和别的一样（探针 old_strip_in）\n";
+         "        uint seq = start + k;\n";
+    if (n == 3) o += "        if (odd && k > 0u) seq = start + 3u - k; // 条带里单数个三角形：后两个顶点换过来，绕向和别的一样（探针 old_strip_in）\n";
     o += "        uint vid = kd.first + seq;\n"
-         "        if (kd.indexed) {\n"
-         "            uint i = kd.first + seq, bytes = kd.index32 ? 4u : 2u; // 过了索引缓冲视图的界：索引当 0\n"
-         "            uint index = (i + 1u) * bytes > kd.index_size ? 0u : kd.index32 ? kw(kib, kd.index_offset + i * 4u) : kh(kib + kd.index_offset + i * 2u);\n"
-         "            vid = uint(int(index) + kd.base_vertex);\n"
-         "        }\n"
+         "        if (kd.indexed) vid = uint(int(kindex(kd, kib, vid)) + kd.base_vertex);\n"
          "        kvs::KeainieIn in = {};\n" + fetch +
          "        kvs::KeainieOut o = kvs::keainie_main(in, vid, kd.indexed ? uint(kd.base_vertex) : kd.first, kd.first_instance + inst, kd.first_instance" + va + ");\n" + link +
          "    }\n"

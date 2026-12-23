@@ -161,6 +161,7 @@ struct MeshDraw {
     int32_t base_vertex;
     uint32_t index_offset;                              // 索引缓冲从第几个字节起
     uint32_t index_size, viewports;                     // 索引缓冲视图几个字节；设了几个视口（视口号过界当 0）
+    uint32_t count, cut;                                // 一共几个索引；断开值，0 是不断开（断开值也管成列表的图元，D3D11.3 规格 8.12）
     uint32_t strides[MESH_VERTEX_SLOTS], offsets[MESH_VERTEX_SLOTS];
     uint32_t sizes[MESH_VERTEX_SLOTS];                  // 顶点缓冲视图几个字节：读过了界答 0（D3D 的输入装配就是这样）
 };
