@@ -1,0 +1,208 @@
+From: Keainie contributors
+Subject: [PATCH] winemac.drv: Don't show anything for a swap chain before its first frame.
+
+A new window with a Metal, Vulkan or Direct3D swap chain flashed black (later dark gray) until its
+first frame arrived. The menus of Steam did it every time they opened, since each one is a new window
+with a new swap chain. On Windows the user keeps seeing what was there before: what the program has
+painted with GDI, the window's background brush included, or, when it hasn't painted anything, the
+windows behind (measured on Windows Server 2025 with tools/first-frame of the Keainie repository).
+
+- The Metal layer had a black background. It has none now.
+- Creating the Metal view counted as drawing, which made the window opaque, with the system's window
+  color, long before there was anything to show. Now the first frame that is on screen does.
+- A window that hasn't drawn anything also became opaque when its size changed from empty.
+- Frames presented into an empty view (Chromium parks a closed menu that way, with a black 64x64
+  frame) were stretched over the whole window when it was shown again. The view stays hidden now until
+  the swap chain has a frame that can be seen.
+- A completely transparent window lets clicks through to the windows behind, which Windows doesn't.
+  A window that is waiting for its first frame gets a background that is invisible but not transparent.
+
+The presented handler keeps only a weak reference to the layer: it isn't called for a drawable that is
+never presented, and views and windows must not be released on Metal's threads. Nothing is added to a
+frame once the window has shown one.
+
+License: LGPL-2.1-or-later, the same as the files it changes.
+---
+--- a/dlls/winemac.drv/cocoa_window.h
++++ b/dlls/winemac.drv/cocoa_window.h
+@@ -100,7 +100,12 @@
+    shaped, or has a child window that meets those criteria. */
+ @property (readonly, nonatomic) BOOL presentsVisibleContent;
+ 
++/* Whether anything has been drawn since the window was ordered in. Until then
++   the window is transparent. */
++@property (readonly, nonatomic) BOOL drawnSinceShown;
++
+     - (NSInteger) minimumLevelForActive:(BOOL)active;
++    - (void) windowDidDrawContent;
+     - (void) updateFullscreen;
+ 
+     - (void) postKeyEvent:(NSEvent *)theEvent;
+--- a/dlls/winemac.drv/cocoa_window.m
++++ b/dlls/winemac.drv/cocoa_window.m
+@@ -426,6 +426,7 @@
+     - (BOOL) becameEligibleParentOrChild;
+     - (void) becameIneligibleChild;
+ 
++    - (void) willDrawContent;
+     - (void) windowDidDrawContent;
+ 
+ @end
+@@ -697,7 +698,8 @@
+         [self addSubview:view positioned:NSWindowBelow relativeTo:nil];
+         _metalView = view;
+ 
+-        [(WineWindow*)self.window windowDidDrawContent];
++        /* Nothing has been drawn yet. WineMetalLayer tells the window when the first frame is on screen. */
++        [(WineWindow*)self.window willDrawContent];
+ 
+         return _metalView;
+     }
+@@ -986,7 +988,6 @@
+         layer.device = _device;
+         layer.framebufferOnly = YES;
+         layer.magnificationFilter = kCAFilterNearest;
+-        layer.backgroundColor = CGColorGetConstantColor(kCGColorBlack);
+         layer.contentsScale = retina_on ? 2.0 : 1.0;
+         return layer;
+     }
+@@ -2070,6 +2071,7 @@
+     {
+         if (![self isOpaque] && !self.needsTransparency)
+         {
++            if (!drawnSinceShown) return;
+             self.shapeChangedSinceLastDraw = TRUE;
+             [[self contentView] setNeedsDisplay:YES];
+             [self setBackgroundColor:[NSColor windowBackgroundColor]];
+@@ -2082,6 +2084,8 @@
+             [self setBackgroundColor:[NSColor clearColor]];
+             [self setOpaque:NO];
+         }
++        else if (self.needsTransparency)
++            [self setBackgroundColor:[NSColor clearColor]];
+     }
+ 
+     - (void) setShape:(CGPathRef)newShape
+@@ -2780,6 +2784,14 @@
+         if (displayFlag)
+             [self setAutodisplay:YES];
+         [super setFrame:frameRect display:displayFlag animate:animateFlag];
++    }
++
++    /* The window has no content yet, so it has to stay transparent, but it must take the mouse, like every window
++     * on Windows. The system passes clicks through a window that is completely transparent. */
++    - (void) willDrawContent
++    {
++        if (![self isOpaque] && !self.needsTransparency)
++            [self setBackgroundColor:[NSColor colorWithWhite:0 alpha:1.0 / 255]];
+     }
+ 
+     - (void) windowDidDrawContent
+--- a/dlls/winemac.drv/d3dmetal_objc.h
++++ b/dlls/winemac.drv/d3dmetal_objc.h
+@@ -24,6 +24,9 @@
+ 
+ @interface WineMetalLayer : CAMetalLayer
+ 
++/* Whether a frame of this layer has been on screen in a view that wasn't empty. Set on the main thread. */
++@property (atomic) BOOL hasBeenSeen;
++
+ @end
+ 
+ #endif
+--- a/dlls/winemac.drv/d3dmetal_objc.m
++++ b/dlls/winemac.drv/d3dmetal_objc.m
+@@ -35,8 +35,43 @@
+ #pragma GCC diagnostic ignored "-Wdeclaration-after-statement"
+ 
+ 
++/* A weak reference that a block can keep: unlike a view or a window, it may be released on any thread. */
++@interface WineWeakLayer : NSObject
++{
++    id layer;
++}
++
++    - (id) initWithLayer:(WineMetalLayer*)aLayer;
++    - (WineMetalLayer*) layer;
++
++@end
++
++@implementation WineWeakLayer
++
++    - (id) initWithLayer:(WineMetalLayer*)aLayer
++    {
++        if ((self = [super init])) objc_storeWeak(&layer, aLayer);
++        return self;
++    }
++
++    - (void) dealloc
++    {
++        objc_storeWeak(&layer, nil);
++        [super dealloc];
++    }
++
++    - (WineMetalLayer*) layer
++    {
++        return objc_loadWeak(&layer);
++    }
++
++@end
++
++
+ @implementation WineMetalLayer
+ 
++    @synthesize hasBeenSeen;
++
+     /* Extend [CAMetalLayer nextDrawable] so client_surface_present() can be
+      * called for the corresponding client_surface.
+      */
+@@ -67,9 +102,48 @@
+             }
+         }
+ 
+-        return [super nextDrawable];
++        id<CAMetalDrawable> drawable = [super nextDrawable];
++        [self willPresent:drawable];
++        return drawable;
+     }
+ 
++    /* Until a frame can be seen, the window keeps showing what was there before: what has been painted with GDI,
++     * or, when nothing has been, the windows behind it. */
++    - (void) willPresent:(id<CAMetalDrawable>)drawable
++    {
++        NSView* view = (NSView *)self.delegate;
++        if (!drawable || ![view isKindOfClass:NSClassFromString(@"WineMetalView")]) return;
++
++        WineWindow* window = (WineWindow*)view.window;
++        if (![window isKindOfClass:NSClassFromString(@"WineWindow")]) window = nil;
++        if (self.hasBeenSeen && (!window || window.drawnSinceShown)) return;
++
++        /* The handler isn't called for a drawable that is never presented, so the block must not own the layer. */
++        WineWeakLayer* weak = [[WineWeakLayer alloc] initWithLayer:self];
++        [drawable addPresentedHandler:^(id<MTLDrawable> presented) {
++            dispatch_async(dispatch_get_main_queue(), ^{
++                [weak.layer wasPresented];
++            });
++        }];
++        [weak release];
++    }
++
++    /* On the main thread, where the program's changes of the size arrive some time after it has made them. */
++    - (void) wasPresented
++    {
++        NSView* view = (NSView *)self.delegate;
++        WineWindow* window = (WineWindow*)view.window;
++        BOOL empty = !view || NSIsEmptyRect(view.superview.frame);
++
++        /* A swap chain that has only drawn into an empty view was never seen. Hide the view, so that this frame isn't
++         * stretched over the window if it is shown and grows before the next frame arrives. Once a frame has been
++         * seen, the view stays: a minimized window is empty too, and shows its last frame when it is restored. */
++        if (!empty) self.hasBeenSeen = YES;
++        [view setHidden:!self.hasBeenSeen];
++        if (!empty && [window isKindOfClass:NSClassFromString(@"WineWindow")] && [window isVisible])
++            [window windowDidDrawContent];
++    }
++
+ @end
+ 
+ #endif

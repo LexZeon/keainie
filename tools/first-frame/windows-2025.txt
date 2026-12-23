@@ -1,0 +1,61 @@
+答 == show 100 3 fast
+答 show fast 0: [show 1] 38=00ffff 54=00ff00 [draw 101] 133=0000ff
+答 show fast 1: [show 1] 30=00ffff 63=00ff00 [draw 109] 141=0000ff
+答 show fast 2: [show 1] 31=00ffff 64=00ff00 [draw 110] 142=0000ff
+答 == show 100 3 null,fast
+答 show null,fast 0: [show 1] 37=00ffff [draw 116] 148=0000ff
+答 show null,fast 1: [show 1] 32=00ffff [draw 114] 142=0000ff
+答 show null,fast 2: [show 1] 31=00ffff [draw 110] 127=0000ff
+答 == show 100 3 late,fast
+答 show late,fast 0: [show 0] 29=00ff00 [draw 108] 140=0000ff
+答 show late,fast 1: [show 0] 31=00ff00 [draw 126] 143=0000ff
+答 show late,fast 2: [show 0] 31=00ff00 [draw 112] 142=0000ff
+答 == show 100 3 late,null,fast
+答 show late,null,fast 0: [show 0] 30=00ffff [draw 109] 140=0000ff
+答 show late,null,fast 1: [show 0] 32=00ffff [draw 113] 142=0000ff
+答 show late,null,fast 2: [show 0] 31=00ffff [draw 110] 127=0000ff
+答 == show 100 3 child,fast
+答 show child,fast 0: [show 1] 37=00ffff 54=00ff00 [draw 116] 148=0000ff
+答 show child,fast 1: [show 1] 32=00ffff 63=00ff00 [draw 126] 157=0000ff
+答 show child,fast 2: [show 1] 31=00ffff 47=00ff00 [draw 114] 142=0000ff
+答 == show 100 3 child,null,fast
+答 show child,null,fast 0: [show 1] 21=00ffff [draw 120] 148=0000ff
+答 show child,null,fast 1: [show 1] 31=00ffff [draw 114] 142=0000ff
+答 show child,null,fast 2: [show 1] 31=00ffff [draw 130] 158=0000ff
+答 == show 100 3 child,black,fast
+答 show child,black,fast 0: [show 1] 38=00ffff 54=000000 [draw 133] 164=0000ff
+答 show child,black,fast 1: [show 1] 31=00ffff 63=000000 [draw 110] 142=0000ff
+答 show child,black,fast 2: [show 1] 31=00ffff 63=000000 [draw 110] 127=0000ff
+答 == show 100 3 child,erase,fast
+答 show child,erase,fast 0: [show 1] 38=00ffff 54=ff0000 [draw 117] 148=0000ff
+答 show child,erase,fast 1: [show 1] 31=00ffff 47=ff0000 [draw 112] 142=0000ff
+答 show child,erase,fast 2: [show 1] 31=00ffff 63=ff0000 [draw 112] 142=0000ff
+答 == show 100 3 blt,null,fast
+答 show blt,null,fast 0: [show 1] 25=00ffff [draw 120] 150=0000ff
+答 show blt,null,fast 1: [show 1] 31=00ffff [draw 126] 172=0000ff
+答 show blt,null,fast 2: [show 1] 31=00ffff [draw 112] 142=0000ff
+答 == draw 0 3 null,fast
+答 draw null,fast 0: [draw 0] [show 1] 38=0000ff
+答 draw null,fast 1: [draw 0] [show 1] 31=0000ff
+答 draw null,fast 2: [draw 0] [show 1] 33=0000ff
+答 == show 100 3 grow,child,null,fast
+答 show grow,child,null,fast 0: [show 1] 32=00ffff [grow 112] [draw 112] 143=0000ff
+答 show grow,child,null,fast 1: [show 2] 32=00ffff [grow 127] [draw 127] 159=0000ff
+答 show grow,child,null,fast 2: [show 1] 32=00ffff [grow 128] [draw 129] 159=0000ff
+答 == show 100 3 zero,null,fast
+答 show zero,null,fast 0: [show 1] 38=00ffff [draw 104] 134=0000ff
+答 show zero,null,fast 1: [show 2] 30=00ffff [draw 108] 125=0000ff
+答 show zero,null,fast 2: [show 1] 47=00ffff [draw 128] 158=0000ff
+答 == show 100 2 park,child,null
+答 show park,child,null 0: [show 1] 37=00ffff [draw 118] 148=0000ff [hide 231] [park 232] 259=00ffff [show 450] 481=000000 [drop 560] [make 673] [draw 782] 798=ff0000
+答 show park,child,null 1: [show 1] 47=00ffff [draw 110] 127=0000ff [hide 237] [park 238] 269=00ffff [show 444] 475=000000 [drop 570] [make 697] [draw 824] 856=ff0000
+答 == show 100 2 swap,null
+答 show swap,null 0: [show 1] 37=00ffff [draw 102] 132=0000ff [drop 212] [make 325] [draw 450] 497=ff0000
+答 show swap,null 1: [show 1] 31=00ffff [draw 113] 142=0000ff [drop 236] [make 363] [draw 489] 521=ff0000
+答 == show 100 2 mini,null
+答 show mini,null 0: [show 1] 37=00ffff [draw 132] 164=0000ff [minimize 259] 290=00ffff [draw 371] [restore 591] 623=ff0000
+答 show mini,null 1: [show 1] 31=00ffff [draw 112] 142=0000ff [minimize 238] 268=00ffff [draw 347] [restore 569] 600=ff0000
+答 == show 100 3 child,black,noredir,fast
+答 show child,black,noredir,fast 0: [show 1] 38=00ffff 54=00ff00 [draw 118] 148=0000ff
+答 show child,black,noredir,fast 1: [show 1] 47=00ffff 79=00ff00 [draw 125] 157=0000ff
+答 show child,black,noredir,fast 2: [show 1] 31=00ffff 63=00ff00 [draw 126] 158=0000ff
