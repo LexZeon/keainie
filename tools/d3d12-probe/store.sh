@@ -8,8 +8,8 @@
 #   文件夹要清掉、别人的东西不许碰；换：翻译器的摘要不同的翻译结果不许读，一星期没用过的清掉；关：设成空的，什么都不写
 # 再用探针的 --store（同一条管线建两回，再建三条别的，末了被 kill -9 停掉）：
 #   断：四条都要存下、第二遍全拿得到（系统不许同一个档案白存一次，v5-71 因此断存过）；满：上限很小时丢的是最久没用的那格，
-#   别的程序正在写的半截文件不碰，搁了很久的清掉
-# 没考的：平常 15 毫秒的门槛（系统自己的缓存会接住，量不准）、一口气预先建的那一批单独装、只占一半
+#   别的程序正在写的半截文件不碰，搁了很久的清掉；预：预建的那批占过了一半，总数没满也要腾它（v5-90 以前不腾，以后都存不进）
+# 没考的：平常 15 毫秒的门槛（系统自己的缓存会接住，量不准）、一口气预先建的那一批单独装
 set -u
 base=$1 ntdll=$2 work=$3
 sort "$work/want.tsv" > "$work/store-want.tsv"
@@ -108,9 +108,9 @@ rounds 续
 check 续 四条都存下了 test "$made$built" = 00
 # 满：四条真的是 2020 年用的，再放一格 3 兆的 2019 年用的、一格新的；上限压到装不下，只该丢 2019 年那格
 folder=$(echo "$shelf"/keainie*)
-fake() { # 名字 字节数 日期
+fake() { # 名字 字节数 日期 [预建的=0]
     head -c "$2" /dev/zero > "$folder/$1.metalarchive"
-    printf 'keainie2 %s.metalarchive %s 0 0\nend' "$1" "$2" > "$folder/$1.txt"
+    printf 'keainie2 %s.metalarchive %s 0 %s\nend' "$1" "$2" "${4:-0}" > "$folder/$1.txt"
     touch -t "$3" "$folder/$1.txt"
 }
 for one in "$folder"/*.txt; do touch -t 202001010000 "$one"; done
@@ -124,6 +124,12 @@ check 满 丢最久没用的 test ! -e "$folder/旧格.txt" -a ! -e "$folder/旧
 check 满 别的都留着 test -e "$folder/新格.txt" -a "$made$built" = 00
 check 满 正在写的不碰 test -e "$folder/正在写.part"
 check 满 搁久了的清掉 test ! -e "$folder/搁久了.part"
+# 预：总数没满，可一口气预建的那批占过了一半（上限 6 兆，它 3.5 兆）：不腾的话，新的预建管线以后哪一局都存不进
+fake 预旧 2097152 201901010000 1
+fake 预新 1572864 202101010000 1
+rounds 预 6
+check 预 丢最久没用的预建 test ! -e "$folder/预旧.txt" -a ! -e "$folder/预旧.metalarchive"
+check 预 别的都留着 test -e "$folder/预新.txt" -a -e "$folder/新格.txt" -a "$made$built" = 00
 rm -rf "${work:?}/store"
 echo "存盘 $right / $total"
 [ "$right" = "$total" ]

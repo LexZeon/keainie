@@ -24,6 +24,7 @@
 #include <unordered_map>
 #include <unordered_set>
 #include <mutex>
+#include <shared_mutex>
 #include <pthread.h>
 #include <set>
 #include <strings.h>
@@ -74,29 +75,59 @@ static std::set<uint64_t> finished, gone;
 // 所以从描述符里拿对象一律问这张表，除了名的当没给（换全 0 的替身），不去碰那个地址（v5-69 以前直接拿来用，访问越界）
 static FILE *submit_log(void);
 enum class Alive : uint8_t { TEXTURE, BUFFER, SAMPLER };
-static os_unfair_lock alive_lock = OS_UNFAIR_LOCK_INIT;
-static std::unordered_map<uint64_t, Alive> alive;
+// 读得极多、改得很少的表用的锁：一条线程读的时候只锁自己那一格，改的人把每一格都锁上。编命令列表的几条线程绑每个资源都要查表，
+// 共用一把锁时每次绑从 2.8 微秒涨到 8.2 微秒，四条线程一起编反而比一条还慢（v5-90，影之刃零的战斗里量的）
+class ReadersLock {
+    struct alignas(128) Slot { os_unfair_lock lock = OS_UNFAIR_LOCK_INIT; }; // 各占各的缓存行
+    Slot slots[16];
+    static unsigned mine()
+    {
+        static std::atomic<unsigned> next;
+        static thread_local const unsigned slot = next++ % 16;
+        return slot;
+    }
+
+  public:
+    void lock_shared() { os_unfair_lock_lock(&slots[mine()].lock); }
+    void unlock_shared() { os_unfair_lock_unlock(&slots[mine()].lock); }
+    void lock() { for (Slot &one : slots) os_unfair_lock_lock(&one.lock); }
+    void unlock() { for (Slot &one : slots) os_unfair_lock_unlock(&one.lock); }
+};
+struct Known {
+    Alive kind;
+    void *views; // 缓冲的类型视图那个单子（KeainieTypedViews，缓冲自己拿着），还没有就是空的。系统取附在对象上的东西也是一把全进程的锁
+};
+static ReadersLock alive_lock;
+static std::unordered_map<uint64_t, Known> alive;
 static uint64_t enlist(id object, Alive kind)
 {
     const uint64_t handle = (uint64_t)(uintptr_t)(__bridge void *)object;
-    os_unfair_lock_lock(&alive_lock);
-    alive[handle] = kind;
-    os_unfair_lock_unlock(&alive_lock);
+    std::lock_guard<ReadersLock> hold(alive_lock);
+    alive[handle] = { kind, nullptr };
     return handle;
+}
+static void remember_views(id object, void *views)
+{
+    std::lock_guard<ReadersLock> hold(alive_lock);
+    auto at = alive.find((uint64_t)(uintptr_t)(__bridge void *)object);
+    if (at != alive.end()) at->second.views = views;
 }
 static void strike(id object)
 {
-    os_unfair_lock_lock(&alive_lock);
+    std::lock_guard<ReadersLock> hold(alive_lock);
     alive.erase((uint64_t)(uintptr_t)(__bridge void *)object);
-    os_unfair_lock_unlock(&alive_lock);
 }
-static id from_descriptor(uint64_t handle, Alive kind)
+static id from_descriptor(uint64_t handle, Alive kind, void **views = nullptr)
 {
     id object = nil;
-    os_unfair_lock_lock(&alive_lock);
-    auto at = alive.find(handle);
-    if (at != alive.end() && at->second == kind) object = (__bridge id)(void *)(uintptr_t)handle; // 锁里就拿住：别的线程正要放也等得到
-    os_unfair_lock_unlock(&alive_lock);
+    {
+        std::shared_lock<ReadersLock> hold(alive_lock);
+        auto at = alive.find(handle);
+        if (at != alive.end() && at->second.kind == kind) {
+            object = (__bridge id)(void *)(uintptr_t)handle; // 锁里就拿住：别的线程正要放也等得到
+            if (views) *views = at->second.views;
+        }
+    }
     static std::atomic<unsigned> stale;
     if (!object && handle && stale < 40)
         if (FILE *file = submit_log()) { // 诊断：头 40 回记下来
@@ -173,11 +204,11 @@ struct HeapRange {
     void *heap; // 不持有：堆放掉时从表里拿掉
 };
 static std::map<uint64_t, HeapRange> heaps_by_address;
-static std::mutex address_lock;
+static ReadersLock address_lock;
 
 static id<MTLBuffer> find_range(uint64_t address, uint64_t &first, uint64_t &bytes) // 连同它从哪起、多长
 {
-    std::lock_guard<std::mutex> hold(address_lock);
+    std::shared_lock<ReadersLock> hold(address_lock);
     auto in = heaps_by_address.upper_bound(address);
     if (in != heaps_by_address.begin() && address - (--in)->first < in->second.bytes) {
         first = in->first;
@@ -823,7 +854,7 @@ struct TypedView {
 @end
 static id<MTLBuffer> blank_buffer(void);
 // first 答从视图的第几个元素起，count 答看几个。空视图的替身：count 是 0，取哪一个都在外面，读到 0、写不进去、问尺寸答 0
-static id<MTLTexture> typed_view(id<MTLBuffer> buffer, uint32_t dxgi, uint64_t offset, uint32_t size, bool write, uint32_t &first, uint32_t &count)
+static id<MTLTexture> typed_view(id<MTLBuffer> buffer, uint32_t dxgi, uint64_t offset, uint32_t size, bool write, uint32_t &first, uint32_t &count, void *known = nullptr)
 {
     first = count = 0;
     if (!buffer) return nil;
@@ -834,13 +865,14 @@ static id<MTLTexture> typed_view(id<MTLBuffer> buffer, uint32_t dxgi, uint64_t o
     else count = (uint32_t)MIN((size ? MIN((uint64_t)size, buffer.length - offset) : buffer.length - offset) / bytes, (uint64_t)kdxil::TYPED_WINDOW);
     first = (uint32_t)(offset / bytes % kdxil::TYPED_WINDOW);
     const uint64_t window = offset / bytes / kdxil::TYPED_WINDOW;
-    KeainieTypedViews *views = objc_getAssociatedObject(buffer, &typed_views_key);
+    KeainieTypedViews *views = known ? (__bridge KeainieTypedViews *)known : objc_getAssociatedObject(buffer, &typed_views_key);
     if (!views) {
         @synchronized(buffer) { // 两个线程一起头一次来
             views = objc_getAssociatedObject(buffer, &typed_views_key);
             if (!views) {
                 views = [KeainieTypedViews new];
                 objc_setAssociatedObject(buffer, &typed_views_key, views, OBJC_ASSOCIATION_RETAIN);
+                remember_views(buffer, (__bridge void *)views);
             }
         }
     }
@@ -947,7 +979,7 @@ static unsigned buffer_create(void *raw)
     args->gpu_address = buffer.gpuAddress;
     args->buffer = give(buffer, Alive::BUFFER);
     {
-        std::lock_guard<std::mutex> hold(address_lock);
+        std::lock_guard<ReadersLock> hold(address_lock);
         if (!args->heap || !whole_heap((id<MTLHeap>)borrow(args->heap), args->offset, args->gpu_address))
             by_address[args->gpu_address] = { MAX(args->bytes, (uint64_t)1), (__bridge void *)buffer };
     }
@@ -963,7 +995,7 @@ static void forget(id object) // 放掉之前：从各张表里除名，断开�
         blank_count = blanks.size();
     }
     if ([object conformsToProtocol:@protocol(MTLBuffer)]) {
-        std::lock_guard<std::mutex> hold(address_lock);
+        std::lock_guard<ReadersLock> hold(address_lock);
         auto at = by_address.find(((id<MTLBuffer>)object).gpuAddress);
         if (at != by_address.end() && at->second.buffer == (__bridge void *)object) by_address.erase(at);
     }
@@ -972,7 +1004,7 @@ static void forget(id object) // 放掉之前：从各张表里除名，断开�
             std::lock_guard<std::mutex> hold(blank_lock);
             heap_taken.erase((__bridge void *)object);
         }
-        std::lock_guard<std::mutex> hold(address_lock);
+        std::lock_guard<ReadersLock> hold(address_lock);
         for (auto at = heaps_by_address.begin(); at != heaps_by_address.end(); ++at)
             if (at->second.heap == (__bridge void *)object) {
                 heaps_by_address.erase(at);
@@ -1046,6 +1078,8 @@ static bool submit_split(void)
 //   passes <几帧>      同 time，但计算不一次一次地拆开，照平时那样一个编码器装一串（量并排跑的好处只能用它）
 //   order <数>         计算怎么排先后，临时换掉 KEAINIE_D3D12_CONCURRENT（见 compute_order）
 //   tidy <数>          省不省小过程，临时换掉 KEAINIE_D3D12_TIDY（见 tidy）
+//   encoders <数>      1 是命令列表都在交的那条线程上编，更大的是都分给几条线程（见 EncodeLoad）
+//   cost <几帧>        接下来几帧里翻命令串的时间分到每一种命令、每一道手续头上，记进同名加 .costs 的文件（见 Cost）
 //   fresh <0|1>        从现在起编的着色器当成系统没存过（量「第一次用」的停顿，见 compile_library）
 //   always <着色器名字> 用到这个着色器的画，深度测试改成总是通过（分清是深度没对上，还是颜色算错）
 static std::mutex control_lock;
@@ -1053,6 +1087,8 @@ static std::atomic<int> control_timing{ 0 };  // 还要记几帧
 static std::atomic<bool> control_split{ true }; // 每次计算各算一段
 static std::atomic<int> control_order{ -1 };
 static std::atomic<int> control_tidy{ -1 };
+static std::atomic<int> control_encoders{ -1 };
+static std::atomic<int> control_costing{ 0 }; // 还要记几帧
 static std::atomic<bool> control_fresh{ false };
 static FILE *control_times;
 static std::set<uint64_t> control_always;
@@ -1066,6 +1102,41 @@ static std::string control_name(const char *tail)
     const char *log = getenv("KEAINIE_D3D12_SUBMIT_LOG");
     return log && *log ? std::string(log) + tail : std::string();
 }
+static int control_cost_frames;
+// 翻命令串的处理器时间花在哪：一个线程同一时刻只在一样上，换一样就把刚才那段记到前一样头上，所以合起来正好是总数
+static struct { const char *name; std::atomic<uint64_t> spent, times; } cost_table[80];
+static thread_local int cost_now;
+static thread_local uint64_t cost_since;
+static int cost_named(const char *name) // 编译时写死的几个名字，用地址认
+{
+    for (int i = 64; i < 80; i++) {
+        if (cost_table[i].name == name) return i;
+        if (!cost_table[i].name) {
+            static std::mutex adding;
+            std::lock_guard<std::mutex> hold(adding);
+            if (!cost_table[i].name) cost_table[i].name = name;
+            if (cost_table[i].name == name) return i;
+        }
+    }
+    return 0;
+}
+static int cost_turn(int next, bool back = false) // back：里头那样做完了，换回外头那样，不算又做了一次
+{
+    const uint64_t now = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+    if (cost_since) cost_table[cost_now].spent += now - cost_since;
+    if (!back) cost_table[next].times++;
+    cost_since = now;
+    return std::exchange(cost_now, next);
+}
+struct Cost {
+    int before = -1;
+    explicit Cost(const char *name) { if (name && control_costing > 0) before = cost_turn(cost_named(name)); }
+    ~Cost()
+    {
+        if (before >= 0) cost_turn(before, true);
+        if (!before) cost_since = 0; // 最外头的做完了：到下一条列表以前的空闲不算
+    }
+};
 static void control_frame(void) // 每次显示一帧调一回
 {
     static std::string path = control_name(".ctl");
@@ -1079,6 +1150,14 @@ static void control_frame(void) // 每次显示一帧调一回
         fprintf(control_times, "帧\n");
         fflush(control_times);
     }
+    if (control_costing > 0 && !--control_costing)
+        if (FILE *to = fopen(control_name(".costs").c_str(), "a")) {
+            fprintf(to, "账 %d 帧\n", control_cost_frames);
+            for (int i = 0; i < 80; i++)
+                if (uint64_t times = cost_table[i].times.exchange(0), spent = cost_table[i].spent.exchange(0); times)
+                    fprintf(to, "%d %s %llu %llu\n", i, cost_table[i].name ?: "-", (unsigned long long)times, (unsigned long long)spent);
+            fclose(to);
+        }
     if (stat(path.c_str(), &now) || (now.st_mtimespec.tv_sec == seen.tv_sec && now.st_mtimespec.tv_nsec == seen.tv_nsec)) return;
     seen = now.st_mtimespec;
     FILE *from = fopen(path.c_str(), "r");
@@ -1087,6 +1166,7 @@ static void control_frame(void) // 每次显示一帧调一回
     control_always.clear();
     control_order = -1;
     control_tidy = -1;
+    control_encoders = -1;
     control_fresh = false;
     char word[64];
     unsigned long long key;
@@ -1095,6 +1175,8 @@ static void control_frame(void) // 每次显示一帧调一回
         else if (!strcmp(word, "always") && fscanf(from, "%llx", &key) == 1) control_always.insert(key);
         else if (!strcmp(word, "order") && fscanf(from, "%llu", &key) == 1) control_order = (int)key;
         else if (!strcmp(word, "tidy") && fscanf(from, "%llu", &key) == 1) control_tidy = (int)key;
+        else if (!strcmp(word, "encoders") && fscanf(from, "%llu", &key) == 1) control_encoders = (int)key;
+        else if (!strcmp(word, "cost") && fscanf(from, "%llu", &key) == 1) control_cost_frames = (int)key, control_costing = (int)key;
         else if (!strcmp(word, "fresh") && fscanf(from, "%llu", &key) == 1) control_fresh = key != 0;
         else if ((!strcmp(word, "time") || !strcmp(word, "passes")) && fscanf(from, "%llu", &key) == 1) {
             control_split = word[0] == 't';
@@ -1354,6 +1436,7 @@ static unsigned heap_memory(void *raw)
     bool picks_view, picks_layer; // 着色器自己说用第几个视口；顶点着色器自己说画到第几层（几何着色器说的不算，见 kdxil::LAYERS_SLOT）
     uint32_t strip_cut; // 索引条带断开值：1 是 0xffff，2 是 0xffffffff
     int swapped; // 诊断用：换到第几份了（swap_shader）
+    std::map<int, id> kept; // 同上，第几份 → 建好的：换回来不用再编；换下来的可能还在显卡上用着
     uint32_t weight;    // 计算着色器的 DXIL 有多少字节：猜它一次要做多久用（line_up）
     bool writes;        // 图形管线：有哪个着色器往可读写资源里写
     uint32_t commutes;  // 计算着色器换着次序做也一样（kdxil::Shader::commutes）
@@ -1388,10 +1471,9 @@ static const char *swap_folder(void)
 }
 static void swap_shader(KeainiePipeline *pipeline)
 {
-    struct Other { struct timespec seen; id<MTLFunction> function; int serial; };
+    struct Other { struct timespec seen; id<MTLFunction> function; int serial; std::map<std::string, std::pair<int, id<MTLFunction>>> tried; };
     static std::mutex lock;
     static std::map<uint64_t, Other> others;
-    static NSMutableArray *kept = [NSMutableArray new]; // 换下来的可能还在显卡上用着
     uint64_t key = pipeline->shader_keys[pipeline->is_compute ? 0 : 1];
     char path[1200];
     snprintf(path, sizeof path, "%s/%016llx.metal", swap_folder(), (unsigned long long)key);
@@ -1403,21 +1485,32 @@ static void swap_shader(KeainiePipeline *pipeline)
     if (now.st_mtimespec.tv_sec != other.seen.tv_sec || now.st_mtimespec.tv_nsec != other.seen.tv_nsec) {
         other.seen = now.st_mtimespec;
         NSString *source = [NSString stringWithContentsOfFile:@(path) encoding:NSUTF8StringEncoding error:&failed];
-        id<MTLLibrary> library = source ? [device() newLibraryWithSource:source options:compile_options(31) error:&failed] : nil;
-        if (id<MTLFunction> function = [library newFunctionWithName:@"keainie_main"]) other.function = function, other.serial++;
-        fprintf(submit_log(), "换 %016llx %s\n", (unsigned long long)key, library ? "好" : failed.localizedDescription.UTF8String ?: "读不了");
+        auto &tried = other.tried[source.UTF8String ?: ""];
+        if (!tried.second) {
+            id<MTLLibrary> library = source ? [device() newLibraryWithSource:source options:compile_options(32) error:&failed] : nil;
+            tried = { (int)other.tried.size(), [library newFunctionWithName:@"keainie_main"] };
+            fprintf(submit_log(), "换 %016llx %s\n", (unsigned long long)key, library ? "好" : failed.localizedDescription.UTF8String ?: "读不了");
+        }
+        if (tried.second) other.serial = tried.first, other.function = tried.second;
     }
     if (!other.function || pipeline->swapped == other.serial) return;
     pipeline->swapped = other.serial;
     failed = nil; // 编得过、只有警告时这里也不是空的
+    __strong id &ready = pipeline->kept[other.serial];
+    if (!pipeline->kept[0]) pipeline->kept[0] = pipeline->is_compute ? (id)pipeline.compute : (id)pipeline.state;
+    if (ready) {
+        if (pipeline->is_compute) pipeline.compute = ready;
+        else pipeline.state = ready;
+        return;
+    }
     if (pipeline->is_compute) {
         id<MTLComputePipelineState> state = [device() newComputePipelineStateWithFunction:other.function error:&failed];
-        if (state) [kept addObject:pipeline.compute], pipeline.compute = state;
+        if (state) pipeline.compute = ready = state;
     } else if (pipeline.recipe) {
         MTLRenderPipelineDescriptor *desc = [pipeline.recipe copy];
         desc.fragmentFunction = other.function;
         id<MTLRenderPipelineState> state = [device() newRenderPipelineStateWithDescriptor:desc error:&failed];
-        if (state) [kept addObject:pipeline.state], pipeline.state = state;
+        if (state) pipeline.state = ready = state;
     }
     if (failed) fprintf(submit_log(), "换不上 %016llx %s\n", (unsigned long long)key, failed.localizedDescription.UTF8String);
 }
@@ -1587,6 +1680,19 @@ static std::shared_ptr<CompiledShader> compiled_shader(uint64_t bytes, uint64_t 
 
 #include "store.h"
 
+// 照翻译器说的最低版本编（见 kdxil::Shader::msl_version）。它少报了、这一版里没有的写法，编不过就按 3.1 再来一次，并且说一声：
+// 不出声的话只会慢一点，谁也不知道该去补哪一处
+static id<MTLLibrary> library_from(NSString *source, unsigned version, bool keeps_nan, NSError **failed)
+{
+    id<MTLLibrary> library = [device() newLibraryWithSource:source options:compile_options(version, keeps_nan) error:failed];
+    if (library || version >= 31) return library;
+    NSString *why = (*failed).localizedDescription;
+    library = [device() newLibraryWithSource:source options:compile_options(31, keeps_nan) error:failed];
+    static std::atomic<unsigned> told;
+    if (library && told++ < 3) fprintf(stderr, "keainie-d3d12: 着色器按 Metal %u.%u 版编不过，按 3.1 版编过了（翻译器少报了版本）：%s\n", version / 10, version % 10, why.UTF8String ?: "");
+    return library;
+}
+
 // 苹果那边编着色器库：翻出来的源码交给系统。调之前拿着 compiled->building，源码在 compiled->shader.msl
 static void compile_library(CompiledShader &compiled, uint64_t note_bytes, uint64_t note_size)
 {
@@ -1601,7 +1707,7 @@ static void compile_library(CompiledShader &compiled, uint64_t note_bytes, uint6
     const CFAbsoluteTime started = CFAbsoluteTimeGetCurrent();
     {
         CompileNote note("着色器库", note_bytes, note_size);
-        library = [device() newLibraryWithSource:source options:compile_options(compiled.shader.msl_version, compiled.shader.keeps_nan) error:&failed];
+        library = library_from(source, compiled.shader.msl_version, compiled.shader.keeps_nan, &failed);
     }
     if (library) {
         compiled.keep = (CFAbsoluteTimeGetCurrent() - started) * 1000 >= store.slow;
@@ -1671,6 +1777,7 @@ static std::mutex later_lock;
 static std::condition_variable later_wake;
 static std::deque<std::weak_ptr<LaterBuild>> later_queue; // 管线放掉了就不用建了
 static std::atomic<uint32_t> later_failed{ 0 };
+static thread_local bool later_worker; // 这条线程是后台建管线的：几条一起在建，一条里头就不再分
 static void later_run(const std::shared_ptr<LaterBuild> &build) // 拿到 phase 1 的线程调
 {
     @autoreleasepool {
@@ -1716,6 +1823,7 @@ static void later_add(const std::shared_ptr<LaterBuild> &build)
         for (int i = 0; i < later_threads(); i++) {
             std::thread([] {
                 pthread_set_qos_class_self_np(QOS_CLASS_UTILITY, 0); // 比画画、程序自己的线程让一步
+                later_worker = true;
                 for (;;) {
                     std::shared_ptr<LaterBuild> build;
                     {
@@ -1811,6 +1919,19 @@ static id<MTLFunction> shader_compile(CompiledShader &compiled)
     }
     return compiled.function;
 }
+// 两个着色器一起编。都没编过的时候（一招头一次出，程序当场等着要），一个接一个就是白等短的那一个：60 毫秒接着 150 毫秒
+static void shader_compile_both(CompiledShader &one, CompiledShader &other)
+{
+    if (later_worker) return;
+    dispatch_group_t group = dispatch_group_create();
+    dispatch_group_async(group, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        @autoreleasepool {
+            shader_compile(one);
+        }
+    });
+    shader_compile(other);
+    dispatch_group_wait(group, DISPATCH_TIME_FOREVER);
+}
 static std::mutex mesh_lock;
 static std::map<std::string, id<MTLFunction>> mesh_functions;
 static id<MTLFunction> mesh_function(const std::string &source, unsigned version, bool keeps_nan, std::string &problem, bool &keep)
@@ -1827,7 +1948,7 @@ static id<MTLFunction> mesh_function(const std::string &source, unsigned version
     id<MTLLibrary> library;
     {
         CompileNote note("网格着色器库");
-        library = [device() newLibraryWithSource:with_entry(source, entry) options:compile_options(version, keeps_nan) error:&failed];
+        library = library_from(with_entry(source, entry), version, keeps_nan, &failed);
     }
     id<MTLFunction> function = [library newFunctionWithName:@(entry.c_str())];
     if (!function) {
@@ -1965,6 +2086,7 @@ static id<MTLRenderPipelineState> render_state(MTLRenderPipelineDescriptor *desc
             return [device() newRenderPipelineStateWithDescriptor:d options:MTLPipelineOptionFailOnBinaryArchiveMiss reflection:nil error:nil];
         }))
         return kept;
+    if (ps) shader_compile_both(vs, *ps);
     id<MTLFunction> v = shader_compile(vs), f = ps ? shader_compile(*ps) : nil;
     if (!v || (ps && !f)) {
         problem = !v ? vs.problem : ps->problem;
@@ -2082,7 +2204,6 @@ static std::shared_ptr<CompiledShader> only_mask(uint32_t mask)
     one = std::make_shared<CompiledShader>();
     if (mask == NO_PIXELS) one->shader.msl = "#include <metal_stdlib>\nusing namespace metal;\nfragment void keainie_main() {}\n";
     else one->shader.msl = "#include <metal_stdlib>\nusing namespace metal;\nstruct KeainieOut { uint mask [[sample_mask]]; };\nfragment KeainieOut keainie_main() { return { " + std::to_string(mask) + "u }; }\n";
-    one->shader.msl_version = 31;
     one->entry = entry_name(one->shader.msl, one->shader.msl_version, false);
     one->translated = true;
     compile_library(*one, 0, 0);
@@ -2108,7 +2229,7 @@ static id<MTLRenderPipelineState> cut_state(MTLRenderPipelineDescriptor *desc, s
     if (state) return state;
     MeshSource source;
     kdxil::cut_entries(source.object, source.mesh);
-    source.payload = 16, source.version = kdxil::Shader().msl_version;
+    source.payload = 16, source.version = 30;
     return state = mesh_state(plain, source, nothing->function, problem);
 }
 static_assert(kdxil::COUNTED_BUFFER == KGPU_DESCRIPTOR_COUNTED_BUFFER, "着色器照这个数认带计数器的格子");
@@ -2338,7 +2459,7 @@ static unsigned pipeline_create(void *raw)
         }
         MeshSource mesh_source;
         kdxil::PatchEntry patch;
-        mesh_source.version = MAX(vs.msl_version, gs.msl_version), mesh_source.keeps_nan = vs.keeps_nan || gs.keeps_nan;
+        mesh_source.version = MAX(30u, MAX(vs.msl_version, gs.msl_version)), mesh_source.keeps_nan = vs.keeps_nan || gs.keeps_nan;
         for (const kdxil::Shader &h : hull) mesh_source.version = MAX(mesh_source.version, h.msl_version), mesh_source.keeps_nan |= h.keeps_nan;
         if (geometry) {
             std::vector<std::string> missing;
@@ -3647,6 +3768,7 @@ struct Recorder {
 
     void end_render()
     {
+        Cost cost(render ? "收渲染编码器" : nullptr);
         pass_chain(render);
         if (render) {
             [render endEncoding];
@@ -3662,6 +3784,7 @@ struct Recorder {
     id<MTLFence> steps;
     void end_compute()
     {
+        Cost cost(computer_encoder ? "收计算编码器" : nullptr);
         pass_chain(computer_encoder);
         if (computer_encoder) {
             if (order && !chain) { // chain 已经让每个编码器都等前一个
@@ -3678,6 +3801,7 @@ struct Recorder {
         end_render();
         end_blit();
         if (!computer_encoder) {
+            Cost cost("开计算编码器");
             rinse();
             order = compute_order();
             forget_compute();
@@ -3810,7 +3934,9 @@ struct Recorder {
         case KGPU_DESCRIPTOR_BUFFER:
         case KGPU_DESCRIPTOR_RW_BUFFER:
             if (r.shape == 10) { // 类型缓冲：格式在描述符里
-                f.texture = f.held = typed_view(from_descriptor(d->object, Alive::BUFFER), d->format, d->offset, d->size, d->kind == KGPU_DESCRIPTOR_RW_BUFFER, f.first, f.size);
+                void *views = nullptr;
+                const id<MTLBuffer> under = from_descriptor(d->object, Alive::BUFFER, &views);
+                f.texture = f.held = typed_view(under, d->format, d->offset, d->size, d->kind == KGPU_DESCRIPTOR_RW_BUFFER, f.first, f.size, views);
                 f.kind = f.texture ? Found::TEXTURE : Found::NOTHING;
                 f.missing = "类型缓冲的视图建不出，或者缓冲已经放掉了";
                 break;
@@ -4105,6 +4231,7 @@ struct Recorder {
         Root &root = roots[0];
         if (!plans[0]) plans[0] = plan_for(pipeline, root.signature), afresh[0] = true;
         if (!afresh[0] && !root.changed) return true; // 从上一次画到现在什么都没换
+        Cost cost(afresh[0] ? "从头绑画" : "接着绑画");
         const bool all = afresh[0];
         afresh[0] = true; // 中途没绑成，或者是网格那条路（它绑到网格阶段，不记）：下一次从头来
         if (pipeline->mesh) return bind_mesh() && bind(FRAGMENT, root, pipeline->fragment_resources, plans[0]->fragment, &pipeline->fragment_heaps, true);
@@ -4120,6 +4247,7 @@ struct Recorder {
         Root &root = roots[1];
         if (!plans[1]) plans[1] = plan_for(compute_pipeline, root.signature), afresh[1] = true;
         if (!afresh[1] && !root.changed) return true;
+        Cost cost(afresh[1] ? "从头绑计算" : "接着绑计算");
         const bool all = afresh[1];
         afresh[1] = true;
         if (!bind(COMPUTE, root, compute_pipeline->compute_resources, plans[1]->first, &compute_pipeline->compute_heaps, all)) return false;
@@ -4129,6 +4257,7 @@ struct Recorder {
     }
     void apply_compute() // 计算管线设到编码器上
     {
+        Cost cost("换算的管线");
         if (swap_folder()) swap_shader(compute_pipeline);
         id<MTLComputePipelineState> state = compute_pipeline.compute;
         if (bound_compute == (__bridge const void *)state) return;
@@ -4137,6 +4266,7 @@ struct Recorder {
     }
     void end_blit()
     {
+        Cost cost(blit ? "收拷贝编码器" : nullptr);
         pass_chain(blit);
         if (blit) {
             [blit endEncoding];
@@ -4149,6 +4279,7 @@ struct Recorder {
         end_render();
         end_compute();
         if (!blit) {
+            Cost cost("开拷贝编码器");
             rinse();
             blit = [commands blitCommandEncoder];
             copied = true;
@@ -4207,6 +4338,7 @@ struct Recorder {
     }
     void apply_pipeline()
     {
+        Cost cost(render ? "换画的管线" : nullptr);
         if (!pipeline) applied = nil; // 设了一条没建成的：这期间换的顶点缓冲绑不了，换回来时要从头绑
         if (!render || !pipeline) return;
         if (swap_folder()) swap_shader(pipeline);
@@ -4256,6 +4388,7 @@ struct Recorder {
         if (render) return true;
         end_blit();
         end_compute();
+        Cost cost("开渲染编码器");
         MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
         NSUInteger pass_length = 0;
         bool flat = false, even = true;
@@ -4935,6 +5068,7 @@ static void encode(Encoding &job)
     struct kgpu_execute *args = &job.args;
     @autoreleasepool {
         const CFTimeInterval came = job.came;
+        Cost whole("开头");
         Recorder own;
         Recorder &r = job.recorder ? *job.recorder : own;
         if (job.recorder) r.next_part(job.commands);
@@ -4993,6 +5127,7 @@ static void encode(Encoding &job)
                     continue;
                 }
             }
+            if (whole.before >= 0) cost_turn(op->op < 64 ? op->op : 0); // 编到一半才开账的这一条不记
             switch (op->op) {
             case KGPU_OP_CLEAR_COLOR: {
                 const struct kgpu_op_clear_color *clear = (const struct kgpu_op_clear_color *)op;
@@ -5817,6 +5952,7 @@ static void encode(Encoding &job)
         r.end_blit();
         r.end_compute();
         r.rinse();
+        Cost tail("收尾");
         std::vector<Recorder::LateResolve> late = std::move(r.late);
         if (!job.ticket) { // Present：等画布可能等很久，编好了才占位置，不堵着别的队列后面的活
             std::lock_guard<std::mutex> order(commit_lock);
@@ -5878,7 +6014,7 @@ static void encode(Encoding &job)
     }
 }
 
-// 最多几条列表同时编；1 是都在交的那个线程上一条一条编。KEAINIE_D3D12_ENCODERS 可以改（比对、查毛病用）
+// 分出去编时最多几条列表同时编。KEAINIE_D3D12_ENCODERS 可以改（比对、查毛病用）：1 是都在交的那个线程上一条一条编，更大的是总分出去
 static unsigned encoders()
 {
     static const unsigned count = [] {
@@ -5896,6 +6032,33 @@ static size_t encode_apart()
     }();
     return bytes;
 }
+// 命令列表在交的那条线程上编，还是分给几条线程。分出去一条要慢一半以上（冷的缓存、小核、醒一次线程）：影之刃零的战斗里一帧当场编 14 毫秒，
+// 分给四条合起来 23 毫秒，显卡反而多等 1 毫秒，还和程序自己的线程抢核，三轮来回切都是当场编的稳（58.8 对 57.4 帧，v5-90）。
+// 所以跟得上就当场编；交的那条线程九成的时间都在编了，才分出去（一帧要编 19 毫秒的场面，v5-70）。
+// 两种状态用同一把尺：当场编时量出一个字节的命令要多久，分出去以后照来了多少字节折算。
+// 每条队列各有一条线程在交，各记各的。算的是处理器时间：编的途中等一下、被别的线程抢走一会儿，不是活多
+static thread_local struct EncodeLoad {
+    uint64_t since = 0, spent = 0, bytes = 0, timed = 0; // 这一段：从几时起、当场编花了多久、来了多少字节、其中当场编的
+    double each = 0;                                     // 当场编一个字节几纳秒
+    bool behind = false;
+
+    void note(size_t size, uint64_t took, uint64_t now) // took 是 0：分出去编的
+    {
+        if (!since) since = now;
+        bytes += size;
+        if (took) spent += took, timed += size;
+        if (now - since < 200000000) return;
+        if (timed * 2 > bytes) each = (double)spent / (double)timed;
+        behind = (double)bytes * each / (double)(now - since) > (behind ? 0.8 : 0.9);
+        since = now, spent = bytes = timed = 0;
+    }
+    bool apart() const
+    {
+        static const bool told = getenv("KEAINIE_D3D12_ENCODERS") || getenv("KEAINIE_D3D12_ENCODE_BYTES");
+        if (const int asked = control_encoders; asked > 0) return asked > 1;
+        return encoders() > 1 && (told || behind);
+    }
+} encode_load;
 
 // 新建的贴图清成 0（见 blank）：自己占一个号、占一个位置，后面交的都排在它后面。答最后一回清的是哪一号
 static uint64_t settle_blanks()
@@ -6038,13 +6201,13 @@ static void submit_part(struct kgpu_execute *args, const uint8_t *at, const uint
             wait_sent(before);
         }
         job->alone = submit_split() || control_timing > 0 || control_listing || swap_folder();
-        const bool apart = !recorder && !job->alone && !present && encoders() > 1 && (size_t)(end - at) >= encode_apart();
+        const bool apart = !recorder && !job->alone && !present && encode_load.apart() && (size_t)(end - at) >= encode_apart();
         static dispatch_semaphore_t room;
         static dispatch_queue_t workers;
         if (apart) {
             static dispatch_once_t once;
             dispatch_once(&once, ^{
-                room = dispatch_semaphore_create(encoders());
+                room = dispatch_semaphore_create(MAX(encoders(), 2u));
                 workers = dispatch_queue_create("keainie-d3d12-encode", dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_CONCURRENT, QOS_CLASS_USER_INTERACTIVE, 0));
             });
             dispatch_semaphore_wait(room, DISPATCH_TIME_FOREVER); // 先有了线程再占位置：占了位置的都在编，等「前面的都交了」就一定等得到
@@ -6112,6 +6275,7 @@ static void submit_part(struct kgpu_execute *args, const uint8_t *at, const uint
         }
         if (apart) {
             args->ticket = job->ticket;
+            encode_load.note((size_t)(end - at), 0, now_ns());
             job->copy.assign(job->at, job->end);
             job->at = job->copy.data(), job->end = job->at + job->copy.size();
             dispatch_async(workers, ^{
@@ -6119,7 +6283,9 @@ static void submit_part(struct kgpu_execute *args, const uint8_t *at, const uint
                 dispatch_semaphore_signal(room);
             });
         } else {
+            const uint64_t began = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID);
             encode(*job);
+            if (!present && !job->alone) encode_load.note((size_t)(end - at), MAX(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - began, 1ull), now_ns());
             args->ticket = job->ticket;
             take_skipped(args);
         }
@@ -6128,7 +6294,7 @@ static void submit_part(struct kgpu_execute *args, const uint8_t *at, const uint
 
 // 交一条列表。D3D12 的每条列表开头什么都没设（文档「Creating and recording command lists and bundles」），谁也不看前一条留下的状态，
 // 所以几条可以同时翻成 Metal：在队列里先占好位置（MTLCommandBuffer 的 enqueue，文档说 GPU 照占位置的先后做），再各找一个线程去编，
-// 哪条先编完都行。影之刃零刚进关卡那段一帧要编 19 毫秒，一条线程编不过来，帧率就卡在它上面（v5-70）
+// 哪条先编完都行。什么时候分见 EncodeLoad
 static unsigned execute(void *raw)
 {
     struct kgpu_execute *args = (struct kgpu_execute *)raw;

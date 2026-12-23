@@ -12,6 +12,11 @@ SOURCE = os.path.join(HERE, "../../base/d3d12")
 MAC, STORE, TRANSLATOR, OLD, WINDOWS = "unix/gpu.mm", "unix/store.h", "dxil/dxil.cpp", "dxil/shex.h", "pe/d3d12.cpp"
 # 名字、哪个文件、原来的那句、改坏的那句、抓不到是为什么（没有就是必须抓到）
 CASES = [
+    ('分不分出去编：来回不留一截', MAC, '(behind ? 0.8 : 0.9)', '0.9', None),
+    ('分不分出去编：分出去以后也重新量', MAC, 'if (timed * 2 > bytes) each =', 'each =', None),
+    ('登记表：不看是哪一种', MAC, 'if (at != alive.end() && at->second.kind == kind) {', 'if (at != alive.end()) {', None),
+    ('登记表：视图的单子不答', MAC, 'if (views) *views = at->second.views;', '', None),
+    ('着色语言版本：报低了不退', MAC, 'if (library || version >= 31) return library;', 'return library;', None),
     ('矩形：没看是第几级的大小', MAC,
      'wide = (int32_t)MAX(w.texture.width >> w.mip, (NSUInteger)1), high',
      'wide = (int32_t)MAX(w.texture.width, (NSUInteger)1), high',
@@ -112,6 +117,13 @@ CASES = [
     ('全局一致：只看最里面那层圈', TRANSLATOR, 'for (unsigned b : loop_body[h]) // 每一层都看', 'for (unsigned b : loop_body[h]) if (std::none_of(loop_body.begin(), loop_body.end(), [&](const std::set<unsigned> &other) { return other.count(b) && other.size() < loop_body[h].size(); })) // 每一层都看', None),
 ]
 WHOLE = [
+    ('着色语言版本：贴图原子不往上报', TRANSLATOR,
+     's.msl_version = std::max(s.msl_version, 31u);\n                std::string target, elem = component(r->element);\n                if (!texture_target(*r, inst, 3, target)) return;',
+     'std::string target, elem = component(r->element);\n                if (!texture_target(*r, inst, 3, target)) return;', None),
+    ('着色语言版本：比较交换不往上报', TRANSLATOR,
+     's.msl_version = std::max(s.msl_version, 31u);\n                std::string target, elem = component(r->element);\n                if (!texture_target(*r, inst, 2, target)) return;',
+     'std::string target, elem = component(r->element);\n                if (!texture_target(*r, inst, 2, target)) return;', None),
+    ('着色语言版本：网格着色器不往上报', MAC, 'MAX(30u, MAX(vs.msl_version, gs.msl_version))', 'MAX(vs.msl_version, gs.msl_version)', None),
     ('掩码：原子操作一个采样点数一回', TRANSLATOR, 'put = "sample == ctz(kcover)"', 'put = "true"', None),
     ('掩码：总是第 0 个采样点数', TRANSLATOR, 'put = "sample == ctz(kcover)"', 'put = "sample == 0u"', None),
     ('掩码：丢弃以后还写', TRANSLATOR, 'const std::string turn = "kput && !kgone";', 'const std::string turn = "kput";', None),
@@ -223,6 +235,14 @@ WHOLE = [
     ('断开值：条带跨块的照列表数', TRANSLATOR, 'whole += kd.strip ? max(after, n - 1u)', 'whole += false ? max(after, n - 1u)', None),
     ('断开值：没有的图元照画', TRANSLATOR, 'if (prim >= kd.cuts[0].x) return false;', '', '块里找不到，数到头一样答没有；这一句只是省事'),
     ('原子的先后：不说要写', MAC, 'if (writes) will_write(stage, texture);', '', None),
+    ('抄来的数组：起点不算', TRANSLATOR, 'row = std::to_string(from.row) + "u + ";', 'row = "0u + ";', None),
+    ('抄来的数组：每转挪几行不算', TRANSLATOR, '(from.step == 1 ? "" : " * " + std::to_string(from.step) + "u")', '""', None),
+    ('抄来的数组：每转三格的列不算', TRANSLATOR, '+ i + " % " + wide + "])"', '+ i + " % 1u])"', None),
+    ('抄来的数组：两块缓冲当一块', TRANSLATOR, ' || source != found.source)', ')', None),
+    ('抄来的数组：转了向的照收', TRANSLATOR, 'if (cell.second != first + cell.first) return false;', '(void)cell;', None),
+    ('抄来的数组：不认堆里取的', TRANSLATOR, 'int_constant(taken->args[0]) != 218) return false;', 'int_constant(taken->args[0]) != 9999) return false;', '只是照旧建数组，答案一样'),
+    ('抄来的数组：没抄满的照收', TRANSLATOR, 'if (last.extra[yes ? 0 : 1] != turning) return !left;', 'if (last.extra[yes ? 0 : 1] != turning) return true;', '没抄过的格读到什么没有规定，出不了题；拦着是因为常量缓冲可能没那么大，显卡会缺页'),
+    ('抄来的数组：有时候才抄的照收', TRANSLATOR, 'sure = sure && b != turning && dom.above(turning, b);', 'sure = sure && b != turning;', '同上：没抄的时候读到什么没有规定；拦着是因为那时候句柄可能根本是坏的'),
     ('类型缓冲：不加起点', TRANSLATOR, '" ? " + i + " + " + first + " : "', '" ? " + i + " + 0u * " + first + " : "', None),
     ('类型缓冲：过了界的不拦', TRANSLATOR, 'return "(" + i + " < " + typed_count(r) + " ? "', 'return "(" + i + " < max(" + typed_count(r) + ", ~0u) ? "', None),
     ('类型缓冲：堆里取的不拦', TRANSLATOR, 'fact(r, FACT_COUNT) : "(" + r.heap + ".size >> ("', 'fact(r, FACT_COUNT) : "(~0u >> 0u * " + r.heap + ".size >> ("', None),

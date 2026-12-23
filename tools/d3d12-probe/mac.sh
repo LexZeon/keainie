@@ -61,7 +61,7 @@ bad=0
 for ((turn = 0; turn < ${TIMES:-1}; turn++)); do
     run ''
     if [ "${WAYS:-}" = 1 ]; then
-        for how in CONCURRENT=0 CONCURRENT=2 ENCODERS=1 ENCODE_BYTES=0 TIDY=0 TICK_BLOCK=64; do
+        for how in CONCURRENT=0 CONCURRENT=2 ENCODERS=4 ENCODE_BYTES=0 TIDY=0 TICK_BLOCK=64; do
             export "KEAINIE_D3D12_$how"
             run "-$how"
             unset "KEAINIE_D3D12_${how%%=*}"
@@ -76,4 +76,6 @@ for ((turn = 0; turn < ${TIMES:-1}; turn++)); do
     fi
     "$here/judge.sh" "$work" "$only_windows" || bad=1
 done
+# 翻译器少报了着色语言的版本：退到 3.1 编得过，答案也对，只是慢，不查就没人知道
+if grep -ah '少报了版本' "$work"/stderr*.txt | cut -c1-300 | sort -u | grep .; then bad=1; fi
 exit $bad

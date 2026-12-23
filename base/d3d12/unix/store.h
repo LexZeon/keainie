@@ -253,10 +253,22 @@ static void store_open(void) // 头一次用到时：看一遍文件夹，把目
             used -= shelf->bytes;
             found.pop_back();
         }
+        // 预建的那批最多占一半（store_take），占满了总数却没满的，上面不会腾：以后哪一局预建的都存不进，每局重编。单独再腾一回
+        // （翻译器一换着色语言版本，旧的全用不上了，就卡在这里，v5-90）
+        uint64_t rushed = 0;
+        for (const Found &one : found) rushed += one.shelf->rush ? one.shelf->bytes : 0;
+        if (rushed >= limit / 2)
+            for (size_t i = found.size(); i-- > 0 && rushed > limit / 8 * 3;) {
+                const auto shelf = found[i].shelf;
+                if (!shelf->rush) continue;
+                unlink(shelf->index.c_str()), unlink(shelf->archive_file.c_str());
+                used -= shelf->bytes, rushed -= shelf->bytes;
+                found.erase(found.begin() + (long)i);
+            }
         store_open_names(folder);
         std::lock_guard<std::mutex> hold(store.lock);
+        store.rushed = rushed;
         for (const Found &one : found) {
-            if (one.shelf->rush) store.rushed += one.shelf->bytes;
             for (const std::string &name : one.shelf->functions) store.functions.emplace(name, one.shelf);
             for (const std::string &name : one.shelf->pipelines) store.pipelines.emplace(name, one.shelf);
         }

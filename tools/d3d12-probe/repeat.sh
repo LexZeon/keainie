@@ -11,7 +11,7 @@ sort "$work/want.tsv" > "$work/repeat-want.tsv"
 # shellcheck source=tools/d3d12-probe/rows.sh
 . "$(cd "$(dirname "$0")" && pwd)/rows.sh"
 running=()
-for how in CONCURRENT=1 CONCURRENT=0 CONCURRENT=2 ENCODERS=1 ENCODE_BYTES=0 TIDY=0 TICK_BLOCK=64; do
+for how in CONCURRENT=1 CONCURRENT=0 CONCURRENT=2 ENCODERS=4 ENCODE_BYTES=0 TIDY=0 TICK_BLOCK=64; do
     (
         room="$work/repeat-$how" bad=0
         mkdir -p "$room"

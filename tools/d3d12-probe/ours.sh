@@ -18,10 +18,10 @@ cp "$work/probe/d3d12-probe.exe" "$work/run/"
 for dll in dxgi d3d12; do ln -sf "$work/ours/x86_64-windows/$dll.dll" "$work/run/$dll.dll"; done
 (cd "$work/run" && timeout 60 "$base" --ntdll-start "$ntdll" ./d3d12-probe.exe 2> "$work/stderr.txt" | tr -d '\r' > "$work/ours.tsv")
 # 换几种跑法各跑一遍，答案该一模一样。计算平时能并排就并排（gpu.mm 的 compute_order）：一个接一个的（0）、只听程序屏障的（2）；
-# 长的命令列表平时换线程、几条同时编（gpu.mm 的 execute）：全在一条线程上编的（ENCODERS=1）、多短都换线程编的（ENCODE_BYTES=0）；
+# 命令列表平时在交的那条线程上编，跟不上了才分给几条线程（gpu.mm 的 EncodeLoad）：长的总分出去的（ENCODERS=4）、多短都分出去的（ENCODE_BYTES=0）；
 # 省小过程、挪次序的几样全关的（gpu.mm 的 tidy，TIDY=0）；一块只给 64 个计时的格子、走得到「抄出来还格子」那条路的（TICK_BLOCK=64）
 rm -f "$work"/ours-*.tsv
-for how in CONCURRENT=0 CONCURRENT=2 ENCODERS=1 ENCODE_BYTES=0 TIDY=0 TICK_BLOCK=64; do
+for how in CONCURRENT=0 CONCURRENT=2 ENCODERS=4 ENCODE_BYTES=0 TIDY=0 TICK_BLOCK=64; do
     (cd "$work/run" && env "KEAINIE_D3D12_$how" timeout 60 "$base" --ntdll-start "$ntdll" ./d3d12-probe.exe 2> "$work/stderr-$how.txt" | tr -d '\r' > "$work/ours-$how.tsv")
 done
 grep -a '没做' "$work/stderr.txt"

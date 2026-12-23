@@ -660,10 +660,78 @@ static void many_views()
     check("类型缓冲的视图", made == 4 && !bad && resident_count() == start, text);
 }
 
+// 命令列表分不分出去编（EncodeLoad）：当场编的占多少时间看得准，分出去以后照字节折算；来回之间留一截，不来回跳
+static void loads()
+{
+    EncodeLoad load;
+    uint64_t now = 1;
+    // 一秒：每毫秒来一条 1000 字节的，当场编要 cost 微秒
+    const auto second = [&](double cost, bool inside) {
+        for (int i = 0; i < 1000; i++) load.note(1000, inside ? (uint64_t)(cost * 1000) : 0, now += 1000000);
+        return load.behind;
+    };
+    const auto rate = [&](size_t size) {
+        for (int i = 0; i < 1000; i++) load.note(size, 0, now += 1000000);
+        return load.behind;
+    };
+    check("编得过来的当场编", !second(500, true), "");
+    check("没到九成的当场编", !second(850, true), "");
+    check("编不过来的分出去", second(950, true), "");
+    check("分出去以后一样多的活不收回来", rate(1000), "");
+    check("只少一点不收回来", rate(890), "");
+    check("活少了收回来", !rate(700), "");
+    check("收回来以后不马上又分出去", !second(850, true), "");
+}
+
+// 读得多改得少的锁：几条线程一直查，一条一直登记、除名，查到的种类不许错，除了名的查不到
+static void readers()
+{
+    std::atomic<bool> stop{ false };
+    std::atomic<unsigned> bad{ 0 }, seen{ 0 };
+    NSMutableArray *kept = [NSMutableArray new];
+    for (int i = 0; i < 64; i++) [kept addObject:[NSObject new]];
+    const auto handle = [&](int i) { return (uint64_t)(uintptr_t)(__bridge void *)kept[(NSUInteger)i]; };
+    for (int i = 0; i < 32; i++) enlist(kept[(NSUInteger)i], i % 2 ? Alive::BUFFER : Alive::TEXTURE);
+    std::vector<std::thread> threads;
+    for (int t = 0; t < 6; t++)
+        threads.emplace_back([&, t] {
+            for (unsigned n = (unsigned)t; !stop; n++) {
+                const int i = (int)(n % 32);
+                void *views = &stop;
+                if (from_descriptor(handle(i), i % 2 ? Alive::BUFFER : Alive::TEXTURE, &views) == nil || views) bad++;
+                if (from_descriptor(handle(i), Alive::SAMPLER) != nil) bad++;
+                seen++;
+            }
+        });
+    for (int turn = 0; turn < 4000; turn++) {
+        const int i = 32 + turn % 32;
+        enlist(kept[(NSUInteger)i], Alive::BUFFER);
+        remember_views(kept[(NSUInteger)i], &bad);
+        void *views = nullptr;
+        if (from_descriptor(handle(i), Alive::BUFFER, &views) == nil || views != &bad) bad++;
+        strike(kept[(NSUInteger)i]);
+        if (from_descriptor(handle(i), Alive::BUFFER) != nil) bad++;
+    }
+    stop = true;
+    for (std::thread &one : threads) one.join();
+    for (int i = 0; i < 32; i++) strike(kept[(NSUInteger)i]);
+    check("登记表几条线程一起查、一条在改", !bad && seen > 1000, "");
+}
+
+// 着色语言的版本报低了的：退到 3.1 编得过；本来就不对的照样说编不过
+static void versions()
+{
+    NSError *failed = nil;
+    NSString *atomic = @"#include <metal_stdlib>\nusing namespace metal;\nkernel void keainie_main(texture2d<uint, access::read_write> t [[texture(0)]]) { t.atomic_fetch_add(uint2(0), uint4(1)); }\n";
+    check("着色语言版本报低了的退到 3.1", library_from(atomic, 24, false, &failed) != nil, "");
+    failed = nil;
+    check("编不过的说编不过", library_from(@"kernel void keainie_main() { nonsense; }\n", 24, false, &failed) == nil && failed != nil, "");
+}
+
 int main()
 {
     if (!open_scene()) return printf("错 准备不成\n"), 1;
-    samples(), rects(), planes(), shaders(), depths(), colors(), conditions(), direct(), deep24(), two_queues(), many_views(), far_poll();
+    samples(), rects(), planes(), shaders(), depths(), colors(), conditions(), direct(), deep24(), two_queues(), many_views(), far_poll(), loads(), readers(), versions();
     printf(wrong ? "错 %d 处\n" : "都对\n", wrong);
     return wrong != 0;
 }

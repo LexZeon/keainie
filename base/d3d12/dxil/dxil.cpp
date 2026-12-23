@@ -955,6 +955,18 @@ struct Writer {
     std::map<unsigned, unsigned> recast_from; // 换过类型的指针 → 换之前的那个指针
     std::map<unsigned, unsigned> real_type;   // 落在换过类型的指针上的：那块地方真正的类型（读写时按它转）
     std::string program_scope, prologue; // 程序级的常量表；函数开头的共享内存、局部数组
+    // 整块从常量缓冲抄来的局部数组：不建，读的时候直接去常量缓冲拿（见 find_copies）
+    struct Copy {
+        unsigned handle = NONE;            // 哪块常量缓冲（句柄的值编号）
+        unsigned source = NONE;            // 这个句柄最初是哪一步取来的
+        unsigned turn = NONE;              // 圈里数第几转的那个 PHI
+        unsigned stride = 1, step = 0;     // 圈里每转一次抄几格、往后挪几行
+        unsigned row = 0, column = 0;      // 第 0 格在第几行、第几个分量
+        uint64_t count = 0;                // 数组几格
+    };
+    std::map<unsigned, Copy> copies;       // 数组 → 怎么抄的
+    std::map<unsigned, unsigned> copy_of;  // 指到里面的指针 → 哪个数组
+    std::set<unsigned> copy_read;          // 其中拿来读的
 
     std::string type_name(unsigned id)
     {
@@ -2751,6 +2763,7 @@ struct Writer {
                 return;
             }
             if (!r->buffer) { // 纹理、类型缓冲：Metal 3.1 起纹理有原子操作（四个分量进、四个分量出，用 x）
+                s.msl_version = std::max(s.msl_version, 31u);
                 std::string target, elem = component(r->element);
                 if (!texture_target(*r, inst, 3, target)) return;
                 land(*r, inst);
@@ -2883,6 +2896,7 @@ struct Writer {
                 body += "    uint " + ev + " = " + cmp + ";\n    for (uint n = 0u; n < 4096u && !atomic_compare_exchange_weak_explicit((device atomic_uint *)&" + resource_name(*r) + "[" + base + "], &" + ev +
                         ", " + desired + ", memory_order_relaxed, memory_order_relaxed) && " + ev + " == " + cmp + "; n++) {}\n";
             } else {
+                s.msl_version = std::max(s.msl_version, 31u);
                 std::string target, elem = component(r->element);
                 if (!texture_target(*r, inst, 2, target)) return;
                 land(*r, inst);
@@ -3342,6 +3356,169 @@ struct Writer {
         missing("通过换了类型的指针读写（大小或形状不一样）");
         return expr;
     }
+    // 抄来的数组的一格：常量缓冲里它原来的地方。过了数组的界按最后一格算（文档没说答什么，只是不许读到没抄过的地方去）
+    std::string copied(const Copy &from, const Inst &inst)
+    {
+        const Resource *r = handle(from.handle); // 在函数开头那一块里取的（find_copies），到这里一定已经有了
+        if (!r) return "0";
+        const std::string cells = "as_type<" + type_name(m.type(stored_type(inst.args[0]))->elems[0]) + ">(" + resource_name(*r) + "[";
+        const uint64_t at = int_constant(inst.args[2]);
+        if (at != NONE) {
+            const uint64_t i = std::min(at, from.count - 1), cell = from.column + i % from.stride;
+            return cells + std::to_string(from.row + i / from.stride * from.step + cell / 4) + "u][" + std::to_string(cell % 4) + "])";
+        }
+        const std::string i = "i" + std::to_string(inst.value) + "_2", row = std::to_string(from.row) + "u + ";
+        body += "    uint " + i + " = min(" + word(inst.args[2]) + ", " + std::to_string(from.count - 1) + "u);\n";
+        if (from.stride == 1) return cells + row + i + (from.step == 1 ? "" : " * " + std::to_string(from.step) + "u") + "][" + std::to_string(from.column) + "])";
+        if (from.stride == 4 * from.step) return cells + row + "(" + i + " >> 2)][" + i + " & 3u])"; // 一行挨一行，中间没空的
+        const std::string wide = std::to_string(from.stride) + "u";
+        return cells + row + i + " / " + wide + " * " + std::to_string(from.step) + "u][" + std::to_string(from.column) + "u + " + i + " % " + wide + "])";
+    }
+    // 整数算式拆成 base × scale + add（照 32 位绕回）；base 是 NONE 的就是常数
+    struct Line { unsigned base = NONE; uint32_t scale = 0, add = 0; };
+    Line line(unsigned value, const std::vector<const Inst *> &from, int deep = 0) const
+    {
+        const uint64_t c = int_constant(value);
+        if (c != NONE) return { NONE, 0, (uint32_t)c };
+        const Line whole = { value, 1, 0 };
+        const Inst *inst = value < from.size() ? from[value] : nullptr;
+        if (!inst || inst->code != 2 || inst->args.size() != 2 || deep > 16) return whole;
+        const Line a = line(inst->args[0], from, deep + 1), b = line(inst->args[1], from, deep + 1);
+        if (inst->opcode == 0 && (a.base == NONE || b.base == NONE || a.base == b.base)) return { a.base == NONE ? b.base : a.base, a.scale + b.scale, a.add + b.add };
+        if (inst->opcode == 2 && b.base == NONE) return { a.base, a.scale * b.add, a.add * b.add };
+        if (inst->opcode == 2 && a.base == NONE) return { b.base, b.scale * a.add, b.add * a.add };
+        if (inst->opcode == 7 && b.base == NONE && b.add < 32) return { a.base, a.scale << b.add, a.add << b.add };
+        if (inst->opcode == 11 && b.base == NONE && a.base != NONE && !a.add && b.add < (a.scale & -a.scale)) return { a.base, a.scale, b.add }; // 或上低位：等于加
+        return whole;
+    }
+    // 着色器里 HLSL 的「把常量缓冲里的一整个结构抄成局部变量，再按下标取」，dxc 照样翻成一个圈：一格一格抄进局部数组。
+    // Metal 那边按下标取的局部数组在线程的栈内存里，每个像素、每个线程都真抄一遍，用不用得上都抄（影之刃零的烟、雾：
+    // 每个像素抄 162 个数，去掉以后这几趟快四成多）。写进去的每一格都是照同一个算法从同一块常量缓冲来的、别处不写、指针不作别用，
+    // 那么读到的就是常量缓冲里的那一格，它在一次运行里又不变：不建数组，读的时候直接去拿。
+    // 只认读以前一定已经整个抄满了的：那样去拿的每一格，原来的程序也读过。只抄了一部分的、有时候才抄的（圈在 if 里），
+    // 换成直接去拿就会读到它本来不碰的地方：视图可能没有那么大，句柄可能根本是坏的，显卡缺页
+    void find_copies()
+    {
+        std::vector<const Inst *> from(m.values.size(), nullptr);
+        std::map<unsigned, std::vector<const Inst *>> stores; // 候选的数组 → 往里写的
+        std::map<unsigned, std::vector<unsigned>> reads;      // 数组 → 在哪几块里读
+        std::map<const Inst *, unsigned> where;               // 读、写的在哪一块
+        for (unsigned b = 0; b < blocks.size(); b++)
+            for (size_t i : blocks[b].insts)
+                if (m.body[i].code == 44 || m.body[i].code == 20) where[&m.body[i]] = b;
+        for (const Inst &inst : m.body) {
+            if (inst.value < from.size()) from[inst.value] = &inst;
+            const Type *pointer = inst.code == 19 ? m.type(inst.type) : nullptr, *array = pointer && pointer->kind == TypeKind::Pointer ? m.type(pointer->elems[0]) : nullptr;
+            if (array && array->kind == TypeKind::Array && array->count > 1 && scalar_bits(array->elems[0]) == 32 && int_constant(inst.args[0]) == 1) stores[inst.value];
+        }
+        if (stores.empty()) return;
+        std::map<unsigned, unsigned> marks; // 换成 i8* 的指针 → 哪个数组：只拿去给 llvm.lifetime 说从哪用到哪的不算别用（着色器模型 6.6 起）
+        const auto lifetime = [&](const Inst &inst) {
+            const Value *callee = inst.code == 34 && inst.callee < m.values.size() ? &m.values[inst.callee] : nullptr;
+            return callee && callee->kind == Value::Function && m.functions[callee->index].name.rfind("llvm.lifetime.", 0) == 0;
+        };
+        for (const Inst &inst : m.body)
+            if (inst.code == 3 && inst.opcode == 11 && !inst.args.empty() && stores.count(inst.args[0])) marks[inst.value] = inst.args[0];
+        for (const Inst &inst : m.body)
+            if (inst.code == 43 && inst.args.size() == 3 && stores.count(inst.args[0]) && int_constant(inst.args[1]) == 0) copy_of[inst.value] = inst.args[0];
+        for (const Inst &inst : m.body) {
+            for (size_t k = 0; k < inst.args.size(); k++) {
+                const auto cell = copy_of.find(inst.args[k]);
+                const bool here = cell != copy_of.end(), store = here && inst.code == 44 && k == 0, load = here && inst.code == 20 && k == 0;
+                const auto to = here ? stores.find(cell->second) : stores.end(); // 前面已经划掉的不再加回来
+                if (store && to != stores.end()) to->second.push_back(&inst);
+                if (load) copy_read.insert(cell->first), reads[cell->second].push_back(where[&inst]);
+                if (here && !store && !load) stores.erase(cell->second); // 指针拿去做了别的
+                if (!here && stores.count(inst.args[k]) && !(k == 0 && (copy_of.count(inst.value) || marks.count(inst.value)))) stores.erase(inst.args[k]);
+                const auto mark = marks.find(inst.args[k]);
+                if (mark != marks.end() && !lifetime(inst)) stores.erase(mark->second);
+            }
+        }
+        std::set<unsigned> entry; // 函数一开头那一块里的值，后面哪里都看得到
+        for (size_t i : blocks[0].insts) entry.insert(m.body[i].value);
+        for (const auto &one : stores) {
+            Copy found;
+            found.count = m.type(m.type(m.type_of(one.first))->elems[0])->count;
+            if (one.second.empty() || !copy_from(one.second, from, found) || !entry.count(found.source) || !entry.count(found.handle)) continue;
+            const unsigned turning = where[one.second[0]]; // 抄的那一圈：只有一块，自己转回自己
+            bool sure = true;
+            for (const Inst *store : one.second) sure = sure && where[store] == turning;
+            for (unsigned b : reads[one.first]) sure = sure && b != turning && dom.above(turning, b);
+            if (sure && copies_all(found, turning, from)) copies[one.first] = found;
+        }
+        for (auto at = copy_of.begin(); at != copy_of.end();) at = copies.count(at->second) ? std::next(at) : copy_of.erase(at);
+    }
+    // 这一圈转完，是不是每一格都写到了：照它的初值、步子、条件走一遍
+    bool copies_all(const Copy &found, unsigned turning, const std::vector<const Inst *> &from) const
+    {
+        const auto made = [&](unsigned v, unsigned code) { return v < from.size() && from[v] && from[v]->code == code ? from[v] : nullptr; };
+        const Inst *turn = made(found.turn, 16), &last = m.body[blocks[turning].insts.back()];
+        if (!turn || turn->args.size() != 2 || last.code != 11 || last.args.size() != 1 || last.extra.size() != 2) return false;
+        const Inst *test = made(last.args[0], 28);
+        if (!test || (last.extra[0] == turning) == (last.extra[1] == turning)) return false;
+        const size_t start = int_constant(turn->args[0]) != NONE ? 0 : 1;
+        const Line next = line(turn->args[1 - start], from), a = line(test->args[0], from), b = line(test->args[1], from);
+        if (int_constant(turn->args[start]) == NONE || next.base != found.turn || (a.base != NONE && a.base != found.turn) || (b.base != NONE && b.base != found.turn)) return false;
+        std::vector<bool> written((found.count + found.stride - 1) / found.stride, false);
+        size_t left = written.size();
+        uint32_t i = (uint32_t)int_constant(turn->args[start]);
+        for (size_t turns = 0; turns <= written.size() * 2; turns++, i = i * next.scale + next.add) {
+            if (i < written.size() && !written[i]) written[i] = true, left--;
+            const uint32_t x = i * a.scale + a.add, y = i * b.scale + b.add;
+            bool yes;
+            switch (test->opcode) { // LLVM 的比较号
+            case 32: yes = x == y; break;
+            case 33: yes = x != y; break;
+            case 34: yes = x > y; break;
+            case 35: yes = x >= y; break;
+            case 36: yes = x < y; break;
+            case 37: yes = x <= y; break;
+            case 38: yes = (int32_t)x > (int32_t)y; break;
+            case 39: yes = (int32_t)x >= (int32_t)y; break;
+            case 40: yes = (int32_t)x < (int32_t)y; break;
+            case 41: yes = (int32_t)x <= (int32_t)y; break;
+            default: return false;
+            }
+            if (last.extra[yes ? 0 : 1] != turning) return !left;
+        }
+        return false;
+    }
+    bool copy_from(const std::vector<const Inst *> &stores, const std::vector<const Inst *> &from, Copy &found)
+    {
+        const auto made = [&](unsigned v, unsigned code) { return v < from.size() && from[v] && from[v]->code == code ? from[v] : nullptr; };
+        std::map<uint32_t, uint32_t> cells; // 每转抄的第几格 → 常量缓冲里第几个数（从那一转的头一行数起）
+        Line place, row;
+        for (const Inst *store : stores) {
+            const Line to = line(from[store->args[0]]->args[2], from);
+            unsigned value = store->args[1];
+            if (const Inst *cast = made(value, 3)) { // 整数当浮点看，位不变
+                if (cast->opcode != 11) return false;
+                value = cast->args[0];
+            }
+            const Inst *part = made(value, 26), *load = part && part->extra.size() == 1 && part->extra[0] < 4 ? made(part->args[0], 34) : nullptr;
+            if (!load || load->args.size() != 3 || int_constant(load->args[0]) != 59 || scalar_bits(part->type) != 32) return false;
+            // 句柄先在开头取、用的地方再标一次样子（216）：最初取的是同一个就是同一块。从描述符堆里取的（218）标过样子才知道是什么，用标过的
+            unsigned handle = load->args[1], source = handle;
+            for (const Inst *mark = made(source, 34); mark && mark->args.size() > 1 && int_constant(mark->args[0]) == 216; mark = made(source, 34)) source = mark->args[1];
+            const Inst *taken = made(source, 34);
+            if (taken && !taken->args.empty() && (int_constant(taken->args[0]) == 57 || int_constant(taken->args[0]) == 217)) handle = source;
+            else if (!taken || taken->args.empty() || int_constant(taken->args[0]) != 218) return false;
+            const Line of = line(load->args[2], from);
+            if (to.base == NONE || of.base != to.base || !to.scale || to.scale > 64 || !of.scale || of.scale > 64 || of.add > 65536 || to.add >= to.scale) return false;
+            if (store != stores[0] && (to.base != place.base || to.scale != place.scale || of.scale != row.scale || source != found.source)) return false;
+            if (store == stores[0]) found.handle = handle, found.source = source;
+            place = to, row = of;
+            if (!cells.insert({ to.add, of.add * 4 + (uint32_t)part->extra[0] }).second) return false;
+        }
+        if (cells.size() != place.scale) return false; // 每转抄的那几格里有没写到的
+        const uint32_t first = cells[0];
+        for (const auto &cell : cells)
+            if (cell.second != first + cell.first) return false;
+        found.stride = place.scale, found.step = row.scale, found.row = first / 4, found.column = first % 4;
+        if (found.stride == 4 * found.step ? found.column != 0 : found.column + found.stride > 4) return false;
+        found.turn = place.base;
+        return true;
+    }
     void memory(const Inst &inst)
     {
         switch (inst.code) {
@@ -3352,6 +3529,7 @@ struct Writer {
                 missing("ALLOCA 个数不是 1");
                 return;
             }
+            if (copies.count(inst.value)) return;
             std::string var = "a" + std::to_string(inst.value);
             prologue += "    " + declarator(pt->elems[0], var) + " = {};\n";
             pointers[inst.value] = var;
@@ -3359,6 +3537,10 @@ struct Writer {
         }
         case 43: { // GEP
             std::string expr;
+            if (copy_of.count(inst.value)) {
+                if (copy_read.count(inst.value)) pointers[inst.value] = copied(copies[copy_of[inst.value]], inst);
+                return;
+            }
             if (gep(inst.args, inst.value, expr)) pointers[inst.value] = expr;
             return;
         }
@@ -3369,6 +3551,7 @@ struct Writer {
             return;
         }
         case 44: { // STORE
+            if (copy_of.count(inst.args[0])) return;
             std::string value = name(inst.args[1]);
             if (real_type.count(inst.args[0])) value = reinterpret(m.type_of(inst.args[1]), stored_type(inst.args[0]), value);
             body += "    " + pointer(inst.args[0]) + " = " + value + ";\n";
@@ -4426,6 +4609,7 @@ struct Writer {
             }
         }
         dominators();
+        find_copies();
         // 循环：回边 u → h（h 支配 u）；循环体是 h 加上不经过 h 能走到 u 的块；出口是循环体外的后继，只认一个
         loop_of_header.assign(n, NONE - 1);
         loop_body.assign(n, std::set<unsigned>());

@@ -70,6 +70,8 @@
 #include "shaders/usual_dxil.h"
 #include "shaders/mask_dxil.h"
 #include "shaders/atomics_wait_dxil.h"
+#include "shaders/copied_dxbc.h"
+#include "shaders/copied_dxil.h"
 #include "shaders/edge_dxil.h"
 #include "shaders/edge_dxbc.h"
 
@@ -12869,6 +12871,89 @@ static void atomics_wait(ID3D12Device *device)
     line("atomics_wait", "%08lx %lu texture before=%u after=%u drawn=%u pixels=%u buffer before=%u after=%u", closed, waited, wrong[0], wrong[2], wrong[4], wrong[5], wrong[1], wrong[3]);
 }
 
+// 整块从常量缓冲抄进局部数组、再按下标取（shaders/copied.hlsl，v5-90）：我们不建数组、直接去常量缓冲拿。答的是取到的数本身，每条线程一段。
+//   copied_plain_：原样抄的；copied_changed_：抄完改过、两处来源、倒着抄、转了向、有条件地抄之类，看着像、其实不能省的
+// 第一块常量缓冲第 k 个数是 1000 + k，第二块是 5000 + k；整数那几行（30～35）放的是整数
+static void copied_arrays(ID3D12Device *device)
+{
+    static const struct { const char *name; D3D12_SHADER_BYTECODE code[2]; } ways[3] = {
+        { "bound", { USUAL_CODE(copied_plain), USUAL_CODE(copied_changed) } },
+        { "heap", { USUAL_CODE(copied_heap_plain), USUAL_CODE(copied_heap_changed) } },
+        { "old", { { copied_old_plain_dxbc, sizeof copied_old_plain_dxbc }, { copied_old_changed_dxbc, sizeof copied_old_changed_dxbc } } },
+    };
+    UseKept keep;
+    ClearHeaps heaps;
+    ID3D12Resource *data = keep(make_buffer(device, D3D12_HEAP_TYPE_UPLOAD, 2048, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_GENERIC_READ));
+    char *fill = NULL;
+    if (!data || !heaps.open(device, 2) || FAILED(data->Map(0, NULL, (void **)&fill)) || !fill) return line("copied", "setup failed");
+    static const UINT pick[8] = { 3, 0, 5, 1, 4, 2, 5, 0 };
+    for (UINT which = 0; which < 2; which++) {
+        UINT *words = (UINT *)(fill + which * 1024);
+        for (UINT k = 0; k < 224; k++) {
+            const float value = (float)((which ? 5000 : 1000) + k);
+            if (k >= 120 && k < 144) words[k] = (which ? 5000 : 1000) + k;
+            else if (k >= 216) words[k] = pick[k - 216];
+            else memcpy(&words[k], &value, 4);
+        }
+        D3D12_CONSTANT_BUFFER_VIEW_DESC v = { data->GetGPUVirtualAddress() + which * 1024, 1024 };
+        D3D12_CPU_DESCRIPTOR_HANDLE at = heaps.shown->GetCPUDescriptorHandleForHeapStart();
+        at.ptr += (SIZE_T)which * heaps.step;
+        device->CreateConstantBufferView(&v, at);
+    }
+    data->Unmap(0, NULL);
+    for (const auto &way : ways)
+        for (UINT which = 0; which < 2; which++) {
+            const char *const kind = which ? "changed" : "plain";
+            char name[60];
+            snprintf(name, sizeof name, "copied_%s_%s", kind, way.name);
+            UseKept kept;
+            Submit gpu;
+            ID3D12RootSignature *root = NULL;
+            ID3D12PipelineState *step = NULL;
+            ID3D12GraphicsCommandList *list = NULL;
+            ID3D12Resource *answer = kept(make_buffer(device, D3D12_HEAP_TYPE_DEFAULT, 2048, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_UNORDERED_ACCESS)),
+                           *back = kept(make_buffer(device, D3D12_HEAP_TYPE_READBACK, 2048, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_COPY_DEST));
+            const D3D12_SHADER_BYTECODE &code = way.code[which];
+            D3D12_COMPUTE_PIPELINE_STATE_DESC pso = {};
+            if (!answer || !back || !gpu.open(device, D3D12_COMMAND_LIST_TYPE_DIRECT) ||
+                FAILED(device->CreateRootSignature(0, code.pShaderBytecode, code.BytecodeLength, IID_PPV_ARGS(&root))) || !kept(root) ||
+                FAILED(device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, gpu.allocator, NULL, IID_PPV_ARGS(&list))) || !kept(list) ||
+                (pso.pRootSignature = root, pso.CS = code, FAILED(device->CreateComputePipelineState(&pso, IID_PPV_ARGS(&step)))) || !kept(step)) {
+                line(name, "setup failed");
+                continue;
+            }
+            list->SetDescriptorHeaps(1, &heaps.shown);
+            list->SetComputeRootSignature(root);
+            list->SetComputeRootUnorderedAccessView(0, answer->GetGPUVirtualAddress());
+            list->SetComputeRootConstantBufferView(1, data->GetGPUVirtualAddress());
+            list->SetComputeRootConstantBufferView(2, data->GetGPUVirtualAddress() + 1024);
+            list->SetPipelineState(step);
+            list->Dispatch(1, 1, 1);
+            barrier(list, answer, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_SOURCE);
+            list->CopyBufferRegion(back, 0, answer, 0, 2048);
+            const HRESULT closed = list->Close();
+            const DWORD waited = SUCCEEDED(closed) ? gpu.run(list) : ~0u;
+            const UINT *got = NULL;
+            if (FAILED(back->Map(0, NULL, (void **)&got)) || !got) {
+                line(name, "map failed");
+                continue;
+            }
+            const UINT per = which ? 40 : 24;
+            for (UINT half = 0; half < 2; half++) { // 一行放四条线程的
+                char text[1400] = "";
+                for (UINT i = half * 4 * per; i < (half + 1) * 4 * per; i++) {
+                    float real;
+                    memcpy(&real, &got[i], 4);
+                    const bool whole = got[i] < 0x10000; // 整数原样打
+                    snprintf(text + strlen(text), sizeof text - strlen(text), "%s%d", i % per ? i % 4 ? "," : " " : i % (4 * per) ? " | " : "", whole ? (int)got[i] : (int)real);
+                }
+                snprintf(name, sizeof name, "copied_%s_%s_%u", kind, way.name, half);
+                line(name, "%08lx %lu %s", closed, waited, text);
+            }
+            back->Unmap(0, NULL);
+        }
+}
+
 // 类型缓冲的界（shaders/edge.hlsl，v5-88）：我们每种格式只建一个盖着整块缓冲的 Metal 视图，从哪起、几个由着色器自己加、自己拦。
 //   typed_edge_<哪种>：读第 0、3、4、5、-5、-1、2 的 28 次方减 1、2 的 31 次方个。视图从第 5 个起、看 4 个，-5 加上起点刚好绕回缓冲开头。
 //     words 是 R32_UINT，colors 是 R8G8B8A8_UNORM，pairs 是 R16G16_FLOAT（两个分量，另外两个补什么）；sizes 是问出来的四个长度
@@ -15403,6 +15488,7 @@ int main(int argc, char **argv)
     usual_again(device);
     typed_edges(device);
     atomics_wait(device);
+    copied_arrays(device);
     usual_own(device);
     straight_own(device);
     own_turns(device);
