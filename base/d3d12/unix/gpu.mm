@@ -2790,7 +2790,8 @@ struct Recorder {
         for (int which = 0; which < 2; which++)
             for (size_t i = 0; i < (which ? pipeline->geometry_resources : pipeline->vertex_resources).size(); i++) {
                 const kdxil::Resource &r = (which ? pipeline->geometry_resources : pipeline->vertex_resources)[i];
-                Found f = fetch(roots[0], r, (which ? plans[0]->geometry : plans[0]->first)[i]);
+                Found f;
+                fetch(roots[0], r, (which ? plans[0]->geometry : plans[0]->first)[i], f);
                 if (f.kind == Found::NOTHING && !stand_in(r, f)) return no(which ? "几何着色器的资源找不到、替身也建不出" : "顶点着色器的资源找不到、替身也建不出", &r, f.missing);
                 tell(facts, r, f);
                 switch (f.kind) {
@@ -3407,10 +3408,13 @@ struct Recorder {
         enum { NOTHING, BYTES, BUFFER, TEXTURE, SAMPLER } kind = NOTHING;
         const uint32_t *bytes = nullptr;
         size_t length = 0;
-        id<MTLBuffer> buffer;
+        // 这三个不数引用：绑一回加加减减四五趟，比绑本身还贵（v5-78 量的，编命令的线程一半时间花在这）。谁替它活着：
+        // 按地址找到的有 near 拿着，静态采样器有根签名拿着，替身一直在；从描述符里取的程序随时可能放掉，另拿一份在 held 里
+        __unsafe_unretained id<MTLBuffer> buffer = nil;
         uint64_t offset = 0;
-        id<MTLTexture> texture;
-        id<MTLSamplerState> sampler;
+        __unsafe_unretained id<MTLTexture> texture = nil;
+        __unsafe_unretained id<MTLSamplerState> sampler = nil;
+        id held;
         uint32_t shift = 0; // 类型缓冲的视图凑整多出来几个元素
         uint32_t size = 0;  // 缓冲视图几个字节（根描述符没有大小，答缓冲余下的）；计数器：有是 1
         uint32_t lod[3] = {}; // 采样器的细节层偏移、下限、上限（float 的位）
@@ -3424,54 +3428,62 @@ struct Recorder {
         id<MTLBuffer> buffer;
     } near[4];
     unsigned near_next = 0;
-    id<MTLBuffer> find_buffer(uint64_t address, uint64_t &offset)
+    // 找到的由 near 拿着：再找四段别的之前都在
+    bool find_near(uint64_t address, __unsafe_unretained id<MTLBuffer> &buffer, uint64_t &offset)
     {
-        if (!address) return nil;
+        if (!address) return false;
         for (const auto &one : near)
             if (address - one.first < one.bytes) {
                 offset = address - one.first;
-                return one.buffer;
+                buffer = one.buffer;
+                return true;
             }
         uint64_t first = 0, bytes = 0;
-        id<MTLBuffer> buffer = find_range(address, first, bytes);
-        if (!buffer) return nil;
+        id<MTLBuffer> found = find_range(address, first, bytes);
+        if (!found) return false;
         auto &one = near[near_next++ % 4];
-        one.first = first, one.bytes = bytes, one.buffer = buffer;
+        one.first = first, one.bytes = bytes, one.buffer = found;
         offset = address - first;
+        buffer = one.buffer;
+        return true;
+    }
+    id<MTLBuffer> find_buffer(uint64_t address, uint64_t &offset)
+    {
+        __unsafe_unretained id<MTLBuffer> buffer = nil;
+        find_near(address, buffer, offset);
         return buffer;
     }
-    Found fetch(const Root &root, const kdxil::Resource &r, const Source &at)
+    void fetch(const Root &root, const kdxil::Resource &r, const Source &at, Found &f)
     {
-        Found f;
         switch (at.from) {
         case Source::NOWHERE:
             if (!root.signature) f.missing = "没设根签名";
-            return f;
+            return;
         case Source::CONSTANTS:
             f.kind = Found::BYTES;
             f.bytes = root.constants[at.parameter].data();
             f.length = root.constants[at.parameter].size() * 4;
-            return f;
+            return;
         case Source::VIEW:
-            f.buffer = r.counter ? nil : find_buffer(root.values[at.parameter], f.offset); // 根描述符带不了计数器
+            if (!r.counter) find_near(root.values[at.parameter], f.buffer, f.offset); // 根描述符带不了计数器
             f.kind = f.buffer ? Found::BUFFER : Found::NOTHING;
             f.missing = root.values[at.parameter] ? "根描述符的地址不在哪个缓冲里" : "根描述符没设";
             if (f.buffer && !r.facts.empty()) f.size = (uint32_t)MIN(f.buffer.length - MIN(f.offset, (uint64_t)f.buffer.length), (uint64_t)UINT32_MAX);
-            return f;
+            return;
         case Source::STATIC:
             f.kind = Found::SAMPLER;
             f.sampler = at.sampler, memcpy(f.lod, at.lod, sizeof f.lod);
-            return f;
+            return;
         case Source::TABLE: break;
         }
         if (!root.values[at.parameter]) {
             f.missing = "描述符表没设";
-            return f;
+            return;
         }
         const struct kgpu_descriptor *d = (const struct kgpu_descriptor *)(uintptr_t)root.values[at.parameter] + at.cell;
         switch (d->kind) {
         case KGPU_DESCRIPTOR_TEXTURE:
-        case KGPU_DESCRIPTOR_RW_TEXTURE: f.texture = from_descriptor(d->object, Alive::TEXTURE);
+        case KGPU_DESCRIPTOR_RW_TEXTURE: f.texture = f.held = from_descriptor(d->object, Alive::TEXTURE);
             f.kind = f.texture ? Found::TEXTURE : Found::NOTHING;
             f.unorm = d->format == 46 || d->format == 56; // R24_UNORM_X8、R16_UNORM
             f.missing = "描述符指的纹理已经放掉了";
@@ -3479,29 +3491,29 @@ struct Recorder {
         case KGPU_DESCRIPTOR_BUFFER:
         case KGPU_DESCRIPTOR_RW_BUFFER:
             if (r.shape == 10) { // 类型缓冲：格式在描述符里
-                f.texture = typed_view(from_descriptor(d->object, Alive::BUFFER), d->format, d->offset, d->size, d->kind == KGPU_DESCRIPTOR_RW_BUFFER, f.shift);
+                f.texture = f.held = typed_view(from_descriptor(d->object, Alive::BUFFER), d->format, d->offset, d->size, d->kind == KGPU_DESCRIPTOR_RW_BUFFER, f.shift);
                 f.kind = f.texture ? Found::TEXTURE : Found::NOTHING;
                 f.missing = "类型缓冲的视图建不出，或者缓冲已经放掉了";
                 break;
             }
-            f.buffer = from_descriptor(d->object, Alive::BUFFER), f.offset = d->offset, f.size = d->size;
+            f.buffer = f.held = from_descriptor(d->object, Alive::BUFFER), f.offset = d->offset, f.size = d->size;
             f.kind = f.buffer ? Found::BUFFER : Found::NOTHING;
             f.missing = r.counter ? "带计数器的缓冲，视图没给计数器" : "描述符指的缓冲已经放掉了";
             if (r.counter) f.kind = Found::NOTHING;
             break;
         case KGPU_DESCRIPTOR_COUNTED_BUFFER:
-            if (r.counter) f.buffer = find_buffer(d->offset, f.offset), f.size = 1;
-            else if ((f.buffer = from_descriptor(d->object, Alive::BUFFER))) f.offset = d->gpu - f.buffer.gpuAddress, f.size = d->size;
+            if (r.counter) find_near(d->offset, f.buffer, f.offset), f.size = 1;
+            else if ((f.buffer = f.held = from_descriptor(d->object, Alive::BUFFER))) f.offset = d->gpu - f.buffer.gpuAddress, f.size = d->size;
             f.kind = f.buffer ? Found::BUFFER : Found::NOTHING;
             f.missing = "描述符指的缓冲或者计数器已经放掉了";
             break;
         case KGPU_DESCRIPTOR_CONSTANTS:
-            f.buffer = find_buffer(d->offset, f.offset);
+            find_near(d->offset, f.buffer, f.offset);
             f.kind = f.buffer ? Found::BUFFER : Found::NOTHING;
             f.missing = "常量缓冲视图的地址不在哪个缓冲里";
             break;
         case KGPU_DESCRIPTOR_SAMPLER:
-            f.sampler = from_descriptor(d->object, Alive::SAMPLER), f.lod[0] = d->size, memcpy(&f.lod[1], &d->offset, 8);
+            f.sampler = f.held = from_descriptor(d->object, Alive::SAMPLER), f.lod[0] = d->size, memcpy(&f.lod[1], &d->offset, 8);
             f.kind = f.sampler ? Found::SAMPLER : Found::NOTHING;
             f.missing = "描述符指的采样器已经放掉了";
             break;
@@ -3511,7 +3523,7 @@ struct Recorder {
         // 声明的是缓冲、格子里放着纹理这类：不去读就合法（探针 share_buffer、share_texture）。位置是照声明的种类排的，照格子里的种类绑会顶掉别的资源
         const auto wants = r.cls == kdxil::CLASS_SAMPLER ? Found::SAMPLER : r.buffer ? Found::BUFFER : Found::TEXTURE;
         if (f.kind != Found::NOTHING && f.kind != wants) f.kind = Found::NOTHING, f.missing = "表里这一格的描述符和着色器声明的不是一种";
-        return f;
+        return;
     }
     // 着色器声明了、程序没给的资源（根描述符设成 0、表里那一格没写过、表没设……）：D3D12 只要这一回不去碰就照样画、照样算
     // （探针 unset 那几行，真 Windows 答的；影之刃零每一帧都有）。拿全 0 的替身顶上：碰了也只读到 0。以前整个画、算都不做
@@ -3528,7 +3540,7 @@ struct Recorder {
             return plain != nil;
         }
         if (r.buffer) {
-            f.kind = Found::BUFFER, f.buffer = r.cls == kdxil::CLASS_UAV ? scrap_buffer() : blank_buffer(), f.offset = 0, f.size = 0;
+            f.kind = Found::BUFFER, f.buffer = f.held = r.cls == kdxil::CLASS_UAV ? scrap_buffer() : blank_buffer(), f.offset = 0, f.size = 0;
             return true;
         }
         // 分量类型（DXIL 的 ComponentType）：有符号整数、无符号整数，别的都按浮点
@@ -3536,11 +3548,11 @@ struct Recorder {
                         : (r.element == 1 || r.element == 3 || r.element == 5 || r.element == 7) ? 42 /* R32_UINT */ : 41 /* R32_FLOAT */;
         bool write = r.cls == kdxil::CLASS_UAV;
         if (r.shape == 10) {
-            f.texture = typed_view(blank_buffer(), dxgi, 0, 256, write, f.shift);
+            f.texture = f.held = typed_view(blank_buffer(), dxgi, 0, 256, write, f.shift);
         } else {
             static const uint32_t shapes[] = { KGPU_SHAPE_2D, KGPU_SHAPE_1D, KGPU_SHAPE_2D, KGPU_SHAPE_2D_MS, KGPU_SHAPE_3D, KGPU_SHAPE_CUBE,
                                                KGPU_SHAPE_1D_ARRAY, KGPU_SHAPE_2D_ARRAY, KGPU_SHAPE_2D_MS_ARRAY, KGPU_SHAPE_CUBE_ARRAY };
-            f.texture = blank_texture(r.shape < 10 ? shapes[r.shape] : KGPU_SHAPE_2D, dxgi, write);
+            f.texture = f.held = blank_texture(r.shape < 10 ? shapes[r.shape] : KGPU_SHAPE_2D, dxgi, write);
         }
         f.kind = f.texture ? Found::TEXTURE : Found::NOTHING;
         return f.texture != nil;
@@ -3622,7 +3634,7 @@ struct Recorder {
         if (slot == kdxil::MORE_SAMPLERS_SLOT) b.sent_more.clear();
         if (stage == VERTEX) attributes[slot] = {};
     }
-    void set_buffer(Stage stage, id<MTLBuffer> buffer, uint64_t offset, unsigned slot)
+    void set_buffer(Stage stage, __unsafe_unretained id<MTLBuffer> buffer, uint64_t offset, unsigned slot)
     {
         if (slot < 31) {
             Bound &b = bound[stage];
@@ -3665,7 +3677,7 @@ struct Recorder {
         }
         send_bytes(stage, data, count * 4, slot);
     }
-    void set_texture(Stage stage, id<MTLTexture> texture, unsigned slot)
+    void set_texture(Stage stage, __unsafe_unretained id<MTLTexture> texture, unsigned slot)
     {
         if (slot < 128) {
             const void *object = (__bridge const void *)texture;
@@ -3678,7 +3690,7 @@ struct Recorder {
         case COMPUTE: [computer_encoder setTexture:texture atIndex:slot]; break;
         }
     }
-    void set_sampler(Stage stage, id<MTLSamplerState> sampler, unsigned slot)
+    void set_sampler(Stage stage, __unsafe_unretained id<MTLSamplerState> sampler, unsigned slot)
     {
         if (slot < 16) {
             const void *object = (__bridge const void *)sampler;
@@ -3710,7 +3722,8 @@ struct Recorder {
                 tell(b.facts, r, row);
                 continue;
             }
-            Found f = fetch(root, r, at);
+            Found f;
+            fetch(root, r, at, f);
             if (f.kind == Found::NOTHING && !stand_in(r, f)) return no(lost[stage], &r, f.missing);
             tell(b.facts, r, f);
             if (r.more >= 0) {
