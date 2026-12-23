@@ -76,6 +76,7 @@
 "settings.graphics_auto" = "自动（推荐）";
 "settings.graphics_dxmt" = "DXMT：D3D10、D3D11 直接到 Metal";
 "settings.graphics_wined3d" = "wined3d：兼容性兜底，最慢";
+"settings.graphics_keainie_d3d12" = "Keainie D3D12（试验）：DirectX 12 游戏";
 "settings.shell" = "显示 Windows 任务栏和开始菜单";
 "settings.shell_needs_k5" = "显示 Windows 任务栏（运行时 k5 起才支持）";
 "settings.gamepad" = "手柄";
@@ -85,7 +86,7 @@
 "settings.option_alt" = "左右 Option 键当 Alt 键用";
 "settings.command_ctrl" = "左右 Command 键当 Ctrl 键用（Command+C 就是 Ctrl+C）";
 "settings.reading" = "正在读环境的设置…";
-"settings.note" = "这些是环境「%@」的设置：这个环境里的其他程序（比如同一个 Steam 里的别的游戏）也会跟着变。已经开着的程序要关掉重新打开才生效。\n清晰度选「清楚」时，界面缩放 200%% 和 Mac 上的字一样大；选「流畅」时是 100%%。\n想全屏：在游戏的视频设置里把显示模式选「全屏窗口化」（无边框），会盖住菜单栏和 Dock。";
+"settings.note" = "这些是环境「%@」的设置：这个环境里的其他程序（比如同一个 Steam 里的别的游戏）也会跟着变。已经开着的程序要关掉重新打开才生效，Steam 里的游戏要连 Steam 一起退出再开。\n清晰度选「清楚」时，界面缩放 200%% 和 Mac 上的字一样大；选「流畅」时是 100%%。\n想全屏：在游戏的视频设置里把显示模式选「全屏窗口化」（无边框），会盖住菜单栏和 Dock。";
 "settings.start" = "启动";
 "settings.env_missing" = "找不到环境「%@」";
 "settings.env_missing_info" = "这个启动器要用的环境可能已经删掉了。";
@@ -603,6 +604,7 @@
 "open.plan.archive_preview" = "会先解压到 %1$@，再运行 %2$@";
 "open.plan.d3d12" = "这个程序用 D3D12：现在只支持到功能级别 11_0，启动就要求 12_0 的游戏会报错";
 "open.plan.d3d12_alternative" = "这个程序用 D3D12：现在只支持到功能级别 11_0，启动就要求 12_0 的游戏会报错；它也能用 D3D11，游戏设置里有 DirectX 11 的话选它更稳";
+"open.plan.d3d12_own" = "要求 12_0 的可以试 Keainie 自己写的 DirectX 12（试验，要 64 位）：启动设置的「图形」里选它，或者 keainie env set <环境> --graphics keainie-d3d12";
 "open.plan.console" = "这是命令行程序：没有窗口，输出写在日志里";
 "open.plan.uninstaller" = "看名字是卸载程序：会把程序从这个环境里删掉";
 /* %@ 为 installer_name(kind)，749–755 行给出产品名，底层 installer 代号不变 */
@@ -797,7 +799,7 @@
 /* 无参数 */
 "cli.help.mcp" = "  keainie mcp                             在 stdin/stdout 上提供 MCP 服务（给 Claude 这类客户端用）：\n                                          自检、装运行时和组件、建环境、改设置、启动程序；不能删环境\n";
 /* 无参数 */
-"cli.help.graphics" = "\n图形后端：auto（默认：能用 DXMT 就用，否则 wined3d）、dxmt（D3D10/11 → Metal）、wined3d（Wine 自带，走 OpenGL）。\ndxvk-moltenvk、d3dmetal-user 还没实现。\n";
+"cli.help.graphics" = "\n图形后端：auto（默认：能用 DXMT 就用，否则 wined3d）、dxmt（D3D10/11 → Metal）、wined3d（Wine 自带，走 OpenGL）、\nkeainie-d3d12（自己写的 D3D12 → Metal，试验；D3D10/11 仍走 DXMT）。\ndxvk-moltenvk、d3dmetal-user 还没实现。\n";
 /* 无参数 */
 "cli.help.paths" = "根目录默认 ~/.keainie，可以用 KEAINIE_HOME 换；KEAINIE_WINE 可以指定自己装的 Wine，KEAINIE_DXMT 可以指定自建的 DXMT。\n";
 /* %@ 为 format!("{e:#}")，需保留 anyhow 错误链，直接传 e 会丢失下层原因 */
@@ -1098,7 +1100,10 @@
 "wine.start.entry_missing" = "找不到 Wine 程序 %@";
 "wine.start.read_failed_why" = "读取 %1$@ 失败：%2$@";
 "wine.start.dxmt_not_installed" = "还没装 DXMT，先运行 keainie component install dxmt";
-"wine.start.graphics_unknown" = "图形后端 %@ 还没实现，目前可以用 auto、dxmt、wined3d";
+"wine.start.graphics_unknown" = "图形后端 %@ 还没实现，目前可以用 auto、dxmt、wined3d、keainie-d3d12";
+"wine.start.own_d3d12_missing" = "这份 Keainie 没带自己写的 D3D12，用不了 keainie-d3d12 这个图形后端：把图形改回 auto 就能开（keainie env set <环境> --graphics auto）；从源码构建的先装 mingw-w64（brew install mingw-w64），再重跑 scripts/build-app.sh --install";
+"wine.start.own_d3d12_override_bad" = "KEAINIE_D3D12 指的文件夹里没有编好的 D3D12：%@";
+"wine.start.own_d3d12_colon" = "图形文件所在的路径里有冒号（访达里显示成「/」），用不了 keainie-d3d12 这个图形后端，把那个文件夹改个名字：%@";
 "wine.start.log_open_failed" = "打开日志 %@ 失败";
 "wine.start.setting_failed" = "写入环境设置第 %1$@ 版（%2$@）失败，日志：%3$@";
 "wine.start.reg_not_mergeable" = "不是能合并的注册表写入：%@";

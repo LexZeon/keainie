@@ -12,12 +12,19 @@
 #include <initializer_list>
 #include <type_traits>
 
-// 我们现在如实做到的级别。每做完一批功能再往上提，不先报高的
-static const D3D_FEATURE_LEVEL HONEST_LEVEL = D3D_FEATURE_LEVEL_11_0;
-static const D3D_SHADER_MODEL HONEST_SHADER_MODEL = D3D_SHADER_MODEL_5_1;
-// 探路开关开着时往高了报（见 common.h 的 kgpu_exploring）
-#define HIGHEST_LEVEL (kgpu_exploring() ? D3D_FEATURE_LEVEL_12_1 : HONEST_LEVEL)
-#define HIGHEST_SHADER_MODEL (kgpu_exploring() ? D3D_SHADER_MODEL_6_6 : HONEST_SHADER_MODEL)
+// 报到哪一级（ADR 0315）。照文档抠字眼，我们连 11_0 都没做全，可 D3D12 没有更低的可报；着色器模型以前报 5.1 反而最不照实：
+// 5.x 的老字节码（FXC 编的）我们一个也不会翻，做了的是 6.x。所以报现在的游戏开门要看的最少那一组：12_0、6.6、绑定 2 档、
+// 带类型的资源上的 64 位原子（影之刃零缺一样就弹窗退出，v5-74 一样样去掉量的；64 位整数去掉它也进，做了就照实报）。少报的不影响它开的都不报：12_1、绑定 3 档、
+// 组内共享和描述符堆上的 64 位原子、当独立显卡。
+// 报了还没做全的（程序真用到时建管线、建资源当场失败，日志里说缺什么；几样不出声的列在 BACKLOG 的 B127）：
+//   12_0：按块分配的资源（TiledResourcesTier 照实答 0）、逻辑运算（照实答 0）；取最小、最大的过滤（先当平均的用，日志里说）；
+//   绑定 2 档：资源数组（着色器里 t[i] 这种，从描述符堆里直接取的行）；
+//   6.x：QuadReadLaneAt、WaveMatch、WaveMultiPrefix、IsHelperLane；WaveSize（照显卡自己的道数跑，没说）；
+//   64 位原子：只有纹理上的取大、取小（苹果第 8 代显卡就只有这两样）。
+// 哪一项答什么、为什么，逐条在 tools/d3d12-probe/answers/claims.tsv，ours.sh 每次对
+static const D3D_FEATURE_LEVEL HIGHEST_LEVEL = D3D_FEATURE_LEVEL_12_0;
+static const D3D_SHADER_MODEL HIGHEST_SHADER_MODEL = D3D_SHADER_MODEL_6_6;
+static const UINT ADDRESS_BITS = 40; // 一个资源、一个进程的显卡地址有几位（OPTIONS 和 GPU_VIRTUAL_ADDRESS_SUPPORT 答同一个数）
 
 // 一个像素几个字节；0 是这种格式还不认（数照公开文档「DXGI_FORMAT enumeration」，和 Mac 那一半的 pixel_format 是同一批）
 // 每块几字节、块宽、哪一类（表在 ../formats.h，两半共用）；表里没有的答 false
@@ -775,7 +782,7 @@ struct CommandList final : Com<Stub_ID3D12GraphicsCommandList7> {
     // 文档：给 NULL 用 {1, 1, 1, 1}
     void __stdcall OMSetBlendFactor(const FLOAT factor[4]) override
     {
-        static const FLOAT ones[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
+        const FLOAT ones[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
         if (auto *op = push<kgpu_op_blend_factor>(KGPU_OP_BLEND_FACTOR)) memcpy(op->rgba, factor ? factor : ones, sizeof op->rgba);
     }
     // Metal 自己管资源在什么状态，用不着转换；只记有几道，一个计算编码器里的先后照它排（gpu.mm 的 compute_order）
@@ -892,24 +899,26 @@ struct CommandList final : Com<Stub_ID3D12GraphicsCommandList7> {
     }
 };
 
+static LONG told_failed; // 显卡没做成的命令缓冲，说到第几个了
+
 struct CommandQueue final : Com<Stub_ID3D12CommandQueue> {
     D3D12_COMMAND_QUEUE_DESC desc;
     bool is(REFIID iid) override { return one_of<ID3D12Object, ID3D12DeviceChild, ID3D12Pageable, ID3D12CommandQueue>(iid); }
     KGPU_CHILD
-    D3D12_COMMAND_QUEUE_DESC *__stdcall GetDesc(D3D12_COMMAND_QUEUE_DESC *__ret) override
+    D3D12_COMMAND_QUEUE_DESC *KGPU_HOOKED GetDesc(D3D12_COMMAND_QUEUE_DESC *__ret) override
     {
         *__ret = desc;
         return __ret;
     }
     // 时钟（文档「ID3D12CommandQueue::GetTimestampFrequency」「GetClockCalibration」）：GPU 时间戳就是 Metal 的，纳秒（苹果芯片上
     // GPU 和 CPU 的时间戳同一把尺，v5-38 量过），频率 10 亿；校准时问 Mac 那一半 GPU 现在几点，紧接着读 QueryPerformanceCounter
-    HRESULT __stdcall GetTimestampFrequency(UINT64 *frequency) override
+    HRESULT KGPU_HOOKED GetTimestampFrequency(UINT64 *frequency) override
     {
         if (!frequency) return E_INVALIDARG;
         *frequency = 1000000000ull;
         return S_OK;
     }
-    HRESULT __stdcall GetClockCalibration(UINT64 *gpu, UINT64 *cpu) override
+    HRESULT KGPU_HOOKED GetClockCalibration(UINT64 *gpu, UINT64 *cpu) override
     {
         if (!gpu || !cpu) return E_INVALIDARG;
         kgpu_clock clock = {};
@@ -998,10 +1007,9 @@ struct CommandQueue final : Com<Stub_ID3D12CommandQueue> {
         if (args.hung) mark_hung();
         if (args.ticket > last_ticket) last_ticket = args.ticket; // 只许往前：只采时间的列表答的是它合用的那一号，可能早过这条队列自己的
         // GPU 没做成的命令缓冲记进调用记录：头 5 个每个记，以后每满 100 个记一次
-        static LONG told = 0;
-        LONG before = told;
+        LONG before = told_failed;
         if ((LONG)args.failed > before && ((LONG)args.failed <= 5 || (LONG)args.failed / 100 > before / 100) &&
-            InterlockedCompareExchange(&told, (LONG)args.failed, before) == before)
+            InterlockedCompareExchange(&told_failed, (LONG)args.failed, before) == before)
             kgpu_trace("GPU 命令没做成 一共 %u 个，最近一次：%s", args.failed, args.why);
         if (args.errors) note_skipped(args.errors, args.error, args.error_why);
     }
@@ -1009,7 +1017,7 @@ struct CommandQueue final : Com<Stub_ID3D12CommandQueue> {
     // 以前只把最后一条的命令号放在 error 里没人看，影之刃零主菜单的背景黑着也看不出是哪一步没画（v5-63）
     static void note_skipped(uint32_t count, uint32_t op, const char *why)
     {
-        static SRWLOCK lock = SRWLOCK_INIT;
+        static SRWLOCK lock; // 全 0 就是 SRWLOCK_INIT
         static char seen[64][160];
         static unsigned kinds;
         static uint64_t total;
@@ -1049,7 +1057,7 @@ struct CommandQueue final : Com<Stub_ID3D12CommandQueue> {
         stopped = stopping;
         return work;
     }
-    static DWORD __stdcall run_work(void *raw)
+    static DWORD KGPU_HOOKED run_work(void *raw)
     {
         CommandQueue *queue = (CommandQueue *)raw;
         HANDLE reached = CreateEventW(NULL, FALSE, FALSE, NULL);
@@ -1097,7 +1105,7 @@ struct CommandQueue final : Com<Stub_ID3D12CommandQueue> {
         CloseHandle(reached);
         return 0;
     }
-    static DWORD __stdcall run_signals(void *raw)
+    static DWORD KGPU_HOOKED run_signals(void *raw)
     {
         CommandQueue *queue = (CommandQueue *)raw;
         for (;;) {
@@ -1153,7 +1161,7 @@ struct CommandQueue final : Com<Stub_ID3D12CommandQueue> {
             forget(work);
         }
     }
-    void __stdcall ExecuteCommandLists(UINT count, ID3D12CommandList *const *lists) override
+    void KGPU_HOOKED ExecuteCommandLists(UINT count, ID3D12CommandList *const *lists) override
     {
         kgpu_fence_note("交", this, NULL, count + desc.Type * 1000);
         EnterCriticalSection(&lock);
@@ -1203,8 +1211,8 @@ struct CommandQueue final : Com<Stub_ID3D12CommandQueue> {
         if (hr != S_OK) forget(work);
         return hr;
     }
-    HRESULT __stdcall Signal(ID3D12Fence *fence, UINT64 value) override { return queue_fence(Work::SIGNAL, fence, value); }
-    HRESULT __stdcall Wait(ID3D12Fence *fence, UINT64 value) override { return queue_fence(Work::WAIT, fence, value); }
+    HRESULT KGPU_HOOKED Signal(ID3D12Fence *fence, UINT64 value) override { return queue_fence(Work::SIGNAL, fence, value); }
+    HRESULT KGPU_HOOKED Wait(ID3D12Fence *fence, UINT64 value) override { return queue_fence(Work::WAIT, fence, value); }
 };
 
 // 接口有到第几版，在真 Windows 上跟着运行库走，和显卡会什么没关系（会什么由 CheckFeatureSupport 说）：
@@ -2322,17 +2330,13 @@ struct Device final : Com<Stub_ID3D12Device10> {
         case D3D12_FEATURE_D3D12_OPTIONS: {
             FEATURE(D3D12_FEATURE_DATA_D3D12_OPTIONS, options)
             memset(options, 0, sizeof *options);
-            options->ResourceBindingTier = D3D12_RESOURCE_BINDING_TIER_1;
+            options->ResourceBindingTier = D3D12_RESOURCE_BINDING_TIER_2;
+            options->MaxGPUVirtualAddressBitsPerResource = ADDRESS_BITS;
             // 堆档报第 1 级：程序得把缓冲、贴图、渲染目标分三种堆放（文档「D3D12_RESOURCE_HEAP_TIER」）。Metal 排先后时把一个堆当成一样东西，
             // 混着放的话，往贴图里画和拿同一个堆里的缓冲算就一个等一个；分开放就能叠着做（影之刃零第一关每帧显卡忙 18.4 到 18.0 毫秒，v5-72）
             options->ResourceHeapTier = D3D12_RESOURCE_HEAP_TIER_1;
-            // 探路时只往高了报设备检查会拦的（绑定档）。按块分配资源、保守光栅化、ROV、逻辑运算这些
-            // 程序是「有就用」：报了它就挑我们没做的路走（v5-37 影之刃零因此走到 CreateReservedResource），照实答没有
+            // 按块分配资源、保守光栅化、ROV、逻辑运算这些程序是「有就用」：报了它就挑我们没做的路走（v5-37 影之刃零因此走到 CreateReservedResource），照实答没有
             options->TypedUAVLoadAdditionalFormats = info.read_write_textures >= 2; // 文档要一起支持的那十五种，正好是 Metal 第二档的（探针 typed_*）
-            if (kgpu_exploring()) {
-                options->ResourceBindingTier = D3D12_RESOURCE_BINDING_TIER_3;
-                options->MaxGPUVirtualAddressBitsPerResource = 40;
-            }
             return S_OK;
         }
         case D3D12_FEATURE_ARCHITECTURE: {
@@ -2341,7 +2345,6 @@ struct Device final : Com<Stub_ID3D12Device10> {
             arch->TileBasedRenderer = TRUE;
             arch->UMA = info.unified_memory;
             arch->CacheCoherentUMA = info.unified_memory;
-            if (kgpu_exploring()) arch->UMA = arch->CacheCoherentUMA = FALSE; // 看程序把我们当独立显卡时往下要什么
             return S_OK;
         }
         case D3D12_FEATURE_ARCHITECTURE1: {
@@ -2350,14 +2353,13 @@ struct Device final : Com<Stub_ID3D12Device10> {
             arch->TileBasedRenderer = TRUE;
             arch->UMA = info.unified_memory;
             arch->CacheCoherentUMA = info.unified_memory;
-            if (kgpu_exploring()) arch->UMA = arch->CacheCoherentUMA = FALSE; // 看程序把我们当独立显卡时往下要什么
             arch->IsolatedMMU = TRUE;
             return S_OK;
         }
         case D3D12_FEATURE_GPU_VIRTUAL_ADDRESS_SUPPORT: {
             FEATURE(D3D12_FEATURE_DATA_GPU_VIRTUAL_ADDRESS_SUPPORT, address)
-            address->MaxGPUVirtualAddressBitsPerResource = 40;
-            address->MaxGPUVirtualAddressBitsPerProcess = 40;
+            address->MaxGPUVirtualAddressBitsPerResource = ADDRESS_BITS;
+            address->MaxGPUVirtualAddressBitsPerProcess = ADDRESS_BITS;
             return S_OK;
         }
         case D3D12_FEATURE_FORMAT_SUPPORT: {
@@ -2393,22 +2395,13 @@ struct Device final : Com<Stub_ID3D12Device10> {
                 options->WaveLaneCountMin = options->WaveLaneCountMax = info.simd_width;
                 options->TotalLaneCount = info.simd_width;
             }
-            if (kgpu_exploring()) options->Int64ShaderOps = TRUE;
+            options->Int64ShaderOps = TRUE; // 加减乘除、移位、比较、读写都做了（探针 cmp_wide、cast_*）
             return S_OK;
         }
         case D3D12_FEATURE_D3D12_OPTIONS9: {
             FEATURE(D3D12_FEATURE_DATA_D3D12_OPTIONS9, options)
             memset(options, 0, sizeof *options);
-            if (kgpu_exploring()) {
-                options->AtomicInt64OnTypedResourceSupported = TRUE;
-                options->AtomicInt64OnGroupSharedSupported = TRUE;
-            }
-            return S_OK;
-        }
-        case D3D12_FEATURE_D3D12_OPTIONS11: {
-            FEATURE(D3D12_FEATURE_DATA_D3D12_OPTIONS11, options)
-            memset(options, 0, sizeof *options);
-            if (kgpu_exploring()) options->AtomicInt64OnDescriptorHeapResourceSupported = TRUE;
+            options->AtomicInt64OnTypedResourceSupported = info.wide_texture_atomics != 0; // 只做了取大、取小，见文件开头；M1 那一代显卡没有
             return S_OK;
         }
             NOTHING_YET(D3D12_FEATURE_D3D12_OPTIONS2, D3D12_FEATURE_DATA_D3D12_OPTIONS2)
@@ -2418,6 +2411,7 @@ struct Device final : Com<Stub_ID3D12Device10> {
             NOTHING_YET(D3D12_FEATURE_D3D12_OPTIONS5, D3D12_FEATURE_DATA_D3D12_OPTIONS5)
             NOTHING_YET(D3D12_FEATURE_D3D12_OPTIONS6, D3D12_FEATURE_DATA_D3D12_OPTIONS6)
             NOTHING_YET(D3D12_FEATURE_D3D12_OPTIONS7, D3D12_FEATURE_DATA_D3D12_OPTIONS7)
+            NOTHING_YET(D3D12_FEATURE_D3D12_OPTIONS11, D3D12_FEATURE_DATA_D3D12_OPTIONS11)
             NOTHING_YET(D3D12_FEATURE_D3D12_OPTIONS12, D3D12_FEATURE_DATA_D3D12_OPTIONS12)
         default: {
             static bool said;
@@ -2462,7 +2456,7 @@ Device::~Device()
     LeaveCriticalSection(&device_lock);
 }
 
-extern "C" HRESULT WINAPI D3D12CreateDevice(IUnknown *, D3D_FEATURE_LEVEL minimum, REFIID iid, void **out)
+extern "C" HRESULT KGPU_HOOKED D3D12CreateDevice(IUnknown *, D3D_FEATURE_LEVEL minimum, REFIID iid, void **out)
 {
     HRESULT hr = create_device(minimum, iid, out);
     kgpu_trace("D3D12CreateDevice 最低 %04x %s 答 %08lx", (UINT)minimum, out ? "要建" : "只问", hr);
@@ -2569,14 +2563,14 @@ struct SwapChain final : Com<Stub_IDXGISwapChain4> {
         if (!height) height = 8;
     }
 
-    HRESULT __stdcall GetParent(REFIID iid, void **out) override
+    HRESULT KGPU_HOOKED GetParent(REFIID iid, void **out) override
     {
         if (!out) return E_INVALIDARG;
         return factory->QueryInterface(iid, out);
     }
     // 真 Windows（探针 swap_get_device）：转给设备问——ID3D12Device、IUnknown 给回设备，队列、D3D11、D3D10 的设备答 E_NOINTERFACE 并写 NULL
-    HRESULT __stdcall GetDevice(REFIID iid, void **out) override { return kgpu_get_device(iid, out); }
-    HRESULT __stdcall GetBuffer(UINT which, REFIID iid, void **out) override
+    HRESULT KGPU_HOOKED GetDevice(REFIID iid, void **out) override { return kgpu_get_device(iid, out); }
+    HRESULT KGPU_HOOKED GetBuffer(UINT which, REFIID iid, void **out) override
     {
         if (!out) return E_INVALIDARG;
         *out = NULL;
@@ -2585,8 +2579,10 @@ struct SwapChain final : Com<Stub_IDXGISwapChain4> {
         kgpu_trace("交换链 GetBuffer %u 答 %08lx", which, hr);
         return hr;
     }
-    UINT __stdcall GetCurrentBackBufferIndex() override { return index; }
-    HRESULT __stdcall Present(UINT sync, UINT flags) override
+    UINT KGPU_HOOKED GetCurrentBackBufferIndex() override { return index; }
+    HRESULT KGPU_HOOKED Present(UINT sync, UINT flags) override { return show(sync, flags); }
+    HRESULT KGPU_HOOKED Present1(UINT sync, UINT flags, const DXGI_PRESENT_PARAMETERS *) override { return show(sync, flags); }
+    HRESULT show(UINT sync, UINT flags)
     {
         if (sync > 4) return DXGI_ERROR_INVALID_CALL;
         if (flags & DXGI_PRESENT_TEST) return S_OK; // 真 Windows：只试一下，序号不往前走
@@ -2613,14 +2609,13 @@ struct SwapChain final : Com<Stub_IDXGISwapChain4> {
         index = (index + 1) % desc.BufferCount;
         return device_hung ? DXGI_ERROR_DEVICE_REMOVED : S_OK;
     }
-    HRESULT __stdcall Present1(UINT sync, UINT flags, const DXGI_PRESENT_PARAMETERS *) override { return Present(sync, flags); }
-    HRESULT __stdcall GetDesc1(DXGI_SWAP_CHAIN_DESC1 *out) override
+    HRESULT KGPU_HOOKED GetDesc1(DXGI_SWAP_CHAIN_DESC1 *out) override
     {
         if (!out) return E_INVALIDARG;
         *out = desc;
         return S_OK;
     }
-    HRESULT __stdcall GetDesc(DXGI_SWAP_CHAIN_DESC *out) override
+    HRESULT KGPU_HOOKED GetDesc(DXGI_SWAP_CHAIN_DESC *out) override
     {
         if (!out) return E_INVALIDARG;
         memset(out, 0, sizeof *out);
@@ -2638,21 +2633,20 @@ struct SwapChain final : Com<Stub_IDXGISwapChain4> {
         out->Flags = desc.Flags;
         return S_OK;
     }
-    HRESULT __stdcall GetHwnd(HWND *out) override
+    HRESULT KGPU_HOOKED GetHwnd(HWND *out) override
     {
         if (!out) return E_INVALIDARG;
         *out = window;
         return S_OK;
     }
     // 窗口所在的显示器（文档「IDXGISwapChain::GetContainingOutput」）：问工厂的第一块显卡，挑显示器和窗口所在的一样的那个
-    HRESULT __stdcall GetContainingOutput(IDXGIOutput **out) override
+    HRESULT KGPU_HOOKED GetContainingOutput(IDXGIOutput **out) override { return containing(out); }
+    HRESULT containing(IDXGIOutput **out)
     {
         if (!out) return E_INVALIDARG;
         *out = NULL;
-        IDXGIFactory1 *parent = NULL;
-        IDXGIAdapter1 *adapter = NULL;
-        HRESULT hr = factory->QueryInterface(IID_PPV_ARGS(&parent));
-        if (SUCCEEDED(hr)) hr = parent->EnumAdapters1(0, &adapter);
+        IDXGIAdapter *adapter = NULL;
+        HRESULT hr = factory->QueryInterface(KGPU_FIRST_ADAPTER, (void **)&adapter);
         HMONITOR monitor = MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST);
         IDXGIOutput *first = NULL;
         for (UINT i = 0; SUCCEEDED(hr); i++) {
@@ -2670,10 +2664,9 @@ struct SwapChain final : Com<Stub_IDXGISwapChain4> {
         if (!*out && first) *out = first, first = NULL;
         if (first) first->Release();
         if (adapter) adapter->Release();
-        if (parent) parent->Release();
         return *out ? S_OK : DXGI_ERROR_NOT_FOUND;
     }
-    HRESULT __stdcall GetFullscreenState(BOOL *full, IDXGIOutput **output) override
+    HRESULT KGPU_HOOKED GetFullscreenState(BOOL *full, IDXGIOutput **output) override
     {
         if (full) *full = fullscreen;
         if (output) {
@@ -2695,7 +2688,7 @@ struct SwapChain final : Com<Stub_IDXGISwapChain4> {
     // 独占全屏（文档「IDXGISwapChain::SetFullscreenState」）：窗口去掉边框、盖满那个显示器，状态答全屏；切回来窗口回到原来的地方。
     // 不改显示器的分辨率：后备缓冲比屏幕小的，上屏时照样拉满（Metal 那一层做）。以前答没做，虚幻引擎就一直重试、再也不上屏（用户在游戏里选
     // 「Fullscreen」碰到的，v5-70）。FALSE 又给了显示器的，真 Windows 也答行（探针 swap_full_leave）
-    HRESULT __stdcall SetFullscreenState(BOOL full, IDXGIOutput *output) override
+    HRESULT KGPU_HOOKED SetFullscreenState(BOOL full, IDXGIOutput *output) override
     {
         if (!full) {
             if (fullscreen) {
@@ -2707,7 +2700,7 @@ struct SwapChain final : Com<Stub_IDXGISwapChain4> {
         }
         if (output) output->AddRef();
         else {
-            HRESULT hr = GetContainingOutput(&output);
+            HRESULT hr = containing(&output);
             if (FAILED(hr)) return hr;
         }
         DXGI_OUTPUT_DESC where = {};
@@ -2728,7 +2721,7 @@ struct SwapChain final : Com<Stub_IDXGISwapChain4> {
         return S_OK;
     }
     // 窗口模式下把窗口改成客户区这么大，不挪地方（文档「IDXGISwapChain::ResizeTarget」；探针 swap_full_target）。全屏时是换显示器的分辨率：不换，理由同上
-    HRESULT __stdcall ResizeTarget(const DXGI_MODE_DESC *mode) override
+    HRESULT KGPU_HOOKED ResizeTarget(const DXGI_MODE_DESC *mode) override
     {
         if (!mode) return DXGI_ERROR_INVALID_CALL;
         if (fullscreen) return S_OK;
@@ -2742,7 +2735,12 @@ struct SwapChain final : Com<Stub_IDXGISwapChain4> {
         return S_OK;
     }
     // 还有谁拿着后备缓冲就不能改（真 Windows 答 DXGI_ERROR_INVALID_CALL）；放掉了按新的大小、格式重建，序号回到 0
-    HRESULT __stdcall ResizeBuffers(UINT count, UINT width, UINT height, DXGI_FORMAT format, UINT flags) override
+    HRESULT KGPU_HOOKED ResizeBuffers(UINT count, UINT width, UINT height, DXGI_FORMAT format, UINT flags) override { return resize(count, width, height, format, flags); }
+    HRESULT KGPU_HOOKED ResizeBuffers1(UINT count, UINT width, UINT height, DXGI_FORMAT format, UINT flags, const UINT *, IUnknown *const *) override
+    {
+        return resize(count, width, height, format, flags);
+    }
+    HRESULT resize(UINT count, UINT width, UINT height, DXGI_FORMAT format, UINT flags)
     {
         for (Resource *each : buffers)
             if (each && each->refs > 1) return DXGI_ERROR_INVALID_CALL;
@@ -2765,12 +2763,8 @@ struct SwapChain final : Com<Stub_IDXGISwapChain4> {
         kgpu_trace("交换链 ResizeBuffers %ux%u 格式 %u 缓冲 %u 答 %08lx", desc.Width, desc.Height, desc.Format, desc.BufferCount, hr);
         return hr;
     }
-    HRESULT __stdcall ResizeBuffers1(UINT count, UINT width, UINT height, DXGI_FORMAT format, UINT flags, const UINT *, IUnknown *const *) override
-    {
-        return ResizeBuffers(count, width, height, format, flags);
-    }
     // 帧延迟：等的对象一直是亮的（Present 的 nextDrawable 本来就按显示的快慢压着程序），延迟数照收照答
-    HANDLE __stdcall GetFrameLatencyWaitableObject() override
+    HANDLE KGPU_HOOKED GetFrameLatencyWaitableObject() override
     {
         if (!(desc.Flags & DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT)) return NULL;
         if (!latency_event) latency_event = CreateEventW(NULL, TRUE, TRUE, NULL);
@@ -2778,26 +2772,26 @@ struct SwapChain final : Com<Stub_IDXGISwapChain4> {
         DuplicateHandle(GetCurrentProcess(), latency_event, GetCurrentProcess(), &copy, 0, FALSE, DUPLICATE_SAME_ACCESS);
         return copy;
     }
-    HRESULT __stdcall SetMaximumFrameLatency(UINT n) override
+    HRESULT KGPU_HOOKED SetMaximumFrameLatency(UINT n) override
     {
         if (!n || n > DXGI_MAX_SWAP_CHAIN_BUFFERS) return DXGI_ERROR_INVALID_CALL;
         latency = n;
         return S_OK;
     }
-    HRESULT __stdcall GetMaximumFrameLatency(UINT *n) override
+    HRESULT KGPU_HOOKED GetMaximumFrameLatency(UINT *n) override
     {
         if (!n) return DXGI_ERROR_INVALID_CALL;
         *n = latency;
         return S_OK;
     }
     // 颜色空间：现在只交普通的 sRGB（G22、P709）
-    HRESULT __stdcall CheckColorSpaceSupport(DXGI_COLOR_SPACE_TYPE space, UINT *support) override
+    HRESULT KGPU_HOOKED CheckColorSpaceSupport(DXGI_COLOR_SPACE_TYPE space, UINT *support) override
     {
         if (!support) return E_INVALIDARG;
         *support = space == DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709 ? DXGI_SWAP_CHAIN_COLOR_SPACE_SUPPORT_FLAG_PRESENT : 0;
         return S_OK;
     }
-    HRESULT __stdcall SetColorSpace1(DXGI_COLOR_SPACE_TYPE space) override
+    HRESULT KGPU_HOOKED SetColorSpace1(DXGI_COLOR_SPACE_TYPE space) override
     {
         return space == DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709 ? S_OK : E_INVALIDARG;
     }

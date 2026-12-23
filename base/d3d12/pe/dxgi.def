@@ -1,3 +1,4 @@
+; SPDX-License-Identifier: MIT
 LIBRARY dxgi.dll
 EXPORTS
     CreateDXGIFactory

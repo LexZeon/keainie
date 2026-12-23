@@ -4,6 +4,7 @@
 - 日期：2026-12-19
 - 靠的是：第一性 1（3A 游戏只有 D3D12，现在一条路都起不来）、第一性 2（拿真 Windows 的答案对）、第一性 3（少一层）；
   用户 2026-12-19 定的「自己写 D3D12 → Metal」「单体安装、全开源、不许再分发的一律自己重写」
+- 后来：接进启动器、能力报到哪见 [0315](0315-own-d3d12-in-the-launcher.md)
 - 相关：[0042](0042-d3d12-via-vkd3d-moltenvk.md)（现在的 vkd3d → MoltenVK）、[0170](0170-dxmt-d3d12-preview.md)、
   [0182](0182-dxmt-d3d12-bgfx-examples.md)（DXMT 试验性的 D3D12）、[0235](0235-unix-libraries-of-other-dlls.md)（底座装别的 dll 的 unix 库）
 

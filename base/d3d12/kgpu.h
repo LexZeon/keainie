@@ -38,7 +38,7 @@ struct kgpu_device_info {
     uint32_t simd_width;        /* 出：一个 SIMD 组几个线程（计算管线的 threadExecutionWidth），D3D12 叫一个波几条道 */
     uint64_t allocated_bytes;   /* 出：这个进程现在在这块显卡上用了多少（MTLDevice 的 currentAllocatedSize） */
     uint32_t read_write_textures; /* 出：着色器能对哪些格式的纹理又读又写（MTLReadWriteTextureTier 的档） */
-    uint32_t unused;
+    uint32_t wide_texture_atomics; /* 出：纹理上能不能做 64 位的取大、取小（苹果第 8 代显卡起，M2；MTLGPUFamilyApple8） */
 };
 
 /* 纹理的用途，可以叠 */

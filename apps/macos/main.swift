@@ -369,6 +369,7 @@ struct LauncherInfo {
 final class LauncherSettings: NSObject, NSWindowDelegate {
     static let backends: [(String, String)] = [
         ("auto", tr("settings.graphics_auto")), ("dxmt", tr("settings.graphics_dxmt")), ("wined3d", tr("settings.graphics_wined3d")),
+        ("keainie-d3d12", tr("settings.graphics_keainie_d3d12")),
     ]
 
     let launcher: LauncherInfo
@@ -410,7 +411,9 @@ final class LauncherSettings: NSObject, NSWindowDelegate {
         clarity.addItems(withTitles: [tr("settings.clarity_sharp"), tr("settings.clarity_smooth")])
         clarity.target = self
         clarity.action = #selector(clarityChanged)
-        for (value, title) in Self.backends {
+        // 自己写的 D3D12 跟着应用发；从源码构建时没装 mingw-w64 就没带，不列出来让人选了才报错
+        let ownD3D12 = Bundle.main.url(forResource: "d3d12", withExtension: "dll", subdirectory: "d3d12/x86_64-windows") != nil
+        for (value, title) in Self.backends where value != "keainie-d3d12" || ownD3D12 {
             graphics.addItem(withTitle: title)
             graphics.lastItem?.representedObject = value
         }

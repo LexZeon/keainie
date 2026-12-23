@@ -10,6 +10,9 @@ Keainie 的目标是「能跑 Windows 游戏，但没有版权冲突」。做法
 - 例外：`patches/wine/` 里对 Wine 源码的补丁、`patches/dxmt/` 里对 DXMT 源码（v0.81 起为 LGPL）的补丁，改的都是 LGPL 代码，按 **LGPL-2.1-or-later** 发布。`tools/wdfldr-observe/` 是照 Wine 模块写的开发工具（准备以后提交给 Wine），`tools/kmodlist-probe/` 是配合补丁 0008 的探针驱动，都按 LGPL-2.1-or-later 发布。
 - 例外：`base/`（自己写的底座，[ADR 0119](adr/0119-own-base.md)）按 **LGPL-2.1-or-later** 发布：它要对上 Wine 的内部接口，
   写的时候读了 Wine 的源码。它有自己的 Cargo 工作区，和 MIT 的 `crates/` 不互相引用代码。
+  里面的 `base/d3d12/`（自己写的 D3D12 → Metal）照公开文档和真 Windows 的实测写，每个文件头标着 MIT，编好以后随 Keainie.app 发（ADR 0315）；和别人的组件接头的地方照它们开源的接口：
+  DXMT 的两个接口编号（显卡的、NVIDIA 扩展开关的）和显示器后面那一格（为了和它的 D3D11 并存）、Wine 装「另一半在 Mac 上」的库的办法，只用了接口，没抄实现；
+  静态带进去的 mingw-w64、winpthreads、GCC 运行库的许可证原文在 `base/d3d12/licenses/`，进 App 的第三方许可证清单。没做的接口的桩从 mingw-w64 的头文件生成，不进仓库。
 - 自建 DXMT 的发布包（`scripts/build-dxmt.sh`）里除了 DXMT（LGPL），还有静态链接的 LLVM（Apache-2.0 WITH LLVM-exception）和
   DXMT 源码自带的 DXBCParser（微软以 MIT 许可开源的代码，不是 Windows 的系统文件）。许可证全文随包附上，发布页附带对应的源码包。
 - Rust 依赖只允许 MIT、Apache-2.0、BSD、ISC、Zlib、Unicode-3.0 许可证，由 `cargo deny check` 在 CI 里强制检查（见 `deny.toml`；同时查来源、RustSec 安全公告和被撤回的版本，ADR 0071）。

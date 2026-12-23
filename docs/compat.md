@@ -34,6 +34,7 @@ Keainie 上实测过的程序，每一行是一次实测：在哪台 Mac、哪�
 | Steam（Windows 版客户端） | 游戏平台，界面是 Chromium | M2 Max | macOS 27.2.1 | k4 | auto | 2026-12-11 | 能持续用：用户本人登录，装游戏、从 Mac 上的启动器开游戏 | 界面原来是黑的，要在浏览器进程里画（新环境已默认这样设） | [steam.md](research/steam.md)、[ADR 0035](adr/0035-chromium-in-process-gpu.md)、[ADR 0069](adr/0069-steam-game-launchers.md) |
 | Counter-Strike 2（Steam，appid 730） | 游戏，Source 2 引擎 | M2 Max | macOS 27.2.1 | k4 | auto | 2026-12-11 | 主菜单：用户看到了菜单 | 「窗口」模式配屏幕大小的分辨率时底部按钮被挤出屏幕，改用游戏里的「全屏窗口化」；对局没有记录；联网对战带 VAC 反作弊，不测 | [ADR 0080](adr/0080-fullscreen-findings.md) |
 | HoYoPlay（米哈游启动器） | 游戏启动器，Qt 加 Chromium | M2 Max | macOS 27.2.1 | k4 | auto | 2026-12-11 | 启动器：完整显示活动图和「Start Game」 | 原来白屏，ADR 0084 修好；没在启动器里登录 | [ADR 0084](adr/0084-hoyoplay-in-process-gpu.md) |
+| 影之刃零（Steam，appid 4115450） | 游戏，虚幻引擎 5，D3D12 | M2 Max | macOS 27.2.1 | k4 | keainie-d3d12（自己写的 D3D12，可选） | 2026-12-22 | 主菜单：过了，第一关里能走、能转镜头、过检查点，最低画质 57 到 59 帧/秒（屏幕 60 赫兹） | 主菜单背景是黑的（视频还没做）；Steam 覆盖层要关着（开着会崩，在修）；打起来的帧率没量 | [ADR 0315](adr/0315-own-d3d12-in-the-launcher.md)、[d3d12.md](research/d3d12.md) |
 | 绝区零（Steam 版） | 游戏，Unity，带 HoYoKProtect 反作弊 | M2 Max | macOS 27.2.1 | k4 | auto（DXMT） | 2026-12-11 | 首帧：DXMT 出了画面，约 6 秒后闪退，没到登录界面 | 反作弊的内核驱动在 Wine 里加载失败（ERROR_DLL_INIT_FAILED），现在玩不了；不做绕过 | [ADR 0085](adr/0085-zzz-anti-cheat-driver-fails.md) |
 | bgfx 示例（开源引擎，D3D11） | 开源引擎示例 | M2 Max | macOS 27.2.1 | k1 | DXMT v0.81 | 2026-12-11 | 只是探针：64 位、32 位都通过，每秒约 260 万次绘制；Keainie 版 DXMT 窗口里 98 fps（官方版 56） | 32 位程序用 x87 浮点时在 Rosetta 下慢很多 | [bgfx-d3d11.md](research/bgfx-d3d11.md) |
 | bgfx 示例（开源引擎，D3D12） | 开源引擎示例 | M2 Max | macOS 27.2.1 | k3 加补丁 0006 | wined3d（vkd3d → MoltenVK） | 2026-12-11 | 只是探针：画面正确（40×40 个立方体） | 功能级别只到 11_0，要 12_0 的游戏建不出设备；用 DXMT 的环境里 D3D12 用不了（B48） | [d3d12.md](research/d3d12.md) |
@@ -46,4 +47,4 @@ Keainie 上实测过的程序，每一行是一次实测：在哪台 Mac、哪�
 ## 还缺什么
 
 - 只在一台 M2 Max 上测过。有 M3 以后芯片的话，请帮忙跑硬件测试（见首页「帮忙测别的芯片」）。
-- 真实游戏只有 CS2 进到了主菜单，还没有一局完整玩下来的记录。
+- 真实游戏里 CS2 进到了主菜单，影之刃零进到了第一关，还没有一局完整玩下来的记录。

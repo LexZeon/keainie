@@ -848,6 +848,22 @@ D3D12/stamp_encode	long=0 bare=0
 D3D12/stamp_heaps	made=96 dead=0 late=0
 D3D12/stamp_busy	holes=0 backward=0
 D3D12/stamp_many	holes=0 backward=0 changed=0 default=0 removed=00000000
+D3D12/info_line_up_peek	right=708 seen=708
+D3D12/info_line_up_peek_next	right=708 seen=708
+D3D12/info_line_up_peek_same	right=708 seen=708
+D3D12/info_line_up_peek_gate	right=708 seen=708
+D3D12/info_line_up_peek_free	right=708 seen=708
+D3D12/info_line_up_peek_ids	right=708 seen=708
+D3D12/info_line_up_peek_turn	right=708 seen=708
+D3D12/info_line_up_peek_more	right=708 seen=708
+D3D12/info_line_up_peek_two	right=778 seen=778
+D3D12/info_line_up_peek_path	right=708 seen=708
+D3D12/info_line_up_peek_array	right=1007 seen=1007
+D3D12/info_line_up_peek_fine	right=800 seen=800
+D3D12/info_line_up_peek_once	right=1007 seen=1007
+D3D12/info_line_up_peek_loop	right=708 seen=708
+D3D12/info_line_up_peek_other	right=708 seen=708
+D3D12/info_line_up_peek_both	right=815 seen=815
 D3D12/line_up_read	1061
 D3D12/line_up	close=00000000 wait=0 70319,80967,84735,87751,85135,62919,87751,88015,43495,78511,45197,77567,81695,56335,53951,80287,63447,84719,76351,68383,43191,77015,76015,70815,72239,69671,68167,76015,78919,73519,73327,80215,70007,68095,81791,66471,82055,75703,67583,65671 removed=00000000
 D3D12/query_heaps	timestamp=00000000 occlusion=00000000 statistics=00000000 empty=80070057
@@ -860,6 +876,11 @@ D3D12/fence_waits	null=00000000 waited=1 after=5 reached=00000000 many=00000000 
 D3D12/private_data	set=00000000 ask=00000000/8 small=887a0003/8 untouched=1 big=00000000/8 same=1 missing=887a0002/0 again=00000000 replaced=1 remove=00000000 removed=887a0002/0
 D3D12/private_name	name=00000000 ask=00000000/8 read=abc iface=00000000 get=00000000/8 same=1 refs=1,2,3,1
 D3D12/adapter_luid	same=1 found=00000000 found_same=1 wrong=887a0002 wrong_out=1 owner_gone=1
+D3D12/adapter_interface_dxgi	hr=00000000 version=1 quiet=00000000
+D3D12/adapter_interface_d3d10	hr=00000000 version=1 quiet=00000000
+D3D12/adapter_interface_d3d10_1	hr=00000000 version=1 quiet=00000000
+D3D12/adapter_interface_d3d11	hr=887a0004 version=0 quiet=887a0004
+D3D12/adapter_interface_d3d12	hr=887a0004 version=0 quiet=887a0004
 D3D12/queue_wait	wait=00000000 early=0 copied_early=0 after=1 copied=1 cross=2 reached=3 middle=3 stacked=4
 D3D12/info_queue_timing	submit_and_signal_200=3465us done=1
 D3D12/device_identity	again=00000000 same=1 again_ref=1 child_ref=1 get=00000000 get_same=1 get5=00000000 get5_same=1 wrong=80004002 wrong_out=1
@@ -878,6 +899,10 @@ D3D12/info_swap_full_enter	before=00000000/0/0 present=00000000 set=887a0004 aft
 D3D12/info_swap_full_twice	output=887a0004 set=887a0004 after=00000000/0/0
 D3D12/swap_full_leave	with_target=00000000/00000000/0/0 set=00000000 after=00000000/0/0 windowed=1 home=1 style=1 stale=00000000 resize=00000000 present=00000000
 D3D12/swap_full_target	hr=00000000 null=887a0001 client=256x144 moved=0
+D3D12/swap_hook	self=1 present1_present=0 present_present1=0 resize1_resize=0 resize_resize1=0 after=00000000/00000000/00000000/00000000
+D3D12/swap_hook_make	create_hwnd=0 hwnd_create=0 factory_2=0 factory1_2=0 factory_1=0 made=00000000/00000000/00000000/00000000
+D3D12/factory_old	direct1=80004002 query1=80004002 query2=00000000 query4=00000000 adapter1=00000000
+D3D12/info_hook_start	known=0 all=66
 D3D12/stream_rules	graphics=00000000 qi=00000000 compute=00000000 empty=80070057 root_only=80070057 both=80070057 twice=80070057 unknown=80070057 node2=80070057 node1=00000000 cut=00000000 no_vs=80070057 full=00000000 bad_flags=80070057
 D3D12/stream_rules2	cut_header=00000000 cut_type=00000000 debug_flags=80070057
 D3D12/stream_draw	close=00000000 wait=0 covered=410 yellow=0 (20,44)=255,0,0 (44,44)=0,0,0 (20,20)=0,0,0 (44,20)=0,0,0 (32,32)=0,0,0 (60,4)=0,0,0 removed=00000000

@@ -9,6 +9,8 @@
 //     d3d12-probe.exe --long <z> [再待几毫秒]：只在本机用，交一个要 GPU 做很久的算，测「GPU 卡住的保险」（tools/d3d12-probe/hang.sh）
 #include <initializer_list>
 #include <windows.h>
+#include <d3d10_1.h>
+#include <d3d11.h>
 #include <d3d12.h>
 #include <dxgi1_6.h>
 #include <math.h>
@@ -606,6 +608,14 @@ struct Submit {
         DWORD waited = WaitForSingleObject(done, 10000);
         CloseHandle(done);
         return waited;
+    }
+    void finish() // 等前面交的都做完（交换链要放掉、要改大小以前）
+    {
+        HANDLE done = CreateEventW(NULL, FALSE, FALSE, NULL);
+        queue->Signal(fence, ++value);
+        fence->SetEventOnCompletion(value, done);
+        WaitForSingleObject(done, 10000);
+        CloseHandle(done);
     }
     ~Submit()
     {
@@ -3230,6 +3240,140 @@ static void swap_chain(ID3D12Device *device, IDXGIFactory4 *factory)
     DestroyWindow(window);
 }
 
+// 覆盖层（Steam 的、录屏的）把上屏、改大小、建交换链这几个函数开头几个字节改成跳去它那里。里层的函数让外层的直接调到，它的钩子就套着进两回：
+// Steam 的覆盖层在 ResizeBuffers1 里又碰到一次 ResizeBuffers，把刚记下的东西放掉，头一次上屏就读空指针（影之刃零从 Steam 里开，v5-74）。
+// 办法和覆盖层一样：给一个函数开头写上「直接返回暗号」，调另一个，看暗号回不回得来（1 是套着的）
+static void swap_hook(ID3D12Device *device, IDXGIFactory4 *factory)
+{
+    WNDCLASSW window_class = {};
+    window_class.lpfnWndProc = DefWindowProcW;
+    window_class.hInstance = GetModuleHandleW(NULL);
+    window_class.lpszClassName = L"keainie_probe_hook";
+    RegisterClassW(&window_class);
+    HWND window = CreateWindowExW(0, window_class.lpszClassName, L"keainie probe", WS_OVERLAPPEDWINDOW, 40, 30, 320, 200, NULL, NULL, window_class.hInstance, NULL);
+    Submit gpu;
+    DXGI_SWAP_CHAIN_DESC1 desc = {};
+    desc.Width = 160, desc.Height = 90;
+    desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    desc.SampleDesc.Count = 1;
+    desc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
+    desc.BufferCount = 2;
+    desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
+    DXGI_SWAP_CHAIN_DESC old = {};
+    old.BufferDesc.Width = 160, old.BufferDesc.Height = 90;
+    old.BufferDesc.Format = desc.Format;
+    old.SampleDesc.Count = 1;
+    old.BufferUsage = desc.BufferUsage;
+    old.BufferCount = 2;
+    old.OutputWindow = window;
+    old.Windowed = TRUE;
+    old.SwapEffect = desc.SwapEffect;
+    IDXGISwapChain1 *chain = NULL;
+    IDXGISwapChain3 *chain3 = NULL;
+    HRESULT hr = gpu.open(device, D3D12_COMMAND_LIST_TYPE_DIRECT) ? factory->CreateSwapChainForHwnd(gpu.queue, window, &desc, NULL, NULL, &chain) : E_FAIL;
+    if (!chain || FAILED(chain->QueryInterface(IID_PPV_ARGS(&chain3)))) {
+        line("swap_hook", "setup hr=%08lx", hr);
+        if (chain) chain->Release();
+        if (window) DestroyWindow(window);
+        return;
+    }
+    const HRESULT token = 0x5a5a0001;
+    auto method = [](IUnknown *object, UINT slot) { return (*(BYTE ***)object)[slot]; };
+    auto nested = [&](BYTE *inner, auto outer) { // 给 inner 打上补丁，outer 答的是不是暗号
+        const BYTE patch[6] = { 0xb8, 0x01, 0x00, 0x5a, 0x5a, 0xc3 }; // mov eax, 暗号; ret
+        BYTE was[sizeof patch];
+        DWORD protection = 0;
+        if (!VirtualProtect(inner, sizeof patch, PAGE_EXECUTE_READWRITE, &protection)) return 9;
+        memcpy(was, inner, sizeof patch);
+        memcpy(inner, patch, sizeof patch);
+        FlushInstructionCache(GetCurrentProcess(), inner, sizeof patch);
+        const HRESULT got = outer();
+        memcpy(inner, was, sizeof patch);
+        VirtualProtect(inner, sizeof patch, protection, &protection);
+        FlushInstructionCache(GetCurrentProcess(), inner, sizeof patch);
+        return (int)(got == token);
+    };
+    enum { CREATE = 10, CREATE_HWND = 15, PRESENT = 8, RESIZE = 13, PRESENT1 = 22, RESIZE1 = 39 }; // 虚表里第几个（dxgi1_4.h 的次序）
+    DXGI_PRESENT_PARAMETERS whole = {};
+    const UINT nodes[2] = { 0, 0 };
+    IUnknown *const queues[2] = { gpu.queue, gpu.queue };
+    auto present = [&] { return chain3->Present(0, 0); };
+    auto present1 = [&] { return chain3->Present1(0, 0, &whole); };
+    auto resize = [&] { return chain3->ResizeBuffers(2, 160, 90, DXGI_FORMAT_UNKNOWN, 0); };
+    auto resize1 = [&] { return chain3->ResizeBuffers1(2, 160, 90, DXGI_FORMAT_UNKNOWN, 0, nodes, queues); };
+    const int self = nested(method(chain3, PRESENT), present); // 补丁真打上了（是 1）
+    const int in_present1 = nested(method(chain3, PRESENT), present1), in_present = nested(method(chain3, PRESENT1), present);
+    gpu.finish();
+    const int in_resize1 = nested(method(chain3, RESIZE), resize1), in_resize = nested(method(chain3, RESIZE1), resize);
+    HRESULT hr_present = present(), hr_present1 = present1();
+    gpu.finish();
+    HRESULT hr_resize = resize(), hr_resize1 = resize1();
+    line("swap_hook", "self=%d present1_present=%d present_present1=%d resize1_resize=%d resize_resize1=%d after=%08lx/%08lx/%08lx/%08lx", self, in_present1, in_present, in_resize1,
+         in_resize, hr_present, hr_present1, hr_resize, hr_resize1);
+    chain3->Release();
+    chain->Release();
+    gpu.finish();
+    // 建交换链的两个
+    IDXGISwapChain *made = NULL;
+    IDXGISwapChain1 *made1 = NULL;
+    HRESULT hr_old = E_FAIL, hr_hwnd = E_FAIL; // 没建成的也答不是暗号，要一起看
+    const int in_create = nested(method(factory, CREATE_HWND), [&] { return hr_old = factory->CreateSwapChain(gpu.queue, &old, &made); });
+    if (made) made->Release();
+    gpu.finish();
+    const int in_hwnd = nested(method(factory, CREATE), [&] { return hr_hwnd = factory->CreateSwapChainForHwnd(gpu.queue, window, &desc, NULL, NULL, &made1); });
+    if (made1) made1->Release();
+    gpu.finish();
+    // 建工厂的三个
+    HMODULE dxgi = GetModuleHandleW(L"dxgi.dll");
+    BYTE *make = (BYTE *)(void *)GetProcAddress(dxgi, "CreateDXGIFactory"), *make1 = (BYTE *)(void *)GetProcAddress(dxgi, "CreateDXGIFactory1"),
+         *make2 = (BYTE *)(void *)GetProcAddress(dxgi, "CreateDXGIFactory2");
+    typedef HRESULT(WINAPI * make_fn)(REFIID, void **);
+    auto plain = [&](BYTE *which) {
+        IDXGIFactory *one = NULL; // CreateDXGIFactory 只肯给最老的这个（下面 factory_old）
+        HRESULT hr = ((make_fn)(void *)which)(__uuidof(IDXGIFactory), (void **)&one);
+        if (one && hr == S_OK) one->Release();
+        return hr;
+    };
+    const int in_make = nested(make2, [&] { return plain(make); }), in_make1 = nested(make2, [&] { return plain(make1); }), make_make1 = nested(make1, [&] { return plain(make); });
+    line("swap_hook_make", "create_hwnd=%d hwnd_create=%d factory_2=%d factory1_2=%d factory_1=%d made=%08lx/%08lx/%08lx/%08lx", in_create, in_hwnd, in_make, in_make1, make_make1,
+         hr_old, hr_hwnd, plain(make), plain(make1));
+    // CreateDXGIFactory 建的老工厂：直接要新接口给不给、建出来再问给不给，它列出来的显卡呢
+    IUnknown *ask[5] = {};
+    IDXGIFactory *old_factory = NULL;
+    IDXGIAdapter *old_adapter = NULL;
+    const HRESULT direct = ((make_fn)(void *)make)(__uuidof(IDXGIFactory1), (void **)&ask[0]);
+    ((make_fn)(void *)make)(__uuidof(IDXGIFactory), (void **)&old_factory);
+    HRESULT asked[4] = { E_FAIL, E_FAIL, E_FAIL, E_FAIL };
+    if (old_factory) {
+        asked[0] = old_factory->QueryInterface(__uuidof(IDXGIFactory1), (void **)&ask[1]);
+        asked[1] = old_factory->QueryInterface(__uuidof(IDXGIFactory2), (void **)&ask[2]);
+        asked[2] = old_factory->QueryInterface(__uuidof(IDXGIFactory4), (void **)&ask[3]);
+        if (SUCCEEDED(old_factory->EnumAdapters(0, &old_adapter))) asked[3] = old_adapter->QueryInterface(__uuidof(IDXGIAdapter1), (void **)&ask[4]);
+    }
+    line("factory_old", "direct1=%08lx query1=%08lx query2=%08lx query4=%08lx adapter1=%08lx", direct, asked[0], asked[1], asked[2], asked[3]);
+    for (IUnknown *one : ask)
+        if (one) one->Release();
+    if (old_adapter) old_adapter->Release();
+    if (old_factory) old_factory->Release();
+    // 开头认不认得出来：Steam 的覆盖层只认几种机器码，认不得就挂不上。我们的每个都以「什么都不做」的 8 字节打头（mingw 的 ms_hook_prologue，Wine 也用它）
+    const BYTE start[8] = { 0x48, 0x8d, 0xa4, 0x24, 0, 0, 0, 0 };
+    UINT known = 0, all = 0;
+    for (UINT slot = 7; slot < 25; slot++) all++, known += !memcmp(method(factory, slot), start, sizeof start);
+    IDXGISwapChain1 *again = NULL;
+    if (SUCCEEDED(factory->CreateSwapChainForHwnd(gpu.queue, window, &desc, NULL, NULL, &again))) {
+        IDXGISwapChain4 *last = NULL;
+        if (SUCCEEDED(again->QueryInterface(IID_PPV_ARGS(&last)))) {
+            for (UINT slot = 7; slot < 41; slot++) all++, known += !memcmp(method(last, slot), start, sizeof start);
+            last->Release();
+        }
+        again->Release();
+    }
+    for (UINT slot = 8; slot < 19; slot++) all++, known += !memcmp(method(gpu.queue, slot), start, sizeof start);
+    for (BYTE *one : { make, make1, make2 }) all++, known += !memcmp(one, start, sizeof start);
+    line("info_hook_start", "known=%u all=%u", known, all);
+    DestroyWindow(window);
+}
+
 // 独占全屏（IDXGISwapChain::SetFullscreenState，v5-70）：切过去、问状态、不改缓冲就上屏、改了再上屏、切回来，窗口回到原来的地方没有。
 // 用户在游戏里选了「Fullscreen」，我们答「没做」，引擎就一遍遍重试、再也不上屏。CI 的真 Windows 没接显示器，切进去那几行答「不支持」，
 // 所以是 info_，不和它比；ours.sh 照公开文档核对我们的（切进去、盖满屏幕、状态答全屏、切回来窗口回原处）
@@ -4319,6 +4463,17 @@ static void private_data(ID3D12Device *device, IDXGIFactory4 *factory, IDXGIAdap
     line("adapter_luid", "same=%d found=%08lx found_same=%d wrong=%08lx wrong_out=%d owner_gone=%lu", luid.LowPart == desc.AdapterLuid.LowPart && luid.HighPart == desc.AdapterLuid.HighPart,
          hr_found, found && found_desc.AdapterLuid.LowPart == luid.LowPart && found_desc.AdapterLuid.HighPart == luid.HighPart, hr_wrong, none == NULL,
          refs_after_owner);
+    // 显卡认哪些设备接口（IDXGIAdapter::CheckInterfaceSupport）：文档说只问得了 D3D10 的；版本号是驱动的，每台不同，只看给没给
+    struct { const char *name; GUID iid; } asked[] = { { "dxgi", __uuidof(IDXGIDevice) }, { "d3d10", __uuidof(ID3D10Device) }, { "d3d10_1", __uuidof(ID3D10Device1) },
+                                                       { "d3d11", __uuidof(ID3D11Device) }, { "d3d12", __uuidof(ID3D12Device) } };
+    for (const auto &one : asked) {
+        LARGE_INTEGER version;
+        version.QuadPart = 0;
+        HRESULT got = adapter->CheckInterfaceSupport(one.iid, &version), quiet = adapter->CheckInterfaceSupport(one.iid, NULL);
+        char name[40];
+        snprintf(name, sizeof name, "adapter_interface_%s", one.name);
+        line(name, "hr=%08lx version=%d quiet=%08lx", got, version.QuadPart != 0, quiet);
+    }
     if (found) found->Release();
 }
 
@@ -10293,6 +10448,7 @@ int main(int argc, char **argv)
     swap_chain(device, factory);
     stamp_present(device, factory);
     swap_full(device, factory);
+    swap_hook(device, factory);
     pipeline_stream(device);
     uav_clear_buffers(device);
     uav_clear_textures(device);

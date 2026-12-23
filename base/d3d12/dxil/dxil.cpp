@@ -827,7 +827,8 @@ void read_resources(const Module &m, unsigned list, std::vector<Resource> &out)
 struct Writer {
     Module &m;
     Shader &s;
-    Writer(Module &module, Shader &shader) : m(module), s(shader) {}
+    Options options;
+    Writer(Module &module, Shader &shader, const Options &how) : m(module), s(shader), options(how) {}
     std::string body;
     std::map<unsigned, unsigned> handles; // CreateHandle 的结果 → 第几个资源
     // 返回结构的 dx.op（读常量缓冲、采样、读缓冲）：结果放进一个向量变量，extractvalue 从里面取。读缓冲的：32 位的在原处一次读完用到的几个分量，64 位的取哪个读哪个
@@ -2212,6 +2213,10 @@ struct Writer {
                     return;
                 }
                 if (t == "long") { // 64 位：Metal 只有 ulong 纹理上的取大、取小（苹果 8 代起），不答原值
+                    if (!options.wide_texture_atomics) {
+                        missing("64 位纹理原子（这块显卡没有，要 M2 起）");
+                        return;
+                    }
                     if (kind != 6 && kind != 7) {
                         missing("64 位纹理原子的这种做法（" + std::to_string(kind) + "）");
                         return;
@@ -2236,6 +2241,10 @@ struct Writer {
             std::string base = r->shape == 12
                                    ? "((" + word(inst.args[3]) + " * " + std::to_string(r->stride) + "u + " + word(inst.args[4]) + ") >> 2)"
                                    : "(" + word(inst.args[3]) + " >> 2)";
+            if (type_name(inst.type) == "long") {
+                missing("缓冲上的 64 位原子");
+                return;
+            }
             static const char *const fns[] = { "add", "and", "or", "xor", "min", "max", "min", "max", "exchange" };
             bool is_signed = kind == 4 || kind == 5;
             std::string t = type_name(inst.type), atomic = is_signed ? "atomic_int" : "atomic_uint", value_type = is_signed ? "int" : "uint";
@@ -2259,6 +2268,10 @@ struct Writer {
                         desired = word(inst.args[6]);
             if (r->cls != CLASS_UAV) {
                 missing("这种 AtomicCompareExchange");
+                return;
+            }
+            if (t == "long") {
+                missing("64 位的比较交换");
                 return;
             }
             if (r->buffer) {
@@ -3914,14 +3927,14 @@ bool translate(const void *bytes, size_t size, Shader &shader, std::string &erro
                 }
             }
         Shader before = shader;
-        Writer writer(module, shader);
+        Writer writer(module, shader, options);
         writer.write();
         if (!writer.want_depth.empty()) { // 有纹理被比较采样：标成深度纹理，从头重翻（这种着色器才翻两遍）
             std::set<unsigned> depth = writer.want_depth;
             shader = before;
             for (unsigned i : depth)
                 if (i < shader.resources.size()) shader.resources[i].depth = true;
-            Writer again(module, shader);
+            Writer again(module, shader, options);
             again.write();
         }
         return true;

@@ -265,6 +265,8 @@ pub struct WineRuntime {
     info: RuntimeInfo,
     /// DXMT 默认放着色器缓存的地方（[`shader_cache::old_root`]）：环境第一次用自己的文件夹时从这里复制。测试里是假的
     shader_cache_old: Option<PathBuf>,
+    /// 应用可能装在哪几个文件夹（[`components::app_folders`]），找应用带的 D3D12 用。测试里是空的
+    app_folders: Vec<PathBuf>,
     /// 给用户看的版本说明、启动时的提示用的字
     words: Words,
 }
@@ -342,6 +344,12 @@ pub struct Words {
     /// %1$@ 是文件夹，%2$@ 是出的错
     pub read_failed_why: String,
     pub dxmt_not_installed: String,
+    /// 这份 Keainie 没带自己写的 D3D12
+    pub own_d3d12_missing: String,
+    /// %@ 是 `KEAINIE_D3D12` 指的文件夹
+    pub own_d3d12_override_bad: String,
+    /// 路径里有冒号，Wine 会拆成两段
+    pub own_d3d12_colon: String,
     /// %@ 是图形后端的名字
     pub graphics_unknown: String,
     /// %@ 是日志文件
@@ -480,7 +488,10 @@ impl Default for Words {
             entry_missing: owned("找不到 Wine 程序 %@"),
             read_failed_why: owned("读取 %1$@ 失败：%2$@"),
             dxmt_not_installed: owned("还没装 DXMT，先运行 keainie component install dxmt"),
-            graphics_unknown: owned("图形后端 %@ 还没实现，目前可以用 auto、dxmt、wined3d"),
+            own_d3d12_missing: owned("这份 Keainie 没带自己写的 D3D12，用不了 keainie-d3d12 这个图形后端：把图形改回 auto 就能开（keainie env set <环境> --graphics auto）；从源码构建的先装 mingw-w64（brew install mingw-w64），再重跑 scripts/build-app.sh --install"),
+            own_d3d12_override_bad: owned("KEAINIE_D3D12 指的文件夹里没有编好的 D3D12：%@"),
+            own_d3d12_colon: owned("图形文件所在的路径里有冒号（访达里显示成「/」），用不了 keainie-d3d12 这个图形后端，把那个文件夹改个名字：%@"),
+            graphics_unknown: owned("图形后端 %@ 还没实现，目前可以用 auto、dxmt、wined3d、keainie-d3d12"),
             log_open_failed: owned("打开日志 %@ 失败"),
             setting_failed: owned("写入环境设置第 %1$@ 版（%2$@）失败，日志：%3$@"),
             reg_not_mergeable: owned("不是能合并的注册表写入：%@"),
@@ -732,6 +743,7 @@ impl WineRuntime {
                 features: features::probe(entry),
             },
             shader_cache_old: shader_cache::old_root(),
+            app_folders: components::app_folders(),
             words: words.clone(),
         })
     }
@@ -742,7 +754,8 @@ impl WineRuntime {
         match cfg.graphics {
             GraphicsBackend::Auto if self.info.features.dxmt() && dxmt_ready => Ok(GraphicsBackend::Dxmt),
             GraphicsBackend::Auto | GraphicsBackend::Wined3d => Ok(GraphicsBackend::Wined3d),
-            GraphicsBackend::Dxmt => {
+            // 自己写的 D3D12 要的和 DXMT 一样（窗口上的 Metal 层、按环境换 dll），D3D10/11 也还是交给 DXMT
+            asked @ (GraphicsBackend::Dxmt | GraphicsBackend::KeainieD3d12) => {
                 if !self.info.features.dxmt() {
                     bail!(
                         "运行时 {} 不支持 DXMT：需要 Keainie 从 CrossOver 源码自建的 Wine（导出 macdrv_functions、\
@@ -753,7 +766,12 @@ impl WineRuntime {
                 if !dxmt_ready {
                     bail!(self.words.dxmt_not_installed.clone());
                 }
-                Ok(GraphicsBackend::Dxmt)
+                if asked == GraphicsBackend::KeainieD3d12
+                    && components::own_d3d12(&self.app_folders, &self.words)?.is_none()
+                {
+                    bail!(self.words.own_d3d12_missing.clone());
+                }
+                Ok(asked)
             }
             other => bail!(fill(&self.words.graphics_unknown, &[other.id()])),
         }
@@ -764,12 +782,19 @@ impl WineRuntime {
     /// 第一次时把旧位置的复制过来，说一句
     fn graphics_env(&self, home: &Home, cfg: &EnvConfig, req: Option<&LaunchRequest>) -> Result<Vec<(String, String)>> {
         match self.resolve_graphics(home, cfg)? {
-            GraphicsBackend::Dxmt => {
+            chosen @ (GraphicsBackend::Dxmt | GraphicsBackend::KeainieD3d12) => {
                 let dir = components::active_dxmt(home, &self.words)?.context(self.words.dxmt_missing.clone())?;
                 let env_dir = home.env_dir(&cfg.name)?;
                 let prefix = EnvConfig::prefix_dir(&env_dir);
                 components::place_dxmt_stubs(&dir, &prefix, &self.words)?;
-                let mut vars = vec![("WINEDLLPATH_PREPEND".into(), dir.display().to_string())];
+                let mut folders = dir.display().to_string();
+                if chosen == GraphicsBackend::KeainieD3d12 {
+                    // 我们的 dxgi、d3d12 排前面；那边没有的（d3d11、32 位的）接着往后找，还是 DXMT 的
+                    let own = components::own_d3d12(&self.app_folders, &self.words)?
+                        .context(self.words.own_d3d12_missing.clone())?;
+                    folders = components::own_d3d12_folders(&own, &dir, &prefix, &self.words)?;
+                }
+                let mut vars = vec![("WINEDLLPATH_PREPEND".into(), folders)];
                 if let Some(req) = req {
                     let user = |name: &str| cfg.env.get(name).cloned().or_else(|| std::env::var(name).ok());
                     let old = self.shader_cache_old.as_deref();
@@ -889,6 +914,14 @@ impl WineRuntime {
         cfg.command_ctrl_applied = cfg.command_ctrl;
         cfg.gamepad_raw_applied = cfg.gamepad_raw || !self.sdl();
         Ok(!adds.is_empty())
+    }
+
+    /// Mac 的字体链进 `C:\windows\Fonts`、登记进注册表（fonts.rs）。直接改注册表文件，只在 wineserver 没开着的时候叫；
+    /// 没做成不拦着启动
+    fn sync_fonts(&self, prefix: &Path) {
+        if let Err(e) = fonts::sync_prefix(prefix, &prefix.with_file_name(fonts::STAMP)) {
+            eprintln!("{}", fill(&self.words.fonts_failed, &[&e.to_string()]));
+        }
     }
 
     /// 记下 VC 运行库的装载次序写过了，以后用户改了、删了都听用户的
@@ -1096,10 +1129,8 @@ impl Runtime for WineRuntime {
         // 文稿、下载等文件夹不链到 Mac 上的真实文件夹，存档留在环境里（ADR 0040）。会话结束后再改。
         keainie_core::paths::check_managed_path(home.root(), &prefix.join("drive_c/users"))?;
         folders::unlink_host_folders(&prefix).with_context(|| self.words.unlink_folders_failed.clone())?;
-        // 登记的 Mac 字体链进 C:\windows\Fonts（fonts.rs）
-        if let Err(e) = fonts::sync_prefix(&prefix, &prefix.with_file_name(fonts::STAMP)) {
-            eprintln!("{}", fill(&self.words.fonts_failed, &[&e.to_string()]));
-        }
+        // 会话已经结束，改得了注册表文件
+        self.sync_fonts(&prefix);
         // 不把整个 Mac 文件系统映射成 Z:，环境外的程序要用时只映射它所在的文件夹；
         // Z: 改成指向运行时的 share/wine，Gecko、Mono 靠它找到（ADR 0075）
         keainie_core::paths::check_managed_path(home.root(), &prefix.join("dosdevices"))?;
@@ -1191,7 +1222,12 @@ impl Runtime for WineRuntime {
 
     fn keep_session(&self, home: &Home, cfg: &EnvConfig) -> Result<bool> {
         let prefix = EnvConfig::prefix_dir(&home.env_dir(&cfg.name)?);
-        if cfg.linger == 0 || !prefix.is_dir() || procs::server_pid(&prefix).is_some() {
+        if !prefix.is_dir() || procs::server_pid(&prefix).is_some() {
+            return Ok(false);
+        }
+        // 趁服务端还没起来：它一起来就把注册表文件读进去了
+        self.sync_fonts(&prefix);
+        if cfg.linger == 0 {
             return Ok(false);
         }
         // 服务端拿到的环境变量和 wine 自己起它时一样（前缀、同步方式这些两边要一致）
@@ -1214,10 +1250,6 @@ impl Runtime for WineRuntime {
         // 新环境没有整盘的 Z:：Mac 上的程序（比如下载的安装包）和工作目录要先有盘符（ADR 0075）。
         // 先映射工作目录（光盘根目录），程序多半就在它下面，不用再占一个盘符。
         let prefix = EnvConfig::prefix_dir(&home.env_dir(&cfg.name)?);
-        // 登记的 Mac 字体链进 C:\windows\Fonts，Mac 升级挪了的换掉（fonts.rs）。不拦着启动
-        if let Err(e) = fonts::sync_prefix(&prefix, &prefix.with_file_name(fonts::STAMP)) {
-            eprintln!("{}", fill(&self.words.fonts_failed, &[&e.to_string()]));
-        }
         let program = Path::new(&req.program);
         let folders =
             req.cwd.iter().map(PathBuf::as_path).chain(program.is_absolute().then(|| program.parent()).flatten());
@@ -1525,6 +1557,7 @@ mod tests {
                 features: Features::default(),
             },
             shader_cache_old: None,
+            app_folders: vec![],
             words: Words::default(),
         }
     }
@@ -1868,6 +1901,9 @@ pwd
         cfg.env.remove(shader_cache::VAR);
         cfg.graphics = GraphicsBackend::DxvkMoltenvk;
         assert!(rt.resolve_graphics(&home, &cfg).is_err());
+        // 自己写的 D3D12：这个测试程序不在应用里，没带，如实说没带，不悄悄换成别的
+        cfg.graphics = GraphicsBackend::KeainieD3d12;
+        assert_eq!(rt.resolve_graphics(&home, &cfg).unwrap_err().to_string(), Words::default().own_d3d12_missing);
         cfg.graphics = GraphicsBackend::Wined3d;
         req.cwd = None;
         req.log = None;

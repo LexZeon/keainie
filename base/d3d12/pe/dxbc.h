@@ -11,7 +11,7 @@ namespace dxbc {
 
 inline uint32_t rotate(uint32_t x, int c) { return (x << c) | (x >> (32 - c)); }
 
-inline void md5_block(uint32_t h[4], const uint8_t *p)
+static inline void md5_block(uint32_t h[4], const uint8_t *p)
 {
     static const uint32_t K[64] = {
         0xd76aa478, 0xe8c7b756, 0x242070db, 0xc1bdceee, 0xf57c0faf, 0x4787c62a, 0xa8304613, 0xfd469501, 0x698098d8, 0x8b44f7af, 0xffff5bb1,

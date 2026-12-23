@@ -24,6 +24,12 @@ esac
 for f in LICENSE THIRD-PARTY-LICENSES.txt; do
     [ -s "$app/Contents/Resources/$f" ] || error "$app 里没有 Contents/Resources/${f}：用 scripts/build-app.sh 重新构建（分发要附许可证）"
 done
+# 自己写的 D3D12：带了就要四个文件齐，也只许这四个（别把 DXMT 的 dll、编译的中间文件带出去）；发布的必须带（KEAINIE_REQUIRE_D3D12=1）
+d3d12="$app/Contents/Resources/d3d12"
+if [ -e "$d3d12" ] || [ "${KEAINIE_REQUIRE_D3D12:-0}" = 1 ]; then
+    [ "$(cd "$d3d12" 2>/dev/null && find . -type f | LC_ALL=C sort | tr '\n' ' ')" = "./x86_64-unix/d3d12.so ./x86_64-unix/dxgi.so ./x86_64-windows/d3d12.dll ./x86_64-windows/dxgi.dll " ] ||
+        error "$d3d12 里该正好是 dxgi、d3d12 的 dll 和 so 四个文件：用 scripts/build-app.sh 重新构建"
+fi
 [ -d "$out" ] || error "输出目录 $out 不存在"
 pack="$out/$name.tar.gz"
 [ ! -e "$pack" ] && [ ! -e "$pack.sha256" ] || error "$pack 已经有了，不覆盖"

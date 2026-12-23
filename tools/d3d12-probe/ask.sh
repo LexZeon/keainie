@@ -123,13 +123,13 @@ if prefixes:
     was, now = ({name(line): line for line in lines if line.startswith("D3D12/")} for lines in (rows, answers))
     lost = [one for one in was if one not in now and not (mine(one) and local(one))] # 中途崩了、或者题改了名（改了名的先把旧行删掉）
     other = [one for one in now if not mine(one) and not local(one) and one in was and was[one] != now[one]]
-    unknown = [one for one in now if not mine(one) and one not in was]
+    unknown = [one for one in now if not mine(one) and not local(one) and one not in was]
     if lost: print("以前有、这次没答的：", *lost)
     if other: print("别的行和以前不一样：", *other)
     if unknown: print("以前没有、也不在给的前缀里的（没收）：", *unknown)
     if lost or other or unknown: sys.exit(1)
     # 照探针打印的次序放：没给前缀的行留旧的（info_ 的数每次不同），别的开头几行说明原样
-    fresh = [line if mine(line) else was[name(line)] for line in answers if line.startswith("D3D12/")]
+    fresh = [line if mine(line) or name(line) not in was else was[name(line)] for line in answers if line.startswith("D3D12/")] # 旧的里没有的只会是 info_
     first = next(i for i, line in enumerate(rows) if line.startswith("D3D12/"))
     rest = [line for line in rows[first:] if not line.startswith("D3D12/")]
     open(kept, "w", encoding="utf-8").write("\n".join(rows[:first] + fresh + rest))

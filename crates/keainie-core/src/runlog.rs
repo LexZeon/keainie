@@ -35,6 +35,11 @@ pub const SHOWN_VARS: &[&str] = &[
     "DXMT_SHADER_CACHE",
     "DXMT_ENABLE_NVEXT",
     "DXMT_CONFIG",
+    // 自己写的 D3D12：开着老开关量了好几天没人看出来（v5-73），所以列出来；带路径的（KEAINIE_D3D12、_SHADER_STORE）不列
+    "KEAINIE_D3D12_LATER_PIPELINES",
+    "KEAINIE_D3D12_TIDY",
+    "KEAINIE_D3D12_CONCURRENT",
+    "KEAINIE_D3D12_HANG_SECONDS",
     // DXVK
     "DXVK_HUD",
     "DXVK_LOG_LEVEL",

@@ -77,16 +77,17 @@
 "settings.graphics_auto" = "Automatic (recommended)";
 "settings.graphics_dxmt" = "DXMT: D3D10 and D3D11 straight to Metal";
 "settings.graphics_wined3d" = "wined3d: compatibility fallback, slowest";
+"settings.graphics_keainie_d3d12" = "Keainie D3D12 (experimental): DirectX 12 games";
 "settings.shell" = "Show the Windows taskbar and Start menu";
 "settings.shell_needs_k5" = "Show the Windows taskbar (needs runtime k5 or later)";
 "settings.gamepad" = "Controller";
-"settings.gamepad_xinput" = "XInput: PlayStation pads act as Xbox (recommended)";
+"settings.gamepad_xinput" = "XInput: PlayStation pads as Xbox (recommended)";
 "settings.gamepad_raw" = "As is: for games with their own DualSense support";
 "settings.keyboard" = "Keyboard";
 "settings.option_alt" = "Option keys act as Alt";
 "settings.command_ctrl" = "Command keys act as Ctrl (Command-C is Ctrl+C)";
 "settings.reading" = "Reading the environment’s settings…";
-"settings.note" = "These are the settings of the environment “%@”: other programs in it (such as other games in the same Steam) change too. Programs that are already open need to be closed and reopened.\nWith Clarity set to Sharp, 200%% scaling makes text the same size as on the Mac; with Smooth it’s 100%%.\nFor full screen, choose borderless (full screen windowed) in the game’s video settings; it covers the menu bar and Dock.";
+"settings.note" = "These are the settings of the environment “%@”: other programs in it (such as other games in the same Steam) change too. Programs that are already open need to be closed and reopened; for a Steam game, quit Steam as well.\nWith Clarity set to Sharp, 200%% scaling makes text the same size as on the Mac; with Smooth it’s 100%%.\nFor full screen, choose borderless (full screen windowed) in the game’s video settings; it covers the menu bar and Dock.";
 "settings.start" = "Launch";
 "settings.env_missing" = "Can’t find the environment “%@”";
 "settings.env_missing_info" = "The environment this launcher uses may have been deleted.";
@@ -588,6 +589,7 @@
 "open.plan.archive_preview" = "Keainie will extract the archive to %1$@ and then run %2$@";
 "open.plan.d3d12" = "This program uses D3D12. Current support goes up to feature level 11_0. Games that require 12_0 at startup will report an error";
 "open.plan.d3d12_alternative" = "This program uses D3D12. Current support goes up to feature level 11_0. Games that require 12_0 at startup will report an error. The program also supports D3D11. If the game offers DirectX 11, select it for better stability";
+"open.plan.d3d12_own" = "For a game that requires 12_0, you can try Keainie’s own DirectX 12 (experimental, 64-bit only): select it under Graphics in the launch settings, or use keainie env set <env> --graphics keainie-d3d12";
 "open.plan.console" = "This command-line program has no window. Its output goes to the log";
 "open.plan.uninstaller" = "The filename suggests this is an uninstaller. It will remove the program from this environment";
 /* %@ 为 installer_name(kind)，749–755 行给出产品名，底层 installer 代号不变 */
@@ -782,7 +784,7 @@
 /* 无参数 */
 "cli.help.mcp" = "  keainie mcp                             Serve MCP clients such as Claude over stdin/stdout. Clients can run\n                                          self-checks, install runtimes and components, create environments,\n                                          change settings and start programs. They can’t delete environments.\n";
 /* 无参数 */
-"cli.help.graphics" = "\nGraphics backends: auto (default, DXMT if available, otherwise wined3d), dxmt (D3D10/11 to Metal) and wined3d (Wine’s built-in OpenGL backend).\ndxvk-moltenvk and d3dmetal-user are not implemented yet.\n";
+"cli.help.graphics" = "\nGraphics backends: auto (default, DXMT if available, otherwise wined3d), dxmt (D3D10/11 to Metal), wined3d (Wine’s built-in OpenGL backend)\nand keainie-d3d12 (our own D3D12 to Metal, experimental; D3D10/11 still use DXMT).\ndxvk-moltenvk and d3dmetal-user are not implemented yet.\n";
 /* 无参数 */
 "cli.help.paths" = "The default root is ~/.keainie. Set KEAINIE_HOME to change it, KEAINIE_WINE to use your own Wine installation or KEAINIE_DXMT to use your own DXMT build.\n";
 /* %@ 为 format!("{e:#}")，需保留 anyhow 错误链，直接传 e 会丢失下层原因 */
@@ -1083,7 +1085,10 @@
 "wine.start.entry_missing" = "Cannot find the Wine program %@";
 "wine.start.read_failed_why" = "Could not read %1$@: %2$@";
 "wine.start.dxmt_not_installed" = "DXMT is not installed yet; run keainie component install dxmt first";
-"wine.start.graphics_unknown" = "Graphics backend %@ is not implemented yet; you can use auto, dxmt or wined3d";
+"wine.start.graphics_unknown" = "Graphics backend %@ is not implemented yet; you can use auto, dxmt, wined3d or keainie-d3d12";
+"wine.start.own_d3d12_missing" = "This copy of Keainie does not include its own D3D12, so the keainie-d3d12 graphics backend is not available. Set graphics back to auto to open the environment (keainie env set <environment> --graphics auto); if you build from source, install mingw-w64 (brew install mingw-w64) and run scripts/build-app.sh --install again";
+"wine.start.own_d3d12_override_bad" = "The folder in KEAINIE_D3D12 has no built D3D12: %@";
+"wine.start.own_d3d12_colon" = "The path of the graphics files contains a colon (shown as “/” in Finder), so the keainie-d3d12 graphics backend cannot be used. Rename that folder: %@";
 "wine.start.log_open_failed" = "Could not open log %@";
 "wine.start.setting_failed" = "Could not apply environment setting version %1$@ (%2$@); log: %3$@";
 "wine.start.reg_not_mergeable" = "Not a registry write that can be merged: %@";

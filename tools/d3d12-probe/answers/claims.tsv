@@ -1,0 +1,25 @@
+# 我们报的能力（CheckFeatureSupport、能建到哪一级），一条一行：名字、答案、凭什么。ours.sh 每次对，改了要连这里一起改，写清凭什么。
+# 各家显卡本来就不一样，不和真 Windows 比；报多了程序会走到没做的路上，报少了有的不肯开（ADR 0315）。显卡是苹果 M2 Max
+D3D12/can_create_12_0	hr=00000001	影之刃零这类虚幻 5 游戏最低要它；还没做全的见 base/d3d12/pe/d3d12.cpp 开头
+D3D12/can_create_12_1	hr=887a0004	保守光栅化、ROV 没做；没见到要它才肯开的
+D3D12/can_create_12_2	hr=887a0004	光线追踪、网格着色器没做；真 Windows 的软件显卡也没有
+D3D12/feature_level_max	hr=00000000 max=c000	同 can_create_12_0
+D3D12/shader_model_ask_67	hr=00000000 got=66	6.7 的没做
+D3D12/shader_model_ask_66	hr=00000000 got=66	6.x 的翻译做了大半，影之刃零的 5.5 万个只有 163 个还不会；5.x 的老字节码一个都不会，所以不能只报 5.1
+D3D12/shader_model_ask_65	hr=00000000 got=65	
+D3D12/shader_model_ask_60	hr=00000000 got=60	
+D3D12/shader_model_ask_51	hr=00000000 got=51	
+D3D12/root_signature	hr=00000000 got=2	1.1：探针 rootsig_full11
+D3D12/options	hr=00000000 double=0 logicop=0 minprec=0 tiled=0 binding=2 psstencil=0 typeduav=1 rov=0 conservative=0 heap=1	绑定 2 档是影之刃零最低要的，差资源数组；带类型读有探针 typed_*；堆 1 档是照实的，也更快（v5-72）；别的没做
+D3D12/options1	hr=00000000 waveops=1 lanes=32-32 int64=1	波运算有探针 bits_wave、quadop_*；64 位整数有 cmp_wide、cast_*，影之刃零去掉它也开，做了就照实报。几条道是显卡自己的
+D3D12/options2	hr=00000000 depthbounds=0 samplepos=0	没做
+D3D12/options3	hr=00000000 copytimestamps=0 casting=0 writeimmediate=0 viewinstancing=0 barycentrics=0	没做
+D3D12/options4	hr=00000000 msaa64k=0 sharedcompat=0 native16=0	没做
+D3D12/options5	hr=00000000 srvtiled3=0 renderpasses=0 raytracing=0	没做
+D3D12/options6	hr=00000000 vrs=0 background=0	没做
+D3D12/options7	hr=00000000 mesh=0 samplerfeedback=0	没做
+D3D12/options9	hr=00000000 atomic64typed=1 atomic64shared=0 wavemm=0	影之刃零最低要的；只做了取大、取小（苹果第 8 代显卡只有这两样，M1 那一代没有、答 0），组内共享的没做
+D3D12/options11	hr=00000000 atomic64heap=0	没做；不报影之刃零也开
+D3D12/options12	hr=00000000 enhancedbarriers=0 relaxedcasting=0	没做
+D3D12/architecture1	hr=00000000 tile=1 uma=1 coherent=1 isolatedmmu=1	苹果芯片的显存就是内存，照实；不用装成独立显卡，影之刃零也开
+D3D12/virtual_address	hr=00000000 resource=40 process=40	

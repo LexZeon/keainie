@@ -45,11 +45,20 @@ jobs:
           scripts/test-install-app.sh
           scripts/test-package-app.sh
 
+      - name: 编自己写的 D3D12 用的 mingw-w64
+        run: |
+          brew install -q mingw-w64
+          echo "$(brew --prefix mingw-w64)/bin" >> "$GITHUB_PATH"
+
       - name: 构建 Keainie.app（带 Keainie 和第三方 crate 的许可证）
+        env:
+          KEAINIE_REQUIRE_D3D12: 1
         run: scripts/build-app.sh
 
       - name: 打包
         id: pack
+        env:
+          KEAINIE_REQUIRE_D3D12: 1
         run: |
           case "$GITHUB_REF" in
             refs/tags/*) name="keainie-$GITHUB_REF_NAME" ;;

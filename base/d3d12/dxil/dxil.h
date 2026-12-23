@@ -99,6 +99,7 @@ struct Options {
     // 像素着色器读的层号（SV_RenderTargetArrayIndex）从前面网格着色器每个图元的 klayer 拿，不拿光栅化用的那个：
     // D3D 里层号过了界画到第 0 层，像素着色器读到的还是几何着色器写的数（探针 layers_over、layers_volume_view）
     bool layer_from_primitive = false;
+    bool wide_texture_atomics = true; // 这块显卡的纹理上能不能做 64 位的取大、取小
 };
 
 // 翻成功答 true；读坏了（不是 DXIL、位码对不上）答 false，error 说为什么

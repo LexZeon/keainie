@@ -39,15 +39,17 @@ jobs:
       - run: cargo test --all
       - name: Keainie.app 的 Swift 单元测试（apps/macos/tests，没登记的测试文件也会报错）
         run: scripts/test-swift.sh
+      - name: 编自己写的 D3D12、底座测试用的 mingw-w64
+        run: |
+          brew install -q mingw-w64
+          echo "$(brew --prefix mingw-w64)/bin" >> "$GITHUB_PATH"
       - name: 构建 Keainie.app（双击 exe 用，要 Xcode 的 swiftc；图标也在这一步画）
+        env:
+          KEAINIE_REQUIRE_D3D12: 1
         run: scripts/build-app.sh
       - run: cargo install --locked cargo-deny@0.22.3
       - name: 许可证、来源、安全公告、禁用的依赖（deny.toml）
         run: cargo deny check
-      - name: 编译底座测试用的 mingw-w64
-        run: |
-          brew install -q mingw-w64
-          echo "$(brew --prefix mingw-w64)/bin" >> "$GITHUB_PATH"
       - name: 底座要执行 Windows 代码，得编成 x86_64（经 Rosetta 跑）
         run: |
           rustup target add x86_64-apple-darwin

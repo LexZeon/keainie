@@ -187,6 +187,15 @@ static id<MTLBuffer> find_range(uint64_t address, uint64_t &first, uint64_t &byt
     return (__bridge id<MTLBuffer>)at->second.buffer;
 }
 
+// 64 位纹理原子（只有取大、取小）从苹果第 8 代显卡起才有，M1 那一代没有（公开的 Metal Feature Set Tables）
+static bool wide_texture_atomics() { return [device() supportsFamily:MTLGPUFamilyApple8]; }
+static kdxil::Options shader_options()
+{
+    kdxil::Options options;
+    options.wide_texture_atomics = wide_texture_atomics();
+    return options;
+}
+
 static unsigned device_info(void *raw)
 {
     struct kgpu_device_info *info = (struct kgpu_device_info *)raw;
@@ -203,6 +212,7 @@ static unsigned device_info(void *raw)
     info->argument_buffers = (uint32_t)dev.argumentBuffersSupport;
     info->allocated_bytes = dev.currentAllocatedSize;
     info->read_write_textures = (uint32_t)dev.readWriteTextureSupport;
+    info->wide_texture_atomics = wide_texture_atomics();
 
     // 一个 SIMD 组几个线程：Metal 没有设备级的属性，建一个最小的计算管线问它（只问一次）
     static uint32_t width;
@@ -234,6 +244,7 @@ static MTLPixelFormat pixel_format(uint32_t dxgi)
 static MTLTextureUsage atomic_usage(MTLPixelFormat format)
 {
     if (format != MTLPixelFormatR32Uint && format != MTLPixelFormatR32Sint && format != MTLPixelFormatRG32Uint) return 0;
+    if (format == MTLPixelFormatRG32Uint && !wide_texture_atomics()) return 0; // 显卡没有的用途一写上，建纹理时 Metal 会把整个程序停掉
     if (@available(macOS 14.0, *)) return MTLTextureUsageShaderAtomic;
     return 0;
 }
@@ -1442,7 +1453,7 @@ struct CompiledShader {
     std::mutex building; // 头一个来的拿着它翻、编，同时来要同一个的等它
     bool translated = false, compiled = false;
     kdxil::Shader shader;        // 翻译的结果；编完以后源码清掉，只留资源、输入输出这些
-    kdxil::Options options;      // 按什么选项翻的（重翻的时候要一样）
+    kdxil::Options options = shader_options(); // 按什么选项翻的（重翻的时候要一样）
     std::vector<uint8_t> dxil;   // 后台编的：着色器字节的一份拷贝（程序建完管线可以把它放了），编的时候再翻一遍拿源码
     id<MTLFunction> function = nil;
     std::string entry;   // 存盘用的名字：源码和编译选项的摘要，也是编出来的入口函数的名字
@@ -1956,7 +1967,7 @@ static unsigned pipeline_create(void *raw)
         std::shared_ptr<CompiledShader> vs_code, ps_code;
         if (geometry) {
             std::string error;
-            kdxil::Options options;
+            kdxil::Options options = shader_options();
             options.function = true;
             options.name_space = "kvs";
             bool done;
@@ -2277,7 +2288,11 @@ static id<MTLSamplerState> make_sampler(uint32_t filter, uint32_t u, uint32_t v,
     d.sAddressMode = address(u);
     d.tAddressMode = address(v);
     d.rAddressMode = address(w);
-    if (filter & 0x80) {
+    // 第 7、8 位是怎么合（文档「D3D12_FILTER_REDUCTION_TYPE」）：0 平均、1 比较、2 取最小、3 取最大。取最小最大的，几格里只看一格时答案一样，别的还没做
+    const uint32_t reduction = (filter >> 7) & 3;
+    static std::atomic<bool> told{false};
+    if (reduction >= 2 && (filter & 0x55) && !told.exchange(true)) fprintf(stderr, "keainie-d3d12: 没做 取最小、取最大的过滤（D3D12_FILTER 0x%x），先当平均的用，画面可能不对\n", filter);
+    if (reduction == 1) {
         static const MTLCompareFunction functions[] = { MTLCompareFunctionNever, MTLCompareFunctionNever, MTLCompareFunctionLess, MTLCompareFunctionEqual,
                                                          MTLCompareFunctionLessEqual, MTLCompareFunctionGreater, MTLCompareFunctionNotEqual,
                                                          MTLCompareFunctionGreaterEqual, MTLCompareFunctionAlways };

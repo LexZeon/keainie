@@ -81,6 +81,13 @@ for flag in want:
 sys.exit(1 if bad else 0)
 PY
 then right=$((right + 1)); fi
+# 我们报的能力和 answers/claims.tsv 那张单子（每条写着凭什么）一样；几条道是显卡自己的，不比
+total=$((total + 1))
+claims() { grep -E '^D3D12/(can_create_12|feature_level_max|shader_model|root_signature|options|architecture|virtual_address)' "$1" | cut -f1,2 | sed 's/lanes=[0-9]*-[0-9]*/lanes=/' | sort; }
+if diff <(claims "$here/answers/claims.tsv") <(claims "$work/ours.tsv"); then right=$((right + 1)); else echo "报的能力和 answers/claims.tsv 不一样（左边单子，右边现在）"; fi
+# 覆盖层常挂的那些函数，开头都是它认识的那条空指令（探针 info_hook_start，v5-74）：工厂 18 个、交换链 34 个、命令队列 11 个、导出的 3 个
+total=$((total + 1))
+if grep -q '^D3D12/info_hook_start	known=66 all=66$' "$work/ours.tsv"; then right=$((right + 1)); else echo "有函数的开头覆盖层认不出来：$(grep info_hook_start "$work/ours.tsv")"; fi
 # 切进独占全屏（v5-70）：CI 的真 Windows 没接显示器，答「不支持」，比不了。照公开文档（IDXGISwapChain::SetFullscreenState）核对我们的：
 # 答成功、状态是全屏并给出显示器、窗口盖满屏幕、后备缓冲改成屏幕大小、照常上屏、再切一次也行
 full='set=00000000 after=00000000/1/1 windowed=0 covers=1 stale=00000000 resize=00000000 screen_size=1 present=00000000'

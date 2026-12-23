@@ -94,7 +94,7 @@ for one in "$shelf"/keainie*/names-*.bin; do
 done
 run 换 "$shelf"
 check 换 别的翻译器的结果不读 test "$turned" = "$cold_turned"
-check 换 很久没用的清掉、刚用过的留着 test "$(cd "$shelf" && echo keainie*/names-0*.bin keainie*/names-f*.bin | grep -c 'names-0\*.bin .*names-fedcba9876543210.bin')" = 1
+check 换 很久没用的清掉、刚用过的留着 test "$(find "$shelf" -name names-0123456789abcdef.bin -o -name names-fedcba9876543210.bin | sed 's/.*names-//' | tr '\n' ' ')" = "fedcba9876543210.bin "
 count=$(find "$shelf" -type f | wc -l)
 run 关 ""
 check 关 不写 test "$count" = "$(find "$shelf" -type f | wc -l)"

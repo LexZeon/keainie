@@ -241,9 +241,88 @@ fn dxmt_dir_from(home: &Home, override_dir: Option<&std::ffi::OsStr>, words: &Wo
         if !dir.join("x86_64-windows").join("d3d11.dll").is_file() {
             bail!(fill(&words.dxmt_override_bad, &[&dir.display().to_string()]));
         }
-        return Ok(Some(dir));
+        // 相对的路径换成完整的：Wine 起来以后不在这个文件夹里
+        return Ok(Some(std::path::absolute(&dir).unwrap_or(dir)));
     }
     Ok(installed_dxmt(home).map(|(_, dir)| dir))
+}
+
+/// 我们自己写的 D3D12（`base/d3d12`）在哪：设了 `KEAINIE_D3D12` 就用它（开发时用现编的），否则找跟着应用一起发的那份
+/// （`Keainie.app/Contents/Resources/d3d12`；命令行工具装成链接的，顺着链接找回去）。命令行是另外装的（`cargo install`），就用
+/// 装在「应用程序」里的那份应用带的：设置窗口看的是那份应用，它说能选的，启动时就得有。没有就是空
+pub fn own_d3d12(apps: &[PathBuf], words: &Words) -> Result<Option<PathBuf>> {
+    let exe = std::env::current_exe().and_then(|p| p.canonicalize()).ok();
+    own_d3d12_from(std::env::var_os("KEAINIE_D3D12").as_deref(), exe.as_deref(), apps, words)
+}
+
+/// 应用可能装在哪几个文件夹（次序和启动器的脚本找命令行工具一样）
+pub fn app_folders() -> Vec<PathBuf> {
+    let user = std::env::var_os("HOME").map(|home| PathBuf::from(home).join("Applications"));
+    user.into_iter().chain([PathBuf::from("/Applications")]).collect()
+}
+
+fn own_d3d12_from(
+    override_dir: Option<&std::ffi::OsStr>,
+    exe: Option<&Path>,
+    apps: &[PathBuf],
+    words: &Words,
+) -> Result<Option<PathBuf>> {
+    let whole = |dir: &Path| {
+        ["dxgi", "d3d12"].iter().all(|name| {
+            dir.join(format!("x86_64-windows/{name}.dll")).is_file()
+                && dir.join(format!("x86_64-unix/{name}.so")).is_file()
+        })
+    };
+    if let Some(dir) = override_dir.filter(|v| !v.is_empty()) {
+        let dir = PathBuf::from(dir);
+        if !whole(&dir) {
+            bail!(fill(&words.own_d3d12_override_bad, &[&dir.display().to_string()]));
+        }
+        // 相对的路径换成完整的：Wine 起来以后不在这个文件夹里
+        return Ok(Some(std::path::absolute(&dir).unwrap_or(dir)));
+    }
+    // …/Contents/Helpers/keainie → …/Contents/Resources/d3d12
+    let contents = exe.and_then(Path::parent).filter(|dir| dir.ends_with("Contents/Helpers")).and_then(Path::parent);
+    if let Some(contents) = contents {
+        return Ok(Some(contents.join("Resources/d3d12")).filter(|dir| whole(dir)));
+    }
+    Ok(apps.iter().map(|dir| dir.join("Keainie.app/Contents/Resources/d3d12")).find(|dir| whole(dir)))
+}
+
+/// 用我们自己的 D3D12 时，去哪几个文件夹找图形的 dll（`WINEDLLPATH_PREPEND`，冒号隔开，排前面的先找）：我们的 dxgi、d3d12 在前，
+/// 那边没有的（d3d11、winemetal、32 位的）还是 DXMT 的。顺手把给 D3D11 程序的那份 dxgi 放好
+pub fn own_d3d12_folders(own: &Path, dxmt: &Path, prefix: &Path, words: &Words) -> Result<String> {
+    // Wine 拿冒号把几个文件夹隔开，没有转义的写法。路径里带冒号（访达里名字带「/」的文件夹，盘上就是冒号）会被拆开、悄悄退回别的 dll
+    if let Some(bad) = [own, dxmt].into_iter().find(|dir| dir.as_os_str().as_encoded_bytes().contains(&b':')) {
+        bail!(fill(&words.own_d3d12_colon, &[&bad.display().to_string()]));
+    }
+    place_d3d11_dxgi(dxmt, prefix, words)?;
+    Ok(format!("{}:{}", own.display(), dxmt.display()))
+}
+
+/// Wine 认「内置」dll 靠 DOS 头后面这一行字
+const BUILTIN_MARK: &[u8] = b"Wine builtin DLL\0";
+/// DXMT 那份 dxgi 换的名字，我们的 dxgi.dll 照这个名字装它（`base/d3d12/pe/dxgi.cpp`）
+pub const D3D11_DXGI: &str = "dxgi-d3d11.dll";
+
+/// 用我们自己的 D3D12 时，`dxgi.dll` 是我们的，DXMT 的 d3d11.dll 却只认它自己那份 dxgi：把那份换个名字放进环境的 system32，
+/// 我们的 dxgi 遇到 D3D11 的程序就转给它。要抹掉「内置」记号：Wine 按文件里写的名字认内置 dll，两份都叫 dxgi.dll，会把我们自己又装一遍。
+/// 只有 64 位（我们的 D3D12 没有 32 位的，32 位的程序照旧用 DXMT 的 dxgi）。重复调用是安全的
+fn place_d3d11_dxgi(dxmt: &Path, prefix: &Path, words: &Words) -> Result<()> {
+    let from = dxmt.join("x86_64-windows/dxgi.dll");
+    let mut want = std::fs::read(&from).with_context(|| fill(&words.read_failed, &[&from.display().to_string()]))?;
+    if let Some(mark) = want.get_mut(0x40..0x40 + BUILTIN_MARK.len()).filter(|m| *m == BUILTIN_MARK) {
+        mark.fill(0);
+    }
+    let to = prefix.join("drive_c/windows/system32").join(D3D11_DXGI);
+    if std::fs::read(&to).ok().as_deref() != Some(&want[..]) {
+        // 写好再换名：环境里可能有程序正开着旧的那份，在原地改写会把它弄坏
+        let new = to.with_extension(format!("new-{}", std::process::id()));
+        std::fs::write(&new, &want)
+            .and_then(|()| std::fs::rename(&new, &to))
+            .with_context(|| fill(&words.write_failed, &[&to.display().to_string()]))?;
+    }
+    Ok(())
 }
 
 fn find_arch_root(root: &Path) -> Option<PathBuf> {
@@ -295,6 +374,85 @@ mod tests {
         assert!(dxmt_dir_from(&home, Some(built.as_os_str()), &words).is_err());
         std::fs::write(built.join("x86_64-windows/d3d11.dll"), b"MZ").unwrap();
         assert_eq!(dxmt_dir_from(&home, Some(built.as_os_str()), &words).unwrap(), Some(built));
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn own_d3d12_comes_with_the_app_or_from_the_override() {
+        let tmp = std::env::temp_dir().join(format!("keainie-own-d3d12-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        let words = crate::Words::default();
+        let build = |dir: &Path, skip: &str| {
+            for file in
+                ["x86_64-windows/dxgi.dll", "x86_64-windows/d3d12.dll", "x86_64-unix/dxgi.so", "x86_64-unix/d3d12.so"]
+            {
+                let to = dir.join(file);
+                std::fs::create_dir_all(to.parent().unwrap()).unwrap();
+                if file != skip {
+                    std::fs::write(to, b"fixture").unwrap();
+                }
+            }
+        };
+        // 不在应用里的命令行（cargo 编出来的）：用装在「应用程序」里的那份应用带的，没装就没有
+        let apps = [tmp.join("Applications"), tmp.join("home/Applications")];
+        let cargo = tmp.join("target/debug/keainie");
+        assert_eq!(own_d3d12_from(None, Some(&cargo), &apps, &words).unwrap(), None);
+        assert_eq!(own_d3d12_from(None, None, &apps, &words).unwrap(), None);
+        let installed = apps[1].join("Keainie.app/Contents/Resources/d3d12");
+        build(&installed, "");
+        assert_eq!(own_d3d12_from(None, Some(&cargo), &apps, &words).unwrap(), Some(installed));
+        // 在应用里：旁边的 Resources/d3d12；缺一个文件就当没有
+        let exe = tmp.join("Keainie.app/Contents/Helpers/keainie");
+        let bundled = tmp.join("Keainie.app/Contents/Resources/d3d12");
+        assert_eq!(own_d3d12_from(None, Some(&exe), &apps, &words).unwrap(), None); // 应用自己没带的，不去借别的应用的
+        build(&bundled, "x86_64-unix/d3d12.so");
+        assert_eq!(own_d3d12_from(None, Some(&exe), &apps, &words).unwrap(), None);
+        build(&bundled, "");
+        assert_eq!(own_d3d12_from(None, Some(&exe), &apps, &words).unwrap(), Some(bundled.clone()));
+        assert_eq!(own_d3d12_from(Some(std::ffi::OsStr::new("")), Some(&exe), &apps, &words).unwrap(), Some(bundled));
+        // 环境变量指的：不像就报错，不悄悄退回应用里的
+        let mine = tmp.join("mine");
+        build(&mine, "x86_64-windows/dxgi.dll");
+        assert!(own_d3d12_from(Some(mine.as_os_str()), Some(&exe), &apps, &words).is_err());
+        build(&mine, "");
+        assert_eq!(own_d3d12_from(Some(mine.as_os_str()), Some(&exe), &apps, &words).unwrap(), Some(mine));
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn own_d3d12_goes_first_and_d3d11_keeps_its_own_dxgi() {
+        let tmp = std::env::temp_dir().join(format!("keainie-own-d3d12-dirs-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        let words = crate::Words::default();
+        let (own, dxmt, prefix) = (tmp.join("own"), tmp.join("dxmt"), tmp.join("prefix"));
+        let system32 = prefix.join("drive_c/windows/system32");
+        std::fs::create_dir_all(&system32).unwrap();
+        std::fs::create_dir_all(dxmt.join("x86_64-windows")).unwrap();
+        // 没有 DXMT 的 dxgi：报错，不留半个文件
+        assert!(own_d3d12_folders(&own, &dxmt, &prefix, &words).is_err());
+        assert!(!system32.join(D3D11_DXGI).exists());
+        // 「内置」记号抹成 0，别的一个字节不动
+        let mut dll = b"MZ".to_vec();
+        dll.resize(0x40, 7);
+        dll.extend_from_slice(BUILTIN_MARK);
+        dll.extend_from_slice(b"the rest");
+        std::fs::write(dxmt.join("x86_64-windows/dxgi.dll"), &dll).unwrap();
+        let folders = own_d3d12_folders(&own, &dxmt, &prefix, &words).unwrap();
+        assert_eq!(folders, format!("{}:{}", own.display(), dxmt.display()));
+        let placed = std::fs::read(system32.join(D3D11_DXGI)).unwrap();
+        assert_eq!(placed.len(), dll.len());
+        assert_eq!(placed[..0x40], dll[..0x40]);
+        assert!(placed[0x40..0x40 + BUILTIN_MARK.len()].iter().all(|b| *b == 0));
+        assert_eq!(placed[0x40 + BUILTIN_MARK.len()..], *b"the rest");
+        // 路径里有冒号：Wine 会拆成两段找不着，当场说清楚，不悄悄退回别的
+        let odd = tmp.join("games:tools/d3d12");
+        let said = own_d3d12_folders(&odd, &dxmt, &prefix, &words).unwrap_err().to_string();
+        assert!(said.contains(&odd.display().to_string()), "{said}");
+        // 换了 DXMT 版本：下次启动跟着换
+        dll.extend_from_slice(b", newer");
+        std::fs::write(dxmt.join("x86_64-windows/dxgi.dll"), &dll).unwrap();
+        own_d3d12_folders(&own, &dxmt, &prefix, &words).unwrap();
+        assert!(std::fs::read(system32.join(D3D11_DXGI)).unwrap().ends_with(b"the rest, newer"));
         let _ = std::fs::remove_dir_all(&tmp);
     }
 

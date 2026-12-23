@@ -42,6 +42,28 @@ iconutil -c icns "$icon_work/AppIcon.iconset" -o "$app/Contents/Resources/AppIco
 rm -rf "${icon_work:?}"
 # 命令行放在 Helpers 里：和 MacOS/Keainie 放一起的话，大小写不敏感的磁盘上 keainie 和 Keainie 会撞名
 cp "$target/release/keainie" "$app/Contents/Helpers/keainie"
+# 自己写的 D3D12 → Metal（base/d3d12，图形后端 keainie-d3d12，试验）：现编一份放进去。要 mingw-w64，没装就不带
+#（别的照常能用，设置里不列这一项），编不过也不带，说一句；发布用的设 KEAINIE_REQUIRE_D3D12=1，那时没装、编不过都停下，不发缺一块的
+if command -v x86_64-w64-mingw32-g++ >/dev/null; then
+    d3d12_work="$target/keainie-d3d12"
+    rm -rf "${d3d12_work:?}"
+    mkdir -p "$d3d12_work"
+    if "$root/base/d3d12/build.sh" "$d3d12_work" >"$d3d12_work/build.log" 2>&1; then
+        mkdir -p "$app/Contents/Resources/d3d12"
+        cp -R "$d3d12_work/x86_64-windows" "$d3d12_work/x86_64-unix" "$app/Contents/Resources/d3d12/"
+        for lib in "$app"/Contents/Resources/d3d12/x86_64-unix/*.so; do sign "$lib"; done
+    elif [ "${KEAINIE_REQUIRE_D3D12:-0}" = 1 ]; then
+        cat "$d3d12_work/build.log" >&2
+        exit 1
+    else
+        echo "自己写的 D3D12 没编过（记录在 ${d3d12_work}/build.log），这份 Keainie.app 不带它，别的照常能用"
+    fi
+elif [ "${KEAINIE_REQUIRE_D3D12:-0}" = 1 ]; then
+    echo "没有 mingw-w64（brew install mingw-w64），编不了自己写的 D3D12" >&2
+    exit 1
+else
+    echo "没装 mingw-w64，这份 Keainie.app 不带自己写的 D3D12（要的话先 brew install mingw-w64）"
+fi
 # 许可证：Keainie 自己的，和命令行静态链接的第三方 crate 的（分发编好的程序要附上，ADR 0105）
 cp "$root/LICENSE" "$app/Contents/Resources/LICENSE"
 sh "$root/scripts/third-party-licenses.sh" >"$app/Contents/Resources/THIRD-PARTY-LICENSES.txt"

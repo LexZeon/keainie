@@ -1,6 +1,6 @@
 // Texts.swift 的测试：语言文件怎么读、挑哪种语言、找不到怎么退（ADR 0213）。MIT。
-// 设了 KEAINIE_REPO 时还查仓库里的语言文件：英文和中文的键一样、占位符一样，代码里用到的键都有，搬过的文件里没有写死的中文。
-import Foundation
+// 设了 KEAINIE_REPO 时还查仓库里的语言文件：英文和中文的键一样、占位符一样，代码里用到的键都有，搬过的文件里没有写死的中文，设置窗口的选项放得下。
+import AppKit
 
 @main
 enum LanguageFilesTests {
@@ -194,6 +194,15 @@ enum LanguageFilesTests {
             }
         }
         checkInfoPlist(repo, locales: Array(bundled.keys))
+        // 启动设置里的弹出按钮给 360 宽（main.swift 的 row），名字长了会被截成省略号：每种语言都要放得下
+        for (language, words) in bundled {
+            for (key, title) in words where key.hasPrefix("settings.graphics_") || key.hasPrefix("settings.gamepad_") || key.hasPrefix("settings.clarity_") {
+                let button = NSPopUpButton()
+                button.addItem(withTitle: title)
+                button.sizeToFit()
+                check(button.frame.width <= 360, "\(language) 的「\(key)」太长，设置窗口里放不下：要 \(Int(button.frame.width))，只有 360")
+            }
+        }
         let mac = repo.appendingPathComponent("apps/macos")
         let files = (try? FileManager.default.contentsOfDirectory(atPath: mac.path)) ?? []
         let used = try! NSRegularExpression(pattern: #"\btr\("([^"]+)""#)

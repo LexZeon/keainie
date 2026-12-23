@@ -400,7 +400,7 @@ fn tools(diagnose_enabled: bool) -> Vec<Value> {
         json!({
             "name": { "type": "string", "description": name_doc },
             "runtime": { "type": "string", "description": tr!("mcp.param.env.runtime") },
-            "graphics": { "type": "string", "enum": ["auto", "dxmt", "wined3d"], "description": tr!("mcp.param.env.graphics") },
+            "graphics": { "type": "string", "enum": ["auto", "dxmt", "wined3d", "keainie-d3d12"], "description": tr!("mcp.param.env.graphics") },
             "avx": { "type": "boolean", "description": tr!("mcp.param.env.avx") },
             "retina": { "type": "boolean", "description": tr!("mcp.param.env.retina") },
             "dpi": { "type": "integer", "minimum": 96, "maximum": 480, "description": tr!("mcp.param.env.dpi") },
@@ -666,6 +666,22 @@ impl Runner for SelfRunner {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 给 agent 看的图形后端名单，每一个命令行都得认
+    #[test]
+    fn graphics_choices_are_real() {
+        let list = tools(false);
+        let ids: Vec<&str> = list
+            .iter()
+            .filter_map(|tool| tool.pointer("/inputSchema/properties/graphics/enum")?.as_array())
+            .flatten()
+            .filter_map(Value::as_str)
+            .collect();
+        assert!(ids.contains(&"keainie-d3d12"), "{ids:?}");
+        for id in ids {
+            assert!(keainie_core::GraphicsBackend::parse(id).is_some(), "{id}");
+        }
+    }
     use std::cell::RefCell;
 
     #[derive(Default)]

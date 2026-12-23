@@ -263,12 +263,10 @@ fn plan_file(
     let pe = inspection.as_ref().map(refuse).transpose()?;
     let apis = inspection.as_ref().map(|i| i.graphics_apis.clone()).unwrap_or_default();
     let has = |api: &str| apis.contains(&api);
-    // 只用 D3D12 的程序要 wined3d（DXMT 的 dxgi 和 Wine 的 D3D12 配不上，ADR 0042）；
+    // 只用 D3D12 的程序默认走 wined3d（DXMT 的 dxgi 和 Wine 的 D3D12 配不上，ADR 0042）；环境选了我们自己写的（试验）就走它；
     // 同时导入 D3D11 的，大多能在游戏设置里选 DirectX 11，按 auto 走 DXMT 更快。
     let d3d12_only = has("d3d12") && !has("d3d11") && !has("d3d10");
-    if has("d3d12") {
-        notes.push(if d3d12_only { tr!("open.plan.d3d12") } else { tr!("open.plan.d3d12_alternative") });
-    }
+    let d3d12_at = notes.len(); // 说不说、说什么要看环境选的后端，下面找到环境再填
     if let Some(i) = inspection.as_ref().filter(|i| !i.copy_protection.is_empty()) {
         notes.push(copy_protection_note(&i.copy_protection, kind == Kind::Iso));
     }
@@ -295,6 +293,16 @@ fn plan_file(
         let key = key.as_deref()?;
         env::list(home).0.into_iter().find(|c| c.opened_from.as_deref() == Some(key)).map(|c| (c, "opened-before"))
     });
+    // 我们自己的 D3D12 只有 64 位的，32 位的程序选了它也用不上
+    let wide = pe.is_some_and(|p| p.arch == "x86_64");
+    let own_d3d12 = wide && found.as_ref().is_some_and(|(cfg, _)| cfg.graphics == GraphicsBackend::KeainieD3d12);
+    if has("d3d12") && !own_d3d12 {
+        let mut said = vec![if d3d12_only { tr!("open.plan.d3d12") } else { tr!("open.plan.d3d12_alternative") }];
+        if wide && own_d3d12_here() {
+            said.push(tr!("open.plan.d3d12_own"));
+        }
+        notes.splice(d3d12_at..d3d12_at, said);
+    }
     let dotnet = pe.is_some_and(|p| p.dotnet);
     let host = keainie_core::HostInfo::probe(home.root());
     let dxmt_installed = keainie_wine::components::installed_dxmt(home).is_some();
@@ -302,7 +310,7 @@ fn plan_file(
         Some((cfg, reason)) => {
             let rt = super::pick_runtime(home, Some(&cfg.runtime))?;
             let f = rt.info().features;
-            if d3d12_only && cfg.graphics != GraphicsBackend::Wined3d {
+            if d3d12_only && !own_d3d12 && cfg.graphics != GraphicsBackend::Wined3d {
                 notes.push(tr!("open.plan.d3d12_backend", cfg.name, cfg.graphics.id(), cfg.name));
             }
             if dotnet && !f.mono {
@@ -702,6 +710,12 @@ pub fn describe(i: &Inspection) -> String {
         s += &tr!("open.describe.graphics", i.graphics_apis.join(&tr!("open.list_separator")));
     }
     s
+}
+
+/// 这份 Keainie 有没有带自己写的 D3D12
+fn own_d3d12_here() -> bool {
+    use keainie_wine::components::{app_folders, own_d3d12};
+    own_d3d12(&app_folders(), &crate::texts::wine_words()).is_ok_and(|dir| dir.is_some())
 }
 
 fn installer_name(kind: &str) -> &str {

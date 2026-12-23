@@ -75,7 +75,7 @@ keainie diagnose --json                          # 诊断报告（抹掉隐私�
 ```
 
 - 用户只给了一个 exe（下载的安装程序、绿色版游戏）时用 `open`：程序在哪个环境里就用哪个环境，以前打开过的用同一个环境，
-  新程序新建一个环境（名字取产品名，重名加 -2，不会装进别的环境里）。只导入 D3D12 的程序新环境用 wined3d。
+  新程序新建一个环境（名字取产品名，重名加 -2，不会装进别的环境里）。只导入 D3D12 的程序新环境用 wined3d；要 12_0 的见下面「D3D12」。
   第一次用时自动下载默认运行时（约 250 MB）和 DXMT；没装 Rosetta 时报错，由用户本人装。
 - 带 EasyAntiCheat、BattlEye、GameGuard、XIGNCODE3 的游戏会报错不打开：如实告诉用户不支持，**不要想办法绕过**。
   DLL、16 位和 DOS 程序、ARM 程序也会报错说明原因。Wine 运行不了的 .vbe .jse .wsf .hta .pif .msu、ClickOnce（.appref-ms .application）
@@ -165,8 +165,14 @@ keainie env set <名字> --graphics auto        # auto：能用 DXMT 就用，�
   `runtime list --json` 里 `features.dxmt_hooks` 和 `features.dllpath_prepend` 都为 true）。新环境的图形默认就是 `auto`。
 - 默认的 DXMT 是本项目 CI 从 DXMT 官方源码加 `patches/dxmt/` 构建的（修了窗口里慢一半的帧延迟 bug）。以前装过官方版
   `dxmt-v0.81` 的，装上 Keainie 版之前环境继续用官方版；`doctor` 的 `graphics-dxmt` 会提示换（`fix.by` 为 agent）。
-- D3D12：要 Keainie Wine k5 起，环境用 `--graphics wined3d`（DXMT 的 dxgi 和 Wine 的 D3D12 还配不上）。功能级别只到 11_0，
-  启动就报「需要 D3D12 功能级别 12_0」「DirectX 12 not supported」的游戏现在跑不了，如实告诉用户。
+- D3D12 有两条路（64 位才有第二条）：
+  - `--graphics wined3d`（要 Keainie Wine k5 起；DXMT 的 dxgi 和 Wine 的 D3D12 配不上）：功能级别只到 11_0。
+  - `--graphics keainie-d3d12`（试验，ADR 0315）：我们自己写的 D3D12 → Metal，报到 12_0、着色器模型 6.6。启动就报「需要 D3D12 功能级别 12_0」
+    「DirectX 12 not supported」的游戏试它；同一个环境里的 D3D11 程序照旧走 DXMT（要装着 DXMT）。只认带 DXIL 的着色器，光线追踪、网格着色器、HDR 还没做，
+    用到没做的，日志里 `keainie-d3d12:` 开头的行多半会说（「没做 …」「管线没建成 …还不会 …」），如实告诉用户；画面不对又没有这种行的，看 BACKLOG 的 B127。
+    环境里的 Steam 开着时改了图形，要先退出 Steam 再开游戏才生效。它编在 Keainie.app 里：命令行是另外装的，就用装在「应用程序」里的那份应用带的；
+    用现编的，设 `KEAINIE_D3D12=<base/d3d12/build.sh 的输出文件夹>`。
+    换回旧版 Keainie 以前先 `keainie env set <名字> --graphics auto`，旧版不认识这个名字，会打不开这个环境。
 - 从源码构建 Keainie Wine 只有开发者需要（平常用预编译版）（`scripts/build-wine.sh`，要 Homebrew 的 bison、pkgconf、mingw-w64，约 30 分钟），
   不要替用户自动跑。
 - 从源码构建带 Keainie 补丁的 DXMT 也只有开发者需要（`scripts/build-dxmt.sh`，要 Xcode 和它的 Metal 工具链、Homebrew 的

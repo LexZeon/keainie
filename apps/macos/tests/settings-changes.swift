@@ -27,6 +27,13 @@ enum SettingsChoiceTests {
         c.commandCtrl = true
         check(c.envSetArgs(current: current), ["--option-alt", "on", "--command-ctrl", "on"], "两个键盘映射打开")
 
+        // 图形换成我们自己写的 D3D12，再换回来
+        var g = same
+        g.graphics = "keainie-d3d12"
+        check(g.envSetArgs(current: current), ["--graphics", "keainie-d3d12"], "图形换成自己写的 D3D12")
+        g.graphics = "auto"
+        check(g.envSetArgs(current: current), [], "图形换回来")
+
         // 原来开着的，关掉要传 off / xinput
         let on: [String: Any] = current.merging(["gamepad_raw": true, "option_alt": true, "command_ctrl": true]) { $1 }
         var off = SettingsChoice(current: on, shellSupported: true)

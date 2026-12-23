@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 /* 两半共用的格式表：d3d12 那一半用它算拷贝摆法、答格式支持，Mac 那一半用它挑 Metal 的格式。
  * 每行 F(DXGI 的数, DXGI 名字, 一块几字节, 块宽, Metal 的格式名去掉 MTLPixelFormat 前缀, 类)
  * DXGI 的数和名字照公开文档「DXGI_FORMAT enumeration」；Metal 的名字照公开头文件 MTLPixelFormat.h。

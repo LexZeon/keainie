@@ -1,3 +1,4 @@
+; SPDX-License-Identifier: MIT
 LIBRARY d3d12.dll
 EXPORTS
     D3D12CreateDevice @101

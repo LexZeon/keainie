@@ -43,5 +43,5 @@ for name in sys.argv[2:]:
                 body = " *__ret = {}; return __ret;"
             else:
                 body = " return {};"
-            print(f'    {returns} __stdcall {called}({arguments}) override {{ static bool said; kgpu_not_done(said, "{interface}::{called}");{body} }}')
+            print(f'    {returns} KGPU_HOOKED {called}({arguments}) override {{ static bool said; kgpu_not_done(said, "{interface}::{called}");{body} }}')
     print("};")

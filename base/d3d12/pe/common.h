@@ -47,7 +47,7 @@ inline void kgpu_say(const char *format, ...)
 // 探路用的记录：环境变量 KEAINIE_D3D12_TRACE 设了才记，一行一件事（程序问了哪项功能、要了哪个我们没有的接口）。
 // 用来让一个卡住的程序自己说出它按先后要什么（手册「攻影之刃零的短期计划」台阶 A）；平时不开，不花时间。
 // 值是 1 就写标准错误；别的值当成文件名，接着往后写（经 Steam 这类启动器起的程序，标准错误常常没人接）
-inline HANDLE kgpu_trace_to()
+static inline HANDLE kgpu_trace_to()
 {
     static HANDLE to = NULL;
     static LONG decided = 0;
@@ -110,24 +110,14 @@ inline void kgpu_trace_iid(const char *what, REFIID iid)
                iid.Data4[3], iid.Data4[4], iid.Data4[5], iid.Data4[6], iid.Data4[7]);
 }
 
-// 探路用的开关：环境变量 KEAINIE_D3D12_EXPLORE=1 时，功能往高了报（12_1、着色器模型 6.6、绑定 3 档、波前运算这些我们还没做全的）。
-// 只为让卡在设备检查的程序接着往下走，一次说出它后面还要什么（手册「攻影之刃零的短期计划」台阶 B）；画出来的不保证对。
-// 默认关：不设就照实报。不认程序名；开了头一次用到时往标准错误和探路记录各说一行
-inline bool kgpu_exploring()
-{
-    static LONG decided = 0; // 0 没看过、1 关、2 开
-    if (!decided) {
-        char value[8];
-        DWORD length = GetEnvironmentVariableA("KEAINIE_D3D12_EXPLORE", value, sizeof value);
-        bool on = length == 1 && value[0] == '1';
-        if (InterlockedCompareExchange(&decided, on ? 2 : 1, 0) == 0 && on) kgpu_say("探路开关 KEAINIE_D3D12_EXPLORE 开着：功能往高了报，没做的照样没做");
-    }
-    return decided == 2;
-}
-
 // 过桥照 Wine 的 unix 库那套办法（底座的 unix_libraries.rs 也认）：拿自己映像的开头问 NtQueryVirtualMemory 的 1000 类，
 // 得到 Mac 那一半的表；以后带着它、编号、参数块调 ntdll 导出的 __wine_unix_call_dispatcher 指着的函数。
 extern "C" NTSTATUS NTAPI NtQueryVirtualMemory(HANDLE, LPCVOID, int, PVOID, SIZE_T, SIZE_T *);
+// 覆盖层（Steam 的、录屏的）把函数开头几个字节改成跳去它那里，开头的机器码它不认识就挂不上。带这个的函数以一条「什么都不做」的 8 字节打头，
+// 改掉它正好（Wine 给同样的函数也用编译器的这个属性）。交换链、工厂、命令队列、没做的桩、dxgi 和 d3d12 的导出函数带；每帧调几万次的命令列表不带。
+// 带的函数互相不直接调（各自调没带的那个去做事），不然钩子套着进两回（探针 swap_hook）
+#define KGPU_HOOKED __attribute__((ms_hook_prologue)) __stdcall
+
 typedef NTSTATUS(WINAPI *kgpu_dispatcher)(uint64_t, unsigned, void *);
 inline uint64_t kgpu_table;
 inline kgpu_dispatcher *kgpu_dispatch;
@@ -161,6 +151,9 @@ inline void kgpu_drop(uint64_t object)
 template <class Stub> struct Com : Stub {
     LONG refs = 1;
     virtual ~Com() {}
+    // DXMT 的交换链切进独占全屏以后，每次上屏把给它的显示器当成自己的那种，调接口后面这一格要亮度曲线（它的 src/dxgi/dxgi_output.hpp）。
+    // 程序要是把我们的显示器给了它（两种 D3D 混着用的），dxgi.cpp 的 Output 转给它那份的；别的对象答「没有」。次序不能挪；换 DXMT 版本要重看（both.exe full 会露）
+    virtual const void *__stdcall dxmt_gamma() { return NULL; }
     virtual bool is(REFIID iid) = 0;
     ULONG __stdcall AddRef() override { return (ULONG)InterlockedIncrement(&refs); }
     ULONG __stdcall Release() override
@@ -185,6 +178,9 @@ template <class Stub> struct Com : Stub {
 
 template <class... Interfaces> inline bool one_of(REFIID iid) { return (IsEqualGUID(iid, __uuidof(Interfaces)) || ...); }
 
+// 我们两个 dll 之间用的：向我们的工厂要它的第一块显卡。交换链找显示器要用，走公开的 EnumAdapters1 就踩进覆盖层挂的钩子里了（KGPU_HOOKED）
+static const GUID KGPU_FIRST_ADAPTER = { 0x5f0c7a52, 0x1d3e, 0x4b0b, { 0x9a, 0x61, 0x3c, 0x8e, 0x27, 0xd4, 0x90, 0x1b } };
+
 // 这个进程里建过 D3D12 设备没有。真 Windows 实测（answers 的 video_memory、video_memory_device）：
 // 建设备以前 SetVideoMemoryReservation 连 1MB 都答 E_INVALIDARG，建了以后才认。dxgi.dll 和 d3d12.dll 不共用内存，
 // 用一个带进程号的有名事件记下来：d3d12 头一次建成设备时建它、一直开着，dxgi 打得开就是建过
@@ -196,9 +192,17 @@ inline void kgpu_device_event_name(wchar_t *name, size_t room)
 }
 
 // 显卡的 LUID：只有一块显卡，两个 dll 各答同一个数（DXGI_ADAPTER_DESC 的 AdapterLuid、ID3D12Device::GetAdapterLuid）
-inline LUID kgpu_adapter_luid()
+// 数和 DXMT、底座的一样：MTLDevice 的 registryID 按字节反过来（MoltenVK 起的头），程序拿 D3D11 设备的 LUID 找得到我们这块显卡
+static inline LUID kgpu_adapter_luid()
 {
-    LUID luid = { 1, 0 };
+    static LONG64 kept = 0; // 一局里不会变，只问一次
+    LONG64 value = InterlockedCompareExchange64(&kept, 0, 0);
+    if (!value) {
+        kgpu_device_info info;
+        value = kgpu_call(KGPU_DEVICE_INFO, &info) >= 0 && info.found ? (LONG64)__builtin_bswap64(info.registry_id) : 1;
+        InterlockedExchange64(&kept, value);
+    }
+    LUID luid = { (DWORD)value, (LONG)(value >> 32) };
     return luid;
 }
 
@@ -299,12 +303,12 @@ struct PrivateData {
 };
 #define KGPU_PRIVATE_DATA \
     PrivateData private_data; \
-    HRESULT __stdcall SetPrivateData(const GUID &guid, UINT size, const void *bytes) override { return private_data.put(guid, size, bytes, NULL); } \
-    HRESULT __stdcall SetPrivateDataInterface(const GUID &guid, const IUnknown *object) override \
+    HRESULT KGPU_HOOKED SetPrivateData(const GUID &guid, UINT size, const void *bytes) override { return private_data.put(guid, size, bytes, NULL); } \
+    HRESULT KGPU_HOOKED SetPrivateDataInterface(const GUID &guid, const IUnknown *object) override \
     { \
         return private_data.put(guid, 0, NULL, const_cast<IUnknown *>(object)); \
     } \
-    HRESULT __stdcall GetPrivateData(const GUID &guid, UINT *size, void *out) override { return private_data.get(guid, size, out); }
+    HRESULT KGPU_HOOKED GetPrivateData(const GUID &guid, UINT *size, void *out) override { return private_data.get(guid, size, out); }
 
 // 探路用：环境变量 KEAINIE_D3D12_DUMP 给一个文件夹（Windows 路径）时，翻译不了的着色器字节存进去（名字是内容的摘要），
 // 好拿翻译器在 Mac 上直接试。默认关；只存程序交给我们的字节，存在用户自己指的地方
