@@ -6,6 +6,7 @@
 //   native 撑 <streams 文件夹>          专门造来卡死、撑爆内存的码流：几百 KB，要在几秒里、几十 MB 里过完
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -83,7 +84,7 @@ static std::vector<std::string> decode(const Bytes &all, size_t step, bool write
 
 static int compare(const char *answers, const std::string &folder)
 {
-    static const char *const names[] = { "plain", "order", "crop", "full", "gray", "lace", "keys", "deep", "switch", "sets", "pps", "forget", "slices", "open", "refresh", "prefix", "spare", "groups", "matrix_smpte170m", "matrix_bt470bg", "matrix_smpte240m", "matrix_bt2020nc", "matrix_fcc" };
+    static const char *const names[] = { "plain", "order", "crop", "full", "gray", "lace", "keys", "deep", "switch", "sets", "pps", "forget", "slices", "open", "refresh", "prefix", "spare", "groups", "square", "aspects", "ranges", "fields", "matrix_smpte170m", "matrix_bt470bg", "matrix_smpte240m", "matrix_bt2020nc", "matrix_fcc" };
     std::ifstream f(answers);
     std::vector<std::string> lines;
     for (std::string line; std::getline(f, line);) lines.push_back(line);
@@ -159,18 +160,17 @@ static size_t footprint()
 }
 static int hostile(const std::string &folder)
 {
-    const Bytes plain = read_file(folder + "/plain.h264");
-    std::vector<Bytes> units;
-    for (size_t at = 0, from = 0; at + 3 <= plain.size(); at++)
-        if (!plain[at] && !plain[at + 1] && (at + 3 == plain.size() || plain[at + 2] == 1)) {
-            if (from) units.push_back(Bytes(plain.begin() + (ptrdiff_t)from, plain.begin() + (ptrdiff_t)at));
-            from = at + 3;
-        }
-    const auto kind = [&](int want, int which) {
-        for (const Bytes &one : units)
-            if ((one[0] & 31) == want && !which--) return one;
+    // 一条小视频里第 which 个 want 号单元
+    const auto kind_of = [&](const char *name, int want, int which) {
+        const Bytes all = read_file(folder + "/" + name + ".h264");
+        for (size_t at = 0, from = 0; at + 3 <= all.size(); at++)
+            if (!all[at] && !all[at + 1] && (at + 3 == all.size() || all[at + 2] == 1)) {
+                if (from && (all[from] & 31) == want && !which--) return Bytes(all.begin() + (ptrdiff_t)from, all.begin() + (ptrdiff_t)at);
+                from = at + 3;
+            }
         abort();
     };
+    const auto kind = [&](int want, int which) { return kind_of("plain", want, which); };
     const auto add = [](Bytes &to, Bytes one, size_t length = SIZE_MAX) {
         one.resize(std::min(length, one.size()));
         const uint8_t start[] = { 0, 0, 1 };
@@ -205,6 +205,51 @@ static int hostile(const std::string &folder)
         const double took = (double)(clock() - from) / CLOCKS_PER_SEC;
         const size_t after = footprint(), more = after > before ? (after - before) >> 20 : 0;
         if (took > 3 || more > 100) printf("%s：%zu 字节花了 %.1f 秒、%zu MB\n", t.name, t.data.size(), took, more), bad++;
+    }
+    // 片头一直不变，这一幅永远不完：一边给一边看，内存不许跟着涨
+    {
+        Bytes all;
+        add(all, sps), add(all, pps);
+        h264::Splitter splitter;
+        splitter.push(all.data(), all.size(), KVID_NONE, KVID_NONE, true), all.clear();
+        while (all.size() < 1 << 20) add(all, first, 12);
+        const size_t before = footprint();
+        for (int i = 0; i < 32; i++) splitter.push(all.data(), all.size(), i, KVID_NONE, true);
+        const size_t after = footprint(), more = after > before ? (after - before) >> 20 : 0;
+        if (more > 100) printf("永远不完的一幅：给了 32 MB，多占 %zu MB\n", more), bad++;
+    }
+    // 每一幅都换参数集、都解不出来：开一个会话要几毫秒，一份样本不许把程序停在里头
+    {
+        Bytes all;
+        const Bytes other_sps = kind_of("order", 7, 0), other_pps = kind_of("order", 8, 0), other = kind_of("order", 5, 0);
+        while (all.size() < 300000) add(all, sps), add(all, pps), add(all, first, 12), add(all, other_sps), add(all, other_pps), add(all, other, 12);
+        alarm(200);
+        const auto from = std::chrono::steady_clock::now();
+        const size_t shown = decode(all, SIZE_MAX).size();
+        const double took = std::chrono::duration<double>(std::chrono::steady_clock::now() - from).count();
+        if (took > 5) printf("每一幅都换参数集：%zu 字节花了 %.1f 秒，出了 %zu 幅\n", all.size(), took, shown), bad++;
+        alarm(60);
+        // 后面来了好的，照样放得出来
+        const Bytes good = read_file(folder + "/plain.h264");
+        const size_t want = decode(good, SIZE_MAX).size();
+        kvid_open open = {};
+        call(KVID_OPEN, &open);
+        size_t got = 0;
+        for (const Bytes *part : { (const Bytes *)&all, &good }) {
+            kvid_push push = { open.stream, (uint64_t)(uintptr_t)part->data(), (uint32_t)part->size(), 1, KVID_NONE, KVID_NONE };
+            kvid_handle h = { open.stream, 0 };
+            call(KVID_PUSH, &push), call(KVID_DRAIN, &h), got = 0;
+            for (;; got++) {
+                kvid_pull p = {};
+                p.stream = open.stream, call(KVID_PULL, &p);
+                if (!p.picture) break;
+                kvid_handle drop = { open.stream, p.picture };
+                call(KVID_DROP, &drop);
+            }
+        }
+        kvid_handle h = { open.stream, 0 };
+        call(KVID_CLOSE, &h);
+        if (got != want) printf("坏的后面接着放好的：出了 %zu 幅，该有 %zu 幅\n", got, want), bad++;
     }
     // 位数写得很大的 SPS 不许收：收了就把好的那个顶掉
     for (const auto &numbers : { std::array<uint32_t, 3>{ 0x7fffffff, 0, 0 }, { 0xfffffffe, 0, 0 }, { 0, 0xfffffffe, 0 }, { 0, 0, 0xfffffffe }, { 13, 0, 0 }, { 0, 0, 13 } }) {

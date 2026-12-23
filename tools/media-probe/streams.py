@@ -20,6 +20,7 @@ KINDS = [
     ("open", 96, 80, "25", 18, "yuv420p", "bframes=2:b-adapt=0:keyint=6:min-keyint=1:scenecut=0:open-gop=1", []), # 关键帧不是 IDR，前面放的 B 靠上一组
     ("refresh", 96, 80, "25", 30, "yuv420p", "bframes=0:keyint=8:intra-refresh=1", []), # 没有关键帧，一条条刷新
 ]
+KINDS += [("square", 80, 64, "25", 4, "yuv420p", "bframes=0:keyint=250:ref=1", ["-vf", "setsar=0"])] # 没说像素宽高比
 SEI = ["open", "refresh"] # 留着 SEI：里头有恢复点
 PARTS = [ # 只拿来拼下面几条，自己不留
     ("one", 96, 80, "25", 5, "yuv420p", "bframes=1:b-adapt=0:keyint=250:ref=1:cabac=1", ["-profile:v", "main"]),
@@ -218,6 +219,30 @@ def pps_as(number, groups=""):
 def pps_of(data): return next(one for one in split(data) if one[0] & 31 == 8)
 keep("spare", spare([pps_as(k) for k in range(1, 256)]))
 keep("groups", spare([pps_as(1, ue(1) + ue(1))])) # 两组，散着分（第 1 种）
+# 前一段写着 4:3，后一段没说
+keep("aspects", open(os.path.join(here, "crop.h264"), "rb").read() + open(os.path.join(here, "square.h264"), "rb").read(), made["crop"][1] + [7 + k for k in made["square"][1]])
+# 前一段是全范围的，后一段没说
+keep("ranges", open(os.path.join(here, "full.h264"), "rb").read() + open(os.path.join(here, "square.h264"), "rb").read(), made["full"][1] + [5 + k for k in made["square"][1]])
+# 一场一场编的（x264 不会）：自己拼，宏块都不压缩（I_PCM）。五幅 64×64，每一场是一个访问单元，头一场是 IDR
+def fields():
+    def nal(head, bits):
+        b = Bits(bytes([head]))
+        b.text += bits + "1"
+        return b.unit()
+    u = lambda v, n: format(v, "0%db" % n)
+    sps = u(77, 8) + u(0, 8) + u(30, 8) + ue(0) + ue(0) + ue(2) + ue(1) + "0" + ue(3) + ue(1) + "0" + "0" + "1" + "0" + "0"
+    pps = ue(0) + ue(0) + "0" + "0" + ue(0) + ue(0) + ue(0) + "0" + "00" + se(0) * 3 + "1" + "0" + "0"
+    out = []
+    for field in range(10):
+        number, idr = field // 2, field == 0
+        bits = ue(0) + ue(7) + ue(0) + u(number, 4) + "1" + u(field % 2, 1) + (ue(0) + "00" if idr else "0") + se(0) + ue(1)
+        for block in range(8):
+            bits += ue(25)
+            bits += "0" * (-len(bits) % 8) # 单元头正好一个字节，不影响对齐
+            bits += "".join(u(16 + (field * 23 + block * 11 + k * 3) % 200, 8) for k in range(256)) + "".join(u(64 + (field * 9 + block * 5 + k) % 128, 8) for k in range(128))
+        out += [b"\x09\x10"] + ([nal(0x67, sps), nal(0x68, pps)] if idr else []) + [nal(0x65 if idr else 0x61, bits)]
+    return join(out)
+keep("fields", fields())
 with open(os.path.join(here, "streams.h"), "w") as out:
     out.write("// 由 streams.py 生成：每个访问单元从哪起（最后一个是总长）、是第几个放的\n")
     for name, (cut, shown) in made.items():

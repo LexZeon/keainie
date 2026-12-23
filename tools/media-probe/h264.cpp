@@ -371,6 +371,7 @@ struct How {
     int timed_every = 1;     // 每几个才说一次什么时候放
     LONGLONG base = 1000;    // 头一幅什么时候放
     int uneven = 0;          // 时间不匀：第 i 幅晚 i % 3 个这么多
+    UINT aspect_x = 0, aspect_y = 0; // 输入类型里写的像素宽高比
     int split = 0;           // 1：每个单元一份样本；2：参数集单独一份、不说时间；3：参数集单独一份、说时间
 };
 // 放一遍：_order 是出来的每一帧，_steps 是每给一个出了几帧，_change 是每次说换格式
@@ -390,6 +391,7 @@ static void play(const std::string &name, const char *which, const How &how)
     if (how.manager) line(name + "_manager", "%08lx", d->ProcessMessage(MFT_MESSAGE_SET_D3D_MANAGER, (ULONG_PTR)how.manager));
     const bool first = !strcmp(which, "plain") || !strcmp(which, "switch");
     IMFMediaType *type = how.sized ? type_of(MFMediaType_Video, *how.es, how.wide ? how.wide : first ? 80 : 96, how.high ? how.high : first ? 64 : 80, how.rate) : type_of(MFMediaType_Video, *how.es);
+    if (how.aspect_x) MFSetAttributeRatio(type, MF_MT_PIXEL_ASPECT_RATIO, how.aspect_x, how.aspect_y);
     HRESULT hr = d->SetInputType(0, type, 0);
     type->Release();
     const auto pick = [&] { // 挑要的那种输出
@@ -556,6 +558,7 @@ static void hurry()
 struct Session {
     Decoder d;
     std::string said, came; // 每一步答什么；出来的画另记：第几步出画每台机器不一样
+    bool spans = false; // 连放多久一起记
     bool renew = false; // 说换格式的时候连输入类型也重设一遍
     IMFMediaType *in = NULL;
     HRESULT input(UINT wide, UINT high)
@@ -595,6 +598,14 @@ struct Session {
         const HRESULT hr = d->ProcessInput(0, sample, 0);
         said += hr ? text(" 给%08lx", hr) : " 给", sample->Release();
     }
+    // 随便哪一段字节；broken：标上「和前面不连着」
+    void feed(const Stream &s, unsigned from, unsigned to, LONGLONG time = INT64_MIN, LONGLONG lasts = -1, bool broken = false)
+    {
+        IMFSample *sample = sample_of(s.data + from, to - from, time, lasts);
+        if (broken) sample->SetUINT32(MFSampleExtension_Discontinuity, 1);
+        const HRESULT hr = d->ProcessInput(0, sample, 0);
+        said += hr ? text(" 给%08lx", hr) : " 给", sample->Release();
+    }
     void take()
     {
         for (int turn = 0, changes = 0; turn < 40; turn++) {
@@ -608,7 +619,9 @@ struct Session {
                 BYTE *data = NULL;
                 DWORD bytes = 0;
                 into.pSample->GetSampleTime(&time), into.pSample->ConvertToContiguousBuffer(&buffer), buffer->Lock(&data, NULL, &bytes);
-                came += text(" %lld:%016llx", time, shown_hash(d.it, data, bytes)), buffer->Unlock(), buffer->Release();
+                LONGLONG lasts = -1;
+                into.pSample->GetSampleDuration(&lasts);
+                came += text(" %lld", time) + (spans ? text("+%lld", lasts) : "") + text(":%016llx", shown_hash(d.it, data, bytes)), buffer->Unlock(), buffer->Release();
             }
             into.pSample->Release();
             if (!hr) continue;
@@ -692,6 +705,112 @@ static void again()
         r.take(), r.end(flags ? "no_sample_discard" : "no_sample");
     }
 }
+// 一份样本里装的不是正好一幅：时候算谁的；没说长度的，要快的时候怎么算；排干以后从半路接着给
+static void times()
+{
+    const Stream &plain = stream("plain");
+    const auto begin = [](Session &r) { r.spans = true, r.start(80, 64); };
+    // 头一幅切成两份：两份说一样的、说不一样的、参数集一份片一份；后面的都不说
+    for (int way = 0; way < 3; way++) {
+        Session r;
+        begin(r);
+        unsigned at = plain.cut[1] * 3 / 4;
+        if (way == 2)
+            for (at = 0; plain.data[at] || plain.data[at + 1] || plain.data[at + 2] != 1 || (plain.data[at + 3] & 31) != 5;) at++;
+        r.feed(plain, 0, at, 1000, 400000), r.take(), r.feed(plain, at, plain.cut[1], way == 1 ? 201000 : 1000, 400000), r.take();
+        for (unsigned i = 1; i < 6; i++) r.feed(plain, plain.cut[i], plain.cut[i + 1]), r.take();
+        r.drain(), r.end(way == 2 ? "halves_heads" : way ? "halves_apart" : "halves_same");
+    }
+    // 下一幅的 AUD（起始码四个字节、单元两个）跟在前一份末尾；每份一幅，或者一份里有两幅
+    for (const bool two : { false, true }) {
+        Session r;
+        begin(r);
+        for (unsigned i = 0, n = 0; i < 6; n++) {
+            const unsigned some = two && n % 2 ? 2 : 1;
+            r.feed(plain, plain.cut[i] + (i ? 6 : 0), std::min(plain.cut[i + some] + 6, plain.cut[plain.count]), 1000 + 400000 * (i + (i && some == 2)), 400000), r.take();
+            i += some;
+        }
+        r.drain(), r.end(two ? "tails_two" : "tails");
+    }
+    // 前一份末尾已经带着下一幅的 AUD，这时排干，再从那一幅（能从头解的）接着给：时间是谁的
+    {
+        const Stream &keys = stream("keys");
+        Session r;
+        r.spans = true, r.start(64, 64);
+        for (unsigned i = 0; i < 6; i++) {
+            r.feed(keys, keys.cut[i] + (i ? 6 : 0), keys.cut[i + 1] + 6, 1000 + 400000 * i + (i > 2 ? 5000000 : 0), 400000), r.take();
+            if (i == 2) r.drain();
+        }
+        r.drain(), r.end("tails_drained");
+    }
+    // 整幅整幅地给，只有几份说了时间
+    static const struct { const char *name; unsigned said; } some[] = { { "first_only", 1 }, { "first_two", 3 }, { "third_only", 4 }, { "last_only", 32 }, { "late_only", 32 } };
+    for (const auto &one : some) {
+        Session r;
+        begin(r);
+        for (unsigned i = 0; i < (strcmp(one.name, "late_only") ? 6 : 8); i++) one.said >> i & 1 ? r.feed(plain, plain.cut[i], plain.cut[i + 1], 1000 + 1000000 * i, 400000) : r.feed(plain, plain.cut[i], plain.cut[i + 1]), r.take();
+        r.drain(), r.end(one.name);
+    }
+    // 没说放多久，排干以后从头再来，时间差得很远
+    {
+        Session r;
+        begin(r);
+        for (const LONGLONG base : { 1000, 90000000 }) {
+            for (unsigned i = 0; i < 3; i++) r.feed(plain, plain.cut[i], plain.cut[i + 1], base + 1000000 * i), r.take();
+            r.drain();
+        }
+        r.feed(plain, 0, plain.cut[1], 180000000), r.take(), r.drain(), r.end("again_no_length");
+    }
+    // 都没说时间，排干以后再给
+    {
+        Session r;
+        begin(r);
+        for (int turn = 0; turn < 2; turn++) {
+            for (unsigned i = 0; i < 3; i++) r.feed(plain, plain.cut[i], plain.cut[i + 1]), r.take();
+            r.drain();
+        }
+        r.end("again_untimed");
+    }
+    How how;
+    how.low = true, how.lasts = false, how.step = 1000000, play("low_wide_no_length", "plain", how), how.uneven = 50000, play("low_uneven_no_length", "plain", how), how = How();
+    how.low = true, how.lasts = false, play("low_keys_no_length", "keys", how), play("low_deep_no_length", "deep", how), play("low_order_no_length", "order", how), how = How();
+    // 一场一份，各说各的
+    how.step = 200000, play("fields_halves", "fields", how), how.lasts = false, play("fields_no_length", "fields", how);
+    how.low = true, play("low_fields_no_length", "fields", how), how.lasts = true, play("low_fields", "fields", how), how = How();
+    // 半路少了一场：开头的、中间的、末尾的
+    static const struct { const char *name; unsigned skip; } lone[] = { { "lone_first", 1 }, { "lone_middle", 5 }, { "lone_top", 4 }, { "lone_last", 9 } };
+    for (const auto &one : lone) {
+        const Stream &s = stream("fields");
+        Session r;
+        r.spans = true, r.start(64, 64);
+        for (unsigned i = 0; i < s.count; i++)
+            if (i != one.skip) r.feed(s, s.cut[i], s.cut[i + 1], 1000 + 200000 * i, 200000), r.take();
+        r.drain(), r.end(one.name);
+    }
+    // 关键帧只来了一场，后面从头再来：这一幅多长、缺的那场是什么
+    {
+        const Stream &s = stream("fields");
+        Session r;
+        r.spans = true, r.start(64, 64);
+        r.feed(s, s.cut[0], s.cut[1], 1000, 200000), r.take(), r.drain();
+        for (unsigned i = 0; i < s.count; i++) r.feed(s, s.cut[i], s.cut[i + 1], 501000 + 200000 * i, 200000), r.take();
+        r.drain(), r.end("lone_drained");
+    }
+    // 像素宽高比：输入类型里说的、码流说的、码流没说的
+    how.aspect_x = 16, how.aspect_y = 11, play("aspects_said", "aspects", how), play("square_said", "square", how), how = How();
+    // 排干以后不冲，从半路接着给：前面几幅靠的画在上一段里
+    for (const char *which : { "keys", "open" })
+        for (const bool broken : { false, true }) {
+            const Stream &s = stream(which);
+            const unsigned from = !strcmp(which, "open") ? 7 : 1;
+            Session r;
+            begin(r);
+            for (unsigned i = 0; i < s.count; i++) r.feed(s, s.cut[i], s.cut[i + 1], 1000 + 400000 * s.shown[i], 400000), r.take();
+            r.drain();
+            for (unsigned i = from; i < s.count; i++) r.feed(s, s.cut[i], s.cut[i + 1], 90000000 + 400000 * s.shown[i], 400000, broken && i == from), r.take();
+            r.drain(), r.end(text("resume_%s%s", which, broken ? "_marked" : ""));
+        }
+}
 static void kinds()
 {
     How how;
@@ -751,7 +870,7 @@ int main(int count, char **args)
     if (count < 2) {
         std::vector<std::string> parts = { "fresh", "codec" };
         for (const auto &m : messages) parts.push_back(m.name);
-        for (const char *one : { "inputs", "outputs", "plays", "ways", "hurry", "again", "kinds", "devices" }) parts.push_back(one);
+        for (const char *one : { "inputs", "outputs", "plays", "ways", "hurry", "again", "times", "kinds", "devices" }) parts.push_back(one);
         char self[MAX_PATH];
         GetModuleFileNameA(NULL, self, MAX_PATH);
         for (const std::string &part : parts) {
@@ -781,6 +900,7 @@ int main(int count, char **args)
     if (part == "ways") ways();
     if (part == "hurry") hurry();
     if (part == "again") again();
+    if (part == "times") times();
     if (part == "kinds") kinds();
     if (part == "devices") devices();
     fflush(stdout);

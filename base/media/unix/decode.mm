@@ -28,6 +28,8 @@ struct Shown {
     ~Shown() { if (image) CVPixelBufferRelease(image); }
 };
 
+const unsigned MOST_WASTED = 64; // 连着开这么多个会话都没解出画来，就不接着试了
+
 // 会话死了：系统的解码服务崩了、被收走了。后面交给它的都不成，要重开一个
 bool gone(OSStatus status)
 {
@@ -47,6 +49,9 @@ struct Stream {
     int32_t open_order = INT32_MIN; // 从恢复点起的（不是 IDR）：open_group 里比它早放的，参考的画在更前面，没有，不解
     unsigned round = 0;
     bool started = false, drained = false, lost = false; // lost：现在这个会话死了
+    bool hurry = false;  // 程序说了要快：给一份就是一幅，不等后面的
+    unsigned wasted = 0; // 上一回解出画来以后，又开了几个会话
+    bool single = false; // 上一幅只有一场
     ~Stream() { close(); }
 
     void close()
@@ -107,16 +112,18 @@ struct Stream {
         if (session) VTDecompressionSessionInvalidate(session), CFRelease(session), session = NULL;
         NSDictionary *want = @{ (id)kCVPixelBufferPixelFormatTypeKey : @(kind), (id)kCVPixelBufferIOSurfacePropertiesKey : @{} };
         NSDictionary *how = hard ? @{ (id)kVTVideoDecoderSpecification_RequireHardwareAcceleratedVideoDecoder : @YES } : nil;
-        round++;
+        round++, wasted++;
         return VTDecompressionSessionCreate(NULL, format, (__bridge CFDictionaryRef)how, (__bridge CFDictionaryRef)want, NULL, &session);
     }
     void submit(std::unique_ptr<h264::Picture> p)
     {
         if (lost) close(), started = false;
+        if (p->idr || p->forget) group++; // 在丢画的前面：丢掉的那一幅把次序清了，后面的也是从头数的
         if (!started && !p->start) return; // 半路开始的：等到能从头解的那一幅
-        if (p->idr || p->forget) group++;
         if (!started) open_group = group, open_order = p->idr ? INT32_MIN : p->order;
-        started = true;
+        // 从半路接着放的：会话里还留着上一段的参考画，编号对不上，后面的就解不出来。只有一场的 IDR，用过的会话不收，新开的才出画；解过它的会话，后面来了完整的也解不出来
+        if ((!started && !p->idr) || (p->idr && (!p->whole || single))) close();
+        started = true, single = !p->whole;
         if (group == open_group && p->order < open_order) return;
         auto shown = std::make_shared<Shown>();
         shown->from = std::move(*p), shown->group = group;
@@ -173,7 +180,9 @@ struct Stream {
             dispatch_semaphore_wait(one->done, DISPATCH_TIME_FOREVER);
             if (gone(one->status) && one->round == round) lost = true;
             take();
-            if (one->image) return one;
+            if (one->image) return wasted = 0, one;
+            // 一直换参数集、一幅都解不出来：开一个会话要几毫秒，一份样本里塞得下几万个，程序就停在这一回里了。这一份剩下的不解了
+            if (wasted > MOST_WASTED && !splitter.ready.empty()) splitter.ready.clear(), lost = true, group++;
             if (tracing())
                 fprintf(stderr, "keainie-media: 一幅没解出来（%d）：第 %u 号，放的次序 %d，%s%s%s\n", (int)one->status, one->from.frame_num, one->from.order, one->from.idr ? "IDR " : "", one->from.field ? "两场 " : "", one->from.whole ? "" : "只有一场 ");
         }
@@ -196,7 +205,9 @@ unsigned push(void *args)
     Stream *s = stream_of(a->stream);
     std::lock_guard<std::mutex> hold(s->lock);
     @autoreleasepool {
-        s->drained = false;
+        // 排干以后再给的当一条新的：等到能从头解的那一幅，不拿上一段的画当参考（真 Windows 的 resume）
+        if (s->drained) s->started = false, s->group++;
+        s->drained = false, s->hurry = !a->pieces;
         s->splitter.push((const uint8_t *)(uintptr_t)a->data, a->bytes, a->time, a->lasts, a->pieces), s->take();
     }
     return 0;
@@ -233,7 +244,7 @@ unsigned pull(void *args)
     @autoreleasepool { one = s->pull(); }
     if (!one) return 0;
     a->following = KVID_NONE;
-    if (one->from.time != KVID_NONE) {
+    if (one->from.time != KVID_NONE && !s->hurry) { // 要快的，后一幅多半还没给，手上有的不一定是下一幅；真 Windows 这时只看上一幅
         for (const auto &other : s->waiting)
             if (other->from.time != KVID_NONE && other->from.time > one->from.time && (a->following == KVID_NONE || other->from.time < a->following)) a->following = other->from.time;
         a->following = s->splitter.soonest(one->from.time, a->following);
@@ -257,22 +268,24 @@ unsigned copy(void *args)
     const uint8_t *light = (const uint8_t *)CVPixelBufferGetBaseAddressOfPlane(one.image, 0), *color = (const uint8_t *)CVPixelBufferGetBaseAddressOfPlane(one.image, 1);
     const size_t light_row = CVPixelBufferGetBytesPerRowOfPlane(one.image, 0), color_row = CVPixelBufferGetBytesPerRowOfPlane(one.image, 1);
     uint8_t *to = (uint8_t *)(uintptr_t)a->data;
+    // 只有一场的画：缺的那场照抄有的这一场（真 Windows 的 fields）。系统的解码器填的是它猜的
+    const auto row = [&](size_t y) { return one.from.whole ? y : (y & ~(size_t)1) + one.from.bottom; };
     if (a->layout == KVID_YUY2) {
         for (size_t y = 0; y < high; y++) {
-            const uint8_t *l = light + y * light_row, *c = color + y / 2 * color_row;
+            const uint8_t *l = light + row(y) * light_row, *c = color + row(y / 2) * color_row;
             uint8_t *out = to + y * stride;
             for (size_t x = 0; x < wide; x += 2) out[x * 2] = l[x], out[x * 2 + 1] = c[x], out[x * 2 + 2] = l[x + 1], out[x * 2 + 3] = c[x + 1];
         }
     } else {
-        for (size_t y = 0; y < high; y++) memcpy(to + y * stride, light + y * light_row, wide);
+        for (size_t y = 0; y < high; y++) memcpy(to + y * stride, light + row(y) * light_row, wide);
         to += stride * high;
         if (a->layout == KVID_NV12) {
-            for (size_t y = 0; y < high / 2; y++) memcpy(to + y * stride, color + y * color_row, wide);
+            for (size_t y = 0; y < high / 2; y++) memcpy(to + y * stride, color + row(y) * color_row, wide);
         } else {
             uint8_t *u = to, *v = to + stride / 2 * (high / 2);
             if (a->layout == KVID_YV12) std::swap(u, v);
             for (size_t y = 0; y < high / 2; y++) {
-                const uint8_t *c = color + y * color_row;
+                const uint8_t *c = color + row(y) * color_row;
                 for (size_t x = 0; x < wide / 2; x++) u[y * (stride / 2) + x] = c[x * 2], v[y * (stride / 2) + x] = c[x * 2 + 1];
             }
         }

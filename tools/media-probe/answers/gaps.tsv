@@ -10,3 +10,9 @@ low_units_order	说了要快又一片一份地给：真的每份都当一幅，�
 low_pieces_order	说了要快又切碎了给：真的出的是花的画
 low_pieces_keys_order	同上
 low_pieces_keys_sample	同上
+third_only_came	后面两幅里有说了时间的，真的从那个时候往回数；我们画出得早，那时后面的还没来，从 0 数起
+late_only_came	同上
+lone_first_came	少一场的，真的把有的那一场照抄过去。苹果的解码器只有关键帧的一场肯出，而且它后面不是关键帧的就不解了
+lone_middle_came	同上：不是关键帧的一场它不出，这一幅没有
+lone_top_came	同上
+lone_last_came	同上

@@ -45,6 +45,18 @@ struct Look {
     }
 };
 
+// 码流里的颜色矩阵编号（H.264 附录 E 表 E-5）换成 Media Foundation 的；2 是没说
+UINT32 matrix_of(UINT32 said, UINT32 before)
+{
+    switch (said) {
+    case 1: return MFVideoTransferMatrix_BT709;
+    case 5: case 6: return MFVideoTransferMatrix_BT601;
+    case 7: return MFVideoTransferMatrix_SMPTE240M;
+    case 2: return before;
+    default: return 0;
+    }
+}
+
 struct Guard {
     CRITICAL_SECTION *lock;
     explicit Guard(CRITICAL_SECTION *l) : lock(l) { EnterCriticalSection(l); }
@@ -67,6 +79,8 @@ struct Decoder final : IMFTransform, ICodecAPI {
     kvid_layout layout = KVID_NV12;
     kvid_pull held = {};   // 拿到了、还没给出去的那一幅
     bool changing = false; // 说了要换格式，等程序重设输出类型
+    LONGLONG shown = KVID_NONE; // 上一幅什么时候放
+    bool counting = false, drained = false; // counting：没说时间的已经从 0 数起了
     LONGLONG next = 0, length = 333667, gap = 0; // gap：没说放多久的，上一幅照时间差算出来多久
 
     Decoder() { InitializeCriticalSection(&lock), InterlockedIncrement(&objects); }
@@ -321,7 +335,7 @@ struct Decoder final : IMFTransform, ICodecAPI {
     void reset()
     {
         kvid_handle h = { stream, 0 };
-        forget(), call(KVID_FLUSH, &h), next = gap = 0;
+        forget(), call(KVID_FLUSH, &h), next = gap = 0, shown = KVID_NONE, counting = drained = false;
     }
     HRESULT STDMETHODCALLTYPE ProcessMessage(MFT_MESSAGE_TYPE message, ULONG_PTR param) override
     {
@@ -333,7 +347,7 @@ struct Decoder final : IMFTransform, ICodecAPI {
             // 我们还不能把画直接解进程序的纹理，一律这么答：文档说程序该退回软件解码那条路
             return param ? E_NOINTERFACE : S_OK;
         case MFT_MESSAGE_COMMAND_FLUSH: reset(); break;
-        case MFT_MESSAGE_COMMAND_DRAIN: call(KVID_DRAIN, &h); break;
+        case MFT_MESSAGE_COMMAND_DRAIN: call(KVID_DRAIN, &h), drained = true; break;
         default: break;
         }
         return S_OK;
@@ -346,6 +360,7 @@ struct Decoder final : IMFTransform, ICodecAPI {
         Guard hold(&lock);
         if (!input) return MF_E_TRANSFORM_TYPE_NOT_SET; // 输出还没挑好也收，真 Windows 就是这样
         if (output && ready()) return MF_E_NOTACCEPTING;
+        if (drained) drained = false, gap = 0, shown = KVID_NONE, counting = false, next = 0; // 排干以后是新的一段：和前一段隔多久不算数，没说时间的又从 0 数起
         IMFMediaBuffer *buffer = NULL;
         BYTE *data = NULL;
         DWORD bytes = 0;
@@ -379,8 +394,10 @@ struct Decoder final : IMFTransform, ICodecAPI {
         }
         Look now;
         now.wide = held.wide, now.high = held.high, now.left = held.left, now.top = held.top, now.shown_wide = held.shown_wide, now.shown_high = held.shown_high;
-        now.aspect_x = held.aspect_x && held.aspect_y ? held.aspect_x : look.aspect_x, now.aspect_y = held.aspect_x && held.aspect_y ? held.aspect_y : look.aspect_y, now.full = held.full_range;
-        now.matrix = held.matrix == 1 ? MFVideoTransferMatrix_BT709 : held.matrix == 5 || held.matrix == 6 ? MFVideoTransferMatrix_BT601 : held.matrix == 7 ? MFVideoTransferMatrix_SMPTE240M : 0;
+        // 码流没说的宽高比、颜色矩阵，沿用前一段的（真 Windows 的 aspects）；头一段前面是输入类型里说的
+        const bool said = held.aspect_x && held.aspect_y;
+        now.aspect_x = said ? held.aspect_x : look.aspect_x, now.aspect_y = said ? held.aspect_y : look.aspect_y, now.full = held.full_range;
+        now.matrix = matrix_of(held.matrix, look.matrix);
         if (!(now == look) || changing) {
             look = now, told = changing = true;
             into->dwStatus = MFT_OUTPUT_DATA_BUFFER_FORMAT_CHANGE, *status = MFT_PROCESS_OUTPUT_STATUS_NEW_STREAMS;
@@ -402,11 +419,16 @@ struct Decoder final : IMFTransform, ICodecAPI {
         }
         buffer->Release();
         if (FAILED(hr)) return hr;
-        // 没说放多久的：说了什么时候放，就看下一幅；还没有下一幅，和上一幅一样；都不知道才照帧率
+        // 没说放多久的：说了什么时候放，就看下一幅；还没有下一幅，看和上一幅隔多久；都不知道才照帧率
         const bool timed = held.time != KVID_NONE;
-        if (timed && held.lasts <= 0 && held.following != KVID_NONE && held.following > held.time) gap = held.following - held.time;
+        const LONGLONG early = held.following != KVID_NONE ? held.time : shown, late = held.following != KVID_NONE ? held.following : held.time;
+        const ULONGLONG apart = (ULONGLONG)late - (ULONGLONG)early; // 坏文件里的时间能差出 63 位去
+        if (timed && early != KVID_NONE && late > early && apart <= INT64_MAX) gap = (LONGLONG)apart;
+        if (timed) shown = held.time;
         const LONGLONG time = timed ? held.time : next, lasts = held.lasts > 0 ? held.lasts : timed && gap ? gap : length;
-        next = (LONGLONG)((ULONGLONG)time + (ULONGLONG)lasts);
+        // 没说时间的从 0 数起：前面说过的不算数，数起来以后说的才算（真 Windows 的 first_only、first_two）
+        if (!timed) counting = true;
+        if (counting) next = (LONGLONG)((ULONGLONG)time + (ULONGLONG)lasts);
         into->pSample->SetSampleTime(time), into->pSample->SetSampleDuration(lasts);
         into->pSample->SetUINT32(MFSampleExtension_CleanPoint, held.clean != 0), into->pSample->SetUINT32(MFSampleExtension_Interlaced, held.field != 0), into->pSample->SetUINT32(MFSampleExtension_Discontinuity, 0);
         forget();

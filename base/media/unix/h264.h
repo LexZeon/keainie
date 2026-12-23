@@ -351,7 +351,8 @@ struct Picture {
     std::shared_ptr<const Sps> sps;
     struct Part { uint32_t id; Shared pps; Bytes slice; };
     std::vector<Part> parts; // 一片片，每片带着它用的 PPS：两场之间也能换
-    bool idr = false, start = false, field = false, whole = true, forget = false; // start：能从它解起
+    size_t bytes = 0;        // 这些片一共多长
+    bool idr = false, start = false, field = false, bottom = false, whole = true, forget = false; // start：能从它解起；bottom：头一场是底场
     uint32_t frame_num = 0, ref = 0;
     int32_t order = 0;
     int64_t time = NONE, lasts = NONE;
@@ -366,10 +367,14 @@ public:
     // （说是整的、其实切碎了给，真 Windows 出的是花的画，不用管）
     void push(const uint8_t *data, size_t size, int64_t time, int64_t lasts, bool pieces)
     {
-        if (time != NONE) marks.push_back({ took + kept.size(), time, lasts });
+        if (!size) return;
+        marks.push_back({ took + kept.size(), time, time == NONE ? NONE : lasts });
         kept.insert(kept.end(), data, data + size);
         cut(!pieces);
         if (!pieces) end_picture(false);
+        // 后面的画最早从这里起；整个在它前面的那几次给的，没人用得着了
+        const uint64_t start = began_set ? began : took;
+        while (!marks.empty() && (marks.size() > 1 ? marks[1].at : took + kept.size()) <= start) marks.pop_front();
     }
     // 还没交出去的里头，比 after 晚的最早一个时候；so_far 是别处已经找到的
     int64_t soonest(int64_t after, int64_t so_far) const
@@ -380,7 +385,7 @@ public:
         if (now) see(now->time);
         return so_far;
     }
-    void drain() { cut(true), end_picture(true); }
+    void drain() { cut(true), end_picture(true), order = Order(), recovery = false, began_set = false; }
     void flush()
     {
         took += kept.size(), kept.clear(), seen = 0, marks.clear(), now.reset(), first_field = false, ready.clear();
@@ -392,7 +397,7 @@ private:
     Bytes kept;             // 还没切完的
     size_t seen = 0;        // kept 里头一个单元后面，到这里为止没有别的单元起头：下次从这里接着找，不从头
     uint64_t took = 0;      // kept 的头一个字节是整条流的第几个
-    std::deque<Mark> marks; // 从第几个字节起的画是这个时候放
+    std::deque<Mark> marks; // 每次给的从第几个字节起、说了什么时候放：没说的也记，不然后面的画会拿到前面剩下的
     std::shared_ptr<const Sps> sps[32];
     Pps pps[256];
     std::unique_ptr<Picture> now;
@@ -439,6 +444,7 @@ private:
     void end_picture(bool all)
     {
         if (!now || (first_field && !all)) return;
+        if (!now->whole) now->lasts = NONE; // 只有一场的：说的是一场多长，不是这幅多长。当没说的算（真 Windows 的 lone_）
         ready.push_back(std::move(now)), first_field = false;
     }
     static bool same_picture(const Slice &a, const Slice &b) // 7.4.1.2.4
@@ -493,15 +499,20 @@ private:
             const bool second = now && first_field && h.field && h.bottom != last.bottom && h.frame_num == (last.forget ? 0 : last.frame_num) && !h.idr && (h.ref || !last.ref) && !h.forget;
             const std::shared_ptr<const Sps> &s = sps[pps[h.pps].sps];
             int32_t top = 0, bottom = 0;
-            if (!second) {
+            // 这幅画（这一场）从哪个字节起，就用盖着那个字节的那次给的；一次给了好几幅，只有头一幅有
+            const uint64_t from = began_set ? began : unit_at;
+            while (marks.size() > 1 && marks[1].at <= from) marks.pop_front();
+            Mark said = marks.front();
+            marks.front().time = marks.front().lasts = NONE;
+            if (second) { // 两场分开给、各说各的：什么时候放听头一场的，放多久加起来
+                if (said.lasts > 0 && now->lasts > 0 && said.lasts <= INT64_MAX - now->lasts) now->lasts += said.lasts;
+            } else {
                 if (now) end_picture(true);
                 now.reset(new Picture);
-                now->sps = s, now->idr = h.idr, now->field = h.field, now->start = h.idr || recovery, now->ref = h.ref, now->frame_num = h.frame_num;
-                const uint64_t from = began_set ? began : unit_at;
-                // 这幅画从哪个字节起，就用盖着那个字节的那次给的时候；一次给了好几幅，只有头一幅有
-                while (!marks.empty() && marks.front().at <= from) now->time = marks.front().time, now->lasts = marks.front().lasts, marks.pop_front();
-                // 参数集单独给、没说时间的：用这一片那次给的
-                if (now->time == NONE && !marks.empty() && marks.front().at <= unit_at) now->time = marks.front().time, now->lasts = marks.front().lasts, marks.pop_front();
+                now->sps = s, now->idr = h.idr, now->field = h.field, now->bottom = h.bottom, now->start = h.idr || recovery, now->ref = h.ref, now->frame_num = h.frame_num;
+                // 那次没说，或者给前面的画用掉了：往后借，到这一片那次给的为止。只是借，从那次里头起的下一幅照样用它（真 Windows 的 tails）
+                for (size_t i = 1; said.time == NONE && i < marks.size() && marks[i].at <= unit_at; i++) said = marks[i];
+                now->time = said.time, now->lasts = said.lasts;
             }
             order.next(*s, h, top, bottom);
             // 做完把参考全扔了的那一幅，自己也当从 0 起：后面的次序都从它数起（8.2.1 末尾、C.4.4）
@@ -513,7 +524,9 @@ private:
         began_set = false;
         now->forget |= h.forget;
         last = h;
-        now->parts.push_back({ h.pps, pps[h.pps].raw, Bytes(data, data + size) });
+        // 一片至少一个宏块（7.3.4），再多就是坏的；总共多长也有个顶。不然片头一直不变，这幅永远不完，码流多长内存就吃多少
+        if (now->parts.size() >= (size_t)now->sps->wide / 16 * (now->sps->high / 16) || now->bytes + size > MOST_UNIT) return;
+        now->parts.push_back({ h.pps, pps[h.pps].raw, Bytes(data, data + size) }), now->bytes += size;
     }
 };
 } // namespace h264

@@ -23,6 +23,8 @@ static const unsigned cut_open[] = { 0, 1142, 1483, 1632, 1722, 3167, 3354, 3484
 static const unsigned char shown_open[] = { 0, 3, 1, 2, 6, 4, 5, 9, 7, 8, 12, 10, 11, 15, 13, 14, 17, 16 };
 static const unsigned cut_refresh[] = { 0, 1147, 1328, 1617, 1868, 2154, 2477, 2759, 3016, 3786, 4463, 5243, 6007, 6659, 6963, 7259, 7540, 8297, 8972, 9738, 10468, 11146, 11454, 11755, 12025, 12783, 13510, 14211, 14795, 15394, 15653 };
 static const unsigned char shown_refresh[] = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29 };
+static const unsigned cut_square[] = { 0, 767, 870, 921, 1034 };
+static const unsigned char shown_square[] = { 0, 1, 2, 3 };
 static const unsigned cut_matrix_smpte170m[] = { 0, 701, 801, 896 };
 static const unsigned char shown_matrix_smpte170m[] = { 0, 1, 2 };
 static const unsigned cut_matrix_bt470bg[] = { 0, 701, 801, 896 };
@@ -47,4 +49,10 @@ static const unsigned cut_spare[] = { 0, 3539, 3640, 3702, 3852, 3918, 4032, 409
 static const unsigned char shown_spare[] = { 0, 1, 2, 3, 4, 5, 6, 7 };
 static const unsigned cut_groups[] = { 0, 876, 977, 1039, 1189, 1255, 1369, 1432, 1505 };
 static const unsigned char shown_groups[] = { 0, 1, 2, 3, 4, 5, 6, 7 };
-#define STREAMS(X) X(tiny) X(plain) X(order) X(crop) X(full) X(gray) X(lace) X(keys) X(deep) X(slices) X(open) X(refresh) X(matrix_smpte170m) X(matrix_bt470bg) X(matrix_smpte240m) X(matrix_bt2020nc) X(matrix_fcc) X(switch) X(sets) X(pps) X(forget) X(prefix) X(spare) X(groups)
+static const unsigned cut_aspects[] = { 0, 976, 1082, 1166, 1313, 1381, 1467, 1518, 2285, 2388, 2439, 2552 };
+static const unsigned char shown_aspects[] = { 0, 2, 1, 4, 3, 6, 5, 7, 8, 9, 10 };
+static const unsigned cut_ranges[] = { 0, 818, 942, 1069, 1188, 1271, 2038, 2141, 2192, 2305 };
+static const unsigned char shown_ranges[] = { 0, 1, 2, 3, 4, 5, 6, 7, 8 };
+static const unsigned cut_fields[] = { 0, 3121, 6223, 9325, 12427, 15529, 18631, 21733, 24835, 27937, 31039 };
+static const unsigned char shown_fields[] = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9 };
+#define STREAMS(X) X(tiny) X(plain) X(order) X(crop) X(full) X(gray) X(lace) X(keys) X(deep) X(slices) X(open) X(refresh) X(square) X(matrix_smpte170m) X(matrix_bt470bg) X(matrix_smpte240m) X(matrix_bt2020nc) X(matrix_fcc) X(switch) X(sets) X(pps) X(forget) X(prefix) X(spare) X(groups) X(aspects) X(ranges) X(fields)
