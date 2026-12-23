@@ -241,6 +241,9 @@ enum {
     KGPU_DESCRIPTOR_DEPTH_STENCIL, /* object 是纹理，mip、layer；size 的第 0 位只读深度、第 1 位只读模板 */
     KGPU_DESCRIPTOR_COUNTED_BUFFER, /* 着色器读写的、带计数器的缓冲（UAV）：offset 放计数器的 GPU 地址（着色器从堆里取时要用），缓冲从哪儿起只看 gpu */
 };
+/* 纹理的格子里有两个句柄：gpu 是单张的样子（二维、立方体、三维），offset 是数组的样子；shift 放视图是哪种形状（DXIL 的 ResourceKind，一维的并进二维）。
+ * 程序会拿「只看一层的数组」视图给 Texture2D 用，真 Windows 答那一层（探针 shape_*），Metal 要形状对得上才读得到：数组视图顺手把头一层的二维样子也备好。
+ * 反过来（二维视图给数组用）从堆里取的没备，offset 和 gpu 一样；直接绑的那条路两边都按着色器声明的换（gpu.mm 的 reshaped） */
 /* 一格 32 字节。开头 8 字节给 GPU 读（着色器模型 6.6 的无绑定：着色器按下标直接读堆，见 dxil.h 的 HeapView）：
  * 纹理、采样器是 Metal 的 gpuResourceID，类型缓冲是盖着整块缓冲的视图的 gpuResourceID，别的缓冲是 GPU 地址（已加偏移）。
  * 建视图时由 Mac 那一半填（KGPU_DESCRIBE）；渲染目标、深度模板着色器看不见，那 8 字节放层号 */

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""故意弄坏我们的代码，看测试抓不抓得到：tools/d3d12-probe/break.py [要弄坏的名字里有的字]
+"""故意弄坏我们的代码，看测试抓不抓得到：tools/d3d12-probe/break.py [要弄坏的名字里有的字]；break.py --find 只看要弄坏的那些句子还在不在
 
 一处一份拷贝，改坏一句，编、跑；报错才算抓到。CASES 用小测试（native.mm）抓，WHOLE 用整套比对（mac.sh）抓，BYTES 用坏输入（bytes.sh）抓，FLOW 用随机流程（tools/shader-corpus/flow.sh）抓。全抓到（或者写明了为什么抓不到）答 0。
 只弄坏数值和选择，不弄坏围栏、屏障、先后，也不弄坏「描述符从哪一格起」：那会让显卡卡死，连累整台机器（手册「流程」）。
@@ -117,6 +117,26 @@ CASES = [
     ('全局一致：只看最里面那层圈', TRANSLATOR, 'for (unsigned b : loop_body[h]) // 每一层都看', 'for (unsigned b : loop_body[h]) if (std::none_of(loop_body.begin(), loop_body.end(), [&](const std::set<unsigned> &other) { return other.count(b) && other.size() < loop_body[h].size(); })) // 每一层都看', None),
 ]
 WHOLE = [
+    ('池子：入口不带', MAC, 'pooled<buffer_create>, pooled<release_object>, pooled<execute>, pooled<wait_idle>,\n    pooled<pipeline_create>, pooled<root_create>, pooled<sampler_create>, pooled<heap_create>, pooled<allocation_info>, pooled<texture_view>,', 'buffer_create, release_object, execute, wait_idle,\n    pipeline_create, root_create, sampler_create, heap_create, allocation_info, texture_view,', None),
+    ('池子：做完的回调不带', MAC, '^(id<MTLCommandBuffer> ran) {\n            @autoreleasepool {\n                if (FILE *log = submit_log()) {', '^(id<MTLCommandBuffer> ran) {\n            {\n                if (FILE *log = submit_log()) {', None),
+    ('视图的形状：直接绑的对不上也不换', MAC, 'if (f.texture && d->shift != shape_declared(r.shape))', 'if (false)', None),
+    ('视图的形状：数组的格子不备头一层', MAC, 'if (single) d->gpu = single.gpuResourceID._impl;', '', None),
+    ('视图的形状：从堆里取数组拿成单张的句柄', TRANSLATOR, 'r.cls != CLASS_SAMPLER && r.shape >= 6 && r.shape <= 9', 'false', None),
+    ('视图的形状：一层当整个看', MAC, 'type = MTLTextureType2DArray; break;', 'type = MTLTextureType2DArray, seen = 1; break;',
+     '只有立方体的视图给数组用才看得出差别，那种没有定论，只记不比'),
+    ('三维视图从第几片清起', WINDOWS, 'op->first_slice = slot->size & 0xffff;', 'op->first_slice = 0;', None),
+    ('三维视图清几片', WINDOWS, 'op->slices = slot->size >> 16;', 'op->slices = 0;', None),
+    ('质量档：全在正中的不收', WINDOWS, 'sample.Quality >= CENTER_SAMPLES', 'sample.Quality > CENTER_SAMPLES', None),
+    ('质量档：什么都收', WINDOWS, 'return sample.Count <= 1 || !sample.Quality || sample.Quality >= CENTER_SAMPLES;', 'return true;', None),
+    ('质量档：一倍的也管', WINDOWS, 'return sample.Count <= 1 || !sample.Quality', 'return !sample.Quality', None),
+    ('质量档：问大小的时候不管', WINDOWS, 'if (!quality_known(desc.SampleDesc)) return false;', '', None),
+    ('取位：带符号的到头了不管', TRANSLATOR, ' + " + from + " < 32u ? as_type<int>(', ' + " + from + " < 99u ? as_type<int>(', None),
+    ('取位：起点不夹', TRANSLATOR, 'from = "(" + word(inst.args[2]) + " & 31u)", x =', 'from = "min(" + word(inst.args[2]) + ", 31u)", x =', None),
+    ('取位：宽不夹', TRANSLATOR, 'wide = "(" + word(inst.args[1]) + " & 31u)", from', 'wide = "min(" + word(inst.args[1]) + ", 31u)", from', None),
+    ('插位：底子不挖空', TRANSLATOR, ' + ") | (" + word(inst.args[4]) + " & ~" + mask + "));\\n"', ' + ") | " + word(inst.args[4]) + ");\\n"', None),
+    ('乘法的高半截：带符号的当不带的', TRANSLATOR, '(op == 41 ? "mulhi(', '(op == 99 ? "mulhi(', None),
+    ('除法：除以 0 的余数', TRANSLATOR, ' == 0u ? -1 : as_type<int>(" + a + " % "', ' == 0u ? 0 : as_type<int>(" + a + " % "', None),
+    ('除法：除以 0 的商', TRANSLATOR, ' == 0u ? -1 : as_type<int>(" + a + " / "', ' == 0u ? 0 : as_type<int>(" + a + " / "', None),
     ('管线库：占着管线的引用', WINDOWS, 'if (one) InterlockedIncrement(&one->refs);', 'if (one) InterlockedIncrement(&one->refs), AddRef();', None),
     ('管线库：拿不到不清程序给的地方', WINDOWS, '    if (out) *out = NULL; \\\n    if (!desc ||', '    if (!desc ||', None),
     ('管线的身份：独立混合、多重采样那几格不比', WINDOWS, 'digest.eat(more);', '', None),
@@ -250,6 +270,13 @@ WHOLE = [
     ('断开值：条带跨块的照列表数', TRANSLATOR, 'whole += kd.strip ? max(after, n - 1u)', 'whole += false ? max(after, n - 1u)', None),
     ('断开值：没有的图元照画', TRANSLATOR, 'if (prim >= kd.cuts[0].x) return false;', '', '块里找不到，数到头一样答没有；这一句只是省事'),
     ('原子的先后：不说要写', MAC, 'if (writes) will_write(stage, texture);', '', None),
+    ('视图的形状：视图身上挂的视图不还', MAC, '            drop_views(view);\n            strike(view);', '            strike(view);', None),
+    ('常数表：没有分支的着色器漏掉', TRANSLATOR, '        find_tables();\n        find_stale();', '        find_stale();', None),
+    ('常数表：照旧先清零再一格一格填', TRANSLATOR, '        find_tables();\n        // 循环', '        // 循环', None),
+    ('常数表：前面留着别的写也写进初值', TRANSLATOR, 'if (plain && !kept.count(cell->second)) table', 'if (plain) table', None),
+    ('常数表：读过以后再填的也写进初值', TRANSLATOR, 'if (inst.code == 20 || settled.count(table->first)) continue;', 'if (inst.code == 20) continue;', None),
+    ('常数表：后面还有人写也当常量', TRANSLATOR, 'if (table != tables.end() && !laid.count(&inst)) table->second.fixed = false;', '', None),
+    ('常数表：空着的格子不占位', TRANSLATOR, 'for (; next < cell.first; next++) list += "0, ";', 'next = cell.first;', None),
     ('抄来的数组：起点不算', TRANSLATOR, 'row = std::to_string(from.row) + "u + ";', 'row = "0u + ";', None),
     ('抄来的数组：每转挪几行不算', TRANSLATOR, '(from.step == 1 ? "" : " * " + std::to_string(from.step) + "u")', '""', None),
     ('抄来的数组：每转三格的列不算', TRANSLATOR, '+ i + " % " + wide + "])"', '+ i + " % 1u])"', None),
@@ -308,7 +335,7 @@ WHOLE = [
     ('自己的先后：做过原子的不声明 coherent', TRANSLATOR, 'if (r.shared || coherent.count(n) || (coherent_cell && r.heap == "?")) access +=', 'if (r.shared) access +=', None),
     ('自己的先后：按下标挑的不声明 coherent', TRANSLATOR, 'coherent_cell = coherent_handles.count(value), wide_cell', 'coherent_cell = false, wide_cell', None),
     ('自己的先后：绕一圈回来的不算', TRANSLATOR, 'if (grew && !queued[q])', 'if (false)', None),
-    ('自己的先后：没有分支的不看', TRANSLATOR, 'blocks[0].insts.push_back(i);\n        find_stale();', 'blocks[0].insts.push_back(i);', None),
+    ('自己的先后：没有分支的不看', TRANSLATOR, '        find_tables();\n        find_stale();', '        find_tables();', None),
     ('自己的先后：隔了一排里的一张就当都落地了', TRANSLATOR, 'return own.index == NONE || (old.index', 'return true || (old.index', '显卡上量不出来（rows 第五个数就是考它的）：这块显卡上一道 fence() 把几张都落地了；文档只说管这一张，照文档的来'),
     ('自己的先后：原子答的不判', TRANSLATOR, 'if (asked.count(&inst)) body +=', 'if (false) body +=', None),
     ('自己的先后：64 位的写完不看着', TRANSLATOR, '(settles.count(&inst) ? watch : "")', '""', None),
@@ -345,7 +372,7 @@ WHOLE = [
     ('没写类型的两个 32 位：不按整数建', MAC, ' || args->dxgi_format == 15)', ')', None),
     ('没有目标：只当一个采样点', MAC, 'forced ? args->forced_samples : args->sample_count, 1u)', 'forced ? args->forced_samples : 1u, 1u)', None),
     ('没有目标：换了采样点数不断开', MAC, 'if (render && bare && (samples != bare || ', 'if (render && bare && (', None),
-    ('没有目标：视口变大不断开', MAC, ' || viewport.originX + viewport.width > width || viewport.originY + viewport.height > height)) end_render();', ')) end_render();', None),
+    ('没有目标：视口变大不断开', MAC, '(samples != bare || right > width || bottom > height)) end_render();', '(samples != bare)) end_render();', None),
     ('画布类型：对不上的不转', MAC, 'if (given && wants && given != wants)', 'if (false)', None),
     ('没有目标：空视图当成有', MAC, 'any |= targets.textures[i] != 0;', 'any = true;', None),
     ('剪裁：占两行的只接头一行', TRANSLATOR, 'v.system_value == 6 && r < std::max(v.rows, 1u); r++)', 'v.system_value == 6 && r < 1u; r++)', '题里顶点着色器写成两项各一行，占两行的在几何着色器那一边'),
@@ -408,6 +435,10 @@ def build(job):
 
 def main():
     want = sys.argv[1] if len(sys.argv) > 1 else ""
+    if want == "--find":  # 只看每一处要弄坏的那句还在不在，一秒完：改了代码先跑它，免得哪处悄悄没了
+        lost = [c[0] for part in (CASES, WHOLE, FLOW, BYTES) for c in part if open(f"{SOURCE}/{c[1]}", encoding="utf-8").read().count(c[2]) != 1]
+        print("找不到的：" + "、".join(lost) if lost else "都在")
+        return 1 if lost else 0
     cases = [(*c, whole) for whole, part in enumerate((CASES, WHOLE, FLOW, BYTES)) for c in part if want in c[0]]
     # 每一组头一个什么都不弄坏：好的自己都没过，后面的「抓到」就不算数
     cases = [("没弄坏的", MAC, "", "", "", whole) for whole in range(4) if any(c[5] == whole for c in cases)] + cases

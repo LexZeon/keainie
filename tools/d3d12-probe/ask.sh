@@ -7,11 +7,13 @@
 #     例：ask.sh dxc /tmp/out typed.hlsl 'typed_float_store -T cs_6_0 -E cs_store' 'typed_uint_store -T cs_6_0 -E cs_store -D UINTS'
 #   ask.sh fxc <放哪个文件夹> <hlsl 文件> '<名字> <fxc 的参数>'…   同上，用老编译器 fxc 编（着色器模型 5.x），一个名字出 <名字>.dxbc 和 <名字>.lst
 #     （.lst 是 fxc 自己的汇编列表，/No 给每条指令标出在文件里的字节偏移：老字节码每条指令怎么编，照它和 .dxbc 对着看）
+#   ask.sh ll <放哪个文件夹> <文件.ll>…              DXIL 的汇编文本装成容器、校验、签名（shaders/assemble.cpp），一个 <名字>.ll 出一个 <名字>.dxil：微软的编译器不生成的指令只能这样出题
+#   ask.sh text <放哪个文件夹> <hlsl 文件> '<名字> <dxc 的参数>'…   dxc 编成汇编文本 <名字>.ll，拿来当上面那种的底子
 # 要 gh 登录过、能推这个仓库。
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 repo=$(cd "$here/../.." && pwd)
-what=${1:?answers、dxc 还是 fxc} out=${2:?存到哪}
+what=${1:?answers、dxc、fxc、ll 还是 text} out=${2:?存到哪}
 shift 2
 work=$(mktemp -d)
 trap 'rm -rf "${work:?}"' EXIT
@@ -50,7 +52,23 @@ YML
           echo "==== 答案结束 ===="
 YML
         ;;
-    dxc)
+    ll)
+        cat <<'YML'
+      - name: 把 DXIL 汇编装成容器
+        run: |
+          dxc=$(ls -d "/c/Program Files (x86)/Windows Kits/10/bin/"*/x64/dxc.exe | sort -V | tail -1)
+          cd tools/d3d12-probe/shaders
+          g++ -std=c++17 -O2 -static -o assemble.exe assemble.cpp -lole32 -luuid
+          show() { echo "==== 文件 $1.dxil $(sha256sum < "$1.dxil" | cut -c1-64) ===="; base64 -w 76 "$1.dxil"; echo "==== 文件结束 ===="; }
+YML
+        for one in "$@"; do
+            name=$(basename "$one" .ll)
+            [[ $name =~ ^[a-z0-9_]+$ ]] || { echo "认不得的名字：$one" >&2; exit 2; }
+            # shellcheck disable=SC2016 # $dxc 是给 CI 上的脚本用的
+            printf '          ./assemble.exe "$(cygpath -w "$(dirname "$dxc")")" %s.ll %s.dxil && show %s\n' "$name" "$name" "$name"
+        done
+        ;;
+    dxc | text)
         hlsl=${1:?哪个 hlsl}
         shift
         cat <<'YML'
@@ -59,12 +77,13 @@ YML
           dxc=$(ls -d "/c/Program Files (x86)/Windows Kits/10/bin/"*/x64/dxc.exe | sort -V | tail -1)
           "$dxc" --version || true
           cd tools/d3d12-probe/shaders
-          show() { echo "==== 文件 $1.dxil $(sha256sum < "$1.dxil" | cut -c1-64) ===="; base64 -w 76 "$1.dxil"; echo "==== 文件结束 ===="; }
+          show() { echo "==== 文件 $1 $(sha256sum < "$1" | cut -c1-64) ===="; base64 -w 76 "$1"; echo "==== 文件结束 ===="; }
 YML
         for one in "$@"; do
             [[ $one =~ ^[a-z0-9_]+\ [A-Za-z0-9_\ =./-]+$ ]] || { echo "认不得的参数：$one" >&2; exit 2; }
             # shellcheck disable=SC2016 # $dxc 是给 CI 上的脚本用的
-            printf '          "$dxc" %s -Fo %s.dxil %s && show %s\n' "${one#* }" "${one%% *}" "$(basename "$hlsl")" "${one%% *}"
+            if [ "$what" = text ]; then printf '          "$dxc" %s -Fc %s.ll %s && show %s.ll\n' "${one#* }" "${one%% *}" "$(basename "$hlsl")" "${one%% *}"
+            else printf '          "$dxc" %s -Fo %s.dxil %s && show %s.dxil\n' "${one#* }" "${one%% *}" "$(basename "$hlsl")" "${one%% *}"; fi
         done
         ;;
     fxc)

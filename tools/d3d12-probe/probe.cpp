@@ -73,6 +73,8 @@
 #include "shaders/copied_dxbc.h"
 #include "shaders/copied_dxil.h"
 #include "shaders/edge_dxil.h"
+#include "shaders/shapes_dxil.h"
+#include "shaders/others_dxil.h"
 #include "shaders/edge_dxbc.h"
 
 __attribute__((format(printf, 2, 3))) static void line(const char *name, const char *format, ...)
@@ -1093,6 +1095,55 @@ static void freed_views(ID3D12Device *device)
         for (UINT i = 0; i < 20; i++) made = view_of(cases[1 + i % 2], 1024, 6) && made; // 一回看一级、一回看深度
         adapter->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &after);
         line("freed_memory", "made=%d back=%d", made, after.CurrentUsage < before.CurrentUsage + (16u << 20));
+        // 几层的深度，一回整个看、一回只看一级：视图又分单张的、数组的两种样子，都要还
+        made = true;
+        for (UINT i = 0; i < 20; i++) {
+            D3D12_HEAP_PROPERTIES heap = {};
+            heap.Type = D3D12_HEAP_TYPE_DEFAULT;
+            const D3D12_RESOURCE_DESC layers = texture_desc(D3D12_RESOURCE_DIMENSION_TEXTURE2D, DXGI_FORMAT_R32_TYPELESS, 1024, 1024, 2, 2, D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL);
+            D3D12_CLEAR_VALUE clear = {};
+            clear.Format = DXGI_FORMAT_D32_FLOAT;
+            ID3D12Resource *one = NULL;
+            made = SUCCEEDED(device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &layers, D3D12_RESOURCE_STATE_COMMON, &clear, IID_PPV_ARGS(&one))) && made;
+            if (!one) continue;
+            D3D12_SHADER_RESOURCE_VIEW_DESC view = {};
+            view.Format = DXGI_FORMAT_R32_FLOAT, view.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2DARRAY, view.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+            view.Texture2DArray.MipLevels = i % 2 ? 1 : 2, view.Texture2DArray.ArraySize = 2;
+            D3D12_CPU_DESCRIPTOR_HANDLE to = shown->GetCPUDescriptorHandleForHeapStart();
+            to.ptr += 6 * step;
+            device->CreateShaderResourceView(one, &view, to);
+            one->Release();
+        }
+        adapter->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &before);
+        line("freed_layers", "made=%d back=%d", made, before.CurrentUsage < after.CurrentUsage + (16u << 20));
+        // 缓冲：三种内存各建几个，能映射的映射、写一下，挂上三种描述符，再放掉。前面的线程上一直没有「自动释放池」，被随手放进去过的就还不了
+        made = true;
+        for (UINT i = 0; i < 24; i++) {
+            D3D12_HEAP_PROPERTIES heap = {};
+            heap.Type = i % 3 == 0 ? D3D12_HEAP_TYPE_DEFAULT : i % 3 == 1 ? D3D12_HEAP_TYPE_UPLOAD : D3D12_HEAP_TYPE_READBACK;
+            D3D12_RESOURCE_DESC bytes = {};
+            bytes.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER, bytes.Width = 8u << 20, bytes.Height = bytes.DepthOrArraySize = bytes.MipLevels = 1, bytes.SampleDesc.Count = 1;
+            bytes.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR, bytes.Flags = i % 3 ? D3D12_RESOURCE_FLAG_NONE : D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
+            ID3D12Resource *one = NULL;
+            made = SUCCEEDED(device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &bytes, i % 3 == 0 ? D3D12_RESOURCE_STATE_COMMON : i % 3 == 1 ? D3D12_RESOURCE_STATE_GENERIC_READ : D3D12_RESOURCE_STATE_COPY_DEST, NULL, IID_PPV_ARGS(&one))) && made;
+            if (!one) continue;
+            void *at = NULL;
+            if (i % 3 && SUCCEEDED(one->Map(0, NULL, &at)) && at) memset(at, 1, 8u << 20), one->Unmap(0, NULL);
+            D3D12_CPU_DESCRIPTOR_HANDLE to = shown->GetCPUDescriptorHandleForHeapStart();
+            to.ptr += 6 * step;
+            D3D12_SHADER_RESOURCE_VIEW_DESC view = {};
+            view.Format = DXGI_FORMAT_R32_FLOAT, view.ViewDimension = D3D12_SRV_DIMENSION_BUFFER, view.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+            view.Buffer.NumElements = 1024;
+            if (i % 3 != 2) device->CreateShaderResourceView(one, &view, to);
+            const D3D12_CONSTANT_BUFFER_VIEW_DESC numbers = { one->GetGPUVirtualAddress(), 256 };
+            if (i % 3 != 2) device->CreateConstantBufferView(&numbers, to);
+            D3D12_UNORDERED_ACCESS_VIEW_DESC write = {};
+            write.Format = DXGI_FORMAT_R32_FLOAT, write.ViewDimension = D3D12_UAV_DIMENSION_BUFFER, write.Buffer.NumElements = 1024;
+            if (i % 3 == 0) device->CreateUnorderedAccessView(one, NULL, &write, to);
+            one->Release();
+        }
+        adapter->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &after);
+        line("freed_buffers", "made=%d back=%d", made, after.CurrentUsage < before.CurrentUsage + (24u << 20));
     } else {
         line("freed_memory", "no adapter");
     }
@@ -10140,7 +10191,7 @@ struct Plain { // 不带贴图的三角形管线，顶点在一块上传缓冲�
     ID3D12Resource *vertices = NULL;
     D3D12_VERTEX_BUFFER_VIEW view = {};
     HRESULT hr = E_FAIL;
-    bool open(ID3D12Device *device, UINT samples, UINT mask = 0xffffffff, D3D12_SHADER_BYTECODE pixel = { triangle_ps_dxil, sizeof triangle_ps_dxil })
+    bool open(ID3D12Device *device, UINT samples, UINT mask = 0xffffffff, D3D12_SHADER_BYTECODE pixel = { triangle_ps_dxil, sizeof triangle_ps_dxil }, UINT quality = 0)
     {
         ID3DBlob *blob = NULL;
         D3D12_ROOT_SIGNATURE_DESC root_desc = {};
@@ -10165,7 +10216,7 @@ struct Plain { // 不带贴图的三角形管线，顶点在一块上传缓冲�
         pso.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
         pso.NumRenderTargets = 1;
         pso.RTVFormats[0] = DXGI_FORMAT_R8G8B8A8_UNORM;
-        pso.SampleDesc.Count = samples;
+        pso.SampleDesc = { samples, quality };
         if (SUCCEEDED(hr)) hr = device->CreateGraphicsPipelineState(&pso, IID_PPV_ARGS(&pipeline));
         const float data[6][7] = {
             { -0.75f, -0.75f, 0, 1, 1, 0, 1 },  { -0.0625f, -0.75f, 0, 1, 1, 0, 1 }, { -0.75f, -0.0625f, 0, 1, 1, 0, 1 },
@@ -10247,6 +10298,21 @@ static void common_features(ID3D12Device *device)
     D3D12_FEATURE_DATA_D3D12_OPTIONS1 options1 = {};
     device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS1, &options1, sizeof options1);
     line("options1_states", "expanded=%d", options1.ExpandedComputeResourceStates); // 文档：这一项问得成就一定是 TRUE
+    // 后来加的几项，头文件里不一定有结构：几个字节才收，答了什么（各台机器不一样，只记不比）
+    for (UINT which = 42; which <= 56; which++) {
+        UINT taken = 0, words[16];
+        for (UINT bytes = 4; bytes <= sizeof words && !taken; bytes += 4) {
+            memset(words, 0, sizeof words);
+            if (SUCCEEDED(device->CheckFeatureSupport((D3D12_FEATURE)which, words, bytes))) taken = bytes;
+        }
+        char name[40], text[200] = {};
+        int at = 0;
+        for (UINT i = 0; i < taken / 4; i++) at += snprintf(text + at, sizeof text - at, i ? ",%x" : "%x", words[i]);
+        snprintf(name, sizeof name, "%sfeatures_newer_%u", which > 48 && which != 54 ? "info_" : "", which);
+        line(name, "bytes=%u", taken);
+        snprintf(name, sizeof name, "info_features_newer_%u_says", which);
+        line(name, "%s", text);
+    }
 }
 
 // 驻留、自定义堆、新版的建资源
@@ -15633,6 +15699,316 @@ static void pipeline_library(ID3D12Device *device)
     line("library_support", "%08lx single=%d library=%d", hr, !!(cache.SupportFlags & D3D12_SHADER_CACHE_SUPPORT_SINGLE_PSO), !!(cache.SupportFlags & D3D12_SHADER_CACHE_SUPPORT_LIBRARY));
 }
 
+// 视图是一种形状、着色器里声明的是另一种（shapes.hlsl）。文档说要对得上，可真有引擎靠它：Godot 4.8 拿「只看一层的数组」视图给 Texture2D、RWTexture2D 用
+static void view_shapes(ID3D12Device *device)
+{
+    static const struct { const char *name; D3D12_SHADER_BYTECODE code[4]; } ways[2] = {
+        { "plain", { USUAL_CODE(shape_flat), USUAL_CODE(shape_array), USUAL_CODE(shape_cube), USUAL_CODE(shape_cubes) } },
+        { "heap", { USUAL_CODE(shape_heap_flat), USUAL_CODE(shape_heap_array), USUAL_CODE(shape_heap_cube), USUAL_CODE(shape_heap_cubes) } },
+    };
+    static const char *const kinds[4] = { "flat", "array", "cube", "cubes" };
+    static const char *const seen_as[7] = { "flat", "one", "three", "cube", "cubes", "swapped", "six" }, *const drawn_as[3] = { "flat", "one", "three" };
+    const DXGI_FORMAT wide = DXGI_FORMAT_R32G32B32A32_FLOAT;
+    for (const auto &way : ways) {
+        char name[60];
+        snprintf(name, sizeof name, "shape_%s", way.name);
+        UseKept keep;
+        Submit gpu;
+        ClearHeaps heaps;
+        UseViews colors;
+        ID3D12RootSignature *root = NULL;
+        ID3D12PipelineState *steps[4] = {};
+        ID3D12GraphicsCommandList *list = NULL;
+        ID3D12Resource *answer = keep(make_buffer(device, D3D12_HEAP_TYPE_DEFAULT, 28 * 64, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_UNORDERED_ACCESS)),
+                       *back = keep(make_buffer(device, D3D12_HEAP_TYPE_READBACK, 28 * 64, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_COPY_DEST)),
+                       *source = keep(make_resource(device, texture_desc(D3D12_RESOURCE_DIMENSION_TEXTURE2D, wide, 4, 4, 8, 2, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET), D3D12_RESOURCE_STATE_RENDER_TARGET, NULL)),
+                       *drawn[7] = {}; // 声明两种、视图三种各一张，最后一张给立方体那两种垫着
+        bool made = answer && back && source && gpu.open(device, D3D12_COMMAND_LIST_TYPE_DIRECT) && heaps.open(device, 14) && colors.open(device, D3D12_DESCRIPTOR_HEAP_TYPE_RTV) &&
+                    SUCCEEDED(device->CreateRootSignature(0, way.code[0].pShaderBytecode, way.code[0].BytecodeLength, IID_PPV_ARGS(&root))) && keep(root) &&
+                    SUCCEEDED(device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, gpu.allocator, NULL, IID_PPV_ARGS(&list))) && keep(list);
+        for (UINT i = 0; i < 4 && made; i++) {
+            D3D12_COMPUTE_PIPELINE_STATE_DESC pso = {};
+            pso.pRootSignature = root, pso.CS = way.code[i];
+            made = SUCCEEDED(device->CreateComputePipelineState(&pso, IID_PPV_ARGS(&steps[i]))) && keep(steps[i]);
+        }
+        for (UINT i = 0; i < 7 && made; i++)
+            made = (drawn[i] = keep(make_resource(device, texture_desc(D3D12_RESOURCE_DIMENSION_TEXTURE2D, wide, 4, 4, 8, 1, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, NULL)));
+        if (!made) {
+            line(name, "setup failed");
+            continue;
+        }
+        const auto cell = [&](UINT i) { return D3D12_CPU_DESCRIPTOR_HANDLE{ heaps.shown->GetCPUDescriptorHandleForHeapStart().ptr + (SIZE_T)i * heaps.step }; };
+        // 第 s 层第 m 级全是 s * 10 + m + 1，后三个分量各多四分之一
+        for (UINT s = 0; s < 8; s++)
+            for (UINT m = 0; m < 2; m++) {
+                D3D12_RENDER_TARGET_VIEW_DESC v = {};
+                v.Format = wide, v.ViewDimension = D3D12_RTV_DIMENSION_TEXTURE2DARRAY, v.Texture2DArray = { m, s, 1, 0 };
+                const float shade = (float)(s * 10 + m + 1), four[4] = { shade, shade + 0.25f, shade + 0.5f, shade + 0.75f };
+                device->CreateRenderTargetView(source, &v, colors.at[0]);
+                list->ClearRenderTargetView(colors.at[0], four, 0, NULL);
+            }
+        barrier(list, source, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+        for (UINT i = 0; i < 7; i++) {
+            D3D12_SHADER_RESOURCE_VIEW_DESC v = {};
+            v.Format = wide, v.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING, v.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2DARRAY;
+            switch (i) {
+            case 0: v.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D, v.Texture2D = { 0, 2, 0, 0.0f }; break;
+            case 2: v.Texture2DArray = { 0, 2, 1, 3, 0, 0.0f }; break;
+            case 3: v.ViewDimension = D3D12_SRV_DIMENSION_TEXTURECUBE, v.TextureCube = { 0, 2, 0.0f }; break;
+            case 4: v.ViewDimension = D3D12_SRV_DIMENSION_TEXTURECUBEARRAY, v.TextureCubeArray = { 0, 2, 1, 1, 0.0f }; break;
+            case 5: v.Shader4ComponentMapping = D3D12_ENCODE_SHADER_4_COMPONENT_MAPPING(3, 0, 1, 2); [[fallthrough]]; // 转着换：换两遍就看得出来
+            case 1: v.Texture2DArray = { 0, 2, 2, 1, 0, 0.0f }; break;
+            default: v.Texture2DArray = { 0, 2, 1, 6, 0, 0.0f }; break;
+            }
+            device->CreateShaderResourceView(source, &v, cell(i));
+        }
+        for (UINT i = 0; i < 7; i++) { // 先整张清成 0
+            const float zero[4] = {};
+            D3D12_UNORDERED_ACCESS_VIEW_DESC all = {};
+            all.Format = wide, all.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2DARRAY, all.Texture2DArray = { 0, 0, 8, 0 };
+            heaps.view(device, 7 + i, drawn[i], all);
+            list->SetDescriptorHeaps(1, &heaps.shown);
+            list->ClearUnorderedAccessViewFloat(heaps.gpu(7 + i), heaps.cpu(7 + i), drawn[i], zero, 0, NULL);
+        }
+        HRESULT closed = list->Close();
+        DWORD waited = SUCCEEDED(closed) ? gpu.run(list) : ~0u;
+        for (UINT i = 0; i < 6; i++) { // 清完了再换成要考的视图：清的那几条已经做完
+            D3D12_UNORDERED_ACCESS_VIEW_DESC v = {};
+            v.Format = wide, v.ViewDimension = i % 3 ? D3D12_UAV_DIMENSION_TEXTURE2DARRAY : D3D12_UAV_DIMENSION_TEXTURE2D;
+            if (i % 3) v.Texture2DArray = i % 3 == 1 ? D3D12_TEX2D_ARRAY_UAV{ 0, 2, 1, 0 } : D3D12_TEX2D_ARRAY_UAV{ 0, 1, 3, 0 };
+            heaps.view(device, 7 + i, drawn[i], v);
+        }
+        list->Reset(gpu.allocator, NULL);
+        list->SetDescriptorHeaps(1, &heaps.shown);
+        list->SetComputeRootSignature(root);
+        list->SetComputeRootUnorderedAccessView(3, answer->GetGPUVirtualAddress());
+        for (UINT k = 0; k < 4; k++)
+            for (UINT v = 0; v < 7; v++) {
+                const UINT to = k < 2 && v < 3 ? 7 + k * 3 + v : 13;
+                const UINT numbers[4] = { (k * 7 + v) * 64, v, to, 0x43fa0000 }; // 500
+                list->SetPipelineState(steps[k]);
+                list->SetComputeRoot32BitConstants(0, 4, numbers, 0);
+                list->SetComputeRootDescriptorTable(1, heaps.gpu(v));
+                list->SetComputeRootDescriptorTable(2, heaps.gpu(to));
+                list->Dispatch(1, 1, 1);
+            }
+        Staged seen[6];
+        for (UINT i = 0; i < 6; i++) barrier(list, drawn[i], D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_SOURCE), stage_readback(device, list, drawn[i], 0, 8, seen[i]);
+        barrier(list, answer, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_SOURCE);
+        list->CopyBufferRegion(back, 0, answer, 0, 28 * 64);
+        closed = list->Close();
+        waited = SUCCEEDED(closed) ? gpu.run(list) : ~0u;
+        const UINT *words = NULL;
+        if (FAILED(closed) || waited || FAILED(back->Map(0, NULL, (void **)&words)) || !words) {
+            line(name, "close=%08lx wait=%lu", closed, waited);
+            continue;
+        }
+        const auto number = [&](UINT i) { float f; memcpy(&f, &words[i], 4); return f; };
+        for (UINT k = 0; k < 4; k++)
+            for (UINT v = 0; v < 7; v++) {
+                const UINT i = (k * 7 + v) * 16;
+                // 立方体和二维混着用的没有定论（真 Windows 的软件渲染器把二维的当成六面都一样），只记不比；只剩同一族的互换
+                const bool settled = k < 2 ? v != 3 && v != 4 : v == 3 || v == 4;
+                snprintf(name, sizeof name, "%sshape_%s_%s_from_%s", settled ? "" : "info_", way.name, kinds[k], seen_as[v]);
+                line(name, "first=%g,%g,%g,%g more=%g,%g,%g size=%u,%u,%u,%u", number(i), number(i + 1), number(i + 2), number(i + 3), number(i + 4), number(i + 5), number(i + 6), words[i + 8], words[i + 9],
+                     words[i + 10], words[i + 11]);
+                if (k > 1 || v > 2) continue;
+                snprintf(name, sizeof name, "shape_%s_%s_onto_%s", way.name, kinds[k], drawn_as[v]);
+                char text[200] = "";
+                Staged &s = seen[k * 3 + v];
+                if (FAILED(s.buffer->Map(0, NULL, (void **)&s.mapped)) || !s.mapped) continue;
+                for (UINT z = 0; z < 8; z++) snprintf(text + strlen(text), sizeof text - strlen(text), "%s%g", z ? "," : "", ((const float *)s.at(z, 0, 1))[4]);
+                line(name, "layers=%s size=%u,%u,%u", text, words[i + 12], words[i + 13], words[i + 14]);
+            }
+        back->Unmap(0, NULL);
+    }
+}
+
+// 多重采样的质量档：0 到 NumQualityLevels - 1 以外还有两个写死的（d3d12.h 的 D3D12_STANDARD_MULTISAMPLE_PATTERN、D3D12_CENTER_MULTISAMPLE_PATTERN），Godot 4.8 一律用头一个
+static void sample_qualities(ID3D12Device *device)
+{
+    static const struct { const char *name; UINT quality; } asked[5] = { { "zero", 0 }, { "standard", 0xffffffff }, { "center", 0xfffffffe }, { "one", 1 }, { "odd", 0xfffffffd } };
+    ID3D12Device2 *device2 = NULL;
+    device->QueryInterface(IID_PPV_ARGS(&device2));
+    UseKept outer;
+    outer(device2);
+    for (const auto &q : asked) {
+        char name[60], text[400] = "";
+        UseKept keep;
+        for (UINT count : { 1u, 2u, 4u }) // 8 倍的不是每块显卡都有
+            for (UINT deep = 0; deep < 2; deep++) {
+                D3D12_RESOURCE_DESC desc = texture_desc(D3D12_RESOURCE_DIMENSION_TEXTURE2D, deep ? DXGI_FORMAT_D32_FLOAT : DXGI_FORMAT_R8G8B8A8_UNORM, 64, 64, 1, 1,
+                                                        deep ? D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL : D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET);
+                desc.SampleDesc = { count, q.quality };
+                HRESULT hr = E_FAIL;
+                ID3D12Resource *made = keep(make_resource(device, desc, deep ? D3D12_RESOURCE_STATE_DEPTH_WRITE : D3D12_RESOURCE_STATE_RENDER_TARGET, &hr));
+                const UINT told = made ? made->GetDesc().SampleDesc.Quality : 0;
+                snprintf(text + strlen(text), sizeof text - strlen(text), " %ux%s=%08lx/%x%s", count, deep ? "deep" : "color", hr, told, device->GetResourceAllocationInfo(0, 1, &desc).SizeInBytes == ~0ull ? "!" : "");
+            }
+        snprintf(name, sizeof name, "samples_quality_%s", q.name);
+        line(name, "%s", text + 1);
+        // 放进堆里的那种建法
+        D3D12_HEAP_DESC room = {};
+        room.SizeInBytes = 16u << 20, room.Properties.Type = D3D12_HEAP_TYPE_DEFAULT, room.Alignment = D3D12_DEFAULT_MSAA_RESOURCE_PLACEMENT_ALIGNMENT, room.Flags = D3D12_HEAP_FLAG_ALLOW_ONLY_RT_DS_TEXTURES;
+        ID3D12Heap *heap = NULL;
+        const HRESULT heaped = device->CreateHeap(&room, IID_PPV_ARGS(&heap));
+        keep(heap);
+        HRESULT placed[3] = { E_FAIL, E_FAIL, E_FAIL };
+        for (UINT i = 0; i < 3 && heap; i++) {
+            D3D12_RESOURCE_DESC desc = texture_desc(D3D12_RESOURCE_DIMENSION_TEXTURE2D, DXGI_FORMAT_R8G8B8A8_UNORM, 64, 64, 1, 1, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET);
+            desc.SampleDesc = { 1u << i, q.quality };
+            ID3D12Resource *made = NULL;
+            placed[i] = device->CreatePlacedResource(heap, 0, &desc, D3D12_RESOURCE_STATE_RENDER_TARGET, NULL, IID_PPV_ARGS(&made));
+            keep(made);
+        }
+        snprintf(name, sizeof name, "samples_quality_%s_placed", q.name);
+        line(name, "heap=%08lx 1x=%08lx 2x=%08lx 4x=%08lx", heaped, placed[0], placed[1], placed[2]);
+    }
+    // 拿来画：图、管线各写一种质量档，三角形的边上算出来几成
+    for (UINT i = 0; i < 3; i++)
+        for (UINT k = 0; k < 3; k++) {
+            Submit gpu;
+            Canvas canvas;
+            Plain plain;
+            UseKept keep;
+            UseViews views;
+            char name[60];
+            snprintf(name, sizeof name, "samples_quality_%s_with_%s", asked[i].name, asked[k].name);
+            if (!gpu.open(device, D3D12_COMMAND_LIST_TYPE_DIRECT) || !canvas.open(device) || !views.open(device, D3D12_DESCRIPTOR_HEAP_TYPE_RTV)) return;
+            D3D12_RESOURCE_DESC desc = canvas.target->GetDesc();
+            desc.SampleDesc = { 4, asked[i].quality }, desc.MipLevels = 1;
+            HRESULT hr = E_FAIL;
+            ID3D12Resource *many = keep(make_resource(device, desc, D3D12_RESOURCE_STATE_RENDER_TARGET, &hr));
+            const bool ready = plain.open(device, 4, 0xffffffff, { triangle_ps_dxil, sizeof triangle_ps_dxil }, asked[k].quality);
+            ID3D12GraphicsCommandList *list = NULL;
+            if (!many || !ready || FAILED(device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, gpu.allocator, NULL, IID_PPV_ARGS(&list)))) {
+                line(name, "make=%08lx pipeline=%08lx", hr, plain.hr);
+                continue;
+            }
+            keep(list);
+            D3D12_RENDER_TARGET_VIEW_DESC view = {};
+            view.Format = desc.Format, view.ViewDimension = D3D12_RTV_DIMENSION_TEXTURE2DMS;
+            device->CreateRenderTargetView(many, &view, views.at[0]);
+            const float black[4] = { 0, 0, 0, 1 };
+            D3D12_VIEWPORT viewport = { 0.0f, 0.0f, 64.0f, 64.0f, 0.0f, 1.0f };
+            D3D12_RECT scissor = { 0, 0, 64, 64 };
+            list->RSSetViewports(1, &viewport), list->RSSetScissorRects(1, &scissor);
+            list->OMSetRenderTargets(1, &views.at[0], FALSE, NULL);
+            list->ClearRenderTargetView(views.at[0], black, 0, NULL);
+            plain.set(list);
+            list->DrawInstanced(6, 1, 0, 0);
+            barrier(list, many, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_RESOLVE_SOURCE);
+            barrier(list, canvas.target, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_RESOLVE_DEST);
+            list->ResolveSubresource(canvas.target, 0, many, 0, desc.Format);
+            barrier(list, canvas.target, D3D12_RESOURCE_STATE_RESOLVE_DEST, D3D12_RESOURCE_STATE_RENDER_TARGET);
+            canvas.end(list);
+            const HRESULT closed = list->Close();
+            const DWORD waited = SUCCEEDED(closed) ? gpu.run(list) : ~0u;
+            BYTE *bytes = NULL;
+            UINT shades[5] = {};
+            if (SUCCEEDED(canvas.readback->Map(0, NULL, (void **)&bytes)) && bytes) {
+                for (UINT y = 0; y < 64; y++)
+                    for (UINT x = 0; x < 64; x++) shades[(bytes[canvas.footprint.Offset + y * canvas.footprint.Footprint.RowPitch + x * 4] + 32) / 64]++;
+                canvas.readback->Unmap(0, NULL);
+            }
+            line(name, "close=%08lx wait=%lu none=%u one=%u two=%u three=%u all=%u", closed, waited, shades[0], shades[1], shades[2], shades[3], shades[4]);
+        }
+}
+
+// 微软的编译器不生成、别家的（Mesa 从 SPIR-V 编 DXIL，Godot 就这样）到处用的整数指令：字节码是汇编文本装配的（others_bits.ll）
+// 一条计算：t0 是给的数，u0 收答案，跑这么多个 1×1×1 的组
+static bool compute_words(ID3D12Device *device, const char *what, D3D12_SHADER_BYTECODE code, const void *given, UINT given_bytes, UINT groups, UINT *out, UINT words)
+{
+    UseKept keep;
+    Submit gpu;
+    ID3D12RootSignature *root = NULL;
+    ID3D12PipelineState *step = NULL;
+    ID3D12GraphicsCommandList *list = NULL;
+    D3D12_ROOT_PARAMETER parameters[2] = {};
+    parameters[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_SRV, parameters[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_UAV;
+    D3D12_ROOT_SIGNATURE_DESC desc = {};
+    desc.NumParameters = 2, desc.pParameters = parameters;
+    ID3DBlob *blob = NULL;
+    HRESULT hr = D3D12SerializeRootSignature(&desc, D3D_ROOT_SIGNATURE_VERSION_1, &blob, NULL);
+    if (SUCCEEDED(hr)) hr = device->CreateRootSignature(0, blob->GetBufferPointer(), blob->GetBufferSize(), IID_PPV_ARGS(&root));
+    if (blob) blob->Release();
+    keep(root);
+    D3D12_COMPUTE_PIPELINE_STATE_DESC pso = {};
+    pso.pRootSignature = root, pso.CS = code;
+    if (SUCCEEDED(hr)) hr = device->CreateComputePipelineState(&pso, IID_PPV_ARGS(&step));
+    keep(step);
+    ID3D12Resource *in = keep(upload_bytes(device, given, given_bytes)),
+                   *answer = keep(make_buffer(device, D3D12_HEAP_TYPE_DEFAULT, words * 4, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_UNORDERED_ACCESS)),
+                   *back = keep(make_buffer(device, D3D12_HEAP_TYPE_READBACK, words * 4, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_COPY_DEST));
+    if (FAILED(hr) || !in || !answer || !back || !gpu.open(device, D3D12_COMMAND_LIST_TYPE_DIRECT) ||
+        FAILED(device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, gpu.allocator, NULL, IID_PPV_ARGS(&list)))) {
+        line(what, "pipeline=%08lx", hr);
+        return false;
+    }
+    keep(list);
+    list->SetComputeRootSignature(root);
+    list->SetPipelineState(step);
+    list->SetComputeRootShaderResourceView(0, in->GetGPUVirtualAddress());
+    list->SetComputeRootUnorderedAccessView(1, answer->GetGPUVirtualAddress());
+    list->Dispatch(groups, 1, 1);
+    barrier(list, answer, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_SOURCE);
+    list->CopyBufferRegion(back, 0, answer, 0, words * 4);
+    const HRESULT closed = list->Close();
+    const DWORD waited = SUCCEEDED(closed) ? gpu.run(list) : ~0u;
+    const UINT *said = NULL;
+    if (FAILED(closed) || waited || FAILED(back->Map(0, NULL, (void **)&said)) || !said) {
+        line(what, "close=%08lx wait=%lu", closed, waited);
+        return false;
+    }
+    memcpy(out, said, words * 4);
+    back->Unmap(0, NULL);
+    return true;
+}
+
+static void other_compilers(ID3D12Device *device)
+{
+    static const UINT given[][4] = { // 前三个是宽、起点、数（取位），四个一起是宽、起点、插什么、插进哪（插位），后两个是乘、除、带进位的加减
+        { 8, 4, 0x12345678, 0xffffffff }, { 0, 4, 0x12345678, 0xaaaaaaaa }, { 32, 0, 0x87654321, 7 },      { 32, 5, 0x87654321, 0x80000000 }, { 31, 1, 0xfffffffe, 3 },
+        { 40, 36, 0x89abcdef, 0x13579bdf }, { 5, 30, 0xc0000000, 0 },       { 1, 31, 0x80000000, 1 },      { 16, 16, 0xffff8000, 0xffff },    { 0xffffffff, 0xffffffff, 0x80000001, 0x80000001 },
+        { 64, 64, 0x7fffffff, 0x7fffffff }, { 4, 28, 0xf0000000, 0xfffffffe }, { 12, 24, 0xdeadbeef, 0x10 }, { 31, 0, 0xffffffff, 0xffffffff }, { 24, 8, 0, 0x12345678 }, { 3, 2, 0x55555555, 10 },
+    };
+    enum { cases = sizeof given / sizeof *given, outs = 20 };
+    static UINT words[cases * outs];
+    if (!compute_words(device, "others_bits", USUAL_CODE(others_bits), given, sizeof given, cases, words, cases * outs)) return;
+    for (UINT i = 0; i < cases; i++) {
+        const UINT *w = words + i * outs;
+        char name[40];
+        snprintf(name, sizeof name, "others_bits_%u", i);
+        line(name, "ibfe=%x ubfe=%x bfi=%x imul=%x:%x umul=%x:%x udiv=%x:%x add=%x+%x sub=%x-%x fixed=%x,%x,%x,%x,%x", w[0], w[1], w[2], w[3], w[4], w[5], w[6], w[7], w[8], w[9], w[10], w[11], w[12], w[13], w[14],
+             w[15], w[16], w[17]);
+    }
+}
+
+// 局部数组在开头一格一格填、后面按动态下标读，八种填法（shaders/tables.py）；flat 是一条分支也没有的那份，later 就没人写了。一格一个字母：j 是 0，往前一个少 1，往后一个多 1，! 是 77，? 是不该有的数
+static void local_tables(ID3D12Device *device, const char *group, D3D12_SHADER_BYTECODE code)
+{
+    static const struct {
+        const char *name;
+        UINT count;
+    } tables[] = { { "near", 78 }, { "ints", 128 }, { "floats", 90 }, { "twice", 128 }, { "mixed", 128 }, { "later", 128 }, { "again", 100 }, { "half", 64 } };
+    enum { threads = 128, outs = 8 };
+    static UINT given[threads][4], words[threads * outs];
+    for (UINT i = 0; i < threads; i++) given[i][0] = i, given[i][1] = i % 5, given[i][2] = i % 3 ? i : i * 37 + 5, given[i][3] = 0;
+    if (!compute_words(device, group, code, given, sizeof given, threads, words, threads * outs)) return;
+    const auto letter = [](int v) { return v == 77 ? '!' : v < -9 || v > 9 ? '?' : (char)('j' + v); };
+    for (UINT t = 0; t < outs; t++) {
+        char now[threads + 1] = {}, before[threads + 1] = {}, name[40];
+        for (UINT i = 0; i < tables[t].count; i++) {
+            const UINT w = words[i * outs + t];
+            float f;
+            memcpy(&f, &w, 4);
+            now[i] = letter(t == 2 ? (f > -10 && f < 10 ? (int)(f * 2) : 99) : t == 6 ? (int)w >> 16 : (int)w), before[i] = letter((short)(w & 65535));
+        }
+        snprintf(name, sizeof name, "%s_%s", group, tables[t].name);
+        line(name, t == 6 ? "cells=%s before=%s" : "cells=%s", now, before);
+    }
+}
+
 static void fences_many(ID3D12Device *device)
 {
     UseKept keep;
@@ -15897,6 +16273,11 @@ int main(int argc, char **argv)
     root_back();
     pipeline_library(device);
     fences_many(device);
+    view_shapes(device);
+    sample_qualities(device);
+    other_compilers(device);
+    local_tables(device, "others_table", USUAL_CODE(others_tables));
+    local_tables(device, "others_flat", USUAL_CODE(others_flat));
     fresh_textures(device);
     indirect_args(device);
     many_viewports(device);

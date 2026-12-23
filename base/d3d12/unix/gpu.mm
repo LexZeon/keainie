@@ -834,6 +834,66 @@ static unsigned texture_view(void *raw)
     return STATUS_SUCCESS;
 }
 
+// 纹理是哪种形状，用 DXIL 的 ResourceKind 编号；一维的就是高 1 的二维，并进二维
+static uint8_t shape_of(MTLTextureType type)
+{
+    switch (type) {
+    case MTLTextureType2DMultisample: return 3;
+    case MTLTextureType3D: return 4;
+    case MTLTextureTypeCube: return 5;
+    case MTLTextureType2DArray: return 7;
+    case MTLTextureType2DMultisampleArray: return 8;
+    case MTLTextureTypeCubeArray: return 9;
+    default: return 2;
+    }
+}
+static uint8_t shape_declared(unsigned shape) { return (uint8_t)(shape == 1 ? 2 : shape == 6 ? 7 : shape); }
+// 视图是一种形状、着色器声明的是另一种：答换成 shape 那种的视图，从头一层起。换不成的（二维当立方体看这类，各家显卡答的不一样）答 nil。
+// 文档说两边要一样，可是真 Windows 二维和数组互换都读得到，有引擎靠它（探针 shape_*）；Metal 形状对不上就读到 0、写了没有
+static id<MTLTexture> reshaped(id<MTLTexture> texture, unsigned shape)
+{
+    const bool cubes = texture.textureType == MTLTextureTypeCube || texture.textureType == MTLTextureTypeCubeArray;
+    const NSUInteger layers = texture.arrayLength * (cubes ? 6 : 1);
+    MTLTextureType type;
+    NSUInteger seen = layers;
+    switch (shape) {
+    case 2: type = MTLTextureType2D, seen = 1; break;
+    case 3: type = MTLTextureType2DMultisample, seen = 1; break;
+    case 5: type = MTLTextureTypeCube, seen = 6; break;
+    case 7: type = MTLTextureType2DArray; break;
+    case 8: type = MTLTextureType2DMultisampleArray; break;
+    case 9: type = MTLTextureTypeCubeArray, seen = layers / 6 * 6; break;
+    default: return nil;
+    }
+    if (texture.textureType == type) return texture;
+    const bool many = texture.sampleCount > 1, solid = texture.textureType == MTLTextureType3D || texture.textureType == MTLTextureTypeTextureBuffer;
+    if (solid || many != (shape == 3 || shape == 8) || !seen || seen > layers || (!cubes && (shape == 5 || shape == 9))) return nil;
+    @synchronized(texture) {
+        NSMutableDictionary *views = objc_getAssociatedObject(texture, &views_key);
+        if (!views) {
+            views = [NSMutableDictionary new];
+            objc_setAssociatedObject(texture, &views_key, views, OBJC_ASSOCIATION_RETAIN);
+        }
+        id<MTLTexture> view = views[@(shape)];
+        if (!view) {
+            view = [texture newTextureViewWithPixelFormat:texture.pixelFormat textureType:type levels:NSMakeRange(0, texture.mipmapLevelCount) slices:NSMakeRange(0, seen)];
+            if (!view) return nil;
+            views[@(shape)] = view;
+            resident(view);
+            enlist(view, Alive::TEXTURE);
+        }
+        return view;
+    }
+}
+// 填纹理那一格的两个句柄和形状（kgpu.h 的 kgpu_descriptor）
+static void describe_texture(struct kgpu_descriptor *d, id<MTLTexture> texture)
+{
+    const uint8_t shape = d->shift = shape_of(texture.textureType);
+    d->gpu = d->offset = texture.gpuResourceID._impl;
+    id<MTLTexture> single = shape >= 7 ? reshaped(texture, shape == 7 ? 2 : shape == 8 ? 3 : 5) : nil;
+    if (single) d->gpu = single.gpuResourceID._impl;
+}
+
 // 类型缓冲的视图：缓冲上建的纹理缓冲，照格式转。每种格式只建一个，盖着整块缓冲（大过一个窗的几个，见 TYPED_WINDOW），
 // 程序的视图从第几个元素起、几个，由着色器自己加、自己比（dxil.cpp 的 typed_at）。
 // 以前照程序给的位置和长度一样建一个：虚幻引擎每帧在一块一直活着的大缓冲里换着位置建几个，半小时攒到 74 万个、占 1.1 GB，
@@ -986,6 +1046,20 @@ static unsigned buffer_create(void *raw)
     return STATUS_SUCCESS;
 }
 
+// 把挂在它身上的视图放掉。视图上还可能挂着换了形状的视图（reshaped），一层一层都要放
+static void drop_views(id object)
+{
+    NSMutableDictionary *views = objc_getAssociatedObject(object, &views_key);
+    if (!views) return;
+    @synchronized(object) {
+        for (id view in views.allValues) {
+            drop_views(view);
+            strike(view);
+            not_resident((id<MTLAllocation>)view);
+        }
+        [views removeAllObjects];
+    }
+}
 static void forget(id object) // 放掉之前：从各张表里除名，断开它和视图互相拉着的环
 {
     strike(object);
@@ -1021,15 +1095,7 @@ static void forget(id object) // 放掉之前：从各张表里除名，断开�
             os_unfair_lock_unlock(&typed->lock);
             for (const TypedView &one : made) not_resident(one.view);
         }
-        if (NSMutableDictionary *views = objc_getAssociatedObject(object, &views_key)) {
-            @synchronized(object) {
-                for (id view in views.allValues) {
-                    strike(view);
-                    not_resident((id<MTLAllocation>)view);
-                }
-                [views removeAllObjects];
-            }
-        }
+        drop_views(object);
     }
 }
 
@@ -1363,7 +1429,7 @@ static unsigned describe(void *raw)
             d->size = 0;
             if (!stand_in) return STATUS_NOT_SUPPORTED;
             d->object = (uint64_t)(uintptr_t)(__bridge void *)stand_in;
-            d->gpu = stand_in.gpuResourceID._impl;
+            describe_texture(d, stand_in);
             return STATUS_SUCCESS;
         }
         case KGPU_DESCRIPTOR_BUFFER:
@@ -1387,7 +1453,7 @@ static unsigned describe(void *raw)
     }
     switch (d->kind) {
     case KGPU_DESCRIPTOR_TEXTURE:
-    case KGPU_DESCRIPTOR_RW_TEXTURE: d->gpu = ((id<MTLTexture>)object).gpuResourceID._impl; break;
+    case KGPU_DESCRIPTOR_RW_TEXTURE: describe_texture(d, (id<MTLTexture>)object); break;
     case KGPU_DESCRIPTOR_SAMPLER: d->gpu = ((id<MTLSamplerState>)object).gpuResourceID._impl; break;
     case KGPU_DESCRIPTOR_BUFFER:
     case KGPU_DESCRIPTOR_RW_BUFFER: {
@@ -3927,9 +3993,10 @@ struct Recorder {
         switch (d->kind) {
         case KGPU_DESCRIPTOR_TEXTURE:
         case KGPU_DESCRIPTOR_RW_TEXTURE: f.texture = f.held = from_descriptor(d->object, Alive::TEXTURE);
+            if (f.texture && d->shift != shape_declared(r.shape)) f.texture = f.held = reshaped(f.texture, shape_declared(r.shape));
             f.kind = f.texture ? Found::TEXTURE : Found::NOTHING;
             f.unorm = d->format == 46 || d->format == 56; // R24_UNORM_X8、R16_UNORM
-            f.missing = "描述符指的纹理已经放掉了";
+            f.missing = "描述符指的纹理已经放掉了，或者和着色器声明的形状对不上";
             break;
         case KGPU_DESCRIPTOR_BUFFER:
         case KGPU_DESCRIPTOR_RW_BUFFER:
@@ -5981,27 +6048,29 @@ static void encode(Encoding &job)
         }
         const CFTimeInterval sent = came ? CACurrentMediaTime() : 0;
         [r.commands addCompletedHandler:^(id<MTLCommandBuffer> ran) {
-            if (FILE *log = submit_log()) {
-                // 时间线（毫秒，同一个钟）：命令串几时来的、几时交出去的，在 GPU 上几时到几时。看 GPU 空着的时候是在等谁
-                fprintf(log, "钟 %llu %.3f %.3f %.3f %.3f\n", (unsigned long long)ticket, came * 1e3, sent * 1e3, ran.GPUStartTime * 1e3, ran.GPUEndTime * 1e3);
-                fprintf(log, "完 %llu%s%s\n", (unsigned long long)ticket, ran.error ? " 错 " : "", ran.error ? ran.error.localizedDescription.UTF8String : "");
-                fflush(log);
-            }
-            // GPU 没做成（驱动出错、超时）：画的东西全没了，程序读回来是 0。说一行，不然只看得到「全是 0」
-            // 个数和最近一次的原因下一次交命令时带回 Windows 那一半，记进调用记录（v5-60：只写在日志里的那一行没人看，游戏里每次都失败却查了三轮）
-            if (ran.error) {
-                const char *why = ran.error.localizedDescription.UTF8String;
-                {
-                    std::lock_guard<std::mutex> hold(failed_lock);
-                    snprintf(failed_why, sizeof failed_why, "%s", why ? why : "");
+            @autoreleasepool {
+                if (FILE *log = submit_log()) {
+                    // 时间线（毫秒，同一个钟）：命令串几时来的、几时交出去的，在 GPU 上几时到几时。看 GPU 空着的时候是在等谁
+                    fprintf(log, "钟 %llu %.3f %.3f %.3f %.3f\n", (unsigned long long)ticket, came * 1e3, sent * 1e3, ran.GPUStartTime * 1e3, ran.GPUEndTime * 1e3);
+                    fprintf(log, "完 %llu%s%s\n", (unsigned long long)ticket, ran.error ? " 错 " : "", ran.error ? ran.error.localizedDescription.UTF8String : "");
+                    fflush(log);
                 }
-                if (failed_count++ < 3) fprintf(stderr, "keainie-d3d12: GPU 命令没做成：%s\n", why ? why : "");
-            }
-            // 时间戳在 GPU 上解析有时读到上一回的数，跑完以后在 CPU 上解析、直接写进程序的缓冲（见 KGPU_OP_RESOLVE_QUERY）
-            if (!late.empty()) {
-                std::lock_guard<std::mutex> hold(tick_lock);
-                for (const Recorder::LateResolve &one : late) ticks_read(one.from.data(), one.from.size(), (uint8_t *)one.to.contents + one.offset);
-            }
+                // GPU 没做成（驱动出错、超时）：画的东西全没了，程序读回来是 0。说一行，不然只看得到「全是 0」
+                // 个数和最近一次的原因下一次交命令时带回 Windows 那一半，记进调用记录（v5-60：只写在日志里的那一行没人看，游戏里每次都失败却查了三轮）
+                if (ran.error) {
+                    const char *why = ran.error.localizedDescription.UTF8String;
+                    {
+                        std::lock_guard<std::mutex> hold(failed_lock);
+                        snprintf(failed_why, sizeof failed_why, "%s", why ? why : "");
+                    }
+                    if (failed_count++ < 3) fprintf(stderr, "keainie-d3d12: GPU 命令没做成：%s\n", why ? why : "");
+                }
+                // 时间戳在 GPU 上解析有时读到上一回的数，跑完以后在 CPU 上解析、直接写进程序的缓冲（见 KGPU_OP_RESOLVE_QUERY）
+                if (!late.empty()) {
+                    std::lock_guard<std::mutex> hold(tick_lock);
+                    for (const Recorder::LateResolve &one : late) ticks_read(one.from.data(), one.from.size(), (uint8_t *)one.to.contents + one.offset);
+                }
+            } // 池子：解析时间戳每回答一个 NSData，当场还掉。不带的话系统过一阵也会收（量过，5 万个回调占用是平的），带着是让 mac.sh 那道检查干净
             ticket_done(ticket);
         }];
         if (!r.floors.empty()) wait_sent(ticket - 1); // 前面的都交了，它们的下限才都填好
@@ -6132,7 +6201,9 @@ static uint64_t settle_blanks()
     FILE *log = submit_log();
     if (log) fprintf(log, "交 %llu 画 0 带索引画 0 间接 0 算 0 网格画 0 新贴图清零 %zu\n", (unsigned long long)ticket, mine.size()), fflush(log);
     [commands addCompletedHandler:^(id<MTLCommandBuffer> ran) {
-        if (log) fprintf(log, "完 %llu%s\n", (unsigned long long)ticket, ran.error ? " 错" : ""), fflush(log);
+        @autoreleasepool {
+            if (log) fprintf(log, "完 %llu%s\n", (unsigned long long)ticket, ran.error ? " 错" : ""), fflush(log);
+        }
         ticket_done(ticket);
     }];
     ticket_sent(ticket);
@@ -6365,9 +6436,18 @@ static unsigned wait_idle(void *raw)
 }
 
 typedef unsigned (*entry)(void *);
+// 每个入口自己带一个池子：调进来的是 Windows 程序的线程，一直没有池子，随手放进池子的缓冲、字符串就到线程退出才还，
+// 游戏的线程不退出，程序放掉的缓冲内存一直占着（探针 freed_buffers，v5-91）。查法：OBJC_DEBUG_MISSING_POOLS=YES
+template <entry run> static unsigned pooled(void *args)
+{
+    @autoreleasepool {
+        return run(args);
+    }
+}
 extern "C" __attribute__((visibility("default"))) const entry __wine_unix_call_funcs[KGPU_CALL_COUNT] = {
-    device_info, texture_create, buffer_create, release_object, execute, wait_idle, pipeline_create, root_create, sampler_create, heap_create,
-    allocation_info, texture_view, query_heap_create, gpu_clock, window_attach, describe, heap_memory, texture_bytes,
+    pooled<device_info>, pooled<texture_create>, pooled<buffer_create>, pooled<release_object>, pooled<execute>, pooled<wait_idle>,
+    pooled<pipeline_create>, pooled<root_create>, pooled<sampler_create>, pooled<heap_create>, pooled<allocation_info>, pooled<texture_view>,
+    pooled<query_heap_create>, pooled<gpu_clock>, pooled<window_attach>, pooled<describe>, pooled<heap_memory>, pooled<texture_bytes>,
 };
 static_assert(KGPU_DEVICE_INFO == 0 && KGPU_TEXTURE_CREATE == 1 && KGPU_BUFFER_CREATE == 2 && KGPU_RELEASE == 3 && KGPU_EXECUTE == 4 &&
                   KGPU_WAIT_IDLE == 5 && KGPU_PIPELINE_CREATE == 6 && KGPU_ROOT_CREATE == 7 && KGPU_SAMPLER_CREATE == 8 &&

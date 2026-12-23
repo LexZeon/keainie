@@ -967,6 +967,14 @@ struct Writer {
     std::map<unsigned, Copy> copies;       // 数组 → 怎么抄的
     std::map<unsigned, unsigned> copy_of;  // 指到里面的指针 → 哪个数组
     std::set<unsigned> copy_read;          // 其中拿来读的
+    // 开头就逐格填好常数的局部数组：填的数直接写进初值（见 find_tables）
+    struct Table {
+        std::map<uint64_t, unsigned> cells; // 第几格 → 填的常数（值编号），没填的是 0
+        uint64_t count = 0;
+        bool fixed = true;                  // 填完以后再没人写：整张是常量，不占线程的栈
+    };
+    std::map<unsigned, Table> tables; // 数组 → 填了什么
+    std::set<const Inst *> laid;      // 已经写进初值的那些写
 
     std::string type_name(unsigned id)
     {
@@ -1228,13 +1236,14 @@ struct Writer {
     std::map<unsigned, unsigned> heap_handles;                   // AnnotateHandle 的值 → heap_resources 里第几个
     std::map<std::string, std::pair<std::string, unsigned>> heap_view_of; // 成员的 Metal 写法 → {视角名, 槽}
     std::string heap_structs;
-    std::string heap_view(const std::string &member, bool samplers)
+    // array：数组形状的纹理。格子里头 8 个字节是单张的样子，数组的样子在后 8 个（kgpu.h 的 kgpu_descriptor）
+    std::string heap_view(const std::string &member, bool samplers, bool array = false)
     {
         auto at = heap_view_of.find(member);
         if (at != heap_view_of.end()) return at->second.first;
         std::string view = "kh" + std::to_string(heap_view_of.size());
         heap_view_of[member] = { view, 0 };
-        heap_structs += "struct K" + view + " {\n    " + member + ";\n    ulong offset;\n    ulong object;\n    uint size;\n    uint meta;\n};\n";
+        heap_structs += "struct K" + view + " {\n    " + (array ? "ulong single;\n    " : "") + member + ";\n" + (array ? "" : "    ulong offset;\n") + "    ulong object;\n    uint size;\n    uint meta;\n};\n";
         s.heap_views.push_back({ 0, samplers }); // 槽最后定（place_heap_views）：翻的时候还会添缓冲
         return view;
     }
@@ -1282,7 +1291,7 @@ struct Writer {
             coherent_cell = wide_cell = false;
             member = declared.substr(0, declared.find('>') + 1) + " t";
         }
-        r.heap = heap_view(member, r.cls == CLASS_SAMPLER) + "[" + cell + "]";
+        r.heap = heap_view(member, r.cls == CLASS_SAMPLER, !r.buffer && r.cls != CLASS_SAMPLER && r.shape >= 6 && r.shape <= 9) + "[" + cell + "]";
         r.facts.clear();
         if (counting.count(value)) counted_cells.insert(r.heap);
         if (wide_handles.count(value)) wide_cells.insert(r.heap);
@@ -1804,6 +1813,17 @@ struct Writer {
         guarded_op(inst, fn);
         if (counts) far_fence();
     }
+    // 操作数都是 32 位整数。别的位宽没有程序用过，也没问过真 Windows：当场说没做，别翻出编不过的来
+    bool words_only(const Inst &inst)
+    {
+        for (size_t i = 1; i < inst.args.size(); i++) {
+            const Type *t = m.type(m.type_of(inst.args[i]));
+            if (t && t->kind == TypeKind::Int && scalar_bits(m.type_of(inst.args[i])) == 32) continue;
+            missing("不是 32 位整数的取位、插位、乘除");
+            return false;
+        }
+        return true;
+    }
     void guarded_op(const Inst &inst, const std::string &fn)
     {
         const uint64_t op = inst.args.empty() ? NONE : int_constant(inst.args[0]);
@@ -2163,6 +2183,15 @@ struct Writer {
         case 77: // RenderTargetGetSampleCount()
             body += "    int " + v + " = int(get_num_samples());\n";
             return;
+        case 41: case 42: case 43: { // IMul、UMul(a, b)：答 {高 32 位, 低 32 位}；UDiv(a, b)：答 {商, 余数}，除以 0 两个都是全 1（DXIL.rst、探针 others_bits_*）。微软的编译器不生成，别家的会
+            if (!words_only(inst)) return;
+            const std::string a = word(inst.args[1]), b = word(inst.args[2]), low = v + "l";
+            if (op == 43) body += "    int " + v + " = " + b + " == 0u ? -1 : as_type<int>(" + a + " / " + b + ");\n    int " + low + " = " + b + " == 0u ? -1 : as_type<int>(" + a + " % " + b + ");\n";
+            else body += "    int " + v + " = " + (op == 41 ? "mulhi(as_type<int>(" + a + "), as_type<int>(" + b + "))" : "as_type<int>(mulhi(" + a + ", " + b + "))") + ";\n    int " + low +
+                         " = as_type<int>(" + a + " * " + b + ");\n";
+            aggregates[inst.value] = { "", "", "", "", { v, low } };
+            return;
+        }
         case 44: case 45: { // UAddc(a, b)、USubb(a, b)：答 {和、差，进位、借位}
             const std::string t = type_name(m.type_of(inst.args[1])), u = t == "long" ? "ulong" : "uint", a = "as_type<" + u + ">(" + name(inst.args[1]) + ")",
                               b = "as_type<" + u + ">(" + name(inst.args[2]) + ")", carry = v + "c";
@@ -2501,6 +2530,19 @@ struct Writer {
         case 48: case 49: { // IMad、UMad：回绕
             std::string t = type_name(inst.type), u = "as_type<u" + t + ">(";
             define(inst.value, t, "as_type<" + t + ">(" + u + name(inst.args[1]) + ") * " + u + name(inst.args[2]) + ") + " + u + name(inst.args[3]) + "))");
+            return;
+        }
+        case 51: case 52: { // Ibfe、Ubfe(宽, 从哪一位起, 值)：宽、起点只看低 5 位；宽是 0 答 0，到头了的只右移（DXIL.rst）。微软的编译器不生成，Mesa 的到处用
+            if (!words_only(inst)) return;
+            const std::string type = type_name(inst.type), wide = "(" + word(inst.args[1]) + " & 31u)", from = "(" + word(inst.args[2]) + " & 31u)", x = word(inst.args[3]);
+            if (op == 52) body += "    " + type + " " + v + " = " + type + "((" + x + " >> " + from + ") & ((1u << " + wide + ") - 1u));\n";
+            else body += "    " + type + " " + v + " = " + type + "(" + wide + " == 0u ? 0 : " + wide + " + " + from + " < 32u ? as_type<int>(" + x + " << (32u - " + wide + " - " + from + ")) >> (32u - " + wide + ") : as_type<int>(" + x + ") >> " + from + ");\n";
+            return;
+        }
+        case 53: { // Bfi(宽, 从哪一位起, 塞进去的, 底子)
+            if (!words_only(inst)) return;
+            const std::string type = type_name(inst.type), from = "(" + word(inst.args[2]) + " & 31u)", mask = "(((1u << (" + word(inst.args[1]) + " & 31u)) - 1u) << " + from + ")";
+            body += "    " + type + " " + v + " = " + type + "(((" + word(inst.args[3]) + " << " + from + ") & " + mask + ") | (" + word(inst.args[4]) + " & ~" + mask + "));\n";
             return;
         }
         case 54: case 55: case 56: { // Dot2、Dot3、Dot4(a 的各分量, b 的各分量)
@@ -3339,7 +3381,9 @@ struct Writer {
             if (c != NONE) base += "[" + std::to_string(c) + "]";
             else { // 下标先放进变量：指针在这里算好，后面 PHI 改了下标的变量也不影响
                 std::string index = "i" + std::to_string(value) + "_" + std::to_string(k);
-                body += "    uint " + index + " = " + word(args[k]) + ";\n";
+                const auto table = tables.find(args[0]); // 程序级的常量表：过界的读什么都行，可不能读到表外面几 GB 的地方去
+                const bool fixed = table != tables.end() && table->second.fixed;
+                body += "    uint " + index + " = " + (fixed ? "min(" : "") + word(args[k]) + (fixed ? ", " + std::to_string(table->second.count - 1) + "u)" : std::string()) + ";\n";
                 base += "[" + index + "]";
             }
             cur = ct->elems[0];
@@ -3397,6 +3441,11 @@ struct Writer {
     // 那么读到的就是常量缓冲里的那一格，它在一次运行里又不变：不建数组，读的时候直接去拿。
     // 只认读以前一定已经整个抄满了的：那样去拿的每一格，原来的程序也读过。只抄了一部分的、有时候才抄的（圈在 if 里），
     // 换成直接去拿就会读到它本来不碰的地方：视图可能没有那么大，句柄可能根本是坏的，显卡缺页
+    bool lifetime(const Inst &inst) const
+    {
+        const Value *callee = inst.code == 34 && inst.callee < m.values.size() ? &m.values[inst.callee] : nullptr;
+        return callee && callee->kind == Value::Function && m.functions[callee->index].name.rfind("llvm.lifetime.", 0) == 0;
+    }
     void find_copies()
     {
         std::vector<const Inst *> from(m.values.size(), nullptr);
@@ -3413,10 +3462,6 @@ struct Writer {
         }
         if (stores.empty()) return;
         std::map<unsigned, unsigned> marks; // 换成 i8* 的指针 → 哪个数组：只拿去给 llvm.lifetime 说从哪用到哪的不算别用（着色器模型 6.6 起）
-        const auto lifetime = [&](const Inst &inst) {
-            const Value *callee = inst.code == 34 && inst.callee < m.values.size() ? &m.values[inst.callee] : nullptr;
-            return callee && callee->kind == Value::Function && m.functions[callee->index].name.rfind("llvm.lifetime.", 0) == 0;
-        };
         for (const Inst &inst : m.body)
             if (inst.code == 3 && inst.opcode == 11 && !inst.args.empty() && stores.count(inst.args[0])) marks[inst.value] = inst.args[0];
         for (const Inst &inst : m.body)
@@ -3447,6 +3492,71 @@ struct Writer {
             if (sure && copies_all(found, turning, from)) copies[one.first] = found;
         }
         for (auto at = copy_of.begin(); at != copy_of.end();) at = copies.count(at->second) ? std::next(at) : copy_of.erase(at);
+    }
+    // 局部数组在函数开头一格一格填常数、后面按动态下标读：微软的编译器自己会挪成常量表，别家（Mesa）原样留着。不能照着翻成
+    // 「先清零、再一格一格填」：苹果的着色器编译器会把整张收成常量，收的时候丢掉后面的格子，读出来是 0（macOS 27.2.1、M2 Max，
+    // int 90 格起就有，着色器里别的东西多的时候 78 格也有）。填的数写进初值就没事（2 到 300 格、几种类型、几种填法都量过）；
+    // 填完再没人写的，整张放到程序级当常量，线程也就不用在自己的栈里留一份、每回填一遍
+    void find_tables()
+    {
+        if (blocks.empty() || !blocks[0].pred.empty()) return;
+        std::map<unsigned, std::pair<unsigned, uint64_t>> cell_of; // 指到里面的指针 → 哪个数组、第几格（动态的是 NONE）
+        std::map<unsigned, unsigned> marks;                        // 换成 i8* 只给 llvm.lifetime 用的
+        for (const Inst &inst : m.body) {
+            const Type *to = inst.code == 19 ? m.type(inst.type) : nullptr, *array = to && to->kind == TypeKind::Pointer ? m.type(to->elems[0]) : nullptr;
+            if (array && array->kind == TypeKind::Array && array->count && array->count <= 65536 && scalar_bits(array->elems[0]) && int_constant(inst.args[0]) == 1 && !copies.count(inst.value))
+                tables[inst.value].count = array->count;
+        }
+        if (tables.empty()) return;
+        for (const Inst &inst : m.body) {
+            if (inst.args.empty() || !tables.count(inst.args[0])) continue;
+            if (inst.code == 3 && inst.opcode == 11) marks[inst.value] = inst.args[0];
+            if (inst.code == 43 && inst.args.size() == 3 && int_constant(inst.args[1]) == 0) cell_of[inst.value] = { inst.args[0], int_constant(inst.args[2]) };
+        }
+        for (const Inst &inst : m.body) // 指针还拿去做了别的，就不碰
+            for (size_t k = 0; k < inst.args.size(); k++) {
+                const auto cell = cell_of.find(inst.args[k]);
+                const auto mark = marks.find(inst.args[k]);
+                if (cell != cell_of.end() && !(k == 0 && (inst.code == 44 || inst.code == 20))) tables.erase(cell->second.first);
+                if (mark != marks.end() && !lifetime(inst)) tables.erase(mark->second);
+                if (tables.count(inst.args[k]) && !(k == 0 && (cell_of.count(inst.value) || marks.count(inst.value)))) tables.erase(inst.args[k]);
+            }
+        std::set<unsigned> settled;                       // 已经读过、按动态下标写过的：后面再填的次序不能动
+        std::set<std::pair<unsigned, uint64_t>> kept;     // 这一格留着一个写没动：后面再填这一格的也得留着
+        for (size_t i : blocks[0].insts) {
+            const Inst &inst = m.body[i];
+            const auto cell = (inst.code == 44 || inst.code == 20) ? cell_of.find(inst.args[0]) : cell_of.end();
+            const auto table = cell != cell_of.end() ? tables.find(cell->second.first) : tables.end();
+            if (table == tables.end()) continue;
+            const uint64_t at = cell->second.second;
+            if (inst.code == 20 || at >= table->second.count) settled.insert(table->first);
+            if (inst.code == 20 || settled.count(table->first)) continue;
+            const Constant *c = m.constant(inst.args[1]);
+            const bool plain = c && (c->kind == Constant::Int || c->kind == Constant::Float || c->kind == Constant::Null);
+            if (plain && !kept.count(cell->second)) table->second.cells[at] = inst.args[1], laid.insert(&inst);
+            else kept.insert(cell->second);
+        }
+        for (const Inst &inst : m.body) {
+            const auto cell = inst.code == 44 ? cell_of.find(inst.args[0]) : cell_of.end();
+            const auto table = cell != cell_of.end() ? tables.find(cell->second.first) : tables.end();
+            if (table != tables.end() && !laid.count(&inst)) table->second.fixed = false;
+        }
+        for (auto at = tables.begin(); at != tables.end();) at = at->second.cells.empty() ? tables.erase(at) : std::next(at);
+    }
+    std::string table_text(const Table &table)
+    {
+        std::string list;
+        uint64_t next = 0;
+        for (const auto &cell : table.cells) {
+            if ((table_items += cell.first - next + 1) > 1u << 22) { // 坏输入：几千个大数组，各在最后一格写一个数
+                missing("常数表太大");
+                return ";\n";
+            }
+            for (; next < cell.first; next++) list += "0, ";
+            list += name(cell.second) + ", ", next++;
+        }
+        list.resize(list.size() - 2);
+        return " = {" + list + "};\n";
     }
     // 这一圈转完，是不是每一格都写到了：照它的初值、步子、条件走一遍
     bool copies_all(const Copy &found, unsigned turning, const std::vector<const Inst *> &from) const
@@ -3531,7 +3641,9 @@ struct Writer {
             }
             if (copies.count(inst.value)) return;
             std::string var = "a" + std::to_string(inst.value);
-            prologue += "    " + declarator(pt->elems[0], var) + " = {};\n";
+            const auto table = tables.find(inst.value);
+            if (table == tables.end()) prologue += "    " + declarator(pt->elems[0], var) + " = {};\n";
+            else (table->second.fixed ? program_scope : prologue) += (table->second.fixed ? "constant " : "    ") + declarator(pt->elems[0], var) + table_text(table->second);
             pointers[inst.value] = var;
             return;
         }
@@ -3551,7 +3663,7 @@ struct Writer {
             return;
         }
         case 44: { // STORE
-            if (copy_of.count(inst.args[0])) return;
+            if (copy_of.count(inst.args[0]) || laid.count(&inst)) return;
             std::string value = name(inst.args[1]);
             if (real_type.count(inst.args[0])) value = reinterpret(m.type_of(inst.args[1]), stored_type(inst.args[0]), value);
             body += "    " + pointer(inst.args[0]) + " = " + value + ";\n";
@@ -3682,6 +3794,7 @@ struct Writer {
         }
         blocks.assign(1, Block()); // 只有一块：照样要看谁写完马上自己读
         for (size_t i = 0; i < m.body.size(); i++) blocks[0].insts.push_back(i);
+        find_tables();
         find_stale();
         for (const Inst &inst : m.body) count_uses(0, inst);
         for (const Inst &inst : m.body) statement(inst);
@@ -4610,6 +4723,7 @@ struct Writer {
         }
         dominators();
         find_copies();
+        find_tables();
         // 循环：回边 u → h（h 支配 u）；循环体是 h 加上不经过 h 能走到 u 的块；出口是循环体外的后继，只认一个
         loop_of_header.assign(n, NONE - 1);
         loop_body.assign(n, std::set<unsigned>());

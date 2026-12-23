@@ -957,8 +957,8 @@ struct CommandList final : Com<Stub_ID3D12GraphicsCommandList7> {
             op->bytes = slot->size ? slot->size : target->desc.Width > op->offset ? target->desc.Width - op->offset : 0;
         } else {
             op->object = slot->object;
-            op->first_slice = (uint32_t)slot->offset;
-            op->slices = slot->size;
+            op->first_slice = slot->size & 0xffff;
+            op->slices = slot->size >> 16;
         }
     }
     void __stdcall ClearUnorderedAccessViewUint(D3D12_GPU_DESCRIPTOR_HANDLE, D3D12_CPU_DESCRIPTOR_HANDLE view, ID3D12Resource *resource, const UINT values[4], UINT rect_count,
@@ -1721,6 +1721,10 @@ struct Device final : Com<Stub_ID3D12Device10> {
         }
         args.alpha_to_coverage = desc->BlendState.AlphaToCoverageEnable;
         args.sample_count = desc->SampleDesc.Count;
+        if (desc->SampleDesc.Count > 1 && desc->SampleDesc.Quality == CENTER_SAMPLES) {
+            static bool said;
+            kgpu_not_done(said, "多重采样的采样点全放在像素正中（D3D12_CENTER_MULTISAMPLE_PATTERN），照标准位置画");
+        }
         args.sample_mask = desc->SampleMask;
         args.forced_samples = desc->RasterizerState.ForcedSampleCount;
         args.cull_mode = desc->RasterizerState.CullMode;
@@ -2277,8 +2281,8 @@ struct Device final : Com<Stub_ID3D12Device10> {
         slot->kind = KGPU_DESCRIPTOR_RW_TEXTURE;
         if (desc && desc->ViewDimension == D3D12_UAV_DIMENSION_TEXTURE2D) slot->mip = (uint16_t)desc->Texture2D.MipSlice;
         describe(slot);
-        // 三维纹理的视图看哪几片：着色器那边还是整张，清视图（ClearUnorderedAccessView*）只清这几片。纹理的格子用不着 offset、size，借来放
-        if (desc && desc->ViewDimension == D3D12_UAV_DIMENSION_TEXTURE3D) slot->offset = desc->Texture3D.FirstWSlice, slot->size = desc->Texture3D.WSize;
+        // 三维纹理的视图看哪几片：着色器那边还是整张，清视图（ClearUnorderedAccessView*）只清这几片。纹理的格子用不着 size，借来放：低 16 位是从第几片起，高 16 位是几片（三维的最深 2048；全 1 是到底）
+        if (desc && desc->ViewDimension == D3D12_UAV_DIMENSION_TEXTURE3D) slot->size = (desc->Texture3D.FirstWSlice < 0xffff ? desc->Texture3D.FirstWSlice : 0xffff) | (desc->Texture3D.WSize < 0xffff ? desc->Texture3D.WSize : 0xffff) << 16;
     }
     void __stdcall CreateConstantBufferView(const D3D12_CONSTANT_BUFFER_VIEW_DESC *desc, D3D12_CPU_DESCRIPTOR_HANDLE to) override
     {
@@ -2408,6 +2412,9 @@ struct Device final : Com<Stub_ID3D12Device10> {
         return heap.Type == D3D12_HEAP_TYPE_UPLOAD || heap.Type == D3D12_HEAP_TYPE_READBACK ||
                (heap.Type == D3D12_HEAP_TYPE_CUSTOM && heap.CPUPageProperty != D3D12_CPU_PAGE_PROPERTY_NOT_AVAILABLE);
     }
+    // 质量档：一倍的填什么都行；多倍的除了问得到的那一档，还有两个写死的数，标准采样位置和全在正中（探针 samples_quality_*）。
+    // 采样点落在哪由管线那边写的定，建图时一样收
+    static bool quality_known(const DXGI_SAMPLE_DESC &sample) { return sample.Count <= 1 || !sample.Quality || sample.Quality >= CENTER_SAMPLES; }
     // 这种格式能不能几倍采样：显卡会这个倍数，格式当得了渲染目标或深度
     bool samples_fit(DXGI_FORMAT format, UINT count) const
     {
@@ -2442,10 +2449,10 @@ struct Device final : Com<Stub_ID3D12Device10> {
             resource->gpu_address = args.gpu_address;
         } else {
             // 多重采样的规矩照真 Windows（探针 samples_make）：只有二维、一级 mip，要能当渲染目标或深度，倍数得是问得到有档的
-            if (desc->SampleDesc.Count != 1 || desc->SampleDesc.Quality) {
+            if (desc->SampleDesc.Count != 1) {
                 const bool target = desc->Flags & (D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET | D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL);
                 if (desc->Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D || desc->MipLevels != 1 || !target || (desc->Flags & D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS) ||
-                    desc->SampleDesc.Quality || !samples_fit(desc->Format, desc->SampleDesc.Count)) {
+                    !quality_known(desc->SampleDesc) || !samples_fit(desc->Format, desc->SampleDesc.Count)) {
                     resource->Release();
                     return E_INVALIDARG;
                 }
@@ -2525,6 +2532,7 @@ struct Device final : Com<Stub_ID3D12Device10> {
     // 资源要占多大、多齐。缓冲凑到 64K；纹理问 Metal 要多少再凑到 64K（D3D12 放置资源的默认对齐，文档
     // 「D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT」）。各家显卡本来就答得不一样，程序照这里答的放，就不会叠到别人
     static const UINT64 PLACEMENT = 65536;
+    static const UINT CENTER_SAMPLES = 0xfffffffe; // DXGI_CENTER_MULTISAMPLE_QUALITY_PATTERN；大 1 的是 DXGI_STANDARD_MULTISAMPLE_QUALITY_PATTERN
     static UINT64 round_up(UINT64 value, UINT64 to) { return (value + to - 1) / to * to; }
     bool need(const D3D12_RESOURCE_DESC &desc, UINT64 &bytes, UINT64 &alignment)
     {
@@ -2534,6 +2542,7 @@ struct Device final : Com<Stub_ID3D12Device10> {
             bytes = round_up(desc.Width ? desc.Width : 1, PLACEMENT);
             return true;
         }
+        if (!quality_known(desc.SampleDesc)) return false;
         kgpu_allocation_info args = {};
         args.texture = texture_args(&desc);
         if (kgpu_call(KGPU_ALLOCATION_INFO, &args) < 0 || !args.bytes) return false;
@@ -2815,6 +2824,7 @@ struct Device final : Com<Stub_ID3D12Device10> {
         if (!heap_interface || !desc) return E_INVALIDARG;
         Heap *heap = static_cast<Heap *>(heap_interface);
         UINT64 bytes, alignment;
+        if (desc->Dimension != D3D12_RESOURCE_DIMENSION_BUFFER && !quality_known(desc->SampleDesc)) return E_INVALIDARG;
         if (!need(*desc, bytes, alignment)) {
             static bool said;
             kgpu_not_done(said, "CreatePlacedResource 这种格式或维数");
@@ -3055,8 +3065,37 @@ struct Device final : Com<Stub_ID3D12Device10> {
             NOTHING_YET(D3D12_FEATURE_SERIALIZATION, D3D12_FEATURE_DATA_SERIALIZATION)
             NOTHING_YET(D3D12_FEATURE_CROSS_NODE, D3D12_FEATURE_DATA_CROSS_NODE)
             NOTHING_YET(D3D12_FEATURE_D3D12_OPTIONS12, D3D12_FEATURE_DATA_D3D12_OPTIONS12)
+            NOTHING_YET(D3D12_FEATURE_D3D12_OPTIONS13, D3D12_FEATURE_DATA_D3D12_OPTIONS13)
+            NOTHING_YET(D3D12_FEATURE_D3D12_OPTIONS14, D3D12_FEATURE_DATA_D3D12_OPTIONS14)
+            NOTHING_YET(D3D12_FEATURE_D3D12_OPTIONS15, D3D12_FEATURE_DATA_D3D12_OPTIONS15)
+            NOTHING_YET(D3D12_FEATURE_D3D12_OPTIONS16, D3D12_FEATURE_DATA_D3D12_OPTIONS16)
+            NOTHING_YET(D3D12_FEATURE_D3D12_OPTIONS17, D3D12_FEATURE_DATA_D3D12_OPTIONS17)
+            NOTHING_YET(D3D12_FEATURE_D3D12_OPTIONS18, D3D12_FEATURE_DATA_D3D12_OPTIONS18)
         default: {
+            // 头文件里还没有的两项（探针 features_newer_*：几个字节才收）。D3D12_OPTIONS19：没有颜色、深度目标时能用几倍采样、
+            // 采样器堆和视图堆最多几格照实答，别的都没做；TIGHT_ALIGNMENT：资源不能排得更紧
+            if ((UINT)feature == 48) {
+                struct Options19 {
+                    BOOL mismatching_outputs;
+                    UINT samples_without_outputs;
+                    BOOL points_never_round_up, second_rasterizer, narrow_lines, sharp_mips_when_anisotropic;
+                    UINT samplers, samplers_beside_static, views;
+                    BOOL compute_only_heaps;
+                };
+                FEATURE(Options19, options)
+                memset(options, 0, sizeof *options);
+                for (UINT n = 1; n <= 16; n *= 2) options->samples_without_outputs |= samples_fit(DXGI_FORMAT_R8G8B8A8_UNORM, n) ? n : 0;
+                options->samplers = options->samplers_beside_static = D3D12_MAX_SHADER_VISIBLE_SAMPLER_HEAP_SIZE;
+                options->views = D3D12_MAX_SHADER_VISIBLE_DESCRIPTOR_HEAP_SIZE_TIER_1;
+                return S_OK;
+            }
+            if ((UINT)feature == 54) {
+                FEATURE(UINT, tier)
+                *tier = 0;
+                return S_OK;
+            }
             static bool said;
+            kgpu_trace("没做 CheckFeatureSupport 第 %u 项", (UINT)feature);
             kgpu_not_done(said, "CheckFeatureSupport 这一项");
             return E_INVALIDARG;
         }

@@ -122,6 +122,8 @@ D3D12/freed_mip	close=00000000 wait=0 600d0 600d1 600d2 600d3 removed=00000000
 D3D12/freed_depth	close=00000000 wait=0 600d0 600d1 600d2 600d3 removed=00000000
 D3D12/freed_buffer	close=00000000 wait=0 600d0 600d1 600d2 600d3 removed=00000000
 D3D12/freed_memory	made=1 back=1
+D3D12/freed_layers	made=1 back=1
+D3D12/freed_buffers	made=1 back=1
 D3D12/gs_pipelines	root=00000000 layer=00000000 quad=00000000 loop=00000000
 D3D12/gs_layer	close=00000000 wait=0 layer0 (1,1)=255,0,0,128 (3,3)=255,0,0,128 layer1 (1,1)=255,0,0,191
 D3D12/gs_quad	(1,1)=255,0,64,128 (6,6)=0,255,128,128 (6,1)=0,0,0,0
@@ -931,6 +933,36 @@ D3D12/info_samples_200	 2:80004005/77 4:80004005/77 8:80004005/77 16:80004005/77
 D3D12/features_more	priority=00000000/1 global=00000000 cache=00000000 serialization=00000000 cross=00000000 protected=00000000 options8=00000000 options10=00000000
 D3D12/info_features_more	global=1 cache=63 serialization=a cross=0/0 protected=0 unaligned=1 rates=0/0
 D3D12/options1_states	expanded=1
+D3D12/features_newer_42	bytes=24
+D3D12/info_features_newer_42_says	1,1,1,0,1,1
+D3D12/features_newer_43	bytes=12
+D3D12/info_features_newer_43_says	1,1,1
+D3D12/features_newer_44	bytes=8
+D3D12/info_features_newer_44_says	1,1
+D3D12/features_newer_45	bytes=8
+D3D12/info_features_newer_45_says	1,1
+D3D12/features_newer_46	bytes=8
+D3D12/info_features_newer_46_says	1,0
+D3D12/features_newer_47	bytes=4
+D3D12/info_features_newer_47_says	1
+D3D12/features_newer_48	bytes=40
+D3D12/info_features_newer_48_says	1,1f,1,1,1,1,200000,200000,200000,0
+D3D12/info_features_newer_49	bytes=8
+D3D12/info_features_newer_49_says	1,0
+D3D12/info_features_newer_50	bytes=0
+D3D12/info_features_newer_50_says	
+D3D12/info_features_newer_51	bytes=0
+D3D12/info_features_newer_51_says	
+D3D12/info_features_newer_52	bytes=0
+D3D12/info_features_newer_52_says	
+D3D12/info_features_newer_53	bytes=16
+D3D12/info_features_newer_53_says	a,b,1,1
+D3D12/features_newer_54	bytes=4
+D3D12/info_features_newer_54_says	0
+D3D12/info_features_newer_55	bytes=24
+D3D12/info_features_newer_55_says	0,0,0,0,0,0
+D3D12/info_features_newer_56	bytes=4
+D3D12/info_features_newer_56_says	0
 D3D12/resident	make=00000000 evict=00000000 again=00000000 enqueue=00000000 fence=5
 D3D12/info_heap_properties	uma=1 coherent=1 1:4/1/1/1/1 2:4/3/1/1/1 3:4/3/1/1/1
 D3D12/custom_texture	make=00000000 map=00000000 write=00000000 read=00000000 same=1
@@ -1518,6 +1550,125 @@ D3D12/fences_any	done=00000000/1/0 some=00000000/1/0/0 later=00000000/0/1/0
 D3D12/fences_block_any	00000000 waited=1 values=1
 D3D12/fences_few_any	none=80070057/0 single=00000000/1
 D3D12/fences_twice	00000000 0 1
+D3D12/shape_plain_flat_from_flat	first=1,1.25,1.5,1.75 more=2,2,1 size=4,4,0,2
+D3D12/shape_plain_flat_onto_flat	layers=500,0,0,0,0,0,0,0 size=4,4,0
+D3D12/shape_plain_flat_from_one	first=21,21.25,21.5,21.75 more=22,22,21 size=4,4,0,2
+D3D12/shape_plain_flat_onto_one	layers=0,0,500,0,0,0,0,0 size=4,4,0
+D3D12/shape_plain_flat_from_three	first=11,11.25,11.5,11.75 more=12,12,11 size=4,4,0,2
+D3D12/shape_plain_flat_onto_three	layers=0,500,0,0,0,0,0,0 size=4,4,0
+D3D12/info_shape_plain_flat_from_cube	first=1,1.25,1.5,1.75 more=2,2,1 size=4,4,0,2
+D3D12/info_shape_plain_flat_from_cubes	first=11,11.25,11.5,11.75 more=12,12,11 size=4,4,0,2
+D3D12/shape_plain_flat_from_swapped	first=21.75,21,21.25,21.5 more=22.75,22.75,21.75 size=4,4,0,2
+D3D12/shape_plain_flat_from_six	first=11,11.25,11.5,11.75 more=12,12,11 size=4,4,0,2
+D3D12/shape_plain_array_from_flat	first=1,1.25,1.5,1.75 more=0,0,2 size=4,4,1,2
+D3D12/shape_plain_array_onto_flat	layers=500,0,0,0,0,0,0,0 size=4,4,1
+D3D12/shape_plain_array_from_one	first=21,21.25,21.5,21.75 more=0,0,22 size=4,4,1,2
+D3D12/shape_plain_array_onto_one	layers=0,0,500,0,0,0,0,0 size=4,4,1
+D3D12/shape_plain_array_from_three	first=11,11.25,11.5,11.75 more=21,31,12 size=4,4,3,2
+D3D12/shape_plain_array_onto_three	layers=0,500,501,0,0,0,0,0 size=4,4,3
+D3D12/info_shape_plain_array_from_cube	first=1,1.25,1.5,1.75 more=0,0,2 size=4,4,1,2
+D3D12/info_shape_plain_array_from_cubes	first=11,11.25,11.5,11.75 more=0,0,12 size=4,4,1,2
+D3D12/shape_plain_array_from_swapped	first=21.75,21,21.25,21.5 more=0,0,22.75 size=4,4,1,2
+D3D12/shape_plain_array_from_six	first=11,11.25,11.5,11.75 more=21,31,12 size=4,4,6,2
+D3D12/info_shape_plain_cube_from_flat	first=1,1.25,1.5,1.75 more=1,1,2 size=4,4,0,2
+D3D12/info_shape_plain_cube_from_one	first=21,21.25,21.5,21.75 more=21,21,22 size=4,4,0,2
+D3D12/info_shape_plain_cube_from_three	first=11,11.25,11.5,11.75 more=11,11,12 size=4,4,0,2
+D3D12/shape_plain_cube_from_cube	first=1,1.25,1.5,1.75 more=11,51,2 size=4,4,0,2
+D3D12/shape_plain_cube_from_cubes	first=11,11.25,11.5,11.75 more=21,61,12 size=4,4,0,2
+D3D12/info_shape_plain_cube_from_swapped	first=21.75,21,21.25,21.5 more=21.75,21.75,22.75 size=4,4,0,2
+D3D12/info_shape_plain_cube_from_six	first=11,11.25,11.5,11.75 more=11,11,12 size=4,4,0,2
+D3D12/info_shape_plain_cubes_from_flat	first=1,1.25,1.5,1.75 more=1,1,2 size=4,4,1,2
+D3D12/info_shape_plain_cubes_from_one	first=21,21.25,21.5,21.75 more=21,21,22 size=4,4,1,2
+D3D12/info_shape_plain_cubes_from_three	first=11,11.25,11.5,11.75 more=11,11,12 size=4,4,3,2
+D3D12/shape_plain_cubes_from_cube	first=1,1.25,1.5,1.75 more=11,51,2 size=4,4,1,2
+D3D12/shape_plain_cubes_from_cubes	first=11,11.25,11.5,11.75 more=21,61,12 size=4,4,1,2
+D3D12/info_shape_plain_cubes_from_swapped	first=21.75,21,21.25,21.5 more=21.75,21.75,22.75 size=4,4,1,2
+D3D12/info_shape_plain_cubes_from_six	first=11,11.25,11.5,11.75 more=11,11,12 size=4,4,6,2
+D3D12/shape_heap_flat_from_flat	first=1,1.25,1.5,1.75 more=2,2,1 size=4,4,0,2
+D3D12/shape_heap_flat_onto_flat	layers=500,0,0,0,0,0,0,0 size=4,4,0
+D3D12/shape_heap_flat_from_one	first=21,21.25,21.5,21.75 more=22,22,21 size=4,4,0,2
+D3D12/shape_heap_flat_onto_one	layers=0,0,500,0,0,0,0,0 size=4,4,0
+D3D12/shape_heap_flat_from_three	first=11,11.25,11.5,11.75 more=12,12,11 size=4,4,0,2
+D3D12/shape_heap_flat_onto_three	layers=0,500,0,0,0,0,0,0 size=4,4,0
+D3D12/info_shape_heap_flat_from_cube	first=1,1.25,1.5,1.75 more=2,2,1 size=4,4,0,2
+D3D12/info_shape_heap_flat_from_cubes	first=11,11.25,11.5,11.75 more=12,12,11 size=4,4,0,2
+D3D12/shape_heap_flat_from_swapped	first=21.75,21,21.25,21.5 more=22.75,22.75,21.75 size=4,4,0,2
+D3D12/shape_heap_flat_from_six	first=11,11.25,11.5,11.75 more=12,12,11 size=4,4,0,2
+D3D12/shape_heap_array_from_flat	first=1,1.25,1.5,1.75 more=0,0,2 size=4,4,1,2
+D3D12/shape_heap_array_onto_flat	layers=500,0,0,0,0,0,0,0 size=4,4,1
+D3D12/shape_heap_array_from_one	first=21,21.25,21.5,21.75 more=0,0,22 size=4,4,1,2
+D3D12/shape_heap_array_onto_one	layers=0,0,500,0,0,0,0,0 size=4,4,1
+D3D12/shape_heap_array_from_three	first=11,11.25,11.5,11.75 more=21,31,12 size=4,4,3,2
+D3D12/shape_heap_array_onto_three	layers=0,500,501,0,0,0,0,0 size=4,4,3
+D3D12/info_shape_heap_array_from_cube	first=1,1.25,1.5,1.75 more=0,0,2 size=4,4,1,2
+D3D12/info_shape_heap_array_from_cubes	first=11,11.25,11.5,11.75 more=0,0,12 size=4,4,1,2
+D3D12/shape_heap_array_from_swapped	first=21.75,21,21.25,21.5 more=0,0,22.75 size=4,4,1,2
+D3D12/shape_heap_array_from_six	first=11,11.25,11.5,11.75 more=21,31,12 size=4,4,6,2
+D3D12/info_shape_heap_cube_from_flat	first=1,1.25,1.5,1.75 more=1,1,2 size=4,4,0,2
+D3D12/info_shape_heap_cube_from_one	first=21,21.25,21.5,21.75 more=21,21,22 size=4,4,0,2
+D3D12/info_shape_heap_cube_from_three	first=11,11.25,11.5,11.75 more=11,11,12 size=4,4,0,2
+D3D12/shape_heap_cube_from_cube	first=1,1.25,1.5,1.75 more=11,51,2 size=4,4,0,2
+D3D12/shape_heap_cube_from_cubes	first=11,11.25,11.5,11.75 more=21,61,12 size=4,4,0,2
+D3D12/info_shape_heap_cube_from_swapped	first=21.75,21,21.25,21.5 more=21.75,21.75,22.75 size=4,4,0,2
+D3D12/info_shape_heap_cube_from_six	first=11,11.25,11.5,11.75 more=11,11,12 size=4,4,0,2
+D3D12/info_shape_heap_cubes_from_flat	first=1,1.25,1.5,1.75 more=1,1,2 size=4,4,1,2
+D3D12/info_shape_heap_cubes_from_one	first=21,21.25,21.5,21.75 more=21,21,22 size=4,4,1,2
+D3D12/info_shape_heap_cubes_from_three	first=11,11.25,11.5,11.75 more=11,11,12 size=4,4,3,2
+D3D12/shape_heap_cubes_from_cube	first=1,1.25,1.5,1.75 more=11,51,2 size=4,4,1,2
+D3D12/shape_heap_cubes_from_cubes	first=11,11.25,11.5,11.75 more=21,61,12 size=4,4,1,2
+D3D12/info_shape_heap_cubes_from_swapped	first=21.75,21,21.25,21.5 more=21.75,21.75,22.75 size=4,4,1,2
+D3D12/info_shape_heap_cubes_from_six	first=11,11.25,11.5,11.75 more=11,11,12 size=4,4,6,2
+D3D12/samples_quality_zero	1xcolor=00000000/0 1xdeep=00000000/0 2xcolor=00000000/0 2xdeep=00000000/0 4xcolor=00000000/0 4xdeep=00000000/0
+D3D12/samples_quality_zero_placed	heap=00000000 1x=00000000 2x=00000000 4x=00000000
+D3D12/samples_quality_standard	1xcolor=00000000/ffffffff 1xdeep=00000000/ffffffff 2xcolor=00000000/ffffffff 2xdeep=00000000/ffffffff 4xcolor=00000000/ffffffff 4xdeep=00000000/ffffffff
+D3D12/samples_quality_standard_placed	heap=00000000 1x=00000000 2x=00000000 4x=00000000
+D3D12/samples_quality_center	1xcolor=00000000/fffffffe 1xdeep=00000000/fffffffe 2xcolor=00000000/fffffffe 2xdeep=00000000/fffffffe 4xcolor=00000000/fffffffe 4xdeep=00000000/fffffffe
+D3D12/samples_quality_center_placed	heap=00000000 1x=00000000 2x=00000000 4x=00000000
+D3D12/samples_quality_one	1xcolor=00000000/1 1xdeep=00000000/1 2xcolor=80070057/0! 2xdeep=80070057/0! 4xcolor=80070057/0! 4xdeep=80070057/0!
+D3D12/samples_quality_one_placed	heap=00000000 1x=00000000 2x=80070057 4x=80070057
+D3D12/samples_quality_odd	1xcolor=00000000/fffffffd 1xdeep=00000000/fffffffd 2xcolor=80070057/0! 2xdeep=80070057/0! 4xcolor=80070057/0! 4xdeep=80070057/0!
+D3D12/samples_quality_odd_placed	heap=00000000 1x=00000000 2x=80070057 4x=80070057
+D3D12/samples_quality_zero_with_zero	close=00000000 wait=0 none=3590 one=0 two=44 three=0 all=462
+D3D12/samples_quality_zero_with_standard	close=00000000 wait=0 none=3590 one=0 two=44 three=0 all=462
+D3D12/samples_quality_zero_with_center	close=00000000 wait=0 none=3634 one=0 two=0 three=0 all=462
+D3D12/samples_quality_standard_with_zero	close=00000000 wait=0 none=3590 one=0 two=44 three=0 all=462
+D3D12/samples_quality_standard_with_standard	close=00000000 wait=0 none=3590 one=0 two=44 three=0 all=462
+D3D12/samples_quality_standard_with_center	close=00000000 wait=0 none=3634 one=0 two=0 three=0 all=462
+D3D12/samples_quality_center_with_zero	close=00000000 wait=0 none=3590 one=0 two=44 three=0 all=462
+D3D12/samples_quality_center_with_standard	close=00000000 wait=0 none=3590 one=0 two=44 three=0 all=462
+D3D12/samples_quality_center_with_center	close=00000000 wait=0 none=3634 one=0 two=0 three=0 all=462
+D3D12/others_bits_0	ibfe=67 ubfe=67 bfi=fffff78f imul=ffffffff:edcba988 umul=12345677:edcba988 udiv=0:12345678 add=12345677+1 sub=12345679-1 fixed=34,91a2b3c,2,0,5678ffff
+D3D12/others_bits_1	ibfe=0 ubfe=0 bfi=aaaaaaaa imul=f9ee8dd7:f3dd1bb0 umul=c22e44f:f3dd1bb0 udiv=0:12345678 add=bcdf0122+0 sub=6789abce-1 fixed=34,91a2b3c,2,0,5678aaaa
+D3D12/others_bits_2	ibfe=0 ubfe=0 bfi=7 imul=fffffffc:b3c4d5e7 umul=3:b3c4d5e7 udiv=13579be0:1 add=87654328+0 sub=8765431a-0 fixed=65,43b2a190,fffffff0,0,43210007
+D3D12/others_bits_3	ibfe=0 ubfe=0 bfi=80000000 imul=3c4d5e6f:80000000 umul=43b2a190:80000000 udiv=1:7654321 add=7654321+1 sub=7654321-0 fixed=65,43b2a190,fffffff0,0,43210000
+D3D12/others_bits_4	ibfe=ffffffff ubfe=7fffffff bfi=fffffffd imul=ffffffff:fffffffa umul=2:fffffffa udiv=55555554:2 add=1+1 sub=fffffffb-0 fixed=ff,7fffffff,ffffffff,0,fffe0003
+D3D12/others_bits_5	ibfe=ffffffde ubfe=de bfi=13579eff imul=f70f419f:ab911831 umul=a66dd7e:ab911831 udiv=7:2468ad6 add=9d0369ce+0 sub=76543210-0 fixed=ab,44d5e6f7,fffffff1,0,cdef9bdf
+D3D12/others_bits_6	ibfe=ffffffff ubfe=3 bfi=0 imul=0:0 umul=0:0 udiv=ffffffff:ffffffff add=c0000000+0 sub=c0000000-0 fixed=0,60000000,fffffff8,0,0
+D3D12/others_bits_7	ibfe=ffffffff ubfe=1 bfi=1 imul=ffffffff:80000000 umul=0:80000000 udiv=80000000:0 add=80000001+0 sub=7fffffff-0 fixed=0,40000000,fffffff0,0,1
+D3D12/others_bits_8	ibfe=ffffffff ubfe=ffff bfi=8000ffff imul=ffffffff:80008000 umul=fffe:80008000 udiv=10000:8000 add=7fff+1 sub=fffe8001-0 fixed=ff,7fffc000,ffffffff,0,8000ffff
+D3D12/others_bits_9	ibfe=ffffffff ubfe=1 bfi=80000001 imul=3fffffff:1 umul=40000001:1 udiv=1:0 add=2+1 sub=0-0 fixed=0,40000000,fffffff0,0,10001
+D3D12/others_bits_10	ibfe=0 ubfe=0 bfi=7fffffff imul=3fffffff:1 umul=3fffffff:1 udiv=1:0 add=fffffffe+0 sub=0-0 fixed=ff,3fffffff,f,0,ffffffff
+D3D12/others_bits_11	ibfe=ffffffff ubfe=f bfi=ffffffe imul=0:20000000 umul=effffffe:20000000 udiv=0:f0000000 add=effffffe+1 sub=f0000002-1 fixed=0,78000000,fffffffe,0,fffe
+D3D12/others_bits_12	ibfe=ffffffde ubfe=de bfi=ef000010 imul=fffffffd:eadbeef0 umul=d:eadbeef0 udiv=deadbee:f add=deadbeff+0 sub=deadbedf-0 fixed=ad,6f56df77,fffffffb,0,beef0010
+D3D12/others_bits_13	ibfe=ffffffff ubfe=7fffffff bfi=ffffffff imul=0:1 umul=fffffffe:1 udiv=1:0 add=fffffffe+1 sub=0-0 fixed=ff,7fffffff,ffffffff,0,ffffffff
+D3D12/others_bits_14	ibfe=0 ubfe=0 bfi=78 imul=0:0 umul=0:0 udiv=0:0 add=12345678+0 sub=edcba988-1 fixed=0,0,0,0,5678
+D3D12/others_bits_15	ibfe=fffffffd ubfe=5 bfi=16 imul=3:55555552 umul=3:55555552 udiv=8888888:5 add=5555555f+0 sub=5555554b-0 fixed=55,2aaaaaaa,a,0,5555000a
+D3D12/others_table_near	cells=iiiiijiikijiijjijkikiikjikkjiijijjikjjijjkjkijkjjkkkiikijkikkjikjjkjkkkikkjkkk
+D3D12/others_table_ints	cells=brqrhjjcjgisjgdjdjrlhfljjqjjhjrdqjkjsjcqnmndjjrjceojcsjsjnhdbhjjmjjdjnsmjgjofrmjijsjjnjrakjrojojjdsqdjjijjsjjoijcjpgjnkjkjfsomsj
+D3D12/others_table_floats	cells=hedenjjijmofjmjjjjernlrjjdjjnjejdjjikbjifjfjanjhnjjsjjjjafsjmjblespopfjjajegqjebjbjpjfdjjj
+D3D12/others_table_twice	cells=isjfjnndbnjjsjjjjnfmjjjoqrmbijjjjfjrjkjjojjjjosqjjjajjkjjjijjjkmniqefjjjbjnjgjjkjjjfkomjjjpjjgjfjejjjlijjmjgjboqiojjajjkjbggjnjc
+D3D12/others_table_mixed	cells=jjsjjoijcjkbnifefojjjjnpgjnkjkjfsomsjjejjojfkejrjgqjebabkjjfjjlcjjgjgjbokiojjajjkjbgajnfhrjfcjcjqkgejjjpjjgjqcpjjjribpmlmcjjqjbd
+D3D12/others_table_later	cells=e!abkjjf!jl!j!gj!jbokio!ja!j!jb!ajnjcm!aq!q!jj!jfhrjf!jc!q!ge!jjpjjg!qc!j!bd!jbrjrj!gc!g!jl!jcjmrl!fj!e!li!irjjmj!sj!q!jn!icrpcj
+D3D12/others_table_again	cells=jcfcpqogjkcjjjqgqqlpbjfrjbjmbmljkqebmnpbhjhjjglapjilpjjjjrbjoqjjgqjjjjmcjpjjshgjcjmnjjjjnajhidindjmj before=fcjcjqkgekjjpjjgjqcpjjjribpmlmcjjqjbdnjbrjrjmgcagjjljjcjmrljfqsjjqnjnjicrpcjjhjjrjinhjbjjamhedenjjij
+D3D12/others_table_half	cells=jjcjmrljfjneqlihirjjmjqsjjqnjnjicrpcjjhjjrjinhjjmofjmjjjjernlrjj
+D3D12/others_flat_near	cells=iiiiijiikijiijjijkikiikjikkjiijijjikjjijjkjkijkjjkkkiikijkikkjikjjkjkkkikkjkkk
+D3D12/others_flat_ints	cells=brqrhjjcjgisjgdjdjrlhfljjqjjhjrdqjkjsjcqnmndjjrjceojcsjsjnhdbhjjmjjdjnsmjgjofrmjijsjjnjrakjrojojjdsqdjjijjsjjoijcjpgjnkjkjfsomsj
+D3D12/others_flat_floats	cells=hedenjjijmofjmjjjjernlrjjdjjnjejdjjikbjifjfjanjhnjjsjjjjafsjmjblespopfjjajegqjebjbjpjfdjjj
+D3D12/others_flat_twice	cells=isjfjnndbnjjsjjjjnfmjjjoqrmbijjjjfjrjkjjojjjjosqjjjajjkjjjijjjkmniqefjjjbjnjgjjkjjjfkomjjjpjjgjfjejjjlijjmjgjboqiojjajjkjbggjnjc
+D3D12/others_flat_mixed	cells=jjsjjoijcjkbnifefojjjjnpgjnkjkjfsomsjjejjojfkejrjgqjebabkjjfjjlcjjgjgjbokiojjajjkjbgajnfhrjfcjcjqkgejjjpjjgjqcpjjjribpmlmcjjqjbd
+D3D12/others_flat_later	cells=ebabkjjfjjlcjjgjgjbokiojjajjkjbgajnjcmfaqpqgjjbjfhrjfcjcjqkgekjjpjjgjqcpjjbdnjbrjrjmgcagjjljjcjmrljfjneqlihirjjmjqsjjqnjnjicrpcj
+D3D12/others_flat_again	cells=jcfcpqogjkcjjjqgqqlpbjfrjbjmbmljkqebmnpbhjhjjglapjilpjjjjrbjoqjjgqjjjjmcjpjjshgjcjmnjjjjnajhidindjmj before=fcjcjqkgekjjpjjgjqcpjjjribpmlmcjjqjbdnjbrjrjmgcagjjljjcjmrljfqsjjqnjnjicrpcjjhjjrjinhjbjjamhedenjjij
+D3D12/others_flat_half	cells=jjcjmrljfjneqlihirjjmjqsjjqnjnjicrpcjjhjjrjinhjjmofjmjjjjernlrjj
 D3D12/fresh_rgba8_new	0,0,0,0
 D3D12/fresh_rgba8_again	0,0,0,0
 D3D12/fresh_rgba8_placed	0,0,0,0

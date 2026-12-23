@@ -54,8 +54,11 @@ build() {
 [ "${KEAINIE_BUILD_ONLY:-}" = 1 ] && exit 0
 # 这几行只有真的 Windows 程序才答得出来：改机器码看钩子套不套（swap_hook，写的是英特尔的机器码）、按序号导出的
 only_windows='swap_hook|swap_hook_make|ordinals'
-[ -n "${CHECK:-}" ] && only_windows="$only_windows|freed_memory" # 检查层自己多抓着对象，还不还内存看不出来
-run() { (cd "$work" && ${CHECK:+env MTL_DEBUG_LAYER=1 MTL_DEBUG_LAYER_ERROR_MODE=nslog} timeout "${LIMIT:-120}" ./probe 2> "$work/stderr$1.txt" > "$work/ours$1.tsv") || echo "没跑完（退出 $?）：stderr$1.txt"; }
+[ -n "${CHECK:-}" ] && only_windows="$only_windows|freed_memory|freed_layers" # 检查层自己多抓着对象，还不还内存看不出来
+# 没开命令检查时，让苹果的运行库说一声哪些对象进了没有池子的线程（环境变量是苹果公开的，man 不写，`OBJC_HELP=1` 列得出）：那种对象线程不退出就不还
+watch=(env ${CHECK:+MTL_DEBUG_LAYER=1 MTL_DEBUG_LAYER_ERROR_MODE=nslog})
+[ -n "${CHECK:-}" ] || watch=(env OBJC_DEBUG_MISSING_POOLS=YES)
+run() { (cd "$work" && "${watch[@]}" timeout "${LIMIT:-120}" ./probe 2> "$work/stderr$1.txt" > "$work/ours$1.tsv") || echo "没跑完（退出 $?）：stderr$1.txt"; }
 rm -f "$work"/ours*.tsv
 bad=0
 for ((turn = 0; turn < ${TIMES:-1}; turn++)); do
@@ -78,4 +81,7 @@ for ((turn = 0; turn < ${TIMES:-1}; turn++)); do
 done
 # 翻译器少报了着色语言的版本：退到 3.1 编得过，答案也对，只是慢，不查就没人知道
 if grep -ah '少报了版本' "$work"/stderr*.txt | cut -c1-300 | sort -u | grep .; then bad=1; fi
+# 漏了池子的（v5-91：每条命令缓冲漏一个 NSData，玩得越久占得越多，答案全对）。剩下这几样是苹果自己的线程放的，个数不跟着画的多少涨
+if grep -ah 'MISSING POOLS' "$work"/stderr*.txt | sed -E 's/.*of class ([^ ]+) autoreleased.*/没有池子的线程上漏了 \1/' |
+    grep -vE '(Device|__NSArrayI_Transfer|__NSDictionaryM|CAMetalLayer)$|FPMTL' | sort | uniq -c | sort -rn | head -5 | grep .; then bad=1; fi
 exit $bad
