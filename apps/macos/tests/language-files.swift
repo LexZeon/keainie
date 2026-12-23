@@ -194,13 +194,14 @@ enum LanguageFilesTests {
             }
         }
         checkInfoPlist(repo, locales: Array(bundled.keys))
-        // 启动设置里的弹出按钮给 360 宽（main.swift 的 row），名字长了会被截成省略号：每种语言都要放得下
+        // 启动设置里的弹出按钮给 420 宽（main.swift 的 row），名字长了会被截成省略号：每种语言都要放得下。
+        // 按钮的边框每版 macOS 不一样（27 上 47，15 上 103），本机过了不算，要看 CI 那台
         for (language, words) in bundled {
             for (key, title) in words where key.hasPrefix("settings.graphics_") || key.hasPrefix("settings.gamepad_") || key.hasPrefix("settings.clarity_") {
                 let button = NSPopUpButton()
                 button.addItem(withTitle: title)
                 button.sizeToFit()
-                check(button.frame.width <= 360, "\(language) 的「\(key)」太长，设置窗口里放不下：要 \(Int(button.frame.width))，只有 360")
+                check(button.frame.width <= 420, "\(language) 的「\(key)」太长，设置窗口里放不下：要 \(Int(button.frame.width))，只有 420")
             }
         }
         let mac = repo.appendingPathComponent("apps/macos")

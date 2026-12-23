@@ -393,18 +393,19 @@ final class LauncherSettings: NSObject, NSWindowDelegate {
         self.launcher = launcher
         self.owner = owner
         window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 520, height: 460), styleMask: [.titled, .closable],
+            contentRect: NSRect(x: 0, y: 0, width: 580, height: 460), styleMask: [.titled, .closable],
             backing: .buffered, defer: false)
         super.init()
         window.title = tr("settings.title", launcher.name)
         window.isReleasedWhenClosed = false
         window.delegate = self
         let view = window.contentView!
+        // 弹出按钮给 420 宽：最长的一条在 macOS 15 上要 407（那上面按钮的边框比 macOS 27 宽 56）。tests/language-files.swift 每种语言都量
         func row(_ title: String, _ control: NSView, _ y: CGFloat) {
             let label = NSTextField(labelWithString: title)
             label.alignment = .right
             label.frame = NSRect(x: 20, y: y + 4, width: 100, height: 20)
-            control.frame = NSRect(x: 130, y: y, width: 360, height: 28)
+            control.frame = NSRect(x: 130, y: y, width: 420, height: 28)
             view.addSubview(label)
             view.addSubview(control)
         }
@@ -422,26 +423,26 @@ final class LauncherSettings: NSObject, NSWindowDelegate {
         row(tr("settings.clarity"), clarity, 400)
         row(tr("settings.scale"), scale, 360)
         row(tr("settings.graphics"), graphics, 320)
-        shell.frame = NSRect(x: 130, y: 284, width: 360, height: 24)
+        shell.frame = NSRect(x: 130, y: 284, width: 420, height: 24)
         view.addSubview(shell)
         row(tr("settings.gamepad"), gamepad, 240)
         let keyboard = NSTextField(labelWithString: tr("settings.keyboard"))
         keyboard.alignment = .right
         keyboard.frame = NSRect(x: 20, y: 206, width: 100, height: 20)
         view.addSubview(keyboard)
-        optionAlt.frame = NSRect(x: 130, y: 204, width: 360, height: 24)
-        commandCtrl.frame = NSRect(x: 130, y: 178, width: 380, height: 24)
+        optionAlt.frame = NSRect(x: 130, y: 204, width: 420, height: 24)
+        commandCtrl.frame = NSRect(x: 130, y: 178, width: 420, height: 24)
         view.addSubview(optionAlt)
         view.addSubview(commandCtrl)
         note.textColor = .secondaryLabelColor
         note.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
-        note.frame = NSRect(x: 20, y: 64, width: 480, height: 100)
+        note.frame = NSRect(x: 20, y: 64, width: 540, height: 100)
         view.addSubview(note)
-        cancel.frame = NSRect(x: 290, y: 18, width: 100, height: 32)
+        cancel.frame = NSRect(x: 350, y: 18, width: 100, height: 32)
         cancel.keyEquivalent = "\u{1b}"
         cancel.target = self
         cancel.action = #selector(close)
-        start.frame = NSRect(x: 400, y: 18, width: 100, height: 32)
+        start.frame = NSRect(x: 460, y: 18, width: 100, height: 32)
         start.keyEquivalent = "\r"
         start.target = self
         start.action = #selector(launch)
