@@ -31,6 +31,9 @@ struct List { // 一串命令
         put(all.data(), all.size());
     }
 };
+// 只有一个的视口、裁剪框（kgpu_op_viewport、kgpu_op_scissor 后面跟着一个）
+struct one_view { struct kgpu_op head; uint32_t count, reserved; struct kgpu_viewport view; };
+struct one_scissor { struct kgpu_op head; uint32_t count, reserved; struct kgpu_scissor rect; };
 static uint64_t last;
 static int wrong;
 static char text[500];
@@ -91,8 +94,8 @@ static void begin(List &s, uint64_t target, uint64_t pipe)
 {
     struct kgpu_op_set_targets t = {};
     t.textures[0] = target, t.layer_counts[0] = 1, t.count = 1;
-    s.add(KGPU_OP_VIEWPORT, (struct kgpu_op_viewport){ {}, 0, 0, 64, 64, 0, 1 });
-    s.add(KGPU_OP_SCISSOR, (struct kgpu_op_scissor){ {}, 0, 0, 64, 64 });
+    s.add(KGPU_OP_VIEWPORT, (struct one_view){ {}, 1, 0, { 0, 0, 64, 64, 0, 1 } });
+    s.add(KGPU_OP_SCISSOR, (struct one_scissor){ {}, 1, 0, { 0, 0, 64, 64 } });
     s.add(KGPU_OP_SET_TARGETS, t);
     clear(s, target, 0, 0, 1, 0, 0, 0, 1);
     s.add(KGPU_OP_SET_PIPELINE, (struct kgpu_op_set_pipeline){ {}, pipe });
@@ -371,8 +374,8 @@ static uint64_t many_pipe(const void *vs, size_t vs_bytes, const void *ps, size_
 #define CODE(name) name##_dxil, sizeof name##_dxil
 static void small_view(List &s, float z0, float z1)
 {
-    s.add(KGPU_OP_VIEWPORT, (struct kgpu_op_viewport){ {}, 0, 0, 8, 8, z0, z1 });
-    s.add(KGPU_OP_SCISSOR, (struct kgpu_op_scissor){ {}, 0, 0, 8, 8 });
+    s.add(KGPU_OP_VIEWPORT, (struct one_view){ {}, 1, 0, { 0, 0, 8, 8, z0, z1 } });
+    s.add(KGPU_OP_SCISSOR, (struct one_scissor){ {}, 1, 0, { 0, 0, 8, 8 } });
 }
 
 // 像素着色器：位置带 sample、centroid 修饰的，自己写覆盖掩码的

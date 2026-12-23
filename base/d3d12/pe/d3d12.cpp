@@ -607,35 +607,36 @@ struct CommandList final : Com<Stub_ID3D12GraphicsCommandList7> {
             }
         }
     }
+    // 一次全换：没给的（给 0 个也一样）那几个视口、裁剪框就没了，画到它们的什么也不画（探针 views_*_shrunk、views_*_zero）
     void __stdcall RSSetViewports(UINT count, const D3D12_VIEWPORT *viewports) override
     {
-        if (!count || !viewports) return;
-        if (count > 1) {
-            static bool said;
-            kgpu_not_done(said, "RSSetViewports 不止一个视口");
-        }
-        if (auto *op = push<kgpu_op_viewport>(KGPU_OP_VIEWPORT)) {
-            op->x = viewports[0].TopLeftX;
-            op->y = viewports[0].TopLeftY;
-            op->width = viewports[0].Width;
-            op->height = viewports[0].Height;
-            op->min_depth = viewports[0].MinDepth;
-            op->max_depth = viewports[0].MaxDepth;
+        static_assert(sizeof(kgpu_viewport) == sizeof(D3D12_VIEWPORT), "两边一样摆");
+        if (count > KGPU_MAX_VIEWPORTS || (count && !viewports)) return;
+        if (auto *op = push<kgpu_op_viewport>(KGPU_OP_VIEWPORT, count * sizeof(kgpu_viewport))) {
+            op->count = count;
+            if (count) memcpy(op + 1, viewports, count * sizeof(kgpu_viewport));
         }
     }
     void __stdcall RSSetScissorRects(UINT count, const D3D12_RECT *rects) override
     {
-        if (!count || !rects) return;
-        if (count > 1) {
-            static bool said;
-            kgpu_not_done(said, "RSSetScissorRects 不止一个裁剪框");
+        static_assert(sizeof(kgpu_scissor) == sizeof(D3D12_RECT), "两边一样摆");
+        if (count > KGPU_MAX_VIEWPORTS || (count && !rects)) return;
+        if (auto *op = push<kgpu_op_scissor>(KGPU_OP_SCISSOR, count * sizeof(kgpu_scissor))) {
+            op->count = count;
+            if (count) memcpy(op + 1, rects, count * sizeof(kgpu_scissor));
         }
-        if (auto *op = push<kgpu_op_scissor>(KGPU_OP_SCISSOR)) {
-            op->left = rects[0].left;
-            op->top = rects[0].top;
-            op->right = rects[0].right;
-            op->bottom = rects[0].bottom;
-        }
+    }
+    // 文档「ID3D12GraphicsCommandList::ClearState」：回到刚建出来的样子，再设上给的管线
+    void __stdcall ClearState(ID3D12PipelineState *initial) override
+    {
+        SetPipelineState(initial);
+        set_root(NULL, 0), set_root(NULL, 1);
+        RSSetViewports(0, NULL), RSSetScissorRects(0, NULL);
+        OMSetRenderTargets(0, NULL, FALSE, NULL);
+        IASetVertexBuffers(0, KGPU_INPUT_SLOTS, NULL), IASetIndexBuffer(NULL);
+        OMSetBlendFactor(NULL), OMSetStencilRef(0);
+        SetPredication(NULL, 0, D3D12_PREDICATION_OP_EQUAL_ZERO);
+        topology = D3D_PRIMITIVE_TOPOLOGY_UNDEFINED;
     }
     // 渲染目标视图在调用的这一刻读出来。single 为真时 handles[0] 是一串挨着的格子的头一个
     void __stdcall OMSetRenderTargets(UINT count, const D3D12_CPU_DESCRIPTOR_HANDLE *handles, WINBOOL single,
@@ -2699,6 +2700,8 @@ struct Device final : Com<Stub_ID3D12Device10> {
             // 混着放的话，往贴图里画和拿同一个堆里的缓冲算就一个等一个；分开放就能叠着做（影之刃零第一关每帧显卡忙 18.4 到 18.0 毫秒，v5-72）
             options->ResourceHeapTier = D3D12_RESOURCE_HEAP_TIER_1;
             // 按块分配资源、保守光栅化、ROV、逻辑运算这些程序是「有就用」：报了它就挑我们没做的路走（v5-37 影之刃零因此走到 CreateReservedResource），照实答没有
+            // 不经几何着色器，顶点着色器自己就能说画到第几层、第几个视口（探针 views_vs_*、views_layers_*）。报了，引擎就不用走慢得多的几何着色器
+            options->VPAndRTArrayIndexFromAnyShaderFeedingRasterizerSupportedWithoutGSEmulation = TRUE;
             options->TypedUAVLoadAdditionalFormats = info.read_write_textures >= 2; // 文档要一起支持的那十五种，正好是 Metal 第二档的（探针 typed_*）
             return S_OK;
         }

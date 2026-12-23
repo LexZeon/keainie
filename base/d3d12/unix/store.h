@@ -313,7 +313,7 @@ static id<MTLFunction> store_function(const std::string &name) // 存着的函�
 // 四个结构里加了东西，这里的个数就对不上，编不过：store_pack、store_unpack 都要跟着加，再来改这里
 [[maybe_unused]] static void store_fields(const kdxil::Shader &s, const kdxil::Resource &r, const kdxil::Element &e, const kdxil::HeapView &h)
 {
-    [[maybe_unused]] const auto &[s1, s2, s3, s4, s5, s6, s7, s8, s9, s10, s11, s12, s13, s14, s15, s16, s17, s18, s19, s20, s21, s22, s23, s24, s25, s26] = s;
+    [[maybe_unused]] const auto &[s1, s2, s3, s4, s5, s6, s7, s8, s9, s10, s11, s12, s13, s14, s15, s16, s17, s18, s19, s20, s21, s22, s23, s24, s25, s26, s27] = s;
     [[maybe_unused]] const auto &[r1, r2, r3, r4, r5, r6, r7, r8, r9, r10, r11, r12, r13, r14, r15, r16, r17, r18] = r;
     [[maybe_unused]] const auto &[e1, e2, e3, e4, e5, e6, e7, e8, e9, e10] = e;
     [[maybe_unused]] const auto &[h1, h2] = h;
@@ -370,7 +370,7 @@ template <class F, class R> static void store_resource(F &f, R &r)
 template <class F, class S> static void store_rest(F &f, S &s)
 {
     f(s.stage), f(s.major), f(s.minor), f(s.entry), f(s.threads[0]), f(s.threads[1]), f(s.threads[2]), f(s.msl_version), f(s.keeps_nan), f(s.early), f(s.gs_input), f(s.gs_max_vertices);
-    f(s.writes), f(s.commutes), f(s.gs_topology), f(s.gs_instances), f(s.as_function), f(s.layer_from_primitive), f(s.name_space), f(s.facts);
+    f(s.writes), f(s.commutes), f(s.gs_topology), f(s.gs_instances), f(s.as_function), f(s.layer_from), f(s.view_from), f(s.name_space), f(s.facts);
 }
 static std::string store_pack(const kdxil::Shader &s, const std::string &entry)
 {

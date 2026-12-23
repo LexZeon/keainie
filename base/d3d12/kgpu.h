@@ -440,14 +440,21 @@ struct kgpu_op_set_pipeline {
     uint64_t pipeline;
 };
 
-struct kgpu_op_viewport {
-    struct kgpu_op head;
+#define KGPU_MAX_VIEWPORTS 16u // D3D12_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE
+struct kgpu_viewport {
     float x, y, width, height, min_depth, max_depth;
 };
-
-struct kgpu_op_scissor {
+struct kgpu_op_viewport { /* 后面跟着 count 个 kgpu_viewport */
     struct kgpu_op head;
+    uint32_t count, reserved;
+};
+
+struct kgpu_scissor {
     int32_t left, top, right, bottom;
+};
+struct kgpu_op_scissor { /* 后面跟着 count 个 kgpu_scissor */
+    struct kgpu_op head;
+    uint32_t count, reserved;
 };
 
 struct kgpu_op_vertex_buffer {

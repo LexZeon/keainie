@@ -78,6 +78,9 @@ constexpr unsigned COUNTED_BUFFER = 9;
 constexpr unsigned DIRECT_SAMPLERS = 16;
 constexpr unsigned DIRECT_READ_WRITE_TEXTURES = 8;
 constexpr unsigned MORE_SAMPLERS_SLOT = 29;
+// 顶点着色器自己说画到第几层的，这个槽给它这一趟一共几层（一个 uint）：过了界的层号写进去会把显卡卡死，得在着色器里当 0
+constexpr unsigned LAYERS_SLOT = 29;
+constexpr unsigned MAX_VIEWPORTS = 16;
 
 struct Shader {
     Stage stage = STAGE_PIXEL;
@@ -111,7 +114,7 @@ struct Shader {
     unsigned gs_instances = 1;    // [instance(n)]：每个图元跑几遍
     // 翻成普通函数（mesh_entry 用）：放进 name_space 里，入口要的资源参数（带 [[...]]）记在 params，函数本身的参数去掉 [[...]]
     bool as_function = false;
-    bool layer_from_primitive = false; // 见 Options
+    unsigned layer_from = 0, view_from = 0; // 见 Options
     std::string name_space;
     std::vector<std::string> params;
 };
@@ -120,9 +123,10 @@ struct Options {
     bool function = false;  // 翻成普通函数，不是入口（顶点、几何着色器拼成网格着色器时用）
     std::string name_space; // 放进哪个命名空间
     unsigned first_buffer = 0, first_texture = 0, first_sampler = 0, first_fact = 0; // 资源的 Metal 号从这里数起（两个着色器拼在一起时不重号）
-    // 像素着色器读的层号（SV_RenderTargetArrayIndex）从前面网格着色器每个图元的 klayer 拿，不拿光栅化用的那个：
-    // D3D 里层号过了界画到第 0 层，像素着色器读到的还是几何着色器写的数（探针 layers_over、layers_volume_view）
-    bool layer_from_primitive = false;
+    // 像素着色器读的层号、视口号（SV_RenderTargetArrayIndex、SV_ViewportArrayIndex）从哪拿：0 是光栅化用的那个，
+    // 1 是网格着色器每个图元带来的 klayer、kview，2 是顶点着色器带来的。D3D 里过了界的画到第 0 层、第 0 个视口，
+    // 像素着色器读到的还是原来写的数（探针 layers_over、layers_volume_view、views_*_index_*）
+    unsigned layer_from = 0, view_from = 0;
     bool wide_texture_atomics = true; // 这块显卡的纹理上能不能做 64 位的取大、取小
     bool level_queries = true;        // 这块显卡能不能问采样会落在哪一级（supportsQueryTextureLOD）
     // 像素着色器：管线的 SampleMask 不是全开时，只许画这几个采样点。Metal 的管线上没有这一项，只能让着色器自己输出

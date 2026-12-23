@@ -1921,6 +1921,10 @@ struct Writer {
                 if (s.as_function) return; // 拼网格着色器的，出顶点时再抄（write_function）
             }
             if (e->system_value == 4 || e->system_value == 5 || e->system_value == 10 || e->system_value == 14) value = "as_type<uint>(" + value + ")";
+            if (picks_place(*e)) { // 不经几何着色器，自己说画到第几层、第几个视口
+                body += std::string("    out.") + (e->system_value == 4 ? "klayer" : "kview") + " = " + value + ";\n";
+                value = value + " < " + (e->system_value == 4 ? "klayers" : std::to_string(MAX_VIEWPORTS) + "u") + " ? " + value + " : 0u";
+            }
             if (scalar_output(*e)) {
                 body += "    out." + field("o", e->id) + " = " + value + ";\n";
                 return;
@@ -4477,6 +4481,7 @@ struct Writer {
     {
         return e.system_value == 4 || e.system_value == 5 || e.system_value == 10 || e.system_value == 14 || e.system_value == 17 || e.system_value == 18 || e.system_value == 19;
     }
+    bool picks_place(const Element &e) { return s.stage == STAGE_VERTEX && !s.as_function && (e.system_value == 4 || e.system_value == 5); }
     // 先测深度的像素着色器自己写的深度不算数（探针 early_own_*），Metal 也不许两样一起写：这一项不要了
     bool ignored_output(const Element &e) { return s.early && e.system_value >= 17 && e.system_value <= 19; }
     // 画布要的类型和签名里写的不一样（Options::targets）：答要哪一种，一样的答空
@@ -4574,12 +4579,12 @@ struct Writer {
             }
         }
         s.stage = saved;
-        // 层号原样再带一份给像素着色器读（光栅化用的那个过了界会被夹成 0）
+        // 层号、视口号原样再带一份给像素着色器读（光栅化用的那个过了界会被夹成 0）
         for (const Element &e : s.outputs)
-            if (e.system_value == 4) {
-                prim += "    uint klayer [[user(klayer)]];\n";
-                to_prim += "    p.klayer = o." + field("o", e.id) + ";\n";
-                break;
+            if (e.system_value == 4 || e.system_value == 5) {
+                const std::string own = e.system_value == 4 ? "klayer" : "kview";
+                prim += "    uint " + own + " [[user(" + own + ")]];\n";
+                to_prim += "    p." + own + " = o." + field("o", e.id) + ";\n";
             }
         o += "struct KeainieVertex {\n" + vertex + "};\n";
         o += "static inline KeainieVertex keainie_vertex(thread const KeainieOut &o)\n{\n    KeainieVertex v;\n" + to_vertex + "    return v;\n}\n";
@@ -4782,16 +4787,24 @@ struct Writer {
                     fields += "    " + type + " " + row_field("i", e, r) + " " + mark + ";\n";
                 }
             }
-            if (s.stage == STAGE_PIXEL && target_layer && s.layer_from_primitive) {
-                fields += "    uint klayer [[user(klayer)]];\n";
+            if (s.stage == STAGE_PIXEL && target_layer && s.layer_from) {
+                fields += std::string("    uint klayer [[user(klayer)") + (s.layer_from == 2 ? ", flat]];\n" : "]];\n");
                 body = "    uint layer = in.klayer;\n" + body;
+            }
+            if (s.stage == STAGE_PIXEL && viewport_index && s.view_from) {
+                fields += std::string("    uint kview [[user(kview)") + (s.view_from == 2 ? ", flat]];\n" : "]];\n");
+                body = "    uint viewport = in.kview;\n" + body;
             }
             if (!fields.empty()) {
                 o += "struct KeainieIn {\n" + fields + "};\n";
                 parameters.push_back("KeainieIn in [[stage_in]]");
             }
             o += "struct KeainieOut {\n";
-            for (const Element &e : s.outputs) o += output_field(e);
+            for (const Element &e : s.outputs) {
+                o += output_field(e);
+                if (picks_place(e)) o += e.system_value == 4 ? "    uint klayer [[user(klayer)]];\n" : "    uint kview [[user(kview)]];\n";
+                if (picks_place(e) && e.system_value == 4) parameters.push_back("constant uint &klayers [[buffer(" + std::to_string(LAYERS_SLOT) + ")]]");
+            }
             o += clip_field(" [[clip_distance]] ");
             if (s.stage == STAGE_PIXEL && options.masked) mask_output(o);
             o += "};\n\n";
@@ -4855,8 +4868,8 @@ struct Writer {
         if (front_facing) parameters.push_back("bool front [[front_facing]]");
         if (sample_id) parameters.push_back("uint sample [[sample_id]]");
         if (primitive_id) parameters.push_back("uint primitive [[primitive_id]]");
-        if (target_layer && !s.layer_from_primitive) parameters.push_back("uint layer [[render_target_array_index]]");
-        if (viewport_index) parameters.push_back("uint viewport [[viewport_array_index]]");
+        if (target_layer && !s.layer_from) parameters.push_back("uint layer [[render_target_array_index]]");
+        if (viewport_index && !s.view_from) parameters.push_back("uint viewport [[viewport_array_index]]");
         // D3D 读到的覆盖是测深度之前的，提前测的也是（探针 mask_half_shown_early）。提前测、又要挑头一个采样点做原子操作的，
         // 得知道哪几个过了测试（没过的不跑），Metal 一个函数里只给要一种：只好都用测完的
         const bool tested = s.early && atomics && !each;
@@ -5260,7 +5273,7 @@ static bool translate_it(const void *bytes, size_t size, Shader &shader, std::st
     };
     shader = Shader();
     shader.as_function = options.function;
-    shader.layer_from_primitive = options.layer_from_primitive;
+    shader.layer_from = options.layer_from, shader.view_from = options.view_from;
     shader.name_space = options.name_space;
     if (size < 32 || memcmp(file, "DXBC", 4)) {
         error = "不是 DXBC 容器";

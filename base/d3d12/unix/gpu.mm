@@ -1360,6 +1360,7 @@ static unsigned heap_memory(void *raw)
     bool mesh;
     std::vector<kdxil::Resource> geometry_resources;
     uint32_t gs_vertices, gs_instances;
+    bool picks_view, picks_layer; // 着色器自己说用第几个视口；顶点着色器自己说画到第几层（几何着色器说的不算，见 kdxil::LAYERS_SLOT）
     uint32_t strip_cut; // 索引条带断开值：1 是 0xffff，2 是 0xffffffff
     int swapped; // 诊断用：换到第几份了（swap_shader）
     uint32_t weight;    // 计算着色器的 DXIL 有多少字节：猜它一次要做多久用（line_up）
@@ -1753,7 +1754,7 @@ static void later_add(const std::shared_ptr<LaterBuild> &build)
 static std::shared_ptr<CompiledShader> shader_translate(struct kgpu_pipeline_create *args, const char *which, uint64_t bytes, uint64_t size,
                                                        kdxil::Shader &shader, bool later, const kdxil::Options &options = shader_options())
 {
-    const uint64_t variant = (options.layer_from_primitive ? 1 : 0) | (options.masked ? 2 | (uint64_t)options.sample_mask << 32 : 0) | (options.many ? 4 : 0) | (options.alpha_mask ? 8 : 0) | (uint64_t)(options.targets & 0xffff) << 8;
+    const uint64_t variant = options.layer_from << 4 | options.view_from << 6 | (options.masked ? 2 | (uint64_t)options.sample_mask << 32 : 0) | (options.many ? 4 : 0) | (options.alpha_mask ? 8 : 0) | (uint64_t)(options.targets & 0xffff) << 8;
     std::shared_ptr<CompiledShader> compiled = compiled_shader(bytes, size, variant);
     std::lock_guard<std::mutex> hold(compiled->building);
     if (!compiled->translated) {
@@ -2143,9 +2144,12 @@ static unsigned pipeline_create(void *raw)
         id<MTLFunction> vertex = later || geometry ? nil : vs_code->function;
         id<MTLFunction> fragment = nil;
         if (args->ps && !shut) {
-            // 前面的几何着色器出层号时，像素着色器读的层号拿它原样写的那份（见 kdxil::Options）
+            // 前面的着色器说了第几层、第几个视口时，像素着色器读的拿它原样写的那份（见 kdxil::Options）
             kdxil::Options options = shader_options();
-            for (const kdxil::Element &e : gs.outputs) options.layer_from_primitive |= geometry && e.system_value == 4;
+            for (const kdxil::Element &e : (geometry ? gs : vs).outputs) {
+                if (e.system_value == 4) options.layer_from = geometry ? 1 : 2;
+                if (e.system_value == 5) options.view_from = geometry ? 1 : 2;
+            }
             options.masked = masked, options.sample_mask = args->sample_mask & every, options.many = samples > 1;
             options.alpha_mask = masked && args->alpha_to_coverage;
             options.targets = crossed_targets(args);
@@ -2371,6 +2375,7 @@ static unsigned pipeline_create(void *raw)
         pipeline->vertex_resources = vs.resources;
         pipeline->fragment_resources = ps.resources;
         pipeline->mesh = geometry;
+        for (const kdxil::Element &e : (geometry ? gs : vs).outputs) pipeline->picks_view |= e.system_value == 5, pipeline->picks_layer |= !geometry && e.system_value == 4;
         pipeline->strip_cut = args->strip_cut;
         pipeline->geometry_resources = gs.resources;
         pipeline->gs_vertices = gs.gs_input == 1 ? 1 : gs.gs_input == 2 ? 2 : 3;
@@ -2971,7 +2976,7 @@ struct Recorder {
         d.strip = strip;
         d.base_vertex = base_vertex;
         d.layers = pass_layers;
-        d.viewports = 1; // 现在只设头一个视口
+        d.viewports = KGPU_MAX_VIEWPORTS;
         for (uint32_t slot = 0; slot < KGPU_INPUT_SLOTS; slot++) {
             uint8_t at = pipeline->vertex_index[slot];
             if (at == 0xff) continue;
@@ -3006,9 +3011,12 @@ struct Recorder {
     id<MTLBlitCommandEncoder> blit;
     kgpu_op_set_targets targets = {};
     KeainiePipeline *pipeline = nil;
-    bool has_viewport = false, has_scissor = false;
-    MTLViewport viewport = {};
-    kgpu_op_scissor scissor = {};
+    uint32_t viewport_count = 0, scissor_count = 0;
+    struct kgpu_viewport viewports[KGPU_MAX_VIEWPORTS] = {};
+    struct kgpu_scissor scissors[KGPU_MAX_VIEWPORTS] = {};
+    uint32_t views_set = 0; // 渲染编码器上现在设着几个视口、裁剪框
+    // 着色器自己挑第几个的管线十六个都设，别的只用得到头一个
+    uint32_t views_wanted() const { return pipeline && pipeline->picks_view ? KGPU_MAX_VIEWPORTS : 1; }
     struct Vertex {
         id<MTLBuffer> buffer;
         uint64_t offset;
@@ -3017,9 +3025,16 @@ struct Recorder {
     uint32_t width = 0, height = 0; // 当前渲染目标的大小（裁剪要夹在里面）
     // 这一趟一个附件都没有时，开的是几个采样点的（有附件的是 0）。采样点数、宽高是照头一条画定的，后面的不合适就断开重开（探针 bare_*）
     uint32_t bare = 0;
+    void view_edges(float &right, float &bottom) const // 设着的视口最远到哪
+    {
+        right = bottom = 1;
+        for (uint32_t i = 0; i < viewport_count; i++) right = MAX(right, viewports[i].x + viewports[i].width), bottom = MAX(bottom, viewports[i].y + viewports[i].height);
+    }
     void leave_bare(uint32_t samples)
     {
-        if (render && bare && (samples != bare || viewport.originX + viewport.width > width || viewport.originY + viewport.height > height)) end_render();
+        float right, bottom;
+        view_edges(right, bottom);
+        if (render && bare && (samples != bare || right > width || bottom > height)) end_render();
     }
     uint32_t pass_layers = 1;       // 当前渲染过程一共几层
     uint32_t kinds[64] = {};        // KEAINIE_D3D12_SUBMIT_LOG 开着时：每种命令几条、网格画的大小
@@ -3985,19 +4000,34 @@ struct Recorder {
         }
         return blit;
     }
-    void apply_scissor()
+    // 没设的视口、裁剪框，画到它们的什么也不画（探针 views_*_four、views_*_unset）：裁剪框给空的，视口给一个占位子的
+    void apply_viewports()
     {
         if (!render) return;
-        MTLScissorRect rect = { 0, 0, width, height };
-        if (has_scissor) {
-            int32_t left = MAX(scissor.left, 0), top = MAX(scissor.top, 0);
-            int32_t right = MIN(scissor.right, (int32_t)width), bottom = MIN(scissor.bottom, (int32_t)height);
-            rect.x = (NSUInteger)MIN(left, (int32_t)width);
-            rect.y = (NSUInteger)MIN(top, (int32_t)height);
-            rect.width = right > left ? (NSUInteger)(right - left) : 0;
-            rect.height = bottom > top ? (NSUInteger)(bottom - top) : 0;
+        MTLViewport to[KGPU_MAX_VIEWPORTS];
+        const uint32_t count = views_wanted();
+        for (uint32_t i = 0; i < count; i++) {
+            const struct kgpu_viewport &v = viewports[i];
+            to[i] = i < viewport_count ? MTLViewport { v.x, v.y, v.width, v.height, v.min_depth, v.max_depth } : MTLViewport { 0, 0, 1, 1, 0, 1 };
         }
-        [render setScissorRect:rect];
+        if (count == 1) [render setViewport:to[0]];
+        else [render setViewports:to count:count];
+    }
+    void apply_scissors()
+    {
+        if (!render) return;
+        MTLScissorRect to[KGPU_MAX_VIEWPORTS] = {};
+        const uint32_t count = views_set = views_wanted();
+        for (uint32_t i = 0; i < count && i < viewport_count && i < scissor_count; i++) {
+            const struct kgpu_scissor &s = scissors[i];
+            const int32_t left = MAX(s.left, 0), top = MAX(s.top, 0), right = MIN(s.right, (int32_t)width), bottom = MIN(s.bottom, (int32_t)height);
+            to[i].x = (NSUInteger)MIN(left, (int32_t)width);
+            to[i].y = (NSUInteger)MIN(top, (int32_t)height);
+            to[i].width = right > left ? (NSUInteger)(right - left) : 0;
+            to[i].height = bottom > top ? (NSUInteger)(bottom - top) : 0;
+        }
+        if (count == 1) [render setScissorRect:to[0]];
+        else [render setScissorRects:to count:count];
     }
     // 渲染编码器上现在设着的管线、光栅状态、顶点缓冲（和 bound 一样：一样的不重设）
     KeainiePipeline *applied = nil;
@@ -4026,6 +4056,11 @@ struct Recorder {
         if (swap_folder()) swap_shader(pipeline);
         else if (applied == pipeline) return;
         applied = pipeline;
+        if (views_set != views_wanted()) apply_viewports(), apply_scissors();
+        if (pipeline->picks_layer) {
+            claim(VERTEX, kdxil::LAYERS_SLOT);
+            [render setVertexBytes:&pass_layers length:sizeof pass_layers atIndex:kdxil::LAYERS_SLOT];
+        }
         id<MTLRenderPipelineState> state = pipeline.state;
         id<MTLDepthStencilState> depth = control_passes(pipeline->shader_keys[1]) && pipeline.depth_always ? pipeline.depth_always : pipeline.depth;
         const bool first = !raster.state;
@@ -4073,9 +4108,10 @@ struct Recorder {
         if (!any) {
             // 没有渲染目标，或者绑的全是空视图（像素着色器只往可读写资源里写、只数遮挡）：D3D12 照样光栅化，大小看视口（探针 unset_no_target、bare_null）。
             // Metal 开一个不带附件的渲染过程，宽高和多重采样数要自己给
-            if (!has_viewport || !pipeline) return no("画：没有渲染目标，也没设视口");
-            width = (uint32_t)MAX(ceil(viewport.originX + viewport.width), 1.0);
-            height = (uint32_t)MAX(ceil(viewport.originY + viewport.height), 1.0);
+            if (!viewport_count || !pipeline) return no("画：没有渲染目标，也没设视口");
+            float right, bottom;
+            view_edges(right, bottom);
+            width = (uint32_t)ceilf(right), height = (uint32_t)ceilf(bottom);
             pass.renderTargetWidth = width;
             pass.renderTargetHeight = height;
             pass.defaultRasterSampleCount = bare = pipeline->samples;
@@ -4156,8 +4192,7 @@ struct Recorder {
         if (counting) [render setVisibilityResultMode:MTLVisibilityResultModeCounting offset:counting_offset];
         [render setStencilReferenceValue:stencil_ref];
         [render setBlendColorRed:blend_color[0] green:blend_color[1] blue:blend_color[2] alpha:blend_color[3]];
-        if (has_viewport) [render setViewport:viewport];
-        apply_scissor();
+        apply_viewports(), apply_scissors();
         apply_pipeline();
         return true;
     }
@@ -5277,17 +5312,23 @@ static void encode(Encoding &job)
             }
             case KGPU_OP_VIEWPORT: {
                 const struct kgpu_op_viewport *v = (const struct kgpu_op_viewport *)op;
-                r.viewport = { v->x, v->y, v->width, v->height, v->min_depth, v->max_depth };
-                r.has_viewport = true;
+                const bool changed = r.viewport_count != v->count; // 有几个视口也管着哪几个裁剪框算数
+                if (v->count > KGPU_MAX_VIEWPORTS || op->bytes < sizeof *v + v->count * sizeof *r.viewports) break;
+                memcpy(r.viewports, v + 1, v->count * sizeof *r.viewports);
+                r.viewport_count = v->count;
                 r.leave_bare(r.bare);
-                if (r.render) [r.render setViewport:r.viewport];
+                r.apply_viewports();
+                if (changed) r.apply_scissors();
                 break;
             }
-            case KGPU_OP_SCISSOR:
-                r.scissor = *(const struct kgpu_op_scissor *)op;
-                r.has_scissor = true;
-                r.apply_scissor();
+            case KGPU_OP_SCISSOR: {
+                const struct kgpu_op_scissor *v = (const struct kgpu_op_scissor *)op;
+                if (v->count > KGPU_MAX_VIEWPORTS || op->bytes < sizeof *v + v->count * sizeof *r.scissors) break;
+                memcpy(r.scissors, v + 1, v->count * sizeof *r.scissors);
+                r.scissor_count = v->count;
+                r.apply_scissors();
                 break;
+            }
             case KGPU_OP_VERTEX_BUFFER: {
                 const struct kgpu_op_vertex_buffer *v = (const struct kgpu_op_vertex_buffer *)op;
                 if (v->slot >= KGPU_INPUT_SLOTS) {
