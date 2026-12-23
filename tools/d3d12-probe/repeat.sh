@@ -8,7 +8,8 @@ export KEAINIE_D3D12_SHADER_STORE=${KEAINIE_D3D12_SHADER_STORE-} # 不写进用�
 base=$1 ntdll=$2 work=$3 times=${4:-8}
 sort "$work/want.tsv" > "$work/repeat-want.tsv"
 [ -s "$work/repeat-want.tsv" ] || { echo "先跑 ours.sh"; exit 2; }
-same() { grep -v -E '^D3D12/(info_|adapter	|can_create_12|feature_level_max|shader_model|root_signature|options|architecture|virtual_address|heap_need)'; }
+# shellcheck source=tools/d3d12-probe/rows.sh
+. "$(cd "$(dirname "$0")" && pwd)/rows.sh"
 running=()
 for how in CONCURRENT=1 CONCURRENT=0 CONCURRENT=2 ENCODERS=1 ENCODE_BYTES=0 TIDY=0 TICK_BLOCK=64; do
     (

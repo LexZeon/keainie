@@ -24,6 +24,16 @@ static double seconds_since(std::chrono::steady_clock::time_point from)
     return std::chrono::duration<double>(std::chrono::steady_clock::now() - from).count();
 }
 
+// 系统的话前面常常是几百行警告：挑头一条真正的错和它底下那行代码
+static NSString *why(NSError *error)
+{
+    if (!error) return @"没给原因";
+    NSArray<NSString *> *lines = [error.localizedDescription componentsSeparatedByString:@"\n"];
+    for (NSUInteger i = 0; i < lines.count; i++)
+        if ([lines[i] containsString:@"error:"]) return i + 1 < lines.count ? [NSString stringWithFormat:@"%@\n%@", lines[i], lines[i + 1]] : lines[i];
+    return error.localizedDescription.length > 600 ? [error.localizedDescription substringToIndex:600] : error.localizedDescription;
+}
+
 int main(int argc, char **argv)
 {
     @autoreleasepool {
@@ -102,7 +112,7 @@ int main(int argc, char **argv)
                     }
                     if (!function || (pipeline_tried && !pipeline_ok)) {
                         if (!function) (*failed_at)++;
-                        printf("%s %s\n%.600s\n", function ? "管线建不成" : "编不过", path, error ? error.localizedDescription.UTF8String : "没给原因");
+                        printf("%s %s\n%s\n", function ? "管线建不成" : "编不过", path, why(error).UTF8String);
                     }
                     if (each) printf("每个 %s %.1f 毫秒%s\n", path, took * 1000, pipeline_tried ? [NSString stringWithFormat:@" 管线 %.1f 毫秒", pipeline_took * 1000].UTF8String : "");
                 }

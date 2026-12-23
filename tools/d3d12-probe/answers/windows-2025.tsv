@@ -758,6 +758,8 @@ D3D12/use_alpha_93	close=00000000 wait=0 ffe189xx,e18900xx,0000ffxx,cfa563xx
 D3D12/use_alpha_28_sat	close=00000000 wait=0 10304040,0040bfff,bf0000bf,1c548bdf
 D3D12/use_alpha_88_sat	close=00000000 wait=0 000000xx,000000xx,000000xx,000000xx
 D3D12/use_alpha_88_back	close=00000000 wait=0 996633xx,996633xx,996633xx,996633xx
+D3D12/use_atomic_17_again	close=00000000 wait=0 5:60 6:5f 7:5e 8:5d 0:5 0:6 0:7 0:8
+D3D12/use_atomic_17_in_15_again	close=00000000 wait=0 5:60 6:5f 7:5e 8:5d 0:5 0:6 0:7 0:8
 D3D12/use_atomic_42	close=00000000 wait=0 496 512 528 544 180 183 186 189
 D3D12/use_atomic_42_in_39	close=00000000 wait=0 496 512 528 544 180 183 186 189
 D3D12/info_use_atomic_17	close=00000000 wait=0 1f0:1e0 200:1f0 210:200 220:210 b4:28 b7:27 ba:26 bd:25
@@ -903,6 +905,73 @@ D3D12/swap_hook	self=1 present1_present=0 present_present1=0 resize1_resize=0 re
 D3D12/swap_hook_make	create_hwnd=0 hwnd_create=0 factory_2=0 factory1_2=0 factory_1=0 made=00000000/00000000/00000000/00000000
 D3D12/factory_old	direct1=80004002 query1=80004002 query2=00000000 query4=00000000 adapter1=00000000
 D3D12/info_hook_start	known=0 all=66
+D3D12/format_planes	one=103 other: 19:2 20:2 21:2 22:2 44:2 45:2 46:2 47:2 103:2 104:2 105:2 110:2
+D3D12/format_planes_bad	 66:57/77 116:57/77 117:57/77 118:57/77 119:57/77 120:57/77 121:57/77 122:57/77 123:57/77 124:57/77 125:57/77 126:57/77 127:57/77 128:57/77 129:57/77 130:57/77 131:57/77 132:57/77
+D3D12/samples_28	 0:80004005/0 1:00000000/1 3:00000000/0 32:00000000/0 33:80004005/0
+D3D12/info_samples_28	 2:00000000/1 4:00000000/1 8:00000000/1 16:00000000/1
+D3D12/samples_10	 0:80004005/0 1:00000000/1 3:00000000/0 32:00000000/0 33:80004005/0
+D3D12/info_samples_10	 2:00000000/1 4:00000000/1 8:00000000/1 16:00000000/1
+D3D12/samples_42	 0:80004005/0 1:00000000/1 3:00000000/0 32:00000000/0 33:80004005/0
+D3D12/info_samples_42	 2:00000000/1 4:00000000/1 8:00000000/1 16:00000000/1
+D3D12/samples_40	 0:80004005/0 1:00000000/1 3:00000000/0 32:00000000/0 33:80004005/0
+D3D12/info_samples_40	 2:00000000/1 4:00000000/1 8:00000000/1 16:00000000/1
+D3D12/samples_45	 0:80004005/0 1:00000000/1 3:00000000/0 32:00000000/0 33:80004005/0
+D3D12/info_samples_45	 2:00000000/1 4:00000000/1 8:00000000/1 16:00000000/1
+D3D12/samples_71	 0:80004005/0 1:00000000/1 3:00000000/0 32:00000000/0 33:80004005/0
+D3D12/info_samples_71	 2:00000000/0 4:00000000/0 8:00000000/0 16:00000000/0
+D3D12/samples_27	 0:80004005/0 1:00000000/1 3:00000000/0 32:00000000/0 33:80004005/0
+D3D12/info_samples_27	 2:00000000/1 4:00000000/1 8:00000000/1 16:00000000/1
+D3D12/samples_0	 0:80004005/0 1:00000000/1 3:00000000/0 32:00000000/0 33:80004005/0
+D3D12/info_samples_0	 2:00000000/0 4:00000000/0 8:00000000/0 16:00000000/0
+D3D12/samples_200	 0:80004005/77 1:80004005/77 3:80004005/77 32:80004005/77 33:80004005/77
+D3D12/info_samples_200	 2:80004005/77 4:80004005/77 8:80004005/77 16:80004005/77
+D3D12/features_more	priority=00000000/1 global=00000000 cache=00000000 serialization=00000000 cross=00000000 protected=00000000 options8=00000000 options10=00000000
+D3D12/info_features_more	global=1 cache=63 serialization=a cross=0/0 protected=0 unaligned=1 rates=0/0
+D3D12/options1_states	expanded=1
+D3D12/resident	make=00000000 evict=00000000 again=00000000 enqueue=00000000 fence=5
+D3D12/info_heap_properties	uma=1 coherent=1 1:4/1/1/1/1 2:4/3/1/1/1 3:4/3/1/1/1
+D3D12/custom_texture	make=00000000 map=00000000 write=00000000 read=00000000 same=1
+D3D12/newer_ways	has4=1 has8=1 list=00000000 close=80004005 reset=00000000 committed1=00000000 heap1=00000000 committed2=00000000 placed1=00000000 same_size=1
+D3D12/info_newer_ways	has10=1 committed3=00000000
+D3D12/bundle_draw	close=00000000 wait=0 covered=231 yellow=231 (20,44)=0,0,0 (44,44)=0,0,0 (20,20)=0,0,0 (44,20)=0,0,0 (32,32)=0,0,0 (60,4)=0,0,0 removed=00000000
+D3D12/bundle_after	close=00000000 wait=0 covered=462 yellow=462 (20,44)=0,0,0 (44,44)=0,0,0 (20,20)=0,0,0 (44,20)=255,255,0 (32,32)=0,0,0 (60,4)=0,0,0 removed=00000000
+D3D12/predicate_zero_0	close=00000000 wait=0 covered=231 yellow=231 (20,44)=0,0,0 (44,44)=0,0,0 (20,20)=0,0,0 (44,20)=255,255,0 (32,32)=0,0,0 (60,4)=0,0,0 removed=00000000
+D3D12/predicate_zero_1	close=00000000 wait=0 covered=462 yellow=462 (20,44)=0,0,0 (44,44)=0,0,0 (20,20)=0,0,0 (44,20)=255,255,0 (32,32)=0,0,0 (60,4)=0,0,0 removed=00000000
+D3D12/predicate_zero_2	close=00000000 wait=0 covered=462 yellow=462 (20,44)=0,0,0 (44,44)=0,0,0 (20,20)=0,0,0 (44,20)=255,255,0 (32,32)=0,0,0 (60,4)=0,0,0 removed=00000000
+D3D12/predicate_not_0	close=00000000 wait=0 covered=462 yellow=462 (20,44)=0,0,0 (44,44)=0,0,0 (20,20)=0,0,0 (44,20)=255,255,0 (32,32)=0,0,0 (60,4)=0,0,0 removed=00000000
+D3D12/predicate_not_1	close=00000000 wait=0 covered=231 yellow=231 (20,44)=0,0,0 (44,44)=0,0,0 (20,20)=0,0,0 (44,20)=255,255,0 (32,32)=0,0,0 (60,4)=0,0,0 removed=00000000
+D3D12/predicate_not_2	close=00000000 wait=0 covered=231 yellow=231 (20,44)=0,0,0 (44,44)=0,0,0 (20,20)=0,0,0 (44,20)=255,255,0 (32,32)=0,0,0 (60,4)=0,0,0 removed=00000000
+D3D12/predicate_clear_0	close=00000000 wait=0 covered=0 yellow=0 (20,44)=0,0,0 (44,44)=0,0,0 (20,20)=0,0,0 (44,20)=0,0,0 (32,32)=0,0,0 (60,4)=0,0,0 removed=00000000
+D3D12/predicate_clear_1	close=00000000 wait=0 covered=4096 yellow=4096 (20,44)=255,255,0 (44,44)=255,255,0 (20,20)=255,255,0 (44,20)=255,255,0 (32,32)=255,255,0 (60,4)=255,255,0 removed=00000000
+D3D12/samples_make	four=00000000 three=80070057 mips=80070057 no_target=80070057 pipeline=00000000 masked=00000000
+D3D12/samples_resolve	close=00000000 wait=0 none=3590 one=0 two=44 three=0 all=462 removed=00000000
+D3D12/samples_mask	close=00000000 wait=0 none=3590 one=44 two=462 three=0 all=0 removed=00000000
+D3D12/samples_region	close=00000000 wait=0 none=3843 one=0 two=22 three=0 all=231 removed=00000000
+D3D12/samples_mask_other	close=00000000 wait=0 none=3590 one=0 two=44 three=462 all=0 removed=00000000
+D3D12/samples_align	64/0=4194304 64/65536=65536 64/4194304=4194304 1024/0=4194304 1024/65536=65536 1024/4194304=4194304
+D3D12/samples_read_make	four=00000000 each=00000000 root=00000000 count=00000000
+D3D12/samples_read	close=00000000 wait=0 hits=462,462,506,506 where=1057518,1057518,1147608,1147608 size=64x64x4 removed=00000000
+D3D12/samples_each	close=00000000 wait=0 inside=160,64,128,255 outside=0,0,0,255
+D3D12/bundle_topology	close=00000000 wait=0 covered=462 yellow=462 (20,44)=0,0,0 (44,44)=0,0,0 (20,20)=0,0,0 (44,20)=255,255,0 (32,32)=0,0,0 (60,4)=0,0,0 removed=00000000
+D3D12/info_wave_size	min=4 max=4 4=00000000 32=80070057 64=80070057
+D3D12/wave_size	fit=00000000 unfit=80070057 right=1
+D3D12/rects_color	close=00000000 wait=0 covered=316 yellow=316 (20,44)=0,0,0 (44,44)=0,0,0 (20,20)=255,255,0 (44,20)=0,0,0 (32,32)=0,0,0 (60,4)=0,0,0 removed=00000000
+D3D12/rects_between	close=00000000 wait=0 covered=276 yellow=276 (20,44)=0,0,0 (44,44)=0,0,0 (20,20)=0,0,0 (44,20)=255,255,0 (32,32)=0,0,0 (60,4)=0,0,0 removed=00000000
+D3D12/rects_depth	close=00000000 wait=0 depth=100+3996 stencil=200+3896 removed=00000000
+D3D12/rects_layers	close=00000000 wait=0 hit=0,0,0,168,0,168
+D3D12/rects_uint	five=3840 seven=256
+D3D12/rects_srgb	whole=188,137,0,128 rect=188,137,0,128 outside=0,0,0,255
+D3D12/rects_samples	close=00000000 wait=0 covered=256 yellow=256 (20,44)=0,0,0 (44,44)=0,0,0 (20,20)=255,255,0 (44,20)=0,0,0 (32,32)=0,0,0 (60,4)=0,0,0 removed=00000000
+D3D12/planar_layout_d32s8	0:40x20/f39/512/20/160 10240:20x10/f39/512/10/80 15360:40x20/f39/512/20/160 25600:20x10/f39/512/10/80 30720:40x20/f60/512/20/40 40960:20x10/f60/512/10/20 46080:40x20/f60/512/20/40 56320:20x10/f60/512/10/20 total=60948
+D3D12/planar_layout_r32g8	0:40x20/f39/512/20/160 10240:20x10/f39/512/10/80 15360:40x20/f39/512/20/160 25600:20x10/f39/512/10/80 30720:40x20/f60/512/20/40 40960:20x10/f60/512/10/20 46080:40x20/f60/512/20/40 56320:20x10/f60/512/10/20 total=60948
+D3D12/planar_layout_d24s8	0:40x20/f39/512/20/160 10240:20x10/f39/512/10/80 15360:40x20/f39/512/20/160 25600:20x10/f39/512/10/80 30720:40x20/f60/512/20/40 40960:20x10/f60/512/10/20 46080:40x20/f60/512/20/40 56320:20x10/f60/512/10/20 total=60948
+D3D12/planar_layout_r24g8	0:40x20/f39/512/20/160 10240:20x10/f39/512/10/80 15360:40x20/f39/512/20/160 25600:20x10/f39/512/10/80 30720:40x20/f60/512/20/40 40960:20x10/f60/512/10/20 46080:40x20/f60/512/20/40 56320:20x10/f60/512/10/20 total=60948
+D3D12/planar_layout_wide	1024 512 at=20480 total=30408
+D3D12/planar_layout_wider	2560 1024 at=51200 total=71256
+D3D12/planar_d24	close=00000000 wait=0 half=00800000 one=00ffffff wrote=00400000,00ffffff,00000001,00000000 stencil=ab removed=00000000
+D3D12/planar_d24_plain	close=00000000 wait=0 out=00800000,00ffffff in=00400000,00ffffff,00000003 stencil=cd removed=00000000
+D3D12/planar_copy	close=00000000 wait=0 a=50,50,50,25,3/102,3,3,3 b=25,25,25,25,9/9,9,9,3 plain=50 removed=00000000
+D3D12/pass_draw	close=00000000 wait=0 covered=4096 yellow=462 (20,44)=0,0,255 (44,44)=0,0,255 (20,20)=0,0,255 (44,20)=255,255,0 (32,32)=0,0,255 (60,4)=0,0,255 removed=00000000
 D3D12/stream_rules	graphics=00000000 qi=00000000 compute=00000000 empty=80070057 root_only=80070057 both=80070057 twice=80070057 unknown=80070057 node2=80070057 node1=00000000 cut=00000000 no_vs=80070057 full=00000000 bad_flags=80070057
 D3D12/stream_rules2	cut_header=00000000 cut_type=00000000 debug_flags=80070057
 D3D12/stream_draw	close=00000000 wait=0 covered=410 yellow=0 (20,44)=255,0,0 (44,44)=0,0,0 (20,20)=0,0,0 (44,20)=0,0,0 (32,32)=0,0,0 (60,4)=0,0,0 removed=00000000
@@ -985,5 +1054,584 @@ D3D12/cast_4	close=00000000 wait=0 flip=7fffffff mask=0fffffff float=bf800000,bf
 D3D12/cast_5	close=00000000 wait=0 flip=00000000 mask=0fffffff float=bf800000,bf800000 wide=00000000fffffffe odd=0 bit=00000000
 D3D12/cast_6	close=00000000 wait=0 flip=fff80000 mask=0fffffff float=bf800000,bf800000 wide=000000000007fffe odd=0 bit=00000000
 D3D12/cast_7	close=00000000 wait=0 flip=00080000 mask=00000000 float=00000000,00000000 wide=0000000000080000 odd=0 bit=00000000
+D3D12/use_msload_2	4096/0/4096/4096,4096/4096/0/4096,4096/0/4096/0,0/0/4096/4096
+D3D12/use_resolve_2	0000403f0000803e0000403f0000403f
+D3D12/use_msload_3	1/10/3/1,2/9/7/2,3/8/5/3,4/7/9/0
+D3D12/use_msload_4	1/-10/3/1,-2/9/-7/2,3/-8/5/-3,-4/7/9/0
+D3D12/use_msload_6	4096/0/4096/4096,4096/4096/0/4096,4096/0/4096/4096,0/0/4096/4096
+D3D12/use_resolve_6	0000403f0000803e0000403f
+D3D12/use_msload_7	1/10/3/1,2/9/7/1,3/8/5/1,4/7/9/1
+D3D12/use_msload_8	1/-10/3/1,-2/9/-7/1,3/-8/5/1,-4/7/9/1
+D3D12/use_msload_10	4096/0/4096/4096,4096/4096/0/4096,4096/0/4096/0,0/0/4096/4096
+D3D12/use_resolve_10	003a0034003a003a
+D3D12/use_msload_11	4096/0/4096/4096,4096/4096/0/4096,4096/0/4096/0,0/0/4096/4096
+D3D12/use_resolve_11	ffbf0040ffbfffbf
+D3D12/use_msload_12	1/10/3/1,2/9/7/2,3/8/5/3,4/7/9/0
+D3D12/use_msload_13	4096/0/4096/4096,4096/4096/0/4096,4096/0/4096/0,0/0/4096/4096
+D3D12/use_resolve_13	ff5f0020ff5fff5f
+D3D12/use_msload_14	1/-10/3/1,-2/9/-7/2,3/-8/5/-3,-4/7/9/0
+D3D12/use_msload_16	4096/0/0/4096,4096/4096/0/4096,4096/0/0/4096,0/0/0/4096
+D3D12/use_resolve_16	0000403f0000803e
+D3D12/use_msload_17	1/10/0/1,2/9/0/1,3/8/0/1,4/7/0/1
+D3D12/use_msload_18	1/-10/0/1,-2/9/0/1,3/-8/0/1,-4/7/0/1
+D3D12/use_msload_24	4096/0/4096/4096,4096/4096/0/4096,4096/0/4096/0,0/0/4096/4096
+D3D12/use_resolve_24	ff02f4af
+D3D12/use_msload_25	1/10/3/1,2/9/7/2,3/8/5/3,4/7/9/0
+D3D12/use_msload_26	4096/0/4096/4096,4096/4096/0/4096,4096/0/4096/4096,0/0/4096/4096
+D3D12/use_resolve_26	a0031a74
+D3D12/use_msload_28	4096/0/4096/4096,4096/4096/0/4096,4096/0/4096/0,0/0/4096/4096
+D3D12/use_resolve_28	bf40bfbf
+D3D12/use_msload_29	4096/0/4096/4096,4096/4096/0/4096,4096/0/4096/0,0/0/4096/4096
+D3D12/use_resolve_29	e189e1bf
+D3D12/use_msload_30	1/10/3/1,2/9/7/2,3/8/5/3,4/7/9/0
+D3D12/use_msload_31	4096/0/4096/4096,4096/4096/0/4096,4096/0/4096/0,0/0/4096/4096
+D3D12/use_resolve_31	5f205f5f
+D3D12/use_msload_32	1/-10/3/1,-2/9/-7/2,3/-8/5/-3,-4/7/9/0
+D3D12/use_msload_34	4096/0/0/4096,4096/4096/0/4096,4096/0/0/4096,0/0/0/4096
+D3D12/use_resolve_34	003a0034
+D3D12/use_msload_35	4096/0/0/4096,4096/4096/0/4096,4096/0/0/4096,0/0/0/4096
+D3D12/use_resolve_35	ffbf0040
+D3D12/use_msload_36	1/10/0/1,2/9/0/1,3/8/0/1,4/7/0/1
+D3D12/use_msload_37	4096/0/0/4096,4096/4096/0/4096,4096/0/0/4096,0/0/0/4096
+D3D12/use_resolve_37	ff5f0020
+D3D12/use_msload_38	1/-10/0/1,-2/9/0/1,3/-8/0/1,-4/7/0/1
+D3D12/use_msload_41	4096/0/0/4096,4096/0/0/4096,4096/0/0/4096,0/0/0/4096
+D3D12/use_resolve_41	0000403f
+D3D12/use_msload_42	1/0/0/1,2/0/0/1,3/0/0/1,4/0/0/1
+D3D12/use_msload_43	1/0/0/1,-2/0/0/1,3/0/0/1,-4/0/0/1
+D3D12/use_msload_49	4096/0/0/4096,4096/4096/0/4096,4096/0/0/4096,0/0/0/4096
+D3D12/use_resolve_49	bf40
+D3D12/use_msload_50	1/10/0/1,2/9/0/1,3/8/0/1,4/7/0/1
+D3D12/use_msload_51	4096/0/0/4096,4096/4096/0/4096,4096/0/0/4096,0/0/0/4096
+D3D12/use_resolve_51	5f20
+D3D12/use_msload_52	1/-10/0/1,-2/9/0/1,3/-8/0/1,-4/7/0/1
+D3D12/use_msload_54	4096/0/0/4096,4096/0/0/4096,4096/0/0/4096,0/0/0/4096
+D3D12/use_resolve_54	003a
+D3D12/use_msload_56	4096/0/0/4096,4096/0/0/4096,4096/0/0/4096,0/0/0/4096
+D3D12/use_resolve_56	ffbf
+D3D12/use_msload_57	1/0/0/1,2/0/0/1,3/0/0/1,4/0/0/1
+D3D12/use_msload_58	4096/0/0/4096,4096/0/0/4096,4096/0/0/4096,0/0/0/4096
+D3D12/use_resolve_58	ff5f
+D3D12/use_msload_59	1/0/0/1,-2/0/0/1,3/0/0/1,-4/0/0/1
+D3D12/use_msload_61	4096/0/0/4096,4096/0/0/4096,4096/0/0/4096,0/0/0/4096
+D3D12/use_resolve_61	bf
+D3D12/use_msload_62	1/0/0/1,2/0/0/1,3/0/0/1,4/0/0/1
+D3D12/use_msload_63	4096/0/0/4096,4096/0/0/4096,4096/0/0/4096,0/0/0/4096
+D3D12/use_resolve_63	5f
+D3D12/use_msload_64	1/0/0/1,-2/0/0/1,3/0/0/1,-4/0/0/1
+D3D12/use_msload_65	0/0/0/4096,0/0/0/4096,0/0/0/0,0/0/0/4096
+D3D12/use_resolve_65	bf
+D3D12/use_msload_67	4096/0/4096/4096,4096/4096/0/4096,4096/0/4096/4096,0/0/4096/4096
+D3D12/use_resolve_67	8001017e
+D3D12/use_msload_85	4096/0/4096/4096,4096/4096/0/4096,4096/0/4096/4096,0/0/4096/4096
+D3D12/use_resolve_85	17ba
+D3D12/use_msload_86	4096/0/4096/4096,4096/4096/0/4096,4096/0/4096/0,0/0/4096/4096
+D3D12/use_resolve_86	17dd
+D3D12/use_msload_87	4096/0/4096/4096,4096/4096/0/4096,4096/0/4096/0,0/0/4096/4096
+D3D12/use_resolve_87	bf40bfbf
+D3D12/use_msload_88	4096/0/4096/4096,4096/4096/0/4096,4096/0/4096/4096,0/0/4096/4096
+D3D12/use_resolve_88	bf40bfxx
+D3D12/use_msload_91	4096/0/4096/4096,4096/4096/0/4096,4096/0/4096/0,0/0/4096/4096
+D3D12/use_resolve_91	e189e1bf
+D3D12/use_msload_93	4096/0/4096/4096,4096/4096/0/4096,4096/0/4096/4096,0/0/4096/4096
+D3D12/use_resolve_93	e189e1xx
+D3D12/use_msload_115	4096/0/4096/4096,4096/4096/0/4096,4096/0/4096/0,0/0/4096/4096
+D3D12/use_resolve_115	4bbb
+D3D12/use_msload_191	4096/0/4096/4096,4096/4096/0/4096,4096/0/4096/0,0/0/4096/4096
+D3D12/use_resolve_191	bbb4
+D3D12/many_deep_d32s8	512/7,2048/200,1024/3,3584/90
+D3D12/many_plane_d32s8	depth=512/99,2048/99,1024/99,3584/99 stencil=256/7,256/200,256/3,256/90
+D3D12/many_deepest_d32s8	min=512,512 max=3584,3584 average=1792,1792
+D3D12/many_deepest_part_d32s8	min=512,256 max=3584,256 average=1792,256
+D3D12/many_deepest_as_d32s8	min=512,512 max=3584,3584
+D3D12/many_stencil_only_d32s8	min=3,3 max=200,200
+D3D12/many_deep_d24s8	512/7,2048/200,1024/3,3584/90
+D3D12/many_plane_d24s8	depth=512/99,2048/99,1024/99,3584/99 stencil=256/7,256/200,256/3,256/90
+D3D12/many_deepest_d24s8	min=512,512 max=3584,3584 average=1792,1792
+D3D12/many_deepest_part_d24s8	min=512,256 max=3584,256 average=1792,256
+D3D12/many_deepest_as_d24s8	min=512,512 max=3584,3584
+D3D12/many_stencil_only_d24s8	min=3,3 max=200,200
+D3D12/many_deep_d32	512,2048,1024,3584
+D3D12/many_plane_d32	depth=512,2048,1024,3584
+D3D12/many_deepest_d32	min=512,512 max=3584,3584 average=1792,1792
+D3D12/many_deepest_part_d32	min=512,256 max=3584,256 average=1792,256
+D3D12/many_deep_d16	512,2048,1024,3584
+D3D12/many_plane_d16	depth=512,2048,1024,3584
+D3D12/many_deepest_d16	min=512,512 max=3584,3584 average=1792,1792
+D3D12/many_deepest_part_d16	min=512,256 max=3584,256 average=1792,256
+D3D12/many_color_min	00000000
+D3D12/many_color_max	ffffffff
+D3D12/many_color_min_uint	01000000
+D3D12/many_color_max_sint	03000000
+D3D12/many_color_max_float	003c003c003c003c
+D3D12/many_typeless	bf40bfbf
+D3D12/many_typeless_srgb	e189e1bf
+D3D12/many_typeless_bare	e189e1bf
+D3D12/many_layered	bf40bfbf
+D3D12/many_layered_target	bf40bfbf
+D3D12/many_layered_max	ffffffff
+D3D12/many_deep_to_color_max	0000803e
+D3D12/many_deep_to_color_min	0000803e
+D3D12/many_deep_to_color_average	0000803e
+D3D12/many_deep_to_color_16	0040
+D3D12/many_mips_zero	hr=80070057 mips=0
+D3D12/many_place	1536/512/2080/4096,3584/1536/2112/4096,512/2560/1984/4096,2560/3584/2016/4096
+D3D12/many_place_plain	2048/2048/2048/0,2048/2048/2048/4096,2048/2048/2048/8192,2048/2048/2048/12288
+D3D12/many_place_middle	2048/2048/2048/4096,2048/2048/2048/4096,2048/2048/2048/4096,2048/2048/2048/4096
+D3D12/many_cover	0/0/0/0,4096/4096/0/4096,4096/4096/0/4096,0/0/0/0 right=2,0,2
+D3D12/many_cover_masked	0/0/0/0,0/0/0/0,4096/4096/0/4096,0/0/0/0 right=1,0,1
+D3D12/many_mask_none	0/0/0/0,0/0/0/0,0/0/0/0,0/0/0/0
+D3D12/many_empty	0/0/0/0,0/0/0/0,0/0/0/0,0/0/0/0
+D3D12/mask_count	count=36/0/0 seen=128 deep=2048,2048,2048,2048 color=4096,4096,4096,4096
+D3D12/mask_count_none	count=0/0/0 seen=0 deep=4096,4096,4096,4096 color=0,0,0,0
+D3D12/mask_count_some	count=28/0/0 seen=28 deep=4096,2048,4096,4096 color=0,4096,0,0
+D3D12/mask_count_one	count=28/0/0 seen=28 deep=2048 color=255
+D3D12/mask_count_one_none	count=0/0/0 seen=0 deep=4096 color=0
+D3D12/mask_count_one_high	count=0/0/0 seen=0 deep=4096 color=0
+D3D12/mask_early	count=36/0/0 seen=128 deep=2048,2048,2048,2048 color=4096,4096,4096,4096
+D3D12/mask_early_none	count=0/0/0 seen=0 deep=4096,4096,4096,4096 color=0,0,0,0
+D3D12/mask_early_plain	count=0/0/0 seen=128 deep=2048,2048,2048,2048 color=4096,4096,4096,4096
+D3D12/mask_early_plain_none	count=0/0/0 seen=0 deep=4096,4096,4096,4096 color=0,0,0,0
+D3D12/mask_early_plain_some	count=0/0/0 seen=64 deep=4096,2048,2048,4096 color=0,4096,4096,0
+D3D12/mask_early_plain_one_none	count=0/0/0 seen=0 deep=4096 color=0
+D3D12/mask_early_gone_plain	count=0/0/0 seen=128 deep=2048,2048,2048,2048 color=0,0,0,0
+D3D12/mask_early_gone_plain_one	count=0/0/0 seen=28 deep=2048 color=0
+D3D12/mask_cover	count=36/15/128 seen=128 deep=2048,2048,2048,2048 color=4096,4096,4096,4096
+D3D12/mask_cover_some	count=36/6/64 seen=64 deep=4096,2048,2048,4096 color=0,4096,4096,0
+D3D12/mask_cover_one	count=28/1/28 seen=28 deep=2048 color=255
+D3D12/mask_each	count=128/15/0 seen=128 deep=2048,2048,2048,2048 color=4096,4096,4096,4096
+D3D12/mask_each_some	count=72/5/0 seen=72 deep=2048,4096,2048,4096 color=4096,0,4096,0
+D3D12/mask_each_cover	count=128/15/480 seen=128 deep=2048,2048,2048,2048 color=4096,4096,4096,4096
+D3D12/mask_each_cover_some	count=72/5/144 seen=72 deep=2048,4096,2048,4096 color=4096,0,4096,0
+D3D12/mask_alone	count=28/0/0 seen=28 deep=4096 color=0
+D3D12/mask_alone_none	count=28/0/0 seen=28 deep=4096 color=0
+D3D12/mask_gone	count=21/0/0 seen=72 deep=4096,4096,4096,4096 color=0,0,0,0
+D3D12/mask_gone_some	count=21/0/0 seen=36 deep=4096,4096,4096,4096 color=0,0,0,0
+D3D12/mask_gone_early	count=21/0/0 seen=128 deep=2048,2048,2048,2048 color=0,0,0,0
+D3D12/mask_got	count=36/630/0 seen=128 deep=2048,2048,2048,2048 color=4096,4096,4096,4096
+D3D12/mask_got_some	count=36/630/0 seen=64 deep=4096,2048,2048,4096 color=0,4096,4096,0
+D3D12/mask_put	put=36 seen=128 deep=2048,2048,2048,2048 color=4096,4096,4096,4096
+D3D12/mask_put_some	put=28 seen=28 deep=4096,2048,4096,4096 color=0,4096,0,0
+D3D12/mask_middle	count=0/0/0 seen=128 deep=2048,2048,2048,2048 color=2048/2048,2048/2048,2048/2048,2048/2048
+D3D12/mask_middle_some	count=0/0/0 seen=28 deep=4096,2048,4096,4096 color=0/0,3584/1536,0/0,0/0
+D3D12/mask_middle_last	count=0/0/0 seen=28 deep=4096,4096,4096,2048 color=0/0,0/0,0/0,2560/3584
+D3D12/mask_middle_two	count=0/0/0 seen=64 deep=4096,4096,2048,2048 color=0/0,0/0,512/2560,512/2560
+D3D12/mask_alpha	count=0/0/0 seen=92 deep=2048,2048,4096,2048 color=4096,4096,0,4096
+D3D12/mask_alpha_some	count=0/0/0 seen=64 deep=2048,2048,4096,4096 color=4096,4096,0,0
+D3D12/mask_early_out	count=0/0/0 seen=128 deep=2048,2048,2048,2048 color=4096,4096,0,4096
+D3D12/mask_early_out_some	count=0/0/0 seen=64 deep=4096,2048,2048,4096 color=0,4096,0,0
+D3D12/mask_early_faint	count=0/0/0 seen=128 deep=2048,2048,2048,2048 color=0,0,0,0
+D3D12/mask_early_faint_some	count=0/0/0 seen=64 deep=4096,2048,2048,4096 color=0,0,0,0
+D3D12/mask_retry	count=36/0/0 seen=128 deep=2048,2048,2048,2048 color=4096,4096,4096,4096
+D3D12/mask_middle_slope	put=114688 seen=28 deep=4096,2048,4096,4096 color=0,4096,0,0
+D3D12/mask_middle_slope_all	put=145408 seen=128 deep=2048,2048,2048,2048 color=4096,4096,4096,4096
+D3D12/mask_wave	count=36/0/0 seen=128 deep=2048,2048,2048,2048 color=4096,4096,4096,4096
+D3D12/mask_wave_some	count=36/0/0 seen=64 deep=4096,2048,2048,4096 color=0,4096,4096,0
+D3D12/mask_wave_one	count=28/0/0 seen=28 deep=2048 color=255
+D3D12/mask_half_cover	count=36/15/128 seen=64 deep=1024,2048,2048,1024 color=0,4096,4096,0
+D3D12/mask_half_cover_early	count=36/15/128 seen=64 deep=1024,2048,2048,1024 color=0,4096,4096,0
+D3D12/mask_half_shown	count=0/0/0 seen=64 deep=1024,2048,2048,1024 color=0,4096,4096,0
+D3D12/mask_half_shown_early	count=0/0/0 seen=64 deep=1024,2048,2048,1024 color=0,4096,4096,0
+D3D12/mask_half_count_early	count=36/0/0 seen=64 deep=1024,2048,2048,1024 color=0,4096,4096,0
+D3D12/mask_forced	count=36/15/128 seen=128 deep=4096 color=0
+D3D12/mask_forced_eight	count=36/255/248 seen=248 deep=4096 color=0
+D3D12/mask_forced_shown	count=36/15/128 seen=128 deep=4096 color=255
+D3D12/mask_forced_some	count=36/15/128 seen=0 deep=4096 color=0
+D3D12/bare_four	count=36/15/128 seen=128
+D3D12/bare_switch	count=64/15/156 seen=156
+D3D12/bare_switch_back	count=64/15/156 seen=156
+D3D12/bare_grow	count=34/1/34 seen=34
+D3D12/bare_shrink	count=34/1/34 seen=34
+D3D12/bare_null	count=28/1/28 seen=28
+D3D12/condition_0	close=00000000 wait=0 dispatch=0 copy=0 clear=0 query=0 lit=0 removed=00000000
+D3D12/condition_1	close=00000000 wait=0 dispatch=77 copy=55 clear=9 query=1 lit=487 removed=00000000
+D3D12/condition_2	close=00000000 wait=0 dispatch=0 copy=0 clear=0 query=0 lit=0 removed=00000000
+D3D12/condition_3	close=00000000 wait=0 dispatch=77 copy=55 clear=9 query=231 lit=487 removed=00000000
+D3D12/condition_4	close=00000000 wait=0 dispatch=77 copy=55 clear=9 query=0 lit=487 removed=00000000
+D3D12/condition_5	close=00000000 wait=0 dispatch=0 copy=0 clear=0 query=231 lit=0 removed=00000000
+D3D12/pass_resume_clear	close=00000000 wait=0 covered=462 yellow=462 (20,44)=0,0,0 (44,44)=0,0,0 (20,20)=0,0,0 (44,20)=255,255,0 (32,32)=0,0,0 (60,4)=0,0,0 removed=00000000
+D3D12/pass_resume_keep	close=00000000 wait=0 covered=462 yellow=462 (20,44)=0,0,0 (44,44)=0,0,0 (20,20)=0,0,0 (44,20)=255,255,0 (32,32)=0,0,0 (60,4)=0,0,0 removed=00000000
+D3D12/pass_no_access_first	close=00000000 wait=0 covered=0 yellow=0 (20,44)=0,0,0 (44,44)=0,0,0 (20,20)=0,0,0 (44,20)=0,0,0 (32,32)=0,0,0 (60,4)=0,0,0 removed=00000000
+D3D12/pass_no_access_second	close=00000000 wait=0 covered=231 yellow=231 (20,44)=0,0,0 (44,44)=0,0,0 (20,20)=0,0,0 (44,20)=0,0,0 (32,32)=0,0,0 (60,4)=0,0,0 removed=00000000
+D3D12/pass_resolve_color	close=00000000 wait=0 covered=253 yellow=231 (20,44)=0,0,0 (44,44)=0,0,0 (20,20)=0,0,0 (44,20)=0,0,0 (32,32)=0,0,0 (60,4)=0,0,0 removed=00000000
+D3D12/pass_resolve_deep	close=00000000 wait=0 depth=506+3590 stencil=506+3590 removed=00000000
+D3D12/bundle_moved	close=00000000 wait=0 covered=286 yellow=286 (20,44)=0,0,0 (44,44)=0,0,0 (20,20)=0,0,0 (44,20)=0,0,0 (32,32)=0,0,0 (60,4)=0,0,0 removed=00000000
+D3D12/arrays_cs_sample	4e,77,a4,0,4e,77,a4,0
+D3D12/arrays_cs_structured	1f5,1ff,209,213,1f5,1ff,209,213
+D3D12/arrays_cs_raw	2328,2349,232a,234b,232c,234d,232e,234f
+D3D12/arrays_cs_typed	30,26272425,32,2e2f2c2d,3c,16171415,3e,1e1f1c1d
+D3D12/arrays_cs_constants	46,47,48,46,47,48,46,47
+D3D12/arrays_cs_fixed_texture	6e,72,6e,72,6e,72,6e,72
+D3D12/arrays_cs_fixed_buffers	2f06,2f06,2f06,2f06,2f06,2f06,2f06,2f06
+D3D12/arrays_cs_same_texture	70,74,70,74,70,74,70,74
+D3D12/arrays_cs_sizes	8040804,8040804,8040804,8040804,8040804,8040804,8040804,8040804
+D3D12/arrays_cs_raw_size	20030,20030,20030,20030,20030,20030,20030,20030
+D3D12/arrays_cs_add	1,1,1,1,1,1,1,1
+D3D12/arrays_cs_end	600d0000,600d0001,600d0002,600d0003,600d0004,600d0005,600d0006,600d0007
+D3D12/arrays_cs_written	300,302,304,306,301,303,305,307,36
+D3D12/arrays_cs_pictures	100,0,0,103,0,0,106,0 0,0,0,0,0,0,0,0 0,101,0,0,104,0,0,107 200,201,202,203,204,205,206,207 0,0,102,0,0,105,0,0 0,0,0,0,0,0,0,0
+D3D12/arrays_cs66_sample	4e,77,a4,0,4e,77,a4,0
+D3D12/arrays_cs66_structured	1f5,1ff,209,213,1f5,1ff,209,213
+D3D12/arrays_cs66_raw	2328,2349,232a,234b,232c,234d,232e,234f
+D3D12/arrays_cs66_typed	30,26272425,32,2e2f2c2d,3c,16171415,3e,1e1f1c1d
+D3D12/arrays_cs66_constants	46,47,48,46,47,48,46,47
+D3D12/arrays_cs66_fixed_texture	6e,72,6e,72,6e,72,6e,72
+D3D12/arrays_cs66_fixed_buffers	2f06,2f06,2f06,2f06,2f06,2f06,2f06,2f06
+D3D12/arrays_cs66_same_texture	70,74,70,74,70,74,70,74
+D3D12/arrays_cs66_sizes	8040804,8040804,8040804,8040804,8040804,8040804,8040804,8040804
+D3D12/arrays_cs66_raw_size	20030,20030,20030,20030,20030,20030,20030,20030
+D3D12/arrays_cs66_add	1,1,1,1,1,1,1,1
+D3D12/arrays_cs66_end	600d0000,600d0001,600d0002,600d0003,600d0004,600d0005,600d0006,600d0007
+D3D12/arrays_cs66_written	300,302,304,306,301,303,305,307,36
+D3D12/arrays_cs66_pictures	100,0,0,103,0,0,106,0 0,0,0,0,0,0,0,0 0,101,0,0,104,0,0,107 200,201,202,203,204,205,206,207 0,0,102,0,0,105,0,0 0,0,0,0,0,0,0,0
+D3D12/arrays_draw	70,118,160,16 close=00000000 wait=0
+D3D12/usual_compare_0	sample=0/0/0 layer=1/1/1 zero=0/0/0 offset=0/0/0
+D3D12/usual_level_0	0/32 -32/32
+D3D12/usual_mip_0	sample=0.0 bias=0.0 level=0.5 grad=0.0 fixed=0.3,1.8
+D3D12/usual_compare_1	sample=0/0/0 layer=1/1/1 zero=0/0/0 offset=0/0/0
+D3D12/usual_level_1	0/32 0/32
+D3D12/usual_mip_1	sample=0.0 bias=0.5 level=0.5 grad=0.0 fixed=1.3,1.8
+D3D12/usual_compare_2	sample=2/2/3 layer=3/3/4 zero=8/0/1 offset=2/3/3
+D3D12/usual_level_2	32/32 32/32
+D3D12/usual_mip_2	sample=1.0 bias=1.5 level=0.5 grad=1.0 fixed=2.3,1.8
+D3D12/usual_compare_4	sample=4/5/5 layer=5/6/6 zero=0/1/1 offset=5/5/5
+D3D12/usual_level_4	64/32 64/32
+D3D12/usual_mip_4	sample=2.0 bias=2.5 level=0.5 grad=2.0 fixed=3.3,1.8
+D3D12/usual_compare_8	sample=7/7/7 layer=8/8/8 zero=1/1/1 offset=7/7/7
+D3D12/usual_level_8	96/32 96/32
+D3D12/usual_mip_8	sample=3.0 bias=3.5 level=0.5 grad=3.0 fixed=4.0,1.8
+D3D12/usual_compare_clamped_0	sample=2/2/2 layer=3/3/3 zero=2/2/2 offset=2/2/2
+D3D12/usual_level_clamped_0	24/32 -8/32
+D3D12/usual_mip_clamped_0	sample=0.8 bias=0.8 level=1.3 grad=0.8 fixed=0.3,1.8
+D3D12/usual_compare_clamped_1	sample=2/2/2 layer=3/3/3 zero=2/2/2 offset=2/2/2
+D3D12/usual_level_clamped_1	24/32 24/32
+D3D12/usual_mip_clamped_1	sample=0.8 bias=1.3 level=1.3 grad=0.8 fixed=1.3,1.8
+D3D12/usual_compare_clamped_2	sample=4/4/5 layer=5/5/6 zero=2/2/3 offset=4/5/5
+D3D12/usual_level_clamped_2	56/32 56/32
+D3D12/usual_mip_clamped_2	sample=1.8 bias=2.3 level=1.3 grad=1.8 fixed=2.3,1.8
+D3D12/usual_compare_clamped_4	sample=4/5/5 layer=5/6/6 zero=2/3/3 offset=5/5/5
+D3D12/usual_level_clamped_4	72/32 88/32
+D3D12/usual_mip_clamped_4	sample=2.3 bias=2.3 level=1.3 grad=2.3 fixed=3.3,1.8
+D3D12/usual_compare_clamped_8	sample=5/5/5 layer=6/6/6 zero=3/3/3 offset=5/5/5
+D3D12/usual_level_clamped_8	72/32 120/32
+D3D12/usual_mip_clamped_8	sample=2.3 bias=2.3 level=1.3 grad=2.3 fixed=4.0,1.8
+D3D12/usual_compare_biased_0	sample=2/2/2 layer=3/3/3 zero=4/4/4 offset=2/2/2
+D3D12/usual_level_biased_0	24/32 24/32
+D3D12/usual_mip_biased_0	sample=0.8 bias=1.3 level=2.3 grad=0.8 fixed=0.3,1.8
+D3D12/usual_compare_biased_1	sample=4/4/4 layer=5/5/5 zero=4/4/4 offset=4/4/5
+D3D12/usual_level_biased_1	56/32 56/32
+D3D12/usual_mip_biased_1	sample=1.8 bias=2.3 level=2.3 grad=1.8 fixed=1.3,1.8
+D3D12/usual_compare_biased_2	sample=6/6/7 layer=7/7/8 zero=4/4/5 offset=7/7/7
+D3D12/usual_level_biased_2	88/32 88/32
+D3D12/usual_mip_biased_2	sample=2.8 bias=3.3 level=2.3 grad=2.8 fixed=2.3,1.8
+D3D12/usual_compare_biased_4	sample=8/8/8 layer=8/8/8 zero=4/5/5 offset=8/8/8
+D3D12/usual_level_biased_4	120/32 120/32
+D3D12/usual_mip_biased_4	sample=3.8 bias=4.0 level=2.3 grad=3.8 fixed=3.3,1.8
+D3D12/usual_compare_biased_8	sample=8/8/8 layer=8/8/8 zero=5/5/5 offset=8/8/8
+D3D12/usual_level_biased_8	128/32 152/32
+D3D12/usual_mip_biased_8	sample=4.0 bias=4.0 level=2.3 grad=4.0 fixed=4.0,1.8
+D3D12/usual_gather_compare	3333,1332,1122,0120,0000
+D3D12/usual_count	right=32 edges=0,0 counters=37,16,8 took=2288 close=00000000 wait=0
+D3D12/usual_append	1000,1000,1002,1002,1004,1004,1006,1006,1008,1008,1010,1010,1012,1012,1014,1014
+D3D12/usual_carry	2,d msad=b,16,1d,114 zero=a,13,14,10c plain=8,3
+D3D12/usual_count_many	added=16,16,16 counters=53,32,24
+D3D12/usual_count_clear	inside=32 outside=0
+D3D12/usual_count_null	took=0 piled=0 more=0+0 counters=5,0,28 close=00000000 wait=0 removed=00000000
+D3D12/usual_count_empty	0,0,0,0
+D3D12/usual_append_full	took=2288 piled=32 more=4+0 counters=25,10,8 close=00000000 wait=0 removed=00000000
+D3D12/usual_consume_over	took=92 piled=32 more=4+12 counters=25,10,ffffffe8 close=00000000 wait=0 removed=00000000
+D3D12/usual_crowd	sum=487900 bytes=256 second=4 close=00000000 wait=0
+D3D12/usual_unset_array	600d0 close=00000000 wait=0 removed=00000000
+D3D12/usual_again	raw=256 typed=256 picture=256 lost=0 close=00000000 wait=0
+D3D12/usual_own_picture	5,6,7,8,9,10,11,12
+D3D12/usual_own_typed_loop	6,8,10,12,6,8,10,12
+D3D12/usual_own_colors_loop	5476,5576,5676,5776,5876,5976,6076,6176
+D3D12/usual_own_one_path	0,3,0,7,0,11,0,15
+D3D12/usual_own_then_atomic	3,10013,20023,30033,40043,50053,60063,70073
+D3D12/usual_own_volume	14,16,18,20,22,24,26,28
+D3D12/usual_own_until	5,6,7,8,9,10,11,12
+D3D12/usual_own_barrier	11039,22052,33065,44078,55091,66000,77013,26
+D3D12/usual_own_after_barrier	1,12,23,34,45,56,67,78
+D3D12/straight_picture	5,6,7,8,9,10,11,12
+D3D12/straight_typed	1,4,7,10,13,16,19,22
+D3D12/straight_then_atomic	3,10013,20023,30033,40043,50053,60063,70073
+D3D12/straight_volume	7,8,9,10,11,12,13,14
+D3D12/straight_pair_other	0,0,0,0,0,0,0,0
+D3D12/straight_pair	100,101,102,103,104,105,106,107
+D3D12/straight_heap_read_only	9,8,7,6,5,4,3,2
+D3D12/straight_heap_after	40,41,42,43,44,45,46,47
+D3D12/straight_heap_other	70,71,72,73,74,75,76,77
+D3D12/last_own_turns	made=00000000 close=00000000 wait=0 picture=0,0,0,0,0 typed=0,0,0,0,0 quiet=0,0 rows=0,0,0,0,0,0 heap=0,0,0 group=0,0 last=0
+D3D12/last_own_turns_wide	0,0,0,0,0,0,0,0,0,0
+D3D12/last_own_turns_raw64	0,0,0,0
+D3D12/last_own_turns_far	0,0 0,0 0,0 0,0 groups=32768,32768,32768 pairs=1048576
+D3D12/last_wide_buffers	close=00000000 wait=0 93e93616c16c1adf,1111222244448888,92231bfff539bdff,fdb97523f13579c4,0a3d706ac28f5c45,f0f0f0f08f0f0f0f,00000063ffffffff
+D3D12/last_wide_buffers_items	93e93616c16c1adf,8888444422221111,92231bfff539bdff,fdb97523f13579c4,0a3d706ac28f5c45,0f0f0f0ff0f0f0f0
+D3D12/last_wide_heap	000000b400000028,000000b700000027,000000ba00000026,000000bd00000025,0000001e0000003c,0000001d0000003d,0000001c0000003e,0000001b0000003f,000000bd00000025,000000ba00000026,000000b700000027,000000b400000028
+D3D12/last_wide_heap_flat	000000b400000028,000000b700000027,000000ba00000026,000000bd00000025/0000001e0000003c,0000001d0000003d,0000001c0000003e,0000001b0000003f
+D3D12/last_wide_heap_layers	000000a80000002c,000000ab0000002b,000000ae0000002a,000000b100000029/000000b400000028,000000b700000027,000000ba00000026,000000bd00000025
+D3D12/last_wide_heap_typed	000000b400000028,000000b700000027,000000ba00000026,000000bd00000025,0000001e0000003c,0000001d0000003d,0000001c0000003e,0000001b0000003f
+D3D12/last_wide_heap_even	000000a80000002c,000000ae0000002a,000000b400000028,000000ba00000026
+D3D12/last_wide_heap_odd	000000ab0000002b,000000b100000029,000000b700000027,000000bd00000025
+D3D12/last_wide_heap_items	000000b400000028,000000b700000027,000000ba00000026,000000bd00000025,0000001e0000003c,0000001d0000003d,0000001c0000003e,0000001b0000003f
+D3D12/last_wide_mixed	close=00000000 wait=0 9e26a68183fb7725
+D3D12/last_join	-,4,-,-,-,-,-,- | 101,2,-,-,-,-,-,- | -,4,-,-,-,-,-,- | 103,-,-,-,-,-,-,-
+D3D12/last_join_or	1,-,-,-,-,-,-,- | 2,-,-,-,-,-,-,- | -,-,-,-,-,-,-,- | 2,-,-,-,-,-,-,-
+D3D12/last_join_loop	4,-,101,-,-,-,-,- | 4322,100,101,-,103,-,-,- | 43,100,-,102,-,-,-,- | 4322,-,-,102,-,-,-,-
+D3D12/last_wide	7,0,-,-,-,-,-,- | 8,0,a0000008,a0000009,-,-,-,- | 9,0,-,-,-,-,-,- | 10,0,a0000018,a0000019,-,-,-,-
+D3D12/last_wide_waves	ffffffe7,4,0,0,fffffe11,1100,1,0 | ffffffe7,4,fffffff0,1,fffffe11,1100,fffffff1,1 | ffffffe7,4,ffffffe5,80000002,fffffe11,1100,165,2147483611 | ffffffe7,4,ffffffe8,2,fffffe11,1100,495,ffffff91 | 3,80000000,ffffffff,1,fffffff0,1,fffffff5,80000000 | 3,80000000,ffffffff,1,fffffff0,1,fffffff5,80000000 | 3,80000000,ffffffff,1,fffffff0,1,fffffff5,80000000 | 3,80000000,ffffffff,1,fffffff0,1,fffffff5,80000000 | 0,15,ffffffff,80000001,fffffff9,0,ffffffef,3 | 0,15,ffffffff,80000001,fffffff9,0,fffffff3,80000001 | 0,15,ffffffff,80000001,fffffff9,0,ffffffe5,80000002 | 0,15,ffffffff,80000001,fffffff9,0,ffffffe0,3
+D3D12/last_switch_short	100,77,-,-,-,-,-,- | 201,77,-,-,-,-,-,- | 302,77,-,-,-,-,-,- | 7,-,-,-,-,-,-,-
+D3D12/usual_cube_1	0/4 -4/4 sample=0/4 level=2/4
+D3D12/usual_cube_2	0/4 0/4 sample=0/4 level=2/4
+D3D12/usual_cube_4	4/4 4/4 sample=4/4 level=2/4
+D3D12/usual_cube_8	8/4 8/4 sample=8/4 level=2/4
+D3D12/usual_cube_clamped_1	3/4 -1/4 sample=3/4 level=5/4
+D3D12/usual_cube_clamped_2	3/4 3/4 sample=3/4 level=5/4
+D3D12/usual_cube_clamped_4	7/4 7/4 sample=7/4 level=5/4
+D3D12/usual_cube_clamped_8	9/4 11/4 sample=9/4 level=5/4
+D3D12/usual_cube_biased_1	3/4 3/4 sample=3/4 level=9/4
+D3D12/usual_cube_biased_2	7/4 7/4 sample=7/4 level=9/4
+D3D12/usual_cube_biased_4	11/4 11/4 sample=11/4 level=9/4
+D3D12/usual_cube_biased_8	15/4 15/4 sample=15/4 level=9/4
+D3D12/usual_compare_over	1.00,1.00,0.00,3.00
+D3D12/usual_compare_under	1.00,1.00,0.00,3.00
+D3D12/usual_compare_half	1.00,0.25,1.00,0.50
+D3D12/usual_vertex_both	a=1002 b=1127 last=647 sum=4912
+D3D12/usual_places	-512/-1536/16384/-512,1536/-512/16384/1536,-1536/512/16384/-1536,512/1536/16384/512
+D3D12/usual_places_over	-1536/512/0/0,-1536/512/0/0,-1536/512/0/0,-1536/512/0/0
+D3D12/usual_eval	1536/512/1792/2048,3584/1536/1792/2048,512/2560/1792/2048,2560/3584/1792/2048
+D3D12/usual_eval_middle	2048/2048/0/0,2048/2048/0/0,2048/2048/0/0,2048/2048/0/0
+D3D12/old_float_00	1,0.25,7,-4 | inf,2.5,nan,-4.74902 | inf,-7.5,nan,2.00098 | 0.59375,-7.03125,51,3
+D3D12/old_float_01	inf,-5.625,nan,-3.56152 | nan,0,nan,-0.00366211 | inf,0,nan,0.00292969 | inf,-3.51562,nan,2.00098
+D3D12/old_float_02	-6.375,5.875,2.3125,-0.75 | -inf,nan,nan,-4.75 | inf,nan,nan,-0.000976562 | -3.42969,21.8203,23.8203,-2
+D3D12/old_float_03	-0.5,-2.25,3.5,-4.75 | -0.5,0,3.5,-4.75 | 0.25,-7.5,50.5,0.000976562 | 0.25,-7.5,0.5,1
+D3D12/old_float_04	1.5,-2.25,3.5,4.75 | -0.5,2.5,3.5,-0.000976562 | inf,7.5,-50.5,0.000976562 | 0.25,-0.46875,50.5,2
+D3D12/old_float_05	0.5,0.75,0.5,0.75 | 0.5,0.5,0.5,0.25 | nan,0,nan,0.000976562 | 0.25,0.5,0.5,0
+D3D12/old_float_06	1,-3,3,0 | -1,2,3,-5 | inf,0,nan,0 | 0,-8,50,2
+D3D12/old_float_07	2,-2,4,1 | 0,3,4,-4 | inf,0,nan,1 | 1,-7,51,2
+D3D12/old_float_08	1,-2,3,0 | 0,2,3,-4 | inf,0,nan,0 | 0,-7,50,2
+D3D12/old_float_09	2,-2,4,1 | 0,2,4,-5 | inf,0,nan,0 | 0,-8,50,2
+D3D12/old_float_10	1.225,1.5,1.871,0.866 | 0.7071,1.581,1.871,2.179 | inf,0,nan,0.03125 | 0.5,2.739,7.106,1.414
+D3D12/old_float_11	1.414,0.6325,0.5345,0.4588 | 0,inf,nan,32 | 2,0.3651,0.1407,0.7071 | 1.706,1.461,1.414,1
+D3D12/old_float_12	2.828,0.2102,11.31,1.682 | 0.7071,5.657,11.31,0.03716 | inf,1,nan,1.001 | 1.189,0.005524,1.592e+15,4
+D3D12/old_float_13	-1,1.322,1.807,2.248 | inf,-inf,nan,-10 | -2,2.907,5.658,1 | -1.541,-1.093,-1,0
+D3D12/old_float_14	0.6667,-0.4444,0.2857,1.333 | -2,0.4,0.2857,-0.2105 | 0,-inf,nan,1024 | 4,-0.1333,0.0198,0.5
+D3D12/old_float_15	-3,-0.9,1,-0.1579 | 0,-inf,nan,-4864 | inf,0,nan,0.0004883 | 0.7273,-16,101,2
+D3D12/old_float_16	0.9975,-0.7781,-0.3508,0.6816 | -0.4794,0.5985,-0.3508,0.9993 | nan,0,nan,0.0009766 | 0.2474,-0.938,0.2324,0.9093
+D3D12/old_float_17	0.07074,-0.6282,-0.9365,0.7317 | 0.8776,-0.8011,-0.9365,0.0376 | nan,1,nan,1 | 0.9689,0.3466,0.9726,-0.4161
+D3D12/old_float_18	1,0,1,0.75 | 0,1,1,0 | 1,0,0,0.000976562 | 0.25,0,1,1
+D3D12/old_float_19	0,0,1,0 | 0,0,0,0 | 1,0,0,0 | 0,0,1,1
+D3D12/old_float_20	2,1,2,2 | 1,2,2,1 | 2,2,2,1 | 1,1,2,2
+D3D12/old_float_21	0.75,2.5,0.75,0.75 | nan,-4.75,inf,0.000976562 | 0.000976562,0.000976562,0.25,2 | 0.5,0.46875,2,2
+D3D12/old_float_22	0,1,0,0 | 0,1,0,0 | 0,1,0,1 | 0,1,0,0
+D3D12/old_float_23	7.5,7.5,7.5,7.5 | 7.5,7.5,7.5,7.5 | 0.000976562,nan,0,inf | 7.5,7.5,7.5,7.5
+D3D12/old_float_24	3e00,c080,4300,3a00 | b800,4100,4300,c4c0 | 7c00,8000,nan,1400 | 3400,c780,5250,4000
+D3D12/old_float_25	7.15256e-07,5.96046e-08,1.7345e-05,1 | 2.98023e-07,0,-1.7334,5.96046e-08 | 103.5,0,5.96046e-08,65504 | 0,nan,0,0.333252
+D3D12/old_float_26	1,fffffffe,3,0 | 0,2,3,fffffffc | 7fffffff,0,0,0 | 0,fffffff9,32,2
+D3D12/old_float_27	1,0,3,0 | 0,2,3,0 | ffffffff,0,0,0 | 0,0,32,2
+D3D12/old_float_28	0.2523,-0.338,-1.416,1.33 | nan,-0.9365,nan,0.0376 | 1.247,nan,nan,0.062 | -0.07913,1.424,1.31,0.03562
+D3D12/old_float_29	4.423,5.154,2.756,-1.062 | 4.33,inf,0.1768,1.875 | nan,inf,inf,-1.875 | 51.05,7.969,0.03125,-5.508
+D3D12/old_float_30	-1.5,2.25,-3.5,-0.75 | inf,0,nan,0.000976562 | -inf,0,nan,-0.000976562 | -0.25,7.5,-50.5,-2
+D3D12/old_float_31	14.1,-0.7328,1.571,1.571 | -0.5463,1.571,6.759e-05,0 | nan,3.142,1.571,1.318 | 0.2553,-1.508,0.2527,1.22
+D3D12/old_float_32	c,7f800001,123,ffff3c00 | 5,0,deadbeef,80000001 | 12345678,10000,1,7bff | 0,ffffffff,8000,3555
+D3D12/old_float_33	1.5,-2.25,0.5,0.75 | -0.5,2.5,0.5,-1.75 | nan,0,nan,0.0009766 | 0.25,-1.5,2.5,2
+D3D12/old_float_34	0.3164,1,1.957,0.09229 | 1,0.6836,0.957,1 | 1,0,0,1 | 1.011,1,1,0.5
+D3D12/old_strict_00	1,0.25,7,-4 | inf,2.5,nan,-4.74902 | inf,-7.5,nan,2.00098 | 0.59375,-7.03125,51,3
+D3D12/old_strict_01	inf,-5.625,nan,-3.56152 | nan,0,nan,-0.00366211 | inf,0,nan,0.00292969 | inf,-3.51562,nan,2.00098
+D3D12/old_strict_02	-6.375,5.875,2.3125,-0.75 | -inf,nan,nan,-4.75 | inf,nan,nan,-0.000976562 | -3.42969,21.8203,23.8203,-2
+D3D12/old_strict_03	-0.5,-2.25,3.5,-4.75 | -0.5,0,3.5,-4.75 | 0.25,-7.5,50.5,0.000976562 | 0.25,-7.5,0.5,1
+D3D12/old_strict_04	1.5,-2.25,3.5,4.75 | -0.5,2.5,3.5,-0.000976562 | inf,7.5,-50.5,0.000976562 | 0.25,-0.46875,50.5,2
+D3D12/old_strict_05	0.5,0.75,0.5,0.75 | 0.5,0.5,0.5,0.25 | nan,0,nan,0.000976562 | 0.25,0.5,0.5,0
+D3D12/old_strict_06	1,-3,3,0 | -1,2,3,-5 | inf,0,nan,0 | 0,-8,50,2
+D3D12/old_strict_07	2,-2,4,1 | 0,3,4,-4 | inf,0,nan,1 | 1,-7,51,2
+D3D12/old_strict_08	1,-2,3,0 | 0,2,3,-4 | inf,0,nan,0 | 0,-7,50,2
+D3D12/old_strict_09	2,-2,4,1 | 0,2,4,-5 | inf,0,nan,0 | 0,-8,50,2
+D3D12/old_strict_10	1.225,1.5,1.871,0.866 | 0.7071,1.581,1.871,2.179 | inf,0,nan,0.03125 | 0.5,2.739,7.106,1.414
+D3D12/old_strict_11	1.414,0.6325,0.5345,0.4588 | 0,inf,nan,32 | 2,0.3651,0.1407,0.7071 | 1.706,1.461,1.414,1
+D3D12/old_strict_12	2.828,0.2102,11.31,1.682 | 0.7071,5.657,11.31,0.03716 | inf,1,nan,1.001 | 1.189,0.005524,1.592e+15,4
+D3D12/old_strict_13	-1,1.322,1.807,2.248 | inf,-inf,nan,-10 | -2,2.907,5.658,1 | -1.541,-1.093,-1,0
+D3D12/old_strict_14	0.6667,-0.4444,0.2857,1.333 | -2,0.4,0.2857,-0.2105 | 0,-inf,nan,1024 | 4,-0.1333,0.0198,0.5
+D3D12/old_strict_15	-3,-0.9,1,-0.1579 | 0,-inf,nan,-4864 | inf,0,nan,0.0004883 | 0.7273,-16,101,2
+D3D12/old_strict_16	0.9975,-0.7781,-0.3508,0.6816 | -0.4794,0.5985,-0.3508,0.9993 | nan,0,nan,0.0009766 | 0.2474,-0.938,0.2324,0.9093
+D3D12/old_strict_17	0.07074,-0.6282,-0.9365,0.7317 | 0.8776,-0.8011,-0.9365,0.0376 | nan,1,nan,1 | 0.9689,0.3466,0.9726,-0.4161
+D3D12/old_strict_18	1,0,1,0.75 | 0,1,1,0 | 1,0,0,0.000976562 | 0.25,0,1,1
+D3D12/old_strict_19	0,0,1,0 | 0,0,0,0 | 1,0,0,0 | 0,0,1,1
+D3D12/old_strict_20	2,1,2,2 | 1,2,2,1 | 2,2,2,1 | 1,1,2,2
+D3D12/old_strict_21	0.75,2.5,0.75,0.75 | nan,-4.75,inf,0.000976562 | 0.000976562,0.000976562,0.25,2 | 0.5,0.46875,2,2
+D3D12/old_strict_22	0,1,0,0 | 0,1,0,0 | 0,1,1,1 | 0,1,0,0
+D3D12/old_strict_23	7.5,7.5,7.5,7.5 | 7.5,7.5,7.5,7.5 | 0.000976562,nan,0,inf | 7.5,7.5,7.5,7.5
+D3D12/old_strict_24	3e00,c080,4300,3a00 | b800,4100,4300,c4c0 | 7c00,8000,nan,1400 | 3400,c780,5250,4000
+D3D12/old_strict_25	7.15256e-07,5.96046e-08,1.7345e-05,1 | 2.98023e-07,0,-1.7334,5.96046e-08 | 103.5,0,5.96046e-08,65504 | 0,nan,0,0.333252
+D3D12/old_strict_26	1,fffffffe,3,0 | 0,2,3,fffffffc | 7fffffff,0,0,0 | 0,fffffff9,32,2
+D3D12/old_strict_27	1,0,3,0 | 0,2,3,0 | ffffffff,0,0,0 | 0,0,32,2
+D3D12/old_strict_28	0.2523,-0.338,-1.416,1.33 | nan,-0.9365,nan,0.0376 | 1.247,nan,nan,0.062 | -0.07913,1.424,1.31,0.03562
+D3D12/old_strict_29	4.423,5.154,2.756,-1.062 | 4.33,inf,0.1768,1.875 | nan,inf,inf,-1.875 | 51.05,7.969,0.03125,-5.508
+D3D12/old_strict_30	-1.5,2.25,-3.5,-0.75 | inf,0,nan,0.000976562 | -inf,0,nan,-0.000976562 | -0.25,7.5,-50.5,-2
+D3D12/old_strict_31	14.1,-0.7328,1.571,1.571 | -0.5463,1.571,6.759e-05,0 | nan,3.142,1.571,1.318 | 0.2553,-1.508,0.2527,1.22
+D3D12/old_strict_32	c,7f800001,123,ffff3c00 | 5,0,deadbeef,80000001 | 12345678,10000,1,7bff | 0,ffffffff,8000,3555
+D3D12/old_strict_33	1.5,-2.25,0.5,0.75 | -0.5,2.5,0.5,-1.75 | nan,0,nan,0.0009766 | 0.25,-1.5,2.5,2
+D3D12/old_strict_34	0.3164,1,1.957,0.09229 | 1,0.6836,0.957,1 | 1,0,0,1 | 1.011,1,1,0.5
+D3D12/old_whole_00	a,fffffffb,18699,8000001f | fffffffe,25,7ffffff8,1e | fffffffc,1f,80003038,fffffff9 | 2,fffffffe,3036,ffffffff
+D3D12/old_whole_01	15,ffffffdc,fff551a0,80000000 | fffffff1,84,80000007,ffffffe1 | fffffffb,ffffffbe,7fffcfc7,6 | 1,0,ffff6f55,ffffffe2
+D3D12/old_whole_02	38,ffffff70,40000000,0 | 18000000,8,80000000,80000000 | fffffff6,40000000,fe000000,fc000000 | 2,fffffffe,20000000,ffffff40
+D3D12/old_whole_03	0,ffffffff,0,ffffffff | 0,2,ffffffff,0 | fffffffd,0,3f,ffffffff | 0,fffffffe,0,ffffffff
+D3D12/old_whole_04	0,7f800001,0,7fff9e00 | 0,0,6f56df77,1 | 12345678,0,1,0 | 0,1ffffff,0,d55
+D3D12/old_whole_05	3,fffffff7,fffffff9,80000000 | fffffffb,4,fffffff9,ffffffff | fffffffb,fffffffe,3039,fffffffa | 1,fffffffe,fffffffd,fffffffa
+D3D12/old_whole_06	7,4,186a0,1f | 3,21,7fffffff,1f | 1,21,7fffffff,ffffffff | 1,0,3039,5
+D3D12/old_whole_07	5,0,123,80000001 | 5,0,1,7bff | 0,10000,1,3555 | 0,7,8000,2
+D3D12/old_whole_08	c,7f800001,deadbeef,ffff3c00 | 12345678,10000,deadbeef,80000001 | 12345678,ffffffff,8000,7bff | 3,ffffffff,fedcba98,3555
+D3D12/old_whole_09	7,9,186a0,80000000 | 3,4,7,1f | 5,21,7fffffff,1 | 1,2,3039,6
+D3D12/old_whole_10	fffffffd,fffffffc,7,ffffffe1 | 5,ffffffdf,80000001,1 | ffffffff,2,ffffcfc7,6 | ffffffff,0,3,fffffffb
+D3D12/old_whole_11	4,fffffff3,fffe7959,8000001f | fffffff8,25,80000006,ffffffe0 | fffffffa,ffffffdf,7fffcfc6,5 | 0,fffffffe,ffffcfc4,ffffffff
+D3D12/old_whole_12	ffffffff,ffffffff,186a6,ffffffe0 | 7,ffffffde,fffffff9,1f | ffffffff,21,ffffffff,ffffffff | ffffffff,ffffffff,303b,fffffffa
+D3D12/old_whole_13	2,ffffffff,0,1 | 0,0,deadbeef,10844 | ffffffff,0,0,2 | 0,24924924,0,1aaa
+D3D12/old_whole_14	2,ffffffff,123,7fff3bff | 5,0,0,1845 | ffffffff,10000,1,1155 | 0,3,8000,1
+D3D12/old_whole_15	2,fffffffe,ffffc833,fbdef7be | 0,0,0,ffffffe1 | fffffffb,fffffff0,2a783,0 | 1,1,ffffefed,ffffffff
+D3D12/old_whole_16	1,ffffffff,5,fffffffe | 3,4,fffffff9,0 | 0,1,23d4,ffffffff | 0,1,0,ffffffff
+D3D12/old_whole_17	2,9,4,14 | 2,0,18,2 | d,1,1,e | 0,20,1,8
+D3D12/old_whole_18	3,1e,8,1f | 2,ffffffff,1f,1f | 1c,10,0,e | ffffffff,1f,f,d
+D3D12/old_whole_19	2,3,10,1e | 1,2,2,4 | 2,5,1e,ffffffff | 0,0,d,2
+D3D12/old_whole_20	0,ffffffff,0,0 | 3,10,0,0 | ffffffff,0,f,0 | 0,0,3,1
+D3D12/old_whole_21	30000000,800001fe,c4800000,3cffff | a0000000,0,f77db57b,80000001 | 1e6a2c48,8000,80000000,ffde0000 | 0,ffffffff,10000,aaac0000
+D3D12/old_whole_22	0,0,1,1 | 0,0,0,1 | 1,1,1,1 | 0,0,1,1
+D3D12/old_whole_23	0,1,1,1 | 0,1,1,0 | 0,1,1,1 | 1,1,1,0
+D3D12/old_whole_24	7,-9,100000,-2.14748e+09 | 3,4,-7,31 | -5,33,2.14748e+09,-1 | 1,-2,12345,-6
+D3D12/old_whole_25	12,2.1391e+09,291,4.29492e+09 | 5,0,3.73593e+09,2.14748e+09 | 3.0542e+08,65536,1,31743 | 0,4.29497e+09,32768,13653
+D3D12/old_whole_26	0,7f800123,ffffffff,60 | 0,beef,0,29 | ff,10001,0,91a2b3c7 | 0,ffff8000,ffffffff,5
+D3D12/old_whole_27	5,186a0,deadbeef,7 | 12345678,fffffff9,4,7bff | ffffffff,ffffffff,8000,3555 | 3,3039,fedcba98,1
+D3D12/old_whole_28	c,ffffffe3,7ff551a0,800186a0 | fffffff5,87,80000026,ffffffda | 1c,ffffffb9,7fffcfc6,80000005 | ffffffff,1,ffff6f4f,301b
+D3D12/old_whole_29	43,7,1f8009b4,ffff3c07 | 5b05b05f,7,deadbef6,80007c06 | 7,ffff0007,8007,19d4f6b2 | 7,0,5d4c0007,6ab1
+D3D12/old_whole_30	3,4,186a0,0 | 3,0,7ffffff9,1f | 1,20,3039,fffffffa | 1,0,3039,0
+D3D12/old_whole_31	1,1,37cd,fffffffe | 0,0,ffffffff,3 | 1d208a5,6,12492492,ffffffff | 0,5,6e3,fffffffa
+D3D12/old_whole_32	0,ffffffff,deadb00f,e | 0,0,11,53 | ac,0,8ff0,1f1 | 0,ffffffff,fedcb558,2
+D3D12/old_flow_00	112.875,12,3,4 | 172.812,15,8,8 | 194.812,18,15,12 | 298.719,21,-4,16
+D3D12/old_flow_01	21,8,0,0 | 31,9,0,0 | 14,20,0,0 | 99,23,1,0
+D3D12/old_flow_02	3,1,300,2 | 1,1,300,2 | 7,1,100,2 | 2,2,2,2
+D3D12/old_plain_00	112.875,12,3,4 | 172.812,15,8,8 | 194.812,18,15,12 | 298.719,21,-4,16
+D3D12/old_plain_01	21,8,0,0 | 31,9,0,0 | 14,20,0,0 | 99,23,1,0
+D3D12/old_plain_02	3,1,300,2 | 1,1,300,2 | 7,1,100,2 | 2,2,2,2
+D3D12/old_read_00	8,8.25,8.5,8.75 | 9,9.25,9.5,9.75 | 10,10.25,10.5,10.75 | 11,11.25,11.5,11.75
+D3D12/old_read_01	1,1.25,1.5,1.75 | 2,2.25,2.5,2.75 | 3,3.25,3.5,3.75 | 4,4.25,4.5,4.75
+D3D12/old_read_02	108,108.25,108.5,108.75 | 109,109.25,109.5,109.75 | 108,108.25,108.5,108.75 | 109,109.25,109.5,109.75
+D3D12/old_read_03	48,48.25,48.5,48.75 | 49,49.25,49.5,49.75 | 50,50.25,50.5,50.75 | 51,51.25,51.5,51.75
+D3D12/old_read_04	48,48.25,48.5,48.75 | 49,49.25,49.5,49.75 | 50,50.25,50.5,50.75 | 51,51.25,51.5,51.75
+D3D12/old_read_05	0.5,1.5,2.5,3.5 | 0.5,1.5,2.5,3.5 | 0.5,1.5,2.5,3.5 | 0.5,1.5,2.5,3.5
+D3D12/old_read_06	80000000,81111111,82222222,83333333 | 84444444,85555555,86666666,87777777 | 88888888,89999999,8aaaaaaa,8bbbbbbb | 8ccccccc,8ddddddd,8eeeeeee,8fffffff
+D3D12/old_read_07	0.39216,0.59216,0.79216,0.99216 | 0.18824,0.38824,0.58824,0.78824 | 0.98824,0.18431,0.38431,0.58431 | 0.78431,0.98431,0.18039,0.38039
+D3D12/old_read_08	4.5,5.5,6.5,7.5 | 5.5,6.5,7.5,8.5 | 6.5,7.5,8.5,9.5 | 7.5,8.5,9.5,10.5
+D3D12/old_read_09	7.5,0.375,0,0.5 | 7.5,0.5,1,1.5 | 7.5,0.625,2,2.5 | 7.5,0.75,3,3.5
+D3D12/old_read_10	50.125,2,2.25,2.5 | 51.125,3,3.25,3.5 | 52.125,4,4.25,4.5 | 53.125,5,5.25,5.5
+D3D12/old_read_11	e,fffffffe,34,15 | 15,fffffffd,35,1c | 1c,fffffffc,36,23 | 23,fffffffb,37,2a
+D3D12/old_read_12	28.25,28.5,28.75,29 | 13.75,14,14.25,14.5 | 11.25,11.5,11.75,12 | 56.75,57,57.25,57.5
+D3D12/old_read_13	70.062,70.312,70.562,70.812 | 59.188,59.438,59.688,59.938 | 57.312,57.562,57.812,58.062 | 91.188,91.438,91.688,91.938
+D3D12/old_read_14	205,206,206,206 | 208,208,208,209 | 207,207,207,207 | 202,202,202,203
+D3D12/old_read_15	68.25,68.5,68.75,69 | 53.75,54,54.25,54.5 | 51.25,51.5,51.75,52 | 96.75,97,97.25,97.5
+D3D12/old_read_16	4.56,4.81,5.06,5.31 | 130,131,131,131 | 95.2,95.5,95.8,96 | 57.9,58.2,58.4,58.7
+D3D12/old_read_17	245,245,245,245 | 370,371,371,371 | 335,336,336,336 | 298,298,298,299
+D3D12/old_read_18	48.25,48.5,48.75,49 | 33.75,34,34.25,34.5 | 31.25,31.5,31.75,32 | 76.75,77,77.25,77.5
+D3D12/old_read_19	0.4375,1,2.25,2.75 | 0.75,1,3.75,4.25 | 0.25,0.4375,5.25,5.75 | 0.1875,0.8125,6.75,7.25
+D3D12/old_read_20	34,35,27,26 | 19,20,12,11 | 13,14,6,5 | 62,63,55,54
+D3D12/old_read_21	43.25,44.25,36.25,35.25 | 28.25,29.25,21.25,20.25 | 22.25,23.25,15.25,14.25 | 7.25,0.25,56.25,63.25
+D3D12/old_read_22	1,1,1,0 | 0,0,1,1 | 0,0,1,1 | 0,1,0,0
+D3D12/old_read_23	35.5,36.5,28.5,27.5 | 33.5,34.5,26.5,25.5 | 12.5,13.5,5.5,4.5 | 7.5,0.5,56.5,63.5
+D3D12/old_read_24	4,4,4,0 | 4,4,4,0 | 4,4,4,0 | 4,4,4,0
+D3D12/old_read_25	8,8,3,0 | 8,8,3,0 | 8,8,3,0 | 8,8,3,0
+D3D12/old_read_26	8,8,4,0 | 8,8,4,0 | 8,8,4,0 | 8,8,4,0
+D3D12/old_read_27	a0,7,18,9 | a0,7,18,9 | a0,7,18,9 | a0,7,18,9
+D3D12/old_read_28	8,8,4,8 | 8,8,4,8 | 8,8,4,8 | 8,8,4,8
+D3D12/old_read_29	4,4,2,8 | 4,4,2,8 | 4,4,2,8 | 4,4,2,8
+D3D12/old_read_30	-0.125,-0.375,-0.125,-0.375 | 0.375,-0.125,0.375,-0.125 | -0.375,0.125,-0.375,0.125 | 0.125,0.375,0.125,0.375
+D3D12/old_read_31	249.38,242.25,233.06,232 | 136.5,133,127.19,130.5 | 123.62,120.75,115.31,120 | 669.75,655.5,638.44,632.5
+D3D12/old_read_32	8,8,4,0.125 | 8,8,4,0.125 | 8,8,4,0.125 | 8,8,4,0.125
+D3D12/old_rest_00	1,0,1,1 | 1,1,0,0 | 1,0,1,1 | 1,0,1,1
+D3D12/old_rest_01	209,6,0,0 | 27c,8,0,0 | 2e9,9,0,0 | 362,b,0,0
+D3D12/old_rest_02	0,1234,1204,12fb | 0,1235,1205,12fa | 0,1236,1206,12f9 | 0,1237,1207,12f8
+D3D12/old_rest_03	80000000,5,4d,0 | 80000000,6,4d,0 | 80000000,7,4d,0 | 80000000,8,4d,0
+D3D12/old_rest_04	0,fffffff7,fffffff7,5b | 0,fffffff7,fffffff7,5b | 0,fffffff7,fffffff7,5b | 0,fffffff7,fffffff8,5c
+D3D12/old_rest_05	f0f0,f000,f00f,f0f0 | f0f0,f000,f00f,f0f0 | f0f0,f000,f00f,f0f0 | f0f0,f000,f00f,f0f0
+D3D12/old_rest_06	a,0,0,0 | a,0,0,0 | a,0,0,0 | a,0,0,0
+D3D12/old_rest_07	0,6,5,9 | 0,6,5,9 | 0,6,5,9 | 0,6,5,9
+D3D12/old_rest_08	0,2.5,0,1 | 61680,2.5,1,1 | 0,0,0,0 | 61680,2.5,3,1
+D3D12/old_leave_00	1195,a,1,0 | 12da,d,2,1 | 4ea7,11,2,2 | cfd0,11,1,3
+D3D12/old_chain_00	e41,c,0,0 | 34a,c,0,0 | ee,2,0,0 | 378,5,0,0
+D3D12/old_chain_01	d9b9,0,0,0 | 11a4,0,0,0 | 10f1,0,0,0 | 4e8,0,0,0
+D3D12/old_nan_00	-inf,-inf,1,4 | -inf,-inf,1,4 | -inf,-inf,1,4 | inf,inf,1,3
+D3D12/old_nan_01	5,6,2,4 | inf,inf,1,3 | inf,inf,1,3 | -inf,-inf,1,4
+D3D12/old_nan_02	5,nan,1,4 | 0,0,1,4 | 0,0,1,4 | 0,0,1,4
+D3D12/old_nan_03	5,nan,1,4 | inf,inf,1,3 | inf,inf,1,3 | -inf,-inf,1,4
+D3D12/old_nan_04	inf,inf,1,3 | 0.5,0.5,1,4 | 1.225,1.225,1,3 | 5,6,2,4
+D3D12/old_nan_05	5,nan,1,4 | -inf,-inf,1,4 | -inf,-inf,1,4 | -inf,-inf,1,4
+D3D12/old_nan_06	32,32,1,3 | 0.7071,0.7071,1,4 | 1.155,1.155,1,3 | 5,nan,1,4
+D3D12/old_nan_07	-inf,-inf,1,4 | 5,6,2,4 | 5,6,2,4 | 1.322,1.322,1,3
+D3D12/old_nan_08	5,nan,1,4 | 50.5,50.5,1,3 | 3.5,3.5,1,3 | 3.5,3.5,1,3
+D3D12/old_nan_09	0,1,1,1 | 0,0,1,1 | 0,0,1,1 | 1,0,1,1
+D3D12/old_nan_10	1,-1,0,nan | 1,inf,1,0.25 | 1,inf,1,0.5 | -inf,-1,0,0.5
+D3D12/old_nan_strict_00	-inf,-inf,1,4 | -inf,-inf,1,4 | -inf,-inf,1,4 | inf,inf,1,3
+D3D12/old_nan_strict_01	5,6,2,3 | inf,inf,1,3 | inf,inf,1,3 | -inf,-inf,1,4
+D3D12/old_nan_strict_02	5,6,2,3 | 0,0,1,4 | 0,0,1,4 | 0,0,1,4
+D3D12/old_nan_strict_03	5,6,2,3 | inf,inf,1,3 | inf,inf,1,3 | -inf,-inf,1,4
+D3D12/old_nan_strict_04	inf,inf,1,3 | 0.5,0.5,1,4 | 1.225,1.225,1,3 | 5,6,2,3
+D3D12/old_nan_strict_05	5,6,2,3 | -inf,-inf,1,4 | -inf,-inf,1,4 | -inf,-inf,1,4
+D3D12/old_nan_strict_06	32,32,1,3 | 0.7071,0.7071,1,4 | 1.155,1.155,1,3 | 5,6,2,3
+D3D12/old_nan_strict_07	-inf,-inf,1,4 | 5,6,2,3 | 5,6,2,3 | 1.322,1.322,1,3
+D3D12/old_nan_strict_08	5,6,2,3 | 50.5,50.5,1,3 | 3.5,3.5,1,3 | 3.5,3.5,1,3
+D3D12/old_nan_strict_09	0,1,1,0 | 0,0,1,1 | 0,0,1,1 | 1,0,1,1
+D3D12/old_nan_strict_10	1,-1,0,nan | 1,inf,1,0.25 | 1,inf,1,0.5 | -inf,-1,0,0.5
+D3D12/old_sizes_00	8,8,4,0 | 1,1,4,0 | 0,0,0,0 | 0,0,0,0
+D3D12/old_sizes_01	8,8,3,1 | 0,0,0,0 | 0,0,0,0 | 0,0,0,0
+D3D12/old_sizes_02	8,8,4,1 | 0,0,0,0 | 0,0,0,0 | 0,0,0,0
+D3D12/old_sizes_03	8,2,0,0 | 0,0,0,0 | 0,0,0,0 | 0,0,0,0
+D3D12/old_sizes_04	4,4,1,0 | 0,0,0,0 | 0,0,0,0 | 0,0,0,0
+D3D12/old_sizes_05	8,8,4,0.125 | 1,1,4,1 | 0,0,0,inf | 0,0,0,inf
+D3D12/last_sizes_00	8,8,4,0 | 1,1,4,0 | 0,0,0,0 | 0,0,0,0
+D3D12/last_sizes_01	8,8,3,1 | 0,0,0,0 | 0,0,0,0 | 0,0,0,0
+D3D12/last_sizes_02	8,8,4,1 | 0,0,0,0 | 0,0,0,0 | 0,0,0,0
+D3D12/last_sizes_03	8,2,0,0 | 0,0,0,0 | 0,0,0,0 | 0,0,0,0
+D3D12/old_dots_idle	count=256  6144/6144/1024/4096,6144/6144/1024/4096,6144/6144/1024/4096,6144/6144/1024/4096
+D3D12/old_dots_busy	count=256  6144/6144/1024/4096,10240/10240/5120/8192,14336/14336/9216/12288,18432/18432/13312/16384
+D3D12/old_dots_over	count=0  -1536/512/0/0,-1536/512/0/0,-1536/512/0/0,-1536/512/0/0
+D3D12/old_write_raw	3,-5,496 | 30,f,5555,aaaa 168,7,69,31 5,40000000,0,3 | 30,f,5555,aaaa 168,7,69,31 5,41200000,0,3
+D3D12/old_write_tally	32,ffff,ffff0000,5,20400,496,0
+D3D12/old_write_counters	32,32,8
+D3D12/old_write_append	sum=1840 twice=0
+D3D12/old_write_items	0:0,0,0,48,-5,-5 11:3,1,0,169,-5,-5 22:14,0,0,84,-4,-5 33:0,0,0,0,0,0 40:0,0,0,45,-15,0
+D3D12/old_write_picture_0	1,1,0,1 31,32,30,31 61,67,60,61 91,98,90,91 121,133,120,121 151,164,150,151
+D3D12/old_write_picture_1	2,2,2,2 32,33,32,32 62,68,62,62 92,99,92,92 122,134,122,122 152,165,152,152
+D3D12/old_write_marks_0	1,2,3,4,5,6,7,8,1,2,3,4,5,6,7,8
+D3D12/old_write_marks_1	9,a,b,c,d,e,f,10,9,a,b,c,d,e,f,10
+D3D12/old_write_marks_2	0,1,2,3,4,5,6,7,0,1,2,3,4,5,6,7
+D3D12/old_write_marks_3	8,9,a,b,c,d,e,f,8,9,a,b,c,d,e,f
+D3D12/old_write_marks_4	0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+D3D12/old_write_volume	0,1,2,3,4,5,6,7 8,9,10,11,12,13,14,15 100,101,102,103,104,105,106,107 108,109,110,111,112,113,114,115
+D3D12/old_draw_all_first	-1,-1,-1,-1 492,487.25,487.75,488.75 500.5,495.75,496.25,497.25 428.5,424,424.25,425.25 492.75,491.75,491,496 -1,-1,-1,-1 537.25,536.25,535.5,540.5 465.25,464.25,464,468.5
+D3D12/old_draw_all_second	-1,-1 18.875,12.625 36.375,12.625 27.625,28.125 53.875,35.875 -1,-1 36.375,51.375 62.625,59.125
+D3D12/old_draw_all_third	0 1 1 1 310 0 310 310
+D3D12/old_draw_all_depth	0.25 0.25 0.25 0.25 0.25 0.25 0.25 0.25
+D3D12/old_draw_level	-1,-1,-1,-1 1,1,1,-0.375 1,1,1,0.125 1,1,1,-0.125 1,1,1,0.625 1,1,1,-0.375 1,1,1,0.125 1,1,1,0.875
+D3D12/old_draw_perspective	0.696,-0.609 0.842,-0.316 1.07,0.133 0.941,-0.118 1.45,0.908 0.842,-0.316 1.07,0.133 -1,-1
+D3D12/old_draw_dots	0,0,0,0 0.211,0.297,0.187,632 0.461,0.297,0.437,632 0.336,0.547,0.312,632 0.71,0.672,0.687,632 0.461,0.922,0.437,632 0.835,1.05,0.812,632
+D3D12/old_draw_spread	341,170,222,111 123,61.5,222,111 341,170,222,111 234,117,222,111 123,61.5,222,111 123,61.5,222,111 341,170,222,111 234,117,222,111
+D3D12/old_draw_geometry	-2.25,-0.625,0,3 0.75,0.625,0,6 -2.25,-0.375,1000,5 2.25,-0.375,103,10.5 0.75,-0.625,1103,12 0.75,-0.125,103,16 -2.25,0.875,1000,15 2.25,0.625,1103,18.5
+D3D12/old_draw_four	-2.625,0.75,0,3.875 -1.125,0.25,0,8.375 0.375,0.25,0,8.875 -0.375,-0.75,103,16.625 -1,-1,-1,-1 -1,-1,-1,-1 -1,-1,-1,-1 -1,-1,-1,-1
+D3D12/old_draw_magnified	-1,-1,-1,-1 -1,-1,-1,-1 -1,-1,-1,-1 -1,-1,-1,-1 0,-2,1,-0.797 -1,-1,-1,-1 -1,-1,-1,-1 0,-2,1,-0.766
+D3D12/old_draw_between	-0.5,0.666667,0,5.16667 0.666667,0.666667,0,6.16667 1.66667,0.833333,0,5.5 1.16667,0.5,0,9.66667 2.83333,-0.166667,3,13 0.666667,-0.166667,3,14.6667 1.66667,-0.5,3,16.1667 -1,-1,-1,-1
+D3D12/old_draw_conservative	0.125,0.125,0.125,0.125,0.5,0.5,0.5,0.5
+D3D12/old_draw_one_dot	0,0,0,0 | 0.1716,0.5938,0.1248,1266 | 0.4216,0.5938,0.3748,1266 | 0.6714,0.5938,0.6245,1266
+D3D12/old_draw_early	20
+D3D12/info_old_eval_index	1,1,1.5,1.5 1,1,2.5,1.5 0,1,2.5,0.5 1,1,6.5,1.5 3,1,5.5,3.5 3,1,7.5,3.5 6,1,3.5,6.5 7,1,4.5,7.5 6,1,5.5,6.5
+D3D12/old_clip_groups	-1,-1,-1,-1 0.125,1.375,1.125,5 0.125,1.625,1.125,5 1.125,1.375,0.125,5 0.875,0.875,0.375,5 -1,-1,-1,-1 0.375,0.125,0.875,5 -1,-1,-1,-1 0.875,0.125,0.375,5
+D3D12/old_clip_groups_gs	-1,-1,-1,-1 0.125,1.375,0.875,10 -1,-1,-1,-1 -1,-1,-1,-1 0.875,0.875,0.125,10 -1,-1,-1,-1 0.375,0.125,0.625,10 -1,-1,-1,-1 0.875,0.125,0.125,10
+D3D12/old_eval	3.5,7.75,6,10 5.5,7.75,6,10 5.5,3.75,2,10 13.5,7.75,6,10 11.5,15.75,14,10 15.5,15.75,14,10 7.5,27.75,26,10 9.5,31.75,30,10 11.5,27.75,26,10
+D3D12/old_clip_rows	-1,-1,-1,-1 0.125,5,1.125,4.375 -1,-1,-1,-1 1.125,5,0.125,4.375 0.875,5,0.375,3.875 -1,-1,-1,-1 0.375,5,0.875,3.125 -1,-1,-1,-1 0.875,5,0.375,3.125
+D3D12/info_old_clip_rows_out	-1,-1,-1,-1 0.125,1,1.125,3 0.125,1,1.125,3 1.125,1,0.125,3 0.875,1,0.375,3 1.375,1,-0.125,3 0.375,1,0.875,3 -1,-1,-1,-1 0.875,1,0.375,3
+D3D12/old_strip_first	1,1,1,2,3,3,3,4 1,2,2,2,3,4,4,4
+D3D12/old_strip_out	16:0,70,0 16:10,71,1 16:20,72,2 16:30,73,3
+D3D12/old_strip_in	123,0 243,1 345,2 465,3
+D3D12/old_51_0	48,48.25,48.5,48.75 | 49,49.25,49.5,49.75 | 50,50.25,50.5,50.75 | 51,51.25,51.5,51.75
+D3D12/old_51_1	5.5,5.75,6,6.25 | 34,34.25,34.5,34.75 | 53.5,53.75,54,54.25 | 82,82.25,82.5,82.75
+D3D12/old_51_2	80,80.25,80.5,80.75 | 81,81.25,81.5,81.75 | 82,82.25,82.5,82.75 | 83,83.25,83.5,83.75
+D3D12/old_51_3	0.5,0,0,12 | 1.5,2,-1,12 | 2.5,4,-2,12 | 3.5,6,-3,12
+D3D12/old_51_4	96,96.25,96.5,96.75 | 72,72.25,72.5,72.75 | 48,48.25,48.5,48.75 | 24,24.25,24.5,24.75
+D3D12/old_51_bins	28,0,0,2b,0,0,0,0,0,0,0,0,0,0,0,0 0,29,0,0,0,0,0,0,0,0,0,0,0,0,0,0 0,0,2a,0,0,0,0,0,6,0,0,0,0,0,0,0 counter=4
 D3D12/release	0
 END	ok

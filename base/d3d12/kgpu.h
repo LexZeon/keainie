@@ -25,6 +25,7 @@ enum kgpu_call {
     KGPU_WINDOW_ATTACH,     /* struct kgpu_window_attach */
     KGPU_DESCRIBE,          /* struct kgpu_describe */
     KGPU_HEAP_MEMORY,       /* struct kgpu_heap_memory */
+    KGPU_TEXTURE_BYTES,     /* struct kgpu_texture_bytes */
     KGPU_CALL_COUNT
 };
 
@@ -39,6 +40,7 @@ struct kgpu_device_info {
     uint64_t allocated_bytes;   /* 出：这个进程现在在这块显卡上用了多少（MTLDevice 的 currentAllocatedSize） */
     uint32_t read_write_textures; /* 出：着色器能对哪些格式的纹理又读又写（MTLReadWriteTextureTier 的档） */
     uint32_t wide_texture_atomics; /* 出：纹理上能不能做 64 位的取大、取小（苹果第 8 代显卡起，M2；MTLGPUFamilyApple8） */
+    uint32_t sample_counts;       /* 出：多重采样行几倍，一位一种：第 n 位是 n 倍（supportsTextureSampleCount） */
 };
 
 /* 纹理的用途，可以叠 */
@@ -46,6 +48,7 @@ struct kgpu_device_info {
 #define KGPU_USE_SHADER_READ 2u
 #define KGPU_USE_SHADER_WRITE 4u
 #define KGPU_USE_DEPTH_STENCIL 8u
+#define KGPU_USE_CPU 16u /* CPU 直接读写（KGPU_TEXTURE_BYTES）：放在两边都看得见的内存里 */
 
 struct kgpu_texture_create {
     uint32_t dxgi_format; /* DXGI_FORMAT 的数 */
@@ -54,6 +57,14 @@ struct kgpu_texture_create {
     uint32_t use;
     uint64_t texture;     /* 出：句柄，0 是没建成 */
     uint64_t heap, offset; /* 放进堆：堆的句柄和从哪个字节起；heap 为 0 是单独建 */
+};
+
+/* CPU 直接读写一级 mip 的一块（WriteToSubresource、ReadFromSubresource）。纹理得是带 KGPU_USE_CPU 建的，或者放在 CPU 看得见的堆里 */
+struct kgpu_texture_bytes {
+    uint64_t texture, data;
+    uint32_t row_pitch, slice_pitch;
+    uint32_t mip, layer, x, y, z, width, height, depth;
+    uint32_t write, reserved; /* 1 是写进纹理，0 是读出来 */
 };
 
 /* 换格式的视图：无类型纹理按视图的格式读写（文档「Format casting」）。视图跟着纹理活，句柄不用另外放；
@@ -142,9 +153,8 @@ struct kgpu_input_element {
 };
 
 #define KGPU_MAX_TARGETS 8
-/* 顶点缓冲在 Metal 里放的位置：从这一号起，输入槽几就加几（低的号留给以后的根参数） */
+/* 顶点缓冲在 Metal 里放的位置：从这一号往后找空着的（前面的多半是着色器的资源占着） */
 #define KGPU_VERTEX_BUFFER_BASE 16u
-#define KGPU_MAX_VERTEX_SLOTS 14u // Metal 这边放顶点缓冲的位置（16～29 号）；一个管线用到的槽依次占
 #define KGPU_INPUT_SLOTS 32u      // D3D12 的输入槽数（D3D12_IA_VERTEX_INPUT_RESOURCE_SLOT_COUNT）
 
 /* 每个渲染目标的混合：照 D3D12_RENDER_TARGET_BLEND_DESC，因子是 D3D12_BLEND 的数、做法是 D3D12_BLEND_OP 的数 */
@@ -176,6 +186,8 @@ struct kgpu_pipeline_create {
     int32_t depth_bias;
     float depth_bias_clamp, slope_scaled_depth_bias;
     uint32_t alpha_to_coverage;
+    uint32_t sample_mask;                /* D3D12_GRAPHICS_PIPELINE_STATE_DESC 的 SampleMask：每一位管一个采样点画不画 */
+    uint32_t forced_samples;             /* D3D12_RASTERIZER_DESC 的 ForcedSampleCount：目标不管几个采样点，都按这么多个光栅化；0 是照目标的 */
     struct kgpu_blend blends[KGPU_MAX_TARGETS];
     uint64_t pipeline;                   /* 出：句柄，0 是没建成 */
     char error[512];                     /* 出：没建成时说为什么（UTF-8） */
@@ -222,8 +234,9 @@ enum {
     KGPU_DESCRIPTOR_RW_BUFFER,     /* 着色器读写的缓冲（UAV） */
     KGPU_DESCRIPTOR_RW_TEXTURE,    /* 着色器读写的纹理（UAV） */
     KGPU_DESCRIPTOR_CONSTANTS,     /* 常量缓冲（CBV），offset 是 GPU 虚拟地址 */
-    KGPU_DESCRIPTOR_SAMPLER,       /* object 是采样器 */
+    KGPU_DESCRIPTOR_SAMPLER,       /* object 是采样器；size 是细节层偏移、offset 是细节层的下限和上限（都是 float 的位，着色器自己加、自己夹） */
     KGPU_DESCRIPTOR_DEPTH_STENCIL, /* object 是纹理，mip、layer；size 的第 0 位只读深度、第 1 位只读模板 */
+    KGPU_DESCRIPTOR_COUNTED_BUFFER, /* 着色器读写的、带计数器的缓冲（UAV）：offset 放计数器的 GPU 地址（着色器从堆里取时要用），缓冲从哪儿起只看 gpu */
 };
 /* 一格 32 字节。开头 8 字节给 GPU 读（着色器模型 6.6 的无绑定：着色器按下标直接读堆，见 dxil.h 的 HeapView）：
  * 纹理、采样器是 Metal 的 gpuResourceID，类型缓冲是它的纹理缓冲视图的 gpuResourceID，别的缓冲是 GPU 地址（已加偏移）。
@@ -266,7 +279,7 @@ struct kgpu_op {
 };
 
 enum {
-    KGPU_OP_CLEAR_COLOR = 1,     /* struct kgpu_op_clear_color */
+    KGPU_OP_CLEAR_COLOR = 1,     /* struct kgpu_op_clear_color，后面跟着 rect_count 个矩形 */
     KGPU_OP_COPY_TEXTURE_TO_BUFFER, /* struct kgpu_op_copy_texture_to_buffer */
     KGPU_OP_COPY_BUFFER_TO_TEXTURE, /* 同一个结构，方向反过来 */
     KGPU_OP_SET_TARGETS,         /* struct kgpu_op_set_targets */
@@ -281,7 +294,7 @@ enum {
     KGPU_OP_ROOT_TABLE,          /* struct kgpu_op_root_value：描述符表，value 是表头那一格的地址 */
     KGPU_OP_DISPATCH,            /* struct kgpu_op_dispatch */
     KGPU_OP_COPY_BUFFER,         /* struct kgpu_op_copy_buffer */
-    KGPU_OP_CLEAR_DEPTH,         /* struct kgpu_op_clear_depth */
+    KGPU_OP_CLEAR_DEPTH,         /* struct kgpu_op_clear_depth，后面跟着 rect_count 个矩形 */
     KGPU_OP_STENCIL_REF,         /* struct kgpu_op_stencil_ref */
     KGPU_OP_INDEX_BUFFER,        /* struct kgpu_op_index_buffer */
     KGPU_OP_DRAW_INDEXED,        /* struct kgpu_op_draw_indexed */
@@ -294,6 +307,26 @@ enum {
     KGPU_OP_DESCRIPTOR_HEAPS,    /* struct kgpu_op_descriptor_heaps */
     KGPU_OP_CLEAR_VIEW,          /* struct kgpu_op_clear_view，后面跟着 rect_count 个矩形（每个 4 个 int32：左、上、右、下） */
     KGPU_OP_BARRIER,             /* struct kgpu_op_barrier */
+    KGPU_OP_RESOLVE,             /* struct kgpu_op_resolve */
+    KGPU_OP_PREDICATION,         /* struct kgpu_op_predication */
+};
+
+/* 多重采样的解析成一倍的（ResolveSubresource、ResolveSubresourceRegion）。width 是 0 就是整张；from、to 已经按给的格式换过视图 */
+struct kgpu_op_resolve {
+    struct kgpu_op head;
+    uint64_t to, from;
+    uint32_t to_mip, to_layer, to_x, to_y;
+    uint32_t from_layer, from_x, from_y, width, height;
+    uint32_t mode; /* D3D12_RESOLVE_MODE：1 最小、2 最大、3 平均 */
+    uint32_t from_plane, to_plane; /* enum kgpu_plane：深度带模板的是哪一面 */
+};
+
+/* 条件（SetPredication）：缓冲里那 8 个字节合了条件，后面的画、算、清、拷、解析都不做；buffer 是 0 就是撤掉 */
+struct kgpu_op_predication {
+    struct kgpu_op head;
+    uint64_t buffer, offset;
+    uint32_t skip_when_not_zero; /* 0：全是 0 就不做；1：不全是 0 就不做 */
+    uint32_t cpu_wrote; /* 1：上传堆里的，只有 CPU 写得进，当场就读得到 */
 };
 
 /* 程序放的屏障（文档「ResourceBarrier」），一次调用一条，各种有几道。并排的计算照它排先后，别的由 Metal 管 */
@@ -344,8 +377,13 @@ struct kgpu_op_clear_color {
     uint64_t texture;
     uint32_t mip, layer;
     float rgba[4];
-    uint32_t layers, reserved; /* 视图看几层（三维纹理是几片）：这几层都清 */
+    uint32_t layers;     /* 视图看几层（三维纹理是几片）：这几层都清 */
+    uint32_t rect_count; /* 只清几块：后面跟着这么多个矩形（每个 4 个 int32：左、上、右、下）；0 是整张 */
 };
+
+/* 深度带模板的纹理有两面，拷的时候一次一面；0 是不分面的（别的格式，或者两面一起） */
+enum kgpu_plane { KGPU_PLANE_ALL = 0, KGPU_PLANE_DEPTH, KGPU_PLANE_STENCIL,
+                  KGPU_PLANE_DEPTH24 }; /* 和缓冲互拷的深度那一面，缓冲里是 24 位整数（高 8 位不用、写 0），纹理里是 32 位小数 */
 
 /* 纹理和缓冲之间拷一块：纹理那边从 (x, y, z) 起拷 width x height x depth 个像素（三维的 z 是片，数组的是 layer）；
  * 缓冲那边从 buffer_offset 起，一行（块压缩是一行块）row_pitch 字节、一片 image_bytes 字节。
@@ -356,7 +394,7 @@ struct kgpu_op_copy_texture_to_buffer {
     uint64_t buffer_offset, image_bytes;
     uint32_t mip, layer;
     uint32_t x, y, z, width, height, depth;
-    uint32_t row_pitch, reserved;
+    uint32_t row_pitch, plane; /* 哪一面（enum kgpu_plane） */
 };
 
 /* 查询开始、结束（begin 为 1 是开始；时间戳只有结束） */
@@ -379,7 +417,8 @@ struct kgpu_op_copy_texture {
     uint64_t to, from;
     uint32_t to_mip, to_layer, to_x, to_y, to_z;
     uint32_t from_mip, from_layer, from_x, from_y, from_z;
-    uint32_t width, height, depth, reserved;
+    uint32_t width, height, depth;
+    uint32_t from_plane, to_plane, reserved; /* 哪一面（enum kgpu_plane） */
 };
 
 /* 渲染目标：CPU 描述符在录命令的那一刻读出来，所以这里直接带纹理 */
@@ -460,6 +499,7 @@ struct kgpu_op_clear_depth {
     uint32_t flags;
     float depth;
     uint32_t stencil, layers; /* 视图看几层：这几层都清 */
+    uint32_t rect_count, reserved; /* 同 kgpu_op_clear_color */
 };
 
 struct kgpu_op_stencil_ref {

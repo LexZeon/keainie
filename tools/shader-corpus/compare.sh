@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 # 改了翻译器（base/d3d12/dxil），看碰到了哪些着色器：改前改后各翻一遍比文字，文字变了的才交给系统编。
 #   tools/shader-corpus/compare.sh <改前的 git 版本> <着色器文件夹> <工作文件夹>
-# 一批 3000 个，比完就删（5 万多个全留着要 16 GB），工作文件夹里只留变了的：before/、after/ 和 compile.txt。
+# 一批 3000 个，比完就删（5 万多个全留着要 16 GB）。工作文件夹里留 compile.txt、头 60 个变了的（before/、after/ 对着看）和编不过的。
 # 只有头一行（给建管线用的说明，不进着色器）变了的，按「哪一样从几变成几」数出来，不重编。编不过的退出 1。
 set -eu
 [ $# = 3 ] || { echo "用法：compare.sh <改前的 git 版本> <着色器文件夹> <工作文件夹>" >&2; exit 2; }
@@ -39,7 +39,7 @@ with open(work + '/tally.txt', 'a', encoding='utf-8') as tally:
         print('、'.join(moved + ['文字变了'] * text), file=tally)
         if text:
             shutil.move(b + name, work + '/after/' + name)
-        if text and old:
+        if text and old and len(os.listdir(work + '/before')) < 60:
             shutil.move(a + name, work + '/before/' + name)
 PY
     rm -rf "$work/batch" "$list"
@@ -50,5 +50,8 @@ status=0
 if [ -n "$(ls "$work/after")" ]; then
     find "$work/after" -name '*.out' -print0 | xargs -0 -n 500 "$work/new-tools/compile" --jobs 9 > "$work/compile.txt" || status=1
     echo "文字变了的 $(find "$work/after" -name '*.out' | wc -l | tr -d ' ') 个都编了一遍，编不过 $(grep -c '^编不过' "$work/compile.txt" || true) 个"
+    find "$work/after" -name '*.out' | while read -r one; do
+        [ -e "$work/before/${one##*/}" ] || grep -qF "$one" "$work/compile.txt" || rm -f "$one"
+    done
 fi
 exit $status

@@ -1,11 +1,12 @@
 #!/bin/zsh
 # 拿 bgfx 自带的示例当「真的 D3D12 程序」逐个跑（ADR 0182）：编 64 位的全部示例，放到示例的资源目录旁边，
-# 每个在指定环境里跑最多 15 秒，记下撑满了没有、退出码、DXMT 没写完的地方（`is not implemented`）、别的报错、启动记录。
+# 每个在指定环境里跑最多 15 秒，记下撑满了没有、退出码、没写完的地方（DXMT 的 `is not implemented`、我们自己的「没做」）、别的报错、启动记录。
 # bgfx 的源码由 build.sh 按钉死的提交放在 ~/.keainie/build/bgfx（BSD-2，不进本仓库）。示例在 D3D12 下加载 DXIL 着色器。
 #
 # 用法：tools/bgfx-bench/examples.sh build
 #       tools/bgfx-bench/examples.sh run <环境> <结果.tsv> [--d3d12|--d3d11|…]
 # 跑 DXMT 的 D3D12 测试版：先 export KEAINIE_DXMT=<测试版目录>（ADR 0170）；跑 vkd3d：环境设成 --graphics wined3d，不设 KEAINIE_DXMT。
+# 跑我们自己的 D3D12：环境设成 --graphics keainie-d3d12，KEAINIE_D3D12=<build.sh 编出来的文件夹>。
 # 只停自己启动的示例（按 exe 的完整路径找）。
 set -euo pipefail
 here=${0:A:h}; root=${here:h:h}
@@ -50,6 +51,7 @@ run)
         missing=""; other=""
         if [[ -n $log ]]; then
             missing=$(grep -a "is not implemented" "$log" | sed -E 's/.*src\/d3d12\///; s/ is not implemented.*//' | sort -u | tr '\n' ' ' || true)
+            missing+=$(grep -a "^keainie-d3d12: 没做" "$log" | sed 's/^keainie-d3d12: 没做 //' | sort -u | tr '\n' '；' || true)
             other=$(grep -a -E "^err:|Unhandled exception|FATAL" "$log" | grep -v "CheckFeatureSupport: unhandled feature\|is not implemented" \
                 | sed -E 's/[0-9a-f]{4}:err/err/' | sort -u | head -3 | tr '\n' '|' | cut -c1-300 || true)
         fi

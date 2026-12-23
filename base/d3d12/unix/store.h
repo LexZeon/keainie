@@ -51,25 +51,28 @@ struct StoreDigest { // 两路互不相干的 64 位，拼成 32 个十六进制
 
 // 编译选项：指定 Metal 着色语言的版本（大版本 * 10 + 小版本），不用系统默认的最新版。
 // 苹果的编译器每用到一种纹理类型都要付一笔固定开销，版本越新越贵：v5-45 量同一批游戏着色器，平均 3.1 版 198 毫秒、3.2 版 269、默认的 4.1 版 535
-static MTLCompileOptions *compile_options(unsigned version)
+// keeps_nan：别的照样放开，只是不当作「没有 NaN、没有无穷」（Shader::keeps_nan）
+static MTLCompileOptions *compile_options(unsigned version, bool keeps_nan)
 {
     static NSMutableDictionary<NSNumber *, MTLCompileOptions *> *made;
     static std::mutex lock;
     std::lock_guard<std::mutex> hold(lock);
     if (!made) made = [NSMutableDictionary new];
-    MTLCompileOptions *options = made[@(version)];
+    NSNumber *which = @(version * 2 + keeps_nan);
+    MTLCompileOptions *options = made[which];
     if (!options) {
         options = [MTLCompileOptions new];
         options.languageVersion = (MTLLanguageVersion)(((version / 10) << 16) | (version % 10));
-        made[@(version)] = options;
+        if (keeps_nan) options.mathMode = MTLMathModeRelaxed;
+        made[which] = options;
     }
     return options;
 }
 
 // 存盘用的名字。一个档案里入口不能重名，所以编之前把 keainie_main 换成它
-static std::string entry_name(const std::string &source, unsigned version)
+static std::string entry_name(const std::string &source, unsigned version, bool keeps_nan)
 {
-    MTLCompileOptions *o = compile_options(version);
+    MTLCompileOptions *o = compile_options(version, keeps_nan);
     StoreDigest d;
     d.add(source);
     for (NSUInteger v : { (NSUInteger)o.languageVersion, (NSUInteger)o.mathMode, (NSUInteger)o.mathFloatingPointFunctions, (NSUInteger)o.preserveInvariance, (NSUInteger)o.optimizationLevel }) d.add((uint64_t)v);
@@ -310,8 +313,8 @@ static id<MTLFunction> store_function(const std::string &name) // 存着的函�
 // 四个结构里加了东西，这里的个数就对不上，编不过：store_pack、store_unpack 都要跟着加，再来改这里
 [[maybe_unused]] static void store_fields(const kdxil::Shader &s, const kdxil::Resource &r, const kdxil::Element &e, const kdxil::HeapView &h)
 {
-    [[maybe_unused]] const auto &[s1, s2, s3, s4, s5, s6, s7, s8, s9, s10, s11, s12, s13, s14, s15, s16, s17, s18, s19, s20, s21, s22, s23] = s;
-    [[maybe_unused]] const auto &[r1, r2, r3, r4, r5, r6, r7, r8, r9, r10, r11, r12, r13, r14] = r;
+    [[maybe_unused]] const auto &[s1, s2, s3, s4, s5, s6, s7, s8, s9, s10, s11, s12, s13, s14, s15, s16, s17, s18, s19, s20, s21, s22, s23, s24, s25] = s;
+    [[maybe_unused]] const auto &[r1, r2, r3, r4, r5, r6, r7, r8, r9, r10, r11, r12, r13, r14, r15, r16, r17, r18] = r;
     [[maybe_unused]] const auto &[e1, e2, e3, e4, e5, e6, e7, e8, e9, e10] = e;
     [[maybe_unused]] const auto &[h1, h2] = h;
 }
@@ -362,12 +365,12 @@ template <class F, class E> static void store_element(F &f, E &e)
 }
 template <class F, class R> static void store_resource(F &f, R &r)
 {
-    f(r.cls), f(r.id), f(r.space), f(r.lower), f(r.count), f(r.shape), f(r.element), f(r.stride), f(r.buffer), f(r.slot), f(r.sized), f(r.heap), f(r.depth);
+    f(r.cls), f(r.id), f(r.space), f(r.lower), f(r.count), f(r.shape), f(r.element), f(r.stride), f(r.buffer), f(r.slot), f(r.picked), f(r.heap), f(r.depth), f(r.part), f(r.counter), f(r.shared);
 }
 template <class F, class S> static void store_rest(F &f, S &s)
 {
-    f(s.stage), f(s.major), f(s.minor), f(s.entry), f(s.threads[0]), f(s.threads[1]), f(s.threads[2]), f(s.msl_version), f(s.early), f(s.gs_input), f(s.gs_max_vertices);
-    f(s.writes), f(s.commutes), f(s.gs_topology), f(s.gs_instances), f(s.as_function), f(s.layer_from_primitive), f(s.name_space);
+    f(s.stage), f(s.major), f(s.minor), f(s.entry), f(s.threads[0]), f(s.threads[1]), f(s.threads[2]), f(s.msl_version), f(s.keeps_nan), f(s.early), f(s.gs_input), f(s.gs_max_vertices);
+    f(s.writes), f(s.commutes), f(s.gs_topology), f(s.gs_instances), f(s.as_function), f(s.layer_from_primitive), f(s.name_space), f(s.facts);
 }
 static std::string store_pack(const kdxil::Shader &s, const std::string &entry)
 {
@@ -383,7 +386,10 @@ static std::string store_pack(const kdxil::Shader &s, const std::string &entry)
         }
     }
     f((uint64_t)s.resources.size());
-    for (const kdxil::Resource &r : s.resources) store_resource(f, r), f((uint64_t)(r.more + 1));
+    for (const kdxil::Resource &r : s.resources) {
+        store_resource(f, r), f((uint64_t)(r.more + 1)), f((uint64_t)r.facts.size());
+        for (const kdxil::Fact &one : r.facts) f((uint64_t)one.kind), f(one.place);
+    }
     for (const auto *list : { &s.missing, &s.params }) {
         f((uint64_t)list->size());
         for (const std::string &one : *list) f(one);
@@ -406,7 +412,11 @@ static bool store_unpack(const uint8_t *at, size_t size, kdxil::Shader &s, std::
         }
     }
     f.list(s.resources);
-    for (kdxil::Resource &r : s.resources) store_resource(f, r), r.more = (int)f.number() - 1;
+    for (kdxil::Resource &r : s.resources) {
+        store_resource(f, r), r.more = (int)f.number() - 1;
+        f.list(r.facts);
+        for (kdxil::Fact &one : r.facts) one.kind = (kdxil::FactKind)f.number(), f(one.place);
+    }
     for (auto *list : { &s.missing, &s.params }) {
         f.list(*list);
         for (std::string &one : *list) f(one);

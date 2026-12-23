@@ -25,6 +25,20 @@ struct Element {
 
 // 着色器用到的一种资源（DXIL 说明「Resource Metadata」，`!dx.resources` 里的一项），和翻出来的 Metal 里放在第几号
 enum ResourceClass { CLASS_SRV = 0, CLASS_UAV = 1, CLASS_CBV = 2, CLASS_SAMPLER = 3 };
+// 着色器要知道、Metal 的绑定上又没有的数：都经 FACTS_SLOT 那个 uint 数组给。用到哪个排哪个，一个挨一个（以前按槽号分段排，槽多了几段就撞）
+enum FactKind : uint8_t {
+    FACT_SHIFT,   // 类型缓冲：视图从凑整的地方起，多出来几个元素（纹理缓冲的起点要按 16 字节对齐，D3D12 只按一个元素对齐）
+    FACT_BYTES,   // 缓冲：视图几个字节；计数器：有没有，没有是 0
+    FACT_BIAS,    // 采样器：细节层偏移（小数）。Metal 的采样器 Apple10（M5）起才有这一项，只能自己加（探针 usual_mip）
+    FACT_LOD_MIN, // 采样器：细节层的下限、上限（小数）
+    FACT_LOD_MAX,
+    FACT_START,   // 资源数组：从描述符堆里第几格起
+    FACT_UNORM,   // 被比较的深度纹理：视图是不是定点格式，是的话比较值先夹到 0 到 1（探针 usual_compare_over）
+};
+struct Fact {
+    FactKind kind = FACT_SHIFT;
+    unsigned place = 0; // 数组里第几个
+};
 struct Resource {
     ResourceClass cls = CLASS_SRV;
     unsigned id = 0;           // 同一类里的第几个（CreateHandle 的 rangeId）
@@ -34,26 +48,31 @@ struct Resource {
     unsigned stride = 0;       // 结构缓冲一项几个字节；常量缓冲是总字节数
     bool buffer = false;       // 在 Metal 里是缓冲（[[buffer]]），否则是纹理（[[texture]]）或采样器（[[sampler]]）
     unsigned slot = 0;         // Metal 里的号：缓冲、纹理、采样器各自从 0 数
-    bool sized = false;        // 着色器问了这个缓冲有多大（GetDimensions）：绑的时候把视图的字节数填进 TYPED_SHIFT_SLOT 那个数组
+    std::vector<Fact> facts;   // 绑的时候要往 FACTS_SLOT 那个数组里填哪几个数
     std::string heap;          // 着色器模型 6.6 从描述符堆里按下标取的（ResourceDescriptorHeap[i]）：描述符那一格的写法；不绑，经堆读
     bool depth = false;        // 被比较采样（SampleCmp）过：声明成 Metal 的深度纹理，只有深度纹理有 sample_compare；读出来只有一个分量
     int more = -1;             // 不直接绑、放进参数缓冲（MORE_SLOT）的第几项：第 16 个起的采样器、第 9 张起的可读写纹理；-1 是直接绑
+    bool part = false;         // 资源数组里用常量下标点名的那一个：lower 是它自己的寄存器，照单个的绑
+    bool picked = false;       // 资源数组按算出来的下标挑：不绑，表里的格子当描述符堆读（heap_views），这一排从堆里第几格起是 FACT_START
+    bool counter = false;      // 不是缓冲本身，是它带的计数器（视图里的 pCounterResource）
+    bool shared = false;       // 可读写的写明了全局一致（HLSL 的 globallycoherent）：别的线程组写的也要读得到
+    bool single() const { return count == 1 || part; }
 };
 
 // 无绑定（着色器模型 6.6）：描述符堆在 GPU 上是一串 32 字节的格子（kgpu.h 的 kgpu_descriptor），开头 8 字节是纹理、采样器的
 // gpuResourceID 或缓冲的 GPU 地址，第 24 字节起是视图的字节数，第 28 字节起是种类、格式、mip、类型缓冲凑整多出来的元素数。
-// 着色器按资源的样子用几种视角读同一块堆，每种视角占一个缓冲槽，从 HEAP_SLOT_TOP 往下排（像素、计算着色器；顶点着色器还不支持）
-constexpr unsigned HEAP_SLOT_TOP = 28, HEAP_SLOT_BOTTOM = 16;
+// 着色器按资源的样子用几种视角读同一块堆，每种视角占一个缓冲槽，接在着色器自己的缓冲后面；顶点着色器到 HEAP_SLOT_VERTEX_END 为止（后面是顶点缓冲），
+// 像素、计算着色器到 HEAP_SLOT_END 为止
+constexpr unsigned HEAP_SLOT_VERTEX_END = 16, HEAP_SLOT_END = 29;
 struct HeapView {
     unsigned slot = 0;
     bool samplers = false; // 采样器堆，否则是资源堆（CBV、SRV、UAV）
 };
 
-// 类型缓冲（Buffer<T>）在 Metal 里是纹理缓冲，起点要按 16 字节对齐，D3D12 只按一个元素对齐：
-// 视图从凑整的地方起，多出来的几个元素经这个缓冲槽告诉着色器（一个 uint 数组，按纹理槽排）
-constexpr unsigned TYPED_SHIFT_SLOT = 30;
-// 同一个数组从这一格起放原始、结构缓冲视图的字节数（按缓冲槽排）；顶点缓冲占了 16 到 29 号槽，没有别的空槽
-constexpr unsigned BUFFER_SIZE_BASE = 64;
+// FactKind 那些数放在这个缓冲槽（一个 uint 数组，MAX_FACTS 是 setBytes 的上限 4096 字节）
+constexpr unsigned FACTS_SLOT = 30, MAX_FACTS = 1024;
+// 描述符格子里 meta 的低 8 位是种类：带计数器的缓冲是这个数（kgpu.h 的 KGPU_DESCRIPTOR_COUNTED_BUFFER）
+constexpr unsigned COUNTED_BUFFER = 9;
 // Metal 一个阶段只能直接绑 16 个采样器、一个函数只能直接绑 8 张可读写纹理（D3D12 都能多得多）：多出来的放进参数缓冲
 // （一个接一个的 gpuResourceID，每项 8 字节，按 Resource::more 排；参数缓冲里的没有这么小的上限），像素、计算着色器用这个缓冲槽（顶点缓冲只绑在顶点阶段）
 constexpr unsigned DIRECT_SAMPLERS = 16;
@@ -70,12 +89,16 @@ struct Shader {
     std::string msl;              // Metal 着色语言源码，入口函数叫 keainie_main
     std::vector<std::string> missing; // 还不会翻的东西，一样一行；不空就别用 msl
     std::vector<HeapView> heap_views; // 着色器从描述符堆里取资源：这几个缓冲槽绑上当前的堆
+    unsigned facts = 0; // 一共要几个 FactKind 那样的数
     // 至少要哪一版 Metal 着色语言（大版本 * 10 + 小版本）。编译时照这个设，不用系统默认的最新版：
     // 苹果的编译器每用到一种纹理类型都要付一笔固定开销，新版更贵（v5-45 量的：同一批游戏着色器平均 3.1 版 198 毫秒、3.2 版 269、默认的 4.1 版 535）。
     // 3.1 有纹理原子和 64 位纹理；带内存序和范围的 atomic_thread_fence 要 3.2
     unsigned msl_version = 31;
+    // 编译时不许当作「没有 NaN、没有无穷」：老字节码（着色器模型 4、5）问是不是 NaN 就是拿它和自己比，前面算出来的数一旦标了「不会是 NaN」，
+    // 编译器会把这种比较折掉。DXIL 有单独的指令问（IsNaN、IsInf），不用
+    bool keeps_nan = false;
     bool writes = false; // 往可读写资源里写（普通的写、原子、计数器）
-    // 往资源里写的全是同一种原子操作（0 加、1 与、2 或、3 异或、4 到 7 取小取大）、又不看原值：这里是那一种的号加 1，几次换着次序做，做完都一样。
+    // 往资源里写的全是同一种原子操作（0 加、1 与、2 或、3 异或、4 到 7 取小取大）、又不看原值：这里是那一种的号加 1（64 位的再加 16：和 32 位的碰同一格时不能换），几次换着次序做，做完都一样。
     // 别的写法（普通的写、比较交换、换、计数器、几种混着）、不写资源的是 0。也读可读写资源的是 0，只有一种读不碍事：取小取大之前先看一眼
     // 要写的那一格，拿它和要写进去的数比，比不过就不写（看到旧的顶多白写一次）
     unsigned commutes = 0;
@@ -95,11 +118,18 @@ struct Shader {
 struct Options {
     bool function = false;  // 翻成普通函数，不是入口（顶点、几何着色器拼成网格着色器时用）
     std::string name_space; // 放进哪个命名空间
-    unsigned first_buffer = 0, first_texture = 0, first_sampler = 0; // 资源的 Metal 号从这里数起（两个着色器拼在一起时不重号）
+    unsigned first_buffer = 0, first_texture = 0, first_sampler = 0, first_fact = 0; // 资源的 Metal 号从这里数起（两个着色器拼在一起时不重号）
     // 像素着色器读的层号（SV_RenderTargetArrayIndex）从前面网格着色器每个图元的 klayer 拿，不拿光栅化用的那个：
     // D3D 里层号过了界画到第 0 层，像素着色器读到的还是几何着色器写的数（探针 layers_over、layers_volume_view）
     bool layer_from_primitive = false;
     bool wide_texture_atomics = true; // 这块显卡的纹理上能不能做 64 位的取大、取小
+    bool level_queries = true;        // 这块显卡能不能问采样会落在哪一级（supportsQueryTextureLOD）
+    // 像素着色器：管线的 SampleMask 不是全开时，只许画这几个采样点。Metal 的管线上没有这一项，只能让着色器自己输出
+    bool masked = false;
+    unsigned sample_mask = 0xffffffff;
+    // 像素着色器：目标是多重采样的。里面有原子操作的，苹果的显卡一个采样点跑一回，D3D 一个像素只算一回（探针 mask_count）
+    bool many = false;
+    bool alpha_mask = false; // 像素着色器：管线开着透明度换掩码
 };
 
 // 翻成功答 true；读坏了（不是 DXIL、位码对不上）答 false，error 说为什么

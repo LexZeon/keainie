@@ -13,6 +13,7 @@
 #import <objc/runtime.h>
 #include "../kgpu.h"
 #include "../dxil/dxil.h"
+#include <array>
 #include <atomic>
 #include <condition_variable>
 #include <deque>
@@ -48,7 +49,7 @@ static id<MTLDevice> device(void)
     return one;
 }
 
-static MTLCompileOptions *compile_options(unsigned version); // 在 store.h：存盘的名字要算上它
+static MTLCompileOptions *compile_options(unsigned version, bool keeps_nan = false); // 在 store.h：存盘的名字要算上它
 
 static id<MTLCommandQueue> queue(void)
 {
@@ -193,6 +194,8 @@ static kdxil::Options shader_options()
 {
     kdxil::Options options;
     options.wide_texture_atomics = wide_texture_atomics();
+    static const bool levels = device().supportsQueryTextureLOD;
+    options.level_queries = levels;
     return options;
 }
 
@@ -213,6 +216,8 @@ static unsigned device_info(void *raw)
     info->allocated_bytes = dev.currentAllocatedSize;
     info->read_write_textures = (uint32_t)dev.readWriteTextureSupport;
     info->wide_texture_atomics = wide_texture_atomics();
+    for (uint32_t n = 1; n < 32; n++)
+        if ([dev supportsTextureSampleCount:n]) info->sample_counts |= 1u << n;
 
     // 一个 SIMD 组几个线程：Metal 没有设备级的属性，建一个最小的计算管线问它（只问一次）
     static uint32_t width;
@@ -360,7 +365,8 @@ static MTLTextureDescriptor *texture_descriptor(const struct kgpu_texture_create
     MTLPixelFormat format = (args->use & KGPU_USE_DEPTH_STENCIL) ? depth_format(args->dxgi_format) : pixel_format(args->dxgi_format);
     if (format == MTLPixelFormatInvalid || args->dimension < 1 || args->dimension > 3) return nil;
     // 无类型、着色器能写的：多半是要拿整数视图做原子（探针 use_atomic_）。Metal 只许整数格式的纹理带原子用途，视图又从纹理来，所以纹理就建成整数的
-    if ((args->use & KGPU_USE_SHADER_WRITE) && !(args->use & KGPU_USE_DEPTH_STENCIL) && args->dxgi_format == 39) format = MTLPixelFormatR32Uint; // R32_TYPELESS
+    if ((args->use & KGPU_USE_SHADER_WRITE) && !(args->use & KGPU_USE_DEPTH_STENCIL) && (args->dxgi_format == 39 || args->dxgi_format == 15)) // R32_TYPELESS、R32G32_TYPELESS（64 位原子的视图是 R32G32_UINT）
+        format = args->dxgi_format == 39 ? MTLPixelFormatR32Uint : MTLPixelFormatRG32Uint;
     MTLTextureDescriptor *desc = [MTLTextureDescriptor new];
     uint32_t layers = MAX(args->depth_or_layers, 1u);
     if (args->dimension == 3) {
@@ -377,11 +383,17 @@ static MTLTextureDescriptor *texture_descriptor(const struct kgpu_texture_create
     desc.arrayLength = layers;
     desc.mipmapLevelCount = MAX(args->mips, 1u);
     desc.storageMode = storage;
+    if (args->samples > 1) {
+        if (args->dimension != 2 || args->mips > 1 || ![device() supportsTextureSampleCount:args->samples]) return nil;
+        desc.textureType = layers > 1 ? MTLTextureType2DMultisampleArray : MTLTextureType2DMultisample;
+        desc.sampleCount = args->samples;
+    }
     MTLTextureUsage use = MTLTextureUsageShaderRead;
     if (args->use & (KGPU_USE_RENDER_TARGET | KGPU_USE_DEPTH_STENCIL)) use |= MTLTextureUsageRenderTarget;
     if (args->use & KGPU_USE_SHADER_WRITE) use |= MTLTextureUsageShaderWrite | atomic_usage(format);
     // 无类型的要能换格式看；别的不加（加了 Metal 可能不再无损压缩它）
     if (format_kind(args->dxgi_format) == KGPU_FORMAT_TYPELESS) use |= MTLTextureUsagePixelFormatView;
+    if (has_stencil(format)) use |= MTLTextureUsagePixelFormatView; // 模板那一面单独看（当贴图读、解析）。深度的加了不多占、不变慢（v5-75 量过），颜色的才会
     desc.usage = use;
     return desc;
 }
@@ -391,12 +403,30 @@ static unsigned texture_create(void *raw)
     struct kgpu_texture_create *args = (struct kgpu_texture_create *)raw;
     args->texture = 0;
     id<MTLHeap> heap = args->heap ? (id<MTLHeap>)borrow(args->heap) : nil;
-    MTLTextureDescriptor *desc = texture_descriptor(args, heap ? heap.storageMode : MTLStorageModePrivate);
+    MTLTextureDescriptor *desc = texture_descriptor(args, heap ? heap.storageMode : args->use & KGPU_USE_CPU ? MTLStorageModeShared : MTLStorageModePrivate);
     if (!desc) return STATUS_NOT_SUPPORTED;
     id<MTLTexture> texture = heap ? [heap newTextureWithDescriptor:desc offset:args->offset] : [device() newTextureWithDescriptor:desc];
     if (!texture) return STATUS_NO_MEMORY;
     if (!heap) resident(texture); // 堆里的跟着堆常驻
     args->texture = give(texture, Alive::TEXTURE);
+    return STATUS_SUCCESS;
+}
+
+// CPU 直接读写一块（WriteToSubresource、ReadFromSubresource）：Metal 自己管摆法。先后程序管（文档：显卡在用的时候不许碰）
+static unsigned texture_bytes(void *raw)
+{
+    struct kgpu_texture_bytes *args = (struct kgpu_texture_bytes *)raw;
+    id<MTLTexture> texture = borrow(args->texture);
+    if (!texture || texture.storageMode != MTLStorageModeShared || args->mip >= texture.mipmapLevelCount) return STATUS_INVALID_PARAMETER;
+    const NSUInteger wide = MAX(texture.width >> args->mip, (NSUInteger)1), high = MAX(texture.height >> args->mip, (NSUInteger)1),
+                     deep = texture.textureType == MTLTextureType3D ? MAX(texture.depth >> args->mip, (NSUInteger)1) : 1;
+    if (args->x >= wide || args->y >= high || args->z >= deep) return STATUS_INVALID_PARAMETER;
+    const MTLRegion region = MTLRegionMake3D(args->x, args->y, args->z, MIN((NSUInteger)args->width, wide - args->x), MIN((NSUInteger)args->height, high - args->y),
+                                             MIN((NSUInteger)args->depth, deep - args->z));
+    void *data = (void *)(uintptr_t)args->data;
+    const NSUInteger image = texture.textureType == MTLTextureType3D ? args->slice_pitch : 0;
+    if (args->write) [texture replaceRegion:region mipmapLevel:args->mip slice:args->layer withBytes:data bytesPerRow:args->row_pitch bytesPerImage:image];
+    else [texture getBytes:data bytesPerRow:args->row_pitch bytesPerImage:image fromRegion:region mipmapLevel:args->mip slice:args->layer];
     return STATUS_SUCCESS;
 }
 
@@ -1162,7 +1192,8 @@ static id<MTLTexture> blank_texture(uint32_t shape, uint32_t dxgi, bool writable
     }
     if (desc.textureType == MTLTextureType2DMultisample || desc.textureType == MTLTextureType2DMultisampleArray) {
         desc.sampleCount = 4;
-        desc.storageMode = MTLStorageModePrivate; // 多重采样的不能放 CPU 看得见的内存，也写不进 0：先这样，读到的是没定义的
+        desc.storageMode = MTLStorageModePrivate; // 多重采样的不能放 CPU 看得见的内存，建完让显卡清
+        desc.usage |= MTLTextureUsageRenderTarget;
     }
     texture = [device() newTextureWithDescriptor:desc];
     if (!texture) return nil;
@@ -1171,6 +1202,18 @@ static id<MTLTexture> blank_texture(uint32_t shape, uint32_t dxgi, bool writable
         NSUInteger faces = desc.textureType == MTLTextureTypeCube || desc.textureType == MTLTextureTypeCubeArray ? 6 : 1;
         for (NSUInteger f = 0; f < faces; f++)
             [texture replaceRegion:MTLRegionMake2D(0, 0, 1, 1) mipmapLevel:0 slice:f withBytes:zeros bytesPerRow:16 bytesPerImage:16];
+    } else {
+        // 另开一条队列：大家用的那条里前面可能有占了位置还没交的，排在它们后面等会等死。一种只清一回
+        static id<MTLCommandQueue> aside = [device() newCommandQueue];
+        MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
+        pass.colorAttachments[0].texture = texture;
+        pass.colorAttachments[0].loadAction = MTLLoadActionClear;
+        pass.colorAttachments[0].clearColor = MTLClearColorMake(0, 0, 0, 0);
+        pass.colorAttachments[0].storeAction = MTLStoreActionStore;
+        id<MTLCommandBuffer> once = [aside commandBuffer];
+        [[once renderCommandEncoderWithDescriptor:pass] endEncoding];
+        [once commit];
+        [once waitUntilCompleted];
     }
     resident(texture);
     enlist(texture, Alive::TEXTURE);
@@ -1254,9 +1297,9 @@ static unsigned heap_memory(void *raw)
 @interface KeainiePipeline : NSObject {
   @public
     std::vector<kdxil::Resource> vertex_resources, fragment_resources, compute_resources; // 着色器要的资源，画之前照根签名找来绑上
-    std::vector<kdxil::HeapView> fragment_heaps, compute_heaps;                          // 着色器从描述符堆里取资源：这几个槽绑当前的堆
+    std::vector<kdxil::HeapView> vertex_heaps, fragment_heaps, compute_heaps;            // 着色器从描述符堆里取资源：这几个槽绑当前的堆
     MTLSize threads;                                                                     // 计算着色器一组几个线程
-    uint8_t vertex_index[KGPU_INPUT_SLOTS]; // D3D 的输入槽 → Metal 的第几个顶点缓冲位置（0xff 是没用到）
+    uint8_t vertex_index[KGPU_INPUT_SLOTS]; // D3D 的输入槽 → Metal 的第几个缓冲位置（网格那条路是它自己那一段的第几个；0xff 是没用到）
     uint32_t vertex_need[KGPU_INPUT_SLOTS]; // 每个槽一个顶点要读到第几个字节（着色器用到的项里最远的那一项的末尾）：视图比这个短就一项都读不到
     bool is_compute;                        // 后台建的时候 compute 先是 nil，靠这个分图形、计算
     uint32_t samples;                       // 图形管线的多重采样数：没有渲染目标时开渲染过程要用
@@ -1511,7 +1554,7 @@ static void compile_library(CompiledShader &compiled, uint64_t note_bytes, uint6
     const CFAbsoluteTime started = CFAbsoluteTimeGetCurrent();
     {
         CompileNote note("着色器库", note_bytes, note_size);
-        library = [device() newLibraryWithSource:source options:compile_options(compiled.shader.msl_version) error:&failed];
+        library = [device() newLibraryWithSource:source options:compile_options(compiled.shader.msl_version, compiled.shader.keeps_nan) error:&failed];
     }
     if (library) {
         compiled.keep = (CFAbsoluteTimeGetCurrent() - started) * 1000 >= store.slow;
@@ -1654,13 +1697,14 @@ static void later_add(const std::shared_ptr<LaterBuild> &build)
 // 翻译（当场做：要拿资源、输入输出）。later 是 false 时连苹果那边一起编完；是 true 时留一份字节，编放到 shader_compile。
 // 翻不成、编不成答 nullptr，原因写进 args
 static std::shared_ptr<CompiledShader> shader_translate(struct kgpu_pipeline_create *args, const char *which, uint64_t bytes, uint64_t size,
-                                                       kdxil::Shader &shader, bool later, bool layer_from_primitive = false)
+                                                       kdxil::Shader &shader, bool later, const kdxil::Options &options = shader_options())
 {
-    std::shared_ptr<CompiledShader> compiled = compiled_shader(bytes, size, layer_from_primitive);
+    const uint64_t variant = (options.layer_from_primitive ? 1 : 0) | (options.masked ? 2 | (uint64_t)options.sample_mask << 32 : 0) | (options.many ? 4 : 0) | (options.alpha_mask ? 8 : 0);
+    std::shared_ptr<CompiledShader> compiled = compiled_shader(bytes, size, variant);
     std::lock_guard<std::mutex> hold(compiled->building);
     if (!compiled->translated) {
         compiled->translated = true;
-        compiled->options.layer_from_primitive = layer_from_primitive;
+        compiled->options = options;
         std::string error;
         const StoreKey key = { compiled->key[0], compiled->key[1], compiled->key[2] };
         const bool known = store_translated(key, compiled->shader, compiled->entry); // 以前翻过：译文等真要编时再翻
@@ -1674,7 +1718,7 @@ static std::shared_ptr<CompiledShader> shader_translate(struct kgpu_pipeline_cre
         } else if (!compiled->shader.missing.empty()) {
             compiled->problem = "翻译还不会：";
             for (const std::string &what : compiled->shader.missing) compiled->problem += what + "；";
-        } else if (!known) compiled->entry = entry_name(compiled->shader.msl, compiled->shader.msl_version);
+        } else if (!known) compiled->entry = entry_name(compiled->shader.msl, compiled->shader.msl_version, compiled->shader.keeps_nan);
         if (translated && !known) store_translation(key, compiled->shader, compiled->entry);
         if (compiled->problem.empty() && later) {
             compiled->dxil.assign((const uint8_t *)(uintptr_t)bytes, (const uint8_t *)(uintptr_t)bytes + size);
@@ -1721,9 +1765,9 @@ static id<MTLFunction> shader_compile(CompiledShader &compiled)
 }
 static std::mutex mesh_lock;
 static std::map<std::string, id<MTLFunction>> mesh_functions;
-static id<MTLFunction> mesh_function(const std::string &source, unsigned version, std::string &problem, bool &keep)
+static id<MTLFunction> mesh_function(const std::string &source, unsigned version, bool keeps_nan, std::string &problem, bool &keep)
 {
-    const std::string entry = entry_name(source, version);
+    const std::string entry = entry_name(source, version, keeps_nan);
     keep = true; // 网格着色器很少，都存
     if (id<MTLFunction> kept = store_function(entry)) return kept;
     {
@@ -1735,7 +1779,7 @@ static id<MTLFunction> mesh_function(const std::string &source, unsigned version
     id<MTLLibrary> library;
     {
         CompileNote note("网格着色器库");
-        library = [device() newLibraryWithSource:with_entry(source, entry) options:compile_options(version) error:&failed];
+        library = [device() newLibraryWithSource:with_entry(source, entry) options:compile_options(version, keeps_nan) error:&failed];
     }
     id<MTLFunction> function = [library newFunctionWithName:@(entry.c_str())];
     if (!function) {
@@ -1902,6 +1946,23 @@ static MTLColorWriteMask write_mask(uint32_t d3d)
     return mask;
 }
 
+// 没有像素着色器的管线带 SampleMask：给它一个只出掩码的，和翻出来的着色器一样编、一样存盘（名字里算上了掩码）
+static std::shared_ptr<CompiledShader> only_mask(uint32_t mask)
+{
+    static std::mutex lock;
+    static std::map<uint32_t, std::shared_ptr<CompiledShader>> made;
+    std::lock_guard<std::mutex> hold(lock);
+    std::shared_ptr<CompiledShader> &one = made[mask];
+    if (one) return one;
+    one = std::make_shared<CompiledShader>();
+    one->shader.msl = "#include <metal_stdlib>\nusing namespace metal;\nstruct KeainieOut { uint mask [[sample_mask]]; };\nfragment KeainieOut keainie_main() { return { " + std::to_string(mask) + "u }; }\n";
+    one->shader.msl_version = 31;
+    one->entry = entry_name(one->shader.msl, one->shader.msl_version, false);
+    one->translated = true;
+    compile_library(*one, 0, 0);
+    return one;
+}
+static_assert(kdxil::COUNTED_BUFFER == KGPU_DESCRIPTOR_COUNTED_BUFFER, "着色器照这个数认带计数器的格子");
 static unsigned pipeline_create(void *raw)
 {
     struct kgpu_pipeline_create *args = (struct kgpu_pipeline_create *)raw;
@@ -1975,6 +2036,7 @@ static unsigned pipeline_create(void *raw)
                 CompileNote note("翻译（几何着色器的管线）", args->vs, args->vs_bytes);
                 done = kdxil::translate((const void *)(uintptr_t)args->vs, (size_t)args->vs_bytes, vs, error, options);
             }
+            options.first_fact = vs.facts;
             for (const kdxil::Resource &r : vs.resources) {
                 unsigned &first = r.cls == kdxil::CLASS_SAMPLER ? options.first_sampler : r.buffer ? options.first_buffer : options.first_texture;
                 first = MAX(first, r.slot + 1);
@@ -1995,16 +2057,39 @@ static unsigned pipeline_create(void *raw)
             vs_code = shader_translate(args, "顶点着色器", args->vs, args->vs_bytes, vs, later);
             if (!vs_code) return STATUS_NOT_SUPPORTED;
         }
+        // SampleMask 盖住的采样点不画：交给像素着色器输出覆盖掩码。没有像素着色器的（只写深度），给它一个只出掩码的
+        bool drawn = args->depth_format != 0; // 有没有目标：颜色、深度都没有的，SampleMask 不管用，照样跑（探针 mask_alone_none）
+        for (uint32_t i = 0; i < args->target_count && i < KGPU_MAX_TARGETS; i++) drawn |= args->target_formats[i] != 0;
+        // ForcedSampleCount：没有目标的，就是开一个那么多采样点的空渲染过程（探针 mask_forced）。画在一个采样点的目标上的 Metal 没有：两边的数要一样
+        const bool forced = !drawn && args->forced_samples && [device() supportsTextureSampleCount:args->forced_samples];
+        // 没有目标、ForcedSampleCount 又是 0 的，听 SampleDesc 的（D3D11.3 规格 3.5.6.4 说当 1 个；真 Windows 的 D3D12 按 SampleDesc 画，探针 bare_four）
+        const uint32_t samples = MIN(MAX(forced ? args->forced_samples : args->sample_count, 1u), 31u);
+        if (args->forced_samples && args->forced_samples != samples) {
+            static std::atomic<bool> told;
+            if (!told.exchange(true)) fprintf(stderr, "keainie-d3d12: 没做 ForcedSampleCount %u%s\n", args->forced_samples, drawn ? "（带着渲染目标）" : "（这块显卡没有这么多采样点）");
+        }
+        const uint32_t every = (1u << samples) - 1;
+        const bool masked = drawn && (args->sample_mask & every) != every;
+        // 全盖掉的：像素着色器一回都不跑，深度也不写（探针 mask_count_none、mask_early_none）
+        const bool shut = masked && !(args->sample_mask & every);
         std::vector<kdxil::MeshInput> mesh_inputs;
         id<MTLFunction> vertex = later || geometry ? nil : vs_code->function;
         id<MTLFunction> fragment = nil;
-        if (args->ps) {
+        if (args->ps && !shut) {
             // 前面的几何着色器出层号时，像素着色器读的层号拿它原样写的那份（见 kdxil::Options）
-            bool layer_from_primitive = false;
-            for (const kdxil::Element &e : gs.outputs) layer_from_primitive |= geometry && e.system_value == 4;
-            ps_code = shader_translate(args, "像素着色器", args->ps, args->ps_bytes, ps, later, layer_from_primitive);
+            kdxil::Options options = shader_options();
+            for (const kdxil::Element &e : gs.outputs) options.layer_from_primitive |= geometry && e.system_value == 4;
+            options.masked = masked, options.sample_mask = args->sample_mask & every, options.many = samples > 1;
+            options.alpha_mask = masked && args->alpha_to_coverage;
+            ps_code = shader_translate(args, "像素着色器", args->ps, args->ps_bytes, ps, later, options);
             if (!ps_code) return STATUS_NOT_SUPPORTED;
             fragment = later ? nil : ps_code->function;
+        } else if (masked) {
+            ps_code = only_mask(args->sample_mask & every);
+            if (!(fragment = ps_code->function)) {
+                say(args, [NSString stringWithFormat:@"没有像素着色器的管线带 SampleMask：%@", @(ps_code->problem.c_str())]);
+                return STATUS_NOT_SUPPORTED;
+            }
         }
         // 输入布局：每一项按语义名（不分大小写）和编号对到顶点着色器的输入签名，签名第几项就是 Metal 的第几号属性
         MTLVertexDescriptor *layout = [MTLVertexDescriptor vertexDescriptor];
@@ -2013,6 +2098,22 @@ static unsigned pipeline_create(void *raw)
         uint8_t vertex_index[KGPU_INPUT_SLOTS];
         memset(vertex_index, 0xff, sizeof vertex_index);
         uint32_t vertex_need[KGPU_INPUT_SLOTS] = {};
+        // Metal 的缓冲位置一共 31 个，顶点缓冲和着色器的资源共用：从 KGPU_VERTEX_BUFFER_BASE 往后找空着的，不够再往前（探针 usual_vertex_both）。
+        // 走网格那条路的另有自己的一段（kdxil::MESH_VERTEX_SLOT）
+        std::vector<uint8_t> places;
+        if (geometry)
+            for (uint32_t i = 0; i < kdxil::MESH_VERTEX_SLOTS; i++) places.push_back((uint8_t)i);
+        else {
+            uint32_t used = 1u << kdxil::FACTS_SLOT | 1u << kdxil::MORE_SAMPLERS_SLOT;
+            for (const kdxil::Resource &r : vs.resources)
+                if (r.buffer && r.slot < 31) used |= 1u << r.slot;
+            for (const kdxil::HeapView &h : vs.heap_views)
+                if (h.slot < 31) used |= 1u << h.slot;
+            for (uint32_t i = 0; i < 31; i++) {
+                const uint32_t at = i < 31 - KGPU_VERTEX_BUFFER_BASE ? KGPU_VERTEX_BUFFER_BASE + i : 30 - i;
+                if (!(used >> at & 1)) places.push_back((uint8_t)at);
+            }
+        }
         uint32_t vertex_slots = 0;
         for (uint32_t i = 0; i < args->element_count; i++) {
             const struct kgpu_input_element &e = elements[i];
@@ -2033,16 +2134,16 @@ static unsigned pipeline_create(void *raw)
                 if (!strcasecmp(input.semantic.c_str(), name) && index == e.semantic_index) match = &input;
             }
             if (!match) continue; // 着色器不读的项：D3D12 允许布局里多给
-            // D3D12 有 32 个槽、Metal 这边只留了 14 个位置：用到的槽按先后占，画的时候照这张表绑
+            // D3D12 有 32 个槽，Metal 这边没有那么多位置：用到的槽按先后占，画的时候照这张表绑
             if (vertex_index[e.slot] == 0xff) {
-                if (vertex_slots == KGPU_MAX_VERTEX_SLOTS) {
-                    say(args, [NSString stringWithFormat:@"输入布局用了超过 %u 个顶点缓冲槽", KGPU_MAX_VERTEX_SLOTS]);
+                if (vertex_slots == places.size()) {
+                    say(args, [NSString stringWithFormat:@"顶点缓冲没地方放了：着色器的资源占剩 %zu 个位置", places.size()]);
                     return STATUS_NOT_SUPPORTED;
                 }
-                vertex_index[e.slot] = (uint8_t)vertex_slots++;
+                vertex_index[e.slot] = places[vertex_slots++];
             }
             vertex_need[e.slot] = MAX(vertex_need[e.slot], offset + bytes);
-            uint32_t at = KGPU_VERTEX_BUFFER_BASE + vertex_index[e.slot];
+            uint32_t at = vertex_index[e.slot];
             if (geometry) {
                 kdxil::MeshInput in;
                 in.semantic = name;
@@ -2075,7 +2176,8 @@ static unsigned pipeline_create(void *raw)
             }
         }
         std::string mesh_source;
-        unsigned mesh_version = MAX(vs.msl_version, gs.msl_version);
+        const unsigned mesh_version = MAX(vs.msl_version, gs.msl_version);
+        const bool mesh_nan = vs.keeps_nan || gs.keeps_nan;
         if (geometry) {
             std::vector<std::string> missing;
             mesh_source = kdxil::mesh_entry(vs, gs, mesh_inputs, missing);
@@ -2092,7 +2194,7 @@ static unsigned pipeline_create(void *raw)
         bool any_attribute = false;
         for (const kdxil::Element &input : vs.inputs) any_attribute |= input.system_value == 0;
         desc.vertexDescriptor = any_attribute ? layout : nil; // 不读顶点缓冲（只用顶点号）的着色器没有 stage_in
-        desc.rasterSampleCount = MAX(args->sample_count, 1u);
+        desc.rasterSampleCount = samples;
         for (uint32_t i = 0; i < args->target_count && i < KGPU_MAX_TARGETS; i++) {
             MTLPixelFormat format = pixel_format(args->target_formats[i]);
             // 115（B4G4R4A4）的摆法和 Metal 那种差一格，读的时候能换分量，写不能：画上去颜色会错，照实答不行（支持表也是这么答的）
@@ -2101,7 +2203,7 @@ static unsigned pipeline_create(void *raw)
                 return STATUS_NOT_SUPPORTED;
             }
             desc.colorAttachments[i].pixelFormat = format;
-            desc.colorAttachments[i].writeMask = write_mask(args->write_masks[i]);
+            desc.colorAttachments[i].writeMask = shut ? MTLColorWriteMaskNone : write_mask(args->write_masks[i]);
             const struct kgpu_blend &blend = args->blends[i];
             if (blend.enable) {
                 MTLRenderPipelineColorAttachmentDescriptor *color = desc.colorAttachments[i];
@@ -2131,7 +2233,8 @@ static unsigned pipeline_create(void *raw)
                 color.alphaBlendOperation = op_alpha;
             }
         }
-        desc.alphaToCoverageEnabled = args->alpha_to_coverage != 0;
+        // 着色器自己写了覆盖掩码的，透明度换掩码就不管用（D3D11.3 规格 16.9.4、17.18）；Metal 是两样与起来
+        desc.alphaToCoverageEnabled = args->alpha_to_coverage && !shut && !std::any_of(ps.outputs.begin(), ps.outputs.end(), [](const kdxil::Element &e) { return e.system_value == 14; });
         MTLPixelFormat depth = args->depth_format ? depth_format(args->depth_format) : MTLPixelFormatInvalid;
         if (args->depth_format && depth == MTLPixelFormatInvalid) {
             say(args, [NSString stringWithFormat:@"深度模板格式 %u 还不认", args->depth_format]);
@@ -2152,11 +2255,11 @@ static unsigned pipeline_create(void *raw)
         if (later) {
             __weak KeainiePipeline *weak = pipeline;
             pipeline->later = std::make_shared<LaterBuild>();
-            pipeline->later->work = [weak, desc, vs_code, ps_code, mesh_source, mesh_version] {
+            pipeline->later->work = [weak, desc, vs_code, ps_code, mesh_source, mesh_version, mesh_nan] {
                 if (!mesh_source.empty()) {
                     std::string problem;
                     bool keep;
-                    id<MTLFunction> m = mesh_function(mesh_source, mesh_version, problem, keep), f = ps_code ? shader_compile(*ps_code) : nil;
+                    id<MTLFunction> m = mesh_function(mesh_source, mesh_version, mesh_nan, problem, keep), f = ps_code ? shader_compile(*ps_code) : nil;
                     if (!m || (ps_code && !f)) return later_failure("网格渲染管线", !m ? problem : ps_code->problem);
                     NSError *failed = nil;
                     id<MTLRenderPipelineState> state = mesh_state(desc, m, f, keep, &failed);
@@ -2172,7 +2275,7 @@ static unsigned pipeline_create(void *raw)
         } else if (geometry) {
             std::string problem;
             bool keep;
-            id<MTLFunction> m = mesh_function(mesh_source, mesh_version, problem, keep);
+            id<MTLFunction> m = mesh_function(mesh_source, mesh_version, mesh_nan, problem, keep);
             if (!m) {
                 say(args, @(problem.c_str()));
                 return STATUS_INVALID_PARAMETER;
@@ -2203,6 +2306,7 @@ static unsigned pipeline_create(void *raw)
         pipeline->geometry_resources = gs.resources;
         pipeline->gs_vertices = gs.gs_input == 1 ? 1 : gs.gs_input == 2 ? 2 : 3;
         pipeline->gs_instances = gs.gs_instances;
+        pipeline->vertex_heaps = vs.heap_views;
         pipeline->fragment_heaps = ps.heap_views;
         pipeline->writes = vs.writes || gs.writes || ps.writes;
         pipeline.cull = args->cull_mode == 2 ? MTLCullModeFront : args->cull_mode == 3 ? MTLCullModeBack : MTLCullModeNone;
@@ -2223,7 +2327,7 @@ static unsigned pipeline_create(void *raw)
         pipeline.bias_clamp = args->depth_bias_clamp;
         memcpy(pipeline->vertex_index, vertex_index, sizeof vertex_index);
         memcpy(pipeline->vertex_need, vertex_need, sizeof vertex_need);
-        pipeline->samples = MAX(args->sample_count, 1u);
+        pipeline->samples = samples;
         if (pipeline->later) later_add(pipeline->later); // 别的都填好了再排队：后台线程只写 state
         args->pipeline = give(pipeline);
     }
@@ -2244,6 +2348,7 @@ struct RootParameter {
 struct StaticSampler {
     uint32_t reg, space, visibility;
     id<MTLSamplerState> state;
+    uint32_t lod[3]; // 细节层的偏移、下限、上限（float 的位）
 };
 
 @interface KeainieRoot : NSObject {
@@ -2302,6 +2407,7 @@ static id<MTLSamplerState> make_sampler(uint32_t filter, uint32_t u, uint32_t v,
     if (border) d.borderColor = border[3] < 0.5f ? MTLSamplerBorderColorTransparentBlack : border[0] > 0.5f ? MTLSamplerBorderColorOpaqueWhite : MTLSamplerBorderColorOpaqueBlack;
     d.lodMinClamp = MAX(min_lod, 0.0f);
     d.lodMaxClamp = max_lod;
+    // 细节层的偏移（MipLODBias）不在这里设：lodBias 要 Apple10（M5）起才管用，别的收下不理。着色器自己加（kdxil::FACT_BIAS），设了会算两遍
     d.supportArgumentBuffers = YES; // 第 16 个起的采样器经参数缓冲给（见 kdxil::DIRECT_SAMPLERS）
     return [device() newSamplerStateWithDescriptor:d];
 }
@@ -2354,14 +2460,12 @@ static unsigned root_create(void *raw)
         uint32_t w[13];
         for (int k = 0; k < 13; k++) w[k] = u32(base + 4 * k, ok);
         if (!ok) break;
-        float bias, min_lod, max_lod;
-        memcpy(&bias, &w[4], 4);
+        float min_lod, max_lod;
         memcpy(&min_lod, &w[8], 4);
         memcpy(&max_lod, &w[9], 4);
-        (void)bias;
         // 静态采样器的边框色是三选一（0 透明黑、1 不透明黑、2 不透明白）
         float border[4] = { w[7] == 2 ? 1.0f : 0.0f, 0, 0, w[7] == 0 ? 0.0f : 1.0f };
-        root->samplers.push_back({ w[10], w[11], w[12], make_sampler(w[0], w[1], w[2], w[3], w[5], w[6], border, min_lod, max_lod) });
+        root->samplers.push_back({ w[10], w[11], w[12], make_sampler(w[0], w[1], w[2], w[3], w[5], w[6], border, min_lod, max_lod), { w[4], w[8], w[9] } });
     }
     if (!ok) return STATUS_INVALID_PARAMETER;
     args->root = give(root);
@@ -2377,6 +2481,7 @@ struct Source {
     uint8_t parameter = 0;                                                         // 第几个根参数
     uint32_t cell = 0;                                                             // 表里第几格
     id<MTLSamplerState> sampler;
+    uint32_t lod[3] = {}; // 静态采样器的细节层偏移、下限、上限（float 的位）
 };
 struct Plan {
     uint64_t root;                                  // 哪个根签名（KeainieRoot 的 serial），0 是没设
@@ -2418,7 +2523,7 @@ static Source locate(KeainieRoot *sig, const kdxil::Resource &r, uint32_t stage)
         for (const StaticSampler &smp : sig->samplers)
             if (smp.reg == r.lower && smp.space == r.space && visible(smp.visibility)) {
                 s.from = Source::STATIC;
-                s.sampler = smp.state;
+                s.sampler = smp.state, memcpy(s.lod, smp.lod, sizeof s.lod);
                 return s;
             }
     return s;
@@ -2478,6 +2583,25 @@ static bool only_state(uint32_t op)
     default: return false;
     }
 }
+// 听条件的（文档「ID3D12GraphicsCommandList::SetPredication」列的那些：画、算、间接、拷、清、解析）
+static bool predicated(uint32_t op)
+{
+    switch (op) {
+    case KGPU_OP_DRAW:
+    case KGPU_OP_DRAW_INDEXED:
+    case KGPU_OP_INDIRECT:
+    case KGPU_OP_DISPATCH:
+    case KGPU_OP_COPY_BUFFER:
+    case KGPU_OP_COPY_TEXTURE:
+    case KGPU_OP_COPY_TEXTURE_TO_BUFFER:
+    case KGPU_OP_COPY_BUFFER_TO_TEXTURE:
+    case KGPU_OP_CLEAR_COLOR:
+    case KGPU_OP_CLEAR_DEPTH:
+    case KGPU_OP_CLEAR_VIEW:
+    case KGPU_OP_RESOLVE: return true;
+    default: return false;
+    }
+}
 // 参数不用我们先整理的一次计算
 static bool plain_dispatch(const struct kgpu_op *op)
 {
@@ -2485,6 +2609,142 @@ static bool plain_dispatch(const struct kgpu_op *op)
     const struct kgpu_op_indirect *ind = (const struct kgpu_op_indirect *)op;
     return op->op == KGPU_OP_INDIRECT && ind->kind == KGPU_INDIRECT_DISPATCH && !ind->count && ind->max_count;
 }
+// 深度带模板的一次只能拷一面；没说哪一面的当深度
+static MTLBlitOption one_face(id<MTLTexture> texture, uint32_t plane)
+{
+    if (!has_stencil(texture.pixelFormat)) return MTLBlitOptionNone;
+    return plane == KGPU_PLANE_STENCIL ? MTLBlitOptionStencilFromDepthStencil : MTLBlitOptionDepthFromDepthStencil;
+}
+// 盖住整张的一个三角形，拿一个写死的颜色（或深度）填：只清几块矩形用。整数格式的着色器要出整数
+static int number_kind(MTLPixelFormat format) // 0 小数、1 无符号整数、2 带符号整数
+{
+    switch (format) {
+    case MTLPixelFormatR8Uint: case MTLPixelFormatR16Uint: case MTLPixelFormatRG8Uint: case MTLPixelFormatR32Uint: case MTLPixelFormatRG16Uint: case MTLPixelFormatRGBA8Uint:
+    case MTLPixelFormatRGB10A2Uint: case MTLPixelFormatRG32Uint: case MTLPixelFormatRGBA16Uint: case MTLPixelFormatRGBA32Uint: return 1;
+    case MTLPixelFormatR8Sint: case MTLPixelFormatR16Sint: case MTLPixelFormatRG8Sint: case MTLPixelFormatR32Sint: case MTLPixelFormatRG16Sint: case MTLPixelFormatRGBA8Sint:
+    case MTLPixelFormatRG32Sint: case MTLPixelFormatRGBA16Sint: case MTLPixelFormatRGBA32Sint: return 2;
+    default: return 0;
+    }
+}
+// 24 位深度和 32 位小数互换：文档「Data Conversion Rules」UNORM 那两条，n 位的 1.0 是 2^n - 1，乘完四舍五入。
+// 小数只有 24 位尾数，直接乘 16777215 会先舍一回，拆成 f * 2^24 - f 算（f * 2^24 是准的）；反过来 u / (2^24 - 1) 就是 x + x / 2^24（x = u / 2^24）。
+// 1677 万个数来回一遍一个不差（native.mm 的 deep24）
+static id<MTLComputePipelineState> deep24_pipeline(bool to_buffer)
+{
+    static id<MTLComputePipelineState> made[2];
+    static std::once_flag once;
+    std::call_once(once, [] {
+        const char *source = R"(#include <metal_stdlib>
+#pragma METAL fp math_mode(safe)
+using namespace metal;
+struct Place { uint from, from_row, to, to_row; }; // 都按 4 字节数
+kernel void keainie_deep_out(device const float *from [[buffer(0)]], device uint *to [[buffer(1)]], constant Place &p [[buffer(2)]], uint2 at [[thread_position_in_grid]])
+{
+    const float f = from[p.from + at.y * p.from_row + at.x], v = f > 0 ? min(f, 1.0f) : 0.0f; // NaN 当 0
+    const float n = v * 16777216.0f, low = floor(n), rest = (n - low) - v;
+    to[p.to + at.y * p.to_row + at.x] = uint(low) + (rest >= 0.5f ? 1u : 0u) - (rest < -0.5f ? 1u : 0u);
+}
+kernel void keainie_deep_in(device const uint *from [[buffer(0)]], device float *to [[buffer(1)]], constant Place &p [[buffer(2)]], uint2 at [[thread_position_in_grid]])
+{
+    const float x = float(from[p.from + at.y * p.from_row + at.x] & 0xffffffu) * 0x1p-24f;
+    to[p.to + at.y * p.to_row + at.x] = x + x * 0x1p-24f;
+}
+)";
+        made[0] = small_pipeline(source, "keainie_deep_in");
+        made[1] = small_pipeline(source, "keainie_deep_out");
+    });
+    return made[to_buffer];
+}
+static id<MTLRenderPipelineState> flat_pipeline(MTLPixelFormat format, NSUInteger samples, bool deep)
+{
+    static std::mutex lock;
+    static std::map<std::pair<NSUInteger, NSUInteger>, id<MTLRenderPipelineState>> made; // 建不成的也记着，不反复试
+    std::lock_guard<std::mutex> hold(lock);
+    auto found = made.find({ (NSUInteger)format, samples });
+    if (found != made.end()) return found->second;
+    static const char *types[3] = { "float4", "uint4", "int4" };
+    NSString *source = [NSString stringWithFormat:@"#include <metal_stdlib>\nusing namespace metal;\n"
+                                                   "vertex float4 keainie_flat(uint id [[vertex_id]]) { return float4(id == 1 ? 3 : -1, id == 2 ? 3 : -1, 0, 1); }\n"
+                                                   "fragment %s keainie_color(constant float4 &value [[buffer(0)]]) { return %s(value); }\n"
+                                                   "struct Deep { float value [[depth(any)]]; };\n"
+                                                   "fragment Deep keainie_depth(constant float &value [[buffer(0)]]) { return { value }; }\n",
+                                                  types[number_kind(format)], types[number_kind(format)]];
+    NSError *failed = nil;
+    id<MTLLibrary> library = [device() newLibraryWithSource:source options:compile_options(31) error:&failed];
+    MTLRenderPipelineDescriptor *desc = [MTLRenderPipelineDescriptor new];
+    desc.vertexFunction = [library newFunctionWithName:@"keainie_flat"];
+    desc.fragmentFunction = [library newFunctionWithName:deep ? @"keainie_depth" : @"keainie_color"];
+    desc.rasterSampleCount = samples;
+    if (deep) desc.depthAttachmentPixelFormat = format;
+    else desc.colorAttachments[0].pixelFormat = format;
+    if (deep && has_stencil(format)) desc.stencilAttachmentPixelFormat = format;
+    id<MTLRenderPipelineState> state = desc.vertexFunction && desc.fragmentFunction ? [device() newRenderPipelineStateWithDescriptor:desc error:&failed] : nil;
+    if (!state) fprintf(stderr, "keainie-d3d12: 只清几块矩形的管线建不成（格式 %lu）：%s\n", (unsigned long)format, failed.localizedDescription.UTF8String);
+    return made[{ (NSUInteger)format, samples }] = state;
+}
+static id<MTLDepthStencilState> flat_depth(bool depth, bool stencil)
+{
+    static std::mutex lock;
+    static id<MTLDepthStencilState> made[2][2];
+    std::lock_guard<std::mutex> hold(lock);
+    if (made[depth][stencil]) return made[depth][stencil];
+    MTLDepthStencilDescriptor *desc = [MTLDepthStencilDescriptor new];
+    desc.depthCompareFunction = MTLCompareFunctionAlways;
+    desc.depthWriteEnabled = depth;
+    if (stencil) {
+        MTLStencilDescriptor *face = [MTLStencilDescriptor new];
+        face.depthStencilPassOperation = MTLStencilOperationReplace;
+        desc.frontFaceStencil = desc.backFaceStencil = face;
+    }
+    return made[depth][stencil] = [device() newDepthStencilStateWithDescriptor:desc];
+}
+
+// 解析里 Metal 自己不会的那几种（文档「D3D12_RESOLVE_MODE」）：盖住整块画一个三角形，像素着色器一个采样点一个采样点地读。
+// mode：1 最小、2 最大、3 平均。from、to 是两边的哪一面，没有两面的是 KGPU_PLANE_ALL（颜色）
+static id<MTLRenderPipelineState> gather_pipeline(MTLPixelFormat source, uint32_t from, MTLPixelFormat format, uint32_t to, uint32_t mode, NSUInteger samples)
+{
+    static std::mutex lock;
+    static std::map<std::array<NSUInteger, 5>, id<MTLRenderPipelineState>> made; // 建不成的也记着，不反复试
+    const int kind = from == KGPU_PLANE_STENCIL ? 1 : from == KGPU_PLANE_DEPTH ? 0 : number_kind(source);
+    const std::array<NSUInteger, 5> key = { from * 4 + (NSUInteger)kind, (NSUInteger)format, to, mode, samples };
+    std::lock_guard<std::mutex> hold(lock);
+    auto found = made.find(key);
+    if (found != made.end()) return found->second;
+    static const char *types[3] = { "float", "uint", "int" };
+    const std::string type = types[kind], four = type + "4", count = std::to_string(samples);
+    const std::string read = from == KGPU_PLANE_DEPTH ? "float4(from.read(at, i), 0, 0, 1)" : from == KGPU_PLANE_STENCIL ? "uint4(from.read(at, i).r, 0, 0, 1)" : "from.read(at, i)";
+    std::string source_text = "#include <metal_stdlib>\nusing namespace metal;\n"
+                              "vertex float4 keainie_flat(uint id [[vertex_id]]) { return float4(id == 1 ? 3 : -1, id == 2 ? 3 : -1, 0, 1); }\n"
+                              "struct Out { " + std::string(to == KGPU_PLANE_DEPTH ? "float value [[depth(any)]]" : to == KGPU_PLANE_STENCIL ? "uint value [[stencil]]" : four + " value [[color(0)]]") + "; };\n"
+                              "fragment Out keainie_gather(float4 p [[position]], constant int2 &shift [[buffer(0)]], " +
+                              (from == KGPU_PLANE_DEPTH ? std::string("depth2d_ms<float, access::read>") : "texture2d_ms<" + type + ", access::read>") + " from [[texture(0)]]" +
+                              ")\n{\n    const uint2 at = uint2(int2(p.xy) + shift);\n    uint i = 0;\n    " + four + " v = " + read + ";\n";
+    source_text += "    for (i = 1; i < " + count + "; i++) v = " + (mode == 1 ? "min(v, " + read + ")" : mode == 2 ? "max(v, " + read + ")" : "v + " + read) + ";\n";
+    if (mode == 3) source_text += "    v = v / " + four + "(" + count + ");\n";
+    source_text += "    return { v" + std::string(to == KGPU_PLANE_ALL ? "" : ".r") + " };\n}\n";
+    NSError *failed = nil;
+    id<MTLLibrary> library = [device() newLibraryWithSource:@(source_text.c_str()) options:compile_options(31) error:&failed];
+    MTLRenderPipelineDescriptor *desc = [MTLRenderPipelineDescriptor new];
+    desc.vertexFunction = [library newFunctionWithName:@"keainie_flat"];
+    desc.fragmentFunction = [library newFunctionWithName:@"keainie_gather"];
+    if (to == KGPU_PLANE_ALL) desc.colorAttachments[0].pixelFormat = format;
+    else desc.depthAttachmentPixelFormat = format;
+    if (to != KGPU_PLANE_ALL && has_stencil(format)) desc.stencilAttachmentPixelFormat = format;
+    id<MTLRenderPipelineState> state = desc.vertexFunction && desc.fragmentFunction ? [device() newRenderPipelineStateWithDescriptor:desc error:&failed] : nil;
+    if (!state) fprintf(stderr, "keainie-d3d12: 读采样点的管线建不成（格式 %lu 到 %lu、面 %u 到 %u、做法 %u）：%s\n", (unsigned long)source, (unsigned long)format, from, to, mode,
+                        failed.localizedDescription.UTF8String);
+    return made[key] = state;
+}
+static bool is_deep(MTLPixelFormat format) { return format >= MTLPixelFormatDepth16Unorm && format <= MTLPixelFormatX24_Stencil8; }
+// 这种颜色格式 Metal 会不会自己解析成平均（苹果的格式表「Resolve」一列）：整数的不会，三十二位小数的从 Apple9 起
+static bool averages(MTLPixelFormat format)
+{
+    if (number_kind(format)) return false;
+    if (format != MTLPixelFormatR32Float && format != MTLPixelFormatRG32Float && format != MTLPixelFormatRGBA32Float) return true;
+    static const bool can = [device() supportsFamily:MTLGPUFamilyApple9];
+    return can;
+}
+
 struct Recorder {
     std::string why; // 最近一次画、算没做成的原因（交命令时答给 Windows 那一半记进调用记录）
     uint64_t unbuilt_compute_key = 0, unbuilt_graphics_key[2] = {}; // 设了但没建成的管线是哪个着色器（交完记录开着时才有名字），报没做成时带上
@@ -2526,14 +2786,13 @@ struct Recorder {
     // 带几何着色器的管线：顶点、几何着色器的资源都绑在网格阶段（几何着色器的号接在顶点着色器后面，见 pipeline_create）
     bool bind_mesh()
     {
-        std::vector<uint32_t> scratch, shifts;
+        std::vector<uint32_t> scratch, facts;
         for (int which = 0; which < 2; which++)
             for (size_t i = 0; i < (which ? pipeline->geometry_resources : pipeline->vertex_resources).size(); i++) {
                 const kdxil::Resource &r = (which ? pipeline->geometry_resources : pipeline->vertex_resources)[i];
                 Found f = fetch(roots[0], r, (which ? plans[0]->geometry : plans[0]->first)[i]);
                 if (f.kind == Found::NOTHING && !stand_in(r, f)) return no(which ? "几何着色器的资源找不到、替身也建不出" : "顶点着色器的资源找不到、替身也建不出", &r, f.missing);
-                if (r.shape == 10) shifts.resize(MAX(shifts.size(), (size_t)r.slot + 1)), shifts[r.slot] = f.shift;
-                if (r.sized) shifts.resize(MAX(shifts.size(), (size_t)kdxil::BUFFER_SIZE_BASE + r.slot + 1)), shifts[kdxil::BUFFER_SIZE_BASE + r.slot] = f.size;
+                tell(facts, r, f);
                 switch (f.kind) {
                 case Found::BYTES:
                     padded(f, scratch);
@@ -2545,7 +2804,7 @@ struct Recorder {
                 default: return no(which ? "几何着色器的资源找不到" : "顶点着色器的资源找不到", &r, f.missing);
                 }
             }
-        if (!shifts.empty()) [render setMeshBytes:shifts.data() length:shifts.size() * 4 atIndex:kdxil::TYPED_SHIFT_SLOT];
+        if (!facts.empty()) [render setMeshBytes:facts.data() length:facts.size() * 4 atIndex:kdxil::FACTS_SLOT];
         return true;
     }
     // 带几何着色器的画：一个线程组管一个输入图元的一个几何实例，组里自己读顶点、索引（mesh_entry 写的）。
@@ -2608,6 +2867,12 @@ struct Recorder {
         uint32_t stride, size;
     } vertices[KGPU_INPUT_SLOTS] = {};
     uint32_t width = 0, height = 0; // 当前渲染目标的大小（裁剪要夹在里面）
+    // 这一趟一个附件都没有时，开的是几个采样点的（有附件的是 0）。采样点数、宽高是照头一条画定的，后面的不合适就断开重开（探针 bare_*）
+    uint32_t bare = 0;
+    void leave_bare(uint32_t samples)
+    {
+        if (render && bare && (samples != bare || viewport.originX + viewport.width > width || viewport.originY + viewport.height > height)) end_render();
+    }
     uint32_t pass_layers = 1;       // 当前渲染过程一共几层
     uint32_t kinds[64] = {};        // KEAINIE_D3D12_SUBMIT_LOG 开着时：每种命令几条、网格画的大小
     uint64_t big_draw = 0, big_compute = 0; // 同上：这个命令缓冲里最大的一条画（顶点数乘实例数）、最大的一条算（几组），连同是哪个着色器
@@ -2711,6 +2976,18 @@ struct Recorder {
     } roots[2];
 
     unsigned moved = 0; // 换过次序的计算有几次（交完记录里写）
+    // 一条列表分几段交的（见 execute），这两样和别的状态一起带到下一段
+    bool skipping = false;    // SetPredication 的条件合了：画、算、清、拷、解析都不做
+    id<MTLBuffer> seen;       // 上一段末尾抄出来的条件
+    bool from_heap = false;   // 前面几段设过从描述符堆里取资源的管线，后面可能接着用
+    void next_part(id<MTLCommandBuffer> to) // 换一个命令缓冲接着录：记录用的那些数从头来
+    {
+        commands = to;
+        late.clear(), floors.clear();
+        memset(kinds, 0, sizeof kinds);
+        big_draw = big_compute = 0, moved = 0;
+        mesh_note.clear();
+    }
     struct Later { // 挪过位置的一次计算：那时候的管线、根参数
         const struct kgpu_op *op;
         KeainiePipeline *pipeline;
@@ -2795,6 +3072,58 @@ struct Recorder {
         washes.push_back(w);
         if (!(tidy() & 2)) rinse();
     }
+    // 只清几块（文档「ClearRenderTargetView」「ClearDepthStencilView」的 pRects；出界的夹到边上，空的、反着的不算，探针 rects_）：
+    // Metal 只会整张清，开一趟原样留着的画，一块画一个方块，不管程序设的裁剪、混合、写哪几个分量
+    bool wash_rects(const Wash &w, const int32_t *rects, uint32_t count)
+    {
+        if (!count) return wash(w), true;
+        if (!w.texture) return true;
+        const int32_t wide = (int32_t)MAX(w.texture.width >> w.mip, (NSUInteger)1), high = (int32_t)MAX(w.texture.height >> w.mip, (NSUInteger)1);
+        std::vector<MTLScissorRect> parts;
+        for (uint32_t i = 0; i < count; i++) {
+            const int32_t left = MAX(rects[i * 4], 0), top = MAX(rects[i * 4 + 1], 0), right = MIN(rects[i * 4 + 2], wide), bottom = MIN(rects[i * 4 + 3], high);
+            if (left >= right || top >= bottom) continue;
+            if (!left && !top && right == wide && bottom == high) return wash(w), true; // 盖住整张：就是整张清
+            parts.push_back({ (NSUInteger)left, (NSUInteger)top, (NSUInteger)(right - left), (NSUInteger)(bottom - top) });
+        }
+        if (parts.empty()) return true;
+        id<MTLRenderPipelineState> pipeline = flat_pipeline(w.texture.pixelFormat, w.texture.sampleCount, w.flags != 0);
+        if (!pipeline) return no("只清几块：这种格式的管线建不成");
+        const bool stencil = has_stencil(w.texture.pixelFormat);
+        id<MTLDepthStencilState> depth = w.flags ? flat_depth(w.flags & 1, stencil && (w.flags & 2)) : nil;
+        end_render();
+        end_blit();
+        end_compute();
+        rinse();
+        const struct { float rgba[4]; } color = { { (float)w.value[0], (float)w.value[1], (float)w.value[2], (float)w.value[3] } }; // 块里带不进数组
+        const float deep = (float)w.depth;
+        for (uint32_t l = 0; l < w.layers; l++) {
+            MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
+            auto keep = [&](MTLRenderPassAttachmentDescriptor *a) {
+                a.texture = w.texture;
+                a.level = w.mip;
+                if (w.texture.textureType == MTLTextureType3D) a.depthPlane = w.layer + l;
+                else a.slice = w.layer + l;
+                a.loadAction = MTLLoadActionLoad;
+                a.storeAction = MTLStoreActionStore;
+            };
+            if (!w.flags) keep(pass.colorAttachments[0]);
+            else keep(pass.depthAttachment);
+            if (w.flags && stencil) keep(pass.stencilAttachment);
+            id<MTLRenderCommandEncoder> e = [commands renderCommandEncoderWithDescriptor:pass];
+            one_shot(e, ^{
+                [e setRenderPipelineState:pipeline];
+                if (depth) [e setDepthStencilState:depth], [e setStencilReferenceValue:w.stencil];
+                if (w.flags) [e setFragmentBytes:&deep length:sizeof deep atIndex:0];
+                else [e setFragmentBytes:&color length:sizeof color atIndex:0];
+                for (const MTLScissorRect &part : parts) {
+                    [e setScissorRect:part];
+                    [e drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+                }
+            });
+        }
+        return true;
+    }
     static void wash_color(MTLRenderPassDescriptor *pass, NSUInteger i, const Wash &w)
     {
         pass.colorAttachments[i].loadAction = MTLLoadActionClear;
@@ -2805,6 +3134,8 @@ struct Recorder {
         if (w.flags & 1) {
             pass.depthAttachment.loadAction = MTLLoadActionClear;
             pass.depthAttachment.clearDepth = w.depth;
+            // 16 位的：D3D 四舍五入（探针 many_deep_to_color_16），Metal 画的时候也是，只有清的时候直接截断，先凑到那一级上面一点
+            if (pass.depthAttachment.texture.pixelFormat == MTLPixelFormatDepth16Unorm) pass.depthAttachment.clearDepth = MIN((floor(MIN(MAX((double)w.depth, 0.0), 1.0) * 65535.0 + 0.5) + 0.25) / 65535.0, 1.0);
         }
         if ((w.flags & 2) && has_stencil(w.texture.pixelFormat)) {
             pass.stencilAttachment.loadAction = MTLLoadActionClear;
@@ -2844,6 +3175,164 @@ struct Recorder {
             }
     }
 
+    // 两块缓冲之间，24 位深度的 32 位小数换成 24 位整数（out）或者反过来。place 是两边从第几个数起、一行几个数
+    bool change_deep24(bool out, id<MTLBuffer> from, NSUInteger from_at, id<MTLBuffer> to, NSUInteger to_at, const uint32_t place[4], NSUInteger width, NSUInteger height)
+    {
+        id<MTLComputePipelineState> change = deep24_pipeline(out);
+        if (!change) return false;
+        id<MTLComputeCommandEncoder> e = computer();
+        [e setComputePipelineState:change];
+        [e setBuffer:from offset:from_at atIndex:0];
+        [e setBuffer:to offset:to_at atIndex:1];
+        [e setBytes:place length:16 atIndex:2];
+        before_dispatch(true); // 程序不知道有这一步，不会为它放屏障
+        [e dispatchThreads:MTLSizeMake(width, height, 1) threadsPerThreadgroup:MTLSizeMake(change.threadExecutionWidth, 8, 1)];
+        after_dispatch(true, true);
+        return true;
+    }
+    // 只拷深度或模板那一面，另一面不碰（探针 planar_copy）：Metal 的纹理互拷是两面一起，所以经过一块缓冲
+    bool copy_face(id<MTLTexture> from, uint32_t from_layer, uint32_t from_mip, MTLOrigin at, MTLSize size, uint32_t from_plane, id<MTLTexture> to, uint32_t to_layer, uint32_t to_mip,
+                   MTLOrigin to_at, MTLSize to_size, uint32_t to_plane)
+    {
+        const NSUInteger bytes = from_plane == KGPU_PLANE_STENCIL || to_plane == KGPU_PLANE_STENCIL ? 1 : 4, pitch = size.width * bytes * from.sampleCount;
+        id<MTLBuffer> between = [device() newBufferWithLength:pitch * size.height options:MTLResourceStorageModePrivate];
+        if (!between) return false;
+        const bool out = from_plane == KGPU_PLANE_DEPTH24, in = to_plane == KGPU_PLANE_DEPTH24; // 只有一边是（两边都是 24 位深度的，位照搬就对）
+        if (out) from_plane = KGPU_PLANE_DEPTH;
+        if (in) to_plane = KGPU_PLANE_DEPTH;
+        [blitter() copyFromTexture:from sourceSlice:from_layer sourceLevel:from_mip sourceOrigin:at sourceSize:size toBuffer:between destinationOffset:0 destinationBytesPerRow:pitch
+               destinationBytesPerImage:0 options:one_face(from, from_plane)];
+        if (out || in) {
+            id<MTLBuffer> changed = [device() newBufferWithLength:pitch * size.height options:MTLResourceStorageModePrivate];
+            const uint32_t place[4] = { 0, (uint32_t)pitch / 4, 0, (uint32_t)pitch / 4 };
+            if (!changed || !change_deep24(out, between, 0, changed, 0, place, pitch / 4, size.height)) return false;
+            between = changed;
+        }
+        [blitter() copyFromBuffer:between sourceOffset:0 sourceBytesPerRow:pitch sourceBytesPerImage:0 sourceSize:to_size toTexture:to destinationSlice:to_layer destinationLevel:to_mip
+                destinationOrigin:to_at options:one_face(to, to_plane)];
+        return true;
+    }
+    // 24 位深度和缓冲互拷（KGPU_PLANE_DEPTH24）：纹理那边只能照 32 位小数进出，经过一块中转、一次计算换成 24 位整数
+    bool copy_deep24(const struct kgpu_op_copy_texture_to_buffer *copy, id<MTLTexture> texture, MTLSize size, bool to_buffer)
+    {
+        const NSUInteger pitch = size.width * 4;
+        id<MTLBuffer> between = [device() newBufferWithLength:pitch * size.height options:MTLResourceStorageModePrivate], outside = borrow(copy->buffer);
+        if (!between || !outside || copy->buffer_offset % 4 || copy->row_pitch % 4) return false;
+        const MTLOrigin at = MTLOriginMake(copy->x, copy->y, 0);
+        const uint32_t there = (uint32_t)(copy->buffer_offset % 256 / 4), row = copy->row_pitch / 4, wide = (uint32_t)size.width;
+        const uint32_t place[4] = { to_buffer ? 0 : there, to_buffer ? wide : row, to_buffer ? there : 0, to_buffer ? row : wide };
+        if (to_buffer)
+            [blitter() copyFromTexture:texture sourceSlice:copy->layer sourceLevel:copy->mip sourceOrigin:at sourceSize:size toBuffer:between destinationOffset:0
+                    destinationBytesPerRow:pitch destinationBytesPerImage:0 options:one_face(texture, KGPU_PLANE_DEPTH)];
+        const NSUInteger start = copy->buffer_offset / 256 * 256;
+        if (!change_deep24(to_buffer, to_buffer ? between : outside, to_buffer ? 0 : start, to_buffer ? outside : between, to_buffer ? start : 0, place, size.width, size.height)) return false;
+        if (!to_buffer)
+            [blitter() copyFromBuffer:between sourceOffset:0 sourceBytesPerRow:pitch sourceBytesPerImage:0 sourceSize:size toTexture:texture destinationSlice:copy->layer
+                     destinationLevel:copy->mip destinationOrigin:at options:one_face(texture, KGPU_PLANE_DEPTH)];
+        return true;
+    }
+
+    // 读每个采样点、写到另一张的一块里（见 gather_pipeline）。只写那一面，另一面原样留着
+    bool gather(id<MTLTexture> from, uint32_t from_layer, uint32_t from_plane, id<MTLTexture> to, uint32_t to_mip, uint32_t to_layer, uint32_t to_plane, uint32_t mode, MTLRegion part, NSUInteger to_x,
+                NSUInteger to_y)
+    {
+        id<MTLRenderPipelineState> pipeline = gather_pipeline(from.pixelFormat, from_plane, to.pixelFormat, to_plane, mode, from.sampleCount);
+        if (!pipeline) return no("读采样点的管线建不成");
+        const bool face = from_plane == KGPU_PLANE_STENCIL && has_stencil(from.pixelFormat);
+        id<MTLTexture> seen = from;
+        if (face || from.textureType != MTLTextureType2DMultisample)
+            seen = [from newTextureViewWithPixelFormat:face ? MTLPixelFormatX32_Stencil8 : from.pixelFormat textureType:MTLTextureType2DMultisample levels:NSMakeRange(0, 1) slices:NSMakeRange(from_layer, 1)];
+        if (!seen) return no("读采样点：源的视图建不出来");
+        end_render();
+        end_blit();
+        end_compute();
+        rinse();
+        MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
+        auto keep = [&](MTLRenderPassAttachmentDescriptor *a) {
+            a.texture = to;
+            a.level = to_mip;
+            a.slice = to_layer;
+            a.loadAction = MTLLoadActionLoad;
+            a.storeAction = MTLStoreActionStore;
+        };
+        if (to_plane == KGPU_PLANE_ALL) keep(pass.colorAttachments[0]);
+        else keep(pass.depthAttachment);
+        if (to_plane != KGPU_PLANE_ALL && has_stencil(to.pixelFormat)) keep(pass.stencilAttachment);
+        const struct { int32_t x, y; } shift = { (int32_t)part.origin.x - (int32_t)to_x, (int32_t)part.origin.y - (int32_t)to_y };
+        id<MTLRenderCommandEncoder> e = [commands renderCommandEncoderWithDescriptor:pass];
+        one_shot(e, ^{
+            [e setRenderPipelineState:pipeline];
+            if (to_plane != KGPU_PLANE_ALL) [e setDepthStencilState:flat_depth(to_plane == KGPU_PLANE_DEPTH, to_plane == KGPU_PLANE_STENCIL)];
+            [e setFragmentTexture:seen atIndex:0];
+            [e setFragmentBytes:&shift length:sizeof shift atIndex:0];
+            [e setScissorRect:{ to_x, to_y, part.size.width, part.size.height }];
+            [e drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+        });
+        return true;
+    }
+
+    // 解析多重采样。颜色取平均、整张深度取最小最大，Metal 会在渲染过程结束时顺便做：开一趟什么都不画的，把源原样留着、解析出去。
+    // 别的（模板那一面、深度取平均、颜色取最小最大、深度只要一块）自己读采样点。目标当不了渲染目标的，先做到中转再拷
+    bool resolve(const struct kgpu_op_resolve *one)
+    {
+        id<MTLTexture> from = borrow(one->from), to = borrow(one->to);
+        if (!from || !to || from.sampleCount < 2) return no("解析：源不是多重采样的");
+        if (to.sampleCount > 1) return no("解析：目标也是多重采样的");
+        const uint32_t from_plane = !is_deep(from.pixelFormat) ? KGPU_PLANE_ALL : one->from_plane == KGPU_PLANE_STENCIL ? KGPU_PLANE_STENCIL : KGPU_PLANE_DEPTH;
+        const uint32_t to_plane = !is_deep(to.pixelFormat) ? KGPU_PLANE_ALL : one->to_plane == KGPU_PLANE_STENCIL ? KGPU_PLANE_STENCIL : KGPU_PLANE_DEPTH;
+        const int kind = from_plane == KGPU_PLANE_STENCIL ? 1 : from_plane == KGPU_PLANE_DEPTH ? 0 : number_kind(from.pixelFormat);
+        if (one->mode == 3 && kind) return no("解析：整数的不能取平均");
+        if (kind != (to_plane == KGPU_PLANE_STENCIL ? 1 : to_plane == KGPU_PLANE_DEPTH ? 0 : number_kind(to.pixelFormat))) return no("解析：两边一边是整数、一边是小数");
+        const MTLSize there = MTLSizeMake(MAX(to.width >> one->to_mip, (NSUInteger)1), MAX(to.height >> one->to_mip, (NSUInteger)1), 1);
+        const NSUInteger x = one->from_x, y = one->from_y, width = one->width ? one->width : from.width, height = one->height ? one->height : from.height;
+        if (x >= from.width || y >= from.height || one->to_x >= there.width || one->to_y >= there.height) return true;
+        const MTLRegion part = MTLRegionMake2D(x, y, MIN(MIN(width, from.width - x), there.width - one->to_x), MIN(MIN(height, from.height - y), there.height - one->to_y));
+        const bool whole = there.width == from.width && there.height == from.height && part.size.width == from.width && part.size.height == from.height;
+        const bool target = to.usage & MTLTextureUsageRenderTarget;
+        const bool native = from.pixelFormat == to.pixelFormat && (from_plane == KGPU_PLANE_ALL ? one->mode == 3 && averages(from.pixelFormat)
+                                                                                                : from_plane == KGPU_PLANE_DEPTH && to_plane == KGPU_PLANE_DEPTH && one->mode != 3 && whole);
+        if (!native && target) return gather(from, one->from_layer, from_plane, to, one->to_mip, one->to_layer, to_plane, one->mode, part, one->to_x, one->to_y);
+        const bool straight = whole && target;
+        id<MTLTexture> into = to;
+        if (!straight) {
+            MTLTextureDescriptor *desc = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:to.pixelFormat width:from.width height:from.height mipmapped:NO];
+            desc.storageMode = MTLStorageModePrivate;
+            desc.usage = MTLTextureUsageRenderTarget;
+            into = [device() newTextureWithDescriptor:desc];
+            if (!into) return no("解析：中转建不出来");
+        }
+        if (native) {
+            end_render();
+            end_blit();
+            end_compute();
+            rinse();
+            MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
+            MTLRenderPassAttachmentDescriptor *a = from_plane ? (MTLRenderPassAttachmentDescriptor *)pass.depthAttachment : pass.colorAttachments[0];
+            a.texture = from;
+            a.slice = one->from_layer;
+            a.loadAction = MTLLoadActionLoad;
+            a.storeAction = MTLStoreActionStoreAndMultisampleResolve;
+            a.resolveTexture = into;
+            a.resolveLevel = straight ? one->to_mip : 0;
+            a.resolveSlice = straight ? one->to_layer : 0;
+            if (from_plane) pass.depthAttachment.depthResolveFilter = one->mode == 1 ? MTLMultisampleDepthResolveFilterMin : MTLMultisampleDepthResolveFilterMax;
+            if (from_plane && has_stencil(from.pixelFormat)) { // 深度带模板的两样得一起挂；模板原样留着
+                pass.stencilAttachment.texture = from;
+                pass.stencilAttachment.slice = one->from_layer;
+                pass.stencilAttachment.loadAction = MTLLoadActionLoad;
+                pass.stencilAttachment.storeAction = MTLStoreActionStore;
+            }
+            one_shot([commands renderCommandEncoderWithDescriptor:pass], nil);
+        } else if (!gather(from, one->from_layer, from_plane, into, 0, 0, to_plane, one->mode, MTLRegionMake2D(0, 0, from.width, from.height), 0, 0)) return false;
+        if (straight) return true;
+        if (!has_stencil(to.pixelFormat))
+            [blitter() copyFromTexture:into sourceSlice:0 sourceLevel:0 sourceOrigin:part.origin sourceSize:part.size toTexture:to destinationSlice:one->to_layer destinationLevel:one->to_mip
+                     destinationOrigin:MTLOriginMake(one->to_x, one->to_y, 0)];
+        else if (!copy_face(into, 0, 0, part.origin, part.size, to_plane, to, one->to_layer, one->to_mip, MTLOriginMake(one->to_x, one->to_y, 0), part.size, to_plane))
+            return no("解析：中间那一块开不出来");
+        return true;
+    }
+
     void end_render()
     {
         pass_chain(render);
@@ -2853,6 +3342,7 @@ struct Recorder {
         }
         render = nil;
         drew_writes = parted = false;
+        bare = 0;
     }
     // 两个并排的计算编码器挨着，后一个照前一个算出来的间接参数算：Metal 不等前一个（量到的，v5-70：着色器没用到组号、组内号、组数时
     // 必错，用到了就等；排队的编码器、隔着渲染或拷贝的、分在两个命令缓冲里的都等）。所以自己带一道栅栏，前一个做完后一个才开始。
@@ -2922,7 +3412,10 @@ struct Recorder {
         id<MTLTexture> texture;
         id<MTLSamplerState> sampler;
         uint32_t shift = 0; // 类型缓冲的视图凑整多出来几个元素
-        uint32_t size = 0;  // 缓冲视图几个字节（根描述符没有大小，答缓冲余下的）；着色器问了才填
+        uint32_t size = 0;  // 缓冲视图几个字节（根描述符没有大小，答缓冲余下的）；计数器：有是 1
+        uint32_t lod[3] = {}; // 采样器的细节层偏移、下限、上限（float 的位）
+        uint32_t start = 0;   // 资源数组从描述符堆里第几格起
+        bool unorm = false;   // 纹理的视图是定点的深度
         const char *missing = "根签名里没有它"; // kind 是 NOTHING 时为什么
     };
     // 按地址找缓冲，先看最近用过的几段：程序挨着用的多半在同一个堆里，不用每次都去抢全局的锁
@@ -2960,14 +3453,14 @@ struct Recorder {
             f.length = root.constants[at.parameter].size() * 4;
             return f;
         case Source::VIEW:
-            f.buffer = find_buffer(root.values[at.parameter], f.offset);
+            f.buffer = r.counter ? nil : find_buffer(root.values[at.parameter], f.offset); // 根描述符带不了计数器
             f.kind = f.buffer ? Found::BUFFER : Found::NOTHING;
             f.missing = root.values[at.parameter] ? "根描述符的地址不在哪个缓冲里" : "根描述符没设";
-            if (f.buffer && r.sized) f.size = (uint32_t)MIN(f.buffer.length - MIN(f.offset, (uint64_t)f.buffer.length), (uint64_t)UINT32_MAX);
+            if (f.buffer && !r.facts.empty()) f.size = (uint32_t)MIN(f.buffer.length - MIN(f.offset, (uint64_t)f.buffer.length), (uint64_t)UINT32_MAX);
             return f;
         case Source::STATIC:
             f.kind = Found::SAMPLER;
-            f.sampler = at.sampler;
+            f.sampler = at.sampler, memcpy(f.lod, at.lod, sizeof f.lod);
             return f;
         case Source::TABLE: break;
         }
@@ -2980,6 +3473,7 @@ struct Recorder {
         case KGPU_DESCRIPTOR_TEXTURE:
         case KGPU_DESCRIPTOR_RW_TEXTURE: f.texture = from_descriptor(d->object, Alive::TEXTURE);
             f.kind = f.texture ? Found::TEXTURE : Found::NOTHING;
+            f.unorm = d->format == 46 || d->format == 56; // R24_UNORM_X8、R16_UNORM
             f.missing = "描述符指的纹理已经放掉了";
             break;
         case KGPU_DESCRIPTOR_BUFFER:
@@ -2992,7 +3486,14 @@ struct Recorder {
             }
             f.buffer = from_descriptor(d->object, Alive::BUFFER), f.offset = d->offset, f.size = d->size;
             f.kind = f.buffer ? Found::BUFFER : Found::NOTHING;
-            f.missing = "描述符指的缓冲已经放掉了";
+            f.missing = r.counter ? "带计数器的缓冲，视图没给计数器" : "描述符指的缓冲已经放掉了";
+            if (r.counter) f.kind = Found::NOTHING;
+            break;
+        case KGPU_DESCRIPTOR_COUNTED_BUFFER:
+            if (r.counter) f.buffer = find_buffer(d->offset, f.offset), f.size = 1;
+            else if ((f.buffer = from_descriptor(d->object, Alive::BUFFER))) f.offset = d->gpu - f.buffer.gpuAddress, f.size = d->size;
+            f.kind = f.buffer ? Found::BUFFER : Found::NOTHING;
+            f.missing = "描述符指的缓冲或者计数器已经放掉了";
             break;
         case KGPU_DESCRIPTOR_CONSTANTS:
             f.buffer = find_buffer(d->offset, f.offset);
@@ -3000,7 +3501,7 @@ struct Recorder {
             f.missing = "常量缓冲视图的地址不在哪个缓冲里";
             break;
         case KGPU_DESCRIPTOR_SAMPLER:
-            f.sampler = from_descriptor(d->object, Alive::SAMPLER);
+            f.sampler = from_descriptor(d->object, Alive::SAMPLER), f.lod[0] = d->size, memcpy(&f.lod[1], &d->offset, 8);
             f.kind = f.sampler ? Found::SAMPLER : Found::NOTHING;
             f.missing = "描述符指的采样器已经放掉了";
             break;
@@ -3016,6 +3517,7 @@ struct Recorder {
     // （探针 unset 那几行，真 Windows 答的；影之刃零每一帧都有）。拿全 0 的替身顶上：碰了也只读到 0。以前整个画、算都不做
     static bool stand_in(const kdxil::Resource &r, Found &f)
     {
+        f.size = 0, f.unorm = false, memset(f.lod, 0, sizeof f.lod); // 格子里放的是别种东西时，前面填过
         if (r.cls == kdxil::CLASS_SAMPLER) {
             static id<MTLSamplerState> plain = [] {
                 MTLSamplerDescriptor *desc = [MTLSamplerDescriptor new];
@@ -3042,6 +3544,23 @@ struct Recorder {
         }
         f.kind = f.texture ? Found::TEXTURE : Found::NOTHING;
         return f.texture != nil;
+    }
+    // 着色器要知道、绑定上又没有的那几个数（kdxil::FactKind）
+    static void tell(std::vector<uint32_t> &facts, const kdxil::Resource &r, const Found &f)
+    {
+        for (const kdxil::Fact &one : r.facts) {
+            if (facts.size() <= one.place) facts.resize(one.place + 1);
+            uint32_t &to = facts[one.place];
+            switch (one.kind) {
+            case kdxil::FACT_SHIFT: to = f.shift; break;
+            case kdxil::FACT_BYTES: to = f.size; break;
+            case kdxil::FACT_BIAS: to = f.lod[0]; break;
+            case kdxil::FACT_LOD_MIN: to = f.lod[1]; break;
+            case kdxil::FACT_LOD_MAX: to = f.lod[2]; break;
+            case kdxil::FACT_START: to = f.start; break;
+            case kdxil::FACT_UNORM: to = f.unorm; break;
+            }
+        }
     }
     // 常量缓冲按 16 字节一行读：根常量不满一行的补 0
     static void padded(const Found &f, std::vector<uint32_t> &out)
@@ -3072,7 +3591,7 @@ struct Recorder {
         const void *textures[128], *samplers[16];
         uint8_t words[31];      // 这一槽上是直接给的字节：几个 32 位数（0 是没有），内容在 bytes 里
         uint32_t bytes[31][64]; // 只有 words 不是 0 的那几槽有意义
-        std::vector<uint32_t> shifts, sent_shifts;
+        std::vector<uint32_t> facts, sent_facts;
         std::vector<uint64_t> more, sent_more;
         void clear()
         {
@@ -3080,7 +3599,7 @@ struct Recorder {
             memset(textures, 0, sizeof textures);
             memset(samplers, 0, sizeof samplers);
             memset(words, 0, sizeof words);
-            shifts.clear(), sent_shifts.clear(), more.clear(), sent_more.clear();
+            facts.clear(), sent_facts.clear(), more.clear(), sent_more.clear();
         }
     } bound[3];
     std::shared_ptr<const Plan> plans[2]; // 图形、计算：现在的管线和根签名对好的来处；空的是还没对
@@ -3093,15 +3612,15 @@ struct Recorder {
         bound_compute = nullptr;
     }
     // 往一个缓冲的位置上放新东西之前：别家记在这个位置上的都不算数了，原主下次用到时重新给。位置会撞，因为缓冲排得特别多的着色器
-    // 会占到放顶点缓冲的（KGPU_VERTEX_BUFFER_BASE 起）、放零头的、放参数缓冲的那几槽（探针 share_vertex；影之刃零有 97 个这样的顶点着色器）
+    // 会占到别的管线放顶点缓冲的、放零头的、放参数缓冲的那几槽（探针 share_vertex；影之刃零有 97 个这样的顶点着色器）
     void claim(Stage stage, unsigned slot)
     {
         if (slot >= 31) return;
         Bound &b = bound[stage];
         b.buffers[slot].object = nullptr, b.words[slot] = 0;
-        if (slot == kdxil::TYPED_SHIFT_SLOT) b.sent_shifts.clear();
+        if (slot == kdxil::FACTS_SLOT) b.sent_facts.clear();
         if (slot == kdxil::MORE_SAMPLERS_SLOT) b.sent_more.clear();
-        if (stage == VERTEX && slot >= KGPU_VERTEX_BUFFER_BASE) attributes[slot - KGPU_VERTEX_BUFFER_BASE] = {};
+        if (stage == VERTEX) attributes[slot] = {};
     }
     void set_buffer(Stage stage, id<MTLBuffer> buffer, uint64_t offset, unsigned slot)
     {
@@ -3178,13 +3697,22 @@ struct Recorder {
     {
         static const char *const lost[] = { "顶点着色器的资源找不到、替身也建不出", "像素着色器的资源找不到、替身也建不出", "计算着色器的资源找不到、替身也建不出" };
         Bound &b = bound[stage];
-        if (all) b.shifts.clear(), b.more.clear();
+        if (all) b.facts.clear(), b.more.clear();
         for (size_t i = 0; i < resources.size(); i++) {
             const kdxil::Resource &r = resources[i];
             const Source &at = sources[i];
             if (!all && (at.from == Source::NOWHERE || at.from == Source::STATIC || !(root.changed >> at.parameter & 1))) continue;
+            if (r.picked) { // 一整排按下标挑：着色器自己从堆里读，只告诉它这一排从堆里第几格起。表没设的（不去读就合法）从第 0 格起
+                if (at.from == Source::STATIC) return no("按下标挑静态采样器", &r);
+                const uint64_t heap = (uint64_t)(uintptr_t)heaps[r.cls == kdxil::CLASS_SAMPLER].contents, table = at.from == Source::TABLE ? root.values[at.parameter] : 0;
+                Found row;
+                row.start = heap && table >= heap ? (uint32_t)((table - heap) / sizeof(struct kgpu_descriptor)) + at.cell : 0;
+                tell(b.facts, r, row);
+                continue;
+            }
             Found f = fetch(root, r, at);
             if (f.kind == Found::NOTHING && !stand_in(r, f)) return no(lost[stage], &r, f.missing);
+            tell(b.facts, r, f);
             if (r.more >= 0) {
                 if (stage == VERTEX || !more_resource(b.more, r, f)) return no("第 16 个以后的采样器、第 9 张以后的可读写纹理放不进参数缓冲", &r);
                 // 参数缓冲里的纹理 Metal 看不见，说一声才替它排先后（文档「useResource(_:usage:stages:)」）
@@ -3194,8 +3722,6 @@ struct Recorder {
                 }
                 continue;
             }
-            if (r.shape == 10) b.shifts.resize(MAX(b.shifts.size(), (size_t)r.slot + 1)), b.shifts[r.slot] = f.shift;
-            if (r.sized) b.shifts.resize(MAX(b.shifts.size(), (size_t)kdxil::BUFFER_SIZE_BASE + r.slot + 1)), b.shifts[kdxil::BUFFER_SIZE_BASE + r.slot] = f.size;
             switch (f.kind) {
             case Found::BYTES: {
                 uint32_t row[64]; // 常量缓冲按 16 字节一行读：根常量不满一行的补 0
@@ -3211,10 +3737,10 @@ struct Recorder {
             case Found::NOTHING: break;
             }
         }
-        if (!b.shifts.empty() && b.shifts != b.sent_shifts) {
-            claim(stage, kdxil::TYPED_SHIFT_SLOT);
-            send_bytes(stage, b.shifts.data(), b.shifts.size() * 4, kdxil::TYPED_SHIFT_SLOT);
-            b.sent_shifts = b.shifts;
+        if (!b.facts.empty() && b.facts != b.sent_facts) {
+            claim(stage, kdxil::FACTS_SLOT);
+            send_bytes(stage, b.facts.data(), b.facts.size() * 4, kdxil::FACTS_SLOT);
+            b.sent_facts = b.facts;
         }
         if (!b.more.empty() && b.more != b.sent_more) {
             claim(stage, kdxil::MORE_SAMPLERS_SLOT);
@@ -3223,8 +3749,12 @@ struct Recorder {
         }
         if (views && all)
             for (const kdxil::HeapView &h : *views) {
-                if (!heaps[h.samplers]) return no(h.samplers ? "着色器从采样器堆取，没设采样器堆" : "着色器从描述符堆取，没设描述符堆");
-                set_buffer(stage, heaps[h.samplers], 0, h.slot);
+                // 没设的堆：不去取就照样画、照样算（探针 usual_unset_array），和 stand_in 一样拿全 0 的顶上
+                if (!heaps[h.samplers]) {
+                    static std::atomic<bool> told;
+                    if (!told.exchange(true)) fprintf(stderr, "keainie-d3d12: 着色器会从%s堆取，程序没设那个堆：当作取不到（每次运行只说一回）\n", h.samplers ? "采样器" : "描述符");
+                }
+                set_buffer(stage, heaps[h.samplers] ?: blank_buffer(), 0, h.slot);
             }
         return true;
     }
@@ -3236,7 +3766,7 @@ struct Recorder {
         const bool all = afresh[0];
         afresh[0] = true; // 中途没绑成，或者是网格那条路（它绑到网格阶段，不记）：下一次从头来
         if (pipeline->mesh) return bind_mesh() && bind(FRAGMENT, root, pipeline->fragment_resources, plans[0]->fragment, &pipeline->fragment_heaps, true);
-        if (!bind(VERTEX, root, pipeline->vertex_resources, plans[0]->first, nullptr, all) ||
+        if (!bind(VERTEX, root, pipeline->vertex_resources, plans[0]->first, &pipeline->vertex_heaps, all) ||
             !bind(FRAGMENT, root, pipeline->fragment_resources, plans[0]->fragment, &pipeline->fragment_heaps, all))
             return false;
         afresh[0] = false;
@@ -3308,7 +3838,7 @@ struct Recorder {
         MTLDepthClipMode clip;
         float bias, slope, clamp;
     } raster = {};
-    struct { const void *buffer; uint64_t offset; uint32_t stride; } attributes[KGPU_INPUT_SLOTS] = {};
+    struct { const void *buffer; uint64_t offset; uint32_t stride; } attributes[31] = {}; // 按 Metal 的缓冲位置记
     void forget_render()
     {
         bound[VERTEX].clear();
@@ -3352,11 +3882,11 @@ struct Recorder {
         id<MTLBuffer> buffer = zero ? zero_vertices() : v.buffer;
         const uint64_t offset = zero ? 0 : v.offset;
         const uint32_t stride = zero ? 0 : v.stride, index = pipeline->vertex_index[slot];
-        auto &now = attributes[index % KGPU_INPUT_SLOTS];
+        auto &now = attributes[index];
         if (now.buffer == (__bridge const void *)buffer && now.offset == offset && now.stride == stride) return;
-        claim(VERTEX, KGPU_VERTEX_BUFFER_BASE + index);
+        claim(VERTEX, index);
         now.buffer = (__bridge const void *)buffer, now.offset = offset, now.stride = stride;
-        [render setVertexBuffer:buffer offset:offset attributeStride:stride atIndex:KGPU_VERTEX_BUFFER_BASE + index];
+        [render setVertexBuffer:buffer offset:offset attributeStride:stride atIndex:index];
     }
     // 画之前要有渲染编码器：按记下的渲染目标开一个（内容保留着画上去）
     bool renderer()
@@ -3367,15 +3897,17 @@ struct Recorder {
         MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
         NSUInteger pass_length = 0;
         bool flat = false, even = true;
-        if (!targets.count && !targets.depth) {
-            // 没有渲染目标（像素着色器只往可读写资源里写、只数遮挡）：D3D12 照样光栅化，大小看视口（探针 unset_no_target）。
+        bool any = targets.depth;
+        for (uint32_t i = 0; i < targets.count && i < KGPU_MAX_TARGETS; i++) any |= targets.textures[i] != 0;
+        if (!any) {
+            // 没有渲染目标，或者绑的全是空视图（像素着色器只往可读写资源里写、只数遮挡）：D3D12 照样光栅化，大小看视口（探针 unset_no_target、bare_null）。
             // Metal 开一个不带附件的渲染过程，宽高和多重采样数要自己给
             if (!has_viewport || !pipeline) return no("画：没有渲染目标，也没设视口");
             width = (uint32_t)MAX(ceil(viewport.originX + viewport.width), 1.0);
             height = (uint32_t)MAX(ceil(viewport.originY + viewport.height), 1.0);
             pass.renderTargetWidth = width;
             pass.renderTargetHeight = height;
-            pass.defaultRasterSampleCount = pipeline->samples;
+            pass.defaultRasterSampleCount = bare = pipeline->samples;
         }
         for (uint32_t i = 0; i < targets.count && i < KGPU_MAX_TARGETS; i++) {
             if (!targets.textures[i]) continue;
@@ -3893,11 +4425,19 @@ struct Encoding {
     size_t next_stamp = 0, next_place = 0;
     std::shared_ptr<std::atomic<uint64_t>> sent; // 这一条开头采的时间戳合用了前一条的：不早于这一条交给显卡的时候，交的时候填
     CFTimeInterval came = 0;
+    Recorder *recorder = nullptr;                    // 一条列表分几段交的：几段用同一个，设好的状态接着用
+    const struct kgpu_op_predication *peek = nullptr; // 这一段末尾把哪个条件抄出来，给下一段用
 };
 static void wait_sent(uint64_t ticket) // 等到这一号和以前的都交出去了
 {
     std::unique_lock<std::mutex> hold(done_lock);
     done_changed.wait(hold, [&] { return sent_to >= ticket || gpu_hung.load(); });
+}
+static bool wait_done(uint64_t ticket) // 等到这一号和以前的都做完了；答假是显卡卡住了
+{
+    std::unique_lock<std::mutex> hold(done_lock);
+    done_changed.wait(hold, [&] { return done >= ticket || gpu_hung.load(); });
+    return done >= ticket;
 }
 // 着色器从描述符堆里直接取的资源，Metal 看不见、不替我们排先后（v5-70 审查员量的：前一条列表写、后一条经堆读，8 次 8 次读到旧的）。
 // 所以用到这种管线的列表，等该排在它前面的（自己队列的上一条、等过的围栏）真做完才交；排在它后面的也等它做完。
@@ -3942,7 +4482,9 @@ static void encode(Encoding &job)
     struct kgpu_execute *args = &job.args;
     @autoreleasepool {
         const CFTimeInterval came = job.came;
-        Recorder r;
+        Recorder own;
+        Recorder &r = job.recorder ? *job.recorder : own;
+        if (job.recorder) r.next_part(job.commands);
         const uint8_t *at = job.at, *end = job.end;
         if (job.alone && job.ticket) wait_sent(job.ticket - 1);
         const bool splitting = job.alone && submit_split();
@@ -3976,6 +4518,10 @@ static void encode(Encoding &job)
                     r.fail(args, 1, "命令串的长度不对");
                     break;
                 }
+                if (r.skipping && predicated(op->op)) {
+                    at += op->bytes;
+                    continue;
+                }
                 if (sorting && at >= run_end && r.compute_pipeline && plain_dispatch(op)) gathering = r.line_up(at, end, run_end);
                 if (gathering && plain_dispatch(op)) {
                     run.push_back({ op, r.compute_pipeline, r.roots[1] });
@@ -3994,7 +4540,7 @@ static void encode(Encoding &job)
                 id<MTLTexture> texture = borrow(clear->texture);
                 Recorder::Wash w = { texture, clear->mip, clear->layer, (uint32_t)MAX(view_layers(texture, clear->mip, clear->layer, clear->layers), (NSUInteger)1), 0, {}, 0, 0 };
                 for (int i = 0; i < 4; i++) w.value[i] = clear->rgba[i];
-                r.wash(w);
+                if (!r.wash_rects(w, (const int32_t *)(clear + 1), clear->rect_count)) r.fail(args, op->op);
                 break;
             }
             case KGPU_OP_CLEAR_DEPTH: {
@@ -4002,7 +4548,7 @@ static void encode(Encoding &job)
                 id<MTLTexture> texture = borrow(clear->texture);
                 if (!(clear->flags & 3)) break;
                 Recorder::Wash w = { texture, clear->mip, clear->layer, (uint32_t)MAX(view_layers(texture, clear->mip, clear->layer, clear->layers), (NSUInteger)1), clear->flags & 3, {}, clear->depth, clear->stencil };
-                r.wash(w);
+                if (!r.wash_rects(w, (const int32_t *)(clear + 1), clear->rect_count)) r.fail(args, op->op);
                 break;
             }
             case KGPU_OP_STENCIL_REF:
@@ -4045,14 +4591,18 @@ static void encode(Encoding &job)
                 if (!size.width || !size.height || !size.depth) break;
                 // 一维、二维的整片字节数 Metal 要给 0 或者按行算的；三维才是真的一片
                 NSUInteger image = texture.textureType == MTLTextureType3D ? (NSUInteger)copy->image_bytes : 0;
+                if (copy->plane == KGPU_PLANE_DEPTH24) {
+                    if (!r.copy_deep24(copy, texture, size, op->op == KGPU_OP_COPY_TEXTURE_TO_BUFFER)) r.fail(args, op->op, "24 位深度和缓冲互拷没做成");
+                    break;
+                }
                 if (op->op == KGPU_OP_COPY_TEXTURE_TO_BUFFER)
                     [r.blitter() copyFromTexture:texture sourceSlice:copy->layer sourceLevel:copy->mip sourceOrigin:MTLOriginMake(copy->x, copy->y, copy->z)
                                       sourceSize:size toBuffer:borrow(copy->buffer) destinationOffset:copy->buffer_offset
-                          destinationBytesPerRow:copy->row_pitch destinationBytesPerImage:image];
+                          destinationBytesPerRow:copy->row_pitch destinationBytesPerImage:image options:one_face(texture, copy->plane)];
                 else
                     [r.blitter() copyFromBuffer:borrow(copy->buffer) sourceOffset:copy->buffer_offset sourceBytesPerRow:copy->row_pitch
                             sourceBytesPerImage:image sourceSize:size toTexture:texture destinationSlice:copy->layer destinationLevel:copy->mip
-                              destinationOrigin:MTLOriginMake(copy->x, copy->y, copy->z)];
+                              destinationOrigin:MTLOriginMake(copy->x, copy->y, copy->z) options:one_face(texture, copy->plane)];
                 break;
             }
             case KGPU_OP_QUERY: {
@@ -4229,8 +4779,21 @@ static void encode(Encoding &job)
                 MTLSize size = clamp_size(from, copy->from_mip, copy->from_x, copy->from_y, copy->from_z, copy->width, copy->height, copy->depth);
                 if (!size.width || !size.height || !size.depth) break;
                 control_note("拷纹理", from.pixelFormat, to.pixelFormat, (uint32_t)size.width, (uint32_t)size.height, copy->to_x, copy->to_y);
+                const NSUInteger samples = from.sampleCount; // 多重采样的进缓冲，一个像素的几个采样点挨着放，行距要乘上（native.mm 逐个采样点对过）
+                if (samples != to.sampleCount) {
+                    r.fail(args, op->op, "拷纹理：两边采样数不一样");
+                    break;
+                }
+                if ((has_stencil(from.pixelFormat) && copy->from_plane) || (has_stencil(to.pixelFormat) && copy->to_plane)) {
+                    const MTLSize there = clamp_size(to, copy->to_mip, copy->to_x, copy->to_y, 0, (uint32_t)size.width, (uint32_t)size.height, 1);
+                    if (!there.width || !there.height) break;
+                    if (!r.copy_face(from, copy->from_layer, copy->from_mip, MTLOriginMake(copy->from_x, copy->from_y, 0), size, copy->from_plane, to, copy->to_layer, copy->to_mip,
+                                     MTLOriginMake(copy->to_x, copy->to_y, 0), there, copy->to_plane))
+                        r.fail(args, op->op, "拷深度或模板那一面：中间那一块开不出来");
+                    break;
+                }
                 uint32_t from_bytes = 0, from_block = 0, to_bytes = 0, to_block = 0;
-                if (from.pixelFormat != to.pixelFormat && from.sampleCount == 1 && texel_shape(from.pixelFormat, from_bytes, from_block) &&
+                if (from.pixelFormat != to.pixelFormat && texel_shape(from.pixelFormat, from_bytes, from_block) &&
                     texel_shape(to.pixelFormat, to_bytes, to_block) && from_bytes == to_bytes) {
                     // 格式不一样：位照搬，不压缩那边的一个像素当压缩那边的一个块（文档「Block Compression」的格式转换表，探针 recast 17 行）。
                     // Metal 的纹理互拷要两边格式一样，所以经过一块缓冲
@@ -4238,7 +4801,7 @@ static void encode(Encoding &job)
                     MTLSize there = clamp_size(to, copy->to_mip, copy->to_x, copy->to_y, copy->to_z, (uint32_t)(across * to_block),
                                                (uint32_t)(down * to_block), (uint32_t)size.depth);
                     if (!there.width || !there.height || !there.depth) break;
-                    NSUInteger pitch = across * from_bytes, image = pitch * down;
+                    NSUInteger pitch = across * from_bytes * samples, image = pitch * down;
                     id<MTLBuffer> between = [device() newBufferWithLength:image * size.depth options:MTLResourceStorageModePrivate];
                     if (!between) {
                         r.fail(args, op->op, "换格式拷纹理：中间那一块开不出来");
@@ -4256,6 +4819,35 @@ static void encode(Encoding &job)
                 [r.blitter() copyFromTexture:from sourceSlice:copy->from_layer sourceLevel:copy->from_mip
                                 sourceOrigin:MTLOriginMake(copy->from_x, copy->from_y, copy->from_z) sourceSize:size toTexture:to
                             destinationSlice:copy->to_layer destinationLevel:copy->to_mip destinationOrigin:MTLOriginMake(copy->to_x, copy->to_y, copy->to_z)];
+                break;
+            }
+            case KGPU_OP_PREDICATION: {
+                const struct kgpu_op_predication *p = (const struct kgpu_op_predication *)op;
+                r.skipping = false;
+                if (!p->buffer) break;
+                id<MTLBuffer> source = borrow(p->buffer);
+                if (p->offset % 8 || source.length < p->offset + 8) {
+                    r.fail(args, op->op, "条件：偏移不是 8 的倍数，或者过了缓冲的界");
+                    break;
+                }
+                uint64_t value = 0;
+                if (p->cpu_wrote) memcpy(&value, (const uint8_t *)source.contents + p->offset, 8);
+                else if (r.seen) { // 上一段末尾抄出来的，已经做完了（见 execute）
+                    const uint64_t *got = (const uint64_t *)r.seen.contents;
+                    if (!(uint8_t)got[1]) { // 那一段显卡没做成，抄出来的不算数：宁可照画
+                        r.seen = nil;
+                        r.fail(args, op->op, "条件：前面那一段显卡没做成，读不到");
+                        break;
+                    }
+                    value = got[0];
+                }
+                r.seen = nil;
+                r.skipping = p->skip_when_not_zero ? value != 0 : value == 0;
+                break;
+            }
+            case KGPU_OP_RESOLVE: {
+                const struct kgpu_op_resolve *one = (const struct kgpu_op_resolve *)op;
+                if (!r.resolve(one)) r.fail(args, op->op);
                 break;
             }
             case KGPU_OP_SET_TARGETS: {
@@ -4282,6 +4874,7 @@ static void encode(Encoding &job)
                 } else {
                     if (r.pipeline != pipeline || !built) r.plans[0] = nullptr;
                     r.pipeline = built ? pipeline : nil;
+                    if (r.pipeline) r.leave_bare(r.pipeline->samples);
                     r.apply_pipeline();
                 }
                 break;
@@ -4419,6 +5012,7 @@ static void encode(Encoding &job)
                 const struct kgpu_op_viewport *v = (const struct kgpu_op_viewport *)op;
                 r.viewport = { v->x, v->y, v->width, v->height, v->min_depth, v->max_depth };
                 r.has_viewport = true;
+                r.leave_bare(r.bare);
                 if (r.render) [r.render setViewport:r.viewport];
                 break;
             }
@@ -4687,6 +5281,15 @@ static void encode(Encoding &job)
             // 以前在这里整串停下，影之刃零主菜单每一帧前面有一条画不了，后面的背景就全没画（v5-63）
             if (!again) at += op->bytes;
         }
+        if (job.peek) {
+            id<MTLBuffer> source = borrow(job.peek->buffer);
+            if (source && !(job.peek->offset % 8) && source.length >= job.peek->offset + 8) {
+                r.seen = [device() newBufferWithLength:16 options:MTLResourceStorageModeShared]; // 后 8 个字节：抄到了没有
+                memset(r.seen.contents, 0, 16);
+                [r.blitter() copyFromBuffer:source sourceOffset:job.peek->offset toBuffer:r.seen destinationOffset:0 size:8];
+                [r.blitter() fillBuffer:r.seen range:NSMakeRange(8, 4) value:1];
+            }
+        }
         r.end_render();
         r.end_blit();
         r.end_compute();
@@ -4788,33 +5391,14 @@ static size_t encode_apart()
     return bytes;
 }
 
-// 交一段命令串。D3D12 的每条列表开头什么都没设（文档「Creating and recording command lists and bundles」），谁也不看前一条留下的状态，
-// 所以几条可以同时翻成 Metal：在队列里先占好位置（MTLCommandBuffer 的 enqueue，文档说 GPU 照占位置的先后做），再各找一个线程去编，
-// 哪条先编完都行。影之刃零刚进关卡那段一帧要编 19 毫秒，一条线程编不过来，帧率就卡在它上面（v5-70）
-static unsigned execute(void *raw)
+// 交一段命令串：占号、占位置、编、交。recorder 不是空的，是一条列表分几段里的一段（见 execute）；peek 是这一段末尾要抄出来的条件
+static void submit_part(struct kgpu_execute *args, const uint8_t *at, const uint8_t *end, Recorder *recorder, const struct kgpu_op_predication *peek)
 {
-    struct kgpu_execute *args = (struct kgpu_execute *)raw;
-    args->hung = 0;
-    args->ticket = 0;
-    args->why[0] = 0;
-    args->errors = args->error = 0;
-    args->error_why[0] = 0;
-    args->failed = failed_count.load();
-    take_skipped(args);
-    if (args->failed) {
-        std::lock_guard<std::mutex> hold(failed_lock);
-        memcpy(args->why, failed_why, sizeof args->why);
-    }
-    if (gpu_hung.load()) { // 卡住以后什么都不再交
-        args->hung = 1;
-        return STATUS_SUCCESS;
-    }
-    hang_watch_start();
     @autoreleasepool {
-        resident_commit();
         auto job = std::make_shared<Encoding>();
         job->came = submit_log() ? CACurrentMediaTime() : 0;
-        job->at = (const uint8_t *)(uintptr_t)args->stream, job->end = job->at + args->bytes;
+        job->at = at, job->end = end;
+        job->recorder = recorder, job->peek = peek;
         auto each = [&](auto &&look) {
             for (const uint8_t *scan = job->at; scan + sizeof(struct kgpu_op) <= job->end;) {
                 const struct kgpu_op *op = (const struct kgpu_op *)scan;
@@ -4823,7 +5407,7 @@ static unsigned execute(void *raw)
                 scan += op->bytes;
             }
         };
-        bool work = false, queries = false, present = false, just_time = true;
+        bool work = peek != nullptr, queries = false, present = false, just_time = !peek;
         each([&](const struct kgpu_op *op) { // 先扫一遍：有没有活、用没用到从堆里取资源的管线、要等哪些后台建的管线
             work = work || !only_state(op->op);
             present = present || op->op == KGPU_OP_PRESENT;
@@ -4838,10 +5422,11 @@ static unsigned execute(void *raw)
             if (op->op != KGPU_OP_SET_PIPELINE) return;
             KeainiePipeline *pipeline = borrow(((const struct kgpu_op_set_pipeline *)op)->pipeline);
             if (!pipeline) return;
-            if (!pipeline->fragment_heaps.empty() || !pipeline->compute_heaps.empty()) job->from_heap = true;
+            if (!pipeline->vertex_heaps.empty() || !pipeline->fragment_heaps.empty() || !pipeline->compute_heaps.empty()) job->from_heap = true;
             if (pipeline->later) job->waiting.push_back(pipeline->later);
         });
-        if (!work) return STATUS_SUCCESS; // 号码答 0：这条队列最后交的还是上一个
+        if (recorder) job->from_heap = recorder->from_heap = recorder->from_heap || job->from_heap;
+        if (!work) return; // 号码答 0：这条队列最后交的还是上一个
         if (just_time && (tidy() & 8)) { // 只采时间的列表，前面那次采完到现在又没有活：合用那一格（早就跑完了的，下限就是现在），这一条就没有东西要交了
             std::lock_guard<std::mutex> order(commit_lock);
             if (last_tick.slot != NOWHERE) {
@@ -4851,7 +5436,7 @@ static unsigned execute(void *raw)
                     if (op->op == KGPU_OP_QUERY) tick_share(borrow(q->heap), q->index, last_tick.slot, now);
                 });
                 args->ticket = last_tick.ticket; // 那一号做完，这一条才算做完
-                return STATUS_SUCCESS;
+                return;
             }
         }
         later_urgent(job->waiting); // 后台建的管线：这条命令串要用的先建好（没开始的插到最前，在建的等它）。先等再占位置，理由同 Present
@@ -4865,7 +5450,7 @@ static unsigned execute(void *raw)
             wait_sent(before);
         }
         job->alone = submit_split() || control_timing > 0 || control_listing || swap_folder();
-        const bool apart = !job->alone && !present && encoders() > 1 && args->bytes >= encode_apart();
+        const bool apart = !recorder && !job->alone && !present && encoders() > 1 && (size_t)(end - at) >= encode_apart();
         static dispatch_semaphore_t room;
         static dispatch_queue_t workers;
         if (apart) {
@@ -4951,6 +5536,55 @@ static unsigned execute(void *raw)
             take_skipped(args);
         }
     }
+}
+
+// 交一条列表。D3D12 的每条列表开头什么都没设（文档「Creating and recording command lists and bundles」），谁也不看前一条留下的状态，
+// 所以几条可以同时翻成 Metal：在队列里先占好位置（MTLCommandBuffer 的 enqueue，文档说 GPU 照占位置的先后做），再各找一个线程去编，
+// 哪条先编完都行。影之刃零刚进关卡那段一帧要编 19 毫秒，一条线程编不过来，帧率就卡在它上面（v5-70）
+static unsigned execute(void *raw)
+{
+    struct kgpu_execute *args = (struct kgpu_execute *)raw;
+    args->hung = 0;
+    args->ticket = 0;
+    args->why[0] = 0;
+    args->errors = args->error = 0;
+    args->error_why[0] = 0;
+    args->failed = failed_count.load();
+    take_skipped(args);
+    if (args->failed) {
+        std::lock_guard<std::mutex> hold(failed_lock);
+        memcpy(args->why, failed_why, sizeof args->why);
+    }
+    if (gpu_hung.load()) { // 卡住以后什么都不再交
+        args->hung = 1;
+        return STATUS_SUCCESS;
+    }
+    hang_watch_start();
+    @autoreleasepool {
+        resident_commit();
+        const uint8_t *at = (const uint8_t *)(uintptr_t)args->stream, *const end = at + args->bytes;
+        // SetPredication 的条件是显卡算出来的（多半是解析出来的遮挡查询）：Metal 没有「条件不成立就不做」，只能把前面的先做完，读回来再决定
+        // 后面做不做。所以在那里切开，一段一段交，段段都正经占号、占位置：
+        // 占着一个号等显卡的话，别的队列排在后面的列表和这里会互相等（v5-75 审查量到的），卡住的保险也不知道显卡上有活。
+        // 慢在来回等这一趟；画得多的程序值得改成把画的参数清成 0（BACKLOG）
+        std::unique_ptr<Recorder> recorder;
+        for (const uint8_t *scan = at; scan + sizeof(struct kgpu_op) <= end;) {
+            const struct kgpu_op *op = (const struct kgpu_op *)scan;
+            if (op->bytes < sizeof *op || op->bytes > (size_t)(end - scan)) break;
+            const struct kgpu_op_predication *p = (const struct kgpu_op_predication *)op;
+            if (op->op == KGPU_OP_PREDICATION && p->buffer && !p->cpu_wrote) {
+                if (!recorder) recorder = std::make_unique<Recorder>();
+                submit_part(args, at, scan, recorder.get(), p);
+                at = scan;
+                if (!wait_done(args->ticket)) {
+                    args->hung = 1;
+                    return STATUS_SUCCESS;
+                }
+            }
+            scan += op->bytes;
+        }
+        submit_part(args, at, end, recorder.get(), nullptr);
+    }
     return STATUS_SUCCESS;
 }
 
@@ -4972,10 +5606,10 @@ static unsigned wait_idle(void *raw)
 typedef unsigned (*entry)(void *);
 extern "C" __attribute__((visibility("default"))) const entry __wine_unix_call_funcs[KGPU_CALL_COUNT] = {
     device_info, texture_create, buffer_create, release_object, execute, wait_idle, pipeline_create, root_create, sampler_create, heap_create,
-    allocation_info, texture_view, query_heap_create, gpu_clock, window_attach, describe, heap_memory,
+    allocation_info, texture_view, query_heap_create, gpu_clock, window_attach, describe, heap_memory, texture_bytes,
 };
 static_assert(KGPU_DEVICE_INFO == 0 && KGPU_TEXTURE_CREATE == 1 && KGPU_BUFFER_CREATE == 2 && KGPU_RELEASE == 3 && KGPU_EXECUTE == 4 &&
                   KGPU_WAIT_IDLE == 5 && KGPU_PIPELINE_CREATE == 6 && KGPU_ROOT_CREATE == 7 && KGPU_SAMPLER_CREATE == 8 &&
                   KGPU_HEAP_CREATE == 9 && KGPU_ALLOCATION_INFO == 10 && KGPU_TEXTURE_VIEW == 11 && KGPU_QUERY_HEAP_CREATE == 12 && KGPU_CLOCK == 13 &&
-                  KGPU_WINDOW_ATTACH == 14 && KGPU_DESCRIBE == 15 && KGPU_HEAP_MEMORY == 16,
+                  KGPU_WINDOW_ATTACH == 14 && KGPU_DESCRIBE == 15 && KGPU_HEAP_MEMORY == 16 && KGPU_TEXTURE_BYTES == 17,
               "表的次序要和 kgpu_call 一样");

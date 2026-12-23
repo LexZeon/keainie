@@ -5,11 +5,13 @@
 #                                                    不核对）、以前有的行这次都答了，都对才把那些行收进 answers/windows-2025.tsv；不对就说是哪些，答 1，不动那个文件
 #   ask.sh dxc <放哪个文件夹> <hlsl 文件> '<名字> <dxc 的参数>'…   用真 Windows 自带的 dxc 编，一个名字出一个 <名字>.dxil，再用 shaders/dxil_header.py 写成头文件
 #     例：ask.sh dxc /tmp/out typed.hlsl 'typed_float_store -T cs_6_0 -E cs_store' 'typed_uint_store -T cs_6_0 -E cs_store -D UINTS'
+#   ask.sh fxc <放哪个文件夹> <hlsl 文件> '<名字> <fxc 的参数>'…   同上，用老编译器 fxc 编（着色器模型 5.x），一个名字出 <名字>.dxbc 和 <名字>.lst
+#     （.lst 是 fxc 自己的汇编列表，/No 给每条指令标出在文件里的字节偏移：老字节码每条指令怎么编，照它和 .dxbc 对着看）
 # 要 gh 登录过、能推这个仓库。
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 repo=$(cd "$here/../.." && pwd)
-what=${1:?answers 还是 dxc} out=${2:?存到哪}
+what=${1:?answers、dxc 还是 fxc} out=${2:?存到哪}
 shift 2
 work=$(mktemp -d)
 trap 'rm -rf "${work:?}"' EXIT
@@ -65,6 +67,23 @@ YML
             printf '          "$dxc" %s -Fo %s.dxil %s && show %s\n' "${one#* }" "${one%% *}" "$(basename "$hlsl")" "${one%% *}"
         done
         ;;
+    fxc)
+        hlsl=${1:?哪个 hlsl}
+        shift
+        cat <<'YML'
+      - name: fxc 把着色器编成老字节码
+        run: |
+          export MSYS_NO_PATHCONV=1
+          fxc=$(ls -d "/c/Program Files (x86)/Windows Kits/10/bin/"*/x64/fxc.exe | sort -V | tail -1)
+          cd tools/d3d12-probe/shaders
+          show() { for f in "$1.dxbc" "$1.lst"; do echo "==== 文件 $f $(sha256sum < "$f" | cut -c1-64) ===="; base64 -w 76 "$f"; echo "==== 文件结束 ===="; done; }
+YML
+        for one in "$@"; do
+            [[ $one =~ ^[a-z0-9_]+\ [A-Za-z0-9_\ =./-]+$ ]] || { echo "认不得的参数：$one" >&2; exit 2; }
+            # shellcheck disable=SC2016 # $fxc 是给 CI 上的脚本用的
+            printf '          "$fxc" -nologo %s -No -Lx -Fo %s.dxbc -Fc %s.lst %s > said.txt 2>&1 && show %s || cat said.txt\n' "${one#* }" "${one%% *}" "${one%% *}" "$(basename "$hlsl")" "${one%% *}"
+        done
+        ;;
     *) echo "认不得：$what" >&2; exit 2 ;;
     esac
 } > "$work/answers.yml"
@@ -72,7 +91,7 @@ YML
 # 用另一份暂存区拼提交，不碰工作区和用户的暂存区
 export GIT_INDEX_FILE=$work/index
 git read-tree HEAD
-git add tools/d3d12-probe/probe.cpp tools/d3d12-probe/shaders
+git add tools/d3d12-probe/probe.cpp tools/d3d12-probe/old.h tools/d3d12-probe/shaders
 git update-index --add --cacheinfo "100644,$(git hash-object -w "$work/answers.yml"),.github/workflows/answers.yml"
 commit=$(echo "探针出题（只为用 CI 上的真 Windows）" | git commit-tree "$(git write-tree)" -p HEAD)
 unset GIT_INDEX_FILE
@@ -96,7 +115,7 @@ said = []
 for line in open(log, encoding="utf-8", errors="replace"):
     parts = line.rstrip("\n").split("\t", 2) # 活的名字、步骤的名字、时间戳空一格再是正文
     if len(parts) == 3: said.append(parts[2].split(" ", 1)[1] if " " in parts[2] else "")
-if what == "dxc":
+if what != "answers":
     os.makedirs(out, exist_ok=True)
     name, digest, text, done = None, None, [], 0
     for line in said:
@@ -110,7 +129,7 @@ if what == "dxc":
             name, done = None, done + 1
         elif name: text.append(line.strip())
         elif "error" in line: print(line)
-    sys.exit(0 if done == len(prefixes) else 1)
+    sys.exit(0 if done == len(prefixes) * (2 if what == "fxc" else 1) else 1)
 begin, end = said.index("==== 答案开始 ===="), said.index("==== 答案结束 ====")
 answers = [line for line in said[begin + 1:end] if line]
 open(out, "w", encoding="utf-8").write("\n".join(answers) + "\n")

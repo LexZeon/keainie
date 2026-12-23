@@ -1,0 +1,8 @@
+# 知道和真 Windows 不一样、还没做的行：行名、差在哪。judge.sh 不拿它们扣分，可是哪一行忽然对了会说（该划掉了）
+mask_early_out_some	提前测深度、着色器自己给掩码、管线的 SampleMask 又不是全开：Metal 提前测时还不知道有 SampleMask，被它盖掉的采样点深度多写了
+mask_early_faint_some	同上，掩码是透明度换来的
+mask_half_cover_early	提前测深度、有原子操作的着色器里读 SV_Coverage：Metal 一个函数里只给要一种覆盖，要挑头一个采样点做原子操作就只能要测完深度剩下的，D3D 要测之前的
+mask_forced_eight	ForcedSampleCount 8：苹果的显卡没有 8 倍采样
+mask_forced_shown	ForcedSampleCount 带着一个采样点的渲染目标：Metal 要两边一样
+mask_forced_some	同上，再加 SampleMask
+last_wide_mixed	缓冲的同一格上，一个着色器里又取小又加 64 位的：Metal 没有整个的 64 位加，要拆成两半，和取小混着就不是一个整的了

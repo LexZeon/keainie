@@ -12,15 +12,15 @@
 #include <initializer_list>
 #include <type_traits>
 
-// 报到哪一级（ADR 0315）。照文档抠字眼，我们连 11_0 都没做全，可 D3D12 没有更低的可报；着色器模型以前报 5.1 反而最不照实：
-// 5.x 的老字节码（FXC 编的）我们一个也不会翻，做了的是 6.x。所以报现在的游戏开门要看的最少那一组：12_0、6.6、绑定 2 档、
-// 带类型的资源上的 64 位原子（影之刃零缺一样就弹窗退出，v5-74 一样样去掉量的；64 位整数去掉它也进，做了就照实报）。少报的不影响它开的都不报：12_1、绑定 3 档、
-// 组内共享和描述符堆上的 64 位原子、当独立显卡。
+// 报到哪一级（ADR 0315）。照文档抠字眼，我们连 11_0 都没做全，可 D3D12 没有更低的可报。报现在的游戏要看的最少那一组：12_0、6.6、绑定 2 档、
+// 带类型的资源上和描述符堆里的 64 位原子。前面几样影之刃零缺一样就弹窗退出；描述符堆那样缺了照样开，可是虚拟几何整个不走，树干、竹子、房子都不画
+// （v5-74 只看开不开，漏了；v5-77 按画面和一帧画几条重量的）。少报了也画得一样的才不报：12_1、绑定 3 档、组内共享的 64 位原子、当独立显卡。
 // 报了还没做全的（程序真用到时建管线、建资源当场失败，日志里说缺什么；几样不出声的列在 BACKLOG 的 B127）：
 //   12_0：按块分配的资源（TiledResourcesTier 照实答 0）、逻辑运算（照实答 0）；取最小、最大的过滤（先当平均的用，日志里说）；
 //   绑定 2 档：资源数组（着色器里 t[i] 这种，从描述符堆里直接取的行）；
 //   6.x：QuadReadLaneAt、WaveMatch、WaveMultiPrefix、IsHelperLane；WaveSize（照显卡自己的道数跑，没说）；
-//   64 位原子：只有纹理上的取大、取小（苹果第 8 代显卡就只有这两样）。
+//   64 位原子：只有不要原值的。纹理上取大、取小（苹果第 8 代显卡就只有这两样），缓冲上再加上加、与、或、异或（拆成两半做）。
+//     拆成两半的不是一个整的：一个着色器里同一格上混着两种，建管线当场失败；两次 Dispatch 不隔屏障、各做一种的，看不出来，可能算错。
 // 哪一项答什么、为什么，逐条在 tools/d3d12-probe/answers/claims.tsv，ours.sh 每次对
 static const D3D_FEATURE_LEVEL HIGHEST_LEVEL = D3D_FEATURE_LEVEL_12_0;
 static const D3D_SHADER_MODEL HIGHEST_SHADER_MODEL = D3D_SHADER_MODEL_6_6;
@@ -50,6 +50,9 @@ static UINT bytes_per_pixel(DXGI_FORMAT format)
     FormatInfo info;
     return format_info(format, info) && info.block == 1 ? info.bytes : 0;
 }
+
+// 深度带模板的有两面，子资源号先数完所有 mip、所有层的深度，再数模板（文档「Subresources」的 plane slice；探针 planar_）
+static bool two_faces(DXGI_FORMAT format) { return (format >= 19 && format <= 22) || (format >= 44 && format <= 47); }
 
 // mip 0 级给 0 时有几级：最长的一边一直减半到 1
 static UINT full_chain(const D3D12_RESOURCE_DESC &desc)
@@ -118,6 +121,7 @@ struct Resource final : Com<Stub_ID3D12Resource2> {
     uint64_t object = 0;   // Mac 那一半的纹理或缓冲
     uint64_t contents = 0; // 程序能直接读写的缓冲：内容的地址
     uint64_t gpu_address = 0;
+    bool direct = false; // 贴图：CPU 直接读写得了
     ~Resource()
     {
         kgpu_drop(object);
@@ -139,11 +143,37 @@ struct Resource final : Com<Stub_ID3D12Resource2> {
     }
     HRESULT __stdcall Map(UINT subresource, const D3D12_RANGE *, void **data) override
     {
-        if (!buffer() || subresource != 0 || !contents) return E_INVALIDARG;
+        // 自定义堆里 CPU 看得见的贴图：摆法不公开，只能给 NULL、用 WriteToSubresource 读写（文档「ID3D12Resource::Map」；探针 custom_texture）
+        if (!buffer()) return direct && !data ? S_OK : E_INVALIDARG;
+        if (subresource != 0 || !contents) return E_INVALIDARG;
         if (data) *data = (void *)(uintptr_t)contents;
         return S_OK;
     }
     void __stdcall Unmap(UINT, const D3D12_RANGE *) override {}
+    HRESULT bytes(UINT subresource, const D3D12_BOX *box, void *data, UINT row_pitch, UINT slice_pitch, bool write)
+    {
+        const UINT mips = desc.MipLevels ? desc.MipLevels : 1;
+        const bool volume = desc.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE3D;
+        if (buffer() || !direct || !data || subresource >= mips * (volume ? 1u : desc.DepthOrArraySize)) return E_INVALIDARG;
+        if (box && (box->right <= box->left || box->bottom <= box->top || box->back <= box->front)) return S_OK; // 空盒子什么都不做
+        kgpu_texture_bytes args = {};
+        args.texture = object;
+        args.data = (uint64_t)(uintptr_t)data;
+        args.row_pitch = row_pitch, args.slice_pitch = slice_pitch;
+        args.mip = subresource % mips, args.layer = volume ? 0 : subresource / mips;
+        args.width = args.height = args.depth = 0xffffffff; // 到边上为止
+        if (box) args.x = box->left, args.y = box->top, args.z = box->front, args.width = box->right - box->left, args.height = box->bottom - box->top, args.depth = box->back - box->front;
+        args.write = write;
+        return kgpu_call(KGPU_TEXTURE_BYTES, &args) < 0 ? E_INVALIDARG : S_OK;
+    }
+    HRESULT __stdcall WriteToSubresource(UINT subresource, const D3D12_BOX *box, const void *data, UINT row_pitch, UINT slice_pitch) override
+    {
+        return bytes(subresource, box, (void *)data, row_pitch, slice_pitch, true);
+    }
+    HRESULT __stdcall ReadFromSubresource(void *data, UINT row_pitch, UINT slice_pitch, UINT subresource, const D3D12_BOX *box) override
+    {
+        return bytes(subresource, box, data, row_pitch, slice_pitch, false);
+    }
     // 文档：缓冲答它的 GPU 虚拟地址，纹理答 0
     D3D12_GPU_VIRTUAL_ADDRESS __stdcall GetGPUVirtualAddress() override { return buffer() ? gpu_address : 0; }
 };
@@ -467,6 +497,7 @@ struct CommandList final : Com<Stub_ID3D12GraphicsCommandList7> {
         open = true;
         broken = false;
         used = 0;
+        ending_count = 0;
         topology = D3D_PRIMITIVE_TOPOLOGY_UNDEFINED; // 文档：Reset 后状态都回到建列表时的样子
         if (initial) SetPipelineState(initial);
         return S_OK;
@@ -704,14 +735,17 @@ struct CommandList final : Com<Stub_ID3D12GraphicsCommandList7> {
         }
     }
     // 渲染目标视图的内容在调用的这一刻就读出来（文档：CPU 描述符在记录命令时取用）
-    void __stdcall ClearRenderTargetView(D3D12_CPU_DESCRIPTOR_HANDLE view, const FLOAT colour[4], UINT rect_count, const D3D12_RECT *) override
+    static void put_rects(int32_t *out, UINT count, const D3D12_RECT *rects)
+    {
+        for (UINT i = 0; i < count; i++) out[i * 4] = rects[i].left, out[i * 4 + 1] = rects[i].top, out[i * 4 + 2] = rects[i].right, out[i * 4 + 3] = rects[i].bottom;
+    }
+    void __stdcall ClearRenderTargetView(D3D12_CPU_DESCRIPTOR_HANDLE view, const FLOAT colour[4], UINT rect_count, const D3D12_RECT *rects) override
     {
         const Slot *slot = (const Slot *)view.ptr;
-        if (rect_count) {
-            static bool said;
-            kgpu_not_done(said, "ClearRenderTargetView 只清几块矩形");
-        }
-        if (auto *op = push<kgpu_op_clear_color>(KGPU_OP_CLEAR_COLOR)) {
+        if (!rects) rect_count = 0;
+        if (auto *op = push<kgpu_op_clear_color>(KGPU_OP_CLEAR_COLOR, rect_count * 16)) {
+            op->rect_count = rect_count;
+            put_rects((int32_t *)(op + 1), rect_count, rects);
             op->texture = slot->object;
             op->mip = slot->mip;
             op->layer = slot->layer;
@@ -720,14 +754,13 @@ struct CommandList final : Com<Stub_ID3D12GraphicsCommandList7> {
         }
     }
     void __stdcall ClearDepthStencilView(D3D12_CPU_DESCRIPTOR_HANDLE view, D3D12_CLEAR_FLAGS flags, FLOAT depth, UINT8 stencil, UINT rect_count,
-                                         const D3D12_RECT *) override
+                                         const D3D12_RECT *rects) override
     {
         const Slot *slot = (const Slot *)view.ptr;
-        if (rect_count) {
-            static bool said;
-            kgpu_not_done(said, "ClearDepthStencilView 只清几块矩形");
-        }
-        if (auto *op = push<kgpu_op_clear_depth>(KGPU_OP_CLEAR_DEPTH)) {
+        if (!rects) rect_count = 0;
+        if (auto *op = push<kgpu_op_clear_depth>(KGPU_OP_CLEAR_DEPTH, rect_count * 16)) {
+            op->rect_count = rect_count;
+            put_rects((int32_t *)(op + 1), rect_count, rects);
             op->texture = slot->object;
             op->mip = slot->mip;
             op->layer = slot->layer;
@@ -741,7 +774,9 @@ struct CommandList final : Com<Stub_ID3D12GraphicsCommandList7> {
     void clear_view(D3D12_CPU_DESCRIPTOR_HANDLE view, ID3D12Resource *resource, const void *values, bool is_float, UINT rect_count, const D3D12_RECT *rects)
     {
         const Slot *slot = (const Slot *)view.ptr;
-        if (!resource || !slot || !values || (slot->kind != KGPU_DESCRIPTOR_RW_BUFFER && slot->kind != KGPU_DESCRIPTOR_RW_TEXTURE)) return;
+        if (!resource || !slot || !values) return;
+        const bool counted = slot->kind == KGPU_DESCRIPTOR_COUNTED_BUFFER;
+        if (slot->kind != KGPU_DESCRIPTOR_RW_BUFFER && slot->kind != KGPU_DESCRIPTOR_RW_TEXTURE && !counted) return;
         Resource *target = static_cast<Resource *>(resource);
         if (!rects) rect_count = 0;
         auto *op = push<kgpu_op_clear_view>(KGPU_OP_CLEAR_VIEW, rect_count * 16);
@@ -750,13 +785,12 @@ struct CommandList final : Com<Stub_ID3D12GraphicsCommandList7> {
         op->is_float = is_float;
         op->format = slot->format;
         op->rect_count = rect_count;
-        int32_t *out = (int32_t *)(op + 1);
-        for (UINT i = 0; i < rect_count; i++) out[i * 4] = rects[i].left, out[i * 4 + 1] = rects[i].top, out[i * 4 + 2] = rects[i].right, out[i * 4 + 3] = rects[i].bottom;
-        if (slot->kind == KGPU_DESCRIPTOR_RW_BUFFER) {
+        put_rects((int32_t *)(op + 1), rect_count, rects);
+        if (slot->kind == KGPU_DESCRIPTOR_RW_BUFFER || counted) { // 计数器不跟着清
             op->is_buffer = 1;
             op->object = target->object;
-            op->offset = slot->offset;
-            op->bytes = slot->size ? slot->size : target->desc.Width > slot->offset ? target->desc.Width - slot->offset : 0;
+            op->offset = counted ? slot->gpu - target->gpu_address : slot->offset;
+            op->bytes = slot->size ? slot->size : target->desc.Width > op->offset ? target->desc.Width - op->offset : 0;
         } else {
             op->object = slot->object;
             op->first_slice = (uint32_t)slot->offset;
@@ -810,11 +844,16 @@ struct CommandList final : Com<Stub_ID3D12GraphicsCommandList7> {
     }
     // 拷纹理（文档「CopyTextureRegion」）：缓冲到纹理、纹理到缓冲、纹理到纹理。盒子给的是源那边的一块，(x, y, z) 是目标那边的起点；
     // 缓冲那边照摆法（PLACED_FOOTPRINT）算：块压缩的坐标按块折成字节
-    static void split(const Resource *texture, UINT subresource, UINT &mip, UINT &layer)
+    // 子资源号拆成第几级、第几层；答是哪一面（enum kgpu_plane，没有两面的是 0）
+    static UINT split(const Resource *texture, UINT subresource, UINT &mip, UINT &layer)
     {
-        UINT mips = texture->desc.MipLevels ? texture->desc.MipLevels : 1;
+        const UINT mips = texture->desc.MipLevels ? texture->desc.MipLevels : 1, layers = texture->desc.DepthOrArraySize ? texture->desc.DepthOrArraySize : 1;
         mip = subresource % mips;
         layer = texture->desc.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE3D ? 0 : subresource / mips;
+        if (!two_faces(texture->desc.Format)) return KGPU_PLANE_ALL;
+        const bool stencil = layer >= layers;
+        if (stencil) layer -= layers;
+        return stencil ? KGPU_PLANE_STENCIL : KGPU_PLANE_DEPTH;
     }
     void __stdcall CopyTextureRegion(const D3D12_TEXTURE_COPY_LOCATION *to, UINT x, UINT y, UINT z, const D3D12_TEXTURE_COPY_LOCATION *from,
                                      const D3D12_BOX *box) override
@@ -827,8 +866,12 @@ struct CommandList final : Com<Stub_ID3D12GraphicsCommandList7> {
             if (auto *op = push<kgpu_op_copy_texture>(KGPU_OP_COPY_TEXTURE)) {
                 op->to = target->object;
                 op->from = source->object;
-                split(target, to->SubresourceIndex, op->to_mip, op->to_layer);
-                split(source, from->SubresourceIndex, op->from_mip, op->from_layer);
+                op->to_plane = split(target, to->SubresourceIndex, op->to_mip, op->to_layer);
+                op->from_plane = split(source, from->SubresourceIndex, op->from_mip, op->from_layer);
+                // 24 位的深度和普通贴图互拷：那边看到的是 24 位整数，我们存的是 32 位小数（探针 planar_d24_plain）
+                auto deep = [](const Resource *texture, uint32_t &plane) { if (plane == KGPU_PLANE_DEPTH && texture->desc.Format >= 44 && texture->desc.Format <= 47) plane = KGPU_PLANE_DEPTH24; };
+                if (op->from_plane == KGPU_PLANE_ALL) deep(target, op->to_plane);
+                if (op->to_plane == KGPU_PLANE_ALL) deep(source, op->from_plane);
                 op->to_x = x, op->to_y = y, op->to_z = z;
                 if (box) {
                     op->from_x = box->left, op->from_y = box->top, op->from_z = box->front;
@@ -868,7 +911,8 @@ struct CommandList final : Com<Stub_ID3D12GraphicsCommandList7> {
             op->row_pitch = placed.Footprint.RowPitch;
             op->image_bytes = (UINT64)placed.Footprint.RowPitch * rows;
             op->buffer_offset = placed.Offset + bz * op->image_bytes + (UINT64)(by / info.block) * op->row_pitch + (UINT64)(bx / info.block) * info.bytes;
-            split(texture, to_buffer ? from->SubresourceIndex : to->SubresourceIndex, op->mip, op->layer);
+            op->plane = split(texture, to_buffer ? from->SubresourceIndex : to->SubresourceIndex, op->mip, op->layer);
+            if (op->plane == KGPU_PLANE_DEPTH && texture->desc.Format >= 44 && texture->desc.Format <= 47) op->plane = KGPU_PLANE_DEPTH24; // 探针 planar_d24
             op->x = tx, op->y = ty, op->z = tz;
             op->width = width, op->height = height, op->depth = depth;
         }
@@ -896,6 +940,143 @@ struct CommandList final : Com<Stub_ID3D12GraphicsCommandList7> {
                     op->to_mip = op->from_mip = mip;
                     op->to_layer = op->from_layer = layer;
                 }
+    }
+    // 解析多重采样（文档「ResolveSubresource」「ResolveSubresourceRegion」）。format 是把两边当哪种格式算平均（无类型的才和资源的不一样）
+    void resolve(ID3D12Resource *to_interface, UINT to_subresource, UINT x, UINT y, ID3D12Resource *from_interface, UINT from_subresource, const D3D12_RECT *rect, DXGI_FORMAT format,
+                 D3D12_RESOLVE_MODE mode)
+    {
+        Resource *to = static_cast<Resource *>(to_interface), *from = static_cast<Resource *>(from_interface);
+        if (!to || !from || (rect && (rect->right <= rect->left || rect->bottom <= rect->top))) return;
+        if (mode != D3D12_RESOLVE_MODE_AVERAGE && mode != D3D12_RESOLVE_MODE_MIN && mode != D3D12_RESOLVE_MODE_MAX) {
+            static bool said;
+            kgpu_not_done(said, "ResolveSubresourceRegion 平均、最小、最大以外的做法（解压、采样反馈）");
+            return;
+        }
+        if (auto *op = push<kgpu_op_resolve>(KGPU_OP_RESOLVE)) {
+            op->to = seen_as(to, format);
+            op->from = seen_as(from, format);
+            op->to_plane = split(to, to_subresource, op->to_mip, op->to_layer);
+            UINT mip;
+            op->from_plane = split(from, from_subresource, mip, op->from_layer);
+            op->to_x = x, op->to_y = y;
+            op->mode = (uint32_t)mode;
+            if (rect) op->from_x = rect->left, op->from_y = rect->top, op->width = rect->right - rect->left, op->height = rect->bottom - rect->top;
+            else if (x || y) op->width = (UINT)from->desc.Width, op->height = from->desc.Height;
+        }
+    }
+    static uint64_t seen_as(Resource *resource, DXGI_FORMAT format)
+    {
+        if (two_faces(resource->desc.Format)) return resource->object; // 深度带模板的：解析哪一面由子资源号定，换成模板视图反而当不了目标
+        if (format == DXGI_FORMAT_UNKNOWN || format == resource->desc.Format || (resource->desc.Flags & D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL)) return resource->object; // 深度的不换：Metal 不能把深度当颜色看
+        kgpu_texture_view args = {};
+        args.texture = resource->object;
+        args.dxgi_format = format;
+        return kgpu_call(KGPU_TEXTURE_VIEW, &args) < 0 ? resource->object : args.view;
+    }
+    void __stdcall ResolveSubresource(ID3D12Resource *to, UINT to_subresource, ID3D12Resource *from, UINT from_subresource, DXGI_FORMAT format) override
+    {
+        resolve(to, to_subresource, 0, 0, from, from_subresource, NULL, format, D3D12_RESOLVE_MODE_AVERAGE);
+    }
+    void __stdcall ResolveSubresourceRegion(ID3D12Resource *to, UINT to_subresource, UINT x, UINT y, ID3D12Resource *from, UINT from_subresource, D3D12_RECT *rect, DXGI_FORMAT format,
+                                            D3D12_RESOLVE_MODE mode) override
+    {
+        resolve(to, to_subresource, x, y, from, from_subresource, rect, format, mode);
+    }
+    // 命令包：录好的一小串原样接进来。文档「Creating and recording command lists and bundles」：包继承外面的状态（图元类型、管线除外），
+    // 包里设的状态包括图元类型留给外面（探针 bundle_after）。包里的根参数、条件也就照着外面的走
+    void __stdcall ExecuteBundle(ID3D12GraphicsCommandList *bundle) override
+    {
+        CommandList *from = static_cast<CommandList *>(bundle);
+        if (!from || from == this || from->open || from->broken || !from->used) return;
+        const size_t bytes = from->used;
+        while (used + bytes > room) {
+            size_t bigger = room ? room * 2 : 4096;
+            void *moved = stream ? HeapReAlloc(GetProcessHeap(), 0, stream, bigger) : HeapAlloc(GetProcessHeap(), 0, bigger);
+            if (!moved) {
+                broken = true;
+                return;
+            }
+            stream = (uint8_t *)moved;
+            room = bigger;
+        }
+        memcpy(stream + used, from->stream, bytes);
+        used += bytes;
+        if (from->topology != D3D_PRIMITIVE_TOPOLOGY_UNDEFINED) topology = from->topology;
+    }
+    void __stdcall SetPredication(ID3D12Resource *buffer, UINT64 offset, D3D12_PREDICATION_OP operation) override
+    {
+        if (auto *op = push<kgpu_op_predication>(KGPU_OP_PREDICATION)) {
+            Resource *resource = static_cast<Resource *>(buffer);
+            if (!resource) return;
+            op->buffer = resource->object;
+            op->offset = offset;
+            op->skip_when_not_zero = operation == D3D12_PREDICATION_OP_NOT_EQUAL_ZERO;
+            op->cpu_wrote = resource->heap_properties.Type == D3D12_HEAP_TYPE_UPLOAD;
+        }
+    }
+    // 渲染过程（文档「Direct3D 12 render passes」）：就是设渲染目标、照开头的做法清、画、照结尾的做法解析。Metal 那边自己会把这些并成一趟
+    struct Ending { // 结尾要解析的
+        ID3D12Resource *from, *to;
+        UINT from_subresource, to_subresource, x, y;
+        D3D12_RECT rect;
+        DXGI_FORMAT format;
+        D3D12_RESOLVE_MODE mode;
+    } endings[16];
+    UINT ending_count = 0;
+    void ending(const D3D12_RENDER_PASS_ENDING_ACCESS &access)
+    {
+        if (access.Type != D3D12_RENDER_PASS_ENDING_ACCESS_TYPE_RESOLVE) return;
+        const D3D12_RENDER_PASS_ENDING_ACCESS_RESOLVE_PARAMETERS &r = access.Resolve;
+        for (UINT i = 0; i < r.SubresourceCount && r.pSubresourceParameters; i++) {
+            if (ending_count == sizeof endings / sizeof *endings) {
+                static bool said;
+                kgpu_not_done(said, "BeginRenderPass 结尾解析超过 16 块");
+                return;
+            }
+            const D3D12_RENDER_PASS_ENDING_ACCESS_RESOLVE_SUBRESOURCE_PARAMETERS &p = r.pSubresourceParameters[i];
+            endings[ending_count++] = { r.pSrcResource, r.pDstResource, p.SrcSubresource, p.DstSubresource, p.DstX, p.DstY, p.SrcRect, r.Format, r.ResolveMode };
+        }
+    }
+    void __stdcall BeginRenderPass(UINT count, const D3D12_RENDER_PASS_RENDER_TARGET_DESC *targets, const D3D12_RENDER_PASS_DEPTH_STENCIL_DESC *depth, D3D12_RENDER_PASS_FLAGS flags) override
+    {
+        // 一趟分几张列表录的：中间断开、接着上一趟的，几段的描述写得一样，开头的清只在头一段做，结尾的解析只在最后一段做（探针 pass_resume）
+        const bool first = !(flags & D3D12_RENDER_PASS_FLAG_RESUMING_PASS), last = !(flags & D3D12_RENDER_PASS_FLAG_SUSPENDING_PASS);
+        // 填「不访问」「留着但只当着色器资源读写」的不绑，后面的往前挤：管线的第 0 个对着头一个绑了的（规格「Surfaces That BeginRenderPass
+        // Binds For Raster」，探针 pass_no_access）
+        // 深度、模板填「留着当着色器资源读」、又带「只读地绑着」标志的，照样绑（规格「Read Only Depth Stencil」）
+        auto bound = [flags](const D3D12_RENDER_PASS_BEGINNING_ACCESS &access, UINT read_only = 0) {
+            if (access.Type == 5 && ((UINT)flags & read_only)) return true;
+            return access.Type != D3D12_RENDER_PASS_BEGINNING_ACCESS_TYPE_NO_ACCESS && access.Type != 5 /* PRESERVE_LOCAL_SRV */ && access.Type != 6 /* PRESERVE_LOCAL_UAV */;
+        };
+        D3D12_CPU_DESCRIPTOR_HANDLE views[KGPU_MAX_TARGETS];
+        UINT used = 0;
+        ending_count = 0;
+        for (UINT i = 0; i < count; i++) {
+            if (bound(targets[i].BeginningAccess) && used < KGPU_MAX_TARGETS) views[used++] = targets[i].cpuDescriptor;
+            if (first && targets[i].BeginningAccess.Type == D3D12_RENDER_PASS_BEGINNING_ACCESS_TYPE_CLEAR)
+                ClearRenderTargetView(targets[i].cpuDescriptor, targets[i].BeginningAccess.Clear.ClearValue.Color, 0, NULL);
+            if (last) ending(targets[i].EndingAccess);
+        }
+        bool deep = false;
+        if (depth) {
+            UINT faces = 0;
+            const D3D12_CLEAR_VALUE &d = depth->DepthBeginningAccess.Clear.ClearValue, &s = depth->StencilBeginningAccess.Clear.ClearValue;
+            if (depth->DepthBeginningAccess.Type == D3D12_RENDER_PASS_BEGINNING_ACCESS_TYPE_CLEAR) faces |= D3D12_CLEAR_FLAG_DEPTH;
+            if (depth->StencilBeginningAccess.Type == D3D12_RENDER_PASS_BEGINNING_ACCESS_TYPE_CLEAR) faces |= D3D12_CLEAR_FLAG_STENCIL;
+            if (first && faces) ClearDepthStencilView(depth->cpuDescriptor, (D3D12_CLEAR_FLAGS)faces, d.DepthStencil.Depth, s.DepthStencil.Stencil, 0, NULL);
+            if (last) ending(depth->DepthEndingAccess), ending(depth->StencilEndingAccess);
+            deep = bound(depth->DepthBeginningAccess, 0x8 /* BIND_READ_ONLY_DEPTH */) || bound(depth->StencilBeginningAccess, 0x10 /* BIND_READ_ONLY_STENCIL */); // 只有一面填「不访问」的照样绑（规格「NO_ACCESS」）
+        }
+        OMSetRenderTargets(used, views, FALSE, deep ? &depth->cpuDescriptor : NULL);
+    }
+    void __stdcall EndRenderPass() override
+    {
+        for (UINT i = 0; i < ending_count; i++) {
+            const Ending &e = endings[i];
+            const bool whole = e.rect.right <= e.rect.left || e.rect.bottom <= e.rect.top; // 没给是哪一块：整张
+            resolve(e.to, e.to_subresource, e.x, e.y, e.from, e.from_subresource, whole ? NULL : &e.rect, e.format, e.mode);
+        }
+        ending_count = 0;
     }
 };
 
@@ -1345,6 +1526,8 @@ struct Device final : Com<Stub_ID3D12Device10> {
         }
         args.alpha_to_coverage = desc->BlendState.AlphaToCoverageEnable;
         args.sample_count = desc->SampleDesc.Count;
+        args.sample_mask = desc->SampleMask;
+        args.forced_samples = desc->RasterizerState.ForcedSampleCount;
         args.cull_mode = desc->RasterizerState.CullMode;
         args.front_counter_clockwise = desc->RasterizerState.FrontCounterClockwise;
         args.wireframe = desc->RasterizerState.FillMode == D3D12_FILL_MODE_WIREFRAME;
@@ -1838,10 +2021,6 @@ struct Device final : Com<Stub_ID3D12Device10> {
                       true);
             return;
         }
-        if (counter) {
-            static bool said;
-            kgpu_not_done(said, "CreateUnorderedAccessView 带计数器");
-        }
         Resource *source = static_cast<Resource *>(resource);
         slot->format = desc && desc->Format ? desc->Format : source->desc.Format;
         slot->object = source->buffer() ? source->object : write_view(source, desc, (DXGI_FORMAT)slot->format);
@@ -1854,6 +2033,10 @@ struct Device final : Com<Stub_ID3D12Device10> {
             }
             describe_buffer(slot, source, desc && desc->ViewDimension == D3D12_UAV_DIMENSION_BUFFER && !desc->Buffer.StructureByteStride &&
                                               !(desc->Buffer.Flags & D3D12_BUFFER_UAV_FLAG_RAW) && desc->Format != DXGI_FORMAT_UNKNOWN);
+            if (counter && desc && desc->ViewDimension == D3D12_UAV_DIMENSION_BUFFER && desc->Buffer.StructureByteStride) { // 只有结构缓冲能带计数器（文档「CreateUnorderedAccessView」）
+                slot->kind = KGPU_DESCRIPTOR_COUNTED_BUFFER;
+                slot->offset = static_cast<Resource *>(counter)->gpu_address + desc->Buffer.CounterOffsetInBytes;
+            }
             return;
         }
         slot->kind = KGPU_DESCRIPTOR_RW_TEXTURE;
@@ -1911,6 +2094,9 @@ struct Device final : Com<Stub_ID3D12Device10> {
         }
         LeaveCriticalSection(&lock);
         slot->kind = KGPU_DESCRIPTOR_SAMPLER;
+        const FLOAT range[2] = { desc->MinLOD, desc->MaxLOD };
+        memcpy(&slot->size, &desc->MipLODBias, 4); // 这三样着色器自己加、自己夹（见 kdxil::FactKind）
+        memcpy(&slot->offset, range, sizeof range);
         slot->object = object;
         slot->gpu = gpu;
     }
@@ -1941,6 +2127,17 @@ struct Device final : Com<Stub_ID3D12Device10> {
     {
         if (out) *out = NULL;
         if (!desc || !desc->CS.pShaderBytecode) return E_INVALIDARG;
+        // 着色器自己要几条道一个波（[WaveSize]）：PSV0 段第 20、24 字节是最少、最多几条（两份只差 [WaveSize] 的着色器比出来的，wavesize.hlsl；
+        // 没写的是 0 和全 1）。显卡的波不在这个范围里就建不成（探针 wave_size），不能悄悄拿别的宽度跑
+        const uint8_t *facts = NULL;
+        uint32_t facts_size = 0;
+        if (info.simd_width && dxbc::find(desc->CS.pShaderBytecode, desc->CS.BytecodeLength, "PSV0", facts, facts_size) && facts_size >= 28) {
+            const uint32_t least = dxbc::u32(facts + 20), most = dxbc::u32(facts + 24);
+            if (info.simd_width < least || (most && info.simd_width > most)) {
+                kgpu_say("计算管线没建成：着色器要 %u 到 %u 条道一个波，显卡是 %u 条", (unsigned)least, (unsigned)most, (unsigned)info.simd_width);
+                return E_INVALIDARG;
+            }
+        }
         kgpu_pipeline_create args = {};
         kgpu_dump_wanted(desc->CS.pShaderBytecode, desc->CS.BytecodeLength);
         args.cs = (uint64_t)(uintptr_t)desc->CS.pShaderBytecode;
@@ -1963,6 +2160,22 @@ struct Device final : Com<Stub_ID3D12Device10> {
         }
         return made(state, iid, out);
     }
+    static bool cpu_sees(const D3D12_HEAP_PROPERTIES &heap)
+    {
+        return heap.Type == D3D12_HEAP_TYPE_UPLOAD || heap.Type == D3D12_HEAP_TYPE_READBACK ||
+               (heap.Type == D3D12_HEAP_TYPE_CUSTOM && heap.CPUPageProperty != D3D12_CPU_PAGE_PROPERTY_NOT_AVAILABLE);
+    }
+    // 这种格式能不能几倍采样：显卡会这个倍数，格式当得了渲染目标或深度
+    bool samples_fit(DXGI_FORMAT format, UINT count) const
+    {
+        if (count == 1) return true;
+        if (count > 31 || !(info.sample_counts >> count & 1)) return false;
+        if (depth_format(format)) return true;
+        if (format >= DXGI_FORMAT_R32G32B32_TYPELESS && format <= DXGI_FORMAT_R32G32B32_SINT) return false; // Metal 没有三个 32 位分量的
+        if (format == DXGI_FORMAT_B4G4R4A4_UNORM) return false;                                             // 还当不了渲染目标（format-gaps.tsv）
+        FormatInfo known;
+        return format_info(format, known) && known.block == 1 && format != DXGI_FORMAT_UNKNOWN;
+    }
     // 建一个资源：单独建（committed）或放进堆（placed，heap 不是 NULL）
     HRESULT make_resource(const D3D12_HEAP_PROPERTIES *properties, D3D12_HEAP_FLAGS heap_flags, const D3D12_RESOURCE_DESC *desc, Heap *heap, UINT64 offset,
                           REFIID iid, void **out)
@@ -1978,14 +2191,22 @@ struct Device final : Com<Stub_ID3D12Device10> {
         }
         NTSTATUS status;
         if (desc->Dimension == D3D12_RESOURCE_DIMENSION_BUFFER) {
-            bool visible = properties->Type == D3D12_HEAP_TYPE_UPLOAD || properties->Type == D3D12_HEAP_TYPE_READBACK ||
-                           (properties->Type == D3D12_HEAP_TYPE_CUSTOM && properties->CPUPageProperty != D3D12_CPU_PAGE_PROPERTY_NOT_AVAILABLE);
+            bool visible = cpu_sees(*properties);
             kgpu_buffer_create args = { desc->Width, visible, 0, 0, 0, 0, heap ? heap->object : 0, offset };
             status = kgpu_call(KGPU_BUFFER_CREATE, &args);
             resource->object = args.buffer;
             resource->contents = args.contents;
             resource->gpu_address = args.gpu_address;
         } else {
+            // 多重采样的规矩照真 Windows（探针 samples_make）：只有二维、一级 mip，要能当渲染目标或深度，倍数得是问得到有档的
+            if (desc->SampleDesc.Count != 1 || desc->SampleDesc.Quality) {
+                const bool target = desc->Flags & (D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET | D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL);
+                if (desc->Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D || desc->MipLevels != 1 || !target || (desc->Flags & D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS) ||
+                    desc->SampleDesc.Quality || !samples_fit(desc->Format, desc->SampleDesc.Count)) {
+                    resource->Release();
+                    return E_INVALIDARG;
+                }
+            }
             // 深度带模板的那两族里只给视图用的四种（文档「DXGI_FORMAT」：X 的那一半没有意义）。直接拿来建资源，Metal 分成深度、模板两份存，
             // 和缓冲互拷的内容和真 Windows 不一样：说一声
             const UINT f = desc->Format;
@@ -2000,6 +2221,8 @@ struct Device final : Com<Stub_ID3D12Device10> {
             kgpu_texture_create args = texture_args(desc);
             args.heap = heap ? heap->object : 0;
             args.offset = offset;
+            resource->direct = cpu_sees(*properties) && desc->SampleDesc.Count == 1;
+            if (resource->direct) args.use |= KGPU_USE_CPU;
             status = kgpu_call(KGPU_TEXTURE_CREATE, &args);
             resource->object = args.texture;
             if (resource->desc.MipLevels == 0) resource->desc.MipLevels = (UINT16)full_chain(resource->desc); // 文档：0 是一直到 1x1
@@ -2061,7 +2284,8 @@ struct Device final : Com<Stub_ID3D12Device10> {
     static UINT64 round_up(UINT64 value, UINT64 to) { return (value + to - 1) / to * to; }
     bool need(const D3D12_RESOURCE_DESC &desc, UINT64 &bytes, UINT64 &alignment)
     {
-        alignment = PLACEMENT;
+        // 文档：多重采样的默认按 4 MB 放；程序写明 64 KB 的照 64 KB（OPTIONS4 的 MSAA64KBAlignedTextureSupported，探针 samples_align）
+        alignment = desc.SampleDesc.Count > 1 && desc.Alignment != PLACEMENT ? D3D12_DEFAULT_MSAA_RESOURCE_PLACEMENT_ALIGNMENT : PLACEMENT;
         if (desc.Dimension == D3D12_RESOURCE_DIMENSION_BUFFER) {
             bytes = round_up(desc.Width ? desc.Width : 1, PLACEMENT);
             return true;
@@ -2104,6 +2328,104 @@ struct Device final : Com<Stub_ID3D12Device10> {
             each[i] = { at, alignment, bytes };
             at += bytes;
         }
+        return __ret;
+    }
+
+    // 新版的建法：多出来的参数（受保护的会话、能换成哪些格式看、开头的布局、采样反馈的分区）要么用不着，要么给了就说没做，别的转给老的
+    static D3D12_RESOURCE_DESC older(const D3D12_RESOURCE_DESC1 &desc)
+    {
+        D3D12_RESOURCE_DESC made;
+        memcpy(&made, &desc, sizeof made); // 文档：D3D12_RESOURCE_DESC1 就是前者后面多一项 SamplerFeedbackMipRegion
+        return made;
+    }
+    static bool guarded(ID3D12ProtectedResourceSession *session)
+    {
+        static bool said;
+        if (session) kgpu_not_done(said, "受保护的资源会话");
+        return session != NULL;
+    }
+    HRESULT __stdcall CreateCommittedResource1(const D3D12_HEAP_PROPERTIES *heap, D3D12_HEAP_FLAGS flags, const D3D12_RESOURCE_DESC *desc, D3D12_RESOURCE_STATES state, const D3D12_CLEAR_VALUE *clear,
+                                               ID3D12ProtectedResourceSession *session, REFIID iid, void **out) override
+    {
+        if (guarded(session)) return E_NOTIMPL;
+        return CreateCommittedResource(heap, flags, desc, state, clear, iid, out);
+    }
+    HRESULT __stdcall CreateCommittedResource2(const D3D12_HEAP_PROPERTIES *heap, D3D12_HEAP_FLAGS flags, const D3D12_RESOURCE_DESC1 *desc, D3D12_RESOURCE_STATES state, const D3D12_CLEAR_VALUE *clear,
+                                               ID3D12ProtectedResourceSession *session, REFIID iid, void **out) override
+    {
+        if (guarded(session)) return E_NOTIMPL;
+        if (!desc) return E_INVALIDARG;
+        const D3D12_RESOURCE_DESC old = older(*desc);
+        return CreateCommittedResource(heap, flags, &old, state, clear, iid, out);
+    }
+    HRESULT __stdcall CreateCommittedResource3(const D3D12_HEAP_PROPERTIES *heap, D3D12_HEAP_FLAGS flags, const D3D12_RESOURCE_DESC1 *desc, D3D12_BARRIER_LAYOUT, const D3D12_CLEAR_VALUE *clear,
+                                               ID3D12ProtectedResourceSession *session, UINT32 castable, DXGI_FORMAT *, REFIID iid, void **out) override
+    {
+        static bool said;
+        if (castable) kgpu_not_done(said, "CreateCommittedResource3 另外给的能换成哪些格式");
+        return CreateCommittedResource2(heap, flags, desc, D3D12_RESOURCE_STATE_COMMON, clear, session, iid, out);
+    }
+    HRESULT __stdcall CreatePlacedResource1(ID3D12Heap *heap, UINT64 offset, const D3D12_RESOURCE_DESC1 *desc, D3D12_RESOURCE_STATES state, const D3D12_CLEAR_VALUE *clear, REFIID iid,
+                                            void **out) override
+    {
+        if (!desc) return E_INVALIDARG;
+        const D3D12_RESOURCE_DESC old = older(*desc);
+        return CreatePlacedResource(heap, offset, &old, state, clear, iid, out);
+    }
+    HRESULT __stdcall CreatePlacedResource2(ID3D12Heap *heap, UINT64 offset, const D3D12_RESOURCE_DESC1 *desc, D3D12_BARRIER_LAYOUT, const D3D12_CLEAR_VALUE *clear, UINT32 castable, DXGI_FORMAT *,
+                                            REFIID iid, void **out) override
+    {
+        static bool said;
+        if (castable) kgpu_not_done(said, "CreatePlacedResource2 另外给的能换成哪些格式");
+        return CreatePlacedResource1(heap, offset, desc, D3D12_RESOURCE_STATE_COMMON, clear, iid, out);
+    }
+    HRESULT __stdcall CreateHeap1(const D3D12_HEAP_DESC *desc, ID3D12ProtectedResourceSession *session, REFIID iid, void **out) override
+    {
+        return guarded(session) ? E_NOTIMPL : CreateHeap(desc, iid, out);
+    }
+    D3D12_RESOURCE_ALLOCATION_INFO *__stdcall GetResourceAllocationInfo2(D3D12_RESOURCE_ALLOCATION_INFO *__ret, UINT mask, UINT count, const D3D12_RESOURCE_DESC1 *descs,
+                                                                          D3D12_RESOURCE_ALLOCATION_INFO1 *each) override
+    {
+        D3D12_RESOURCE_DESC *old = (D3D12_RESOURCE_DESC *)HeapAlloc(GetProcessHeap(), 0, (count ? count : 1) * sizeof *old);
+        if (!old) {
+            *__ret = { ~0ull, 0 };
+            return __ret;
+        }
+        for (UINT i = 0; i < count; i++) old[i] = older(descs[i]);
+        GetResourceAllocationInfo1(__ret, mask, count, old, each);
+        HeapFree(GetProcessHeap(), 0, old);
+        return __ret;
+    }
+    void __stdcall GetCopyableFootprints1(const D3D12_RESOURCE_DESC1 *desc, UINT first, UINT count, UINT64 base, D3D12_PLACED_SUBRESOURCE_FOOTPRINT *layouts, UINT *row_counts, UINT64 *row_sizes,
+                                          UINT64 *total) override
+    {
+        const D3D12_RESOURCE_DESC old = older(*desc);
+        GetCopyableFootprints(&old, first, count, base, layouts, row_counts, row_sizes, total);
+    }
+    // 建出来就是关着的（文档「CreateCommandList1」；探针 newer_ways）
+    HRESULT __stdcall CreateCommandList1(UINT, D3D12_COMMAND_LIST_TYPE type, D3D12_COMMAND_LIST_FLAGS, REFIID iid, void **out) override
+    {
+        if (!out) return E_INVALIDARG;
+        CommandList *list = new (std::nothrow) CommandList(type);
+        if (list) list->open = false;
+        return made(list, iid, out);
+    }
+    // 驻留（文档「Residency」）：建出来就在，Metal 那边一直算在常驻里，请走也不走，所以样样当场就成。显存吃紧时由 macOS 管
+    HRESULT __stdcall MakeResident(UINT, ID3D12Pageable *const *) override { return S_OK; }
+    HRESULT __stdcall Evict(UINT, ID3D12Pageable *const *) override { return S_OK; }
+    HRESULT __stdcall SetResidencyPriority(UINT, ID3D12Pageable *const *, const D3D12_RESIDENCY_PRIORITY *) override { return S_OK; }
+    HRESULT __stdcall EnqueueMakeResident(D3D12_RESIDENCY_FLAGS, UINT, ID3D12Pageable *const *, ID3D12Fence *fence, UINT64 value) override
+    {
+        return fence ? fence->Signal(value) : E_INVALIDARG;
+    }
+    // 三种堆各等于哪种自定义堆（文档「GetCustomHeapProperties」的表）。内存只有一块、CPU 有缓存时，上传、读回都是可缓存的（探针 info_heap_properties，WARP 也是这种）
+    D3D12_HEAP_PROPERTIES *__stdcall GetCustomHeapProperties(D3D12_HEAP_PROPERTIES *__ret, UINT, D3D12_HEAP_TYPE type) override
+    {
+        *__ret = { D3D12_HEAP_TYPE_CUSTOM, D3D12_CPU_PAGE_PROPERTY_WRITE_BACK, D3D12_MEMORY_POOL_L0, 1, 1 };
+        if (type == D3D12_HEAP_TYPE_DEFAULT) {
+            __ret->CPUPageProperty = D3D12_CPU_PAGE_PROPERTY_NOT_AVAILABLE;
+            if (!info.unified_memory) __ret->MemoryPoolPreference = D3D12_MEMORY_POOL_L1;
+        } else if (type == D3D12_HEAP_TYPE_UPLOAD && !info.unified_memory) __ret->CPUPageProperty = D3D12_CPU_PAGE_PROPERTY_WRITE_COMBINE;
         return __ret;
     }
 
@@ -2203,8 +2525,7 @@ struct Device final : Com<Stub_ID3D12Device10> {
         heap->desc = *desc;
         heap->desc.Alignment = alignment;
         D3D12_HEAP_TYPE type = desc->Properties.Type;
-        bool visible = type == D3D12_HEAP_TYPE_UPLOAD || type == D3D12_HEAP_TYPE_READBACK ||
-                       (type == D3D12_HEAP_TYPE_CUSTOM && desc->Properties.CPUPageProperty != D3D12_CPU_PAGE_PROPERTY_NOT_AVAILABLE);
+        bool visible = cpu_sees(desc->Properties);
         kgpu_heap_create args = { desc->SizeInBytes, visible, 0, 0 };
         NTSTATUS status = kgpu_call(KGPU_HEAP_CREATE, &args);
         if (status < 0 || !args.heap) {
@@ -2253,8 +2574,13 @@ struct Device final : Com<Stub_ID3D12Device10> {
         bool known = buffer || format_info(desc->Format, info);
         UINT mips = desc->MipLevels ? desc->MipLevels : full_chain(*desc);
         UINT64 at = base, end = base;
+        // 深度带模板的分两面摆：深度一个像素 4 字节、模板 1 字节，一行按 512 字节对齐（别的格式是 256；探针 planar_layout_）
+        const bool faces = !buffer && two_faces(desc->Format);
+        const UINT one_face = mips * (desc->DepthOrArraySize ? desc->DepthOrArraySize : 1), align = faces ? 512 : 256;
         for (UINT i = 0; i < count; i++) {
             UINT mip = (first + i) % mips;
+            const bool stencil = faces && first + i >= one_face;
+            if (faces) info.bytes = stencil ? 1 : 4;
             if (!known) {
                 if (layouts) memset(&layouts[i], 0xff, sizeof layouts[i]);
                 if (row_counts) row_counts[i] = ~0u;
@@ -2269,11 +2595,11 @@ struct Device final : Com<Stub_ID3D12Device10> {
             height = (height + info.block - 1) / info.block * info.block;
             UINT rows = height / info.block;
             UINT64 row = width / info.block * info.bytes;
-            UINT pitch = buffer ? (UINT)row : (UINT)((row + 255) & ~255ull);
+            UINT pitch = buffer ? (UINT)row : (UINT)((row + align - 1) & ~(UINT64)(align - 1));
             if (i) at = (end + 511) & ~511ull;
             if (layouts) {
                 layouts[i].Offset = at;
-                layouts[i].Footprint.Format = buffer ? DXGI_FORMAT_UNKNOWN : desc->Format;
+                layouts[i].Footprint.Format = buffer ? DXGI_FORMAT_UNKNOWN : !faces ? desc->Format : stencil ? DXGI_FORMAT_R8_TYPELESS : DXGI_FORMAT_R32_TYPELESS;
                 layouts[i].Footprint.Width = (UINT)width;
                 layouts[i].Footprint.Height = height;
                 layouts[i].Footprint.Depth = depth;
@@ -2379,6 +2705,38 @@ struct Device final : Com<Stub_ID3D12Device10> {
             format->Support2 = (D3D12_FORMAT_SUPPORT2)second;
             return S_OK;
         }
+        case D3D12_FEATURE_FORMAT_INFO: { // 有几个平面：深度带模板的两个，视频的亮度、色度分开的两个（探针 format_planes）。答失败的话程序会把平面数当 0，上传整个跳过
+            FEATURE(D3D12_FEATURE_DATA_FORMAT_INFO, planes)
+            const UINT f = (UINT)planes->Format;
+            if (format_unknown(f) && !(f >= 110 && f <= 112)) return E_INVALIDARG; // 110 到 112（老的视频格式）问支不支持答失败，问平面答得上来
+            planes->PlaneCount = (f >= 19 && f <= 22) || (f >= 44 && f <= 47) || (f >= 103 && f <= 105) || f == 110 ? 2 : 1;
+            return S_OK;
+        }
+        case D3D12_FEATURE_MULTISAMPLE_QUALITY_LEVELS: { // 哪些问法答失败照真 Windows（探针 samples_*）；行的只有一档
+            FEATURE(D3D12_FEATURE_DATA_MULTISAMPLE_QUALITY_LEVELS, levels)
+            if (format_unknown((UINT)levels->Format)) return E_FAIL;
+            levels->NumQualityLevels = 0;
+            if (!levels->SampleCount || levels->SampleCount > 32) return E_FAIL;
+            levels->NumQualityLevels = samples_fit(levels->Format, levels->SampleCount);
+            return S_OK;
+        }
+        case D3D12_FEATURE_PROTECTED_RESOURCE_SESSION_SUPPORT: {
+            FEATURE(D3D12_FEATURE_DATA_PROTECTED_RESOURCE_SESSION_SUPPORT, session)
+            if (session->NodeIndex) return E_INVALIDARG;
+            session->Support = D3D12_PROTECTED_RESOURCE_SESSION_SUPPORT_FLAG_NONE;
+            return S_OK;
+        }
+        case D3D12_FEATURE_COMMAND_QUEUE_PRIORITY: {
+            FEATURE(D3D12_FEATURE_DATA_COMMAND_QUEUE_PRIORITY, priority)
+            priority->PriorityForTypeIsSupported = priority->Priority != D3D12_COMMAND_QUEUE_PRIORITY_GLOBAL_REALTIME; // 平常、高都收下；抢在整台机器前面的没有
+            return S_OK;
+        }
+        case D3D12_FEATURE_D3D12_OPTIONS4: {
+            FEATURE(D3D12_FEATURE_DATA_D3D12_OPTIONS4, options)
+            memset(options, 0, sizeof *options);
+            options->MSAA64KBAlignedTextureSupported = TRUE; // Metal 的堆要的对齐比 64 KB 小（见 need()）
+            return S_OK;
+        }
         // 这几组里的功能现在一样都没做：如实答全 0
 #define NOTHING_YET(which, Type) \
     case which: { \
@@ -2395,6 +2753,7 @@ struct Device final : Com<Stub_ID3D12Device10> {
                 options->WaveLaneCountMin = options->WaveLaneCountMax = info.simd_width;
                 options->TotalLaneCount = info.simd_width;
             }
+            options->ExpandedComputeResourceStates = TRUE; // 文档：这一组问得成就一定是 TRUE（探针 options1_states）
             options->Int64ShaderOps = TRUE; // 加减乘除、移位、比较、读写都做了（探针 cmp_wide、cast_*）
             return S_OK;
         }
@@ -2404,14 +2763,23 @@ struct Device final : Com<Stub_ID3D12Device10> {
             options->AtomicInt64OnTypedResourceSupported = info.wide_texture_atomics != 0; // 只做了取大、取小，见文件开头；M1 那一代显卡没有
             return S_OK;
         }
+        case D3D12_FEATURE_D3D12_OPTIONS11: {
+            FEATURE(D3D12_FEATURE_DATA_D3D12_OPTIONS11, options)
+            memset(options, 0, sizeof *options);
+            options->AtomicInt64OnDescriptorHeapResourceSupported = info.wide_texture_atomics != 0; // 从描述符堆里直接取的（探针 last_wide_heap）；做了哪几样见文件开头
+            return S_OK;
+        }
             NOTHING_YET(D3D12_FEATURE_D3D12_OPTIONS2, D3D12_FEATURE_DATA_D3D12_OPTIONS2)
             NOTHING_YET(D3D12_FEATURE_EXISTING_HEAPS, D3D12_FEATURE_DATA_EXISTING_HEAPS) // 从程序自己的内存建堆（OpenExistingHeapFromAddress）还没做
             NOTHING_YET(D3D12_FEATURE_D3D12_OPTIONS3, D3D12_FEATURE_DATA_D3D12_OPTIONS3)
-            NOTHING_YET(D3D12_FEATURE_D3D12_OPTIONS4, D3D12_FEATURE_DATA_D3D12_OPTIONS4)
             NOTHING_YET(D3D12_FEATURE_D3D12_OPTIONS5, D3D12_FEATURE_DATA_D3D12_OPTIONS5)
             NOTHING_YET(D3D12_FEATURE_D3D12_OPTIONS6, D3D12_FEATURE_DATA_D3D12_OPTIONS6)
             NOTHING_YET(D3D12_FEATURE_D3D12_OPTIONS7, D3D12_FEATURE_DATA_D3D12_OPTIONS7)
-            NOTHING_YET(D3D12_FEATURE_D3D12_OPTIONS11, D3D12_FEATURE_DATA_D3D12_OPTIONS11)
+            NOTHING_YET(D3D12_FEATURE_D3D12_OPTIONS8, D3D12_FEATURE_DATA_D3D12_OPTIONS8)
+            NOTHING_YET(D3D12_FEATURE_D3D12_OPTIONS10, D3D12_FEATURE_DATA_D3D12_OPTIONS10)
+            NOTHING_YET(D3D12_FEATURE_SHADER_CACHE, D3D12_FEATURE_DATA_SHADER_CACHE)
+            NOTHING_YET(D3D12_FEATURE_SERIALIZATION, D3D12_FEATURE_DATA_SERIALIZATION)
+            NOTHING_YET(D3D12_FEATURE_CROSS_NODE, D3D12_FEATURE_DATA_CROSS_NODE)
             NOTHING_YET(D3D12_FEATURE_D3D12_OPTIONS12, D3D12_FEATURE_DATA_D3D12_OPTIONS12)
         default: {
             static bool said;

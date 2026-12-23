@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // 每种格式真的用一遍（v5-70）：当顶点属性、类型缓冲（读、写）、贴图（取、采样）、渲染目标。CheckFeatureSupport 答「行」的都得真的行，
 // 引擎照它挑格式，答了行却做不到比答不行更糟。
-// 用 dxc 编：-T cs_6_0、vs_6_0、gs_6_0、ps_6_0 -E <入口>，整数的加 -D UINTS、-D SINTS；cs_count 加 -D COUNT，cs_count64 是 cs_6_6 加 -D COUNT64
+// 用 dxc 编：-T cs_6_0、vs_6_0、gs_6_0、ps_6_0 -E <入口>，整数的加 -D UINTS、-D SINTS；cs_count 加 -D COUNT，cs_count64、cs_again64 是 cs_6_6 加 -D COUNT64
 #define RS "RootFlags(ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT), DescriptorTable(UAV(u0, numDescriptors = 2), SRV(t0, numDescriptors = 2)), " \
            "StaticSampler(s0, filter = FILTER_MIN_MAG_MIP_POINT, addressU = TEXTURE_ADDRESS_CLAMP, addressV = TEXTURE_ADDRESS_CLAMP)"
 #ifdef UINTS
@@ -36,6 +36,17 @@ void cs_count64(uint t : SV_DispatchThreadID)
 {
     InterlockedAdd(count[uint2(t % 4, 0)], (uint64_t(t + 1) << 32) | t);
     InterlockedMax(count[uint2(t % 4, 1)], (uint64_t(t * 3) << 32) | (100 - t));
+}
+// 循环里自己写、自己读：每回都要读到刚写的。读要是被挪到循环外面，就一直转到头（60 回，不会转不出来）。只用取大：Metal 的 64 位纹理原子只有取大、取小
+[RootSignature(RS)] [numthreads(4, 1, 1)]
+void cs_again64(uint t : SV_DispatchThreadID)
+{
+    uint turns = 0;
+    [loop] for (; turns < 60; turns++) {
+        if ((uint)(count[uint2(t, 0)] >> 32) >= 5 + t) break;
+        InterlockedMax(count[uint2(t, 0)], (uint64_t(turns + 1) << 32) | (100 - turns));
+    }
+    InterlockedMax(count[uint2(t, 1)], turns);
 }
 #else
 RWBuffer<T> stored : register(u1);

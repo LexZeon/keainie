@@ -11,10 +11,14 @@ import sys
 # Windows 上标准输出默认按系统代码页编，写不了中文：固定成 UTF-8、换行用 \n
 sys.stdout.reconfigure(encoding="utf-8", newline="\n")
 
-hlsl, commands, files = sys.argv[1], sys.argv[2].split("|"), sys.argv[3:]
+hlsl, commands, files = os.path.basename(sys.argv[1]), sys.argv[2].split("|"), sys.argv[3:]
 print("// SPDX-License-Identifier: MIT")
-print(f"// {hlsl} 编出来的 DXIL（带签名），给 D3D12 探针用。不是手写的：")
-print("// 在 GitHub 的 Windows Server 2025 运行器上用 Windows SDK 10.0.26100.0 自带的 dxc（dxcompiler 1.9.2602.17）编的，")
+if files[0].endswith(".dxbc"): # 老字节码：着色器模型 5.x，老编译器 fxc 编的
+    print(f"// {hlsl} 编出来的老字节码（着色器模型 5.x），给 D3D12 探针用。不是手写的：")
+    print("// 在 GitHub 的 Windows Server 2025 运行器上用 Windows SDK 10.0.26100.0 自带的 fxc（10.1）编的（ask.sh fxc），")
+else:
+    print(f"// {hlsl} 编出来的 DXIL（带签名），给 D3D12 探针用。不是手写的：")
+    print("// 在 GitHub 的 Windows Server 2025 运行器上用 Windows SDK 10.0.26100.0 自带的 dxc（dxcompiler 1.9.2602.17）编的，")
 for command in commands:
     print(f"//   {command.strip()}")
 print("// 要重编：改 hlsl，在探路分支上跑一遍同样的命令，用 dxil_header.py 换进来。")

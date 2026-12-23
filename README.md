@@ -99,7 +99,7 @@ D3D11 通过 DXMT 走 Metal 已经在本机跑通：默认安装的就是 Keaini
 | Steam 游戏的启动器：`keainie steam sync <环境>` | 本机用假 Steam 实测：Windows 版 Steam 里装好的游戏各有一个 `~/Applications/Keainie/<游戏名>.app`（图标取游戏的），点了由 Windows 版 Steam 启动（正版验证、成就、云存档照常）；在 Keainie 里运行 Steam 时自动建，卸载的移到废纸篓（更新中的、外接硬盘没接上的不算卸载），你删掉的不自动建回来。下载和更新还是在 Windows 版 Steam 里做；只能玩你账户里有的游戏；带 EasyAntiCheat、BattlEye 的不建；VAC 这类认不出来的照常建，并提醒联网对战有风险（[ADR 0069](docs/adr/0069-steam-game-launchers.md)、[0070](docs/adr/0070-steam-sync-safety.md)） |
 | 双击 exe：Keainie.app（`scripts/build-app.sh --install`，要 Xcode） | 本机实测：装好后在访达里双击 exe 就用 `keainie open` 运行，进度窗口在程序启动后收起、出错时弹出来；从网上下载的程序第一次打开前先确认（Wine 不是安全沙盒）；打不开的说明原因。各种文件双击时怎么处理见下面「试用」里的表；.reg 先弹框列出会改什么、点「导入」才导入（[ADR 0051](docs/adr/0051-keainie-app.md)、[0053](docs/adr/0053-open-other-file-types.md)、[0066](docs/adr/0066-more-windows-file-types.md)）。一句话安装下载 CI 预先构建好的包（只有本机自签，没有苹果开发者签名，[ADR 0105](docs/adr/0105-prebuilt-app-package.md)），也能从源码装（见下面「试用」）。Gcenx 构建不再留成 `.app` 包，免得系统拿它打开 exe（[ADR 0052](docs/adr/0052-runtime-not-an-app.md)） |
 | `keainie mcp`（本机 stdio） | 可用：12 个工具（不能删环境），官方 MCP inspector 实测通过；怎么接到 Claude 见 AGENTS.md |
-| D3D12 | 初步，两条路：Wine 自带的 vkd3d → MoltenVK（`--graphics wined3d`，功能级别只到 11_0）；自己写的 D3D12 → Metal（`--graphics keainie-d3d12`，试验，到 12_0，[ADR 0315](docs/adr/0315-own-d3d12-in-the-launcher.md)），影之刃零第一关能走动，最低画质 57～59 帧（打起来的还没量），别的游戏还没试（[调研](docs/research/d3d12.md)） |
+| D3D12 | 初步，两条路：Wine 自带的 vkd3d → MoltenVK（`--graphics wined3d`，功能级别只到 11_0）；自己写的 D3D12 → Metal（`--graphics keainie-d3d12`，试验，到 12_0，[ADR 0315](docs/adr/0315-own-d3d12-in-the-launcher.md)），影之刃零第一关能玩，最低画质，边跑边快速转视角边打 53～60 帧（屏幕上限 60；还没和敌人真打），别的游戏还没试（[调研](docs/research/d3d12.md)） |
 | 原生界面、局域网 MCP | 未开始，见 [路线图](docs/ROADMAP.md) |
 
 ## 做不到的事（如实说明）

@@ -14,7 +14,8 @@ set -u
 base=$1 ntdll=$2 work=$3
 sort "$work/want.tsv" > "$work/store-want.tsv"
 [ -s "$work/store-want.tsv" ] || { echo "先跑 ours.sh"; exit 2; }
-same() { grep -v -E '^D3D12/(info_|adapter	|can_create_12|feature_level_max|shader_model|root_signature|options|architecture|virtual_address|heap_need)'; }
+# shellcheck source=tools/d3d12-probe/rows.sh
+. "$(cd "$(dirname "$0")" && pwd)/rows.sh"
 shelf="$work/store" right=0 total=0
 rm -rf "${work:?}/store"
 mkdir -p "$shelf/别人的" "$shelf/keainie 0A0 旧的" "$shelf/keainie 备份"
