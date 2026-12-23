@@ -203,7 +203,9 @@ struct QueryHeap final : Com<Stub_ID3D12QueryHeap> {
 
 // 命令签名（ExecuteIndirect 用）：现在做一条参数只有一个画、带索引画或算的（参数摆法 D3D12 和 Metal 一样）
 struct CommandSignature final : Com<Stub_ID3D12CommandSignature> {
-    uint32_t kind = 0, stride = 0;
+    uint32_t kind = 0, stride = 0, extra_count = 0;
+    kgpu_indirect_extra *extra = NULL; // 画、算前面还要换的
+    ~CommandSignature() { HeapFree(GetProcessHeap(), 0, extra); }
     bool is(REFIID iid) override { return one_of<ID3D12Object, ID3D12DeviceChild, ID3D12Pageable, ID3D12CommandSignature>(iid); }
     KGPU_CHILD
 };
@@ -234,6 +236,7 @@ struct Blob final : Com<Stub_ID3D10Blob> {
 struct RootSignature final : Com<Stub_ID3D12RootSignature> {
     uint32_t version = 0, parameters = 0, samplers = 0, flags = 0;
     uint64_t object = 0; // Mac 那一半读好的根签名（带静态采样器）
+    uint8_t kinds[64] = {}, constants[64] = {}; // 每个参数是哪一种（D3D12_ROOT_PARAMETER_TYPE），根常量有几个；建命令签名时要对
     ~RootSignature() { kgpu_drop(object); }
     bool is(REFIID iid) override { return one_of<ID3D12Object, ID3D12DeviceChild, ID3D12RootSignature>(iid); }
     KGPU_CHILD
@@ -713,7 +716,11 @@ struct CommandList final : Com<Stub_ID3D12GraphicsCommandList7> {
     {
         if (!signature || !arguments) return;
         CommandSignature *sig = static_cast<CommandSignature *>(signature);
-        if (auto *op = push<kgpu_op_indirect>(KGPU_OP_INDIRECT)) {
+        if (auto *op = push<kgpu_op_indirect>(KGPU_OP_INDIRECT, sig->extra_count * sizeof(kgpu_indirect_extra))) {
+            const auto uploaded = [](ID3D12Resource *one) { return static_cast<Resource *>(one)->heap_properties.Type == D3D12_HEAP_TYPE_UPLOAD; };
+            op->cpu_wrote = uploaded(arguments) && (!count || uploaded(count));
+            op->extra = sig->extra_count;
+            memcpy(op + 1, sig->extra, sig->extra_count * sizeof(kgpu_indirect_extra));
             op->kind = sig->kind;
             op->stride = sig->stride;
             op->max_count = max_count;
@@ -1467,6 +1474,11 @@ struct Device final : Com<Stub_ID3D12Device10> {
             return E_INVALIDARG;
         }
         root->object = args.root;
+        for (uint32_t i = 0, table = dxbc::u32(part + 8); i < root->parameters && i < 64 && table + (i + 1) * 12ull <= part_size; i++) {
+            const uint32_t at = dxbc::u32(part + table + i * 12 + 8);
+            root->kinds[i] = (uint8_t)dxbc::u32(part + table + i * 12);
+            if (root->kinds[i] == D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS && at + 12ull <= part_size) root->constants[i] = (uint8_t)dxbc::u32(part + at + 8);
+        }
         return made(root, iid, out);
     }
     HRESULT __stdcall CreateGraphicsPipelineState(const D3D12_GRAPHICS_PIPELINE_STATE_DESC *desc, REFIID iid, void **out) override
@@ -2431,42 +2443,66 @@ struct Device final : Com<Stub_ID3D12Device10> {
     }
 
     // 命令签名。每种参数多大照公开文档（D3D12_DRAW_ARGUMENTS 这些结构）；画、带索引画、算只能有一个、放在最后
+    // 命令签名。规矩都照真 Windows 实测（answers 的 indirect_signature、args_signature*）：画、算有且只有一个，排在最后；步长是 4 的倍数、不比参数短；
+    // 根参数从小到大排，同一个根常量里也从前到后、不许叠；顶点缓冲的槽不许重；索引缓冲只能配带索引的画，算不能带缓冲；种类要和根签名对得上；动根参数的一定要给根签名，不动的给了反而不行
     HRESULT __stdcall CreateCommandSignature(const D3D12_COMMAND_SIGNATURE_DESC *desc, ID3D12RootSignature *root, REFIID iid, void **out) override
     {
         if (out) *out = NULL;
         if (!desc || !desc->NumArgumentDescs || !desc->pArgumentDescs) return E_INVALIDARG;
-        UINT bytes = 0, kind = 0;
-        bool needs_root = false;
-        for (UINT i = 0; i < desc->NumArgumentDescs; i++) {
-            const D3D12_INDIRECT_ARGUMENT_DESC &arg = desc->pArgumentDescs[i];
-            if (kind) return E_INVALIDARG; // 画、算后面不能再有别的
-            switch (arg.Type) {
-            case D3D12_INDIRECT_ARGUMENT_TYPE_DRAW: bytes += 16, kind = KGPU_INDIRECT_DRAW; break;
-            case D3D12_INDIRECT_ARGUMENT_TYPE_DRAW_INDEXED: bytes += 20, kind = KGPU_INDIRECT_DRAW_INDEXED; break;
-            case D3D12_INDIRECT_ARGUMENT_TYPE_DISPATCH: bytes += 12, kind = KGPU_INDIRECT_DISPATCH; break;
-            case D3D12_INDIRECT_ARGUMENT_TYPE_VERTEX_BUFFER_VIEW: bytes += 16; break;
-            case D3D12_INDIRECT_ARGUMENT_TYPE_INDEX_BUFFER_VIEW: bytes += 16; break;
-            case D3D12_INDIRECT_ARGUMENT_TYPE_CONSTANT: bytes += 4 * arg.Constant.Num32BitValuesToSet, needs_root = true; break;
-            case D3D12_INDIRECT_ARGUMENT_TYPE_CONSTANT_BUFFER_VIEW:
-            case D3D12_INDIRECT_ARGUMENT_TYPE_SHADER_RESOURCE_VIEW:
-            case D3D12_INDIRECT_ARGUMENT_TYPE_UNORDERED_ACCESS_VIEW: bytes += 8, needs_root = true; break;
-            default: {
-                static bool said;
-                kgpu_not_done(said, "CreateCommandSignature 这种参数");
-                return E_NOTIMPL;
-            }
-            }
-        }
-        // 真 Windows 实测（answers 的 indirect_signature）：步长比参数短、不是 4 的倍数都答 E_INVALIDARG
-        if (!kind || (needs_root && !root) || desc->ByteStride % 4 || desc->ByteStride < bytes) return E_INVALIDARG;
-        if (desc->NumArgumentDescs > 1) {
-            static bool said;
-            kgpu_not_done(said, "CreateCommandSignature 画、算前面还带别的参数");
-            return E_NOTIMPL;
-        }
+        const RootSignature *with = static_cast<RootSignature *>(root);
         CommandSignature *sig = new (std::nothrow) CommandSignature;
         if (!sig) return E_OUTOFMEMORY;
-        sig->kind = kind;
+        const UINT last = desc->NumArgumentDescs - 1;
+        sig->extra = (kgpu_indirect_extra *)HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, (last + 1) * sizeof(kgpu_indirect_extra));
+        if (!sig->extra) return sig->Release(), E_OUTOFMEMORY;
+        UINT64 bytes = 0, root_from = 0; // 下一个根参数最小能是几（根参数号乘 256 加第几个数）
+        uint32_t slots = 0;               // 用过的顶点缓冲槽
+        bool good = true, has_index = false;
+        for (UINT i = 0; good && i < last; i++) {
+            const D3D12_INDIRECT_ARGUMENT_DESC &arg = desc->pArgumentDescs[i];
+            kgpu_indirect_extra &one = sig->extra[i];
+            const auto parameter = [&](UINT index, UINT offset, UINT count, D3D12_ROOT_PARAMETER_TYPE kind) {
+                good = with && index < with->parameters && index < 64 && with->kinds[index] == kind && index * 256ull + offset >= root_from;
+                one = { kind == D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS ? (uint32_t)KGPU_EXTRA_CONSTANTS : (uint32_t)KGPU_EXTRA_VIEW, index, offset, count };
+                root_from = index * 256ull + offset + count;
+            };
+            switch (arg.Type) {
+            case D3D12_INDIRECT_ARGUMENT_TYPE_CONSTANT:
+                parameter(arg.Constant.RootParameterIndex, arg.Constant.DestOffsetIn32BitValues, arg.Constant.Num32BitValuesToSet, D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS);
+                good = good && one.count && (UINT64)one.offset + one.count <= with->constants[one.index];
+                bytes += 4ull * one.count;
+                break;
+            case D3D12_INDIRECT_ARGUMENT_TYPE_CONSTANT_BUFFER_VIEW: parameter(arg.ConstantBufferView.RootParameterIndex, 0, 1, D3D12_ROOT_PARAMETER_TYPE_CBV), bytes += 8; break;
+            case D3D12_INDIRECT_ARGUMENT_TYPE_SHADER_RESOURCE_VIEW: parameter(arg.ShaderResourceView.RootParameterIndex, 0, 1, D3D12_ROOT_PARAMETER_TYPE_SRV), bytes += 8; break;
+            case D3D12_INDIRECT_ARGUMENT_TYPE_UNORDERED_ACCESS_VIEW: parameter(arg.UnorderedAccessView.RootParameterIndex, 0, 1, D3D12_ROOT_PARAMETER_TYPE_UAV), bytes += 8; break;
+            case D3D12_INDIRECT_ARGUMENT_TYPE_VERTEX_BUFFER_VIEW:
+                good = arg.VertexBuffer.Slot < 32 && !(slots >> arg.VertexBuffer.Slot & 1);
+                one = { KGPU_EXTRA_VERTEX_BUFFER, arg.VertexBuffer.Slot, 0, 0 };
+                slots |= 1u << (arg.VertexBuffer.Slot & 31), bytes += 16;
+                break;
+            case D3D12_INDIRECT_ARGUMENT_TYPE_INDEX_BUFFER_VIEW:
+                good = !has_index;
+                one = { KGPU_EXTRA_INDEX_BUFFER, 0, 0, 0 };
+                has_index = true, bytes += 16;
+                break;
+            default: good = false; // 画、算后面不能再有别的
+            }
+        }
+        const D3D12_INDIRECT_ARGUMENT_TYPE kind = desc->pArgumentDescs[last].Type;
+        switch (kind) {
+        case D3D12_INDIRECT_ARGUMENT_TYPE_DRAW: bytes += 16, sig->kind = KGPU_INDIRECT_DRAW, good = good && !has_index; break;
+        case D3D12_INDIRECT_ARGUMENT_TYPE_DRAW_INDEXED: bytes += 20, sig->kind = KGPU_INDIRECT_DRAW_INDEXED; break;
+        case D3D12_INDIRECT_ARGUMENT_TYPE_DISPATCH: bytes += 12, sig->kind = KGPU_INDIRECT_DISPATCH, good = good && !has_index && !slots; break;
+        default:
+            if (good && kind > D3D12_INDIRECT_ARGUMENT_TYPE_UNORDERED_ACCESS_VIEW) { // 光线、网格着色器
+                static bool said;
+                kgpu_not_done(said, "CreateCommandSignature 这种参数");
+                return sig->Release(), E_NOTIMPL;
+            }
+            good = false;
+        }
+        if (!good || !root != !root_from || desc->ByteStride % 4 || desc->ByteStride < bytes) return sig->Release(), E_INVALIDARG;
+        sig->extra_count = last;
         sig->stride = desc->ByteStride;
         if (!out) {
             sig->Release();

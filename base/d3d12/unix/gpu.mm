@@ -2652,6 +2652,73 @@ static bool only_state(uint32_t op)
     default: return false;
     }
 }
+template <class F> struct AtEnd { // 出这个大括号的时候做
+    const F &work;
+    ~AtEnd() { work(); }
+};
+// 间接画、间接算，要先知道参数是什么才编得了的：前面还要换根地址、顶点或索引缓冲（得照地址找到是哪个缓冲来绑），带几何着色器的（几个线程组要自己算）。
+// 参数是显卡写的就得等它写完、抄回来（见 execute）。只换根常量的不用等：在显卡上给每条拼一份（spread_constants）
+static const struct kgpu_indirect_extra *extras(const struct kgpu_op_indirect *ind)
+{
+    return ind->head.bytes >= sizeof *ind + (uint64_t)ind->extra * sizeof(struct kgpu_indirect_extra) ? (const struct kgpu_indirect_extra *)(ind + 1) : nullptr;
+}
+static bool spelled(const struct kgpu_op_indirect *ind, bool mesh)
+{
+    if (mesh && ind->kind != KGPU_INDIRECT_DISPATCH) return true;
+    const struct kgpu_indirect_extra *extra = extras(ind);
+    for (uint32_t i = 0; extra && i < ind->extra; i++)
+        if (extra[i].type != KGPU_EXTRA_CONSTANTS) return true;
+    return ind->extra && ind->cpu_wrote; // 当场读得到的，摊开比断开渲染过程去拼便宜
+}
+static uint32_t indirect_words(uint32_t kind) { return kind == KGPU_INDIRECT_DRAW ? 4 : kind == KGPU_INDIRECT_DRAW_INDEXED ? 5 : 3; } // 一条画、算的参数几个 32 位数
+static uint32_t extra_words(const struct kgpu_indirect_extra &one) { return one.type == KGPU_EXTRA_CONSTANTS ? one.count : one.type == KGPU_EXTRA_VIEW ? 2 : 4; }
+// 从 offset 起最多 max_count 条，缓冲里真有的是几个字节
+static uint64_t indirect_bytes(const struct kgpu_op_indirect *ind, uint64_t length)
+{
+    return ind->arguments_offset < length ? MIN((uint64_t)ind->max_count * ind->stride, length - ind->arguments_offset) & ~3ull : 0;
+}
+// 摊成平常的命令：一条条「换这个、换那个、画」，做完把换过的清掉（真 Windows：根常量全是 0，地址、缓冲都是空的；一条也没做的也清。探针 args_）
+static std::vector<uint8_t> spell_out(const struct kgpu_op_indirect *ind, const uint32_t *words, uint64_t have, uint32_t count)
+{
+    std::vector<uint8_t> out;
+    const uint32_t compute = ind->kind == KGPU_INDIRECT_DISPATCH, step = ind->stride / 4;
+    const auto put = [&](uint32_t kind, auto one, const uint32_t *tail = nullptr, uint32_t tail_words = 0) {
+        one.head = { kind, (uint32_t)((sizeof one + tail_words * 4 + 7) & ~7u) };
+        const size_t at = out.size();
+        out.resize(at + one.head.bytes);
+        memcpy(out.data() + at, &one, sizeof one);
+        if (tail) memcpy(out.data() + at + sizeof one, tail, tail_words * 4);
+    };
+    const auto set = [&](const struct kgpu_indirect_extra &one, const uint32_t *w) { // w 是空的：清掉
+        static const uint32_t none[64] = {};
+        if (!w) w = none;
+        const uint64_t address = w[0] | (uint64_t)w[1] << 32;
+        switch (one.type) {
+        case KGPU_EXTRA_CONSTANTS:
+            if (one.count <= 64) put(KGPU_OP_ROOT_CONSTANTS, kgpu_op_root_constants { {}, compute, one.index, one.offset, one.count }, w, one.count);
+            break;
+        case KGPU_EXTRA_VIEW: put(KGPU_OP_ROOT_VIEW, kgpu_op_root_value { {}, compute, one.index, address }); break;
+        case KGPU_EXTRA_VERTEX_BUFFER: put(KGPU_OP_VERTEX_BUFFER, kgpu_op_vertex_buffer { {}, address, one.index, w[3], w[2], 0 }); break; // 地址、几个字节、步长
+        case KGPU_EXTRA_INDEX_BUFFER: put(KGPU_OP_INDEX_BUFFER, kgpu_op_index_buffer { {}, address, w[2], w[3] == 42 ? 4u : 2u }); break; // 42：DXGI_FORMAT_R32_UINT
+        }
+    };
+    const struct kgpu_indirect_extra *extra = extras(ind);
+    uint32_t size = indirect_words(ind->kind);
+    for (uint32_t i = 0; extra && i < ind->extra; i++) size += extra_words(extra[i]);
+    for (uint32_t n = 0; n < MIN(count, ind->max_count) && ((uint64_t)n * step + size) * 4 <= have; n++) {
+        const uint32_t *w = words + (size_t)n * step;
+        for (uint32_t i = 0; extra && i < ind->extra; w += extra_words(extra[i++])) set(extra[i], w);
+        if (ind->kind == KGPU_INDIRECT_DRAW) {
+            if (w[0] && w[1]) put(KGPU_OP_DRAW, kgpu_op_draw { {}, w[0], w[1], w[2], w[3], ind->topology, 0 });
+        } else if (ind->kind == KGPU_INDIRECT_DRAW_INDEXED) {
+            if (w[0] && w[1]) put(KGPU_OP_DRAW_INDEXED, kgpu_op_draw_indexed { {}, w[0], w[1], w[2], (int32_t)w[3], w[4], ind->topology });
+        } else if (w[0] && w[1] && w[2] && MAX(w[0], MAX(w[1], w[2])) <= 65535) { // 65535：D3D 一次 Dispatch 的上限
+            put(KGPU_OP_DISPATCH, kgpu_op_dispatch { {}, w[0], w[1], w[2], 0 });
+        }
+    }
+    for (uint32_t i = 0; extra && i < ind->extra; i++) set(extra[i], nullptr);
+    return out;
+}
 // 听条件的（文档「ID3D12GraphicsCommandList::SetPredication」列的那些：画、算、间接、拷、清、解析）
 static bool predicated(uint32_t op)
 {
@@ -2676,7 +2743,7 @@ static bool plain_dispatch(const struct kgpu_op *op)
 {
     if (op->op == KGPU_OP_DISPATCH) return true;
     const struct kgpu_op_indirect *ind = (const struct kgpu_op_indirect *)op;
-    return op->op == KGPU_OP_INDIRECT && ind->kind == KGPU_INDIRECT_DISPATCH && !ind->count && ind->max_count;
+    return op->op == KGPU_OP_INDIRECT && ind->kind == KGPU_INDIRECT_DISPATCH && !ind->count && ind->max_count && !ind->extra;
 }
 // 深度带模板的一次只能拷一面；没说哪一面的当深度
 static MTLBlitOption one_face(id<MTLTexture> texture, uint32_t plane)
@@ -3044,6 +3111,9 @@ struct Recorder {
         KeainieRoot *signature = nil;
         std::vector<std::vector<uint32_t>> constants;
         std::vector<uint64_t> values;
+        // 间接画、间接算带着根常量：每条各有一份，在这个缓冲里（spread_constants 拼的）
+        id<MTLBuffer> spread;
+        uint64_t spread_for = 0, spread_span = 0, spread_offset = 0; // 哪几个根参数换成它（一位一个，一个占 span 字节，挨着排）；现在这一条的在里头从哪个字节起
         uint64_t changed = 0; // 上一次绑完以后改过哪几个（一位一个；根签名最多 64 项）
         void reset(KeainieRoot *r)
         {
@@ -3466,6 +3536,8 @@ struct Recorder {
     bool fresh_arguments = false;           // 这个编码器里算出来的东西要当间接参数读
     bool last_direct = false;               // 上一次是直接算
     KeainiePipeline *last_pipeline = nil;   // 上一次直接算用的管线
+    // 间接画、间接算带着根常量：显卡上给每条拼一份，编的时候逐条换着绑（Root::spread）。count 是空的就照 most 条
+    bool spread_constants(Root &root, const struct kgpu_op_indirect *ind, const struct kgpu_indirect_extra *extra, id<MTLBuffer> source, uint32_t most);
     // 每次往计算编码器里放活之前调；always：程序放没放屏障都等。两种范围都要：类型缓冲在 Metal 里是纹理，写的却是缓冲的内存
     void before_dispatch(bool always)
     {
@@ -3540,6 +3612,12 @@ struct Recorder {
             if (!root.signature) f.missing = "没设根签名";
             return;
         case Source::CONSTANTS:
+            if (root.spread_for >> (at.parameter & 63) & 1) {
+                f.kind = Found::BUFFER, f.buffer = root.spread;
+                f.offset = root.spread_offset + root.spread_span * (uint64_t)__builtin_popcountll(root.spread_for & ((1ull << (at.parameter & 63)) - 1));
+                f.size = 256;
+                return;
+            }
             f.kind = Found::BYTES;
             f.bytes = root.constants[at.parameter].data();
             f.length = root.constants[at.parameter].size() * 4;
@@ -4112,6 +4190,73 @@ kernel void keainie_clamp(device const uint *arguments [[buffer(0)]], device con
     return made;
 }
 
+// 间接画带着根常量：给每一条拼一份完整的（原来设着的，再盖上参数里带的），一份 256 字节（根签名最多 64 个数）
+struct SpreadPart { uint32_t from, to, count; }; // 参数里第几个数起、盖到第几个起、几个
+struct SpreadPlan { uint32_t stride, most, parts, counted; uint32_t base[64]; SpreadPart part[64]; };
+static id<MTLComputePipelineState> spread_pipeline()
+{
+    static id<MTLComputePipelineState> made;
+    static std::once_flag once;
+    std::call_once(once, [] {
+        static const char *source = R"(#include <metal_stdlib>
+using namespace metal;
+struct Part { uint from, to, count; };
+struct Plan { uint stride, most, parts, counted; uint base[64]; Part part[64]; };
+kernel void keainie_spread(device const uint *arguments [[buffer(0)]], device const uint *count [[buffer(1)]], device uint *out [[buffer(2)]],
+                           constant Plan &p [[buffer(3)]], uint i [[thread_position_in_grid]])
+{
+    if (i >= p.most || (p.counted && i >= count[0])) return;
+    uint one[64];
+    for (uint k = 0; k < 64; k++) one[k] = p.base[k];
+    for (uint n = 0; n < p.parts; n++)
+        for (uint k = 0; k < p.part[n].count && p.part[n].to + k < 64; k++) one[p.part[n].to + k] = arguments[i * p.stride + p.part[n].from + k];
+    for (uint k = 0; k < 64; k++) out[i * 64 + k] = one[k];
+}
+)";
+        NSError *failed = nil;
+        id<MTLLibrary> library = [device() newLibraryWithSource:[NSString stringWithUTF8String:source] options:compile_options(31) error:&failed];
+        id<MTLFunction> function = [library newFunctionWithName:@"keainie_spread"];
+        if (function) made = [device() newComputePipelineStateWithFunction:function error:&failed];
+    });
+    return made;
+}
+
+bool Recorder::spread_constants(Root &root, const struct kgpu_op_indirect *ind, const struct kgpu_indirect_extra *extra, id<MTLBuffer> source, uint32_t most)
+{
+    id<MTLComputePipelineState> state = spread_pipeline();
+    std::vector<SpreadPlan> plans; // 一个根参数一份
+    uint64_t which = 0;
+    uint32_t from = 0;
+    for (uint32_t i = 0; i < ind->extra; from += extra[i++].count) { // 根参数是从小到大排的（建命令签名时查过）
+        const struct kgpu_indirect_extra &one = extra[i];
+        if (one.index >= MIN(root.constants.size(), (size_t)64) || (uint64_t)one.offset + one.count > MIN(root.constants[one.index].size(), (size_t)64)) return false;
+        if (!(which >> one.index & 1)) {
+            plans.push_back({ ind->stride / 4, most, 0, ind->count != 0, {}, {} });
+            memcpy(plans.back().base, root.constants[one.index].data(), 4 * MIN(root.constants[one.index].size(), (size_t)64));
+        }
+        which |= 1ull << one.index;
+        if (plans.back().parts == 64) return false;
+        plans.back().part[plans.back().parts++] = { from, one.offset, one.count };
+    }
+    const uint64_t span = 256 * (uint64_t)most;
+    id<MTLBuffer> made = [device() newBufferWithLength:span * plans.size() options:MTLResourceStorageModePrivate];
+    if (!state || !made) return false;
+    for (size_t i = 0; i < plans.size(); i++) {
+        id<MTLComputeCommandEncoder> encoder = computer();
+        [encoder setComputePipelineState:state];
+        [encoder setBuffer:source offset:ind->arguments_offset atIndex:0];
+        [encoder setBuffer:ind->count ? borrow(ind->count) : source offset:ind->count ? ind->count_offset : 0 atIndex:1];
+        [encoder setBuffer:made offset:span * i atIndex:2];
+        [encoder setBytes:&plans[i] length:sizeof plans[i] atIndex:3];
+        before_dispatch(true); // 参数可能是前面的计算刚写的
+        [encoder dispatchThreadgroups:MTLSizeMake((most + 63) / 64, 1, 1) threadsPerThreadgroup:MTLSizeMake(64, 1, 1)];
+        after_dispatch(true, true);
+    }
+    fresh_arguments = true; // 后面的间接算换一个编码器再读
+    root.spread = made, root.spread_for = which, root.spread_span = span;
+    return true;
+}
+
 // ---- 清可读写视图（KGPU_OP_CLEAR_VIEW）----
 // 格式里有哪几个分量、各几位、哪一种数：从 DXGI 的名字读出来（R16G16_UINT 这样；名字里先写的分量在低位）。读不出来的（无类型、块压缩、深度）答 false
 struct FormatChannels {
@@ -4519,7 +4664,7 @@ struct Encoding {
     std::shared_ptr<std::atomic<uint64_t>> sent; // 这一条开头采的时间戳合用了前一条的：不早于这一条交给显卡的时候，交的时候填
     CFTimeInterval came = 0;
     Recorder *recorder = nullptr;                    // 一条列表分几段交的：几段用同一个，设好的状态接着用
-    const struct kgpu_op_predication *peek = nullptr; // 这一段末尾把哪个条件抄出来，给下一段用
+    const struct kgpu_op *peek = nullptr; // 这一段末尾把哪一条要读的抄出来（条件、间接的参数），给下一段用
 };
 static void wait_sent(uint64_t ticket) // 等到这一号和以前的都交出去了
 {
@@ -4602,6 +4747,8 @@ static void encode(Encoding &job)
         Recorder &r = job.recorder ? *job.recorder : own;
         if (job.recorder) r.next_part(job.commands);
         const uint8_t *at = job.at, *end = job.end;
+        std::vector<uint8_t> plain; // 摊开了的一条间接画（spell_out）：先做它里头的，做完回到 back_at
+        const uint8_t *back_at = nullptr, *back_end = nullptr;
         if (job.alone && job.ticket) wait_sent(job.ticket - 1);
         const bool splitting = job.alone && submit_split();
         r.timing = job.alone && control_timing > 0;
@@ -4628,7 +4775,11 @@ static void encode(Encoding &job)
                     run.clear();
                     replay = 0;
                 }
-                if (at + sizeof(struct kgpu_op) > end) break;
+                if (at + sizeof(struct kgpu_op) > end) {
+                    if (!back_at) break;
+                    at = run_end = back_at, end = back_end, back_at = nullptr;
+                    continue;
+                }
                 op = (const struct kgpu_op *)at;
                 if (op->bytes < sizeof *op || at + op->bytes > end) {
                     r.fail(args, 1, "命令串的长度不对");
@@ -5192,13 +5343,49 @@ static void encode(Encoding &job)
             case KGPU_OP_INDIRECT: {
                 const struct kgpu_op_indirect *ind = (const struct kgpu_op_indirect *)op;
                 static const uint32_t sizes[] = { 0, 16, 20, 12 }; // 一条参数几个字节
-                if (ind->kind < 1 || ind->kind > 3 || ind->stride % 4 || ind->arguments_offset % 4) {
+                const struct kgpu_indirect_extra *extra = extras(ind);
+                if (ind->kind < 1 || ind->kind > 3 || ind->stride % 4 || ind->arguments_offset % 4 || !extra) {
                     r.fail(args, op->op, "间接调用：种类、步长或偏移不对");
                     break;
                 }
-                if (!ind->max_count) break;
-                id<MTLBuffer> source = borrow(ind->arguments);
-                uint64_t first = ind->arguments_offset, step = ind->stride;
+                const id<MTLBuffer> given = borrow(ind->arguments);
+                id<MTLBuffer> source = given; // 带计数的，后面换成整理过的
+                uint32_t most = ind->max_count;
+                if (spelled(ind, r.pipeline && r.pipeline->mesh)) { // 见 spell_out
+                    id<MTLBuffer> counts = ind->count ? borrow(ind->count) : nil;
+                    const uint32_t *words = nullptr, *count = nullptr;
+                    if (ind->cpu_wrote) {
+                        words = (const uint32_t *)((const uint8_t *)source.contents + ind->arguments_offset);
+                        if (counts && counts.length >= ind->count_offset + 4) count = (const uint32_t *)((const uint8_t *)counts.contents + ind->count_offset);
+                    } else if (r.seen) { // 上一段末尾抄出来的：[个数, 抄到了没有, 空, 空, 参数……]
+                        const uint32_t *got = (const uint32_t *)r.seen.contents;
+                        if (got[1]) count = got, words = got + 4;
+                    }
+                    if (!words && most) r.fail(args, op->op, "间接调用：前面那一段显卡没做成，读不到参数");
+                    plain = spell_out(ind, words, words ? indirect_bytes(ind, source.length) : 0, !ind->count ? most : count ? *count : 0);
+                    r.seen = nil;
+                    if (submit_log()) r.kinds[op->op]++;
+                    back_at = at + op->bytes, back_end = end;
+                    at = run_end = plain.data(), end = at + plain.size();
+                    continue;
+                }
+                uint32_t lead = 0; // 画、算的参数前面还有几个 32 位数
+                for (uint32_t i = 0; i < ind->extra; i++) lead += extra_words(extra[i]);
+                if (ind->extra) { // 过了缓冲界的不画
+                    const uint64_t have = indirect_bytes(ind, source.length) / 4, size = lead + indirect_words(ind->kind);
+                    most = have < size ? 0 : (uint32_t)MIN((uint64_t)most, (have - size) / (ind->stride / 4) + 1);
+                }
+                Recorder::Root &root = r.roots[ind->kind == KGPU_INDIRECT_DISPATCH ? 1 : 0];
+                const auto done_with_constants = [&] { // 做完以后，换过的根常量全是 0（探针 args_constant_*）
+                    for (uint32_t i = 0; i < ind->extra; i++)
+                        if (extra[i].index < root.constants.size() && (uint64_t)extra[i].offset + extra[i].count <= root.constants[extra[i].index].size())
+                            memset(root.constants[extra[i].index].data() + extra[i].offset, 0, 4 * (size_t)extra[i].count), root.changed |= 1ull << (extra[i].index & 63);
+                    root.changed |= root.spread_for;
+                    root.spread = nil, root.spread_for = 0;
+                };
+                const AtEnd<decltype(done_with_constants)> at_end { done_with_constants }; // 中途画不了退出去的也要还原，不然后面的画还用这一份
+                if (!most) break;
+                uint64_t first = ind->arguments_offset + 4 * (uint64_t)lead, step = ind->stride;
                 if (splitting) {
                     // 细记录：先等前面的都做完，把头一条参数读出来记下（间接算的线程组个数是前面的着色器算的，算错了 GPU 要跑到天荒地老）。
                     // 间接算的个数大得离谱（一维超过 65535，D3D 一次 Dispatch 的上限）就跳过这一条，好接着往下看
@@ -5223,20 +5410,20 @@ static void encode(Encoding &job)
                 }
                 if (ind->count) {
                     id<MTLComputePipelineState> clamp = clamp_pipeline();
-                    id<MTLBuffer> packed = [device() newBufferWithLength:(NSUInteger)ind->max_count * sizes[ind->kind] options:MTLResourceStorageModePrivate];
+                    id<MTLBuffer> packed = [device() newBufferWithLength:(NSUInteger)most * sizes[ind->kind] options:MTLResourceStorageModePrivate];
                     if (!clamp || !packed) {
                         r.fail(args, op->op, "间接调用：整理参数的管线或缓冲建不出");
                         break;
                     }
-                    const uint32_t p[4] = { ind->stride / 4, sizes[ind->kind] / 4, ind->max_count, ind->kind == KGPU_INDIRECT_DISPATCH };
+                    const uint32_t p[4] = { ind->stride / 4, sizes[ind->kind] / 4, most, ind->kind == KGPU_INDIRECT_DISPATCH };
                     id<MTLComputeCommandEncoder> encoder = r.computer();
                     [encoder setComputePipelineState:clamp];
-                    [encoder setBuffer:source offset:ind->arguments_offset atIndex:0];
+                    [encoder setBuffer:source offset:first atIndex:0];
                     [encoder setBuffer:borrow(ind->count) offset:ind->count_offset atIndex:1];
                     [encoder setBuffer:packed offset:0 atIndex:2];
                     [encoder setBytes:p length:sizeof p atIndex:3];
                     r.before_dispatch(true); // 参数、个数可能是前面的计算刚写的；程序不知道有这一步
-                    [encoder dispatchThreadgroups:MTLSizeMake((ind->max_count + 63) / 64, 1, 1) threadsPerThreadgroup:MTLSizeMake(64, 1, 1)];
+                    [encoder dispatchThreadgroups:MTLSizeMake((most + 63) / 64, 1, 1) threadsPerThreadgroup:MTLSizeMake(64, 1, 1)];
                     r.after_dispatch(true, true);
                     r.fresh_arguments = true;
                     // 换了计算管线：程序自己的 Dispatch 每次都会重设，用不着记
@@ -5244,6 +5431,11 @@ static void encode(Encoding &job)
                     first = 0;
                     step = sizes[ind->kind];
                 }
+                if (ind->extra && !r.spread_constants(root, ind, extra, given, most)) {
+                    r.fail(args, op->op, "间接调用：根常量的号或范围不对，或者拼不出来");
+                    break;
+                }
+                const auto turn = [&](uint32_t i) { root.spread_offset = 256 * (uint64_t)i, root.changed |= root.spread_for; }; // 轮到第几条
                 if (ind->kind == KGPU_INDIRECT_DISPATCH) {
                     if (!r.compute_pipeline) {
                         r.fail(args, op->op, "间接算：没有计算管线（没建成或没设）");
@@ -5270,19 +5462,20 @@ static void encode(Encoding &job)
                         break;
                     }
                     r.before_dispatch(r.last_direct);
-                    for (uint32_t i = 0; i < ind->max_count; i++)
+                    for (uint32_t i = 0; i < most; i++) {
+                        if (ind->extra && (turn(i), !r.bind_compute())) {
+                            r.fail(args, op->op);
+                            break;
+                        }
                         [encoder dispatchThreadgroupsWithIndirectBuffer:source indirectBufferOffset:first + i * step
                                                   threadsPerThreadgroup:r.compute_pipeline->threads];
+                    }
                     r.after_dispatch(false, false);
                     break;
                 }
                 bool known;
                 MTLPrimitiveType type = primitive(ind->topology, known);
                 bool indexed = ind->kind == KGPU_INDIRECT_DRAW_INDEXED;
-                if (r.pipeline && r.pipeline->mesh) {
-                    r.fail(args, op->op, "间接画：带几何着色器的管线还没做");
-                    break;
-                }
                 if (submit_log() && r.pipeline) {
                     control_note(indexed ? "间接画索引" : "间接画", r.pipeline->shader_keys[0], r.pipeline->shader_keys[1], ind->max_count, 0, 0, r.pipeline->depth_how);
                     if (control_hidden(r.pipeline->shader_keys[0], r.pipeline->shader_keys[1])) break;
@@ -5292,7 +5485,11 @@ static void encode(Encoding &job)
                     break;
                 }
                 if (indexed) r.note_cut(ind->topology);
-                for (uint32_t i = 0; i < ind->max_count; i++) {
+                for (uint32_t i = 0; i < most; i++) {
+                    if (ind->extra && (turn(i), !r.ready_to_draw(known, indexed))) {
+                        r.fail(args, op->op);
+                        break;
+                    }
                     if (indexed)
                         [r.render drawIndexedPrimitives:type indexType:r.index.type indexBuffer:r.index.buffer indexBufferOffset:r.index.offset
                                          indirectBuffer:source indirectBufferOffset:first + i * step];
@@ -5399,12 +5596,22 @@ static void encode(Encoding &job)
             // 以前在这里整串停下，影之刃零主菜单每一帧前面有一条画不了，后面的背景就全没画（v5-63）
             if (!again) at += op->bytes;
         }
-        if (job.peek) {
-            id<MTLBuffer> source = borrow(job.peek->buffer);
-            if (source && !(job.peek->offset % 8) && source.length >= job.peek->offset + 8) {
+        if (job.peek && job.peek->op == KGPU_OP_INDIRECT) { // 摆法见用它的那边（KGPU_OP_INDIRECT）
+            const struct kgpu_op_indirect *ind = (const struct kgpu_op_indirect *)job.peek;
+            id<MTLBuffer> source = borrow(ind->arguments), counts = ind->count ? borrow(ind->count) : nil;
+            const uint64_t have = indirect_bytes(ind, source.length);
+            r.seen = [device() newBufferWithLength:16 + have options:MTLResourceStorageModeShared];
+            memset(r.seen.contents, 0, 16);
+            if (have) [r.blitter() copyFromBuffer:source sourceOffset:ind->arguments_offset toBuffer:r.seen destinationOffset:16 size:have];
+            if (counts && counts.length >= ind->count_offset + 4) [r.blitter() copyFromBuffer:counts sourceOffset:ind->count_offset toBuffer:r.seen destinationOffset:0 size:4];
+            [r.blitter() fillBuffer:r.seen range:NSMakeRange(4, 4) value:1];
+        } else if (job.peek) {
+            const struct kgpu_op_predication *condition = (const struct kgpu_op_predication *)job.peek;
+            id<MTLBuffer> source = borrow(condition->buffer);
+            if (source && !(condition->offset % 8) && source.length >= condition->offset + 8) {
                 r.seen = [device() newBufferWithLength:16 options:MTLResourceStorageModeShared]; // 后 8 个字节：抄到了没有
                 memset(r.seen.contents, 0, 16);
-                [r.blitter() copyFromBuffer:source sourceOffset:job.peek->offset toBuffer:r.seen destinationOffset:0 size:8];
+                [r.blitter() copyFromBuffer:source sourceOffset:condition->offset toBuffer:r.seen destinationOffset:0 size:8];
                 [r.blitter() fillBuffer:r.seen range:NSMakeRange(8, 4) value:1];
             }
         }
@@ -5572,8 +5779,8 @@ static uint64_t settle_blanks()
     return ticket;
 }
 
-// 交一段命令串：占号、占位置、编、交。recorder 不是空的，是一条列表分几段里的一段（见 execute）；peek 是这一段末尾要抄出来的条件
-static void submit_part(struct kgpu_execute *args, const uint8_t *at, const uint8_t *end, Recorder *recorder, const struct kgpu_op_predication *peek)
+// 交一段命令串：占号、占位置、编、交。recorder 不是空的，是一条列表分几段里的一段（见 execute）；peek 是这一段末尾要抄出来的（条件、间接的参数）
+static void submit_part(struct kgpu_execute *args, const uint8_t *at, const uint8_t *end, Recorder *recorder, const struct kgpu_op *peek)
 {
     @autoreleasepool {
         auto job = std::make_shared<Encoding>();
@@ -5750,14 +5957,21 @@ static unsigned execute(void *raw)
         // 后面做不做。所以在那里切开，一段一段交，段段都正经占号、占位置：
         // 占着一个号等显卡的话，别的队列排在后面的列表和这里会互相等（v5-75 审查量到的），卡住的保险也不知道显卡上有活。
         // 慢在来回等这一趟；画得多的程序值得改成把画的参数清成 0（BACKLOG）
+        // 间接画要先知道参数才编得了的也一样（见 spelled）
         std::unique_ptr<Recorder> recorder;
+        bool mesh = false;
         for (const uint8_t *scan = at; scan + sizeof(struct kgpu_op) <= end;) {
             const struct kgpu_op *op = (const struct kgpu_op *)scan;
             if (op->bytes < sizeof *op || op->bytes > (size_t)(end - scan)) break;
             const struct kgpu_op_predication *p = (const struct kgpu_op_predication *)op;
-            if (op->op == KGPU_OP_PREDICATION && p->buffer && !p->cpu_wrote) {
+            const struct kgpu_op_indirect *ind = (const struct kgpu_op_indirect *)op;
+            if (op->op == KGPU_OP_SET_PIPELINE) {
+                __unsafe_unretained KeainiePipeline *pipeline = borrow(((const struct kgpu_op_set_pipeline *)op)->pipeline);
+                if (pipeline && !pipeline->is_compute) mesh = pipeline->mesh;
+            }
+            if ((op->op == KGPU_OP_PREDICATION && p->buffer && !p->cpu_wrote) || (op->op == KGPU_OP_INDIRECT && !ind->cpu_wrote && ind->max_count && spelled(ind, mesh))) {
                 if (!recorder) recorder = std::make_unique<Recorder>();
-                submit_part(args, at, scan, recorder.get(), p);
+                submit_part(args, at, scan, recorder.get(), op);
                 at = scan;
                 if (!wait_done(args->ticket)) {
                     args->hung = 1;

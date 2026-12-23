@@ -530,6 +530,14 @@ struct kgpu_op_indirect {
     uint32_t kind, stride, max_count, topology;
     uint64_t arguments, arguments_offset; /* 缓冲的句柄、从哪个字节起 */
     uint64_t count, count_offset;         /* 计数缓冲；句柄为 0 是没有，照 max_count 画 */
+    uint32_t extra;                       /* 画、算前面还有几样要换的，后面跟着 extra 个 kgpu_indirect_extra */
+    uint32_t cpu_wrote;                   /* 1：参数和计数都在上传堆里，只有 CPU 写得进，当场就读得到 */
+};
+/* 命令签名里画、算前面的一样，在一条参数里按这个次序挨着排 */
+enum { KGPU_EXTRA_CONSTANTS = 1, KGPU_EXTRA_VIEW, KGPU_EXTRA_VERTEX_BUFFER, KGPU_EXTRA_INDEX_BUFFER };
+struct kgpu_indirect_extra {
+    uint32_t type, index;   /* 第几个根参数，或者顶点缓冲的槽号 */
+    uint32_t offset, count; /* 根常量：从第几个 32 位数起、几个 */
 };
 
 #endif

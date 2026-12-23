@@ -7,6 +7,7 @@
 //
 // 编：tools/d3d12-probe/build.sh <放哪>        跑：d3d12-probe.exe [--warp]（--warp 只用软件适配器）
 //     d3d12-probe.exe --long <z> [再待几毫秒]：只在本机用，交一个要 GPU 做很久的算，测「GPU 卡住的保险」（tools/d3d12-probe/hang.sh）
+#include <algorithm>
 #include <chrono>
 #include <map>
 #include <string>
@@ -37,6 +38,7 @@
 #include "shaders/many_dxil.h"
 #include "shaders/cross_dxil.h"
 #include "shaders/fresh_dxil.h"
+#include "shaders/args_dxil.h"
 #include "shaders/strip_dxil.h"
 #include "shaders/wavesize_dxil.h"
 #include "shaders/rw_dxil.h"
@@ -13849,6 +13851,271 @@ static void usual_spots(ID3D12Device *device)
     }
 }
 
+// 命令签名里画、算以外还带别的参数（ExecuteIndirect）：每条命令先换根常量、根地址、顶点和索引缓冲，再画、再算。
+// 参数一回放在上传堆里，一回（名字带 _copied）放在显存里、同一条命令列表里才拷进去
+static void indirect_args(ID3D12Device *device)
+{
+    using Arg = D3D12_INDIRECT_ARGUMENT_DESC;
+    using Words = std::vector<UINT32>;
+    UseKept keep;
+    Submit gpu;
+    Canvas canvas;
+    ID3D12RootSignature *root = NULL;
+    ID3D12PipelineState *compute = NULL, *plain = NULL, *through = NULL;
+    HRESULT hr = device->CreateRootSignature(0, cs_args_dxil, sizeof cs_args_dxil, IID_PPV_ARGS(&root));
+    if (FAILED(hr) || !keep(root) || !gpu.open(device, D3D12_COMMAND_LIST_TYPE_DIRECT) || !canvas.open(device)) return line("args", "setup failed %08lx", hr);
+    D3D12_COMPUTE_PIPELINE_STATE_DESC cs = {};
+    cs.pRootSignature = root, cs.CS = { cs_args_dxil, sizeof cs_args_dxil };
+    const HRESULT hr_cs = device->CreateComputePipelineState(&cs, IID_PPV_ARGS(&compute));
+    const D3D12_INPUT_ELEMENT_DESC layout[] = {
+        { "PLACE", 0, DXGI_FORMAT_R32G32_FLOAT, 0, 0, D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0 },
+        { "KEY", 0, DXGI_FORMAT_R32_UINT, 0, 8, D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0 },
+    };
+    D3D12_GRAPHICS_PIPELINE_STATE_DESC pso = {};
+    pso.pRootSignature = root;
+    pso.VS = { vs_args_dxil, sizeof vs_args_dxil }, pso.PS = { ps_args_dxil, sizeof ps_args_dxil };
+    pso.InputLayout = { layout, 2 };
+    pso.BlendState.RenderTarget[0].RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
+    pso.SampleMask = UINT_MAX;
+    pso.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID, pso.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;
+    pso.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
+    pso.NumRenderTargets = 1, pso.RTVFormats[0] = DXGI_FORMAT_R8G8B8A8_UNORM, pso.SampleDesc.Count = 1;
+    const HRESULT hr_plain = device->CreateGraphicsPipelineState(&pso, IID_PPV_ARGS(&plain));
+    pso.GS = { gs_args_dxil, sizeof gs_args_dxil };
+    const HRESULT hr_through = device->CreateGraphicsPipelineState(&pso, IID_PPV_ARGS(&through));
+    if (FAILED(hr_cs) || FAILED(hr_plain) || FAILED(hr_through)) return line("args", "pipelines %08lx %08lx %08lx", hr_cs, hr_plain, hr_through);
+    keep(compute), keep(plain), keep(through);
+
+    // 三份方块（各 6 个顶点，号是 50、100、150）；三份索引：头一份的 6 个、下一份的 6 个（32 位的）、只有 3 个（后面的越界）
+    struct Corner { float x, y; UINT32 key; } corners[18];
+    for (UINT i = 0; i < 18; i++) corners[i] = { (float)(0x32 >> i % 6 & 1), (float)(0x2c >> i % 6 & 1), 50 * (i / 6 + 1) };
+    UINT32 indices[32] = {}, numbers[1024] = {};
+    UINT16 *shorts = (UINT16 *)indices;
+    for (UINT i = 0; i < 6; i++) shorts[i] = (UINT16)i, indices[4 + i] = 6 + i, shorts[32 + i] = (UINT16)(i < 3 ? i : 9);
+    for (UINT i = 0; i < 4; i++) numbers[i * 64] = 30 + i * 20, numbers[512 + i * 4] = 40 + i * 20; // 根地址指着的：常量缓冲 256 字节一份，只读的从 2048 起、16 字节一份
+    ID3D12Resource *vertices = keep(upload_bytes(device, corners, sizeof corners)), *order = keep(upload_bytes(device, indices, sizeof indices)), *views = keep(upload_bytes(device, numbers, sizeof numbers));
+    if (!vertices || !order || !views) return line("args", "buffers failed");
+    const D3D12_GPU_VIRTUAL_ADDRESS view_at = views->GetGPUVirtualAddress(), given_at = view_at + 2048;
+    const auto vertex_view = [&](UINT i) { return D3D12_VERTEX_BUFFER_VIEW { vertices->GetGPUVirtualAddress() + i * 72, 72, 12 }; };
+    const auto index_view = [&](UINT i) {
+        const D3D12_GPU_VIRTUAL_ADDRESS at = order->GetGPUVirtualAddress();
+        return i == 0 ? D3D12_INDEX_BUFFER_VIEW { at, 12, DXGI_FORMAT_R16_UINT } : i == 1 ? D3D12_INDEX_BUFFER_VIEW { at + 16, 24, DXGI_FORMAT_R32_UINT } : D3D12_INDEX_BUFFER_VIEW { at + 64, 6, DXGI_FORMAT_R16_UINT };
+    };
+
+    const auto constant = [](UINT parameter, UINT offset, UINT count) {
+        Arg a = {};
+        a.Type = D3D12_INDIRECT_ARGUMENT_TYPE_CONSTANT, a.Constant.RootParameterIndex = parameter, a.Constant.DestOffsetIn32BitValues = offset, a.Constant.Num32BitValuesToSet = count;
+        return a;
+    };
+    const auto view = [](D3D12_INDIRECT_ARGUMENT_TYPE type, UINT parameter) {
+        Arg a = {};
+        a.Type = type, a.ConstantBufferView.RootParameterIndex = parameter; // 三种根地址的摆法一样
+        return a;
+    };
+    const auto vertex = [](UINT slot) {
+        Arg a = {};
+        a.Type = D3D12_INDIRECT_ARGUMENT_TYPE_VERTEX_BUFFER_VIEW, a.VertexBuffer.Slot = slot;
+        return a;
+    };
+    const auto just = [](D3D12_INDIRECT_ARGUMENT_TYPE type) {
+        Arg a = {};
+        a.Type = type;
+        return a;
+    };
+    const Arg cbv = view(D3D12_INDIRECT_ARGUMENT_TYPE_CONSTANT_BUFFER_VIEW, 1), srv = view(D3D12_INDIRECT_ARGUMENT_TYPE_SHADER_RESOURCE_VIEW, 2), uav = view(D3D12_INDIRECT_ARGUMENT_TYPE_UNORDERED_ACCESS_VIEW, 4),
+              draw = just(D3D12_INDIRECT_ARGUMENT_TYPE_DRAW), indexed = just(D3D12_INDIRECT_ARGUMENT_TYPE_DRAW_INDEXED), dispatch = just(D3D12_INDIRECT_ARGUMENT_TYPE_DISPATCH), index = just(D3D12_INDIRECT_ARGUMENT_TYPE_INDEX_BUFFER_VIEW);
+
+    // 命令签名：真 Windows 认什么
+    {
+        std::string text;
+        const auto ask = [&](const char *name, const std::vector<Arg> &args, UINT stride, bool with_root) {
+            D3D12_COMMAND_SIGNATURE_DESC desc = { stride, (UINT)args.size(), args.data(), 0 };
+            ID3D12CommandSignature *made = NULL;
+            char part[64];
+            snprintf(part, sizeof part, "%s%s=%08lx", text.empty() ? "" : " ", name, (unsigned long)device->CreateCommandSignature(&desc, with_root ? root : NULL, IID_PPV_ARGS(&made)));
+            if (made) made->Release();
+            text += part;
+        };
+        ask("constant", { constant(0, 0, 4), draw }, 32, true);
+        ask("far", { constant(9, 0, 1), draw }, 32, true);
+        ask("not_constant", { constant(1, 0, 1), draw }, 32, true);
+        ask("too_many", { constant(0, 3, 2), draw }, 32, true);
+        ask("none", { constant(0, 0, 0), draw }, 32, true);
+        ask("twice", { constant(0, 0, 1), constant(0, 0, 1), draw }, 32, true);
+        ask("apart", { constant(0, 0, 1), constant(0, 2, 1), draw }, 32, true);
+        ask("exact", { constant(0, 0, 4), draw }, 32, true);
+        ask("tight", { constant(0, 0, 4), draw }, 28, true);
+        line("args_signature", "%s", text.c_str());
+        text.clear();
+        ask("views", { cbv, srv, uav, draw }, 40, true);
+        ask("wrong_kind", { view(D3D12_INDIRECT_ARGUMENT_TYPE_SHADER_RESOURCE_VIEW, 1), draw }, 32, true);
+        ask("on_constant", { view(D3D12_INDIRECT_ARGUMENT_TYPE_CONSTANT_BUFFER_VIEW, 0), draw }, 32, true);
+        ask("view_twice", { cbv, cbv, draw }, 32, true);
+        ask("no_root", { cbv, draw }, 32, false);
+        ask("needless_root", { draw }, 32, true);
+        ask("vertex", { vertex(0), index, indexed }, 52, false);
+        ask("vertex_twice", { vertex(0), vertex(0), draw }, 52, false);
+        ask("index_twice", { index, index, indexed }, 52, false);
+        ask("far_slot", { vertex(32), draw }, 32, false);
+        ask("vertex_dispatch", { vertex(0), dispatch }, 32, false);
+        ask("index_plain", { index, draw }, 32, false);
+        ask("late", { draw, constant(0, 0, 1) }, 32, true);
+        ask("nothing", { constant(0, 0, 1) }, 32, true);
+        line("args_signature_views", "%s", text.c_str());
+        text.clear();
+        ask("offsets_down", { constant(0, 2, 1), constant(0, 0, 1), draw }, 32, true);
+        ask("overlap", { constant(0, 0, 2), constant(0, 1, 2), draw }, 32, true);
+        ask("parameters_down", { cbv, constant(0, 0, 1), draw }, 32, true);
+        ask("views_down", { srv, cbv, draw }, 32, true);
+        ask("slots_down", { vertex(1), vertex(0), draw }, 48, false);
+        ask("slots_up", { vertex(0), vertex(3), draw }, 48, false);
+        ask("index_first", { index, vertex(0), indexed }, 52, false);
+        ask("root_first", { constant(0, 0, 1), vertex(0), draw }, 36, true);
+        ask("root_between", { vertex(0), constant(0, 0, 1), index, indexed }, 56, true);
+        ask("index_dispatch", { index, dispatch }, 32, false);
+        ask("all", { vertex(0), index, constant(0, 0, 4), cbv, srv, uav, indexed }, 92, true);
+        ask("wide", { draw }, 4096, false);
+        line("args_signature_order", "%s", text.c_str());
+    }
+
+    const auto address = [](Words &to, D3D12_GPU_VIRTUAL_ADDRESS at) { to.push_back((UINT32)at), to.push_back((UINT32)(at >> 32)); };
+    const auto add = [](Words &to, std::initializer_list<UINT32> more) { to.insert(to.end(), more); };
+    // 跑一种签名：work 是 0 算、1 画、2 带几何着色器的画。limit 小于 0 是没有个数缓冲。做完以后不重设签名碰过的，再画（算）一回，看它们变成了什么
+    const auto play = [&](const char *name, int work, const std::vector<Arg> &args, UINT stride, const Words &commands, UINT max_count, int limit, int copied) {
+        UseKept mine;
+        std::string title = std::string(name) + (copied ? "_copied" : "");
+        D3D12_COMMAND_SIGNATURE_DESC desc = { stride, (UINT)args.size(), args.data(), 0 };
+        ID3D12CommandSignature *signature = NULL;
+        bool with_root = false, vertices_changed = false;
+        for (const Arg &a : args) {
+            with_root = with_root || (a.Type >= D3D12_INDIRECT_ARGUMENT_TYPE_CONSTANT && a.Type <= D3D12_INDIRECT_ARGUMENT_TYPE_UNORDERED_ACCESS_VIEW);
+            vertices_changed = vertices_changed || a.Type == D3D12_INDIRECT_ARGUMENT_TYPE_VERTEX_BUFFER_VIEW;
+        }
+        HRESULT hr = device->CreateCommandSignature(&desc, with_root ? root : NULL, IID_PPV_ARGS(&signature));
+        if (FAILED(hr)) return line(title.c_str(), "signature=%08lx", hr);
+        mine(signature);
+        const UINT32 counts[2] = { 77, (UINT32)limit };
+        ID3D12Resource *source = mine(upload_bytes(device, commands.data(), commands.size() * 4)), *count = mine(upload_bytes(device, counts, sizeof counts)), *from = source;
+        ID3D12Resource *said = mine(make_buffer(device, D3D12_HEAP_TYPE_DEFAULT, 4096, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_UNORDERED_ACCESS)),
+                       *sums = mine(make_buffer(device, D3D12_HEAP_TYPE_DEFAULT, 4096, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_UNORDERED_ACCESS)),
+                       *readback = mine(make_buffer(device, D3D12_HEAP_TYPE_READBACK, 8192, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_COPY_DEST));
+        ID3D12GraphicsCommandList *list = NULL;
+        gpu.allocator->Reset();
+        if (!source || !count || !said || !sums || !readback || FAILED(device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, gpu.allocator, NULL, IID_PPV_ARGS(&list)))) return line(title.c_str(), "setup failed");
+        mine(list);
+        if (copied) {
+            from = mine(make_buffer(device, D3D12_HEAP_TYPE_DEFAULT, commands.size() * 4, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_COPY_DEST));
+            if (!from) return line(title.c_str(), "setup failed");
+            list->CopyBufferRegion(from, 0, source, 0, commands.size() * 4);
+            barrier(list, from, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT);
+        }
+        const UINT32 start[4] = { work ? 40u : 9u, 9, 9, 9 };
+        const D3D12_VERTEX_BUFFER_VIEW corners_now = { vertices->GetGPUVirtualAddress(), sizeof corners, 12 };
+        const D3D12_INDEX_BUFFER_VIEW order_now = index_view(0);
+        const auto set_views = [&] {
+            if (work) {
+                list->SetGraphicsRootConstantBufferView(1, view_at), list->SetGraphicsRootShaderResourceView(2, given_at);
+                list->SetGraphicsRootUnorderedAccessView(3, said->GetGPUVirtualAddress()), list->SetGraphicsRootUnorderedAccessView(4, sums->GetGPUVirtualAddress());
+            } else {
+                list->SetComputeRootConstantBufferView(1, view_at), list->SetComputeRootShaderResourceView(2, given_at);
+                list->SetComputeRootUnorderedAccessView(3, said->GetGPUVirtualAddress()), list->SetComputeRootUnorderedAccessView(4, sums->GetGPUVirtualAddress());
+            }
+        };
+        if (work) {
+            canvas.begin(list);
+            list->SetGraphicsRootSignature(root), list->SetPipelineState(work == 2 ? through : plain);
+            list->SetGraphicsRoot32BitConstants(0, 4, start, 0);
+            list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+            list->IASetVertexBuffers(0, 1, &corners_now), list->IASetIndexBuffer(&order_now);
+        } else {
+            list->SetComputeRootSignature(root), list->SetPipelineState(compute);
+            list->SetComputeRoot32BitConstants(0, 4, start, 0);
+        }
+        set_views();
+        list->ExecuteIndirect(signature, max_count, from, 0, limit < 0 ? NULL : count, limit < 0 ? 0 : 4);
+        set_views();
+        if (work && vertices_changed) list->SetGraphicsRoot32BitConstant(0, 60, 0); // 看顶点缓冲还在不在，画在第 60 格
+        if (work) list->DrawInstanced(6, 1, 0, 0);
+        else {
+            D3D12_RESOURCE_BARRIER wait = {};
+            wait.Type = D3D12_RESOURCE_BARRIER_TYPE_UAV;
+            list->ResourceBarrier(1, &wait);
+            list->Dispatch(1, 7, 1);
+        }
+        if (work) canvas.end(list);
+        else {
+            barrier(list, said, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_SOURCE), barrier(list, sums, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_SOURCE);
+            list->CopyBufferRegion(readback, 0, said, 0, 4096), list->CopyBufferRegion(readback, 4096, sums, 0, 4096);
+        }
+        const HRESULT closed = list->Close();
+        const DWORD waited = SUCCEEDED(closed) ? gpu.run(list) : 1;
+        std::string text;
+        char part[160];
+        if (SUCCEEDED(closed) && !waited && work) {
+            BYTE *bytes = NULL;
+            if (FAILED(canvas.readback->Map(0, NULL, (void **)&bytes))) return line(title.c_str(), "map failed");
+            for (UINT cell = 0; cell < 64; cell++) {
+                const auto pixel = [&](UINT in) { return bytes + (cell / 8 * 8 + in) * canvas.footprint.Footprint.RowPitch + (cell % 8 * 8 + in) * 4; };
+                const BYTE *a = pixel(2), *b = pixel(5); // 两个三角形各看一个像素
+                if (!(a[0] | a[1] | a[2] | b[0] | b[1] | b[2])) continue;
+                snprintf(part, sizeof part, " %u:%u,%u,%u,%u%s", cell, a[0], a[1], a[2], a[3], memcmp(a, b, 4) ? " half" : "");
+                text += part;
+            }
+            canvas.readback->Unmap(0, NULL);
+        } else if (SUCCEEDED(closed) && !waited) {
+            UINT32 *words = NULL;
+            if (FAILED(readback->Map(0, NULL, (void **)&words))) return line(title.c_str(), "map failed");
+            std::vector<std::string> all;
+            for (UINT i = 0; i < words[0] && i < 60; i++) {
+                const UINT32 *w = words + 8 + i * 8;
+                snprintf(part, sizeof part, " (%u,%u,%u,%u %u %u %u,%u)", w[0], w[1], w[2], w[3], w[4], w[5], w[6], w[7]);
+                all.push_back(part);
+            }
+            std::sort(all.begin(), all.end()); // 几次算之间没有隔屏障，谁先记不一定
+            for (const std::string &one : all) text += one;
+            snprintf(part, sizeof part, " sums=%u,%u,%u", words[1024], words[1024 + 64], words[1024 + 128]);
+            text += part;
+            readback->Unmap(0, NULL);
+        }
+        line(title.c_str(), "close=%08lx wait=%lu%s removed=%08lx", closed, waited, text.c_str(), device->GetDeviceRemovedReason());
+    };
+    const auto both = [&](const char *name, int work, const std::vector<Arg> &args, UINT stride, const Words &commands, UINT max_count, int limit) {
+        for (int copied = 0; copied < 2; copied++) play(name, work, args, stride, commands, max_count, limit, copied);
+    };
+
+    Words w;
+    for (UINT i = 0; i < 3; i++) add(w, { 1 + i, 20 + i, 1 + i, 1, 1, 0xdead }); // 第 1、2 个根常量，再算 1 + i 组；末尾空 4 字节
+    both("args_constant_dispatch", 0, { constant(0, 1, 2), dispatch }, 24, w, 3, -1);
+    both("args_constant_dispatch_count", 0, { constant(0, 1, 2), dispatch }, 24, w, 3, 2);
+    both("args_constant_dispatch_zero", 0, { constant(0, 1, 2), dispatch }, 24, w, 3, 0);
+    w.clear();
+    for (UINT i = 0; i < 3; i++) address(w, view_at + 256 * (i + 1)), address(w, given_at + 16 * (i + 1)), add(w, { 1, 1 + i, 1 });
+    both("args_views_dispatch", 0, { cbv, srv, dispatch }, 28, w, 3, -1);
+    w.clear();
+    for (UINT i = 0; i < 3; i++) add(w, { i * 3, i }), add(w, { 1, 1, 1 });
+    both("args_apart_dispatch", 0, { constant(0, 0, 1), constant(0, 3, 1), dispatch }, 20, w, 3, -1);
+    w.clear();
+    for (UINT i = 0; i < 3; i++) add(w, { 1 + i * 2, 100 + i, 6, i == 2 ? 2u : 1u, 6 * i, 0 }); // 第三条画两个实例；顶点从第几份起
+    both("args_constant_draw", 1, { constant(0, 0, 2), draw }, 24, w, 3, -1);
+    both("args_constant_draw_count", 1, { constant(0, 0, 2), draw }, 24, w, 3, 1);
+    both("args_constant_gs", 2, { constant(0, 0, 2), draw }, 24, w, 3, -1);
+    w.clear();
+    for (UINT i = 0; i < 3; i++) add(w, { 10 + i }), address(w, view_at + 256 * (i + 1)), address(w, given_at + 16 * (i + 1)), add(w, { 6, 1, 0, 6 * i, 0 });
+    both("args_views_indexed", 1, { constant(0, 0, 1), cbv, srv, indexed }, 40, w, 3, -1);
+    both("args_views_indexed_gs", 2, { constant(0, 0, 1), cbv, srv, indexed }, 40, w, 3, 2);
+    w.clear();
+    for (UINT i = 0; i < 3; i++) {
+        const D3D12_VERTEX_BUFFER_VIEW v = vertex_view(i == 1 ? 1 : 0);
+        const D3D12_INDEX_BUFFER_VIEW n = index_view(i);
+        address(w, v.BufferLocation), add(w, { i == 1 ? 144u : v.SizeInBytes, v.StrideInBytes }), address(w, n.BufferLocation), add(w, { n.SizeInBytes, (UINT32)n.Format }), add(w, { 20 + i, 6, 1, 0, 0, 0 });
+    }
+    both("args_buffers_indexed", 1, { vertex(0), index, constant(0, 0, 1), indexed }, 56, w, 3, -1);
+    both("args_buffers_indexed_gs", 2, { vertex(0), index, constant(0, 0, 1), indexed }, 56, w, 3, -1);
+    w.clear();
+    for (UINT i = 0; i < 2; i++) add(w, { 6, 1, 6 * i, 0 });
+    both("args_plain_gs", 2, { draw }, 16, w, 2, -1);
+}
+
 #include "old.h"
 
 int main(int argc, char **argv)
@@ -14041,6 +14308,7 @@ int main(int argc, char **argv)
     cross_targets(device);
     strip_cuts(device);
     fresh_textures(device);
+    indirect_args(device);
     many_conditions(device);
     many_passes(device);
     many_bundles(device);
