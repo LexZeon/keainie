@@ -3179,6 +3179,26 @@ static void swap_chain(ID3D12Device *device, IDXGIFactory4 *factory)
     }
     line("swap_present", "pixel=%u,%u,%u,%u present=%08lx index=%u test=%08lx index_test=%u again=%08lx index_again=%u", pixel[0], pixel[1], pixel[2], pixel[3],
          hr_present, index_present, hr_test, index_test, hr_again, index_again);
+    // 数交了几回、问上一回什么时候上的屏、交代 HDR 的亮度
+    {
+        UINT last = 99, last_test = 99, last_again = 99;
+        DXGI_FRAME_STATISTICS stats = {};
+        const HRESULT hr_last = chain->GetLastPresentCount(&last);
+        chain->Present(0, DXGI_PRESENT_TEST), chain->GetLastPresentCount(&last_test);
+        chain->Present(0, 0), chain->Present(0, 0), chain->GetLastPresentCount(&last_again);
+        const HRESULT hr_stats = chain->GetFrameStatistics(&stats);
+        line("swap_counts", "%08lx %u test=%u again=%u", hr_last, last, last_test, last_again);
+        line("info_swap_stats", "%08lx count=%u refresh=%u sync=%u qpc=%d gpu=%d", hr_stats, stats.PresentCount, stats.PresentRefreshCount, stats.SyncRefreshCount, stats.SyncQPCTime.QuadPart != 0, stats.SyncGPUTime.QuadPart != 0);
+        IDXGISwapChain4 *chain4 = NULL;
+        if (SUCCEEDED(chain->QueryInterface(IID_PPV_ARGS(&chain4)))) {
+            DXGI_HDR_METADATA_HDR10 hdr = { { 34000, 16000 }, { 13250, 34500 }, { 7500, 3000 }, { 15635, 16450 }, 1000, 1, 800, 400 };
+            const HRESULT none = chain4->SetHDRMetaData(DXGI_HDR_METADATA_TYPE_NONE, 0, NULL), none_size = chain4->SetHDRMetaData(DXGI_HDR_METADATA_TYPE_NONE, sizeof hdr, &hdr), good = chain4->SetHDRMetaData(DXGI_HDR_METADATA_TYPE_HDR10, sizeof hdr, &hdr),
+                          less = chain4->SetHDRMetaData(DXGI_HDR_METADATA_TYPE_HDR10, sizeof hdr - 4, &hdr), more = chain4->SetHDRMetaData(DXGI_HDR_METADATA_TYPE_HDR10, sizeof hdr + 4, &hdr), null = chain4->SetHDRMetaData(DXGI_HDR_METADATA_TYPE_HDR10, sizeof hdr, NULL),
+                          strange = chain4->SetHDRMetaData((DXGI_HDR_METADATA_TYPE)7, sizeof hdr, &hdr);
+            line("swap_hdr", "none=%08lx none_size=%08lx hdr10=%08lx less=%08lx more=%08lx null=%08lx strange=%08lx", none, none_size, good, less, more, null, strange);
+            chain4->Release();
+        }
+    }
 
     // 改大小：还拿着缓冲时、放掉以后
     HRESULT hr_busy = chain->ResizeBuffers(0, 100, 50, DXGI_FORMAT_UNKNOWN, 0);
@@ -15274,6 +15294,407 @@ static void indirect_args(ID3D12Device *device)
 
 #include "old.h"
 
+// ---- 引擎一开门常碰的几样：根签名读回来、管线库、管线自带的缓存、一次等几个围栏 ----
+static std::string root_text(const D3D12_VERSIONED_ROOT_SIGNATURE_DESC *all)
+{
+    if (!all) return "nothing";
+    std::string said;
+    char part[256];
+    const auto put = [&](const char *format, auto... values) { snprintf(part, sizeof part, format, values...), said += part; };
+    const auto samplers = [&](UINT count, const D3D12_STATIC_SAMPLER_DESC *at, UINT flags) {
+        for (UINT i = 0; i < count; i++)
+            put(" s(%x %d%d%d %g %u %d %d %g %g %u:%u %d)", at[i].Filter, at[i].AddressU, at[i].AddressV, at[i].AddressW, at[i].MipLODBias, at[i].MaxAnisotropy, at[i].ComparisonFunc, at[i].BorderColor, at[i].MinLOD, at[i].MaxLOD,
+                at[i].ShaderRegister, at[i].RegisterSpace, at[i].ShaderVisibility);
+        put(" flags=%x", flags);
+    };
+    put("v%d", all->Version);
+    if (all->Version == D3D_ROOT_SIGNATURE_VERSION_1) {
+        const D3D12_ROOT_SIGNATURE_DESC &d = all->Desc_1_0;
+        for (UINT i = 0; i < d.NumParameters; i++) {
+            const D3D12_ROOT_PARAMETER &p = d.pParameters[i];
+            put(" p%d@%d", p.ParameterType, p.ShaderVisibility);
+            if (p.ParameterType == D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE)
+                for (UINT k = 0; k < p.DescriptorTable.NumDescriptorRanges; k++) {
+                    const D3D12_DESCRIPTOR_RANGE &r = p.DescriptorTable.pDescriptorRanges[k];
+                    put("[%d %u %u:%u +%d]", r.RangeType, r.NumDescriptors, r.BaseShaderRegister, r.RegisterSpace, (int)r.OffsetInDescriptorsFromTableStart);
+                }
+            else if (p.ParameterType == D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS) put("[%u:%u x%u]", p.Constants.ShaderRegister, p.Constants.RegisterSpace, p.Constants.Num32BitValues);
+            else put("[%u:%u]", p.Descriptor.ShaderRegister, p.Descriptor.RegisterSpace);
+        }
+        samplers(d.NumStaticSamplers, d.pStaticSamplers, d.Flags);
+    } else {
+        const D3D12_ROOT_SIGNATURE_DESC1 &d = all->Desc_1_1;
+        for (UINT i = 0; i < d.NumParameters; i++) {
+            const D3D12_ROOT_PARAMETER1 &p = d.pParameters[i];
+            put(" p%d@%d", p.ParameterType, p.ShaderVisibility);
+            if (p.ParameterType == D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE)
+                for (UINT k = 0; k < p.DescriptorTable.NumDescriptorRanges; k++) {
+                    const D3D12_DESCRIPTOR_RANGE1 &r = p.DescriptorTable.pDescriptorRanges[k];
+                    put("[%d %u %u:%u +%d f%x]", r.RangeType, r.NumDescriptors, r.BaseShaderRegister, r.RegisterSpace, (int)r.OffsetInDescriptorsFromTableStart, r.Flags);
+                }
+            else if (p.ParameterType == D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS) put("[%u:%u x%u]", p.Constants.ShaderRegister, p.Constants.RegisterSpace, p.Constants.Num32BitValues);
+            else put("[%u:%u f%x]", p.Descriptor.ShaderRegister, p.Descriptor.RegisterSpace, p.Descriptor.Flags);
+        }
+        samplers(d.NumStaticSamplers, d.pStaticSamplers, d.Flags);
+    }
+    return said;
+}
+static void root_back(void)
+{
+    // 每种参数、每种范围都有；范围和根描述符的 1.1 标志各种各样，采样器的数都不是默认的
+    D3D12_DESCRIPTOR_RANGE1 ranges[5] = {
+        { D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 4, 1, 2, D3D12_DESCRIPTOR_RANGE_FLAG_DATA_STATIC, 3 },
+        { D3D12_DESCRIPTOR_RANGE_TYPE_CBV, 2, 5, 0, D3D12_DESCRIPTOR_RANGE_FLAG_NONE, D3D12_DESCRIPTOR_RANGE_OFFSET_APPEND },
+        { D3D12_DESCRIPTOR_RANGE_TYPE_UAV, UINT_MAX, 7, 1, D3D12_DESCRIPTOR_RANGE_FLAG_DESCRIPTORS_VOLATILE, D3D12_DESCRIPTOR_RANGE_OFFSET_APPEND },
+        { D3D12_DESCRIPTOR_RANGE_TYPE_SAMPLER, 3, 0, 0, D3D12_DESCRIPTOR_RANGE_FLAG_NONE, 0 },
+        { D3D12_DESCRIPTOR_RANGE_TYPE_SAMPLER, 1, 9, 4, D3D12_DESCRIPTOR_RANGE_FLAG_DESCRIPTORS_VOLATILE, 5 },
+    };
+    D3D12_ROOT_PARAMETER1 params[6] = {};
+    params[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE, params[0].DescriptorTable = { 3, ranges }, params[0].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
+    params[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS, params[1].Constants = { 1, 3, 7 }, params[1].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
+    params[2].ParameterType = D3D12_ROOT_PARAMETER_TYPE_CBV, params[2].Descriptor = { 2, 0, D3D12_ROOT_DESCRIPTOR_FLAG_DATA_STATIC }, params[2].ShaderVisibility = D3D12_SHADER_VISIBILITY_VERTEX;
+    params[3].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE, params[3].DescriptorTable = { 2, ranges + 3 }, params[3].ShaderVisibility = D3D12_SHADER_VISIBILITY_GEOMETRY;
+    params[4].ParameterType = D3D12_ROOT_PARAMETER_TYPE_SRV, params[4].Descriptor = { 30, 6, D3D12_ROOT_DESCRIPTOR_FLAG_NONE }, params[4].ShaderVisibility = D3D12_SHADER_VISIBILITY_HULL;
+    params[5].ParameterType = D3D12_ROOT_PARAMETER_TYPE_UAV, params[5].Descriptor = { 40, 0, D3D12_ROOT_DESCRIPTOR_FLAG_DATA_VOLATILE }, params[5].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
+    D3D12_STATIC_SAMPLER_DESC samplers[2] = {
+        { D3D12_FILTER_ANISOTROPIC, D3D12_TEXTURE_ADDRESS_MODE_WRAP, D3D12_TEXTURE_ADDRESS_MODE_CLAMP, D3D12_TEXTURE_ADDRESS_MODE_BORDER, -1.5f, 7, D3D12_COMPARISON_FUNC_NEVER, D3D12_STATIC_BORDER_COLOR_OPAQUE_WHITE, 0.5f, 9, 20, 0, D3D12_SHADER_VISIBILITY_PIXEL },
+        { D3D12_FILTER_COMPARISON_MIN_MAG_MIP_LINEAR, D3D12_TEXTURE_ADDRESS_MODE_MIRROR, D3D12_TEXTURE_ADDRESS_MODE_WRAP, D3D12_TEXTURE_ADDRESS_MODE_WRAP, 0, 1, D3D12_COMPARISON_FUNC_LESS, D3D12_STATIC_BORDER_COLOR_TRANSPARENT_BLACK, 0, D3D12_FLOAT32_MAX, 21, 8, D3D12_SHADER_VISIBILITY_ALL },
+    };
+    D3D12_VERSIONED_ROOT_SIGNATURE_DESC versioned = {};
+    versioned.Version = D3D_ROOT_SIGNATURE_VERSION_1_1;
+    versioned.Desc_1_1 = { 6, params, 2, samplers, D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT | D3D12_ROOT_SIGNATURE_FLAG_DENY_DOMAIN_SHADER_ROOT_ACCESS };
+    // 1.0 的
+    D3D12_DESCRIPTOR_RANGE ranges0[2] = { { D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 4, 1, 2, 3 }, { D3D12_DESCRIPTOR_RANGE_TYPE_SAMPLER, 2, 0, 0, D3D12_DESCRIPTOR_RANGE_OFFSET_APPEND } };
+    D3D12_ROOT_PARAMETER params0[4] = {};
+    params0[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE, params0[0].DescriptorTable = { 1, ranges0 };
+    params0[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE, params0[1].DescriptorTable = { 1, ranges0 + 1 }, params0[1].ShaderVisibility = D3D12_SHADER_VISIBILITY_DOMAIN;
+    params0[2].ParameterType = D3D12_ROOT_PARAMETER_TYPE_UAV, params0[2].Descriptor = { 3, 1 };
+    params0[3].ParameterType = D3D12_ROOT_PARAMETER_TYPE_CBV, params0[3].Descriptor = { 0, 0 };
+    const D3D12_ROOT_SIGNATURE_DESC old = { 4, params0, 1, samplers + 1, D3D12_ROOT_SIGNATURE_FLAG_NONE };
+    ID3DBlob *blobs[3] = {}, *errors = NULL;
+    D3D12SerializeRootSignature(&old, D3D_ROOT_SIGNATURE_VERSION_1, &blobs[0], &errors);
+    if (errors) errors->Release(), errors = NULL;
+    D3D12SerializeVersionedRootSignature(&versioned, &blobs[1], &errors);
+    if (errors) errors->Release(), errors = NULL;
+    const D3D12_ROOT_SIGNATURE_DESC none = {};
+    D3D12SerializeRootSignature(&none, D3D_ROOT_SIGNATURE_VERSION_1, &blobs[2], &errors);
+    if (errors) errors->Release(), errors = NULL;
+    static const char *const names[] = { "v10", "v11", "empty", "shader" };
+    for (int i = 0; i < 4; i++) {
+        const void *data = i == 3 ? (const void *)vs_strip_dxil : blobs[i] ? blobs[i]->GetBufferPointer() : NULL; // 着色器里带着根签名的也行
+        const SIZE_T size = i == 3 ? sizeof vs_strip_dxil : blobs[i] ? blobs[i]->GetBufferSize() : 0;
+        ID3D12RootSignatureDeserializer *plain = NULL;
+        ID3D12VersionedRootSignatureDeserializer *more = NULL;
+        HRESULT hr = D3D12CreateRootSignatureDeserializer(data, size, IID_PPV_ARGS(&plain));
+        std::string said = "nothing";
+        if (plain) {
+            D3D12_VERSIONED_ROOT_SIGNATURE_DESC wrap = {};
+            wrap.Version = D3D_ROOT_SIGNATURE_VERSION_1;
+            const D3D12_ROOT_SIGNATURE_DESC *got = plain->GetRootSignatureDesc();
+            if (got) wrap.Desc_1_0 = *got, said = root_text(&wrap);
+            said += got == plain->GetRootSignatureDesc() ? " same" : " differs";
+            plain->Release();
+        }
+        line((std::string("root_back_") + names[i]).c_str(), "%08lx %s", hr, said.c_str());
+        hr = D3D12CreateVersionedRootSignatureDeserializer(data, size, IID_PPV_ARGS(&more));
+        line((std::string("root_back_versioned_") + names[i]).c_str(), "%08lx %s", hr, more ? root_text(more->GetUnconvertedRootSignatureDesc()).c_str() : "nothing");
+        if (!more) continue;
+        for (int v = 1; v <= 2; v++) {
+            const D3D12_VERSIONED_ROOT_SIGNATURE_DESC *got = NULL, *again = NULL;
+            hr = more->GetRootSignatureDescAtVersion((D3D_ROOT_SIGNATURE_VERSION)v, &got);
+            more->GetRootSignatureDescAtVersion((D3D_ROOT_SIGNATURE_VERSION)v, &again);
+            line((std::string("root_back_as_1") + (v == 1 ? "0_" : "1_") + names[i]).c_str(), "%08lx %s %s%s", hr, root_text(got).c_str(), got == again ? "same" : "differs", got == more->GetUnconvertedRootSignatureDesc() ? " itself" : "");
+        }
+        const D3D12_VERSIONED_ROOT_SIGNATURE_DESC *got = (const D3D12_VERSIONED_ROOT_SIGNATURE_DESC *)1;
+        hr = more->GetRootSignatureDescAtVersion((D3D_ROOT_SIGNATURE_VERSION)9, &got);
+        line((std::string("root_back_as_9_") + names[i]).c_str(), "%08lx %d", hr, got == NULL ? 0 : got == (const D3D12_VERSIONED_ROOT_SIGNATURE_DESC *)1 ? 1 : 2);
+        more->Release();
+    }
+    if (blobs[1]) { // 坏的：少几个字节、校验和不对、不是根签名、接口问错了、要的地方是空的
+        const BYTE *data = (const BYTE *)blobs[1]->GetBufferPointer();
+        const SIZE_T size = blobs[1]->GetBufferSize();
+        std::vector<BYTE> bad(data, data + size);
+        bad[size - 1] ^= 1;
+        IUnknown *out[8] = {};
+        HRESULT hr[8];
+        hr[0] = D3D12CreateRootSignatureDeserializer(data, size - 4, IID_ID3D12RootSignatureDeserializer, (void **)&out[0]);
+        hr[1] = D3D12CreateRootSignatureDeserializer(bad.data(), size, IID_ID3D12RootSignatureDeserializer, (void **)&out[1]);
+        hr[2] = D3D12CreateRootSignatureDeserializer(ps_strip_dxil + 4, sizeof ps_strip_dxil - 4, IID_ID3D12RootSignatureDeserializer, (void **)&out[2]);
+        hr[3] = D3D12CreateRootSignatureDeserializer(data, size, IID_ID3D12VersionedRootSignatureDeserializer, (void **)&out[3]);
+        hr[4] = D3D12CreateVersionedRootSignatureDeserializer(data, size, IID_ID3D12RootSignatureDeserializer, (void **)&out[4]);
+        hr[5] = D3D12CreateRootSignatureDeserializer(data, size, __uuidof(IUnknown), (void **)&out[5]);
+        hr[6] = D3D12CreateVersionedRootSignatureDeserializer(bad.data(), size, IID_ID3D12VersionedRootSignatureDeserializer, (void **)&out[6]);
+        hr[7] = D3D12CreateRootSignatureDeserializer(data, size, IID_ID3D12RootSignatureDeserializer, NULL);
+        line("root_back_bad", "%08lx/%d %08lx/%d %08lx/%d %08lx/%d %08lx/%d %08lx/%d %08lx/%d %08lx", hr[0], !!out[0], hr[1], !!out[1], hr[2], !!out[2], hr[3], !!out[3], hr[4], !!out[4], hr[5], !!out[5], hr[6], !!out[6], hr[7]);
+        for (IUnknown *each : out)
+            if (each) each->Release();
+    }
+    for (ID3DBlob *blob : blobs)
+        if (blob) blob->Release();
+}
+
+static void pipeline_library(ID3D12Device *device)
+{
+    UseKept keep;
+    ID3D12Device1 *device1 = NULL;
+    if (FAILED(device->QueryInterface(IID_PPV_ARGS(&device1))) || !keep(device1)) return line("library", "no device1");
+    ID3D12RootSignature *root = NULL;
+    if (FAILED(device->CreateRootSignature(0, vs_strip_dxil, sizeof vs_strip_dxil, IID_PPV_ARGS(&root))) || !keep(root)) return line("library", "setup failed");
+    const D3D12_INPUT_ELEMENT_DESC element = { "NUMBER", 0, DXGI_FORMAT_R32_UINT, 0, 0, D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0 };
+    D3D12_GRAPHICS_PIPELINE_STATE_DESC pso = use_drawing(root, { vs_strip_dxil, sizeof vs_strip_dxil }, { ps_strip_dxil, sizeof ps_strip_dxil }, DXGI_FORMAT_R32G32_UINT);
+    pso.InputLayout = { &element, 1 };
+    pso.GS = { gs_strip_dxil, sizeof gs_strip_dxil };
+    D3D12_GRAPHICS_PIPELINE_STATE_DESC other = pso;
+    other.RasterizerState.CullMode = D3D12_CULL_MODE_BACK;
+    D3D12_GRAPHICS_PIPELINE_STATE_DESC wrong = pso; // 本来就建不成的
+    wrong.PS = {};
+    wrong.VS = {};
+    // 管线自带的缓存
+    ID3D12PipelineState *first = NULL, *second = NULL;
+    HRESULT hr = device->CreateGraphicsPipelineState(&pso, IID_PPV_ARGS(&first));
+    keep(first);
+    ID3DBlob *cached = NULL, *cached_again = NULL;
+    HRESULT hr_blob = first ? first->GetCachedBlob(&cached) : E_FAIL, hr_blob_again = first ? first->GetCachedBlob(&cached_again) : E_FAIL;
+    keep(cached), keep(cached_again);
+    const bool alike = cached && cached_again && cached->GetBufferSize() == cached_again->GetBufferSize() && !memcmp(cached->GetBufferPointer(), cached_again->GetBufferPointer(), cached->GetBufferSize());
+    line("cached_blob", "%08lx %08lx some=%d again=%08lx alike=%d other=%d", hr, hr_blob, cached && cached->GetBufferSize() > 0, hr_blob_again, alike, cached != cached_again);
+    line("info_cached_blob", "%u bytes", cached ? (UINT)cached->GetBufferSize() : 0);
+    if (cached) {
+        const auto with = [&](D3D12_GRAPHICS_PIPELINE_STATE_DESC desc, const void *data, SIZE_T size) {
+            desc.CachedPSO = { data, size };
+            ID3D12PipelineState *made = NULL;
+            const HRESULT result = device->CreateGraphicsPipelineState(&desc, IID_PPV_ARGS(&made));
+            if (made) made->Release();
+            return result;
+        };
+        const BYTE *data = (const BYTE *)cached->GetBufferPointer();
+        const SIZE_T size = cached->GetBufferSize();
+        std::vector<BYTE> bad(data, data + size), junk(64, 0x5a);
+        bad[size - 1] ^= 1;
+        const HRESULT same = with(pso, data, size), changed = with(other, data, size), cut = with(pso, data, size / 2), flipped = with(pso, bad.data(), size), rubbish = with(pso, junk.data(), junk.size()),
+                      empty = with(pso, data, 0), nowhere = with(pso, NULL, 16);
+        line("cached_blob_use", "same=%08lx changed=%08lx cut=%08lx junk=%08lx empty=%08lx null=%08lx", same, changed, cut, rubbish, empty, nowhere);
+        line("info_cached_blob_flipped", "%08lx", flipped);
+    }
+    // 管线库
+    ID3D12PipelineLibrary *library = NULL, *none = (ID3D12PipelineLibrary *)1;
+    std::vector<BYTE> junk(256, 0x5a);
+    hr = device1->CreatePipelineLibrary(NULL, 0, IID_PPV_ARGS(&library));
+    keep(library);
+    const HRESULT hr_ask = device1->CreatePipelineLibrary(NULL, 0, IID_ID3D12PipelineLibrary, NULL), hr_junk = device1->CreatePipelineLibrary(junk.data(), junk.size(), IID_PPV_ARGS(&none)),
+                  hr_null = device1->CreatePipelineLibrary(NULL, 16, IID_ID3D12PipelineLibrary, NULL);
+    line("library_make", "%08lx ask=%08lx junk=%08lx/%d null=%08lx", hr, hr_ask, hr_junk, none ? none == (ID3D12PipelineLibrary *)1 ? 1 : 2 : 0, hr_null);
+    if (!library) return;
+    void *faces[5] = {};
+    HRESULT asked[5];
+    static const IID *const wanted[] = { &IID_ID3D12PipelineLibrary1, &IID_ID3D12DeviceChild, &IID_ID3D12Object, &IID_ID3D12Pageable, &__uuidof(IUnknown) };
+    for (int i = 0; i < 5; i++) {
+        asked[i] = library->QueryInterface(*wanted[i], &faces[i]);
+        if (faces[i]) ((IUnknown *)faces[i])->Release();
+    }
+    ID3D12Device *from = NULL;
+    const HRESULT hr_from = library->GetDevice(IID_PPV_ARGS(&from));
+    line("library_faces", "library1=%08lx child=%08lx object=%08lx pageable=%08lx unknown=%08lx device=%08lx/%d name=%08lx", asked[0], asked[1], asked[2], asked[3], asked[4], hr_from, from == device, library->SetName(L"library"));
+    if (from) from->Release();
+    const SIZE_T bare = library->GetSerializedSize();
+    device->CreateGraphicsPipelineState(&other, IID_PPV_ARGS(&second));
+    keep(second);
+    const HRESULT hr_store = library->StorePipeline(L"first", first), hr_twice = library->StorePipeline(L"first", first), hr_taken = library->StorePipeline(L"first", second), hr_alias = library->StorePipeline(L"alias", first),
+                  hr_second = library->StorePipeline(L"second", second), hr_case = library->StorePipeline(L"FIRST", second);
+    line("library_store", "%08lx twice=%08lx taken=%08lx alias=%08lx second=%08lx case=%08lx", hr_store, hr_twice, hr_taken, hr_alias, hr_second, hr_case);
+    const auto load = [&](ID3D12PipelineLibrary *where, const wchar_t *name, const D3D12_GRAPHICS_PIPELINE_STATE_DESC &desc, ID3D12PipelineState **out) {
+        *out = (ID3D12PipelineState *)1;
+        const HRESULT result = where->LoadGraphicsPipeline(name, &desc, IID_PPV_ARGS(out));
+        if (*out == (ID3D12PipelineState *)1) *out = NULL;
+        else keep(*out);
+        return result;
+    };
+    const auto loads = [&](const char *what, ID3D12PipelineLibrary *where) {
+        ID3D12PipelineState *got[6] = {};
+        const HRESULT same = load(where, L"first", pso, &got[0]), again = load(where, L"first", pso, &got[1]), alias = load(where, L"alias", pso, &got[2]), changed = load(where, L"first", other, &got[3]), missing = load(where, L"nobody", pso, &got[4]),
+                      upper = load(where, L"FIRST", other, &got[5]);
+        D3D12_COMPUTE_PIPELINE_STATE_DESC compute = {};
+        compute.pRootSignature = root;
+        ID3D12PipelineState *none_such = NULL;
+        const HRESULT kind = where->LoadComputePipeline(L"first", &compute, IID_PPV_ARGS(&none_such));
+        keep(none_such);
+        line(what, "same=%08lx/%d again=%08lx/%d alias=%08lx/%d changed=%08lx/%d missing=%08lx/%d upper=%08lx/%d compute=%08lx is_first=%d is_same=%d", same, !!got[0], again, !!got[1], alias, !!got[2], changed, !!got[3], missing, !!got[4], upper, !!got[5], kind,
+             got[0] == first, got[0] == got[1]);
+        return got[0];
+    };
+    ID3D12PipelineState *loaded = loads("library_load", library);
+    // 描述里只改一样，还认不认得是同一条；拿不到的时候碰不碰程序给的地方；没有名字的；库自己留不留着
+    ID3D12PipelineLibrary *own = NULL;
+    if (SUCCEEDED(device1->CreatePipelineLibrary(NULL, 0, IID_PPV_ARGS(&own))) && keep(own)) {
+        D3D12_GRAPHICS_PIPELINE_STATE_DESC base = pso;
+        base.GS = {};
+        base.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
+        ID3D12PipelineState *third = NULL;
+        hr = device->CreateGraphicsPipelineState(&base, IID_PPV_ARGS(&third));
+        const HRESULT hr_put = third ? own->StorePipeline(L"base", third) : E_FAIL, hr_nameless = third ? own->StorePipeline(NULL, third) : E_FAIL;
+        line("library_own", "%08lx %08lx nameless=%08lx", hr, hr_put, hr_nameless);
+        const D3D12_INPUT_ELEMENT_DESC lower = { "number", 0, DXGI_FORMAT_R32_UINT, 0, 0, D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0 };
+        ID3D12RootSignature *twin = NULL;
+        device->CreateRootSignature(0, vs_strip_dxil, sizeof vs_strip_dxil, IID_PPV_ARGS(&twin));
+        keep(twin);
+        static const char *const names[] = { "nothing", "multisample", "aa_line", "conservative", "logic_op", "node", "blend_unused", "stencil_unused", "depth_unused", "sample_mask", "write_mask", "depth_bias", "semantic_case", "root_twin", "strip_cut", "depth_clip", "topology", "independent" };
+        for (UINT i = 0; i < sizeof names / sizeof *names; i++) {
+            D3D12_GRAPHICS_PIPELINE_STATE_DESC one = base;
+            switch (i) {
+            case 1: one.RasterizerState.MultisampleEnable = !one.RasterizerState.MultisampleEnable; break;
+            case 2: one.RasterizerState.AntialiasedLineEnable = !one.RasterizerState.AntialiasedLineEnable; break;
+            case 3: one.RasterizerState.ConservativeRaster = D3D12_CONSERVATIVE_RASTERIZATION_MODE_ON; break;
+            case 4: one.BlendState.RenderTarget[0].LogicOp = D3D12_LOGIC_OP_XOR; break;
+            case 5: one.NodeMask = 1; break;
+            case 6: one.BlendState.RenderTarget[0].SrcBlend = D3D12_BLEND_SRC_ALPHA; break;
+            case 7: one.DepthStencilState.StencilReadMask ^= 0x0f; break;
+            case 8: one.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_GREATER; break;
+            case 9: one.SampleMask ^= 2; break;
+            case 10: one.BlendState.RenderTarget[0].RenderTargetWriteMask ^= 8; break;
+            case 11: one.RasterizerState.DepthBias = 3; break;
+            case 12: one.InputLayout = { &lower, 1 }; break;
+            case 13: one.pRootSignature = twin; break;
+            case 14: one.IBStripCutValue = D3D12_INDEX_BUFFER_STRIP_CUT_VALUE_0xFFFF; break;
+            case 15: one.RasterizerState.DepthClipEnable = !one.RasterizerState.DepthClipEnable; break;
+            case 16: one.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_LINE; break;
+            case 17: one.BlendState.IndependentBlendEnable = !one.BlendState.IndependentBlendEnable; break;
+            }
+            ID3D12PipelineState *made = NULL, *got = (ID3D12PipelineState *)1;
+            const HRESULT hr_made = device->CreateGraphicsPipelineState(&one, IID_PPV_ARGS(&made));
+            if (made) made->Release();
+            const HRESULT hr_got = own->LoadGraphicsPipeline(L"base", &one, IID_PPV_ARGS(&got));
+            char what[64];
+            snprintf(what, sizeof what, "library_changed_%s", names[i]);
+            line(what, "makes=%08lx loads=%08lx out=%d", hr_made, hr_got, !got ? 0 : got == (ID3D12PipelineState *)1 ? 1 : 2);
+            if (got && got != (ID3D12PipelineState *)1) got->Release();
+        }
+        ID3D12PipelineState *nobody = (ID3D12PipelineState *)1, *kind = (ID3D12PipelineState *)1;
+        D3D12_COMPUTE_PIPELINE_STATE_DESC compute = {};
+        compute.pRootSignature = root;
+        const HRESULT hr_nobody = own->LoadGraphicsPipeline(L"nobody", &base, IID_PPV_ARGS(&nobody)), hr_kind = own->LoadComputePipeline(L"base", &compute, IID_PPV_ARGS(&kind));
+        line("library_out", "nobody=%08lx/%d kind=%08lx/%d", hr_nobody, nobody == (ID3D12PipelineState *)1, hr_kind, kind == (ID3D12PipelineState *)1);
+        // 程序都放掉了再拿：拿得到，能不能用另说。引用数只当线索
+        const ULONG left = third ? third->Release() : 99;
+        ID3D12PipelineState *late = NULL;
+        const HRESULT hr_late = own->LoadGraphicsPipeline(L"base", &base, IID_PPV_ARGS(&late));
+        const ULONG left_late = late ? late->Release() : 99;
+        line("library_late", "%08lx left=%lu then=%lu", hr_late, left, left_late);
+    }
+    const SIZE_T size = library->GetSerializedSize();
+    std::vector<BYTE> kept(size + 64, 0xcd);
+    const HRESULT hr_small = library->Serialize(kept.data(), size - 1), hr_exact = library->Serialize(kept.data(), size);
+    const bool over = kept[size] != 0xcd;
+    const HRESULT hr_roomy = library->Serialize(kept.data(), size + 64);
+    line("library_keep", "bare=%d grew=%d small=%08lx exact=%08lx over=%d roomy=%08lx", bare > 0, size > bare, hr_small, hr_exact, over, hr_roomy);
+    line("info_library_keep", "bare=%u full=%u", (UINT)bare, (UINT)size);
+    ID3D12PipelineLibrary *back = NULL, *cut = NULL, *longer = NULL;
+    const HRESULT hr_back = device1->CreatePipelineLibrary(kept.data(), size, IID_PPV_ARGS(&back)), hr_cut = device1->CreatePipelineLibrary(kept.data(), size / 2, IID_PPV_ARGS(&cut)),
+                  hr_longer = device1->CreatePipelineLibrary(kept.data(), size + 64, IID_PPV_ARGS(&longer));
+    keep(back), keep(cut), keep(longer);
+    line("library_back", "%08lx cut=%08lx longer=%08lx", hr_back, hr_cut, hr_longer);
+    if (back) {
+        ID3D12PipelineState *from_disk = loads("library_back_load", back);
+        const HRESULT hr_there = back->StorePipeline(L"first", second), hr_new = back->StorePipeline(L"third", second);
+        line("library_back_store", "there=%08lx new=%08lx same_size=%d", hr_there, hr_new, back->GetSerializedSize() > size);
+        if (from_disk) loaded = from_disk;
+    }
+    // 从库里拿出来的一样能画
+    if (loaded) {
+        ID3DBlob *of_loaded = NULL;
+        const HRESULT hr_of = loaded->GetCachedBlob(&of_loaded);
+        line("library_loaded_blob", "%08lx some=%d", hr_of, of_loaded && of_loaded->GetBufferSize() > 0);
+        keep(of_loaded);
+    }
+    // 按状态流拿
+    ID3D12PipelineLibrary1 *library1 = NULL;
+    if (SUCCEEDED(library->QueryInterface(IID_PPV_ARGS(&library1))) && keep(library1)) {
+        struct alignas(void *) Root { D3D12_PIPELINE_STATE_SUBOBJECT_TYPE type = D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_ROOT_SIGNATURE; ID3D12RootSignature *value; };
+        struct alignas(void *) Code { D3D12_PIPELINE_STATE_SUBOBJECT_TYPE type; D3D12_SHADER_BYTECODE value; };
+        struct alignas(void *) Layout { D3D12_PIPELINE_STATE_SUBOBJECT_TYPE type = D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_INPUT_LAYOUT; D3D12_INPUT_LAYOUT_DESC value; };
+        struct alignas(void *) Shape { D3D12_PIPELINE_STATE_SUBOBJECT_TYPE type = D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_PRIMITIVE_TOPOLOGY; D3D12_PRIMITIVE_TOPOLOGY_TYPE value; };
+        struct alignas(void *) Formats { D3D12_PIPELINE_STATE_SUBOBJECT_TYPE type = D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_RENDER_TARGET_FORMATS; D3D12_RT_FORMAT_ARRAY value; };
+        struct alignas(void *) Raster { D3D12_PIPELINE_STATE_SUBOBJECT_TYPE type = D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_RASTERIZER; D3D12_RASTERIZER_DESC value; };
+        struct { Root root; Code vs, ps; Layout layout; Shape shape; Formats formats; Raster raster; } parts;
+        parts.root.value = root;
+        parts.vs = { D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_VS, pso.VS }, parts.ps = { D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_PS, { ps_strip_dxil, sizeof ps_strip_dxil } };
+        parts.layout.value = pso.InputLayout, parts.shape.value = pso.PrimitiveTopologyType, parts.formats.value = {}, parts.formats.value.NumRenderTargets = 1, parts.formats.value.RTFormats[0] = pso.RTVFormats[0], parts.raster.value = pso.RasterizerState;
+        const D3D12_PIPELINE_STATE_STREAM_DESC stream = { sizeof parts, &parts };
+        ID3D12Device2 *device2 = NULL;
+        device->QueryInterface(IID_PPV_ARGS(&device2)), keep(device2);
+        ID3D12PipelineState *streamed = NULL, *got = NULL, *mixed = NULL;
+        const HRESULT hr_made = device2 ? device2->CreatePipelineState(&stream, IID_PPV_ARGS(&streamed)) : E_FAIL;
+        keep(streamed);
+        const HRESULT hr_put = streamed ? library1->StorePipeline(L"stream", streamed) : E_FAIL, hr_got = library1->LoadPipeline(L"stream", &stream, IID_PPV_ARGS(&got)), hr_mixed = library1->LoadPipeline(L"first", &stream, IID_PPV_ARGS(&mixed));
+        keep(got), keep(mixed);
+        line("library_stream", "made=%08lx put=%08lx got=%08lx/%d mixed=%08lx/%d", hr_made, hr_put, hr_got, !!got, hr_mixed, !!mixed);
+    }
+    D3D12_FEATURE_DATA_SHADER_CACHE cache = {};
+    hr = device->CheckFeatureSupport(D3D12_FEATURE_SHADER_CACHE, &cache, sizeof cache);
+    line("library_support", "%08lx single=%d library=%d", hr, !!(cache.SupportFlags & D3D12_SHADER_CACHE_SUPPORT_SINGLE_PSO), !!(cache.SupportFlags & D3D12_SHADER_CACHE_SUPPORT_LIBRARY));
+}
+
+static void fences_many(ID3D12Device *device)
+{
+    UseKept keep;
+    ID3D12Device1 *device1 = NULL;
+    ID3D12Fence *fences[3] = {};
+    if (FAILED(device->QueryInterface(IID_PPV_ARGS(&device1))) || !keep(device1)) return line("fences", "no device1");
+    for (ID3D12Fence *&each : fences)
+        if (FAILED(device->CreateFence(5, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&each))) || !keep(each)) return line("fences", "setup failed");
+    HANDLE event = CreateEventW(NULL, FALSE, FALSE, NULL);
+    const auto rung = [&](DWORD wait) { return WaitForSingleObject(event, wait) == WAIT_OBJECT_0 ? 1 : 0; };
+    for (int any = 0; any < 2; any++) {
+        const D3D12_MULTIPLE_FENCE_WAIT_FLAGS flags = any ? D3D12_MULTIPLE_FENCE_WAIT_FLAG_ANY : D3D12_MULTIPLE_FENCE_WAIT_FLAG_ALL;
+        const char *name = any ? "any" : "all";
+        for (ID3D12Fence *each : fences) each->Signal(5);
+        const UINT64 done[3] = { 5, 3, 0 }, some[3] = { 5, 7, 9 }, later[3] = { 6, 7, 9 };
+        const HRESULT hr_done = device1->SetEventOnMultipleFenceCompletion(fences, done, 3, flags, event);
+        const int at_done = rung(2000), once = rung(50);
+        const HRESULT hr_some = device1->SetEventOnMultipleFenceCompletion(fences, some, 3, flags, event);
+        const int at_some = rung(any ? 2000 : 100);
+        fences[1]->Signal(7);
+        const int at_one = rung(100);
+        fences[2]->Signal(9);
+        const int at_all = rung(any ? 100 : 2000);
+        fences[0]->Signal(5), fences[1]->Signal(5), fences[2]->Signal(5);
+        const HRESULT hr_later = device1->SetEventOnMultipleFenceCompletion(fences, later, 3, flags, event);
+        const int at_later = rung(100);
+        fences[2]->Signal(9);
+        const int later_one = rung(any ? 2000 : 100);
+        fences[0]->Signal(6), fences[1]->Signal(7);
+        const int later_all = rung(any ? 100 : 2000);
+        line((std::string("fences_") + name).c_str(), "done=%08lx/%d/%d some=%08lx/%d/%d/%d later=%08lx/%d/%d/%d", hr_done, at_done, once, hr_some, at_some, at_one, at_all, hr_later, at_later, later_one, later_all);
+        // 没给事件：等到了才回来
+        struct Late { ID3D12Fence *const *fences; int any; } late = { fences, any };
+        for (ID3D12Fence *each : fences) each->Signal(5);
+        HANDLE thread = CreateThread(NULL, 0, [](void *given) -> DWORD {
+            const Late &l = *(const Late *)given;
+            Sleep(150), l.fences[1]->Signal(7);
+            if (!l.any) l.fences[0]->Signal(6), Sleep(50), l.fences[2]->Signal(9);
+            return 0;
+        }, &late, 0, NULL);
+        const ULONGLONG from = GetTickCount64();
+        const HRESULT hr_block = device1->SetEventOnMultipleFenceCompletion(fences, later, 3, flags, NULL);
+        const ULONGLONG took = GetTickCount64() - from;
+        WaitForSingleObject(thread, 5000), CloseHandle(thread);
+        line((std::string("fences_block_") + name).c_str(), "%08lx waited=%d values=%d", hr_block, took >= 100, fences[1]->GetCompletedValue() == 7);
+        const HRESULT hr_none = device1->SetEventOnMultipleFenceCompletion(fences, later, 0, flags, event);
+        const int at_none = rung(100);
+        const HRESULT hr_single = device1->SetEventOnMultipleFenceCompletion(fences + 1, later + 1, 1, flags, event);
+        line((std::string("fences_few_") + name).c_str(), "none=%08lx/%d single=%08lx/%d", hr_none, at_none, hr_single, rung(2000));
+    }
+    // 同一个围栏等两个数
+    ID3D12Fence *twice[2] = { fences[0], fences[0] };
+    const UINT64 both[2] = { 100, 101 };
+    fences[0]->Signal(50);
+    const HRESULT hr = device1->SetEventOnMultipleFenceCompletion(twice, both, 2, D3D12_MULTIPLE_FENCE_WAIT_FLAG_ALL, event);
+    fences[0]->Signal(100);
+    const int half = rung(100);
+    fences[0]->Signal(101);
+    line("fences_twice", "%08lx %d %d", hr, half, rung(2000));
+    CloseHandle(event);
+}
+
 int main(int argc, char **argv)
 {
     if (argc > 2 && (!strcmp(argv[1], "--long") || !strcmp(argv[1], "--store") || !strcmp(argv[1], "--draws") || !strcmp(argv[1], "--turns") || !strcmp(argv[1], "--typed") || !strcmp(argv[1], "--tess") || !strcmp(argv[1], "--patches"))) {
@@ -15473,6 +15894,9 @@ int main(int argc, char **argv)
     cross_targets(device);
     strip_cuts(device);
     strip_cuts_many(device);
+    root_back();
+    pipeline_library(device);
+    fences_many(device);
     fresh_textures(device);
     indirect_args(device);
     many_viewports(device);

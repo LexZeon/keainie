@@ -42,12 +42,12 @@ static inline void md5_block(uint32_t h[4], const uint8_t *p)
     h[0] += a, h[1] += b, h[2] += c, h[3] += d;
 }
 
-// 算整个容器的校验码，写进第 4～19 字节
-inline void seal(uint8_t *file, size_t size)
+// 算整个容器的校验码
+inline void digest(const uint8_t *file, size_t size, uint32_t h[4])
 {
     const uint8_t *p = file + 20;
     size_t n = size - 20, full = n / 64 * 64, left = n - full;
-    uint32_t h[4] = { 0x67452301, 0xefcdab89, 0x98badcfe, 0x10325476 };
+    h[0] = 0x67452301, h[1] = 0xefcdab89, h[2] = 0x98badcfe, h[3] = 0x10325476;
     for (size_t i = 0; i < full; i += 64) md5_block(h, p + i);
     uint32_t bits = (uint32_t)(n * 8), tail = (bits >> 2) | 1;
     uint8_t block[64];
@@ -65,6 +65,12 @@ inline void seal(uint8_t *file, size_t size)
     }
     memcpy(block + 60, &tail, 4);
     md5_block(h, block);
+}
+// 算好写进第 4～19 字节
+inline void seal(uint8_t *file, size_t size)
+{
+    uint32_t h[4];
+    digest(file, size, h);
     memcpy(file + 4, h, 16);
 }
 

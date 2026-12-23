@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 """故意弄坏我们的代码，看测试抓不抓得到：tools/d3d12-probe/break.py [要弄坏的名字里有的字]
 
-一处一份拷贝，改坏一句，编、跑；报错才算抓到。CASES 用小测试（native.mm）抓，WHOLE 用整套比对（mac.sh）抓，FLOW 用随机流程（tools/shader-corpus/flow.sh）抓。全抓到（或者写明了为什么抓不到）答 0。
+一处一份拷贝，改坏一句，编、跑；报错才算抓到。CASES 用小测试（native.mm）抓，WHOLE 用整套比对（mac.sh）抓，BYTES 用坏输入（bytes.sh）抓，FLOW 用随机流程（tools/shader-corpus/flow.sh）抓。全抓到（或者写明了为什么抓不到）答 0。
 只弄坏数值和选择，不弄坏围栏、屏障、先后，也不弄坏「描述符从哪一格起」：那会让显卡卡死，连累整台机器（手册「流程」）。
 改了 gpu.mm 里下面引的那几句，这里会说「找不到」，照着改过来；新做的功能往 CASES 里加几处。
 """
@@ -117,6 +117,21 @@ CASES = [
     ('全局一致：只看最里面那层圈', TRANSLATOR, 'for (unsigned b : loop_body[h]) // 每一层都看', 'for (unsigned b : loop_body[h]) if (std::none_of(loop_body.begin(), loop_body.end(), [&](const std::set<unsigned> &other) { return other.count(b) && other.size() < loop_body[h].size(); })) // 每一层都看', None),
 ]
 WHOLE = [
+    ('管线库：占着管线的引用', WINDOWS, 'if (one) InterlockedIncrement(&one->refs);', 'if (one) InterlockedIncrement(&one->refs), AddRef();', None),
+    ('管线库：拿不到不清程序给的地方', WINDOWS, '    if (out) *out = NULL; \\\n    if (!desc ||', '    if (!desc ||', None),
+    ('管线的身份：独立混合、多重采样那几格不比', WINDOWS, 'digest.eat(more);', '', None),
+    ('管线的身份：关着的混合也比', WINDOWS, 'if (!blend.enable) blend = {};', '', None),
+    ('管线的身份：关着的深度也比', WINDOWS, 'if (!args.depth_enable) args.depth_write = args.depth_func = 0;', '', None),
+    ('管线的身份：关着的模板也比', WINDOWS, 'if (!args.stencil_enable) args.stencil_read_mask', 'if (false) args.stencil_read_mask', None),
+    ('管线库：重名的照收', WINDOWS, 'if (find(name, length)) return E_INVALIDARG;', '', None),
+    ('管线库：图形、计算不分', WINDOWS, 'LOAD_FROM_LIBRARY(!compute, compute_pipeline)', 'LOAD_FROM_LIBRARY(false, compute_pipeline)', '身份里已经有着色器，对不上照样不给；这一句是早点答'),
+    ('管线库：拿出来的不记住', WINDOWS, 'if (entry && !before) forget(entry->live), entry->live = made->remember();', '', None),
+    ('管线的身份：不看状态，只看着色器', WINDOWS, 'digest.eat((const uint8_t *)&args + from, to - from);', '', None),
+    ('管线的身份：存下来的不核对', WINDOWS, 'return again.check == kept.check && kept.identity == identity ? S_OK : E_INVALIDARG;', 'return S_OK;', None),
+    ('几条围栏：全到当任一个', WINDOWS, '? 1 : (LONG)count, (LONG)count + 1', '? 1 : 1, (LONG)count + 1', None),
+    ('根签名读回：1.0 转 1.1 不写最松的标志', WINDOWS, '(version == 1 ? loose : dxbc::u32(r + 16))', '(version == 1 ? 0u : dxbc::u32(r + 16))', None),
+    ('根签名读回：校验和不查', WINDOWS, 'if (memcmp(check, file + 4, sizeof check)) return E_INVALIDARG;', '', None),
+    ('根签名读回：IUnknown 也给', WINDOWS, 'IsEqualGUID(iid, __uuidof(Interface)) ? reader->QueryInterface(iid, out) : E_NOINTERFACE', 'reader->QueryInterface(iid, out)', None),
     ('着色语言版本：贴图原子不往上报', TRANSLATOR,
      's.msl_version = std::max(s.msl_version, 31u);\n                std::string target, elem = component(r->element);\n                if (!texture_target(*r, inst, 3, target)) return;',
      'std::string target, elem = component(r->element);\n                if (!texture_target(*r, inst, 3, target)) return;', None),
@@ -356,6 +371,18 @@ FLOW = [
     ('流程：几种情况共用一段的只写头一种', TRANSLATOR, 'if (t.extra[j + 1] != t.extra[k + 1]) continue;', 'if (j != k) continue;', None),
     ('流程：汇合点的值不取来路给的', TRANSLATOR, 'if (phi.code == 16) code += "    v"', 'if (phi.code == 16 && phi.value % 3) code += "    v"', None),
 ]
+BYTES = [
+    ('坏字节：管线库剩下多少不查', WINDOWS, 'if (head.bytes - at < sizeof item) return E_INVALIDARG;', '', None),
+    ('坏字节：管线库名字多长不查', WINDOWS, 'if (item.length > (head.bytes - at) / sizeof(WCHAR) || padded(item.length) > head.bytes - at) return E_INVALIDARG;', '', None),
+    ('坏字节：管线库说的总长不查', WINDOWS, 'if (head.bytes < sizeof head || head.bytes > size) return E_INVALIDARG;', 'if (head.bytes < sizeof head) return E_INVALIDARG;', None),
+    ('坏字节：管线库条数写少了不查', WINDOWS, 'return at == head.bytes ? S_OK : E_INVALIDARG;', 'return S_OK;', None),
+    ('坏字节：管线库找名字只看头一格', WINDOWS, 'slots[at & (slot_count - 1)]; at++) {', 'slots[at & (slot_count - 1)] && at == (UINT)key; at++) {', None),
+    ('坏字节：管线库长大了不重排', WINDOWS, 'for (UINT i = 0; i < count; i++) place(i);', '', None),
+    ('坏字节：根签名的范围在不在里头不查', WINDOWS, ' || !inside(dxbc::u32(part + at + 4), dxbc::u32(part + at), range_bytes)', '', None),
+    ('坏字节：根签名的参数表不查', WINDOWS, 'if (!inside(table, params, 12) || ', 'if (', None),
+    ('坏字节：根签名的采样器不查', WINDOWS, ' || !inside(samplers_at, samplers, sizeof(D3D12_STATIC_SAMPLER_DESC))) return', ') return', None),
+    ('坏字节：根签名的总长不查', WINDOWS, 'if (whole < 32 || whole > size || ', 'if (', None),
+]
 
 
 def build(job):
@@ -371,6 +398,9 @@ def build(job):
         f.write(text.replace(old, new) if old else text)
     if whole == 2:
         return None  # flow.sh 自己编
+    if whole == 3:
+        made = subprocess.run(["nice", HERE + "/bytes.sh", place + "/out", place + "/d3d12"], capture_output=True, text=True, env={**os.environ, "KEAINIE_BUILD_ONLY": "1"})
+        return "编不过：" + "".join(l for l in (made.stdout + made.stderr).splitlines(True) if "error" in l)[:300] if made.returncode else None
     order = [HERE + "/mac.sh", place + "/out", place + "/d3d12"] if whole else [HERE + "/native.sh", place + "/d3d12", place]
     made = subprocess.run(["nice"] + order, capture_output=True, text=True, env={**os.environ, "KEAINIE_BUILD_ONLY": "1"})
     return "编不过：" + "".join(l for l in (made.stdout + made.stderr).splitlines(True) if "error" in l)[:300] if made.returncode else None
@@ -378,9 +408,9 @@ def build(job):
 
 def main():
     want = sys.argv[1] if len(sys.argv) > 1 else ""
-    cases = [(*c, whole) for whole, part in enumerate((CASES, WHOLE, FLOW)) for c in part if want in c[0]]
+    cases = [(*c, whole) for whole, part in enumerate((CASES, WHOLE, FLOW, BYTES)) for c in part if want in c[0]]
     # 每一组头一个什么都不弄坏：好的自己都没过，后面的「抓到」就不算数
-    cases = [("没弄坏的", MAC, "", "", "", whole) for whole in range(3) if any(c[5] == whole for c in cases)] + cases
+    cases = [("没弄坏的", MAC, "", "", "", whole) for whole in range(4) if any(c[5] == whole for c in cases)] + cases
     bad = 0
     with open(HERE + "/answers/windows-2025.tsv", encoding="utf-8") as f:
         answers = set(f.read().split("\n"))
@@ -395,6 +425,9 @@ def main():
             if whole == 2:
                 ran = subprocess.run([HERE + "/../shader-corpus/flow.sh", "60", "7", f"{root}/{index}/d3d12", f"{root}/{index}/flow"], capture_output=True, text=True, timeout=600)
                 said = [l for l in ran.stdout.split("\n") if "：种子" in l and "不一样 0，翻不了 0" not in l] or ([ran.stderr[-200:]] if ran.returncode else [])
+            elif whole == 3:
+                ran = subprocess.run([f"{root}/{index}/out/bytes", "60000"], capture_output=True, text=True, timeout=300, env={**os.environ, "ASAN_OPTIONS": "symbolize=0:max_allocation_size_mb=64", "UBSAN_OPTIONS": "symbolize=0:halt_on_error=1"})
+                said = [l for l in (ran.stdout + ran.stderr).split("\n") if "ERROR: AddressSanitizer" in l or "runtime error" in l or "不" in l] or ([ran.stderr[-200:]] if ran.returncode else [])
             elif whole:
                 ran = subprocess.run([HERE + "/mac.sh", f"{root}/{index}/out", f"{root}/{index}/d3d12"], capture_output=True, text=True, timeout=300, env={**os.environ, "KEAINIE_RUN_ONLY": "1"})
                 said = [l[2:] for l in ran.stdout.split("\n") if l.startswith("> ")] + [l for l in ran.stdout.split("\n") if l.startswith("answers/gaps.tsv ")] or ([ran.stdout[-200:]] if ran.returncode else [])

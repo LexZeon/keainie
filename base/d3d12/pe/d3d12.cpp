@@ -235,6 +235,7 @@ struct Blob final : Com<Stub_ID3D10Blob> {
 // 根签名：序列化的 RTS0 段交给 Mac 那一半读，画图、计算之前它照着找着色器要的资源
 struct RootSignature final : Com<Stub_ID3D12RootSignature> {
     uint32_t version = 0, parameters = 0, samplers = 0, flags = 0;
+    uint64_t content[2] = {}; // RTS0 段的摘要：两个内容一样的根签名，对管线来说就是同一个
     uint64_t object = 0; // Mac 那一半读好的根签名（带静态采样器）
     uint8_t kinds[64] = {}, constants[64] = {}; // 每个参数是哪一种（D3D12_ROOT_PARAMETER_TYPE），根常量有几个；建命令签名时要对
     ~RootSignature() { kgpu_drop(object); }
@@ -242,11 +243,126 @@ struct RootSignature final : Com<Stub_ID3D12RootSignature> {
     KGPU_CHILD
 };
 
+// 128 位的摘要：两条道各吃一遍，一次 8 个字节。用来认「是不是同一条管线」，也用来看存下来的东西坏没坏；不防有心人（他能动的只有自己程序的缓存）。
+// 每建一条管线都要算，所以要快：MD5 那种一秒几百 MB 的，几万条管线要多花好几秒
+struct Digest {
+    uint64_t a = 0x9e3779b97f4a7c15ull, b = 0xc2b2ae3d27d4eb4full;
+    void eat(uint64_t word)
+    {
+        a = (a ^ word) * 0xff51afd7ed558ccdull;
+        a ^= a >> 32;
+        b = (b + word) * 0xc4ceb9fe1a85ec53ull;
+        b ^= b >> 29;
+    }
+    void eat(const void *data, SIZE_T size)
+    {
+        const uint8_t *at = (const uint8_t *)data;
+        eat((uint64_t)size); // 长度也算进去：前一段的尾巴和后一段的头不会混
+        uint64_t word;
+        for (; size >= 8; at += 8, size -= 8) memcpy(&word, at, 8), eat(word);
+        if (!size) return;
+        word = 0;
+        memcpy(&word, at, size);
+        eat(word);
+    }
+    bool operator==(const Digest &other) const { return a == other.a && b == other.b; }
+    bool operator!=(const Digest &other) const { return !(*this == other); }
+};
+
+// 管线库记着哪条管线，但不占它的引用：程序放掉最后一个，管线就没了（真 Windows 这时 Release 答 0，探针 library_late）。
+// 管线没了的时候把 state 清掉；这一小块谁都不用了才还
+struct PipelineState;
+struct Remembered {
+    LONG refs;
+    PipelineState *state; // 拿着 remembered_lock 读写
+};
+static CRITICAL_SECTION remembered_lock = { (PRTL_CRITICAL_SECTION_DEBUG)-1, -1, 0, 0, 0, 0 };
+static void forget(Remembered *one)
+{
+    if (one && !InterlockedDecrement(&one->refs)) HeapFree(GetProcessHeap(), 0, one);
+}
+
 struct PipelineState final : Com<Stub_ID3D12PipelineState> {
     uint64_t object = 0;
-    ~PipelineState() { kgpu_drop(object); }
+    Digest identity; // 照什么建的：着色器的字节、根签名的内容、各种状态。GetCachedBlob、管线库靠它认
+    bool compute = false;
+    Remembered *remembered = NULL; // 进过管线库的才有
+    ~PipelineState()
+    {
+        if (remembered) {
+            EnterCriticalSection(&remembered_lock);
+            remembered->state = NULL;
+            LeaveCriticalSection(&remembered_lock);
+            forget(remembered);
+        }
+        kgpu_drop(object);
+    }
+    // 给库记的那一份；没内存答 NULL，库就当不知道有这一条，要的时候重建
+    Remembered *remember()
+    {
+        EnterCriticalSection(&remembered_lock);
+        if (!remembered && (remembered = (Remembered *)HeapAlloc(GetProcessHeap(), 0, sizeof *remembered))) *remembered = { 1, this };
+        Remembered *one = remembered;
+        if (one) InterlockedIncrement(&one->refs);
+        LeaveCriticalSection(&remembered_lock);
+        return one;
+    }
+    // 还活着就多拿一个引用给出去
+    static PipelineState *alive(Remembered *one)
+    {
+        if (!one) return NULL;
+        EnterCriticalSection(&remembered_lock);
+        PipelineState *state = one->state && one->state->add_ref_if_alive() ? one->state : NULL;
+        LeaveCriticalSection(&remembered_lock);
+        return state;
+    }
     bool is(REFIID iid) override { return one_of<ID3D12Object, ID3D12DeviceChild, ID3D12Pageable, ID3D12PipelineState>(iid); }
     KGPU_CHILD
+    HRESULT __stdcall GetCachedBlob(ID3DBlob **out) override;
+};
+
+// GetCachedBlob 给出去的一小块。翻好的着色器我们自己存在盘上（unix/store.h），程序不拿这一块也一样快，所以里头只有「这是照什么建的」：
+// 程序把它随建管线的描述交回来，对得上才收，对不上、截短、改过的都答 E_INVALIDARG（探针 cached_blob_use）
+struct CachedPipeline {
+    uint32_t magic, scheme;
+    Digest identity, check; // check 是前面几样的摘要：改了哪一位都看得出来
+    static const uint32_t MAGIC = 0x4e50414b; // KAPN
+    // 身份怎么算的，算法一改就加一。旧的交回来答 D3D12_ERROR_DRIVER_VERSION_MISMATCH（文档：换了驱动程序，存下来的不能用了，重建一份）
+    static const uint32_t SCHEME = 1;
+    void seal()
+    {
+        check = Digest();
+        check.eat(this, offsetof(CachedPipeline, check));
+    }
+    static HRESULT fits(const D3D12_CACHED_PIPELINE_STATE &given, const Digest &identity)
+    {
+        if (!given.pCachedBlob) return S_OK; // 没给地址的，长度写了多少都当没给
+        CachedPipeline kept, again;
+        if (given.CachedBlobSizeInBytes != sizeof kept) return E_INVALIDARG;
+        memcpy(&kept, given.pCachedBlob, sizeof kept);
+        if (kept.magic != MAGIC) return E_INVALIDARG;
+        if (kept.scheme != SCHEME) return D3D12_ERROR_DRIVER_VERSION_MISMATCH;
+        again = kept, again.seal();
+        return again.check == kept.check && kept.identity == identity ? S_OK : E_INVALIDARG;
+    }
+};
+HRESULT __stdcall PipelineState::GetCachedBlob(ID3DBlob **out)
+{
+    if (!out) return E_INVALIDARG;
+    *out = NULL;
+    CachedPipeline kept = { CachedPipeline::MAGIC, CachedPipeline::SCHEME, identity, {} };
+    kept.seal();
+    Blob *blob = Blob::make(sizeof kept);
+    if (!blob) return E_OUTOFMEMORY;
+    memcpy(blob->data, &kept, sizeof kept);
+    *out = blob;
+    return S_OK;
+}
+
+// 从管线库里拿的时候带着这个走建管线那条路：描述算出来的身份对不上就不给；库里已经有建好的就给那一条，不再建
+struct Wanted {
+    Digest identity;
+    PipelineState *live = NULL;
 };
 
 // 描述符堆里的一格就是 ../kgpu.h 的 kgpu_descriptor（32 字节）：Mac 那一半交命令时照地址直接读
@@ -294,6 +410,22 @@ static void mark_hung()
     if (InterlockedExchange(&device_hung, 1) == 0) kgpu_trace("GPU 卡住了：交出去的命令太久没做完，不再往 GPU 交，报设备挂起（DXGI_ERROR_DEVICE_HUNG）");
 }
 
+// 一次等好几个围栏（SetEventOnMultipleFenceCompletion）：每个围栏上各挂一处，共用一个这个。left 是还差几处，正好减到 0 的那一次设事件，
+// 再往下减的不设，所以事件只响一次。等全到的从个数数起，等任一个的从 1 数起
+struct Gate {
+    LONG left, refs;
+    HANDLE event;
+    void drop()
+    {
+        if (!InterlockedDecrement(&refs)) HeapFree(GetProcessHeap(), 0, this);
+    }
+    void reached()
+    {
+        if (!InterlockedDecrement(&left)) SetEvent(event);
+        drop();
+    }
+};
+
 struct Fence final : Com<Stub_ID3D12Fence1> {
     CRITICAL_SECTION lock;
     UINT64 value;
@@ -304,12 +436,20 @@ struct Fence final : Com<Stub_ID3D12Fence1> {
         UINT64 value;
         HANDLE event;
         bool early; // 不用等到值真的到，说好了会到就行（队列上的 Wait）
+        Gate *gate; // 不是 NULL：几个围栏一起等的，到了记一笔，不看 event
+        void reached() const
+        {
+            if (gate) gate->reached();
+            else SetEvent(event);
+        }
     };
     Waiter *waiters = NULL; // 挂了几个不设上限，满了就翻倍
     UINT waiting = 0, room = 0;
     explicit Fence(UINT64 initial) : value(initial), promised(initial) { InitializeCriticalSection(&lock); }
     ~Fence()
     {
+        for (UINT i = 0; i < waiting; i++)
+            if (waiters[i].gate) waiters[i].gate->drop();
         HeapFree(GetProcessHeap(), 0, waiters);
         DeleteCriticalSection(&lock);
     }
@@ -322,8 +462,16 @@ struct Fence final : Com<Stub_ID3D12Fence1> {
         LeaveCriticalSection(&lock);
         return now;
     }
-    bool hang(UINT64 wanted, HANDLE event, bool early = false) // 调用方拿着锁
+    bool hang(UINT64 wanted, HANDLE event, bool early = false, Gate *gate = NULL) // 调用方拿着锁
     {
+        if (waiting == room) { // 等任一个的，别的围栏先到了，这里挂着的就没用了：先清掉，不然每帧这么等一次会越挂越多
+            UINT kept = 0;
+            for (UINT i = 0; i < waiting; i++) {
+                if (waiters[i].gate && InterlockedCompareExchange(&waiters[i].gate->left, 0, 0) <= 0) waiters[i].gate->drop();
+                else waiters[kept++] = waiters[i];
+            }
+            waiting = kept;
+        }
         if (waiting == room) {
             UINT bigger = room ? room * 2 : 16;
             void *moved = waiters ? HeapReAlloc(GetProcessHeap(), 0, waiters, bigger * sizeof *waiters) : HeapAlloc(GetProcessHeap(), 0, bigger * sizeof *waiters);
@@ -331,8 +479,16 @@ struct Fence final : Com<Stub_ID3D12Fence1> {
             waiters = (Waiter *)moved;
             room = bigger;
         }
-        waiters[waiting++] = { wanted, event, early };
+        waiters[waiting++] = { wanted, event, early, gate };
         return true;
+    }
+    bool join(UINT64 wanted, Gate *gate) // 几个围栏一起等的一处；挂不上答假
+    {
+        EnterCriticalSection(&lock);
+        bool now = value >= wanted, hung = now || hang(wanted, NULL, false, gate);
+        LeaveCriticalSection(&lock);
+        if (now) gate->reached();
+        return hung;
     }
     // 文档：值到了就把事件设上；事件给 NULL 是等到那个值才回来（别的线程推围栏，或者交出去的命令推）
     HRESULT __stdcall SetEventOnCompletion(UINT64 wanted, HANDLE event) override
@@ -371,7 +527,7 @@ struct Fence final : Com<Stub_ID3D12Fence1> {
     {
         UINT kept = 0;
         for (UINT i = 0; i < waiting; i++) {
-            if (waiters[i].value <= (waiters[i].early ? promised : value)) SetEvent(waiters[i].event);
+            if (waiters[i].value <= (waiters[i].early ? promised : value)) waiters[i].reached();
             else waiters[kept++] = waiters[i];
         }
         waiting = kept;
@@ -1409,13 +1565,6 @@ struct CommandQueue final : Com<Stub_ID3D12CommandQueue> {
 struct Device final : Com<Stub_ID3D12Device10> {
     kgpu_device_info info;
     ~Device();
-    // 引用还没掉到 0 才加一个（掉到 0 的正在析构，不能再给出去）
-    bool add_ref_if_alive()
-    {
-        for (LONG now = refs; now > 0; now = refs)
-            if (InterlockedCompareExchange(&refs, now + 1, now) == now) return true;
-        return false;
-    }
     bool is(REFIID iid) override { return one_of<ID3D12Object, ID3D12Device, ID3D12Device1, ID3D12Device2, ID3D12Device3, ID3D12Device4, ID3D12Device5, ID3D12Device6, ID3D12Device7,
                       ID3D12Device8, ID3D12Device9, ID3D12Device10>(iid); }
     KGPU_OBJECT
@@ -1475,6 +1624,9 @@ struct Device final : Com<Stub_ID3D12Device10> {
             return E_INVALIDARG;
         }
         root->object = args.root;
+        Digest content;
+        content.eat(part, part_size);
+        root->content[0] = content.a, root->content[1] = content.b;
         for (uint32_t i = 0, table = dxbc::u32(part + 8); i < root->parameters && i < 64 && table + (i + 1) * 12ull <= part_size; i++) {
             const uint32_t at = dxbc::u32(part + table + i * 12 + 8);
             root->kinds[i] = (uint8_t)dxbc::u32(part + table + i * 12);
@@ -1482,7 +1634,32 @@ struct Device final : Com<Stub_ID3D12Device10> {
         }
         return made(root, iid, out);
     }
-    HRESULT __stdcall CreateGraphicsPipelineState(const D3D12_GRAPHICS_PIPELINE_STATE_DESC *desc, REFIID iid, void **out) override
+    // 这条管线是照什么建的。args 里指着的东西算内容，不算地址；数出目标个数以外的格子没人看，已经是 0。
+    // 关着的混合、深度、模板里填的什么真 Windows 不比；more 是 Mac 那一半用不着、真 Windows 却要比的几格（探针 library_changed_*）
+    static Digest identity_of(kgpu_pipeline_create args, ID3D12RootSignature *root, uint64_t more)
+    {
+        Digest digest;
+        digest.eat(more);
+        for (auto &blend : args.blends)
+            if (!blend.enable) blend = {};
+        if (!args.depth_enable) args.depth_write = args.depth_func = 0;
+        if (!args.stencil_enable) args.stencil_read_mask = args.stencil_write_mask = args.front_fail = args.front_depth_fail = args.front_pass = args.front_func = args.back_fail = args.back_depth_fail = args.back_pass = args.back_func = 0;
+        const uint64_t code[][2] = { { args.vs, args.vs_bytes }, { args.ps, args.ps_bytes }, { args.gs, args.gs_bytes }, { args.hs, args.hs_bytes }, { args.ds, args.ds_bytes }, { args.cs, args.cs_bytes } };
+        for (const uint64_t(&each)[2] : code) digest.eat((const void *)(uintptr_t)each[0], each[0] ? each[1] : 0);
+        const kgpu_input_element *elements = (const kgpu_input_element *)(uintptr_t)args.elements;
+        for (uint32_t i = 0; i < args.element_count; i++) {
+            const char *name = (const char *)(uintptr_t)elements[i].semantic;
+            for (; name && *name; name++) digest.eat((uint64_t)(*name >= 'a' && *name <= 'z' ? *name - 32 : *name)); // 语义名不分大小写
+            digest.eat((const uint8_t *)&elements[i] + sizeof elements[i].semantic, sizeof elements[i] - sizeof elements[i].semantic);
+        }
+        const size_t from = offsetof(kgpu_pipeline_create, element_count), to = offsetof(kgpu_pipeline_create, blends) + sizeof args.blends;
+        digest.eat((const uint8_t *)&args + from, to - from);
+        const uint64_t none[2] = {};
+        digest.eat(root ? static_cast<RootSignature *>(root)->content : none, sizeof none);
+        return digest;
+    }
+    HRESULT __stdcall CreateGraphicsPipelineState(const D3D12_GRAPHICS_PIPELINE_STATE_DESC *desc, REFIID iid, void **out) override { return graphics_pipeline(desc, NULL, iid, out); }
+    HRESULT graphics_pipeline(const D3D12_GRAPHICS_PIPELINE_STATE_DESC *desc, const Wanted *wanted, REFIID iid, void **out)
     {
         if (out) *out = NULL;
         if (!desc) return E_INVALIDARG;
@@ -1569,6 +1746,13 @@ struct Device final : Com<Stub_ID3D12Device10> {
         args.depth_bias = desc->RasterizerState.DepthBias;
         args.depth_bias_clamp = desc->RasterizerState.DepthBiasClamp;
         args.slope_scaled_depth_bias = desc->RasterizerState.SlopeScaledDepthBias;
+        const D3D12_RASTERIZER_DESC &raster = desc->RasterizerState;
+        const Digest identity = identity_of(args, desc->pRootSignature, (uint64_t)desc->SampleDesc.Quality << 32 | !!raster.MultisampleEnable | !!raster.AntialiasedLineEnable << 1 |
+                                                                            !!desc->BlendState.IndependentBlendEnable << 2 | (uint32_t)raster.ConservativeRaster << 3);
+        if (wanted && wanted->identity != identity) return E_INVALIDARG;
+        const HRESULT cached = CachedPipeline::fits(desc->CachedPSO, identity);
+        if (FAILED(cached)) return cached;
+        if (wanted && wanted->live) return out ? wanted->live->QueryInterface(iid, out) : S_FALSE;
         NTSTATUS status = kgpu_call(KGPU_PIPELINE_CREATE, &args);
         if (status < 0 || !args.pipeline) {
             kgpu_say("管线没建成：%s", args.error);
@@ -1584,6 +1768,8 @@ struct Device final : Com<Stub_ID3D12Device10> {
             return E_OUTOFMEMORY;
         }
         state->object = args.pipeline;
+        state->identity = identity;
+        state->compute = false;
         if (!out) {
             state->Release();
             return S_FALSE;
@@ -1593,7 +1779,8 @@ struct Device final : Com<Stub_ID3D12Device10> {
     // ---- 管线状态流（文档「ID3D12Device2::CreatePipelineState」「D3D12_PIPELINE_STATE_STREAM_DESC」）----
     // 流是一串子对象：开头 4 字节的类型，后面跟着那个类型的结构（按结构自己的对齐放），整个子对象凑到指针大小。
     // 拆成老的图形或计算管线描述，交给上面现成的建法；没给的子对象用文档写的默认值
-    HRESULT __stdcall CreatePipelineState(const D3D12_PIPELINE_STATE_STREAM_DESC *desc, REFIID iid, void **out) override
+    HRESULT __stdcall CreatePipelineState(const D3D12_PIPELINE_STATE_STREAM_DESC *desc, REFIID iid, void **out) override { return stream_pipeline(desc, NULL, iid, out); }
+    HRESULT stream_pipeline(const D3D12_PIPELINE_STATE_STREAM_DESC *desc, const Wanted *wanted, REFIID iid, void **out)
     {
         if (out) *out = NULL;
         if (!desc || (desc->SizeInBytes && !desc->pPipelineStateSubobjectStream)) return E_INVALIDARG;
@@ -1749,10 +1936,39 @@ struct Device final : Com<Stub_ID3D12Device10> {
             kgpu_not_done(said[(missing[20] + missing[22]) & 3], missing);
             return E_NOTIMPL;
         }
-        if (is_compute) return CreateComputePipelineState(&compute, iid, out);
+        if (is_compute) return compute_pipeline(&compute, wanted, iid, out);
         // 默认值是开着的，可是没有深度格式就当关着；程序自己写了开着的不改（没有像素着色器的时候，这决定光栅化不光栅化：探针 dark_vs_stream）
         if (!depth_said && graphics.DSVFormat == DXGI_FORMAT_UNKNOWN) ds.DepthEnable = ds.StencilEnable = FALSE;
-        return CreateGraphicsPipelineState(&graphics, iid, out);
+        return graphics_pipeline(&graphics, wanted, iid, out);
+    }
+    HRESULT __stdcall CreatePipelineLibrary(const void *kept, SIZE_T size, REFIID iid, void **out) override; // 在 PipelineLibrary 后面
+    // 文档：几个围栏各等一个值，全到了、或者到了一个，把事件设上；事件给 NULL 是等到了才回来。答什么照真 Windows（探针 fences_*）
+    HRESULT __stdcall SetEventOnMultipleFenceCompletion(ID3D12Fence *const *fences, const UINT64 *values, UINT count, D3D12_MULTIPLE_FENCE_WAIT_FLAGS flags, HANDLE event) override
+    {
+        if (!count || !fences || !values) return E_INVALIDARG;
+        for (UINT i = 0; i < count; i++)
+            if (!fences[i]) return E_INVALIDARG;
+        HANDLE mine = event ? NULL : CreateEventW(NULL, TRUE, FALSE, NULL);
+        Gate *gate = (Gate *)HeapAlloc(GetProcessHeap(), 0, sizeof *gate);
+        if (!gate || (!event && !mine)) {
+            HeapFree(GetProcessHeap(), 0, gate);
+            if (mine) CloseHandle(mine);
+            return E_OUTOFMEMORY;
+        }
+        *gate = { (flags & D3D12_MULTIPLE_FENCE_WAIT_FLAG_ANY) ? 1 : (LONG)count, (LONG)count + 1, event ? event : mine };
+        UINT joined = 0;
+        while (joined < count && static_cast<Fence *>(fences[joined])->join(values[joined], gate)) joined++;
+        const bool all = joined == count;
+        if (!all) { // 挂到一半没内存了：已经挂上的不许再响
+            InterlockedExchange(&gate->left, 0);
+            while (joined++ < count) gate->drop();
+        }
+        gate->drop();
+        if (mine) {
+            if (all) WaitForSingleObject(mine, INFINITE);
+            CloseHandle(mine);
+        }
+        return all ? S_OK : E_OUTOFMEMORY;
     }
     HRESULT __stdcall CreateFence(UINT64 initial, D3D12_FENCE_FLAGS, REFIID iid, void **out) override
     {
@@ -2142,7 +2358,8 @@ struct Device final : Com<Stub_ID3D12Device10> {
             tk++, fk++;
         }
     }
-    HRESULT __stdcall CreateComputePipelineState(const D3D12_COMPUTE_PIPELINE_STATE_DESC *desc, REFIID iid, void **out) override
+    HRESULT __stdcall CreateComputePipelineState(const D3D12_COMPUTE_PIPELINE_STATE_DESC *desc, REFIID iid, void **out) override { return compute_pipeline(desc, NULL, iid, out); }
+    HRESULT compute_pipeline(const D3D12_COMPUTE_PIPELINE_STATE_DESC *desc, const Wanted *wanted, REFIID iid, void **out)
     {
         if (out) *out = NULL;
         if (!desc || !desc->CS.pShaderBytecode) return E_INVALIDARG;
@@ -2161,6 +2378,11 @@ struct Device final : Com<Stub_ID3D12Device10> {
         kgpu_dump_wanted(desc->CS.pShaderBytecode, desc->CS.BytecodeLength);
         args.cs = (uint64_t)(uintptr_t)desc->CS.pShaderBytecode;
         args.cs_bytes = desc->CS.BytecodeLength;
+        const Digest identity = identity_of(args, desc->pRootSignature, 0);
+        if (wanted && wanted->identity != identity) return E_INVALIDARG;
+        const HRESULT cached = CachedPipeline::fits(desc->CachedPSO, identity);
+        if (FAILED(cached)) return cached;
+        if (wanted && wanted->live) return out ? wanted->live->QueryInterface(iid, out) : S_FALSE;
         NTSTATUS status = kgpu_call(KGPU_PIPELINE_CREATE, &args);
         if (status < 0 || !args.pipeline) {
             kgpu_say("计算管线没建成：%s", args.error);
@@ -2173,6 +2395,8 @@ struct Device final : Com<Stub_ID3D12Device10> {
             return E_OUTOFMEMORY;
         }
         state->object = args.pipeline;
+        state->identity = identity;
+        state->compute = true;
         if (!out) {
             state->Release();
             return S_FALSE;
@@ -2815,6 +3039,11 @@ struct Device final : Com<Stub_ID3D12Device10> {
             options->AtomicInt64OnDescriptorHeapResourceSupported = info.wide_texture_atomics != 0; // 从描述符堆里直接取的（探针 last_wide_heap）；做了哪几样见文件开头
             return S_OK;
         }
+        case D3D12_FEATURE_SHADER_CACHE: { // 单条管线的缓存、管线库都有（探针 library_support）；ShaderCacheSession 那一套没有
+            FEATURE(D3D12_FEATURE_DATA_SHADER_CACHE, cache)
+            cache->SupportFlags = D3D12_SHADER_CACHE_SUPPORT_SINGLE_PSO | D3D12_SHADER_CACHE_SUPPORT_LIBRARY;
+            return S_OK;
+        }
             NOTHING_YET(D3D12_FEATURE_D3D12_OPTIONS2, D3D12_FEATURE_DATA_D3D12_OPTIONS2)
             NOTHING_YET(D3D12_FEATURE_EXISTING_HEAPS, D3D12_FEATURE_DATA_EXISTING_HEAPS) // 从程序自己的内存建堆（OpenExistingHeapFromAddress）还没做
             NOTHING_YET(D3D12_FEATURE_D3D12_OPTIONS3, D3D12_FEATURE_DATA_D3D12_OPTIONS3)
@@ -2823,7 +3052,6 @@ struct Device final : Com<Stub_ID3D12Device10> {
             NOTHING_YET(D3D12_FEATURE_D3D12_OPTIONS7, D3D12_FEATURE_DATA_D3D12_OPTIONS7)
             NOTHING_YET(D3D12_FEATURE_D3D12_OPTIONS8, D3D12_FEATURE_DATA_D3D12_OPTIONS8)
             NOTHING_YET(D3D12_FEATURE_D3D12_OPTIONS10, D3D12_FEATURE_DATA_D3D12_OPTIONS10)
-            NOTHING_YET(D3D12_FEATURE_SHADER_CACHE, D3D12_FEATURE_DATA_SHADER_CACHE)
             NOTHING_YET(D3D12_FEATURE_SERIALIZATION, D3D12_FEATURE_DATA_SERIALIZATION)
             NOTHING_YET(D3D12_FEATURE_CROSS_NODE, D3D12_FEATURE_DATA_CROSS_NODE)
             NOTHING_YET(D3D12_FEATURE_D3D12_OPTIONS12, D3D12_FEATURE_DATA_D3D12_OPTIONS12)
@@ -2835,6 +3063,205 @@ struct Device final : Com<Stub_ID3D12Device10> {
         }
     }
 };
+
+// 管线库（文档「ID3D12PipelineLibrary」）：程序给每条管线起个名字存进来，整库存成一段字节，下回开机再拿出来，省得重编。
+// 编好的东西我们自己存在盘上（unix/store.h），所以库里、存出去的字节里都只有名字和身份（照什么建的）；拿的时候照程序又给了一遍的描述建，
+// 身份对不上就不给。哪一步答什么照真 Windows（探针 library_*）
+struct PipelineLibrary final : Com<Stub_ID3D12PipelineLibrary1> {
+    struct Entry {
+        WCHAR *name;
+        uint64_t key; // 名字的摘要：先比它，对上了再比字
+        UINT length;  // 几个字，不带结尾的 0
+        BOOL compute;
+        Digest identity;
+        Remembered *live; // 这一回开机里建过的那条，不占引用；从字节里来、还没人要过的是 NULL
+    };
+    // 存出去的样子：开头 40 字节，后面一条接一条 [身份 16，几个字 4，是不是计算 4，名字（凑到 8 的倍数）]
+    struct Head {
+        uint32_t magic, scheme, count, bytes; // bytes 是连开头一共多少
+        Digest check;                         // 后面那些的摘要
+    };
+    struct Item {
+        Digest identity;
+        uint32_t length, compute;
+    };
+    static const uint32_t MAGIC = 0x4c50414b; // KAPL
+    CRITICAL_SECTION lock;
+    Entry *entries = NULL;
+    UINT count = 0, room = 0;
+    UINT *slots = NULL, slot_count = 0; // 按名字找：摘要落在哪一格就从哪一格往后看，写着第几条加一，0 是空的。个数是 2 的幂，总有一半以上空着
+    PipelineLibrary() { InitializeCriticalSection(&lock); }
+    ~PipelineLibrary()
+    {
+        for (UINT i = 0; i < count; i++) {
+            HeapFree(GetProcessHeap(), 0, entries[i].name);
+            forget(entries[i].live);
+        }
+        HeapFree(GetProcessHeap(), 0, entries);
+        HeapFree(GetProcessHeap(), 0, slots);
+        DeleteCriticalSection(&lock);
+    }
+    bool is(REFIID iid) override { return one_of<ID3D12Object, ID3D12DeviceChild, ID3D12PipelineLibrary, ID3D12PipelineLibrary1>(iid); }
+    KGPU_CHILD
+    static uint64_t key_of(const void *name, UINT length)
+    {
+        Digest digest;
+        digest.eat(name, length * sizeof(WCHAR));
+        return digest.a;
+    }
+    Entry *find(const void *name, UINT length) // 拿着锁调。名字分大小写
+    {
+        const uint64_t key = key_of(name, length);
+        for (UINT at = (UINT)key; slot_count && slots[at & (slot_count - 1)]; at++) {
+            Entry &entry = entries[slots[at & (slot_count - 1)] - 1];
+            if (entry.key == key && entry.length == length && !memcmp(entry.name, name, length * sizeof(WCHAR))) return &entry;
+        }
+        return NULL;
+    }
+    void place(UINT i) // 第 i 条进表
+    {
+        UINT at = (UINT)entries[i].key;
+        while (slots[at & (slot_count - 1)]) at++;
+        slots[at & (slot_count - 1)] = i + 1;
+    }
+    // 拿着锁调。重名的不收
+    HRESULT add(const void *name, UINT length, const Digest &identity, BOOL compute, PipelineState *live)
+    {
+        if (find(name, length)) return E_INVALIDARG;
+        if (count == room) {
+            UINT bigger = room ? room * 2 : 16;
+            void *moved = entries ? HeapReAlloc(GetProcessHeap(), 0, entries, bigger * sizeof *entries) : HeapAlloc(GetProcessHeap(), 0, bigger * sizeof *entries);
+            if (!moved) return E_OUTOFMEMORY;
+            entries = (Entry *)moved;
+            UINT *wider = (UINT *)HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, bigger * 2 * sizeof *slots);
+            if (!wider) return E_OUTOFMEMORY;
+            HeapFree(GetProcessHeap(), 0, slots);
+            slots = wider, slot_count = bigger * 2, room = bigger;
+            for (UINT i = 0; i < count; i++) place(i);
+        }
+        WCHAR *copy = (WCHAR *)HeapAlloc(GetProcessHeap(), 0, (SIZE_T)(length + 1) * sizeof(WCHAR));
+        if (!copy) return E_OUTOFMEMORY;
+        memcpy(copy, name, length * sizeof(WCHAR));
+        copy[length] = 0;
+        entries[count] = { copy, key_of(name, length), length, compute, identity, live ? live->remember() : NULL };
+        place(count++);
+        return S_OK;
+    }
+    static uint32_t padded(uint32_t length) { return (length * (uint32_t)sizeof(WCHAR) + 7) & ~7u; }
+    // 从字节里读回来。这段字节是从盘上来的，什么样的都可能：每个数用之前都要查。size 比里头写的长的也收（探针 library_back）
+    HRESULT read(const uint8_t *from, SIZE_T size)
+    {
+        Head head;
+        if (size < sizeof head) return E_INVALIDARG;
+        memcpy(&head, from, sizeof head);
+        if (head.magic != MAGIC) return E_INVALIDARG;
+        if (head.scheme != CachedPipeline::SCHEME) return D3D12_ERROR_DRIVER_VERSION_MISMATCH;
+        if (head.bytes < sizeof head || head.bytes > size) return E_INVALIDARG;
+        Digest check;
+        check.eat(from + sizeof head, head.bytes - sizeof head);
+        if (check != head.check) return E_INVALIDARG;
+        SIZE_T at = sizeof head;
+        for (uint32_t i = 0; i < head.count; i++) {
+            Item item;
+            if (head.bytes - at < sizeof item) return E_INVALIDARG;
+            memcpy(&item, from + at, sizeof item);
+            at += sizeof item;
+            if (item.length > (head.bytes - at) / sizeof(WCHAR) || padded(item.length) > head.bytes - at) return E_INVALIDARG;
+            HRESULT hr = add(from + at, item.length, item.identity, item.compute != 0, NULL);
+            if (FAILED(hr)) return hr;
+            at += padded(item.length);
+        }
+        return at == head.bytes ? S_OK : E_INVALIDARG; // 几条不在摘要里：写少了，后面的就悄悄没了
+    }
+    HRESULT __stdcall StorePipeline(LPCWSTR name, ID3D12PipelineState *pipeline) override
+    {
+        if (!name || !pipeline) return E_INVALIDARG;
+        PipelineState *state = static_cast<PipelineState *>(pipeline);
+        EnterCriticalSection(&lock);
+        HRESULT hr = add(name, (UINT)lstrlenW(name), state->identity, state->compute, state);
+        LeaveCriticalSection(&lock);
+        return hr;
+    }
+    // 找到这个名字，把要核对的身份、已经建好的那条（多拿一个引用）带出去
+    bool want(LPCWSTR name, Wanted &wanted, BOOL *compute)
+    {
+        if (!name) return false;
+        EnterCriticalSection(&lock);
+        Entry *entry = find(name, (UINT)lstrlenW(name));
+        if (entry) {
+            wanted.identity = entry->identity, wanted.live = PipelineState::alive(entry->live);
+            if (compute) *compute = entry->compute;
+        }
+        LeaveCriticalSection(&lock);
+        return entry != NULL;
+    }
+    // 建好了：记住，还活着的时候再要给同一条（探针 library_back_load 的 is_same）。两条线程同时要的，后建好的那条不要了，都给先建好的
+    HRESULT give(LPCWSTR name, Wanted &wanted, HRESULT hr, PipelineState *made, REFIID iid, void **out)
+    {
+        if (SUCCEEDED(hr) && !wanted.live) {
+            EnterCriticalSection(&lock);
+            Entry *entry = find(name, (UINT)lstrlenW(name));
+            PipelineState *before = entry ? PipelineState::alive(entry->live) : NULL;
+            if (entry && !before) forget(entry->live), entry->live = made->remember();
+            LeaveCriticalSection(&lock);
+            if (before) made->Release(), made = before;
+        }
+        if (SUCCEEDED(hr)) {
+            hr = out ? made->QueryInterface(iid, out) : S_FALSE;
+            made->Release();
+        }
+        if (wanted.live) wanted.live->Release();
+        return hr;
+    }
+    HRESULT __stdcall LoadGraphicsPipeline(LPCWSTR name, const D3D12_GRAPHICS_PIPELINE_STATE_DESC *desc, REFIID iid, void **out) override;
+    HRESULT __stdcall LoadComputePipeline(LPCWSTR name, const D3D12_COMPUTE_PIPELINE_STATE_DESC *desc, REFIID iid, void **out) override;
+    HRESULT __stdcall LoadPipeline(LPCWSTR name, const D3D12_PIPELINE_STATE_STREAM_DESC *desc, REFIID iid, void **out) override;
+    SIZE_T bytes() const // 拿着锁调
+    {
+        SIZE_T total = sizeof(Head);
+        for (UINT i = 0; i < count; i++) total += sizeof(Item) + padded(entries[i].length);
+        return total;
+    }
+    SIZE_T __stdcall GetSerializedSize() override
+    {
+        EnterCriticalSection(&lock);
+        const SIZE_T total = bytes();
+        LeaveCriticalSection(&lock);
+        return total;
+    }
+    HRESULT __stdcall Serialize(void *to, SIZE_T size) override
+    {
+        if (!to) return E_INVALIDARG;
+        EnterCriticalSection(&lock);
+        const SIZE_T total = bytes();
+        const bool fits = size >= total && total <= UINT32_MAX;
+        if (fits) {
+            uint8_t *file = (uint8_t *)to, *at = file + sizeof(Head);
+            memset(file, 0, total);
+            for (UINT i = 0; i < count; i++) {
+                const Item item = { entries[i].identity, entries[i].length, (uint32_t)entries[i].compute };
+                memcpy(at, &item, sizeof item);
+                memcpy(at + sizeof item, entries[i].name, entries[i].length * sizeof(WCHAR));
+                at += sizeof item + padded(entries[i].length);
+            }
+            Head head = { MAGIC, CachedPipeline::SCHEME, count, (uint32_t)total, {} };
+            head.check.eat(file + sizeof head, total - sizeof head);
+            memcpy(file, &head, sizeof head);
+        }
+        LeaveCriticalSection(&lock);
+        return fits ? S_OK : E_INVALIDARG;
+    }
+};
+HRESULT __stdcall Device::CreatePipelineLibrary(const void *kept, SIZE_T size, REFIID iid, void **out)
+{
+    if (!kept && size) return E_INVALIDARG;
+    PipelineLibrary *library = new (std::nothrow) PipelineLibrary;
+    if (!library) return E_OUTOFMEMORY;
+    HRESULT hr = size ? library->read((const uint8_t *)kept, size) : S_OK;
+    if (SUCCEEDED(hr)) hr = out ? library->QueryInterface(iid, out) : S_FALSE;
+    library->Release();
+    return hr;
+}
 
 static HRESULT create_device(D3D_FEATURE_LEVEL minimum, REFIID iid, void **out);
 
@@ -2869,6 +3296,32 @@ Device::~Device()
     if (the_device == this) the_device = NULL;
     LeaveCriticalSection(&device_lock);
 }
+
+// 名字、种类对得上才往下走，剩下的和平常建管线是同一条路，多带一份要核对的身份
+#define LOAD_FROM_LIBRARY(kind_wrong, make) \
+    Wanted wanted; \
+    BOOL compute = FALSE; \
+    if (out) *out = NULL; \
+    if (!desc || !want(name, wanted, &compute)) return E_INVALIDARG; \
+    Device *device = NULL; \
+    PipelineState *made = NULL; \
+    HRESULT hr = kind_wrong ? E_INVALIDARG : kgpu_get_device(__uuidof(ID3D12Device), (void **)&device); \
+    if (SUCCEEDED(hr)) hr = device->make(desc, &wanted, __uuidof(ID3D12PipelineState), (void **)&made); \
+    if (device) device->Release(); \
+    return give(name, wanted, hr, made, iid, out);
+HRESULT __stdcall PipelineLibrary::LoadGraphicsPipeline(LPCWSTR name, const D3D12_GRAPHICS_PIPELINE_STATE_DESC *desc, REFIID iid, void **out)
+{
+    LOAD_FROM_LIBRARY(compute, graphics_pipeline)
+}
+HRESULT __stdcall PipelineLibrary::LoadComputePipeline(LPCWSTR name, const D3D12_COMPUTE_PIPELINE_STATE_DESC *desc, REFIID iid, void **out)
+{
+    LOAD_FROM_LIBRARY(!compute, compute_pipeline)
+}
+HRESULT __stdcall PipelineLibrary::LoadPipeline(LPCWSTR name, const D3D12_PIPELINE_STATE_STREAM_DESC *desc, REFIID iid, void **out)
+{
+    LOAD_FROM_LIBRARY(false, stream_pipeline)
+}
+#undef LOAD_FROM_LIBRARY
 
 extern "C" HRESULT KGPU_HOOKED D3D12CreateDevice(IUnknown *, D3D_FEATURE_LEVEL minimum, REFIID iid, void **out)
 {
@@ -3198,6 +3651,26 @@ struct SwapChain final : Com<Stub_IDXGISwapChain4> {
         *n = latency;
         return S_OK;
     }
+    // 交了几回，只试一下的不算（探针 swap_counts）
+    HRESULT KGPU_HOOKED GetLastPresentCount(UINT *count) override
+    {
+        if (!count) return DXGI_ERROR_INVALID_CALL;
+        *count = presents;
+        return S_OK;
+    }
+    // 上一回什么时候上的屏：还没往回报。照文档答「断了、这一次的数不能用」，程序本来就要会处理（改显示模式以后都是这个）；真 Windows 的 CI 没接显示器，也是这个
+    HRESULT KGPU_HOOKED GetFrameStatistics(DXGI_FRAME_STATISTICS *stats) override
+    {
+        if (!stats) return DXGI_ERROR_INVALID_CALL;
+        *stats = {};
+        return DXGI_ERROR_FRAME_STATISTICS_DISJOINT;
+    }
+    // 片子的亮度范围：只在 HDR 颜色空间下有用，我们还不报 HDR（CheckColorSpaceSupport），查过对不对就收下。答什么照探针 swap_hdr
+    HRESULT KGPU_HOOKED SetHDRMetaData(DXGI_HDR_METADATA_TYPE type, UINT size, void *data) override
+    {
+        if (type == DXGI_HDR_METADATA_TYPE_NONE) return size ? E_INVALIDARG : S_OK;
+        return type == DXGI_HDR_METADATA_TYPE_HDR10 && size == sizeof(DXGI_HDR_METADATA_HDR10) && data ? S_OK : E_INVALIDARG;
+    }
     // 颜色空间：现在只交普通的 sRGB（G22、P709）
     HRESULT KGPU_HOOKED CheckColorSpaceSupport(DXGI_COLOR_SPACE_TYPE space, UINT *support) override
     {
@@ -3304,8 +3777,6 @@ extern "C" HRESULT WINAPI D3D12GetDebugInterface(REFIID iid, void **out)
         kgpu_not_done(said, #name); \
         return E_NOTIMPL; \
     }
-NOT_DONE_EXPORT(D3D12CreateRootSignatureDeserializer, (LPCVOID, SIZE_T, REFIID, void **))
-NOT_DONE_EXPORT(D3D12CreateVersionedRootSignatureDeserializer, (LPCVOID, SIZE_T, REFIID, void **))
 NOT_DONE_EXPORT(D3D12EnableExperimentalFeatures, (UINT, const IID *, void *, UINT *))
 // ---- 根签名序列化 ----
 // 摆法照真 Windows 序列化出来的字节（tools/d3d12-probe/answers 的 rootsig_*，三种都逐字节对过）：
@@ -3438,6 +3909,126 @@ extern "C" HRESULT WINAPI D3D12SerializeVersionedRootSignature(const D3D12_VERSI
     if (desc->Version == D3D_ROOT_SIGNATURE_VERSION_1_1) return serialize_root(desc->Desc_1_1, 2, blob);
     if (blob) *blob = NULL;
     return E_INVALIDARG;
+}
+
+// ---- 反过来：把序列化的根签名读回描述 ----
+// 文档「D3D12CreateRootSignatureDeserializer」「D3D12CreateVersionedRootSignatureDeserializer」。1.0、1.1 两种样子建的时候就都备好，
+// 要哪个给哪个的地址，活到对象没了。字节是程序给的，可能是坏的：每个位置、每个个数用之前都查
+struct RootText {
+    D3D12_VERSIONED_ROOT_SIGNATURE_DESC old_one = {}, new_one = {};
+    uint32_t version = 0;
+    void *memory = NULL;
+    ~RootText() { HeapFree(GetProcessHeap(), 0, memory); }
+    HRESULT read(const void *bytecode, SIZE_T size)
+    {
+        const uint8_t *file = (const uint8_t *)bytecode, *part;
+        if (!file || size < 32) return E_INVALIDARG;
+        const uint32_t whole = dxbc::u32(file + 24);
+        uint32_t bytes, check[4];
+        // 只在校验和盖住的那一段里找
+        if (whole < 32 || whole > size || !dxbc::find(bytecode, whole, "RTS0", part, bytes) || bytes < 24) return E_INVALIDARG;
+        // 真 Windows 建根签名不查校验和，这里查（探针 root_back_bad）
+        dxbc::digest(file, whole, check);
+        if (memcmp(check, file + 4, sizeof check)) return E_INVALIDARG;
+        version = dxbc::u32(part);
+        const uint32_t params = dxbc::u32(part + 4), table = dxbc::u32(part + 8), samplers = dxbc::u32(part + 12), samplers_at = dxbc::u32(part + 16);
+        const D3D12_ROOT_SIGNATURE_FLAGS flags = (D3D12_ROOT_SIGNATURE_FLAGS)dxbc::u32(part + 20);
+        if (version != 1 && version != 2) return E_INVALIDARG;
+        const auto inside = [&](uint64_t at, uint64_t count, uint64_t each) { return at <= bytes && count * each <= bytes - at; };
+        const uint32_t range_bytes = version == 1 ? 20 : 24;
+        if (!inside(table, params, 12) || !inside(samplers_at, samplers, sizeof(D3D12_STATIC_SAMPLER_DESC))) return E_INVALIDARG;
+        uint64_t ranges = 0;
+        for (uint32_t i = 0; i < params; i++) {
+            const uint8_t *p = part + table + 12 * i;
+            const uint32_t kind = dxbc::u32(p), at = dxbc::u32(p + 8);
+            const bool descriptor = kind == D3D12_ROOT_PARAMETER_TYPE_CBV || kind == D3D12_ROOT_PARAMETER_TYPE_SRV || kind == D3D12_ROOT_PARAMETER_TYPE_UAV;
+            if (kind == D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE) {
+                if (!inside(at, 1, 8) || !inside(dxbc::u32(part + at + 4), dxbc::u32(part + at), range_bytes)) return E_INVALIDARG;
+                ranges += dxbc::u32(part + at);
+            } else if (!(kind == D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS || descriptor) || !inside(at, 1, descriptor && version == 1 ? 8 : 12)) {
+                return E_INVALIDARG;
+            }
+        }
+        // 好的里头每个范围各占各的地方；几千张表都指着同一堆范围的是坏的，照着分内存能分出几个 GB
+        if (ranges > bytes / range_bytes) return E_INVALIDARG;
+        const SIZE_T sizes[] = { params * sizeof(D3D12_ROOT_PARAMETER), params * sizeof(D3D12_ROOT_PARAMETER1), samplers * sizeof(D3D12_STATIC_SAMPLER_DESC), (SIZE_T)ranges * sizeof(D3D12_DESCRIPTOR_RANGE), (SIZE_T)ranges * sizeof(D3D12_DESCRIPTOR_RANGE1) };
+        SIZE_T total = 1;
+        for (SIZE_T each : sizes) total += (each + 15) & ~(SIZE_T)15;
+        memory = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, total);
+        if (!memory) return E_OUTOFMEMORY;
+        uint8_t *next = (uint8_t *)memory;
+        const auto carve = [&](SIZE_T each) { uint8_t *at = next; next += (each + 15) & ~(SIZE_T)15; return (void *)at; };
+        D3D12_ROOT_PARAMETER *p0 = (D3D12_ROOT_PARAMETER *)carve(sizes[0]);
+        D3D12_ROOT_PARAMETER1 *p1 = (D3D12_ROOT_PARAMETER1 *)carve(sizes[1]);
+        D3D12_STATIC_SAMPLER_DESC *s = (D3D12_STATIC_SAMPLER_DESC *)carve(sizes[2]);
+        D3D12_DESCRIPTOR_RANGE *r0 = (D3D12_DESCRIPTOR_RANGE *)carve(sizes[3]);
+        D3D12_DESCRIPTOR_RANGE1 *r1 = (D3D12_DESCRIPTOR_RANGE1 *)carve(sizes[4]);
+        memcpy(s, part + samplers_at, sizes[2]);
+        old_one.Version = D3D_ROOT_SIGNATURE_VERSION_1_0;
+        old_one.Desc_1_0 = { params, params ? p0 : NULL, samplers, samplers ? s : NULL, flags };
+        new_one.Version = D3D_ROOT_SIGNATURE_VERSION_1_1;
+        new_one.Desc_1_1 = { params, params ? p1 : NULL, samplers, samplers ? s : NULL, flags };
+        for (uint32_t i = 0; i < params; i++, p0++, p1++) {
+            const uint8_t *p = part + table + 12 * i, *body = part + dxbc::u32(p + 8);
+            p0->ParameterType = p1->ParameterType = (D3D12_ROOT_PARAMETER_TYPE)dxbc::u32(p);
+            p0->ShaderVisibility = p1->ShaderVisibility = (D3D12_SHADER_VISIBILITY)dxbc::u32(p + 4);
+            if (p0->ParameterType == D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE) {
+                const uint32_t many = dxbc::u32(body);
+                const uint8_t *r = part + dxbc::u32(body + 4);
+                p0->DescriptorTable = { many, r0 }, p1->DescriptorTable = { many, r1 };
+                for (uint32_t k = 0; k < many; k++, r += range_bytes, r0++, r1++) {
+                    const D3D12_DESCRIPTOR_RANGE_TYPE type = (D3D12_DESCRIPTOR_RANGE_TYPE)dxbc::u32(r);
+                    // 1.0 没有标志，转成 1.1 时写最松的：描述符随时会换、数据随时会改；采样器没有数据这一说（探针 root_back_as_11_v10）
+                    const uint32_t loose = D3D12_DESCRIPTOR_RANGE_FLAG_DESCRIPTORS_VOLATILE | (type == D3D12_DESCRIPTOR_RANGE_TYPE_SAMPLER ? 0u : (uint32_t)D3D12_DESCRIPTOR_RANGE_FLAG_DATA_VOLATILE);
+                    *r0 = { type, dxbc::u32(r + 4), dxbc::u32(r + 8), dxbc::u32(r + 12), dxbc::u32(r + range_bytes - 4) };
+                    *r1 = { type, r0->NumDescriptors, r0->BaseShaderRegister, r0->RegisterSpace, (D3D12_DESCRIPTOR_RANGE_FLAGS)(version == 1 ? loose : dxbc::u32(r + 16)), r0->OffsetInDescriptorsFromTableStart };
+                }
+            } else if (p0->ParameterType == D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS) {
+                p0->Constants = p1->Constants = { dxbc::u32(body), dxbc::u32(body + 4), dxbc::u32(body + 8) };
+            } else {
+                p0->Descriptor = { dxbc::u32(body), dxbc::u32(body + 4) };
+                p1->Descriptor = { dxbc::u32(body), dxbc::u32(body + 4), version == 1 ? D3D12_ROOT_DESCRIPTOR_FLAG_DATA_VOLATILE : (D3D12_ROOT_DESCRIPTOR_FLAGS)dxbc::u32(body + 8) };
+            }
+        }
+        return S_OK;
+    }
+};
+struct RootReader final : Com<Stub_ID3D12RootSignatureDeserializer> {
+    RootText text;
+    bool is(REFIID iid) override { return one_of<ID3D12RootSignatureDeserializer>(iid); }
+    const D3D12_ROOT_SIGNATURE_DESC *__stdcall GetRootSignatureDesc() override { return &text.old_one.Desc_1_0; }
+};
+struct RootReaderVersioned final : Com<Stub_ID3D12VersionedRootSignatureDeserializer> {
+    RootText text;
+    bool is(REFIID iid) override { return one_of<ID3D12VersionedRootSignatureDeserializer>(iid); }
+    HRESULT __stdcall GetRootSignatureDescAtVersion(D3D_ROOT_SIGNATURE_VERSION version, const D3D12_VERSIONED_ROOT_SIGNATURE_DESC **out) override
+    {
+        if (!out) return E_INVALIDARG;
+        if (version != D3D_ROOT_SIGNATURE_VERSION_1_0 && version != D3D_ROOT_SIGNATURE_VERSION_1_1) return E_FAIL; // 不动 *out（探针 root_back_as_9）
+        *out = version == D3D_ROOT_SIGNATURE_VERSION_1_0 ? &text.old_one : &text.new_one;
+        return S_OK;
+    }
+    const D3D12_VERSIONED_ROOT_SIGNATURE_DESC *__stdcall GetUnconvertedRootSignatureDesc() override { return text.version == 1 ? &text.old_one : &text.new_one; }
+};
+// 只认自己那一个接口，连 IUnknown 都不给（探针 root_back_bad）
+template <class Reader, class Interface> static HRESULT read_root(const void *bytecode, SIZE_T size, REFIID iid, void **out)
+{
+    if (!out) return E_INVALIDARG;
+    *out = NULL;
+    Reader *reader = new (std::nothrow) Reader;
+    if (!reader) return E_OUTOFMEMORY;
+    HRESULT hr = reader->text.read(bytecode, size);
+    if (SUCCEEDED(hr)) hr = IsEqualGUID(iid, __uuidof(Interface)) ? reader->QueryInterface(iid, out) : E_NOINTERFACE;
+    reader->Release();
+    return hr;
+}
+extern "C" HRESULT WINAPI D3D12CreateRootSignatureDeserializer(LPCVOID bytecode, SIZE_T size, REFIID iid, void **out)
+{
+    return read_root<RootReader, ID3D12RootSignatureDeserializer>(bytecode, size, iid, out);
+}
+extern "C" HRESULT WINAPI D3D12CreateVersionedRootSignatureDeserializer(LPCVOID bytecode, SIZE_T size, REFIID iid, void **out)
+{
+    return read_root<RootReaderVersioned, ID3D12VersionedRootSignatureDeserializer>(bytecode, size, iid, out);
 }
 
 extern "C" HRESULT WINAPI D3D12GetInterface(REFCLSID which, REFIID iid, void **out)

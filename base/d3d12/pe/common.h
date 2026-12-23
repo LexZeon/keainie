@@ -155,6 +155,13 @@ template <class Stub> struct Com : Stub {
     // 程序要是把我们的显示器给了它（两种 D3D 混着用的），dxgi.cpp 的 Output 转给它那份的；别的对象答「没有」。次序不能挪；换 DXMT 版本要重看（both.exe full 会露）
     virtual const void *__stdcall dxmt_gamma() { return NULL; }
     virtual bool is(REFIID iid) = 0;
+    // 引用还没掉到 0 才加一个（掉到 0 的正在析构，不能再给出去）。记着对象、不占引用的地方用
+    bool add_ref_if_alive()
+    {
+        for (LONG now = refs; now > 0; now = refs)
+            if (InterlockedCompareExchange(&refs, now + 1, now) == now) return true;
+        return false;
+    }
     ULONG __stdcall AddRef() override { return (ULONG)InterlockedIncrement(&refs); }
     ULONG __stdcall Release() override
     {

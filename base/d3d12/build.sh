@@ -14,7 +14,8 @@ printf '#include <windows.h>\n#include <d3d12.h>\n#include <dxgi1_6.h>\n' > "$ge
 x86_64-w64-mingw32-g++ -std=c++17 -E -P "$gen/all.cpp" -o "$gen/all.i"
 python3 -I "$here/stubs.py" "$gen/all.i" IDXGIFactory7 IDXGIAdapter4 IDXGIOutput6 > "$gen/stubs-dxgi.h"
 python3 -I "$here/stubs.py" "$gen/all.i" ID3D12Device10 ID3D12CommandQueue ID3D12CommandAllocator ID3D12GraphicsCommandList7 ID3D12Fence1 \
-    ID3D12Resource2 ID3D12Heap1 ID3D12DescriptorHeap ID3D12RootSignature ID3D12PipelineState ID3D12CommandSignature ID3D12QueryHeap ID3D10Blob IDXGISwapChain4 > "$gen/stubs-d3d12.h"
+    ID3D12Resource2 ID3D12Heap1 ID3D12DescriptorHeap ID3D12RootSignature ID3D12PipelineState ID3D12CommandSignature ID3D12QueryHeap ID3D10Blob IDXGISwapChain4 \
+    ID3D12PipelineLibrary1 ID3D12RootSignatureDeserializer ID3D12VersionedRootSignatureDeserializer > "$gen/stubs-d3d12.h"
 # 着色器翻译器的摘要：存在盘上的翻译结果按它分文件（unix/store.h），翻译器一变，旧的就不用了
 translator=$(cat "$here"/dxil/*.cpp "$here"/dxil/*.h "$here/unix/store.h" | shasum -a 256 | cut -c1-16)
 # --disable-auto-image-base：不然链接器拿输出文件的路径算默认装载地址，同一份源码换个文件夹编出来就不一样
