@@ -398,6 +398,44 @@ static MTLTextureDescriptor *texture_descriptor(const struct kgpu_texture_create
     return desc;
 }
 
+// 谁也没写过的贴图，读出来该是 0（文档「D3D12_HEAP_FLAGS」：没说 CREATE_NOT_ZEROED 的都清过零；探针 fresh_）。Metal 不管这件事：新内存是 0，
+// 可是它会无损压缩的那些，压缩用的记录全 0 解出来是洋红或者全 1（M2 Max 量过：着色器不写、不换格式看、不是 BC 的私有贴图都这样，单独建、放在堆里
+// 一样）。哪些会压缩 Metal 不说，每代显卡也不一样，所以除了 BC（量过是 0，也不会再压）一律清。
+// 建的时候只记下来，下一次交命令以前先交一个清 0 的（见 settle_blanks）；还没交就放掉了的不用清
+static std::mutex blank_lock;
+static std::unordered_map<void *, id<MTLTexture>> blanks;
+static std::atomic<size_t> blank_count;
+static void blank(id<MTLTexture> texture)
+{
+    uint32_t bytes, block;
+    if (texture.storageMode != MTLStorageModePrivate || (texel_shape(texture.pixelFormat, bytes, block) && block > 1)) return;
+    std::lock_guard<std::mutex> hold(blank_lock);
+    blanks[(__bridge void *)texture] = texture;
+    blank_count = blanks.size();
+}
+// 放在堆里的：这一段头一回有人占才清。占过的里头可能是别的资源还要用的数，内容本来就没有定死（文档「CreatePlacedResource」）。
+// 只记要清零的堆；一段段不重叠、不相连，起点到终点
+static std::unordered_map<void *, std::map<uint64_t, uint64_t>> heap_taken; // blank_lock 管着
+static bool take_from_heap(id<MTLHeap> heap, uint64_t from, uint64_t bytes)
+{
+    std::lock_guard<std::mutex> hold(blank_lock);
+    auto known = heap_taken.find((__bridge void *)heap);
+    if (known == heap_taken.end()) return false;
+    std::map<uint64_t, uint64_t> &taken = known->second;
+    uint64_t to = from + bytes;
+    auto at = taken.upper_bound(to);
+    bool first = true;
+    while (at != taken.begin()) {
+        auto before = std::prev(at);
+        if (before->second < from) break;
+        first = first && (before->second == from || before->first == to); // 只是挨着
+        from = MIN(from, before->first), to = MAX(to, before->second);
+        at = taken.erase(before);
+    }
+    taken[from] = to;
+    return first;
+}
+
 static unsigned texture_create(void *raw)
 {
     struct kgpu_texture_create *args = (struct kgpu_texture_create *)raw;
@@ -408,6 +446,7 @@ static unsigned texture_create(void *raw)
     id<MTLTexture> texture = heap ? [heap newTextureWithDescriptor:desc offset:args->offset] : [device() newTextureWithDescriptor:desc];
     if (!texture) return STATUS_NO_MEMORY;
     if (!heap) resident(texture); // 堆里的跟着堆常驻
+    if (heap ? take_from_heap(heap, args->offset, [device() heapTextureSizeAndAlignWithDescriptor:desc].size) : args->zeroed) blank(texture);
     args->texture = give(texture, Alive::TEXTURE);
     return STATUS_SUCCESS;
 }
@@ -870,6 +909,10 @@ static unsigned heap_create(void *raw)
     id<MTLHeap> heap = [device() newHeapWithDescriptor:desc];
     if (!heap) return STATUS_NO_MEMORY;
     resident(heap);
+    if (args->zeroed && !args->cpu_visible) {
+        std::lock_guard<std::mutex> hold(blank_lock);
+        heap_taken[(__bridge void *)heap];
+    }
     args->heap = give(heap);
     return STATUS_SUCCESS;
 }
@@ -901,6 +944,7 @@ static unsigned buffer_create(void *raw)
         id<MTLHeap> heap = (id<MTLHeap>)borrow(args->heap);
         options = heap.storageMode == MTLStorageModeShared ? MTLResourceStorageModeShared : MTLResourceStorageModePrivate;
         buffer = [heap newBufferWithLength:MAX(args->bytes, (uint64_t)1) options:options offset:args->offset];
+        take_from_heap(heap, args->offset, MAX(args->bytes, (uint64_t)1));
     } else {
         buffer = [device() newBufferWithLength:MAX(args->bytes, (uint64_t)1) options:options];
     }
@@ -920,12 +964,21 @@ static unsigned buffer_create(void *raw)
 static void forget(id object) // 放掉之前：从各张表里除名，断开它和视图互相拉着的环
 {
     strike(object);
+    if (blank_count.load()) {
+        std::lock_guard<std::mutex> hold(blank_lock);
+        blanks.erase((__bridge void *)object);
+        blank_count = blanks.size();
+    }
     if ([object conformsToProtocol:@protocol(MTLBuffer)]) {
         std::lock_guard<std::mutex> hold(address_lock);
         auto at = by_address.find(((id<MTLBuffer>)object).gpuAddress);
         if (at != by_address.end() && at->second.buffer == (__bridge void *)object) by_address.erase(at);
     }
     if ([object conformsToProtocol:@protocol(MTLHeap)]) {
+        {
+            std::lock_guard<std::mutex> hold(blank_lock);
+            heap_taken.erase((__bridge void *)object);
+        }
         std::lock_guard<std::mutex> hold(address_lock);
         for (auto at = heaps_by_address.begin(); at != heaps_by_address.end(); ++at)
             if (at->second.heap == (__bridge void *)object) {
@@ -4479,6 +4532,29 @@ static bool wait_done(uint64_t ticket) // 等到这一号和以前的都做完�
     done_changed.wait(hold, [&] { return done >= ticket || gpu_hung.load(); });
     return done >= ticket;
 }
+static void ticket_done(uint64_t ticket) // 显卡做完了一号
+{
+    std::lock_guard<std::mutex> hold(done_lock);
+    finished.insert(ticket);
+    const uint64_t before = done;
+    while (!finished.empty() && *finished.begin() == done + 1) {
+        finished.erase(finished.begin());
+        done++;
+    }
+    if (done != before) progress_at.store(now_ns());
+    done_changed.notify_all();
+}
+static void ticket_sent(uint64_t ticket) // 一号正要交出去
+{
+    std::lock_guard<std::mutex> hold(done_lock);
+    if (done + 1 == ticket) progress_at.store(now_ns()); // 前面的都做完了：这一个一交出去就排在最前面
+    gone.insert(ticket);
+    while (!gone.empty() && *gone.begin() == sent_to + 1) {
+        gone.erase(gone.begin());
+        sent_to++;
+    }
+    done_changed.notify_all();
+}
 // 着色器从描述符堆里直接取的资源，Metal 看不见、不替我们排先后（v5-70 审查员量的：前一条列表写、后一条经堆读，8 次 8 次读到旧的）。
 // 所以用到这种管线的列表，等该排在它前面的（自己队列的上一条、等过的围栏）真做完才交；排在它后面的也等它做完。
 // 在拿编的名额、占 Metal 队列的位置之前等：占着等会把别的队列堵住（量过：另一条队列停 9 到 28 毫秒）
@@ -5385,30 +5461,13 @@ static void encode(Encoding &job)
                 std::lock_guard<std::mutex> hold(tick_lock);
                 for (const Recorder::LateResolve &one : late) ticks_read(one.from.data(), one.from.size(), (uint8_t *)one.to.contents + one.offset);
             }
-            std::lock_guard<std::mutex> hold(done_lock);
-            finished.insert(ticket);
-            uint64_t before = done;
-            while (!finished.empty() && *finished.begin() == done + 1) {
-                finished.erase(finished.begin());
-                done++;
-            }
-            if (done != before) progress_at.store(now_ns());
-            done_changed.notify_all();
+            ticket_done(ticket);
         }];
         if (!r.floors.empty()) wait_sent(ticket - 1); // 前面的都交了，它们的下限才都填好
         if (job.sent) *job.sent = gpu_now();
         for (const Recorder::LateResolve &one : r.floors)
             for (size_t i = 0; i < one.from.size(); i++) *(uint64_t *)((uint8_t *)one.to.contents + one.offset + i * 16) = one.from[i].when(0);
-        {
-            std::lock_guard<std::mutex> hold(done_lock);
-            if (done + 1 == ticket) progress_at.store(now_ns()); // 前面的都做完了：这一个一交出去就排在最前面
-            gone.insert(ticket);
-            while (!gone.empty() && *gone.begin() == sent_to + 1) {
-                gone.erase(gone.begin());
-                sent_to++;
-            }
-            done_changed.notify_all();
-        }
+        ticket_sent(ticket);
         [r.commands commit];
         note_skipped(*args);
     }
@@ -5431,6 +5490,86 @@ static size_t encode_apart()
         return text && *text ? (size_t)atoll(text) : (size_t)2048;
     }();
     return bytes;
+}
+
+// 新建的贴图清成 0（见 blank）：自己占一个号、占一个位置，后面交的都排在它后面。答最后一回清的是哪一号
+static uint64_t settle_blanks()
+{
+    static uint64_t last; // commit_lock 管着
+    std::unordered_map<void *, id<MTLTexture>> mine;
+    id<MTLCommandBuffer> commands;
+    uint64_t ticket;
+    {
+        std::lock_guard<std::mutex> order(commit_lock);
+        if (!blank_count.load()) return last;
+        {
+            std::lock_guard<std::mutex> hold(blank_lock);
+            mine.swap(blanks);
+            blank_count = 0;
+        }
+        if (mine.empty()) return last;
+        commands = [queue() commandBuffer];
+        last = ticket = ++committed;
+        last_tick.slot = NOWHERE;
+        [commands enqueue];
+    }
+    static const NSUInteger ROOM = 4 << 20;
+    static id<MTLBuffer> zeros = [] {
+        id<MTLBuffer> made = [device() newBufferWithLength:ROOM options:MTLResourceStorageModeShared];
+        memset(made.contents, 0, ROOM);
+        resident(made), resident_commit();
+        return made;
+    }();
+    id<MTLBlitCommandEncoder> blit = nil;
+    for (const auto &one : mine) {
+        id<MTLTexture> texture = one.second;
+        const bool solid = texture.textureType == MTLTextureType3D, many = texture.sampleCount > 1;
+        const MTLPixelFormat format = texture.pixelFormat;
+        const bool stencil = has_stencil(format), deep = stencil || format == MTLPixelFormatDepth32Float || format == MTLPixelFormatDepth16Unorm;
+        for (NSUInteger mip = 0; mip < texture.mipmapLevelCount; mip++) {
+            const MTLSize size = MTLSizeMake(MAX(texture.width >> mip, (NSUInteger)1), MAX(texture.height >> mip, (NSUInteger)1), solid ? MAX(texture.depth >> mip, (NSUInteger)1) : 1);
+            const NSUInteger layers = solid ? size.depth : texture.arrayLength;
+            uint32_t bytes = 0, block = 0;
+            if (many || !texel_shape(format, bytes, block)) { // 拷不进去的（多重采样、带模板）开一个空的渲染过程：一趟 35 微秒，比拷贵。一次清所有层；多重采样的一层一次
+                if (!(texture.usage & MTLTextureUsageRenderTarget)) break;
+                for (NSUInteger layer = 0; layer < (many ? layers : 1); layer++) {
+                    MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
+                    const auto whole = [&](MTLRenderPassAttachmentDescriptor *to) { to.texture = texture, to.level = mip, to.slice = layer, to.loadAction = MTLLoadActionClear, to.storeAction = MTLStoreActionStore; };
+                    if (deep) whole(pass.depthAttachment), pass.depthAttachment.clearDepth = 0;
+                    if (stencil) whole(pass.stencilAttachment), pass.stencilAttachment.clearStencil = 0;
+                    if (!deep) whole(pass.colorAttachments[0]), pass.colorAttachments[0].clearColor = MTLClearColorMake(0, 0, 0, 0);
+                    if (!many && layers > 1) pass.renderTargetArrayLength = layers;
+                    [blit endEncoding], blit = nil;
+                    [[commands renderCommandEncoderWithDescriptor:pass] endEncoding];
+                }
+                continue;
+            }
+            if (!blit) blit = [commands blitCommandEncoder];
+            // 从一块 0 里反复拷：一回几行；几层加起来还放得下的三维贴图一回几层
+            const NSUInteger pitch = size.width * bytes, rows = MIN(size.height, ROOM / pitch), sheets = solid && rows == size.height ? MIN(size.depth, ROOM / (pitch * rows)) : 1;
+            for (NSUInteger layer = 0; layer < layers; layer += sheets)
+                for (NSUInteger y = 0; y < size.height; y += rows)
+                    [blit copyFromBuffer:zeros
+                               sourceOffset:0
+                          sourceBytesPerRow:pitch
+                        sourceBytesPerImage:pitch * rows
+                                 sourceSize:MTLSizeMake(size.width, MIN(rows, size.height - y), MIN(sheets, layers - layer))
+                                  toTexture:texture
+                           destinationSlice:solid ? 0 : layer
+                           destinationLevel:mip
+                          destinationOrigin:MTLOriginMake(0, y, solid ? layer : 0)];
+        }
+    }
+    [blit endEncoding];
+    FILE *log = submit_log();
+    if (log) fprintf(log, "交 %llu 画 0 带索引画 0 间接 0 算 0 网格画 0 新贴图清零 %zu\n", (unsigned long long)ticket, mine.size()), fflush(log);
+    [commands addCompletedHandler:^(id<MTLCommandBuffer> ran) {
+        if (log) fprintf(log, "完 %llu%s\n", (unsigned long long)ticket, ran.error ? " 错" : ""), fflush(log);
+        ticket_done(ticket);
+    }];
+    ticket_sent(ticket);
+    [commands commit];
+    return ticket;
 }
 
 // 交一段命令串：占号、占位置、编、交。recorder 不是空的，是一条列表分几段里的一段（见 execute）；peek 是这一段末尾要抄出来的条件
@@ -5482,7 +5621,9 @@ static void submit_part(struct kgpu_execute *args, const uint8_t *at, const uint
             }
         }
         later_urgent(job->waiting); // 后台建的管线：这条命令串要用的先建好（没开始的插到最前，在建的等它）。先等再占位置，理由同 Present
-        if (!present) wait_after(args->after, job->from_heap); // Present 只读后备缓冲，那是直接绑着画的，Metal 自己会排
+        // 新建的贴图先清 0。经描述符堆取的 Metal 不替我们排先后，要等清的那一次真做完
+        const uint64_t cleared = settle_blanks();
+        if (!present) wait_after(job->from_heap ? MAX(args->after, cleared) : args->after, job->from_heap); // Present 只读后备缓冲，那是直接绑着画的，Metal 自己会排
         if (present && submit_log()) { // 记录开着：前面几条都交了再编上屏，「帧」那一行才分得清前后两帧
             uint64_t before;
             {

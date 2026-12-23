@@ -36,6 +36,7 @@
 #include "shaders/samples_dxil.h"
 #include "shaders/many_dxil.h"
 #include "shaders/cross_dxil.h"
+#include "shaders/fresh_dxil.h"
 #include "shaders/strip_dxil.h"
 #include "shaders/wavesize_dxil.h"
 #include "shaders/rw_dxil.h"
@@ -13250,6 +13251,230 @@ static void cross_targets(ID3D12Device *device)
             line(name, "%s", said);
         }
 }
+// 刚建好、谁也没写过的贴图里头是什么（v5-83）。文档「D3D12_HEAP_FLAGS」：没说 CREATE_NOT_ZEROED 的，建出来是清过零的。
+// 每一行：每个子资源有几个字节不是 0
+//   _new     单独建了就读
+//   _again   一样的先建三回、写满、放掉，再建了读
+//   _placed  放在新的堆里，不能当画布的才许不初始化就读；_next 是同一个堆里别人没占过的下一段
+//   _part    只拷进去左上角 16 乘 16，读整个
+static std::string fresh_count(Staged &back, UINT layers)
+{
+    std::string said;
+    if (FAILED(back.buffer->Map(0, NULL, (void **)&back.mapped)) || !back.mapped) return "map failed";
+    for (UINT i = 0; i < back.count; i++) {
+        UINT bad = 0;
+        for (UINT z = 0; z < layers; z++)
+            for (UINT r = 0; r < back.rows[i]; r++)
+                for (UINT64 b = 0; b < back.sizes[i]; b++) bad += back.at(i, z, r)[b] != 0;
+        char text[16];
+        snprintf(text, sizeof text, "%s%u", i ? "," : "", bad);
+        said += text;
+    }
+    back.buffer->Unmap(0, NULL), back.mapped = NULL;
+    return said;
+}
+static void fresh_textures(ID3D12Device *device)
+{
+    const D3D12_RESOURCE_FLAGS plain = D3D12_RESOURCE_FLAG_NONE, target = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET, write = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, deep = D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL;
+    const D3D12_RESOURCE_DIMENSION flat = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+    static const struct { const char *name; DXGI_FORMAT format; D3D12_RESOURCE_FLAGS flags; D3D12_RESOURCE_DIMENSION dimension; UINT planes; } kinds[] = {
+        { "rgba8", DXGI_FORMAT_R8G8B8A8_UNORM, plain, flat, 1 }, { "bgra8_target", DXGI_FORMAT_B8G8R8A8_UNORM, target, flat, 1 }, { "rgba8_write", DXGI_FORMAT_R8G8B8A8_UNORM, write, flat, 1 },
+        { "rgba8_both", DXGI_FORMAT_R8G8B8A8_UNORM, target | write, flat, 1 }, { "rgba8_typeless", DXGI_FORMAT_R8G8B8A8_TYPELESS, plain, flat, 1 }, { "r8", DXGI_FORMAT_R8_UNORM, plain, flat, 1 },
+        { "r32f", DXGI_FORMAT_R32_FLOAT, plain, flat, 1 }, { "rgba16f_target", DXGI_FORMAT_R16G16B16A16_FLOAT, target, flat, 1 }, { "rgba32f", DXGI_FORMAT_R32G32B32A32_FLOAT, plain, flat, 1 },
+        { "rgb10a2_target", DXGI_FORMAT_R10G10B10A2_UNORM, target, flat, 1 }, { "r11g11b10", DXGI_FORMAT_R11G11B10_FLOAT, plain, flat, 1 }, { "rgb9e5", DXGI_FORMAT_R9G9B9E5_SHAREDEXP, plain, flat, 1 },
+        { "b5g6r5", DXGI_FORMAT_B5G6R5_UNORM, plain, flat, 1 }, { "bc1", DXGI_FORMAT_BC1_UNORM, plain, flat, 1 }, { "bc7", DXGI_FORMAT_BC7_UNORM, plain, flat, 1 },
+        { "d16", DXGI_FORMAT_D16_UNORM, deep, flat, 1 }, { "d32", DXGI_FORMAT_D32_FLOAT, deep, flat, 1 }, { "d32s8", DXGI_FORMAT_D32_FLOAT_S8X24_UINT, deep, flat, 2 },
+        { "line", DXGI_FORMAT_R8G8B8A8_UNORM, plain, D3D12_RESOURCE_DIMENSION_TEXTURE1D, 1 }, { "solid", DXGI_FORMAT_R8G8B8A8_UNORM, plain, D3D12_RESOURCE_DIMENSION_TEXTURE3D, 1 },
+        { "solid_target", DXGI_FORMAT_R32_FLOAT, target, D3D12_RESOURCE_DIMENSION_TEXTURE3D, 1 },
+    };
+    const auto name_of = [](const char *kind, const char *way) { return std::string("fresh_") + kind + way; };
+    Submit gpu;
+    if (!gpu.open(device, D3D12_COMMAND_LIST_TYPE_DIRECT)) return line("fresh", "setup failed");
+    // 开一条列表，做完一件事，等到了再说
+    const auto play = [&](UseKept &keep, const auto &work) {
+        ID3D12GraphicsCommandList *list = NULL;
+        gpu.allocator->Reset();
+        if (FAILED(device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, gpu.allocator, NULL, IID_PPV_ARGS(&list))) || !keep(list)) return false;
+        return work(list) && SUCCEEDED(list->Close()) && !gpu.run(list);
+    };
+    const auto fill = [](UINT, UINT, UINT, UINT) { return (BYTE)0x5a; };
+    for (const auto &kind : kinds) {
+        const bool solid = kind.dimension == D3D12_RESOURCE_DIMENSION_TEXTURE3D, line_like = kind.dimension == D3D12_RESOURCE_DIMENSION_TEXTURE1D;
+        const UINT16 layers = solid ? 8 : 2;
+        const UINT count = (solid ? 2 : 4) * kind.planes, deepest = solid ? 8 : 1;
+        const D3D12_RESOURCE_DESC desc = texture_desc(kind.dimension, kind.format, 64, line_like ? 1 : 64, layers, 2, kind.flags);
+        for (int way = 0; way < 2; way++) {
+            UseKept keep;
+            Staged back;
+            for (int round = 0; way && round < 3; round++) {
+                UseKept old;
+                Staged up;
+                ID3D12Resource *dirty = old(make_resource(device, desc, D3D12_RESOURCE_STATE_COPY_DEST));
+                if (dirty) play(old, [&](ID3D12GraphicsCommandList *list) { return stage_upload(device, list, dirty, 0, count, up, fill); });
+            }
+            ID3D12Resource *made = keep(make_resource(device, desc, D3D12_RESOURCE_STATE_COPY_SOURCE));
+            const bool good = made && play(keep, [&](ID3D12GraphicsCommandList *list) { return stage_readback(device, list, made, 0, count, back); });
+            std::string said = good ? fresh_count(back, 1) : "setup failed";
+            if (good && solid) {
+                UINT bad = 0;
+                if (SUCCEEDED(back.buffer->Map(0, NULL, (void **)&back.mapped)) && back.mapped)
+                    for (UINT z = 0; z < deepest; z++)
+                        for (UINT r = 0; r < back.rows[0]; r++)
+                            for (UINT64 b = 0; b < back.sizes[0]; b++) bad += back.at(0, z, r)[b] != 0;
+                said += " 每一层 " + std::to_string(bad);
+            }
+            line(name_of(kind.name, way ? "_again" : "_new").c_str(), "%s", said.c_str());
+        }
+        if (kind.flags & (target | deep)) continue;
+        { // 新的堆：头一段先写满，再读它后面没人占过的那一段；另一个堆建了就读
+            const D3D12_RESOURCE_ALLOCATION_INFO need = device->GetResourceAllocationInfo(0, 1, &desc);
+            D3D12_HEAP_DESC want = {};
+            want.SizeInBytes = need.SizeInBytes * 2, want.Properties.Type = D3D12_HEAP_TYPE_DEFAULT, want.Alignment = need.Alignment, want.Flags = D3D12_HEAP_FLAG_ALLOW_ONLY_NON_RT_DS_TEXTURES;
+            for (int next = 0; next < 2; next++) {
+                UseKept keep;
+                Staged back, up;
+                ID3D12Heap *heap = NULL;
+                ID3D12Resource *first = NULL, *made = NULL;
+                bool good = SUCCEEDED(device->CreateHeap(&want, IID_PPV_ARGS(&heap))) && keep(heap);
+                if (good && next)
+                    good = SUCCEEDED(device->CreatePlacedResource(heap, 0, &desc, D3D12_RESOURCE_STATE_COPY_DEST, NULL, IID_PPV_ARGS(&first))) && keep(first) &&
+                           play(keep, [&](ID3D12GraphicsCommandList *list) { return stage_upload(device, list, first, 0, count, up, fill); });
+                good = good && SUCCEEDED(device->CreatePlacedResource(heap, next ? need.SizeInBytes : 0, &desc, D3D12_RESOURCE_STATE_COPY_SOURCE, NULL, IID_PPV_ARGS(&made))) && keep(made) &&
+                       play(keep, [&](ID3D12GraphicsCommandList *list) { return stage_readback(device, list, made, 0, count, back); });
+                line(name_of(kind.name, next ? "_next" : "_placed").c_str(), "%s", good ? fresh_count(back, 1).c_str() : "setup failed");
+            }
+        }
+        if (line_like || solid || kind.format == DXGI_FORMAT_BC1_UNORM || kind.format == DXGI_FORMAT_BC7_UNORM) continue;
+        UseKept keep;
+        Staged back, up;
+        ID3D12Resource *made = keep(make_resource(device, desc, D3D12_RESOURCE_STATE_COPY_DEST));
+        ID3D12Resource *small = keep(make_resource(device, texture_desc(flat, kind.format, 16, 16, 1, 1, plain), D3D12_RESOURCE_STATE_COPY_DEST));
+        const bool good = made && small && play(keep, [&](ID3D12GraphicsCommandList *list) {
+            if (!stage_upload(device, list, small, 0, 1, up, fill)) return false;
+            barrier(list, small, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_COPY_SOURCE);
+            D3D12_TEXTURE_COPY_LOCATION to = {}, from = {};
+            to.pResource = made, to.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+            from.pResource = small, from.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+            list->CopyTextureRegion(&to, 0, 0, 0, &from, NULL);
+            barrier(list, made, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_COPY_SOURCE);
+            return stage_readback(device, list, made, 0, count, back);
+        });
+        line(name_of(kind.name, "_part").c_str(), "%s", good ? fresh_count(back, 1).c_str() : "setup failed");
+    }
+    // 大的：清的时候一回拷不完
+    for (const bool solid : { false, true }) {
+        UseKept keep;
+        Staged back;
+        ID3D12Resource *made = keep(make_resource(device, solid ? texture_desc(D3D12_RESOURCE_DIMENSION_TEXTURE3D, DXGI_FORMAT_R8G8B8A8_UNORM, 256, 256, 40, 1, plain) : texture_desc(flat, DXGI_FORMAT_R8G8B8A8_UNORM, 2048, 1500, 1, 1, plain),
+                                                  D3D12_RESOURCE_STATE_COPY_SOURCE));
+        const bool good = made && play(keep, [&](ID3D12GraphicsCommandList *list) { return stage_readback(device, list, made, 0, 1, back); });
+        line(solid ? "fresh_large_solid" : "fresh_large", "%s", good ? fresh_count(back, solid ? 40 : 1).c_str() : "setup failed");
+    }
+    // 和缓冲叠着放在堆里，只用缓冲：缓冲里的数不许动。头一回贴图建在缓冲写过以后，第二回两个都建好了才写
+    for (const bool early : { false, true }) {
+        const D3D12_RESOURCE_DESC desc = texture_desc(flat, DXGI_FORMAT_R8G8B8A8_UNORM, 64, 64, 1, 1, plain);
+        D3D12_RESOURCE_DESC bytes = {};
+        bytes.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER, bytes.Width = 65536, bytes.Height = bytes.DepthOrArraySize = bytes.MipLevels = 1, bytes.SampleDesc.Count = 1, bytes.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+        D3D12_HEAP_DESC want = {};
+        want.SizeInBytes = 1 << 20, want.Properties.Type = D3D12_HEAP_TYPE_DEFAULT;
+        UseKept keep;
+        ID3D12Heap *heap = NULL;
+        ID3D12Resource *buffer = NULL, *over = NULL, *up = keep(make_buffer(device, D3D12_HEAP_TYPE_UPLOAD, 65536, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_GENERIC_READ)),
+                       *readback = keep(make_buffer(device, D3D12_HEAP_TYPE_READBACK, 65536, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_COPY_DEST));
+        BYTE *at = NULL;
+        HRESULT hr = device->CreateHeap(&want, IID_PPV_ARGS(&heap)); // 一档的堆不许缓冲和贴图放一起
+        if (FAILED(hr) || !keep(heap) || !up || !readback || FAILED(up->Map(0, NULL, (void **)&at))) { line(early ? "fresh_over_early" : "fresh_over", "heap=%08lx", hr); continue; }
+        memset(at, 0x5a, 65536);
+        const auto cover = [&] { return SUCCEEDED(device->CreatePlacedResource(heap, 0, &desc, D3D12_RESOURCE_STATE_COPY_SOURCE, NULL, IID_PPV_ARGS(&over))) && keep(over); };
+        bool good = SUCCEEDED(device->CreatePlacedResource(heap, 0, &bytes, D3D12_RESOURCE_STATE_COPY_DEST, NULL, IID_PPV_ARGS(&buffer))) && keep(buffer) && (!early || cover());
+        good = good && play(keep, [&](ID3D12GraphicsCommandList *list) { return list->CopyBufferRegion(buffer, 0, up, 0, 65536), true; }) && (early || cover());
+        good = good && play(keep, [&](ID3D12GraphicsCommandList *list) {
+            barrier(list, buffer, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_COPY_SOURCE);
+            return list->CopyBufferRegion(readback, 0, buffer, 0, 65536), true;
+        });
+        UINT same = 0;
+        if (good && SUCCEEDED(readback->Map(0, NULL, (void **)&at)) && at)
+            for (UINT i = 0; i < 65536; i++) same += at[i] == 0x5a;
+        line(early ? "fresh_over_early" : "fresh_over", "%s%u", good ? "" : "setup failed ", same);
+    }
+    { // 画布只清左半边，右半边还没写过
+        UseKept keep;
+        UseViews colors;
+        Staged back;
+        ID3D12Resource *made = keep(make_resource(device, texture_desc(flat, DXGI_FORMAT_B8G8R8A8_UNORM, 64, 64, 1, 1, target), D3D12_RESOURCE_STATE_RENDER_TARGET));
+        const bool good = made && colors.open(device, D3D12_DESCRIPTOR_HEAP_TYPE_RTV) && play(keep, [&](ID3D12GraphicsCommandList *list) {
+            const float white[4] = { 1, 1, 1, 1 };
+            const D3D12_RECT left = { 0, 0, 32, 64 };
+            device->CreateRenderTargetView(made, NULL, colors.at[0]);
+            list->ClearRenderTargetView(colors.at[0], white, 1, &left);
+            barrier(list, made, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_COPY_SOURCE);
+            return stage_readback(device, list, made, 0, 1, back);
+        });
+        line("fresh_half", "%s", good ? fresh_count(back, 1).c_str() : "setup failed");
+    }
+    { // 4 倍的画布，没写过就解析
+        UseKept keep;
+        Staged back;
+        D3D12_RESOURCE_DESC many = texture_desc(flat, DXGI_FORMAT_R8G8B8A8_UNORM, 64, 64, 1, 1, target);
+        ID3D12Resource *single = keep(make_resource(device, many, D3D12_RESOURCE_STATE_RESOLVE_DEST));
+        many.SampleDesc.Count = 4;
+        ID3D12Resource *made = keep(make_resource(device, many, D3D12_RESOURCE_STATE_RESOLVE_SOURCE));
+        const bool good = made && single && play(keep, [&](ID3D12GraphicsCommandList *list) {
+            list->ResolveSubresource(single, 0, made, 0, DXGI_FORMAT_R8G8B8A8_UNORM);
+            barrier(list, single, D3D12_RESOURCE_STATE_RESOLVE_DEST, D3D12_RESOURCE_STATE_COPY_SOURCE);
+            return stage_readback(device, list, single, 0, 1, back);
+        });
+        line("fresh_samples", "%s", good ? fresh_count(back, 1).c_str() : "setup failed");
+    }
+    { // 一口气建 16 张，着色器从描述符堆里直接取；另一条队列紧接着也读同样的，谁也不等谁
+        enum { MANY = 16 };
+        UseKept keep;
+        Submit other;
+        ClearHeaps heaps;
+        ID3D12RootSignature *root = NULL;
+        ID3D12PipelineState *count = NULL;
+        D3D12_COMPUTE_PIPELINE_STATE_DESC pso = {};
+        pso.CS = { fresh_dxil, sizeof fresh_dxil };
+        bool good = SUCCEEDED(device->CreateRootSignature(0, fresh_dxil, sizeof fresh_dxil, IID_PPV_ARGS(&root))) && keep(root) && heaps.open(device, MANY + 2) && other.open(device, D3D12_COMMAND_LIST_TYPE_COMPUTE);
+        pso.pRootSignature = root;
+        good = good && SUCCEEDED(device->CreateComputePipelineState(&pso, IID_PPV_ARGS(&count))) && keep(count);
+        ID3D12Resource *sums[2] = {}, *readback = keep(make_buffer(device, D3D12_HEAP_TYPE_READBACK, 512, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_COPY_DEST));
+        const UINT step = device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+        for (UINT i = 0; good && i < 2; i++) {
+            good = readback && keep(sums[i] = make_buffer(device, D3D12_HEAP_TYPE_DEFAULT, 256, write, D3D12_RESOURCE_STATE_UNORDERED_ACCESS));
+            D3D12_UNORDERED_ACCESS_VIEW_DESC raw = {};
+            raw.Format = DXGI_FORMAT_R32_TYPELESS, raw.ViewDimension = D3D12_UAV_DIMENSION_BUFFER, raw.Buffer.NumElements = 64, raw.Buffer.Flags = D3D12_BUFFER_UAV_FLAG_RAW;
+            if (good) heaps.view(device, MANY + i, sums[i], raw);
+        }
+        for (UINT i = 0; good && i < MANY; i++) {
+            ID3D12Resource *made = keep(make_resource(device, texture_desc(flat, i % 2 ? DXGI_FORMAT_R16G16B16A16_FLOAT : DXGI_FORMAT_B8G8R8A8_UNORM, 64, 64, 1, 1, i % 4 < 2 ? plain : target), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE));
+            D3D12_CPU_DESCRIPTOR_HANDLE at = heaps.shown->GetCPUDescriptorHandleForHeapStart();
+            at.ptr += i * step;
+            if (made) device->CreateShaderResourceView(made, NULL, at);
+            good = made != NULL;
+        }
+        ID3D12GraphicsCommandList *lists[2] = {};
+        for (UINT i = 0; good && i < 2; i++) {
+            good = SUCCEEDED(device->CreateCommandList(0, i ? D3D12_COMMAND_LIST_TYPE_COMPUTE : D3D12_COMMAND_LIST_TYPE_DIRECT, i ? other.allocator : gpu.allocator, NULL, IID_PPV_ARGS(&lists[i]))) && keep(lists[i]);
+            if (!good) break;
+            const UINT pick[4] = { 0, MANY, MANY + i, 0 };
+            lists[i]->SetDescriptorHeaps(1, &heaps.shown), lists[i]->SetComputeRootSignature(root), lists[i]->SetPipelineState(count);
+            lists[i]->SetComputeRoot32BitConstants(0, 4, pick, 0), lists[i]->Dispatch(1, 1, 1);
+            barrier(lists[i], sums[i], D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_SOURCE);
+            lists[i]->CopyBufferRegion(readback, i * 256, sums[i], 0, 256);
+            good = SUCCEEDED(lists[i]->Close());
+        }
+        if (!good) return line("fresh_shader", "setup failed");
+        ID3D12CommandList *one[] = { lists[0] };
+        gpu.queue->ExecuteCommandLists(1, one);
+        const DWORD waited = other.run(lists[1]);
+        gpu.finish();
+        const UINT *v = NULL;
+        if (waited || FAILED(readback->Map(0, NULL, (void **)&v)) || !v) return line("fresh_shader", "wait=%lu", waited);
+        line("fresh_shader", "%u,%u %u,%u", v[0], v[1], v[64], v[65]);
+        readback->Unmap(0, NULL);
+    }
+}
 // 索引条带断开值（IBStripCutValue，shaders/strip.hlsl）：五种图元、关着和两种断开值、两种索引宽，配着看断在哪。
 // 索引是 0 1 2 3 断 4 5 6 断 7 8 断 断 9 10 11：四个的、单数个的、凑不成一个的、连着断两回的都有，9 是单号，绕向从这里翻过来。
 // 每一行：画布上有哪些图元，写成 图元号:头一个顶点:几格
@@ -13815,6 +14040,7 @@ int main(int argc, char **argv)
     bare_targets(device);
     cross_targets(device);
     strip_cuts(device);
+    fresh_textures(device);
     many_conditions(device);
     many_passes(device);
     many_bundles(device);

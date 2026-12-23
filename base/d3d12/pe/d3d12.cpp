@@ -2221,6 +2221,7 @@ struct Device final : Com<Stub_ID3D12Device10> {
             kgpu_texture_create args = texture_args(desc);
             args.heap = heap ? heap->object : 0;
             args.offset = offset;
+            args.zeroed = !heap && !(heap_flags & D3D12_HEAP_FLAG_CREATE_NOT_ZEROED);
             resource->direct = cpu_sees(*properties) && desc->SampleDesc.Count == 1;
             if (resource->direct) args.use |= KGPU_USE_CPU;
             status = kgpu_call(KGPU_TEXTURE_CREATE, &args);
@@ -2526,7 +2527,7 @@ struct Device final : Com<Stub_ID3D12Device10> {
         heap->desc.Alignment = alignment;
         D3D12_HEAP_TYPE type = desc->Properties.Type;
         bool visible = cpu_sees(desc->Properties);
-        kgpu_heap_create args = { desc->SizeInBytes, visible, 0, 0 };
+        kgpu_heap_create args = { desc->SizeInBytes, visible, !(desc->Flags & D3D12_HEAP_FLAG_CREATE_NOT_ZEROED), 0 };
         NTSTATUS status = kgpu_call(KGPU_HEAP_CREATE, &args);
         if (status < 0 || !args.heap) {
             kgpu_say("建堆失败 %08lx：大小 %lu 种类 %u 标志 %x", (unsigned long)status, (unsigned long)desc->SizeInBytes, (UINT)type, (UINT)desc->Flags);

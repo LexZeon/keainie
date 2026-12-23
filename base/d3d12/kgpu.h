@@ -57,6 +57,7 @@ struct kgpu_texture_create {
     uint32_t use;
     uint64_t texture;     /* 出：句柄，0 是没建成 */
     uint64_t heap, offset; /* 放进堆：堆的句柄和从哪个字节起；heap 为 0 是单独建 */
+    uint32_t zeroed, reserved; /* 1：单独建的，里头要是 0（没说 CREATE_NOT_ZEROED）。放进堆的看堆 */
 };
 
 /* CPU 直接读写一级 mip 的一块（WriteToSubresource、ReadFromSubresource）。纹理得是带 KGPU_USE_CPU 建的，或者放在 CPU 看得见的堆里 */
@@ -131,7 +132,7 @@ struct kgpu_buffer_create {
 struct kgpu_heap_create {
     uint64_t bytes;
     uint32_t cpu_visible; /* 上传堆、回读堆 */
-    uint32_t reserved;
+    uint32_t zeroed;      /* 1：里头要是 0（没说 CREATE_NOT_ZEROED）：头一回占到哪一段的贴图，那一段清 0 */
     uint64_t heap;        /* 出：句柄 */
 };
 

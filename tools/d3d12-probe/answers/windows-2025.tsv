@@ -1410,6 +1410,90 @@ D3D12/cut_points_ffff_32_ffff	0:0:1 1:1:1 2:2:1 3:3:1 4:4:1 5:5:1 6:6:1 7:7:1 8:
 D3D12/cut_points_ffffffff_16	0:0:1 1:1:1 2:2:1 3:3:1 5:4:1 6:5:1 7:6:1 9:7:1 10:8:1 12:65535:1 13:9:1 14:10:1 15:11:1
 D3D12/cut_points_ffffffff_32	0:0:1 1:1:1 2:2:1 3:3:1 4:4:1 5:5:1 6:6:1 7:7:1 8:8:1 9:9:1 10:10:1 11:11:1
 D3D12/cut_points_ffffffff_32_ffff	0:0:1 1:1:1 2:2:1 3:3:1 5:4:1 6:5:1 7:6:1 9:7:1 10:8:1 12:65535:1 13:9:1 14:10:1 15:11:1
+D3D12/fresh_rgba8_new	0,0,0,0
+D3D12/fresh_rgba8_again	0,0,0,0
+D3D12/fresh_rgba8_placed	0,0,0,0
+D3D12/fresh_rgba8_next	0,0,0,0
+D3D12/fresh_rgba8_part	1024,0,0,0
+D3D12/fresh_bgra8_target_new	0,0,0,0
+D3D12/fresh_bgra8_target_again	0,0,0,0
+D3D12/fresh_rgba8_write_new	0,0,0,0
+D3D12/fresh_rgba8_write_again	0,0,0,0
+D3D12/fresh_rgba8_write_placed	0,0,0,0
+D3D12/fresh_rgba8_write_next	0,0,0,0
+D3D12/fresh_rgba8_write_part	1024,0,0,0
+D3D12/fresh_rgba8_both_new	0,0,0,0
+D3D12/fresh_rgba8_both_again	0,0,0,0
+D3D12/fresh_rgba8_typeless_new	0,0,0,0
+D3D12/fresh_rgba8_typeless_again	0,0,0,0
+D3D12/fresh_rgba8_typeless_placed	0,0,0,0
+D3D12/fresh_rgba8_typeless_next	0,0,0,0
+D3D12/fresh_rgba8_typeless_part	1024,0,0,0
+D3D12/fresh_r8_new	0,0,0,0
+D3D12/fresh_r8_again	0,0,0,0
+D3D12/fresh_r8_placed	0,0,0,0
+D3D12/fresh_r8_next	0,0,0,0
+D3D12/fresh_r8_part	256,0,0,0
+D3D12/fresh_r32f_new	0,0,0,0
+D3D12/fresh_r32f_again	0,0,0,0
+D3D12/fresh_r32f_placed	0,0,0,0
+D3D12/fresh_r32f_next	0,0,0,0
+D3D12/fresh_r32f_part	1024,0,0,0
+D3D12/fresh_rgba16f_target_new	0,0,0,0
+D3D12/fresh_rgba16f_target_again	0,0,0,0
+D3D12/fresh_rgba32f_new	0,0,0,0
+D3D12/fresh_rgba32f_again	0,0,0,0
+D3D12/fresh_rgba32f_placed	0,0,0,0
+D3D12/fresh_rgba32f_next	0,0,0,0
+D3D12/fresh_rgba32f_part	4096,0,0,0
+D3D12/fresh_rgb10a2_target_new	0,0,0,0
+D3D12/fresh_rgb10a2_target_again	0,0,0,0
+D3D12/fresh_r11g11b10_new	0,0,0,0
+D3D12/fresh_r11g11b10_again	0,0,0,0
+D3D12/fresh_r11g11b10_placed	0,0,0,0
+D3D12/fresh_r11g11b10_next	0,0,0,0
+D3D12/fresh_r11g11b10_part	1024,0,0,0
+D3D12/fresh_rgb9e5_new	0,0,0,0
+D3D12/fresh_rgb9e5_again	0,0,0,0
+D3D12/fresh_rgb9e5_placed	0,0,0,0
+D3D12/fresh_rgb9e5_next	0,0,0,0
+D3D12/fresh_rgb9e5_part	1024,0,0,0
+D3D12/fresh_b5g6r5_new	0,0,0,0
+D3D12/fresh_b5g6r5_again	0,0,0,0
+D3D12/fresh_b5g6r5_placed	0,0,0,0
+D3D12/fresh_b5g6r5_next	0,0,0,0
+D3D12/fresh_b5g6r5_part	512,0,0,0
+D3D12/fresh_bc1_new	0,0,0,0
+D3D12/fresh_bc1_again	0,0,0,0
+D3D12/fresh_bc1_placed	0,0,0,0
+D3D12/fresh_bc1_next	0,0,0,0
+D3D12/fresh_bc7_new	0,0,0,0
+D3D12/fresh_bc7_again	0,0,0,0
+D3D12/fresh_bc7_placed	0,0,0,0
+D3D12/fresh_bc7_next	0,0,0,0
+D3D12/fresh_d16_new	0,0,0,0
+D3D12/fresh_d16_again	0,0,0,0
+D3D12/fresh_d32_new	0,0,0,0
+D3D12/fresh_d32_again	0,0,0,0
+D3D12/fresh_d32s8_new	0,0,0,0,0,0,0,0
+D3D12/fresh_d32s8_again	0,0,0,0,0,0,0,0
+D3D12/fresh_line_new	0,0,0,0
+D3D12/fresh_line_again	0,0,0,0
+D3D12/fresh_line_placed	0,0,0,0
+D3D12/fresh_line_next	0,0,0,0
+D3D12/fresh_solid_new	0,0 每一层 0
+D3D12/fresh_solid_again	0,0 每一层 0
+D3D12/fresh_solid_placed	0,0
+D3D12/fresh_solid_next	0,0
+D3D12/fresh_solid_target_new	0,0 每一层 0
+D3D12/fresh_solid_target_again	0,0 每一层 0
+D3D12/fresh_large	0
+D3D12/fresh_large_solid	0
+D3D12/fresh_over	65536
+D3D12/fresh_over_early	65536
+D3D12/fresh_half	8192
+D3D12/fresh_samples	0
+D3D12/fresh_shader	64,0 64,0
 D3D12/condition_0	close=00000000 wait=0 dispatch=0 copy=0 clear=0 query=0 lit=0 removed=00000000
 D3D12/condition_1	close=00000000 wait=0 dispatch=77 copy=55 clear=9 query=1 lit=487 removed=00000000
 D3D12/condition_2	close=00000000 wait=0 dispatch=0 copy=0 clear=0 query=0 lit=0 removed=00000000
