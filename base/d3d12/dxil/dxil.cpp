@@ -5,6 +5,7 @@
 //   3. 写 Metal（Writer）：认出 dx.op 的调用（DXIL 说明里的操作码表）和普通指令，一条条写成 Metal 着色语言。
 // 现在只会直线代码（一个基本块）、读输入写输出、四则运算和类型转换；别的都记进 missing，不出错误的代码。
 #include "dxil.h"
+#include "tess.h"
 
 #include <algorithm>
 #include <array>
@@ -184,6 +185,7 @@ struct Reader {
     unsigned precise_kind = NONE;                 // 元数据种类表里 dx.precise 是第几种
     unsigned function_cursor = 0;                 // 下一个有函数体的函数
     std::vector<unsigned> with_body;
+    unsigned keep = 0; // 读第几个函数体：平常就一个，外壳着色器有两个（一个控制点的、整块面的），一回读一个
     uint64_t spread = 0; // 照缩写展开出来的数一共几个
 
     explicit Reader(Module &module) : m(module) {}
@@ -732,8 +734,12 @@ struct Reader {
         size_t values_before_function = 0;
         if (id == 12) { // 函数体：参数先占编号
             if (function_cursor >= with_body.size()) return m.fail("函数体比函数多");
-            if (m.body_function != NONE) return m.fail("不止一个函数体");
-            m.body_function = with_body[function_cursor++];
+            if (function_cursor++ != keep) {
+                bits.at = end;
+                depth--;
+                return true;
+            }
+            m.body_function = with_body[keep];
             values_before_function = m.values.size();
             const Type *ft = m.type(m.functions[m.body_function].type);
             if (!ft) return m.fail("函数类型不对");
@@ -795,7 +801,7 @@ struct Reader {
         }
         if (bits.fail) return m.fail("位码读到一半断了");
         bits.at = end;
-        (void)values_before_function; // 函数结束后值表不用收：DXIL 只有一个函数体
+        (void)values_before_function; // 函数结束后值表不用收：一回只读一个函数体
         depth--;
         if (id == 12 && circular()) return m.fail("有个值绕回来用到自己");
         return m.error.empty();
@@ -1121,6 +1127,18 @@ struct Writer {
             pick = "(" + r + " == " + std::to_string(k) + "u ? " + where + row_field(prefix, e, k) + " : " + pick + ")";
         return pick;
     }
+    // 外壳、域着色器读控制点、整块面的数（结构见 packed_fields）
+    void pull(const Inst &inst, const std::string &where, const char *prefix, const Element &e, uint64_t row, unsigned row_value, const std::string &col)
+    {
+        const std::string from = (row != NONE ? where + row_field(prefix, e, row) : row_pick(prefix, e, row, name(row_value), where.c_str())) + "[" + col + "]";
+        body += "    " + type_name(inst.type) + " " + name(inst.value) + " = " + type_name(inst.type) + "(" + from + ");\n";
+    }
+    std::string control_point(unsigned value, unsigned count) // 第几个控制点：算出来的夹在有的里面，别读到别处去
+    {
+        const uint64_t known = int_constant(value);
+        const std::string last = std::to_string(count ? count - 1 : 0) + "u";
+        return known != NONE ? std::to_string(std::min<uint64_t>(known, count ? count - 1 : 0)) + "u" : "min(" + word(value) + ", " + last + ")";
+    }
     const Element *element(const std::vector<Element> &list, uint64_t id)
     {
         for (const Element &e : list)
@@ -1204,7 +1222,7 @@ struct Writer {
     void place_heap_views()
     {
         if (s.heap_views.empty()) return;
-        if (s.as_function) missing("网格着色器里的顶点、几何着色器从描述符堆里取资源");
+        if (s.as_function) missing("网格着色器里的顶点、几何、外壳、域着色器从描述符堆里取资源");
         unsigned slot = options.first_buffer;
         for (const Resource &r : s.resources)
             if (r.buffer && r.single()) slot = std::max(slot, r.slot + 1);
@@ -1888,6 +1906,11 @@ struct Writer {
                 return;
             }
             std::string col = column != NONE ? std::to_string(column) : word(inst.args[3]);
+            if (s.stage == STAGE_HULL || s.stage == STAGE_DOMAIN) { // 第 4 个参数是第几个控制点。列号编译器出的总是常数，不是的就是坏的
+                if (column == NONE || column >= e->columns) return missing("外壳、域着色器读的列号不对");
+                pull(inst, "vin[" + control_point(inst.args[4], s.points_in) + "].", "i", *e, row, inst.args[2], col);
+                return;
+            }
             // 几何着色器的输入是一个图元的几个顶点：第 4 个参数是第几个顶点
             std::string where = s.stage == STAGE_GEOMETRY ? "vin[" + word(inst.args[4]) + "]." : pulled_inputs.count(e->id) ? "k" : "in.";
             std::string from = row_pick("i", *e, row, name(inst.args[2]), where.c_str()) + "[" + col + "]";
@@ -1906,7 +1929,42 @@ struct Writer {
             body += "    " + type_name(inst.type) + " " + name(inst.value) + " = " + from + ";\n";
             return;
         }
+        case 103:   // LoadOutputControlPoint(inputSigId, row, col, index)：给整块面算数的时候读算好的控制点
+        case 104: { // LoadPatchConstant(inputSigId, row, col)：域着色器读；老字节码后面几段也读前面几段算的
+            const bool point = op == 103;
+            const Element *e = element(point ? s.outputs : s.constants, arg_int(1));
+            const uint64_t row = arg_int(2), column = arg_int(3);
+            if (!e || (row != NONE && row >= e->rows) || column == NONE || column >= e->columns) {
+                missing("LoadOutputControlPoint、LoadPatchConstant 的行号或列号超出这一项");
+                return;
+            }
+            const std::string from = point ? "vout[" + control_point(inst.args[4], s.points_out) + "]." : s.stage == STAGE_DOMAIN ? "constants." : "out.";
+            pull(inst, from, point ? "o" : "c", *e, row, inst.args[2], std::to_string(column));
+            return;
+        }
+        case 105: // DomainLocation(component)
+            if (s.stage != STAGE_DOMAIN) missing("域着色器以外的 DomainLocation");
+            body += "    float " + v + " = at[" + std::to_string(arg_int(1) & 3) + "];\n";
+            return;
+        case 107: // OutputControlPointID()
+            if (s.stage != STAGE_HULL) missing("外壳着色器以外的 OutputControlPointID");
+            body += "    " + type_name(inst.type) + " " + v + " = as_type<" + type_name(inst.type) + ">(point);\n";
+            return;
+        case 106: // StorePatchConstant(outputSigID, row, col, value)
         case 5: { // StoreOutput(outputSigId, rowIndex, colIndex, value)
+            if (s.stage == STAGE_HULL || op == 106) {
+                const Element *e = element(op == 106 ? s.constants : s.outputs, arg_int(1));
+                const uint64_t row = arg_int(2), column = arg_int(3);
+                if (!e || (row != NONE && row >= e->rows) || column == NONE || column >= e->columns) {
+                    missing("外壳着色器写的行号或列号超出这一项");
+                    return;
+                }
+                const std::string col = "[" + std::to_string(column) + "] = " + name(inst.args[4]) + ";\n";
+                for (unsigned k = row != NONE ? (unsigned)row : 0; k < (row != NONE ? (unsigned)row + 1 : e->rows); k++)
+                    body += (row != NONE ? "    " : std::string(k ? "    else if (" : "    if (") + word(inst.args[2]) + " == " + std::to_string(k) + "u) ") + "out." +
+                            row_field(op == 106 ? "c" : "o", *e, k) + col;
+                return;
+            }
             const Element *e = element(s.outputs, arg_int(1));
             uint64_t row = arg_int(2), column = arg_int(3);
             if (!e || (row != NONE && row >= e->rows) || (column != NONE && column > 3) || (scalar_output(*e) && (row != 0 || column != 0))) {
@@ -1951,12 +2009,12 @@ struct Writer {
             if (op != 97) body += "    em.strip = 0;\n";
             return;
         }
-        case 100: // GSInstanceID()：[instance(n)] 里这是第几遍
-            if (s.stage != STAGE_GEOMETRY) missing("几何着色器以外的 GSInstanceID");
+        case 100: // GSInstanceID()：[instance(n)] 里这是第几遍；老字节码的外壳着色器：这一段的第几遍
+            if (s.stage != STAGE_GEOMETRY && s.stage != STAGE_HULL) missing("几何着色器以外的 GSInstanceID");
             body += "    " + type_name(inst.type) + " " + v + " = as_type<" + type_name(inst.type) + ">(gsi);\n";
             return;
         case 108: // PrimitiveID()：几何着色器读这一回的输入图元是第几个
-            if (s.stage != STAGE_GEOMETRY) missing("几何着色器以外的 PrimitiveID");
+            if (s.stage != STAGE_GEOMETRY && s.stage != STAGE_HULL && s.stage != STAGE_DOMAIN) missing("几何、外壳、域着色器以外的 PrimitiveID");
             body += "    " + type_name(inst.type) + " " + v + " = as_type<" + type_name(inst.type) + ">(primitive);\n";
             return;
         case 57: { // CreateHandle(resourceClass, rangeId, index, nonUniformIndex)
@@ -3389,8 +3447,10 @@ struct Writer {
         std::set<std::array<uint64_t, 3>> written;
         bool twice = false; // 同一个数在好几处写：走哪条分支也算
         for (const Inst &inst : m.body) {
-            if (inst.code != 34 || inst.args.size() < 5 || int_constant(inst.args[0]) != 5 || inst.value != NONE) continue; // StoreOutput(5, 编号, 行, 列, 值)
-            const Element *e = element(s.outputs, int_constant(inst.args[1]));
+            if (inst.code != 34 || inst.args.size() < 5 || inst.value != NONE) continue;
+            const uint64_t op = int_constant(inst.args[0]); // StoreOutput(5, 编号, 行, 列, 值)、StorePatchConstant(106, …)：一个函数里只会有一种
+            if (op != 5 && op != 106) continue;
+            const Element *e = element(op == 5 ? s.outputs : s.constants, int_constant(inst.args[1]));
             if (!e || ignored_output(*e)) continue;
             if (s.stage == STAGE_PIXEL ? e->system_value < 17 || e->system_value > 19 : !scalar_real(type_name(m.type_of(inst.args[4])))) continue;
             want(inst.args[4]);
@@ -4145,7 +4205,7 @@ struct Writer {
             if (phi.code == 16) code += "    v" + std::to_string(phi.value) + " = p" + std::to_string(phi.value) + ";\n";
         }
         code += blocks[b].code;
-        if (terminator(b).code == 10) code += s.stage == STAGE_COMPUTE || s.stage == STAGE_GEOMETRY ? "    return;\n" : "    return out;\n";
+        if (terminator(b).code == 10) code += s.stage == STAGE_COMPUTE || s.stage == STAGE_GEOMETRY || (s.stage == STAGE_HULL && options.part) ? "    return;\n" : "    return out;\n";
         return code;
     }
     // 条件跳、switch：arm(去哪一块) 答那一支里写什么
@@ -4520,42 +4580,18 @@ struct Writer {
         for (unsigned r = 0; r < std::max(e.rows, 1u); r++) rows += "    " + element_type(e) + "4 " + row_field(prefix, e, r) + ";\n";
         return rows;
     }
-    void write_function(const std::string &program_scope, const std::vector<std::string> &resource_params, bool unsupported_params)
+    // 控制点、整块面的数在线程组之间传，装得越紧越好：几个分量就占几个
+    std::string packed_fields(const char *prefix, const std::vector<Element> &list)
     {
-        if (unsupported_params) missing("网格着色器里的顶点、几何着色器从描述符堆取资源或用超过 16 个采样器");
-        if (thread_id || group_id || local_id || local_index || lane_index || lane_count || front_facing || sample_id || input_coverage || primitive_id)
-            missing("顶点、几何着色器翻成函数时用到的这种系统值");
-        bool geometry = s.stage == STAGE_GEOMETRY;
-        std::string in, out;
-        for (const Element &e : s.inputs) {
-            if (!geometry && (e.system_value == 1 || e.system_value == 2)) continue; // 顶点号、实例号是参数
-            in += plain_fields("i", e);
-        }
-        for (const Element &e : s.outputs) out += plain_fields("o", e);
-        const std::string clips = clip_field("");
-        out += clips;
-        settle_commutes();
-        std::string &o = s.msl;
-        o = "namespace " + s.name_space + " {\n" + program_scope + "struct KeainieIn {\n" + in + "    uint keainie_unused;\n};\n" +
-            "struct KeainieOut {\n" + out + "    uint keainie_unused;\n};\n";
-        std::vector<std::string> stripped;
-        for (const std::string &p : resource_params) {
-            s.params.push_back(p);
-            stripped.push_back(p.substr(0, p.find(" [[")));
-        }
-        std::string list;
-        for (const std::string &p : stripped) list += ", " + p;
-        if (!geometry) {
-            o += "static inline KeainieOut keainie_main(KeainieIn in, uint vid, uint base_vid, uint iid, uint base_iid" + list + ")\n{\n    KeainieOut out = {};\n" + body +
-                 "    return out;\n}\n}\n";
-            return;
-        }
-        if (s.gs_input != 1 && s.gs_input != 2 && s.gs_input != 3) missing("几何着色器的这种输入图元（" + std::to_string(s.gs_input) + "）");
-        if (s.gs_topology != 5) missing("几何着色器出三角形条带以外的图元（" + std::to_string(s.gs_topology) + "）");
-        unsigned max_vertices = std::max(1u, s.gs_max_vertices), max_prims = std::max(1u, max_vertices > 2 ? max_vertices - 2 : 1u);
-        if (max_vertices > 256) missing("几何着色器一次出超过 256 个顶点");
-        // 光栅化要的顶点结构（属性照顶点着色器的输出写），层号、视口号是每个图元一个
-        Stage saved = s.stage;
+        std::string rows;
+        for (const Element &e : list)
+            for (unsigned r = 0; r < std::max(e.rows, 1u); r++) rows += "    " + element_type(e) + " " + row_field(prefix, e, r) + "[" + std::to_string(std::max(e.columns, 1u)) + "];\n";
+        return rows.empty() ? "    uint keainie_unused;\n" : rows;
+    }
+    // 交给光栅化的顶点、图元长什么样（几何、域着色器）：属性照顶点着色器的输出写。层号、视口号、图元号是一个图元一个
+    std::string raster_structs(const std::string &clips)
+    {
+        const Stage saved = s.stage;
         s.stage = STAGE_VERTEX;
         std::string vertex, prim, to_vertex, to_prim;
         if (!clips.empty()) {
@@ -4586,12 +4622,77 @@ struct Writer {
                 prim += "    uint " + own + " [[user(" + own + ")]];\n";
                 to_prim += "    p." + own + " = o." + field("o", e.id) + ";\n";
             }
-        o += "struct KeainieVertex {\n" + vertex + "};\n";
-        o += "static inline KeainieVertex keainie_vertex(thread const KeainieOut &o)\n{\n    KeainieVertex v;\n" + to_vertex + "    return v;\n}\n";
-        if (!prim.empty()) {
-            o += "struct KeainiePrim {\n" + prim + "};\n";
-            o += "static inline KeainiePrim keainie_prim(thread const KeainieOut &o)\n{\n    KeainiePrim p;\n" + to_prim + "    return p;\n}\n";
+        if (options.points) vertex += "    float kpoint [[point_size]];\n", to_vertex += "    v.kpoint = 1.0f;\n";
+        if (options.primitive) prim += "    uint kprimitive [[primitive_id]];\n", to_prim += "    p.kprimitive = 0u;\n";
+        std::string o = "struct KeainieVertex {\n" + vertex + "};\n"
+                        "static inline KeainieVertex keainie_vertex(thread const KeainieOut &o)\n{\n    KeainieVertex v;\n" + to_vertex + "    return v;\n}\n";
+        if (!prim.empty())
+            o += "struct KeainiePrim {\n" + prim + "};\n"
+                 "static inline KeainiePrim keainie_prim(thread const KeainieOut &o)\n{\n    KeainiePrim p;\n" + to_prim + "    return p;\n}\n";
+        return o;
+    }
+    // 外壳、域着色器：控制点在线程组共享内存、物体交给网格的数据里，不是线程自己的
+    void write_patch_function(const std::string &program_scope, const std::string &list)
+    {
+        std::string &o = s.msl;
+        o = "namespace " + s.name_space + " {\n" + program_scope;
+        const std::string in = "struct KeainieIn {\n" + packed_fields("i", s.inputs) + "};\n", constants = "struct KeainieConstants {\n" + packed_fields("c", s.constants) + "};\n";
+        if (s.stage == STAGE_HULL && !options.part) {
+            o += in + "struct KeainieOut {\n" + packed_fields("o", s.outputs) + "};\n";
+            if (!s.copies)
+                o += "static inline KeainieOut keainie_main(threadgroup const KeainieIn *vin, uint point, uint primitive" + list + ")\n{\n    KeainieOut out = {};\n" + body + "    return out;\n}\n";
+        } else if (s.stage == STAGE_HULL) { // 几段共用头一段的结构
+            o += options.part == 1 ? "using khs::KeainieIn;\nusing khs::KeainieOut;\n" + constants : std::string("using khs::KeainieIn;\nusing khs::KeainieOut;\nusing kc1::KeainieConstants;\n");
+            o += "static inline void keainie_main(threadgroup const KeainieIn *vin, threadgroup const KeainieOut *vout, uint primitive, uint gsi, thread KeainieConstants &out" + list + ")\n{\n" + body + "}\n";
+        } else {
+            s.structs = in + constants;
+            std::string out;
+            for (const Element &e : s.outputs) out += plain_fields("o", e);
+            const std::string clips = clip_field("");
+            o += "struct KeainieOut {\n" + out + clips + "    uint keainie_unused;\n};\n" + raster_structs(clips) +
+                 "static inline KeainieOut keainie_main(const object_data KeainieIn *vin, const object_data KeainieConstants &constants, float3 at, uint primitive" + list +
+                 ")\n{\n    KeainieOut out = {};\n" + body + "    return out;\n}\n";
         }
+        o += "}\n";
+    }
+    void write_function(const std::string &program_scope, const std::vector<std::string> &resource_params, bool unsupported_params)
+    {
+        if (unsupported_params) missing("网格着色器里的顶点、几何、外壳、域着色器从描述符堆取资源或用超过 16 个采样器");
+        if (thread_id || group_id || local_id || local_index || lane_index || lane_count || front_facing || sample_id || input_coverage || primitive_id)
+            missing("顶点、几何着色器翻成函数时用到的这种系统值");
+        bool geometry = s.stage == STAGE_GEOMETRY;
+        std::string list;
+        for (const std::string &p : resource_params) {
+            s.params.push_back(p);
+            list += ", " + p.substr(0, p.find(" [["));
+        }
+        if (s.stage == STAGE_HULL || s.stage == STAGE_DOMAIN) {
+            settle_commutes();
+            write_patch_function(program_scope, list);
+            return;
+        }
+        std::string in, out;
+        for (const Element &e : s.inputs) {
+            if (!geometry && (e.system_value == 1 || e.system_value == 2)) continue; // 顶点号、实例号是参数
+            in += plain_fields("i", e);
+        }
+        for (const Element &e : s.outputs) out += plain_fields("o", e);
+        const std::string clips = clip_field("");
+        out += clips;
+        settle_commutes();
+        std::string &o = s.msl;
+        o = "namespace " + s.name_space + " {\n" + program_scope + "struct KeainieIn {\n" + in + "    uint keainie_unused;\n};\n" +
+            "struct KeainieOut {\n" + out + "    uint keainie_unused;\n};\n";
+        if (!geometry) {
+            o += "static inline KeainieOut keainie_main(KeainieIn in, uint vid, uint base_vid, uint iid, uint base_iid" + list + ")\n{\n    KeainieOut out = {};\n" + body +
+                 "    return out;\n}\n}\n";
+            return;
+        }
+        if (s.gs_input != 1 && s.gs_input != 2 && s.gs_input != 3) missing("几何着色器的这种输入图元（" + std::to_string(s.gs_input) + "）");
+        if (s.gs_topology != 5) missing("几何着色器出三角形条带以外的图元（" + std::to_string(s.gs_topology) + "）");
+        unsigned max_vertices = std::max(1u, s.gs_max_vertices), max_prims = std::max(1u, max_vertices > 2 ? max_vertices - 2 : 1u);
+        if (max_vertices > 256) missing("几何着色器一次出超过 256 个顶点");
+        o += raster_structs(clips);
         std::string mv = std::to_string(max_vertices), mp = std::to_string(max_prims);
         // 出顶点：按三角形条带拆成三角形，单数个三角形换后两个顶点的次序（绕向和条带一样，领头的不变）
         o += "constant constexpr uint KEAINIE_MAX_VERTICES = " + mv + ", KEAINIE_MAX_PRIMS = " + mp + ";\n"
@@ -4770,7 +4871,7 @@ struct Writer {
         std::string &o = s.msl;
         o = "#include <metal_stdlib>\nusing namespace metal;\n\n" + program_scope + (program_scope.empty() ? "" : "\n");
         std::vector<std::string> parameters;
-        if (s.as_function && s.stage != STAGE_VERTEX && s.stage != STAGE_GEOMETRY) {
+        if (s.as_function && (s.stage == STAGE_PIXEL || s.stage == STAGE_COMPUTE)) {
             missing("这种着色器翻成函数（" + std::to_string(s.stage) + "）");
             return;
         }
@@ -5013,52 +5114,42 @@ std::string param_name(const std::string &p)
     return at == std::string::npos ? head : head.substr(at + 1);
 }
 
-} // namespace
-
-std::string mesh_entry(const Shader &vs, const Shader &gs, const std::vector<MeshInput> &inputs, std::vector<std::string> &missing)
+// 走网格那条路的着色器都要的开头：画的参数、自己读索引
+std::string mesh_opening()
 {
-    unsigned n = gs.gs_input == 1 ? 1 : gs.gs_input == 2 ? 2 : 3;
-    std::string o = "#include <metal_stdlib>\nusing namespace metal;\n\n"
-                    "static inline uint kw(const device uchar *b, uint at) { return uint(b[at]) | (uint(b[at + 1]) << 8) | (uint(b[at + 2]) << 16) | (uint(b[at + 3]) << 24); }\n"
-                    "static inline uint kh(const device uchar *b) { return uint(b[0]) | (uint(b[1]) << 8); }\n"
-                    "struct KeainieDraw {\n    uint prims, instances, first_instance, indexed;\n    uint first, index32, strip, layers;\n    int base_vertex;\n"
-                    "    uint index_offset;\n    uint index_size, viewports;\n    uint count, cut;\n    uint strides[" + std::to_string(MESH_VERTEX_SLOTS) + "], offsets[" + std::to_string(MESH_VERTEX_SLOTS) +
-                    "];\n    uint sizes[" + std::to_string(MESH_VERTEX_SLOTS) + "];\n};\n"
-                    "static inline uint kindex(constant KeainieDraw &kd, const device uchar *kib, uint i) // 过了索引缓冲视图的界：索引当 0\n{\n"
-                    "    return (i + 1u) * (kd.index32 ? 4u : 2u) > kd.index_size ? 0u : kd.index32 ? kw(kib, kd.index_offset + i * 4u) : kh(kib + kd.index_offset + i * 2u);\n}\n\n";
-    o += vs.msl + "\n" + gs.msl + "\n";
-    // 入口的参数：两边一样的（kfacts）共用，同名不同槽的几何着色器那边改名
-    std::vector<std::string> params, vs_args, gs_args;
+    return "#include <metal_stdlib>\nusing namespace metal;\n\n"
+           "static inline uint kw(const device uchar *b, uint at) { return uint(b[at]) | (uint(b[at + 1]) << 8) | (uint(b[at + 2]) << 16) | (uint(b[at + 3]) << 24); }\n"
+           "static inline uint kh(const device uchar *b) { return uint(b[0]) | (uint(b[1]) << 8); }\n"
+           "struct KeainieDraw {\n    uint prims, instances, first_instance, indexed;\n    uint first, index32, strip, layers;\n    int base_vertex;\n"
+           "    uint index_offset;\n    uint index_size, viewports;\n    uint count, cut;\n    uint strides[" + std::to_string(MESH_VERTEX_SLOTS) + "], offsets[" + std::to_string(MESH_VERTEX_SLOTS) +
+           "];\n    uint sizes[" + std::to_string(MESH_VERTEX_SLOTS) + "];\n};\n"
+           "static inline uint kindex(constant KeainieDraw &kd, const device uchar *kib, uint i) // 过了索引缓冲视图的界：索引当 0\n{\n"
+           "    return i >= kd.index_size / (kd.index32 ? 4u : 2u) ? 0u : kd.index32 ? kw(kib, kd.index_offset + i * 4u) : kh(kib + kd.index_offset + i * 2u);\n}\n\n";
+}
+// 几个着色器拼在一个入口里：一样的参数（kfacts、绑在同一个槽上的同一个资源）共用，同名不同槽的后来的改名。args 是调用每个时填的
+void join_params(const std::vector<const Shader *> &shaders, const std::vector<std::string> &prefixes, std::vector<std::string> &params, std::vector<std::string> &args)
+{
     std::set<std::string> names;
-    for (const std::string &p : vs.params) {
-        params.push_back(p);
-        names.insert(param_name(p));
-        vs_args.push_back(param_name(p));
-    }
-    for (const std::string &p : gs.params) {
-        std::string name = param_name(p);
-        bool shared = false;
-        for (const std::string &q : vs.params) shared |= q == p;
-        if (shared) {
-            gs_args.push_back(name);
-            continue;
+    for (size_t k = 0; k < shaders.size(); k++) {
+        args.emplace_back();
+        for (const std::string &p : shaders[k]->params) {
+            std::string name = param_name(p);
+            if (std::find(params.begin(), params.end(), p) != params.end()) {
+                args.back() += ", " + name;
+                continue;
+            }
+            const size_t at = p.substr(0, p.find(" [[")).rfind(name);
+            std::string given = name, whole = p;
+            while (std::find(params.begin(), params.end(), whole) == params.end() && names.count(given))
+                given = prefixes[k] + given, whole = p.substr(0, at) + given + p.substr(at + name.size());
+            if (names.insert(given).second) params.push_back(whole);
+            args.back() += ", " + given;
         }
-        if (names.count(name)) {
-            std::string renamed = "g_" + name;
-            size_t at = p.substr(0, p.find(" [[")).rfind(name);
-            params.push_back(p.substr(0, at) + renamed + p.substr(at + name.size()));
-            gs_args.push_back(renamed);
-        } else {
-            params.push_back(p);
-            gs_args.push_back(name);
-        }
-        names.insert(name);
     }
-    for (const Shader *sh : { &vs, &gs })
-        for (const Resource &r : sh->resources)
-            if (r.buffer && r.slot >= MESH_VERTEX_SLOT) missing.push_back("网格着色器里的顶点、几何着色器一共用超过 16 个缓冲");
-    // 顶点缓冲：输入布局用到的槽
-    std::set<unsigned> slots;
+}
+// 照输入布局从顶点缓冲读一个顶点，填进 in（kvs::KeainieIn）；slots 是用到哪几个缓冲
+std::string read_vertex(const Shader &vs, const std::vector<MeshInput> &inputs, std::set<unsigned> &slots, std::vector<std::string> &missing)
+{
     std::string fetch;
     for (const Element &e : vs.inputs) {
         if (e.system_value != 0) continue;
@@ -5083,25 +5174,77 @@ std::string mesh_entry(const Shader &vs, const Shader &gs, const std::vector<Mes
         slots.insert(in->slot);
         std::string s = std::to_string(in->slot), type = kind_of(e) + "4";
         std::string which = in->per_instance ? (in->step ? "(kd.first_instance + inst / " + std::to_string(in->step) + "u)" : "kd.first_instance") : "vid";
-        // 过了视图的界答 0（D3D 的输入装配：越界读到 0）
-        fetch += "        {\n            uint at = " + which + " * kd.strides[" + s + "] + " + std::to_string(in->offset) + "u;\n"
+        // 过了视图的界答 0（D3D 的输入装配：越界读到 0）。用 64 位算：顶点号是 -1 的，32 位会绕回来，去读 4 GB 以外
+        fetch += "        {\n            const ulong at = ulong(" + which + ") * kd.strides[" + s + "] + " + std::to_string(in->offset) + "u;\n"
                  "            const device uchar *p = kvb" + s + " + kd.offsets[" + s + "] + at;\n"
                  "            if (at + " + std::to_string(bytes) + "u <= kd.sizes[" + s + "]) in." + fieldname("i", e, 0) + " = " +
                  (kind == kind_of(e) ? expr : type + "(" + expr + ")") + ";\n        }\n";
     }
+    return fetch;
+}
+// 有断开值的：图元号只数凑成了的，绕向从每一段的头上重新算，所以从头数到这一个（探针 cut_*_gs）。none 是没有这个图元时做什么
+// 曲面细分的一块面有好几条线程（group）：一条数，别的等它
+std::string skip_cuts(const std::string &ns, const std::string &none, bool group)
+{
+    if (group)
+        return "    threadgroup uint kfound;\n    if (kd.cut) {\n        if (t == 0u) {\n            uint run = 0u, whole = 0u, at = 0u;\n"
+               "            for (; at < kd.count; at++) {\n"
+               "                if (kindex(kd, kib, kd.first + at) == kd.cut) run = 0u;\n"
+               "                else if (++run % " + ns + "u == 0u && whole++ == prim) break;\n"
+               "            }\n            kfound = at >= kd.count ? ~0u : at + 1u - " + ns + "u;\n        }\n"
+               "        threadgroup_barrier(mem_flags::mem_threadgroup);\n"
+               "        if (kfound == ~0u) {\n" + none + "            return;\n        }\n        start = kfound;\n    }\n";
+    return "    if (kd.cut) {\n"
+           "        uint run = 0u, whole = 0u, at = 0u;\n"
+           "        for (; at < kd.count; at++) {\n"
+           "            if (kindex(kd, kib, kd.first + at) == kd.cut) {\n                run = 0u;\n                continue;\n            }\n"
+           "            run++;\n"
+           "            if ((kd.strip ? run >= " + ns + "u : run % " + ns + "u == 0u) && whole++ == prim) break;\n"
+           "        }\n"
+           "        if (at >= kd.count) {\n" + none + "            return;\n        }\n"
+           "        start = at + 1u - " + ns + "u;\n        odd = kd.strip && ((run - " + ns + "u) & 1u);\n"
+           "    }\n";
+}
+// 前一个着色器的输出 → 后一个的输入：系统值按种类，别的按语义名字和编号对上；答是前一个的第几项第几行，没有的答空
+// clips：剪裁、剔除距离也照编号一组一组对（不要的话答头一组，几何着色器那条路自己再找）
+const Element *source_of(const std::vector<Element> &from, const Element &to, unsigned row, unsigned &match_row, bool clips = false)
+{
+    const bool numbered = to.system_value == 25 || to.system_value == 26 || (clips && (to.system_value == 6 || to.system_value == 7));
+    for (const Element &v : from)
+        for (unsigned r = 0; r < std::max(v.rows, 1u); r++)
+            if (to.system_value ? v.system_value == to.system_value && (!numbered || semantic_index(v, r) == semantic_index(to, row))
+                                : v.system_value == 0 && same_name(v.semantic, to.semantic) && semantic_index(v, r) == semantic_index(to, row)) {
+                match_row = r;
+                return &v;
+            }
+    return nullptr;
+}
+std::string converted(const std::string &value, const std::string &from, const std::string &to) // 32 位的照位转
+{
+    if (from == to) return value;
+    const bool same_size = from.compare(0, 4, "half") && from.compare(0, 4, "bool") && to.compare(0, 4, "half") && to.compare(0, 4, "bool");
+    return (same_size ? "as_type<" + to + ">(" : to + "(") + value + ")";
+}
+
+} // namespace
+
+std::string mesh_entry(const Shader &vs, const Shader &gs, const std::vector<MeshInput> &inputs, std::vector<std::string> &missing)
+{
+    unsigned n = gs.gs_input == 1 ? 1 : gs.gs_input == 2 ? 2 : 3;
+    std::string o = mesh_opening() + vs.msl + "\n" + gs.msl + "\n";
+    std::vector<std::string> params, args;
+    join_params({ &vs, &gs }, { "v_", "g_" }, params, args);
+    for (const Shader *sh : { &vs, &gs })
+        for (const Resource &r : sh->resources)
+            if (r.buffer && r.slot >= MESH_VERTEX_SLOT) missing.push_back("网格着色器里的顶点、几何着色器一共用超过 16 个缓冲");
+    std::set<unsigned> slots; // 输入布局用到的顶点缓冲
+    const std::string fetch = read_vertex(vs, inputs, slots, missing);
     // 顶点着色器的输出 → 几何着色器的输入：系统值按种类，别的按语义名字和编号对上
     std::string link;
     for (const Element &g : gs.inputs) {
         for (unsigned row = 0; row < std::max(g.rows, 1u); row++) {
-            std::string from;
-            const Element *match = nullptr;
             unsigned match_row = 0;
-            for (const Element &v : vs.outputs)
-                for (unsigned r = 0; r < std::max(v.rows, 1u); r++) {
-                    bool same = g.system_value ? v.system_value == g.system_value
-                                               : v.system_value == 0 && same_name(v.semantic, g.semantic) && semantic_index(v, r) == semantic_index(g, row);
-                    if (same && !match) match = &v, match_row = r;
-                }
+            const Element *match = source_of(vs.outputs, g, row, match_row);
             if (!match) continue; // 顶点着色器没给的：留 0
             if (match->system_value == 6) { // 几组的一行一行按编号对（两边分组可以不一样：一边两项各一行，一边一项两行），一行里按分量对
                 for (const Element &v : vs.outputs)
@@ -5113,11 +5256,7 @@ std::string mesh_entry(const Shader &vs, const Shader &gs, const std::vector<Mes
             }
             bool scalar = match->system_value == 4 || match->system_value == 5;
             std::string src = "o." + (scalar ? std::string("o") + std::to_string(match->id) : fieldname("o", *match, match_row));
-            std::string gt = kind_of(g) + "4", vt = kind_of(*match);
-            std::string value = scalar ? gt + "(" + src + ")"
-                                : vt == kind_of(g) ? src
-                                : (vt != "half" && vt != "bool" && kind_of(g) != "half" && kind_of(g) != "bool") ? "as_type<" + gt + ">(" + src + ")"
-                                : gt + "(" + src + ")";
+            std::string value = scalar ? kind_of(g) + "4(" + src + ")" : converted(src, kind_of(*match) + "4", kind_of(g) + "4");
             link += "        vin[k]." + fieldname("i", g, row) + " = " + value + ";\n";
         }
     }
@@ -5128,23 +5267,11 @@ std::string mesh_entry(const Shader &vs, const Shader &gs, const std::vector<Mes
          ")]],\n    const device uchar *kib [[buffer(" + std::to_string(MESH_INDEX_SLOT) + ")]]";
     for (unsigned s : slots) o += ",\n    const device uchar *kvb" + std::to_string(s) + " [[buffer(" + std::to_string(MESH_VERTEX_SLOT + s) + ")]]";
     for (const std::string &p : params) o += ",\n    " + p;
-    std::string va, ga;
-    for (const std::string &a : vs_args) va += ", " + a;
-    for (const std::string &a : gs_args) ga += ", " + a;
     std::string ns = std::to_string(n), gi = std::to_string(gs.gs_instances);
     o += ")\n{\n    uint gsi = tg % " + gi + "u, rest = tg / " + gi + "u;\n    uint prim = rest % kd.prims, inst = rest / kd.prims;\n"
          "    uint start = kd.strip ? prim : prim * " + ns + "u; // 这个图元从第几个索引起\n"
          "    bool odd = kd.strip && (prim & 1u);\n"
-         "    if (kd.cut) { // 有断开值：图元号只数凑成了的，绕向从每一段的头上重新算，所以从头数到这一个（探针 cut_*_gs）\n"
-         "        uint run = 0u, whole = 0u, at = 0u;\n"
-         "        for (; at < kd.count; at++) {\n"
-         "            if (kindex(kd, kib, kd.first + at) == kd.cut) {\n                run = 0u;\n                continue;\n            }\n"
-         "            run++;\n"
-         "            if ((kd.strip ? run >= " + ns + "u : run % " + ns + "u == 0u) && whole++ == prim) break;\n"
-         "        }\n"
-         "        if (at >= kd.count) {\n            m.set_primitive_count(0u);\n            return;\n        }\n"
-         "        start = at + 1u - " + ns + "u;\n        odd = kd.strip && ((run - " + ns + "u) & 1u);\n"
-         "    }\n"
+         + skip_cuts(ns, "            m.set_primitive_count(0u);\n", false) +
          "    kgs::KeainieIn vin[" + ns + "] = {};\n"
          "    for (uint k = 0; k < " + ns + "u; k++) {\n"
          "        uint seq = start + k;\n";
@@ -5152,10 +5279,10 @@ std::string mesh_entry(const Shader &vs, const Shader &gs, const std::vector<Mes
     o += "        uint vid = kd.first + seq;\n"
          "        if (kd.indexed) vid = uint(int(kindex(kd, kib, vid)) + kd.base_vertex);\n"
          "        kvs::KeainieIn in = {};\n" + fetch +
-         "        kvs::KeainieOut o = kvs::keainie_main(in, vid, kd.indexed ? uint(kd.base_vertex) : kd.first, kd.first_instance + inst, kd.first_instance" + va + ");\n" + link +
+         "        kvs::KeainieOut o = kvs::keainie_main(in, vid, kd.indexed ? uint(kd.base_vertex) : kd.first, kd.first_instance + inst, kd.first_instance" + args[0] + ");\n" + link +
          "    }\n"
          "    kgs::KeainieEmit em;\n    em.n = 0;\n    em.p = 0;\n    em.strip = 0;\n"
-         "    kgs::keainie_main(vin, prim, gsi, em" + ga + ");\n"
+         "    kgs::keainie_main(vin, prim, gsi, em" + args[1] + ");\n"
          "    m.set_primitive_count(em.p);\n"
          "    for (uint i = 0; i < em.n; i++) m.set_vertex(i, kgs::keainie_vertex(em.v[i]));\n"
          "    for (uint i = 0; i < em.p; i++) {\n"
@@ -5172,6 +5299,160 @@ std::string mesh_entry(const Shader &vs, const Shader &gs, const std::vector<Mes
     }
     o += "    }\n}\n";
     return o;
+}
+
+static unsigned packed_bytes(const std::vector<Element> &list) // packed_fields 写出来的结构最多几个字节
+{
+    unsigned bytes = 0;
+    for (const Element &e : list) bytes += std::max(e.rows, 1u) * std::max(e.columns, 1u) * 4;
+    return std::max(bytes, 4u);
+}
+PatchEntry patch_entry(const Shader &vs, const std::vector<Shader> &hull, const Shader &ds, const std::vector<MeshInput> &inputs, std::vector<std::string> &missing)
+{
+    PatchEntry made;
+    // 两个着色器说的要对得上，对不上的真 Windows 不给管线（探针 tess_rule_*）：域、控制点的个数，域着色器要的外壳着色器都得有
+    const auto has = [](const std::vector<Element> &from, const std::vector<Element> &wanted) {
+        return std::all_of(wanted.begin(), wanted.end(), [&](const Element &e) {
+            unsigned r = 0;
+            for (unsigned row = 0; row < std::max(e.rows, 1u); row++)
+                if (!source_of(from, e, row, r, true)) return false;
+            return true;
+        });
+    };
+    made.fits = hull.size() > 1 && hull[0].stage == STAGE_HULL && ds.stage == STAGE_DOMAIN && hull[0].domain == ds.domain && hull[0].points_out == ds.points_in &&
+                has(hull[0].outputs, ds.inputs) && has(hull[1].constants, ds.constants);
+    if (!made.fits) return made;
+    const Shader &hs = hull[0], &whole = hull[1]; // 头一段是一个控制点的，后面的给整块面算数，共用一份签名
+    const unsigned in = std::max(hs.points_in, 1u), out = std::max(hs.points_out, 1u);
+    if (hs.points_in > 32 || hs.points_out > 32 || hs.domain < 1 || hs.domain > 3 || hs.way < 1 || hs.way > 4 || hs.shape < 1 || hs.shape > 4 ||
+        (hs.shape == 2) != (hs.domain == 1 && hs.shape != 1)) {
+        missing.push_back("外壳着色器的域、切法、铺成什么对不上（" + std::to_string(hs.domain) + "、" + std::to_string(hs.way) + "、" + std::to_string(hs.shape) + "）");
+        return made;
+    }
+    for (const Shader &h : hull)
+        if (h.points_in != hs.points_in || h.points_out != hs.points_out) { // 老字节码每一段各读一遍；数组照头一段开的
+            missing.push_back("外壳着色器几段说的控制点个数不一样");
+            return made;
+        }
+    const std::string points = std::to_string(in), kept = std::to_string(out);
+    // 物体交给网格的：域着色器收的控制点、整块面的数、每条边怎么切（KTess 六条、每条五个 ushort）、第几块。Metal 的上限是 16 KB
+    // 凑成 16 的倍数：不是的话 Metal 不报错，几块面的数写到同一处去，画着画着就少几块（M2 Max 上 92、356 字节会，136 不会）
+    made.payload = (out * packed_bytes(ds.inputs) + packed_bytes(ds.constants) + 60 + 4 + 15) / 16 * 16;
+    if (made.payload > 16384) missing.push_back("一块面交给域着色器的数太多（" + std::to_string(made.payload) + " 字节，Metal 最多 16384）");
+    if (in * packed_bytes(hs.inputs) + out * packed_bytes(hs.outputs) > 32768 - 256) missing.push_back("外壳着色器的控制点太大（线程组共享内存最多 32 KB）");
+    made.object_threads = std::max(in, out), made.mesh_threads = 32;
+    const std::string shared = "constant constexpr uint KDOMAIN = " + std::to_string(hs.domain + 1) + "u, KWAY = " + std::to_string(hs.way) + "u;\n" + TESSELLATOR +
+                               "namespace kds {\n" + ds.structs + "}\nstruct KeainiePatch {\n    kds::KeainieIn points[" + kept + "];\n    kds::KeainieConstants constants;\n    KTess tess;\n    uint primitive;\n};\n";
+
+    // ---- 物体 ----
+    std::vector<const Shader *> parts = { &vs };
+    std::vector<std::string> prefixes = { "v_" }, params, args;
+    for (const Shader &h : hull) parts.push_back(&h), prefixes.push_back("khs_"); // 几段用的是同一套资源，改名也要改成一样的
+    join_params(parts, prefixes, params, args);
+    for (const Shader *sh : parts)
+        for (const Resource &r : sh->resources)
+            if (r.buffer && r.slot >= MESH_VERTEX_SLOT) missing.push_back("顶点、外壳着色器一共用超过 16 个缓冲");
+    std::set<unsigned> slots;
+    const std::string fetch = read_vertex(vs, inputs, slots, missing);
+    // 前一个的输出（vertex：顶点着色器的，每行四个分量、剪裁距离在一起；不然是 packed_fields 那样的）一个分量一个分量抄给后一个
+    const auto wire = [&](const std::vector<Element> &from, bool vertex, const char *prefix, const std::string &source, const std::vector<Element> &to, const char *into, const std::string &target) {
+        std::string text;
+        for (const Element &e : to)
+            for (unsigned row = 0; row < std::max(e.rows, 1u); row++) {
+                unsigned r = 0;
+                const Element *match = source_of(from, e, row, r, true);
+                for (unsigned c = 0; c < std::max(e.columns, 1u); c++) {
+                    std::string value = "0";
+                    if (match && c < match->columns) {
+                        const bool scalar = vertex && (match->system_value == 4 || match->system_value == 5);
+                        value = vertex && match->system_value == 6 ? source + "kclip[" + std::to_string(clip_place(vs, *match) + r * match->columns + c) + "]"
+                                : scalar ? source + prefix + std::to_string(match->id)
+                                         : source + fieldname(prefix, *match, r) + "[" + std::to_string(c) + "]";
+                        value = converted(value, scalar ? "uint" : kind_of(*match), kind_of(e));
+                    }
+                    text += "        " + target + fieldname(into, e, row) + "[" + std::to_string(c) + "] = " + value + ";\n";
+                }
+            }
+        return text;
+    };
+    std::string &o = made.object;
+    o = mesh_opening() + shared + vs.msl + "\n";
+    for (const Shader &h : hull) o += h.msl + "\n";
+    o += "[[object, max_total_threadgroups_per_mesh_grid(64)]] void keainie_main(object_data KeainiePatch &patch [[payload]], mesh_grid_properties grid,\n"
+         "    uint tg [[threadgroup_position_in_grid]], uint t [[thread_index_in_threadgroup]],\n    constant KeainieDraw &kd [[buffer(" + std::to_string(MESH_DRAW_SLOT) +
+         ")]],\n    const device uchar *kib [[buffer(" + std::to_string(MESH_INDEX_SLOT) + ")]]";
+    for (unsigned s : slots) o += ",\n    const device uchar *kvb" + std::to_string(s) + " [[buffer(" + std::to_string(MESH_VERTEX_SLOT + s) + ")]]";
+    for (const std::string &p : params) o += ",\n    " + p;
+    o += ")\n{\n    threadgroup khs::KeainieIn kin[" + points + "];\n    threadgroup khs::KeainieOut kout[" + kept + "];\n"
+         "    const uint prim = tg % kd.prims, inst = tg / kd.prims;\n    uint start = prim * " + points + "u;\n" +
+         skip_cuts(points, "            if (t == 0u) grid.set_threadgroups_per_grid(uint3(0u));\n", true) +
+         "    if (t < " + points + "u) {\n        uint vid = kd.first + start + t;\n"
+         "        if (kd.indexed) vid = uint(int(kindex(kd, kib, vid)) + kd.base_vertex);\n"
+         "        kvs::KeainieIn in = {};\n" + fetch +
+         "        const kvs::KeainieOut o = kvs::keainie_main(in, vid, kd.indexed ? uint(kd.base_vertex) : kd.first, kd.first_instance + inst, kd.first_instance" + args[0] + ");\n" +
+         wire(vs.outputs, true, "o", "o.", hs.inputs, "i", "kin[t].") +
+         "    }\n    threadgroup_barrier(mem_flags::mem_threadgroup);\n";
+    o += "    if (t < " + kept + "u) {\n";
+    if (hs.copies) o += "        khs::KeainieOut o = {};\n" + (in == out ? wire(hs.inputs, false, "i", "kin[t].", hs.outputs, "o", "o.") : std::string());
+    else o += "        const khs::KeainieOut o = khs::keainie_main(kin, t, prim" + args[1] + ");\n";
+    o += "        kout[t] = o;\n" + wire(hs.outputs, false, "o", "o.", ds.inputs, "i", "patch.points[t].") +
+         "    }\n    threadgroup_barrier(mem_flags::mem_threadgroup);\n    if (t) return;\n    kc1::KeainieConstants c = {};\n";
+    for (size_t k = 1; k < hull.size(); k++) {
+        const std::string call = hull[k].name_space + "::keainie_main(kin, kout, prim, round, c" + args[k + 1] + ");\n";
+        o += "    for (uint round = 0; round < " + std::to_string(std::max(hull[k].times, 1u)) + "u; round++) " + call;
+    }
+    o += "    {\n" + wire(whole.constants, false, "c", "c.", ds.constants, "c", "patch.constants.") + "    }\n    patch.primitive = prim;\n    float edge[4] = {}, inside[2] = {};\n";
+    for (const Element &e : whole.constants)
+        for (unsigned r = 0; r < std::max(e.rows, 1u); r++) {
+            const unsigned at = semantic_index(e, r);
+            if (e.system_value == 25 && at < 4) o += "    edge[" + std::to_string(at) + "] = c." + fieldname("c", e, r) + "[0];\n";
+            if (e.system_value == 26 && at < 2) o += "    inside[" + std::to_string(at) + "] = c." + fieldname("c", e, r) + "[0];\n";
+        }
+    const std::string groups = hs.shape == 1 ? "(kpoints(tess) + KPOINTS - 1u) / KPOINTS" : hs.shape == 2 ? "(tess.in[0].n + klines(tess) - 1u) / klines(tess)" : "kgroups(tess)";
+    o += "    KTess tess;\n    if (!ktess(edge, inside, tess)) {\n        grid.set_threadgroups_per_grid(uint3(0u));\n        return;\n    }\n"
+         "    patch.tess = tess;\n    grid.set_threadgroups_per_grid(uint3(" + groups + ", 1u, 1u));\n}\n";
+
+    // ---- 网格 ----
+    params.clear(), args.clear();
+    join_params({ &ds }, { "d_" }, params, args);
+    for (const Resource &r : ds.resources)
+        if (r.buffer && r.slot >= MESH_VERTEX_SLOT) missing.push_back("域着色器用超过 16 个缓冲");
+    const bool prim = ds.msl.find("struct KeainiePrim {") != std::string::npos;
+    std::string limits; // 层号、视口号过了界当 0（Metal 不管：写到没有的层会把 GPU 卡死）
+    bool lead = false;  // 有没有跟着领头的点走的
+    for (const Element &e : ds.outputs) {
+        if (e.system_value != 4 && e.system_value != 5) continue;
+        const std::string f = "kp." + fieldname("o", e, 0), limit = e.system_value == 4 ? "kd.layers" : "kd.viewports";
+        limits += "        " + f + " = uint(" + f + ") < " + limit + " ? " + f + " : 0u;\n", lead = true;
+    }
+    if (ds.msl.find("uint kprimitive [[primitive_id]]") != std::string::npos) limits += "        kp.kprimitive = patch.primitive;\n";
+    const unsigned corners = std::min(hs.shape, 3u);
+    std::string &m = made.mesh;
+    m = mesh_opening() + shared + ds.msl + "\n[[mesh]] void keainie_main(metal::mesh<kds::KeainieVertex, " + std::string(prim ? "kds::KeainiePrim" : "void") + ", 256, " +
+        (corners == 3 ? "512, metal::topology::triangle" : corners == 2 ? "256, metal::topology::line" : "256, metal::topology::point") + "> m,\n"
+        "    const object_data KeainiePatch &patch [[payload]], uint tg [[threadgroup_position_in_grid]], uint t [[thread_index_in_threadgroup]],\n    constant KeainieDraw &kd [[buffer(" +
+        std::to_string(MESH_DRAW_SLOT) + ")]]";
+    for (const std::string &p : params) m += ",\n    " + p;
+    m += ")\n{\n    const KTess tess = patch.tess;\n";
+    if (corners == 3) m += "    const KChunk c = kchunk(tess, tg);\n    const uint points = c.points, prims = c.triangles;\n";
+    else if (corners == 2) m += "    const uint own = tess.edge[0].n, from = tg * klines(tess), lines = min(klines(tess), tess.in[0].n - from), points = lines * (own + 1u), prims = lines * own;\n";
+    else m += "    const uint from = tg * KPOINTS, points = min(kpoints(tess) - from, KPOINTS), prims = points;\n";
+    if (lead) m += "    threadgroup kds::KeainiePrim kprims[256];\n";
+    const std::string step = std::to_string(made.mesh_threads) + "u";
+    m += "    if (t == 0u) m.set_primitive_count(prims);\n    for (uint i = t; i < points; i += " + step + ") {\n        const uint3 at = " +
+         (corners == 3 ? "kchunk_point(tess, c, i)" : corners == 2 ? "kplace(tess, from + i / (own + 1u), 0u, i % (own + 1u))" : "kpoint(tess, from + i)") + ";\n"
+         "        const kds::KeainieOut o = kds::keainie_main(patch.points, patch.constants, float3(at) / 65536.0f, patch.primitive" + args[0] + ");\n"
+         "        m.set_vertex(i, kds::keainie_vertex(o));\n" + (lead ? "        kprims[i] = kds::keainie_prim(o);\n" : "") + "    }\n";
+    if (lead) m += "    threadgroup_barrier(mem_flags::mem_threadgroup);\n";
+    m += "    for (uint i = t; i < prims; i += " + step + ") {\n";
+    if (corners == 3)
+        m += std::string("        const uint3 v = kchunk_triangle(tess, c, i)") + (hs.shape == 4 ? ".xzy" : "") + ";\n"
+             "        m.set_index(i * 3u, v.x);\n        m.set_index(i * 3u + 1u, v.y);\n        m.set_index(i * 3u + 2u, v.z);\n";
+    else if (corners == 2) m += "        const uint3 v = uint3(i + i / own);\n        m.set_index(i * 2u, v.x);\n        m.set_index(i * 2u + 1u, v.x + 1u);\n";
+    else m += "        const uint3 v = uint3(i);\n        m.set_index(i, i);\n";
+    if (prim) m += std::string("        kds::KeainiePrim kp") + (lead ? " = kprims[v.x]" : "") + ";\n" + limits + "        m.set_primitive(i, kp);\n";
+    m += "    }\n}\n";
+    return made;
 }
 
 static void write_metal(Module &module, Shader &shader, const Options &options)
@@ -5206,10 +5487,11 @@ static bool translate_old(const uint8_t *file, size_t size, Shader &shader, std:
         const uint8_t *data = file + at + 8;
         const std::string name((const char *)file + at, 4);
         if (name == "SHEX" || name == "SHDR") reader.code = data, reader.words = length / 4;
-        const bool in = name == "ISGN" || name == "ISG1", out = name == "OSGN" || name == "OSG5" || name == "OSG1";
-        if (!in && !out) continue;
+        const bool in = name == "ISGN" || name == "ISG1", out = name == "OSGN" || name == "OSG5" || name == "OSG1", patch = name == "PCSG" || name == "PSG1";
+        if (!in && !out && !patch) continue;
         const bool wide = name[3] == '1', stream = wide || name[3] == '5';
-        if (!reader.signature(data, length, wide ? 32 : stream ? 28 : 24, stream, in ? shader.inputs : shader.outputs, in ? reader.input_at : reader.output_at)) break;
+        if (!reader.signature(data, length, wide ? 32 : stream ? 28 : 24, stream, in ? shader.inputs : out ? shader.outputs : shader.constants,
+                              in ? reader.input_at : out ? reader.output_at : reader.constant_at)) break;
     }
     if (module.error.empty() && reader.words < 2) module.error = "没有 DXIL、SHEX、SHDR 段";
     if (!module.error.empty()) {
@@ -5222,10 +5504,7 @@ static bool translate_old(const uint8_t *file, size_t size, Shader &shader, std:
         return false;
     }
     shader.stage = (Stage)(version >> 16), shader.major = (version >> 4) & 15, shader.minor = version & 15;
-    if (shader.stage == STAGE_HULL || shader.stage == STAGE_DOMAIN) {
-        shader.missing.push_back("老字节码：曲面细分");
-        return true;
-    }
+    reader.part = options.part;
     if (!reader.program()) {
         error = module.error;
         return false;
@@ -5238,7 +5517,7 @@ static bool translate_old(const uint8_t *file, size_t size, Shader &shader, std:
 }
 
 // 输出签名那一段（老字节码是 OSGN，DXIL 是 OSG1），一项的摆法见 shex.h 的 signature
-unsigned target_types(const void *bytes, size_t size)
+template <class F> static void each_signature(const void *bytes, size_t size, const char *part, const F &item) // item(名字, 编号, 系统值, 分量类型)
 {
     const uint8_t *file = (const uint8_t *)bytes;
     const auto u32 = [&](size_t at) -> uint32_t {
@@ -5246,21 +5525,31 @@ unsigned target_types(const void *bytes, size_t size)
         if (at + 4 <= size) memcpy(&v, file + at, 4);
         return v;
     };
-    unsigned types = 0;
-    if (size < 32 || memcmp(file, "DXBC", 4)) return 0;
+    if (size < 32 || memcmp(file, "DXBC", 4)) return;
     for (uint32_t i = 0; i < u32(28) && 36 + 4ull * i <= size; i++) {
         const size_t at = u32(32 + 4 * i), data = at + 8;
-        if (data + 8 > size || memcmp(file + at, "OSG", 3)) continue;
+        if (data + 8 > size || memcmp(file + at, part, 3)) continue;
         const bool stream = file[at + 3] != 'N';
-        const size_t item = file[at + 3] == '1' ? 32 : stream ? 28 : 24, first = data + u32(data + 4);
-        for (uint32_t k = 0; k < u32(data) && k < 32 && first + (k + 1) * item <= size; k++) {
-            const size_t one = first + k * item + (stream ? 4 : 0), name = data + u32(one);
-            const uint32_t index = u32(one + 4), type = u32(one + 12);
-            if (name + 10 > size || strncasecmp((const char *)file + name, "SV_Target", 10) || index >= 8) continue;
-            types |= (type >= 1 && type <= 6 ? 1 + type % 3 : 0) << (2 * index); // 1 到 3 是 32 位的无符号、有符号、小数，4 到 6 是 16 位的
+        const size_t one_size = file[at + 3] == '1' ? 32 : stream ? 28 : 24, first = data + u32(data + 4);
+        for (uint32_t k = 0; k < u32(data) && k < 32 && first + (k + 1) * one_size <= size; k++) {
+            const size_t one = first + k * one_size + (stream ? 4 : 0), name = data + u32(one);
+            if (name + 10 <= size) item((const char *)file + name, u32(one + 4), u32(one + 8), u32(one + 12));
         }
     }
+}
+unsigned target_types(const void *bytes, size_t size)
+{
+    unsigned types = 0;
+    each_signature(bytes, size, "OSG", [&](const char *name, uint32_t index, uint32_t, uint32_t type) {
+        if (!strncasecmp(name, "SV_Target", 10) && index < 8) types |= (type >= 1 && type <= 6 ? 1 + type % 3 : 0) << (2 * index); // 1 到 3 是 32 位的无符号、有符号、小数，4 到 6 是 16 位的
+    });
     return types;
+}
+bool reads_primitive(const void *bytes, size_t size)
+{
+    bool reads = false;
+    each_signature(bytes, size, "ISG", [&](const char *, uint32_t, uint32_t value, uint32_t) { reads |= value == 7; }); // D3D_NAME_PRIMITIVE_ID
+    return reads;
 }
 
 static bool translate_it(const void *bytes, size_t size, Shader &shader, std::string &error, const Options &options)
@@ -5308,23 +5597,27 @@ static bool translate_it(const void *bytes, size_t size, Shader &shader, std::st
             return false;
         }
         Module module;
-        Reader reader(module);
-        reader.bits.data = code + 4;
-        reader.bits.bytes = code_size - 4;
-        while (module.error.empty() && reader.bits.at + 32 <= (code_size - 4) * 8ull) {
-            if (reader.bits.read(2) != 1) break; // 顶层只有块
-            unsigned id = (unsigned)reader.bits.vbr(8), width = (unsigned)reader.bits.vbr(4);
-            reader.bits.align32();
-            if (!reader.block(id, width)) break;
-        }
-        if (!module.error.empty()) {
+        unsigned bodies = 0;
+        std::vector<unsigned> with_body;
+        const auto read = [&](unsigned keep) { // 读第几个函数体
+            module = Module();
+            Reader reader(module);
+            reader.keep = keep;
+            reader.bits.data = code + 4;
+            reader.bits.bytes = code_size - 4;
+            while (module.error.empty() && reader.bits.at + 32 <= (code_size - 4) * 8ull) {
+                if (reader.bits.read(2) != 1) break; // 顶层只有块
+                unsigned id = (unsigned)reader.bits.vbr(8), width = (unsigned)reader.bits.vbr(4);
+                reader.bits.align32();
+                if (!reader.block(id, width)) break;
+            }
+            bodies = reader.function_cursor, with_body = reader.with_body;
+            if (module.error.empty() && bodies > 1 && shader.stage != STAGE_HULL) module.error = "不止一个函数体";
+            if (module.error.empty() && module.body_function == NONE) module.error = "没有函数体";
             error = module.error;
-            return false;
-        }
-        if (module.body_function == NONE) {
-            error = "没有函数体";
-            return false;
-        }
+            return error.empty();
+        };
+        if (!read(0)) return false;
         // !dx.entryPoints = !{ !{函数, 名字, 签名, 资源, 属性} }；签名 = !{输入, 输出, 补丁常量}
         auto entries = module.named.find("dx.entryPoints");
         if (entries == module.named.end() || entries->second.empty()) {
@@ -5340,15 +5633,25 @@ static bool translate_it(const void *bytes, size_t size, Shader &shader, std::st
         if (const std::vector<unsigned> *signatures = md_node(module, (*entry)[2])) {
             if (signatures->size() > 0) read_elements(module, (*signatures)[0], shader.inputs);
             if (signatures->size() > 1) read_elements(module, (*signatures)[1], shader.outputs);
+            if (signatures->size() > 2) read_elements(module, (*signatures)[2], shader.constants);
         }
-        for (const std::vector<Element> *list : { &shader.inputs, &shader.outputs })
+        for (const std::vector<Element> *list : { &shader.inputs, &shader.outputs, &shader.constants })
             for (const Element &e : *list)
-                if (e.rows > 32 || !e.columns || e.columns > 4) { // 签名一共就 32 行、4 列
+                if (!e.rows || e.rows > 32 || !e.columns || e.columns > 4) { // 签名一共就 32 行、4 列
                     error = "签名的行数、列数不对";
                     return false;
                 }
         if (entry->size() > 3) read_resources(module, (*entry)[3], shader.resources);
         number_resources(shader.resources, options);
+        // 元数据里点名的函数是第几个函数体；空的是 NONE
+        const auto body_of = [&](unsigned md) -> unsigned {
+            if (md >= module.metadata.size() || module.metadata[md].kind != Metadata::Value) return NONE;
+            const unsigned v = module.metadata[md].value;
+            if (v >= module.values.size() || module.values[v].kind != Value::Function) return NONE;
+            const auto at = std::find(with_body.begin(), with_body.end(), module.values[v].index);
+            return at == with_body.end() ? NONE : (unsigned)(at - with_body.begin());
+        };
+        unsigned wanted = 0; // 要哪个函数体
         // 属性是一串 [标签, 值]：标签 4 是计算着色器一组几个线程
         if (const std::vector<unsigned> *properties = entry->size() > 4 ? md_node(module, (*entry)[4]) : nullptr)
             for (size_t k = 0; k + 1 < properties->size(); k += 2) {
@@ -5366,7 +5669,25 @@ static bool translate_it(const void *bytes, size_t size, Shader &shader, std::st
                     shader.gs_instances = std::max(1u, (unsigned)md_int(module, (*list)[4]));
                     if (md_int(module, (*list)[2]) != 1) shader.missing.push_back("几何着色器往第 0 路以外的流输出");
                 }
+                // 域着色器（kDxilDSStateTag）：域、几个控制点；外壳着色器（kDxilHSStateTag）：给整块面算数的函数、几个控制点进、几个出、域、怎么切、铺成什么
+                if (tag == 2 && list && list->size() >= 2) shader.domain = (unsigned)md_int(module, (*list)[0]), shader.points_in = (unsigned)md_int(module, (*list)[1]);
+                if (tag == 3 && list && list->size() >= 6) {
+                    unsigned *const to[] = { &shader.points_in, &shader.points_out, &shader.domain, &shader.way, &shader.shape };
+                    for (size_t d = 0; d < 5; d++) *to[d] = (unsigned)md_int(module, (*list)[d + 1]);
+                    wanted = body_of(options.part ? (*list)[0] : (*entry)[0]);
+                    shader.parts = 2, shader.copies = !options.part && wanted == NONE;
+                }
             }
+        if (shader.stage == STAGE_HULL) {
+            if (!shader.parts || (wanted == NONE && !shader.copies)) {
+                error = "外壳着色器的属性不对";
+                return false;
+            }
+            if (shader.copies) { // 没有控制点函数：只要结构
+                module.body.assign(1, Inst());
+                module.body[0].code = 10, module.blocks = 1; // 读进来的是另一个函数的，它有几块不算
+            } else if (wanted && !read(wanted)) return false;
+        }
         write_metal(module, shader, options);
         return true;
     }

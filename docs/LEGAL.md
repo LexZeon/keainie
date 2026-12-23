@@ -14,6 +14,7 @@ Keainie 的目标是「能跑 Windows 游戏，但没有版权冲突」。做法
   DXMT 的两个接口编号（显卡的、NVIDIA 扩展开关的）和显示器后面那一格（为了和它的 D3D11 并存）、Wine 装「另一半在 Mac 上」的库的办法，只用了接口，没抄实现；
   静态带进去的 mingw-w64、winpthreads、GCC 运行库的许可证原文在 `base/d3d12/licenses/`，进 App 的第三方许可证清单。没做的接口的桩从 mingw-w64 的头文件生成，不进仓库。
   老字节码（着色器模型 4、5）每条指令的意思照微软公开的 D3D11.3 功能规格，编码从 fxc 官方选项（`/Fc /No`）打出来的对照表量出来，没看微软不公开发布的字节码头文件，也没看任何翻译器的源码；
+  曲面细分怎么切照同一份规格的文字说明，和真 Windows 上倒出来的切点逐个推，没看微软公开的参考代码（`tessellator.hpp`、`tessellator.cpp`）；
   控制流的写法用了论文 Ramsey, *Beyond Relooper*（ICFP 2022）里的支配树，代码自己写。鸣谢 mingw-w64 和这篇论文的作者。
 - 自建 DXMT 的发布包（`scripts/build-dxmt.sh`）里除了 DXMT（LGPL），还有静态链接的 LLVM（Apache-2.0 WITH LLVM-exception）和
   DXMT 源码自带的 DXBCParser（微软以 MIT 许可开源的代码，不是 Windows 的系统文件）。许可证全文随包附上，发布页附带对应的源码包。

@@ -1356,10 +1356,11 @@ static unsigned heap_memory(void *raw)
     uint32_t vertex_need[KGPU_INPUT_SLOTS]; // 每个槽一个顶点要读到第几个字节（着色器用到的项里最远的那一项的末尾）：视图比这个短就一项都读不到
     bool is_compute;                        // 后台建的时候 compute 先是 nil，靠这个分图形、计算
     uint32_t samples;                       // 图形管线的多重采样数：没有渲染目标时开渲染过程要用
-    // 带几何着色器的（拿网格着色器做，见 kdxil::mesh_entry）：几何着色器的资源、一个输入图元几个顶点、几何实例数
+    // 带几何着色器、外壳和域着色器的（拿网格着色器做，见 kdxil::mesh_entry、patch_entry）：几何（或域）着色器的资源、外壳着色器的资源，
+    // 一个输入图元几个顶点（或一块面几个控制点）、几何实例数。object_threads 不是 0：曲面细分，物体、网格各一组几条线程
     bool mesh;
-    std::vector<kdxil::Resource> geometry_resources;
-    uint32_t gs_vertices, gs_instances;
+    std::vector<kdxil::Resource> geometry_resources, hull_resources;
+    uint32_t gs_vertices, gs_instances, object_threads, mesh_threads;
     bool picks_view, picks_layer; // 着色器自己说用第几个视口；顶点着色器自己说画到第几层（几何着色器说的不算，见 kdxil::LAYERS_SLOT）
     uint32_t strip_cut; // 索引条带断开值：1 是 0xffff，2 是 0xffffffff
     int swapped; // 诊断用：换到第几份了（swap_shader）
@@ -1367,7 +1368,7 @@ static unsigned heap_memory(void *raw)
     bool writes;        // 图形管线：有哪个着色器往可读写资源里写
     uint32_t commutes;  // 计算着色器换着次序做也一样（kdxil::Shader::commutes）
     uint32_t depth_how; // 诊断用：深度比较（D3D12 的数），写深度再加 16
-    uint64_t shader_keys[3]; // KEAINIE_D3D12_SUBMIT_LOG 开着时：顶点（或计算）、像素、几何着色器字节的 FNV-1a（和 KEAINIE_D3D12_DUMP 存的文件名一样）
+    uint64_t shader_keys[3]; // KEAINIE_D3D12_SUBMIT_LOG 开着时：顶点（或计算）、像素、几何（或域）着色器字节的 FNV-1a（和 KEAINIE_D3D12_DUMP 存的文件名一样）
     os_unfair_lock plan_lock;
     std::vector<std::shared_ptr<const struct Plan>> plans; // 这条管线的着色器要的资源各从根签名的哪一项来，一个根签名一份（plan_for）
     std::shared_ptr<struct LaterBuild> later; // 不是 nullptr：苹果那边的编译放到了后台（later_threads），交命令前要等它建完
@@ -1849,9 +1850,10 @@ static id<MTLFunction> mesh_function(const std::string &source, unsigned version
     return function;
 }
 // 网格管线的描述照普通渲染管线的抄：渲染目标、混合、深度模板格式、采样数
-static MTLMeshRenderPipelineDescriptor *mesh_descriptor(MTLRenderPipelineDescriptor *desc, id<MTLFunction> mesh, id<MTLFunction> fragment)
+static MTLMeshRenderPipelineDescriptor *mesh_descriptor(MTLRenderPipelineDescriptor *desc, id<MTLFunction> object, unsigned payload, id<MTLFunction> mesh, id<MTLFunction> fragment)
 {
     MTLMeshRenderPipelineDescriptor *m = [MTLMeshRenderPipelineDescriptor new];
+    if (object) m.objectFunction = object, m.payloadMemoryLength = payload;
     m.meshFunction = mesh;
     m.fragmentFunction = fragment;
     for (NSUInteger i = 0; i < KGPU_MAX_TARGETS; i++) [m.colorAttachments setObject:desc.colorAttachments[i] atIndexedSubscript:i];
@@ -1861,27 +1863,102 @@ static MTLMeshRenderPipelineDescriptor *mesh_descriptor(MTLRenderPipelineDescrip
     m.alphaToCoverageEnabled = desc.alphaToCoverageEnabled;
     return m;
 }
-static id<MTLRenderPipelineState> mesh_state(MTLRenderPipelineDescriptor *desc, id<MTLFunction> mesh, id<MTLFunction> fragment, bool keep, NSError **failed)
+// 走网格那条路的管线除了像素着色器还要什么：源码（object 只有曲面细分才有，payload 是它交给网格的字节数）、照哪一版编
+struct MeshSource {
+    std::string object, mesh;
+    unsigned payload = 0, version = 0;
+    bool keeps_nan = false;
+};
+static id<MTLRenderPipelineState> mesh_state(MTLRenderPipelineDescriptor *desc, const MeshSource &source, id<MTLFunction> fragment, std::string &problem)
 {
+    bool keep = true;
+    id<MTLFunction> mesh = mesh_function(source.mesh, source.version, source.keeps_nan, problem, keep);
+    id<MTLFunction> object = !mesh || source.object.empty() ? nil : mesh_function(source.object, source.version, source.keeps_nan, problem, keep);
+    if (!mesh || (!object && !source.object.empty())) return nil;
     std::vector<std::string> names = { mesh.name.UTF8String };
+    if (object) names.push_back(object.name.UTF8String);
+    const std::string before = object ? names[0] + "," + names[1] : names[0];
     if (fragment) names.push_back(fragment.name.UTF8String);
-    const std::string key = store_render_key(desc, names[0], fragment ? names[1] : "", true);
+    const std::string key = store_render_key(desc, before, fragment ? names.back() : "", true);
     if (id<MTLRenderPipelineState> kept = store_pipeline(key, "网格渲染管线", [&](StoreShelf &shelf) -> id<MTLRenderPipelineState> {
             id<MTLFunction> first = [shelf.library newFunctionWithName:mesh.name], second = fragment ? [shelf.library newFunctionWithName:fragment.name] : nil;
-            if (!first || (fragment && !second)) return nil;
-            MTLMeshRenderPipelineDescriptor *m = mesh_descriptor(desc, first, second);
+            id<MTLFunction> before = object ? [shelf.library newFunctionWithName:object.name] : nil;
+            if (!first || (fragment && !second) || (object && !before)) return nil;
+            MTLMeshRenderPipelineDescriptor *m = mesh_descriptor(desc, before, source.payload, first, second);
             m.binaryArchives = @[ shelf.archive ];
             return [device() newRenderPipelineStateWithMeshDescriptor:m options:MTLPipelineOptionFailOnBinaryArchiveMiss reflection:nil error:nil];
         }))
         return kept;
     CompileNote note("网格渲染管线");
-    MTLMeshRenderPipelineDescriptor *m = mesh_descriptor(desc, mesh, fragment);
-    return store_build(key, names, keep,
+    MTLMeshRenderPipelineDescriptor *m = mesh_descriptor(desc, object, source.payload, mesh, fragment);
+    NSError *failed = nil;
+    id<MTLRenderPipelineState> state = store_build(key, names, keep,
         [&](id<MTLBinaryArchive> from, NSError **why) {
             m.binaryArchives = from ? @[ from ] : nil;
             return [device() newRenderPipelineStateWithMeshDescriptor:m options:MTLPipelineOptionNone reflection:nil error:why];
         },
-        [&](id<MTLBinaryArchive> into, NSError **why) { return [into addMeshRenderPipelineFunctionsWithDescriptor:m error:why]; }, failed);
+        [&](id<MTLBinaryArchive> into, NSError **why) { return [into addMeshRenderPipelineFunctionsWithDescriptor:m error:why]; }, &failed);
+    if (!state) problem = std::string("Metal 建不出网格管线：") + (failed.localizedDescription.UTF8String ?: "");
+    return state;
+}
+// 几个着色器各翻成一个普通函数，拼进一个入口（kdxil::mesh_entry、patch_entry）：资源的号一个接着一个，不重
+struct Joiner {
+    kdxil::Options options = shader_options();
+    std::string problem;
+    bool add(const char *what, uint64_t code, uint64_t bytes, const std::string &name_space, kdxil::Shader &made)
+    {
+        options.function = true, options.name_space = name_space;
+        made = kdxil::Shader();
+        std::string error;
+        CompileNote note("翻译（拼成网格着色器的）", code, bytes);
+        if (!kdxil::translate((const void *)(uintptr_t)code, (size_t)bytes, made, error, options)) problem = std::string(what) + "翻不了：" + error;
+        for (const std::string &one : made.missing) problem += std::string(what) + "还不会：" + one + "；";
+        return problem.empty();
+    }
+    void after(const kdxil::Shader &s) // 后面的接着数
+    {
+        options.first_fact += s.facts;
+        for (const kdxil::Resource &r : s.resources) {
+            unsigned &first = r.cls == kdxil::CLASS_SAMPLER ? options.first_sampler : r.buffer ? options.first_buffer : options.first_texture;
+            first = MAX(first, r.slot + 1);
+        }
+    }
+};
+// 外壳着色器分几段翻（kdxil::Shader::parts），用的是同一套资源：同一个资源占同一个位置，一起绑一回；声明得不一样的（有的段拿它比较采样）
+// 那一段另占一套
+static bool join_hull(Joiner &join, uint64_t code, uint64_t bytes, std::vector<kdxil::Shader> &hull, std::vector<kdxil::Resource> &resources)
+{
+    const kdxil::Options start = join.options;
+    unsigned facts = start.first_fact;
+    std::map<std::string, std::string> taken; // [[buffer(3)]] → 整个声明
+    const auto place = [](const std::string &param) { return param.substr(param.find("[[")); };
+    hull.resize(1);
+    for (unsigned part = 0; part < MAX(hull[0].parts, 1u); part++) {
+        if (part) hull.emplace_back();
+        kdxil::Shader &made = hull.back();
+        const kdxil::Options all = join.options; // 前面几段都没占的
+        for (bool apart : { false, true }) {
+            if (!apart) join.options = start;
+            else join.options = all;
+            join.options.first_fact = facts, join.options.part = part;
+            if (!join.add("外壳着色器", code, bytes, part ? "kc" + std::to_string(part) : "khs", made)) return false;
+            if (std::none_of(made.params.begin(), made.params.end(), [&](const std::string &p) { return taken.count(place(p)) && taken[place(p)] != p; })) break;
+        }
+        for (const std::string &p : made.params) taken[place(p)] = p;
+        facts += made.facts;
+        join.options = all;
+        join.after(made);
+        join.options.first_fact = facts;
+        for (const kdxil::Resource &r : made.resources) {
+            const auto had = std::find_if(resources.begin(), resources.end(), [&](const kdxil::Resource &o) {
+                return o.slot == r.slot && (o.cls == kdxil::CLASS_SAMPLER) == (r.cls == kdxil::CLASS_SAMPLER) && o.buffer == r.buffer;
+            });
+            if (had == resources.end()) resources.push_back(r);
+            else had->facts.insert(had->facts.end(), r.facts.begin(), r.facts.end());
+        }
+    }
+    join.options.part = 0;
+    return true;
 }
 // 普通的渲染管线、计算管线：先看存着的，没有再编函数、建管线
 static id<MTLRenderPipelineState> render_state(MTLRenderPipelineDescriptor *desc, CompiledShader &vs, CompiledShader *ps, std::string &problem)
@@ -2003,6 +2080,7 @@ static MTLColorWriteMask write_mask(uint32_t d3d)
 }
 
 // 没有像素着色器的管线带 SampleMask：给它一个只出掩码的，和翻出来的着色器一样编、一样存盘（名字里算上了掩码）
+constexpr uint32_t NO_PIXELS = ~0u; // 什么都不出的像素着色器：走网格的管线有颜色目标的，Metal 不许不给（不给就把程序停掉）
 static std::shared_ptr<CompiledShader> only_mask(uint32_t mask)
 {
     static std::mutex lock;
@@ -2011,7 +2089,8 @@ static std::shared_ptr<CompiledShader> only_mask(uint32_t mask)
     std::shared_ptr<CompiledShader> &one = made[mask];
     if (one) return one;
     one = std::make_shared<CompiledShader>();
-    one->shader.msl = "#include <metal_stdlib>\nusing namespace metal;\nstruct KeainieOut { uint mask [[sample_mask]]; };\nfragment KeainieOut keainie_main() { return { " + std::to_string(mask) + "u }; }\n";
+    if (mask == NO_PIXELS) one->shader.msl = "#include <metal_stdlib>\nusing namespace metal;\nfragment void keainie_main() {}\n";
+    else one->shader.msl = "#include <metal_stdlib>\nusing namespace metal;\nstruct KeainieOut { uint mask [[sample_mask]]; };\nfragment KeainieOut keainie_main() { return { " + std::to_string(mask) + "u }; }\n";
     one->shader.msl_version = 31;
     one->entry = entry_name(one->shader.msl, one->shader.msl_version, false);
     one->translated = true;
@@ -2090,35 +2169,29 @@ static unsigned pipeline_create(void *raw)
             return STATUS_NOT_SUPPORTED;
         }
         bool later = later_threads() >= 0;
-        // 带几何着色器：顶点、几何着色器翻成普通函数，拼成网格着色器（建法见下面 mesh_source）
-        bool geometry = args->gs != 0;
-        kdxil::Shader gs;
+        // 带几何着色器：顶点、几何着色器翻成普通函数，拼成网格着色器；带外壳、域着色器：拼成物体、网格着色器（建法见下面 mesh_source）
+        const bool patches = args->hs && args->ds, geometry = args->gs != 0 || patches;
+        if (patches && args->gs) {
+            say(args, @"还不会：曲面细分后面接几何着色器");
+            return STATUS_NOT_SUPPORTED;
+        }
+        kdxil::Shader gs; // 光栅化以前最后一个：几何着色器或者域着色器
+        std::vector<kdxil::Shader> hull;
+        std::vector<kdxil::Resource> hull_resources;
         std::shared_ptr<CompiledShader> vs_code, ps_code;
         if (geometry) {
-            std::string error;
-            kdxil::Options options = shader_options();
-            options.function = true;
-            options.name_space = "kvs";
-            bool done;
-            {
-                CompileNote note("翻译（几何着色器的管线）", args->vs, args->vs_bytes);
-                done = kdxil::translate((const void *)(uintptr_t)args->vs, (size_t)args->vs_bytes, vs, error, options);
-            }
-            options.first_fact = vs.facts;
-            for (const kdxil::Resource &r : vs.resources) {
-                unsigned &first = r.cls == kdxil::CLASS_SAMPLER ? options.first_sampler : r.buffer ? options.first_buffer : options.first_texture;
-                first = MAX(first, r.slot + 1);
-            }
-            options.name_space = "kgs";
-            if (done) {
-                CompileNote note("翻译（几何着色器的管线）", args->gs, args->gs_bytes);
-                done = kdxil::translate((const void *)(uintptr_t)args->gs, (size_t)args->gs_bytes, gs, error, options);
-            }
-            std::string problem = done ? "" : "翻不了：" + error;
-            for (const std::string &what : vs.missing) problem += "顶点着色器还不会：" + what + "；";
-            for (const std::string &what : gs.missing) problem += "几何着色器还不会：" + what + "；";
+            Joiner join, last;
+            bool done = join.add("顶点着色器", args->vs, args->vs_bytes, "kvs", vs);
+            join.after(vs);
+            if (done && patches) {
+                done = join_hull(join, args->hs, args->hs_bytes, hull, hull_resources);
+                last.options.points = done && hull[0].shape == 1;
+                last.options.primitive = args->ps && kdxil::reads_primitive((const void *)(uintptr_t)args->ps, (size_t)args->ps_bytes);
+                done = done && last.add("域着色器", args->ds, args->ds_bytes, "kds", gs); // 在另一个阶段，资源从头数
+            } else if (done) done = join.add("几何着色器", args->gs, args->gs_bytes, "kgs", gs);
+            const std::string problem = join.problem + last.problem;
             if (!problem.empty()) {
-                say(args, [NSString stringWithFormat:@"带几何着色器的管线 %@", @(problem.c_str())]);
+                say(args, [NSString stringWithFormat:@"带%@着色器的管线 %@", patches ? @"外壳、域" : @"几何", @(problem.c_str())]);
                 return STATUS_NOT_SUPPORTED;
             }
         } else {
@@ -2143,6 +2216,8 @@ static unsigned pipeline_create(void *raw)
         std::vector<kdxil::MeshInput> mesh_inputs;
         id<MTLFunction> vertex = later || geometry ? nil : vs_code->function;
         id<MTLFunction> fragment = nil;
+        // 没有像素着色器、深度和模板测试又都关着：不光栅化（D3D11.3 规格 15.2），遮挡查询数到 0（探针 dark_*）
+        const bool dark = !args->ps && !args->depth_enable && !args->stencil_enable;
         if (args->ps && !shut) {
             // 前面的着色器说了第几层、第几个视口时，像素着色器读的拿它原样写的那份（见 kdxil::Options）
             kdxil::Options options = shader_options();
@@ -2156,10 +2231,10 @@ static unsigned pipeline_create(void *raw)
             ps_code = shader_translate(args, "像素着色器", args->ps, args->ps_bytes, ps, later, options);
             if (!ps_code) return STATUS_NOT_SUPPORTED;
             fragment = later ? nil : ps_code->function;
-        } else if (masked) {
-            ps_code = only_mask(args->sample_mask & every);
+        } else if (dark || masked || (geometry && args->target_count)) {
+            ps_code = only_mask(dark ? 0 : masked ? args->sample_mask & every : NO_PIXELS); // Metal 关掉光栅化的要顶点着色器什么都不返回，不如一个采样点都不留
             if (!(fragment = ps_code->function)) {
-                say(args, [NSString stringWithFormat:@"没有像素着色器的管线带 SampleMask：%@", @(ps_code->problem.c_str())]);
+                say(args, [NSString stringWithFormat:@"没有像素着色器的管线：%@", @(ps_code->problem.c_str())]);
                 return STATUS_NOT_SUPPORTED;
             }
         }
@@ -2247,16 +2322,24 @@ static unsigned pipeline_create(void *raw)
                 return STATUS_INVALID_PARAMETER;
             }
         }
-        std::string mesh_source;
-        const unsigned mesh_version = MAX(vs.msl_version, gs.msl_version);
-        const bool mesh_nan = vs.keeps_nan || gs.keeps_nan;
+        MeshSource mesh_source;
+        kdxil::PatchEntry patch;
+        mesh_source.version = MAX(vs.msl_version, gs.msl_version), mesh_source.keeps_nan = vs.keeps_nan || gs.keeps_nan;
+        for (const kdxil::Shader &h : hull) mesh_source.version = MAX(mesh_source.version, h.msl_version), mesh_source.keeps_nan |= h.keeps_nan;
         if (geometry) {
             std::vector<std::string> missing;
-            mesh_source = kdxil::mesh_entry(vs, gs, mesh_inputs, missing);
+            if (patches) {
+                patch = kdxil::patch_entry(vs, hull, gs, mesh_inputs, missing);
+                if (!patch.fits) {
+                    say(args, @"外壳着色器和域着色器对不上（域、控制点的个数，或者域着色器要的外壳着色器没有）");
+                    return STATUS_INVALID_PARAMETER;
+                }
+                mesh_source.object = patch.object, mesh_source.mesh = patch.mesh, mesh_source.payload = patch.payload;
+            } else mesh_source.mesh = kdxil::mesh_entry(vs, gs, mesh_inputs, missing);
             if (!missing.empty()) {
                 std::string problem;
                 for (const std::string &what : missing) problem += what + "；";
-                say(args, [NSString stringWithFormat:@"带几何着色器的管线还不会：%@", @(problem.c_str())]);
+                say(args, [NSString stringWithFormat:@"带%@着色器的管线还不会：%@", patches ? @"外壳、域" : @"几何", @(problem.c_str())]);
                 return STATUS_NOT_SUPPORTED;
             }
         }
@@ -2275,7 +2358,7 @@ static unsigned pipeline_create(void *raw)
                 return STATUS_NOT_SUPPORTED;
             }
             desc.colorAttachments[i].pixelFormat = format;
-            desc.colorAttachments[i].writeMask = shut ? MTLColorWriteMaskNone : write_mask(args->write_masks[i]);
+            desc.colorAttachments[i].writeMask = shut || !args->ps ? MTLColorWriteMaskNone : write_mask(args->write_masks[i]);
             const struct kgpu_blend &blend = args->blends[i];
             if (blend.enable) {
                 MTLRenderPipelineColorAttachmentDescriptor *color = desc.colorAttachments[i];
@@ -2323,19 +2406,17 @@ static unsigned pipeline_create(void *raw)
         KeainiePipeline *pipeline = [KeainiePipeline new];
         pipeline->shader_keys[0] = submit_key(args->vs, args->vs_bytes);
         pipeline->shader_keys[1] = submit_key(args->ps, args->ps_bytes);
-        pipeline->shader_keys[2] = submit_key(args->gs, args->gs_bytes);
+        pipeline->shader_keys[2] = patches ? submit_key(args->ds, args->ds_bytes) : submit_key(args->gs, args->gs_bytes);
         if (later) {
             __weak KeainiePipeline *weak = pipeline;
             pipeline->later = std::make_shared<LaterBuild>();
-            pipeline->later->work = [weak, desc, vs_code, ps_code, mesh_source, mesh_version, mesh_nan] {
-                if (!mesh_source.empty()) {
+            pipeline->later->work = [weak, desc, vs_code, ps_code, mesh_source] {
+                if (!mesh_source.mesh.empty()) {
+                    id<MTLFunction> f = ps_code ? shader_compile(*ps_code) : nil;
+                    if (ps_code && !f) return later_failure("网格渲染管线", ps_code->problem);
                     std::string problem;
-                    bool keep;
-                    id<MTLFunction> m = mesh_function(mesh_source, mesh_version, mesh_nan, problem, keep), f = ps_code ? shader_compile(*ps_code) : nil;
-                    if (!m || (ps_code && !f)) return later_failure("网格渲染管线", !m ? problem : ps_code->problem);
-                    NSError *failed = nil;
-                    id<MTLRenderPipelineState> state = mesh_state(desc, m, f, keep, &failed);
-                    if (!state) return later_failure("网格渲染管线", failed.localizedDescription.UTF8String ?: "");
+                    id<MTLRenderPipelineState> state = mesh_state(desc, mesh_source, f, problem);
+                    if (!state) return later_failure("网格渲染管线", problem);
                     weak.state = state;
                     return;
                 }
@@ -2346,16 +2427,9 @@ static unsigned pipeline_create(void *raw)
             };
         } else if (geometry) {
             std::string problem;
-            bool keep;
-            id<MTLFunction> m = mesh_function(mesh_source, mesh_version, mesh_nan, problem, keep);
-            if (!m) {
-                say(args, @(problem.c_str()));
-                return STATUS_INVALID_PARAMETER;
-            }
-            NSError *failed = nil;
-            id<MTLRenderPipelineState> state = mesh_state(desc, m, fragment, keep, &failed);
+            id<MTLRenderPipelineState> state = mesh_state(desc, mesh_source, fragment, problem);
             if (!state) {
-                say(args, [NSString stringWithFormat:@"Metal 建不出网格管线：%@", failed.localizedDescription]);
+                say(args, @(problem.c_str()));
                 return STATUS_INVALID_PARAMETER;
             }
             pipeline.state = state;
@@ -2378,11 +2452,14 @@ static unsigned pipeline_create(void *raw)
         for (const kdxil::Element &e : (geometry ? gs : vs).outputs) pipeline->picks_view |= e.system_value == 5, pipeline->picks_layer |= !geometry && e.system_value == 4;
         pipeline->strip_cut = args->strip_cut;
         pipeline->geometry_resources = gs.resources;
-        pipeline->gs_vertices = gs.gs_input == 1 ? 1 : gs.gs_input == 2 ? 2 : 3;
+        pipeline->gs_vertices = patches ? hull[0].points_in : gs.gs_input == 1 ? 1 : gs.gs_input == 2 ? 2 : 3;
         pipeline->gs_instances = gs.gs_instances;
+        pipeline->hull_resources = hull_resources;
+        if (patches) pipeline->object_threads = patch.object_threads, pipeline->mesh_threads = patch.mesh_threads;
+        for (const kdxil::Shader &h : hull) pipeline->writes |= h.writes;
         pipeline->vertex_heaps = vs.heap_views;
         pipeline->fragment_heaps = ps.heap_views;
-        pipeline->writes = vs.writes || gs.writes || ps.writes;
+        pipeline->writes |= vs.writes || gs.writes || ps.writes;
         pipeline.cull = args->cull_mode == 2 ? MTLCullModeFront : args->cull_mode == 3 ? MTLCullModeBack : MTLCullModeNone;
         // D3D12 默认顺时针是正面（FrontCounterClockwise = FALSE）
         pipeline.front = args->front_counter_clockwise ? MTLWindingCounterClockwise : MTLWindingClockwise;
@@ -2559,9 +2636,9 @@ struct Source {
 };
 struct Plan {
     uint64_t root;                                  // 哪个根签名（KeainieRoot 的 serial），0 是没设
-    std::vector<Source> first, fragment, geometry; // 顶点（或计算）、像素、几何着色器，和各自的资源一一对应
+    std::vector<Source> first, fragment, geometry, hull; // 顶点（或计算）、像素、几何（或域）、外壳着色器，和各自的资源一一对应
 };
-// stage：1 顶点、4 几何、5 像素（D3D12_SHADER_VISIBILITY 的数）、0 计算
+// stage：1 顶点、2 外壳、3 域、4 几何、5 像素（D3D12_SHADER_VISIBILITY 的数）、0 计算
 static Source locate(KeainieRoot *sig, const kdxil::Resource &r, uint32_t stage)
 {
     Source s;
@@ -2620,7 +2697,8 @@ static std::shared_ptr<const Plan> plan_for(KeainiePipeline *pipeline, KeainieRo
     else {
         each(pipeline->vertex_resources, 1, made->first);
         each(pipeline->fragment_resources, 5, made->fragment);
-        each(pipeline->geometry_resources, 4, made->geometry);
+        each(pipeline->geometry_resources, pipeline->object_threads ? 3 : 4, made->geometry);
+        each(pipeline->hull_resources, 2, made->hull);
     }
     os_unfair_lock_lock(&pipeline->plan_lock);
     if (pipeline->plans.size() >= 8) pipeline->plans.clear(); // 程序每次都新建一个根签名的：别越攒越多
@@ -2886,6 +2964,9 @@ static bool averages(MTLPixelFormat format)
     return can;
 }
 
+// 排队等前面、放后面的时候算上哪几个阶段：全部（几何着色器、曲面细分走的是物体、网格阶段）
+static constexpr MTLRenderStages EVERY_RENDER_STAGE = MTLRenderStageVertex | MTLRenderStageFragment | MTLRenderStageObject | MTLRenderStageMesh;
+
 struct Recorder {
     std::string why; // 最近一次画、算没做成的原因（交命令时答给 Windows 那一半记进调用记录）
     uint64_t unbuilt_compute_key = 0, unbuilt_graphics_key[2] = {}; // 设了但没建成的管线是哪个着色器（交完记录开着时才有名字），报没做成时带上
@@ -2924,29 +3005,57 @@ struct Recorder {
         drew_writes |= pipeline->writes;
         return bind_graphics();
     }
-    // 带几何着色器的管线：顶点、几何着色器的资源都绑在网格阶段（几何着色器的号接在顶点着色器后面，见 pipeline_create）
+    // 走网格那条路的两个阶段：物体（只有曲面细分有）、网格
+    void mesh_bytes(bool object, const void *bytes, size_t length, uint32_t slot)
+    {
+        if (object) [render setObjectBytes:bytes length:length atIndex:slot];
+        else [render setMeshBytes:bytes length:length atIndex:slot];
+    }
+    void mesh_buffer(bool object, id<MTLBuffer> buffer, uint64_t offset, uint32_t slot)
+    {
+        if (object) [render setObjectBuffer:buffer offset:offset atIndex:slot];
+        else [render setMeshBuffer:buffer offset:offset atIndex:slot];
+    }
+    bool bind_mesh_stage(bool object, const std::vector<kdxil::Resource> &resources, const std::vector<Source> &sources, std::vector<uint32_t> &facts)
+    {
+        std::vector<uint32_t> scratch;
+        for (size_t i = 0; i < resources.size(); i++) {
+            const kdxil::Resource &r = resources[i];
+            Found f;
+            fetch(roots[0], r, sources[i], f);
+            if (f.kind == Found::NOTHING && !stand_in(r, f)) return no("光栅化以前的着色器的资源找不到、替身也建不出", &r, f.missing);
+            tell(facts, r, f);
+            switch (f.kind) {
+            case Found::BYTES:
+                padded(f, scratch);
+                mesh_bytes(object, scratch.data(), scratch.size() * 4, r.slot);
+                break;
+            case Found::BUFFER: mesh_buffer(object, f.buffer, f.offset, r.slot); break;
+            case Found::TEXTURE:
+                if (object) [render setObjectTexture:f.texture atIndex:r.slot];
+                else [render setMeshTexture:f.texture atIndex:r.slot];
+                break;
+            case Found::SAMPLER:
+                if (object) [render setObjectSamplerState:f.sampler atIndex:r.slot];
+                else [render setMeshSamplerState:f.sampler atIndex:r.slot];
+                break;
+            default: return no("光栅化以前的着色器的资源找不到", &r, f.missing);
+            }
+        }
+        return true;
+    }
+    // 带几何着色器的管线：顶点、几何着色器的资源都绑在网格阶段（几何着色器的号接在顶点着色器后面，见 pipeline_create）。
+    // 曲面细分的：顶点、外壳着色器在物体阶段，域着色器在网格阶段
     bool bind_mesh()
     {
-        std::vector<uint32_t> scratch, facts;
-        for (int which = 0; which < 2; which++)
-            for (size_t i = 0; i < (which ? pipeline->geometry_resources : pipeline->vertex_resources).size(); i++) {
-                const kdxil::Resource &r = (which ? pipeline->geometry_resources : pipeline->vertex_resources)[i];
-                Found f;
-                fetch(roots[0], r, (which ? plans[0]->geometry : plans[0]->first)[i], f);
-                if (f.kind == Found::NOTHING && !stand_in(r, f)) return no(which ? "几何着色器的资源找不到、替身也建不出" : "顶点着色器的资源找不到、替身也建不出", &r, f.missing);
-                tell(facts, r, f);
-                switch (f.kind) {
-                case Found::BYTES:
-                    padded(f, scratch);
-                    [render setMeshBytes:scratch.data() length:scratch.size() * 4 atIndex:r.slot];
-                    break;
-                case Found::BUFFER: [render setMeshBuffer:f.buffer offset:f.offset atIndex:r.slot]; break;
-                case Found::TEXTURE: [render setMeshTexture:f.texture atIndex:r.slot]; break;
-                case Found::SAMPLER: [render setMeshSamplerState:f.sampler atIndex:r.slot]; break;
-                default: return no(which ? "几何着色器的资源找不到" : "顶点着色器的资源找不到", &r, f.missing);
-                }
-            }
-        if (!facts.empty()) [render setMeshBytes:facts.data() length:facts.size() * 4 atIndex:kdxil::FACTS_SLOT];
+        const bool patches = pipeline->object_threads != 0;
+        std::vector<uint32_t> first, second;
+        std::vector<uint32_t> &last = patches ? second : first; // 几个着色器共用一份 kfacts
+        if (!bind_mesh_stage(patches, pipeline->vertex_resources, plans[0]->first, first) || !bind_mesh_stage(true, pipeline->hull_resources, plans[0]->hull, first) ||
+            !bind_mesh_stage(false, pipeline->geometry_resources, plans[0]->geometry, last))
+            return false;
+        if (!first.empty()) mesh_bytes(patches, first.data(), first.size() * 4, kdxil::FACTS_SLOT);
+        if (!second.empty()) mesh_bytes(false, second.data(), second.size() * 4, kdxil::FACTS_SLOT);
         return true;
     }
     // Metal 的条带总在索引格式的最大值断开，成列表的图元从不断开；D3D12 照管线的断开值（探针 cut_*）。平常的程序两样正好一样，
@@ -2958,14 +3067,15 @@ struct Recorder {
         said = true;
         fprintf(stderr, "keainie-d3d12: 没做 索引条带断开值（%s）和索引宽（%u 位）对不上的条带，照索引宽断开\n", pipeline->strip_cut == 2 ? "0xffffffff" : "0xffff", index.bytes * 8);
     }
-    // 带几何着色器的画：一个线程组管一个输入图元的一个几何实例，组里自己读顶点、索引（mesh_entry 写的）。
+    // 带几何着色器的画：一个线程组管一个输入图元的一个几何实例，组里自己读顶点、索引（mesh_entry 写的）。曲面细分的：一个物体线程组管一块面（patch_entry）。
     // 顶点缓冲、索引缓冲按 256 字节对齐绑上，零头和步长经 MESH_DRAW_SLOT 告诉着色器
     bool draw_mesh(uint32_t topology, uint32_t count, uint32_t instances, uint32_t first, int32_t base_vertex, uint32_t first_instance, bool indexed)
     {
         uint32_t n = pipeline->gs_vertices;
         bool strip = topology == 3 || topology == 5;
-        uint32_t wants = topology == 1 ? 1 : topology == 2 || topology == 3 ? 2 : topology == 4 || topology == 5 ? 3 : 0;
-        if (wants != n) return no("画：图元拓扑和几何着色器的输入图元对不上");
+        const bool patches = pipeline->object_threads != 0; // 拓扑 33 到 64：一块面 1 到 32 个控制点
+        uint32_t wants = patches ? (topology > 32 && topology <= 64 ? topology - 32 : 0) : topology == 1 ? 1 : topology == 2 || topology == 3 ? 2 : topology == 4 || topology == 5 ? 3 : 0;
+        if (wants != n || !n) return no(patches ? "画：图元拓扑的控制点数和外壳着色器要的对不上" : "画：图元拓扑和几何着色器的输入图元对不上");
         kdxil::MeshDraw d = {};
         d.prims = strip ? (count >= n ? count - n + 1 : 0) : count / n;
         if (!d.prims || !instances) return true;
@@ -2980,30 +3090,31 @@ struct Recorder {
         for (uint32_t slot = 0; slot < KGPU_INPUT_SLOTS; slot++) {
             uint8_t at = pipeline->vertex_index[slot];
             if (at == 0xff) continue;
-            if (at >= kdxil::MESH_VERTEX_SLOTS) return no("画：带几何着色器的管线用了超过 12 个顶点缓冲");
+            if (at >= kdxil::MESH_VERTEX_SLOTS) return no("画：走网格着色器的管线用了超过 12 个顶点缓冲");
             uint64_t offset = vertices[slot].buffer ? vertices[slot].offset : 0;
-            [render setMeshBuffer:vertices[slot].buffer ?: blank_buffer() offset:offset & ~255ull atIndex:kdxil::MESH_VERTEX_SLOT + at];
+            mesh_buffer(patches, vertices[slot].buffer ?: blank_buffer(), offset & ~255ull, kdxil::MESH_VERTEX_SLOT + at);
             d.offsets[at] = (uint32_t)(offset & 255);
             d.strides[at] = vertices[slot].buffer ? vertices[slot].stride : 0;
             d.sizes[at] = vertices[slot].buffer ? vertices[slot].size : 0;
         }
         if (indexed) {
-            [render setMeshBuffer:index.buffer offset:index.offset & ~255ull atIndex:kdxil::MESH_INDEX_SLOT];
+            mesh_buffer(patches, index.buffer, index.offset & ~255ull, kdxil::MESH_INDEX_SLOT);
             d.index_offset = (uint32_t)(index.offset & 255);
             d.index32 = index.bytes == 4;
             d.index_size = index.size;
             d.count = count;
             d.cut = pipeline->strip_cut == 1 ? 0xffff : pipeline->strip_cut == 2 ? 0xffffffff : 0;
         } else {
-            [render setMeshBuffer:blank_buffer() offset:0 atIndex:kdxil::MESH_INDEX_SLOT];
+            mesh_buffer(patches, blank_buffer(), 0, kdxil::MESH_INDEX_SLOT);
         }
-        [render setMeshBytes:&d length:sizeof d atIndex:kdxil::MESH_DRAW_SLOT];
+        mesh_bytes(false, &d, sizeof d, kdxil::MESH_DRAW_SLOT);
+        if (patches) mesh_bytes(true, &d, sizeof d, kdxil::MESH_DRAW_SLOT);
         uint64_t groups = (uint64_t)d.prims * pipeline->gs_instances * instances;
-        if (groups > 0xffffffffull) return no("画：带几何着色器的画一次太多图元");
+        if (groups > 0xffffffffull) return no("画：走网格着色器的画一次太多图元");
         if (submit_log() && mesh_note.size() < 600)
             mesh_note += " [" + std::to_string(groups) + " 组 拓扑 " + std::to_string(topology) + " 实例 " + std::to_string(instances) + " 共 " + std::to_string(pass_layers) + " 层]";
-        [render drawMeshThreadgroups:MTLSizeMake((NSUInteger)groups, 1, 1) threadsPerObjectThreadgroup:MTLSizeMake(1, 1, 1)
-              threadsPerMeshThreadgroup:MTLSizeMake(1, 1, 1)];
+        [render drawMeshThreadgroups:MTLSizeMake((NSUInteger)groups, 1, 1) threadsPerObjectThreadgroup:MTLSizeMake(patches ? pipeline->object_threads : 1, 1, 1)
+              threadsPerMeshThreadgroup:MTLSizeMake(patches ? pipeline->mesh_threads : 1, 1, 1)];
         return true;
     }
     id<MTLCommandBuffer> commands;
@@ -3100,7 +3211,7 @@ struct Recorder {
     {
         if (!chain || !e) return;
         if ([e conformsToProtocol:@protocol(MTLRenderCommandEncoder)])
-            [(id<MTLRenderCommandEncoder>)e waitForFence:chain beforeStages:MTLRenderStageVertex | MTLRenderStageFragment];
+            [(id<MTLRenderCommandEncoder>)e waitForFence:chain beforeStages:EVERY_RENDER_STAGE];
         else if ([e conformsToProtocol:@protocol(MTLComputeCommandEncoder)]) [(id<MTLComputeCommandEncoder>)e waitForFence:chain];
         else [(id<MTLBlitCommandEncoder>)e waitForFence:chain];
     }
@@ -3108,7 +3219,7 @@ struct Recorder {
     {
         if (!chain || !e) return;
         if ([e conformsToProtocol:@protocol(MTLRenderCommandEncoder)])
-            [(id<MTLRenderCommandEncoder>)e updateFence:chain afterStages:MTLRenderStageVertex | MTLRenderStageFragment];
+            [(id<MTLRenderCommandEncoder>)e updateFence:chain afterStages:EVERY_RENDER_STAGE];
         else if ([e conformsToProtocol:@protocol(MTLComputeCommandEncoder)]) [(id<MTLComputeCommandEncoder>)e updateFence:chain];
         else [(id<MTLBlitCommandEncoder>)e updateFence:chain];
     }
@@ -4476,7 +4587,8 @@ static id<MTLComputePipelineState> clear_pipeline(MTLTextureType type, int kind)
     return made[shape][kind];
 }
 
-static MTLPrimitiveType primitive(uint32_t topology, bool &known)
+// 33 到 64 是一块面 1 到 32 个控制点：只有曲面细分的管线画得了（draw_mesh）
+static MTLPrimitiveType primitive(uint32_t topology, KeainiePipeline *pipeline, bool &known)
 {
     known = true;
     switch (topology) {
@@ -4485,7 +4597,7 @@ static MTLPrimitiveType primitive(uint32_t topology, bool &known)
     case 3: return MTLPrimitiveTypeLineStrip;
     case 4: return MTLPrimitiveTypeTriangle;
     case 5: return MTLPrimitiveTypeTriangleStrip;
-    default: known = false; return MTLPrimitiveTypeTriangle;
+    default: known = topology > 32 && topology <= 64 && (!pipeline || pipeline->object_threads); return MTLPrimitiveTypeTriangle;
     }
 }
 
@@ -5362,7 +5474,7 @@ static void encode(Encoding &job)
             case KGPU_OP_DRAW_INDEXED: {
                 const struct kgpu_op_draw_indexed *d = (const struct kgpu_op_draw_indexed *)op;
                 bool known;
-                MTLPrimitiveType type = primitive(d->topology, known);
+                MTLPrimitiveType type = primitive(d->topology, r.pipeline, known);
                 if (submit_log() && r.pipeline) {
                     control_note("画索引", r.pipeline->shader_keys[0], r.pipeline->shader_keys[1], d->index_count, d->instance_count, d->start_index, r.pipeline->depth_how);
                     if (control_hidden(r.pipeline->shader_keys[0], r.pipeline->shader_keys[1])) break;
@@ -5515,7 +5627,7 @@ static void encode(Encoding &job)
                     break;
                 }
                 bool known;
-                MTLPrimitiveType type = primitive(ind->topology, known);
+                MTLPrimitiveType type = primitive(ind->topology, r.pipeline, known);
                 bool indexed = ind->kind == KGPU_INDIRECT_DRAW_INDEXED;
                 if (submit_log() && r.pipeline) {
                     control_note(indexed ? "间接画索引" : "间接画", r.pipeline->shader_keys[0], r.pipeline->shader_keys[1], ind->max_count, 0, 0, r.pipeline->depth_how);
@@ -5542,7 +5654,7 @@ static void encode(Encoding &job)
             case KGPU_OP_DRAW: {
                 const struct kgpu_op_draw *d = (const struct kgpu_op_draw *)op;
                 bool known;
-                MTLPrimitiveType type = primitive(d->topology, known);
+                MTLPrimitiveType type = primitive(d->topology, r.pipeline, known);
                 if (submit_log() && r.pipeline) {
                     control_note("画", r.pipeline->shader_keys[0], r.pipeline->shader_keys[1], d->vertex_count, d->instance_count, d->start_vertex, r.pipeline->depth_how);
                     if (control_hidden(r.pipeline->shader_keys[0], r.pipeline->shader_keys[1])) break;

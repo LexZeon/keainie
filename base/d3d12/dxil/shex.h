@@ -27,7 +27,8 @@ struct OldReader {
     // 操作数的种类
     enum { TEMP = 0, INPUT = 1, OUTPUT = 2, ARRAY = 3, NUMBER = 4, NUMBER64 = 5, SAMPLER = 6, RESOURCE = 7, BUFFER = 8, TABLE = 9, PRIMITIVE = 11, DEPTH = 12,
            NOTHING = 13, RASTERIZER = 14, MASK = 15, STREAM = 16, WRITABLE = 30, SHARED = 31, THREAD = 32, GROUP = 33, THREAD_IN_GROUP = 34, COVERAGE = 35,
-           THREAD_INDEX = 36, GS_INSTANCE = 37, DEPTH_GREATER = 38, DEPTH_LESS = 39 };
+           THREAD_INDEX = 36, GS_INSTANCE = 37, DEPTH_GREATER = 38, DEPTH_LESS = 39,
+           POINT = 22, FORK_ROUND = 23, JOIN_ROUND = 24, POINT_IN = 25, POINT_OUT = 26, CONSTANTS = 27, PLACE = 28 }; // 曲面细分：第几个控制点、这一段第几遍、进来的和出去的控制点、整块面的数、域里哪个位置
     enum Want { ANY, REAL, WHOLE };
 
     Module &m;
@@ -349,7 +350,8 @@ struct OldReader {
     }
 
     // ---- 声明 ----
-    struct Wide { unsigned first, count; bool output; }; // dcl_indexrange：从第几个寄存器起几个，会按算出来的下标读写
+    unsigned part = 0; // 外壳着色器读哪一段（Options::part）
+    struct Wide { unsigned first, count, kind; }; // dcl_indexrange：从第几个寄存器起几个，会按算出来的下标读写
     std::vector<Wide> ranges;
     struct Array { unsigned value, rows, columns; };
     std::map<unsigned, Array> arrays; // x#
@@ -422,13 +424,24 @@ struct OldReader {
         }
         case 91: { // dcl_indexrange
             const OldOperand o = operand(p);
-            ranges.push_back({ o.last().base, std::min(word(p), 64u), o.kind == OUTPUT }); // 寄存器一共就几十个
+            ranges.push_back({ o.last().base, std::min(word(p), 64u), o.kind }); // 寄存器一共就几十个
+            // 给整块面算数的一段会跑几遍，一遍写一个：没写到的要留着前面写的，先读进来
+            if (o.kind == OUTPUT && s.stage == STAGE_HULL && part)
+                for (unsigned place = ranges.back().first * 4; place < (ranges.back().first + ranges.back().count) * 4; place++)
+                    if ((o.mask >> (place & 3) & 1) && constant_at.count(place)) write(OUTPUTS + place, input(CONSTANTS, place, undefined(type_int)));
             return true;
         }
         case 92: s.gs_topology = flags & 127; return true;
         case 93: s.gs_input = flags & 63; return true;
         case 94: s.gs_max_vertices = word(p); return true;
-        case 95: case 96: case 97: case 101: case 102: case 103: return true; // 输入输出：看签名段就够了
+        case 101: case 102: case 103: { // 输出：看签名段就够了；给整块面算数的，几段写的是同一份，记下这一段写哪几个
+            const OldOperand o = operand(p);
+            if (s.stage == STAGE_HULL && part && o.kind == OUTPUT)
+                for (unsigned c = 0; c < 4; c++)
+                    if (o.mask >> c & 1) own_constants.insert(o.last().base * 4 + c);
+            return true;
+        }
+        case 95: case 96: case 97: return true; // 输入：也一样
         case 98: case 99: case 100: { // 像素着色器的输入：插值方式和 DXIL 的编号一样
             const OldOperand o = operand(p);
             for (unsigned c = 0; c < 4; c++)
@@ -484,6 +497,14 @@ struct OldReader {
             return true;
         }
         case 206: s.gs_instances = std::max(1u, word(p)); return true;
+        case 113: return true; // hs_decls：后面是几段共用的声明
+        case 147: s.points_in = flags & 63; return true;
+        case 148: s.points_out = flags & 63; return true;
+        case 149: s.domain = flags & 3; return true;
+        case 150: s.way = flags & 7; return true;
+        case 151: s.shape = flags & 7; return true;
+        case 152: return true; // 最大细分数：编译器自己加了夹的指令
+        case 153: case 154: s.times = word(p); return true; // hs_fork_phase、hs_join_phase 跑几遍
         case 58: return true; // nop
         case 53: // 夹带的数据：第 11 位起是哪一种，3 是常量表
             if (token >> 11 == 3) {
@@ -502,7 +523,8 @@ struct OldReader {
     }
 
     // ---- 签名 ----
-    std::map<unsigned, std::pair<unsigned, unsigned>> input_at, output_at; // 寄存器 * 4 + 分量 → 第几项、项里第几个分量
+    std::map<unsigned, std::pair<unsigned, unsigned>> input_at, output_at, constant_at; // 寄存器 * 4 + 分量 → 第几项、项里第几个分量
+    std::set<unsigned> own_constants; // 给整块面算数的这一段声明了要写的：别的是别的段写好的，不许碰（探针 tess_old_rich）
     static unsigned system_value(unsigned name, const std::string &semantic) // D3D_NAME → DXIL 的 SemanticKind
     {
         switch (name) {
@@ -519,7 +541,8 @@ struct OldReader {
         }
         // 像素着色器的输出在签名里没有编号，按名字认
         static const struct { const char *name; unsigned kind; } names[] = { { "SV_Target", 16 }, { "SV_Depth", 17 }, { "SV_DepthLessEqual", 18 },
-                                                                             { "SV_DepthGreaterEqual", 19 }, { "SV_Coverage", 14 }, { "SV_StencilRef", 20 } };
+                                                                             { "SV_DepthGreaterEqual", 19 }, { "SV_Coverage", 14 }, { "SV_StencilRef", 20 },
+                                                                             { "SV_TessFactor", 25 }, { "SV_InsideTessFactor", 26 } };
         for (const auto &n : names)
             if (same_name(semantic, n.name)) return n.kind;
         return 0;
@@ -581,22 +604,26 @@ struct OldReader {
     }
     unsigned choose(unsigned condition, unsigned yes, unsigned no) { return make(29, 0, m.type_of(yes), { condition, yes, no }); }
     unsigned equal(unsigned a, unsigned b) { return make(28, 32, type_bool, { a, b }); }
-    unsigned input(unsigned place, unsigned axis)
+    const std::map<unsigned, std::pair<unsigned, unsigned>> &places_of(unsigned kind) const { return kind == POINT_OUT ? output_at : kind == CONSTANTS ? constant_at : input_at; }
+    unsigned input(unsigned kind, unsigned place, unsigned axis) // 读输入寄存器：kind 是哪一种，axis 是第几个顶点、控制点
     {
-        const auto e = input_at.find(place);
-        if (e == input_at.end()) {
+        const auto e = places_of(kind).find(place);
+        if (e == places_of(kind).end()) {
             missing("老字节码：读的输入签名里没有");
             return whole(0);
         }
-        const bool number = s.inputs[e->second.first].component_type == 9;
-        return call(number ? "loadInput.f32" : "loadInput.i32", 4, number ? type_real : type_int,
-                    { whole(s.inputs[e->second.first].id), whole(0), whole(e->second.second), axis });
+        const Element &one = (kind == POINT_OUT ? s.outputs : kind == CONSTANTS ? s.constants : s.inputs)[e->second.first];
+        const bool number = one.component_type == 9;
+        const std::string name = kind == POINT_OUT ? "loadOutputControlPoint" : kind == CONSTANTS ? "loadPatchConstant" : "loadInput";
+        std::vector<unsigned> args = { whole(one.id), whole(0), whole(e->second.second) };
+        if (kind != CONSTANTS) args.push_back(axis);
+        return call(name + (number ? ".f32" : ".i32"), kind == POINT_OUT ? 103 : kind == CONSTANTS ? 104 : 4, number ? type_real : type_int, args);
     }
     // 按算出来的下标挑寄存器：下标落在哪个 dcl_indexrange 里就一个个比
-    const Wide *range_of(const OldOperand::Index &i, bool output) const
+    const Wide *range_of(const OldOperand::Index &i, unsigned kind) const
     {
         for (const Wide &w : ranges)
-            if (w.output == output && i.base >= w.first && i.base < w.first + w.count) return &w;
+            if (w.kind == kind && i.base >= w.first && i.base < w.first + w.count) return &w;
         return nullptr;
     }
     unsigned pointer(unsigned base, unsigned space, unsigned index)
@@ -664,17 +691,21 @@ struct OldReader {
             if (!line) line = blocks[now].made[key] = call("cbufferLoadLegacy.i32", 59, type_ints, { from, row });
             return extract(line, p, want == WHOLE ? type_int : type_real);
         }
+        case POINT: return call("outputControlPointID.i32", 107, type_int, {});
+        case FORK_ROUND: case JOIN_ROUND: return call("gsInstanceID.i32", 100, type_int, {});
+        case PLACE: return call("domainLocation.f32", 105, type_real, { whole(p) });
+        case POINT_IN: case POINT_OUT: case CONSTANTS:
         case INPUT: {
             const OldOperand::Index &i = o.last();
-            const unsigned axis = o.dims > 1 ? index_value(o.index[0]) : undefined(type_int); // 几何着色器：第几个顶点
-            if (i.relative < 0) return input(i.base * 4 + p, axis);
-            const Wide *w = range_of(i, false);
+            const unsigned axis = o.dims > 1 ? index_value(o.index[0]) : undefined(type_int); // 几何着色器：第几个顶点；曲面细分：第几个控制点
+            if (i.relative < 0) return input(o.kind, i.base * 4 + p, axis);
+            const Wide *w = range_of(i, o.kind);
             if (!w) break;
             const unsigned which = index_value(i);
             unsigned v = NONE;
             for (unsigned k = 0; k < w->count; k++) {
-                if (!input_at.count((w->first + k) * 4 + p)) continue;
-                const unsigned one = as_whole(input((w->first + k) * 4 + p, axis));
+                if (!places_of(o.kind).count((w->first + k) * 4 + p)) continue;
+                const unsigned one = as_whole(input(o.kind, (w->first + k) * 4 + p, axis));
                 v = v == NONE ? one : choose(equal(which, whole(w->first + k)), one, v);
             }
             if (v != NONE) return v;
@@ -727,7 +758,7 @@ struct OldReader {
                     write(OUTPUTS + i.base * 4 + c, v);
                     break;
                 }
-                const Wide *w = range_of(i, true);
+                const Wide *w = range_of(i, OUTPUT);
                 if (!w) {
                     missing("老字节码：按下标写的输出没声明范围");
                     break;
@@ -748,16 +779,18 @@ struct OldReader {
     static bool written(const OldOperand &o, unsigned c) { return o.kind != NOTHING && (o.count == 4 ? (o.mask >> c) & 1 : c == 0); }
     void outputs() // 把输出寄存器里现在的数交出去
     {
-        std::vector<std::vector<unsigned>> places(s.outputs.size());
-        for (const auto &w : output_at) places[w.second.first].push_back(w.first);
-        for (size_t k = 0; k < s.outputs.size(); k++) {
-            const Element &e = s.outputs[k];
+        const bool whole_patch = s.stage == STAGE_HULL && part; // 写的是整块面的数
+        const std::vector<Element> &list = whole_patch ? s.constants : s.outputs;
+        std::vector<std::vector<unsigned>> places(list.size());
+        for (const auto &w : whole_patch ? constant_at : output_at) places[w.second.first].push_back(w.first);
+        for (size_t k = 0; k < list.size(); k++) {
+            const Element &e = list[k];
             const bool number = e.component_type == 9;
             if (e.start_row >= 256) places[k] = { NONE };
             for (size_t c = 0; c < places[k].size(); c++) {
                 const unsigned v = read(places[k][c] == NONE ? SPECIALS + e.system_value : OUTPUTS + places[k][c], now);
-                if (is_undefined(v)) continue; // 没写过
-                call(number ? "storeOutput.f32" : "storeOutput.i32", 5, NONE, { whole(e.id), whole(0), whole((uint32_t)c), number ? as_real(v) : as_whole(v) });
+                if (is_undefined(v) || (whole_patch && !own_constants.count(places[k][c]))) continue; // 没写过
+                call(std::string(whole_patch ? "storePatchConstant" : "storeOutput") + (number ? ".f32" : ".i32"), whole_patch ? 106 : 5, NONE, { whole(e.id), whole(0), whole((uint32_t)c), number ? as_real(v) : as_whole(v) });
             }
         }
     }
@@ -1394,13 +1427,13 @@ struct OldReader {
             const auto one = [&](unsigned place) {
                 const auto e = input_at.find(place);
                 const auto flat = input_mode.find(place);
-                if (e == input_at.end() || s.inputs[e->second.first].component_type != 9 || (flat != input_mode.end() && flat->second == 1)) return input(place, undefined(type_int));
+                if (e == input_at.end() || s.inputs[e->second.first].component_type != 9 || (flat != input_mode.end() && flat->second == 1)) return input(INPUT, place, undefined(type_int));
                 std::vector<unsigned> a = { whole(s.inputs[e->second.first].id), whole(0), whole(e->second.second) };
                 a.insert(a.end(), where.begin(), where.end());
                 return call(op == 203 ? "evalSnapped.f32" : op == 204 ? "evalSampleIndex.f32" : "evalCentroid.f32", op == 203 ? 87 : op == 204 ? 88 : 89, type_real, a);
             };
             const OldOperand::Index &i = o[1].last();
-            const Wide *w = i.relative < 0 ? nullptr : range_of(i, false);
+            const Wide *w = i.relative < 0 ? nullptr : range_of(i, INPUT);
             if (i.relative >= 0 && !w) return m.fail("老字节码：按下标读的输入没声明范围");
             const unsigned which = w ? index_value(i) : NONE;
             each(to, saturate, [&](unsigned c) {
@@ -1457,11 +1490,26 @@ struct OldReader {
         begin(new_block());
         at = 2;
         const size_t length = std::min<size_t>(word(1), words);
+        // 外壳着色器分几段：共用的声明，一个控制点跑一遍的（没有就是原样抄过去），几个给整块面算数的（fork、join，照先后）。只读共用的声明和要的那一段
+        bool wanted = true;
+        if (s.stage == STAGE_HULL) s.parts = 1, s.copies = true;
         while (at < length && m.error.empty()) {
             const uint32_t token = word(at);
             const unsigned op = token & 0x7ff;
             const size_t size = op == 53 ? word(at + 1) : (token >> 24) & 127, end = at + size;
             if (!size || end > length) return m.fail("老字节码的指令长度不对");
+            if (s.stage == STAGE_HULL && op >= 114 && op <= 116) {
+                if (op == 114) wanted = !part, s.copies = false;
+                else wanted = part == s.parts++;
+                // 一段从头翻一遍。整块面的数一共 32 行 4 列，正经的到不了这么多段；一个字一段的坏码流能有几十万段
+                if (s.parts > 256) return m.fail("老字节码：外壳着色器分的段太多");
+                at = end;
+                continue;
+            }
+            if (!wanted) {
+                at = end;
+                continue;
+            }
             size_t p = at + (op == 53 ? 2 : 1);
             offsets[0] = offsets[1] = offsets[2] = 0;
             for (bool more = op != 53 && token >> 31; more && p < end; p++) { // 扩展字：低 6 位是 1 的是采样偏移，第 9 位起一个 4 位，带符号
@@ -1522,7 +1570,7 @@ struct OldReader {
             if (i.code != 34) return false;
             const Constant *c = m.constant(i.args[0]);
             const uint64_t op = c ? c->bits : 0;
-            return op == 5 || op == 67 || op == 69 || op == 70 || op == 78 || op == 79 || op == 80 || op == 82 || op == 97 || op == 98;
+            return op == 5 || op == 106 || op == 67 || op == 69 || op == 70 || op == 78 || op == 79 || op == 80 || op == 82 || op == 97 || op == 98;
         };
         for (unsigned b : kept)
             for (std::vector<Inst> *list : { &blocks[b].phis, &blocks[b].insts })

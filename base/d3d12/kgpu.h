@@ -166,6 +166,7 @@ struct kgpu_blend {
 struct kgpu_pipeline_create {
     uint64_t vs, vs_bytes, ps, ps_bytes; /* DXIL 容器的地址和大小；ps 可以没有 */
     uint64_t gs, gs_bytes;               /* 几何着色器，可以没有 */
+    uint64_t hs, hs_bytes, ds, ds_bytes; /* 外壳、域着色器：要么都有，要么都没有 */
     uint64_t cs, cs_bytes;               /* 给了就是计算管线，别的都不看 */
     uint64_t elements;                   /* struct kgpu_input_element 数组 */
     uint32_t element_count;

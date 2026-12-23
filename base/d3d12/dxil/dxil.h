@@ -87,6 +87,7 @@ struct Shader {
     unsigned major = 6, minor = 0;
     std::string entry;            // 着色器里的函数名
     std::vector<Element> inputs, outputs;
+    std::vector<Element> constants; // 外壳着色器给每块面算的那些数（SV_TessFactor 和程序自己的），域着色器读的也是它
     std::vector<Resource> resources; // 翻出来的 Metal 函数按 slot 收这些资源
     unsigned threads[3] = { 1, 1, 1 }; // 计算着色器一组几个线程
     std::string msl;              // Metal 着色语言源码，入口函数叫 keainie_main
@@ -112,6 +113,15 @@ struct Shader {
     unsigned gs_max_vertices = 0; // 最多出几个顶点
     unsigned gs_topology = 0;     // 出什么：1 点列表、3 线条带、5 三角形条带（D3D_PRIMITIVE_TOPOLOGY 的数）
     unsigned gs_instances = 1;    // [instance(n)]：每个图元跑几遍
+    // 外壳、域着色器（DXIL 说明的 kDxilHSStateTag、kDxilDSStateTag；老字节码 hs_decls 那几条，数是一样的）
+    unsigned points_in = 0, points_out = 0; // 一块面几个控制点进（域着色器：外壳给几个）、几个出
+    unsigned domain = 0; // 1 等值线、2 三角形、3 四边形
+    unsigned way = 0;    // 怎么切：1 整数、2 二的幂、3 奇数带小数、4 偶数带小数
+    unsigned shape = 0;  // 铺成什么：1 点、2 线、3 顺时针的三角形、4 逆时针的
+    unsigned parts = 0;  // 外壳着色器分几段翻（Options::part）：第 0 段是一个控制点跑一遍的，后面的给整块面算数，DXIL 就一段，老字节码 fork、join 各一段
+    unsigned times = 1;  // 这一段跑几遍（老字节码的 fork、join）
+    bool copies = false; // 没有控制点那一段：进来什么出去什么
+    std::string structs; // 域着色器收的控制点、整块面的数长什么样（在它的命名空间里）：前面的着色器照这个样子填
     // 翻成普通函数（mesh_entry 用）：放进 name_space 里，入口要的资源参数（带 [[...]]）记在 params，函数本身的参数去掉 [[...]]
     bool as_function = false;
     unsigned layer_from = 0, view_from = 0; // 见 Options
@@ -129,6 +139,9 @@ struct Options {
     unsigned layer_from = 0, view_from = 0;
     bool wide_texture_atomics = true; // 这块显卡的纹理上能不能做 64 位的取大、取小
     bool level_queries = true;        // 这块显卡能不能问采样会落在哪一级（supportsQueryTextureLOD）
+    unsigned part = 0;      // 外壳着色器翻哪一段（Shader::parts）
+    bool points = false;    // 域着色器后面画的是点：Metal 要写明点多大
+    bool primitive = false; // 域着色器后面的像素着色器要图元号：这块面是第几块
     // 像素着色器：管线的 SampleMask 不是全开时，只许画这几个采样点。Metal 的管线上没有这一项，只能让着色器自己输出
     bool masked = false;
     unsigned sample_mask = 0xffffffff;
@@ -156,6 +169,18 @@ struct MeshInput {
     unsigned step = 0;
 };
 std::string mesh_entry(const Shader &vs, const Shader &gs, const std::vector<MeshInput> &inputs, std::vector<std::string> &missing);
+// 带外壳、域着色器的管线（曲面细分）：Metal 自带的细分器铺的点和连法跟 D3D 的不一样，也没有控制点函数，所以也走网格那条路。
+// 一块面一个物体（object）线程组：一条线程一个控制点，跑顶点着色器、外壳着色器，头一条再算整块面的数、定要几个网格线程组；
+// 每个网格线程组铺这块面的一部分，一个点跑一遍域着色器（细分器见 tess.h）。
+// vs、hull、ds 是按 Options::function 翻的，命名空间 kvs、khs（后面几段是 kc1、kc2……）、kds。不会的写进 missing
+struct PatchEntry {
+    std::string object, mesh;                // 两份源码，入口都叫 keainie_main
+    unsigned object_threads = 1, mesh_threads = 1; // 一组几条线程
+    unsigned payload = 0;                    // 物体交给网格的数据几个字节
+    bool fits = true;                        // 外壳、域着色器说的对得上；对不上的别的都没填
+};
+bool reads_primitive(const void *bytes, size_t size); // 像素着色器要不要图元号（看输入签名）
+PatchEntry patch_entry(const Shader &vs, const std::vector<Shader> &hull, const Shader &ds, const std::vector<MeshInput> &inputs, std::vector<std::string> &missing);
 // 网格着色器读顶点缓冲、索引缓冲、画的参数用的缓冲槽（资源用 0 到 15）
 constexpr unsigned MESH_VERTEX_SLOT = 16, MESH_VERTEX_SLOTS = 12, MESH_INDEX_SLOT = 28, MESH_DRAW_SLOT = 29;
 // 画的时候经 MESH_DRAW_SLOT 交给网格着色器的参数（和 mesh_entry 写出来的 KeainieDraw 一样摆）

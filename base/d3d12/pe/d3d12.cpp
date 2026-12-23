@@ -1488,15 +1488,14 @@ struct Device final : Com<Stub_ID3D12Device10> {
         if (!desc) return E_INVALIDARG;
         // 还没做的就如实答 E_NOTIMPL，不画错的东西
         const char *missing = NULL;
-        if (desc->HS.pShaderBytecode || desc->DS.pShaderBytecode) missing = "CreateGraphicsPipelineState 带外壳、域着色器";
-        else if (desc->StreamOutput.NumEntries) missing = "CreateGraphicsPipelineState 带流输出";
+        if (desc->StreamOutput.NumEntries) missing = "CreateGraphicsPipelineState 带流输出";
         for (UINT i = 0; !missing && i < 8; i++) {
             const D3D12_RENDER_TARGET_BLEND_DESC &blend = desc->BlendState.RenderTarget[desc->BlendState.IndependentBlendEnable ? i : 0];
             if (blend.LogicOpEnable) missing = "CreateGraphicsPipelineState 带逻辑运算的混合"; // Metal 没有逻辑运算混合
         }
         if (missing) {
-            static bool said[6];
-            kgpu_not_done(said[missing[28] % 6], missing);
+            static bool said[2];
+            kgpu_not_done(said[desc->StreamOutput.NumEntries ? 0 : 1], missing);
             // 着色器存下来（KEAINIE_D3D12_DUMP 开着时），好离线看还不会的是哪一类
             const D3D12_SHADER_BYTECODE *stages[] = { &desc->VS, &desc->PS, &desc->GS, &desc->HS, &desc->DS };
             for (const D3D12_SHADER_BYTECODE *stage : stages)
@@ -1504,6 +1503,10 @@ struct Device final : Com<Stub_ID3D12Device10> {
             return E_NOTIMPL;
         }
         if (!desc->VS.pShaderBytecode || desc->NumRenderTargets > 8) return E_INVALIDARG;
+        // 外壳、域着色器要么都有、要么都没有，有了拓扑种类就得是 PATCH（探针 tess_rule_*）
+        if (!desc->HS.pShaderBytecode != !desc->DS.pShaderBytecode || !desc->HS.pShaderBytecode != (desc->PrimitiveTopologyType != D3D12_PRIMITIVE_TOPOLOGY_TYPE_PATCH)) return E_INVALIDARG;
+        // 带输入布局的，根签名要写明允许；布局里的着色器用不用都一样（探针 tess_rule_input_*）
+        if (desc->InputLayout.NumElements && desc->pRootSignature && !(static_cast<RootSignature *>(desc->pRootSignature)->flags & D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT)) return E_INVALIDARG;
         kgpu_input_element elements[32];
         if (desc->InputLayout.NumElements > 32) {
             static bool said;
@@ -1517,12 +1520,14 @@ struct Device final : Com<Stub_ID3D12Device10> {
         }
         kgpu_dump_wanted(desc->VS.pShaderBytecode, desc->VS.BytecodeLength);
         kgpu_dump_wanted(desc->PS.pShaderBytecode, desc->PS.BytecodeLength);
-        kgpu_dump_wanted(desc->GS.pShaderBytecode, desc->GS.BytecodeLength);
+        for (const D3D12_SHADER_BYTECODE *stage : { &desc->GS, &desc->HS, &desc->DS }) kgpu_dump_wanted(stage->pShaderBytecode, stage->BytecodeLength);
         kgpu_pipeline_create args = {};
         args.vs = (uint64_t)(uintptr_t)desc->VS.pShaderBytecode;
         args.vs_bytes = desc->VS.BytecodeLength;
         args.gs = (uint64_t)(uintptr_t)desc->GS.pShaderBytecode;
         args.gs_bytes = desc->GS.BytecodeLength;
+        args.hs = (uint64_t)(uintptr_t)desc->HS.pShaderBytecode, args.hs_bytes = desc->HS.BytecodeLength;
+        args.ds = (uint64_t)(uintptr_t)desc->DS.pShaderBytecode, args.ds_bytes = desc->DS.BytecodeLength;
         args.ps = (uint64_t)(uintptr_t)desc->PS.pShaderBytecode;
         args.ps_bytes = desc->PS.BytecodeLength;
         args.elements = (uint64_t)(uintptr_t)elements;
@@ -1569,7 +1574,8 @@ struct Device final : Com<Stub_ID3D12Device10> {
             kgpu_say("管线没建成：%s", args.error);
             kgpu_dump_shader(desc->VS.pShaderBytecode, desc->VS.BytecodeLength);
             kgpu_dump_shader(desc->PS.pShaderBytecode, desc->PS.BytecodeLength);
-            if (desc->GS.pShaderBytecode) kgpu_dump_shader(desc->GS.pShaderBytecode, desc->GS.BytecodeLength);
+            for (const D3D12_SHADER_BYTECODE *stage : { &desc->GS, &desc->HS, &desc->DS })
+                if (stage->pShaderBytecode) kgpu_dump_shader(stage->pShaderBytecode, stage->BytecodeLength);
             return status == (NTSTATUS)0xC00000BB ? E_NOTIMPL : E_INVALIDARG;
         }
         PipelineState *state = new (std::nothrow) PipelineState;
@@ -1616,7 +1622,7 @@ struct Device final : Com<Stub_ID3D12Device10> {
         const BYTE *bytes = (const BYTE *)desc->pPipelineStateSubobjectStream;
         SIZE_T at = 0, size = desc->SizeInBytes;
         UINT seen = 0;
-        bool depth_bounds = false;
+        bool depth_bounds = false, depth_said = false;
         const char *missing = NULL;
         // 真 Windows（探针 stream_rules、stream_rules2）：子对象只要在 SizeInBytes 以内开头就算，后面那个结构照它的大小整个读，
         // 最后一个只给了一半（连类型都只给了一半）也照样建得成
@@ -1662,7 +1668,7 @@ struct Device final : Com<Stub_ID3D12Device10> {
             case 8: take(&graphics.BlendState, sizeof graphics.BlendState); break;
             case 9: graphics.SampleMask = word; break;
             case 10: take(&graphics.RasterizerState, sizeof graphics.RasterizerState); break;
-            case 11: take(&ds, sizeof ds); break;
+            case 11: take(&ds, sizeof ds), depth_said = true; break;
             case 12: take(&graphics.InputLayout, sizeof graphics.InputLayout); break;
             case 13: graphics.IBStripCutValue = (D3D12_INDEX_BUFFER_STRIP_CUT_VALUE)word; break;
             case 14: graphics.PrimitiveTopologyType = (D3D12_PRIMITIVE_TOPOLOGY_TYPE)word; break;
@@ -1683,7 +1689,7 @@ struct Device final : Com<Stub_ID3D12Device10> {
                 D3D12_DEPTH_STENCIL_DESC1 one;
                 take(&one, sizeof one);
                 memcpy(&ds, &one, sizeof ds); // 前面和老的一样，最后多一个深度范围测试
-                depth_bounds = one.DepthBoundsTestEnable;
+                depth_bounds = one.DepthBoundsTestEnable, depth_said = true;
                 break;
             }
             case 22: {
@@ -1706,7 +1712,7 @@ struct Device final : Com<Stub_ID3D12Device10> {
                 ds.BackFace = { (D3D12_STENCIL_OP)w[10], (D3D12_STENCIL_OP)w[11], (D3D12_STENCIL_OP)w[12], (D3D12_COMPARISON_FUNC)w[13] };
                 ds.StencilReadMask = (UINT8)w[8], ds.StencilWriteMask = (UINT8)w[9]; // 老的只有一组掩码：拿正面的
                 if ((w[8] != w[14] || w[9] != w[15]) && w[3]) missing = "CreatePipelineState 正反面模板掩码不一样";
-                depth_bounds = w[16];
+                depth_bounds = w[16], depth_said = true;
                 break;
             }
             case 27: case 28: {
@@ -1744,8 +1750,8 @@ struct Device final : Com<Stub_ID3D12Device10> {
             return E_NOTIMPL;
         }
         if (is_compute) return CreateComputePipelineState(&compute, iid, out);
-        // 没有深度模板格式就不做深度模板测试（默认值是开着的，但没有可测的）
-        if (graphics.DSVFormat == DXGI_FORMAT_UNKNOWN) ds.DepthEnable = ds.StencilEnable = FALSE;
+        // 默认值是开着的，可是没有深度格式就当关着；程序自己写了开着的不改（没有像素着色器的时候，这决定光栅化不光栅化：探针 dark_vs_stream）
+        if (!depth_said && graphics.DSVFormat == DXGI_FORMAT_UNKNOWN) ds.DepthEnable = ds.StencilEnable = FALSE;
         return CreateGraphicsPipelineState(&graphics, iid, out);
     }
     HRESULT __stdcall CreateFence(UINT64 initial, D3D12_FENCE_FLAGS, REFIID iid, void **out) override
