@@ -76,15 +76,15 @@ if sh "$root/scripts/package-app.sh" "$work/nolicense/Keainie.app" "$work/out" n
 expect "没带许可证文件不打包" "$r" 否
 expect "包里带着许可证文件" \
     "$(printf '%s\n' "$list" | grep -cE '^Keainie\.app/Contents/Resources/(LICENSE|THIRD-PARTY-LICENSES\.txt)$')" 2
-# 自己写的 D3D12：带了就要正好四个文件；发布的必须带
+# 自己写的 D3D12 和视频解码器：带了就要正好六个文件；发布的必须带
 lib="$work/own/Keainie.app/Contents/Resources/d3d12"
 fake "$work/own/Keainie.app"
 mkdir -p "$lib/x86_64-windows" "$lib/x86_64-unix"
-for f in x86_64-windows/dxgi.dll x86_64-windows/d3d12.dll x86_64-unix/dxgi.so; do printf 'x' >"$lib/$f"; done
+for f in x86_64-windows/dxgi.dll x86_64-windows/d3d12.dll x86_64-unix/dxgi.so x86_64-unix/d3d12.so x86_64-unix/msmpeg2vdec.so; do printf 'x' >"$lib/$f"; done
 own() { if sh "$root/scripts/package-app.sh" "$work/own/Keainie.app" "$work/out" "$1" >"$work/log" 2>&1; then echo 是; else echo 否; fi; }
-expect "自己写的 D3D12 缺一个文件不打包" "$(own missing)" 否
-printf 'x' >"$lib/x86_64-unix/d3d12.so"
-expect "四个文件齐了能打包" "$(own whole)" 是
+expect "自己写的 D3D12、解码器缺一个文件不打包" "$(own missing)" 否
+printf 'x' >"$lib/x86_64-windows/msmpeg2vdec.dll"
+expect "六个文件齐了能打包" "$(own whole)" 是
 printf 'x' >"$lib/x86_64-windows/d3d11.dll"
 expect "多带一个别人的 dll 不打包" "$(own extra)" 否
 if KEAINIE_REQUIRE_D3D12=1 sh "$root/scripts/package-app.sh" "$work/build/Keainie.app" "$work/out" without >"$work/log" 2>&1; then r=是; else r=否; fi

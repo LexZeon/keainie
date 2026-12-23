@@ -27,16 +27,7 @@ for dll in dxgi d3d12; do
     x86_64-w64-mingw32-g++ "${flags[@]}" -o "$out/x86_64-windows/$dll.dll" "$here/pe/$dll.cpp" "$here/pe/$dll.def" -lntdll -luuid
     # Wine（默认运行时）只给带「内置」记号的 dll 装旁边的 unix 库：记号是 DOS 头后面那段小程序的位置上写一行字（DXMT 的 dll 也是这样）。
     # 那段小程序只在 DOS 下才跑，真 Windows 和底座都不看它
-    python3 -I - "$out/x86_64-windows/$dll.dll" <<'MARK'
-import struct, sys
-path = sys.argv[1]
-data = bytearray(open(path, "rb").read())
-pe = struct.unpack_from("<I", data, 0x3C)[0]
-mark = b"Wine builtin DLL\0"
-assert data[:2] == b"MZ" and pe >= 0x40 + len(mark), "DOS 头后面放不下记号"
-data[0x40:pe] = mark + bytes(pe - 0x40 - len(mark))
-open(path, "wb").write(data)
-MARK
+    python3 -I "$here/mark_builtin.py" "$out/x86_64-windows/$dll.dll"
     python3 -I "$here/check_dll.py" "$out/x86_64-windows/$dll.dll"
     # -fno-c++-static-destructors：全局的表活到进程结束。程序没等显卡做完就退出时，编命令的线程还在查它们，析构了就崩（v5-70 审查员量的，6 次崩 6 次）
     # 两份 .so 同一份代码，会装进同一个进程：Objective-C 的类名要各自不同，不然系统认成同一个类（-DKeainiePipeline=…）

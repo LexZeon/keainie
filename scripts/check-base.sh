@@ -41,11 +41,11 @@ if [ -f "$ntdll" ]; then
 else
     echo "跳过用真 ntdll.dll 的测试：没装 keainie-wine-cx26.3.0-k6"
 fi
-# 自己写的 D3D12 → Metal（base/d3d12，ADR 0314）：两半都带 -Werror 编一遍；Mac 那一半只许链系统的库。
+# 自己写的 D3D12 → Metal（base/d3d12，ADR 0314）和 H.264 解码器（base/media，ADR 0316）：两半都带 -Werror 编一遍；Mac 那一半只许链系统的库。
 # 跑起来对不对在整轮检查里比（tools/d3d12-probe/ours.sh，要底座和借来的 ntdll）
 if command -v x86_64-w64-mingw32-g++ >/dev/null; then
     d3d12_out=$(mktemp -d)
-    d3d12/build.sh "$d3d12_out" > "$d3d12_out/build.txt" 2>&1 || { cat "$d3d12_out/build.txt" >&2; exit 1; }
+    { d3d12/build.sh "$d3d12_out" && media/build.sh "$d3d12_out"; } > "$d3d12_out/build.txt" 2>&1 || { cat "$d3d12_out/build.txt" >&2; exit 1; }
     for so in "$d3d12_out"/x86_64-unix/*.so; do
         if otool -L "$so" | tail -n +3 | grep -v -E '^[[:space:]]*(/usr/lib/|/System/Library/)'; then
             echo "$so 链了系统以外的库" >&2
@@ -63,7 +63,9 @@ if command -v x86_64-w64-mingw32-g++ >/dev/null; then
         *) echo "DXIL 翻译的着色器和真 Windows 不一样" >&2; exit 1 ;;
     esac
     rm -rf "${d3d12_out:?}"
-    echo "base/d3d12 两半都编过"
+    echo "base/d3d12、base/media 两半都编过"
+    # 解码器的 Mac 那一半：小视频每一幅和真 Windows 的摘要比，再把码流改坏了喂（带内存检查）
+    ../tools/media-probe/native.sh
 elif [ -n "${KEAINIE_BASE_REQUIRE_MINGW:-}" ]; then
     echo "没有 mingw-w64（brew install mingw-w64）" >&2
     exit 1

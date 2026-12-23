@@ -43,6 +43,15 @@ Keainie 的目标是「能跑 Windows 游戏，但没有版权冲突」。做法
 - 发布包里不带第三方依赖库（gnutls、freetype、MoltenVK 等），安装时从钉死的 Gcenx 构建复制到用户本机，
   我们不重新分发它们（[ADR 0012](adr/0012-release-wine-without-third-party-libs.md)）。
 
+## 自己写的 H.264 解码器（`base/media`，[ADR 0316](adr/0316-own-h264-decoder.md)）
+
+- 里面没有解码算法：码流怎么切、哪一幅先放是我们照公开的 H.264 规范写的，解画面调用 macOS 自带的 VideoToolbox（公开接口），用的是系统里的解码器。
+  所以它随 App 发，不像下面的 GStreamer 要用户另装。
+- Windows 那一侧的接口照微软公开的文档和真 Windows 的实测写（`tools/media-probe/h264.cpp`），不看微软的实现。Wine 的那一份（LGPL）只在找「背景为什么是黑的」时读过、改过一份来试，
+  那份没留，这里的代码是另写的，行为以真 Windows 的答案为准。
+- `msmpeg2vdec.dll` 和 D3D12 的两个 dll 一样，静态带了 mingw-w64、GCC 的运行库，许可证原文随 App 附着（`scripts/third-party-licenses.sh`）。
+- 仓库里的小视频是自己用 ffmpeg 的测试图编的。国际电联的一致性测试流只在开发的机器上下载、测完就删，不进仓库、不分发。
+
 ## GStreamer 组件（视频和音频解码）
 
 游戏的过场动画、视频要靠 Wine 的 winegstreamer 和 GStreamer（[ADR 0027](adr/0027-gstreamer-component.md)）。

@@ -1,7 +1,7 @@
 #!/bin/sh
 # 列出 keainie 命令行静态链接的第三方 crate 和它们的许可证原文，输出到标准输出（B77b，ADR 0105）。MIT。
 # 分发编好的程序（Keainie.app 里的 Helpers/keainie）要附上这些许可证；build-app.sh 把它放进 App。
-# 后面再附自己写的 D3D12（Contents/Resources/d3d12）静态带进去的 mingw-w64、GCC 运行库的（原文在 base/d3d12/licenses/，照官方仓库 v14.0.0、16.2.0 的）。
+# 后面再附自己写的 D3D12 和视频解码器（Contents/Resources/d3d12）静态带进去的 mingw-w64、GCC 运行库的（原文在 base/d3d12/licenses/，照官方仓库 v14.0.0、16.2.0 的）。
 # 只算正常依赖（不算只给测试、构建用的）；哪个 crate 没带许可证文件就报错，不悄悄漏掉。
 set -eu
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -48,8 +48,8 @@ for p in external:
 if missing:
     sys.exit("错误：这些 crate 没带许可证文件：" + ", ".join(missing))
 '
-printf '%s\n' "------------------------------------------------------------------------" "Keainie 自己写的 D3D12（Keainie.app/Contents/Resources/d3d12，带了的话）静态链接的运行库" \
-    "Runtime libraries linked into Keainie's own D3D12 (Keainie.app/Contents/Resources/d3d12, when included)" \
+printf '%s\n' "------------------------------------------------------------------------" "Keainie 自己写的 D3D12 和视频解码器（Keainie.app/Contents/Resources/d3d12，带了的话）静态链接的运行库" \
+    "Runtime libraries linked into Keainie's own D3D12 and video decoder (Keainie.app/Contents/Resources/d3d12, when included)" \
     "mingw-w64, winpthreads: https://github.com/mingw-w64/mingw-w64 ; libgcc, libstdc++ (GPL-3.0 with the GCC Runtime Library Exception): https://gcc.gnu.org"
 for f in mingw-w64-runtime winpthreads gcc-runtime-exception; do
     printf '\n--- %s ---\n' "$f"

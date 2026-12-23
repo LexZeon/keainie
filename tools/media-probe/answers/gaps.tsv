@@ -1,0 +1,12 @@
+# 知道和真 Windows 不一样、还没做的行：行名、差在哪
+faces	真的还给 IMFGetService、IMFRealTimeClient、IMFQualityAdvise、IMFRateControl、IMFRateSupport，还没有程序问过
+crash_begin	没设类型就说要开始，真的会崩（c0000005）；我们答成功
+fresh_begin	同上
+tiny_order	64×48 的这一条，真的好像没做去块滤波（样本上标着画坏了）；我们按规范解，和 ffmpeg 一样
+some_times_order	时间每三份才说一次：两个说了的之间，真的自己匀（533333），我们照帧率（400000）
+refresh_late_order	从一条条刷新的恢复点起（没有关键帧）：真的等刷完一遍开始出画，苹果的解码器没有关键帧起不来，一幅不出
+refresh_middle_order	同上
+low_units_order	说了要快又一片一份地给：真的每份都当一幅，出的是半截的画，没有程序会这么给
+low_pieces_order	说了要快又切碎了给：真的出的是花的画
+low_pieces_keys_order	同上
+low_pieces_keys_sample	同上

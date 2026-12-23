@@ -42,13 +42,13 @@ iconutil -c icns "$icon_work/AppIcon.iconset" -o "$app/Contents/Resources/AppIco
 rm -rf "${icon_work:?}"
 # 命令行放在 Helpers 里：和 MacOS/Keainie 放一起的话，大小写不敏感的磁盘上 keainie 和 Keainie 会撞名
 cp "$target/release/keainie" "$app/Contents/Helpers/keainie"
-# 自己写的 D3D12 → Metal（base/d3d12，图形后端 keainie-d3d12，试验）：现编一份放进去。要 mingw-w64，没装就不带
+# 自己写的 D3D12 → Metal（base/d3d12，图形后端 keainie-d3d12，试验）和 H.264 解码器（base/media）：现编一份放进去。要 mingw-w64，没装就不带
 #（别的照常能用，设置里不列这一项），编不过也不带，说一句；发布用的设 KEAINIE_REQUIRE_D3D12=1，那时没装、编不过都停下，不发缺一块的
 if command -v x86_64-w64-mingw32-g++ >/dev/null; then
     d3d12_work="$target/keainie-d3d12"
     rm -rf "${d3d12_work:?}"
     mkdir -p "$d3d12_work"
-    if "$root/base/d3d12/build.sh" "$d3d12_work" >"$d3d12_work/build.log" 2>&1; then
+    if { "$root/base/d3d12/build.sh" "$d3d12_work" && "$root/base/media/build.sh" "$d3d12_work"; } >"$d3d12_work/build.log" 2>&1; then
         mkdir -p "$app/Contents/Resources/d3d12"
         cp -R "$d3d12_work/x86_64-windows" "$d3d12_work/x86_64-unix" "$app/Contents/Resources/d3d12/"
         for lib in "$app"/Contents/Resources/d3d12/x86_64-unix/*.so; do sign "$lib"; done
