@@ -634,10 +634,36 @@ static void far_poll()
     }
 }
 
+// 一块缓冲里换着位置建类型视图：Metal 那边每种（格式、可写）只该有一个，缓冲放掉时一起放掉。
+// 以前一个位置一个，影之刃零打半小时攒到 74 万个，系统把程序停了（gpu.mm 的 typed_view）
+static void many_views()
+{
+    struct kgpu_buffer_create big = {};
+    big.bytes = 16 << 20;
+    blank_buffer(); // 空视图的替身头一回用到才建，先建好再数
+    const size_t start = resident_count();
+    buffer_create(&big);
+    const size_t alone = resident_count();
+    unsigned bad = 0;
+    for (uint32_t i = 0; i < 200000; i++) {
+        struct kgpu_descriptor d = {};
+        d.kind = i & 1 ? KGPU_DESCRIPTOR_RW_BUFFER : KGPU_DESCRIPTOR_BUFFER, d.format = i & 2 ? 42 : 10; // R32_UINT、R16G16B16A16_FLOAT
+        d.object = big.buffer, d.offset = i * 128u, d.size = 64;
+        struct kgpu_describe one = { (uint64_t)(uintptr_t)&d };
+        const bool inside = i * 128u < big.bytes; // 过了末尾的答没做成（PE 那边再当空视图）
+        bad += describe(&one) ? inside : !inside || d.size != 64 || d.offset != i * 128u || d.shift != (i & 2 ? 2 : 3);
+    }
+    const size_t made = resident_count() - alone;
+    struct kgpu_release gone = { big.buffer };
+    release_object(&gone);
+    snprintf(text, sizeof text, "二十万个位置建了 %zu 个，答错 %u 个，放掉以后剩 %zd 个", made, bad, (ssize_t)(resident_count() - start));
+    check("类型缓冲的视图", made == 4 && !bad && resident_count() == start, text);
+}
+
 int main()
 {
     if (!open_scene()) return printf("错 准备不成\n"), 1;
-    samples(), rects(), planes(), shaders(), depths(), colors(), conditions(), direct(), deep24(), two_queues(), far_poll();
+    samples(), rects(), planes(), shaders(), depths(), colors(), conditions(), direct(), deep24(), two_queues(), many_views(), far_poll();
     printf(wrong ? "错 %d 处\n" : "都对\n", wrong);
     return wrong != 0;
 }

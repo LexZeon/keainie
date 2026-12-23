@@ -1410,6 +1410,46 @@ D3D12/cut_points_ffff_32_ffff	0:0:1 1:1:1 2:2:1 3:3:1 4:4:1 5:5:1 6:6:1 7:7:1 8:
 D3D12/cut_points_ffffffff_16	0:0:1 1:1:1 2:2:1 3:3:1 5:4:1 6:5:1 7:6:1 9:7:1 10:8:1 12:65535:1 13:9:1 14:10:1 15:11:1
 D3D12/cut_points_ffffffff_32	0:0:1 1:1:1 2:2:1 3:3:1 4:4:1 5:5:1 6:6:1 7:7:1 8:8:1 9:9:1 10:10:1 11:11:1
 D3D12/cut_points_ffffffff_32_ffff	0:0:1 1:1:1 2:2:1 3:3:1 5:4:1 6:5:1 7:6:1 9:7:1 10:8:1 12:65535:1 13:9:1 14:10:1 15:11:1
+D3D12/cuts_triangles_none	1498 11bbaa93 4049dabf bfbc1733 bfb41c4f 1a04091f c0897475 d2063dc5 d2063dc5
+D3D12/cuts_triangles_none_late	1367 a4b9bc3d 9d883715 915d137a b26bea59 60047266 fc06cde9 d2063dc5 d2063dc5
+D3D12/cuts_triangles_edges	1459 45b402bb a314eb13 9014e480 ccb35f63 772ed85c d4a6951b d2063dc5 d2063dc5
+D3D12/cuts_triangles_edges_late	1332 b87fa908 2c80ff1f 2a414869 8aa785bb 3cf24103 a14faab0 d2063dc5 d2063dc5
+D3D12/cuts_triangles_often	745 05750388 92999bbf f73c7aee d2063dc5 d2063dc5 d2063dc5 d2063dc5 d2063dc5
+D3D12/cuts_triangles_often_late	687 c48d176c 58b7e056 6dae68b2 d2063dc5 d2063dc5 d2063dc5 d2063dc5 d2063dc5
+D3D12/cuts_triangles_long	1492 4fe6fb6d cdbd12a0 5ddd7fe6 3fe24a38 ea94924d 6e3b8cec d2063dc5 d2063dc5
+D3D12/cuts_triangles_long_late	1364 a4b9bc3d 9d883715 915d137a 804eeb93 0aa1a023 23afadc7 d2063dc5 d2063dc5
+D3D12/cuts_triangles_empty	1146 3e324d9c 12535105 14f08479 14541848 b52ef722 d2063dc5 d2063dc5 d2063dc5
+D3D12/cuts_triangles_empty_late	1015 fcb99d1f 0f3371ce 950b62a4 8d496838 d2063dc5 d2063dc5 d2063dc5 d2063dc5
+D3D12/cuts_lines_none	1499 301115ce e6d3fb00 fd3048ce 1e80ebfc a48b2d9e 3b345467 d2063dc5 d2063dc5
+D3D12/cuts_lines_none_late	1368 95988aa2 9a0a821e ce30daf2 f27948e8 6149b2f2 2878840c d2063dc5 d2063dc5
+D3D12/cuts_lines_edges	1471 eecceb9a 87ac2df4 7aa7108b ad5da498 d4ef8d5f bb52d8d2 d2063dc5 d2063dc5
+D3D12/cuts_lines_edges_late	1343 ad1b3612 f166953e b4cda821 5e03f759 65bb8c31 87c9d39d d2063dc5 d2063dc5
+D3D12/cuts_lines_often	933 b144f03d 6a7419b0 f3ca78cb e49159ea d2063dc5 d2063dc5 d2063dc5 d2063dc5
+D3D12/cuts_lines_often_late	861 cc77c8a9 cddce423 27c52185 7fe77ec7 d2063dc5 d2063dc5 d2063dc5 d2063dc5
+D3D12/cuts_lines_long	1495 5ee38266 4acb5278 c6bc5fc6 5d884464 7c311e4a f337c8eb d2063dc5 d2063dc5
+D3D12/cuts_lines_long_late	1366 95988aa2 9a0a821e ce30daf2 0f627fe8 e34022b2 14d01f97 d2063dc5 d2063dc5
+D3D12/cuts_lines_empty	1148 a7e51aa0 4af33e7c 5b537b24 d3e3401c 98e0cfae d2063dc5 d2063dc5 d2063dc5
+D3D12/cuts_lines_empty_late	1017 ca17bb62 47831fcc c6c03854 2d78ea8d d2063dc5 d2063dc5 d2063dc5 d2063dc5
+D3D12/cuts_list_none	500 8b978eb9 0cd4658d d2063dc5 d2063dc5 d2063dc5 d2063dc5 d2063dc5 d2063dc5
+D3D12/cuts_list_none_late	456 82d887c8 fbb8ea91 d2063dc5 d2063dc5 d2063dc5 d2063dc5 d2063dc5 d2063dc5
+D3D12/cuts_list_edges	492 2725ac2c 4d43cc16 d2063dc5 d2063dc5 d2063dc5 d2063dc5 d2063dc5 d2063dc5
+D3D12/cuts_list_edges_late	449 c050b565 509df546 d2063dc5 d2063dc5 d2063dc5 d2063dc5 d2063dc5 d2063dc5
+D3D12/cuts_list_often	305 1a1aed83 d5bb517c d2063dc5 d2063dc5 d2063dc5 d2063dc5 d2063dc5 d2063dc5
+D3D12/cuts_list_often_late	282 20682845 31ef6bc9 d2063dc5 d2063dc5 d2063dc5 d2063dc5 d2063dc5 d2063dc5
+D3D12/cuts_list_long	498 458ac5e6 8157094b d2063dc5 d2063dc5 d2063dc5 d2063dc5 d2063dc5 d2063dc5
+D3D12/cuts_list_long_late	456 82d887c8 d21a88c7 d2063dc5 d2063dc5 d2063dc5 d2063dc5 d2063dc5 d2063dc5
+D3D12/cuts_list_empty	383 74b8b87f 3601f4ee d2063dc5 d2063dc5 d2063dc5 d2063dc5 d2063dc5 d2063dc5
+D3D12/cuts_list_empty_late	339 4a084489 a260f3eb d2063dc5 d2063dc5 d2063dc5 d2063dc5 d2063dc5 d2063dc5
+D3D12/cuts_line_list_none	750 eb95af5a b54ce9e8 19ab027b d2063dc5 d2063dc5 d2063dc5 d2063dc5 d2063dc5
+D3D12/cuts_line_list_none_late	684 73debe8e 447e9204 4c3f8ee9 d2063dc5 d2063dc5 d2063dc5 d2063dc5 d2063dc5
+D3D12/cuts_line_list_edges	739 01f6c686 ea8dd479 0d7334ee d2063dc5 d2063dc5 d2063dc5 d2063dc5 d2063dc5
+D3D12/cuts_line_list_edges_late	675 67a80a3c d84115b0 e326afb9 d2063dc5 d2063dc5 d2063dc5 d2063dc5 d2063dc5
+D3D12/cuts_line_list_often	521 82276973 87d023a4 2f022e40 d2063dc5 d2063dc5 d2063dc5 d2063dc5 d2063dc5
+D3D12/cuts_line_list_often_late	482 bae40c1d c601a4c3 d2063dc5 d2063dc5 d2063dc5 d2063dc5 d2063dc5 d2063dc5
+D3D12/cuts_line_list_long	748 a3c3cf8a da61ae2c 892388d2 d2063dc5 d2063dc5 d2063dc5 d2063dc5 d2063dc5
+D3D12/cuts_line_list_long_late	683 73debe8e 2d76a1f5 e8c155ad d2063dc5 d2063dc5 d2063dc5 d2063dc5 d2063dc5
+D3D12/cuts_line_list_empty	575 c36eece2 51695c01 f4d99d19 d2063dc5 d2063dc5 d2063dc5 d2063dc5 d2063dc5
+D3D12/cuts_line_list_empty_late	509 d939ee8a b8978575 d2063dc5 d2063dc5 d2063dc5 d2063dc5 d2063dc5 d2063dc5
 D3D12/fresh_rgba8_new	0,0,0,0
 D3D12/fresh_rgba8_again	0,0,0,0
 D3D12/fresh_rgba8_placed	0,0,0,0
@@ -1707,6 +1747,10 @@ D3D12/tess_rich_past_end_0	16384 9984ad45 45bda3e5 f44cab15 9a063c45 - - - - - -
 D3D12/tess_rich_cut_0	65536 dd153f85 b23ae205 da3e10e5 ff5a39a5 55e8ce25 9c43cf85 d549a105 31f9ca85 93fa4445 1864a565 2fe0c825 02e70045 3832daa5 37a733c5 e35121e5 3eb7c965
 D3D12/tess_rich_cut_1	4096 b276c905 - - - - - - - - - - - - - - -
 D3D12/tess_rich_cut_instances_0	40960 2c2632c5 7e4859b5 dab78ea5 b8ca5b25 933c2a85 - - - b8b73285 74b6e165 4c096385 70772c25 23586305 - - -
+D3D12/tess_rich_cut_many_0	65536 3186d2c5 37823995 5cc54515 f0813aa5 f7a8c065 f5a92155 f0bef4a5 07324315 b8cbae25 2ab662a5 a54fccf5 a1a1f285 8142c4c5 51803485 7f56f1c5 20aed425
+D3D12/tess_rich_cut_many_1	65536 e8132475 63678c45 ea73f225 96a83925 d989b3d5 fdd21f85 c0497be5 3cc27ee5 e4257e65 1d51ad65 72c17f15 fc5daa05 16317045 989d51a5 fb099605 8f143c45
+D3D12/tess_rich_cut_many_2	65536 9d9f5325 941fa405 8bad9555 6b944045 d5ee73c5 51cfae05 06f6e2c5 e25e8b65 3f86e8b5 e80c6c65 c6dd5105 9728e605 650c17e5 b6253c85 c1a0c235 ca4fb975
+D3D12/tess_rich_cut_many_3	8192 82f90aa5 d8cf2b35 - - - - - - - - - - - - - -
 D3D12/tess_rich_indirect_0	24576 e74111a5 300d15e5 158aa545 - - - - - 8f53aae5 6ee615e5 5d85a005 - - - - -
 D3D12/tess_rich_indirect_indexed_0	28672 5ed15645 f324f195 f116dbf5 f08e9d65 - - - - e0885b25 89ac7ac5 f5ee9395 - - - - -
 D3D12/tess_rich_far_0_layer0	13824 ea6790b5 - - 6c382c65 - - b329dd45 - - 7e8a7185 - - 6a3e53e5 - - 3a55a135
@@ -1803,6 +1847,10 @@ D3D12/tess_old_rich_past_end_0	16384 81551bc5 2a1482e5 2661a685 f0684085 - - - -
 D3D12/tess_old_rich_cut_0	65536 3e594d85 ac6a7b25 20193645 6955b085 f3b16e65 f00cf0a5 617f5685 05cbabe5 cc8ac545 95f2ddc5 c0146345 c76e7d25 5a5ff6c5 6c953585 9b1acaa5 2dbcd5c5
 D3D12/tess_old_rich_cut_1	4096 26055305 - - - - - - - - - - - - - - -
 D3D12/tess_old_rich_cut_instances_0	40960 05126fc5 c22de565 cc429345 639de505 287f53e5 - - - 6be13a45 0fcb68e5 f65a3605 ab902145 58131645 - - -
+D3D12/tess_old_rich_cut_many_0	65536 b8f29385 a2fce9a5 56d1a945 57221385 1b4e8085 f76430a5 8613c685 ce502445 f3799e45 8c19d745 1b3c8705 6acf0b45 6efe9b05 010651a5 70b61945 bf13ad45
+D3D12/tess_old_rich_cut_many_1	65536 2ecefd45 4e6bb405 3da51985 733948e5 1b6b7c85 5b75bf45 7d3c0b65 e15312c5 a3b0e2c5 f7742125 0476be65 dcf6f105 19f15145 6dc34145 564f9b45 5da59925
+D3D12/tess_old_rich_cut_many_2	65536 e303d485 df292985 b895ff45 b341a685 b5d4c105 b6a9e605 e0069005 927117c5 7f1c5e85 6cc8c245 b191b385 80834385 2d3c29e5 addc03c5 b9a45f05 650c3fa5
+D3D12/tess_old_rich_cut_many_3	8192 f8f34385 88d89e65 - - - - - - - - - - - - - -
 D3D12/tess_old_rich_indirect_0	24576 9fb8e005 b7383365 1d893285 - - - - - aa56ce05 df003245 94297345 - - - - -
 D3D12/tess_old_rich_indirect_indexed_0	28672 6cff98c5 ee7347e5 bf28be85 7d0097c5 - - - - 05ee0685 84d8ca25 963fe645 - - - - -
 D3D12/tess_old_rich_far_0_layer0	13824 4ce2c445 - - 16958825 - - f42d29c5 - - 35a27f05 - - b08451e5 - - 77e80d45
@@ -2019,6 +2067,22 @@ D3D12/usual_consume_over	took=92 piled=32 more=4+12 counters=25,10,ffffffe8 clos
 D3D12/usual_crowd	sum=487900 bytes=256 second=4 close=00000000 wait=0
 D3D12/usual_unset_array	600d0 close=00000000 wait=0 removed=00000000
 D3D12/usual_again	raw=256 typed=256 picture=256 lost=0 close=00000000 wait=0
+D3D12/typed_edge_plain	00000000 0 words=1005,1008,0,0,0,0,0,0 colors=6.100.150.200,9.100.150.200,0.0.0.0,0.0.0.0,0.0.0.0,0.0.0.0,0.0.0.0,0.0.0.0 pairs=4.8.0.4,4.8.0.4,0.0.0.4,0.0.0.4,0.0.0.4,0.0.0.4,0.0.0.4,0.0.0.4 sizes=4,4,4,4
+D3D12/typed_edge_put_plain	changed 5:50 8:51
+D3D12/typed_edge_add_plain	changed 5:10050 8:10051
+D3D12/info_typed_edge_add_plain	old 50 51 0 0 0 0 0 0
+D3D12/typed_far_plain	00000000 0000000000005000 0051000000500000 5100000000000000 0000000000000000
+D3D12/typed_edge_heap	00000000 0 words=1005,1008,0,0,0,0,0,0 colors=6.100.150.200,9.100.150.200,0.0.0.0,0.0.0.0,0.0.0.0,0.0.0.0,0.0.0.0,0.0.0.0 pairs=4.8.0.4,4.8.0.4,0.0.0.4,0.0.0.4,0.0.0.4,0.0.0.4,0.0.0.4,0.0.0.4 sizes=4,4,4,4
+D3D12/typed_edge_put_heap	changed 5:50 8:51
+D3D12/typed_edge_add_heap	changed 5:10050 8:10051
+D3D12/info_typed_edge_add_heap	old 50 51 0 0 0 0 0 0
+D3D12/typed_far_heap	00000000 0000000000005000 0051000000500000 5100000000000000 0000000000000000
+D3D12/typed_edge_old	00000000 0 words=1005,1008,0,0,0,0,0,0 colors=6.100.150.200,9.100.150.200,0.0.0.0,0.0.0.0,0.0.0.0,0.0.0.0,0.0.0.0,0.0.0.0 pairs=4.8.0.4,4.8.0.4,0.0.0.4,0.0.0.4,0.0.0.4,0.0.0.4,0.0.0.4,0.0.0.4 sizes=4,4,4,4
+D3D12/typed_edge_put_old	changed 5:50 8:51
+D3D12/typed_edge_add_old	changed 5:10050 8:10051
+D3D12/info_typed_edge_add_old	old 50 51 0 0 0 0 0 0
+D3D12/typed_far_old	00000000 0000000000005000 0051000000500000 5100000000000000 0000000000000000
+D3D12/atomics_wait	00000000 0 texture before=0 after=0 drawn=0 pixels=0 buffer before=0 after=0
 D3D12/usual_own_picture	5,6,7,8,9,10,11,12
 D3D12/usual_own_typed_loop	6,8,10,12,6,8,10,12
 D3D12/usual_own_colors_loop	5476,5576,5676,5776,5876,5976,6076,6176

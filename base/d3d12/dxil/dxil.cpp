@@ -1185,7 +1185,16 @@ struct Writer {
         return "kfacts[" + std::to_string(place) + "]";
     }
     std::string fact(const Resource &r, FactKind kind) { return fact((size_t)(&r - s.resources.data()), kind); }
-    std::string typed_shift(const Resource &r) { return r.heap.empty() ? fact(r, FACT_SHIFT) : "(" + r.heap + ".meta >> 24)"; }
+    // 类型缓冲看几个元素
+    std::string typed_count(const Resource &r) { return r.heap.empty() ? fact(r, FACT_COUNT) : "(" + r.heap + ".size >> (" + r.heap + ".meta >> 24))"; }
+    // 类型缓冲的第 i 个元素在 Metal 视图里是第几个。视图盖着整块缓冲，过了 D3D12 视图的界要自己拦：换成 2 的 28 次方减 1，
+    // Metal 的视图最多就这么宽，一定在外面，读到 0、写不进去（和真 Windows 一样，探针 typed_edge）
+    std::string typed_at(const Resource &r, const std::string &i)
+    {
+        const std::string first = r.heap.empty() ? fact(r, FACT_FIRST)
+                                                 : "(uint(" + r.heap + ".offset >> (" + r.heap + ".meta >> 24)) & " + std::to_string(TYPED_WINDOW - 1) + "u)";
+        return "(" + i + " < " + typed_count(r) + " ? " + i + " + " + first + " : " + std::to_string(TYPED_WINDOW * 2 - 1) + "u)";
+    }
     std::string buffer_bytes(const Resource &r) { return r.heap.empty() ? fact(r, FACT_BYTES) : r.heap + ".size"; }
     std::string bias_of(const Resource &smp) { return "as_type<float>(" + (smp.heap.empty() ? fact(smp, FACT_BIAS) : smp.heap + ".size") + ")"; }
     // 自动挑细节层的采样后面接的那一项：采样器自己的偏移，加上着色器另给的
@@ -1584,7 +1593,7 @@ struct Writer {
     bool texture_target(const Resource &r, const Inst &inst, size_t first, std::string &target)
     {
         if (r.shape == 10) {
-            target = "(" + word(inst.args[first]) + " + " + typed_shift(r) + ")";
+            target = typed_at(r, word(inst.args[first]));
             return true;
         }
         std::string coord, layer;
@@ -2239,7 +2248,7 @@ struct Writer {
             std::string x, y = "0u", z = "0u", w = "0u";
             bool levels = r->cls != CLASS_UAV;
             switch (r->shape) {
-            case 10: x = n + ".get_width() - " + typed_shift(*r); break;
+            case 10: x = typed_count(*r); break;
             case 1: x = n + ".get_width(" + mip + ")"; break;
             case 6: x = n + ".get_width(" + mip + ")", y = n + ".get_array_size()"; break;
             case 2: case 5: x = n + ".get_width(" + mip + ")", y = n + ".get_height(" + mip + ")"; break;
@@ -2296,9 +2305,9 @@ struct Writer {
         case 69: { // BufferStore(uav, coord0, coord1, value0..3, mask)
             const Resource *r = handle(inst.args[1]);
             if (!r) return;
-            if (r->shape == 10) { // 类型缓冲：第几个元素（加上视图凑整多出来的），照描述符的格式转成四个分量
+            if (r->shape == 10) { // 类型缓冲：照描述符的格式转成四个分量
                 std::string elem = component(r->element),
-                            index = "(" + word(inst.args[2]) + " + " + typed_shift(*r) + ")";
+                            index = typed_at(*r, word(inst.args[2]));
                 if (op == 68) {
                     land(*r, inst);
                     const std::string read = resource_name(*r) + ".read(" + index + ")";
@@ -5122,9 +5131,25 @@ std::string mesh_opening()
            "static inline uint kh(const device uchar *b) { return uint(b[0]) | (uint(b[1]) << 8); }\n"
            "struct KeainieDraw {\n    uint prims, instances, first_instance, indexed;\n    uint first, index32, strip, layers;\n    int base_vertex;\n"
            "    uint index_offset;\n    uint index_size, viewports;\n    uint count, cut;\n    uint strides[" + std::to_string(MESH_VERTEX_SLOTS) + "], offsets[" + std::to_string(MESH_VERTEX_SLOTS) +
-           "];\n    uint sizes[" + std::to_string(MESH_VERTEX_SLOTS) + "];\n};\n"
+           "];\n    uint sizes[" + std::to_string(MESH_VERTEX_SLOTS) + "];\n    uint blocks, spare;\n    const device uint2 *cuts;\n};\n"
+           "constant constexpr uint KBLOCK = " + std::to_string(CUT_BLOCK) + "u;\n"
            "static inline uint kindex(constant KeainieDraw &kd, const device uchar *kib, uint i) // 过了索引缓冲视图的界：索引当 0\n{\n"
-           "    return i >= kd.index_size / (kd.index32 ? 4u : 2u) ? 0u : kd.index32 ? kw(kib, kd.index_offset + i * 4u) : kh(kib + kd.index_offset + i * 2u);\n}\n\n";
+           "    return i >= kd.index_size / (kd.index32 ? 4u : 2u) ? 0u : kd.index32 ? kw(kib, kd.index_offset + i * 4u) : kh(kib + kd.index_offset + i * 2u);\n}\n"
+           // 有断开值的：图元号只数凑成了的，绕向从每一段的头上重新算（探针 cut_*_gs）。有表的从那一块起数，没有的从头数；没有这个图元答 false
+           "static inline bool kfind(constant KeainieDraw &kd, const device uchar *kib, uint n, uint prim, thread uint &start, thread bool &odd)\n{\n"
+           "    uint run = 0u, whole = 0u, at = 0u;\n"
+           "    if (kd.blocks) {\n"
+           "        if (!kd.cuts[0].y) return true; // 一个断开的都没有\n"
+           "        if (prim >= kd.cuts[0].x) return false;\n"
+           "        uint low = 0u, high = kd.blocks;\n"
+           "        while (high - low > 1u) {\n            const uint middle = (low + high) / 2u;\n            if (kd.cuts[middle + 1u].y <= prim) low = middle;\n            else high = middle;\n        }\n"
+           "        run = kd.cuts[low + 1u].x, whole = kd.cuts[low + 1u].y, at = low * KBLOCK;\n"
+           "    }\n"
+           "    for (; at < kd.count; at++) {\n"
+           "        if (kindex(kd, kib, kd.first + at) == kd.cut) run = 0u;\n"
+           "        else if (run++, (kd.strip ? run >= n : run % n == 0u) && whole++ == prim) break;\n"
+           "    }\n"
+           "    start = at + 1u - n;\n    odd = kd.strip && ((run - n) & 1u);\n    return at < kd.count;\n}\n\n";
 }
 // 几个着色器拼在一个入口里：一样的参数（kfacts、绑在同一个槽上的同一个资源）共用，同名不同槽的后来的改名。args 是调用每个时填的
 void join_params(const std::vector<const Shader *> &shaders, const std::vector<std::string> &prefixes, std::vector<std::string> &params, std::vector<std::string> &args)
@@ -5182,29 +5207,6 @@ std::string read_vertex(const Shader &vs, const std::vector<MeshInput> &inputs, 
     }
     return fetch;
 }
-// 有断开值的：图元号只数凑成了的，绕向从每一段的头上重新算，所以从头数到这一个（探针 cut_*_gs）。none 是没有这个图元时做什么
-// 曲面细分的一块面有好几条线程（group）：一条数，别的等它
-std::string skip_cuts(const std::string &ns, const std::string &none, bool group)
-{
-    if (group)
-        return "    threadgroup uint kfound;\n    if (kd.cut) {\n        if (t == 0u) {\n            uint run = 0u, whole = 0u, at = 0u;\n"
-               "            for (; at < kd.count; at++) {\n"
-               "                if (kindex(kd, kib, kd.first + at) == kd.cut) run = 0u;\n"
-               "                else if (++run % " + ns + "u == 0u && whole++ == prim) break;\n"
-               "            }\n            kfound = at >= kd.count ? ~0u : at + 1u - " + ns + "u;\n        }\n"
-               "        threadgroup_barrier(mem_flags::mem_threadgroup);\n"
-               "        if (kfound == ~0u) {\n" + none + "            return;\n        }\n        start = kfound;\n    }\n";
-    return "    if (kd.cut) {\n"
-           "        uint run = 0u, whole = 0u, at = 0u;\n"
-           "        for (; at < kd.count; at++) {\n"
-           "            if (kindex(kd, kib, kd.first + at) == kd.cut) {\n                run = 0u;\n                continue;\n            }\n"
-           "            run++;\n"
-           "            if ((kd.strip ? run >= " + ns + "u : run % " + ns + "u == 0u) && whole++ == prim) break;\n"
-           "        }\n"
-           "        if (at >= kd.count) {\n" + none + "            return;\n        }\n"
-           "        start = at + 1u - " + ns + "u;\n        odd = kd.strip && ((run - " + ns + "u) & 1u);\n"
-           "    }\n";
-}
 // 前一个着色器的输出 → 后一个的输入：系统值按种类，别的按语义名字和编号对上；答是前一个的第几项第几行，没有的答空
 // clips：剪裁、剔除距离也照编号一组一组对（不要的话答头一组，几何着色器那条路自己再找）
 const Element *source_of(const std::vector<Element> &from, const Element &to, unsigned row, unsigned &match_row, bool clips = false)
@@ -5227,6 +5229,28 @@ std::string converted(const std::string &value, const std::string &from, const s
 }
 
 } // namespace
+
+void cut_entries(std::string &object, std::string &mesh)
+{
+    const std::string nothing = "struct KeainieNothing {\n    uint4 none;\n};\n";
+    object = mesh_opening() + nothing +
+             "[[object]] void keainie_main(object_data KeainieNothing &none [[payload]], mesh_grid_properties grid, uint tg [[threadgroup_position_in_grid]],\n"
+             "    device uint4 *rough [[buffer(" + std::to_string(CUT_TABLE_SLOT) + ")]], constant uint4 &pass [[buffer(" + std::to_string(CUT_PASS_SLOT) + ")]],\n"
+             "    constant KeainieDraw &kd [[buffer(" + std::to_string(MESH_DRAW_SLOT) + ")]], const device uchar *kib [[buffer(" + std::to_string(MESH_INDEX_SLOT) + ")]])\n{\n"
+             "    grid.set_threadgroups_per_grid(uint3(0u));\n    const uint n = pass.y;\n"
+             "    if (pass.x == 0u) { // 这一块：头一个断开在哪、有没有、那以后凑成几个、末尾连着几个\n"
+             "        const uint from = tg * KBLOCK, till = min(from + KBLOCK, kd.count);\n        uint4 seen = uint4(till - from, 0u, 0u, 0u);\n"
+             "        for (uint at = from; at < till; at++) {\n"
+             "            if (kindex(kd, kib, kd.first + at) == kd.cut) {\n                if (!seen.y) seen.xy = uint2(at - from, 1u);\n                seen.w = 0u;\n"
+             "            } else if (seen.y) {\n                seen.w++;\n                if (kd.strip ? seen.w >= n : seen.w % n == 0u) seen.z++;\n            }\n        }\n"
+             "        rough[tg] = seen;\n        return;\n    }\n"
+             "    device uint2 *cuts = (device uint2 *)(rough + kd.blocks);\n    uint run = 0u, whole = 0u, any = 0u;\n"
+             "    for (uint k = 0u; k < kd.blocks; k++) {\n        const uint4 seen = rough[k];\n        cuts[k + 1u] = uint2(run, whole); // 进来时连着几个、前面一共几个\n"
+             "        const uint after = run + seen.x;\n        whole += kd.strip ? max(after, n - 1u) - max(run, n - 1u) : after / n - run / n;\n"
+             "        run = seen.y ? seen.w : after, whole += seen.z, any |= seen.y;\n    }\n    cuts[0] = uint2(whole, any);\n}\n";
+    mesh = "#include <metal_stdlib>\nusing namespace metal;\nstruct KeainieSpot {\n    float4 at [[position]];\n};\n"
+           "[[mesh]] void keainie_main(metal::mesh<KeainieSpot, void, 3, 1, topology::triangle> m)\n{\n    m.set_primitive_count(0u);\n}\n";
+}
 
 std::string mesh_entry(const Shader &vs, const Shader &gs, const std::vector<MeshInput> &inputs, std::vector<std::string> &missing)
 {
@@ -5271,7 +5295,7 @@ std::string mesh_entry(const Shader &vs, const Shader &gs, const std::vector<Mes
     o += ")\n{\n    uint gsi = tg % " + gi + "u, rest = tg / " + gi + "u;\n    uint prim = rest % kd.prims, inst = rest / kd.prims;\n"
          "    uint start = kd.strip ? prim : prim * " + ns + "u; // 这个图元从第几个索引起\n"
          "    bool odd = kd.strip && (prim & 1u);\n"
-         + skip_cuts(ns, "            m.set_primitive_count(0u);\n", false) +
+         "    if (kd.cut && !kfind(kd, kib, " + ns + "u, prim, start, odd)) {\n        m.set_primitive_count(0u);\n        return;\n    }\n"
          "    kgs::KeainieIn vin[" + ns + "] = {};\n"
          "    for (uint k = 0; k < " + ns + "u; k++) {\n"
          "        uint seq = start + k;\n";
@@ -5385,7 +5409,10 @@ PatchEntry patch_entry(const Shader &vs, const std::vector<Shader> &hull, const 
     for (const std::string &p : params) o += ",\n    " + p;
     o += ")\n{\n    threadgroup khs::KeainieIn kin[" + points + "];\n    threadgroup khs::KeainieOut kout[" + kept + "];\n"
          "    const uint prim = tg % kd.prims, inst = tg / kd.prims;\n    uint start = prim * " + points + "u;\n" +
-         skip_cuts(points, "            if (t == 0u) grid.set_threadgroups_per_grid(uint3(0u));\n", true) +
+         "    threadgroup uint kstart;\n    if (kd.cut) { // 一条线程找，别的等它\n        bool odd = false;\n"
+         "        if (t == 0u) kstart = kfind(kd, kib, " + points + "u, prim, start, odd) ? start : ~0u;\n"
+         "        threadgroup_barrier(mem_flags::mem_threadgroup);\n"
+         "        if (kstart == ~0u) {\n            if (t == 0u) grid.set_threadgroups_per_grid(uint3(0u));\n            return;\n        }\n        start = kstart;\n    }\n"
          "    if (t < " + points + "u) {\n        uint vid = kd.first + start + t;\n"
          "        if (kd.indexed) vid = uint(int(kindex(kd, kib, vid)) + kd.base_vertex);\n"
          "        kvs::KeainieIn in = {};\n" + fetch +

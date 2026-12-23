@@ -27,7 +27,8 @@ struct Element {
 enum ResourceClass { CLASS_SRV = 0, CLASS_UAV = 1, CLASS_CBV = 2, CLASS_SAMPLER = 3 };
 // 着色器要知道、Metal 的绑定上又没有的数：都经 FACTS_SLOT 那个 uint 数组给。用到哪个排哪个，一个挨一个（以前按槽号分段排，槽多了几段就撞）
 enum FactKind : uint8_t {
-    FACT_SHIFT,   // 类型缓冲：视图从凑整的地方起，多出来几个元素（纹理缓冲的起点要按 16 字节对齐，D3D12 只按一个元素对齐）
+    FACT_FIRST,   // 类型缓冲：从第几个元素起。绑上去的 Metal 视图总是盖着整块缓冲（gpu.mm 的 typed_view），D3D12 的视图从哪起、多长由着色器自己算
+    FACT_COUNT,   // 类型缓冲：看几个元素
     FACT_BYTES,   // 缓冲：视图几个字节；计数器：有没有，没有是 0
     FACT_BIAS,    // 采样器：细节层偏移（小数）。Metal 的采样器 Apple10（M5）起才有这一项，只能自己加（探针 usual_mip）
     FACT_LOD_MIN, // 采样器：细节层的下限、上限（小数）
@@ -36,7 +37,7 @@ enum FactKind : uint8_t {
     FACT_UNORM,   // 被比较的深度纹理：视图是不是定点格式，是的话比较值先夹到 0 到 1（探针 usual_compare_over）
 };
 struct Fact {
-    FactKind kind = FACT_SHIFT;
+    FactKind kind = FACT_FIRST;
     unsigned place = 0; // 数组里第几个
 };
 struct Resource {
@@ -71,6 +72,9 @@ struct HeapView {
 
 // FactKind 那些数放在这个缓冲槽（一个 uint 数组，MAX_FACTS 是 setBytes 的上限 4096 字节）
 constexpr unsigned FACTS_SLOT = 30, MAX_FACTS = 1024;
+// 类型缓冲的 Metal 视图从 2 的 27 次方个元素的整数倍起、最宽是它的两倍减 1（Metal 的上限是 2 的 28 次方）。
+// D3D12 的视图最多就 2 的 27 次方个元素（D3D12_REQ_BUFFER_RESOURCE_TEXEL_COUNT_2_TO_EXP），所以从哪起都整个落在一个里头
+constexpr unsigned TYPED_WINDOW = 1u << 27;
 // 描述符格子里 meta 的低 8 位是种类：带计数器的缓冲是这个数（kgpu.h 的 KGPU_DESCRIPTOR_COUNTED_BUFFER）
 constexpr unsigned COUNTED_BUFFER = 9;
 // Metal 一个阶段只能直接绑 16 个采样器、一个函数只能直接绑 8 张可读写纹理（D3D12 都能多得多）：多出来的放进参数缓冲
@@ -193,6 +197,13 @@ struct MeshDraw {
     uint32_t count, cut;                                // 一共几个索引；断开值，0 是不断开（断开值也管成列表的图元，D3D11.3 规格 8.12）
     uint32_t strides[MESH_VERTEX_SLOTS], offsets[MESH_VERTEX_SLOTS];
     uint32_t sizes[MESH_VERTEX_SLOTS];                  // 顶点缓冲视图几个字节：读过了界答 0（D3D 的输入装配就是这样）
+    uint32_t blocks, spare;                             // 断开值的表有几块（一块 CUT_BLOCK 个索引），0 是没有表
+    uint64_t cuts;                                      // 表在显卡上的地址：头一格是一共凑成几个图元、有没有断开的，后面一块一格
 };
+// 开了断开值、索引又多的画：每个图元都从头数一遍是平方，所以画以前先列一张表。cut_entries 写出列表用的物体着色器（什么都不画），一条画跑两遍：
+// 头一遍（CUT_PASS_SLOT 的 x 是 0）一组数一块，第二遍（x 是 1）一条线程顺着加起来。CUT_TABLE_SLOT 上的缓冲：前面一块 16 字节是头一遍的，
+// 接着每格 8 字节，共 blocks + 1 格，是表
+constexpr unsigned CUT_BLOCK = 128, CUT_TABLE_SLOT = MESH_VERTEX_SLOT, CUT_PASS_SLOT = MESH_VERTEX_SLOT + 1;
+void cut_entries(std::string &object, std::string &mesh);
 
 } // namespace kdxil

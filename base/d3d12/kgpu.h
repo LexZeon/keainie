@@ -242,7 +242,7 @@ enum {
     KGPU_DESCRIPTOR_COUNTED_BUFFER, /* 着色器读写的、带计数器的缓冲（UAV）：offset 放计数器的 GPU 地址（着色器从堆里取时要用），缓冲从哪儿起只看 gpu */
 };
 /* 一格 32 字节。开头 8 字节给 GPU 读（着色器模型 6.6 的无绑定：着色器按下标直接读堆，见 dxil.h 的 HeapView）：
- * 纹理、采样器是 Metal 的 gpuResourceID，类型缓冲是它的纹理缓冲视图的 gpuResourceID，别的缓冲是 GPU 地址（已加偏移）。
+ * 纹理、采样器是 Metal 的 gpuResourceID，类型缓冲是盖着整块缓冲的视图的 gpuResourceID，别的缓冲是 GPU 地址（已加偏移）。
  * 建视图时由 Mac 那一半填（KGPU_DESCRIBE）；渲染目标、深度模板着色器看不见，那 8 字节放层号 */
 struct kgpu_descriptor {
     union {
@@ -255,7 +255,7 @@ struct kgpu_descriptor {
     uint8_t kind;
     uint8_t format; /* DXGI_FORMAT（都小于 256） */
     uint8_t mip;
-    uint8_t shift;  /* 类型缓冲：视图从凑整的地方起，多出来几个元素（KGPU_DESCRIBE 填） */
+    uint8_t shift;  /* 类型缓冲：一个元素是 2 的几次方个字节（KGPU_DESCRIBE 填）。offset、size 照字节数，着色器自己换成第几个、几个 */
 };
 
 /* 根签名：把序列化的 RTS0 段原样给 Mac 那一半，它自己读（摆法见 pe/d3d12.cpp 的序列化），建好静态采样器 */

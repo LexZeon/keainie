@@ -47,4 +47,20 @@ void gs_strip_line(line V v[2], uint prim : SV_PrimitiveID, inout TriangleStream
         s.Append(g);
     }
 }
+// 很多图元的（strip_cuts_many）：第几个图元画在第几格（画布 64 x 32），写几个顶点的号搅在一起的数，次序换了也看得出来
+void spot(uint prim, uint who, inout TriangleStream<G> s)
+{
+    for (int i = 0; i < 3; i++) { // 只盖住这一格的正中
+        const float2 at = float2(prim & 63, prim >> 6) + float2(i == 1 ? 1.9 : 0, i == 2 ? 1.9 : 0);
+        G g;
+        g.at = float4(at.x / 32 - 1, 1 - at.y / 16, 0, 1), g.who = who, g.prim = prim;
+        s.Append(g);
+    }
+}
+[RootSignature(RS)]
+[maxvertexcount(3)]
+void gs_strip_many(triangle V v[3], uint prim : SV_PrimitiveID, inout TriangleStream<G> s) { spot(prim, v[0].who + v[1].who * 4099 + v[2].who * 16777259, s); }
+[RootSignature(RS)]
+[maxvertexcount(3)]
+void gs_strip_line_many(line V v[2], uint prim : SV_PrimitiveID, inout TriangleStream<G> s) { spot(prim, v[0].who + v[1].who * 4099, s); }
 uint2 ps_strip(V v, uint prim : SV_PrimitiveID) : SV_Target { return uint2(prim + 1, v.who + 1); }
