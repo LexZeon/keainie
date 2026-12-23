@@ -5,6 +5,7 @@
 #include "gpu.mm"
 #include "samples_dxil.h"
 #include "many_dxil.h"
+#include "poll_dxbc.h"
 #include <thread>
 #include "triangle_dxil.h"
 
@@ -575,10 +576,65 @@ static void deep24()
     }
 }
 
+// 写明全局一致的，在循环里等别的组写（poll.hlsl）：两组来回传球，传满二十下，哪一回转满两百万圈还没等到就算没成。
+// 两组是不是同时在跑，谁也不保证，所以跑十回，有一回传满了就算对；读到的要是一直是旧数，十回都传不满
+static void far_poll()
+{
+    const struct { const char *name; const void *code; size_t bytes; } ways[] = {
+        { "等别的组写缓冲", poll_raw_dxbc, sizeof poll_raw_dxbc },
+        { "等别的组写缓冲，里圈看八格", poll_raw_each_dxbc, sizeof poll_raw_each_dxbc },
+        { "等别的组写缓冲，转着看八格", poll_raw_ring_dxbc, sizeof poll_raw_ring_dxbc },
+        { "等别的组写缓冲，等到了才看下一格", poll_raw_queue_dxbc, sizeof poll_raw_queue_dxbc },
+        { "等别的组写贴图", poll_page_dxbc, sizeof poll_page_dxbc },
+        { "等别的组写贴图，里圈看八格", poll_page_each_dxbc, sizeof poll_page_each_dxbc },
+        { "等别的组写贴图，转着看八格", poll_page_ring_dxbc, sizeof poll_page_ring_dxbc },
+        { "等别的组写贴图，等到了才看下一格", poll_page_queue_dxbc, sizeof poll_page_queue_dxbc },
+    };
+    id<MTLCommandQueue> queue = [device() newCommandQueue];
+    for (auto &way : ways) {
+        kdxil::Shader cs;
+        std::string why;
+        NSError *error = nil;
+        kdxil::translate(way.code, way.bytes, cs, why);
+        id<MTLLibrary> library = [device() newLibraryWithSource:@(cs.msl.c_str()) options:compile_options(cs.msl_version, cs.keeps_nan) error:&error];
+        id<MTLFunction> function = [library newFunctionWithName:@"keainie_main"];
+        id<MTLComputePipelineState> state = function ? [device() newComputePipelineStateWithFunction:function error:&error] : nil;
+        if (!state) {
+            check(way.name, false, error.localizedDescription.UTF8String ?: why.c_str());
+            continue;
+        }
+        std::vector<uint32_t> facts(kdxil::MAX_FACTS, 1024); // 缓冲多大之类的，都往小里说
+        MTLTextureDescriptor *flat = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatR32Uint width:64 height:64 mipmapped:NO];
+        flat.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite | MTLTextureUsageShaderAtomic, flat.storageMode = MTLStorageModePrivate;
+        int seen = 0;
+        for (int turn = 0; turn < 10; turn++) {
+            id<MTLTexture> page = [device() newTextureWithDescriptor:flat];
+            id<MTLBuffer> said = [device() newBufferWithLength:4096 options:MTLResourceStorageModeShared], raw = [device() newBufferWithLength:4096 options:MTLResourceStorageModeShared];
+            id<MTLBuffer> zero = [device() newBufferWithLength:64 * 64 * 4 options:MTLResourceStorageModeShared];
+            id<MTLCommandBuffer> c = [queue commandBuffer];
+            id<MTLBlitCommandEncoder> b = [c blitCommandEncoder];
+            [b copyFromBuffer:zero sourceOffset:0 sourceBytesPerRow:256 sourceBytesPerImage:16384 sourceSize:MTLSizeMake(64, 64, 1) toTexture:page destinationSlice:0 destinationLevel:0 destinationOrigin:MTLOriginMake(0, 0, 0)];
+            [b endEncoding];
+            id<MTLComputeCommandEncoder> e = [c computeCommandEncoder];
+            [e setComputePipelineState:state];
+            [e setBytes:facts.data() length:facts.size() * 4 atIndex:kdxil::FACTS_SLOT];
+            for (const kdxil::Resource &r : cs.resources) {
+                if (r.buffer) [e setBuffer:r.lower ? raw : said offset:0 atIndex:r.slot];
+                else [e setTexture:page atIndex:r.slot];
+            }
+            [e dispatchThreadgroups:MTLSizeMake(2, 1, 1) threadsPerThreadgroup:MTLSizeMake(1, 1, 1)];
+            [e endEncoding];
+            [c commit], [c waitUntilCompleted];
+            seen += *(const uint32_t *)said.contents == 2;
+        }
+        snprintf(text, sizeof text, "十回里传满 %d 回", seen), check(way.name, seen > 0, text);
+    }
+}
+
 int main()
 {
     if (!open_scene()) return printf("错 准备不成\n"), 1;
-    samples(), rects(), planes(), shaders(), depths(), colors(), conditions(), direct(), deep24(), two_queues();
+    samples(), rects(), planes(), shaders(), depths(), colors(), conditions(), direct(), deep24(), two_queues(), far_poll();
     printf(wrong ? "错 %d 处\n" : "都对\n", wrong);
     return wrong != 0;
 }

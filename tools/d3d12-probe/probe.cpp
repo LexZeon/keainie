@@ -12941,17 +12941,20 @@ static void straight_own(ID3D12Device *device)
 // 贴图五样（原子读、写原子读、写读写、原子写、读原子）、类型缓冲同样五样、没有原子的贴图和类型缓冲（写读写，小组才露）、
 // 按下标挑的一排里的（原子读、抢着换）、分支合拢以后写、一个循环读另一个循环清、一排里两张轮着写再轮着读、写的数走一边才靠读到的、描述符堆里取的（原子读、抢着换、64 位的）、
 // 隔着组屏障等别人的原子（屏障写成一句、写成两句）、循环里做了四次出来才写。
+// 写的数看着靠读到的、其实消得掉的七样（_cancel），六十四位的读撕没撕开（_tear）；
 // _wide 是 64 位的十样：大读、大别处读、小读、读大、取大没起作用接着写、中间再读一次、高半截相等不写、一排里的、按下标挑的、取大接取小；_raw64 是缓冲上的四样；
-// _far 是写明全局一致的，最后写完的那组读别的组写的（贴图、缓冲；隔设备栅栏、只等自己那组、从描述符堆里取、没有屏障只靠原子计数）
+// _far 是写明全局一致的，最后写完的那组读别的组写的（贴图、缓冲；隔设备栅栏、只等自己那组、从描述符堆里取、没有屏障只靠原子计数），和在循环里一遍遍读、等它变（_wait）
 static void own_turns(ID3D12Device *device)
 {
-    enum { KINDS = 13 }; // 0 数错的、1 类型缓冲、2 贴图、3 当 64 位看的贴图、4 和 5 没有原子的贴图和类型缓冲、6 和 7 一排两张、8 和 9 也是（没有原子）、10 和 11 一排两张当 64 位看的、12 原始缓冲
+    enum { KINDS = 15, REAL = 13 }; // REAL 以后的是前面某一样的第二个视图：13 是 12 的、14 是 4 的。 0 数错的、1 类型缓冲、2 贴图、3 当 64 位看的贴图、4 和 5 没有原子的贴图和类型缓冲、6 和 7 一排两张、8 和 9 也是（没有原子）、10 和 11 一排两张当 64 位看的、12 原始缓冲
     const struct { D3D12_SHADER_BYTECODE code; UINT wide, high; bool heap; } parts[] = {
         { USUAL_CODE(usual_own_turns), 256, 1, false }, { USUAL_CODE(usual_own_turns64), 256, 1, false }, { USUAL_CODE(usual_own_turns_quiet), 2048, 1, false },
         { USUAL_CODE(usual_own_turns_rows), 2048, 1, false }, { USUAL_CODE(usual_own_turns_heap), 2048, 1, true }, { USUAL_CODE(usual_own_turns_group), 2048, 1, false },
         { USUAL_CODE(usual_own_turns_apart), 2048, 1, false }, { USUAL_CODE(usual_own_turns_last), 512, 1, false }, { USUAL_CODE(usual_own_turns_look), 256, 1, false },
         { USUAL_CODE(usual_own_turns_seen), 256, 1, false }, { USUAL_CODE(usual_far_alone), 8, 32, false }, { USUAL_CODE(usual_far_fence), 8, 32, false },
         { USUAL_CODE(usual_far_group), 8, 32, false }, { USUAL_CODE(usual_far_heap), 8, 32, true }, { USUAL_CODE(usual_own_turns_raw64), 256, 1, false }, { USUAL_CODE(usual_own_turns_add64), 256, 1, false },
+        { USUAL_CODE(usual_own_turns_cancel), 256, 1, false }, { USUAL_CODE(usual_far_wait), 256, 1, false }, { USUAL_CODE(usual_far_queue), 64, 1, false }, { USUAL_CODE(usual_tear_start), 8, 1, false },
+        { USUAL_CODE(usual_tear), 8, 1, false }, { USUAL_CODE(usual_tear_count), 8, 1, false },
     };
     Submit gpu;
     ClearHeaps heaps;
@@ -12961,13 +12964,14 @@ static void own_turns(ID3D12Device *device)
     if (!back || !gpu.open(device, D3D12_COMMAND_LIST_TYPE_DIRECT) || !heaps.open(device, KINDS) || FAILED(device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, gpu.allocator, NULL, IID_PPV_ARGS(&list))) || !keep(list))
         return line("last_own_turns", "setup failed");
     for (UINT i = 0; i < KINDS; i++) {
-        const bool raw = i == 0 || i == 12, buffer = raw || i == 1 || i == 5;
-        const UINT bytes = i == 0 ? 256 : i == 12 ? 131072 : 65536;
+        const bool raw = i == 0 || i == 12 || i == 13, buffer = raw || i == 1 || i == 5;
+        const UINT bytes = i == 0 ? 256 : raw ? 131072 : 65536;
         D3D12_UNORDERED_ACCESS_VIEW_DESC v = {};
         v.Format = raw ? DXGI_FORMAT_R32_TYPELESS : i == 3 || i == 10 || i == 11 ? DXGI_FORMAT_R32G32_UINT : DXGI_FORMAT_R32_UINT;
         v.ViewDimension = buffer ? D3D12_UAV_DIMENSION_BUFFER : D3D12_UAV_DIMENSION_TEXTURE2D;
         if (buffer) v.Buffer.NumElements = bytes / 4, v.Buffer.Flags = raw ? D3D12_BUFFER_UAV_FLAG_RAW : D3D12_BUFFER_UAV_FLAG_NONE;
-        work[i] = keep(buffer ? make_buffer(device, D3D12_HEAP_TYPE_DEFAULT, bytes, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_UNORDERED_ACCESS)
+        if (i >= REAL) work[i] = work[i == 13 ? 12 : 4];
+        else work[i] = keep(buffer ? make_buffer(device, D3D12_HEAP_TYPE_DEFAULT, bytes, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_UNORDERED_ACCESS)
                              : make_resource(device, texture_desc(D3D12_RESOURCE_DIMENSION_TEXTURE2D, v.Format, 64, 256, 1, 1, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS), D3D12_RESOURCE_STATE_UNORDERED_ACCESS));
         if (!work[i]) return line("last_own_turns", "no resource %u", i);
         heaps.view(device, i, work[i], v);
@@ -12990,10 +12994,10 @@ static void own_turns(ID3D12Device *device)
     D3D12_RESOURCE_BARRIER apart = {};
     apart.Type = D3D12_RESOURCE_BARRIER_TYPE_UAV;
     for (UINT turn = 0; turn < 128; turn++) {
-        for (UINT i = turn ? 1 : 0; i < KINDS; i++) list->ClearUnorderedAccessViewUint(heaps.gpu(i), heaps.cpu(i), work[i], zero, 0, NULL);
+        for (UINT i = turn ? 1 : 0; i < REAL; i++) list->ClearUnorderedAccessViewUint(heaps.gpu(i), heaps.cpu(i), work[i], zero, 0, NULL);
         list->ResourceBarrier(1, &apart);
         for (UINT i = 0; i < ARRAYSIZE(parts); i++) {
-            if (!paint[i]) continue;
+            if (!paint[i] || (i >= 19 && turn % 8)) continue; // 抢着取大那一样一回要转一万六千圈，少做几回
             if (i >= 3) list->ResourceBarrier(1, &apart);
             list->SetComputeRootSignature(parts[i].heap ? open : root);
             if (!parts[i].heap) list->SetComputeRootDescriptorTable(0, heaps.gpu(0));
@@ -13014,6 +13018,10 @@ static void own_turns(ID3D12Device *device)
     if (paint[14] && paint[15]) line("last_own_turns_raw64", "%u,%u,%u,%u", v[33], v[34], v[35], v[36]);
     else line("last_own_turns_raw64", "no pipeline");
     line("last_own_turns_far", "%u,%u %u,%u %u,%u %u,%u groups=%u,%u,%u pairs=%u", v[41], v[42], v[43], v[44], v[45], v[46], v[47], v[48], v[38], v[39], v[40], v[49]);
+    line("last_own_turns_cancel", "%u,%u,%u,%u,%u,%u,%u", v[50], v[51], v[52], v[53], v[54], v[55], v[56]);
+    line("last_own_turns_wait", "%u,%u queue=%u", v[57], v[58], v[60]);
+    if (paint[19] && paint[20] && paint[21]) line("last_own_turns_tear", "%u", v[59]);
+    else line("last_own_turns_tear", "no pipeline");
     back->Unmap(0, NULL);
 }
 
@@ -13023,18 +13031,19 @@ static void wide_atomics(ID3D12Device *device)
     static const char *const names[] = { "last_wide_heap", "last_wide_heap_flat", "last_wide_heap_layers", "last_wide_heap_typed", "last_wide_heap_even", "last_wide_heap_odd", "last_wide_heap_items" };
     D3D12_FEATURE_DATA_D3D12_OPTIONS11 options = {};
     ask(device, D3D12_FEATURE_D3D12_OPTIONS11, options);
-    for (UINT way = 0; way < 3; way++) { // 缓冲上的、描述符堆里的、缓冲上两种混在一格的
-        const bool heap = way == 1;
+    for (UINT way = 0; way < 4; way++) { // 缓冲上的、描述符堆里的、缓冲上两种混在一格的、两种做在不同格子上的（也从堆里取）
+        const bool heap = way == 1 || way == 3;
         if (heap && !options.AtomicInt64OnDescriptorHeapResourceSupported) {
-            for (const char *name : names) line(name, "no");
+            if (way == 3) line("last_wide_fields", "no"), line("last_wide_fields_items", "no");
+            else for (const char *name : names) line(name, "no");
             continue;
         }
-        const char *what = heap ? names[0] : way ? "last_wide_mixed" : "last_wide_buffers";
+        const char *what = way == 3 ? "last_wide_fields" : heap ? names[0] : way ? "last_wide_mixed" : "last_wide_buffers";
         Submit gpu;
         ClearHeaps heaps;
         UseKept keep;
         ID3D12GraphicsCommandList *list = NULL;
-        const D3D12_SHADER_BYTECODE code = heap ? USUAL_CODE(usual_wide_heap) : way ? USUAL_CODE(usual_wide_mixed) : USUAL_CODE(usual_wide_buffers);
+        const D3D12_SHADER_BYTECODE code = way == 3 ? USUAL_CODE(usual_wide_fields) : heap ? USUAL_CODE(usual_wide_heap) : way ? USUAL_CODE(usual_wide_mixed) : USUAL_CODE(usual_wide_buffers);
         ID3D12RootSignature *root = NULL;
         ID3D12PipelineState *paint = NULL;
         D3D12_COMPUTE_PIPELINE_STATE_DESC pso = {};
@@ -13092,6 +13101,11 @@ static void wide_atomics(ID3D12Device *device)
             line(what, "close=%08lx wait=%lu %s", closed, waited, text);
             spell(text, said + 3 * 128, 6);
             if (!way) line("last_wide_buffers_items", "%s", text);
+        } else if (way == 3) {
+            spell(text, said, 8);
+            line(what, "%s", text);
+            spell(text, said + 6 * 128, 8);
+            line("last_wide_fields_items", "%s", text);
         } else
             for (UINT i = 0; i < 7; i++) {
                 if (i == 0 || i == 3 || i == 6) spell(text, said + i * 128, i ? 8 : 12);

@@ -1411,6 +1411,7 @@ struct Writer {
     std::set<unsigned> wide_handles;    // 拿去做 64 位原子的句柄（值的编号）
     std::set<std::string> wide_cells;   // 其中从描述符格子里取的（Resource::heap）
     bool wide_cell = false;             // 正在写的这个格子当 ulong 看
+    bool loads_wide = false;            // 用到 keainie_load64
     // 有哪个可读写资源写明了全局一致：写的别的组要看得到。光声明成 coherent 不够，Metal 还要隔设备一级的栅栏才有先后；
     // D3D 的程序常常不写，只靠原子数一下「我是第几个到的」，所以等齐以后、每次原子的前后都隔
     bool shared_far = false;
@@ -1495,12 +1496,21 @@ struct Writer {
     }
     // 读缓冲：用到的几个分量在读的地方一次读出来（packed_uintN 只按 4 字节对齐）。一个个读的，苹果编译器有时合并、有时不合并
     // （小程序里两种都量到过，没合并的慢约两成；原因没查清），一次读完就不靠它。程序在读和取分量之间写了同一个缓冲的，一次读也才对。后面分支里才用的分量也一起读：留到那里再读，量过慢一成多
-    std::set<unsigned> rereads; // 缓冲的这一次读和对它的原子操作在一个循环里：「读出来、改、换成了吗，没换成再读」。纹理的见 find_stale
+    // 可写缓冲的这一次读在循环里，圈里也对它做原子的（「读出来、改、换成了吗，没换成再读」）：平常的读苹果的编译器只读一回、挪到循环外面，就永远换不成
+    // （探针 mask_retry、usual_again）。纹理的见 find_stale、land
+    std::set<unsigned> rereads, polls; // polls：在循环里，别的圈也可能读过这一格的读，不管读的是什么
+    bool read_again(unsigned value, const Resource &r) const { return r.cls == CLASS_UAV && rereads.count(value); }
+    // 写明全局一致的，圈里反复读是在等别的组写：每次读以前隔一道设备一级的栅栏。不隔的话读到的一直是自己那颗核心缓存里的旧数，原子的读、volatile 的读都一样
+    // （native.mm 的 far_poll：传二十下球，不隔十回里 0 回传得满，隔了 10 回）
+    bool waited(unsigned value, const Resource &r) const { return r.cls == CLASS_UAV && r.shared && polls.count(value); }
+    bool wide_atomics = false; // 有 64 位的原子：64 位的读要一次读完。分两次读，别的线程的取大能插进来，读到新的高半截加旧的低半截（探针 last_own_turns_tear）
+    static std::string plain(const Resource &r) { return r.cls != CLASS_UAV ? "constant" : r.shared ? "device coherent(device)" : "device"; } // 换个样子读写时指针在哪个地址空间
     void buffer_load(unsigned value, const Resource &r, const std::string &base, unsigned words, const std::string &only)
     {
         std::string v = name(value);
         unsigned mask = pulled.count(value) ? pulled[value] : 0, first = 0, last = 3;
         if (!mask) return; // 一个都没用
+        if (waited(value, r)) body += "    atomic_thread_fence(mem_flags::mem_device, memory_order_seq_cst, thread_scope_device);\n";
         while (!(mask & (1u << first))) first++;
         while (!(mask & (1u << last))) last--;
         Aggregate a = { v, "uint", resource_name(r), v, {}, words, r.cls != CLASS_UAV };
@@ -1509,9 +1519,11 @@ struct Writer {
             if (a.constant) body += "    uint " + v + " = " + base + ";\n"; // 只读的取分量时再读；可写的当场读：读和取分量之间可能写过（探针 last_wide）
             for (unsigned k = first; k <= last && !a.constant; k++)
                 if (mask & (1u << k)) {
-                    const auto half = [&](unsigned at) { return "atomic_load_explicit((device atomic_uint *)&" + a.buffer + "[" + base + " + " + std::to_string(at) + "], memory_order_relaxed)"; };
-                    body += "    uint2 " + v + "_" + std::to_string(k) + " = uint2(" +
-                            (rereads.count(value) ? half(2 * k) + ", " + half(2 * k + 1) : "*(const device packed_uint2 *)&" + a.buffer + "[" + base + " + " + std::to_string(2 * k) + "]") + ");\n"; // rereads：见下面
+                    const std::string at = "&" + a.buffer + "[" + base + " + " + std::to_string(2 * k) + "]";
+                    const bool whole = r.cls == CLASS_UAV && (wide_atomics || read_again(value, r));
+                    loads_wide |= whole;
+                    body += "    uint2 " + v + "_" + std::to_string(k) + " = " +
+                            (whole ? "keainie_load64((device uint *)" + at + ")" : "uint2(*(const " + plain(r) + " packed_uint2 *)" + at + ")") + ";\n";
                 }
             aggregates[value] = a;
             return;
@@ -1519,7 +1531,7 @@ struct Writer {
         a.first = first, a.count = last - first + 1;
         std::string at = base + (first ? " + " + std::to_string(first) : std::string());
         const std::string n = std::to_string(a.count), pick = only.empty() ? "" : only + " ? ";
-        if (rereads.count(value) && r.cls == CLASS_UAV) { // 平常的读苹果的编译器只读一回、挪到循环外面，就永远换不成（探针 mask_retry、usual_again）
+        if (read_again(value, r)) {
             std::string list;
             for (unsigned k = 0; k < a.count; k++) list += std::string(k ? ", " : "") + "atomic_load_explicit((device atomic_uint *)&" + a.buffer + "[" + base + " + " + std::to_string(first + k) + "], memory_order_relaxed)";
             const std::string type = "uint" + (a.count == 1 ? "" : n);
@@ -1529,7 +1541,7 @@ struct Writer {
         }
         if (a.count == 1) body += "    uint " + v + " = " + pick + a.buffer + "[" + at + "]" + (only.empty() ? "" : " : 0u") + ";\n";
         else
-            body += "    uint" + n + " " + v + " = " + pick + "uint" + n + "(*(" + (r.cls == CLASS_UAV ? "device" : "constant") + " packed_uint" + n + " *)&" + a.buffer + "[" + at + "])" +
+            body += "    uint" + n + " " + v + " = " + pick + "uint" + n + "(*(" + plain(r) + " packed_uint" + n + " *)&" + a.buffer + "[" + at + "])" +
                     (only.empty() ? "" : " : uint" + n + "(0u)") + ";\n";
         aggregates[value] = a;
     }
@@ -1546,7 +1558,7 @@ struct Writer {
             for (; end < 4 && (mask & (1u << end)); end++) list += (end > k ? ", " : "") + word(inst.args[values + end]);
             std::string n = std::to_string(end - k), where = resource_name(r) + "[" + at + " + " + std::to_string(k) + "]";
             if (end - k == 1) body += "    " + where + " = " + list + ";\n";
-            else body += "    *(device packed_uint" + n + " *)&" + where + " = packed_uint" + n + "(" + list + ");\n";
+            else body += "    *(" + plain(r) + " packed_uint" + n + " *)&" + where + " = packed_uint" + n + "(" + list + ");\n";
             k = end;
         }
     }
@@ -2524,7 +2536,7 @@ struct Writer {
             else
                 for (unsigned k = 0; k < 4; k++)
                     if (mask & (1u << k))
-                        body += "    *(device packed_uint2 *)&" + resource_name(*r) + "[" + at + " + " + std::to_string(2 * k) + "] = packed_uint2(as_type<uint2>(" + name(inst.args[4 + k]) + "));\n";
+                        body += "    *(" + plain(*r) + " packed_uint2 *)&" + resource_name(*r) + "[" + at + " + " + std::to_string(2 * k) + "] = packed_uint2(as_type<uint2>(" + name(inst.args[4 + k]) + "));\n";
             return;
         }
         case 67: { // TextureStore(uav, c0, c1, c2, v0..3, mask)
@@ -2736,15 +2748,16 @@ struct Writer {
                     missing("缓冲上的 64 位取大取小（这块显卡没有，要 M2 起）");
                     return;
                 }
-                // 拆成两半的不是一个整的：别的线程同时在同一格上做另一种，能插进两半中间，做出哪种先后都得不出来的数。都是同一种的，怎么插结果都一样
+                // 拆成两半的不是一个整的：别的线程同时在同一格上做另一种，能插进两半中间，做出哪种先后都得不出来的数。都是同一种的，怎么插结果都一样。
+                // 是不是同一格、会不会同时，翻的时候多半看不出来（两个字段、两段、隔着屏障、走不同的分支都常见，都没事），所以照翻，日志里说一声
                 for (const Inst *other : wide_done) {
                     const unsigned was = (unsigned)int_constant(other->args[2]);
                     if (was == kind || (was >= 6 && kind >= 6) || differ(other->args[3], inst.args[3]) || differ(other->args[4], inst.args[4])) continue;
-                    const Resource *there = handle(other->args[1]);
-                    const auto fixed = [](const std::string &heap) { return heap.empty() || heap.find_first_not_of("0123456789u]", heap.find('[') + 1) == std::string::npos; }; // 单独绑的，或者堆里的第几个是定死的
-                    if (!there || (fixed(there->heap) && fixed(r->heap) && resource_name(*there) != resource_name(*r))) continue;
-                    missing("缓冲的同一格上混着两种 64 位原子（" + std::to_string(was) + "、" + std::to_string(kind) + "，拆成两半做的不是一个整的）");
-                    return;
+                    Own one, two;
+                    own_texture(other->args[1], one), own_texture(inst.args[1], two);
+                    if (!same_resource(one, two)) continue;
+                    s.notes.push_back("一个缓冲上混着两种 64 位原子（" + std::to_string(was) + "、" + std::to_string(kind) + "），要是有线程同时在同一格上各做一种，结果可能不对");
+                    break;
                 }
                 wide_done.push_back(&inst);
                 const std::string words = "&" + resource_name(*r) + "[" + base + "]", x = "e" + std::to_string(inst.value);
@@ -3638,6 +3651,7 @@ struct Writer {
     // 这条指令的答案是不是非等参数到了才算得出来。认得的才算，别的一律当不靠：编译器看得出来是几的会折成常数，写就不等那次读了
     // （x >= 0u、x % 1、x & 0、取大取小夹成一个数……。以前一样样列「会折掉的」，审查挑一遍就多一种漏的）
     enum { COMMUTES_WIDE = 16 }; // 64 位的原子在 Shader::commutes 里另占一组号
+    // 加、减、异或（EITHER）还要看另一边：两边都可能沾着同一次读的，消得掉（x - x、mad(x, -1, 5) + x），不算
     enum class Carry { NOTHING, ONE, EITHER, PICK };
     Carry carries(const Inst &inst) const
     {
@@ -3650,11 +3664,19 @@ struct Writer {
             const Type *type = m.type(m.type_of(v));
             if (!c || c->kind != Constant::Float || !type) return false;
             const unsigned low = type->kind == TypeKind::Half ? 10 : type->kind == TypeKind::Float ? 23 : 52, full = type->kind == TypeKind::Half ? 31 : type->kind == TypeKind::Float ? 255 : 2047;
-            return ((c->bits >> low) & full) == 0 || ((c->bits >> low) & full) == full;
+            const int power = (int)((c->bits >> low) & full) - (int)(full / 2);
+            return power < -32 || power > 32; // 太大太小的也是：几个常数会先合在一起，合出 0、无穷来
         };
         if (inst.opcode == 0 || inst.opcode == 1 || inst.opcode == 12) return odd(inst.args[0]) || odd(inst.args[1]) ? Carry::NOTHING : Carry::EITHER; // 加、减、异或
-        const Constant *times = m.constant(inst.args[1]); // 乘一个平常的小数。整数的不算：乘 65536 两回就是 0
-        return inst.opcode == 2 && times && times->kind == Constant::Float && !odd(inst.args[1]) ? Carry::ONE : Carry::NOTHING;
+        return Carry::NOTHING; // 乘的都不算：整数乘 65536 两回是 0，小数连乘几个很小的也是
+    }
+    // 这个值可能是从内存里读回来的，前面存进去的是什么不知道
+    bool from_memory(const Inst &inst)
+    {
+        if (inst.code != 34) return !(inst.code == 2 || inst.code == 3 || inst.code == 16 || inst.code == 26 || inst.code == 28 || inst.code == 29 || inst.code == 43);
+        const uint64_t op = inst.args.size() > 1 ? int_constant(inst.args[0]) : NONE;
+        Own own;
+        return (op == 68 || op == 139) && !own_texture(inst.args[1], own) && !own.set.empty();
     }
     void find_stale()
     {
@@ -3663,7 +3685,7 @@ struct Writer {
             if (inst.value < makers.size()) makers[inst.value] = &inst;
         std::vector<Own> steps;
         std::vector<std::vector<size_t>> run(blocks.size()); // 每一块依次有哪几步
-        bool any = false, together = false; // together：线程之间等过
+        bool any = false, together = shared_far; // together：线程之间可能等过。写明全局一致的常常只靠原子数一下
         for (unsigned b = 0; b < blocks.size(); b++)
             for (size_t i : blocks[b].insts) {
                 const Inst &inst = m.body[i];
@@ -3673,7 +3695,7 @@ struct Writer {
                 own.inst = &inst, own.block = b;
                 if (op == 80) {
                     const uint64_t mode = int_constant(inst.args[1]);
-                    together |= (mode & 1) != 0; // 栅栏可能写在另一句里：DeviceMemoryBarrier() 接 GroupMemoryBarrierWithGroupSync()
+                    together |= (mode & 7) != 0; // 栅栏和等齐可能分两句写；只隔栅栏、再拿计数器数到齐了没有的也有
                     if (mode == NONE || !(mode & 1) || !(mode & 6)) continue;
                     own.what = Own::BARRIER;
                 } else {
@@ -3718,7 +3740,26 @@ struct Writer {
             if (!made(v)) std::fill(of(v), of(v) + words, 0);
         std::unordered_map<const Inst *, size_t> step_of;
         for (size_t i = 0; i < n; i++) step_of[steps[i].inst] = i;
+        // 可能沾着哪几次读：随便怎么算出来的都算。同一格读两次，编译器会并成一次，所以沾着一次就是沾着碰同一格的每一次
+        Bits may(prove ? m.values.size() * words : 0);
+        const auto maybe = [&](unsigned v) { return may.data() + v * words; };
         bool more = prove;
+        for (int round = 0; more && round < 64; round++) {
+            more = false;
+            for (const Inst &inst : m.body) {
+                if (inst.value >= m.values.size()) continue;
+                const auto own = step_of.find(&inst);
+                const bool unknown = from_memory(inst);
+                for (size_t w = 0; w < words; w++) {
+                    uint64_t bits = unknown ? ~0ull : own != step_of.end() ? clash[own->second][w] : 0;
+                    for (unsigned a : inst.args)
+                        if (a < m.values.size()) bits |= maybe(a)[w];
+                    if (maybe(inst.value)[w] != bits) maybe(inst.value)[w] = bits, more = true;
+                }
+            }
+        }
+        if (more) prove = false;
+        more = prove;
         for (int round = 0; more && round < 64; round++) {
             more = false;
             for (const Inst &inst : m.body) {
@@ -3731,7 +3772,10 @@ struct Writer {
                     if (inst.code == 16) for (size_t k = 0; k < inst.args.size(); k++) bits &= arg(k);
                     else if (how == Carry::PICK) bits = arg(1) & arg(2); // [条件, 真, 假]。条件不算：两边一样的会折掉
                     else if (how == Carry::ONE) bits = arg(0);
-                    else if (how == Carry::EITHER) bits = arg(0) ^ arg(1); // 两边都靠着同一次的，可能消掉：x - x
+                    else if (how == Carry::EITHER) {
+                        const auto taint = [&](size_t k) { return inst.args[k] < m.values.size() ? maybe(inst.args[k])[w] : 0; };
+                        bits = (arg(0) & ~taint(1)) | (arg(1) & ~taint(0));
+                    }
                     if (own != step_of.end() && own->second / 64 == w) bits |= 1ull << (own->second % 64);
                     if (of(inst.value)[w] != bits) of(inst.value)[w] = bits, more = true;
                 }
@@ -3747,6 +3791,8 @@ struct Writer {
             for (unsigned b : round) looped[b] = 1;
         const auto waits = [&](const Own &own, size_t i) {
             const Own &old = steps[i];
+            // 当 64 位看的，四个分量只有头两个真写进去，靠的要是后两个就白等了
+            if (std::any_of(steps.begin(), steps.end(), [&](const Own &one) { return one.what == Own::WIDE && same_resource(one, own); })) return false;
             if (!prove || (looped[old.block] && old.block != own.block) || (old.what == Own::TURN && together)) return false;
             return std::any_of(own.inst->args.begin(), own.inst->args.end(), [&](unsigned a) { return a < m.values.size() && has(of(a), i); });
         };
@@ -3832,7 +3878,71 @@ struct Writer {
     {
         if (r.cls != CLASS_UAV || r.buffer) return;
         if (coherent_handles.count(inst.args[1])) coherent.insert(resource_name(r));
-        if (stale.count(&inst)) body += "    " + resource_name(r) + ".fence();\n";
+        if (stale.count(&inst) || waited(inst.value, r)) body += "    " + resource_name(r) + ".fence();\n";
+    }
+    // 以 h 开头的循环里，每圈都不一样、不会转回来的整数：每圈往一个方向加一个写死的数的（i++），和拿它加圈外的数、乘写死的数、左移算出来的。
+    // 拿它当地址的读，哪一圈读的都不是读过的格子。证不出来的（i % 8、有时才加的、两个都在变的数相加）不算
+    std::set<unsigned> walking(unsigned h, const std::unordered_map<unsigned, const Inst *> &makes)
+    {
+        std::set<unsigned> found, inside; // inside：圈里算出来的
+        for (unsigned b : loop_body[h])
+            for (size_t i : blocks[b].insts) inside.insert(m.body[i].value);
+        const auto whole = [&](unsigned v) { // 写死的整数，不是 0
+            const Constant *c = m.constant(v);
+            return c && c->kind == Constant::Int && c->bits ? c : nullptr;
+        };
+        for (size_t i : blocks[h].insts) {
+            const Inst &phi = m.body[i];
+            if (phi.code != 16) continue;
+            std::vector<unsigned> left;
+            for (size_t k = 0; k < phi.args.size() && k < phi.extra.size(); k++)
+                if (loop_body[h].count((unsigned)phi.extra[k])) left.push_back(phi.args[k]); // 从圈里转回来的
+            bool moves = !left.empty();
+            int way = 0; // 往哪边走：几条路加的数不一样也行，方向要一样
+            std::set<unsigned> seen;
+            while (moves && !left.empty()) {
+                const unsigned v = left.back();
+                left.pop_back();
+                if (!seen.insert(v).second) continue;
+                const auto at = makes.find(v);
+                if (at == makes.end() || v == phi.value) moves = false;
+                else if (at->second->code == 16) left.insert(left.end(), at->second->args.begin(), at->second->args.end());
+                else {
+                    const Inst &step = *at->second;
+                    const bool sum = step.code == 2 && step.args.size() > 1 && step.opcode < 2;
+                    const size_t with = sum && step.args[0] == phi.value ? 1 : 0;
+                    const Constant *by = sum && step.args[1 - with] == phi.value && (with || step.opcode == 0) ? whole(step.args[with]) : nullptr;
+                    const int to = by ? ((int32_t)by->bits < 0) == (step.opcode == 1) ? 1 : -1 : 0;
+                    moves = by && (!way || way == to);
+                    way = to;
+                }
+            }
+            if (moves) found.insert(phi.value);
+        }
+        for (size_t before = 0; !found.empty() && before != found.size();) {
+            before = found.size();
+            for (unsigned b : loop_body[h])
+                for (size_t i : blocks[b].insts) {
+                    const Inst &inst = m.body[i];
+                    const auto walks = [&](size_t k) { return found.count(inst.args[k]) != 0; };
+                    const auto still = [&](size_t k) { return !inside.count(inst.args[k]); };
+                    if (inst.value == NONE || inst.args.empty()) continue;
+                    bool good = false;
+                    if (inst.code == 2 && inst.args.size() > 1) {
+                        if (inst.opcode < 2) good = (walks(0) && still(1)) || (still(0) && walks(1));
+                        else if (inst.opcode == 2) good = (walks(0) && whole(inst.args[1])) || (whole(inst.args[0]) && walks(1));
+                        else if (inst.opcode == 7) good = walks(0) && m.constant(inst.args[1]);
+                        else if (inst.opcode == 11 && walks(0) && whole(inst.args[1])) { // 左移完或上低几位（4 * i | 1）
+                            const auto at = makes.find(inst.args[0]);
+                            const Constant *by = at != makes.end() && at->second->code == 2 && at->second->opcode == 7 ? m.constant(at->second->args[1]) : nullptr;
+                            good = by && by->bits < 32 && whole(inst.args[1])->bits >> by->bits == 0;
+                        }
+                    } else if (inst.code == 34 && inst.args.size() > 3 && (int_constant(inst.args[0]) == 48 || int_constant(inst.args[0]) == 49)) // 乘加
+                        good = (walks(1) && whole(inst.args[2]) && still(3)) || (still(1) && still(2) && walks(3));
+                    if (good) found.insert(inst.value);
+                }
+        }
+        return found;
     }
     void find_rereads()
     {
@@ -3844,6 +3954,19 @@ struct Writer {
             while (at != made.end() && at->second->args.size() > 1 && int_constant(at->second->args[0]) == 216) at = made.find(at->second->args[1]);
             return at == made.end() ? Args{ handle } : at->second->args;
         };
+        std::unordered_map<unsigned, const Inst *> makes;
+        for (const Inst &inst : m.body)
+            if (inst.value != NONE) makes[inst.value] = &inst;
+        for (unsigned h = 0; h < loop_body.size(); h++) {
+            if (loop_body[h].empty()) continue;
+            const std::set<unsigned> walked = walking(h, makes);
+            for (unsigned b : loop_body[h]) // 每一层都看：里面那层走着读八格、外面那层等着的，外面每圈读的还是那八格
+                for (size_t i : blocks[b].insts) {
+                    const Inst &inst = m.body[i];
+                    const uint64_t op = inst.code == 34 && !inst.args.empty() ? int_constant(inst.args[0]) : NONE;
+                    if ((op == 66 || op == 68 || op == 139) && std::none_of(inst.args.begin() + 2, inst.args.end(), [&](unsigned a) { return walked.count(a) != 0; })) polls.insert(inst.value);
+                }
+        }
         for (const std::set<unsigned> &round : loop_body) {
             std::set<std::vector<unsigned>> changed;
             for (int turn = 0; turn < 2; turn++)
@@ -4258,6 +4381,7 @@ struct Writer {
             loop_of_header[h] = exits.empty() ? NONE : *exits.begin();
         }
         find_rereads();
+        for (const Inst &inst : m.body) wide_atomics |= inst.code == 34 && !inst.args.empty() && int_constant(inst.args[0]) == 78 && type_name(inst.type) == "long";
         find_stale();
         // 每块的语句（先数每个值在哪块用了几次，好把只用一次的纯运算内联）
         for (unsigned b = 0; b < n; b++)
@@ -4604,6 +4728,11 @@ struct Writer {
         if (!wide.empty() || !wide_cells.empty())
             program_scope += "static inline uint4 keainie_wide_read(ulong4 v) { return uint4(uint(v.x), uint(v.x >> 32), 0u, 1u); }\n"
                              "static inline ulong4 keainie_wide_write(uint4 v) { return ulong4(ulong(v.x) | (ulong(v.y) << 32)); }\n";
+        // 64 位的一次读完；volatile 的不会被挪到循环外面。原子做过的格子一定按 8 字节对齐，没对齐的不会有别人同时在改
+        if (loads_wide)
+            program_scope += "static inline uint2 keainie_load64(const device uint *p)\n{\n"
+                             "    if ((ulong(p) & 7ul) == 0ul) return as_type<uint2>(*(const volatile device ulong *)p);\n"
+                             "    return uint2(atomic_load_explicit((const device atomic_uint *)p, memory_order_relaxed), atomic_load_explicit((const device atomic_uint *)(p + 1), memory_order_relaxed));\n}\n";
         for (const std::string &n : wide_candidates) {
             bool is_wide = false;
             for (const Resource &r : s.resources)

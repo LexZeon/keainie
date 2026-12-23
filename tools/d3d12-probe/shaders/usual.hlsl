@@ -237,7 +237,7 @@ void cs_own_heap(uint i : SV_GroupIndex)
 #endif
 // 每条线程在自己那一格上来回做，上万条线程一起，没有屏障、没有循环，写的数不靠读到的：数「答得不对的」有几回，都该是 0。
 // 只有几条线程时看不出来：Metal 上有的写法几万次才错一次
-#define RST "DescriptorTable(UAV(u0, space = 5, numDescriptors = 13))"
+#define RST "DescriptorTable(UAV(u0, space = 5, numDescriptors = 15))"
 RWByteAddressBuffer turns_wrong : register(u0, space5);
 RWBuffer<uint> turns_typed : register(u1, space5);
 RWTexture2D<uint> turns_picture : register(u2, space5);
@@ -348,6 +348,60 @@ void cs_own_turns_last(uint t : SV_DispatchThreadID)
     InterlockedAdd(turns_quiet[row], 1, first);
     turns_wrong.InterlockedAdd(100, first != old + 1000);
 }
+// 读一格、再写同一格，写的数看着是拿读到的算的，其实消得掉（mad(x, -1, 5) + x 就是 5）：编译器折成常数以后，写就不用等那次读，会跑到读前面。
+// mad、max、min 在 DXIL 里是不透明的调用，dxc 自己不折。七样：乘加、取大、取小、连着读两次相减、小数乘加、小数连乘两回很小的数、写的坐标消得掉
+groupshared uint turns_between[64];
+#define CANCELS(slot, cell, value) { EIGHT { x = cell; cell = value; wrong[slot] += k && x != 4 + k; } }
+[RootSignature(RST)] [numthreads(64, 1, 1)]
+void cs_own_turns_cancel(uint t : SV_DispatchThreadID, uint i : SV_GroupIndex)
+{
+    uint wrong[7] = { 0, 0, 0, 0, 0, 0, 0 }, x, y;
+    const uint2 at = uint2(t % 64, t / 64);
+    CANCELS(0, turns_calm[0][at], mad(x, 0xffffffffu, 5 + k) + x)
+    CANCELS(1, turns_calm[0][at], max(x, 0u) - x + 5 + k)
+    CANCELS(2, turns_calm[0][at], (min(x, 0xffffffffu) ^ x) + 5 + k)
+    { EIGHT { x = turns_calm[0][at], turns_between[i] = k, y = turns_calm[0][at]; turns_calm[0][at] = y - x + 5 + k; wrong[3] += k && x != 4 + k; } }
+    CANCELS(4, turns_calm[0][at], (uint)(mad((float)x, -1.0, 5.0 + k) + (float)x))
+    CANCELS(5, turns_calm[0][at], (uint)((float)x * 1e-30 * 1e-30) + 5 + k)
+    CANCELS(6, turns_calm[0][uint2(mad(x, 0xffffffffu, at.x) + x, at.y)], 5 + k)
+    [unroll] for (uint n = 0; n < 7; n++) turns_wrong.InterlockedAdd(200 + 4 * n, wrong[n]);
+}
+// 写明全局一致的，在循环里一遍遍读、等它变：读到的要是一直是旧数，就永远等不到。为了答案是定死的，由这条线程自己从另一个视图写同一块内存；
+// 一共转一百圈，转满了还没等到的算错。别的组写、这一组等的，先后不定死，放在 native.mm 里跑（poll.hlsl）
+globallycoherent RWTexture2D<uint> wait_page : register(u4, space5);
+globallycoherent RWByteAddressBuffer wait_raw : register(u12, space5);
+RWByteAddressBuffer wait_raw_too : register(u13, space5);  // 和 u12 是同一块
+RWTexture2D<uint> wait_page_too : register(u14, space5);   // 和 u4 是同一张
+[RootSignature(RST)] [numthreads(64, 1, 1)]
+void cs_far_wait(uint t : SV_DispatchThreadID)
+{
+    uint n;
+    const uint2 at = uint2(t % 64, t / 64);
+    wait_raw.Store(4 * t, 0);
+    [loop] for (n = 0; n < 100; n++) {
+        wait_raw_too.Store(4 * t, n);
+        if (wait_raw.Load(4 * t) >= 5) break;
+    }
+    turns_wrong.InterlockedAdd(228, n == 100);
+    wait_page[at] = 0;
+    [loop] for (n = 0; n < 100; n++) {
+        wait_page_too[at] = n;
+        if (wait_page[at] >= 5) break;
+    }
+    turns_wrong.InterlockedAdd(232, n == 100);
+}
+// 队列：这一项准备好了才看下一项。地址有时变、有时不变；不变的那几圈也要真的再读
+[RootSignature(RST)] [numthreads(64, 1, 1)]
+void cs_far_queue(uint t : SV_DispatchThreadID)
+{
+    uint n, next = 0;
+    [unroll] for (uint i = 0; i < 8; i++) wait_raw.Store(4 * (t * 8 + i), 0);
+    [loop] for (n = 0; n < 200 && next < 8; n++) {
+        wait_raw_too.Store(4 * (t * 8 + next), n % 5 == 4);
+        if (wait_raw.Load(4 * (t * 8 + next))) next++;
+    }
+    turns_wrong.InterlockedAdd(240, next != 8);
+}
 #ifdef FAR
 // 写明全局一致的（globallycoherent）：每组写自己那 64 格、数一下是第几个写完的，最后写完的那组把别人写的全读一遍（单遍生成 mip 的常见写法）。
 // FAR 1 是写完隔一道设备一级的栅栏，2 是只等自己那一组（那种着色器就是这么写的），3 同 2，资源从描述符堆里取。
@@ -453,6 +507,18 @@ void cs_wide_heap(uint t : SV_DispatchThreadID)
     AllMemoryBarrierWithGroupSync();
     if (t < 4) said.Store<uint64_t>(64 + 8 * t, flat[uint2(3 - t, 0)]);
 }
+// 一个着色器里两种 64 位原子，做在不同的格子上：同一项里挨着的两个字段、堆里两个不同的缓冲
+[RootSignature("RootFlags(CBV_SRV_UAV_HEAP_DIRECTLY_INDEXED)")] [numthreads(64, 1, 1)]
+void cs_wide_fields(uint t : SV_DispatchThreadID)
+{
+    RWByteAddressBuffer raw = ResourceDescriptorHeap[0];
+    RWStructuredBuffer<uint64_t> items = ResourceDescriptorHeap[6];
+    const uint64_t mix = uint64_t(0x89abcdefu * (t + 1)) << 32 | (0xfedcba98u - t * 0x01234567u);
+    const uint row = t % 4 * 16;
+    raw.InterlockedAdd64(row, mix);
+    raw.InterlockedOr64(row + 8, mix & 0x1111222244448888ull);
+    InterlockedXor(items[t % 8], mix);
+}
 #endif
 #ifdef WIDE_BUFFERS
 // 缓冲上的 64 位原子，不要原值的（着色器模型 6.6 说根描述符上的必须有）：一格一种做法，六十四条线程抢同一格
@@ -478,7 +544,7 @@ void cs_wide_buffers(uint t : SV_DispatchThreadID)
     InterlockedMin(wide_items[4], mix);
     InterlockedAnd(wide_items[5], mix | 0x0f0f0f0ff0f0f0f0ull);
 }
-// 同一格上先取小、大家都到齐了再加：Metal 没有整个的 64 位加，拆成两半做的不敢和取小混在一个着色器里，我们照实报做不了（answers/gaps.tsv）
+// 同一格上先取小、大家都到齐了再加：Metal 没有整个的 64 位加，要拆成两半做；中间隔着组屏障，两种不会同时做，拆开也对
 [RootSignature("UAV(u0, space = 5), UAV(u1, space = 5)")] [numthreads(64, 1, 1)]
 void cs_wide_mixed(uint t : SV_DispatchThreadID)
 {
@@ -567,6 +633,31 @@ void cs_own_turns_add64(uint t : SV_DispatchThreadID)
     EIGHT { turns_raw.InterlockedAdd64(8 * t, HIGH(1) | 0x90000000u); want += HIGH(1) | 0x90000000u; bad += turns_raw.Load<uint64_t>(8 * t) != want; }
     turns_wrong.InterlockedAdd(140, bad);
 }
+// 先看一眼、够大了就不写：六十四位的读要是分两次读，别的线程的取大插进来，看到的是新的高半截加旧的低半截，比哪个真有过的数都大，该写的就漏了。
+// TEAR 0 填好起始值，1 两百五十六条线程抢着取大，2 数最后不是最大那个数的格子
+#ifdef TEAR
+[RootSignature(RST)] [numthreads(32, 1, 1)]
+void cs_own_turns_tear(uint t : SV_DispatchThreadID)
+{
+    const uint64_t mine = HIGH(2) + t;
+#if TEAR == 1
+    [loop] for (uint n = 0; n < 16384; n++) {
+        const uint64_t old = turns_raw.Load<uint64_t>(n * 8);
+        if (old < mine) turns_raw.InterlockedMax64(n * 8, mine);
+    }
+#else
+    uint wrong = 0;
+    [loop] for (uint n = t; n < 16384; n += 256) {
+#if TEAR == 0
+        turns_raw.Store<uint64_t>(n * 8, HIGH(1) | 0xffffffffu);
+#else
+        wrong += turns_raw.Load<uint64_t>(n * 8) != HIGH(2) + 255;
+#endif
+    }
+    turns_wrong.InterlockedAdd(236, wrong);
+#endif
+}
+#endif
 #endif
 // 剪裁距离占两行：顶点着色器分两项写，几何着色器当一个数组读、按算出来的行号读，像素着色器也当数组读。切的边都在像素中间
 struct Cut { float4 at : SV_Position; float4 clips : SV_ClipDistance0; float4 more : SV_ClipDistance1; };

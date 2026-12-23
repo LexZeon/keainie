@@ -20,7 +20,7 @@
 //   绑定 2 档：资源数组（着色器里 t[i] 这种，从描述符堆里直接取的行）；
 //   6.x：QuadReadLaneAt、WaveMatch、WaveMultiPrefix、IsHelperLane；WaveSize（照显卡自己的道数跑，没说）；
 //   64 位原子：只有不要原值的。纹理上取大、取小（苹果第 8 代显卡就只有这两样），缓冲上再加上加、与、或、异或（拆成两半做）。
-//     拆成两半的不是一个整的：一个着色器里同一格上混着两种，建管线当场失败；两次 Dispatch 不隔屏障、各做一种的，看不出来，可能算错。
+//     拆成两半的不是一个整的：有线程同时在同一格上各做一种的可能算错。一个着色器里看着像有的，日志里说一声；两次 Dispatch 之间的看不出来。
 // 哪一项答什么、为什么，逐条在 tools/d3d12-probe/answers/claims.tsv，ours.sh 每次对
 static const D3D_FEATURE_LEVEL HIGHEST_LEVEL = D3D_FEATURE_LEVEL_12_0;
 static const D3D_SHADER_MODEL HIGHEST_SHADER_MODEL = D3D_SHADER_MODEL_6_6;

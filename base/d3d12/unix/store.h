@@ -313,7 +313,7 @@ static id<MTLFunction> store_function(const std::string &name) // 存着的函�
 // 四个结构里加了东西，这里的个数就对不上，编不过：store_pack、store_unpack 都要跟着加，再来改这里
 [[maybe_unused]] static void store_fields(const kdxil::Shader &s, const kdxil::Resource &r, const kdxil::Element &e, const kdxil::HeapView &h)
 {
-    [[maybe_unused]] const auto &[s1, s2, s3, s4, s5, s6, s7, s8, s9, s10, s11, s12, s13, s14, s15, s16, s17, s18, s19, s20, s21, s22, s23, s24, s25] = s;
+    [[maybe_unused]] const auto &[s1, s2, s3, s4, s5, s6, s7, s8, s9, s10, s11, s12, s13, s14, s15, s16, s17, s18, s19, s20, s21, s22, s23, s24, s25, s26] = s;
     [[maybe_unused]] const auto &[r1, r2, r3, r4, r5, r6, r7, r8, r9, r10, r11, r12, r13, r14, r15, r16, r17, r18] = r;
     [[maybe_unused]] const auto &[e1, e2, e3, e4, e5, e6, e7, e8, e9, e10] = e;
     [[maybe_unused]] const auto &[h1, h2] = h;
@@ -390,7 +390,7 @@ static std::string store_pack(const kdxil::Shader &s, const std::string &entry)
         store_resource(f, r), f((uint64_t)(r.more + 1)), f((uint64_t)r.facts.size());
         for (const kdxil::Fact &one : r.facts) f((uint64_t)one.kind), f(one.place);
     }
-    for (const auto *list : { &s.missing, &s.params }) {
+    for (const auto *list : { &s.missing, &s.params, &s.notes }) {
         f((uint64_t)list->size());
         for (const std::string &one : *list) f(one);
     }
@@ -417,7 +417,7 @@ static bool store_unpack(const uint8_t *at, size_t size, kdxil::Shader &s, std::
         f.list(r.facts);
         for (kdxil::Fact &one : r.facts) one.kind = (kdxil::FactKind)f.number(), f(one.place);
     }
-    for (auto *list : { &s.missing, &s.params }) {
+    for (auto *list : { &s.missing, &s.params, &s.notes }) {
         f.list(*list);
         for (std::string &one : *list) f(one);
     }

@@ -1719,6 +1719,7 @@ static std::shared_ptr<CompiledShader> shader_translate(struct kgpu_pipeline_cre
             compiled->problem = "翻译还不会：";
             for (const std::string &what : compiled->shader.missing) compiled->problem += what + "；";
         } else if (!known) compiled->entry = entry_name(compiled->shader.msl, compiled->shader.msl_version, compiled->shader.keeps_nan);
+        for (const std::string &note : compiled->shader.notes) fprintf(stderr, "keainie-d3d12: 着色器 %016llx：%s\n", (unsigned long long)key.a, note.c_str());
         if (translated && !known) store_translation(key, compiled->shader, compiled->entry);
         if (compiled->problem.empty() && later) {
             compiled->dxil.assign((const uint8_t *)(uintptr_t)bytes, (const uint8_t *)(uintptr_t)bytes + size);

@@ -88,6 +88,7 @@ struct Shader {
     unsigned threads[3] = { 1, 1, 1 }; // 计算着色器一组几个线程
     std::string msl;              // Metal 着色语言源码，入口函数叫 keainie_main
     std::vector<std::string> missing; // 还不会翻的东西，一样一行；不空就别用 msl
+    std::vector<std::string> notes;   // 翻出来了，可是有一点保证不了的：日志里说一声
     std::vector<HeapView> heap_views; // 着色器从描述符堆里取资源：这几个缓冲槽绑上当前的堆
     unsigned facts = 0; // 一共要几个 FactKind 那样的数
     // 至少要哪一版 Metal 着色语言（大版本 * 10 + 小版本）。编译时照这个设，不用系统默认的最新版：
