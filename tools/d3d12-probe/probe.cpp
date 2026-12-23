@@ -33,6 +33,7 @@
 #include "shaders/unset_dxil.h"
 #include "shaders/samples_dxil.h"
 #include "shaders/many_dxil.h"
+#include "shaders/cross_dxil.h"
 #include "shaders/wavesize_dxil.h"
 #include "shaders/rw_dxil.h"
 #include "shaders/ids_dxil.h"
@@ -13189,6 +13190,63 @@ static void bare_targets(ID3D12Device *device)
         line(c.name, "%s", said);
     }
 }
+// 像素着色器出的类型和画布的格式对不上（shaders/cross.hlsl）：建不建得成、画出来是什么。最后一样是写掩码全关、这个画布其实不写的
+static void cross_targets(ID3D12Device *device)
+{
+    static const struct { const char *name; D3D12_SHADER_BYTECODE code; UINT8 mask; } shaders[] = {
+        { "float", { ps_cross_float_dxil, sizeof ps_cross_float_dxil }, 15 }, { "uint", { ps_cross_uint_dxil, sizeof ps_cross_uint_dxil }, 15 },
+        { "int", { ps_cross_int_dxil, sizeof ps_cross_int_dxil }, 15 }, { "shut", { ps_cross_float_dxil, sizeof ps_cross_float_dxil }, 0 },
+    };
+    static const struct { DXGI_FORMAT format; UINT bytes; } targets[] = {
+        { DXGI_FORMAT_R32_UINT, 4 }, { DXGI_FORMAT_R32G32B32A32_UINT, 16 }, { DXGI_FORMAT_R8G8B8A8_UINT, 4 }, { DXGI_FORMAT_R32G32B32A32_SINT, 16 },
+        { DXGI_FORMAT_R32G32B32A32_FLOAT, 16 }, { DXGI_FORMAT_R8G8B8A8_UNORM, 4 }, { DXGI_FORMAT_R16G16B16A16_FLOAT, 8 },
+    };
+    const D3D12_SHADER_BYTECODE whole = { vs_cross_dxil, sizeof vs_cross_dxil };
+    for (const auto &shader : shaders)
+        for (const auto &target : targets) {
+            char name[40];
+            snprintf(name, sizeof name, "cross_%s_%u", shader.name, (UINT)target.format);
+            Submit gpu;
+            UseKept keep;
+            UseViews colors;
+            Staged back;
+            ID3D12GraphicsCommandList *list = NULL;
+            ID3D12RootSignature *root = NULL;
+            ID3D12PipelineState *paint = NULL;
+            ID3D12Resource *canvas = keep(make_resource(device, texture_desc(D3D12_RESOURCE_DIMENSION_TEXTURE2D, target.format, 8, 8, 1, 1, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET), D3D12_RESOURCE_STATE_RENDER_TARGET));
+            if (!canvas || !gpu.open(device, D3D12_COMMAND_LIST_TYPE_DIRECT) || !colors.open(device, D3D12_DESCRIPTOR_HEAP_TYPE_RTV) ||
+                FAILED(device->CreateRootSignature(0, whole.pShaderBytecode, whole.BytecodeLength, IID_PPV_ARGS(&root))) || !keep(root)) {
+                line(name, "setup failed");
+                continue;
+            }
+            D3D12_GRAPHICS_PIPELINE_STATE_DESC pso = use_drawing(root, whole, shader.code, target.format);
+            pso.BlendState.RenderTarget[0].RenderTargetWriteMask = shader.mask;
+            const HRESULT made = device->CreateGraphicsPipelineState(&pso, IID_PPV_ARGS(&paint));
+            line(name, "hr=%08lx", made);
+            if (FAILED(made) || !keep(paint) || FAILED(device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, gpu.allocator, NULL, IID_PPV_ARGS(&list))) || !keep(list)) continue;
+            device->CreateRenderTargetView(canvas, NULL, colors.at[0]);
+            const float black[4] = {};
+            list->ClearRenderTargetView(colors.at[0], black, 0, NULL);
+            list->SetGraphicsRootSignature(root), list->SetPipelineState(paint);
+            use_canvas(list, colors.at, 1, 8);
+            list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+            list->DrawInstanced(3, 1, 0, 0);
+            barrier(list, canvas, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_COPY_SOURCE);
+            const bool staged = stage_readback(device, list, canvas, 0, 1, back);
+            const HRESULT closed = list->Close();
+            const DWORD waited = SUCCEEDED(closed) ? gpu.run(list) : ~0u;
+            if (!staged || waited || FAILED(back.buffer->Map(0, NULL, (void **)&back.mapped)) || !back.mapped) {
+                line(name, "close=%08lx wait=%lu", closed, waited);
+                continue;
+            }
+            char said[80] = "";
+            for (UINT k = 0; k < target.bytes; k += 4) snprintf(said + strlen(said), sizeof said - strlen(said), "%s%08x", k ? "," : "", ((const UINT *)back.at(0, 0, 0))[4 * target.bytes / 4 + k / 4]);
+            // -1 的位当半精度看是 NaN：NaN 剩哪些位各家不同，不比
+            const bool odd = pso.PS.pShaderBytecode == ps_cross_int_dxil && target.format == DXGI_FORMAT_R16G16B16A16_FLOAT;
+            snprintf(name, sizeof name, "%s_%s_%u", odd ? "info_cross" : "cross_pixel", shader.name, (UINT)target.format);
+            line(name, "%s", said);
+        }
+}
 // 256 条线程抢着给同一个数加一：读出来、换、没换成再读（平常的读，不是原子读）
 static void usual_again(ID3D12Device *device)
 {
@@ -13636,6 +13694,7 @@ int main(int argc, char **argv)
     many_shaders(device);
     sample_masks(device);
     bare_targets(device);
+    cross_targets(device);
     many_conditions(device);
     many_passes(device);
     many_bundles(device);

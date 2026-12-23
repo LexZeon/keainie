@@ -233,6 +233,7 @@ WHOLE = [
     ('没有目标：只当一个采样点', MAC, 'forced ? args->forced_samples : args->sample_count, 1u)', 'forced ? args->forced_samples : 1u, 1u)', None),
     ('没有目标：换了采样点数不断开', MAC, 'if (render && bare && (samples != bare || ', 'if (render && bare && (', None),
     ('没有目标：视口变大不断开', MAC, ' || viewport.originX + viewport.width > width || viewport.originY + viewport.height > height)) end_render();', ')) end_render();', None),
+    ('画布类型：对不上的不转', MAC, 'if (given && wants && given != wants)', 'if (false)', None),
     ('没有目标：空视图当成有', MAC, 'any |= targets.textures[i] != 0;', 'any = true;', None),
     ('剪裁：占两行的只接头一行', TRANSLATOR, 'v.system_value == 6 && r < std::max(v.rows, 1u); r++)', 'v.system_value == 6 && r < 1u; r++)', '题里顶点着色器写成两项各一行，占两行的在几何着色器那一边'),
     ('剪裁：几何着色器按行读错', TRANSLATOR, '"[" + std::to_string(row * g.columns + c) + "] = o.kclip["', '"[" + std::to_string(c) + "] = o.kclip["', None),

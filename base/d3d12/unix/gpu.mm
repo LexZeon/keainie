@@ -1699,7 +1699,7 @@ static void later_add(const std::shared_ptr<LaterBuild> &build)
 static std::shared_ptr<CompiledShader> shader_translate(struct kgpu_pipeline_create *args, const char *which, uint64_t bytes, uint64_t size,
                                                        kdxil::Shader &shader, bool later, const kdxil::Options &options = shader_options())
 {
-    const uint64_t variant = (options.layer_from_primitive ? 1 : 0) | (options.masked ? 2 | (uint64_t)options.sample_mask << 32 : 0) | (options.many ? 4 : 0) | (options.alpha_mask ? 8 : 0);
+    const uint64_t variant = (options.layer_from_primitive ? 1 : 0) | (options.masked ? 2 | (uint64_t)options.sample_mask << 32 : 0) | (options.many ? 4 : 0) | (options.alpha_mask ? 8 : 0) | (uint64_t)(options.targets & 0xffff) << 8;
     std::shared_ptr<CompiledShader> compiled = compiled_shader(bytes, size, variant);
     std::lock_guard<std::mutex> hold(compiled->building);
     if (!compiled->translated) {
@@ -1964,6 +1964,18 @@ static std::shared_ptr<CompiledShader> only_mask(uint32_t mask)
     return one;
 }
 static_assert(kdxil::COUNTED_BUFFER == KGPU_DESCRIPTOR_COUNTED_BUFFER, "着色器照这个数认带计数器的格子");
+// 像素着色器出的类型和画布的对不上的，画布要哪一种（kdxil::Options::targets）
+static int number_kind(MTLPixelFormat format);
+static unsigned crossed_targets(const struct kgpu_pipeline_create *args)
+{
+    const unsigned gives = kdxil::target_types((const void *)(uintptr_t)args->ps, (size_t)args->ps_bytes);
+    unsigned crossed = 0;
+    for (uint32_t i = 0; i < args->target_count && i < KGPU_MAX_TARGETS; i++) {
+        const unsigned given = (gives >> (2 * i)) & 3, wants = args->target_formats[i] ? 1 + number_kind(pixel_format(args->target_formats[i])) : 0;
+        if (given && wants && given != wants) crossed |= wants << (2 * i);
+    }
+    return crossed;
+}
 static unsigned pipeline_create(void *raw)
 {
     struct kgpu_pipeline_create *args = (struct kgpu_pipeline_create *)raw;
@@ -2082,6 +2094,7 @@ static unsigned pipeline_create(void *raw)
             for (const kdxil::Element &e : gs.outputs) options.layer_from_primitive |= geometry && e.system_value == 4;
             options.masked = masked, options.sample_mask = args->sample_mask & every, options.many = samples > 1;
             options.alpha_mask = masked && args->alpha_to_coverage;
+            options.targets = crossed_targets(args);
             ps_code = shader_translate(args, "像素着色器", args->ps, args->ps_bytes, ps, later, options);
             if (!ps_code) return STATUS_NOT_SUPPORTED;
             fragment = later ? nil : ps_code->function;

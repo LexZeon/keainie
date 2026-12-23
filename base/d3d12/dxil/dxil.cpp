@@ -1927,12 +1927,12 @@ struct Writer {
             }
             std::string col = "[" + (column != NONE ? std::to_string(column) : word(inst.args[3])) + "]";
             if (row != NONE) {
-                body += "    out." + row_field("o", *e, row) + col + " = " + value + ";\n";
+                body += "    out." + row_field("o", *e, row) + col + " = " + as_target(*e, (unsigned)row, value) + ";\n";
                 return;
             }
             for (unsigned k = 0; k < e->rows; k++)
                 body += std::string(k ? "    else if" : "    if") + " (" + word(inst.args[2]) + " == " + std::to_string(k) + "u) out." +
-                        row_field("o", *e, k) + col + " = " + value + ";\n";
+                        row_field("o", *e, k) + col + " = " + as_target(*e, k, value) + ";\n";
             return;
         }
         case 97:   // EmitStream(streamId)：出一个顶点（这时 out 里的值）
@@ -4479,13 +4479,29 @@ struct Writer {
     }
     // 先测深度的像素着色器自己写的深度不算数（探针 early_own_*），Metal 也不许两样一起写：这一项不要了
     bool ignored_output(const Element &e) { return s.early && e.system_value >= 17 && e.system_value <= 19; }
+    // 画布要的类型和签名里写的不一样（Options::targets）：答要哪一种，一样的答空
+    std::string target_type(const Element &e, unsigned row) const
+    {
+        if (s.stage != STAGE_PIXEL || e.system_value != 16) return "";
+        const unsigned index = row < e.indices.size() ? e.indices[row] : (e.indices.empty() ? 0 : e.indices[0]) + row;
+        static const char *const types[] = { "", "float", "uint", "int" };
+        return index < 8 ? types[(options.targets >> (2 * index)) & 3] : "";
+    }
+    std::string as_target(const Element &e, unsigned row, const std::string &value) // 位原样搬过去；半精度的先变回 32 位
+    {
+        const std::string wanted = target_type(e, row), from = element_type(e);
+        return wanted.empty() ? value : "as_type<" + wanted + ">(" + (from == "half" ? "float(" + value + ")" : value) + ")";
+    }
     std::string output_field(const Element &e)
     {
         if (ignored_output(e)) return "";
         std::string a = attribute(e, false), n = field("o", e.id);
         if (scalar_output(e)) return std::string("    ") + (e.system_value >= 17 ? "float " : "uint ") + n + " " + a + ";\n";
         std::string rows;
-        for (unsigned r = 0; r < std::max(e.rows, 1u); r++) rows += "    " + element_type(e) + "4 " + row_field("o", e, r) + " " + attribute(e, false, r) + ";\n";
+        for (unsigned r = 0; r < std::max(e.rows, 1u); r++) {
+            const std::string wanted = target_type(e, r);
+            rows += "    " + (wanted.empty() ? element_type(e) : wanted) + "4 " + row_field("o", e, r) + " " + attribute(e, false, r) + ";\n";
+        }
         return rows;
     }
 
@@ -5196,6 +5212,32 @@ static bool translate_old(const uint8_t *file, size_t size, Shader &shader, std:
     number_resources(shader.resources, options);
     write_metal(module, shader, options);
     return true;
+}
+
+// 输出签名那一段（老字节码是 OSGN，DXIL 是 OSG1），一项的摆法见 shex.h 的 signature
+unsigned target_types(const void *bytes, size_t size)
+{
+    const uint8_t *file = (const uint8_t *)bytes;
+    const auto u32 = [&](size_t at) -> uint32_t {
+        uint32_t v = 0;
+        if (at + 4 <= size) memcpy(&v, file + at, 4);
+        return v;
+    };
+    unsigned types = 0;
+    if (size < 32 || memcmp(file, "DXBC", 4)) return 0;
+    for (uint32_t i = 0; i < u32(28) && 36 + 4ull * i <= size; i++) {
+        const size_t at = u32(32 + 4 * i), data = at + 8;
+        if (data + 8 > size || memcmp(file + at, "OSG", 3)) continue;
+        const bool stream = file[at + 3] != 'N';
+        const size_t item = file[at + 3] == '1' ? 32 : stream ? 28 : 24, first = data + u32(data + 4);
+        for (uint32_t k = 0; k < u32(data) && k < 32 && first + (k + 1) * item <= size; k++) {
+            const size_t one = first + k * item + (stream ? 4 : 0), name = data + u32(one);
+            const uint32_t index = u32(one + 4), type = u32(one + 12);
+            if (name + 10 > size || strncasecmp((const char *)file + name, "SV_Target", 10) || index >= 8) continue;
+            types |= (type >= 1 && type <= 6 ? 1 + type % 3 : 0) << (2 * index); // 1 到 3 是 32 位的无符号、有符号、小数，4 到 6 是 16 位的
+        }
+    }
+    return types;
 }
 
 static bool translate_it(const void *bytes, size_t size, Shader &shader, std::string &error, const Options &options)

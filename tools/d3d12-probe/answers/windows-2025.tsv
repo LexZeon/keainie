@@ -1243,6 +1243,62 @@ D3D12/bare_switch_back	count=64/15/156 seen=156
 D3D12/bare_grow	count=34/1/34 seen=34
 D3D12/bare_shrink	count=34/1/34 seen=34
 D3D12/bare_null	count=28/1/28 seen=28
+D3D12/cross_float_42	hr=00000000
+D3D12/cross_pixel_float_42	3f800000
+D3D12/cross_float_3	hr=00000000
+D3D12/cross_pixel_float_3	3f800000,40200000,c0400000,3e800000
+D3D12/cross_float_30	hr=00000000
+D3D12/cross_pixel_float_30	ffffffff
+D3D12/cross_float_4	hr=00000000
+D3D12/cross_pixel_float_4	3f800000,40200000,c0400000,3e800000
+D3D12/cross_float_2	hr=00000000
+D3D12/cross_pixel_float_2	3f800000,40200000,c0400000,3e800000
+D3D12/cross_float_28	hr=00000000
+D3D12/cross_pixel_float_28	4000ffff
+D3D12/cross_float_10	hr=00000000
+D3D12/cross_pixel_float_10	41003c00,3400c200
+D3D12/cross_uint_42	hr=00000000
+D3D12/cross_pixel_uint_42	00000001
+D3D12/cross_uint_3	hr=00000000
+D3D12/cross_pixel_uint_3	00000001,3f000000,0000012c,00000007
+D3D12/cross_uint_30	hr=00000000
+D3D12/cross_pixel_uint_30	07ffff01
+D3D12/cross_uint_4	hr=00000000
+D3D12/cross_pixel_uint_4	00000001,3f000000,0000012c,00000007
+D3D12/cross_uint_2	hr=00000000
+D3D12/cross_pixel_uint_2	00000001,3f000000,0000012c,00000007
+D3D12/cross_uint_28	hr=00000000
+D3D12/cross_pixel_uint_28	00008000
+D3D12/cross_uint_10	hr=00000000
+D3D12/cross_pixel_uint_10	38000000,00000000
+D3D12/cross_int_42	hr=00000000
+D3D12/cross_pixel_int_42	ffffffff
+D3D12/cross_int_3	hr=00000000
+D3D12/cross_pixel_int_3	ffffffff,00000002,0000012c,fffffff9
+D3D12/cross_int_30	hr=00000000
+D3D12/cross_pixel_int_30	ffff02ff
+D3D12/cross_int_4	hr=00000000
+D3D12/cross_pixel_int_4	ffffffff,00000002,0000012c,fffffff9
+D3D12/cross_int_2	hr=00000000
+D3D12/cross_pixel_int_2	ffffffff,00000002,0000012c,fffffff9
+D3D12/cross_int_28	hr=00000000
+D3D12/cross_pixel_int_28	00000000
+D3D12/cross_int_10	hr=00000000
+D3D12/info_cross_int_10	0000ffff,ffff0000
+D3D12/cross_shut_42	hr=00000000
+D3D12/cross_pixel_shut_42	00000000
+D3D12/cross_shut_3	hr=00000000
+D3D12/cross_pixel_shut_3	00000000,00000000,00000000,00000000
+D3D12/cross_shut_30	hr=00000000
+D3D12/cross_pixel_shut_30	00000000
+D3D12/cross_shut_4	hr=00000000
+D3D12/cross_pixel_shut_4	00000000,00000000,00000000,00000000
+D3D12/cross_shut_2	hr=00000000
+D3D12/cross_pixel_shut_2	00000000,00000000,00000000,00000000
+D3D12/cross_shut_28	hr=00000000
+D3D12/cross_pixel_shut_28	00000000
+D3D12/cross_shut_10	hr=00000000
+D3D12/cross_pixel_shut_10	00000000,00000000
 D3D12/condition_0	close=00000000 wait=0 dispatch=0 copy=0 clear=0 query=0 lit=0 removed=00000000
 D3D12/condition_1	close=00000000 wait=0 dispatch=77 copy=55 clear=9 query=1 lit=487 removed=00000000
 D3D12/condition_2	close=00000000 wait=0 dispatch=0 copy=0 clear=0 query=0 lit=0 removed=00000000

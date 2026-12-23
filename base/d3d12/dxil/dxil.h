@@ -131,10 +131,16 @@ struct Options {
     // 像素着色器：目标是多重采样的。里面有原子操作的，苹果的显卡一个采样点跑一回，D3D 一个像素只算一回（探针 mask_count）
     bool many = false;
     bool alpha_mask = false; // 像素着色器：管线开着透明度换掩码
+    // 像素着色器：画布要的类型和签名里写的对不上时，这个画布按哪一种出（每个画布两位：0 照签名，1 小数，2 无符号，3 有符号）。
+    // D3D 照样建得成，位原样写进去；Metal 不让建（探针 cross_）
+    unsigned targets = 0;
 };
 
 // 翻成功答 true；读坏了（不是 DXIL、位码对不上）答 false，error 说为什么
 bool translate(const void *bytes, size_t size, Shader &shader, std::string &error, const Options &options = Options());
+
+// 像素着色器往每个画布出的是哪一种数，只看容器里的输出签名，不翻：每个画布两位，0 不出，1 小数，2 无符号，3 有符号（和 Options::targets 一样）
+unsigned target_types(const void *bytes, size_t size);
 
 // 带几何着色器的管线：Metal 没有几何着色器，拿网格着色器做（一个线程组管一个输入图元乘一个几何实例）：
 // 线程组里自己按索引从顶点缓冲读顶点（输入布局在建管线时才知道）、调顶点着色器、再调几何着色器，出的三角形条带拆成三角形交给光栅化。
