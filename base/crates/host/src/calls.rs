@@ -1927,12 +1927,15 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             let call = MapView { base, zero_bits, commit_size, offset, size, top_down, protect };
             let (range, status) = self.space.map_view(&section, call)?;
             if crate::verbose() && self.space.query(range.start).is_ok_and(|i| i.kind == space::Kind::Image as u32) {
+                // 连它是从哪个文件来的一起说：别处报的地址（「在 … 出错」）才对得上是哪个库
+                let origin = section.image().and_then(|image| image.origin().map(|p| p.display().to_string()));
                 eprintln!(
-                    "底座[{}]：程序映射了映像 {:#x}..{:#x} {}",
+                    "底座[{}]：程序映射了映像 {:#x}..{:#x}（{:#x}）{}",
                     std::process::id(),
                     range.start,
                     range.end,
-                    section::Source::origin(section.source()).unwrap_or_default().display()
+                    range.end - range.start,
+                    origin.unwrap_or_default()
                 );
             }
             self.memory.write(base_at, &range.start.to_ne_bytes());

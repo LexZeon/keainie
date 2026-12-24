@@ -49,6 +49,13 @@ const DEALLOCATION_STACK: usize = 0x1478;
 /// 程序设的栈的保底（文档「SetThreadStackGuarantee」）：kernelbase 写在这里，栈用完时照它留（ADR 0247）。
 /// 实测：设 0x5000 以后整个 TEB 只有这 4 个字节变了；位置和 Wine 的 include/winternl.h 的 GuaranteedStackBytes 一样
 const GUARANTEED_STACK_BYTES: usize = 0x1748;
+/// Wine 在 macOS 上给自己的 ntdll.dll 留的话（TEB 的 Instrumentation 第一格，位置照 include/winternl.h）：这条线程的 gs 指着哪。
+/// ntdll.dll 换 TLS 指针时，TEB 里的和 gs 里的两处都写（dlls/ntdll/loader.c 的 alloc_thread_tls、alloc_tls_slot、LdrShutdownThread）；
+/// 没有它就只写 TEB，gs 里的要等下一次系统调用回去时才跟上，这中间程序的 TLS 回调读到的是空指针
+const GS_BASE: usize = 0x16b8;
+
+/// 借来的 ntdll.dll 开线程时从现场所在的那一页往下清这么多（dlls/ntdll/signal_x86_64.c 的 signal_start_thread，15 页）
+const START_CLEARS: u64 = 0xf000;
 
 /// Wine 的 64 位 ntdll.dll 认定的线程数据块：64 位 TEB 0x2000、32 位 TEB 0x1000、放调试输出的 0x800
 /// （Wine 的 dlls/ntdll/unix/unix_private.h 里的 teb_size、thread.c 里的 get_info）。小了调试输出会写到块外面（ADR 0162）
@@ -346,6 +353,32 @@ fn on_stack<R, F: FnOnce() -> R>(save: &Cell<u64>, load: &Cell<u64>, f: F) -> R 
     }
 }
 
+/// 这条线程的 gs 指着哪：公开头文件 `<mach/thread_info.h>` 的 THREAD_IDENTIFIER_INFO 里的 thread_handle。
+/// 问到了还核一遍：从那里读 0x30 那一格，和 gs 读的一样才算；问不到、对不上答 0，照没有的样子跑
+fn gs_base() -> u64 {
+    // 安全：只问自己这条线程；info 够大，size 说了多大
+    let handle = unsafe {
+        let mut info: libc::thread_identifier_info = std::mem::zeroed();
+        let mut size = libc::THREAD_IDENTIFIER_INFO_COUNT;
+        let me = libc::pthread_mach_thread_np(libc::pthread_self());
+        let got = libc::thread_info(me, libc::THREAD_IDENTIFIER_INFO as u32, (&raw mut info).cast(), &mut size);
+        if got != libc::KERN_SUCCESS {
+            return 0;
+        }
+        info.thread_handle
+    };
+    if handle == 0 || handle % 8 != 0 {
+        return 0;
+    }
+    // 安全：线程数据在进程自己的内存里，前面几百个字节都在用；只读
+    let there = unsafe { [SELF, TLS_POINTER, PEB].map(|at| ((handle as usize + at) as *const usize).read()) };
+    if there == read_slots() {
+        handle
+    } else {
+        0
+    }
+}
+
 fn read_slots() -> Slots {
     let (a, b, c);
     // 安全：gs 总是指着本线程的数据，只读
@@ -574,6 +607,8 @@ pub struct Thread<'p> {
     callback: Cell<*mut Opened>,
     /// 回调里结束了这条线程（ADR 0229 后来）：退出码。开回调的各层照常回来以后，最外面那次系统调用回答完再结束
     exiting: Cell<Option<u32>>,
+    /// 栈先整块提交着，到从这里（程序的起始函数）执行时摆回去；0 是没有（[`Thread::open_small_stack`]）
+    opened_until: Cell<u64>,
     process: &'p Process,
 }
 
@@ -598,6 +633,7 @@ impl<'p> Thread<'p> {
             exit_point: Cell::new(0),
             callback: Cell::new(std::ptr::null_mut()),
             exiting: Cell::new(None),
+            opened_until: Cell::new(0),
             process,
         };
         let base = thread.teb.base() as usize;
@@ -816,6 +852,7 @@ impl<'p> Thread<'p> {
                 }
             }
             let Some(context) = context else { return (status, false) };
+            self.settle_stack(&context);
             // 安全：自己线程上的格子，只有这里写、下面读
             unsafe { *self.resume.get() = *context };
             (status, true)
@@ -999,6 +1036,42 @@ impl<'p> Thread<'p> {
         }
     }
 
+    /// 开得很小的栈（预留 64 KB），借来的 ntdll.dll 开线程时要清的 15 页放不下保护页和保底：先整块提交，
+    /// 进了程序的起始函数再照原来的样子摆（[`Thread::settle_stack`]）。真 Windows 上 64 KB 的栈照样能开线程，
+    /// 预留的就是 64 KB（答案 exception/stack_overflow_64k），所以不能把它变大。
+    fn open_small_stack(&self, context: u64, start: u64) {
+        let bottom = self.stack.bottom() as u64;
+        let lowest = (context & !(base_nt::space::PAGE - 1)).saturating_sub(START_CLEARS);
+        // 碰到离底只剩「1 页 + 保底」的地方就算用完了（[`base_nt::space::Space::grow_stack`]）
+        if lowest > bottom + base_nt::space::PAGE + base_nt::space::stack_guarantee(0, true) {
+            return;
+        }
+        if self.stack.open() {
+            self.set_stack_limit(bottom);
+            self.opened_until.set(start);
+        }
+    }
+
+    /// 从 `context` 接着执行以前：是进程序的起始函数，就把 [`Thread::open_small_stack`] 整块提交的摆回原来的样子。
+    /// 这时这次系统调用进来的几层还在程序的栈上，它们用着的（再多留一页）不动；用得太深、摆不下的就照整块提交的样子跑
+    fn settle_stack(&self, context: &Context) {
+        let start = self.opened_until.get();
+        if start == 0 || base_nt::context::rip_of(&context.0) != start {
+            return;
+        }
+        self.opened_until.set(0);
+        let page = base_nt::space::PAGE;
+        let limit = (self.stack.limit() as u64).min((self.windows_stack.get() & !(page - 1)) - page);
+        if self.stack.settle(limit) {
+            self.set_stack_limit(limit);
+        }
+    }
+
+    fn set_stack_limit(&self, limit: u64) {
+        // 安全：自己的 TEB，按 8 字节对齐
+        unsafe { self.teb.base().add(STACK_LIMIT).cast::<u64>().write(limit) };
+    }
+
     pub(crate) fn unix_call(&self, handle: u64, code: u32, args: u64) -> u32 {
         self.mac(|| self.process.on_unix_call.as_ref().map_or(Status::NOT_IMPLEMENTED.0, |f| f(handle, code, args)))
     }
@@ -1016,6 +1089,9 @@ impl<'p> Thread<'p> {
         unsafe { std::ptr::copy_nonoverlapping(context.as_ptr(), at as *mut u8, context::SIZE) };
         // 换过去以后 Rust 这边的几层放在 CONTEXT 下面，跳走以后就不要了
         self.windows_stack.set(at - 0x100);
+        self.open_small_stack(at, start);
+        // 安全：自己的 TEB，按 8 字节对齐
+        unsafe { self.teb.base().add(GS_BASE).cast::<u64>().write(gs_base()) };
         // 安全：at 是上面摆好的 CONTEXT；init 是 ntdll.dll 里的函数，这时在 Windows 这边、gs 和栈都换好了
         self.windows(|| unsafe { keainie_base_jump(at, init) });
         unreachable!("LdrInitializeThunk 不会回来")
@@ -1025,10 +1101,10 @@ impl<'p> Thread<'p> {
         // `Thread` 在两次进来之间可能搬过家，所以每次都写
         // 安全：自己多要的那一页
         unsafe { self.teb.base().add(OURS).cast::<*const Thread>().write(self) };
-        self.mac.set(read_slots());
         // 以线程数据块里记的为准：Mac 这边可能替它换过 TLS 指针
-        // 安全：都在自己的内存里；同一条线程，没有别人正在写
+        // 安全：都在自己的内存里，按 8 字节对齐，只读
         let values = [SELF, TLS_POINTER, PEB].map(|at| unsafe { self.teb.base().add(at).cast::<usize>().read() });
+        self.mac.set(mac_slots(read_slots(), self.mac.get(), values));
         self.in_windows.set(true);
         // 安全：离开以前只执行 Windows 代码，见 windows 的说明
         unsafe { write_slots(values) };
@@ -1052,6 +1128,19 @@ pub(crate) fn on_mac_side<R>(f: impl FnOnce(Option<&Thread>) -> R) -> R {
     // 安全：那一格不是空的，就是在 Thread::windows 里面
     let thread = unsafe { Thread::current() };
     thread.here_on_mac(|| f(Some(thread)))
+}
+
+/// 进 Windows 以前 Mac 这一侧的三格各是什么。`now` 是现在读到的，`before` 是上一次进去时记的，`windows` 是 TEB 里的。
+///
+/// 别的线程装带线程局部变量的 dll 时，ntdll.dll 把新的 TLS 指针先写进这条线程的 TEB、再照 [`GS_BASE`] 直接写进它的 gs
+/// （alloc_tls_slot）；那时这条线程可能正在 Mac 这一侧，那一格的 Mac 原值就给盖了。读到的和 TEB 里的一样就是这么来的，
+/// 原值以上一次记的为准：不还原，这条线程结束时 macOS 会把它当自己的指针去释放
+fn mac_slots(now: Slots, before: Slots, windows: Slots) -> Slots {
+    let mut mac = now;
+    if windows[1] != 0 && now[1] == windows[1] {
+        mac[1] = before[1];
+    }
+    mac
 }
 
 /// 不管怎么离开作用域都执行一次
@@ -1100,4 +1189,28 @@ pub fn spawn(process: &'static Process, init: u64, start: u64, new: crate::calls
         })
         .map_err(|_| Status::NO_MEMORY)?;
     teb.recv().unwrap_or(Err(Status::NO_MEMORY))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 问到的 gs 基址真的指着这条线程的数据：另一条线程的不一样
+    #[test]
+    fn the_gs_base_points_at_this_threads_data() {
+        let here = gs_base();
+        assert_ne!(here, 0);
+        let there = std::thread::spawn(gs_base).join().unwrap();
+        assert!(there != 0 && there != here);
+    }
+
+    /// 别的线程把 TLS 指针写进了 gs 那一格（和 TEB 里的一样）：Mac 的原值照上一次记的；没写过的照读到的
+    #[test]
+    fn a_tls_pointer_written_from_another_thread_is_not_taken_for_the_macs() {
+        let before = [1, 2, 3];
+        assert_eq!(mac_slots([1, 0x5000, 7], before, [9, 0x5000, 8]), [1, 2, 7]);
+        assert_eq!(mac_slots([1, 6, 7], before, [9, 0x5000, 8]), [1, 6, 7]);
+        // TEB 里还没有 TLS 指针（线程刚开）：读到的就是 Mac 的
+        assert_eq!(mac_slots([1, 0, 7], [0; 3], [9, 0, 8]), [1, 0, 7]);
+    }
 }

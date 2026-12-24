@@ -16,7 +16,8 @@
 use crate::load::Error;
 use base_nt::process::ThisProcess;
 use base_nt::space::{
-    stack_guarantee, Growth, GRANULARITY, MEM_COMMIT, MEM_RELEASE, MEM_RESERVE, PAGE, PAGE_GUARD, PAGE_READWRITE,
+    stack_guarantee, Growth, GRANULARITY, MEM_COMMIT, MEM_DECOMMIT, MEM_RELEASE, MEM_RESERVE, PAGE, PAGE_GUARD,
+    PAGE_READWRITE,
 };
 use base_nt::start::{fill_peb, Start};
 use base_nt::{Host, Status};
@@ -46,6 +47,17 @@ pub trait Blocks: Send + Sync {
     /// `guarantee` 是程序设的保底（文档「SetThreadStackGuarantee」，没设是 0）。
     fn grow_stack(&self, _page: u64, _guarantee: u32) -> Option<Growth> {
         None
+    }
+
+    /// 从 `bottom` 起的整个栈（`reserve` 那么大）先都提交、不留保护页，答做成了没有。整块提交着的不用做
+    fn open_stack(&self, _bottom: u64, _reserve: u64) -> bool {
+        false
+    }
+
+    /// 把 [`Blocks::open_stack`] 提交的摆回 [`Blocks::stack`] 的样子：`limit` 以上不动，下面一页是保护页，再下面只预留。
+    /// 离底太近、放不下保护页和保底的答 false，什么也不动
+    fn settle_stack(&self, _bottom: u64, _limit: u64) -> bool {
+        false
     }
 }
 
@@ -106,6 +118,20 @@ where
     fn grow_stack(&self, page: u64, guarantee: u32) -> Option<Growth> {
         // 底座只跑 64 位。用完了由碰的那条线程把异常交给程序（ADR 0247）
         self.space.grow_stack(page, stack_guarantee(guarantee, true)).ok()
+    }
+
+    fn open_stack(&self, bottom: u64, reserve: u64) -> bool {
+        self.space.allocate(bottom, 0, reserve, MEM_COMMIT, PAGE_READWRITE).is_ok()
+    }
+
+    fn settle_stack(&self, bottom: u64, limit: u64) -> bool {
+        let guard = limit - PAGE;
+        // 碰到保护页时离底只剩「1 页 + 保底」就算用完了（[`base_nt::space::Space::grow_stack`]），再低就没有往下长的地方了
+        if guard <= bottom + PAGE + stack_guarantee(0, true) {
+            return false;
+        }
+        self.space.free(bottom, guard - bottom, MEM_DECOMMIT).is_ok()
+            && self.space.allocate(guard, 0, PAGE, MEM_COMMIT, PAGE_READWRITE | PAGE_GUARD).is_ok()
     }
 }
 
@@ -264,6 +290,16 @@ impl StackBlock<'_> {
             return None;
         }
         self.process.blocks.grow_stack(at, guarantee)
+    }
+
+    /// 见 [`Blocks::open_stack`]
+    pub fn open(&self) -> bool {
+        self.process.blocks.open_stack(self.bottom as u64, self.reserve)
+    }
+
+    /// 见 [`Blocks::settle_stack`]
+    pub fn settle(&self, limit: u64) -> bool {
+        self.process.blocks.settle_stack(self.bottom as u64, limit)
     }
 }
 

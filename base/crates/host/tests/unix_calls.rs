@@ -54,6 +54,11 @@ fn ntdll_unix_calls_the_base_answers() {
     block[8..12].copy_from_slice(&(text.len() as u32).to_le_bytes());
     assert_eq!(calls.unix_call(HANDLE, 2, block.as_ptr() as u64), text.len() as u32);
 
+    // 1 号：展开时问一个地址是不是 unix 那一侧的函数。总答不是（C0000001），ntdll 才接着当叶函数展开；
+    // 答别的错误它就停在半路，程序自己生成的代码里出的错谁也接不到（答案 threads/dynamic_leaf_handler）
+    let nothing = [0u64; 3];
+    assert_eq!(calls.unix_call(HANDLE, 1, nothing.as_ptr() as u64), Status::UNSUCCESSFUL.0);
+
     // 8 号：告诉 unix 侧装了一个模块，底座不用做什么
     let range = [0u64; 2];
     assert_eq!(calls.unix_call(HANDLE, 8, range.as_ptr() as u64), Status::SUCCESS.0);

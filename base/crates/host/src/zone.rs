@@ -2,7 +2,7 @@
 //! 这台 Mac 的时区换成 [`base_nt::zone::Zone`]：照 Mac 的 localtime_r（POSIX「localtime」：tm_gmtoff 是本地减 UTC 的秒数、
 //! tm_isdst 是不是夏令时）在今年里找换时间的两刻。每天看一次，变了再二分到秒
 
-use base_nt::zone::{Daylight, Rule, Zone};
+use base_nt::zone::{key_name, Daylight, Rule, Zone};
 
 /// 这一刻（1970 年起的秒）的本地减 UTC 秒数、是不是夏令时
 fn local(at: i64) -> (i64, bool) {
@@ -41,6 +41,17 @@ fn rule(at: i64, before: i64) -> Rule {
     Rule::on(month, day, weekday, days_in_month(year, month), hour, minute)
 }
 
+/// 这台 Mac 的时区叫什么（IANA 的名字）：照 `man tzset`，先看环境变量 TZ（开头的冒号不算），没有就看 /etc/localtime
+/// 指着时区库里的哪个文件。认不出来答空的
+fn iana_name() -> String {
+    let from_path = |path: &str| path.split_once("/zoneinfo/").map(|(_, name)| name.to_owned());
+    if let Some(tz) = std::env::var("TZ").ok().filter(|tz| !tz.is_empty()) {
+        let tz = tz.trim_start_matches(':');
+        return from_path(tz).unwrap_or_else(|| tz.to_owned());
+    }
+    std::fs::read_link("/etc/localtime").ok().and_then(|to| from_path(to.to_str()?)).unwrap_or_default()
+}
+
 /// 现在（1970 年起的秒）的时区
 pub fn current(now: i64) -> Zone {
     let (offset, in_daylight) = local(now);
@@ -69,6 +80,7 @@ pub fn current(now: i64) -> Zone {
     }
     let starts = changes.iter().find(|(_, from, to)| !from.1 && to.1);
     let ends = changes.iter().find(|(_, from, to)| from.1 && !to.1);
+    let named = |bias: i32| key_name(&iana_name(), bias);
     match (starts, ends) {
         (Some(&(on, standard, daylight)), Some(&(off, _, _))) => Zone {
             bias: -(standard.0 / 60) as i32,
@@ -78,8 +90,12 @@ pub fn current(now: i64) -> Zone {
                 ends: rule(off, daylight.0),
             }),
             in_daylight,
+            key: named(-(standard.0 / 60) as i32),
         },
-        _ => Zone { bias: -(offset / 60) as i32, daylight: None, in_daylight: false },
+        _ => {
+            let bias = -(offset / 60) as i32;
+            Zone { bias, daylight: None, in_daylight: false, key: named(bias) }
+        }
     }
 }
 
