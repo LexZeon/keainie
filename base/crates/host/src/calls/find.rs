@@ -133,8 +133,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             },
         };
         let found = list[start.min(list.len())..].iter().copied().find(|&h| {
+            // 类名不看版本（真 Windows 的 `Window/cv_find_*`）
             self.windows.with(u64::from(h), |w| {
-                class.is_none_or(|c| c == w.class) && title.as_ref().is_none_or(|t| *t == fold(&w.text))
+                class.is_none_or(|c| c == w.class || c == self.classes.base(w.class))
+                    && title.as_ref().is_none_or(|t| *t == fold(&w.text))
             }) == Some(true)
         });
         Status(found.unwrap_or(0))
@@ -219,7 +221,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 窗口的类名：整数原子的是「#号」（自带的对话框类是 #32770，真 Windows 的 `Window/builtin_n32770`）
     fn class_name_of(&self, hwnd: u64) -> Option<Vec<u16>> {
-        let atom = if hwnd as u32 == DESKTOP { 32769 } else { self.windows.with(hwnd, |w| w.class)? };
+        let atom =
+            if hwnd as u32 == DESKTOP { 32769 } else { self.classes.base(self.windows.with(hwnd, |w| w.class)?) };
         if atom < 0xC000 {
             return Some(format!("#{atom}").encode_utf16().collect());
         }

@@ -138,11 +138,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         Status(u32::from(self.memory.write(a.get(1) + 4, &out)))
     }
 
-    /// `NtUserShowOwnedPopups(主人, 显示)`：给它拥有的弹出窗口挨个发 WM_SHOWWINDOW（SW_PARENTCLOSING 1、SW_PARENTOPENING 3），
-    /// 藏和显示由 DefWindowProc 做（[`Calls::shown_with_owner`]）；自己用 ShowWindow 藏起来的不管（文档「ShowOwnedPopups」）
+    /// `NtUserShowOwnedPopups(主人, 显示)`：给它拥有的弹出窗口挨个发 WM_SHOWWINDOW（和主人最小化、还原时一样，[`Calls::tell_popups`]；
+    /// 真 Windows 的 `Window/mo_owned`），藏和显示由 DefWindowProc 做；自己用 ShowWindow 藏起来的不管（文档「ShowOwnedPopups」）
     pub(super) fn show_owned_popups(&self, a: &Arguments) -> Status {
-        const SW_PARENTCLOSING: u64 = 1;
-        const SW_PARENTOPENING: u64 = 3;
         if !self.wine_checked.load(Ordering::Relaxed) {
             return Status::NOT_IMPLEMENTED;
         }
@@ -150,43 +148,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             self.set_last_error(ERROR_INVALID_WINDOW_HANDLE);
             return Status(0);
         };
-        let show = a.get(1) as u32 != 0;
-        for popup in self.windows.owned(owner) {
-            let Some(visible) = self.windows.with(u64::from(popup), |w| w.style & WS_VISIBLE != 0) else { continue };
-            if show && !visible && self.parted().contains(&popup) {
-                let _ = self.send(popup, WM_SHOWWINDOW, 1, SW_PARENTOPENING);
-            } else if !show && visible {
-                let _ = self.send(popup, WM_SHOWWINDOW, 0, SW_PARENTCLOSING);
-            }
-        }
+        self.tell_popups(owner, a.get(1) as u32 != 0);
         Status(1)
-    }
-
-    fn parted(&self) -> std::sync::MutexGuard<'_, std::collections::BTreeSet<u32>> {
-        self.parted.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
-    }
-
-    /// DefWindowProc 收到带 lParam 的 WM_SHOWWINDOW：有主人的弹出窗口跟着藏、显示，不激活、不动 Z 序
-    /// （`mo_owned`：WM_SHOWWINDOW(0, 0)、摆的标志 0097；WM_SHOWWINDOW(1, 0)、0057）
-    pub(super) fn shown_with_owner(&self, hwnd: u32, show: bool) {
-        let Some((style, owner)) = self.windows.with(u64::from(hwnd), |w| (w.style, w.owner)) else { return };
-        if owner == 0 || style & WS_CHILD != 0 {
-            return;
-        }
-        let visible = style & WS_VISIBLE != 0;
-        if show {
-            if !visible && self.parted().remove(&hwnd) {
-                const SW_SHOWNA: u32 = 8;
-                self.show(hwnd, style, SW_SHOWNA);
-            }
-        } else if visible {
-            self.parted().insert(hwnd);
-            if self.send(hwnd, WM_SHOWWINDOW, 0, 0).is_some() {
-                let flags = SWP_HIDEWINDOW | SWP_NOSIZE | SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE;
-                self.place(hwnd, HWND_TOP, 0, 0, 0, 0, flags);
-                self.activate_next(hwnd);
-            }
-        }
     }
 
     /// `NtUserCallHwndParam` 的 GetWindowInfo：WINDOWINFO 60 个字节（文档「WINDOWINFO」）

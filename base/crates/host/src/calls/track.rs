@@ -446,7 +446,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             .collect();
         self.shown().popups.insert(window, Popup { menu, window, items, rects, selected: None });
         t.popups.push(window);
-        self.show_with(window, base_nt::window::WS_POPUP, base_nt::window::SW_SHOWNA, 0);
+        self.show(window, base_nt::window::WS_POPUP, base_nt::window::SW_SHOWNA);
         self.draw_popup(window);
         true
     }
@@ -787,6 +787,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             need_size: false,
             user_data: 0,
             extra: vec![0; class.fields.window_extra.clamp(0, base_nt::long::MOST_EXTRA as i32) as usize],
+            normal: at,
+            restore_max: false,
+            parked: false,
             min_position: (-1, -1),
             max_position: (-1, -1),
             message: false,

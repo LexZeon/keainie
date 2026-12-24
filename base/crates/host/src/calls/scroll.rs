@@ -228,9 +228,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         Some([horizontal, vertical, corner])
     }
 
-    /// WM_NCHITTEST 点在显示着的滚动条上答 HTVSCROLL、HTHSCROLL（文档「WM_NCHITTEST」）；不在答 None
+    /// WM_NCHITTEST 点在显示着的滚动条上答 HTVSCROLL、HTHSCROLL（文档「WM_NCHITTEST」）；两条中间空着的那个角，
+    /// 能拖大小的窗口答 HTBOTTOMRIGHT（真 Windows 的 `Window/he_scroll_*`）；不在答 None
     pub(super) fn scroll_hit(&self, hwnd: u64, x: i32, y: i32) -> Option<i64> {
-        let window = self.windows.with(hwnd, |w| w.window)?;
+        const HTBOTTOMRIGHT: i64 = 17;
+        let (window, style) = self.windows.with(hwnd, |w| (w.window, w.style))?;
         let (x, y) = (x - window.left, y - window.top);
         let rects = self.scroll_bar_rects(hwnd)?;
         let inside = |r: &Option<Rect>| r.is_some_and(|r| x >= r.left && x < r.right && y >= r.top && y < r.bottom);
@@ -238,6 +240,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             Some(HTVSCROLL)
         } else if inside(&rects[0]) {
             Some(HTHSCROLL)
+        } else if inside(&rects[2]) && style & base_nt::window::WS_THICKFRAME != 0 {
+            Some(HTBOTTOMRIGHT)
         } else {
             None
         }

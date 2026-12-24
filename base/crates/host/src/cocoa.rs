@@ -872,6 +872,54 @@ impl Window {
         });
     }
 
+    /// 收进程序坞（`on`）、从程序坞放出来（ShowWindow 的 SW_MINIMIZE、SW_RESTORE；AppKit 文档「NSWindow」的 `miniaturize:`、
+    /// `deminiaturize:`）。已经是那样的不动。没边框的窗口（Borderless）AppKit 不收，直接拿下来，放出来时摆回最前
+    pub fn minimize(&self, on: bool) {
+        let window = self.window;
+        on_main(move |runtime| {
+            // 安全：在主线程上；窗口我们持有
+            unsafe {
+                let mask = send::<extern "C" fn(Id, Id) -> u64>(runtime)(window as Id, sel(runtime, c"styleMask"));
+                let inside = answer_bool(runtime, window as Id, c"isMiniaturized");
+                let nil = std::ptr::null_mut();
+                match (on, mask & TITLED != 0) {
+                    (true, true) if !inside => with_object(runtime, window as Id, c"miniaturize:", nil),
+                    (true, false) => with_object(runtime, window as Id, c"orderOut:", nil),
+                    (false, _) if inside => with_object(runtime, window as Id, c"deminiaturize:", nil),
+                    (false, false) => with_object(runtime, window as Id, c"orderFront:", nil),
+                    _ => return,
+                };
+            }
+        });
+    }
+
+    /// 摆到 `above` 后面，没给就摆到这个程序的窗口最前（Z 序变了，AppKit 文档「NSWindow」的 `orderWindow:relativeTo:`）。
+    /// 不在屏幕上的不动：它会把窗口摆出来
+    pub fn order_below(&self, above: Option<&Window>) {
+        const NS_WINDOW_ABOVE: i64 = 1;
+        const NS_WINDOW_BELOW: i64 = -1;
+        let window = self.window;
+        let above = above.map(|w| w.window);
+        on_main(move |runtime| {
+            // 安全：在主线程上；窗口我们持有，`above` 是它的窗口号（关掉了的号 AppKit 不认得，当没给）
+            unsafe {
+                if !answer_bool(runtime, window as Id, c"isVisible") {
+                    return;
+                }
+                let number = above.map_or(0, |above| {
+                    send::<extern "C" fn(Id, Id) -> i64>(runtime)(above as Id, sel(runtime, c"windowNumber"))
+                });
+                let place = if number > 0 { NS_WINDOW_BELOW } else { NS_WINDOW_ABOVE };
+                send::<extern "C" fn(Id, Id, i64, i64)>(runtime)(
+                    window as Id,
+                    sel(runtime, c"orderWindow:relativeTo:"),
+                    place,
+                    number.max(0),
+                );
+            }
+        });
+    }
+
     /// 换样式（SetWindowLong 改了样式以后 SetWindowPos 带 SWP_FRAMECHANGED，ADR 0280）：`mask` 是 `NSWindowStyleMask`
     /// （[`style_mask`]）。AppKit 文档「styleMask」：换了以后窗口矩形不变、内容区跟着变，接着 [`Window::place`] 照客户区重摆
     pub fn restyle(&self, mask: u64) {
@@ -1438,10 +1486,27 @@ unsafe fn take_event(runtime: &Runtime, event: Id) -> bool {
     }
 }
 
+/// 程序正拖着窗口走（[`crate::calls`] 的拖动循环）
+static FOLLOW: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// 拖动开始、结束：这时鼠标事件的位置看光标此刻在屏幕哪（[`screen_point`]）
+pub fn follow_cursor(on: bool) {
+    FOLLOW.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
 /// 鼠标事件在 Windows 屏幕坐标的哪一点：`locationInWindow` 在窗口里（没有窗口时就是屏幕上的），换到屏幕上，再上下翻过来
+///
+/// 窗口正跟着光标走时（[`follow_cursor`]），事件里的位置是照窗口挪以前算的、换算用的却是挪以后的，两头对不上会来回抖，
+/// 看光标此刻在哪（`NSEvent.mouseLocation`，屏幕坐标）
 ///
 /// 安全：在主线程上，`event` 是鼠标事件
 unsafe fn screen_point(runtime: &Runtime, event: Id) -> (i32, i32) {
+    if FOLLOW.load(std::sync::atomic::Ordering::Relaxed) {
+        let at =
+            send::<extern "C" fn(Id, Id) -> Point>(runtime)(class(runtime, c"NSEvent"), sel(runtime, c"mouseLocation"));
+        let (x, y) = windows_point(runtime, at);
+        return (x.floor() as i32, y.floor() as i32);
+    }
     let at = send::<extern "C" fn(Id, Id) -> Point>(runtime)(event, sel(runtime, c"locationInWindow"));
     let window = object(runtime, event, c"window");
     let at = if window.is_null() {

@@ -84,6 +84,7 @@ pub mod wait;
 pub mod window;
 pub mod winstation;
 pub mod zone;
+pub mod zoom;
 
 pub use mutant::Mutant;
 

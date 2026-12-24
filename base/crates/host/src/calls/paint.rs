@@ -614,7 +614,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     /// GetDC、GetWindowDC、GetDCEx 的窗口：0 和桌面窗口都是整个屏幕（答 0），不在的答 None、错误码 1400
-    fn dc_window(&self, hwnd: u64) -> Option<u32> {
+    fn window_for_dc(&self, hwnd: u64) -> Option<u32> {
         if hwnd == 0 || hwnd as u32 == base_nt::window::DESKTOP {
             return Some(0);
         }
@@ -631,7 +631,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if !self.wine_checked.load(Ordering::Relaxed) {
             return Status::NOT_IMPLEMENTED;
         }
-        let Some(window) = self.dc_window(a.get(0)) else { return Status(0) };
+        let Some(window) = self.window_for_dc(a.get(0)) else { return Status(0) };
         let whole = a.get(2) as u32 & DCX_WINDOW != 0;
         Status(self.new_dc(window, whole, None, false).unwrap_or(0))
     }
@@ -641,7 +641,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if !self.wine_checked.load(Ordering::Relaxed) {
             return Status::NOT_IMPLEMENTED;
         }
-        let Some(window) = self.dc_window(a.get(0)) else { return Status(0) };
+        let Some(window) = self.window_for_dc(a.get(0)) else { return Status(0) };
         Status(self.new_dc(window, false, None, false).unwrap_or(0))
     }
 
@@ -674,7 +674,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if !self.wine_checked.load(Ordering::Relaxed) {
             return Status::NOT_IMPLEMENTED;
         }
-        let Some(window) = self.dc_window(a.get(0)) else { return Status(0) };
+        let Some(window) = self.window_for_dc(a.get(0)) else { return Status(0) };
         Status(self.new_dc(window, true, None, false).unwrap_or(0))
     }
 
