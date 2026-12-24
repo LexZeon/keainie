@@ -1,0 +1,418 @@
+// SPDX-License-Identifier: LGPL-2.1-or-later
+//! 半透明拷贝、抠掉一种颜色的拷贝、带掩码的拷贝、拷进平行四边形、渐变、灌色（文档「AlphaBlend」「TransparentBlt」「MaskBlt」
+//! 「PlgBlt」「GradientFill」「ExtFloodFill」）。怎么算在 [`base_nt::blend`]，真 Windows 的答案是 `Window/be_*`。
+
+use base_nt::blend::{self as mix, Vertex};
+use base_nt::class::ERROR_INVALID_PARAMETER;
+use base_nt::region::Region;
+use base_nt::stretch::{self as fit, Axis};
+
+use super::line::MOST_POINTS;
+use super::*;
+
+const ERROR_INVALID_HANDLE: u32 = 6;
+
+/// 拷贝的来源：在哪块像素上、那块多大、挪多少
+type From = (Target, (i32, i32), Rect);
+
+impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
+    /// 失败的答法：错误码 `code`、答 0
+    fn refuse(&self, code: u32) -> Status {
+        self.set_last_error(code);
+        Status(0)
+    }
+
+    /// 像素的最高字节是不是 alpha：32 位的位图是，别的（24、16 位、单色、窗口的画面）读出来当不透明
+    fn has_alpha(&self, target: &Target) -> bool {
+        match target {
+            Target::Canvas(_) => false,
+            Target::Bitmap { slot, .. } => {
+                !matches!(self.object_of(*slot), Some((GdiObject::Bitmap { bpp, .. }, _)) if bpp != 32)
+            }
+            Target::Dib(dib) => dib.bpp == 32,
+        }
+    }
+
+    /// 来源 DC 里 `r`（逻辑坐标）那块的像素（一行行从上往下）；超出来源的答 None。单色的照文档「BitBlt」换颜色
+    fn source_block(&self, dst: &Dc, target: &Target, src: &Dc, from: &From, r: Rect) -> Option<Vec<u32>> {
+        let at = offset(&r, from.1 .0, from.1 .1);
+        if intersect(&at, &from.2) != at {
+            return None;
+        }
+        let mut pixels = self.read_pixels(from.0, at);
+        self.convert_source(dst, src, &from.0, target, &mut pixels);
+        if !self.has_alpha(&from.0) {
+            pixels.iter_mut().for_each(|p| *p |= 0xff00_0000);
+        }
+        Some(pixels)
+    }
+
+    /// 把来源缩放到 `place`（目标像素坐标）那么大（取中间那点，`Window/be_alpha_stretch`、`be_transparent_down`），看得见的每一点
+    /// 用 `f(来源, 目标)` 合起来
+    #[allow(clippy::too_many_arguments)]
+    fn blend_block(
+        &self,
+        dst: &Dc,
+        target: Target,
+        bounds: Rect,
+        place: Rect,
+        size: (i32, i32),
+        source: &[u32],
+        f: impl Fn(u32, u32) -> u32,
+    ) {
+        let visible = intersect(&place, &bounds);
+        if is_empty(&visible) {
+            return;
+        }
+        let axis = |from: i32, to: i32| Axis { from, to, flip: false };
+        let (x, y) = (axis(size.0, place.width()), axis(size.1, place.height()));
+        let mut pixels = Vec::new();
+        let part = offset(&visible, -place.left, -place.top);
+        fit::stretch(source, x, y, fit::COLORONCOLOR, part, &mut pixels);
+        self.put_block(dst, target, visible, &pixels, f);
+    }
+
+    /// `r`（目标像素坐标）每一点用 `f(给的, 原来的)` 换掉，裁剪照算，窗口的上屏
+    fn put_block(&self, dst: &Dc, target: Target, r: Rect, pixels: &[u32], f: impl Fn(u32, u32) -> u32) {
+        let w = r.width().max(0) as usize;
+        if w == 0 || pixels.len() < w * r.height().max(0) as usize {
+            return;
+        }
+        self.edit_clipped(dst, target, r, |surface, at| {
+            let stride = surface.width as usize;
+            for (n, line) in pixels.chunks_exact(w).enumerate() {
+                let from = (at.top as usize + n) * stride + at.left as usize;
+                for (d, &s) in surface.pixels[from..from + w].iter_mut().zip(line) {
+                    *d = f(s, *d);
+                }
+            }
+            surface.touch(at);
+        });
+        if let Target::Canvas(top) = target {
+            if !dst.painting {
+                self.present(top);
+            }
+        }
+    }
+
+    /// 参数从第 `i` 个起的左、上、宽、高
+    fn block(a: &Arguments, i: usize) -> Rect {
+        let at = |k: usize| a.get(i + k) as u32 as i32;
+        Rect { left: at(0), top: at(1), right: at(0).saturating_add(at(2)), bottom: at(1).saturating_add(at(3)) }
+    }
+
+    /// `NtGdiAlphaBlend(目标 DC, x, y, 宽, 高, 来源 DC, x, y, 宽, 高, BLENDFUNCTION, 变换)`（文档「AlphaBlend」）：
+    /// 操作只有 AC_SRC_OVER、格式只有 0 和 AC_SRC_ALPHA，宽高不能是负的，来源那块不能超出来源、每点的来源要是 32 位的，
+    /// 同一个面上不能重叠——不对的答 0、错误码 87；没有来源的答 0、不设错误码；宽高是 0 的什么也不画、答 1（`Window/be_alpha_bad`、
+    /// `be_alpha_self`、`be_alpha_24`）
+    pub(crate) fn alpha_blend(&self, a: &Arguments) -> Status {
+        const AC_SRC_OVER: u8 = 0;
+        const AC_SRC_ALPHA: u8 = 1;
+        let (Some(dst), Some(src)) = (self.find_dc(a.get(0)), self.find_dc(a.get(5))) else { return Status(0) };
+        let [operation, _, constant, format] = (a.get(10) as u32).to_le_bytes();
+        let (to, r) = (Self::block(a, 1), Self::block(a, 6));
+        let negative = [to.width(), to.height(), r.width(), r.height()].iter().any(|&v| v < 0);
+        if operation != AC_SRC_OVER || format > AC_SRC_ALPHA || negative {
+            return self.refuse(ERROR_INVALID_PARAMETER);
+        }
+        if is_empty(&to) || is_empty(&r) {
+            return Status(1);
+        }
+        let per_pixel = format == AC_SRC_ALPHA;
+        let Some((target, (dx, dy), bounds)) = self.pixels_of(&dst) else { return Status(1) };
+        let Some(from) = self.source_pixels_of(&src) else { return Status(1) };
+        let place = offset(&to, dx, dy);
+        let same = dst.handle == src.handle && !is_empty(&intersect(&place, &offset(&r, from.1 .0, from.1 .1)));
+        if same || per_pixel && !self.has_alpha(&from.0) {
+            return self.refuse(ERROR_INVALID_PARAMETER);
+        }
+        let Some(source) = self.source_block(&dst, &target, &src, &from, r) else {
+            return self.refuse(ERROR_INVALID_PARAMETER);
+        };
+        self.blend_block(&dst, target, bounds, place, (r.width(), r.height()), &source, |s, d| {
+            mix::over(s, d, constant, per_pixel)
+        });
+        Status(1)
+    }
+
+    /// `NtGdiTransparentBlt(目标 DC, x, y, 宽, 高, 来源 DC, x, y, 宽, 高, 颜色)`（文档「TransparentBlt」）：来源里是那个颜色的
+    /// 点不画（两边都不看最高字节），画上去的最高字节是 0；缩放不管 DC 的缩放方式。宽高不是正的答 0、不设错误码，
+    /// 来源那块超出来源的答 0、错误码 87（`Window/be_transparent`）
+    pub(crate) fn transparent_blt(&self, a: &Arguments) -> Status {
+        let (Some(dst), Some(src)) = (self.find_dc(a.get(0)), self.find_dc(a.get(5))) else { return Status(0) };
+        let (to, r, key) = (Self::block(a, 1), Self::block(a, 6), pixel(a.get(10) as u32));
+        if is_empty(&to) || is_empty(&r) {
+            return Status(0);
+        }
+        let Some((target, (dx, dy), bounds)) = self.pixels_of(&dst) else { return Status(1) };
+        let Some(from) = self.source_pixels_of(&src) else { return Status(1) };
+        let Some(source) = self.source_block(&dst, &target, &src, &from, r) else {
+            return self.refuse(ERROR_INVALID_PARAMETER);
+        };
+        const COLORS: u32 = 0x00ff_ffff;
+        self.blend_block(&dst, target, bounds, offset(&to, dx, dy), (r.width(), r.height()), &source, |s, d| {
+            if s & COLORS == key {
+                d
+            } else {
+                s & COLORS
+            }
+        });
+        Status(1)
+    }
+
+    /// 掩码位图（文档「MaskBlt」「PlgBlt」：只能是单色的）里从 (`x`, `y`) 起 `w × h` 点，是 1 的答真。没给的答 Ok(None)；
+    /// 不是单色位图的错误码 6，不够大的 87
+    fn mask_bits(&self, mask: u32, x: i32, y: i32, w: i32, h: i32) -> Result<Option<Vec<bool>>, u32> {
+        if mask == 0 {
+            return Ok(None);
+        }
+        let Some((target, whole)) = self.bitmap_target(mask).filter(|(t, _)| Self::is_mono(t)) else {
+            return Err(ERROR_INVALID_HANDLE);
+        };
+        let r = Rect { left: x, top: y, right: x.saturating_add(w), bottom: y.saturating_add(h) };
+        if intersect(&r, &whole) != r {
+            return Err(ERROR_INVALID_PARAMETER);
+        }
+        Ok(Some(self.read_pixels(target, r).iter().map(|p| p & 0x00ff_ffff != 0).collect()))
+    }
+
+    /// `NtGdiMaskBlt(目标 DC, x, y, 宽, 高, 来源 DC, x, y, 掩码, 掩码 x, 掩码 y, 两种光栅操作, 背景色)`（文档「MaskBlt」）：
+    /// 掩码是 1 的点照前景的光栅操作（第 16～23 位），是 0 的照背景的（第 24～31 位）；没给掩码的全照前景的
+    pub(crate) fn mask_blt(&self, a: &Arguments) -> Status {
+        let Some(dst) = self.find_dc(a.get(0)) else { return Status(0) };
+        let (to, rop) = (Self::block(a, 1), a.get(11) as u32);
+        let [_, _, front, back] = rop.to_le_bytes();
+        let at = |i: usize| a.get(i) as u32 as i32;
+        let (w, h) = (to.width(), to.height());
+        if w <= 0 || h <= 0 {
+            if w < 0 || h < 0 {
+                self.not_done("NtGdiMaskBlt", 1, Some("负的宽高"));
+            }
+            return Status(1);
+        }
+        let mask = match self.mask_bits(a.get(8) as u32, at(9), at(10), w, h) {
+            Ok(mask) => mask,
+            Err(code) => return self.refuse(code),
+        };
+        let back = if mask.is_some() { back } else { front };
+        let Some((target, (dx, dy), bounds)) = self.pixels_of(&dst) else { return Status(1) };
+        let mut visible = intersect(&offset(&to, dx, dy), &bounds);
+        let mut source = Vec::new();
+        if uses_source(front) || uses_source(back) {
+            let Some(src) = self.find_dc(a.get(5)) else { return Status(0) };
+            let Some((from, (sx, sy), from_bounds)) = self.source_pixels_of(&src) else { return Status(1) };
+            let (shift_x, shift_y) = (at(6) + sx - to.left - dx, at(7) + sy - to.top - dy);
+            visible = intersect(&visible, &offset(&from_bounds, -shift_x, -shift_y));
+            if is_empty(&visible) {
+                return Status(1);
+            }
+            self.read_pixels_into(from, offset(&visible, shift_x, shift_y), &mut source);
+            self.convert_source(&dst, &src, &from, &target, &mut source);
+        }
+        if is_empty(&visible) {
+            return Status(1);
+        }
+        // 两种操作各画一遍整块，再照掩码挑
+        let (skip_x, skip_y) = (visible.left - to.left - dx, visible.top - to.top - dy);
+        let width = visible.width() as usize;
+        let paint = |rop: u8| {
+            let mut surface = Surface {
+                width: visible.width(),
+                height: visible.height(),
+                pixels: self.read_pixels(target, visible),
+                dirty: Rect::default(),
+            };
+            let (brush, from) = self.pattern_for(&dst, rop, &visible);
+            surface.brush(surface.bounds(), &source, &brush, from, rop);
+            surface.pixels
+        };
+        let mut pixels = paint(front);
+        if let Some(mask) = &mask {
+            for (i, (p, other)) in pixels.iter_mut().zip(paint(back)).enumerate() {
+                let (x, y) = (i % width + skip_x as usize, i / width + skip_y as usize);
+                if !mask[y * w as usize + x] {
+                    *p = other;
+                }
+            }
+        }
+        self.put_block(&dst, target, visible, &pixels, |new, _| new);
+        Status(1)
+    }
+
+    /// `NtGdiPlgBlt(目标 DC, 三个点, 来源 DC, x, y, 宽, 高, 掩码, 掩码 x, 掩码 y, 背景色)`（文档「PlgBlt」）：来源那块画进左上、右上、
+    /// 左下角是那三个点的平行四边形里；给了掩码的只画是 1 的
+    pub(crate) fn plg_blt(&self, a: &Arguments) -> Status {
+        let (Some(dst), Some(src)) = (self.find_dc(a.get(0)), self.find_dc(a.get(2))) else { return Status(0) };
+        let Some(points) = self.read_points(a.get(1), 3) else { return Status(0) };
+        let r = Self::block(a, 3);
+        let at = |i: usize| a.get(i) as u32 as i32;
+        if is_empty(&r) {
+            return Status(1);
+        }
+        let mask = match self.mask_bits(a.get(7) as u32, at(8), at(9), r.width(), r.height()) {
+            Ok(mask) => mask,
+            Err(code) => return self.refuse(code),
+        };
+        let Some((target, (dx, dy), bounds)) = self.pixels_of(&dst) else { return Status(1) };
+        let Some((from, (sx, sy), from_bounds)) = self.source_pixels_of(&src) else { return Status(1) };
+        let corners = [0, 1, 2].map(|i| (points[i].0.saturating_add(dx), points[i].1.saturating_add(dy)));
+        let last = (corners[1].0 + corners[2].0 - corners[0].0, corners[1].1 + corners[2].1 - corners[0].1);
+        let all = corners.iter().chain([&last]);
+        let whole = Rect {
+            left: all.clone().map(|p| p.0).min().unwrap_or(0),
+            top: all.clone().map(|p| p.1).min().unwrap_or(0),
+            right: all.clone().map(|p| p.0).max().unwrap_or(0).saturating_add(1),
+            bottom: all.map(|p| p.1).max().unwrap_or(0).saturating_add(1),
+        };
+        let visible = intersect(&whole, &bounds);
+        // 来源有多少读多少，外面的不画
+        let have = intersect(&offset(&r, sx, sy), &from_bounds);
+        if is_empty(&visible) || is_empty(&have) {
+            return Status(1);
+        }
+        let mut source = self.read_pixels(from, have);
+        self.convert_source(&dst, &src, &from, &target, &mut source);
+        let (left, top) = (have.left - sx - r.left, have.top - sy - r.top);
+        let pick = |x: i32, y: i32| {
+            let (u, v) = mix::skewed(&corners, (r.width(), r.height()), x, y)?;
+            if mask.as_ref().is_some_and(|m| !m[(v * r.width() + u) as usize]) {
+                return None;
+            }
+            let (u, v) = (u - left, v - top);
+            let inside = u >= 0 && v >= 0 && u < have.width() && v < have.height();
+            inside.then(|| source[(v * have.width() + u) as usize])
+        };
+        let old = self.read_pixels(target, visible);
+        let spots = (visible.top..visible.bottom).flat_map(|y| (visible.left..visible.right).map(move |x| (x, y)));
+        let pixels: Vec<u32> = spots.zip(old).map(|((x, y), old)| pick(x, y).unwrap_or(old)).collect();
+        self.put_block(&dst, target, visible, &pixels, |new, _| new);
+        Status(1)
+    }
+
+    /// `NtGdiGradientFill(DC, 顶点, 几个, 哪几个顶点一块, 几块, 横竖还是三角形)`（文档「GradientFill」）：方式不对、一块也没有的答 0、
+    /// 错误码 87；顶点的号超了的答 0、错误码不动（`Window/be_gradient_back`）
+    pub(crate) fn gradient_fill(&self, a: &Arguments) -> Status {
+        const RECT_H: u32 = 0;
+        const RECT_V: u32 = 1;
+        const TRIANGLE: u32 = 2;
+        let Some(dc) = self.find_dc(a.get(0)) else { return Status(0) };
+        let (count, blocks, mode) = (a.get(2) as u32, a.get(4) as u32, a.get(5) as u32);
+        if mode > TRIANGLE || blocks == 0 || count == 0 {
+            return self.refuse(ERROR_INVALID_PARAMETER);
+        }
+        if u64::from(count) > MOST_POINTS || u64::from(blocks) > MOST_POINTS {
+            return Status(0);
+        }
+        let mut raw = vec![0u8; count as usize * Vertex::SIZE];
+        let each = if mode == TRIANGLE { 3 } else { 2 };
+        let mut picks = vec![0u8; blocks as usize * each * 4];
+        if !self.memory.read(a.get(1), &mut raw) || !self.memory.read(a.get(3), &mut picks) {
+            return Status(0);
+        }
+        let vertices: Vec<Vertex> = raw.as_chunks::<{ Vertex::SIZE }>().0.iter().map(Vertex::read).collect();
+        let picks: Vec<usize> = picks.as_chunks::<4>().0.iter().map(|b| u32::from_le_bytes(*b) as usize).collect();
+        if picks.iter().any(|&i| i >= vertices.len()) {
+            return Status(0);
+        }
+        let Some((target, (dx, dy), bounds)) = self.pixels_of(&dc) else { return Status(1) };
+        // 几块画完再一起上屏
+        let quiet = Dc { painting: true, ..dc };
+        for block in picks.chunks_exact(each) {
+            let at = |i: usize| {
+                let v = vertices[block[i]];
+                Vertex { at: (v.at.0.saturating_add(dx), v.at.1.saturating_add(dy)), ..v }
+            };
+            if mode == TRIANGLE {
+                self.gradient_triangle(&quiet, target, bounds, [at(0), at(1), at(2)]);
+                continue;
+            }
+            let (mut a, mut b) = (at(0), at(1));
+            // 两个顶点反着给的摆正：横的看左右，竖的看上下
+            if mode == RECT_H && a.at.0 > b.at.0 || mode == RECT_V && a.at.1 > b.at.1 {
+                std::mem::swap(&mut a, &mut b);
+            }
+            let r = Rect {
+                left: a.at.0.min(b.at.0),
+                top: a.at.1.min(b.at.1),
+                right: a.at.0.max(b.at.0),
+                bottom: a.at.1.max(b.at.1),
+            };
+            let visible = intersect(&r, &bounds);
+            if is_empty(&visible) {
+                continue;
+            }
+            let (w, h) = (visible.width() as usize, visible.height() as usize);
+            let pixels: Vec<u32> = if mode == RECT_H {
+                let row = mix::gradient(&a, &b, r.width(), visible.left - r.left, visible.right - r.left);
+                row.iter().copied().cycle().take(w * h).collect()
+            } else {
+                let column = mix::gradient(&a, &b, r.height(), visible.top - r.top, visible.bottom - r.top);
+                column.iter().flat_map(|&p| std::iter::repeat_n(p, w)).collect()
+            };
+            self.put_block(&quiet, target, visible, &pixels, |new, _| new);
+        }
+        if let Target::Canvas(top) = target {
+            if !dc.painting {
+                self.present(top);
+            }
+        }
+        Status(1)
+    }
+
+    /// 一个三角形（目标像素坐标）：哪几点照多边形的规矩（左边、上边算，右边、下边不算）
+    fn gradient_triangle(&self, dc: &Dc, target: Target, bounds: Rect, v: [Vertex; 3]) {
+        let shape = Region::polygons(&[&v.map(|v| v.at)], false);
+        let visible = intersect(&shape.bounds(), &bounds);
+        if is_empty(&visible) {
+            return;
+        }
+        let w = visible.width() as usize;
+        let mut pixels: Vec<Option<u32>> = vec![None; w * visible.height() as usize];
+        for r in shape.rects() {
+            let r = intersect(r, &visible);
+            for y in r.top..r.bottom {
+                for x in r.left..r.right {
+                    pixels[(y - visible.top) as usize * w + (x - visible.left) as usize] = mix::gradient_at(&v, x, y);
+                }
+            }
+        }
+        let old = self.read_pixels(target, visible);
+        let pixels: Vec<u32> = pixels.iter().zip(old).map(|(p, old)| p.unwrap_or(old)).collect();
+        self.put_block(dc, target, visible, &pixels, |new, _| new);
+    }
+
+    /// `NtGdiExtFloodFill(DC, x, y, 颜色, 到边还是一片)`（文档「ExtFloodFill」）：用选着的画刷涂从 (x, y) 起连着的一片：
+    /// FLOODFILLBORDER 到那个颜色为止，FLOODFILLSURFACE 是那个颜色的都涂。起点在能画的那块外面、起点就不该涂的答 0、
+    /// 不设错误码（`Window/be_flood`）
+    pub(crate) fn flood_fill(&self, a: &Arguments) -> Status {
+        const FLOODFILLBORDER: u32 = 0;
+        const FLOODFILLSURFACE: u32 = 1;
+        let Some(dc) = self.find_dc(a.get(0)) else { return Status(0) };
+        let (x, y) = (a.get(1) as u32 as i32, a.get(2) as u32 as i32);
+        let (color, kind) = (pixel(a.get(3) as u32), a.get(4) as u32);
+        if kind != FLOODFILLBORDER && kind != FLOODFILLSURFACE {
+            return Status(0);
+        }
+        let Some((target, (dx, dy), bounds)) = self.pixels_of(&dc) else { return Status(0) };
+        if is_empty(&bounds) {
+            return Status(0);
+        }
+        let pixels = self.read_pixels(target, bounds);
+        let mask = self.mask_of_dc(&dc);
+        let w = bounds.width();
+        let open = |x: i32, y: i32| {
+            let same = pixels[(y * w + x) as usize] & 0x00ff_ffff == color;
+            same == (kind == FLOODFILLSURFACE)
+                && mask.as_ref().is_none_or(|m| m.contains(x + bounds.left, y + bounds.top))
+        };
+        let start = (x.saturating_add(dx).saturating_sub(bounds.left), y.saturating_add(dy).saturating_sub(bounds.top));
+        let area = mix::flood(w, bounds.height(), start, open);
+        if area.is_empty() {
+            return Status(0);
+        }
+        let Some(brush) = self.inside_of(dc.brush, &dc) else { return Status(1) };
+        let area: Vec<Rect> = area.iter().map(|r| offset(r, bounds.left - dx, bounds.top - dy)).collect();
+        self.paint_rects(&dc, &area, &brush, 0xf0);
+        Status(1)
+    }
+}

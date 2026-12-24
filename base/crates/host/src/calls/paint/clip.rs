@@ -310,9 +310,13 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// 在 DC 上把区域（逻辑坐标）每个矩形照光栅操作涂一遍；裁剪照算
     pub(super) fn paint_region(&self, dc: &Dc, region: &Region, brush: &Brush, rop: u8) {
-        // 一块块画完再一起上屏
+        self.paint_rects(dc, region.rects(), brush, rop);
+    }
+
+    /// 几个矩形（逻辑坐标）各涂一遍，画完一起上屏
+    pub(super) fn paint_rects(&self, dc: &Dc, rects: &[Rect], brush: &Brush, rop: u8) {
         let quiet = Dc { painting: true, ..*dc };
-        for r in region.rects() {
+        for r in rects {
             self.brush_on(&quiet, *r, brush, rop);
         }
         if let Some((Target::Canvas(top), ..)) = self.pixels_of(dc).filter(|_| !dc.painting) {

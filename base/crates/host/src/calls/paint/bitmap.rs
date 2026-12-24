@@ -14,6 +14,7 @@ use base_nt::paint::{color, pixel, uses_pattern, uses_source};
 
 use super::*;
 
+mod blend;
 mod brush;
 mod font_files;
 mod glyph;
