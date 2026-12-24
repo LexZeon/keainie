@@ -24,7 +24,7 @@ say() { printf '%s\n' "$*"; }
 ok() { say "  过  $*"; good=$((good + 1)) all=$((all + 1)); }
 bad() { say "  没过 $*"; all=$((all + 1)); }
 
-work=$(mktemp -d)
+work=$(mktemp -d) || exit 1
 pid=
 trap '[ -n "$pid" ] && kill "$pid" 2>/dev/null; rm -rf "$work"' EXIT
 export KEAINIE_HOME=$work/home

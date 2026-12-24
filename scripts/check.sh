@@ -17,15 +17,14 @@ skip() {
     printf '\n== %s. 跳过：%s\n' "$step" "$1"
 }
 
-# zsh 写的构建脚本 shellcheck 不认，不查
+# 名单跟着 git 走：以前写 tools/*/*.sh，再深一层的文件夹就漏了。zsh 写的构建脚本 shellcheck 不认，不查
 shell_scripts=()
-for f in scripts/*.sh tools/*/*.sh; do
+while IFS= read -r f; do
     grep -q zsh < <(head -1 "$f") || shell_scripts+=("$f")
-done
+done < <(git ls-files '*.sh')
 
 ascii_check() {
     # macOS 自带的 bash 3.2 在 ASCII 环境下会把紧跟在变量后面的中文当成变量名的一部分
-    # 名单跟着 git 走：以前写 tools/*/*.sh，再深一层的文件夹就漏了
     git ls-files -z '*.sh' '.github/workflows/*.yml' |
         xargs -0 perl -ne 'if (/\$[A-Za-z_]\w*[^\x00-\x7f]/) { print "$ARGV:$.: $_"; $bad = 1 } close ARGV if eof; END { exit($bad ? 1 : 0) }'
 }
