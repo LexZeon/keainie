@@ -144,6 +144,8 @@ struct State {
     ended: bool,
     /// 连接断了：以后收、发都答它
     broken: Option<Status>,
+    /// 定了对面的数据报没人收，发的时候 Mac 说了，还没告诉程序：下一次收答 10054
+    unreachable: bool,
     /// SO_ERROR 答的
     error: Status,
     connected_at: Option<Instant>,
@@ -199,6 +201,7 @@ impl Socket {
                 write_shut: false,
                 ended: false,
                 broken: None,
+                unreachable: false,
                 error: Status::SUCCESS,
                 connected_at: connected.then(Instant::now),
                 reads: VecDeque::new(),
@@ -755,6 +758,9 @@ impl Socket {
         if let Some(status) = state.broken.filter(|_| stream) {
             return Some((status, 0));
         }
+        if !stream && std::mem::take(&mut state.unreachable) {
+            return Some((status::RESET, 0));
+        }
         let total: u64 = reading.buffers.iter().map(|b| u64::from(b.length)).sum();
         // 流套接字收 0 个字节：等到有东西可收才算完，不取走（Net/over_zero）
         if stream && total == 0 {
@@ -851,8 +857,10 @@ impl Socket {
             then_shut,
         };
         if state.writes.is_empty() {
+            let knew = state.unreachable;
             let tried = self.send_now(&mut state, stream, &mut writing);
             state.bound = true;
+            let news = state.unreachable && !knew;
             // 不阻塞的流套接字：发出去一部分也算成（文档「send function」）
             let tried = tried.or((nonblocking && writing.sent > 0).then_some((Status::SUCCESS, writing.sent)));
             if let Some((status, sent)) = tried {
@@ -860,7 +868,13 @@ impl Socket {
                     state.write_shut = true;
                     mac::shutdown(self.fd, libc::SHUT_WR);
                 }
-                return writing.request.finish(status, sent);
+                let status = writing.request.finish(status, sent);
+                if news {
+                    // 正等着收的、看着的马上知道
+                    drop(state);
+                    self.changed(0);
+                }
+                return status;
             }
         }
         if nonblocking {
@@ -910,6 +924,7 @@ impl Socket {
             _ => None,
         };
         let fd = beside.as_ref().map_or(self.fd, AsRawFd::as_raw_fd);
+        let mut again = false;
         if let Some(status) = state.broken.filter(|_| stream) {
             return Some((status, writing.sent));
         }
@@ -936,6 +951,12 @@ impl Socket {
                 }
                 Ok(None) => return None,
                 Err(status) if stream => return Some((state.break_with(status), writing.sent)),
+                // 前面发的没人收，Mac 这时才说，这一个没发出去；说过一次再发就成（量过）。Windows 每次都答发了，到收的时候
+                // 才说 10054（Net/udp_nobody）。它发几个没人收就说几次，Mac 隔一个才说一次，个数凑不齐，只记一个
+                Err(status::REFUSED) if !again => {
+                    again = true;
+                    state.unreachable = true;
+                }
                 Err(status) => return Some((status, writing.sent)),
             }
         }
@@ -1221,7 +1242,7 @@ impl Socket {
         } else if want & READS != 0 && state.broken.is_none() && !state.read_shut {
             let ready = mac::ready(self.fd, libc::POLLIN);
             if !stream {
-                found |= if ready & libc::POLLIN != 0 { flag::READ } else { 0 };
+                found |= if ready & libc::POLLIN != 0 || state.unreachable { flag::READ } else { 0 };
             } else if ready != 0 {
                 match mac::peek(self.fd) {
                     Ok(Some(true)) => found |= flag::READ,

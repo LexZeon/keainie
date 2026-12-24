@@ -323,6 +323,38 @@ fn a_datagram_socket_that_stopped_receiving_says_so() {
     assert_eq!(Call::new(8).receive(&unbound, false, 0), Status::INVALID_PARAMETER);
 }
 
+/// Net/udp_nobody：对面没人收，发照样每次都成，收的时候才说，正等着收的也说
+#[test]
+fn sending_to_nobody_succeeds_and_receiving_tells() {
+    let (client, gone) = (made(SOCK_DGRAM), made(SOCK_DGRAM));
+    let at = gone.bind(&LOCAL).unwrap();
+    drop(gone);
+    connect_to(&client, at, Call::new(0).request());
+    client.set_nonblocking(true).unwrap();
+    // Mac 隔一阵才说一次没人收：发到它说为止
+    let send_until = |what: &dyn Fn() -> bool| {
+        until(|| {
+            assert_eq!(sending(b"1234").send(&client, None), Status::SUCCESS);
+            std::thread::sleep(Duration::from_millis(10));
+            what()
+        })
+    };
+    send_until(&|| client.state().unreachable);
+    assert_eq!(seen(&client, flag::READ), flag::READ);
+    assert_eq!(Call::new(8).receive(&client, false, 0), status::RESET);
+    until(|| Call::new(8).receive(&client, false, 0) != status::RESET);
+    let mut call = Call::new(8);
+    assert_eq!(call.receive(&client, true, 0), Status::PENDING);
+    send_until(&|| call.done.is_set());
+    assert_eq!(call.end(), (status::RESET, 0));
+    let back = made(SOCK_DGRAM);
+    back.bind(&at).unwrap();
+    assert_eq!(sending(b"now").send(&client, None), Status::SUCCESS);
+    let mut call = Call::new(8);
+    call.receive(&back, true, 0);
+    assert_eq!(call.end(), (Status::SUCCESS, 3));
+}
+
 /// Net/udp_empty、udp_over_not_peer、udp_big
 #[test]
 fn datagrams_can_be_empty_and_go_to_someone_else_than_the_peer() {
