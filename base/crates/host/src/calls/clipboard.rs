@@ -189,7 +189,9 @@ where
     let weak = Arc::downgrade(calls);
     let _ = LOOK.set(Box::new(move || {
         if let Some(calls) = weak.upgrade().filter(|calls| calls.clipboard_is_watched()) {
-            if calls.clipboard.board().seen != pasteboard::change_count() {
+            // 先问 Mac 再拿锁：放完的那一刻 Mac 的主线程也要拿这把锁（[`Calls::publish`]），拿着锁等它就都不动了
+            let count = pasteboard::change_count();
+            if calls.clipboard.board().seen != count {
                 std::thread::sleep(LET_THEM_FINISH);
             }
             calls.clipboard_sync();
@@ -1049,6 +1051,21 @@ mod tests {
         let (formats, _) = seen(&["public.file-url", "public.utf8-plain-text", "public.tiff"]);
         assert_eq!(formats, [(Format::Number(CF_HDROP), ReadAs::Files)]);
         assert_eq!(seen(&["com.example.own"]), (vec![], false));
+    }
+
+    /// 问 Mac 的剪贴板要等 Mac 的主线程，主线程放完了要拿剪贴板的锁：一句里又拿锁又问 Mac 的，两边互相等，谁也不动
+    /// （连着复制 200 遍的程序碰上过）
+    #[test]
+    fn the_lock_is_not_held_while_asking_the_mac() {
+        let source = include_str!("clipboard.rs");
+        let code = source.split("#[cfg(test)]").next().unwrap();
+        let asks = ["change_count(", "contents(", "data(", "text(", "files(", "write("]
+            .map(|call| format!("pasteboard::{call}"));
+        assert!(asks.iter().any(|ask| code.contains(ask)));
+        for sentence in code.split([';', '{', '}']) {
+            let both = sentence.contains(".board()") && asks.iter().any(|ask| sentence.contains(ask));
+            assert!(!both, "先问 Mac，再拿锁：{sentence}");
+        }
     }
 
     #[test]
