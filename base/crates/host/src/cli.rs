@@ -40,7 +40,7 @@ fn start() -> Result<std::convert::Infallible, Box<dyn std::error::Error>> {
             error,
         };
         let inherited = launch.handles.clone();
-        let Err(error) = crate::run::run_in_ntdll(ntdll.as_ref(), exe.as_ref(), start, inherited, fds);
+        let Err(error) = crate::run::run_in_ntdll(ntdll.as_ref(), exe.as_ref(), start, inherited, fds, &launch.desktop);
         crate::child::report_failure(crate::child::status_of(&error));
         return Err(error.into());
     }
@@ -73,7 +73,7 @@ fn start() -> Result<std::convert::Infallible, Box<dyn std::error::Error>> {
         error: 0,
     };
     if in_ntdll {
-        match crate::run::run_in_ntdll(ntdll.as_ref(), exe.as_ref(), start, Vec::new(), Vec::new())? {}
+        match crate::run::run_in_ntdll(ntdll.as_ref(), exe.as_ref(), start, Vec::new(), Vec::new(), "")? {}
     }
     match crate::run::run(ntdll.as_ref(), exe.as_ref(), start)? {}
 }

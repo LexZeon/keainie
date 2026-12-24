@@ -61,6 +61,14 @@ const FILE: Class = Class { never_more: true, ..class("File", [0x12_0089, 0x12_0
 const JOB: Class = class("Job", [0x2_0004, 0x2_000B, 0x12_0000, 0x1F_003F]);
 const EVENT: Class = class("Event", [0x2_0001, 0x2_0002, 0x12_0000, 0x1F_0003]);
 
+/// 照文档「Desktop Security and Access Rights」「Window Station Security and Access Rights」
+fn user_class(kind: crate::winstation::Kind) -> Class {
+    match kind {
+        crate::winstation::Kind::Desktop => class("Desktop", [0x2_0041, 0x2_00BE, 0x2_0100, 0xF_01FF]),
+        crate::winstation::Kind::WindowStation => class("WindowStation", [0x2_0303, 0x2_001C, 0x2_0060, 0xF_037F]),
+    }
+}
+
 impl Class {
     pub fn of<H: Host>(object: &Object<H>) -> Class {
         match object {
@@ -75,11 +83,7 @@ impl Class {
             Object::Token(_) => class("Token", crate::token::GENERIC),
             Object::File(_) => FILE,
             Object::Key(_) => Class { never_more: true, ..class("Key", [0x2_0019, 0x2_0006, 0x2_0039, 0xF_003F]) },
-            // 照文档「Desktop Security and Access Rights」「Window Station Security and Access Rights」
-            Object::User(user) if user.kind() == crate::winstation::Kind::Desktop => {
-                class("Desktop", [0x2_0041, 0x2_00BE, 0x2_0100, 0xF_01FF])
-            }
-            Object::User(_) => class("WindowStation", [0x2_0303, 0x2_001C, 0x2_0060, 0xF_037F]),
+            Object::User(user) => user_class(user.kind()),
             // 这三种没问过：目录、链接照文档「ZwOpenDirectoryObject」「ZwOpenSymbolicLinkObject」的权限常数
             Object::Directory(_) => class("Directory", [0x2_0003, 0x2_000C, 0x2_0003, 0xF_000F]),
             Object::Link(_) => class("SymbolicLink", [0x2_0001, 0x2_0000, 0x2_0001, 0xF_0001]),
@@ -388,6 +392,10 @@ impl Secured {
     fn assign(&self, class: Class, given: Option<Given>) {
         self.set(given.map(|given| Arc::new(Descriptor::new(given, class))));
     }
+    /// 窗口站、桌面的：总有一份，没给的照默认的
+    pub(crate) fn assign_user(&self, kind: crate::winstation::Kind, given: Option<Given>) {
+        self.assign(user_class(kind), Some(given.unwrap_or_default()));
+    }
     /// 按名字打开、再建一次时要这些（换过了）给不给
     fn open(&self, access: u32) -> Result<(), Status> {
         self.get().map_or(Ok(()), |descriptor| descriptor.check(access))
@@ -426,6 +434,7 @@ impl<H: Host> Object<H> {
             Object::Mutant(mutant) => Some(&mutant.security),
             Object::Section(section) => Some(&section.security),
             Object::Job(job) => Some(&job.security),
+            Object::User(user) => Some(&user.security),
             _ => None,
         }
     }

@@ -11,3 +11,22 @@ XW/create_inside 在别的进程的窗口里建子窗口还没做
 XW/inside_rect 同上
 XW/set_parent 同上
 XW/parent_set_texts 借来的 user32 的 SetWindowText 对别的进程的窗口也发 WM_SETTEXT，真 Windows 不发、直接改字
+XS/sd_station 借来的 user32 的 GetUserObjectSecurity 是空壳，答一个空的描述符，不来问底座（底座这边对的，见 DS/station_kernel）
+XS/sd_desktop 同上
+XS/sd_given 同上；借来的 CreateDesktopW 也不把程序给的描述符交过来
+XS/sd_set 同上，SetUserObjectSecurity 也是空壳
+XS/sd_station_given 同 XS/sd_station
+DS/own 同 XS/sd_station（GetSecurityInfo 的 SE_WINDOW_OBJECT 走它）
+DS/station_window 同上
+DS/station_after 同上
+DS/station_no_read 同上
+DS/station_default 同上
+DS/desktop_window 同上
+DS/desktop_after 同上
+DS/desktop_label_is 同上
+DS/desktop_kernel 借来的 CreateDesktopW 不把程序给的描述符交过来，桌面用的是默认的
+XS/desktops_fresh 一个名字都没有时，借来的 user32 总要设错误码，真 Windows 不动它
+XS/desktops_named 同上
+XS/desktops_null 借来的 EnumDesktops(NULL) 换成进程的窗口站再问，真 Windows 列的是窗口站的名字
+DS/title_a0 代码页还没做：不是 ASCII 的字节换不过来
+DS/title_a1 同上

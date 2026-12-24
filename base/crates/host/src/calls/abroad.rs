@@ -177,6 +177,11 @@ pub(super) fn for_another<R>(f: impl FnOnce() -> R) -> (R, Option<u32>) {
     (done, FOR_ANOTHER.take().flatten())
 }
 
+/// 这条线程正在替别的进程跑一个调用
+pub(super) fn is_for_another() -> bool {
+    FOR_ANOTHER.get().is_some()
+}
+
 /// 正在替别的进程跑：这次设的错误码要带回去。不是的答 false
 pub(super) fn keep_error(code: u32) -> bool {
     let running = FOR_ANOTHER.get().is_some();
@@ -334,10 +339,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     /// 在别的进程里也找找（文档「FindWindowW」）：这边没找到、又没说从哪个往后找的时候。参数同 `NtUserFindWindowEx`
-    pub(super) fn find_abroad(&self, a: &Arguments) -> u32 {
+    pub(super) fn find_abroad(&self, a: &Arguments, desktop: u64) -> u32 {
         let Some(elsewhere) = self.abroad() else { return 0 };
         let kinds = [Kind::Value, Kind::Value, Kind::Text16, Kind::Text16, Kind::Value];
-        let Ok(parcel) = Parcel::pack(&kinds, &[a.get(0), 0, a.get(2), a.get(3), 0], &self.memory) else { return 0 };
+        let Ok(parcel) = Parcel::pack(&kinds, &[a.get(0), 0, a.get(2), a.get(3), desktop], &self.memory) else {
+            return 0;
+        };
         let found = |process: u32| elsewhere.run_in(process, FIND, &parcel, false).ok().map(|found| found.status.0);
         elsewhere.with_windows().into_iter().filter_map(found).find(|&hwnd| hwnd != 0).unwrap_or(0)
     }
@@ -354,13 +361,13 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     /// 别的进程的 `NtUserBuildHwndList` 列出来的，一个进程接着一个。`of` 是只问哪个进程
-    pub(super) fn list_abroad(&self, a: &Arguments, of: Option<u32>) -> Vec<u32> {
+    pub(super) fn list_abroad(&self, a: &Arguments, of: Option<u32>, desktop: u64) -> Vec<u32> {
         let Some(elsewhere) = self.abroad() else { return Vec::new() };
         let ask = |process: u32| -> Option<Vec<u32>> {
             let mut room = LIST_ROOM;
             // 窗口随时会多，照它说的格数多备一些再问；几次都不够就算了
             for _ in 0..4 {
-                let parcel = Parcel::listing([a.get(0), a.get(1), a.get(2), a.get(3), a.get(4)], room);
+                let parcel = Parcel::listing([0, a.get(1), a.get(2), desktop, a.get(4)], room);
                 let outcome = elsewhere.run_in(process, LIST, &parcel, false).ok()?;
                 let mut answers = outcome.answers.into_iter().map(|(_, bytes)| bytes);
                 let (list, need) = (answers.next()?, answers.next()?);

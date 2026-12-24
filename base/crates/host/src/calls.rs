@@ -22,7 +22,7 @@ use base_nt::space::{
     PAGE_READONLY, PAGE_READWRITE,
 };
 use base_nt::wait::{self, Delay, Wait};
-use base_nt::winstation::{self, UserObject};
+use base_nt::winstation;
 use base_nt::zone;
 use base_nt::{Host, Memory, Object, Status};
 use std::collections::BTreeMap;
@@ -150,6 +150,7 @@ pub(crate) mod clipboard;
 mod console;
 mod cursor;
 mod defwnd;
+mod desk;
 mod display_config;
 mod drag;
 mod enable;
@@ -195,6 +196,8 @@ mod parameters {
     pub const IMAGE_PATH: u64 = 0x60;
     pub const COMMAND_LINE: u64 = 0x70;
     pub const ENVIRONMENT: u64 = 0x80;
+    /// 窗口站和桌面（文档「STARTUPINFOW」的 lpDesktop）
+    pub const DESKTOP: u64 = 0xc0;
     pub const ENVIRONMENT_SIZE: u64 = 0x3f0;
     /// FLAGS 的最低位：里面的字符串指针已经是真地址；没有这一位时是从启动参数开头算的偏移（start/flags）
     pub const NORMALIZED: u32 = 1;
@@ -326,8 +329,8 @@ pub struct Calls<H: Host, P> {
     /// user32 交过来的回调表（窗口层，ADR 0214「后来」；[`Calls::client_procedures`]）
     client: std::sync::Mutex<Option<[u64; 4]>>,
     /// 进程的窗口站、线程的桌面的句柄：第一次问时放进句柄表，之后一直是这个（ADR 0214「后来」）
-    station: std::sync::OnceLock<Handle>,
-    desktop: std::sync::OnceLock<Handle>,
+    /// 进程的窗口站、线程的桌面（[`desk`]）
+    place: desk::Place,
     /// 全局原子表（ADR 0217）：先放在进程里，子进程看不到父进程加的
     atoms: base_nt::atom::Atoms,
     /// 窗口系统自己的原子表（ADR 0228）：窗口类、注册的窗口消息、注册的剪贴板格式共用，和全局原子表是两张（真 Windows 的 Window/class_atom_*）
@@ -611,8 +614,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             elsewhere: std::sync::OnceLock::new(),
             errand: std::sync::OnceLock::new(),
             client: std::sync::Mutex::new(None),
-            station: std::sync::OnceLock::new(),
-            desktop: std::sync::OnceLock::new(),
+            place: desk::Place::default(),
             atoms: base_nt::atom::Atoms::new(),
             user_atoms: base_nt::atom::Atoms::new(),
             classes: base_nt::class::Classes::new(),
@@ -666,6 +668,17 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 以后 `NtDuplicateObject` 的源、目标是别的进程时经它。只能设一次。
     pub fn set_elsewhere(&self, elsewhere: Box<dyn base_nt::duplicate::Elsewhere<H>>) {
         let _ = self.elsewhere.set(elsewhere);
+    }
+
+    /// 几个进程共用的表：有名字的对象（ADR 0288）、窗口站和桌面都放在里面
+    pub fn share_names(&self, shelf: &'static dyn base_nt::shared::Shelf) {
+        self.names.share_with(shelf);
+        self.place.catalog.share_with(shelf);
+    }
+
+    /// 子进程开始时：父进程说的窗口站和桌面（`窗口站\桌面`，空的是 WinSta0 的 Default）
+    pub fn start_on_desktop(&self, path: &str) {
+        self.place.start_on(path);
     }
 
     /// 以后窗口句柄的段向 `claim` 要（[`base_nt::window::Range`]），不和别的进程的重。要在开第一个窗口以前
@@ -879,6 +892,17 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             "NtUserGetProcessWindowStation" => Self::process_window_station,
             "NtUserGetThreadDesktop" => Self::thread_desktop,
             "NtUserGetObjectInformation" => Self::object_information,
+            "NtUserSetObjectInformation" => Self::set_object_information,
+            "NtUserCreateWindowStation" => Self::create_window_station,
+            "NtUserOpenWindowStation" => Self::open_window_station,
+            "NtUserCloseWindowStation" => Self::close_window_station,
+            "NtUserSetProcessWindowStation" => Self::set_process_window_station,
+            "NtUserCreateDesktopEx" => Self::create_desktop,
+            "NtUserOpenDesktop" => Self::open_desktop,
+            "NtUserOpenInputDesktop" => Self::open_input_desktop,
+            "NtUserCloseDesktop" => Self::close_desktop,
+            "NtUserSetThreadDesktop" => Self::set_thread_desktop,
+            "NtUserBuildNameList" => Self::build_name_list,
             "NtUserCallOneParam" => Self::call_one_param,
             "NtUserCreateMenu" => Self::create_menu,
             "NtUserCreatePopupMenu" => Self::create_popup_menu,
@@ -1300,6 +1324,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// 关一个句柄：程序自己关（`NtClose`），或者别的进程来关（[`crate::peer`]）
     pub(crate) fn close_handle(&self, handle: Handle) -> Status {
+        if self.place.holds(handle) {
+            return Status::HANDLE_NOT_CLOSABLE;
+        }
         self.handles.close(handle)
     }
 
@@ -2980,6 +3007,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// worker 表、user32 自己的地址（Wine 内部的约定，照 Wine 源码当线索；真 Windows 没有这个调用可问）。
     /// 底座先记下来，等要回调 user32 时用（[`Calls::client_procedures`]）；答成功。
     fn initialize_client_procedures(&self, a: &Arguments) -> Status {
+        if !self.check_desktop() {
+            return Status::PROCESS_IS_TERMINATING;
+        }
         let given = [a.get(0), a.get(1), a.get(2), a.get(3)];
         *self.client.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(given);
         self.register_builtin_classes(a.get(1));
@@ -3025,28 +3055,6 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// USER_DEFAULT_SCREEN_DPI）；底座还没有显示器这一层，先一律答 96，问哪个进程都一样。
     fn system_dpi_for_process(&self, _: &Arguments) -> Status {
         Status(96)
-    }
-
-    /// 进程的窗口站，答的是句柄本身（没有参数；文档「GetProcessWindowStation」：不要关它）。第一次问时放进句柄表，之后一直是这个。
-    /// 现在只有 WinSta0 一个（[`base_nt::winstation`]）
-    fn process_window_station(&self, _: &Arguments) -> Status {
-        let station = self.station.get_or_init(|| {
-            self.handles.insert(Object::User(UserObject::window_station()), winstation::WINSTA_ALL_ACCESS)
-        });
-        Status(*station as u32)
-    }
-
-    /// 线程的桌面，答的是句柄本身；参数是线程号（文档「GetThreadDesktop」）。现在只认调用的这条线程自己的号，
-    /// 都在 Default 上；别的线程号（同一个进程里别的线程也算）答空，以后做
-    fn thread_desktop(&self, a: &Arguments) -> Status {
-        let id = u64::from(a.get(0) as u32);
-        if !base_nt::thread::Thread::current().is_some_and(|me| me.id() == id) {
-            return Status(0);
-        }
-        let desktop = self
-            .desktop
-            .get_or_init(|| self.handles.insert(Object::User(UserObject::desktop()), winstation::DESKTOP_ALL_ACCESS));
-        Status(*desktop as u32)
     }
 
     /// Wine 私有的「一个调用按子号分好多用法」（对接 Wine，[`crate::wine`]）：参数是那种用法要的一个数、子号，答的是值本身。
@@ -3779,6 +3787,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             instance,
             menu: a.get(10),
             thread,
+            desktop: self.desktop_id(),
             text: Vec::new(),
             update: base_nt::paint::Update::default(),
             background: class.fields.background,
@@ -5075,7 +5084,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     /// 默认的窗口过程（文档「DefWindowProcW」）。做了的：
-    /// - WM_NCCREATE：照 CREATESTRUCT 里的标题设窗口的文字，答 TRUE（不答 TRUE 窗口就建不成）；A 版的标题还没换（要代码页）；
+    /// - WM_NCCREATE：照 CREATESTRUCT 里的标题设窗口的文字，答 TRUE（不答 TRUE 窗口就建不成）；A 版的照代码页换；
     /// - WM_NCCALCSIZE：窗口矩形换成客户区（[`base_nt::window::client_rect`]）。wParam 不是 0 时换 NCCALCSIZE_PARAMS 的第一个矩形，
     ///   两种都是 lParam 指着的第一个矩形（文档「WM_NCCALCSIZE」「NCCALCSIZE_PARAMS」）。
     ///
@@ -5218,10 +5227,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             }
             WM_NCCREATE => {
                 let mut bytes = [0u8; CREATE_STRUCT_SIZE];
-                if lparam != 0 && !ansi && self.memory.read(lparam, &mut bytes) {
+                if lparam != 0 && self.memory.read(lparam, &mut bytes) {
                     let name = CreateStruct::from_bytes(&bytes).map_or(0, |cs| cs.name);
                     if name >= 0x10000 {
-                        if let Some(text) = self.wide_z(name, 0x7fff) {
+                        let text = if ansi { self.ansi_z(name, 0x7fff) } else { self.wide_z(name, 0x7fff) };
+                        if let Some(text) = text {
                             self.windows.with(hwnd, |w| w.text = text);
                         }
                     }
@@ -5526,7 +5536,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             CALL_HWND_PARAM_GET_WINDOW_RELATIVE => {
                 let relation = a.get(1) as u32;
                 if a.get(0) as u32 == base_nt::window::DESKTOP {
-                    let top = self.windows.desktop_children(None);
+                    let top = self.windows.on_desktop(self.desktop_id());
                     return Status(if relation == base_nt::window::GW_CHILD {
                         top.first().copied().unwrap_or(0)
                     } else {
@@ -6037,7 +6047,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             return Some(window.clone());
         }
         let (style, mask, text) = self.windows.with(u64::from(hwnd), |w| (w.style, mac_style(w), w.text.clone()))?;
-        if style & WS_CHILD != 0 {
+        if style & WS_CHILD != 0 || !self.on_screen(hwnd.into()) {
             return None;
         }
         let (area, client) = self.mac_area(hwnd)?;
@@ -6959,6 +6969,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if target == me && !self.cbt_activate(hwnd, how) {
             return false;
         }
+        // 只有能显示的桌面上的窗口会是前台（`focus_there`）
+        if !self.on_screen(hwnd.into()) {
+            return true;
+        }
         if target == me {
             // 前台刚被别的线程拿走、那件事还没做的，先做完再拿回来：不然它晚到，把刚激活的又摘掉（`Window/focus_window`）
             self.catch_up_activation();
@@ -7286,7 +7300,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if !self.wine_checked.load(Ordering::Relaxed) {
             return Status::NOT_IMPLEMENTED;
         }
-        Status(self.input.foreground())
+        // 前台窗口在别的桌面上的（`focus_there`）答 0
+        let foreground = self.input.foreground();
+        let here = foreground != 0 && self.windows.with(foreground.into(), |w| w.desktop) == Some(self.desktop_id());
+        Status(if here { foreground } else { 0 })
     }
 
     /// `NtUserGetThreadState(种类)`（种类见 [`crate::wine::THREAD_STATE_FOCUS_WINDOW`] 那一组）：GetFocus、GetActiveWindow 答这条线程的；
@@ -7369,25 +7386,6 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             0 => Status(crate::wine::DPI_UNAWARE),
             set => Status(set),
         }
-    }
-
-    /// 文档「GetUserObjectInformationW」的 5 个参数：句柄、哪一类、放在哪、多大（字节）、要几个字节放在哪（可以不给）。
-    /// 答 BOOL。要的字节比给的多：写要几个，答 FALSE，什么都不放（文档的 lpnLengthNeeded）。不是窗口站、桌面的句柄，
-    /// 不认识的类：FALSE。失败时的 GetLastError 还没写（底座还不往 TEB 里写错误码，以后和别的窗口调用一起做）
-    fn object_information(&self, a: &Arguments) -> Status {
-        let object = match self.handles.get(a.handle(0)) {
-            Ok(Opened { object: Object::User(object), .. }) => object,
-            _ => return Status(0),
-        };
-        let Some(bytes) = object.information(a.get(1) as u32) else { return Status(0) };
-        let (at, length, needed_at) = (a.get(2), a.get(3) as u32 as usize, a.get(4));
-        if needed_at != 0 && !self.memory.write(needed_at, &(bytes.len() as u32).to_le_bytes()) {
-            return Status(0);
-        }
-        if bytes.len() > length || !self.memory.write(at, &bytes) {
-            return Status(0);
-        }
-        Status(1)
     }
 
     fn query_system_time(&self, a: &Arguments) -> Status {
@@ -8030,6 +8028,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             directory,
             command_line: text(COMMAND_LINE)?,
             environment,
+            desktop: self.place.for_child(Self::thread_id(), &text(DESKTOP)?),
             standard: [u64_at(STANDARD_INPUT), u64_at(STANDARD_OUTPUT), u64_at(STANDARD_ERROR)],
             handles: Vec::new(),
         })

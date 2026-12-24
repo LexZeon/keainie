@@ -29,6 +29,9 @@ pub enum SharedKind {
     Mutant = 4,
     /// 没有文件的 section（file mapping）：内存是宿主按 [`Record::serial`] 找的一块（[`crate::section::Source::shared`]）
     Section = 5,
+    /// 窗口站、桌面（[`crate::winstation`]）：只有名字，没有状态
+    WindowStation = 6,
+    Desktop = 7,
 }
 
 impl SharedKind {
@@ -39,6 +42,8 @@ impl SharedKind {
             3 => SharedKind::Semaphore,
             4 => SharedKind::Mutant,
             5 => SharedKind::Section,
+            6 => SharedKind::WindowStation,
+            7 => SharedKind::Desktop,
             _ => return None,
         })
     }
@@ -57,6 +62,11 @@ pub trait Shelf: Send + Sync {
     /// 建：名字已经有了，答原来的那一项和 true（种类不一样也答，调用的人比）；没有就照 `fresh` 建一项。
     /// 放不下（表满了、名字太长）答 None：这时只在这个进程里建，别的进程看不到
     fn create(&'static self, directory: u8, name: &[u16], ignore_case: bool, fresh: Fresh) -> Option<(Record, bool)>;
+    /// `directory` 里还有进程拿着的名字，照建的时候的写法。做不了的答空
+    fn names(&self, directory: u8) -> Vec<Vec<u16>> {
+        let _ = directory;
+        Vec::new()
+    }
     /// 照 `fresh` 建一项没有名字的：没名字的对象要交给别的进程时，状态搬到这里（[`crate::Event::share`] 这些）。按名字找不到它。
     /// 做不了、放不下的答 None
     fn nameless(&'static self, fresh: Fresh) -> Option<Record> {
@@ -360,6 +370,14 @@ pub(crate) mod tests {
             records.push(r);
             let i = records.len() - 1;
             Some((self.record(i, &records[i]), false))
+        }
+        fn names(&self, directory: u8) -> Vec<Vec<u16>> {
+            let records = self.store.records.lock().unwrap();
+            records
+                .iter()
+                .filter(|r| r.directory == directory && self.live(&r.holders))
+                .map(|r| r.name.clone())
+                .collect()
         }
         fn nameless(&'static self, fresh: Fresh) -> Option<Record> {
             // 目录号 0xff 没有人找；名字每次不一样，不会找到以前的

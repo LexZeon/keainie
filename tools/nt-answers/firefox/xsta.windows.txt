@@ -1,0 +1,102 @@
+答 XS/own WinSta0 Default same=1
+答 XS/own_flags 0
+答 XS/own_desktop_flags 0
+答 XS/station_about 0=0,0,87 1=1,c,0:0,0,1 2=1,0,0 3=1,1c,0:WindowStation 4=1,14,0 5=0,0,1 6=0,0,1 7=0,0,87 8=0,0,87
+答 XS/desktop_about 0=0,0,87 1=1,c,0:0,0,0 2=1,0,0 3=1,10,0:Desktop 4=1,14,0 5=1,4,0:20480 6=1,4,0:1 7=0,0,87 8=0,0,87
+答 XS/name_short 0 need=16 e=122
+答 XS/name_no_need 1 e=0
+答 XS/name_bad 0 e=777
+答 XS/name_event 0 e=1
+答 XS/name_narrow 1 WinSta0 need=8
+答 XS/stations 1 WinSta0
+答 XS/desktops 1 Default Winlogon
+答 XS/sd_station 1
+答 XS/sd_desktop 1
+答 XS/sd_need 0 need=1 e=122
+答 XS/create 1 e=0 Service-0x#-#$
+答 XS/create_again 1 e=0 Service-0x#-#$ same=0
+答 XS/create_only 0 e=183
+答 XS/close_station 1 e=0
+答 XS/close_station_twice 0 e=6
+答 XS/fresh_about 0=0,0,87 1=1,c,0:0,0,0 2=1,0,0 3=1,1c,0:WindowStation 4=1,0,0 5=0,0,1 6=0,0,1 7=0,0,87 8=0,0,87
+答 XS/create_named 1 e=0 KeainieSta
+答 XS/open_named 1 e=0 KeainieSta
+答 XS/open_missing 0 e=2
+答 XS/open_own 1 e=0 same=0 flags=1
+答 XS/create_slash 0 e=3
+答 XS/create_empty 1 e=0 Service-0x#-#$
+答 XS/stations_now named=1 fresh=1 own=1
+答 XS/desktops_fresh 0 e=777
+答 XS/desktops_named 0 e=777
+答 XS/desktop 1 e=0 KeainieDesk
+答 XS/desktop_new_about 0=0,0,87 1=1,c,0:0,0,0 2=1,0,0 3=1,10,0:Desktop 4=1,14,0 5=1,4,0:20480 6=1,4,0:0 7=0,0,87 8=0,0,87
+答 XS/desktop_again 1 e=777 KeainieDesk same=0
+答 XS/close_desktop 1 e=0
+答 XS/close_desktop_twice 0 e=6
+答 XS/desktop_missing 0 e=2
+答 XS/desktop_open 1 e=0 KeainieDesk flags=1
+答 XS/desktop_slash 0 e=161
+答 XS/desktop_null 0 e=6
+答 XS/desktop_empty 0 e=6
+答 XS/desktop_input 1 e=0 Default
+答 XS/desktops_now new=1 default=1
+答 XS/desktops_null 1 new=0
+答 XS/set_main 0 e=170 now=Default
+答 XS/set_thread 1 e=0 now=KeainieDesk same=1
+答 XS/window_there 1 mine=1
+答 XS/set_thread_with_window 0 e=170
+答 XS/find_from_there here=0 there=1
+答 XS/enum_from_there  there
+答 XS/focus_there fg=0 desk=1
+答 XS/windows_here here ok=1 e=0
+答 XS/windows_there there ok=1 e=0
+答 XS/windows_null here ok=1 e=0
+答 XS/find_across 0
+答 XS/find_ex_across 0
+答 XS/thread_windows  there
+答 XS/post_thread 1
+答 XS/desktop_of_thread KeainieDesk same=1
+答 XS/close_in_use 0 e=170
+答 XS/post_across 0
+答 XS/close_own 0 e=170
+答 XS/close_own_station 0 e=170
+答 XS/close_handle_station 0 e=6
+答 XS/child_plain station=WinSta0 desktop=Default flags=0,0
+答 XS/child_plain_window 1 here=1 there=0
+答 XS/run_plain 1 e=0 code=7
+答 XS/child_empty station=WinSta0 desktop=Default flags=0,0
+答 XS/child_empty_window 1 here=1 there=0
+答 XS/run_empty 1 e=0 code=7
+答 XS/child_named station=WinSta0 desktop=KeainieKeep flags=0,0
+答 XS/child_named_window 1 here=0 there=0
+答 XS/run_named 1 e=0 code=7
+答 XS/child_full station=WinSta0 desktop=KeainieKeep flags=0,0
+答 XS/child_full_window 1 here=0 there=0
+答 XS/run_full 1 e=0 code=7
+答 XS/child_case station=WinSta0 desktop=KeainieKeep flags=0,0
+答 XS/child_case_window 1 here=0 there=0
+答 XS/run_case 1 e=0 code=7
+答 XS/run_missing 1 e=0 code=c0000142
+答 XS/run_missing_station 1 e=0 code=c0000142
+答 XS/set_station 1 e=0 now=Service-0x#-#$ same=1 desk=Default
+答 XS/desktop_in_fresh 1 e=0 sbox
+答 XS/desktop_in_fresh_about 0=0,0,87 1=1,c,0:0,0,0 2=1,0,0 3=1,10,0:Desktop 4=1,0,0 5=1,4,0:768 6=1,4,0:0 7=0,0,87 8=0,0,87
+答 XS/desktop_not_here 0 e=2
+答 XS/close_current_station 0 e=170
+答 XS/set_back 1 e=0 now=WinSta0
+答 XS/set_bad 0 e=6
+答 XS/set_desktop 0 e=6
+答 XS/desktops_fresh_now 1 e=0 sbox
+答 XS/child_sandbox station=Service-0x#-#$ desktop=sbox flags=0,0
+答 XS/child_sandbox_window 1 here=0 there=0
+答 XS/run_sandbox 1 e=0 code=7
+答 XS/desktop_inherit 1
+答 XS/sd_given 1 D:(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;WD)(D;;DC;;;RC)
+答 XS/sd_set 1 e=0 D:(A;;CCLO;;;WD)
+答 XS/sd_station_given 1 D:(A;;0xf037f;;;WD)(D;;DC;;;RC)
+答 XS/set_flags 1 e=0 flags=1
+答 XS/set_flags_hook 1 now=1,1
+答 XS/set_name 0 e=87
+答 XS/desktop_gone 0 e=2
+答 XS/station_gone 0 e=2
+答 XS/end ok

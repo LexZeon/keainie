@@ -163,7 +163,7 @@ pub fn run(ntdll: &Path, exe: &Path, mut start: Start) -> Result<Infallible, Err
     let calls = Arc::new(Calls::<Mac, Current>::new(Current, MacPages::new()?));
     // 两个 BaseNamedObjects 里的事件、互斥体、信号量几个进程共用（ADR 0288）
     if let Some(shelf) = crate::shared::named() {
-        calls.names.share_with(shelf);
+        calls.share_names(shelf);
     }
     // Mac 窗口里的键盘鼠标由输入线程交给它（ADR 0272）；进程里只有这一个
     let weak = Arc::downgrade(&calls);
@@ -386,6 +386,7 @@ pub fn run_in_ntdll(
     mut start: Start,
     inherited: Vec<Inherited>,
     inherited_fds: Vec<OwnedFd>,
+    desktop: &str,
 ) -> Result<Infallible, Error> {
     let ntdll_path = ntdll.to_path_buf();
     let file = std::fs::read(exe).map_err(|e| Error::File(exe.to_path_buf(), e))?;
@@ -396,8 +397,9 @@ pub fn run_in_ntdll(
     let calls = Arc::new(Calls::<Mac, Current>::new(Current, MacPages::new()?));
     // 两个 BaseNamedObjects 里的事件、互斥体、信号量几个进程共用（ADR 0288）
     if let Some(shelf) = crate::shared::named() {
-        calls.names.share_with(shelf);
+        calls.share_names(shelf);
     }
+    calls.start_on_desktop(desktop);
     // Mac 窗口里的键盘鼠标由输入线程交给它（ADR 0272）；进程里只有这一个
     let weak = Arc::downgrade(&calls);
     crate::mac_input::set_sink(move |input| {

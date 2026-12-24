@@ -1,0 +1,22 @@
+答 DS/own station=1 desktop=1
+答 DS/station_window D:(A;;0xf037f;;;WD)(D;;DC;;;RC)
+答 DS/station_kernel D:(A;;0xf037f;;;WD)(D;;DC;;;RC)
+答 DS/desktop_window D:(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;WD)(D;;DC;;;RC)
+答 DS/desktop_kernel D:(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;WD)(D;;DC;;;RC)
+答 DS/station_set 0
+答 DS/station_after D:(A;;CCRC;;;WD)
+答 DS/desktop_set 0
+答 DS/desktop_after D:(A;;CCLORC;;;WD)
+答 DS/station_no_read error5
+答 DS/station_default 1
+答 DS/desktop_label 0
+答 DS/desktop_label_is 0 S:(ML;;NW;;;S-1-16-0)
+答 DS/title_a0 6 6 last=e9 u=e9 len=6 find=1
+答 DS/title_w0 6 6 last=e9 u=e9
+答 DS/title_a_on_w0 5 mixed
+答 DS/title_w_on_a0 5 mixed
+答 DS/title_a1 6 6 last=e9 u=e9 len=6 find=1
+答 DS/title_w1 6 6 last=e9 u=e9
+答 DS/title_a_on_w1 5 mixed
+答 DS/title_w_on_a1 5 mixed
+答 DS/end ok

@@ -3,13 +3,13 @@
 # 让火狐开出窗口时出的题：编好、在底座上跑，和真 Windows Server 2025 的答案（*.windows.txt，拿 tools/ask-windows/ask.sh 问的）一行行比。
 #   check.sh <keainie-base> <运行时的 ntdll.dll> [题名…]
 # 题：thr 新线程的 TLS 指针和小栈；leaf 自己生成的代码里出错；nccalc 自己画标题栏的窗口；xmem、xpart 对别的进程的内存做事；
-# xwin 别的进程的窗口；tzq 只有答案（它要改时区，底座上由 base_nt::zone 的单元测试照着对）。
+# xwin 别的进程的窗口；xsta 窗口站和桌面、desksd 它们的描述符（连同窗口过程就是 DefWindowProc 的窗口的标题）；tzq 只有答案（它要改时区，底座上由 base_nt::zone 的单元测试照着对）。
 # 还没做到一样的写在 not-yet.txt，跳过。
 set -u
 base=${1:?底座在哪} ntdll=${2:?ntdll.dll 在哪}; shift 2
 here=$(cd "$(dirname "$0")" && pwd); work=$(mktemp -d) || exit 1; trap 'rm -rf "${work:?}"' EXIT
-libs() { case $1 in nccalc | xwin) echo -lgdi32 -luser32 ;; esac; }
-[ $# -gt 0 ] || set -- thr leaf nccalc xmem xpart xwin
+libs() { case $1 in nccalc | xwin) echo -lgdi32 -luser32 ;; xsta | desksd) echo -luser32 -ladvapi32 ;; esac; }
+[ $# -gt 0 ] || set -- thr leaf nccalc xmem xpart xwin xsta desksd
 bad=0
 for name; do
     # shellcheck disable=SC2046

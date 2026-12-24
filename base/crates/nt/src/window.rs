@@ -383,6 +383,8 @@ pub struct Window {
     pub flashing: bool,
     /// 哪条线程建的
     pub thread: u64,
+    /// 在哪个桌面上（[`crate::winstation::UserObject::id`]，建它的线程的）
+    pub desktop: u64,
     /// 窗口的文字（标题），不带结尾的 0
     pub text: Vec<u16>,
     /// 还要画的地方（更新区域，客户区坐标，ADR 0277）：不是空的、窗口看得见时队列里有 WM_PAINT，UpdateWindow 当场发
@@ -577,9 +579,19 @@ impl Windows {
         self.listed(|w| w.thread == thread)
     }
 
-    /// 消息窗口，按 Z 序从上往下（FindWindowEx(HWND_MESSAGE, ...)）
-    pub fn message_windows(&self) -> Vec<u32> {
-        self.listed(|w| w.parent == 0 && w.message)
+    /// 同上，只要 `desktop` 这个桌面上的（`find_from_there`、`windows_there`）
+    pub fn on_desktop(&self, desktop: u64) -> Vec<u32> {
+        self.listed(|w| w.parent == 0 && !w.message && w.desktop == desktop)
+    }
+
+    /// `desktop` 上的消息窗口，按 Z 序从上往下（FindWindowEx(HWND_MESSAGE, ...)）
+    pub fn message_windows(&self, desktop: u64) -> Vec<u32> {
+        self.listed(|w| w.parent == 0 && w.message && w.desktop == desktop)
+    }
+
+    /// 线程 `thread` 有没有窗口
+    pub fn any_of(&self, thread: u64) -> bool {
+        !self.listed(|w| w.thread == thread).is_empty()
     }
 
     /// `parent` 下面所有的子孙，先序：一个子窗口、它的子孙、下一个子窗口（真 Windows 的 `Window/enum_child`）；给了线程只要它的
@@ -596,10 +608,11 @@ impl Windows {
 
     /// 和它同一层的（顶层窗口、消息窗口、同一个父窗口的子窗口），按 Z 序从上往下，连它自己
     pub fn siblings(&self, handle: u64) -> Vec<u32> {
-        let Some((parent, message)) = self.with(handle, |w| (w.parent, w.message)) else { return Vec::new() };
+        let place = self.with(handle, |w| (w.parent, w.message, w.desktop));
+        let Some((parent, message, desktop)) = place else { return Vec::new() };
         match parent {
-            0 if message => self.message_windows(),
-            0 => self.desktop_children(None),
+            0 if message => self.message_windows(desktop),
+            0 => self.on_desktop(desktop),
             _ => self.children(parent),
         }
     }
@@ -1141,6 +1154,7 @@ mod tests {
             owner: 0,
             instance: 0,
             menu: 0,
+            desktop: 0,
             thread: 1,
             text: Vec::new(),
             update: crate::paint::Update::default(),
@@ -1479,7 +1493,7 @@ mod tests {
         let other = windows.add(Window { thread: 2, ..plain() }).unwrap();
         assert_eq!(windows.desktop_children(None), vec![other, o, b, a]);
         assert_eq!(windows.desktop_children(Some(1)), vec![o, b, a]);
-        assert_eq!(windows.message_windows(), vec![m]);
+        assert_eq!(windows.message_windows(0), vec![m]);
         assert_eq!(windows.top_levels(1), vec![o, b, a]);
         assert_eq!(windows.children(a), vec![c1, c2]);
         assert_eq!(windows.descendants(a, None), vec![c1, g, c2]);

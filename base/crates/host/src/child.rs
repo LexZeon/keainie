@@ -48,6 +48,8 @@ pub struct Launch {
     pub directory: String,
     pub command_line: String,
     pub environment: Vec<String>,
+    /// 在哪个窗口站的哪个桌面上（`窗口站\桌面`）
+    pub desktop: String,
     /// 启动参数里的标准输入、输出、错误三个句柄号码（`RTL_USER_PROCESS_PARAMETERS` 的 hStdInput 这些）。
     /// 子进程里是继承来的句柄就用它，不是就照以前用 Mac 这边的标准输入输出（[`crate::run::run_in_ntdll`]）
     pub standard: [u64; 3],
@@ -71,7 +73,7 @@ pub struct Inherited {
 impl Launch {
     pub fn encode(&self) -> Vec<u8> {
         let mut out = Vec::new();
-        for text in [&self.image, &self.directory, &self.command_line] {
+        for text in [&self.image, &self.directory, &self.command_line, &self.desktop] {
             put(&mut out, text.as_bytes());
         }
         out.extend_from_slice(&(self.environment.len() as u32).to_le_bytes());
@@ -92,12 +94,13 @@ impl Launch {
     pub fn decode(bytes: &[u8]) -> Option<Launch> {
         let mut from = Parts { bytes, at: 0 };
         let (image, directory, command_line) = (from.text()?, from.text()?, from.text()?);
+        let desktop = from.text()?;
         let count = from.number()? as usize;
         let environment = (0..count).map(|_| from.text()).collect::<Option<Vec<String>>>()?;
         let standard = [from.wide()?, from.wide()?, from.wide()?];
         let count = from.number()? as usize;
         let handles = (0..count).map(|_| from.inherited()).collect::<Option<Vec<Inherited>>>()?;
-        let launch = Launch { image, directory, command_line, environment, standard, handles };
+        let launch = Launch { image, directory, command_line, environment, desktop, standard, handles };
         (from.at == bytes.len()).then_some(launch)
     }
 }
@@ -632,6 +635,7 @@ mod tests {
             directory: r"Z:\tmp\有 空格\".into(),
             command_line: "\"Z:\\tmp\\probe.exe\" spawn line \"two words\" 雪 \"\"".into(),
             environment: vec!["KEAINIE_SPAWN=雪".into(), "=C:=C:\\".into(), String::new()],
+            desktop: r"WinSta0\另一个".into(),
             standard: [0x1c, 0, 0xffff_ffff_ffff_fff4],
             handles: vec![
                 Inherited {

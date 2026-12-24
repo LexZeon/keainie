@@ -19,14 +19,15 @@ const NO_PARAM_THREAD_DETACH: u32 = 8;
 
 impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// NtUserBuildHwndList(桌面, 窗口, 要不要子孙, _, 线程号, 能放几格, 放在哪, 实际几格)：
-    /// - 窗口是 0（或者给了桌面）：桌面上的顶层窗口，给了线程号只要它的（线程号不存在的答空，真 Windows 的 `enum_thread` 的 bad_thread 答 TRUE）；
+    /// - 窗口是 0（或者给了桌面）：那个桌面上的顶层窗口，没给的是这条线程的桌面（xsta.c 的 `windows_there`、`windows_null`）；
+    ///   给了线程号只要它的，不管在哪个桌面上（`thread_windows`；线程号不存在的答空，真 Windows 的 `enum_thread` 的 bad_thread 答 TRUE）；
     /// - 给了窗口、要子孙：先序列出所有子孙；只给窗口：从它往后列它这一层的；桌面窗口本身：只有它。
     ///
     /// 最后一格放 HWND_BOTTOM；放不下答 STATUS_BUFFER_TOO_SMALL，告诉它要几格
     pub(super) fn build_hwnd_list(&self, a: &Arguments) -> Status {
         let (hwnd, children, thread) = (a.get(1), a.get(2) as u32 != 0, a.get(4) as u32);
         if let Some(process) = self.owner_abroad(hwnd).filter(|_| a.get(0) == 0) {
-            return self.give_list(a, &self.list_abroad(a, Some(process)));
+            return self.give_list(a, &self.list_abroad(a, Some(process), 0));
         }
         let thread = (thread != 0).then_some(u64::from(thread));
         let list = if a.get(0) != 0 || hwnd == 0 {
@@ -34,16 +35,22 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 Vec::new()
             } else {
                 // 整个桌面的：别的进程的接在后面（`enum`、`enum_thread`）。还没做：几个进程的窗口谁在上面
-                let mut all = self.windows.desktop_children(thread);
+                // 别的进程来问的，第 4 个参数是它要的那个桌面的号
+                let wanted = if abroad::is_for_another() { Some(a.get(3)) } else { self.desktop_of(a.handle(0)) };
+                let Some(desktop) = wanted else { return Status::INVALID_HANDLE };
+                let mut all = match thread {
+                    None => self.windows.on_desktop(desktop),
+                    thread => self.windows.desktop_children(thread),
+                };
                 if thread.is_none() || all.is_empty() {
-                    all.extend(self.list_abroad(a, None));
+                    all.extend(self.list_abroad(a, None, desktop));
                 }
                 all
             }
         } else if hwnd as u32 == DESKTOP {
             if children {
                 let mut all = Vec::new();
-                for top in self.windows.desktop_children(None) {
+                for top in self.windows.on_desktop(self.desktop_id()) {
                     if self.windows.with(u64::from(top), |w| thread.is_none_or(|t| w.thread == t)) == Some(true) {
                         all.push(top);
                     }
@@ -97,16 +104,18 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 类名和标题不分大小写、要整个一样；类名给的是整数原子（Buffer 比 0x10000 小）照原子找
     pub(super) fn find_window(&self, a: &Arguments) -> Status {
         let (parent, after) = (a.get(0), a.get(1));
+        // 只在这条线程的桌面上找（xsta.c 的 `find_from_there`）；别的进程来问的，第 5 个参数是它的桌面
+        let desktop = if abroad::is_for_another() { a.get(4) } else { self.desktop_id() };
         let list = match parent {
             // 从哪个往后找的只在它那一层（真 Windows 的 `Window/find_ex` 的 top_after_a：最后一个顶层窗口后面答 0，不接着找消息窗口）
             0 if after != 0 => self.windows.siblings(after),
             0 => {
-                let mut all = self.windows.desktop_children(None);
-                all.extend(self.windows.message_windows());
+                let mut all = self.windows.on_desktop(desktop);
+                all.extend(self.windows.message_windows(desktop));
                 all
             }
-            HWND_MESSAGE => self.windows.message_windows(),
-            p if p as u32 == DESKTOP => self.windows.desktop_children(None),
+            HWND_MESSAGE => self.windows.message_windows(desktop),
+            p if p as u32 == DESKTOP => self.windows.on_desktop(desktop),
             p => match self.windows.full(p) {
                 Some(p) => self.windows.children(p),
                 None => return Status(0),
@@ -152,7 +161,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         });
         // 这边没有的，别的进程里找（`find`、`find_message`）
         let everywhere = after == 0 && (parent == 0 || parent == HWND_MESSAGE || parent as u32 == DESKTOP);
-        Status(found.unwrap_or_else(|| if everywhere { self.find_abroad(a) } else { 0 }))
+        Status(found.unwrap_or_else(|| if everywhere { self.find_abroad(a, desktop) } else { 0 }))
     }
 
     /// NtUserCallNoParam(子号)：桌面窗口、对话框基本单位；别的每种说一次、答「还没做」
@@ -317,6 +326,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     pub(super) fn thread_detach(&self) {
         let me = Self::thread_id();
         self.pointer.forget_thread(me);
+        self.place.forget(me);
         // 建在别的线程窗口里的子窗口也收：留着的话，再给它发消息的人等一条已经没了的线程
         for top in self.windows.of_thread(me) {
             for child in self.windows.descendants(top, None).into_iter().rev() {

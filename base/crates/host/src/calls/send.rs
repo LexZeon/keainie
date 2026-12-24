@@ -311,7 +311,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// 发给所有顶层窗口（HWND_BROADCAST）的是哪些：这个进程里的顶层窗口，只收消息的不算（文档「SendMessageW」）
     pub(super) fn to_everyone(&self) -> Vec<u32> {
-        self.windows.desktop_children(None)
+        self.windows.on_desktop(self.desktop_id())
     }
 
     /// 文档「SendMessageTimeoutW」：第 5 个参数指着 `{ UINT 标志; UINT 等多久; DWORD_PTR 成没成 }`，答窗口过程答的。
