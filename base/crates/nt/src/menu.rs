@@ -444,6 +444,31 @@ fn destroy(slots: &mut [Slot], handle: u64, depth: usize) -> bool {
     true
 }
 
+/// 要窗口菜单（文档「GetSystemMenu」）时怎么办
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SystemMenu {
+    /// 答 0
+    None,
+    /// 答窗口已经有的那一份
+    Old,
+    /// 新建一份
+    Make,
+    /// 毁掉已经有的，答 0
+    Destroy,
+}
+
+/// 窗口有没有自己的一份（`has`）、样式里现在有没有 WS_SYSMENU（`style`）、是不是要还原（`revert`）。
+/// 样式只管要不要新建：已经有了的，WS_SYSMENU 去掉以后照样答它、照样还原得掉
+/// （真 Windows 的 tools/nt-answers/chromium/sysmenu.c：asked_removed、popup_removed、asked_removed_revert_alive）
+pub fn system_menu(has: bool, style: u32, revert: bool) -> SystemMenu {
+    match (has, revert) {
+        (true, true) => SystemMenu::Destroy,
+        (true, false) => SystemMenu::Old,
+        (false, false) if style & crate::window::WS_SYSMENU != 0 => SystemMenu::Make,
+        (false, _) => SystemMenu::None,
+    }
+}
+
 /// 从资源里装进来的窗口菜单改成真 Windows 的样子（Window/sysmenu_overlapped、sysmenu_noclose）：普通窗口的到「关闭」为止，
 /// 每项前面的小图标，分隔条是灰的；类带 CS_NOCLOSE 的去掉「关闭」和它上面的分隔条
 pub fn as_system_menu(menu: &mut Menu, mdi: bool, no_close: bool) {
@@ -1244,6 +1269,23 @@ mod tests {
         // 子菜单绕回自己也不会一直找下去
         let looped = |m: u64| (m == 5).then(|| vec![item(0, 5, 0)]);
         assert_eq!(command_path(5, 1, &looped), None);
+    }
+
+    /// 真 Windows 的 tools/nt-answers/chromium/sysmenu.c
+    #[test]
+    fn a_window_keeps_its_system_menu_when_the_style_goes() {
+        use crate::window::{WS_POPUP, WS_SYSMENU};
+        let full = WS_SYSMENU | 0x00CF_0000;
+        let bare = 0x00CF_0000 & !WS_SYSMENU;
+        assert_eq!(system_menu(false, full, false), SystemMenu::Make, "has：头一回要");
+        assert_eq!(system_menu(true, full, false), SystemMenu::Old, "以后每回都是它");
+        assert_eq!(system_menu(true, bare, false), SystemMenu::Old, "asked_removed：要过再去掉，还是它");
+        assert_eq!(system_menu(true, WS_POPUP, false), SystemMenu::Old, "popup_removed");
+        assert_eq!(system_menu(false, bare, false), SystemMenu::None, "born_bare、unasked_removed：没要过就没有");
+        assert_eq!(system_menu(true, bare, true), SystemMenu::Destroy, "asked_removed_revert_alive：还原照样毁掉它");
+        assert_eq!(system_menu(true, full, true), SystemMenu::Destroy);
+        assert_eq!(system_menu(false, full, true), SystemMenu::None, "没有的还原：答 0，不建");
+        assert_eq!(system_menu(false, bare, true), SystemMenu::None);
     }
 
     /// 真 Windows 的 Window/sysmenu_overlapped、sysmenu_noclose：从资源里来的后面多一条分隔、一项「关于」

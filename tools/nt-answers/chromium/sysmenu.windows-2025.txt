@@ -1,0 +1,33 @@
+SY/born_bare	none e=77
+SY/born_bare_revert	none e=77
+SY/born_bare_after	none e=77
+SY/bare_then_added	some n=7 close=1:0 e=77
+SY/has	first n=7 close=1:0
+SY/asked_removed_style_only	first n=7 close=1:0 e=77
+SY/asked_removed	first n=7 close=1:0 e=77
+SY/asked_removed_shown	first n=7 close=1:0 e=77
+SY/asked_removed_alive	1
+SY/asked_removed_revert	none e=77
+SY/asked_removed_revert_alive	0
+SY/asked_removed_after_revert	none e=77
+SY/asked_back	other n=7 close=1:0 e=77
+SY/asked_destroyed_alive	0
+SY/unasked_removed_style_only	none e=77
+SY/unasked_removed	none e=77
+SY/unasked_removed_shown	none e=77
+SY/unasked_removed_alive	-1
+SY/unasked_removed_revert	none e=77
+SY/unasked_removed_revert_alive	-1
+SY/unasked_removed_after_revert	none e=77
+SY/unasked_back	some n=7 close=1:0 e=77
+SY/unasked_destroyed_alive	-1
+SY/gray_while_bare	0
+SY/gray_while_bare_ask	first n=7 close=1:1 e=77
+SY/gray_then_back	first n=7 close=1:1 e=77
+SY/to_popup	first n=7 close=1:0 e=77
+SY/popup_has	first n=7 close=1:0
+SY/popup_removed	first n=7 close=1:0 e=77
+SY/noclose_has	first n=5 close=0:0
+SY/noclose_removed	first n=5 close=0:0 e=77
+SY/removed_sc_close	0
+SY/born_bare_sc_close	0

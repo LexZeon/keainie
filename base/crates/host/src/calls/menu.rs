@@ -440,23 +440,24 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     /// `NtUserGetSystemMenu(窗口, 还原)`（文档「GetSystemMenu」）：窗口自己的一份窗口菜单，头一回要时建，以后每回都是它；还原的把它
-    /// 毁掉、答 0。没有 WS_SYSMENU 的窗口答 0、错误码不动，窗口不在答 0、错误码 1400（Window/sysmenu_*）
+    /// 毁掉、答 0。没有 WS_SYSMENU 的窗口不建，答 0、错误码不动；建过以后样式去掉的照样答那一份（[`menu::system_menu`]：
+    /// 自己画标题栏的程序去掉样式以后，还拿「关闭」那一项灰没灰当作能不能关）。窗口不在答 0、错误码 1400（Window/sysmenu_*）
     pub(super) fn system_menu(&self, a: &Arguments) -> Status {
-        use base_nt::window::{WS_EX_MDICHILD, WS_SYSMENU};
+        use base_nt::window::WS_EX_MDICHILD;
+        use menu::SystemMenu;
         let found = self.windows.with(a.get(0), |w| (w.style, w.ex_style, w.system_menu, w.class, w.instance));
         let Some((style, ex_style, old, class, instance)) = found else {
             self.set_last_error(1400);
             return Status(0);
         };
-        if style & WS_SYSMENU == 0 {
-            return Status(0);
-        }
-        if a.get(1) as u32 != 0 {
-            drop_system_menu(&self.windows, &self.icons, a.get(0));
-            return Status(0);
-        }
-        if self.icons.is_menu(old) {
-            return wide(old);
+        match menu::system_menu(self.icons.is_menu(old), style, a.get(1) as u32 != 0) {
+            SystemMenu::None => return Status(0),
+            SystemMenu::Old => return wide(old),
+            SystemMenu::Destroy => {
+                drop_system_menu(&self.windows, &self.icons, a.get(0));
+                return Status(0);
+            }
+            SystemMenu::Make => {}
         }
         const CS_NOCLOSE: u32 = 0x200;
         let no_close = self.classes.by_atom(class, instance).is_some_and(|c| c.fields.style & CS_NOCLOSE != 0);
