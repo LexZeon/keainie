@@ -5,6 +5,7 @@
 //! - `shot <文件>`：看得见的顶层窗口照位置、照 Z 序叠成一张屏幕，存成 24 位 BMP；文件名里的 `%p` 换成进程号
 //! - `move <x> <y>`、`left|right|middle down|up <x> <y>`、`click|double|rclick <x> <y>`、`wheel <格>`（Windows 屏幕坐标）
 //! - `key <虚拟键，十六进制> [down|up]`（不给是按一下）；`text <可见的 ASCII 字>`；`wait <毫秒>`
+//! - `quit`：和点程序坞的「退出」一样
 //!
 //! 子进程和它的父进程用同一个文件夹，一条命令几个进程都看得见：没有看得见的窗口的子进程不理也不答；
 //! 有的话，子进程的 `shot` 存成 `<文件>.<进程号>.bmp`，不盖掉父进程的。
@@ -187,6 +188,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             }
             ["wait", ms] => {
                 std::thread::sleep(Duration::from_millis(ms.parse().ok()?));
+                String::new()
+            }
+            ["quit"] => {
+                deliver(MacInput::Quit { reason: base_nt::session::Reason::Quit });
                 String::new()
             }
             [] => String::new(),

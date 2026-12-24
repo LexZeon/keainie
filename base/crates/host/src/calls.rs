@@ -4266,11 +4266,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                     use base_nt::session::Reason;
                     match calls.end_session(reason) {
                         Some(true) => {
-                            calls.clipboard_leave();
                             // 只关这个程序的：程序收到了 WM_CLOSE，等它自己退（退了这条线程也就没了），到点还在就结束它
                             if reason == Reason::Quit {
                                 std::thread::sleep(END_SESSION_GRACE);
                             }
+                            // 等完了才动它的剪贴板：它收尾时销毁主人窗口，还要收 WM_RENDERALLFORMATS 把欠着的补上
+                            calls.clipboard_leave();
                             calls.this.exit(END_SESSION_EXIT)
                         }
                         // 注销、关机时 Mac 在等回话（NSTerminateLater）：不结束就说不（[`crate::cocoa::reply_terminate`]）
@@ -5863,7 +5864,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     /// DestroyWindow 做的事（ADR 0275），次序照真 Windows 2022、2025 的 `Window/destroy_tree`、`destroy_detail`、`destroy_hidden`：
-    /// 1. 顶层窗口先收一条 0x0090（文档里没有这个号，真 Windows 每次都发，wParam、lParam 都是 0；子窗口不发）；
+    /// 1. 先收一条 0x0090（文档里没有这个号，真 Windows 每次都发，wParam、lParam 都是 0；直接销毁子窗口也发，
+    ///    跟着父窗口没的不发，`Window/clip_child_window_alone_messages`）；
     /// 2. 看得见的先隐藏：[`Calls::place`] 带 SWP_HIDEWINDOW|SWP_NOACTIVATE|SWP_NOZORDER|SWP_NOMOVE|SWP_NOSIZE，子窗口不另外隐藏；
     /// 3. 它拥有的窗口一个个整个销毁，每个也从 1 做起（文档「DestroyWindow」：先销毁拥有的）；
     /// 4. 它是这条线程的活动窗口的，激活下一个（[`Calls::activate_next`]）；
@@ -5875,7 +5877,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 窗口过程在这中间又销毁它的，什么也不做（答 TRUE）。装了 WH_CBT 的最先问它，不让的答 false
     fn destroy(&self, hwnd: u32) -> bool {
         use base_nt::window::*;
-        /// 真 Windows 销毁顶层窗口时头一条（`Window/destroy_detail` 的 0090），文档没写
+        /// 真 Windows 销毁窗口时头一条（`Window/destroy_detail` 的 0090），文档没写
         const DESTROY_NOTICE: u32 = 0x0090;
         if !self.destroying.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(hwnd) {
             return true;
@@ -5887,13 +5889,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             done();
             return false;
         }
-        let Some((style, parent)) = self.windows.with(u64::from(hwnd), |w| (w.style, w.parent)) else {
+        let Some(style) = self.windows.with(u64::from(hwnd), |w| w.style) else {
             done();
             return true;
         };
-        if parent == 0 {
-            let _ = self.send(hwnd, DESTROY_NOTICE, 0, 0);
-        }
+        let _ = self.send(hwnd, DESTROY_NOTICE, 0, 0);
         self.clipboard_owner_leaves(hwnd);
         if style & WS_VISIBLE != 0 && self.windows.full(u64::from(hwnd)).is_some() {
             self.place(hwnd, 0, 0, 0, 0, 0, SWP_HIDEWINDOW | SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOMOVE | SWP_NOSIZE);
@@ -5913,10 +5913,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         true
     }
 
-    /// WM_DESTROY：先它，再往下每个子窗口
+    /// WM_DESTROY：先它，再往下每个子窗口。子窗口是剪贴板的主人的，它的 WM_DESTROY 前面先收 WM_RENDERALLFORMATS
+    /// （`Window/clip_child_window_messages`）
     fn send_destroy(&self, hwnd: u32) {
         let _ = self.send(hwnd, base_nt::window::WM_DESTROY, 0, 0);
         for child in self.windows.children(hwnd) {
+            self.clipboard_owner_leaves(child);
             self.send_destroy(child);
         }
     }

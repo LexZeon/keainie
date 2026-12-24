@@ -3055,3 +3055,22 @@ Window/un_scroll	-
 Window/un_twice	a:20 a:200(200,150)
 Window/un_destroy	a:20 a:200(200,150)
 Window/un_destroy_last	-
+Window/clip_desktop	 open=1,e48879 holder=1 again=0,e5 empty=1,e48879 owner=1 set=1,e0 later=0,e48879 close=1,e48879 owner=1 n=7 [ 1 8 16 7 13 2 17 ]e0 text=2:6400 dib=0,e0 empty=1,e48879 viewer=0,0 unhook=0,e48879 now=0 listen=5,e48879 stop=5,e48879
+Window/clip_child_window	 owner=0 n=6 [ 1 16 7 13 2 17 ]e0 text=11:61742074686520656e6400
+Window/clip_child_window_messages	 two:90,owner=0 two:2,owner=0 new:render_all(0,0,open=0)=1 new:2,owner=0 new:82,owner=0 two:82,owner=0
+Window/clip_child_window_alone	 owner=0 n=6 [ 1 16 7 13 2 17 ]e0 text=11:61742074686520656e6400
+Window/clip_child_window_alone_messages	 new:90,owner=1 new:render_all(0,0,open=0)=1 new:2,owner=0 new:82,owner=0
+Window/clip_message_window	 n=4 [ 1 16 7 13 ]e0
+Window/clip_message_window_messages	 new:90,owner=1 new:render_all(0,0,open=0)=1 new:2,owner=0 new:82,owner=0
+Window/clip_leave_none	 ready=1 exit=0 seq=1 holder=0 owner=0 n=5 [ 13 Keainie Probe Format 16 1 7 ]e0 unicode=6:708d864e0000 text=3:3f3f00 ours=1:05
+Window/clip_leave_none_messages	 one:destroy(0,0) two:update(5,0,sent=0)
+Window/clip_leave_window	 ready=1 exit=0 seq=1 holder=0 owner=0 n=5 [ 13 Keainie Probe Format 16 1 7 ]e0 unicode=6:708d864e0000 text=3:3f3f00 ours=1:05
+Window/clip_leave_window_messages	 one:destroy(0,0) two:update(5,0,sent=0)
+Window/clip_leave_kill	 ready=1 exit=0 seq=1 holder=0 owner=0 n=5 [ 13 Keainie Probe Format 16 1 7 ]e0 unicode=6:708d864e0000 text=3:3f3f00 ours=1:05
+Window/clip_leave_kill_messages	 one:destroy(0,0) two:update(5,0,sent=0)
+Window/clip_leave_add	 ready=1 exit=0 seq=1 holder=0 owner=1 n=5 [ 1 16 7 13 Keainie Probe Format ]e0 unicode=14:6200650066006f00 text=7:6265666f726500 ours=1:05
+Window/clip_leave_add_messages	 two:update(5,0,sent=0)
+Window/clip_leave_promised	 ready=1 exit=0 seq=1 holder=0 owner=0 n=2 [ Keainie Probe Format 16 ]e0 unicode=0: text=0: ours=1:05
+Window/clip_leave_promised_messages	 one:destroy(0,0) two:update(5,0,sent=0) two:update(2,0,sent=0)
+Window/clip_child_half	 ready=1 exit=0 n=7 [ 1 Keainie Probe Format 16 7 13 2 17 ]e0 unicode=10:630061006600e9000000 oem=5:6361668200 bitmap=0,e0 | ready=1 exit=0 n=5 [ 8 Keainie Probe Format 16 2 17 ]e0 bitmap=1,e0 v5=128:7c00000001000000010000000100200000000000 text=0,e1168
+Window/clip_broken_text	 half=8:610062003f000000 half_end=6:610062000000 half_middle=8:61003f002d4e0000 euro=8:6100ac2062000000 latin=10:6300610066003f000000 no_such=10:00e03f00f5f862000000 western=12:6100620081008d009d000000 japanese=14:6100fb308000f0f8f1f8f3f80000 japanese_end=6:6100fb300000 korean=12:61003f008000f7f83f000000 taiwan=12:61003f008000f8f83f000000 greek=12:6100f9f8faf8fbf881000000 thai=10:6100c1f8c5f881000000

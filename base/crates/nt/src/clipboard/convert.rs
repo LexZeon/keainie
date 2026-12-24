@@ -81,8 +81,12 @@ pub fn code_page(lcid: u32, oem: bool) -> u32 {
 const START_MARK: &str = "<!--StartFragment-->";
 const END_MARK: &str = "<!--EndFragment-->";
 
+const IS_UTF_8: &str = "<meta charset=\"utf-8\">";
+
 /// 「HTML Format」里的网页：说明里的 StartHTML 到 EndHTML，没有整页的（-1）给选中的那块；说明对不上的整个当网页。
-/// 没写编码的前面加一句是 UTF-8（这种格式总是 UTF-8），不然 Mac 的程序照 Latin-1 读，中文是乱的
+/// 最前面都加一句是 UTF-8：这种格式总是 UTF-8（文档「HTML Clipboard Format」），里面写的 gb2312 是原来那个网页的；
+/// 没写的 Mac 的程序照 Latin-1 读。写了两回编码的，头一回的算（HTML 标准「prescan a byte stream to determine its encoding」，
+/// AppKit 读网页也是这样，试过）
 pub fn mac_html(data: &[u8]) -> String {
     let data = &data[..data.iter().position(|&b| b == 0).unwrap_or(data.len())];
     let head = data.iter().position(|&b| b == b'<').unwrap_or(data.len());
@@ -97,10 +101,10 @@ pub fn mac_html(data: &[u8]) -> String {
     };
     let html = part("StartHTML", "EndHTML").or_else(|| part("StartFragment", "EndFragment")).unwrap_or(&data[head..]);
     let html = String::from_utf8_lossy(html);
-    if find_ignoring_case(&html, "charset").is_some() {
+    if html.starts_with(IS_UTF_8) {
         html.into_owned()
     } else {
-        format!("<meta charset=\"utf-8\">{html}")
+        format!("{IS_UTF_8}{html}")
     }
 }
 
@@ -202,6 +206,9 @@ pub fn from_bitmap(data: &[u8]) -> Option<Picture> {
     const HEAD: usize = 32;
     let word = |at: usize| Some(i32::from_le_bytes(data.get(at..at + 4)?.try_into().ok()?));
     let bpp = usize::from(u16::from_le_bytes(data.get(18..20)?.try_into().ok()?));
+    if !matches!(bpp, 1 | 16 | 24 | 32) {
+        return None;
+    }
     let (width, height) = (usize::try_from(word(4)?).ok()?, word(8)?.unsigned_abs() as usize);
     let pixels = width.checked_mul(height).filter(|&n| n > 0 && n <= 1 << 28)?;
     let stride = (width * bpp).div_ceil(16) * 2;
@@ -215,12 +222,11 @@ pub fn from_bitmap(data: &[u8]) -> Option<Picture> {
                     .iter()
                     .map(|c| dib::unpack(u32::from(u16::from_le_bytes(*c)), &[0xf800, 0x07e0, 0x001f])),
             ),
-            24 | 32 => out.extend(
+            _ => out.extend(
                 line.chunks_exact(bpp / 8)
                     .take(width)
                     .map(|c| u32::from(c[0]) | u32::from(c[1]) << 8 | u32::from(c[2]) << 16),
             ),
-            _ => return None,
         }
     }
     Some(Picture { width: width as u32, height: height as u32, pixels: out, alpha: false })
@@ -400,18 +406,26 @@ pub fn to_drop(paths: &[String]) -> Vec<u8> {
 pub enum RawName {
     Number(u32),
     Name(Vec<u16>),
+    /// 自动有的，从 `from` 换（[`super::Source::Made`]）：没有内容，看见的程序自己换
+    Made {
+        format: u32,
+        from: u32,
+    },
 }
 
 const RAW_NUMBER: &str = "org.keainie.windows-format.number.";
-const RAW_NAME: &str = "org.keainie.windows-format.name.";
-/// 和上面的一起放：列着的就是全部，自动有的不用再补（主人欠着没给就走了的，[`super::Clipboard::drop_owed`]）
-pub const RAW_WHOLE: &str = "org.keainie.windows-format.whole";
+/// 名字前面固定有个 n：点后面紧跟减号的，AppKit 说不是类型名，不收（「中文格式」「_x」「{GUID}」这些头一个字就要写成 `-xxxx`）
+const RAW_NAME: &str = "org.keainie.windows-format.name.n";
+const RAW_MADE: &str = "org.keainie.windows-format.made.";
+/// 和上面的一起放：在别的底座程序放的上面加的，没清空，主人还是主人（[`super::Clipboard::is_theirs`]）
+pub const RAW_ADDED: &str = "org.keainie.windows-format.added";
 
 impl RawName {
     /// 类型名只用字母、数字、点、减号（苹果文档「Uniform Type Identifiers Overview」）；名字里的字母数字照写，别的写成 `-` 加四位十六进制
     pub fn to_type(&self) -> String {
         match self {
             RawName::Number(number) => format!("{RAW_NUMBER}{number}"),
+            RawName::Made { format, from } => format!("{RAW_MADE}{format}.{from}"),
             RawName::Name(name) => {
                 let mut out = RAW_NAME.to_string();
                 for &unit in name {
@@ -429,6 +443,9 @@ impl RawName {
     pub fn from_type(kind: &str) -> Option<RawName> {
         if let Some(number) = kind.strip_prefix(RAW_NUMBER) {
             return number.parse().ok().map(RawName::Number);
+        }
+        if let Some((format, from)) = kind.strip_prefix(RAW_MADE).and_then(|rest| rest.split_once('.')) {
+            return Some(RawName::Made { format: format.parse().ok()?, from: from.parse().ok()? });
         }
         let mut rest = kind.strip_prefix(RAW_NAME)?.as_bytes();
         let mut name = Vec::new();
@@ -507,7 +524,10 @@ mod tests {
         assert_eq!(mac_html(fragment.as_bytes()), "<meta charset=\"utf-8\">xyz");
         assert_eq!(mac_html(b"StartHTML:900\r\nEndHTML:9999\r\n<b>a</b>\0zz"), "<meta charset=\"utf-8\"><b>a</b>");
         assert_eq!(mac_html(b"StartHTML:9\r\nEndHTML:3\r\n<b>a"), "<meta charset=\"utf-8\"><b>a");
-        assert_eq!(mac_html(b"<meta CHARSET=gbk>a"), "<meta CHARSET=gbk>a");
+        // 正文里有 charset 这个词的、写着原来那个网页的编码的，照样先说是 UTF-8；说过的不再说
+        assert_eq!(mac_html(b"<p>charset x</p>"), "<meta charset=\"utf-8\"><p>charset x</p>");
+        assert_eq!(mac_html(b"<meta CHARSET=gbk>a"), "<meta charset=\"utf-8\"><meta CHARSET=gbk>a");
+        assert_eq!(mac_html(b"<meta charset=\"utf-8\">a"), "<meta charset=\"utf-8\">a");
         assert_eq!(mac_html(b""), "<meta charset=\"utf-8\">");
         // 切在一个字中间也不坏
         mac_html("StartHTML:0000000040\r\nEndHTML:0000000041\r\n中".as_bytes());
@@ -584,6 +604,12 @@ mod tests {
         for bad in [head(1, 1, 32), head(-1, 1, 32), head(i32::MAX, i32::MIN, 32), head(1, 1, 7), Vec::new()] {
             assert_eq!(from_bitmap(&bad), None);
         }
+        // 位数是 0 的（把字体当 CF_BITMAP 放的就是这样）、不认的，像素给够了也不要
+        for bpp in [0, 2, 4, 8, 15, 48, 64, u16::MAX] {
+            let mut bad = head(2, 2, bpp);
+            bad.resize(1 << 16, 0);
+            assert_eq!(from_bitmap(&bad), None, "{bpp}");
+        }
     }
 
     #[test]
@@ -631,18 +657,23 @@ mod tests {
             RawName::Number(17),
             RawName::Name("HTML Format".encode_utf16().collect()),
             RawName::Name(vec![0x4e2d, 0x2e]),
+            RawName::Name("_x".encode_utf16().collect()),
+            RawName::Made { format: 13, from: 1 },
         ] {
             let kind = name.to_type();
             assert!(kind.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-'), "{kind}");
+            assert!(!kind.contains(".-"), "AppKit 不收：{kind}");
             assert_eq!(RawName::from_type(&kind), Some(name));
         }
-        assert_eq!(RawName::Name("A b".encode_utf16().collect()).to_type(), "org.keainie.windows-format.name.A-0020b");
+        assert_eq!(RawName::Name("A b".encode_utf16().collect()).to_type(), "org.keainie.windows-format.name.nA-0020b");
         for bad in [
             "public.html",
             RAW_NAME,
-            "org.keainie.windows-format.name.a-00",
-            "org.keainie.windows-format.name.-zzzz",
+            "org.keainie.windows-format.name.na-00",
+            "org.keainie.windows-format.name.n-zzzz",
             "org.keainie.windows-format.number.x",
+            "org.keainie.windows-format.made.13",
+            "org.keainie.windows-format.made.13.x",
         ] {
             assert_eq!(RawName::from_type(bad), None, "{bad}");
         }

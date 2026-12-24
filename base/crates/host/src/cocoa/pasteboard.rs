@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 //! Mac 的剪贴板（`NSPasteboard`）：看有哪些、读、写。都是 AppKit 公开的（`NSPasteboard.h`、`NSPasteboardItem.h`），在主线程上碰。
-//! 图用 ImageIO 读（`CGImageSource.h`），老代码页的字用 CoreFoundation 换（`CFStringEncodingExt.h`），都是公开的。
+//! 图用 ImageIO 读（`CGImageSource.h`），也是公开的。
 //!
 //! - 用哪块板（[`board`]）：只有真的开着窗口、不是在测试时才用用户的那块（`generalPasteboard`）；别的时候都是自己起名的
 //!   （`pasteboardWithName:`），一个 `KEAINIE_HOME` 一块：几个底座程序之间照样能复制粘贴，用户正复制着的东西不动。
@@ -93,14 +93,18 @@ fn with_board<R: Send + 'static>(f: impl FnOnce(&'static Runtime, Id) -> R + Sen
     };
     #[cfg(test)]
     {
+        // 正做着的事里又叫进来（要说好要了才给的时候）和真的主线程上一样当场做
         static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
-        let _one = ONE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        thread_local!(static INSIDE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
+        let outside = !INSIDE.replace(true);
+        let _one = outside.then(|| ONE.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
         let runtime = runtime()?;
         // 安全：new 和 drain 配对
         unsafe {
             let pool = object(runtime, super::class(runtime, c"NSAutoreleasePool"), c"new");
             let answer = work(runtime);
             object(runtime, pool, c"drain");
+            INSIDE.set(!outside);
             answer
         }
     }
@@ -272,6 +276,12 @@ pub fn write(offers: Vec<Offer>, files: Vec<PathBuf>, done: impl FnOnce(i64) + S
                 item
             };
             let set = send::<extern "C" fn(Id, Id, Id, Id) -> u8>(runtime);
+            // 类型名不合规矩的 AppKit 不收、答 NO：别的程序看不见这一种，要说出来
+            let put = |item: Id, how: &CStr, what: Id, kind: Id, name: &str| {
+                if set(item, sel(runtime, how), what, kind) == 0 {
+                    eprintln!("底座：Mac 的剪贴板不收「{name}」这一种，别的程序粘不到它");
+                }
+            };
             let mut first = None;
             if !offers.is_empty() {
                 let item = new_item();
@@ -279,13 +289,11 @@ pub fn write(offers: Vec<Offer>, files: Vec<PathBuf>, done: impl FnOnce(i64) + S
                 for offer in &offers {
                     let kind = string(runtime, &offer.kind);
                     match &offer.data {
-                        Some(data) => {
-                            set(item, sel(runtime, c"setData:forType:"), data_from(runtime, data), kind);
-                        }
+                        Some(data) => put(item, c"setData:forType:", data_from(runtime, data), kind, &offer.kind),
                         None => {
                             let kinds = with_object(runtime, class(runtime, c"NSArray"), c"arrayWithObject:", kind);
                             if let Some(provider) = provider(runtime) {
-                                set(item, sel(runtime, c"setDataProvider:forTypes:"), provider, kinds);
+                                put(item, c"setDataProvider:forTypes:", provider, kinds, &offer.kind);
                             }
                         }
                     }
@@ -302,7 +310,7 @@ pub fn write(offers: Vec<Offer>, files: Vec<PathBuf>, done: impl FnOnce(i64) + S
                 if !url.is_null() {
                     // 头一个文件和别的写法放在同一件里
                     let item = first.take().unwrap_or_else(new_item);
-                    set(item, sel(runtime, c"setString:forType:"), url, string(runtime, FILE));
+                    put(item, c"setString:forType:", url, string(runtime, FILE), FILE);
                 }
             }
             let items = send::<extern "C" fn(Id, Id) -> u64>(runtime)(array, sel(runtime, c"count"));
@@ -350,19 +358,30 @@ unsafe fn provider(runtime: &Runtime) -> Option<Id> {
     (made != 0).then_some(made as Id)
 }
 
-/// `pasteboard:item:provideDataForType:`：Mac 来要说好要了才给的一种
+/// `pasteboard:item:provideDataForType:`：Mac 来要说好要了才给的一种。等主人答的时候主线程照样做别的线程交来的事
+/// （[`crate::main_thread::serve_while`]），里头可能正好有一次 [`write`]：板一清空，AppKit 就放掉正在要的这一件。
+/// 所以自己先留一份，用完再放（没留的，主人那时又复制了一次就崩）
 extern "C" fn provide(_provider: Id, _selector: Id, _board: Id, item: Id, kind: Id) {
     let Some(runtime) = runtime() else { return };
-    // 安全：AppKit 在主线程上叫，给的是活着的 NSPasteboardItem、NSString
+    // 安全：AppKit 在主线程上叫，给的是活着的 NSPasteboardItem、NSString；retain 和 release 配对
     unsafe {
-        let Some(name) = text_of(runtime, kind) else { return };
-        let Some(data) = PROVIDE.get().and_then(|ask| ask(&name)) else { return };
-        send::<extern "C" fn(Id, Id, Id, Id) -> u8>(runtime)(
-            item,
-            sel(runtime, c"setData:forType:"),
-            data_from(runtime, &data),
-            kind,
-        );
+        for it in [item, kind] {
+            object(runtime, it, c"retain");
+        }
+        if let Some(name) = text_of(runtime, kind) {
+            if let Some(data) = PROVIDE.get().and_then(|ask| ask(&name)) {
+                // 这一件已经不在板上的答 NO，不要紧：那边再看就是新的
+                send::<extern "C" fn(Id, Id, Id, Id) -> u8>(runtime)(
+                    item,
+                    sel(runtime, c"setData:forType:"),
+                    data_from(runtime, &data),
+                    kind,
+                );
+            }
+        }
+        for it in [item, kind] {
+            object(runtime, it, c"release");
+        }
     }
 }
 
@@ -447,34 +466,6 @@ fn find(name: &CStr) -> Option<*mut c_void> {
     // 安全：名字以 0 结尾
     let found = unsafe { libc::dlsym(libc::RTLD_DEFAULT, name.as_ptr()) };
     (!found.is_null()).then_some(found)
-}
-
-/// 照 Windows 的代码页把字节换成字（文档「CFStringConvertWindowsCodepageToEncoding」「CFStringCreateWithBytes」）；
-/// 不认得的代码页、换不了的字节答 None
-pub fn decode(bytes: &[u8], code_page: u32) -> Option<String> {
-    type Encoding = unsafe extern "C" fn(u32) -> u32;
-    type Create = unsafe extern "C" fn(Id, *const u8, isize, u32, u8) -> Id;
-    const INVALID: u32 = u32::MAX;
-    let runtime = runtime()?;
-    // 安全：几个函数照 `CFString.h`、`CFStringEncodingExt.h`；CFString 就是 NSString（苹果文档说可以互换）
-    unsafe {
-        let encoding = std::mem::transmute::<*mut c_void, Encoding>(find(c"CFStringConvertWindowsCodepageToEncoding")?);
-        let create = std::mem::transmute::<*mut c_void, Create>(find(c"CFStringCreateWithBytes")?);
-        let release = std::mem::transmute::<*mut c_void, unsafe extern "C" fn(Id)>(find(c"CFRelease")?);
-        let encoding = encoding(code_page);
-        if encoding == INVALID {
-            return None;
-        }
-        let made = create(std::ptr::null_mut(), bytes.as_ptr(), bytes.len() as isize, encoding, 0);
-        if made.is_null() {
-            return None;
-        }
-        let made = Owned(made, release);
-        let pool = object(runtime, class(runtime, c"NSAutoreleasePool"), c"new");
-        let text = text_of(runtime, made.0);
-        object(runtime, pool, c"drain");
-        text
-    }
 }
 
 /// 读一张图（PNG、TIFF、JPEG……，ImageIO 认得的都行，几页的取头一页），换成 sRGB、没乘过透明度的
@@ -582,7 +573,15 @@ mod tests {
         let before = change_count().expect("AppKit 装得上");
         let raw = convert::RawName::Name("My Format".encode_utf16().collect()).to_type();
         let offer = |kind: &str, data: &[u8]| Offer { kind: kind.into(), data: Some(data.into()) };
-        set_provide(Box::new(|kind: &str| (kind == RTF).then(|| b"{\\rtf1 later}".to_vec())));
+        set_provide(Box::new(|kind: &str| match kind {
+            RTF => Some(b"{\\rtf1 later}".to_vec()),
+            // 主人答的时候又复制了一次
+            HTML => {
+                write(vec![Offer { kind: TEXT.into(), data: Some(b"again"[..].into()) }], Vec::new(), |_| ());
+                Some(b"too late".to_vec())
+            }
+            _ => None,
+        }));
         let told = Arc::new(Mutex::new(0));
         let tell = Arc::clone(&told);
         let files = vec![PathBuf::from("/tmp/图 1%.txt"), PathBuf::from("/tmp/b#?.txt")];
@@ -604,7 +603,20 @@ mod tests {
         assert_eq!(data(RTF).unwrap(), b"{\\rtf1 later}");
         assert_eq!(super::files(), files);
         assert_eq!(data("org.keainie.nothing"), None);
+        // 要的时候又换了一份：正在要的那一件没了，不能崩，板上是新的
+        write(vec![Offer { kind: HTML.into(), data: None }], Vec::new(), |_| ());
+        assert_eq!(data(HTML), None);
+        assert_eq!(text().as_deref(), Some("again"));
+        // 起名的格式叫什么都放得上去
+        let longest = "中".repeat(255);
+        for name in ["中文格式", "_x", "$x", "{0000010B}", " ", "-", "1a", &longest] {
+            let kind = convert::RawName::Name(name.encode_utf16().collect()).to_type();
+            write(vec![offer(&kind, b"x")], Vec::new(), |_| ());
+            assert_eq!(contents().unwrap().1, std::slice::from_ref(&kind), "{name}");
+            assert_eq!(data(&kind).as_deref(), Some(&b"x"[..]), "{name}");
+        }
         // 清空
+        let count = change_count().unwrap();
         let cleared = write(Vec::new(), Vec::new(), |_| ()).unwrap();
         assert!(cleared > count);
         assert_eq!(contents().unwrap(), (cleared, Vec::new()));
@@ -636,14 +648,5 @@ mod tests {
         }
         assert_eq!(picture(b"not a picture"), None);
         assert_eq!(picture(b""), None);
-    }
-
-    #[test]
-    fn old_code_pages_become_text() {
-        assert_eq!(decode(&[0xd6, 0xd0, 0xce, 0xc4], 936).as_deref(), Some("中文"));
-        assert_eq!(decode(&[b'c', 0xe9], 1252).as_deref(), Some("cé"));
-        assert_eq!(decode(&[0x82], 437).as_deref(), Some("é"));
-        assert_eq!(decode(b"", 1252).as_deref(), Some(""));
-        assert_eq!(decode(b"a", 77777), None);
     }
 }

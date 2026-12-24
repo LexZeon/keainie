@@ -417,6 +417,28 @@ static void probe_clipboard(void)
     UnregisterClassW(L"probe clipboard", NULL);
 }
 
+/* 没关上就走的（n：没给窗口打开；w：给了；k：硬结束；a：没清空、只加一种；p：还有说好要了才给的）；关上了、有的给了有的没给的
+ * （m：字给了、图没给；d：反过来） */
+static int clip_child_leaves(WCHAR what, HWND w, HANDLE ready)
+{
+    static const WCHAR words[] = {0x8d70, 0x4e86, 0};
+    static const BYTE dot[] = {40, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 32, 0, 0, 0, 0, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+                               0, 0, 0, 0, 0, 0, 0, 0, 1, 2, 3, 0};
+    UINT ours = RegisterClipboardFormatW(L"Keainie Probe Format");
+    cb_open(what == 'n' ? NULL : w);
+    if (what != 'a') EmptyClipboard();
+    if (what == 'm') SetClipboardData(CF_TEXT, cb_bytes("caf\xe9", 5));
+    else if (what == 'p' || what == 'd') SetClipboardData(CF_TEXT, NULL);
+    else if (what != 'a') SetClipboardData(CF_UNICODETEXT, cb_bytes(words, sizeof(words)));
+    if (what == 'm') SetClipboardData(CF_DIB, NULL);
+    if (what == 'd') SetClipboardData(CF_DIB, cb_bytes(dot, sizeof(dot)));
+    SetClipboardData(ours, cb_bytes("\5", 1));
+    if (what == 'm' || what == 'd') CloseClipboard();
+    if (ready) SetEvent(ready);
+    if (what == 'k') TerminateProcess(GetCurrentProcess(), 0);
+    ExitProcess(0);
+}
+
 /* 别的程序：另开一个自己，做一件事就走（--clip-child <做什么> <父进程号>） */
 static int clip_child(void)
 {
@@ -440,6 +462,7 @@ static int clip_child(void)
     RegisterClassW(&wc);
     w = CreateWindowW(L"probe clipboard child", L"new", WS_OVERLAPPEDWINDOW, 0, 0, 100, 100, NULL, NULL, NULL, NULL);
     cb_render = 1;
+    if (what && wcschr(L"nwkapmd", what)) return clip_child_leaves(what, w, ready);
     cb_open(what == 'h' ? NULL : w);
     if (what != 'h') {
         EmptyClipboard();
@@ -540,6 +563,8 @@ static DWORD CALLBACK cb_other_none(void *arg)
     out[3] = RemoveClipboardFormatListener(cb_one);
     return 0;
 }
+
+static void probe_clipboard_leaving(void);
 
 static void probe_clipboard_more(void)
 {
@@ -799,5 +824,170 @@ static void probe_clipboard_more(void)
     RemoveClipboardFormatListener(cb_two);
     DestroyWindow(cb_one);
     DestroyWindow(cb_two);
+    probe_clipboard_leaving();
 }
 
+/* 字里有换不了的字节：CF_LOCALE 说是哪种语言，看换成的 CF_UNICODETEXT */
+static void cb_broken(const char *name, LCID lcid, UINT format, const char *text, int size)
+{
+    cb_open(cb_one);
+    EmptyClipboard();
+    SetClipboardData(CF_LOCALE, cb_bytes(&lcid, 4));
+    SetClipboardData(format, cb_bytes(text, size));
+    CloseClipboard();
+    cb_open(cb_one);
+    cb_hex(name, CF_UNICODETEXT, 32);
+    CloseClipboard();
+}
+
+/* 桌面窗口、子窗口、只收消息的窗口当主人；走的时候剪贴板还开着；主人给了一半就走；换不了的字节 */
+static void probe_clipboard_leaving(void)
+{
+    static const char *const leave[] = {"none", "window", "kill", "add", "promised"};
+    static const char *const modes[] = {"n", "w", "k", "a", "p"};
+    HWND desktop = GetDesktopWindow(), top, child, was;
+    HANDLE process;
+    char name[48];
+    DWORD seq;
+    int i;
+
+    cb_one = CreateWindowW(L"probe clipboard", L"one", WS_OVERLAPPEDWINDOW, 0, 0, 100, 100, NULL, NULL, NULL, NULL);
+    cb_two = CreateWindowW(L"probe clipboard", L"two", WS_OVERLAPPEDWINDOW, 0, 0, 100, 100, NULL, NULL, NULL, NULL);
+    printf("Window/clip_desktop\t");
+    CB_TRY("open", OpenClipboard(desktop));
+    printf(" holder=%d", GetOpenClipboardWindow() == desktop);
+    CB_TRY("again", OpenClipboard(NULL));
+    CB_TRY("empty", EmptyClipboard());
+    printf(" owner=%d", GetClipboardOwner() == desktop);
+    CB_TRY("set", SetClipboardData(CF_TEXT, cb_bytes("d", 2)) != NULL);
+    CB_TRY("later", SetClipboardData(CF_DIB, NULL) != NULL);
+    CB_TRY("close", CloseClipboard());
+    printf(" owner=%d", GetClipboardOwner() == desktop);
+    cb_open(cb_one);
+    cb_formats();
+    cb_hex("text", CF_TEXT, 8);
+    CB_TRY("dib", GetClipboardData(CF_DIB) != NULL);
+    CB_TRY("empty", EmptyClipboard());
+    CloseClipboard();
+    was = SetClipboardViewer(desktop);
+    printf(" viewer=%d,%d", was != NULL, GetClipboardViewer() == desktop);
+    CB_TRY("unhook", ChangeClipboardChain(desktop, NULL));
+    printf(" now=%d", GetClipboardViewer() != NULL);
+    CB_TRY("listen", AddClipboardFormatListener(desktop));
+    CB_TRY("stop", RemoveClipboardFormatListener(desktop));
+    printf("\n");
+    cb_log[0] = 0;
+
+    /* 主人是子窗口：跟着父窗口（two）没的、自己单独没的 */
+    for (i = 0; i < 2; i++) {
+        top = CreateWindowW(L"probe clipboard", L"two", WS_OVERLAPPEDWINDOW, 0, 0, 100, 100, NULL, NULL, NULL, NULL);
+        child = CreateWindowW(L"probe clipboard", L"new", WS_CHILD | WS_VISIBLE, 0, 0, 50, 50, top, NULL, NULL, NULL);
+        was = cb_two;
+        cb_two = top;
+        cb_open(child);
+        EmptyClipboard();
+        SetClipboardData(CF_TEXT, NULL);
+        SetClipboardData(CF_DIB, NULL);
+        CloseClipboard();
+        cb_pump();
+        cb_log[0] = 0;
+        cb_dying = cb_render = 1;
+        DestroyWindow(i ? child : top);
+        cb_dying = cb_render = 0;
+        printf("Window/clip_child_window%s\t owner=%d", i ? "_alone" : "", GetClipboardOwner() != NULL);
+        cb_open(cb_one);
+        cb_formats();
+        cb_hex("text", CF_TEXT, 16);
+        CloseClipboard();
+        printf("\n");
+        cb_messages(i ? "child_window_alone_messages" : "child_window_messages");
+        if (i) DestroyWindow(top);
+        cb_two = was;
+    }
+    /* 主人是只收消息的窗口 */
+    child = CreateWindowW(L"probe clipboard", L"new", 0, 0, 0, 0, 0, HWND_MESSAGE, NULL, NULL, NULL);
+    cb_open(child);
+    EmptyClipboard();
+    SetClipboardData(CF_TEXT, NULL);
+    CloseClipboard();
+    cb_pump();
+    cb_log[0] = 0;
+    cb_dying = cb_render = 1;
+    DestroyWindow(child);
+    cb_dying = cb_render = 0;
+    printf("Window/clip_message_window\t");
+    cb_open(cb_one);
+    cb_formats();
+    CloseClipboard();
+    printf("\n");
+    cb_messages("message_window_messages");
+
+    /* 别的程序开着剪贴板就走了：放的还在不在 */
+    for (i = 0; i < 5; i++) {
+        cb_open(cb_one);
+        EmptyClipboard();
+        SetClipboardData(CF_TEXT, cb_bytes("before", 7));
+        CloseClipboard();
+        AddClipboardFormatListener(cb_two);
+        cb_pump();
+        cb_log[0] = 0;
+        seq = GetClipboardSequenceNumber();
+        printf("Window/clip_leave_%s\t", leave[i]);
+        process = cb_start(modes[i]);
+        if (process) cb_finish(process);
+        printf(" seq=%d", GetClipboardSequenceNumber() != seq);
+        printf(" holder=%d owner=%d", GetOpenClipboardWindow() != NULL, GetClipboardOwner() != NULL);
+        cb_open(cb_one);
+        cb_formats();
+        cb_hex("unicode", CF_UNICODETEXT, 8);
+        cb_hex("text", CF_TEXT, 8);
+        cb_hex("ours", RegisterClipboardFormatW(L"Keainie Probe Format"), 8);
+        CloseClipboard();
+        printf("\n");
+        sprintf(name, "leave_%s_messages", leave[i]);
+        cb_messages(name);
+        RemoveClipboardFormatListener(cb_two);
+    }
+
+    /* 别的程序给了一半就走：给了的还能换出别的几种 */
+    printf("Window/clip_child_half\t");
+    process = cb_start("m");
+    if (process) cb_finish(process);
+    cb_open(cb_one);
+    cb_formats();
+    cb_hex("unicode", CF_UNICODETEXT, 16);
+    cb_hex("oem", CF_OEMTEXT, 16);
+    CB_TRY("bitmap", GetClipboardData(CF_BITMAP) != NULL);
+    CloseClipboard();
+    printf(" |");
+    process = cb_start("d");
+    if (process) cb_finish(process);
+    cb_open(cb_one);
+    cb_formats();
+    CB_TRY("bitmap", GetClipboardData(CF_BITMAP) != NULL);
+    cb_hex("v5", CF_DIBV5, 20);
+    CB_TRY("text", GetClipboardData(CF_TEXT) != NULL);
+    CloseClipboard();
+    printf("\n");
+
+    printf("Window/clip_broken_text\t");
+    cb_broken("half", 0x804, CF_TEXT, "ab\xd6", 4);
+    cb_broken("half_end", 0x804, CF_TEXT, "ab\xd6", 3);
+    cb_broken("half_middle", 0x804, CF_TEXT, "a\xd6\x20\xd6\xd0", 6);
+    cb_broken("euro", 0x804, CF_TEXT, "a\x80""b", 4);
+    cb_broken("latin", 0x804, CF_TEXT, "caf\xe9", 5);
+    cb_broken("no_such", 0x804, CF_TEXT, "\xaa\xa1\xa1\x7f\xff""b", 7);
+    cb_broken("western", 0x409, CF_TEXT, "ab\x81\x8d\x9d", 6);
+    cb_broken("japanese", 0x411, CF_TEXT, "a\x81\x20\x80\xa0\xfd\xff", 8);
+    cb_broken("japanese_end", 0x411, CF_TEXT, "a\x81", 3);
+    cb_broken("korean", 0x412, CF_TEXT, "a\x81\x20\x80\xff\xb0", 7);
+    cb_broken("taiwan", 0x404, CF_TEXT, "a\x81\x20\x80\xff\xa4", 7);
+    cb_broken("greek", 0x408, CF_TEXT, "a\xaa\xd2\xff\x81", 6);
+    cb_broken("thai", 0x41e, CF_TEXT, "a\xdb\xfc\x81", 5);
+    printf("\n");
+    cb_open(cb_one);
+    EmptyClipboard();
+    CloseClipboard();
+    DestroyWindow(cb_one);
+    DestroyWindow(cb_two);
+}

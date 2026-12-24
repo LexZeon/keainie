@@ -62,7 +62,7 @@ pub enum Source {
     Late,
     /// Mac 的剪贴板上的，程序要了才去读
     Mac,
-    /// 自动有的，从这一种换：程序要了才换
+    /// 自动有的，从这一种换：程序要了才换。那一种没了的还列着、拿不到（`clip_owing`）
     Made(u32),
     /// 字自动带的语言（CF_LOCALE）
     Locale,
@@ -115,8 +115,8 @@ pub struct Clipboard {
     serial: u32,
     /// 这次打开以后清空过、放过
     changed: bool,
-    /// 列着的就是全部：主人欠着没给就走了，自动有的不能照剩下的重算（[`Clipboard::drop_owed`]）
-    whole: bool,
+    /// 是别的底座程序清空了再放的，这个程序至多往上加（[`Clipboard::replace`]）
+    theirs: bool,
     /// 正在问主人要的几种：主人没打开剪贴板也能放（文档「WM_RENDERFORMAT」：不要打开）。
     /// 程序自己来要、Mac 的程序来要可能碰在一起，所以能有几个
     asked: Vec<u32>,
@@ -191,8 +191,9 @@ impl Clipboard {
             if family.iter().any(|(format, _)| is_text(*format)) && !self.has(CF_LOCALE) {
                 self.push(CF_LOCALE, Source::Locale, Some(lcid.to_le_bytes().into()), 0);
             }
-            // 从原来就有的换，不从刚补上的换
-            let real: Vec<u32> = self.entries.iter().map(|e| e.format).collect();
+            // 从真有的换，不从刚补上的换：主人走了剩下的（`clip_owing` 的 2、17）互相换，就没完没了
+            let real = self.entries.iter().filter(|e| !matches!(e.source, Source::Made(_)));
+            let real: Vec<u32> = real.map(|e| e.format).collect();
             for (format, sources) in family {
                 if let Some(from) = sources.iter().find(|from| real.contains(from)).filter(|_| !self.has(*format)) {
                     self.push(*format, Source::Made(*from), None, 0);
@@ -214,12 +215,16 @@ impl Clipboard {
         self.owner = self.open_window();
         self.clear();
         self.sequence = self.sequence.wrapping_add(1);
-        self.changed = true;
+        (self.changed, self.theirs) = (true, false);
         Ok(())
     }
 
+    /// 底下是别的底座程序放的，这个程序没清空：放上去以后主人还是那边的（`clip_no_empty`、`clip_leave_add` 的 owner）
+    pub fn is_theirs(&self) -> bool {
+        self.theirs
+    }
+
     fn clear(&mut self) {
-        self.whole = false;
         let handles = self.entries.drain(..).filter(|e| e.handle != 0).map(|e| (e.format, e.handle));
         self.stale.extend(handles);
     }
@@ -325,9 +330,9 @@ impl Clipboard {
         self.stale.push((format, handle));
     }
 
-    /// 主人知道别的程序清空了剪贴板：不再是主人
-    pub fn lose_owner(&mut self) {
-        self.owner = 0;
+    /// 别的程序清空了剪贴板：不再有主人。答原来的，没有是 0
+    pub fn lose_owner(&mut self) -> u32 {
+        std::mem::take(&mut self.owner)
     }
 
     /// 从 Mac 读来的：内容还是那一份（`serial`）才收
@@ -385,22 +390,28 @@ impl Clipboard {
         self.sequence.max(1)
     }
 
-    /// 别的程序换了剪贴板：`formats` 是新的，照次序，内容都还在 Mac 的剪贴板上。自动有的照补（`clip_child_text`：别的程序放两种，
-    /// 看见五种），语言是 `lcid`；已经补过的（[`Clipboard::drop_owed`] 以后剩下的）给 None。
-    /// 答原来的主人（要收 WM_DESTROYCLIPBOARD），没有是 0
-    pub fn replace(&mut self, formats: &[u32], lcid: Option<u32>) -> u32 {
+    /// 别的程序换了剪贴板：`formats` 是新的，照次序，内容都还在 Mac 的剪贴板上；带着「从哪种换」的是那边已经补好的自动有的。
+    /// 没补过的（Mac 的程序放的）在这里补，语言是 `lcid`；别的底座程序放的已经是全部，给 None：主人欠着没给就走了的，
+    /// 照剩下的重算会多出来（`clip_child_late`）
+    pub fn replace(&mut self, formats: &[(u32, Option<u32>)], lcid: Option<u32>) {
         self.clear();
         self.sequence = self.sequence.wrapping_add(1);
-        for &format in formats {
+        for &(format, from) in formats {
             if !self.has(format) {
-                self.push(format, Source::Mac, None, 0);
+                self.push(format, from.map_or(Source::Mac, Source::Made), None, 0);
             }
         }
-        match lcid {
-            Some(lcid) => self.complete(lcid),
-            None => self.whole = true,
+        self.theirs = lcid.is_none();
+        if let Some(lcid) = lcid {
+            self.complete(lcid);
         }
-        std::mem::take(&mut self.owner)
+    }
+
+    /// 进程要走了：开着的替它关上，放的都还在（`clip_leave_none`、`clip_leave_window`、`clip_leave_kill`、`clip_leave_add`）；
+    /// 欠着没给的没了（`clip_leave_promised`、`clip_child_late`）。答：关上的改过没有，去掉了欠着的没有
+    pub fn leave(&mut self, lcid: u32) -> (bool, bool) {
+        let changed = self.open.is_some_and(|open| self.close(open.thread, lcid) == Ok(true));
+        (changed, self.drop_owed())
     }
 
     /// 主人没了（窗口销毁了、进程要走了）：欠着没给的不要了，从它们换的字也不要了；自动补的语言、图还列着、拿不到内容
@@ -418,13 +429,7 @@ impl Clipboard {
             _ => true,
         });
         self.sequence = self.sequence.wrapping_add(1);
-        self.whole = true;
         true
-    }
-
-    /// 列着的就是全部，别的底座程序看时不要再补
-    pub fn is_whole(&self) -> bool {
-        self.whole
     }
 
     /// 窗口没了：开着的关上（`clip_left_open`）、不再盯着（`clip_all_gone`）。答开着的是不是它
@@ -667,6 +672,36 @@ mod tests {
         assert_eq!(c.get(ME, 8), Err(1168));
         assert!(!c.drop_owed());
         assert_eq!(c.sequence() - start, 1);
+        // 再往上加一种、关上：剩下的 2、17 都是从没了的 8 换的，不能互相换（那样要一种就没完没了）
+        put(&mut c, 0x200, b"more", 5).unwrap();
+        c.close(ME, LCID).unwrap();
+        c.open(1, ME).unwrap();
+        assert_eq!(formats(&c), [HTML, 16, 2, 17, 0x200]);
+    }
+
+    /// Window/clip_leave_*：进程走的时候剪贴板还开着
+    #[test]
+    fn what_was_put_stays_when_the_program_leaves() {
+        let mut c = Clipboard::default();
+        assert_eq!(c.leave(LCID), (false, false));
+        c.open(0, OTHER).unwrap();
+        c.empty(OTHER).unwrap();
+        put(&mut c, 13, b"u", 1).unwrap();
+        put(&mut c, HTML, b"5", 2).unwrap();
+        assert_eq!(c.leave(LCID), (true, false));
+        assert!(c.is_closed());
+        c.open(1, ME).unwrap();
+        assert_eq!(formats(&c), [13, HTML, 16, 1, 7]);
+        // 只开着看看的：没什么要放
+        assert_eq!(c.leave(LCID), (false, false));
+        // 还欠着的
+        c.open(1, ME).unwrap();
+        c.empty(ME).unwrap();
+        c.set(CF_TEXT, None, 0, |_| true).unwrap();
+        put(&mut c, HTML, b"5", 2).unwrap();
+        assert_eq!(c.leave(LCID), (true, true));
+        c.open(1, ME).unwrap();
+        assert_eq!(formats(&c), [HTML, 16]);
     }
 
     /// 别的程序放的：句柄只在这一次打开里留着，内容不重读；换过了的不收
@@ -677,8 +712,8 @@ mod tests {
         c.empty(ME).unwrap();
         put(&mut c, 1, b"mine", 5).unwrap();
         c.close(ME, LCID).unwrap();
-        assert_eq!(c.replace(&[13, HTML, 13], Some(LCID)), 1);
-        assert_eq!((c.owner(), c.take_stale()), (0, vec![(1, 5)]));
+        c.replace(&[(13, None), (HTML, None), (13, None)], Some(LCID));
+        assert_eq!((c.lose_owner(), c.owner(), c.take_stale()), (1, 0, vec![(1, 5)]));
         c.open(1, ME).unwrap();
         assert_eq!(formats(&c), [13, HTML, 16, 1, 7]);
         let Ok(Step::Fetch { serial }) = c.get(ME, 13) else { panic!("还在 Mac 上") };
@@ -692,10 +727,18 @@ mod tests {
         c.close(ME, LCID).unwrap();
         assert_eq!(c.take_stale(), [(13, 9)]);
         assert!(matches!(c.look(13), Ok(Step::Ready(e)) if e.handle == 0));
-        // 已经补过的不再补
-        c.replace(&[HTML, 16, 2], None);
+        // 别的底座程序补过的不再补，从哪种换照它说的（`clip_child_half`）
+        c.replace(&[(1, None), (16, None), (13, Some(1)), (2, Some(8))], None);
         c.open(1, ME).unwrap();
-        assert_eq!(formats(&c), [HTML, 16, 2]);
+        assert_eq!(formats(&c), [1, 16, 13, 2]);
+        assert_eq!((c.get(ME, 13), c.get(ME, 2)), (Ok(Step::Make { from: 1 }), Ok(Step::Make { from: 8 })));
+        // 往上加一种，主人还是那边的；清空过的、Mac 的程序放的不是
+        put(&mut c, HTML, b"+", 6).unwrap();
+        assert!(c.is_theirs());
+        c.empty(ME).unwrap();
+        assert!(!c.is_theirs());
+        c.replace(&[(13, None)], Some(LCID));
+        assert!(!c.is_theirs());
     }
 
     /// Window/clip_viewer、clip_listener、clip_left_open、clip_all_gone

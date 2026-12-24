@@ -18,11 +18,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
-use base_nt::clipboard::convert::{self, Dropped, RawName, RAW_WHOLE};
+use base_nt::clipboard::convert::{self, Dropped, RawName, RAW_ADDED};
 use base_nt::clipboard::{Clipboard, Entry, Source, Step};
 use base_nt::clipboard::{CF_BITMAP, CF_DIB, CF_DIBV5, CF_HDROP, CF_LOCALE, CF_OEMTEXT, CF_TEXT, CF_UNICODETEXT};
 use base_nt::clipboard::{ERROR_ACCESS_DENIED, WM_CHANGECBCHAIN, WM_CLIPBOARDUPDATE, WM_DESTROYCLIPBOARD};
 use base_nt::clipboard::{WM_DRAWCLIPBOARD, WM_RENDERALLFORMATS, WM_RENDERFORMAT};
+use base_nt::window::DESKTOP;
 
 use super::*;
 use crate::cocoa::pasteboard::{self, Offer, Word};
@@ -126,6 +127,8 @@ impl State {
 enum ReadAs {
     /// 别的底座程序原样放的
     Raw(String),
+    /// 不用读：从剪贴板上的这一种换，那边说的
+    Made(u32),
     Text,
     Html,
     Rtf,
@@ -149,24 +152,35 @@ impl Format {
     }
 }
 
-/// Mac 的剪贴板上有这几种，Windows 的程序看见哪几种。照 Mac 上的次序（两边都是最能说明内容的在前）；答的第二个是「不用再补」。
+/// Mac 的剪贴板上的是谁放的
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum By {
+    /// Mac 的程序（也算空的）：自动有的在这里补
+    Mac,
+    /// 别的底座程序：自动有的已经补好了
+    Ours,
+    /// 别的底座程序，在原来有的上面加的：主人还是主人
+    OursOnTop,
+}
+
+/// Mac 的剪贴板上有这几种，Windows 的程序看见哪几种。照 Mac 上的次序（两边都是最能说明内容的在前）。
 /// 有我们原样放的就只看那些：别的几种是从它们换的。有文件的只给文件，和 Windows 的资源管理器复制文件时一样，
 /// 访达顺带放的文件名、图标不要
-fn formats_of(kinds: &[String]) -> (Vec<(Format, ReadAs)>, bool) {
+fn formats_of(kinds: &[String]) -> (Vec<(Format, ReadAs)>, By) {
     let raw = kinds.iter().filter_map(|kind| {
-        let format = match RawName::from_type(kind)? {
-            RawName::Number(number) => Format::Number(number),
-            RawName::Name(name) => Format::Name(name),
-        };
-        Some((format, ReadAs::Raw(kind.clone())))
+        Some(match RawName::from_type(kind)? {
+            RawName::Number(number) => (Format::Number(number), ReadAs::Raw(kind.clone())),
+            RawName::Name(name) => (Format::Name(name), ReadAs::Raw(kind.clone())),
+            RawName::Made { format, from } => (Format::Number(format), ReadAs::Made(from)),
+        })
     });
     let raw: Vec<_> = raw.collect();
-    let whole = kinds.iter().any(|kind| kind == RAW_WHOLE);
-    if whole || !raw.is_empty() {
-        return (raw, whole);
+    if !raw.is_empty() {
+        let on_top = kinds.iter().any(|kind| kind == RAW_ADDED);
+        return (raw, if on_top { By::OursOnTop } else { By::Ours });
     }
     if kinds.iter().any(|kind| kind == pasteboard::FILE) {
-        return (vec![(Format::Number(CF_HDROP), ReadAs::Files)], false);
+        return (vec![(Format::Number(CF_HDROP), ReadAs::Files)], By::Mac);
     }
     let mut out: Vec<(Format, ReadAs)> = Vec::new();
     for kind in kinds {
@@ -196,7 +210,22 @@ fn formats_of(kinds: &[String]) -> (Vec<(Format, ReadAs)>, bool) {
             }
         }
     }
-    (out, false)
+    (out, By::Mac)
+}
+
+/// 剪贴板上的几种原样放到 Mac 上，各叫什么（`name`）、内容是什么。自动有的只说从哪种换：看见的程序照着自己换，
+/// 那一种已经没了的（`Window/clip_owing` 的 bitmap）也照样列着、拿不到
+fn raw_offers(entries: &[Entry], name: impl Fn(u32) -> String) -> Vec<Offer> {
+    let offer = |entry: &Entry| {
+        let (kind, data) = match entry.source {
+            Source::Made(from) => (RawName::Made { format: entry.format, from }.to_type(), Some(Arc::default())),
+            Source::Late => (name(entry.format), None),
+            // 别的程序放的、读不来的（用户不让读）不放
+            _ => (name(entry.format), Some(entry.data.clone()?)),
+        };
+        Some(Offer { kind, data })
+    };
+    entries.iter().filter_map(offer).collect()
 }
 
 /// `C:\a\b` 这样的完整路径拆开；不是文件的路径、名字不合规矩的答 None
@@ -287,12 +316,13 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         Status(0)
     }
 
-    /// 参数里的窗口；0 是没给，不在的答 None
+    /// 参数里的窗口；0 是没给，不在的答 None。桌面窗口不在窗口表里，一样能当主人（`Window/clip_desktop`）
     fn clipboard_window(&self, hwnd: u64) -> Option<u32> {
-        if hwnd == 0 {
-            return Some(0);
+        match hwnd as u32 {
+            _ if hwnd == 0 => Some(0),
+            DESKTOP => Some(DESKTOP),
+            _ => self.windows.full(hwnd),
         }
-        self.windows.full(hwnd)
     }
 
     /// 字自动带的语言（CF_LOCALE）
@@ -335,7 +365,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             let Some(again) = pasteboard::contents() else { return };
             (count, kinds) = again;
         }
-        let (formats, whole) = formats_of(&kinds);
+        let (formats, by) = formats_of(&kinds);
         let sources: Vec<(u32, ReadAs)> =
             formats.into_iter().filter_map(|(format, from)| Some((self.format_number(format)?, from))).collect();
         let owner = {
@@ -348,9 +378,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             if !board.seen.is_news(count, kinds, Instant::now()) || first && sources.is_empty() {
                 return;
             }
-            let numbers: Vec<u32> = sources.iter().map(|(format, _)| *format).collect();
+            let made = |from: &ReadAs| if let ReadAs::Made(from) = from { Some(*from) } else { None };
+            let numbers: Vec<_> = sources.iter().map(|(format, from)| (*format, made(from))).collect();
             board.sources = sources;
-            let owner = board.rules.replace(&numbers, (!whole).then(Self::clipboard_language));
+            board.rules.replace(&numbers, (by == By::Mac).then(Self::clipboard_language));
+            // 在这边放的上面加的，主人不变、不收 WM_DESTROYCLIPBOARD（`Window/clip_leave_add`）
+            let owner = if by == By::OursOnTop { 0 } else { board.rules.lose_owner() };
             board.show_owner();
             owner
         };
@@ -683,6 +716,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let picture = |kind: &str| pasteboard::picture(&read(kind)?);
         match from {
             ReadAs::Raw(kind) => read(kind),
+            ReadAs::Made(_) => None,
             ReadAs::Text => Some(convert::windows_text(&pasteboard::text()?)),
             ReadAs::Html => Some(convert::windows_html(&String::from_utf8_lossy(&read(pasteboard::HTML)?))),
             ReadAs::Rtf => read(pasteboard::RTF),
@@ -709,25 +743,13 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         for (format, serial) in far {
             self.fetch(format, serial);
         }
-        let (entries, whole) = {
+        let (entries, theirs) = {
             let board = self.clipboard.board();
-            (board.rules.entries().to_vec(), board.rules.is_whole())
+            (board.rules.entries().to_vec(), board.rules.is_theirs())
         };
-        let mut offers = Vec::new();
-        for entry in &entries {
-            let made = matches!(entry.source, Source::Made(_) | Source::Locale);
-            if made && !whole || entry.source == Source::Mac && entry.data.is_none() {
-                continue;
-            }
-            // 列着、拿不到的（`Window/clip_owing` 的 bitmap）放个空的
-            let data = match entry.source {
-                Source::Late => None,
-                _ => Some(entry.data.clone().unwrap_or_default()),
-            };
-            offers.push(Offer { kind: self.raw_kind(entry.format), data });
-        }
-        if whole {
-            offers.push(Offer { kind: RAW_WHOLE.into(), data: Some(Arc::default()) });
+        let mut offers = raw_offers(&entries, |format| self.raw_kind(format));
+        if theirs {
+            offers.push(Offer { kind: RAW_ADDED.into(), data: Some(Arc::default()) });
         }
         let mut files = Vec::new();
         for kind in [pasteboard::HTML, pasteboard::RTF, pasteboard::TEXT, pasteboard::PNG, pasteboard::TIFF] {
@@ -775,7 +797,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 let locale = entries.iter().find(|e| e.format == CF_LOCALE).and_then(|e| e.data.as_deref());
                 let locale = locale.and_then(|d| Some(u32::from_le_bytes(d.get(..4)?.try_into().ok()?)));
                 let page = convert::code_page(locale.unwrap_or_else(Self::clipboard_language), format == CF_OEMTEXT);
-                pasteboard::decode(&to_zero(data), page).map(|text| convert::mac_lines(&text).into_bytes())
+                self.code_page(page).map(|page| convert::mac_lines(&page.decode(&to_zero(data))).into_bytes())
             }
             (pasteboard::HTML, _) => Some(convert::mac_html(data).into_bytes()),
             (pasteboard::RTF, _) => Some(to_zero(data)),
@@ -786,14 +808,29 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
     }
 
+    /// 运行时里的代码页表（[`crate::nls::CodePage`]）。只放了 CF_TEXT 的才要，不留着
+    fn code_page(&self, page: u32) -> Option<crate::nls::CodePage> {
+        let read = || {
+            let name = crate::nls::file_name(11, page).ok()?;
+            crate::nls::CodePage::parse(&std::fs::read(self.nls.get()?.join(name)).ok()?)
+        };
+        let found = read();
+        if found.is_none() {
+            self.not_done("剪贴板的字换给 Mac", page, Some("这种代码页，运行时里没有它的表"));
+        }
+        found
+    }
+
     /// CF_HDROP 里的几个文件在 Mac 上是哪几个；不在了的不要
     fn mac_paths(&self, data: &[u8]) -> Vec<PathBuf> {
         let names = match convert::from_drop(data) {
             Some(Dropped::Wide(names)) => names,
             Some(Dropped::Ansi(names)) => {
-                let page = convert::code_page(Self::clipboard_language(), false);
-                let decode = |name: Vec<u8>| Some(pasteboard::decode(&name, page)?.encode_utf16().collect());
-                names.into_iter().filter_map(decode).collect()
+                let page = self.code_page(convert::code_page(Self::clipboard_language(), false));
+                let decode = |page: crate::nls::CodePage| {
+                    names.iter().map(|name| page.decode(name).encode_utf16().collect()).collect()
+                };
+                page.map(decode).unwrap_or_default()
             }
             None => Vec::new(),
         };
@@ -808,6 +845,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let raw = match RawName::from_type(kind) {
             Some(RawName::Number(number)) => Some(number),
             Some(RawName::Name(name)) => Some(u32::from(self.user_atoms.find(&name).ok()?)),
+            Some(RawName::Made { .. }) => return None,
             None => None,
         };
         let format = match raw {
@@ -859,8 +897,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
     }
 
-    /// 窗口要销毁了（[`Calls::destroy`]）：是主人的先收 WM_RENDERALLFORMATS，没欠着的也收；还没给的就没了
-    /// （`Window/clip_gone`、`clip_owing`、`clip_all_gone`）
+    /// 窗口要销毁了（[`Calls::destroy`]，跟着父窗口没的子窗口也算，[`Calls::send_destroy`]）：是主人的先收 WM_RENDERALLFORMATS，
+    /// 没欠着的也收；还没给的就没了（`Window/clip_gone`、`clip_owing`、`clip_all_gone`、`clip_child_window`）
     pub(super) fn clipboard_owner_leaves(&self, hwnd: u32) {
         if self.clipboard.board().rules.owner() == hwnd {
             let _ = self.send(hwnd, WM_RENDERALLFORMATS, 0, 0);
@@ -901,13 +939,23 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
     }
 
-    /// 进程要走了：说好要了才给、还没给的没了，Mac 的剪贴板上也不再列着（`Window/clip_child_late`：不问主人）。
-    /// 别的线程可能停在拿着锁的地方，拿不到就算了
+    /// 进程要走了：开着的替它关上，放的照样放到 Mac 上（`Window/clip_leave_*`）；说好要了才给、还没给的没了，不问主人
+    /// （`clip_child_late`）。别的线程可能停在拿着锁的地方，拿不到就算了
     pub(super) fn clipboard_leave(&self) {
-        let free = self.clipboard.publishing.try_lock().is_ok();
-        let owed = self.clipboard.board.try_lock().is_ok_and(|mut board| free && board.rules.drop_owed());
-        if owed {
-            self.publish_again();
+        if self.clipboard.publishing.try_lock().is_err() {
+            return;
+        }
+        let left = self.clipboard.board.try_lock().map(|mut board| board.rules.leave(Self::clipboard_language()));
+        match left {
+            Ok((true, _)) => {
+                self.publish();
+                self.let_others_open();
+                pasteboard::say(Word::Changed);
+            }
+            Ok((false, true)) => {
+                self.publish_again();
+            }
+            _ => {}
         }
     }
 
@@ -994,6 +1042,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// `NtUserSetClipboardViewer(窗口)`（文档「SetClipboardViewer」）：排到最前，马上收一次 WM_DRAWCLIPBOARD
     /// （`Window/clip_viewer_first`），登记了的也收一次（`clip_add_messages`）。答原来最前的
     pub(super) fn set_clipboard_viewer(&self, a: &Arguments) -> Status {
+        // 桌面窗口：答 0，没换，错误码不动（`Window/clip_desktop` 的 viewer）
+        if a.get(0) as u32 == DESKTOP {
+            return Status(0);
+        }
         let Some(window) = self.clipboard_window(a.get(0)) else {
             return self.clipboard_failed(ERROR_INVALID_WINDOW_HANDLE);
         };
@@ -1025,8 +1077,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         Status(answer.is_some_and(|answer| answer != 0).into())
     }
 
-    /// `NtUserAddClipboardFormatListener(窗口)`
+    /// `NtUserAddClipboardFormatListener(窗口)`。桌面窗口真 Windows 答的是 5、错误码不动（`Window/clip_desktop` 的 listen、stop）
     pub(super) fn add_clipboard_listener(&self, a: &Arguments) -> Status {
+        if a.get(0) as u32 == DESKTOP {
+            return Status(ERROR_ACCESS_DENIED);
+        }
         let Some(window) = self.windows.full(a.get(0)) else {
             return self.clipboard_failed(ERROR_INVALID_WINDOW_HANDLE);
         };
@@ -1041,8 +1096,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
     }
 
-    /// `NtUserRemoveClipboardFormatListener(窗口)`
+    /// `NtUserRemoveClipboardFormatListener(窗口)`；桌面窗口的同上
     pub(super) fn remove_clipboard_listener(&self, a: &Arguments) -> Status {
+        if a.get(0) as u32 == DESKTOP {
+            return Status(ERROR_ACCESS_DENIED);
+        }
         let Some(window) = self.windows.full(a.get(0)) else {
             return self.clipboard_failed(ERROR_INVALID_WINDOW_HANDLE);
         };
@@ -1058,16 +1116,16 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 mod tests {
     use super::*;
 
-    fn seen(kinds: &[&str]) -> (Vec<(Format, ReadAs)>, bool) {
+    fn seen(kinds: &[&str]) -> (Vec<(Format, ReadAs)>, By) {
         formats_of(&kinds.iter().map(|kind| kind.to_string()).collect::<Vec<_>>())
     }
 
     #[test]
     fn what_windows_programs_see_of_a_mac_clipboard() {
         // 浏览器里复制一段：照 Mac 上的次序，老名字的不重
-        let (formats, whole) =
+        let (formats, by) =
             seen(&["public.html", "public.utf8-plain-text", "NSStringPboardType", "public.utf16-plain-text"]);
-        assert!(!whole);
+        assert_eq!(by, By::Mac);
         assert_eq!(
             formats,
             [(Format::name("HTML Format"), ReadAs::Html), (Format::Number(CF_UNICODETEXT), ReadAs::Text)]
@@ -1086,7 +1144,7 @@ mod tests {
         // 访达复制文件：只有文件
         let (formats, _) = seen(&["public.file-url", "public.utf8-plain-text", "public.tiff"]);
         assert_eq!(formats, [(Format::Number(CF_HDROP), ReadAs::Files)]);
-        assert_eq!(seen(&["com.example.own"]), (vec![], false));
+        assert_eq!(seen(&["com.example.own"]), (vec![], By::Mac));
     }
 
     /// 问 Mac 的剪贴板要等 Mac 的主线程，主线程放完了要拿剪贴板的锁：一句里又拿锁又问 Mac 的，两边互相等，谁也不动
@@ -1133,14 +1191,41 @@ mod tests {
     fn what_our_own_programs_put_is_taken_as_it_was() {
         let html = RawName::Name("HTML Format".encode_utf16().collect()).to_type();
         let text = RawName::Number(CF_TEXT).to_type();
-        let (formats, whole) = seen(&[&html, &text, "public.html", "public.utf8-plain-text"]);
-        assert!(!whole);
+        let (formats, by) = seen(&[&html, &text, "public.html", "public.utf8-plain-text"]);
+        assert_eq!(by, By::Ours);
         assert_eq!(
             formats,
             [(Format::name("HTML Format"), ReadAs::Raw(html.clone())), (Format::Number(CF_TEXT), ReadAs::Raw(text))]
         );
-        // 主人走了、什么都没留下
-        assert_eq!(seen(&[RAW_WHOLE]), (vec![], true));
-        assert!(seen(&[&html, RAW_WHOLE]).1);
+        assert_eq!(seen(&[&html, RAW_ADDED]).1, By::OursOnTop);
+        assert_eq!(seen(&[]), (vec![], By::Mac), "主人走了、什么都没留下");
+    }
+
+    /// `Window/clip_child_half`：主人给了字、欠着图就走了。别的程序看得见的几种，字换得出来，图拿不到
+    #[test]
+    fn what_was_given_can_still_be_changed_into_others() {
+        let mut theirs = Clipboard::default();
+        theirs.open(1, 1).unwrap();
+        theirs.empty(1).unwrap();
+        theirs.set(CF_TEXT, Some((*b"a").into()), 1, |_| true).unwrap();
+        theirs.set(CF_DIB, None, 0, |_| true).unwrap();
+        theirs.close(1, 0x409).unwrap();
+        assert!(theirs.drop_owed());
+        let offers = raw_offers(theirs.entries(), |format| RawName::Number(format).to_type());
+        let kinds: Vec<String> = offers.into_iter().map(|offer| offer.kind).collect();
+        let (formats, by) = formats_of(&kinds);
+        assert_eq!(by, By::Ours);
+        let formats = formats.into_iter().map(|(format, from)| match (format, from) {
+            (Format::Number(format), ReadAs::Made(from)) => (format, Some(from)),
+            (Format::Number(format), _) => (format, None),
+            other => panic!("{other:?}"),
+        });
+        let mut mine = Clipboard::default();
+        mine.replace(&formats.collect::<Vec<_>>(), None);
+        let listed: Vec<u32> = mine.entries().iter().map(|e| e.format).collect();
+        assert_eq!(listed, [CF_TEXT, CF_LOCALE, CF_OEMTEXT, CF_UNICODETEXT, CF_BITMAP, CF_DIBV5]);
+        assert_eq!(mine.look(CF_UNICODETEXT), Ok(Step::Make { from: CF_TEXT }));
+        assert_eq!(mine.look(CF_BITMAP), Ok(Step::Make { from: CF_DIB }));
+        assert!(mine.look(CF_DIB).is_err());
     }
 }
