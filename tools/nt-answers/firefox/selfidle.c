@@ -9,7 +9,7 @@ static void ask(const char *name, HANDLE p, DWORD ms)
     DWORD a;
     SetLastError(4321);
     a = WaitForInputIdle(p, ms);
-    printf("SI/%s %lx e=%lu\n", name, (unsigned long)a, (unsigned long)GetLastError());
+    printf("答 SI/%s %lx e=%lu\n", name, (unsigned long)a, (unsigned long)GetLastError());
     fflush(stdout);
 }
 int main(int c, char **v)
