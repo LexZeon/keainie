@@ -69,9 +69,23 @@ pub struct Update {
 }
 
 impl Update {
-    /// 要不要画
+    /// 要不要画：有要画的地方，或者还欠着边框（都 ValidateRect 掉了也照样来 WM_PAINT，真 Windows 2025 的 `Window/out_valid_keeps_frame`）
     pub fn pending(&self) -> bool {
-        !self.region.is_empty()
+        self.frame || !self.region.is_empty()
+    }
+
+    /// 要擦、也有要擦的地方
+    pub fn erases(&self) -> bool {
+        self.erase && !self.region.is_empty()
+    }
+
+    /// GetUpdateRect、GetUpdateRgn 不要擦时答的：欠着边框的答整个客户区 `client`（`Window/out_valid_keeps_frame`、`out_far_frame_deferred`）
+    pub fn asked(&self, client: Rect) -> crate::region::Region {
+        if self.frame {
+            crate::region::Region::rect(client)
+        } else {
+            self.region.clone()
+        }
     }
 
     /// 包住要画的地方的最小矩形（GetUpdateRect、rcPaint）；不用画是全 0
@@ -100,14 +114,30 @@ impl Update {
         self.validate_region(&crate::region::Region::rect(r));
     }
 
-    /// 去掉一块区域（ValidateRgn）。欠着的边框还欠着（真 Windows 2025 的 `Window/out_valid_keeps_frame`：以后的 BeginPaint 照样发 WM_NCPAINT）
+    /// 去掉一块区域（ValidateRgn）。欠着的边框还欠着，擦不擦也留着（真 Windows 2025 的 `Window/out_valid_keeps_frame`：以后的 BeginPaint
+    /// 照样发 WM_NCPAINT，再标的那块没说要擦也擦）；去掉过一块，WM_NCPAINT 的 wParam 就不是整个的 1 了（`Window/out_redraw_corner`）
     pub fn validate_region(&mut self, region: &crate::region::Region) {
         if let Some(left) = self.region.combine(region, crate::region::RGN_DIFF) {
+            self.frame_part |= self.frame && left != self.region;
             self.region = left;
         }
         if self.region.is_empty() {
-            self.erase = false;
+            self.erase &= self.frame;
         }
+    }
+
+    /// 只换了边框（SWP_FRAMECHANGED，客户区没变）：欠边框，客户区不用重画（真 Windows 2025 的 `Window/out_far_frame`：接着的 WM_ERASEBKGND
+    /// 一点也画不到，也没有 WM_PAINT）
+    pub fn reframe(&mut self) {
+        self.owe_frame(false);
+        self.erase = true;
+    }
+
+    /// 欠着的边框不画了（RedrawWindow 的 RDW_VALIDATE 带 RDW_NOFRAME）
+    pub fn forgive_frame(&mut self) {
+        self.frame = false;
+        self.frame_part = false;
+        self.erase &= !self.region.is_empty();
     }
 
     /// 欠一次 WM_NCPAINT：`whole` 是刚显示的（整个边框）；已经欠着整个的还是整个
@@ -554,8 +584,26 @@ mod tests {
         u.invalidate(rect(0, 0, 9, 9), true);
         u.owe_frame(false);
         u.validate(rect(0, 0, 9, 9));
-        assert_eq!((u.pending(), u.erase, u.frame), (false, false, true), "不用画了，边框还欠着");
+        assert_eq!((u.pending(), u.erases(), u.region.is_empty()), (true, false, true), "没有要画的了，边框还欠着");
+        assert_eq!(u.asked(rect(0, 0, 9, 9)).bounds(), rect(0, 0, 9, 9), "欠着的时候问，答整个客户区");
+        u.invalidate(rect(1, 2, 3, 4), false);
+        assert!(u.erases(), "再标的那块没说要擦也擦");
+        assert_eq!((u.take_frame(), u.asked(rect(0, 0, 9, 9)).bounds()), (Some(false), rect(1, 2, 3, 4)));
         u.clear();
+        assert_eq!(u, Update::default());
+        // 欠着整个的，去掉一角、都去掉，WM_NCPAINT 都给区域，不是 1；没去掉什么的还是 1
+        for (r, whole) in [(rect(0, 0, 9, 9), false), (rect(1, 1, 3, 3), false), (rect(20, 20, 30, 30), true)] {
+            let mut u = Update::default();
+            u.invalidate(rect(0, 0, 9, 9), true);
+            u.owe_frame(true);
+            u.validate(r);
+            assert_eq!(u.take_frame(), Some(whole), "{r:?}");
+        }
+        // 只换了边框：没有要画的地方；说了边框也不画的，什么也不欠
+        let mut u = Update::default();
+        u.reframe();
+        assert_eq!((u.pending(), u.erase, u.erases()), (true, true, false));
+        u.forgive_frame();
         assert_eq!(u, Update::default());
     }
 

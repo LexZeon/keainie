@@ -3655,6 +3655,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             let _ = crate::callback::user_callback(crate::wine::CALL_WIN_PROC, &block);
         } else if m.hwnd != 0 {
             let _ = self.send(m.hwnd, m.message, m.wparam, m.lparam);
+            if m.message == base_nt::window::WM_PAINT {
+                self.painted(m.hwnd);
+            }
         }
     }
 
@@ -6327,7 +6330,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 return;
             }
         }
-        self.commit_places(prepared, active);
+        self.commit_places(prepared, active, asker);
     }
 
     /// [`Calls::place_all`] 的头一段：问 WM_WINDOWPOSCHANGING、最大最小、WM_NCCALCSIZE，算出新的矩形。窗口没了的答 None
@@ -6438,7 +6441,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     /// [`Calls::place_all`] 的后一段：一起记下 Z 序、矩形、显示隐藏，子孙跟着挪；激活；一个个画、Mac 那一半；一个个 WM_WINDOWPOSCHANGED
-    fn commit_places(&self, list: Vec<Placing>, active: Option<u32>) {
+    fn commit_places(&self, list: Vec<Placing>, active: Option<u32>, asker: Asker) {
         let settled: Vec<(Placing, Settled)> = list
             .into_iter()
             .filter_map(|p| {
@@ -6447,10 +6450,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             })
             .collect();
         if let Some(hwnd) = active {
-            if settled.iter().any(|(p, _)| !p.asker.activates()) {
-                WANTED.set(hwnd);
-            } else {
+            if asker.activates() {
                 self.activate(hwnd);
+            } else {
+                WANTED.set(hwnd);
             }
         }
         for (p, done) in &settled {
@@ -6521,6 +6524,16 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let kept = (p.asker != Asker::Me || p.pos.flags & SWP_ASYNCWINDOWPOS != 0) && !shown && !p.resized && !reframed;
         let redraw = p.pos.flags & SWP_NOREDRAW == 0;
         let whole = Rect { left: 0, top: 0, right: p.client.width(), bottom: p.client.height() };
+        // 只换了边框、客户区没变的，只欠边框，客户区不用重画（真 Windows 2025 的 `Window/out_far_frame`、`out_far_frame_deferred`）
+        let bare = reframed && !shown && !p.resized && !p.moved && p.client == p.old_client;
+        let owe = |w: &mut Window| {
+            if bare {
+                w.update.reframe();
+            } else {
+                w.update.invalidate(whole, true);
+                w.update.owe_frame(shown);
+            }
+        };
         if self.windows.with(u64::from(hwnd), |w| w.style & WS_MINIMIZE != 0) == Some(true) {
             // 最小化着的没有客户区；任务栏上没有按钮的（工具窗口、有主人的）留着一条标题栏，画边框（`Window/zm_tool_min`、`zn_owned_min` 的 85）
             if visible && redraw && !p.child && self.owns(hwnd) && !self.on_taskbar(hwnd) && changed {
@@ -6541,10 +6554,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 self.invalidate(u64::from(p.parent), r, true);
             }
             if visible && changed {
-                self.windows.with(u64::from(hwnd), |w| {
-                    w.update.invalidate(whole, true);
-                    w.update.owe_frame(shown);
-                });
+                self.windows.with(u64::from(hwnd), owe);
                 self.sync_paint(hwnd);
                 if shown {
                     self.invalidate_children(hwnd);
@@ -6563,10 +6573,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             // 整个客户区都要画（ADR 0277），边框、背景先记成欠着的。带 SWP_NOREDRAW 的什么也不记（文档「SetWindowPos」：
             // 不重画，要程序自己标，`Window/out_size_noredraw`）
             if redraw {
-                self.windows.with(u64::from(hwnd), |w| {
-                    w.update.invalidate(whole, true);
-                    w.update.owe_frame(shown);
-                });
+                self.windows.with(u64::from(hwnd), owe);
                 self.sync_paint(hwnd);
                 if shown || p.to.is_some() {
                     self.invalidate_children(hwnd);
@@ -7341,6 +7348,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     fn deactivate_here(&self, to: u64) {
         use base_nt::window::*;
         let me = Self::thread_id();
+        // 抓着的鼠标最先放开（`Window/out_front_capture`）
+        self.capture(0);
         let old = self.input.of(me).active;
         let thread = self.window_thread()(old);
         if thread.is_some() {
@@ -7352,8 +7361,6 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
         self.input.set_active(me, 0);
         self.change_focus(0);
-        // 抓着的鼠标也放开（`Window/out_front_capture`）
-        self.capture(0);
     }
 
     /// 键盘焦点给这条线程（或者输入连着的线程）的 `hwnd`（SetFocus、DefWindowProc 收到 WM_ACTIVATE，文档「SetFocus」）：答换之前的焦点。
@@ -7528,7 +7535,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     /// `NtUserRedrawWindow(窗口, 矩形, 区域, 标志)`（文档「RedrawWindow」）：RDW_INVALIDATE 加上要画的（RDW_ERASE 的也要擦，
-    /// RDW_FRAME 的边框也要画），RDW_VALIDATE 去掉，矩形没给的照区域，都没给是整个客户区；RDW_ERASENOW 时欠着的边框、背景当场画
+    /// RDW_FRAME 的边框也要画），RDW_VALIDATE 去掉（带 RDW_NOERASE 的不擦了，带 RDW_NOFRAME 的欠着的边框也不画了，
+    /// 真 Windows 2025 的 `Window/out_paint_no_frame`），矩形没给的照区域，都没给是整个客户区；RDW_ERASENOW 时欠着的边框、背景当场画
     /// （真 Windows 2025 的 `Window/out_erasenow`）；RDW_UPDATENOW 时有要画的发 WM_PAINT（UpdateWindow 就是这个，
     /// 真 Windows 的 `Window/update`）。看不见的窗口不画。窗口不在答 0、错误码 1400
     fn redraw_window(&self, a: &Arguments) -> Status {
@@ -7539,6 +7547,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         const RDW_ERASE: u32 = 0x4;
         const RDW_ERASENOW: u32 = 0x200;
         const RDW_FRAME: u32 = 0x400;
+        const RDW_NOERASE: u32 = 0x20;
+        const RDW_NOFRAME: u32 = 0x800;
         if !self.wine_checked.load(Ordering::Relaxed) {
             return Status::NOT_IMPLEMENTED;
         }
@@ -7574,7 +7584,15 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             self.sync_paint(full);
         }
         if flags & RDW_VALIDATE != 0 {
-            self.windows.with(hwnd, |w| w.update.validate_region(&region));
+            self.windows.with(hwnd, |w| {
+                w.update.validate_region(&region);
+                if flags & RDW_NOERASE != 0 {
+                    w.update.erase = false;
+                }
+                if flags & RDW_NOFRAME != 0 {
+                    w.update.forgive_frame();
+                }
+            });
             self.sync_paint(full);
         }
         if flags & RDW_ERASENOW != 0 && self.visible(hwnd) && self.pay_owed(full).is_none() {

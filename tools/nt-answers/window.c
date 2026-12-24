@@ -407,6 +407,7 @@ static void where(const char *name)
 #include "w_bars.h"
 #include "w_notify.h"
 #include "w_side.h"
+#include "w_outside.h"
 #include "w_state.h"
 #include "w_drives.h"
 #include "w_dibpal.h"
@@ -573,6 +574,8 @@ int main(void)
     probe_cursor();
     probe_region();
     probe_enable();
+    /* 换父窗口带不带 SWP_FRAMECHANGED 看 DPI 感知，声明以前问一遍（w_outside.h） */
+    probe_outside_plain();
     probe_monitor();
     probe_keyboard();
     probe_display();
@@ -604,6 +607,8 @@ second_half:
     probe_more();
     probe_bars();
     probe_notify();
+    /* 别的线程摆的窗口、后台线程的激活、两条线程连在一起的输入（w_outside.h） */
+    probe_outside();
     probe_side();
     probe_state(-1);
     probe_drives();

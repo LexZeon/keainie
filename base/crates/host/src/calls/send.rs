@@ -100,6 +100,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             }
             Act::Style(ex, new) => self.change_style(hwnd, *ex, *new)?,
             Act::Parent(parent) => self.change_parent(hwnd, *parent, asker)?,
+            Act::Parented(old) => {
+                self.move_in(hwnd, *old, asker);
+                1
+            }
         })
     }
 

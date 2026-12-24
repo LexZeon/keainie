@@ -89,10 +89,11 @@ impl Event {
     fn sent(&self) -> bool {
         matches!(self, Event::Sent(_) | Event::Replied { .. } | Event::EndSession { .. })
     }
-    /// 换前台的事
-    fn is_activation(&self) -> bool {
+    /// 是换前台
+    fn is_front(&self) -> bool {
         matches!(self, Event::Activate { .. } | Event::Deactivate { .. })
     }
+
     /// 是要窗口 `hwnd` 做的
     fn is_for(&self, hwnd: u32) -> bool {
         match self {
@@ -235,6 +236,8 @@ pub struct Queue {
     now: Now,
     /// 系统给的事，先来先做（[`Event`]）
     events: VecDeque<Event>,
+    /// 留着的换前台已经取过一回了（[`Queue::pop_event`]）
+    front_seen: bool,
     /// 正在做的别的线程发来的消息，后开始的在后（做的时候又取消息、又来一封）
     handling: Vec<Arc<Letter>>,
     /// 要画的窗口（看得见、更新区域不是空的），先要画的在前
@@ -324,6 +327,7 @@ impl Queue {
         if event.sent() {
             self.changed |= QS_SENDMESSAGE;
         }
+        self.front_seen &= !event.is_front();
         self.events.push_back(event);
     }
 
@@ -364,21 +368,26 @@ impl Queue {
         self.events.iter().position(sent).or_else(|| {
             let filter = filter?;
             let posted = filter.wants(QS_POSTMESSAGE) && self.posted.iter().any(|m| filter.takes(m));
-            // 只看发来的（PM_QS_SENDMESSAGE）时，换前台留着（真 Windows 2025：这样取，GetActiveWindow 还是原来的，`Window/out_front_late`）
-            let input = |e: &Event| matches!(e, Event::Activate { .. } | Event::Deactivate { .. });
-            let only_sent = filter.kinds == QS_SENDMESSAGE;
-            self.events.iter().position(|e| !(only_sent && input(e))).filter(|_| !posted)
+            // 只看发来的、只看投递的（PM_QS_SENDMESSAGE、PM_QS_POSTMESSAGE），换前台的留着（真 Windows 2025：这样取，GetActiveWindow
+            // 还是原来的，`Window/out_front_late`）
+            let leaves = matches!(filter.kinds, QS_SENDMESSAGE | QS_POSTMESSAGE);
+            self.events.iter().position(|e| !(leaves && e.is_front())).filter(|_| !posted)
         })
     }
 
-    /// 拿走接下来该做的（[`Queue::due`]）
+    /// 拿走接下来该做的（[`Queue::due`]）。取过一回还留着的换前台，不再叫醒 MsgWaitForMultipleObjects：不然只看发来的循环一直空转
+    /// （真 Windows 2025 的 `Window/out_front_late`：取过以后就睡得着了）
     pub fn pop_event(&mut self, filter: Option<&Filter>) -> Option<Event> {
-        self.events.remove(self.due(filter)?)
+        let due = self.due(filter);
+        if due.is_none() && filter.is_some() {
+            self.front_seen = true;
+        }
+        self.events.remove(due?)
     }
 
     /// 拿走最早的一件换前台的事（激活、失去激活），不管前面还排着别的什么
     pub fn pop_activation(&mut self) -> Option<Event> {
-        let at = self.events.iter().position(Event::is_activation)?;
+        let at = self.events.iter().position(Event::is_front)?;
         self.events.remove(at)
     }
 
@@ -555,7 +564,7 @@ impl Queue {
         let now =
             self.input.iter().fold(posted | timer | paint | sent, |now, (m, _)| now | crate::input::kind(m.message));
         // 系统自己的事不记「新来过」：程序看不见它们，等 QS_SENDMESSAGE 的照样叫醒去做
-        let own = self.events.iter().any(|e| !e.sent());
+        let own = self.events.iter().any(|e| !e.sent() && !(self.front_seen && !available && e.is_front()));
         (self.changed & now & mask) != 0 || (available && now & mask != 0) || (mask & QS_SENDMESSAGE != 0 && own)
     }
 
@@ -632,6 +641,26 @@ mod tests {
         assert_eq!(q.status(QS_SENDMESSAGE), QS_SENDMESSAGE << 16 | QS_SENDMESSAGE);
         assert_eq!(q.status(QS_SENDMESSAGE), QS_SENDMESSAGE << 16);
         assert!(!q.wakes(QS_SENDMESSAGE, false) && q.wakes(QS_SENDMESSAGE, true));
+    }
+
+    /// 只取发来的、只取投递的不换前台；这样取过一回，MsgWait 就不再为它醒，又来一件才醒（真 Windows 2025 的 `Window/out_front_late`）
+    #[test]
+    fn a_partial_look_leaves_the_front_change() {
+        let mut q = Queue::default();
+        let front = Event::Deactivate { to: 9 };
+        let look = |kinds| Filter { kinds, ..only(0, 0) };
+        q.push_event(front.clone());
+        for kinds in [QS_SENDMESSAGE, QS_POSTMESSAGE] {
+            assert!(q.wakes(QS_SENDMESSAGE, true));
+            assert_eq!(q.pop_event(Some(&look(kinds))), None);
+            assert!(!q.wakes(QS_SENDMESSAGE, false) && !q.has_due(Some(&look(kinds))));
+        }
+        q.push_event(front.clone());
+        assert!(q.wakes(QS_SENDMESSAGE, false));
+        // 别的系统的事照做
+        q.push_event(Event::EndSession { ending: None, flags: 0 });
+        assert!(q.pop_event(Some(&look(QS_SENDMESSAGE))).is_some());
+        assert_eq!(q.pop_event(Some(&look(0))), Some(front));
     }
 
     /// 取消息的人看过没有该做的、放了锁，再回来取，中间刚来了一封：这一趟取空了也不能把记号抹掉，不然接着的

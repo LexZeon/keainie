@@ -198,6 +198,12 @@ pub fn valid_dpi_context(context: u32, system_dpi: u32) -> bool {
     }
 }
 
+/// 上下文是不是「每个显示器感知」第 2 版：边框也由系统照显示器的 DPI 画（文档「DPI_AWARENESS_CONTEXT」），SetParent 换过父窗口的要重算边框
+/// （真 Windows 2025 的 `Window/layout_parent`、`out_reparent_plain`：只有这一种带 SWP_FRAMECHANGED）
+pub fn scales_frames(context: u32) -> bool {
+    context & 0xff == 0x22
+}
+
 /// GetMonitorInfo 写回去的：`size` 是程序给的 cbSize，只认 MONITORINFO、MONITORINFOEXW 两种大小，别的答 None
 pub fn info(monitor: &Monitor, index: usize, size: u32) -> Option<Vec<u8>> {
     if size != MONITOR_INFO_SIZE && size != MONITOR_INFO_EX_SIZE {
@@ -273,6 +279,11 @@ mod tests {
         // SetProcessDpiAwarenessContext((DPI_AWARENESS_CONTEXT)-100) 交过来的、系统 DPI 不对的、每个显示器的带 DPI 的
         for bad in [0xffff_ff9c, 0xc011, 0x6012, 0x0032, 0x4000_0012] {
             assert!(!valid_dpi_context(bad, 96), "{bad:#x}");
+        }
+        // 边框照显示器画的只有 PER_MONITOR_AWARE_V2；0 是还没设
+        assert!(scales_frames(0x0022) && scales_frames(DPI_CONTEXT_PROCESS | 0x0022));
+        for other in [0, 0x6010, 0x6011, 0x0012, 0x4000_6010] {
+            assert!(!scales_frames(other), "{other:#x}");
         }
     }
 

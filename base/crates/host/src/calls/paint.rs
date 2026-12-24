@@ -496,8 +496,16 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 窗口没了答 None
     pub(super) fn pay_owed(&self, hwnd: u32) -> Option<()> {
         if self.owns(hwnd) {
-            if let Some(whole) = self.windows.with(u64::from(hwnd), |w| w.update.take_frame())? {
+            let handle = u64::from(hwnd);
+            if let Some(whole) = self.windows.with(handle, |w| w.update.take_frame())? {
+                self.sync_paint(hwnd);
                 self.send_nc_paint(hwnd, whole)?;
+                // 要擦、可没有要画的地方：照样有 WM_ERASEBKGND，DC 什么也画不到（`Window/out_far_frame`）
+                let nothing =
+                    self.windows.with(handle, |w| w.update.region.is_empty() && std::mem::take(&mut w.update.erase))?;
+                if nothing {
+                    self.send_erase_in(hwnd, Some(Rect::default()), None)?;
+                }
             }
         }
         self.erase_now(hwnd)
@@ -510,7 +518,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             return self.windows.with(u64::from(hwnd), |_| ());
         }
         let update = self.windows.with(u64::from(hwnd), |w| w.update.clone())?;
-        if update.erase && update.pending() {
+        if update.erases() {
             self.windows.with(u64::from(hwnd), |w| w.update.erase = false);
             self.send_erase_in(hwnd, Some(update.rect()), Some(&update.region))?;
         }
@@ -667,6 +675,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             return Status(0);
         };
         let answer = self.send(full, message, wparam, lparam).unwrap_or(0);
+        if message == base_nt::window::WM_PAINT {
+            self.painted(full);
+        }
         // 答的是 LRESULT：64 位整个交回去（和 SendMessage 一样）
         Status(answer as u64 as u32)
     }
@@ -715,7 +726,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if update.take_frame().is_some_and(|whole| self.send_nc_paint(full, whole).is_none()) {
             return Status(0);
         }
-        if update.erase && update.pending() && self.send_erase_in(full, Some(paint), Some(&region)).is_none() {
+        if update.erases() && self.send_erase_in(full, Some(paint), Some(&region)).is_none() {
             return Status(0);
         }
         let erase = self.windows.with(hwnd, |w| w.update.unerased).unwrap_or(false);
@@ -761,7 +772,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if update.take_frame().is_some_and(|whole| self.send_nc_paint(full, whole).is_none()) {
             return;
         }
-        if update.erase && update.pending() {
+        if update.erases() {
             self.send_erase_in(full, Some(update.rect()), Some(&update.region));
         }
         if let Some(top) = self.windows.top_level(hwnd) {
@@ -815,7 +826,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     /// `NtUserGetUpdateRect(窗口, RECT *, 擦不擦)`（文档「GetUpdateRect」）：有要画的答 1，矩形写包住它的（客户区坐标），
-    /// 没有的写全 0；说要擦的，欠着的边框、背景先画（[`Calls::pay_owed`]，`Window/out_rect_erase`）。窗口不在答 0、错误码 1400
+    /// 没有的写全 0；说要擦的，欠着的边框、背景先画（[`Calls::pay_owed`]，`Window/out_rect_erase`），不要擦的、又欠着边框的答整个客户区
+    /// （[`base_nt::paint::Update::asked`]）。窗口不在答 0、错误码 1400
     pub(super) fn get_update_rect(&self, a: &Arguments) -> Status {
         if !self.wine_checked.load(Ordering::Relaxed) {
             return Status::NOT_IMPLEMENTED;
@@ -825,17 +837,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             self.set_last_error(ERROR_INVALID_WINDOW_HANDLE);
             return Status(0);
         };
-        let Some(update) = self.windows.with(hwnd, |w| w.update.clone()) else {
-            return Status(0);
-        };
-        let rect = update.rect();
-        if a.get(1) != 0 && !self.memory.write(a.get(1), &rect_bytes(&rect)) {
+        let Some(region) = self.asked_update(full, a.get(2) as u32 != 0) else { return Status(0) };
+        if a.get(1) != 0 && !self.memory.write(a.get(1), &rect_bytes(&region.bounds())) {
             return Status(0);
         }
-        if a.get(2) as u32 != 0 {
-            self.pay_owed(full);
-        }
-        Status(u32::from(update.pending()))
+        Status(u32::from(!region.is_empty()))
     }
 
     /// `NtUserGetUpdateRgn(窗口, 区域, 擦不擦)`（文档「GetUpdateRgn」）：要画的地方（客户区坐标）拷进区域，答它的种类；
@@ -849,16 +855,29 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             self.set_last_error(ERROR_INVALID_WINDOW_HANDLE);
             return Status(0);
         };
-        let Some(update) = self.windows.with(hwnd, |w| w.update.clone()) else {
-            return Status(0);
-        };
-        if !self.replace_region(a.get(1) as u32, update.region.clone()) {
+        let Some(region) = self.asked_update(full, a.get(2) as u32 != 0) else { return Status(0) };
+        let kind = region.kind() as u32;
+        if !self.replace_region(a.get(1) as u32, region) {
             return Status(0);
         }
-        if a.get(2) as u32 != 0 {
-            self.pay_owed(full);
+        Status(kind)
+    }
+
+    /// GetUpdateRect、GetUpdateRgn 答的要画的地方；`erase` 的先把欠着的画了。窗口没了答 None
+    fn asked_update(&self, full: u32, erase: bool) -> Option<base_nt::region::Region> {
+        if erase {
+            self.pay_owed(full)?;
         }
-        Status(update.region.kind() as u32)
+        let client = self.client_size(u64::from(full))?;
+        self.windows.with(u64::from(full), |w| w.update.asked(client))
+    }
+
+    /// 投递的 WM_PAINT 窗口过程处理完了：没有 BeginPaint 的（只 ValidateRect 的常见），欠着的边框、背景现在画，不然 WM_PAINT 一直来
+    /// （真 Windows 2025 的 `Window/out_paint_only_valid`、`out_paint_nothing`）
+    pub(super) fn painted(&self, full: u32) {
+        if self.windows.with(u64::from(full), |w| w.update.frame) == Some(true) {
+            let _ = self.pay_owed(full);
+        }
     }
 
     /// `NtUserInvalidateRgn(窗口, 区域, 擦不擦)`（文档「InvalidateRgn」）：加上要画的（区域是客户区坐标，0 是整个客户区），答 1。

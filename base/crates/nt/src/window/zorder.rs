@@ -57,7 +57,8 @@ impl Windows {
     ///    跟着它换成置顶、不置顶（`zo_owner_topmost`、`zo_owner_notopmost`）；弹窗自己置顶、它只是换个地方的，弹窗还在置顶那一层
     ///    （提示、下拉框都是这样，`zo_popup_topmost_owner_top`、`zo_popup_topmost_owner_after`），摆到最下面的一起不置顶。
     /// 3. 它有主人的，主人别的弹窗、主人再跟在它下面（`zo_two_owned_one_top`、`zo_owned_bottom`）；主人不跟着置顶，但跟着不置顶
-    ///    （`zo_owned_topmost`、`zo_owned_notopmost`、`zo_owned_topmost_bottom`）。摆到主人、主人别的弹窗下面的，主人不动
+    ///    （`zo_owned_topmost`、`zo_owned_notopmost`、`zo_owned_topmost_bottom`）；摆到最下面的，主人别的弹窗先落下，它最挨着主人
+    ///    （真 Windows 2025 的 `Window/out_popup_bottom`）。摆到主人、主人别的弹窗下面的，主人不动
     ///    （`zo_owned_after_owner`、`zo_sibling_after`）
     pub fn plan(&self, hwnd: u32, after: u32, alone: bool) -> Option<Vec<Move>> {
         let (parent, owner, was) =
@@ -105,7 +106,11 @@ impl Windows {
         let kin = after == owner || self.with(u64::from(after), |w| w.owner == owner) == Some(true);
         if !alone && owner != 0 && !kin {
             let sink = |w: u32| (set == Some(false) && self.is_topmost(w)).then_some(false);
-            for follower in self.followers(hwnd) {
+            let followers = self.followers(hwnd);
+            // 摆到最下面的，主人别的弹窗先落下，它在最后，挨着主人（`out_popup_bottom`）
+            let before = if after == HWND_BOTTOM { followers.iter().position(|&w| w == owner).unwrap_or(0) } else { 0 };
+            list.splice(0..0, followers[..before].iter().map(|&w| (w, sink(w))));
+            for &follower in &followers[before..] {
                 let new = sink(follower);
                 // 主人别的弹窗里置顶的在那一层，先落下（`zo_popup_topmost_sibling_top`）
                 if self.is_topmost(follower) && new.is_none() && !topmost {
@@ -295,6 +300,47 @@ mod tests {
         assert_eq!((m.as_str(), o.as_str()), (moves, order), "{question}");
     }
 
+    /// 前台不在它那条线程上的窗口摆到最上面，落在哪（`Window/out_back_*`）：a、b 是 1 号线程的，c、d 是 2 号的，次序 d c b a
+    #[test]
+    fn a_background_window_goes_under_the_front_threads_windows() {
+        let windows = Windows::new();
+        let add = |thread| windows.add(Window { thread, style: WS_VISIBLE, ..plain() }).unwrap();
+        let [a, b, c, d] = [add(1), add(1), add(2), add(2)];
+        let order = || windows.order(a).into_iter().map(|(w, _)| w).collect::<Vec<_>>();
+        // 上面没有前台线程的窗口：它自己就在最上面，或者摆到最上面
+        assert_eq!((windows.behind(d, &[1]), windows.behind(c, &[1])), (HWND_TOP, HWND_TOP));
+        // 前台那条线程的 b、a 在最上面：摆到 a 下面
+        for w in [a, b] {
+            windows.bring_to_top(u64::from(w));
+        }
+        assert_eq!(order(), [b, a, d, c]);
+        assert_eq!(windows.behind(c, &[1]), a);
+        // 已经紧挨着的不动
+        assert_eq!(windows.behind(d, &[1]), a);
+        // 前台线程看不见的跳过，它照样在那个的下面
+        windows.with(u64::from(a), |w| w.style = 0);
+        assert_eq!(windows.behind(c, &[1]), a);
+        // 头一个就是别的线程的，摆到最上面；输入和前台连着的也算前台那边的
+        assert_eq!((windows.behind(a, &[2]), windows.behind(c, &[3])), (HWND_TOP, HWND_TOP));
+        // 置顶的只看置顶那一层
+        windows.with(u64::from(b), |w| w.ex_style = WS_EX_TOPMOST);
+        windows.with(u64::from(c), |w| w.ex_style = WS_EX_TOPMOST);
+        assert_eq!(windows.behind(c, &[1]), b);
+    }
+
+    /// 弹窗跟着它：不当成挡路的，也不当成上面那个
+    #[test]
+    fn its_own_popups_do_not_stand_in_the_way() {
+        let windows = Windows::new();
+        let add = |thread, owner| windows.add(Window { thread, owner, style: WS_VISIBLE, ..plain() }).unwrap();
+        let mine = add(2, 0);
+        let front = add(1, 0);
+        let popup = add(1, mine);
+        windows.bring_to_top(u64::from(front));
+        windows.bring_to_top(u64::from(popup));
+        assert_eq!(windows.behind(mine, &[1]), front);
+    }
+
     /// `Window/zo_*` 里没有主人的几题
     #[test]
     fn plain_windows_go_where_windows_puts_them() {
@@ -366,6 +412,7 @@ mod tests {
         }
         let s = Scene::new(a, a, "");
         check(&s, ('p', named(&s, 'o'), false), "p[o]+", "o p c b a", "zo_sibling_after");
+        check(&s, ('o', HWND_BOTTOM, false), "p[bottom]+ o[p]+ a[o]+", "c b p o a", "out_popup_bottom");
         let s = Scene::new(a, None, "");
         check(&s, ('a', named(&s, 'o'), false), "o[top] a[o]+", "o a c b", "zo_owner_after_owned");
     }
