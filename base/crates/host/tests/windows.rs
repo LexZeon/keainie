@@ -813,6 +813,36 @@ fn a_child_window_sits_in_its_parent() {
     assert_eq!(point, [123, 147]);
 }
 
+/// 父窗口给的是桌面（GetDesktopWindow）：弹窗、普通窗口没有主人，子窗口是桌面的孩子，位置都从屏幕左上角算
+/// （真 Windows 的 tools/nt-answers/chromium/deskparent.c：popup、overlapped、child、child_popup、low_word）
+#[test]
+fn a_window_can_have_the_desktop_for_a_parent() {
+    let _serial = one_at_a_time();
+    reset_answers();
+    let probe = Probe::new();
+    let desktop = u64::from(base_nt::window::DESKTOP);
+    const WS_POPUP: u64 = 0x8000_0000;
+    let style = |hwnd: u32| {
+        let (at, code) = (-16i64 as u64, u64::from(wine::CALL_HWND_PARAM_GET_WINDOW_LONG_W));
+        probe.ask(HWND_PARAM, &[u64::from(hwnd), at, code]) as u32
+    };
+    for (given, kept, parent) in [
+        (WS_POPUP, 0x8400_0000, 0),
+        (WS_OVERLAPPEDWINDOW, 0x04CF_0000, 0),
+        (WS_CHILD, 0x4000_0000, desktop as u32),
+        (WS_CHILD | WS_POPUP, 0xC400_0000, 0),
+    ] {
+        let hwnd = probe.create(given, [30, 40, 200, 100], desktop);
+        assert_ne!(hwnd, 0, "{given:x}：错误码 {}", probe.last_error());
+        assert_eq!(probe.rect(hwnd, wine::CALL_HWND_PARAM_GET_WINDOW_RECT), Some([30, 40, 230, 140]), "{given:x}");
+        assert_eq!(probe.hwnd(hwnd, wine::CALL_HWND_GET_PARENT), parent, "{given:x}");
+        assert_eq!(u64::from(probe.ask(ANCESTOR, &[u64::from(hwnd), 1])), desktop, "{given:x} 的 GA_PARENT");
+        assert_eq!(style(hwnd), kept, "{given:x}");
+    }
+    assert_eq!(probe.create(WS_POPUP, [30, 40, 200, 100], desktop & 0xFFFF), 0, "只给低 16 位的不算");
+    assert_eq!(probe.last_error(), 1400);
+}
+
 /// 没有这个类：答 0、错误码 1407，什么消息也不发
 #[test]
 fn an_unknown_class_makes_no_window() {

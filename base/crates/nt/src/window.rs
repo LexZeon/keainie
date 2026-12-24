@@ -88,11 +88,12 @@ pub fn default_place(
 }
 
 /// 建窗口时窗口记下的样式、扩展样式（ADR 0280，真 Windows 2022、2025 的 `Window/long_style`、`full_popup`）：
-/// 不是子窗口的加 WS_CLIPSIBLINGS（重叠窗口 04CF0000，弹出窗口 84000000，子窗口 40000000 照给的）；
+/// 不是子窗口的加 WS_CLIPSIBLINGS（重叠窗口 04CF0000，弹出窗口 84000000，子窗口 40000000 照给的；WS_CHILD、WS_POPUP 都给的
+/// 算弹出窗口，C4000000：tools/nt-answers/chromium/deskparent.c 的 child_popup）；
 /// 有对话框边框、能拖大小的边框（WS_DLGFRAME、WS_THICKFRAME、WS_EX_DLGMODALFRAME）的加 WS_EX_WINDOWEDGE（重叠窗口 100，
 /// 没边框的弹出窗口、子窗口照给的）
 pub fn created_styles(style: u32, ex_style: u32) -> (u32, u32) {
-    let style = if style & WS_CHILD == 0 { style | WS_CLIPSIBLINGS } else { style };
+    let style = if style & (WS_CHILD | WS_POPUP) == WS_CHILD { style } else { style | WS_CLIPSIBLINGS };
     let framed = style & (WS_DLGFRAME | WS_THICKFRAME) != 0 || ex_style & WS_EX_DLGMODALFRAME != 0;
     (style, if framed { ex_style | WS_EX_WINDOWEDGE } else { ex_style })
 }

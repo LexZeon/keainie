@@ -1,0 +1,17 @@
+DP/popup	cs=desktop style=80000000 ex=0 | parent=0 owner=0 anc=desktop,self,self style=84000000 child=0 rect=30,40,230,140 vis=0
+DP/popup_tool	cs=desktop style=80000000 ex=80 | parent=0 owner=0 anc=desktop,self,self style=84000000 child=0 rect=30,40,230,140 vis=0
+DP/popup_visible	cs=desktop style=90000000 ex=0 | parent=0 owner=0 anc=desktop,self,self style=94000000 child=0 rect=30,40,230,140 vis=1
+DP/overlapped	cs=desktop style=cf0000 ex=100 | parent=0 owner=0 anc=desktop,self,self style=4cf0000 child=0 rect=30,40,230,140 vis=0
+DP/zero	cs=desktop style=0 ex=0 | parent=0 owner=0 anc=desktop,self,self style=4c00000 child=0 rect=30,40,230,140 vis=0
+DP/popup_none	cs=0 style=80000000 ex=0 | parent=0 owner=0 anc=desktop,self,self style=84000000 child=0 rect=30,40,230,140 vis=0
+DP/child	cs=desktop style=40000000 ex=0 | parent=desktop owner=0 anc=desktop,self,desktop style=40000000 child=1 rect=30,40,230,140 vis=0
+DP/child_visible	cs=desktop style=50000000 ex=0 | parent=desktop owner=0 anc=desktop,self,desktop style=50000000 child=1 rect=30,40,230,140 vis=1
+DP/child_popup	cs=desktop style=c0000000 ex=0 | parent=0 owner=0 anc=desktop,self,self style=c4000000 child=0 rect=30,40,230,140 vis=0
+DP/child_none	none e=1406
+DP/low_only	cs=desktop style=80000000 ex=0 | parent=0 owner=0 anc=desktop,self,self style=84000000 child=0 rect=30,40,230,140 vis=0
+DP/low_word	none e=1400
+DP/move_kid	was=top e=77 now=1
+DP/kid_alive	1
+DP/kid_after	0
+DP/owner_to_desktop	old=top e=77 owner=desktop parent=desktop
+DP/owner_to_desktop_alive	1

@@ -3973,8 +3973,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         };
         let given_parent = a.get(9);
         let child = style & (WS_CHILD | WS_POPUP) == WS_CHILD;
-        // 子窗口的位置从父窗口客户区的左上角算；不是子窗口的，给的父窗口当主人（文档「Window Features」）
-        let (parent, owner, origin) = if child {
+        // 子窗口的位置从父窗口客户区的左上角算；不是子窗口的，给的父窗口当主人（文档「Window Features」）。
+        // 给的是桌面（GetDesktopWindow）：不是子窗口的没有主人，子窗口是桌面的孩子、位置从屏幕左上角算
+        // （真 Windows 的 tools/nt-answers/chromium/deskparent.c，17 行）
+        let (parent, owner, origin) = if given_parent as u32 == DESKTOP {
+            (0, 0, (0, 0))
+        } else if child {
             match self.windows.with(given_parent, |p| (p.client.left, p.client.top)) {
                 Some(origin) => (given_parent as u32, 0, origin),
                 None if given_parent == 0 => {
