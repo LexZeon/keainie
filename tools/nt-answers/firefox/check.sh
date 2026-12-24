@@ -7,6 +7,8 @@
 # xcommit 几个进程映射同一块先预留的内存，谁提交的别的都看得到；order 进程开头加载 dll 的次序和走哪个入口（要带 base/wine-patches/0008 的 ntdll.dll）。
 # parent 谁开的子进程、从进程号找到父进程的 exe；devpath 不从 \??\ 写起的 NT 路径（设备路径这些）；imgbase 映像在每个进程里放在同一个地址；
 # idle 等别的程序头一回闲下来（WaitForInputIdle），要跑二十来秒；selfidle 控制台程序拿它问自己。
+# idle 等别的程序头一回闲下来（WaitForInputIdle），要跑二十来秒。
+# mitig 问、设进程的减灾（要带 base/wine-patches/0009 的 kernelbase.dll，和 ntdll.dll 放在一起）。
 # 还没做到一样的写在 not-yet.txt，跳过。
 set -u
 base=${1:?底座在哪} ntdll=${2:?ntdll.dll 在哪}; shift 2

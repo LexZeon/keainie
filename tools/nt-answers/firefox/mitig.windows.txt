@@ -1,0 +1,161 @@
+答 MG/get0 1 err=48879 wrote=5 03000000 01
+答 MG/get1 1 err=48879 wrote=4 05000000
+答 MG/get2 1 err=48879 wrote=4 00000000
+答 MG/get3 1 err=48879 wrote=4 00000000
+答 MG/get4 1 err=48879 wrote=4 00000000
+答 MG/get5 0 err=87 wrote=0
+答 MG/get6 1 err=48879 wrote=4 00000000
+答 MG/get7 1 err=48879 wrote=4 00000000
+答 MG/get8 1 err=48879 wrote=4 00000000
+答 MG/get9 1 err=48879 wrote=4 00000000
+答 MG/get10 1 err=48879 wrote=4 00000000
+答 MG/get11 1 err=48879 wrote=4 00000000
+答 MG/get12 1 err=48879 wrote=4 00000000
+答 MG/get13 1 err=48879 wrote=4 00000000
+答 MG/get14 1 err=48879 wrote=4 00000000
+答 MG/get15 1 err=48879 wrote=4 00010000
+答 MG/get16 1 err=48879 wrote=4 00000000
+答 MG/get_none 0 err=87 wrote=0
+答 MG/get_minus 0 err=87 wrote=0
+答 MG/size0_0 0 err=87 wrote=0
+答 MG/size0_1 0 err=87 wrote=0
+答 MG/size0_3 0 err=87 wrote=0
+答 MG/size0_4 0 err=87 wrote=0
+答 MG/size0_5 0 err=87 wrote=0
+答 MG/size0_8 1 err=48879 wrote=5 03000000 01
+答 MG/size0_9 0 err=87 wrote=0
+答 MG/size0_12 0 err=87 wrote=0
+答 MG/size0_16 0 err=87 wrote=0
+答 MG/size0_24 0 err=87 wrote=0
+答 MG/size0_32 0 err=87 wrote=0
+答 MG/size0_40 0 err=87 wrote=0
+答 MG/size0_64 0 err=87 wrote=0
+答 MG/size4_0 0 err=87 wrote=0
+答 MG/size4_1 0 err=87 wrote=0
+答 MG/size4_3 0 err=87 wrote=0
+答 MG/size4_4 1 err=48879 wrote=4 00000000
+答 MG/size4_5 0 err=87 wrote=0
+答 MG/size4_8 0 err=87 wrote=0
+答 MG/size4_9 0 err=87 wrote=0
+答 MG/size4_12 0 err=87 wrote=0
+答 MG/size4_16 0 err=87 wrote=0
+答 MG/size4_24 0 err=87 wrote=0
+答 MG/size4_32 0 err=87 wrote=0
+答 MG/size4_40 0 err=87 wrote=0
+答 MG/size4_64 0 err=87 wrote=0
+答 MG/size5_0 0 err=87 wrote=0
+答 MG/size5_1 0 err=87 wrote=0
+答 MG/size5_3 0 err=87 wrote=0
+答 MG/size5_4 0 err=87 wrote=0
+答 MG/size5_5 0 err=87 wrote=0
+答 MG/size5_8 1 err=48879 wrote=8 03333333 33333333
+答 MG/size5_9 1 err=48879 wrote=9 03333333 33333333 30
+答 MG/size5_12 1 err=48879 wrote=12 03333333 33333333 30333333
+答 MG/size5_16 1 err=48879 wrote=16 03333333 33333333 30333333 33333303
+答 MG/size5_24 1 err=48879 wrote=24 03333333 33333333 30333333 33333303 00000000 00000000
+答 MG/size5_32 1 err=48879 wrote=32 03333333 33333333 30333333 33333303 00000000 00000000 00000000 00000000
+答 MG/size5_40 1 err=48879 wrote=40 03333333 33333333 30333333 33333303 00000000 00000000 00000000 00000000 00000000 00000000
+答 MG/size5_64 1 err=48879 wrote=64 03333333 33333333 30333333 33333303 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000
+答 MG/size7_0 0 err=87 wrote=0
+答 MG/size7_1 0 err=87 wrote=0
+答 MG/size7_3 0 err=87 wrote=0
+答 MG/size7_4 1 err=48879 wrote=4 00000000
+答 MG/size7_5 0 err=87 wrote=0
+答 MG/size7_8 0 err=87 wrote=0
+答 MG/size7_9 0 err=87 wrote=0
+答 MG/size7_12 0 err=87 wrote=0
+答 MG/size7_16 0 err=87 wrote=0
+答 MG/size7_24 0 err=87 wrote=0
+答 MG/size7_32 0 err=87 wrote=0
+答 MG/size7_40 0 err=87 wrote=0
+答 MG/size7_64 0 err=87 wrote=0
+答 MG/other4 1 err=48879 wrote=4 00000000
+答 MG/other1 1 err=48879 wrote=4 05000000
+答 MG/other3 1 err=48879 wrote=4 00000000
+答 MG/query 1 err=48879 wrote=4 00000000
+答 MG/limited 1 err=48879 wrote=4 00000000
+答 MG/nt_other 00000000 3,0 length=a5a5a5a5
+答 MG/nt_other_set c000000d
+答 MG/nt_other_after 00000000 3,0 length=a5a5a5a5
+答 MG/no_right 0 err=5 wrote=0
+答 MG/ended 0 err=5 wrote=0
+答 MG/closed 0 err=6 wrote=0
+答 MG/fresh1_0 c0000022
+答 MG/fresh1_1 00000000
+答 MG/fresh2_2 c000000d
+答 MG/fresh2_3 00000000
+答 MG/fresh2_4 c000000d
+答 MG/fresh2_5 00000000
+答 MG/fresh2_7 00000000
+答 MG/fresh2_f 00000000
+答 MG/fresh7_0 c0000022
+答 MG/fresh7_1 c0000022
+答 MG/fresh7_8 c00000bb
+答 MG/fresh7_10 c00000bb
+答 MG/fresh7_80000000 c000000d
+答 MG/fresh8_2 c0000022
+答 MG/fresh8_3 c000000d
+答 MG/fresh8_6 c0000022
+答 MG/fresh8_12 c0000022
+答 MG/fresh13_4 c000000d
+答 MG/fresh13_5 00000000
+答 MG/fresh15_0 c0000022
+答 MG/fresh15_1 c0000022
+答 MG/fresh15_101 c0000022
+答 MG/fresh15_120 00000000
+答 MG/null_handle 0 err=6 wrote=0
+答 MG/set_short 0 err=87
+答 MG/set_long 0 err=87
+答 MG/set_none 0 err=87
+答 MG/set_mask 0 err=87
+答 MG/set_unknown_bit 0 err=87
+答 MG/set_unknown_after 1 err=48879 wrote=4 00000000
+答 MG/set6 1 err=48879
+答 MG/after6 1 err=48879 wrote=4 01000000
+答 MG/clear6 0 err=5
+答 MG/cleared6 1 err=48879 wrote=4 01000000
+答 MG/set10 1 err=48879
+答 MG/after10 1 err=48879 wrote=4 03000000
+答 MG/set9 1 err=48879
+答 MG/after9 1 err=48879 wrote=4 01000000
+答 MG/nt_unknown_bit c000000d
+答 MG/nt_short c0000004
+答 MG/nt_long c0000004
+答 MG/nt_no_policy c00000bb
+答 MG/nt_policy0 c00000bb
+答 MG/nt_policy5 c00000bb
+答 MG/nt_see 00000000 a,3 length=a5a5a5a5
+答 MG/nt_see_short c0000004 a,a5a5a5a5 length=a5a5a5a5
+答 MG/nt_see_long c0000004 a,a5a5a5a5 length=a5a5a5a5
+答 MG/nt_see0 c00000bb 0,a5a5a5a5 length=a5a5a5a5
+答 MG/nt_clear c0000022
+答 MG/nt_less c0000022
+答 MG/nt_same 00000000
+答 MG/nt_more 00000000
+答 MG/nt_see_after 00000000 a,7 length=a5a5a5a5
+答 MG/set3 1 err=48879
+答 MG/after3 1 err=48879 wrote=4 03000000
+答 MG/set4 1 err=48879
+答 MG/after4 1 err=48879 wrote=4 01000000
+答 MG/clear4 0 err=5
+答 MG/cleared4 1 err=48879 wrote=4 01000000
+答 MG/aslr_less 00000000
+答 MG/aslr_after 00000000 1,5 length=a5a5a5a5
+答 MG/aslr_four c0000022
+答 MG/bits0 had=0 same=c00000bb can=0 denied=0 wrong=0
+答 MG/bits1 had=5 same=00000000 can=a denied=0 wrong=fffffff0
+答 MG/bits2 had=0 same=00000000 can=9 denied=6 wrong=fffffff0
+答 MG/bits3 had=3 same=00000000 can=0 denied=0 wrong=fffffffc
+答 MG/bits4 had=1 same=00000000 can=e denied=0 wrong=fffffff0
+答 MG/bits5 had=0 same=c00000bb can=0 denied=0 wrong=0
+答 MG/bits6 had=1 same=00000000 can=0 denied=0 wrong=fffffffe
+答 MG/bits7 had=0 same=c0000022 can=0 denied=7 wrong=ffffffe0
+答 MG/bits8 had=0 same=00000000 can=1d denied=0 wrong=ffffffe2
+答 MG/bits9 had=1 same=00000000 can=2 denied=0 wrong=fffffffc
+答 MG/bits10 had=7 same=00000000 can=18 denied=0 wrong=ffffffe0
+答 MG/bits11 had=0 same=c00000bb can=0 denied=0 wrong=0
+答 MG/bits12 had=0 same=c00000bb can=0 denied=0 wrong=0
+答 MG/bits13 had=0 same=00000000 can=3 denied=4 wrong=fffffff8
+答 MG/bits14 had=0 same=00000000 can=1f denied=0 wrong=ffffffe0
+答 MG/bits15 had=100 same=00000000 can=60 denied=29f wrong=fffffc00
+答 MG/bits16 had=0 same=00000000 can=3 denied=0 wrong=fffffffc

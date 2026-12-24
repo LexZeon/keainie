@@ -1,0 +1,93 @@
+From: Keainie contributors
+Subject: [PATCH] kernelbase: Ask and set process mitigation policies instead of only returning TRUE.
+
+GetProcessMitigationPolicy() returned TRUE without writing the answer,
+so the caller read whatever was in its buffer. A program that asks for
+ProcessSystemCallDisablePolicy to find out whether it may use windows
+(Firefox does, to choose its event loop) then believed that win32k was
+locked down, and never looked at its window messages: the window was
+there, but no key or click reached it and it could not be closed.
+
+NtQueryInformationProcess and NtSetInformationProcess have a class for
+these policies (ProcessMitigationPolicy, the policy number followed by
+its flags). Use it, and check the arguments the way Windows Server 2025
+does (tools/nt-answers/firefox/mitig.c): the buffer has to be exactly
+4 bytes, 8 for ProcessDEPPolicy, and at least 8 for
+ProcessMitigationOptionsMask, everything else is
+ERROR_INVALID_PARAMETER.
+
+Wine's own ntdll does not know this class, so with it both functions
+fail instead of pretending. Programs that insist on setting a policy
+would then give up: before scripts/build-wine.sh applies this, ntdll
+needs the class too. Like the other patches here it is only for the
+base.
+
+License: LGPL-2.1-or-later, the same as the files it changes.
+---
+--- a/dlls/kernelbase/process.c
++++ b/dlls/kernelbase/process.c
+@@ -1022,8 +1022,41 @@
+ BOOL WINAPI /* DECLSPEC_HOTPATCH */ GetProcessMitigationPolicy( HANDLE process, PROCESS_MITIGATION_POLICY policy,
+                                                           void *buffer, SIZE_T length )
+ {
+-    FIXME( "(%p, %u, %p, %Iu): stub\n", process, policy, buffer, length );
+-    return TRUE;
++    /* what CreateProcess and SetProcessMitigationPolicy know about, as Windows Server 2025 reports it */
++    static const ULONG64 options[] = { 0x3333333333333303, 0x0333333333333330 };
++    ULONG info[2] = { policy, 0 };
++
++    TRACE( "(%p, %u, %p, %Iu)\n", process, policy, buffer, length );
++
++    switch (policy)
++    {
++    case ProcessDEPPolicy:
++    {
++        struct { DWORD flags; BOOLEAN permanent; } *dep = buffer;  /* PROCESS_MITIGATION_DEP_POLICY */
++
++        if (length != sizeof(*dep)) break;
++        if (!set_ntstatus( NtQueryInformationProcess( process, ProcessExecuteFlags, &info[1], sizeof(info[1]), NULL )))
++            return FALSE;
++        dep->flags = 0;
++        if (info[1] & MEM_EXECUTE_OPTION_DISABLE) dep->flags |= PROCESS_DEP_ENABLE;
++        if (info[1] & MEM_EXECUTE_OPTION_DISABLE_THUNK_EMULATION) dep->flags |= PROCESS_DEP_DISABLE_ATL_THUNK_EMULATION;
++        dep->permanent = !!(info[1] & MEM_EXECUTE_OPTION_PERMANENT);
++        return TRUE;
++    }
++    case ProcessMitigationOptionsMask:
++        if (length < sizeof(options[0])) break;
++        memset( buffer, 0, length );
++        memcpy( buffer, options, min( length, sizeof(options) ));
++        return TRUE;
++    default:
++        if ((ULONG)policy > 16 /* ProcessRedirectionTrustPolicy */ || length != sizeof(info[1])) break;
++        if (!set_ntstatus( NtQueryInformationProcess( process, ProcessMitigationPolicy, info, sizeof(info), NULL )))
++            return FALSE;
++        *(ULONG *)buffer = info[1];
++        return TRUE;
++    }
++    SetLastError( ERROR_INVALID_PARAMETER );
++    return FALSE;
+ }
+ 
+ 
+@@ -1389,8 +1422,18 @@
+ BOOL WINAPI /* DECLSPEC_HOTPATCH */ SetProcessMitigationPolicy( PROCESS_MITIGATION_POLICY policy,
+                                                           void *buffer, SIZE_T length )
+ {
+-    FIXME( "(%d, %p, %Iu): stub\n", policy, buffer, length );
+-    return TRUE;
++    ULONG info[2] = { policy, 0 };
++
++    TRACE( "(%d, %p, %Iu)\n", policy, buffer, length );
++
++    if ((ULONG)policy > 16 /* ProcessRedirectionTrustPolicy */ || policy == ProcessMitigationOptionsMask ||
++        length != sizeof(info[1]))
++    {
++        SetLastError( ERROR_INVALID_PARAMETER );
++        return FALSE;
++    }
++    info[1] = *(ULONG *)buffer;
++    return set_ntstatus( NtSetInformationProcess( GetCurrentProcess(), ProcessMitigationPolicy, info, sizeof(info) ));
+ }
+ 
+ 

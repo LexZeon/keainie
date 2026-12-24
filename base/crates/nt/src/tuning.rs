@@ -502,21 +502,50 @@ impl ProcessTuning {
             Status::SUCCESS
         }
     }
-    /// 第 `policy` 项减灾现在的样子（真 Windows 的 `info_mitigation`）：没有的 C00000BB；没设过的，地址随机是 5
-    /// （文档「PROCESS_MITIGATION_ASLR_POLICY」：从下往上随机、64 位随机），用户影子栈是 0x100，别的 0
+    /// 第 `policy` 项减灾现在的样子（真 Windows 的 `info_mitigation`）：没有的 C00000BB
     pub fn mitigation(&self, policy: u32) -> Result<u32, Status> {
         let slot = mitigation_slot(policy)?;
-        Ok(self.state().mitigation[slot].unwrap_or(match policy {
-            1 => 5,
-            15 => 0x100,
-            _ => 0,
-        }))
+        Ok(self.state().mitigation[slot].unwrap_or(mitigation_at_first(policy)))
     }
-    /// 设一项减灾：文档「SetProcessMitigationPolicy」说设上的去不掉，所以只加不减
+    /// 设一项减灾（文档「SetProcessMitigationPolicy」「PROCESS_MITIGATION_*_POLICY」），怎么答照 tools/nt-answers/firefox/mitig.c 的
+    /// MG/bits*、MG/fresh*：设上的去不掉，只能往上加；不认识的位 C000000D，少了已经有的、不许再加的 C0000022
     pub fn set_mitigation(&self, policy: u32, flags: u32) -> Result<(), Status> {
         let slot = mitigation_slot(policy)?;
-        let now = self.mitigation(policy)?;
-        self.state().mitigation[slot] = Some(now | flags);
+        let known = match policy {
+            6 => 1,
+            3 | 9 | 16 => 3,
+            13 => 7,
+            1 | 2 | 4 => 0xf,
+            7 | 8 | 10 | 14 => 0x1f,
+            15 => 0x3ff,
+            // 查得到、设不了（MG/bits11、MG/bits12）
+            _ => return Err(Status::NOT_SUPPORTED),
+        };
+        if flags & !known != 0 {
+            return Err(Status::INVALID_PARAMETER);
+        }
+        let mut state = self.state();
+        let now = state.mitigation[slot].unwrap_or(mitigation_at_first(policy));
+        let (lost, new) = (now & !flags, flags & !now);
+        match policy {
+            // 64 位随机（4）少给了不算去掉，也去不掉（MG/aslr_*）
+            1 if lost & !4 == 0 => {}
+            // 流程保护要编的时候就带着，开着跑的改不了（MG/fresh7_*）
+            7 if flags & 0x18 != 0 => return Err(Status::NOT_SUPPORTED),
+            7 => return Err(Status::ACCESS_DENIED),
+            _ if lost != 0 => return Err(Status::ACCESS_DENIED),
+            // 「不许生成代码」「不许开子进程」的例外（线程可以退出、别的进程可以放开；安全进程可以开）：要和它一起设，设上以后不能再加
+            2 | 13 if new & 6 != 0 && flags & 1 == 0 => return Err(Status::INVALID_PARAMETER),
+            2 if now & 1 != 0 && new & 6 != 0 => return Err(Status::ACCESS_DENIED),
+            13 if now & 1 != 0 && new & 4 != 0 => return Err(Status::ACCESS_DENIED),
+            // 只装微软签的、只装应用商店签的，两样只能要一样；后一样普通程序要不到（MG/fresh8_*）
+            8 if flags & 3 == 3 => return Err(Status::INVALID_PARAMETER),
+            8 if new & 2 != 0 => return Err(Status::ACCESS_DENIED),
+            // 影子栈只有这两位能后来加（MG/bits15）
+            15 if new & !0x60 != 0 => return Err(Status::ACCESS_DENIED),
+            _ => {}
+        }
+        state.mitigation[slot] = Some(now | flags);
         Ok(())
     }
 }
@@ -524,6 +553,16 @@ impl ProcessTuning {
 impl Default for ProcessTuning {
     fn default() -> Self {
         ProcessTuning::new()
+    }
+}
+
+/// 没设过的减灾（真 Windows 的 `info_mitigation`）：地址随机是 5（文档「PROCESS_MITIGATION_ASLR_POLICY」：从下往上随机、64 位随机），
+/// 用户影子栈是 0x100，别的 0
+fn mitigation_at_first(policy: u32) -> u32 {
+    match policy {
+        1 => 5,
+        15 => 0x100,
+        _ => 0,
     }
 }
 
@@ -619,6 +658,86 @@ mod tests {
         assert_eq!(process.look().class, 3);
     }
 
+    /// tools/nt-answers/firefox/mitig.c 的 MG/bits*、MG/nt_*：每一项认哪几位、去掉和不认识的怎么答
+    #[test]
+    fn mitigations_only_grow_and_only_by_known_bits() {
+        let denied = Err(Status::ACCESS_DENIED);
+        let wrong = Err(Status::INVALID_PARAMETER);
+        let none = Err(Status::NOT_SUPPORTED);
+        let process = ProcessTuning::new();
+        for (policy, had, can) in [
+            (1, 5, 0xa),
+            (2, 0, 9),
+            (3, 0, 3),
+            (4, 0, 0xf),
+            (6, 0, 1),
+            (8, 0, 0x1d),
+            (9, 0, 3),
+            (10, 0, 0x1f),
+            (13, 0, 3),
+            (14, 0, 0x1f),
+            (15, 0x100, 0x60),
+            (16, 0, 3),
+        ] {
+            assert_eq!(process.mitigation(policy), Ok(had), "{policy}");
+            assert_eq!(process.set_mitigation(policy, had), Ok(()), "{policy}：不改");
+            let mut now = had;
+            for bit in (0..32).map(|b| 1u32 << b).filter(|bit| had & bit == 0) {
+                let set = process.set_mitigation(policy, now | bit);
+                assert_eq!(set.is_ok(), can & bit != 0, "{policy} 加 {bit:x}");
+                now |= if set.is_ok() { bit } else { 0 };
+                assert_eq!(process.mitigation(policy), Ok(now), "{policy} 加 {bit:x} 以后");
+            }
+            assert_eq!(now, had | can, "{policy}");
+            assert_eq!(process.set_mitigation(policy, now | 0x8000_0000), wrong, "{policy}：不认识的位");
+            assert_eq!(process.set_mitigation(policy, 0), denied, "{policy}：去掉");
+            assert_eq!(process.mitigation(policy), Ok(now), "{policy}：去不掉");
+        }
+        // 程序是带着流程保护编的才有得设，我们答的是没有的样子：不改也拒绝
+        assert_eq!((process.set_mitigation(7, 0), process.set_mitigation(7, 1)), (denied, denied));
+        assert_eq!((process.set_mitigation(7, 0x8000_0000), process.mitigation(7)), (wrong, Ok(0)));
+        // 查得到、设不了的
+        for policy in [11, 12] {
+            assert_eq!((process.mitigation(policy), process.set_mitigation(policy, 1)), (Ok(0), none), "{policy}");
+        }
+        for policy in [0, 5, 17, 99, u32::MAX] {
+            assert_eq!((process.mitigation(policy), process.set_mitigation(policy, 1)), (none.map(|()| 0), none));
+        }
+        // 刚开的进程里头一回就设成这样（MG/fresh*）
+        for (policy, flags, want) in [
+            (1, 0, denied),
+            (1, 1, Ok(())),
+            (2, 2, wrong),
+            (2, 3, Ok(())),
+            (2, 4, wrong),
+            (2, 0xf, Ok(())),
+            (7, 8, none),
+            (7, 0x10, none),
+            (8, 2, denied),
+            (8, 3, wrong),
+            (8, 6, denied),
+            (8, 0x12, denied),
+            (13, 4, wrong),
+            (13, 5, Ok(())),
+            (15, 0, denied),
+            (15, 1, denied),
+            (15, 0x101, denied),
+            (15, 0x120, Ok(())),
+            // 认得、不许加的（MG/bits15 的 denied=29f），和不认得的分开
+            (15, 0x300, denied),
+            (15, 0x500, wrong),
+        ] {
+            assert_eq!(ProcessTuning::new().set_mitigation(policy, flags), want, "{policy} 设成 {flags:x}");
+        }
+        // 设上以后，例外不能再加（MG/bits2、MG/bits13）；64 位随机少给了也还在（MG/aslr_after）
+        let process = ProcessTuning::new();
+        process.set_mitigation(2, 1).unwrap();
+        process.set_mitigation(13, 1).unwrap();
+        process.set_mitigation(1, 1).unwrap();
+        assert_eq!([(2, 3), (2, 5), (13, 5)].map(|(p, f)| process.set_mitigation(p, f)), [denied; 3]);
+        assert_eq!((process.mitigation(1), process.set_mitigation(1, 4)), (Ok(5), denied));
+    }
+
     #[test]
     fn an_absolute_priority_lasts_until_the_class_changes() {
         let process = ProcessTuning::new();
@@ -706,11 +825,6 @@ mod tests {
         assert_eq!(process.working_set(), (0x10_0000, 0x100_0000));
         assert_eq!(process.set_working_set(0x1000, 0x2000, false), Status::WORKING_SET_LIMIT_RANGE);
         assert_eq!(process.working_set(), (0x1_4000, 0x1_4000));
-        assert_eq!(process.mitigation(1), Ok(5));
-        assert_eq!(process.mitigation(99), Err(Status::NOT_SUPPORTED));
-        process.set_mitigation(10, 4).unwrap();
-        process.set_mitigation(10, 0).unwrap();
-        assert_eq!(process.mitigation(10), Ok(4), "设上的去不掉");
         process.set_class(CLASS_REALTIME).unwrap();
         assert_eq!(process.look().class, CLASS_HIGH, "没有特权的只到「高」");
     }

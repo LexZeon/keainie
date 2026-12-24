@@ -352,6 +352,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// 减灾（文档「SetProcessMitigationPolicy」）：记下、读得回来。底座里本来就没有要拦的东西的几项算数；别的说一声「没真拦」
     fn set_mitigation(&self, policy: u32, flags: u32) -> Result<(), Status> {
+        // 别的进程的改不了（MG/nt_other_set）
+        if super::abroad::is_for_another() {
+            return Err(Status::INVALID_PARAMETER);
+        }
         PROCESS.set_mitigation(policy, flags)?;
         // 6 是不许装老式输入法、AppInit_DLLs 这类外来的 dll（底座没有）；10 是不许从网络、低完整性的地方装 dll（底座没有这两样）
         if flags != 0 && !matches!(policy, 6 | 10) {
@@ -450,7 +454,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 52 => {
                     let [asked] = self.words::<1>(buffer, 8)?;
                     let policy = asked as u32;
-                    [long(policy), long(PROCESS.mitigation(policy)?)].concat()
+                    let answer = [long(policy), long(PROCESS.mitigation(policy)?)].concat();
+                    // 这一类不写实际多大（tools/nt-answers/firefox/mitig.c 的 MG/nt_see）
+                    return self.give(buffer, length, 0, &info::Answer::bytes(&answer));
                 }
                 77 => {
                     let [control, state] = PROCESS.throttle();
