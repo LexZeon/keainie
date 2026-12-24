@@ -432,7 +432,7 @@ static void where(const char *name)
 
 static DWORD WINAPI watchdog(void *p)
 {
-    (void)p; Sleep(240000);
+    (void)p; Sleep(200000);
     printf("Window/watchdog\tgave_up\n"); fflush(stdout);
     ExitProcess(0xEE);
 }
@@ -441,12 +441,15 @@ int main(void)
 {
     WNDCLASSEXW wc = {0}; DWORD session = 0; WCHAR text[64]; DWORD need; USEROBJECTFLAGS flags = {0};
     HWINSTA station = GetProcessWindowStation(); HDESK desk = GetThreadDesktop(GetCurrentThreadId()); MSG m; DWORD start;
+    /* 整卷太长，分成两半，能同时跑：first 到 probe_owner 为止，rest 是后面的；不给就都答 */
+    int first = wcsstr(GetCommandLineW(), L" rest") == NULL, rest = wcsstr(GetCommandLineW(), L" first") == NULL;
     setvbuf(stdout, NULL, _IONBF, 0);
     if (wcsstr(GetCommandLineW(), L"--spi-child")) return spi_child(); /* w_spi.h 第二版开的子进程 */
     if (wcsstr(GetCommandLineW(), L"--msgbox-child")) return msgbox_child(); /* w_msgbox.h 开的子进程 */
     if (wcsstr(GetCommandLineW(), L"--cursor-child")) return cursor_child(); /* w_cursor.h 开的子进程 */
     if (wcsstr(GetCommandLineW(), L"--clip-child")) return clip_child(); /* w_clipboard.h 开的子进程 */
     CloseHandle(CreateThread(NULL, 0, watchdog, NULL, 0, NULL));
+    if (!first) goto second_half;
 
     /* 在哪个会话、窗口站、桌面上；窗口站看不看得见（WSF_VISIBLE）；屏幕多大、几个显示器 */
     ProcessIdToSessionId(GetCurrentProcessId(), &session);
@@ -595,6 +598,8 @@ int main(void)
     probe_again();
     probe_send();
     probe_owner();
+    if (!rest) { printf("END\tok\n"); return 0; }
+second_half:
     probe_blend();
     probe_more();
     probe_bars();
@@ -622,6 +627,6 @@ int main(void)
     probe_hidden();
     probe_alpha();
     probe_under();
-    printf("END\tok\n");
+    printf("%s\tok\n", first ? "END" : "END_rest");
     return 0;
 }

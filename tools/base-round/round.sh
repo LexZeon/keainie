@@ -120,7 +120,15 @@ fi
 if ! skip window; then
     # 不开 Mac 窗口（KEAINIE_BASE_HEADLESS，ADR 0275）：几十扇题里的窗口不往屏幕上弹、不抢前台；Mac 那一半由 macinput 题管
     # 只当有主显示器一台（KEAINIE_BASE_ONE_DISPLAY，ADR 0291）：和出答案的真 Windows 一样，分数不跟着接没接副屏变
-    (cd "$W/exe" && KEAINIE_BASE_HEADLESS=1 KEAINIE_BASE_ONE_DISPLAY=1 timeout 240 "$B" --ntdll-start "$N" "$W/exe/window.exe" 2> "$W/window.err" | tr -d '\r' > "$W/window.out") &
+    # 整卷分两半同时跑（window.c 的 first、rest），答案接在一起
+    (
+        for half in first rest; do
+            (cd "$W/exe" && KEAINIE_BASE_HEADLESS=1 KEAINIE_BASE_ONE_DISPLAY=1 timeout 220 "$B" --ntdll-start "$N" "$W/exe/window.exe" "$half" 2> "$W/window-$half.err" | tr -d '\r' > "$W/window-$half.out") &
+        done
+        wait
+        cat "$W/window-first.out" "$W/window-rest.out" > "$W/window.out"
+        cat "$W/window-first.err" "$W/window-rest.err" > "$W/window.err"
+    ) &
 fi
 # 控制台（里程碑 M1）：在伪终端里跑（`man script`），Mac 的终端就是控制台；标准输入接 /dev/null，script 才开得了伪终端
 if ! skip console; then

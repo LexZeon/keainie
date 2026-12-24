@@ -47,7 +47,7 @@ jobs:
       matrix:
         os: [windows-2022, windows-2025]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    timeout-minutes: 25
     defaults:
       run:
         shell: bash
@@ -116,11 +116,13 @@ jobs:
       - name: 开窗口（window.c，探路，不算分，ADR 0214）
         # 运行器能不能开窗口、窗口过程收到哪些消息；跑两遍看次序稳不稳。程序自己 20 秒没完就退出，这一步不拦后面的
         continue-on-error: true
-        timeout-minutes: 7  # 探路的一步卡住只丢这一步（ADR 0279：结束会话第一版卡了 15 分钟，整个任务被杀）；两遍各最多 150 秒（看门狗），弹出菜单题加了以后一遍约 100 秒
+        timeout-minutes: 15  # 探路的一步卡住只丢这一步（ADR 0279：结束会话第一版卡了 15 分钟，整个任务被杀）；两遍、每遍两半，一半最多 200 秒（看门狗）
         run: |
           CC=gcc tools/nt-answers/answers.sh build-window window.exe
-          ./window.exe | tr -d '\r' > window.tsv || true
-          ./window.exe | tr -d '\r' > window2.tsv || true
+          # 整卷分两半（window.c 的 first、rest），一半一个进程
+          for pass in window window2; do
+            for half in first rest; do ./window.exe $half | tr -d '\r' || true; done > $pass.tsv
+          done
           echo "==== 答案 window ${{ matrix.os }} ===="
           cat window.tsv
           echo "==== 答案结束 ===="

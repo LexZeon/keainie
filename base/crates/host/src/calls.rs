@@ -6454,7 +6454,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 }
             }
             if p.to.is_some() {
-                mac.minimize(p.to == Some(State::Minimized));
+                mac.minimize(p.to == Some(base_nt::zoom::State::Minimized));
             }
             if done.shown && !iconic {
                 mac.show(self.input.foreground() == hwnd);
@@ -6511,7 +6511,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
         // Z 序没变的补 SWP_NOZORDER（`Window/zm_max` 的 8024；变了的没有，`zn_min_restore` 的 8120）；对不置顶的取消置顶没有这一位
         // （`Window/zo_notopmost_plain` 的 18）
-        if !done.lifted && !p.put.is_some_and(|put| put.stay) {
+        // 最小化沉到底的也没有：真 Windows 的桌面上总有别的窗口在它下面（`Window/state_normal_7` 的 8130，这时程序只有它一个窗口）
+        let sank = p.to == Some(base_nt::zoom::State::Minimized) && pos.flags & SWP_NOACTIVATE != 0;
+        if !done.lifted && !sank && !p.put.is_some_and(|put| put.stay) {
             pos.flags |= SWP_NOZORDER;
         }
         // 本来就看得见的再显示，不带 SWP_SHOWWINDOW（`Window/zn_under_showna` 的 1813）
