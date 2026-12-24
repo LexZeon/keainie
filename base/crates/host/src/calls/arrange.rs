@@ -10,6 +10,7 @@ use super::*;
 const ERROR_INVALID_WINDOW_HANDLE: u32 = 1400;
 const ERROR_INVALID_DWP_HANDLE: u32 = 1405;
 const ERROR_INVALID_PARAMETER: u32 = 87;
+pub(super) const ERROR_INVALID_FLAGS: u32 = 1004;
 
 impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 窗口在：答完整的句柄。不在的设 1400 答 Err(Status(0))。别的线程的窗口一样摆，消息由 [`Calls::ask`] 送过去
@@ -53,7 +54,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     /// `NtUserDeferWindowPosAndBand(句柄, 窗口, 放在谁后面, x, y, 宽, 高, 标志, 0, 0)`：攒一条，答同一个句柄。
-    /// 句柄不对设 1405 答 0；窗口不在设 1400 答 0，攒下的那一份留着，照样能 End（真 Windows 的 `Window/layout_defer_bad_window`）
+    /// 句柄不对设 1405 答 0；窗口不在设 1400 答 0，攒下的那一份留着，照样能 End（真 Windows 的 `Window/layout_defer_bad_window`）。
+    /// 标志 SetWindowPos 不收的 1004，只有 SetWindowPos 收的 87（`Window/out_bits`）
     pub(super) fn defer_window_pos(&self, a: &Arguments) -> Status {
         let handle = a.get(0) as u32;
         let full = match self.real_window(a.get(1)) {
@@ -70,6 +72,17 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             cy: int(6),
             flags: a.get(7) as u32,
         };
+        let bad = if pos.flags & !base_nt::window::SWP_ACCEPTED != 0 {
+            ERROR_INVALID_FLAGS
+        } else if pos.flags & base_nt::window::SWP_NOT_DEFERRED != 0 {
+            ERROR_INVALID_PARAMETER
+        } else {
+            0
+        };
+        if bad != 0 {
+            self.set_last_error(bad);
+            return Status(0);
+        }
         if !self.deferred.lock().unwrap_or_else(std::sync::PoisonError::into_inner).add(handle, pos) {
             self.set_last_error(ERROR_INVALID_DWP_HANDLE);
             return Status(0);

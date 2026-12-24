@@ -6190,7 +6190,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             }
             // 次序给得不对的（摆到自己下面、子窗口摆到不是兄弟的下面）整个不做
             let alone = asked.flags & SWP_NOOWNERZORDER != 0;
-            let Some(plan) = self.windows.plan(hwnd, asked.after as u32, alone) else { continue };
+            // 顶层窗口摆到最下面、又没带 SWP_NOACTIVATE 的，真 Windows 摆到最上面（`Window/out_bottom_active`）
+            let bottom = asked.after as u32 == HWND_BOTTOM && asked.flags & (SWP_NOACTIVATE | SWP_HIDEWINDOW) == 0;
+            let top = bottom && self.windows.with(asked.hwnd, |w| w.style & WS_CHILD == 0) == Some(true);
+            let after = if top { HWND_TOP } else { asked.after as u32 };
+            let Some(plan) = self.windows.plan(hwnd, after, alone) else { continue };
             for put in plan {
                 let (pos, to) = if put.hwnd == hwnd {
                     (*asked, to)
@@ -6208,6 +6212,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 && (p.pos.flags & (SWP_HIDEWINDOW | SWP_SHOWWINDOW)) != SWP_HIDEWINDOW
         };
         let active = prepared.iter().find(first).map(|p| p.hwnd).filter(|_| activate);
+        // 什么也没变的也发（`Window/out_child_again`）
+        let child = prepared.iter().find(|p| p.child && p.pos.flags & SWP_NOACTIVATE == 0).map(|p| p.hwnd);
         // Z 序动没动要一个个落下才知道（后一个跟在前一个下面）：先在一份次序上试
         let mut orders: Vec<(u32, Order)> = Vec::new();
         prepared.retain(|p| {
@@ -6221,8 +6227,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             moved || !p.still
         });
         prepared.iter_mut().for_each(|p| p.outside = outside);
-        if let Some(p) = prepared.iter().find(|p| p.child && p.pos.flags & SWP_NOACTIVATE == 0) {
-            if self.send(p.hwnd, WM_CHILDACTIVATE, 0, 0).is_none() {
+        if let Some(hwnd) = child {
+            if self.send(hwnd, WM_CHILDACTIVATE, 0, 0).is_none() {
                 return;
             }
         }
@@ -6331,6 +6337,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             stuck,
             still,
             child,
+            was_foreground: self.input.foreground() == hwnd,
             outside: false,
         })
     }
@@ -6411,8 +6418,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         // SWP_FRAMECHANGED 的也当场画边框和背景（`Window/full_back_frame`：没挪没改大小，照样有 WM_NCPAINT、WM_ERASEBKGND）
         let reframed = p.pos.flags & SWP_FRAMECHANGED != 0;
         let changed = shown || p.resized || p.moved || reframed;
-        // 别的线程只挪了顶层窗口：画面跟着走，不重画（`Window/xact_move`）
-        let kept = p.outside && !shown && !p.resized && !reframed;
+        // 别的线程只挪了顶层窗口：画面跟着走，不重画（`Window/xact_move`，不等的那种 `out_async_move`）
+        let kept = (p.outside || p.pos.flags & SWP_ASYNCWINDOWPOS != 0) && !shown && !p.resized && !reframed;
         let redraw = p.pos.flags & SWP_NOREDRAW == 0;
         let whole = Rect { left: 0, top: 0, right: p.client.width(), bottom: p.client.height() };
         if self.windows.with(u64::from(hwnd), |w| w.style & WS_MINIMIZE != 0) == Some(true) {
@@ -6420,12 +6427,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             if visible && redraw && !p.child && self.owns(hwnd) && !self.on_taskbar(hwnd) && changed {
                 let _ = self.send_nc_paint(hwnd, shown);
             }
-        } else if p.child && p.parent != 0 && redraw && self.visible(u64::from(p.parent)) && (visible || hidden) {
+        } else if p.parent != 0 && redraw && self.visible(u64::from(p.parent)) && (visible || hidden) {
             if !changed && !hidden {
                 self.repaint_restacked(p, done);
                 return;
             }
-            // 看得见的子窗口变了（真 Windows 的 `Window/scroll_set_grows`、`scroll_extra_show`、`scroll_extra_hide`）：
+            // 看得见的子窗口（换进来的弹窗也是，`Window/out_popup_in`）变了（真 Windows 的 `Window/scroll_set_grows`、`scroll_extra_show`、`scroll_extra_hide`）：
             // 子窗口自己的边框、背景都留到它的 WM_PAINT 里（[`base_nt::paint::Update::frame`]），父窗口挪开、藏起来露出的那块要重画，
             // 父窗口要擦的当场擦（WM_ERASEBKGND 给父窗口）
             // 父窗口要重画子窗口以前、现在占的两块（真 Windows 显示、换边框时父窗口也擦：`scroll_set_grows` 的 top:0014）
@@ -6638,10 +6645,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             self.windows.with(u64::from(hwnd), |w| (w.owner, w.ex_style, w.parent)).unwrap_or((0, 0, 0));
         if parent == 0 {
             pos.flags |= show_hide_extra(done.shown, done.hidden, owner, ex_style);
-            // 别的线程显示的、本来就是活动窗口的（藏掉也还是）多一位（`Window/xact_show_active` 的 50001847）
-            if p.outside && done.shown && self.input.of(Self::thread_id()).active == hwnd {
-                pos.flags |= 0x4000_0000;
-            }
+        }
+        // 刚显示的本来就是前台窗口（别的线程藏掉的，藏掉也还是）多一位（`Window/xact_show_active` 的 50001847、
+        // `out_popup_in` 的 40001847）
+        if p.was_foreground && done.shown {
+            pos.flags |= 0x4000_0000;
         }
         self.send_window_pos(WM_WINDOWPOSCHANGED, &mut pos);
     }
@@ -6850,8 +6858,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     /// `NtUserSetWindowPos(窗口, 放在谁后面, x, y, 宽, 高, 标志)`（文档「SetWindowPos」，ADR 0259）：这条线程的窗口照
-    /// [`Calls::place`] 挪、改大小，答 TRUE；窗口不在答 FALSE、错误码 1400。别的线程的窗口请那条线程摆，等它摆完；
-    /// 带 SWP_ASYNCWINDOWPOS 的不等
+    /// [`Calls::place`] 挪、改大小，答 TRUE；窗口不在答 FALSE、错误码 1400，标志不收的（[`base_nt::window::SWP_ACCEPTED`]）1004。
+    /// 别的线程的窗口请那条线程摆，等它摆完；带 SWP_ASYNCWINDOWPOS 的、本来就是那样的（[`base_nt::window::WindowPos::already`]）不等
     fn set_window_pos(&self, a: &Arguments) -> Status {
         const ERROR_INVALID_WINDOW_HANDLE: u32 = 1400;
         if !self.wine_checked.load(Ordering::Relaxed) {
@@ -6861,23 +6869,43 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             self.set_last_error(ERROR_INVALID_WINDOW_HANDLE);
             return Status(0);
         };
-        // 摆到谁下面：不是那几个特别的，就要是还在的窗口（`Window/zo_after_gone`，矩形也不动）
-        let special = matches!(a.get(1) as u32 as i32, -2..=1);
-        if a.get(6) as u32 & base_nt::window::SWP_NOZORDER == 0 && !special && self.windows.full(a.get(1)).is_none() {
+        use base_nt::window::*;
+        let int = |i: usize| a.get(i) as u32 as i32;
+        let pos = WindowPos {
+            hwnd: u64::from(full),
+            after: a.get(1),
+            x: int(2),
+            y: int(3),
+            cx: int(4),
+            cy: int(5),
+            flags: a.get(6) as u32,
+        };
+        if pos.flags & !SWP_ACCEPTED != 0 {
+            self.set_last_error(arrange::ERROR_INVALID_FLAGS);
+            return Status(0);
+        }
+        // 摆到谁下面：不是那几个特别的，就要是还在的窗口（`Window/zo_after_gone`，矩形也不动），带 SWP_NOZORDER 用不上也一样
+        // （`Window/out_after_gone_nozorder`）
+        if !matches!(pos.after as u32 as i32, -2..=1) && self.windows.full(pos.after).is_none() {
             self.set_last_error(ERROR_INVALID_WINDOW_HANDLE);
             return Status(0);
         }
-        const SWP_ASYNCWINDOWPOS: u32 = 0x4000;
-        let int = |i: usize| a.get(i) as u32 as i32;
-        let (after, x, y, cx, cy, flags) = (a.get(1), int(2), int(3), int(4), int(5), a.get(6) as u32);
-        if flags & SWP_ASYNCWINDOWPOS != 0 && thread != Self::thread_id() {
-            let flags = flags & !SWP_ASYNCWINDOWPOS;
-            let pos = base_nt::window::WindowPos { hwnd: u64::from(full), after, x, y, cx, cy, flags };
+        if thread == Self::thread_id() {
+            self.place_all(&[pos]);
+        } else if pos.flags & SWP_NOSENDCHANGING != 0 && self.already_placed(&pos) {
+        } else if pos.flags & SWP_ASYNCWINDOWPOS != 0 {
             self.push_event(thread, base_nt::queue::Event::Place(pos));
         } else {
-            self.place(full, after, x, y, cx, cy, flags);
+            self.place_all(&[pos]);
         }
         Status(1)
+    }
+
+    /// [`base_nt::window::WindowPos::already`]，照窗口表看
+    fn already_placed(&self, pos: &base_nt::window::WindowPos) -> bool {
+        let parent = self.windows.with(pos.hwnd, |w| w.parent).unwrap_or(0);
+        let origin = self.windows.with(u64::from(parent), |p| (p.client.left, p.client.top)).unwrap_or((0, 0));
+        self.windows.with(pos.hwnd, |w| pos.already(w, origin)) == Some(true)
     }
 
     /// `NtUserRegisterRawInputDevices(数组, 个数, 结构大小)`（文档「RegisterRawInputDevices」，ADR 0261）：
@@ -7096,7 +7124,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 Some(Event::Replied { callback, hwnd, message, data, result }) => {
                     Self::send_answered(callback, hwnd, message, data, result);
                 }
-                Some(Event::Place(p)) => self.place(p.hwnd as u32, p.after, p.x, p.y, p.cx, p.cy, p.flags),
+                Some(Event::Place(p)) => self.place_all(&[p]),
                 Some(Event::Show { hwnd, command }) => {
                     if let Some(style) = self.windows.with(u64::from(hwnd), |w| w.style) {
                         self.show(hwnd, style, command);
@@ -8772,6 +8800,8 @@ struct Placing {
     /// 显示的不激活，藏掉活动窗口也不换一个；边框和背景发 WM_SYNCPAINT 让窗口过程画
     outside: bool,
     child: bool,
+    /// 摆以前就是前台窗口
+    was_foreground: bool,
 }
 
 /// [`Calls::settle`] 落下以后变了什么

@@ -201,6 +201,13 @@ pub const SWP_NOOWNERZORDER: u32 = 0x0200;
 pub const SWP_NOSENDCHANGING: u32 = 0x0400;
 /// 不产生 WM_SYNCPAINT（文档「SetWindowPos」）
 pub const SWP_DEFERERASE: u32 = 0x2000;
+/// 窗口在别的线程上的不等它摆完（文档「SetWindowPos」）
+pub const SWP_ASYNCWINDOWPOS: u32 = 0x4000;
+/// SetWindowPos 收的标志。文档「SetWindowPos」列的，再加第 16、17 位（没有写，真 Windows 2025 的 `Window/out_bits` 照收）；
+/// 别的答 FALSE、错误码 1004（`WINDOWPOS` 里的 SWP_NOCLIENTSIZE、SWP_STATECHANGED 这些也是）
+pub const SWP_ACCEPTED: u32 = 0x3_67FF;
+/// DeferWindowPos 另外不收的：SWP_NOSENDCHANGING、SWP_DEFERERASE、SWP_ASYNCWINDOWPOS、第 17 位，错误码 87（`Window/out_bits`）
+pub const SWP_NOT_DEFERRED: u32 = 0x2_6400;
 /// 「WINDOWPOS」里列着、SetWindowPos 不收的：客户区大小没变、位置没变，状态变了
 pub const SWP_NOCLIENTSIZE: u32 = 0x0800;
 pub const SWP_NOCLIENTMOVE: u32 = 0x1000;
@@ -247,6 +254,24 @@ pub struct Kept {
 }
 
 impl WindowPos {
+    /// 别的线程的窗口带 SWP_NOSENDCHANGING 摆，本来就是这样的，不等那条线程、马上答成了（真 Windows 2025 的 `Window/out_nosend_*`；
+    /// 不带的照样等，它要发 WM_WINDOWPOSCHANGING）。`w` 是它现在的样子，`origin` 是父窗口客户区的左上角。算「一样」的：不动 Z 序，或者
+    /// 本来不置顶的取消置顶；没带 SWP_FRAMECHANGED；位置、大小、看不看得见都不变；子窗口还要带 SWP_NOACTIVATE（要发 WM_CHILDACTIVATE）
+    pub fn already(&self, w: &Window, origin: (i32, i32)) -> bool {
+        let has = |flag: u32| self.flags & flag != 0;
+        let visible = w.style & WS_VISIBLE != 0;
+        let child = w.style & WS_CHILD != 0;
+        let plain = !child && w.ex_style & WS_EX_TOPMOST == 0 && self.after as u32 == HWND_NOTOPMOST;
+        has(SWP_NOSENDCHANGING)
+            && !has(SWP_FRAMECHANGED)
+            && (has(SWP_NOZORDER) || plain)
+            && (has(SWP_NOMOVE) || (origin.0 + self.x, origin.1 + self.y) == (w.window.left, w.window.top))
+            && (has(SWP_NOSIZE) || (self.cx, self.cy) == (w.window.width(), w.window.height()))
+            && (!has(SWP_SHOWWINDOW) || visible)
+            && (!has(SWP_HIDEWINDOW) || !visible)
+            && (!child || has(SWP_NOACTIVATE))
+    }
+
     pub fn to_bytes(&self) -> [u8; WINDOW_POS_SIZE] {
         let mut b = [0u8; WINDOW_POS_SIZE];
         b[0..8].copy_from_slice(&self.hwnd.to_le_bytes());
@@ -1465,6 +1490,34 @@ mod tests {
             let r = window_rect_for(style, ex_style, menu, client, false, dpi);
             assert_eq!((r.left, r.top, r.right), want, "{style:#x} {ex_style:#x} {menu} {dpi}");
         }
+    }
+
+    /// 真 Windows 2025 的 `Window/out_nosend_*`：哪些不等那条线程就答成了
+    #[test]
+    fn placing_what_is_already_there_needs_no_waiting() {
+        const BASE: u32 = SWP_NOSENDCHANGING | SWP_NOSIZE | SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE;
+        let mut top = plain();
+        (top.style, top.window) = (WS_VISIBLE, Rect { left: 20, top: 30, right: 120, bottom: 90 });
+        let mut child = top.clone();
+        child.style |= WS_CHILD;
+        let hidden = Window { style: 0, ..top.clone() };
+        let pos = |flags| WindowPos { hwnd: 1, after: 0, x: 20, y: 30, cx: 100, cy: 60, flags };
+        let already = |w: &Window, flags: u32| pos(flags).already(w, (0, 0));
+        assert!(already(&top, BASE) && already(&top, BASE & !SWP_NOACTIVATE) && already(&child, BASE));
+        assert!(already(&top, BASE & !SWP_NOMOVE & !SWP_NOSIZE), "位置、大小给的就是现在的");
+        assert!(already(&top, BASE | SWP_SHOWWINDOW) && already(&hidden, BASE | SWP_HIDEWINDOW));
+        for flags in [BASE & !SWP_NOSENDCHANGING, BASE & !SWP_NOZORDER, BASE | SWP_FRAMECHANGED, BASE | SWP_HIDEWINDOW] {
+            assert!(!already(&top, flags), "{flags:#x}");
+        }
+        assert!(!already(&hidden, BASE | SWP_SHOWWINDOW) && !already(&child, BASE & !SWP_NOACTIVATE));
+        let place = BASE & !SWP_NOMOVE;
+        assert!(!pos(place).already(&child, (5, 0)), "子窗口的位置从父窗口的客户区算");
+        assert!(WindowPos { x: 15, ..pos(place) }.already(&child, (5, 0)));
+        assert!(!WindowPos { cx: 101, ..pos(BASE & !SWP_NOSIZE) }.already(&top, (0, 0)));
+        let plain_again = WindowPos { after: u64::from(HWND_NOTOPMOST), ..pos(BASE & !SWP_NOZORDER) };
+        assert!(plain_again.already(&top, (0, 0)), "本来就不置顶");
+        top.ex_style |= WS_EX_TOPMOST;
+        assert!(!plain_again.already(&top, (0, 0)));
     }
 
     /// 真 Windows 的 `Window/hide_flags`：五种窗口各显示、隐藏一次，WM_WINDOWPOSCHANGED 里多给的那一位
