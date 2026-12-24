@@ -349,6 +349,30 @@ pub fn send_async_params(callback: u64, hwnd: u32, message: u32, data: u64, resu
     block
 }
 
+/// `NtUserSetClipboardData(格式, 句柄, 参数)`：user32 先把句柄里的东西摊成一段字节，参数是 `struct set_clipboard_params`：
+/// 0 字节在哪、8 多长、0x10 只是登记句柄（内容是刚从 [`GET_CLIPBOARD_SIZE`] 拿的，BOOL）、0x14 是哪一份的（那时给的号）。答 NTSTATUS
+pub const SET_CLIPBOARD_SIZE: usize = 0x18;
+/// `NtUserGetClipboardData(格式, 参数)`：答句柄。还没有句柄的答 0，把字节放进参数里，user32 照它建一个、再登记：
+/// `struct get_clipboard_params`：0 放在哪、8 那里多大（改成实际多长）、0x10 放不下时要多大（放下了是全 1）、0x18 是哪一份的（号）、
+/// 0x1c 只要字节（BOOL：不答句柄，答放的地方）
+pub const GET_CLIPBOARD_SIZE: usize = 0x20;
+/// 用户态回调：user32 照格式放掉一个剪贴板的句柄（`NtUserFreeCachedClipboardData`），参数是 0 格式、8 句柄
+pub const CALLBACK_FREE_CACHED_CLIPBOARD_DATA: u32 = 10;
+pub fn free_cached_clipboard_data(format: u32, handle: u64) -> [u8; 16] {
+    let mut block = [0; 16];
+    block[0..4].copy_from_slice(&format.to_le_bytes());
+    block[8..16].copy_from_slice(&handle.to_le_bytes());
+    block
+}
+/// 用户态回调：user32 把剪贴板上的一种换成另一种（`NtUserRenderSynthesizedFormat`），参数是 0 要哪种、4 从哪种；它自己取、自己放回来
+pub const CALLBACK_RENDER_SYNTHESIZED_FORMAT: u32 = 18;
+pub fn render_synthesized_format(format: u32, from: u32) -> [u8; 8] {
+    let mut block = [0; 8];
+    block[0..4].copy_from_slice(&format.to_le_bytes());
+    block[4..8].copy_from_slice(&from.to_le_bytes());
+    block
+}
+
 /// `NtUserCallHwnd(窗口, 子号)` 的子号（`include/ntuser.h` 的 `NtUserCallHwnd_*`，0 起）
 /// GetDialogInfo：user32 的 GetWindowLongPtrW、SetWindowLongPtrW 碰第 8 字节（DWLP_DLGPROC）时先问是不是对话框（ADR 0280）
 /// 窗口要没了或者藏起来了，激活别的（NtUserCallHwnd_ActivateOtherWindow，ADR 0286）

@@ -28,6 +28,7 @@
  * 键盘布局（w_keyboard.h，ADR 0293）：GetKeyboardLayout、MapVirtualKeyExW 五种换法、ToUnicodeEx、GetKeyNameTextW、VkKeyScanExW。
  * 显示设备和显示配置（w_display.h，ADR 0296）：EnumDisplayDevicesW、GetDisplayConfigBufferSizes、QueryDisplayConfig、
  *   DisplayConfigGetDeviceInfo、D3DKMTOpenAdapterFromLuid、D3DKMTOpenAdapterFromGdiDisplayName。
+ * 剪贴板（w_clipboard.h）：谁能打开、自动有的格式、说好要了才给的、主人没了、盯着的、别的程序放的；会先清空剪贴板。
  * 20 秒还没完就自己退出（卡在等别的进程答消息时，不拖住整个工作流）。
  * 编译：answers.sh build-window <输出.exe> */
 #include <windows.h>
@@ -409,6 +410,7 @@ static void where(const char *name)
 #include "w_drives.h"
 #include "w_dibpal.h"
 #include "w_watch.h"
+#include "w_clipboard.h"
 
 static DWORD WINAPI watchdog(void *p)
 {
@@ -425,6 +427,7 @@ int main(void)
     if (wcsstr(GetCommandLineW(), L"--spi-child")) return spi_child(); /* w_spi.h 第二版开的子进程 */
     if (wcsstr(GetCommandLineW(), L"--msgbox-child")) return msgbox_child(); /* w_msgbox.h 开的子进程 */
     if (wcsstr(GetCommandLineW(), L"--cursor-child")) return cursor_child(); /* w_cursor.h 开的子进程 */
+    if (wcsstr(GetCommandLineW(), L"--clip-child")) return clip_child(); /* w_clipboard.h 开的子进程 */
     CloseHandle(CreateThread(NULL, 0, watchdog, NULL, 0, NULL));
 
     /* 在哪个会话、窗口站、桌面上；窗口站看不看得见（WSF_VISIBLE）；屏幕多大、几个显示器 */
@@ -582,6 +585,7 @@ int main(void)
     probe_drives();
     probe_dibpal();
     probe_watch();
+    probe_clipboard();
     printf("END\tok\n");
     return 0;
 }

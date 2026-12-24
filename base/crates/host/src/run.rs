@@ -150,6 +150,7 @@ pub fn run(ntdll: &Path, exe: &Path, mut start: Start) -> Result<Infallible, Err
         }
     });
     connect_sockets(&calls);
+    crate::calls::clipboard::start(&calls);
     calls.watch_faults();
     let ntdll_path = ntdll;
     let ntdll = load::place(&calls, ntdll, |_| Err(Error::Unsupported("要从别的 dll 导入东西的 ntdll.dll")))?;
@@ -380,6 +381,7 @@ pub fn run_in_ntdll(
         }
     });
     connect_sockets(&calls);
+    crate::calls::clipboard::start(&calls);
     let weak = Arc::downgrade(&calls);
     crate::calls::stage::start(move |line| weak.upgrade().and_then(|calls| calls.stage_answer(line)));
     let inherited = place_inherited(&calls, inherited, inherited_fds)?;

@@ -1991,3 +1991,51 @@ Window/watch_find_missing	ok=0 err=2
 Window/watch_port	ok=1 got=1 key=77 mine=1 some=1
 Window/watch_sync	00000000 waited=1 event=0 io=00000000
 Window/watch_root_gone	00000103 removed=1 wait=0 io=C0000056 bytes=0 again=C0000056
+Window/clip_closed	 empty=0,e1418 close=0,e1418 set=0,e1418 get=0,e1418 enum=0,e1418 bad_window=0,e1400 holder=0,e48879
+Window/clip_open	 holder=1 again=1,e48879 two=0,e5 none=0,e5 thread=0,e5 holder=1 close=0,e1418 set=1,e0 get=0,e1418 empty=1,e48879 seq=1 owner=1 n=0 [ ]e0 close=1,e48879 seq=0 owner=1 holder=0
+Window/clip_open_messages	
+Window/clip_unicode	 same=1 seq=1 n=1 [ 13 ]e0 early=0,0 own=1 closed_seq=3 | n=4 [ 13 16 1 7 ]e0 again=1 unicode=10:61002d4e8765e9000000 text=5:613f3fe900 oem=5:613f3f8200 locale=4:09040000 absent=0,e1168 absent_far=0,e1168
+Window/clip_unicode_ask	 text=1 oem=1 locale=1 dib=0 html=0 zero=0 priority=1,-1 updated=1,4: 13 16 1 7 small=0,e122 n=4
+Window/clip_text	 n=1 [ 1 ]e0 n=4 [ 1 16 7 13 ]e0 unicode=10:630061006600e9000000 oem=5:6361668200 locale=4:09040000
+Window/clip_named	 range=1 same=1 name=11,H name_short=4,e48879 name_text=0,e87 name_none=0,e6 empty_name=0,e48879 n=3 [ HTML Format 512 13 ]e0 replaced=1 private=1 n=6 [ HTML Format 512 13 16 1 7 ]e0 html=4:3c693e00
+Window/clip_named_messages	 one:destroy(0,0) one:destroy(0,0) one:destroy(0,0)
+Window/clip_owner	 two=1 kept=1 none=1 set=1,e0 later=0,e48879 n=2 [ 1 8 ]e0
+Window/clip_owner_messages	 one:destroy(0,0) two:destroy(0,0)
+Window/clip_later	 set=0,e48879 seq=1 n=2 [ 1 HTML Format ]e0 not_given=0,e0 unicode=12:6c0061007400650072000000 seq=0 text=6:6c6174657200 n=5 [ 1 HTML Format 16 7 13 ]e0
+Window/clip_later_messages	 one:render(-1,0,open=1) / one:render(1,0,open=1)=1 /
+Window/clip_gone	 seq=1 owner=0 n=4 [ 1 16 7 13 ]e0 text=11:61742074686520656e6400
+Window/clip_gone_messages	 one:destroy(0,0) new:render_all(0,0,open=0)=1
+Window/clip_viewer	 none=1 was=0 now=1 bad=0,e1400
+Window/clip_viewer_first	 two:draw(0,0,sent=0)
+Window/clip_viewer_change	 / two:draw(one,0,sent=0) /
+Window/clip_viewer_chain	 not_first=0,e48879 first=1,e48879 now=0
+Window/clip_viewer_chain_messages	 two:chain(0,0)
+Window/clip_listener	 add=1,e48879 twice=0,e87 bad=0,e1400
+Window/clip_listener_first	
+Window/clip_listener_change	 one:destroy(0,0) / one:update(5,0,sent=0)
+Window/clip_listener_off	 remove=1,e48879 twice=0,e87
+Window/clip_dib	 n=3 [ 8 2 17 ]e0 bitmap=32,2x2 bits=0 070809 0a0b0c 010203 v5=140:7c00000002000000020000000100180000000000100000000000000000000000000000000000000000000000000000000000000000000000
+Window/clip_bitmap	 n=3 [ 2 8 17 ]e0 own=1 dib=76:2800000003000000020000000100200003000000 v5=160:7c00000003000000020000000100200003000000 freed=1
+Window/clip_dib_messages	 two:destroy(0,0) one:destroy(0,0) one:destroy(0,0)
+Window/clip_left_open	 holder=0 empty=0,e1418 open=1,e48879 close=1,e48879
+Window/clip_open_none	 open=1 holder=0 again=1,e48879 one=0,e5 thread=1,e48879 listener=1,1 close=0,e1418 close_twice=0,e1418 same=1,e48879 mine=0,e1418
+Window/clip_odd	 empty=0,0 zero=0,e1418 display=0,e48879 unnamed=0,e6 small=1,e0 far=1,e0 n=3 [ 128 511 74565 ]e0 next_absent=0,e0 next_far=0,e0 has=1,0 priority=-1,-1
+Window/clip_odd_messages	 one:render_all(0,0,open=0)
+Window/clip_only_empty	 one:destroy(0,0) one:update(0,0,sent=0)
+Window/clip_no_empty	 set=1,e0 owner=1,0 seq=4 nothing=0 emptied=1
+Window/clip_no_empty_messages	 one:destroy(0,0) one:update(4,0,sent=0) one:update(0,0,sent=0)
+Window/clip_add	 seq=1 n=4 [ 13 16 1 7 ]e0 seq=1 n=4 [ 13 16 1 7 ]e0 oem=5:613f3f8200 unicode=10:61002d4e
+Window/clip_add_messages	 two:draw(one,0,sent=0) / two:draw(one,0,sent=0) one:update(4,0,sent=0) one:update(4,0,sent=0)
+Window/clip_automatic	 oem: n=4 [ 7 16 1 13 ]e0 two_texts: n=4 [ 1 13 16 7 ]e0 locale: n=4 [ 16 1 7 13 ]e0 v5: n=7 [ 17 1 16 7 13 2 8 ]e0 enhanced: n=2 [ 14 3 ]e0 metafile: n=2 [ 3 14 ]e0 dib_and_enhanced: n=5 [ 14 8 3 2 17 ]e0 enhanced_and_text: n=6 [ 14 1 16 7 13 3 ]e0
+Window/clip_again	 set=1 cut=4:61626300 made=0
+Window/clip_again_messages	 one:destroy(0,0) one:destroy(0,0) one:destroy(0,0) one:destroy(0,0) one:destroy(0,0) one:destroy(0,0) one:destroy(0,0) one:destroy(0,0) one:destroy(0,0)
+Window/clip_all_gone	 owner=0 viewer=0 n=4 [ 1 16 7 13 ]e0 text=5:6c65667400 remove=0,e1400
+Window/clip_all_gone_messages	 new:render_all(0,0,open=0)
+Window/clip_owing	 seq=1 n=4 [ Keainie Probe Format 16 2 17 ]e0 text=0,e1168 bitmap=0,e0 locale=4:09040000
+Window/clip_owing_messages	 new:90,owner=1 new:render_all(0,0,open=0) new:2,owner=0 new:82,owner=0 one:update(4,0,sent=0)
+Window/clip_edit	 text=8: 00e9 4e2d 6587 0068 00e9 4e2d 6587 0021 n=4 [ 13 16 1 7 ]e0
+Window/clip_child_text	 ready=1 exit=0 seq=1 owner=0 n=5 [ 13 Keainie Probe Format 16 1 7 ]e0 unicode=8:505bdb8f0b7a0000 ours=3:010002 again=0
+Window/clip_child_text_messages	 one:destroy(0,0) two:update(5,0,sent=0)
+Window/clip_child_serve	 ready=1 n=8 [ 1 8 Keainie Probe Format 16 7 13 2 17 ]e0 text=6:6c6174657200 unicode=12:6c0061007400650072000000 exit=7
+Window/clip_child_late	 ready=1 exit=0 n=4 [ Keainie Probe Format 16 2 17 ]e0 text=0: ours=1:03
+Window/clip_child_hold	 ready=1 open=0,e5 empty=0,e1418 has=1 exit=0 after=1,e48879

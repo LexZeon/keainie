@@ -64,6 +64,10 @@ const _: () = assert!(
 /// OFD 锁用的字节，在文件尾以后（Mac 上文件尾以后照样能锁）：表锁一个，每个槽一个
 const TABLE_BYTE: i64 = 1 << 40;
 const SLOT_BYTE: i64 = TABLE_BYTE + 1;
+/// 剪贴板打开着（[`Shared::open_clipboard`]）：打开着的那个进程锁着它，进程没了 Mac 自己放
+const CLIPBOARD_BYTE: i64 = SLOT_BYTE + SLOTS as i64;
+/// 剪贴板的主人是这个进程的窗口（[`Shared::own_clipboard`]）
+const CLIPBOARD_OWNER_BYTE: i64 = CLIPBOARD_BYTE + 1;
 
 /// 文件记录的种类
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -217,6 +221,31 @@ impl Shared {
 
     fn raw(&self) -> RawFd {
         self.file.as_raw_fd()
+    }
+
+    /// 剪贴板同一时刻只有一个程序打开（文档「OpenClipboard」）：别的底座进程开着答 false。这个进程已经开着的再叫也答 true
+    pub(crate) fn open_clipboard(&self) -> bool {
+        ofd(self.raw(), CLIPBOARD_BYTE, libc::F_WRLCK, false).is_ok()
+    }
+
+    pub(crate) fn close_clipboard(&self) {
+        let _ = ofd(self.raw(), CLIPBOARD_BYTE, libc::F_UNLCK, false);
+    }
+
+    /// 别的底座进程打开着剪贴板
+    pub(crate) fn clipboard_open_elsewhere(&self) -> bool {
+        held_elsewhere(self.raw(), CLIPBOARD_BYTE, 1, libc::F_WRLCK).unwrap_or(false)
+    }
+
+    /// 剪贴板的主人是不是这个进程的窗口：清空剪贴板的进程要先等原来的主人知道。别的进程还占着就占不上
+    pub(crate) fn own_clipboard(&self, own: bool) {
+        let kind = if own { libc::F_WRLCK } else { libc::F_UNLCK };
+        let _ = ofd(self.raw(), CLIPBOARD_OWNER_BYTE, kind, false);
+    }
+
+    /// 剪贴板的主人在别的底座进程里
+    pub(crate) fn clipboard_owned_elsewhere(&self) -> bool {
+        held_elsewhere(self.raw(), CLIPBOARD_OWNER_BYTE, 1, libc::F_WRLCK).unwrap_or(false)
     }
 
     /// 测试里装作这个进程没了：放开槽的锁

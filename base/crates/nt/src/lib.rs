@@ -10,6 +10,7 @@ pub mod atom;
 pub mod caret;
 pub mod class;
 pub mod class_long;
+pub mod clipboard;
 pub mod completion;
 pub mod console;
 pub mod context;

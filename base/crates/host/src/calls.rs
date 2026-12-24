@@ -132,6 +132,7 @@ mod apc;
 mod arrange;
 mod basics;
 mod class_long;
+pub(crate) mod clipboard;
 mod console;
 mod cursor;
 mod display_config;
@@ -331,6 +332,8 @@ pub struct Calls<H: Host, P> {
     double_click: std::sync::atomic::AtomicU32,
     /// 上一下按下，算双击用（[`base_nt::input::Clicks`]）
     clicks: std::sync::Mutex<base_nt::input::Clicks>,
+    /// 剪贴板（[`clipboard`]）
+    clipboard: Arc<clipboard::State>,
     /// 开着的菜单、弹出来的菜单窗口、菜单栏上亮着的项（[`track::Shown`]）
     menus: std::sync::Mutex<track::Shown>,
     /// 滚动条控件、正按着的滚动条（[`scroll`]）
@@ -594,6 +597,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             empty_scheme: std::sync::OnceLock::new(),
             double_click: std::sync::atomic::AtomicU32::new(500),
             clicks: std::sync::Mutex::default(),
+            clipboard: Arc::default(),
             menus: std::sync::Mutex::default(),
             scrolls: std::sync::Mutex::default(),
             kmt_adapters: std::sync::Mutex::new(base_nt::display::Adapters::default()),
@@ -876,6 +880,24 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             "NtUserGetAtomName" => Self::user_atom_name,
             "NtUserRegisterWindowMessage" => Self::register_window_message,
             "NtUserGetClipboardFormatName" => Self::clipboard_format_name,
+            "NtUserOpenClipboard" => Self::open_clipboard,
+            "NtUserCloseClipboard" => Self::close_clipboard,
+            "NtUserEmptyClipboard" => Self::empty_clipboard,
+            "NtUserSetClipboardData" => Self::set_clipboard_data,
+            "NtUserGetClipboardData" => Self::get_clipboard_data,
+            "NtUserIsClipboardFormatAvailable" => Self::is_clipboard_format_available,
+            "NtUserEnumClipboardFormats" => Self::enum_clipboard_formats,
+            "NtUserCountClipboardFormats" => Self::count_clipboard_formats,
+            "NtUserGetPriorityClipboardFormat" => Self::priority_clipboard_format,
+            "NtUserGetUpdatedClipboardFormats" => Self::updated_clipboard_formats,
+            "NtUserGetClipboardOwner" => Self::clipboard_owner,
+            "NtUserGetOpenClipboardWindow" => Self::open_clipboard_window,
+            "NtUserGetClipboardSequenceNumber" => Self::clipboard_sequence_number,
+            "NtUserGetClipboardViewer" => Self::clipboard_viewer,
+            "NtUserSetClipboardViewer" => Self::set_clipboard_viewer,
+            "NtUserChangeClipboardChain" => Self::change_clipboard_chain,
+            "NtUserAddClipboardFormatListener" => Self::add_clipboard_listener,
+            "NtUserRemoveClipboardFormatListener" => Self::remove_clipboard_listener,
             "NtUserCreateWindowEx" => Self::create_window,
             "NtUserMessageCall" => Self::message_call,
             "NtUserCallHwnd" => Self::call_hwnd,
@@ -3341,6 +3363,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             return Status(0);
         }
         let Ok(name) = self.unicode_string(a.get(0)) else { return Status(0) };
+        // 空名字答 0、错误码不动（`Window/clip_named` 的 empty_name）
+        if name.is_empty() {
+            return Status(0);
+        }
         match self.user_atoms.add(&name) {
             Ok(atom) => Status(u32::from(atom)),
             Err(status) => {
@@ -3356,17 +3382,19 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     /// 文档「GetClipboardFormatNameW」：格式、放名字的地方、最多几个字（借来的 user32 原样转过来）。答放了几个字；
-    /// 预先定义的格式（0xC000 以下）没有名字，答 0。拿类的原子问也答类的名字（Window/class_atom_format_name）
+    /// 预先定义的格式（0xC000 以下）没有名字，答 0、错误码 87；没注册过的答 0、错误码 6（`Window/clip_named`）。
+    /// 拿类的原子问也答类的名字（Window/class_atom_format_name）
     fn clipboard_format_name(&self, a: &Arguments) -> Status {
         if !self.wine_checked.load(Ordering::Relaxed) {
             return Status::NOT_IMPLEMENTED;
         }
         let format = a.get(0) as u32;
-        let Some(name) = u16::try_from(format)
-            .ok()
-            .filter(|&atom| atom >= base_nt::atom::FIRST_STRING)
-            .and_then(|atom| self.user_atoms.basic(atom).ok())
-        else {
+        let Some(atom) = u16::try_from(format).ok().filter(|&atom| atom >= base_nt::atom::FIRST_STRING) else {
+            self.set_last_error(base_nt::clipboard::ERROR_INVALID_PARAMETER);
+            return Status(0);
+        };
+        let Ok(name) = self.user_atoms.basic(atom) else {
+            self.set_last_error(base_nt::clipboard::ERROR_INVALID_HANDLE);
             return Status(0);
         };
         let room = usize::try_from(a.get(2) as u32 as i32).unwrap_or(0).saturating_mul(2);
@@ -4049,7 +4077,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 self.move_cursor(x, y);
                 self.hover_gone();
             }
-            MacInput::Inactive => self.release_clip(),
+            MacInput::Inactive => {
+                self.release_clip();
+                self.clipboard_give_files();
+            }
             MacInput::Button { button, up, x, y } => {
                 // 关住时 Mac 那边的位置不算（光标是底座摆的）
                 if self.pointer.clip().is_none() {
@@ -4083,6 +4114,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                     use base_nt::session::Reason;
                     match calls.end_session(reason) {
                         Some(true) => {
+                            calls.clipboard_leave();
                             // 只关这个程序的：程序收到了 WM_CLOSE，等它自己退（退了这条线程也就没了），到点还在就结束它
                             if reason == Reason::Quit {
                                 std::thread::sleep(END_SESSION_GRACE);
@@ -5649,6 +5681,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if parent == 0 {
             let _ = self.send(hwnd, DESTROY_NOTICE, 0, 0);
         }
+        self.clipboard_owner_leaves(hwnd);
         if style & WS_VISIBLE != 0 && self.windows.full(u64::from(hwnd)).is_some() {
             self.place(hwnd, 0, 0, 0, 0, 0, SWP_HIDEWINDOW | SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOMOVE | SWP_NOSIZE);
         }
@@ -5698,6 +5731,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
         self.input.forget(hwnd);
         self.forget_scroll_bar(hwnd);
+        self.clipboard_window_gone(hwnd);
         self.forget_canvas(hwnd);
         let mac = self.cocoa.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(&hwnd);
         if mac.is_some() {
@@ -7370,6 +7404,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     fn terminate_process(&self, a: &Arguments) -> Status {
+        if a.handle(0) == base_nt::handles::CURRENT_PROCESS {
+            self.clipboard_leave();
+        }
         process::terminate(&self.handles, &self.ending, &self.this, a.handle(0), a.get(1) as u32)
     }
 

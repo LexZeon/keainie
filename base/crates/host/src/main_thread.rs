@@ -230,6 +230,24 @@ extern "C" fn serve(_: *mut c_void) {
     }
 }
 
+/// 在主线程上等别的线程做完一件事（`done` 答 true），最多等 `most`：等的时候照样做交给主线程的事，
+/// 不然那条线程正好要主线程做点什么，两边就都卡住。等到了答 true
+pub fn serve_while(most: std::time::Duration, done: impl Fn() -> bool) -> bool {
+    let started = std::time::Instant::now();
+    loop {
+        if done() {
+            return true;
+        }
+        if started.elapsed() >= most {
+            return false;
+        }
+        if is_main() {
+            serve(null_mut());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+}
+
 /// 开出去的线程做完时（回来或者 panic）叫主线程别再等
 struct StopMain;
 
