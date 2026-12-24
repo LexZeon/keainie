@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 use super::*;
 use base_nt::completion::Completion;
-use base_nt::socket::{Connect, Receive, Watch, AF_INET, MSG_PEEK, SOCK_DGRAM};
+use base_nt::socket::{Connect, Receive, Watch, AF_INET, MSG_PEEK, MSG_WAITALL, SOCK_DGRAM};
 
 /// 一个套接字和占着的 fd
 struct Made {
@@ -123,6 +123,29 @@ fn a_waiting_receive_ends_when_data_comes_and_an_early_one_at_once() {
     assert_eq!((call.receive(&client, true, MSG_PEEK), call.end().1), (Status::SUCCESS, 2));
     assert_eq!((call.receive(&client, false, 0), *call.flags, &call.data[..]), (Status::SUCCESS, 0, &b"xy"[..]));
     assert_eq!(client.available(), Ok(1));
+}
+
+/// Net/waitall_*：不阻塞的不能要收满，答了也一个字节不动；阻塞的等到收满
+#[test]
+fn receiving_all_is_for_blocking_streams() {
+    let (client, server) = pair();
+    let mut whole = Call::new(10);
+    assert_eq!(whole.receive(&client, true, MSG_WAITALL), Status::PENDING);
+    sending(b"abcd").send(&server, None);
+    until(|| client.state().reads.front().is_some_and(|r| r.got == 4));
+    sending(b"efghij").send(&server, None);
+    assert_eq!((whole.end(), &whole.data[..]), ((Status::SUCCESS, 10), &b"abcdefghij"[..]));
+    sending(b"abcd").send(&server, None);
+    until(|| seen(&client, flag::READ) != 0);
+    assert_eq!(Call::new(4).receive(&client, false, MSG_WAITALL | MSG_PEEK), Status::NOT_SUPPORTED);
+    client.set_nonblocking(true).unwrap();
+    for overlapped in [false, true] {
+        assert_eq!(Call::new(4).receive(&client, overlapped, MSG_WAITALL), Status::NOT_SUPPORTED);
+    }
+    assert_eq!(client.available(), Ok(4));
+    let datagram = made(SOCK_DGRAM);
+    datagram.bind(&LOCAL).unwrap();
+    assert_eq!(Call::new(4).receive(&datagram, false, MSG_WAITALL), Status::NOT_SUPPORTED);
 }
 
 /// Net/over_own_close、close_under_recvfrom、udp_over_close

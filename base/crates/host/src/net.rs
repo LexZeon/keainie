@@ -695,6 +695,13 @@ impl Socket {
         if let Err(status) = state.may_receive(create) {
             return status;
         }
+        // 只有阻塞的流能要收满：不阻塞的（重叠的收也是）、数据报的、一起要 MSG_PEEK 的答 10045，一个字节不动
+        //（文档「recv function」的 WSAEOPNOTSUPP，Net/waitall_*）
+        if flags & socket::MSG_WAITALL != 0
+            && (create.kind != SOCK_STREAM || state.nonblocking || flags & socket::MSG_PEEK != 0)
+        {
+            return Status::NOT_SUPPORTED;
+        }
         let nonblocking = state.nonblocking && !call.overlapped;
         let mut reading = Reading { number: next_number(), request, call, buffers, flags, got: 0, accepted: None };
         if state.reads.is_empty() || flags & socket::MSG_OOB != 0 {
@@ -747,7 +754,7 @@ impl Socket {
                 Err(status) => Some((state.break_with(status), 0)),
             };
         }
-        let whole = stream && reading.flags & (socket::MSG_WAITALL | socket::MSG_PEEK) == socket::MSG_WAITALL;
+        let whole = reading.flags & socket::MSG_WAITALL != 0;
         loop {
             let got = match mac::receive(self.fd, &reading.buffers, reading.got, reading.flags) {
                 Ok(Some(got)) => got,
