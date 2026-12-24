@@ -399,6 +399,7 @@ static void where(const char *name)
 #include "w_async.h"
 #include "w_outline.h"
 #include "w_again.h"
+#include "w_send.h"
 
 static DWORD WINAPI watchdog(void *p)
 {
@@ -562,6 +563,7 @@ int main(void)
     probe_async();
     probe_outline();
     probe_again();
+    probe_send();
     printf("END\tok\n");
     return 0;
 }
