@@ -1,20 +1,36 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
-//! 令牌：这个进程的令牌，查它（`NtQueryInformationToken`，ADR 0154），打开它（`NtOpenProcessToken`，ADR 0195）。
+//! 令牌：这个进程的令牌，查它（`NtQueryInformationToken`，ADR 0154），打开它（`NtOpenProcessToken`，ADR 0195），
+//! 复制、收窄、改它，线程穿着别的令牌做事（冒充）。
+//!
+//! 后来补的这些依据文档「TOKEN_INFORMATION_CLASS」「DuplicateTokenEx」「CreateRestrictedToken」「SetTokenInformation」
+//! 「AdjustTokenGroups」「PrivilegeCheck」「Impersonation Levels」和真 Windows 的回答（题目名写在旁边：`TK/…` 在 tools/nt-answers/chromium/toks.c，别的在 q_token.h、q_token2.h）。
+//!
+//! 令牌只是记着、答得对：收窄了的、完整性低的程序，底座不替它拦文件、登记项、别的进程（做主的是 Mac 的用户权限）。
+//! 开这样的子进程时会说一声（宿主的 `create_user_process`）。
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use crate::handles::{Handle, Handles, Opened, CURRENT_PROCESS, CURRENT_THREAD};
 use crate::info::Answer;
+use crate::security::{Acl, Secured};
 use crate::{Host, Object, Status};
 
 /// 文档「Access Rights for Access-Token Objects」。
 pub const TOKEN_QUERY: u32 = 0x8;
 pub const TOKEN_QUERY_SOURCE: u32 = 0x10;
+pub const TOKEN_DUPLICATE: u32 = 0x2;
+pub const TOKEN_IMPERSONATE: u32 = 0x4;
+pub const TOKEN_ADJUST_GROUPS: u32 = 0x40;
+pub const TOKEN_ADJUST_DEFAULT: u32 = 0x80;
 pub const TOKEN_ALL_ACCESS: u32 = 0xF_01FF;
 /// GENERIC_READ、WRITE、EXECUTE、ALL 对到的（SM/token_80000000 这些）：读比文档「Access Rights for Access-Token Objects」的
 /// TOKEN_READ 多复制和查来源，写多调会话，执行多冒充和当主令牌
 pub(crate) const GENERIC: [u32; 4] = [0x2_001A, 0x2_01E0, 0x2_0005, TOKEN_ALL_ACCESS];
 const MAXIMUM_ALLOWED: u32 = 0x0200_0000;
+/// 改令牌的几样：特权、组、默认的、会话（同一篇文档的 TOKEN_ADJUST_*）
+const CHANGE: u32 = 0x1E0;
+/// 拿它当进程的令牌（同一篇文档；「CreateProcessAsUserW」要它）
+pub const TOKEN_ASSIGN_PRIMARY: u32 = 0x1;
 /// 查什么：文档「TOKEN_INFORMATION_CLASS」，1 是 TokenUser。
 pub const TOKEN_USER: u32 = 1;
 /// 文档「GetCurrentProcessToken」「GetCurrentThreadToken」「GetCurrentThreadEffectiveToken」给的伪句柄。
@@ -42,6 +58,15 @@ impl Sid {
         let parts = rest.get(..4 * usize::from(count))?.as_chunks::<4>().0.iter().map(|&p| u32::from_le_bytes(p));
         let authority = authority.iter().fold(0, |all, &b| all << 8 | u64::from(b));
         Some(Sid { authority, parts: parts.collect() })
+    }
+    /// 从程序的内存里读：读不了 C0000005，不对 C0000078
+    pub fn read(memory: &impl crate::Memory, at: u64) -> Result<Sid, Status> {
+        let read = |len: usize| {
+            let mut bytes = vec![0; len];
+            memory.read(at, &mut bytes).then_some(bytes).ok_or(Status::ACCESS_VIOLATION)
+        };
+        let count = usize::from(read(2)?[1]);
+        Sid::parse(&read(8 + 4 * count)?).ok_or(Status::INVALID_SID)
     }
     pub fn bytes(&self) -> Vec<u8> {
         let mut out = self.head().to_le_bytes().to_vec();
@@ -87,36 +112,112 @@ impl Identity {
     }
 }
 
-/// 坐在电脑前登录的本机普通用户在哪些组里，照文档「Well-known SIDs」：每个人、本机账号、Users、坐在电脑前的（两种）、
-/// 验证过的用户、这个组织、本地，再加主要组（没有域的是「无」，513）和这次登录的
+/// 底座的用户（[`Token::this_process`] 刚开始的样子）。收窄了的进程查对象的描述符时也照它：限制没有真的拦（文件头）
 pub fn identity() -> &'static Identity {
     static WHO: std::sync::OnceLock<Identity> = std::sync::OnceLock::new();
     WHO.get_or_init(|| {
-        let user = Token::this_process().user;
-        let mut parts = user.parts.clone();
-        *parts.last_mut().expect("用户的 SID 有好几段") = 513;
-        let (group, logon) = (Sid::new(5, &parts), Sid::new(5, &[5, 0, 1]));
-        let mut groups = vec![group.clone(), logon.clone()];
-        for (authority, parts) in
-            [(1, &[0][..]), (5, &[113]), (5, &[32, 545]), (5, &[4]), (2, &[1]), (5, &[11]), (5, &[15]), (2, &[0])]
-        {
-            groups.push(Sid::new(authority, parts));
-        }
-        Identity { user, group, logon, groups }
+        let token = Token::this_process();
+        let (_, group) = token.owner_and_group();
+        let groups =
+            token.state().groups.iter().filter(|(_, s)| s & INTEGRITY == 0).map(|(sid, _)| sid.clone()).collect();
+        let logon = token.logon().unwrap_or_else(|| token.user.clone());
+        Identity { user: token.user, group, logon, groups }
     })
+}
+
+/// 完整性等级（文档「Well-known SIDs」的 Mandatory Label）：低、中
+pub const LOW: u32 = 0x1000;
+pub const MEDIUM: u32 = 0x2000;
+
+/// 冒充到什么程度（文档「SECURITY_IMPERSONATION_LEVEL」）
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Level {
+    Anonymous,
+    Identification,
+    Impersonation,
+    Delegation,
+}
+
+impl Level {
+    /// 不认的答 C00000A5（`NtDuplicateToken/impersonation_4`）
+    pub fn new(level: u32) -> Result<Level, Status> {
+        [Level::Anonymous, Level::Identification, Level::Impersonation, Level::Delegation]
+            .get(level as usize)
+            .copied()
+            .ok_or(Status::BAD_IMPERSONATION_LEVEL)
+    }
 }
 
 /// 一个令牌。
 #[derive(Debug)]
 pub struct Token {
+    /// 这个令牌自己的号，每个都不一样；同一次登录的号（文档「TOKEN_STATISTICS」的 TokenId、AuthenticationId）
+    id: u64,
+    session: u64,
     user: Sid,
+    /// 用户自己也只拿来拒绝（收窄时把用户的 SID 也写进去了，文档「CreateRestrictedToken」的 SidsToDisable）
+    user_denied: bool,
+    /// 只能穿在线程上的（冒充用的）是 true。主令牌也记着等级（从冒充的复制来的，`/impersonation_to_primary` 的 level=2）
+    impersonation: bool,
+    level: Level,
+    /// 收窄时另加的一份名单，判断时两份都要准（文档「CreateRestrictedToken」）；`only_write` 是只管写。
+    /// `limited` 是有没有这份名单：只给了 WRITE_RESTRICTED、名单空着的也算有（`TK/filter_flag_8`）
+    restricted: Vec<Sid>,
+    limited: bool,
+    only_write: bool,
+    /// 收窄过没有（TokenHasRestrictions）
+    narrowed: bool,
     /// 有的特权和它们的状态（特权号、SE_PRIVILEGE_* 的位）
-    privileges: std::sync::Mutex<Vec<(u64, u32)>>,
+    privileges: Mutex<Vec<(u64, u32)>>,
+    state: Mutex<State>,
+    /// 令牌这个对象自己的描述符：谁能对它要哪些权限
+    pub(crate) security: Secured,
+}
+
+/// 能改的几样（`NtSetInformationToken`、`NtAdjustGroupsToken`）
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct State {
+    /// 组和它的状态（SE_GROUP_* 的位）
+    groups: Vec<(Sid, u32)>,
+    owner: Sid,
+    primary_group: Sid,
+    /// 建对象没给安全描述时用的 DACL
+    dacl: Option<Acl>,
+    integrity: u32,
+    ui_access: bool,
+    /// 改一次换一个（TOKEN_STATISTICS 的 ModifiedId）
+    modified: u64,
+}
+
+/// 组的状态（文档「TOKEN_GROUPS」）：不许关、默认开着、开着、能当所有者、只拿来拒绝、完整性标签、登录号
+const MANDATORY: u32 = 0x1;
+const GROUP_ENABLED_BY_DEFAULT: u32 = 0x2;
+const GROUP_ENABLED: u32 = 0x4;
+const GROUP_OWNER: u32 = 0x8;
+const DENY_ONLY: u32 = 0x10;
+const INTEGRITY: u32 = 0x60;
+const LOGON: u32 = 0xC000_0000;
+const NORMAL: u32 = MANDATORY | GROUP_ENABLED_BY_DEFAULT | GROUP_ENABLED;
+
+/// 收窄成普通用户时（LUA_TOKEN）只拿来拒绝的组：管理员这一类（真 Windows 的 `tu_2`：S-1-5-32-544、S-1-5-114 变成 0x10）
+fn is_powerful(sid: &Sid) -> bool {
+    *sid == Sid::new(5, &[32, 544]) || *sid == Sid::new(5, &[114])
+}
+/// 收窄成普通用户时留下的特权（`tu_3`），正好也是普通用户本来有的
+const LUA_PRIVILEGES: [u64; 5] = [19, 23, 25, 33, 34];
+
+/// 这次登录的号：登录号的 SID、令牌的 AuthenticationId 都从它来。真 Windows 每登录一次换一个，同一次登录里每个进程都一样，
+/// 程序拿它给「这次登录里只有一份」的东西起名字；底座的进程之间没有商量的地方，就固定一个
+const LOGON_SESSION: u64 = 0x2_6b3a;
+
+fn next_id() -> u64 {
+    crate::uuids::next_luid(crate::info::system_time(std::time::SystemTime::now()))
 }
 
 /// 文档「TOKEN_PRIVILEGES」「LUID_AND_ATTRIBUTES」的状态位
 pub const SE_PRIVILEGE_ENABLED_BY_DEFAULT: u32 = 0x1;
 pub const SE_PRIVILEGE_ENABLED: u32 = 0x2;
+const SE_PRIVILEGE_REMOVED: u32 = 0x4;
 /// 文档「Privilege Constants」里的特权号从 2（SeCreateTokenPrivilege）到 36（SeDelegateSessionUserImpersonatePrivilege）
 const KNOWN_PRIVILEGES: std::ops::RangeInclusive<u64> = 2..=36;
 
@@ -138,11 +239,374 @@ pub struct Adjusted {
 impl Token {
     /// 这个进程的令牌。用户照本机账号的样子：颁发机构 5、5 段、第一段 21（/user_layout）。
     /// 后面几段每台机器、每个用户都不一样，题不问，程序也不该依赖；这里取 0、0、0、1000。
+    /// 组照真 Windows 上一个本机账号自己登录的样子（`mine_2`、`tu_2`），去掉管理员那两组；完整性是中等
+    /// （文档「Mandatory Integrity Control」：普通用户是 medium）。
     pub fn this_process() -> Token {
+        let (user, users) = (Sid::new(5, &[21, 0, 0, 0, 1000]), Sid::new(5, &[21, 0, 0, 0, 513]));
+        let session = LOGON_SESSION;
+        let logon = Sid::new(5, &[5, 0, session as u32]);
+        let normal: [(u64, &[u32]); 9] = [
+            (1, &[0]),       // 所有人
+            (5, &[32, 545]), // 用户
+            (5, &[4]),       // 坐在电脑前的
+            (2, &[1]),       // 控制台登录
+            (5, &[11]),      // 验过身份的
+            (5, &[15]),      // 这个组织
+            (5, &[113]),     // 本机账号
+            (2, &[0]),       // 本地
+            (5, &[64, 10]),  // NTLM 验的
+        ];
+        let mut groups = vec![(users.clone(), NORMAL)];
+        groups.extend(normal.map(|(authority, parts)| (Sid::new(authority, parts), NORMAL)));
+        groups.insert(7, (logon, LOGON | NORMAL));
+        groups.push((Sid::new(16, &[MEDIUM]), INTEGRITY));
+        let state = State {
+            groups,
+            owner: user.clone(),
+            primary_group: users,
+            dacl: Some(default_dacl(&user)),
+            integrity: MEDIUM,
+            ui_access: false,
+            modified: next_id(),
+        };
+        Token::made(user, session, standard_user_privileges(), state)
+    }
+    fn made(user: Sid, session: u64, privileges: Vec<(u64, u32)>, state: State) -> Token {
         Token {
-            user: Sid { authority: 5, parts: vec![21, 0, 0, 0, 1000] },
-            privileges: std::sync::Mutex::new(standard_user_privileges()),
+            id: next_id(),
+            session,
+            user,
+            user_denied: false,
+            impersonation: false,
+            level: Level::Anonymous,
+            restricted: Vec::new(),
+            limited: false,
+            only_write: false,
+            narrowed: false,
+            privileges: Mutex::new(privileges),
+            state: Mutex::new(state),
+            security: Secured::default(),
         }
+    }
+    /// 匿名的（文档「ImpersonateAnonymousToken」）：S-1-5-7，只在「所有人」里，等级是冒充（`NtImpersonateAnonymousToken/this`）
+    pub fn anonymous() -> Token {
+        let user = Sid::new(5, &[7]);
+        let state = State {
+            groups: vec![(Sid::new(1, &[0]), NORMAL), (Sid::new(16, &[0]), INTEGRITY)],
+            owner: user.clone(),
+            primary_group: user.clone(),
+            dacl: Some(default_dacl(&user)),
+            integrity: 0,
+            ui_access: false,
+            modified: next_id(),
+        };
+        let traverse = vec![(23, SE_PRIVILEGE_ENABLED | SE_PRIVILEGE_ENABLED_BY_DEFAULT)];
+        Token { impersonation: true, level: Level::Impersonation, ..Token::made(user, next_id(), traverse, state) }
+    }
+
+    fn state(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+    fn privileges(&self) -> MutexGuard<'_, Vec<(u64, u32)>> {
+        self.privileges.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+    /// 现在的样子另做一份：号是新的，别的照抄
+    fn copy(&self) -> Token {
+        Token {
+            id: next_id(),
+            session: self.session,
+            user: self.user.clone(),
+            user_denied: self.user_denied,
+            impersonation: self.impersonation,
+            level: self.level,
+            restricted: self.restricted.clone(),
+            limited: self.limited,
+            only_write: self.only_write,
+            narrowed: self.narrowed,
+            privileges: Mutex::new(self.privileges().clone()),
+            state: Mutex::new(self.state().clone()),
+            security: Secured::default(),
+        }
+    }
+
+    /// 比底座自己的用户少了什么没有：收窄过、完整性低于中等。底座不替它拦（文件头），开这样的进程时要说一声
+    pub fn is_limited(&self) -> bool {
+        self.narrowed || self.state().integrity < MEDIUM
+    }
+
+    /// 交给别的底座进程时的样子（子进程的令牌、它主线程先冒充着的）。那边做出来的是另一个令牌，号是新的
+    /// （真 Windows 上子进程的也是照给的另做一个，`TK/child_low_same`）
+    pub fn encode(&self) -> Vec<u8> {
+        let state = self.state();
+        let flags = [self.user_denied, self.impersonation, self.limited, self.only_write, self.narrowed];
+        let flags = flags.iter().enumerate().fold(0u8, |all, (i, &on)| all | u8::from(on) << i);
+        let mut out = vec![flags, self.level as u8, state.ui_access.into()];
+        out.extend(self.session.to_le_bytes());
+        out.extend(state.integrity.to_le_bytes());
+        let mut piece = |bytes: &[u8]| {
+            out.extend((bytes.len() as u32).to_le_bytes());
+            out.extend(bytes);
+        };
+        for sid in [&self.user, &state.owner, &state.primary_group] {
+            piece(&sid.bytes());
+        }
+        piece(&state.dacl.as_ref().map_or_else(Vec::new, Acl::bytes));
+        piece(&self.restricted.iter().flat_map(Sid::bytes).collect::<Vec<_>>());
+        piece(
+            &state.groups.iter().flat_map(|(sid, s)| [&s.to_le_bytes()[..], &sid.bytes()].concat()).collect::<Vec<_>>(),
+        );
+        let held = self.privileges();
+        piece(
+            &held.iter().flat_map(|(luid, s)| [&luid.to_le_bytes()[..], &s.to_le_bytes()].concat()).collect::<Vec<_>>(),
+        );
+        out
+    }
+
+    /// 别的底座进程交过来的；不对的是 None
+    pub fn decode(bytes: &[u8]) -> Option<Token> {
+        let (&[flags, level, ui], rest) = bytes.split_first_chunk::<3>()?;
+        let (session, rest) = rest.split_first_chunk::<8>()?;
+        let (integrity, mut rest) = rest.split_first_chunk::<4>()?;
+        let mut piece = || {
+            let (length, after) = rest.split_first_chunk::<4>()?;
+            let (piece, after) = after.split_at_checked(u32::from_le_bytes(*length) as usize)?;
+            rest = after;
+            Some(piece)
+        };
+        let (user, owner, primary_group) = (Sid::parse(piece()?)?, Sid::parse(piece()?)?, Sid::parse(piece()?)?);
+        let dacl = match piece()? {
+            [] => None,
+            bytes => Some(Acl::parse(bytes).ok()?),
+        };
+        let (mut left, mut restricted) = (piece()?, Vec::new());
+        while !left.is_empty() {
+            let sid = Sid::parse(left)?;
+            left = &left[sid.size()..];
+            restricted.push(sid);
+        }
+        let (mut left, mut groups) = (piece()?, Vec::new());
+        while !left.is_empty() {
+            let (state, after) = left.split_first_chunk::<4>()?;
+            let sid = Sid::parse(after)?;
+            left = &after[sid.size()..];
+            groups.push((sid, u32::from_le_bytes(*state)));
+        }
+        let (held, over) = piece()?.as_chunks::<12>();
+        let privileges = held.iter().map(|entry| {
+            let (luid, state) = entry.split_first_chunk::<8>()?;
+            Some((u64::from_le_bytes(*luid), u32::from_le_bytes(state.try_into().ok()?)))
+        });
+        let privileges = privileges.collect::<Option<Vec<_>>>()?;
+        if !rest.is_empty() || !over.is_empty() {
+            return None;
+        }
+        let on = |i: u8| flags & 1 << i != 0;
+        let integrity = u32::from_le_bytes(*integrity);
+        let modified = next_id();
+        let state = State { groups, owner, primary_group, dacl, integrity, ui_access: ui != 0, modified };
+        Some(Token {
+            user_denied: on(0),
+            impersonation: on(1),
+            level: Level::new(level.into()).ok()?,
+            restricted,
+            limited: on(2),
+            only_write: on(3),
+            narrowed: on(4),
+            ..Token::made(user, u64::from_le_bytes(*session), privileges, state)
+        })
+    }
+
+    /// `NtDuplicateToken`：`level` 是 None 做主令牌，不然做能冒充到这个程度的。冒充的令牌不能越复制越厉害
+    /// （`/raise_0_to_1` 这几道 C00000A5）；做主令牌至少要「冒充」这一级（`/identify_to_primary`）。
+    /// `effective` 时关着的组、特权不带过去（文档「SECURITY_QUALITY_OF_SERVICE」的 EffectiveOnly）
+    pub fn duplicate(&self, level: Option<Level>, effective: bool) -> Result<Token, Status> {
+        let allowed = match level {
+            _ if !self.impersonation => true,
+            None => self.level >= Level::Impersonation,
+            Some(level) => level <= self.level,
+        };
+        if !allowed {
+            return Err(Status::BAD_IMPERSONATION_LEVEL);
+        }
+        let mut new = self.copy();
+        new.impersonation = level.is_some();
+        new.level = level.unwrap_or(self.level);
+        if effective {
+            new.privileges().retain(|(_, state)| state & SE_PRIVILEGE_ENABLED != 0);
+            new.state().groups.retain(|(_, state)| state & (GROUP_ENABLED | DENY_ONLY | INTEGRITY) != 0);
+        }
+        Ok(new)
+    }
+
+    /// `NtFilterToken`（文档「CreateRestrictedToken」）：`flags` 1 是只留 SeChangeNotifyPrivilege，2 是 SANDBOX_INERT（只有系统账号收窄时才算，别人的不管，`TK/filter_flag_2`），
+    /// 4 是收窄成普通用户，8 是另加的名单只管写；不认的位不管（`/bad_flags`）。`remove` 是去掉的特权，`deny` 是改成只拿来拒绝的组，
+    /// `restrict` 是另加的名单
+    pub fn filter(&self, flags: u32, remove: &[u64], deny: &[Sid], restrict: &[Sid]) -> Result<Token, Status> {
+        let mut new = self.copy();
+        {
+            let mut privileges = new.privileges();
+            privileges.retain(|(luid, _)| {
+                (flags & 1 == 0 || *luid == 23)
+                    && (flags & 4 == 0 || LUA_PRIVILEGES.contains(luid))
+                    && !remove.contains(luid)
+            });
+            for (sid, state) in &mut new.state().groups {
+                if deny.contains(sid) || flags & 4 != 0 && is_powerful(sid) {
+                    *state = *state & !(NORMAL | GROUP_OWNER) | DENY_ONLY;
+                }
+            }
+        }
+        new.user_denied |= deny.contains(&self.user);
+        // 原来就有名单的，两份都要在里面
+        if !restrict.is_empty() {
+            let old = std::mem::take(&mut new.restricted);
+            new.restricted = restrict.iter().filter(|sid| !self.limited || old.contains(sid)).cloned().collect();
+        }
+        new.only_write = if self.limited { self.only_write && flags & 8 != 0 } else { flags & 8 != 0 };
+        new.limited |= flags & 8 != 0 || !restrict.is_empty();
+        // 收窄出来的 ModifiedId 换新的，照抄出来的不换（`TK/filter_ids`、`TK/dup_ids`）
+        new.state().modified = next_id();
+        new.narrowed |= flags & 0xD != 0 || !remove.is_empty() || !deny.is_empty() || !restrict.is_empty();
+        Ok(new)
+    }
+
+    /// `NtAdjustGroupsToken`（文档「AdjustTokenGroups」）：不许关的关不掉（C000005D，一个都不改，`/mandatory_off`）；
+    /// 不在里面的算没做全（`/not_held`）；`reset` 是全都回到默认的样子。答改之前的（只有真变了的）、是不是都做了
+    pub fn adjust_groups(&self, reset: bool, change: &[(Sid, u32)]) -> Result<(Vec<(Sid, u32)>, bool), Status> {
+        let mut state = self.state();
+        let mut after = state.groups.clone();
+        let (mut previous, mut all) = (Vec::new(), true);
+        for (sid, now) in &mut after {
+            let want = match change.iter().find(|(other, _)| other == sid) {
+                _ if reset => *now & GROUP_ENABLED_BY_DEFAULT != 0,
+                Some((_, want)) => want & GROUP_ENABLED != 0,
+                None => continue,
+            };
+            if want == (*now & GROUP_ENABLED != 0) || *now & (DENY_ONLY | INTEGRITY) != 0 {
+                continue;
+            }
+            if !want && *now & MANDATORY != 0 {
+                return Err(Status::CANT_DISABLE_MANDATORY);
+            }
+            previous.push((sid.clone(), *now));
+            *now ^= GROUP_ENABLED;
+        }
+        for (sid, _) in change.iter().filter(|_| !reset) {
+            all &= after.iter().any(|(other, _)| other == sid);
+        }
+        if !previous.is_empty() {
+            state.groups = after;
+            state.modified = next_id();
+        }
+        Ok((previous, all))
+    }
+
+    /// `NtCompareTokens`：判断准不准时用到的都一样（文档「CreateRestrictedToken」收窄过的和原来的不一样，`/filtered`；复制的一样，`/duplicate`）
+    pub fn same_rights(&self, other: &Token) -> bool {
+        let of = |token: &Token| {
+            let (groups, integrity) = {
+                let state = token.state();
+                (state.groups.clone(), state.integrity)
+            };
+            (
+                (token.user.clone(), token.user_denied),
+                groups,
+                integrity,
+                token.restricted.clone(),
+                token.only_write,
+                token.privileges().clone(),
+            )
+        };
+        of(self) == of(other)
+    }
+
+    /// 说的是不是它：是这个用户、或者开着的组。`deny` 是问「不准」的那种，只拿来拒绝的组也算
+    pub fn is(&self, sid: &Sid, deny: bool) -> bool {
+        if self.user == *sid {
+            return deny || !self.user_denied;
+        }
+        self.state().groups.iter().any(|(group, state)| {
+            group == sid && (state & GROUP_ENABLED != 0 || deny && state & DENY_ONLY != 0) && state & INTEGRITY == 0
+        })
+    }
+    /// 用户自己那一格的状态：平常是 0
+    fn user_state(&self) -> u32 {
+        if self.user_denied {
+            DENY_ONLY
+        } else {
+            0
+        }
+    }
+    /// 收窄时另加的名单、是不是只管写；没有的 None
+    pub fn restricted(&self) -> Option<(&[Sid], bool)> {
+        self.limited.then_some((self.restricted.as_slice(), self.only_write))
+    }
+    pub fn integrity(&self) -> u32 {
+        self.state().integrity
+    }
+    /// 能不能当对象的所有者：自己、标着能当的组（`NtSetInformationToken/owner_me`、`/owner_world`）
+    pub fn can_own(&self, sid: &Sid) -> bool {
+        self.user == *sid || self.state().groups.iter().any(|(group, state)| group == sid && state & GROUP_OWNER != 0)
+    }
+    pub fn is_impersonation(&self) -> bool {
+        self.impersonation
+    }
+    pub fn level(&self) -> Level {
+        self.level
+    }
+    pub fn owner_and_group(&self) -> (Sid, Sid) {
+        let state = self.state();
+        (state.owner.clone(), state.primary_group.clone())
+    }
+    /// 登录号（组里标着 SE_GROUP_LOGON_ID 的）
+    fn logon(&self) -> Option<Sid> {
+        self.state().groups.iter().find(|(_, state)| state & LOGON == LOGON).map(|(sid, _)| sid.clone())
+    }
+
+    /// `NtSetInformationToken` 的几样。完整性只能往下（`/integrity_back_up` 答 C0000061）
+    pub fn set_integrity(&self, level: u32) -> Result<(), Status> {
+        let mut state = self.state();
+        if level > state.integrity {
+            return Err(Status::PRIVILEGE_NOT_HELD);
+        }
+        state.integrity = level;
+        let label = (Sid::new(16, &[level]), INTEGRITY);
+        match state.groups.iter_mut().find(|(_, state)| state & INTEGRITY != 0) {
+            Some(group) => *group = label,
+            None => state.groups.push(label),
+        }
+        state.modified = next_id();
+        Ok(())
+    }
+    pub fn set_owner(&self, sid: Sid) -> Result<(), Status> {
+        if !self.can_own(&sid) {
+            return Err(Status::INVALID_OWNER);
+        }
+        self.state().owner = sid;
+        Ok(())
+    }
+    /// 要是这个用户或者在组里（`/group_world`、`/group_not_held`）
+    pub fn set_primary_group(&self, sid: Sid) -> Result<(), Status> {
+        let mut state = self.state();
+        if self.user != sid && !state.groups.iter().any(|(group, _)| *group == sid) {
+            return Err(Status::INVALID_PRIMARY_GROUP);
+        }
+        state.primary_group = sid;
+        Ok(())
+    }
+    pub fn set_dacl(&self, dacl: Option<Acl>) {
+        self.state().dacl = dacl;
+    }
+    pub fn set_ui_access(&self, on: bool) {
+        self.state().ui_access = on;
+    }
+
+    /// `NtPrivilegeCheck`（文档「PrivilegeCheck」）：给的几个里有的、开着的记上，`all` 是全都要、不然有一个就行（一个都没给时：
+    /// 全都要算有、有一个就行算没有，`/none`、`/none_all`）
+    pub fn has(&self, wanted: &[u64], all: bool) -> (Vec<bool>, bool) {
+        let held: Vec<bool> = wanted.iter().map(|luid| self.enabled(*luid)).collect();
+        let ok = if all { held.iter().all(|h| *h) } else { held.iter().any(|h| *h) };
+        (held, ok)
     }
     /// 开、关特权（`NtAdjustPrivilegesToken`，文档「AdjustTokenPrivileges」）。`change` 是 (特权号, 要的状态位)；
     /// `apply` 是 false 时只算不改（放旧状态的地方不够时什么都不改，/old_state_too_small）。
@@ -150,11 +614,11 @@ impl Token {
     /// 算没给（STATUS_NOT_ALL_ASSIGNED，/not_held），文档里没有的号不管（真 Windows 答成功，/no_such_privilege）。
     /// `disable_all` 关掉开着的全部，不看 `change`
     pub fn adjust(&self, disable_all: bool, change: &[(u64, u32)], apply: bool) -> Adjusted {
-        let mut privileges = self.privileges.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut privileges = self.privileges();
         let mut after = privileges.clone();
         let mut previous = Vec::new();
         let mut all_assigned = true;
-        let mut set = |luid: u64, enable: bool, previous: &mut Vec<(u64, u32)>| -> bool {
+        let set = |after: &mut Vec<(u64, u32)>, luid: u64, enable: bool, previous: &mut Vec<(u64, u32)>| -> bool {
             let Some(entry) = after.iter_mut().find(|(l, _)| *l == luid) else { return false };
             let now = entry.1 & SE_PRIVILEGE_ENABLED != 0;
             if now != enable {
@@ -167,11 +631,21 @@ impl Token {
             let enabled: Vec<u64> =
                 privileges.iter().filter(|(_, a)| a & SE_PRIVILEGE_ENABLED != 0).map(|(l, _)| *l).collect();
             for luid in enabled {
-                set(luid, false, &mut previous);
+                set(&mut after, luid, false, &mut previous);
             }
         } else {
+            // 从令牌里拿掉，再也开不回来（文档「AdjustTokenPrivileges」的 SE_PRIVILEGE_REMOVED，`TK/remove_privilege`）。
+            // 拿掉的不记进旧状态（`TS/removed_before`）
             for &(luid, attributes) in change {
-                if !set(luid, attributes & SE_PRIVILEGE_ENABLED != 0, &mut previous) && KNOWN_PRIVILEGES.contains(&luid)
+                if attributes & SE_PRIVILEGE_REMOVED != 0 {
+                    match after.iter().position(|(held, _)| *held == luid) {
+                        Some(at) => drop(after.remove(at)),
+                        None => all_assigned &= !KNOWN_PRIVILEGES.contains(&luid),
+                    }
+                    continue;
+                }
+                if !set(&mut after, luid, attributes & SE_PRIVILEGE_ENABLED != 0, &mut previous)
+                    && KNOWN_PRIVILEGES.contains(&luid)
                 {
                     all_assigned = false;
                 }
@@ -184,12 +658,18 @@ impl Token {
     }
     /// 有没有这个特权，而且开着
     pub fn enabled(&self, luid: u64) -> bool {
-        let privileges = self.privileges.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        privileges.iter().any(|&(l, a)| l == luid && a & SE_PRIVILEGE_ENABLED != 0)
+        self.privileges().iter().any(|&(l, a)| l == luid && a & SE_PRIVILEGE_ENABLED != 0)
     }
     pub fn user(&self) -> &Sid {
         &self.user
     }
+}
+
+/// 建对象没给安全描述时用的：这个用户、管理员、SYSTEM 全部都行（`mine_6`、`TK/dacl`）
+fn default_dacl(user: &Sid) -> Acl {
+    const GENERIC_ALL: u32 = 0x1000_0000;
+    let (admins, system) = (Sid::new(5, &[32, 544]), Sid::new(5, &[18]));
+    Acl::allowing(&[(GENERIC_ALL, user), (GENERIC_ALL, &admins), (GENERIC_ALL, &system)])
 }
 
 /// 要的权限换成令牌的权限：通用的照文档换；MAXIMUM_ALLOWED 给全部：自己进程的令牌，默认的安全描述给这个用户全部权限
@@ -211,7 +691,9 @@ pub fn token_access(access: u32) -> u32 {
 /// 进程句柄要能查：PROCESS_QUERY_LIMITED_INFORMATION，有 PROCESS_QUERY_INFORMATION 也行（文档「Process Security and Access
 /// Rights」：有它就自动有前一种），只能读内存的是 C0000022（NtOpenProcessToken/no_query_process）。线程的伪句柄是 C0000024
 /// （/current_thread），令牌的伪句柄当进程是 C0000008（/token_pseudo）。进程看过了再看权限：什么权限都不要是 C0000022
-/// （/zero_access，和打开链接一样，NtOpenSymbolicLinkObject/zero_access）。只有这个进程自己；别的进程的令牌还没有。
+/// （/zero_access，和打开链接一样，NtOpenSymbolicLinkObject/zero_access）。
+/// 别的进程的：问那边要一份照抄的（[`crate::process::Process::token`]），开出来就收窄了的子进程答得出它的样子
+/// （`TK/child_low_from_here`）。要改它的答没做：改了那边看不见。
 pub fn open<H: Host>(
     handles: &Handles<Object<H>>,
     this: &Arc<Token>,
@@ -232,7 +714,13 @@ pub fn open<H: Host>(
                 return Err(Status::ACCESS_DENIED)
             }
             Opened { object: Object::Process(p), .. } if p.is_this_process() => {}
-            Opened { object: Object::Process(_), .. } => return Err(Status::NOT_IMPLEMENTED),
+            Opened { object: Object::Process(p), .. } => {
+                return match token_access(access) {
+                    0 => Err(Status::ACCESS_DENIED),
+                    granted if access & MAXIMUM_ALLOWED == 0 && granted & CHANGE != 0 => Err(Status::NOT_IMPLEMENTED),
+                    granted => Ok((Object::Token(Arc::new(p.token()?)), granted & !CHANGE)),
+                };
+            }
             _ => return Err(Status::OBJECT_TYPE_MISMATCH),
         },
     }
@@ -242,8 +730,8 @@ pub fn open<H: Host>(
     }
 }
 
-/// `NtQueryInformationToken` 查到的（tools/nt-answers/q_token.h）。`this` 是这个进程的令牌，`buffer` 是答案放在哪
-/// （答案里有一个指向它里面的指针）。先看查什么，再看句柄和权限，长度最后由放答案的人看：
+/// `NtQueryInformationToken` 查到的（tools/nt-answers/q_token.h、q_token2.h）。`this` 是这个进程的令牌，`buffer` 是答案放在哪
+/// （答案里有指向它里面的指针）。先看查什么，再看句柄和权限，长度最后由放答案的人看：
 /// 句柄关了又给了不认识的类别是 C0000003（/closed_bad_class），句柄关了长度又太短是 C0000008（/closed_short）。
 pub fn query<H: Host>(
     handles: &Handles<Object<H>>,
@@ -252,17 +740,168 @@ pub fn query<H: Host>(
     class: u32,
     buffer: u64,
 ) -> Result<Answer, Status> {
-    if class != TOKEN_USER {
-        return Err(Status::INVALID_INFO_CLASS);
+    let needs = match class {
+        // 令牌从哪来要另一种权限（/source_needs_right）
+        7 => TOKEN_QUERY_SOURCE,
+        // 0、改得了查不了的（会话引用、信任等级……，/mine_14、/mine_35 这些），和根本没有的
+        0 | 14 | 35 | 36 | 38 | 45 | 46 | 49.. => return Err(Status::INVALID_INFO_CLASS),
+        // TokenAccessInformation（带 SID 的散列表，给 AuthzAccessCheck 用）、TokenSecurityAttributes：没公开写里头怎么摆
+        22 | 39 => return Err(Status::NOT_IMPLEMENTED),
+        _ => TOKEN_QUERY,
+    };
+    let token = find(handles, this, token, needs)?;
+    if class == TOKEN_USER {
+        return Ok(token_user(token.user(), token.user_state(), buffer));
     }
-    let token = find(handles, this, token, TOKEN_QUERY)?;
-    Ok(token_user(token.user(), buffer))
+    // TOKEN_BNO_ISOLATION_INFORMATION：一个指针、一个字节，后面空着的不写（/mine_44）
+    if class == 44 {
+        return Ok(Answer { size: 0x10, fields: vec![(0, 0, 8), (8, 0, 1)], need_when_wrong: true });
+    }
+    token.information(class, buffer).map(|bytes| Answer::bytes(&bytes))
+}
+
+/// 长度要一个字节不差的两类：连着的令牌、是不是提了权（`/mine_19`、`/mine_20` 长了也答 C0000004）
+pub fn is_exact(class: u32) -> bool {
+    matches!(class, 19 | 20)
+}
+
+/// 指着一串 SID 的表：头 `head` 之后一项 16 个字节（指针、状态），再后面 SID 挨着放。`at` 是这张表开头的地址
+fn sid_table(sids: &[(Sid, u32)], at: u64) -> Vec<u8> {
+    let mut place = at + 16 * sids.len() as u64;
+    let (mut table, mut bodies) = (Vec::new(), Vec::new());
+    for (sid, state) in sids {
+        table.extend_from_slice(&place.to_le_bytes());
+        table.extend_from_slice(&u64::from(*state).to_le_bytes());
+        place += sid.size() as u64;
+        bodies.extend_from_slice(&sid.bytes());
+    }
+    table.extend_from_slice(&bodies);
+    table
+}
+
+/// TOKEN_GROUPS（文档「TOKEN_GROUPS」）放在 `at` 时的样子；一条都没有时只有开头的 8 个字节（`NtAdjustGroupsToken/keep_on`）
+pub fn group_list(groups: &[(Sid, u32)], at: u64) -> Vec<u8> {
+    let mut out = (groups.len() as u64).to_le_bytes().to_vec();
+    out.extend(sid_table(groups, at.wrapping_add(8)));
+    out
+}
+
+impl Token {
+    /// 各类信息怎么摆（文档「TOKEN_INFORMATION_CLASS」和各个 TOKEN_* 结构，64 位；多大是真 Windows 的 `mine_*`、`tu_*`）
+    fn information(&self, class: u32, buffer: u64) -> Result<Vec<u8>, Status> {
+        let word = |v: u32| Ok(v.to_le_bytes().to_vec());
+        // 开头是条数（占 8 个字节），后面是表
+        let groups = |sids: &[(Sid, u32)]| {
+            let mut out = (sids.len() as u64).to_le_bytes().to_vec();
+            out.extend(sid_table(sids, buffer.wrapping_add(8)));
+            Ok(out)
+        };
+        // 开头是指针，后面紧跟着指的东西；没有的是空指针
+        let pointed = |bytes: Option<&[u8]>| {
+            let mut out = bytes.map_or(0, |_| buffer.wrapping_add(8)).to_le_bytes().to_vec();
+            out.extend_from_slice(bytes.unwrap_or_default());
+            Ok(out)
+        };
+        let privileges = || {
+            let held = self.privileges();
+            let each = |(luid, state): &(u64, u32)| [&luid.to_le_bytes()[..], &state.to_le_bytes()[..]].concat();
+            (held.len() as u32, held.iter().flat_map(each).collect::<Vec<u8>>())
+        };
+        let state = self.state();
+        let limited: Vec<_> = self.restricted.iter().map(|sid| (sid.clone(), NORMAL)).collect();
+        match class {
+            2 => groups(&state.groups),
+            3 => {
+                let (count, entries) = privileges();
+                Ok([&count.to_le_bytes()[..], &entries].concat())
+            }
+            4 => pointed(Some(&state.owner.bytes())),
+            5 => pointed(Some(&state.primary_group.bytes())),
+            6 => pointed(state.dacl.as_ref().map(Acl::bytes).as_deref()),
+            // TOKEN_SOURCE：8 个字的名字、号。登录服务给的是 User32（`mine_7`）
+            7 => Ok([&b"User32 \0"[..], &self.session.to_le_bytes()].concat()),
+            8 => word(1 + u32::from(self.impersonation)),
+            // 主令牌没有这一类（`mine_9`）
+            9 if !self.impersonation => Err(Status::INVALID_INFO_CLASS),
+            9 => word(self.level as u32),
+            10 => {
+                let mut out = Vec::with_capacity(0x38);
+                for value in [self.id, self.session, i64::MAX as u64] {
+                    out.extend_from_slice(&value.to_le_bytes());
+                }
+                // 占了多少、还剩多少没有意义，照真的写
+                let kind = 1 + u32::from(self.impersonation);
+                let counts = [state.groups.len() as u32, privileges().0];
+                for value in [kind, self.level as u32, 0x1000, 0xf8c, counts[0], counts[1]] {
+                    out.extend_from_slice(&value.to_le_bytes());
+                }
+                out.extend_from_slice(&state.modified.to_le_bytes());
+                Ok(out)
+            }
+            11 => groups(&limited),
+            12 => word(crate::names::SESSION),
+            // TOKEN_GROUPS_AND_PRIVILEGES：三段都是「几个、多长、在哪」，头一段的头一个是用户
+            13 => {
+                const HEAD: u64 = 0x38;
+                let mut all = vec![(self.user.clone(), self.user_state())];
+                all.extend(state.groups.iter().cloned());
+                let sids = sid_table(&all, buffer.wrapping_add(HEAD));
+                let at = buffer.wrapping_add(HEAD + sids.len() as u64);
+                let more = if limited.is_empty() { Vec::new() } else { sid_table(&limited, at) };
+                let (count, held) = privileges();
+                let mut out = Vec::new();
+                let mut part = |count: u32, length: usize, at: u64| {
+                    out.extend_from_slice(&count.to_le_bytes());
+                    out.extend_from_slice(&(length as u32).to_le_bytes());
+                    out.extend_from_slice(&at.to_le_bytes());
+                };
+                part(all.len() as u32, sids.len(), buffer.wrapping_add(HEAD));
+                part(limited.len() as u32, more.len(), if more.is_empty() { 0 } else { at });
+                part(count, held.len(), at + more.len() as u64);
+                out.extend_from_slice(&self.session.to_le_bytes());
+                Ok([out, sids, more, held].concat())
+            }
+            15 => word(0),
+            // 审计策略要 SeSecurityPrivilege（`mine_16`）
+            16 => Err(Status::PRIVILEGE_NOT_HELD),
+            // 这次登录是 SYSTEM 替办的（`mine_17`：0x3e7）
+            17 => Ok(0x3e7u64.to_le_bytes().to_vec()),
+            // 没有提权、没提权之分的账号（`mine_18`、`tu_18`）：TokenElevationTypeDefault；所以没有连着的另一个（`/linked_8`）
+            18 => word(1),
+            19 => Err(Status::NO_SUCH_LOGON_SESSION),
+            // 普通用户，没提权（ADR 0195）
+            20 => word(0),
+            21 => Ok(vec![self.narrowed.into()]),
+            // 文件、登记项的虚拟化没准许（23），设了也还是关着（24，`TK/set_virtualization_on`）
+            23 | 24 | 29 | 32 | 40 | 42 | 47 | 48 => word(match class {
+                40 => self.limited.into(),
+                // 没公开写是什么；冒充用的答 1（`TK/impersonation_47`）
+                47 => self.impersonation.into(),
+                _ => 0,
+            }),
+            25 => {
+                let label = (Sid::new(16, &[state.integrity]), INTEGRITY);
+                Ok(sid_table(&[label], buffer))
+            }
+            26 => word(state.ui_access.into()),
+            // 不准写比自己高的、新进程照两个里低的（`mine_27`）
+            27 => word(3),
+            28 => groups(&state.groups.iter().filter(|(_, s)| s & LOGON == LOGON).cloned().collect::<Vec<_>>()),
+            // 商店程序的（能力、容器的 SID）、信任等级：都没有
+            30 | 31 | 41 => Ok(vec![0; 8]),
+            // 声明：版本 1、0 条
+            33 | 34 | 43 => Ok([&1u64.to_le_bytes()[..], &[0; 8]].concat()),
+            37 => Ok(vec![0; 0x18]),
+            _ => Err(Status::INVALID_INFO_CLASS),
+        }
+    }
 }
 
 /// 句柄指着的令牌，要有 `needs` 的权限（查要 TOKEN_QUERY，/no_query_access；改特权要 TOKEN_ADJUST_PRIVILEGES，
 /// NtAdjustPrivilegesToken/no_adjust_access）。伪句柄：这个进程的令牌、这条线程实际用的（没冒充别人时就是进程的）
 /// （/current_process_token、/current_effective_token）；这条线程自己的没冒充别人时没有（/current_thread_token）；
-/// 进程的伪句柄当令牌 C0000024（/current_process，NtAdjustPrivilegesToken/process_handle），线程的照同一个道理
+/// 进程的伪句柄当令牌 C0000024（/current_process，NtAdjustPrivilegesToken/process_handle），线程的照同一个道理。
+/// 冒充着的时候，后两个伪句柄都是冒充的那个（`/thread_pseudo`、`/effective_pseudo`）
 pub fn find<H: Host>(
     handles: &Handles<Object<H>>,
     this: &Arc<Token>,
@@ -270,8 +909,9 @@ pub fn find<H: Host>(
     needs: u32,
 ) -> Result<Arc<Token>, Status> {
     Ok(match token {
-        CURRENT_PROCESS_TOKEN | CURRENT_THREAD_EFFECTIVE_TOKEN => Arc::clone(this),
-        CURRENT_THREAD_TOKEN => return Err(Status::NO_TOKEN),
+        CURRENT_PROCESS_TOKEN => Arc::clone(this),
+        CURRENT_THREAD_EFFECTIVE_TOKEN => worn().unwrap_or_else(|| Arc::clone(this)),
+        CURRENT_THREAD_TOKEN => worn().ok_or(Status::NO_TOKEN)?,
         CURRENT_PROCESS | CURRENT_THREAD => return Err(Status::OBJECT_TYPE_MISMATCH),
         handle => match handles.get(handle)? {
             Opened { object: Object::Token(_), access } if access & needs != needs => {
@@ -283,11 +923,56 @@ pub fn find<H: Host>(
     })
 }
 
+/// 这条线程现在冒充的
+fn worn() -> Option<Arc<Token>> {
+    crate::thread::Thread::current().and_then(|thread| thread.impersonating())
+}
+
+/// 句柄指着的令牌和句柄的权限，伪句柄不行（`NtDuplicateToken/pseudo` 答 C0000008）；别的同 [`find`]
+pub fn find_real<H: Host>(
+    handles: &Handles<Object<H>>,
+    this: &Arc<Token>,
+    token: Handle,
+    needs: u32,
+) -> Result<(Arc<Token>, u32), Status> {
+    if (CURRENT_THREAD_EFFECTIVE_TOKEN..=CURRENT_PROCESS_TOKEN).contains(&token) {
+        return Err(Status::INVALID_HANDLE);
+    }
+    let found = find(handles, this, token, needs)?;
+    Ok((found, handles.get(token)?.access))
+}
+
+/// 线程冒充 `token`（设线程第 5 类）：只能是冒充用的令牌（C00000A8，`NtSetInformationThread/impersonate_primary`）
+pub fn check_wearable(token: &Token) -> Result<(), Status> {
+    if token.impersonation {
+        Ok(())
+    } else {
+        Err(Status::BAD_TOKEN_TYPE)
+    }
+}
+
+/// `NtOpenThreadToken`：线程没冒充谁答 C000007C，哪怕什么权限都没要（`/none_no_access`）；冒充的是「匿名」这一级打不开
+/// （C00000A6，`NtSetInformationThread/impersonate_0`）；不是以进程自己的身份打开（`as_self` 是 false）、而打开的线程只冒充到
+/// 「只识别」：C00000A5（`/impersonate_1`）；什么权限都不要 C0000022（`/zero_access`）
+pub fn open_worn(thread: &crate::thread::Thread, access: u32, as_self: bool) -> Result<(Arc<Token>, u32), Status> {
+    let token = thread.impersonating().ok_or(Status::NO_TOKEN)?;
+    if token.level == Level::Anonymous {
+        return Err(Status::CANT_OPEN_ANONYMOUS);
+    }
+    if !as_self && worn().is_some_and(|mine| mine.level < Level::Impersonation) {
+        return Err(Status::BAD_IMPERSONATION_LEVEL);
+    }
+    match token_access(access) {
+        0 => Err(Status::ACCESS_DENIED),
+        granted => Ok((token, granted)),
+    }
+}
+
 /// TokenUser 的摆法（/user_layout，64 位）：开头是 TOKEN_USER，指向 SID 的指针、属性 0；SID 跟在 0x10，正好装下。
 /// 0xC～0x10 写不写没量过，不动。
-fn token_user(sid: &Sid, buffer: u64) -> Answer {
+fn token_user(sid: &Sid, state: u32, buffer: u64) -> Answer {
     const SID_AT: usize = 0x10;
-    let mut fields = vec![(0, buffer.wrapping_add(SID_AT as u64), 8), (8, 0, 4), (SID_AT, sid.head(), 8)];
+    let mut fields = vec![(0, buffer.wrapping_add(SID_AT as u64), 8), (8, state.into(), 4), (SID_AT, sid.head(), 8)];
     fields.extend(sid.parts.iter().enumerate().map(|(i, &part)| (SID_AT + 8 + 4 * i, part as u64, 4)));
     Answer { size: SID_AT + sid.size(), fields, need_when_wrong: true }
 }
@@ -326,7 +1011,7 @@ mod tests {
     #[test]
     fn token_user_is_laid_out_like_windows() {
         let token = Token::this_process();
-        let answer = token_user(token.user(), 0x1000);
+        let answer = token_user(token.user(), token.user_state(), 0x1000);
         // 64 位 0x2c（/user_layout 的 need）
         assert_eq!(answer.size, 0x2c);
         let mut got = vec![0xa5; answer.size];
@@ -337,5 +1022,210 @@ mod tests {
         // S-1-5-21-…：版本 1、5 段、颁发机构 5（6 个字节、高位在前）、第一段 21
         assert_eq!(&got[16..24], &[1, 5, 0, 0, 0, 0, 0, 5]);
         assert_eq!(&got[24..28], &21u32.to_le_bytes());
+    }
+
+    /// `TK/filter_*`、`TK/set_*`、`TK/remove_*`：我们的用户不是管理员，比的是改了哪些
+    #[test]
+    fn narrowing_reports_what_windows_reports() {
+        let token = Token::this_process();
+        let world = Sid::new(1, &[0]);
+        let word = |token: &Token, class| token.information(class, 0).map(|bytes| bytes[0]);
+        // 收窄过没有、有没有名单、名单几条
+        let brief = |token: &Token| [21, 40, 11].map(|class| word(token, class).unwrap());
+        let me = token.user().clone();
+        for (flags, restrict, want) in [
+            (0, &[][..], [0, 0, 0]),
+            (1, &[], [1, 0, 0]),
+            (2, &[], [0, 0, 0]),
+            (4, &[], [1, 0, 0]),
+            (8, &[], [1, 1, 0]),
+            (16, &[], [0, 0, 0]),
+            (0, &[world.clone(), me.clone()], [1, 1, 2]),
+            (8, std::slice::from_ref(&world), [1, 1, 1]),
+        ] {
+            assert_eq!(brief(&token.filter(flags, &[], &[], restrict).unwrap()), want, "{flags}");
+        }
+        let twice = token.filter(0, &[], &[], &[world.clone(), me.clone()]).unwrap();
+        let twice = twice.filter(0, &[], &[], &[world.clone(), Sid::new(5, &[12])]).unwrap();
+        assert_eq!(twice.restricted, [world], "两份名单都有的才留");
+        // 只管写的又加一份什么都管的：什么都管
+        let write = token.filter(8, &[], &[], std::slice::from_ref(&me)).unwrap();
+        assert!(!write.filter(0, &[], &[], std::slice::from_ref(&me)).unwrap().only_write);
+        // 反过来，本来什么都管的变不成只管写的
+        let all = token.filter(0, &[], &[], std::slice::from_ref(&me)).unwrap();
+        assert!(!all.filter(8, &[], &[], std::slice::from_ref(&me)).unwrap().only_write);
+        assert!(all.is_limited() && write.is_limited());
+        let modified = |token: &Token| token.state().modified;
+        assert_ne!(modified(&token.filter(0, &[], &[], &[]).unwrap()), modified(&token));
+        assert_eq!(modified(&token.duplicate(None, false).unwrap()), modified(&token));
+
+        let copy = token.duplicate(None, false).unwrap();
+        assert!(!copy.is_limited());
+        let removed = copy.adjust(false, &[(23, SE_PRIVILEGE_REMOVED)], true);
+        assert_eq!(removed, Adjusted { previous: vec![], all_assigned: true });
+        assert!(!copy.enabled(23) && token.enabled(23));
+        assert!(!copy.adjust(false, &[(23, SE_PRIVILEGE_REMOVED)], true).all_assigned);
+        assert_eq!(copy.set_integrity(LOW), Ok(()));
+        assert!(copy.is_limited());
+        assert_eq!(copy.set_integrity(MEDIUM), Err(Status::PRIVILEGE_NOT_HELD));
+    }
+
+    /// 交过去再做出来，除了自己的号都一样
+    #[test]
+    fn a_token_survives_the_trip_to_another_process() {
+        let world = Sid::new(1, &[0]);
+        let token = Token::this_process();
+        let narrow = token.filter(9, &[], std::slice::from_ref(&world), &[world.clone(), token.user.clone()]).unwrap();
+        narrow.set_integrity(LOW).unwrap();
+        narrow.set_ui_access(true);
+        let worn = narrow.duplicate(Some(Level::Impersonation), false).unwrap();
+        let no_dacl = token.duplicate(None, false).unwrap();
+        no_dacl.set_dacl(None);
+        no_dacl.privileges().clear();
+        for token in [token, narrow, worn, no_dacl, Token::anonymous()] {
+            let bytes = token.encode();
+            let there = Token::decode(&bytes).unwrap();
+            assert_eq!(there.encode(), bytes);
+            assert!(there.same_rights(&token) && there.id != token.id);
+            for class in [2, 3, 6, 8, 9, 11, 13, 15, 21, 25, 26, 40] {
+                assert_eq!(there.information(class, 0x1000), token.information(class, 0x1000), "第 {class} 类");
+            }
+            for cut in 0..bytes.len() {
+                assert!(Token::decode(&bytes[..cut]).is_none(), "少了几个字节的 {cut}");
+            }
+            assert!(Token::decode(&[&bytes[..], &[0]].concat()).is_none());
+        }
+    }
+
+    /// 各个进程的令牌说的是同一次登录
+    #[test]
+    fn every_process_is_in_the_same_logon() {
+        let (one, two) = (Token::this_process(), Token::this_process());
+        assert!(one.session == two.session && one.logon() == two.logon() && one.logon().is_some());
+        assert_ne!(one.id, two.id);
+    }
+
+    #[test]
+    fn duplicates_never_gain_a_level() {
+        use Level::*;
+        let token = Token::this_process();
+        for from in [Anonymous, Identification, Impersonation, Delegation] {
+            let worn = token.duplicate(Some(from), false).unwrap();
+            for to in [Anonymous, Identification, Impersonation, Delegation] {
+                let ok = worn.duplicate(Some(to), false).map(|t| t.level);
+                assert_eq!(
+                    ok,
+                    if to <= from { Ok(to) } else { Err(Status::BAD_IMPERSONATION_LEVEL) },
+                    "{from:?} {to:?}"
+                );
+            }
+            // 做主令牌至少要「冒充」；等级还记着
+            let primary = worn.duplicate(None, false).map(|t| (t.impersonation, t.level));
+            let want = if from >= Impersonation { Ok((false, from)) } else { Err(Status::BAD_IMPERSONATION_LEVEL) };
+            assert_eq!(primary, want);
+        }
+        assert_eq!(Level::new(4), Err(Status::BAD_IMPERSONATION_LEVEL));
+        // 只带开着的
+        let effective = token.duplicate(Some(Impersonation), true).unwrap();
+        assert_eq!(*effective.privileges(), vec![(23, 3)]);
+        assert!(token.id != effective.id && token.session == effective.session);
+    }
+
+    /// 真 Windows 的 NtFilterToken/*、NtCompareTokens/*、NtAdjustGroupsToken/*、NtPrivilegeCheck/*
+    #[test]
+    fn narrowing_and_comparing() {
+        let token = Token::this_process();
+        let world = Sid::new(1, &[0]);
+        let same = token.filter(0x100, &[], &[], &[]).unwrap();
+        assert!(!same.narrowed && token.same_rights(&same));
+        let few = token.filter(1, &[], &[], &[]).unwrap();
+        let left = few.privileges().clone();
+        assert_eq!((few.narrowed, left, token.same_rights(&few)), (true, vec![(23, 3)], false));
+        assert!(!token.filter(0, &[23], &[], &[]).unwrap().enabled(23));
+        let denied = token.filter(0, &[], std::slice::from_ref(&world), &[]).unwrap();
+        assert_eq!((denied.is(&world, false), denied.is(&world, true)), (false, true));
+        assert_eq!(denied.adjust_groups(false, &[(world.clone(), 4)]).unwrap().0, vec![], "只拿来拒绝的开不回来");
+        // 连用户自己也只拿来拒绝
+        let nobody = token.filter(0, &[], &[token.user().clone()], &[]).unwrap();
+        assert_eq!((nobody.is(token.user(), false), nobody.is(token.user(), true)), (false, true));
+        assert!(nobody.user_state() == 0x10 && !token.same_rights(&nobody));
+        let limited = token.filter(8, &[], &[], std::slice::from_ref(&world)).unwrap();
+        assert_eq!(limited.restricted(), Some((&[world.clone()][..], true)));
+        // 组：不许关的关不掉；没有的算没做全
+        assert_eq!(token.adjust_groups(false, &[(world.clone(), 0)]), Err(Status::CANT_DISABLE_MANDATORY));
+        assert_eq!(token.adjust_groups(false, &[(world.clone(), 4)]), Ok((vec![], true)));
+        assert_eq!(token.adjust_groups(false, &[(Sid::new(5, &[99]), 4)]), Ok((vec![], false)));
+        assert_eq!(token.has(&[19, 23], false), (vec![false, true], true));
+        assert_eq!(token.has(&[19, 23], true), (vec![false, true], false));
+        assert_eq!((token.has(&[], false).1, token.has(&[], true).1), (false, true));
+    }
+
+    #[test]
+    fn information_has_the_sizes_windows_uses() {
+        let token = Token::this_process();
+        let size = |class| token.information(class, 0x1000).map(|b| b.len());
+        for (class, want) in [
+            (4, 0x24),
+            (5, 0x24),
+            (6, 0x60),
+            (7, 0x10),
+            (8, 4),
+            (10, 0x38),
+            (11, 8),
+            (12, 4),
+            (15, 4),
+            (17, 8),
+            (18, 4),
+            (20, 4),
+            (21, 1),
+            (23, 4),
+            (24, 4),
+            (25, 0x1c),
+            (26, 4),
+            (27, 4),
+            (28, 0x2c),
+            (29, 4),
+            (30, 8),
+            (31, 8),
+            (32, 4),
+            (33, 0x10),
+            (34, 0x10),
+            (37, 0x18),
+            (40, 4),
+            (41, 8),
+            (42, 4),
+            (43, 0x10),
+            (47, 4),
+            (48, 4),
+        ] {
+            assert_eq!(size(class), Ok(want), "第 {class} 类");
+        }
+        assert_eq!((size(9), size(16)), (Err(Status::INVALID_INFO_CLASS), Err(Status::PRIVILEGE_NOT_HELD)));
+        assert_eq!(size(19), Err(Status::NO_SUCH_LOGON_SESSION));
+        // 组：指针指着表后面挨着放的 SID，头一个紧跟在表后面
+        let groups = token.information(2, 0x1000).unwrap();
+        let word = |at: usize| u64::from_le_bytes(groups[at..at + 8].try_into().unwrap());
+        let count = word(0) as usize;
+        let mut place = 8 + 16 * count;
+        for i in 0..count {
+            assert_eq!(word(8 + 16 * i), 0x1000 + place as u64, "第 {i} 组");
+            place += Sid::parse(&groups[place..]).unwrap().size();
+        }
+        assert_eq!(place, groups.len());
+        // 管理员不在里面
+        assert!(!token.is(&Sid::new(5, &[32, 544]), true) && token.is(&Sid::new(5, &[32, 545]), false));
+    }
+
+    #[test]
+    fn defaults_only_go_where_windows_lets_them() {
+        let token = Token::this_process().duplicate(Some(Level::Impersonation), false).unwrap();
+        let world = Sid::new(1, &[0]);
+        assert_eq!((token.set_integrity(LOW), token.integrity()), (Ok(()), LOW));
+        assert_eq!(token.set_integrity(MEDIUM), Err(Status::PRIVILEGE_NOT_HELD));
+        assert!(token.state().groups.contains(&(Sid::new(16, &[LOW]), INTEGRITY)));
+        assert_eq!(token.set_owner(token.user().clone()), Ok(()));
+        assert_eq!(token.set_owner(world.clone()), Err(Status::INVALID_OWNER));
+        assert_eq!(token.set_primary_group(world), Ok(()));
+        assert_eq!(token.set_primary_group(Sid::new(5, &[99])), Err(Status::INVALID_PRIMARY_GROUP));
     }
 }

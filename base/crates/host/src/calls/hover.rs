@@ -14,11 +14,15 @@ const ERROR_INVALID_FLAGS: u32 = 1004;
 const ERROR_INVALID_WINDOW_HANDLE: u32 = 1400;
 
 impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
-    /// 鼠标消息此刻给谁、是不是在它的客户区里（抓着鼠标的窗口当在客户区里）
+    /// 鼠标消息此刻给谁、是不是在它的客户区里（抓着鼠标的窗口当在客户区里）：照它上回对 WM_NCHITTEST 答的，还没问过的看矩形
     fn hover_under(&self) -> Under {
         let (hwnd, x, y) = self.under_cursor(self.buttons_held())?;
         let (client, thread) = self.windows.with(u64::from(hwnd), |w| (w.client, w.thread))?;
-        let inside = x >= 0 && y >= 0 && x < client.width() && y < client.height();
+        let told = {
+            let queues = self.queues.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            queues.get(&thread).and_then(|q| q.hover.hit(hwnd))
+        };
+        let inside = told.unwrap_or(x >= 0 && y >= 0 && x < client.width() && y < client.height());
         Some((hwnd, inside || self.input.of(thread).capture == hwnd))
     }
 
@@ -27,21 +31,24 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     pub(super) fn hover_moved(&self, told: Option<u64>) {
         {
             let queues = self.queues.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            if queues.values().all(|q| q.hover == Hover::default()) {
+            if !queues.values().any(|q| q.hover.is_on()) {
                 return;
             }
         }
         self.hover_now(self.hover_under(), |thread| Some(thread) != told);
     }
 
-    /// 这条线程取走了一条鼠标消息：它盯着的看看是不是离开了
-    pub(super) fn hover_taken(&self) {
+    /// 这条线程取走了一条给 `hwnd` 的鼠标消息，`inside` 是它答的在不在客户区里：它盯着的看看是不是离开了
+    pub(super) fn hover_taken(&self, hwnd: u32, inside: bool) {
         let me = Self::thread_id();
-        let idle = {
-            let queues = self.queues.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            queues.get(&me).is_none_or(|q| q.hover == Hover::default())
+        let on = {
+            let mut queues = self.queues.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            queues.get_mut(&me).is_some_and(|q| {
+                q.hover.landed(hwnd, inside);
+                q.hover.is_on()
+            })
         };
-        if !idle {
+        if on {
             self.hover_now(self.hover_under(), |thread| thread == me);
         }
     }

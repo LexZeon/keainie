@@ -70,6 +70,19 @@ pub(super) enum Target {
     Dib(Dib),
     /// 屏幕，只读得了（[`Calls::screen_pixels`]：这个程序自己的窗口）；像素坐标就是屏幕坐标
     Screen,
+    /// 别的进程（Mac 的进程号）的顶层窗口的画面，写进去那边就上屏（[`super::afar`]）
+    Afar(u32, u32),
+}
+
+/// DC 画在哪，一次问清（[`Calls::place_of`]）；都是那块像素的坐标
+pub(super) struct Place {
+    pub(super) target: Target,
+    /// DC 坐标的 (0, 0) 在哪里
+    pub(super) to: (i32, i32),
+    /// 能画的那块（裁剪、看不看得见都算过）
+    pub(super) bounds: Rect,
+    /// 能画的不止一个矩形的，是哪些
+    pub(super) mask: Option<base_nt::region::Region>,
 }
 
 /// 程序内存里的一张 DIB：从 `bits` 起一行 `stride` 个字节，从下往上的最后一行在最前面
@@ -153,9 +166,15 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// DC 画在哪：哪块像素、DC 坐标的 (0, 0) 在那块像素的哪里、能画的那块（像素坐标）。屏幕 DC（还没有桌面的画面）、
     /// 窗口没了答 None
     pub(super) fn pixels_of(&self, dc: &Dc) -> Option<(Target, (i32, i32), Rect)> {
+        self.place_of(dc).map(|place| (place.target, place.to, place.bounds))
+    }
+
+    /// 同 [`Self::pixels_of`]，裁剪的区域也答：算一遍要看所有的兄弟、子窗口，一次画里只问一回
+    pub(super) fn place_of(&self, dc: &Dc) -> Option<Place> {
         let (target, device, bounds) = self.base_pixels(dc)?;
-        let (bounds, _) = self.clip_target(dc, device, bounds);
-        Some((target, (device.0.wrapping_add(dc.shift.0), device.1.wrapping_add(dc.shift.1)), bounds))
+        let (bounds, mask) = self.clip_target(dc, device, bounds);
+        let to = (device.0.wrapping_add(dc.shift.0), device.1.wrapping_add(dc.shift.1));
+        Some(Place { target, to, bounds, mask })
     }
 
     /// 拷贝的来源：裁剪不管（文档「BitBlt」只裁目标），原点照挪
@@ -178,14 +197,19 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             return None;
         }
         let ((x, y), bounds) = self.dc_place(dc)?;
-        let top = self.windows.top_level(u64::from(dc.window))?;
-        let area = self.canvas_area(top)?;
-        if self.windows.with(u64::from(top), |w| w.layer.is_updated())? {
-            // 画面是程序交来的：窗口的 DC 一点也画不上、读不出（真 Windows 的 `Window/layered_update_dc`、`layered_update_draw`）
-            return Some((Target::Canvas(top), (x - area.left, y - area.top), Rect::default()));
-        }
+        let (target, area) = match self.windows.top_level(u64::from(dc.window)) {
+            Some(top) => {
+                let area = self.canvas_area(top)?;
+                if self.windows.with(u64::from(top), |w| w.layer.is_updated())? {
+                    // 画面是程序交来的：窗口的 DC 一点也画不上、读不出（真 Windows 的 `Window/layered_update_dc`、`layered_update_draw`）
+                    return Some((Target::Canvas(top), (x - area.left, y - area.top), Rect::default()));
+                }
+                (Target::Canvas(top), area)
+            }
+            None => self.far_view(dc).map(|(process, view)| (Target::Afar(process, view.top), view.area))?,
+        };
         let on = offset(&intersect(&bounds, &area), -area.left, -area.top);
-        Some((Target::Canvas(top), (x - area.left, y - area.top), on))
+        Some((target, (x - area.left, y - area.top), on))
     }
 
     /// `r`（在那块像素里）的像素，一行行从上往下
@@ -222,8 +246,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 None => blank(out, 0),
             },
             Target::Screen => *out = self.screen_pixels(r),
-            Target::Dib(dib) if dib.has_table() => self.table_read(&dib, r, out),
             Target::Dib(dib) => self.dib_read(&dib, r, out),
+            Target::Afar(process, top) => self.read_afar(process, top, r, out),
         }
     }
 
@@ -261,6 +285,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 f(&mut surface, Rect { left: 0, top: 0, right: r.width(), bottom: r.height() });
                 self.dib_write(&dib, r, &mut surface.pixels);
             }
+            Target::Afar(process, top) => self.edit_afar((process, top), r, None, f),
         }
     }
 
@@ -271,8 +296,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     /// DIB 里 `r` 的像素放进 `out`（先清空；32 位、24 位：B、G、R 各一个字节，32 位多一个 alpha）。
-    /// 32 位的和画面的像素一样摆（Mac、Windows 都是小端），整行直接读进 `out`，最高字节原样留着（ADR 0287）
+    /// 32 位的和画面的像素一样摆（Mac、Windows 都是小端），整行直接读进 `out`，最高字节原样留着（ADR 0287）。有颜色表的照 [`table`]
     fn dib_read(&self, dib: &Dib, r: Rect, out: &mut Vec<u32>) {
+        if dib.has_table() {
+            return self.table_read(dib, r, out);
+        }
         let (w, h) = (r.width().max(0) as usize, r.height().max(0) as usize);
         out.clear();
         if dib.bpp == 32 && dib.masks == base_nt::dib::STANDARD {
@@ -312,8 +340,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     /// 把像素写回 DIB 的 `r`：32 位的最高字节照写（GDI 画的是 0，真 Windows 的 Window/memdc_dib；SRCCOPY 拷来的 alpha 留着，
-    /// Window/draw_alpha_image）
+    /// Window/draw_alpha_image）。有颜色表的 `pixels` 是号码
     fn dib_write(&self, dib: &Dib, r: Rect, pixels: &mut [u32]) {
+        if dib.has_table() {
+            return self.put_numbers(dib, r, pixels);
+        }
         let (size, w) = (usize::from(dib.bpp / 8), r.width().max(0) as usize);
         if dib.bpp == 32 && dib.masks == base_nt::dib::STANDARD {
             for (n, row) in (r.top..r.bottom).enumerate() {
@@ -340,12 +371,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 在 DC 上画：`rect` 是 DC 坐标，裁到能画的那块里，`f` 在那块像素上画。窗口的不在 BeginPaint 里的画完马上上屏。
     /// 画不了的 DC（屏幕）答 false
     pub(super) fn paint_on(&self, dc: &Dc, rect: Rect, f: impl FnOnce(&mut Surface, Rect)) -> bool {
-        let Some((target, (x, y), bounds)) = self.pixels_of(dc) else { return false };
+        let Some(Place { target, to: (x, y), bounds, mask }) = self.place_of(dc) else { return false };
         let r = intersect(&offset(&rect, x, y), &bounds);
         if is_empty(&r) {
             return true;
         }
-        self.edit_clipped(dc, target, r, f);
+        self.edit_in(mask.as_ref(), target, r, f);
         if let Target::Canvas(top) = target {
             if !dc.painting {
                 self.present(top);

@@ -81,3 +81,54 @@ PH/ext_pointer_zero C000000D
 PH/ext_twice C000000D
 PH/map_req_align C000000D aligned=1
 PH/reserve_1t 00000000
+PH/req_low_8g_64k 00000000 above=1
+PH/req_low_8g_1m 00000000 above=1
+PH/req_low_8g_64m 00000000 above=1
+PH/req_low_8g_1g 00000000 above=1
+PH/map_req_low_8g_0 00000000 above=1
+PH/map_req_low_8g_1 00000000 above=1
+PH/map_req_low_8g_2 00000000 above=1
+PH/map_req_low_8g_free_but_refused 0
+PH/req_low_63g_64k 00000000 above=1
+PH/req_low_63g_1m 00000000 above=1
+PH/req_low_63g_64m 00000000 above=1
+PH/req_low_63g_1g 00000000 above=1
+PH/map_req_low_63g_0 00000000 above=1
+PH/map_req_low_63g_1 00000000 above=1
+PH/map_req_low_63g_2 00000000 above=1
+PH/map_req_low_63g_free_but_refused 0
+PH/req_low_64g_64k 00000000 above=1
+PH/req_low_64g_1m 00000000 above=1
+PH/req_low_64g_64m 00000000 above=1
+PH/req_low_64g_1g 00000000 above=1
+PH/map_req_low_64g_0 00000000 above=1
+PH/map_req_low_64g_1 00000000 above=1
+PH/map_req_low_64g_2 00000000 above=1
+PH/map_req_low_64g_free_but_refused 0
+PH/req_low_128g_64k 00000000 above=1
+PH/req_low_128g_1m 00000000 above=1
+PH/req_low_128g_64m 00000000 above=1
+PH/req_low_128g_1g 00000000 above=1
+PH/map_req_low_128g_0 00000000 above=1
+PH/map_req_low_128g_1 00000000 above=1
+PH/map_req_low_128g_2 00000000 above=1
+PH/map_req_low_128g_free_but_refused 0
+PH/req_low_384g_64k 00000000 above=1
+PH/req_low_384g_1m 00000000 above=1
+PH/req_low_384g_64m 00000000 above=1
+PH/req_low_384g_1g 00000000 above=1
+PH/map_req_low_384g_0 00000000 above=1
+PH/map_req_low_384g_1 00000000 above=1
+PH/map_req_low_384g_2 00000000 above=1
+PH/map_req_low_384g_free_but_refused 0
+PH/req_low_16t_64k 00000000 above=1
+PH/req_low_16t_1m 00000000 above=1
+PH/req_low_16t_64m 00000000 above=1
+PH/req_low_16t_1g 00000000 above=1
+PH/map_req_low_16t_0 00000000 above=1
+PH/map_req_low_16t_1 00000000 above=1
+PH/map_req_low_16t_2 00000000 above=1
+PH/map_req_low_16t_free_but_refused 0
+PH/full_low_map_zero_bits 00000000 in=1
+PH/full_low_map_highest 00000000 in=1
+PH/full_low_alloc_highest 00000000 in=1

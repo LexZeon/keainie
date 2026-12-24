@@ -80,6 +80,8 @@ pub enum Event {
     Place(WindowPos),
     /// 别的线程要显示、隐藏这条线程的窗口、不等（ShowWindowAsync）
     Show { hwnd: u32, command: u32 },
+    /// 这条线程的顶层窗口去掉了标题栏，照新样式重算边框（SetWindowLong 说完就回去了，过后才算）
+    Reframe(u32),
 }
 
 impl Event {
@@ -89,16 +91,17 @@ impl Event {
     fn sent(&self) -> bool {
         matches!(self, Event::Sent(_) | Event::Replied { .. } | Event::EndSession { .. })
     }
-    /// 换前台的事
-    fn is_activation(&self) -> bool {
+    /// 是换前台
+    fn is_front(&self) -> bool {
         matches!(self, Event::Activate { .. } | Event::Deactivate { .. })
     }
+
     /// 是要窗口 `hwnd` 做的
     fn is_for(&self, hwnd: u32) -> bool {
         match self {
             Event::Sent(letter) => letter.hwnd == hwnd,
             Event::Place(pos) => pos.hwnd == u64::from(hwnd),
-            Event::Show { hwnd: h, .. } => *h == hwnd,
+            Event::Show { hwnd: h, .. } | Event::Reframe(h) => *h == hwnd,
             _ => false,
         }
     }
@@ -235,6 +238,8 @@ pub struct Queue {
     now: Now,
     /// 系统给的事，先来先做（[`Event`]）
     events: VecDeque<Event>,
+    /// 留着的换前台已经取过一回了（[`Queue::pop_event`]）
+    front_seen: bool,
     /// 正在做的别的线程发来的消息，后开始的在后（做的时候又取消息、又来一封）
     handling: Vec<Arc<Letter>>,
     /// 要画的窗口（看得见、更新区域不是空的），先要画的在前
@@ -246,6 +251,8 @@ pub struct Queue {
     pub caret: crate::caret::Carets,
     /// 这条线程盯着的鼠标（TrackMouseEvent，[`crate::hover`]）
     pub hover: crate::hover::Hover,
+    /// 光看不等、接连空手（[`crate::idle`]）
+    pub spin: crate::idle::Spin,
 }
 
 impl Queue {
@@ -324,6 +331,7 @@ impl Queue {
         if event.sent() {
             self.changed |= QS_SENDMESSAGE;
         }
+        self.front_seen &= !event.is_front();
         self.events.push_back(event);
     }
 
@@ -364,18 +372,31 @@ impl Queue {
         self.events.iter().position(sent).or_else(|| {
             let filter = filter?;
             let posted = filter.wants(QS_POSTMESSAGE) && self.posted.iter().any(|m| filter.takes(m));
-            (!posted).then_some(0)
+            // 只看发来的、只看投递的（PM_QS_SENDMESSAGE、PM_QS_POSTMESSAGE），换前台的留着（真 Windows 2025：这样取，GetActiveWindow
+            // 还是原来的，`Window/out_front_late`）
+            let leaves = matches!(filter.kinds, QS_SENDMESSAGE | QS_POSTMESSAGE);
+            self.events.iter().position(|e| !(leaves && e.is_front())).filter(|_| !posted)
         })
     }
 
-    /// 拿走接下来该做的（[`Queue::due`]）
+    /// 拿走接下来该做的（[`Queue::due`]）。取过一回还留着的换前台，不再叫醒 MsgWaitForMultipleObjects：不然只看发来的循环一直空转
+    /// （真 Windows 2025 的 `Window/out_front_late`：取过以后就睡得着了）
+    #[inline]
     pub fn pop_event(&mut self, filter: Option<&Filter>) -> Option<Event> {
-        self.events.remove(self.due(filter)?)
+        // 消息循环每一圈都来，平常没有事
+        if self.events.is_empty() {
+            return None;
+        }
+        let due = self.due(filter);
+        if due.is_none() && filter.is_some() {
+            self.front_seen = true;
+        }
+        self.events.remove(due?)
     }
 
     /// 拿走最早的一件换前台的事（激活、失去激活），不管前面还排着别的什么
     pub fn pop_activation(&mut self) -> Option<Event> {
-        let at = self.events.iter().position(Event::is_activation)?;
+        let at = self.events.iter().position(Event::is_front)?;
         self.events.remove(at)
     }
 
@@ -458,6 +479,23 @@ impl Queue {
     /// 底座自己的事（插入符闪、鼠标停够了没有）最早什么时候要做；程序看不见，取消息、等消息时顺手做
     pub fn chores_due(&self) -> Option<u64> {
         self.caret.due().into_iter().chain(self.hover.due()).min()
+    }
+
+    /// 什么都没有、也没有事要做（消息循环空转的那一圈）：答 true，留下的痕迹和取空了一回一样——「新来的」清零，记下取过。
+    /// 有任何一样都答 false、什么也不动，照平常的走
+    pub fn idle(&mut self, at: u64) -> bool {
+        let nothing = self.posted.is_empty()
+            && self.input.is_empty()
+            && self.quit.is_none()
+            && self.paint.is_empty()
+            && self.timers.is_empty()
+            && self.events.is_empty()
+            && self.chores_due().is_none();
+        if nothing {
+            self.changed &= QS_SENDMESSAGE;
+            self.looked(at);
+        }
+        nothing
     }
 
     /// 照过滤条件取一条；`remove` 是 PM_REMOVE。先投递的、再输入的，都没有才是 WM_QUIT。没有可取的答 None。
@@ -552,7 +590,7 @@ impl Queue {
         let now =
             self.input.iter().fold(posted | timer | paint | sent, |now, (m, _)| now | crate::input::kind(m.message));
         // 系统自己的事不记「新来过」：程序看不见它们，等 QS_SENDMESSAGE 的照样叫醒去做
-        let own = self.events.iter().any(|e| !e.sent());
+        let own = self.events.iter().any(|e| !e.sent() && !(self.front_seen && !available && e.is_front()));
         (self.changed & now & mask) != 0 || (available && now & mask != 0) || (mask & QS_SENDMESSAGE != 0 && own)
     }
 
@@ -631,6 +669,54 @@ mod tests {
         assert!(!q.wakes(QS_SENDMESSAGE, false) && q.wakes(QS_SENDMESSAGE, true));
     }
 
+    /// 空转的那一圈和取空了一回留下的痕迹一样；有任何一样东西都不算空转
+    #[test]
+    fn an_idle_look_is_the_same_as_an_empty_take() {
+        let now = |at| Now { at, ..Now::default() };
+        let mut q = Queue::default();
+        q.post(message(W, 0x400));
+        assert!(!q.idle(5) && q.seen() == 0, "有东西的不动");
+        q.changed |= QS_SENDMESSAGE;
+        q.posted.clear();
+        assert!(q.idle(7));
+        assert_eq!((q.changed, q.seen()), (QS_SENDMESSAGE, 7), "投递的记号清了，发来的留着");
+        let busy: [fn(&mut Queue); 7] = [
+            |q| q.post(message(0, 0x400)),
+            |q| q.quit = Some(0),
+            |q| q.set_paint(W, true),
+            |q| q.post_input(message(W, 0x200), 0),
+            |q| q.push_event(Event::Reframe(W)),
+            |q| _ = q.set_timer(W, 1, 1000, 0),
+            |q| _ = q.hover.start(W, crate::hover::TME_HOVER, 400, Some((W, true)), (0, 0), 0),
+        ];
+        for fill in busy {
+            let mut q = Queue::default();
+            fill(&mut q);
+            q.tick(now(1));
+            assert!(!q.idle(9) && q.seen() == 0);
+        }
+    }
+
+    /// 只取发来的、只取投递的不换前台；这样取过一回，MsgWait 就不再为它醒，又来一件才醒（真 Windows 2025 的 `Window/out_front_late`）
+    #[test]
+    fn a_partial_look_leaves_the_front_change() {
+        let mut q = Queue::default();
+        let front = Event::Deactivate { to: 9 };
+        let look = |kinds| Filter { kinds, ..only(0, 0) };
+        q.push_event(front.clone());
+        for kinds in [QS_SENDMESSAGE, QS_POSTMESSAGE] {
+            assert!(q.wakes(QS_SENDMESSAGE, true));
+            assert_eq!(q.pop_event(Some(&look(kinds))), None);
+            assert!(!q.wakes(QS_SENDMESSAGE, false) && !q.has_due(Some(&look(kinds))));
+        }
+        q.push_event(front.clone());
+        assert!(q.wakes(QS_SENDMESSAGE, false));
+        // 别的系统的事照做
+        q.push_event(Event::EndSession { ending: None, flags: 0 });
+        assert!(q.pop_event(Some(&look(QS_SENDMESSAGE))).is_some());
+        assert_eq!(q.pop_event(Some(&look(0))), Some(front));
+    }
+
     /// 取消息的人看过没有该做的、放了锁，再回来取，中间刚来了一封：这一趟取空了也不能把记号抹掉，不然接着的
     /// MsgWaitForMultipleObjects 不醒，发的人一直等
     #[test]
@@ -654,6 +740,7 @@ mod tests {
         }
         q.push_event(Event::Show { hwnd: W, command: 5 });
         q.push_event(Event::Place(WindowPos { hwnd: W.into(), after: 0, x: 0, y: 0, cx: 0, cy: 0, flags: 0 }));
+        q.push_event(Event::Reframe(W));
         assert!(q.forget_window(W) && !q.forget_window(W));
         assert_eq!(q.events.len(), 1);
         assert_eq!((gone.outcome(), kept.outcome()), (Outcome::Lost, Outcome::Pending));

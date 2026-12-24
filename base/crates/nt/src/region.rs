@@ -7,7 +7,7 @@
 //! 再和上一段比，一样就接上去。矩形数小（窗口、按钮、裁剪），平方的做法够用，换来的是简单、和真 Windows 的排法一样。
 
 use crate::metrics::Rect;
-use crate::paint::is_empty;
+use crate::paint::{intersect, is_empty};
 
 /// GetRgnBox、CombineRgn 这一类答的种类（文档「CombineRgn」）
 pub const ERROR: i32 = 0;
@@ -105,7 +105,39 @@ impl Region {
 
     /// 点在不在里面（右、下不含）
     pub fn contains(&self, x: i32, y: i32) -> bool {
-        self.rects.iter().any(|r| x >= r.left && x < r.right && y >= r.top && y < r.bottom)
+        self.below(y).iter().take_while(|r| r.top <= y).any(|r| x >= r.left && x < r.right)
+    }
+
+    /// 下边在 `y` 这一行以下的那些矩形：排好的，前面的带不用一个个看
+    fn below(&self, y: i32) -> &[Rect] {
+        &self.rects[self.rects.partition_point(|r| r.bottom <= y)..]
+    }
+
+    /// `r` 在区域里的那几块，照排好的次序一块块交给 `f`
+    pub fn each_in(&self, r: Rect, mut f: impl FnMut(Rect)) {
+        for q in self.below(r.top).iter().take_while(|q| q.top < r.bottom) {
+            let piece = intersect(q, &r);
+            if !is_empty(&piece) {
+                f(piece);
+            }
+        }
+    }
+
+    /// 去掉一堆矩形（可以重叠，空的不算）：和一个个 `RGN_DIFF` 的答案一样，只从上到下扫一遍
+    pub fn without(&self, list: &[Rect]) -> Region {
+        let whole = self.bounds();
+        let holes: Vec<Rect> = list.iter().map(|r| intersect(r, &whole)).filter(|r| !is_empty(r)).collect();
+        if holes.is_empty() {
+            return self.clone();
+        }
+        Self::merge(
+            self.rects.iter().chain(&holes),
+            |top, bottom| self.spans_in(top, bottom),
+            |top, bottom| {
+                holes.iter().filter(|r| r.top <= top && r.bottom >= bottom).map(|r| (r.left, r.right)).collect()
+            },
+            |a, b| a && !b,
+        )
     }
 
     /// 矩形（反了的先换过来）和区域有没有重叠
@@ -125,12 +157,37 @@ impl Region {
             RGN_COPY => return Some(self.clone()),
             _ => return None,
         };
+        // 一边是一个矩形、把另一边整个盖住的：答案就是另一边（窗口裁到自己、父窗口的客户区里，多半是这样）
+        if mode == RGN_AND {
+            for (one, other) in [(self, other), (other, self)] {
+                if let [r] = one.rects[..] {
+                    if intersect(&r, &other.bounds()) == other.bounds() {
+                        return Some(other.clone());
+                    }
+                }
+            }
+        }
         Some(self.sweep(other, keep))
     }
 
     /// 合两个区域：一段段（上下边之间）算横线，和上一段一样就接上
     fn sweep(&self, other: &Region, keep: fn(bool, bool) -> bool) -> Region {
-        let mut ys: Vec<i32> = self.rects.iter().chain(&other.rects).flat_map(|r| [r.top, r.bottom]).collect();
+        Self::merge(
+            self.rects.iter().chain(&other.rects),
+            |top, bottom| self.spans_in(top, bottom),
+            |top, bottom| other.spans_in(top, bottom),
+            keep,
+        )
+    }
+
+    /// 扫一遍：`all` 是两边所有的矩形，`a`、`b` 答两边在一段（上边、下边）里有哪几截横线
+    fn merge<'a>(
+        all: impl Iterator<Item = &'a Rect>,
+        a: impl Fn(i32, i32) -> Vec<Span>,
+        b: impl Fn(i32, i32) -> Vec<Span>,
+        keep: fn(bool, bool) -> bool,
+    ) -> Region {
+        let mut ys: Vec<i32> = all.flat_map(|r| [r.top, r.bottom]).collect();
         ys.sort_unstable();
         ys.dedup();
         let mut out = Region::empty();
@@ -138,7 +195,7 @@ impl Region {
         let mut last: Option<(usize, i32, Vec<Span>)> = None;
         for pair in ys.windows(2) {
             let (top, bottom) = (pair[0], pair[1]);
-            let spans = combine_spans(&self.spans_in(top, bottom), &other.spans_in(top, bottom), keep);
+            let spans = combine_spans(&a(top, bottom), &b(top, bottom), keep);
             if spans.is_empty() {
                 last = None;
                 continue;
@@ -161,7 +218,8 @@ impl Region {
 
     /// 在 `top`～`bottom` 这一段（整段都在同一条带里）有的横线，从左到右
     fn spans_in(&self, top: i32, bottom: i32) -> Vec<Span> {
-        self.rects.iter().filter(|r| r.top <= top && r.bottom >= bottom).map(|r| (r.left, r.right)).collect()
+        let band = self.below(top).iter().take_while(|r| r.top <= top);
+        band.filter(|r| r.bottom >= bottom).map(|r| (r.left, r.right)).collect()
     }
 
     /// 边框（FrameRgn，文档「FrameRgn」）：区域里的点，往外 `width` × `height` 那一圈方块（斜着的也算）里有不在区域里的。
@@ -182,12 +240,13 @@ impl Region {
     /// 每一行 y 看边和 y 的交点，`winding` 是 WINDING（绕的圈数不是 0 的在里面），不然是 ALTERNATE（隔一段算一段）；
     /// 一段 [左, 右) 里的整数点算进去，上边那一行算、下边那一行不算（真 Windows 的 `Window/rgn_polygon_*`）
     pub fn polygons(polys: &[&[(i32, i32)]], winding: bool) -> Region {
-        Self::scan(
-            polys.iter().map(|p| p.iter().map(|&(x, y)| (i64::from(x), i64::from(y)))),
-            1,
-            winding,
-            (i32::MIN, i32::MAX),
-        )
+        Self::polygons_in(polys, winding, (i32::MIN, i32::MAX))
+    }
+
+    /// 同 [`Region::polygons`]，只算 [`rows`.0, `rows`.1) 那些行：顶点在画面外很远的（真 Windows 的 `Window/dibdraw_triangle_*`），
+    /// 花的时间照画得到的行数算，不照多边形有多高
+    pub fn polygons_in(polys: &[&[(i32, i32)]], winding: bool, rows: (i32, i32)) -> Region {
+        Self::scan(polys.iter().map(|p| p.iter().map(|&(x, y)| (i64::from(x), i64::from(y)))), 1, winding, rows)
     }
 
     /// 28.4 定点的多边形（[`crate::path`] 压平了的）：取样的规矩和 [`Region::polygons`] 一样，只算 [`rows`.0, `rows`.1) 那些行
@@ -322,7 +381,7 @@ fn clamp(v: i64) -> i32 {
     v.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
 }
 
-/// 两组横线（各自从左到右、不重叠）照合法合起来，挨着的并成一段
+/// 两组横线（`b` 可以重叠、不排）照合法合起来，挨着的并成一段
 fn combine_spans(a: &[Span], b: &[Span], keep: fn(bool, bool) -> bool) -> Vec<Span> {
     let mut xs: Vec<i32> = a.iter().chain(b).flat_map(|&(l, r)| [l, r]).collect();
     xs.sort_unstable();
@@ -391,6 +450,49 @@ mod tests {
         assert_eq!(rects(&h), [(0, 0, 2, 2), (4, 0, 6, 2), (0, 2, 6, 4), (0, 4, 2, 6), (4, 4, 6, 6)]);
     }
 
+    /// 一次去掉一堆、切小块、问一个点，和一个个矩形比的答案一样
+    #[test]
+    fn sorted_bands_answer_the_same_as_one_by_one() {
+        let mut seed = 7u32;
+        let mut next = |most: i32| {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            (seed % most as u32) as i32
+        };
+        for round in 0..200 {
+            let mut some = |count: i32, side: i32| -> Vec<Rect> {
+                let one = |_| {
+                    let (x, y) = (next(50) - 5, next(50) - 5);
+                    r(x, y, x + next(side), y + next(side))
+                };
+                (0..count).map(one).collect()
+            };
+            let (whole, holes) = (Region::from_rects(&some(1 + round % 4, 40)), some(round % 12, 15));
+            let slow = holes.iter().fold(whole.clone(), |a, h| a.combine(&Region::rect(*h), RGN_DIFF).unwrap());
+            let fast = whole.without(&holes);
+            assert_eq!(fast, slow, "{whole:?} 去掉 {holes:?}");
+            let box_ = some(1, 40)[0];
+            let mut pieces = Vec::new();
+            fast.each_in(box_, |p| pieces.push(p));
+            for y in -6..90 {
+                for x in -6..90 {
+                    let on = |r: &Rect| x >= r.left && x < r.right && y >= r.top && y < r.bottom;
+                    let inside = fast.rects().iter().any(on);
+                    assert_eq!(fast.contains(x, y), inside);
+                    let times = pieces.iter().filter(|p| on(p)).count();
+                    assert_eq!(times, usize::from(inside && on(&box_)), "({x}, {y}) 该正好在一块里");
+                }
+            }
+            // 盖得住的直接答，盖不住的照扫：一样的点
+            for cover in [r(-10, -10, 95, 95), r(0, 0, 30, 30)] {
+                let and = fast.combine(&Region::rect(cover), RGN_AND).unwrap();
+                assert_eq!(and, fast.sweep(&Region::rect(cover), |a, b| a && b));
+                assert_eq!(and, Region::rect(cover).combine(&fast, RGN_AND).unwrap());
+            }
+        }
+    }
+
     #[test]
     fn points_and_rectangles_hit_like_windows() {
         let hole = Region::rect(r(0, 0, 9, 6)).combine(&Region::rect(r(3, 2, 6, 4)), RGN_DIFF).unwrap();
@@ -428,6 +530,13 @@ mod tests {
             text(&Region::polygons(&[star], true)),
             "5,1,6,4;0,4,10,5;2,5,9,6;3,6,8,8;3,8,5,9;6,8,8,9;3,9,4,10;7,9,8,10"
         );
+        let part = Region::polygons_in(&[star], true, (3, 7));
+        assert_eq!(text(&part), "5,3,6,4;0,4,10,5;2,5,9,6;3,6,8,7", "只要中间几行的，那几行和整个的一样");
+        // 顶点很远的（`Window/dibdraw_triangle_10000000`）：几行就几条带，不是两千万条
+        const FAR: i32 = 10_000_000;
+        let far = Region::polygons_in(&[&[(-FAR, -FAR), (FAR, -FAR), (0, FAR)]], false, (0, 50));
+        assert_eq!(far.bounds(), r(-FAR / 2, 0, FAR / 2, 50));
+        assert_eq!(far.rects().len(), 50);
         assert!(Region::polygons(&[&[(0, 0), (5, 0)]], false).is_empty(), "只有横边");
         assert!(Region::polygons(&[], true).is_empty());
     }

@@ -81,6 +81,10 @@ pub struct Thread {
     name: Mutex<Vec<u16>>,
     /// 优先级、处理器掩码这些（[`crate::tuning`]）
     tuning: crate::tuning::Tuning,
+    /// 冒充着谁（设线程第 5 类，文档「SetThreadToken」）
+    token: Mutex<Option<Arc<crate::token::Token>>>,
+    /// 线程这个对象的描述符
+    pub(crate) security: crate::security::Secured,
     /// 宿主记下的、跑它的那条 Mac 线程（取 CPU 时间用；0 是不知道）
     host: AtomicU64,
     /// 挂起着（挂起次数不是 0）：系统调用回去以前看一眼，不用拿锁
@@ -100,7 +104,10 @@ struct Stop {
 }
 
 /// 别的进程里的线程恢复到 0 时要做的事。
-pub struct Gate(Box<dyn FnOnce() + Send>);
+pub struct Gate(Run);
+
+/// 放行时做的事；给它的是这条线程这时冒充着的令牌，那边一开始就穿着（`TK/child_thread_token`）
+pub type Run = Box<dyn FnOnce(Option<Arc<crate::token::Token>>) + Send>;
 
 impl std::fmt::Debug for Gate {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -166,6 +173,8 @@ impl Thread {
             created: crate::info::system_time(std::time::SystemTime::now()),
             name: Mutex::default(),
             tuning: crate::tuning::Tuning::default(),
+            token: Mutex::default(),
+            security: crate::security::Secured::default(),
             host: AtomicU64::new(0),
             pending: AtomicBool::new(times > 0),
             call_at: AtomicU64::new(0),
@@ -175,7 +184,7 @@ impl Thread {
     }
     /// 别的进程里的线程（子进程的主线程，ADR 0211）：进程号、线程号是那边给的，挂起一次；恢复到 0 时叫 `run`（只叫一次）。
     /// 它不算这个进程「还有几条在跑」（[`Thread::last`]），结束由 [`Thread::ended_elsewhere`] 记。
-    pub fn elsewhere(process: u32, id: u64, run: Box<dyn FnOnce() + Send>) -> Thread {
+    pub fn elsewhere(process: u32, id: u64, run: Run) -> Thread {
         Thread {
             start: 0,
             id,
@@ -189,12 +198,27 @@ impl Thread {
             created: crate::info::system_time(std::time::SystemTime::now()),
             name: Mutex::default(),
             tuning: crate::tuning::Tuning::default(),
+            token: Mutex::default(),
+            security: crate::security::Secured::default(),
             host: AtomicU64::new(0),
             pending: AtomicBool::new(true),
             call_at: AtomicU64::new(0),
             stop: Mutex::default(),
             stopped: Condvar::new(),
         }
+    }
+    /// 冒充着的令牌；没冒充的 None
+    pub fn impersonating(&self) -> Option<Arc<crate::token::Token>> {
+        self.token.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone()
+    }
+    /// 冒充 `token`，None 是不冒充了。别的进程里的线程只有还没放它跑的行（放行时一起交过去），跑着的答没做
+    pub fn impersonate(&self, token: Option<Arc<crate::token::Token>>) -> Result<(), Status> {
+        let waiting = self.elsewhere.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if self.process != crate::process::this_id() && waiting.is_none() && self.exit_code().is_none() {
+            return Err(Status::NOT_IMPLEMENTED);
+        }
+        *self.token.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = token;
+        Ok(())
     }
     /// 别的进程里的线程结束了：记下退出码（只记第一次），等它的醒过来。不动这个进程「还有几条在跑」。
     /// 还没放它跑的，放行用的东西（ADR 0211 是通道）这时就放掉，之后恢复也不会再叫（Codex T-224）。
@@ -315,7 +339,7 @@ impl Thread {
         if before == 1 {
             let gate = self.elsewhere.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take();
             if let Some(Gate(run)) = gate {
-                run();
+                run(self.impersonating());
             }
         }
         before
@@ -757,7 +781,7 @@ mod tests {
         let thread = Thread::elsewhere(
             9,
             99,
-            Box::new(move || {
+            Box::new(move |_| {
                 let _keep = keep;
                 counter.fetch_add(1, Ordering::AcqRel);
             }),
@@ -770,20 +794,28 @@ mod tests {
 
     #[test]
     fn a_thread_elsewhere_runs_once_and_never_counts_here() {
+        use crate::token::Level;
         let runs = Arc::new(AtomicUsize::new(0));
         let counted = runs.clone();
         let thread = Thread::elsewhere(
             0x1000,
             0x204,
-            Box::new(move || {
+            Box::new(move |worn| {
+                assert_eq!(worn.map(|token| token.level()), Some(Level::Identification));
                 counted.fetch_add(1, Ordering::SeqCst);
             }),
         );
+        // 还没放它跑：冒充着的令牌放行时一起交过去；放了以后改不着那边的，不装作改了
+        let token = crate::token::Token::this_process();
+        let worn = |level| Some(Arc::new(token.duplicate(Some(level), false).unwrap()));
+        assert_eq!(thread.impersonate(worn(Level::Impersonation)), Ok(()));
+        assert_eq!(thread.impersonate(worn(Level::Identification)), Ok(()));
         assert_eq!((thread.id(), thread.exit_code()), (0x204, None));
         // 查它时进程号是那边的
         assert_eq!(basic(&thread)[2].1, 0x1000);
         // 第一次恢复：原来挂起 1 次，放那边跑；再恢复是 0，不再放
         assert_eq!(thread.resume(), 1);
+        assert_eq!(thread.impersonate(None), Err(Status::NOT_IMPLEMENTED));
         assert_eq!(thread.resume(), 0);
         assert_eq!(runs.load(Ordering::SeqCst), 1);
         // 那边结束：只记第一次的退出码（「还有几条在跑」别的测试也在改，这里不比）

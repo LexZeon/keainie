@@ -63,12 +63,29 @@ pub struct Update {
     /// 边框也要画（父窗口显示时跟着看得见的子窗口，ADR 0290）：BeginPaint 先发 WM_NCPAINT 再擦背景，发了清掉
     /// （真 Windows 的 `Window/enable_show_pump`：子窗口的 WM_NCPAINT、WM_ERASEBKGND 都在它自己的 WM_PAINT 里）
     pub frame: bool,
+    /// 欠的边框是挪了、改了大小、换了边框的：WM_NCPAINT 的 wParam 给区域，不是 1（真 Windows 2025 的 `Window/out_eat_size`、
+    /// `out_eat_show`：前一个是区域，刚显示的是 1）
+    pub frame_part: bool,
 }
 
 impl Update {
-    /// 要不要画
+    /// 要不要画：有要画的地方，或者还欠着边框（都 ValidateRect 掉了也照样来 WM_PAINT，真 Windows 2025 的 `Window/out_valid_keeps_frame`）
     pub fn pending(&self) -> bool {
-        !self.region.is_empty()
+        self.frame || !self.region.is_empty()
+    }
+
+    /// 要擦、也有要擦的地方
+    pub fn erases(&self) -> bool {
+        self.erase && !self.region.is_empty()
+    }
+
+    /// GetUpdateRect、GetUpdateRgn 不要擦时答的：欠着边框的答整个客户区 `client`（`Window/out_valid_keeps_frame`、`out_far_frame_deferred`）
+    pub fn asked(&self, client: Rect) -> crate::region::Region {
+        if self.frame {
+            crate::region::Region::rect(client)
+        } else {
+            self.region.clone()
+        }
     }
 
     /// 包住要画的地方的最小矩形（GetUpdateRect、rcPaint）；不用画是全 0
@@ -97,14 +114,42 @@ impl Update {
         self.validate_region(&crate::region::Region::rect(r));
     }
 
-    /// 去掉一块区域（ValidateRgn）
+    /// 去掉一块区域（ValidateRgn）。欠着的边框还欠着，擦不擦也留着（真 Windows 2025 的 `Window/out_valid_keeps_frame`：以后的 BeginPaint
+    /// 照样发 WM_NCPAINT，再标的那块没说要擦也擦）；去掉过一块，WM_NCPAINT 的 wParam 就不是整个的 1 了（`Window/out_redraw_corner`）
     pub fn validate_region(&mut self, region: &crate::region::Region) {
         if let Some(left) = self.region.combine(region, crate::region::RGN_DIFF) {
+            self.frame_part |= self.frame && left != self.region;
             self.region = left;
         }
         if self.region.is_empty() {
-            self.clear();
+            self.erase &= self.frame;
         }
+    }
+
+    /// 只换了边框（SWP_FRAMECHANGED，客户区没变）：欠边框，客户区不用重画（真 Windows 2025 的 `Window/out_far_frame`：接着的 WM_ERASEBKGND
+    /// 一点也画不到，也没有 WM_PAINT）
+    pub fn reframe(&mut self) {
+        self.owe_frame(false);
+        self.erase = true;
+    }
+
+    /// 欠着的边框不画了（RedrawWindow 的 RDW_VALIDATE 带 RDW_NOFRAME）
+    pub fn forgive_frame(&mut self) {
+        self.frame = false;
+        self.frame_part = false;
+        self.erase &= !self.region.is_empty();
+    }
+
+    /// 欠一次 WM_NCPAINT：`whole` 是刚显示的（整个边框）；已经欠着整个的还是整个
+    pub fn owe_frame(&mut self, whole: bool) {
+        self.frame_part = !whole && (self.frame_part || !self.frame);
+        self.frame = true;
+    }
+
+    /// 欠着的边框现在画：答是不是整个的，不欠答 None
+    pub fn take_frame(&mut self) -> Option<bool> {
+        let whole = !std::mem::take(&mut self.frame_part);
+        std::mem::take(&mut self.frame).then_some(whole)
     }
 
     /// 都画了：不用画、不用擦（没擦的记号留着，[`Update::unerased`]）
@@ -112,6 +157,7 @@ impl Update {
         self.region = crate::region::Region::empty();
         self.erase = false;
         self.frame = false;
+        self.frame_part = false;
     }
 }
 
@@ -279,7 +325,8 @@ impl Surface {
         true
     }
 
-    /// 同 [`Surface::blt`]，图案是画刷 `brush`：`from` 是 `r` 左上角的设备坐标，图案照它对齐，分几块画出来的接得上
+    /// 同 [`Surface::blt`]，图案是画刷 `brush`：`from` 是 `r` 左上角的设备坐标，图案照它对齐。裁剪切成几块的，一块块分开画：
+    /// 真 Windows 每一块都从自己的左边起取余，原点左边的几块图案不一定接得上（`Window/dibdraw_tile_*`）
     pub fn brush(&mut self, r: Rect, source: &[u32], brush: &Brush, from: (i32, i32), rop: u8) -> bool {
         let (tile, left, top) = match brush {
             Brush::Color(p) => return self.blt(r, source, *p, rop),
@@ -296,8 +343,8 @@ impl Surface {
         if need && source.len() < w * r.height() as usize {
             return false;
         }
-        // 只在起点照没有符号的数取余，往下接着数：一行行都取余的话，图案高不是 2 的幂时过了原点会接不上（横着的也只取一回，见 row）
-        let top = if tile.height > 0 { (top as u32 % tile.height as u32) as usize } else { 0 };
+        // 竖着的原点上面也照样接得上（真 Windows 的 `Window/dibdraw_tile_*`：3 高的图案，原点上面一行是最后一行），横着的见 row
+        let top = if tile.height > 0 { top.rem_euclid(tile.height) as usize } else { 0 };
         let mut pattern = Vec::with_capacity(w);
         for (n, row) in (r.top as usize..r.bottom as usize).enumerate() {
             tile.row(left, top + n, w, &mut pattern);
@@ -332,6 +379,15 @@ impl Surface {
         }
         next.dirty = Rect { left: 0, top: 0, right: next.width, bottom: next.height };
         *self = next;
+    }
+
+    /// 从左上角起 `width` × `height` 那么大的一张，自己盖不满的地方是 `blank`（COLORREF）；整张都算画过：上过屏的也是新的一张，
+    /// 大小一样也要再交一遍
+    pub fn part(&self, width: i32, height: i32, blank: u32) -> Surface {
+        let mut out = self.clone();
+        out.resize_with(width, height, blank);
+        out.touch(out.bounds());
+        out
     }
 
     /// 整个画面的矩形
@@ -412,6 +468,16 @@ pub struct Frame {
 impl Frames {
     /// 画面画过 `dirty`（[`Surface::take_dirty`]）：答一块和画面一样的缓冲
     pub fn next(&mut self, surface: &Surface, dirty: Rect) -> Frame {
+        self.fill(surface, dirty, |to, from| to.copy_from_slice(from))
+    }
+
+    /// 同 [`Frames::next`]，像素搬过去时都照 `change` 换（有一种颜色当透明的窗口）。换法变了的那次 `dirty` 要是整张：以前的缓冲里是
+    /// 照老办法换的
+    pub fn next_changed(&mut self, surface: &Surface, dirty: Rect, change: impl Fn(u32) -> u32) -> Frame {
+        self.fill(surface, dirty, |to, from| to.iter_mut().zip(from).for_each(|(to, &from)| *to = change(from)))
+    }
+
+    fn fill(&mut self, surface: &Surface, dirty: Rect, put: impl Fn(&mut [u32], &[u32])) -> Frame {
         let size = (surface.width as usize) * (surface.height as usize);
         let mut returned = std::mem::take(&mut *self.returned.lock().unwrap_or_else(PoisonError::into_inner));
         if (surface.width, surface.height) != (self.width, self.height) {
@@ -431,7 +497,9 @@ impl Frames {
         let reuse = returned.pop().filter(|(generation, _)| generation + 1 >= oldest);
         self.returned.lock().unwrap_or_else(PoisonError::into_inner).extend(returned);
         let Some((since, mut pixels)) = reuse else {
-            return Frame { generation: self.generation, pixels: surface.pixels.clone(), copied: size };
+            let mut pixels = vec![0; size];
+            put(&mut pixels, &surface.pixels);
+            return Frame { generation: self.generation, pixels, copied: size };
         };
         let width = surface.width as usize;
         let mut copied = 0;
@@ -439,7 +507,7 @@ impl Frames {
             for row in r.top as usize..r.bottom as usize {
                 let range = row * width + r.left as usize..row * width + r.right as usize;
                 copied += range.len();
-                pixels[range.clone()].copy_from_slice(&surface.pixels[range]);
+                put(&mut pixels[range.clone()], &surface.pixels[range]);
             }
         }
         Frame { generation: self.generation, pixels, copied }
@@ -520,6 +588,45 @@ mod tests {
         assert!(u.erase);
         u.invalidate(rect(5, 5, 5, 50), false);
         assert_eq!(u.rect(), rect(10, 10, 120, 80), "空的不算");
+    }
+
+    #[test]
+    fn a_frame_is_owed_until_it_is_paid() {
+        let mut u = Update::default();
+        assert_eq!(u.take_frame(), None);
+        u.owe_frame(false);
+        assert_eq!((u.frame, u.take_frame(), u.take_frame()), (true, Some(false), None));
+        // 欠着整个的，再挪一下还是整个；挪了又显示的也是整个
+        u.owe_frame(true);
+        u.owe_frame(false);
+        assert_eq!(u.take_frame(), Some(true));
+        u.owe_frame(false);
+        u.owe_frame(true);
+        assert_eq!(u.take_frame(), Some(true));
+        u.invalidate(rect(0, 0, 9, 9), true);
+        u.owe_frame(false);
+        u.validate(rect(0, 0, 9, 9));
+        assert_eq!((u.pending(), u.erases(), u.region.is_empty()), (true, false, true), "没有要画的了，边框还欠着");
+        assert_eq!(u.asked(rect(0, 0, 9, 9)).bounds(), rect(0, 0, 9, 9), "欠着的时候问，答整个客户区");
+        u.invalidate(rect(1, 2, 3, 4), false);
+        assert!(u.erases(), "再标的那块没说要擦也擦");
+        assert_eq!((u.take_frame(), u.asked(rect(0, 0, 9, 9)).bounds()), (Some(false), rect(1, 2, 3, 4)));
+        u.clear();
+        assert_eq!(u, Update::default());
+        // 欠着整个的，去掉一角、都去掉，WM_NCPAINT 都给区域，不是 1；没去掉什么的还是 1
+        for (r, whole) in [(rect(0, 0, 9, 9), false), (rect(1, 1, 3, 3), false), (rect(20, 20, 30, 30), true)] {
+            let mut u = Update::default();
+            u.invalidate(rect(0, 0, 9, 9), true);
+            u.owe_frame(true);
+            u.validate(r);
+            assert_eq!(u.take_frame(), Some(whole), "{r:?}");
+        }
+        // 只换了边框：没有要画的地方；说了边框也不画的，什么也不欠
+        let mut u = Update::default();
+        u.reframe();
+        assert_eq!((u.pending(), u.erase, u.erases()), (true, true, false));
+        u.forgive_frame();
+        assert_eq!(u, Update::default());
     }
 
     #[test]
@@ -609,6 +716,50 @@ mod tests {
         assert_eq!(s.take_dirty(), Some(rect(0, 0, 3, 1)));
     }
 
+    /// 有一种颜色当透明的：只补变过的地方，和整张换的一样；换了当透明的颜色，整张算画过，老缓冲里一点不剩
+    #[test]
+    fn changed_frames_match_a_whole_change() {
+        let cut = |key: u32| move |p: u32| if p == key { 0 } else { p | 0xff00_0000 };
+        let whole = |s: &Surface, key: u32| s.pixels.iter().map(|&p| cut(key)(p)).collect::<Vec<u32>>();
+        let mut s = Surface { width: 20, height: 10, pixels: (0..200).map(|i| i % 7).collect(), dirty: EMPTY };
+        let mut frames = Frames::default();
+        let give = frames.giver();
+        let first = frames.next_changed(&s, s.bounds(), cut(3));
+        assert_eq!((first.copied, &first.pixels), (200, &whole(&s, 3)));
+        give(first.generation, first.pixels);
+        for (round, color) in [(1, 3), (2, 5), (3, 3)] {
+            let r = rect(round, round, round + 4, round + 2);
+            s.fill(r, Fill::Color(crate::dib::swap(color)));
+            let dirty = s.take_dirty().unwrap();
+            let next = frames.next_changed(&s, dirty, cut(3));
+            assert_eq!((next.copied, &next.pixels), (8, &whole(&s, 3)), "第 {round} 回只补这一小块");
+            give(next.generation, next.pixels);
+        }
+        s.touch(s.bounds());
+        let dirty = s.take_dirty().unwrap();
+        let other = frames.next_changed(&s, dirty, cut(5));
+        assert_eq!((other.copied, &other.pixels), (200, &whole(&s, 5)));
+        give(other.generation, other.pixels);
+        s.touch(s.bounds());
+        let dirty = s.take_dirty().unwrap();
+        assert_eq!(frames.next(&s, dirty).pixels, s.pixels, "不当透明了");
+    }
+
+    /// 改小再改回来：原来那块还在，露出来的是空的，每回都整张算画过（真 Windows 的 Window/layered_shrunk、layered_back_again）
+    #[test]
+    fn a_part_is_all_fresh() {
+        let mut whole = Surface { width: 3, height: 2, pixels: (1..=6).collect(), dirty: rect(0, 0, 3, 2) };
+        whole.take_dirty();
+        let mut small = whole.part(2, 1, 0);
+        assert_eq!((small.take_dirty(), small.pixels), (Some(rect(0, 0, 2, 1)), vec![1, 2]));
+        let mut same = whole.part(3, 2, 0);
+        assert_eq!(same.take_dirty(), Some(rect(0, 0, 3, 2)), "改回原来大小也要再交");
+        assert_eq!(same.pixels, whole.pixels);
+        let mut wide = whole.part(4, 2, 0);
+        assert_eq!(wide.pixels, [1, 2, 3, 0, 4, 5, 6, 0]);
+        assert_eq!(wide.take_dirty(), Some(rect(0, 0, 4, 2)));
+    }
+
     /// 图案画刷：真 Windows 的 Window/pattern_whole、pattern_part、pattern_moved、pattern_invert
     #[test]
     fn tiles_repeat_like_windows() {
@@ -627,11 +778,11 @@ mod tests {
         let mut s = Surface::blank(7, 3, 0);
         s.brush(whole, &[], &Brush::Tiled(tile.clone(), 1, 1), (0, 0), 0xf0);
         assert_eq!(s.pixels[..7], [w, 0, w, w, 0, w, w]);
-        // 三行高的，原点在第二行：过了原点接得上，不重一行也不跳一行
+        // 三行高的，原点在第二行：原点上面那一行是图案的最后一行（真 Windows 的 Window/dibdraw_tile_*）
         let tall = Arc::new(Tile { width: 1, height: 3, pixels: vec![r, g, b], holes: false });
         let mut s = Surface::blank(1, 6, 0);
         s.brush(Rect { left: 0, top: 0, right: 1, bottom: 6 }, &[], &Brush::Tiled(tall, 0, 1), (0, 0), 0xf0);
-        assert_eq!(s.pixels, [r, g, b, r, g, b]);
+        assert_eq!(s.pixels, [b, r, g, b, r, g]);
         // 和底下的异或
         let mut s = Surface::blank(7, 3, 0xff_ffff);
         s.brush(whole, &[], &Brush::Tiled(tile.clone(), 0, 0), (0, 0), 0x5a);

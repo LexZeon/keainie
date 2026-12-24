@@ -365,6 +365,9 @@ pub mod flag {
     pub const CONNECT_ERROR: u32 = 0x100;
 }
 
+/// 给程序的都是 FD_CLOSE：对面不发了和硬关算一件事，说过一样就不再说另一样（Net/close_once、close_once_message）
+const CLOSES: u32 = flag::HUP | flag::RESET;
+
 /// 事件一共几样（GET_EVENTS 的 13 个状态）
 pub const EVENTS: usize = 13;
 
@@ -379,9 +382,10 @@ pub struct Record {
 }
 
 impl Record {
-    /// 换一份要看的：以前记下的都不算（文档：再叫一次就取消上一次的）
+    /// 换一份要看的：以前记下的都不算（文档：再叫一次就取消上一次的）。关了的说过就不再说（Net/close_once_late 的
+    /// selected_again），没说过的照样说（Net/close_first）
     pub fn select(&mut self, mask: u32) {
-        *self = Record { mask, ..Record::default() };
+        *self = Record { mask, told: self.told & CLOSES, ..Record::default() };
     }
     /// 收到的连接照着听的那个看一样的事，从头记（文档「accept」：the accepted socket has the same properties）
     pub fn inherited(&self) -> Record {
@@ -392,8 +396,14 @@ impl Record {
     }
     /// 现在是 `flags` 这个样子，`status` 是连接、断开带的状态。答新记下了哪些：不是 0 就该触发事件、发消息
     pub fn raise(&mut self, flags: u32, status: Status) -> u32 {
-        let new = flags & self.mask & !self.told;
+        let told = if self.told & CLOSES != 0 { self.told | CLOSES } else { self.told };
+        let new = flags & self.mask & !told;
         self.told |= new;
+        // 上一次连的结果还没来拿，又有了新的：只剩新的（Net/connect_again_not_taken）
+        const CONNECTS: u32 = flag::CONNECT | flag::CONNECT_ERROR;
+        if new & CONNECTS != 0 {
+            self.pending &= !CONNECTS;
+        }
         self.pending |= new;
         for (i, slot) in self.status.iter_mut().enumerate() {
             if new >> i & 1 != 0 {
@@ -745,6 +755,12 @@ mod tests {
         let got = r.take();
         assert_eq!(word(&got, 4 + 4 * 8), Some(status::REFUSED.0));
         assert_eq!(word(&got, 4), Some(0));
+        // 没连上的还没来拿，又连上了：只答连上了（Net/connect_again_not_taken）
+        r.select(flag::CONNECT | flag::CONNECT_ERROR);
+        r.raise(flag::CONNECT_ERROR, status::REFUSED);
+        r.enable(flag::CONNECT | flag::CONNECT_ERROR);
+        assert_eq!(r.raise(flag::CONNECT, Status::SUCCESS), flag::CONNECT);
+        assert_eq!(r.take()[..4], flag::CONNECT.to_le_bytes());
         // 换一份：以前的都不算，已经有的重新说
         r.raise(flag::HUP, Status::SUCCESS);
         r.select(flag::READ);
@@ -752,6 +768,25 @@ mod tests {
         assert_eq!(r.raise(flag::READ, Status::SUCCESS), flag::READ);
         assert_eq!(r.inherited().mask(), flag::READ);
         assert_eq!(r.inherited().take()[..4], [0; 4]);
+    }
+
+    /// Net/close_once、close_once_late、close_first：不发了、硬关只说头一样，换一份要看的也不再说；没说过的照样说
+    #[test]
+    fn a_close_is_told_once() {
+        let mut r = Record::default();
+        r.select(flag::READ);
+        assert_eq!(r.raise(flag::HUP, Status::SUCCESS), 0, "没要看");
+        r.select(CLOSES);
+        assert_eq!(r.raise(flag::HUP, Status::SUCCESS), flag::HUP);
+        assert_eq!(r.raise(flag::RESET, status::RESET), 0);
+        let got = r.take();
+        assert_eq!((word(&got, 0), word(&got, 4 + 4 * 4)), (Some(flag::HUP), Some(0)), "头一个的状态");
+        r.select(flag::READ | CLOSES);
+        assert_eq!(r.raise(flag::READ | flag::RESET, status::RESET), flag::READ);
+        assert_eq!(r.inherited().raise(flag::RESET, status::RESET), flag::RESET, "新连接从头记");
+        r.enable(CLOSES);
+        assert_eq!(r.raise(flag::RESET, status::RESET), flag::RESET, "重新连过");
+        assert_eq!(r.raise(flag::HUP, Status::SUCCESS), 0);
     }
 
     #[test]

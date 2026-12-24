@@ -12,8 +12,7 @@
 //! WS_EX_CLIENTEDGE 四边再加 SM_CXEDGE、SM_CYEDGE。真 Windows 2022、2025 上 WS_OVERLAPPEDWINDOW 的 320×240 客户区是 304×201
 //! （ADR 0230 引的 `Window/after_create`），和这样算的一样。菜单栏、滚动条还没算。
 //!
-//! 输入的状态（ADR 0233，文档「Keyboard Input」的 Keyboard Focus and Activation、「Foreground and Background Windows」）：
-//! 整个桌面一个前台窗口；每条线程各有自己的活动窗口和键盘焦点（[`Input`]）。
+//! 前台窗口、活动窗口、键盘焦点在 [`crate::attach`]。
 
 use crate::metrics::{metric_for_dpi, new_program, system_metric, Rect, Screen};
 use std::collections::HashMap;
@@ -199,6 +198,15 @@ pub const SWP_SHOWWINDOW: u32 = 0x0040;
 pub const SWP_HIDEWINDOW: u32 = 0x0080;
 pub const SWP_NOOWNERZORDER: u32 = 0x0200;
 pub const SWP_NOSENDCHANGING: u32 = 0x0400;
+/// 不产生 WM_SYNCPAINT（文档「SetWindowPos」）
+pub const SWP_DEFERERASE: u32 = 0x2000;
+/// 窗口在别的线程上的不等它摆完（文档「SetWindowPos」）
+pub const SWP_ASYNCWINDOWPOS: u32 = 0x4000;
+/// SetWindowPos 收的标志。文档「SetWindowPos」列的，再加第 16、17 位（没有写，真 Windows 2025 的 `Window/out_bits` 照收）；
+/// 别的答 FALSE、错误码 1004（`WINDOWPOS` 里的 SWP_NOCLIENTSIZE、SWP_STATECHANGED 这些也是）
+pub const SWP_ACCEPTED: u32 = 0x3_67FF;
+/// DeferWindowPos 另外不收的：SWP_NOSENDCHANGING、SWP_DEFERERASE、SWP_ASYNCWINDOWPOS、第 17 位，错误码 87（`Window/out_bits`）
+pub const SWP_NOT_DEFERRED: u32 = 0x2_6400;
 /// 「WINDOWPOS」里列着、SetWindowPos 不收的：客户区大小没变、位置没变，状态变了
 pub const SWP_NOCLIENTSIZE: u32 = 0x0800;
 pub const SWP_NOCLIENTMOVE: u32 = 0x1000;
@@ -245,6 +253,24 @@ pub struct Kept {
 }
 
 impl WindowPos {
+    /// 别的线程的窗口带 SWP_NOSENDCHANGING 摆，本来就是这样的，不等那条线程、马上答成了（真 Windows 2025 的 `Window/out_nosend_*`；
+    /// 不带的照样等，它要发 WM_WINDOWPOSCHANGING）。`w` 是它现在的样子，`origin` 是父窗口客户区的左上角。算「一样」的：不动 Z 序，或者
+    /// 本来不置顶的取消置顶；没带 SWP_FRAMECHANGED；位置、大小、看不看得见都不变；子窗口还要带 SWP_NOACTIVATE（要发 WM_CHILDACTIVATE）
+    pub fn already(&self, w: &Window, origin: (i32, i32)) -> bool {
+        let has = |flag: u32| self.flags & flag != 0;
+        let visible = w.style & WS_VISIBLE != 0;
+        let child = w.style & WS_CHILD != 0;
+        let plain = !child && w.ex_style & WS_EX_TOPMOST == 0 && self.after as u32 == HWND_NOTOPMOST;
+        has(SWP_NOSENDCHANGING)
+            && !has(SWP_FRAMECHANGED)
+            && (has(SWP_NOZORDER) || plain)
+            && (has(SWP_NOMOVE) || (origin.0 + self.x, origin.1 + self.y) == (w.window.left, w.window.top))
+            && (has(SWP_NOSIZE) || (self.cx, self.cy) == (w.window.width(), w.window.height()))
+            && (!has(SWP_SHOWWINDOW) || visible)
+            && (!has(SWP_HIDEWINDOW) || !visible)
+            && (!child || has(SWP_NOACTIVATE))
+    }
+
     pub fn to_bytes(&self) -> [u8; WINDOW_POS_SIZE] {
         let mut b = [0u8; WINDOW_POS_SIZE];
         b[0..8].copy_from_slice(&self.hwnd.to_le_bytes());
@@ -383,6 +409,10 @@ pub struct Window {
     pub flashing: bool,
     /// 哪条线程建的
     pub thread: u64,
+    /// 在哪个桌面上（[`crate::winstation::UserObject::id`]，建它的线程的）
+    pub desktop: u64,
+    /// 主人（子窗口是父窗口）在另一条线程上时，两条线程的输入为它连着一回（[`crate::attach`]）：那条线程，没有的是 0
+    pub joined: u64,
     /// 窗口的文字（标题），不带结尾的 0
     pub text: Vec<u16>,
     /// 还要画的地方（更新区域，客户区坐标，ADR 0277）：不是空的、窗口看得见时队列里有 WM_PAINT，UpdateWindow 当场发
@@ -417,6 +447,8 @@ pub struct Window {
     pub last_popup: u32,
     /// DefWindowProc 替它记着的（[`crate::defproc`]）
     pub kept: Kept,
+    /// 激活过（[`Windows::note_activated`]，[`Windows::next_active`] 要）
+    pub activated: bool,
     /// 自带控件的种类（借来的 user32 用 NtUserSetWindowFNID 记，高 8 位是它的字节从哪起、低 8 位几个），0 是还没记
     pub fnid: u16,
     /// 窗口的属性（SetProp、GetProp、RemoveProp，ADR 0286）：原子、值、是不是用名字加的（拿掉时要把全局原子减一次）
@@ -577,9 +609,19 @@ impl Windows {
         self.listed(|w| w.thread == thread)
     }
 
-    /// 消息窗口，按 Z 序从上往下（FindWindowEx(HWND_MESSAGE, ...)）
-    pub fn message_windows(&self) -> Vec<u32> {
-        self.listed(|w| w.parent == 0 && w.message)
+    /// 同上，只要 `desktop` 这个桌面上的（`find_from_there`、`windows_there`）
+    pub fn on_desktop(&self, desktop: u64) -> Vec<u32> {
+        self.listed(|w| w.parent == 0 && !w.message && w.desktop == desktop)
+    }
+
+    /// `desktop` 上的消息窗口，按 Z 序从上往下（FindWindowEx(HWND_MESSAGE, ...)）
+    pub fn message_windows(&self, desktop: u64) -> Vec<u32> {
+        self.listed(|w| w.parent == 0 && w.message && w.desktop == desktop)
+    }
+
+    /// 线程 `thread` 有没有窗口
+    pub fn any_of(&self, thread: u64) -> bool {
+        !self.listed(|w| w.thread == thread).is_empty()
     }
 
     /// `parent` 下面所有的子孙，先序：一个子窗口、它的子孙、下一个子窗口（真 Windows 的 `Window/enum_child`）；给了线程只要它的
@@ -596,10 +638,11 @@ impl Windows {
 
     /// 和它同一层的（顶层窗口、消息窗口、同一个父窗口的子窗口），按 Z 序从上往下，连它自己
     pub fn siblings(&self, handle: u64) -> Vec<u32> {
-        let Some((parent, message)) = self.with(handle, |w| (w.parent, w.message)) else { return Vec::new() };
+        let place = self.with(handle, |w| (w.parent, w.message, w.desktop));
+        let Some((parent, message, desktop)) = place else { return Vec::new() };
         match parent {
-            0 if message => self.message_windows(),
-            0 => self.desktop_children(None),
+            0 if message => self.message_windows(desktop),
+            0 => self.on_desktop(desktop),
             _ => self.children(parent),
         }
     }
@@ -671,7 +714,8 @@ impl Windows {
     }
 
     /// 活动窗口 `gone` 隐藏、最小化、销毁以后该激活谁（ADR 0275）：看得见、没最小化、没禁用、不是 WS_EX_NOACTIVATE 的顶层窗口，
-    /// 不是它自己、也不是它拥有的；它的主人合适就先给主人（对话框关了回到主窗口），不然给 Z 序最上面的。一个也没有答 None
+    /// 不是它自己、也不是它拥有的；它的主人合适就先给主人（对话框关了回到主窗口），不然给 Z 序最上面的。从来没激活过的排在后面，
+    /// 哪怕在上面（真 Windows 2025 的 `Window/out_first_next`：给原来的前台窗口）。一个也没有答 None
     pub fn next_active(&self, gone: u32) -> Option<u32> {
         let owner = self.with(u64::from(gone), |w| w.owner).unwrap_or(0);
         let fits = |w: &Window| {
@@ -685,6 +729,10 @@ impl Windows {
             .iter()
             .copied()
             .find(|&hwnd| hwnd == owner && owner != 0)
+            .or_else(|| {
+                let known = |hwnd| self.with(u64::from(hwnd), |w| w.activated) == Some(true);
+                found.iter().copied().find(|&hwnd| hwnd != gone && known(hwnd))
+            })
             .or_else(|| found.into_iter().find(|&hwnd| hwnd != gone))
     }
 
@@ -702,6 +750,7 @@ impl Windows {
 
     /// `hwnd` 激活了：记在它主人那一串最上面的窗口上（孙辈的弹出窗口也算到最上面的主人，真 Windows 的 `Window/bits_popup`）
     pub fn note_activated(&self, hwnd: u32) {
+        self.with(u64::from(hwnd), |w| w.activated = true);
         let mut top = hwnd;
         for _ in 0..MOST {
             match self.with(u64::from(top), |w| w.owner) {
@@ -744,6 +793,19 @@ impl Windows {
         let mut slots = self.slots.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let index = Windows::find(&slots, handle)?;
         slots[index].window.as_mut().map(f)
+    }
+
+    /// 主人、父窗口建好了、换了：答它以前为哪条线程连着输入、现在该连哪条（0 是没有），记下现在的。子窗口（WS_CHILD）看父窗口，
+    /// 别的看主人：弹窗换进别的窗口里（SetParent）不算（真 Windows 2025 的 `Window/out_link_*`）
+    pub fn rejoin(&self, hwnd: u32) -> (u64, u64) {
+        let Some((me, by, old)) = self
+            .with(u64::from(hwnd), |w| (w.thread, if w.style & WS_CHILD != 0 { w.parent } else { w.owner }, w.joined))
+        else {
+            return (0, 0);
+        };
+        let new = self.with(u64::from(by), |w| w.thread).filter(|&thread| thread != me).unwrap_or(0);
+        self.with(u64::from(hwnd), |w| w.joined = new);
+        (old, new)
     }
 
     /// 每个窗口做一遍 `f`（换类的背景画刷：同一类的窗口都跟着换）。`f` 里不要再碰窗口表
@@ -873,81 +935,6 @@ impl Deferred {
     /// 拿走攒下的（结束、放弃）；句柄不对答 None
     pub fn take(&mut self, handle: u32) -> Option<Vec<WindowPos>> {
         self.open.remove(&handle)
-    }
-}
-
-/// 一条线程的活动窗口、键盘焦点、抓着鼠标的窗口（文档「SetCapture」，ADR 0289）；0 是没有
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-pub struct Focus {
-    pub active: u32,
-    pub focus: u32,
-    pub capture: u32,
-}
-
-#[derive(Default)]
-struct InputState {
-    foreground: u32,
-    threads: HashMap<u64, Focus>,
-}
-
-/// 前台窗口、每条线程的活动窗口和焦点（见模块说明）
-#[derive(Default)]
-pub struct Input {
-    state: Mutex<InputState>,
-}
-
-impl Input {
-    pub fn new() -> Input {
-        Input::default()
-    }
-
-    fn lock(&self) -> std::sync::MutexGuard<'_, InputState> {
-        self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
-    }
-
-    /// 前台窗口，没有是 0
-    pub fn foreground(&self) -> u32 {
-        self.lock().foreground
-    }
-
-    /// 换前台窗口，答原来的
-    pub fn set_foreground(&self, hwnd: u32) -> u32 {
-        std::mem::replace(&mut self.lock().foreground, hwnd)
-    }
-
-    /// `thread` 这条线程的活动窗口和焦点
-    pub fn of(&self, thread: u64) -> Focus {
-        self.lock().threads.get(&thread).copied().unwrap_or_default()
-    }
-
-    /// 换 `thread` 的活动窗口，答原来的
-    pub fn set_active(&self, thread: u64, hwnd: u32) -> u32 {
-        std::mem::replace(&mut self.lock().threads.entry(thread).or_default().active, hwnd)
-    }
-
-    /// 换 `thread` 的焦点，答原来的
-    pub fn set_focus(&self, thread: u64, hwnd: u32) -> u32 {
-        std::mem::replace(&mut self.lock().threads.entry(thread).or_default().focus, hwnd)
-    }
-
-    /// 换 `thread` 抓着鼠标的窗口，答原来的
-    pub fn set_capture(&self, thread: u64, hwnd: u32) -> u32 {
-        std::mem::replace(&mut self.lock().threads.entry(thread).or_default().capture, hwnd)
-    }
-
-    /// 窗口没了：前台、活动、焦点里是它的都清掉
-    pub fn forget(&self, hwnd: u32) {
-        let mut state = self.lock();
-        if state.foreground == hwnd {
-            state.foreground = 0;
-        }
-        for focus in state.threads.values_mut() {
-            for slot in [&mut focus.active, &mut focus.focus, &mut focus.capture] {
-                if *slot == hwnd {
-                    *slot = 0;
-                }
-            }
-        }
     }
 }
 
@@ -1141,6 +1128,7 @@ mod tests {
             owner: 0,
             instance: 0,
             menu: 0,
+            desktop: 0,
             thread: 1,
             text: Vec::new(),
             update: crate::paint::Update::default(),
@@ -1158,6 +1146,8 @@ mod tests {
             mdi_client: 0,
             last_popup: 0,
             kept: Kept::default(),
+            activated: false,
+            joined: 0,
             fnid: 0,
             props: Vec::new(),
             help_id: 0,
@@ -1262,21 +1252,6 @@ mod tests {
         let client = client_rect(WS_OVERLAPPEDWINDOW, 0, false, window);
         assert_eq!((client.width(), client.height()), (304, 201));
         assert_eq!((client.left, client.top), (108, 131));
-    }
-
-    /// 前台窗口整个桌面一个；活动窗口、焦点每条线程各一个；窗口没了，记着它的地方都清掉
-    #[test]
-    fn input_is_per_thread_except_the_foreground() {
-        let input = Input::new();
-        assert_eq!(input.set_foreground(0x20), 0);
-        assert_eq!(input.set_active(1, 0x20), 0);
-        assert_eq!(input.set_focus(1, 0x22), 0);
-        assert_eq!(input.set_active(2, 0x24), 0);
-        assert_eq!(input.of(1), Focus { active: 0x20, focus: 0x22, capture: 0 });
-        assert_eq!(input.of(2), Focus { active: 0x24, focus: 0, capture: 0 });
-        assert_eq!(input.of(3), Focus::default());
-        input.forget(0x20);
-        assert_eq!((input.foreground(), input.of(1)), (0, Focus { active: 0, focus: 0x22, capture: 0 }));
     }
 
     #[test]
@@ -1451,6 +1426,35 @@ mod tests {
         }
     }
 
+    /// 真 Windows 2025 的 `Window/out_nosend_*`：哪些不等那条线程就答成了
+    #[test]
+    fn placing_what_is_already_there_needs_no_waiting() {
+        const BASE: u32 = SWP_NOSENDCHANGING | SWP_NOSIZE | SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE;
+        let mut top = plain();
+        (top.style, top.window) = (WS_VISIBLE, Rect { left: 20, top: 30, right: 120, bottom: 90 });
+        let mut child = top.clone();
+        child.style |= WS_CHILD;
+        let hidden = Window { style: 0, ..top.clone() };
+        let pos = |flags| WindowPos { hwnd: 1, after: 0, x: 20, y: 30, cx: 100, cy: 60, flags };
+        let already = |w: &Window, flags: u32| pos(flags).already(w, (0, 0));
+        assert!(already(&top, BASE) && already(&top, BASE & !SWP_NOACTIVATE) && already(&child, BASE));
+        assert!(already(&top, BASE & !SWP_NOMOVE & !SWP_NOSIZE), "位置、大小给的就是现在的");
+        assert!(already(&top, BASE | SWP_SHOWWINDOW) && already(&hidden, BASE | SWP_HIDEWINDOW));
+        for flags in [BASE & !SWP_NOSENDCHANGING, BASE & !SWP_NOZORDER, BASE | SWP_FRAMECHANGED, BASE | SWP_HIDEWINDOW]
+        {
+            assert!(!already(&top, flags), "{flags:#x}");
+        }
+        assert!(!already(&hidden, BASE | SWP_SHOWWINDOW) && !already(&child, BASE & !SWP_NOACTIVATE));
+        let place = BASE & !SWP_NOMOVE;
+        assert!(!pos(place).already(&child, (5, 0)), "子窗口的位置从父窗口的客户区算");
+        assert!(WindowPos { x: 15, ..pos(place) }.already(&child, (5, 0)));
+        assert!(!WindowPos { cx: 101, ..pos(BASE & !SWP_NOSIZE) }.already(&top, (0, 0)));
+        let plain_again = WindowPos { after: u64::from(HWND_NOTOPMOST), ..pos(BASE & !SWP_NOZORDER) };
+        assert!(plain_again.already(&top, (0, 0)), "本来就不置顶");
+        top.ex_style |= WS_EX_TOPMOST;
+        assert!(!plain_again.already(&top, (0, 0)));
+    }
+
     /// 真 Windows 的 `Window/hide_flags`：五种窗口各显示、隐藏一次，WM_WINDOWPOSCHANGED 里多给的那一位
     #[test]
     fn extra_bit_when_shown_or_hidden() {
@@ -1479,7 +1483,7 @@ mod tests {
         let other = windows.add(Window { thread: 2, ..plain() }).unwrap();
         assert_eq!(windows.desktop_children(None), vec![other, o, b, a]);
         assert_eq!(windows.desktop_children(Some(1)), vec![o, b, a]);
-        assert_eq!(windows.message_windows(), vec![m]);
+        assert_eq!(windows.message_windows(0), vec![m]);
         assert_eq!(windows.top_levels(1), vec![o, b, a]);
         assert_eq!(windows.children(a), vec![c1, c2]);
         assert_eq!(windows.descendants(a, None), vec![c1, g, c2]);
@@ -1606,5 +1610,11 @@ mod tests {
         windows.with(u64::from(q), |w| w.style |= WS_DISABLED);
         assert_eq!(windows.next_active(o), None);
         assert_eq!(windows.next_active(quiet), Some(o));
+        // 激活过的先，哪怕没激活过的在上面；只有没激活过的也给它
+        windows.with(u64::from(q), |w| w.style &= !WS_DISABLED);
+        assert!(windows.bring_to_top(u64::from(o)));
+        assert_eq!(windows.next_active(quiet), Some(o));
+        windows.note_activated(q);
+        assert_eq!(windows.next_active(quiet), Some(q));
     }
 }

@@ -17,6 +17,8 @@ const THREAD_SET_LIMITED_INFORMATION: u32 = 0x400;
 const PROCESS_SET_INFORMATION: u32 = 0x200;
 const PROCESS_SET_LIMITED_INFORMATION: u32 = 0x2000;
 const PROCESS_SET_QUOTA: u32 = 0x100;
+/// 有哪些句柄（编号参照 Wine 的 include/winternl.h 的 ProcessHandleTable，只取接口）
+const HANDLE_TABLE: u32 = 58;
 
 /// 读写了几次、多少字节（文档「IO_COUNTERS」：读、写、别的的次数，再是读、写、别的的字节数），查进程第 2 类
 static IO: [AtomicU64; 6] = [const { AtomicU64::new(0) }; 6];
@@ -364,6 +366,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             61 => 1,
             73 => 3,
             77 => 12,
+            HANDLE_TABLE => return Some(self.query_handle_table(a).err().unwrap_or(Status::SUCCESS)),
             27 | 43 | 60 => return Some(self.query_process_text(a).err().unwrap_or(Status::SUCCESS)),
             // 没有的（`/class_118_bad_handle`）；别的先由原来的几类看
             118 => return Some(Status::INVALID_INFO_CLASS),
@@ -446,6 +449,25 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             self.give(buffer, length, need_at, &info::Answer::bytes(&bytes))
         };
         Some(query().err().unwrap_or(Status::SUCCESS))
+    }
+
+    /// 开着的句柄，一个 4 字节，从小到大（没有公开文档；HT/table_*，tools/nt-answers/chromium/htable.c）：放不下的不写、照样成功，
+    /// 实际多大是写了多少；一个都放不下答 C0000004。要查询权限也要复制句柄的权限（HT/table_access_*）
+    fn query_handle_table(&self, a: &Arguments) -> Result<(), Status> {
+        let room = (a.get(3) & 0xffff_ffff) as usize / 4;
+        if room == 0 {
+            return Err(Status::INFO_LENGTH_MISMATCH);
+        }
+        if !a.get(2).is_multiple_of(4) {
+            return Err(Status::DATATYPE_MISALIGNMENT);
+        }
+        for access in [process::PROCESS_QUERY_INFORMATION, process::PROCESS_DUP_HANDLE] {
+            process::check_is_this(&self.handles, a.handle(0), access)?;
+        }
+        let bytes: Vec<u8> = self.handles.open().iter().take(room).flat_map(|h| (*h as u32).to_le_bytes()).collect();
+        let wrote = self.memory.write(a.get(2), &bytes)
+            && (a.get(4) == 0 || self.memory.write(a.get(4), &(bytes.len() as u32).to_le_bytes()));
+        wrote.then_some(()).ok_or(Status::ACCESS_VIOLATION)
     }
 
     /// 这个进程的会话号（启动时放在 PEB 里，文档「PEB structure」的 SessionId）

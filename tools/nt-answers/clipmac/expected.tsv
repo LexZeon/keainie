@@ -1,0 +1,14 @@
+bad_0804	4e2d f8f5 6587 003f
+bad_0411	3042 f8f1 30fb 007a
+bad_0412	ac00 f8f7 0020 007a 003f
+bad_0404	4e2d f8f8 0020 007a 003f
+bad_0409	0063 00e9 0081 008d 008f 0090 009d
+bad_0408	03b1 f8f9 f8fa f8fb
+bad_041e	0e01 f8c1 f8c8
+slow	006b 0065 0070 0074 1
+busy_first	empty 0
+busy_rest	quick
+busy_later	006b 0065 0070 0074 1
+own_first	empty
+own_later	ready render 1 own 1 
+quit	ready render all gone 006b 0065 0070 0074

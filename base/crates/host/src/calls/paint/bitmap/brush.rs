@@ -22,7 +22,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     pub(crate) fn create_dib_brush(&self, a: &Arguments) -> Status {
         let (at, size) = (a.get(0), u64::from(a.get(2) as u32));
         let Some((info, decoder)) = self.dib_info("NtGdiCreateDIBBrush", at, a.get(1)) else { return Status(0) };
-        let start = u64::from(info.table_offset()) + u64::from(info.colors) * 4;
+        let start = u64::from(info.bits_offset(a.get(1) as u32 == table::DIB_PAL_COLORS));
         let (width, height) = (info.width, info.height);
         let least = start + info.image_size() as u64;
         if width <= 0 || height <= 0 || i64::from(width) * i64::from(height) > MOST_PIXELS || size != 0 && size < least

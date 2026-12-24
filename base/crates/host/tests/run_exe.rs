@@ -588,3 +588,28 @@ int main(void)
     );
     let _ = fs::remove_dir_all(&home);
 }
+
+/// 头一回启动真的叫运行时的 dll 登记自己（ADR 0262），种子里的路径要是 Windows 的：真 Windows 上 CLSID 的 InprocServer32 是
+/// `C:\Windows\System32\windowscodecs.dll` 这样的。以前 198 处写成 `Z:\<运行时在 Mac 上的文件夹>\…`，程序按完整路径就找不到装着的 dll
+#[test]
+#[ignore = "要能走完 ntdll.dll 自己启动流程的运行时，KEAINIE_BASE_PATCHED_NTDLL 指着它（tools/base-round/round.sh 会带上）"]
+fn through_a_patched_ntdll_the_registered_classes_have_windows_paths() {
+    let Some(ntdll) = std::env::var_os("KEAINIE_BASE_PATCHED_NTDLL") else {
+        return eprintln!("跳过：没给 KEAINIE_BASE_PATCHED_NTDLL");
+    };
+    let home = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("registered-home");
+    let _ = fs::remove_dir_all(&home);
+    let mut command = Command::new(env!("CARGO_BIN_EXE_keainie-base-static"));
+    command.arg("--ntdll-start").arg(&ntdll).arg(hello("hello-registered")).env("KEAINIE_HOME", &home);
+    let (_, _, err) = seen(command.output().unwrap());
+    assert!(!err.contains("没登记上"), "{err}");
+    let seed = fs::read(home.join("base").join("runtime-registry.seed")).unwrap();
+    let count = |text: &str| {
+        let bytes: Vec<u8> = text.encode_utf16().flat_map(u16::to_le_bytes).collect();
+        seed.windows(bytes.len()).filter(|w| *w == bytes).count()
+    };
+    let mac = PathBuf::from(&ntdll).parent().unwrap().to_string_lossy().replace('/', "\\");
+    assert_eq!((count("Z:\\"), count(&mac)), (0, 0));
+    assert!(count("C:\\windows\\system32\\windowscodecs.dll") > 0);
+    let _ = fs::remove_dir_all(&home);
+}

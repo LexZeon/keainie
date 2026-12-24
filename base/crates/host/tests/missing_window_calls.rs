@@ -65,6 +65,7 @@ fn calls_that_answer_a_status_keep_not_implemented() {
         "NtGdiDdDDIOpenAdapterFromLuid",
         "NtGdiDdDDICloseAdapter",
         "NtUserSetClipboardData",
+        "NtUserBuildNameList", // 列窗口站、桌面的名字（firefox/xsta.c）
     ];
     for name in wine::STATUS_CALLS.into_iter().filter(|n| !done.contains(n)) {
         assert_eq!(ask(&calls, name, &[]), NOT_IMPLEMENTED, "{name}");

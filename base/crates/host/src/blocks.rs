@@ -16,8 +16,7 @@
 use crate::load::Error;
 use base_nt::process::ThisProcess;
 use base_nt::space::{
-    stack_guarantee, Growth, GRANULARITY, MEM_COMMIT, MEM_DECOMMIT, MEM_RELEASE, MEM_RESERVE, PAGE, PAGE_GUARD,
-    PAGE_READWRITE,
+    stack_guarantee, Growth, GRANULARITY, MEM_COMMIT, MEM_RELEASE, MEM_RESERVE, PAGE, PAGE_GUARD, PAGE_READWRITE,
 };
 use base_nt::start::{fill_peb, Start};
 use base_nt::{Host, Status};
@@ -55,7 +54,7 @@ pub trait Blocks: Send + Sync {
     }
 
     /// 把 [`Blocks::open_stack`] 提交的摆回 [`Blocks::stack`] 的样子：`limit` 以上不动，下面一页是保护页，再下面只预留。
-    /// 离底太近、放不下保护页和保底的答 false，什么也不动
+    /// 离底太近、放不下保护页的，`limit` 以下只预留；整块都用着的答 false，什么也不动（[`base_nt::space::Space::settle_stack`]）
     fn settle_stack(&self, _bottom: u64, _limit: u64) -> bool {
         false
     }
@@ -125,13 +124,7 @@ where
     }
 
     fn settle_stack(&self, bottom: u64, limit: u64) -> bool {
-        let guard = limit - PAGE;
-        // 碰到保护页时离底只剩「1 页 + 保底」就算用完了（[`base_nt::space::Space::grow_stack`]），再低就没有往下长的地方了
-        if guard <= bottom + PAGE + stack_guarantee(0, true) {
-            return false;
-        }
-        self.space.free(bottom, guard - bottom, MEM_DECOMMIT).is_ok()
-            && self.space.allocate(guard, 0, PAGE, MEM_COMMIT, PAGE_READWRITE | PAGE_GUARD).is_ok()
+        self.space.settle_stack(bottom, limit)
     }
 }
 

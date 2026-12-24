@@ -67,7 +67,12 @@ fn number(fd: RawFd, level: i32, name: i32) -> io::Result<i32> {
 /// UDP 一次最多发这么多（IPv4 的头、UDP 的头除外），和 Windows 一样；Mac 默认只让发 9216（net.inet.udp.maxdgram），发送缓冲够大就行
 const LARGEST_DATAGRAM: i32 = 65535 + 1024;
 
-/// 每个套接字开出来都要的：不阻塞、不给子进程、不发 SIGPIPE
+/// `<sys/socket.h>` 的 SO_NP_EXTENSIONS 和它带的 SONPX_SETOPTSHUT（写着：收、发都关了还许设选项）
+const SO_NP_EXTENSIONS: i32 = 0x1083;
+const SONPX_SETOPTSHUT: u32 = 1;
+
+/// 每个套接字开出来都要的：不阻塞、不给子进程、不发 SIGPIPE；断了、两边都不收不发了、没连上以后还能设选项
+/// （Net/reset_options、both_shut_options、refused_options）。最后一样断了再要就来不及，接到的从听的那个带过来（量过）
 fn prepare(fd: &OwnedFd) {
     let fd = fd.as_raw_fd();
     // 安全：fd 是打开的
@@ -77,6 +82,8 @@ fn prepare(fd: &OwnedFd) {
         libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK);
     }
     let _ = set_number(fd, libc::SOL_SOCKET, libc::SO_NOSIGPIPE, 1);
+    // so_np_extensions：哪几位、改哪几位
+    let _ = set_bytes(fd, libc::SOL_SOCKET, SO_NP_EXTENSIONS, &[SONPX_SETOPTSHUT.to_ne_bytes(); 2].concat());
 }
 
 pub fn socket(create: Create) -> Result<OwnedFd, Status> {
@@ -146,16 +153,19 @@ pub fn listen(fd: RawFd, backlog: i32) -> Result<(), Status> {
     }
 }
 
-/// 接一个。没有答 `None`；刚连上又断了的（ECONNABORTED）跳过
-pub fn accept(fd: RawFd) -> Option<Result<OwnedFd, Status>> {
+/// 接一个，连着对面的地址：接到以前对面就硬关了的，再问 getpeername 就不答了（量过）。没有答 `None`；
+/// 刚连上又断了的（ECONNABORTED）跳过
+pub fn accept(fd: RawFd) -> Option<Result<(OwnedFd, Option<Address>), Status>> {
     loop {
-        // 安全：不要地址
-        let new = unsafe { libc::accept(fd, std::ptr::null_mut(), std::ptr::null_mut()) };
+        let mut room = [0u8; 128];
+        let mut len = room.len() as libc::socklen_t;
+        // 安全：room 是自己的，长度对
+        let new = unsafe { libc::accept(fd, room.as_mut_ptr().cast(), &mut len) };
         if new >= 0 {
             // 安全：刚接到的，只有这里拿着
             let new = unsafe { OwnedFd::from_raw_fd(new) };
             prepare(&new);
-            return Some(Ok(new));
+            return Some(Ok((new, room.get(..len as usize).and_then(Address::from_mac))));
         }
         match io::Error::last_os_error().raw_os_error() {
             Some(libc::EINTR | libc::ECONNABORTED) => {}
@@ -566,7 +576,7 @@ pub fn set(fd: RawFd, create: Create, option: Opt, value: &[u8]) -> Result<(), S
 const IP_MULTICAST_IFINDEX: i32 = 66;
 
 /// 流、数据报各有各的选项，用错了答 C000000D（Net/opt_*：真的 SOL_SOCKET 那几个是 10042、别的是 10022，借来的 ws2_32 换不出 10042）
-fn fits(option: Opt, stream: bool) -> Result<(), Status> {
+pub fn fits(option: Opt, stream: bool) -> Result<(), Status> {
     let right = match option {
         Opt::KeepAlive | Opt::Linger | Opt::OobInline | Opt::NoDelay => stream,
         Opt::KeepAliveIdle | Opt::KeepAliveInterval | Opt::KeepAliveCount | Opt::AcceptConn => stream,

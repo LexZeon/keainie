@@ -68,8 +68,8 @@ struct Reading {
     buffers: Vec<Buffer>,
     flags: u32,
     got: u64,
-    /// AcceptEx 接到了、等头一批数据的：输出那一块在哪、数据多大、本地地址那块多大、一共多大
-    accepted: Option<(u64, u32, u32, u32)>,
+    /// AcceptEx 接到了、等头一批数据的：请求是在听的那个上提的
+    accepted: bool,
 }
 
 /// 要发的一段
@@ -140,10 +140,14 @@ struct State {
     bound: bool,
     read_shut: bool,
     write_shut: bool,
+    /// 对面是谁。断了以后照样答（Net/reset_options、both_shut_options 的 peer），Mac 那时不答了
+    peer: Option<Address>,
     /// 对面不再发了（读到过末尾）
     ended: bool,
     /// 连接断了：以后收、发都答它
     broken: Option<Status>,
+    /// 定了对面的数据报没人收，发的时候 Mac 说了，还没告诉程序：下一次收答 10054
+    unreachable: bool,
     /// SO_ERROR 答的
     error: Status,
     connected_at: Option<Instant>,
@@ -152,7 +156,9 @@ struct State {
     accepts: VecDeque<Accepting>,
     connecting: Option<Connecting>,
     /// 还给听的那个的连接（WSAAccept 答了 CF_DEFER）
-    deferred: VecDeque<OwnedFd>,
+    deferred: VecDeque<Incoming>,
+    /// 听的这个接到了哪些还在等头一批数据的（AcceptEx）：从这里撤
+    given: Vec<Weak<Socket>>,
     /// 一直挂着的（SIO_ADDRESS_LIST_CHANGE）
     others: VecDeque<Request>,
     /// 谁在看着这个套接字
@@ -174,6 +180,9 @@ pub struct Socket {
     fd: RawFd,
     state: Mutex<State>,
 }
+
+/// 接到的一个连接，和对面是谁
+type Incoming = (OwnedFd, Option<Address>);
 
 /// 试了一次
 type Tried = Option<(Status, u64)>;
@@ -197,8 +206,10 @@ impl Socket {
                 bound: connected,
                 read_shut: false,
                 write_shut: false,
+                peer: None,
                 ended: false,
                 broken: None,
+                unreachable: false,
                 error: Status::SUCCESS,
                 connected_at: connected.then(Instant::now),
                 reads: VecDeque::new(),
@@ -206,6 +217,7 @@ impl Socket {
                 accepts: VecDeque::new(),
                 connecting: None,
                 deferred: VecDeque::new(),
+                given: Vec::new(),
                 others: VecDeque::new(),
                 polls: Vec::new(),
                 issued: Vec::new(),
@@ -273,6 +285,7 @@ impl Socket {
             let _ = mac::bind(self.fd, &address);
         }
         state.phase = Phase::Fresh;
+        state.peer = None;
         state.broken = None;
         state.ended = false;
         Ok(())
@@ -295,7 +308,7 @@ impl Socket {
         if state.phase != Phase::Connected {
             return Err(status::NOT_CONNECTED);
         }
-        mac::peer(self.fd).ok_or(status::NOT_CONNECTED)
+        state.peer.ok_or(status::NOT_CONNECTED)
     }
 
     /// 族、种类、协议
@@ -399,10 +412,12 @@ impl Socket {
             let done = if call.address.is_any() && call.address.no_port() {
                 mac::disconnect(self.fd);
                 state.phase = Phase::Fresh;
+                state.peer = None;
                 Ok(true)
             } else {
                 mac::connect(self.fd, &call.address).inspect(|_| {
                     state.phase = Phase::Connected;
+                    state.peer = Some(call.address);
                     state.bound = true;
                 })
             };
@@ -415,7 +430,10 @@ impl Socket {
             return status::NOT_AVAILABLE;
         }
         state.error = Status::SUCCESS;
+        // 又连一次：这次的结果、以后的断开都重新说（Net/connect_again、connect_again_message）
+        state.record.enable(flag::CONNECT | flag::CONNECT_ERROR | flag::HUP | flag::RESET);
         let tried = mac::connect(self.fd, &call.address);
+        state.peer = Some(call.address);
         state.bound = true;
         let nonblocking = call.synchronous && state.nonblocking;
         if nonblocking {
@@ -558,12 +576,12 @@ impl Socket {
         self.accept(Target::Given(given, out, receive, local, room), request, true)
     }
 
-    fn take_connection(&self, state: &mut State) -> Option<Result<OwnedFd, Status>> {
+    fn take_connection(&self, state: &mut State) -> Option<Result<Incoming, Status>> {
         state.deferred.pop_front().map(Ok).or_else(|| mac::accept(self.fd))
     }
 
     /// 接到一个：照要的样子交出去
-    fn accepted(self: &Arc<Self>, state: &mut State, fd: OwnedFd, one: Accepting) -> Status {
+    fn accepted(self: &Arc<Self>, state: &mut State, (fd, peer): Incoming, one: Accepting) -> Status {
         let Some(create) = state.create else { return Status::INVALID_PARAMETER };
         match one.into {
             Target::New(out) => {
@@ -571,6 +589,7 @@ impl Socket {
                 {
                     // 文档「accept function」：新套接字和听的那个性质一样，选的事件也算
                     let mut new = socket.state();
+                    new.peer = peer;
                     new.nonblocking = state.nonblocking;
                     new.record = state.record.inherited();
                     new.event = state.event.clone();
@@ -600,15 +619,26 @@ impl Socket {
                 }
                 drop(fd);
                 theirs.phase = Phase::Connected;
+                theirs.peer = peer;
                 theirs.bound = true;
                 theirs.connected_at = Some(Instant::now());
+                given.write_accepted(peer, out + u64::from(receive), local, room.saturating_sub(receive));
+                let mut request = one.request;
                 if receive == 0 {
-                    given.write_accepted(out, 0, local, room);
-                    let status = one.request.finish(Status::SUCCESS, 0);
+                    // 提出来的时候对面已经硬关了的：先答 PENDING，再答断了，两个地址照样有（Net/acceptex_reset_0_before）；
+                    // 先提出来的，一连上就算成了，后来断不断不管（Net/acceptex_reset_0_later）
+                    let gone = if request.is_waiting() { None } else { mac::peek(given.fd).err() };
+                    let status = match gone {
+                        Some(gone) => {
+                            let status = request.wait();
+                            request.finish(theirs.break_with(gone), 0);
+                            status
+                        }
+                        None => request.finish(Status::SUCCESS, 0),
+                    };
                     given.settle(&mut theirs);
                     return status;
                 }
-                let mut request = one.request;
                 let status = request.wait();
                 theirs.reads.push_front(Reading {
                     number: next_number(),
@@ -617,22 +647,29 @@ impl Socket {
                     buffers: vec![Buffer { at: out, length: receive }],
                     flags: 0,
                     got: 0,
-                    accepted: Some((out, receive, local, room)),
+                    accepted: true,
                 });
                 given.settle(&mut theirs);
+                drop(theirs);
+                // 满了才清一遍（不等了的、没了的），清完空出一倍，摊下来每接一个只看一两个
+                if state.given.len() == state.given.capacity() {
+                    state
+                        .given
+                        .retain(|one| one.upgrade().is_some_and(|one| one.state().reads.iter().any(|r| r.accepted)));
+                    let more = state.given.len().max(8);
+                    state.given.reserve(more);
+                }
+                state.given.push(Arc::downgrade(&given));
                 status
             }
         }
     }
 
-    /// AcceptEx 的输出：头一批数据后面是本地地址、远端地址
-    fn write_accepted(&self, out: u64, receive: u32, local: u32, room: u32) {
+    /// AcceptEx 的输出：头一批数据后面（`at` 起，一共 `room`）是本地地址、远端地址
+    fn write_accepted(&self, peer: Option<Address>, at: u64, local: u32, room: u32) {
         let memory = ProgramMemory::new();
-        let remote = room.saturating_sub(receive).saturating_sub(local);
-        let at = out + u64::from(receive);
-        for (address, at, size) in
-            [(mac::name(self.fd), at, local), (mac::peer(self.fd), at + u64::from(local), remote)]
-        {
+        let remote = room.saturating_sub(local);
+        for (address, at, size) in [(mac::name(self.fd), at, local), (peer, at + u64::from(local), remote)] {
             if let Some(address) = address {
                 memory.write(at, &socket::accepted_address(&address, size as usize));
             }
@@ -642,8 +679,9 @@ impl Socket {
     /// DEFER：`socket` 是 WSAAccept 刚接到又不要的，放回去等下一次接
     pub fn defer(self: &Arc<Self>, socket: &Socket) -> Result<(), Status> {
         let fd = mac::duplicate(socket.fd).ok_or(Status::INSUFFICIENT_RESOURCES)?;
+        let peer = socket.state().peer;
         let mut state = self.state();
-        state.deferred.push_back(fd);
+        state.deferred.push_back((fd, peer));
         self.settle(&mut state);
         Ok(())
     }
@@ -662,10 +700,13 @@ impl Socket {
         }
         if how != 1 {
             state.read_shut = true;
-            for reading in std::mem::take(&mut state.reads) {
-                reading.request.finish(taken_away(reading.call.overlapped), 0);
+            // 数据报的只管以后：正等着的不叫醒，来了包照样给（Net/udp_shut_under）
+            if create.kind == SOCK_STREAM {
+                for reading in std::mem::take(&mut state.reads) {
+                    reading.request.finish(taken_away(reading.call.overlapped), 0);
+                }
+                mac::shutdown(self.fd, libc::SHUT_RD);
             }
-            mac::shutdown(self.fd, libc::SHUT_RD);
         }
         if how != 0 {
             state.write_shut = true;
@@ -675,7 +716,14 @@ impl Socket {
             }
         }
         self.settle(&mut state);
-        request.finish(Status::SUCCESS, 0)
+        let status = request.finish(Status::SUCCESS, 0);
+        // 数据报的 Mac 不知道，看着它的自己去说
+        let polls = state.polls.clone();
+        drop(state);
+        for poll in polls {
+            poll.check();
+        }
+        status
     }
 
     /// RECEIVE
@@ -693,8 +741,15 @@ impl Socket {
         if let Err(status) = state.may_receive(create) {
             return status;
         }
+        // 只有阻塞的流能要收满：不阻塞的（重叠的收也是）、数据报的、一起要 MSG_PEEK 的答 10045，一个字节不动
+        //（文档「recv function」的 WSAEOPNOTSUPP，Net/waitall_*）
+        if flags & socket::MSG_WAITALL != 0
+            && (create.kind != SOCK_STREAM || state.nonblocking || flags & socket::MSG_PEEK != 0)
+        {
+            return Status::NOT_SUPPORTED;
+        }
         let nonblocking = state.nonblocking && !call.overlapped;
-        let mut reading = Reading { number: next_number(), request, call, buffers, flags, got: 0, accepted: None };
+        let mut reading = Reading { number: next_number(), request, call, buffers, flags, got: 0, accepted: false };
         if state.reads.is_empty() || flags & socket::MSG_OOB != 0 {
             if let Some((status, got)) = self.receive_now(&mut state, create, &mut reading) {
                 let status = reading.request.finish(status, got);
@@ -736,6 +791,9 @@ impl Socket {
         if let Some(status) = state.broken.filter(|_| stream) {
             return Some((status, 0));
         }
+        if !stream && std::mem::take(&mut state.unreachable) {
+            return Some((status::RESET, 0));
+        }
         let total: u64 = reading.buffers.iter().map(|b| u64::from(b.length)).sum();
         // 流套接字收 0 个字节：等到有东西可收才算完，不取走（Net/over_zero）
         if stream && total == 0 {
@@ -745,7 +803,7 @@ impl Socket {
                 Err(status) => Some((state.break_with(status), 0)),
             };
         }
-        let whole = stream && reading.flags & (socket::MSG_WAITALL | socket::MSG_PEEK) == socket::MSG_WAITALL;
+        let whole = reading.flags & socket::MSG_WAITALL != 0;
         loop {
             let got = match mac::receive(self.fd, &reading.buffers, reading.got, reading.flags) {
                 Ok(Some(got)) => got,
@@ -763,9 +821,6 @@ impl Socket {
                 continue;
             }
             self.write_received(create, reading, &got);
-            if let Some((out, receive, local, room)) = reading.accepted {
-                self.write_accepted(out, receive, local, room);
-            }
             let status = if got.cut && !stream { Status::BUFFER_OVERFLOW } else { Status::SUCCESS };
             return Some((status, reading.got));
         }
@@ -832,8 +887,10 @@ impl Socket {
             then_shut,
         };
         if state.writes.is_empty() {
+            let knew = state.unreachable;
             let tried = self.send_now(&mut state, stream, &mut writing);
             state.bound = true;
+            let news = state.unreachable && !knew;
             // 不阻塞的流套接字：发出去一部分也算成（文档「send function」）
             let tried = tried.or((nonblocking && writing.sent > 0).then_some((Status::SUCCESS, writing.sent)));
             if let Some((status, sent)) = tried {
@@ -841,7 +898,13 @@ impl Socket {
                     state.write_shut = true;
                     mac::shutdown(self.fd, libc::SHUT_WR);
                 }
-                return writing.request.finish(status, sent);
+                let status = writing.request.finish(status, sent);
+                if news {
+                    // 正等着收的、看着的马上知道
+                    drop(state);
+                    self.changed(0);
+                }
+                return status;
             }
         }
         if nonblocking {
@@ -891,6 +954,7 @@ impl Socket {
             _ => None,
         };
         let fd = beside.as_ref().map_or(self.fd, AsRawFd::as_raw_fd);
+        let mut again = false;
         if let Some(status) = state.broken.filter(|_| stream) {
             return Some((status, writing.sent));
         }
@@ -917,6 +981,12 @@ impl Socket {
                 }
                 Ok(None) => return None,
                 Err(status) if stream => return Some((state.break_with(status), writing.sent)),
+                // 前面发的没人收，Mac 这时才说，这一个没发出去；说过一次再发就成（量过）。Windows 每次都答发了，到收的时候
+                // 才说 10054（Net/udp_nobody）。它发几个没人收就说几次，Mac 隔一个才说一次，个数凑不齐，只记一个
+                Err(status::REFUSED) if !again => {
+                    again = true;
+                    state.unreachable = true;
+                }
                 Err(status) => return Some((status, writing.sent)),
             }
         }
@@ -985,7 +1055,12 @@ impl Socket {
         if number != 0 && other.as_ref().is_some_and(on) {
             return Err(Status::INVALID_PARAMETER);
         }
-        mac::set(self.fd, create, option, value)?;
+        let over = state.broken.is_some() || state.phase == Phase::Failed || state.read_shut && state.write_shut;
+        match mac::set(self.fd, create, option, value) {
+            // 断了以后 Mac 还是不肯的（不是我们开的 fd，没要过 SONPX_SETOPTSHUT）：照样记着，Windows 答成功
+            Err(Status::INVALID_PARAMETER) if over && mac::fits(option, create.kind == SOCK_STREAM).is_ok() => {}
+            done => done?,
+        }
         if !matches!(option, Opt::AddMembership | Opt::DropMembership | Opt::JoinGroup6 | Opt::LeaveGroup6) {
             let kept = if value.len() < 4 { number.to_le_bytes().to_vec() } else { value.to_vec() };
             state.options.insert(option, kept);
@@ -1017,7 +1092,15 @@ impl Socket {
         let mut state = self.state();
         let mut found = Vec::new();
         let state_ref = &mut *state;
-        found.extend(take_where(&mut state_ref.reads, |r| wanted(&r.request)).map(|r| (r.request, r.got)));
+        // AcceptEx 等头一批数据的归听的那个（Net/acceptex_cancel_one、_all、_thread），从接到的这个上撤不了
+        //（Net/acceptex_cancel_accepted）。撤了连接照旧，接到的那个也不能再拿去接
+        found.extend(
+            take_where(&mut state_ref.reads, |r| !r.accepted && wanted(&r.request)).map(|r| (r.request, r.got)),
+        );
+        for given in state_ref.given.iter().filter_map(Weak::upgrade) {
+            let mut theirs = given.state();
+            found.extend(take_where(&mut theirs.reads, |r| r.accepted && wanted(&r.request)).map(|r| (r.request, 0)));
+        }
         found.extend(take_where(&mut state_ref.writes, |w| wanted(&w.request)).map(|w| (w.request, w.sent)));
         found.extend(take_where(&mut state_ref.accepts, |a| wanted(&a.request)).map(|a| (a.request, 0)));
         found.extend(take_where(&mut state_ref.others, |r| wanted(r)).map(|r| (r, 0)));
@@ -1152,7 +1235,11 @@ impl Socket {
         }
         let mask = state.record.mask();
         if mask != 0 {
-            let flags = self.look(state, mask) & !(flag::CONNECT | flag::CONNECT_ERROR);
+            let mut flags = self.look(state, mask) & !(flag::CONNECT | flag::CONNECT_ERROR);
+            // 数据报说过不收了：select 说能读，事件不说（Net/udp_shut_event）
+            if !stream && state.read_shut {
+                flags &= !flag::READ;
+            }
             let status = state.broken.unwrap_or(Status::SUCCESS);
             self.tell(state, flags, status);
         }
@@ -1192,10 +1279,13 @@ impl Socket {
         const READS: u32 = flag::READ | flag::HUP | flag::RESET;
         let mut found = if stream { flag::CONNECT } else { 0 };
         // 收、发分两次问：一起问的话，对面不发了 Mac 只答 POLLHUP，不说还能写（量过）
-        if want & READS != 0 && state.broken.is_none() && !state.read_shut {
+        if !stream && state.read_shut {
+            // 再收马上有答案（10058），算能读（Net/udp_shut_*）
+            found |= flag::READ;
+        } else if want & READS != 0 && state.broken.is_none() && !state.read_shut {
             let ready = mac::ready(self.fd, libc::POLLIN);
             if !stream {
-                found |= if ready & libc::POLLIN != 0 { flag::READ } else { 0 };
+                found |= if ready & libc::POLLIN != 0 || state.unreachable { flag::READ } else { 0 };
             } else if ready != 0 {
                 match mac::peek(self.fd) {
                     Ok(Some(true)) => found |= flag::READ,
@@ -1225,12 +1315,12 @@ impl Socket {
 }
 
 impl State {
-    /// 能不能收（Net/fresh、udp_recv_unbound、shut_receive）
+    /// 能不能收（Net/fresh、udp_recv_unbound、udp_shut_*、shut_receive）。数据报的说过不收了，排着的也不给
     fn may_receive(&self, create: Create) -> Result<(), Status> {
-        if create.kind != SOCK_STREAM {
-            return if self.bound { Ok(()) } else { Err(Status::INVALID_PARAMETER) };
+        if create.kind != SOCK_STREAM && !self.bound {
+            return Err(Status::INVALID_PARAMETER);
         }
-        if self.phase != Phase::Connected {
+        if create.kind == SOCK_STREAM && self.phase != Phase::Connected {
             return Err(status::NOT_CONNECTED);
         }
         if self.read_shut {
@@ -1367,6 +1457,7 @@ impl Socket {
         let socket = Socket::with(fd, Some(from.create), phase);
         {
             let mut state = socket.state();
+            state.peer = if from.connected { mac::peer(fd) } else { None };
             state.bound = from.bound;
             state.nonblocking = from.nonblocking;
         }

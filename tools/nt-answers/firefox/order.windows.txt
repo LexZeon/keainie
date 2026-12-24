@@ -1,0 +1,6 @@
+答 LO/first_load kernel32.dll maps_before=0
+答 LO/start0 kernel32.dll | exe- ntdll.dll. 
+答 LO/start1 kernelbase.dll | exe- ntdll.dll. kernel32.dll- 
+答 LO/start2 ucrtbase.dll | exe- ntdll.dll. kernel32.dll+ kernelbase.dll+ 
+答 LO/later0 winhttp.dll unsnapped=0
+答 LO/child 1 0

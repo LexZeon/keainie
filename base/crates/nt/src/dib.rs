@@ -82,6 +82,13 @@ impl Info {
         }
     }
 
+    /// 像素紧接在颜色表后面的（CreateDIBPatternBrushPt 要的那种），从 BITMAPINFO 的第几个字节起。表里是调色板的下标（`numbers`，
+    /// 文档「CreateDIBPatternBrushPt」的 DIB_PAL_COLORS）时一项 2 个字节，整张表往上对齐到 4 个字节（真 Windows 的
+    /// `Window/dibdraw_brush_pt_4`：3 项 6 个字节，像素从第 8 个起）；是颜色时一项 4 个字节
+    pub fn bits_offset(&self, numbers: bool) -> u32 {
+        self.table_offset() + if numbers { (self.colors * 2).next_multiple_of(4) } else { self.colors * 4 }
+    }
+
     /// 图里第 `row` 行（从上往下数）是内存里第几行
     pub fn line(&self, row: i32) -> i32 {
         if self.top_down {
@@ -257,29 +264,108 @@ pub fn nearest(table: &[u32], p: u32) -> u32 {
     best.1
 }
 
-/// 一串像素换成号码：一样的颜色只找一次
+/// 1 位的 DIB 上，笔、实心画刷、字的颜色 `p` 落到哪一号（不找最近的；真 Windows 的 `Window/dibdraw_mono_*`）：表里有一模一样的就是
+/// 那一号；和背景颜色 `back` 一样的是离背景颜色最近的那一号；别的都是另外那一号，这样总和背景分得开
+pub fn mono_ink(table: &[u32], p: u32, back: u32) -> u32 {
+    let (p, back) = (p & 0x00ff_ffff, back & 0x00ff_ffff);
+    if let Some(same) = table.iter().position(|&color| color == p) {
+        return same as u32;
+    }
+    let behind = nearest(table, back);
+    if p == back {
+        behind
+    } else {
+        1 - behind.min(1)
+    }
+}
+
+/// 一串像素换成号码，答案和 [`nearest`] 一样。画一条线、涂一块只有几种颜色，一张图有几万种：头 [`Matcher::FEW`] 种一个个记着，
+/// 再多才备 [`Many`]
 #[derive(Debug)]
 pub struct Matcher<'a> {
     table: &'a [u32],
-    known: std::collections::HashMap<u32, u32>,
-    last: Option<(u32, u32)>,
+    last: (u32, u32),
+    few: Vec<(u32, u32)>,
+    many: Option<Box<Many>>,
 }
 
 impl<'a> Matcher<'a> {
+    const FEW: usize = 16;
+
     pub fn new(table: &'a [u32]) -> Matcher<'a> {
-        Matcher { table, known: std::collections::HashMap::new(), last: None }
+        Matcher { table, last: (Many::NONE, 0), few: Vec::new(), many: None }
     }
 
+    #[inline]
     pub fn index(&mut self, p: u32) -> u32 {
         let p = p & 0x00ff_ffff;
-        if let Some((color, index)) = self.last {
-            if color == p {
-                return index;
-            }
+        if self.last.0 != p {
+            self.last = (p, self.find(p));
         }
-        let index = *self.known.entry(p).or_insert_with(|| nearest(self.table, p));
-        self.last = Some((p, index));
+        self.last.1
+    }
+
+    fn find(&mut self, p: u32) -> u32 {
+        if let Some(many) = &mut self.many {
+            return many.index(p);
+        }
+        if let Some(&(_, index)) = self.few.iter().find(|(color, _)| *color == p) {
+            return index;
+        }
+        let index = nearest(self.table, p);
+        if self.few.len() < Self::FEW {
+            self.few.push((p, index));
+        } else if self.table.len() <= Many::MOST {
+            self.many = Some(Box::new(Many::new(self.table)));
+        }
         index
+    }
+}
+
+/// 颜色多的时候：找过的照颜色直接对号放着，撞上了就换成新的；没找过的整张表一起算，红、绿、蓝分开放，几项一起算得了
+#[derive(Debug)]
+struct Many {
+    channels: [[i32; Many::MOST]; 3],
+    kept: Vec<(u32, u32)>,
+}
+
+impl Many {
+    /// 8 位的最多这么多项
+    const MOST: usize = 256;
+    /// 不是哪种颜色（颜色只有 24 位）
+    const NONE: u32 = u32::MAX;
+    const SLOT_BITS: u32 = 12;
+
+    fn new(table: &[u32]) -> Many {
+        // 表里没有的那几项放得比哪种颜色都远
+        const FAR: i32 = 1 << 14;
+        let mut channels = [[FAR; Many::MOST]; 3];
+        for (list, shift) in channels.iter_mut().zip([16, 8, 0]) {
+            list.iter_mut().zip(table).for_each(|(v, color)| *v = (color >> shift & 0xff) as i32);
+        }
+        Many { channels, kept: vec![(Many::NONE, 0); 1 << Many::SLOT_BITS] }
+    }
+
+    fn index(&mut self, p: u32) -> u32 {
+        // 乘 2 的 32 次方除以黄金分割再取高几位：挨着的颜色分散到各处（Knuth《The Art of Computer Programming》第三卷 6.4 节的乘法散列）
+        let slot = (p.wrapping_mul(2_654_435_769) >> (32 - Many::SLOT_BITS)) as usize;
+        if self.kept[slot].0 != p {
+            self.kept[slot] = (p, self.nearest(p));
+        }
+        self.kept[slot].1
+    }
+
+    /// 同 [`nearest`]：一样近的给前面那个
+    fn nearest(&self, p: u32) -> u32 {
+        let [red, green, blue] = &self.channels;
+        let [r, g, b] = [16, 8, 0].map(|shift| (p >> shift & 0xff) as i32);
+        let mut far = [0i32; Many::MOST];
+        for i in 0..Many::MOST {
+            let (x, y, z) = (red[i] - r, green[i] - g, blue[i] - b);
+            far[i] = x * x + y * y + z * z;
+        }
+        let least = far.iter().fold(i32::MAX, |a, &b| a.min(b));
+        far.iter().position(|&v| v == least).unwrap_or(0) as u32
     }
 }
 
@@ -296,6 +382,15 @@ pub fn put_index(bpp: u16, line: &mut [u8], x: usize, index: u32) {
     if let Some(byte) = line.get_mut(byte) {
         *byte = *byte & !(mask << shift) | (index as u8 & mask) << shift;
     }
+}
+
+/// 1、4、8 位的一行里从第 `left` 个起 `count` 个像素占着哪几个字节：从第几个字节起、几个字节、第 `left` 个是这几个字节里的第几个像素。
+/// 只读写这几个字节：别的线程同时画同一行别的地方，不能把它画的盖回去（真 Windows 的 `Window/dibdraw_race_*`）
+pub fn bytes_of(bpp: u16, left: usize, count: usize) -> (usize, usize, usize) {
+    let bpp = usize::from(bpp);
+    let from = left * bpp / 8;
+    let to = if count == 0 { from } else { ((left + count) * bpp).div_ceil(8) };
+    (from, to - from, left - from * 8 / bpp)
 }
 
 /// 第 `x` 个像素在一行的第几个字节、往右移几位
@@ -346,6 +441,67 @@ mod tests {
         h
     }
 
+    /// 占着哪几个字节：这几个像素都在里面，两头的字节都至少有一个是它的
+    #[test]
+    fn a_run_owns_only_its_bytes() {
+        assert_eq!(bytes_of(8, 3, 5), (3, 5, 0));
+        assert_eq!(bytes_of(4, 3, 4), (1, 3, 1), "第 3 到 6 个：第 1 到 3 个字节");
+        assert_eq!(bytes_of(4, 2, 2), (1, 1, 0));
+        assert_eq!(bytes_of(1, 9, 14), (1, 2, 1));
+        assert_eq!(bytes_of(1, 9, 0).1, 0);
+        for bpp in [1u16, 4, 8] {
+            for left in 0..20 {
+                for count in 1..20 {
+                    let (from, bytes, skip) = bytes_of(bpp, left, count);
+                    assert_eq!(place(bpp, left).0, from);
+                    assert_eq!(place(bpp, left + count - 1).0, from + bytes - 1);
+                    let whole: Vec<u8> = (0..40u8).map(|i| i.wrapping_mul(73) ^ 0x5a).collect();
+                    let part = &whole[from..from + bytes];
+                    for i in 0..count {
+                        assert_eq!(index_at(bpp, part, skip + i), index_at(bpp, &whole, left + i));
+                    }
+                }
+            }
+        }
+    }
+
+    /// 颜色少的、多的都和一个个找的答案一样：表里有几份一样的、不满 256 项的、空的也是
+    #[test]
+    fn a_matcher_answers_like_nearest() {
+        let mut seed = 99u32;
+        let mut next = || {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            seed
+        };
+        for size in [0usize, 1, 2, 16, 20, 200, 256, 300] {
+            // 几种颜色分量，免不了有一样的、一样近的
+            let table: Vec<u32> = (0..size).map(|_| next() & 0x00e0_e0e0).collect();
+            let mut matcher = Matcher::new(&table);
+            for i in 0..3000 {
+                let p = if i % 5 == 0 { table.get(i % 97).copied().unwrap_or(7) } else { next() >> (i % 9) };
+                assert_eq!(matcher.index(p), nearest(&table, p), "{size} 项的表找 {p:#x}");
+                assert_eq!(matcher.index(p), nearest(&table, p), "接着再问一回");
+            }
+            assert_eq!(matcher.many.is_some(), size <= Many::MOST, "找了这么多种，该换办法了");
+        }
+    }
+
+    /// 真 Windows 的 Window/dibdraw_mono_*
+    #[test]
+    fn mono_ink_stands_out_from_the_background() {
+        let (gray, green, white) = (0x80_8080, 0xff00, 0xff_ffff);
+        let usual = [0, white];
+        assert_eq!([0, white, gray, green].map(|p| mono_ink(&usual, p, white)), [0, 1, 0, 0], "灰的离白近，也落黑的");
+        assert_eq!([0, white, gray, green].map(|p| mono_ink(&usual, p, 0)), [0, 1, 1, 1]);
+        assert_eq!([0, white, gray, green].map(|p| mono_ink(&usual, p, green)), [0, 1, 1, 0], "底色自己落最近的");
+        let odd = [0xff_0000, 0xff];
+        assert_eq!([0xff_0000, 0xff, 0, white].map(|p| mono_ink(&odd, p, white)), [0, 1, 1, 0]);
+        assert_eq!([gray, 0, white].map(|p| mono_ink(&[gray, gray], p, white)), [0, 1, 0]);
+        assert_eq!(mono_ink(&[], 0, white), 1, "没有表的不崩");
+    }
+
     #[test]
     fn packs_by_masks() {
         let rgb565 = [0xf800, 0x07e0, 0x001f];
@@ -370,6 +526,13 @@ mod tests {
         assert_eq!(Info::parse(&header(5, 1, 8, BI_RGB, 0)).unwrap().colors, 256);
         assert_eq!(Info::parse(&header(5, 1, 8, BI_RGB, 16)).unwrap().colors, 16);
         assert_eq!(Info::parse(&header(5, 1, 16, BI_BITFIELDS, 0)).unwrap().table_offset(), 52);
+        // 像素紧接着颜色表的：下标的表一项 2 个字节、对齐到 4 个
+        let packed = |bpp, used| Info::parse(&header(8, 8, bpp, BI_RGB, used)).unwrap();
+        assert_eq!(
+            [packed(1, 0), packed(4, 3), packed(8, 0), packed(24, 0)].map(|i| i.bits_offset(true)),
+            [44, 48, 552, 40]
+        );
+        assert_eq!([packed(1, 0), packed(4, 3), packed(8, 0)].map(|i| i.bits_offset(false)), [48, 52, 1064]);
         assert_eq!(Info::parse(&header(5, 1, 24, BI_BITFIELDS, 0)), None);
         assert_eq!(Info::parse(&header(5, 1, 8, 1, 0)), None, "RLE 还没做");
         assert_eq!(Info::parse(&header(0, 1, 32, BI_RGB, 0)), None);

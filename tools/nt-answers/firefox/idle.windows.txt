@@ -1,0 +1,40 @@
+答 II/get 0 e=4321 step=2
+答 II/wait_message 0 e=4321 step=2
+答 II/msg_wait 0 e=4321 step=2
+答 II/msg_wait_0 0 1
+答 II/thread_get 0 e=4321 step=4
+答 II/peek 102 e=4321 step=3
+答 II/window_peek 102 e=4321 step=4
+答 II/thread_peek 0 1
+答 II/noyield 102 e=4321 step=3
+答 II/paint_waits 102 e=4321 step=4
+答 II/spin_fast 0 1
+答 II/spin_slow 0 1
+答 II/never 102 e=4321 step=3
+答 II/exit 0 e=4321 step=2
+答 II/exit_window 0 e=4321 step=3
+答 II/console ffffffff e=1471 step=0
+答 II/console_after ffffffff e=1471 step=1
+答 II/first 0 e=4321 step=2
+答 II/again 0 e=4321 step=2
+答 II/later 0 e=4321 step=3
+答 II/zero 102 e=4321 step=0
+答 II/timeout 102 e=4321 step=1
+答 II/after_timeout 0 e=4321 step=4
+答 II/dead ffffffff e=4321 step=1
+答 II/dead_idle ffffffff e=4321 step=2
+答 II/suspended 102 e=4321 step=0
+答 II/forever 0 e=4321 step=2
+答 II/rights_100000 ffffffff e=6
+答 II/rights_400 0 e=4321
+答 II/rights_1000 0 e=4321
+答 II/rights_1 ffffffff e=6
+答 II/thread_handle ffffffff e=6
+答 II/bad_handle ffffffff e=6
+答 II/null ffffffff e=6
+答 II/self ffffffff e=1471
+答 II/self_gui 102 e=4321
+答 II/sent 0 e=4321 step=4
+答 II/sent_count 1
+答 II/busy 0 e=4321 step=2
+答 II/apc 0 posted=0

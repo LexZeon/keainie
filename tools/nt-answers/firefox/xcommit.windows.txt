@@ -1,0 +1,15 @@
+答 XC/map 0
+答 XC/before 2000:0:10000 2000:0:10000
+答 XC/read_before 0
+答 XC/commit 1
+答 XC/after 1000:4:1000 1000:20:1000
+答 XC/read_after 1 1
+答 XC/run_there 1 42
+答 XC/commit_there 1 1000:20:2000
+答 XC/commit_there_seen 5 1000:4:2000 2000:0:3000
+答 XC/protect_there 1 20 1000:4:1000
+答 XC/named_before 2000:0:10000
+答 XC/named_after 1000:4:4000 1000:4:1000
+答 XC/named 10703
+答 XC/named_back 9 1000:4:1000
+答 XC/end ok

@@ -785,6 +785,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             client: at,
             owner,
             thread: Self::thread_id(),
+            desktop: self.desktop_id(),
             background: class.fields.background,
             extra: vec![0; class.fields.window_extra.clamp(0, base_nt::long::MOST_EXTRA as i32) as usize],
             normal: at,

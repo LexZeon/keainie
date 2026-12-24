@@ -7,6 +7,7 @@
 pub mod alert;
 pub mod apc;
 pub mod atom;
+pub mod attach;
 pub mod blend;
 pub mod caret;
 pub mod class;
@@ -30,6 +31,7 @@ pub mod gdi;
 pub mod handles;
 pub mod hook;
 pub mod hover;
+pub mod idle;
 pub mod image;
 pub mod info;
 pub mod input;
@@ -88,6 +90,7 @@ pub mod token;
 pub mod topology;
 pub mod tuning;
 pub mod uuids;
+pub mod view;
 pub mod wait;
 pub mod window;
 pub mod winstation;
@@ -236,6 +239,15 @@ impl Status {
     /// 对象没有安全描述符，设不了（STATUS_NO_SECURITY_ON_OBJECT，SM/bad_none）
     pub const NO_SECURITY_ON_OBJECT: Status = Status(0xC000_00D7);
     pub const NO_TOKEN: Status = Status(0xC000_007C);
+    /// 令牌这一边的（都是 [MS-ERREF] 2.3.1 里的名字）
+    pub const INVALID_OWNER: Status = Status(0xC000_005A);
+    pub const INVALID_PRIMARY_GROUP: Status = Status(0xC000_005B);
+    pub const CANT_DISABLE_MANDATORY: Status = Status(0xC000_005D);
+    pub const NO_SUCH_LOGON_SESSION: Status = Status(0xC000_005F);
+    pub const BAD_IMPERSONATION_LEVEL: Status = Status(0xC000_00A5);
+    pub const CANT_OPEN_ANONYMOUS: Status = Status(0xC000_00A6);
+    pub const BAD_TOKEN_TYPE: Status = Status(0xC000_00A8);
+    pub const INVALID_LABEL: Status = Status(0xC000_0446);
     pub const NOT_A_DIRECTORY: Status = Status(0xC000_0103);
     pub const INVALID_DEVICE_REQUEST: Status = Status(0xC000_0010);
     pub const FILE_IS_A_DIRECTORY: Status = Status(0xC000_00BA);
@@ -249,6 +261,7 @@ impl Status {
     /// 管道的实例都有人连着了，不能再打开另一端
     pub const PIPE_NOT_AVAILABLE: Status = Status(0xC000_00AC);
     /// 管道还没人连上
+    pub const PIPE_EMPTY: Status = Status(0xC000_00D9);
     pub const PIPE_LISTENING: Status = Status(0xC000_00B3);
     /// 管道的另一端关了
     pub const PIPE_BROKEN: Status = Status(0xC000_014B);

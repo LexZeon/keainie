@@ -10,6 +10,7 @@ use super::*;
 const ERROR_INVALID_WINDOW_HANDLE: u32 = 1400;
 const ERROR_INVALID_DWP_HANDLE: u32 = 1405;
 const ERROR_INVALID_PARAMETER: u32 = 87;
+pub(super) const ERROR_INVALID_FLAGS: u32 = 1004;
 
 impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 窗口在：答完整的句柄。不在的设 1400 答 Err(Status(0))。别的线程的窗口一样摆，消息由 [`Calls::ask`] 送过去
@@ -53,7 +54,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     /// `NtUserDeferWindowPosAndBand(句柄, 窗口, 放在谁后面, x, y, 宽, 高, 标志, 0, 0)`：攒一条，答同一个句柄。
-    /// 句柄不对设 1405 答 0；窗口不在设 1400 答 0，攒下的那一份留着，照样能 End（真 Windows 的 `Window/layout_defer_bad_window`）
+    /// 句柄不对设 1405 答 0；窗口不在设 1400 答 0，攒下的那一份留着，照样能 End（真 Windows 的 `Window/layout_defer_bad_window`）。
+    /// 标志 SetWindowPos 不收的 1004，只有 SetWindowPos 收的 87（`Window/out_bits`）
     pub(super) fn defer_window_pos(&self, a: &Arguments) -> Status {
         let handle = a.get(0) as u32;
         let full = match self.real_window(a.get(1)) {
@@ -70,6 +72,17 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             cy: int(6),
             flags: a.get(7) as u32,
         };
+        let bad = if pos.flags & !base_nt::window::SWP_ACCEPTED != 0 {
+            ERROR_INVALID_FLAGS
+        } else if pos.flags & base_nt::window::SWP_NOT_DEFERRED != 0 {
+            ERROR_INVALID_PARAMETER
+        } else {
+            0
+        };
+        if bad != 0 {
+            self.set_last_error(bad);
+            return Status(0);
+        }
         if !self.deferred.lock().unwrap_or_else(std::sync::PoisonError::into_inner).add(handle, pos) {
             self.set_last_error(ERROR_INVALID_DWP_HANDLE);
             return Status(0);
@@ -121,8 +134,18 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             self.set_last_error(ERROR_INVALID_PARAMETER);
             return Status(0);
         }
+        // 别的线程的窗口藏着的，父窗口当场就换好，不等那条线程（真 Windows 2025 的 `Window/out_parent_gone_hidden`：它忙着的时候新父窗口
+        // 没了，这个窗口跟着没）；剩下的摆一下、发消息还是请它做
+        let far = self.windows.with(u64::from(full), |w| w.thread != Self::thread_id() && w.style & WS_VISIBLE == 0);
+        if far == Some(true) {
+            if let Some(old) = self.windows.set_parent(u64::from(full), parent) {
+                self.join_input(full);
+                self.by_owner(full, base_nt::letter::Act::Parented(old));
+                return Status(if old == 0 { DESKTOP } else { old });
+            }
+        }
         let done = self.by_owner(full, base_nt::letter::Act::Parent(parent));
-        let old = done.or_else(|| self.change_parent(full, parent, false)).unwrap_or(0);
+        let old = done.or_else(|| self.change_parent(full, parent, Asker::Me)).unwrap_or(0);
         if old == 0 && self.windows.full(full.into()).is_some() {
             // 轮到它换的时候新父窗口已经没了、成了它自己的子孙：真 Windows 2025 答 0、错误码 87，窗口照旧
             self.set_last_error(ERROR_INVALID_PARAMETER);
@@ -130,43 +153,56 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         Status(old)
     }
 
-    /// [`Calls::set_parent`] 做的事，在窗口自己的线程上；答旧的父窗口，换不成答 0。`outside`：是别的线程请它换的
-    /// （[`Placing::outside`]）
-    pub(super) fn change_parent(&self, full: u32, parent: u32, outside: bool) -> Option<u32> {
+    /// [`Calls::set_parent`] 做的事，在窗口自己的线程上；答旧的父窗口，换不成答 0
+    pub(super) fn change_parent(&self, full: u32, parent: u32, asker: Asker) -> Option<u32> {
         use base_nt::window::*;
         let hwnd = u64::from(full);
-        let (style, old_parent, window) = self.windows.with(hwnd, |w| (w.style, w.parent, w.window))?;
+        let (style, old_parent) = self.windows.with(hwnd, |w| (w.style, w.parent))?;
         let visible = style & WS_VISIBLE != 0;
         if visible {
-            self.show_here(full, style, SW_HIDE, outside);
+            self.show_here(full, style, SW_HIDE, asker);
         }
+        let changed = self.windows.set_parent(hwnd, parent).is_some();
+        if !changed {
+            if visible {
+                self.show_here(full, self.windows.with(hwnd, |w| w.style)?, SW_SHOW, asker);
+            }
+            return Some(0);
+        }
+        self.join_input(full);
+        self.move_in(full, old_parent, asker);
+        if visible {
+            if let Some(style) = self.windows.with(hwnd, |w| w.style) {
+                self.show_here(full, style, SW_SHOW, asker);
+            }
+        }
+        Some(if old_parent == 0 { DESKTOP } else { old_parent })
+    }
+
+    /// 父窗口已经从 `old_parent` 换好了：照原来相对父窗口的位置摆进新父窗口，Mac 那一半跟着
+    pub(super) fn move_in(&self, full: u32, old_parent: u32, asker: Asker) {
+        use base_nt::window::*;
+        let hwnd = u64::from(full);
+        let Some((window, parent)) = self.windows.with(hwnd, |w| (w.window, w.parent)) else { return };
         let origin = |p: u32| match p {
             0 => Some((0, 0)),
             p => self.windows.with(u64::from(p), |w| (w.client.left, w.client.top)),
         };
         let (x, y) =
             origin(old_parent).map_or((window.left, window.top), |(ox, oy)| (window.left - ox, window.top - oy));
-        let changed = self.windows.set_parent(hwnd, parent).is_some();
-        if !changed {
-            if visible {
-                self.show_here(full, self.windows.with(hwnd, |w| w.style)?, SW_SHOW, outside);
-            }
-            return Some(0);
+        let after = self.top_for(full);
+        if after != HWND_TOP {
+            self.windows.put(Move { hwnd: full, after, topmost: None, stay: false });
         }
         // 顶层的换成子窗口：Mac 那一半拿掉；换到桌面上的看得见时 [`Calls::place`] 再建
         if parent != 0 {
             let mac = self.cocoa.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(&full);
             drop(mac);
         }
-        // 照原来相对父窗口的位置摆进新父窗口（x、y 从新父窗口的客户区算），边框重算（真 Windows 的 `Window/layout_parent`：
-        // WM_WINDOWPOSCHANGING 的标志是 0025；别的线程来换的是 0005，`xact_set_parent`）
-        let flags = SWP_NOSIZE | SWP_NOZORDER | if outside { 0 } else { SWP_FRAMECHANGED };
-        self.place_as(&[WindowPos { hwnd, after: 0, x, y, cx: 0, cy: 0, flags }], None, !outside, outside);
-        if visible {
-            if let Some(style) = self.windows.with(hwnd, |w| w.style) {
-                self.show_here(full, style, SW_SHOW, outside);
-            }
-        }
-        Some(if old_parent == 0 { DESKTOP } else { old_parent })
+        // 照原来相对父窗口的位置摆进新父窗口（x、y 从新父窗口的客户区算）；边框跟着显示器的 DPI 画的程序重算边框，别的不算
+        // （[`base_nt::monitor::scales_frames`]，谁来换的都一样：真 Windows 的 `Window/layout_parent`、`xact_set_parent`、`out_reparent_plain`）
+        let framed = base_nt::monitor::scales_frames(self.dpi_context.load(Ordering::Relaxed));
+        let flags = SWP_NOSIZE | SWP_NOZORDER | if framed { SWP_FRAMECHANGED } else { 0 };
+        self.place_as(&[WindowPos { hwnd, after: 0, x, y, cx: 0, cy: 0, flags }], None, true, asker);
     }
 }

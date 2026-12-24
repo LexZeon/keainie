@@ -114,7 +114,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let width: i32 = widths.iter().sum();
         let sized = *chosen.sized();
         let Some(ink) = Ink::new(&chosen, &laid, &widths, width) else { return width };
-        let fore = pixel(color);
+        let (fore, smooth) = (pixel(color), self.has_grays(dc));
         // 下划线在基线下一行，从那个字的左边到右边
         let line = underline.and_then(|i| {
             let start: i32 = widths.get(..i)?.iter().sum();
@@ -126,9 +126,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             })
         });
         self.plot_on(dc, ink.bounds(x, y), 0xf0, |plot: &mut Plot| {
-            if let Some(mask) = ink.mask(&visible_from(plot, x, y), true) {
+            if let Some(mask) = ink.mask(&visible_from(plot, x, y), smooth) {
                 for (i, row) in mask.alpha.chunks_exact(mask.width).enumerate() {
                     for (j, &cover) in row.iter().enumerate() {
+                        let cover = covered(cover, smooth);
                         plot.cover(x + mask.left + j as i32, y + mask.top + i as i32, fore, cover);
                     }
                 }
@@ -138,6 +139,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             }
         });
         width
+    }
+
+    /// DC 画的地方存得下字边上的中间色：有颜色表的（1、4、8 位的 DIB section）存不下，字要多好的质量都不抗锯齿（真 Windows 的
+    /// `Window/dibdraw_text_*`：只有字的颜色和底色那两号）
+    fn has_grays(&self, dc: &Dc) -> bool {
+        !matches!(self.base_pixels(dc), Some((Target::Dib(dib), ..)) if dib.has_table())
     }
 
     /// DC 选着的字体在 Mac 上是哪个
@@ -325,7 +332,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let fore = pixel(self.attr_color(&dc, dc_attr::TEXT_COLOR));
         let opaque = self.attr_word(&dc, dc_attr::BACKGROUND_MODE) == OPAQUE;
 
-        let smooth = chosen.main.sized.ppem > 0 && lf_quality(&self.object_of(dc.font)) != text::NONANTIALIASED_QUALITY;
+        let smooth = chosen.main.sized.ppem > 0
+            && lf_quality(&self.object_of(dc.font)) != text::NONANTIALIASED_QUALITY
+            && self.has_grays(&dc);
         let ink = Ink::new(&chosen, &laid, &widths, width);
 
         let mut bounds = cell;
@@ -357,13 +366,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             if let Some(m) = ink.as_ref().and_then(|ink| ink.mask(&visible_from(plot, left, top), smooth)) {
                 for (i, row) in m.alpha.chunks_exact(m.width).enumerate() {
                     for (j, &cover) in row.iter().enumerate() {
-                        let cover = if smooth {
-                            cover
-                        } else if cover >= 128 {
-                            255
-                        } else {
-                            0
-                        };
+                        let cover = covered(cover, smooth);
                         plot.cover(left + m.left + j as i32, top + m.top + i as i32, fore, cover);
                     }
                 }
@@ -382,6 +385,15 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             }
         });
         Status(1)
+    }
+}
+
+/// 字的一点盖住多少：不抗锯齿的过了一半算整个，不到一半算没有
+fn covered(cover: u8, smooth: bool) -> u8 {
+    match (smooth, cover) {
+        (true, cover) => cover,
+        (false, 128..) => 255,
+        (false, _) => 0,
     }
 }
 

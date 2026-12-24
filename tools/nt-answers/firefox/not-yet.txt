@@ -2,7 +2,6 @@
 XM/read_past 后面接着完全空闲的内存时真 Windows 给前面能读的那一页，我们整块不给（接着只预留的两边都不给）
 XM/read_past_w32 同上
 XM/flush_map 别的进程里没有文件的映射，真 Windows 答 C0000088，我们答成功
-XM/mapped_name NtQueryVirtualMemory 第 2 类还没做
 XW/get_dc 画别的进程的窗口还没做
 XW/registered 注册的消息、剪贴板格式、全局原子每个进程各一张表，号对不上（投递、发过去的时候照名字换）
 XW/format 同上
@@ -11,3 +10,24 @@ XW/create_inside 在别的进程的窗口里建子窗口还没做
 XW/inside_rect 同上
 XW/set_parent 同上
 XW/parent_set_texts 借来的 user32 的 SetWindowText 对别的进程的窗口也发 WM_SETTEXT，真 Windows 不发、直接改字
+XS/sd_station 借来的 user32 的 GetUserObjectSecurity 是空壳，答一个空的描述符，不来问底座（底座这边对的，见 DS/station_kernel）
+XS/sd_desktop 同上
+XS/sd_given 同上；借来的 CreateDesktopW 也不把程序给的描述符交过来
+XS/sd_set 同上，SetUserObjectSecurity 也是空壳
+XS/sd_station_given 同 XS/sd_station
+DS/own 同 XS/sd_station（GetSecurityInfo 的 SE_WINDOW_OBJECT 走它）
+DS/station_window 同上
+DS/station_after 同上
+DS/station_no_read 同上
+DS/station_default 同上
+DS/desktop_window 同上
+DS/desktop_after 同上
+DS/desktop_label_is 同上
+DS/desktop_kernel 借来的 CreateDesktopW 不把程序给的描述符交过来，桌面用的是默认的
+XS/desktops_fresh 一个名字都没有时，借来的 user32 总要设错误码，真 Windows 不动它
+XS/desktops_named 同上
+XS/desktops_null 借来的 EnumDesktops(NULL) 换成进程的窗口站再问，真 Windows 列的是窗口站的名字
+DS/title_a0 代码页还没做：不是 ASCII 的字节换不过来
+DS/title_a1 同上
+XC/run_there 在别的进程里开线程（NtCreateThreadEx 给别的进程）还没做
+LO/start2 借来的 ntdll 映射一个就接一个的导入，真 Windows 全映射完才接

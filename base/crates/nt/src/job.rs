@@ -82,6 +82,8 @@ pub type Tie = Box<dyn Fn(bool) + Send + Sync>;
 struct Member<P> {
     process: Arc<P>,
     tie: Tie,
+    /// 作业被结束时它在里面：数个数、列单子时马上不算了（PL/job_ended 的 at_once、active），真走掉以前作业不收新的
+    ended: bool,
 }
 
 /// 设的限额：JOBOBJECT_BASIC_LIMIT_INFORMATION 后面跟着扩展的几个，照程序给的原样留着
@@ -142,7 +144,8 @@ impl<P: Process> Job<P> {
     }
 
     /// 把进程放进来。已经结束的 C0000022（JB/assign_exited）；已经在里面的算成功、不多数（JB/assign_again）；
-    /// 超过个数上限的 C0000044，它自己接着跑（JB/limit_second、_alive）
+    /// 超过个数上限的 C0000044，它自己接着跑（JB/limit_second、_alive）。作业刚被结束、里面的还没走完的 C000010A，
+    /// 走完了又收（PL/job_ended_just_now、job_ended_takes_new）：里面的正在开的子进程就是这样进不来的
     pub fn assign(&self, process: Arc<P>) -> Result<(), Status> {
         let id = process.id();
         let inside = |state: &State<P>| state.members.iter().any(|m| m.process.id() == id);
@@ -152,18 +155,27 @@ impl<P: Process> Job<P> {
         if inside(&self.state()) {
             return Ok(());
         }
-        // 告诉那边时不拿着锁
-        let tie = process.join_job(self.serial)?;
+        // 告诉那边时不拿着锁。要不要跟着结束一起说：答完再补一条的话，这个进程正好夹在中间没了，那边就不知道要跟着（PL/job_owner_exits）
+        let together = self.state().flags() & LIMIT_KILL_ON_JOB_CLOSE != 0;
+        let tie = process.join_job(self.serial, together)?;
         let mut state = self.state();
-        if inside(&state) {
-            return Ok(());
-        }
         let limit = number(&state.limits, 40);
-        if state.flags() & LIMIT_ACTIVE_PROCESS != 0 && state.members.len() >= limit as usize {
-            return Err(Status::QUOTA_EXCEEDED);
+        // 和放进来在同一把锁里看：不会夹在 [`Job::terminate`] 抄名单的后面
+        let ending = state.members.iter().any(|m| m.ended && m.process.exit_code().is_none());
+        let full = state.flags() & LIMIT_ACTIVE_PROCESS != 0 && state.staying().count() >= limit as usize;
+        let refused = match () {
+            _ if inside(&state) => Some(Ok(())),
+            _ if ending => Some(Err(Status::PROCESS_IS_TERMINATING)),
+            _ if full => Some(Err(Status::QUOTA_EXCEEDED)),
+            _ => None,
+        };
+        if let Some(answer) = refused {
+            // 这一次不算：丢掉 `tie` 是断开，先收回「跟着结束」（PL/job_full）
+            tie(false);
+            return answer;
         }
         tie(state.flags() & LIMIT_KILL_ON_JOB_CLOSE != 0);
-        state.members.push(Member { process, tie });
+        state.members.push(Member { process, tie, ended: false });
         state.total += 1;
         state.tell(NEW_PROCESS, id);
         Ok(())
@@ -215,7 +227,11 @@ impl<P: Process> Job<P> {
 
     /// 里面的都结束，退出码是 `code`（JB/terminate_code）。这个进程自己也在里面的，最后结束，不再回来
     pub fn terminate(&self, code: u32) {
-        let mut all: Vec<Arc<P>> = self.state().members.iter().map(|m| Arc::clone(&m.process)).collect();
+        let note = |member: &mut Member<P>| {
+            member.ended = true;
+            Arc::clone(&member.process)
+        };
+        let mut all: Vec<Arc<P>> = self.state().members.iter_mut().map(note).collect();
         all.sort_by_key(|process| process.is_this_process());
         for process in all {
             // 正好自己结束了的不管
@@ -242,8 +258,8 @@ impl<P: Process> Job<P> {
                     return Err(Status::INFO_LENGTH_MISMATCH);
                 }
                 let room = (length as usize - 8) / 8;
-                let ids: Vec<u64> = state.members.iter().take(room).map(|m| m.process.id().into()).collect();
-                let mut out = (state.members.len() as u32).to_le_bytes().to_vec();
+                let ids: Vec<u64> = state.staying().take(room).map(|m| m.process.id().into()).collect();
+                let mut out = (state.staying().count() as u32).to_le_bytes().to_vec();
                 out.extend((ids.len() as u32).to_le_bytes());
                 out.extend(ids.iter().flat_map(|id| id.to_le_bytes()));
                 out
@@ -256,7 +272,7 @@ impl<P: Process> Job<P> {
 
     /// 查进程号的单子时放不下全部
     pub fn list_is_short(&self, class: u32, length: u32) -> bool {
-        class == PROCESS_LIST && (length as usize - 8) / 8 < self.state().members.len()
+        class == PROCESS_LIST && (length as usize - 8) / 8 < self.state().staying().count()
     }
 
     /// 设一类（完成端口的是 [`Job::set_port`]）。`Ok` 里是只记着、不照着办的限额
@@ -338,6 +354,10 @@ impl<P: Process> State<P> {
     fn flags(&self) -> u32 {
         number(&self.limits, 16)
     }
+    /// 里面的，作业被结束时在的不算了
+    fn staying(&self) -> impl Iterator<Item = &Member<P>> {
+        self.members.iter().filter(|member| !member.ended)
+    }
     /// 文档「JOBOBJECT_ASSOCIATE_COMPLETION_PORT」：键是程序给的，传了多少字节那一格是哪种，OVERLAPPED 那一格是进程号
     fn tell(&self, what: u32, id: u32) {
         if let Some((port, key)) = &self.port {
@@ -352,7 +372,7 @@ impl<P: Process> State<P> {
             used.user += times.user;
         }
         let times = [used.user, used.kernel, used.user, used.kernel];
-        let counts = [0, self.total, self.members.len() as u32, 0];
+        let counts = [0, self.total, self.staying().count() as u32, 0];
         let mut out: Vec<u8> = times.iter().flat_map(|t| t.to_le_bytes()).collect();
         out.extend(counts.iter().flat_map(|c| c.to_le_bytes()));
         out
@@ -391,14 +411,19 @@ mod tests {
     use std::sync::atomic::{AtomicBool, AtomicU32};
 
     /// 假进程：号、退出码、那边听到的「跟着结束」
+    #[derive(Default)]
     struct Fake {
         id: u32,
         code: Mutex<Option<u32>>,
+        /// 叫它结束，要过一会儿才走
+        slow: bool,
         kill: Arc<AtomicBool>,
+        /// 进来的那一下就听到的
+        told: AtomicBool,
         joined: AtomicU32,
     }
     fn fake(id: u32) -> Arc<Fake> {
-        Arc::new(Fake { id, code: Mutex::new(None), kill: Arc::default(), joined: AtomicU32::new(0) })
+        Arc::new(Fake { id, ..Fake::default() })
     }
     impl Process for Fake {
         fn is_this_process(&self) -> bool {
@@ -411,15 +436,19 @@ mod tests {
             *self.code.lock().unwrap()
         }
         fn end(&self, code: u32) -> Result<(), Status> {
-            self.code.lock().unwrap().get_or_insert(code);
+            if !self.slow {
+                self.code.lock().unwrap().get_or_insert(code);
+            }
             Ok(())
         }
         fn times(&self) -> Option<Times> {
             Some(Times { kernel: 1, user: 10, ..Times::default() })
         }
-        fn join_job(&self, _: u64) -> Result<Tie, Status> {
+        fn join_job(&self, _: u64, together: bool) -> Result<Tie, Status> {
             self.joined.fetch_add(1, Ordering::Relaxed);
             let kill = Arc::clone(&self.kill);
+            kill.store(together, Ordering::Relaxed);
+            self.told.store(together, Ordering::Relaxed);
             Ok(Box::new(move |on| kill.store(on, Ordering::Relaxed)))
         }
     }
@@ -481,6 +510,44 @@ mod tests {
         job.set(EXTENDED_LIMITS, &extended(LIMIT_SILENT_BREAKAWAY_OK, 0)).unwrap();
         job.admit(fake(12), false).unwrap();
         assert_eq!(counts(job).0, 2);
+    }
+
+    /// PL/job_ended、job_ended_just_now、job_ended_takes_new：结束作业的时候里面的正在开子进程，新开的进不来；
+    /// 名单马上就空了，等里面的都走掉，放新的照样行
+    #[test]
+    fn nothing_slips_into_a_job_that_is_being_ended() {
+        let held = Held::<Fake>::new();
+        let job = &held.job;
+        job.set(EXTENDED_LIMITS, &extended(LIMIT_KILL_ON_JOB_CLOSE, 0)).unwrap();
+        let (quick, slow) = (fake(4), Arc::new(Fake { id: 8, slow: true, ..Fake::default() }));
+        job.assign(Arc::clone(&quick)).unwrap();
+        job.assign(Arc::clone(&slow)).unwrap();
+        job.terminate(9);
+        assert_eq!((quick.exit_code(), slow.exit_code()), (Some(9), None));
+        assert_eq!(counts(job), (2, 0, vec![0; 8]));
+        assert!(!job.list_is_short(PROCESS_LIST, 16));
+        let late = fake(12);
+        assert_eq!(job.admit(Arc::clone(&late), false), Err(Status::PROCESS_IS_TERMINATING));
+        assert_eq!(job.assign(Arc::clone(&late)), Err(Status::PROCESS_IS_TERMINATING));
+        assert_eq!((late.exit_code(), late.kill.load(Ordering::Relaxed)), (None, false), "它自己接着跑");
+        slow.code.lock().unwrap().get_or_insert(9);
+        job.assign(Arc::clone(&late)).unwrap();
+        assert!(job.settle());
+        assert_eq!((late.exit_code(), counts(job).1), (None, 1));
+    }
+
+    /// PL/job_owner_exits：进来的那一下就知道要跟着结束。PL/job_full：满了没进来的，不跟着
+    #[test]
+    fn a_newcomer_knows_at_once_whether_to_end_together() {
+        let held = Held::<Fake>::new();
+        held.job.set(EXTENDED_LIMITS, &extended(LIMIT_KILL_ON_JOB_CLOSE | LIMIT_ACTIVE_PROCESS, 1)).unwrap();
+        let (one, two) = (fake(4), fake(8));
+        held.job.assign(Arc::clone(&one)).unwrap();
+        assert!(one.told.load(Ordering::Relaxed) && one.kill.load(Ordering::Relaxed));
+        assert_eq!(held.job.assign(Arc::clone(&two)), Err(Status::QUOTA_EXCEEDED));
+        assert!(!two.kill.load(Ordering::Relaxed), "没进来的收回了");
+        drop(held);
+        assert_eq!((one.exit_code(), two.exit_code()), (Some(0), None));
     }
 
     /// JB/close_plain、close_last、terminate_code

@@ -320,6 +320,9 @@ impl<H: Host> Default for Names<H> {
             ("\\Sessions\\0".to_string(), false, None),
             (format!("\\Sessions\\{SESSION}"), false, None),
             (session.clone(), true, Some(2)),
+            // 借来的 user32 建窗口站、桌面时先打开它当根目录；里面的东西另外记（[`crate::winstation`]）
+            (format!("\\Sessions\\{SESSION}\\Windows"), false, None),
+            (format!("\\Sessions\\{SESSION}\\Windows\\WindowStations"), false, None),
             ("\\GLOBAL??".to_string(), false, None),
         ];
         for (path, open_to_programs, shared) in directories {
@@ -567,6 +570,8 @@ impl<H: Host> Names<H> {
             SharedKind::Semaphore => Object::Semaphore(Arc::new(Semaphore::shared(record))),
             SharedKind::Mutant => Object::Mutant(Mutant::shared(record)),
             SharedKind::Section => Object::Section(Arc::new(Section::shared(record, create)?)),
+            // 在自己的目录里，不会在这里找到（[`crate::winstation`]）
+            SharedKind::WindowStation | SharedKind::Desktop => return None,
         };
         let hold = Arc::new(NameHold::shared(record.holder.clone()));
         let held = Held::temporary(&object, &hold).expect("共用的几种都能有名字");

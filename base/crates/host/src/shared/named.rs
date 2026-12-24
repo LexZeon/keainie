@@ -360,6 +360,16 @@ impl Shelf for Named {
         }
         found
     }
+    fn names(&self, directory: u8) -> Vec<Vec<u16>> {
+        self.shared.locked(|| {
+            let live = |r: usize| {
+                let head = self.shared.named(r, HEAD).load(Ordering::Acquire);
+                (head != 0 && (head >> 8 & 0xff) as u8 == directory && self.shared.any_alive(r, HOLDERS))
+                    .then(|| self.shared.name_of(r, (head >> 16 & 0xffff) as usize))
+            };
+            (0..NAMED).filter_map(live).collect()
+        })
+    }
     fn nameless(&'static self, fresh: Fresh) -> Option<Record> {
         // 名字是空的、目录号没人用；空名字在 `create` 里会找到上一个没名字的，所以自己占一项
         let slot = self.shared.slot()?;

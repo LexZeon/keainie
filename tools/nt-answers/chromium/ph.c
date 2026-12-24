@@ -172,5 +172,46 @@ int main(void)
       /* 很大的占位 */
       p = NULL; s = al(&p, (SIZE_T)1 << 40, MEM_RESERVE | MEM_RESERVE_PLACEHOLDER, PAGE_NOACCESS); say("reserve_1t", s, NULL); if (!s) fr(p, 0, MEM_RELEASE);
     }
+
+    /* 只有下限的：成不成、是不是不低于下限。具体给哪里不比：Mac 进程里 63 GB 到 448 GB 放不了东西 */
+    { REQ r = { NULL, NULL, 0 }; EXT e; int i, j, bad = 0;
+      static const struct { const char *id; ULONG_PTR low; } t[] = { { "8g", 0x200000000 }, { "63g", 0xfc0000000 }, { "64g", 0x1000000000 },
+        { "128g", 0x2000000000 }, { "384g", 0x6000000000 }, { "16t", 0x100000000000 } };
+      static const struct { const char *id; SIZE_T size; } z[] = { { "64k", 0x10000 }, { "1m", 0x100000 }, { "64m", 0x4000000 }, { "1g", 0x40000000 } };
+      e.type = 1; e.value = (DWORD64)&r;
+      for (i = 0; i < 6; i++) {
+        PVOID views[3] = { NULL, NULL, NULL };
+        r.low = (void *)t[i].low;
+        for (j = 0; j < 4; j++) {
+          at = NULL; n = z[j].size; s = pAlloc(CUR, &at, &n, MEM_RESERVE, PAGE_READWRITE, &e, 1);
+          printf("PH/req_low_%s_%s %08lX above=%d\n", t[i].id, z[j].id, (unsigned long)s, (ULONG_PTR)at >= t[i].low); if (!s) fr(at, 0, MEM_RELEASE);
+        }
+        /* 视图连要三个：都成、不重叠；都取消以后，查着是空的都要得到 */
+        for (j = 0; j < 3; j++) {
+          off.QuadPart = 0; n = 0; s = pMap(sec, CUR, &views[j], &off, &n, 0, PAGE_READWRITE, &e, 1);
+          printf("PH/map_req_low_%s_%d %08lX above=%d\n", t[i].id, j, (unsigned long)s, (ULONG_PTR)views[j] >= t[i].low);
+        }
+        for (j = 0; j < 3; j++) if (views[j]) pUnmap(CUR, views[j], 0);
+        for (j = 0; j < 12; j++) {
+          MEMORY_BASIC_INFORMATION m; char *want = (views[0] ? (char *)views[0] : (char *)t[i].low) + j * 0x10000;
+          if (!VirtualQuery(want, &m, sizeof m) || m.State != MEM_FREE) continue;
+          a = want; if (al(&a, 0x10000, MEM_RESERVE, PAGE_READWRITE)) bad++; else fr(a, 0, MEM_RELEASE);
+        }
+        printf("PH/map_req_low_%s_free_but_refused %d\n", t[i].id, bad);
+      }
+    }
+    /* 低 8 GB 都占满，只有上限的（16 GB 以下）往上放 */
+    { REQ r = { NULL, (void *)0x1ffffffff, 0 }; EXT e; SIZE_T size1;
+      NTS (WINAPI *map)(HANDLE, HANDLE, PVOID *, ULONG_PTR, SIZE_T, LARGE_INTEGER *, SIZE_T *, DWORD, ULONG, ULONG) = (void *)GetProcAddress(nt, "NtMapViewOfSection");
+      e.type = 1; e.value = (DWORD64)&r;
+      for (size1 = 0x40000000; size1 >= 0x10000; size1 >>= 1) do { at = NULL; n = size1; } while (!pAlloc(CUR, &at, &n, MEM_RESERVE, PAGE_NOACCESS, &e, 1));
+      at = NULL; n = 0; off.QuadPart = 0; s = map(sec, CUR, &at, 0x3ffffffff, 0, &off, &n, 1, 0, PAGE_READWRITE);
+      printf("PH/full_low_map_zero_bits %08lX in=%d\n", (unsigned long)s, (ULONG_PTR)at >= 0x200000000 && (ULONG_PTR)at + n <= 0x400000000);
+      r.high = (void *)0x3ffffffff;
+      at = NULL; n = 0; off.QuadPart = 0; s = pMap(sec, CUR, &at, &off, &n, 0, PAGE_READWRITE, &e, 1);
+      printf("PH/full_low_map_highest %08lX in=%d\n", (unsigned long)s, (ULONG_PTR)at >= 0x200000000 && (ULONG_PTR)at + n <= 0x400000000);
+      at = NULL; n = 0x100000; s = pAlloc(CUR, &at, &n, MEM_RESERVE, PAGE_READWRITE, &e, 1);
+      printf("PH/full_low_alloc_highest %08lX in=%d\n", (unsigned long)s, (ULONG_PTR)at >= 0x200000000 && (ULONG_PTR)at + n <= 0x400000000);
+    }
     return 0;
 }

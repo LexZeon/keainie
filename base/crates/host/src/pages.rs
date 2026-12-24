@@ -9,7 +9,7 @@ use std::ops::Range;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::OpenOptionsExt;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
 /// 这个 Mac 进程的内存。
 #[derive(Debug, Clone)]
@@ -108,6 +108,24 @@ impl section::Source for MacSource {
         Some(source)
     }
 
+    fn usual_place(identity: &[i64; 7], size: u64) -> Option<u64> {
+        crate::homes::place(identity, size)
+    }
+
+    /// 放在同一个文件里、内存后面隔开的几页上：拿着这个文件的进程都映射得到。文件不够长的先变长，几个进程一起变也是一样长
+    fn marks(&self, size: u64, words: usize) -> Option<section::Marks> {
+        let (at, length) = (size.next_multiple_of(MARKS_ALIGNED), words * size_of::<AtomicU64>());
+        if (self.stat().ok()?.st_size as u64) < at + length as u64 {
+            section::Source::grow(self, at + length as u64).ok()?;
+        }
+        let both = libc::PROT_READ | libc::PROT_WRITE;
+        // 安全：系统另外挑一个地方；文件够长，偏移是 Mac 页的整数倍。还不还由 [`SharedWords`] 管
+        let words_at = unsafe {
+            libc::mmap(std::ptr::null_mut(), length, both, libc::MAP_SHARED, self.0.as_raw_fd(), at as libc::off_t)
+        };
+        (words_at != libc::MAP_FAILED).then(|| Box::new(SharedWords { at: words_at.cast(), words }) as section::Marks)
+    }
+
     fn file(file: &MacFile) -> Result<MacSource, Status> {
         // 安全：file 还开着
         let fd = unsafe { libc::fcntl(file.as_raw_fd(), libc::F_DUPFD_CLOEXEC, 0) };
@@ -189,6 +207,31 @@ impl section::Source for MacSource {
     }
 }
 
+/// Mac 的页，Apple 芯片上是 16 KB
+const MARKS_ALIGNED: u64 = 0x4000;
+
+/// 几个进程一起看的一片字（[`section::Source::marks`]），用完还给 Mac
+struct SharedWords {
+    at: *mut AtomicU64,
+    words: usize,
+}
+// 安全：里面只有原子的字，哪条线程都能碰
+unsafe impl Send for SharedWords {}
+unsafe impl Sync for SharedWords {}
+impl std::ops::Deref for SharedWords {
+    type Target = [AtomicU64];
+    fn deref(&self) -> &[AtomicU64] {
+        // 安全：映射着 `words` 个字，丢掉以前一直在；文件只会变长
+        unsafe { std::slice::from_raw_parts(self.at, self.words) }
+    }
+}
+impl Drop for SharedWords {
+    fn drop(&mut self) {
+        // 安全：自己映射的，没有别人还指着
+        unsafe { libc::munmap(self.at.cast(), self.words * size_of::<AtomicU64>()) };
+    }
+}
+
 impl MacSource {
     /// 别的进程交过来的共享内存、文件（[`crate::peer`]）。是文件的（`file`）照样记着它有映射（[`crate::files::mapped_begin`]）
     pub fn handed_over(fd: OwnedFd, file: bool) -> Result<MacSource, Status> {
@@ -234,7 +277,20 @@ extern "C" {
         most: *mut libc::c_int,
         inherit: libc::c_uint,
     ) -> libc::c_int;
+    /// <mach/mach_vm.h>：`at` 所在的、没有就是它后面头一段有人用着的，从哪里起、多大
+    fn mach_vm_region(
+        target: Port,
+        at: *mut u64,
+        size: *mut u64,
+        flavor: libc::c_int,
+        info: *mut libc::c_int,
+        count: *mut libc::c_uint,
+        object: *mut Port,
+    ) -> libc::c_int;
 }
+/// <mach/vm_region.h>：最省事的那一种，和它写回来几个 int
+const VM_REGION_BASIC_INFO_64: libc::c_int = 9;
+const VM_REGION_BASIC_INFO_COUNT_64: usize = 9;
 /// <mach/vm_statistics.h>、<mach/vm_inherit.h>
 const VM_FLAGS_OVERWRITE: libc::c_int = 0x4000;
 const VM_INHERIT_NONE: libc::c_uint = 2;
@@ -279,6 +335,18 @@ impl Pages for MacPages {
             }
         }
         Some(start)
+    }
+
+    fn taken_until(&self, range: &Range<u64>) -> Option<u64> {
+        let (mut at, mut size, mut object) = (range.start, 0, 0);
+        let mut info = [0; VM_REGION_BASIC_INFO_COUNT_64];
+        let mut count = info.len() as libc::c_uint;
+        // 安全：只问自己这个进程，写回来的都是这里的地方，info 有 count 个 int
+        let failed = unsafe {
+            let (me, info) = (mach_task_self_, info.as_mut_ptr());
+            mach_vm_region(me, &mut at, &mut size, VM_REGION_BASIC_INFO_64, info, &mut count, &mut object)
+        };
+        (failed == 0 && at < range.end).then(|| at.saturating_add(size))
     }
 
     fn release(&self, at: u64, size: u64) {
@@ -414,6 +482,26 @@ mod tests {
             error
         };
         assert!(error.is_none(), "{error:?}");
+    }
+
+    /// 带下限的（真 Windows 的 PH/req_low_64g）：Mac 进程里 63 GB 到 448 GB 一直占着，小的也要跨得过去；上限也在里面的真放不了
+    #[test]
+    fn a_lower_limit_steps_over_what_the_mac_keeps() {
+        let space = Space::new(MacPages::without_low());
+        for lowest in [0xf_c000_0000, 0x10_0000_0000, 0x20_0000_0000, 0x60_0000_0000] {
+            for size in [GRANULARITY, 0x10_0000, 0x400_0000] {
+                let place = Place { lowest, ..Place::default() };
+                let range = space.allocate_ex(0, size, MEM_RESERVE, PAGE_READWRITE, place).unwrap();
+                assert!(
+                    range.start >= lowest && range.start.is_multiple_of(GRANULARITY),
+                    "{lowest:#x} {size:#x} {range:x?}"
+                );
+                space.free(range.start, 0, MEM_RELEASE).unwrap();
+            }
+        }
+        let place = Place { lowest: 0x20_0000_0000, highest: 0x2f_ffff_ffff, align: 0 };
+        let got = space.allocate_ex(0, GRANULARITY, MEM_RESERVE, PAGE_READWRITE, place);
+        assert_eq!(got, Err(Status::NO_MEMORY));
     }
 
     /// Mac 自己用着的地方不能给程序：盖掉就坏了。

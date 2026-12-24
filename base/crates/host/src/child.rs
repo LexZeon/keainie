@@ -5,7 +5,7 @@
 //! 消息（1 字节种类、4 字节长度、内容，都是小端）：
 //! - 父 → 子 [`START`]：程序的 Windows 路径、当前文件夹、命令行、环境变量；
 //! - 子 → 父 [`READY`]：装好了，主线程挂着，带进程号、主线程号；[`FAIL`]：没装成，带状态码；
-//! - 父 → 子 [`RUN`]：主线程第一次恢复到 0（kernelbase 普通启动时自己调 `NtResumeThread`，Wine 的 dlls/kernelbase/process.c）；
+//! - 父 → 子 [`RUN`]（内容是主线程先冒充着的令牌，没有是空的）：主线程第一次恢复到 0（kernelbase 普通启动时自己调 `NtResumeThread`，Wine 的 dlls/kernelbase/process.c）；
 //! - 子 → 父 [`EXIT`]：进程结束的完整 32 位退出码。Mac 的退出码只有 8 位，0x12345600 会变成 1（ADR 0209 的 `return`）。
 //!
 //! 父进程这边每个子进程一条收尾线程：读到 EXIT 或者断开，再等 Mac 进程真的结束，才把退出码记到进程和主线程上。
@@ -48,9 +48,15 @@ pub struct Launch {
     pub directory: String,
     pub command_line: String,
     pub environment: Vec<String>,
+    /// 在哪个窗口站的哪个桌面上（`窗口站\桌面`）
+    pub desktop: String,
+    /// 算谁开的它（[`base_nt::process::parent_id`]）
+    pub parent: u32,
     /// 启动参数里的标准输入、输出、错误三个句柄号码（`RTL_USER_PROCESS_PARAMETERS` 的 hStdInput 这些）。
     /// 子进程里是继承来的句柄就用它，不是就照以前用 Mac 这边的标准输入输出（[`crate::run::run_in_ntdll`]）
     pub standard: [u64; 3],
+    /// 它的令牌（[`base_nt::token::Token::encode`]）
+    pub token: Vec<u8>,
     /// 交给子进程的句柄，fd 按顺序放在子进程的 [`FIRST_INHERITED_FD`] 起
     pub handles: Vec<Inherited>,
 }
@@ -71,7 +77,7 @@ pub struct Inherited {
 impl Launch {
     pub fn encode(&self) -> Vec<u8> {
         let mut out = Vec::new();
-        for text in [&self.image, &self.directory, &self.command_line] {
+        for text in [&self.image, &self.directory, &self.command_line, &self.desktop] {
             put(&mut out, text.as_bytes());
         }
         out.extend_from_slice(&(self.environment.len() as u32).to_le_bytes());
@@ -81,6 +87,8 @@ impl Launch {
         for handle in self.standard {
             out.extend_from_slice(&handle.to_le_bytes());
         }
+        put(&mut out, &self.token);
+        out.extend_from_slice(&self.parent.to_le_bytes());
         out.extend_from_slice(&(self.handles.len() as u32).to_le_bytes());
         for inherited in &self.handles {
             let body = Body::default().wide(inherited.handle).number(inherited.access);
@@ -92,12 +100,15 @@ impl Launch {
     pub fn decode(bytes: &[u8]) -> Option<Launch> {
         let mut from = Parts { bytes, at: 0 };
         let (image, directory, command_line) = (from.text()?, from.text()?, from.text()?);
+        let desktop = from.text()?;
         let count = from.number()? as usize;
         let environment = (0..count).map(|_| from.text()).collect::<Option<Vec<String>>>()?;
         let standard = [from.wide()?, from.wide()?, from.wide()?];
+        let token = from.piece()?.to_vec();
+        let parent = from.number()?;
         let count = from.number()? as usize;
         let handles = (0..count).map(|_| from.inherited()).collect::<Option<Vec<Inherited>>>()?;
-        let launch = Launch { image, directory, command_line, environment, standard, handles };
+        let launch = Launch { image, directory, command_line, environment, desktop, parent, standard, token, handles };
         (from.at == bytes.len()).then_some(launch)
     }
 }
@@ -180,6 +191,8 @@ pub struct Child {
     pub id: u32,
     /// 它的 PEB 在它那边的哪里（子进程自己报的）
     pub peb: u64,
+    /// 算谁开的它
+    pub parent: u32,
     mac: u32,
     /// 什么时候开始的（Windows 的系统时间）
     created: u64,
@@ -351,7 +364,14 @@ pub fn create(ntdll: &Path, exe: &Path, launch: &Launch, inherited: &[BorrowedFd
     let _ = parent.set_read_timeout(None);
     let created =
         crate::times::started(process.id()).unwrap_or_else(|| base_nt::info::system_time(std::time::SystemTime::now()));
-    let child = Arc::new(Child { id, peb, mac: process.id(), created, state: Mutex::new(State::default()) });
+    let child = Arc::new(Child {
+        id,
+        peb,
+        parent: launch.parent,
+        mac: process.id(),
+        created,
+        state: Mutex::new(State::default()),
+    });
     let gate = parent.try_clone().map_err(|_| Status::INSUFFICIENT_RESOURCES);
     let mut gate = match gate {
         Ok(gate) => gate,
@@ -360,9 +380,9 @@ pub fn create(ntdll: &Path, exe: &Path, launch: &Launch, inherited: &[BorrowedFd
     let thread = Arc::new(base_nt::thread::Thread::elsewhere(
         id,
         thread_id.into(),
-        Box::new(move || {
+        Box::new(move |token| {
             // 那边已经没了的话写不进去，收尾线程会照常收
-            let _ = send(&mut gate, RUN, &[]);
+            let _ = send(&mut gate, RUN, &token.map_or_else(Vec::new, |token| token.encode()));
         }),
     ));
     {
@@ -472,9 +492,9 @@ pub fn is_child() -> bool {
 }
 
 /// 子进程这边：装好了，告诉父进程（进程号、主线程号、PEB 在哪），等它放行（RUN）。父进程没了就跟着结束。
-/// 不是子进程就马上返回。
-pub fn ready_and_wait(id: u32, thread: u64, peb: u64) {
-    let Some(channel) = CHANNEL.get() else { return };
+/// 不是子进程就马上返回。答的是主线程开始时冒充着的令牌（父进程趁它挂着时给的，文档「SetThreadToken」）
+pub fn ready_and_wait(id: u32, thread: u64, peb: u64) -> Option<base_nt::token::Token> {
+    let channel = CHANNEL.get()?;
     let mut body = id.to_le_bytes().to_vec();
     body.extend_from_slice(&(thread as u32).to_le_bytes());
     body.extend_from_slice(&peb.to_le_bytes());
@@ -490,7 +510,8 @@ pub fn ready_and_wait(id: u32, thread: u64, peb: u64) {
     };
     loop {
         match receive(&mut reader) {
-            Ok(Some((RUN, _))) => return,
+            Ok(Some((RUN, body))) if body.is_empty() => return None,
+            Ok(Some((RUN, body))) => return Some(base_nt::token::Token::decode(&body).unwrap_or_else(|| give_up())),
             Ok(Some(_)) => continue,
             // 父进程没放行就没了（它被结束、它取消了）：不跑
             _ => give_up(),
@@ -632,7 +653,10 @@ mod tests {
             directory: r"Z:\tmp\有 空格\".into(),
             command_line: "\"Z:\\tmp\\probe.exe\" spawn line \"two words\" 雪 \"\"".into(),
             environment: vec!["KEAINIE_SPAWN=雪".into(), "=C:=C:\\".into(), String::new()],
+            desktop: r"WinSta0\另一个".into(),
             standard: [0x1c, 0, 0xffff_ffff_ffff_fff4],
+            token: base_nt::token::Token::this_process().encode(),
+            parent: 2004,
             handles: vec![
                 Inherited {
                     handle: 0x1c,

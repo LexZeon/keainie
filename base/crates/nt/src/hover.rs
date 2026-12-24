@@ -48,6 +48,8 @@ impl Track {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Hover {
     track: Option<Track>,
+    /// 这条线程上一条取走的鼠标消息：给了哪个窗口、是不是在客户区里（[`Hover::landed`]）
+    hit: Option<(u32, bool)>,
 }
 
 fn due(now: u64, time: u32) -> u64 {
@@ -55,6 +57,22 @@ fn due(now: u64, time: u32) -> u64 {
 }
 
 impl Hover {
+    /// 有没有在盯
+    pub fn is_on(&self) -> bool {
+        self.track.is_some()
+    }
+
+    /// 取走了一条给 `window` 的鼠标消息，它对 WM_NCHITTEST 答的是不是客户区。自己画标题栏的窗口整个都是客户区的矩形，
+    /// 在标题栏上却答 HTCAPTION：在不在客户区里要照它答的（真 Windows 2025 的 `Window/wh_hover_both`）
+    pub fn landed(&mut self, window: u32, inside: bool) {
+        self.hit = Some((window, inside));
+    }
+
+    /// 鼠标上回在 `window` 上时是不是在客户区里；上回不在它上面答 None
+    pub fn hit(&self, window: u32) -> Option<bool> {
+        self.hit.filter(|h| h.0 == window).map(|h| h.1)
+    }
+
     /// 开始盯 `window`（原来盯着同一个窗口同一块的，新旧要的合起来）。鼠标不在上面的马上说离开（`Window/mo_track` 的 leave、posted），
     /// 答要投递的（窗口、消息）
     pub fn start(
@@ -131,6 +149,7 @@ impl Hover {
 
     pub fn forget_window(&mut self, window: u32) {
         self.track = self.track.filter(|t| t.window != window);
+        self.hit = self.hit.filter(|h| h.0 != window);
     }
 }
 
@@ -187,5 +206,19 @@ mod tests {
         h.start(W, TME_LEAVE, 0, on, (0, 0), 0);
         h.forget_window(W);
         assert_eq!(h.moved(None, (0, 0), 0), None);
+    }
+
+    #[test]
+    fn where_the_mouse_landed_is_not_tracking() {
+        let mut h = Hover::default();
+        assert_eq!(h.hit(W), None);
+        h.landed(W, false);
+        assert_eq!((h.hit(W), h.hit(W + 1), h.is_on()), (Some(false), None, false));
+        h.start(W, TME_LEAVE, 0, Some((W, true)), (0, 0), 0);
+        assert!(h.is_on());
+        h.forget_window(W + 1);
+        assert_eq!(h.hit(W), Some(false));
+        h.forget_window(W);
+        assert_eq!((h.hit(W), h.is_on()), (None, false), "号码会再用：没了的窗口不记着");
     }
 }

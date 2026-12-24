@@ -98,6 +98,8 @@ pub trait Pages {
     fn own(&self) -> Range<u64>;
     /// 占一段别人没用的地址，不许碰。`at` 是 None 就自己挑一个 64 KB 的整数倍；给了就只能是那里。占不到返回 None。
     fn reserve(&self, at: Option<u64>, size: u64) -> Option<u64>;
+    /// `range` 占不到时问：里面头一段被 macOS 用着的到哪里为止。只是问，什么也不占；问不出来答 None
+    fn taken_until(&self, range: &Range<u64>) -> Option<u64>;
     /// 把地址还给系统
     fn release(&self, at: u64, size: u64);
     /// 内容不要了，内存还给系统，地址留着：不许碰，以后再许碰时读到的是 0
@@ -185,6 +187,8 @@ struct View<S> {
     offset: u64,
     /// 写时复制时已经复制过的页，以后一直是自己的（NtProtectVirtualMemory/writecopy_and_back_written）
     copied: BTreeSet<u64>,
+    /// 先预留的 section：照它第几次提交以后的样子改过这里的表了（[`Space::catch_up`]）
+    seen: u64,
 }
 
 /// 一块和占位（placeholder，文档「VirtualAlloc2」）的关系。
@@ -312,7 +316,126 @@ impl Become {
     }
 }
 
-type Regions<S> = BTreeMap<u64, Region<S>>;
+/// 内存表：每一块从哪里开始 → 这一块。看的时候就是一张普通的表；加、减只走这里的两个，好让 [`Room`] 跟着变。
+struct Regions<S> {
+    blocks: BTreeMap<u64, Region<S>>,
+    room: Room,
+}
+
+impl<S> std::ops::Deref for Regions<S> {
+    type Target = BTreeMap<u64, Region<S>>;
+    fn deref(&self) -> &Self::Target {
+        &self.blocks
+    }
+}
+
+impl<S> Regions<S> {
+    /// `own` 是 [`Pages::own`]
+    fn new(own: Range<u64>) -> Regions<S> {
+        let own = up(own.start.max(GRANULARITY), GRANULARITY)..own.end;
+        let mut room = Room { own: own.clone(), places: BTreeMap::new(), sizes: BTreeSet::new() };
+        room.add(own.start, own.end);
+        Regions { blocks: BTreeMap::new(), room }
+    }
+    /// 改一块里面的东西。它的开头、结尾不能改
+    fn get_mut(&mut self, start: &u64) -> Option<&mut Region<S>> {
+        self.blocks.get_mut(start)
+    }
+    /// 加一块，或者换掉一样大的一块。平常的块都在自己那段低地址以上，和空地无关，直接改（减也一样）
+    fn insert(&mut self, start: u64, region: Region<S>) {
+        if start >= self.room.own.end {
+            self.blocks.insert(start, region);
+            return;
+        }
+        self.change(start..region.end, |blocks| drop(blocks.insert(start, region)));
+    }
+    fn remove(&mut self, start: &u64) -> Option<Region<S>> {
+        if *start >= self.room.own.end {
+            return self.blocks.remove(start);
+        }
+        let end = self.blocks.get(start)?.end;
+        self.change(*start..end, |blocks| blocks.remove(start))
+    }
+    /// `range` 里的块要变：它两边挨着的空地先拿掉，变完再照表记上
+    fn change<R>(&mut self, range: Range<u64>, what: impl FnOnce(&mut BTreeMap<u64, Region<S>>) -> R) -> R {
+        if range.start >= self.room.own.end {
+            return what(&mut self.blocks);
+        }
+        let from = self.blocks.range(..range.start).next_back().map_or(0, |(_, r)| r.end);
+        let to = self.blocks.range(range.end..).next().map_or(self.room.own.end, |(start, _)| *start);
+        self.room.forget(from..to);
+        let done = what(&mut self.blocks);
+        let mut free = from;
+        for (start, region) in self.blocks.range(range) {
+            self.room.add(free, *start);
+            free = region.end;
+        }
+        self.room.add(free, to);
+        done
+    }
+}
+
+/// 自己那段低地址里的空地，[`Space::find_low`] 照它找。以前每次从最低处把一块块看过去，总时间按块数的平方涨：
+/// 没写 HIGH_ENTROPY_VA 的程序要到 6 万块 64 KB 时，一次几百微秒，还一直拿着内存表的锁（真 Windows 每次一直是 0.8 微秒）。
+///
+/// 每处空地从 64 KB 的整数倍记起（新的一块只能从那里开始），到下一块的开头为止；里头没有这样的起点的不记。
+struct Room {
+    /// 管的是哪一段，开头已经取到 64 KB 的整数倍
+    own: Range<u64>,
+    /// 开头 → 结尾
+    places: BTreeMap<u64, u64>,
+    /// （多大，开头）
+    sizes: BTreeSet<(u64, u64)>,
+}
+
+impl Room {
+    /// `from` 到 `to` 空着
+    fn add(&mut self, from: u64, to: u64) {
+        let (from, to) = (up(from.max(self.own.start), GRANULARITY), to.min(self.own.end));
+        if from < to {
+            self.places.insert(from, to);
+            self.sizes.insert((to - from, from));
+        }
+    }
+    /// 从 `range` 里开始的都拿掉
+    fn forget(&mut self, range: Range<u64>) {
+        while let Some((&start, &end)) = self.places.range(range.clone()).next() {
+            self.places.remove(&start);
+            self.sizes.remove(&(end - start, start));
+        }
+    }
+    /// `within` 里放得下 `size` 的最低一处（`top_down` 是最高一处），从 `align` 的整数倍开始
+    fn find(&self, size: u64, within: Range<u64>, align: u64, top_down: bool) -> Option<u64> {
+        if within.start >= within.end {
+            return None;
+        }
+        let fits = |(&start, &end): (&u64, &u64)| {
+            let lowest = up(start.max(within.start), align);
+            let highest = down(end.min(within.end).checked_sub(size)?, align);
+            (lowest <= highest).then_some(if top_down { highest } else { lowest })
+        };
+        if top_down {
+            let above = |(_, end): &(&u64, &u64)| **end > within.start;
+            return self.places.range(..within.end).rev().take_while(above).find_map(fits);
+        }
+        // `within` 的开头在一处空地中间的
+        if let Some(at) = self.places.range(..within.start).next_back().and_then(fits) {
+            return Some(at);
+        }
+        if align > GRANULARITY {
+            return self.places.range(within.clone()).find_map(fits);
+        }
+        // 够大的每种大小各看最低的一处。不一样大的最多两千来种（加起来不超过这 8 GB），平常一两种，和有几块、几处空地没关系
+        let (mut found, mut least) = (None, size);
+        while let Some(&(one, _)) = self.sizes.range((least, 0)..).next() {
+            let lowest = self.sizes.range((one, within.start)..(one + 1, 0)).next();
+            let at = lowest.and_then(|(_, start)| fits((start, &(start + one))));
+            found = found.into_iter().chain(at).min();
+            least = one + 1;
+        }
+        found
+    }
+}
 
 fn region_at<S>(regions: &Regions<S>, at: u64) -> Option<(u64, &Region<S>)> {
     regions.range(..=at).next_back().filter(|(_, r)| at < r.end).map(|(start, r)| (*start, r))
@@ -413,8 +536,8 @@ pub struct Place {
 impl<P: Pages> Space<P> {
     pub fn new(pages: P) -> Space<P> {
         Space {
+            regions: Mutex::new(Regions::new(pages.own())),
             pages,
-            regions: Mutex::default(),
             kept: Mutex::default(),
             spare: Mutex::default(),
             low_first: AtomicBool::new(false),
@@ -635,6 +758,32 @@ impl<P: Pages> Space<P> {
         news.into_iter().try_for_each(|(start, range, protect)| self.set_protect(regions, start, &range, protect))
     }
 
+    /// 先预留的 section，别的进程在它自己的视图里提交过的，这边的视图也算提交了（xcommit.c 的 `after`、`named_after`、`commit_there_seen`）。
+    /// 那边改不了这里的表，所以用到 `at` 那一块时照共用的记号补上；没有新提交的只看一个字
+    fn catch_up(&self, regions: &mut Regions<P::Source>, at: u64) {
+        let Some((start, region)) = region_at(regions, at) else { return };
+        let Some(view) = &region.view else { return };
+        let Some(times) = view.section.committed_since(view.seen) else { return };
+        let (offset, protect, end) = (view.offset, region.protect, region.end);
+        let mut news = Vec::new();
+        for piece in view.section.committed_in(offset..offset + (end - start)) {
+            let (mut at, last) = (start + (piece.start - offset), start + (piece.end - offset));
+            while at < last {
+                let next = region.run_end(at).min(last);
+                if region.protect_at(at) == RESERVED {
+                    news.push(at..next);
+                }
+                at = next;
+            }
+        }
+        // 内存不够的留着，下回再补
+        if news.into_iter().all(|range| self.set_protect(regions, start, &range, protect).is_ok()) {
+            if let Some(view) = regions.get_mut(&start).and_then(|region| region.view.as_mut()) {
+                view.seen = times;
+            }
+        }
+    }
+
     /// 真的内存和表一起改。`range` 整个在 `start` 那一块里。
     fn set_protect(
         &self,
@@ -724,7 +873,8 @@ impl<P: Pages> Space<P> {
         drop(self.kept());
         let mac_size = up(size, self.pages.page_size());
         // 映像自己占着的地方直接盖上去
-        // 别的指定地址的先整段占下来（底座留着的地方直接拿，缺的向 Mac 要，ADR 0219）再盖；不指定地址的先从留着的地方挑
+        // 别的指定地址的先整段占下来（底座留着的地方直接拿，缺的向 Mac 要，ADR 0219）再盖；不指定地址的先从留着的地方挑。
+        // 照上下限挑好的已经占着了（[`Space::find_low`]），不走这里
         let map = |at: Option<u64>| match at {
             Some(at) if self.use_kept(&(at..at + mac_size)) || self.hold(&(at..at + mac_size)) => {
                 self.pages.map_over(at, mac_size, section.source(), offset)
@@ -742,8 +892,8 @@ impl<P: Pages> Space<P> {
             self.give_up_kept(&(base..base + mac_size));
             map(Some(base)).ok_or(Status::CONFLICTING_ADDRESSES)?
         } else {
-            // 映像先试它自己的地址，有人用着就放到别处（/image_no_dynamicbase_base_is_free、image_again）
-            let home = section.image().filter(|_| section.wants_home()).and_then(|image| image.home());
+            // 映像先试它自己的地址（还没定的是每个进程都一样的那处，imgbase.c），有人用着就放到别处（/image_no_dynamicbase_base_is_free、image_again）
+            let home = section.image().filter(|_| section.wants_home()).and_then(|image| image.home_or_usual());
             let home = home.and_then(|home| home.checked_add(offset));
             let home = home.filter(|at| (bounds.lowest..=highest).contains(at) && size <= highest - at);
             let home = home.filter(|at| check_free(*at).is_ok());
@@ -773,7 +923,7 @@ impl<P: Pages> Space<P> {
             }
         };
         let range = start..start + size;
-        let view = View { section: Arc::clone(section), offset, copied: BTreeSet::new() };
+        let view = View { section: Arc::clone(section), offset, copied: BTreeSet::new(), seen: 0 };
         regions.insert(start, Region::new(&range, section.view_protect(protect), Some(view)));
         match self.open_view(&mut regions, section, start, &call, size) {
             Ok(status) => Ok((range, status)),
@@ -816,7 +966,7 @@ impl<P: Pages> Space<P> {
             }
             return Err(Status::NO_MEMORY);
         }
-        let view = View { section: Arc::clone(section), offset, copied: BTreeSet::new() };
+        let view = View { section: Arc::clone(section), offset, copied: BTreeSet::new(), seen: 0 };
         regions.insert(
             base,
             Region { held: Held::Filled, ..Region::new(&range, section.view_protect(protect), Some(view)) },
@@ -863,7 +1013,7 @@ impl<P: Pages> Space<P> {
         Ok(status)
     }
 
-    /// 只能放在低地址的，挑一处；放在哪里都行的是 None。
+    /// 只能放在低地址的，挑一处（占好了的，见 [`Space::find_low`]）；放在哪里都行的是 None。
     fn low_for(
         &self,
         regions: &Regions<P::Source>,
@@ -886,13 +1036,17 @@ impl<P: Pages> Space<P> {
     /// 现在空着、放得下这个映像的一处。只在 [`Image::settle`] 里调：映像还没定，躲开文件里写的地址（[`Image::not_at`]）。
     fn empty_place(&self, regions: &mut Regions<P::Source>, image: &Arc<Image<P::Source>>) -> Option<u64> {
         let held = self.keep_off(regions, Some(image.preferred()), image.size());
-        let at = self.low_for(regions, Some(image), image.size(), HIGHEST, false).ok().flatten().or_else(|| {
-            // 占着不还：问完「放在哪」再映射，中间别人（同一个进程里任何向 macOS 要内存的）拿不走
-            let size = up(image.size(), self.pages.page_size());
-            let at = self.pages.reserve(None, size)?;
+        let size = up(image.size(), self.pages.page_size());
+        let low = self.low_for(regions, Some(image), image.size(), HIGHEST, false).ok().flatten();
+        let usual = || {
+            let range = image.usual().map(|at| at..at + size);
+            range.filter(|range| check_free(regions, range).is_ok() && self.hold(range)).map(|range| range.start)
+        };
+        let at = low.or_else(usual).or_else(|| self.pages.reserve(None, size));
+        // 占着不还：问完「放在哪」再映射，中间别人（同一个进程里任何向 macOS 要内存的）拿不走
+        if let Some(at) = at.filter(|at| !self.pages.own().contains(at)) {
             self.kept().push((at..at + size, Arc::downgrade(image)));
-            Some(at)
-        });
+        }
         self.let_go(regions, held);
         at
     }
@@ -1042,6 +1196,12 @@ impl<P: Pages> Space<P> {
         let page = down(at, PAGE);
         let Some((start, region)) = region_at(&regions, page) else { return Fault::Wrong };
         let protect = region.protect_at(page);
+        if protect == RESERVED {
+            // 别的进程刚提交的：补上，再碰一次
+            self.catch_up(&mut regions, page);
+            let now = region_at(&regions, page).map_or(RESERVED, |(_, region)| region.protect_at(page));
+            return if now == RESERVED { Fault::Wrong } else { Fault::Fixed };
+        }
         if protect & PAGE_GUARD != 0 {
             return match self.set_protect(&mut regions, start, &(page..page + PAGE), protect & !PAGE_GUARD) {
                 Ok(()) => Fault::Guard,
@@ -1106,6 +1266,20 @@ impl<P: Pages> Space<P> {
         Ok(Growth::Grew(page))
     }
 
+    /// 整块提交着的小栈（预留从 `bottom` 起）摆回平常的样子：`limit` 以上不动，下面一页是保护页，再下面只预留。
+    ///
+    /// 照真 Windows 预留 64 KB、提交得多的几档（答案 `small_stack_*`）：保护页离底至少两页才摆，碰到照样收到 STATUS_STACK_OVERFLOW
+    /// （提交 0xC000、0xD000）；再低的没有保护页，`limit` 以下只预留（0xE000），栈用完整个进程就没了，可是写不到栈的外面去。
+    /// `limit` 就在底上的（连最底下一页都用着）答 false，什么也不动
+    pub fn settle_stack(&self, bottom: u64, limit: u64) -> bool {
+        if limit < bottom + PAGE {
+            return false;
+        }
+        let guard = (limit >= bottom + 3 * PAGE).then_some(limit - PAGE);
+        self.free(bottom, guard.unwrap_or(limit) - bottom, MEM_DECOMMIT).is_ok()
+            && guard.is_none_or(|at| self.allocate(at, 0, PAGE, MEM_COMMIT, PAGE_READWRITE | PAGE_GUARD).is_ok())
+    }
+
     /// 挑一块空地。
     fn find_room(
         &self,
@@ -1145,7 +1319,8 @@ impl<P: Pages> Space<P> {
         Ok(start)
     }
 
-    /// 有上下限的：自己那段低地址里哪里空着看表就知道，先在那里找；下限在它以上的，照表从下限往上一处一处向 Mac 要。
+    /// 有上下限的：自己那段低地址里哪里空着看 [`Room`] 就知道，先在那里找；下限在它以上的，照表从下限往上一处一处向 Mac 要。
+    /// 答的那一处已经占好了（自己那段里的本来就占着，上面的刚向 Mac 要来），直接用或者盖上去：再占一次一定占不到，要来的也没人还。
     fn find_low(&self, regions: &Regions<P::Source>, size: u64, bounds: Bounds, top_down: bool) -> Result<u64, Status> {
         let Bounds { lowest, highest, align } = bounds;
         let own = self.pages.own();
@@ -1157,21 +1332,8 @@ impl<P: Pages> Space<P> {
         let (low, high) = (up(own.start.max(floor), align), own.end.min(highest + 1));
         let above = Bounds { lowest: floor.max(own.end), ..bounds };
         // 上限在自己那段以上、又要从高往低的，先看上面（`NtAllocateVirtualMemoryEx/half_top_down`）
-        let mut found = (top_down && highest >= own.end).then(|| self.reserve_in(regions, size, above, true)).flatten();
-        let mut free_from = low;
-        if found.is_none() && low < high {
-            let taken = regions.range(..high).filter(|(_, r)| r.end > low).map(|(start, r)| (*start, r.end));
-            for (start, end) in taken.chain([(high, high)]) {
-                if free_from < start && start - free_from >= size {
-                    let top = down(start - size, align);
-                    found = Some(if top_down { top } else { free_from });
-                    if !top_down {
-                        break;
-                    }
-                }
-                free_from = free_from.max(up(end, align));
-            }
-        }
+        let up_there = (top_down && highest >= own.end).then(|| self.reserve_in(regions, size, above, true)).flatten();
+        let mut found = up_there.or_else(|| regions.room.find(size, low..high, align, top_down));
         // 自己那段放不下、上限又在它以上：从它的末尾（或者下限）起往上找
         if found.is_none() && highest >= own.end {
             found = self.reserve_in(regions, size, above, false);
@@ -1179,35 +1341,35 @@ impl<P: Pages> Space<P> {
         found.ok_or(Status::NO_MEMORY)
     }
 
-    /// 照表躲开占着的，在 `bounds` 里从低往高（`top_down` 从高往低）一处一处占，占到的头一处就是它。
-    /// Mac 自己用着的地方表里没有，要不到就挪一格再试
+    /// 照表躲开占着的，在 `bounds` 里从低往高（`top_down` 从高往低）一处一处占，占到的头一处就是它。Mac 自己用着的地方表里没有，
+    /// 从低往高的要不到再问到哪里为止，跨过去：Mac 进程里 63 GB 到 448 GB 一直占着，按要的大小一格格挪，小的永远跨不过去；
+    /// 从高往低的上面都是空的，挪一格再试
     fn reserve_in(&self, regions: &Regions<P::Source>, size: u64, bounds: Bounds, top_down: bool) -> Option<u64> {
-        /// 最多试几处
+        /// 最多让 Mac 挡几回
         const TRIES: usize = 4096;
         let Bounds { lowest, highest, align } = bounds;
         let mac_size = up(size, self.pages.page_size());
         let step = up(mac_size, align);
         let (first, last) = (up(lowest, align), down((highest + 1).checked_sub(mac_size)?, align));
         let mut at = if top_down { last } else { first };
-        for _ in 0..TRIES {
+        let mut tries = 0;
+        while tries < TRIES {
             if at < first || at > last {
                 return None;
             }
             let range = at..at + mac_size;
-            at = match regions.range(..range.end).next_back().filter(|(_, r)| r.end > at) {
-                Some((start, _)) if top_down => down(start.checked_sub(mac_size)?, align),
-                Some((_, taken)) => up(taken.end, align),
-                None => {
-                    self.give_up_kept(&range);
-                    if self.hold(&range) {
-                        return Some(at);
-                    }
-                    if top_down {
-                        at.checked_sub(step)?
-                    } else {
-                        at.checked_add(step)?
-                    }
-                }
+            if let Some((start, taken)) = regions.range(..range.end).next_back().filter(|(_, r)| r.end > at) {
+                at = if top_down { down(start.checked_sub(mac_size)?, align) } else { up(taken.end, align) };
+                continue;
+            }
+            self.give_up_kept(&range);
+            let Err(gap) = self.hold_or_gap(&range) else { return Some(at) };
+            tries += 1;
+            // 从挡着的那段中间起的都碰得到它。问不出来（刚好又空了，或者 Mac 上再往上没有地方了）就挪一格
+            at = match self.pages.taken_until(&gap) {
+                _ if top_down => at.checked_sub(step)?,
+                Some(end) => up(end.clamp(at + 1, HIGHEST + 1), align),
+                None => at.checked_add(step)?,
             };
         }
         None
@@ -1315,6 +1477,7 @@ impl<P: Pages> Space<P> {
         }
         let mut regions = self.lock();
         let range = down(base, PAGE)..up(base + size, PAGE);
+        self.catch_up(&mut regions, range.start);
         let (start, region) = within(&regions, &range).ok_or(Status::CONFLICTING_ADDRESSES)?;
         // 有一页没提交，就一页都不改（/partly_committed）
         if !region.all_committed(&range) {
@@ -1375,8 +1538,9 @@ impl<P: Pages> Space<P> {
         if at > HIGHEST {
             return Err(Status::INVALID_PARAMETER);
         }
-        let regions = self.lock();
+        let mut regions = self.lock();
         let base = down(at, PAGE);
+        self.catch_up(&mut regions, base);
         let Some((start, region)) = region_at(&regions, base) else {
             let end = regions.range(base..).next().map_or(HIGHEST + 1, |(next, _)| *next);
             return Ok(Information {
@@ -1486,9 +1650,14 @@ impl<P: Pages> Space<P> {
     /// 以前只有一部分留着时，先把留着的还给 Mac 再整段要，中间那一下 Mac 那边别的线程能拿走刚还的（ADR 0219「后来」，顾问审 e2072b3）。
     /// 缺的哪一段要不到，这次要到的都还回去、留着的不动，答 false。整段在自己那段低地址里的本来就占着
     fn hold(&self, range: &Range<u64>) -> bool {
+        self.hold_or_gap(range).is_ok()
+    }
+
+    /// 和 [`Space::hold`] 一样，占不到时答是哪一段要不到
+    fn hold_or_gap(&self, range: &Range<u64>) -> Result<(), Range<u64>> {
         let own = self.pages.own();
         if own.start <= range.start && range.end <= own.end {
-            return true;
+            return Ok(());
         }
         let mut spare = self.spare();
         let pieces: Vec<Range<u64>> = spare
@@ -1509,13 +1678,13 @@ impl<P: Pages> Space<P> {
                 for got in &gaps[..i] {
                     self.pages.release(got.start, got.end - got.start);
                 }
-                return false;
+                return Err(gap.clone());
             }
         }
         for piece in &pieces {
             cut_spare(&mut spare, piece);
         }
-        true
+        Ok(())
     }
 
     /// 留着的地方里挑一块放得下 `size` 的，按 64 KB 对齐，拿出来：从低往高第一个放得下的；
@@ -1635,8 +1804,10 @@ fn coalesce<S>(regions: &mut Regions<S>, range: Range<u64>) -> Result<Range<u64>
     if parts < 2 {
         return Err(Status::CONFLICTING_ADDRESSES);
     }
-    regions.retain(|start, _| !range.contains(start));
-    regions.insert(range.start, Region::placeholder(&range));
+    regions.change(range.clone(), |blocks| {
+        blocks.retain(|start, _| !range.contains(start));
+        blocks.insert(range.start, Region::placeholder(&range));
+    });
     Ok(range)
 }
 
@@ -1741,11 +1912,24 @@ mod tests {
         /// 设了的话，还给 Mac 的地方马上被 Mac 那边别的线程拿走（ADR 0219「后来」）
         grab: Cell<bool>,
         outsiders: RefCell<std::collections::BTreeSet<u64>>,
+        /// Mac 自己占着的几大段
+        mac: RefCell<Vec<Range<u64>>>,
+        /// 设了的话，视图盖不上（[`Pages::map_over`] 答 None）
+        refuse_views: Cell<bool>,
         /// 写回过的几段
         flushed: RefCell<Vec<(u64, u64)>>,
     }
     #[derive(Debug, Clone, Default)]
-    struct FakeSource(Arc<Mutex<BTreeMap<u64, u8>>>);
+    struct FakeSource(Arc<Mutex<BTreeMap<u64, u8>>>, Arc<std::sync::OnceLock<Words>>);
+    /// 跟着内容走的一片字，几个 [`Section`] 拿到同一片
+    #[derive(Debug, Clone)]
+    struct Words(Arc<Vec<std::sync::atomic::AtomicU64>>);
+    impl std::ops::Deref for Words {
+        type Target = [std::sync::atomic::AtomicU64];
+        fn deref(&self) -> &Self::Target {
+            &self.0
+        }
+    }
     impl crate::section::Source for FakeSource {
         type File = ();
         type Identity = ();
@@ -1754,6 +1938,10 @@ mod tests {
         }
         fn file(_: &()) -> Result<FakeSource, Status> {
             unreachable!()
+        }
+        fn marks(&self, _: u64, words: usize) -> Option<crate::section::Marks> {
+            let fresh = || Words(Arc::new(std::iter::repeat_with(Default::default).take(words).collect()));
+            Some(Box::new(self.1.get_or_init(fresh).clone()))
         }
         fn size(&self) -> Result<u64, Status> {
             unreachable!()
@@ -1793,6 +1981,9 @@ mod tests {
         fn reserve(&self, at: Option<u64>, size: u64) -> Option<u64> {
             let start = at.unwrap_or(self.next.get());
             assert!(!self.own.contains(&start));
+            if self.mac.borrow().iter().any(|m| m.start < start + size && start < m.end) {
+                return None;
+            }
             if self
                 .each(start, size)
                 .any(|p| self.pages.borrow().contains_key(&p) || self.outsiders.borrow().contains(&p))
@@ -1804,6 +1995,14 @@ mod tests {
             }
             self.pages.borrow_mut().extend(self.each(start, size).map(|p| (p, Access::default())));
             Some(start)
+        }
+        fn taken_until(&self, range: &Range<u64>) -> Option<u64> {
+            let page = |p: &u64| *p..*p + self.page;
+            let (pages, outsiders, mac) = (self.pages.borrow(), self.outsiders.borrow(), self.mac.borrow());
+            let first = pages.range(range.clone()).map(|(p, _)| page(p)).next();
+            let taken = first.into_iter().chain(outsiders.range(range.clone()).map(page).next());
+            let mac = mac.iter().filter(|m| m.start < range.end && range.start < m.end).cloned();
+            taken.chain(mac).min_by_key(|r| r.start).map(|r| r.end)
         }
         fn release(&self, at: u64, size: u64) {
             assert!(!self.own.contains(&at));
@@ -1847,6 +2046,12 @@ mod tests {
         fn map_over(&self, at: u64, size: u64, source: &FakeSource, offset: u64) -> Option<u64> {
             let taken = |page: &u64| self.own.contains(page) || self.pages.borrow().contains_key(page);
             assert!(self.each(at, size).all(|page| taken(&page)), "没占就盖 {at:#x}");
+            if self.refuse_views.get() {
+                if !self.own.contains(&at) {
+                    self.release(at, size);
+                }
+                return None;
+            }
             self.clear(at, size);
             let pages = (0..size).step_by(PAGE as usize).map(|page| (at + page, (source.clone(), offset + page)));
             self.shared.borrow_mut().extend(pages);
@@ -1875,9 +2080,12 @@ mod tests {
 
     const OWN: Range<u64> = 0x1000..0x10_0000;
     fn space(page: u64) -> Space<Fake> {
+        space_with(page, OWN)
+    }
+    fn space_with(page: u64, own: Range<u64>) -> Space<Fake> {
         Space::new(Fake {
             page,
-            own: OWN,
+            own,
             next: Cell::new(0x1000_0000),
             left: Cell::new(usize::MAX),
             pages: RefCell::default(),
@@ -1885,6 +2093,8 @@ mod tests {
             shared: RefCell::default(),
             grab: Cell::new(false),
             outsiders: RefCell::default(),
+            mac: RefCell::default(),
+            refuse_views: Cell::new(false),
             flushed: RefCell::default(),
         })
     }
@@ -1962,7 +2172,7 @@ mod tests {
                     }
                 }
                 assert_eq!(*access, sum, "{page:#x}");
-                assert!(owners > 0 || OWN.contains(page) || in_spare(*page), "{page:#x} 没还");
+                assert!(owners > 0 || self.pages.own.contains(page) || in_spare(*page), "{page:#x} 没还");
             }
         }
     }
@@ -2131,6 +2341,217 @@ mod tests {
         assert_eq!(s.allocate(0, 0, 0x7fff_0000, MEM_RESERVE, PAGE_READWRITE), Err(Status::NO_MEMORY));
         let shared = section(0x1_0000, PAGE_READWRITE, false);
         assert!(view(&shared, &s, 0, 0, PAGE_READWRITE).end <= 0x8000_0000);
+    }
+
+    /// 先预留的 section 交给别的进程：那边提交的，这边的视图用到时补上，两个方向都是（真 Windows：xcommit.c 的 `after`、
+    /// `commit_there_seen`、`protect_there`、`named_after`）
+    #[test]
+    fn pages_committed_by_another_process_are_committed_here_too() {
+        let source = FakeSource::default();
+        let ours = Arc::new(Section::for_test(source.clone(), 0x2_0000, PAGE_READWRITE, true));
+        let theirs = Arc::new(Section::handed_over(source, ours.shape().unwrap()));
+        let (here, there) = (space(PAGE), space(PAGE));
+        let a = view(&ours, &here, 0, 0, PAGE_READWRITE).start;
+        // 那边的视图从第 0x10000 字节开始
+        let b = view(&theirs, &there, 0x1_0000, 0x1_0000, PAGE_READONLY).start;
+        let state = |s: &Space<Fake>, at: u64| s.query(at).map(|i| (i.state, i.protect, i.size)).unwrap();
+        assert_eq!(state(&there, b), (MEM_RESERVE, 0, 0x1_0000));
+        assert_eq!(there.fault(b + 0x2010, false), Fault::Wrong, "谁都没提交");
+        here.allocate(a + 0x1_2000, 0, 0x2000, MEM_COMMIT, PAGE_READWRITE).unwrap();
+        assert_eq!(there.fault(b + 0x2010, false), Fault::Fixed, "碰到时补上");
+        assert_eq!(there.fault(b + 0x4000, false), Fault::Wrong, "没提交的不补");
+        assert_eq!(state(&there, b + 0x2000), (MEM_COMMIT, PAGE_READONLY, 0x2000), "照那边视图的保护");
+        assert_eq!(state(&there, b), (MEM_RESERVE, 0, 0x2000));
+        // 反过来：那边提交，这边先查、先改保护，都没碰过
+        there.allocate(b + 0x8000, 0, 0x1000, MEM_COMMIT, PAGE_READONLY).unwrap();
+        assert_eq!(state(&here, a + 0x1_8000), (MEM_COMMIT, PAGE_READWRITE, 0x1000));
+        there.allocate(b + 0x9000, 0, 0x1000, MEM_COMMIT, PAGE_READONLY).unwrap();
+        assert_eq!(here.protect(a + 0x1_9000, 0x1000, PAGE_READONLY).map(|(_, old)| old), Ok(PAGE_READWRITE));
+        assert_eq!(here.protect(a + 0x1_a000, 0x1000, PAGE_READONLY).map(|(_, old)| old), Err(Status::NOT_COMMITTED));
+        // 这边改过的保护，别的提交不会盖掉
+        there.allocate(b + 0xc000, 0, 0x1000, MEM_COMMIT, PAGE_READONLY).unwrap();
+        assert_eq!(state(&here, a + 0x1_9000), (MEM_COMMIT, PAGE_READONLY, 0x1000));
+        // 视图从哪来（查内存的第 2 类）：没有文件的说没有，私有的内存不是视图
+        assert_eq!(here.origin_at(a + 0x1234), Ok(Origin::PageFile));
+        let private = here.allocate(0, 0, 0x1000, MEM_RESERVE, PAGE_READWRITE).unwrap().start;
+        assert_eq!(here.origin_at(private), Err(Status::INVALID_ADDRESS));
+    }
+
+    /// 视图带 8 GB 以上的下限（真 Windows 的 PH/map_req_low_*）：正好从下限起，再要就挨着往上；低处满了、上限又在 8 GB 以上的
+    /// （PH/full_low_map_zero_bits）也放得下。以前挑好的地方又占了一遍，一定失败，每失败一次漏掉一段
+    #[test]
+    fn views_can_ask_for_addresses_above_our_own_range() {
+        for mac in [0x1000, 0x4000] {
+            let s = space(mac);
+            let shared = section(0x10_0000, PAGE_READWRITE, false);
+            let call =
+                MapView { base: 0, zero_bits: 0, commit_size: 0, offset: 0, size: 0, top_down: false, protect: 4 };
+            let above = |lowest| MapViewMore { replace: false, place: Place { lowest, ..Place::default() } };
+            const LOWEST: u64 = 0x1000_0000_0000;
+            let view = |lowest| s.map_view_ex(&shared, call, above(lowest)).map(|(range, _)| range);
+            assert_eq!(view(LOWEST), Ok(LOWEST..LOWEST + 0x10_0000));
+            assert_eq!(view(LOWEST), Ok(LOWEST + 0x10_0000..LOWEST + 0x20_0000));
+            s.consistent();
+            // 盖不上：什么也不留下，那一段以后还要得到
+            s.pages.refuse_views.set(true);
+            for _ in 0..3 {
+                assert_eq!(view(LOWEST), Err(Status::NO_MEMORY));
+            }
+            s.consistent();
+            s.pages.refuse_views.set(false);
+            let next = LOWEST + 0x20_0000;
+            assert_eq!(s.allocate(next, 0, 0x10_0000, MEM_RESERVE, PAGE_READWRITE), Ok(next..next + 0x10_0000));
+            // 低处满了，只有上限的
+            while s.allocate(0, 0xf_ffff, 0x1_0000, MEM_RESERVE, PAGE_READWRITE).is_ok() {}
+            let bits = MapView { zero_bits: 0x3ff_ffff, ..call };
+            let (range, _) = s.map_view(&shared, bits).unwrap();
+            assert!(range.start >= OWN.end && range.end <= 0x400_0000, "{range:x?}");
+            s.consistent();
+        }
+    }
+
+    /// 带下限的（真 Windows 的 PH/req_low_*）：Mac 自己占着一大片的，跨过去，答不低于下限的头一处；程序自己在那里占了几千块也一样。
+    /// 以前要不到就只往上挪「这次的大小」，最多 4096 次
+    #[test]
+    fn a_lower_limit_steps_over_what_the_mac_uses() {
+        const MAC: Range<u64> = 0x10_0000_0000..0x70_0000_0000;
+        let s = space(PAGE);
+        // 两大段挨着，下面还有一小段，中间空着 128 KB
+        const SMALL: u64 = MAC.start - 0x3_0000;
+        s.pages.mac.borrow_mut().extend([SMALL..SMALL + PAGE, MAC.start..0x20_0000_0000, 0x20_0000_0000..MAC.end]);
+        let ask = |lowest, highest, size| {
+            let place = Place { lowest, highest, align: 0 };
+            s.allocate_ex(0, size, MEM_RESERVE, PAGE_READWRITE, place).map(|range| range.start)
+        };
+        let mut next = MAC.end;
+        for size in [0x1_0000, 0x10_0000, 0x400_0000] {
+            for lowest in [MAC.start, 0x20_0000_0000, 0x60_0000_0000] {
+                assert_eq!(ask(lowest, 0, size), Ok(next), "{lowest:#x} {size:#x}");
+                next += size;
+            }
+        }
+        // 中间的小空地不能跳过去
+        assert_eq!(ask(SMALL, 0, 0x3_0000), Ok(next));
+        assert_eq!(ask(SMALL, 0, 0x2_0000), Ok(SMALL + 0x1_0000));
+        // 上限以内没有空地的，真的放不了
+        assert_eq!(ask(MAC.start, MAC.end - 1, 0x1_0000), Err(Status::NO_MEMORY));
+        s.consistent();
+        // 程序自己的几千块不算 Mac 挡着的次数
+        let s = space(PAGE);
+        for n in 0..5000 {
+            let place = Place { lowest: 0x2_0000_0000, ..Place::default() };
+            let got = s.allocate_ex(0, 0x1_0000, MEM_RESERVE, PAGE_READWRITE, place).map(|range| range.start);
+            assert_eq!(got, Ok(0x2_0000_0000 + n * 0x1_0000), "第 {n} 块");
+        }
+    }
+
+    /// 笨办法：从低往高（`top_down` 从高往低）把一块块看过去，挑头一处放得下的
+    fn slow_low(s: &Space<Fake>, size: u64, within: Range<u64>, align: u64, top_down: bool) -> Option<u64> {
+        let regions = s.lock();
+        let mut free_from = up(within.start, align);
+        let mut found = None;
+        let taken = regions.range(..within.end).filter(|(_, r)| r.end > within.start).map(|(start, r)| (*start, r.end));
+        for (start, end) in taken.chain([(within.end, within.end)]) {
+            if free_from < start && start - free_from >= size {
+                found = Some(if top_down { down(start - size, align) } else { free_from });
+                if !top_down {
+                    break;
+                }
+            }
+            free_from = free_from.max(up(end, align));
+        }
+        found
+    }
+
+    /// 低处挑的地方和笨办法一模一样：随便申请、放掉（整块、中间一截）、占位切开合起来几千次，各种大小、上下限、对齐
+    #[test]
+    fn low_places_match_a_slow_search() {
+        const END: u64 = 0x100_0000;
+        let s = space_with(PAGE, 0x1000..END);
+        s.adopt(0x7000..0x8000, PAGE_READONLY);
+        s.adopt(0x42_3000..0x42_4000, PAGE_READONLY);
+        let mut seed = 0x1357_9bdf_0246_8aceu64;
+        let mut random = |below: u64| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed >> 20) % below
+        };
+        let (mut found, mut full) = (0, 0);
+        for step in 0..12_000 {
+            // 一阵子多申请、一阵子多放掉，松的紧的都试到
+            let busy = step / 1000 % 2 == 0;
+            if random(10) < if busy { 7 } else { 3 } {
+                let size = match random(3) {
+                    0 => (1 + random(4)) * GRANULARITY,
+                    1 => (1 + random(80)) * PAGE,
+                    _ => PAGE,
+                };
+                let align = [GRANULARITY, GRANULARITY, GRANULARITY, 0x4_0000][random(4) as usize];
+                let highest = [END, END, 0x80_0000, 0x42_0000][random(4) as usize] - 1;
+                let lowest = [0, 0, 0x20_0000, 0x3f_0000][random(4) as usize];
+                let top_down = random(3) == 0;
+                let within = up(lowest.max(GRANULARITY), align)..highest + 1;
+                let bounds = Bounds { lowest, highest, align };
+                let want = if bounds.holds(size) {
+                    slow_low(&s, size, within, align, top_down).ok_or(bounds.full(size))
+                } else {
+                    Err(Status::INVALID_PARAMETER)
+                };
+                let kind = MEM_RESERVE | if top_down { MEM_TOP_DOWN } else { 0 };
+                let got = s.allocate_ex(0, size, kind, PAGE_READWRITE, Place { lowest, highest, align });
+                assert_eq!(got.map(|range| range.start), want, "第 {step} 步，{size:#x} {lowest:#x} {highest:#x}");
+                *(if want.is_ok() { &mut found } else { &mut full }) += 1;
+                continue;
+            }
+            let blocks: Vec<(u64, u64)> = s.lock().iter().map(|(start, r)| (*start, r.end)).collect();
+            let (start, end) = blocks[random(blocks.len() as u64) as usize];
+            let pages = (end - start) / PAGE;
+            let (from, count) = (random(pages), 1 + random(pages));
+            let _ = match random(3) {
+                0 => s.free(start + from * PAGE, count.min(pages - from) * PAGE, MEM_RELEASE),
+                _ => s.free(start, 0, MEM_RELEASE),
+            };
+        }
+        assert!(found > 1000 && full > 100, "{found} {full}");
+        // 占位切开、合起来以后空地也对
+        let s = space_with(PAGE, 0x1000..END);
+        let place = Place { highest: END - 1, ..Place::default() };
+        let hold = MEM_RESERVE | MEM_RESERVE_PLACEHOLDER;
+        let range = s.allocate_ex(0, 0x4_0000, hold, PAGE_NOACCESS, place).unwrap();
+        s.free(range.start + 0x1_0000, 0x1_0000, MEM_RELEASE | MEM_PRESERVE_PLACEHOLDER).unwrap();
+        s.free(range.start, 0x4_0000, MEM_RELEASE | MEM_COALESCE_PLACEHOLDERS).unwrap();
+        for size in [0x1_0000, 0x5_0000] {
+            let got = s.allocate(0, 0xff_ffff, size, MEM_RESERVE, PAGE_READWRITE).unwrap().start;
+            assert!(got >= range.end, "{got:#x}");
+        }
+        s.free(range.start, 0, MEM_RELEASE).unwrap();
+        assert_eq!(s.allocate(0, 0xff_ffff, 0x4_0000, MEM_RESERVE, PAGE_READWRITE), Ok(range));
+    }
+
+    /// 没写 HIGH_ENTROPY_VA 的程序要 6 万块 64 KB，后面的不能比前面慢出几倍（真 Windows 每次一直是 0.8 微秒；以前这里按块数涨，
+    /// 6 万块时一次几百微秒）。每 500 块量一次，各取最快的一次比，机器忙也不会错怪；隔一块放掉一块再要大一点的也一样
+    #[test]
+    fn finding_a_low_place_does_not_slow_down() {
+        const BLOCK: u64 = 0x1_0000;
+        let s = space_with(PAGE, 0x1000..0x2_0000_0000);
+        s.follow_exe(false, true);
+        let reserve = |size| s.allocate(0, 0, size, MEM_RESERVE, PAGE_READWRITE).unwrap().start;
+        let batch = |size| {
+            let start = std::time::Instant::now();
+            (0..500).for_each(|_| assert!(reserve(size) < 0x2_0000_0000));
+            start.elapsed()
+        };
+        let times: Vec<_> = (0..120).map(|_| batch(BLOCK)).collect();
+        let fastest = |of: &[std::time::Duration]| of.iter().min().copied().unwrap();
+        let (first, last) = (fastest(&times[..20]), fastest(&times[100..]));
+        assert!(last < first * 8, "头 1 万块里最快 {first:?}，最后 1 万块里最快 {last:?}");
+        for n in 0..30_000 {
+            s.free(BLOCK + n * 2 * BLOCK, 0, MEM_RELEASE).unwrap();
+        }
+        let holes = fastest(&(0..10).map(|_| batch(BLOCK + PAGE)).collect::<Vec<_>>());
+        assert!(holes < first * 8, "头 1 万块里最快 {first:?}，三万个小空地以上最快 {holes:?}");
+        assert_eq!(reserve(BLOCK), BLOCK, "小空地还是从最低的补起");
     }
 
     /// 程序要的地方只有一部分是底座留着的（ADR 0219「后来」，顾问审 e2072b3）：留着的那部分不先还给 Mac，只向 Mac 要缺的几段。
@@ -2476,6 +2897,38 @@ mod tests {
             [0x2000, 0x3000, 0x1000, 0x3000]
         );
         assert_eq!(stack_guarantee(u32::MAX, true), 0x1_0000_0000);
+    }
+
+    /// 64 KB 的小栈从整块提交摆回去（答案 `small_stack_*`）：提交 0xC000、0xD000 的有保护页，碰到就是用完了；0xE000、0xF000 的没有，
+    /// 最底下只预留。以前 0xC000 起就整块提交着，栈用完了直接写到外面
+    #[test]
+    fn a_small_stack_never_stays_committed_to_the_bottom() {
+        for mac in [0x1000, 0x4000] {
+            for (commit, pages, ends) in [
+                (0xb000, "rrrrgccc", Some(3)),
+                (0xc000, "rrrgcccc", Some(3)),
+                (0xd000, "rrgccccc", Some(2)),
+                (0xe000, "rrcccccc", None),
+                (0xf000, "rccccccc", None),
+            ] {
+                let s = space(mac);
+                let bottom = s.allocate(0, 0, 0x1_0000, BOTH, PAGE_READWRITE).unwrap().start;
+                let limit = bottom + 0x1_0000 - commit;
+                assert!(s.settle_stack(bottom, limit), "{commit:#x}");
+                assert_eq!(pages_from(&s, bottom), pages, "{commit:#x}");
+                s.consistent();
+                let Some(ends) = ends else {
+                    assert_eq!(s.fault(limit - 8, true), Fault::Wrong, "{commit:#x}：没有保护页，碰了是访问错");
+                    continue;
+                };
+                assert_eq!(used_up(&s, limit, 2 * PAGE), (bottom + ends * PAGE, bottom + PAGE), "{commit:#x}");
+                assert_eq!(pages_from(&s, bottom), "rccccccc", "{commit:#x}");
+            }
+            let s = space(mac);
+            let bottom = s.allocate(0, 0, 0x1_0000, BOTH, PAGE_READWRITE).unwrap().start;
+            assert!(!s.settle_stack(bottom, bottom));
+            assert_eq!(pages_from(&s, bottom), "cccccccc");
+        }
     }
 
     /// 乱来几千次，和每 4 KB 记一项的表对答案：映射、取消、改保护、在预留的里提交、程序来写。
@@ -2903,12 +3356,12 @@ mod tests {
         // 别处：Mac 占着的绕过去，两个方向都是
         let taken = 0x3000_0000_0000;
         s.pages.reserve(Some(taken), 0x5_0000).unwrap();
-        assert_eq!(ask(taken, taken + 0xfff_ffff, 0, 0x2_0000, 0), Ok(taken + 0x6_0000));
+        assert_eq!(ask(taken, taken + 0xfff_ffff, 0, 0x2_0000, 0), Ok(taken + 0x5_0000));
         assert_eq!(ask(taken, taken + 0x4_ffff, 0, 0x2_0000, 0), Err(Status::NO_MEMORY));
         assert_eq!(ask(taken, taken + 0x4_ffff, 0, 0x2_0000, MEM_TOP_DOWN), Err(Status::NO_MEMORY));
         assert_eq!(ask(taken, taken + 0xf_ffff, 0, 0x2_0000, MEM_TOP_DOWN), Ok(taken + 0xe_0000));
         assert_eq!(ask(taken, taken + 0xf_ffff, 0, 0x4000, MEM_TOP_DOWN), Ok(taken + 0xd_0000));
-        assert_eq!(ask(taken, taken + 0x4_ffff + 0x1_0000, 0, PAGE, MEM_TOP_DOWN), Ok(taken + 0x5_0000));
+        assert_eq!(ask(taken, taken + 0x4_ffff + 0x3_0000, 0, PAGE, MEM_TOP_DOWN), Ok(taken + 0x7_0000));
         assert_eq!(ask(0x3300_0000_0000, 0x3300_ffff_ffff, 0x100_0000, 0x3000, 0), Ok(0x3300_0000_0000));
         s.pages.release(taken, 0x5_0000);
         // 只要对齐

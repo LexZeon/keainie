@@ -15,7 +15,25 @@ use super::*;
 
 pub(super) const HWND_BROADCAST: u64 = 0xFFFF;
 const ERROR_INVALID_WINDOW_HANDLE: u32 = 1400;
-const ERROR_TIMEOUT: u32 = 1460;
+pub(super) const ERROR_TIMEOUT: u32 = 1460;
+
+/// 替别的线程动窗口（[`Act`]）时系统发的消息，一条条各答各的：正在做的这一条，窗口过程用 ReplyMessage 先答了没有
+/// （真 Windows 2025 的 `Window/seam_reply_*`）
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Said {
+    /// 不在替别的线程动窗口
+    Idle,
+    /// 在替，两条消息中间
+    Between,
+    /// 窗口过程正在做一条，还没答
+    Asked,
+    /// 先答了这个
+    Replied(i64),
+}
+
+thread_local! {
+    static SAID: std::cell::Cell<Said> = const { std::cell::Cell::new(Said::Idle) };
+}
 
 /// 等到什么时候
 #[derive(Clone, Copy)]
@@ -58,28 +76,53 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         self.deliver(owner, letter, None).ok()
     }
 
-    /// 窗口 `hwnd` 是别的线程的：请那条线程做 `act`（[`Act`]），答它答的（窗口没了答 0）。是自己线程的（自己做）、窗口不在的答 None
+    /// 窗口 `hwnd` 是别的线程的：请那条线程做 `act`（[`Act`]），答它答的（窗口没了答 0）。是自己线程的（自己做）、窗口不在的答 None。
+    /// 那条线程不激活、要激活的带回来（[`super::WANTED`]）：前台在这条线程这边的，前台换给它（真 Windows 2025 的 `Window/out_front_places`），
+    /// 不在的算了
     pub(super) fn by_owner(&self, hwnd: u32, act: Act) -> Option<u32> {
         let owner = self.windows.with(u64::from(hwnd), |w| w.thread).filter(|&owner| owner != Self::thread_id())?;
         let letter = Letter::asking(hwnd, act, Self::thread_id());
-        Some(self.deliver(owner, letter, None).map_or(0, |(result, _)| result as u32))
+        let (result, wanted) = self.deliver(owner, letter, None).unwrap_or_default();
+        let wanted = wanted.try_into().map_or(0, u32::from_le_bytes);
+        if wanted != 0 && self.input.foreground() != wanted && self.in_front(Self::thread_id()) {
+            self.set_foreground(wanted);
+        }
+        Some(result as u32)
     }
 
-    /// 替发的人动自己线程的窗口（[`Calls::by_owner`]），答要交回去的。别的线程请的从不换活动窗口（[`super::Placing::outside`]）
-    fn act(&self, hwnd: u32, act: &Act) -> Option<Answer> {
-        let answer = match act {
-            Act::Place(list) => {
-                self.place_as(list, None, false, true);
+    /// 不等答的一条，排进窗口那条线程的队列，自己的窗口也排着（InSendMessageEx 是 ISMEX_NOTIFY）
+    pub(super) fn notify_later(&self, hwnd: u32, message: u32, wparam: u64, lparam: u64) {
+        let Some(owner) = self.window_thread()(hwnd) else { return };
+        let letter = Letter::new(hwnd, message, wparam, lparam, &[], false, How::Notify, Self::thread_id());
+        self.drop_off(owner, &Arc::new(letter));
+    }
+
+    /// 替 `from` 那条线程动自己线程的窗口（[`Calls::by_owner`]），答要交回去的；没激活、要激活的窗口跟在后面
+    fn act(&self, hwnd: u32, act: &Act, from: u64) -> Option<Answer> {
+        let asker = if self.input.linked(from, Self::thread_id()) { Asker::Joined } else { Asker::Other };
+        let kept = WANTED.replace(0);
+        let answer = self.act_as(hwnd, act, asker);
+        let wanted = WANTED.replace(kept);
+        Some((answer?.into(), wanted.to_le_bytes().to_vec()))
+    }
+
+    fn act_as(&self, hwnd: u32, act: &Act, asker: Asker) -> Option<u32> {
+        Some(match act {
+            Act::Place(list, activate) => {
+                self.place_as(list, None, *activate, asker);
                 0
             }
             Act::Show(command) => {
                 let style = self.windows.with(u64::from(hwnd), |w| w.style)?;
-                self.show_here(hwnd, style, *command, true)
+                self.show_here(hwnd, style, *command, asker)
             }
             Act::Style(ex, new) => self.change_style(hwnd, *ex, *new)?,
-            Act::Parent(parent) => self.change_parent(hwnd, *parent, true)?,
-        };
-        Some((answer.into(), Vec::new()))
+            Act::Parent(parent) => self.change_parent(hwnd, *parent, asker)?,
+            Act::Parented(old) => {
+                self.move_in(hwnd, *old, asker);
+                1
+            }
+        })
     }
 
     /// 同 [`Calls::send_as`]，别的线程的最多等 `most`
@@ -105,23 +148,47 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
     }
 
-    /// 在 Mac 的主线程上发一条、等窗口过程做完，最多等 `most`：等的时候照样做交给主线程的事
-    /// （窗口过程可能正要主线程做点什么，[`crate::main_thread::serve_while`]）
+    /// 同 [`Calls::send_within`]，不管答的是什么；等过头了答那封信，看得出对面几时忙完（[`Letter::is_over`]）
+    pub(super) fn ask_within(&self, hwnd: u32, message: u32, wparam: u64, most: Duration) -> Option<Arc<Letter>> {
+        let owner = self.windows.with(u64::from(hwnd), |w| w.thread)?;
+        let me = Self::thread_id();
+        if owner == me {
+            let _ = self.send(hwnd, message, wparam, 0);
+            return None;
+        }
+        let letter = Arc::new(Letter::new(hwnd, message, wparam, 0, &[], false, How::Wait, me));
+        let answer = self.deliver(owner, letter.clone(), Some(Patience { flags: 0, timeout: most }));
+        matches!(answer, Err(Failure::TimedOut)).then_some(letter)
+    }
+
+    /// 在 Mac 的主线程上发一条、等窗口过程做完：对面 `most` 里还没开始做就不等了，开始做了的最多等 `begun`。
+    /// 等的时候照样做交给主线程的事（窗口过程可能正要主线程做点什么，[`crate::main_thread::serve_while`]）。等过头了答那封信
     #[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
-    pub(super) fn send_from_main(&self, hwnd: u32, message: u32, wparam: u64, most: Duration) {
-        let Some(owner) = self.windows.with(u64::from(hwnd), |w| w.thread) else { return };
+    pub(super) fn send_from_main(
+        &self,
+        hwnd: u32,
+        message: u32,
+        wparam: u64,
+        most: Duration,
+        begun: Duration,
+    ) -> Option<Arc<Letter>> {
+        let owner = self.windows.with(u64::from(hwnd), |w| w.thread)?;
         let letter = Arc::new(Letter::new(hwnd, message, wparam, 0, &[], false, How::Wait, Self::thread_id()));
         if !self.drop_off(owner, &letter) {
-            return;
+            return None;
         }
         let done = || {
             let _queues = self.queues.lock().unwrap_or_else(PoisonError::into_inner);
             !matches!(letter.outcome(), Outcome::Pending)
         };
-        if !crate::main_thread::serve_while(most, done) {
-            let _queues = self.queues.lock().unwrap_or_else(PoisonError::into_inner);
-            letter.give_up();
+        let wait = crate::main_thread::serve_while;
+        if wait(most, done) || letter.begun() && wait(begun.saturating_sub(most), done) {
+            return None;
         }
+        let _queues = self.queues.lock().unwrap_or_else(PoisonError::into_inner);
+        let late = letter.outcome() == Outcome::Pending;
+        letter.give_up();
+        late.then_some(letter)
     }
 
     /// 放进 `owner` 的队列；它没有队列（线程没了）答 false
@@ -135,8 +202,13 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     /// 送过去、等答案。`patience` 是 None 的一直等
-    fn deliver(&self, owner: u64, letter: Letter, patience: Option<Patience>) -> Result<Answer, Failure> {
-        let letter = Arc::new(letter);
+    fn deliver(
+        &self,
+        owner: u64,
+        letter: impl Into<Arc<Letter>>,
+        patience: Option<Patience>,
+    ) -> Result<Answer, Failure> {
+        let letter = letter.into();
         if !self.drop_off(owner, &letter) {
             return Err(Failure::Lost);
         }
@@ -192,19 +264,31 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
     }
 
-    /// 别的线程摆了、显示了自己的窗口：发一条不等答的 WM_SYNCPAINT（真 Windows 的 `Window/xact_show_active`，InSendMessageEx 是 ISMEX_NOTIFY），
-    /// DefWindowProc 收到了画边框、擦背景。窗口没了答 None
-    pub(super) fn sync_paint_message(&self, hwnd: u32) -> Option<i64> {
+    /// 别的线程摆了、显示了自己的窗口：发一条不等答的 WM_SYNCPAINT（真 Windows 的 `Window/xact_show_active`，InSendMessageEx 是
+    /// ISMEX_NOTIFY；wParam 是 4、lParam 是 0，`Window/out_far_size`），DefWindowProc 收到了画欠着的边框、背景。跟着动的弹窗可能在
+    /// 第三条线程上，它的留给它那条线程做、不等（`Window/seam_popup_frame`）。窗口没了答 None
+    pub(super) fn sync_paint_message(&self, hwnd: u32) -> Option<()> {
+        const FROM_WINDOWS: u64 = 4;
         let from = Self::thread_id();
-        let letter = Letter::new(hwnd, base_nt::window::WM_SYNCPAINT, 0, 0, &[], false, How::Notify, from);
-        self.handle(Arc::new(letter));
-        self.windows.with(u64::from(hwnd), |_| 0)
+        let owner = self.windows.with(u64::from(hwnd), |w| w.thread)?;
+        let letter = Letter::new(hwnd, base_nt::window::WM_SYNCPAINT, FROM_WINDOWS, 0, &[], false, How::Notify, from);
+        let letter = Arc::new(letter);
+        if owner == from {
+            self.handle(letter);
+        } else {
+            self.drop_off(owner, &letter);
+        }
+        self.windows.with(u64::from(hwnd), |_| ())
     }
 
     /// 等 `letter` 有人答，或者到 `until`。`serve`：别的线程发来的照样做
     pub(super) fn hold_on(&self, letter: &Letter, serve: bool, until: Option<Instant>) {
         let me = Self::thread_id();
         loop {
+            // 同 [`Calls::deliver`]：等的时候做的那一件把自己这条线程结束了，马上走（真 Windows 的 `Window/seam_exit_while_far`）
+            if crate::callback::ending() {
+                return letter.give_up();
+            }
             let queues = self.queues.lock().unwrap_or_else(PoisonError::into_inner);
             if letter.outcome() != Outcome::Pending {
                 return;
@@ -242,9 +326,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             }
             queues.entry(me).or_default().begin(letter.clone());
         }
+        // 先换再写标志：外面那条答过的不算这条的（`Window/seam_reply_nested`）
+        let outer = SAID.replace(if letter.act.is_some() { Said::Between } else { Said::Idle });
         self.show_receive_flags();
         let answer = match &letter.act {
-            Some(act) => self.act(letter.hwnd, act),
+            Some(act) => self.act(letter.hwnd, act, letter.from),
             None => {
                 let (message, wparam, lparam) = (letter.message, letter.wparam, letter.lparam);
                 self.call_procedure(letter.hwnd, message, wparam, lparam, &letter.packed, letter.ansi)
@@ -253,8 +339,25 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if let Some(queue) = self.queues.lock().unwrap_or_else(PoisonError::into_inner).get_mut(&me) {
             queue.end();
         }
+        SAID.set(outer);
         self.show_receive_flags();
         self.reply(&letter, answer);
+    }
+
+    /// 正在替别的线程动窗口，接下来调窗口过程的是系统自己发的那一条
+    pub(super) fn speaks_for_another() -> bool {
+        SAID.get() == Said::Between
+    }
+
+    /// 替别的线程动窗口时发一条：窗口过程先用 ReplyMessage 答了的算那个答案，它带回来的（WINDOWPOS 这些）一概不算，答以前改的也不算
+    /// （`Window/seam_reply_change`、`seam_reply_client`）
+    #[cold]
+    pub(super) fn say_for_another(&self, packed: &[u8], call: impl FnOnce() -> Option<Answer>) -> Option<Answer> {
+        SAID.set(Said::Asked);
+        let answer = call();
+        let Said::Replied(result) = SAID.replace(Said::Between) else { return answer };
+        self.show_receive_flags();
+        answer.map(|_| (result, packed.to_vec()))
     }
 
     /// 答一封信：叫醒等着的，或者让发的那条线程去调它的回调。已经答过的答 false
@@ -282,22 +385,34 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     fn show_receive_flags(&self) {
         use crate::wine::{CLIENT_INFO_RECEIVE_FLAGS, TEB_WIN32_CLIENT_INFO};
         let queues = self.queues.lock().unwrap_or_else(PoisonError::into_inner);
-        let flags =
+        let mut flags =
             queues.get(&Self::thread_id()).and_then(|q| q.current()).map_or(letter::ISMEX_NOSEND, |l| l.flags());
         drop(queues);
+        if matches!(SAID.get(), Said::Replied(_)) {
+            flags |= letter::ISMEX_REPLIED;
+        }
         if let Some(teb) = base_nt::thread::Thread::current().map(|t| t.teb()).filter(|&teb| teb != 0) {
             self.memory.write(teb + TEB_WIN32_CLIENT_INFO + CLIENT_INFO_RECEIVE_FLAGS, &flags.to_le_bytes());
         }
     }
 
     /// `NtUserReplyMessage(结果)`（文档「ReplyMessage」）：窗口过程还没返回就先答，发的人接着走；窗口过程返回的就不算了。
-    /// 不是在做别的线程发来的、已经答过的答 FALSE
+    /// 不是在做别的线程发来的、已经答过的答 FALSE。替别的线程动窗口时答的是正在做的那一条消息，不是整件事：请的那条线程照样等到做完
+    /// （`Window/seam_reply_show`、`seam_reply_style`）
     pub(super) fn reply_message(&self, a: &Arguments) -> Status {
         let current = {
             let queues = self.queues.lock().unwrap_or_else(PoisonError::into_inner);
             queues.get(&Self::thread_id()).and_then(|queue| queue.current().cloned())
         };
         let Some(letter) = current else { return Status(0) };
+        if letter.act.is_some() {
+            let first = SAID.get() == Said::Asked;
+            if first {
+                SAID.set(Said::Replied(a.get(0) as i64));
+                self.show_receive_flags();
+            }
+            return Status(first.into());
+        }
         let first = self.reply(&letter, Some((a.get(0) as i64, Vec::new())));
         self.show_receive_flags();
         Status(first.into())
@@ -311,7 +426,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// 发给所有顶层窗口（HWND_BROADCAST）的是哪些：这个进程里的顶层窗口，只收消息的不算（文档「SendMessageW」）
     pub(super) fn to_everyone(&self) -> Vec<u32> {
-        self.windows.desktop_children(None)
+        self.windows.on_desktop(self.desktop_id())
     }
 
     /// 文档「SendMessageTimeoutW」：第 5 个参数指着 `{ UINT 标志; UINT 等多久; DWORD_PTR 成没成 }`，答窗口过程答的。

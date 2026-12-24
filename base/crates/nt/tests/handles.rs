@@ -23,6 +23,18 @@ fn a_handle_finds_its_own_object_until_closed() {
     }
 }
 
+/// `NtQueryInformationProcess` 第 58 类（HT/table_shape、HT/table_closed）：开着的，从小到大
+#[test]
+fn the_open_handles_are_listed_in_order() {
+    let handles = Handles::default();
+    let all: Vec<_> = (0..5).map(|n| handles.insert(n, 0)).collect();
+    assert_eq!(handles.open(), all);
+    handles.close(all[1]);
+    assert_eq!(handles.open(), [all[0], all[2], all[3], all[4]]);
+    let again = handles.insert(9, 0);
+    assert_eq!((again, handles.open()), (all[1], all));
+}
+
 /// 关一个很慢的对象时，别的线程照样能用句柄表。
 #[test]
 fn a_slow_close_does_not_block_the_table() {

@@ -201,6 +201,8 @@ fn a_movable_image_is_not_placed_at_its_own_address() {
             range.start
         };
         assert_ne!(home, free, "ask_first={ask_first}");
+        // 每个进程都一样的那一处（tools/nt-answers/chromium/samebase.c），那里 macOS 得真的肯给：落到别处不会报错，只是每个进程不一样
+        assert_eq!(section.image().unwrap().usual(), Some(home), "ask_first={ask_first}");
         if round == 1 {
             let again = space.allocate(free, 0, 0x1_0000, MEM_RESERVE, PAGE_NOACCESS);
             assert_eq!(again.map(|r| r.start), Ok(free), "躲开的地方要放开");

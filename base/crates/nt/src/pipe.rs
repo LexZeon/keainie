@@ -43,8 +43,8 @@ pub struct Create {
 impl Create {
     /// 建出来的管道一头的样子。方向、最多几个照名字头一回定下来的（`shape`）
     pub fn facts(&self, shape: Shape, server: bool) -> Facts {
-        let Create { pipe_type: kind, inbound, outbound, .. } = *self;
-        Facts { kind, share: shape.share, most: shape.most, inbound, outbound, server }
+        let Create { pipe_type: kind, read_mode, inbound, outbound, .. } = *self;
+        Facts { kind, read_mode, share: shape.share, most: shape.most, inbound, outbound, server }
     }
 }
 
@@ -53,6 +53,8 @@ impl Create {
 pub struct Facts {
     /// 按消息写的（1）还是字节流（0）
     pub kind: u32,
+    /// 建它的时候给的读法：按消息读（1）还是按字节（0）。打开的那一端总是从按字节开始（PM/connected）
+    pub read_mode: u32,
     /// 哪个方向许另一端用（[`Shape::share`]）
     pub share: u32,
     pub most: u32,
@@ -60,6 +62,21 @@ pub struct Facts {
     pub outbound: u32,
     /// 建实例的那一端
     pub server: bool,
+}
+
+/// 管道一头的读法和等不等（文档「FILE_PIPE_INFORMATION」，第 23 类；SetNamedPipeHandleState 走它）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Mode {
+    /// 按消息读
+    pub messages: bool,
+    /// 空着读马上答 C00000D9，不等（PM/nowait_empty 232）
+    pub no_wait: bool,
+}
+
+impl Mode {
+    pub fn answer(self) -> [u32; 2] {
+        [self.messages.into(), self.no_wait.into()]
+    }
 }
 
 /// 管道的一头现在怎么样
@@ -82,6 +99,18 @@ pub enum State {
 }
 
 impl Facts {
+    /// 刚建好、刚打开时的读法：打开的那一端按字节，都等
+    pub fn first_mode(&self) -> Mode {
+        Mode { messages: self.server && self.read_mode & 1 != 0, no_wait: false }
+    }
+    /// 设成 `asked`（读法、等不等）行不行：不认识的值、字节流的管道按消息读都是 C000000D（PM/bad、message_on_bytes）
+    pub fn mode(&self, asked: [u32; 2]) -> Result<Mode, Status> {
+        match asked {
+            [1, _] if self.kind & 1 == 0 => Err(Status::INVALID_PARAMETER),
+            [messages @ 0..=1, no_wait @ 0..=1] => Ok(Mode { messages: messages != 0, no_wait: no_wait != 0 }),
+            _ => Err(Status::INVALID_PARAMETER),
+        }
+    }
     /// 两个配额之和：管道两头的第 5 类都拿它当分配量（[`standard`]）
     pub fn quota(&self) -> u64 {
         u64::from(self.inbound) + u64::from(self.outbound)
@@ -181,7 +210,7 @@ mod tests {
     /// tools/nt-answers/pipes.c 的 msg_server、msg_client、anon_write_3、anon_read_closed、listening、full_shape
     #[test]
     fn local_information_tells_the_two_ends_apart() {
-        let server = Facts { kind: 1, share: 3, most: 4, inbound: 1024, outbound: 512, server: true };
+        let server = Facts { kind: 1, read_mode: 1, share: 3, most: 4, inbound: 1024, outbound: 512, server: true };
         let now = Now { instances: 1, readable: 0, unread: 0, state: State::Connected };
         assert_eq!(server.local(now), [1, 2, 4, 1, 1024, 0, 512, 512, 3, 1]);
         let client = Facts { server: false, ..server };
@@ -193,6 +222,22 @@ mod tests {
         let inbound = Facts { share: FILE_SHARE_WRITE, most: u32::MAX, inbound: 0, outbound: 0, ..server };
         assert_eq!(inbound.local(Now { state: State::Listening, ..now }), [1, 0, u32::MAX, 1, 0, 0, 0, 0, 2, 1]);
         assert_eq!(Facts { share: FILE_SHARE_READ, ..server }.local(now)[1], 1);
+    }
+
+    /// tools/nt-answers/chromium/pipemode.c 的 connected、message_on_bytes、bad
+    #[test]
+    fn only_a_message_pipe_can_be_read_by_message() {
+        let messages = Facts { kind: 1, read_mode: 1, share: 3, most: 4, inbound: 0, outbound: 0, server: true };
+        assert_eq!(messages.first_mode().answer(), [1, 0]);
+        assert_eq!(Facts { server: false, ..messages }.first_mode().answer(), [0, 0]);
+        assert_eq!(messages.mode([1, 1]).map(Mode::answer), Ok([1, 1]));
+        let bytes = Facts { kind: 0, read_mode: 0, ..messages };
+        assert_eq!(bytes.first_mode().answer(), [0, 0]);
+        assert_eq!(bytes.mode([0, 1]).map(Mode::answer), Ok([0, 1]));
+        for bad in [[1, 0], [2, 0], [0, 2]] {
+            assert_eq!(bytes.mode(bad), Err(Status::INVALID_PARAMETER), "{bad:?}");
+        }
+        assert_eq!(messages.mode([2, 0]), Err(Status::INVALID_PARAMETER));
     }
 
     const READ_END: u32 = 0x8000_0000 | 0x100 | 0x10_0000;

@@ -2649,7 +2649,7 @@ NtOpenThread/exited_closed	C000000B handle=untouched
 NtAllocateLocallyUniqueId/two	00000000 nonzero=1 grows=1
 NtAllocateLocallyUniqueId/above_well_known	1
 NtAllocateLocallyUniqueId/null	C0000005
-NtAllocateUuids/two	00000000 00000000 range_positive=1 seq_same=1 advances=1
+NtAllocateUuids/two	ok=1 same=1 range_positive=1 seq_same=1 advances=1
 NtAllocateUuids/time	near_now=1
 NtSetInformationThread/base_priority_0	00000000 win32=0 basic=8,0
 NtSetInformationThread/base_priority_1	00000000 win32=1 basic=9,1
@@ -2844,7 +2844,7 @@ NtSetInformationProcess/page_priority_4	00000000 back=00000000,04000000
 NtSetInformationProcess/page_priority_5	00000000 back=00000000,05000000
 NtSetInformationProcess/page_priority_6	C000000D back=00000000,05000000
 NtSetInformationProcess/page_priority_back	00000000 back=00000000,05000000
-NtSetInformationProcess/throttle_on	00000000 back=00000000,010000000100000001000000
+NtSetInformationProcess/throttle_on	00000000 back=00000000
 NtSetInformationProcess/throttle_timer	00000000
 NtSetInformationProcess/throttle_control_2	00000000
 NtSetInformationProcess/throttle_state_without_control	C000000D

@@ -441,8 +441,19 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let mut sent = bar.pos;
         if part == Part::Thumb {
             self.say_scroll(which, SB_THUMBTRACK, sent);
-            // 真 Windows 在这里又抓了一次：自己收到一条 WM_CAPTURECHANGED（`ba_v_thumb_click`、`ba_drag`）
+            if self.windows.full(u64::from(which.hwnd)).is_none() {
+                self.live().held.remove(&me);
+                return;
+            }
+            // 真 Windows 在这里又抓了一次：自己收到一条 WM_CAPTURECHANGED（`ba_v_thumb_click`、`ba_drag`）；
+            // 程序在这一条里禁用、藏起了窗口，放开了鼠标，也照样抓回来接着拖（`wh_bar_disable`、`wh_bar_hide`、`wh_bar_release`）
             self.capture(which.hwnd);
+            if !self.left_is_held() {
+                // 程序在这一条里弹了框，松开那一下给框吃了：不会再来，马上算松开（`wh_bar_box`）
+                self.live().held.remove(&me);
+                self.stop_scroll(which, Some(sent));
+                return;
+            }
         } else {
             self.say_scroll(which, part.code(), 0);
         }
@@ -499,13 +510,34 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
         self.live().held.remove(&me);
         if self.input.of(me).capture == which.hwnd {
-            self.capture(0);
+            self.stop_scroll(which, (part == Part::Thumb).then_some(sent));
+        } else {
+            // 半路上鼠标不归它了：不说停在哪，也不说滚完了（`wh_bar_disable2`、`wh_bar_release2`、`wh_bar_line_disable`）
+            self.draw_bar(which);
         }
-        if part == Part::Thumb {
-            self.say_scroll(which, SB_THUMBPOSITION, sent);
+    }
+
+    /// 松开了：放开鼠标，说停在哪（`thumb`，拖滑块的才有）、滚完了
+    fn stop_scroll(&self, which: Which, thumb: Option<i32>) {
+        self.capture(0);
+        if let Some(pos) = thumb {
+            self.say_scroll(which, SB_THUMBPOSITION, pos);
         }
         self.say_scroll(which, SB_ENDSCROLL, 0);
         self.draw_bar(which);
+    }
+
+    /// 左键还按着，或者松开了、这条线程还没取走那一条
+    fn left_is_held(&self) -> bool {
+        use base_nt::queue::{Filter, Window};
+        const VK_LBUTTON: u8 = 1;
+        const WM_LBUTTONUP: u32 = 0x0202;
+        if self.keyboard.lock().unwrap_or_else(std::sync::PoisonError::into_inner).keys.async_state(VK_LBUTTON) != 0 {
+            return true;
+        }
+        let up = Filter { window: Window::Any, first: WM_LBUTTONUP, last: WM_LBUTTONUP, kinds: 0 };
+        let mut queues = self.queues.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        queues.get_mut(&Self::thread_id()).is_some_and(|q| q.take_marked(up, false).is_some())
     }
 
     /// 记下正按着的那条变成什么样，变了就重画

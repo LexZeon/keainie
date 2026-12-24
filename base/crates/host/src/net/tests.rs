@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 use super::*;
 use base_nt::completion::Completion;
-use base_nt::socket::{Connect, Receive, Watch, AF_INET, MSG_PEEK, SOCK_DGRAM};
+use base_nt::socket::{Connect, Receive, Watch, AF_INET, MSG_PEEK, MSG_WAITALL, SOCK_DGRAM};
 
 /// 一个套接字和占着的 fd
 struct Made {
@@ -125,6 +125,29 @@ fn a_waiting_receive_ends_when_data_comes_and_an_early_one_at_once() {
     assert_eq!(client.available(), Ok(1));
 }
 
+/// Net/waitall_*：不阻塞的不能要收满，答了也一个字节不动；阻塞的等到收满
+#[test]
+fn receiving_all_is_for_blocking_streams() {
+    let (client, server) = pair();
+    let mut whole = Call::new(10);
+    assert_eq!(whole.receive(&client, true, MSG_WAITALL), Status::PENDING);
+    sending(b"abcd").send(&server, None);
+    until(|| client.state().reads.front().is_some_and(|r| r.got == 4));
+    sending(b"efghij").send(&server, None);
+    assert_eq!((whole.end(), &whole.data[..]), ((Status::SUCCESS, 10), &b"abcdefghij"[..]));
+    sending(b"abcd").send(&server, None);
+    until(|| seen(&client, flag::READ) != 0);
+    assert_eq!(Call::new(4).receive(&client, false, MSG_WAITALL | MSG_PEEK), Status::NOT_SUPPORTED);
+    client.set_nonblocking(true).unwrap();
+    for overlapped in [false, true] {
+        assert_eq!(Call::new(4).receive(&client, overlapped, MSG_WAITALL), Status::NOT_SUPPORTED);
+    }
+    assert_eq!(client.available(), Ok(4));
+    let datagram = made(SOCK_DGRAM);
+    datagram.bind(&LOCAL).unwrap();
+    assert_eq!(Call::new(4).receive(&datagram, false, MSG_WAITALL), Status::NOT_SUPPORTED);
+}
+
 /// Net/over_own_close、close_under_recvfrom、udp_over_close
 #[test]
 fn closing_ends_what_was_waiting() {
@@ -220,6 +243,23 @@ fn a_poll_waits_for_the_first_thing_and_times_out() {
     assert!(client.state().polls.is_empty(), "完了的不留着");
 }
 
+/// 登记到一半就完了的一次 poll，不能留在后面的套接字上
+#[test]
+fn a_poll_over_before_it_joined_leaves_nothing_behind() {
+    let ((a, b), (c, d)) = (pair(), pair());
+    let watched = [&a, &b, &c, &d, &a].map(|s| (0x44, flag::READ, s.socket.clone())).to_vec();
+    for over in [false, true] {
+        let mut call = Call::new(0);
+        let poll = Arc::new(poll::Poll::over(watched.clone(), (!over).then(|| call.request())));
+        poll.join();
+        for socket in [&a, &b, &c, &d] {
+            assert_eq!(socket.state().polls.len(), usize::from(!over));
+        }
+        poll.time_out();
+        assert!([&a, &b, &c, &d].iter().all(|socket| socket.state().polls.is_empty()));
+    }
+}
+
 #[test]
 fn nobody_listening_is_told_and_can_be_tried_again() {
     // 绑了没听的，Mac 不答（要等重传），所以先关掉
@@ -239,6 +279,80 @@ fn nobody_listening_is_told_and_can_be_tried_again() {
     let request = call.request();
     assert_eq!(connect_to(&client, at, request), Status::PENDING);
     assert_eq!(call.end().0, Status::SUCCESS);
+}
+
+/// Net/connect_again：同一个套接字连了又连，每回连不上都触发事件
+#[test]
+fn every_failed_connect_is_told() {
+    let at = made(SOCK_STREAM).bind(&LOCAL).unwrap();
+    let client = made(SOCK_STREAM);
+    let event = Arc::new(Event::new(true, false));
+    client.event_select(Some(event.clone()), flag::CONNECT | flag::CONNECT_ERROR).unwrap();
+    for _ in 0..3 {
+        let request = Call::new(0).request();
+        assert_eq!(connect_to(&client, at, request), status::WOULD_BLOCK);
+        until(|| event.is_set());
+        assert_eq!(client.take_events(Some(&event)).unwrap()[..4], flag::CONNECT_ERROR.to_le_bytes());
+    }
+}
+
+/// Net/udp_shut_*、udp_shut_under：说过不收了，排着的也不给，再收当场答；正等着的不叫醒，来了包照样给
+#[test]
+fn a_datagram_socket_that_stopped_receiving_says_so() {
+    let sender = made(SOCK_DGRAM);
+    for how in [0, 2] {
+        let (idle, waiting) = (made(SOCK_DGRAM), made(SOCK_DGRAM));
+        let (at_idle, at_waiting) = (idle.bind(&LOCAL).unwrap(), waiting.bind(&LOCAL).unwrap());
+        sending(b"old").send(&sender, Some(at_idle));
+        until(|| seen(&idle, flag::READ) != 0);
+        let mut call = Call::new(8);
+        assert_eq!(call.receive(&waiting, false, 0), Status::PENDING);
+        let event = Arc::new(Event::new(true, false));
+        waiting.event_select(Some(event.clone()), flag::READ).unwrap();
+        for socket in [&idle, &waiting] {
+            assert_eq!(socket.shutdown(how, Call::new(0).request()), Status::SUCCESS);
+            assert_eq!(seen(socket, flag::READ), flag::READ);
+            assert_eq!(Call::new(8).receive(socket, false, 0), status::SHUT_DOWN);
+        }
+        assert!(!call.done.is_set() && !event.is_set());
+        sending(b"new").send(&sender, Some(at_waiting));
+        assert_eq!(call.end(), (Status::SUCCESS, 3));
+    }
+    let unbound = made(SOCK_DGRAM);
+    unbound.shutdown(0, Call::new(0).request());
+    assert_eq!(Call::new(8).receive(&unbound, false, 0), Status::INVALID_PARAMETER);
+}
+
+/// Net/udp_nobody：对面没人收，发照样每次都成，收的时候才说，正等着收的也说
+#[test]
+fn sending_to_nobody_succeeds_and_receiving_tells() {
+    let (client, gone) = (made(SOCK_DGRAM), made(SOCK_DGRAM));
+    let at = gone.bind(&LOCAL).unwrap();
+    drop(gone);
+    connect_to(&client, at, Call::new(0).request());
+    client.set_nonblocking(true).unwrap();
+    // Mac 隔一阵才说一次没人收：发到它说为止
+    let send_until = |what: &dyn Fn() -> bool| {
+        until(|| {
+            assert_eq!(sending(b"1234").send(&client, None), Status::SUCCESS);
+            std::thread::sleep(Duration::from_millis(10));
+            what()
+        })
+    };
+    send_until(&|| client.state().unreachable);
+    assert_eq!(seen(&client, flag::READ), flag::READ);
+    assert_eq!(Call::new(8).receive(&client, false, 0), status::RESET);
+    until(|| Call::new(8).receive(&client, false, 0) != status::RESET);
+    let mut call = Call::new(8);
+    assert_eq!(call.receive(&client, true, 0), Status::PENDING);
+    send_until(&|| call.done.is_set());
+    assert_eq!(call.end(), (status::RESET, 0));
+    let back = made(SOCK_DGRAM);
+    back.bind(&at).unwrap();
+    assert_eq!(sending(b"now").send(&client, None), Status::SUCCESS);
+    let mut call = Call::new(8);
+    call.receive(&back, true, 0);
+    assert_eq!(call.end(), (Status::SUCCESS, 3));
 }
 
 /// Net/udp_empty、udp_over_not_peer、udp_big
@@ -296,6 +410,160 @@ fn options_know_their_kind_of_socket() {
     other.set_option(Opt::ReuseAddress, &one).unwrap();
     assert_eq!(other.set_option(Opt::ExclusiveAddress, &one), Err(Status::INVALID_PARAMETER));
     assert_eq!(other.bind(&at), Err(Status::ACCESS_DENIED));
+}
+
+/// Net/accept_reset、acceptex_reset_*：接到以前对面就硬关了。先提出来的一连上就算成了，后提的、等头一批数据的先答
+/// PENDING 再答断了；两个地址都有，断了的也知道对面是谁
+#[test]
+fn accepting_someone_already_gone_still_tells_who_it_was() {
+    let listener = made(SOCK_STREAM);
+    let at = listener.bind(&LOCAL).unwrap();
+    listener.listen(5).unwrap();
+    for (receive, later) in [(0, false), (32, false), (0, true), (32, true)] {
+        let server = made(SOCK_STREAM);
+        let mut out = Box::new([0x55u8; 96]);
+        let mut accept = Call::new(0);
+        let request = accept.request();
+        let into = (out.as_mut_ptr() as u64, receive, 32, receive + 64);
+        if later {
+            assert_eq!(listener.accept_into(server.socket.clone(), into, request), Status::PENDING);
+        }
+        let client = made(SOCK_STREAM);
+        let mut connect = Call::new(0);
+        let request = connect.request();
+        connect_to(&client, at, request);
+        assert_eq!(connect.end().0, Status::SUCCESS);
+        let name = client.name().unwrap();
+        client.set_option(Opt::Linger, &1u32.to_le_bytes()).unwrap();
+        if later && receive == 0 {
+            accept.end();
+        }
+        drop(client);
+        if !later {
+            std::thread::sleep(Duration::from_millis(50));
+            let request = accept.request();
+            assert_eq!(listener.accept_into(server.socket.clone(), into, request), Status::PENDING);
+        }
+        let end = if later && receive == 0 { Status::SUCCESS } else { status::RESET };
+        assert_eq!(accept.end(), (end, 0), "{receive} {later}");
+        let addresses = &out[receive as usize..][..64];
+        assert_eq!(addresses[..32], socket::accepted_address(&at, 32)[..]);
+        assert_eq!(addresses[32..], socket::accepted_address(&name, 32)[..]);
+        assert_eq!(server.peer(), Ok(name));
+        until(|| seen(&server, flag::RESET) != 0);
+        assert_eq!(Call::new(4).receive(&server, false, 0), status::RESET);
+    }
+}
+
+/// Net/acceptex_cancel_*：接到了、等头一批数据的 AcceptEx 从听的那个上撤，从接到的那个上撤不了；撤了连接还在
+#[test]
+fn waiting_for_the_first_data_is_cancelled_on_the_listener() {
+    let listener = made(SOCK_STREAM);
+    let at = listener.bind(&LOCAL).unwrap();
+    listener.listen(5).unwrap();
+    let mut made_pairs = Vec::new();
+    for _ in 0..3 {
+        let (server, client) = (made(SOCK_STREAM), made(SOCK_STREAM));
+        let (mut out, mut accept, mut connect) = (Box::new([0u8; 72]), Call::new(0), Call::new(0));
+        let mut request = accept.request();
+        request.thread = made_pairs.len() as u64;
+        let into = (out.as_mut_ptr() as u64, 8, 32, 72);
+        assert_eq!(listener.accept_into(server.socket.clone(), into, request), Status::PENDING);
+        let request = connect.request();
+        connect_to(&client, at, request);
+        connect.end();
+        until(|| server.state().reads.front().is_some_and(|r| r.accepted));
+        made_pairs.push((server, client, out, accept));
+    }
+    let iosb = |i: usize| made_pairs[i].3.iosb.as_ptr() as u64;
+    assert_eq!(made_pairs[0].0.cancel(None, None), 0);
+    assert_eq!((listener.cancel(Some(iosb(0)), None), listener.cancel(Some(iosb(0)), None)), (1, 0));
+    assert_eq!((listener.cancel(None, Some(1)), listener.cancel(None, None)), (1, 1));
+    for (server, client, _, accept) in &made_pairs {
+        assert_eq!(accept.end(), (status::CANCELLED, 0));
+        assert_eq!(sending(b"still").send(client, None), Status::SUCCESS);
+        until(|| server.available() == Ok(5));
+    }
+    // 不等了的、没了的，记着的不会越来越多
+    drop(made_pairs);
+    for _ in 0..200 {
+        let (server, client) = (made(SOCK_STREAM), made(SOCK_STREAM));
+        let (mut out, mut accept, mut connect) = (Box::new([0u8; 72]), Call::new(0), Call::new(0));
+        let request = accept.request();
+        listener.accept_into(server.socket.clone(), (out.as_mut_ptr() as u64, 8, 32, 72), request);
+        let request = connect.request();
+        connect_to(&client, at, request);
+        connect.end();
+        sending(b"hi").send(&client, None);
+        assert_eq!(accept.end(), (Status::SUCCESS, 2));
+    }
+    assert!(listener.state().given.len() <= 16);
+}
+
+/// Net/reset_options、both_shut_options 的 peer，Net/udp_peer：断了以后照样知道对面是谁，没连上的、不要对面了的没有
+#[test]
+fn the_peer_is_known_after_the_end() {
+    let (client, server) = pair();
+    let at = (client.name(), server.name());
+    client.set_option(Opt::Linger, &1u32.to_le_bytes()).unwrap();
+    client.shutdown(2, Call::new(0).request());
+    assert_eq!(client.peer(), at.1);
+    drop(client);
+    until(|| seen(&server, flag::RESET | flag::HUP) != 0);
+    server.shutdown(2, Call::new(0).request());
+    assert_eq!(server.peer(), at.0);
+    let (client, _server) = pair();
+    assert_eq!(Socket::arrived(client.fd, client.carried().unwrap()).peer(), client.peer());
+    let datagram = made(SOCK_DGRAM);
+    let to = made(SOCK_DGRAM).bind(&LOCAL).unwrap();
+    assert_eq!(datagram.peer(), Err(status::NOT_CONNECTED));
+    connect_to(&datagram, to, Call::new(0).request());
+    assert_eq!(datagram.peer(), Ok(to));
+    connect_to(&datagram, Address::any(AF_INET), Call::new(0).request());
+    assert_eq!(datagram.peer(), Err(status::NOT_CONNECTED));
+}
+
+/// Net/reset_options、both_shut_options、both_closed_options、refused_options：断了、不收不发了、没连上以后照样设得了
+#[test]
+fn options_can_be_set_after_the_end() {
+    let one = 1u32.to_le_bytes();
+    let set = |socket: &Made| {
+        for option in [Opt::NoDelay, Opt::KeepAlive, Opt::Linger, Opt::Ttl] {
+            assert_eq!(socket.set_option(option, &one), Ok(()), "{option:?}");
+        }
+        assert_eq!(socket.option(Opt::NoDelay), Ok(one.to_vec()));
+    };
+    let (client, server) = pair();
+    client.set_option(Opt::Linger, &one).unwrap();
+    drop(client);
+    until(|| seen(&server, flag::RESET) != 0);
+    set(&server);
+    let (client, server) = pair();
+    server.shutdown(2, Call::new(0).request());
+    set(&server);
+    client.shutdown(1, Call::new(0).request());
+    drop(server);
+    until(|| seen(&client, flag::HUP) != 0);
+    set(&client);
+    let at = made(SOCK_STREAM).bind(&LOCAL).unwrap();
+    let client = made(SOCK_STREAM);
+    let mut call = Call::new(0);
+    let request = call.request();
+    if connect_to(&client, at, request) == Status::PENDING {
+        call.end();
+    }
+    set(&client);
+    // 不是我们开的 fd，Mac 断了以后不肯设
+    let theirs = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let other = std::net::TcpStream::connect(theirs.local_addr().unwrap()).unwrap();
+    let create = client.info().unwrap();
+    let socket = Socket::with(other.as_raw_fd(), Some(create), Phase::Connected);
+    socket.shutdown(2, Call::new(0).request());
+    drop(theirs);
+    until(|| mac::set(socket.fd, create, Opt::KeepAlive, &one).is_err());
+    assert_eq!(socket.set_option(Opt::KeepAlive, &one), Ok(()));
+    assert_eq!(socket.option(Opt::KeepAlive), Ok(one.to_vec()));
+    assert_eq!(socket.set_option(Opt::Broadcast, &one), Err(Status::INVALID_PARAMETER));
 }
 
 #[test]

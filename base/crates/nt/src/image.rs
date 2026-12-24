@@ -29,6 +29,8 @@ pub struct Image<S> {
     /// （image_twice、image_again）。不能换地方的一开始就定了，是文件里写的地址
     home: Mutex<Option<u64>>,
     preferred: u64,
+    /// 没人占着就放这里，每个进程都一样（[`Source::usual_place`]）。只能放在低处的 32 位映像没有
+    usual: Option<u64>,
     /// 系统会替它改的才有
     relocations: Option<Relocations>,
     /// 入口的地址还没填
@@ -81,7 +83,7 @@ fn parts_of(image: &base_pe::Image) -> Vec<(Range<u64>, u32)> {
 }
 
 impl<S: Source> Image<S> {
-    fn open(file: &S) -> Result<Image<S>, Status> {
+    fn open(file: &S, identity: &S::Identity) -> Result<Image<S>, Status> {
         let file_size = file.size()?;
         if file_size == 0 {
             return Err(Status::INVALID_FILE_FOR_SECTION);
@@ -122,6 +124,7 @@ impl<S: Source> Image<S> {
             entry: image.entry_rva,
             home: Mutex::new(relocations.is_none().then_some(preferred)),
             preferred,
+            usual: (relocations.is_some() && image.is_64).then(|| S::usual_place(identity, size)).flatten(),
             information: information(&image, file_size, relocations.is_some()),
             relocations,
             origin: file.origin(),
@@ -177,6 +180,14 @@ impl<S> Image<S> {
     /// 文件里写的地址。[`Image::settle`] 里定地方时用（那里已经拿着锁，不能再问 [`Image::not_at`]）
     pub fn preferred(&self) -> u64 {
         self.preferred
+    }
+    /// 放在哪：定了的，还没定的是平时放的地方（[`Source::usual_place`]）
+    pub fn home_or_usual(&self) -> Option<u64> {
+        self.home().or(self.usual)
+    }
+    /// 平时放的地方。[`Image::settle`] 里定地方时用，和 [`Image::preferred`] 一样不碰锁
+    pub fn usual(&self) -> Option<u64> {
+        self.usual
     }
     /// 有没有能执行的节。没有的不会特意放到自己的地址上（image_all_writable）
     pub fn has_code(&self) -> bool {
@@ -262,7 +273,7 @@ impl<S: Source> Images<S> {
         let image = match found {
             Some(image) => image,
             None => {
-                let image = Arc::new(Image::open(file)?);
+                let image = Arc::new(Image::open(file, &identity)?);
                 placed.known.push((identity, Arc::downgrade(&image)));
                 image
             }

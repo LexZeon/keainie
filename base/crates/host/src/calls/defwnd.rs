@@ -29,7 +29,6 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         const WM_XBUTTONUP: u32 = 0x020C;
         const WM_NCXBUTTONUP: u32 = 0x00AC;
         const WM_SHOWWINDOW: u32 = 0x0018;
-        const WM_SYNCPAINT: u32 = 0x0088;
         let full = u64::from(hwnd);
         let parent = self.windows.with(full, |w| if w.style & WS_CHILD != 0 { w.parent } else { 0 }).unwrap_or(0);
         if goes_to_the_parent(message) {
@@ -62,10 +61,6 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 }
                 self.windows.with(full, |w| if on { w.style |= WS_VISIBLE } else { w.style &= !WS_VISIBLE });
                 self.sync_paint_tree(hwnd);
-            }
-            // 别的线程让它重画边框、擦底（文档「WM_SYNCPAINT」）：发一次 WM_ERASEBKGND（`defproc_zero_0088`）
-            WM_SYNCPAINT => {
-                let _ = self.send_erase(hwnd, None);
             }
             // 答原来的；别的种类答 0（`defproc_icon_*`）。标题栏上的跟着换
             WM_SETICON => {
