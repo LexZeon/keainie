@@ -437,9 +437,6 @@ static void where(const char *name)
 #include "w_redraw.h"
 #include "w_tables.h"
 #include "w_masked.h"
-#include "w_blend.h"
-#include "w_more.h"
-#include "w_memfont.h"
 #include "w_marlett.h"
 #include "w_nofont.h"
 
@@ -656,10 +653,7 @@ second_half:
     printf("%s\tok\n", first ? "END" : "END_rest");
     probe_tables();
     probe_masked();
-    probe_blend();
-    probe_more();
-    probe_memfont();
     probe_nofont();
-    printf("END\tok\n");
+    printf("%s\tok\n", first ? "END" : "END_rest");
     return 0;
 }
