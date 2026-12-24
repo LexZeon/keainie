@@ -262,7 +262,7 @@ case_pass() { # 顺顺利利的一局：答 0，设置还原，什么都不留
     that "没有欠账留下" is "$(find "$FAKE/home" -type f)" ""
 }
 case_saves_private() { # 在仓库根目录跑，不说结果放哪：留的那份存档（文件夹名里有账号）、截图不许 git add -A 就进提交
-    local save=saves/76561190000000000/slot.sav
+    local save=saves/player-one/slot.sav
     M7B_SAVES=$FAKE/saves
     mkdir -p "$FAKE/${save%/*}" "$tree/m7b-1224-0100/${save%/*}"
     echo 1 | tee "$FAKE/$save" > "$tree/m7b-1224-0100/$save" # 后一个：以前跑的，放在仓库里
