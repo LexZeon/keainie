@@ -376,6 +376,8 @@ pub struct Calls<H: Host, P> {
     clipboard: Arc<clipboard::State>,
     /// 开着的菜单、弹出来的菜单窗口、菜单栏上亮着的项（[`track::Shown`]）
     menus: std::sync::Mutex<track::Shown>,
+    /// 上一条鼠标消息：盖在上面、答了「透过去」的窗口，和底下收到的那个（[`Calls::pass_through`]）
+    passed: std::sync::Mutex<Option<(u32, u32)>>,
     /// 滚动条控件、正按着的滚动条（[`scroll`]）
     scrolls: std::sync::Mutex<scroll::Live>,
     /// D3DKMT 开着的显卡（ADR 0296）：D3DKMTOpenAdapterFromLuid、FromGdiDisplayName 发句柄，D3DKMTCloseAdapter 收
@@ -655,6 +657,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             clicks: std::sync::Mutex::default(),
             clipboard: Arc::default(),
             menus: std::sync::Mutex::default(),
+            passed: std::sync::Mutex::default(),
             scrolls: std::sync::Mutex::default(),
             kmt_adapters: std::sync::Mutex::new(base_nt::display::Adapters::default()),
             dpi_context: std::sync::atomic::AtomicU32::new(0),
@@ -4710,6 +4713,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 光标在抓着的那条线程的窗口上，或者按着鼠标键（`held`），给抓着的窗口；不然给光标下面的。按着键时看的是前台线程抓着的，
     /// 没有的看按下那一下给了的那条线程：窗口藏起来、前台没了，照样拖得下去（`Window/wh_bar_hide`）
     fn under_cursor(&self, held: bool) -> Option<(u32, i32, i32)> {
+        self.under_cursor_or_captured(held, true)
+    }
+
+    /// 同 [`Calls::under_cursor`]；`captures` 是 false 的不管谁抓着鼠标（滚轮：`Window/through_captured` 的 wheel）
+    fn under_cursor_or_captured(&self, held: bool, captures: bool) -> Option<(u32, i32, i32)> {
         let (x, y) = *self.cursor.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         // 开着菜单：全给菜单的主人（[`track::Shown::grab`]），菜单循环按屏幕坐标自己看点在哪
         let grab = self.menus.lock().unwrap_or_else(std::sync::PoisonError::into_inner).grab;
@@ -4723,9 +4731,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let under_thread = under.and_then(|(hwnd, _)| self.windows.with(u64::from(hwnd), |w| w.thread));
         let foreground = self.input.foreground();
         let front_thread = self.windows.with(u64::from(foreground), |w| w.thread);
-        let capture = under_thread.map(|t| self.input.of(t).capture).filter(|&c| c != 0).or_else(|| {
+        let capture = under_thread.map(|t| self.input.of(t).capture).filter(|&c| captures && c != 0).or_else(|| {
             let pressed = self.pressed_in.load(Ordering::Relaxed);
-            let threads = front_thread.into_iter().chain([pressed]).filter(|_| held);
+            let threads = front_thread.into_iter().chain([pressed]).filter(|_| held && captures);
             threads.map(|t| self.input.of(t).capture).find(|&c| c != 0)
         });
         if let Some(capture) = capture {
@@ -4833,21 +4841,59 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         const WM_MBUTTONDOWN: u32 = 0x0207;
         const WM_XBUTTONDOWN: u32 = 0x020B;
         let mouse = (base_nt::input::WM_MOUSEMOVE..=0x020E).contains(&m.message);
-        if !mouse || m.message == base_nt::input::WM_MOUSEWHEEL || m.message == 0x020E {
+        if !mouse {
             return true;
         }
-        let hwnd = m.hwnd;
-        let Some(hit) = self.send(hwnd, WM_NCHITTEST, 0, low_high(m.pt.0, m.pt.1)) else { return true };
+        if m.message == base_nt::input::WM_MOUSEWHEEL || m.message == 0x020E {
+            // 滚轮也问点在哪，答「透过去」的给底下那个；命中是什么都交，抓着鼠标也问（`Window/through_*` 的 wheel）
+            if self.window_under(m.pt.0, m.pt.1) != Some(m.hwnd) {
+                return true; // 光标不在自己的窗口上，给的是焦点
+            }
+            let Some((hwnd, _)) = self.pass_through(m.hwnd, m.pt) else { return false };
+            if hwnd != m.hwnd {
+                self.memory.write(at, &base_nt::queue::Message { hwnd, ..*m }.to_bytes());
+            }
+            return true;
+        }
+        let capture = self.input.of(Self::thread_id()).capture;
+        let captured = capture != 0;
+        // 抓着鼠标的不问点在哪（`Window/through_captured`），给取走这一刻抓着的那个：按下、松开一起进的队列，松开进来时还没人抓
+        // （`through_controls` 的 checked）；菜单开着的给菜单的主人。答「透过去」的换底下那个，都透过去的这一下谁也不收（`through_all_under`）
+        let asked = if captured {
+            let grabbed = self.menus.lock().unwrap_or_else(std::sync::PoisonError::into_inner).grab.is_some();
+            Some((if grabbed { m.hwnd } else { capture }, Some(HTCLIENT)))
+        } else {
+            let found = self.pass_through(m.hwnd, m.pt);
+            *self.passed.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
+                found.map(|(hwnd, _)| (m.hwnd, hwnd)).filter(|(first, hwnd)| first != hwnd);
+            found
+        };
+        // 都透过去了、落到别的线程的窗口上的，这条线程盯着的也看看是不是离开了
+        let Some((hwnd, hit)) = asked else {
+            self.hover_taken(m.hwnd, false);
+            return false;
+        };
+        let Some(hit) = hit else {
+            if hwnd != m.hwnd {
+                self.hover_taken(hwnd, false);
+            }
+            return hwnd == m.hwnd;
+        };
+        // 抓着鼠标的禁用着也照样收（[`Calls::mouse_target`]）
+        if hwnd != m.hwnd && !captured && !self.takes_mouse(hwnd) {
+            return false;
+        }
+        let unasked = m.hwnd;
+        let m = &self.for_window(m, hwnd);
         let code = low_high(hit as i32, m.message as i32);
         let mut given = m.message;
-        let captured = self.input.of(Self::thread_id()).capture != 0;
-        self.hover_taken(hwnd, captured || hit == HTCLIENT);
-        if !captured {
-            if let Some((message, wparam, lparam)) = base_nt::input::non_client(m.message, m.wparam, hit, m.pt) {
-                let changed = base_nt::queue::Message { message, wparam, lparam, ..*m };
-                self.memory.write(at, &changed.to_bytes());
-                given = message;
-            }
+        self.hover_taken(hwnd, hit == HTCLIENT);
+        if let Some((message, wparam, lparam)) = base_nt::input::non_client(m.message, m.wparam, hit, m.pt) {
+            let changed = base_nt::queue::Message { message, wparam, lparam, ..*m };
+            self.memory.write(at, &changed.to_bytes());
+            given = message;
+        } else if hwnd != unasked {
+            self.memory.write(at, &m.to_bytes());
         }
         // 钩子（[`hook`]，`Window/hook_mouse`）：问过点在哪、激活以前
         if !self.mouse_hook(given, m.pt, hwnd, hit as u32) {
@@ -4856,8 +4902,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if captured {
             return true;
         }
-        let mut keep = true;
-        if matches!(m.message, WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN | WM_XBUTTONDOWN) {
+        // 答 HTERROR、HTNOWHERE 的只有 WM_SETCURSOR，这一下不交给程序（`Window/through_error`、`through_nowhere`）
+        let mut keep = hit > 0;
+        if keep && matches!(m.message, WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN | WM_XBUTTONDOWN) {
             self.parent_notify(hwnd, m);
             let front = self.input.foreground();
             if let Some(top) = self.windows.top_level(u64::from(hwnd)).filter(|_| hwnd != front) {
@@ -4871,6 +4918,26 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
         let _ = self.send(hwnd, WM_SETCURSOR, u64::from(hwnd), code);
         keep
+    }
+
+    /// 盖在上面的 `hwnd` 刚才答了「透过去」的，答收到消息的那个；不然答它自己
+    fn passed_to(&self, hwnd: u32) -> u32 {
+        let passed = *self.passed.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        passed.filter(|(first, _)| *first == hwnd).map_or(hwnd, |(_, under)| under)
+    }
+
+    /// 本来给 `m.hwnd` 的鼠标消息改给 `hwnd`：lParam 换成它客户区里的坐标；它的类不带 CS_DBLCLKS 的，双击退回普通的按下
+    fn for_window(&self, m: &base_nt::queue::Message, hwnd: u32) -> base_nt::queue::Message {
+        if hwnd == m.hwnd {
+            return *m;
+        }
+        let look = self.windows.with(u64::from(hwnd), |w| (w.client, w.class, w.instance));
+        let Some((client, atom, instance)) = look else { return *m };
+        let doubles =
+            self.classes.by_atom(atom, instance).is_some_and(|c| c.fields.style & base_nt::input::CS_DBLCLKS != 0);
+        let message = if doubles { m.message } else { base_nt::input::single_click(m.message) };
+        let lparam = base_nt::input::point_lparam(m.pt.0 - client.left, m.pt.1 - client.top);
+        base_nt::queue::Message { hwnd, message, lparam, ..*m }
     }
 
     /// 鼠标键按在子窗口上：挨个告诉它的父窗口、父窗口的父窗口……直到顶层窗口（文档「WM_PARENTNOTIFY」，真 Windows 的 `Window/nf_*`）：
@@ -4962,7 +5029,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 子窗口上，子窗口先收到）；光标不在自己的窗口上的给键盘焦点。wParam 高 16 位是转了多少（往前、往右正），低 16 位 MK_ 位；
     /// lParam 是屏幕坐标
     fn wheel(&self, delta: i32, message: u32) {
-        let target = match self.under_cursor(self.buttons_held()) {
+        let target = match self.under_cursor_or_captured(self.buttons_held(), false) {
             Some((hwnd, _, _)) if self.takes_mouse(hwnd) => hwnd,
             Some(_) => return,
             None => self.key_target(),

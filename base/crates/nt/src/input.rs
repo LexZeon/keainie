@@ -408,15 +408,24 @@ pub const HTCLIENT: i64 = 1;
 
 /// 鼠标点在窗口的非客户区（文档「Mouse Input Overview」的 Nonclient Area Mouse Messages）：WM_NCHITTEST 答的不是 HTCLIENT，
 /// WM_MOUSEMOVE 到 WM_MBUTTONDBLCLK、WM_XBUTTONDOWN 到 WM_XBUTTONDBLCLK 换成 WM_NC* 的（号码少 0x160），wParam 是答的那个命中
-/// （侧键的高 16 位还是哪个键，`Window/sd_caption`），lParam 是屏幕坐标（`pt`）。客户区的、负的（HTTRANSPARENT、HTERROR）、
+/// （侧键的高 16 位还是哪个键，`Window/sd_caption`），lParam 是屏幕坐标（`pt`）。客户区的、HTNOWHERE 和负的（HTTRANSPARENT、HTERROR）、
 /// 别的消息答 None，照原样交
 pub fn non_client(message: u32, wparam: u64, hit: i64, pt: (i32, i32)) -> Option<(u32, u64, u64)> {
     let side = (WM_XBUTTONDOWN..=0x020D).contains(&message);
-    if hit == HTCLIENT || hit < 0 || !((WM_MOUSEMOVE..=0x0209).contains(&message) || side) {
+    if hit == HTCLIENT || hit <= 0 || !((WM_MOUSEMOVE..=0x0209).contains(&message) || side) {
         return None;
     }
     let which = if side { wparam & 0xffff_0000 } else { 0 };
     Some((message - 0x160, hit as u64 | which, point_lparam(pt.0, pt.1)))
+}
+
+/// 双击换回普通的按下（WM_xBUTTONDBLCLK 比 WM_xBUTTONDOWN 大 2），别的原样
+pub fn single_click(message: u32) -> u32 {
+    if matches!(message, 0x0203 | 0x0206 | 0x0209 | 0x020D) {
+        message - 2
+    } else {
+        message
+    }
 }
 
 /// 键盘上的浏览器键、音量键、媒体键、开程序的键（VK_BROWSER_BACK 0xA6 到 VK_LAUNCH_APP2 0xB7，文档「Virtual-Key Codes」）对应的
@@ -493,6 +502,10 @@ mod tests {
         assert_eq!(non_client(0x0203, 0, 2, (1, 1)), Some((0x00A3, 2, 1 << 16 | 1)), "双击");
         assert_eq!(non_client(0x0201, 0, 1, (1, 1)), None, "客户区");
         assert_eq!(non_client(0x0201, 1, -1, (1, 1)), None, "HTTRANSPARENT");
+        assert_eq!(
+            [0x0201, 0x0203, 0x0206, 0x0209, 0x020D, 0x0202].map(single_click),
+            [0x0201, 0x0201, 0x0204, 0x0207, 0x020B, 0x0202]
+        );
         assert_eq!(non_client(0x020A, 0, 5, (1, 1)), None, "滚轮");
     }
 

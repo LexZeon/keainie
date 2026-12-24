@@ -57,9 +57,34 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     /// `NtUserWindowFromPoint(x, y)`（文档「WindowFromPoint」）：那一点上的窗口（[`base_nt::window::Windows::window_at`]：
-    /// 禁用的子窗口落在父窗口上，禁用的顶层窗口照样答）；没有答 0
+    /// 禁用的子窗口落在父窗口上，禁用的顶层窗口照样答），自己线程的问过 WM_NCHITTEST、答「透过去」的算底下那个
+    /// （`Window/through_*` 的 from）；没有答 0
     pub(super) fn window_from_point(&self, a: &Arguments) -> Status {
-        Status(self.window_under(a.get(0) as u32 as i32, a.get(1) as u32 as i32).unwrap_or(0))
+        let pt = (a.get(0) as u32 as i32, a.get(1) as u32 as i32);
+        let found = self.window_under(pt.0, pt.1).and_then(|first| self.pass_through(first, pt));
+        Status(found.map_or(0, |(hwnd, _)| hwnd))
+    }
+
+    /// 那一点归哪个窗口（文档「WM_NCHITTEST」的 HTTRANSPARENT）：从 `first` 起问 WM_NCHITTEST，答「透过去」的不算，问底下的：
+    /// 先是它的兄弟，再是父窗口，再是底下的顶层窗口（真 Windows 的 `Window/through_*`）。只问这条线程的窗口，碰到别的线程的就停。
+    /// 答窗口和它答的命中（没问、问的时候窗口没了是 None）；一个也不剩答 None
+    pub(super) fn pass_through(&self, first: u32, pt: (i32, i32)) -> Option<(u32, Option<i64>)> {
+        use base_nt::window::WM_NCHITTEST;
+        /// 文档「WM_NCHITTEST」
+        const HTTRANSPARENT: i64 = -1;
+        let mut skip = Vec::new();
+        let mut hwnd = first;
+        loop {
+            if !self.owns(hwnd) {
+                return Some((hwnd, None));
+            }
+            let hit = self.send(hwnd, WM_NCHITTEST, 0, low_high(pt.0, pt.1));
+            if hit != Some(HTTRANSPARENT) {
+                return Some((hwnd, hit));
+            }
+            skip.push(hwnd);
+            hwnd = self.window_under_but(pt.0, pt.1, &skip)?;
+        }
     }
 
     /// 鼠标消息能不能给 `hwnd`：它的顶层窗口禁用了的不给（真 Windows 的 `Window/enable_click_top`：点禁用的顶层窗口什么也不发、前台不换）

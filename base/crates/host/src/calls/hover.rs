@@ -17,7 +17,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 鼠标消息此刻给谁、是不是在它的客户区里（抓着鼠标的窗口当在客户区里）：照它上回对 WM_NCHITTEST 答的，还没问过的看矩形
     fn hover_under(&self) -> Under {
         let (hwnd, x, y) = self.under_cursor(self.buttons_held())?;
+        let above = self.windows.with(u64::from(hwnd), |w| w.client)?;
+        // 盖在上面、答「透过去」的不算，算底下收到消息的那个（[`Calls::hardware_mouse`]）
+        let hwnd = self.passed_to(hwnd);
         let (client, thread) = self.windows.with(u64::from(hwnd), |w| (w.client, w.thread))?;
+        let (x, y) = (x + above.left - client.left, y + above.top - client.top);
         let told = {
             let queues = self.queues.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             queues.get(&thread).and_then(|q| q.hover.hit(hwnd))
