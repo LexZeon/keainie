@@ -4677,11 +4677,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             return true;
         }
         let hwnd = m.hwnd;
-        self.hover_taken();
         let Some(hit) = self.send(hwnd, WM_NCHITTEST, 0, low_high(m.pt.0, m.pt.1)) else { return true };
         let code = low_high(hit as i32, m.message as i32);
         let mut given = m.message;
         let captured = self.input.of(Self::thread_id()).capture != 0;
+        self.hover_taken(hwnd, captured || hit == HTCLIENT);
         if !captured {
             if let Some((message, wparam, lparam)) = base_nt::input::non_client(m.message, m.wparam, hit, m.pt) {
                 let changed = base_nt::queue::Message { message, wparam, lparam, ..*m };
