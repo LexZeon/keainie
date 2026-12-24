@@ -1,0 +1,1063 @@
+/* SPDX-License-Identifier: MIT
+ * 套接字（Windows Sockets 2）：Python 的 asyncio、Node.js（libuv）、浏览器、git 都要。一行一个答案：Net/<题>\t<答案>。
+ * 文档「Windows Sockets 2」各函数、「Windows Sockets Error Codes」「WSAEventSelect」「I/O Completion Ports」；
+ * 直接叫 NtDeviceIoControlFile 问 \Device\Afd 的那几题，接口照公开的开源库（libuv、wepoll）的用法。
+ * 只连本机（127.0.0.1、::1）。 */
+#define WIN32_LEAN_AND_MEAN
+#define _WIN32_WINNT 0x0A00
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#include <mswsock.h>
+#include <windows.h>
+#include <winternl.h>
+#include <stdio.h>
+
+static int err(int r) { return r == SOCKET_ERROR ? WSAGetLastError() : 0; }
+#define ANS(name, ...) (printf("Net/" name "\t" __VA_ARGS__), printf("\n"), fflush(stdout))
+
+static LPFN_ACCEPTEX accept_ex;
+static LPFN_CONNECTEX connect_ex;
+static LPFN_DISCONNECTEX disconnect_ex;
+static LPFN_TRANSMITFILE transmit_file;
+static LPFN_GETACCEPTEXSOCKADDRS accept_addrs;
+
+static struct sockaddr_in loop4(unsigned short port)
+{
+    struct sockaddr_in a;
+    memset(&a, 0, sizeof a);
+    a.sin_family = AF_INET;
+    a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    a.sin_port = htons(port);
+    return a;
+}
+static SOCKET tcp(void) { return socket(AF_INET, SOCK_STREAM, 0); }
+static SOCKET udp(void) { return socket(AF_INET, SOCK_DGRAM, 0); }
+static void nonblock(SOCKET s, u_long on) { ioctlsocket(s, FIONBIO, &on); }
+static struct sockaddr_in name_of(SOCKET s)
+{
+    struct sockaddr_in a = {0};
+    int n = sizeof a;
+    getsockname(s, (struct sockaddr *)&a, &n);
+    return a;
+}
+static SOCKET listening(struct sockaddr_in *at)
+{
+    SOCKET s = tcp();
+    struct sockaddr_in a = loop4(0);
+    bind(s, (struct sockaddr *)&a, sizeof a);
+    listen(s, 5);
+    *at = name_of(s);
+    return s;
+}
+/* 连着的一对 */
+static void pair(SOCKET *c, SOCKET *d)
+{
+    struct sockaddr_in at;
+    SOCKET l = listening(&at);
+    *c = tcp();
+    connect(*c, (struct sockaddr *)&at, sizeof at);
+    *d = accept(l, NULL, NULL);
+    closesocket(l);
+}
+/* 没人听的端口 */
+static struct sockaddr_in nobody(void)
+{
+    SOCKET s = tcp();
+    struct sockaddr_in a = loop4(0);
+    bind(s, (struct sockaddr *)&a, sizeof a);
+    a = name_of(s);
+    closesocket(s);
+    return a;
+}
+static void hard_close(SOCKET s)
+{
+    LINGER l = {1, 0};
+    setsockopt(s, SOL_SOCKET, SO_LINGER, (char *)&l, sizeof l);
+    closesocket(s);
+}
+/* select 看得到什么：r w e */
+static const char *look(SOCKET s, int ms)
+{
+    static char out[8][32];
+    static int at;
+    char *o = out[at = (at + 1) & 7];
+    struct timeval t = {ms / 1000, ms % 1000 * 1000};
+    fd_set r, w, e;
+    int n;
+    FD_ZERO(&r); FD_ZERO(&w); FD_ZERO(&e);
+    FD_SET(s, &r); FD_SET(s, &w); FD_SET(s, &e);
+    n = select(0, &r, &w, &e, &t);
+    if (n < 0) sprintf(o, "e%d", WSAGetLastError());
+    else sprintf(o, "%d%s%s%s", n, FD_ISSET(s, &r) ? "r" : "", FD_ISSET(s, &w) ? "w" : "", FD_ISSET(s, &e) ? "e" : "");
+    return o;
+}
+static const char *polled(SOCKET s, short events, int ms)
+{
+    static char out[8][32];
+    static int at;
+    char *o = out[at = (at + 1) & 7];
+    WSAPOLLFD p = {s, events, 0};
+    int n = WSAPoll(&p, 1, ms);
+    sprintf(o, "%d:%x,e%d", n, (unsigned short)p.revents, n < 0 ? WSAGetLastError() : 0);
+    return o;
+}
+
+static void creating(void)
+{
+    static const struct { int f, t, p; } one[] = {
+        {AF_INET, SOCK_STREAM, 0}, {AF_INET, SOCK_STREAM, IPPROTO_TCP}, {AF_INET, SOCK_DGRAM, IPPROTO_UDP}, {AF_INET6, SOCK_STREAM, 0},
+        {AF_INET6, SOCK_DGRAM, 0}, {AF_INET, SOCK_STREAM, IPPROTO_UDP}, {AF_INET, SOCK_DGRAM, IPPROTO_TCP}, {99, SOCK_STREAM, 0},
+        {AF_INET, 99, 0}, {AF_INET, SOCK_STREAM, 99}, {0, SOCK_STREAM, 0}, {0, SOCK_STREAM, IPPROTO_TCP}, {AF_INET, 0, 0}, {AF_INET, 0, IPPROTO_UDP}, {0, 0, 0},
+    };
+    size_t i;
+    for (i = 0; i < sizeof one / sizeof *one; i++) {
+        SOCKET s = socket(one[i].f, one[i].t, one[i].p);
+        if (s == INVALID_SOCKET) printf("Net/create_%d_%d_%d\te%d\n", one[i].f, one[i].t, one[i].p, WSAGetLastError());
+        else {
+            WSAPROTOCOL_INFOW info;
+            int n = sizeof info, type = -1, tn = sizeof type;
+            getsockopt(s, SOL_SOCKET, SO_PROTOCOL_INFOW, (char *)&info, &n);
+            getsockopt(s, SOL_SOCKET, SO_TYPE, (char *)&type, &tn);
+            printf("Net/create_%d_%d_%d\tok family=%d type=%d,%d protocol=%d\n", one[i].f, one[i].t, one[i].p, info.iAddressFamily, info.iSocketType, type, info.iProtocol);
+            closesocket(s);
+        }
+    }
+    {
+        SOCKET s = tcp();
+        DWORD flags = 0;
+        GetHandleInformation((HANDLE)s, &flags);
+        ANS("handle", "type=%lu flags=%lx wait=%lx", GetFileType((HANDLE)s), flags, WaitForSingleObject((HANDLE)s, 0));
+        closesocket(s);
+        ANS("closed_twice", "e%d", err(closesocket(s)));
+        s = WSASocketW(AF_INET, SOCK_STREAM, 0, NULL, 0, WSA_FLAG_OVERLAPPED | WSA_FLAG_NO_HANDLE_INHERIT);
+        GetHandleInformation((HANDLE)s, &flags);
+        ANS("no_inherit", "flags=%lx", flags);
+        closesocket(s);
+        ANS("bad_handle", "send=e%d recv=e%d ioctl=e%d", err(send(0x1230, "a", 1, 0)), err(recv(0x1230, (char *)&flags, 1, 0)), err(shutdown(0x1230, 1)));
+    }
+}
+
+static void binding(void)
+{
+    SOCKET s = tcp(), t = tcp();
+    struct sockaddr_in a = loop4(0), b;
+    int n = sizeof b;
+    ANS("name_unbound", "e%d", err(getsockname(s, (struct sockaddr *)&b, &n)));
+    ANS("peer_unconnected", "e%d", err(getpeername(s, (struct sockaddr *)&b, &n)));
+    ANS("listen_unbound", "e%d", err(listen(s, 5)));
+    ANS("accept_not_listening", "e%d", accept(s, NULL, NULL) == INVALID_SOCKET ? WSAGetLastError() : 0);
+    ANS("bind_short", "e%d", err(bind(s, (struct sockaddr *)&a, 8)));
+    ANS("bind", "e%d", err(bind(s, (struct sockaddr *)&a, sizeof a)));
+    ANS("bind_again", "e%d", err(bind(s, (struct sockaddr *)&a, sizeof a)));
+    n = sizeof b;
+    memset(&b, 0x55, sizeof b);
+    getsockname(s, (struct sockaddr *)&b, &n);
+    ANS("name_bound", "len=%d family=%d addr=%08lx port=%d zero=%d", n, b.sin_family, ntohl(b.sin_addr.s_addr), b.sin_port != 0, b.sin_zero[0]);
+    n = 8;
+    ANS("name_short", "e%d len=%d", err(getsockname(s, (struct sockaddr *)&a, &n)), n);
+    ANS("bind_in_use", "e%d", err(bind(t, (struct sockaddr *)&b, sizeof b)));
+    a = loop4(0);
+    a.sin_addr.s_addr = htonl(0x01020304);
+    ANS("bind_not_ours", "e%d", err(bind(t, (struct sockaddr *)&a, sizeof a)));
+    a = loop4(0);
+    a.sin_family = AF_INET6;
+    ANS("bind_other_family", "e%d", err(bind(t, (struct sockaddr *)&a, sizeof a)));
+    ANS("accept_bound_only", "e%d", accept(s, NULL, NULL) == INVALID_SOCKET ? WSAGetLastError() : 0);
+    ANS("listen", "e%d again=e%d", err(listen(s, 5)), err(listen(s, 10)));
+    {
+        int on = -1;
+        n = sizeof on;
+        getsockopt(s, SOL_SOCKET, SO_ACCEPTCONN, (char *)&on, &n);
+        ANS("acceptconn", "%d len=%d", on, n);
+    }
+    ANS("connect_listening", "e%d", err(connect(s, (struct sockaddr *)&b, sizeof b)));
+    nonblock(s, 1);
+    ANS("accept_nothing", "e%d", accept(s, NULL, NULL) == INVALID_SOCKET ? WSAGetLastError() : 0);
+    closesocket(s);
+    closesocket(t);
+    /* 重用：两边都要 SO_REUSEADDR；独占的谁也进不来 */
+    {
+        SOCKET x = tcp(), y = tcp();
+        int on = 1;
+        struct sockaddr_in at = loop4(0);
+        bind(x, (struct sockaddr *)&at, sizeof at);
+        at = name_of(x);
+        setsockopt(y, SOL_SOCKET, SO_REUSEADDR, (char *)&on, sizeof on);
+        ANS("reuse_over_plain", "e%d", err(bind(y, (struct sockaddr *)&at, sizeof at)));
+        closesocket(x);
+        closesocket(y);
+        x = tcp(), y = tcp();
+        at = loop4(0);
+        setsockopt(x, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, (char *)&on, sizeof on);
+        bind(x, (struct sockaddr *)&at, sizeof at);
+        at = name_of(x);
+        setsockopt(y, SOL_SOCKET, SO_REUSEADDR, (char *)&on, sizeof on);
+        ANS("reuse_over_exclusive", "e%d", err(bind(y, (struct sockaddr *)&at, sizeof at)));
+        closesocket(x);
+        closesocket(y);
+        x = tcp(), y = tcp();
+        at = loop4(0);
+        setsockopt(x, SOL_SOCKET, SO_REUSEADDR, (char *)&on, sizeof on);
+        setsockopt(y, SOL_SOCKET, SO_REUSEADDR, (char *)&on, sizeof on);
+        bind(x, (struct sockaddr *)&at, sizeof at);
+        at = name_of(x);
+        ANS("reuse_both", "e%d", err(bind(y, (struct sockaddr *)&at, sizeof at)));
+        ANS("reuse_then_exclusive", "e%d", err(setsockopt(y, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, (char *)&on, sizeof on)));
+        closesocket(x);
+        closesocket(y);
+    }
+}
+
+static void unconnected(void)
+{
+    SOCKET s = tcp();
+    char b[8];
+    u_long n = 77;
+    ANS("fresh", "recv=e%d send=e%d shut=e%d select=%s poll=%s", err(recv(s, b, 8, 0)), err(send(s, "a", 1, 0)), err(shutdown(s, SD_SEND)), look(s, 20), polled(s, POLLIN | POLLOUT, 20));
+    ANS("fresh_fionread", "e%d n=%lu", err(ioctlsocket(s, FIONREAD, &n)), n);
+    ANS("select_nothing", "e%d", err(select(0, NULL, NULL, NULL, NULL)));
+    closesocket(s);
+}
+
+static void connecting(void)
+{
+    struct sockaddr_in at, a;
+    SOCKET l = listening(&at), c = tcp(), d;
+    int n = sizeof a, e, en = sizeof e;
+    char b[16];
+    fd_set w;
+    struct timeval five = {5, 0};
+    nonblock(c, 1);
+    e = err(connect(c, (struct sockaddr *)&at, sizeof at));
+    FD_ZERO(&w); FD_SET(c, &w);
+    select(0, NULL, &w, NULL, &five);
+    ANS("connect_nonblock", "e%d then=%s again=e%d", e, look(c, 100), err(connect(c, (struct sockaddr *)&at, sizeof at)));
+    d = accept(l, (struct sockaddr *)&a, &n);
+    ANS("accept", "ok=%d len=%d family=%d same_port=%d", d != INVALID_SOCKET, n, a.sin_family, a.sin_port == name_of(c).sin_port);
+    n = sizeof a;
+    getpeername(c, (struct sockaddr *)&a, &n);
+    ANS("peer", "len=%d same=%d", n, a.sin_port == at.sin_port);
+    ANS("nothing_yet", "recv=e%d", err(recv(c, b, 8, 0)));
+    send(d, "hello", 5, 0);
+    ANS("ready", "%s poll=%s", look(c, 1000), polled(c, POLLIN | POLLOUT, 0));
+    {
+        u_long k = 0;
+        ioctlsocket(c, FIONREAD, &k);
+        ANS("fionread", "%lu", k);
+    }
+    ANS("peek", "%d %.5s", recv(c, b, 3, MSG_PEEK), b);
+    ANS("recv_part", "%d", recv(c, b, 3, 0));
+    ANS("recv_rest", "%d", recv(c, b, 16, 0));
+    ANS("bad_buffer", "recv=e%d send=e%d", err(recv(c, NULL, 8, 0)), err(send(c, (char *)16, 8, 0)));
+    ANS("zero", "send=%d", send(c, b, 0, 0));
+    shutdown(d, SD_SEND);
+    ANS("peer_shut", "%s poll=%s recv=%d again=%d", look(c, 1000), polled(c, POLLIN | POLLOUT, 0), recv(c, b, 8, 0), recv(c, b, 8, 0));
+    ANS("send_after_peer_shut", "%d", send(c, "x", 1, 0));
+    ANS("own_shut", "e%d send=e%d again=e%d", err(shutdown(c, SD_SEND)), err(send(c, "x", 1, 0)), err(shutdown(c, SD_SEND)));
+    closesocket(c);
+    closesocket(d);
+    /* 自己关了收 */
+    pair(&c, &d);
+    nonblock(c, 1);
+    ANS("shut_receive", "e%d recv=e%d send=%d", err(shutdown(c, SD_RECEIVE)), err(recv(c, b, 8, 0)), send(c, "x", 1, 0));
+    closesocket(c);
+    closesocket(d);
+    /* 对面硬关 */
+    pair(&c, &d);
+    hard_close(d);
+    Sleep(50);
+    ANS("reset", "%s poll=%s recv=e%d again=e%d send=e%d", look(c, 1000), polled(c, POLLIN | POLLOUT, 0), err(recv(c, b, 8, 0)), err(recv(c, b, 8, 0)), err(send(c, "x", 1, 0)));
+    getsockopt(c, SOL_SOCKET, SO_ERROR, (char *)&e, &en);
+    ANS("reset_so_error", "%d", e);
+    closesocket(c);
+    closesocket(l);
+    /* 没人听 */
+    at = nobody();
+    c = tcp();
+    ANS("refused", "e%d", err(connect(c, (struct sockaddr *)&at, sizeof at)));
+    closesocket(c);
+    c = tcp();
+    nonblock(c, 1);
+    e = err(connect(c, (struct sockaddr *)&at, sizeof at));
+    {
+        fd_set x;
+        int r;
+        FD_ZERO(&x); FD_SET(c, &x);
+        r = select(0, NULL, NULL, &x, &five);
+        ANS("refused_nonblock", "e%d select=%d %s poll=%s", e, r, look(c, 20), polled(c, POLLIN | POLLOUT, 20));
+    }
+    e = -1;
+    getsockopt(c, SOL_SOCKET, SO_ERROR, (char *)&e, &en);
+    ANS("refused_so_error", "%d", e);
+    e = -1;
+    getsockopt(c, SOL_SOCKET, SO_ERROR, (char *)&e, &en);
+    ANS("refused_so_error_again", "%d", e);
+    closesocket(c);
+    /* 不成以后同一个套接字再连 */
+    c = tcp();
+    connect(c, (struct sockaddr *)&at, sizeof at);
+    l = listening(&a);
+    ANS("reconnect_after_refused", "e%d", err(connect(c, (struct sockaddr *)&a, sizeof a)));
+    ANS("connect_connected", "e%d", err(connect(c, (struct sockaddr *)&a, sizeof a)));
+    closesocket(c);
+    c = tcp();
+    a.sin_addr.s_addr = 0;
+    ANS("connect_any", "e%d", err(connect(c, (struct sockaddr *)&a, sizeof a)));
+    a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    a.sin_port = 0;
+    ANS("connect_port_0", "e%d", err(connect(c, (struct sockaddr *)&a, sizeof a)));
+    closesocket(c);
+    closesocket(l);
+}
+
+struct blocked { SOCKET s; int what; int e; HANDLE in; };
+static DWORD CALLBACK blocked_thread(void *p)
+{
+    struct blocked *b = p;
+    char x[8];
+    struct sockaddr_in from;
+    int n = sizeof from;
+    fd_set r;
+    SetEvent(b->in);
+    switch (b->what) {
+    case 0: b->e = err(recv(b->s, x, 8, 0)); break;
+    case 1: b->e = accept(b->s, NULL, NULL) == INVALID_SOCKET ? WSAGetLastError() : 0; break;
+    case 2: b->e = err(recvfrom(b->s, x, 8, 0, (struct sockaddr *)&from, &n)); break;
+    case 3: FD_ZERO(&r); FD_SET(b->s, &r); n = select(0, &r, NULL, NULL, NULL); b->e = n < 0 ? WSAGetLastError() : 1000 + n; break;
+    }
+    return 0;
+}
+static int close_under(SOCKET s, int what, int how)
+{
+    struct blocked b = {s, what, -1, CreateEventW(NULL, 0, 0, NULL)};
+    HANDLE t = CreateThread(NULL, 0, blocked_thread, &b, 0, NULL);
+    WaitForSingleObject(b.in, 5000);
+    Sleep(100);
+    if (how) shutdown(s, SD_BOTH); else closesocket(s);
+    if (WaitForSingleObject(t, 3000)) b.e = -2;
+    CloseHandle(t);
+    if (how) closesocket(s);
+    return b.e;
+}
+static void blocking(void)
+{
+    SOCKET c, d;
+    struct sockaddr_in at;
+    DWORD ms = 100, t0;
+    int e, n;
+    char b[8];
+    pair(&c, &d);
+    ANS("close_under_recv", "e%d", close_under(c, 0, 0));
+    closesocket(d);
+    pair(&c, &d);
+    ANS("shutdown_under_recv", "e%d", close_under(c, 0, 1));
+    closesocket(d);
+    c = listening(&at);
+    ANS("close_under_accept", "e%d", close_under(c, 1, 0));
+    c = udp();
+    at = loop4(0);
+    bind(c, (struct sockaddr *)&at, sizeof at);
+    ANS("close_under_recvfrom", "e%d", close_under(c, 2, 0));
+    pair(&c, &d);
+    ANS("close_under_select", "e%d", close_under(c, 3, 0));
+    closesocket(d);
+    pair(&c, &d);
+    ANS("set_rcvtimeo", "e%d", err(setsockopt(c, SOL_SOCKET, SO_RCVTIMEO, (char *)&ms, sizeof ms)));
+    t0 = GetTickCount();
+    e = err(recv(c, b, 8, 0));
+    t0 = GetTickCount() - t0;
+    n = sizeof ms;
+    ms = 0;
+    getsockopt(c, SOL_SOCKET, SO_RCVTIMEO, (char *)&ms, &n);
+    ANS("rcvtimeo", "e%d waited=%d get=%lu len=%d", e, t0 >= 90 && t0 < 1500, ms, n);
+    closesocket(c);
+    closesocket(d);
+}
+
+static void events(void)
+{
+    struct sockaddr_in at;
+    SOCKET l = listening(&at), c = tcp(), d;
+    HANDLE ev = WSACreateEvent();
+    WSANETWORKEVENTS ne;
+    char b[16];
+    int e, i;
+#define ENUM(name) (memset(&ne, 0, sizeof ne), i = (int)WaitForSingleObject(ev, 1000), e = err(WSAEnumNetworkEvents(c, ev, &ne)), \
+    ANS(name, "wait=%x e%d events=%lx codes=%d,%d,%d,%d after=%lx", i, e, ne.lNetworkEvents, ne.iErrorCode[FD_READ_BIT], ne.iErrorCode[FD_WRITE_BIT], ne.iErrorCode[FD_CONNECT_BIT], ne.iErrorCode[FD_CLOSE_BIT], WaitForSingleObject(ev, 0)))
+    ANS("event_select", "e%d", err(WSAEventSelect(c, ev, FD_READ | FD_WRITE | FD_CONNECT | FD_CLOSE)));
+    ANS("event_fresh", "%lx", WaitForSingleObject(ev, 20));
+    {
+        u_long off = 0;
+        ANS("event_block_again", "e%d", err(ioctlsocket(c, FIONBIO, &off)));
+    }
+    ANS("event_connect", "e%d", err(connect(c, (struct sockaddr *)&at, sizeof at)));
+    d = accept(l, NULL, NULL);
+    Sleep(50);
+    ENUM("event_connected");
+    ENUM("event_quiet");
+    send(d, "abcd", 4, 0);
+    Sleep(50);
+    ENUM("event_read");
+    ANS("event_read_kept", "%lx", WaitForSingleObject(ev, 20));
+    ANS("event_read_part", "%d now=%lx", recv(c, b, 2, 0), WaitForSingleObject(ev, 100));
+    ENUM("event_read_more");
+    ANS("event_read_rest", "%d now=%lx", recv(c, b, 16, 0), WaitForSingleObject(ev, 20));
+    ANS("event_would_block", "e%d", err(recv(c, b, 16, 0)));
+    send(d, "z", 1, 0);
+    closesocket(d);
+    Sleep(50);
+    ENUM("event_read_then_close");
+    ANS("event_last", "%d now=%lx", recv(c, b, 16, 0), WaitForSingleObject(ev, 100));
+    ENUM("event_close");
+    closesocket(c);
+    /* 不成的连接 */
+    at = nobody();
+    c = tcp();
+    WSAResetEvent(ev);
+    WSAEventSelect(c, ev, FD_CONNECT | FD_WRITE | FD_CLOSE);
+    connect(c, (struct sockaddr *)&at, sizeof at);
+    WaitForSingleObject(ev, 5000);
+    ENUM("event_refused");
+    closesocket(c);
+    /* 收到的连接照着听的那个 */
+    at = name_of(l);
+    WSAResetEvent(ev);
+    WSAEventSelect(l, ev, FD_ACCEPT | FD_READ | FD_CLOSE);
+    c = tcp();
+    connect(c, (struct sockaddr *)&at, sizeof at);
+    WaitForSingleObject(ev, 1000);
+    memset(&ne, 0, sizeof ne);
+    WSAEnumNetworkEvents(l, ev, &ne);
+    ANS("event_accept", "%lx", ne.lNetworkEvents);
+    d = accept(l, NULL, NULL);
+    send(c, "q", 1, 0);
+    i = WaitForSingleObject(ev, 1000);
+    memset(&ne, 0, sizeof ne);
+    WSAEnumNetworkEvents(d, ev, &ne);
+    ANS("event_inherited", "wait=%x %lx recv=%d then=e%d", i, ne.lNetworkEvents, recv(d, b, 4, 0), err(recv(d, b, 4, 0)));
+    closesocket(d);
+    closesocket(c);
+    closesocket(l);
+    /* 已经有数据了才要 */
+    pair(&c, &d);
+    send(d, "1", 1, 0);
+    Sleep(50);
+    WSAResetEvent(ev);
+    WSAEventSelect(c, ev, FD_READ | FD_WRITE | FD_CLOSE);
+    ENUM("event_late");
+    WSAEventSelect(c, NULL, 0);
+    ANS("event_off", "recv=%d then=e%d", recv(c, b, 4, 0), err(recv(c, b, 4, 0)));
+    closesocket(c);
+    closesocket(d);
+    WSACloseEvent(ev);
+}
+
+static HANDLE port;
+static const char *packet(DWORD ms)
+{
+    static char out[8][96];
+    static int at;
+    char *o = out[at = (at + 1) & 7];
+    DWORD n = 99;
+    ULONG_PTR key = 99;
+    OVERLAPPED *ov = NULL;
+    BOOL ok = GetQueuedCompletionStatus(port, &n, &key, &ov, ms);
+    DWORD e = ok ? 0 : GetLastError();
+    if (!ok && !ov) sprintf(o, "none,e%lu", e);
+    else sprintf(o, "ok=%d,e%lu,n=%lu,key=%d,st=%lx", ok, e, n, (int)key, (unsigned long)ov->Internal);
+    return o;
+}
+static int over(int r) { return r == SOCKET_ERROR ? WSAGetLastError() : 0; }
+static void overlapped(void)
+{
+    SOCKET c, d;
+    OVERLAPPED ov, o2;
+    char b[64], b2[8];
+    WSABUF w = {sizeof b, b}, w0 = {0, b}, two[2] = {{3, b2}, {4, b}};
+    DWORD n = 77, flags = 0;
+    int e;
+    port = CreateIoCompletionPort(INVALID_HANDLE_VALUE, NULL, 0, 1);
+    pair(&c, &d);
+    CreateIoCompletionPort((HANDLE)c, port, 5, 0);
+    memset(&ov, 0, sizeof ov);
+    e = over(WSARecv(c, &w, 1, &n, &flags, &ov, NULL));
+    ANS("over_pending", "e%d st=%lx none=%s", e, (unsigned long)ov.Internal, packet(20));
+    send(d, "hello", 5, 0);
+    ANS("over_done", "%s data=%.5s", packet(2000), b);
+    {
+        BOOL r = WSAGetOverlappedResult(c, &ov, &n, FALSE, &flags);
+        ANS("over_result", "%d n=%lu flags=%lx", r, n, flags);
+    }
+    send(d, "abcdef", 6, 0);
+    Sleep(50);
+    memset(&ov, 0, sizeof ov);
+    flags = 0;
+    n = 77;
+    e = over(WSARecv(c, two, 2, &n, &flags, &ov, NULL));
+    ANS("over_at_once", "e%d n=%lu %s data=%.3s,%.3s", e, n, packet(1000), b2, b);
+    /* 0 字节的收：有数据了才成 */
+    memset(&ov, 0, sizeof ov);
+    flags = 0;
+    e = over(WSARecv(c, &w0, 1, NULL, &flags, &ov, NULL));
+    ANS("over_zero", "e%d none=%s", e, packet(20));
+    send(d, "zz", 2, 0);
+    ANS("over_zero_done", "%s left=%d", packet(2000), recv(c, b, 64, 0));
+    /* 撤 */
+    memset(&ov, 0, sizeof ov);
+    memset(&o2, 0, sizeof o2);
+    flags = 0;
+    WSARecv(c, &w, 1, NULL, &flags, &ov, NULL);
+    ANS("cancel_other", "%d e%lu", CancelIoEx((HANDLE)c, &o2), GetLastError());
+    e = CancelIoEx((HANDLE)c, &ov);
+    ANS("cancel", "%d %s", e, packet(2000));
+    ANS("cancel_nothing", "%d e%lu", CancelIoEx((HANDLE)c, NULL), GetLastError());
+    memset(&ov, 0, sizeof ov);
+    WSARecv(c, &w, 1, NULL, &flags, &ov, NULL);
+    ANS("cancel_io", "%d %s", CancelIo((HANDLE)c), packet(2000));
+    /* 两个排着，按先后 */
+    memset(&ov, 0, sizeof ov);
+    memset(&o2, 0, sizeof o2);
+    WSARecv(c, &two[0], 1, NULL, &flags, &ov, NULL);
+    WSARecv(c, &two[1], 1, NULL, &flags, &o2, NULL);
+    send(d, "1234567", 7, 0);
+    {
+        const char *p1 = packet(1000), *p2 = packet(1000);
+        ANS("over_two", "%s %s data=%.3s,%.4s", p1, p2, b2, b);
+    }
+    /* 发 */
+    memset(&ov, 0, sizeof ov);
+    w.len = 5;
+    e = over(WSASend(c, &w, 1, &n, 0, &ov, NULL));
+    ANS("over_send", "e%d %s", e == WSA_IO_PENDING ? 0 : e, packet(1000));
+    /* 对面关了 */
+    memset(&ov, 0, sizeof ov);
+    w.len = sizeof b;
+    WSARecv(c, &w, 1, NULL, &flags, &ov, NULL);
+    shutdown(d, SD_SEND);
+    ANS("over_eof", "%s", packet(1000));
+    memset(&ov, 0, sizeof ov);
+    hard_close(d);
+    Sleep(50);
+    e = over(WSARecv(c, &w, 1, NULL, &flags, &ov, NULL));
+    ANS("over_after_reset", "e%d %s", e, packet(50));
+    closesocket(c);
+    /* 等着的时候对面硬关 */
+    pair(&c, &d);
+    CreateIoCompletionPort((HANDLE)c, port, 6, 0);
+    memset(&ov, 0, sizeof ov);
+    WSARecv(c, &w, 1, NULL, &flags, &ov, NULL);
+    hard_close(d);
+    ANS("over_reset", "%s", packet(1000));
+    closesocket(c);
+    /* 等着的时候自己关 */
+    pair(&c, &d);
+    CreateIoCompletionPort((HANDLE)c, port, 7, 0);
+    memset(&ov, 0, sizeof ov);
+    WSARecv(c, &w, 1, NULL, &flags, &ov, NULL);
+    closesocket(c);
+    ANS("over_own_close", "%s", packet(1000));
+    closesocket(d);
+    /* 成了不要包 */
+    pair(&c, &d);
+    CreateIoCompletionPort((HANDLE)c, port, 8, 0);
+    SetFileCompletionNotificationModes((HANDLE)c, FILE_SKIP_COMPLETION_PORT_ON_SUCCESS);
+    send(d, "k", 1, 0);
+    Sleep(50);
+    memset(&ov, 0, sizeof ov);
+    e = over(WSARecv(c, &w, 1, &n, &flags, &ov, NULL));
+    ANS("over_skip", "e%d n=%lu %s", e, n, packet(50));
+    /* 不阻塞的照样等 */
+    nonblock(c, 1);
+    memset(&ov, 0, sizeof ov);
+    e = over(WSARecv(c, &w, 1, &n, &flags, &ov, NULL));
+    ANS("over_nonblock", "e%d", e);
+    send(d, "k", 1, 0);
+    ANS("over_nonblock_done", "%s", packet(1000));
+    /* 事件，没有端口 */
+    closesocket(c);
+    closesocket(d);
+    pair(&c, &d);
+    memset(&ov, 0, sizeof ov);
+    ov.hEvent = CreateEventW(NULL, TRUE, TRUE, NULL);
+    e = over(WSARecv(c, &w, 1, NULL, &flags, &ov, NULL));
+    ANS("over_event", "e%d wait=%lx result=%d,e%d", e, WaitForSingleObject(ov.hEvent, 0), WSAGetOverlappedResult(c, &ov, &n, FALSE, &flags), WSAGetLastError());
+    send(d, "ev", 2, 0);
+    ANS("over_event_done", "wait=%lx result=%d n=%lu", WaitForSingleObject(ov.hEvent, 1000), WSAGetOverlappedResult(c, &ov, &n, TRUE, &flags), n);
+    CloseHandle(ov.hEvent);
+    /* 没有事件：等套接字自己 */
+    memset(&ov, 0, sizeof ov);
+    WSARecv(c, &w, 1, NULL, &flags, &ov, NULL);
+    ANS("over_handle", "wait=%lx", WaitForSingleObject((HANDLE)c, 20));
+    send(d, "ev", 2, 0);
+    ANS("over_handle_done", "result=%d n=%lu", WSAGetOverlappedResult(c, &ov, &n, TRUE, &flags), n);
+    closesocket(c);
+    closesocket(d);
+}
+
+static volatile LONG called;
+static DWORD called_e, called_n;
+static void CALLBACK routine(DWORD e, DWORD n, LPWSAOVERLAPPED o, DWORD f) { (void)o; (void)f; called++; called_e = e; called_n = n; }
+static void routines(void)
+{
+    SOCKET c, d;
+    OVERLAPPED ov;
+    char b[8];
+    WSABUF w = {sizeof b, b};
+    DWORD n = 0, flags = 0, r;
+    int e;
+    pair(&c, &d);
+    memset(&ov, 0, sizeof ov);
+    e = over(WSARecv(c, &w, 1, &n, &flags, &ov, routine));
+    send(d, "abc", 3, 0);
+    Sleep(50);
+    ANS("routine", "e%d before=%ld", e, called);
+    r = SleepEx(1000, TRUE);
+    ANS("routine_ran", "sleep=%lx ran=%ld e%lu n=%lu", r, called, called_e, called_n);
+    send(d, "de", 2, 0);
+    Sleep(50);
+    called = 0;
+    memset(&ov, 0, sizeof ov);
+    e = over(WSARecv(c, &w, 1, &n, &flags, &ov, routine));
+    r = SleepEx(0, TRUE);
+    ANS("routine_at_once", "e%d n=%lu sleep=%lx ran=%ld", e, n, r, called);
+    called = 0;
+    memset(&ov, 0, sizeof ov);
+    WSARecv(c, &w, 1, &n, &flags, &ov, routine);
+    CancelIoEx((HANDLE)c, &ov);
+    r = SleepEx(1000, TRUE);
+    ANS("routine_cancel", "sleep=%lx ran=%ld e%lu", r, called, called_e);
+    closesocket(c);
+    closesocket(d);
+}
+
+static void extended(void)
+{
+    struct sockaddr_in at, any = loop4(0), *la, *ra;
+    SOCKET l = listening(&at), c = tcp(), d = tcp();
+    OVERLAPPED ov, o2;
+    char b[256];
+    DWORD n = 0, flags = 0;
+    int e, ln, rn;
+    port = CreateIoCompletionPort(INVALID_HANDLE_VALUE, NULL, 0, 1);
+    CreateIoCompletionPort((HANDLE)l, port, 1, 0);
+    CreateIoCompletionPort((HANDLE)c, port, 2, 0);
+    memset(&ov, 0, sizeof ov);
+    memset(&o2, 0, sizeof o2);
+    e = accept_ex(l, d, b, 0, sizeof any + 16, sizeof any + 16, &n, &ov) ? 0 : WSAGetLastError();
+    ANS("acceptex", "e%d", e);
+    e = connect_ex(c, (struct sockaddr *)&at, sizeof at, NULL, 0, &n, &o2) ? 0 : WSAGetLastError();
+    ANS("connectex_unbound", "e%d", e);
+    bind(c, (struct sockaddr *)&any, sizeof any);
+    memset(&o2, 0, sizeof o2);
+    e = connect_ex(c, (struct sockaddr *)&at, sizeof at, (void *)"hi", 2, &n, &o2) ? 0 : WSAGetLastError();
+    {
+        char s1[96], s2[96];
+        strcpy(s1, packet(2000));
+        strcpy(s2, packet(2000));
+        if (strstr(s1, "key=2")) { char t[96]; strcpy(t, s1); strcpy(s1, s2); strcpy(s2, t); }
+        ANS("connectex", "e%d accept=%s connect=%s", e, s1, s2);
+    }
+    accept_addrs(b, 0, sizeof any + 16, sizeof any + 16, (struct sockaddr **)&la, &ln, (struct sockaddr **)&ra, &rn);
+    ANS("acceptex_addrs", "local=%d,%d remote=%d,%d", ln, la->sin_port == at.sin_port, rn, ra->sin_port == name_of(c).sin_port);
+    ANS("update_accept", "e%d", err(setsockopt(d, SOL_SOCKET, SO_UPDATE_ACCEPT_CONTEXT, (char *)&l, sizeof l)));
+    ANS("update_connect", "e%d", err(setsockopt(c, SOL_SOCKET, SO_UPDATE_CONNECT_CONTEXT, NULL, 0)));
+    n = 0;
+    e = recv(d, b, sizeof b, 0);
+    ANS("connectex_data", "%d %.2s", e, b);
+    {
+        int secs = -5, sn = sizeof secs;
+        SOCKET f = tcp();
+        getsockopt(d, SOL_SOCKET, SO_CONNECT_TIME, (char *)&secs, &sn);
+        n = 0;
+        sn = sizeof n;
+        getsockopt(f, SOL_SOCKET, SO_CONNECT_TIME, (char *)&n, &sn);
+        ANS("connect_time", "%d fresh=%lx", secs >= 0 && secs < 5, n);
+        closesocket(f);
+    }
+    memset(&ov, 0, sizeof ov);
+    e = disconnect_ex(c, &ov, 0, 0) ? 0 : WSAGetLastError();
+    ANS("disconnectex", "e%d peer=%d", e == WSA_IO_PENDING ? 0 : e, recv(d, b, 8, 0));
+    packet(1000);
+    closesocket(c);
+    closesocket(d);
+    /* 带头一批数据的 */
+    d = tcp();
+    c = tcp();
+    memset(&ov, 0, sizeof ov);
+    accept_ex(l, d, b, 100, sizeof any + 16, sizeof any + 16, &n, &ov);
+    connect(c, (struct sockaddr *)&at, sizeof at);
+    ANS("acceptex_waits_data", "%s", packet(100));
+    send(c, "first", 5, 0);
+    ANS("acceptex_data", "%s %.5s", packet(1000), b);
+    closesocket(c);
+    closesocket(d);
+    /* 连不上 */
+    c = tcp();
+    CreateIoCompletionPort((HANDLE)c, port, 3, 0);
+    bind(c, (struct sockaddr *)&any, sizeof any);
+    any = nobody();
+    memset(&ov, 0, sizeof ov);
+    connect_ex(c, (struct sockaddr *)&any, sizeof any, NULL, 0, &n, &ov);
+    ANS("connectex_refused", "%s", packet(5000));
+    closesocket(c);
+    /* 等着接的时候关 */
+    d = tcp();
+    memset(&ov, 0, sizeof ov);
+    accept_ex(l, d, b, 0, sizeof any + 16, sizeof any + 16, &n, &ov);
+    closesocket(l);
+    ANS("acceptex_close", "%s", packet(1000));
+    closesocket(d);
+    (void)flags;
+    /* TransmitFile */
+    {
+        char path[MAX_PATH], tail[] = "tail";
+        HANDLE f;
+        TRANSMIT_FILE_BUFFERS tf = {(void *)"head", 4, tail, 4};
+        int got = 0, r;
+        GetTempPathA(MAX_PATH, path);
+        strcat(path, "keainie-net.bin");
+        f = CreateFileA(path, GENERIC_READ | GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_FLAG_DELETE_ON_CLOSE, NULL);
+        WriteFile(f, "0123456789", 10, &n, NULL);
+        SetFilePointer(f, 2, NULL, FILE_BEGIN);
+        pair(&c, &d);
+        e = transmit_file(c, f, 0, 0, NULL, &tf, 0) ? 0 : WSAGetLastError();
+        shutdown(c, SD_SEND);
+        memset(b, 0, sizeof b);
+        while ((r = recv(d, b + got, sizeof b - got, 0)) > 0) got += r;
+        ANS("transmit", "e%d got=%d %s", e, got, b);
+        CloseHandle(f);
+        closesocket(c);
+        closesocket(d);
+    }
+}
+
+static void datagrams(void)
+{
+    SOCKET a = udp(), b = udp();
+    struct sockaddr_in at = loop4(0), from;
+    int n = sizeof from, r;
+    char buf[16];
+    u_long k = 99;
+    DWORD flags = 0, got = 0;
+    WSABUF w = {3, buf};
+    ANS("udp_recv_unbound", "e%d", err(recvfrom(a, buf, 8, 0, (struct sockaddr *)&from, &n)));
+    ANS("udp_fresh_select", "%s", look(a, 20));
+    bind(a, (struct sockaddr *)&at, sizeof at);
+    at = name_of(a);
+    ANS("udp_send", "%d", sendto(b, "12345", 5, 0, (struct sockaddr *)&at, sizeof at));
+    ANS("udp_bound_by_send", "%d", name_of(b).sin_port != 0);
+    sendto(b, "", 0, 0, (struct sockaddr *)&at, sizeof at);
+    sendto(b, "xy", 2, 0, (struct sockaddr *)&at, sizeof at);
+    ANS("udp_select", "%s", look(a, 1000));
+    ioctlsocket(a, FIONREAD, &k);
+    ANS("udp_fionread", "%lu", k);
+    n = sizeof from;
+    r = WSARecvFrom(a, &w, 1, &got, &flags, (struct sockaddr *)&from, &n, NULL, NULL);
+    ANS("udp_too_long", "e%d got=%lu flags=%lx %.3s", err(r), got, flags, buf);
+    ANS("udp_empty", "%d", recvfrom(a, buf, 8, 0, (struct sockaddr *)&from, &n));
+    ANS("udp_next", "%d from=%d", recvfrom(a, buf, 8, 0, (struct sockaddr *)&from, &n), from.sin_port != 0);
+    ANS("udp_connect", "e%d send=%d", err(connect(b, (struct sockaddr *)&at, sizeof at)), send(b, "c", 1, 0));
+    recv(a, buf, 8, 0);
+    ANS("udp_send_unconnected", "e%d", err(send(a, "c", 1, 0)));
+    ANS("udp_listen", "e%d", err(listen(a, 5)));
+    {
+        char *big = calloc(1, 70000);
+        ANS("udp_big", "%d", sendto(b, big, 65507, 0, (struct sockaddr *)&at, sizeof at));
+        ANS("udp_big_got", "%d", recv(a, big, 70000, 0));
+        ANS("udp_bigger", "e%d", err(sendto(b, big, 65508, 0, (struct sockaddr *)&at, sizeof at)));
+        free(big);
+    }
+    closesocket(a);
+    /* 没人收的端口：下一次收答 10054 */
+    a = udp();
+    at = loop4(0);
+    bind(a, (struct sockaddr *)&at, sizeof at);
+    at = nobody();
+    sendto(a, "x", 1, 0, (struct sockaddr *)&at, sizeof at);
+    Sleep(50);
+    nonblock(a, 1);
+    ANS("udp_unreachable", "e%d then=e%d", err(recvfrom(a, buf, 8, 0, NULL, NULL)), err(recvfrom(a, buf, 8, 0, NULL, NULL)));
+    closesocket(a);
+    closesocket(b);
+}
+
+static void options(void)
+{
+    static const struct { const char *name; int level, opt; } one[] = {
+        {"SO_RCVBUF", SOL_SOCKET, SO_RCVBUF}, {"SO_SNDBUF", SOL_SOCKET, SO_SNDBUF}, {"SO_KEEPALIVE", SOL_SOCKET, SO_KEEPALIVE},
+        {"SO_LINGER", SOL_SOCKET, SO_LINGER}, {"SO_DONTLINGER", SOL_SOCKET, SO_DONTLINGER}, {"SO_REUSEADDR", SOL_SOCKET, SO_REUSEADDR},
+        {"SO_EXCLUSIVEADDRUSE", SOL_SOCKET, SO_EXCLUSIVEADDRUSE}, {"SO_BROADCAST", SOL_SOCKET, SO_BROADCAST}, {"SO_ERROR", SOL_SOCKET, SO_ERROR},
+        {"SO_RCVTIMEO", SOL_SOCKET, SO_RCVTIMEO}, {"SO_SNDTIMEO", SOL_SOCKET, SO_SNDTIMEO}, {"SO_ACCEPTCONN", SOL_SOCKET, SO_ACCEPTCONN},
+        {"SO_OOBINLINE", SOL_SOCKET, SO_OOBINLINE}, {"TCP_NODELAY", IPPROTO_TCP, TCP_NODELAY}, {"IP_TTL", IPPROTO_IP, IP_TTL},
+        {"IP_MULTICAST_TTL", IPPROTO_IP, IP_MULTICAST_TTL}, {"IP_MULTICAST_LOOP", IPPROTO_IP, IP_MULTICAST_LOOP}, {"IP_DONTFRAGMENT", IPPROTO_IP, IP_DONTFRAGMENT},
+        {"IPV6_V6ONLY", IPPROTO_IPV6, IPV6_V6ONLY}, {"IPV6_UNICAST_HOPS", IPPROTO_IPV6, IPV6_UNICAST_HOPS}, {"IPV6_MULTICAST_HOPS", IPPROTO_IPV6, IPV6_MULTICAST_HOPS},
+        {"TCP_KEEPALIVE", IPPROTO_TCP, 3 /* TCP_KEEPALIVE */}, {"TCP_KEEPINTVL", IPPROTO_TCP, 17}, {"TCP_KEEPCNT", IPPROTO_TCP, 16},
+    };
+    SOCKET s[3];
+    size_t i, k;
+    s[0] = tcp();
+    s[1] = udp();
+    s[2] = socket(AF_INET6, SOCK_STREAM, 0);
+    for (i = 0; i < sizeof one / sizeof *one; i++) {
+        printf("Net/opt_%s\t", one[i].name);
+        for (k = 0; k < 3; k++) {
+            int v[2] = {0, 0}, n = sizeof v, e = err(getsockopt(s[k], one[i].level, one[i].opt, (char *)v, &n));
+            if (e) printf("%se%d", k ? " " : "", e); else printf("%s%d,%d/%d", k ? " " : "", v[0], v[1], n);
+        }
+        printf("\n");
+    }
+    {
+        int v = 1, n = sizeof v;
+        setsockopt(s[0], IPPROTO_TCP, TCP_NODELAY, (char *)&v, sizeof v);
+        v = 0;
+        getsockopt(s[0], IPPROTO_TCP, TCP_NODELAY, (char *)&v, &n);
+        ANS("set_nodelay", "%d/%d", v, n);
+        v = 100000;
+        setsockopt(s[0], SOL_SOCKET, SO_RCVBUF, (char *)&v, sizeof v);
+        n = sizeof v;
+        getsockopt(s[0], SOL_SOCKET, SO_RCVBUF, (char *)&v, &n);
+        ANS("set_rcvbuf", "%d", v);
+        v = 0;
+        setsockopt(s[0], SOL_SOCKET, SO_SNDBUF, (char *)&v, sizeof v);
+        n = sizeof v;
+        v = 5;
+        getsockopt(s[0], SOL_SOCKET, SO_SNDBUF, (char *)&v, &n);
+        ANS("set_sndbuf_0", "%d", v);
+        v = 1;
+        ANS("opt_unknown", "e%d level=e%d", err(setsockopt(s[0], SOL_SOCKET, 0x7777, (char *)&v, sizeof v)), err(setsockopt(s[0], 0x7777, 1, (char *)&v, sizeof v)));
+    }
+    closesocket(s[0]);
+    closesocket(s[1]);
+    closesocket(s[2]);
+}
+
+/* libuv、wepoll、mio 这样用：打开 \Device\Afd，在它上面一次看几个套接字 */
+typedef struct { LARGE_INTEGER timeout; ULONG count; ULONG exclusive; struct { HANDLE s; ULONG events; NTSTATUS status; } h[2]; } AFD_POLL;
+#define IOCTL_AFD_POLL 0x00012024
+typedef NTSTATUS(NTAPI *ioctl_fn)(HANDLE, HANDLE, void *, void *, IO_STATUS_BLOCK *, ULONG, void *, ULONG, void *, ULONG);
+typedef NTSTATUS(NTAPI *create_fn)(HANDLE *, ACCESS_MASK, OBJECT_ATTRIBUTES *, IO_STATUS_BLOCK *, LARGE_INTEGER *, ULONG, ULONG, ULONG, ULONG, void *, ULONG);
+static ioctl_fn nt_ioctl;
+static HANDLE afd;
+static const char *afd_look(SOCKET s, ULONG events, int ms)
+{
+    static char out[8][96];
+    static int at;
+    char *o = out[at = (at + 1) & 7];
+    AFD_POLL in, res;
+    IO_STATUS_BLOCK io;
+    HANDLE ev = CreateEventW(NULL, TRUE, FALSE, NULL);
+    NTSTATUS st;
+    memset(&in, 0, sizeof in);
+    memset(&res, 0, sizeof res);
+    in.timeout.QuadPart = -(LONGLONG)ms * 10000;
+    in.count = 1;
+    in.h[0].s = (HANDLE)s;
+    in.h[0].events = events;
+    st = nt_ioctl(afd, ev, NULL, NULL, &io, IOCTL_AFD_POLL, &in, 32, &res, 32);
+    if (st == 0x103) { WaitForSingleObject(ev, INFINITE); st = io.Status; }
+    sprintf(o, "%lx,n=%lu,%lx,%lx,i=%d", (unsigned long)st, res.count, res.h[0].events, (unsigned long)res.h[0].status, (int)io.Information);
+    CloseHandle(ev);
+    return o;
+}
+static void raw_afd(void)
+{
+    HMODULE nt = GetModuleHandleA("ntdll.dll");
+    create_fn nt_create = (create_fn)(void *)GetProcAddress(nt, "NtCreateFile");
+    UNICODE_STRING name;
+    OBJECT_ATTRIBUTES oa;
+    IO_STATUS_BLOCK io;
+    struct sockaddr_in at;
+    SOCKET s = tcp(), l, c, d;
+    NTSTATUS st;
+    char b[8];
+    nt_ioctl = (ioctl_fn)(void *)GetProcAddress(nt, "NtDeviceIoControlFile");
+    name.Buffer = (PWSTR)L"\\Device\\Afd\\Keainie";
+    name.Length = (USHORT)(wcslen(name.Buffer) * 2);
+    name.MaximumLength = name.Length + 2;
+    InitializeObjectAttributes(&oa, &name, 0, NULL, NULL);
+    st = nt_create(&afd, SYNCHRONIZE, &oa, &io, NULL, 0, FILE_SHARE_READ | FILE_SHARE_WRITE, 1 /* FILE_OPEN */, 0, NULL, 0);
+    ANS("afd_open", "%lx type=%lu", (unsigned long)st, GetFileType(afd));
+    ANS("afd_fresh", "%s", afd_look(s, 0x1ff, 20));
+    closesocket(s);
+    l = listening(&at);
+    ANS("afd_listening", "%s", afd_look(l, 0x1ff, 20));
+    c = tcp();
+    connect(c, (struct sockaddr *)&at, sizeof at);
+    ANS("afd_accept", "%s", afd_look(l, 0x1ff, 1000));
+    d = accept(l, NULL, NULL);
+    ANS("afd_connected", "%s", afd_look(c, 0x1ff, 1000));
+    ANS("afd_accepted", "%s", afd_look(d, 0x1ff, 1000));
+    ANS("afd_read_nothing", "%s", afd_look(c, 1, 20));
+    send(d, "a", 1, 0);
+    ANS("afd_read", "%s", afd_look(c, 1, 1000));
+    recv(c, b, 8, 0);
+    shutdown(d, SD_SEND);
+    ANS("afd_hup", "%s", afd_look(c, 0x1fb, 1000));
+    ANS("afd_read_at_end", "%s", afd_look(c, 1, 20));
+    closesocket(d);
+    closesocket(c);
+    c = tcp();
+    connect(c, (struct sockaddr *)&at, sizeof at);
+    d = accept(l, NULL, NULL);
+    hard_close(d);
+    Sleep(50);
+    ANS("afd_reset", "%s", afd_look(c, 0x1ff, 1000));
+    closesocket(c);
+    closesocket(l);
+    at = nobody();
+    c = tcp();
+    nonblock(c, 1);
+    connect(c, (struct sockaddr *)&at, sizeof at);
+    ANS("afd_refused", "%s", afd_look(c, 0x1c0, 5000));
+    ANS("afd_refused_all", "%s", afd_look(c, 0x1ff, 20));
+    closesocket(c);
+    ANS("afd_closed_socket", "%s", afd_look(c, 0x1ff, 20));
+    /* 一直等着的，套接字关了、撤了 */
+    {
+        AFD_POLL in;
+        HANDLE ev = CreateEventW(NULL, TRUE, FALSE, NULL);
+        pair(&c, &d);
+        memset(&in, 0, sizeof in);
+        in.timeout.QuadPart = 0x7fffffffffffffffLL;
+        in.count = 1;
+        in.h[0].s = (HANDLE)c;
+        in.h[0].events = 0x1 | 0x8 | 0x10 | 0x20;
+        st = nt_ioctl(afd, ev, NULL, NULL, &io, IOCTL_AFD_POLL, &in, 32, &in, 32);
+        closesocket(c);
+        ANS("afd_close_under", "%lx wait=%lx st=%lx n=%lu %lx,%lx", (unsigned long)st, WaitForSingleObject(ev, 1000), (unsigned long)io.Status, in.count, in.h[0].events, (unsigned long)in.h[0].status);
+        closesocket(d);
+        pair(&c, &d);
+        in.timeout.QuadPart = 0x7fffffffffffffffLL;
+        in.count = 1;
+        in.h[0].s = (HANDLE)c;
+        in.h[0].events = 1;
+        ResetEvent(ev);
+        nt_ioctl(afd, ev, NULL, NULL, &io, IOCTL_AFD_POLL, &in, 32, &in, 32);
+        ANS("afd_cancel", "%d wait=%lx st=%lx", CancelIoEx(afd, (OVERLAPPED *)&io), WaitForSingleObject(ev, 1000), (unsigned long)io.Status);
+        closesocket(c);
+        closesocket(d);
+        CloseHandle(ev);
+    }
+    /* 完成端口来的包：值是 APC 参数 */
+    {
+        HANDLE p = CreateIoCompletionPort(afd, NULL, 9, 0);
+        AFD_POLL in;
+        OVERLAPPED *ov = NULL;
+        DWORD n = 0;
+        ULONG_PTR key = 0;
+        pair(&c, &d);
+        memset(&in, 0, sizeof in);
+        in.timeout.QuadPart = 0x7fffffffffffffffLL;
+        in.count = 1;
+        in.h[0].s = (HANDLE)c;
+        in.h[0].events = 1;
+        st = nt_ioctl(afd, NULL, NULL, &io, &io, IOCTL_AFD_POLL, &in, 32, &in, 32);
+        send(d, "a", 1, 0);
+        GetQueuedCompletionStatus(p, &n, &key, &ov, 1000);
+        ANS("afd_port", "%lx key=%d same=%d n=%lu events=%lx", (unsigned long)st, (int)key, (void *)ov == (void *)&io, n, in.h[0].events);
+        closesocket(c);
+        closesocket(d);
+        CloseHandle(p);
+    }
+    CloseHandle(afd);
+}
+
+static void as_files(void)
+{
+    SOCKET c, d;
+    char b[8] = {0};
+    DWORD n = 0, m = 0;
+    OVERLAPPED ov;
+    BOOL w, r;
+    WSAPROTOCOL_INFOW info;
+    SOCKET e;
+    pair(&c, &d);
+    memset(&ov, 0, sizeof ov);
+    ov.hEvent = CreateEventW(NULL, TRUE, FALSE, NULL);
+    w = WriteFile((HANDLE)c, "file", 4, &n, &ov);
+    if (!w && GetLastError() == ERROR_IO_PENDING) w = GetOverlappedResult((HANDLE)c, &ov, &n, TRUE);
+    memset(&ov, 0, offsetof(OVERLAPPED, hEvent));
+    r = ReadFile((HANDLE)d, b, 8, &m, &ov);
+    if (!r && GetLastError() == ERROR_IO_PENDING) r = GetOverlappedResult((HANDLE)d, &ov, &m, TRUE);
+    ANS("as_file", "w=%d,%lu r=%d,%lu %s", w, n, r, m, b);
+    CloseHandle(ov.hEvent);
+    WSADuplicateSocketW(c, GetCurrentProcessId(), &info);
+    e = WSASocketW(FROM_PROTOCOL_INFO, FROM_PROTOCOL_INFO, FROM_PROTOCOL_INFO, &info, 0, WSA_FLAG_OVERLAPPED);
+    closesocket(c);
+    send(e, "dup", 3, 0);
+    memset(b, 0, 8);
+    ANS("duplicated", "%d recv=%d %s", e != INVALID_SOCKET, recv(d, b, 8, 0), b);
+    closesocket(e);
+    ANS("duplicated_closed", "recv=%d", recv(d, b, 8, 0));
+    closesocket(d);
+}
+
+static void names(void)
+{
+    char h[256] = "";
+    struct addrinfo *r = NULL, *p, hint;
+    int e = err(gethostname(h, sizeof h));
+    ANS("hostname", "e%d some=%d", e, h[0] != 0);
+    memset(&hint, 0, sizeof hint);
+    hint.ai_socktype = SOCK_STREAM;
+    e = getaddrinfo("127.0.0.1", "80", &hint, &r);
+    ANS("addrinfo_number", "e%d family=%d type=%d proto=%d len=%d next=%d", e, r ? r->ai_family : 0, r ? r->ai_socktype : 0, r ? r->ai_protocol : 0, r ? (int)r->ai_addrlen : 0, r && r->ai_next);
+    if (r) freeaddrinfo(r);
+    r = NULL;
+    e = getaddrinfo("localhost", NULL, &hint, &r);
+    printf("Net/addrinfo_localhost\te%d", e);
+    for (p = r; p; p = p->ai_next) printf(" %d,%d,%d", p->ai_family, p->ai_socktype, p->ai_protocol);
+    printf("\n");
+    if (r) freeaddrinfo(r);
+    hint.ai_flags = AI_NUMERICHOST;
+    r = NULL;
+    e = getaddrinfo("not.a.number", NULL, &hint, &r);
+    ANS("addrinfo_not_number", "e%d", e);
+    {
+        struct sockaddr_in a = loop4(80);
+        char host[64], serv[32];
+        e = getnameinfo((struct sockaddr *)&a, sizeof a, host, sizeof host, serv, sizeof serv, NI_NUMERICHOST | NI_NUMERICSERV);
+        ANS("nameinfo", "e%d %s %s", e, host, serv);
+    }
+}
+
+static void extensions(void)
+{
+    SOCKET s = tcp();
+    DWORD n;
+    GUID a = WSAID_ACCEPTEX, c = WSAID_CONNECTEX, d = WSAID_DISCONNECTEX, t = WSAID_TRANSMITFILE, g = WSAID_GETACCEPTEXSOCKADDRS;
+    int r = 0;
+    r |= WSAIoctl(s, SIO_GET_EXTENSION_FUNCTION_POINTER, &a, sizeof a, &accept_ex, sizeof accept_ex, &n, NULL, NULL);
+    r |= WSAIoctl(s, SIO_GET_EXTENSION_FUNCTION_POINTER, &c, sizeof c, &connect_ex, sizeof connect_ex, &n, NULL, NULL);
+    r |= WSAIoctl(s, SIO_GET_EXTENSION_FUNCTION_POINTER, &d, sizeof d, &disconnect_ex, sizeof disconnect_ex, &n, NULL, NULL);
+    r |= WSAIoctl(s, SIO_GET_EXTENSION_FUNCTION_POINTER, &t, sizeof t, &transmit_file, sizeof transmit_file, &n, NULL, NULL);
+    r |= WSAIoctl(s, SIO_GET_EXTENSION_FUNCTION_POINTER, &g, sizeof g, &accept_addrs, sizeof accept_addrs, &n, NULL, NULL);
+    ANS("extensions", "%d n=%lu", r, n);
+    closesocket(s);
+}
+
+int main(int argc, char **argv)
+{
+    WSADATA w;
+    const char *only = argc > 1 ? argv[1] : "";
+#define RUN(f) if (!*only || !strcmp(only, #f)) f()
+    ANS("before_startup", "e%d", tcp() == INVALID_SOCKET ? WSAGetLastError() : 0);
+    WSAStartup(0x202, &w);
+    extensions();
+    RUN(creating);
+    RUN(binding);
+    RUN(unconnected);
+    RUN(connecting);
+    RUN(blocking);
+    RUN(events);
+    RUN(overlapped);
+    RUN(routines);
+    RUN(extended);
+    RUN(datagrams);
+    RUN(options);
+    RUN(raw_afd);
+    RUN(as_files);
+    RUN(names);
+    ANS("cleanup", "e%d again=e%d", err(WSACleanup()), err(WSACleanup()));
+    return 0;
+}
