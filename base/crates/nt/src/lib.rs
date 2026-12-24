@@ -33,6 +33,7 @@ pub mod hook;
 pub mod hover;
 pub mod idle;
 pub mod image;
+pub mod imc;
 pub mod info;
 pub mod input;
 pub mod job;

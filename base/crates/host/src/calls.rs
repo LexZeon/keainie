@@ -163,6 +163,7 @@ mod folder_watch;
 mod hook;
 mod hover;
 mod idle;
+mod imc;
 mod layout;
 mod memory_ex;
 mod menu;
@@ -334,7 +335,6 @@ pub struct Calls<H: Host, P> {
     errand: std::sync::OnceLock<abroad::Errand>,
     /// user32 交过来的回调表（窗口层，ADR 0214「后来」；[`Calls::client_procedures`]）
     client: std::sync::Mutex<Option<[u64; 4]>>,
-    /// 进程的窗口站、线程的桌面的句柄：第一次问时放进句柄表，之后一直是这个（ADR 0214「后来」）
     /// 进程的窗口站、线程的桌面（[`desk`]）
     place: desk::Place,
     /// 全局原子表（ADR 0217）：先放在进程里，子进程看不到父进程加的
@@ -416,6 +416,8 @@ pub struct Calls<H: Host, P> {
     builtin_cursors: std::sync::atomic::AtomicBool,
     /// 每条线程的光标和显示计数、关在哪（ADR 0287）
     pointer: base_nt::cursor::Pointer,
+    /// 输入法上下文（ImmCreateContext、ImmAssociateContext）
+    contexts: std::sync::Mutex<base_nt::imc::Contexts>,
     /// Mac 上现在显示的光标（[`Calls::cursor_changed`] 的 key），一样的不再交给 Mac 那边
     shown_cursor: std::sync::atomic::AtomicU64,
 }
@@ -656,6 +658,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             icons: base_nt::cursor::Icons::new(),
             builtin_cursors: std::sync::atomic::AtomicBool::new(false),
             pointer: base_nt::cursor::Pointer::new(),
+            contexts: std::sync::Mutex::default(),
             shown_cursor: std::sync::atomic::AtomicU64::new(u64::MAX),
             queues: std::sync::Mutex::new(std::collections::HashMap::new()),
             queue_changed: std::sync::Condvar::new(),
@@ -923,6 +926,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             "NtUserCloseDesktop" => Self::close_desktop,
             "NtUserSetThreadDesktop" => Self::set_thread_desktop,
             "NtUserBuildNameList" => Self::build_name_list,
+            "NtUserSwitchDesktop" => Self::switch_desktop,
             "NtUserCallOneParam" => Self::call_one_param,
             "NtUserCreateMenu" => Self::create_menu,
             "NtUserCreatePopupMenu" => Self::create_popup_menu,
@@ -987,6 +991,14 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             "NtUserCreateWindowEx" => Self::create_window,
             "NtUserMessageCall" => Self::message_call,
             "NtUserCallHwnd" => Self::call_hwnd,
+            "NtUserAssociateInputContext" => Self::associate_input_context,
+            "NtUserBuildHimcList" => Self::build_himc_list,
+            "NtUserCreateInputContext" => Self::create_input_context,
+            "NtUserDestroyInputContext" => Self::destroy_input_context,
+            "NtUserDisableThreadIme" => Self::disable_thread_ime,
+            "NtUserQueryInputContext" => Self::query_input_context,
+            "NtUserQueryWindow" => Self::query_window,
+            "NtUserUpdateInputContext" => Self::update_input_context,
             "NtUserCallHwndParam" => Self::call_hwnd_param,
             "NtUserGetProcessDpiAwarenessContext" => Self::process_dpi_context,
             "NtUserEnumDisplayMonitors" => Self::enum_display_monitors,
@@ -5595,6 +5607,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 let me = base_nt::thread::Thread::current().map_or(0, |t| t.id());
                 self.windows.with(hwnd, |w| w.thread).filter(|&t| t == me).and_then(|_| self.windows.full(hwnd))
             }
+            CALL_HWND_GET_WINDOW_INPUT_CONTEXT => Some(self.window_context(hwnd)),
             code => {
                 self.not_done("NtUserCallHwnd", code, None);
                 None
@@ -6088,6 +6101,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             self.notify_queues();
         }
         self.input.forget(hwnd);
+        self.contexts.lock().unwrap_or_else(std::sync::PoisonError::into_inner).forget_window(hwnd);
         self.forget_scroll_bar(hwnd);
         self.clipboard_window_gone(hwnd);
         self.forget_canvas(hwnd);

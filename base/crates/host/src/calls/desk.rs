@@ -352,6 +352,19 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         Status(1)
     }
 
+    /// 文档「SwitchDesktop」：显示哪个桌面。只有 Default 能显示，换到另外建的还没做
+    pub(super) fn switch_desktop(&self, a: &Arguments) -> Status {
+        let Some(desktop) = self.user_object(a.handle(0), Kind::Desktop) else {
+            self.set_last_error(ERROR_INVALID_HANDLE);
+            return Status(0);
+        };
+        if desktop.id() == INPUT_DESKTOP {
+            return Status(1);
+        }
+        self.not_done("NtUserSwitchDesktop", 0, Some("换到另外建的桌面"));
+        Status(0)
+    }
+
     /// `NtUserBuildNameList(窗口站, 多大, 放在哪, 实际多大)`：窗口站是 0 时列窗口站（`stations`、`desktops_null`），不是 0 列它里面的
     /// 桌面。放的是（接口照借来的 user32）：一共几个字节、几个名字、名字一个接一个各带末尾的 0。一个都没有时
     /// EnumDesktops 答 FALSE（`desktops_fresh`）
@@ -422,12 +435,13 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             self.set_last_error(error);
             Status(0)
         };
-        let handle = a.handle(0);
+        let (handle, index) = (a.handle(0), a.get(1) as u32);
         let Ok(Opened { object: Object::User(object), .. }) = self.handles.get(handle) else {
-            return fail(ERROR_INVALID_HANDLE);
+            // 文档的 UOI_TIMERPROC_EXCEPTION_SUPPRESSION 给的是进程的句柄：底座从来不吞计时器过程里的异常，记不记都一样
+            const UOI_TIMERPROC_EXCEPTION_SUPPRESSION: u32 = 7;
+            return if index == UOI_TIMERPROC_EXCEPTION_SUPPRESSION { Status(1) } else { fail(ERROR_INVALID_HANDLE) };
         };
         let mut bytes = [0u8; FLAGS_SIZE as usize];
-        let index = a.get(1) as u32;
         if index == winstation::UOI_FLAGS {
             if (a.get(3) & 0xffff_ffff) < FLAGS_SIZE {
                 return fail(ERROR_INSUFFICIENT_BUFFER);

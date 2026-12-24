@@ -327,6 +327,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let me = Self::thread_id();
         self.pointer.forget_thread(me);
         self.place.forget(me);
+        self.contexts.lock().unwrap_or_else(std::sync::PoisonError::into_inner).forget_thread(me);
         // 建在别的线程窗口里的子窗口也收：留着的话，再给它发消息的人等一条已经没了的线程
         for top in self.windows.of_thread(me) {
             for child in self.windows.descendants(top, None).into_iter().rev() {

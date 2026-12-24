@@ -387,6 +387,8 @@ pub const CALL_HWND_GET_MDI_CLIENT_INFO: u32 = 4;
 pub const CALL_HWND_GET_WINDOW_TEXT_LENGTH: u32 = 9;
 pub const CALL_HWND_GET_PARENT: u32 = 5;
 pub const CALL_HWND_GET_WINDOW_DPI_AWARENESS_CONTEXT: u32 = 6;
+/// 文档「ImmGetContext」
+pub const CALL_HWND_GET_WINDOW_INPUT_CONTEXT: u32 = 7;
 /// 文档「IsWindow」：窗口在不在（ADR 0275 以前没做，一直答 0）
 pub const CALL_HWND_IS_WINDOW: u32 = 10;
 pub const CALL_HWND_IS_WINDOW_ENABLED: u32 = 11;
