@@ -773,6 +773,33 @@ impl Registry {
         fits
     }
 
+    /// 现在的样子摆成种子（[`crate::seed`]）：易失的（文档「RegCreateKeyExW」的 REG_OPTION_VOLATILE）、临时填的
+    /// （[`Key::is_fonts`]、[`Key::is_font_replacements`]）不要
+    pub fn to_seed(&self) -> Vec<u8> {
+        fn write(key: &Arc<Key>, w: &mut crate::seed::Writer) {
+            let (values, children) = {
+                let me = lock(key);
+                let text = |name: &[u16]| String::from_utf16_lossy(name);
+                let values: Vec<_> = me.values.iter().map(|v| (text(&v.name), v.kind, v.data.clone())).collect();
+                (values, me.children.iter().map(|c| Arc::clone(&c.key)).collect::<Vec<_>>())
+            };
+            w.key(&String::from_utf16_lossy(&key.name()), &values, |w| {
+                let kept = children.iter().filter(|key| {
+                    // 链接在种子里没地方记
+                    let skip = {
+                        let me = lock(key);
+                        me.volatile || me.link
+                    };
+                    !skip && !key.is_fonts() && !key.is_font_replacements()
+                });
+                kept.map(|key| write(key, w)).count() as u32
+            });
+        }
+        let mut w = crate::seed::Writer::new();
+        write(&self.root, &mut w);
+        w.bytes
+    }
+
     /// 先摆一把空的字体键（[`Key::is_fonts`]）：里面的几百条等程序真打开它才填，可是列上一层的子键、一层层打开的都要有它。
     /// 上几层没有（种子没接上）就不建
     pub fn create_fonts_key(&self) {
@@ -931,6 +958,27 @@ mod tests {
         let (fonts, _) = r.create(Some(&machine), &wide("Fonts"), &[], 0, 0).unwrap();
         let (elsewhere, _) = r.create(Some(&fonts), &wide("Replacements"), &[], 0, 0).unwrap();
         assert!(!elsewhere.is_font_replacements());
+    }
+
+    /// 摆成种子再接到别的注册表上，键、值都在；易失的、临时填的不在
+    #[test]
+    fn a_registry_becomes_a_seed_and_comes_back() {
+        let (r, again) = (Registry::new(USER), Registry::new(USER));
+        let make = |name: &str, options| r.create(None, &wide(name), &[], 0, options).unwrap().0;
+        for name in [r"\REGISTRY\MACHINE\SOFTWARE\Classes", r"\REGISTRY\MACHINE\SOFTWARE\Classes\CLSID"] {
+            make(name, 0);
+        }
+        make(r"\REGISTRY\MACHINE\SOFTWARE\Classes\CLSID\{one}", 0).set_value(&wide("名字"), 3, &[1, 2, 3]).unwrap();
+        make(r"\REGISTRY\MACHINE\SOFTWARE\Classes\gone", REG_OPTION_VOLATILE);
+        r.create_font_replacements_key(USER);
+        assert!(again.attach_seed(r.to_seed().into()));
+        let one = open(&again, None, r"\Registry\Machine\Software\Classes\CLSID\{ONE}").unwrap();
+        let answer = one.query_value(&wide("名字"), KEY_VALUE_PARTIAL_INFORMATION).unwrap();
+        assert_eq!(answer.bytes[4..], [3, 0, 0, 0, 3, 0, 0, 0, 1, 2, 3]);
+        let missing = |name: &str| open(&again, None, name).unwrap_err() == Status::OBJECT_NAME_NOT_FOUND;
+        assert!(missing(r"\Registry\Machine\Software\Classes\gone"));
+        assert!(missing(&format!(r"\Registry\User\{USER}\Software\Wine\Fonts\Replacements")));
+        assert_eq!(again.to_seed(), r.to_seed());
     }
 
     /// probe.c 的 `q_registry` 一步步照做，答案是 tools/nt-answers/windows/*.tsv 里的

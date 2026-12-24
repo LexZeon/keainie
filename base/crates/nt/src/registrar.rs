@@ -354,6 +354,24 @@ impl Node {
     }
 }
 
+/// 运行时的安装脚本（`share/wine/wine.inf`）说要叫 DllRegisterServer 登记的 dll：它们登记的东西有一部分是代码写的，不在注册脚本里
+/// （WIC 的解码器、DirectShow 的滤镜、验签名的几家）。照文档「INF RegisterDlls directive」读 `[RegisterDllsSection]`，一行一个
+/// `文件夹号,子文件夹,文件名,标志[,…]`，只要 system32（11）里直接放着的、标志里有 FLG_REGSVR_DLLREGISTER（1）的 dll
+pub fn registers_itself(inf: &str) -> Vec<String> {
+    const SYSTEM32: &str = "11";
+    let lines = inf.lines().map(|line| line.split(';').next().unwrap_or("").trim());
+    let section = lines.skip_while(|line| !line.eq_ignore_ascii_case("[RegisterDllsSection]")).skip(1);
+    section
+        .take_while(|line| !line.starts_with('['))
+        .filter_map(|line| {
+            let parts: Vec<&str> = line.split(',').map(str::trim).collect();
+            let &[SYSTEM32, "", name, flags, ..] = parts.as_slice() else { return None };
+            let calls = flags.parse::<u32>().is_ok_and(|flags| flags & 1 != 0);
+            (calls && !name.is_empty() && !name.to_ascii_lowercase().ends_with(".exe")).then(|| name.to_string())
+        })
+        .collect()
+}
+
 /// 照「登记」的意思跑出来的键树，最后摆成种子（[`crate::seed`]）
 #[derive(Debug)]
 pub struct Tree {
@@ -409,6 +427,15 @@ mod tests {
 
     fn path(parts: &[&str]) -> Vec<String> {
         parts.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn the_setup_script_names_the_dlls_that_register_themselves() {
+        let inf = "[Other]\r\n11,,no.dll,1\r\n[RegisterDllsSection]\r\n;;some first\r\n11,,shell32.dll,1\r\n\r\n\
+                   11,,L3codecx.ax,1 ; mp3\r\n55,,printer.drv,1\r\n11,sub,deep.dll,1\r\n11,,browser.exe,1\r\n\
+                   11,,installs.dll,2\r\n11,,short.dll\r\n; 32bit\r\n[Next]\r\n11,,later.dll,1\r\n";
+        assert_eq!(registers_itself(inf), ["shell32.dll", "L3codecx.ax"]);
+        assert!(registers_itself("").is_empty());
     }
 
     #[test]

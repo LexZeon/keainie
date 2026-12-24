@@ -191,7 +191,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         // 宽高是负的：目标、来源、掩码都是从那一点往左、往上的那块，不翻过来（Window/ro_mono 的 negative）
         let (w, h) = (to.width(), to.height());
         let (left, top) = (w.min(0), h.min(0));
-        to = Rect { left: to.left.min(to.right), top: to.top.min(to.bottom), right: to.left.max(to.right), bottom: to.top.max(to.bottom) };
+        to = Rect {
+            left: to.left.min(to.right),
+            top: to.top.min(to.bottom),
+            right: to.left.max(to.right),
+            bottom: to.top.max(to.bottom),
+        };
         let at = |i: usize| (a.get(i) as u32 as i32).saturating_add(if matches!(i, 6 | 9) { left } else { top });
         let (w, h) = (to.width(), to.height());
         if w == 0 || h == 0 {

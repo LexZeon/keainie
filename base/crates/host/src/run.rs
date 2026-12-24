@@ -133,6 +133,7 @@ impl ThisProcess for Current {
 pub fn exit_now(code: u32) -> ! {
     // 是别的底座开的子进程：先把完整的退出码交回去（ADR 0211）
     crate::child::report_exit(code);
+    crate::runtime_registry::finish(code);
     crate::peer::report_exit(code);
     // 安全：不再回来
     unsafe { libc::_exit(mac_exit_code(code).into()) }
@@ -413,6 +414,12 @@ pub fn run_in_ntdll(
     let cache = base_folder()?.join("runtime-registry.seed");
     let (seed, built) = crate::runtime_registry::seed_known(&system, print.as_deref(), &user, &cache, crate::verbose());
     calls.registry.attach_seed(seed);
+    // 登记时开的子进程有它自己的注册表，不存（也带着那个环境变量，所以不会再开一个去登记）
+    if crate::runtime_registry::is_registering() && !crate::child::is_child() {
+        let calls = Arc::downgrade(&calls);
+        let seed = move || calls.upgrade().map(|calls| calls.registry.to_seed()).unwrap_or_default();
+        crate::runtime_registry::save_when_done(seed);
+    }
     calls.registry.create_fonts_key();
     calls.registry.create_font_replacements_key(&user);
     if let Some(count) = built.filter(|c| c.failed != 0) {

@@ -9,10 +9,14 @@
 //! - 文件按名字排好一个个来（ForceRemove 会删掉前面登记的，次序要固定）；只映射、不整个读（文件夹两百多 MB）。
 //! - 跑一遍要一百多毫秒（Rosetta 下量的：找文件 20、解析 23、建树 74），所以每个环境只跑一次，种子存成文件（[`seed`]），
 //!   之后的进程只读这个文件。运行时的文件夹换了路径、里面哪个文件换了（名字、大小、修改时间）、用户换了就重跑。
+//! - 有的 dll 登记的东西一部分是代码写的，不在脚本里（WIC 的解码器、DirectShow 的滤镜、验签名的几家），只跑脚本就缺：
+//!   `IWICImagingFactory::CreateDecoderFromStream` 答 80070002，PNG 都打不开。运行时自己的 `share/wine/wine.inf` 写着要叫哪些 dll 的
+//!   DllRegisterServer（[`base_nt::registrar::registers_itself`]），头一回跑时另开一个底座进程，用运行时的 regsvr32 真的叫一遍，它结束时
+//!   把整个注册表摆成种子交回来（[`registered_for_real`]，二十几个 dll 一起 0.3 秒左右）。没跑成就只用脚本的。
 //! - 32 位的（`Wow6432Node`）还没做。
 
-use std::path::Path;
-use std::sync::Arc;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, OnceLock};
 
 use base_nt::registrar;
 
@@ -97,8 +101,81 @@ pub fn build(system: &Path, user: &str, verbose: bool) -> (Vec<u8>, Count) {
     (tree.to_bytes(), count)
 }
 
+/// 设了它的底座进程是 [`registered_for_real`] 开的：种子自己跑脚本，正常结束时把注册表存到它写的那个文件
+const SAVE: &str = "KEAINIE_BASE_SAVE_REGISTRY";
+/// 登记最多等多久：平常不到一秒
+const LONGEST: std::time::Duration = std::time::Duration::from_secs(20);
+/// 登记时要上网装东西的（.NET 的 Mono），不叫：没人点就一直等着
+const INSTALLS: &[&str] = &["mscoree.dll"];
+
+/// 这个进程是不是专门来登记的
+pub fn is_registering() -> bool {
+    std::env::var_os(SAVE).is_some()
+}
+
+type Saver = Box<dyn Fn() -> Vec<u8> + Send + Sync>;
+static SAVER: OnceLock<Saver> = OnceLock::new();
+
+/// 专门来登记的进程：结束时由 `seed` 摆出注册表的样子
+pub fn save_when_done(seed: impl Fn() -> Vec<u8> + Send + Sync + 'static) {
+    let _ = SAVER.set(Box::new(seed));
+}
+
+/// 进程结束时叫：专门来登记的存下注册表；出错没的（退出码是 NTSTATUS 的错）不存
+pub fn finish(code: u32) {
+    if let (Some(seed), Some(path)) = (SAVER.get(), std::env::var_os(SAVE)) {
+        if code < 0x8000_0000 {
+            let _ = std::fs::write(path, seed());
+        }
+    }
+}
+
+/// 运行时里 `wine.inf` 点名、真在 `system` 里的那些 dll
+fn to_register(system: &Path) -> Vec<String> {
+    let inf = system.ancestors().nth(3).map(|root| root.join("share").join("wine").join("wine.inf"));
+    let text = inf.and_then(|inf| std::fs::read(inf).ok()).unwrap_or_default();
+    let mut names = registrar::registers_itself(&String::from_utf8_lossy(&text));
+    names.retain(|name| !INSTALLS.contains(&name.to_ascii_lowercase().as_str()) && system.join(name).is_file());
+    names
+}
+
+/// 另开一个底座进程，叫 `system` 里那些 dll 的 DllRegisterServer（见文件头），答登记完的种子；没跑成答 None
+fn registered_for_real(system: &Path, scratch: &Path) -> Option<Vec<u8>> {
+    let names = to_register(system);
+    let regsvr32 = system.join("regsvr32.exe");
+    if names.is_empty() || !regsvr32.is_file() {
+        return None;
+    }
+    let nothing = std::process::Stdio::null;
+    let mut child = std::process::Command::new(std::env::current_exe().ok()?)
+        .arg("--ntdll-start")
+        .args([system.join("ntdll.dll"), regsvr32])
+        .arg("/s")
+        .args(names)
+        .env(SAVE, scratch)
+        .env("KEAINIE_BASE_HEADLESS", "1")
+        .env_remove("KEAINIE_BASE_STAGE")
+        .stdin(nothing())
+        .stdout(nothing())
+        .stderr(nothing())
+        .spawn()
+        .ok()?;
+    let start = std::time::Instant::now();
+    while matches!(child.try_wait(), Ok(None)) {
+        if start.elapsed() > LONGEST {
+            let _ = child.kill();
+            let _ = child.wait();
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    let bytes = std::fs::read(scratch).ok();
+    let _ = std::fs::remove_file(scratch);
+    bytes.filter(|bytes| base_nt::seed::read(bytes, 0).is_some_and(|root| !root.children.is_empty()))
+}
+
 /// 种子文件开头：认得的格式，后面跟「是哪个运行时、哪个用户的」那段字的长度和字
-const MAGIC: &[u8; 8] = b"KNSEED02";
+const MAGIC: &[u8; 8] = b"KNSEED03";
 
 /// 一份种子是谁的：运行时 dll 文件夹的完整路径、里面每个文件的指纹（这个函数答的这两行），再加一行用户（[`seed_known`]）。
 /// 指纹是每个文件的名字、大小、修改时间（按名字排好）算出的 FNV-1a 64 位数：原地覆盖一个 dll（文件夹的修改时间不变）、
@@ -240,7 +317,8 @@ pub fn seed_known(
     verbose: bool,
 ) -> (Arc<[u8]>, Option<Count>) {
     let identity = print.map(|print| format!("{print}\n{user}"));
-    if let (Some(identity), Ok(file)) = (&identity, std::fs::read(cache)) {
+    let kept = if is_registering() { None } else { std::fs::read(cache).ok() };
+    if let (Some(identity), Some(file)) = (&identity, kept) {
         let key = identity.as_bytes();
         let header = MAGIC.len() + 4 + key.len();
         let fits = file.len() > header
@@ -251,7 +329,16 @@ pub fn seed_known(
             return (Arc::from(&file[header..]), None);
         }
     }
-    let (bytes, count) = build(system, user, verbose);
+    let (mut bytes, count) = build(system, user, verbose);
+    if is_registering() {
+        return (Arc::from(bytes), Some(count));
+    }
+    let scratch: PathBuf = cache.with_extension(format!("{}.registered", std::process::id()));
+    match registered_for_real(system, &scratch) {
+        Some(registered) => bytes = registered,
+        None if verbose => eprintln!("底座：没能真的叫运行时的 dll 登记自己，只有脚本里的"),
+        None => {}
+    }
     if let Some(identity) = identity {
         let mut file = MAGIC.to_vec();
         file.extend_from_slice(&(identity.len() as u32).to_le_bytes());
@@ -294,6 +381,24 @@ mod tests {
         std::fs::remove_dir_all(&folder).unwrap();
     }
 
+    /// 只叫 wine.inf 点名、文件夹里真有的，要上网装东西的不叫
+    #[test]
+    fn only_dlls_that_are_there_are_registered() {
+        let root = folder("inf");
+        let system = root.join("lib").join("wine").join("x86_64-windows");
+        std::fs::create_dir_all(&system).unwrap();
+        std::fs::create_dir_all(root.join("share").join("wine")).unwrap();
+        for name in ["one.dll", "mscoree.dll", "other.dll"] {
+            std::fs::write(system.join(name), b"MZ").unwrap();
+        }
+        assert!(to_register(&system).is_empty(), "没有 wine.inf");
+        let inf = "[RegisterDllsSection]\n11,,one.dll,1\n11,,mscoree.dll,1\n11,,missing.dll,1\n";
+        std::fs::write(root.join("share").join("wine").join("wine.inf"), inf).unwrap();
+        assert_eq!(to_register(&system), ["one.dll"]);
+        assert_eq!(registered_for_real(&system, &root.join("scratch")), None, "没有 regsvr32");
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
     /// 第一次跑、存下；第二次直接读；用户换了、文件坏了重跑
     #[test]
     fn the_seed_is_kept_per_runtime_and_user() {
@@ -307,7 +412,7 @@ mod tests {
         assert!(built.is_none(), "第二次直接读");
         assert_eq!(first, again);
         assert!(seed(&system, "S-1-5-21-2", &cache, false).1.is_some(), "用户换了重跑");
-        std::fs::write(&cache, b"KNSEED02broken").unwrap();
+        std::fs::write(&cache, b"KNSEED03broken").unwrap();
         assert!(seed(&system, "S-1-5-21-2", &cache, false).1.is_some(), "坏了重跑");
         assert!(seed(&system, "S-1-5-21-2", &cache, false).1.is_none());
         std::fs::remove_dir_all(&folder).unwrap();
