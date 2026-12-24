@@ -268,13 +268,14 @@ static const Encoding *named(const char *name, char *mark)
 
 API Converter *ucnv_open(const char *name, int *e)
 {
-    const Encoding *n = NULL; Converter *c; char mark = 0; int i;
+    const Encoding *n = NULL; Converter *c; char mark = 0;
     if (!e || *e > 0) return NULL;
     if (name && !name[0]) { *e = ILLEGAL_ARGUMENT; return NULL; }
     if (name) n = named(name, &mark);
-    else { /* 没给名字的是系统的代码页（真 Windows 的 `Icu/open_null`） */
-        UINT page = GetACP(); for (i = 0; i < ENCODINGS && !n; i++) if (page == CP_UTF8 ? encodings[i].kind == UTF8 : encodings[i].page == page && encodings[i].kind != GB18030) n = &encodings[i];
-        if (!n) n = &encodings[0];
+    else { /* 没给名字的和「windows-<系统语言的代码页>」开的一样，不看程序自己声明的活动代码页（GetACP），也不说「不只一种」（`Icu/default_acp_*`） */
+        DWORD page = 0; char windows[24] = "windows-";
+        if (GetLocaleInfoEx(LOCALE_NAME_SYSTEM_DEFAULT, LOCALE_IDEFAULTANSICODEPAGE | LOCALE_RETURN_NUMBER, (WCHAR *)&page, sizeof page / sizeof(WCHAR))) { _ultoa(page, windows + 8, 10); n = named(windows, &mark); }
+        mark = 0; if (!n) n = &encodings[0];
     }
     if (!n || (n->kind < UTF8 && !IsValidCodePage(n->page))) { *e = FILE_ACCESS; return NULL; }
     if (!(c = calloc(1, sizeof *c))) { *e = NO_MEMORY; return NULL; }
