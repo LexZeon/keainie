@@ -98,6 +98,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     // ---------- 主人这边 ----------
 
     /// 别的进程要往 `window` 上画，它是什么样；不是这里的窗口答 None
+    #[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
     pub(crate) fn look(&self, window: u32, whole: bool) -> Option<View> {
         let window = self.windows.full(window.into())?;
         let top = self.windows.top_level(window.into())?;
@@ -110,6 +111,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     /// 别的进程要读顶层窗口 `top` 画面里的 `r`
+    #[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
     pub(crate) fn give_picture(&self, top: u32, r: Rect, out: &mut [u32]) {
         let canvases = self.paint.canvases.lock().unwrap_or_else(PoisonError::into_inner);
         match canvases.get(&top).and_then(|c| c.surface.as_ref()) {
@@ -119,6 +121,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     /// 别的进程画好的 `r`，写进顶层窗口 `top` 画面里的 `parts`，上屏
+    #[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
     pub(crate) fn take_strokes(&self, top: u32, r: Rect, parts: &[Rect], pixels: &[u32]) {
         if self.windows.full(top.into()).is_none() {
             return;
