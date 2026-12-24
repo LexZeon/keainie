@@ -130,46 +130,74 @@ fn send(to: &UnixStream, body: &[u8], fd: Option<BorrowedFd>) -> io::Result<()> 
 #[derive(Default)]
 struct Control([u64; 8]);
 
-/// 读一条消息。对方关了是 `Ok(None)`
-fn receive(from: &UnixStream) -> io::Result<Option<(Vec<u8>, Option<OwnedFd>)>> {
-    let (mut head, mut got, mut fd) = ([0u8; 4], 0, None);
-    while got < head.len() {
-        let mut iov = libc::iovec { iov_base: head[got..].as_mut_ptr().cast(), iov_len: head.len() - got };
-        let mut control = Control::default();
-        // 安全：同 send；收到的 fd 是系统新开给这个进程的，马上包起来
-        let n = unsafe {
+/// 收的时候要放得下最多的：一条消息带得了 254 个 fd，再多 sendmsg 答 EINVAL（量的）。地方小了，放不下的那些
+/// 系统照样开给这个进程，号码却看不到，关不掉
+const MOST_FDS: usize = 254;
+/// CMSG_SPACE(4 × 254)：12 个字节的头，后面一个 fd 4 个字节
+struct Room([u32; 3 + MOST_FDS]);
+
+/// 读一次，答读了几个字节。跟着来的 fd 都放进 `fds`：带多少是发的人说的（cmsghdr 的 cmsg_len），一个个都要收下，不要的才关得掉
+fn take(from: &UnixStream, into: &mut [u8], fds: &mut Vec<OwnedFd>) -> io::Result<usize> {
+    let mut iov = libc::iovec { iov_base: into.as_mut_ptr().cast(), iov_len: into.len() };
+    let mut room = Room([0; 3 + MOST_FDS]);
+    loop {
+        // 安全：几个结构都是自己的；CMSG_* 照头文件在 room 里走，读的不超过 cmsg_len 说的；收到的 fd 是系统新开给这个进程的，马上包起来
+        let (n, cut) = unsafe {
             let mut message: libc::msghdr = std::mem::zeroed();
             message.msg_iov = &mut iov;
             message.msg_iovlen = 1;
-            message.msg_control = control.0.as_mut_ptr().cast();
-            message.msg_controllen = std::mem::size_of_val(&control.0) as libc::socklen_t;
+            message.msg_control = room.0.as_mut_ptr().cast();
+            message.msg_controllen = std::mem::size_of_val(&room.0) as libc::socklen_t;
             let n = libc::recvmsg(from.as_raw_fd(), &mut message, 0);
-            if n > 0 {
-                let head = libc::CMSG_FIRSTHDR(&message);
-                if !head.is_null() && (*head).cmsg_level == libc::SOL_SOCKET && (*head).cmsg_type == libc::SCM_RIGHTS {
-                    let raw = libc::CMSG_DATA(head).cast::<i32>().read_unaligned();
-                    libc::fcntl(raw, libc::F_SETFD, libc::FD_CLOEXEC);
-                    fd = Some(OwnedFd::from_raw_fd(raw));
+            let mut head = if n >= 0 { libc::CMSG_FIRSTHDR(&message) } else { std::ptr::null_mut() };
+            while !head.is_null() {
+                if (*head).cmsg_level == libc::SOL_SOCKET && (*head).cmsg_type == libc::SCM_RIGHTS {
+                    let raw = libc::CMSG_DATA(head).cast::<i32>();
+                    for i in 0..((*head).cmsg_len.saturating_sub(libc::CMSG_LEN(0)) / 4) as usize {
+                        let raw = raw.add(i).read_unaligned();
+                        libc::fcntl(raw, libc::F_SETFD, libc::FD_CLOEXEC);
+                        fds.push(OwnedFd::from_raw_fd(raw));
+                    }
                 }
+                head = libc::CMSG_NXTHDR(&message, head);
             }
-            n
+            (n, message.msg_flags & libc::MSG_CTRUNC != 0)
         };
         match n {
-            0 if got == 0 => return Ok(None),
-            0 => return Err(io::ErrorKind::UnexpectedEof.into()),
-            n if n > 0 => got += n as usize,
+            _ if n >= 0 && cut => return Err(io::Error::new(io::ErrorKind::InvalidData, "带的 fd 放不下")),
+            n if n >= 0 => return Ok(n as usize),
             _ if io::Error::last_os_error().kind() == io::ErrorKind::Interrupted => {}
             _ => return Err(io::Error::last_os_error()),
+        }
+    }
+}
+
+/// 读一条消息。对方关了是 `Ok(None)`。底座自己发的（[`send`]）至多带一个 fd、跟着长度来；多了的、跟着内容来的是乱来，
+/// 都关掉，答错误（叫的人就断开这条连接）
+fn receive(from: &UnixStream) -> io::Result<Option<(Vec<u8>, Option<OwnedFd>)>> {
+    let (mut head, mut got, mut fds) = ([0u8; 4], 0, Vec::new());
+    while got < head.len() {
+        match take(from, &mut head[got..], &mut fds)? {
+            0 if got == 0 => return Ok(None),
+            0 => return Err(io::ErrorKind::UnexpectedEof.into()),
+            n => got += n,
         }
     }
     let length = u32::from_le_bytes(head) as usize;
     if length > MOST {
         return Err(io::Error::new(io::ErrorKind::InvalidData, "消息太长"));
     }
-    let mut body = vec![0; length];
-    let mut from = from;
-    from.read_exact(&mut body)?;
-    Ok(Some((body, fd)))
+    let (mut body, mut got, with_head) = (vec![0; length], 0, fds.len());
+    while got < length {
+        match take(from, &mut body[got..], &mut fds)? {
+            0 => return Err(io::ErrorKind::UnexpectedEof.into()),
+            n => got += n,
+        }
+    }
+    if with_head > 1 || fds.len() > with_head {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "带的 fd 不对"));
+    }
+    Ok(Some((body, fds.pop())))
 }
 
 /// 这个对象交过去是什么样，要带哪个 fd。还没做的种类答 [`Status::NOT_IMPLEMENTED`]
@@ -854,5 +882,86 @@ impl Elsewhere<Mac> for Peers {
             Some(status) => Err(Status(status)),
             None => Err(Status::UNSUCCESSFUL),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::fd::RawFd;
+
+    /// 一条连接的两头
+    fn pair() -> (UnixStream, UnixStream) {
+        let (a, b) = UnixStream::pair().unwrap();
+        for side in [&a, &b] {
+            side.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+        }
+        (a, b)
+    }
+
+    /// 照样子发 `bytes`，跟着 `count` 个 `fd`（None 是连控制消息都没有）
+    fn send_with(to: &UnixStream, bytes: &[u8], fd: RawFd, count: Option<usize>) {
+        let mut room = Room([0; 3 + MOST_FDS]);
+        let mut iov = libc::iovec { iov_base: bytes.as_ptr().cast_mut().cast(), iov_len: bytes.len() };
+        // 安全：几个结构都是自己的；room 放得下 254 个
+        let sent = unsafe {
+            let mut message: libc::msghdr = std::mem::zeroed();
+            message.msg_iov = &mut iov;
+            message.msg_iovlen = 1;
+            if let Some(count) = count {
+                message.msg_control = room.0.as_mut_ptr().cast();
+                message.msg_controllen = libc::CMSG_SPACE(4 * count as u32);
+                let head = libc::CMSG_FIRSTHDR(&message);
+                (*head).cmsg_level = libc::SOL_SOCKET;
+                (*head).cmsg_type = libc::SCM_RIGHTS;
+                (*head).cmsg_len = libc::CMSG_LEN(4 * count as u32);
+                for i in 0..count {
+                    libc::CMSG_DATA(head).cast::<i32>().add(i).write_unaligned(fd);
+                }
+            }
+            libc::sendmsg(to.as_raw_fd(), &message, 0)
+        };
+        assert_eq!(sent, bytes.len() as isize, "{}", io::Error::last_os_error());
+    }
+
+    /// `line` 的另一头一份也没人拿着了：读到断开。还有人拿着的话两秒以后答没有
+    fn all_closed(mut line: &UnixStream) -> bool {
+        matches!(line.read(&mut [0; 1]), Ok(0))
+    }
+
+    /// 跟着消息来的 fd：一个的照收；一个都没带的是没有，不是 0 号；多了的、跟着内容来的是乱来，一个不漏全关掉
+    #[test]
+    fn every_fd_that_comes_with_a_message_is_kept_or_closed() {
+        const FRAME: &[u8] = &[1, 0, 0, 0, 9];
+        let (from, to) = pair();
+        send_with(&to, FRAME, 0, None);
+        assert!(matches!(receive(&from), Ok(Some((body, None))) if body == [9]));
+        send_with(&to, FRAME, 0, Some(0));
+        assert!(matches!(receive(&from), Ok(Some((body, None))) if body == [9]), "空的 SCM_RIGHTS");
+        let (kept, theirs) = pair();
+        send_with(&to, FRAME, theirs.as_raw_fd(), Some(1));
+        drop(theirs);
+        let Ok(Some((body, Some(fd)))) = receive(&from) else { panic!("一个的照收") };
+        assert_eq!(body, [9]);
+        let (mut fd, mut kept) = (UnixStream::from(fd), kept);
+        fd.write_all(&[7]).unwrap();
+        let mut one = [0];
+        kept.read_exact(&mut one).unwrap();
+        assert_eq!(one, [7]);
+        drop(fd);
+        assert!(all_closed(&kept));
+        for count in [2, 12, MOST_FDS] {
+            let ((from, to), (kept, theirs)) = (pair(), pair());
+            send_with(&to, FRAME, theirs.as_raw_fd(), Some(count));
+            drop(theirs);
+            assert!(receive(&from).is_err(), "{count} 个");
+            assert!(all_closed(&kept), "{count} 个都关了");
+        }
+        let ((from, to), (kept, theirs)) = (pair(), pair());
+        send_with(&to, &FRAME[..4], 0, None);
+        send_with(&to, &FRAME[4..], theirs.as_raw_fd(), Some(5));
+        drop(theirs);
+        assert!(receive(&from).is_err(), "跟着内容来的");
+        assert!(all_closed(&kept));
     }
 }
