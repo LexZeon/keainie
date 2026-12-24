@@ -3664,10 +3664,27 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
     }
 
+    /// 把消息交给窗口过程（[`Calls::call_plainly`]），正在替别的线程动窗口的见 [`Calls::say_for_another`]
+    fn call_procedure(
+        &self,
+        hwnd: u32,
+        message: u32,
+        wparam: u64,
+        lparam: u64,
+        packed: &[u8],
+        ansi_message: bool,
+    ) -> Option<(i64, Vec<u8>)> {
+        let call = || self.call_plainly(hwnd, message, wparam, lparam, packed, ansi_message);
+        if Self::speaks_for_another() {
+            return self.say_for_another(packed, call);
+        }
+        call()
+    }
+
     /// 把消息交给窗口过程（ADR 0230）：开 4 号用户态回调（借来的 user32 的 `User32CallWinProc`，摆法见 [`crate::wine::WIN_PROC_PARAMS`]），
     /// 答窗口过程的返回值和带回来的数据。窗口不在、回调开不了、程序没带回 8 个字节，答 None。
     /// 回调里程序会再进系统调用：叫这个时不能拿着锁。`ansi_message`：消息是 A 版的（SendMessageA）
-    fn call_procedure(
+    fn call_plainly(
         &self,
         hwnd: u32,
         message: u32,

@@ -17,6 +17,24 @@ pub(super) const HWND_BROADCAST: u64 = 0xFFFF;
 const ERROR_INVALID_WINDOW_HANDLE: u32 = 1400;
 pub(super) const ERROR_TIMEOUT: u32 = 1460;
 
+/// 替别的线程动窗口（[`Act`]）时系统发的消息，一条条各答各的：正在做的这一条，窗口过程用 ReplyMessage 先答了没有
+/// （真 Windows 2025 的 `Window/seam_reply_*`）
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Said {
+    /// 不在替别的线程动窗口
+    Idle,
+    /// 在替，两条消息中间
+    Between,
+    /// 窗口过程正在做一条，还没答
+    Asked,
+    /// 先答了这个
+    Replied(i64),
+}
+
+thread_local! {
+    static SAID: std::cell::Cell<Said> = const { std::cell::Cell::new(Said::Idle) };
+}
+
 /// 等到什么时候
 #[derive(Clone, Copy)]
 struct Patience {
@@ -308,6 +326,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             }
             queues.entry(me).or_default().begin(letter.clone());
         }
+        // 先换再写标志：外面那条答过的不算这条的（`Window/seam_reply_nested`）
+        let outer = SAID.replace(if letter.act.is_some() { Said::Between } else { Said::Idle });
         self.show_receive_flags();
         let answer = match &letter.act {
             Some(act) => self.act(letter.hwnd, act, letter.from),
@@ -319,8 +339,25 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if let Some(queue) = self.queues.lock().unwrap_or_else(PoisonError::into_inner).get_mut(&me) {
             queue.end();
         }
+        SAID.set(outer);
         self.show_receive_flags();
         self.reply(&letter, answer);
+    }
+
+    /// 正在替别的线程动窗口，接下来调窗口过程的是系统自己发的那一条
+    pub(super) fn speaks_for_another() -> bool {
+        SAID.get() == Said::Between
+    }
+
+    /// 替别的线程动窗口时发一条：窗口过程先用 ReplyMessage 答了的算那个答案，它带回来的（WINDOWPOS 这些）一概不算，答以前改的也不算
+    /// （`Window/seam_reply_change`、`seam_reply_client`）
+    #[cold]
+    pub(super) fn say_for_another(&self, packed: &[u8], call: impl FnOnce() -> Option<Answer>) -> Option<Answer> {
+        SAID.set(Said::Asked);
+        let answer = call();
+        let Said::Replied(result) = SAID.replace(Said::Between) else { return answer };
+        self.show_receive_flags();
+        answer.map(|_| (result, packed.to_vec()))
     }
 
     /// 答一封信：叫醒等着的，或者让发的那条线程去调它的回调。已经答过的答 false
@@ -348,22 +385,34 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     fn show_receive_flags(&self) {
         use crate::wine::{CLIENT_INFO_RECEIVE_FLAGS, TEB_WIN32_CLIENT_INFO};
         let queues = self.queues.lock().unwrap_or_else(PoisonError::into_inner);
-        let flags =
+        let mut flags =
             queues.get(&Self::thread_id()).and_then(|q| q.current()).map_or(letter::ISMEX_NOSEND, |l| l.flags());
         drop(queues);
+        if matches!(SAID.get(), Said::Replied(_)) {
+            flags |= letter::ISMEX_REPLIED;
+        }
         if let Some(teb) = base_nt::thread::Thread::current().map(|t| t.teb()).filter(|&teb| teb != 0) {
             self.memory.write(teb + TEB_WIN32_CLIENT_INFO + CLIENT_INFO_RECEIVE_FLAGS, &flags.to_le_bytes());
         }
     }
 
     /// `NtUserReplyMessage(结果)`（文档「ReplyMessage」）：窗口过程还没返回就先答，发的人接着走；窗口过程返回的就不算了。
-    /// 不是在做别的线程发来的、已经答过的答 FALSE
+    /// 不是在做别的线程发来的、已经答过的答 FALSE。替别的线程动窗口时答的是正在做的那一条消息，不是整件事：请的那条线程照样等到做完
+    /// （`Window/seam_reply_show`、`seam_reply_style`）
     pub(super) fn reply_message(&self, a: &Arguments) -> Status {
         let current = {
             let queues = self.queues.lock().unwrap_or_else(PoisonError::into_inner);
             queues.get(&Self::thread_id()).and_then(|queue| queue.current().cloned())
         };
         let Some(letter) = current else { return Status(0) };
+        if letter.act.is_some() {
+            let first = SAID.get() == Said::Asked;
+            if first {
+                SAID.set(Said::Replied(a.get(0) as i64));
+                self.show_receive_flags();
+            }
+            return Status(first.into());
+        }
         let first = self.reply(&letter, Some((a.get(0) as i64, Vec::new())));
         self.show_receive_flags();
         Status(first.into())
