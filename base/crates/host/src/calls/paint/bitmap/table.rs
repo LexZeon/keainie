@@ -166,9 +166,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let brush = match brush {
             Brush::Color(p) => Brush::Color(matcher.index(*p)),
             Brush::Tiled(tile, x, y) => {
-                let pixels = tile.pixels.iter().map(|&p| matcher.index(p)).collect();
-                let (width, height) = (tile.width, tile.height);
-                Brush::Tiled(std::sync::Arc::new(Tile { width, height, pixels }), *x, *y)
+                // 阴影线空着不画的那几点照旧空着
+                let number = |&p: &u32| if tile.holes && p == Tile::HOLE { p } else { matcher.index(p) };
+                let pixels = tile.pixels.iter().map(number).collect();
+                Brush::Tiled(std::sync::Arc::new(Tile { pixels, ..**tile }), *x, *y)
             }
         };
         self.edit_clipped(dst, target.by_number(), r, |s, at| {

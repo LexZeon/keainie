@@ -14,10 +14,12 @@ use base_nt::paint::{color, pixel, uses_pattern, uses_source};
 
 use super::*;
 
+mod brush;
 mod font_files;
 mod glyph;
 mod icon;
 mod line;
+mod shape;
 mod stretch;
 mod table;
 mod text;
@@ -377,11 +379,20 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     pub(crate) fn create_pattern_brush(&self, a: &Arguments) -> Status {
         let bitmap = a.get(0) as u32;
         let Some((target, whole)) = self.bitmap_target(bitmap) else { return Status(0) };
-        let tile = Tile { width: whole.width(), height: whole.height(), pixels: self.read_pixels(target, whole) };
+        let tile = Tile {
+            width: whole.width(),
+            height: whole.height(),
+            pixels: self.read_pixels(target, whole),
+            holes: false,
+        };
         if is_empty(&whole) || tile.pixels.len() != tile.width as usize * tile.height as usize {
             return Status(0);
         }
-        let Some(handle) = self.add_object(GdiObject::Pattern { bitmap }) else { return Status(0) };
+        let Some(handle) =
+            self.add_object(GdiObject::Pattern { style: base_nt::gdi::BS_PATTERN, color: 0, hatch: u64::from(bitmap) })
+        else {
+            return Status(0);
+        };
         let mut tiles = self.paint.tiles.lock().unwrap_or_else(PoisonError::into_inner);
         tiles.insert(handle & 0xffff, (std::sync::Arc::new(tile), Self::is_mono(&target)));
         Status(handle)

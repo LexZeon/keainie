@@ -54,6 +54,7 @@ pub mod object;
 pub mod outline;
 pub mod paint;
 pub mod params;
+pub mod path;
 pub mod pipe;
 pub mod power;
 pub mod process;

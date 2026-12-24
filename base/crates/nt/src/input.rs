@@ -478,7 +478,7 @@ mod tests {
         assert_eq!(non_client(0x0200, 0, 2, (-3, 4)), Some((0x00A0, 2, 4 << 16 | 0xfffd)));
         assert_eq!(non_client(0x0203, 0, 2, (1, 1)), Some((0x00A3, 2, 1 << 16 | 1)), "双击");
         assert_eq!(non_client(0x0201, 0, 1, (1, 1)), None, "客户区");
-        assert_eq!(non_client(0x0201, 0, -1, (1, 1)), None, "HTTRANSPARENT");
+        assert_eq!(non_client(0x0201, 1, -1, (1, 1)), None, "HTTRANSPARENT");
         assert_eq!(non_client(0x020A, 0, 5, (1, 1)), None, "滚轮");
     }
 

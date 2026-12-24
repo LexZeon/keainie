@@ -169,9 +169,14 @@ pub struct Tile {
     pub width: i32,
     pub height: i32,
     pub pixels: Vec<u32>,
+    /// 值是 [`Tile::HOLE`] 的像素不画（背景透明时的阴影线画刷，`Window/sh_hatch`）
+    pub holes: bool,
 }
 
 impl Tile {
+    /// 不画的那几点
+    pub const HOLE: u32 = u32::MAX;
+
     /// 从图案坐标 (`x`, `y`) 起往右 `count` 个像素放进 `out`（先清空）：横竖都一直重复。起点是负的照真 Windows 当没有符号的 32 位数
     /// 取余（Window/pattern_moved：3 宽的图案，原点挪到 1 以后第 0 列还是图案的第 0 列）
     fn row(&self, x: i32, y: usize, count: usize, out: &mut Vec<u32>) {
@@ -296,6 +301,9 @@ impl Surface {
             tile.row(left, top + n, w, &mut pattern);
             let line = &mut self.pixels[row * width + r.left as usize..row * width + r.right as usize];
             for (i, d) in line.iter_mut().enumerate() {
+                if tile.holes && pattern[i] == Tile::HOLE {
+                    continue;
+                }
                 *d = ternary(rop, pattern[i], if need { source[n * w + i] } else { 0 }, *d);
             }
         }
@@ -599,7 +607,7 @@ mod tests {
     #[test]
     fn tiles_repeat_like_windows() {
         let (r, g, b, w) = (0xff_0000, 0xff00, 0xff, 0xff_ffff);
-        let tile = Arc::new(Tile { width: 3, height: 2, pixels: vec![r, g, b, w, 0, w] });
+        let tile = Arc::new(Tile { width: 3, height: 2, pixels: vec![r, g, b, w, 0, w], holes: false });
         let whole = Rect { left: 0, top: 0, right: 7, bottom: 3 };
         let mut s = Surface::blank(7, 3, 0);
         assert!(s.brush(whole, &[], &Brush::Tiled(tile.clone(), 0, 0), (0, 0), 0xf0));
@@ -614,7 +622,7 @@ mod tests {
         s.brush(whole, &[], &Brush::Tiled(tile.clone(), 1, 1), (0, 0), 0xf0);
         assert_eq!(s.pixels[..7], [w, 0, w, w, 0, w, w]);
         // 三行高的，原点在第二行：过了原点接得上，不重一行也不跳一行
-        let tall = Arc::new(Tile { width: 1, height: 3, pixels: vec![r, g, b] });
+        let tall = Arc::new(Tile { width: 1, height: 3, pixels: vec![r, g, b], holes: false });
         let mut s = Surface::blank(1, 6, 0);
         s.brush(Rect { left: 0, top: 0, right: 1, bottom: 6 }, &[], &Brush::Tiled(tall, 0, 1), (0, 0), 0xf0);
         assert_eq!(s.pixels, [r, g, b, r, g, b]);
@@ -623,7 +631,7 @@ mod tests {
         s.brush(whole, &[], &Brush::Tiled(tile.clone(), 0, 0), (0, 0), 0x5a);
         assert_eq!(s.pixels[7..10], [0, w, 0]);
         assert!(!s.brush(Rect { right: 8, ..whole }, &[], &Brush::Tiled(tile, 0, 0), (0, 0), 0xf0), "出了画面");
-        let empty = Arc::new(Tile { width: 0, height: 0, pixels: Vec::new() });
+        let empty = Arc::new(Tile { width: 0, height: 0, pixels: Vec::new(), holes: false });
         assert!(s.brush(whole, &[], &Brush::Tiled(empty, 0, 0), (0, 0), 0xf0));
     }
 }

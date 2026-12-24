@@ -29,12 +29,12 @@ const CBM_INIT: u64 = 4;
 const SRC_COPY: u8 = 0xcc;
 
 /// 程序内存里的一张 DIB：头、怎么换成像素、像素从哪起、给了哪几条扫描线（从 `start` 起 `lines` 条）
-struct Source {
-    info: Info,
-    decoder: Decoder,
-    bits: u64,
-    start: u32,
-    lines: u32,
+pub(super) struct Source {
+    pub(super) info: Info,
+    pub(super) decoder: Decoder,
+    pub(super) bits: u64,
+    pub(super) start: u32,
+    pub(super) lines: u32,
 }
 
 impl Source {
@@ -91,7 +91,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 读 `at` 的 BITMAPINFO：头、掩码、颜色表。压缩的说一次；读不了、不认得的答 None。
     /// 颜色用法是 UINT，只看低 32 位（寄存器的高一半可能是别的东西：借来的 user32 建光标时 DIB_RGB_COLORS 被当成了
     /// DIB_PAL_COLORS，ADR 0287）
-    fn dib_info(&self, call: &'static str, at: u64, usage: u64) -> Option<(Info, Decoder)> {
+    pub(super) fn dib_info(&self, call: &'static str, at: u64, usage: u64) -> Option<(Info, Decoder)> {
         let usage = usage as u32;
         let mut header = [0u8; 40];
         if at == 0 || !self.memory.read(at, &mut header) {
@@ -117,7 +117,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     /// 程序内存里那张 DIB 的 `r`（图里的坐标，从上往下）换成像素放进 `out`（先清空）；读不了的那几行当黑
-    fn read_source(&self, source: &Source, r: Rect, out: &mut Vec<u32>) {
+    pub(super) fn read_source(&self, source: &Source, r: Rect, out: &mut Vec<u32>) {
         out.clear();
         let (w, bpp) = (r.width().max(0) as usize, usize::from(source.info.bpp));
         out.reserve(w * r.height().max(0) as usize);

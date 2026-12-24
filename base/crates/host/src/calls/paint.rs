@@ -530,7 +530,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             Some(Brush::Color(pixel(base_nt::metrics::system_color(background as i32 - 1))))
         } else {
             let color = self.brush_color(background as u32, None).map(|color| Brush::Color(pixel(color)));
-            color.or_else(|| self.tiled(background as u32, &dc))
+            color.or_else(|| self.tiled(background as u32, &dc, false))
         };
         if let Some(brush) = brush {
             // 客户区在这个 DC 里的位置（整个窗口的 DC 要挪一下）
@@ -539,33 +539,6 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             }
         }
         1
-    }
-
-    /// 图案画刷在 `dc` 上铺的样子：左上角照 DC 的画刷原点（Window/pattern_part、pattern_moved），单色图案 0 的位用文字颜色、
-    /// 1 的位用背景颜色（Window/pattern_mono）。不是图案画刷答 None
-    fn tiled(&self, brush: u32, dc: &Dc) -> Option<Brush> {
-        let (tile, mono) =
-            self.paint.tiles.lock().unwrap_or_else(PoisonError::into_inner).get(&(brush & 0xffff)).cloned()?;
-        // 表里那一项换了别的对象的不算
-        if !matches!(self.object_of(brush)?.0, GdiObject::Pattern { .. }) {
-            return None;
-        }
-        let tile = if mono {
-            let text = pixel(self.attr_color(dc, crate::wine::dc_attr::TEXT_COLOR));
-            let back = pixel(self.attr_color(dc, crate::wine::dc_attr::BACKGROUND_COLOR));
-            let pixels = tile.pixels.iter().map(|p| if p & 0x00ff_ffff == 0 { text } else { back }).collect();
-            std::sync::Arc::new(Tile { pixels, ..*tile })
-        } else {
-            tile
-        };
-        let org = |at: usize| self.attr_color(dc, crate::wine::dc_attr::BRUSH_ORIGIN + at) as i32;
-        Some(Brush::Tiled(tile, org(0), org(4)))
-    }
-
-    /// 画刷在 `dc` 上涂的是什么；空画刷、认不得的答 None
-    fn brush_of(&self, brush: u32, dc: &Dc) -> Option<Brush> {
-        let color = self.brush_color(brush, Some(dc)).map(|color| Brush::Color(pixel(color)));
-        color.or_else(|| self.tiled(brush, dc))
     }
 
     /// 用画刷照光栅操作（不要来源的）涂 `rect`（DC 坐标），裁剪照算

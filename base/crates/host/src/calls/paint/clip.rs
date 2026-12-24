@@ -144,7 +144,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         Status(self.new_region(Region::rect(r)).unwrap_or(0))
     }
 
-    /// `NtGdiCreateEllipticRgn(左, 上, 右, 下)`（文档「CreateEllipticRgn」）：角和整个一样大的圆角矩形
+    /// `NtGdiCreateEllipticRgn(左, 上, 右, 下)`（文档「CreateEllipticRgn」）
     pub(crate) fn create_elliptic_rgn(&self, a: &Arguments) -> Status {
         let r = Rect {
             left: Self::arg_i32(a, 0),
@@ -152,8 +152,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             right: Self::arg_i32(a, 2),
             bottom: Self::arg_i32(a, 3),
         };
-        let (w, h) = (r.right.wrapping_sub(r.left), r.bottom.wrapping_sub(r.top));
-        Status(self.new_region(Region::round_rect(r, w, h)).unwrap_or(0))
+        Status(self.new_region(Region::ellipse(r)).unwrap_or(0))
     }
 
     /// `NtGdiCreateRoundRectRgn(左, 上, 右, 下, 角宽, 角高)`（文档「CreateRoundRectRgn」）
@@ -310,9 +309,14 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     // ---------- 区域画出来 ----------
 
     /// 在 DC 上把区域（逻辑坐标）每个矩形照光栅操作涂一遍；裁剪照算
-    fn paint_region(&self, dc: &Dc, region: &Region, brush: &Brush, rop: u8) {
+    pub(super) fn paint_region(&self, dc: &Dc, region: &Region, brush: &Brush, rop: u8) {
+        // 一块块画完再一起上屏
+        let quiet = Dc { painting: true, ..*dc };
         for r in region.rects() {
-            self.brush_on(dc, *r, brush, rop);
+            self.brush_on(&quiet, *r, brush, rop);
+        }
+        if let Some((Target::Canvas(top), ..)) = self.pixels_of(dc).filter(|_| !dc.painting) {
+            self.present(top);
         }
     }
 
@@ -320,7 +324,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     pub(crate) fn fill_rgn(&self, a: &Arguments) -> Status {
         let Some(dc) = self.find_dc(a.get(0)) else { return Status(0) };
         let Some(region) = self.region_of(a.get(1) as u32) else { return Status(0) };
-        let Some(brush) = self.brush_of(a.get(2) as u32, &dc) else {
+        let Some(brush) = self.inside_of(a.get(2) as u32, &dc) else {
             self.not_done("NtGdiFillRgn", 1, Some("空画刷或者没做的画刷"));
             return Status(0);
         };
@@ -332,7 +336,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     pub(crate) fn frame_rgn(&self, a: &Arguments) -> Status {
         let Some(dc) = self.find_dc(a.get(0)) else { return Status(0) };
         let Some(region) = self.region_of(a.get(1) as u32) else { return Status(0) };
-        let Some(brush) = self.brush_of(a.get(2) as u32, &dc) else {
+        let Some(brush) = self.inside_of(a.get(2) as u32, &dc) else {
             self.not_done("NtGdiFrameRgn", 1, Some("空画刷或者没做的画刷"));
             return Status(0);
         };
