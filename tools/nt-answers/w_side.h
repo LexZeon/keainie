@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: MIT
  * 鼠标的侧键、横着的滚轮（文档「WM_XBUTTONDOWN」「WM_XBUTTONUP」「WM_NCXBUTTONDOWN」「WM_APPCOMMAND」「WM_MOUSEHWHEEL」「MOUSEINPUT」）：
  * 消息的 wParam、lParam；DefWindowProc 拿 WM_XBUTTONUP 变出来的 WM_APPCOMMAND 给谁、带什么；键盘上的浏览器键。
- * window.c 在 main 前包含这个文件，probe_order() 以后调 probe_side()。 */
+ * window.c 在 main 前包含这个文件，probe_notify() 以后调 probe_side()。 */
 
 static HWND sd_top, sd_kid;
 static char sd_log[1500];

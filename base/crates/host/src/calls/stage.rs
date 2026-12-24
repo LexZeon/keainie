@@ -134,8 +134,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 }
                 String::new()
             }
-            ["wheel", n] => {
-                deliver(MacInput::Wheel { delta: n.parse::<i32>().unwrap_or(0) * 120 });
+            [how @ ("wheel" | "hwheel"), n] => {
+                deliver(MacInput::Wheel { delta: n.parse::<i32>().unwrap_or(0) * 120, across: *how == "hwheel" });
                 String::new()
             }
             ["key", vk, how @ ..] => {

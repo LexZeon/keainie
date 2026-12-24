@@ -4011,7 +4011,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 }
                 self.mouse_pressed(button, up);
             }
-            MacInput::Wheel { delta } => self.mouse_wheeled(delta),
+            MacInput::Wheel { delta, across } => self.mouse_wheeled(delta, across),
             MacInput::Close { window } => {
                 // 点了关闭按钮（ADR 0276）：投一条 WM_SYSCOMMAND(SC_CLOSE) 给窗口的线程，由程序的 DefWindowProc 变成 WM_CLOSE，
                 // 程序可以不让关。投递不等程序，程序卡住时 Mac 这边照样能点
@@ -4186,12 +4186,13 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         self.session_changed.notify_all();
     }
 
-    /// 一个 MOUSEINPUT（文档：dx、dy、mouseData、dwFlags）：先挪，再按键（左、右、中，按下、松开），再滚轮。
+    /// 一个 MOUSEINPUT（文档：dx、dy、mouseData、dwFlags）：先挪，再按键（左、右、中、侧键，按下、松开），再滚轮（竖的、横的）。
     /// 相对移动不加速；绝对坐标照主屏 0 到 65535
     fn mouse_input(&self, mi: &[u8]) {
         use base_nt::input::Button;
         const MOVE: u32 = 0x0001;
         const WHEEL: u32 = 0x0800;
+        const HWHEEL: u32 = 0x1000;
         const ABSOLUTE: u32 = 0x8000;
         let word = |at: usize| u32::from_le_bytes(mi[at..at + 4].try_into().unwrap());
         let (dx, dy, data, flags) = (word(0) as i32, word(4) as i32, word(8), word(12));
@@ -4214,6 +4215,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 self.move_cursor(x, y);
             }
         }
+        // 侧键：哪几个在 mouseData 里，一个也没说的当两个都是（真 Windows 的 `Window/sd_x_none`）
+        const XBUTTON1: u32 = 1;
+        const XBUTTON2: u32 = 2;
+        let side = |which: u32| data & (XBUTTON1 | XBUTTON2) == 0 || data & which != 0;
         for (bit, button, up) in [
             (0x0002, Button::Left, false),
             (0x0004, Button::Left, true),
@@ -4221,15 +4226,30 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             (0x0010, Button::Right, true),
             (0x0020, Button::Middle, false),
             (0x0040, Button::Middle, true),
+            (0x0080, Button::X1, false),
+            (0x0080, Button::X2, false),
+            (0x0100, Button::X1, true),
+            (0x0100, Button::X2, true),
         ] {
-            if flags & bit != 0 && quiet {
+            let asked = match button {
+                Button::X1 => side(XBUTTON1),
+                Button::X2 => side(XBUTTON2),
+                _ => true,
+            };
+            if flags & bit == 0 || !asked {
+                continue;
+            }
+            if quiet {
                 self.keyboard.lock().unwrap_or_else(std::sync::PoisonError::into_inner).keys.set(button.vk(), !up);
-            } else if flags & bit != 0 {
+            } else {
                 self.mouse_button(button, up);
             }
         }
         if flags & WHEEL != 0 && !quiet {
-            self.wheel(data as i32);
+            self.wheel(data as i32, base_nt::input::WM_MOUSEWHEEL);
+        }
+        if flags & HWHEEL != 0 && !quiet {
+            self.wheel(data as i32, base_nt::input::WM_MOUSEHWHEEL);
         }
     }
 
@@ -4368,7 +4388,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let mut given = m.message;
         let captured = self.input.of(Self::thread_id()).capture != 0;
         if !captured {
-            if let Some((message, wparam, lparam)) = base_nt::input::non_client(m.message, hit, m.pt) {
+            if let Some((message, wparam, lparam)) = base_nt::input::non_client(m.message, m.wparam, hit, m.pt) {
                 let changed = base_nt::queue::Message { message, wparam, lparam, ..*m };
                 self.memory.write(at, &changed.to_bytes());
                 given = message;
@@ -4434,8 +4454,13 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             keyboard.keys.mouse_flags()
         };
         if let Some((hwnd, cx, cy)) = self.under_cursor(held).filter(|&(hwnd, _, _)| self.takes_mouse(hwnd)) {
-            let message = if up { button.message(up) } else { self.double_click_or_not(hwnd, button.message(up)) };
-            self.post_input(hwnd, message, flags, base_nt::input::point_lparam(cx, cy), 0);
+            // 两个侧键的消息号一样：分开算双击（真 Windows 的 `Window/sd_x_both`）
+            let message = if up {
+                button.message(up)
+            } else {
+                self.double_click_or_not(hwnd, button.message(up) | button.which() as u32) & 0xffff
+            };
+            self.post_input(hwnd, message, flags | button.which(), base_nt::input::point_lparam(cx, cy), 0);
         }
     }
 
@@ -4469,16 +4494,23 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         )
     }
 
-    /// 滚轮（文档「WM_MOUSEWHEEL」）：给键盘焦点；wParam 高 16 位是转了多少（往前正），低 16 位 MK_ 位；lParam 是屏幕坐标
-    fn wheel(&self, delta: i32) {
-        let target = self.key_target();
+    /// 滚轮（文档「WM_MOUSEWHEEL」「WM_MOUSEHWHEEL」）：给光标下面的窗口，焦点在哪不管（真 Windows 10 起默认这样，文档
+    /// 「SystemParametersInfoW」的 SPI_SETMOUSEWHEELROUTING 是 MOUSEWHEEL_ROUTING_MOUSE_POS；`Window/sd_wheel`：焦点在顶层窗口上、光标在
+    /// 子窗口上，子窗口先收到）；光标不在自己的窗口上的给键盘焦点。wParam 高 16 位是转了多少（往前、往右正），低 16 位 MK_ 位；
+    /// lParam 是屏幕坐标
+    fn wheel(&self, delta: i32, message: u32) {
+        let target = match self.under_cursor(self.buttons_held()) {
+            Some((hwnd, _, _)) if self.takes_mouse(hwnd) => hwnd,
+            Some(_) => return,
+            None => self.key_target(),
+        };
         if target == 0 {
             return;
         }
         let flags = self.keyboard.lock().unwrap_or_else(std::sync::PoisonError::into_inner).keys.mouse_flags();
         let (x, y) = *self.cursor.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let wparam = u64::from(delta as i16 as u16) << 16 | flags;
-        self.post_input(target, base_nt::input::WM_MOUSEWHEEL, wparam, base_nt::input::point_lparam(x, y), 0);
+        self.post_input(target, message, wparam, base_nt::input::point_lparam(x, y), 0);
     }
 
     /// 文档「GetKeyState」：这条线程看到的（取到按键消息才变）

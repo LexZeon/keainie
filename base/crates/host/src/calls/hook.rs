@@ -162,6 +162,14 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             return true;
         }
         let message = base_nt::queue::Message::from_bytes(&bytes);
+        // 浏览器键、媒体键按下：先给一条 WM_APPCOMMAND（文档「WM_APPCOMMAND」；真 Windows 的 `Window/sd_back_key`：在 WM_KEYDOWN 前面，
+        // lParam 的高 16 位是命令，低 16 位是按着的键）
+        if input && remove && message.message == base_nt::keyboard::WM_KEYDOWN {
+            if let Some(command) = base_nt::input::app_command_key(message.wparam) {
+                const WM_APPCOMMAND: u32 = 0x0319;
+                let _ = self.send(message.hwnd, WM_APPCOMMAND, u64::from(message.hwnd), u64::from(command) << 16);
+            }
+        }
         if input && (0x0100..=0x0109).contains(&message.message) {
             let code = if remove { hook::HC_ACTION } else { hook::HC_NOREMOVE };
             let answer = self.run_hooks(hook::WH_KEYBOARD, code, message.wparam, message.lparam, &[]);

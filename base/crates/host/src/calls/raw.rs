@@ -52,9 +52,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     /// 滚轮：先给原始输入（RI_MOUSE_WHEEL，转了多少放 usButtonData），再照常
-    pub(super) fn mouse_wheeled(&self, delta: i32) {
-        if !self.raw_mouse(Mouse { buttons: 0x400, data: delta as u16, ..Mouse::default() }, MAC_MOUSE) {
-            self.wheel(delta);
+    pub(super) fn mouse_wheeled(&self, delta: i32, across: bool) {
+        use base_nt::input::{WM_MOUSEHWHEEL, WM_MOUSEWHEEL};
+        let (buttons, message) = if across { (0x800, WM_MOUSEHWHEEL) } else { (0x400, WM_MOUSEWHEEL) };
+        if !self.raw_mouse(Mouse { buttons, data: delta as u16, ..Mouse::default() }, MAC_MOUSE) {
+            self.wheel(delta, message);
         }
     }
 

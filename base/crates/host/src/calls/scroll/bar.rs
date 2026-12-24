@@ -500,6 +500,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         self.live().held.remove(&me);
         if self.input.of(me).capture == which.hwnd {
             self.capture(0);
+            // 松开以后光标下面的窗口补一次鼠标移动，光标的样子跟着换（真 Windows 的 `Window/nf_bar` 末尾的 WM_SETCURSOR）
+            self.mouse_move_here();
         }
         if part == Part::Thumb {
             self.say_scroll(which, SB_THUMBPOSITION, sent);

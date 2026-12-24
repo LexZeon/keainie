@@ -1399,7 +1399,7 @@ unsafe fn take_event(runtime: &Runtime, event: Id) -> bool {
     use std::sync::Mutex;
     // 只有主线程碰
     static MODIFIERS: Mutex<Option<Modifiers>> = Mutex::new(None);
-    static WHEEL: Mutex<Option<Wheel>> = Mutex::new(None);
+    static WHEEL: Mutex<[Option<Wheel>; 2]> = Mutex::new([None, None]);
     let unsigned = |name: &CStr| send::<extern "C" fn(Id, Id) -> u64>(runtime)(event, sel(runtime, name));
     let key_code = || send::<extern "C" fn(Id, Id) -> u16>(runtime)(event, sel(runtime, c"keyCode"));
     let kind = unsigned(c"type");
@@ -1435,8 +1435,13 @@ unsafe fn take_event(runtime: &Runtime, event: Id) -> bool {
             let button = match kind {
                 LEFT_DOWN | LEFT_UP => Some(Button::Left),
                 RIGHT_DOWN | RIGHT_UP => Some(Button::Right),
-                // buttonNumber：0 左、1 右、2 中（`NSEvent.h`）；侧键以后做
-                OTHER_DOWN | OTHER_UP if unsigned(c"buttonNumber") == 2 => Some(Button::Middle),
+                // buttonNumber：0 左、1 右、2 中（`NSEvent.h`），再往上是侧键，照编号后退、前进
+                OTHER_DOWN | OTHER_UP => match unsigned(c"buttonNumber") {
+                    2 => Some(Button::Middle),
+                    3 => Some(Button::X1),
+                    4 => Some(Button::X2),
+                    _ => None,
+                },
                 _ => None,
             };
             match (kind, button) {
@@ -1471,14 +1476,15 @@ unsafe fn take_event(runtime: &Runtime, event: Id) -> bool {
             true
         }
         SCROLL_WHEEL => {
-            let lines = send::<extern "C" fn(Id, Id) -> f64>(runtime)(event, sel(runtime, c"deltaY"));
-            let delta = WHEEL
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .get_or_insert_with(Wheel::default)
-                .turn(lines);
-            if delta != 0 {
-                deliver(MacInput::Wheel { delta });
+            // 横着的：Mac 的 deltaX 往左是正，Windows 往右是正（文档「WM_MOUSEHWHEEL」）
+            for (across, name, sign) in [(false, c"deltaY", 1.0), (true, c"deltaX", -1.0)] {
+                let lines = send::<extern "C" fn(Id, Id) -> f64>(runtime)(event, sel(runtime, name)) * sign;
+                let delta = WHEEL.lock().unwrap_or_else(std::sync::PoisonError::into_inner)[usize::from(across)]
+                    .get_or_insert_with(Wheel::default)
+                    .turn(lines);
+                if delta != 0 {
+                    deliver(MacInput::Wheel { delta, across });
+                }
             }
             true
         }
