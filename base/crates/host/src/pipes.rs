@@ -13,21 +13,23 @@
 
 use crate::files::{self, MacFile};
 use base_nt::file::{File, Open};
-use base_nt::pipe::{self, Shape};
+use base_nt::pipe::{self, Facts, Shape};
 use base_nt::Status;
 use std::collections::HashMap;
 use std::os::fd::{AsRawFd, OwnedFd, RawFd};
 use std::sync::{Arc, Condvar, Mutex, PoisonError, Weak};
 
-/// 一个实例。`quota` 是建它时两个配额之和，两头的第 5 类都答它。
+/// 一个实例。`facts` 是建它的那一端的样子，两头的第 5、24 类照它答。
 #[derive(Debug)]
 pub struct Instance {
     state: Mutex<State>,
     /// 有人连上了、断开了：等连接的醒过来看
     changed: Condvar,
-    quota: u64,
-    /// 管道的名字，头一个实例建的时候写的样子（后来的实例、来连的换大小写写也还是它，Pipe/name_second_instance、name_client）
+    facts: Facts,
+    /// 管道的名字，头一个实例建的时候写的样子（后来的实例、来连的换大小写写也还是它，Pipe/name_second_instance）
     name: Arc<[u16]>,
+    /// 同名的一共几个还在（每个实例拿着一份，拿着的就是还在的）
+    siblings: Arc<()>,
 }
 
 #[derive(Debug)]
@@ -92,6 +94,18 @@ impl Instance {
         state.other_end.is_some() && state.open
     }
 
+    /// 断开了，还没再等连接（disconnected_server）
+    pub fn disconnected(&self) -> bool {
+        let state = self.state();
+        state.other_end.is_some() && !state.open
+    }
+
+    /// 同名的实例现在有几个（two_instances）
+    pub fn siblings(&self) -> u32 {
+        // 表里自己还有一份
+        Arc::strong_count(&self.siblings).saturating_sub(1).max(1) as u32
+    }
+
     /// 现在是第几次连接
     pub fn connection(&self) -> u64 {
         self.state().connection
@@ -145,6 +159,7 @@ struct Pipe {
     shape: Shape,
     name: Arc<[u16]>,
     instances: Vec<Weak<Instance>>,
+    siblings: Arc<()>,
 }
 
 impl Pipe {
@@ -178,28 +193,28 @@ impl Pipes {
         };
         let information = pipe::decide(existing, call)?;
         let (mine, other) = files::socket_pair().map_err(|_| Status::NO_MEMORY)?;
-        let shown: Arc<[u16]> = match all.get(&key) {
-            Some(pipe) if existing.is_some() => pipe.name.clone(),
-            _ => name.into(),
-        };
-        let instance = Arc::new(Instance {
-            state: Mutex::new(State { other_end: Some(other), open: true, connection: 0 }),
-            changed: Condvar::new(),
-            quota: call.quota(),
-            name: shown.clone(),
-        });
-        let file = files::wrap_pipe_end(mine, open.keeps_position, call.quota(), End::Server(instance.clone()))
-            .map_err(|_| Status::NO_MEMORY)?;
+        let shape = Shape { share: call.share, most: call.most };
         let pipe = all.entry(key).or_insert_with(|| Pipe {
-            shape: Shape { share: call.share, most: call.most },
-            name: shown.clone(),
+            shape,
+            name: name.into(),
             instances: Vec::new(),
+            siblings: Arc::default(),
         });
         if existing.is_none() {
             // 原来的实例都没了：这个名字照新的这个定下来
-            pipe.shape = Shape { share: call.share, most: call.most };
-            pipe.name = shown;
+            pipe.shape = shape;
+            pipe.name = name.into();
         }
+        let facts = call.facts(pipe.shape, true);
+        let instance = Arc::new(Instance {
+            state: Mutex::new(State { other_end: Some(other), open: true, connection: 0 }),
+            changed: Condvar::new(),
+            facts,
+            name: pipe.name.clone(),
+            siblings: pipe.siblings.clone(),
+        });
+        let file = files::wrap_pipe_end(mine, open.keeps_position, facts, End::Server(instance.clone()))
+            .map_err(|_| Status::NO_MEMORY)?;
         pipe.instances.push(Arc::downgrade(&instance));
         Ok((file, information))
     }
@@ -223,12 +238,13 @@ impl Pipes {
             }
             let fd = state.other_end.take();
             instance.changed.notify_all();
-            fd.map(|fd| (fd, instance.quota, Arc::downgrade(&instance), state.connection))
+            fd.map(|fd| (fd, instance.facts, Arc::downgrade(&instance), state.connection))
         });
         // 实例都有人连着了，连过又走了的也算（/open_other_end_again、/open_after_writer_left）；断开了还没再等的也连不上
-        let (fd, quota, instance, connection) = waiting.ok_or(Status::PIPE_NOT_AVAILABLE)?;
+        let (fd, facts, instance, connection) = waiting.ok_or(Status::PIPE_NOT_AVAILABLE)?;
         // 另一端只记着实例（弱引用）：实例只跟着建它的那一端走
-        files::wrap_pipe_end(fd, open.keeps_position, quota, End::Client(instance, connection))
+        let facts = Facts { server: false, ..facts };
+        files::wrap_pipe_end(fd, open.keeps_position, facts, End::Client(instance, connection))
             .map_err(|_| Status::NO_MEMORY)
     }
 }

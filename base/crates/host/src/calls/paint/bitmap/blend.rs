@@ -25,7 +25,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 像素的最高字节是不是 alpha：32 位的位图是，别的（24、16 位、单色、窗口的画面）读出来当不透明
     fn has_alpha(&self, target: &Target) -> bool {
         match target {
-            Target::Canvas(_) => false,
+            Target::Canvas(_) | Target::Screen => false,
             Target::Bitmap { slot, .. } => {
                 !matches!(self.object_of(*slot), Some((GdiObject::Bitmap { bpp, .. }, _)) if bpp != 32)
             }

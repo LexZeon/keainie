@@ -642,7 +642,7 @@ mod tests {
                         what: What::File(crate::files::Passed {
                             keeps_position: true,
                             root: false,
-                            quota: None,
+                            facts: None,
                             pipe: None,
                             socket: None,
                         }),

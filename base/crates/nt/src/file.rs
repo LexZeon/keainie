@@ -236,6 +236,11 @@ pub trait Storage {
     fn standard(&self) -> Result<Standard, Status> {
         Err(Status::NOT_IMPLEMENTED)
     }
+    /// 命名管道的样子和现在的状态（第 24 类，[`crate::pipe::Facts::local`]）
+    /// 盘上的文件、文件夹答 C000000D，NUL 这样的设备没有这一类（PI/disk、folder、nul）
+    fn pipe_local(&self) -> Result<[u32; 10], Status> {
+        Err(Status::INVALID_INFO_CLASS)
+    }
     /// 查文件的基本信息（第 4 类，文档「FILE_BASIC_INFORMATION」）：4 个时间、属性，再是 4 个字节的 0，一共 40 个字节。
     /// 管道、控制台这种还没问过，答「还没做」。
     fn basic(&self) -> Result<[u8; 40], Status> {
@@ -943,6 +948,8 @@ pub const FILE_ACCESS_INFORMATION: u32 = 8;
 pub const FILE_MODE_INFORMATION: u32 = 16;
 pub const FILE_ALIGNMENT_INFORMATION: u32 = 17;
 pub const FILE_ALL_INFORMATION: u32 = 18;
+/// 文档「FILE_PIPE_LOCAL_INFORMATION」（GetNamedPipeInfo 走它）
+pub const FILE_PIPE_LOCAL_INFORMATION: u32 = 24;
 pub const FILE_NETWORK_OPEN_INFORMATION: u32 = 34;
 pub const FILE_ATTRIBUTE_TAG_INFORMATION: u32 = 35;
 pub const FILE_ID_INFORMATION: u32 = 59;
@@ -1066,12 +1073,13 @@ fn size_of_class(class: u32) -> Option<u32> {
         FILE_ID_INFORMATION => 24,
         FILE_STAT_INFORMATION => 72,
         FILE_ALL_INFORMATION => ALL_SIZE,
+        FILE_PIPE_LOCAL_INFORMATION => 40,
         _ => return None,
     })
 }
 
 /// 基本信息要读属性的权限（/basic_without_read_attributes），当前位置不要（/position_attributes_only）；
-/// 网络打开、属性标签、stat、全部也要（/network_sync_only、/tag_read_data_only、/stat_sync_only、/all_sync_only）
+/// 网络打开、属性标签、stat、全部、管道的样子也要（/network_sync_only、/tag_read_data_only、/stat_sync_only、/all_sync_only、PI/only_*）
 fn needs_read_attributes(class: u32) -> bool {
     matches!(
         class,
@@ -1080,6 +1088,7 @@ fn needs_read_attributes(class: u32) -> bool {
             | FILE_ATTRIBUTE_TAG_INFORMATION
             | FILE_STAT_INFORMATION
             | FILE_ALL_INFORMATION
+            | FILE_PIPE_LOCAL_INFORMATION
     )
 }
 
@@ -1135,6 +1144,7 @@ fn answer<S: Storage>(file: &File<S>, class: u32, access: u32) -> Result<Vec<u8>
             put(&standard.links.to_le_bytes());
             put(&EFFECTIVE_ACCESS.to_le_bytes());
         }
+        FILE_PIPE_LOCAL_INFORMATION => put(&storage.pipe_local()?.map(u32::to_le_bytes).concat()),
         // 前 96 个字节：基本、标准、内部号、扩展属性、权限、位置、打开方式、对齐，各和单查的一样（/all_fields）
         FILE_ALL_INFORMATION => {
             for part in [

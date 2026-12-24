@@ -14,6 +14,7 @@ const PROCESS_DEBUG_PORT: u32 = 7;
 const PROCESS_DEFAULT_HARD_ERROR_MODE: u32 = 12;
 const PROCESS_WOW64_INFORMATION: u32 = 26;
 const PROCESS_IMAGE_INFORMATION: u32 = 37;
+const PROCESS_CYCLE_TIME: u32 = 38;
 /// 给线程、纤程的栈留地址（编号和摆法参照 Wine 的 ProcessThreadStackAllocation、PROCESS_STACK_ALLOCATION_INFORMATION：
 /// 留多大、高位要几个 0、写回留在哪，各 8 字节）。借来的 ntdll 的 RtlCreateUserStack 用它，CreateFiber 就靠这个
 const PROCESS_THREAD_STACK_ALLOCATION: u32 = 41;
@@ -67,6 +68,13 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 use base_nt::process::Process as _;
                 let Some(t) = other.and_then(|other| other.times()) else { return Some(Status::NOT_IMPLEMENTED) };
                 times::bytes(t.created, t.exited, (t.kernel, t.user)).to_vec()
+            }
+            // 周期数（文档「QueryProcessCycleTime」）照处理器时间算：已经结束的，进程对象还在就照样查得到（PG/gone_cycles）
+            PROCESS_CYCLE_TIME if other.is_some() => {
+                use base_nt::process::Process as _;
+                let Some(t) = other.and_then(|other| other.times()) else { return Some(Status::NOT_IMPLEMENTED) };
+                let spent = times::cycles((t.kernel + t.user) * 100).to_le_bytes();
+                [spent, spent].concat()
             }
             PROCESS_DEFAULT_HARD_ERROR_MODE | PROCESS_IMAGE_INFORMATION if other.is_some() => {
                 return Some(Status::NOT_IMPLEMENTED)
