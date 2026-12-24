@@ -167,6 +167,7 @@ pub fn run(ntdll: &Path, exe: &Path, mut start: Start) -> Result<Infallible, Err
     calls.watch_faults();
     let ntdll_path = ntdll;
     let ntdll = load::place(&calls, ntdll, |_| Err(Error::Unsupported("要从别的 dll 导入东西的 ntdll.dll")))?;
+    calls.space.follow_exe(image.high_entropy(), image.large_address_aware());
     let module = load::place(&calls, exe, |import| load::from_ntdll(&ntdll, import))?;
     let entry = module.entry().ok_or(Error::Unsupported("没有入口的程序"))?;
 
@@ -426,6 +427,7 @@ pub fn run_in_ntdll(
     let opened = std::fs::File::open(ntdll).map_err(|e| Error::File(ntdll.to_path_buf(), e))?;
     calls.keep_known_image("ntdll.dll", opened).map_err(Error::Status)?;
     let ntdll = load::place(&calls, ntdll, |_| Err(Error::Unsupported("要从别的 dll 导入东西的 ntdll.dll")))?;
+    calls.space.follow_exe(image.high_entropy(), image.large_address_aware());
     let module = load::map(&calls, exe)?;
     let entry = module.entry().ok_or(Error::Unsupported("没有入口的程序"))?;
     if crate::verbose() {

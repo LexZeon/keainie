@@ -12,6 +12,7 @@ use crate::section::{Rights, Section, Source};
 use crate::Status;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::{Bound, Range};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 
 pub const PAGE: u64 = 0x1000;
@@ -319,6 +320,10 @@ pub struct Space<P: Pages> {
     /// 程序再要同一个地址照样要得到；程序看来是空的（查不到它，[`Space::query`] 只看 `regions`）。
     /// 不指定地址的再要先从这里挑（[`Space::spare_room`]），占着的才不会越攒越多。只在拿着 `regions` 的锁时动。
     spare: Mutex<BTreeMap<u64, u64>>,
+    /// 不给地址的从低处挑起（[`Space::follow_exe`]）
+    low_first: AtomicBool,
+    /// 不给地址时最高到哪里（[`Space::follow_exe`]）
+    ceiling: AtomicU64,
 }
 
 /// 占着的一段，给哪个映像的。
@@ -387,7 +392,32 @@ pub struct Place {
 
 impl<P: Pages> Space<P> {
     pub fn new(pages: P) -> Space<P> {
-        Space { pages, regions: Mutex::default(), kept: Mutex::default(), spare: Mutex::default() }
+        Space {
+            pages,
+            regions: Mutex::default(),
+            kept: Mutex::default(),
+            spare: Mutex::default(),
+            low_first: AtomicBool::new(false),
+            ceiling: AtomicU64::new(HIGHEST),
+        }
+    }
+
+    /// 照 exe 的头定不给地址时挑哪里（文档「PE Format」的 DLL Characteristics、Characteristics，「/HIGHENTROPYVA」，
+    /// 「/LARGEADDRESSAWARE」，真 Windows 的 `Window/lowmem_*`）：没写 HIGH_ENTROPY_VA 的，自下而上挑的（VirtualAlloc、堆、栈、
+    /// 映射、TEB）都从最低处挑起，一块块往上——有的程序把指针当 32 位的存，靠的就是这个；没写 LARGE_ADDRESS_AWARE 的，
+    /// 什么都不超过 2 GB。放 exe 以前叫。
+    pub fn follow_exe(&self, high_entropy: bool, large_address_aware: bool) {
+        self.low_first.store(!high_entropy, Ordering::Relaxed);
+        self.ceiling.store(if large_address_aware { HIGHEST } else { 0x7fff_ffff }, Ordering::Relaxed);
+    }
+
+    /// 不给地址、放在哪里都行的，照 [`Space::follow_exe`] 该从低处挑起的话挑一处；自己那段里放不下的答 None
+    fn low_first(&self, regions: &Regions<P::Source>, size: u64, align: u64, top_down: bool) -> Option<u64> {
+        if top_down || !self.low_first.load(Ordering::Relaxed) {
+            return None;
+        }
+        let highest = self.pages.own().end.checked_sub(1)?;
+        self.find_low(regions, size, Bounds { lowest: 0, highest, align }, false).ok()
     }
 
     /// 记下底座自己放好的一块，比如共享数据页：程序查得到，动不了。
@@ -499,6 +529,7 @@ impl<P: Pages> Space<P> {
             return self.commit(&mut regions, start, range, protect);
         }
         let range = if base == 0 {
+            let bounds = Bounds { highest: bounds.highest.min(self.ceiling.load(Ordering::Relaxed)), ..bounds };
             self.find_room(&regions, up(size, PAGE), bounds, kind & MEM_TOP_DOWN != 0)?
         } else {
             self.take(&regions, down(base, GRANULARITY)..up(base + size, PAGE))?
@@ -641,7 +672,8 @@ impl<P: Pages> Space<P> {
         }
         let size = if call.size == 0 { rest } else { up(call.size, PAGE) };
         // 和申请内存时不一样，这里说的是没地方（/zero_bits_21）
-        let highest = highest(call.zero_bits).ok_or(Status::NO_MEMORY)?.min(bounds.highest);
+        let highest = highest(call.zero_bits).ok_or(Status::NO_MEMORY)?;
+        let highest = highest.min(bounds.highest).min(self.ceiling.load(Ordering::Relaxed));
         if base > HIGHEST || size > HIGHEST - base {
             return Err(Status::INVALID_PARAMETER);
         }
@@ -786,6 +818,9 @@ impl<P: Pages> Space<P> {
     ) -> Result<Option<u64>, Status> {
         if highest < HIGHEST {
             return self.find_low(regions, size, Bounds::below(highest), top_down).map(Some);
+        }
+        if image.is_none() {
+            return Ok(self.low_first(regions, size, GRANULARITY, top_down));
         }
         // 32 位的放到 4 GB 以上就改不了重定位了。实在没有低地址（arm64 的进程）也让它映射，反正不能执行
         let low = image.filter(|image| !image.is_64());
@@ -1025,6 +1060,8 @@ impl<P: Pages> Space<P> {
     ) -> Result<Range<u64>, Status> {
         let at = if !bounds.anywhere() {
             self.find_low(regions, size, bounds, top_down)?
+        } else if let Some(at) = self.low_first(regions, size, bounds.align, top_down) {
+            at
         } else {
             let mac_size = up(size, self.pages.page_size());
             if bounds.align > GRANULARITY {
@@ -1959,6 +1996,41 @@ mod tests {
     fn view(section: &Arc<Section<FakeSource>>, s: &Space<Fake>, offset: u64, size: u64, protect: u32) -> Range<u64> {
         let call = MapView { base: 0, zero_bits: 0, commit_size: 0, offset, size, top_down: false, protect };
         s.map_view(section, call).unwrap().0
+    }
+
+    /// 真 Windows 的 Window/lowmem_plain：exe 没写 HIGH_ENTROPY_VA 的，不给地址的从最低处一块块往上，中间放掉的先补上；
+    /// 自上而下的、低处放不下的不算
+    #[test]
+    fn programs_without_high_entropy_get_the_lowest_addresses() {
+        let s = space(PAGE);
+        let own = s.pages.own();
+        let room = |size, kind| s.allocate(0, 0, size, MEM_RESERVE | kind, PAGE_READWRITE).map(|range| range.start);
+        assert!(!own.contains(&room(0x1_0000, 0).unwrap()), "写了的给高处");
+        s.follow_exe(false, true);
+        let first = room(0x1_0000, 0).unwrap();
+        assert_eq!(first, up(own.start.max(GRANULARITY), GRANULARITY));
+        assert_eq!(room(0x1_1000, 0), Ok(first + 0x1_0000));
+        let shared = section(0x1_0000, PAGE_READWRITE, false);
+        assert_eq!(view(&shared, &s, 0, 0, PAGE_READWRITE).start, first + 0x3_0000);
+        assert!(!own.contains(&room(0x1_0000, MEM_TOP_DOWN).unwrap()));
+        s.free(first, 0, MEM_RELEASE).unwrap();
+        assert_eq!(room(0x1_0000, 0), Ok(first));
+        assert!(!own.contains(&room(own.end - own.start, 0).unwrap()), "低处放不下的给高处");
+        s.consistent();
+    }
+
+    /// 真 Windows 的 Window/lowmem_small：没写 LARGE_ADDRESS_AWARE 的什么都在 2 GB 以下，自上而下的也是，放不下就没有
+    #[test]
+    fn programs_that_cannot_take_large_addresses_stay_below_two_gigabytes() {
+        let s = space(PAGE);
+        s.follow_exe(false, false);
+        for kind in [0, MEM_TOP_DOWN] {
+            let range = s.allocate(0, 0, 0x1_0000, MEM_RESERVE | kind, PAGE_READWRITE).unwrap();
+            assert!(range.end <= 0x8000_0000, "{range:x?}");
+        }
+        assert_eq!(s.allocate(0, 0, 0x7fff_0000, MEM_RESERVE, PAGE_READWRITE), Err(Status::NO_MEMORY));
+        let shared = section(0x1_0000, PAGE_READWRITE, false);
+        assert!(view(&shared, &s, 0, 0, PAGE_READWRITE).end <= 0x8000_0000);
     }
 
     /// 程序要的地方只有一部分是底座留着的（ADR 0219「后来」，顾问审 e2072b3）：留着的那部分不先还给 Mac，只向 Mac 要缺的几段。

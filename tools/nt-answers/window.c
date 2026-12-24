@@ -423,6 +423,7 @@ static void where(const char *name)
 #include "w_more.h"
 #include "w_memfont.h"
 #include "w_shapes.h"
+#include "w_lowmem.h"
 
 static DWORD WINAPI watchdog(void *p)
 {
@@ -608,6 +609,7 @@ int main(void)
     probe_edges();
     probe_blend();
     probe_more();
+    probe_lowmem();
     probe_memfont();
     probe_shapes();
     printf("END\tok\n");
