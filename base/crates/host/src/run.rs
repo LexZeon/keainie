@@ -75,6 +75,30 @@ impl process::Process for MacProcess {
             MacProcess::Other(other) => other.peb(),
         }
     }
+    fn look(&self) -> base_nt::tuning::Look {
+        match self {
+            MacProcess::This => base_nt::tuning::PROCESS.look(),
+            MacProcess::Child(child) => child.look(),
+            MacProcess::Other(other) => other.look(),
+        }
+    }
+    fn keep_look(&self, look: base_nt::tuning::Look) {
+        match self {
+            MacProcess::This => {}
+            MacProcess::Child(child) => child.keep_look(look),
+            MacProcess::Other(other) => other.keep_look(look),
+        }
+    }
+    fn image(&self) -> Option<String> {
+        match self {
+            MacProcess::This => None,
+            MacProcess::Child(child) => Some(child.image().to_string()),
+            MacProcess::Other(other) => Some(other.image().to_string()),
+        }
+    }
+    fn image_by_id(id: u32) -> Option<String> {
+        id.is_multiple_of(4).then(|| crate::peer::image_of(id / 4)).flatten()
+    }
     fn end(&self, code: u32) -> Result<(), Status> {
         match self {
             // 自己也在要结束的作业里
@@ -139,6 +163,9 @@ impl crate::peer::Owner for Calls<Mac, Current> {
     }
     fn token(&self) -> Vec<u8> {
         self.token.encode()
+    }
+    fn image(&self) -> String {
+        String::from_utf16_lossy(&self.image_path().unwrap_or_default())
     }
     fn run(&self, name: &str, parcel: Parcel, section: Option<Opened<Object<Mac>>>) -> Outcome {
         self.run_for_another(name, parcel, section)
@@ -493,6 +520,7 @@ pub fn run_in_ntdll(ntdll: &Path, exe: &Path, mut start: Start, parent: FromPare
             calls.mac_input(input);
         }
     });
+    calls.set_image(start.image);
     connect_sockets(&calls);
     crate::calls::clipboard::start(&calls);
     let weak = Arc::downgrade(&calls);
@@ -628,6 +656,8 @@ pub fn run_in_ntdll(ntdll: &Path, exe: &Path, mut start: Start, parent: FromPare
         main.started();
         let _main = main.enter();
         main.set_host(crate::times::this_mac_thread());
+        // 父进程是低优先级的，一开始就不是普通的
+        crate::thread::settle_priority(&main);
         crate::suspend::here(&main);
         // 别的进程从现在起能往这里放句柄。开不了：说一句，接着跑，只是别的进程打不开它
         if let Err(e) = base_folder().map_err(|e| e.to_string()).and_then(|folder| {

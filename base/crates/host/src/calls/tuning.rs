@@ -287,6 +287,16 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 18 | 21 | 22 | 33 | 39 | 77 => PROCESS_SET_INFORMATION | PROCESS_SET_LIMITED_INFORMATION,
                 _ => PROCESS_SET_INFORMATION,
             };
+            // 结束了的进程还换得了类别、读回来是新的；别的答 C000010A（chromium/secname3.c 的 `over_set`）
+            if class == 18 {
+                use process::Process as _;
+                if let Some(ended) =
+                    process::which(&self.handles, a.handle(0), needs)?.filter(|p| p.exit_code().is_some())
+                {
+                    ended.keep_look(ended.look().with_class((number >> 8) as u8)?);
+                    return Ok(());
+                }
+            }
             process::check_is_this(&self.handles, a.handle(0), needs)?;
             let system = self.machine.affinity();
             match class {
@@ -386,6 +396,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 30 | 31 | 34 | 36 => base_nt::process::PROCESS_QUERY_INFORMATION,
                 _ => base_nt::process::PROCESS_QUERY_INFORMATION | base_nt::process::PROCESS_QUERY_LIMITED_INFORMATION,
             };
+            // 临时提升：别的进程的、结束了的都答得出（chromium/secname3.c 的 `runs_all`、`ended_all`）
+            if class == 22 {
+                let off = self.process_facts(a.handle(0))?.look.no_boost;
+                return self.give(buffer, length, need_at, &info::Answer::bytes(&u32::from(off).to_le_bytes()));
+            }
             process::check_is_this(&self.handles, a.handle(0), needs)?;
             let long = |v: u32| v.to_le_bytes().to_vec();
             let words = |v: &[u64]| v.iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<u8>>();
@@ -410,7 +425,6 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                         && (need_at == 0 || self.memory.write(need_at, &4u32.to_le_bytes()));
                     return if wrote { Ok(()) } else { Err(Status::ACCESS_VIOLATION) };
                 }
-                22 => long(PROCESS.no_boost().into()),
                 24 => long(self.session()),
                 // 盘符各会话分开、和别的进程一样没有调试器（`/luid_maps`、`/debug_flags`）
                 28 => long(1),
@@ -478,13 +492,23 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     /// 映像的名字（27 是设备路径，43 是 Win32 的路径，文档「QueryFullProcessImageName」「GetProcessImageFileName」）、命令行（60）：
-    /// UNICODE_STRING 后面紧跟着字、以 0 结尾，最大长度比长度多 2；放不下答 C0000004、写要多大；先看句柄（`/image_name_bad_handle_short`）
+    /// UNICODE_STRING 后面紧跟着字、以 0 结尾，最大长度比长度多 2；放不下答 C0000004、写要多大；先看句柄（`/image_name_bad_handle_short`）。
+    ///
+    /// 映像的名字是启动时的，命令行是现读那个进程的 PEB，所以在跑的别的进程的交到那边去答（[`crate::calls::remote`]）。
+    /// 结束了的（chromium/secname3.c 的 `ended_all`、`killed_all`）：27 照样答得出，43 是 C0000001，60 是 C000010A
     fn query_process_text(&self, a: &Arguments) -> Result<(), Status> {
+        use process::Process as _;
         const COMMAND_LINE: u64 = 0x70;
-        info::check_process(&self.handles, a.handle(0))?;
+        let other = process::which(&self.handles, a.handle(0), info::QUERY_PROCESS)?;
+        let image = || match &other {
+            None => self.image_path(),
+            Some(other) => other.image().map(|image| image.encode_utf16().collect()).ok_or(Status::UNSUCCESSFUL),
+        };
         let text = match a.get(1) as u32 {
-            27 => device_path(&self.image_path()?),
-            43 => self.image_path()?,
+            27 => device_path(&image()?),
+            43 if other.as_ref().is_some_and(|other| other.exit_code().is_some()) => return Err(Status::UNSUCCESSFUL),
+            43 => image()?,
+            _ if other.is_some() => return Err(Status::NOT_IMPLEMENTED),
             _ => {
                 let parameters =
                     self.memory.read_i64(self.this_process().peb + 0x20).ok_or(Status::ACCESS_VIOLATION)? as u64;
@@ -677,7 +701,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let text = match id {
             SYSTEM => Vec::new(),
             id if id == u64::from(process::this_id()) => device_path(&self.image_path()?),
-            _ => return Err(Status::INVALID_CID),
+            // 别的底座进程（chromium/secname3.c 的 s88）
+            id => {
+                let image = u32::try_from(id).ok().and_then(<H::Process as process::Process>::image_by_id);
+                device_path(&image.ok_or(Status::INVALID_CID)?.encode_utf16().collect::<Vec<u16>>())
+            }
         };
         let need = text.len() * 2 + 2;
         if a.get(3) != 0 && !self.memory.write(a.get(3), &(SIZE as u32).to_le_bytes()) {

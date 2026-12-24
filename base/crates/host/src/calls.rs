@@ -336,6 +336,8 @@ pub struct Calls<H: Host, P> {
     spawn: std::sync::OnceLock<Spawn>,
     /// 怎么开子进程（ADR 0211），由启动程序装上（[`Calls::set_process_spawn`]）
     processes: std::sync::OnceLock<ProcessSpawn<H>>,
+    /// 映像的路径（Windows 的），启动时记下（[`Calls::set_image`]）
+    image: std::sync::OnceLock<Vec<u16>>,
     /// 怎么和别的进程的句柄表打交道，由启动程序装上（[`Calls::set_elsewhere`]）
     elsewhere: std::sync::OnceLock<Box<dyn base_nt::duplicate::Elsewhere<H>>>,
     /// 替一条线程去别的进程跑一趟（[`abroad`]），由 [`Calls::by_number`] 装上
@@ -639,6 +641,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             ansi_page: std::sync::OnceLock::new(),
             spawn: std::sync::OnceLock::new(),
             processes: std::sync::OnceLock::new(),
+            image: std::sync::OnceLock::new(),
             elsewhere: std::sync::OnceLock::new(),
             errand: std::sync::OnceLock::new(),
             client: std::sync::Mutex::new(None),
@@ -2437,7 +2440,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 这个进程的 PEB 和进程号。进程号是 Mac 的乘 4（ADR 0196）：线程数据块里也写这个，GetCurrentProcessId 读的是那里
     pub fn this_process(&self) -> ProcessFacts {
         let (id, parent) = (base_nt::process::this_id(), base_nt::process::parent_id());
-        ProcessFacts { peb: self.peb.load(Ordering::Relaxed), id, parent, exit: None }
+        let look = base_nt::tuning::PROCESS.look();
+        ProcessFacts { peb: self.peb.load(Ordering::Relaxed), id, parent, exit: None, look }
     }
 
     /// 写查到的东西，和实际多大。长度不对、写不了的照真 Windows（q_info.h）
@@ -2468,14 +2472,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         }
         let length = a.get(3) & 0xffff_ffff;
         let query = || {
-            let check = || info::check_process(&self.handles, a.handle(0));
-            // 先看查什么，再看句柄，最后看长度；子进程（ADR 0211）先只答第 0 类
+            let facts = || self.process_facts(a.handle(0));
+            // 先看查什么，再看句柄，最后看长度
             let answer = match a.get(1) as u32 {
-                info::PROCESS_BASIC_INFORMATION => {
-                    info::process_basic_information(self.process_facts(a.handle(0))?, self.machine)
-                }
-                info::PROCESS_PRIORITY_CLASS => check().map(|()| info::process_priority_class())?,
-                info::PROCESS_AFFINITY_MASK => check().map(|()| info::process_affinity_mask(self.machine, length))?,
+                info::PROCESS_BASIC_INFORMATION => info::process_basic_information(facts()?, self.machine),
+                info::PROCESS_PRIORITY_CLASS => info::process_priority_class(facts()?),
+                info::PROCESS_AFFINITY_MASK => info::process_affinity_mask(facts()?, self.machine, length),
                 info::PROCESS_VM_COUNTERS => {
                     // 别的进程用了多少内存还没做
                     process::check_is_this(&self.handles, a.handle(0), info::QUERY_PROCESS)?;
@@ -2581,8 +2583,17 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         process::Listed { id: this, parent: process::parent_id(), name, threads }
     }
 
-    /// 启动参数里的 ImagePathName（文档「PEB」的 ProcessParameters 在第 0x20 字节，「RTL_USER_PROCESS_PARAMETERS」的 ImagePathName 在第 0x60 字节）
-    fn image_path(&self) -> Result<Vec<u16>, Status> {
+    /// 记下启动时的映像路径
+    pub(crate) fn set_image(&self, image: &str) {
+        let _ = self.image.set(image.encode_utf16().collect());
+    }
+
+    /// 这个进程的映像路径：启动时记下的，程序后来改 PEB 里的也不变（chromium/secname2.c 的 `kid own`、`kid seen`）。没记的（测试）读启动参数里的
+    /// ImagePathName（文档「PEB」的 ProcessParameters 在第 0x20 字节，「RTL_USER_PROCESS_PARAMETERS」的 ImagePathName 在第 0x60 字节）
+    pub(crate) fn image_path(&self) -> Result<Vec<u16>, Status> {
+        if let Some(image) = self.image.get() {
+            return Ok(image.clone());
+        }
         let peb = self.peb.load(Ordering::Relaxed);
         let parameters = self.memory.read_i64(peb + 0x20).ok_or(Status::ACCESS_VIOLATION)? as u64;
         self.unicode_string(parameters + 0x60)
@@ -8330,7 +8341,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             None => self.this_process(),
             Some(other) => {
                 use process::Process as _;
-                ProcessFacts { peb: other.peb(), id: other.id(), parent: other.parent(), exit: other.exit_code() }
+                // 先问怎么跑，再看结束了没有：问的当口结束了的，退出码也答得出
+                let look = other.look();
+                let (peb, id, parent) = (other.peb(), other.id(), other.parent());
+                ProcessFacts { peb, id, parent, exit: other.exit_code(), look }
             }
         })
     }
@@ -8542,6 +8556,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             token: Vec::new(),
             parent: 0,
             handles: Vec::new(),
+            // 程序在 CreateProcess 的标志里说的类别，借来的 kernelbase 没传下来（Wine 的 dlls/kernelbase/process.c 只记一句 WARN），
+            // 这里不知道，照没说的办
+            look: base_nt::tuning::PROCESS.look().for_child(),
         })
     }
 

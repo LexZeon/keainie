@@ -2,7 +2,7 @@
 //! 别的底座进程：往它的句柄表里放、从它的句柄表里拿（文档「DuplicateHandle」的 hSourceProcessHandle、hTargetProcessHandle），
 //! 等它结束（`tools/nt-answers/chromium/xdup.c`，「XD/…」）。
 //!
-//! 每个 Windows 进程是一个 Mac 进程，各有各的句柄表。每个进程在底座文件夹的 `p-2/<Mac 的进程号>` 开一个本地套接字，
+//! 每个 Windows 进程是一个 Mac 进程，各有各的句柄表。每个进程在底座文件夹的 `p-4/<Mac 的进程号>` 开一个本地套接字，
 //! 一条线程等着，别的进程连上来说要什么（[`TAKE`] 这几种），一条连接一条线程、一问一答。只有这个用户进得了那个文件夹（0700）。
 //!
 //! 交过去的是对象怎么重新做出来（[`Carried`]，开子进程时继承的也是这样交，[`crate::child::Inherited`]）：
@@ -14,7 +14,7 @@
 //!
 //! 死了的进程：连不上、连接断了就是没了。进程号会被系统再用，所以先看这边的句柄知不知道它已经结束，知道了就不去连。
 
-use crate::carried::{Body, Carried, Fields, What};
+use crate::carried::{Body, Carried, Ended, Fields, What};
 use crate::pipes::Handed;
 use crate::run::{Mac, MacProcess};
 use crate::sheet::Sheet;
@@ -24,6 +24,7 @@ use base_nt::metrics::Rect;
 use base_nt::pipe::Shape;
 use base_nt::remote::{Outcome, Parcel};
 use base_nt::shared::{Shared, SharedKind, Shelf};
+use base_nt::tuning::Look;
 use base_nt::view::View;
 use base_nt::{Event, Mutant, Object, Semaphore, Status};
 use std::collections::HashMap;
@@ -46,7 +47,7 @@ const PUT: u8 = 3;
 const CLOSE: u8 = 4;
 /// 在它自己里面复制：句柄、权限、属性、选项 → 新句柄
 const WITHIN: u8 = 5;
-/// 等它结束：答 PEB 在哪；以后这条连接上只会再来一次退出码（4 字节），断开就是没了
+/// 等它结束：答 PEB 在哪、谁开的它、怎么跑、映像的路径（[`Told`]）；以后这条连接上只会再来一次 [`crate::child::last_words`]，断开就是没了
 const WATCH: u8 = 6;
 /// 结束它：退出码。不答
 const END: u8 = 7;
@@ -68,6 +69,8 @@ const LOOK: u8 = 12;
 const READ_PICTURE: u8 = 13;
 /// 往你那张画面里写：顶层窗口、`r`、`r` 里的哪几块、像素在的 fd → 写好了，已经上屏
 const WRITE_PICTURE: u8 = 14;
+/// 你怎么跑（[`Look`]）、映像的路径
+const ABOUT: u8 = 16;
 /// 有没有这个名字的管道：名字 → 样子、几个实例
 const PIPE_LOOK: u8 = 30;
 /// 按名字连它的管道：权限、我是哪个进程、名字 → 那一端（[`crate::pipes::Handed`]）、fd
@@ -84,9 +87,11 @@ const LISTED: u8 = 20;
 const MOST: usize = 1 << 20;
 /// 那边多久不答就不等了
 const WITHIN_TIME: Duration = Duration::from_secs(20);
+/// 问怎么跑的，等不了那么久：结束它以前也问，它要是停住了，不能让结束它的人跟着等
+const ABOUT_WITHIN: Duration = Duration::from_secs(2);
 
 /// 套接字放在哪个文件夹。消息的样子改了就换名字：两版底座同时开着时互相不认，不会读错
-const FOLDER: &str = "p-2";
+const FOLDER: &str = "p-4";
 
 /// 进程 `mac` 的套接字放在哪。套接字的路径最长 103 个字节（`man 4 unix`），底座文件夹太深的放系统给这个用户的临时文件夹里，
 /// 名字带上底座文件夹的散列，两个环境不会撞
@@ -244,7 +249,13 @@ pub(crate) fn pack<'a>(
                 MacProcess::Child(child) => child.mac(),
                 MacProcess::Other(other) => other.mac,
             };
-            (What::Process(mac, process.exit_code()), None)
+            let ended = process.exit_code().map(|exit| Ended {
+                exit,
+                look: process.look(),
+                image: process.image().unwrap_or_default(),
+                parent: process.parent(),
+            });
+            (What::Process(mac, ended), None)
         }
         _ => return Err(Status::NOT_IMPLEMENTED),
     };
@@ -280,29 +291,25 @@ pub(crate) fn unpack(
             let record = shared.map(|shared| adopt(shared, &[SharedKind::Section])).transpose()?;
             Object::Section(Arc::new(base_nt::section::Section::handed_over(source, shape, record.as_ref())))
         }
-        What::Process(mac, exit) => Object::Process(Arc::new(process(mac, exit).ok_or(Status::INVALID_CID)?)),
+        What::Process(mac, ended) => Object::Process(Arc::new(process(mac, ended).ok_or(Status::INVALID_CID)?)),
     };
     object.with_handed_security(&carried.security)
 }
 
-/// Mac 进程号是 `mac` 的那个 Windows 进程：自己、自己开的，或者连上去等它的。`exit` 是交过来的人知道的退出码。
+/// Mac 进程号是 `mac` 的那个 Windows 进程：自己、自己开的，或者连上去等它的。`ended` 是交过来的人知道的：它结束了、最后的样子。
 /// 不是底座的进程、已经没了又不知道退出码的答 None
-pub fn process(mac: u32, exit: Option<u32>) -> Option<MacProcess> {
+pub fn process(mac: u32, ended: Option<Ended>) -> Option<MacProcess> {
     if mac == std::process::id() {
         return Some(MacProcess::This);
     }
     if let Some(child) = crate::child::known(mac) {
         return Some(MacProcess::Child(child));
     }
-    if exit.is_some() {
-        return Some(MacProcess::Other(Arc::new(Other {
-            mac,
-            peb: 0,
-            line: None,
-            parent: 0,
-            exit: Mutex::new(exit),
-            times: Mutex::default(),
-        })));
+    if let Some(Ended { exit, look, image, parent }) = ended {
+        let (exit, look, times) = (Mutex::new(Some(exit)), Mutex::new(look), Mutex::default());
+        let other = Arc::new(Other { mac, peb: 0, line: None, parent, image, exit, look, times });
+        lock(&OPEN).push(Arc::downgrade(&other));
+        return Some(MacProcess::Other(other));
     }
     Other::open(mac).map(MacProcess::Other)
 }
@@ -315,7 +322,11 @@ pub struct Other {
     /// 等它结束的那条连接（[`WATCH`]），另一份在等着的线程手里
     line: Option<Arc<UnixStream>>,
     parent: u32,
+    /// 映像的路径，那边启动时记下的
+    image: String,
     exit: Mutex<Option<u32>>,
+    /// 最后知道的怎么跑
+    look: Mutex<Look>,
     /// 最近问到的四个时间：结束以后问不到了，留着最后一次的
     times: Mutex<base_nt::process::Times>,
 }
@@ -329,30 +340,37 @@ impl Drop for Other {
     }
 }
 
+/// 还有人拿着的，结束了的也在
+static OPEN: Mutex<Vec<Weak<Other>>> = Mutex::new(Vec::new());
+
 impl Other {
     pub fn mac(&self) -> u32 {
         self.mac
     }
     fn open(mac: u32) -> Option<Arc<Other>> {
-        static OPEN: Mutex<Vec<Weak<Other>>> = Mutex::new(Vec::new());
         let mut open = lock(&OPEN);
         open.retain(|other| other.strong_count() > 0);
         let known = open.iter().filter_map(Weak::upgrade).find(|other| other.mac == mac && other.exit_code().is_none());
         if known.is_some() {
             return known;
         }
-        let (line, peb, parent) = ask_to_watch(mac).ok()?;
+        let (line, Told { peb, parent, look, image }) = ask_to_watch(mac).ok()?;
         let line = Arc::new(line);
         let times = base_nt::process::Times { created: crate::times::started(mac).unwrap_or(0), ..Default::default() };
-        let (exit, times) = (Mutex::new(None), Mutex::new(times));
-        let other = Arc::new(Other { mac, peb, parent, line: Some(Arc::clone(&line)), exit, times });
+        let (exit, look, times) = (Mutex::new(None), Mutex::new(look), Mutex::new(times));
+        let other = Arc::new(Other { mac, peb, line: Some(Arc::clone(&line)), parent, image, exit, look, times });
         let watched = Arc::downgrade(&other);
         let wait = move || {
             // 正常结束的交回退出码；被强行结束的只看得到断开，退出码记 1（那边给的是多少，这里问不到了）
-            let mut code = [0u8; 4];
-            let code = (&*line).read_exact(&mut code).map_or(1, |()| u32::from_le_bytes(code));
+            let mut words = [0u8; 20];
+            let words = (&*line).read_exact(&mut words).ok().map(|()| Fields(&words));
+            let last = words.and_then(|mut words| Some((words.number()?, words.look()?)));
+            let code = last.map_or(1, |(code, _)| code);
             if let Some(other) = watched.upgrade() {
                 other.times();
+                if let Some((_, look)) = last {
+                    *lock(&other.look) = look;
+                }
                 lock(&other.times).exited = base_nt::info::system_time(std::time::SystemTime::now());
                 *lock(&other.exit) = Some(code);
                 crate::jobs::settle();
@@ -375,6 +393,26 @@ impl Other {
     pub fn exit_code(&self) -> Option<u32> {
         *lock(&self.exit)
     }
+    pub fn image(&self) -> &str {
+        &self.image
+    }
+    /// 现在怎么跑：在跑的问它自己，问不到的、结束了的是最后知道的
+    pub fn look(&self) -> Look {
+        if self.exit_code().is_none() {
+            if let Some((look, _)) = ask_about(self.mac) {
+                // 问的当口结束了的，那时交来的才是最后的
+                let exit = lock(&self.exit);
+                if exit.is_none() {
+                    *lock(&self.look) = look;
+                }
+            }
+        }
+        *lock(&self.look)
+    }
+    /// 结束了以后换的（[`base_nt::process::Process::keep_look`]）
+    pub fn keep_look(&self, look: Look) {
+        *lock(&self.look) = look;
+    }
     pub fn times(&self) -> base_nt::process::Times {
         let asked = if self.exit_code().is_none() { crate::times::cpu_of(self.mac) } else { None };
         let mut times = lock(&self.times);
@@ -393,17 +431,49 @@ impl Other {
     }
 }
 
-/// 连上 `mac`，说要等它结束（[`WATCH`]）。答这条连接、它的 PEB 在哪、谁开的它
-fn ask_to_watch(mac: u32) -> io::Result<(UnixStream, u64, u32)> {
+/// 说要等它结束时它答的（[`WATCH`]）：PEB 在哪、谁开的它、怎么跑、映像的路径
+struct Told {
+    peb: u64,
+    parent: u32,
+    look: Look,
+    image: String,
+}
+
+/// 连上 `mac`，说要等它结束（[`WATCH`]）。答这条连接，和它说的
+fn ask_to_watch(mac: u32) -> io::Result<(UnixStream, Told)> {
     let line = connect(mac)?;
     send(&line, &Body::default().byte(WATCH).0, None)?;
     let told = receive(&line)?.and_then(|(body, _)| {
         let mut told = Fields(&body);
-        told.wide().zip(told.number())
+        Some(Told { peb: told.wide()?, parent: told.number()?, look: told.look()?, image: told.string()? })
     });
-    let (peb, parent) = told.ok_or(io::ErrorKind::UnexpectedEof)?;
+    let told = told.ok_or(io::ErrorKind::UnexpectedEof)?;
     let _ = line.set_read_timeout(None);
-    Ok((line, peb, parent))
+    Ok((line, told))
+}
+
+/// 问 `mac` 怎么跑、映像的路径。连不上、没答的（不是底座的进程，已经没了）是 `None`
+pub(crate) fn ask_about(mac: u32) -> Option<(Look, String)> {
+    let line = connect(mac).ok()?;
+    line.set_read_timeout(Some(ABOUT_WITHIN)).ok()?;
+    send(&line, &[ABOUT], None).ok()?;
+    let (body, _) = receive(&line).ok()??;
+    let mut answer = Fields(&body);
+    Some((answer.look()?, answer.string()?))
+}
+
+/// 进程号是 `mac` 的进程的映像：结束了、句柄还开着的也答得出（chromium/secname3.c 的 `ended_all`、secname5.c 的 `sibling_over`）
+pub(crate) fn image_of(mac: u32) -> Option<String> {
+    if let Some(child) = crate::child::known(mac) {
+        return Some(child.image().to_string());
+    }
+    let kept = || {
+        // 后开的在后面：系统把进程号再用了，找到的是新的那个
+        let open = lock(&OPEN);
+        let other = open.iter().rev().filter_map(Weak::upgrade).find(|other| other.mac == mac);
+        other.map(|other| other.image.clone())
+    };
+    ask_about(mac).map(|(_, image)| image).or_else(kept)
 }
 
 /// 等着这个进程结束的连接（[`WATCH`]）：一格放 fd 加一，0 是空的；满了再接一块。退出时在信号处理里也要看，所以不用锁；
@@ -462,9 +532,9 @@ pub(crate) fn leaving() -> bool {
     LEAVING.load(Ordering::SeqCst)
 }
 
-/// 这个进程要结束了：退出码交给等着的，套接字文件删掉。信号处理里也能调
+/// 这个进程要结束了：退出码、最后怎么跑交给等着的，套接字文件删掉。信号处理里也能调
 pub fn report_exit(code: u32) {
-    let code = code.to_le_bytes();
+    let words = crate::child::last_words(code, base_nt::tuning::PROCESS.look());
     LEAVING.store(true, Ordering::SeqCst);
     let mut block = Some(&WATCHERS);
     while let Some(watchers) = block {
@@ -472,7 +542,7 @@ pub fn report_exit(code: u32) {
             let fd = watcher.load(Ordering::SeqCst) - 1;
             if fd >= 0 {
                 // 安全：看到它还在格子里，就没人会关（[`LEAVING`]）；写不进去（那边没了）不管
-                unsafe { libc::write(fd, code.as_ptr().cast(), 4) };
+                unsafe { libc::write(fd, words.as_ptr().cast(), words.len()) };
             }
         }
         block = watchers.next();
@@ -504,6 +574,8 @@ pub trait Owner: Send + Sync {
     /// 这个进程的令牌（[`base_nt::token::Token::encode`]）
     fn token(&self) -> Vec<u8>;
     fn pipes(&self) -> &crate::pipes::Pipes;
+    /// 映像的路径，启动时记下的
+    fn image(&self) -> String;
     /// 别的进程要在这里跑的一个调用
     fn run(&self, name: &str, parcel: Parcel, section: Option<Opened<Object<Mac>>>) -> Outcome;
     /// 窗口的 DC 从别的进程看是什么样；不是这个进程的、没了的答 None
@@ -590,13 +662,20 @@ fn answer_all(line: UnixStream, owner: &Weak<impl Owner>) {
         let mut from = Fields(&body);
         match from.byte() {
             Some(WATCH) => {
-                let sent =
-                    send(&line, &Body::default().wide(owner.peb()).number(base_nt::process::parent_id()).0, None);
+                let about = Body::default().wide(owner.peb()).number(base_nt::process::parent_id());
+                let about = about.look(base_nt::tuning::PROCESS.look()).piece(owner.image().as_bytes());
+                let sent = send(&line, &about.0, None);
                 drop(owner);
                 if sent.is_ok() {
                     watch(line);
                 }
                 return;
+            }
+            Some(ABOUT) => {
+                let about = Body::default().look(base_nt::tuning::PROCESS.look()).piece(owner.image().as_bytes());
+                if send(&line, &about.0, None).is_err() {
+                    return;
+                }
             }
             Some(JOIN) => {
                 let mut read = || Some((from.number()?, from.wide()?, from.byte()? != 0));
@@ -1165,6 +1244,9 @@ mod tests {
         }
         fn pipes(&self) -> &crate::pipes::Pipes {
             &self.1
+        }
+        fn image(&self) -> String {
+            String::new()
         }
         fn run(&self, _: &str, _: Parcel, _: Option<Opened<Object<Mac>>>) -> Outcome {
             Status::NOT_IMPLEMENTED.into()

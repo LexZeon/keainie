@@ -1,0 +1,38 @@
+known_dll 2000000:2000F 80000000:20005 40000000:20002 20000000:20008 10000000:C0000022 F:F 2000F:2000F 20000:20000 1F:C0000022 2000001:2000F
+open null_dacl 2000000:1F0003 80000000:20001 1FFFFF:1F0003 400000:err5 1000000:err1314 3000000:err1314 60000:60000 E0000:E0000
+open deny_owner_rights 2000000:1F0003 80000000:20001 1FFFFF:err5 400000:err5 1000000:err1314 3000000:err1314 60000:60000 E0000:E0000
+owner_admins made=1
+open owner_admins 2000000:60000 80000000:err5 1FFFFF:err5 400000:err5 1000000:err1314 3000000:err1314 60000:60000 E0000:err5
+owner_system made=1 err=0
+open default 2000000:1F0003 80000000:20001 1FFFFF:err5 400000:err5 1000000:err1314 3000000:err1314 60000:60000 E0000:E0000
+new 1FFFFF:1F0003 400000:0 1000000:err1314 3000000:err1314
+from_idle prio=40 affinity=all boost_off=0
+from_below prio=4000 affinity=all boost_off=0
+from_above prio=20 affinity=all boost_off=0
+from_high prio=20 affinity=all boost_off=0
+from_idle_asks_normal prio=20 affinity=all boost_off=0
+from_normal_asks_high prio=80 affinity=all boost_off=0
+from_normal_asks_idle prio=40 affinity=all boost_off=0
+fresh access=1FFFFF c27=00000000:one.exe c43=00000000:one.exe c60=00000000:one.exe" stay c18=00000000:0,2 c22=00000000:0 c21=00000000:all,0 c0=00000000:exit=103,mask=all,base=8 s88=00000000:one.exe
+runs_all access=1FFFFF c27=00000000:one.exe c43=00000000:one.exe c60=00000000:one.exe" stay c18=00000000:0,5 c22=00000000:1 c21=00000000:2,0 c0=00000000:exit=103,mask=2,base=6 s88=00000000:one.exe
+runs_few access=1000 c27=00000000:one.exe c43=00000000:one.exe c60=00000000:one.exe" stay c18=00000000:0,5 c22=00000000:1 c21=00000000:2,0 c0=00000000:exit=103,mask=2,base=6 s88=00000000:one.exe
+runs_most access=1400 c27=00000000:one.exe c43=00000000:one.exe c60=00000000:one.exe" stay c18=00000000:0,5 c22=00000000:1 c21=00000000:2,0 c0=00000000:exit=103,mask=2,base=6 s88=00000000:one.exe
+runs_sync access=100000 c27=C0000022: c43=C0000022: c60=C0000022: c18=C0000022:9,9 c22=C0000022:9 c21=C0000022:other,9 c0=C0000022:exit=0,mask=other,base=0 s88=00000000:one.exe
+ended_all access=1FFFFF c27=00000000:one.exe c43=C0000001: c60=C000010A: c18=00000000:0,5 c22=00000000:1 c21=00000000:2,0 c0=00000000:exit=5,mask=2,base=6 s88=00000000:one.exe
+over_few access=1000 c27=00000000:one.exe c43=C0000001: c60=C000010A: c18=00000000:0,5 c22=00000000:1 c21=00000000:2,0 c0=00000000:exit=5,mask=2,base=6 s88=00000000:one.exe
+over_most access=1400 c27=00000000:one.exe c43=C0000001: c60=C000010A: c18=00000000:0,5 c22=00000000:1 c21=00000000:2,0 c0=00000000:exit=5,mask=2,base=6 s88=00000000:one.exe
+over_set c22=C000010A prio=1,5 affinity=0,0
+over_after_set access=1FFFFF c27=00000000:one.exe c43=C0000001: c60=C000010A: c18=00000000:0,3 c22=00000000:1 c21=00000000:2,0 c0=00000000:exit=5,mask=2,base=d s88=00000000:one.exe
+fresh access=1FFFFF c27=00000000:one.exe c43=00000000:one.exe c60=00000000:one.exe" stay c18=00000000:0,2 c22=00000000:0 c21=00000000:all,0 c0=00000000:exit=103,mask=all,base=8 s88=00000000:one.exe
+runs_all access=1FFFFF c27=00000000:one.exe c43=00000000:one.exe c60=00000000:one.exe" stay c18=00000000:0,5 c22=00000000:1 c21=00000000:2,0 c0=00000000:exit=103,mask=2,base=6 s88=00000000:one.exe
+runs_few access=1000 c27=00000000:one.exe c43=00000000:one.exe c60=00000000:one.exe" stay c18=00000000:0,5 c22=00000000:1 c21=00000000:2,0 c0=00000000:exit=103,mask=2,base=6 s88=00000000:one.exe
+runs_most access=1400 c27=00000000:one.exe c43=00000000:one.exe c60=00000000:one.exe" stay c18=00000000:0,5 c22=00000000:1 c21=00000000:2,0 c0=00000000:exit=103,mask=2,base=6 s88=00000000:one.exe
+runs_sync access=100000 c27=C0000022: c43=C0000022: c60=C0000022: c18=C0000022:9,9 c22=C0000022:9 c21=C0000022:other,9 c0=C0000022:exit=0,mask=other,base=0 s88=00000000:one.exe
+killed_all access=1FFFFF c27=00000000:one.exe c43=C0000001: c60=C000010A: c18=00000000:0,5 c22=00000000:1 c21=00000000:2,0 c0=00000000:exit=4d,mask=2,base=6 s88=00000000:one.exe
+over_few access=1000 c27=00000000:one.exe c43=C0000001: c60=C000010A: c18=00000000:0,5 c22=00000000:1 c21=00000000:2,0 c0=00000000:exit=4d,mask=2,base=6 s88=00000000:one.exe
+over_most access=1400 c27=00000000:one.exe c43=C0000001: c60=C000010A: c18=00000000:0,5 c22=00000000:1 c21=00000000:2,0 c0=00000000:exit=4d,mask=2,base=6 s88=00000000:one.exe
+over_set c22=C000010A prio=1,5 affinity=0,0
+over_after_set access=1FFFFF c27=00000000:one.exe c43=C0000001: c60=C000010A: c18=00000000:0,3 c22=00000000:1 c21=00000000:2,0 c0=00000000:exit=4d,mask=2,base=d s88=00000000:one.exe
+machine 14c: spawn err=193 status=C000007B
+machine aa64: spawn err=216 status=C000007B
+machine 1c4: spawn err=193 status=C000007B

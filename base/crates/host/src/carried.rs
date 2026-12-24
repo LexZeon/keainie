@@ -9,6 +9,7 @@ use crate::pipes::Handed;
 use base_nt::handles::HandleFlags;
 use base_nt::pipe::{Mode, Shape};
 use base_nt::shared::Shared;
+use base_nt::tuning::Look;
 
 /// 对象到了别的进程怎么重新做出来
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -20,8 +21,18 @@ pub(crate) enum What {
     File(crate::files::Passed),
     /// 要带一个 fd；有名字的说是共用的表里哪一项
     Section(base_nt::section::Shape, Option<Shared>),
-    /// Mac 的进程号；已经结束的带着退出码
-    Process(u32, Option<u32>),
+    /// Mac 的进程号；已经结束的带着最后的样子
+    Process(u32, Option<Ended>),
+}
+
+/// 结束了的进程还答得出的：退出码、最后怎么跑、映像的路径
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Ended {
+    pub exit: u32,
+    pub look: Look,
+    pub image: String,
+    /// 谁开的它
+    pub parent: u32,
 }
 
 /// 交过去的对象，带着它的安全描述符（挨着放的样子，没有是空的）：那边多要权限也照它看（SM/child_section_2）。
@@ -109,8 +120,15 @@ impl Body {
                 let body = self.byte(5).maybe(shared.map(|s| s.serial)).number(shared.map_or(0, |s| s.index));
                 body.number(shape.protect).number(shape.attributes).wide(shape.size)
             }
-            What::Process(mac, exit) => self.byte(6).number(*mac).maybe(exit.map(u64::from)),
+            What::Process(mac, None) => self.byte(6).number(*mac).byte(0),
+            What::Process(mac, Some(Ended { exit, look, image, parent })) => {
+                self.byte(6).number(*mac).byte(1).number(*exit).look(*look).piece(image.as_bytes()).number(*parent)
+            }
         }
+    }
+    pub(crate) fn look(self, look: Look) -> Body {
+        let [first, second] = look.to_words();
+        self.wide(first).wide(second)
     }
 }
 
@@ -200,9 +218,26 @@ impl<'a> Fields<'a> {
                 let shape = base_nt::section::Shape { protect, attributes, size };
                 What::Section(shape, serial.map(|serial| Shared { index, serial }))
             }
-            6 => What::Process(self.number()?, self.maybe()?.map(|code| code as u32)),
+            6 => What::Process(
+                self.number()?,
+                match self.byte()? {
+                    0 => None,
+                    _ => Some(Ended {
+                        exit: self.number()?,
+                        look: self.look()?,
+                        image: self.string()?,
+                        parent: self.number()?,
+                    }),
+                },
+            ),
             _ => return None,
         })
+    }
+    pub(crate) fn look(&mut self) -> Option<Look> {
+        Some(Look::from_words([self.wide()?, self.wide()?]))
+    }
+    pub(crate) fn string(&mut self) -> Option<String> {
+        String::from_utf8(self.piece()?.to_vec()).ok()
     }
 }
 
@@ -252,7 +287,15 @@ mod tests {
             What::Section(shape.clone(), Some(shared)),
             What::Section(shape, None),
             What::Process(123, None),
-            What::Process(123, Some(0xC000_0005)),
+            What::Process(
+                123,
+                Some(Ended {
+                    exit: 0xC000_0005,
+                    look: Look::NEW.with_class(3).unwrap(),
+                    image: "Z:\\雪.exe".into(),
+                    parent: 2004,
+                }),
+            ),
         ] {
             let what = Carried { security: if what == What::Event(shared) { vec![] } else { vec![1, 2, 3] }, what };
             let body = Body::default().carried(&what).byte(9).0;
