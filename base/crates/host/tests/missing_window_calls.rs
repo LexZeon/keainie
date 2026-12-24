@@ -60,6 +60,8 @@ fn calls_that_answer_a_status_keep_not_implemented() {
     let done = [
         "NtUserInitializeClientPfnArrays",
         "NtUserBuildHwndList",
+        "NtUserBuildHimcList", // 列输入法上下文（ImmEnumInputContext）
+        "NtUserBuildPropList", // 列窗口的属性（EnumPropsExW）
         "NtUserEnumDisplayDevices",
         "NtUserDisplayConfigGetDeviceInfo",
         "NtGdiDdDDIOpenAdapterFromLuid",
