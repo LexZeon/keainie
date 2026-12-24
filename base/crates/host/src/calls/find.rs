@@ -367,7 +367,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     /// NtUserGetGUIThreadInfo(线程号, GUITHREADINFO *)（文档「GetGUIThreadInfo」）：线程号是 0 的是前台窗口的线程。
-    /// 有活动窗口和焦点；鼠标捕获、菜单、拖动、光标插入点还没有，都是 0。cbSize 不对答 FALSE、错误码 87
+    /// 有活动窗口、焦点、鼠标捕获和插入符（在哪个窗口、那块矩形，显示着的标志带 GUI_CARETBLINKING，真 Windows 2025 的
+    /// `Window/mo_caret`）；菜单、拖动还没有，都是 0。cbSize 不对答 FALSE、错误码 87
     pub(super) fn gui_thread_info(&self, a: &Arguments) -> Status {
         const SIZE: usize = 72;
         let at = a.get(1);
@@ -389,6 +390,15 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         info[8..16].copy_from_slice(&u64::from(focus.active).to_le_bytes());
         info[16..24].copy_from_slice(&u64::from(focus.focus).to_le_bytes());
         info[24..32].copy_from_slice(&u64::from(focus.capture).to_le_bytes());
+        let caret = {
+            let queues = self.queues.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            queues.get(&thread).and_then(|q| q.caret.info())
+        };
+        if let Some((window, shown, rect)) = caret {
+            info[4..8].copy_from_slice(&u32::from(shown).to_le_bytes());
+            info[48..56].copy_from_slice(&u64::from(window).to_le_bytes());
+            info[56..72].copy_from_slice(&rect_bytes(rect));
+        }
         Status(u32::from(self.memory.write(at, &info)))
     }
 }

@@ -165,6 +165,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         out
     }
 
+    /// 同 [`Self::read_pixels`]（别的模块用）
+    pub(super) fn pixels_in(&self, target: Target, r: Rect) -> Vec<u32> {
+        self.read_pixels(target, r)
+    }
+
     /// 同 [`Self::read_pixels`]，放进 `out`（先清空）
     fn read_pixels_into(&self, target: Target, r: Rect, out: &mut Vec<u32>) {
         let count = r.width().max(0) as usize * r.height().max(0) as usize;

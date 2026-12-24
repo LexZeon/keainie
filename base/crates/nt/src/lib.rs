@@ -7,6 +7,7 @@
 pub mod alert;
 pub mod apc;
 pub mod atom;
+pub mod caret;
 pub mod class;
 pub mod completion;
 pub mod console;
@@ -23,6 +24,7 @@ pub mod font;
 pub mod gdi;
 pub mod handles;
 pub mod hook;
+pub mod hover;
 pub mod image;
 pub mod info;
 pub mod input;

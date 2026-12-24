@@ -665,6 +665,48 @@ unsafe extern "C" fn picture_released(info: *mut c_void, _: *const c_void, _: us
     picture.give_back();
 }
 
+/// 光标离开窗口的内容区也要知道（TrackMouseEvent 的 WM_MOUSELEAVE，[`base_nt::hover`]）：挂一块 `NSTrackingArea`，
+/// 离开时 AppKit 放一个 NSEventTypeMouseExited，[`take_event`] 收
+///
+/// 安全：在主线程上，`content` 是窗口的内容视图；类、方法、常量照 `NSTrackingArea.h`、`NSView.h` 的声明
+unsafe fn watch_leaving(runtime: &Runtime, content: Id) {
+    // NSTrackingMouseEnteredAndExited | NSTrackingActiveAlways | NSTrackingInVisibleRect（跟着视图改大小，矩形不看）
+    const OPTIONS: u64 = 0x01 | 0x80 | 0x200;
+    let area = object(runtime, class(runtime, c"NSTrackingArea"), c"alloc");
+    let init = send::<extern "C" fn(Id, Id, Rect, u64, Id, Id) -> Id>(runtime);
+    let area = init(
+        area,
+        sel(runtime, c"initWithRect:options:owner:userInfo:"),
+        Rect::default(),
+        OPTIONS,
+        content,
+        std::ptr::null_mut(),
+    );
+    if !area.is_null() {
+        with_object(runtime, content, c"addTrackingArea:", area);
+        object(runtime, area, c"release");
+    }
+}
+
+/// 屏幕上 `at`（Mac 的屏幕坐标）最上面的窗口是不是这个程序的
+///
+/// 安全：在主线程上；方法照 `NSWindow.h`、`NSApplication.h` 的声明
+unsafe fn ours_at(runtime: &Runtime, at: Point) -> bool {
+    let number = send::<extern "C" fn(Id, Id, Point, i64) -> i64>(runtime)(
+        class(runtime, c"NSWindow"),
+        sel(runtime, c"windowNumberAtPoint:belowWindowWithWindowNumber:"),
+        at,
+        0,
+    );
+    let application = object(runtime, class(runtime, c"NSApplication"), c"sharedApplication");
+    let window = send::<extern "C" fn(Id, Id, i64) -> Id>(runtime)(
+        application,
+        sel(runtime, c"windowWithWindowNumber:"),
+        number,
+    );
+    !window.is_null()
+}
+
 impl Window {
     /// 建一个还看不见的窗口：内容区（Windows 窗口去掉边框、标题栏的那块，菜单栏、客户区都在里面）在 Windows 的屏幕坐标
     /// (`left`, `top`)，宽 `width` 高 `height`（像素当点），客户区在里面的 `client`。
@@ -726,6 +768,7 @@ impl Window {
                 with_object(runtime, window, c"setTitle:", text);
                 object(runtime, text, c"release");
                 let content = object(runtime, window, c"contentView");
+                watch_leaving(runtime, content);
                 let client_view = object(runtime, class(runtime, c"NSView"), c"alloc");
                 let init = send::<extern "C" fn(Id, Id, Rect) -> Id>(runtime);
                 let bounds = Rect { width, height, ..Rect::default() };
@@ -1169,6 +1212,7 @@ mod event_type {
     pub const LEFT_UP: u64 = 2;
     pub const RIGHT_DOWN: u64 = 3;
     pub const RIGHT_UP: u64 = 4;
+    pub const MOUSE_EXITED: u64 = 9;
     pub const KEY_DOWN: u64 = 10;
     pub const KEY_UP: u64 = 11;
     pub const FLAGS_CHANGED: u64 = 12;
@@ -1314,6 +1358,19 @@ unsafe fn take_event(runtime: &Runtime, event: Id) -> bool {
                 _ => deliver(MacInput::Move { x, y }),
             }
             cursor::apply_here(runtime);
+            true
+        }
+        // 离开了一个窗口的内容区：到了自己别的窗口、标题栏上的当挪；到了别的程序上面的，盯着的窗口都要知道离开了
+        MOUSE_EXITED => {
+            if !cursor::locked() {
+                let (x, y) = screen_point(runtime, event);
+                let at = send::<extern "C" fn(Id, Id) -> Point>(runtime)(
+                    class(runtime, c"NSEvent"),
+                    sel(runtime, c"mouseLocation"),
+                );
+                let ours = ours_at(runtime, at);
+                deliver(if ours { MacInput::Move { x, y } } else { MacInput::Gone { x, y } });
+            }
             true
         }
         SCROLL_WHEEL => {

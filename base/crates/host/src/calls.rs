@@ -129,6 +129,7 @@ mod display_config;
 mod enable;
 mod find;
 mod hook;
+mod hover;
 mod layout;
 mod memory_ex;
 mod menu;
@@ -781,6 +782,12 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             "NtUserGetSystemMenu" => Self::system_menu,
             "NtUserSetMenuDefaultItem" => Self::set_menu_default_item,
             "NtUserFlashWindowEx" => Self::flash_window,
+            "NtUserCreateCaret" => Self::create_caret,
+            "NtUserDestroyCaret" => Self::destroy_caret,
+            "NtUserShowCaret" => Self::show_caret,
+            "NtUserHideCaret" => Self::hide_caret,
+            "NtUserSetCaretPos" => Self::set_caret_pos,
+            "NtUserGetCaretPos" => Self::get_caret_pos,
             "NtUserGetCaretBlinkTime" => Self::caret_blink_time,
             "NtUserSetCaretBlinkTime" => Self::set_caret_blink_time,
             "NtUserGetMenuBarInfo" => Self::get_menu_bar_info,
@@ -852,6 +859,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             "NtUserTranslateMessage" => Self::translate_message,
             "NtUserGetMessage" => Self::get_message,
             "NtUserGetQueueStatus" => Self::queue_status,
+            "NtUserWaitMessage" => Self::wait_message,
+            "NtUserTrackMouseEvent" => Self::track_mouse_event,
             "NtUserSetTimer" => Self::set_timer,
             "NtUserKillTimer" => Self::kill_timer,
             "NtUserMsgWaitForMultipleObjectsEx" => Self::msg_wait,
@@ -3624,6 +3633,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 等到表里有一个触发了（答它是第几个），或者队列里有 `种类` 的消息（答 `几个`，见 [`base_nt::queue::Queue::wakes`]），
     /// 或者到时候（WAIT_TIMEOUT）。0 个句柄只看队列。全都要的（MWMO_WAITALL）还没做；能被叫醒的（MWMO_ALERTABLE）照不能算，底座没有 APC
     fn msg_wait(&self, a: &Arguments) -> Status {
+        self.wait_for_messages(a.get(0) as u32, a.get(1), a.get(2) as u32, a.get(3) as u32, a.get(4) as u32)
+    }
+
+    fn wait_for_messages(&self, count: u32, list: u64, timeout: u32, mask: u32, flags: u32) -> Status {
         const WAIT_TIMEOUT: u32 = 258;
         const WAIT_FAILED: u32 = u32::MAX;
         const ERROR_INVALID_PARAMETER: u32 = 87;
@@ -3632,8 +3645,6 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         const MWMO_ALERTABLE: u32 = 0x2;
         const MWMO_INPUTAVAILABLE: u32 = 0x4;
         const INFINITE: u32 = u32::MAX;
-        let (count, list, timeout, mask, flags) =
-            (a.get(0) as u32, a.get(1), a.get(2) as u32, a.get(3) as u32, a.get(4) as u32);
         if flags & MWMO_WAITALL != 0 {
             return Status::NOT_IMPLEMENTED;
         }
@@ -3662,6 +3673,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             if let Some(index) = many.as_ref().and_then(|many| many.check()) {
                 return Status(index);
             }
+            self.chores();
             let now = self.queue_now();
             let next_due = {
                 let mut queues = self.queues.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -3772,6 +3784,10 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 self.mouse_moved(x.saturating_add(dx), y.saturating_add(dy), (dx, dy));
                 let (x, y) = *self.cursor.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                 crate::cocoa::cursor::warp(x, y);
+            }
+            MacInput::Gone { x, y } => {
+                self.move_cursor(x, y);
+                self.hover_gone();
             }
             MacInput::Inactive => self.release_clip(),
             MacInput::Button { button, up, x, y } => {
@@ -4074,6 +4090,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if old != 0 {
             let _ = self.send(old, WM_CAPTURECHANGED, 0, u64::from(full));
         }
+        self.hover_moved();
         Status(old)
     }
 
@@ -4083,6 +4100,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         let old = self.input.set_capture(Self::thread_id(), 0);
         if old != 0 {
             let _ = self.send(old, WM_CAPTURECHANGED, 0, 0);
+            self.hover_moved();
         }
         Status(1)
     }
@@ -4097,6 +4115,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             return;
         }
         self.mouse_move_here();
+        self.hover_moved();
     }
 
     /// 光标此刻在哪，就给那里的窗口放一条 WM_MOUSEMOVE
@@ -6045,6 +6064,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     fn run_events(&self, filter: Option<&base_nt::queue::Filter>) {
         use base_nt::queue::Event;
         let me = Self::thread_id();
+        self.chores();
         loop {
             let event = self
                 .queues

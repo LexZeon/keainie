@@ -22,6 +22,7 @@ use base_nt::paint::{
 use super::*;
 
 mod bitmap;
+mod caret;
 mod clip;
 
 /// 程序内存里一次要多少放 DC 属性（一块放 341 个）
@@ -661,6 +662,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             return Status(0);
         };
         self.sync_paint(full);
+        self.caret_begin_paint(full);
         let paint = update.rect();
         let clip = offset(&paint, client.left, client.top);
         let region = update.region.offset(client.left, client.top);
@@ -695,6 +697,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
         if a.get(1) != 0 && self.memory.read(a.get(1), &mut hdc) {
             self.free_dc(u64::from_le_bytes(hdc));
         }
+        self.caret_end_paint(a.get(0));
         Status(1)
     }
 
