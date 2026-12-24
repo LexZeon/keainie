@@ -596,16 +596,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// 固件表（文档「GetSystemFirmwareTable」「EnumSystemFirmwareTables」，SYSTEM_FIRMWARE_TABLE_INFORMATION：谁的表、做什么、
     /// 哪一张、后面多长，再是内容）。只有 SMBIOS（'RSMB'，[`base_nt::smbios`]）一张；放不下 C0000023、写要多大（`/smbios_size`）；
-    /// 没有的提供者 C0000002、写 0（`/firmware_unknown`）
+    /// 没有的提供者 C0000002、写 0（`/firmware_unknown`）；长度和「表多长」那一格怎么算见 `tools/nt-answers/firmware.c`
     fn firmware(&self, a: &Arguments) -> Result<(), Status> {
         const HEAD: u64 = 16;
         const SMBIOS: u32 = u32::from_be_bytes(*b"RSMB");
         let (at, length, need_at) = (a.get(1), a.get(2) & 0xffff_ffff, a.get(3));
-        if length < HEAD {
-            return Err(Status::INFO_LENGTH_MISMATCH);
-        }
-        let [first, second] = self.words::<2>(at, HEAD)?;
-        let (provider, action, room) = (first as u32, (first >> 32) as u32, second >> 32);
         let need = |n: u32| {
             if need_at == 0 || self.memory.write(need_at, &n.to_le_bytes()) {
                 Ok(())
@@ -613,6 +608,13 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 Err(Status::ACCESS_VIOLATION)
             }
         };
+        if length < HEAD {
+            need(HEAD as u32)?;
+            return Err(Status::INFO_LENGTH_MISMATCH);
+        }
+        // 程序在「表多长」那一格里填的是几都不算数，只看总长度
+        let [first, _] = self.words::<2>(at, HEAD)?;
+        let (provider, action) = (first as u32, (first >> 32) as u32);
         if provider != SMBIOS {
             need(0)?;
             // 别的几种（ACPI 的表、BIOS 的内存）真机上有，这里没有
@@ -635,14 +637,17 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                     memory: self.machine.physical_pages * info::PAGE,
                 })
             }
-            _ => return Err(Status::INVALID_PARAMETER),
+            _ => {
+                need(length as u32)?;
+                return Err(Status::INVALID_PARAMETER_1);
+            }
         };
         let size = bytes.len() as u32;
         need(HEAD as u32 + size)?;
         if !self.memory.write(at + 12, &size.to_le_bytes()) {
             return Err(Status::ACCESS_VIOLATION);
         }
-        if room < u64::from(size) || length < HEAD + u64::from(size) {
+        if length < HEAD + u64::from(size) {
             return Err(Status::BUFFER_TOO_SMALL);
         }
         if self.memory.write(at + HEAD, &bytes) {
