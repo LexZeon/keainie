@@ -8,6 +8,19 @@ static HWND zn_w, zn_pop;
 static int zn_grip;
 static char zn_info[400];
 
+/* WINDOWPOS 的 hwndInsertAfter 是谁。别的程序、输入法的窗口（每台机器不一样）往上找到自己的一个（w 自己不算），没有就是最上面 */
+static const char *zn_name(HWND h, HWND w)
+{
+    if (h == HWND_BOTTOM) return "bottom";
+    for (; h && h != HWND_TOPMOST && h != HWND_NOTOPMOST; h = GetWindow(h, GW_HWNDPREV)) {
+        if (h == w) continue;
+        if (h == zm_other) return "other";
+        if (h == zn_pop) return "pop";
+        if (h == zn_w) return "main";
+    }
+    return "top";
+}
+
 static LRESULT CALLBACK zn_proc(HWND w, UINT m, WPARAM wp, LPARAM lp)
 {
     char text[100], r[60];
@@ -22,7 +35,7 @@ static LRESULT CALLBACK zn_proc(HWND w, UINT m, WPARAM wp, LPARAM lp)
         const WINDOWPOS *p = (const WINDOWPOS *)lp;
         zm_rect(r, sizeof r, p->x, p->y, p->cx, p->cy);
         snprintf(text, sizeof text, "%s%02x[%s %x %s]", w == zn_pop ? "p:" : "", m, r, p->flags,
-                 !p->hwndInsertAfter ? "top" : p->hwndInsertAfter == HWND_BOTTOM ? "bottom" : p->hwndInsertAfter == zm_other ? "other" : p->hwndInsertAfter == zn_pop ? "pop" : "w");
+                 zn_name(p->hwndInsertAfter, w));
         zm_add(text);
         break;
     }

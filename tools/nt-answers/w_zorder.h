@@ -12,22 +12,29 @@ static char zo_log[1500];
 static size_t zo_used;
 static int zo_on;
 
-static const char *zo_name(HWND h)
+/* 自己的窗口叫什么，不是自己的答 NULL */
+static const char *zo_own(HWND h)
 {
     int i;
-    if (h == HWND_TOP) return "top";
+    for (i = 0; i < ZO_ALL; i++) if (h && zo_w[i] == h) return zo_names[i];
+    return NULL;
+}
+
+/* w 收到的 hwndInsertAfter 是谁：别的程序、输入法的窗口（每台机器不一样）往上找到自己的一个（w 自己不算），没有就是最上面 */
+static const char *zo_name(HWND h, HWND w)
+{
     if (h == HWND_BOTTOM) return "bottom";
     if (h == HWND_TOPMOST) return "topmost";
     if (h == HWND_NOTOPMOST) return "notopmost";
-    for (i = 0; i < ZO_ALL; i++) if (zo_w[i] == h) return zo_names[i];
-    return "w";
+    for (; h; h = GetWindow(h, GW_HWNDPREV)) if (h != w && zo_own(h)) return zo_own(h);
+    return "top";
 }
 
 static LRESULT CALLBACK zo_proc(HWND w, UINT m, WPARAM wp, LPARAM lp)
 {
     if (zo_on && (m == WM_WINDOWPOSCHANGING || m == WM_WINDOWPOSCHANGED) && zo_used + 64 < sizeof zo_log) {
         const WINDOWPOS *p = (const WINDOWPOS *)lp;
-        zo_used += (size_t)snprintf(zo_log + zo_used, sizeof zo_log - zo_used, " %s:%02x[%s %x]", zo_name(w), m, zo_name(p->hwndInsertAfter), p->flags);
+        zo_used += (size_t)snprintf(zo_log + zo_used, sizeof zo_log - zo_used, " %s:%02x[%s %x]", zo_own(w) ? zo_own(w) : "w", m, zo_name(p->hwndInsertAfter, w), p->flags);
     }
     return DefWindowProcW(w, m, wp, lp);
 }
@@ -45,8 +52,8 @@ static void zo_order(char *out, size_t room, HWND child)
     size_t used = 0;
     out[0] = 0;
     for (; h && used + 12 < room; h = GetWindow(h, GW_HWNDNEXT)) {
-        const char *name = zo_name(h);
-        if (name[0] == 'w' && !name[1]) continue;
+        const char *name = zo_own(h);
+        if (!name) continue;
         used += (size_t)snprintf(out + used, room - used, "%s%s%s", used ? " " : "", name, GetWindowLongW(h, GWL_EXSTYLE) & WS_EX_TOPMOST ? "T" : "");
     }
 }

@@ -412,6 +412,13 @@ static void where(const char *name)
 #include "w_dibpal.h"
 #include "w_watch.h"
 #include "w_clipboard.h"
+#include "w_zorder.h"
+#include "w_zorder2.h"
+#include "w_zorder3.h"
+#include "w_zoom.h"
+#include "w_zoom2.h"
+#include "w_classver.h"
+#include "w_edges.h"
 
 static DWORD WINAPI watchdog(void *p)
 {
@@ -588,6 +595,13 @@ int main(void)
     probe_dibpal();
     probe_watch();
     probe_clipboard();
+    probe_zorder();
+    probe_zorder2();
+    probe_zorder3();
+    probe_zoom();
+    probe_zoom2();
+    probe_class_version();
+    probe_edges();
     printf("END\tok\n");
     return 0;
 }
