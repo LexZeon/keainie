@@ -446,6 +446,13 @@ static void where(const char *name)
 #include "w_menua.h"
 #include "w_ansiwin.h"
 #include "w_path.h"
+#include "w_ask.h"
+#include "w_dcs.h"
+#include "w_locked.h"
+#include "w_odds.h"
+#include "w_rops.h"
+#include "w_scale.h"
+#include "w_shapewin.h"
 
 static DWORD WINAPI watchdog(void *p)
 {
@@ -660,7 +667,6 @@ second_half:
     probe_while();
     probe_scrollwin();
     probe_redraw();
-    printf("%s\tok\n", first ? "END" : "END_rest");
     probe_tables();
     probe_masked();
     probe_nofont();
@@ -668,6 +674,14 @@ second_half:
     probe_ansiwin();
     probe_menua();
     probe_path(); probe_path_more(); probe_path_left();
+    /* 问的时候都是单独一个程序跑的（真 Windows 2025），排在最后 */
+    probe_ask();
+    probe_dcs();
+    probe_locked();
+    probe_odds();
+    probe_rops();
+    probe_scale();
+    probe_shapewin();
     printf("%s\tok\n", first ? "END" : "END_rest");
     return 0;
 }
