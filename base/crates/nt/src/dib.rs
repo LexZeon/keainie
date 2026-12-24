@@ -82,6 +82,13 @@ impl Info {
         }
     }
 
+    /// 像素紧接在颜色表后面的（CreateDIBPatternBrushPt 要的那种），从 BITMAPINFO 的第几个字节起。表里是调色板的下标（`numbers`，
+    /// 文档「CreateDIBPatternBrushPt」的 DIB_PAL_COLORS）时一项 2 个字节，整张表往上对齐到 4 个字节（真 Windows 的
+    /// `Window/dibdraw_brush_pt_4`：3 项 6 个字节，像素从第 8 个起）；是颜色时一项 4 个字节
+    pub fn bits_offset(&self, numbers: bool) -> u32 {
+        self.table_offset() + if numbers { (self.colors * 2).next_multiple_of(4) } else { self.colors * 4 }
+    }
+
     /// 图里第 `row` 行（从上往下数）是内存里第几行
     pub fn line(&self, row: i32) -> i32 {
         if self.top_down {
@@ -370,6 +377,13 @@ mod tests {
         assert_eq!(Info::parse(&header(5, 1, 8, BI_RGB, 0)).unwrap().colors, 256);
         assert_eq!(Info::parse(&header(5, 1, 8, BI_RGB, 16)).unwrap().colors, 16);
         assert_eq!(Info::parse(&header(5, 1, 16, BI_BITFIELDS, 0)).unwrap().table_offset(), 52);
+        // 像素紧接着颜色表的：下标的表一项 2 个字节、对齐到 4 个
+        let packed = |bpp, used| Info::parse(&header(8, 8, bpp, BI_RGB, used)).unwrap();
+        assert_eq!(
+            [packed(1, 0), packed(4, 3), packed(8, 0), packed(24, 0)].map(|i| i.bits_offset(true)),
+            [44, 48, 552, 40]
+        );
+        assert_eq!([packed(1, 0), packed(4, 3), packed(8, 0)].map(|i| i.bits_offset(false)), [48, 52, 1064]);
         assert_eq!(Info::parse(&header(5, 1, 24, BI_BITFIELDS, 0)), None);
         assert_eq!(Info::parse(&header(5, 1, 8, 1, 0)), None, "RLE 还没做");
         assert_eq!(Info::parse(&header(0, 1, 32, BI_RGB, 0)), None);
