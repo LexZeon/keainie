@@ -26,6 +26,8 @@ pub struct MacFile {
     regular: bool,
     /// 命名管道建实例的那一端：实例跟着它走（ADR 0173）
     pipe: Option<crate::pipes::End>,
+    /// 套接字（`\Device\Afd`）：收发都归它
+    socket: Option<std::sync::Arc<crate::net::Socket>>,
     /// 命名管道的两头：建管道时两个配额之和（第 5 类的分配量）。别的管道、套接字是 None
     quota: Option<u64>,
     /// 盘的根：列的时候没有 `.`、`..`（根上的 `..` 在 Mac 上是环境外面的文件夹）
@@ -320,6 +322,10 @@ impl Drop for MacFile {
     /// 打开时带 FILE_DELETE_ON_CLOSE 的（ADR 0168）：关的时候设成删除，别的打开还在就等它们，中间按名字找的答 C0000056
     /// （NtCreateFile/share_all_delete_on_close 的 held）
     fn drop(&mut self) {
+        // 套接字先收尾（挂着的都撤掉），fd 才能关
+        if let Some(socket) = &self.socket {
+            socket.close();
+        }
         if let Some(id) = self.id {
             // 最后一个句柄关了：这个文件对象的锁都放掉（NtLockFile/other_handle_after_owner_closed）。Mac 上的 OFD 锁跟着 fd 关掉放
             if LOCKED_FILES.load(std::sync::atomic::Ordering::Acquire) != 0 {
@@ -402,7 +408,12 @@ pub fn to_inherit(file: &File<MacFile>) -> (BorrowedFd<'_>, Passed) {
     let keeps_position = matches!(file.kind(), Kind::Disk { keeps_position: true })
         || file.mode() & (FILE_SYNCHRONOUS_IO_ALERT | FILE_SYNCHRONOUS_IO_NONALERT) != 0;
     let mac = file.storage();
-    (mac.fd.as_fd(), Passed { keeps_position, root: mac.root, quota: mac.quota })
+    (mac.fd.as_fd(), Passed {
+        keeps_position,
+        root: mac.root,
+        quota: mac.quota,
+        socket: mac.socket.as_ref().and_then(|socket| socket.carried()),
+    })
 }
 
 /// 文件交给别的进程时，fd 以外要说的
@@ -414,12 +425,18 @@ pub struct Passed {
     pub root: bool,
     /// 命名管道的两头：两个配额之和
     pub quota: Option<u64>,
+    /// 是套接字：那边照它接着用
+    pub socket: Option<crate::net::Carried>,
 }
 
 /// 子进程这边：把父进程交过来的 fd 重新包成文件（ADR 0211「后来」）。关上时删掉、命名管道的实例留在父进程那边：
 /// 子进程关了不删，父进程最后关了才删（没问过）。
 /// 同步打开的照样同步（只交过来「同步」这一位，提醒的和不提醒的不分，底座还不管提醒）
 pub fn wrap_inherited(fd: OwnedFd, passed: Passed) -> io::Result<File<MacFile>> {
+    if let Some(carried) = passed.socket {
+        let socket = crate::net::Socket::arrived(fd.as_raw_fd(), carried);
+        return wrap_socket(fd, socket);
+    }
     let file = wrap_with(fd, passed.keeps_position, None, passed.quota, None, passed.root, None)?;
     let mode = if passed.keeps_position { base_nt::file::FILE_SYNCHRONOUS_IO_NONALERT } else { 0 };
     Ok(file.with_mode(mode))
@@ -535,6 +552,7 @@ fn wrap_with(
             remove,
             regular,
             pipe,
+            socket: None,
             quota,
             root,
             id,
@@ -1000,6 +1018,23 @@ pub fn open_nul(how: base_nt::file::Open) -> Result<File<MacFile>, Status> {
     wrap(file.into(), how.keeps_position).map_err(mac_error)
 }
 
+/// 打开 `\Device\Afd`：还没建套接字，先占一个 fd（[`crate::net::placeholder`]）
+pub fn open_socket() -> Result<File<MacFile>, Status> {
+    let fd = crate::net::placeholder()?;
+    let socket = crate::net::Socket::new(fd.as_raw_fd());
+    wrap_socket(fd, socket).map_err(mac_error)
+}
+
+/// 包一个套接字：类型和管道一样是 3（FILE_TYPE_PIPE，Net/handle）。读写不走普通的那条（[`MacFile::socket`]）
+pub fn wrap_socket(fd: OwnedFd, socket: std::sync::Arc<crate::net::Socket>) -> io::Result<File<MacFile>> {
+    let mut mac = wrap(fd, false)?.into_storage();
+    mac.socket = Some(socket);
+    let file = File::new(mac, Kind::Stream(Stream::Pipe));
+    // 还没收发过的套接字，等它的句柄等不到（Net/handle）
+    file.signal().reset();
+    Ok(file)
+}
+
 /// Mac 打不开：没权限是 C0000022，刚被删了是 C0000034，别的没问过
 fn mac_error(e: io::Error) -> Status {
     match e.kind() {
@@ -1428,6 +1463,11 @@ impl MacFile {
         let mut poll = libc::pollfd { fd: self.raw(), events: libc::POLLOUT, revents: 0 };
         // 安全：只有一个自己的 pollfd
         unsafe { libc::poll(&mut poll, 1, -1) };
+    }
+
+    /// 是套接字的话
+    pub(crate) fn socket(&self) -> Option<&std::sync::Arc<crate::net::Socket>> {
+        self.socket.as_ref()
     }
 
     pub(crate) fn raw(&self) -> RawFd {

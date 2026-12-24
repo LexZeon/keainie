@@ -71,6 +71,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             Ok(_) => return Status::OBJECT_TYPE_MISMATCH,
             Err(status) => return status,
         };
+        if let Some(socket) = file.storage().socket() {
+            return self.socket_control(&file, socket, a);
+        }
         let end = match file.kind() {
             Kind::Stream(Stream::Console(end)) => end,
             _ if console::is_console_code(code) => return Status::INVALID_HANDLE,

@@ -67,6 +67,7 @@ pub mod session;
 pub mod share;
 pub mod shared;
 pub mod side_by_side;
+pub mod socket;
 pub mod space;
 pub mod start;
 pub mod stretch;

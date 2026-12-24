@@ -417,6 +417,7 @@ impl<P: Pages> Space<P> {
         if kind & (MEM_RESERVE_PLACEHOLDER | MEM_REPLACE_PLACEHOLDER) != 0 {
             return Err(Status::INVALID_PARAMETER);
         }
+        let protect = without_targets(protect)?;
         check_allocate(kind, protect)?;
         let highest = highest(zero_bits).ok_or(Status::INVALID_PARAMETER)?;
         self.allocate_at(base, size, kind, protect, Bounds { lowest: 0, highest, align: GRANULARITY })
@@ -432,6 +433,7 @@ impl<P: Pages> Space<P> {
         place: Place,
     ) -> Result<Range<u64>, Status> {
         let plain = kind & !(MEM_RESERVE_PLACEHOLDER | MEM_REPLACE_PLACEHOLDER);
+        let protect = without_targets(protect)?;
         check_allocate(plain, protect)?;
         let bounds = place.bounds()?;
         if base != 0 && place != Place::default() {
@@ -1212,6 +1214,7 @@ impl<P: Pages> Space<P> {
 
     /// `NtProtectVirtualMemory`。返回改了的范围，和第一页原来的保护（/mixed_old）。
     pub fn protect(&self, base: u64, size: u64, protect: u32) -> Result<(Range<u64>, u32), Status> {
+        let protect = without_targets(protect)?;
         check_protect(protect)?;
         if size == 0 || base > HIGHEST || size > HIGHEST - base {
             return Err(Status::INVALID_PARAMETER);
@@ -1565,6 +1568,21 @@ fn reset<S>(regions: &Regions<S>, range: Range<u64>, kind: u32) -> Result<Range<
         return Err(Status::RESET_UNDO_FAILED);
     }
     Ok(range)
+}
+
+/// PAGE_TARGETS_INVALID，改保护时叫 PAGE_TARGETS_NO_UPDATE（文档「Memory Protection Constants」）
+const PAGE_TARGETS: u32 = 0x4000_0000;
+
+/// 去掉 [`PAGE_TARGETS`]：它说的是这些页在控制流保护（CFG）里算不算能跳去的地方，底座不做 CFG，跳到哪都行，所以不用记。
+/// 真 Windows 也查不出来（Targets/commit_40 看到的就是 40）；只能和 PAGE_EXECUTE、PAGE_EXECUTE_READ、PAGE_EXECUTE_READWRITE
+/// 一起（带着 PAGE_GUARD 这些也行，Targets/commit_120），别的答 C0000045（Targets/commit_4、commit_80）。
+/// 共享内存不认它（Targets/section），走 [`check_protect`]
+fn without_targets(protect: u32) -> Result<u32, Status> {
+    match protect & 0xff {
+        _ if protect & PAGE_TARGETS == 0 => Ok(protect),
+        PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE => Ok(protect & !PAGE_TARGETS),
+        _ => Err(Status::INVALID_PAGE_PROTECTION),
+    }
 }
 
 /// 文档「Memory Protection Constants」：八种里挑一种；PAGE_GUARD、PAGE_NOCACHE、PAGE_WRITECOMBINE 互相不能一起用，也不能和 PAGE_NOACCESS 一起。
@@ -2433,6 +2451,23 @@ mod tests {
     }
 
     /// 乱来几千次，和一张笨办法的表（每 4 KB 记一项）对答案，真的内存也一直对得上。
+    /// Targets/*（tools/nt-answers/targets.c）
+    #[test]
+    fn the_control_flow_bit_only_goes_with_code() {
+        for (given, kept) in [(0x10, 0x10), (0x20, 0x20), (0x40, 0x40), (0x120, 0x120), (0x220, 0x220)] {
+            assert_eq!(without_targets(given | PAGE_TARGETS), Ok(kept));
+        }
+        for bad in [0, 1, 2, 4, 8, 0x80, 0x104] {
+            assert_eq!(without_targets(bad | PAGE_TARGETS), Err(Status::INVALID_PAGE_PROTECTION));
+            assert_eq!(without_targets(bad), Ok(bad), "没带这一位的不管");
+        }
+        let space = space(0x1000);
+        let range = space.allocate(0, 0, 0x3000, MEM_RESERVE | MEM_COMMIT, PAGE_EXECUTE_READWRITE | PAGE_TARGETS).unwrap();
+        assert_eq!(space.query(range.start).unwrap().protect, PAGE_EXECUTE_READWRITE);
+        let (_, old) = space.protect(range.start, 0x1000, PAGE_EXECUTE_READ | PAGE_TARGETS).unwrap();
+        assert_eq!((old, space.query(range.start).unwrap().protect), (PAGE_EXECUTE_READWRITE, PAGE_EXECUTE_READ));
+    }
+
     #[test]
     fn random_steps_match_a_page_by_page_table() {
         for mac in [0x1000, 0x4000] {

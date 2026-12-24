@@ -15,6 +15,8 @@ pub enum Target {
     File(FilePath),
     /// `\??\NUL`：NUL 设备
     Nul,
+    /// `\Device\Afd`、`\Device\Afd\随便什么`：套接字（Net/afd_open；libuv、wepoll、mio 在后面加自己的名字）
+    Socket,
     /// `\??\pipe\名字`：命名管道（ADR 0173）。名字照程序写的，大小写由管道那边不分
     Pipe(Vec<u16>),
 }
@@ -38,6 +40,11 @@ pub fn parse(name: &Name) -> Result<Target, Status> {
     let text = name.text.as_deref().unwrap_or_default();
     if text.first() != Some(&BACKSLASH) {
         return Err(Status::OBJECT_PATH_SYNTAX_BAD);
+    }
+    if let Some(rest) = strip(text, r"\Device\Afd") {
+        if rest.is_empty() || rest[0] == BACKSLASH {
+            return Ok(Target::Socket);
+        }
     }
     // 别的根（`\Device\…` 这些）：没问过，找不到
     let Some(rest) = strip(text, r"\??\") else { return Err(Status::OBJECT_PATH_NOT_FOUND) };

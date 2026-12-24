@@ -86,6 +86,7 @@ fn object_key<H: Host>(object: &Object<H>) -> Option<usize> {
         Object::Mutant(m) => Some(key_of(&**m)),
         Object::Timer(t) => Some(key_of(&**t)),
         Object::Completion(c) => Some(key_of(&**c)),
+        Object::File(f) => Some(key_of(&**f.signal())),
         _ => None,
     }
 }
@@ -163,8 +164,8 @@ fn ready<H: Host>(object: &Object<H>, take: bool) -> Result<Got, Status> {
         Object::Timer(timer) => Ok(timer_ready(timer, take).into()),
         // IO 完成端口有包时算触发，等到了也不拿走包（IoCompletion/wait_on_port_full、wait_on_port_empty）
         Object::Completion(port) => Ok((!port.is_empty()).into()),
-        // 同步、异步打开的，读过没读过，管道的两端，都是马上等到（/file_*、/pipe_*）
-        Object::File(_) => Ok(Got::Yes),
+        // 同步、异步打开的，读过没读过，管道的两端，都是马上等到（/file_*、/pipe_*）；有读写挂着时不算（Net/over_handle）
+        Object::File(file) => Ok(file.signal().is_set().into()),
         Object::Process(process) if process.is_this_process() => Ok(Got::No),
         Object::Thread(thread) if Thread::current().is_some_and(|me| Arc::ptr_eq(&me, thread)) => Ok(Got::No),
         // 线程结束了就算触发，一直是（文档「WaitForSingleObject」，ADR 0194）

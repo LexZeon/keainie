@@ -354,8 +354,11 @@ pub struct File<S> {
     listing: Mutex<crate::listing::Cursor>,
     /// 打开时给的 [`MODE_BITS`] 那几位（第 16 类，ADR 0294）。复制的句柄是同一个文件对象，答的一样
     mode: u32,
-    /// 关联的 IO 完成端口、通知方式（v5-22）
-    completion: crate::completion::Completion,
+    /// 关联的 IO 完成端口、通知方式（v5-22）。挂着的读写拿着它，不拿着文件：最后一个句柄关了文件照样关
+    completion: std::sync::Arc<crate::completion::Completion>,
+    /// 文件对象自己触发了没有（文档「Synchronous and Asynchronous I/O」：没给事件的异步读写可以等文件的句柄）：
+    /// 平时触发着，有读写挂着时不触发，做完又触发
+    signal: std::sync::Arc<crate::Event>,
 }
 
 impl<S> File<S> {
@@ -367,6 +370,7 @@ impl<S> File<S> {
             listing: Mutex::default(),
             mode: 0,
             completion: Default::default(),
+            signal: std::sync::Arc::new(crate::Event::new(false, true)),
         }
     }
     /// 控制台的话当输入端（标准输入，[`crate::console`]）；别的不变
@@ -384,8 +388,12 @@ impl<S> File<S> {
         self
     }
     /// 关联的 IO 完成端口（v5-22）
-    pub fn completion(&self) -> &crate::completion::Completion {
+    pub fn completion(&self) -> &std::sync::Arc<crate::completion::Completion> {
         &self.completion
+    }
+    /// 文件对象自己的触发状态
+    pub fn signal(&self) -> &std::sync::Arc<crate::Event> {
+        &self.signal
     }
     pub fn mode(&self) -> u32 {
         self.mode
@@ -402,6 +410,10 @@ impl<S> File<S> {
     }
     pub fn storage(&self) -> &S {
         &self.storage
+    }
+    /// 拿走里头的，重新包
+    pub fn into_storage(self) -> S {
+        self.storage
     }
     pub fn kind(&self) -> Kind {
         self.kind

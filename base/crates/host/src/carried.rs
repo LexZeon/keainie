@@ -70,8 +70,9 @@ impl Body {
             What::Event(s) => self.byte(1).number(s.index).wide(s.serial),
             What::Semaphore(s) => self.byte(2).number(s.index).wide(s.serial),
             What::Mutant(s) => self.byte(3).number(s.index).wide(s.serial),
-            What::File(crate::files::Passed { keeps_position, root, quota }) => {
-                self.byte(4).byte((*keeps_position).into()).byte((*root).into()).maybe(*quota)
+            What::File(crate::files::Passed { keeps_position, root, quota, socket }) => {
+                let body = self.byte(4).byte((*keeps_position).into()).byte((*root).into()).maybe(*quota);
+                body.wide(socket.map_or(0, |socket| socket.pack()))
             }
             What::Section(shape) => {
                 let body = self.byte(5).number(shape.protect).number(shape.attributes).wide(shape.size);
@@ -127,6 +128,7 @@ impl Fields<'_> {
                 keeps_position: self.byte()? != 0,
                 root: self.byte()? != 0,
                 quota: self.maybe()?,
+                socket: crate::net::Carried::unpack(self.wide()?),
             }),
             5 => {
                 let (protect, attributes, size) = (self.number()?, self.number()?, self.wide()?);
@@ -148,7 +150,14 @@ mod tests {
     #[test]
     fn everything_carried_reads_back_the_same() {
         let shared = Shared { index: 7, serial: 0x1_2345_6789 };
-        let passed = |quota| crate::files::Passed { keeps_position: true, root: false, quota };
+        let passed = |quota| crate::files::Passed { keeps_position: true, root: false, quota, socket: None };
+        let socket = crate::net::Carried {
+            create: base_nt::socket::Create { family: 23, kind: 1, protocol: 6 },
+            listening: true,
+            connected: false,
+            bound: true,
+            nonblocking: true,
+        };
         let shape = |committed| base_nt::section::Shape { protect: 4, attributes: 0x400_0000, size: 1 << 33, committed };
         for what in [
             What::Event(shared),
@@ -156,6 +165,7 @@ mod tests {
             What::Mutant(shared),
             What::File(passed(None)),
             What::File(passed(Some(0x2000))),
+            What::File(crate::files::Passed { socket: Some(socket), ..passed(None) }),
             What::Section(shape(vec![])),
             What::Section(shape(vec![0..0x1000, 0x3000..0x8000])),
             What::Process(123, None),

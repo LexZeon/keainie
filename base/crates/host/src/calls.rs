@@ -139,6 +139,7 @@ mod raw;
 mod scroll;
 mod send;
 mod session;
+mod socket;
 pub(crate) mod stage;
 mod track;
 
@@ -714,6 +715,8 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             "NtWaitForSingleObject" => Self::wait_for_single_object,
             "NtWaitForMultipleObjects" => Self::wait_for_multiple_objects,
             "NtFsControlFile" => Self::fs_control,
+            "NtCancelIoFile" => Self::cancel_io,
+            "NtCancelIoFileEx" => Self::cancel_io_ex,
             "NtDeviceIoControlFile" => Self::device_control,
             "NtDelayExecution" => Self::delay_execution,
             "NtQueryTimerResolution" => Self::query_timer_resolution,
@@ -2588,6 +2591,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             let name = Name::read(&self.memory, a.get(2))?;
             let file = match base_nt::dos::parse(&name)? {
                 base_nt::dos::Target::Nul => crate::files::open_nul(how)?,
+                base_nt::dos::Target::Socket => crate::files::open_socket()?,
                 // 打开管道的另一端（NtCreateNamedPipeFile/open_other_end，ADR 0173）
                 base_nt::dos::Target::Pipe(name) => self.pipes.open(&name, how)?,
                 base_nt::dos::Target::File(path) => {
@@ -2622,6 +2626,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             let (file, information) = match base_nt::dos::parse(&name)? {
                 // NUL 设备只当它总在：除了打开的几种都没问过
                 base_nt::dos::Target::Nul => (crate::files::open_nul(how.open)?, file::FILE_OPENED),
+                base_nt::dos::Target::Socket => (crate::files::open_socket()?, file::FILE_OPENED),
                 // 管道的另一端：和 NtOpenFile 一样。怎么建（disposition）对管道有什么用还没问过，都当打开
                 base_nt::dos::Target::Pipe(name) => (self.pipes.open(&name, how.open)?, file::FILE_OPENED),
                 base_nt::dos::Target::File(path) => match crate::files::locate(&self.drives, &path)? {
@@ -2683,7 +2688,9 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
             let (file, information) = match base_nt::dos::parse(&name)? {
                 base_nt::dos::Target::Pipe(name) => self.pipes.create(&name, &call, how)?,
                 // 在别处建管道还没问过
-                base_nt::dos::Target::Nul | base_nt::dos::Target::File(_) => return Err(Status::NOT_IMPLEMENTED),
+                base_nt::dos::Target::Nul | base_nt::dos::Target::Socket | base_nt::dos::Target::File(_) => {
+                    return Err(Status::NOT_IMPLEMENTED)
+                }
             };
             let flags = HandleFlags::from_attributes(name.flags);
             // 记上打开方式：没带 FILE_SYNCHRONOUS_IO_* 的是异步的，读不到东西时挂着（v5-22）
@@ -2715,7 +2722,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
                 // NUL 设备不答这个（/nul）
                 base_nt::dos::Target::Nul => return Err(Status::INVALID_INFO_CLASS),
                 // 管道答什么还没问过
-                base_nt::dos::Target::Pipe(_) => return Err(Status::NOT_IMPLEMENTED),
+                base_nt::dos::Target::Pipe(_) | base_nt::dos::Target::Socket => return Err(Status::NOT_IMPLEMENTED),
                 base_nt::dos::Target::File(path) => crate::files::find(&self.drives, &path)?,
             };
             // 放在哪是空的：C0000005（/null_buffer）
@@ -3523,7 +3530,7 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     }
 
     /// 投递一条消息给窗口 `hwnd` 所在的线程（0 是这条线程、窗口是 0）；窗口不在答 false
-    fn post(&self, hwnd: u64, message: u32, wparam: u64, lparam: u64) -> bool {
+    pub(crate) fn post(&self, hwnd: u64, message: u32, wparam: u64, lparam: u64) -> bool {
         let (full, thread) = if hwnd == 0 {
             (0, Self::thread_id())
         } else {
@@ -7231,6 +7238,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
     /// 文档「NtWriteFile」的 9 个参数：文件、事件、APC、APC 的参数、IO_STATUS_BLOCK、数据、长度、位置、锁的钥匙。
     /// APC 还没做；锁的钥匙只和文件锁有关，也还没做。
     fn write_file(&self, a: &Arguments) -> Status {
+        if let Ok(Opened { object: Object::File(file), .. }) = self.handles.get(a.handle(0)) {
+            if let Some(socket) = file.storage().socket() {
+                return self.socket_file(&file, socket, a, true);
+            }
+        }
         if a.get(2) != 0 {
             return Status::NOT_IMPLEMENTED;
         }
@@ -7309,6 +7321,11 @@ impl<H: Host<File = crate::files::MacFile>, P: ThisProcess> Calls<H, P> {
 
     /// 文档「NtReadFile」的 9 个参数，和 NtWriteFile 一样（数据换成读进去的地方）。APC、锁的钥匙还没做。
     fn read_file(&self, a: &Arguments) -> Status {
+        if let Ok(Opened { object: Object::File(file), .. }) = self.handles.get(a.handle(0)) {
+            if let Some(socket) = file.storage().socket() {
+                return self.socket_file(&file, socket, a, false);
+            }
+        }
         if a.get(2) != 0 {
             return Status::NOT_IMPLEMENTED;
         }
@@ -7636,7 +7653,10 @@ pub(crate) fn now() -> u64 {
 /// 一直等、又没人能触发：只剩这一条线程、没有子进程，而且从查等的东西以来什么都没变过（变了就再看一次，
 /// 最后一个子进程刚好在这中间结束的那种，Codex T-224）。
 fn nobody_can_signal(seen: u64) -> bool {
-    base_nt::thread::Thread::last() && !crate::child::any_running() && wait::generation() == seen
+    base_nt::thread::Thread::last()
+        && !crate::child::any_running()
+        && !crate::request::any_waiting()
+        && wait::generation() == seen
 }
 
 /// [`Calls::prepare_place`] 算好、[`Calls::commit_place`] 落下的一个窗口

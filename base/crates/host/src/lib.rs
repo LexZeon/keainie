@@ -27,12 +27,14 @@ pub mod mac_input;
 pub mod macdrv;
 pub mod main_thread;
 pub mod memory;
+pub mod net;
 pub mod nls;
 pub mod pages;
 pub mod pipes;
 pub mod power;
 #[cfg(feature = "count")]
 pub mod profile;
+pub mod request;
 pub mod resume;
 pub mod runtime_registry;
 mod shared;

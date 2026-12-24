@@ -632,7 +632,12 @@ mod tests {
                     access: 0x12_0089,
                     protect: false,
                     what: Carried {
-                        what: What::File(crate::files::Passed { keeps_position: true, root: false, quota: None }),
+                        what: What::File(crate::files::Passed {
+                            keeps_position: true,
+                            root: false,
+                            quota: None,
+                            socket: None,
+                        }),
                         security: Vec::new(),
                     },
                 },

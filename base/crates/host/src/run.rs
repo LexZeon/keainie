@@ -149,6 +149,7 @@ pub fn run(ntdll: &Path, exe: &Path, mut start: Start) -> Result<Infallible, Err
             calls.mac_input(input);
         }
     });
+    connect_sockets(&calls);
     calls.watch_faults();
     let ntdll_path = ntdll;
     let ntdll = load::place(&calls, ntdll, |_| Err(Error::Unsupported("要从别的 dll 导入东西的 ntdll.dll")))?;
@@ -177,6 +178,19 @@ pub fn run(ntdll: &Path, exe: &Path, mut start: Start) -> Result<Infallible, Err
     let code = thread.windows(|| entry());
     // 入口返回，就是最后一条线程结束，进程的退出码是它的（文档「Terminating a Process」）
     calls.this.exit(code)
+}
+
+/// 套接字要底座做的两件事（[`crate::net::Hooks`]）：接到的连接放进句柄表、WSAAsyncSelect 的消息投给窗口
+fn connect_sockets(calls: &Arc<Calls<Mac, Current>>) {
+    let (one, two) = (Arc::downgrade(calls), Arc::downgrade(calls));
+    crate::net::set_hooks(crate::net::Hooks {
+        insert: Box::new(move |fd, socket| one.upgrade()?.insert_socket(fd, socket)),
+        post: Box::new(move |hwnd, message, wparam, lparam| {
+            if let Some(calls) = two.upgrade() {
+                calls.post(hwnd.into(), message, wparam, lparam);
+            }
+        }),
+    });
 }
 
 /// 父进程交过来的句柄放到同样的号码上（ADR 0211「后来」）。要在开别的句柄以前放。返回放好的号码。
@@ -358,6 +372,7 @@ pub fn run_in_ntdll(
             calls.mac_input(input);
         }
     });
+    connect_sockets(&calls);
     let weak = Arc::downgrade(&calls);
     crate::calls::stage::start(move |line| weak.upgrade().map_or_else(String::new, |calls| calls.stage_line(line)));
     let inherited = place_inherited(&calls, inherited, inherited_fds)?;
