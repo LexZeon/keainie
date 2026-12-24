@@ -379,7 +379,12 @@ impl Queue {
 
     /// 拿走接下来该做的（[`Queue::due`]）。取过一回还留着的换前台，不再叫醒 MsgWaitForMultipleObjects：不然只看发来的循环一直空转
     /// （真 Windows 2025 的 `Window/out_front_late`：取过以后就睡得着了）
+    #[inline]
     pub fn pop_event(&mut self, filter: Option<&Filter>) -> Option<Event> {
+        // 消息循环每一圈都来，平常没有事
+        if self.events.is_empty() {
+            return None;
+        }
         let due = self.due(filter);
         if due.is_none() && filter.is_some() {
             self.front_seen = true;
